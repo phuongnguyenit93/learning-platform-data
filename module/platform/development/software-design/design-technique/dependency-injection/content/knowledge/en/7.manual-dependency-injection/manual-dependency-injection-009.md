@@ -1,23 +1,23 @@
-# Nhận diện giới hạn khi mã lắp ghép lớn và cần được tổ chức lại
+# Recognizing Limits When Wiring Code Grows Large and Needs Restructuring
 
-**Dependency Injection (DI) thủ công** là cách chương trình Java tự tạo, chọn và truyền các đối tượng phụ thuộc tại **composition root**, thay vì giao công việc đó cho DI container. Đây là cách tốt để hiểu **Inversion of Control (IoC)**: lớp nghiệp vụ chỉ nhận và sử dụng collaborator; mã khởi động chịu trách nhiệm xây dựng đồ thị đối tượng.
+**Manual Dependency Injection (DI)** is the practice where a Java program creates, selects, and passes dependency objects at the **composition root**, rather than delegating that job to a DI container. It is an effective way to understand **Inversion of Control (IoC)**: business classes simply receive and use collaborators, while startup code is responsible for building the object graph.
 
-Khi ứng dụng còn nhỏ, composition root có thể chỉ vài dòng. Nhưng lúc xuất hiện nhiều module, nhiều cấu hình môi trường, tài nguyên có vòng đời khác nhau và nhiều entry point, đoạn mã lắp ghép dễ phình to. Giới hạn đáng quan tâm lúc này là **khả năng hiểu, thay đổi và kiểm chứng việc lắp ghép**, chứ không phải một con số cố định về số dòng hoặc số dependency.
+When an application is small, the composition root might be just a few lines. Once multiple modules, environment configurations, resources with differing lifecycles, and multiple entry points appear, wiring code easily balloons. The real limit to watch for is **the ability to understand, change, and verify the wiring**, rather than a fixed threshold on line count or dependency count.
 
-Bài học trong chương **DI thủ công** giúp bạn nhận biết khi nào cần tổ chức lại mã wiring, cách tách các đồ thị con mà vẫn giữ composition root rõ ràng, kiểm soát scope/vòng đời và quyết định lúc nào một DI container có thể đem lại giá trị thực tế. Các ví dụ đều dùng Java thuần trước khi mở rộng sang framework.
+This lesson in the **Manual DI** chapter helps you spot when wiring code needs restructuring, how to split subgraphs while keeping the composition root clear, how to control scope/lifecycle, and how to decide when a DI container delivers genuine value. All examples use plain Java before moving to a framework.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện những tín hiệu cho thấy mã khởi tạo và nối dependency đang khó bảo trì.
-- Phân biệt việc **lắp ghép** đối tượng với việc **thực hiện nghiệp vụ** và với việc **quản lý tài nguyên**.
-- Tổ chức mã lắp ghép thành các phần theo nhóm trách nhiệm, không đưa cơ chế khởi tạo trở lại service nghiệp vụ.
-- Kiểm tra đường đi cấu hình, thứ tự tạo, scope, vòng đời và các sai sót trong đồ thị.
-- Sử dụng fake để kiểm thử service và kiểm tra quá trình lắp ghép ở mức cần thiết.
-- Đánh giá khi nào tiếp tục dùng DI thủ công và khi nào cân nhắc DI container.
+- Recognize signals that object creation and dependency wiring code is becoming hard to maintain.
+- Distinguish **wiring** objects from **executing business logic** and from **managing resources**.
+- Organize wiring code into parts grouped by responsibility without pushing instantiation back into business services.
+- Verify configuration paths, creation order, scope, lifecycle, and defects in the graph.
+- Use fakes to test services and verify wiring to the extent needed.
+- Evaluate when to continue using manual DI and when to consider a DI container.
 
-## 1. Một composition root nhỏ có thể lớn lên như thế nào?
+## 1. How can a small composition root grow large?
 
-Giả sử ứng dụng xử lý đơn hàng bắt đầu với một service và hai adapter:
+Suppose an order-processing application starts with one service and two adapters:
 
 ~~~java
 OrderRepository orders = new InMemoryOrderRepository();
@@ -25,19 +25,19 @@ PaymentGateway payments = new DemoPaymentGateway();
 CheckoutService checkout = new CheckoutService(orders, payments);
 ~~~
 
-Về mặt thiết kế, đây là DI thủ công: phần bên ngoài tạo dependency và truyền qua constructor. Nhưng theo thời gian, ứng dụng có thể cần thêm:
+Design-wise, this is manual DI: external code creates dependencies and passes them via the constructor. Over time, however, the application may need:
 
-- Cấu hình theo môi trường: địa chỉ API, giới hạn tiền, timeout, chiến lược retry.
-- Các adapter lưu trữ, thanh toán, thông báo và audit.
-- Những đối tượng chia sẻ tài nguyên như HTTP client, connection pool hoặc scheduler.
-- Các use case có nhiều collaborator chung, chẳng hạn thanh toán, hoàn tiền và xuất báo cáo.
-- Entry point khác nhau: command line, HTTP server, batch job, consumer xử lý sự kiện.
-- Các phạm vi đối tượng khác nhau: dùng chung toàn ứng dụng, riêng mỗi request hoặc riêng mỗi lần chạy công việc.
+- Per-environment configuration: API endpoints, amount limits, timeouts, retry strategies.
+- Adapters for storage, payment, notification, and auditing.
+- Resource-sharing objects such as HTTP clients, connection pools, or schedulers.
+- Use cases sharing many collaborators, such as checkout, refunds, and reporting.
+- Different entry points: command line, HTTP server, batch jobs, event consumers.
+- Different object scopes: application-wide, per request, or per job run.
 
-Một composition root có thể biến thành đoạn mã như sau. Đây là **minh họa rút gọn**, tên các lớp được giải thích trong ví dụ chạy được ở phần sau:
+A composition root can turn into code like this. This is a **condensed illustration**; class names are explained in the runnable example later:
 
 ~~~java
-AppConfig config = new AppConfig("BIEN_NHAN", 500_000);
+AppConfig config = new AppConfig("RECEIPT", 500_000);
 LocalAuditTrail audit = new LocalAuditTrail();
 Clock clock = Clock.systemUTC();
 
@@ -49,77 +49,77 @@ AmountRule rule = new MaxAmountRule(config.maxAmountCents());
 
 CheckoutService checkout =
         new CheckoutService(orders, payments, receipts, rule);
-// Khi có nhiều use case khác, danh sách tiếp tục dài thêm.
+// As more use cases are added, the list keeps growing.
 ~~~
 
-Đoạn trên chưa sai chỉ vì nó dài. Vấn đề xuất hiện khi một thay đổi nhỏ, chẳng hạn đổi cách tạo HTTP client, buộc chỉnh ở nhiều nơi hoặc người đọc không còn biết dependency nào dùng chung, dependency nào được tạo riêng, ai chịu trách nhiệm đóng tài nguyên.
+The snippet above is not wrong simply because it is long. Problems emerge when a small change, such as changing how an HTTP client is created, forces edits in multiple places or readers can no longer tell which dependencies are shared, which are created per use, and who is responsible for closing resources.
 
-**Kích thước mã là tín hiệu để quan sát; mức độ ghép nối và lỗi trong wiring mới là vấn đề cần giải quyết.**
+**Code size is a signal to watch; tight coupling and wiring bugs are the actual problems to solve.**
 
-## 2. Dấu hiệu mã lắp ghép cần được tổ chức lại
+## 2. Signs that wiring code needs restructuring
 
-| Dấu hiệu | Điều có thể đang xảy ra | Hậu quả |
+| Signal | What may be happening | Consequence |
 | --- | --- | --- |
-| `main` hoặc bootstrap có hàng trăm phép tạo đối tượng không được nhóm | Nhiều đồ thị con nằm xen kẽ trong một khối mã | Khó theo dõi thay đổi và phát hiện lắp nhầm |
-| Cùng một đoạn `new Client(...)` lặp lại ở nhiều entry point | Quy tắc tạo adapter bị sao chép | Mỗi môi trường dễ có cấu hình và vòng đời khác nhau |
-| Một service nghiệp vụ bắt đầu gọi `new Repository(...)` hoặc đọc biến môi trường | Mã wiring đã rò vào nghiệp vụ | Test khó tách hạ tầng và thay adapter |
-| Cấu hình `if (env...)` xuất hiện rải rác ở nhiều lớp | Quyết định chọn triển khai không tập trung | Khó bảo đảm mọi môi trường lắp cùng hợp đồng |
-| Một dependency cần đóng nhưng không rõ ai tạo và đóng | Quyền sở hữu tài nguyên không tường minh | Có thể rò tài nguyên hoặc đóng đối tượng đang được chia sẻ |
-| Có nhiều kiểu scope nhưng cùng một đối tượng bị dùng khắp nơi | Vòng đời được chọn theo sự tiện tay | Rò trạng thái giữa request hoặc lỗi đồng thời |
-| Lỗi thiếu dependency chỉ lộ ra ở luồng nghiệp vụ hiếm gặp | Đồ thị chưa được kiểm tra khi khởi động | Sự cố xảy ra muộn, khó truy nguyên |
-| Muốn unit test phải khởi động toàn bộ ứng dụng | Ranh giới tạo đối tượng quá cứng | Test chậm, khó dựng fake và lỗi khó cô lập |
-| Một vòng phụ thuộc buộc dùng setter hoặc field để “nối sau” | Ranh giới trách nhiệm giữa các service chưa rõ | Đối tượng có thể chưa sẵn sàng hoặc khó kiểm soát |
+| `main` or bootstrap has hundreds of ungrouped instantiations | Multiple subgraphs are interleaved in one block | Hard to track changes and spot miswiring |
+| The same `new Client(...)` block is repeated across entry points | Adapter creation rules are duplicated | Environments easily end up with different config and lifecycles |
+| A business service starts calling `new Repository(...)` or reading env vars | Wiring code has leaked into business logic | Tests struggle to isolate infrastructure and swap adapters |
+| `if (env...)` conditionals appear scattered across many classes | Implementation selection decisions are decentralized | Hard to ensure every environment wires consistent contracts |
+| A closeable dependency has no clear creator or closer | Resource ownership is implicit | Risk of resource leaks or closing a shared object |
+| Multiple scopes exist, yet one object gets reused everywhere | Lifecycle chosen out of convenience | State leaks across requests or concurrency bugs |
+| Missing dependency errors appear only in rare business paths | Graph is not verified at startup | Failures happen late and are hard to trace |
+| Unit testing requires booting the whole application | Object creation boundaries are too rigid | Slow tests, hard to inject fakes, hard to isolate failures |
+| A dependency cycle forces setter or field “late wiring” | Responsibility boundaries between services are unclear | Objects may be unready or hard to reason about |
 
-Để quyết định có cần refactor, hãy thử trả lời những câu hỏi cụ thể:
+To decide whether refactoring is needed, try answering these concrete questions:
 
-1. Nếu thay triển khai `PaymentGateway`, phải sửa bao nhiêu điểm lắp ghép?
-2. Nếu thêm một collaborator vào `CheckoutService`, có những entry point nào cần chỉnh?
-3. Có thể nhìn vào composition root để biết ai tạo, ai sở hữu và ai đóng client dùng chung không?
-4. Có thể tạo riêng `CheckoutService` với fake bằng Java thuần không?
-5. Nếu khởi tạo giữa chừng thất bại, các tài nguyên đã tạo trước đó được xử lý thế nào?
+1. If you swap the `PaymentGateway` implementation, how many wiring points must change?
+2. If you add a collaborator to `CheckoutService`, which entry points need updating?
+3. Can you look at the composition root and tell who creates, owns, and closes shared clients?
+4. Can you instantiate `CheckoutService` in isolation with fakes in plain Java?
+5. If initialization fails halfway through, how are previously created resources handled?
 
-Khi câu trả lời trở nên khó xác định, mã lắp ghép cần được tổ chức lại dù chương trình vẫn biên dịch.
+When the answers become hard to pin down, the wiring code needs restructuring even if the program still compiles.
 
-## 3. Giữ ranh giới composition root khi tách mã
+## 3. Preserving composition root boundaries when splitting code
 
-**Composition root** là ranh giới logic nơi chương trình chọn các implementation, xây dựng object graph và bàn giao đối tượng đã sẵn sàng cho luồng chạy. Composition root **không bắt buộc là một phương thức dài duy nhất**; nó có thể gọi những hàm dựng đồ thị con nằm ở các lớp hỗ trợ.
+The **composition root** is the logical boundary where the program picks implementations, constructs the object graph, and hands ready objects to the execution flow. A composition root **does not have to be a single long method**; it can invoke subgraph-building functions located in helper classes.
 
-Một cách tổ chức thường hữu ích là tách:
+A commonly useful structure separates:
 
-1. **Cấu hình đã được xác thực:** các giá trị cần thiết để chọn và tạo dependency.
-2. **Infrastructure assembly:** tạo adapter và các dependency hạ tầng dùng chung.
-3. **Application assembly:** nối các adapter vào service/use case.
-4. **Application runtime:** giữ các đối tượng đầu vào và quyền sở hữu tài nguyên cần đóng.
+1. **Validated configuration:** values needed to choose and create dependencies.
+2. **Infrastructure assembly:** builds adapters and shared infrastructure dependencies.
+3. **Application assembly:** wires adapters into services/use cases.
+4. **Application runtime:** holds entry-point objects and ownership of closeable resources.
 
 ~~~mermaid
 flowchart TB
-    Entry["main / bootstrap"] --> Config["AppConfig: cấu hình đã xác thực"]
-    Entry --> Resources["Tài nguyên dùng chung"]
+    Entry["main / bootstrap"] --> Config["AppConfig: validated configuration"]
+    Entry --> Resources["Shared resources"]
     Config --> Infra["InfrastructureAssembly"]
     Resources --> Infra
-    Infra --> Graph["InfrastructureGraph: các adapter"]
+    Infra --> Graph["InfrastructureGraph: adapters"]
     Config --> App["ApplicationAssembly"]
     Graph --> App
     App --> Service["CheckoutService"]
-    Entry --> Runtime["AppRuntime: giữ service và đóng tài nguyên"]
+    Entry --> Runtime["AppRuntime: holds service and closes resources"]
     Service --> Runtime
     Resources --> Runtime
 ~~~
 
-Ý nghĩa của cách chia này:
+Meaning of this division:
 
-- **Entry point** vẫn là nơi thể hiện toàn cảnh quá trình lắp ghép; nó có thể gọi nhiều hàm assembly nhỏ.
-- **Assembly** chỉ biết tạo và nối dependency. Nó không nên xử lý đơn hàng, tính giá hoặc thực hiện use case.
-- **Các service nghiệp vụ** nhận collaborator qua constructor. Chúng không biết container, assembly hoặc đường đi cấu hình khởi động.
-- **Runtime/lifecycle owner** giải phóng tài nguyên thuộc quyền sở hữu của ứng dụng khi kết thúc vòng đời tương ứng.
+- **The entry point** still presents the overall picture of assembly; it can call several small assembly functions.
+- **Assembly** only knows how to create and wire dependencies. It should not process orders, compute prices, or execute use cases.
+- **Business services** receive collaborators via constructors. They know nothing about containers, assembly, or startup config paths.
+- **The runtime/lifecycle owner** releases application-owned resources when their corresponding lifecycle ends.
 
-Một lớp assembly có thể là tập hợp phương thức tĩnh đơn giản. Không cần lập tức tạo một framework tự viết, service locator toàn cục hay hàng loạt interface factory chỉ để bao bọc mỗi toán tử `new`.
+An assembly class can simply be a collection of static methods. You do not need to invent a custom mini-framework, a global service locator, or a swarm of factory interfaces just to wrap every `new` operator.
 
-## 4. Ví dụ Java 17: chia một đồ thị lắp ghép thành hai nhóm
+## 4. Java 17 example: splitting a wiring graph into two groups
 
-Ví dụ sau giữ một ứng dụng nhỏ, nhưng mô phỏng tình huống có nhiều loại dependency: kho lưu đơn, cổng thanh toán, bộ gửi biên nhận, quy tắc giới hạn số tiền, clock và audit. Mục tiêu là **quan sát cấu trúc lắp ghép**. Các adapter chỉ mô phỏng bằng bộ nhớ và console, không thu tiền thật hoặc gửi email thật.
+The following example keeps the application small while simulating multiple kinds of dependencies: an order repository, payment gateway, receipt sender, amount limit rule, clock, and audit trail. The goal is to **observe the wiring structure**. Adapters only simulate using memory and console—no real charges or emails occur.
 
-Lưu toàn bộ đoạn mã vào `Main.java` và chạy bằng Java 17 trở lên.
+Save the entire snippet in `Main.java` and run on Java 17 or later.
 
 ~~~java
 import java.time.Clock;
@@ -127,7 +127,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-// Cấu hình được xác thực ở ranh giới khởi tạo.
+// Configuration validated at the initialization boundary.
 record AppConfig(String receiptPrefix, long maxAmountCents) {
     AppConfig {
         if (receiptPrefix == null || receiptPrefix.isBlank()) {
@@ -149,7 +149,7 @@ record Order(String id, long amountCents) {
 
 record Receipt(String reference) {}
 
-// Các hợp đồng mà phần nghiệp vụ cần.
+// Contracts required by business logic.
 interface OrderRepository {
     void save(Order order);
 }
@@ -184,7 +184,7 @@ final class MaxAmountRule implements AmountRule {
     }
 }
 
-// Tài nguyên minh họa: phải đóng khi ứng dụng kết thúc.
+// Illustrative resource: must close when the application shuts down.
 final class LocalAuditTrail implements AutoCloseable {
     private boolean closed;
 
@@ -204,7 +204,7 @@ final class LocalAuditTrail implements AutoCloseable {
     }
 }
 
-// Những adapter cụ thể thuộc nhóm hạ tầng.
+// Concrete adapters belonging to the infrastructure group.
 final class InMemoryOrderRepository implements OrderRepository {
     private final Map<String, Order> orders = new HashMap<>();
 
@@ -248,7 +248,7 @@ final class ConsoleReceiptSender implements ReceiptSender {
     }
 }
 
-// Use case nhận các collaborator; không tự dựng object graph.
+// Use case accepts collaborators; does not build object graph itself.
 final class CheckoutService {
     private final OrderRepository orders;
     private final PaymentGateway payments;
@@ -277,13 +277,13 @@ final class CheckoutService {
     }
 }
 
-// Một nhóm các adapter đã tạo sẵn, chỉ dùng trong lớp lắp ghép.
+// A group of pre-created adapters, used only within the assembly layer.
 record InfrastructureGraph(
         OrderRepository orders,
         PaymentGateway payments,
         ReceiptSender receipts) {}
 
-// Phần assembly hạ tầng: tạo các dependency thuộc cùng nhóm.
+// Infrastructure assembly: builds dependencies belonging to the same group.
 final class InfrastructureAssembly {
     static InfrastructureGraph build(
             AppConfig config,
@@ -297,7 +297,7 @@ final class InfrastructureAssembly {
     }
 }
 
-// Phần assembly ứng dụng: gắn adapter với use case.
+// Application assembly: connects adapters to the use case.
 final class ApplicationAssembly {
     static CheckoutService build(
             AppConfig config,
@@ -312,7 +312,7 @@ final class ApplicationAssembly {
     }
 }
 
-// Runtime nắm quyền sở hữu tài nguyên được tạo khi bootstrap.
+// Runtime holds ownership of resources created during bootstrap.
 record AppRuntime(
         CheckoutService checkout,
         LocalAuditTrail audit) implements AutoCloseable {
@@ -322,7 +322,7 @@ record AppRuntime(
     }
 }
 
-// Composition root: giữ cái nhìn tổng thể về quá trình lắp ghép.
+// Composition root: maintains an overall view of the assembly process.
 public class Main {
     static AppRuntime assemble(AppConfig config) {
         Objects.requireNonNull(config, "config");
@@ -338,14 +338,14 @@ public class Main {
 
             return new AppRuntime(checkout, audit);
         } catch (RuntimeException | Error failure) {
-            // Nếu bootstrap lỗi, không để tài nguyên vừa tạo bị bỏ quên.
+            // If bootstrap fails, do not leave newly created resources behind.
             audit.close();
             throw failure;
         }
     }
 
     public static void main(String[] args) {
-        AppConfig config = new AppConfig("BIEN_NHAN", 500_000);
+        AppConfig config = new AppConfig("RECEIPT", 500_000);
 
         try (AppRuntime runtime = assemble(config)) {
             runtime.checkout().checkout(new Order("ORD-01", 125_000));
@@ -354,77 +354,77 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java
 java Main
 ~~~
 
-Đầu ra minh họa (phần thời gian trong mã biên nhận thay đổi theo lúc chạy):
+Sample output (the timestamp in the receipt code varies with execution time):
 
 ~~~text
 AUDIT: Simulated charge for ORD-01
-BIEN_NHAN: ORD-01 / DEMO-ORD-01-<epoch-second>
+RECEIPT: ORD-01 / DEMO-ORD-01-<epoch-second>
 AUDIT CLOSED
 ~~~
 
-Trong bài này, `LocalAuditTrail` chỉ in ra console và trạng thái đóng để dễ quan sát lifecycle. Hệ thống thực tế có thể sở hữu file writer, HTTP client, thread pool hoặc connection pool; cần chính sách đóng riêng cho từng loại tài nguyên.
+In this lesson, `LocalAuditTrail` merely prints to the console and tracks closed state so lifecycle is easy to observe. Real systems may own file writers, HTTP clients, thread pools, or connection pools; each resource type needs its own closing policy.
 
-### Vì sao thiết kế này dễ mở rộng hơn?
+### Why is this design easier to extend?
 
-**Main** chỉ trình bày luồng tổng quát: có cấu hình, có tài nguyên audit, tạo đồ thị hạ tầng, tạo use case và đưa nó vào runtime. **InfrastructureAssembly** tập trung logic tạo adapter. **ApplicationAssembly** tập trung nối adapter với các chính sách/use case. `CheckoutService` vẫn chỉ biết các interface `OrderRepository`, `PaymentGateway`, `ReceiptSender` và `AmountRule`.
+**Main** simply presents the high-level flow: obtain config, acquire audit resource, build infrastructure graph, build use case, and place it into runtime. **InfrastructureAssembly** centralizes adapter creation. **ApplicationAssembly** centralizes wiring adapters to policies/use cases. `CheckoutService` still knows only the `OrderRepository`, `PaymentGateway`, `ReceiptSender`, and `AmountRule` interfaces.
 
-Giả sử sau này có `HttpPaymentGateway` phụ thuộc thêm HTTP client và timeout. Thay đổi thuộc về phần xây dựng payment adapter và các cấu hình liên quan. Nếu hợp đồng `PaymentGateway` không đổi, logic `CheckoutService` không cần biết HTTP client được tạo thế nào.
+Suppose later there is an `HttpPaymentGateway` needing an HTTP client and timeout. The change stays within building the payment adapter and its related configuration. As long as the `PaymentGateway` contract does not change, `CheckoutService` logic does not need to know how the HTTP client is created.
 
-Điều này minh họa **Dependency Inversion Principle (DIP)**: phần nghiệp vụ phụ thuộc abstraction, còn adapter và mã assembly phụ thuộc vào các kiểu cần thiết để cung cấp abstraction đó. **DI** là thao tác truyền đối tượng vào constructor. Việc tách assembly thành nhóm chỉ tổ chức lại nhiệm vụ của composition root, không tạo một tầng nghiệp vụ mới.
+This illustrates the **Dependency Inversion Principle (DIP)**: business code depends on abstractions, while adapters and assembly code depend on the types needed to provide those abstractions. **DI** is passing objects through constructors. Splitting assembly into groups merely reorganizes the composition root's job without introducing a new business layer.
 
-## 5. Cách tách nhóm lắp ghép mà không tạo “framework thu nhỏ”
+## 5. How to split wiring groups without creating a “mini-framework”
 
-Có nhiều cách tổ chức hợp lệ. Hãy chọn mức đơn giản nhất phù hợp với mức độ thay đổi thực tế.
+There are many valid ways to organize assembly. Pick the simplest level that fits the actual rate of change.
 
-| Quy mô và tình huống | Cách tổ chức | Khi nào đủ dùng? |
+| Scale and situation | Organization style | When is it enough? |
 | --- | --- | --- |
-| Ứng dụng vài dependency | Một `main` và các constructor rõ ràng | Đọc một lần hiểu được toàn đồ thị |
-| Một số đồ thị con lặp lại | Các phương thức `createStorage(...)`, `createPayment(...)` | Việc đặt tên các bước làm trình tự dễ đọc |
-| Nhiều nhóm hạ tầng và use case | `InfrastructureAssembly`, `ApplicationAssembly` hoặc factory theo nhóm | Các phần có trách nhiệm và cấu hình riêng |
-| Nhiều entry point dùng chung adapter | Hàm assembly tái sử dụng, với composition root riêng cho mỗi entry point | Tránh lặp quy tắc tạo client và xử lý lifecycle |
-| Nhiều scope, provider và rule lựa chọn triển khai | Xem xét DI container sau khi hiểu đồ thị và hợp đồng | Khối lượng wiring thủ công vượt lợi ích kiểm soát trực tiếp |
+| App with a few dependencies | One `main` and clear constructors | Reading once reveals the whole graph |
+| Some repeating subgraphs | Methods like `createStorage(...)`, `createPayment(...)` | Naming steps makes the sequence easy to read |
+| Multiple infrastructure and use case groups | `InfrastructureAssembly`, `ApplicationAssembly`, or group factories | Parts have distinct responsibilities and configs |
+| Multiple entry points sharing adapters | Reusable assembly functions with a separate composition root per entry point | Avoid duplicating client creation and lifecycle rules |
+| Many scopes, providers, and implementation selection rules | Consider a DI container after understanding graphs and contracts | Manual wiring cost outweighs direct control benefits |
 
-Một quy tắc giúp tránh quá mức: **tách theo một nhóm dependency có quan hệ thực sự**, chẳng hạn thanh toán hoặc lưu trữ, thay vì bắt buộc tạo một factory riêng cho mỗi lớp.
+A rule to avoid over-engineering: **split along genuinely related dependency groups**, such as payment or storage, rather than forcing a separate factory for every class.
 
-Các hàm assembly nên có **đầu vào tường minh**: cấu hình cần dùng, tài nguyên chia sẻ, hoặc những port đã tạo. Không nên lấy thông tin từ singleton toàn cục hoặc biến tĩnh có thể thay đổi tùy thời điểm vì như vậy chỉ chuyển sự khó hiểu sang nơi khác.
+Assembly functions should have **explicit inputs**: required configuration, shared resources, or already-created ports. Do not pull data from global singletons or static variables that can change over time, as that merely moves the confusion elsewhere.
 
-### Composition root vẫn cần là ranh giới logic rõ ràng
+### The composition root must still remain a clear logical boundary
 
-Sau khi tách mã, không nên để các service nghiệp vụ tự gọi `InfrastructureAssembly.build(...)`. Nếu điều đó xảy ra, việc tạo dependency lại chui vào code thực thi use case và phá mục tiêu IoC.
+After splitting code, do not let business services call `InfrastructureAssembly.build(...)` themselves. If that happens, dependency creation sneaks back into use-case execution code and defeats IoC.
 
-Cũng không nên tạo một `Factory.get("payment")` toàn cục để service tự tìm phụ thuộc:
+Nor should you create a global `Factory.get("payment")` for services to look up dependencies themselves:
 
 ~~~java
-// Không khuyến khích trong service nghiệp vụ.
+// Discouraged inside business services.
 PaymentGateway gateway =
         (PaymentGateway) GlobalServices.get("paymentGateway");
 ~~~
 
-Kiểu **service locator** trên khiến dependency bị ẩn khỏi constructor, dùng string key và ép kiểu, đồng thời buộc service biết cơ chế tìm dịch vụ. Khi cần thêm dependency, hãy khai báo nó qua constructor và để composition root điều chỉnh cách lắp ghép.
+That **service locator** style hides dependencies from the constructor, relies on string keys and casts, and forces the service to know the lookup mechanism. When a dependency is needed, declare it in the constructor and let the composition root adjust wiring.
 
-Factory hợp lệ vẫn có chỗ đứng: chẳng hạn một **factory được inject rõ ràng qua constructor** để tạo đối tượng có vòng đời ngắn theo dữ liệu tại thời điểm chạy. Đó là một nhu cầu khác với việc cả ứng dụng truy cập kho dịch vụ toàn cục.
+Legitimate factories still have a place: for example, an **explicitly constructor-injected factory** to create short-lived objects from runtime data. That is a different need from the entire application querying a global service store.
 
-## 6. Tổ chức cấu hình cùng với mã lắp ghép
+## 6. Organizing configuration alongside wiring code
 
-Khi có nhiều môi trường (development, test, production), logic chọn adapter và giá trị cấu hình rất dễ bị phân tán. Một cách làm sáng rõ là:
+When multiple environments exist (development, test, production), adapter selection logic and configuration values easily get scattered. A clean pattern is:
 
-1. Đọc các nguồn cấu hình ở ranh giới khởi động.
-2. Chuyển chúng sang kiểu dữ liệu có ý nghĩa, ví dụ `AppConfig` chứa giới hạn tiền dạng `long`.
-3. Xác thực giá trị bắt buộc càng sớm càng tốt.
-4. Chỉ truyền cấu hình mà phần assembly tương ứng thực sự cần.
-5. Dùng cấu hình để **chọn implementation** ở composition root, không để service tự suy đoán môi trường.
+1. Read configuration sources at the startup boundary.
+2. Parse them into meaningful types, such as `AppConfig` holding a money limit as `long`.
+3. Validate required values as early as possible.
+4. Pass only the configuration that each assembly part actually needs.
+5. Use configuration to **choose implementations** at the composition root, rather than letting services guess the environment.
 
-Ví dụ đối với hạ tầng thanh toán:
+Example for payment infrastructure:
 
 ~~~java
-// Minh họa lựa chọn ở composition root; các kiểu là giả định.
+// Illustrative selection at the composition root; types are hypothetical.
 PaymentGateway payment =
         config.useSandbox()
             ? new SandboxPaymentGateway(config.sandboxEndpoint())
@@ -432,55 +432,55 @@ PaymentGateway payment =
                     sharedHttpClient, config.productionEndpoint());
 ~~~
 
-Đoạn này không phải chương trình Java độc lập; nó diễn đạt vị trí thích hợp cho quyết định chọn adapter. Không nên đưa biểu thức lựa chọn vào `CheckoutService`, vì đó là chính sách lắp ghép theo môi trường, không phải quy tắc xử lý đơn hàng.
+This snippet is not a standalone Java program; it illustrates the proper place for adapter selection decisions. Do not put the selection expression inside `CheckoutService`, because that is an environment wiring policy, not an order-processing rule.
 
-**Tránh biến cấu hình thành dependency “vạn năng”.** Nếu một adapter chỉ cần timeout, truyền thẳng giá trị hoặc cấu hình chuyên biệt của adapter có thể rõ hơn việc truyền `AppConfig` khổng lồ, khiến adapter được quyền đọc hàng chục thông số không liên quan.
+**Avoid turning config into a “god dependency.”** If an adapter only needs a timeout, passing the value directly or an adapter-specific config can be cleaner than passing a huge `AppConfig` that grants the adapter access to dozens of unrelated settings.
 
-### Kiểm tra đồ thị trước khi phục vụ yêu cầu
+### Verifying the graph before serving requests
 
-Một composition root nên phát hiện sớm những lỗi có thể xác định lúc khởi động:
+A composition root should catch errors determinable at startup early:
 
-- Cấu hình bắt buộc rỗng hoặc ngoài khoảng hợp lệ.
-- Thiếu triển khai cho một dependency bắt buộc.
-- Vòng phụ thuộc trong constructor hoặc nhánh khởi tạo không thể hoàn tất.
-- Tài nguyên chia sẻ được cấp không tương thích với vòng đời của bên sử dụng.
-- Adapter không khởi tạo được do cấu hình sai.
+- Required config is blank or out of valid range.
+- Missing implementation for a required dependency.
+- Constructor dependency cycles or initialization branches that cannot complete.
+- Shared resource provided is incompatible with the consumer's lifecycle.
+- Adapter fails to construct due to bad configuration.
 
-Không cần chủ động kết nối tới mọi hệ thống ngoài ngay lúc bootstrap trong mọi ứng dụng. Quyết định kiểm tra kết nối sớm hay trễ phụ thuộc yêu cầu availability và vận hành. Tuy nhiên, các bất biến có thể kiểm tra bằng Java thuần như `null`, giá trị sai và thiếu cấu hình nên được xử lý trước khi trả object graph cho luồng nghiệp vụ.
+Not every application must proactively connect to every external system during bootstrap. Deciding between eager and lazy connectivity checks depends on availability and operational needs. However, invariants verifiable in plain Java such as `null`, invalid values, and missing config should be checked before handing the object graph over to business flows.
 
-## 7. Scope và vòng đời trở nên quan trọng khi đồ thị lớn
+## 7. Scope and lifecycle grow critical when the graph scales
 
-Một trong những lý do mạnh nhất để tổ chức lại wiring là **không còn biết đối tượng nào sống bao lâu**.
+One of the strongest reasons to reorganize wiring is **losing track of how long each object lives**.
 
-| Scope | Ví dụ | Rủi ro khi lắp nhầm |
+| Scope | Example | Risk when miswired |
 | --- | --- | --- |
-| **Dùng chung toàn ứng dụng** | Client không giữ trạng thái request, bộ cấu hình bất biến | Nếu không an toàn đa luồng, các request có thể ảnh hưởng nhau |
-| **Mỗi request** | Thông tin xác thực hoặc trạng thái chỉ của một lần gọi | Nếu inject vào singleton, dữ liệu request có thể bị giữ quá lâu |
-| **Mỗi tác vụ** | Bộ tích lũy kết quả cho một công việc | Nếu chia sẻ vô tình, các tác vụ ghi vào trạng thái của nhau |
-| **Tài nguyên cần đóng** | Writer, pool, client, scheduler | Nếu không có owner rõ ràng, dễ rò hoặc đóng quá sớm |
+| **Application-wide** | Request-stateless clients, immutable config | If not thread-safe, requests can interfere with one another |
+| **Per request** | Auth info or state for a single call | If injected into a singleton, request data can be retained too long |
+| **Per task** | Result accumulator for a single job | If accidentally shared, tasks write into each other's state |
+| **Closeable resources** | Writers, pools, clients, schedulers | Without a clear owner, easily leaked or closed prematurely |
 
-Trong ví dụ chạy được, `Main.assemble` tạo một `LocalAuditTrail`, dùng nó để dựng payment adapter và trả về `AppRuntime` nắm quyền đóng. `CheckoutService` được truyền gateway để sử dụng nhưng không chịu trách nhiệm gọi `audit.close()`.
+In the runnable example, `Main.assemble` creates one `LocalAuditTrail`, uses it to build the payment adapter, and returns `AppRuntime` holding closing authority. `CheckoutService` is given the gateway to use, yet is not responsible for calling `audit.close()`.
 
-Nếu bootstrap gặp lỗi sau khi tài nguyên được tạo, nhánh `catch` đóng tài nguyên trước khi ném lại lỗi. Trong ứng dụng nhiều tài nguyên, có thể dùng một cấu trúc quản lý thứ tự đóng ngược với thứ tự tạo, hoặc các lớp `AutoCloseable` được kết hợp có chủ đích. Không nên tạo tài nguyên rồi bỏ quên khi một constructor phía sau ném exception.
+If bootstrap encounters an error after a resource is created, the `catch` block closes the resource before rethrowing. In applications with many resources, you can use a structure managing closing in reverse order of creation, or intentionally composed `AutoCloseable` classes. Never create a resource and abandon it when a subsequent constructor throws an exception.
 
-**Không phải cứ object được inject là nên dùng chung.** Ví dụ `InMemoryOrderRepository` trong bài giữ `HashMap`; chương trình console minh họa chạy tuần tự, nhưng chưa thiết kế an toàn cho server đa luồng. Composition root phải chọn implementation và scope tương thích với cách đối tượng sẽ được sử dụng.
+**Not every injected object should be shared.** For instance, `InMemoryOrderRepository` in the lesson holds a `HashMap`; the illustrative console program runs sequentially, yet is not designed safe for a multithreaded server. The composition root must pick implementations and scopes compatible with how objects will be used.
 
-### Cẩn thận với phụ thuộc vòng đời ngắn trong đối tượng sống lâu
+### Beware short-lived dependencies inside long-lived objects
 
-Giả sử một service singleton giữ `RequestContext` của một request trong field. Khi request kết thúc, object đó có thể vẫn giữ thông tin cũ hoặc dùng nhầm request. Thay vì dùng `new RequestContext()` bên trong service để vá lỗi, hãy thiết kế ranh giới đúng: truyền `RequestContext` vào từng phương thức khi đó là dữ liệu của lời gọi, hoặc inject một factory/provider rõ ràng khi cần tạo đối tượng theo scope.
+Suppose a singleton service stores a single request's `RequestContext` in a field. Once the request finishes, that object may still hold stale data or serve the wrong request. Instead of calling `new RequestContext()` inside the service as a workaround, design the right boundary: pass `RequestContext` into each method when it is per-call data, or inject an explicit factory/provider when scoped object creation is needed.
 
-Một DI container có thể hỗ trợ các scope này, nhưng việc container tự lắp ghép **không tự bảo đảm** rằng lựa chọn scope đã đúng về mặt nghiệp vụ hay an toàn luồng.
+A DI container can assist with these scopes, yet automatic wiring by a container **does not guarantee** that the chosen scope is valid for business logic or thread safety.
 
-## 8. Kiểm thử với các điểm thay thế tường minh
+## 8. Testing with explicit substitution points
 
-Khi tách assembly, chúng ta muốn giữ hai khả năng kiểm thử độc lập:
+When splitting assembly, we want to preserve two independent testing capabilities:
 
-- **Kiểm thử nghiệp vụ:** tạo service với fake, không khởi động network, database hoặc cả application runtime.
-- **Kiểm tra lắp ghép:** bảo đảm entry point tạo được đồ thị dự kiến và tài nguyên được quản lý đúng. Đây có thể là một smoke test hoặc integration test khi cần.
+- **Business tests:** instantiate services with fakes, without starting networks, databases, or the full application runtime.
+- **Wiring checks:** ensure entry points build the expected graph and resources are managed properly. This can be a smoke test or integration test where appropriate.
 
-Trong ví dụ, `ApplicationAssembly.build` nhận `InfrastructureGraph` chứa các interface. Ta có thể cấp fake mà không cần dựng `LocalAuditTrail` hay dùng `InfrastructureAssembly`.
+In the example, `ApplicationAssembly.build` takes `InfrastructureGraph` containing interfaces. We can supply fakes without creating `LocalAuditTrail` or calling `InfrastructureAssembly`.
 
-Lưu đoạn sau vào `CheckoutWiringTest.java` cùng thư mục với `Main.java`:
+Save the following into `CheckoutWiringTest.java` in the same directory as `Main.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -535,98 +535,98 @@ public class CheckoutWiringTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac Main.java CheckoutWiringTest.java
 java CheckoutWiringTest
 ~~~
 
-Kết quả dự kiến: `PASS`.
+Expected output: `PASS`.
 
-Phép thử xác minh service gọi ba collaborator đúng thứ tự và không thực hiện tác dụng phụ khi số tiền vượt giới hạn. **Đây là test nghiệp vụ với fake**, không chứng minh rằng gateway, database hoặc runtime thật hoạt động đúng.
+The test verifies that the service invokes its three collaborators in the right order and triggers no side effects when the amount exceeds the limit. **This is a business test using fakes**, not proof that real gateways, databases, or runtime work properly.
 
-Ở mức smoke test wiring, một cách khác là gọi `Main.assemble(config)` trong `try-with-resources`, xác minh `AppRuntime` có service sử dụng được và kiểm tra hành vi đóng tài nguyên theo nhu cầu. Test này không cần lặp lại mọi quy tắc nghiệp vụ đã được kiểm tra bằng fake.
+At the wiring smoke-test level, another option is calling `Main.assemble(config)` inside `try-with-resources`, verifying `AppRuntime` has a usable service, and testing resource closing behavior as needed. That test does not need to repeat every business rule already tested with fakes.
 
-## 9. Những thay đổi dễ làm đồ thị phức tạp trở lại
+## 9. Changes that easily make the graph complex again
 
-### 9.1. Vòng phụ thuộc giữa hai service
+### 9.1. Dependency cycle between two services
 
 ~~~text
 OrderService -> PaymentService -> OrderService
 ~~~
 
-Nếu hai service đều yêu cầu nhau trong constructor, composition root không có trình tự xây dựng đơn giản. Dùng setter/field injection sau khi tạo có thể che giấu một đối tượng đang ở trạng thái chưa sẵn sàng.
+If two services require each other in their constructors, the composition root has no straightforward build sequence. Using setter/field injection after creation can conceal an object in an unready state.
 
-Hướng giải quyết thường là xem lại trách nhiệm: trích xuất một hợp đồng nhỏ hơn, chuyển việc điều phối lên một use case cấp trên hoặc đưa dữ liệu cần thiết qua phương thức. Đừng tự động chọn “inject sau” chỉ để làm đồ thị biên dịch.
+The usual fix is to revisit responsibilities: extract a smaller contract, move coordination up into a higher-level use case, or pass needed data via method parameters. Do not automatically choose “inject later” just to make the graph compile.
 
-### 9.2. Lặp lại cùng một quyết định ở nhiều entry point
+### 9.2. Repeating the same decision across multiple entry points
 
-Nếu HTTP server và batch job đều tạo `DemoPaymentGateway` với cùng clock, audit, retry và cấu hình, hãy đưa quy tắc tạo adapter vào một assembly được gọi từ **hai composition root tương ứng**. Mỗi entry point vẫn phải quyết định vòng đời của các tài nguyên nó sở hữu.
+If both an HTTP server and a batch job build `DemoPaymentGateway` with the same clock, audit, retry, and configuration, move the adapter-building rule into an assembly called by **both respective composition roots**. Each entry point must still decide the lifecycle of the resources it owns.
 
-### 9.3. Một factory trở thành service locator
+### 9.3. A factory turning into a service locator
 
-Nếu factory vừa tạo mọi đối tượng, vừa trả về `Object` theo string key, vừa bị gọi tùy ý từ nghiệp vụ, nó làm mờ dependency. Factory tốt nên có đầu vào/đầu ra có kiểu rõ ràng và được gọi trong ranh giới lắp ghép hoặc được inject như một hợp đồng tạo đối tượng cụ thể.
+If a factory creates every object, returns `Object` by string key, and is called arbitrarily from business logic, it obscures dependencies. A good factory should have strongly typed inputs/outputs and be called at the assembly boundary or injected as a concrete object-creation contract.
 
-### 9.4. Mã khởi tạo thực thi nghiệp vụ
+### 9.4. Startup code executing business logic
 
-Composition root không nên tự thu tiền, lưu đơn hoặc quyết định điều kiện chấp nhận đơn. Trong ví dụ, `Main` có thể gọi `runtime.checkout().checkout(...)` để chạy ứng dụng console, nhưng quy tắc giới hạn tiền và thứ tự gọi collaborator vẫn nằm trong `CheckoutService`.
+The composition root should not charge payments, save orders, or decide order acceptance rules itself. In the example, `Main` may invoke `runtime.checkout().checkout(...)` to run the console app, while amount-limit rules and collaborator call ordering remain inside `CheckoutService`.
 
-### 9.5. Thêm lớp trừu tượng cho mọi toán tử `new`
+### 9.5. Adding an abstraction layer for every `new` operator
 
-Một factory chỉ bọc `return new Foo()` mà không mang quy tắc tạo hay khả năng thay thế cần thiết có thể khiến người đọc phải nhảy qua nhiều file. Hãy trích xuất khi có một **ý nghĩa lắp ghép** đáng đặt tên: nhóm tài nguyên, chính sách lựa chọn, phạm vi/vòng đời hoặc cấu hình chung.
+A factory that merely wraps `return new Foo()` without carrying creation rules or needed substitutability forces readers to jump across many files. Extract only when there is a **meaningful wiring concept** worth naming: a resource group, selection policy, scope/lifecycle, or shared configuration.
 
-## 10. Có nên chuyển sang DI container?
+## 10. Should you switch to a DI container?
 
-Mã lắp ghép lớn **không tự động đồng nghĩa phải dùng DI container**. Một chương trình dùng Java thuần và được chia assembly hợp lý vẫn có thể dễ hiểu, dễ kiểm thử và đủ tốt để vận hành.
+Large wiring code **does not automatically mean a DI container is required**. A plain Java program with sensibly split assemblies can remain easy to understand, easy to test, and perfectly sufficient in production.
 
-| Tiếp tục DI thủ công khi... | Cân nhắc DI container khi... |
+| Keep manual DI when... | Consider a DI container when... |
 | --- | --- |
-| Đồ thị đủ nhỏ hoặc có thể chia thành vài nhóm rõ ràng | Có nhiều graph, scope và quy tắc lắp ghép lặp lại |
-| Cần hiểu rõ từng bước tạo và vòng đời | Cần cơ chế thống nhất cho lifecycle, cấu hình và chọn implementation |
-| Entry point ít, thay đổi không quá thường xuyên | Nhiều entry point/plugin/module cùng cần quy tắc lắp ghép phức tạp |
-| Test tạo collaborator bằng constructor rất đơn giản | Chi phí viết wiring thủ công đang chiếm nhiều thời gian bảo trì |
-| Không muốn đưa phụ thuộc framework vào bootstrap | Nhóm đã có DI container phù hợp và quy tắc vận hành rõ ràng |
+| The graph is small enough or splits cleanly into clear groups | There are many graphs, scopes, and repetitive wiring rules |
+| Step-by-step creation and lifecycle need to stay crystal clear | You need a unified mechanism for lifecycle, configuration, and implementation selection |
+| Entry points are few and change infrequently | Multiple entry points/plugins/modules share complex wiring rules |
+| Tests construct collaborators via constructors trivially | Writing manual wiring takes significant maintenance effort |
+| You prefer avoiding framework dependencies in bootstrap | The team already uses a suitable DI container with clear operational practices |
 
-Container có thể cung cấp registration, resolution, scope và lifecycle, nhưng **không thiết kế hợp đồng nghiệp vụ thay bạn**. Một service đang phụ thuộc trực tiếp vào lớp triển khai cụ thể vẫn ghép nối chặt dù được container tạo ra. Container cũng không tự xử lý vòng phụ thuộc không hợp lý, tính nhất quán giao dịch hoặc an toàn luồng.
+A container can provide registration, resolution, scope, and lifecycle, yet **it does not design business contracts for you**. A service directly coupled to concrete implementation classes remains tightly coupled even when instantiated by a container. Nor can a container automatically fix flawed dependency cycles, transaction consistency, or thread safety.
 
-Một hướng chuyển đổi an toàn là giữ các **constructor tường minh** và các **interface nghiệp vụ**, sau đó thay phần wiring tại composition root bằng cấu hình của container. Khi đó những bài unit test dùng Java thuần và fake vẫn có thể tiếp tục hoạt động.
+A safe migration path is keeping **explicit constructors** and **business interfaces**, then replacing the wiring portion at the composition root with container configuration. That way, plain Java unit tests with fakes continue to run cleanly.
 
-## 11. Quy trình refactor từ một `main` quá dài
+## 11. Workflow for refactoring from an overly long `main`
 
-1. **Vẽ đồ thị phụ thuộc hiện tại.** Ghi lại các đối tượng, các cạnh “cần dependency”, nguồn cấu hình và những đối tượng dùng chung.
-2. **Tách mã nghiệp vụ bị đặt nhầm ở bootstrap.** Đưa các quy tắc và hành vi use case về lớp nghiệp vụ; giữ mã bootstrap để chọn và nối đối tượng.
-3. **Xác định ownership và scope.** Đánh dấu những tài nguyên cần đóng, những đối tượng dùng chung và những object chỉ nên sống trong request/tác vụ.
-4. **Đặt tên cho các đồ thị con.** Trích xuất một vài hàm assembly theo nhóm trách nhiệm có ý nghĩa, chẳng hạn `buildPaymentInfrastructure(...)` hoặc `buildOrderApplication(...)`.
-5. **Truyền đầu vào rõ ràng.** Cấp typed config, interface hoặc shared resources qua tham số; tránh truy cập registry toàn cục, cấu hình ngầm hoặc mutable singleton.
-6. **Giữ entry point đọc được.** Từ `main`, người đọc nên thấy được thứ tự tạo các nhóm, cách nối chúng và đối tượng nào được chạy/đóng.
-7. **Kiểm thử theo ranh giới.** Test service với fake; xác minh các lựa chọn wiring và lifecycle quan trọng bằng smoke/integration test thích hợp.
-8. **Đánh giá lại mức độ phức tạp.** Nếu lắp ghép vẫn chiếm nhiều công sức, xem xét container dựa trên nhu cầu thực tế về scope, lifecycle và registration.
+1. **Draw the current dependency graph.** Note objects, “needs dependency” edges, configuration sources, and shared objects.
+2. **Pull misplaced business code out of bootstrap.** Move business rules and use-case behaviors back into business classes; keep bootstrap for selecting and connecting objects.
+3. **Identify ownership and scope.** Mark closeable resources, shared objects, and objects that should only live per request/task.
+4. **Name the subgraphs.** Extract a few assembly functions around meaningful responsibility groups, such as `buildPaymentInfrastructure(...)` or `buildOrderApplication(...)`.
+5. **Pass explicit inputs.** Supply typed config, interfaces, or shared resources via parameters; avoid global registries, implicit config, or mutable singletons.
+6. **Keep the entry point readable.** From `main`, a reader should see the group creation order, how they connect, and which objects run or close.
+7. **Test by boundary.** Test services with fakes; verify key wiring choices and lifecycles with appropriate smoke/integration tests.
+8. **Reassess complexity.** If wiring still consumes significant effort, evaluate a container based on actual needs for scope, lifecycle, and registration.
 
-Đừng chỉ đo số dòng trước và sau refactor. Một kết quả tốt còn phải giúp giảm số nơi cần sửa khi đổi adapter, làm rõ quyền sở hữu tài nguyên và giữ được khả năng test use case độc lập.
+Do not measure only line counts before and after refactoring. A good outcome should also reduce the number of places needing edits when swapping an adapter, clarify resource ownership, and preserve independent testing of use cases.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**Tình huống A:** Một ứng dụng có 40 dependency nhưng toàn bộ được tạo tại một bootstrap dễ đọc, không trùng lặp, và tài nguyên được đóng đúng. Có bắt buộc chuyển sang container?
+**Scenario A:** An application has 40 dependencies, yet all are constructed in one readable bootstrap with no duplication, and resources close properly. Is switching to a container mandatory?
 
-**Không.** Quy mô là một tín hiệu quan sát; nếu code vẫn rõ ràng, test độc lập được và thay đổi không gây rủi ro đáng kể, DI thủ công vẫn là lựa chọn hợp lệ.
+**No.** Size is merely an observation signal; if the code stays clear, independently testable, and low-risk to change, manual DI remains a valid choice.
 
-**Tình huống B:** Sau khi chia assembly, `CheckoutService` tự gọi `InfrastructureAssembly.build(...)` khi xử lý request. Cách tách đã đạt mục tiêu chưa?
+**Scenario B:** After splitting assembly, `CheckoutService` calls `InfrastructureAssembly.build(...)` itself when handling a request. Has the split achieved its goal?
 
-**Chưa.** Service nghiệp vụ lại phải biết cách dựng dependency. Hãy tạo dependency tại composition root và truyền qua constructor hoặc một factory có hợp đồng rõ ràng nếu cần tạo theo mỗi yêu cầu.
+**No.** The business service once again knows how to build dependencies. Create dependencies at the composition root and pass them via the constructor, or inject an explicitly contracted factory if per-request creation is needed.
 
-**Tình huống C:** `ApplicationAssembly` tạo một đối tượng dùng chung chứa trạng thái của request gần nhất và đưa nó cho mọi `CheckoutService`. Điều gì cần xét lại?
+**Scenario C:** `ApplicationAssembly` creates a shared object holding the latest request's state and passes it to every `CheckoutService`. What needs re-examining?
 
-Cần xem **scope** và **an toàn đa luồng**. Nếu trạng thái thuộc từng request, không nên chia sẻ một instance trên tất cả request. Phải xác định ranh giới chứa trạng thái hoặc cơ chế cấp đối tượng phù hợp.
+Examine **scope** and **thread safety**. If state belongs to individual requests, do not share one instance across all requests. Define an appropriate state boundary or object-provisioning mechanism.
 
-**Tình huống D:** `HttpClient` được tạo ở composition root rồi truyền cho nhiều adapter. Adapter đầu tiên tự gọi `close()` sau khi xử lý yêu cầu. Có vấn đề gì?
+**Scenario D:** An `HttpClient` is created at the composition root and passed to multiple adapters. The first adapter calls `close()` after handling a request. Is there a problem?
 
-**Có thể có.** Nếu client thuộc sở hữu của application runtime và được dùng chung, adapter tiêu thụ không nên tự đóng nó. Quy tắc sở hữu và kết thúc vòng đời cần được thể hiện tại nơi lắp ghép.
+**Likely yes.** If the client is owned by the application runtime and shared, a consuming adapter should not close it unilaterally. Ownership and end-of-lifecycle rules must be enforced at the wiring level.
 
-**Tình huống E:** Một nhóm thấy phải tạo rất nhiều factory nhỏ, mỗi factory chỉ một dòng `new`, nhưng các use case vẫn import trực tiếp adapter kỹ thuật. Nên sửa gì trước?
+**Scenario E:** A team finds itself creating dozens of tiny factories, each wrapping a single `new`, while use cases still directly import technical adapters. What should be fixed first?
 
-Hãy xem lại **hướng phụ thuộc** và các hợp đồng use case cần. Việc bọc toán tử `new` trong factory không tự giải quyết ghép nối với hạ tầng hay làm rõ trách nhiệm.
+Revisit **dependency direction** and the contracts the use cases need. Wrapping `new` inside factories does not by itself resolve infrastructure coupling or clarify responsibilities.
 
-## Ghi nhớ
+## Key Takeaways
 
-Giới hạn quan trọng của **DI thủ công** xuất hiện khi **mã lắp ghép khó hiểu, khó thay đổi, khó kiểm tra hoặc khó quản lý vòng đời**. Giữ composition root làm ranh giới logic, chia các đồ thị con theo trách nhiệm, truyền typed config và dependency qua constructor, đồng thời xác định rõ ai tạo và đóng tài nguyên. Khi các quy tắc scope, cấu hình và lựa chọn triển khai ngày càng nhiều, DI container có thể giảm công sức wiring; nền tảng vẫn là những hợp đồng rõ ràng và một đồ thị đối tượng được thiết kế đúng.
+The real limit of **manual DI** appears when **wiring code becomes hard to understand, hard to change, hard to test, or hard to lifecycle-manage**. Keep the composition root as a logical boundary, split subgraphs by responsibility, pass typed config and dependencies via constructors, and explicitly define who creates and closes resources. As scope rules, configuration, and implementation choices grow, a DI container can cut wiring effort; the foundation remains clear contracts and a well-designed object graph.

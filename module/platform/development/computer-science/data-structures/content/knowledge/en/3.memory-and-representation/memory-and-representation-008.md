@@ -1,94 +1,94 @@
-# Tham chiếu treo, rò rỉ bộ nhớ và giữ tham chiếu không cần thiết
+# Dangling References, Memory Leaks, and Unnecessary Retention
 
-Xóa một phần tử khỏi cấu trúc dữ liệu chưa chắc đã giải phóng được bộ nhớ của nó. Ngược lại, giải phóng một đối tượng chưa chắc đã khiến mọi con trỏ đến đối tượng đó biến mất. Hai tình huống này có vẻ đối lập nhưng đều bắt nguồn từ việc **vòng đời đối tượng, quyền sở hữu và các tham chiếu** không được quản lý nhất quán.
+Removing an element from a data structure does not guarantee its memory is freed. Conversely, freeing an object does not make every pointer to that object disappear. These two seemingly opposite situations stem from the same root cause: **object lifetimes, ownership, and references** not being managed consistently.
 
-Bài học thuộc chương **Bộ nhớ và biểu diễn** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Khi xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, ta cần hiểu cách mỗi cấu trúc giữ tham chiếu, xác định bất biến về quyền sở hữu và đánh giá chi phí bộ nhớ bên cạnh thời gian của các thao tác. Nội dung tập trung vào ba vấn đề thường gặp: **tham chiếu treo** (*dangling reference/pointer*), **rò rỉ bộ nhớ** (*memory leak*) và **giữ tham chiếu không cần thiết** (*unnecessary retention*, đôi khi gọi là *memory loitering*).
+This lesson belongs to the **Memory and Representation** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. While building foundations in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, we need to understand how each structure holds references, establish ownership invariants, and evaluate memory costs alongside operation time. The content focuses on three common issues: **dangling references/pointers**, **memory leaks**, and **unnecessary retention** (sometimes called *memory loitering*).
 
-## 1. Hai khái niệm nền tảng: vòng đời và khả năng truy cập
+## 1. Two Foundational Concepts: Lifetime and Reachability
 
-Trước khi chẩn đoán lỗi bộ nhớ, cần phân biệt:
+Before diagnosing memory bugs, distinguish:
 
-- **Vòng đời (*lifetime*) của đối tượng:** khoảng thời gian đối tượng còn tồn tại hợp lệ theo mô hình ngôn ngữ/runtime. Con trỏ vẫn có thể giữ địa chỉ sau khi đối tượng hết vòng đời.
-- **Khả năng truy cập (*reachability*):** liệu có thể lần theo các tham chiếu từ một tập gốc (*roots*) đến đối tượng hay không. Roots thường gồm biến toàn cục, biến tĩnh, ngăn xếp đang hoạt động và những tham chiếu được runtime quản lý; chi tiết tùy môi trường.
-- **Quyền sở hữu (*ownership*):** thành phần nào chịu trách nhiệm quản lý vòng đời hoặc giải phóng tài nguyên. Đây có thể là quy tắc do chương trình đặt ra, hoặc được ngôn ngữ/kiểu dữ liệu hỗ trợ.
-- **Mức độ còn cần thiết (*usefulness*):** ứng dụng có thực sự còn cần đối tượng hay không. Một đối tượng có thể **vẫn truy cập được nhưng không còn hữu ích**.
+- **Object lifetime:** the duration during which an object exists validly according to the language/runtime model. A pointer can still retain an address after the object's lifetime ends.
+- **Reachability:** whether references can be followed from a set of *roots* to the object. Roots typically include global variables, static variables, active call stacks, and runtime-managed references; details depend on the environment.
+- **Ownership:** which component is responsible for managing lifetime or freeing resources. This may be a program convention or supported by language/data types.
+- **Usefulness:** whether the application actually still needs the object. An object can be **reachable yet no longer useful**.
 
-Ví dụ về đồ thị tham chiếu trong một chương trình có garbage collector (GC):
+Example of a reference graph in a garbage-collected (GC) program:
 
 ```text
 GC root
    │
    ▼
-cache ───────► entry A ─────► payload lớn
+cache ───────► entry A ─────► large payload
    │
    └─────────► entry B
 
-temporary ──► result C    (khi temporary hết hiệu lực và
-                           không có tham chiếu khác, C có thể
-                           trở thành đối tượng không truy cập được)
+temporary ──► result C    (when temporary goes out of scope and
+                           no other references remain, C can
+                           become unreachable)
 ```
 
-GC thường xác định đối tượng nào **không còn truy cập được từ roots** để thu hồi; nó không thể tự biết `entry A` đã hết giá trị nghiệp vụ trong khi `cache` vẫn giữ tham chiếu mạnh. Ngược lại, trong C/C++ dùng cấp phát thủ công, việc còn giữ địa chỉ trong biến không chứng minh rằng đối tượng ở địa chỉ đó vẫn sống.
+A GC typically identifies which objects are **no longer reachable from roots** to reclaim; it cannot automatically know that `entry A` has lost domain value while `cache` still holds a strong reference. Conversely, in C/C++ with manual allocation, still holding an address in a variable does not prove the object at that address is still alive.
 
-### 1.1. Ba loại sự cố khác nhau
+### 1.1. Three Distinct Failure Modes
 
-| Tình huống | Trạng thái đối tượng | Trạng thái tham chiếu | Hệ quả chính |
+| Situation | Object State | Reference State | Main Consequence |
 | --- | --- | --- | --- |
-| **Tham chiếu treo** (*dangling*) | Đối tượng đã hết vòng đời hoặc vùng nhớ không còn hợp lệ | Vẫn còn con trỏ/tham chiếu cũ trỏ đến nó | Đọc/ghi qua tham chiếu có thể gây *use-after-free*, hành vi không xác định trong C/C++ |
-| **Rò rỉ bộ nhớ không được quản lý** (*leak*) | Vùng nhớ đã cấp phát vẫn chưa được giải phóng | Có thể đã mất mọi cách hợp lệ để giải phóng vùng nhớ | Bộ nhớ/tài nguyên tích lũy qua thời gian |
-| **Giữ tham chiếu không cần thiết** (*retention*) | Đối tượng vẫn tồn tại và còn truy cập được | Một hoặc nhiều tham chiếu mạnh vẫn giữ nó | GC không thể thu hồi dù chương trình không còn cần dùng |
+| **Dangling reference** (*dangling*) | Object lifetime has ended or memory is no longer valid | Old pointer/reference still points to it | Reading/writing via the reference can cause *use-after-free*, undefined behavior in C/C++ |
+| **Unmanaged memory leak** (*leak*) | Allocated memory remains unfreed | All valid means to free the memory may have been lost | Memory/resources accumulate over time |
+| **Unnecessary retention** (*retention*) | Object remains alive and reachable | One or more strong references still hold it | GC cannot reclaim it even though the program no longer needs it |
 
-**Một chương trình có thể đồng thời gặp nhiều loại sự cố.** Ví dụ, một nút danh sách đã bị xóa khỏi cấu trúc nhưng đối tượng khác vẫn giữ con trỏ treo tới nút đã `free`; ở nơi khác, một cache giữ tất cả kết quả cũ không có giới hạn.
+**A single program can suffer from multiple issues simultaneously.** For example, a list node is removed from the structure while another object holds a dangling pointer to the freed node; elsewhere, a cache retains all historical results unboundedly.
 
-### 1.2. Không phải mọi bộ nhớ còn dùng đều là “leak”
+### 1.2. Not All Used Memory Is a “Leak”
 
-**Cấp phát hợp lệ và còn cần thiết** không phải rò rỉ. Bộ nhớ dùng cho dữ liệu người dùng đang truy cập, hàng chờ hiện tại, bộ chỉ mục cần thiết hay cache được kiểm soát có thể hoàn toàn hợp lý. Ngay cả khi một đối tượng đã được thu hồi, hệ điều hành cũng không nhất thiết nhận lại bộ nhớ ngay vì allocator hoặc runtime có thể giữ vùng nhớ dự trữ để tái sử dụng.
+**Valid and still-needed allocations** are not leaks. Memory used for active user data, current pending queues, necessary indices, or bounded caches can be completely legitimate. Even after an object is reclaimed, the operating system does not necessarily regain memory immediately because the allocator or runtime may retain reserve pools for reuse.
 
-Vì vậy cần hỏi ba câu: **đối tượng còn sống hợp lệ không, có ai còn trỏ đến nó không, và ứng dụng có còn cần nó không?** Ba câu trả lời dẫn tới ba cách xử lý khác nhau.
+Thus, ask three questions: **is the object still validly alive, does anything still point to it, and does the application still need it?** Three answers lead to three different remedies.
 
-## 2. Tham chiếu treo và use-after-free
+## 2. Dangling References and Use-After-Free
 
-**Tham chiếu treo** là con trỏ hoặc tham chiếu không còn chỉ đến một đối tượng còn sống hợp lệ. Lỗi nguy hiểm thường xảy ra khi chương trình **truy cập qua** tham chiếu đó: *use-after-free* (dùng sau giải phóng) hoặc *use-after-scope* (dùng sau khi phạm vi tồn tại kết thúc).
+A **dangling reference** is a pointer or reference that no longer points to a valid live object. Severe bugs usually occur when the program **accesses through** that reference: *use-after-free* or *use-after-scope* (using after storage scope ends).
 
-### 2.1. Ví dụ: giải phóng nhưng vẫn giữ con trỏ
+### 2.1. Example: Freeing While Retaining a Pointer
 
-Đoạn C++ sau **cố ý mô tả lỗi**, không nên thực thi dòng truy cập đã chú thích:
+The following C++ snippet **intentionally illustrates a bug**; do not execute the commented access line:
 
 ```cpp
 int* p = new int(42);
-int* alias = p;             // Hai con trỏ cùng trỏ một đối tượng
+int* alias = p;             // Two pointers point to one object
 
-delete p;                   // Vòng đời đối tượng đã kết thúc
-p = nullptr;                // Chỉ xóa khả năng truy cập qua p
+delete p;                   // Object lifetime has ended
+p = nullptr;                // Only clears access via p
 
-// int x = *alias;           // SAI: alias vẫn là con trỏ treo; UB
+// int x = *alias;           // WRONG: alias is still a dangling pointer; UB
 ```
 
-`delete` không tự đặt tất cả con trỏ bí danh (*aliases*) thành `nullptr`. Địa chỉ có thể trông vẫn “đúng”, nhưng vùng nhớ đó đã được trả lại cho bộ cấp phát và có thể được tái sử dụng. Trong C/C++, truy cập đối tượng đã hết vòng đời theo cách này có **hành vi không xác định** (*undefined behavior, UB*): có thể cho ra giá trị sai, làm hỏng dữ liệu, gây crash hoặc biểu hiện thất thường.
+`delete` does not automatically set all alias pointers (*aliases*) to `nullptr`. The address may still look “valid,” yet that memory has been returned to the allocator and may be reused. In C/C++, accessing an expired object this way causes **undefined behavior (UB)**: wrong values, data corruption, crashes, or erratic symptoms.
 
-Đặt **một** con trỏ thành `nullptr` chỉ ngăn lỗi qua đúng biến đó; không giải quyết các alias còn tồn tại. Việc kiểm tra `p != nullptr` cũng không chứng minh đối tượng còn sống.
+Setting **one** pointer to `nullptr` only prevents bugs via that variable; it does not resolve remaining aliases. Checking `p != nullptr` also does not prove the object is alive.
 
-### 2.2. Ví dụ: trả về địa chỉ biến cục bộ
+### 2.2. Example: Returning the Address of a Local Variable
 
 ```cpp
 int* wrong() {
     int local = 7;
-    return &local;          // SAI: local hết vòng đời khi hàm kết thúc
+    return &local;          // WRONG: local expires when function returns
 }
 
 int correct() {
     int local = 7;
-    return local;           // Đúng: trả về giá trị
+    return local;           // Correct: returns value
 }
 ```
 
-Con trỏ trả về từ `wrong()` không thể được dùng hợp lệ sau khi hàm kết thúc. Cảnh báo từ compiler về việc trả về địa chỉ biến cục bộ là tín hiệu cần sửa thiết kế, không phải lỗi có thể bỏ qua nếu “chạy thử thấy ổn”.
+The pointer returned from `wrong()` cannot be validly used after the function returns. Compiler warnings about returning a local variable's address are signals to fix the design, not bugs to ignore because “it happened to run fine.”
 
-Nếu cần chia sẻ dữ liệu lâu hơn phạm vi hàm, có thể trả về **giá trị**, dùng một đối tượng có chủ sở hữu rõ ràng hoặc chuyển quyền sở hữu bằng kiểu phù hợp, thay vì trả về địa chỉ của biến sắp hết vòng đời.
+To share data beyond function scope, return by **value**, use an object with a clear owner, or transfer ownership via an appropriate type, rather than returning the address of an expiring variable.
 
-### 2.3. Tham chiếu bị vô hiệu hóa khi mảng động di chuyển
+### 2.3. References Invalidated When a Dynamic Array Relocates
 
-Trong C++, `std::vector` có thể phải chuyển vùng lưu trữ khi mở rộng. Con trỏ, tham chiếu và iterator trỏ vào vùng cũ sẽ bị **vô hiệu hóa** nếu vùng lưu trữ được tái cấp phát.
+In C++, `std::vector` may relocate storage when growing. Pointers, references, and iterators pointing into the old region are **invalidated** if storage is reallocated.
 
 ```cpp
 #include <vector>
@@ -96,29 +96,29 @@ Trong C++, `std::vector` có thể phải chuyển vùng lưu trữ khi mở r�
 std::vector<int> values{10, 20};
 int* old_first = &values[0];
 
-values.reserve(values.capacity() + 1); // Buộc cấp phát lại
+values.reserve(values.capacity() + 1); // Forces reallocation
 
-// int x = *old_first;                    // SAI: con trỏ đã mất hiệu lực
-int safe = values[0];                    // Lấy lại phần tử qua vector
+// int x = *old_first;                    // WRONG: pointer is invalidated
+int safe = values[0];                    // Re-fetches element via vector
 ```
 
-Đây là lý do nên phân biệt **vị trí logic của phần tử** với **địa chỉ vật lý đang lưu phần tử**. Truy cập bằng chỉ số hợp lệ sau khi hoàn tất thao tác cho phép tìm lại phần tử, nhưng **chỉ số cũng có thể trở nên sai về mặt logic** khi chèn/xóa làm thay đổi thứ tự. Với cấu trúc dùng ID, có thể cần cơ chế ID duy nhất hoặc phiên bản (*generation*) để tránh nhầm đối tượng mới với đối tượng đã bị xóa.
+This is why one should distinguish an **element's logical position** from the **physical address storing the element**. Accessing by valid index after completing the operation locates the element again, though **indices can also become logically stale** when insertions/deletions shift order. For ID-based structures, unique IDs or versions (*generations*) may be needed to avoid confusing a new object with a deleted one.
 
-### 2.4. Trong ngôn ngữ có GC thì sao?
+### 2.4. What About Garbage-Collected Languages?
 
-Trong môi trường thuần managed như Java, JavaScript hoặc Python thông thường, một tham chiếu mạnh tới đối tượng giúp đối tượng tiếp tục tồn tại; GC không thu hồi đối tượng khi nó còn được tham chiếu theo cơ chế quản lý của runtime. Tuy nhiên:
+In pure managed environments like standard Java, JavaScript, or Python, a strong reference to an object keeps the object alive; the GC does not reclaim an object while it remains referenced under the runtime's rules. However:
 
-- Một **weak reference** có thể không còn trỏ đến đối tượng sống; phải kiểm tra kết quả khi đọc tham chiếu yếu.
-- Các **handle tài nguyên ngoài GC** (tệp, socket, vùng nhớ native, FFI) vẫn có thể hết hiệu lực trong khi đối tượng wrapper còn tồn tại.
-- Một ID hay chỉ số cũ có thể trở thành **tham chiếu logic lỗi thời**, dù không gây lỗi bộ nhớ kiểu con trỏ treo của C/C++.
+- A **weak reference** may no longer point to a live object; check the result when reading a weak reference.
+- **Off-GC resource handles** (files, sockets, native memory, FFI) can still become invalid while the wrapper object remains alive.
+- An old ID or index can become a **logically stale reference**, even without causing C/C++-style dangling pointer memory errors.
 
-Không nên gọi mọi tham chiếu cũ trong Java/Python là “use-after-free”; cần chỉ ra chính xác đối tượng, tài nguyên hay định danh nào đã hết hiệu lực.
+Do not label every stale reference in Java/Python as “use-after-free”; identify precisely which object, resource, or identifier became invalid.
 
-## 3. Rò rỉ bộ nhớ: cấp phát rồi mất khả năng thu hồi
+## 3. Memory Leaks: Allocating Then Losing the Ability to Reclaim
 
-**Memory leak** theo nghĩa điển hình trong bộ nhớ quản lý thủ công xảy ra khi vùng nhớ đã cấp phát vẫn chiếm tài nguyên nhưng chương trình không còn đường hợp lệ để giải phóng nó.
+A **memory leak** in the classic manual-memory sense happens when allocated memory continues occupying resources while the program has lost all valid paths to free it.
 
-Ví dụ C:
+C example:
 
 ```c
 #include <stdlib.h>
@@ -128,8 +128,8 @@ void leak_example(void) {
     if (numbers == NULL) return;
 
     numbers[0] = 7;
-    // Quên free(numbers): khi hàm kết thúc, con trỏ cục bộ biến mất.
-    // Vùng heap đã cấp phát vẫn chưa được thu hồi.
+    // Forgot free(numbers): when function ends, local pointer disappears.
+    // Allocated heap region remains unreclaimed.
 }
 
 void correct_example(void) {
@@ -137,13 +137,13 @@ void correct_example(void) {
     if (numbers == NULL) return;
 
     numbers[0] = 7;
-    free(numbers);          // Kết thúc sử dụng, trả bộ nhớ đúng một lần
+    free(numbers);          // Finished using, return memory exactly once
 }
 ```
 
-Nếu `leak_example()` được gọi nhiều lần và việc cấp phát thành công, bộ nhớ rò rỉ có thể tăng theo số lần gọi. Khác với tham chiếu treo, vấn đề ở đây là **không giải phóng**, chứ không phải truy cập vào đối tượng đã bị giải phóng.
+If `leak_example()` is called repeatedly and allocations succeed, leaked memory grows with the number of calls. Unlike dangling references, the issue here is **failing to free**, not accessing an already-freed object.
 
-Một lỗi phổ biến khác là **ghi đè con trỏ sở hữu duy nhất**:
+Another common bug is **overwriting the sole owning pointer**:
 
 ```c
 #include <stdlib.h>
@@ -152,36 +152,36 @@ void overwrite_pointer_demo(void) {
     int *p = malloc(10 * sizeof *p);
     if (p == NULL) return;
 
-    // p = malloc(20 * sizeof *p); // SAI: làm mất địa chỉ vùng 10 phần tử
-    // Cần free(p) trước khi thay thế, hoặc quản lý qua chủ sở hữu khác.
+    // p = malloc(20 * sizeof *p); // WRONG: loses address of 10-element region
+    // Must free(p) before replacing, or manage via another owner.
     free(p);
 }
 ```
 
-Việc gán `p = nullptr` hoặc `p = NULL` **trước khi giải phóng**, nếu đó là con trỏ cuối cùng tới vùng nhớ được cấp phát, cũng có thể khiến vùng nhớ rò rỉ.
+Assigning `p = nullptr` or `p = NULL` **before freeing**, if it was the last pointer to the allocated memory, also leaks that memory.
 
-### 3.1. Quản lý quyền sở hữu để hạn chế leak và dangling
+### 3.1. Managing Ownership to Curb Leaks and Dangling References
 
-Trong C++, cách phổ biến là **RAII** (*Resource Acquisition Is Initialization*): tài nguyên gắn với vòng đời đối tượng chủ sở hữu, và destructor giải phóng tài nguyên khi đối tượng đó kết thúc vòng đời.
+In C++, the common pattern is **RAII** (*Resource Acquisition Is Initialization*): resources bind to an owning object's lifetime, and the destructor releases the resource when that object's lifetime ends.
 
 ```cpp
 #include <memory>
 #include <vector>
 
 void process() {
-    std::vector<int> data(100);             // Tự quản lý bộ đệm
-    auto item = std::make_unique<int>(42);  // Một chủ sở hữu rõ ràng
+    std::vector<int> data(100);             // Self-managed buffer
+    auto item = std::make_unique<int>(42);  // One clear owner
     data[0] = *item;
-} // data và item tự giải phóng tài nguyên thuộc quyền sở hữu
+} // data and item automatically release owned resources
 ```
 
-`std::unique_ptr<T>` đại diện cho quyền sở hữu độc nhất, thường thích hợp với cây hoặc cấu trúc có một chủ sở hữu rõ ràng. `std::shared_ptr<T>` cho phép chia sẻ quyền sở hữu bằng đếm tham chiếu, nhưng **không tự giải quyết mọi chu trình tham chiếu**. `std::weak_ptr<T>` phù hợp cho quan hệ quan sát hoặc back-reference không sở hữu, khi người dùng có khả năng kiểm tra đối tượng còn sống.
+`std::unique_ptr<T>` represents exclusive ownership, usually suitable for trees or structures with a single clear owner. `std::shared_ptr<T>` enables shared ownership via reference counting, yet **does not automatically resolve reference cycles**. `std::weak_ptr<T>` suits non-owning observation or back-references when callers can check whether the object is still alive.
 
-Việc chọn kiểu sở hữu phải phù hợp **bất biến của cấu trúc**, không phải cứ thay toàn bộ con trỏ bằng `shared_ptr` là an toàn và hiệu quả.
+Choosing ownership types must fit **structural invariants**, rather than blindly replacing every pointer with `shared_ptr` assuming it is safe and fast.
 
-### 3.2. Chu trình sở hữu trong cơ chế đếm tham chiếu
+### 3.2. Ownership Cycles in Reference Counting
 
-Xét hai đối tượng có `shared_ptr` trỏ vòng:
+Consider two objects holding `shared_ptr`s in a cycle:
 
 ```cpp
 #include <memory>
@@ -195,32 +195,32 @@ void make_cycle() {
     auto b = std::make_shared<Node>();
     a->other = b;
     b->other = a;
-} // a và b cục bộ hết phạm vi, nhưng các shared_ptr trong chu trình còn giữ nhau
+} // local a and b go out of scope, yet shared_ptrs in the cycle keep each other alive
 ```
 
-Sau khi hàm kết thúc, mỗi đối tượng còn được đối tượng kia sở hữu, nên bộ đếm tham chiếu không về `0`; destructor không chạy chỉ vì các biến cục bộ đã biến mất. **Bộ thu gom dựa hoàn toàn vào đếm tham chiếu không tự phát hiện và thu hồi chu trình này.**
+After the function finishes, each object remains owned by the other, so reference counts never reach `0`; destructors do not run merely because local variables vanished. **Collectors relying solely on reference counting cannot detect and reclaim such cycles automatically.**
 
-Nếu quan hệ “ngược về cha” hoặc “quan sát nút khác” không nên biểu thị quyền sở hữu, hãy dùng `weak_ptr`:
+If a “back to parent” or “observing another node” relationship should not express ownership, use `weak_ptr`:
 
 ```cpp
 struct TreeNode {
-    std::vector<std::unique_ptr<TreeNode>> children; // Cha sở hữu con
-    TreeNode* parent = nullptr;                     // Liên kết ngược không sở hữu
+    std::vector<std::unique_ptr<TreeNode>> children; // Parent owns children
+    TreeNode* parent = nullptr;                     // Non-owning back-link
 };
 ```
 
-Ở ví dụ sau, con trỏ `parent` **không sở hữu** cha. Thiết kế phải đảm bảo cha còn sống khi con sử dụng `parent`, hoặc dùng cơ chế kiểm tra vòng đời khác. Con trỏ không sở hữu giúp tránh chu trình sở hữu, nhưng tự nó **không ngăn dangling**.
+In the latter example, the `parent` pointer **does not own** the parent. The design must guarantee the parent remains alive whenever a child uses `parent`, or use another lifetime verification mechanism. Non-owning pointers avoid ownership cycles, yet by themselves **do not prevent dangling**.
 
-Ngược lại, nhiều hệ GC truy vết có thể thu hồi một nhóm đối tượng tham chiếu lẫn nhau **nếu toàn bộ nhóm không còn truy cập được từ roots**. Chu trình chỉ là leak khi cơ chế quản lý vòng đời không thu hồi được nó hoặc vẫn còn một đường tham chiếu giữ nhóm sống.
+By contrast, many tracing GCs can reclaim a group of mutually referencing objects **if the entire group is unreachable from roots**. A cycle only leaks when the lifetime mechanism cannot reclaim it or a reference path still keeps the group alive.
 
-## 4. Giữ tham chiếu không cần thiết trong chương trình có GC
+## 4. Unnecessary Retention in GC Programs
 
-Ở các ngôn ngữ dùng GC, đối tượng không còn được tham chiếu mạnh thường có thể được runtime thu hồi khi GC chạy. Nhưng nếu một biến toàn cục, cache, callback hoặc cấu trúc dữ liệu lâu sống vẫn giữ nó, GC xem đối tượng là **còn truy cập được**, bất kể logic nghiệp vụ đã không còn cần đối tượng đó.
+In GC languages, objects with no remaining strong references can generally be reclaimed when GC runs. However, if a global variable, cache, callback, or long-lived data structure still holds it, the GC considers the object **reachable**, regardless of whether business logic still needs it.
 
-### 4.1. Cache không giới hạn
+### 4.1. Unbounded Caches
 
 ```python
-# Minh họa: cache tăng theo số khóa từng gặp
+# Illustration: cache grows with the number of distinct keys seen
 cache = {}
 
 def load_profile(user_id):
@@ -229,23 +229,23 @@ def load_profile(user_id):
     return cache[user_id]
 ```
 
-Hàm trên có thể chạy đúng về chức năng, nhưng nếu `user_id` mới xuất hiện liên tục thì `cache` giữ mọi kết quả cũ. Sau `q` khóa phân biệt, bảng băm có `q` entry và bộ nhớ giữ các giá trị xấp xỉ tỷ lệ với tổng kích thước những đối tượng được cache. Không thể kết luận mọi `cache` lớn là leak; lỗi phát sinh khi **chính sách lưu giữ không phù hợp vòng đời/giới hạn hệ thống**.
+This function may work functionally, yet if new `user_id`s keep arriving, `cache` retains every old result. After `q` distinct keys, the hash table holds `q` entries and memory roughly scales with the total size of cached objects. Not every large `cache` is a leak; bugs arise when the **retention policy mismatches system lifetimes or limits**.
 
-Các chính sách thường dùng:
+Common policies:
 
-- **Dung lượng tối đa:** ví dụ chỉ giữ `C` entry và loại theo LRU/LFU. Lưu ý giới hạn **số entry** khác giới hạn **số byte** nếu mỗi giá trị có kích thước khác nhau.
-- **TTL/thời hạn hiệu lực:** hủy hoặc làm mới dữ liệu sau một khoảng thời gian phù hợp nghiệp vụ.
-- **Xóa theo sự kiện:** xóa khi tài khoản, phiên hoặc tác vụ kết thúc.
-- **Weak reference/weak-key map:** phù hợp một số bảng ánh xạ phụ khi không muốn cache trở thành chủ sở hữu; không bảo đảm giá trị luôn tồn tại và không thay thế hoàn toàn giới hạn cache.
+- **Maximum capacity:** e.g., keep at most `C` entries and evict via LRU/LFU. Note that bounding **entry count** differs from bounding **byte size** when values vary in size.
+- **TTL / expiration:** discard or refresh data after an appropriate business duration.
+- **Event-driven eviction:** remove when an account, session, or task finishes.
+- **Weak references / weak-key maps:** suited for certain auxiliary mappings where the cache should not act as owner; does not guarantee values remain present and does not fully substitute for cache bounds.
 
-### 4.2. Closure, callback và listener giữ cả đồ thị đối tượng
+### 4.2. Closures, Callbacks, and Listeners Retaining Object Graphs
 
-Một callback có thể giữ tham chiếu đến các biến trong phạm vi bao ngoài. Nếu callback được đăng ký vào một đối tượng sống lâu, các đối tượng mà callback giữ cũng có thể sống lâu hơn dự kiến:
+A callback can capture references to variables in its enclosing scope. If the callback is registered on a long-lived object, objects captured by the callback can also live longer than intended:
 
 ```javascript
 function mountWidget(bus, dataset) {
   const onUpdate = () => {
-    console.log(dataset.length); // Closure giữ tham chiếu tới dataset
+    console.log(dataset.length); // Closure holds reference to dataset
   };
   bus.addEventListener("update", onUpdate);
 
@@ -255,66 +255,66 @@ function mountWidget(bus, dataset) {
 }
 
 const cleanup = mountWidget(bus, largeDataset);
-// Khi widget không còn dùng:
+// When the widget is no longer used:
 cleanup();
 ```
 
-Ví dụ chỉ minh họa nguyên tắc: nếu `bus` còn sống và còn đăng ký `onUpdate`, nó có thể giữ closure và `dataset`. Khi kết thúc vòng đời widget, cần hủy đăng ký và giải phóng các tham chiếu sở hữu tương ứng. Với timer, subscription, stream, observer hay tác vụ bất đồng bộ, cũng cần định nghĩa đường **dispose/unsubscribe/cancel** rõ ràng.
+This illustrates the principle: as long as `bus` is alive with `onUpdate` registered, it can keep the closure and `dataset` alive. At the end of the widget's lifecycle, unregister and release corresponding owning references. Timers, subscriptions, streams, observers, and async tasks likewise require clear **dispose/unsubscribe/cancel** paths.
 
-### 4.3. Hàng đợi vòng: “đã lấy ra” nhưng ô cũ vẫn giữ đối tượng
+### 4.3. Circular Queues: “Dequeued” Yet Old Slots Still Hold Objects
 
-Xét queue cài bằng mảng vòng. Một thao tác `dequeue` chỉ tăng chỉ số đầu hàng đợi mà **không xóa tham chiếu ở ô vừa lấy** sẽ làm đối tượng vẫn còn truy cập được qua mảng nội bộ:
+Consider a queue backed by a circular array. A `dequeue` that only advances the head index without **clearing the reference in the popped slot** leaves the object reachable through the internal array:
 
 ```text
-Trước dequeue:
+Before dequeue:
 items = [A, B, C, None], head=0, size=3
 
-Sau dequeue nhưng quên xóa ô cũ:
+After dequeue but forgetting to clear old slot:
 items = [A, B, C, None], head=1, size=2
          ↑
-         A không còn thuộc queue về mặt logic,
-         nhưng mảng vẫn giữ tham chiếu mạnh đến A.
+         A is no longer logically in the queue,
+         yet the array still holds a strong reference to A.
 ```
 
-Trong Python, có thể xóa tham chiếu đúng lúc lấy phần tử:
+In Python, clear the reference right when popping the element:
 
 ```python
 class RingQueue:
     def __init__(self, capacity):
         if capacity <= 0:
-            raise ValueError("capacity phải dương")
+            raise ValueError("capacity must be positive")
         self.items = [None] * capacity
         self.head = 0
         self.size = 0
 
     def enqueue(self, value):
         if self.size == len(self.items):
-            raise OverflowError("queue đầy")
+            raise OverflowError("queue is full")
         tail = (self.head + self.size) % len(self.items)
         self.items[tail] = value
         self.size += 1
 
     def dequeue(self):
         if self.size == 0:
-            raise IndexError("queue rỗng")
+            raise IndexError("queue is empty")
         value = self.items[self.head]
-        self.items[self.head] = None  # Bỏ tham chiếu mạnh ở ô đã lấy
+        self.items[self.head] = None  # Drops strong reference in popped slot
         self.head = (self.head + 1) % len(self.items)
         self.size -= 1
         return value
 ```
 
-**Bất biến cấu trúc:** `0 <= size <= capacity`, vị trí đuôi tính từ `head + size`, và các ô không còn chứa phần tử logic nên được xóa tham chiếu nếu muốn giải phóng đối tượng khi không còn chủ sở hữu khác. Cách sửa vẫn giữ `enqueue/dequeue` trong `O(1)` khi dung lượng cố định.
+**Structural invariant:** `0 <= size <= capacity`, tail position derives from `head + size`, and slots no longer holding logical elements should have references cleared if objects should be freed when no other owners remain. The fix keeps `enqueue/dequeue` in `O(1)` for fixed capacity.
 
-Lưu ý: queue vẫn còn quyền giữ **mảng đệm** có kích thước bằng dung lượng cấp phát. Giải phóng `A` không đồng nghĩa trả lại ngay toàn bộ vùng nhớ đệm. Đây là hai khái niệm bộ nhớ khác nhau.
+Note: the queue still retains its **buffer array** of allocated capacity. Releasing `A` does not equate to returning the entire buffer memory immediately. These are two distinct memory concepts.
 
-## 5. Bất biến liên quan đến vòng đời trong cấu trúc dữ liệu
+## 5. Lifetime Invariants in Data Structures
 
-Một bất biến tốt không chỉ khẳng định thứ tự phần tử mà còn mô tả **ai được quyền giữ, sử dụng hoặc giải phóng từng nút**.
+A good invariant does not just state element order—it also specifies **who may hold, use, or free each node**.
 
-### 5.1. Danh sách liên kết: xóa nút và các bí danh
+### 5.1. Linked Lists: Node Deletion and Aliases
 
-Với danh sách liên kết đôi:
+In a doubly linked list:
 
 ```text
 A <──> B <──> C
@@ -322,117 +322,117 @@ A <──> B <──> C
      handle B
 ```
 
-Muốn xóa `B`, cần cập nhật `A.next = C` và `C.prev = A`. Nhưng phần bộ nhớ của `B` xử lý ra sao còn tùy mô hình:
+To remove `B`, update `A.next = C` and `C.prev = A`. How `B`'s memory is handled depends on the model:
 
-- **C/C++ sở hữu thủ công:** khi giải phóng `B`, mọi con trỏ ngoài cấu trúc trỏ đến `B` có thể thành dangling; không được tiếp tục dùng.
-- **Ngôn ngữ có GC:** nếu `handle B` vẫn sống, `B` vẫn sống. Nếu `B.next` còn trỏ đến `C`, việc giữ `B` có thể vô tình giữ cả chuỗi nút phía sau.
-- **Thiết kế có external handle:** cần quy định handle có mất hiệu lực sau khi xóa không, có hỗ trợ đánh dấu phiên bản (*generation*) hay kiểm tra trạng thái không.
+- **Manual ownership in C/C++:** freeing `B` can turn any external pointer to `B` into a dangling pointer; it must not be used afterward.
+- **GC languages:** if `handle B` remains alive, `B` stays alive. If `B.next` still points to `C`, retaining `B` can accidentally retain the entire trailing chain of nodes.
+- **Designs with external handles:** specify whether handles become invalid after deletion, and whether version stamps (*generation*) or status checks are supported.
 
-Với đối tượng nút được tách khỏi danh sách nhưng có thể còn được tham chiếu bên ngoài, một bước vệ sinh hữu ích trong môi trường GC là xóa các liên kết không còn dùng của nút bị tách:
+For a node detached from a list that might still be referenced externally, a helpful hygiene step in GC environments is clearing unused links on the detached node:
 
 ```python
-# Giả sử node đang nằm giữa hai nút trong danh sách đôi.
+# Assume node sits between two nodes in a doubly linked list.
 before, after = node.prev, node.next
 before.next = after
 after.prev = before
 
 node.prev = None
-node.next = None    # Không giữ hai nhánh danh sách qua node đã tách
+node.next = None    # Do not retain both branches of the list via detached node
 ```
 
-Đoạn mã giả định `node` không phải nút đầu/cuối, hai nút lân cận còn tồn tại và thuộc đúng danh sách. Trường hợp đầu, cuối hoặc danh sách chỉ một phần tử cần xử lý riêng. **Việc xóa liên kết là thao tác logic**, không có nghĩa phải tự `free` đối tượng trong mọi ngôn ngữ.
+The snippet assumes `node` is neither head nor tail, and both neighbors exist and belong to the same list. Head, tail, and single-element cases require dedicated handling. **Clearing links is a logical operation**, not equivalent to manually freeing the object in every language.
 
-### 5.2. Cây: quyền sở hữu cha–con và liên kết ngược
+### 5.2. Trees: Parent–Child Ownership and Back-Links
 
-Trong cây phân cấp, mô hình thường là **cha sở hữu con**; con có thể có tham chiếu ngược lên cha chỉ để hỗ trợ duyệt. Nếu cả hai hướng đều sở hữu bằng đếm tham chiếu, có thể tạo chu trình. Nếu cha được giải phóng nhưng con vẫn dùng con trỏ thô `parent`, có thể có dangling.
+In hierarchical trees, the common model is **parent owns children**; children may hold a back-reference to parent solely to aid traversal. If both directions own via reference counting, cycles can form. If a parent is freed while children still use raw `parent` pointers, dangling pointers can arise.
 
-Một số chiến lược an toàn:
+Safe strategies:
 
-1. Xác định một chiều **sở hữu chính** (thường là gốc/cha quản lý toàn bộ cây con).
-2. Đặt các liên kết ngược ở dạng **không sở hữu**, đồng thời bảo đảm quy tắc vòng đời hoặc kiểm tra tính hợp lệ.
-3. Khi cắt hoặc chuyển cây con, cập nhật cả quan hệ cha–con và thông tin owner; không để nút vừa “thuộc cây cũ” vừa “thuộc cây mới” ngoài ý muốn.
+1. Establish one **primary ownership** direction (typically root/parent manages the entire subtree).
+2. Make back-links **non-owning**, while guaranteeing lifetime rules or validity checks.
+3. When detaching or moving a subtree, update both parent–child relationships and owner info; avoid leaving a node simultaneously “belonging to the old tree” and “belonging to the new tree” unintentionally.
 
-Với cây lớn, việc xóa nút gốc của một cây con có thể giải phóng **rất nhiều** đối tượng hoặc khiến chúng không còn truy cập được; thời gian của thao tác giải phóng có thể phụ thuộc kích thước cây con. Vì thế cần đưa chi phí dọn dẹp vào phân tích nếu ứng dụng nhạy với độ trễ.
+On large trees, deleting a subtree's root can free **very many** objects or make them unreachable; teardown time can scale with subtree size. Include cleanup cost in analysis if the application is latency-sensitive.
 
-### 5.3. Đồ thị: cạnh không đồng nghĩa quyền sở hữu
+### 5.3. Graphs: Edges Do Not Mean Ownership
 
-Đồ thị thường có chu trình; đây là đặc tính bình thường của dữ liệu, không tự động là lỗi. Nhưng nếu biểu diễn mỗi cạnh bằng một tham chiếu **sở hữu** kiểu đếm tham chiếu, chu trình có thể trở thành chu trình sở hữu và giữ nút sống mãi.
+Graphs frequently have cycles; that is a normal property of data, not automatically a bug. However, if every edge is represented by a reference-counted **owning** reference, cycles become ownership cycles keeping nodes alive forever.
 
-Một phương án là **kho nút sở hữu tập trung** cộng với danh sách kề lưu ID hoặc liên kết không sở hữu:
+One approach is a **centralized owning node store** paired with adjacency lists storing IDs or non-owning links:
 
 ```text
 Graph owner:
-  nodes: {id → Node}         (quản lý vòng đời nút)
-  edges: {id → [neighborId]} (biểu diễn quan hệ, không tự sở hữu nút)
+  nodes: {id → Node}         (manages node lifetimes)
+  edges: {id → [neighborId]} (represents relationships, does not own nodes)
 ```
 
-Khi xóa nút `u`, cần cân nhắc:
+When deleting node `u`, consider:
 
-- Xóa `u` khỏi kho sở hữu.
-- Xóa hoặc vô hiệu hóa mọi cạnh liên quan theo quy ước đồ thị có hướng/vô hướng.
-- Xử lý các cấu trúc phụ như `visited`, `distance`, `parent`, cache đường đi và bảng ID.
-- Ngăn các handle/ID cũ vô tình trỏ sang đối tượng mới khi ID được tái sử dụng.
+- Removing `u` from the owning store.
+- Removing or invalidating all incident edges according to directed/undirected conventions.
+- Updating auxiliary structures like `visited`, `distance`, `parent`, path caches, and ID tables.
+- Preventing old handles/IDs from accidentally pointing to new objects if IDs are reused.
 
-Trong danh sách kề, chi phí xóa một nút và tất cả cạnh liên quan **phụ thuộc cách lập chỉ mục và số cạnh phải kiểm tra**; không thể mặc định là `O(1)`. Với đồ thị vô hướng, một cạnh `u–v` thường được biểu diễn ở cả `adj[u]` và `adj[v]`; chỉ xóa một phía sẽ phá bất biến.
+In an adjacency list, the cost of removing a node and all incident edges **depends on indexing and how many edges must be inspected**; it cannot be assumed `O(1)`. In an undirected graph, an edge `u–v` is typically stored in both `adj[u]` and `adj[v]`; deleting only one side breaks the invariant.
 
-### 5.4. Bảng băm và cache LRU: đồng bộ hai cấu trúc
+### 5.4. Hash Tables and LRU Caches: Synchronizing Two Structures
 
-Một cache LRU thường kết hợp bảng băm `key → node` với danh sách liên kết đôi xếp thứ tự sử dụng. Khi loại một mục:
+An LRU cache typically pairs a hash table `key → node` with a doubly linked list tracking usage order. When evicting an entry:
 
-1. Xóa entry tương ứng trong bảng băm.
-2. Gỡ nút khỏi danh sách đôi.
-3. Giải phóng hoặc bỏ các tham chiếu do cache sở hữu tới giá trị, theo mô hình runtime.
+1. Remove the corresponding entry from the hash table.
+2. Unlink the node from the doubly linked list.
+3. Free or drop cache-owned references to the value, per the runtime model.
 
-**Bất biến kép:** mỗi mục hợp lệ của bảng băm có đúng nút tương ứng trong danh sách; mỗi nút của danh sách có mục map tương ứng. Nếu chỉ xóa khỏi danh sách mà giữ entry map, cache tiếp tục giữ đối tượng; nếu giải phóng node trong C++ nhưng giữ map trỏ đến node, truy cập sau đó gây dangling.
+**Dual invariant:** every valid hash table entry has a matching node in the list; every node in the list has a matching map entry. Removing only from the list while keeping the map entry causes the cache to keep retaining the object; freeing the node in C++ while keeping the map pointing to it causes dangling accesses later.
 
-Thao tác gỡ nút trong danh sách đôi là `O(1)` khi đã có tham chiếu hợp lệ đến nút; tra cứu và xóa khóa từ bảng băm thường có kỳ vọng `O(1)` dưới giả định băm phù hợp. Chi phí dọn dẹp payload lớn hoặc tài nguyên ngoài heap có thể cao hơn mô hình thao tác cơ bản.
+Unlinking a node from a doubly linked list is `O(1)` once a valid node reference is held; hash table lookup and removal are expected `O(1)` under proper hashing assumptions. Cleanup costs for large payloads or off-heap resources can exceed basic operation models.
 
-## 6. So sánh các sự cố bằng ví dụ cụ thể
+## 6. Comparing Incidents with Concrete Examples
 
-| Tình huống | Lỗi cốt lõi | Có thể xảy ra ở đâu? | Hướng khắc phục |
+| Scenario | Root Bug | Where Could It Happen? | Remediation |
 | --- | --- | --- | --- |
-| `free(node)` rồi vẫn duyệt `node.next` | Con trỏ treo / use-after-free | Danh sách, cây, đồ thị viết bằng C/C++ | Quy định owner, không dùng handle sau giải phóng, kiểm tra lifetime |
-| Giữ con trỏ vào phần tử `vector` sau tái cấp phát | Tham chiếu/iterator bị vô hiệu hóa | Mảng động C++ | Lấy lại vị trí/tham chiếu sau khi vector thay đổi |
-| `malloc` nhưng quên `free` ở một nhánh xử lý lỗi | Rò rỉ bộ nhớ native | Tự triển khai buffer, stack/queue/cây | Dọn dẹp trên mọi đường đi; ưu tiên RAII hoặc cơ chế tự động |
-| Hai `shared_ptr` sở hữu nhau theo chu trình | Chu trình sở hữu không được đếm tham chiếu thu hồi | Cây có parent, đồ thị | Dùng cạnh sở hữu rõ ràng và weak/non-owning back-reference |
-| Queue lấy phần tử nhưng vẫn giữ đối tượng ở ô cũ | Giữ tham chiếu không cần thiết | Queue vòng, object pool | Xóa ô không còn thuộc cấu trúc logic |
-| Cache không giới hạn chứa kết quả mọi truy vấn | Tăng trưởng bộ nhớ không giới hạn theo số khóa | Hash map, memoization, LRU sai chính sách | TTL, giới hạn theo số entry/byte, loại bỏ khi hết nhu cầu |
-| Listener đã hết chức năng nhưng chưa hủy đăng ký | Closure giữ đồ thị đối tượng | UI, stream, event bus | Unsubscribe/dispose khi kết thúc vòng đời |
+| `free(node)` then still traverse `node.next` | Dangling pointer / use-after-free | Lists, trees, graphs in C/C++ | Define owner, disallow handle use after free, check lifetimes |
+| Keep pointer into `vector` element after reallocation | Invalidated reference/iterator | C++ dynamic arrays | Re-fetch position/reference after vector mutates |
+| `malloc` yet forget `free` on an error branch | Native memory leak | Custom buffers, stacks/queues/trees | Clean up on all paths; prefer RAII or automatic management |
+| Two `shared_ptr`s owning each other in a cycle | Ownership cycle not reclaimed by ref-counting | Trees with parent pointers, graphs | Use clear owning edges and weak/non-owning back-references |
+| Queue dequeues element yet keeps object in old slot | Unnecessary retention | Ring queues, object pools | Clear slots no longer logically part of the structure |
+| Unbounded cache holds results of every query | Unbounded memory growth by key count | Hash maps, memoization, misconfigured LRU | TTL, entry/byte bounds, evict when no longer needed |
+| Obsolete listener never unsubscribed | Closure retains object graph | UI, streams, event buses | Unsubscribe/dispose at end of lifecycle |
 
-Một hệ thống có thể tiêu thụ ngày càng nhiều RAM dù **không tồn tại rò rỉ native** nào: mọi đối tượng cũ vẫn truy cập được từ một `Map` toàn cục. Ngược lại, lỗi use-after-free có thể xuất hiện ngay khi lượng RAM hầu như không tăng. Cần phân loại đúng triệu chứng trước khi sửa.
+A system can consume ever-increasing RAM even when **zero native leaks** exist: all old objects stay reachable from a global `Map`. Conversely, use-after-free can strike even when RAM barely grows. Classify symptoms properly before fixing.
 
-## 7. Chẩn đoán: từ triệu chứng đến đường tham chiếu
+## 7. Diagnosis: From Symptoms to Reference Paths
 
-Khi nghi ngờ lỗi bộ nhớ, làm theo trình tự có thể kiểm chứng:
+When suspecting a memory bug, follow a verifiable sequence:
 
-### Bước 1. Xác định đối tượng hoặc vùng nhớ tăng bất thường
+### Step 1. Identify Abnormally Growing Objects or Memory Regions
 
-Theo dõi **số lượng phần tử logic** trong cấu trúc (số node, entry cache, queue pending), **dung lượng cấp phát** (capacity), **số object còn sống** và **bộ nhớ tiến trình** qua nhiều chu kỳ tải giống nhau.
+Track **logical element counts** in structures (nodes, cache entries, pending queue items), **allocated capacity**, **live object counts**, and **process memory** across repeated identical load cycles.
 
-Phân biệt:
+Distinguish:
 
-- **Số phần tử logic tăng cùng tải thực tế:** có thể chỉ là nhu cầu sử dụng đang tăng.
-- **Số phần tử logic giảm nhưng object vẫn sống nhiều:** nghi tham chiếu còn được giữ.
-- **Heap đã giải phóng object nhưng RSS không giảm:** có thể do allocator/runtime giữ vùng nhớ dự trữ hoặc phân mảnh, không đủ để kết luận leak.
-- **Chương trình crash hoặc dữ liệu hỏng sau `delete/free` hay tái cấp phát:** ưu tiên kiểm tra dangling, use-after-free và vô hiệu hóa iterator.
+- **Logical counts rise with real load:** may simply reflect growing demand.
+- **Logical counts drop yet live objects remain high:** suspect retained references.
+- **Heap freed objects yet RSS does not drop:** may be allocator/runtime reserve pools or fragmentation—insufficient alone to prove a leak.
+- **Crashes or corrupted data after `delete/free` or reallocation:** prioritize checking for dangling pointers, use-after-free, and iterator invalidation.
 
-### Bước 2. Tìm đường giữ đối tượng hoặc nguồn sở hữu
+### Step 2. Find Retaining Paths or Ownership Sources
 
-Với runtime có GC, dùng heap snapshot/profiler (khi có) để lần theo đường từ **GC root → đối tượng giữ → đối tượng bị giữ**. Với C/C++, công cụ như **AddressSanitizer** hỗ trợ tìm truy cập bộ nhớ không hợp lệ, còn **LeakSanitizer** hoặc trình kiểm tra leak phù hợp hỗ trợ phát hiện vùng cấp phát không được thu hồi. Phương pháp và mức độ hỗ trợ tùy compiler, nền tảng và chế độ build.
+In GC runtimes, use heap snapshots/profilers (when available) to trace paths from **GC root → retaining object → retained object**. In C/C++, tools like **AddressSanitizer** help catch invalid memory accesses, while **LeakSanitizer** or suitable leak checkers help find unreclaimed allocations. Exact tooling and support depend on compiler, platform, and build configuration.
 
-Đặc biệt kiểm tra:
+Inspect specifically:
 
-- Map/list tĩnh hoặc toàn cục, registry, cache, pool, hàng chờ lỗi.
-- Listener, timer, closure, callback và subscription chưa hủy.
-- Hai chiều liên kết trong cây/danh sách/đồ thị.
-- Handle bên ngoài cấu trúc có thể còn trỏ tới nút đã xóa.
-- Bộ đệm, mảng đã tăng dung lượng nhưng không thu nhỏ hoặc không xóa entry.
+- Static/global maps or lists, registries, caches, pools, dead-letter queues.
+- Uncancelled listeners, timers, closures, callbacks, and subscriptions.
+- Bidirectional links in trees/lists/graphs.
+- External handles outside structures that may still point to deleted nodes.
+- Buffers/arrays that grew capacity without shrinking or clearing stale entries.
 
-### Bước 3. Đối chiếu với bất biến và chính sách vòng đời
+### Step 3. Cross-Check Against Invariants and Lifetime Policies
 
-Hỏi: “Sau khi **remove/dequeue/evict/close** kết thúc, tham chiếu nào **bắt buộc phải mất**? Ai còn quyền giữ dữ liệu? Có luồng xử lý lỗi nào bỏ qua bước giải phóng không?”
+Ask: “After **remove/dequeue/evict/close** completes, which references **must disappear**? Who else may hold the data? Does any error path skip cleanup?”
 
-Thử lại trên một chuỗi nhỏ có thể tái hiện:
+Reproduce on a small repeatable sequence:
 
 ```text
 create 10_000 objects
@@ -443,92 +443,92 @@ inspect reachable objects or native allocations
 repeat a few cycles
 ```
 
-Chỉ mong đợi một đối tượng **đủ điều kiện thu hồi** khi không còn owner hợp lệ nào cần nó. Với GC, việc thu hồi có thể bị trì hoãn; khi đánh giá bằng profiler phải tôn trọng cơ chế thu gom của runtime thay vì yêu cầu bộ nhớ giảm ngay lập tức.
+Only expect an object to become **eligible for reclamation** once no valid owner needs it. With GC, collection may be deferred; when evaluating via profiler, respect runtime collection mechanics rather than demanding instant memory drops.
 
-### Bước 4. Sửa mô hình sở hữu, sau đó đo lại
+### Step 4. Fix the Ownership Model, Then Re-Measure
 
-Giải quyết nguyên nhân gốc: thay đổi quy tắc ownership, xóa tham chiếu cũ, hủy subscription, giới hạn cache hoặc điều chỉnh API để giảm khả năng sử dụng handle đã mất hiệu lực. Sau sửa, xác minh **cả hành vi** lẫn **tốc độ tăng bộ nhớ sau nhiều chu kỳ**; một lần chạy ngắn thường chưa đủ chứng minh leak đã hết.
+Fix the root cause: adjust ownership rules, clear old references, cancel subscriptions, bound caches, or refine APIs to curb use of invalidated handles. After fixing, verify **both behavior** and **memory growth rate across multiple cycles**; a single short run rarely proves a leak is gone.
 
-## 8. Chi phí thời gian, bộ nhớ và đánh đổi thiết kế
+## 8. Time, Memory, and Design Trade-Offs
 
-Giữ hoặc giải phóng tham chiếu cũng là một thao tác của cấu trúc dữ liệu. Mô hình phân tích cần bao gồm chi phí dọn dẹp nếu đáng kể:
+Holding or releasing references is itself an operation of the data structure. Analytical models should include cleanup costs when significant:
 
-| Thiết kế | Thời gian điển hình | Bộ nhớ và hệ quả |
+| Design | Typical Time | Memory and Consequences |
 | --- | --- | --- |
-| Queue vòng `dequeue` và xóa ô cũ | `O(1)` | Không giữ giá trị đã dequeue qua mảng; vẫn dùng đệm `O(C)` với `C` là capacity |
-| Danh sách đôi gỡ nút đã biết | `O(1)` sửa liên kết | Không tự giải quyết mọi external handle; payload có thể còn sống nếu có owner khác |
-| Cache LRU `get/put/evict` dùng map + danh sách đôi | Kỳ vọng `O(1)` cho cập nhật cấu trúc trong mô hình hash phù hợp | Dùng `O(C)` entry khi có giới hạn `C`; kích thước byte phụ thuộc payload |
-| Đồ thị xóa nút và các cạnh liên quan | Phụ thuộc cách biểu diễn/chỉ mục; có thể phải duyệt nhiều cạnh | Cần dọn cả cạnh và chỉ mục phụ để tránh giữ node hoặc ID lỗi thời |
-| `vector` tái cấp phát | `O(n)` cho lần di chuyển `n` phần tử | Con trỏ/iterator cũ mất hiệu lực; tăng dung lượng có thể làm tăng đỉnh bộ nhớ |
-| Thu hồi cây con `k` nút | Có thể cần `O(k)` công việc hủy nút/tài nguyên | Giải phóng được `O(k)` nút nếu không còn chủ sở hữu khác và cơ chế thu hồi thích hợp |
+| Ring queue `dequeue` clearing old slot | `O(1)` | Avoids retaining dequeued values via array; still uses `O(C)` buffer for capacity `C` |
+| Doubly linked list removing known node | `O(1)` link updates | Does not resolve external handles; payload may stay alive under other owners |
+| LRU cache `get/put/evict` with map + doubly linked list | Expected `O(1)` structural updates in suitable hash model | Uses `O(C)` entries with bound `C`; byte footprint depends on payloads |
+| Graph deleting node and incident edges | Depends on representation/indexing; may scan many edges | Must clean both edges and auxiliary indices to avoid retaining stale nodes or IDs |
+| `vector` reallocation | `O(n)` for moving `n` elements | Old pointers/iterators invalidated; capacity growth can raise peak memory |
+| Reclaiming a `k`-node subtree | May require `O(k)` node/resource destruction work | Frees `O(k)` nodes if no other owners remain and collection runs properly |
 
-**Giới hạn Big-O không thay thế chính sách vòng đời.** Một thao tác `O(1)` có thể tạo leak nếu bỏ sót một tham chiếu; một cấu trúc dùng đúng `O(n)` bộ nhớ theo độ phức tạp lý thuyết vẫn có thể tăng không giới hạn nếu `n` là **tổng số đối tượng từng được xử lý**, thay vì số đối tượng đang hoạt động.
+**Big-O bounds do not replace lifetime policies.** An `O(1)` operation can leak if a reference is missed; a structure strictly using `O(n)` theoretical space can still grow unboundedly if `n` is the **total objects ever processed** rather than active objects.
 
-Với hệ thống nhạy độ trễ, cần lưu ý việc thu hồi một đồ thị đối tượng lớn hoặc chạy GC có thể tạo khoảng dừng. Không nên giả định “gỡ một con trỏ là `O(1)`” đồng nghĩa **mọi công việc huỷ tài nguyên kèm theo** cũng `O(1)`.
+In latency-sensitive systems, note that reclaiming a huge object graph or running GC can introduce pauses. Never assume “unlinking one pointer is `O(1)`” implies **all accompanying resource destruction** is also `O(1)`.
 
-## 9. Ví dụ tích hợp: hệ thống hàng đợi tác vụ
+## 9. Integrated Example: Task Queue System
 
-Giả sử một nền tảng học tập nhận yêu cầu chấm bài và dùng:
+Suppose a learning platform accepts grading requests and uses:
 
-1. **Queue vòng** để giữ tác vụ chờ xử lý.
-2. **Hash map** `jobId → Job` để tra cứu trạng thái.
-3. **Cache** để giữ kết quả gần đây.
-4. **Đồ thị phụ thuộc** để xác định tác vụ nào chỉ được chạy sau tác vụ khác.
+1. A **circular queue** to hold pending tasks.
+2. A **hash map** `jobId → Job` for status lookup.
+3. A **cache** to hold recent results.
+4. A **dependency graph** to determine which tasks can only run after others.
 
-Khi một tác vụ `J` hoàn tất, chương trình cần quyết định rõ:
+When a task `J` finishes, the program must clearly decide:
 
-- Ô queue chứa `J` phải được xóa tham chiếu sau `dequeue`.
-- Entry map có thể chuyển từ trạng thái “đang chạy” sang “hoàn tất”, nhưng phải có **chính sách thời hạn hoặc xóa** nếu không muốn map giữ mọi Job mãi mãi.
-- Cache kết quả cần giới hạn theo số mục, thời hạn hoặc ngân sách byte.
-- Cạnh phụ thuộc không còn cần thiết phải được loại theo quy tắc đồ thị; tránh để `J` được giữ sống qua các nút khác.
-- Nếu có worker native giữ con trỏ/handle tới `J`, không được giải phóng `J` trước khi worker ngừng dùng; nếu có hủy tác vụ, phải phân biệt **hủy logic** với **giải phóng bộ nhớ**.
+- The queue slot holding `J` must have its reference cleared after `dequeue`.
+- The map entry may transition from “running” to “completed,” yet needs an **expiration or deletion policy** unless the map is meant to keep every Job forever.
+- The result cache needs bounds by entry count, TTL, or byte budget.
+- Obsolete dependency edges must be pruned per graph rules; avoid keeping `J` alive through other nodes.
+- If a native worker holds a pointer/handle to `J`, do not free `J` before the worker stops using it; if tasks can be cancelled, distinguish **logical cancellation** from **memory release**.
 
-Một bất biến toàn hệ thống có thể diễn đạt như sau:
+A system-wide invariant can be stated as:
 
-> Mỗi tác vụ đang hoạt động có chủ sở hữu xác định; tác vụ đã kết thúc chỉ được giữ bởi những cấu trúc có chính sách lưu giữ công khai; mọi đường truy cập sau khi giải phóng phải bị vô hiệu hóa hoặc kiểm tra an toàn.
+> Every active task has a defined owner; finished tasks are retained only by structures with explicit retention policies; all access paths after release are invalidated or safely checked.
 
-Bất biến này nối **tính đúng đắn của thao tác** với **giới hạn bộ nhớ**. Nếu chỉ kiểm tra FIFO của queue mà bỏ qua việc xóa tham chiếu sau `dequeue`, chương trình có thể đúng kết quả nhưng vẫn tiêu tốn RAM không cần thiết.
+This invariant connects **operation correctness** with **memory bounds**. Checking only the queue's FIFO order while omitting reference clearing after `dequeue` may yield correct functional results while silently wasting RAM.
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Misconceptions to Avoid
 
-1. **“Con trỏ khác `NULL` nghĩa là đối tượng còn sống.”** Sai: con trỏ có thể treo sau `free/delete` hoặc tái cấp phát.
-2. **“Đặt `p = nullptr` là đủ để hết leak/dangling.”** Sai: đặt trước `delete` có thể làm mất đường giải phóng; đặt sau `delete` không cập nhật các con trỏ bí danh khác.
-3. **“GC sẽ dọn mọi đối tượng mà ứng dụng không còn dùng.”** Sai: GC thường dựa trên khả năng truy cập, không suy đoán mục đích nghiệp vụ; đối tượng còn được giữ bởi cache/listener có thể tiếp tục sống.
-4. **“Đồ thị có chu trình là leak.”** Sai: chu trình là quan hệ dữ liệu bình thường. Leak phụ thuộc cơ chế sở hữu/thu hồi và đường tham chiếu từ roots.
-5. **“Xóa node khỏi danh sách là đã giải phóng toàn bộ dữ liệu của node.”** Không chắc: có thể còn external handle hoặc nút vẫn giữ các tham chiếu khác.
-6. **“RAM tiến trình chưa giảm tức là leak.”** Không đủ cơ sở: GC, allocator, bộ nhớ dự trữ và phân mảnh làm số liệu bộ nhớ tiến trình khác số đối tượng còn sống.
-7. **“Weak reference luôn là cách tốt để sửa leak.”** Sai: tham chiếu yếu không giữ đối tượng sống; dùng không đúng có thể khiến dữ liệu biến mất trước khi ứng dụng cần. Với cache cần bảo đảm tồn tại, giới hạn dung lượng và quy tắc loại bỏ thường rõ ràng hơn.
-8. **“`O(1)` cho thao tác xóa nghĩa là dọn dẹp luôn `O(1)`.”** Sai: destructor, cleanup và thu hồi cả cây con có thể phát sinh công việc tỷ lệ quy mô dữ liệu.
+1. **“A non-`NULL` pointer means the object is alive.”** False: pointers can dangle after `free/delete` or reallocation.
+2. **“Setting `p = nullptr` prevents leaks and dangling pointers.”** False: doing so before `delete` can lose the free path; doing so after `delete` does not update other alias pointers.
+3. **“GC cleans up every object the application stops using.”** False: GC relies on reachability, not guessing business intent; objects kept by caches/listeners stay alive.
+4. **“A graph with cycles is a leak.”** False: cycles are normal data relationships. Leaks depend on ownership/reclamation mechanisms and reference paths from roots.
+5. **“Removing a node from a list frees all data in the node.”** Not guaranteed: external handles may exist or the node may still hold other references.
+6. **“Process RAM not dropping means a leak.”** Insufficient evidence: GC, allocators, reserve pools, and fragmentation make process metrics differ from live object counts.
+7. **“Weak references are always the best way to fix leaks.”** False: weak references do not keep objects alive; misusing them can make data vanish prematurely. For caches needing guaranteed presence, capacity bounds and eviction rules are usually clearer.
+8. **“`O(1)` deletion means cleanup is always `O(1)`.”** False: destructors, cleanup, and reclaiming entire subtrees can incur work proportional to data size.
 
-## 11. Tự kiểm tra hiểu biết
+## 11. Self-Check
 
-**Câu 1.** Một danh sách liên kết C++ xóa nút `B` bằng `delete`, nhưng một biến `cursor` ở hàm khác vẫn giữ địa chỉ của `B`. Đây là vấn đề gì?
+**Question 1.** A C++ linked list deletes node `B` via `delete`, yet a `cursor` variable in another function still holds `B`'s address. What is the issue?
 
-*Gợi ý:* `cursor` là con trỏ treo. Đọc `cursor->next` có thể gây use-after-free. Cần thiết kế API/ownership để caller không dùng handle sau khi node bị xóa.
+*Hint:* `cursor` is a dangling pointer. Reading `cursor->next` can cause use-after-free. Design APIs/ownership so callers never use handles after node deletion.
 
-**Câu 2.** Một cache Python chứa 200.000 đối tượng qua một dictionary toàn cục; những đối tượng đó đã hết giá trị sử dụng nhưng dictionary vẫn giữ chúng. Đó có phải dangling không?
+**Question 2.** A Python cache holds 200,000 objects in a global dictionary; those objects are no longer needed, yet the dictionary retains them. Is this a dangling reference?
 
-*Gợi ý:* Không. Đối tượng vẫn còn sống và được tham chiếu mạnh; đây là tình huống **retention**, có thể được gọi là rò rỉ logic nếu dữ liệu tiếp tục tích lũy ngoài ý muốn.
+*Hint:* No. The objects are alive and strongly referenced; this is **retention**, which may be called a logical leak if data accumulates unintentionally.
 
-**Câu 3.** Một mảng vòng dung lượng `1.000` vừa `dequeue` toàn bộ phần tử, `size=0` nhưng `items` còn chứa nhiều tham chiếu tới đối tượng lớn. Cần sửa gì?
+**Question 3.** A circular array of capacity `1,000` has just dequeued all elements (`size=0`), yet `items` still holds references to large objects. What should be fixed?
 
-*Gợi ý:* Khi lấy phần tử, gán ô cũ thành `None`/`null` (hoặc xóa reference tương đương), đồng thời duy trì đúng head/size. Việc này cho phép các đối tượng không còn owner khác trở thành đối tượng có thể thu hồi.
+*Hint:* When popping an element, set the old slot to `None`/`null` (or clear the equivalent reference) while maintaining `head`/`size`. This allows objects with no other owners to become eligible for reclamation.
 
-**Câu 4.** Một cây C++ dùng `shared_ptr` cho cả `parent` và `children`. Vì sao giải phóng biến root có thể không dọn cây?
+**Question 4.** A C++ tree uses `shared_ptr` for both `parent` and `children`. Why might releasing the `root` variable fail to clean up the tree?
 
-*Gợi ý:* Các node có thể giữ nhau bằng chu trình tham chiếu sở hữu. Dùng hướng sở hữu chính cha → con và liên kết ngược không sở hữu (như `weak_ptr`, hoặc con trỏ thô chỉ khi có bảo đảm vòng đời) để phá chu trình.
+*Hint:* Nodes can keep each other alive in ownership cycles. Use primary parent → child ownership and non-owning back-links (like `weak_ptr`, or raw pointers only under strict lifetime guarantees) to break cycles.
 
-**Câu 5.** Queue logic chỉ chứa 20 tác vụ nhưng RSS tiến trình vẫn cao sau lúc xử lý 100.000 tác vụ. Có thể kết luận đã leak không?
+**Question 5.** A queue logically holds only 20 tasks, yet process RSS remains high after processing 100,000 tasks. Can we conclude there is a leak?
 
-*Gợi ý:* Chưa. Hãy so sánh `size`, `capacity`, live objects, đường tham chiếu và cách runtime/allocator giữ bộ nhớ. RSS cao có thể do đệm dự phòng, retention hoặc allocator chưa trả RAM cho hệ điều hành.
+*Hint:* Not yet. Compare `size`, `capacity`, live objects, reference paths, and how the runtime/allocator retains memory. High RSS may come from reserve buffers, retention, or the allocator not returning RAM to the OS.
 
-## 12. Ghi nhớ trọng tâm
+## 12. Key Takeaways
 
-- **Dangling:** tham chiếu còn đó nhưng đối tượng/vùng nhớ đã hết hiệu lực; không truy cập qua con trỏ treo.
-- **Memory leak:** tài nguyên được cấp phát nhưng không được thu hồi đúng vòng đời; trong hệ native cần có chủ sở hữu và đường cleanup rõ ràng.
-- **Unnecessary retention:** đối tượng còn truy cập được từ một owner nhưng không còn hữu ích; GC không biết mục đích nghiệp vụ để tự xóa tham chiếu.
-- **Ownership và reachability là hai câu hỏi khác nhau:** liên kết trong danh sách, cây hoặc đồ thị không mặc nhiên là liên kết sở hữu.
-- **Bất biến về tham chiếu phải được duy trì sau mọi thao tác:** `insert`, `remove`, `dequeue`, `evict`, `resize` và `destroy`.
-- **Độ phức tạp bộ nhớ phải tính dữ liệu còn bị giữ và chính sách thu hồi**, không chỉ đếm phần tử đang hiển thị.
+- **Dangling:** the reference remains while the object/memory is expired; never access through a dangling pointer.
+- **Memory leak:** resources are allocated yet never reclaimed per lifecycle; native systems need clear owners and cleanup paths.
+- **Unnecessary retention:** objects remain reachable from an owner despite no longer being useful; GC does not infer business intent to drop references.
+- **Ownership and reachability are separate questions:** links in lists, trees, or graphs are not automatically ownership links.
+- **Reference invariants must be preserved after every operation:** `insert`, `remove`, `dequeue`, `evict`, `resize`, and `destroy`.
+- **Space complexity must account for retained data and reclamation policies**, not merely visible element counts.
 
-Khi thiết kế hoặc sửa một cấu trúc dữ liệu, hãy xác định **ai sở hữu từng đối tượng, khi nào đối tượng hết vòng đời, tham chiếu nào còn hợp lệ sau mỗi phép cập nhật và điều kiện nào cho phép thu hồi bộ nhớ**. Trả lời nhất quán bốn câu hỏi đó giúp tránh cả lỗi an toàn bộ nhớ lẫn mức sử dụng RAM tăng âm thầm khi chương trình chạy lâu.
+When designing or fixing a data structure, establish **who owns each object, when objects expire, which references stay valid after each update, and what conditions permit memory reclamation**. Answering those four questions consistently prevents both memory-safety bugs and silent RAM growth in long-running programs.

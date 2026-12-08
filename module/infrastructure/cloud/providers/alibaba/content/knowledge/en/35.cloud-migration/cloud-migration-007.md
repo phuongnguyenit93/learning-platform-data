@@ -1,43 +1,43 @@
-# Phối hợp migration ứng dụng với pipeline chuyển database trên Alibaba Cloud
+# Coordinating Application Migration with Database Migration Pipelines on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu bài học
+## 1. Context and Lesson Objectives
 
-Trong module `CLOUD_PROVIDERS_ALIBABA`, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản, phân quyền, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless và tích hợp sự kiện. Khi chuyển một ứng dụng Java/Spring Boot từ trung tâm dữ liệu hoặc cloud khác lên Alibaba Cloud, việc tạo ECS/ACK và triển khai container thường nhanh hơn nhiều so với việc di chuyển database đang được sử dụng liên tục. Nếu pipeline triển khai ứng dụng và pipeline chuyển database không phối hợp, hệ thống có thể bị **split-brain**, đọc dữ liệu cũ, ghi vào sai cơ sở dữ liệu hoặc làm hỏng đồng bộ theo thời gian thực.
+In the `CLOUD_PROVIDERS_ALIBABA` module, learners build and operate applications on Alibaba Cloud from accounts, permissions, VPC, ECS, OSS, and databases to containers, serverless, and event integration. When migrating a Java/Spring Boot application from a data center or another cloud to Alibaba Cloud, provisioning ECS/ACK and deploying containers is usually much faster than migrating a continuously used database. If the application delivery pipeline and database migration pipeline are uncoordinated, the system can suffer **split-brain**, read stale data, write to the wrong database, or break real-time synchronization.
 
-Bài học thuộc chương **Di chuyển hệ thống lên Alibaba Cloud**, tập trung trực tiếp vào chủ đề **“Phối hợp migration ứng dụng với pipeline chuyển database”**. Mục tiêu là biến hai dòng công việc độc lập thành **một quá trình migration có checkpoints, quyết định go/no-go và khả năng khôi phục**.
+This lesson belongs to the **Migrating Systems to Alibaba Cloud** chapter, focusing directly on **"Coordinating Application Migration with Database Migration Pipelines."** The goal is to turn two independent workstreams into **a single migration workflow with checkpoints, go/no-go gates, and recoverability**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Tách rõ **application delivery pipeline** và **database migration/data replication pipeline**, đồng thời xây timeline phụ thuộc.
-2. Chọn **offline migration** hay **near-zero-downtime migration** bằng Alibaba Cloud **Data Transmission Service (DTS)**, hiểu schema/full/incremental và điểm dừng cutover.
-3. Thiết kế **database schema compatibility** cho nhiều phiên bản ứng dụng bằng nguyên tắc **expand–migrate–contract**, tránh tự ý chạy DDL trong lúc DTS schema/full migration.
-4. Kết nối **ECS/ACK ↔ RDS/PolarDB** qua VPC/VPN/Express Connect thích hợp, dùng RAM, database accounts và Secrets Manager an toàn.
-5. Định nghĩa **CDC lag, verification, write fencing, draining, cutover và rollback** thành các gate cụ thể.
-6. Chống ghi trùng, mất sự kiện và sai lệch **RDS ↔ OSS ↔ queue** khi dịch chuyển traffic từ ứng dụng cũ sang ứng dụng mới.
-7. Tổ chức rehearsal, theo dõi **DTS/ARMS/SLS/CloudMonitor**, lập runbook và tính chi phí giai đoạn hai môi trường cùng tồn tại.
+1. Clearly separate the **application delivery pipeline** from the **database migration/data replication pipeline**, and build a dependency timeline.
+2. Choose between **offline migration** and **near-zero-downtime migration** using Alibaba Cloud **Data Transmission Service (DTS)**, understanding schema/full/incremental stages and cutover stops.
+3. Design **database schema compatibility** across multiple application versions using the **expand–migrate–contract** pattern, avoiding arbitrary DDL during DTS schema/full migration.
+4. Connect **ECS/ACK ↔ RDS/PolarDB** over appropriate VPC/VPN/Express Connect links, using RAM, database accounts, and Secrets Manager securely.
+5. Define **CDC lag, verification, write fencing, draining, cutover, and rollback** as concrete gates.
+6. Prevent duplicate writes, lost events, and **RDS ↔ OSS ↔ queue** drift when shifting traffic from the old application to the new application.
+7. Organize rehearsals, monitor **DTS/ARMS/SLS/CloudMonitor**, write runbooks, and budget dual-environment overlap costs.
 
-**Tình huống xuyên suốt:** `order-platform` là ứng dụng Spring Boot trên VM on-premises, dùng MySQL tự quản, lưu hóa đơn và phát sự kiện sau khi đơn hàng được tạo. Nhóm muốn chuyển API lên **ACK**, background worker lên **ECS**, database sang **ApsaraDB RDS for MySQL**, object sang **OSS**, secrets sang **KMS/Secrets Manager**, và chuyển traffic qua **ALB/DNS**. Database vẫn có hàng nghìn giao dịch mỗi phút; migration phải giữ giao dịch hợp lệ, audit được và có thời gian gián đoạn ghi ngắn nhất có thể.
+**Running Scenario:** `order-platform` is a Spring Boot application on on-premises VMs using self-managed MySQL, saving invoices and publishing events after order creation. The team wants to move the API to **ACK**, background workers to **ECS**, the database to **ApsaraDB RDS for MySQL**, objects to **OSS**, secrets to **KMS/Secrets Manager**, and traffic via **ALB/DNS**. The database handles thousands of transactions per minute; migration must keep transactions valid, auditable, and minimize write disruption.
 
-> **Phạm vi và độ an toàn:** ví dụ dùng MySQL → RDS MySQL để học toàn diện; cặp nguồn/đích khác (PostgreSQL, SQL Server, Oracle, PolarDB...) có loại log, privilege, data type, giới hạn DTS và công cụ kiểm chứng khác nhau. Không thử cutover, stop DTS, thay DNS hay cấu hình writer production khi chưa có phê duyệt. ID, tài khoản, region, thời gian, lệnh và tiêu chí nghiệm thu ở đây là mẫu; chỉ được coi là kết quả thật khi có bằng chứng từ môi trường được phép.
+> **Scope and Safety:** examples use MySQL → RDS MySQL for comprehensive study; other source/destination pairs (PostgreSQL, SQL Server, Oracle, PolarDB, etc.) have different log types, privileges, data types, DTS limits, and verification tools. Never test cutover, stop DTS, alter DNS, or configure production writers without approval. IDs, accounts, regions, timings, commands, and acceptance criteria here are templates; treat results as real only with evidence from an authorized environment.
 
-## 2. Migration là hai pipeline cùng một trạng thái nghiệp vụ
+## 2. Migration Is Two Pipelines Serving One Business State
 
-### 2.1. Vì sao deploy thành công không có nghĩa migration hoàn thành?
+### 2.1. Why Successful Deployment Does Not Mean Migration Is Complete
 
-Một pipeline CI/CD có thể báo `Deployment Available` vì Pod mới chạy bình thường, nhưng application còn nối đến MySQL nguồn. Ngược lại, DTS có thể báo **full migration completed** trong khi ứng dụng vẫn ghi MySQL cũ và **incremental changes đang tồn đọng**. Chỉ khi **cả ứng dụng lẫn database đang sử dụng đúng nguồn dữ liệu có thẩm quyền** và các invariants nghiệp vụ được kiểm tra, migration mới có thể nghiệm thu.
+A CI/CD pipeline can report `Deployment Available` because new Pods run normally, yet the application still connects to the source MySQL. Conversely, DTS can report **full migration completed** while the app still writes to the old MySQL and **incremental changes continue piling up**. Only when **both the application and database use the single authoritative data store** and business invariants pass can migration be accepted.
 
 ```mermaid
 flowchart LR
   SRC["Code + Git release"] --> CI["CI: build, test, scan"]
   CI --> ACR["ACR immutable image digest"]
-  ACR --> CD["ACK/ECS deploy (chưa nhận traffic ghi)"]
+  ACR --> CD["ACK/ECS deploy (no write traffic yet)"]
   CD --> GATE["Migration release gate"]
   DBSRC["MySQL source"] --> DTS["DTS schema + full + CDC"]
   DTS --> RDS["RDS destination (passive)"]
   RDS --> VERIFY["Data verification + lag health"]
   VERIFY --> GATE
   GATE --> CUT{"Cutover approved?"}
-  CUT -->|No| STANDBY["Tiếp tục replication, sửa lỗi"]
+  CUT -->|No| STANDBY["Keep replication running, fix issues"]
   CUT -->|Yes| FENCE["Freeze source writes + drain"]
   FENCE --> SYNC["CDC catch-up + final verify"]
   SYNC --> SWITCH["Switch app config + traffic"]
@@ -45,56 +45,56 @@ flowchart LR
   NEW --> HYPER["Observe + reconcile + close"]
 ```
 
-Ở đây **deployment pipeline** bảo đảm version ứng dụng sẵn sàng, còn **data pipeline** bảo đảm database đích đạt điểm khôi phục đủ mới và đúng schema. **Cutover coordinator** (quy trình con người và/hoặc automation có kiểm soát) là phần nối hai pipeline; không để mỗi pipeline tự quyết thời điểm switch.
+Here the **deployment pipeline** ensures the application version is ready, while the **data pipeline** ensures the target database reaches a sufficiently fresh recovery point with the right schema. The **cutover coordinator** (controlled human and/or automated process) joins the two pipelines; never let either pipeline decide the switch time independently.
 
-### 2.2. Ba “nguồn sự thật” phải đồng bộ
+### 2.2. Three "Sources of Truth" That Must Align
 
-| Lớp | Nguồn mong muốn | Nguồn thực tế | Bằng chứng |
+| Layer | Desired Truth | Actual Truth | Evidence |
 | --- | --- | --- | --- |
-| **Application** | Git SHA, image digest ACR, profile và endpoint DB dự kiến | Pods/ECS đang chạy version nào, đang nối DB nào | CI release, ARMS traces, app health và connection audit |
-| **Database** | Schema version, danh sách bảng, recovery checkpoint | Rows và change events đã áp dụng trên RDS | DTS progress/latency, verification results, SQL business checks |
-| **Traffic/writer** | Chỉ một môi trường được phép tạo side effects | ALB/DNS route, queue consumer và transaction thực tế | Traffic logs, write gate, DB audit, broker offsets |
+| **Application** | Git SHA, ACR image digest, profile, and expected DB endpoint | Which version Pods/ECS run and which DB they connect to | CI release, ARMS traces, app health, and connection audit |
+| **Database** | Schema version, table list, recovery checkpoint | Rows and change events applied on RDS | DTS progress/latency, verification results, SQL business checks |
+| **Traffic/writer** | Only one environment authorized to create side effects | ALB/DNS routes, queue consumers, and actual transactions | Traffic logs, write gate, DB audit, broker offsets |
 
-**Nguyên tắc một writer:** trong cutover nguồn → đích một chiều, tại mỗi thời điểm chỉ một database được quyền nhận business writes **cho cùng tập dữ liệu**. Không khởi chạy app cũ và mới cùng ghi hai database độc lập, trừ khi đã thiết kế quy trình đồng bộ hai chiều và giải quyết xung đột riêng, được kiểm thử rõ ràng.
+**Single-writer rule:** in a one-way source → destination cutover, at any instant only one database may accept business writes **for the same dataset**. Never run old and new apps writing to two independent databases unless a dedicated bidirectional sync and conflict-resolution design is built and tested.
 
-## 3. Chọn chiến lược di chuyển theo RTO/RPO và mức độ thay đổi
+## 3. Choosing a Migration Strategy by RTO/RPO and Degree of Change
 
-### 3.1. Offline và near-zero-downtime migration
+### 3.1. Offline vs. Near-Zero-Downtime Migration
 
-| Phương án | Database pipeline | Application pipeline | Ưu điểm | Nhược điểm |
+| Approach | Database Pipeline | Application Pipeline | Pros | Cons |
 | --- | --- | --- | --- | --- |
-| **Offline / maintenance window** | DTS schema + full, nguồn ngừng ghi suốt quá trình | Deploy app mới khi full restore hoàn tất | Đơn giản về ownership và log | Gián đoạn ghi lâu bằng thời gian copy + verify + switch |
-| **Full + incremental CDC** | DTS schema + full + incremental, nguồn tiếp tục ghi phần lớn thời gian | App mới chạy thử read-only, cutover khi lag giảm | Hạn chế cửa sổ ngừng ghi | Phải theo dõi log, lag, DDL, checkpoint và kiểm soát switch |
-| **Read replica / backup restore** | Clone/restore + replication theo dịch vụ/engine | Tùy chiến lược cutover | Có thể phù hợp một số bài toán | Không phải nguồn nào cũng tương thích; điểm khôi phục và network khác |
-| **Refactor từng domain** | Migrate theo database/table/domain được chia ownership | Route dần từng chức năng | Giảm blast radius một lần | Rủi ro distributed transaction, cross-domain join và dual writer |
-| **Blue/green app trên cùng DB** | Không nhất thiết migrate dữ liệu | Chỉ chuyển traffic giữa app versions | Thích hợp app release | **Không thay thế** quá trình chuyển database vật lý |
+| **Offline / maintenance window** | DTS schema + full; source stops writes throughout | Deploy new app once full restore finishes | Simple ownership and logging | Long write outage equal to copy + verify + switch |
+| **Full + incremental CDC** | DTS schema + full + incremental; source keeps writing most of the time | New app tested read-only; cut over once lag drops | Minimizes write-freeze window | Must monitor logs, lag, DDL, checkpoints, and control switch |
+| **Read replica / backup restore** | Clone/restore + replication per service/engine | Depends on cutover strategy | Fits certain workloads | Not all sources compatible; different recovery points and networks |
+| **Per-domain refactor** | Migrate by partitioned DB/table/domain ownership | Route one capability at a time | Shrinks single-shot blast radius | Risk of distributed transactions, cross-domain joins, and dual writers |
+| **Blue/green app on shared DB** | Does not necessarily migrate data | Shift traffic between app versions only | Great for app releases | **Does not replace** physical database migration |
 
-Với hệ thống đang có lưu lượng ghi liên tục, **DTS schema + full + incremental** thường là lựa chọn để giảm downtime; Alibaba Cloud mô tả hướng này là near-zero/zero-downtime theo điều kiện sản phẩm. **Không hứa tuyệt đối “0 giây gián đoạn”** trước khi đo cửa sổ dừng ghi, TCP reconnects, cache invalidation và thời gian kiểm chứng.
+For systems with continuous write traffic, **DTS schema + full + incremental** is typically chosen to minimize downtime; Alibaba Cloud describes this as near-zero/zero-downtime under product conditions. **Never promise literal "0 seconds of interruption"** before measuring the write-freeze window, TCP reconnects, cache invalidation, and verification time.
 
-### 3.2. Câu hỏi quyết định ban đầu
+### 3.2. Initial Decision Questions
 
-- **RTO/RPO:** doanh nghiệp cho phép tối đa bao lâu ngừng ghi, và mất bao nhiêu giao dịch?
-- **Data volume & change rate:** DB bao nhiêu GB/TB; binlog bao nhiêu GB/giờ; peak write transactions/s?
-- **Schema drift:** source có stored procedures, triggers, DEFINER, collation, charset, partition/index và SQL vendor-specific không?
-- **Connectivity:** on-prem → Alibaba qua VPN Gateway/Express Connect/Smart Access Gateway hay Internet? RTT và egress có phù hợp?
-- **Application compatibility:** JDK, MySQL driver, TLS, transaction isolation, timeout, connection pool và JDBC URL đã thử?
-- **Shared data:** một MySQL source còn phục vụ ứng dụng khác không thể cutover cùng lúc?
-- **Rollback horizon:** cho phép chuyển trở lại source sau bao lâu và bằng cơ chế đồng bộ nào?
-- **Compliance:** resident region, KMS key, account, private network và retention có được phê duyệt?
+- **RTO/RPO:** what is the maximum allowed write outage and maximum tolerable transaction loss?
+- **Data volume & change rate:** DB size in GB/TB; binlog GB/hour; peak write transactions/s?
+- **Schema drift:** does source use stored procedures, triggers, `DEFINER`, collations, charsets, partitions/indexes, or vendor-specific SQL?
+- **Connectivity:** on-premises → Alibaba via VPN Gateway/Express Connect/Smart Access Gateway or Internet? Are RTT and egress suitable?
+- **Application compatibility:** have JDK, MySQL driver, TLS, transaction isolation, timeouts, connection pools, and JDBC URLs been tested?
+- **Shared data:** does the source MySQL serve other apps that cannot cut over together?
+- **Rollback horizon:** how long is failback to source permitted, and via what sync mechanism?
+- **Compliance:** are resident region, KMS keys, accounts, private network, and retention approved?
 
-Khi các câu trả lời chưa rõ, ưu tiên **assessment/rehearsal**, không kích hoạt DTS production để “đo thử” trên dữ liệu quan trọng.
+When answers are unclear, prioritize **assessment/rehearsal** rather than running production DTS as a "trial test" on critical data.
 
-## 4. Inventory, dependency graph và ownership
+## 4. Inventory, Dependency Graph, and Ownership
 
-### 4.1. Dựng bản đồ phụ thuộc thật
+### 4.1. Building a Real Dependency Map
 
 ```mermaid
 flowchart TD
   USER["Client"] --> GATE["DNS / ALB / gateway"]
-  GATE --> APPOLD["Ứng dụng cũ on-prem"]
-  GATE --> APPNEW["Ứng dụng mới ACK/ECS"]
-  APPOLD --> DBOLD["MySQL nguồn — writer trước cutover"]
-  APPNEW --> DBNEW["RDS MySQL đích — writer sau cutover"]
+  GATE --> APPOLD["Old on-prem app"]
+  GATE --> APPNEW["New ACK/ECS app"]
+  APPOLD --> DBOLD["Source MySQL — writer before cutover"]
+  APPNEW --> DBNEW["Target RDS MySQL — writer after cutover"]
   DBOLD --> DTS["DTS full + incremental"]
   DTS --> DBNEW
   APPOLD --> OBJOLD["File/object source"]
@@ -106,116 +106,116 @@ flowchart TD
   APPNEW --> OBS["ARMS/SLS/CloudMonitor"]
 ```
 
-**Sơ đồ không ngụ ý** hai application cùng thực hiện writes. Trong giai đoạn thử, app mới chỉ đọc hoặc chạy shadow traffic không có side effects, còn app cũ vẫn là writer. Sau cutover, app cũ phải bị khóa writes và ngừng tiêu thụ event tạo side effects trước khi app mới bắt đầu.
+**The diagram does not imply** both apps perform writes concurrently. During testing, the new app runs read-only or non-side-effect shadow traffic while the old app remains writer. After cutover, the old app must be write-fenced and stop consuming side-effect events before the new app starts.
 
-### 4.2. Inventory cấp tài nguyên và dữ liệu
+### 4.2. Resource and Data-Level Inventory
 
-| Phần | Ghi tối thiểu | Người phụ trách |
+| Area | Minimum to Record | Owner |
 | --- | --- | --- |
-| DB nguồn | Engine/version, size, peak TPS, binlog, PK, schema, backup | DBA |
-| RDS đích | Instance/region/edition, storage/quota, charset, backup, read/write endpoint | Cloud DBA |
-| DTS | Instance ID, source/destination type, object list, migration stages, latency, alerts | Migration operator |
+| Source DB | Engine/version, size, peak TPS, binlog, PK, schema, backups | DBA |
+| Target RDS | Instance/region/edition, storage/quotas, charset, backups, read/write endpoints | Cloud DBA |
+| DTS | Instance ID, source/destination types, object list, migration stages, latency, alerts | Migration operator |
 | App | Git SHA, image digest, schema contract, config vars, deployment revisions | App owner |
-| Network | VPC/vSwitch, VPN/Express Connect, SG/whitelist, DNS/TLS, endpoints | Network/SRE |
-| Identity | RAM role, DB accounts, DTS privileges, ACK RRSA/Secrets Manager | Security |
+| Network | VPC/vSwitch, VPN/Express Connect, SG/allowlists, DNS/TLS, endpoints | Network/SRE |
+| Identity | RAM roles, DB accounts, DTS privileges, ACK RRSA/Secrets Manager | Security |
 | OSS & queue | Object keys, business IDs, event IDs, DLQ, consumer offsets | Data/app owner |
-| Traffic | ALB/SLB/DNS, health checks, rate, writes/read routing | SRE |
+| Traffic | ALB/SLB/DNS, health checks, rates, write/read routing | SRE |
 | Quality | Baseline counts, checksums, sample queries, invariants, acceptance criteria | QA/business owner |
 | Recovery | Source backups, RDS backup/PITR, cutover rollback plan | Incident commander |
 
-Không chỉ đếm bảng trong MySQL. Kiểm tra **stored routines, triggers, views, users/grants, scheduled jobs, schema migrations, application queries, foreign-key behavior** và file/object references: đây là các nguồn khác biệt thường chỉ xuất hiện sau khi app đã switch.
+Do not just count tables in MySQL. Inspect **stored routines, triggers, views, users/grants, scheduled jobs, schema migrations, application queries, foreign-key behavior**, and file/object references: these are discrepancies that often surface only after switching the app.
 
-### 4.3. Ai được quyền quyết định điều gì?
+### 4.3. Who Has Decision Authority Over What?
 
-- **App owner:** compatibility, feature flags, startup health, version promotion và business smoke tests.
-- **DBA/data owner:** database schema, DTS permission, lag, verification, checkpoint và ranh giới dữ liệu.
-- **Platform/SRE:** ACK/ECS/VPC, ALB/DNS, traffic switch, incident command, rollback.
-- **Security:** RAM/DB accounts, TLS, data residency, audit, secret rotation.
-- **Release/change manager:** window, approvals, owner trực, thời điểm go/no-go.
-- **Business validator:** xác nhận đơn hàng, hóa đơn, thanh toán và event state sau cutover.
+- **App owner:** compatibility, feature flags, startup health, version promotion, and business smoke tests.
+- **DBA/data owner:** database schemas, DTS permissions, lag, verification, checkpoints, and data boundaries.
+- **Platform/SRE:** ACK/ECS/VPC, ALB/DNS, traffic switching, incident command, rollback.
+- **Security:** RAM/DB accounts, TLS, data residency, auditing, secret rotation.
+- **Release/change manager:** windows, approvals, on-call roster, go/no-go timing.
+- **Business validator:** confirms orders, invoices, payments, and event states post-cutover.
 
-**Một quyết định chuyển writer** phải có chữ ký/approval của cả **app và data owner**, vì “DTS healthy” và “app healthy” đều là điều kiện cần nhưng chưa đủ.
+**A writer-switch decision** requires sign-off from both **app and data owners**, because "DTS healthy" and "app healthy" are each necessary but neither alone is sufficient.
 
-## 5. Chuẩn bị schema theo nguyên tắc expand–migrate–contract
+## 5. Preparing Schemas with Expand–Migrate–Contract
 
-### 5.1. Vấn đề khi app mới yêu cầu schema mới
+### 5.1. The Problem When the New App Needs a New Schema
 
-Giả sử ứng dụng cũ dùng `orders.total_amount` (DECIMAL) còn phiên bản mới muốn thêm `orders.currency_code` và đổi logic tính tiền. Nếu deploy app mới trước khi RDS đích có field đó, app khởi động hoặc ghi có thể lỗi. Nếu tự động xóa `total_amount` ngay, ứng dụng cũ không còn tương thích và rollback trở nên khó.
+Suppose the old app uses `orders.total_amount` (DECIMAL) while the new version wants `orders.currency_code` and updated pricing logic. If you deploy the new app before target RDS has that column, startup or writes fail. If you drop `total_amount` right away, the old app breaks and rollback becomes hard.
 
-Áp dụng **expand–migrate–contract**:
+Apply **expand–migrate–contract**:
 
-1. **Expand:** bổ sung cột/bảng/index **tương thích ngược** tại nguồn theo quy trình DDL trước khi mở DTS, hoặc ở một maintenance phase tương thích được phê duyệt. Tránh chỉnh schema trong lúc DTS schema/full migration nếu scenario cấm.
-2. **Migrate:** chuyển schema/data và chạy ứng dụng mới phiên bản tương thích cả hai schema hoặc read-only để xác minh.
-3. **Switch:** đổi writer từ source sang destination sau khi CDC caught up, validation pass.
-4. **Contract:** sau hypercare/rollback horizon, loại field cũ theo migration độc lập, đã có backup và test.
+1. **Expand:** add **backward-compatible** columns/tables/indexes at the source via DDL before starting DTS, or during an approved compatible maintenance phase. Avoid altering schemas during DTS schema/full migration if the scenario prohibits it.
+2. **Migrate:** migrate schema/data and deploy the new app supporting both schemas (or read-only) for validation.
+3. **Switch:** flip writer from source to destination once CDC catches up and validation passes.
+4. **Contract:** after the hypercare/rollback horizon, drop legacy fields via a separate migration backed by backups and tests.
 
-Ví dụ một thay đổi *expand* minh họa (chỉ làm trên DB test/đúng change window):
+Example illustrative *expand* change (run only on test DB/approved change window):
 
 ```sql
--- Chỉ minh họa DDL có kiểm soát; cần đánh giá lock/online DDL
--- và tương thích MySQL/RDS theo schema thực tế.
+-- Illustrative controlled DDL only; evaluate locks/online DDL
+-- and MySQL/RDS compatibility on the real schema.
 ALTER TABLE orders
   ADD COLUMN currency_code CHAR(3) NULL;
 
--- Backfill theo batch nhỏ, idempotent, đã đo tải;
--- không chạy update toàn bảng vô giới hạn trên production.
+-- Backfill in small, idempotent, load-measured batches;
+-- never run unbounded full-table updates in production.
 UPDATE orders
 SET currency_code = 'VND'
 WHERE order_id BETWEEN 1 AND 10000
   AND currency_code IS NULL;
 ```
 
-**Không chạy ALTER TABLE vào giữa DTS schema/full migration** chỉ vì PR đã merge. Freeze kế hoạch DDL theo từng giai đoạn. Với online schema tools hoặc triggers, kiểm tra hạn chế của đúng DTS migration scenario; không giả định mọi DDL được incremental migration xử lý an toàn.
+**Never run `ALTER TABLE` mid-way through DTS schema/full migration** just because a PR merged. Freeze DDL plans per phase. For online schema tools or triggers, inspect the limits of the exact DTS migration scenario; never assume all DDL is handled safely by incremental sync.
 
-### 5.2. Ma trận tương thích ứng dụng/schema
+### 5.2. App/Schema Compatibility Matrix
 
-| App version | Schema V1 | Schema V1+expanded | Schema V2 (contracted) |
+| App Version | Schema V1 | Schema V1+Expanded | Schema V2 (Contracted) |
 | --- | --- | --- | --- |
-| `order-api-old` | OK | Thường OK nếu DDL backward compatible | Có thể FAIL |
-| `order-api-migration` | Cần kiểm tra | OK, hỗ trợ đọc cột null/backfill | Có thể OK |
-| `order-api-new` | Có thể FAIL | OK nếu hỗ trợ giá trị chưa backfill | OK |
-| Rollback về old version | Có thể | Có thể | Nguy hiểm nếu field cũ đã xóa |
+| `order-api-old` | OK | Usually OK if DDL is backward compatible | May FAIL |
+| `order-api-migration` | Needs check | OK, supports reading null/backfilled columns | Likely OK |
+| `order-api-new` | May FAIL | OK if handling un-backfilled values | OK |
+| Rollback to old version | Possible | Possible | Dangerous if old fields removed |
 
-Cần test CRUD/SQL migrations trên **database tương thích source/target**. Đặc biệt xác minh MySQL collation, timezone, sql_mode, default transaction isolation, JSON/ENUM/DECIMAL, foreign keys, auto_increment, index/query plans và SQL permission.
+Test CRUD/SQL migrations on a **database matching source/target**. Specifically verify MySQL collations, timezone, `sql_mode`, default transaction isolation, JSON/ENUM/DECIMAL, foreign keys, `auto_increment`, indexes/query plans, and SQL privileges.
 
-### 5.3. Flyway/Liquibase và DTS không nên cùng sửa schema
+### 5.3. Flyway/Liquibase and DTS Should Not Edit Schemas Simultaneously
 
-Nếu ứng dụng Spring Boot có **Flyway hoặc Liquibase auto-migrate khi startup**, việc deploy nhiều Pod ACK có thể phát động DDL lúc DTS đang copy schema/full data. Thiết kế:
+If Spring Boot uses **Flyway or Liquibase auto-migrate on startup**, deploying multiple ACK Pods can trigger DDL while DTS is copying schemas/full data. Design rules:
 
-- Có **schema migration owner** trong release pipeline, không cho mọi Pod chạy DDL tự động trong giai đoạn migration.
-- Các bước expand DDL được chạy **trước khi cấu hình DTS**, sau khi xác minh workload lock/compatibility.
-- Giữ schema ổn định qua schema/full migration; với incremental DDL hãy kiểm tra support/limitations.
-- Tại cutover, trước khi bật app mới, kiểm tra **schema version và các required objects**.
-- Chạy contract DDL **sau** khi đã hết thời hạn rollback, theo một release riêng.
+- Assign a single **schema migration owner** in the release pipeline; prevent every Pod from auto-running DDL during migration.
+- Execute expand DDL **before configuring DTS**, after checking workload locks/compatibility.
+- Keep schemas stable through schema/full migration; check support/limitations for incremental DDL.
+- At cutover, before enabling the new app, verify **schema version and required objects**.
+- Run contract DDL **after** the rollback horizon ends, in a separate release.
 
-**DTS chuyển cấu trúc và dữ liệu**, còn công cụ schema migration của ứng dụng quản lý tiến hóa schema theo release. Không để hai bên đồng thời tự động “sửa” cùng một bảng.
+**DTS migrates structure and data**, while the app's schema migration tool governs release schema evolution. Never let both modify the same tables at the same time.
 
-## 6. Data Transmission Service: ba giai đoạn và ràng buộc
+## 6. Data Transmission Service: Three Stages and Constraints
 
-### 6.1. DTS thực hiện điều gì?
+### 6.1. What Does DTS Do?
 
-| DTS stage | Đầu vào | Đầu ra | Rủi ro |
+| DTS Stage | Input | Output | Risks |
 | --- | --- | --- | --- |
-| **Schema migration** | Tables, views, routines, indexes... theo support | DDL/objects tương thích trên RDS | Chuyển đổi DEFINER/INVOKER, object không được hỗ trợ |
-| **Full data migration** | Dữ liệu hiện tại trong tables được chọn | Bản dữ liệu nền ở destination | Tăng read IO source, write IO target, table fragmentation |
-| **Incremental data migration** | MySQL binary logs/CDC | DML/DDL được hỗ trợ sau điểm bắt đầu đến gần thời gian thật | Lag, binlog retention, unsupported changes, target conflicts |
+| **Schema migration** | Tables, views, routines, indexes, etc. per support | Compatible DDL/objects on RDS | `DEFINER`/`INVOKER` changes, unsupported objects |
+| **Full data migration** | Existing rows in selected tables | Baseline dataset at destination | Raises source read IO, target write IO, table fragmentation |
+| **Incremental data migration** | MySQL binary logs/CDC | Supported DML/DDL from start point to near real-time | Lag, binlog retention, unsupported changes, target conflicts |
 
-**Schema + full mà không incremental:** nếu source tiếp tục ghi trong giai đoạn copy, destination có thể thiếu các thay đổi đó. Vì vậy offline strategy cần **ngừng source writes trước full migration**. **Schema + full + incremental:** source có thể phục vụ writes phần lớn thời gian, nhưng **cutover vẫn phải phối hợp để ngừng writers, đợi CDC catch-up và chuyển ownership**. Xem [hướng dẫn DTS qua kết nối VPN/Express Connect](https://www.alibabacloud.com/help/en/dts/user-guide/migrate-data-from-a-self-managed-mysql-database-connected-over-express-connect-vpn-gateway-or-smart-access-gateway-to-an-apsaradb-rds-for-mysql-instance).
+**Schema + full without incremental:** if the source keeps accepting writes during copy, the destination misses those changes. Thus an offline strategy requires **stopping source writes before full migration**. **Schema + full + incremental:** the source can serve writes most of the time, yet **cutover must still coordinate stopping writers, waiting for CDC catch-up, and switching ownership**. See [DTS guide over VPN/Express Connect](https://www.alibabacloud.com/help/en/dts/user-guide/migrate-data-from-a-self-managed-mysql-database-connected-over-express-connect-vpn-gateway-or-smart-access-gateway-to-an-apsaradb-rds-for-mysql-instance).
 
-Tài liệu DTS nhấn mạnh **incremental migration chạy liên tục, không tự kết thúc**. Khi RDS đã là writer mới, phải xử lý/terminate task đúng thời điểm và quyền, nếu không một task nguồn → đích bị resume có thể ghi đè dữ liệu mới ở destination. Xem [DTS migration scenarios](https://www.alibabacloud.com/help/en/dts/user-guide/overview-of-data-migration-scenarios).
+DTS docs emphasize that **incremental migration runs continuously and does not end by itself**. Once RDS becomes the new writer, pause/terminate the task at the exact right moment with proper permissions; otherwise, a resumed source → target task can overwrite new target data. See [DTS migration scenarios](https://www.alibabacloud.com/help/en/dts/user-guide/overview-of-data-migration-scenarios).
 
-### 6.2. Chuẩn bị MySQL CDC
+### 6.2. Preparing MySQL CDC
 
-Các yêu cầu tiêu biểu cho MySQL migration:
+Typical requirements for MySQL migration:
 
-- `binlog_format = ROW` và `binlog_row_image = FULL` cho incremental migration theo scenario.
-- Duy trì **binlog retention** đủ che phủ thời gian full copy, network incidents và retry; các hướng dẫn MySQL DTS thường yêu cầu **≥ 7 ngày** đối với self-managed source, RDS source có thông số tối thiểu cụ thể theo liên kết. Không lấy 7 ngày làm cấu hình mặc định cho mọi engine.
-- Tables cần **PRIMARY KEY hoặc UNIQUE constraint** hợp lệ để tránh duplicate và hỗ trợ verification; bảng không key có nguy cơ bị bỏ qua hoặc kiểm tra không đầy đủ.
-- Tính toán throughput theo **binlog toàn source instance**, không chỉ các bảng được chọn, vì DTS có thể phải kéo log của toàn database server.
-- DDL có thể gây DTS failure hoặc inconsistency trong schema/full stage; rà soát foreign-key cascades, triggers, routines và online schema change.
-- Destination có **available storage > source used space** và buffer cho growth, index/temp tables; kiểm tra editions/versions tương thích.
+- `binlog_format = ROW` and `binlog_row_image = FULL` for incremental migration per scenario.
+- Maintain **binlog retention** long enough to cover full copy, network incidents, and retries; MySQL DTS guides commonly require **≥ 7 days** for self-managed sources, while RDS sources have specific minimums per link. Never treat 7 days as universal across every engine.
+- Tables need a valid **PRIMARY KEY or UNIQUE constraint** to prevent duplicates and enable verification; tables without keys risk being skipped or incompletely verified.
+- Size throughput by **binlog volume of the entire source instance**, not just selected tables, as DTS may need to pull logs from the whole database server.
+- DDL can trigger DTS failures or inconsistencies during schema/full stages; audit foreign-key cascades, triggers, routines, and online schema changes.
+- Destination needs **available storage > source used space** plus headroom for growth and index/temp tables; verify compatible editions/versions.
 
-Ví dụ truy vấn **chỉ đọc** ở nguồn MySQL đã được phép:
+Example **read-only** queries on an authorized MySQL source:
 
 ```sql
 SELECT @@version AS mysql_version;
@@ -236,26 +236,26 @@ WHERE table_schema = 'orders_db'
 ORDER BY table_name, constraint_type;
 ```
 
-Truy vấn constraints ở trên **không tự chứng minh mọi table đều có key đủ tốt**; phải đối chiếu từng table. Quyền xem server variables/information_schema phụ thuộc account; log position/GTID cần công cụ phù hợp MySQL version và được lưu trong migration evidence.
+The constraints query above **does not alone prove every table has an adequate key**; verify table by table. Access to server variables/`information_schema` depends on account privileges; log positions/GTIDs require commands matching the MySQL version and should be saved in migration evidence.
 
-### 6.3. Những giới hạn không được bỏ qua
+### 6.3. Non-Negotiable Limitations
 
-- **Views/stored procedures:** cách DTS chuyển security context như `DEFINER → INVOKER` có thể khiến routine cần cấp lại privileges.
-- **MySQL users/grants:** **không giả định DTS di chuyển database accounts và user privileges**; quản lý destination users/RAM/Secrets riêng.
-- **Floating-point, collation, timezone, charset:** phải kiểm thử row-level/canonical data equality; `utf8mb4` cho Unicode 4 byte, emoji.
-- **Foreign-key cascade/trigger:** một số loại thay đổi không được ghi vào binlog như DML trực tiếp và có nguy cơ inconsistency khi DTS kiểm tra constraints.
-- **Unsupported DDL/online schema changes:** không thực thi các thao tác này trong migration khi scenario docs cấm.
-- **Large transaction/very high binlog volume:** có thể làm incremental lag không bắt kịp, nhất là đường mạng cross-region.
-- **Conflicting destination rows:** “ignore precheck” có thể cho full sync bỏ qua row đích, incremental overwrite row đích, gây inconsistency.
-- **Rollback sau khi target nhận ghi:** DTS một chiều **không tự tạo đường đồng bộ ngược**.
+- **Views/stored procedures:** DTS security-context conversion such as `DEFINER → INVOKER` may require re-granting privileges on routines.
+- **MySQL users/grants:** **do not assume DTS migrates database accounts and user privileges**; manage target users/RAM/Secrets separately.
+- **Floating-point, collation, timezone, charset:** test row-level/canonical data equality; use `utf8mb4` for 4-byte Unicode/emoji.
+- **Foreign-key cascades/triggers:** certain changes do not appear in binlogs like direct DML and risk inconsistency when DTS checks constraints.
+- **Unsupported DDL/online schema changes:** do not execute them during migration if scenario docs forbid them.
+- **Large transactions/very high binlog volume:** can prevent incremental lag from catching up, especially across regions.
+- **Conflicting destination rows:** choosing "ignore precheck" can make full sync skip target rows and incremental overwrite them, causing inconsistency.
+- **Rollback after target writes:** one-way DTS **does not create a reverse sync path automatically**.
 
-Giới hạn phải tra theo **đúng cặp nguồn/đích, version/edition và access method**. Một thông số được hỗ trợ cho MySQL không đồng nghĩa hỗ trợ PostgreSQL hoặc SQL Server.
+Always look up limits for the **exact source/destination pair, version/edition, and access method**. A parameter supported for MySQL may not apply to PostgreSQL or SQL Server.
 
-## 7. Network, tài khoản và bảo mật đường migration
+## 7. Networking, Accounts, and Migration Path Security
 
-### 7.1. Kết nối on-prem vào VPC
+### 7.1. Connecting On-Premises to VPC
 
-Một đường đi hợp lý:
+A clean path:
 
 ```mermaid
 flowchart LR
@@ -266,39 +266,39 @@ flowchart LR
   SECRETS["RAM/KMS/Secrets Manager"] -.-> APP
 ```
 
-Tuỳ kịch bản DTS có thể truy cập source qua **VPN Gateway, Express Connect, Smart Access Gateway hoặc access method khác**. Chọn hướng đáp ứng residency, latency, bandwidth và yêu cầu sản phẩm; **không mở MySQL public cho 0.0.0.0/0** chỉ để kiểm tra kết nối. Nếu phải dùng public endpoint theo hướng dẫn particular scenario, giới hạn IP/port và TLS, ghi exception có thời hạn.
+Depending on the scenario, DTS accesses the source via **VPN Gateway, Express Connect, Smart Access Gateway, or another supported access method**. Pick the path meeting residency, latency, bandwidth, and product requirements; **never expose MySQL publicly to 0.0.0.0/0** just to test connectivity. If a public endpoint is required by a specific scenario guide, restrict IPs/ports and TLS with a time-bound exception.
 
-### 7.2. Kiểm tra network và access
+### 7.2. Checking Network and Access
 
-| Thành phần | Cần xác minh | Dấu hiệu lỗi |
+| Component | Must Verify | Failure Symptom |
 | --- | --- | --- |
-| On-prem network | CIDR không trùng, route/VPN/Express Connect, firewall egress | DTS `ConnectivityTestFailed` |
-| Source MySQL | Host:port, bind address, account SELECT/REPLICATION, binlog | Access denied, precheck failed |
-| Destination RDS | Region/VPC/vSwitch, read/write endpoint, allowlist, TLS | Connection timed out/refused |
-| ACK/ECS app | Endpoint DNS/private access, Security Group, driver TLS | `Communications link failure` |
-| DTS workers | IP whitelist, credential scope, task class/quota | Task paused/failed, incremental lag |
-| Security | RAM role, Secrets Manager, password rotation, ActionTrail | Thao tác bị từ chối hoặc credentials lộ |
+| On-prem network | Non-overlapping CIDRs, routes/VPN/Express Connect, egress firewalls | DTS `ConnectivityTestFailed` |
+| Source MySQL | Host:port, bind address, SELECT/REPLICATION account, binlog | Access denied, precheck failed |
+| Target RDS | Region/VPC/vSwitch, read/write endpoints, allowlists, TLS | Connection timed out/refused |
+| ACK/ECS app | DNS/private endpoint access, Security Group, driver TLS | `Communications link failure` |
+| DTS workers | IP allowlist, credential scope, task class/quota | Task paused/failed, incremental lag |
+| Security | RAM roles, Secrets Manager, password rotation, ActionTrail | Access denied or leaked credentials |
 
-**Không dùng credential DTS làm credential của application.** DTS migration user có quyền đọc/replication ở source và ghi ở destination; ứng dụng có account riêng với quyền CRUD cần thiết, không có quyền sửa schema nếu không phải job migration. Rotation mật khẩu/đổi IP trong lúc DTS chạy có thể làm task mất kết nối; lên lịch với migration owner.
+**Never use DTS credentials as application credentials.** The DTS migration user holds read/replication rights on source and write rights on target; the application needs its own account with required CRUD rights and no schema-altering privileges outside migration jobs. Rotating passwords/changing IPs mid-DTS can break replication; coordinate schedules with the migration owner.
 
-### 7.3. Chặn exfiltration trong giai đoạn song song
+### 7.3. Preventing Exfiltration During Parallel Operation
 
-Khi source và target cùng tồn tại, dữ liệu nhạy cảm có mặt ở **hai vị trí**. Cần:
+While source and target coexist, sensitive data resides in **two locations**. Enforce:
 
-- TLS cho kết nối DB nếu endpoint hỗ trợ, mã hóa RDS/backup bằng KMS phù hợp.
-- Phân quyền RAM, database roles, whitelist/VPC và lưu credentials bằng secret backend.
-- Audit ai tạo DTS task, đổi mapping, xem dữ liệu/verification results, tạo RDS backup và release task.
-- Kiểm soát retention và thời điểm **retire source** sau rollback horizon; không xóa source quá sớm.
-- Không dùng full dataset chứa PII cho staging test trừ khi có phê duyệt/masking.
+- TLS for DB connections where supported by endpoints; encrypt RDS/backups using appropriate KMS keys.
+- Least-privilege RAM, database roles, allowlists/VPCs, and secret-backend storage for credentials.
+- Auditing who creates DTS tasks, alters mappings, reads data/verification outputs, takes RDS backups, and releases tasks.
+- Controlled retention and timing to **retire the source** after the rollback horizon; never delete source too early.
+- Never copy full PII datasets to staging tests without approval/masking.
 
-## 8. Pipeline database: thiết kế từng phase, checkpoint và gate
+## 8. Database Pipeline: Phases, Checkpoints, and Gates
 
-### 8.1. Tạo một migration run ID
+### 8.1. Assign a Migration Run ID
 
-Mỗi lần chạy (rehearsal và production) phải có một **migration_run_id** ổn định, liên kết vào cả pipeline app, DTS task, dashboard và ticket.
+Every run (rehearsal and production) needs a stable **`migration_run_id`** linking the app pipeline, DTS task, dashboards, and tickets.
 
 ```yaml
-# Schema vận hành nội bộ minh họa; KHÔNG phải DTS API.
+# Illustrative internal operations schema; NOT a DTS API.
 migration_run_id: MIG-ORDER-2026-11-29
 source: self-managed-mysql-orders
 target: rds-mysql-orders-ap-southeast-1
@@ -323,9 +323,9 @@ decision:
   rollback_policy: <approved-plan>
 ```
 
-Ngưỡng **10 giây**, số checks và timeout là **giá trị đào tạo**, không phải cam kết của DTS. Khi muốn RPO thật chặt, cần **replay position/transaction consistency** cùng bằng chứng quiesce writes; metric lag một mình không đủ.
+Thresholds like **10 seconds**, check counts, and timeouts are **training values**, not DTS SLAs. For strict RPO, combine **replay positions/transaction consistency** with write-quiesce evidence; a lag metric alone is insufficient.
 
-### 8.2. State machine
+### 8.2. State Machine
 
 ```mermaid
 stateDiagram-v2
@@ -349,53 +349,53 @@ stateDiagram-v2
   ABORT_PRE_SWITCH --> CATCHING_UP: old writer restored safely
 ```
 
-**Chú ý:** các trạng thái là **quy trình nội bộ**, không phải tên status chính thức trong DTS API. Bước dừng/release DTS source→target nên được xác định **trước khi bật target writer**, vì DTS migration task có thể auto-resume sau lỗi và ghi đè dữ liệu mới ở đích nếu tiếp tục hoạt động. Không bấm nút “Finish”/“Release” tùy tiện khi còn cần catch-up.
+**Note:** state names are an **internal workflow**, not official DTS API status strings. Define the step to stop/release source→target DTS **before enabling the target writer**, since a DTS migration task can auto-resume after errors and overwrite new target data if left active. Never click "Finish"/"Release" carelessly while catch-up is still needed.
 
-### 8.3. Data pipeline stage gates
+### 8.3. Data Pipeline Stage Gates
 
-| Gate | Chứng cứ cần có | Nếu fail |
+| Gate | Required Evidence | If Failed |
 | --- | --- | --- |
-| **D0 — Prepared** | Inventory, versions, source backup, RDS capacity, credentials, network | Không tạo migration task |
-| **D1 — DTS precheck** | Precheck hoàn tất; cảnh báo được giải thích, không ignore nguy hiểm | Sửa source/destination và chạy lại |
-| **D2 — Schema** | Bảng/index/views/routines theo support, permissions, schema version | Chặn full/cutover |
-| **D3 — Full data** | Full copy complete, no fatal errors; IO/CPU ổn định | Giảm tải/điều chỉnh class |
-| **D4 — CDC healthy** | Incremental running, lag ổn định, binlog còn retention | Giữ source writer; không cutover |
-| **D5 — Verification** | DTS verification và app-level checks theo checkpoint, exceptions documented | Điều tra diff |
-| **D6 — Final catch-up** | Source writes fenced, in-flight drained, CDC at cutoff position | Tiếp tục freeze hoặc abort |
-| **D7 — Target owner** | Old task không thể ghi đè target, app target profile activated | Bật target write có kiểm soát |
+| **D0 — Prepared** | Inventory, versions, source backup, RDS capacity, credentials, network | Do not create migration task |
+| **D1 — DTS precheck** | Precheck complete; all warnings explained, zero dangerous ignores | Fix source/destination and rerun |
+| **D2 — Schema** | Tables/indexes/views/routines per support, privileges, schema version | Block full/cutover |
+| **D3 — Full data** | Full copy complete, zero fatal errors; IO/CPU stable | Throttle/adjust instance class |
+| **D4 — CDC healthy** | Incremental running, lag stable, binlog retention intact | Keep source writer; do not cut over |
+| **D5 — Verification** | DTS verification and app checks at checkpoint, exceptions documented | Investigate diffs |
+| **D6 — Final catch-up** | Source writes fenced, in-flight drained, CDC at cutoff position | Stay frozen or abort |
+| **D7 — Target owner** | Old task cannot overwrite target, app target profile activated | Enable target writes under control |
 
-## 9. Phối hợp CI/CD của ứng dụng với pipeline DTS
+## 9. Coordinating Application CI/CD with the DTS Pipeline
 
-### 9.1. Phân công CI và migration orchestration
+### 9.1. Division of Labor Between CI and Migration Orchestration
 
 **CI build/test:**
 
-- Compile Java 21/Spring Boot, unit & integration tests, database contract tests, SQL compatibility checks.
-- Build container image, scan dependency và push ACR bằng digest bất biến.
-- Kiểm tra HCL/ROS/Kubernetes manifests/feature flags và data migration plan.
-- Tạo deployment PR; **không tự động chạy cutover DB** chỉ vì code merge.
+- Compile Java 21/Spring Boot, run unit & integration tests, database contract tests, SQL compatibility checks.
+- Build container image, scan dependencies, push to ACR with an immutable digest.
+- Validate HCL/ROS/Kubernetes manifests/feature flags and the data migration plan.
+- Open a deployment PR; **never trigger DB cutover automatically** just because code merged.
 
 **CD/ACK deploy:**
 
-- Triển khai app version tương thích vào ACK với **write gate đóng** hoặc route chỉ cho phép đọc.
-- Thử health, RDS connectivity, schema validation, queries trên target theo test identity.
-- Không cho migration runner và mỗi Pod đồng thời chạy Flyway migration.
+- Deploy the compatible app version to ACK with its **write gate closed** or routing limited to read-only.
+- Test health, RDS connectivity, schema validation, and target queries using a test identity.
+- Prevent migration runners and multiple Pods from running Flyway migrations concurrently.
 
 **DTS pipeline:**
 
-- Precheck, schema/full migration, incremental replication, monitoring và verification.
-- Cung cấp task status, checkpoint/lag, warnings và link đến kết quả kiểm tra.
+- Precheck, schema/full migration, incremental replication, monitoring, and verification.
+- Provide task status, checkpoints/lag, warnings, and links to check results.
 
 **Coordinator:**
 
-- Chỉ khi app và DB đều đạt gates, nhận phê duyệt rồi freeze/drain/switch.
-- Ghi lại **exact target DB endpoint, application release ID, migration task IDs**.
-- Có thao tác no-go/abort độc lập với tác vụ deploy.
+- Only once both app and DB pass their gates, obtain approval and run freeze/drain/switch.
+- Record **exact target DB endpoint, application release ID, and migration task IDs**.
+- Maintain a no-go/abort action independent of deployment jobs.
 
-### 9.2. Pipeline pseudo-YAML có gate rõ ràng
+### 9.2. Pipeline Pseudo-YAML with Explicit Gates
 
 ```yaml
-# ĐÂY LÀ PSEUDOCODE (không chạy được trên GitHub/GitLab/Alibaba CI).
+# THIS IS PSEUDOCODE (not executable on GitHub/GitLab/Alibaba CI).
 pipeline: order-platform-migration
 stages:
   - code_tests_and_image_build
@@ -427,24 +427,24 @@ on_failure:
   after_target_writes: incident_and_data_reconciliation
 ```
 
-Mục `on_failure` nhấn mạnh **rollback trước cutover và sau cutover không giống nhau**. Không viết `on_failure: terraform destroy` hoặc `switch_back_source` vô điều kiện.
+The `on_failure` block underscores that **pre-cutover and post-cutover rollback are different**. Never write `on_failure: terraform destroy` or unconditional `switch_back_source`.
 
-### 9.3. Không cho pipeline deployment tự quyết source of truth
+### 9.3. Never Let Deployment Pipelines Decide Source of Truth
 
-Cấu hình environment phải là một **migration-controlled release input**:
+Environment config should be a **migration-controlled release input**:
 
-- `DB_MODE=SOURCE_WRITER` trước cutover.
-- `DB_MODE=TARGET_READONLY_TEST` trong canary/verification; test account không ghi business rows.
-- `DB_MODE=TARGET_WRITER` chỉ sau khi source bị fence, replication cũ ngừng tác động, các gate pass.
-- `DB_MODE=READ_ONLY_DEGRADED` nếu phải duy trì tra cứu trong tình huống khẩn cấp.
+- `DB_MODE=SOURCE_WRITER` before cutover.
+- `DB_MODE=TARGET_READONLY_TEST` during canary/verification; test accounts never write business rows.
+- `DB_MODE=TARGET_WRITER` only after source is fenced, old replication cannot interfere, and gates pass.
+- `DB_MODE=READ_ONLY_DEGRADED` if lookups must remain up during an emergency.
 
-Các tên mode trên là **gợi ý thiết kế**, không phải biến có sẵn trong Spring Boot hoặc Alibaba Cloud. Cần một **feature/config service hoặc deployment orchestration** bảo đảm toàn bộ instances nhìn cùng quyết định, có TTL, audit, lock/fencing token và rollback procedure.
+These mode names are **design suggestions**, not built-in Spring Boot or Alibaba Cloud variables. Use a **feature/config service or deployment orchestration** ensuring all instances observe the same decision with TTLs, audits, lock/fencing tokens, and rollback procedures.
 
-## 10. Spring Boot: kết nối RDS và giữ schema tương thích
+## 10. Spring Boot: Connecting to RDS and Preserving Schema Compatibility
 
-### 10.1. Cấu hình bằng secrets, không hardcode endpoint/password
+### 10.1. Configure via Secrets, Never Hardcode Endpoints/Passwords
 
-Ví dụ `application.yaml` cho bản app **sau cutover**; placeholder `${...}` ở YAML sẽ được chuyển thành cú pháp Spring environment variable khi dùng thực tế:
+Example `application.yaml` for the **post-cutover** app; `${...}` placeholders resolve as Spring environment variables in actual deployment:
 
 ```yaml
 spring:
@@ -464,7 +464,7 @@ spring:
       ddl-auto: validate
     open-in-view: false
   flyway:
-    enabled: false  # Giai đoạn migration: DDL owner là pipeline DBA riêng
+    enabled: false  # Migration phase: DDL owner is a separate DBA pipeline
 
 management:
   endpoints:
@@ -476,11 +476,11 @@ management:
       enabled: true
 ```
 
-**Các giá trị Hikari chỉ là ví dụ**, phải đo theo RDS max connections và tổng số Pods. `ddl-auto: validate` không tạo schema nhưng có thể làm app startup fail nếu schema chưa tương thích — phù hợp làm migration gate trên canary đã kiểm tra. Không expose Actuator ra Internet hoặc dùng database credential trong Git/ConfigMap. Trên ACK, có thể cấp secrets qua KMS Secrets Manager/External Secrets/RRSA integration theo thành phần và quyền hỗ trợ; trên ECS dùng RAM role/STS được phê duyệt.
+**Hikari values are examples** and must be tuned against RDS `max_connections` and total Pod count. `ddl-auto: validate` does not alter schemas yet fails app startup if incompatible—useful as a migration gate on tested canaries. Never expose Actuator to the Internet or put DB credentials in Git/ConfigMaps. On ACK, inject secrets via KMS Secrets Manager/External Secrets/RRSA integration per component support; on ECS, use approved RAM roles/STS.
 
-### 10.2. Java code: write gate có kiểm soát
+### 10.2. Java Code: Controlled Write Gate
 
-Ví dụ mô tả một chốt chặn tại tầng nghiệp vụ:
+Example illustrating an application-layer gate:
 
 ```java
 package example.migration;
@@ -496,8 +496,8 @@ public final class MigrationWriteGate {
         READ_ONLY_DEGRADED
     }
 
-    // Trong production phải lấy từ distributed configuration/
-    // migration coordinator có audit và refresh semantics.
+    // In production, fetch from distributed configuration /
+    // migration coordinator with audit and refresh semantics.
     private volatile Mode mode = Mode.TARGET_READONLY_TEST;
 
     public void requireTargetWriteAllowed() {
@@ -515,21 +515,21 @@ public final class MigrationWriteGate {
 }
 ```
 
-**Đây không phải cơ chế fencing hoàn chỉnh.** Một biến `volatile` trong từng Pod không bảo đảm global consistency. Production cần coordinator/lease hoặc một nguồn cấu hình phân tán đã được kiểm thử, và **fence cả database permissions hoặc routing** để ngăn Pod cũ còn sống ghi sai nguồn. Không cho mọi người dùng tự gọi `updateFromApprovedCoordinator` qua HTTP.
+**This is not a complete fencing mechanism.** A `volatile` field inside each Pod does not guarantee global consistency. Production requires a coordinator/lease or tested distributed config source, plus **fencing at database privileges or network routing** so stale Pods cannot write to the wrong DB. Never expose `updateFromApprovedCoordinator` directly over HTTP.
 
-**Độ an toàn cần kiểm chứng ở tất cả write paths**, không chỉ `POST /orders`: scheduled jobs, asynchronous consumers, admin scripts, batch imports, migration tools, retry workers, cron và các services khác dùng source DB.
+**Safety must cover every write path**, not just `POST /orders`: scheduled jobs, async consumers, admin scripts, batch imports, migration tools, retry workers, cron, and other services sharing the source DB.
 
-### 10.3. Connection pooling khi switch endpoint
+### 10.3. Connection Pooling When Switching Endpoints
 
-Không chỉ sửa một ConfigMap rồi cho rằng mọi JDBC connections đã chuyển:
+Updating a ConfigMap does not automatically switch open JDBC connections:
 
-1. Cấu hình RDS private endpoint đúng region/VPC, TLS/driver settings và tài khoản mới.
-2. Restart/rolling deploy Pods/worker theo kế hoạch để tạo pool mới; quan sát app startup/readiness.
-3. Đóng hoặc loại bỏ pool cũ; đợi in-flight transactions hoàn thành hoặc abort đúng cách.
-4. Giảm DNS TTL trước maintenance window nếu kiến trúc dùng alias, nhưng **DNS TTL không tự đóng TCP connection đã mở**.
-5. Kiểm tra query log/session tags hoặc database identity bằng truy vấn chỉ đọc để biết ứng dụng đang nối **đúng DB**, không chỉ ping thành công.
+1. Configure the RDS private endpoint in the right region/VPC, TLS/driver settings, and new account.
+2. Restart/rolling-deploy Pods/workers per plan to build fresh pools; watch startup/readiness.
+3. Close or retire old pools; let in-flight transactions commit or abort cleanly.
+4. Lower DNS TTL before the maintenance window if using aliases, remembering **DNS TTL does not close already-open TCP sockets**.
+5. Check query logs/session tags or database identity with read-only queries to prove the app hits the **right DB**, not just an arbitrary reachable host.
 
-Ví dụ identity check **chỉ đọc**, chạy trên connection đã xác thực:
+Example **read-only** identity check on an authenticated connection:
 
 ```sql
 SELECT DATABASE() AS active_schema,
@@ -538,38 +538,38 @@ SELECT DATABASE() AS active_schema,
        @@session.transaction_isolation AS isolation_level;
 ```
 
-Truy vấn `@@session.transaction_isolation` tùy MySQL version; một số phiên bản dùng tên biến khác. Đối chiếu endpoint/instance ID qua console hoặc metadata đã xác thực, không dựa vào hostname đơn thuần để làm bảo đảm chống nhầm môi trường.
+`@@session.transaction_isolation` depends on MySQL version; some versions use another variable name. Verify endpoint/instance ID via console or verified metadata rather than relying on hostname alone to avoid environment mix-ups.
 
-## 11. Data verification phải vượt qua row count
+## 11. Data Verification Must Go Beyond Row Counts
 
-### 11.1. DTS verification có giới hạn
+### 11.1. Limitations of DTS Verification
 
-Alibaba Cloud DTS cung cấp **schema verification, full data verification và incremental data verification** ở các link được hỗ trợ. Không phải mọi migration topology đều dùng được:
+Alibaba Cloud DTS offers **schema verification, full data verification, and incremental data verification** on supported links. Not every migration topology supports all modes:
 
-- Bảng không có PK/UNIQUE có thể **không được incremental verification**; bảng lớn thiếu key có thể bị bỏ qua.
-- Incremental verification chỉ kiểm tra **những thay đổi thuộc luồng** chứ không tự phát hiện chỉnh sửa thủ công ngoài luồng ở target.
-- Một số tính năng như multi-table merging, classic network hoặc trạng thái task completed có giới hạn.
-- Verification tiêu thụ tài nguyên đọc của cả source và target; cần chọn thời gian/tốc độ phù hợp.
-- Kết quả có thể xuất hiện chậm theo checkpoint; phải quan sát trạng thái job và các inconsistencies.
+- Tables without a PK/UNIQUE key may **not support incremental verification**; large keyless tables may be skipped.
+- Incremental verification checks **changes flowing through the stream** and does not catch out-of-band manual edits at the target.
+- Features like multi-table merging, classic networks, or completed tasks have restrictions.
+- Verification consumes read capacity on both source and target; pick safe timing and throttling.
+- Results may lag slightly behind checkpoints; watch job status and reported inconsistencies.
 
-Vì vậy **“DTS verification PASSED” không thay** các phép kiểm tra schema/SQL nghiệp vụ, integrity cross-system và smoke tests. Xem [giới hạn kiểm tra dữ liệu của DTS](https://www.alibabacloud.com/help/en/dts/user-guide/enable-data-verification).
+Thus **"DTS verification PASSED" does not replace** business schema/SQL checks, cross-system integrity, and smoke tests. See [DTS data verification limitations](https://www.alibabacloud.com/help/en/dts/user-guide/enable-data-verification).
 
-### 11.2. Kiểm tra dữ liệu theo nhiều lớp
+### 11.2. Multi-Layer Data Verification
 
-| Lớp kiểm tra | Cách làm | Giới hạn |
+| Check Layer | Method | Limitations |
 | --- | --- | --- |
-| **Schema** | Tables/columns/index/FK/constraints, charset, routines, grants | Có thể khác nhau hợp lệ tùy tính năng |
-| **Volume** | Row counts, table bytes, min/max IDs, date windows | Counts bằng nhau không chứng minh rows giống nhau |
-| **Row-level** | So sánh theo PK và canonical values/hash theo batch | Cần snapshot/checkpoint phù hợp và collation/encoding thống nhất |
-| **Referential** | FK và orphan references | Có thể bị ảnh hưởng bởi trigger/cascade |
-| **Business** | Số đơn, tổng tiền, trạng thái thanh toán, invoice matches | Cần domain owner |
-| **Cross-system** | RDS row ↔ OSS object ↔ event ID/queue offset | Không có một DTS task bao phủ mọi hệ thống |
-| **Read path** | Shadow reads A/B trên data giống nhau, diff kết quả | Không được tạo writes/side effects |
-| **Post-switch** | New writes, retries, rollback/compensating actions | Phải có testing test tenant hoặc marker |
+| **Schema** | Tables/columns/indexes/FKs/constraints, charsets, routines, grants | Valid minor differences may exist per feature |
+| **Volume** | Row counts, table bytes, min/max IDs, date windows | Equal counts do not prove identical rows |
+| **Row-level** | Compare by PK and canonical row hashes in batches | Needs matching snapshot/checkpoint and aligned collation/encoding |
+| **Referential** | FKs and orphan references | Can be affected by triggers/cascades |
+| **Business** | Order counts, monetary totals, payment statuses, invoice matches | Needs domain owner |
+| **Cross-system** | RDS row ↔ OSS object ↔ event ID/queue offset | No single DTS task covers all systems |
+| **Read path** | Shadow A/B reads over identical data, diff responses | Must produce zero writes/side effects |
+| **Post-switch** | New writes, retries, rollback/compensating actions | Must use test tenant or marker |
 
-### 11.3. SQL đối chiếu cơ bản
+### 11.3. Basic Reconciliation SQL
 
-Chạy trên **cả hai DB** tại các thời điểm/checkpoints tương đương:
+Run on **both DBs** at matching points/checkpoints:
 
 ```sql
 SELECT COUNT(*) AS row_count,
@@ -594,11 +594,11 @@ GROUP BY DATE(created_at)
 ORDER BY day_utc;
 ```
 
-**Đây là bộ checks sơ bộ**: query có thể quét nhiều rows và tăng load; tiền tệ/NULL/rounding/timezone cần được xử lý chính xác. Khi source đang ghi và target nhận CDC trễ, counts có thể khác **một cách hợp lý**. Đối chiếu theo **cutoff/checkpoint đã xác định**, không dùng hai truy vấn tại thời điểm bất kỳ rồi báo sai.
+**This is a preliminary check set**: queries can scan many rows and add load; currency/NULLs/rounding/timezones must be handled carefully. When source is still writing and target trails by CDC lag, counts can differ **legitimately**. Compare at a **defined cutoff/checkpoint**, not at arbitrary unsynchronized times.
 
-### 11.4. Checksum có chứng cứ
+### 11.4. Evidence-Backed Checksums
 
-Đối với bảng lớn, lấy chunks ổn định theo primary key hoặc timestamp, query dưới cùng điều kiện snapshot/transaction semantics và tạo hash trên **canonical serialization** ngoài DB:
+For large tables, fetch stable chunks by primary key or timestamp under consistent snapshot/transaction semantics and hash a **canonical serialization** outside the DB:
 
 ```text
 For each stable PK range:
@@ -619,94 +619,94 @@ Verification manifest:
     mismatch_count and approved exceptions
 ```
 
-Hash **không thay tính nhất quán của snapshot**; nếu source/target được đọc ở những snapshot khác nhau thì diff có thể do giao dịch mới. Không dùng `CHECKSUM TABLE` một cách mù quáng trên DB lớn, vì có thể tốn tài nguyên và không phản ánh đúng toàn bộ ý nghĩa nghiệp vụ.
+Hashing **does not replace snapshot consistency**; reading source and target at different snapshots produces false diffs from new transactions. Avoid running `CHECKSUM TABLE` blindly on huge production tables, as it locks/strains resources without validating full business meaning.
 
-## 12. Shadow traffic, dark launch và rủi ro dual-write
+## 12. Shadow Traffic, Dark Launches, and Dual-Write Risks
 
-### 12.1. Shadow reads có ích khi nào?
+### 12.1. When Are Shadow Reads Useful?
 
-Trước cutover, app mới có thể nhận **bản sao của một số request đọc** hoặc chạy truy vấn kiểm chứng RDS đích, rồi so sánh response với ứng dụng cũ mà **không trả kết quả tới người dùng**.
+Before cutover, the new app can receive **mirrored copies of read requests** or run verification queries against target RDS, comparing responses against the old app **without returning results to users**.
 
-Điều kiện:
+Conditions:
 
-- Target đã hoàn tất full migration, CDC lag đủ thấp.
-- Request chỉ đọc, không gây side effects, không thực hiện `SELECT ... FOR UPDATE` hoặc trigger ngoài ý muốn.
-- Dữ liệu PII của shadow traffic được bảo vệ bằng TLS, masking và retention phù hợp.
-- So sánh có thể bỏ qua các field nondeterministic như request ID/time hiện tại, nhưng không bỏ qua business invariants.
-- Queries được giới hạn tốc độ để không làm chậm RDS target và DTS replication.
+- Target completed full migration with low CDC lag.
+- Requests are strictly read-only, free of side effects, `SELECT ... FOR UPDATE`, or unintended triggers.
+- PII in shadow traffic is protected by TLS, masking, and proper retention.
+- Diffs may ignore nondeterministic fields like request IDs/current timestamps, never business invariants.
+- Queries are rate-limited to avoid slowing target RDS and DTS replication.
 
-Shadow test không xác nhận write path, transaction semantics hoặc concurrency under real load; cần thử write sau switch trong **canary cohort được phép**.
+Shadow tests do not verify write paths, transaction semantics, or concurrency under live write load; test writes post-switch inside an **authorized canary cohort**.
 
-### 12.2. Vì sao không bật dual-write đơn giản?
+### 12.2. Why Simple Dual-Write Should Be Avoided
 
-Giả sử order-api gửi `INSERT` tới source rồi tới target. Source commit thành công nhưng target timeout; một retry có thể tạo dữ liệu trùng, thiếu hoặc out-of-order. Application-level dual-write cần distributed transaction/compensation/idempotency, xử lý conflict và monitoring phức tạp.
+Suppose `order-api` sends `INSERT` to source and then to target. Source commits while target times out; a retry creates duplicate, missing, or out-of-order data. Application-level dual-write requires distributed transactions/compensation/idempotency, conflict handling, and complex monitoring.
 
-**Không khuyến nghị dual-write “để an toàn”** như lựa chọn mặc định khi dùng DTS một chiều. DTS đã xử lý replication source → destination trong giai đoạn chuẩn bị, và app nên chỉ có **một authoritative writer**.
+**Do not enable dual-write "just to be safe"** as a default alongside one-way DTS. DTS handles source → destination replication during preparation, and the app should keep **a single authoritative writer**.
 
-Nếu business buộc phải hoạt động đồng thời trên hai DB:
+If the business truly requires concurrent activity on both DBs:
 
-- Chọn **DTS data synchronization** hoặc topology hỗ trợ hai chiều theo đúng cặp source/target và giới hạn.
-- Định nghĩa conflict resolution, key allocation, replication loops, DDL ownership và transaction semantics.
-- Kiểm thử split-brain, latency và failback riêng.
-- Không coi một task DTS **migration** tương đương một pipeline **two-way sync**.
+- Choose **DTS data synchronization** or a supported bidirectional topology for your exact source/target pair and limits.
+- Define conflict resolution, key allocation, replication loop prevention, DDL ownership, and transaction semantics.
+- Test split-brain, latency, and failback separately.
+- Never equate a DTS **migration** task with a **two-way sync** pipeline.
 
-### 12.3. API side effects bên ngoài database
+### 12.3. API Side Effects Outside the Database
 
-Đơn hàng có thể tạo payment charge, file OSS hoặc event trước/sau DB commit. Trong cutover:
+An order may trigger a payment charge, OSS file, or event before/after DB commit. During cutover:
 
-1. Pause/fence **job và queue consumer** thuộc nguồn để không chạy song song với bản mới.
-2. Gắn **idempotency key** cho payment/invoice/shipment, lưu ledger; không retry POST external nếu chưa biết outcome.
-3. Dùng **transactional outbox** để liên kết DB commit và publish event; kiểm tra outbox rows được copy/caught up.
-4. Kiểm tra OSS object keys và versioning/checksum khi chuyển bucket/region, vì DTS chỉ chuyển database objects được chọn.
-5. Sau switch, chạy đối soát DB ↔ OSS ↔ queue, xử lý backlog và DLQ.
+1. Pause/fence source **jobs and queue consumers** so they never run alongside the new version.
+2. Attach **idempotency keys** to payments/invoices/shipments and log to a ledger; never retry external POSTs blindly when outcome is unknown.
+3. Use a **transactional outbox** to bind DB commits to event publishing; verify outbox rows copied/caught up.
+4. Check OSS object keys and versioning/checksums across bucket/region shifts, since DTS migrates only selected database objects.
+5. After switching, reconcile DB ↔ OSS ↔ queues, clearing backlogs and DLQs.
 
-**DTS không tự di chuyển session state, cache, object files, queue offsets hay credentials.** Đây là phần application migration cần được quản lý riêng.
+**DTS does not migrate session state, caches, object files, queue offsets, or credentials.** These belong to application migration management.
 
-## 13. Cutover: quy trình một writer, có checkpoint rõ
+## 13. Cutover: Single-Writer Process with Clear Checkpoints
 
-### 13.1. Kịch bản diễn tập trước khi mở production
+### 13.1. Pre-Production Rehearsal Scenario
 
-Giả sử đã đo rằng full data migration cần khoảng 10 giờ và CDC bắt kịp trong 2 phút khi nguồn dừng writes. **Không tự quyết window 2 phút**: RDS warm-up, DNS/client pool, drains, validation và rollback cũng tốn thời gian. Cutover plan phải đủ thời gian cho các cổng quyết định.
+Suppose measurements show full migration takes ~10 hours and CDC catches up within 2 minutes after freezing writes. **Never schedule a 2-minute window**: RDS warm-up, DNS/client pools, drains, validation, and rollback also consume time. Cutover plans must budget time for every decision gate.
 
-| Cổng | Phụ trách | Go khi |
+| Gate | Owner | Go When |
 | --- | --- | --- |
-| T-24h | DBA + SRE | Backup test pass; binlog retention, RDS capacity, DTS healthy |
-| T-2h | App + QA | App image/digest chuẩn, schema contract, read-only smoke pass |
-| T-30m | All owners | DTS lag ổn, verification pass, incident rollback rehearsed |
+| T-24h | DBA + SRE | Backup test passes; binlog retention, RDS capacity, DTS healthy |
+| T-2h | App + QA | App image/digest pinned, schema contract, read-only smoke pass |
+| T-30m | All owners | DTS lag stable, verification passes, incident rollback rehearsed |
 | T0 | Incident commander | Maintenance/write-gate activated |
 | T+? | DBA | Source writes fenced, in-flight drained, CDC caught up to cutoff |
-| T+? | DBA + QA | Final verification và target read-only checks pass |
+| T+? | DBA + QA | Final verification and target read-only checks pass |
 | T+? | SRE + DBA | Old-direction DTS cannot overwrite destination |
-| T+? | Release | Destination becomes sole writer, route moved |
+| T+? | Release | Destination becomes sole writer, routes switched |
 | T+? | Business owner | Create/read/update and cross-system invariants pass |
-| T+30m+ | SRE | Hypercare SLO stable, no unexpected old writes |
+| T+30m+ | SRE | Hypercare SLO stable, zero unexpected old writes |
 
-### 13.2. Runbook từng bước
+### 13.2. Step-by-Step Runbook
 
-1. **Xác nhận phê duyệt:** incident/change ID, người có quyền stop, timeline, RTO/RPO, rollback budget.
-2. **Chốt release:** lock Git SHA, ACR digest, RDS instance ID và DTS task ID; không cho CI thay DB endpoint giữa cutover.
-3. **Kiểm tra backup:** backup nguồn có thể restore, RDS backup/PITR theo yêu cầu, credentials KMS hoạt động.
-4. **Ngừng schema changes:** freeze Flyway/Liquibase/DDL và batch changes không kiểm soát.
-5. **Đóng write gate nguồn:** trả response maintenance/retryable error cho writes mới, giữ reads nếu policy cho phép.
-6. **Dừng background side effects:** cron, scheduled jobs, worker ECS, queue consumers, batch import và external integrations; ghi offsets.
-7. **Drain in-flight:** đợi transactions đang chạy commit/rollback theo timeout, kiểm tra DB connection sessions và queue publishers.
-8. **Chốt cutoff:** ghi timestamp UTC và binlog/GTID checkpoint nếu tooling hỗ trợ; xác nhận **source không còn active writers**.
-9. **Đợi DTS catch-up:** incremental healthy và applied position đạt cutoff; đo lag/throughput, không chỉ nhìn “0 sec” một lần.
-10. **Final verification:** DTS checks + row/business checks trong phạm vi, so schema/permissions/OSS/queue references.
-11. **Go/no-go cuối:** nếu không đạt deadline, **không** bật target writes; có thể mở lại source writes sau khi chắc source vẫn authoritative.
-12. **Chặn old-direction DTS tác động RDS đích:** terminate/release task theo hướng dẫn **sau khi confirmed caught-up**, hoặc dùng cơ chế revoke DTS write privileges nếu phù hợp runbook; xác minh task không có khả năng auto-resume ghi đè.
-13. **Activate target writer:** đổi DB profile/secret/endpoint, redeploy/refresh pools có kiểm soát, xác minh RDS đúng writer.
-14. **Chuyển traffic:** cập nhật ALB/DNS/gateway theo change plan; ưu tiên canary cohort có kiểm soát, không cho old and new cùng ghi.
-15. **Bật consumer/worker mới:** theo thứ tự dependencies, fencing old consumers và idempotency validation.
-16. **Smoke test:** tạo một đơn thử có marker, đọc lại trên RDS, kiểm tra invoice/OSS và event ID; không chạm thanh toán thật.
-17. **Hypercare:** giám sát data errors/5xx/p95, RDS load, connection count, queue lag, old DB unexpected writes và chi phí.
-18. **Sign-off:** ghi decision, actual timeline, RPO/RTO, diff exceptions, link evidence và người xác nhận.
-19. **Giữ source read-only:** trong rollback horizon đã duyệt, không tự hủy dữ liệu và không cho legacy job ghi trở lại.
-20. **Decommission có kế hoạch:** chỉ sau khi đã có backup, DR và audit retention hợp lệ, không để DTS/VM/bandwidth chạy tính phí mãi.
+1. **Confirm approvals:** incident/change ID, stop authority, timeline, RTO/RPO, rollback budget.
+2. **Lock release:** freeze Git SHA, ACR digest, RDS instance ID, and DTS task ID; prevent CI from altering DB endpoints mid-cutover.
+3. **Verify backups:** source backup restorable, RDS backup/PITR active, KMS credentials working.
+4. **Freeze schema changes:** halt Flyway/Liquibase/DDL and uncontrolled batch changes.
+5. **Close source write gate:** return maintenance/retryable errors for new writes while keeping reads if policy allows.
+6. **Stop background side effects:** cron, scheduled jobs, ECS workers, queue consumers, batch imports, external integrations; record offsets.
+7. **Drain in-flight work:** let active transactions commit/rollback within timeout; check DB sessions and queue publishers.
+8. **Record cutoff:** capture UTC timestamp and binlog/GTID checkpoint if supported; confirm **source has zero active writers**.
+9. **Wait for DTS catch-up:** incremental healthy and applied position reaches cutoff; inspect lag/throughput trends rather than a single "0 sec" glance.
+10. **Final verification:** DTS checks + scoped row/business checks; verify schemas/permissions/OSS/queue references.
+11. **Final Go/No-Go:** if deadline is missed, **do not** open target writes; reopen source writes after confirming source remains authoritative.
+12. **Prevent old-direction DTS from touching target RDS:** terminate/release task per guide **after confirming catch-up**, or revoke DTS write rights per runbook so the task cannot auto-resume and overwrite.
+13. **Activate target writer:** switch DB profile/secret/endpoint, redeploy/refresh pools under control, verify RDS is the target writer.
+14. **Shift traffic:** update ALB/DNS/gateway per change plan; prefer controlled canary cohorts without letting old and new both write.
+15. **Enable new consumers/workers:** in dependency order, after fencing old consumers and validating idempotency.
+16. **Smoke test:** create a marked test order, read it back on RDS, check invoice/OSS and event ID; never touch real payments.
+17. **Hypercare:** monitor data errors/5xx/p95, RDS load, connection counts, queue lag, unexpected old DB writes, and costs.
+18. **Sign-off:** record decision, actual timeline, RPO/RTO, diff exceptions, evidence links, and approvers.
+19. **Keep source read-only:** for the approved rollback horizon; never destroy data or let legacy jobs write again.
+20. **Planned decommission:** only after valid backups, DR, and audit retention; do not leave DTS/VMs/bandwidth billing forever.
 
-**Tuyệt đối không bật target writer khi task DTS source→target vẫn có thể tự resume và overwrite**, nếu chưa có cơ chế được phê duyệt bảo đảm không có write conflict. Đây là điểm dữ liệu rất quan trọng trong [hướng dẫn DTS MySQL hiện hành](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/migrate-data-from-a-self-managed-mysql-database-to-an-apsaradb-rds-for-mysql-instance).
+**Never enable the target writer while the source→target DTS task can still auto-resume and overwrite**, unless an approved safeguard prevents write conflicts. This is a critical point in [current MySQL DTS guidance](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/migrate-data-from-a-self-managed-mysql-database-to-an-apsaradb-rds-for-mysql-instance).
 
-### 13.3. Đo RTO/RPO và cửa sổ ngừng ghi
+### 13.3. Measuring RTO/RPO and Write-Freeze Window
 
 ```text
 T0   Source write gate CLOSED
@@ -720,73 +720,73 @@ Write unavailability = T4 - T0
 Business recovery time = T5 - incident/start-of-maintenance reference
 Observed data loss = source committed events absent from target at cutoff
 
-Có thể near-zero data loss nhưng vẫn có write interruption;
-"lag = 0" tức thời không tự chứng minh RPO = 0.
+Near-zero data loss can still incur write interruption;
+an instantaneous "lag = 0" does not prove RPO = 0.
 ```
 
-Nếu SLO cho phép 5 phút gián đoạn ghi mà việc freeze đã 8 phút và chưa đạt verification, cần dùng stop conditions đã được thống nhất. Không tiếp tục chỉ vì “đã đợi 8 phút rồi”.
+If SLO allows 5 minutes of write outage and the freeze hits 8 minutes without passing verification, trigger agreed stop conditions. Never push forward merely because "we already waited 8 minutes."
 
-## 14. Rollback trước và sau khi database đích đã nhận ghi
+## 14. Rollback Before and After the Target Database Accepts Writes
 
-### 14.1. Phân biệt ba giai đoạn
+### 14.1. Distinguishing Three Stages
 
-| Thời điểm | Source of truth | Cách rollback | Điều cấm |
+| Timing | Source of Truth | Rollback Method | Forbidden Action |
 | --- | --- | --- | --- |
-| **Trước freeze** | MySQL nguồn | Hủy release app đích, DTS tiếp tục hoặc dừng theo quy trình | Không làm hỏng nguồn vì thử nghiệm |
-| **Sau freeze, trước target writes** | MySQL nguồn (đã ngừng ghi) | Abort cutover, bật lại source writers/consumers nếu an toàn | Không mở writes trên hai DB |
-| **Sau target đã có giao dịch mới** | RDS đích | Cần **migrate ngược/reconcile dữ liệu mới** theo kế hoạch hoặc fix-forward | **Không trỏ app về source cũ ngay** vì source không có giao dịch mới |
+| **Before freeze** | Source MySQL | Cancel target app release; keep or stop DTS per procedure | Do not corrupt source during testing |
+| **After freeze, before target writes** | Source MySQL (writes paused) | Abort cutover, re-enable source writers/consumers if safe | Do not open writes on both DBs |
+| **After target received new transactions** | Target RDS | Requires planned **reverse migration/reconciliation** or fix-forward | **Never repoint app straight to old source** lacking new orders |
 
-Một lỗi phổ biến: deployment mới trên ACK hoạt động nhưng gặp bug logic sau 15 phút; nhóm đổi JDBC URL về source MySQL để “rollback”. Nếu RDS đã nhận đơn hàng, **source cũ bị thiếu các đơn** đó. Thao tác này có thể tạo hai lịch sử dữ liệu và vi phạm thanh toán.
+Common mistake: the new ACK deployment boots fine yet hits a logic bug 15 minutes later; the team flips the JDBC URL back to source MySQL to "roll back." If RDS already accepted orders, **the old source lacks those orders**. That creates split histories and payment violations.
 
-### 14.2. Khi nào có thể failback?
+### 14.2. When Is Failback Possible?
 
-Chỉ khi đã:
+Only after you have:
 
-1. Xác định **dữ liệu nào được ghi vào RDS sau switch**, giữ RDS làm nguồn chuẩn cho tới khi đồng bộ xong.
-2. Lập **reverse migration/synchronization** được hỗ trợ giữa đúng source/destination versions/topologies hoặc export/import có integrity.
-3. Dừng writes và side effects có kiểm soát, đối chiếu GTID/checkpoints và tất cả business rows.
-4. Chứng minh source cũ đã nhận **mọi giao dịch target committed**, không có conflict.
-5. Review lại routing/app schema compatibility, idempotency/queue offsets, rồi cutover ngược như một migration mới.
+1. Identified **which data was written to RDS post-switch**, keeping RDS authoritative until synced.
+2. Established **supported reverse migration/synchronization** for exact source/target versions/topologies or integrity-checked export/import.
+3. Stopped writes and side effects under control, verifying GTIDs/checkpoints and all business rows.
+4. Proven the old source received **every target-committed transaction** without conflicts.
+5. Re-verified routing/app schema compatibility and idempotency/queue offsets, then cut back like a fresh migration.
 
-DTS có sản phẩm **data synchronization** và một số topology hỗ trợ **two-way synchronization**, nhưng **không mặc định** migration task ban đầu có thể tự đảo chiều. Phương án **fix-forward** sửa bug app nhưng giữ RDS làm writer mới thường ít nguy cơ hơn khi vấn đề chỉ là application release.
+DTS offers **data synchronization** and some topologies support **two-way synchronization**, yet an initial migration task **cannot automatically reverse by default**. A **fix-forward** patching the app while keeping RDS as writer is often lower risk when the defect is strictly in the app release.
 
-### 14.3. Emergency mode khi target DB gặp sự cố
+### 14.3. Emergency Mode During Target DB Incidents
 
-Có thể chuyển ứng dụng về **READ_ONLY_DEGRADED** để giữ tra cứu và tránh phát sinh giao dịch sai trong khi DBA xử lý RDS. Nếu vấn đề là RDS HA failover trong cùng service, ưu tiên cơ chế HA/RDS endpoint được hỗ trợ, không tự chuyển sang nguồn cũ bị stale.
+Switch the app to **`READ_ONLY_DEGRADED`** to preserve lookups and avoid corrupt transactions while DBAs recover RDS. If the event is an intra-service RDS HA failover, rely on supported HA/RDS endpoints rather than reverting to a stale old source.
 
-## 15. Quan sát CDC và sức khỏe hệ thống trong hai môi trường
+## 15. Monitoring CDC and System Health Across Both Environments
 
-### 15.1. Những metric phải theo dõi
+### 15.1. Metrics to Track
 
-| Lớp | Metric quan trọng | Cảnh báo/thao tác |
+| Layer | Key Metrics | Alert / Action |
 | --- | --- | --- |
-| DTS | Task state, schema/full progress, incremental latency, throughput, errors, retry/backlog | Lag tăng liên tục → không cutover, kiểm tra binlog/target IO |
-| Source MySQL | Binlog retention, disk, CPU, IO, replication permission, locks, long transactions | Rủi ro log purge / full migration ảnh hưởng app |
-| Destination RDS | CPU, memory, IOPS, storage, connection count, slow queries, lock waits | Không nhận app writes nếu near saturation |
-| Application | HTTP 5xx, p95/p99, readiness, restart, JDBC pool active/pending | Canary/read smoke/route errors |
-| Network | VPN/Express Connect RTT, packet loss, throughput, NAT/SG errors | DTS/source connectivity và cross-region latency |
-| Cross-system | OSS object mismatches, outbox backlog, duplicate events, DLQ, payment ledger | Không nghiệm thu chỉ bằng DB row count |
-| Security | Failed DB authentication, IAM/RAM denials, KMS access, audit | Không mở public quyền rộng để chữa tạm |
-| Cost | DTS instance/runtime, duplicate RDS/ECS/ACK, VPN/egress, logs | Cleanup đúng thời hạn sau hypercare |
+| DTS | Task state, schema/full progress, incremental latency, throughput, errors, retries/backlog | Rising lag → do not cut over; inspect binlog/target IO |
+| Source MySQL | Binlog retention, disk, CPU, IO, replication privileges, locks, long transactions | Risk of log purge / full migration hurting live app |
+| Target RDS | CPU, memory, IOPS, storage, connection counts, slow queries, lock waits | Do not send app writes if near saturation |
+| Application | HTTP 5xx, p95/p99, readiness, restarts, JDBC pool active/pending | Canary/read smoke/routing errors |
+| Network | VPN/Express Connect RTT, packet loss, throughput, NAT/SG drops | DTS/source reachability and cross-region latency |
+| Cross-system | OSS object mismatches, outbox backlog, duplicate events, DLQ, payment ledger | Never accept on DB row counts alone |
+| Security | Failed DB logins, IAM/RAM denials, KMS access, audits | Never open broad public rights as a temporary fix |
+| Cost | DTS instance/runtime, duplicate RDS/ECS/ACK, VPN/egress, logs | Clean up promptly after hypercare |
 
-**DTS latency** cần được đo theo **window và sự ổn định**. Một giá trị 0 có thể xuất hiện khi không có source writes hoặc measurement lag; kiểm tra replay position, task state và known test transaction để chứng minh pipeline còn sống.
+**DTS latency** must be tracked over a **window for stability**. A reading of 0 can appear during idle writes or measurement delay; verify replay positions, task state, and a known test transaction to confirm the pipeline is alive.
 
-### 15.2. Các điều kiện no-go mẫu
+### 15.2. Sample No-Go Conditions
 
-- DTS task **FAILED/PAUSED**, không chắc trạng thái replication.
-- Binlog gần purge trước khi task bắt kịp; thiếu retention hoặc source outbound bandwidth.
-- CDC lag vượt mục tiêu trong nhiều cửa sổ liên tiếp hoặc chưa biết cutoff position.
-- Full/verification có mismatch **chưa được data owner chấp nhận**.
-- App version chưa qua compatibility tests, target JDBC/TLS/privileges chưa đạt.
-- HikariCP/RDS CPU/IOPS trên ngưỡng hoặc destination quá ít storage.
-- Chưa khóa được source writers (API, cron, ECS workers, queue consumers).
-- DTS có thể resume và overwrite RDS khi target bắt đầu ghi.
-- Không có backup/rollback owner hoặc mất telemetry trong cutover.
-- Business read/write reconciliation thất bại với các đối tượng trọng yếu.
+- DTS task **FAILED/PAUSED**, replication status uncertain.
+- Binlog nearing purge before catch-up; insufficient retention or source outbound bandwidth.
+- CDC lag breaches target across consecutive windows or cutoff position unknown.
+- Full/verification shows mismatches **unaccepted by data owner**.
+- App version failed compatibility tests; target JDBC/TLS/privileges unmet.
+- HikariCP/RDS CPU/IOPS above thresholds or target storage too tight.
+- Unable to fence all source writers (APIs, cron, ECS workers, queue consumers).
+- DTS could auto-resume and overwrite RDS once target starts writing.
+- Missing backup/rollback owner or lost telemetry during cutover.
+- Business read/write reconciliation fails on critical entities.
 
-Các ngưỡng phải được cấu hình theo tải đo thật. **Tự động hóa no-go** có thể chặn pipeline, nhưng quyết định **go** production vẫn cần người chịu trách nhiệm trong change process.
+Thresholds must reflect real measured load. **Automated no-go checks** can halt the pipeline, while a production **go** decision still requires an accountable human approver in the change process.
 
-### 15.3. Dashboard timeline minh họa
+### 15.3. Illustrative Timeline Dashboard Payload
 
 ```json
 {
@@ -806,68 +806,68 @@ Các ngưỡng phải được cấu hình theo tải đo thật. **Tự động
 }
 ```
 
-Status strings trong JSON là **schema báo cáo nội bộ**, không phải response thực tế của DTS API. Log `migration_run_id` và các reference IDs đã được phép trong SLS/ARMS, không ghi passwords, dữ liệu cá nhân hoặc nội dung hàng.
+Status strings in this JSON are an **internal reporting schema**, not live DTS API responses. Log `migration_run_id` and authorized reference IDs in SLS/ARMS; never log passwords, PII, or order payload contents.
 
-## 16. Phòng tránh schema/transaction issues khi chạy song song
+## 16. Preventing Schema and Transaction Issues During Parallel Runs
 
-### 16.1. Chọn thời điểm DDL
+### 16.1. Timing DDL Changes
 
-Một lịch đề xuất:
+Suggested schedule:
 
-| Giai đoạn | Application changes | Database changes |
+| Phase | Application Changes | Database Changes |
 | --- | --- | --- |
-| T-2 tuần | App old + expanded-compatible code | Expand schema, backfill/validate, freeze schema design |
-| T-1 tuần | Deploy app new trên staging/read-only | DTS rehearsal schema/full/incremental |
-| T-48h | Freeze release candidate | Không chạy DDL nguồn làm hỏng task, kiểm tra binlog |
-| T-0 cutover | Write gate, routing and profile switch | Chỉ data catch-up/verification, không DDL |
-| T+hypercare | Quan sát app new, bugfix compatible | Data reconciliations và backup |
-| T+rollback horizon | Remove old code/feature flag khi đã duyệt | Contract DDL trên RDS theo change riêng |
+| T-2 weeks | Old app + expanded-compatible code | Expand schema, backfill/validate, freeze schema design |
+| T-1 week | Deploy new app on staging/read-only | DTS schema/full/incremental rehearsal |
+| T-48h | Freeze release candidate | No source DDL that breaks tasks; verify binlogs |
+| T-0 cutover | Write gate, routing and profile switch | Data catch-up/verification only; zero DDL |
+| T+hypercare | Observe new app, compatible bugfixes | Data reconciliations and backups |
+| T+rollback horizon | Remove old code/feature flags once approved | Contract DDL on RDS via separate change |
 
-**Không đồng thời làm một migration dữ liệu lớn và thay đổi engine/major version/schemas sâu** nếu chưa có thời gian rehearsal. Giảm biến số giúp debug dễ hơn. Có thể thực hiện nâng cấp sau khi source→RDS cutover ổn định.
+**Never combine a large data migration with deep engine/major-version/schema overhauls** without rehearsal time. Reducing variables eases debugging. Run upgrades after source→RDS cutover stabilizes.
 
-### 16.2. SQL behavior cần test ở app
+### 16.2. SQL Behaviors to Test in the App
 
-- MySQL **SQL mode**, collation, timezone, transaction isolation và JDBC driver behavior.
-- Precision `DECIMAL`/`FLOAT`; timestamp/timezone; sort/compare Unicode.
-- **AUTO_INCREMENT** seed, sequence/key allocation, generated IDs.
-- Default values/NOT NULL and triggers, stored procedures và security INVOKER.
-- Hibernate mapping/JPA dialect, native SQL, batch insert, lock behavior.
-- Charset `utf8mb4` khi có Unicode 4 byte.
-- Read/write timeouts và DNS/certificates; **RDS account grants**.
-- Long transactions; streaming cursors/pagination và query performance.
+- MySQL **SQL mode**, collations, timezone, transaction isolation, and JDBC driver behavior.
+- `DECIMAL`/`FLOAT` precision; timestamps/timezones; Unicode sorting/comparisons.
+- **`AUTO_INCREMENT`** seeds, sequence/key allocation, generated IDs.
+- Default values/`NOT NULL`, triggers, stored procedures, and `INVOKER` security.
+- Hibernate mappings/JPA dialect, native SQL, batch inserts, lock behavior.
+- `utf8mb4` charset for 4-byte Unicode characters.
+- Read/write timeouts and DNS/certificates; **RDS account grants**.
+- Long transactions; streaming cursors/pagination and query performance.
 
-Chạy **integration tests đối với RDS staging** hoặc clone cùng engine/config, không chỉ H2 in-memory test vì behavior có thể khác.
+Run **integration tests against staging RDS** or an identical engine clone—not just H2 in-memory tests whose behavior diverges.
 
-### 16.3. Kế hoạch xử lý dữ liệu bị sai lệch
+### 16.3. Plan for Resolving Data Mismatches
 
-Khi verification báo mismatch:
+When verification reports a mismatch:
 
-1. Xác định table/PK range và loại khác nhau: missing row, extra row, field mismatch, schema mismatch.
-2. Kiểm tra **đã cùng checkpoint chưa** và source còn writes không.
-3. Đọc DTS warnings/conflicting tables, key constraints, DDL history và binlog retention.
-4. Phân biệt data migration error với application writing accidentally to target.
-5. Chọn **resync được hỗ trợ** hoặc reconcile theo batch có audit, tránh update thủ công không kiểm soát.
-6. Chạy lại verification, ghi evidence và chờ owner phê duyệt.
+1. Identify table/PK range and mismatch type: missing row, extra row, field mismatch, schema mismatch.
+2. Check **whether both sides used the same checkpoint** and whether source still received writes.
+3. Read DTS warnings/conflicting tables, key constraints, DDL history, and binlog retention.
+4. Distinguish data migration bugs from apps accidentally writing to the target.
+5. Perform **supported resyncs** or audited batch reconciliation; avoid ad-hoc manual updates.
+6. Re-run verification, log evidence, and await owner approval.
 
-Không xóa destination tables/restart full migration tùy tiện khi còn khả năng RDS đã nhận writes mới.
+Never drop target tables or restart full migration arbitrarily if target RDS may already hold new writes.
 
-## 17. Cost, capacity và bài toán hai hệ thống cùng tồn tại
+## 17. Cost, Capacity, and Running Two Systems in Parallel
 
-### 17.1. Những khoản phí xuất hiện tạm thời
+### 17.1. Temporary Overlap Costs
 
-Trong nhiều ngày/tuần, bạn có thể cùng lúc trả:
+For days or weeks, you may pay simultaneously for:
 
-- MySQL on-prem/old-cloud/ECS source.
-- RDS MySQL destination, storage, backup, replica/HA.
-- DTS task, nhất là **incremental data migration**/verification theo billing method.
-- VPN Gateway/Express Connect/Smart Access Gateway và Internet/network egress.
+- On-prem/old-cloud/ECS source MySQL.
+- Target RDS MySQL, storage, backups, replicas/HA.
+- DTS tasks, especially **incremental data migration**/verification depending on billing mode.
+- VPN Gateway/Express Connect/Smart Access Gateway and Internet/network egress.
 - ACK cluster/nodes, ECS workers, ALB/NAT/EIP, ACR storage.
-- OSS copy/replication, SLS/ARMS metrics và log retention.
-- Staging/rehearsal instances, load tests và chi phí nhân công/on-call.
+- OSS copy/replication, SLS/ARMS metrics, and log retention.
+- Staging/rehearsal instances, load tests, and engineering/on-call labor.
 
-Theo tài liệu DTS MySQL, một số scenario tính phí chủ yếu cho **incremental migration và data verification**, trong khi schema/full stage có thể không tính phí task riêng theo điều kiện; **không coi đây là chính sách giá chung cho mọi DTS link/edition/region**. Luôn kiểm tra product billing với hợp đồng thực tế.
+Per MySQL DTS docs, some scenarios bill primarily for **incremental migration and data verification** while schema/full stages may have no separate task fee under specific terms; **do not assume this pricing applies to every DTS link/edition/region**. Always verify billing against actual contracts.
 
-### 17.2. Dự báo thời gian full copy và backlog
+### 17.2. Forecasting Full Copy Time and Backlog
 
 ```text
 effective_copy_MiB_per_sec =
@@ -880,7 +880,7 @@ estimated_full_copy_hours ≈
 incremental_backlog_growth_per_hour ≈
   source_change_bytes_per_hour
   - target_apply_bytes_per_hour
-# Nếu growth > 0 trong thời gian dài: CDC không bắt kịp.
+# If growth > 0 over long periods: CDC cannot keep up.
 
 cutover_time_budget =
   write_freeze_and_drain
@@ -891,9 +891,9 @@ cutover_time_budget =
   + contingency
 ```
 
-Ví dụ 500 GiB dữ liệu ở **thông lượng hiệu dụng 40 MiB/s giả định** cần khoảng `500×1024/(40×3600) ≈ 3,56 giờ` lý thuyết, **chưa gồm schema, locks, index/write amplification, retry và độ biến thiên**. Cần lấy kết quả rehearsal làm đầu vào. Nếu binlog source tăng 20 GB/giờ và DTS chỉ apply tương đương 15 GB/giờ, backlog tiếp tục phình, dù full copy đã hoàn tất.
+For example, 500 GiB at an **assumed effective 40 MiB/s** takes ~`500×1024/(40×3600) ≈ 3.56` theoretical hours, **excluding schemas, locks, index/write amplification, retries, and variance**. Use rehearsal measurements as inputs. If source binlogs grow at 20 GB/hour while DTS applies only 15 GB/hour, the backlog keeps growing even after full copy finishes.
 
-### 17.3. TCO của migration
+### 17.3. Migration TCO
 
 ```text
 migration_TCO =
@@ -907,89 +907,89 @@ migration_TCO =
   + eventual_source_decommission
 ```
 
-Đặt **budget alerts và thời hạn cleanup**, nhưng **không xóa source backup/DTS logs trước khi hết rollback/audit window**. Cost optimization phải đến sau việc bảo toàn dữ liệu.
+Set **budget alerts and cleanup deadlines**, yet **never delete source backups/DTS logs before the rollback/audit window closes**. Cost optimization comes after data preservation.
 
-## 18. Runbook xử lý lỗi thường gặp
+## 18. Common Failure Runbooks
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| DTS precheck fail binlog format | `STATEMENT`/`MIXED`, row image không FULL | Sửa theo DBA approval, chạy lại precheck |
-| DTS source connection timeout | VPN/Express Connect/DTS IP whitelist sai | Kiểm tra route, firewall, TLS, đúng account/region |
-| DTS full copy chậm | Source IO/CPU, bandwidth, destination locks/IOPS | Đo source/target load, giảm contention, chọn giờ ít tải |
-| DTS incremental lag tăng | Write burst, target saturated, long transaction/log volume | Scale phù hợp, giải quyết bottleneck, không cutover |
-| DTS báo conflict ở target | Bảng/row đã tồn tại, precheck bị ignore | Đối chiếu ownership, không overwrite dữ liệu target |
-| Unicode/decimal diff | Charset, collation, precision, timezone | Test canonical values, sửa conversion plan |
-| App canary lỗi startup | Hibernate validate schema mismatch, secret/driver sai | Không mở writer, sửa schema compat/creds |
-| App đang nối nhầm source | Pool connections cũ, DNS TTL, env chưa được cập nhật | Drain, restart/refresh, audit DB identity |
-| Cutover mà old workers vẫn ghi | Scheduler/queue consumer chưa fence | Ngừng writers, điều tra diverged rows/events |
-| Verification không bao phủ bảng | Thiếu PK/UNIQUE hoặc DTS unsupported link | Bổ sung business checks, ghi coverage gap |
-| Lag báo 0 nhưng target thiếu một giao dịch | Không có cutoff/GTID evidence, task paused/stale | Freeze lại, kiểm tra checkpoint & data |
-| Sau switch dữ liệu bị DTS ghi đè | Old-direction task resumed | Dừng đường DTS, khóa target, điều tra restore/reconcile |
-| Client vẫn dùng source | DNS/TCP pool/old pods/legacy scripts | Kiểm tra traffic, sessions, old source writes |
-| API tạo order trùng | Timeout/retry, dual writer hoặc queue replay | Idempotency, dedupe, source-of-truth reconciliation |
-| Hóa đơn OSS thiếu | Object migration chưa đồng bộ với DB references | Đối chiếu version IDs, copy lại có checksum |
-| RDS QPS tăng cao sau switch | Query plan/index/connection pooling khác | EXPLAIN, slow query, scale/optimize |
-| Muốn rollback ngay sang source sau 1 giờ | Destination đã nhận writes mới | Dùng reverse sync được hỗ trợ hoặc fix-forward |
-| Chi phí migration không giảm | DTS/old ECS/RDS/network chưa decommission | Review owner, rollback window, cleanup có phê duyệt |
+| DTS precheck fails binlog format | `STATEMENT`/`MIXED`, row image not FULL | Update per DBA approval, re-run precheck |
+| DTS source connection timeout | Wrong VPN/Express Connect/DTS IP allowlist | Verify routes, firewalls, TLS, account/region |
+| Slow DTS full copy | Source IO/CPU, bandwidth, target locks/IOPS | Measure load, reduce contention, pick off-peak hours |
+| DTS incremental lag rises | Write burst, saturated target, long transactions/log volume | Scale appropriately, clear bottleneck, do not cut over |
+| DTS reports target conflict | Table/row already exists, precheck ignored | Check ownership, never clobber target data |
+| Unicode/decimal diff | Charset, collation, precision, timezone | Test canonical values, fix conversion plan |
+| App canary fails startup | Hibernate validate schema mismatch, wrong secret/driver | Keep writer closed, fix schema compat/creds |
+| App connects to wrong source | Stale pool connections, DNS TTL, unrefreshed env | Drain, restart/refresh, audit DB identity |
+| Old workers still write at cutover | Scheduler/queue consumer unfenced | Stop writers, investigate diverged rows/events |
+| Verification skips tables | Missing PK/UNIQUE or unsupported DTS link | Add business checks, log coverage gap |
+| Lag shows 0 yet transaction missing | No cutoff/GTID proof, task paused/stale | Re-freeze, verify checkpoints & data |
+| Data overwritten by DTS post-switch | Old-direction task resumed | Halt DTS path, lock target, assess restore/reconcile |
+| Clients still hit source | DNS/TCP pools/old pods/legacy scripts | Inspect traffic, sessions, old source writes |
+| API creates duplicate orders | Timeout/retry, dual writers, or queue replay | Idempotency, dedup, source-of-truth reconciliation |
+| Missing OSS invoices | Object migration out of sync with DB references | Reconcile version IDs, re-copy with checksums |
+| RDS QPS spikes after switch | Different query plans/indexes/connection pooling | `EXPLAIN`, slow queries, scale/optimize |
+| Want quick rollback 1h after switch | Target already accepted new writes | Use supported reverse sync or fix-forward |
+| Migration costs fail to drop | DTS/old ECS/RDS/network not decommissioned | Review owners, rollback window, approved cleanup |
 
-### 18.1. Runbook khi CDC lag không giảm trước cutover
+### 18.1. Runbook When CDC Lag Fails to Drop Before Cutover
 
-1. Xem DTS task state, errors, source log position và target apply latency.
-2. Kiểm tra source binlog retention/size/transaction burst, target CPU/IOPS/locks, mạng và DTS task specification.
-3. Xác minh source đang còn nhận writes hay đã freeze, worker nào phát writes.
-4. Nếu có writer không được khai báo, **không tự bật target writer**, tìm và fence writer đó.
-5. Kiểm tra các DDL/trigger/foreign-key operations đang diễn ra.
-6. Nếu không đạt thời hạn, tuyên bố **no-go**, trả source về trạng thái chính thức theo runbook và đặt lịch mới.
-7. Lưu evidence, không chạy manual SQL copy ngoài quy trình để “lấp tạm” mà không có checkpoints.
+1. Check DTS task state, errors, source log position, and target apply latency.
+2. Check source binlog retention/size/transaction bursts, target CPU/IOPS/locks, network, and DTS task spec.
+3. Confirm whether source still receives writes or is frozen, and which worker emits writes.
+4. If an undeclared writer exists, **never enable the target writer**; locate and fence it.
+5. Check ongoing DDL/trigger/foreign-key operations.
+6. If deadline expires, declare **no-go**, return source to official serving per runbook, and reschedule.
+7. Save evidence; never run ad-hoc manual SQL copies without checkpoints to "patch over" gaps.
 
-### 18.2. Runbook khi app mới lỗi sau khi nhận writes
+### 18.2. Runbook When the New App Errors After Accepting Writes
 
-1. Ngừng promotion/release mới, xác định RDS hiện đang là authoritative writer.
-2. Bật mức degraded hoặc stop offending endpoint/worker, tránh tạo thêm side effects.
-3. Kiểm tra app release, RDS queries/schema/permissions, network, queue, OSS.
-4. Nếu là application bug, **fix-forward hoặc rollback application version** với schema compatible, **giữ RDS writer**.
-5. Nếu buộc phải quay về source, lập **reverse data reconciliation/migration** được phê duyệt, backup target trước.
-6. Không mở old source writes khi chưa chuyển hết committed data, ghi kết quả và kiểm tra không có dual writers.
+1. Halt further promotion/releases; recognize RDS is now the authoritative writer.
+2. Switch to degraded mode or stop offending endpoints/workers to limit bad side effects.
+3. Inspect app release, RDS queries/schema/privileges, network, queues, OSS.
+4. For an app bug, **fix-forward or roll back the app version** schema-compatibly, **keeping RDS as writer**.
+5. If forced back to source, run an approved **reverse data reconciliation/migration**, backing up target first.
+6. Never reopen old source writes before transferring all committed data; record outcomes and verify zero dual writers.
 
-## 19. Quy trình diễn tập trên staging trước production
+## 19. Staging Rehearsal Procedure Before Production
 
-### 19.1. Lab topology
+### 19.1. Lab Topology
 
-Chuẩn bị:
+Prepare:
 
-- MySQL source **staging** trên VM/ECS riêng có dữ liệu giả, primary keys và binlog.
-- RDS MySQL destination staging đúng engine/version, storage/quota đủ.
-- Kết nối VPC/VPN theo topology lab, whitelist/TLS đúng.
-- DTS task schema/full/incremental với object `orders_db` hoặc subset.
-- Spring Boot order-api image trên ACK hoặc ECS staging, với profile source và target, write gate thử nghiệm.
-- OSS bucket test, queue/event stub và test client; monitoring ARMS/SLS/CloudMonitor khi có quyền.
-- Git repo chứa config release, migration run ID, SQL checks và runbook được review.
+- **Staging** source MySQL on a dedicated VM/ECS with dummy data, primary keys, and binlogs.
+- Staging target RDS MySQL with matching engine/version and sufficient storage/quotas.
+- VPC/VPN connectivity matching lab topology, allowlists/TLS configured.
+- DTS schema/full/incremental task for `orders_db` or a subset.
+- Spring Boot `order-api` image on staging ACK or ECS, with source/target profiles and test write gate.
+- Test OSS bucket, queue/event stub, and test client; ARMS/SLS/CloudMonitor monitoring if permitted.
+- Git repo holding release configs, migration run ID, SQL checks, and reviewed runbooks.
 
-**Không chạy lab trên source có data thật** hoặc sử dụng `DELETE/DROP` production để tạo tình huống.
+**Never run labs on sources with real data** or run `DELETE/DROP` against production to simulate scenarios.
 
-### 19.2. Các bước rehearsal
+### 19.2. Rehearsal Steps
 
-1. Tạo 1.000–10.000 rows giả lập ở source, ghi business IDs và schema version.
-2. Bật đúng binlog settings trên MySQL staging, ghi quyền source/destination và test connectivity.
-3. Tạo DTS task: schema + full + incremental, chạy precheck và không ignore error quan trọng.
-4. Khi full đang chạy, tiếp tục insert/update vài rows nguồn; chứng minh incremental catch-up sau full.
-5. Deploy app trên ACK/ECS staging với **target read-only mode**, kiểm tra schema/query results.
-6. So sánh row counts/aggregate và sampled rows theo checkpoint, ghi lag trend.
-7. Chạy một giao dịch đọc shadow có marker, chứng minh không phát side effects.
-8. Freeze source writes (API/cron/consumer) và drain transactions; lưu cutoff.
-9. Chờ DTS apply đến cutoff, chạy final verification và đọc dữ liệu liên kết.
-10. **Ngăn DTS task cũ có thể ghi tiếp vào target** theo runbook đã duyệt.
-11. Chuyển app staging sang RDS writer, chạy một order thử có idempotency key.
-12. Xác minh row được ghi ở RDS mà **source không còn nhận writes mới**.
-13. Thử một rollback *chỉ app version* để chứng minh có thể sửa bug mà không trả DB về source.
-14. Ghi timestamp, RTO/RPO thực đo, verification coverage, chi phí và cleanup.
-15. Khôi phục lab về trạng thái ban đầu/giải phóng tài nguyên thử nghiệm sau evidence retention.
+1. Seed 1,000–10,000 dummy rows at source; record business IDs and schema version.
+2. Enable proper binlog settings on staging MySQL, grant source/target permissions, and test connectivity.
+3. Create DTS task: schema + full + incremental; run precheck without ignoring critical errors.
+4. While full copy runs, insert/update additional source rows; prove incremental catch-up after full load.
+5. Deploy the app on staging ACK/ECS in **target read-only mode**; verify schema/query results.
+6. Compare row counts/aggregates and sampled rows at a checkpoint; record lag trend.
+7. Run a marked shadow read transaction, proving zero side effects.
+8. Freeze source writes (API/cron/consumers) and drain transactions; save cutoff.
+9. Wait for DTS to apply through cutoff; run final verification and inspect linked data.
+10. **Prevent the old DTS task from writing to target** per approved runbook.
+11. Switch staging app to RDS writer; execute a test order with an idempotency key.
+12. Confirm the row lands in RDS while **source receives zero new writes**.
+13. Practice an *app-version-only* rollback to prove bug recovery without reverting the DB to source.
+14. Record timestamps, measured RTO/RPO, verification coverage, costs, and cleanup.
+15. Reset the lab/release test resources after evidence retention.
 
-**Chỉ chạy trên môi trường được cho phép**, và không “thử failback” bằng cách kích hoạt cả hai writer. Với rehearsal failback, thiết kế riêng một luồng đồng bộ ngược/reconciliation với data giả và kiểm chứng conflict.
+**Run only in authorized environments**, and never "test failback" by turning both writers on. For failback drills, build a dedicated reverse sync/reconciliation test on dummy data and verify conflicts.
 
-### 19.3. Mẫu bảng kết quả
+### 19.3. Sample Result Table
 
-| Mốc | Giá trị ví dụ | Evidence |
+| Milestone | Example Value | Evidence |
 | --- | --- | --- |
 | Precheck pass | 09:10 UTC | DTS precheck report |
 | Full migration completed | 10:55 UTC | DTS task detail |
@@ -1002,82 +1002,81 @@ Chuẩn bị:
 | Business smoke pass | 11:07 UTC | QA/finance checks |
 | Hypercare started | 11:07 UTC | SLO/dashboard |
 
-Các mốc hoàn toàn **giả lập**. Trong ví dụ, cửa sổ ngừng ghi từ 11:00 đến 11:04 là khoảng **4 phút**, không phải “zero downtime”. Nếu đơn hàng được kiểm tra tới 11:07 thì **business validation** kéo dài hơn cửa sổ ngừng ghi; báo cáo cần công bố cả hai.
+All timings are **simulated**. Here the write freeze from 11:00 to 11:04 is ~**4 minutes**, not "zero downtime." Because order checks finished at 11:07, **business validation** lasted longer than the write freeze; reports should state both.
 
-## 20. Tiêu chí nghiệm thu và checklist vận hành
+## 20. Acceptance Criteria and Operational Checklists
 
-### 20.1. Checklist trước cutover
+### 20.1. Pre-Cutover Checklist
 
-- [ ] Source/target account, region, versions, VPC/network, IAM/DB users và credentials được xác minh.
-- [ ] Source backups restore được; RDS backup/PITR và KMS access hoạt động.
-- [ ] PK/UNIQUE coverage, binlog ROW/FULL và retention phù hợp scenario.
-- [ ] Schema plan expand–migrate–contract; Flyway/Liquibase/DDL ownership rõ.
-- [ ] DTS precheck/schema/full/incremental/verification có kết quả và người review.
-- [ ] App release image digest đã pin; integration tests với RDS đích pass.
-- [ ] Read-only shadow test, target load/performance và Unicode/timezone checks pass.
-- [ ] Source writers inventory đầy đủ (API, cron, worker, consumer, scripts).
-- [ ] Stop conditions/cutover window/on-call/rollback plan được duyệt.
-- [ ] Old-direction DTS task termination step và quyền được định nghĩa.
-- [ ] Có dashboards DTS lag, RDS health, app SLO và business reconciliation.
+- [ ] Source/target accounts, regions, versions, VPC/network, IAM/DB users, and credentials verified.
+- [ ] Source backups restorable; RDS backup/PITR and KMS access operational.
+- [ ] PK/UNIQUE coverage, `ROW`/`FULL` binlogs, and retention match scenario.
+- [ ] Expand–migrate–contract schema plan set; Flyway/Liquibase/DDL ownership clear.
+- [ ] DTS precheck/schema/full/incremental/verification results reviewed.
+- [ ] App release image digest pinned; integration tests against target RDS pass.
+- [ ] Read-only shadow tests, target load/performance, and Unicode/timezone checks pass.
+- [ ] Complete source writer inventory (API, cron, workers, consumers, scripts).
+- [ ] Stop conditions/cutover window/on-call/rollback plan approved.
+- [ ] Old-direction DTS task termination step and privileges defined.
+- [ ] Dashboards ready for DTS lag, RDS health, app SLOs, and business reconciliation.
 
-### 20.2. Checklist trong và sau cutover
+### 20.2. During and Post-Cutover Checklist
 
-- [ ] Source write gate đóng, transactions drained, background workers/consumers fenced.
-- [ ] Đã lưu cutoff position/time, không có unexpected source writes.
-- [ ] DTS caught up to cutoff và final data verification pass.
-- [ ] Old-direction DTS không thể overwrite target sau khi target bắt đầu ghi.
-- [ ] App/worker connections thật trỏ tới RDS, không có pool cũ dùng source.
-- [ ] Chỉ RDS destination được nhận writes cho cùng dữ liệu.
-- [ ] Smoke tests CRUD/OSS/queue/idempotency pass, business owner sign-off.
-- [ ] 5xx/p95/RDS CPU/IOPS/connection pool trong ngưỡng, alert routing đúng.
-- [ ] Nếu rollback app version, schema vẫn backward compatible và DB writer không đổi.
-- [ ] Giữ source backup/read-only theo rollback horizon; không prematurely decommission.
-- [ ] DTS/duplicate infra/cost được dọn theo approval sau hypercare.
-- [ ] Lưu runbook, timeline, actual RTO/RPO, mismatches và postmortem action items.
+- [ ] Source write gate closed, transactions drained, background workers/consumers fenced.
+- [ ] Cutoff position/time saved; zero unexpected source writes.
+- [ ] DTS caught up to cutoff and final data verification passed.
+- [ ] Old-direction DTS unable to overwrite target once target begins writing.
+- [ ] Live app/worker connections point to RDS; no old pools hitting source.
+- [ ] Only target RDS accepts writes for the dataset.
+- [ ] CRUD/OSS/queue/idempotency smoke tests pass; business owner signs off.
+- [ ] 5xx/p95/RDS CPU/IOPS/connection pools within thresholds; alerts route properly.
+- [ ] If rolling back app version, schema stays backward compatible and DB writer stays fixed.
+- [ ] Source backup/read-only retained through rollback horizon; no premature decommission.
+- [ ] DTS/duplicate infra/costs cleaned up per approval after hypercare.
+- [ ] Runbook, timeline, actual RTO/RPO, mismatches, and postmortem actions archived.
 
-### 20.3. Thế nào là hoàn thành?
+### 20.3. What Counts as Complete?
 
-**Hoàn thành về kỹ thuật** khi tất cả write paths của ứng dụng và workers hoạt động với **đúng RDS destination**; source không còn nhận business writes; DTS task nguồn→đích không còn khả năng gây conflict; schema/data/business checks đạt; hệ thống đạt SLO theo cửa sổ hypercare.
+**Technically complete** when all app and worker write paths operate against the **right RDS destination**; source accepts zero business writes; source→target DTS cannot cause conflicts; schema/data/business checks pass; and the system meets SLOs across hypercare.
 
-**Hoàn thành về vận hành** khi có dữ liệu/backup và failback plan hợp lý cho giai đoạn mới, on-call biết xử lý lỗi RDS/ACK/VPC, audit đúng, chi phí hai môi trường được quản lý, và source được retire theo retention policy thay vì xóa ngay.
+**Operationally complete** when valid backups and a realistic failback plan exist for the new phase, on-call handles RDS/ACK/VPC issues, audits pass, dual-environment costs are controlled, and source retires per retention policy instead of immediate deletion.
 
-**Không đạt** nếu chỉ có `kubectl rollout status=success` hoặc DTS `FULL_COMPLETED` mà chưa chứng minh authoritative writer, final CDC checkpoint và business invariants.
+**Not complete** with only `kubectl rollout status=success` or DTS `FULL_COMPLETED` if authoritative writer, final CDC checkpoint, and business invariants remain unproven.
 
-## 21. Câu hỏi ôn tập
+## 21. Review Questions
 
-1. Vì sao DTS full migration completed chưa đủ để chuyển ứng dụng đang ghi sang RDS?
-2. Khác nhau giữa **schema + full** và **schema + full + incremental** về downtime và dữ liệu mới là gì?
-3. Vì sao cần `binlog_format=ROW` và `binlog_row_image=FULL` trong MySQL DTS incremental theo scenario?
-4. Nếu có một bảng lớn không có PK, rủi ro migration và data verification nào xuất hiện?
-5. Vì sao deploy Spring Boot trước khi schema migration hoàn tất có thể khiến app fail startup?
-6. Phương pháp expand–migrate–contract hỗ trợ rollback app như thế nào?
-7. Hai Pod ACK có pool cũ/new khác nhau có thể dẫn đến split-brain ra sao?
-8. Tại sao “CDC lag = 0” một lần không phải bằng chứng mọi source commit đã có ở target?
-9. Khi nào phải dừng DTS nguồn→đích so với thời điểm bật RDS target writer?
-10. Vì sao không bật application dual-write đơn giản thay cho CDC?
-11. RDS rows đã khớp nhưng OSS invoice object thiếu: migration có hoàn thành không?
-12. Sau khi target đã nhận writes, vì sao đổi endpoint về source ngay không phải rollback an toàn?
-13. Những dấu hiệu nào buộc phải tuyên bố no-go dù gần hết change window?
-14. DTS migration và DTS data synchronization khác nhau ở mục tiêu và khả năng quản lý đồng bộ?
-15. Làm thế nào tính **observed write unavailability** và **business RTO** riêng?
-16. Những khoản TCO nào xuất hiện do phải duy trì source và target đồng thời?
+1. Why is DTS full migration completed insufficient to switch a write-active app to RDS?
+2. How do **schema + full** and **schema + full + incremental** differ regarding downtime and new data?
+3. Why are `binlog_format=ROW` and `binlog_row_image=FULL` needed for MySQL DTS incremental migration per scenario?
+4. If a large table lacks a PK, what migration and data verification risks arise?
+5. Why can deploying Spring Boot before schema migration finishes cause startup failure?
+6. How does expand–migrate–contract support application rollback?
+7. How can two ACK Pods with different old/new pools cause split-brain?
+8. Why is a single reading of "CDC lag = 0" not proof that all source commits reached the target?
+9. When must source→target DTS be stopped relative to enabling the RDS target writer?
+10. Why not simply enable application dual-write instead of CDC?
+11. RDS rows match, yet an OSS invoice object is missing: is migration complete?
+12. Once the target has accepted writes, why is pointing the endpoint back to source not a safe rollback?
+13. What signals force declaring no-go even near the end of a change window?
+14. How do DTS migration and DTS data synchronization differ in goal and sync management?
+15. How do you compute **observed write unavailability** and **business RTO** separately?
+16. What TCO items arise from maintaining source and target simultaneously?
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official References
 
-- [Alibaba Cloud DTS — Migration scenarios](https://www.alibabacloud.com/help/en/dts/user-guide/overview-of-data-migration-scenarios): schema/full/incremental, loại database và giới hạn các kết nối.
-- [Alibaba Cloud RDS — Migrate self-managed MySQL to RDS MySQL](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/migrate-data-from-a-self-managed-mysql-database-to-an-apsaradb-rds-for-mysql-instance): phương án, binlog, DTS precheck, verification và cutover.
-- [Alibaba Cloud DTS — MySQL through Express Connect/VPN/SAG](https://www.alibabacloud.com/help/en/dts/user-guide/migrate-data-from-a-self-managed-mysql-database-connected-over-express-connect-vpn-gateway-or-smart-access-gateway-to-an-apsaradb-rds-for-mysql-instance): private connectivity và chọn migration stages.
-- [Alibaba Cloud DTS — MySQL migration precautions](https://www.alibabacloud.com/help/en/dts/user-guide/precautions-and-limits-for-migrating-data-from-a-mysql-database): binlog retention, PK, DDL, supported operations.
-- [Alibaba Cloud DTS — Configure data migration task (new console)](https://www.alibabacloud.com/help/en/dts/getting-started/configure-a-data-migration-task-using-the-new-dts-console): connectivity, selection, precheck, instance class.
-- [Alibaba Cloud DTS — Configure data verification](https://www.alibabacloud.com/help/en/dts/user-guide/enable-data-verification): schema/full/incremental verification, limitations và performance considerations.
-- [Alibaba Cloud DTS — View data verification details](https://www.alibabacloud.com/help/en/dts/user-guide/view-data-verification-details): kết quả và trạng thái inconsistencies theo checkpoint.
-- [Alibaba Cloud DMS — Migration solutions](https://www.alibabacloud.com/help/en/dms/overview-of-data-migration-solutions): lựa chọn chiến lược di chuyển dữ liệu.
-- [Alibaba Cloud DTS — Data migration issues FAQ](https://www.alibabacloud.com/help/en/dts/support/data-migration-issues): conflict handling, existing destination rows, migration failures.
-- [Alibaba Cloud DTS — Migration billing overview](https://www.alibabacloud.com/help/en/dts/product-overview/billing-overview): kiểm tra phí theo scenario/region.
-- [ApsaraDB RDS for MySQL — Connection and security](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/user-guide/connect-to-an-apsaradb-rds-for-mysql-instance): VPC endpoint, whitelist, SSL và database account.
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): environment variables, profiles và bảo mật config.
-- [Flyway — Migrations](https://documentation.red-gate.com/fd/migrations-184127470.html): schema versioning và kiểm soát thời điểm áp dụng migration.
-- [Alibaba Cloud — CloudMonitor](https://www.alibabacloud.com/help/en/cms/product-overview/what-is-cloudmonitor): metrics/alerts cho ECS, RDS, network và các thành phần cloud.
+- [Alibaba Cloud DTS — Migration scenarios](https://www.alibabacloud.com/help/en/dts/user-guide/overview-of-data-migration-scenarios): schema/full/incremental, database types, and connectivity limits.
+- [Alibaba Cloud RDS — Migrate self-managed MySQL to RDS MySQL](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/migrate-data-from-a-self-managed-mysql-database-to-an-apsaradb-rds-for-mysql-instance): approaches, binlogs, DTS prechecks, verification, and cutover.
+- [Alibaba Cloud DTS — MySQL through Express Connect/VPN/SAG](https://www.alibabacloud.com/help/en/dts/user-guide/migrate-data-from-a-self-managed-mysql-database-connected-over-express-connect-vpn-gateway-or-smart-access-gateway-to-an-apsaradb-rds-for-mysql-instance): private connectivity and selecting migration stages.
+- [Alibaba Cloud DTS — MySQL migration precautions](https://www.alibabacloud.com/help/en/dts/user-guide/precautions-and-limits-for-migrating-data-from-a-mysql-database): binlog retention, PKs, DDL, supported operations.
+- [Alibaba Cloud DTS — Configure data migration task (new console)](https://www.alibabacloud.com/help/en/dts/getting-started/configure-a-data-migration-task-using-the-new-dts-console): connectivity, selection, prechecks, instance classes.
+- [Alibaba Cloud DTS — Configure data verification](https://www.alibabacloud.com/help/en/dts/user-guide/enable-data-verification): schema/full/incremental verification, limitations, and performance considerations.
+- [Alibaba Cloud DTS — View data verification details](https://www.alibabacloud.com/help/en/dts/user-guide/view-data-verification-details): results and inconsistency states by checkpoint.
+- [Alibaba Cloud DMS — Migration solutions](https://www.alibabacloud.com/help/en/dms/overview-of-data-migration-solutions): selecting data migration strategies.
+- [Alibaba Cloud DTS — Data migration issues FAQ](https://www.alibabacloud.com/help/en/dts/support/data-migration-issues): conflict handling, existing target rows, migration failures.
+- [Alibaba Cloud DTS — Migration billing overview](https://www.alibabacloud.com/help/en/dts/product-overview/billing-overview): checking fees by scenario/region.
+- [ApsaraDB RDS for MySQL — Connection and security](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/user-guide/connect-to-an-apsaradb-rds-for-mysql-instance): VPC endpoints, allowlists, SSL, and database accounts.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): environment variables, profiles, and config security.
+- [Flyway — Migrations](https://documentation.red-gate.com/fd/migrations-184127470.html): schema versioning and controlling when migrations apply.
+- [Alibaba Cloud — CloudMonitor](https://www.alibabacloud.com/help/en/cms/product-overview/what-is-cloudmonitor): metrics/alerts for ECS, RDS, network, and cloud components.
 
-*Bài học biên soạn cho module `CLOUD_PROVIDERS_ALIBABA`, tham khảo tài liệu đến **29/11/2026**. Khi triển khai production phải đối chiếu cụ thể engine/version, DTS link/edition, region/account/network access method, phí thực tế, CDC/DDL limitations, quyền và quy trình rollback. Đây là bước viết nội dung kiến thức; Content QA học thuật và kiểm thử triển khai độc lập là những bước riêng.*
-
+*Lesson authored for module `CLOUD_PROVIDERS_ALIBABA`, referencing documentation through **2026-11-29**. Before production execution, verify exact engine/version, DTS link/edition, region/account/network access method, actual pricing, CDC/DDL limitations, permissions, and rollback procedures. This represents knowledge content authoring; academic Content QA and independent deployment testing are separate steps.*

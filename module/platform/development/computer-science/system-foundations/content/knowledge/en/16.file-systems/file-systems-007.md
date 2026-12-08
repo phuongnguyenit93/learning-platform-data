@@ -1,43 +1,43 @@
-# Tệp thưa, cấp phát khối, extent và phân mảnh
+# Sparse Files, Block Allocation, Extents, and Fragmentation
 
-## 1. Vì sao cần hiểu cách tệp chiếm chỗ trên đĩa?
+## 1. Why understand how files occupy space on disk?
 
-Một tệp có thể có kích thước logic rất lớn nhưng chỉ chiếm một phần nhỏ dung lượng lưu trữ. Ngược lại, hai tệp có cùng kích thước logic có thể cần số khối vật lý khác nhau tùy cách ghi, hệ thống tệp và mức phân mảnh.
+A file can have a very large logical size while occupying only a small fraction of storage space. Conversely, two files with the same logical size can require different numbers of physical blocks depending on how they were written, the file system, and the degree of fragmentation.
 
-Để giải thích hiện tượng đó, cần phân biệt ba khái niệm:
+To explain this phenomenon, three concepts must be distinguished:
 
-- **Kích thước logic (logical size):** số byte mà tệp biểu diễn cho ứng dụng, thường được báo bởi thuộc tính kích thước tệp.
-- **Dung lượng dữ liệu đã cấp phát (allocated data space):** lượng khối lưu trữ mà hệ thống tệp đã dành cho nội dung tệp. Metadata như inode, bitmap hoặc extent tree cũng chiếm chỗ trên filesystem, nhưng thường không được tính vào số block dữ liệu của riêng tệp.
-- **Bố trí vật lý (physical layout):** vị trí và các đoạn khối mà hệ thống tệp dùng để ánh xạ byte hoặc khối logic của tệp lên thiết bị.
+- **Logical size:** the number of bytes the file presents to the application, typically reported by the file size attribute.
+- **Allocated data space:** the amount of storage blocks the file system has reserved for file content. Metadata such as inodes, bitmaps, or extent trees also occupies space on the file system, though it is usually not counted toward the file's own data block count.
+- **Physical layout:** the positions and contiguous runs of blocks the file system uses to map the file's logical bytes or blocks onto the device.
 
-Một **tệp thưa (sparse file)** có những vùng địa chỉ logic chưa được cấp phát khối dữ liệu. Khi ứng dụng đọc các vùng đó, hệ thống tệp trả về byte 0 như thể vùng dữ liệu chứa số 0, dù không cần lưu các byte 0 ấy trên thiết bị.
+A **sparse file** has logical address ranges that have not had data blocks allocated. When an application reads those regions, the file system returns zero bytes as if the data region contained zeros, without needing to store those zero bytes on the device.
 
-Hệ thống tệp thường cấp phát không gian theo khối (block) hoặc nhóm khối liên tiếp gọi là **extent**. Khi các khối của tệp nằm rải rác, tệp bị phân mảnh. Extent giúp biểu diễn nhiều khối liên tiếp bằng một mô tả ngắn, nhưng không bảo đảm mọi tệp luôn nằm trong một đoạn vật lý duy nhất.
+File systems typically allocate space in blocks or contiguous groups of blocks called **extents**. When a file's blocks are scattered, the file is fragmented. Extents represent many contiguous blocks with a compact descriptor, though they do not guarantee that every file always resides in a single physical run.
 
-Trong môn **Computer Science System Foundations**, chủ đề này kết nối cấu trúc hệ thống tệp, inode, metadata, thiết bị lưu trữ, cache, hiệu năng I/O và độ tin cậy dữ liệu.
+In **Computer Science System Foundations**, this topic connects file system structures, inodes, metadata, storage devices, caches, I/O performance, and data reliability.
 
-## 2. Kích thước logic và dung lượng đã cấp phát
+## 2. Logical size and allocated space
 
-Giả sử một tệp có kích thước logic 1 GiB. Nếu chỉ ghi một khối 4 KiB ở giữa tệp, hệ thống tệp có thể chỉ cấp phát một vài khối dữ liệu cùng metadata cần thiết. Phần còn lại là các lỗ (hole).
+Suppose a file has a logical size of 1 GiB. If only a single 4 KiB block is written in the middle of the file, the file system may allocate only a few data blocks along with the required metadata. The rest consists of holes.
 
-Vì vậy, hai con số có thể rất khác nhau:
+Thus, two numbers can differ greatly:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| Logical size | Độ dài tệp mà ứng dụng nhìn thấy |
-| Allocated blocks | Các khối đã được cấp phát cho tệp |
-| Physical placement | Vị trí các khối trên thiết bị |
-| Metadata overhead | Không gian cho inode, extent tree, bitmap và metadata khác |
+| Logical size | File length seen by the application |
+| Allocated blocks | Blocks allocated for the file |
+| Physical placement | Block locations on the device |
+| Metadata overhead | Space for inodes, extent trees, bitmaps, and other metadata |
 
-Trên Linux, lệnh **ls -l** thường hiển thị kích thước logic. Lệnh **du** thường báo dung lượng được cấp phát theo cách tính của công cụ và hệ thống tệp. Lệnh **du --apparent-size** báo kích thước logic. Vì thế, một sparse file có thể hiển thị 1 GiB trong ls nhưng chỉ chiếm vài KiB hoặc vài MiB theo du.
+On Linux, the **`ls -l`** command usually displays the logical size. The **`du`** command usually reports allocated space according to the accounting of the tool and file system. The **`du --apparent-size`** command reports the logical size. Therefore, a sparse file can show 1 GiB in `ls` while occupying only a few KiB or MiB according to `du`.
 
-Không nên coi allocated space là con số tuyệt đối giống nhau trên mọi hệ thống. Metadata, block size, compression, copy-on-write, snapshots và cách filesystem báo số block có thể làm số liệu khác nhau.
+Allocated space should not be treated as an identical absolute number across all systems. Metadata, block size, compression, copy-on-write, snapshots, and how the file system reports block counts can make the figures differ.
 
-### 2.1. Quan sát bằng stat
+### 2.1. Observing with stat
 
-Trên Linux, trường st_size trong stat biểu thị kích thước logic. Trường st_blocks thường đếm số đơn vị 512 byte đã được cấp phát cho nội dung tệp. Đây là cách diễn giải trên Linux; chương trình đa nền tảng không nên giả định mọi hệ thống dùng cùng đơn vị hoặc cách tính.
+On Linux, the `st_size` field in `stat` represents the logical size. The `st_blocks` field typically counts the number of 512-byte units allocated for file content. This is the Linux interpretation; cross-platform programs should not assume every system uses the same unit or calculation.
 
-Có thể kiểm tra bằng:
+You can inspect using:
 
 ~~~sh
 stat sparse.img
@@ -46,73 +46,73 @@ du -h sparse.img
 du --apparent-size -h sparse.img
 ~~~
 
-Nếu tệp có lỗ lớn, kích thước do ls và du báo có thể chênh lệch đáng kể. Kết quả còn phụ thuộc filesystem và công cụ.
+If the file has large holes, the sizes reported by `ls` and `du` can differ substantially. Results also depend on the file system and tools.
 
-## 3. Hole trong sparse file là gì?
+## 3. What is a hole in a sparse file?
 
-Một **hole** là khoảng địa chỉ logic trong tệp không có khối dữ liệu được cấp phát tương ứng. Khi đọc khoảng này, ứng dụng nhận các byte 0.
+A **hole** is a logical address range in a file that has no corresponding allocated data blocks. When reading this range, the application receives zero bytes.
 
-Ví dụ, tệp có kích thước logic 16 KiB và chỉ có dữ liệu ở hai vùng:
+For example, a file has a logical size of 16 KiB and only has data in two regions:
 
 ~~~text
-Offset logic:
+Logical offset:
 0 KiB       4 KiB       8 KiB       12 KiB      16 KiB
 |-----------|-----------|-----------|-----------|
 |   DATA    |   HOLE    |   DATA    |   HOLE    |
 |-----------|-----------|-----------|-----------|
 
-Đọc vùng HOLE trả về byte 0.
+Reading the HOLE region returns zero bytes.
 ~~~
 
-Hole không phải một vùng chứa các byte 0 đã được ghi thật. Nó là một khoảng không gian logic mà filesystem không cần giữ các khối dữ liệu. Sự khác nhau có thể quan sát qua số block được cấp phát và cách công cụ truy vấn extent.
+A hole is not a region containing zero bytes that were actually written. It is a logical space interval for which the file system does not need to keep data blocks. The difference can be observed through the allocated block count and through tools that query extents.
 
-Từ góc nhìn ứng dụng, việc đọc hole phải cho kết quả giống như đọc dữ liệu gồm các byte 0. Điều này giúp sparse file hoạt động như một tệp bình thường với kích thước logic đã khai báo.
+From the application's perspective, reading a hole must produce the same result as reading data consisting of zero bytes. This allows a sparse file to behave like a normal file with the declared logical size.
 
-## 4. Hole khác với dữ liệu zero đã ghi
+## 4. Holes vs. written zero data
 
-Có hai cách để một vùng tệp đọc ra toàn byte 0:
+There are two ways a file region can read back as all zero bytes:
 
-1. **Hole:** không có khối dữ liệu được cấp phát cho vùng đó; filesystem tổng hợp byte 0 khi đọc.
-2. **Allocated zero data:** các khối đã được cấp phát và chứa byte 0 thực sự, hoặc filesystem giữ một dạng extent tương đương có bảo đảm trả về zero.
+1. **Hole:** no data blocks are allocated for that region; the file system synthesizes zero bytes on read.
+2. **Allocated zero data:** blocks have been allocated and actually contain zero bytes, or the file system keeps an equivalent extent form guaranteed to return zeros.
 
-Hai trường hợp có cùng nội dung logic nhưng khác chi phí lưu trữ và metadata.
+Both cases have the same logical content, yet differ in storage and metadata cost.
 
 ~~~text
-Cùng nội dung khi ứng dụng đọc:
+Same content when read by the application:
 
-Trường hợp A: HOLE
-  logical range -> không có data extent -> đọc trả 0
+Case A: HOLE
+  logical range -> no data extent -> read returns 0
 
-Trường hợp B: ZERO DATA
-  logical range -> physical blocks chứa 0 -> đọc trả 0
+Case B: ZERO DATA
+  logical range -> physical blocks containing 0 -> read returns 0
 ~~~
 
-Ghi một buffer toàn số 0 bằng write không nhất thiết tạo hole. Thông thường, thao tác đó ghi dữ liệu vào các khối đã cấp phát. Một số filesystem có thể nhận diện zero range, nén hoặc tối ưu bằng cơ chế riêng, nhưng ứng dụng không nên giả định mọi vùng zero tự động trở thành sparse.
+Writing an all-zero buffer with `write` does not necessarily create a hole. Normally, that operation writes data into allocated blocks. Some file systems can detect zero ranges, compress, or optimize via their own mechanisms, but applications should not assume every zero range automatically becomes sparse.
 
-## 5. Tạo và mở rộng sparse file
+## 5. Creating and extending sparse files
 
-Có nhiều cách tạo hole:
+There are several ways to create holes:
 
-- Tăng kích thước tệp bằng truncate hoặc ftruncate mà không ghi toàn bộ vùng mới.
-- Dùng lseek để nhảy qua một khoảng rồi ghi dữ liệu ở offset xa hơn.
-- Dùng API chuyên dụng để punch hole hoặc quản lý extent.
-- Tạo ảnh đĩa ảo có dung lượng logic lớn nhưng chỉ ghi các block đã sử dụng.
+- Increase the file size with `truncate` or `ftruncate` without writing the entire new region.
+- Use `lseek` to jump over a gap and write data at a further offset.
+- Use specialized APIs to punch a hole or manage extents.
+- Create virtual disk images with a large logical capacity while writing only used blocks.
 
-Khi mở rộng tệp bằng ftruncate, kích thước logic tăng. Phần mở rộng đọc ra zero; filesystem có thể biểu diễn nó bằng hole thay vì cấp phát toàn bộ khối dữ liệu. Hành vi cấp phát cụ thể còn phụ thuộc filesystem.
+When extending a file with `ftruncate`, the logical size increases. The extended region reads back as zeros; the file system can represent it as a hole rather than allocating all data blocks. Exact allocation behavior still depends on the file system.
 
-Khi dùng lseek để di chuyển offset vượt qua EOF rồi ghi, khoảng giữa EOF cũ và vị trí ghi mới trở thành vùng zero khi đọc. Nếu sau đó cần một kích thước logic cụ thể, có thể dùng ftruncate để đặt độ dài tệp.
+When using `lseek` to move the offset past EOF and then writing, the gap between the old EOF and the new write position becomes a zero-filled region on read. If a specific logical size is needed afterward, `ftruncate` can be used to set the file length.
 
-Ví dụ shell:
+Shell example:
 
 ~~~sh
 truncate -s 1G sparse.img
 ~~~
 
-Lệnh trên đặt kích thước logic của tệp thành 1 GiB. Nó không yêu cầu ghi 1 GiB số 0 vào thiết bị. Hệ thống tệp có thể giữ phần lớn vùng đó dưới dạng hole.
+The command above sets the file's logical size to 1 GiB. It does not require writing 1 GiB of zeros to the device. The file system can keep most of that region as a hole.
 
-## 6. Ví dụ C tạo sparse file
+## 6. C example creating a sparse file
 
-Chương trình sau tạo tệp logic 1 GiB, ghi một byte tại offset 512 MiB rồi in kích thước logic và số block đã cấp phát.
+The following program creates a 1 GiB logical file, writes one byte at offset 512 MiB, and prints the logical size and allocated blocks.
 
 ~~~c
 #define _GNU_SOURCE
@@ -162,99 +162,99 @@ int main(void) {
 }
 ~~~
 
-Trên filesystem hỗ trợ sparse file, vùng trước và sau byte X có thể là hole. Số byte cấp phát thực tế không nhất thiết bằng đúng một block: filesystem có thể cấp phát theo block, cluster, extent hoặc thêm metadata. Chạy chương trình trên filesystem khác nhau có thể cho kết quả khác nhau.
+On file systems supporting sparse files, the regions before and after the `'X'` byte can be holes. The actual allocated bytes do not necessarily equal exactly one block: the file system can allocate by block, cluster, extent, or add metadata. Running the program on different file systems can produce different results.
 
-## 7. Khối lưu trữ và ánh xạ offset của tệp
+## 7. Storage blocks and file offset mapping
 
-Filesystem thường không quản lý từng byte riêng lẻ trên thiết bị. Nó cấp phát theo đơn vị khối (block) hoặc cluster. Kích thước block phổ biến trên filesystem Unix-like có thể là 4 KiB, nhưng giá trị cụ thể tùy filesystem và cấu hình.
+File systems generally do not manage individual bytes separately on the device. They allocate in units of blocks or clusters. A common block size on Unix-like file systems can be 4 KiB, though the exact value depends on the file system and configuration.
 
-Ứng dụng nhìn thấy byte offset. Filesystem cần ánh xạ:
+The application sees byte offsets. The file system must map:
 
 ~~~text
-Byte offset của ứng dụng
+Application byte offset
           |
           v
 Logical file block
           |
           v
-Metadata ánh xạ của inode
+Inode mapping metadata
           |
           v
-Physical block hoặc extent trên thiết bị
+Physical block or extent on the device
 ~~~
 
-Ví dụ với block logic 4 KiB:
+Example with 4 KiB logical blocks:
 
-- Offset 0 đến 4095 thuộc logical block 0.
-- Offset 4096 đến 8191 thuộc logical block 1.
-- Offset 8192 đến 12287 thuộc logical block 2.
+- Offsets 0 to 4095 belong to logical block 0.
+- Offsets 4096 to 8191 belong to logical block 1.
+- Offsets 8192 to 12287 belong to logical block 2.
 
-Nếu block logic 1 không được cấp phát, nó có thể là hole. Logical block 0 và 2 vẫn có thể được ánh xạ tới các vị trí vật lý khác nhau.
+If logical block 1 is not allocated, it can be a hole. Logical blocks 0 and 2 can still be mapped to different physical locations.
 
-Filesystem còn phải quản lý metadata, quyền truy cập, timestamp, liên kết thư mục, journal hoặc log cấu trúc dữ liệu tùy thiết kế.
+The file system must also manage metadata, access permissions, timestamps, directory links, journals, or structural logs depending on its design.
 
-## 8. Các chiến lược cấp phát khối
+## 8. Block allocation strategies
 
-Lịch sử filesystem có nhiều cách biểu diễn vị trí dữ liệu. Ba kiểu cơ bản giúp hiểu lý do extent được dùng rộng rãi.
+File system history includes several ways to represent data locations. Three basic schemes help explain why extents are widely used.
 
-### 8.1. Cấp phát liên tục (contiguous allocation)
+### 8.1. Contiguous allocation
 
-Tệp được lưu trong một dải block liên tiếp. Metadata chỉ cần vị trí bắt đầu và độ dài.
+The file is stored in one contiguous run of blocks. Metadata only needs the starting location and length.
 
-Ưu điểm:
+Advantages:
 
-- Truy cập tuần tự hiệu quả.
-- Truy cập ngẫu nhiên đơn giản vì offset chuyển trực tiếp thành block.
-- Metadata gọn.
+- Efficient sequential access.
+- Simple random access because offsets convert directly to blocks.
+- Compact metadata.
 
-Nhược điểm:
+Disadvantages:
 
-- Khó mở rộng nếu vùng kế tiếp đã được tệp khác sử dụng.
-- Có thể tạo phân mảnh vùng trống bên ngoài (external fragmentation).
-- Tệp tăng kích thước có thể phải di chuyển hoặc cấp phát thêm đoạn khác.
+- Hard to extend if the adjacent region is already used by another file.
+- Can create external free-space fragmentation.
+- A growing file may have to be moved or allocated another segment.
 
-### 8.2. Cấp phát liên kết (linked allocation)
+### 8.2. Linked allocation
 
-Mỗi block chứa dữ liệu cùng con trỏ đến block kế tiếp. Tệp được tạo thành chuỗi block có thể nằm rải rác.
+Each block holds data plus a pointer to the next block. A file is formed from a chain of blocks that can be scattered.
 
-Ưu điểm:
+Advantages:
 
-- Dễ mở rộng bằng cách nối block mới.
-- Không cần một vùng trống liên tục lớn.
+- Easy to extend by appending new blocks.
+- Does not require a large contiguous free region.
 
-Nhược điểm:
+Disadvantages:
 
-- Truy cập ngẫu nhiên chậm vì phải lần theo con trỏ.
-- Con trỏ chiếm một phần dung lượng block.
-- Hỏng con trỏ có thể làm mất khả năng truy cập phần còn lại của chuỗi.
+- Slow random access because pointers must be traversed.
+- Pointers occupy part of each block's capacity.
+- A corrupted pointer can make the rest of the chain inaccessible.
 
-### 8.3. Cấp phát có chỉ mục (indexed allocation)
+### 8.3. Indexed allocation
 
-Filesystem lưu danh sách hoặc cấu trúc chỉ mục ánh xạ block logic tới block vật lý. Hệ thống inode cổ điển có thể dùng các con trỏ trực tiếp và các tầng con trỏ gián tiếp.
+The file system stores a list or index structure mapping logical blocks to physical blocks. Classic inode systems can use direct pointers and levels of indirect pointers.
 
-Ưu điểm:
+Advantages:
 
-- Truy cập ngẫu nhiên tốt hơn linked allocation.
-- Block dữ liệu có thể nằm rải rác.
+- Better random access than linked allocation.
+- Data blocks can be scattered.
 
-Nhược điểm:
+Disadvantages:
 
-- Cần metadata chỉ mục.
-- Tệp lớn có thể cần nhiều tầng chỉ mục.
-- Nhiều block liên tiếp vẫn có thể cần nhiều entry nếu không có cơ chế gộp đoạn.
+- Requires index metadata.
+- Large files may need multiple levels of indirection.
+- Many contiguous blocks may still require many entries without a range-merging mechanism.
 
-Extent là một cách cải tiến phổ biến: thay vì ghi một entry cho từng block, filesystem ghi một đoạn gồm nhiều block liên tiếp.
+Extents are a common improvement: instead of recording one entry per block, the file system records one segment consisting of many contiguous blocks.
 
-## 9. Extent là gì?
+## 9. What is an extent?
 
-**Extent** là mô tả một dải block liên tiếp trong tệp. Một extent thường được biểu diễn bằng:
+An **extent** is a descriptor for a contiguous range of blocks in a file. An extent is typically represented by:
 
-- Logical start: block logic đầu tiên của tệp trong đoạn.
-- Physical start: block vật lý đầu tiên trên thiết bị.
-- Length: số block liên tiếp trong đoạn.
-- Một số cờ trạng thái, ví dụ extent đã ghi dữ liệu hay đang được preallocate.
+- Logical start: the first logical block of the file in the segment.
+- Physical start: the first physical block on the device.
+- Length: the number of contiguous blocks in the segment.
+- Certain status flags, such as whether the extent has written data or is preallocated.
 
-Ví dụ:
+Example:
 
 ~~~text
 Logical blocks       Physical blocks
@@ -263,17 +263,17 @@ Logical blocks       Physical blocks
 12 - 19      ----->  1500 - 1507
 ~~~
 
-Tệp có 20 block logic nhưng chỉ cần ba extent để mô tả. Nếu lưu từng block riêng lẻ, metadata cần nhiều entry hơn.
+The file has 20 logical blocks yet needs only three extents to describe them. If stored block by block, metadata would require many more entries.
 
-Extent giúp giảm chi phí metadata và cải thiện khả năng đọc/ghi tuần tự khi các block của một vùng logic nằm liên tiếp trên thiết bị. Tuy nhiên, một tệp có thể có nhiều extent nếu filesystem không tìm được một vùng vật lý đủ lớn hoặc tệp được mở rộng qua nhiều thời điểm.
+Extents reduce metadata overhead and improve sequential read/write capability when the blocks of a logical region lie contiguously on the device. However, a file can have many extents if the file system cannot find a sufficiently large physical region or if the file grows over multiple points in time.
 
-## 10. Extent tree và metadata ánh xạ
+## 10. Extent trees and mapping metadata
 
-Khi tệp có nhiều extent, filesystem cần cấu trúc để tìm extent tương ứng với logical block. Một số filesystem dùng cây extent (extent tree), thường là cấu trúc cây cân bằng hoặc cấu trúc chỉ mục tương tự.
+When a file has many extents, the file system needs a structure to locate the extent corresponding to a logical block. Some file systems use an extent tree, typically a balanced tree or similar index structure.
 
 ~~~mermaid
 flowchart TD
-    INODE["Inode / metadata tệp"]
+    INODE["Inode / file metadata"]
     ROOT["Root extent node"]
     LEAF1["Leaf: logical 0-7 -> physical 1200-1207"]
     LEAF2["Leaf: logical 8-11 -> physical 9000-9003"]
@@ -284,158 +284,158 @@ flowchart TD
     ROOT --> LEAF3
 ~~~
 
-Filesystem tra cứu logical offset, tìm extent chứa block logic rồi tính vị trí vật lý tương ứng. Cấu trúc cây giúp tìm kiếm hiệu quả khi tệp có nhiều extent.
+The file system looks up the logical offset, finds the extent containing the logical block, and computes the corresponding physical location. The tree structure keeps lookups efficient when a file has many extents.
 
-Trên Linux, ext4 dùng extent tree cho nhiều tệp thông thường. XFS cũng dùng cơ chế dựa trên extent. Cách mã hóa, giới hạn và quản lý metadata khác nhau giữa filesystem; không nên giả định mọi filesystem dùng cùng một cấu trúc nội bộ.
+On Linux, ext4 uses extent trees for many regular files. XFS also uses an extent-based mechanism. Encoding, limits, and metadata management vary across file systems; do not assume every file system uses the exact same internal structure.
 
-## 11. Unwritten extent và preallocation
+## 11. Unwritten extents and preallocation
 
-Một extent có thể đã được cấp phát nhưng chưa chứa dữ liệu do ứng dụng ghi. Filesystem có thể đánh dấu nó là **unwritten extent**. Khi đọc vùng đó, ứng dụng vẫn nhận byte 0; khi ghi dữ liệu, filesystem chuyển trạng thái extent theo cơ chế riêng.
+An extent can be allocated without yet containing data written by an application. The file system can mark it as an **unwritten extent**. When reading that region, the application still receives zero bytes; when writing data, the file system transitions the extent state according to its own mechanism.
 
-Cơ chế này hữu ích cho preallocation:
+This mechanism is useful for preallocation:
 
-- Dành trước không gian cho tệp sẽ tăng trưởng.
-- Giảm nguy cơ hết dung lượng giữa một chuỗi ghi quan trọng.
-- Giảm phân mảnh do ghi nối tiếp trong tương lai.
-- Giữ kích thước logic hoặc trạng thái tệp theo chế độ API.
+- Reserve space in advance for a file that will grow.
+- Reduce the risk of running out of space mid-way through a critical write sequence.
+- Reduce fragmentation caused by future sequential writes.
+- Maintain logical size or file state according to API mode.
 
-Preallocation không có nghĩa mọi block đã chứa dữ liệu ứng dụng. Nó có thể là vùng đã dành chỗ và được bảo đảm đọc ra zero cho đến khi được ghi.
+Preallocation does not mean every block already contains application data. It can be a reserved region guaranteed to read back as zeros until written.
 
-## 12. Bitmap, block group và lựa chọn vùng trống
+## 12. Bitmaps, block groups, and free-space selection
 
-Filesystem cần biết block nào đang được dùng và block nào còn trống. Một cách phổ biến là **bitmap**: mỗi bit hoặc nhóm bit biểu diễn trạng thái cấp phát của một block.
+A file system must know which blocks are in use and which blocks are free. One common approach is a **bitmap**: each bit or group of bits represents the allocation status of a block.
 
 ~~~text
-Bitmap ví dụ:
+Example bitmap:
 Block:  0 1 2 3 4 5 6 7 8 9
 Used:   1 1 0 0 0 1 1 0 0 1
 
-1 = đã cấp phát
-0 = còn trống
+1 = allocated
+0 = free
 ~~~
 
-Bitmap giúp tìm vùng trống, nhưng thuật toán cấp phát còn phải cân nhắc locality và độ dài vùng liên tiếp.
+Bitmaps help locate free regions, though allocation algorithms must also consider locality and the length of contiguous runs.
 
-Filesystem có thể chia thiết bị thành block group hoặc allocation group. Metadata của từng nhóm mô tả inode, block dữ liệu và vùng trống gần nhau. Khi tạo tệp hoặc mở rộng tệp, allocator cố gắng đặt dữ liệu gần metadata hoặc dữ liệu liên quan để giảm seek trên ổ đĩa cơ học và cải thiện locality.
+File systems can divide the device into block groups or allocation groups. Each group's metadata describes inodes, data blocks, and nearby free space. When creating or extending a file, the allocator tries to place data close to related metadata or data to reduce seeks on mechanical disks and improve locality.
 
-Các thuật toán cấp phát có thể xét:
+Allocation algorithms can consider:
 
-- Số block liên tiếp cần thiết.
-- Vị trí dữ liệu hiện có của tệp.
-- Vùng trống trong block group.
-- Kích thước tệp và dự đoán tăng trưởng.
-- Mức độ phân mảnh toàn filesystem.
-- Chính sách delayed allocation và writeback.
+- Number of contiguous blocks needed.
+- Location of the file's existing data.
+- Free space within the block group.
+- File size and growth predictions.
+- Overall file system fragmentation level.
+- Delayed allocation and writeback policies.
 
-Filesystem hiện đại thường dùng allocator nhiều khối (multi-block allocator) để tìm dải block phù hợp thay vì cấp từng block độc lập.
+Modern file systems commonly use multi-block allocators to find suitable block runs instead of allocating blocks one by one independently.
 
-## 13. Phân mảnh là gì?
+## 13. What is fragmentation?
 
-**Phân mảnh (fragmentation)** xảy ra khi dữ liệu hoặc không gian trống bị chia thành nhiều phần khiến việc cấp phát hay truy cập kém hiệu quả hơn.
+**Fragmentation** occurs when data or free space is split into many pieces, making allocation or access less efficient.
 
-Cần phân biệt:
+Distinguish between:
 
-- **File fragmentation:** các block logic liên tiếp của một tệp nằm ở nhiều đoạn vật lý không liên tiếp.
-- **Free-space fragmentation:** dung lượng trống bị chia thành nhiều vùng nhỏ; khó tìm một vùng lớn liên tục.
-- **Internal fragmentation:** phần dung lượng đã cấp phát nhưng không được dữ liệu sử dụng, ví dụ phần dư trong block cuối hoặc cluster lớn.
-- **Metadata fragmentation:** metadata của tệp hoặc cấu trúc ánh xạ bị chia thành nhiều vùng, làm tăng chi phí truy cập.
+- **File fragmentation:** contiguous logical blocks of one file reside in many non-contiguous physical segments.
+- **Free-space fragmentation:** free space is broken into many small regions; it becomes hard to find a large contiguous region.
+- **Internal fragmentation:** allocated space not used by data, such as leftover space in the last block or a large cluster.
+- **Metadata fragmentation:** file metadata or mapping structures are split across many regions, increasing access overhead.
 
-Ví dụ, tệp logic có 100 block nhưng được ánh xạ bằng 50 extent nhỏ có thể cần nhiều thao tác quản lý và truy cập hơn tệp chỉ có một vài extent lớn.
+For example, a file with 100 logical blocks mapped by 50 small extents may require more management and access operations than a file with only a few large extents.
 
-Phân mảnh không đồng nghĩa dữ liệu bị hỏng. Nó chủ yếu ảnh hưởng đến chi phí truy cập, khả năng cấp phát và hiệu năng; tuy nhiên, các lỗi metadata hoặc thiết bị mới có thể gây hỏng dữ liệu.
+Fragmentation does not mean data corruption. It primarily affects access cost, allocation ability, and performance; rather, metadata or device errors are what cause data corruption.
 
-## 14. Extent giảm metadata nhưng không loại bỏ phân mảnh
+## 14. Extents reduce metadata but do not eliminate fragmentation
 
-Nếu một tệp được ghi tuần tự khi có vùng trống lớn, allocator có thể cấp một extent dài. Nếu tệp được ghi từng phần qua thời gian, xen kẽ với việc tạo/xóa tệp khác, các block mới có thể nằm ở nhiều vị trí.
+If a file is written sequentially when large free regions exist, the allocator can assign one long extent. If a file is written piecemeal over time, interleaved with creating/deleting other files, new blocks may end up in many locations.
 
 ~~~text
-Tệp ít phân mảnh:
+Low-fragmentation file:
 Logical:  [0-----------------------63]
 Physical: [1200-------------------1263]
 
-Tệp phân mảnh:
+Fragmented file:
 Logical:  [0------7][8------15][16-----23]
 Physical: [1200-1207][9000-9007][3100-3107]
 ~~~
 
-Extent giúp gộp các block liền nhau thành một entry. Nhưng khi các đoạn vật lý không liền nhau, filesystem vẫn cần nhiều extent. Nếu vùng trống lớn bị chia nhỏ, allocator khó tìm extent dài.
+Extents merge adjacent blocks into one entry. Yet when physical segments are not adjacent, the file system still needs multiple extents. If large free regions become broken up, the allocator struggles to find long extents.
 
-Tệp có thể có nhiều extent do append, ghi ngẫu nhiên, truncate, copy-on-write, snapshot hoặc hoạt động đồng thời của nhiều tiến trình.
+A file can accumulate many extents due to appends, random writes, truncates, copy-on-write, snapshots, or concurrent activity by multiple processes.
 
-## 15. Vì sao phân mảnh ảnh hưởng hiệu năng?
+## 15. Why does fragmentation affect performance?
 
-Trên ổ đĩa cơ học (HDD), truy cập các đoạn vật lý rải rác có thể tăng thời gian seek và độ trễ quay đĩa. Đọc tuần tự một extent dài thường có lợi hơn đọc nhiều extent xa nhau.
+On mechanical hard drives (HDDs), accessing scattered physical segments can increase seek time and rotational latency. Reading one long extent sequentially is usually advantageous over reading many distant extents.
 
-Trên SSD và NVMe, không có đầu đọc cơ học để seek, nên chi phí phân mảnh thường khác HDD. Tuy vậy, phân mảnh vẫn có thể ảnh hưởng đến:
+On SSDs and NVMe, there is no mechanical read head to seek, so the cost of fragmentation differs from HDDs. Still, fragmentation can affect:
 
-- Số lần tra cứu metadata.
-- Số request I/O và kích thước request.
-- Mức độ tuần tự của workload.
-- Cache, read-ahead và writeback.
-- Công việc quản lý mapping của filesystem.
-- Khả năng duy trì hiệu năng khi thiết bị đầy hoặc workload ghi ngẫu nhiên.
+- Number of metadata lookups.
+- Number of I/O requests and request sizes.
+- Degree of workload sequentiality.
+- Caches, read-ahead, and writeback.
+- File system mapping management work.
+- Ability to sustain performance when the device fills up or under random-write workloads.
 
-Không nên kết luận SSD hoàn toàn miễn nhiễm với phân mảnh. Tác động thực tế phụ thuộc filesystem, firmware, workload, mức đầy và cách thiết bị xử lý ghi/xóa.
+One should not conclude that SSDs are completely immune to fragmentation. Real-world impact depends on the file system, firmware, workload, fullness level, and how the device handles writes/erases.
 
-## 16. Delayed allocation và ghi dữ liệu theo đợt
+## 16. Delayed allocation and batched writes
 
-Một số filesystem trì hoãn quyết định vị trí block cho đến khi dữ liệu được ghi xuống thiết bị. Cơ chế này thường gọi là **delayed allocation**.
+Some file systems defer deciding block locations until the data is written down to the device. This mechanism is commonly called **delayed allocation**.
 
-Thay vì cấp block ngay ở mỗi write vào page cache, filesystem có thể đợi đến lúc writeback rồi gom nhiều dữ liệu để cấp phát một vùng lớn hơn. Điều này giúp:
+Instead of allocating blocks immediately on every `write` into the page cache, the file system can wait until writeback and coalesce more data to allocate a larger region. This helps:
 
-- Tìm được extent dài hơn.
-- Giảm phân mảnh khi ghi tuần tự.
-- Gom nhiều thay đổi metadata.
-- Tận dụng thông tin về kích thước ghi thực tế.
+- Find longer extents.
+- Reduce fragmentation during sequential writes.
+- Batch multiple metadata updates.
+- Leverage information about actual write sizes.
 
-Nhưng delayed allocation cũng có hệ quả vận hành: một write có thể thành công khi dữ liệu mới chỉ nằm trong page cache, trong khi lỗi ENOSPC có thể xuất hiện muộn hơn lúc writeback hoặc đồng bộ. Ứng dụng cần hiểu khác biệt giữa write thành công, dữ liệu được flush và dữ liệu đã bền vững theo yêu cầu.
+However, delayed allocation also has operational consequences: a `write` can succeed when data is only in the page cache, while an `ENOSPC` error may appear later during writeback or synchronization. Applications need to understand the difference between a successful `write`, flushed data, and data durable as required.
 
-fsync yêu cầu đồng bộ dữ liệu cùng metadata cần thiết của tệp; fdatasync tập trung vào dữ liệu và metadata cần thiết để truy xuất dữ liệu đó, nên có thể bỏ qua một số metadata không ảnh hưởng nội dung. Ứng dụng phải kiểm tra lỗi trả về từ các lời gọi đồng bộ này; chúng không thay thế thiết kế xử lý lỗi lưu trữ.
+`fsync` requests synchronizing file data along with necessary metadata; `fdatasync` focuses on data and metadata needed to retrieve that data, so it may skip certain metadata that does not affect content. Applications must check error returns from these synchronization calls; they do not replace storage error-handling design.
 
-## 17. Preallocation bằng fallocate và posix_fallocate
+## 17. Preallocation with fallocate and posix_fallocate
 
-Trên Linux, **fallocate()** có thể yêu cầu filesystem cấp phát trước vùng không gian cho một tệp. Điều này hữu ích khi ứng dụng biết trước kích thước sẽ ghi, chẳng hạn tạo ảnh đĩa ảo hoặc tệp dữ liệu lớn.
+On Linux, **`fallocate()`** can ask the file system to preallocate space for a file. This is useful when an application knows the size it will write ahead of time, such as creating virtual disk images or large data files.
 
-Một số chế độ Linux thường gặp:
+Some common Linux modes:
 
-| Chế độ | Tác dụng khái quát |
+| Mode | General effect |
 |---|---|
-| fallocate mặc định | Cấp phát vùng lưu trữ; có thể mở rộng kích thước tệp |
-| FALLOC_FL_KEEP_SIZE | Cấp phát vùng nhưng giữ nguyên kích thước logic |
-| FALLOC_FL_PUNCH_HOLE kết hợp KEEP_SIZE | Hủy cấp phát vùng khối, giữ nguyên kích thước logic; phần bị punch đọc ra zero |
-| FALLOC_FL_ZERO_RANGE | Làm vùng thành zero; filesystem có thể dùng unwritten extent thay vì ghi zero vật lý |
+| Default `fallocate` | Allocates storage space; can extend file size |
+| `FALLOC_FL_KEEP_SIZE` | Allocates space while keeping the logical size unchanged |
+| `FALLOC_FL_PUNCH_HOLE` combined with `KEEP_SIZE` | Deallocates block region while keeping logical size unchanged; punched part reads as zero |
+| `FALLOC_FL_ZERO_RANGE` | Zeroes a range; file system may use unwritten extents instead of physically writing zeros |
 
-Các chế độ phụ thuộc kernel và filesystem. Ứng dụng phải kiểm tra lỗi như EOPNOTSUPP hoặc EINVAL khi filesystem không hỗ trợ chế độ mong muốn.
+Modes depend on kernel and file system. Applications must check errors such as `EOPNOTSUPP` or `EINVAL` when the file system does not support the desired mode.
 
-**posix_fallocate()** là giao diện POSIX để bảo đảm không gian cho một vùng tệp, giúp các lần ghi tiếp theo trong vùng đó tránh lỗi chỉ vì thiếu dung lượng. Hàm không hứa vùng được cấp phát thành một extent vật lý liên tục. Hàm trả về mã lỗi trực tiếp theo hợp đồng của nó; không nên mặc định lỗi luôn được báo qua errno giống read().
+**`posix_fallocate()`** is the POSIX interface for ensuring space for a file range, helping subsequent writes in that range avoid failing solely due to lack of space. The function does not promise that the space is allocated as a single contiguous physical extent. It returns an error code directly per its contract; do not assume errors are always reported via `errno` like `read()`.
 
-Preallocation hữu ích khi ứng dụng muốn phát hiện thiếu dung lượng sớm. Tuy nhiên, nó có thể chiếm dung lượng trước khi dữ liệu thực sự được ghi, ảnh hưởng tới các tiến trình khác.
+Preallocation is useful when an application wants to detect out-of-space conditions early. However, it can reserve space before data is actually written, affecting other processes.
 
-## 18. Punch hole và giải phóng vùng dữ liệu
+## 18. Hole punching and freeing data regions
 
-Khi một tệp lớn không còn cần một vùng dữ liệu, ứng dụng có thể muốn giải phóng các block đó mà vẫn giữ nguyên offset của dữ liệu phía sau. Đây là mục tiêu của **hole punching**.
+When a large file no longer needs a region of data, an application may want to free those blocks while preserving the offsets of subsequent data. This is the goal of **hole punching**.
 
-Ví dụ trên Linux, FALLOC_FL_PUNCH_HOLE thường được dùng cùng FALLOC_FL_KEEP_SIZE. Vùng được punch sẽ đọc ra zero; filesystem giải phóng các block hoàn chỉnh có thể thu hồi. Nếu vùng bắt đầu hoặc kết thúc giữa block, filesystem xử lý phần biên theo quy tắc API, thường bằng cách zero phần byte còn nằm trong block được giữ lại.
+For example, on Linux, `FALLOC_FL_PUNCH_HOLE` is usually used together with `FALLOC_FL_KEEP_SIZE`. The punched region will read back as zero; the file system frees complete blocks that can be reclaimed. If the range begins or ends mid-block, the file system handles boundary portions according to API rules, typically by zeroing bytes remaining in retained blocks.
 
-Ứng dụng cần lưu ý:
+Applications must note:
 
-- Phải kiểm tra filesystem hỗ trợ hole punching.
-- Offset và length cần tuân theo giới hạn API.
-- Thao tác có thể thất bại vì quyền, filesystem hoặc trạng thái tệp.
-- Các vùng đang được mmap hoặc được tiến trình khác truy cập cần được đồng bộ theo thiết kế ứng dụng.
-- Punch hole không phải một cách bảo đảm xóa vật lý an toàn trên thiết bị.
+- Verify the file system supports hole punching.
+- Offset and length must comply with API constraints.
+- The operation can fail due to permissions, file system, or file state.
+- Regions currently mapped via `mmap` or accessed by other processes must be synchronized per application design.
+- Hole punching is not a guaranteed physical secure-erasure method on the device.
 
-Một ví dụ ứng dụng là ảnh đĩa máy ảo: khi một vùng block không còn dữ liệu, phần mềm quản lý ảnh có thể punch hole để giảm dung lượng đã cấp phát trong tệp backing.
+An example use case is virtual machine disk images: when a block region no longer holds data, image management software can punch holes to reduce allocated space in the backing file.
 
-## 19. Tìm vùng data và hole bằng SEEK_DATA / SEEK_HOLE
+## 19. Finding data and hole regions with SEEK_DATA / SEEK_HOLE
 
-Trên Linux và một số hệ thống Unix-like, lseek hỗ trợ SEEK_DATA và SEEK_HOLE để tìm vùng dữ liệu và vùng hole tiếp theo.
+On Linux and some Unix-like systems, `lseek` supports `SEEK_DATA` and `SEEK_HOLE` to locate the next data region and the next hole region.
 
-- SEEK_DATA tìm offset tiếp theo được filesystem xem là có dữ liệu.
-- SEEK_HOLE tìm offset tiếp theo được filesystem xem là hole.
-- Nếu không còn vùng data phù hợp, lseek có thể trả ENXIO.
-- Nếu filesystem không hỗ trợ cách truy vấn này, có thể nhận EINVAL.
-- Filesystem được phép báo ánh xạ ở mức thô; không phải mọi byte zero đều được phân loại thành hole.
+- `SEEK_DATA` finds the next offset the file system considers to contain data.
+- `SEEK_HOLE` finds the next offset the file system considers to be a hole.
+- If no suitable data region remains, `lseek` can return `ENXIO`.
+- If the file system does not support this query method, `EINVAL` may be returned.
+- File systems are allowed to report mapping at a coarse granularity; not every zero byte is classified as a hole.
 
 Pseudocode:
 
@@ -445,13 +445,13 @@ off_t pos = 0;
 while (pos < file_size) {
     off_t data = lseek(fd, pos, SEEK_DATA);
     if (data < 0) {
-        /* Xử lý ENXIO, EINVAL hoặc lỗi khác. */
+        /* Handle ENXIO, EINVAL, or other error. */
         break;
     }
 
     off_t hole = lseek(fd, data, SEEK_HOLE);
     if (hole < 0) {
-        /* Xử lý lỗi. */
+        /* Handle error. */
         break;
     }
 
@@ -462,147 +462,146 @@ while (pos < file_size) {
 }
 ~~~
 
-Đây là cách quan sát vùng logic, không phải bản đồ vật lý chính xác. Một filesystem có thể báo toàn bộ tệp là data dù có các block zero, hoặc báo hole theo ranh giới block/extent thay vì từng byte.
+This is a way to observe logical regions, not an exact physical map. A file system may report the entire file as data even if there are zero blocks, or report holes aligned to block/extent boundaries rather than individual bytes.
 
-## 20. Quan sát extent vật lý với FIEMAP và filefrag
+## 20. Observing physical extents with FIEMAP and filefrag
 
-SEEK_DATA/SEEK_HOLE giúp phát hiện vùng logic có data hoặc hole. Khi cần xem ánh xạ extent vật lý trên Linux, có thể dùng ioctl **FIEMAP**. Công cụ **filefrag -v** thường trình bày thông tin extent lấy từ filesystem.
+`SEEK_DATA`/`SEEK_HOLE` helps detect logical regions containing data or holes. When you need to inspect physical extent mappings on Linux, you can use the **`FIEMAP`** ioctl. The **`filefrag -v`** tool typically presents extent information retrieved from the file system.
 
 ~~~sh
 filefrag -v sparse-demo.bin
 ~~~
 
-Kết quả có thể cho biết logical offset, physical offset, độ dài và một số cờ trạng thái của extent. Cờ có thể chỉ ra extent chưa ghi (unwritten), được chia sẻ (shared), đang delayed allocation hoặc thông tin chưa xác định, tùy filesystem và kernel.
+Output can report logical offset, physical offset, length, and several extent status flags. Flags can indicate unwritten extents, shared extents, delayed allocation, or unknown information, depending on the file system and kernel.
 
-FIEMAP là giao diện quan sát mapping tại thời điểm truy vấn. Mapping có thể thay đổi sau đó do ghi dữ liệu, defragmentation, copy-on-write, snapshot hoặc hoạt động của filesystem. Physical offset ở đây là vị trí theo góc nhìn filesystem/block device; trên SSD, bộ điều khiển còn ánh xạ địa chỉ logic của thiết bị sang vị trí flash nội bộ. Không nên lưu physical block number rồi dùng như địa chỉ ổn định để truy cập thiết bị.
+`FIEMAP` is an interface for observing mappings at the time of the query. Mappings can change afterward due to writes, defragmentation, copy-on-write, snapshots, or file system activity. Physical offset here is the location from the file system/block device perspective; on SSDs, the controller further maps device logical addresses to internal flash locations. Do not store physical block numbers and use them as stable addresses for accessing the device.
 
-## 21. Sao chép sparse file và bảo toàn hole
+## 21. Copying sparse files and preserving holes
 
-Một công cụ sao chép có thể:
+A copy tool can:
 
-- Tạo lại hole bằng cách seek qua vùng trống.
-- Ghi byte zero cho toàn bộ vùng.
-- Dùng API clone/reflink để chia sẻ extent nếu filesystem hỗ trợ.
+- Recreate holes by seeking past empty regions.
+- Write zero bytes for the entire region.
+- Use clone/reflink APIs to share extents if the file system supports them.
 
-Nếu công cụ ghi zero thay cho hole, nội dung logic vẫn đúng nhưng tệp đích có thể chiếm nhiều dung lượng hơn. Khi sao lưu ảnh máy ảo, database image hoặc tệp lớn có sparse range, cần kiểm tra công cụ có bảo toàn sparse layout hay không.
+If a tool writes zeros instead of holes, the logical content remains correct, yet the destination file can occupy much more space. When backing up VM images, database images, or large files with sparse ranges, verify whether the tool preserves the sparse layout.
 
-Một số công cụ GNU hỗ trợ tùy chọn sparse, ví dụ:
+Some GNU tools support sparse options, for example:
 
 ~~~sh
 cp --sparse=always source.img destination.img
 rsync --sparse source.img destination.img
 ~~~
 
-Tùy chọn và hành vi phụ thuộc phiên bản công cụ. Cần kiểm tra dung lượng đã cấp phát của bản sao, không chỉ so sánh kích thước logic hoặc nội dung byte.
+Options and behavior depend on tool versions. Check the allocated space of the copy rather than comparing only logical size or byte content.
 
-## 22. Copy-on-write, reflink và snapshot
+## 22. Copy-on-write, reflink, and snapshots
 
-Một số filesystem hỗ trợ **copy-on-write (CoW)** cho dữ liệu tệp. Khi tạo bản sao reflink, hai tệp có thể cùng tham chiếu các extent dữ liệu ban đầu thay vì sao chép toàn bộ block ngay lập tức.
+Some file systems support **copy-on-write (CoW)** for file data. When creating a reflink copy, two files can reference the same initial data extents instead of copying all blocks immediately.
 
-Khi một tệp được sửa:
+When one file is modified:
 
-1. Filesystem cấp phát block mới cho vùng thay đổi.
-2. Ghi dữ liệu mới vào block đó.
-3. Cập nhật mapping của tệp đã sửa.
-4. Tệp còn lại tiếp tục tham chiếu dữ liệu cũ.
+1. The file system allocates new blocks for the modified region.
+2. Writes the new data into those blocks.
+3. Updates the mapping of the modified file.
+4. The other file continues referencing the old data.
 
 ~~~mermaid
 flowchart TD
-    A["Tệp A và tệp B cùng tham chiếu extent X"]
-    W["Tệp A được sửa một vùng"]
-    N["Filesystem cấp extent Y mới"]
-    UA["Mapping của A trỏ tới Y"]
-    UB["Mapping của B vẫn trỏ tới X"]
+    A["File A and File B both reference extent X"]
+    W["File A has a region modified"]
+    N["File system allocates new extent Y"]
+    UA["Mapping of A points to Y"]
+    UB["Mapping of B still points to X"]
     A --> W --> N --> UA
     N --> UB
 ~~~
 
-CoW giúp tạo snapshot và bản sao nhanh, nhưng có thể làm mapping phân mảnh hơn khi nhiều vùng nhỏ được sửa qua thời gian. Một số filesystem còn hỗ trợ nén, deduplication hoặc snapshot theo cơ chế riêng.
+CoW enables fast snapshots and copies, though it can make mappings more fragmented when many small regions are modified over time. Some file systems also support compression, deduplication, or snapshots via their own mechanisms.
 
-Hard link và reflink khác nhau: hard link là nhiều tên thư mục cùng trỏ tới một inode; reflink tạo inode/tệp riêng nhưng có thể chia sẻ extent dữ liệu theo CoW. Hai khái niệm không nên bị nhầm lẫn.
+Hard links and reflinks differ: a hard link is multiple directory names pointing to one inode; a reflink creates a separate inode/file while sharing data extents via CoW. The two concepts should not be confused.
 
-## 23. Sparse file trong thực tế
+## 23. Sparse files in practice
 
-Sparse file hữu ích khi kích thước logic lớn hơn nhiều so với lượng dữ liệu thực đang dùng.
+Sparse files are useful when logical size is much larger than the amount of data actually in use.
 
-Ví dụ:
+Examples:
 
-- **Ảnh đĩa máy ảo:** dung lượng logic có thể là hàng trăm GiB nhưng guest mới ghi một phần.
-- **Ảnh container và file backing:** chỉ một số vùng dữ liệu được sử dụng.
-- **Cơ sở dữ liệu:** tệp dữ liệu hoặc tệp tạm có vùng được cấp phát theo nhu cầu.
-- **Tệp log hoặc dữ liệu định vị theo offset:** ứng dụng ghi ở các vị trí xa nhau.
-- **Core dump và file mô phỏng:** vùng địa chỉ không chứa dữ liệu có thể được biểu diễn bằng hole.
-- **Checkpoint và snapshot:** cơ chế CoW có thể chia sẻ các extent không đổi.
+- **Virtual machine disk images:** logical capacity may be hundreds of GiB while the guest has only written part of it.
+- **Container images and backing files:** only certain data regions are used.
+- **Databases:** data files or temporary files with regions allocated on demand.
+- **Log files or offset-addressed data:** applications writing at distant positions.
+- **Core dumps and simulation files:** address spaces without data can be represented as holes.
+- **Checkpoints and snapshots:** CoW mechanisms can share unchanged extents.
 
-Ứng dụng cần bảo đảm định dạng tệp và quy trình sao lưu hỗ trợ sparse. Nếu một hệ thống truyền tải hoặc lưu trữ không bảo toàn hole, dữ liệu vẫn có thể đúng nhưng chi phí lưu trữ tăng mạnh.
+Applications must ensure file formats and backup workflows support sparse files. If a transport or storage system does not preserve holes, data may remain correct, yet storage cost increases sharply.
 
-## 24. Fragmentation và lựa chọn lưu trữ: HDD, SSD, NVMe
+## 24. Fragmentation and storage choices: HDD, SSD, NVMe
 
-HDD chịu chi phí cơ học khi đầu đọc phải di chuyển giữa các vùng vật lý. Extent dài và truy cập tuần tự thường có lợi rõ rệt.
+HDDs incur mechanical overhead when the read head must move between physical regions. Long extents and sequential access usually yield clear benefits.
 
-SSD/NVMe không có seek cơ học, nhưng vẫn có các giới hạn và chi phí:
+SSD/NVMe drives have no mechanical seek, yet still have constraints and costs:
 
-- Thiết bị ghi/xóa theo đơn vị nội bộ khác block logic của filesystem.
-- Firmware quản lý Flash Translation Layer và garbage collection.
-- I/O nhỏ, rời rạc có thể tăng số request và chi phí quản lý.
-- Filesystem vẫn phải tra cứu extent, cập nhật metadata và quản lý CoW.
-- Mức đầy cao có thể làm allocator khó tìm vùng phù hợp.
+- Devices write/erase in internal units different from the file system's logical blocks.
+- Firmware manages the Flash Translation Layer and garbage collection.
+- Small, scattered I/O can increase request counts and management overhead.
+- The file system still has to look up extents, update metadata, and manage CoW.
+- High fullness levels can make it harder for the allocator to find suitable regions.
 
-Defragmentation có thể giúp một số workload, nhưng cũng tạo thêm ghi và có thể gây chi phí đáng kể trên SSD. Không nên chạy công cụ defrag định kỳ một cách máy móc; hãy dựa trên số liệu và khuyến nghị của filesystem.
+Defragmentation can help some workloads, yet it also generates extra writes and can incur significant wear/cost on SSDs. Do not run defrag tools periodically by rote; rely on metrics and the file system's recommendations.
 
-## 25. Hole, discard và xóa dữ liệu an toàn
+## 25. Holes, discard, and secure data erasure
 
-Khi punch hole hoặc xóa tệp, filesystem có thể đánh dấu block là trống để tái sử dụng. Điều đó không đồng nghĩa các bit trên thiết bị đã bị xóa ngay lập tức.
+When punching a hole or deleting a file, the file system can mark blocks as free for reuse. That does not mean the bits on the device have been erased immediately.
 
-Trên SSD, discard/TRIM thông báo cho thiết bị rằng một số logical block không còn được sử dụng. Thiết bị có thể xử lý chúng về sau. Do wear leveling, over-provisioning, cache và cơ chế nội bộ, ứng dụng không thể suy ra rằng dữ liệu cũ đã biến mất vật lý chỉ vì filesystem báo vùng đó là hole hoặc free.
+On SSDs, discard/TRIM notifies the device that certain logical blocks are no longer in use. The device may process them later. Because of wear leveling, over-provisioning, caches, and internal mechanisms, an application cannot infer that old data has physically disappeared just because the file system reports that region as a hole or free.
 
-Nếu cần xóa dữ liệu nhạy cảm, phải dùng cơ chế bảo vệ dữ liệu và quy trình sanitize phù hợp với thiết bị, filesystem và chính sách vận hành. Sparse file và hole punching là kỹ thuật quản lý dung lượng, không phải cam kết secure erase.
+If sensitive data must be erased, use data protection mechanisms and sanitization procedures appropriate for the device, file system, and operational policy. Sparse files and hole punching are space-management techniques, not a secure-erase guarantee.
 
-## 26. Các lỗi và rủi ro vận hành thường gặp
+## 26. Common operational mistakes and risks
 
-- **Nhìn kích thước logic rồi kết luận dung lượng đã dùng:** sparse file có thể có st_size lớn nhưng st_blocks nhỏ.
-- **Nhầm hole với vùng zero đã ghi:** nội dung đọc giống nhau nhưng chi phí cấp phát khác.
-- **Giả định mọi filesystem hỗ trợ sparse giống nhau:** cách báo hole, preallocation và extent mapping có thể khác.
-- **Giả định một lần write ghi hết buffer:** ghi có thể một phần; ứng dụng phải xử lý kết quả và lỗi.
-- **Bỏ qua ENOSPC do delayed allocation:** lỗi có thể xuất hiện khi writeback hoặc đồng bộ.
-- **Sao chép mà làm đầy hole:** bản sao có thể chiếm nhiều dung lượng hơn bản gốc.
-- **Cho rằng extent dài đồng nghĩa tệp không phân mảnh vĩnh viễn:** ghi/xóa và CoW có thể tạo thêm extent.
-- **Dùng physical offset như địa chỉ ổn định:** mapping có thể thay đổi sau khi filesystem cập nhật.
-- **Cho rằng punch hole xóa vật lý dữ liệu:** thao tác chỉ quản lý cấp phát ở tầng filesystem.
-- **Không tính metadata và block size:** dung lượng thực tế không chỉ là tổng số byte ứng dụng ghi.
+- **Looking at logical size and concluding used space:** a sparse file can have a large `st_size` yet a small `st_blocks`.
+- **Confusing holes with written zero regions:** reading produces the same content, but allocation costs differ.
+- **Assuming every file system supports sparse files identically:** hole reporting, preallocation, and extent mapping can differ.
+- **Assuming a single `write` writes the entire buffer:** writes can be partial; applications must handle results and errors.
+- **Ignoring `ENOSPC` caused by delayed allocation:** errors can surface during writeback or synchronization.
+- **Copying in a way that fills holes:** the copy can consume far more space than the original.
+- **Assuming long extents mean a file stays unfragmented forever:** writes/deletes and CoW can create additional extents.
+- **Using physical offsets as stable addresses:** mappings can change after file system updates.
+- **Assuming hole punching physically erases data:** the operation only manages allocation at the file system layer.
+- **Ignoring metadata and block sizes:** actual space usage is not solely the sum of bytes written by the application.
 
-## 27. Quy trình thiết kế và kiểm tra tệp lớn
+## 27. Workflow for designing and testing large files
 
-Khi ứng dụng tạo hoặc quản lý tệp lớn, có thể làm theo quy trình:
+When an application creates or manages large files, you can follow this workflow:
 
-1. Xác định kích thước logic tối đa và lượng dữ liệu thực dự kiến.
-2. Chọn sparse file nếu các vùng chưa dùng cần đọc ra zero và có thể để không cấp phát.
-3. Dùng preallocation nếu cần bảo đảm dung lượng trước khi thực hiện chuỗi ghi quan trọng.
-4. Thiết kế truy cập theo offset và xử lý partial read/write.
-5. Dùng extent-friendly write pattern khi workload cho phép, chẳng hạn ghi tuần tự theo vùng lớn.
-6. Kiểm tra dung lượng logic bằng stat hoặc ls.
-7. Kiểm tra allocated blocks bằng stat và du.
-8. Quan sát vùng data/hole bằng SEEK_DATA/SEEK_HOLE nếu filesystem hỗ trợ.
-9. Quan sát extent bằng filefrag/FIEMAP khi cần chẩn đoán.
-10. Kiểm tra công cụ sao lưu và khôi phục có bảo toàn sparse layout.
-11. Theo dõi ENOSPC, latency, queue I/O và mức phân mảnh theo workload.
-12. Thử khôi phục dữ liệu trên filesystem đích; không chỉ kiểm tra bản sao có cùng kích thước.
+1. Determine the maximum logical size and expected actual data volume.
+2. Choose sparse files if unused regions need to read as zeros and can remain unallocated.
+3. Use preallocation if space must be guaranteed before performing critical write sequences.
+4. Design offset-based access and handle partial reads/writes.
+5. Use extent-friendly write patterns when the workload allows, such as writing sequentially in large regions.
+6. Check logical size with `stat` or `ls`.
+7. Check allocated blocks with `stat` and `du`.
+8. Inspect data/hole regions with `SEEK_DATA`/`SEEK_HOLE` if supported by the file system.
+9. Inspect extents with `filefrag`/`FIEMAP` when diagnosis is needed.
+10. Verify backup and restore tools preserve sparse layouts.
+11. Monitor `ENOSPC`, latency, I/O queues, and fragmentation levels by workload.
+12. Test data restoration on the target file system; do not only check that the copy has the same size.
 
-## 28. Ghi nhớ
+## 28. Key takeaways
 
-- Kích thước logic mô tả byte mà ứng dụng nhìn thấy; allocated space mô tả khối filesystem đã cấp phát.
-- Sparse file có hole: đọc hole trả về byte 0 dù không cần lưu các byte zero trên thiết bị.
-- Vùng zero đã ghi và hole có nội dung đọc giống nhau nhưng khác về cấp phát.
-- Filesystem ánh xạ logical block của tệp tới physical block hoặc extent.
-- Extent mô tả một dải block liên tiếp và giúp giảm metadata so với ánh xạ từng block.
-- Extent tree giúp tìm mapping khi tệp có nhiều extent.
-- Bitmap, block group và allocator giúp tìm vùng trống và đặt dữ liệu có locality.
-- File fragmentation, free-space fragmentation và internal fragmentation là các hiện tượng khác nhau.
-- Extent giảm chi phí biểu diễn nhưng không loại bỏ phân mảnh.
-- Delayed allocation có thể tạo extent dài hơn nhưng lỗi thiếu dung lượng có thể xuất hiện muộn.
-- fallocate, posix_fallocate và hole punching hỗ trợ quản lý dung lượng theo hợp đồng API riêng.
-- SEEK_DATA/SEEK_HOLE và FIEMAP/filefrag giúp quan sát mapping nhưng không tạo địa chỉ vật lý ổn định.
-- CoW/reflink chia sẻ extent cho đến khi có thay đổi; hard link là cơ chế liên kết inode khác.
-- Sparse layout cần được bảo toàn qua sao lưu/khôi phục nếu muốn giữ lợi ích dung lượng.
-- Hole punching hoặc discard không bảo đảm xóa dữ liệu vật lý an toàn.
-
+- Logical size describes the bytes seen by the application; allocated space describes blocks allocated by the file system.
+- Sparse files have holes: reading a hole returns zero bytes without needing to store zero bytes on the device.
+- Written zero regions and holes read the same way but differ in allocation.
+- File systems map a file's logical blocks to physical blocks or extents.
+- An extent describes a contiguous range of blocks and reduces metadata compared to per-block mapping.
+- Extent trees help look up mappings when a file has many extents.
+- Bitmaps, block groups, and allocators help find free regions and place data with locality.
+- File fragmentation, free-space fragmentation, and internal fragmentation are distinct phenomena.
+- Extents reduce representation overhead but do not eliminate fragmentation.
+- Delayed allocation can yield longer extents, though out-of-space errors can surface late.
+- `fallocate`, `posix_fallocate`, and hole punching support space management under their respective API contracts.
+- `SEEK_DATA`/`SEEK_HOLE` and `FIEMAP`/`filefrag` help inspect mappings without providing stable physical addresses.
+- CoW/reflinks share extents until modified; hard links are a different inode-linking mechanism.
+- Sparse layouts must be preserved across backup/restore to keep space benefits.
+- Hole punching or discard does not guarantee physical secure data erasure.

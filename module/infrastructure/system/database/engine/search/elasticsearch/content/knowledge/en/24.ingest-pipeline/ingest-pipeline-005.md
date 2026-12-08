@@ -1,47 +1,47 @@
-# Enrich processor và ghép thông tin từ dữ liệu tham chiếu
+# Enrich Processor and Merging Information from Reference Data
 
-## 1. Bài toán bổ sung thông tin khi ingest
+## 1. The problem of enriching information at ingest time
 
-Một hệ thống đơn hàng có thể chỉ nhận được `email`, `product_id` hoặc địa chỉ IP từ nguồn gửi dữ liệu. Khi tìm kiếm và phân tích, ứng dụng lại cần tên khách hàng, phân khúc, thông tin sản phẩm, khu vực hoặc đơn vị quản lý IP.
+An ordering system might receive only an `email`, `product_id`, or IP address from an upstream data source. For search and analytics, however, the application needs customer names, segments, product details, regions, or the department managing an IP.
 
-Có thể gọi dịch vụ khác để tra cứu từng bản ghi, nhưng cách đó làm tăng độ phức tạp của ứng dụng ingest và phụ thuộc vào dịch vụ bên ngoài. Elasticsearch cung cấp **Enrich processor** để tra cứu dữ liệu tham chiếu đã được chuẩn bị trong một index, sau đó thêm các trường phù hợp vào document đang đi qua ingest pipeline.
+You could call another service to look up each record, but that increases ingestion complexity and introduces external service dependencies. Elasticsearch provides the **Enrich processor** to look up reference data prepared in an index and add the matching fields to documents passing through an ingest pipeline.
 
-Ví dụ:
+Examples:
 
-- Đơn hàng có `email` → thêm tên và phân khúc khách hàng.
-- Log có `ip` → thêm tên mạng hoặc phòng ban phụ trách.
-- Sự kiện có tọa độ → thêm mã bưu chính hoặc khu vực.
-- Giao dịch có giá trị và ngày hiệu lực → thêm nhóm chính sách áp dụng theo một khoảng giá trị.
+- An order has an `email` → add the customer's name and segment.
+- A log has an `ip` → add the network name or owning department.
+- An event has coordinates → add a postal code or district.
+- A transaction has an amount and effective date → add an applicable policy tier based on a value range.
 
-Bài học thuộc chương **Ingest pipeline** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục và tìm kiếm toàn văn trên document, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch. Enrich processor là một bước trong luồng ingest để bổ sung dữ liệu tham chiếu trước khi document được lưu vào index đích.
+This lesson belongs to the **Ingest pipeline** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers document full-text indexing and search, mapping, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard management, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. The enrich processor is an ingest-flow step for adding reference data before a document is stored in its target index.
 
-Sau bài học, bạn có thể phân biệt source index với enrich index, tạo enrich policy, thực thi policy, cấu hình processor, mô phỏng pipeline, xử lý ba loại policy `match`, `range`, `geo_match` và vận hành việc cập nhật dữ liệu tham chiếu.
+After this lesson, you will be able to distinguish source indices from enrich indices, create and execute enrich policies, configure the processor, simulate pipelines, work with the three policy types (`match`, `range`, `geo_match`), and manage reference data updates.
 
-## 2. Enrich processor hoạt động như thế nào?
+## 2. How does the Enrich processor work?
 
-Enrich processor không tra cứu trực tiếp source index theo cách thông thường mỗi khi một document đến. Trước tiên, bạn khai báo một **enrich policy** mô tả:
+The Enrich processor does not query the source index directly in the usual way every time a document arrives. First, you declare an **enrich policy** describing:
 
-- Source index nào chứa dữ liệu tham chiếu.
-- Dùng kiểu đối sánh nào.
-- Field nào trong source index dùng để match.
-- Những field nào sẽ được sao chép sang document mới.
-- Có cần lọc các document tham chiếu bằng một Query DSL query hay không.
+- Which source index holds the reference data.
+- Which match type to use.
+- Which field in the source index to match against.
+- Which fields will be copied onto incoming documents.
+- Whether reference documents should be filtered with a Query DSL query.
 
-Sau đó, bạn **execute policy**. Elasticsearch đọc dữ liệu phù hợp từ source index và tạo một enrich index nội bộ, được tối ưu cho lookup. Ingest pipeline chứa enrich processor dùng enrich index này để tra cứu dữ liệu khi document đi qua pipeline.
+Next, you **execute the policy**. Elasticsearch reads matching data from the source index and builds an internal enrich index optimized for lookups. An ingest pipeline containing an enrich processor uses this enrich index to look up data as documents pass through the pipeline.
 
 ```mermaid
 flowchart TD
-    A["Source index: dữ liệu tham chiếu"] --> B["Enrich policy"]
+    A["Source index: reference data"] --> B["Enrich policy"]
     B --> C["Execute policy"]
-    C --> D["Enrich index nội bộ"]
-    E["Document đầu vào"] --> F["Ingest pipeline"]
+    C --> D["Internal enrich index"]
+    E["Incoming document"] --> F["Ingest pipeline"]
     D --> F
     F --> G["Enrich processor"]
-    G --> H["Document đã bổ sung dữ liệu"]
-    H --> I["Index đích"]
+    G --> H["Enriched document"]
+    H --> I["Target index"]
 ```
 
-Ví dụ, source index lưu hồ sơ khách hàng:
+For example, the source index stores customer profiles:
 
 ```json
 {
@@ -52,7 +52,7 @@ Ví dụ, source index lưu hồ sơ khách hàng:
 }
 ```
 
-Document đơn hàng mới chỉ có:
+A new order document only has:
 
 ```json
 {
@@ -62,7 +62,7 @@ Document đơn hàng mới chỉ có:
 }
 ```
 
-Sau khi enrich, document có thể được bổ sung:
+After enrichment, the document can be augmented with:
 
 ```json
 {
@@ -78,36 +78,36 @@ Sau khi enrich, document có thể được bổ sung:
 }
 ```
 
-Dữ liệu tham chiếu được sao chép vào document đích tại thời điểm ingest. Document đã lưu không tự thay đổi khi hồ sơ khách hàng ở source index thay đổi.
+Reference data is copied into the target document at ingest time. Already-stored documents do not automatically update when the customer profile changes in the source index.
 
-## 3. Các thành phần chính
+## 3. Core components
 
-| Thành phần | Vai trò | Có thể chỉnh sửa trực tiếp? |
+| Component | Role | Editable directly? |
 |---|---|---|
-| Source index | Lưu dữ liệu tham chiếu gốc | Có, bằng Index/Document API thông thường. |
-| Enrich policy | Mô tả source index, kiểu match và các field cần lấy | Không nên coi policy đã tạo là cấu hình có thể sửa tùy ý; tạo policy mới khi cần thay đổi định nghĩa. |
-| Enrich index | Bản dữ liệu đã chuẩn bị cho lookup | Không; đây là system index do Elasticsearch quản lý. |
-| Ingest pipeline | Chuỗi processor xử lý document đầu vào | Có, qua Ingest Pipeline API. |
-| Enrich processor | Tra cứu theo policy và thêm dữ liệu vào target field | Được cấu hình bên trong pipeline. |
-| Index đích | Lưu document sau ingest | Có, theo mapping và quyền của ứng dụng. |
+| Source index | Stores original reference data | Yes, via normal Index/Document APIs. |
+| Enrich policy | Describes source index, match type, and fields to copy | Do not treat a created policy as freely editable in place; create a new policy when changing the definition. |
+| Enrich index | Prepared dataset optimized for lookup | No; it is a system index managed by Elasticsearch. |
+| Ingest pipeline | Sequence of processors transforming incoming documents | Yes, via the Ingest Pipeline API. |
+| Enrich processor | Looks up by policy and adds data to `target_field` | Configured inside the pipeline. |
+| Target index | Stores documents after ingest | Yes, per application mappings and privileges. |
 
-Enrich index có tên bắt đầu bằng `.enrich-*`, là system index, read-only và được force merge để tối ưu truy xuất. Chỉ nên dùng nó thông qua enrich processor hoặc lệnh ES|QL `ENRICH`; không dùng như một index ứng dụng thông thường.
+Enrich indices are named starting with `.enrich-*`; they are read-only system indices force-merged for retrieval efficiency. They should only be used via the enrich processor or ES|QL `ENRICH`; do not use them as ordinary application indices.
 
-## 4. Chọn loại enrich policy
+## 4. Choosing an enrich policy type
 
-Elasticsearch hỗ trợ ba loại policy:
+Elasticsearch supports three policy types:
 
-| Policy type | Cách match | Trường hợp phù hợp |
+| Policy type | How it matches | Suitable use cases |
 |---|---|---|
-| `match` | Giá trị chính xác theo term query | Email, mã khách hàng, product ID, mã quốc gia. |
-| `range` | Một giá trị đầu vào nằm trong range field của source document | IP thuộc dải mạng, ngày nằm trong khoảng hiệu lực, số tiền thuộc bậc giá. |
-| `geo_match` | Quan hệ không gian giữa hình học trong source index và vị trí/hình của document đầu vào | Tọa độ thuộc polygon khu vực, mã bưu chính theo vùng. |
+| `match` | Exact value via term query | Email, customer ID, product ID, country code. |
+| `range` | Input value falls within a range field in source documents | IP within a network CIDR, date within an effective window, amount within a pricing tier. |
+| `geo_match` | Spatial relation between geometry in source index and location/shape in input document | Coordinates inside a district polygon, postal code by region. |
 
-Chọn policy theo kiểu dữ liệu và ý nghĩa nghiệp vụ. Không dùng `match` để thay thế range lookup, hoặc dùng `geo_match` cho khoảng cách bán kính chính xác.
+Choose the policy type based on data type and business semantics. Do not use `match` as a substitute for range lookups, or `geo_match` for exact radius distance checks.
 
-## 5. Chuẩn bị source index cho match policy
+## 5. Preparing a source index for a match policy
 
-Ví dụ ứng dụng muốn bổ sung hồ sơ khách hàng vào đơn hàng dựa trên email. Tạo source index:
+Suppose the application wants to add customer profiles to orders based on email. Create the source index:
 
 ```http
 PUT /users-reference
@@ -134,9 +134,9 @@ PUT /users-reference
 }
 ```
 
-Field `email` dùng `keyword` để so khớp chính xác. Nếu dùng field `text` đã được analyzer tách token, kết quả có thể không còn là phép so khớp email nguyên vẹn như mong muốn.
+The `email` field uses `keyword` for exact matching. If a `text` field tokenized by an analyzer were used, the lookup might no longer match the intact email address as intended.
 
-Index dữ liệu tham chiếu:
+Index reference data:
 
 ```http
 PUT /users-reference/_doc/user-001?refresh=wait_for
@@ -158,7 +158,7 @@ PUT /users-reference/_doc/user-002?refresh=wait_for
 }
 ```
 
-Kiểm tra dữ liệu:
+Verify the data:
 
 ```http
 GET /users-reference/_search
@@ -169,11 +169,11 @@ GET /users-reference/_search
 }
 ```
 
-Trước khi tạo policy, xác nhận source index có document, field match tồn tại và các field muốn bổ sung đã được index.
+Before creating a policy, confirm the source index contains documents, the match field exists, and the fields to be enriched are indexed.
 
-## 6. Tạo match enrich policy
+## 6. Creating a match enrich policy
 
-Tạo policy dùng email để match và lấy tên cùng phân khúc:
+Create a policy matching on `email` and extracting name and segment:
 
 ```http
 PUT /_enrich/policy/users-by-email
@@ -195,44 +195,44 @@ PUT /_enrich/policy/users-by-email
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `indices`: một hoặc nhiều source index.
-- `match_field`: field dùng để đối sánh trong source index.
-- `enrich_fields`: những field cần sao chép sang document đầu vào.
-- `query`: tùy chọn lọc document tham chiếu được đưa vào enrich index. Ở đây chỉ lấy hồ sơ đang hoạt động.
+- `indices`: one or more source indices.
+- `match_field`: field used for matching in the source index.
+- `enrich_fields`: fields to copy to the incoming document.
+- `query`: optional filter selecting which reference documents enter the enrich index. Here only active profiles are included.
 
-Nếu bỏ `query`, policy dùng toàn bộ document phù hợp trong source index. Khi một policy sử dụng nhiều source index, các index đó phải có chung `match_field` tương thích.
+If `query` is omitted, the policy includes all matching documents in the source index. When a policy spans multiple source indices, they must share a compatible `match_field`.
 
-Một policy `match` dựa trên exact value. Hãy chuẩn hóa email, mã hoặc ID ở cả source lẫn document đầu vào. Ví dụ chữ hoa/thường, khoảng trắng thừa hoặc cách định dạng khác nhau có thể khiến lookup không khớp.
+A `match` policy relies on exact values. Normalize emails, codes, or IDs in both the source and incoming documents. Differences in casing, extra whitespace, or formatting can prevent lookups from matching.
 
-## 7. Execute policy để tạo enrich index
+## 7. Executing the policy to build the enrich index
 
-Tạo policy chưa đủ để sử dụng. Phải execute policy:
+Creating a policy is not enough to use it. You must execute the policy:
 
 ```http
 PUT /_enrich/policy/users-by-email/_execute
 ```
 
-Theo mặc định, request chờ cho đến khi enrich index sẵn sàng rồi mới trả response. Với source index lớn, có thể chạy bất đồng bộ:
+By default, the request waits until the enrich index is ready before returning a response. For large source indices, you can run it asynchronously:
 
 ```http
 PUT /_enrich/policy/users-by-email/_execute?wait_for_completion=false
 ```
 
-Response bất đồng bộ chứa task ID. Theo dõi task bằng Task Management API:
+The asynchronous response includes a task ID. Monitor the task via the Task Management API:
 
 ```http
 GET /_tasks/<task_id>
 ```
 
-Chỉ đưa policy vào pipeline sau khi trạng thái thực thi hoàn tất thành công. Nếu task đang `RUNNING`, `SCHEDULED` hoặc đã `FAILED`, chưa nên coi enrich index đã sẵn sàng.
+Only reference the policy in a pipeline after execution completes successfully. If the task is `RUNNING`, `SCHEDULED`, or `FAILED`, do not treat the enrich index as ready.
 
-Execute policy tạo enrich index nội bộ từ dữ liệu source index tại thời điểm chạy. Enrich index không phải bản sao có thể chỉnh sửa bằng API document thông thường.
+Executing a policy builds an internal enrich index from the source index data at execution time. The enrich index is not an editable replica via regular document APIs.
 
-## 8. Tạo ingest pipeline với enrich processor
+## 8. Creating an ingest pipeline with an enrich processor
 
-Sau khi policy được execute thành công, tạo pipeline:
+After the policy executes successfully, create the pipeline:
 
 ```http
 PUT /_ingest/pipeline/enrich-order-customer
@@ -255,23 +255,23 @@ PUT /_ingest/pipeline/enrich-order-customer
 }
 ```
 
-Các trường chính:
+Key fields:
 
-- `policy_name`: tên enrich policy đã execute.
-- `field`: field trong document đầu vào dùng để match với policy `match_field`.
-- `target_field`: nơi chứa dữ liệu enrich được thêm vào.
-- `max_matches`: số document tham chiếu tối đa được trả về cho một document đầu vào.
-- `ignore_missing`: nếu field đầu vào không tồn tại thì bỏ qua processor.
-- `override`: có ghi đè các giá trị non-null đã tồn tại trong target field hay không.
-- `tag`: tên định danh processor để dễ theo dõi lỗi và thống kê.
+- `policy_name`: name of the executed enrich policy.
+- `field`: field in the incoming document to match against the policy's `match_field`.
+- `target_field`: destination field holding the added enrichment data.
+- `max_matches`: maximum number of matching reference documents returned for an incoming document.
+- `ignore_missing`: skip the processor if the input field is missing.
+- `override`: whether to overwrite existing non-null values in `target_field`.
+- `tag`: processor identifier for easier error tracking and statistics.
 
-Trong ví dụ, `override: false` giúp giữ các giá trị non-null đã có trong `customer`. Nếu muốn dữ liệu tham chiếu mới thay thế target field cũ, có thể dùng `override: true`; đây cũng là mặc định.
+In this example, `override: false` preserves existing non-null values in `customer`. If you want new reference data to replace the old `target_field`, use `override: true`, which is also the default.
 
-## 9. Hiểu target_field và max_matches
+## 9. Understanding target_field and max_matches
 
-Enrich processor thêm cả field match và các field được liệt kê trong `enrich_fields` vào target field.
+The enrich processor adds both the match field and the fields listed in `enrich_fields` into `target_field`.
 
-Với `max_matches: 1`, target field là một JSON object:
+With `max_matches: 1`, `target_field` is a JSON object:
 
 ```json
 {
@@ -284,7 +284,7 @@ Với `max_matches: 1`, target field là một JSON object:
 }
 ```
 
-Khi `max_matches` lớn hơn 1, target field trở thành một JSON array:
+When `max_matches` is greater than 1, `target_field` becomes a JSON array:
 
 ```json
 {
@@ -301,11 +301,11 @@ Khi `max_matches` lớn hơn 1, target field trở thành một JSON array:
 }
 ```
 
-Giá trị `max_matches` tối đa là 128 nhằm tránh document đầu ra tăng kích thước quá lớn. Chỉ đặt giá trị lớn khi nghiệp vụ thật sự cần nhiều bản ghi match.
+The maximum value of `max_matches` is 128 to prevent output documents from growing excessively large. Use higher values only when business logic genuinely requires multiple matches.
 
-## 10. Mô phỏng pipeline trước khi index
+## 10. Simulating the pipeline before indexing
 
-Dùng Simulate Ingest API để kiểm tra pipeline mà không ghi document vào index đích:
+Use the Simulate Ingest API to test the pipeline without writing documents to the target index:
 
 ```http
 POST /_ingest/pipeline/enrich-order-customer/_simulate?verbose=true
@@ -335,21 +335,21 @@ POST /_ingest/pipeline/enrich-order-customer/_simulate?verbose=true
 }
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- ORD-1001 có object `customer` chứa tên và phân khúc.
-- ORD-1002 không có dữ liệu customer vì không tìm thấy email trong enrich index.
-- ORD-1003 bỏ qua enrich processor vì thiếu field email và `ignore_missing: true`.
+- `ORD-1001` gets a `customer` object containing name and segment.
+- `ORD-1002` has no `customer` data because the email was not found in the enrich index.
+- `ORD-1003` skips the enrich processor because `email` is missing and `ignore_missing: true`.
 
-Nếu field email tồn tại nhưng không có bản ghi tương ứng trong enrich index, processor không có dữ liệu để thêm vào `customer`; đây là trường hợp không match, khác với lỗi thực thi processor.
+If the `email` field exists but has no matching record in the enrich index, the processor simply has no data to add to `customer`; this is a non-match case, distinct from a processor execution error.
 
-Tham số `verbose=true` giúp xem kết quả sau từng processor. Nó hữu ích khi pipeline có nhiều bước chuẩn hóa, set, rename, enrich hoặc script.
+The `verbose=true` parameter lets you view results after each processor. This is useful when pipelines combine normalization, `set`, `rename`, `enrich`, or `script` steps.
 
-Simulate chỉ kiểm tra cách pipeline xử lý document mẫu. Hãy index một số document vào index thử nghiệm và đọc lại bằng Get API để xác minh mapping và kết quả lưu thực tế trước khi triển khai.
+Simulate only tests how the pipeline transforms sample documents. Index a few documents into a test index and read them back with the Get API to verify mappings and actual stored results before deployment.
 
-## 11. Index document qua pipeline
+## 11. Indexing documents through a pipeline
 
-Tạo index đích với mapping rõ ràng:
+Create the target index with explicit mappings:
 
 ```http
 PUT /orders-enriched
@@ -386,7 +386,7 @@ PUT /orders-enriched
 }
 ```
 
-Gửi document qua pipeline bằng query parameter `pipeline`:
+Send a document through the pipeline using the `pipeline` query parameter:
 
 ```http
 PUT /orders-enriched/_doc/ORD-1001?pipeline=enrich-order-customer
@@ -397,17 +397,17 @@ PUT /orders-enriched/_doc/ORD-1001?pipeline=enrich-order-customer
 }
 ```
 
-Đọc lại document:
+Read back the document:
 
 ```http
 GET /orders-enriched/_doc/ORD-1001
 ```
 
-Xác nhận `customer.first_name`, `customer.last_name` và `customer.segment` đã được thêm đúng. Nếu document không được enrich, kiểm tra policy đã execute, email có khớp chính xác và request có gọi đúng pipeline hay không.
+Confirm that `customer.first_name`, `customer.last_name`, and `customer.segment` were added properly. If the document was not enriched, check that the policy was executed, the email matches exactly, and the request invoked the correct pipeline.
 
-## 12. Gắn pipeline mặc định cho index
+## 12. Attaching a default pipeline to an index
 
-Nếu mọi document ghi vào một index đều cần enrich, có thể cấu hình `index.default_pipeline`:
+If every document written to an index needs enrichment, you can configure `index.default_pipeline`:
 
 ```http
 PUT /orders-with-default-enrich
@@ -431,19 +431,19 @@ PUT /orders-with-default-enrich
 }
 ```
 
-Khi index document vào index này, pipeline mặc định được áp dụng nếu request không chỉ định pipeline khác. Nếu muốn chỉ định rõ pipeline theo từng request, dùng query parameter `pipeline`.
+When indexing documents into this index, the default pipeline is applied if the request does not specify another pipeline. To explicitly choose a pipeline per request, use the `pipeline` query parameter.
 
-Một request có thể chủ động bỏ qua default pipeline bằng `pipeline=_none`. Quy tắc này không bỏ qua `index.final_pipeline`.
+A request can explicitly skip the default pipeline using `pipeline=_none`. This rule does not skip `index.final_pipeline`.
 
-Elasticsearch còn hỗ trợ `index.final_pipeline`, được chạy sau pipeline request/default và không thể bị bỏ qua bằng cách gửi `pipeline=_none`. Dùng final pipeline cho các bước chuẩn hóa bắt buộc ở cấp index, sau khi đã hiểu thứ tự thực thi và tác động của nó.
+Elasticsearch also supports `index.final_pipeline`, which runs after the request/default pipeline and cannot be bypassed by sending `pipeline=_none`. Use a final pipeline for mandatory index-level normalization steps once you understand its execution order and impact.
 
-Không gắn pipeline mặc định vào index dùng chung nếu một số luồng ghi không có field đầu vào cần thiết. Khi đó hãy thiết kế `ignore_missing`, điều kiện `if` hoặc tách pipeline theo luồng dữ liệu.
+Do not attach a default pipeline to a shared index if some write flows lack the required input fields. In those cases, configure `ignore_missing`, `if` conditions, or split pipelines by data flow.
 
-## 13. Range policy: tra cứu theo khoảng giá trị
+## 13. Range policy: looking up by value range
 
-Range enrich policy dùng khi document đầu vào có một giá trị đơn và source index lưu một field dạng range. Ví dụ, log có địa chỉ IP và cần tìm dải mạng tương ứng.
+A range enrich policy is used when an incoming document has a single value and the source index stores a range field. For instance, logs contain IP addresses and need to look up the corresponding network block.
 
-Tạo source index:
+Create the source index:
 
 ```http
 PUT /network-reference
@@ -464,7 +464,7 @@ PUT /network-reference
 }
 ```
 
-Index dải mạng:
+Index network blocks:
 
 ```http
 PUT /network-reference/_doc/1?refresh=wait_for
@@ -482,7 +482,7 @@ PUT /network-reference/_doc/2?refresh=wait_for
 }
 ```
 
-Tạo range policy:
+Create the range policy:
 
 ```http
 PUT /_enrich/policy/network-by-ip
@@ -498,13 +498,13 @@ PUT /_enrich/policy/network-by-ip
 }
 ```
 
-Execute policy:
+Execute the policy:
 
 ```http
 PUT /_enrich/policy/network-by-ip/_execute
 ```
 
-Tạo pipeline:
+Create the pipeline:
 
 ```http
 PUT /_ingest/pipeline/enrich-network
@@ -522,7 +522,7 @@ PUT /_ingest/pipeline/enrich-network
 }
 ```
 
-Document đầu vào:
+Incoming document:
 
 ```http
 POST /network-events/_doc?pipeline=enrich-network
@@ -532,15 +532,15 @@ POST /network-events/_doc?pipeline=enrich-network
 }
 ```
 
-Địa chỉ `10.100.34.1` nằm trong dải `10.100.0.0/16`, nên document được bổ sung tên mạng và phòng ban. Range policy cũng có thể dùng range cho số hoặc ngày, miễn kiểu của giá trị đầu vào và range field tương thích.
+The address `10.100.34.1` falls within `10.100.0.0/16`, so the document is enriched with the network name and department. Range policies can also be used with numeric or date ranges, provided the input value type and range field are compatible.
 
-**Giới hạn quan trọng:** range enrich policy so khớp một giá trị đầu vào với range trong enrich index. Không hỗ trợ match một range đầu vào với một range khác.
+**Important limitation:** a range enrich policy matches a single input value against a range in the enrich index. Matching an input range against another range is not supported.
 
-## 14. Geo match policy: tra cứu theo vùng địa lý
+## 14. Geo match policy: looking up by geographic area
 
-Geo match policy phù hợp khi source index lưu polygon hoặc hình học địa lý và document đầu vào có tọa độ hoặc hình cần đối chiếu.
+A geo match policy fits when the source index stores polygons or geographic geometries and incoming documents contain coordinates or shapes to match against.
 
-Tạo source index với `geo_shape`:
+Create a source index with `geo_shape`:
 
 ```http
 PUT /postal-area-reference
@@ -561,7 +561,7 @@ PUT /postal-area-reference
 }
 ```
 
-Index vùng tham chiếu mẫu:
+Index a sample reference area:
 
 ```http
 PUT /postal-area-reference/_doc/1?refresh=wait_for
@@ -578,7 +578,7 @@ PUT /postal-area-reference/_doc/1?refresh=wait_for
 }
 ```
 
-Tạo geo_match policy:
+Create the `geo_match` policy:
 
 ```http
 PUT /_enrich/policy/postal-area
@@ -594,13 +594,13 @@ PUT /_enrich/policy/postal-area
 }
 ```
 
-Execute policy:
+Execute the policy:
 
 ```http
 PUT /_enrich/policy/postal-area/_execute
 ```
 
-Tạo pipeline:
+Create the pipeline:
 
 ```http
 PUT /_ingest/pipeline/enrich-postal-area
@@ -618,7 +618,7 @@ PUT /_ingest/pipeline/enrich-postal-area
 }
 ```
 
-Document đầu vào:
+Incoming document:
 
 ```http
 POST /delivery-events/_doc?pipeline=enrich-postal-area
@@ -631,13 +631,13 @@ POST /delivery-events/_doc?pipeline=enrich-postal-area
 }
 ```
 
-Source index dùng `geo_shape`; field đầu vào có thể là `geo_point` hoặc hình học tương thích. `shape_relation` điều khiển quan hệ không gian, mặc định là `INTERSECTS`. Các giá trị hỗ trợ gồm `INTERSECTS`, `DISJOINT`, `WITHIN`, `CONTAINS`; kiểm tra đúng hướng quan hệ với cặp hình của bài toán và thử các trường hợp tiếp xúc biên.
+The source index uses `geo_shape`; the input field can be `geo_point` or a compatible geometry. `shape_relation` controls the spatial relationship and defaults to `INTERSECTS`. Supported values include `INTERSECTS`, `DISJOINT`, `WITHIN`, and `CONTAINS`; verify the relation direction for your shape pair and test boundary-touching cases.
 
-Geo match là kiểm tra quan hệ hình học, không phải truy vấn bán kính. Nếu nghiệp vụ yêu cầu “cách vị trí này không quá 2 km”, hãy dùng `geo_distance` trong search query hoặc xử lý địa lý phù hợp thay vì diễn giải geo_match thành phép đo khoảng cách.
+Geo match checks geometric relations, not radius queries. If business logic asks for "within 2 km of this location," use `geo_distance` in a search query or appropriate geospatial processing rather than interpreting `geo_match` as a distance measurement.
 
-## 15. Lọc dữ liệu tham chiếu ngay trong policy
+## 15. Filtering reference data directly in the policy
 
-Thuộc tính `query` trong policy cho phép chỉ đưa một phần source documents vào enrich index. Ví dụ chỉ enrich sản phẩm đang được phép bán:
+The `query` property in a policy allows only a subset of source documents to be included in the enrich index. For example, enrich only products currently approved for sale:
 
 ```http
 PUT /_enrich/policy/active-products
@@ -670,15 +670,15 @@ PUT /_enrich/policy/active-products
 }
 ```
 
-Query của policy chạy trên source index khi policy được execute. Nếu trạng thái hoặc vùng dữ liệu thay đổi, cần execute lại policy để enrich index phản ánh tập tham chiếu mới.
+The policy's `query` runs against the source index when the policy is executed. If statuses or regions change, you must re-execute the policy so the enrich index reflects the updated reference set.
 
-Hãy chỉ đưa các field thực sự cần vào `enrich_fields`. Enrich document quá nhiều metadata làm tăng kích thước document đích, chi phí ingest và dung lượng index.
+Include only truly needed fields in `enrich_fields`. Enriching documents with excessive metadata increases target document size, ingest cost, and index storage.
 
-## 16. Nhiều source index trong cùng policy
+## 16. Multiple source indices in the same policy
 
-Một policy có thể dùng nhiều source index. Các index phải chia sẻ một `match_field` chung tương thích.
+A policy can span multiple source indices. The indices must share a compatible `match_field`.
 
-Ví dụ nhiều vùng dữ liệu có thể được lưu theo tháng hoặc theo khu vực:
+For example, multiple data regions might be stored by month or region:
 
 ```http
 PUT /_enrich/policy/users-all-regions
@@ -698,27 +698,27 @@ PUT /_enrich/policy/users-all-regions
 }
 ```
 
-Trước khi dùng nhiều source index, hãy xác nhận:
+Before using multiple source indices, confirm:
 
-- Field match có mặt trong mọi index.
-- Kiểu mapping tương thích.
-- Tên và kiểu của enrich fields nhất quán.
-- Không có bản ghi trùng khóa gây kết quả mơ hồ.
-- Query lọc của policy có ý nghĩa trên tất cả index.
+- The match field exists in every index.
+- Mapping types are compatible.
+- Names and types of `enrich_fields` are consistent.
+- There are no duplicate keys causing ambiguous results.
+- The policy's filter query makes sense across all indices.
 
-Nếu cùng một email xuất hiện trong nhiều source index với thông tin khác nhau, cần xác định quy tắc dữ liệu chuẩn ở upstream. Đừng dựa vào thứ tự kết quả ngẫu nhiên để chọn hồ sơ đúng.
+If the same email appears in multiple source indices with conflicting data, define canonical data rules upstream. Do not rely on arbitrary result ordering to pick the right profile.
 
-## 17. Cấu hình lỗi và điều kiện chạy processor
+## 17. Error configuration and conditional processor execution
 
-Enrich processor hỗ trợ các tùy chọn chung của ingest processor:
+The `enrich` processor supports standard ingest processor options:
 
-- `if`: chỉ chạy khi biểu thức điều kiện đúng.
-- `ignore_failure`: bỏ qua lỗi processor thay vì làm pipeline thất bại.
-- `on_failure`: xử lý lỗi tại processor hoặc pipeline.
-- `tag`: gắn tên giúp định danh processor.
-- `description`: mô tả mục đích.
+- `if`: run only when the conditional expression evaluates to true.
+- `ignore_failure`: ignore processor errors instead of failing the pipeline.
+- `on_failure`: handle errors at the processor or pipeline level.
+- `tag`: assign a label to identify the processor.
+- `description`: describe its purpose.
 
-Ví dụ chỉ enrich khi document có email:
+Example enriching only when the document has an email:
 
 ```http
 PUT /_ingest/pipeline/enrich-when-email-present
@@ -745,21 +745,21 @@ PUT /_ingest/pipeline/enrich-when-email-present
 }
 ```
 
-Không dùng `ignore_failure: true` một cách tùy tiện. Nếu enrich là điều kiện bắt buộc để document hợp lệ, bỏ qua lỗi có thể làm dữ liệu thiếu metadata mà ứng dụng không nhận biết. Hãy chọn rõ giữa fail-fast, đánh dấu lỗi để xử lý sau hoặc cho phép document đi tiếp.
+Do not apply `ignore_failure: true` carelessly. If enrichment is required for a document to be valid, ignoring errors can leave data missing metadata without the application noticing. Choose clearly between failing fast, flagging errors for later handling, or allowing the document to proceed.
 
-Phân biệt ba tình huống:
+Distinguish three scenarios:
 
-| Tình huống | Hành vi cần hiểu |
+| Scenario | Behavior to understand |
 |---|---|
-| Field đầu vào không tồn tại | `ignore_missing: true` cho phép processor bỏ qua. |
-| Field tồn tại nhưng không có bản ghi match | Không có dữ liệu bổ sung; đây có thể là trường hợp bình thường của dữ liệu tham chiếu. |
-| Processor gặp lỗi thực thi | Xử lý bằng `on_failure`, `ignore_failure` hoặc để pipeline thất bại theo cấu hình. |
+| Input field does not exist | `ignore_missing: true` allows the processor to skip. |
+| Field exists but no matching record | No data added; this can be normal for reference lookups. |
+| Processor encounters execution error | Handled via `on_failure`, `ignore_failure`, or by failing the pipeline as configured. |
 
-## 18. Thứ tự processor trong pipeline
+## 18. Processor order in the pipeline
 
-Processor được thực thi theo thứ tự khai báo. Với enrich, cần chuẩn hóa khóa match trước khi tra cứu và chỉ thực hiện các bước phụ thuộc vào dữ liệu enrich sau đó.
+Processors execute in declared order. With `enrich`, normalize the match key before looking it up, and perform steps that depend on the enriched data afterward.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /_ingest/pipeline/normalize-and-enrich-user
@@ -796,23 +796,23 @@ PUT /_ingest/pipeline/normalize-and-enrich-user
 }
 ```
 
-Source index cũng phải dùng cùng quy tắc chuẩn hóa email. Nếu chỉ chuẩn hóa document đầu vào mà source index chưa chuẩn hóa, lookup vẫn có thể không khớp.
+The source index must also follow the same email normalization rules. If only incoming documents are normalized while the source index is not, lookups can still fail to match.
 
-Nếu pipeline có nhiều bước, dùng `_simulate?verbose=true` để quan sát document sau từng processor và xác định bước làm sai dữ liệu.
+If a pipeline has multiple steps, use `_simulate?verbose=true` to inspect the document after each processor and pinpoint which step corrupts data.
 
-## 19. Cập nhật dữ liệu tham chiếu và refresh policy
+## 19. Updating reference data and refreshing policies
 
-Enrich index là bản dữ liệu được tạo khi execute policy. Khi source index thay đổi, enrich index hiện tại không tự cập nhật ngay.
+An enrich index is a snapshot created when the policy is executed. When the source index changes, the existing enrich index does not update automatically.
 
-Quy trình refresh:
+Refresh workflow:
 
-1. Cập nhật hoặc index thêm document vào source index.
-2. Chờ dữ liệu source sẵn sàng để search, hoặc dùng refresh phù hợp trong thao tác ghi.
-3. Execute lại enrich policy.
-4. Chờ policy hoàn tất thành công.
-5. Tiếp tục ingest document mới bằng pipeline.
+1. Update or index new documents in the source index.
+2. Wait for source data to become searchable, or use appropriate refresh options during writes.
+3. Re-execute the enrich policy.
+4. Wait for the policy execution to complete successfully.
+5. Continue ingesting new documents with the pipeline.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /users-reference/_doc/user-001?refresh=wait_for
@@ -827,11 +827,11 @@ PUT /users-reference/_doc/user-001?refresh=wait_for
 PUT /_enrich/policy/users-by-email/_execute
 ```
 
-Sau lần execute mới, các document được ingest tiếp theo sẽ sử dụng enrich index mới.
+After the new execution, subsequently ingested documents will use the new enrich index.
 
-**Document đã được enrich trước đó không tự thay đổi.** Nếu cần cập nhật dữ liệu đã lưu, phải chạy lại pipeline trên dữ liệu cũ, thường thông qua reindex sang index mới với destination pipeline, sau đó kiểm tra và chuyển alias theo quy trình triển khai.
+**Previously enriched documents do not automatically change.** If stored data needs to be updated, you must re-run the pipeline on older data—usually by reindexing into a new index with a destination pipeline, then verifying and switching aliases according to your deployment workflow.
 
-Ví dụ khung reindex:
+Reindex outline example:
 
 ```http
 POST /_reindex
@@ -846,128 +846,127 @@ POST /_reindex
 }
 ```
 
-Reindex có thể đọc lại document cũ, chạy pipeline đích và ghi document đã enrich vào index mới. Kiểm tra mapping, số lượng document, lỗi và kết quả mẫu trước khi chuyển alias.
+Reindex reads older documents, runs the destination pipeline, and writes the enriched documents to the new index. Verify mappings, document counts, errors, and sample results before switching aliases.
 
-## 20. Thay đổi định nghĩa policy an toàn
+## 20. Safely changing policy definitions
 
-Một enrich policy đã tạo không nên được xem như cấu hình có thể chỉnh sửa tùy ý tại chỗ. Khi cần đổi source index, match field, enrich fields hoặc policy type, hãy tạo policy mới và chuyển pipeline sang policy mới.
+An already-created enrich policy should not be treated as a configuration that can be edited arbitrarily in place. When you need to change source indices, the match field, enrich fields, or policy type, create a new policy and switch pipelines to the new policy.
 
-Quy trình gợi ý:
+Recommended workflow:
 
-1. Tạo source index hoặc cập nhật dữ liệu tham chiếu.
-2. Tạo policy phiên bản mới, ví dụ `users-by-email-v2`.
-3. Execute policy mới và chờ hoàn tất.
-4. Tạo pipeline phiên bản mới hoặc cập nhật pipeline để dùng policy mới.
-5. Simulate và index thử một số document.
-6. Chuyển luồng ingest sang pipeline mới.
-7. Theo dõi kết quả rồi mới xóa policy cũ nếu không còn pipeline nào dùng.
+1. Create the source index or update reference data.
+2. Create a new versioned policy, such as `users-by-email-v2`.
+3. Execute the new policy and wait for completion.
+4. Create a new pipeline version or update the pipeline to use the new policy.
+5. Simulate and test indexing a few documents.
+6. Switch the ingest flow to the new pipeline.
+7. Monitor results before deleting the old policy once no pipelines use it.
 
-Cách đặt tên có version giúp rollback dễ hơn nếu policy mới trả kết quả sai hoặc làm tăng lỗi ingest.
+Versioned naming makes rollback easier if the new policy returns incorrect results or increases ingest errors.
 
-## 21. Hiệu năng và giới hạn vận hành
+## 21. Performance and operational limits
 
-Enrich processor thực hiện các thao tác tra cứu và có thể làm chậm ingest pipeline. Nó phù hợp với dữ liệu tham chiếu ít thay đổi, không phù hợp để gắn dữ liệu real-time có tần suất cập nhật liên tục.
+The `enrich` processor performs lookup operations and can slow down ingest pipelines. It suits reference data that changes infrequently, and is unsuitable for attaching real-time data with continuous high-frequency updates.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Giữ source index chứa dữ liệu tham chiếu gọn và có mapping rõ ràng.
-- Chỉ đưa các field cần thiết vào `enrich_fields`.
-- Tránh dùng `max_matches` lớn nếu không cần.
-- Execute policy ngoài giờ cao điểm khi dữ liệu tham chiếu lớn.
-- Benchmark pipeline với tốc độ ingest gần production.
-- Theo dõi latency ingest, CPU, heap, queue và lỗi 429.
-- Với workload lớn, xem xét bố trí node có vai trò ingest và data phù hợp để giảm remote search operations.
-- Theo dõi cache enrich và các thiết lập coordinator khi cần tinh chỉnh sau khi đo đạc.
+- Keep source indices holding reference data lean with clear mappings.
+- Include only necessary fields in `enrich_fields`.
+- Avoid large `max_matches` values unless needed.
+- Execute policies outside peak hours when reference datasets are large.
+- Benchmark the pipeline at near-production ingest rates.
+- Monitor ingest latency, CPU, heap, queues, and HTTP 429 errors.
+- For heavy workloads, evaluate co-locating or arranging `ingest` and `data` node roles appropriately to reduce remote search operations.
+- Monitor enrich caches and coordinator settings if tuning is needed after measurement.
 
-Enrich coordinator gom các lookup từ các processor thành multi-search để xử lý hiệu quả. Tuy nhiên, số lượng lookup đồng thời và queue vẫn có giới hạn. Khi ingest burst, queue có thể đầy và trả lỗi 429; tăng queue làm tiêu thụ thêm bộ nhớ, nên chỉ thay đổi sau khi xác định bottleneck.
+The enrich coordinator batches lookups from processors into multi-searches for efficiency. However, concurrent lookups and queues still have limits. During ingest bursts, queues can fill up and return 429 errors; increasing queue sizes consumes more memory, so adjust only after identifying the bottleneck.
 
-Không dùng enrich processor như một cơ sở dữ liệu join tổng quát hoặc nguồn dữ liệu có tính nhất quán tức thời. Nếu dữ liệu thay đổi liên tục, cân nhắc tra cứu ở ứng dụng, cập nhật đồng bộ upstream hoặc mô hình hóa dữ liệu để không cần enrich ở ingest.
+Do not use the enrich processor as a general-purpose database join or a strongly real-time consistent data source. If data changes continuously, consider application-side lookups, synchronous upstream updates, or data modeling to avoid ingest-time enrichment.
 
-## 22. Bảo mật và quyền truy cập
+## 22. Security and access privileges
 
-Để sử dụng enrich policy, tài khoản cần quyền đọc trên các source index và role built-in `enrich_user`. Các thao tác quản lý policy cần cluster privilege `manage_enrich`. Tạo pipeline và ghi index đích cũng cần các quyền tương ứng với API được gọi.
+To use an enrich policy, an account needs read privileges on the source indices and the built-in `enrich_user` role. Policy management operations require the `manage_enrich` cluster privilege. Creating pipelines and writing to target indices also require privileges matching the APIs called.
 
-Nguyên tắc:
+Principles:
 
-- Tách tài khoản quản trị policy khỏi tài khoản ingest thông thường.
-- Chỉ cấp quyền đọc trên source index cần thiết.
-- Giới hạn quyền quản lý enrich policy cho nhóm vận hành.
-- Cấp quyền ghi index đích theo đúng phạm vi ứng dụng.
-- Không cho client tự chọn policy hoặc target field tùy ý nếu điều đó có thể làm lộ metadata.
-- Tránh enrich các trường nhạy cảm không cần cho chức năng tìm kiếm.
-- Theo dõi ai thay đổi policy, pipeline và source reference data.
+- Separate policy management accounts from routine ingest accounts.
+- Grant read privileges only on necessary source indices.
+- Restrict enrich policy management privileges to the appropriate operations team.
+- Grant write privileges on target indices scoped strictly to each application.
+- Do not let clients arbitrarily choose policies or target fields if doing so could expose metadata.
+- Avoid enriching sensitive fields unnecessary for search functionality.
+- Audit who modifies policies, pipelines, and source reference data.
 
-Enrich processor có thể sao chép dữ liệu cá nhân hoặc metadata nội bộ vào nhiều index đích. Khi thay đổi quyền truy cập ở source, các document đã enrich vẫn giữ bản dữ liệu đã sao chép cho đến khi được cập nhật hoặc reindex.
+The enrich processor can copy personal data or internal metadata into many target indices. When access permissions change on the source, already-enriched documents retain their copied data until updated or reindexed.
 
-## 23. Lỗi thường gặp và cách xử lý
+## 23. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Pipeline báo không tìm thấy policy | Policy chưa được tạo hoặc tên `policy_name` sai. | Kiểm tra policy và tên trong processor. |
-| Policy tồn tại nhưng processor không enrich | Policy chưa execute thành công. | Execute policy và chờ trạng thái COMPLETE. |
-| Không có match dù khóa có vẻ giống | Khác chữ hoa/thường, khoảng trắng, kiểu dữ liệu hoặc field path. | Chuẩn hóa hai phía và kiểm tra mapping. |
-| Enrich target bị ghi đè | `override` mặc định là true. | Đặt `override: false` nếu muốn giữ giá trị non-null hiện có. |
-| Field đầu vào thiếu làm pipeline lỗi | `ignore_missing` mặc định là false. | Bật `ignore_missing` hoặc điều kiện `if` nếu thiếu field là hợp lệ. |
-| Target field thành array ngoài dự kiến | `max_matches` lớn hơn 1. | Đặt `max_matches: 1` nếu chỉ cần một kết quả. |
-| Geo lookup không khớp | Source không phải geo_shape hoặc input không phải geometry tương thích. | Kiểm tra mapping và dữ liệu tọa độ. |
-| Range lookup không khớp | Range field và giá trị đầu vào không cùng kiểu. | Dùng range mapping đúng như ip_range, date_range hoặc numeric range. |
-| Source đã cập nhật nhưng enrich vẫn dữ liệu cũ | Chưa execute lại policy. | Execute policy để tạo enrich index mới. |
-| Document cũ vẫn giữ metadata cũ | Enrich chỉ chạy lúc ingest; document cũ không tự refresh. | Reindex hoặc xử lý lại dữ liệu qua pipeline. |
-| Ingest chậm sau khi thêm enrich | Lookup làm tăng chi phí pipeline hoặc source index lớn. | Đo pipeline, giảm enrich fields/matches và kiểm tra coordinator/cache. |
-| Ingest trả HTTP 429 | Enrich lookup queue bị quá tải. | Kiểm tra concurrency và queue; tăng giới hạn chỉ sau khi đánh giá bộ nhớ. |
-| Policy execute bị 403 | Thiếu cluster privilege `manage_enrich`. | Cấp đúng quyền cho tài khoản vận hành. |
+| Pipeline reports policy not found | Policy not created yet or wrong `policy_name` | Verify policy and name in processor. |
+| Policy exists but processor does not enrich | Policy has not been executed successfully yet | Execute policy and wait for `COMPLETE` status. |
+| No match even though keys look identical | Casing, whitespace, data type, or field path mismatch | Normalize both sides and inspect mappings. |
+| Enrich target gets overwritten | `override` defaults to `true` | Set `override: false` to preserve existing non-null values. |
+| Missing input field fails pipeline | `ignore_missing` defaults to `false` | Enable `ignore_missing` or `if` condition if missing field is valid. |
+| Target field becomes array unexpectedly | `max_matches` is greater than 1 | Set `max_matches: 1` if only one match is needed. |
+| Geo lookup does not match | Source is not `geo_shape` or input is not a compatible geometry | Check mappings and coordinate data. |
+| Range lookup does not match | Range field and input value have incompatible types | Use proper range mappings such as `ip_range`, `date_range`, or numeric range. |
+| Source updated but enrich still returns old data | Policy was not re-executed | Execute policy to build a new enrich index. |
+| Old documents keep old metadata | Enrich runs only at ingest time; old documents do not auto-refresh | Reindex or reprocess data through the pipeline. |
+| Slow ingest after adding enrich | Lookups add pipeline overhead or source index is large | Measure pipeline, reduce enrich fields/matches, and check coordinator/cache. |
+| Ingest returns HTTP 429 | Enrich lookup queue overloaded | Check concurrency and queues; raise limits only after assessing memory. |
+| Policy execute returns 403 | Missing `manage_enrich` cluster privilege | Grant the proper privilege to the operations account. |
 
-## 24. Bài tập thực hành
+## 24. Practice exercises
 
-**Bài 1 — Chọn policy.** Đơn hàng có `product_id` và cần bổ sung tên sản phẩm theo mã chính xác. Dùng policy nào?
+**Exercise 1 — Choosing a policy.** An order contains `product_id` and needs the product name looked up by exact code. Which policy is used?
 
-*Đáp án:* `match`, với match field kiểu keyword hoặc kiểu dữ liệu phù hợp cho phép so khớp term.
+*Answer:* `match`, with a match field of type `keyword` or an appropriate data type enabling term matching.
 
-**Bài 2 — Dữ liệu tham chiếu.** Vì sao phải execute enrich policy trước khi dùng trong pipeline?
+**Exercise 2 — Reference data.** Why must an enrich policy be executed before using it in a pipeline?
 
-*Đáp án:* Execute policy tạo enrich index nội bộ đã tối ưu cho lookup. Policy mới tạo chưa có enrich index sẵn sàng.
+*Answer:* Executing the policy builds an internal enrich index optimized for lookups. A newly created policy does not yet have a ready enrich index.
 
-**Bài 3 — Range.** Log có IP `10.100.34.1`, source index lưu `ip_range` là `10.100.0.0/16`. Chọn policy nào?
+**Exercise 3 — Range.** A log has IP `10.100.34.1`, and the source index stores `ip_range` as `10.100.0.0/16`. Which policy should be chosen?
 
-*Đáp án:* `range`, vì một giá trị IP đầu vào được so với range field trong source index.
+*Answer:* `range`, because a single input IP value is matched against a range field in the source index.
 
-**Bài 4 — Geo.** Source index lưu polygon bằng `geo_shape`, document đầu vào có tọa độ cửa hàng. Chọn policy nào?
+**Exercise 4 — Geo.** The source index stores polygons using `geo_shape`, and incoming documents contain store coordinates. Which policy should be chosen?
 
-*Đáp án:* `geo_match`, với source match field là geo_shape và input field là geo_point hoặc geometry tương thích.
+*Answer:* `geo_match`, with a `geo_shape` match field on the source and a `geo_point` or compatible geometry on the input field.
 
-**Bài 5 — max_matches.** Khi `max_matches=5`, target field có kiểu cấu trúc gì?
+**Exercise 5 — max_matches.** When `max_matches=5`, what structural type is the target field?
 
-*Đáp án:* JSON array, có tối đa năm kết quả match.
+*Answer:* A JSON array, holding up to five matching results.
 
-**Bài 6 — override.** Target field đã có giá trị non-null và processor đặt `override: false`. Điều gì xảy ra?
+**Exercise 6 — override.** The target field already has non-null values and the processor sets `override: false`. What happens?
 
-*Đáp án:* Các giá trị non-null đã có sẽ không bị processor ghi đè.
+*Answer:* Existing non-null values will not be overwritten by the processor.
 
-**Bài 7 — Dữ liệu mới.** Source index vừa cập nhật phân khúc khách hàng. Document ingest sau đó vẫn nhận phân khúc cũ. Cần kiểm tra gì?
+**Exercise 7 — New data.** The source index just updated customer segments. Documents ingested afterward still receive old segments. What needs checking?
 
-*Đáp án:* Policy đã được execute lại sau khi source index cập nhật và task execute đã hoàn tất hay chưa.
+*Answer:* Whether the policy was re-executed after the source index update and whether the execution task finished.
 
-**Bài 8 — Document cũ.** Vì sao đơn hàng đã index tuần trước không tự nhận metadata mới sau khi execute policy?
+**Exercise 8 — Old documents.** Why do orders indexed last week not automatically receive new metadata after executing the policy?
 
-*Đáp án:* Enrich processor chạy trong ingest pipeline. Execute policy chỉ cập nhật enrich index dùng cho các lần lookup tiếp theo; document cũ cần được reindex hoặc xử lý lại.
+*Answer:* The enrich processor runs inside the ingest pipeline. Executing the policy only updates the enrich index for subsequent lookups; old documents must be reindexed or reprocessed.
 
-**Bài 9 — Thiếu field.** Khi email có thể vắng mặt trong một số event, nên cấu hình gì?
+**Exercise 9 — Missing fields.** When `email` may be absent in some events, what should be configured?
 
-*Đáp án:* Dùng `ignore_missing: true` hoặc điều kiện `if` phù hợp, rồi xác minh pipeline vẫn tạo document đúng.
+*Answer:* Use `ignore_missing: true` or an appropriate `if` condition, then verify the pipeline still produces valid documents.
 
-**Bài 10 — Real-time.** Bảng tham chiếu thay đổi liên tục từng giây. Enrich processor có phải lựa chọn lý tưởng không?
+**Exercise 10 — Real-time.** A reference table changes continuously every second. Is the enrich processor ideal?
 
-*Đáp án:* Không. Enrich phù hợp dữ liệu tham chiếu tương đối ổn định; với dữ liệu real-time cần cân nhắc tra cứu ở ứng dụng hoặc kiến trúc đồng bộ khác.
+*Answer:* No. Enrich is suited for relatively stable reference data; for real-time data, consider application-level lookups or another synchronization architecture.
 
-## 25. Tài liệu tham khảo
+## 25. References
 
-- [Elastic — Data enrichment](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/data-enrichment): kiến trúc source index, enrich policy, enrich index và vòng đời dữ liệu.
-- [Elastic — Set up an enrich processor](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/set-up-an-enrich-processor): các bước chuẩn bị, execute policy, cấu hình pipeline, cập nhật dữ liệu và yêu cầu quyền.
-- [Elastic — Enrich processor reference](https://www.elastic.co/docs/reference/ingest-processor/enrich-processor): `policy_name`, `field`, `target_field`, `max_matches`, `override`, `ignore_missing`, `shape_relation` và xử lý lỗi.
-- [Elastic — Exact value enrich example](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/example-enrich-data-based-on-exact-values): ví dụ match policy theo email.
-- [Elastic — Range enrich example](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/example-enrich-data-by-matching-value-to-range): ví dụ IP range.
-- [Elastic — Geolocation enrich example](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/example-enrich-data-based-on-geolocation): ví dụ geo_match theo geo_shape.
-- [Elastic — Execute enrich policy API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-enrich-execute-policy): chạy policy và theo dõi tác vụ thực thi.
+- [Elastic — Data enrichment](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/data-enrichment): source index architecture, enrich policy, enrich index, and data lifecycle.
+- [Elastic — Set up an enrich processor](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/set-up-an-enrich-processor): preparation steps, policy execution, pipeline configuration, data updates, and privilege requirements.
+- [Elastic — Enrich processor reference](https://www.elastic.co/docs/reference/ingest-processor/enrich-processor): `policy_name`, `field`, `target_field`, `max_matches`, `override`, `ignore_missing`, `shape_relation`, and error handling.
+- [Elastic — Exact value enrich example](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/example-enrich-data-based-on-exact-values): match policy example by email.
+- [Elastic — Range enrich example](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/example-enrich-data-by-matching-value-to-range): IP range example.
+- [Elastic — Geolocation enrich example](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/example-enrich-data-based-on-geolocation): `geo_match` example using `geo_shape`.
+- [Elastic — Execute enrich policy API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-enrich-execute-policy): running policies and tracking execution tasks.
 
-**Ghi nhớ:** Enrich processor tra cứu dữ liệu tham chiếu trong enrich index được tạo từ enrich policy. Chọn `match` cho giá trị chính xác, `range` cho một giá trị nằm trong range, `geo_match` cho quan hệ địa lý. Luôn execute policy trước khi dùng, mô phỏng pipeline và kiểm tra document sau ingest. Khi source data đổi, execute policy lại; document đã enrich trước đó cần được xử lý lại nếu muốn cập nhật metadata.
-
+**Remember:** The enrich processor looks up reference data in an enrich index built from an enrich policy. Choose `match` for exact values, `range` for a single value within a range, and `geo_match` for spatial relations. Always execute the policy before use, simulate the pipeline, and verify documents after ingestion. When source data changes, re-execute the policy; previously enriched documents must be reprocessed if their metadata needs updating.

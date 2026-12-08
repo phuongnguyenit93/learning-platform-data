@@ -1,110 +1,110 @@
-# Di chuyển file, object và kiểm tra tính toàn vẹn
+# Migrating Files, Objects, and Verifying Integrity
 
-## 1. Bối cảnh: chuyển dữ liệu nhưng không đánh mất ý nghĩa dữ liệu
+## 1. Context: Moving Data Without Losing Data Meaning
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học triển khai và vận hành ứng dụng trên Alibaba Cloud bằng tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu, container và các dịch vụ sự kiện; đồng thời thực hành bảo mật, khả năng mở rộng, giám sát và kiểm soát chi phí. Một bước thường gặp trong quá trình **di chuyển hệ thống lên Alibaba Cloud** là chuyển hàng triệu tệp từ NAS/file server trong trung tâm dữ liệu hoặc object từ S3-compatible storage sang **Object Storage Service (OSS)**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners deploy and operate applications on Alibaba Cloud using accounts, RAM, VPC, ECS, OSS, databases, containers, and event services; while practicing security, scalability, monitoring, and cost control. A common step during **migrating systems to Alibaba Cloud** is transferring millions of files from an on-premises NAS/file server or objects from S3-compatible storage to **Object Storage Service (OSS)**.
 
-Hoàn thành lệnh upload chưa đồng nghĩa với hoàn thành migration. Một object có thể đúng tên nhưng thiếu byte, sai `Content-Type`, không còn metadata, bị ghi đè bởi một phiên bản cũ hoặc không thể đọc bởi ứng dụng sau khi thay đổi quyền RAM/KMS. Ứng dụng Spring Boot có thể chuyển sang OSS thành công về mặt kết nối nhưng vẫn trả HTTP 403 khi tải hóa đơn, hoặc trả file PDF có hash sai.
+Finishing an upload command does not mean migration is finished. An object might have the right name yet be missing bytes, have the wrong `Content-Type`, lack metadata, get overwritten by an older version, or become unreadable by the application after RAM/KMS permission changes. A Spring Boot application may connect to OSS successfully yet still return HTTP 403 when downloading an invoice, or serve a PDF with a wrong hash.
 
-**Mục tiêu của bài:** thiết kế và thực hiện quy trình chuyển file/object có **inventory, bằng chứng tính toàn vẹn, delta synchronization, cutover/rollback và kiểm tra ở tầng ứng dụng**. Đây là bài học về dữ liệu file/object, không phải hướng dẫn chuyển toàn bộ database bằng một lệnh copy object.
+**Lesson objective:** design and execute a file/object migration process featuring **inventory, integrity proof, delta synchronization, cutover/rollback, and application-layer verification**. This lesson covers file/object data, not migrating an entire database with a single object copy command.
 
-Sau khi học, người học có thể:
+After studying, learners can:
 
-1. Phân biệt **POSIX file**, **object**, object key, metadata, ACL, version và checksum.
-2. Chọn phương pháp phù hợp: **ossutil 2.x**, **Data Online Migration**, **SRR/CRR**, **Lightning Cube**, **Jindo DistCp** hoặc backup/restore chuyên dụng.
-3. Lập inventory nguồn và quy tắc mapping đường dẫn → object key, xử lý tên Unicode, file rỗng, đường dẫn sâu và tệp đang được ghi.
-4. Di chuyển theo hai pha **bulk copy → incremental/delta**, có chặn ghi hoặc phối hợp ứng dụng tại cutover.
-5. Kiểm tra **số lượng, tổng dung lượng, nội dung/CRC-64 hoặc SHA-256 và metadata**; giải thích vì sao **ETag không luôn là MD5**.
-6. Kiểm tra RAM, private bucket, HTTPS, SSE-KMS, khóa và quyền đọc/ghi sau migration.
-7. Thiết kế một runbook có thể audit với ngưỡng go/no-go, phương án rollback, chi phí và hậu kiểm.
+1. Distinguish **POSIX files**, **objects**, object keys, metadata, ACLs, versions, and checksums.
+2. Select the right method: **`ossutil` 2.x**, **Data Online Migration**, **SRR/CRR**, **Lightning Cube**, **Jindo DistCp**, or dedicated backup/restore.
+3. Build source inventories and path → object key mapping rules, handling Unicode names, zero-byte files, deep paths, and files currently being written.
+4. Migrate in two phases—**bulk copy → incremental/delta**—with write freezing or app coordination at cutover.
+5. Verify **counts, total bytes, content/CRC-64 or SHA-256, and metadata**; explain why **ETag is not always MD5**.
+6. Verify RAM, private buckets, HTTPS, SSE-KMS, keys, and read/write permissions post-migration.
+7. Design an auditable runbook with go/no-go thresholds, rollback plan, costs, and post-migration verification.
 
-Các account, bucket, key, số liệu và lệnh có tên `example` trong bài là **dữ liệu minh họa**, không phải môi trường thật được phép thay đổi. Không chạy lệnh ghi hoặc xóa lên production trước khi có plan, quyền và phê duyệt.
+Accounts, buckets, keys, figures, and commands named `example` in this lesson are **illustrative data**, not real environments authorized for modification. Never run write or delete commands against production without a plan, authorization, and approval.
 
-## 2. Hiểu đúng khác biệt giữa file system và OSS
+## 2. Understanding Differences Between Filesystems and OSS
 
-### 2.1. File server/NAS và object storage không có cùng semantics
+### 2.1. File Servers/NAS and Object Storage Do Not Share Semantics
 
-Trong file system truyền thống, tệp thường có:
+In a traditional filesystem, files typically have:
 
-- Đường dẫn thư mục, inode, quyền `uid/gid/mode`, ACL, owner, `mtime`, `ctime`.
-- Liên kết mềm (symbolic link), hard link, thao tác rename/move, ghi sửa một phần file.
-- Cơ chế lock/mount/atomic rename tùy file system.
+- Directory paths, inodes, `uid/gid/mode` permissions, ACLs, owners, `mtime`, `ctime`.
+- Symbolic links, hard links, rename/move operations, partial in-place edits.
+- Locking/mounting/atomic rename mechanisms depending on the filesystem.
 
-Trong **Alibaba Cloud OSS**, object được xác định bởi **bucket + object key** và gồm **nội dung byte + metadata**. OSS dùng namespace key dạng phẳng; dấu `/` trong `reports/2026/summary.pdf` là ký tự của key, không chứng minh tồn tại một thư mục POSIX thực. Object thường được thay thế bằng upload một object mới cùng key thay vì chỉnh sửa ngẫu nhiên byte như file trên ổ đĩa.
+In **Alibaba Cloud OSS**, an object is identified by **bucket + object key** and consists of **byte content + metadata**. OSS uses a flat key namespace; the `/` in `reports/2026/summary.pdf` is a character in the key, not proof of a real POSIX directory. An object is normally replaced by uploading a new object under the same key rather than randomly editing bytes on disk.
 
-| Đặc điểm | File system / NAS | OSS |
+| Characteristic | File System / NAS | OSS |
 | --- | --- | --- |
-| Định danh | Path và metadata file system | Bucket + object key, có thể kèm version ID |
-| Thư mục | Cấu trúc có ngữ nghĩa file system | Prefix của object key; “folder” thường chỉ là quy ước hiển thị |
-| Quyền | UNIX mode, ACL, user/group | RAM policy, bucket policy, ACL, signed URL và quyền KMS theo cấu hình |
-| Sửa dữ liệu | Ghi một phần/append tùy filesystem | Thường upload object mới, có API append cho loại object tương ứng |
-| Metadata | Owner, POSIX timestamps, xattrs | HTTP headers và user metadata; không tự giữ mọi thuộc tính POSIX |
-| Link/lock | Symlink/hard link, file lock | Không tự tương đương với POSIX link/lock |
-| Liệt kê | Traversal tree | ListObjects theo prefix, phân trang; có versioning nếu bật |
-| Toàn vẹn | Có thể tính hash trực tiếp trên file | CRC-64, Content-MD5/ETag theo thao tác, tải lại/so checksum |
+| Identity | Path and filesystem metadata | Bucket + object key, optionally with version ID |
+| Directories | Structure with filesystem semantics | Prefix of the object key; "folders" are usually a display convention |
+| Permissions | UNIX mode, ACL, user/group | RAM policy, bucket policy, ACL, signed URLs, and KMS permissions per config |
+| Data edits | Partial write/append depending on filesystem | Usually upload new object; append API exists for matching object types |
+| Metadata | Owner, POSIX timestamps, xattrs | HTTP headers and user metadata; does not automatically preserve all POSIX attributes |
+| Links/locks | Symlinks/hard links, file locks | Not directly equivalent to POSIX links/locks |
+| Listing | Tree traversal | `ListObjects` by prefix, paginated; versioning if enabled |
+| Integrity | Hash computable directly on file | CRC-64, Content-MD5/ETag per operation, download/compare checksum |
 
-**Quy tắc:** nếu ứng dụng cần **POSIX semantics, file lock hoặc random write**, phải đánh giá NAS hoặc OSS-HDFS và độ tương thích thay vì đơn giản thay đường dẫn local bằng `oss://...`. OSS phù hợp cho dữ liệu object, ảnh/video, bản lưu trữ, hóa đơn, static asset, backup và data lake theo cách truy cập object.
+**Rule:** if an application needs **POSIX semantics, file locks, or random writes**, evaluate NAS or OSS-HDFS and compatibility rather than simply swapping local paths for `oss://...`. OSS suits object data, images/videos, archives, invoices, static assets, backups, and data lakes accessed via object semantics.
 
-### 2.2. Lập quy tắc ánh xạ key
+### 2.2. Defining Key Mapping Rules
 
-Một quy ước đơn giản:
+A straightforward convention:
 
 ~~~text
-Nguồn:
+Source:
   /data/shop/invoices/2026/11/inv-0001.pdf
 
-Root cần di chuyển:
+Root to migrate:
   /data/shop
 
-Đích:
+Destination:
   oss://shop-migration-stage/invoices/2026/11/inv-0001.pdf
 
-Quy tắc:
+Rule:
   objectKey = relativePath(sourceFile, sourceRoot)
-  không đưa đường dẫn ổ đĩa tuyệt đối vào key
+  do not put absolute drive paths into the key
 ~~~
 
-Kiểm tra các trường hợp: tên viết hoa/thường, khoảng trắng, ký tự có dấu, tên dài, ký tự `#` và `?`, đường dẫn quá sâu, file zero byte, file trùng khi normalize Unicode, symlink và tệp đặc biệt. **OSS key phân biệt chữ hoa/thường**, encoded UTF-8 và có giới hạn độ dài; đối chiếu quy định hiện hành trước khi chuẩn hóa.
+Check edge cases: uppercase/lowercase names, spaces, accented characters, long names, `#` and `?` characters, overly deep paths, zero-byte files, collisions from Unicode normalization, symlinks, and special files. **OSS keys are case-sensitive**, UTF-8 encoded, and length-limited; verify current rules before normalizing.
 
-Nếu nhiều nguồn cùng có `images/a.png` nhưng đích gộp vào một bucket, cần namespace như `tenant-a/images/a.png` để tránh **collision**. Không tự động chuẩn hóa tên hoặc thay ký tự mà không lưu mapping có thể đảo ngược.
+If multiple sources have `images/a.png` and merge into one bucket, namespace them like `tenant-a/images/a.png` to avoid **collisions**. Never auto-normalize names or replace characters without saving a reversible mapping.
 
-### 2.3. Metadata cũng là dữ liệu nghiệp vụ
+### 2.3. Metadata Is Also Business Data
 
-| Thuộc tính | Ví dụ | Nếu mất hoặc thay sai |
+| Attribute | Example | If Lost or Altered Wrongly |
 | --- | --- | --- |
-| `Content-Type` | `application/pdf` | Browser hiển thị/tải file không đúng |
-| `Content-Encoding` | `gzip` | Ứng dụng có thể giải mã nội dung sai |
-| `Cache-Control` | `private, max-age=3600` | Caching quá lâu hoặc lộ dữ liệu |
-| `Content-Disposition` | `attachment; filename="invoice.pdf"` | Tên file hoặc cách download sai |
-| Custom metadata | `x-oss-meta-origin-id` | Không khôi phục được provenance/audit |
-| Object tags | `data-class=internal` | Lifecycle và quản lý theo tag mất hiệu lực |
-| ACL/bucket policy | Private / role theo prefix | 403, hoặc tệ hơn: vô tình public |
-| Storage class | Standard / IA / Archive | Thời gian đọc và chi phí restore khác |
-| Encryption | SSE-OSS / SSE-KMS | Thiếu quyền KMS, dữ liệu không đọc được |
-| Versioning | Current version, version ID | Không phục hồi được phiên bản cũ nếu không di chuyển |
+| `Content-Type` | `application/pdf` | Browser renders/downloads the file incorrectly |
+| `Content-Encoding` | `gzip` | Application may decode content incorrectly |
+| `Cache-Control` | `private, max-age=3600` | Excessive caching or data leakage |
+| `Content-Disposition` | `attachment; filename="invoice.pdf"` | Wrong filename or download behavior |
+| Custom metadata | `x-oss-meta-origin-id` | Cannot recover provenance/audit trail |
+| Object tags | `data-class=internal` | Tag-based lifecycle and governance stop working |
+| ACL/bucket policy | Private / role per prefix | 403, or worse: accidental public exposure |
+| Storage class | Standard / IA / Archive | Different retrieval times and restore fees |
+| Encryption | SSE-OSS / SSE-KMS | Missing KMS rights render data unreadable |
+| Versioning | Current version, version ID | Cannot recover older versions if unmigrated |
 
-Không có công cụ nào mặc định **giữ toàn bộ metadata từ mọi nguồn**. Data Online Migration chỉ giữ **một phần metadata** theo loại nguồn và giới hạn được công bố. Phải lập **metadata mapping** và kiểm tra bằng HeadObject/API ở đích. LastModified ở đích có thể khác nguồn; nếu cần giữ thời gian gốc, ghi vào user metadata/manifest có kiểm soát thay vì giả định thời gian OSS sẽ bằng `mtime` cũ.
+No tool by default **preserves all metadata from every source**. Data Online Migration preserves only **partial metadata** depending on source type and documented limits. Build a **metadata mapping** and verify with `HeadObject`/APIs at the destination. `LastModified` at the target can differ from the source; if original timestamps matter, record them in controlled user metadata/manifests rather than assuming OSS `LastModified` equals old `mtime`.
 
-## 3. Khảo sát dữ liệu trước migration
+## 3. Surveying Data Before Migration
 
-### 3.1. Inventory nguồn cần có gì?
+### 3.1. What Should the Source Inventory Contain?
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| Source system, account, region/endpoint | Xác định ranh giới bảo mật, chi phí egress và đường mạng |
-| Root/path, bucket/prefix, số object | Tạo phạm vi di chuyển rõ ràng |
-| Object key hoặc relative path | Kiểm tra key mapping và tránh ghi đè |
-| Size theo byte, tổng dung lượng | Lập dự toán thời gian, capacity và phí |
-| Modification time, version ID | Phát hiện delta, xung đột, file đang được ghi |
-| Checksum có thuật toán | So sánh nội dung nguồn–đích, không nhầm MD5/CRC/SHA-256 |
-| Metadata/ACL/encryption | Kiểm tra quyền, browser behavior, yêu cầu KMS |
-| Storage class, retention/WORM | Xác định có thể đọc nguồn hay phải restore archive |
-| Owner, tenant, mức độ nhạy cảm | Quy định truy cập và mức độ kiểm tra toàn vẹn |
-| Tần suất ghi/đọc và thay đổi | Chọn thời điểm snapshot/cutover, khả năng delta |
+| Source system, account, region/endpoint | Define security boundaries, egress cost, and network path |
+| Root/path, bucket/prefix, object count | Establish a clear migration scope |
+| Object key or relative path | Verify key mapping and prevent overwrites |
+| Size in bytes, total volume | Estimate duration, capacity, and fees |
+| Modification time, version ID | Detect deltas, conflicts, files currently being written |
+| Checksum with algorithm | Compare source–destination content without mixing up MD5/CRC/SHA-256 |
+| Metadata/ACL/encryption | Check permissions, browser behavior, KMS needs |
+| Storage class, retention/WORM | Determine whether source is readable or needs archive restore |
+| Owner, tenant, sensitivity level | Govern access and required integrity depth |
+| Write/read frequency and churn | Choose snapshot/cutover timing and delta approach |
 
-Manifest nên có **snapshot time** và **migration batch ID**. Một bản kê thu lúc 08:00 không tự động phản ánh những file được tạo mới lúc 09:00; phải có cơ chế ghi nhận và đối soát thay đổi.
+Manifests should record **snapshot time** and **migration batch ID**. An inventory taken at 08:00 does not automatically reflect files created at 09:00; you need a mechanism to track and reconcile changes.
 
-### 3.2. Mẫu manifest kiểm tra có thể truy vết
+### 3.2. Traceable Verification Manifest Sample
 
 ~~~json
 {
@@ -135,59 +135,59 @@ Manifest nên có **snapshot time** và **migration batch ID**. Một bản kê 
 }
 ~~~
 
-JSON này là **định dạng quản trị do đội dự án tự định nghĩa**, không phải schema bắt buộc của Alibaba Cloud. Không ghi access keys, token, mật khẩu hoặc dữ liệu cá nhân thô vào manifest/log. Có thể lưu manifest tại vị trí chỉ đọc/immutable và gắn hash của manifest với ticket để chứng minh dữ liệu đã được xét duyệt.
+This JSON is a **project-defined governance format**, not a mandatory Alibaba Cloud schema. Never put access keys, tokens, passwords, or raw personal data into manifests/logs. Store manifests in a read-only/immutable location and link the manifest hash to the ticket to prove approved scope.
 
-### 3.3. Phân loại theo độ khó
+### 3.3. Classifying by Difficulty
 
-- **Nhiều file nhỏ:** overhead ở việc liệt kê, mở file, request count; tối ưu bằng phân nhóm và concurrency hợp lý.
-- **Ít object rất lớn:** multipart, checkpoint, băng thông và thời gian checksum chiếm ưu thế.
-- **Tệp đang được ghi:** cần snapshot hoặc phối hợp ứng dụng ngừng ghi; không tin `mtime` tại một thời điểm là đủ.
-- **Object nhiều phiên bản:** xác định có di chuyển mọi version hay chỉ bản current; delete marker và retention phải xử lý riêng.
-- **Dữ liệu ở Archive/Cold Archive:** cần đánh giá khôi phục/tier và phí trước khi đọc hoặc chuyển.
-- **Dữ liệu quan trọng:** yêu cầu so nội dung đầy đủ, không chỉ sample theo tỷ lệ.
-- **Dữ liệu thay đổi nhanh:** cần delta sync có kiểm soát và một đoạn freeze/ngắt ghi ngắn khi cutover.
+- **Many small files:** overhead in listing, opening files, and request counts; optimize via batching and tuned concurrency.
+- **Few huge objects:** multipart, checkpoints, bandwidth, and checksum time dominate.
+- **Files currently being written:** require snapshots or app coordination to pause writes; never trust `mtime` at a single instant.
+- **Multi-version objects:** decide whether to migrate all versions or current only; handle delete markers and retention separately.
+- **Archive/Cold Archive data:** evaluate restore/tiering and fees before reading or transferring.
+- **Critical data:** requires full content verification, not proportional sampling.
+- **Rapidly changing data:** requires controlled delta sync and a brief freeze/write stop at cutover.
 
-## 4. Chọn công cụ di chuyển phù hợp
+## 4. Choosing the Right Migration Tool
 
-Theo tài liệu Alibaba Cloud OSS cập nhật năm 2026, có các nhóm công cụ chính:
+Per Alibaba Cloud OSS documentation updated in 2026, the main tool groups are:
 
-| Nguồn → Đích | Công cụ hoặc tính năng | Phù hợp khi | Giới hạn quan trọng |
+| Source → Target | Tool or Feature | Suitable When | Key Limitations |
 | --- | --- | --- | --- |
-| Local file server → OSS, vừa và nhỏ | **ossutil 2.x `cp`** | Cần script, batch upload và resumable transfer | Cần tự quản lý host, kết nối, retry và kiểm tra toàn vẹn |
-| Local file server → OSS, lặp theo lịch | **ossutil `sync`** | Cần đồng bộ lần đầu và nhiều đợt delta | Không real-time; có rủi ro xóa đích khi dùng `--delete` |
-| LocalFS/NAS on-prem → OSS, quản lý tập trung | **Data Online Migration** với LocalFS/agent khi phù hợp | Cần task, monitoring, report và giới hạn tốc độ | Phạm vi hỗ trợ, quyền nguồn, băng thông và metadata phụ thuộc source |
-| S3/Azure Blob/GCS/COS/S3-compatible → OSS | **Data Online Migration** | Data source được hỗ trợ, muốn migration có quản lý | Egress từ cloud nguồn; overwrite, object version/metadata cần kiểm tra |
-| OSS bucket → bucket cùng region | **ossutil cp** (mức nhỏ-vừa), **SRR** (theo nhu cầu) | Copy object, đồng bộ bucket | SRR không phải một transaction đồng bộ và cần kiểm tra phạm vi |
-| OSS bucket → bucket khác region | **Cross-Region Replication (CRR)** | Cần replicate object liên vùng bất đồng bộ | Lag, rule replication, version/delete semantics và phí |
-| HDFS → OSS/OSS-HDFS | **Jindo DistCp** | Phân tán dữ liệu lớn trong hệ Hadoop | Tương thích định dạng, metadata và commit semantics |
-| Khối lượng rất lớn, giới hạn Internet | **Lightning Cube (offline migration)** | TB–PB với physical transfer theo chương trình hỗ trợ | Vận chuyển thiết bị, lead time, bảo mật và phí khác |
-| Vài file nhỏ | OSS console / SDK `PutObject` | Thử nghiệm, migration đơn giản | Không phù hợp orchestration quy mô lớn |
+| Local file server → OSS, small–medium | **`ossutil` 2.x `cp`** | Need scripting, batch upload, and resumable transfer | Must self-manage host, connectivity, retries, and integrity checks |
+| Local file server → OSS, scheduled repeats | **`ossutil sync`** | Need initial sync plus multiple delta runs | Not real-time; risk of target deletion when using `--delete` |
+| On-prem LocalFS/NAS → OSS, centralized | **Data Online Migration** with LocalFS/agent where applicable | Need managed tasks, monitoring, reports, and speed limits | Support scope, source rights, bandwidth, and metadata depend on source |
+| S3/Azure Blob/GCS/COS/S3-compatible → OSS | **Data Online Migration** | Supported data source, want managed migration | Egress from source cloud; check overwrite, object versions/metadata |
+| OSS bucket → bucket in same region | **`ossutil cp`** (small–medium), **SRR** (as needed) | Copy objects, sync buckets | SRR is not a synchronous transaction and scope must be checked |
+| OSS bucket → bucket in different region | **Cross-Region Replication (CRR)** | Need async inter-region object replication | Lag, replication rules, version/delete semantics, and fees |
+| HDFS → OSS/OSS-HDFS | **Jindo DistCp** | Distributed big data in Hadoop | Format, metadata, and commit semantics compatibility |
+| Massive volume, limited Internet | **Lightning Cube (offline migration)** | TB–PB with physical transfer per supported program | Device shipping, lead time, security, and separate fees |
+| A few small files | OSS console / SDK `PutObject` | Testing, simple migration | Unsuitable for large-scale orchestration |
 
-**Không nhầm Alibaba Cloud CLI `aliyun` với `ossutil`:** cả hai là công cụ CLI nhưng nhóm operation và cấu hình credential khác nhau. OSS migration thường dùng **ossutil 2.x**, SDK OSS hoặc Data Online Migration; cần kiểm tra đúng phiên bản và help command.
+**Do not confuse Alibaba Cloud CLI `aliyun` with `ossutil`:** both are CLIs, but their operations and credential configurations differ. OSS migrations commonly use **`ossutil` 2.x**, OSS SDKs, or Data Online Migration; check the exact version and help output.
 
-### 4.1. Quy tắc lựa chọn theo rủi ro
+### 4.1. Risk-Based Selection Rules
 
-1. Nguồn và đích có thể được **quét đầy đủ** không? Có list permission và pagination?
-2. Dữ liệu **có thể ngừng ghi** trong một khoảng được duyệt không? Nếu không, delta strategy nào bảo đảm không bỏ sót?
-3. Có phải giữ **multiple versions, object metadata, ACL, user metadata hoặc retention** không?
-4. Có tuyến **Internet, VPC, Express Connect/VPN** và giới hạn băng thông nào?
-5. Cần **report theo từng object** và retry có khả năng resume không?
-6. Có yêu cầu mã hóa **in transit/at rest**, cross-region hoặc cross-account không?
-7. Thời gian migration và chi phí egress/storage/requests có nằm trong kế hoạch không?
+1. Can both source and target be **fully scanned**? Are list permissions and pagination available?
+2. Can data **pause writes** during an approved window? If not, what delta strategy guarantees zero missed objects?
+3. Must **multiple versions, object metadata, ACLs, user metadata, or retention** be preserved?
+4. Which **Internet, VPC, Express Connect/VPN** paths and bandwidth limits exist?
+5. Are **per-object reports** and resumable retries required?
+6. Are **in-transit/at-rest encryption**, cross-region, or cross-account transfers required?
+7. Do migration duration and egress/storage/request fees fit the plan?
 
-## 5. Kiến trúc migration theo nhiều đợt
+## 5. Multi-Phase Migration Architecture
 
-### 5.1. Luồng dữ liệu và kiểm chứng
+### 5.1. Data Flow and Verification
 
 ~~~mermaid
 flowchart LR
-  SRC[("File server / S3 / OSS nguồn")]
+  SRC[("Source file server / S3 / OSS")]
   INV["Inventory + manifest<br/>size, key, hash, metadata"]
-  MOVE["ossutil hoặc<br/>Data Online Migration"]
+  MOVE["ossutil or<br/>Data Online Migration"]
   STAGE[("OSS staging bucket/prefix")]
   CHECK["Reconcile: key/count/size<br/>checksum + metadata"]
-  APP["Ứng dụng Spring Boot<br/>canary read/write"]
-  CUT["Cutover có kiểm soát"]
+  APP["Spring Boot app<br/>canary read/write"]
+  CUT["Controlled cutover"]
   AUD["SLS / ActionTrail / migration logs"]
   SRC --> INV
   SRC -->|"bulk + delta"| MOVE
@@ -195,97 +195,97 @@ flowchart LR
   INV --> CHECK
   STAGE --> CHECK
   CHECK -->|"PASS"| APP
-  APP -->|"nghiệm thu"| CUT
+  APP -->|"acceptance"| CUT
   MOVE -.-> AUD
   CHECK -.-> AUD
   CUT -.-> AUD
 ~~~
 
-Giữ **nguồn nguyên vẹn trong cửa sổ rollback** và dùng **bucket/prefix đích riêng** để không vô tình ghi đè object production hiện tại. Bản thiết kế chỉ chuyển traffic/đường đọc sau khi cả kiểm tra dữ liệu và test ứng dụng đạt yêu cầu.
+Keep the **source intact during the rollback window** and use a **dedicated target bucket/prefix** so existing production objects are never overwritten accidentally. Switch traffic/read paths only after both data verification and application tests pass.
 
-### 5.2. Các pha triển khai
+### 5.2. Execution Phases
 
-| Pha | Hoạt động | Cổng kiểm soát |
+| Phase | Activity | Control Gate |
 | --- | --- | --- |
-| 0 — Discovery | Inventory source, key/metadata mapping, ước lượng tải | Không có tập dữ liệu “không rõ chủ” |
-| 1 — PoC | Chuyển một tập mẫu đại diện, so hash/metadata, test app | Chứng minh công cụ và mapping |
-| 2 — Bulk | Chuyển khối lượng lịch sử lớn, throttle theo nguồn | Job/report có thể resume và audit |
-| 3 — Delta | Chuyển file/object mới hoặc đổi từ lúc bulk bắt đầu | Tập delta được ghi nhận, không bị race |
-| 4 — Freeze/cutover | Ngừng ghi hoặc cơ chế nhất quán khác, chạy final delta, xác minh | Go/no-go và quyền switch |
-| 5 — Stabilization | App canary, 403/404/5xx, latency, checksums, backlog | SLI đạt, không mất/sai object |
-| 6 — Retire source | Chỉ sau retention/rollback được phê duyệt | Owner xác nhận, backup và audit đầy đủ |
+| 0 — Discovery | Source inventory, key/metadata mapping, load estimate | Zero "unowned" datasets |
+| 1 — PoC | Migrate a representative sample, compare hashes/metadata, test app | Prove tooling and mapping |
+| 2 — Bulk | Transfer large historical volume, throttled to protect source | Resumable, auditable jobs/reports |
+| 3 — Delta | Transfer files/objects added or changed since bulk started | Delta set tracked, race-free |
+| 4 — Freeze/cutover | Stop writes or use another consistency mechanism, run final delta, verify | Go/no-go and switch authorization |
+| 5 — Stabilization | App canary, 403/404/5xx, latency, checksums, backlog | SLIs met, zero missing/corrupt objects |
+| 6 — Retire source | Only after approved retention/rollback window | Owner confirmation, full backups and audit |
 
-**Cảnh báo:** “Migration task completed” chỉ là trạng thái vận chuyển dữ liệu. Theo [hướng dẫn xác minh Data Online Migration](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/how-to-verify-data-consistency-after-migration), dịch vụ **không tự bảo đảm data consistency**; người dùng phải kiểm tra nguồn–đích và xác nhận riêng.
+**Warning:** "Migration task completed" is only a transport status. Per the [Data Online Migration verification guide](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/how-to-verify-data-consistency-after-migration), the service **does not automatically guarantee data consistency**; users must verify source–destination parity and confirm separately.
 
-## 6. Chuẩn bị bảo mật và kết nối
+## 6. Preparing Security and Connectivity
 
-### 6.1. Tách danh tính và quyền
+### 6.1. Separating Identities and Permissions
 
-| Principal | Quyền thường cần | Tránh |
+| Principal | Permissions Typically Needed | Avoid |
 | --- | --- | --- |
-| Migration source reader | List/Get trên đúng bucket/prefix hoặc đọc thư mục nguồn | Full admin source, quyền xóa nguồn |
-| Migration destination writer | Put/List và các API multipart trên prefix đích; metadata/tags khi cần | DeleteBucket, public ACL, ghi ra ngoài prefix |
-| Verification reader | List/Head/Get của source và destination | Quyền ghi/xóa hoặc đọc dữ liệu không thuộc batch |
-| Application cutover role | Quyền đọc/ghi OSS bucket đích theo nghiệp vụ | Tự thay policy toàn account |
-| Auditor | Xem job/report và thay đổi cloud API được hỗ trợ | Đọc secret, sửa log, xóa backup |
+| Migration source reader | List/Get on exact bucket/prefix or read source directory | Full source admin, source delete rights |
+| Migration destination writer | Put/List and multipart APIs on target prefix; metadata/tags if needed | DeleteBucket, public ACL, writing outside prefix |
+| Verification reader | List/Head/Get on source and destination | Write/delete rights or reading out-of-batch data |
+| Application cutover role | Business read/write rights on target OSS bucket | Self-modifying account-wide policies |
+| Auditor | View jobs/reports and supported cloud API changes | Reading secrets, editing logs, deleting backups |
 
-Sử dụng **RAM role/STS credential ngắn hạn** khi nguồn chạy trên ECS/ACK hoặc có identity federation được hỗ trợ. Data Online Migration có yêu cầu credential/trust theo source type; khi phải sử dụng AccessKey từ third-party source, lưu trong cơ chế được chấp thuận, đặt scope tối thiểu và lên kế hoạch thu hồi/rotate sau migration. Không dùng root AccessKey.
+Use **RAM roles/short-lived STS credentials** when running from ECS/ACK or with supported identity federation. Data Online Migration has credential/trust requirements by source type; when a third-party source AccessKey is unavoidable, store it in an approved mechanism, minimize scope, and schedule revocation/rotation post-migration. Never use root AccessKeys.
 
-### 6.2. Bucket đích và KMS
+### 6.2. Target Bucket and KMS
 
-- Tạo bucket ở **region đúng yêu cầu lưu trữ và độ trễ**; kiểm tra endpoint từ môi trường chạy tool.
-- Bucket **private**, tránh public-read cho hóa đơn, dữ liệu khách hàng và file nội bộ.
-- Cân nhắc **SSE-OSS/SSE-KMS** theo mô hình đe dọa và tuân thủ; role upload/download và role xác minh có quyền KMS phù hợp khi dùng CMK.
-- Dùng **HTTPS/TLS**; nếu chạy từ ECS cùng region, xem private endpoint để giảm Internet egress trong phạm vi hỗ trợ.
-- Kiểm tra **bucket versioning**, lifecycle, retention/WORM, logging và policies **trước** khi chuyển.
-- Với dữ liệu đặc biệt nhạy cảm, cân nhắc mã hóa ở tầng ứng dụng; tuy nhiên cần tính khả năng so byte/hash của ciphertext và plaintext tương ứng.
+- Create the bucket in the **region matching residency and latency requirements**; verify endpoints from where the tool runs.
+- Keep buckets **private**; avoid public-read for invoices, customer data, and internal files.
+- Consider **SSE-OSS/SSE-KMS** per threat model and compliance; upload/download roles and verification roles need proper KMS rights when using CMKs.
+- Enforce **HTTPS/TLS**; when running from ECS in the same region, evaluate private endpoints to avoid Internet egress within supported scope.
+- Check **bucket versioning**, lifecycle, retention/WORM, logging, and policies **before** transferring.
+- For highly sensitive data, consider application-layer encryption; however, account for comparing **ciphertext bytes** versus **plaintext bytes** accordingly.
 
-### 6.3. Kiểm tra đường mạng và tác động
+### 6.3. Testing Network Paths and Impact
 
-Nguồn NAS/file server có thể phục vụ ứng dụng đang chạy. Quét nhiều triệu file hoặc checksum toàn bộ có thể gây IOPS cao. Tăng concurrency đột ngột cũng chiếm network của service khác.
+Source NAS/file servers may still serve live applications. Scanning millions of files or computing full checksums can spike IOPS. Raising concurrency abruptly can starve other services of network bandwidth.
 
-Trước khi migrate, đo throughput, latency, IOPS, CPU và hiệu năng OSS request. Giới hạn `--job`, `--parallel`, `--maxupspeed` theo help của ossutil, bắt đầu nhỏ rồi tăng sau benchmark. Ở Data Online Migration, dùng rate limit/thời gian thấp điểm nếu nguồn có tải nghiệp vụ quan trọng.
+Before migrating, measure throughput, latency, IOPS, CPU, and OSS request performance. Limit `--job`, `--parallel`, and `--maxupspeed` per `ossutil` help, starting small and scaling after benchmarking. In Data Online Migration, apply rate limits or off-peak scheduling if the source carries critical business load.
 
-## 7. Ví dụ sử dụng ossutil 2.x: upload file và object
+## 7. `ossutil` 2.x Usage Examples: Uploading Files and Objects
 
-### 7.1. Kiểm tra công cụ và quyền
+### 7.1. Checking the Tool and Permissions
 
-Giả định **Linux shell Bash**, source directory `/data/shop/exports/`, target `oss://shop-migration-stage/exports/`. Chỉ dùng trên môi trường thử nghiệm được phê duyệt:
+Assuming **Linux Bash shell**, source directory `/data/shop/exports/`, target `oss://shop-migration-stage/exports/`. Run only in an approved test environment:
 
 ~~~bash
-# Kiểm tra phiên bản và cú pháp trước.
+# Check version and syntax first.
 ossutil version
 ossutil cp --help
 ossutil sync --help
 
-# Đọc bucket/prefix và xác minh có quyền tương ứng.
+# List bucket/prefix and verify matching permissions.
 ossutil ls oss://shop-migration-stage/
 ~~~
 
-**Không đưa AccessKey literal vào command hoặc tài liệu**. Cấu hình credential của ossutil bằng phương thức RAM/STS/environment được hỗ trợ theo phiên bản. Quyền nhìn thấy bucket không chứng minh có quyền PutObject hoặc KMS Decrypt trên object.
+**Never embed literal AccessKeys in commands or documentation.** Configure `ossutil` credentials via RAM/STS/environment methods supported by your version. Permission to list a bucket does not prove permission for `PutObject` or `KMS Decrypt` on objects.
 
-### 7.2. Thử với một file, rồi một thư mục nhỏ
+### 7.2. Testing One File, Then a Small Directory
 
 ~~~bash
-# Ví dụ upload một file thử nghiệm; thao tác này GHI lên bucket đích.
+# Example uploading one test file; this WRITES to the target bucket.
 ossutil cp \
   /data/shop/exports/invoices/inv-0001.pdf \
   oss://shop-migration-stage/exports/invoices/inv-0001.pdf
 
-# Upload một tập nhỏ đã được kiểm tra; -r dùng để xử lý cây thư mục.
+# Upload a vetted small batch; -r processes directory trees.
 ossutil cp \
   /data/shop/exports/sample/ \
   oss://shop-migration-stage/exports/sample/ \
   --recursive --job 3
 ~~~
 
-**Lưu ý:** cú pháp cụ thể và các tham số chịu ảnh hưởng phiên bản ossutil. `cp` hỗ trợ upload/download/copy, multipart tự động khi file lớn, và resumable transfer với checkpoint. Đọc `ossutil cp --help` của bản được cài; không lấy flag của ossutil 1.x áp lên 2.x.
+**Note:** exact syntax and flags depend on the `ossutil` version. `cp` supports upload/download/copy, automatic multipart for large files, and resumable transfers via checkpoints. Read `ossutil cp --help` on the installed version; do not apply `ossutil` 1.x flags to 2.x.
 
-### 7.3. Bulk upload có checkpoint
+### 7.3. Bulk Upload with Checkpoints
 
 ~~~bash
-# Chỉ chạy trong bài thực hành được cấp quyền.
-# Không dùng --delete, không tự đổi ACL thành public-read.
+# Run only in an authorized lab exercise.
+# Do not use --delete, and never switch ACL to public-read.
 ossutil cp \
   /data/shop/exports/ \
   oss://shop-migration-stage/exports/ \
@@ -294,170 +294,170 @@ ossutil cp \
   --checkpoint-dir /var/tmp/ossutil-migration-checkpoints
 ~~~
 
-Với file lớn, ossutil chọn **resumable/multipart transfer** theo ngưỡng. Sau sự cố mạng, chạy lại với cùng điều kiện phù hợp để resume; phải bảo vệ checkpoint directory khỏi sửa ngoài ý muốn. Các multipart upload bị bỏ dở có thể còn **incomplete parts tính phí**; đặt lifecycle dọn abandoned multipart sau thời hạn được duyệt, tránh xóa các upload đang chạy.
+For large files, `ossutil` selects **resumable/multipart transfer** above thresholds. After network interruptions, rerun under matching conditions to resume; protect the checkpoint directory from unintended edits. Abandoned multipart uploads leave **billable incomplete parts**; configure lifecycle rules to clean up abandoned multiparts after an approved period without deleting active uploads.
 
-Không mặc định `cp` tự đối chiếu mọi nội dung cũ ở đích. Nếu object target tồn tại, phải xác nhận chiến lược **overwrite/ignore-existing** và metadata trước khi chạy trên tập dữ liệu thật.
+Do not assume `cp` automatically verifies all pre-existing target content. If target objects already exist, confirm the **overwrite/ignore-existing** and metadata strategy before running on real datasets.
 
-### 7.4. Đồng bộ delta bằng `sync`
+### 7.4. Delta Sync with `sync`
 
 ~~~bash
-# Đồng bộ nguồn local sang đích OSS theo lịch/đợt.
-# Phạm vi cần được khóa bằng thư mục nguồn và prefix đích chính xác.
+# Sync local source to OSS target on a schedule/batch.
+# Lock scope with exact source folder and target prefix.
 ossutil sync \
   /data/shop/exports/ \
   oss://shop-migration-stage/exports/ \
   --job 4
 ~~~
 
-Khác với `cp`, `sync` quét cả nguồn và đích trước khi chuyển dữ liệu; theo tài liệu 2026, số file nguồn mặc định giới hạn **2 triệu** và cấu hình cao nhất **5 triệu** cho một lần sync. Nếu vượt quy mô đó, cần chia prefix/batch hoặc chọn công cụ khác. Tùy phương thức so sánh, việc dùng `--update` có thể làm phát sinh nhiều HEAD requests và phí request.
+Unlike `cp`, `sync` scans both source and destination before transferring; per 2026 docs, the default source file limit is **2 million** and the maximum configurable limit is **5 million** per sync run. Beyond that scale, partition prefixes/batches or pick another tool. Depending on comparison mode, `--update` can trigger heavy `HEAD` requests and request fees.
 
-**Không dùng `--delete` trong migration/cutover trừ khi đã có plan riêng kiểm tra toàn bộ chênh lệch và phê duyệt xóa.** Flag này khiến `sync` có thể xóa object ở đích không có trong nguồn; nguy hiểm nếu đích chứa file bổ sung bởi ứng dụng sau bulk copy. Xem [tài liệu ossutil sync local-to-OSS](https://www.alibabacloud.com/help/en/oss/developer-reference/sync-synchronize-local-files-to-oss).
+**Do not use `--delete` during migration/cutover unless a separate plan verifies every difference and approves deletion.** This flag causes `sync` to delete target objects absent from the source, which is dangerous if the target already holds objects created by the application after bulk copy. See [ossutil sync local-to-OSS docs](https://www.alibabacloud.com/help/en/oss/developer-reference/sync-synchronize-local-files-to-oss).
 
-### 7.5. Khi nào `cp` và `sync` khác nhau?
+### 7.5. How `cp` and `sync` Differ
 
-| Tiêu chí | `ossutil cp` | `ossutil sync` |
+| Criterion | `ossutil cp` | `ossutil sync` |
 | --- | --- | --- |
-| Mục tiêu | Copy/upload/download tài nguyên xác định | Làm hai tập dữ liệu gần đồng bộ hơn |
-| Quét nguồn/đích | Có thể bắt đầu copy khi quét nguồn | Quét cả nguồn và đích trước transfer |
-| Quy mô | Không có giới hạn số file kiểu `sync` theo mô tả | Mặc định 2 triệu, tối đa 5 triệu nguồn/lần |
-| Multipart/resume | Có với file lớn | Có theo workflow |
-| Xóa object đích vắng ở nguồn | Không có `--delete` như `sync` | Có tùy chọn `--delete`, rủi ro cao |
-| Delta behavior | Cần chọn điều kiện copy/batch | Hỗ trợ thay đổi theo cơ chế so sánh của lệnh |
-| Phù hợp | Bulk và batch rõ ràng | Final delta khi đã kiểm soát source/target |
+| Goal | Copy/upload/download specified resources | Bring two datasets closer into sync |
+| Source/target scan | Can start copying while scanning source | Scans both source and target before transfer |
+| Scale | No `sync`-style file count cap documented | Default 2M, max 5M source files/run |
+| Multipart/resume | Yes for large files | Yes per workflow |
+| Delete target objects missing at source | No `--delete` option like `sync` | Has `--delete` option, high risk |
+| Delta behavior | Must specify copy/batch conditions | Handles changes per command comparison logic |
+| Best suited for | Clear bulk and batch copies | Final delta when source/target are controlled |
 
-**Không coi `sync` là cơ chế đồng bộ real-time:** nó chỉ chạy khi được gọi hoặc theo scheduler. Để có real-time/near-real-time cho một ứng dụng đang ghi, phải thiết kế luồng ghi đối tượng hoặc replication tính năng nguồn–đích phù hợp; OSS SRR/CRR là cơ chế **giữa các bucket**, không phải tự theo dõi một thư mục local. Xem [scheduled synchronization với ossutil](https://www.alibabacloud.com/help/en/oss/developer-reference/configure-scheduled-synchronization-tasks).
+**Do not treat `sync` as real-time synchronization:** it runs only when invoked or scheduled. To achieve real-time/near-real-time updates for a live writing application, design object-write pipelines or supported source–destination replication; OSS SRR/CRR works **between buckets**, not by watching a local directory. See [scheduled synchronization with ossutil](https://www.alibabacloud.com/help/en/oss/developer-reference/configure-scheduled-synchronization-tasks).
 
-## 8. Data Online Migration: chuyển từ object storage khác sang OSS
+## 8. Data Online Migration: Moving from Other Object Storage to OSS
 
-### 8.1. Khi nào nên chọn dịch vụ quản lý?
+### 8.1. When to Choose the Managed Service
 
-**Data Online Migration** phù hợp khi cần đồng bộ từ AWS S3, Azure Blob, GCS, Tencent COS, S3-compatible object storage, HTTP/HTTPS hoặc LocalFS qua phương thức được hỗ trợ; có console quản lý **source address, destination address, migration task, progress và report**.
+**Data Online Migration** fits when syncing from AWS S3, Azure Blob, GCS, Tencent COS, S3-compatible object storage, HTTP/HTTPS, or LocalFS via supported methods; the console manages **source addresses, destination addresses, migration tasks, progress, and reports**.
 
-Hệ thống tự quản lý không cần script copy trên từng máy, nhưng phải cấp quyền và chọn overwrite mode đúng. Migrating source cloud qua Internet có thể phát sinh **egress charge tại nhà cung cấp nguồn**.
+Managed execution avoids copy scripts on every server, but still requires correct permissions and overwrite modes. Migrating from another cloud over the Internet can incur **egress charges at the source provider**.
 
 ~~~mermaid
 flowchart LR
   SOURCE["S3 / GCS / Azure Blob / COS / LocalFS"]
   ADDRESS["Source address<br/>endpoint, scope, credential"]
   TASK["Data Online Migration<br/>task + speed limit"]
-  DEST["Alibaba Cloud OSS<br/>bucket/prefix đích"]
+  DEST["Alibaba Cloud OSS<br/>target bucket/prefix"]
   REPORT["Migration report<br/>success/fail, CRC, metadata"]
-  VERIFY["Kiểm chứng độc lập<br/>count, hash, metadata"]
+  VERIFY["Independent verification<br/>count, hash, metadata"]
   SOURCE --> ADDRESS --> TASK --> DEST
   TASK --> REPORT --> VERIFY
   DEST --> VERIFY
 ~~~
 
-### 8.2. Quy trình tạo task có kiểm soát
+### 8.2. Controlled Task Creation Workflow
 
-1. Tạo **source data address**: endpoint, source bucket/prefix, mode truy cập, region và credential **read-only** trong giới hạn cho phép.
-2. Tạo **destination data address**: bucket/prefix riêng, RAM role cho PutObject và các quyền cần thiết; cấu hình mã hóa, tag và lifecycle.
-3. Tạo migration task: chọn nguồn/đích, cách chọn object, **overwrite policy**, cơ chế xử lý file/version và lịch chạy theo tính năng được hỗ trợ.
-4. Đặt **bandwidth throttling** hoặc chạy giờ thấp tải để không ảnh hưởng hệ thống nguồn.
-5. Theo dõi task progress, throughput, failures, retry và report. Không suy rằng thanh progress 100% là toàn vẹn đã được chứng minh.
-6. Kiểm tra **count/content/metadata** nguồn–đích, xem báo cáo thất bại và chạy retry/remediation khi cần.
-7. Sau khi xác nhận, hoàn tất trạng thái **Confirm data integrity and consistency** trong console theo hướng dẫn dịch vụ.
+1. Create **source data address**: endpoint, source bucket/prefix, access mode, region, and **read-only** credentials within allowed scope.
+2. Create **destination data address**: dedicated bucket/prefix, RAM role for `PutObject` and needed APIs; configure encryption, tags, and lifecycle.
+3. Create migration task: choose source/target, object selection, **overwrite policy**, file/version handling, and supported schedule.
+4. Set **bandwidth throttling** or run off-peak to protect the source system.
+5. Monitor task progress, throughput, failures, retries, and reports. Never treat a 100% progress bar as proven integrity.
+6. Verify source–target **count/content/metadata**, review failure reports, and run retries/remediation if needed.
+7. Once confirmed, complete the **Confirm data integrity and consistency** status in the console per service guide.
 
-Trong trường hợp S3/object store có versioning, phải chọn rõ **chuyển current objects hay cả versions**; quyền liệt kê version và handling delete markers khác quyền ListObjects thông thường. Không mặc định migration phục hồi lịch sử phiên bản giống nguồn.
+When S3/object stores have versioning enabled, explicitly decide whether to **migrate current objects only or all versions**; listing versions and handling delete markers require different permissions than standard `ListObjects`. Never assume migration restores full version history identically by default.
 
-### 8.3. Giới hạn quan trọng của dịch vụ
+### 8.3. Important Service Limitations
 
-- Công cụ đọc từ nguồn qua API chuẩn; hành vi tùy nhà cung cấp và loại storage.
-- Phạm vi metadata được copy là **partial**, không bao gồm mọi custom/ACL/ownership/timestamps theo semantics nguồn.
-- Nếu object ở đích trùng key và task bật overwrite, **dữ liệu đích bị ghi đè**; vì vậy cần staging prefix riêng.
-- Đọc source và ghi đích đồng thời có thể làm kết quả verification thay đổi; cần source snapshot/freeze/cutover rõ.
-- Dịch vụ **không tự cam kết data consistency**; kiểm tra và xác nhận là trách nhiệm của đội migration theo [hướng dẫn chính thức](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/how-to-verify-data-consistency-after-migration).
+- The tool reads from sources over standard APIs; behavior varies by provider and storage class.
+- Copied metadata is **partial**, omitting some custom/ACL/ownership/timestamp fields under source semantics.
+- If a target object shares the same key and overwrite is enabled, **target data is overwritten**; hence use a dedicated staging prefix.
+- Concurrent source reads and target writes can skew verification; establish a clear source snapshot/freeze/cutover.
+- The service **does not guarantee data consistency by itself**; verification and sign-off remain the migration team's responsibility per [official guidance](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/how-to-verify-data-consistency-after-migration).
 
-## 9. OSS → OSS: phân biệt copy, SRR và CRR
+## 9. OSS → OSS: Distinguishing Copy, SRR, and CRR
 
-### 9.1. Copy cùng region
+### 9.1. Same-Region Copy
 
-Với object trong cùng region, `ossutil cp` hỗ trợ copy object sang bucket/path khác trong region theo tài liệu hiện hành. Dùng cho tập vừa và có nhu cầu chạy lại theo batch. Khi lượng dữ liệu lớn hoặc cần tự đồng bộ lâu dài, xem **Same-Region Replication (SRR)**.
+For objects in the same region, `ossutil cp` supports copying objects to another bucket/path in that region per current docs. Good for medium datasets and repeatable batches. For massive datasets or ongoing sync, evaluate **Same-Region Replication (SRR)**.
 
 ### 9.2. Cross-Region Replication
 
-`ossutil cp` theo tài liệu mới **không hỗ trợ OSS → OSS cross-region copy trực tiếp**. Với hai bucket khác region, dùng **CRR** hoặc kiến trúc Data Online Migration/download-upload phù hợp. CRR là **replication bất đồng bộ**, vì vậy:
+Per current docs, **`ossutil cp` does not support direct OSS → OSS cross-region copying**. Across two buckets in different regions, use **CRR** or a suitable Data Online Migration/download-upload architecture. CRR is **asynchronous replication**, so:
 
-- Kiểm tra thời gian tạo rule và **phạm vi dữ liệu lịch sử** có được replicate hay cần initial sync riêng.
-- Kiểm tra replication lag/failed operations; đừng chỉ so trạng thái có rule.
-- Versioning và **deletion propagation** có điều kiện riêng; không bật replicate deletion khi chưa có kế hoạch bảo vệ dữ liệu.
-- Metadata, encryption/KMS, ownership và policy của bucket đích cần đánh giá riêng.
-- Một rule CRR dùng cho DR/backup **không thay thế** quy trình migration có thời điểm cutover và kiểm chứng.
+- Check rule creation time and whether **historical data** is replicated or needs a separate initial backfill.
+- Monitor replication lag/failed operations; do not just check that a rule exists.
+- Versioning and **deletion propagation** follow specific rules; do not enable delete replication without a data-protection plan.
+- Target bucket metadata, encryption/KMS, ownership, and policies need separate evaluation.
+- A CRR rule meant for DR/backup **does not replace** a migration process with a defined cutover and verification.
 
-### 9.3. Bảng quyết định
+### 9.3. Decision Table
 
-| Tình huống | Lựa chọn đầu tiên | Bổ sung bắt buộc |
+| Scenario | First Choice | Mandatory Additions |
 | --- | --- | --- |
-| Bucket cùng account/region, vài trăm GB | ossutil cp | Integrity manifest, metadata check |
-| Nhiều TB giữa bucket cùng region | SRR hoặc Data Online Migration theo workflow | Backfill lịch sử, lag, status và đối chiếu |
-| Bucket khác region | CRR | Replica lag, scope/deletes, cutover |
+| Same account/region buckets, few hundred GB | `ossutil cp` | Integrity manifest, metadata check |
+| Many TB between same-region buckets | SRR or Data Online Migration per workflow | Historical backfill, lag, status, and reconciliation |
+| Cross-region buckets | CRR | Replica lag, scope/deletes, cutover |
 | External S3 → OSS | Data Online Migration | Source egress, MD5/CRC/metadata mapping |
-| Local NAS → OSS, đang ghi liên tục | Bulk + delta + freeze/CDC theo nguồn | Quản lý `mtime`/rename/delete, final reconciliation |
+| Local NAS → OSS, continuously written | Bulk + delta + freeze/CDC by source | Handle `mtime`/renames/deletes, final reconciliation |
 
-## 10. Kiểm tra tính toàn vẹn: count, content và metadata
+## 10. Verifying Integrity: Count, Content, and Metadata
 
-Alibaba Cloud Data Online Migration định nghĩa ba chiều validation: **file count, file content và partial file metadata**. Một bài kiểm tra nghiêm túc phải tách ba nhóm và ghi kết quả từng nhóm, không kết luận “khớp” chỉ vì tổng byte tương đương. Xem [quy trình validation của Data Online Migration](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/how-to-verify-data-consistency-after-migration).
+Alibaba Cloud Data Online Migration defines three validation dimensions: **file count, file content, and partial file metadata**. A rigorous check separates all three and records per-dimension results instead of declaring a "match" just because total bytes are close. See [Data Online Migration validation workflow](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/how-to-verify-data-consistency-after-migration).
 
-### 10.1. Count và manifest reconciliation
+### 10.1. Count and Manifest Reconciliation
 
-Đặt:
+Let:
 
 ~~~text
-S = tập object keys thuộc phạm vi snapshot nguồn
-D = tập object keys thuộc phạm vi snapshot đích
+S = set of object keys in source snapshot scope
+D = set of object keys in destination snapshot scope
 
 MissingKeys    = S - D
 UnexpectedKeys = D - S
 CommonKeys     = S ∩ D
 ~~~
 
-Chỉ khi nguồn/đích đã được khóa theo một **mốc snapshot tương thích**, mới kỳ vọng tập S và D hoàn toàn bằng nhau. Nếu đích có object canary/cutover ngoài batch, UnexpectedKeys cần được **phân loại**, không xóa tự động.
+Only when source/destination are locked to a **compatible snapshot point** should sets S and D match exactly. If the destination holds out-of-batch canary/cutover objects, UnexpectedKeys must be **classified**, never auto-deleted.
 
-| Kết quả | Ý nghĩa | Hành động |
+| Result | Meaning | Action |
 | --- | --- | --- |
-| MissingKeys không rỗng | Chưa có object nguồn ở đích | Retry đúng ID/key; kiểm tra filter, quyền và report |
-| UnexpectedKeys không rỗng | Có object đích không nằm trong manifest | Phân loại new write/collision/đích có dữ liệu cũ; không xóa vội |
-| Key trùng nhưng size khác | Nội dung sai, biến đổi hoặc nguồn đã update | Stop cutover cho đối tượng đó; so version và hash |
-| Count bằng nhưng key khác | Tập object vẫn sai dù số lượng bằng | So set keys, không chỉ đếm |
-| Count và size bằng nhưng hash khác | Lỗi bytes hoặc khác phiên bản | Tải lại kiểm chứng, retry đúng version |
+| MissingKeys non-empty | Source objects absent at destination | Retry exact IDs/keys; check filters, permissions, and reports |
+| UnexpectedKeys non-empty | Target objects absent from manifest | Classify new writes/collisions/pre-existing target data; do not delete rashly |
+| Same key, different size | Corrupt content, transformation, or source updated | Hold cutover for that object; compare versions and hashes |
+| Same count, different keys | Object sets still mismatch despite equal counts | Compare key sets, not just counts |
+| Same count & size, different hash | Byte corruption or version mismatch | Download to verify, retry exact version |
 
-Mọi API liệt kê OSS có **pagination**. Chỉ lấy một trang `ListObjects` rồi so với toàn bộ nguồn sẽ tạo kết luận sai. Manifest cần chuẩn hóa key encoding và mốc version trước khi so.
+Every OSS listing API uses **pagination**. Pulling only the first page of `ListObjects` to compare against the full source causes false results. Manifests must normalize key encoding and version points before comparison.
 
-### 10.2. ETag, MD5, CRC-64 và SHA-256
+### 10.2. ETag, MD5, CRC-64, and SHA-256
 
-| Thuật toán/field | Hỗ trợ và mục đích | Giới hạn |
+| Algorithm/Field | Support and Purpose | Limitations |
 | --- | --- | --- |
-| **ETag** | Dùng nhận diện object theo API, hữu ích phát hiện thay đổi | **Không luôn bằng MD5 bytes toàn object**; multipart/copy có thể tạo ETag theo quy tắc khác |
-| **Content-MD5** | Client gửi giá trị MD5 qua Base64 cho PutObject/UploadPart; OSS kiểm tra dữ liệu nhận | Không mặc nhiên là checksum SHA-256 end-to-end; với multipart mỗi part khác whole object |
-| **CRC-64/ECMA-182** | OSS cung cấp `x-oss-hash-crc64ecma`; so với CRC-64 tính trên bytes nguồn | Cần đúng cùng biến thể CRC; một số object/part cũ có thể không có giá trị |
-| **SHA-256 application checksum** | Hash mạnh, độc lập cloud, phù hợp manifest xác minh end-to-end | OSS không mặc định lưu SHA-256 cho mọi object; phải tính/tải byte và lưu riêng |
-| **Size và LastModified** | Bộ lọc nhanh, rẻ hơn đọc toàn bộ payload | Không đủ chứng minh byte-level integrity |
+| **ETag** | API object identifier, useful for detecting changes | **Not always equal to full-object byte MD5**; multipart/copy can compute ETag differently |
+| **Content-MD5** | Client sends Base64 MD5 on PutObject/UploadPart; OSS checks received data | Not automatically an end-to-end SHA-256; for multipart, each part differs from whole object |
+| **CRC-64/ECMA-182** | OSS returns `x-oss-hash-crc64ecma`; compare with CRC-64 of source bytes | Must use identical CRC variant; some legacy objects/parts may lack it |
+| **SHA-256 application checksum** | Strong cloud-independent hash, suited for end-to-end manifests | OSS does not store SHA-256 by default for every object; must compute/stream bytes separately |
+| **Size and LastModified** | Fast filter, cheaper than reading full payload | Insufficient to prove byte-level integrity |
 
-**Quy tắc quan trọng:** so sánh checksum **cùng thuật toán, cùng dữ liệu byte và cùng phiên bản object**. Không so một CRC-64 string với SHA-256, hoặc lấy ETag multipart làm MD5 toàn bộ file. Theo [tài liệu OSS Data Verification](https://www.alibabacloud.com/help/en/oss/user-guide/data-verification/), PutObject thường có ETag bằng MD5 bytes, nhưng các cách tạo object khác có thể không có đặc tính này.
+**Critical rule:** compare checksums using **the same algorithm, the same byte payload, and the same object version**. Never compare a CRC-64 string to SHA-256, or treat a multipart ETag as a whole-file MD5. Per [OSS Data Verification docs](https://www.alibabacloud.com/help/en/oss/user-guide/data-verification/), `PutObject` normally has an ETag matching the byte MD5, whereas other creation methods may not.
 
-### 10.3. CRC-64 được dùng như thế nào?
+### 10.3. How CRC-64 Is Used
 
-Với OSS, CRC-64/ECMA-182 xuất hiện trong header `x-oss-hash-crc64ecma` khi operation/object hỗ trợ. Trong quá trình upload, công cụ/SDK có thể đối chiếu CRC-64 của dữ liệu nhận và phía client; khi kiểm tra sau migration, lấy CRC-64 từ **HeadObject/migration report** và so với giá trị CRC-64 tính từ **bytes nguồn**.
+In OSS, CRC-64/ECMA-182 appears in the `x-oss-hash-crc64ecma` header where supported by the operation/object. During upload, tools/SDKs can validate CRC-64 between client and received data; for post-migration verification, fetch CRC-64 from **`HeadObject`/migration reports** and compare it with CRC-64 computed on **source bytes**.
 
-Nếu nguồn là S3 và không cung cấp CRC-64 ECMA tương thích, cần **tải/đọc nguồn để tính** theo cùng thuật toán. Nếu muốn kiểm tra SHA-256 trên toàn bộ dữ liệu, có thể tải đối chiếu hoặc dùng một manifest SHA-256 do ứng dụng tạo trước; một field metadata tự ghi `sha256` chỉ là claim cho đến khi đã xác minh bytes thực.
+If the source is S3 and lacks a compatible CRC-64 ECMA header, **stream/read the source to compute it** with the matching algorithm. To verify SHA-256 across all data, stream-download to compare or use an application-generated pre-migration SHA-256 manifest; a self-written `sha256` metadata tag is merely a claim until verified against actual bytes.
 
-**Không bật `--disable-crc64` chỉ để tăng tốc mà không có phương án kiểm chứng thay thế.** Khi dùng multipart, kiểm tra checksum từng part và cuối object theo API/SDK hỗ trợ; `Content-MD5` trên CompleteMultipartUpload xác minh **request body của thao tác complete**, không chứng minh toàn bộ dữ liệu object.
+**Do not enable `--disable-crc64` purely for speed without an alternative verification method.** With multipart uploads, check per-part and whole-object checksums per supported API/SDK; `Content-MD5` on `CompleteMultipartUpload` verifies only the **request body of the complete call**, not the entire object's bytes.
 
-### 10.4. SHA-256 end-to-end cho đối tượng quan trọng
+### 10.4. End-to-End SHA-256 for Critical Objects
 
-Với dữ liệu kinh doanh cần mức chứng minh cao, có thể:
+For business data needing high assurance:
 
-1. Tính **SHA-256 của file nguồn** từ snapshot ổn định, lưu cùng source key/size/version vào manifest.
-2. Chuyển data qua ossutil hoặc Data Online Migration.
-3. Dùng tool/SDK đọc **đúng object version ở đích**, stream bytes để tính SHA-256.
-4. So hai SHA-256 và size, ghi status `VERIFIED` nếu khớp; metadata kiểm tra độc lập.
-5. Nếu không khớp: giữ nguồn, chặn cutover cho object, điều tra source drift/overwrite/encoding/client transform và retry.
+1. Compute **SHA-256 of source files** from a stable snapshot, saving along with source key/size/version into a manifest.
+2. Transfer data via `ossutil` or Data Online Migration.
+3. Use a tool/SDK to read the **exact target object version**, streaming bytes to compute SHA-256.
+4. Compare both SHA-256 digests and sizes, marking `VERIFIED` on match; inspect metadata separately.
+5. On mismatch: retain source, block cutover for that object, investigate source drift/overwrite/encoding/client transforms, and retry.
 
-Đối với object lớn, stream hash từng chunk để tránh nạp cả file vào RAM. Với dữ liệu được mã hóa **application-level** trước khi chuyển, phải xác định đang so **ciphertext bytes** hay **plaintext bytes**; không thể so hai lớp khác nhau trực tiếp.
+For large objects, stream hashes in chunks to avoid loading entire files into RAM. For data encrypted at the **application layer** before transfer, clarify whether you are comparing **ciphertext bytes** or **plaintext bytes**; two different layers cannot be compared directly.
 
-## 11. Mã thực hành: tạo manifest SHA-256 cho file nguồn
+## 11. Practical Code: Generating a Source SHA-256 Manifest
 
-Đây là **mã Python minh họa để học**, không cần chạy trong bước biên soạn. Nó chỉ đọc thư mục nguồn và ghi manifest JSON cục bộ; **không kết nối cloud hoặc xóa gì**. Dùng môi trường có quyền đọc dữ liệu giả lập.
+This is **illustrative Python code for learning**; no execution is needed while authoring. It only reads a source directory and writes a local JSON manifest; **it does not connect to the cloud or delete anything**. Run in an environment authorized to read mock data.
 
 ~~~python
 import hashlib
@@ -480,7 +480,7 @@ def build_manifest(root: Path):
     keys_seen = set()
 
     for path in sorted(root.rglob("*")):
-        # Không theo symlink để tránh thoát ngoài root hoặc cycle.
+        # Do not follow symlinks to avoid escaping root or cycles.
         if path.is_symlink() or not path.is_file():
             continue
 
@@ -493,7 +493,7 @@ def build_manifest(root: Path):
         checksum = sha256_stream(path)
         after = path.stat()
 
-        # Fail-closed nếu file đổi trong lúc đọc.
+        # Fail-closed if the file changed while reading.
         if (before.st_size != after.st_size
                 or before.st_mtime_ns != after.st_mtime_ns):
             raise RuntimeError(f"Source file changed during hashing: {rel}")
@@ -524,40 +524,40 @@ if __name__ == "__main__":
     print(f"Manifest entries: {manifest['count']}")
 ~~~
 
-**Giới hạn:** kiểm tra size/mtime trước–sau **không tuyệt đối chứng minh snapshot nhất quán** nếu một ứng dụng ghi lại nội dung mà giữ timestamp; phải dùng **snapshot filesystem, freeze, quiesce app hoặc version-aware source** khi có ghi đồng thời. Mã cũng chưa xử lý hard link/sparse file, file đặc biệt, POSIX ACL và không nên giữ hàng trăm triệu entries trong RAM: với dữ liệu lớn cần xuất manifest **streaming/paginated** và khóa phiên bản nguồn.
+**Limitations:** checking size/mtime before and after **does not strictly prove snapshot consistency** if an app rewrites content while preserving timestamps; use **filesystem snapshots, freeze, app quiesce, or version-aware sources** when concurrent writes occur. The script also does not handle hard links/sparse files, special files, or POSIX ACLs, and should not hold hundreds of millions of entries in RAM: at large scale, export manifests in **streaming/paginated** fashion and lock source versions.
 
-### 11.1. Kiểm tra một object bằng cách tải mẫu
+### 11.1. Verifying an Object by Sample Download
 
-Ví dụ thao tác **đọc** object đã chuyển:
+Example **read** operation on a migrated object:
 
 ~~~bash
-# Chạy trên máy kiểm chứng có quyền OSS GetObject.
+# Run on a verification host with OSS GetObject permission.
 ossutil cp \
   oss://shop-migration-stage/exports/invoices/inv-0001.pdf \
   ./verification/inv-0001.pdf
 
-# SHA-256 trên file tải về và bản gốc tại cùng snapshot.
+# SHA-256 on downloaded file and original at the same snapshot.
 sha256sum ./verification/inv-0001.pdf
 sha256sum /data/shop/exports/invoices/inv-0001.pdf
 ~~~
 
-Chỉ kết luận bytes giống nhau khi SHA-256 khớp; nếu source đã thay đổi kể từ snapshot, so với **bản đã đóng băng** hoặc version nguồn đúng. `sha256sum` là ví dụ trên Linux/macOS; trên Windows dùng lệnh hash tương ứng như `Get-FileHash -Algorithm SHA256`.
+Conclude identical bytes only when SHA-256 matches; if the source changed after the snapshot, compare against the **frozen copy** or exact source version. `sha256sum` is a Linux/macOS example; on Windows use the equivalent command such as `Get-FileHash -Algorithm SHA256`.
 
-### 11.2. Chiến lược mẫu và toàn phần
+### 11.2. Sampling vs. Full Verification Strategy
 
-Trong migration quy mô rất lớn, tải lại toàn bộ object để tính hash có thể tốn thời gian và egress. Có thể chia mức:
+In massive migrations, re-downloading every object to hash can consume excessive time and egress. Tier your approach:
 
-| Mức | Đối tượng | Cách xác minh |
+| Tier | Objects | Verification Method |
 | --- | --- | --- |
-| **Bắt buộc 100%** | Hóa đơn, hợp đồng, dữ liệu không thể tái tạo, file pháp lý | Per-key existence, size và SHA-256/CRC-64 tương thích, metadata quan trọng |
-| **100% inventory + selective content** | Asset có thể tạo lại, log lưu trữ dài | Full key/size/count + hash mẫu stratified |
-| **Mẫu phân tầng** | Dữ liệu quá lớn với chi phí verification hạn chế | Theo file size, storage class, prefix, Unicode, multipart, hot/cold |
+| **Mandatory 100%** | Invoices, contracts, irreplaceable data, legal files | Per-key existence, size, compatible SHA-256/CRC-64, critical metadata |
+| **100% inventory + selective content** | Regenerable assets, long-term logs | Full key/size/count + stratified sample hashing |
+| **Stratified sample** | Massive datasets under tight verification budgets | Sample across file sizes, storage classes, prefixes, Unicode, multipart, hot/cold |
 
-**Sampling không thay thế kiểm tra đầy đủ** nếu yêu cầu pháp lý/tính đúng đắn đòi hỏi đủ 100%. [Tài liệu Data Online Migration](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/how-to-verify-data-consistency-after-migration) cũng khuyến nghị full validation cho core business data.
+**Sampling does not replace full checks** where legal/correctness rules require 100% assurance. [Data Online Migration documentation](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/how-to-verify-data-consistency-after-migration) also recommends full validation for core business data.
 
-## 12. Kiểm tra metadata, phiên bản và quyền sau chuyển
+## 12. Verifying Metadata, Versions, and Permissions Post-Migration
 
-### 12.1. Mẫu metadata comparison
+### 12.1. Metadata Comparison Sample
 
 ~~~json
 {
@@ -580,69 +580,69 @@ Trong migration quy mô rất lớn, tải lại toàn bộ object để tính h
 }
 ~~~
 
-Định dạng chỉ minh họa. Với metadata có khả năng thay đổi hợp lệ khi di chuyển (ví dụ LastModified), so theo **mapping rule** đã duyệt chứ không ép tất cả fields phải bằng nhau. Nếu dùng `Cache-Control` khác cho static assets, cần kiểm tra CDN caching/invalidation.
+Format is illustrative. For metadata that legitimately changes during migration (such as `LastModified`), compare against an approved **mapping rule** rather than demanding all fields match verbatim. If `Cache-Control` differs for static assets, check CDN caching/invalidation.
 
-### 12.2. Kiểm thử phiên bản
+### 12.2. Version Testing
 
-Với nguồn bật versioning, quyết định rõ:
+For versioned sources, decide explicitly:
 
-- Di chuyển **chỉ phiên bản hiện hành** hay toàn bộ lịch sử?
-- Quyền nào cần để list/get **version IDs**?
-- Cách xử lý **delete marker**, expired versions và legal hold?
-- Có cần khôi phục version cũ khi người dùng phát hiện lỗi sau cutover không?
+- Migrate **only the current version** or full history?
+- Which permissions are needed to list/get **version IDs**?
+- How to handle **delete markers**, expired versions, and legal holds?
+- Might old versions need recovery if users discover bugs post-cutover?
 
-Không suy rằng object key cùng tên bảo đảm nội dung tương ứng **đúng một thời điểm**. Với object có source version ID, lưu version ID trong manifest và khi tải so dùng version cụ thể. Đồng bộ current-only có thể là lựa chọn đúng cho ứng dụng, nhưng **phải có backup nguồn** nếu lịch sử còn giá trị.
+Never assume matching object keys guarantee content from the **same point in time**. When objects have source version IDs, record the version ID in the manifest and fetch/compare using that exact version. Current-only sync may be right for the application, provided **source backups exist** if history still holds value.
 
-### 12.3. Kiểm tra quyền bằng vai trò thật
+### 12.3. Testing Permissions Using Real Roles
 
-Kiểm tra ít nhất:
+Test at least:
 
-1. **Uploader role:** ghi được object vào prefix được giao, **không** ghi được ngoài prefix.
-2. **Reader role/API:** lấy đúng object, có quyền KMS decrypt khi dùng CMK.
-3. **Tenant isolation:** người dùng A không lấy được object thuộc tenant B qua signed URL/API.
-4. **Anonymous caller:** không truy cập object private.
-5. **Auditor:** đọc report và log không đồng nghĩa đọc plaintext tài liệu.
+1. **Uploader role:** can write objects to assigned prefix, **cannot** write outside prefix.
+2. **Reader role/API:** retrieves expected object, has KMS decrypt permission when using CMK.
+3. **Tenant isolation:** User A cannot fetch User B's objects via signed URL/API.
+4. **Anonymous caller:** cannot access private objects.
+5. **Auditor:** reading reports and logs does not grant reading plaintext documents.
 
-Kiểm thử security trong staging/canary theo quyền được cấp; không cố khai thác production. Nếu có lỗi 403 từ ứng dụng, kiểm tra RAM, bucket policy, signed URL expiry, CORS, endpoint/region và KMS trước khi nới quyền thành `oss:*` trên mọi bucket.
+Run security tests in staging/canary under granted rights; never try exploiting production. If the app gets 403 errors, inspect RAM, bucket policies, signed URL expiry, CORS, endpoint/region, and KMS before widening permissions to `oss:*` on all buckets.
 
-## 13. Delta migration và cutover không mất thay đổi
+## 13. Delta Migration and Zero-Loss Cutover
 
-### 13.1. Vì sao bulk copy chưa đủ?
+### 13.1. Why Bulk Copy Alone Is Insufficient
 
-Giả sử bulk copy bắt đầu 00:00 và kết thúc 05:00, trong thời gian đó khách hàng tải lên 1.000 hóa đơn mới và sửa 50 ảnh. Nếu chỉ chuyển tập nguồn lúc 00:00, **đích thiếu 1.050 thay đổi**. Nếu chạy `sync` khi ứng dụng vẫn ghi liên tục, một object có thể thay đổi giữa lúc list và lúc transfer.
+Suppose bulk copy starts at 00:00 and finishes at 05:00; meanwhile customers upload 1,000 new invoices and edit 50 images. If you only move the 00:00 dataset, **the destination misses 1,050 changes**. If `sync` runs while the app writes continuously, an object can change between listing and transfer.
 
-Các lựa chọn:
+Options:
 
-| Chiến lược | Khi dùng | Rủi ro/cách kiểm soát |
+| Strategy | When Used | Risks / Controls |
 | --- | --- | --- |
-| **Write freeze ngắn** | Có thể ngừng upload tạm lúc cutover | Dễ xác nhận snapshot cuối, cần truyền thông downtime |
-| **Dual-write qua ứng dụng** | Có thể ghi đồng thời hai nơi có journal | Phải xử lý partial failure, idempotency, replay, conflict |
-| **Event-based replication** | Nguồn phát event đáng tin cậy và có recovery scan | Event trễ/duplicate/out-of-order, cần reconciliation định kỳ |
-| **Incremental batch sync** | Tốc độ ghi không lớn, lịch rõ | Không real-time; cần final freeze/delta và kiểm chứng |
-| **Bucket SRR/CRR** | OSS → OSS trong scope được hỗ trợ | Bất đồng bộ, kiểm tra lag/version/delete semantics |
+| **Short write freeze** | Can temporarily pause uploads at cutover | Easy to verify final snapshot; requires communicating downtime |
+| **App-level dual-write** | Can write to both stores with a journal | Must handle partial failures, idempotency, replay, conflicts |
+| **Event-based replication** | Source emits reliable events with recovery scans | Late/duplicate/out-of-order events; needs periodic reconciliation |
+| **Incremental batch sync** | Moderate write rate, clear schedule | Not real-time; needs final freeze/delta and verification |
+| **Bucket SRR/CRR** | OSS → OSS within supported scope | Asynchronous; check lag/version/delete semantics |
 
-**Dual-write không tự giải quyết consistency**: nếu ghi thành công ở nguồn nhưng thất bại ở đích, ứng dụng cần durable outbox/queue và quá trình reconcile theo object ID/version. Nếu không có cơ chế này, **đóng băng ghi ngắn + final delta** thường dễ kiểm chứng hơn.
+**Dual-write does not automatically guarantee consistency**: if writing succeeds at source but fails at target, the app needs a durable outbox/queue and object-ID/version reconciliation. Without that machinery, **a brief write freeze + final delta** is far easier to prove.
 
-### 13.2. Timeline cutover ví dụ
+### 13.2. Example Cutover Timeline
 
-| Mốc (giả định) | Hoạt động | Go/no-go |
+| Milestone (Assumed) | Activity | Go/No-Go |
 | --- | --- | --- |
-| T−7 ngày | PoC, key mapping, mạng/IAM/KMS, initial manifest | Ít nhất một round-trip file thành công |
-| T−3 ngày | Bulk transfer, xử lý failed objects, đo throughput | Báo cáo đã ổn định và có source checkpoint |
-| T−1 ngày | Incremental sync và 100% inventory reconcile | Không có missing critical files |
-| T−30 phút | Snapshot/freeze nguồn hoặc ngừng ghi theo plan | Owner xác nhận trạng thái ghi |
-| T | Final delta + checksum/metadata check | 0 mismatch ở dữ liệu bắt buộc |
-| T+ | Chuyển cấu hình ứng dụng/canary sang OSS | HTTP 403/404/5xx và business SLI đạt |
-| T+24 giờ | So log truy cập, audit, chi phí và residual differences | Quyết định giữ nguồn/rollback hay tiếp tục |
+| T−7 days | PoC, key mapping, network/IAM/KMS, initial manifest | At least one round-trip file succeeds |
+| T−3 days | Bulk transfer, handle failed objects, measure throughput | Reports stable with source checkpoint |
+| T−1 day | Incremental sync and 100% inventory reconciliation | Zero missing critical files |
+| T−30 min | Source snapshot/freeze or scheduled write stop | Owner confirms write state |
+| T | Final delta + checksum/metadata check | 0 mismatches on mandatory data |
+| T+ | Switch app config/canary to OSS | HTTP 403/404/5xx and business SLIs pass |
+| T+24 hours | Compare access logs, audit, cost, and residual diffs | Decide keep source/rollback or proceed |
 
-Đây là lịch **minh họa**; cần gắn giờ địa phương, UTC, người chạy và thời điểm rollback an toàn trong change ticket thực tế.
+Schedule is **illustrative**; include local time, UTC, operator, and safe rollback cutoff in real change tickets.
 
-### 13.3. Chuyển cấu hình Spring Boot
+### 13.3. Switching Spring Boot Configuration
 
-Trước cutover, ứng dụng đọc file qua local/NFS; sau cutover, dùng OSS SDK phù hợp, object key lấy từ mapping/business ID. Đường chuyển đổi nên có feature flag:
+Before cutover, the app reads files via local/NFS; after cutover, it uses the appropriate OSS SDK, resolving object keys from mapping/business IDs. Put a feature flag behind the switch:
 
 ~~~yaml
-# Ví dụ cấu hình khái niệm; không chứa secret.
+# Conceptual config example; contains no secrets.
 storage:
   mode: oss
   bucket: shop-migration-stage
@@ -652,105 +652,105 @@ storage:
   verifyObjectMetadata: true
 ~~~
 
-Cần kiểm tra nghiệp vụ:
+Business checks needed:
 
-- API upload trả object key/version nhất quán, không ghi thành công giả.
-- API download dùng đúng `Content-Type`, `Content-Disposition` và quyền tenant.
-- Request range hoặc streaming cho file lớn hoạt động nếu ứng dụng hỗ trợ.
-- CORS, signed URL expiry, CDN cache và custom domain được cấu hình đúng.
-- Khi object không tồn tại ở đích, log có trace ID để xác định cần retry hay fallback có kiểm soát.
+- Upload API returns consistent object key/version without false-positive success.
+- Download API serves proper `Content-Type`, `Content-Disposition`, and tenant authorization.
+- Range requests or streaming work for large files if supported by the app.
+- CORS, signed URL expiry, CDN caching, and custom domains are configured properly.
+- When an object is missing at target, logs include a trace ID to decide retry vs. controlled fallback.
 
-**Không bật fallback đọc nguồn vô thời hạn:** fallback che giấu object thiếu ở đích, khiến migration mãi không hoàn thành. Nếu có fallback, đo tỷ lệ sử dụng, giới hạn TTL và báo động bất thường.
+**Never leave source read fallback enabled indefinitely:** fallback hides missing objects at the target so migration never truly completes. If used, measure fallback hit rate, enforce a TTL, and alert on anomalies.
 
 ### 13.4. Rollback
 
-Rollback an toàn yêu cầu nguồn vẫn là bản sao có thể phục hồi và không xuất hiện **new writes** chỉ ở đích mà không được ghi ngược. Khi ứng dụng đã bắt đầu ghi OSS đích, rollback không thể chỉ đổi một flag về source; phải:
+Safe rollback requires the source to remain recoverable with no unreversed **new writes** existing solely at the target. Once the app starts writing to the target OSS, rollback cannot just flip a flag back to source; you must:
 
-1. Kiểm kê mọi object tạo/sửa/xóa sau cutover.
-2. Quyết định cách replay/merge về nguồn hoặc lưu đích làm nguồn authoritative mới.
-3. Xác minh dữ liệu và security ở nguồn rollback.
-4. Thay lại cấu hình và thử các luồng nghiệp vụ.
-5. Giữ log và snapshot của hai nơi trong thời gian điều tra.
+1. Inventory every object created/modified/deleted post-cutover.
+2. Decide how to replay/merge back to source or promote target as the new authoritative store.
+3. Verify data and security on the rollback source.
+4. Revert configuration and test business flows.
+5. Preserve logs and snapshots from both sides during investigation.
 
-Điểm rollback và ngưỡng **quá giờ rollback** phải được duyệt trước cutover, tránh quyết định vội sau sự cố.
+Rollback criteria and the **point of no rollback** must be approved before cutover, avoiding rushed decisions during an incident.
 
-## 14. Tối ưu hiệu năng và chi phí
+## 14. Performance and Cost Optimization
 
-### 14.1. Ước lượng thời gian truyền
+### 14.1. Estimating Transfer Duration
 
 ~~~text
-Thời gian lý tưởng (giây)
-  = tổng số byte cần truyền × 8 / thông lượng thực tế (bit/giây)
+Ideal time (seconds)
+  = total bytes to transfer × 8 / effective throughput (bits/second)
 
-Thời gian thực tế
-  = thời gian truyền + request overhead + retry + source scanning
+Actual time
+  = transfer time + request overhead + retries + source scanning
     + throttling + checksum verification + delta/cutover
 ~~~
 
-Ví dụ **1 TiB** với thông lượng hữu dụng **100 Mbit/s** cần khoảng **24,4 giờ lý tưởng** cho một lượt truyền. Nếu băng thông bị chia sẻ, hàng triệu file nhỏ hoặc cần đọc lại 100% dữ liệu để xác minh, tổng thời gian có thể lớn hơn nhiều. Dùng **benchmark 10–100 GiB đại diện** để xác định throughput thực tế, không tin tốc độ lý thuyết của đường truyền.
+For example, **1 TiB** at **100 Mbit/s** effective throughput takes about **24.4 ideal hours** for a single pass. If bandwidth is shared, millions of small files exist, or 100% of data must be re-read for verification, total duration can be much longer. Run a **representative 10–100 GiB benchmark** to measure real throughput instead of trusting theoretical link speeds.
 
-### 14.2. Phân loại chi phí
+### 14.2. Cost Breakdown
 
-| Thành phần | Có thể phát sinh |
+| Component | Potential Charges |
 | --- | --- |
-| Cloud nguồn | Data egress, GET/LIST requests, retrieval Archive, API charges |
-| Mạng | Express Connect/VPN, băng thông Internet, transfer acceleration theo cấu hình |
-| OSS đích | Storage theo class, PUT/LIST/HEAD/GET, multipart parts bỏ dở, replication |
-| Verification | GET data để hash, HEAD per-object, scan/list; data egress nếu tải qua Internet |
-| KMS | Encryption/decryption requests và key instance theo loại |
-| Công cụ/agent | Compute/VM chạy ossutil, ổ tạm, Data Online Migration hoặc thiết bị offline |
-| Cutover | Chạy song song hai nơi, CDN revalidation, cleanup/retention nguồn |
+| Source cloud | Data egress, GET/LIST requests, Archive retrieval, API charges |
+| Network | Express Connect/VPN, Internet bandwidth, transfer acceleration if enabled |
+| Target OSS | Storage by class, PUT/LIST/HEAD/GET, abandoned multipart parts, replication |
+| Verification | GET data to hash, per-object HEAD, scan/list; egress if downloaded over Internet |
+| KMS | Encryption/decryption requests and key instances by type |
+| Tools/agents | Compute/VMs running `ossutil`, temp disks, Data Online Migration, or offline devices |
+| Cutover | Dual-running both locations, CDN revalidation, source cleanup/retention |
 
-**Đừng tối ưu chi phí verification bằng cách bỏ hoàn toàn kiểm tra toàn vẹn.** Thay vào đó, chọn mức full/sampled theo độ quan trọng dữ liệu, dùng private network khi phù hợp và tối ưu scan/checksum bằng manifest.
+**Do not cut verification costs by skipping integrity checks altogether.** Instead, select full vs. sampled depth by data criticality, use private networks where supported, and optimize scanning/hashing via manifests.
 
-### 14.3. Những điểm làm chậm migration
+### 14.3. Factors That Slow Migration
 
-- Số lượng file rất lớn, mỗi file chỉ vài KiB → nhiều requests và filesystem traversal.
-- Quá nhiều job/parallel → CPU/memory/context-switch, quota, throttling/EOF.
-- Nguồn NAS đang phục vụ workload production → IOPS đọc backup tranh chấp.
-- Đọc Archive/ColdArchive chưa restore → không thể truy cập ngay.
-- Lỗi credential/role, signed URL hết hạn, KMS permission.
-- Tệp thay đổi trong lúc upload → phải retry và đối chiếu lại version.
-- Dùng `--update` với hàng triệu key → rất nhiều HEAD requests.
-- Tái lập multipart từ đầu do checkpoint bị xóa/mất quyền.
+- Massive numbers of tiny files (few KiB each) → high request volume and filesystem traversal overhead.
+- Excessive `--job`/parallelism → CPU/memory/context-switching, quotas, throttling/EOF errors.
+- Source NAS serving live production workloads → competing read IOPS.
+- Reading un-restored Archive/Cold Archive objects → not immediately accessible.
+- Credential/role errors, expired signed URLs, KMS permissions.
+- Files mutating mid-upload → forces retries and version re-checks.
+- Using `--update` across millions of keys → huge HEAD request counts.
+- Restarting multipart uploads from scratch due to deleted/inaccessible checkpoints.
 
-## 15. Giám sát, báo cáo và lỗi thường gặp
+## 15. Monitoring, Reporting, and Common Failures
 
-### 15.1. Chỉ số phải lưu theo batch
+### 15.1. Metrics to Track per Batch
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `source_count` / `destination_count` | Số object thuộc snapshot nguồn/đích |
-| `missing_keys` / `unexpected_keys` | Chênh lệch namespace |
-| `bytes_transferred` / `bytes_verified` | Dung lượng chuyển và xác minh |
-| `checksum_mismatches` | Sai bytes đối với các object đã kiểm tra |
-| `metadata_mismatches` | Sai Content-Type, tags, ACL… theo mapping |
-| `retry_count` / `failed_objects` | Độ tin cậy của transfer và remediation |
-| `migration_throughput_mbps` | Tốc độ thực theo thời gian |
-| `delta_lag_seconds` | Độ trễ cập nhật thay đổi nguồn sang đích |
-| `app_oss_403_404_5xx` | Tác động ứng dụng sau cutover |
-| `verification_coverage` | Tỷ lệ object/byte đã kiểm hash đầy đủ |
+| `source_count` / `destination_count` | Object counts in source/destination snapshots |
+| `missing_keys` / `unexpected_keys` | Namespace discrepancies |
+| `bytes_transferred` / `bytes_verified` | Transferred and verified volume |
+| `checksum_mismatches` | Byte mismatches among verified objects |
+| `metadata_mismatches` | Content-Type, tags, ACLs, etc. differing from mapping |
+| `retry_count` / `failed_objects` | Transfer reliability and remediation load |
+| `migration_throughput_mbps` | Actual throughput over time |
+| `delta_lag_seconds` | Delay syncing source changes to target |
+| `app_oss_403_404_5xx` | Post-cutover application impact |
+| `verification_coverage` | Fraction of objects/bytes fully hash-checked |
 
-Đây là **tên metric do nhóm migration đề xuất**, không phải tất cả đều tồn tại sẵn trong console. Data Online Migration report, ossutil logs/checkpoint, OSS access logs/SLS, ARMS và ActionTrail cung cấp các phần bằng chứng khác nhau. Không ghi plaintext file, AccessKey hoặc token vào log.
+These are **team-proposed metric names**, not all built into the console. Data Online Migration reports, `ossutil` logs/checkpoints, OSS access logs/SLS, ARMS, and ActionTrail supply different pieces of evidence. Never log plaintext files, AccessKeys, or tokens.
 
-### 15.2. Bảng chẩn đoán
+### 15.2. Troubleshooting Matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hành động |
+| Symptom | Likely Cause | Action |
 | --- | --- | --- |
-| Count nguồn và đích không khớp | Bỏ trang listing, exclude/filter sai, source đang ghi | List đủ trang, chuẩn hóa snapshot/version, kiểm tra missing set |
-| Same ETag nhưng hash không so được | ETag không phải MD5 chuẩn với multipart | Tính SHA-256/CRC-64 trên cùng bytes |
-| Size giống nhưng SHA-256 sai | Nội dung bị đổi, object ghi đè, mapping nhầm | Dừng cutover, kiểm tra version/timestamp, retry |
-| 403 khi tải object | RAM/bucket policy, signed URL, KMS, endpoint | Test với role thực, trace request ID |
-| PDF/ảnh tải về nhưng mở không đúng | Content-Type/Encoding/Disposition sai | HeadObject, so metadata mapping |
-| Object key bị đổi ký tự | Unicode normalization, URL encoding, relative path mapping | So manifest encoded/raw key, kiểm tra đặc biệt |
-| Upload chậm hoặc nhiều 429/5xx | Concurrency quá lớn, source IO hoặc OSS throttling | Giảm jobs, retry backoff, đo throughput |
-| Multipart parts phát sinh phí | Upload bị bỏ dở, checkpoint không resume | Điều tra ListMultipartUploads, lifecycle dọn part theo plan |
-| Delta vẫn thiếu khi cutover | Source đang ghi đồng thời, sync không real-time | Freeze, final delta, reconcile snapshot |
-| Dữ liệu Archive chưa đọc được | Chưa restore/rehydrate | Lập lịch, ước phí, kiểm tra trạng thái |
-| SSR/CRR lag | Replication bất đồng bộ, rule/scope/permission | Theo dõi lag, retry, verify ở đích |
-| Task “Completed” nhưng mismatch | Tool không thay người dùng xác minh | So report count/CRC/metadata, chạy remediation |
+| Source and destination counts differ | Missed listing page, wrong exclude/filter, active source writes | Paginate listings fully, normalize snapshot/version, inspect missing set |
+| Same ETag but hashes fail comparison | ETag is not standard MD5 for multipart | Compute SHA-256/CRC-64 over identical bytes |
+| Same size but SHA-256 differs | Content altered, object overwritten, wrong key mapping | Halt cutover, inspect version/timestamp, retry |
+| 403 downloading object | RAM/bucket policy, signed URL, KMS, endpoint | Test with real role, trace request ID |
+| PDF/image downloads but fails to open | Wrong Content-Type/Encoding/Disposition | Run `HeadObject`, check metadata mapping |
+| Object key characters changed | Unicode normalization, URL encoding, relative path mapping | Compare raw/encoded keys in manifest, check edge cases |
+| Slow upload or many 429/5xx | Excessive concurrency, source IO, or OSS throttling | Lower jobs, backoff retries, measure throughput |
+| Unexpected multipart storage charges | Aborted uploads, unresumed checkpoints | Check `ListMultipartUploads`, configure lifecycle cleanup |
+| Delta still missing at cutover | Concurrent source writes, non-real-time sync | Freeze, final delta, reconcile snapshots |
+| Archive data unreadable | Not yet restored/rehydrated | Schedule restore, estimate fees, check status |
+| SRR/CRR lag | Async replication, rules/scope/permissions | Monitor lag, retry, verify at target |
+| Task "Completed" yet mismatches exist | Tool does not verify on user's behalf | Inspect count/CRC/metadata reports, run remediation |
 
-### 15.3. Trạng thái đối với từng object
+### 15.3. Per-Object Lifecycle States
 
 ~~~text
 DISCOVERED
@@ -770,133 +770,133 @@ QUEUED --> TRANSFERRING --> TRANSFERRED
                    CUTOVER_READY
 ~~~
 
-Không chuyển batch sang `CUTOVER_READY` khi còn **unresolved mismatch** ở đối tượng bắt buộc. Nếu được phép chấp nhận sai lệch ở dữ liệu ít quan trọng, ghi chính xác **danh sách ngoại lệ, tác động và người phê duyệt**.
+Never transition a batch to `CUTOVER_READY` while **unresolved mismatches** remain on mandatory objects. If discrepancies are waived for low-criticality data, log the exact **exception list, impact, and approver**.
 
-## 16. Bài thực hành: chuyển hóa đơn và ảnh từ file server sang OSS
+## 16. Lab Exercise: Migrating Invoices and Images from File Server to OSS
 
-**Tình huống giả định:** ứng dụng Spring Boot lưu hóa đơn PDF và ảnh sản phẩm ở file server tại văn phòng. Dữ liệu gồm **250.000 file** (~2 TiB), có nhiều tệp rỗng, tên có dấu và ảnh lớn; người dùng tiếp tục upload hàng ngày. Mục tiêu là chuyển sang OSS `ap-southeast-1`, bucket private dùng RAM role và có yêu cầu giữ metadata HTTP, hash hóa đơn 100%, hạn chế downtime.
+**Hypothetical scenario:** a Spring Boot app stores PDF invoices and product images on an office file server. Data totals **250,000 files** (~2 TiB), including zero-byte files, accented filenames, and large images; users upload daily. Goal: migrate to OSS `ap-southeast-1`, private bucket using a RAM role, preserving HTTP metadata, 100% invoice hash verification, and minimal downtime.
 
-### Nhiệm vụ 1 — Thiết kế source inventory
+### Task 1 — Design the Source Inventory
 
-Lập bảng:
+Build a table:
 
-| Thuộc tính | Cần ghi |
+| Attribute | What to Record |
 | --- | --- |
-| Path/source file ID | Đường dẫn gốc và ID nghiệp vụ |
-| Proposed object key | Mapping tránh trùng key, Unicode và prefix |
-| Size, source version/mtime | Phân biệt file thay đổi và file ổn định |
-| SHA-256, loại file | Kiểm chứng bytes |
-| Content-Type, Cache-Control | Metadata mapping |
-| Business class và owner | Quy tắc full/sampled validation |
-| Status | DISCOVERED/TRANSFERRED/VERIFIED/FAILED |
+| Path/source file ID | Original path and business ID |
+| Proposed object key | Mapping avoiding collisions, Unicode issues, and bad prefixes |
+| Size, source version/mtime | Distinguish changing vs. stable files |
+| SHA-256, file type | Byte verification |
+| `Content-Type`, `Cache-Control` | Metadata mapping |
+| Business class and owner | Full vs. sampled validation rules |
+| Status | `DISCOVERED`/`TRANSFERRED`/`VERIFIED`/`FAILED` |
 
-Phân tích những trường hợp symlink, hard link, hidden files, zero byte, file đang mở và tệp vượt ngưỡng multipart.
+Analyze handling of symlinks, hard links, hidden files, zero-byte files, open files, and files exceeding multipart thresholds.
 
-### Nhiệm vụ 2 — Chọn phương pháp và giải thích
+### Task 2 — Choose Method and Justify
 
-So sánh **ossutil cp + sync** với **Data Online Migration LocalFS/agent**. Chọn theo network topology, số lượng file, thời gian downtime, metadata và nhu cầu report. Nêu lý do không dùng `sync --delete`.
+Compare **`ossutil cp + sync`** with **Data Online Migration LocalFS/agent**. Select based on network topology, file count, downtime window, metadata, and reporting needs. State why `sync --delete` is avoided.
 
-### Nhiệm vụ 3 — Viết kế hoạch bulk/delta
+### Task 3 — Write a Bulk/Delta Plan
 
-1. Thử 100–1.000 file đại diện và đo tốc độ hash/upload.
-2. Tạo bucket private và role hạn chế prefix.
-3. Bulk upload bằng công cụ được duyệt.
-4. Lưu failures, checkpoint và object list.
-5. Chạy delta sync theo lịch và **final delta khi đã ngừng ghi**.
-6. Kiểm tra count, bytes, SHA-256 hóa đơn và metadata.
-7. Canary API download/upload sau khi đổi cấu hình.
+1. Pilot 100–1,000 representative files and measure hashing/upload speeds.
+2. Create a private bucket and prefix-scoped role.
+3. Run bulk upload with the approved tool.
+4. Save failures, checkpoints, and object lists.
+5. Run scheduled delta syncs and a **final delta after stopping writes**.
+6. Verify counts, bytes, invoice SHA-256 hashes, and metadata.
+7. Canary test API upload/download after updating configuration.
 
-### Nhiệm vụ 4 — Xây dựng bộ test toàn vẹn
+### Task 4 — Build an Integrity Test Suite
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| So key-set đầy đủ | Không thiếu hóa đơn bắt buộc |
-| Zero-byte file | Vẫn tồn tại object đúng key/size |
-| Unicode name và special chars | Không đổi key ngoài mapping |
-| Large multipart file | SHA-256 toàn file khớp; không so ETag với MD5 tùy tiện |
-| Content-Type và Content-Disposition | PDF mở/tải đúng |
-| Private bucket và tenant isolation | Không truy cập chéo tenant, ẩn danh bị từ chối |
-| Final delta | File tạo ngay trước freeze có mặt và đúng version |
-| KMS/role | Đọc/ghi đúng role, không nới quyền quá rộng |
-| App-level test | API trả đúng byte cho hóa đơn và trạng thái nghiệp vụ |
+| Full key-set comparison | Zero missing mandatory invoices |
+| Zero-byte file | Object exists with exact key and size 0 |
+| Unicode names and special chars | Keys unchanged outside approved mapping |
+| Large multipart file | Full-file SHA-256 matches; do not compare ETag directly to MD5 |
+| `Content-Type` and `Content-Disposition` | PDFs open/download properly |
+| Private bucket and tenant isolation | No cross-tenant reads; anonymous denied |
+| Final delta | Files created right before freeze exist at right version |
+| KMS/role | Read/write works under right role without overly broad permissions |
+| App-level test | API serves exact invoice bytes and business states |
 
-### Nhiệm vụ 5 — Go/no-go và rollback
+### Task 5 — Go/No-Go and Rollback
 
-Định nghĩa ngưỡng: 0 mismatch cho hóa đơn; tất cả required object keys tồn tại; key metadata quan trọng đạt; log HTTP 403/404/5xx của canary trong ngưỡng; có nguồn dữ liệu rollback. Đưa ra **quy trình bù lại writes sau cutover** nếu cần đổi về file server.
+Define thresholds: 0 mismatches on invoices; all required object keys present; critical metadata passes; canary HTTP 403/404/5xx within bounds; rollback data source intact. Provide a **procedure to reconcile post-cutover writes** if reverting to the file server.
 
-### Nhiệm vụ 6 — Hậu kiểm và báo cáo
+### Task 6 — Post-Migration Audit and Report
 
-Ghi bảng tổng:
+Populate summary table:
 
-| Metric | Kết quả minh họa cần điền |
+| Metric | Illustrative Result to Fill |
 | --- | --- |
-| Source total objects / bytes | Giá trị inventory đã đóng băng |
-| Transferred objects / bytes | Giá trị từ tool/report |
-| Verified keys / bytes | Phần đã full-check và sampled-check |
-| Failed/mismatch/exception | Danh sách ID và owner |
-| Delta lag tại cutover | Độ trễ thực |
-| Metadata failures | Nội dung, phạm vi và remediate |
-| Business SLI | Tải/upload hóa đơn, 403/404/5xx |
-| Cost | Egress, storage, request, KMS, overlap |
-| Status | PASS/NO-GO và phê duyệt |
+| Source total objects / bytes | Frozen inventory values |
+| Transferred objects / bytes | Tool/report values |
+| Verified keys / bytes | Full-checked and sampled portions |
+| Failed/mismatch/exceptions | List of IDs and owners |
+| Delta lag at cutover | Actual measured lag |
+| Metadata failures | Details, scope, and remediation |
+| Business SLI | Invoice upload/download, 403/404/5xx |
+| Cost | Egress, storage, requests, KMS, overlap |
+| Status | PASS/NO-GO and approvals |
 
-**Sản phẩm cần nộp**: `migration-plan.md`, `source-manifest.json`, `key-mapping.md`, `integrity-report.md`, `cutover-runbook.md` và `post-migration-audit.md`. Đây là **artifact minh họa trong bài thực hành**, không phải chỉ thị tạo thêm file trong module khi biên soạn bài này.
+**Deliverables to submit:** `migration-plan.md`, `source-manifest.json`, `key-mapping.md`, `integrity-report.md`, `cutover-runbook.md`, and `post-migration-audit.md`. These are **illustrative lab artifacts**, not instructions to create extra files inside this module during lesson authoring.
 
-## 17. Các sai lầm cần tránh
+## 17. Mistakes to Avoid
 
-1. **Xóa nguồn ngay khi job chuyển file báo Completed:** phải có verification và cửa sổ rollback trước. Xem [quy trình migration và hậu kiểm](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/what-to-do-next).
-2. **Chỉ so tổng số file:** số lượng bằng nhau nhưng key có thể khác nhau.
-3. **Chỉ so size:** hai file cùng size có thể có nội dung khác.
-4. **So ETag multipart với MD5 cả file:** không phải cơ chế nhất quán. Xem [quy tắc ETag/MD5/CRC-64](https://www.alibabacloud.com/help/en/oss/user-guide/data-verification/).
-5. **Bỏ qua metadata:** sai `Content-Type`, ACL, Cache-Control, storage class hoặc KMS làm ứng dụng hỏng.
-6. **Dùng `--delete` không có review:** xóa nhầm object có ở đích nhưng không có ở nguồn.
-7. **Không xử lý file đang ghi:** snapshot/mtime không ổn định dẫn tới file bị thiếu hoặc sai version.
-8. **Không phân trang inventory:** chỉ chuyển tập dữ liệu đầu tiên trong quá trình list.
-9. **Tin sync chạy một lần là real-time:** thay đổi sau lần sync không tự đến đích.
-10. **Dùng một nguồn quyền admin cho migration:** tăng phạm vi ảnh hưởng khi credential bị lộ.
-11. **Tăng concurrency tối đa từ đầu:** có thể làm nghẽn NAS/network và gây throttling.
-12. **Coi SRR/CRR là transaction đồng bộ:** replication cần theo dõi lag và mismatch.
-13. **Không có runbook khi bắt đầu ghi ở đích:** rollback không còn đơn giản là đổi URL nguồn.
-14. **Bỏ qua chi phí verification:** tải lại để hash có thể tạo egress/GET lớn nhưng là bước cần dự toán.
-15. **Tin rằng OSS tương đương file system POSIX:** làm hỏng ứng dụng cần file lock/rename/permission cũ.
-16. **Quên versioning, retention và Archive:** file lịch sử hoặc tệp lạnh có thể chưa chuyển được.
+1. **Deleting source immediately when transfer job says Completed:** verify and honor the rollback window first. See [migration and post-check workflow](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/what-to-do-next).
+2. **Comparing only total file counts:** equal counts can still hide mismatched key sets.
+3. **Comparing only file sizes:** two equal-sized files can have different contents.
+4. **Comparing multipart ETags to whole-file MD5s:** not consistent across operations. See [ETag/MD5/CRC-64 rules](https://www.alibabacloud.com/help/en/oss/user-guide/data-verification/).
+5. **Ignoring metadata:** wrong `Content-Type`, ACL, `Cache-Control`, storage class, or KMS breaks apps.
+6. **Using `--delete` without review:** accidentally deletes target objects absent from source.
+7. **Ignoring files currently being written:** unstable snapshots/`mtime` lead to missing or mismatched versions.
+8. **Not paginating inventory listings:** only processes the first page of listed objects.
+9. **Assuming one `sync` run equals real-time sync:** subsequent changes never propagate automatically.
+10. **Using one admin credential for migration:** widens blast radius if leaked.
+11. **Maxing concurrency from the start:** saturates NAS/network and triggers throttling.
+12. **Treating SRR/CRR as synchronous transactions:** replication requires monitoring lag and mismatches.
+13. **Lacking a runbook once target accepts writes:** rollback is no longer just swapping source URLs.
+14. **Skipping verification costs:** re-downloading to hash incurs GET/egress fees that must be budgeted.
+15. **Believing OSS equals a POSIX filesystem:** breaks apps needing old file locks/renames/permissions.
+16. **Forgetting versioning, retention, and Archive:** historical or cold files may remain unmigrated.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao OSS object key `a/b/c.pdf` không chứng minh tồn tại thư mục POSIX `a/b`?
-2. Với file server chứa symlink và hard link, cần làm gì trước khi chuyển thành OSS object?
-3. Một migration task thành công có đủ căn cứ kết luận dữ liệu toàn vẹn không? Ba chiều kiểm chứng là gì?
-4. Vì sao ETag của object multipart không thể mặc định dùng làm SHA-256/MD5 cả file?
-5. Nêu vai trò của `Content-MD5` và `x-oss-hash-crc64ecma`, điểm khác nhau của hai cơ chế.
-6. Nếu source đang tạo file mới khi `sync` chạy, tại sao cần final delta và write freeze/cơ chế replay?
-7. Mô tả cách đối chiếu hai tập object keys bằng `S−D` và `D−S`.
-8. Một bucket có cả object hiện tại và nhiều version cũ. Bạn sẽ quyết định phạm vi migration thế nào?
-9. Nếu OSS đích private nhưng API tải hóa đơn bị 403, cần kiểm tra những quyền và cấu hình nào?
-10. Trong trường hợp chuyển S3 ở cloud khác sang OSS, chi phí nào phát sinh từ nhà cung cấp nguồn?
-11. Khi nào nên dùng Lightning Cube thay cho Internet upload?
-12. Vì sao bật cross-region replication nhưng không theo dõi lag chưa đủ cho cutover?
-13. Nếu 5 phút sau cutover có object mới chỉ ở OSS đích, rollback về file server cần bước gì?
-14. Với dữ liệu pháp lý bắt buộc toàn vẹn, sampling có đủ không? Vì sao?
+1. Why does OSS object key `a/b/c.pdf` not prove a POSIX directory `a/b` exists?
+2. For a file server containing symlinks and hard links, what must be done before converting to OSS objects?
+3. Is a successful migration task sufficient proof of data integrity? What are the three verification dimensions?
+4. Why cannot a multipart object's ETag be used by default as the whole-file SHA-256/MD5?
+5. Explain the roles of `Content-MD5` and `x-oss-hash-crc64ecma`, and how the two mechanisms differ.
+6. If the source creates new files while `sync` runs, why are a final delta and write freeze/replay needed?
+7. Describe how to reconcile two object key sets using `S−D` and `D−S`.
+8. A bucket holds both current objects and many older versions. How do you decide migration scope?
+9. If the target OSS is private and the invoice download API returns 403, which permissions and configs must you check?
+10. When migrating S3 from another cloud to OSS, which charges arise at the source provider?
+11. When should Lightning Cube be chosen over Internet upload?
+12. Why is enabling cross-region replication without monitoring lag insufficient for cutover?
+13. If 5 minutes after cutover new objects exist only in target OSS, what steps are needed to roll back to the file server?
+14. For legal data requiring strict integrity, is sampling sufficient? Why or why not?
 
-## 19. Tài liệu Alibaba Cloud tham khảo
+## 19. Alibaba Cloud References
 
-Tài liệu chính thức để kiểm tra cú pháp và giới hạn theo phiên bản OSS/region/source type:
+Official documentation to check syntax and limits by OSS version/region/source type:
 
-1. [OSS — Data migration overview](https://www.alibabacloud.com/help/en/oss/user-guide/data-migration-overview) — lựa chọn phương pháp, SRR/CRR, Lightning Cube, Jindo DistCp.
-2. [Data Online Migration — Product overview](https://www.alibabacloud.com/help/en/data-online-migration/product-overview/what-is-data-online-migration) — managed migration, agent mode và nguồn được hỗ trợ.
-3. [Data Online Migration — Background information](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/background-information-for-migration-to-oss) — giới hạn nguồn và đích.
+1. [OSS — Data migration overview](https://www.alibabacloud.com/help/en/oss/user-guide/data-migration-overview) — choosing methods, SRR/CRR, Lightning Cube, Jindo DistCp.
+2. [Data Online Migration — Product overview](https://www.alibabacloud.com/help/en/data-online-migration/product-overview/what-is-data-online-migration) — managed migration, agent mode, and supported sources.
+3. [Data Online Migration — Background information](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/background-information-for-migration-to-oss) — source and destination limitations.
 4. [Data Online Migration — Prepare a migration](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/preparations-for-migration-to-oss) — source/destination credentials.
-5. [Data Online Migration — Implementation](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/migrate-data-to-oss) — overwrite, scope và throttling.
-6. [Data Online Migration — Validate consistency](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/how-to-verify-data-consistency-after-migration) — count/content/metadata; yêu cầu kiểm chứng độc lập.
-7. [Data Online Migration — Migration reports](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/what-to-do-next) — failure report, checksum và các trường đã di chuyển.
-8. [OSS — Data verification: ETag, MD5, CRC-64](https://www.alibabacloud.com/help/en/oss/user-guide/data-verification/) — đặc điểm từng checksum.
-9. [OSS — CRC-64 ECMA verification](https://www.alibabacloud.com/help/en/oss/user-guide/check-data-transmission-integrity-by-using-crc-64) — cách lấy và so CRC-64.
+5. [Data Online Migration — Implementation](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/migrate-data-to-oss) — overwrite, scope, and throttling.
+6. [Data Online Migration — Validate consistency](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/how-to-verify-data-consistency-after-migration) — count/content/metadata; requires independent verification.
+7. [Data Online Migration — Migration reports](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/what-to-do-next) — failure reports, checksums, and migrated fields.
+8. [OSS — Data verification: ETag, MD5, CRC-64](https://www.alibabacloud.com/help/en/oss/user-guide/data-verification/) — characteristics of each checksum.
+9. [OSS — CRC-64 ECMA verification](https://www.alibabacloud.com/help/en/oss/user-guide/check-data-transmission-integrity-by-using-crc-64) — retrieving and comparing CRC-64.
 10. [OSS — ossutil cp](https://www.alibabacloud.com/help/en/oss/developer-reference/cp/) — upload, download, same-region copy, multipart/resume.
-11. [OSS — ossutil sync local to OSS](https://www.alibabacloud.com/help/en/oss/developer-reference/sync-synchronize-local-files-to-oss) — số file tối đa, các flag và cảnh báo `--delete`.
-12. [OSS — Scheduled sync using ossutil](https://www.alibabacloud.com/help/en/oss/developer-reference/configure-scheduled-synchronization-tasks) — không real-time với source local.
-13. [OSS — Manage object metadata](https://www.alibabacloud.com/help/en/oss/user-guide/manage-object-metadata-10) — Content-Type, Encoding, Cache và user metadata.
-14. [OSS — Product concepts](https://www.alibabacloud.com/help/en/oss/user-guide/what-is-oss) — bucket, key, prefix, object model.
-15. [OSS — Object key constraints](https://www.alibabacloud.com/help/en/oss/terms-2) — case sensitivity, UTF-8 và chiều dài tên.
-16. [Data Online Migration — Migrate Amazon S3 to OSS](https://www.alibabacloud.com/help/en/data-online-migration/background-information-for-migration-from-amazon-s3-to-oss) — Internet egress và migration report.
+11. [OSS — ossutil sync local to OSS](https://www.alibabacloud.com/help/en/oss/developer-reference/sync-synchronize-local-files-to-oss) — max file limits, flags, and `--delete` warning.
+12. [OSS — Scheduled sync using ossutil](https://www.alibabacloud.com/help/en/oss/developer-reference/configure-scheduled-synchronization-tasks) — not real-time for local sources.
+13. [OSS — Manage object metadata](https://www.alibabacloud.com/help/en/oss/user-guide/manage-object-metadata-10) — Content-Type, Encoding, Cache, and user metadata.
+14. [OSS — Product concepts](https://www.alibabacloud.com/help/en/oss/user-guide/what-is-oss) — buckets, keys, prefixes, object model.
+15. [OSS — Object key constraints](https://www.alibabacloud.com/help/en/oss/terms-2) — case sensitivity, UTF-8, and name lengths.
+16. [Data Online Migration — Migrate Amazon S3 to OSS](https://www.alibabacloud.com/help/en/data-online-migration/background-information-for-migration-from-amazon-s3-to-oss) — Internet egress and migration reports.
 
-**Kết quả mong đợi:** một lần chuyển file/object chỉ được coi là hoàn thành khi có thể chứng minh **đúng tập object → đúng bytes/version → đúng metadata và quyền → ứng dụng đọc/ghi đúng → final delta không thiếu thay đổi → có đường rollback và bằng chứng audit**. Công cụ vận chuyển dữ liệu là phương tiện; **quy trình đối soát và cutover có kiểm soát** mới bảo vệ tính toàn vẹn và sự liên tục của hệ thống.
+**Expected outcome:** a file/object migration is only complete when you can prove **right object set → right bytes/versions → right metadata and permissions → app reads/writes properly → final delta misses zero changes → rollback path and audit evidence exist**. Data transport tools are only the vehicle; **reconciliation and controlled cutover** protect data integrity and system continuity.

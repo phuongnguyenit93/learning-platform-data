@@ -1,78 +1,78 @@
-# Phát hiện và sửa lỗi phụ thuộc sống ngắn bị giữ bởi đối tượng sống lâu
+# Detecting and Fixing Captive Dependencies (Short-Lived Dependencies Held by Long-Lived Objects)
 
-Một lỗi **Dependency Injection (DI)** khó nhận ra là mã đã dùng constructor injection đúng cách, không có `new` trong lớp nghiệp vụ, nhưng ứng dụng vẫn dùng một tài nguyên **sai vòng đời**. Chẳng hạn, service sống suốt ứng dụng giữ một `RequestSession` chỉ hợp lệ trong một request. Request kết thúc và đóng session; service vẫn còn tham chiếu, nên request sau có thể gặp lỗi “session đã đóng”, đọc nhầm ngữ cảnh của người trước hoặc truy cập trạng thái đã hết hiệu lực.
+A subtle **Dependency Injection (DI)** bug occurs when code uses constructor injection properly, has no `new` inside business classes, yet still uses a resource with the **wrong lifetime**. For instance, an application-scoped service retains a `RequestSession` valid only for a single request. The request ends and closes the session; the service still holds the reference, so a later request hits "session closed," reads the previous user's context, or accesses expired state.
 
-Hiện tượng này thường gọi là **captive dependency**: một đối tượng có **vòng đời dài hơn** giữ một dependency có **vòng đời ngắn hơn**, khiến dependency bị sử dụng ngoài phạm vi hợp lệ của nó. Đây là một vấn đề về **scope, ownership và cách lắp ghép đồ thị**, không được giải quyết chỉ bằng việc đưa interface vào constructor.
+This phenomenon is called a **captive dependency**: a **longer-lived** object holds onto a **shorter-lived** dependency, causing the dependency to be used outside its valid lifetime. It is a **scope, ownership, and graph-wiring** bug that putting an interface in a constructor does not fix.
 
-Bài học thuộc chương **Thực hành** của module **DEPENDENCY_INJECTION**. Ta sẽ học cách phát hiện lỗi, tái hiện có kiểm soát, sửa bằng **factory injection** hoặc **method injection**, xác minh vòng đời bằng Java thuần trước khi chuyển sang DI container.
+This lesson belongs to the **Practice** chapter of the **DEPENDENCY_INJECTION** module. You will learn to spot the defect, reproduce it under control, fix it with **factory injection** or **method injection**, and verify lifecycles in plain Java before moving to a DI container.
 
-## 1. Mục tiêu thực hành
+## 1. Practice Goals
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận ra dấu hiệu một singleton hoặc service sống lâu đang giữ session/context/transaction sống ngắn.
-- Vẽ được **đồ thị đối tượng** và **timeline** cho thấy thời điểm resource đã đóng nhưng consumer vẫn còn tham chiếu.
-- Phân biệt **vòng đời của tham chiếu** với **vòng đời hợp lệ của tài nguyên** bên trong.
-- Sửa bằng cách truyền **factory/provider có hợp đồng scope rõ ràng**, hoặc truyền session tạm thời theo từng thao tác.
-- Xác định ai **tạo**, ai **mượn**, ai **đóng** resource, tránh đóng sớm hoặc đóng nhiều lần.
-- Kiểm thử bằng fake/spy, identity `==`, trace `open → append → close` và executor trì hoãn.
-- Nhận diện những giới hạn tương tự trong DI container, request scope, proxy và tác vụ bất đồng bộ.
+- Recognize signs that a singleton or long-lived service is retaining a short-lived session/context/transaction.
+- Draw an **object graph** and **timeline** showing when a resource is closed while the consumer still holds a reference.
+- Distinguish the **lifetime of a reference** from the **valid lifetime of the underlying resource**.
+- Fix the bug by injecting a **factory/provider with an explicit scope contract**, or passing a short-lived session per operation.
+- Identify who **creates**, who **borrows**, and who **closes** a resource, avoiding premature closing or double-closing.
+- Verify behavior using fakes/spies, identity `==`, `open → append → close` traces, and a deferred executor.
+- Recognize similar limitations in DI containers, request scopes, proxies, and asynchronous tasks.
 
-## 2. Lỗi xuất hiện như thế nào?
+## 2. How Does the Bug Appear?
 
-Giả sử một ứng dụng cần ghi audit cho mỗi request. `AuditSession` giữ ngữ cảnh của request và một tài nguyên có thể đóng.
+Suppose an application must write audit logs for each request. `AuditSession` holds the request context and a closeable resource.
 
-Quy ước nghiệp vụ và kỹ thuật:
+Business and technical rules:
 
-- Mỗi request cần **một audit session thuộc đúng request đó**.
-- Session chỉ hợp lệ từ lúc request mở scope cho tới khi scope kết thúc.
-- Hai request **không dùng chung cùng session**.
-- Có thể dùng chung một service điều phối nếu service không giữ state request.
-- Khi request hoặc thao tác lỗi, session vẫn phải được đóng.
+- Each request needs **an audit session belonging specifically to that request**.
+- A session is valid only from when the request opens its scope until that scope ends.
+- Two requests **must not share the same session**.
+- One coordinating service may be shared if it holds no per-request state.
+- When a request or operation fails, the session must still be closed.
 
-Một đoạn lắp ghép sai:
+A broken wiring snippet:
 
 ```java
-// Sai: tạo session request tại bootstrap rồi inject vào singleton.
+// Wrong: create request A's session at bootstrap and inject it into a singleton.
 AuditSession firstRequestSession = sessionFactory.open("request-A");
 
 LongLivedAuditService service =
         new LongLivedAuditService(firstRequestSession);
 
-// Request A kết thúc và đóng session.
+// Request A finishes and closes its session.
 firstRequestSession.close();
 
-// Service vẫn giữ tham chiếu tới session A.
-service.record("request-B-work"); // Sai scope: có thể ném lỗi.
+// Service still holds a reference to session A.
+service.record("request-B-work"); // Wrong scope: may throw.
 ```
 
-Đoạn mã trên là phác thảo; các tên kiểu chạy độc lập được định nghĩa ở mục 4.
+The snippet above is a sketch; standalone runnable types are defined in Section 4.
 
-Điều đáng chú ý: `LongLivedAuditService` **được inject qua constructor**, nhưng lắp ghép vẫn sai vì **đối tượng được inject quá ngắn hạn so với consumer**.
+Notice: `LongLivedAuditService` **uses constructor injection**, yet the wiring is still broken because **the injected object is too short-lived for the consumer**.
 
-### 2.1. Đồ thị tham chiếu sai
+### 2.1. Broken Reference Graph
 
 ```mermaid
 flowchart TD
-    Root["Composition root<br/>sống suốt ứng dụng"]
-    Service["LongLivedAuditService#1<br/>sống lâu"]
-    Session["AuditSession#1<br/>request A, sống ngắn"]
-    RequestB["Request B<br/>đến sau"]
+    Root["Composition root<br/>lives for app lifetime"]
+    Service["LongLivedAuditService#1<br/>long-lived"]
+    Session["AuditSession#1<br/>request A, short-lived"]
+    RequestB["Request B<br/>arrives later"]
 
-    Root -->|"tạo và giữ"| Service
-    Root -->|"mở cho request A"| Session
+    Root -->|"creates and retains"| Service
+    Root -->|"opens for request A"| Session
     Service -->|"field session"| Session
-    RequestB -->|"gọi"| Service
+    RequestB -->|"calls"| Service
 ```
 
-Trong sơ đồ, cạnh `Service → Session` vẫn tồn tại cả khi session đã được đóng. **Garbage collector không tự xóa tham chiếu đó**, còn kiểm tra `session != null` vẫn có thể trả `true`.
+In the diagram, the `Service → Session` edge persists even after the session has closed. **The garbage collector does not clear that reference**, and checking `session != null` still returns `true`.
 
-### 2.2. Timeline của lỗi
+### 2.2. Timeline of the Bug
 
 ```mermaid
 sequenceDiagram
     participant Root as Bootstrap
-    participant Service as Service sống lâu
+    participant Service as Long-lived service
     participant Scope as AuditSession A
     participant A as Request A
     participant B as Request B
@@ -81,43 +81,43 @@ sequenceDiagram
     Root->>Service: new Service(session A)
     A->>Service: record("created")
     Service->>Scope: append("created")
-    A-->>Scope: Request A kết thúc
+    A-->>Scope: Request A ends
     Scope->>Scope: close()
     B->>Service: record("updated")
     Service->>Scope: append("updated")
-    Note over Service,Scope: Lỗi: tham chiếu còn, session đã đóng
+    Note over Service,Scope: Bug: reference remains, session is closed
 ```
 
-Có hai biến thể rủi ro:
+There are two risky variants:
 
-1. **Session đã đóng:** request sau gọi vào session cũ và gặp lỗi.
-2. **Session chưa đóng:** request sau vẫn có thể ghi vào **ngữ cảnh của request trước**, gây lẫn dữ liệu, tenant, audit identity hoặc transaction. Việc trì hoãn đóng không phải cách sửa.
+1. **Closed session:** a later request calls into the old session and fails.
+2. **Unclosed session:** a later request writes into the **previous request's context**, corrupting data, tenant, audit identity, or transactions. Delaying `close()` is not a fix.
 
-**Điểm gốc của lỗi là phạm vi sử dụng không khớp với phạm vi hợp lệ**, không đơn thuần là thiếu lời gọi `close()`.
+**The root cause is a mismatch between usage span and valid lifetime**, not merely forgetting to call `close()`.
 
-## 3. Phân biệt thời gian sống, scope và ownership
+## 3. Distinguishing Lifetime, Scope, and Ownership
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Lifetime** | Instance hợp lệ từ khi nào đến khi nào? | Audit session chỉ trong một request |
-| **Scope** | Những consumer/lần gọi nào được chia sẻ cùng instance? | Hai bước của một request dùng chung session |
-| **Ownership** | Ai chịu trách nhiệm đóng resource? | Handler mở session thì handler đóng |
-| **Borrowing** | Ai chỉ nhận resource để sử dụng tạm? | Service nhận session qua method, không đóng |
-| **Identity** | Có phải cùng một object không? | `sessionA == sessionB` là `false` |
+| **Lifetime** | From when to when is an instance valid? | Audit session valid only during one request |
+| **Scope** | Which consumers/calls share the same instance? | Two steps of one request share a session |
+| **Ownership** | Who is responsible for closing the resource? | Handler that opens the session closes it |
+| **Borrowing** | Who only receives the resource temporarily for use? | Service accepts session via method, does not close it |
+| **Identity** | Is it the exact same object? | `sessionA == sessionB` is `false` |
 
-Một nguyên tắc thực hành:
+A practical guideline:
 
-> Một consumer chỉ nên **giữ** dependency trong suốt vòng đời của mình khi dependency được bảo đảm **hợp lệ ít nhất lâu bằng khoảng thời gian nó có thể được consumer sử dụng**.
+> A consumer should only **retain** a dependency for its own lifetime when that dependency is guaranteed to remain **valid at least as long as the consumer can use it**.
 
-Đây là quy tắc về **tính hợp lệ khi sử dụng**, không chỉ độ dài thời gian object còn tồn tại trên heap. Một client có thể còn được tham chiếu sau khi đóng hoặc sau khi token/transaction của nó hết hạn.
+This rule is about **validity during use**, not just how long an object remains on the heap. A client can still be referenced after closing or after its token/transaction expires.
 
-Không phải mọi quan hệ “singleton gọi dependency request-scoped” đều sai. Một singleton có thể giữ **factory** sống dài hoặc **proxy** biết lấy target đúng scope; trong trường hợp đó nó **không giữ trực tiếp một request session cố định**. Cần kiểm chứng hành vi thật, không suy từ tên scope.
+Not every "singleton calling a request-scoped dependency" relationship is broken. A singleton can hold a long-lived **factory** or a **proxy** that resolves the current scope's target; in that case, it **does not directly retain one fixed request session**. Verify actual behavior rather than guessing from scope names.
 
-## 4. Ví dụ Java thuần: tái hiện lỗi và sửa bằng factory
+## 4. Plain-Java Example: Reproducing the Bug and Fixing via Factory
 
-Ta sẽ dùng **Java 11 trở lên**, không thư viện ngoài. Ví dụ dùng audit session giả ghi sự kiện vào `List`, không truy cập database hay HTTP. Các phép thử chạy **tuần tự và xác định**, nên danh sách sự kiện thông thường là đủ. Khi dùng đa luồng thật, cần thiết kế lại tracker và adapter phù hợp với concurrency.
+We will use **Java 11 or later** with no external libraries. The example uses a fake audit session appending events to a `List`, without touching a database or HTTP. Checks run **sequentially and deterministically**, so a standard event list suffices. For real multithreading, redesign trackers and adapters for concurrency.
 
-Tạo file `CaptiveDependencyDemo.java`:
+Create `CaptiveDependencyDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -126,7 +126,7 @@ import java.util.Objects;
 
 public class CaptiveDependencyDemo {
 
-    // Port để ghi audit trong một scope ngắn.
+    // Port to record audit entries inside a short scope.
     interface AuditSession extends AutoCloseable {
         void append(String action);
 
@@ -134,13 +134,13 @@ public class CaptiveDependencyDemo {
         void close();
     }
 
-    // Port tạo session; hợp đồng: mỗi open() thành công
-    // trả một session MỚI thuộc request được chỉ định.
+    // Session creation port; contract: each successful open()
+    // returns a NEW session belonging to the given request.
     interface AuditSessionFactory {
         AuditSession open(String requestId);
     }
 
-    // Adapter giả lập, lưu trạng thái sống/đóng để phục vụ test.
+    // Simulated adapter tracking open/closed state for tests.
     static final class RecordingAuditSession implements AuditSession {
         final String requestId;
         final int sequence;
@@ -168,7 +168,7 @@ public class CaptiveDependencyDemo {
             events.add(
                     "append:" + requestId + ":" + sequence + ":" + action);
 
-            // Mô phỏng một lỗi trong lúc ghi audit.
+            // Simulate a failure while writing an audit entry.
             if ("FAIL".equals(action)) {
                 throw new IllegalStateException(
                         "Simulated audit write failure");
@@ -185,7 +185,7 @@ public class CaptiveDependencyDemo {
         }
     }
 
-    // Factory có thể quan sát. Chỉ dùng tuần tự trong bài này.
+    // Observable factory. Sequential use only in this lesson.
     static final class TrackingAuditSessionFactory
             implements AuditSessionFactory {
 
@@ -222,7 +222,7 @@ public class CaptiveDependencyDemo {
         }
     }
 
-    // THIẾT KẾ SAI: service sống lâu giữ session sống ngắn.
+    // BROKEN DESIGN: long-lived service retains a short-lived session.
     static final class BadLongLivedAuditService {
         private final AuditSession capturedSession;
 
@@ -236,8 +236,8 @@ public class CaptiveDependencyDemo {
         }
     }
 
-    // CÁCH SỬA A: service sống lâu giữ FACTORY sống lâu.
-    // Mỗi thao tác tạo và đóng session của riêng nó.
+    // FIX A: long-lived service holds a long-lived FACTORY.
+    // Each operation creates and closes its own session.
     static final class GoodLongLivedAuditService {
         private final AuditSessionFactory factory;
 
@@ -250,22 +250,22 @@ public class CaptiveDependencyDemo {
                 throw new IllegalArgumentException("Invalid action");
             }
 
-            // Service sở hữu session ĐƯỢC TẠO BỞI LỜI GỌI NÀY.
+            // Service owns the session CREATED BY THIS CALL.
             try (AuditSession session = factory.open(requestId)) {
                 session.append(action);
             }
         }
     }
 
-    // CÁCH SỬA B: service chỉ mượn session trong một lời gọi.
-    // Service không giữ nó trong field, cũng không đóng nó.
+    // FIX B: service only borrows a session for a single call.
+    // It does not store it in a field, nor close it.
     static final class ScopedAuditService {
         void record(AuditSession session, String action) {
             Objects.requireNonNull(session, "session").append(action);
         }
     }
 
-    // Handler mở và đóng scope, truyền session tạm cho service.
+    // Handler opens and closes scope, lending session temporarily to service.
     static final class RequestHandler {
         private final AuditSessionFactory factory;
         private final ScopedAuditService service;
@@ -278,7 +278,7 @@ public class CaptiveDependencyDemo {
         }
 
         void handle(String requestId, String action) {
-            // Handler là OWNER của session.
+            // Handler is the OWNER of the session.
             try (AuditSession session = factory.open(requestId)) {
                 service.record(session, action);
             }
@@ -286,7 +286,7 @@ public class CaptiveDependencyDemo {
     }
 
     public static void main(String[] args) {
-        // 1. Tái hiện captive dependency.
+        // 1. Reproduce captive dependency.
         List<String> badEvents = new ArrayList<>();
         TrackingAuditSessionFactory badFactory =
                 new TrackingAuditSessionFactory(badEvents);
@@ -297,7 +297,7 @@ public class CaptiveDependencyDemo {
 
         try (AuditSession scope = requestA) {
             bad.record("created");
-        } // Request A kết thúc, session A được đóng.
+        } // Request A ends; session A is closed.
 
         boolean failed = false;
         try {
@@ -312,7 +312,7 @@ public class CaptiveDependencyDemo {
 
         System.out.println("BAD: " + badEvents);
 
-        // 2. Sửa bằng factory injection.
+        // 2. Fix via factory injection.
         List<String> goodEvents = new ArrayList<>();
         TrackingAuditSessionFactory goodFactory =
                 new TrackingAuditSessionFactory(goodEvents);
@@ -334,23 +334,23 @@ public class CaptiveDependencyDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac CaptiveDependencyDemo.java
 java CaptiveDependencyDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 BAD: [open:A:1, append:A:1:created, close:A:1]
 FIXED: [open:A:1, append:A:1:created, close:A:1, open:B:2, append:B:2:updated, close:B:2]
 ```
 
-**Vì sao ở nhánh BAD không có `append:B...`?** Lời gọi `bad.record("B-work")` ném ngoại lệ trước khi ghi sự kiện vì session A đã đóng. Trong code demo, lỗi được bắt để chương trình tiếp tục minh họa cách sửa; ở ứng dụng thật, việc request B thất bại như vậy là một bug.
+**Why is there no `append:B...` in the BAD branch?** Calling `bad.record("B-work")` throws an exception before recording an event because session A is already closed. In the demo, the exception is caught so the program can continue demonstrating the fix; in a real application, request B failing like that is a bug.
 
-### 4.1. Nhận ra bug từ constructor
+### 4.1. Spotting the Bug From the Constructor
 
 ```java
 BadLongLivedAuditService(AuditSession capturedSession) {
@@ -358,11 +358,11 @@ BadLongLivedAuditService(AuditSession capturedSession) {
 }
 ```
 
-Constructor nhận một **session đã tạo sẵn**, rồi lưu nó vào field suốt vòng đời service. Nếu service được tạo ở application scope nhưng session được cấp từ request scope, thời gian sống **không tương thích**.
+The constructor accepts an **already-created session**, then stores it in a field for the service's lifetime. If the service is created at application scope while the session comes from request scope, the lifetimes are **incompatible**.
 
-Trình biên dịch không biết ràng buộc “session chỉ sống trong request”. Interface `AuditSession` không tự mang thông tin về scope, nên chương trình vẫn biên dịch thành công.
+The compiler does not know the constraint "session lives only per request." The `AuditSession` interface itself carries no scope metadata, so the program still compiles cleanly.
 
-### 4.2. Sửa bằng cách đổi *thứ được inject*, không chỉ chuyển lời gọi `new`
+### 4.2. Fixing by Changing *What Is Injected*, Not Just Moving `new`
 
 ```java
 GoodLongLivedAuditService(AuditSessionFactory factory) {
@@ -370,7 +370,7 @@ GoodLongLivedAuditService(AuditSessionFactory factory) {
 }
 ```
 
-Service giữ một **factory hợp lệ trong suốt vòng đời của service**. Mỗi lần xử lý, nó gọi:
+The service holds a **factory valid for the entire lifetime of the service**. On each execution, it runs:
 
 ```java
 try (AuditSession session = factory.open(requestId)) {
@@ -378,38 +378,38 @@ try (AuditSession session = factory.open(requestId)) {
 }
 ```
 
-Ở đây, service sử dụng một dependency sống ngắn, **nhưng không giữ nó sau khi thao tác kết thúc**. Điều này phù hợp vì contract của `AuditSessionFactory.open` là tạo **session mới** theo từng lời gọi.
+Here, the service uses a short-lived dependency **without retaining it after the operation ends**. This works because `AuditSessionFactory.open`'s contract is to create a **new session** per call.
 
-Điểm quan trọng: **chỉ đổi kiểu constructor thành factory không đủ** nếu factory thực tế vẫn luôn trả về cùng một session request cũ. Cần kiểm thử cả **hợp đồng tạo mới** và **quyền đóng**.
+Crucial point: **merely changing the constructor type to a factory is not enough** if the factory still keeps returning the same stale request session. You must test both the **fresh-creation contract** and **closing ownership**.
 
-### 4.3. Hai đồ thị đối tượng sau khi sửa
+### 4.3. Object Graph After Fixing
 
 ```mermaid
 flowchart TD
     Root["Composition root"]
-    Service["GoodLongLivedAuditService#1<br/>sống lâu"]
-    Factory["AuditSessionFactory#1<br/>sống lâu"]
-    A["AuditSession A#1<br/>sống trong thao tác A"]
-    B["AuditSession B#2<br/>sống trong thao tác B"]
+    Service["GoodLongLivedAuditService#1<br/>long-lived"]
+    Factory["AuditSessionFactory#1<br/>long-lived"]
+    A["AuditSession A#1<br/>lives during op A"]
+    B["AuditSession B#2<br/>lives during op B"]
 
-    Root -->|"tạo/inject"| Service
+    Root -->|"creates/injects"| Service
     Service -->|"field factory"| Factory
     Factory -.->|"open A"| A
     Factory -.->|"open B"| B
-    Service -.->|"dùng tạm rồi đóng"| A
-    Service -.->|"dùng tạm rồi đóng"| B
+    Service -.->|"borrows briefly then closes"| A
+    Service -.->|"borrows briefly then closes"| B
 ```
 
-Cạnh `Service → Factory` là **tham chiếu field lâu dài**. Các cạnh đến session được vẽ nét đứt để nhấn mạnh **quan hệ sử dụng tạm thời trong lời gọi**, không có field `session` nào được giữ lâu trong service.
+The `Service → Factory` edge is a **long-lived field reference**. Edges to sessions are dashed to emphasize **temporary usage within a call**, with no `session` field retained on the service.
 
-## 5. Cách sửa khác: method injection với owner ở request handler
+## 5. Alternative Fix: Method Injection Owned by the Request Handler
 
-Không phải lúc nào service cũng nên tự mở một session cho mỗi phương thức. Nếu **nhiều bước trong cùng request phải dùng chung một transaction hoặc audit session**, tạo một session mới ở mỗi lời gọi có thể phá vỡ yêu cầu.
+A service should not always open a new session per method call. If **multiple steps within the same request must share one transaction or audit session**, opening a new session on every call breaks that requirement.
 
-Khi đó, hãy để ranh giới request tạo session, rồi **truyền session vào mỗi bước cần dùng**.
+In that case, let the request boundary create the session, then **pass the session into each step that needs it**.
 
 ```java
-// Tóm tắt hai lớp đã có trong ví dụ chạy độc lập.
+// Summary of two classes already included in the standalone example.
 static final class ScopedAuditService {
     void record(AuditSession session, String action) {
         Objects.requireNonNull(session).append(action);
@@ -423,38 +423,38 @@ static final class RequestHandler {
     void handle(String requestId, String action) {
         try (AuditSession session = factory.open(requestId)) {
             service.record(session, action);
-            // Có thể truyền cùng session cho các bước khác
-            // thuộc cùng request nếu hợp đồng cho phép.
+            // Can pass the same session to other steps
+            // in the same request if the contract permits.
         }
     }
 }
 ```
 
-*Đoạn trên là bản tóm tắt, lược bỏ constructor của `RequestHandler`; định nghĩa hoàn chỉnh nằm trong `CaptiveDependencyDemo.java`.*
+*The snippet above is abbreviated, omitting `RequestHandler`'s constructor; the complete definition is in `CaptiveDependencyDemo.java`.*
 
-**Hai cơ chế sửa có ownership khác nhau:**
+**The two fixes have different ownership:**
 
-| Thiết kế | Bên mở session | Bên dùng session | Bên đóng session |
+| Design | Who Opens Session | Who Uses Session | Who Closes Session |
 | --- | --- | --- | --- |
-| `GoodLongLivedAuditService.recordForRequest` | Chính phương thức service qua factory | Service trong cùng lời gọi | Service qua `try-with-resources` |
-| `RequestHandler.handle` + `ScopedAuditService.record` | Handler theo request | Scoped service mượn qua tham số | Handler qua `try-with-resources` |
+| `GoodLongLivedAuditService.recordForRequest` | The service method via factory | The service within the same call | The service via `try-with-resources` |
+| `RequestHandler.handle` + `ScopedAuditService.record` | The per-request handler | Scoped service borrowing via parameter | The handler via `try-with-resources` |
 
-Nếu service **chỉ mượn**, nó không tự đóng tài nguyên đang được handler quản lý. Nếu handler **sở hữu**, nó không truyền session sang một tác vụ có thể sống lâu hơn request mà không mở rộng scope hoặc thay đổi thiết kế.
+If a service **only borrows**, it must not close a resource managed by the handler. If the handler **owns**, it must not pass the session to a task that may outlive the request without extending scope or changing design.
 
-**Lưu ý:** method injection phù hợp với dependency có quan hệ rõ ràng với một thao tác. Không nên truyền một container tổng quát vào từng phương thức để tùy ý lấy dependency, vì như vậy biến DI thành **service locator**.
+**Note:** method injection suits dependencies clearly tied to a single operation. Do not pass a generic container into every method to pull arbitrary dependencies, as that turns DI into a **service locator**.
 
-## 6. Bài kiểm thử: chứng minh bug và chứng minh cách sửa
+## 6. Test Suite: Proving the Bug and Proving the Fix
 
-Tạo file `CaptiveDependencyTest.java` trong cùng thư mục với demo. Bài test dùng fake của ví dụ chính, không kết nối mạng hay database.
+Create `CaptiveDependencyTest.java` in the same directory as the demo. The tests reuse the main example's fakes, with no network or database access.
 
-Các kiểm tra được thực hiện:
+Checks performed:
 
-1. Session bị giữ quá lâu ném lỗi khi dùng sau khi request kết thúc.
-2. Nếu quên đóng session, request B còn có thể bị ghi dưới **định danh A**.
-3. Factory tạo **hai instance khác nhau** cho hai request và đóng mỗi instance đúng một lần.
-4. Nếu ghi audit ném lỗi, `try-with-resources` vẫn đóng session.
-5. Handler là owner và service mượn session mà không đóng sớm.
-6. Executor trì hoãn tái hiện lỗi async capture, rồi kiểm tra cách sửa.
+1. A session retained too long throws when used after the request ends.
+2. If closing is forgotten, request B can even be recorded under **A's identity**.
+3. The factory creates **two distinct instances** for two requests and closes each exactly once.
+4. If writing an audit entry throws, `try-with-resources` still closes the session.
+5. The handler is the owner and the borrowing service does not close early.
+6. A deferred executor reproduces async capture bugs, then verifies the fix.
 
 ```java
 import java.util.ArrayList;
@@ -510,8 +510,8 @@ public class CaptiveDependencyTest {
         var bad = new CaptiveDependencyDemo.BadLongLivedAuditService(
                 captured);
 
-        // Giả sử request A kết thúc nhưng resource chưa bị đóng.
-        // Tác vụ B vẫn ghi vào session đã gắn requestId A.
+        // Suppose request A ended yet the resource was never closed.
+        // Task B still writes into the session bound to requestId A.
         bad.record("B-work");
 
         check(events.equals(List.of(
@@ -623,7 +623,7 @@ public class CaptiveDependencyTest {
         List<Runnable> pending = new ArrayList<>();
         Executor paused = pending::add;
 
-        // SAI: lambda giữ tham chiếu tới session của request.
+        // WRONG: lambda captures reference to the request's session.
         try (CaptiveDependencyDemo.AuditSession session =
                 factory.open("ASYNC-A")) {
             paused.execute(() -> borrowed.record(session, "late"));
@@ -656,7 +656,7 @@ public class CaptiveDependencyTest {
         List<Runnable> pending = new ArrayList<>();
         Executor paused = pending::add;
 
-        // ĐÚNG: truyền snapshot bất biến, tạo session khi task chạy.
+        // RIGHT: pass immutable snapshot, open session when task runs.
         String idSnapshot = "ASYNC-B";
         paused.execute(() ->
                 service.recordForRequest(idSnapshot, "late"));
@@ -687,38 +687,38 @@ public class CaptiveDependencyTest {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac CaptiveDependencyDemo.java CaptiveDependencyTest.java
 java CaptiveDependencyTest
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS: captive dependency and scoped fixes
 ```
 
-Bài test cố ý tạo bug trong những case bắt đầu bằng `testOld...` và `testAsyncCaptured...`. **Test vẫn thành công khi nó chứng minh lỗi được phát hiện theo kỳ vọng**, không phải vì cách lắp ghép sai đã trở thành thiết kế hợp lệ.
+The test suite intentionally creates the bug in cases starting with `testOld...` and `testAsyncCaptured...`. **A test passes when it proves the bug fails as expected**, not because the broken wiring has become valid design.
 
-### 6.1. Vì sao phải kiểm tra identity?
+### 6.1. Why Must You Assert Identity?
 
-Một hợp đồng **mỗi request một session mới** cần kiểm tra:
+A **one new session per request** contract needs to verify:
 
 ```java
 sessions.get(0) != sessions.get(1)
 ```
 
-`!=` so sánh **danh tính tham chiếu**. Hai session khác nhau có thể chứa dữ liệu giống nhau hoặc có `equals()` trả `true` theo nội dung; điều đó không biến chúng thành cùng instance.
+`!=` compares **reference identity**. Two distinct sessions may hold identical data or have `equals()` return `true` by content; that does not make them the same instance.
 
-Ngược lại, nếu hai bước trong **cùng một request** cần dùng chung session, kiểm tra thích hợp là hai bước nhận `==` cùng một instance **trong scope đó**. Không có quy tắc “mọi dependency luôn phải khác instance”; cần bắt đầu từ hợp đồng scope.
+Conversely, if two steps in the **same request** must share a session, the appropriate check is that both receive `==` the same instance **within that scope**. There is no rule saying "dependencies must always be different instances"; always start from the scope contract.
 
-### 6.2. Vì sao cần đếm số lần đóng và xem trace?
+### 6.2. Why Count Closes and Inspect the Trace?
 
-Chỉ kiểm tra `session.closed == true` không biết session đóng **trước hay sau khi dùng**. Chỉ kiểm tra `closeCalls == 1` cũng không tự bảo đảm thao tác ghi đã diễn ra đúng.
+Checking only `session.closed == true` does not tell you whether the session closed **before or after use**. Checking only `closeCalls == 1` does not guarantee the write actually ran properly.
 
-Trong ví dụ, chuỗi:
+In the example, the sequence:
 
 ```text
 open:A:1
@@ -726,43 +726,43 @@ append:A:1:created
 close:A:1
 ```
 
-chứng minh **mở → sử dụng → đóng** theo thứ tự mong muốn.
+proves **open → use → close** in the intended order.
 
-Trong `RecordingAuditSession.close()`, lời gọi `close` lần thứ hai không ghi thêm event, nhưng **`closeCalls` vẫn tăng**. Nhờ vậy test phát hiện việc nhiều owner cùng đóng một session, kể cả khi implementation cho phép gọi đóng lặp không ném lỗi.
+In `RecordingAuditSession.close()`, a second `close` call logs no extra event, yet **`closeCalls` still increments**. That lets tests catch multiple owners closing the same session, even when an implementation allows idempotent closing without throwing.
 
-### 6.3. Vì sao test bất đồng bộ dùng executor trì hoãn?
+### 6.3. Why Does the Async Test Use a Deferred Executor?
 
-Dùng `Thread.sleep(100)` để hy vọng task chạy sau khi request đóng là **test không xác định**. Một máy nhanh hoặc chậm hơn có thể cho kết quả khác.
+Using `Thread.sleep(100)` hoping a task runs after a request closes produces a **non-deterministic test**. A faster or slower machine can behave differently.
 
-`Executor paused = pending::add` chỉ ghi lại `Runnable` mà chưa chạy. Test quyết định chính xác:
+`Executor paused = pending::add` simply queues the `Runnable` without running it yet. The test controls the exact sequence:
 
-1. Request mở session.
-2. Task được đưa vào queue.
-3. Request kết thúc, session đóng.
-4. Test gọi `Runnable.run()`.
-5. Task cố dùng session cũ và nhận lỗi.
+1. Request opens session.
+2. Task is queued.
+3. Request finishes and closes session.
+4. Test calls `Runnable.run()`.
+5. Task attempts to use the old session and receives an error.
 
-Cách sửa là **không chuyển tài nguyên request-scoped sang một task vượt scope**. Task chỉ mang theo `idSnapshot` bất biến và gọi factory để mở **session mới** tại thời điểm thực thi.
+The fix is **not passing a request-scoped resource to a task that can outlive the scope**. The task carries only an immutable `idSnapshot` and calls the factory to open a **new session** at execution time.
 
-Đoạn test này chứng minh **vòng đời và thời điểm** mà không khẳng định thực sự có chạy đa luồng. Với sản phẩm thật, vẫn cần kiểm thử thêm executor, cancellation và đồng bộ của các adapter.
+This test proves **lifecycle and ordering** without claiming actual multithreaded execution. For production systems, still test executors, cancellation, and adapter synchronization.
 
-## 7. Sửa sai trong composition root
+## 7. Fixing Wiring in the Composition Root
 
-**Composition root** nên lắp những dependency sống lâu ở thời điểm bootstrap, rồi tạo các scope ngắn khi cần.
+The **composition root** should wire long-lived dependencies at bootstrap, then create short scopes on demand.
 
-Một cấu hình xấu:
+Broken wiring:
 
 ```java
-// SAI: bootstrap giữ session của request A trong service singleton.
+// WRONG: bootstrap retains request A's session inside a singleton service.
 AuditSession sessionA = factory.open("A");
 BadLongLivedAuditService singleton =
         new BadLongLivedAuditService(sessionA);
 ```
 
-Cấu hình sửa theo factory injection:
+Fixed wiring with factory injection:
 
 ```java
-// ĐÚNG: factory và service sống lâu; session sống ngắn được mở khi xử lý.
+// RIGHT: factory and service are long-lived; short-lived sessions open per operation.
 AuditSessionFactory factory =
         new TrackingAuditSessionFactory(events);
 GoodLongLivedAuditService singleton =
@@ -772,10 +772,10 @@ singleton.recordForRequest("A", "created");
 singleton.recordForRequest("B", "updated");
 ```
 
-Cấu hình sửa theo request handler:
+Fixed wiring with a request handler:
 
 ```java
-// ĐÚNG: root lắp factory/handler/service; handler quản lý scope.
+// RIGHT: root wires factory/handler/service; handler manages scope.
 AuditSessionFactory factory =
         new TrackingAuditSessionFactory(events);
 ScopedAuditService business = new ScopedAuditService();
@@ -785,68 +785,68 @@ handler.handle("A", "created");
 handler.handle("B", "updated");
 ```
 
-*Ba đoạn này dùng các kiểu lồng nhau của `CaptiveDependencyDemo`; khi đặt bên ngoài lớp đó, thêm tiền tố `CaptiveDependencyDemo.` hoặc tách thành các lớp/package riêng. `events` là danh sách đã tạo ở bootstrap.*
+*These three snippets use nested types from `CaptiveDependencyDemo`; outside that class, qualify with `CaptiveDependencyDemo.` or split into separate classes/packages. `events` is the list created at bootstrap.*
 
-Không cần một DI container để có scope hợp lý: **vị trí và thời điểm gọi `open`, cùng nơi giữ reference và nơi gọi `close`, quyết định vòng đời thực tế**.
+You do not need a DI container to achieve proper scoping: **where and when `open` is called, where references are held, and where `close` is called determine actual lifetimes**.
 
-### 7.1. Hai cách sửa không đồng nhất về transaction boundary
+### 7.1. The Two Fixes Differ on Transaction Boundaries
 
-Nếu mỗi lời gọi `recordForRequest` tạo session mới, hai bước nghiệp vụ gọi lần lượt sẽ có **hai session**. Nếu hai bước bắt buộc thuộc cùng một transaction, cách làm này có thể sai.
+If every `recordForRequest` call creates a new session, two sequential business steps will get **two separate sessions**. If both steps must belong to the same transaction, that approach is wrong.
 
-Ví dụ:
+For example:
 
 ```text
 Request A:
-  ghi audit bước 1
-  cập nhật dữ liệu bước 2
-  ghi audit bước 3
-  commit chung
+  write audit step 1
+  update data step 2
+  write audit step 3
+  commit together
 ```
 
-Nếu cả ba bước phải dùng cùng transaction, nên có một **scope owner ở cấp operation/request** tạo transaction/session và truyền nó cho các cộng tác viên liên quan. Consumer mượn resource trong phạm vi thao tác; owner quyết định commit/rollback/close.
+If all three steps must share one transaction, there should be an **operation/request-level scope owner** creating the transaction/session and passing it to the participating collaborators. Consumers borrow the resource for the operation; the owner decides commit/rollback/close.
 
-Factory injection hữu ích khi mỗi thao tác **thực sự độc lập**. Method injection hoặc một unit-of-work rõ ràng hữu ích khi nhiều bước **phải chia sẻ cùng scope**.
+Factory injection fits when each operation is **genuinely independent**. Method injection or an explicit unit-of-work fits when multiple steps **must share one scope**.
 
-## 8. Những dấu hiệu captive dependency trong code review
+## 8. Signs of Captive Dependency in Code Reviews
 
-| Dấu hiệu | Vì sao nguy hiểm | Cách kiểm tra |
+| Sign | Why Dangerous | How to Check |
 | --- | --- | --- |
-| Service singleton có field `RequestContext` | Có thể giữ ngữ cảnh request cũ | Truy ngược nơi tạo field và thời điểm kết thúc scope |
-| Constructor của singleton nhận `Connection`/`Session` dùng một lần | Connection có thể được đóng hoặc hết transaction | So lifetime của owner và consumer |
-| Một cache tĩnh lưu session hoặc transaction | Giữ resource ngoài scope, rò state giữa request | Kiểm tra nơi thêm/xóa và ownership |
-| Factory trả đúng một session đã cache | “Factory” chỉ là tên, vẫn captive | Test `open("A") != open("B")` nếu hợp đồng yêu cầu |
-| Handler submit lambda capture `requestSession` | Task có thể chạy khi request đã kết thúc | Test bằng executor trì hoãn |
-| Service tự gọi `close()` trên client dùng chung | Đóng tài nguyên khi consumer khác còn dùng | Xác định owner và trace đóng |
-| Singleton giữ adapter có request ID mutable trong field | Trộn dữ liệu giữa người dùng/tác vụ | Kiểm tra immutable input/scope và thread safety |
-| Proxy được inject vào singleton | Không nhất thiết sai; target có thể chọn theo request | Kiểm tra target resolution, scope còn hoạt động và contract |
-| Test chỉ có một request | Không nhìn ra lỗi khi chuyển từ A sang B | Test hai request liên tiếp, có cả phiên đóng |
-| Test khởi tạo singleton từ fake sống vô hạn | Ẩn ràng buộc vòng đời ở production | Viết wiring/lifecycle test với fake có `close()` |
+| Singleton service has `RequestContext` field | May retain stale request context | Trace where the field is created and when scope ends |
+| Singleton constructor receives one-off `Connection`/`Session` | Connection may close or leave transaction | Compare owner vs. consumer lifetimes |
+| Static cache stores sessions or transactions | Retains resources past scope, leaks across requests | Inspect insertion/eviction and ownership |
+| Factory returns a single cached session | "Factory" in name only, still captive | Test `open("A") != open("B")` when required by contract |
+| Handler submits lambda capturing `requestSession` | Task may run after request finishes | Test with a deferred executor |
+| Service calls `close()` on a shared client | Closes resource while other consumers still use it | Identify owner and trace close calls |
+| Singleton holds adapter with mutable request ID field | Mixes data across users/tasks | Check input immutability/scope and thread safety |
+| Proxy injected into singleton | Not necessarily wrong; target may resolve per request | Verify target resolution, active scope, and contract |
+| Test exercises only one request | Fails to catch A-to-B transition bugs | Test two consecutive requests including closed session |
+| Test builds singleton using immortal fakes | Masks production lifecycle constraints | Write wiring/lifecycle tests with `close()`-aware fakes |
 
-Khi review, đừng chỉ tìm từ khóa `@Singleton` hoặc `@RequestScoped`. Với DI thủ công, một biến cục bộ trong `main` được truyền vào service và tái sử dụng có thể **về thực chất là singleton**, dù không có annotation nào.
+When reviewing, do not just grep for `@Singleton` or `@RequestScoped`. In manual DI, a local variable in `main` passed into services and reused is **effectively a singleton**, even with zero annotations.
 
-### 8.1. Các câu hỏi nhanh để truy vết bug
+### 8.1. Quick Questions to Trace the Bug
 
-Với mỗi dependency đáng nghi, hỏi:
+For any suspicious dependency, ask:
 
-1. **Ai tạo object này?** Root, request handler, factory hay một thư viện bên ngoài?
-2. **Nó hợp lệ tới khi nào?** Hết request, hết transaction, hết operation hay tới shutdown?
-3. **Ai giữ tham chiếu?** Field của singleton, collection dùng chung, closure của task hay biến cục bộ?
-4. **Ai đóng và khi nào?** Có thể bị đóng khi caller khác đang dùng không?
-5. **Có tham chiếu hoặc tác vụ nào sống dài hơn owner không?**
-6. **Có trộn dữ liệu của hai request/tenant/user không?**
-7. **Có dùng proxy/provider làm trung gian không?** Nếu có, trung gian chọn target nào và xử lý trường hợp không có scope ra sao?
-8. **Test hiện tại có chạy ít nhất hai scope khác nhau và tình huống thất bại không?**
+1. **Who creates this object?** Root, request handler, factory, or an external library?
+2. **Until when is it valid?** End of request, transaction, operation, or shutdown?
+3. **Who holds a reference?** Singleton field, shared collection, task closure, or local variable?
+4. **Who closes it and when?** Can it be closed while another caller still uses it?
+5. **Do any references or tasks outlive the owner?**
+6. **Can data from two requests/tenants/users mix?**
+7. **Is a proxy/provider mediating access?** If so, which target does it select and how does it behave when no scope is active?
+8. **Do existing tests run at least two distinct scopes and a failure case?**
 
-Khi trả lời được các câu hỏi, mới quyết định sửa ở **composition root, factory, handler hay ranh giới bất đồng bộ**.
+Only after answering these questions should you decide whether to fix at the **composition root, factory, handler, or async boundary**.
 
-## 9. Không phải cứ thêm provider là sửa xong
+## 9. Merely Adding a Provider Is Not Automatically a Fix
 
-Một factory hoặc provider chỉ giải quyết captive dependency nếu **bản thân nó tuân thủ hợp đồng về scope**.
+A factory or provider solves captive dependency only if **it honors the scope contract itself**.
 
-Ví dụ lỗi tinh vi:
+Subtle broken example:
 
 ```java
-// SAI: factory giả chỉ trả về một session đã tạo trước đó.
+// WRONG: fake factory just returns a previously opened session.
 AuditSession alreadyOpened = someFactory.open("A");
 
 AuditSessionFactory badFactory = requestId -> alreadyOpened;
@@ -854,224 +854,224 @@ AuditSessionFactory badFactory = requestId -> alreadyOpened;
 GoodLongLivedAuditService service =
         new GoodLongLivedAuditService(badFactory);
 
-// Dù constructor nhận factory, cả hai lần gọi vẫn dùng session A.
+// Even though the constructor takes a factory, both calls still use session A.
 service.recordForRequest("A", "first");
 service.recordForRequest("B", "second");
 ```
 
-*Đây là ví dụ rút gọn; các biến `someFactory` và lớp liên quan cần được tạo trong ngữ cảnh ứng dụng. Trong ví dụ thực, lời gọi thứ hai sẽ thất bại vì phiên A đã bị đóng trong lần đầu.*
+*This is an abbreviated example; `someFactory` and related classes must be created in application context. In a real run, the second call fails because session A closed during the first.*
 
-Cần làm rõ:
+Clarify:
 
-- `open(requestId)` có **tạo instance mới** hay trả cache?
-- Nếu cache, **cache thuộc scope nào**?
-- Session đã đóng có thể bị trả lại không?
-- Nếu factory mở một phần resource rồi ném lỗi, **ai dọn phần đã mở**?
-- Nếu trả một object qua proxy, **target** có đổi theo request không?
-- Consumer sở hữu hay chỉ mượn object được trả?
+- Does `open(requestId)` **create a new instance** or return a cached one?
+- If cached, **what scope owns the cache**?
+- Can an already-closed session be returned?
+- If the factory opens partial resources and then throws, **who cleans up what was opened**?
+- If returning an object via a proxy, does the **target** change per request?
+- Does the consumer own or merely borrow the returned object?
 
-Đừng suy ra hành vi chỉ từ chữ “Factory”, “Provider” hoặc “Singleton”. Các tên này không tự bảo đảm vòng đời.
+Never deduce behavior from the words "Factory," "Provider," or "Singleton." Names alone do not guarantee lifecycles.
 
-### 9.1. Factory là long-lived, sản phẩm của factory là short-lived
+### 9.1. A Long-Lived Factory Producing Short-Lived Objects
 
-Trong cách sửa A, `TrackingAuditSessionFactory` có thể sống suốt ứng dụng trong ví dụ, nhưng những `RecordingAuditSession` do nó tạo chỉ sống trong từng lời gọi `recordForRequest`.
+In Fix A, `TrackingAuditSessionFactory` lives for the application's duration in the example, whereas the `RecordingAuditSession` instances it creates live only within each `recordForRequest` call.
 
-Điều này **không mâu thuẫn**. Một singleton factory có thể an toàn khi tạo nhiều session độc lập nếu implementation của factory hỗ trợ truy cập đồng thời khi ứng dụng cần. Trong ví dụ, factory lưu `ArrayList` để quan sát nên **chỉ thiết kế cho các phép thử tuần tự**. Đem factory ghi danh sách này vào server đa luồng mà không thêm đồng bộ sẽ tạo một lỗi khác.
+There is **no contradiction**. A singleton factory can safely create independent sessions if its implementation supports concurrent access when required. In our example, the factory keeps an `ArrayList` for observation and is **designed only for sequential tests**. Putting this list-recording factory into a multithreaded server without synchronization introduces a different bug.
 
-## 10. DI container, scoped proxy và trường hợp không có request scope
+## 10. DI Containers, Scoped Proxies, and Missing Request Scopes
 
-Một số DI container có thể inject một **proxy** sống lâu vào singleton; mỗi lần gọi proxy sẽ chuyển tới **target** thuộc request hiện tại. Điều đó có thể là thiết kế hợp lệ nếu framework hỗ trợ và lời gọi luôn diễn ra trong scope thích hợp.
+Some DI containers can inject a long-lived **proxy** into a singleton; each method call on the proxy delegates to the **target** belonging to the current request. That can be a valid design when supported by the framework and when calls occur inside an active scope.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```mermaid
 flowchart LR
     Singleton["Singleton service"]
-    Proxy["Scoped proxy<br/>reference sống lâu"]
+    Proxy["Scoped proxy<br/>long-lived reference"]
     Context["Current request scope"]
     TargetA["Session target A"]
     TargetB["Session target B"]
 
     Singleton -->|"field"| Proxy
-    Proxy -->|"tra target theo scope"| Context
+    Proxy -->|"resolves target by scope"| Context
     Context -.->|"request A"| TargetA
     Context -.->|"request B"| TargetB
 ```
 
-Tuy nhiên, có những giới hạn quan trọng:
+However, important limitations apply:
 
-- `singleton.proxy == singleton.proxy` không chứng minh hai request dùng cùng **target**.
-- Nếu gọi proxy khi **không có request scope đang hoạt động**, framework có thể báo lỗi.
-- Nếu tác vụ bất đồng bộ chạy sau khi scope kết thúc, proxy có thể không tìm được target hợp lệ.
-- Cơ chế truyền context sang luồng khác, lazy resolution và cleanup tùy DI container; không được giả định tự động hoạt động trong mọi API.
-- Nếu proxy giữ sai target hoặc target không được đóng đúng scope, bug vẫn tồn tại.
+- `singleton.proxy == singleton.proxy` does not prove two requests use the same **target**.
+- Calling the proxy when **no request scope is active** causes the framework to fail.
+- If an async task runs after the scope ends, the proxy may fail to find a valid target.
+- Context propagation across threads, lazy resolution, and cleanup depend on the specific DI container; never assume they work automatically in every API.
+- If a proxy retains the wrong target or targets are not closed with the scope, the bug remains.
 
-Bài học sử dụng Java thuần vì **nguyên tắc phân biệt lifetime/ownership phải được hiểu trước**. Khi dùng container, hãy kiểm tra đúng tài liệu và cơ chế scope của framework cụ thể thay vì chỉ nhìn annotation.
+This lesson uses plain Java because **the principles of lifetime and ownership must be understood first**. When using a container, verify the framework's exact documentation and scope mechanisms instead of trusting annotations blindly.
 
-## 11. Bất đồng bộ làm lỗi khó thấy hơn
+## 11. Asynchrony Makes the Bug Harder to Spot
 
-Một request thường có trình tự:
+A synchronous request normally follows:
 
 ```text
 request begin
   → open session
-  → xử lý
+  → process
   → close session
 request end
 ```
 
-Khi thêm task:
+When adding an async task:
 
 ```text
 request begin
   → open session
-  → submit task capture session
+  → submit task capturing session
   → close session
 request end
 ...
-task bắt đầu và dùng session đã đóng
+task starts and uses the already-closed session
 ```
 
-**Dependency sống ngắn bị giữ bởi đối tượng sống lâu** không chỉ xuất hiện trong field. Một `Runnable`, `CompletableFuture` hoặc callback được lưu để chạy sau cũng có thể giữ tham chiếu **vượt quá scope**.
+**Short-lived dependencies held by long-lived objects** do not appear only in fields. A `Runnable`, `CompletableFuture`, or callback queued to run later can also hold a reference **beyond its valid scope**.
 
-### 11.1. Đừng giữ mutable request context trong callback
+### 11.1. Do Not Capture Mutable Request Contexts in Callbacks
 
-Một cách sửa thông dụng:
+A common fix:
 
-1. Sao chép **dữ liệu tối thiểu, bất biến, cần thiết** từ request (ví dụ ID hoặc một command DTO immutable).
-2. Truyền dữ liệu ấy sang task, **không chuyển session/transaction đã mở**.
-3. Task dùng factory hợp lệ để mở resource trong scope của **chính task**.
-4. Task xử lý, sau đó đóng resource trong `try-with-resources`.
-5. Tách riêng chính sách lỗi, retry, idempotency và giới hạn số task theo yêu cầu sản phẩm.
+1. Copy the **minimal, immutable, necessary data** from the request (such as an ID or immutable command DTO).
+2. Pass that data to the task, **never passing the opened session/transaction**.
+3. Have the task use an appropriate factory to open resources inside the **task's own scope**.
+4. Have the task process work and close resources in `try-with-resources`.
+5. Address error policies, retries, idempotency, and concurrency limits per product requirements.
 
-Không nên mặc định `ThreadLocal` hay request context của HTTP server tự được chuyển sang executor. Thread pool tái sử dụng thread; context có thể không tồn tại hoặc là context cũ nếu ứng dụng quản lý sai.
+Do not assume `ThreadLocal` or an HTTP server's request context automatically transfers to an executor. Thread pools reuse threads; context may be absent or left over from an earlier request if mismanaged.
 
-### 11.2. Cancellation cần được thiết kế riêng
+### 11.2. Cancellation Must Be Designed Explicitly
 
-`CompletableFuture.cancel(...)` không bảo đảm mọi tác vụ bên trong đã ngừng ngay và mọi resource đã được đóng. Nếu tác vụ có I/O, phải có chính sách timeout, hủy hợp tác (*cooperative cancellation*) và cleanup ở nơi thật sự sở hữu resource.
+`CompletableFuture.cancel(...)` does not guarantee that in-flight inner operations stop immediately or all resources close. If a task performs I/O, it needs timeouts, cooperative cancellation, and cleanup where the resource is actually owned.
 
-Trong phép thử của bài, executor trì hoãn giúp **chứng minh được** use-after-close mà không cần dựa vào timing. Với hệ thống thật còn cần kiểm tra đường lỗi, shutdown và các thao tác đang chạy đồng thời.
+In this lesson's test, a deferred executor **proves** use-after-close deterministically without relying on timing. Real systems also need tests for failure paths, shutdown, and concurrent operations.
 
-## 12. Khi lỗi gắn với database transaction hoặc EntityManager
+## 12. When the Bug Involves Database Transactions or EntityManager
 
-Những trường hợp thường dễ mắc captive dependency:
+Situations prone to captive dependencies:
 
-- Inject một **database connection** của một transaction vào singleton rồi tái sử dụng qua request khác.
-- Giữ **EntityManager/session** cụ thể trong service sống lâu, sau khi transaction gốc kết thúc.
-- Cache một **request-scoped repository** có transaction context bên trong vào biến static.
-- Mở transaction tại handler rồi submit một task giữ nguyên transaction/session sang thread khác.
+- Injecting a single-transaction **database connection** into a singleton and reusing it across requests.
+- Holding a concrete **EntityManager/session** inside a long-lived service after the original transaction ends.
+- Caching a **request-scoped repository** carrying transaction context in a static variable.
+- Opening a transaction in a handler and submitting a task that passes the same transaction/session to another thread.
 
-Không phải mọi repository object đều short-lived. Một adapter repository **stateless**, được thiết kế để dùng chung một connection pool thread-safe, có thể sống dài. Cần phân biệt:
+Not every repository object is short-lived. A **stateless** repository adapter designed around a thread-safe connection pool can be long-lived. Distinguish:
 
-| Đối tượng | Phạm vi thường gặp | Điều phải xác minh |
+| Object | Typical Scope | What to Verify |
 | --- | --- | --- |
-| `DataSource` hoặc pool quản lý kết nối | Ứng dụng | Thread safety, owner, shutdown |
-| Repository stateless dùng pool | Có thể là application scope | Không giữ connection/transaction request trong field |
-| Connection mượn từ pool | Một operation/transaction | Đóng hoặc trả về pool đúng lúc |
-| EntityManager/session cụ thể | Transaction/request tùy framework | Không truy cập sau khi đóng, không chia sẻ sai thread |
-| Transaction context | Một transaction | Commit/rollback và tài nguyên thuộc đúng scope |
-| Factory tạo session | Có thể sống lâu | Sản phẩm tạo đúng scope, cleanup khi lỗi |
+| `DataSource` or connection pool | Application | Thread safety, owner, shutdown |
+| Stateless repository using a pool | Can be application scope | Holds no per-request connection/transaction in fields |
+| Connection borrowed from pool | One operation/transaction | Closed or returned to pool promptly |
+| Concrete EntityManager/session | Transaction/request depending on framework | Never used after close, never shared across threads |
+| Transaction context | One transaction | Commit/rollback and resources stay scoped properly |
+| Session-creating factory | Can be long-lived | Produced instances get right scope, cleanup on failure |
 
-Các scope trên **không phải luật áp dụng đồng loạt** cho mọi framework. Ví dụ, một proxy quản lý `EntityManager` có thể được inject ở scope dài nhưng chuyển lời gọi đến entity manager thích hợp theo transaction hiện tại. Phải xem cơ chế container cụ thể và kiểm chứng luồng thực thi.
+These scopes **are not uniform rules across all frameworks**. For example, a managed `EntityManager` proxy can be injected into a long-lived scope while routing calls to the current transaction's entity manager. Check the specific container mechanism and verify execution flow.
 
-## 13. Cách thực hành sửa một bug có sẵn trong dự án
+## 13. Practical Workflow for Fixing an Existing Project Bug
 
-Nếu nhận được bug “request đầu tiên chạy, request thứ hai báo session closed”, có thể đi theo trình tự:
+If you receive a bug report saying "first request works, second request says session closed," follow this sequence:
 
-1. **Thu thập triệu chứng**: request nào mở session, request nào dùng nó, thời điểm đóng và loại lỗi. Không log secret hoặc dữ liệu nhạy cảm không cần thiết.
-2. **Xác định nơi giữ tham chiếu**: constructor field, singleton, cache, closure của task hay service locator.
-3. **Vẽ graph và timeline**: đánh dấu instance nào sống dài, instance nào được tạo/đóng theo request.
-4. **Viết test tái hiện hai request**: đóng request A rồi gọi request B; kiểm tra use-after-close hoặc sai request ID.
-5. **Xác định owner mong muốn**: task tự sở hữu resource mới, hay request handler sở hữu resource cho nhiều bước?
-6. **Thay cạnh dependency sai**: inject factory/provider sống đủ lâu hoặc truyền dependency ngắn hạn qua phương thức trong scope hợp lệ.
-7. **Kiểm chứng contract factory**: tạo đúng số instance, đúng identity, đúng request và không trả resource đã đóng.
-8. **Kiểm chứng cleanup khi lỗi**: ép thao tác ghi/lưu ném lỗi, xác minh `close` trong phạm vi phù hợp.
-9. **Kiểm chứng async/concurrency** nếu ứng dụng có task chạy sau hoặc nhiều request song song.
-10. **Kiểm tra lại composition root/container**: không còn binding nào lén tạo session tại bootstrap rồi tái sử dụng; các profile thật và test dùng wiring thích hợp.
+1. **Gather symptoms:** which request opened the session, which used it, when it closed, and the exact failure. Avoid logging secrets or sensitive data unnecessarily.
+2. **Locate where references are held:** constructor fields, singletons, caches, task closures, or service locators.
+3. **Draw the graph and timeline:** mark which instances are long-lived and which are opened/closed per request.
+4. **Write a two-request reproduction test:** close request A, then invoke request B; check for use-after-close or wrong request ID.
+5. **Identify the intended owner:** should the task own a fresh resource, or does a request handler own one resource across multiple steps?
+6. **Replace the bad dependency edge:** inject a sufficiently long-lived factory/provider or pass the short-lived dependency via method parameters inside a valid scope.
+7. **Verify the factory contract:** creates the right count of instances, right identity, right request ID, and never returns closed resources.
+8. **Verify cleanup on errors:** force writes/saves to throw, assert `close` executes within the right scope.
+9. **Verify async/concurrency** if the app queues background tasks or runs parallel requests.
+10. **Audit the composition root/container:** ensure no binding quietly creates a session at bootstrap and reuses it; real and test profiles use proper wiring.
 
-### Bảng bằng chứng trước/sau khi sửa
+### Before/After Evidence Table
 
-| Tiêu chí | Trước | Sau |
+| Criterion | Before | After |
 | --- | --- | --- |
-| Field của service sống lâu | Giữ `AuditSession A` | Giữ `AuditSessionFactory` hoặc không giữ session |
-| Request B ghi audit | Dùng A hoặc ném lỗi | Dùng session B |
-| Identity giữa request A/B | Cùng session nếu bị capture | Khác session theo hợp đồng |
-| Thời điểm mở | Bootstrap/request A | Khi scope A hoặc B bắt đầu |
-| Thời điểm đóng | Có thể trước khi B dùng | Sau khi từng scope dùng xong |
-| Lỗi ghi | Có nguy cơ rò hoặc sai owner | Đóng bằng `try-with-resources` |
-| Khả năng unit test | Dễ phụ thuộc vào session cũ | Dễ fake factory hoặc session theo scope |
+| Long-lived service field | Holds `AuditSession A` | Holds `AuditSessionFactory` or no session |
+| Request B audit write | Uses A or throws | Uses session B |
+| Identity across A/B | Same session when captured | Separate sessions per contract |
+| Open timing | Bootstrap / request A | When scope A or B starts |
+| Close timing | Potentially before B uses it | After each scope finishes |
+| Write failure | Risk of leak or wrong owner | Closed via `try-with-resources` |
+| Unit testability | Coupled to stale session | Easy to fake factory or scoped session |
 
-Mục tiêu là sửa **quan hệ lifetime**, chứ không chỉ thêm `if (!closed)` hay tăng tuổi thọ session vô hạn.
+The goal is fixing the **lifetime relationship**, not merely adding `if (!closed)` or keeping sessions alive forever.
 
-## 14. Những cách sửa sai thường gặp
+## 14. Common Bad Fixes
 
-### 14.1. Không đóng session nữa
+### 14.1. Stop Closing the Session
 
-Bỏ `close()` có thể khiến lỗi “already closed” biến mất tạm thời, nhưng lại tạo **rò rỉ tài nguyên** và lẫn ngữ cảnh giữa các request. Với transaction, cách này còn có thể giữ khóa hoặc trạng thái không nhất quán.
+Removing `close()` can make "already closed" disappear temporarily, yet creates **resource leaks** and cross-request context pollution. With transactions, it can also hold locks or inconsistent state.
 
-### 14.2. Mỗi lần lỗi thì tạo lại session ngay trong singleton
+### 14.2. Recreate the Session Inside the Singleton Whenever It Errors
 
-Một cách chữa cháy như “nếu đã đóng thì `new Session()`” trong service có thể làm service biết chi tiết hạ tầng, race khi nhiều request đồng thời và thay đổi session giữa chừng mà không có owner rõ.
+A Band-Aid like "if closed then `new Session()`" inside the service couples it to infrastructure details, races under concurrent requests, and swaps sessions mid-flight with no clear owner.
 
-Nếu cần tạo theo thao tác, hãy inject **factory có hợp đồng** rồi quản lý session trong scope rõ ràng.
+If per-operation creation is needed, inject a **contracted factory** and manage the session within an explicit scope.
 
-### 14.3. Dùng singleton giả để chứa context hiện tại
+### 14.3. Using a Fake Singleton Holding the Current Context
 
-Một singleton có field mutable `currentRequestId` hoặc `currentTransaction` bị cập nhật theo mỗi request có thể gây race và dữ liệu lẫn nhau, ngay cả khi nó không chứa session đã đóng. Không nên thay captive dependency bằng **global mutable state**.
+A singleton with a mutable `currentRequestId` or `currentTransaction` field updated per request causes races and data corruption, even if it no longer holds a closed session. Never replace a captive dependency with **global mutable state**.
 
-### 14.4. Đóng cả ở handler lẫn service
+### 14.4. Closing in Both the Handler and the Service
 
-Hai nơi cùng nhận mình là owner sẽ dẫn đến đóng lặp hoặc đóng sớm. Phải chọn **một owner** theo hợp đồng: service sở hữu resource do nó mở, hoặc handler sở hữu resource mà nó truyền cho service mượn.
+Two places both claiming ownership leads to double-closing or premature closing. Choose **one owner** per contract: either the service owns resources it opens, or the handler owns resources it lends to the service.
 
-### 14.5. Dùng provider nhưng provider cache sai scope
+### 14.5. Using a Provider That Caches at the Wrong Scope
 
-Một provider trả cùng một session mãi mãi không sửa được lỗi. Kiểm thử cần khẳng định sản phẩm của `open` theo scope, không chỉ kiểm tra constructor đã nhận một interface tên `Factory`.
+A provider returning the same session forever fixes nothing. Tests must assert `open`'s output per scope, not merely that the constructor received an interface named `Factory`.
 
-### 14.6. Chỉ chạy một request trong test
+### 14.6. Running Only One Request in Tests
 
-Một request thành công thường không đủ phát hiện captive dependency. Hãy kiểm thử **A → đóng A → B**, một trường hợp **không đóng A nhưng B ghi nhầm context**, và đường lỗi/async.
+One happy-path request rarely exposes captive dependencies. Always test **A → close A → B**, a case **without closing A where B writes into the wrong context**, and error/async paths.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài 1 — Tái hiện:** chạy `CaptiveDependencyDemo`, mô tả vì sao dòng `bad.record("B-work")` ném ngoại lệ. Kiểm tra field nào khiến service vẫn giữ session A.
+**Exercise 1 — Reproduce:** run `CaptiveDependencyDemo` and explain why `bad.record("B-work")` throws. Inspect which field keeps the service holding session A.
 
-**Bài 2 — Không đóng nhưng vẫn sai:** trong `testOldSessionCanMisattributeDataWhenNotClosed`, đổi `"B-work"` thành `"payment-approved"`. Vì sao log dưới request A vẫn sai dù không có exception?
+**Exercise 2 — Unclosed yet still broken:** in `testOldSessionCanMisattributeDataWhenNotClosed`, change `"B-work"` to `"payment-approved"`. Why is logging under request A still wrong even with no exception?
 
-**Bài 3 — Sửa factory:** thay `GoodLongLivedAuditService` bằng một phiên bản tự tạo `new RecordingAuditSession` trong method. Phân tích tại sao cách này làm service phụ thuộc implementation/định dạng trace và ownership khó quản lý hơn so với inject `AuditSessionFactory`.
+**Exercise 3 — Factory fix:** replace `GoodLongLivedAuditService` with a version that calls `new RecordingAuditSession` directly in its method. Analyze why that couples the service to implementation/trace formatting and complicates ownership compared to injecting `AuditSessionFactory`.
 
-**Bài 4 — Hai bước chung một scope:** dùng `RequestHandler` mở một session, rồi gọi `ScopedAuditService.record` hai lần. Xác minh chỉ có **một open và một close**, cùng request ID, đúng thứ tự. Vì sao dùng `GoodLongLivedAuditService.recordForRequest` hai lần không cho kết quả tương đương về identity?
+**Exercise 4 — Two steps sharing one scope:** use `RequestHandler` to open one session and call `ScopedAuditService.record` twice. Verify there is **only one open and one close**, with the same request ID, in the right order. Why does calling `GoodLongLivedAuditService.recordForRequest` twice not produce equivalent identity?
 
-**Bài 5 — Factory sai contract:** viết `AuditSessionFactory` trả cùng một `RecordingAuditSession` cho hai lần `open`. Kiểm thử hai request. Khi nào bị đóng trùng? Khi nào request B bị gắn nhầm ID?
+**Exercise 5 — Contract-breaking factory:** write an `AuditSessionFactory` returning the same `RecordingAuditSession` across two `open` calls. Test two requests. When does double-closing occur? When does request B get the wrong ID?
 
-**Bài 6 — Lỗi ghi:** cho `RecordingAuditSession.append("FAIL")` ném ngoại lệ. Đảm bảo `closeCalls == 1` và sự kiện `close` xuất hiện sau `append` trong trace.
+**Exercise 6 — Write failure:** make `RecordingAuditSession.append("FAIL")` throw. Confirm `closeCalls == 1` and that `close` appears after `append` in the trace.
 
-**Bài 7 — Async:** đổi test `testAsyncTaskOpensItsOwnScope` để tác vụ giữ session đã mở sẵn. Dùng executor trì hoãn để minh họa resource bị đóng trước khi task chạy. Sau đó chỉ giữ `idSnapshot` và mở session bên trong task.
+**Exercise 7 — Async:** modify `testAsyncTaskOpensItsOwnScope` so the task captures an already-opened session. Use the deferred executor to demonstrate the resource closing before the task runs. Then revert to capturing only `idSnapshot` and opening the session inside the task.
 
-**Bài 8 — Scope container:** giả sử một singleton được inject một request-scoped proxy. Giải thích vì sao so sánh `==` trên proxy không đủ kiểm chứng identity target. Đề xuất test trên hai request có scope hợp lệ để xác minh target không bị chia sẻ ngoài ý muốn.
+**Exercise 8 — Container scope:** suppose a singleton is injected with a request-scoped proxy. Explain why comparing `==` on the proxy is insufficient to verify target identity. Propose a test across two active request scopes confirming targets are not inadvertently shared.
 
-**Bài 9 — Review production:** trong một web service, repository singleton có field `Connection connection` được lấy từ pool khi khởi động. Đánh giá rủi ro và đề xuất dùng DataSource/pool sống dài cùng việc lấy/trả connection theo transaction. Nêu nơi đóng pool lúc shutdown.
+**Exercise 9 — Production review:** in a web service, a singleton repository holds a `Connection connection` field acquired from a pool at startup. Evaluate the risks and propose using a long-lived DataSource/pool while acquiring/returning connections per transaction. State where the pool closes on shutdown.
 
-## 16. Checklist trước khi kết luận đã sửa xong
+## 16. Checklist Before Concluding the Fix Is Complete
 
-- [ ] Service sống lâu không còn giữ **trực tiếp** session/context ngắn hạn ngoài contract.
-- [ ] Có thể chỉ ra owner tạo và đóng từng resource.
-- [ ] Các request khác nhau có instance/session đúng identity theo thiết kế.
-- [ ] Session không còn bị sử dụng sau khi đóng.
-- [ ] Lỗi trong thao tác vẫn dẫn đến cleanup thích hợp.
-- [ ] Nếu nhiều bước cần chung transaction, scope của chúng được giữ nguyên.
-- [ ] Factory/provider không âm thầm cache session sai scope.
-- [ ] Không đưa mutable request context vào singleton để thay thế.
-- [ ] Tác vụ bất đồng bộ không giữ session của scope đã kết thúc.
-- [ ] Test sử dụng ít nhất hai request và một đường lỗi.
-- [ ] Thread safety của factory/resource dùng chung được đánh giá khi có concurrency.
-- [ ] Nếu dùng DI container/proxy, đã kiểm tra target scope và hành vi khi không có request context.
+- [ ] Long-lived services no longer **directly** retain short-lived sessions/contexts outside contract.
+- [ ] You can point to the owner that creates and closes each resource.
+- [ ] Different requests receive instances/sessions with the designed identity.
+- [ ] Sessions are no longer used after closing.
+- [ ] Operation failures still trigger proper cleanup.
+- [ ] When multiple steps must share a transaction, their shared scope is preserved.
+- [ ] Factories/providers do not silently cache sessions at the wrong scope.
+- [ ] Mutable request context has not been placed into singletons as a workaround.
+- [ ] Async tasks do not capture sessions from ended scopes.
+- [ ] Tests cover at least two requests and one failure path.
+- [ ] Thread safety of shared factories/resources is evaluated when concurrency exists.
+- [ ] If using a DI container/proxy, target scope and out-of-scope behavior are tested.
 
-Danh sách này dùng để review và kiểm thử **một bug cụ thể**, không bắt buộc thêm một interface hoặc factory mới cho mọi đối tượng nhỏ không giữ tài nguyên.
+This checklist is for reviewing and testing **this specific bug**, not a mandate to add interfaces or factories for small non-resource objects.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**Cốt lõi của captive dependency là một tham chiếu sống lâu giữ dependency chỉ hợp lệ trong scope ngắn hơn.** Constructor injection không tự giải quyết việc này; nó chỉ giúp ta nhìn rõ object nào đang được cấp ở đâu.
+**The essence of captive dependency is a long-lived reference holding a dependency valid only in a shorter scope.** Constructor injection alone does not solve it; it simply makes it visible which object is supplied where.
 
-Hai cách sửa phổ biến là **inject factory/provider sống đủ lâu rồi tạo–đóng resource theo từng thao tác**, hoặc **để request/operation scope sở hữu resource và truyền tạm vào service qua method injection**. Chọn cách nào dựa trên yêu cầu chia sẻ transaction, ownership và thời gian sống của tác vụ.
+Two common fixes are **injecting a sufficiently long-lived factory/provider to open and close resources per operation**, or **having the request/operation scope own the resource and lend it to services via method injection**. Which to choose depends on transaction sharing, ownership, and task lifetime requirements.
 
-Composition root quyết định cách lắp ghép, còn Java thuần với fake ghi nhận `open → use → close`, kiểm tra identity và executor trì hoãn đủ để chứng minh bug và xác minh cách sửa. Khi dùng DI container, scope và proxy có thể tự động hóa việc chọn target nhưng **không thay thế trách nhiệm hiểu vòng đời, tránh lẫn ngữ cảnh và đóng tài nguyên đúng nơi**.
+The composition root determines wiring, while plain Java using `open → use → close` recording fakes, identity checks, and a deferred executor is enough to prove the bug and verify the fix. When using a DI container, scopes and proxies can automate target selection, but **never replace understanding lifetimes, preventing context leaks, and closing resources at the right boundary**.

@@ -1,63 +1,63 @@
-# Phân phối công việc kiểm thử và kiểm soát cạnh tranh tài nguyên
+# Distributing Test Work and Controlling Resource Contention
 
-Khi một dự án Java có nhiều unit test và integration test, chạy tất cả tuần tự có thể làm pipeline kéo dài. Build tool và test framework cho phép phân phối công việc qua nhiều tiến trình, thread hoặc CI agent để tận dụng CPU và rút ngắn thời gian. Tuy nhiên, tăng mức song song cũng làm nhiều bài kiểm thử truy cập cùng lúc vào database, cổng mạng, file, service hoặc trạng thái dùng chung.
+When a Java project has many unit tests and integration tests, running everything sequentially can stretch out the pipeline. Build tools and test frameworks allow distributing work across multiple processes, threads, or CI agents to utilize CPU capacity and shorten execution time. However, raising parallelism also causes multiple tests to access databases, network ports, files, services, or shared state concurrently.
 
-Nếu không kiểm soát những tài nguyên đó, test có thể tranh chấp, ghi đè dữ liệu, chiếm cùng một port, vượt giới hạn connection hoặc thất bại ngẫu nhiên. Một cấu hình song song tốt cần giải quyết đồng thời hai việc:
+Without controlling those resources, tests can contend, overwrite data, bind the same port, exhaust connection pools, or fail intermittently. A sound parallel setup must solve two problems simultaneously:
 
-1. **Phân phối công việc hợp lý:** chia test thành các đơn vị có thể chạy đồng thời và cân bằng thời gian giữa worker.
-2. **Bảo đảm cô lập tài nguyên:** mỗi test có dữ liệu và tài nguyên riêng, hoặc có cơ chế đồng bộ khi buộc phải chia sẻ.
+1. **Sensible work distribution:** splitting tests into concurrently runnable units and balancing durations across workers.
+2. **Resource isolation:** giving each test its own data and resources, or synchronizing when sharing is unavoidable.
 
-Không phải cứ tăng số thread hoặc fork là build nhanh hơn. Mục tiêu là tăng throughput trong giới hạn CPU, bộ nhớ, I/O và dịch vụ bên ngoài, đồng thời giữ test độc lập và kết quả ổn định.
+Simply increasing threads or forks does not automatically speed up builds. The goal is maximizing throughput within CPU, memory, I/O, and external service limits while keeping tests independent and results stable.
 
-## 1. Các cấp độ song song trong quy trình kiểm thử
+## 1. Levels of Parallelism in the Testing Workflow
 
-Một build Java có thể chạy đồng thời ở nhiều cấp độ. Cần phân biệt chúng vì mỗi cấp có phạm vi chia sẻ trạng thái và cách cấu hình khác nhau.
+A Java build can execute concurrently at several levels. Distinguish them because each level has a different state-sharing scope and configuration mechanism.
 
-| Cấp độ | Đơn vị được chạy đồng thời | Cơ chế thường gặp | Trạng thái được chia sẻ |
+| Level | Concurrent Unit | Common Mechanisms | Shared State |
 |---|---|---|---|
-| Multi-project build | Module/subproject | Gradle parallel project execution, Maven reactor threads | Có thể chia sẻ daemon, filesystem và dịch vụ ngoài |
-| Task-level | Task build độc lập | Gradle task graph/worker leases | Có thể dùng chung output hoặc tài nguyên ngoài nếu cấu hình sai |
-| Test process/fork | Nhóm test trong các JVM riêng | Gradle maxParallelForks, Maven Surefire forkCount | Không chia sẻ static memory, nhưng vẫn chia sẻ DB/port/file/service |
-| Test engine/thread | Class hoặc method test trong cùng JVM | JUnit Jupiter parallel execution, TestNG/JUnit 4 | Chia sẻ static state, singleton và heap của JVM |
-| CI sharding | Nhóm test trên nhiều runner/agent | Test matrix, test splitting, shard assignment | Có thể chia sẻ database, account, queue hoặc endpoint bên ngoài |
+| Multi-project build | Modules/subprojects | Gradle parallel project execution, Maven reactor threads | May share daemon, filesystem, and external services |
+| Task-level | Independent build tasks | Gradle task graph / worker leases | May share outputs or external resources if misconfigured |
+| Test process/fork | Test groups in separate JVMs | Gradle `maxParallelForks`, Maven Surefire `forkCount` | Does not share static memory, yet still shares DB/ports/files/services |
+| Test engine/thread | Test classes or methods in the same JVM | JUnit Jupiter parallel execution, TestNG/JUnit 4 | Shares static state, singletons, and JVM heap |
+| CI sharding | Test groups across multiple runners/agents | Test matrix, test splitting, shard assignment | May share external databases, accounts, queues, or endpoints |
 
-Các cấp này có thể được kết hợp. Ví dụ, CI chạy hai shard, mỗi shard build nhiều module song song, mỗi module tạo hai test JVM, và mỗi JVM cho JUnit chạy nhiều class đồng thời. Nếu không tính tổng mức đồng thời, số worker thực tế có thể vượt xa dự kiến.
+These levels can stack. For example, CI runs two shards, each shard builds multiple modules in parallel, each module spawns two test JVMs, and each JVM runs JUnit classes concurrently. Without calculating total concurrency, active workers can far exceed expectations.
 
-### 1.1. Song song hóa build không đồng nghĩa song song hóa test
+### 1.1. Build Parallelism Is Not Test Parallelism
 
-Gradle có thể chạy các task hoặc subproject độc lập đồng thời, nhưng điều đó không tự bật parallel execution bên trong JUnit. Ngược lại, JUnit có thể chạy method test song song trong một JVM dù build chỉ có một task test.
+Gradle can execute independent tasks or subprojects concurrently, yet that does not automatically enable parallel execution inside JUnit. Conversely, JUnit can run test methods in parallel inside a single JVM even when the build has only one test task.
 
-Maven có thể chạy nhiều module trong reactor bằng tùy chọn T, còn Surefire/Failsafe có thể tạo fork JVM để chạy test. Hai cơ chế này khác nhau và có thể nhân mức đồng thời lên.
+Maven can build multiple reactor modules via `-T`, while Surefire/Failsafe can fork JVMs to run tests. These mechanisms are distinct and multiply overall concurrency.
 
-### 1.2. Process isolation và thread concurrency
+### 1.2. Process Isolation vs. Thread Concurrency
 
-Nhiều test JVM tạo ra sự cô lập tốt hơn cho static state, system properties và classloader. Mỗi JVM có heap riêng. Tuy vậy, các tiến trình vẫn dùng chung database, filesystem, cổng mạng và quota của dịch vụ.
+Multiple test JVMs provide stronger isolation for static state, system properties, and classloaders. Each JVM has its own heap. Still, processes share databases, filesystems, network ports, and external service quotas.
 
-Nhiều thread trong cùng JVM tiết kiệm chi phí tạo process nhưng test phải an toàn khi chạy đồng thời. Chúng có thể truy cập cùng singleton, static field, cache trong bộ nhớ, system properties và các object mutable.
+Multiple threads within one JVM save process creation overhead, provided tests are thread-safe. They can access the same singletons, static fields, in-memory caches, system properties, and mutable objects.
 
-## 2. Chọn đơn vị phân phối công việc
+## 2. Choosing the Unit of Work Distribution
 
-Không phải mọi test đều phù hợp với cùng một cấp song song.
+Not all tests suit the same level of parallelism.
 
-| Loại kiểm thử | Đặc điểm | Cách phân phối thường phù hợp |
+| Test Type | Characteristics | Typically Suitable Distribution |
 |---|---|---|
-| Unit test thuần, không trạng thái dùng chung | Nhanh, ít I/O, độc lập | Chạy nhiều class/method song song |
-| Unit test dùng static/global state | Có thể ảnh hưởng test khác | Cô lập JVM hoặc chạy tuần tự/khóa có chọn lọc |
-| Test truy cập database | Tốn connection và dùng dữ liệu ngoài JVM | Schema/database riêng hoặc dữ liệu namespace riêng; giới hạn worker |
-| Test khởi chạy server | Tốn RAM, port và thời gian khởi động | Fork có giới hạn, port động, môi trường riêng |
-| Test gọi API bên ngoài | Có quota, rate limit và độ trễ mạng | Mock/sandbox, giới hạn concurrency |
-| Test nặng CPU | Có thể tận dụng nhiều core | Chọn số worker theo CPU và bộ nhớ |
-| Test nặng I/O | Có thể bị nghẽn disk/network | Đo throughput, tránh tăng worker quá mức |
+| Pure unit tests without shared state | Fast, low I/O, independent | Run many classes/methods in parallel |
+| Unit tests using static/global state | Can affect other tests | Isolate JVMs or run sequentially/under selective locks |
+| Database-backed tests | Consume connections and external state | Dedicated schema/database or namespaced data; limit workers |
+| Tests starting servers | Consume RAM, ports, and startup time | Capped forks, dynamic ports, isolated environments |
+| Tests calling external APIs | Subject to quotas, rate limits, and network latency | Mocks/sandboxes, concurrency limits |
+| CPU-heavy tests | Can leverage multiple cores | Size workers to CPU and memory |
+| I/O-heavy tests | Can bottleneck on disk/network | Measure throughput; avoid excessive workers |
 
-Một nhóm test độc lập và nhẹ có thể chạy đồng thời mạnh. Một nhóm test dùng chung database production-like hoặc một service có quota thấp cần giới hạn và cô lập cẩn thận.
+A suite of lightweight, independent unit tests can run highly concurrently. A suite sharing a production-like database or a low-quota service needs strict bounds and isolation.
 
-## 3. Gradle: phân phối test qua nhiều JVM
+## 3. Gradle: Distributing Tests Across Multiple JVMs
 
-Với Java Plugin, task test thuộc loại Test. Gradle thường chạy test trong một JVM worker riêng. Mặc định maxParallelForks là 1, nên các class test của task được phân phối qua một worker process.
+With the Java Plugin, the `test` task has type `Test`. Gradle typically executes tests in a separate worker JVM. By default `maxParallelForks` is `1`, so test classes in the task are distributed through one worker process.
 
-### 3.1. Cấu hình maxParallelForks
+### 3.1. Configuring `maxParallelForks`
 
-Trong build.gradle.kts:
+In `build.gradle.kts`:
 
 ~~~kotlin
 tasks.test {
@@ -65,9 +65,9 @@ tasks.test {
 }
 ~~~
 
-Giá trị 2 cho phép task test sử dụng tối đa hai test worker JVM đồng thời. Gradle phân phối các class test qua các worker này. Mỗi worker có heap và trạng thái static riêng.
+A value of `2` allows the `test` task to use up to two concurrent worker JVMs. Gradle distributes test classes across these workers. Each worker has its own heap and static state.
 
-Có thể dùng giới hạn worker của máy làm tham chiếu:
+You can reference the machine's processor count as a guide:
 
 ~~~kotlin
 tasks.test {
@@ -77,11 +77,11 @@ tasks.test {
 }
 ~~~
 
-Đây chỉ là điểm bắt đầu. Số processor nhìn thấy không cho biết đầy đủ bộ nhớ, quota container, database connection limit hoặc mức tiêu thụ của từng test. Không nên đặt worker bằng toàn bộ số core nếu mỗi test JVM cần nhiều RAM hoặc gọi service có giới hạn thấp.
+This is only a starting point. Visible processor count does not reflect memory, container quotas, database connection limits, or per-test consumption. Do not match worker count to all cores if each test JVM needs heavy RAM or hits a tightly limited service.
 
-### 3.2. Giới hạn tài nguyên của test JVM
+### 3.2. Resource Limits on Test JVMs
 
-Có thể giới hạn heap cho mỗi worker:
+You can cap heap per worker:
 
 ~~~kotlin
 tasks.test {
@@ -91,13 +91,13 @@ tasks.test {
 }
 ~~~
 
-Nếu mỗi worker được phép dùng tối đa 1 GB heap và có hai worker, riêng test JVM có thể cần khoảng 2 GB heap, chưa tính Gradle daemon, metaspace, thread stack, native memory và hệ điều hành.
+If each worker is allowed up to 1 GB heap and two workers run, test JVMs alone can require around 2 GB heap before accounting for the Gradle daemon, metaspace, thread stacks, native memory, and the OS.
 
-Nếu đặt heap quá thấp, test có thể gặp OutOfMemoryError hoặc GC liên tục. Nếu đặt quá cao và tăng nhiều worker, runner có thể hết RAM hoặc bị hệ điều hành/container kill.
+Setting heap too low triggers `OutOfMemoryError` or constant GC. Setting it too high while increasing workers can exhaust runner RAM or get processes killed by the OS/container.
 
-### 3.3. forkEvery: tái tạo worker sau một số class
+### 3.3. `forkEvery`: Recycling Workers After N Classes
 
-Gradle có thuộc tính forkEvery, xác định số test class được chạy trong một test process trước khi process đó bị thay thế. Giá trị mặc định 0 nghĩa là không tự động fork lại theo số class trong suốt task.
+Gradle provides `forkEvery`, specifying how many test classes execute in one test process before that process is replaced. The default `0` disables automatic re-forking by class count during the task.
 
 ~~~kotlin
 tasks.test {
@@ -106,48 +106,48 @@ tasks.test {
 }
 ~~~
 
-Ví dụ trên yêu cầu mỗi worker được tái tạo sau khoảng 100 test class. Điều này có thể giúp hạn chế ảnh hưởng của memory leak hoặc trạng thái tích lũy trong test process. Đổi lại, tạo JVM mới tốn thời gian khởi động và làm giảm lợi ích tái sử dụng process.
+This example asks Gradle to recycle each worker after roughly 100 test classes. This limits the impact of memory leaks or accumulated state across test processes, at the cost of JVM startup overhead and reduced process reuse.
 
-Không dùng forkEvery bằng 1 như cách sửa mặc định cho test không cô lập. Nó chỉ che một số vấn đề về trạng thái trong process; database, port và file dùng chung vẫn có thể xung đột.
+Do not set `forkEvery` to `1` as a blanket fix for unisolated tests. It only masks certain in-process state issues; shared databases, ports, and files can still collide.
 
-### 3.4. Giới hạn worker toàn build
+### 3.4. Build-Wide Worker Limits
 
-Gradle có thể giới hạn số worker lease được dùng đồng thời:
+Gradle can cap concurrent worker leases:
 
 ~~~bash
 ./gradlew test --max-workers=4
 ~~~
 
-Hoặc cấu hình trong gradle.properties:
+Or configure in `gradle.properties`:
 
 ~~~properties
 org.gradle.workers.max=4
 ~~~
 
-Giới hạn này áp dụng ở phạm vi build và ảnh hưởng đến việc lập lịch task/worker. Nó giúp tránh một build chiếm toàn bộ tài nguyên máy. Các task test còn có maxParallelForks; cần cân nhắc cả hai thay vì chỉ nhìn một giá trị.
+This limit applies build-wide and governs task/worker scheduling. It prevents a single build from monopolizing machine resources. Test tasks also have `maxParallelForks`; consider both settings rather than looking at one in isolation.
 
-### 3.5. Song song hóa nhiều subproject
+### 3.5. Parallelizing Across Subprojects
 
-Với multi-project build, Gradle có thể thực thi các project/task độc lập song song:
+In multi-project builds, Gradle can execute independent projects/tasks concurrently:
 
 ~~~properties
 org.gradle.parallel=true
 org.gradle.workers.max=4
 ~~~
 
-Hoặc bật bằng tham số:
+Or via flags:
 
 ~~~bash
 ./gradlew build --parallel --max-workers=4
 ~~~
 
---parallel cho phép Gradle chạy task của các project độc lập đồng thời. Nó không tự động bật JUnit parallel execution. Nếu nhiều subproject đều có task test và mỗi task lại mở nhiều fork, tổng tải có thể tăng nhanh; hãy giới hạn worker toàn build và đo tài nguyên.
+`--parallel` lets Gradle run tasks from independent projects concurrently. It does not automatically enable JUnit parallel execution. When multiple subprojects run test tasks and each opens multiple forks, total load climbs rapidly; cap build-wide workers and measure resources.
 
-## 4. Gradle: song song hóa test bên trong một JVM
+## 4. Gradle: Parallelizing Tests Inside One JVM
 
-maxParallelForks tạo nhiều JVM. Nếu muốn JUnit Jupiter chạy class hoặc method song song bên trong mỗi JVM, cần bật parallel execution của JUnit Platform.
+`maxParallelForks` creates multiple JVMs. To make JUnit Jupiter run classes or methods in parallel inside each JVM, enable JUnit Platform parallel execution.
 
-Một cách rõ ràng là tạo file src/test/resources/junit-platform.properties:
+A clean way is creating `src/test/resources/junit-platform.properties`:
 
 ~~~properties
 junit.jupiter.execution.parallel.enabled = true
@@ -157,16 +157,16 @@ junit.jupiter.execution.parallel.config.strategy = fixed
 junit.jupiter.execution.parallel.config.fixed.parallelism = 4
 ~~~
 
-Với cấu hình này:
+With this configuration:
 
-- JUnit bật khả năng thực thi song song;
-- các method trong một class mặc định chạy cùng thread;
-- các class test có thể chạy đồng thời;
-- parallelism mong muốn được đặt là 4 cho engine.
+- JUnit enables parallel execution;
+- methods inside one class default to the same thread;
+- test classes can run concurrently;
+- desired parallelism is fixed at `4` for the engine.
 
-Đây là điểm khởi đầu thận trọng: class độc lập được phân phối song song, còn các method trong cùng class giữ thứ tự tuần tự theo luồng thực thi thông thường. Chỉ chuyển method sang concurrent khi fixture và trạng thái của chúng an toàn khi chạy đồng thời.
+This is a conservative starting point: independent classes execute in parallel while methods within a class stay sequential on the usual execution thread. Switch methods to `concurrent` only when their fixtures and state are concurrency-safe.
 
-Có thể cấu hình qua Gradle:
+This can also be configured through Gradle:
 
 ~~~kotlin
 tasks.test {
@@ -194,42 +194,42 @@ tasks.test {
 }
 ~~~
 
-Chọn một nơi quản lý cấu hình để tránh cùng một property bị đặt khác nhau giữa file junit-platform.properties, Gradle task và CI.
+Pick one place to manage configuration so the same property is not set differently across `junit-platform.properties`, Gradle tasks, and CI.
 
-### 4.1. Chọn chiến lược parallelism
+### 4.1. Choosing a Parallelism Strategy
 
-JUnit Jupiter hỗ trợ các chiến lược cấu hình như:
+JUnit Jupiter supports configuration strategies such as:
 
-| Strategy | Ý nghĩa |
+| Strategy | Meaning |
 |---|---|
-| dynamic | Tính parallelism dựa trên số processor và dynamic factor |
-| fixed | Dùng một con số parallelism được chỉ định |
-| custom | Dùng implementation cấu hình riêng |
+| `dynamic` | Computes parallelism from processor count and a dynamic factor |
+| `fixed` | Uses a specified fixed parallelism number |
+| `custom` | Uses a custom configuration implementation |
 
-Với môi trường CI có quota CPU/RAM rõ ràng, fixed parallelism thường dễ dự đoán. Dynamic strategy tiện khi môi trường thay đổi, nhưng cần hiểu cách JUnit xác định số processor mà JVM nhìn thấy.
+In CI environments with explicit CPU/RAM quotas, `fixed` parallelism is usually more predictable. The `dynamic` strategy is convenient across varying machines, provided you understand how JUnit detects processors visible to the JVM.
 
-### 4.2. Cho phép method chạy song song
+### 4.2. Allowing Methods to Run in Parallel
 
-Nếu các method trong cùng class thực sự độc lập, có thể đặt:
+If methods within the same class are truly independent, you can set:
 
 ~~~properties
 junit.jupiter.execution.parallel.mode.default = concurrent
 junit.jupiter.execution.parallel.mode.classes.default = concurrent
 ~~~
 
-Khi đó cả class và method có thể được thực thi đồng thời theo mô hình của JUnit. Trước khi bật, kiểm tra:
+Both classes and methods can then run concurrently under JUnit's model. Before enabling, verify:
 
-- mỗi test có fixture riêng không;
-- test có thay đổi static field hoặc system property không;
-- các method có dùng chung instance/resource không;
-- dữ liệu database có tách biệt không;
-- test có phụ thuộc thứ tự hoặc trạng thái của method trước không.
+- each test gets its own fixture;
+- tests do not mutate static fields or system properties;
+- methods do not share mutable instances/resources;
+- database data is isolated;
+- tests do not depend on ordering or state left by an earlier method.
 
-Nếu chưa chắc, hãy bắt đầu bằng song song hóa class, sau đó bật method-level concurrency cho những nhóm đã được thiết kế để độc lập.
+If unsure, start with class-level parallelism, then enable method-level concurrency selectively on groups designed for independence.
 
-### 4.3. Dùng @Execution để chọn phạm vi
+### 4.3. Using `@Execution` to Select Scope
 
-Có thể đánh dấu class hoặc method bằng @Execution:
+You can annotate classes or methods with `@Execution`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -240,30 +240,30 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 class IndependentCalculationTest {
     @Test
     void calculatesFirstCase() {
-        // Test không dùng trạng thái mutable chung.
+        // Test uses no shared mutable state.
     }
 
     @Test
     void calculatesSecondCase() {
-        // Test độc lập với test còn lại.
+        // Test is independent of other tests.
     }
 }
 ~~~
 
-Annotation này hữu ích khi chỉ một số nhóm test được phép chạy đồng thời. Tuy nhiên, annotation không tự làm cho code thread-safe. Test vẫn phải được thiết kế để không tranh chấp dữ liệu.
+This annotation is helpful when only certain test groups are permitted to run concurrently. However, the annotation does not make code thread-safe. Tests must still be designed without data contention.
 
-## 5. Maven: phân phối test bằng Surefire và Failsafe
+## 5. Maven: Distributing Tests with Surefire and Failsafe
 
-Maven thường dùng:
+Maven typically uses:
 
-- **Maven Surefire Plugin** để chạy unit test trong phase test;
-- **Maven Failsafe Plugin** để chạy integration test qua các phase integration-test và verify.
+- **Maven Surefire Plugin** for unit tests during the `test` phase;
+- **Maven Failsafe Plugin** for integration tests across the `integration-test` and `verify` phases.
 
-Hai plugin có cấu hình fork/process riêng. Nếu dùng JUnit Jupiter, cấu hình song song bên trong engine nên được quản lý qua JUnit Platform properties; không nhầm forkCount với số thread trong JUnit.
+Both plugins have their own fork/process settings. When using JUnit Jupiter, engine-level concurrency should be managed via JUnit Platform properties; do not confuse `forkCount` with JUnit thread count.
 
-### 5.1. Dùng forkCount
+### 5.1. Using `forkCount`
 
-Ví dụ Maven Surefire:
+Maven Surefire example:
 
 ~~~xml
 <plugin>
@@ -278,21 +278,21 @@ Ví dụ Maven Surefire:
 </plugin>
 ~~~
 
-forkCount xác định số JVM test có thể chạy đồng thời cho module. reuseForks=true cho phép tái sử dụng forked JVM để chạy nhiều test class, giảm chi phí khởi động. argLine truyền JVM options cho process test.
+`forkCount` sets how many test JVMs can run concurrently for the module. `reuseForks=true` reuses forked JVMs across multiple test classes, cutting startup overhead. `argLine` passes JVM options to test processes.
 
-Nếu dùng forkCount là 1C, Surefire có thể tính số fork dựa trên số CPU core mà JVM nhìn thấy. Cách này không tự tính RAM, database connection hoặc quota service; nên đo trong CI trước khi dùng.
+If `forkCount` is set to `1C`, Surefire computes forks from the CPU cores visible to the JVM. This does not account for RAM, database connections, or service quotas; benchmark in CI before adopting it.
 
-### 5.2. reuseForks và isolation
+### 5.2. `reuseForks` and Isolation
 
-Với reuseForks=true, nhiều class test chạy trong cùng một JVM fork. Static state hoặc system properties do test để lại có thể ảnh hưởng class chạy sau nếu không được reset.
+With `reuseForks=true`, multiple test classes share one forked JVM. Static state or system properties left behind by one test can affect later classes if not reset.
 
-Với reuseForks=false, Surefire tạo process mới theo cách thực thi test class, tăng isolation process nhưng tốn thời gian khởi động và bộ nhớ. Cấu hình này không giải quyết xung đột database hoặc port vì các process vẫn chia sẻ hệ thống bên ngoài.
+With `reuseForks=false`, Surefire creates fresh processes per test class execution, increasing process isolation at higher startup and memory cost. This setting does not resolve database or port conflicts since processes still share external systems.
 
-Đừng dùng reuseForks=false để che test phụ thuộc thứ tự. Hãy sửa test để thiết lập và dọn trạng thái đúng cách; chỉ chọn process isolation khi nó có lợi ích được xác định rõ.
+Do not set `reuseForks=false` to hide order-dependent tests. Fix tests to initialize and clean up state properly; choose process isolation only when it provides a clearly defined benefit.
 
-### 5.3. JUnit Jupiter parallel execution trong Maven
+### 5.3. JUnit Jupiter Parallel Execution in Maven
 
-Đặt file src/test/resources/junit-platform.properties:
+Place `src/test/resources/junit-platform.properties`:
 
 ~~~properties
 junit.jupiter.execution.parallel.enabled = true
@@ -302,13 +302,13 @@ junit.jupiter.execution.parallel.config.strategy = fixed
 junit.jupiter.execution.parallel.config.fixed.parallelism = 4
 ~~~
 
-Surefire cần phiên bản hỗ trợ JUnit Platform và dependency test phù hợp. File properties được đưa vào test runtime classpath, nên JUnit Jupiter đọc cấu hình khi khởi chạy engine.
+Surefire requires a version supporting JUnit Platform and matching test dependencies. The properties file is placed on the test runtime classpath, so JUnit Jupiter reads it when starting the engine.
 
-Nếu Surefire tạo hai fork JVM và mỗi JVM có JUnit parallelism là bốn, tổng số luồng thực thi test có thể cao hơn bốn. Cần tính cả fork và engine concurrency.
+If Surefire spawns two forked JVMs and each has JUnit parallelism of four, total test execution threads can exceed four. Account for both forks and engine concurrency.
 
-### 5.4. Parallel modes cho JUnit 4 hoặc TestNG
+### 5.4. Parallel Modes for JUnit 4 or TestNG
 
-Surefire có các cấu hình parallel, threadCount và các tùy chọn liên quan cho những provider/framework hỗ trợ mô hình này. Ví dụ khái niệm:
+Surefire provides `parallel`, `threadCount`, and related options for providers/frameworks supporting that model. Conceptual example:
 
 ~~~xml
 <configuration>
@@ -317,11 +317,11 @@ Surefire có các cấu hình parallel, threadCount và các tùy chọn liên q
 </configuration>
 ~~~
 
-Ý nghĩa cụ thể phụ thuộc test provider và framework. Không áp dụng cấu hình này như thể nó điều khiển JUnit Jupiter giống cách JUnit Platform properties làm. Với JUnit 5, hãy cấu hình parallel execution trong JUnit Jupiter engine.
+Exact semantics depend on the test provider and framework. Do not apply these options expecting them to control JUnit Jupiter the way JUnit Platform properties do. For JUnit 5, configure parallel execution in the JUnit Jupiter engine.
 
-### 5.5. Parallel integration test với Failsafe
+### 5.5. Parallel Integration Tests with Failsafe
 
-Failsafe có cấu hình fork tương tự Surefire:
+Failsafe shares similar fork configuration with Surefire:
 
 ~~~xml
 <plugin>
@@ -343,47 +343,47 @@ Failsafe có cấu hình fork tương tự Surefire:
 </plugin>
 ~~~
 
-Integration test thường sử dụng nhiều tài nguyên ngoài JVM hơn unit test. Trước khi tăng fork, hãy xác định số database instance/schema, port, container và external service có thể hỗ trợ.
+Integration tests usually consume more external resources than unit tests. Before raising forks, verify how many database instances/schemas, ports, containers, and external services can be supported.
 
-## 6. Maven: song song hóa nhiều module
+## 6. Maven: Parallelizing Multiple Modules
 
-Maven reactor có thể build các module độc lập song song bằng tùy chọn T:
+The Maven reactor can build independent modules concurrently with `-T`:
 
 ~~~bash
 ./mvnw -T 4 verify
 ~~~
 
-Hoặc dùng số core:
+Or relative to core count:
 
 ~~~bash
 ./mvnw -T 1C verify
 ~~~
 
-Maven vẫn phải tôn trọng quan hệ dependency giữa các module. Module phụ thuộc module khác cần chờ module dependency hoàn tất theo reactor graph.
+Maven still obeys inter-module dependency relationships. Modules depending on another module wait until the dependency finishes per the reactor graph.
 
-### 6.1. Kết hợp reactor parallelism và Surefire forks
+### 6.1. Combining Reactor Parallelism and Surefire Forks
 
-Giả sử Maven chạy bốn module đồng thời và mỗi module có forkCount bằng 2. Về lý thuyết, có thể có tới khoảng tám test JVM cùng lúc, chưa tính thread parallelism bên trong mỗi JVM.
+Suppose Maven runs four modules concurrently and each module has `forkCount` set to `2`. In theory, up to around eight test JVMs can run simultaneously, before counting thread parallelism inside each JVM.
 
-Nếu mỗi JVM có JUnit parallelism bốn, số test thread tiềm năng có thể tăng hơn nữa. Đây là lý do không nên đặt mọi cấp độ bằng số CPU core một cách độc lập.
+If each JVM also uses JUnit parallelism of four, potential test threads multiply even further. That is why every level should not be set independently to the CPU core count.
 
-### 6.2. Xác định giới hạn toàn pipeline
+### 6.2. Setting Pipeline-Wide Limits
 
-Khi cần giữ tổng tải thấp, có thể:
+To keep total load bounded, you can:
 
-- giảm T để ít module build đồng thời;
-- giảm forkCount cho integration test nặng;
-- giới hạn JUnit parallelism;
-- tách unit test nhanh và integration test cần service;
-- chia job CI theo nhóm test thay vì tăng mọi loại concurrency.
+- lower `-T` so fewer modules build simultaneously;
+- lower `forkCount` for heavy integration tests;
+- cap JUnit parallelism;
+- separate fast unit tests from service-dependent integration tests;
+- split CI jobs by test group rather than maxing out every concurrency layer.
 
-Một module có thể build song song với module khác nhưng vẫn chạy test tuần tự nếu test dùng chung môi trường.
+One module can compile concurrently with another while still running tests sequentially if tests share an environment.
 
-## 7. Phân phối test trên nhiều CI agent (sharding)
+## 7. Distributing Tests Across Multiple CI Agents (Sharding)
 
-Khi một test suite quá lớn cho một runner, CI có thể chia danh sách test thành nhiều shard. Mỗi shard chạy trên một agent hoặc job độc lập.
+When a test suite grows too large for a single runner, CI can split the test list into shards. Each shard runs on an independent agent or job.
 
-Ví dụ:
+Example:
 
 ~~~text
 All tests
@@ -393,127 +393,127 @@ All tests
 └── Shard 4: unit tests T-Z
 ~~~
 
-Sharding có thể giảm wall-clock time vì nhiều máy làm việc đồng thời. Nhưng các shard phải dùng phân hoạch ổn định và không bỏ sót hoặc chạy trùng test ngoài chủ đích.
+Sharding cuts wall-clock time because multiple machines work simultaneously. However, shards must use deterministic partitioning without silently dropping or unintentionally duplicating tests.
 
-### 7.1. Chia theo package hoặc class
+### 7.1. Splitting by Package or Class
 
-Cách đơn giản là chia danh sách class theo package, tên hoặc nhóm test. Cách này dễ cấu hình nhưng có thể mất cân bằng nếu một package chứa vài integration test rất lâu.
+A simple approach splits classes by package, name, or test group. This is easy to configure, yet can become imbalanced if one package holds a few very slow integration tests.
 
-Gradle có thể chọn test bằng filter:
+Gradle can select tests via filters:
 
 ~~~bash
 ./gradlew test --tests "com.example.unit.*"
 ~~~
 
-Maven Surefire có thể chọn class cụ thể:
+Maven Surefire can select specific classes:
 
 ~~~bash
 ./mvnw test -Dtest=PriceCalculatorTest,OrderMapperTest
 ~~~
 
-Trong CI, mỗi shard nhận tập filter khác nhau. Cần xác nhận filter của framework/build plugin hoạt động theo đúng pattern đã chọn.
+In CI, each shard receives a distinct filter set. Verify that framework/plugin filters match the chosen patterns accurately.
 
-### 7.2. Chia theo thời lượng lịch sử
+### 7.2. Splitting by Historical Duration
 
-Nếu CI lưu thời gian chạy của từng test class, có thể chia nhóm sao cho tổng thời lượng các shard gần bằng nhau. Đây thường là cách cân bằng tốt hơn chia đều số class vì test có thời lượng rất khác nhau.
+If CI records per-test-class durations, groups can be balanced so total shard durations are roughly equal. This usually balances far better than equal class counts because test durations vary widely.
 
-Một thuật toán đơn giản:
+A simple algorithm:
 
-1. sắp xếp test class theo thời lượng giảm dần;
-2. lần lượt đưa class tiếp theo vào shard đang có tổng thời gian thấp nhất;
-3. ghi danh sách test của mỗi shard thành artifact/configuration;
-4. chạy từng shard và hợp nhất báo cáo.
+1. sort test classes in descending order of duration;
+2. assign the next class to whichever shard currently has the lowest total duration;
+3. record each shard's test list as an artifact/configuration;
+4. execute each shard and merge reports.
 
-Thời lượng lịch sử cần được cập nhật định kỳ vì test thay đổi theo thời gian.
+Historical durations must be refreshed periodically as tests evolve.
 
-### 7.3. Không dùng thứ tự test để phân shard
+### 7.3. Never Shard by Non-Deterministic Test Discovery Order
 
-Không nên chia test bằng cách dựa vào thứ tự phát hiện không ổn định của filesystem hoặc thứ tự ngẫu nhiên. Hãy tạo danh sách test có thứ tự xác định và lưu lại shard assignment trong log để tái hiện lỗi.
+Do not split tests based on unstable filesystem discovery order or randomness. Generate a deterministic test list and log shard assignments so failures remain reproducible.
 
-### 7.4. Báo cáo và test failure
+### 7.4. Reporting and Test Failures
 
-Mỗi shard cần xuất report riêng, tránh ghi đè vào cùng một thư mục output. CI có thể thu thập và hợp nhất JUnit XML reports sau khi tất cả shard hoàn thành.
+Each shard should write reports separately to avoid overwriting the same output directory. CI can collect and merge JUnit XML reports once all shards finish.
 
-Khi một shard thất bại, log cần nêu:
+When a shard fails, logs should state:
 
-- shard ID và tổng số shard;
-- danh sách test class đã chạy;
-- commit và build parameters;
-- thời gian từng test;
+- shard ID and total shard count;
+- list of test classes executed;
+- commit and build parameters;
+- per-test durations;
 - environment/worker identity;
-- test bị fail, skipped hoặc retry.
+- failed, skipped, or retried tests.
 
-## 8. Cạnh tranh tài nguyên là gì?
+## 8. What Is Resource Contention?
 
-Cạnh tranh tài nguyên xảy ra khi nhiều test hoặc worker cùng sử dụng một tài nguyên có giới hạn hoặc có trạng thái mutable.
+Resource contention occurs when multiple tests or workers concurrently use a bounded or mutable resource.
 
-Các nhóm thường gặp:
+Common categories:
 
-| Tài nguyên | Biểu hiện cạnh tranh | Hậu quả |
+| Resource | Contention Symptoms | Consequences |
 |---|---|---|
-| CPU | Nhiều test nặng CPU chạy cùng lúc | Context switching, thời gian chạy tăng |
-| RAM/heap | Nhiều JVM hoặc container lớn cùng chạy | GC nhiều, OOM, process bị kill |
-| Database connections | Nhiều test mở connection cùng lúc | Pool cạn, timeout, server quá tải |
-| Database data | Test cùng sửa một row/table/schema | Kết quả phụ thuộc thứ tự, dữ liệu bị ghi đè |
-| Network ports | Nhiều test bind cùng port cố định | BindException, test fail ngẫu nhiên |
-| Filesystem | Nhiều test ghi cùng file/thư mục | File bị ghi đè hoặc đọc dữ liệu dở dang |
-| Queue/topic | Test consume cùng message stream | Test khác mất message hoặc nhận nhầm message |
-| External API | Nhiều request đồng thời | Rate limit, quota hoặc chi phí tăng |
-| Shared account | Test cùng đổi mật khẩu/trạng thái account | Test ảnh hưởng lẫn nhau |
-| Locks | Nhiều worker chờ cùng lock | Bottleneck, deadlock hoặc timeout |
+| CPU | Many CPU-heavy tests running simultaneously | Context switching, rising runtimes |
+| RAM/heap | Multiple large JVMs or containers running together | Heavy GC, OOMs, killed processes |
+| Database connections | Many tests opening connections concurrently | Pool exhaustion, timeouts, overloaded server |
+| Database data | Tests modifying the same rows/tables/schemas | Order-dependent results, overwritten data |
+| Network ports | Tests binding the same fixed port | `BindException`, intermittent test failures |
+| Filesystem | Tests writing the same files/directories | Overwritten files or reading partial writes |
+| Queues/topics | Tests consuming from the same message stream | Stolen messages or wrong-test deliveries |
+| External APIs | Many concurrent requests | Rate limits, quota exhaustion, or higher costs |
+| Shared accounts | Tests mutating the same account's password/state | Tests interfere with each other |
+| Locks | Workers waiting on the same lock | Bottlenecks, deadlocks, or timeouts |
 
-Tăng concurrency có thể làm thời gian chờ tài nguyên lớn hơn thời gian xử lý hữu ích. Vì vậy, hiệu năng phải được đo ở mức toàn hệ thống, không chỉ số worker.
+Excessive concurrency can make resource wait time exceed useful execution time. Thus, performance must be measured system-wide, not merely by worker count.
 
-## 9. Cô lập tài nguyên trước khi dùng lock
+## 9. Isolate Resources Before Reaching for Locks
 
-Chiến lược tốt nhất thường là tạo tài nguyên riêng cho từng test hoặc từng worker. Khi không thể cô lập, mới dùng lock để tuần tự hóa phần cần thiết.
+The best strategy is usually giving each test or worker its own dedicated resources. Reach for locks to serialize access only when isolation is impossible.
 
-### 9.1. Database: schema hoặc namespace riêng
+### 9.1. Databases: Dedicated Schemas or Namespaces
 
-Nếu mọi test cùng dùng bảng orders và xóa dữ liệu trước khi chạy, hai test song song có thể xóa dữ liệu của nhau.
+If every test uses the `orders` table and deletes rows before running, two parallel tests can wipe out each other's data.
 
-Các cách cô lập:
+Isolation techniques:
 
-- tạo database riêng cho từng CI shard;
-- tạo schema riêng cho từng test class hoặc worker;
-- dùng tenant/test ID riêng cho mỗi test;
-- thêm khóa namespace vào dữ liệu;
-- dùng transaction rollback khi mọi thao tác nằm trong cùng transaction và không có side effect ngoài transaction;
-- reset database bằng fixture được kiểm soát.
+- create a dedicated database per CI shard;
+- create a dedicated schema per test class or worker;
+- use a unique tenant/test ID per test;
+- add a namespace key to test data;
+- use transaction rollback when all operations stay within one transaction without out-of-band side effects;
+- reset databases using controlled fixtures.
 
-Ví dụ namespace:
+Namespace example:
 
 ~~~java
 String testNamespace = "test-" + UUID.randomUUID();
 ~~~
 
-Mỗi test chỉ đọc/ghi dữ liệu có namespace của nó và cleanup đúng namespace đó. UUID ngẫu nhiên ở đây dùng để cô lập dữ liệu test; nếu giá trị được ghi vào artifact build thì lại là một nguồn không deterministic.
+Each test reads/writes only data under its own namespace and cleans up that namespace. Here a random UUID isolates test data; if written into build artifacts, randomness would instead introduce non-determinism.
 
-### 9.2. Connection pool
+### 9.2. Connection Pools
 
-Nếu mỗi test mở một connection và có 20 test chạy cùng lúc, database cần chịu được ít nhất số connection tương ứng cộng các connection của ứng dụng và công cụ khác. Nếu pool chỉ cho 10 connection, test có thể chờ hoặc timeout.
+If each test opens a connection and 20 tests run simultaneously, the database must handle at least that many connections plus connections for the application and other tools. If the pool allows only 10 connections, tests will queue or time out.
 
-Hãy tính tổng connection từ:
+Sum total connections from:
 
-- số test JVM;
-- số thread test trong mỗi JVM;
-- số connection tối đa mỗi test có thể giữ;
-- connection của app/server fixture;
-- connection của migration hoặc setup task.
+- number of test JVMs;
+- test threads per JVM;
+- max connections each test can hold;
+- app/server fixture connections;
+- migration or setup task connections.
 
-Không nhất thiết mỗi test thread cần connection riêng nếu test dùng chung pool có giới hạn, nhưng cần tránh giữ connection lâu trong lúc chờ network hoặc assertion.
+Every test thread does not necessarily need a dedicated connection if tests share a bounded pool, provided tests do not hold connections open while waiting on networks or assertions.
 
-### 9.3. Port mạng động
+### 9.3. Dynamic Network Ports
 
-Không hardcode một port như 8080 cho mọi test server. Hai test chạy đồng thời có thể cùng bind port và một test thất bại.
+Never hardcode a port like `8080` across test servers. Two concurrent tests can bind the same port and one will fail.
 
-Ưu tiên cho server bind port 0 để hệ điều hành cấp port khả dụng, sau đó đọc port thực tế từ server đã khởi động. Nếu framework test có cơ chế random port, dùng cơ chế đó.
+Prefer binding port `0` so the OS allocates an available port, then read the assigned port from the started server. If the test framework provides a random-port mechanism, use it.
 
-Tránh mô hình tìm port trống bằng cách mở socket tạm, đóng nó rồi mới khởi động server ở port đó; một process khác có thể chiếm port trong khoảng thời gian giữa hai thao tác.
+Avoid checking for a free port by opening a temporary socket, closing it, and starting the server on that port; another process can claim the port in the gap between those two steps.
 
-### 9.4. Thư mục tạm riêng
+### 9.4. Dedicated Temporary Directories
 
-Mỗi test nên dùng thư mục tạm riêng. Với JUnit Jupiter:
+Each test should use its own temporary directory. With JUnit Jupiter:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -525,33 +525,33 @@ class FileExportTest {
     @Test
     void writesExportIntoItsOwnDirectory(@TempDir Path tempDir) {
         Path output = tempDir.resolve("export.csv");
-        // Test chỉ ghi file trong tempDir được cấp riêng.
+        // Test writes only inside its dedicated tempDir.
     }
 }
 ~~~
 
-Không dùng một đường dẫn cố định như build/test-output/result.csv cho nhiều test chạy đồng thời. Nếu phải dùng thư mục chung, cần tên file duy nhất và cleanup có kiểm soát.
+Never write to a fixed path like `build/test-output/result.csv` across concurrent tests. If a shared directory is unavoidable, use unique filenames and controlled cleanup.
 
-### 9.5. Queue, topic và external API
+### 9.5. Queues, Topics, and External APIs
 
-Tạo queue/topic riêng hoặc gắn correlation ID/namespace cho message test. Test chỉ consume message thuộc lượt của mình.
+Create dedicated queues/topics or tag test messages with correlation IDs/namespaces. Tests consume only messages matching their run.
 
-Với external API, ưu tiên mock hoặc sandbox. Nếu cần gọi endpoint thật, giới hạn concurrency theo quota, dùng account/test data riêng và có cơ chế retry có kiểm soát. Không để nhiều test cùng thay đổi trạng thái một account dùng chung.
+For external APIs, prefer mocks or sandboxes. When calling real endpoints, cap concurrency within quotas, use isolated accounts/test data, and implement controlled retries. Never let multiple tests mutate the state of a shared account simultaneously.
 
-## 10. Chia sẻ trạng thái trong cùng JVM
+## 10. Sharing State Within the Same JVM
 
-Test chạy bằng nhiều thread trong cùng process có thể truy cập chung:
+Tests running on multiple threads in one process share:
 
 - static fields;
-- singleton;
-- cache trong bộ nhớ;
+- singletons;
+- in-memory caches;
 - system properties;
 - default locale/timezone;
 - default security context;
-- shared mock hoặc fixture;
-- mutable object được tạo trong BeforeAll.
+- shared mocks or fixtures;
+- mutable objects created in `BeforeAll`.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 class CounterTest {
@@ -560,30 +560,30 @@ class CounterTest {
     @Test
     void incrementsCounter() {
         counter++;
-        // Assertion phụ thuộc test khác có chạy trước hay không.
+        // Assertion depends on whether another test ran earlier.
     }
 }
 ~~~
 
-Kết quả phụ thuộc lịch thực thi thread. Cách tốt hơn là tạo trạng thái riêng trong từng test hoặc dùng object thread-safe nếu chia sẻ là yêu cầu thực sự.
+Results depend on thread scheduling. A cleaner approach creates per-test state or uses thread-safe objects when sharing is genuinely required.
 
-### 10.1. Không phụ thuộc thứ tự test
+### 10.1. Do Not Depend on Test Execution Order
 
-Mỗi test phải tự chuẩn bị dữ liệu và không dựa vào test trước đó. Thứ tự test có thể thay đổi khi parallel execution, test filtering hoặc CI sharding được bật.
+Every test must prepare its own data without relying on an earlier test. Execution order can shift when parallel execution, test filtering, or CI sharding is enabled.
 
-Nếu test B chỉ thành công sau test A, hai test đang có dependency ẩn. Hãy chuyển setup chung thành fixture rõ ràng hoặc hợp nhất thành một scenario có chủ đích.
+If test B passes only after test A, the two tests share a hidden dependency. Move shared setup into an explicit fixture or merge them into one deliberate scenario.
 
-### 10.2. Reset trạng thái toàn cục
+### 10.2. Resetting Global State
 
-Nếu test thay đổi system properties, default locale, timezone hoặc singleton state, cần khôi phục giá trị trong finally/teardown ngay cả khi assertion thất bại.
+If a test modifies system properties, default locale, timezone, or singleton state, restore original values in `finally`/teardown even if assertions fail.
 
-Ví dụ:
+Example:
 
 ~~~java
 String previous = System.getProperty("app.mode");
 try {
     System.setProperty("app.mode", "test");
-    // Thực hiện hành vi cần kiểm tra.
+    // Exercise behavior under test.
 } finally {
     if (previous == null) {
         System.clearProperty("app.mode");
@@ -593,13 +593,13 @@ try {
 }
 ~~~
 
-Nếu nhiều test cùng thay system property, việc lưu/khôi phục riêng từng test vẫn có thể race. Khi đó, dùng resource lock hoặc tránh thay global property trong test chạy đồng thời.
+If multiple tests mutate system properties concurrently, individual save/restore still races. Use a resource lock or avoid mutating global properties in parallel tests.
 
-## 11. JUnit Jupiter: khóa tài nguyên dùng chung
+## 11. JUnit Jupiter: Locking Shared Resources
 
-JUnit Jupiter có @ResourceLock để mô tả test sử dụng tài nguyên được đặt tên. Test khác khai báo cùng resource lock sẽ được điều phối theo chế độ truy cập.
+JUnit Jupiter provides `@ResourceLock` to declare that a test uses a named resource. Other tests declaring the same resource lock are coordinated according to access mode.
 
-Ví dụ khóa system properties:
+Example locking system properties:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -614,28 +614,28 @@ import org.junit.jupiter.api.parallel.Resources;
 class SystemPropertyTest {
     @Test
     void changesOneSystemProperty() {
-        // Thay đổi property và khôi phục sau test.
+        // Modify property and restore after test.
     }
 }
 ~~~
 
-Các test dùng cùng resource lock được JUnit điều phối để tránh chạy đồng thời theo cách xung đột. Có thể dùng tên resource tùy chỉnh cho tài nguyên ứng dụng.
+Tests sharing the same resource lock are scheduled by JUnit to prevent conflicting concurrent execution. Custom resource names can also be used for application resources.
 
-### 11.1. Lock có phạm vi trong test engine
+### 11.1. Locks Are Scoped to the Test Engine
 
-@ResourceLock chỉ điều phối các test mà cùng JUnit engine quản lý trong phạm vi execution tương ứng. Nó không phải distributed lock và không tự đồng bộ:
+`@ResourceLock` coordinates only tests managed by the same JUnit engine within that execution scope. It is not a distributed lock and does not synchronize across:
 
-- hai JVM Surefire/Gradle fork khác nhau;
-- hai Gradle task test riêng biệt;
-- hai Maven module chạy song song;
-- hai CI agent;
-- một test và một ứng dụng bên ngoài.
+- two separate Surefire/Gradle JVM forks;
+- two separate Gradle test tasks;
+- two Maven modules building in parallel;
+- two CI agents;
+- a test and an external application.
 
-Với database hoặc port dùng chung qua nhiều process, cần cô lập bằng namespace/port riêng hoặc dùng lock bên ngoài có phạm vi phù hợp.
+For databases or ports shared across processes, isolate with dedicated namespaces/ports or use an external lock with the appropriate scope.
 
-### 11.2. @Isolated
+### 11.2. `@Isolated`
 
-Nếu một class cần chạy riêng so với các test Jupiter khác trong cùng execution, có thể dùng @Isolated:
+If a class must run separately from other JUnit Jupiter tests in the same execution, use `@Isolated`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -645,31 +645,31 @@ import org.junit.jupiter.api.parallel.Isolated;
 class ChangesGlobalRuntimeStateTest {
     @Test
     void changesGlobalState() {
-        // Test cần chạy cô lập với các test Jupiter khác.
+        // Test must run isolated from other Jupiter tests.
     }
 }
 ~~~
 
-Đây là biện pháp dành cho class có trạng thái toàn cục khó cô lập. Không nên đánh dấu nhiều test class Isolated nếu có thể sửa fixture hoặc resource sharing để chạy song song an toàn.
+This is meant for classes with hard-to-isolate global runtime state. Avoid marking many classes `@Isolated` when fixing fixtures or resource sharing allows safe parallel execution.
 
-### 11.3. @Execution(SAME_THREAD)
+### 11.3. `@Execution(SAME_THREAD)`
 
-Có thể giữ một class hoặc method tuần tự:
+You can keep a class or method sequential:
 
 ~~~java
 @Execution(ExecutionMode.SAME_THREAD)
 class UsesSharedFixtureTest {
-    // Các test trong nhóm được thực thi cùng thread.
+    // Tests in this group run on the same thread.
 }
 ~~~
 
-Tuần tự trong cùng class không bảo vệ tài nguyên trước test ở JVM khác hoặc CI agent. Hãy kết hợp với isolation hoặc lock phù hợp.
+Same-thread execution inside one class does not protect resources against tests in other JVMs or CI agents. Combine with proper isolation or locking.
 
-## 12. Lock, semaphore và giới hạn tài nguyên ở cấp ứng dụng
+## 12. Locks, Semaphores, and Application-Level Resource Caps
 
-Đôi khi test cần dùng một tài nguyên có số lượng giới hạn, ví dụ chỉ có hai license test hoặc một endpoint chỉ cho phép ba request đồng thời. Có thể dùng semaphore hoặc cơ chế giới hạn concurrency ở fixture.
+Sometimes tests need a resource with finite capacity, such as only two test licenses or an endpoint allowing at most three concurrent requests. You can use a semaphore or fixture-level concurrency limiter.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 private static final Semaphore LICENSE_SLOTS = new Semaphore(2);
@@ -677,218 +677,218 @@ private static final Semaphore LICENSE_SLOTS = new Semaphore(2);
 void runLicensedScenario() throws InterruptedException {
     LICENSE_SLOTS.acquire();
     try {
-        // Sử dụng tài nguyên có giới hạn.
+        // Use bounded resource.
     } finally {
         LICENSE_SLOTS.release();
     }
 }
 ~~~
 
-Semaphore trong ví dụ chỉ đồng bộ các thread trong cùng JVM. Nó không giới hạn được nhiều fork hoặc CI agent. Nếu giới hạn nằm ở dịch vụ ngoài, cần cơ chế phân phối slot/lease có phạm vi toàn hệ thống hoặc giới hạn số job ở CI.
+This semaphore synchronizes only threads inside the same JVM. It cannot bound multiple forks or CI agents. When limits exist in an external service, you need a system-wide slot/lease allocator or CI job limits.
 
-### 12.1. Lock càng rộng, throughput càng thấp
+### 12.1. Broader Locks Mean Lower Throughput
 
-Nếu khóa toàn bộ test suite để bảo vệ một file cấu hình, tất cả test sẽ chạy tuần tự dù chỉ một nhóm nhỏ cần file đó. Hãy khóa tài nguyên cụ thể và chỉ trong khoảng thời gian cần thiết.
+Locking the entire test suite to guard one configuration file forces all tests to run sequentially even if only a small group touches that file. Lock only the specific resource and only for the duration required.
 
-### 12.2. Tránh deadlock
+### 12.2. Avoiding Deadlocks
 
-Nếu test cần nhiều lock, tất cả phải lấy theo thứ tự nhất quán. Giữ lock trong khi chờ network, sleep hoặc chờ một task khác có thể làm các worker khác bị chặn. Thiết kế tốt hơn là giữ lock trong thời gian ngắn và giải phóng chắc chắn trong mọi nhánh.
+When tests require multiple locks, acquire them in a consistent global order. Holding locks while waiting on network I/O, sleeps, or other tasks can stall workers. Keep lock hold times short and guarantee release on every path.
 
-## 13. Tính toán mức song song theo ngân sách tài nguyên
+## 13. Calculating Parallelism from a Resource Budget
 
-Số worker nên bị giới hạn bởi tài nguyên khan hiếm nhất, không chỉ số CPU core.
+Worker count should be bounded by the scarcest resource, not CPU core count alone.
 
-Một cách ước lượng:
+An estimation model:
 
 ~~~text
-workers_cpu = số CPU có thể sử dụng
-workers_memory = RAM còn dành cho test / RAM trung bình mỗi test worker
-workers_database = connection budget dành cho test / connection tối đa mỗi worker
+workers_cpu = usable CPU count
+workers_memory = RAM remaining for tests / average RAM per test worker
+workers_database = test connection budget / max connections per worker
 
 workers_target <= min(
     workers_cpu,
     workers_memory,
     workers_database,
-    giới hạn external service
+    external service limit
 )
 ~~~
 
-Đây là mô hình ước lượng, không phải công thức bảo đảm. Cần chừa bộ nhớ cho hệ điều hành, Gradle/Maven process, metaspace, thread stack, native memory và các service chạy cùng runner.
+This is an estimation model, not a guaranteed formula. Reserve memory for the OS, Gradle/Maven processes, metaspace, thread stacks, native memory, and co-located runner services.
 
-### 13.1. Ví dụ tính bộ nhớ
+### 13.1. Memory Calculation Example
 
-Giả sử CI runner có 12 GB RAM khả dụng. Gradle daemon và các service cần khoảng 2 GB; cần chừa thêm 2 GB headroom. Mỗi test JVM có thể dùng tối đa khoảng 1.5 GB.
+Suppose a CI runner has 12 GB usable RAM. The Gradle daemon and services need roughly 2 GB; reserve another 2 GB headroom. Each test JVM uses up to roughly 1.5 GB.
 
-Ngân sách còn cho test JVM:
+Remaining budget for test JVMs:
 
 ~~~text
 12 GB - 2 GB - 2 GB = 8 GB
 8 GB / 1.5 GB ≈ 5 workers
 ~~~
 
-Nếu máy có 8 CPU, giới hạn theo RAM ước lượng là 5 worker, nên bắt đầu thử ở 4 hoặc 5 thay vì 8. Sau đó đo heap thực tế, GC, CPU và thời gian test để điều chỉnh.
+If the machine has 8 CPUs, the RAM-based estimate is 5 workers, so start testing at 4 or 5 rather than 8. Then measure actual heap, GC, CPU, and test duration to tune.
 
-### 13.2. Database và external quota
+### 13.2. Database and External Quotas
 
-Giả sử test database có pool tối đa 30 connection, nhưng 5 connection cần dành cho ứng dụng và migration. Nếu mỗi worker có thể mở tối đa 4 connection, giới hạn lý thuyết là:
+Suppose a test database has a 30-connection max pool, with 5 connections reserved for the app and migrations. If each worker can open up to 4 connections, the theoretical limit is:
 
 ~~~text
 (30 - 5) / 4 = 6 workers
 ~~~
 
-Thực tế nên để headroom vì connection có thể tồn tại ngoài dự tính và các job khác có thể dùng chung database.
+In practice, leave headroom for unexpected connections and concurrent jobs sharing the database.
 
 ### 13.3. Oversubscription
 
-Nếu tổng thread/process lớn hơn tài nguyên máy có thể phục vụ, hệ thống phải chuyển đổi context liên tục, GC tăng, I/O queue dài và các test chờ nhau. Khi đó, tăng worker có thể làm tổng thời gian hoàn thành dài hơn.
+When total threads/processes exceed what machine hardware can serve, the system thrashes on context switching, GC spikes, I/O queues grow, and tests stall waiting on each other. Raising workers beyond that point lengthens total completion time.
 
-## 14. Đo hiệu quả trước và sau khi bật parallel execution
+## 14. Measuring Effectiveness Before and After Enabling Parallel Execution
 
-Đừng đánh giá hiệu quả chỉ bằng việc số worker tăng. Hãy đo:
+Do not judge effectiveness solely by higher worker counts. Measure:
 
-- tổng wall-clock time;
-- thời gian CPU và CPU utilization;
-- peak memory và GC pause;
-- số database connection và thời gian chờ pool;
-- network latency và rate limit;
-- thời gian setup/teardown fixture;
-- số test flaky hoặc retry;
-- thời gian dài nhất của từng shard;
-- mức độ phân bố thời gian giữa các worker.
+- total wall-clock time;
+- CPU time and CPU utilization;
+- peak memory and GC pauses;
+- database connection counts and pool wait times;
+- network latency and rate limits;
+- fixture setup/teardown time;
+- flaky test or retry counts;
+- longest shard duration;
+- duration balance across workers.
 
-Ví dụ bảng đo:
+Example measurement table:
 
-| Cấu hình | Wall time | Peak RAM | CPU trung bình | Test flaky |
+| Configuration | Wall Time | Peak RAM | Avg CPU | Flaky Tests |
 |---|---:|---:|---:|---:|
-| 1 worker | 18 phút | 3 GB | 35% | 0 |
-| 2 workers | 11 phút | 5 GB | 60% | 0 |
-| 4 workers | 8 phút | 9 GB | 85% | 2 |
-| 8 workers | 12 phút | OOM | 95% | 7 |
+| 1 worker | 18 min | 3 GB | 35% | 0 |
+| 2 workers | 11 min | 5 GB | 60% | 0 |
+| 4 workers | 8 min | 9 GB | 85% | 2 |
+| 8 workers | 12 min | OOM | 95% | 7 |
 
-Số liệu trên chỉ là ví dụ minh họa. Nó cho thấy cấu hình nhanh nhất có thể nằm giữa mức tuần tự và mức song song tối đa. Nếu flaky test tăng, đó là tín hiệu cần kiểm tra isolation trước khi tăng tiếp.
+These numbers are illustrative only. They demonstrate that the fastest reliable configuration often sits between sequential and maximum parallelism. Rising flaky tests signal the need to fix isolation before scaling higher.
 
-### 14.1. Tách nhóm test theo đặc tính
+### 14.1. Grouping Tests by Characteristics
 
-Có thể chia pipeline thành:
+You can split pipelines into:
 
-- unit test nhanh, thuần bộ nhớ;
-- unit test dùng filesystem hoặc global state;
-- integration test cần database;
-- test khởi chạy container/service;
-- test end-to-end gọi nhiều hệ thống.
+- fast, pure in-memory unit tests;
+- unit tests touching the filesystem or global state;
+- integration tests needing a database;
+- tests starting containers/services;
+- end-to-end tests spanning multiple systems.
 
-Mỗi nhóm có mức song song khác nhau. Ví dụ, unit test thuần có thể chạy nhiều worker, trong khi test end-to-end có thể chạy ít worker vì mỗi test tạo nhiều service.
+Each group supports different concurrency. Pure unit tests can run with many workers, whereas end-to-end tests may use fewer workers because each test launches multiple services.
 
-## 15. Test flaky khi chạy song song
+## 15. Flaky Tests Under Parallel Execution
 
-Flaky test là test có lúc pass, lúc fail trong cùng điều kiện dự kiến. Parallel execution có thể làm lộ race condition vốn bị che khi chạy tuần tự.
+A flaky test passes sometimes and fails other times under supposedly identical conditions. Parallel execution exposes race conditions previously masked by sequential runs.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- hai test cùng sửa dữ liệu;
-- test dùng port cố định;
-- shared file bị ghi đồng thời;
-- static state không được reset;
-- test phụ thuộc thứ tự;
-- assertion dựa trên sleep hoặc timing;
-- external API rate limit;
-- cleanup chạy quá muộn hoặc không chạy khi fail;
-- test dùng clock thực hoặc random data không được kiểm soát.
+- two tests mutating the same data;
+- tests binding a fixed port;
+- concurrent writes to a shared file;
+- unreset static state;
+- test order dependencies;
+- sleep- or timing-based assertions;
+- external API rate limits;
+- cleanup running too late or skipped on failure;
+- uncontrolled real clocks or random data.
 
-### 15.1. Không chữa flaky test bằng retry vô hạn
+### 15.1. Do Not Fix Flaky Tests with Endless Retries
 
-Retry có thể giúp phân biệt lỗi môi trường tạm thời với lỗi ổn định, nhưng không sửa race condition. Nếu bật retry, cần ghi nhận lần chạy đầu và số lần retry, theo dõi tỷ lệ flaky và có kế hoạch loại bỏ nguyên nhân.
+Retries help distinguish transient infrastructure glitches from deterministic bugs, yet they do not cure race conditions. When enabling retries, record initial failures and retry counts, track flakiness rates, and plan root-cause fixes.
 
-Một test pass sau retry vẫn có thể đang tranh chấp tài nguyên và che giấu lỗi thực tế.
+A test passing on retry may still be contending over resources and hiding real defects.
 
-### 15.2. Tái hiện bằng thay đổi concurrency
+### 15.2. Reproducing by Varying Concurrency
 
-Để chẩn đoán:
+To diagnose:
 
-1. chạy test class riêng lẻ;
-2. chạy nhóm test liên quan cùng nhau;
-3. chạy với một worker;
-4. tăng dần lên hai, bốn worker;
-5. ghi lại seed, shard và worker ID nếu có randomization;
-6. kiểm tra resource dùng chung và thời điểm cleanup.
+1. run the test class alone;
+2. run related test groups together;
+3. run with a single worker;
+4. scale up to two, then four workers;
+5. record seeds, shards, and worker IDs when randomization is used;
+6. inspect shared resources and cleanup timing.
 
-Nếu lỗi chỉ xuất hiện khi chạy đồng thời, hãy tìm shared state hoặc tài nguyên bên ngoài. Không mặc định test runner bị lỗi.
+If failures appear only under concurrency, hunt for shared state or external resources. Do not assume the test runner itself is broken.
 
-## 16. Thiết kế test an toàn khi chạy đồng thời
+## 16. Designing Concurrency-Safe Tests
 
-Một test tốt có setup, hành động, assertion và cleanup rõ ràng. Để chạy song song an toàn:
+A well-structured test has clear setup, action, assertion, and cleanup. To run safely in parallel:
 
-1. Tạo fixture riêng cho mỗi test.
-2. Tránh mutable static state.
-3. Dùng @TempDir hoặc thư mục có namespace.
-4. Dùng port động thay cho port cố định.
-5. Tạo database/schema/tenant riêng hoặc dữ liệu có khóa test.
-6. Không phụ thuộc thứ tự test.
-7. Khôi phục system property, locale, timezone và global state.
-8. Cleanup trong teardown/finally ngay cả khi assertion fail.
-9. Mock external service hoặc giới hạn request theo quota.
-10. Chỉ dùng lock cho tài nguyên không thể cô lập.
-11. Ghi log worker/shard/test ID để truy vết.
-12. Kiểm tra test suite ở concurrency thực tế của CI, không chỉ trên máy cá nhân.
+1. Create an isolated fixture per test.
+2. Avoid mutable static state.
+3. Use `@TempDir` or namespaced directories.
+4. Use dynamic ports instead of fixed ports.
+5. Create isolated databases/schemas/tenants or test-keyed data.
+6. Never rely on test execution order.
+7. Restore system properties, locale, timezone, and global state.
+8. Clean up in teardown/`finally` even when assertions fail.
+9. Mock external services or enforce quota-aware rate limits.
+10. Lock only resources that cannot be isolated.
+11. Log worker/shard/test IDs for traceability.
+12. Verify suites under realistic CI concurrency, not just locally.
 
-## 17. Chẩn đoán sự cố cạnh tranh tài nguyên
+## 17. Diagnosing Resource Contention Incidents
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution Direction |
 |---|---|---|
-| BindException: Address already in use | Nhiều test dùng cùng port | Dùng port động và server lifecycle riêng |
-| Database pool timeout | Quá nhiều test giữ connection | Giảm worker, rút ngắn thời gian giữ connection, tăng pool có kiểm soát |
-| Unique constraint violation ngẫu nhiên | Test dùng chung dữ liệu hoặc ID cố định | Tạo dữ liệu riêng/namespace riêng |
-| File bị ghi đè hoặc thiếu nội dung | Nhiều test ghi cùng path | Dùng temp directory hoặc file name riêng |
-| Test pass riêng nhưng fail trong suite | Shared state, order dependency hoặc race | Kiểm tra static/global state, fixture và lock |
-| OOM khi tăng fork | Tổng heap/native memory vượt RAM | Giảm fork/heap, chia job hoặc tăng runner capacity |
-| CPU gần 100% nhưng build chậm hơn | Oversubscription hoặc contention | Giảm concurrency, đo từng nhóm test |
-| HTTP 429 hoặc quota exceeded | Quá nhiều request ngoài | Mock/sandbox, rate limit hoặc giảm worker |
-| Queue test nhận nhầm message | Consumer dùng chung topic/queue | Tách topic/group hoặc correlation ID |
-| Chỉ CI shard lỗi | Tài nguyên giữa shard dùng chung | Namespace theo shard, tách database/account/port |
-| Test treo hoặc timeout khi chạy song song | Deadlock, lock rộng hoặc resource starvation | Thu thập thread dump, xem lock order và giới hạn worker |
+| `BindException: Address already in use` | Multiple tests use the same port | Switch to dynamic ports and separate server lifecycles |
+| Database pool timeout | Too many tests holding connections | Reduce workers, shorten connection hold times, raise pool carefully |
+| Intermittent unique constraint violation | Shared test data or fixed IDs | Generate isolated data/namespaces |
+| Overwritten or truncated files | Concurrent writes to the same path | Use temp directories or unique filenames |
+| Test passes alone, fails in suite | Shared state, order dependency, or race | Check static/global state, fixtures, and locks |
+| OOM when increasing forks | Total heap/native memory exceeds RAM | Reduce forks/heap, split jobs, or scale runner capacity |
+| CPU near 100% yet build slows down | Oversubscription or contention | Lower concurrency, measure test groups |
+| HTTP 429 or quota exceeded | Too many external requests | Mock/sandbox, rate-limit, or lower workers |
+| Queue test receives wrong message | Consumers share topic/queue | Isolate topics/groups or correlation IDs |
+| Failure occurs only across CI shards | Shared resources across shards | Namespace per shard, isolate DBs/accounts/ports |
+| Tests hang or time out in parallel | Deadlock, coarse locks, or resource starvation | Collect thread dumps, check lock order, cap workers |
 
-### 17.1. Thu thập thread dump khi test bị treo
+### 17.1. Collecting Thread Dumps When Tests Hang
 
-Nếu test JVM bị treo, thread dump có thể cho thấy thread đang chờ lock, connection hoặc I/O. Cách lấy dump phụ thuộc cách build tool khởi chạy JVM và môi trường CI. Có thể dùng công cụ JDK như jcmd hoặc jstack với PID của test process khi có quyền truy cập.
+If a test JVM hangs, thread dumps reveal threads waiting on locks, connections, or I/O. Collection methods depend on how the build tool launches JVMs and the CI environment. You can use JDK tools like `jcmd` or `jstack` against the test process PID when accessible.
 
-Không nên kết luận deadlock chỉ từ việc một test chạy lâu. Xem thread state, stack trace và tài nguyên đang chờ.
+Do not conclude a deadlock solely because a test runs long. Inspect thread states, stack traces, and awaited resources.
 
-### 17.2. Kiểm tra connection và port
+### 17.2. Auditing Connections and Ports
 
-Log fixture nên ghi rõ:
+Fixture logs should record:
 
 - test ID;
 - worker/process ID;
 - database/schema/tenant;
-- port được cấp;
-- thời điểm setup và teardown;
-- số connection mở/đóng.
+- allocated port;
+- setup and teardown timestamps;
+- open/closed connection counts.
 
-Thông tin này giúp xác định hai test có đang sử dụng cùng tài nguyên ngoài dự kiến không.
+This data helps detect whether two tests unexpectedly share the same resource.
 
-## 18. Chiến lược triển khai theo từng bước
+## 18. Incremental Rollout Strategy
 
-Không nên bật toàn bộ concurrency cùng lúc. Một lộ trình an toàn:
+Do not turn on full concurrency everywhere at once. A safe rollout path:
 
-**Bước 1 — Thiết lập baseline.** Chạy suite tuần tự, ghi wall time, flaky rate, memory và nhóm test chậm.
+**Step 1 — Establish a baseline.** Run the suite sequentially; record wall time, flaky rate, memory, and slow test groups.
 
-**Bước 2 — Cô lập test.** Sửa dữ liệu dùng chung, port, file, static state và cleanup trước khi tăng worker.
+**Step 2 — Isolate tests.** Fix shared data, ports, files, static state, and cleanup before raising workers.
 
-**Bước 3 — Song song hóa class độc lập.** Bắt đầu với hai Gradle fork hoặc hai Surefire fork; nếu dùng JUnit Jupiter, cho class chạy concurrent nhưng giữ method cùng class tuần tự.
+**Step 3 — Parallelize independent classes.** Start with two Gradle forks or two Surefire forks; with JUnit Jupiter, enable concurrent classes while keeping methods in the same class sequential.
 
-**Bước 4 — Đo tài nguyên.** Kiểm tra RAM, CPU, DB connections, external quota và test flakiness.
+**Step 4 — Measure resources.** Monitor RAM, CPU, DB connections, external quotas, and test flakiness.
 
-**Bước 5 — Tăng có kiểm soát.** Tăng từng mức và so sánh wall time; dừng khi throughput không tăng hoặc contention tăng.
+**Step 5 — Scale in controlled steps.** Increase incrementally and compare wall times; stop when throughput plateaus or contention rises.
 
-**Bước 6 — Shard test suite nếu cần.** Chia nhóm test trên nhiều CI agent bằng phân hoạch ổn định và cân bằng theo thời lượng.
+**Step 6 — Shard test suites if needed.** Split test groups across CI agents using deterministic, duration-balanced partitioning.
 
-**Bước 7 — Theo dõi liên tục.** Ghi nhận test flaky, thời lượng và tài nguyên sau mỗi thay đổi lớn.
+**Step 7 — Monitor continuously.** Track flaky tests, durations, and resources after major changes.
 
-## 19. Ví dụ cấu hình tổng hợp
+## 19. Comprehensive Configuration Examples
 
-### 19.1. Gradle: giới hạn worker và chạy class song song
+### 19.1. Gradle: Capping Workers and Running Classes in Parallel
 
-build.gradle.kts:
+`build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -898,22 +898,22 @@ plugins {
 tasks.test {
     useJUnitPlatform()
 
-    // Tối đa hai test JVM cho task này.
+    // Up to two test JVMs for this task.
     maxParallelForks = 2
 
-    // Giới hạn heap cho từng test JVM.
+    // Cap heap per test JVM.
     maxHeapSize = "1g"
 }
 ~~~
 
-gradle.properties:
+`gradle.properties`:
 
 ~~~properties
 org.gradle.parallel=true
 org.gradle.workers.max=4
 ~~~
 
-src/test/resources/junit-platform.properties:
+`src/test/resources/junit-platform.properties`:
 
 ~~~properties
 junit.jupiter.execution.parallel.enabled = true
@@ -923,11 +923,11 @@ junit.jupiter.execution.parallel.config.strategy = fixed
 junit.jupiter.execution.parallel.config.fixed.parallelism = 2
 ~~~
 
-Cấu hình này minh họa ba lớp khác nhau: project/task scheduling, test JVM forks và JUnit class concurrency. Tổng tải thực tế còn phụ thuộc số module/task test chạy cùng lúc và cách Gradle lập lịch worker lease. Hãy đo trong CI trước khi tăng các giá trị.
+This configuration illustrates three distinct layers: project/task scheduling, test JVM forks, and JUnit class concurrency. Actual load also depends on how many modules/test tasks run simultaneously and how Gradle schedules worker leases. Measure in CI before increasing these values.
 
-### 19.2. Maven: reactor và Surefire
+### 19.2. Maven: Reactor and Surefire
 
-Lệnh build:
+Build command:
 
 ~~~bash
 ./mvnw -T 2 verify
@@ -948,7 +948,7 @@ Surefire:
 </plugin>
 ~~~
 
-JUnit Platform properties trong src/test/resources/junit-platform.properties:
+JUnit Platform properties in `src/test/resources/junit-platform.properties`:
 
 ~~~properties
 junit.jupiter.execution.parallel.enabled = true
@@ -958,61 +958,61 @@ junit.jupiter.execution.parallel.config.strategy = fixed
 junit.jupiter.execution.parallel.config.fixed.parallelism = 2
 ~~~
 
-Nếu hai module chạy đồng thời, mỗi module có thể tạo hai fork, và mỗi fork có JUnit parallelism hai. Tổng số test execution thread tiềm năng có thể cao hơn nhiều so với hai. Điều chỉnh một lớp tại một thời điểm và cân nhắc giảm fork hoặc bỏ JUnit-level concurrency cho integration test.
+If two modules run concurrently, each may spawn two forks, and each fork has JUnit parallelism of two. Potential test execution threads can be much higher than two. Tune one layer at a time and consider lowering forks or disabling JUnit-level concurrency for integration tests.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-### Bài 1 — Đo Gradle test worker
+### Exercise 1 — Measuring Gradle Test Workers
 
-Tạo project Gradle Java có một nhóm unit test. Chạy mặc định, ghi wall time. Đặt maxParallelForks bằng 2, chạy lại và so sánh thời gian, CPU, RAM. Tiếp tục với bốn worker nếu runner đủ tài nguyên.
+Create a Java Gradle project with a set of unit tests. Run with defaults and record wall time. Set `maxParallelForks` to `2`, re-run, and compare time, CPU, and RAM. Continue to four workers if runner resources allow.
 
-### Bài 2 — Bật JUnit class concurrency
+### Exercise 2 — Enabling JUnit Class Concurrency
 
-Thêm junit-platform.properties với parallel enabled, default same-thread và classes default concurrent. Tạo hai class test độc lập có thời gian chạy đủ dài để quan sát chúng chồng lấp. Ghi nhận thời gian hoàn thành.
+Add `junit-platform.properties` with parallel enabled, default `same_thread`, and classes default `concurrent`. Create two independent test classes long enough to observe overlap. Record total completion time.
 
-### Bài 3 — Phát hiện shared static state
+### Exercise 3 — Detecting Shared Static State
 
-Tạo hai test method cùng thay đổi một static counter. Chạy tuần tự rồi chạy concurrent. Quan sát kết quả không ổn định. Sửa bằng fixture riêng hoặc thiết kế thread-safe phù hợp.
+Create two test methods mutating a shared static counter. Run sequentially, then concurrently. Observe unstable results. Fix using isolated fixtures or proper thread-safe design.
 
-### Bài 4 — Xung đột port
+### Exercise 4 — Port Conflicts
 
-Tạo hai integration test cùng khởi động server trên một port cố định. Chạy đồng thời và quan sát BindException. Chuyển sang port động được cấp bởi server rồi chạy lại.
+Create two integration tests starting servers on a fixed port. Run concurrently and observe `BindException`. Switch to server-assigned dynamic ports and re-run.
 
-### Bài 5 — Cô lập database
+### Exercise 5 — Database Isolation
 
-Tạo hai test cùng thao tác một bảng và cùng xóa dữ liệu. Chạy song song để quan sát lỗi. Sau đó dùng schema hoặc namespace riêng cho mỗi test/worker và so sánh.
+Create two tests modifying the same table and deleting data. Run in parallel to observe failures. Then assign dedicated schemas or namespaces per test/worker and compare.
 
-### Bài 6 — Maven fork và reactor parallelism
+### Exercise 6 — Maven Forks and Reactor Parallelism
 
-Tạo Maven multi-module project. So sánh mvn verify, mvn -T 2 verify, và cấu hình Surefire forkCount lớn hơn một. Ghi lại số test JVM và tổng mức đồng thời.
+Create a Maven multi-module project. Compare `mvn verify`, `mvn -T 2 verify`, and Surefire `forkCount` greater than one. Record test JVM counts and total concurrency.
 
-### Bài 7 — CI sharding
+### Exercise 7 — CI Sharding
 
-Chia danh sách test class thành ba shard. Đảm bảo mỗi test chỉ thuộc một shard, output report không ghi đè nhau và mỗi shard có namespace dữ liệu riêng. Hợp nhất report sau khi các shard kết thúc.
+Split a list of test classes into three shards. Ensure every test belongs to exactly one shard, output reports do not overwrite each other, and each shard uses its own data namespace. Merge reports after all shards complete.
 
-### Bài 8 — Tìm điểm tối ưu
+### Exercise 8 — Finding the Optimal Point
 
-Chạy suite với 1, 2, 4 và 8 worker (trong giới hạn runner). Ghi wall time, peak RAM, CPU, DB connection và flaky rate. Chọn cấu hình có throughput tốt và kết quả ổn định.
+Run the suite with 1, 2, 4, and 8 workers (within runner limits). Record wall time, peak RAM, CPU, DB connections, and flaky rate. Choose the configuration with strong throughput and stable results.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Build parallelism khác test parallelism ở điểm nào?
-2. Gradle maxParallelForks điều khiển đơn vị công việc nào?
-3. forkEvery có tác dụng gì và chi phí của nó là gì?
-4. JUnit Jupiter parallel execution được cấu hình ở đâu?
-5. Vì sao nên bắt đầu bằng class concurrency trước khi bật method concurrency?
-6. Maven -T khác Surefire forkCount như thế nào?
-7. reuseForks=true và false ảnh hưởng isolation/process startup ra sao?
-8. Vì sao số fork và số thread trong JUnit có thể nhân mức đồng thời lên?
-9. CI sharding cần bảo đảm điều gì để không bỏ sót hoặc chạy trùng test?
-10. Những tài nguyên ngoài JVM nào thường bị tranh chấp?
-11. Vì sao port động an toàn hơn port cố định?
-12. @ResourceLock bảo vệ được phạm vi nào và không bảo vệ được phạm vi nào?
-13. Khi nào nên dùng @Isolated hoặc @Execution(SAME_THREAD)?
-14. Làm thế nào ước lượng số worker theo CPU, RAM và database connection?
-15. Vì sao tăng worker có thể làm build chậm hơn?
-16. Dấu hiệu nào cho thấy test flaky do race condition?
-17. Vì sao retry không thay thế việc cô lập tài nguyên?
-18. Cần ghi nhận dữ liệu gì để chẩn đoán test fail chỉ trên một CI shard?
+1. How does build parallelism differ from test parallelism?
+2. Which unit of work does Gradle `maxParallelForks` control?
+3. What does `forkEvery` do and what is its cost?
+4. Where is JUnit Jupiter parallel execution configured?
+5. Why start with class concurrency before enabling method concurrency?
+6. How does Maven `-T` differ from Surefire `forkCount`?
+7. How do `reuseForks=true` and `false` affect isolation and process startup?
+8. Why can fork counts and JUnit thread counts multiply total concurrency?
+9. What must CI sharding guarantee to avoid skipping or duplicating tests?
+10. Which external-to-JVM resources face contention most often?
+11. Why are dynamic ports safer than fixed ports?
+12. What scope does `@ResourceLock` protect and what does it not protect?
+13. When should `@Isolated` or `@Execution(SAME_THREAD)` be used?
+14. How do you estimate worker count from CPU, RAM, and database connections?
+15. Why can raising workers make a build slower?
+16. What symptoms point to flaky tests caused by race conditions?
+17. Why do retries not replace resource isolation?
+18. What data must be recorded to diagnose a failure occurring on only one CI shard?
 
-Phân phối công việc kiểm thử hiệu quả cần kết hợp mức song song phù hợp với khả năng cô lập tài nguyên. Hãy bắt đầu từ các test độc lập, giới hạn process/thread theo ngân sách CPU và RAM, tách dữ liệu cùng dịch vụ ngoài theo test hoặc shard, rồi đo hiệu quả trước khi tăng concurrency. Khi đó, pipeline có thể hoàn thành nhanh hơn mà vẫn giữ kết quả kiểm thử ổn định và có thể tái hiện.
+Effective test distribution pairs appropriate parallelism with strong resource isolation. Start from independent tests, cap processes/threads within CPU and RAM budgets, isolate data and external services per test or shard, and measure before scaling concurrency further. Pipelines can then finish faster while keeping test results reliable and reproducible.

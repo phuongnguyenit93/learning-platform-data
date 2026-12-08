@@ -1,181 +1,181 @@
 # Concurrent approval handling
 
-## 1. Khi phê duyệt đồng thời trở thành lỗ hổng nghiệp vụ
+## 1. When concurrent approvals become a business logic vulnerability
 
-Trong chương **Concurrency Rules** của module bảo vệ logic nghiệp vụ, xử lý phê duyệt đồng thời là việc bảo đảm nhiều quyết định đến gần như cùng lúc vẫn tuân thủ đầy đủ quy tắc duyệt: đúng người, đúng nội dung, đúng cấp, đủ số người độc lập và chỉ tạo hiệu ứng được phép.
+In the **Concurrency Rules** chapter of the business logic security module, concurrent approval handling ensures that multiple decisions arriving nearly simultaneously still obey all approval rules: the right person, the right content, the right level, enough independent approvers, and only permitted effects.
 
-Ví dụ, một lệnh chi cần hai người duyệt độc lập. Hiện đã có một phiếu. Hai request cùng đọc số phiếu là 1, cùng thêm phiếu và cùng chuyển lệnh sang `APPROVED`. Nếu mỗi request tự gọi dịch vụ thanh toán sau đó, hệ thống có thể phát hai lệnh thanh toán cho một yêu cầu.
+For example, a payment order requires two independent approvers. One vote already exists. Two requests both read the vote count as 1, both add a vote, and both transition the order to `APPROVED`. If each request subsequently calls the payment service, the system may issue two payment orders for a single request.
 
-Một lỗi khác xuất hiện khi cùng người duyệt nhấn hai lần. Nếu server chỉ tăng `approvalCount`, hai request của cùng người có thể đáp ứng điều kiện “hai người duyệt”. Số đếm đã đúng về mặt kỹ thuật nhưng sai về ý nghĩa nghiệp vụ.
+Another bug appears when the same approver clicks twice. If the server merely increments `approvalCount`, two requests from the same person can satisfy the "two approvers" condition. The count is technically right yet wrong in business meaning.
 
-Các invariant cần được bảo vệ ngay cả khi có retry, message lặp, nhiều instance ứng dụng, người dùng đổi quyền hoặc có người sửa nội dung trong lúc người khác duyệt. Không thể dựa vào việc giao diện đã vô hiệu hóa nút hoặc mỗi người “thường chỉ bấm một lần”.
+Invariants must be protected even under retries, duplicate messages, multiple application instances, permission changes, or someone editing content while others approve. You cannot rely on the UI disabling a button or each person "usually clicking only once."
 
-## 2. Viết invariant trước khi chọn khóa
+## 2. Write invariants before choosing locks
 
-Giả sử yêu cầu thanh toán cần hai người duyệt, không cho người tạo tự duyệt và mọi phiếu phải áp dụng cho cùng một phiên bản nội dung.
+Suppose a payment request requires two approvers, prohibits self-approval by the requester, and requires all votes to apply to the same content version.
 
-| Mã | Invariant | Ví dụ vi phạm |
+| Code | Invariant | Violation example |
 |---|---|---|
-| C1 | Một phiếu chỉ áp dụng cho đúng nội dung và vòng duyệt đã xác định | Duyệt 10 triệu nhưng hệ thống chi theo nội dung đã sửa thành 100 triệu |
-| C2 | Một danh tính phê duyệt chỉ được tính theo số vị trí mà policy cho phép | Cùng người nhấn hai lần được tính là hai người độc lập |
-| C3 | Quorum được tính từ các phiếu hợp lệ, không từ số request | Retry làm tăng số phiếu |
-| C4 | Người tạo, người được ủy quyền và người thực sự thao tác phải tuân thủ quy tắc tách nhiệm vụ | Người tạo dùng ủy quyền để tự duyệt |
-| C5 | Trạng thái chỉ chuyển theo các cạnh hợp lệ của state machine | Request duyệt đến muộn làm sống lại yêu cầu đã hủy |
-| C6 | Phiếu, kết quả xét quorum, chuyển trạng thái và outbox liên quan phải commit nhất quán | Có phiếu nhưng trạng thái mất cập nhật, hoặc có sự kiện đã duyệt mà transaction rollback |
-| C7 | Một chuyển trạng thái quyết định chỉ xảy ra một lần trong một vòng duyệt | Hai request cùng phát sự kiện hoàn tất phê duyệt |
-| C8 | Quyền và điều kiện phê duyệt được kiểm tra trong ranh giới đồng bộ đã định nghĩa | Người đã mất quyền vẫn duyệt nhờ dữ liệu role cũ |
-| C9 | Phê duyệt không đồng nghĩa hiệu ứng bên ngoài đã hoàn tất | `APPROVED` bị hiển thị như đã chuyển tiền |
-| C10 | Một thao tác thực thi nghiệp vụ không được lặp chỉ vì có nhiều phiếu hoặc nhiều vòng duyệt | Tạo vòng duyệt mới dẫn đến chi cùng khoản tiền lần nữa |
+| C1 | A vote applies only to the exact defined content and approval round | Approving 10 million while the system pays out content edited to 100 million |
+| C2 | An approval identity counts only toward the number of slots policy permits | The same person clicking twice counts as two independent people |
+| C3 | Quorum is computed from valid votes, not from request count | Retries inflate the vote count |
+| C4 | Requester, delegate, and actual actor must obey separation of duties | Requester uses delegation to self-approve |
+| C5 | State transitions only along valid edges of the state machine | Late-arriving approval request revives a cancelled request |
+| C6 | Votes, quorum evaluation result, state transition, and related outbox commit consistently | Vote exists while state update is lost, or approved event fires while transaction rolls back |
+| C7 | A decisive state transition occurs at most once in an approval round | Two requests both emit an approval-completed event |
+| C8 | Approval permissions and conditions are checked inside the defined synchronization boundary | A revoked user still approves via stale role data |
+| C9 | Approved does not mean external side effects have completed | `APPROVED` is displayed as money transferred |
+| C10 | A business execution operation must not repeat merely because there are multiple votes or rounds | Creating a new approval round triggers paying the same amount again |
 
-Trước khi triển khai, cần xác định rõ những quy tắc như “hai người”, “một người mỗi cấp” hoặc “mỗi phòng ban một phiếu”. Chúng không tương đương nhau và dẫn đến khóa duy nhất khác nhau.
+Before implementation, clarify rules such as "two people," "one person per level," or "one vote per department." They are not equivalent and lead to different unique keys.
 
-## 3. Phân biệt nội dung, policy, vòng duyệt và phiên bản kỹ thuật
+## 3. Distinguish content, policy, approval round, and technical version
 
-Một số lỗi xuất phát từ việc dùng một cột `version` cho mọi mục đích.
+Several bugs stem from overloading a single `version` column for every purpose.
 
-| Định danh | Ý nghĩa | Khi nào thay đổi? |
+| Identifier | Meaning | When does it change? |
 |---|---|---|
-| `businessRevision` | Phiên bản các dữ kiện cần được duyệt | Sửa số tiền, tiền tệ, người nhận hoặc điều kiện nghiệp vụ có liên quan |
-| `policyRevision` | Phiên bản quy tắc duyệt được áp dụng | Đổi ngưỡng, nhóm duyệt, quorum hoặc quy tắc tách nhiệm vụ theo quy trình |
-| `approvalRoundId` | Một lần tổ chức duyệt cho nội dung và policy đã ràng buộc | Khởi tạo lại quy trình duyệt theo nghiệp vụ được phép |
-| `aggregateVersion` | Phiên bản kỹ thuật của aggregate để phân xử cập nhật | Thêm phiếu, đổi trạng thái hoặc cập nhật metadata thuộc aggregate |
+| `businessRevision` | Version of the facts requiring approval | Editing amount, currency, payee, or relevant business terms |
+| `policyRevision` | Version of the applied approval rules | Changing thresholds, approval groups, quorum, or separation-of-duties rules per workflow |
+| `approvalRoundId` | A single approval cycle bound to content and policy | Re-initiating the approval workflow as permitted by business rules |
+| `aggregateVersion` | Technical version of the aggregate to arbitrate updates | Adding votes, changing state, or updating aggregate metadata |
 
-Ví dụ, hai người cùng duyệt `businessRevision=7` trong vòng `round-23`. Phiếu đầu làm `aggregateVersion` tăng từ 40 lên 41; phiếu thứ hai vẫn có thể hợp lệ với nội dung revision 7. Không nên vô hiệu phiếu đầu chỉ vì phiên bản kỹ thuật đã tăng khi lưu phiếu thứ hai.
+For example, two people both approve `businessRevision=7` in round `round-23`. The first vote increments `aggregateVersion` from 40 to 41; the second vote can still be valid for content revision 7. Do not invalidate the first vote just because the technical version incremented when saving the second vote.
 
-Ngược lại, nếu người nhận tiền bị đổi và `businessRevision` tăng lên 8, phiếu cho revision 7 không được tự động dùng cho revision 8. Nếu policy yêu cầu duyệt lại, phải kết thúc hoặc vô hiệu vòng cũ và tạo vòng mới đúng quy trình.
+Conversely, if the payee changes and `businessRevision` increments to 8, votes for revision 7 must not automatically carry over to revision 8. If policy requires re-approval, end or invalidate the old round and start a new round properly.
 
-### 3.1. Dữ liệu được duyệt phải được xác định đầy đủ
+### 3.1. Approved data must be completely defined
 
-Phạm vi nội dung có thể gồm số tiền, tiền tệ, bên nhận, tài khoản đích, nguồn ngân sách, hồ sơ tham chiếu và các điều kiện liên quan. Chỉ bind phiếu với `requestId` là chưa đủ nếu nội dung trong request còn sửa được.
+Content scope may include amount, currency, payee, destination account, budget source, reference records, and relevant conditions. Binding a vote solely to `requestId` is insufficient if the content inside the request remains editable.
 
-Có thể lưu snapshot bất biến hoặc digest của biểu diễn chuẩn, kèm phiên bản nội dung. Digest phải do server tính từ dữ liệu đáng tin cậy và bao phủ các trường làm thay đổi ý nghĩa. Không lấy số tiền hoặc digest do client gửi làm nguồn quyết định cuối cùng.
+An immutable snapshot or a digest of a canonical representation can be stored alongside the content version. The digest must be computed by the server from trusted data and cover all fields altering meaning. Never use a client-sent amount or digest as the final source of truth.
 
-Việc đổi một chú thích có thể không cần duyệt lại nếu policy cho phép. Nhưng phải quy định trường nào không ảnh hưởng nội dung được duyệt; không để người dùng tự đánh dấu một thay đổi là “chỉ metadata” để né quy trình.
+Changing a comment might not require re-approval if policy permits. However, specify which fields do not affect approved content; never let users mark a change as "metadata only" to bypass the workflow.
 
-### 3.2. Vòng duyệt mới không có nghĩa hiệu ứng nghiệp vụ mới
+### 3.2. A new approval round does not mean a new business effect
 
-`approvalRoundId` phân biệt các lần tổ chức duyệt, nhưng một khoản thanh toán vẫn có định danh nghiệp vụ riêng, chẳng hạn `paymentId`.
+`approvalRoundId` distinguishes approval cycles, yet a disbursement still has its own business identifier, such as `paymentId`.
 
-Khóa chống lặp thực thi phải gắn với khoản thanh toán hoặc thao tác nghiệp vụ cần bảo vệ, không chỉ với vòng duyệt. Nếu cùng khoản tiền được duyệt lại sau sự cố, không được tạo lần chuyển tiền thứ hai chỉ vì round ID đã khác.
+The execution deduplication key must bind to the payment or business operation being protected, not solely to the approval round. If the same amount is re-approved after an incident, never trigger a second funds transfer merely because the round ID changed.
 
-## 4. State machine và chính sách xung đột
+## 4. State machine and conflict policy
 
-Một mô hình đơn giản cho yêu cầu có thể là:
+A simple model for the request can be:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING: Gửi đúng revision vào vòng duyệt
-    PENDING --> APPROVED: Đủ các phiếu hợp lệ
-    PENDING --> REJECTED: Từ chối theo policy
-    PENDING --> CANCELLED: Hủy được chấp nhận
-    PENDING --> EXPIRED: Hết hạn theo policy
-    PENDING --> SUPERSEDED: Nội dung bị thay bằng revision mới
-    APPROVED --> EXECUTING: Tiếp nhận thực thi có kiểm soát
-    APPROVED --> REVOKED: Thu hồi trước điểm thực thi cho phép
-    EXECUTING --> EXECUTED: Xác nhận hiệu ứng
-    EXECUTING --> RECONCILING: Kết quả thực thi chưa rõ
-    RECONCILING --> EXECUTED: Đã đối soát thành công
+    DRAFT --> PENDING: Submit exact revision into approval round
+    PENDING --> APPROVED: Sufficient valid votes
+    PENDING --> REJECTED: Rejected per policy
+    PENDING --> CANCELLED: Accepted cancellation
+    PENDING --> EXPIRED: Expired per policy
+    PENDING --> SUPERSEDED: Content replaced by new revision
+    APPROVED --> EXECUTING: Controlled execution admission
+    APPROVED --> REVOKED: Revoked prior to allowed execution point
+    EXECUTING --> EXECUTED: Effect confirmed
+    EXECUTING --> RECONCILING: Execution outcome unknown
+    RECONCILING --> EXECUTED: Reconciled successfully
 ```
 
-Đây là mô hình minh họa. Sản phẩm có thể có thêm trạng thái tạm dừng hoặc xử lý lỗi, nhưng phải định nghĩa rõ các cạnh và điều kiện.
+This is an illustrative model. A product may have additional pause or error-handling states, but must define edges and preconditions explicitly.
 
-### 4.1. Duyệt và từ chối cùng đến thì ai thắng?
+### 4.1. When approve and reject arrive together, who wins?
 
-Không có câu trả lời chung cho mọi nghiệp vụ. Một lựa chọn là: khi request còn `PENDING`, mọi quyết định được phân xử dưới cùng khóa; quyết định làm request đạt trạng thái kết thúc được commit trước sẽ có hiệu lực. Quyết định đến sau không được đổi trạng thái kết thúc qua endpoint bỏ phiếu.
+There is no universal answer for every business domain. One option is: while the request is `PENDING`, all decisions are arbitrated under the same lock; whichever decision moves the request into a terminal state and commits first takes effect. Decisions arriving afterward cannot alter the terminal state via the voting endpoint.
 
-Ví dụ, phiếu từ chối commit trước khi quorum duyệt hoàn tất thì yêu cầu thành `REJECTED`. Nếu phiếu đủ quorum đã chuyển yêu cầu sang `APPROVED` trước, request từ chối đến sau bị từ chối với lý do trạng thái đã thay đổi. Nếu nghiệp vụ cần chặn sau duyệt, phải dùng hành động thu hồi/hủy riêng có quyền và điều kiện tương ứng.
+For example, if a reject vote commits before approval quorum is reached, the request becomes `REJECTED`. If a quorum-completing vote transitioned the request to `APPROVED` first, the later reject request is rejected because the state already changed. If the business requires blocking after approval, use a dedicated revoke/cancel action with its own permissions and conditions.
 
-Chỉ ghi “reject ưu tiên approve” trong tài liệu chưa đủ. Nếu muốn tiếp nhận từ chối trong một cửa sổ thời gian trước khi chốt, phải có trạng thái và bước chốt riêng; không vừa thực thi ngay khi đủ phiếu vừa hứa rằng một phiếu đến sau luôn có thể thắng.
+Merely writing "reject takes priority over approve" in documentation is not enough. If rejections must be accepted within a time window before finalizing, introduce an explicit state and closing step; never execute immediately upon quorum while promising a later vote can always override it.
 
-### 4.2. Duyệt nhiều cấp
+### 4.2. Multi-level approvals
 
-Với quy trình tuần tự, phiếu cấp 2 chỉ hợp lệ khi cấp 2 đã được mở. Chuyển cấp, đóng cấp hiện tại và ghi phiếu làm đạt quorum phải nằm trong ranh giới nhất quán.
+In sequential workflows, a level-2 vote is only valid once level 2 is open. Advancing levels, closing the current level, and recording the quorum-reaching vote must live inside a consistent boundary.
 
-Với các nhóm duyệt song song, có thể cần đủ quota của từng nhóm thay vì đủ tổng số người. Hai phiếu từ nhóm Tài chính không thay thế phiếu bắt buộc của nhóm Pháp chế. Trường `stageId` hoặc `approvalSlot` phải phản ánh đúng mô hình này.
+For parallel approval groups, each group may require its own quota rather than just a total headcount. Two votes from Finance do not substitute for a mandatory vote from Legal. A `stageId` or `approvalSlot` field must accurately reflect that model.
 
-## 5. Những cuộc đua thường gặp
+## 5. Common race conditions
 
-### 5.1. Đếm request thay vì người duyệt
+### 5.1. Counting requests instead of approvers
 
 ```text
-T1: người A gửi approve, thấy chưa có phiếu của A.
-T2: retry của A gửi approve, cũng thấy chưa có phiếu của A.
-T1: tăng approvalCount lên 1.
-T2: tăng approvalCount lên 2.
+T1: user A sends approve, sees no vote from A yet.
+T2: A's retry sends approve, also sees no vote from A yet.
+T1: increments approvalCount to 1.
+T2: increments approvalCount to 2.
 ```
 
-Một phép tăng số nguyên tử chỉ ngăn mất cập nhật số đếm. Nó không bảo đảm hai phiếu đến từ hai người hợp lệ. Cần định danh người được tính phiếu và ràng buộc duy nhất phù hợp.
+An atomic integer increment only prevents lost updates on the counter. It does not guarantee two votes came from two valid people. Identify who is credited with the vote and enforce an appropriate unique constraint.
 
-### 5.2. Mất cập nhật khi hai người cùng duyệt
+### 5.2. Lost update when two people approve concurrently
 
 ```text
-Ban đầu approvalCount = 0.
-T1: A đọc 0, tính kết quả 1.
-T2: B đọc 0, tính kết quả 1.
-T1: ghi 1.
-T2: ghi 1.
+Initially approvalCount = 0.
+T1: A reads 0, computes result 1.
+T2: B reads 0, computes result 1.
+T1: writes 1.
+T2: writes 1.
 ```
 
-Hai phiếu có thể đã tồn tại nhưng bộ đếm chỉ là 1. Nếu bộ đếm là nguồn quyết định duy nhất, request bị kẹt hoặc báo sai. Bộ đếm cần được duy trì nguyên tử theo invariant, hoặc quorum được suy ra từ tập phiếu có thẩm quyền trong ranh giới đồng bộ.
+Two votes may already exist while the counter reads 1. If the counter is the sole source of decision, the request stalls or misreports. Either maintain the counter atomically with the invariant, or derive quorum from the authoritative vote set within the synchronization boundary.
 
-### 5.3. Hai bên cùng phát lệnh thực thi
+### 5.3. Both sides dispatch execution commands
 
 ```text
-Ban đầu đã có 1 phiếu, cần 2.
-T1: thêm phiếu B, thấy đủ → phát lệnh thanh toán.
-T2: thêm phiếu C, cũng thấy đủ → phát lệnh thanh toán.
+Initially 1 vote exists, 2 required.
+T1: adds vote B, sees quorum met -> dispatches payment command.
+T2: adds vote C, also sees quorum met -> dispatches payment command.
 ```
 
-Chỉ việc “kiểm tra đủ phiếu” không tạo ra quyền duy nhất để thực thi. Phải phân xử chuyển trạng thái và ghi intent/outbox trong cùng transaction; bên không tạo được chuyển trạng thái mới không được phát thêm lệnh nghiệp vụ.
+Merely "checking enough votes" does not establish an exclusive right to execute. Arbitrate the state transition and write the intent/outbox inside the same transaction; the party that did not produce the new transition must not dispatch another business command.
 
-### 5.4. Sửa nội dung trong lúc duyệt
+### 5.4. Modifying content during approval
 
-Người duyệt mở màn hình số tiền 10 triệu. Người tạo sửa thành 100 triệu rồi người duyệt bấm nút. Nếu API chỉ nhận request ID và server duyệt trạng thái mới nhất, phiếu bị gắn vào nội dung người duyệt chưa xác nhận.
+An approver opens a screen showing 10 million. The requester edits it to 100 million, and then the approver clicks the button. If the API only accepts request ID and the server approves the latest state, the vote attaches to content the approver never confirmed.
 
-Request bỏ phiếu cần nêu revision/vòng duyệt đang được xác nhận. Server kiểm tra với dữ liệu hiện tại. Nếu khác, trả xung đột hoặc yêu cầu xem lại; không tự chuyển phiếu sang revision mới.
+Voting requests must specify the revision/round being confirmed. The server checks against current data. On mismatch, return a conflict or require re-review; never silently migrate the vote to the new revision.
 
-## 6. Danh tính, quyền và hiệu lực của phiếu
+## 6. Identity, permissions, and vote validity
 
-### 6.1. Một tài khoản, nhiều vai trò chưa chắc là nhiều người độc lập
+### 6.1. One account with multiple roles is not multiple independent people
 
-Một người có cả vai trò trưởng nhóm và kiểm soát viên không mặc định được lấp hai vị trí độc lập. Nếu policy đòi hỏi hai người khác nhau, phải tính theo danh tính phê duyệt ổn định phù hợp hệ thống, không theo số role hoặc số access token.
+One person holding both team-lead and controller roles does not by default fill two independent seats. If policy requires two distinct people, count by a stable approver identity suitable for the system, not by role count or access token count.
 
-Nếu hệ thống cho phép nhiều tài khoản đại diện cùng một người, cần mô hình danh tính hoặc quy tắc quản trị để thực thi yêu cầu độc lập. Chỉ unique theo `userId` không tự chứng minh hai tài khoản là hai con người khác nhau.
+If the system allows multiple accounts representing the same individual, an identity model or governance rule is needed to enforce independence. Uniqueness on `userId` alone does not prove two accounts belong to two different human beings.
 
-### 6.2. Ủy quyền không được trở thành đường tự duyệt
+### 6.2. Delegation must not become a self-approval bypass
 
-Audit và policy cần phân biệt người đăng nhập thực tế, người mà họ được phép đại diện và danh tính được tính phiếu. Server phải xác minh ủy quyền; client chỉ được gửi tham chiếu để yêu cầu tra cứu.
+Audit logs and policies must distinguish the actual logged-in actor, the principal they are authorized to represent, and the identity credited with the vote. The server must verify delegation; the client may only supply a reference requesting lookup.
 
-Quy tắc cấm tự duyệt phải xét các quan hệ liên quan. Người tạo không được né bằng cách hành động thay một cấp quản lý nếu policy vẫn coi đó là xung đột nhiệm vụ. Một người gửi hai request với hai tham chiếu ủy quyền không mặc nhiên tạo hai phiếu độc lập.
+Self-approval prohibitions must examine all relevant relationships. A requester must not bypass them by acting on behalf of a manager if policy still considers that a conflict of duties. One person sending two requests with two delegation references does not automatically produce two independent votes.
 
-### 6.3. Khi người đã bỏ phiếu mất quyền
+### 6.3. When someone who already voted loses permission
 
-Có ít nhất hai mô hình hợp lệ về mặt thiết kế:
+There are at least two valid design models:
 
-- Giữ hiệu lực theo quyền tại thời điểm bỏ phiếu, nếu nghiệp vụ chấp nhận và lưu được bằng chứng quyết định tương ứng.
-- Chỉ tính phiếu khi người duyệt và các điều kiện liên quan vẫn hợp lệ tại thời điểm chốt hoặc thực thi.
+- Retain validity according to permissions at vote time, if the business accepts this and stores matching decision evidence.
+- Count a vote only while the approver and related conditions remain valid at finalization or execution time.
 
-Phải chọn rõ mô hình. Không dùng role snapshot cũ trong một luồng nhưng dùng membership hiện tại trong luồng khác rồi coi kết quả tương đương.
+Choose one model explicitly. Never use an old role snapshot in one flow while using current membership in another and treat the outcomes as equivalent.
 
-**Ví dụ chính của bài chọn mô hình thứ hai:** khi đánh giá quorum để chốt, kiểm tra lại hiệu lực các phiếu theo policy; trước khi tiếp nhận thực thi, kiểm tra lại các điều kiện phê duyệt mà policy yêu cầu. Phiếu lịch sử vẫn được giữ để audit, nhưng phiếu không còn hợp lệ không được tính để vượt ngưỡng.
+**This lesson's primary example chooses the second model:** when evaluating quorum to finalize, re-verify vote validity under policy; before admitting execution, re-verify approval conditions required by policy. Historical votes are retained for audit, but votes that are no longer valid do not count toward crossing the threshold.
 
-Điều này không có nghĩa hệ thống có thể thu hồi hiệu ứng đã xảy ra. Thu hồi sau điểm tiếp nhận thực thi cần hành vi riêng tùy nghiệp vụ và giới hạn của hệ thống đích.
+This does not mean the system can roll back effects that already occurred. Revocation after execution admission requires dedicated handling depending on the business domain and target system limits.
 
-## 7. Mô hình dữ liệu và ràng buộc duy nhất
+## 7. Data model and unique constraints
 
-Một cấu trúc tối thiểu có thể gồm:
+A minimal structure can include:
 
-| Dữ liệu | Vai trò |
+| Data | Role |
 |---|---|
-| Approval request | Tenant, người tạo, trạng thái, business revision, aggregate version |
-| Approval round | Ràng buộc request/revision với policy revision và các stage |
-| Approval vote | Danh tính được tính phiếu, actor thực tế, decision, stage và thời điểm |
-| Command ledger | Chống lặp request theo khóa và fingerprint yêu cầu |
-| Audit/outbox | Bằng chứng chuyển trạng thái và sự kiện đã commit |
-| Execution intent | Phân xử việc tiếp nhận hiệu ứng nghiệp vụ, không chỉ từng vòng duyệt |
+| Approval request | Tenant, requester, state, business revision, aggregate version |
+| Approval round | Binds request/revision with policy revision and stages |
+| Approval vote | Credited identity, actual actor, decision, stage, and timestamp |
+| Command ledger | Deduplicates requests by key and request fingerprint |
+| Audit/outbox | Evidence of state transitions and committed events |
+| Execution intent | Arbitrates admission of the business effect, not just per approval round |
 
-Nếu policy quy định mỗi danh tính chỉ có một quyết định bất biến trong một stage/vòng, ràng buộc có thể là:
+If policy states each identity has at most one immutable decision per stage/round, the constraint can be:
 
 ```sql
 UNIQUE (
@@ -187,58 +187,58 @@ UNIQUE (
 )
 ```
 
-Các cột định danh bắt buộc phải có quy tắc không rỗng và quan hệ tham chiếu phù hợp. Cú pháp tạo ràng buộc cụ thể tùy database.
+Identifier columns must enforce non-null rules and proper referential integrity. Exact constraint creation syntax varies by database.
 
-Không thêm `decision` vào khóa trên để rồi cho cùng người có cả một phiếu `APPROVE` và một phiếu `REJECT`. Nếu cho đổi ý, cần một nghiệp vụ sửa/rút quyết định có phiên bản, điều kiện và lịch sử riêng; không tạo thêm phiếu độc lập rồi đếm cả hai.
+Never add `decision` to the key above and end up allowing the same person to hold both an `APPROVE` vote and a `REJECT` vote. If changing one's mind is allowed, model a versioned vote-amendment/withdrawal workflow with its own conditions and history; do not insert a second independent vote and count both.
 
-Với mô hình nhiều slot, khóa có thể khác, nhưng vẫn phải kiểm tra quy tắc độc lập giữa các slot. Unique từng slot không ngăn một người chiếm nhiều slot nếu policy cấm.
+In multi-slot models, the key may differ, yet independence rules across slots must still be verified. Per-slot uniqueness does not stop one person from occupying multiple slots if policy forbids it.
 
-Ràng buộc này cũng chưa chứng minh có đủ quota từng nhóm, không tự kiểm tra quyền và không ngăn tự duyệt. Database constraint là một phần của cơ chế, không phải toàn bộ policy.
+This constraint also does not prove per-group quotas are met, authorize the user, or prevent self-approval. Database constraints are part of the mechanism, not the entire policy.
 
-## 8. Cách tiếp cận bằng khóa aggregate và transaction ngắn
+## 8. Aggregate locking and short-transaction approach
 
-Một phương án dễ lý giải là phân xử mọi quyết định của một request bằng cách khóa bản ghi request trong transaction. Trong transaction đó:
+An easy-to-reason approach arbitrates all decisions for a request by locking the request record inside a transaction. Inside that transaction:
 
-1. Xác minh tenant, subject và ngữ cảnh ủy quyền từ nguồn đáng tin cậy.
-2. Khóa các guard quyền cần thiết và request theo thứ tự thống nhất.
-3. Kiểm tra đúng business revision, policy revision, vòng duyệt và stage.
-4. Nhận diện replay của command; cùng khóa nhưng khác nội dung là xung đột.
-5. Với quyết định mới, yêu cầu trạng thái và stage còn mở, chưa hết hạn.
-6. Kiểm tra quyền hiện tại, tách nhiệm vụ và danh tính được tính phiếu.
-7. Ghi phiếu theo ràng buộc duy nhất; replay phiếu không tăng quorum.
-8. Đánh giá tập phiếu hợp lệ, quota từng nhóm và các điều kiện chốt.
-9. Chuyển stage/trạng thái nếu đủ điều kiện; tăng phiên bản kỹ thuật.
-10. Ghi audit, command result và outbox cần thiết trong cùng commit.
+1. Verify tenant, subject, and delegation context from trusted sources.
+2. Lock required permission guards and the request in a consistent order.
+3. Verify exact business revision, policy revision, approval round, and stage.
+4. Detect command replay; same key with different content is a conflict.
+5. For a new decision, require the state and stage to still be open and unexpired.
+6. Check current permissions, separation of duties, and credited vote identity.
+7. Record the vote under the unique constraint; vote replay must not inflate quorum.
+8. Evaluate the valid vote set, per-group quotas, and closing conditions.
+9. Transition stage/state if eligible; increment technical version.
+10. Write audit, command result, and required outbox in the same commit.
 
-Hai người duyệt khác nhau có thể được xử lý lần lượt trong database dù request HTTP đến cùng lúc. Điều đó không làm mất tính song song ở các request nghiệp vụ khác; nó tạo một điểm phân xử cho những thay đổi cùng aggregate.
+Two different approvers may be serialized in the database even when HTTP requests arrive concurrently. That does not eliminate parallelism across other business requests; it provides a single arbitration point for mutations to the same aggregate.
 
-### 8.1. Khóa request không tự đồng bộ với thu hồi quyền
+### 8.1. Locking the request does not automatically synchronize with permission revocation
 
-Nếu luồng duyệt khóa request nhưng luồng thu hồi membership chỉ cập nhật bảng người dùng, hai transaction vẫn có thể giao nhau. Muốn bảo đảm rằng thu hồi đã commit thì lần chấp nhận phiếu sau đó bị chặn, phải có cơ chế đồng bộ bao phủ cả hai luồng.
+If the approval flow locks the request while the membership revocation flow only updates the users table, two transactions can still interleave. To guarantee that once revocation commits, subsequent vote acceptance is blocked, a synchronization mechanism must cover both flows.
 
-Ví dụ, một `authorization_guard` của tenant được khóa trước request. Mọi thay đổi ảnh hưởng quyền duyệt tương ứng cũng khóa guard đó trong transaction thay đổi quyền. Khi luồng duyệt lấy được guard, nó nạp trạng thái quyền hiện hành và đánh giá phiếu dưới cùng cơ chế phân xử.
+For instance, a tenant `authorization_guard` is locked before the request. Any change affecting corresponding approval rights also locks that guard within the permission-change transaction. Once the approval flow acquires the guard, it loads current permission state and evaluates votes under the same arbitration mechanism.
 
-Guard theo tenant khá bảo thủ và có thể gây tranh chấp lớn. Guard chi tiết hơn chỉ đúng khi bao phủ đầy đủ các phụ thuộc như membership, ủy quyền, nhóm duyệt và policy. Một cột mang tên `permissionVersion` không tự tạo bảo đảm nếu có đường đổi quyền không cập nhật nó.
+A tenant-wide guard is conservative and can cause heavy contention. Finer-grained guards are only sound when they cover every dependency such as membership, delegation, approval groups, and policy. A column named `permissionVersion` creates no guarantee if any permission-changing path fails to update it.
 
-Nếu policy ở dịch vụ ngoài hoặc cache, cần mô tả độ trễ và hợp đồng nhất quán thực tế. Transaction tại database ứng dụng không biến quyền đã cache thành dữ kiện cập nhật tức thời.
+If policies live in an external service or cache, document real latency and consistency contracts. A local application-database transaction does not turn cached permissions into instantaneously updated facts.
 
-### 8.2. Thứ tự khóa phải nhất quán
+### 8.2. Lock ordering must be consistent
 
-Ví dụ thứ tự có thể là guard quyền → request → phiếu/command → tài nguyên chung liên quan. Các luồng sửa nội dung, hủy, thu hồi và tiếp nhận thực thi phải dùng thứ tự tương thích.
+An example order could be permission guard -> request -> votes/command -> related shared resources. Content editing, cancellation, revocation, and execution admission flows must follow a compatible order.
 
-Không giữ transaction trong lúc người dùng đọc màn hình, chờ OTP hoặc gọi một dịch vụ mạng chậm. Thu thập chứng cứ cần thiết trước, rồi kiểm tra hiệu lực và ghi quyết định trong transaction ngắn. Bằng chứng xác thực bổ sung cũng phải gắn với đúng hành động/phạm vi và còn hiệu lực theo policy.
+Never hold transactions open while users read a screen, wait for an OTP, or call a slow network service. Gather required evidence first, then verify validity and commit the decision inside a short transaction. Step-up authentication evidence must also bind to the exact action/scope and remain valid per policy.
 
-## 9. Mã giả Java cho một quyết định phê duyệt
+## 9. Java pseudocode for an approval decision
 
-Đây là mã giả thể hiện ranh giới và trách nhiệm, không phải implementation có thể chạy trực tiếp. Các repository phải thực thi khóa, chống lặp và transaction đúng trên database thực tế.
+This is pseudocode demonstrating boundaries and responsibilities, not a directly runnable implementation. Repositories must implement real locking, deduplication, and transactions against the actual database.
 
-Giả định:
+Assumptions:
 
-- Nội dung và policy của một vòng duyệt được ràng buộc bất biến.
-- Quyền liên quan được kiểm tra theo cơ chế guard đã mô tả.
-- Mỗi danh tính chỉ có một quyết định bất biến trong một stage/vòng.
-- Cùng một request được khóa trong toàn transaction bỏ phiếu.
-- Phiếu, trạng thái, command result, audit và outbox ở cùng database.
+- Content and policy of an approval round are bound immutably.
+- Relevant permissions are checked under the described guard mechanism.
+- Each identity has at most one immutable decision per stage/round.
+- The same request is locked throughout the voting transaction.
+- Votes, state, command results, audit, and outbox live in the same database.
 
 ```java
 DecisionReceipt decide(
@@ -259,7 +259,7 @@ DecisionReceipt decide(
         ApproverIdentity identity = policy.resolveVerifiedIdentity(
             principal, command.delegationReference(), request, guard);
 
-        // Quyền ở đây không thay thế điều kiện state/stage bên dưới.
+        // Permissions here do not replace state/stage conditions below.
         access.requireCurrentApprovalEntitlement(
             principal, identity, request, command.stageId(), guard);
         policy.requireSeparationOfDuties(request, principal, identity);
@@ -270,7 +270,7 @@ DecisionReceipt decide(
             fingerprints.forDecision(command, identity));
 
         if (claim.alreadyCommitted()) {
-            // Không tạo phiếu mới; người gọi vẫn phải có quyền hiện tại.
+            // Do not create a new vote; caller must still hold current permissions.
             return claim.authorizedReceipt();
         }
 
@@ -315,19 +315,19 @@ DecisionReceipt decide(
 }
 ```
 
-`evaluateCurrentRound` phải thực hiện đúng policy: lọc phiếu theo round/stage/revision, kiểm tra danh tính độc lập, quota từng nhóm, hiệu lực quyền và điều kiện chuyển cấp hoặc từ chối. Nó không chỉ là `votes.size() >= 2`.
+`evaluateCurrentRound` must faithfully execute the policy: filter votes by round/stage/revision, check distinct identities, per-group quotas, permission validity, and stage-advancement or rejection conditions. It is not merely `votes.size() >= 2`.
 
-`claimOrLoadWithinTransaction` và `insertOrLoadImmutableDecision` cần cơ chế phân xử database thực sự. Nếu một unique conflict làm transaction hiện tại không còn sử dụng được, rollback và xử lý lại trong transaction hợp lệ; không bắt exception rồi tiếp tục ghi như thể chưa có lỗi.
+`claimOrLoadWithinTransaction` and `insertOrLoadImmutableDecision` require real database arbitration. If a unique conflict renders the current transaction unusable, roll back and handle in a valid transaction; never catch the exception and continue writing as if no error occurred.
 
-Nhánh replay command được xử lý trước điều kiện `PENDING` để một lần retry sau commit có thể nhận kết quả cũ mà không bỏ phiếu lại. Trong ví dụ, người gọi vẫn phải vượt qua kiểm tra revision và quyền hiện tại. Nếu muốn cho xem receipt của vòng cũ, cần endpoint tra lịch sử với policy riêng, không mở lại quyền bỏ phiếu.
+The command-replay branch executes before the `PENDING` condition so a retry after commit can return the old result without voting again. In the example, the caller must still pass revision and current-permission checks. To allow viewing receipts from old rounds, provide a history lookup endpoint with its own policy rather than reopening voting rights.
 
-Nhánh phiếu đã tồn tại cũng không chạy lại hiệu ứng hoặc tăng số phiếu. Nếu cần đánh giá lại quorum do quyền/policy thay đổi mà không có phiếu mới, hãy mô hình hóa một hành động đánh giá lại có kiểm soát; không mặc định replay là một phiếu bổ sung.
+The existing-vote branch also must not re-run effects or increment vote counts. If quorum needs re-evaluation due to permission/policy changes without a new vote, model a controlled re-evaluation action; never treat replay as an extra vote.
 
-## 10. Optimistic locking và các giới hạn cần hiểu
+## 10. Optimistic locking and limitations to understand
 
-### 10.1. Compare-and-set trên trạng thái/phiên bản
+### 10.1. Compare-and-set on state/version
 
-Một cách khác là dùng phiên bản kỹ thuật và cập nhật có điều kiện:
+Another option is using technical version and conditional updates:
 
 ```sql
 UPDATE approval_request
@@ -340,164 +340,164 @@ WHERE tenant_id = :tenant_id
   AND state = 'PENDING';
 ```
 
-Cập nhật đúng một dòng mới là thắng tranh chấp phiên bản. Nhưng câu SQL này chỉ phân xử bản ghi request; nó chưa chứng minh đủ phiếu, quyền hợp lệ hay đúng revision. Việc ghi phiếu, cập nhật trạng thái và outbox vẫn phải nằm trong cùng transaction.
+Updating exactly one row means winning the version race. However, this SQL only arbitrates the request record; it does not prove sufficient votes, valid permissions, or exact revision. Recording votes, updating state, and writing outbox must still reside in the same transaction.
 
-Nếu compare-and-set thất bại, không được để phiếu hoặc outbox từ lần thử thua vẫn commit độc lập. Cần rollback rồi nạp lại dữ kiện, kiểm tra lại điều kiện và quyết định retry hoặc trả xung đột.
+If compare-and-set fails, never let votes or outbox from the losing attempt commit independently. Roll back, reload facts, re-check conditions, and decide whether to retry or return a conflict.
 
-### 10.2. Retry chỉ được giữ nguyên ý định đã xác nhận
+### 10.2. Retries must preserve the confirmed intent
 
-Hai người duyệt cùng revision có thể gặp xung đột kỹ thuật dù cả hai ý định đều hợp lệ. Server có thể retry có giới hạn sau khi đọc trạng thái mới, miễn là vẫn cùng nội dung, vòng, stage và hành động mà người dùng đã xác nhận.
+Two approvers on the same revision may hit a technical conflict even when both intents are valid. The server can perform a bounded retry after reading the fresh state, provided it keeps the exact content, round, stage, and action the user confirmed.
 
-Không tự retry bằng cách đổi từ revision 7 sang revision 8, chuyển stage hoặc thay decision để “giúp request thành công”. Những thay đổi đó cần quyết định mới của người dùng hoặc quy tắc nghiệp vụ rõ ràng.
+Never auto-retry by switching from revision 7 to revision 8, switching stages, or changing the decision to "help the request succeed." Those changes require a new user decision or explicit business rule.
 
-Nếu API yêu cầu client gửi cả `aggregateVersion`, một phiếu khác đến trước có thể làm client nhận lỗi phiên bản. Đây là lựa chọn trải nghiệm cần được giải thích, không phải bằng chứng rằng nội dung đã thay đổi. Phân biệt xung đột kỹ thuật với nội dung đã được sửa giúp trả lỗi đúng.
+If the API requires clients to send `aggregateVersion`, another vote arriving first can give the client a version error. That is a UX trade-off to explain, not evidence that content changed. Distinguishing technical contention from modified content helps return accurate errors.
 
-### 10.3. Khóa đúng request chưa đủ cho invariant chung
+### 10.3. Locking the exact request is insufficient for shared invariants
 
-Hai yêu cầu thanh toán khác nhau cùng lấy tiền từ một ngân sách. Mỗi yêu cầu được khóa riêng và đều thấy số dư đủ, nhưng tổng số tiền vượt ngân sách.
+Two different payment requests both draw from one budget. Each request is locked separately and sees sufficient balance, yet the total exceeds the budget.
 
-Nếu phê duyệt có nghĩa là giữ ngân sách, bước giữ phải bảo vệ invariant trên ngân sách chung bằng cơ chế phù hợp trong transaction liên quan. Nếu phê duyệt chỉ là cho phép xem xét thực thi, bước thực thi vẫn phải kiểm tra/giữ ngân sách theo policy.
+If approval means reserving budget, the reservation step must protect the invariant on the shared budget via a suitable mechanism in the relevant transaction. If approval only authorizes execution consideration, the execution step must still check/reserve budget per policy.
 
-Không suy rằng “đã có optimistic lock trên request” là mọi invariant liên bảng đều an toàn. Mức cô lập giao dịch mạnh hơn có thể giúp phát hiện một số xung đột, nhưng vẫn cần xử lý transaction bị hủy và không thay thế các điều kiện nghiệp vụ hoặc idempotency ở hệ thống ngoài.
+Never infer that "we have optimistic locking on the request" makes all cross-table invariants safe. Stronger transaction isolation can detect some conflicts, yet still requires handling aborted transactions and does not replace business preconditions or external-system idempotency.
 
-## 11. Từ được duyệt đến thực thi chỉ một thao tác nghiệp vụ
+## 11. From approved to executing exactly one business operation
 
-### 11.1. Phân tách hai ranh giới
+### 11.1. Separate two boundaries
 
 ```text
-Ranh giới 1: phiếu hợp lệ + chốt APPROVED + outbox → commit.
-Ranh giới 2: kiểm tra approval còn dùng được + nhận execution intent → commit.
-Sau đó: thực hiện hiệu ứng theo giao thức của hệ thống đích.
+Boundary 1: valid vote + finalize APPROVED + outbox -> commit.
+Boundary 2: verify approval still usable + admit execution intent -> commit.
+Afterward: execute effect per target system's protocol.
 ```
 
-Sự kiện `APPROVAL_COMPLETED` không phải chứng cứ tiền đã chuyển. Worker nhận sự kiện phải nạp trạng thái có thẩm quyền, kiểm tra request/revision/round đang có hiệu lực và xác minh điều kiện tiếp nhận thực thi.
+The `APPROVAL_COMPLETED` event is not proof that funds moved. The worker receiving the event must load authoritative state, check the currently active request/revision/round, and verify execution admission conditions.
 
-Một sự kiện hoàn tất từ vòng cũ không được dùng để thực thi nội dung đã bị thay thế, hủy hoặc thu hồi. Không lấy toàn bộ payload trong message làm nguồn chân lý khi aggregate hiện tại đã thay đổi.
+A completion event from an old round must not execute content that was superseded, cancelled, or revoked. Never treat the full message payload as the source of truth when the current aggregate has changed.
 
-### 11.2. Execution intent gắn với định danh hiệu ứng
+### 11.2. Execution intent bound to the effect identity
 
-Ví dụ, ràng buộc duy nhất cho việc tiếp nhận chi tiền có thể theo:
+For example, a unique constraint for admitting a payment disbursement can be keyed on:
 
 ```text
 (tenantId, paymentId, executionKind)
 ```
 
-Định danh này cần phản ánh một hiệu ứng nghiệp vụ cụ thể. Một khoản có nhiều lần chi hợp lệ phải được mô hình hóa bằng các thao tác con được kiểm soát, không bỏ ràng buộc chỉ vì cùng payment ID xuất hiện nhiều lần.
+This identifier must reflect a specific business effect. An item with multiple valid disbursements must be modeled via controlled sub-operations rather than dropping constraints just because the same payment ID appears multiple times.
 
-Outbox lặp hoặc tạo lại vòng duyệt không được tự tạo intent thứ hai cho cùng thao tác. Nếu cần điều chỉnh hoặc hoàn tiền, dùng nghiệp vụ mới có quyền, lý do và liên kết với thao tác gốc.
+Duplicate outbox deliveries or recreating approval rounds must not automatically create a second intent for the same operation. If adjustment or refund is needed, use a new business operation with its own permissions, reason, and link to the original operation.
 
-### 11.3. Thu hồi đua với tiếp nhận thực thi
+### 11.3. Revocation racing with execution admission
 
-Luồng thu hồi và luồng tiếp nhận thực thi phải có cơ chế phân xử chung. Ví dụ, cả hai khóa request và các guard cần thiết theo cùng thứ tự:
-
-```text
-Thu hồi commit trước → lần tiếp nhận thực thi sau phải bị chặn.
-Tiếp nhận thực thi commit trước → xử lý thu hồi theo trạng thái đã thực thi/đang thực thi.
-```
-
-Trong mô hình quyền hiện hành của bài, trước khi nhận thực thi cần kiểm tra lại hiệu lực các điều kiện phê duyệt được yêu cầu. Nếu không còn đủ điều kiện, không chi tiền chỉ vì đã có outbox; chuyển sang quy trình tạm dừng hoặc duyệt lại theo policy.
-
-Sau điểm tiếp nhận, khả năng dừng một lời gọi ngoài phụ thuộc giao thức và trạng thái thực tế. Không hứa thu hồi tức thời mọi hiệu ứng chỉ bằng cách đổi một cột trong database.
-
-### 11.4. Idempotency ở hệ thống đích
-
-Execution intent nội bộ chỉ phân xử việc tiếp nhận nội bộ. Nếu lời gọi thanh toán timeout sau khi bên đích đã thực hiện, retry vẫn có thể gây lặp nếu không có idempotency ở đích hoặc quy trình đối soát phù hợp.
-
-Dùng định danh hiệu ứng ổn định khi hệ thống đích hỗ trợ. Nếu kết quả chưa rõ, giữ trạng thái `RECONCILING` và tra cứu trước khi quyết định gửi lại. Không xóa intent hoặc tạo key mới chỉ để vượt thông báo “đã tồn tại”.
-
-## 12. Idempotency, lỗi và giao tiếp với người dùng
-
-### 12.1. Phạm vi khóa idempotency
-
-Một khóa command cần được phân vùng theo tenant, chủ thể và hành động. Fingerprint cần bao phủ request, business revision, vòng duyệt, stage, decision và ngữ cảnh ủy quyền liên quan.
+The revocation flow and execution admission flow must share an arbitration mechanism. For instance, both lock the request and required guards in the same order:
 
 ```text
-Cùng khóa + cùng ý định → trả kết quả đã commit nếu còn được phép xem.
-Cùng khóa + ý định khác → báo xung đột, không dùng kết quả cũ cho hành động mới.
-Khóa khác, cùng người/cùng stage → vẫn chịu ràng buộc phiếu duy nhất.
+Revocation commits first -> subsequent execution admission must be blocked.
+Execution admission commits first -> handle revocation according to executing/executed state.
 ```
 
-Khóa idempotency không phải quyền phê duyệt. Client đổi key không được thêm phiếu thứ hai, và client biết key của người khác không được đọc receipt của họ.
+In this lesson's current-permission model, before admitting execution, re-check the validity of required approval conditions. If no longer eligible, do not disburse funds merely because an outbox event exists; transition to a hold or re-approval workflow per policy.
 
-### 12.2. Phân biệt các kết quả
+Past the admission point, the ability to stop an external call depends on protocol and actual state. Never promise instant revocation of every effect merely by flipping a database column.
 
-| Kết quả | Ý nghĩa đối với người dùng |
+### 11.4. Idempotency at the target system
+
+Internal execution intent only arbitrates internal admission. If the payment call times out after the target system already executed it, retrying can still duplicate effects without target-side idempotency or a suitable reconciliation flow.
+
+Use a stable effect identifier when the target system supports it. If the outcome is unknown, stay in `RECONCILING` and query status before deciding whether to resend. Never delete the intent or generate a new key just to bypass an "already exists" error.
+
+## 12. Idempotency, errors, and user communication
+
+### 12.1. Idempotency key scope
+
+A command key must be partitioned by tenant, actor, and action. The fingerprint must cover request, business revision, approval round, stage, decision, and relevant delegation context.
+
+```text
+Same key + same intent -> return committed result if still permitted to view.
+Same key + different intent -> report conflict, never reuse old result for a new action.
+Different key, same person/same stage -> still subject to unique vote constraint.
+```
+
+An idempotency key is not an approval permission. A client changing keys cannot add a second vote, and a client knowing someone else's key cannot read their receipt.
+
+### 12.2. Distinguish outcomes clearly
+
+| Outcome | Meaning to user |
 |---|---|
-| Phiếu được ghi, còn chờ | Quyết định của bạn đã có hiệu lực trong vòng, chưa đủ điều kiện chốt |
-| Đã chốt duyệt | Vòng đã đạt điều kiện phê duyệt; chưa đồng nghĩa hiệu ứng đã hoàn tất |
-| Replay cùng quyết định | Không tạo thêm phiếu hoặc hiệu ứng |
-| Nội dung/vòng thay đổi | Cần xem lại và xác nhận đúng nội dung mới |
-| Stage hoặc trạng thái đóng | Không thể bỏ phiếu qua hành động hiện tại |
-| Không có quyền hiện tại | Không chấp nhận quyết định; không dùng service account để vượt qua |
-| Tranh chấp tạm thời | Có thể retry giới hạn nếu vẫn giữ nguyên ý định hợp lệ |
-| Kết quả commit chưa rõ | Đang đối soát; không hướng dẫn gửi lại bằng key mới |
+| Vote recorded, still pending | Your decision is effective in this round; closing conditions not yet met |
+| Approval finalized | Round reached approval conditions; does not yet mean side effect completed |
+| Same decision replay | No additional vote or effect created |
+| Content/round changed | Must review and confirm the exact new content |
+| Stage or state closed | Cannot vote through current action |
+| Lacks current permission | Decision rejected; never use a service account to bypass |
+| Temporary contention | Bounded retry allowed if valid intent remains unchanged |
+| Commit outcome unknown | Reconciling; never instruct resending with a new key |
 
-Mã HTTP cụ thể theo quy ước API, nhưng cần phân biệt xung đột và thiếu quyền. Không trả chi tiết request của tenant khác chỉ để giải thích vì sao không thể duyệt.
+Specific HTTP codes follow API conventions, while distinguishing conflicts from authorization failures. Never return another tenant's request details just to explain why approval failed.
 
-### 12.3. Mất phản hồi sau commit
+### 12.3. Lost response after commit
 
-Nếu database đã commit phiếu nhưng response bị mất, lần retry phải tìm được command result hoặc phiếu đã có. Timeout không có nghĩa phiếu chưa tồn tại.
+If the database committed the vote but the response was lost, retries must locate the existing command result or vote. Timeout does not mean the vote does not exist.
 
-Đối soát bằng nguồn có thẩm quyền với bảo đảm đọc phù hợp. Một lần đọc replica đang trễ có thể chưa thấy command vừa commit; không dùng điều đó làm lý do tạo lại phiếu hoặc thực thi bằng định danh mới.
+Reconcile using an authoritative source with appropriate read guarantees. Reading a lagging replica might not yet show the just-committed command; never use that as a reason to recreate a vote or execute under a new identifier.
 
-Nếu transaction bị deadlock hoặc xung đột và chắc chắn rollback, retry toàn bộ transaction sau khi nạp lại điều kiện. Không chỉ chạy lại riêng câu phát outbox hoặc riêng phép tăng số đếm.
+If a transaction suffered a deadlock or conflict and definitely rolled back, retry the entire transaction after reloading conditions. Never re-run only the outbox publish or only the counter increment.
 
-## 13. Ma trận kiểm thử đồng thời và lạm dụng logic
+## 13. Concurrency and logic-abuse test matrix
 
-Chuẩn bị người tạo A, hai người duyệt B/C, một người chỉ có quyền cấp khác, một người có ủy quyền, hai tenant và một quy trình có quorum cùng quy tắc tách nhiệm vụ rõ ràng.
+Set up requester A, two approvers B/C, a user with permission only at another level, a delegated user, two tenants, and a workflow with explicit quorum and separation-of-duties rules.
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 |---|---|
-| B gửi hai approve đồng thời cùng idempotency key | Một quyết định nghiệp vụ; trả lại kết quả nhất quán |
-| B gửi hai approve với hai key khác nhau | Không tính B thành hai người độc lập |
-| B đồng thời approve và reject cùng stage | Chỉ một quyết định bất biến được nhận theo cơ chế phân xử; không đếm cả hai |
-| B và C cùng duyệt từ lúc chưa có phiếu | Giữ đủ hai phiếu hợp lệ; không mất cập nhật |
-| Hai phiếu cùng có thể hoàn tất quorum | Chỉ một chuyển sang `APPROVED` và một sự kiện hoàn tất logic |
-| Người tạo tự duyệt | Bị chặn theo quy tắc tách nhiệm vụ |
-| Người tạo dùng ủy quyền để tự duyệt | Không vượt quy tắc độc lập danh tính |
-| Một người có hai role cần độc lập | Không được tính hai vị trí nếu policy cấm |
-| Chỉ đủ tổng số phiếu, thiếu nhóm bắt buộc | Chưa được chốt duyệt |
-| Phiếu cấp 2 đến trước lúc mở cấp | Không chấp nhận nhờ client tự khai stage |
-| Duyệt đua với sửa số tiền/người nhận | Phiếu chỉ gắn với revision đã xác nhận; không chuyển ngầm sang nội dung mới |
-| Approve đua với reject | Kết quả theo chính sách chốt đã định nghĩa; không có hai trạng thái kết thúc |
-| Approve đua với hủy/hết hạn | Không làm sống lại yêu cầu đã đóng; kiểm tra thời hạn theo đồng hồ server |
-| Thu hồi membership commit trước lần bỏ phiếu | Phiếu mới bị chặn theo cơ chế quyền hiện hành |
-| Phiếu cũ mất hiệu lực trước khi chốt | Không tính phiếu đó trong mô hình của bài |
-| Event hoàn tất của vòng cũ đến muộn | Không thực thi nội dung đã thay thế hoặc bị thu hồi |
-| Outbox được gửi lại | Không tạo execution intent hoặc hiệu ứng nghiệp vụ mới |
-| Hai vòng duyệt cho cùng thao tác thanh toán | Không chi hai lần do chỉ đổi round ID |
-| Hai request cùng dùng ngân sách chung | Invariant ngân sách vẫn đúng tại ranh giới được quy định |
-| Timeout sau commit phiếu | Retry đối soát được, không tạo thêm phiếu |
-| Timeout sau hiệu ứng ở đích | Giữ kết quả chưa rõ/đối soát, không gửi lại bằng key mới một cách mù quáng |
-| Người tenant khác đổi request ID | Không bỏ phiếu hoặc nhận thông tin vượt phạm vi |
+| B sends two concurrent approves with same idempotency key | One business decision; consistent result returned |
+| B sends two approves with two different keys | B is not counted as two independent people |
+| B concurrently approves and rejects same stage | Only one immutable decision accepted per arbitration; not counting both |
+| B and C both approve starting from zero votes | Both valid votes retained; no lost update |
+| Two votes that could both complete quorum | Only one transition to `APPROVED` and one logical completion event |
+| Requester self-approves | Blocked by separation-of-duties rule |
+| Requester uses delegation to self-approve | Does not bypass identity-independence rule |
+| One person holds two roles requiring independence | Not counted for two seats if policy forbids |
+| Total vote count met, mandatory group missing | Approval not finalized |
+| Level-2 vote arrives before level opens | Not accepted just because client declared stage |
+| Approve races with amount/payee edit | Vote binds only to confirmed revision; never silently shifts to new content |
+| Approve races with reject | Outcome follows defined closing policy; never two terminal states |
+| Approve races with cancel/expiry | Never revives closed request; checks expiry against server clock |
+| Membership revocation commits before voting | New vote blocked per current-permission mechanism |
+| Old vote loses validity before finalizing | Vote not counted in this lesson's model |
+| Completion event from old round arrives late | Never executes superseded or revoked content |
+| Outbox redelivered | Creates no new execution intent or business effect |
+| Two approval rounds for the same payment operation | Never pays twice merely due to changed round ID |
+| Two requests sharing a budget | Budget invariant holds at the defined boundary |
+| Timeout after vote commit | Retry reconciles, creates no extra vote |
+| Timeout after effect at target | Keeps unknown/reconciling state, never blindly resends with new key |
+| Different tenant user alters request ID | Cannot vote or obtain out-of-scope information |
 
-### 13.1. Điều khiển được lịch chạy
+### 13.1. Controlling execution schedules
 
-Integration test nên dùng barrier hoặc điểm dừng để hai transaction cùng tiến tới vùng tranh chấp, thay vì chỉ gửi nhiều request ngẫu nhiên.
+Integration tests should use barriers or pauses so two transactions reach the contention region together, rather than simply firing many random requests.
 
-Với phương án khóa aggregate, kiểm tra một bên phải chờ, sau đó đọc được trạng thái đã commit của bên đi trước. Với optimistic locking, kiểm tra bên thua rollback cả phiếu/trạng thái/outbox rồi retry hoặc trả lỗi đúng.
+With aggregate locking, verify one side waits and then reads the committed state of the predecessor. With optimistic locking, verify the loser rolls back vote/state/outbox and either retries or returns the right error.
 
-Không chỉ kiểm tra response. Kiểm tra tập phiếu distinct, trạng thái request, business revision/round, audit, số sự kiện hoàn tất và execution intent. Hai response `200` không tự chứng minh có hai phiếu độc lập hợp lệ.
+Do not inspect responses alone. Check distinct votes, request state, business revision/round, audits, completion event count, and execution intents. Two `200` responses do not prove two valid independent votes exist.
 
-### 13.2. Kiểm tra cả hai thứ tự của cuộc đua
+### 13.2. Test both race orderings
 
 ```text
-Trường hợp A:
-  hủy/thu hồi commit → yêu cầu duyệt/thực thi được phân xử sau
-  → phải bị chặn theo điều kiện hiện tại.
+Case A:
+  cancel/revocation commits -> approve/execute request arbitrated afterward
+  -> must be blocked under current conditions.
 
-Trường hợp B:
-  duyệt/tiếp nhận thực thi commit → hủy/thu hồi commit sau
-  → hành vi theo trạng thái đã chốt, không giả vờ hiệu ứng trước chưa xảy ra.
+Case B:
+  approve/execution admission commits -> cancel/revocation commits afterward
+  -> behavior follows finalized state, never pretending prior effect did not happen.
 ```
 
-Tương tự, cho sửa nội dung thắng trước rồi thử phiếu cũ, và cho chốt duyệt thắng trước rồi thử sửa qua endpoint thông thường. Cả hai đường đều phải tuân theo state machine, không chỉ bảo vệ một thứ tự thuận lợi.
+Similarly, let content edit win first and then test the stale vote, and let approval finalization win first and then test editing via the normal endpoint. Both orderings must obey the state machine, not just protect one convenient ordering.
 
-## 14. Audit và quan sát vận hành
+## 14. Audit and operational observability
 
-Audit nên ghi actor thực tế, danh tính được tính phiếu, ủy quyền đã xác minh, tenant, request, business revision, policy revision, round/stage, decision, trạng thái trước/sau, aggregate version và command/operation ID.
+Audits should record actual actor, credited identity, verified delegation, tenant, request, business revision, policy revision, round/stage, decision, before/after state, aggregate version, and command/operation ID.
 
-Phân biệt các sự kiện như:
+Distinguish events such as:
 
 ```text
 APPROVAL_VOTE_RECORDED
@@ -510,18 +510,18 @@ EXECUTION_CONFIRMED
 EXECUTION_OUTCOME_UNKNOWN
 ```
 
-Sự kiện về chuyển trạng thái đã commit nên được ghi cùng transaction phù hợp. Các lần bị từ chối cần đường ghi riêng không bị rollback theo exception nghiệp vụ. Không ghi token, credential hoặc toàn bộ dữ liệu nhạy cảm của yêu cầu chỉ để chứng minh đã bỏ phiếu.
+Events for committed state transitions should be written within the matching transaction. Denied attempts need a separate write path that is not rolled back by business exceptions. Avoid logging tokens, credentials, or full sensitive request payloads just to prove a vote was cast.
 
-Các tín hiệu đáng theo dõi gồm cùng danh tính gửi nhiều quyết định xung đột, số lần unique conflict tăng bất thường, nhiều phiếu cho revision cũ, ủy quyền bị dùng để vượt tách nhiệm vụ, outbox trễ và nhiều kết quả thực thi chưa rõ.
+Signals worth monitoring include the same identity submitting conflicting decisions, abnormal spikes in unique conflicts, many votes for stale revisions, delegation used to bypass separation of duties, outbox lag, and frequent unknown execution outcomes.
 
-Timestamp giúp điều tra nhưng không tạo thứ tự tổng thể chắc chắn giữa nhiều service. Dùng aggregate version, round và liên kết operation để tái dựng chuyển trạng thái. Không kết luận một hành động xảy ra trước chỉ vì log của nó được thu nhận trước.
+Timestamps aid investigation but do not establish a reliable total order across services. Use aggregate version, round, and operation links to reconstruct state transitions. Never conclude one action occurred first simply because its log was ingested earlier.
 
-## 15. Bài tập thiết kế
+## 15. Design exercise
 
-Một hệ thống hoàn tiền yêu cầu hai người duyệt với khoản trên một ngưỡng. Người tạo không được tự duyệt. Hiện tại API chỉ thực hiện:
+A refund system requires two approvers for amounts above a threshold. The requester cannot self-approve. Currently, the API simply executes:
 
 ```java
-// Ví dụ không an toàn.
+// Unsafe example.
 request.approvalCount++;
 if (request.approvalCount >= 2) {
     request.status = APPROVED;
@@ -530,15 +530,15 @@ if (request.approvalCount >= 2) {
 repository.save(request);
 ```
 
-Hãy thiết kế lại để đáp ứng:
+Redesign it to satisfy:
 
-1. Đếm hai danh tính hợp lệ, không đếm hai request hoặc hai role của cùng người.
-2. Bind quyết định với số tiền, người nhận, business revision và vòng duyệt cụ thể.
-3. Phân xử đồng thời approve/reject, sửa/hủy và thu hồi quyền theo policy rõ ràng.
-4. Ghi phiếu, chốt trạng thái, command result và outbox trong transaction phù hợp.
-5. Chỉ tiếp nhận một thao tác hoàn tiền nghiệp vụ dù message lặp hoặc tạo lại vòng duyệt.
-6. Giữ trạng thái chưa rõ và đối soát khi cổng thanh toán timeout sau khi đã có thể thực hiện.
+1. Count two valid identities, not two requests or two roles of the same person.
+2. Bind decisions to exact amount, payee, business revision, and approval round.
+3. Arbitrate concurrent approve/reject, edit/cancel, and permission revocation under an explicit policy.
+4. Write vote, finalized state, command result, and outbox inside an appropriate transaction.
+5. Admit at most one business refund operation despite duplicate messages or recreated approval rounds.
+6. Retain unknown state and reconcile when the payment gateway times out after potentially executing.
 
-Một phương án hợp lý sẽ có danh tính phê duyệt được xác minh, phiếu bất biến theo vòng/stage, khóa hoặc compare-and-set đúng ranh giới, kiểm tra quyền hiện hành và execution intent gắn với định danh hoàn tiền ổn định. Chọn policy rồi dùng các lịch chạy cạnh tranh để chứng minh invariant.
+A sound solution will feature verified approver identities, immutable votes per round/stage, properly scoped locks or compare-and-set, current-permission checks, and execution intents bound to a stable refund identifier. Choose the policy and use competing execution schedules to prove the invariants.
 
-Thiết kế đạt yêu cầu phải trả lời được: **“Những ai đã duyệt đúng nội dung nào, vì sao tập phiếu đủ điều kiện, và cơ chế nào ngăn cùng quyết định tạo thêm hiệu ứng khi chạy đồng thời?”** Câu trả lời phải thể hiện trong dữ liệu, transaction và state machine thực sự được thực thi.
+An acceptable design must be able to answer: **"Who exactly approved what exact content, why was the vote set eligible, and what mechanism prevents the same decision from producing extra effects when run concurrently?"** The answer must be manifested in the actually enforced data, transactions, and state machine.

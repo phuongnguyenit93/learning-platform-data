@@ -1,10 +1,10 @@
-# DI không tự bảo đảm an toàn luồng cho đối tượng được chia sẻ
+# DI Does Not Automatically Guarantee Thread Safety for Shared Objects
 
-## 1. Một đối tượng được inject vào nhiều nơi có tự an toàn luồng?
+## 1. Is an object injected in multiple places automatically thread-safe?
 
-**Không.** Dependency Injection (DI) quyết định **ai cung cấp tham chiếu đến dependency**, còn *thread safety* phụ thuộc vào **trạng thái bên trong đối tượng, cách các luồng truy cập và các bảo đảm đồng thời của implementation**.
+**No.** Dependency Injection (DI) decides **who provides the reference to a dependency**, whereas *thread safety* depends on **the object's internal state, how threads access it, and the concurrency guarantees of its implementation**.
 
-Trong ứng dụng đặt chỗ, composition root có thể tạo một repository rồi truyền cùng instance cho nhiều service:
+In a booking application, the composition root might create a single repository and pass the same instance to multiple services:
 
 ```java
 ConfirmationStore store = new InMemoryConfirmationStore();
@@ -12,25 +12,25 @@ BookingService serviceA = new BookingService(store, notifier);
 BookingService serviceB = new BookingService(store, notifier);
 ```
 
-Đoạn này minh họa cách lắp ghép; chương trình hoàn chỉnh ở mục 6 sẽ định nghĩa các loại tương ứng.
+This snippet illustrates the wiring; the complete program in Section 6 defines the corresponding types.
 
-Hai service nhận cùng một `store`, nên khi nhiều request thực thi đồng thời, chúng có thể **truy cập và thay đổi cùng trạng thái**. Việc repository được đưa vào constructor, được đánh dấu `@Singleton` hay được DI container quản lý **không tự biến các thao tác của nó thành nguyên tử hoặc an toàn luồng**.
+Both services receive the same `store`, so when multiple requests execute concurrently, they can **access and mutate the same state**. Passing the repository into a constructor, annotating it `@Singleton`, or having a DI container manage it **does not automatically make its operations atomic or thread-safe**.
 
-Trong chương **Đồng thời và bất đồng bộ** của module **DEPENDENCY_INJECTION**, ta tiếp tục mục tiêu học **Dependency Injection** và **Inversion of Control (IoC)** để tách *việc sử dụng dependency* khỏi *việc tạo và lắp ghép object*, thực hành **constructor injection**, **composition root**, quản lý **scope/vòng đời** và **kiểm thử bằng Java thuần** trước khi mở rộng sang DI container.
+In the **Concurrency and Asynchrony** chapter of the **DEPENDENCY_INJECTION** module, we continue the learning goal of **Dependency Injection** and **Inversion of Control (IoC)** to separate *using a dependency* from *creating and wiring objects*, practicing **constructor injection**, **composition root**, **scope/lifecycle** management, and **testing with plain Java** before scaling up to a DI container.
 
-> **Nguyên tắc cốt lõi:** DI quản lý việc cấp đối tượng và có thể hỗ trợ scope, nhưng **bảo đảm đồng thời là một phần của hợp đồng và implementation**. Khi nhiều luồng có thể đi vào cùng một instance, hãy chứng minh hoặc thiết kế tính an toàn của chính instance đó.
+> **Core principle:** DI manages object provisioning and can support scoping, but **concurrency guarantees are part of the contract and implementation**. When multiple threads can enter the same instance, prove or design the safety of that instance itself.
 
-## 2. Đối tượng dùng chung xuất hiện trong object graph như thế nào?
+## 2. How do shared objects appear in an object graph?
 
-Giả sử một ứng dụng có một `BookingService` được dùng chung. Service nhận hai dependency: `ConfirmationStore` và `ConfirmationNotifier`. Nhiều request gọi cùng một instance service:
+Suppose an application has a single shared `BookingService`. The service receives two dependencies: `ConfirmationStore` and `ConfirmationNotifier`. Multiple requests invoke the same service instance:
 
 ```mermaid
 flowchart TD
     R1["Request A / Thread A"]
     R2["Request B / Thread B"]
     R3["Request C / Thread C"]
-    S["BookingService #1<br/>instance dùng chung"]
-    STORE["ConfirmationStore #1<br/>trạng thái có thể thay đổi"]
+    S["BookingService #1<br/>shared instance"]
+    STORE["ConfirmationStore #1<br/>mutable state"]
     NOTIFIER["ConfirmationNotifier #1"]
 
     R1 -->|"confirm(B-101)"| S
@@ -40,14 +40,14 @@ flowchart TD
     S -->|"field: notifier"| NOTIFIER
 ```
 
-Sơ đồ cần được hiểu theo hai tầng:
+This diagram should be read on two levels:
 
-- **Object graph:** `BookingService #1` có tham chiếu đến `ConfirmationStore #1` và `ConfirmationNotifier #1`. Các instance này được tạo và cấp từ composition root.
-- **Luồng thực thi:** Thread A, B, C có thể đồng thời đi qua các method của **cùng một service** và **cùng một store**, dù mỗi request truyền mã đặt chỗ khác nhau.
+- **Object graph:** `BookingService #1` holds references to `ConfirmationStore #1` and `ConfirmationNotifier #1`. These instances are created and supplied by the composition root.
+- **Execution flow:** Threads A, B, and C can concurrently pass through the methods of **the same service** and **the same store**, even if each request passes a different booking ID.
 
-Điều DI có thể giúp ta làm rõ là **object nào đang được chia sẻ**. Điều DI không làm thay là **ngăn mọi thread race** trên trường hoặc collection có thể thay đổi của object đó.
+What DI helps clarify is **which objects are being shared**. What DI does not do for you is **prevent thread races** on the mutable fields or collections of those objects.
 
-### “Cùng interface” không có nghĩa “cùng instance”
+### "Same interface" does not mean "same instance"
 
 ```java
 ConfirmationStore first = new InMemoryConfirmationStore();
@@ -56,13 +56,13 @@ ConfirmationStore second = new InMemoryConfirmationStore();
 System.out.println(first == second); // false
 ```
 
-Hai biến cùng kiểu `ConfirmationStore` nhưng trỏ hai object khác nhau. Một số dependency có thể **tách instance nhưng vẫn chia sẻ backend** (ví dụ hai adapter dùng cùng database), vì thế cũng không được suy rằng `first != second` thì dữ liệu hoàn toàn cô lập.
+Two variables of the same type `ConfirmationStore` point to two different objects. Some dependencies can **have separate instances yet still share a backend** (for example, two adapters using the same database), so you must not infer that `first != second` means the data is completely isolated.
 
-Ngược lại, một **instance singleton** có thể được mọi thread sử dụng đồng thời. Singleton chỉ nói về **số lượng instance trong một scope/container**, không phải về tính nguyên tử, tính nhất quán hoặc khả năng chạy đa luồng.
+Conversely, a **singleton instance** can be used by every thread concurrently. Singleton only speaks to **the number of instances within a scope/container**, not atomicity, consistency, or multithreaded capability.
 
-## 3. Vì sao `final` và constructor injection chưa đủ?
+## 3. Why are `final` and constructor injection not enough?
 
-Ví dụ một service giữ dependency bằng trường `final`:
+Consider a service holding a dependency via a `final` field:
 
 ```java
 final class BookingService {
@@ -74,35 +74,35 @@ final class BookingService {
 }
 ```
 
-`final` giúp tham chiếu `store` không bị gán sang object khác sau constructor. Java cũng có các bảo đảm về *final fields* khi đối tượng được khởi tạo đúng cách, nhưng không vì thế mà mọi **trạng thái thay đổi được bên trong `store`** trở nên an toàn luồng.
+`final` ensures the `store` reference cannot be reassigned to another object after the constructor. Java also provides guarantees for *final fields* when an object is properly constructed, but that does not make any **mutable state inside `store`** thread-safe.
 
-Nếu store chứa:
+If the store contains:
 
 ```java
 private final java.util.Set<String> confirmed = new java.util.HashSet<>();
 ```
 
-thì field `confirmed` là `final`, nhưng **`HashSet` vẫn thay đổi được và không an toàn cho các thao tác cập nhật đồng thời không được đồng bộ**.
+then the `confirmed` field is `final`, yet **`HashSet` remains mutable and is unsafe for unsynchronized concurrent updates**.
 
-Hãy phân biệt:
+Let us distinguish:
 
-| Tính chất | Nó nói về điều gì? | Có bảo đảm an toàn luồng không? |
+| Property | What does it state? | Does it guarantee thread safety? |
 | --- | --- | --- |
-| `private final ConfirmationStore store` | Tham chiếu của service không bị gán lại. | **Không** đối với trạng thái của store. |
-| `private final HashSet<String> ids` | Tham chiếu collection không đổi. | **Không**; phần tử và cấu trúc trong set vẫn thay đổi. |
-| Đối tượng bất biến đúng nghĩa (*immutable*) | Trạng thái quan sát được không thay đổi sau khởi tạo đúng cách. | Thường rất thuận lợi cho chia sẻ, nhưng vẫn phải xét dependency bên trong và cách công bố instance. |
-| `volatile int count` | Khả năng nhìn thấy giá trị/quan hệ thứ tự thích hợp cho biến đó. | **Không** biến `count++` thành phép tăng nguyên tử. |
-| `AtomicInteger.incrementAndGet()` | Một thao tác tăng/đọc về giá trị nguyên tử. | **Có** cho thao tác đó; không tự đảm bảo bất biến trải qua nhiều biến khác. |
-| `ConcurrentHashMap.newKeySet().add(id)` | Thao tác thêm khóa được triển khai an toàn cho dùng đồng thời. | **Có** cho thao tác thêm; không giải quyết mọi giao dịch nghiệp vụ ngoài set. |
+| `private final ConfirmationStore store` | The service's reference cannot be reassigned. | **No** regarding the store's state. |
+| `private final HashSet<String> ids` | The collection reference does not change. | **No**; elements and internal structure of the set still change. |
+| Truly *immutable* object | Observable state does not change after proper construction. | Usually very favorable for sharing, though internal dependencies and how the instance is published must still be examined. |
+| `volatile int count` | Visibility and appropriate ordering guarantees for that variable. | **No**, it does not turn `count++` into an atomic increment. |
+| `AtomicInteger.incrementAndGet()` | An atomic increment/read operation on the value. | **Yes** for that operation; does not automatically guarantee invariants spanning other variables. |
+| `ConcurrentHashMap.newKeySet().add(id)` | Key addition implemented safely for concurrent use. | **Yes** for the add operation; does not solve business transactions outside the set. |
 
-**An toàn công bố đối tượng** (*safe publication*) và **an toàn các thao tác sau khi công bố** là hai vấn đề khác nhau. Constructor injection và trường `final` có thể hỗ trợ tạo đối tượng có bất biến rõ ràng, nhưng các hoạt động tiếp theo trên state mutable vẫn cần cơ chế đồng bộ phù hợp.
+**Safe publication** of an object and **safety of operations after publication** are two different concerns. Constructor injection and `final` fields can help create objects with clear invariants, but subsequent operations on mutable state still require appropriate synchronization mechanisms.
 
-## 4. Race condition: “kiểm tra rồi thực hiện” không phải một phép nguyên tử
+## 4. Race condition: "check-then-act" is not an atomic operation
 
-Giả sử repository cần ghi nhận việc xác nhận mới và chỉ trả `true` ở lần đầu tiên:
+Suppose the repository must record a new confirmation and return `true` only the first time:
 
 ```java
-// KHÔNG an toàn khi nhiều thread cùng xử lý một ID.
+// UNSAFE when multiple threads process the same ID concurrently.
 boolean markConfirmed(String id) {
     if (confirmed.contains(id)) {
         return false;
@@ -112,23 +112,23 @@ boolean markConfirmed(String id) {
 }
 ```
 
-Dù giả sử mỗi thao tác `contains` và `add` đứng riêng được gọi trên một collection hỗ trợ đồng thời, **cặp thao tác “kiểm tra rồi thêm” vẫn có thể không nguyên tử như một bước duy nhất**.
+Even if each individual `contains` and `add` call were invoked on a concurrency-capable collection, **the "check-then-add" pair can still fail to be atomic as a single step**.
 
-Một lịch chạy có thể là:
+A possible execution schedule is:
 
-| Thời điểm | Thread A | Thread B | Trạng thái |
+| Time | Thread A | Thread B | State |
 | --- | --- | --- | --- |
-| T1 | `contains("B-101") -> false` | | Chưa có ID |
-| T2 | | `contains("B-101") -> false` | Chưa có ID |
-| T3 | `add("B-101")` | | Đã có ID |
-| T4 | | `add("B-101")` | ID vẫn chỉ có một phần tử nếu set xử lý đúng |
-| T5 | `return true` | `return true` | **Hai request đều tưởng mình là lần đầu** |
+| T1 | `contains("B-101") -> false` | | ID not present yet |
+| T2 | | `contains("B-101") -> false` | ID not present yet |
+| T3 | `add("B-101")` | | ID added |
+| T4 | | `add("B-101")` | Set still holds one element if it handles duplicates properly |
+| T5 | `return true` | `return true` | **Both requests think they are the first** |
 
-Nếu service gửi thông báo khi nhận `true`, hai request có thể **gửi hai thông báo**. Vấn đề ở đây không chỉ là collection có bị hỏng dữ liệu hay không, mà còn là **tính nguyên tử của quyết định nghiệp vụ**.
+If the service sends a notification upon receiving `true`, two requests may **send two notifications**. The issue here is not only whether the collection itself gets corrupted, but also **the atomicity of the business decision**.
 
-### Cách cải thiện ở ranh giới store
+### Improving the store boundary
 
-Nếu hợp đồng là “trả `true` đúng khi ID được thêm vào tập lần đầu”, ta có thể trả trực tiếp kết quả nguyên tử của một cấu trúc đồng thời:
+If the contract is "return `true` if and only if the ID is added to the set for the first time," we can directly return the atomic result of a concurrent structure:
 
 ```java
 private final java.util.Set<String> confirmed =
@@ -139,34 +139,34 @@ boolean markConfirmed(String id) {
 }
 ```
 
-`add(id)` vừa thực hiện thao tác thêm, vừa cho biết lời gọi đó **có thêm phần tử mới hay không**. Với các lời gọi đồng thời trên cùng ID, trong mô hình set này chỉ một lời gọi giành được kết quả `true`; các lời gọi còn lại trả `false`.
+`add(id)` both performs the insertion and reports **whether that call added a new element**. With concurrent calls for the same ID, in this set model only one call wins the `true` result; the remaining calls return `false`.
 
-**Quan trọng:** trong hệ thống thật, đặt chỗ có thể phải **tồn tại trước khi xác nhận**, cần kiểm tra trạng thái, giao dịch, ràng buộc phiên bản và tác dụng phụ đi kèm. Khi đó một set không đủ mô tả nghiệp vụ. Có thể dùng câu lệnh database nguyên tử với điều kiện, transaction phù hợp hoặc một thao tác store có ngữ nghĩa rõ như `confirmIfNew(id)`. Cơ chế đồng thời phải bảo vệ **toàn bộ bất biến cần thiết**, không chỉ một lệnh `add`.
+**Important:** In a real system, a booking may have to **exist before confirmation**, require status checks, transactions, version constraints, and accompanying side effects. In that case, a set is not enough to model the business logic. You can use a conditional atomic database statement, an appropriate transaction, or a store operation with explicit semantics such as `confirmIfNew(id)`. The concurrency mechanism must protect **all required invariants**, not just a single `add` call.
 
-## 5. Những giải pháp đồng thời thường được cân nhắc
+## 5. Commonly considered concurrency solutions
 
-Không có một công cụ đồng thời phù hợp mọi dependency. Chọn theo **đặc tính state** và **hợp đồng**:
+No single concurrency tool fits every dependency. Choose based on **state characteristics** and the **contract**:
 
-| Lựa chọn | Hợp khi | Cần cân nhắc |
+| Option | Fits when | Considerations |
 | --- | --- | --- |
-| **Trạng thái bất biến** (*immutable state*) | Cấu hình, policy, danh mục ít thay đổi. | Công bố đúng cách; nested object cũng cần bất biến hoặc được quản lý rõ. |
-| **Không giữ state theo request** | Service chỉ điều phối qua tham số method và dependency an toàn. | Dependency vẫn có thể mutable và bị chia sẻ; “service stateless” chưa chứng minh cả graph an toàn. |
-| **`synchronized` / lock** | Cần bảo vệ một nhóm thao tác trên state trong cùng một tiến trình. | Phạm vi khóa, nguy cơ tranh chấp/deadlock; không tự bảo vệ giữa nhiều process. |
-| **Atomic variables** | Counter, flag, phép đọc/ghi/cập nhật nguyên tử đơn giản. | Không đủ cho bất biến nhiều biến hoặc giao dịch nhiều resource. |
-| **Concurrent collection** | Nhiều thread cập nhật cấu trúc dữ liệu với thao tác được API bảo đảm. | Chuỗi “đọc rồi ghi” nhiều lệnh vẫn có thể race; dùng thao tác atomic phù hợp như `putIfAbsent`. |
-| **Thread confinement / request scope** | Trạng thái chỉ thuộc một request hoặc một worker. | Đừng đưa tham chiếu request vào singleton hoặc chia sẻ qua callback không kiểm soát. |
-| **Queue / actor / một luồng sở hữu state** | Muốn tuần tự hóa thao tác trên state cụ thể. | Throughput, backpressure, xử lý lỗi và shutdown của worker. |
-| **Database transaction/constraint** | Nhiều process/instance cùng sửa dữ liệu dùng chung. | Isolation level, conflict/retry, unique constraints và bảo đảm từ storage. |
+| **Immutable state** | Configuration, policies, rarely changing catalogs. | Publish safely; nested objects must also be immutable or explicitly managed. |
+| **No per-request state** | The service only coordinates via method parameters and safe dependencies. | Dependencies can still be mutable and shared; a "stateless service" does not prove the whole graph is safe. |
+| **`synchronized` / locks** | Protecting a group of state operations within a single process. | Lock scope, contention/deadlock risks; does not protect across multiple processes. |
+| **Atomic variables** | Counters, flags, simple atomic read/write/update operations. | Insufficient for multi-variable invariants or multi-resource transactions. |
+| **Concurrent collections** | Multiple threads updating a data structure using API-guaranteed operations. | Multi-step "read-then-write" sequences can still race; use suitable atomic APIs like `putIfAbsent`. |
+| **Thread confinement / request scope** | State belongs solely to one request or one worker. | Do not pass request references into singletons or share them via uncontrolled callbacks. |
+| **Queue / actor / single state-owning thread** | Serializing operations on specific state. | Throughput, backpressure, error handling, and worker shutdown. |
+| **Database transactions/constraints** | Multiple processes/instances modifying shared data concurrently. | Isolation levels, conflicts/retries, unique constraints, and storage guarantees. |
 
-**Không được mặc định bọc toàn bộ `BookingService.confirm(...)` trong `synchronized` là giải pháp cuối cùng.** Nó có thể tuần tự hóa các lời gọi qua **một instance service trong một JVM**, nhưng không bảo vệ trường hợp có nhiều instance service hoặc nhiều node ứng dụng cùng ghi vào database. Nó còn có thể khóa quá lâu khi thực hiện I/O ngoài mạng.
+**Do not default to wrapping the entire `BookingService.confirm(...)` in `synchronized` as a final solution.** It can serialize calls through **one service instance in one JVM**, but it does not protect when multiple service instances or application nodes write to the database concurrently. It can also hold the lock too long during network I/O.
 
-Thay vì đồng bộ hóa tùy tiện ở consumer, hãy xác định **ai sở hữu bất biến** và đặt thao tác nguyên tử ở tầng có khả năng bảo vệ bất biến đó — repository, transaction boundary, domain aggregate hoặc một dịch vụ điều phối có chính sách rõ ràng.
+Instead of arbitrarily synchronizing in the consumer, identify **who owns the invariant** and place the atomic operation at the layer capable of protecting that invariant—a repository, a transaction boundary, a domain aggregate, or a coordinating service with an explicit policy.
 
-## 6. Ví dụ Java thuần: shared service, shared store và thao tác an toàn
+## 6. Plain Java example: shared service, shared store, and safe operations
 
-Chương trình này cố ý lắp **một instance `BookingService` dùng chung** cho nhiều tác vụ chạy trong `ExecutorService`. Mỗi tác vụ xác nhận **cùng mã đặt chỗ**. Store dùng `ConcurrentHashMap.newKeySet()` để chỉ một lời gọi được tính là lần xác nhận đầu tiên, còn notifier dùng `ConcurrentLinkedQueue` để ghi kết quả an toàn đồng thời.
+This program intentionally wires **a single shared `BookingService` instance** for multiple tasks running in an `ExecutorService`. Each task confirms **the same booking ID**. The store uses `ConcurrentHashMap.newKeySet()` so that only one call counts as the first confirmation, while the notifier uses `ConcurrentLinkedQueue` to record results concurrently and safely.
 
-Lưu **toàn bộ** đoạn sau vào `Main.java`. Yêu cầu **JDK 11 trở lên**, không cần Spring, DI container hay thư viện ngoài.
+Save the **entire** snippet below into `Main.java`. Requires **JDK 11 or later**, with no Spring, DI container, or external libraries needed.
 
 ```java
 import java.util.ArrayList;
@@ -184,7 +184,7 @@ import java.util.concurrent.TimeUnit;
 
 public class Main {
     interface ConfirmationStore {
-        // true chỉ khi ID được ghi nhận lần đầu; false nếu đã ghi nhận.
+        // true only when the ID is recorded for the first time; false if already recorded.
         boolean markConfirmed(String bookingId);
     }
 
@@ -192,7 +192,7 @@ public class Main {
         void send(String bookingId);
     }
 
-    // Adapter an toàn cho nghiệp vụ tập hợp ID trong bài.
+    // Safe adapter for the ID-set semantics in this lesson.
     static final class ConcurrentConfirmationStore
             implements ConfirmationStore {
         private final Set<String> confirmed =
@@ -201,7 +201,7 @@ public class Main {
         @Override
         public boolean markConfirmed(String bookingId) {
             if (bookingId == null || bookingId.isBlank()) {
-                throw new IllegalArgumentException("bookingId không hợp lệ");
+                throw new IllegalArgumentException("Invalid bookingId");
             }
             return confirmed.add(bookingId);
         }
@@ -211,7 +211,7 @@ public class Main {
         }
     }
 
-    // Mỗi lần gửi được ghi vào queue an toàn khi nhiều luồng gọi.
+    // Each send is recorded into a thread-safe queue when called by multiple threads.
     static final class RecordingNotifier implements ConfirmationNotifier {
         private final Queue<String> sentIds = new ConcurrentLinkedQueue<>();
 
@@ -229,7 +229,7 @@ public class Main {
         }
     }
 
-    // Consumer không tự tạo store, notifier hoặc executor.
+    // Consumer does not create the store, notifier, or executor itself.
     static final class BookingService {
         private final ConfirmationStore store;
         private final ConfirmationNotifier notifier;
@@ -241,7 +241,7 @@ public class Main {
 
         boolean confirm(String bookingId) {
             if (bookingId == null || bookingId.isBlank()) {
-                throw new IllegalArgumentException("bookingId không hợp lệ");
+                throw new IllegalArgumentException("Invalid bookingId");
             }
 
             boolean firstConfirmation = store.markConfirmed(bookingId);
@@ -252,11 +252,11 @@ public class Main {
         }
     }
 
-    // Hỗ trợ test nhiều thread đồng thời đi qua CÙNG service.
+    // Test helper for running multiple threads concurrently through the SAME service.
     static int confirmConcurrently(BookingService service, int participants)
             throws Exception {
         if (participants <= 0) {
-            throw new IllegalArgumentException("participants phải > 0");
+            throw new IllegalArgumentException("participants must be > 0");
         }
 
         ExecutorService executor = Executors.newFixedThreadPool(participants);
@@ -274,10 +274,10 @@ public class Main {
             }
 
             if (!ready.await(10, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Worker chưa sẵn sàng");
+                throw new IllegalStateException("Workers not ready");
             }
 
-            // Thả các worker cùng lúc để tạo sự cạnh tranh trên store.
+            // Release workers simultaneously to create contention on the store.
             start.countDown();
             int firstConfirmations = 0;
             for (Future<Boolean> future : results) {
@@ -287,14 +287,14 @@ public class Main {
             }
             return firstConfirmations;
         } finally {
-            // Nếu chờ sẵn sàng thất bại vẫn không để worker chờ latch mãi.
+            // Even if readiness wait fails, do not leave workers blocked on the latch forever.
             start.countDown();
             executor.shutdownNow();
         }
     }
 
     public static void main(String[] args) throws Exception {
-        // COMPOSITION ROOT: tạo và cấp các dependency dùng chung.
+        // COMPOSITION ROOT: creates and supplies shared dependencies.
         ConcurrentConfirmationStore store =
                 new ConcurrentConfirmationStore();
         RecordingNotifier notifier = new RecordingNotifier();
@@ -305,68 +305,68 @@ public class Main {
         if (firstConfirmations != 1
                 || notifier.count() != 1
                 || !store.isConfirmed("B-101")) {
-            throw new AssertionError("Vi phạm contract xác nhận một lần");
+            throw new AssertionError("Single-confirmation contract violated");
         }
 
-        // Gọi lại cùng ID không tạo xác nhận mới.
+        // Calling again with the same ID does not create a new confirmation.
         boolean repeated = service.confirm("B-101");
 
-        System.out.println("Số lời gọi trả true: " + firstConfirmations);
-        System.out.println("Lần gọi lặp trả true? " + repeated);
-        System.out.println("Số thông báo: " + notifier.count());
+        System.out.println("Calls returning true: " + firstConfirmations);
+        System.out.println("Repeated call returned true? " + repeated);
+        System.out.println("Notification count: " + notifier.count());
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Số lời gọi trả true: 1
-Lần gọi lặp trả true? false
-Số thông báo: 1
+Calls returning true: 1
+Repeated call returned true? false
+Notification count: 1
 ```
 
-### Điểm mấu chốt nằm ở đâu?
+### Where is the key takeaway?
 
-- **Composition root** tạo `ConcurrentConfirmationStore`, `RecordingNotifier` và `BookingService`, rồi cấp chúng qua constructor. Đó là phần **DI**.
-- **`ExecutorService`** cho nhiều thread gọi **cùng service**. Đây là tình huống **đồng thời**.
-- **`ConcurrentHashMap.newKeySet().add(...)`** có thao tác thêm được bảo đảm an toàn đồng thời. Đây là phần bảo vệ **bất biến xác nhận một lần** của ví dụ.
-- **`ConcurrentLinkedQueue`** giúp recorder ghi các lượt gửi mà không dùng `ArrayList` mutable chung không đồng bộ.
-- **`CountDownLatch`** tăng khả năng các tác vụ đi vào phần xử lý ở gần cùng một thời điểm, nhưng **không phải bằng chứng cho mọi interleaving có thể xảy ra**.
-- **`Future.get(...)`** giúp thread chính chờ kết quả và quan sát exception từ tác vụ; không nên chỉ submit task rồi kết luận từ log chưa hoàn tất.
+- **Composition root** creates `ConcurrentConfirmationStore`, `RecordingNotifier`, and `BookingService`, and supplies them via constructors. That is the **DI** part.
+- **`ExecutorService`** lets multiple threads call the **same service**. That is the **concurrency** scenario.
+- **`ConcurrentHashMap.newKeySet().add(...)`** has a concurrency-safe insertion operation. This protects the example's **confirm-once invariant**.
+- **`ConcurrentLinkedQueue`** lets the recorder capture deliveries without an unsynchronized shared mutable `ArrayList`.
+- **`CountDownLatch`** increases the chance that tasks enter the processing section around the same time, but it is **not proof of every possible interleaving**.
+- **`Future.get(...)`** lets the main thread wait for results and observe exceptions from tasks; do not just submit tasks and draw conclusions from incomplete logs.
 
-Test ở đây sử dụng notifier **không thất bại**. Vì thế một lời gọi trả `true` dẫn đến một ghi nhận trong queue. **Nếu notifier thật ném lỗi sau khi store đã xác nhận**, lời gọi khác có thể nhận `false` và **không gửi lại**. DI và set đồng thời **không bảo đảm giao thông báo exactly-once** trong hệ thống phân tán. Cần thiết kế retry, idempotency, outbox hoặc cơ chế khôi phục phù hợp theo yêu cầu.
+The test here uses a notifier that **does not fail**. Therefore, one call returning `true` leads to one entry in the queue. **If a real notifier throws an exception after the store has already confirmed**, another call may receive `false` and **never resend**. DI and a concurrent set **do not guarantee exactly-once notification delivery** in distributed systems. You need retries, idempotency, an outbox, or an appropriate recovery mechanism depending on requirements.
 
-### Tại sao không dùng `HashSet` trong mã đa luồng này?
+### Why not use `HashSet` in this multithreaded code?
 
-`HashSet` không đưa ra bảo đảm an toàn cho việc nhiều thread đồng thời gọi `add` hoặc `contains` trong khi có cập nhật. Ngay cả khi nhìn vào một lần chạy thấy đúng, đó chỉ là một lịch chạy tình cờ; có thể vẫn tồn tại race hoặc trạng thái không nhất quán.
+`HashSet` provides no safety guarantees for multiple threads concurrently calling `add` or `contains` while updates occur. Even if a single run appears to work, that is only one lucky schedule; races or inconsistent state may still exist.
 
-Đổi thành concurrent set **giải quyết điều kiện cần của ví dụ**; nó không có nghĩa mọi logic sử dụng set đều tự an toàn. Nếu viết lại thành `if (!set.contains(id)) { set.add(id); send(...); }` thì cặp kiểm tra + thêm vẫn có thể gây gửi trùng vì không đồng bộ thành một quyết định nguyên tử.
+Switching to a concurrent set **satisfies the necessary condition for this example**; it does not mean every piece of logic using a set is automatically safe. If rewritten as `if (!set.contains(id)) { set.add(id); send(...); }`, the check + add pair can still cause duplicate sends because it is not synchronized into an atomic decision.
 
-## 7. Minh họa có kiểm soát: `volatile` không làm phép tăng thành nguyên tử
+## 7. Controlled demonstration: `volatile` does not make increment atomic
 
-Để thấy rõ **visibility khác atomicity**, hãy xét bộ đếm:
+To clearly see that **visibility differs from atomicity**, consider a counter:
 
 ```java
 final class RacyCounter {
     volatile int value;
 
     void increment() {
-        value++; // đọc -> cộng -> ghi: không phải một thao tác nguyên tử.
+        value++; // read -> add -> write: not a single atomic operation.
     }
 }
 ```
 
-`volatile` có những bảo đảm về việc đọc/ghi và khả năng nhìn thấy giá trị giữa các luồng, nhưng `value++` vẫn là **read-modify-write**. Hai thread có thể đọc cùng một giá trị rồi ghi trùng kết quả, làm **mất lượt tăng** (*lost update*).
+`volatile` provides guarantees around reads/writes and cross-thread visibility, yet `value++` remains **read-modify-write**. Two threads can read the same value and write back the same result, causing a **lost update**.
 
-Có thể thêm class dưới đây **bên ngoài `Main`** vào cuối tệp `Main.java` của mục 6. Demo cố tình cho hai luồng đọc cùng giá trị trước khi được phép ghi; vì thế kết quả mất một lượt tăng **có thể quan sát một cách có kiểm soát** mà không phụ thuộc kỳ vọng race tự xảy ra.
+You can add the class below **outside `Main`** at the bottom of the `Main.java` file from Section 6. The demo intentionally has both threads read the same value before either is allowed to write; thus a lost increment **can be observed deterministically** without relying on a race happening by chance.
 
 ```java
 class VolatileCounterDemo {
@@ -382,7 +382,7 @@ class VolatileCounterDemo {
                 new java.util.concurrent.CountDownLatch(1);
 
         Runnable update = () -> {
-            int observed = counter.value; // Hai thread đều đọc 0.
+            int observed = counter.value; // Both threads read 0.
             bothRead.countDown();
             try {
                 allowWrite.await();
@@ -398,39 +398,39 @@ class VolatileCounterDemo {
         first.start();
         second.start();
 
-        bothRead.await();      // Chờ cả hai đã đọc xong.
+        bothRead.await();      // Wait until both have finished reading.
         allowWrite.countDown();
         first.join();
         second.join();
 
-        System.out.println("Hai lần tăng, kết quả: " + counter.value);
+        System.out.println("Two increments, result: " + counter.value);
     }
 }
 ```
 
-Chạy sau khi biên dịch lại:
+Run after recompiling:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java VolatileCounterDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
-Hai lần tăng, kết quả: 1
+Two increments, result: 1
 ```
 
-**Đây là minh họa cố ý đồng bộ lịch đọc/ghi**, không phải phép đo hiệu năng. Nếu dùng một `AtomicInteger` và mỗi thread gọi `incrementAndGet()` thay cho hai bước đọc/ghi tách biệt, kết quả hai lần tăng sẽ là `2`. Nếu dùng `synchronized`, cần bảo vệ **toàn bộ** phép tăng, không khóa riêng một lệnh đọc rồi mở khóa trước khi ghi.
+**This is a demonstration that intentionally synchronizes the read/write schedule**, not a performance benchmark. If you use an `AtomicInteger` and each thread calls `incrementAndGet()` instead of two separate read/write steps, the result of two increments will be `2`. If using `synchronized`, you must protect the **entire** increment—do not lock only the read and unlock before writing.
 
-## 8. Kiểm thử tính an toàn khi thay implementation của store
+## 8. Testing safety when swapping store implementations
 
-Khi DI cho phép thay repository, **hợp đồng đồng thời** cũng cần được xem là một phần của khả năng thay thế.
+When DI allows swapping repositories, the **concurrency contract** must also be treated as part of substitutability.
 
-Ví dụ hai implementation:
+Consider two implementations:
 
 ```java
-// Minh họa, không nằm trong mã chạy ở mục 6.
+// Illustrative only, not part of the runnable code in Section 6.
 final class UnsafeConfirmationStore implements ConfirmationStore {
     private final java.util.Set<String> ids = new java.util.HashSet<>();
 
@@ -441,9 +441,9 @@ final class UnsafeConfirmationStore implements ConfirmationStore {
 }
 ```
 
-`HashSet.add` có thể đáp ứng ngữ nghĩa “thêm một lần” trong điều kiện **một thread**, nhưng không bảo đảm đúng khi nhiều thread gọi trên cùng instance. Thay nó vào một service singleton có thể phá hợp đồng vận hành mà consumer đang dựa vào.
+`HashSet.add` can satisfy "add once" semantics under **single-threaded** conditions, but does not guarantee correctness when multiple threads call it on the same instance. Substituting it into a singleton service can break the operational contract consumers rely on.
 
-Để thêm một bài kiểm tra hành vi độc lập, đặt class sau ngoài `Main` trong cùng tệp `Main.java` của mục 6:
+To add an independent behavioral check, place the following class outside `Main` in the same `Main.java` file from Section 6:
 
 ```java
 class BookingConcurrencyTest {
@@ -461,106 +461,106 @@ class BookingConcurrencyTest {
                 || notifier.count() != 1
                 || !notifier.contains("B-101")) {
             throw new AssertionError(
-                    "Xác nhận đồng thời phải tạo đúng một thông báo");
+                    "Concurrent confirmations must produce exactly one notification");
         }
 
         if (service.confirm("B-101")) {
             throw new AssertionError(
-                    "Xác nhận lặp phải trả false");
+                    "Repeated confirmation must return false");
         }
 
         if (!service.confirm("B-202") || notifier.count() != 2) {
             throw new AssertionError(
-                    "ID độc lập phải tạo thêm một xác nhận");
+                    "Independent ID must produce one more confirmation");
         }
 
-        System.out.println("PASS: shared store có thao tác xác nhận nguyên tử");
+        System.out.println("PASS: shared store has atomic confirmation");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java BookingConcurrencyTest
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-PASS: shared store có thao tác xác nhận nguyên tử
+PASS: shared store has atomic confirmation
 ```
 
-Test này kiểm chứng **tình huống cụ thể** trên implementation `ConcurrentConfirmationStore`, không chứng minh đúng cho mọi điều kiện CPU, tải, số luồng, quá trình shutdown hay nhiều JVM. Một bộ concurrency test có thể chạy với nhiều số lượng thread và lặp lại nhiều lần để tăng khả năng phát hiện lỗi, nhưng **test qua không thay thế lập luận về bảo đảm nguyên tử từ API/cơ chế đồng bộ**.
+This test verifies a **specific scenario** on the `ConcurrentConfirmationStore` implementation; it does not prove correctness across all CPU conditions, loads, thread counts, shutdown sequences, or multiple JVMs. A concurrency test suite can run with varying thread counts and multiple iterations to increase bug detection, but **passing tests does not replace reasoning about atomic guarantees from APIs/synchronization mechanisms**.
 
-**Không nên sửa test để cố làm `HashSet` “thỉnh thoảng thất bại” rồi cho rằng nếu chạy 1.000 lần không lỗi là nó thread-safe.** Tính an toàn cần được thiết kế và chứng minh dựa trên hợp đồng implementation, cùng với kiểm thử bổ sung.
+**Do not tweak a test to make `HashSet` "occasionally fail" and then assume that if it runs 1,000 times without error it must be thread-safe.** Safety must be designed and proven based on the implementation contract, alongside supplementary testing.
 
-## 9. Stateless service và stateful dependency: vì sao phải xem toàn đồ thị?
+## 9. Stateless service and stateful dependencies: why inspect the entire graph?
 
-Một `BookingService` có thể không chứa field nào thay đổi theo request ngoài tham chiếu đến dependency. Ta gọi nó là **stateless đối với dữ liệu yêu cầu**, nhưng nó có thể vẫn phụ thuộc vào một store hoặc notifier **có trạng thái**.
+A `BookingService` may contain no fields that change per request other than references to dependencies. We call it **stateless with respect to request data**, yet it may still depend on a **stateful** store or notifier.
 
-| Thành phần | Ví dụ trạng thái | Có cần kiểm tra đồng thời? |
+| Component | Example state | Needs concurrency inspection? |
 | --- | --- | --- |
-| `BookingService` không lưu `currentBookingId` | Chỉ có các dependency `final`. | Xem contract và việc gọi đồng thời vào dependency. |
-| `ConfirmationStore` dùng `HashSet` | Các ID đã xác nhận. | Có, nếu dùng chung giữa nhiều request. |
-| `RecordingNotifier` dùng `ConcurrentLinkedQueue` | ID của các lần gửi. | API queue có bảo đảm phù hợp, nhưng logic trên nhiều thao tác vẫn cần xét. |
-| Email/HTTP client thật | Connection pool, buffer, trạng thái retry. | Phụ thuộc vào tài liệu thread-safety của thư viện và cách cấu hình. |
-| Request context | User ID, correlation ID, transaction context. | Tránh giữ nhầm trong singleton; cách truyền/propagate phải đúng scope. |
+| `BookingService` without storing `currentBookingId` | Only `final` dependencies. | Check contracts and concurrent calls into dependencies. |
+| `ConfirmationStore` using `HashSet` | Confirmed IDs. | Yes, if shared across multiple requests. |
+| `RecordingNotifier` using `ConcurrentLinkedQueue` | IDs of sent notifications. | Queue API provides appropriate guarantees, though multi-operation logic still needs review. |
+| Real Email/HTTP client | Connection pool, buffers, retry state. | Depends on library thread-safety documentation and configuration. |
+| Request context | User ID, correlation ID, transaction context. | Avoid mistakenly holding in a singleton; propagation must match scope. |
 
-Lỗi rất phổ biến:
+A very common mistake:
 
 ```java
 final class UnsafeBookingService {
-    // Sai nếu singleton được gọi bởi nhiều request cùng lúc.
+    // Wrong if the singleton is called by multiple requests at the same time.
     private String currentBookingId;
 
     void confirm(String bookingId) {
         currentBookingId = bookingId;
-        // Trong lúc làm tiếp, một thread khác có thể ghi đè field này.
+        // While continuing work, another thread can overwrite this field.
     }
 }
 ```
 
-Giải pháp thường là giữ `bookingId` như **tham số/biến cục bộ của lời gọi**, hoặc lưu trong một đối tượng theo request có lifecycle rõ ràng. Đừng dùng singleton mutable chỉ vì container tạo được nó.
+The usual fix is to keep `bookingId` as a **call parameter/local variable**, or store it in a per-request object with a clear lifecycle. Do not use a mutable singleton simply because the container can instantiate it.
 
-### Một request mới có bắt buộc một instance service mới?
+### Does a new request require a new service instance?
 
-Không nhất thiết. Nếu service thực sự không lưu trạng thái request và mọi dependency chia sẻ đều có contract thread-safe phù hợp, một service dùng chung có thể hoạt động tốt. Tạo service mới cho mỗi request cũng **không giải quyết** việc các service đó vẫn cùng ghi vào một database hoặc cache chung.
+Not necessarily. If the service truly stores no request state and every shared dependency has an appropriate thread-safe contract, a shared service can work well. Creating a new service for each request also **does not solve** the case where those services still write concurrently to the same shared database or cache.
 
-Tương tự, một repository request-scoped không tự làm database trở nên chỉ phục vụ một request; cơ sở dữ liệu là tài nguyên có thể được truy cập đồng thời bởi nhiều phiên và cả nhiều ứng dụng.
+Similarly, a request-scoped repository does not automatically make the database single-request; the database is a resource that can be accessed concurrently by many sessions and even multiple applications.
 
-## 10. Bất đồng bộ: dependency được inject không đồng nghĩa context đi theo task
+## 10. Asynchrony: injected dependencies do not mean context follows the task
 
-Trong luồng đồng bộ, code có thể chạy trên thread đang xử lý request. Nhưng khi sử dụng `CompletableFuture`, `ExecutorService` hoặc hàng đợi, phần việc có thể chạy ở **thread khác**, **thời điểm khác**. Dependency được inject vẫn là tham chiếu, nhưng **dữ liệu theo request và ngữ cảnh chạy** có thể không đi theo một cách tự động.
+In synchronous flow, code may run on the thread handling the request. But when using `CompletableFuture`, `ExecutorService`, or queues, the work may run on a **different thread** at a **different time**. Injected dependencies remain references, but **per-request data and execution context** may not follow automatically.
 
-Ví dụ minh họa ý tưởng:
+Illustrative snippet:
 
 ```java
-// Có thể dùng với các kiểu ở mục 6, trong một scope quản lý executor.
+// Usable with the types from Section 6, within a scope that manages the executor.
 CompletableFuture<Boolean> future = CompletableFuture.supplyAsync(
         () -> service.confirm("B-202"),
         executor);
 Boolean completed = future.join();
 ```
 
-Ở đây `service` là một `Main.BookingService` hoặc `BookingService` trong phạm vi phù hợp, `executor` là một `Executor` được cấp. Nếu muốn ghép mã vào một phương thức Java thực tế, cần import `java.util.concurrent.CompletableFuture` và cung cấp biến `service`, `executor`. Khác với `runConcurrent(...)`, đoạn này chỉ mô tả một tác vụ và trách nhiệm cấp executor.
+Here `service` is a `Main.BookingService` or `BookingService` in scope, and `executor` is a supplied `Executor`. To integrate this into a real Java method, you need to import `java.util.concurrent.CompletableFuture` and supply the `service` and `executor` variables. Unlike `runConcurrent(...)`, this snippet only illustrates a single task and the responsibility for supplying an executor.
 
-**DI không tự truyền những thứ sau vào task**:
+**DI does not automatically propagate the following into tasks**:
 
-- Dữ liệu của request như `bookingId`, tenant, customer hoặc quyền gọi;
-- `ThreadLocal` của thread khởi tạo task;
-- Scope request/transaction/security do framework quản lý;
-- Quyền sở hữu những tài nguyên chỉ tồn tại đến cuối request.
+- Request data such as `bookingId`, tenant, customer, or caller permissions;
+- `ThreadLocal` values from the thread initiating the task;
+- Framework-managed request/transaction/security scopes;
+- Ownership of resources that only live until the end of the request.
 
-Nếu một tác vụ chạy sau khi request kết thúc và giữ tham chiếu tới resource đã đóng, nó có thể thất bại. Nếu một executor pool dùng lại thread, `ThreadLocal` không được xóa đúng cách có thể khiến ngữ cảnh của request trước còn sót lại. Vì vậy, không nên phụ thuộc vào việc “DI container chắc chắn truyền context sang async worker”.
+If a task executes after the request ends and holds a reference to a closed resource, it can fail. If an executor pool reuses threads, an improperly cleared `ThreadLocal` can leave the previous request's context behind. Therefore, do not rely on "the DI container will surely propagate context to async workers."
 
-### Cấp dữ liệu theo request một cách tường minh
+### Supplying per-request data explicitly
 
-Thay vì bắt task đọc global mutable state hoặc `ThreadLocal` tùy ý, có thể tạo một **giá trị đầu vào không thay đổi** rồi truyền nó vào:
+Instead of making the task read global mutable state or arbitrary `ThreadLocal`s, create an **immutable input value** and pass it in:
 
 ```java
-// Các lớp dưới đây chỉ minh họa API, không ghép vào Main.java ở mục 6.
+// Classes below illustrate the API only; do not add to Main.java in Section 6.
 final class ConfirmationCommand {
     final String bookingId;
     final String tenantId;
@@ -571,109 +571,109 @@ final class ConfirmationCommand {
     }
 }
 
-// Khi tạo task, truyền command cụ thể của request này.
+// When creating the task, pass the command specific to this request.
 ConfirmationCommand command =
         new ConfirmationCommand("B-202", "tenant-A");
 
-// Tham chiếu command được capture; không đọc trạng thái toàn cục thay đổi.
+// The command reference is captured; no mutable global state is read.
 CompletableFuture<Boolean> task = CompletableFuture.supplyAsync(
         () -> service.confirm(command.bookingId),
         executor);
 ```
 
-Ví dụ chỉ dùng `bookingId` cho method `confirm` của bài; trong ứng dụng nhiều tenant, chính service/store còn cần **kiểm tra tenant và quyền truy cập** ở ranh giới nghiệp vụ thích hợp. Việc truyền tenant vào command không tự cấp quyền xử lý, nhưng giúp tránh trộn lẫn dữ liệu theo request giữa các task.
+The example only uses `bookingId` for the lesson's `confirm` method; in a multi-tenant application, the service/store itself must also **check tenant and access permissions** at the appropriate business boundary. Passing the tenant in the command does not automatically grant processing authorization, though it helps prevent mixing per-request data between tasks.
 
-### Executor thuộc về ai?
+### Who owns the executor?
 
-Một `ExecutorService` có thread và hàng đợi nên có **vòng đời riêng**. Composition root hoặc lifecycle manager thường tạo, cấu hình và đóng nó; service nghiệp vụ không nên `shutdown()` một executor dùng chung sau mỗi lần xử lý.
+An `ExecutorService` has threads and a queue and should have its **own lifecycle**. The composition root or a lifecycle manager usually creates, configures, and closes it; a business service should not call `shutdown()` on a shared executor after every operation.
 
-Cần xác định:
+You must determine:
 
-1. Khi ứng dụng shutdown, có dừng nhận task mới không?
-2. Có chờ các task đang chạy hoặc xử lý task còn trong queue không?
-3. Timeout/cancellation có được truyền đến tác vụ và dependency dưới nó không?
-4. Tác vụ thất bại được log, báo về caller hay retry như thế nào?
-5. Task có chạy trong scope hợp lệ và còn quyền dùng resource không?
+1. When the application shuts down, does it stop accepting new tasks?
+2. Does it wait for running tasks or process tasks remaining in the queue?
+3. Are timeouts/cancellations propagated to the task and its underlying dependencies?
+4. How are failed tasks logged, reported to callers, or retried?
+5. Does the task run within a valid scope and still hold authorization to use resources?
 
-`CompletableFuture.join()` ném exception dạng `CompletionException` khi task thất bại. `Future.get()` có thể ném `ExecutionException`; thời gian chờ cũng cần giới hạn nếu caller không thể đợi vô hạn. DI không tự quyết định chính sách xử lý các exception và timeout này.
+`CompletableFuture.join()` throws a `CompletionException` when a task fails. `Future.get()` can throw `ExecutionException`; wait time also needs bounds if the caller cannot wait indefinitely. DI does not automatically decide the policy for handling these exceptions and timeouts.
 
-## 11. Scope và lifetime: sai phạm vi có thể thành lỗi đồng thời
+## 11. Scope and lifetime: wrong scope can become a concurrency bug
 
-Một số scope thường gặp trong DI:
+Common scopes in DI:
 
-| Scope | Đặc điểm dùng lại | Rủi ro khi có đồng thời/bất đồng bộ |
+| Scope | Reuse characteristics | Risks under concurrency/asynchrony |
 | --- | --- | --- |
-| **Application/singleton** | Một instance trong scope container tương ứng. | Mutable state dùng chung giữa request/luồng; cần thread safety. |
-| **Request** | Instance tồn tại cho một request cụ thể theo framework. | Không giữ tham chiếu sang task sống lâu hơn request mà không có cơ chế chuyển giao dữ liệu/lifecycle phù hợp. |
-| **Prototype/transient** | Tạo instance mới theo quy tắc của container/factory. | Instance mới vẫn có thể dùng chung backend; tài nguyên phải có owner quản lý. |
-| **Thread-local scope** | State gắn với thread theo cơ chế cụ thể. | Thread pool tái sử dụng thread; async hop làm mất/sót context nếu không dọn/propagate đúng. |
-| **Lazy shared** | Chưa tạo target cho đến lần dùng đầu, sau đó chia sẻ. | Khởi tạo đầu tiên phải an toàn nếu nhiều thread cùng kích hoạt; target cũng phải thread-safe. |
+| **Application/singleton** | One instance in the corresponding container scope. | Shared mutable state across requests/threads; requires thread safety. |
+| **Request** | Instance exists for a specific request per framework. | Do not hold references in tasks outliving the request without proper data handoff/lifecycle management. |
+| **Prototype/transient** | Creates a new instance per container/factory rules. | New instances can still share a backend; resources must have a managed owner. |
+| **Thread-local scope** | State bound to a thread via a specific mechanism. | Thread pools reuse threads; async hops lose/leak context without proper cleanup/propagation. |
+| **Lazy shared** | Target is not created until first use, then shared. | First initialization must be safe if multiple threads trigger it; target must also be thread-safe. |
 
-Một singleton có thể được inject **proxy** trỏ đến target theo request. Khi đó reference mà singleton giữ là proxy ổn định, nhưng target thực tế có thể thay đổi theo request. Điều này hỗ trợ quản lý scope ở những framework có cơ chế tương ứng, nhưng **không tự truyền request context qua thread mới** và không bảo đảm đúng khi gọi proxy ngoài active scope.
+A singleton may be injected with a **proxy** pointing to a per-request target. In that case, the reference held by the singleton is a stable proxy, while the actual target can change per request. This helps manage scopes in frameworks with corresponding mechanisms, but **does not automatically propagate request context across new threads** and does not guarantee correctness when calling the proxy outside an active scope.
 
-**Đừng suy từ tên annotation** (ví dụ singleton, component, service) rằng class “an toàn để chia sẻ”. Phải xem trạng thái, contract đồng thời và cách container sử dụng instance thực tế.
+**Do not infer from annotation names** (such as singleton, component, service) that a class is "safe to share." You must inspect the state, concurrency contract, and how the container actually uses the instance.
 
-## 12. Hợp đồng phụ thuộc phải nói rõ kỳ vọng đồng thời
+## 12. Dependency contracts must state concurrency expectations explicitly
 
-Nếu một port được dùng trong singleton có thể gọi đồng thời, khả năng thay thế implementation không chỉ là “cùng chữ ký method”. Nên ghi rõ các kỳ vọng có thể quan sát:
+If a port is used in a singleton that can be called concurrently, implementation substitutability is not just "same method signature." Observable expectations should be documented clearly:
 
-- **Thread safety:** instance có được phép nhận nhiều lời gọi đồng thời không?
-- **Atomicity:** `markConfirmed(id)` trả `true` tối đa một lần khi nhiều request cùng xác nhận cùng ID không?
-- **Visibility:** sau khi thao tác hoàn tất, lời gọi khác quan sát trạng thái mới theo điều kiện nào?
-- **Ordering:** các thao tác trên các ID khác nhau có yêu cầu thứ tự không?
-- **Idempotency:** gọi lặp có làm phát sinh side effect mới không?
-- **Failure semantics:** nếu store lỗi sau khi thay đổi trạng thái, có báo rõ kết quả không xác định hay có bảo đảm rollback?
-- **Scope:** đối tượng có phù hợp chia sẻ giữa request/tenant/worker không?
-- **External concurrency:** nếu nhiều JVM cùng xác nhận, ranh giới nguyên tử nằm ở đâu?
+- **Thread safety:** is the instance permitted to receive concurrent calls?
+- **Atomicity:** does `markConfirmed(id)` return `true` at most once when multiple requests confirm the same ID simultaneously?
+- **Visibility:** after an operation finishes, under what conditions do other calls observe the new state?
+- **Ordering:** do operations on different IDs require ordering?
+- **Idempotency:** do repeated calls produce new side effects?
+- **Failure semantics:** if the store fails after mutating state, does it clearly report an indeterminate result or guarantee rollback?
+- **Scope:** is the object suitable for sharing across requests/tenants/workers?
+- **External concurrency:** if multiple JVMs confirm concurrently, where is the atomic boundary?
 
-Với `ConfirmationStore` của mục 6, hợp đồng là **mỗi ID chỉ có một lần thêm thành công vào cùng kho lưu trữ đã định nghĩa**. `ConcurrentConfirmationStore` đáp ứng điều đó trong **một JVM và một instance set**. Nếu production dùng database chung cho nhiều node, cần bảo đảm từ database hoặc cơ chế phân tán phù hợp.
+For `ConfirmationStore` in Section 6, the contract is **each ID has only one successful insertion into the same defined storage**. `ConcurrentConfirmationStore` satisfies that within **one JVM and one set instance**. If production uses a shared database across multiple nodes, guarantees must come from the database or an appropriate distributed mechanism.
 
-Một adapter in-memory có thể đạt tất cả unit test tuần tự nhưng **không** phải implementation thay thế hợp lệ nếu consumer đòi hỏi an toàn cho nhiều thread. Hãy bổ sung điều khoản đồng thời vào tài liệu port và **contract/concurrency test** ở mức phù hợp.
+An in-memory adapter may pass every sequential unit test yet **not** be a valid substitute implementation if the consumer requires safety across multiple threads. Add concurrency clauses to port documentation and write **contract/concurrency tests** at an appropriate level.
 
-## 13. Các lỗi thường gặp khi trộn DI và concurrency
+## 13. Common mistakes when mixing DI and concurrency
 
-| Nhận định hoặc cách làm | Vì sao sai hoặc rủi ro? | Hướng xử lý |
+| Claim or practice | Why it is wrong or risky | How to handle it |
 | --- | --- | --- |
-| “Dependency inject bằng constructor nên thread-safe.” | Constructor chỉ cấp tham chiếu; state mutable vẫn có race. | Đánh giá contract đồng thời của chính dependency. |
-| “`final HashSet` là immutable.” | `final` không khóa nội dung collection. | Dùng cấu trúc đồng thời/immutable hoặc đồng bộ đúng scope. |
-| “Đánh dấu `volatile` làm `count++` nguyên tử.” | Tăng gồm đọc, cộng, ghi. | `AtomicInteger` hoặc khóa bảo vệ toàn bộ thao tác. |
-| “Dùng `ConcurrentHashMap` thì mọi chuỗi contains+put đều atomic.” | Nhiều thao tác kết hợp vẫn có cửa sổ race. | Dùng API atomic phù hợp như `putIfAbsent`/`compute` theo contract. |
-| “Singleton đồng nghĩa tuần tự hóa lời gọi.” | Nhiều thread có thể vào cùng instance cùng lúc. | Bảo vệ state hoặc dùng thread confinement. |
-| “Tạo repository mới cho mỗi request là xong.” | Backend/database vẫn có thể chia sẻ trạng thái. | Thiết kế concurrency ở nơi sở hữu dữ liệu thực. |
-| “Service stateless nghĩa là cả graph stateless.” | Các dependency có thể stateful. | Phân tích tất cả instance được chia sẻ trong object graph. |
-| “`synchronized` ở một service bảo vệ mọi node cluster.” | Lock JVM chỉ có hiệu lực trong cùng đối tượng/tiến trình liên quan. | Giao dịch/constraint phân tán ở data store khi cần. |
-| “Ghi nhận state trước rồi gửi thông báo đảm bảo exactly-once.” | Nếu gửi lỗi sau khi ghi, request khác có thể không thử lại. | Outbox, retry/idempotency, trạng thái phân phối riêng. |
-| “DI tự truyền `ThreadLocal` qua `CompletableFuture`.” | Task có thể chạy ở thread khác hoặc sau khi scope hết. | Truyền context tường minh hoặc dùng propagation có bảo đảm của framework. |
-| “Tự shutdown executor trong service sau khi xử lý.” | Có thể làm hỏng consumer khác đang dùng executor chung. | Lifecycle owner đóng tại scope ứng dụng. |
-| “Test đa luồng chạy một lần là chứng minh hoàn toàn.” | Một lần chạy chỉ bao phủ một số interleaving. | Dựa vào API/cơ chế đồng bộ, bổ sung test stress và review hợp đồng. |
-| “Một DI container sẽ tự sửa collection không thread-safe.” | Container không thay đổi bản chất của `HashMap`/`HashSet`. | Chọn implementation an toàn ngay từ thiết kế. |
+| "Dependency injected via constructor, so it's thread-safe." | Constructor only passes a reference; mutable state still races. | Evaluate the concurrency contract of the dependency itself. |
+| "`final HashSet` is immutable." | `final` does not freeze collection contents. | Use concurrent/immutable structures or synchronize at the right scope. |
+| "Marking `volatile` makes `count++` atomic." | Increment comprises read, add, write. | `AtomicInteger` or a lock protecting the entire operation. |
+| "Using `ConcurrentHashMap` makes any contains+put sequence atomic." | Combining multiple operations still leaves a race window. | Use appropriate atomic APIs like `putIfAbsent`/`compute` per contract. |
+| "Singleton means calls are serialized." | Multiple threads can enter the same instance simultaneously. | Protect state or use thread confinement. |
+| "Creating a new repository per request solves it." | Backend/database can still share state. | Design concurrency where the actual data is owned. |
+| "Stateless service means the entire graph is stateless." | Dependencies can be stateful. | Analyze every shared instance in the object graph. |
+| "`synchronized` on a service protects all cluster nodes." | A JVM lock only applies to the relevant object/process. | Distributed transactions/constraints in the data store when needed. |
+| "Recording state first then sending notifications guarantees exactly-once." | If sending fails after recording, other requests may not retry. | Outbox, retry/idempotency, separate delivery state. |
+| "DI automatically propagates `ThreadLocal` across `CompletableFuture`." | Task may run on a different thread or after scope ends. | Pass context explicitly or use framework-guaranteed propagation. |
+| "Shut down the executor inside the service after processing." | Can break other consumers using the shared executor. | Lifecycle owner closes it at application scope. |
+| "A multithreaded test passing once is complete proof." | One run covers only a few interleavings. | Rely on APIs/synchronization guarantees, add stress tests and contract reviews. |
+| "A DI container will fix non-thread-safe collections." | Containers do not alter the nature of `HashMap`/`HashSet`. | Choose safe implementations by design. |
 
-## 14. Checklist khi review một dependency được chia sẻ
+## 14. Checklist when reviewing a shared dependency
 
-Khi thấy một class được inject vào nhiều service hoặc một singleton service, hãy kiểm tra:
+When you see a class injected into multiple services or a singleton service, check:
 
-1. **Tham chiếu nào thực sự được chia sẻ?** Có phải cùng instance, proxy hay các instance khác cùng backend?
-2. **State nào thay đổi?** Field, collection, cache, connection/session, counter hoặc dữ liệu tenant?
-3. **Những method nào có thể chạy đồng thời?** Controller, scheduler, listener, callback, async task?
-4. **Bất biến cần bảo vệ là gì?** Không trùng xác nhận, không trộn request, không mất update hay thứ tự nào?
-5. **Phạm vi nguyên tử ở đâu?** Một method collection, lock trong JVM, transaction ở database hay giao thức phân tán?
-6. **`final`/`volatile` đang được hiểu đúng chưa?** Có phép read-modify-write nhiều bước chưa được bảo vệ không?
-7. **Service không giữ state nhưng dependency có giữ không?** Đánh giá cả graph chứ không riêng consumer.
-8. **Dữ liệu request được truyền thế nào sang async worker?** Có dựa vào `ThreadLocal` hoặc resource đã kết thúc scope không?
-9. **Ai sở hữu executor/tài nguyên?** Ai tạo, ai shutdown và khi nào?
-10. **Nếu một side effect lỗi sau side effect khác thì sao?** Có chính sách giao dịch, retry, idempotency, outbox hoặc xử lý bù?
-11. **Implementation thay thế có cùng contract đồng thời không?** Unit test tuần tự không đủ kết luận.
-12. **Bằng chứng là gì?** Kết hợp lập luận theo API/Java Memory Model, code review và test đa luồng có kiểm soát.
+1. **Which references are actually shared?** Same instance, proxy, or separate instances sharing a backend?
+2. **What state changes?** Fields, collections, caches, connections/sessions, counters, or tenant data?
+3. **Which methods can run concurrently?** Controllers, schedulers, listeners, callbacks, async tasks?
+4. **What invariants must be protected?** No duplicate confirmations, no mixed requests, no lost updates, or specific ordering?
+5. **Where is the atomic boundary?** A collection method, an in-JVM lock, a database transaction, or a distributed protocol?
+6. **Are `final`/`volatile` understood correctly?** Are there unprotected multi-step read-modify-write operations?
+7. **The service holds no state, but do its dependencies?** Evaluate the whole graph, not just the consumer.
+8. **How is request data passed to async workers?** Does it rely on `ThreadLocal` or resources whose scope has ended?
+9. **Who owns the executor/resources?** Who creates, who shuts down, and when?
+10. **What if one side effect fails after another side effect?** Is there a transaction, retry, idempotency, outbox, or compensation policy?
+11. **Do substitute implementations share the same concurrency contract?** Sequential unit tests are insufficient to conclude this.
+12. **What is the evidence?** Combine reasoning from APIs/Java Memory Model, code review, and controlled multithreaded tests.
 
-## 15. Bài tập và gợi ý đối chiếu
+## 15. Exercises and self-check hints
 
-### Bài 1 — Xác định đối tượng cần bảo vệ
+### Exercise 1 — Identify objects needing protection
 
-Một `BookingService` có hai field `private final`: `BookingRepository` và `NotificationClient`. Repository chứa `HashMap` mutable; client lưu `ArrayList` các thông báo đã gửi. Cả hai được dùng chung trong singleton service. Đối tượng nào cần kiểm tra thread safety? Vì sao `final` trên service không đủ?
+A `BookingService` has two `private final` fields: `BookingRepository` and `NotificationClient`. The repository holds a mutable `HashMap`; the client stores an `ArrayList` of sent notifications. Both are shared in a singleton service. Which objects need thread-safety inspection? Why is `final` on the service insufficient?
 
-### Bài 2 — Tìm race trong check-then-act
+### Exercise 2 — Find the race in check-then-act
 
-Xét:
+Consider:
 
 ```java
 if (!confirmed.contains(id)) {
@@ -682,36 +682,36 @@ if (!confirmed.contains(id)) {
 }
 ```
 
-Hãy viết một interleaving của hai thread cùng ID dẫn đến hai lượt gửi. Nếu thay collection bằng concurrent set nhưng vẫn giữ hai câu lệnh `contains` và `add`, lỗi có tự hết không? Sửa thế nào để quyết định thêm lần đầu là một thao tác nguyên tử?
+Write an interleaving of two threads with the same ID that leads to two sends. If you replace the collection with a concurrent set while keeping the two statements `contains` and `add`, does the bug go away? How should you fix it so that the first-time addition decision is an atomic operation?
 
-### Bài 3 — Phân biệt visibility và atomicity
+### Exercise 3 — Distinguish visibility and atomicity
 
-Với `volatile int counter`, vì sao hai thread cùng gọi `counter++` có thể làm mất lượt tăng? Hãy thay bằng `AtomicInteger.incrementAndGet()` hoặc `synchronized` bảo vệ toàn bộ phép tăng và giải thích phạm vi bảo đảm.
+With `volatile int counter`, why can two threads calling `counter++` lose an increment? Replace it with `AtomicInteger.incrementAndGet()` or `synchronized` protecting the entire increment and explain the scope of the guarantee.
 
-### Bài 4 — Chọn scope
+### Exercise 4 — Choose scope
 
-Một request có `RequestContext` mang `tenantId` và `correlationId`. `BookingService` dùng chung cho mọi request và đôi khi tạo async task. Có nên lưu context của request cuối vào field của singleton không? Khi task có thể chạy sau khi request kết thúc, cần truyền dữ liệu/lifetime thế nào?
+A request has a `RequestContext` carrying `tenantId` and `correlationId`. `BookingService` is shared across all requests and occasionally spawns async tasks. Should the last request's context be stored in a singleton field? When a task may run after the request finishes, how should data/lifetime be passed?
 
-### Bài 5 — Nhiều instance ứng dụng
+### Exercise 5 — Multiple application instances
 
-Hai process ứng dụng đều kết nối cùng bảng đặt chỗ. Mỗi process dùng một `ConcurrentHashMap` riêng để tránh xác nhận trùng. Điều này có đủ đảm bảo chỉ một lần xác nhận trên toàn hệ thống không? Hãy đề xuất ràng buộc/transaction phía database hoặc cơ chế nguyên tử phân tán phù hợp.
+Two application processes connect to the same bookings table. Each process uses its own `ConcurrentHashMap` to avoid duplicate confirmations. Is this enough to guarantee only one confirmation across the entire system? Propose a database constraint/transaction or suitable distributed atomic mechanism.
 
-### Bài 6 — Lỗi ở notifier
+### Exercise 6 — Notifier failure
 
-Một `ConfirmationStore` nguyên tử đã ghi nhận `B-101`; notifier gửi email lỗi trước khi hoàn thành. Request thứ hai gọi `confirm("B-101")` được `false` và không gửi. Hãy giải thích vì sao đây không phải lỗi của DI và đề xuất chính sách phục hồi không tạo thông báo trùng vô hạn.
+An atomic `ConfirmationStore` has recorded `B-101`; the notifier fails while sending email before completing. A second request calls `confirm("B-101")`, gets `false`, and does not send. Explain why this is not a DI bug and propose a recovery policy that does not create infinite duplicate notifications.
 
-### Bài 7 — Đọc kết quả test
+### Exercise 7 — Interpreting test results
 
-Chạy `BookingConcurrencyTest` ở mục 8 thấy PASS. Có thể kết luận cả system production an toàn với hàng nghìn request và nhiều node không? Những hợp đồng hoặc tầng test nào còn thiếu?
+Running `BookingConcurrencyTest` in Section 8 yields PASS. Can you conclude the entire production system is safe under thousands of requests and multiple nodes? Which contracts or test layers are still missing?
 
-### Gợi ý tự đối chiếu
+### Self-check hints
 
-- **Bài 1:** cả repository và client đều có state mutable cần thiết kế truy cập đồng thời; `final` chỉ giữ tham chiếu trên service ổn định.
-- **Bài 2:** cả A và B có thể thấy `contains(id) == false` rồi cùng đi tiếp; concurrent collection không tự làm hai câu lệnh thành một transaction. Có thể dựa vào giá trị trả về của thao tác `add(id)` nguyên tử để quyết định gửi.
-- **Bài 3:** `volatile` giúp visibility nhưng không gộp read-modify-write; atomic increment hoặc lock đúng phạm vi giải quyết lost update trong một JVM/instance tương ứng.
-- **Bài 4:** dùng command/value object bất biến theo request, truyền tường minh vào task hoặc propagation do framework đảm bảo; không giữ context request trong singleton không kiểm soát.
-- **Bài 5:** hai map trên hai process không chia sẻ state; cần thực thi uniqueness/atomic update tại database hoặc một hệ thống phối hợp chung đáng tin cậy.
-- **Bài 6:** trạng thái xác nhận và việc giao thông báo là hai tác dụng phụ khác nhau. Có thể dùng outbox với retry có giới hạn và idempotency theo message key; phải xét kết quả không xác định của API ngoài.
-- **Bài 7:** test chỉ chứng minh một implementation trong các lịch chạy được kiểm tra; production cần test storage, đồng thời nhiều process, failure handling, scope/lifecycle và quan sát vận hành.
+- **Exercise 1:** Both the repository and client have mutable state requiring concurrent access design; `final` only keeps the references on the service stable.
+- **Exercise 2:** Both A and B can observe `contains(id) == false` and both proceed; a concurrent collection does not turn two statements into one transaction. You can rely on the return value of the atomic `add(id)` operation to decide whether to send.
+- **Exercise 3:** `volatile` helps visibility but does not combine read-modify-write; atomic increment or properly scoped locking resolves lost updates within the corresponding JVM/instance.
+- **Exercise 4:** Use a per-request immutable command/value object passed explicitly to the task, or framework-guaranteed propagation; do not hold request context in an uncontrolled singleton.
+- **Exercise 5:** Two maps in two processes do not share state; enforce uniqueness/atomic updates at the database or a reliable shared coordination system.
+- **Exercise 6:** Confirmation state and notification delivery are two distinct side effects. You can use an outbox with bounded retries and idempotency keyed by message; indeterminate outcomes from external APIs must be considered.
+- **Exercise 7:** The test only verifies one implementation under the tested schedules; production requires storage tests, multi-process concurrency, failure handling, scope/lifecycle verification, and operational observability.
 
-**Ghi nhớ:** DI/IoC giúp **lắp ghép và lựa chọn phụ thuộc**, nhưng **không tự bảo đảm an toàn luồng** cho một object được chia sẻ. Constructor injection cùng `final` không khiến collection mutable trở thành thread-safe; singleton không tự tuần tự hóa request; chuyển sang async không tự mang theo context. Hãy chọn scope, hợp đồng đồng thời, cấu trúc dữ liệu và ranh giới nguyên tử phù hợp với từng dependency, kiểm thử bằng Java thuần trước, rồi kiểm tra thêm wiring/scope/lifecycle khi dùng DI container.
+**Key takeaway:** DI/IoC helps **wire and select dependencies**, but **does not automatically guarantee thread safety** for a shared object. Constructor injection with `final` does not make mutable collections thread-safe; singletons do not serialize requests; moving to async does not carry context automatically. Choose scopes, concurrency contracts, data structures, and atomic boundaries tailored to each dependency, test with plain Java first, and then verify wiring/scope/lifecycle further when using a DI container.

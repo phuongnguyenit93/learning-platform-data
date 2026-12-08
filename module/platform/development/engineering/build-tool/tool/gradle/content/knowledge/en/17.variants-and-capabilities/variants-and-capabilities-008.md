@@ -1,10 +1,10 @@
-# Artifact transform và vai trò trong quá trình tiêu thụ dependency
+# Artifact Transforms and Their Role in Dependency Consumption
 
-## 1. Vấn đề mà Artifact Transform giải quyết
+## 1. The Problem That Artifact Transforms Solve
 
-Một Gradle build không chỉ chọn tọa độ `group:module:version` rồi tải một file JAR. Consumer có thể muốn **dạng artifact khác** với dạng producer đang công bố: ví dụ plugin phân tích cần thư mục class thay vì JAR, công cụ kiểm toán cần báo cáo checksum hoặc công cụ tối ưu cần một JAR được biến đổi trước khi đưa vào bước tiếp theo.
+A Gradle build does not simply resolve `group:module:version` coordinates and download a JAR file. A consumer may need a **different artifact format** than what the producer publishes: for instance, an analysis plugin needs a classes directory instead of a JAR, an audit tool needs a checksum report, or an optimization tool needs a transformed JAR before passing it to the next step.
 
-**Artifact Transform** là cơ chế chuyển đổi artifact của dependency từ một bộ thuộc tính sang một bộ thuộc tính khác, khi consumer yêu cầu dạng đầu ra mà producer chưa cung cấp trực tiếp. Gradle chọn và thực thi transforms như một phần của **artifact resolution**; người dùng không phải tạo một task thủ công để chuyển từng artifact.
+An **Artifact Transform** is a mechanism that converts dependency artifacts from one set of attributes to another when the consumer requests an output format the producer does not provide directly. Gradle selects and executes transforms as part of **artifact resolution**; users do not have to write manual tasks to convert each artifact individually.
 
 ~~~text
 Consumer requests: artifactType=sha256-report
@@ -21,67 +21,67 @@ Source artifact: jar
         Registered transform jar -> sha256-report
                    |
                    v
-       Output: file report, created by Gradle work
+       Output: report file, created by Gradle work
                    |
                    v
              Consumer receives it
 ~~~
 
-Điểm quan trọng: artifact transform **thay đổi artifact files được tiêu thụ**, không tự thay đổi module/version, capabilities, transitive dependencies hay API contract của producer.
+Key point: an artifact transform **changes the consumed artifact files**; it does not alter the module/version, capabilities, transitive dependencies, or API contract of the producer.
 
-### Kết quả học tập
+### Learning outcomes
 
-1. Phân biệt component, variant, attribute, capability, artifact và artifact transform.
-2. Hiểu cách Gradle chọn source variant, tìm transform hoặc chuỗi transforms, rồi cấp artifacts cho task.
-3. Viết `TransformAction` với `@InputArtifact` và `TransformOutputs`.
-4. Đăng ký transform bằng `dependencies.registerTransform`, khai báo `from`/`to` attributes.
-5. Yêu cầu kết quả qua `ArtifactView` mà không phá classpath gốc.
-6. Sử dụng `@CacheableTransform`, file normalization và parameters đúng hợp đồng.
-7. Chẩn đoán transform không chạy, artifact không tương thích, chain mơ hồ, output và cache errors.
+1. Distinguish component, variant, attribute, capability, artifact, and artifact transform.
+2. Understand how Gradle selects a source variant, finds a transform or transform chain, and supplies artifacts to tasks.
+3. Write a `TransformAction` using `@InputArtifact` and `TransformOutputs`.
+4. Register transforms with `dependencies.registerTransform`, declaring `from`/`to` attributes.
+5. Request transformed outputs via `ArtifactView` without breaking the original classpath.
+6. Apply `@CacheableTransform`, file normalization, and parameters according to contract.
+7. Diagnose transforms not running, incompatible artifacts, ambiguous chains, output errors, and cache errors.
 
-## 2. Component, variant, capability và artifact khác nhau
+## 2. Component, Variant, Capability, and Artifact Differ
 
-| Khái niệm | Diễn giải | Ví dụ |
+| Concept | Interpretation | Example |
 | --- | --- | --- |
-| Component | Module hoặc project được chọn | `org.apache.commons:commons-lang3:3.17.0` |
-| Variant | Một lựa chọn producer công bố cho một mục đích | Java API, Java runtime |
-| Attribute | Cặp khóa–giá trị mô tả thứ consumer cần/producer có | `org.gradle.usage=java-runtime` |
-| Capability | Khả năng component/variant cung cấp; có thể tham gia giải quyết xung đột | Capability do producer khai báo |
-| Artifact | File hoặc directory thực tế của variant | JAR, classes directory, ZIP |
-| Transitive dependencies | Dependency được variant yêu cầu thêm | Runtime module dependencies |
-| Artifact Transform | Phép đổi dạng một hay nhiều artifact outputs | JAR → directory hoặc JAR → report |
-| ArtifactView | Một cách nhìn riêng lên artifacts đã resolve | `configuration.incoming.artifactView` |
+| Component | Selected module or project | `org.apache.commons:commons-lang3:3.17.0` |
+| Variant | An option published by the producer for a specific purpose | Java API, Java runtime |
+| Attribute | Key–value pair describing what consumer needs / producer offers | `org.gradle.usage=java-runtime` |
+| Capability | Ability provided by a component/variant; participates in conflict resolution | Capability declared by producer |
+| Artifact | Actual file or directory of a variant | JAR, classes directory, ZIP |
+| Transitive dependencies | Additional dependencies required by the variant | Runtime module dependencies |
+| Artifact Transform | Conversion of one or more artifact outputs into another form | JAR → directory or JAR → report |
+| ArtifactView | A specialized view over resolved artifacts | `configuration.incoming.artifactView` |
 
-Producer có thể công bố hai variants khác nhau mà **cùng trỏ vào một JAR**, nhưng khác dependency metadata. Ngược lại, một variant có thể có nhiều artifacts. Khi transform chạy, nó tạo **virtual artifact set**, thường giữ nguyên transitive dependencies của source variant. Vì vậy nó không thay thế quy tắc version resolution hay capability conflict resolution.
+A producer can publish two different variants that **point to the exact same JAR** while carrying different dependency metadata. Conversely, one variant can have multiple artifacts. When a transform runs, it produces a **virtual artifact set**, usually retaining the source variant's transitive dependencies. Thus it does not replace version resolution rules or capability conflict resolution.
 
-### 2.1. Capability không phải artifactType
+### 2.1. Capability is not artifactType
 
-`Capability` diễn đạt producer cung cấp khả năng nào. `artifactType` mô tả dạng file như `jar`, `directory` hoặc giá trị tùy chỉnh như `sha256-report`. Nếu hai modules cùng cung cấp một capability gây conflict, đăng ký transform không tự giải quyết conflict đó. Cần phân tích component metadata và capability selection đúng lớp.
+`Capability` expresses which functionality a producer offers. `artifactType` describes the file format, such as `jar`, `directory`, or a custom value like `sha256-report`. If two modules provide the same capability and conflict, registering a transform will not resolve that conflict. You must analyze component metadata and capability selection at the right layer.
 
-### 2.2. Attributes thường gặp
+### 2.2. Common attributes
 
-| Attribute | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 | --- | --- | --- |
-| `org.gradle.usage` | `java-api`, `java-runtime` | Phân biệt API/Runtime |
-| `org.gradle.category` | `library`, `platform` | Phân loại variants |
-| `org.gradle.libraryelements` | `jar`, `classes` | Kiểu thành phần thư viện |
-| `org.gradle.jvm.version` | 17, 21 | Khả năng tương thích Java/JVM |
-| `artifactType` | `jar`, `sha256-report` | Kiểu artifact files được yêu cầu |
-| Custom attribute | `minified=true` | Chính sách do plugin định nghĩa |
+| `org.gradle.usage` | `java-api`, `java-runtime` | Distinguishes API vs. Runtime |
+| `org.gradle.category` | `library`, `platform` | Categorizes variants |
+| `org.gradle.libraryelements` | `jar`, `classes` | Form of library elements |
+| `org.gradle.jvm.version` | 17, 21 | Java/JVM compatibility |
+| `artifactType` | `jar`, `sha256-report` | Type of artifact files requested |
+| Custom attribute | `minified=true` | Plugin-defined policy |
 
-Gradle hỗ trợ attribute matching/compatibility/disambiguation, không chỉ kiểm tra chuỗi bằng nhau. Khi debug hãy xem cả **requested attributes** của consumer và **offered attributes** của producer.
+Gradle supports attribute matching, compatibility, and disambiguation rules—not merely exact string equality. When debugging, inspect both **requested attributes** on the consumer and **offered attributes** on the producer.
 
-## 3. Luồng tiêu thụ dependency và vị trí transform
+## 3. Dependency Consumption Flow and Where Transforms Fit
 
-Một cách đọc từng bước:
+Step-by-step view:
 
-1. Project khai báo `implementation("g:m:v")` hoặc một configuration khác có dependency.
-2. Gradle resolves version/component theo metadata, constraints và conflict rules.
-3. Gradle lựa chọn producer variant tương thích requested attributes/capabilities.
-4. Gradle xác định source artifact set của variant.
-5. Nếu dạng artifact consumer cần không có trực tiếp, Gradle tìm transform path từ thuộc tính source sang thuộc tính target.
-6. Các transform actions được thực thi khi cần để cung cấp files cho consumer.
-7. Task/plugin/IDE sử dụng transformed files như nguồn đầu vào.
+1. A project declares `implementation("g:m:v")` or another dependency configuration.
+2. Gradle resolves versions/components using metadata, constraints, and conflict rules.
+3. Gradle selects a producer variant compatible with requested attributes and capabilities.
+4. Gradle determines the variant's source artifact set.
+5. If the consumer's requested artifact format is not directly available, Gradle searches for a transform path from source attributes to target attributes.
+6. Transform actions execute as needed to supply files to the consumer.
+7. Tasks/plugins/IDEs consume the transformed files as inputs.
 
 ~~~text
 Dependency request
@@ -110,40 +110,40 @@ Source artifact set
           Consumer task or tool
 ~~~
 
-**Không có quy tắc “cứ đăng ký là chạy”.** Nếu một variant/artifact set phù hợp yêu cầu có sẵn, Gradle không cần transform. Nếu chẳng có transform path hợp lệ, resolution có thể lỗi thay vì tự động chuyển file theo đuôi.
+**There is no rule saying "registering means it always runs."** If an artifact set already matching the request exists directly, Gradle skips transforms. If no valid transform path exists, resolution fails instead of converting files automatically by extension.
 
-### 3.1. Phân biệt các lỗi theo lớp
+### 3.1. Classifying errors by layer
 
-- `Could not resolve module`: có thể sai repository, version, policy hoặc component resolution.
-- `No matching variant`: có thể sai attributes/capabilities và producer không cung cấp variant thích hợp.
-- Không tìm được artifact ở dạng yêu cầu: có thể cần transform registration đúng from/to.
-- Transform thực thi nhưng không có output: `TransformAction` chưa tạo/đăng ký file đúng.
-- Task nhận file nhưng không dùng được: output format hoặc compatibility contract sai.
+- `Could not resolve module`: possibly wrong repository, version, policy, or component resolution.
+- `No matching variant`: possibly mismatched attributes/capabilities where the producer offers no compatible variant.
+- Cannot find artifact in the requested format: may need a transform registration with matching `from`/`to` attributes.
+- Transform executes yet produces no output: `TransformAction` failed to create/register the output file properly.
+- Task receives files yet fails to use them: wrong output format or compatibility contract.
 
-Đừng dùng `registerTransform` như cách chữa mọi lỗi dependency resolution.
+Do not treat `registerTransform` as a cure-all for dependency resolution errors.
 
-## 4. Khi nào nên dùng Artifact Transform?
+## 4. When Should You Use an Artifact Transform?
 
-| Nhu cầu | Giải pháp phù hợp |
+| Need | Suitable solution |
 | --- | --- |
-| Consumer cần classes directory từ JAR | Artifact transform unzip an toàn, nếu không có dạng phù hợp sẵn |
-| Công cụ phân tích cần report theo từng JAR dependency | Artifact transform hoặc API/plugin chuyên dụng |
-| Cần minify/relocate JAR trước khi một tool tiêu thụ | Transform của plugin đáng tin, kiểm thử bytecode kỹ |
-| Cần đổi ZIP thành directory tại boundary dependency | Artifact transform nếu thật sự tiêu thụ dependency |
-| Copy file nguồn project sang `build/output` | Dùng task `Copy`, không cần transform |
-| Sinh Java source từ schema nằm trong project | Dùng custom task type/code generation plugin |
-| Chọn version dependency khác | Constraints, substitution hoặc resolution policy |
-| Consumer cần Java runtime variant thay vì Java API variant | Variant-aware resolution, chưa cần custom transform |
-| Publish file ZIP/JAR do project xây | Task archive/publishing plugin |
-| Xác minh checksum hoặc signature nguồn tin cậy | Gradle Dependency Verification, không chỉ tự tính hash |
+| Consumer needs a classes directory from a JAR | Safe unzipping artifact transform, if no suitable form exists directly |
+| Analysis tool needs a per-JAR dependency report | Artifact transform or dedicated API/plugin |
+| Need to minify/relocate JARs before a tool consumes them | Trusted plugin transform with thorough bytecode testing |
+| Need to unpack a ZIP into a directory at a dependency boundary | Artifact transform if truly consuming a dependency |
+| Copying project source files to `build/output` | Use a `Copy` task; no transform needed |
+| Generating Java sources from a schema inside the project | Use a custom task type or code-generation plugin |
+| Selecting a different dependency version | Constraints, substitution, or resolution policy |
+| Consumer needs Java runtime variant instead of Java API variant | Variant-aware resolution; no custom transform needed |
+| Publishing a ZIP/JAR built by the project | Archive task and publishing plugin |
+| Verifying checksums or signatures from trusted sources | Gradle Dependency Verification, not merely self-computed hashes |
 
-Một transform tốt hoạt động theo nguyên tắc **một input artifact → kết quả có thể xác định từ inputs/parameters**, không có network side effects, không ghi file ngoài output Gradle quản lý và không làm lộ dữ liệu nhạy cảm.
+A good transform follows the principle **one input artifact → deterministic result from inputs and parameters**, with no network side effects, no writes outside Gradle-managed outputs, and no exposure of sensitive data.
 
-## 5. Ba thành phần bắt buộc trong một transform
+## 5. Three Required Parts of a Transform
 
 ### 5.1. Action type
 
-Mẫu Kotlin DSL:
+Kotlin DSL pattern:
 
 ~~~kotlin
 import org.gradle.api.artifacts.transform.InputArtifact
@@ -169,15 +169,15 @@ abstract class NameReportTransform :
 }
 ~~~
 
-- `TransformAction<TransformParameters.None>` dành cho transform không có parameters.
-- `@get:InputArtifact` yêu cầu Gradle inject input artifact vào getter.
-- Kiểu getter chuẩn là `Provider<FileSystemLocation>`.
-- `transform(outputs)` là method thực hiện công việc; không phải Gradle task có tên riêng.
-- `outputs.file(relativeName)` cấp đường dẫn để action tạo file; file phải tồn tại khi action kết thúc.
+- `TransformAction<TransformParameters.None>` is for parameterless transforms.
+- `@get:InputArtifact` instructs Gradle to inject the input artifact into the getter.
+- The standard getter type is `Provider<FileSystemLocation>`.
+- `transform(outputs)` performs the work; it is not a standalone named Gradle task.
+- `outputs.file(relativeName)` provides a path where the action writes a file; the file must exist before the action finishes.
 
 ### 5.2. Registration
 
-Ví dụ chỉ minh họa cặp thuộc tính:
+Example illustrating only the attribute pair:
 
 ~~~kotlin
 dependencies {
@@ -194,11 +194,11 @@ dependencies {
 }
 ~~~
 
-Để dùng được, script phải có import `org.gradle.api.artifacts.type.ArtifactTypeDefinition` và consumer yêu cầu artifact type `name-report`. Registration không có nghĩa lập tức chuyển mọi JAR.
+To work, the script must import `org.gradle.api.artifacts.type.ArtifactTypeDefinition`, and a consumer must request artifact type `name-report`. Registration alone does not immediately convert every JAR.
 
 ### 5.3. Consumer request
 
-Ví dụ snippet cần configuration `runtimeClasspath`:
+Example snippet requiring the `runtimeClasspath` configuration:
 
 ~~~kotlin
 val reports = configurations.named("runtimeClasspath").get()
@@ -212,13 +212,13 @@ val reports = configurations.named("runtimeClasspath").get()
     }.files
 ~~~
 
-`ArtifactView` cung cấp một `FileCollection` theo requested artifact attributes. Nó không phải một configuration dependency declaration mới, và cũng không tự thêm module vào graph. Khi task thực sự cần files, Gradle sẽ giải quyết yêu cầu tương ứng.
+`ArtifactView` provides a `FileCollection` matching the requested artifact attributes. It is not a new dependency declaration configuration, nor does it add modules to the graph. When a task actually needs the files, Gradle resolves the request accordingly.
 
-## 6. Ví dụ chạy được: JAR → báo cáo SHA-256
+## 6. Runnable Example: JAR → SHA-256 Report
 
-Ví dụ này xử lý một dependency JAR thành file text chứa SHA-256. Nó minh họa thực tế việc chuyển artifact form và tiêu thụ qua `ArtifactView`, nhưng **không thay thế** Dependency Verification vì một hash tự tính không chứng minh source đáng tin.
+This example processes a dependency JAR into a text file containing its SHA-256 hash. It demonstrates practical artifact conversion and consumption through `ArtifactView`, while **not replacing** Dependency Verification because computing a hash locally does not prove source authenticity.
 
-### 6.1. Cấu trúc và điều kiện chạy
+### 6.1. Structure and prerequisites
 
 ~~~text
 artifact-transform-demo/
@@ -229,7 +229,7 @@ artifact-transform-demo/
 └── gradle/wrapper/...
 ~~~
 
-Yêu cầu Gradle Wrapper hợp lệ, JDK tương thích (JDK 17+ trong ví dụ) và kết nối Maven Central hoặc một mirror hợp lệ. Không cần Java source file vì mục tiêu chỉ là transform một external dependency.
+Requires a valid Gradle Wrapper, compatible JDK (JDK 17+ in this example), and access to Maven Central or a valid mirror. No Java source files are needed because the goal is purely transforming an external dependency.
 
 `settings.gradle.kts`:
 
@@ -237,7 +237,7 @@ Yêu cầu Gradle Wrapper hợp lệ, JDK tương thích (JDK 17+ trong ví dụ
 rootProject.name = "artifact-transform-demo"
 ~~~
 
-### 6.2. Nội dung đầy đủ build.gradle.kts
+### 6.2. Complete contents of `build.gradle.kts`
 
 ~~~kotlin
 import org.gradle.api.artifacts.transform.CacheableTransform
@@ -327,20 +327,20 @@ tasks.register<Copy>("stageSha256Reports") {
 }
 ~~~
 
-**Hợp đồng được bảo đảm bởi mã:**
+**Contracts guaranteed by the code:**
 
-- Gradle có JAR dependency do `implementation(...)` khai báo.
-- `@InputArtifact` inject input JAR vào transform.
-- `@CacheableTransform` cho phép lưu/reuse kết quả khi đủ điều kiện Build Cache.
-- `@PathSensitive(PathSensitivity.NAME_ONLY)` khai báo phụ thuộc tên file; vì tên nguồn được dùng trong output, không thể tùy tiện bỏ ảnh hưởng của file name.
-- `MessageDigest` đọc toàn bộ bytes JAR và tạo chuỗi SHA-256 ở hệ 16.
-- `outputs.file(...)` đăng ký file text, sau đó `writeText` tạo nội dung thực.
-- Registration nối `artifactType=jar` với `artifactType=sha256-report`.
-- `ArtifactView` yêu cầu type đích, còn `Copy` đưa kết quả vào build directory.
+- Gradle obtains the JAR dependency declared via `implementation(...)`.
+- `@InputArtifact` injects the input JAR into the transform.
+- `@CacheableTransform` allows saving/reusing outputs when eligible for the Build Cache.
+- `@PathSensitive(PathSensitivity.NAME_ONLY)` declares sensitivity to the filename; because the source filename appears in the output, filename sensitivity cannot be ignored.
+- `MessageDigest` reads all JAR bytes and produces a hexadecimal SHA-256 string.
+- `outputs.file(...)` registers the text file, and `writeText` writes the actual contents.
+- Registration connects `artifactType=jar` to `artifactType=sha256-report`.
+- `ArtifactView` requests the target type, and `Copy` stages results into the build directory.
 
-Không sửa JAR nguồn; file được tạo riêng trong vùng Gradle quản lý. Không ghi network/credentials vào transform action.
+Do not modify the source JAR; outputs are written separately inside Gradle-managed directories. Never put network calls or credentials inside a transform action.
 
-### 6.3. Chạy
+### 6.3. Run
 
 Linux/macOS:
 
@@ -354,21 +354,21 @@ Windows PowerShell:
 .\gradlew.bat stageSha256Reports --console=plain
 ~~~
 
-Khi dependency có thể giải quyết thành công và build directory giữ mặc định, file kết quả dự kiến:
+When the dependency resolves successfully and the build directory is at its default location, the expected output file is:
 
 ~~~text
 build/dependency-sha256/commons-lang3-3.17.0.jar.sha256
 ~~~
 
-Nội dung file có cấu trúc:
+The file contents follow the format:
 
 ~~~text
 <64 hexadecimal characters>  commons-lang3-3.17.0.jar
 ~~~
 
-Đây là **mô tả định dạng**, không phải chuỗi SHA-256 thực tế. Mã hash phải được tính từ JAR đã lấy; không được bịa giá trị hex. Task không có `println` nên Gradle có thể in tên task/trạng thái nhưng không tự in mã hash lên stdout.
+This is a **format description**, not an actual SHA-256 string. The hash must be computed from the downloaded JAR; never invent hex values. Because the task contains no `println`, Gradle prints task names/statuses without printing the hash to stdout.
 
-Kiểm tra bằng công cụ hệ điều hành:
+Inspect using OS tools:
 
 ~~~bash
 cat build/dependency-sha256/commons-lang3-3.17.0.jar.sha256
@@ -378,40 +378,40 @@ cat build/dependency-sha256/commons-lang3-3.17.0.jar.sha256
 Get-Content build/dependency-sha256/commons-lang3-3.17.0.jar.sha256
 ~~~
 
-### 6.4. Vì sao chọn Apache Commons Lang?
+### 6.4. Why Apache Commons Lang?
 
-Đây là một JAR Maven Central thông dụng và chỉ dùng để minh họa resolution. Nếu repository hoặc phiên bản không còn khả dụng, cần dùng dependency thật phù hợp môi trường; không nên cho rằng lỗi network là lỗi transform. Mục tiêu học tập không phụ thuộc API Java của thư viện.
+It is a standard Maven Central JAR used solely to demonstrate resolution. If the repository or version becomes unavailable, substitute any real dependency suitable for your environment; do not mistake network errors for transform failures. The learning goal does not depend on the library's Java API.
 
-### 6.5. Vì sao không đổi toàn bộ runtimeClasspath?
+### 6.5. Why not change all of runtimeClasspath?
 
-`runtimeClasspath` được Java plugin thiết kế để cấp những JAR/classes cần khi chạy ứng dụng. Nếu bạn chỉnh trực tiếp requested `artifactType` của toàn bộ configuration thành `sha256-report`, các task cần JAR có thể nhận file text sai dạng. `ArtifactView` tạo một **lối nhìn riêng** cho task `stageSha256Reports` mà không phá mục đích runtimeClasspath thông thường.
+`runtimeClasspath` is designed by the Java plugin to supply JARs/classes needed to run the application. If you directly changed the requested `artifactType` of the entire configuration to `sha256-report`, tasks expecting JARs would receive text files of the wrong format. `ArtifactView` creates a **separate view** for `stageSha256Reports` without breaking normal `runtimeClasspath` consumers.
 
 ### 6.6. Lazy resolution
 
-`configurations.named("runtimeClasspath").get()` chỉ lấy đối tượng configuration được đăng ký. `ArtifactView.files` là `FileCollection` được truyền trực tiếp vào `Copy.from(...)`; không gọi `.files.files` trong configuration phase để ép tải toàn bộ dependency trước khi task chạy.
+`configurations.named("runtimeClasspath").get()` only retrieves the registered configuration object. `ArtifactView.files` returns a lazy `FileCollection` passed directly into `Copy.from(...)`; avoid calling `.files.files` during the configuration phase, which forces downloading all dependencies before tasks execute.
 
-## 7. Transform không phải task thông thường
+## 7. A Transform Is Not a Normal Task
 
-| Tiêu chí | Artifact Transform | Gradle task |
+| Criterion | Artifact Transform | Gradle task |
 | --- | --- | --- |
 | API | `TransformAction.transform` | `@TaskAction`, `doLast` |
-| Kích hoạt | Artifact resolution cần output format | Task graph được yêu cầu |
-| Input | `@InputArtifact`, parameters/dependency artifacts | Task inputs qua annotations/properties |
-| Output | `TransformOutputs.file/dir` | `@OutputFile`, `@OutputDirectory` hoặc task type |
-| Đăng ký | `dependencies.registerTransform` | `tasks.register` |
-| Metadata lựa chọn | `from`/`to` attributes | Task dependencies/selection |
-| Cacheability | `@CacheableTransform` | `@CacheableTask` nếu phù hợp |
-| Mục đích | Chuyển dạng artifact của dependency | Công việc build riêng |
+| Trigger | Artifact resolution requiring an output format | Task graph execution requested |
+| Inputs | `@InputArtifact`, parameters/dependency artifacts | Task inputs via annotations/properties |
+| Outputs | `TransformOutputs.file/dir` | `@OutputFile`, `@OutputDirectory`, or task type |
+| Registration | `dependencies.registerTransform` | `tasks.register` |
+| Selection metadata | `from`/`to` attributes | Task dependencies/selection |
+| Cacheability | `@CacheableTransform` | `@CacheableTask` where appropriate |
+| Purpose | Convert format of dependency artifacts | Standalone build work |
 
-Một transform **không tự có task name** để gọi bằng `./gradlew JarSha256Transform`. Thay vào đó, lệnh Gradle kích hoạt một task cần artifacts; Gradle giải quyết dependency và quyết định transform nào cần chạy.
+A transform **does not have its own task name** to invoke like `./gradlew JarSha256Transform`. Instead, a Gradle command requests a task needing artifacts; Gradle resolves dependencies and decides which transforms must run.
 
-Chạy `./gradlew help` thông thường không đủ để nói transform đã thực thi. Nếu không có consumer yêu cầu type đích, không có công việc transform tương ứng.
+Running `./gradlew help` normally does not prove a transform ran. If no consumer requests the target type, zero transform work occurs.
 
-### 7.1. Project dependencies và external dependencies
+### 7.1. Project dependencies vs. external dependencies
 
-Gradle có thể phát hiện trước transform work của project dependencies và sắp lịch phù hợp trước task tiêu thụ. Với external module dependencies, việc phát hiện artifact/transform có thể diễn ra trong lúc task thực thi cần các files. Vì vậy không đúng khi nói transform “luôn chạy trong configuration phase” hoặc “luôn chạy một lần trước mọi task”.
+Gradle can discover transform work for project dependencies upfront and schedule it before consuming tasks. For external module dependencies, artifact/transform discovery may happen during task execution when files are needed. Therefore it is incorrect to say transforms "always run during configuration" or "always run once before all tasks."
 
-## 8. from/to attributes: đọc đúng chiều
+## 8. `from`/`to` Attributes: Read the Direction Correctly
 
 Registration:
 
@@ -426,13 +426,13 @@ registerTransform(JarSha256Transform::class) {
 }
 ~~~
 
-- **from**: điều kiện của artifact đầu vào.
-- **to**: kết quả transform cung cấp.
-- Các attributes đích phải có counterpart tương ứng ở phía source theo contract của Gradle.
-- Có thể giới hạn `from` bằng những attributes bổ sung.
-- Transform được đăng ký trong **project chứa configuration được resolve**, không tự phát tán tới mọi project của multi-project build.
+- **from**: conditions required of the input artifact.
+- **to**: attributes produced by the transform output.
+- Target attributes must correspond to counterparts on the source per Gradle's contract.
+- You can constrain `from` using additional attributes.
+- Transforms are registered in **the project containing the resolved configuration**; they do not automatically propagate to every project in a multi-project build.
 
-Ví dụ khác có thể cần cùng lúc:
+Another example might require multiple attributes together:
 
 ~~~text
 from:
@@ -443,11 +443,11 @@ to:
   artifactType=directory
 ~~~
 
-Đây là một **mô tả attributes**, không phải mã Gradle. Khi custom transform thực sự unzip JAR, phải khai báo cặp attributes, action, outputs và validation an toàn đúng như kết quả.
+This is an **attribute description**, not Gradle code. When a custom transform genuinely unzips a JAR, declare accurate attribute pairs, action logic, outputs, and safe validation matching the result.
 
 ### 8.1. Custom attributes
 
-Một plugin riêng có thể tạo attribute:
+A dedicated plugin can define an attribute:
 
 ~~~kotlin
 import org.gradle.api.attributes.Attribute
@@ -458,11 +458,11 @@ val minified = Attribute.of(
 )
 ~~~
 
-Sau đó registration có thể diễn đạt `from minified=false` → `to minified=true`. Đây là **snippet khai báo attribute**, chưa tạo transform hoặc tự bổ sung nó vào source variant. Trong multi-project build phải thống nhất key/type/compatibility rules; sai kiểu hoặc tên sẽ làm matching thất bại.
+Registration can then express `from minified=false` → `to minified=true`. This is an **attribute declaration snippet**; it does not create the transform or attach the attribute to source variants automatically. In multi-project builds, agree on keys, types, and compatibility rules—mismatched types or names cause matching failures.
 
-## 9. Transform chain: nối nhiều bước
+## 9. Transform Chains: Connecting Multiple Steps
 
-Nếu producer chỉ có A và consumer cần C, Gradle có thể dùng chuỗi A→B→C nếu cả hai registrations tồn tại:
+If a producer only has A and the consumer needs C, Gradle can chain A→B→C when both registrations exist:
 
 ~~~text
 input JAR
@@ -479,21 +479,21 @@ report
 consumer
 ~~~
 
-Một số nguyên tắc:
+Key principles:
 
-- Gradle tìm các transforms có thể tạo ra bộ attributes tương thích yêu cầu.
-- Khi nhiều chains hợp lệ, các chains ngắn hơn thường được ưu tiên.
-- Nhiều chains đồng hạng có kết quả khác nhau nhưng đều phù hợp có thể dẫn đến lỗi mơ hồ.
-- Nếu nhiều chains tạo cùng bộ attributes kết quả, Gradle không bảo đảm chọn theo thứ tự khai báo.
-- Không có chain hợp lệ thì resolution có thể thất bại.
+- Gradle searches for transforms capable of producing a set of attributes compatible with the request.
+- When multiple valid chains exist, shorter chains are usually preferred.
+- Multiple tied chains producing different results that both satisfy the request can fail with ambiguity.
+- If multiple chains yield the same result attributes, Gradle does not guarantee picking by registration order.
+- If no valid chain exists, resolution fails.
 
-**Đừng lạm dụng chuỗi dài chỉ vì có thể.** Mỗi bước thêm I/O/caching/validation và làm khó phân tích nguồn gốc output. Nếu một transform thống nhất rõ ràng hơn, cân nhắc giảm số bước.
+**Do not overuse long chains just because they are possible.** Each step adds I/O, caching, and validation overhead, making output provenance harder to analyze. If one unified transform is clearer, consider reducing the number of steps.
 
-## 10. Parameters cho transform
+## 10. Parameters for Transforms
 
-Khi transform cần một option ảnh hưởng output, hãy khai báo managed parameter, có annotation `@Input` phù hợp. Không capture giá trị ẩn qua environment hoặc đọc file không khai báo.
+When a transform needs an option affecting its output, declare managed parameters with appropriate `@Input` annotations. Never capture hidden environment values or read undeclared files.
 
-**Snippet Kotlin DSL của transform có tham số:**
+**Kotlin DSL snippet of a parameterized transform:**
 
 ~~~kotlin
 import org.gradle.api.artifacts.transform.InputArtifact
@@ -525,7 +525,7 @@ abstract class TaggedReportTransform :
 }
 ~~~
 
-Registration bổ sung khi có các imports cần thiết:
+Registration snippet when required imports are present:
 
 ~~~kotlin
 dependencies {
@@ -543,13 +543,13 @@ dependencies {
 }
 ~~~
 
-Đây là **một lựa chọn thay thế/khác** demo SHA-256, không phải phần tự chạy khi chỉ copy snippet vào file chưa khai báo imports. `tag` phải được coi là input vì đổi tag làm thay đổi file report. Với cacheable transform, ngoài `@Input` còn cần normalization cho file input và đảm bảo tính deterministic.
+This is an **alternative/different option** from the SHA-256 demo, not runnable standalone by pasting without imports. `tag` must be marked as an input because changing `tag` changes the report file. For cacheable transforms, besides `@Input`, ensure proper normalization on file inputs and determinism.
 
-Nếu transform có rule file, có thể dùng `ConfigurableFileCollection`/`@InputFiles` kèm normalization. Không đọc raw file từ một đường dẫn cố định trên máy mà không đưa nó vào contract; output cache có thể sai khi dữ liệu file đổi.
+If a transform reads a rules file, use `ConfigurableFileCollection`/`@InputFiles` with normalization. Never read raw files from hardcoded machine paths outside the contract; cached outputs become stale when those files change.
 
-## 11. @InputArtifactDependencies: chỉ dùng khi thật cần
+## 11. `@InputArtifactDependencies`: Use Only When Truly Needed
 
-Mặc định mỗi lượt transform có **một input artifact**. Một số thuật toán xử lý JAR (chẳng hạn class relocation) còn cần biết packages đến từ những dependencies khác. Gradle có API inject thêm dependencies của input:
+By default, each transform invocation receives **one input artifact**. Certain JAR-processing algorithms (such as class relocation) also need to inspect packages from other dependencies. Gradle provides an API to inject the input's dependencies:
 
 ~~~kotlin
 @get:InputArtifactDependencies
@@ -557,25 +557,25 @@ Mặc định mỗi lượt transform có **một input artifact**. Một số t
 abstract val artifactDependencies: FileCollection
 ~~~
 
-Đây là **snippet trong một transform class**, không phải toàn bộ class; cần import annotations và `FileCollection`. `@Classpath` là normalization dành cho dữ liệu dạng classpath trong ví dụ.
+This is a **snippet inside a transform class**, not a complete class; import the annotations and `FileCollection`. `@Classpath` provides classpath-appropriate normalization in this example.
 
-Phần lớn transforms như checksum, đổi tên hoặc unzip một JAR **không cần** inject toàn bộ artifact dependencies. Làm vậy có thể kích hoạt thêm resolution/download, gây chậm và tăng coupling. Chỉ yêu cầu dữ liệu dependency graph khi thuật toán thật sự phụ thuộc chúng.
+Most transforms—checksums, renaming, or unzipping a single JAR—**do not need** all artifact dependencies injected. Doing so can trigger extra resolution and downloads, slowing builds and increasing coupling. Request dependency graph inputs only when the algorithm truly depends on them.
 
-## 12. @CacheableTransform và normalization
+## 12. `@CacheableTransform` and Normalization
 
-`@CacheableTransform` thông báo transform có thể dùng Build Cache nếu kết quả reproducible và relocatable. Nó không có nghĩa cứ chạy một lần là mọi máy đều cache hit.
+`@CacheableTransform` tells Gradle the transform can use the Build Cache if outputs are reproducible and relocatable. It does not mean running once guarantees cache hits on every machine.
 
-Điều kiện cần chú ý:
+Important conditions:
 
-1. Mọi input thật sự ảnh hưởng output được khai báo: source artifact, parameters, file inputs, dependency artifacts.
-2. File inputs có normalization: `@PathSensitive`, `@Classpath` hoặc annotation thích hợp.
-3. Không phụ thuộc giờ hiện tại, random không kiểm soát, network response không khai báo hay absolute path của CI runner.
-4. Output chỉ ghi tại đường dẫn Gradle cấp, không tạo tác dụng phụ ngoài hợp đồng.
-5. Không chứa secret hoặc dữ liệu riêng tư trong Build Cache chia sẻ.
+1. Every input that genuinely affects the output is declared: source artifact, parameters, input files, dependency artifacts.
+2. File inputs have normalization: `@PathSensitive`, `@Classpath`, or another appropriate annotation.
+3. No reliance on current timestamps, uncontrolled randomness, undeclared network responses, or CI runner absolute paths.
+4. Outputs are written only to Gradle-provided paths, with no side effects outside the contract.
+5. No secrets or private data leak into shared Build Cache entries.
 
-### 12.1. Chọn PathSensitivity đúng
+### 12.1. Choosing the right `PathSensitivity`
 
-Trong demo SHA-256:
+In the SHA-256 demo:
 
 ~~~kotlin
 @get:InputArtifact
@@ -583,54 +583,54 @@ Trong demo SHA-256:
 abstract val inputArtifact: Provider<FileSystemLocation>
 ~~~
 
-Input file **bytes** và **file name** đều ảnh hưởng report; absolute path không ảnh hưởng. Vì thế `NAME_ONLY` hợp lý hơn việc bắt Gradle so đường dẫn tuyệt đối. Nếu transform tạo output chỉ từ nội dung file và tên output cố định, có thể xem xét `NONE`, nhưng phải xác minh thuật toán thực sự không dựa vào tên hoặc relative path. Với directory trees, `RELATIVE` có thể phù hợp hơn.
+Both input file **bytes** and **filename** affect the report; the absolute path does not. Thus `NAME_ONLY` makes more sense than forcing Gradle to compare full absolute paths. If a transform generates outputs solely from file contents with a fixed output filename, `NONE` could be considered—only after verifying the algorithm truly ignores names and relative paths. For directory trees, `RELATIVE` may fit better.
 
-**Không chọn normalization chỉ để cố tăng cache hit**. Nếu bỏ qua một đầu vào thực, cached output có thể sai.
+**Never pick a looser normalization just to chase cache hits.** Ignoring a real input produces incorrect cached outputs.
 
-### 12.2. Khi nào cache miss?
+### 12.2. When do cache misses occur?
 
-Cache miss có thể do source artifact đổi, parameters đổi, transform implementation đổi, normalization khác, Gradle/plugin version khác, cache chưa có kết quả hoặc cache policy không cho reuse. Nếu action không in log ở lượt hai, không có nghĩa bị bỏ qua sai: Gradle có thể reuse kết quả đã lưu.
+Cache misses can happen when the source artifact changes, parameters change, transform implementation changes, normalization changes, Gradle/plugin versions differ, the cache lacks the entry, or cache policy disallows reuse. If an action prints no logs on a second run, it does not mean it was skipped wrongly: Gradle may be reusing a cached result.
 
-### 12.3. Build Cache khác Configuration Cache
+### 12.3. Build Cache differs from Configuration Cache
 
-- **Build Cache** tái sử dụng output công việc đủ điều kiện.
-- **Configuration Cache** tái sử dụng mô hình cấu hình build.
+- **Build Cache** reuses outputs of eligible work.
+- **Configuration Cache** reuses the configured build model.
 
-Artifact transform có thể cacheable nhưng build script vẫn vi phạm Configuration Cache nếu eager resolution hoặc truy cập Gradle APIs không phù hợp. Đừng coi hai cache là một cơ chế.
+An artifact transform can be cacheable while a build script still violates the Configuration Cache through eager resolution or unsupported Gradle API calls. Never conflate the two caches.
 
-## 13. Output contract và an toàn file
+## 13. Output Contract and File Safety
 
-`TransformOutputs.file("x.txt")` đăng ký/cấp đường dẫn output. Action phải tạo file thực, đúng định dạng, trước khi hoàn tất. `TransformOutputs.dir("dir")` tương tự với directory. Gradle quản lý output, nên không ghi ra nguồn JAR, `~/.gradle` tùy ý hoặc path tuyệt đối ngoài vùng cho phép.
+`TransformOutputs.file("x.txt")` registers/allocates an output path. The action must create the actual, well-formed file before finishing. `TransformOutputs.dir("dir")` works similarly for directories. Gradle manages output storage, so never write to the source JAR, arbitrarily inside `~/.gradle`, or to absolute paths outside permitted locations.
 
-Một transform có thể trả một hoặc nhiều output artifacts hoặc dùng chính input không đổi trong trường hợp API cho phép. Mỗi output cần được đăng ký; viết file ngoài danh sách output khiến Gradle khó theo dõi và cache correctness không được đảm bảo.
+A transform can return one or more output artifacts, or reuse the unmodified input where permitted by the API. Every output must be registered; writing files outside registered outputs prevents Gradle from tracking them and breaks cache correctness.
 
-### 13.1. Nếu giải nén JAR: tránh Zip Slip
+### 13.1. When unpacking JARs: prevent Zip Slip
 
-JAR là ZIP. Entry độc hại có thể chứa `../`, path tuyệt đối hoặc symlink; nếu ghép path trực tiếp và giải nén không kiểm tra, file có thể thoát khỏi destination. Một transform unzip nghiêm túc cần:
+A JAR is a ZIP archive. Malicious entries can contain `../`, absolute paths, or symlinks; joining paths naively during extraction lets files escape the destination directory. Any serious unzipping transform must:
 
-- normalize entry paths và kiểm tra destination vẫn nằm trong output directory;
-- ngăn overwrite file ngoài output;
-- kiểm soát archive bombs, số lượng entries và tổng dung lượng;
-- xử lý permissions/symlink theo chính sách;
-- không truy cập network hoặc ghi file nhạy cảm ngoài sandbox.
+- normalize entry paths and verify the resolved destination stays inside the output directory;
+- block overwriting files outside the output directory;
+- guard against archive bombs, excessive entry counts, and total extracted size;
+- handle permissions and symlinks safely per policy;
+- avoid network access or writing sensitive files outside the sandbox.
 
-Demo SHA-256 không giải nén input, chỉ đọc bytes, nên tránh các rủi ro này. Nếu yêu cầu thực tế là kiểm tra integrity của artifact, dùng Gradle Dependency Verification và metadata đáng tin thay vì một transform tự tạo để "chứng minh" authenticity.
+The SHA-256 demo does not unpack inputs—it only reads bytes—so it avoids these risks. If your real requirement is verifying artifact integrity, use Gradle Dependency Verification and trusted metadata rather than writing a custom transform to "prove" authenticity.
 
-### 13.2. Một transform đổi JAR không tự sửa dependency metadata
+### 13.2. A transform altering a JAR does not rewrite dependency metadata
 
-Sau khi relocate/minify, binary API, resources, services và chữ ký có thể thay đổi. Nhưng metadata transitive dependencies của component không tự được viết lại. Một transform chạy thành công có thể vẫn tạo JAR làm ứng dụng lỗi runtime. Hãy có integration tests và không dùng biến đổi artifact để che xung đột component/capability.
+After relocating or minifying classes, binary APIs, resources, services, and signatures may change. Yet the component's transitive dependency metadata is not automatically rewritten. A transform that runs cleanly can still yield a JAR that fails at runtime. Maintain integration tests and never use artifact transformations to paper over component or capability conflicts.
 
-## 14. ArtifactView: files và artifacts
+## 14. `ArtifactView`: `files` and `artifacts`
 
-ArtifactView thường có hai lối dùng:
+`ArtifactView` is typically used in two ways:
 
-- `.files`: trả `FileCollection` để task nhận source files.
-- `.artifacts`: cho phép xem metadata của resolved artifacts và variants khi cần phân tích.
+- `.files`: returns a `FileCollection` for tasks taking input files.
+- `.artifacts`: lets you inspect metadata of resolved artifacts and variants when analysis is required.
 
-Việc truy cập files/metadata **thật sự** có thể kích hoạt resolution. Để tránh eager resolution, không viết:
+Actually accessing files or metadata can trigger resolution. To avoid eager resolution, do not write:
 
 ~~~kotlin
-// KHONG NEN trong configuration phase:
+// AVOID during configuration phase:
 val filesNow = configurations.getByName("runtimeClasspath")
     .incoming.artifactView {
         attributes.attribute(
@@ -640,30 +640,30 @@ val filesNow = configurations.getByName("runtimeClasspath")
     }.files.files
 ~~~
 
-Đoạn này truy cập `.files.files` và có thể yêu cầu Gradle resolve ngay khi cấu hình, kể cả lúc user chỉ chạy `help`. Thay vào đó, giữ `FileCollection` lazy, đưa cho task inputs (ví dụ `Copy.from(reportFiles)`) và để Gradle lên lịch.
+This accesses `.files.files` and forces Gradle to resolve during configuration, even if the user only runs `help`. Instead, keep the `FileCollection` lazy, wire it to task inputs (e.g., `Copy.from(reportFiles)`), and let Gradle schedule it.
 
-`ArtifactView` cũng có thể được dùng để yêu cầu attributes khác với configuration gốc, nhưng nó **không thay thế** việc thêm dependency vào configuration. Nếu source graph trống, view không tự làm xuất hiện artifact mới.
+`ArtifactView` can also request attributes differing from the original configuration, yet it **never replaces** adding dependencies to the configuration. If the source graph is empty, a view cannot conjure artifacts out of thin air.
 
-## 15. Cách debug transform không chạy
+## 15. How to Debug a Transform That Does Not Run
 
-Lần lượt xác định:
+Check step by step:
 
-1. **Project nào** có transform registration? Với multi-project build, đăng ký trong project sẽ resolve configuration.
-2. **Consumer nào** cần output type đích? Nếu không có yêu cầu thì không chạy.
-3. **Source attributes** là gì? JAR có type `jar` không, hay producer trả directory/classes?
-4. **Target attributes** là gì? ArtifactView có yêu cầu đúng type không?
-5. Có **variant trực tiếp** thỏa requested attributes không? Nếu có, transform không cần thiết.
-6. Nếu cần chain, các edges có thực sự nối được không?
-7. Có hai chain cùng phù hợp gây ambiguity không?
-8. Action có tạo output file/directory đã đăng ký không?
-9. File output có đúng naming, extension, nội dung và semantics không?
-10. Build Cache/normalization có làm reuse kết quả hoặc gây cache miss không?
-11. ArtifactView đang đọc đúng resolvable configuration không?
-12. Nếu task gặp lỗi, Gradle logs có phải từ transform hay thực tế là dependency repository/version chưa resolve?
+1. **Which project** registers the transform? In multi-project builds, register it in the project resolving the configuration.
+2. **Which consumer** requests the target output type? Without a request, nothing runs.
+3. **What are the source attributes?** Does the JAR have `artifactType=jar`, or does the producer supply a directory/classes?
+4. **What are the target attributes?** Does `ArtifactView` request the exact right type?
+5. Does a **direct variant** already satisfy requested attributes? If yes, no transform is needed.
+6. If chaining is needed, do the `from`/`to` edges actually connect?
+7. Are two equal-length chains causing ambiguity?
+8. Did the action actually create the registered output file/directory?
+9. Do the output files have the expected naming, extension, contents, and semantics?
+10. Is Build Cache or normalization reusing stale results or causing misses?
+11. Is `ArtifactView` reading the right resolvable configuration?
+12. If the task fails, are Gradle logs failing inside the transform or earlier while resolving dependency repositories/versions?
 
-### 15.1. Lệnh chẩn đoán
+### 15.1. Diagnostic commands
 
-Với demo mục 6:
+With the section 6 demo:
 
 ~~~bash
 ./gradlew artifactTransforms --console=plain
@@ -673,120 +673,120 @@ Với demo mục 6:
 ./gradlew stageSha256Reports --build-cache --info --console=plain
 ~~~
 
-Trong phiên bản Gradle có hỗ trợ, task `artifactTransforms` in các transforms đăng ký **trong project hiện tại**, gồm from/to attributes và cacheability. Nếu registration ở `:app`, dùng `./gradlew :app:artifactTransforms`; chạy ở root không mặc nhiên liệt kê đăng ký ở mọi subproject.
+In supported Gradle versions, `artifactTransforms` prints transforms registered **in the current project**, including `from`/`to` attributes and cacheability. If registered in `:app`, run `./gradlew :app:artifactTransforms`; running at root does not automatically list subproject registrations.
 
-`dependencies` và `dependencyInsight` giúp xác định graph/version đã resolve; không thay thế việc kiểm tra file report thật. `--info`/`--debug` có thể tiết lộ metadata nội bộ hoặc secrets do plugin log, nên chỉ chia sẻ output đã redact.
+`dependencies` and `dependencyInsight` verify the resolved graph and versions; they do not replace checking the actual report files. `--info` and `--debug` can expose internal metadata or plugin-logged secrets, so redact outputs before sharing.
 
-### 15.2. Ma trận lỗi nhanh
+### 15.2. Quick troubleshooting matrix
 
-| Dấu hiệu | Nguyên nhân có thể | Sửa an toàn |
+| Symptom | Possible cause | Safe fix |
 | --- | --- | --- |
-| Transform không chạy | Không có consumer yêu cầu target hoặc đã có direct match | Kiểm tra ArtifactView/requested attributes |
-| Không tìm thấy transform path | `from`/`to` không nối hoặc thiếu registration | Kiểm tra source/target attributes |
-| Ambiguous transform selection | Nhiều paths đồng hạng | Giảm registrations cạnh tranh, dùng attributes rõ |
-| `@InputArtifact` lỗi | Abstract getter sai kiểu/annotation | Dùng `Provider<FileSystemLocation>` |
-| File output không tồn tại | Không ghi đúng path mà `outputs.file` cấp | Tạo đủ outputs trước khi action kết thúc |
-| Compile mất JAR | Đổi artifact type của runtime/compileClasspath toàn cục | Dùng ArtifactView riêng |
-| Report không chính xác dù cache hit | Thiếu input/parameter hoặc normalization sai | Bổ sung hợp đồng inputs, sửa cacheability |
-| Multiple filenames trùng trong staging | Nhiều transforms output cùng basename | Thiết kế naming/Copy duplicates strategy |
-| Chạy lại quá nhiều | Input thay đổi, cache chưa bật, implementation đổi | Điều tra cache key và thời gian xử lý |
-| ZIP unpack ảnh hưởng file ngoài output | Path traversal trong archive | Validate entry path, giới hạn output |
-| Dependency resolve fail trước transform | Repository, version, TLS hoặc credentials | Khắc phục resolution trước |
-| Plugin không thấy transform | Đăng ký ở project khác | Đăng ký trong consumer project |
+| Transform does not run | No consumer requests target type, or a direct match exists | Inspect `ArtifactView` / requested attributes |
+| No transform path found | `from`/`to` attributes fail to connect or registration missing | Verify source/target attributes |
+| Ambiguous transform selection | Multiple equal-cost paths | Reduce competing registrations; use clear attributes |
+| `@InputArtifact` error | Wrong abstract getter type or annotation | Use `Provider<FileSystemLocation>` |
+| Output file missing | Failed to write to exact path provided by `outputs.file` | Create all outputs before action finishes |
+| Compilation loses JARs | Globally changed `artifactType` on runtime/compileClasspath | Use a dedicated `ArtifactView` |
+| Incorrect report despite cache hit | Missing input/parameter or wrong normalization | Complete input contract; fix cacheability |
+| Duplicate filenames during staging | Multiple transforms produce identical basenames | Adjust naming or Copy duplicates strategy |
+| Re-runs too often | Inputs changing, cache disabled, implementation changing | Inspect cache key and execution timing |
+| ZIP unpack touches files outside output | Path traversal in archive | Validate normalized entry paths; confine to output |
+| Dependency resolution fails before transform | Repository, version, TLS, or credentials | Fix dependency resolution first |
+| Plugin cannot find transform | Registered in a different project | Register in the consumer project |
 
-## 16. Tình huống thực tế
+## 16. Real-World Scenarios
 
-**Tình huống A — Static analysis trên nhiều JAR.** Một plugin cần đọc index chuẩn hóa, còn Maven repository chỉ có JAR. Nếu việc tạo index từ từng JAR là deterministic, artifact transform giúp reuse kết quả và giữ logic ngoài producer.
+**Scenario A — Static analysis across many JARs.** A plugin needs normalized indexes while the Maven repository serves only JARs. If indexing each JAR is deterministic, an artifact transform reuses cached indexes cleanly and keeps logic outside producers.
 
-**Tình huống B — Bytecode instrumentation.** Một test framework cần JAR đã instrument trước khi chạy tests. Transform có thể phù hợp, nhưng phải đảm bảo không phá classloading, service files, metadata/chữ ký; cần kiểm thử và normalization đầy đủ.
+**Scenario B — Bytecode instrumentation.** A test framework needs instrumented JARs before running tests. A transform can fit, provided it preserves classloading, service files, metadata/signatures, and has thorough tests and normalization.
 
-**Tình huống C — Tạo source code từ một schema trong project.** Đây thường là nhiệm vụ của custom task type vì source thuộc project và output nối vào `compileJava`. Không nên ép làm artifact transform chỉ vì cả hai đều tạo file.
+**Scenario C — Generating Java sources from an in-project schema.** This is normally a job for a custom task type because the schema belongs to the project and outputs wire into `compileJava`. Do not force it into an artifact transform merely because both produce files.
 
-**Tình huống D — Xung đột Java API/runtime variants.** Consumer muốn `java-runtime` nhưng producer chỉ có variant thuộc tính không tương thích. Trước tiên xem producer metadata và variant matching; không viết transform chỉ để né sai configuration.
+**Scenario D — Conflicting Java API/runtime variants.** Consumer wants `java-runtime`, while producer offers a variant with incompatible attributes. Inspect producer metadata and variant matching first; do not write a transform just to mask a misconfigured dependency.
 
-**Tình huống E — Kiểm tra thư viện bị thay đổi.** Một report SHA-256 tự tính chỉ mô tả bytes input. Muốn chặn tampering, phải so với trusted checksum/signature từ Dependency Verification hay cơ chế tương đương.
+**Scenario E — Detecting tampered libraries.** A self-computed SHA-256 report only describes the input bytes. To block tampering, compare against trusted checksums/signatures via Dependency Verification or equivalent mechanisms.
 
-## 17. Bài tập thực hành có đáp án
+## 17. Practice Exercises with Answers
 
-**Câu 1.** Producer chỉ có `artifactType=jar`, consumer muốn `artifactType=directory`. Transform có thể giúp không?  
-**Đáp án:** có, nếu registration jar→directory tồn tại và output thực sự là directory phù hợp.
+**Q1.** Producer only offers `artifactType=jar`, and consumer wants `artifactType=directory`. Can a transform help?  
+**Answer:** Yes, if a `jar`→`directory` transform registration exists and the output is genuinely an appropriate directory.
 
-**Câu 2.** `registerTransform` không có consumer thì nó có tự chạy không?  
-**Đáp án:** không, registration chỉ mô tả khả năng chuyển đổi.
+**Q2.** Does calling `registerTransform` without a consumer run it automatically?  
+**Answer:** No, registration only advertises conversion capability.
 
-**Câu 3.** Producer đã có artifact set đúng requested attributes. Gradle có chạy transform tùy ý không?  
-**Đáp án:** không cần; direct match được ưu tiên.
+**Q3.** Producer already has an artifact set matching requested attributes. Does Gradle run the transform anyway?  
+**Answer:** No; direct matches take precedence.
 
-**Câu 4.** Transform có tự sửa group/module/version hoặc transitive dependencies?  
-**Đáp án:** không. Nó tạo artifact set mới từ source artifact.
+**Q4.** Does a transform modify group/module/version or transitive dependencies?  
+**Answer:** No. It derives a new artifact set from the source artifact.
 
-**Câu 5.** Getter input chuẩn cần annotation/kiểu nào?  
-**Đáp án:** `@InputArtifact` trên abstract `Provider<FileSystemLocation>` getter.
+**Q5.** Which annotation and type must the standard input getter have?  
+**Answer:** `@InputArtifact` on an abstract `Provider<FileSystemLocation>` getter.
 
-**Câu 6.** `outputs.file("r.txt")` có ghi nội dung file?  
-**Đáp án:** không; action phải tạo file.
+**Q6.** Does `outputs.file("r.txt")` write file contents by itself?  
+**Answer:** No; the action must write the file.
 
-**Câu 7.** Trong registration JAR→report, `from` là `jar` hay `report`?  
-**Đáp án:** `jar`; `to` là `report`.
+**Q7.** In a JAR→report registration, is `from` set to `jar` or `report`?  
+**Answer:** `jar`; `to` is `report`.
 
-**Câu 8.** Tại sao dùng ArtifactView riêng thay vì sửa runtimeClasspath?  
-**Đáp án:** để giữ JAR cho các task Java trong khi task phân tích nhận report.
+**Q8.** Why use a dedicated `ArtifactView` instead of modifying `runtimeClasspath`?  
+**Answer:** To keep JARs intact for Java tasks while giving the analysis task reports.
 
-**Câu 9.** Có A→B và B→C, consumer yêu cầu C. Gradle có thể chọn chuỗi không?  
-**Đáp án:** có nếu attributes tương thích và chain không mơ hồ.
+**Q9.** Given A→B and B→C, and a consumer requesting C, can Gradle pick the chain?  
+**Answer:** Yes, if attributes align and the chain is unambiguous.
 
-**Câu 10.** `@CacheableTransform` đã đủ cho file input chưa?  
-**Đáp án:** chưa; cần normalization thích hợp và output deterministic/relocatable.
+**Q10.** Is `@CacheableTransform` alone sufficient for file inputs?  
+**Answer:** No; appropriate normalization and deterministic/relocatable outputs are also required.
 
-**Câu 11.** Báo cáo SHA-256 tự sinh từ JAR có chứng minh JAR an toàn?  
-**Đáp án:** không; hash phải được đối chiếu với trust metadata độc lập.
+**Q11.** Does a self-generated SHA-256 report from a JAR prove the JAR is safe?  
+**Answer:** No; hashes must be verified against independent trust metadata.
 
-**Câu 12.** Hai modules cùng cung cấp capability xung đột. Transform jar→directory có giải quyết không?  
-**Đáp án:** không; phải xử lý capability resolution.
+**Q12.** Two modules publish conflicting capabilities. Will a `jar`→`directory` transform fix it?  
+**Answer:** No; capability conflict resolution must be handled directly.
 
-**Câu 13.** `@InputArtifactDependencies` có luôn cần không?  
-**Đáp án:** không; chỉ khi thuật toán cần artifacts từ dependency graph.
+**Q13.** Is `@InputArtifactDependencies` always required?  
+**Answer:** No; only when the algorithm depends on artifacts from the dependency graph.
 
-**Câu 14.** Một transform unzip archive có nguy cơ gì khi path entry chứa `../`?  
-**Đáp án:** Zip Slip/path traversal; phải kiểm tra normalized destination.
+**Q14.** What risk arises when an archive-unpacking transform encounters `../` in entry paths?  
+**Answer:** Zip Slip / path traversal; normalized destination paths must be validated.
 
-**Câu 15.** Lệnh nào xem registered transforms của `:app`?  
-**Đáp án:** `./gradlew :app:artifactTransforms` trên Gradle hỗ trợ.
+**Q15.** Which command inspects registered transforms in `:app`?  
+**Answer:** `./gradlew :app:artifactTransforms` on supported Gradle versions.
 
-**Câu 16.** Nên dùng custom task type hay transform để generate Java sources từ project schema?  
-**Đáp án:** thường dùng custom task type và khai báo inputs/outputs.
+**Q16.** Should you use a custom task type or a transform to generate Java sources from a project schema?  
+**Answer:** Usually a custom task type with declared inputs and outputs.
 
-## 18. Checklist thiết kế transform
+## 18. Transform Design Checklist
 
-- [ ] Nhu cầu thật sự nằm ở **artifact consumption**, không phải project task thông thường?
-- [ ] Source/target attributes đã rõ ràng, không đảo from/to?
-- [ ] Có direct variant đáp ứng mà không cần transform không?
-- [ ] Registration nằm trong project đang resolve configuration?
-- [ ] Action dùng `@InputArtifact` và output qua `TransformOutputs`?
-- [ ] Output file/directory được tạo trước khi transform hoàn tất?
-- [ ] Các parameters và input files được khai báo đúng?
-- [ ] `@CacheableTransform` chỉ dùng khi deterministic/relocatable và có normalization?
-- [ ] ArtifactView giữ nguyên classpath gốc cho consumers khác?
-- [ ] Transform chain không có cạnh tranh mơ hồ?
-- [ ] Có kiểm tra file output thật và kết quả build integration?
-- [ ] Không ghi secrets, absolute paths hoặc dữ liệu nhạy cảm vào logs/cache?
-- [ ] Nếu unzip, có bảo vệ path traversal và zip bombs?
-- [ ] Với bytecode transform, có kiểm tra binary/API/resources compatibility?
-- [ ] Đã xem Gradle Wrapper/API version khi áp dụng ví dụ?
-- [ ] Đã phân biệt Build Cache và Configuration Cache?
-- [ ] Có tránh eagerly resolving file collection trong configuration phase?
+- [ ] Is the need genuinely at **artifact consumption**, rather than a normal project task?
+- [ ] Are source/target attributes clear without swapping `from` and `to`?
+- [ ] Does a direct variant already satisfy the request without needing a transform?
+- [ ] Is registration placed in the project resolving the configuration?
+- [ ] Does the action use `@InputArtifact` and write via `TransformOutputs`?
+- [ ] Are all output files/directories created before the transform completes?
+- [ ] Are all parameters and input files declared properly?
+- [ ] Is `@CacheableTransform` applied only when deterministic/relocatable with normalization?
+- [ ] Does `ArtifactView` leave the original classpath intact for other consumers?
+- [ ] Is the transform chain free from competing ambiguity?
+- [ ] Were real output files and build integration verified?
+- [ ] Are secrets, absolute paths, and sensitive data kept out of logs and cache?
+- [ ] If unpacking archives, are path traversal and zip bombs prevented?
+- [ ] For bytecode transforms, are binary/API/resource compatibilities tested?
+- [ ] Were Gradle Wrapper and API versions verified for the examples?
+- [ ] Are Build Cache and Configuration Cache clearly distinguished?
+- [ ] Is eager resolution of file collections avoided during the configuration phase?
 
-## 19. Tài liệu chính thức
+## 19. Official Documentation
 
-- [Gradle — Artifact Transforms](https://docs.gradle.org/current/userguide/artifact_transforms.html): action, registration, chain, caching và debugging.
-- [Gradle — Variant-aware Resolution](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): consumer attributes và producer variants.
-- [Gradle — Artifact Views](https://docs.gradle.org/current/userguide/artifact_views.html): giải quyết artifact theo requested attributes (tìm mục Artifact Views nếu tài liệu phiên bản đã tổ chức lại đường dẫn).
-- [Gradle Kotlin DSL — TransformAction](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.artifacts.transform/-transform-action/index.html): contract action.
-- [Gradle Kotlin DSL — InputArtifact](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.artifacts.transform/-input-artifact/index.html): getter được inject.
-- [Gradle Kotlin DSL — registerTransform](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.kotlin.dsl/register-transform.html): khai báo from/to.
-- [Gradle Kotlin DSL — CacheableTransform](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.artifacts.transform/-cacheable-transform/index.html): cacheability và normalization.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): reuse work outputs.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): bảo vệ integrity.
-- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): đọc resolution graph.
+- [Gradle — Artifact Transforms](https://docs.gradle.org/current/userguide/artifact_transforms.html): actions, registration, chains, caching, and debugging.
+- [Gradle — Variant-aware Resolution](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): consumer attributes and producer variants.
+- [Gradle — Artifact Views](https://docs.gradle.org/current/userguide/artifact_views.html): resolving artifacts by requested attributes (search for Artifact Views if documentation paths have reorganized in your version).
+- [Gradle Kotlin DSL — TransformAction](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.artifacts.transform/-transform-action/index.html): action contract.
+- [Gradle Kotlin DSL — InputArtifact](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.artifacts.transform/-input-artifact/index.html): injected getter.
+- [Gradle Kotlin DSL — registerTransform](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.kotlin.dsl/register-transform.html): declaring `from`/`to`.
+- [Gradle Kotlin DSL — CacheableTransform](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.artifacts.transform/-cacheable-transform/index.html): cacheability and normalization.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): reusing work outputs.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): protecting integrity.
+- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): inspecting the resolution graph.
 
-**Tóm tắt:** artifact transform chuyển dạng **artifact** giữa producer và consumer trong dependency resolution, được chọn theo **attributes** chứ không phải theo tên task. `TransformAction` thực thi, `TransformOutputs` công bố files, `registerTransform` định nghĩa đường from→to và `ArtifactView` thể hiện yêu cầu consumer. Nó không thay thế variant/capability selection, dependency constraints, source generation tasks hay cơ chế xác minh tính toàn vẹn dependency.
+**Summary:** Artifact transforms convert **artifacts** between producer and consumer during dependency resolution, selected by **attributes** rather than task names. `TransformAction` performs the work, `TransformOutputs` registers output files, `registerTransform` defines the `from`→`to` path, and `ArtifactView` expresses the consumer request. They do not replace variant/capability selection, dependency constraints, source generation tasks, or dependency integrity verification.

@@ -1,57 +1,57 @@
-# Kiểm thử hình học bằng đối xứng và phép biến đổi bảo toàn
+# Testing Geometry via Symmetry and Preserving Transformations
 
-**Chủ đề:** Computer Science Algorithms · Hình học tính toán
+**Topic:** Computer Science Algorithms · Computational Geometry
 
-## 1. Tư duy kiểm thử biến hình
+## 1. Metamorphic Testing Mindset
 
-Trong hình học tính toán, một thuật toán có thể chạy đúng với ví dụ dễ nhưng sai ở những trường hợp thẳng hàng, chạm đầu mút, điểm trùng, tràn số hoặc đảo dấu định hướng. Để kiểm thử, không phải lúc nào ta cũng tính được kết quả đúng cho hàng nghìn đầu vào lớn. **Metamorphic testing** (kiểm thử biến hình) sử dụng **quan hệ toán học đã chứng minh** giữa kết quả của một đầu vào và kết quả của đầu vào được biến đổi.
+In computational geometry, an algorithm can pass easy examples while failing on collinear points, endpoint touches, duplicates, integer overflow, or inverted orientation signs. When testing, we cannot always compute exact answers by hand for thousands of large inputs. **Metamorphic testing** exploits **proven mathematical relationships** between the output on an original input and the output on a transformed input.
 
-Ví dụ, giao hai đoạn thẳng đóng là giao của hai tập điểm. Vì phép giao có tính giao hoán:
+For example, the intersection of two closed segments is the intersection of two point sets. Because set intersection is commutative:
 
 \[
 G(AB,CD)=G(CD,AB).
 \]
 
-Nếu thuật toán trả NONE cho một thứ tự và POINT cho thứ tự còn lại, nó chắc chắn sai, dù ta chưa biết tọa độ giao điểm thực tế.
+If an algorithm returns NONE for one order and POINT for the other, it is definitely buggy, even without knowing the true intersection coordinates.
 
-Một quan hệ khác: với phép affine **khả nghịch** T, nghĩa là phần ma trận có định thức khác 0:
+Another relationship: for any **invertible** affine transformation T, meaning its matrix has nonzero determinant:
 
 \[
 \boxed{G(T(AB),T(CD))=G(AB,CD)}
 \]
 
-khi G chỉ là loại hình học **NONE, POINT hoặc OVERLAP**. T là một-một và bảo toàn đoạn nên không thể biến giao rỗng thành có giao, hoặc ép một đoạn chồng không suy biến thành một điểm.
+when G is just the geometric intersection kind **NONE, POINT, or OVERLAP**. Because T is bijective and preserves line segments, it can never turn an empty intersection into a non-empty one or collapse a non-degenerate overlap into a single point.
 
-Tuy vậy, không được kết luận mọi kết quả đều giữ nguyên:
-- **Tịnh tiến, quay, phản xạ** giữ khoảng cách Euclid.
-- **Phản xạ** đảo dấu orientation và diện tích có hướng.
-- **Phóng đại đều hệ số s** làm độ dài tăng |s|, bình phương khoảng cách và diện tích không âm tăng s² trong không gian 2D.
-- **Shear/xiên** có thể giữ diện tích (khi định thức bằng 1) nhưng **không giữ khoảng cách hoặc góc**.
+Still, do not assume every output stays invariant:
+- **Translation, rotation, and reflection** preserve Euclidean distance.
+- **Reflection** flips the signs of orientation and signed area.
+- **Uniform scaling by s** scales lengths by |s|, and scales squared distances and non-negative areas by s² in 2D.
+- **Shear** can preserve area (when determinant equals 1) yet **does not preserve distances or angles**.
 
-Một bộ kiểm thử tốt gồm **bất biến**, **quy luật biến đổi**, **phản ví dụ cho tính chất không đúng**, và **oracle độc lập** khi có thể.
+A strong test suite combines **invariants**, **transformation laws**, **counterexamples for false properties**, and **independent oracles** whenever possible.
 
-## 2. Những phép thử đổi thứ tự đầu vào
+## 2. Input-Reordering Tests
 
-### 2.1. Hai đoạn và đầu mút
+### 2.1. Two Segments and Endpoints
 
-Đoạn thẳng đóng AB chứa các điểm \(A+t(B-A)\) với 0≤t≤1, nên AB và BA biểu diễn cùng một đoạn. Từ đó:
+Closed segment AB consists of points \(A+t(B-A)\) for 0≤t≤1, so AB and BA represent the exact same segment. Hence:
 
 \[
 G(AB,CD)=G(BA,CD)=G(AB,DC)=G(CD,AB).
 \]
 
-Đây là kiểm thử **đối xứng biểu diễn**, không cần di chuyển điểm trên mặt phẳng.
+This is a **representation-symmetry** test requiring no point movement in the plane.
 
-Một hàm phân loại giao trả một trong ba giá trị:
-- **NONE:** không có điểm chung.
-- **POINT:** đúng một điểm chung, kể cả tiếp xúc ở đầu mút.
-- **OVERLAP:** hai đoạn đồng tuyến cùng chia sẻ một đoạn có chiều dài dương.
+An intersection classifier returns one of three kinds:
+- **NONE:** no common points.
+- **POINT:** exactly one common point, including endpoint touches.
+- **OVERLAP:** two collinear segments sharing a positive-length segment.
 
-Kiểm thử đổi thứ tự phải đúng cho cả giao chữ X, tiếp xúc chữ T, chạm đầu mút, chồng lấn, hai đoạn song song rời nhau và đoạn suy biến thành một điểm.
+Reordering tests should pass across X-crossings, T-junctions, endpoint touches, overlaps, parallel disjoint pairs, and single-point degenerate segments.
 
-### 2.2. Đổi thứ tự trong phép định hướng
+### 2.2. Reordering in Orientation
 
-Với ba điểm A,B,C, giá trị orientation là:
+For three points A, B, C, orientation is:
 
 \[
 \operatorname{orient}(A,B,C)
@@ -59,34 +59,34 @@ Với ba điểm A,B,C, giá trị orientation là:
 -(B_y-A_y)(C_x-A_x).
 \]
 
-Đổi B và C làm đổi dấu:
+Swapping B and C flips the sign:
 
 \[
 \boxed{\operatorname{orient}(A,C,B)
 =-\operatorname{orient}(A,B,C)}.
 \]
 
-Đảo hướng đoạn AB làm giá trị định hướng đổi dấu, dù **tập điểm của đoạn** không đổi. Vì vậy không được áp đặt cùng một quy luật giữ nguyên cho mọi hàm.
+Reversing directed segment AB flips the orientation value, even though the **point set of the segment** is unchanged. Thus do not impose the same invariance rule blindly on every function.
 
-Ví dụ A=(0,0), B=(4,0), C=(1,3):
+Example A=(0,0), B=(4,0), C=(1,3):
 
 ~~~text
 orient(A,B,C) = 12
 orient(A,C,B) = -12
 ~~~
 
-### 2.3. Bao lồi và hoán vị đầu vào
+### 2.3. Convex Hull and Input Permutations
 
-Bao lồi conv(P) là tập lồi nhỏ nhất chứa mọi điểm P. Nó không phụ thuộc thứ tự nạp điểm, cũng không thay đổi nếu chèn thêm một bản sao của điểm sẵn có.
+The convex hull conv(P) is the smallest convex set enclosing all points in P. It does not depend on the order points are supplied, nor does it change if duplicates of existing points are inserted.
 
-Nhưng **danh sách đỉnh trả về** có thể khác thứ tự xoay vòng, khác đỉnh bắt đầu hoặc đảo hướng dưới phản xạ. Cần chốt hợp đồng:
-- Trong bài, convexHull **loại điểm trùng** và **loại điểm thẳng hàng nằm trong cạnh**, chỉ giữ các điểm cực biên.
-- Khi kiểm thử phép biến đổi, so **tập đỉnh**, không so từng phần tử trong hai danh sách theo vị trí.
-- Khi kiểm tra định dạng output của một API yêu cầu thứ tự CCW hoặc đỉnh bắt đầu cụ thể, kiểm tra thêm quy tắc ấy riêng.
+However, the **returned vertex list** can change cyclic rotation, starting vertex, or reverse winding under reflection. Lock down the contract:
+- Here, `convexHull` **removes duplicates** and **drops intermediate collinear edge points**, keeping only extreme corners.
+- When testing transformations, compare **sets of vertices**, not element-by-element list indices.
+- When validating output formatting for an API requiring CCW order or a specific starting vertex, test that formatting rule separately.
 
-## 3. Phép affine 2D và định thức
+## 3. 2D Affine Transformations and Determinants
 
-Phép affine T có dạng:
+An affine transformation T has the form:
 
 \[
 T(p)=Mp+t,\qquad
@@ -94,64 +94,64 @@ M=\begin{pmatrix}a&b\\c&d\end{pmatrix},
 \quad t=(t_x,t_y).
 \]
 
-Tọa độ:
+In coordinates:
 
 \[
 x'=ax+by+t_x,\qquad y'=cx+dy+t_y.
 \]
 
-**Định thức**:
+**Determinant**:
 
 \[
 \boxed{\det(M)=ad-bc}.
 \]
 
-Với det(M)≠0, phần tuyến tính và toàn phép affine đều khả nghịch. Một phép affine khả nghịch là một song ánh của mặt phẳng, bảo toàn thẳng hàng, quan hệ điểm nằm giữa hai điểm và cấu trúc giao của đoạn thẳng.
+When det(M)≠0, both the linear part and the full affine map are invertible. An invertible affine map is a bijection of the plane that preserves collinearity, betweenness along a segment, and segment-intersection structure.
 
-Các biến đổi dùng trong chương trình:
+Transformations used in the program:
 
-| Phép | Ma trận M | t | det | Thuộc tính |
+| Transform | Matrix M | t | det | Properties |
 |---|---|---|---:|---|
-| Tịnh tiến | [[1,0],[0,1]] | (10,−7) | 1 | Giữ khoảng cách/hướng |
-| Quay 90° | [[0,−1],[1,0]] | (0,0) | 1 | Giữ khoảng cách/hướng |
-| Phản xạ qua Ox | [[1,0],[0,−1]] | (0,0) | −1 | Giữ khoảng cách, đảo hướng |
-| Phóng đại đều ×2 | [[2,0],[0,2]] | (0,0) | 4 | Khoảng cách ×2, diện tích ×4 |
-| Shear theo x | [[1,1],[0,1]] | (0,0) | 1 | Giữ diện tích có hướng, đổi khoảng cách |
+| Translation | [[1,0],[0,1]] | (10,−7) | 1 | Preserves distances/orientation |
+| 90° Rotation | [[0,−1],[1,0]] | (0,0) | 1 | Preserves distances/orientation |
+| Reflection across Ox | [[1,0],[0,−1]] | (0,0) | −1 | Preserves distances, flips orientation |
+| Uniform ×2 scale | [[2,0],[0,2]] | (0,0) | 4 | Distances ×2, areas ×4 |
+| Shear along x | [[1,1],[0,1]] | (0,0) | 1 | Preserves signed area, changes distances |
 
-### 3.1. Định thức bằng 0 là ranh giới quan trọng
+### 3.1. Zero Determinant Is a Critical Boundary
 
-Nếu det(M)=0, phép biến đổi không còn một-một. Ví dụ phép chiếu S(x,y)=(x,0) ép toàn bộ mặt phẳng xuống trục Ox.
+If det(M)=0, the map is no longer one-to-one. For instance, projection S(x,y)=(x,0) collapses the entire plane onto the x-axis.
 
-Trước chiếu:
+Before projection:
 - AB=(0,0)→(1,0).
 - CD=(0,1)→(1,1).
-- Hai đoạn song song rời nhau: **NONE**.
+- Two parallel disjoint segments: **NONE**.
 
-Sau chiếu, cả hai đều thành (0,0)→(1,0), nên giao thành **OVERLAP**.
+After projection, both map to (0,0)→(1,0), turning their intersection into **OVERLAP**.
 
 ~~~text
 Before singular projection: NONE
 After singular projection: OVERLAP
 ~~~
 
-Bài test đòi “giao đoạn luôn bất biến dưới affine kể cả det=0” là sai giả thiết. Mã Java cố ý từ chối tạo Affine nếu det=0, rồi trình bày phép chiếu suy biến bằng một phản ví dụ riêng.
+A test demanding "segment intersection is invariant under all affine maps including det=0" rests on a false hypothesis. The Java code deliberately rejects constructing `Affine` with det=0, and demonstrates singular projection as a separate counterexample.
 
-## 4. Orientation: quy luật nhân định thức
+## 4. Orientation: Determinant Multiplication Law
 
-Đặt u=B−A, v=C−A. Phần tịnh tiến t bị triệt tiêu trong hiệu:
+Let u=B−A, v=C−A. Translation t cancels in differences:
 
 \[
 T(B)-T(A)=Mu,\qquad T(C)-T(A)=Mv.
 \]
 
-Tính chất đại số của cross product 2D:
+Algebraic identity of the 2D cross product:
 
 \[
 \operatorname{cross}(Mu,Mv)
 =\det(M)\operatorname{cross}(u,v).
 \]
 
-Suy ra quan hệ chính xác:
+This yields the exact relation:
 
 \[
 \boxed{
@@ -160,59 +160,59 @@ Suy ra quan hệ chính xác:
 }
 \]
 
-Khi det>0, dấu orientation được bảo toàn. Khi det<0, dấu đảo. Nếu orientation gốc bằng 0, sau mọi affine vẫn bằng 0, kể cả phép suy biến.
+When det>0, orientation sign is preserved. When det<0, the sign flips. If original orientation is 0, it remains 0 under every affine map, even singular ones.
 
-Với A=(0,0), B=(4,0), C=(1,3), orientation=12:
-- Sau tịnh tiến: **12**.
-- Sau quay 90°: **12**.
-- Sau phản xạ qua Ox: **−12**.
-- Sau phóng đại đều ×2: **48**.
-- Sau shear x'=x+y: **12**.
+For A=(0,0), B=(4,0), C=(1,3), orientation=12:
+- After translation: **12**.
+- After 90° rotation: **12**.
+- After reflection across Ox: **−12**.
+- After uniform ×2 scale: **48**.
+- After shear x'=x+y: **12**.
 
-Đây là **equivariance**, không phải bất biến nguyên giá trị đối với mọi ma trận. Khi muốn so orientation theo dấu thay vì giá trị, áp dụng sign(orient')=sign(det)×sign(orient) cho det≠0.
+This is **equivariance**, not raw value invariance for every matrix. When comparing signs rather than magnitudes, apply `sign(orient')=sign(det)×sign(orient)` for det≠0.
 
-## 5. Quan hệ điểm nằm trên đoạn
+## 5. Point-on-Segment Relation
 
-Điểm P thuộc đoạn đóng AB nếu và chỉ nếu tồn tại t trong [0,1] để:
+Point P belongs to closed segment AB if and only if there exists t in [0,1] such that:
 
 \[
 P=A+t(B-A).
 \]
 
-Với T affine:
+Under affine T:
 
 \[
 T(P)=T(A)+t(T(B)-T(A)).
 \]
 
-Vậy P thuộc AB thì T(P) thuộc T(AB). Nếu T khả nghịch, chiều ngược cũng đúng:
+Thus P∈AB implies T(P)∈T(AB). If T is invertible, the converse holds too:
 
 \[
 \boxed{P\in AB\iff T(P)\in T(AB)}.
 \]
 
-Một predicate onSegment chính xác trên tọa độ nguyên kiểm tra:
+An exact `onSegment` predicate on integer coordinates checks:
 1. orient(A,B,P)=0.
-2. P.x nằm giữa hai đầu x của A,B, kể cả ranh giới.
-3. P.y nằm giữa hai đầu y của A,B, kể cả ranh giới.
+2. P.x lies between the x-coordinates of A and B, inclusive.
+3. P.y lies between the y-coordinates of A and B, inclusive.
 
-Khi A=B là đoạn suy biến thành một điểm, orientation(A,A,P)=0 cho mọi P, nhưng hai điều kiện khoảng chỉ chấp nhận P=A. Vì vậy phải dùng **cả orientation và hộp bao**, không chỉ kiểm tra cross=0.
+When A=B is a single-point degenerate segment, `orientation(A,A,P)=0` for all P, yet the two interval checks accept only P=A. Thus **both orientation and bounding box** are required, never `cross=0` alone.
 
-Metamorphic test của onSegment rất hữu ích với đường thẳng đứng, dốc âm, đầu mút, điểm ngoài đoạn nhưng thẳng hàng và đoạn suy biến.
+Metamorphic testing of `onSegment` is great for covering vertical segments, negative slopes, endpoints, collinear off-segment points, and degenerate segments.
 
-## 6. Phân loại giao đoạn và các biến đổi bảo toàn
+## 6. Segment Intersection Classification Under Preserving Maps
 
-Với hai đoạn đóng S1,S2 và T khả nghịch:
+For two closed segments S1, S2 and invertible T:
 
 \[
 T(S_1\cap S_2)=T(S_1)\cap T(S_2).
 \]
 
-Chứng minh: chiều thuận đúng vì ảnh của một điểm chung vẫn thuộc cả hai ảnh. Chiều ngược đúng vì T một-một, mọi điểm giao trong ảnh có đúng một tiền ảnh thuộc cả hai đoạn. Từ đó loại **NONE/POINT/OVERLAP** bất biến, ngay cả dưới phản xạ và shear.
+Proof: forward inclusion holds because the image of any shared point lies in both image segments. Reverse inclusion holds because T is one-to-one, so any intersection point in the image has a unique pre-image belonging to both original segments. Thus **NONE/POINT/OVERLAP** is invariant, even under reflection and shear.
 
-### 6.1. Thuật toán orientation-based
+### 6.1. Orientation-Based Algorithm
 
-Đặt:
+Let:
 
 \[
 o_1=\operatorname{sign}(\operatorname{orient}(A,B,C)),
@@ -226,56 +226,56 @@ o_3=\operatorname{sign}(\operatorname{orient}(C,D,A)),
 o_4=\operatorname{sign}(\operatorname{orient}(C,D,B)).
 \]
 
-- Nếu hai AABB không chồng trên một trong hai trục: **NONE**.
-- Nếu cả bốn orientation đều bằng 0: xử lý **đồng tuyến** bằng cách lấy giao hai khoảng đầu mút theo thứ tự lex(x,y). Nếu rời: NONE; chạm tại một điểm: POINT; chồng đoạn dương: OVERLAP.
-- Nếu một trong C,D nằm trên AB hoặc một trong A,B nằm trên CD: **POINT**.
-- Nếu o1,o2 trái dấu nghiêm ngặt và o3,o4 trái dấu nghiêm ngặt: **POINT**.
-- Các trường hợp còn lại: **NONE**.
+- If the two AABBs are disjoint along either axis: **NONE**.
+- If all four orientations are 0: handle **collinearity** by intersecting endpoint intervals in lexicographical `lex(x,y)` order. Disjoint: NONE; single point: POINT; positive-length overlap: OVERLAP.
+- If C or D lies on AB, or A or B lies on CD: **POINT**.
+- If o1, o2 have strictly opposite signs and o3, o4 have strictly opposite signs: **POINT**.
+- Otherwise: **NONE**.
 
-**Đặt nhánh đồng tuyến trước nhánh chạm đầu mút.** Nếu hai đoạn có phần chung là một đoạn, một đầu mút thường nằm trên đoạn kia; trả POINT ngay sẽ sai.
+**Put the collinear branch before the endpoint-touch branch.** When two segments overlap along an interval, an endpoint often lies on the opposing segment; returning POINT early would be wrong.
 
-Trong bài, **đoạn đóng** bao gồm đầu mút. Với đoạn mở/nửa mở, quy ước giao tiếp xúc khác, không thể tái sử dụng mọi quan hệ kiểm thử mà không chỉnh điều kiện.
+In this lesson, **closed segments** include endpoints. For open or half-open segments, boundary touch conventions differ, so test relations cannot be reused blindly without adjusting conditions.
 
-### 6.2. Kiểm thử các nhánh khó
+### 6.2. Testing Tricky Branches
 
-Bảng mẫu:
+Sample table:
 
-| Cấu hình | Kết quả |
+| Configuration | Result |
 |---|---|
-| Hai đường chéo hình vuông cắt nhau | POINT |
-| Hai đoạn đồng tuyến chồng nhau | OVERLAP |
-| Hai đoạn đồng tuyến chỉ chạm ranh giới | POINT |
-| Hai đoạn song song khác đường | NONE |
-| Hộp bao AABB chồng nhưng đoạn rời | NONE |
-| Một đoạn suy biến thành điểm nằm trên đoạn kia | POINT |
-| Một đoạn là điểm nằm ngoài đoạn kia | NONE |
-| Hai đoạn là cùng một điểm | POINT |
-| Hai đoạn là hai điểm khác nhau | NONE |
+| Two square diagonals crossing | POINT |
+| Two collinear overlapping segments | OVERLAP |
+| Two collinear segments touching at boundary | POINT |
+| Two parallel segments on distinct lines | NONE |
+| Overlapping AABBs with disjoint segments | NONE |
+| Point segment lying on another segment | POINT |
+| Point segment outside another segment | NONE |
+| Two identical point segments | POINT |
+| Two distinct point segments | NONE |
 
-Khi làm metamorphic tests, nên thêm **đảo đầu mút**, **đổi thứ tự đoạn** và các ma trận khả nghịch vào từng mẫu này.
+In metamorphic tests, apply **endpoint reversal**, **segment swapping**, and invertible matrices to each of these patterns.
 
-## 7. Diện tích có hướng theo công thức shoelace
+## 7. Signed Area via Shoelace Formula
 
-Cho chu trình có thứ tự các điểm P0,...,P(n−1) với Pn=P0, đặt:
+Given an ordered vertex cycle P0,...,P(n−1) with Pn=P0, let:
 
 \[
 S_2=\sum_{i=0}^{n-1}
 (x_i y_{i+1}-y_i x_{i+1}).
 \]
 
-Với đa giác đơn, |S2|/2 là diện tích hình học; dấu phản ánh chiều duyệt đỉnh. Với chu trình tự cắt, S2 vẫn có nghĩa là **tổng đại số có hướng**, không được đồng nhất máy móc với diện tích của miền phủ.
+For simple polygons, `|S2|/2` is the geometric area and the sign reflects traversal orientation. For self-intersecting cycles, `S2` remains well-defined as an **algebraic signed sum**, not blindly equal to geometric region area.
 
-Phép affine có định thức det(M) thỏa:
+An affine map with determinant det(M) satisfies:
 
 \[
 \boxed{S_2(T(P))=\det(M)S_2(P)}.
 \]
 
-Tịnh tiến không tác động vì các hạng dịch chuyển triệt tiêu qua chu trình; phần tuyến tính làm tích có hướng biến đổi theo định thức.
+Translation has no effect because shift terms telescope around the closed loop; the linear matrix scales cross products by its determinant.
 
-### Ví dụ hình chữ nhật
+### Rectangle Example
 
-Đa giác (0,0)→(3,0)→(3,2)→(0,2) có S2=12 và diện tích hình học 6.
+Polygon (0,0)→(3,0)→(3,2)→(0,2) has S2=12 and geometric area 6.
 
 ~~~text
 Rectangle area2: 12
@@ -284,79 +284,79 @@ Sheared rectangle area2: 12
 Scaled rectangle area2: 48
 ~~~
 
-Phản xạ đảo **diện tích có hướng**, không biến diện tích không âm thành âm. Phóng đại đều ×2 làm diện tích tăng ×4.
+Reflection flips **signed area** without making non-negative area negative. Uniform ×2 scaling multiplies area by ×4.
 
-## 8. Bao lồi và phép biến đổi
+## 8. Convex Hull and Transformations
 
-Với mọi affine T, dù suy biến:
+For any affine map T, even singular:
 
 \[
 T(\operatorname{conv}(P))=\operatorname{conv}(T(P)).
 \]
 
-Lý do: affine bảo toàn mọi tổ hợp lồi \(\sum\lambda_ip_i\), với \(\lambda_i\ge0\) và tổng các \(\lambda_i=1\).
+Reason: affine maps preserve all convex combinations \(\sum\lambda_ip_i\) with \(\lambda_i\ge0\) and \(\sum\lambda_i=1\).
 
-Nếu T **khả nghịch**, mỗi đỉnh cực biên của bao lồi gốc ánh xạ đến đúng một cực đỉnh của bao lồi ảnh. Vậy:
+If T is **invertible**, every extreme vertex of the original hull maps bijectively to an extreme vertex of the image hull. Thus:
 
 \[
 \operatorname{vertices}(\operatorname{conv}(T(P)))
 =T(\operatorname{vertices}(\operatorname{conv}(P))).
 \]
 
-Lưu ý hai tầng kết quả:
-- **Tập bao lồi** là một tập hình học và quan hệ trên đúng ngay cả khi affine suy biến.
-- **Tập đỉnh cực biên** ánh xạ một-một cần phép khả nghịch. Phép chiếu có thể gộp nhiều đỉnh và làm những điểm không cực biên trước đó trở thành cực trị của ảnh.
+Distinguish two levels:
+- The **convex hull point set** satisfies the identity above even under singular affine maps.
+- **Extreme vertex correspondence** requires invertibility. Projection can merge vertices or turn formerly non-extreme points into extreme vertices of the projected image.
 
-### 8.1. Thuật toán monotone chain trong bài
+### 8.1. Monotone Chain in This Lesson
 
-Bản Java:
-1. Loại các điểm trùng.
-2. Sort theo x, rồi y.
-3. Dựng chuỗi dưới và chuỗi trên; trong khi hai cạnh liên tiếp không tạo một góc quay trái nghiêm ngặt (orientation≤0), bỏ đỉnh giữa.
-4. Ghép hai chuỗi, tránh lặp lại hai đầu.
+The Java implementation:
+1. Removes duplicate points.
+2. Sorts by x, then y.
+3. Builds lower and upper chains; while consecutive edges fail to turn strictly left (`orientation≤0`), drops the middle vertex.
+4. Concatenates both chains without duplicating endpoints.
 
-Kết quả chỉ có **đỉnh cực biên**, không giữ điểm nằm giữa trên cạnh. Nếu mọi điểm thẳng hàng, hull chỉ là hai đầu mút khác nhau; nếu mọi điểm trùng, hull gồm một điểm; tập rỗng trả danh sách rỗng.
+The result retains only **extreme vertices**, dropping edge-interior collinear points. If all points are collinear, the hull is two distinct endpoints; if all points coincide, one point; empty input gives empty list.
 
-Phản xạ có thể đảo chiều vòng CCW/CW, nên kiểm thử so **HashSet các điểm cực biên** của hull đã biến đổi với **HashSet ảnh của các đỉnh hull ban đầu**. Không nên so danh sách theo từng chỉ số.
+Reflection can reverse CCW↔CW winding, so tests compare the **HashSet of extreme vertices** of the transformed hull against the **HashSet of mapped vertices of the original hull**, rather than comparing lists index by index.
 
-## 9. Khoảng cách và sai lầm “affine nào cũng bảo toàn”
+## 9. Distance and the Fallacy "Every Affine Map Preserves Distance"
 
-Bình phương khoảng cách Euclid:
+Squared Euclidean distance:
 
 \[
 d^2(P,Q)=(P_x-Q_x)^2+(P_y-Q_y)^2.
 \]
 
-Nếu T(p)=Mp+t:
+If T(p)=Mp+t:
 
 \[
 d^2(T(P),T(Q))=(P-Q)^TM^TM(P-Q).
 \]
 
-- Với **đẳng cự** (MᵀM=I), bình phương khoảng cách giữ nguyên: tịnh tiến, quay, phản xạ.
-- Với **phóng đại đều hệ số s** (MᵀM=s²I), bình phương khoảng cách nhân **s²**.
-- Với **affine tổng quát** như shear, thường không có quan hệ giữ nguyên khoảng cách.
+- For **isometries** (MᵀM=I), squared distance is invariant: translation, rotation, reflection.
+- For **uniform scaling by s** (MᵀM=s²I), squared distance multiplies by **s²**.
+- For **general affine maps** like shear, no distance-preserving law holds.
 
-Chọn P=(0,0), Q=(1,1):
-- Gốc: d²=1²+1²=2.
-- Quay 90°: d²=2.
-- Phản xạ: d²=2.
-- Phóng đại đều ×2: d²=8.
+Take P=(0,0), Q=(1,1):
+- Original: d²=1²+1²=2.
+- 90° rotation: d²=2.
+- Reflection: d²=2.
+- Uniform ×2 scale: d²=8.
 - Shear (x,y)→(x+y,y): Q'=(2,1), d²=**5**.
 
-Do shear det=1, nó vẫn giữ diện tích có hướng và phân loại giao đoạn. Điều đó **không** suy ra nó giữ khoảng cách, góc, tính vuông góc, chu vi, bán kính hoặc thứ tự điểm gần nhất.
+Even though shear has det=1 and thus preserves signed area and segment-intersection classification, that **does not** imply it preserves distances, angles, perpendicularity, perimeter, radii, or nearest-neighbor order.
 
-AABB (hộp bao song song trục x,y) cũng không được coi là bất biến qua quay hoặc shear. Bộ lọc AABB phải được tính lại trong hệ tọa độ sau biến đổi.
+Similarly, AABBs (axis-aligned bounding boxes) are not invariant under rotation or shear. An AABB filter must be recomputed in the transformed coordinate frame.
 
-## 10. Oracle độc lập và bộ sinh dữ liệu
+## 10. Independent Oracles and Data Generators
 
-Metamorphic relation có thể phát hiện lỗi, nhưng một thuật toán sai có hệ thống vẫn có thể vô tình thỏa các đối xứng. Vì vậy cần **oracle khác cơ chế** cùng những ví dụ có đáp án chắc chắn.
+Metamorphic relations catch inconsistencies, yet a systematically flawed algorithm can still satisfy symmetries by coincidence. Hence we pair them with **oracles using distinct mechanisms** plus known ground-truth examples.
 
-### 10.1. Oracle tham số giao đoạn
+### 10.1. Parametric Segment-Intersection Oracle
 
-Đặt r=B−A, s=D−C, q=C−A, den=cross(r,s).
+Let r=B−A, s=D−C, q=C−A, den=cross(r,s).
 
-Khi den≠0, hai đường thẳng vô hạn gặp nhau tại:
+When den≠0, the infinite supporting lines meet at:
 
 \[
 t=\frac{\operatorname{cross}(q,s)}{den},
@@ -364,41 +364,41 @@ t=\frac{\operatorname{cross}(q,s)}{den},
 u=\frac{\operatorname{cross}(q,r)}{den}.
 \]
 
-Hai **đoạn đóng** giao một điểm khi và chỉ khi **0≤t≤1 và 0≤u≤1**. Với tử/mẫu BigInteger, chỉ cần so với 0 và den; nếu den âm thì đảo chiều bất đẳng thức, không cần dùng double.
+Two **closed segments** intersect at a single point if and only if **0≤t≤1 and 0≤u≤1**. With `BigInteger` numerators and denominators, compare against 0 and `den`, flipping inequality directions when `den` is negative, without using `double`.
 
-Khi den=0:
-- Nếu một/both đoạn là điểm, kiểm tra tọa độ điểm hoặc kiểm tra điểm trên đoạn kia.
-- Nếu hai đường khác nhau và song song, kết quả NONE.
-- Nếu hai đoạn đồng tuyến, chiếu thành khoảng theo thứ tự lex(x,y): rời nhau, chạm một điểm hoặc chồng đoạn dương.
+When den=0:
+- If one/both segments are points, compare points directly or test point-on-segment.
+- If parallel on distinct lines, result is NONE.
+- If collinear, project to intervals in `lex(x,y)` order: disjoint, single-point touch, or positive-length overlap.
 
-Oracle tham số không dùng bốn orientation dấu để quyết định nhánh không song song, nên đủ **khác cơ chế** để làm kiểm tra chéo hữu ích. Tuy nhiên cả hai vẫn dùng phép toán nguyên chính xác và logic riêng cho đồng tuyến, vì thế nó không thay thế chứng minh toán học.
+This parametric oracle avoids the four orientation signs in the non-parallel branch, making it **mechanically distinct enough** to serve as a meaningful cross-check. Still, both share exact integer arithmetic and collinear interval logic, so it does not replace mathematical proof.
 
-### 10.2. Tạo trường hợp suy biến có chủ đích
+### 10.2. Intentionally Generating Degenerate Cases
 
-Sinh bốn/sáu điểm độc lập từ một bảng tọa độ lớn dễ bỏ lỡ các ca đồng tuyến chính xác. Dùng bộ sinh thứ hai:
-- Chọn một gốc P nguyên.
-- Chọn vectơ v=(dx,dy) nguyên.
-- Chọn các hệ số nguyên t1,...,t6.
-- Sinh các điểm \(P+t_iv\).
+Picking four or six independent random points on a large grid rarely triggers exact collinearity. Add a second generator:
+- Pick an integer origin P.
+- Pick an integer vector v=(dx,dy).
+- Pick integer parameters t1,...,t6.
+- Generate points \(P+t_iv\).
 
-Cách này chủ động sinh điểm cùng đường, trùng nhau khi ti bằng nhau, đường đứng nếu dx=0 và cả đoạn suy biến khi v=(0,0).
+This deliberately produces collinear points, duplicates whenever ti values match, vertical lines when dx=0, and degenerate point segments when v=(0,0).
 
-Bản demo sử dụng:
-- 2.000 bộ điểm độc lập.
-- 500 bộ đồng tuyến có chủ đích.
-- 5 phép biến đổi affine khả nghịch cho mỗi bộ.
-- Tổng **2.500 bộ dữ liệu, 12.500 lượt biến đổi**.
-- Random(4312026L) cho khả năng tái lập.
+The demo runs:
+- 2,000 independent random point sets.
+- 500 deliberately collinear point sets.
+- 5 invertible affine transforms per set.
+- Total **2,500 test cases, 12,500 transform checks**.
+- `Random(4312026L)` for full reproducibility.
 
-### 10.3. Khi một test thất bại
+### 10.3. When a Test Fails
 
-Cần ghi seed, trialIndex, ma trận/translation và các điểm gốc. Sau đó thử **rút gọn phản ví dụ (shrinking)**: giảm số điểm, đưa tọa độ về số nhỏ, bỏ phép biến đổi không thiết yếu. Lưu ca tối giản thành regression test cố định.
+Log the seed, `trialIndex`, matrix/translation, and original points. Then try **shrinking the counterexample**: reduce point count, shrink coordinates to small integers, and drop unneeded transforms. Save the minimal case as a permanent regression test.
 
-Bộ kiểm thử dùng một hàm verify ném AssertionError rõ ràng, **không dùng Java assert** phụ thuộc cờ JVM -ea. Do đó thất bại không bị bỏ qua khi chạy mặc định.
+The harness uses a `check` helper throwing `AssertionError` unconditionally, **not Java's `assert` keyword** which depends on JVM `-ea`. Failures can never be silently skipped under default execution.
 
-## 11. Chương trình Java 17 đầy đủ
+## 11. Complete Java 17 Program
 
-Lưu tệp **GeometryMetamorphicDemo.java**. Code sau dùng record Point, Segment, Affine; BigInteger cho determinant, orientation, signed area và distanceSquared; phân loại giao đoạn; convex hull monotone chain; oracle tham số; và property-based tests qua các phép biến đổi đã định nghĩa.
+Save as **GeometryMetamorphicDemo.java**. Includes immutable `Point`, `Segment`, and `Affine` records; `BigInteger` determinants, orientation, signed area, and `distanceSquared`; segment intersection classification; monotone-chain convex hull; parametric oracle; and property-based checks across the five affine transforms.
 
 ~~~java
 import java.math.BigInteger;
@@ -565,7 +565,7 @@ public final class GeometryMetamorphicDemo {
                 ? Kind.POINT : Kind.NONE;
     }
 
-    // Kiểm tra 0 <= numerator/denominator <= 1.
+    // Check 0 <= numerator/denominator <= 1.
     private static boolean withinUnit(
             BigInteger numerator, BigInteger denominator) {
         if (denominator.signum() > 0) {
@@ -576,7 +576,7 @@ public final class GeometryMetamorphicDemo {
                 && numerator.compareTo(denominator) >= 0;
     }
 
-    // Oracle cho đoạn điểm: collinear + tích vô hướng <= 0.
+    // Oracle for point-on-segment: collinear + dot product <= 0.
     private static boolean referenceOnSegment(
             Point a, Point b, Point p) {
         BigInteger px = bi(p.x()).subtract(bi(a.x()));
@@ -592,7 +592,7 @@ public final class GeometryMetamorphicDemo {
                 .signum() <= 0;
     }
 
-    // Oracle dùng tham số đường thẳng, không dùng bốn dấu orientation.
+    // Oracle using line parameters instead of four orientation signs.
     public static Kind referenceKind(
             Segment first, Segment second) {
         Point a = first.a(), b = first.b();
@@ -655,7 +655,7 @@ public final class GeometryMetamorphicDemo {
         return dx.multiply(dx).add(dy.multiply(dy));
     }
 
-    // Monotone chain: chỉ giữ cực đỉnh, bỏ điểm trùng và thẳng hàng giữa.
+    // Monotone chain: keep extreme vertices only, drop duplicates and intermediate collinear points.
     public static List<Point> convexHull(List<Point> input) {
         List<Point> points = new ArrayList<>(
                 new HashSet<>(input));
@@ -813,7 +813,7 @@ public final class GeometryMetamorphicDemo {
                 check(newDistance.equals(distance.multiply(FOUR)),
                         "Scale-square distance failed: " + tag);
             }
-            // index==4 là shear: không yêu cầu giữ khoảng cách.
+            // index==4 is shear: distance invariance is not expected.
         }
     }
 
@@ -952,16 +952,16 @@ public final class GeometryMetamorphicDemo {
 }
 ~~~
 
-### 11.1. Biên dịch và chạy
+### 11.1. Compiling and Running
 
-Với **JDK 17 trở lên**, lưu đúng tên public class:
+With **JDK 17 or higher**, save under the exact public class name:
 
 ~~~bash
 javac -encoding UTF-8 GeometryMetamorphicDemo.java
 java GeometryMetamorphicDemo
 ~~~
 
-**Kết quả stdout dự kiến:**
+**Expected stdout:**
 
 ~~~text
 Orientation original: 12
@@ -990,150 +990,150 @@ Affine relation checks: 12500
 All assertions passed: true
 ~~~
 
-### 11.2. Giải thích triển khai
+### 11.2. Implementation Walkthrough
 
-**Point và Segment** là record bất biến; đầu mút trùng nhau được chấp nhận để mô tả đoạn suy biến.
+**Point and Segment** are immutable records; coincident endpoints are permitted to represent degenerate segments.
 
-**Affine** chứa ma trận 2×2 và tịnh tiến. Constructor bác bỏ det=0. Hàm map sử dụng BigInteger trước khi nhân cộng, sau đó longValueExact để phát hiện ảnh ra ngoài phạm vi long.
+**Affine** holds a 2×2 matrix and translation. Its constructor rejects det=0. `map` uses `BigInteger` before multiplying and adding, then calls `longValueExact` to catch mapped coordinates outside `long`.
 
-**orientation** trả nguyên định thức chứ không chỉ sign. Vì vậy có thể thử chính xác quan hệ orientation ảnh bằng det×orientation gốc.
+**orientation** returns the full determinant rather than just its sign, allowing exact verification of the `det × original orientation` scaling law.
 
-**intersectionKind** dùng AABB, bốn dấu orientation, xử lý đồng tuyến trước chạm đầu mút và giao nghiêm ngặt. Để tăng tính độc lập, **referenceKind** dùng tham số t,u của hai đường, kiểm tra tử/mẫu trong [0,1], rồi xử lý các trường hợp song song và suy biến riêng.
+**intersectionKind** uses AABB filtering, four orientation signs, collinear handling before endpoint touch, and strict crossing. For independence, **referenceKind** solves line parameters t and u, checking numerator/denominator within [0,1], and handles parallel and degenerate cases separately.
 
-**signedDoubleArea** tính shoelace trên chu trình có thứ tự. Với bốn điểm ngẫu nhiên có thể tự cắt, nó vẫn là tổng đại số và vẫn nhân det dưới affine.
+**signedDoubleArea** computes shoelace on an ordered cycle. On four random points that may self-intersect, it remains the algebraic sum and still scales by `det` under affine maps.
 
-**convexHull** dùng monotone chain, so BigInteger orientation, bỏ điểm trùng/collinear nội cạnh. **sameHullVertexSet** so hai HashSet: ảnh của hull gốc và hull dựng từ toàn bộ điểm đã biến đổi.
+**convexHull** uses monotone chain with `BigInteger` orientation, dropping duplicates and edge-interior collinear points. **sameHullVertexSet** compares two `HashSet`s: mapped original hull vertices vs. the hull built from all mapped points.
 
-**checkCase** kiểm tra đối xứng đổi đoạn/đảo đầu mút, oracle tham số, orientation đảo dấu, năm phép affine, nhãn giao đoạn, onSegment, cross/area và hull. Với ba biến đổi đẳng cự đầu, khoảng cách bình phương giữ nguyên; với scale2 tăng ×4; với shear không có assertion sai về khoảng cách.
+**checkCase** checks segment-swap/endpoint-reversal symmetries, the parametric oracle, orientation sign flip, five affine transforms, intersection kind, `onSegment`, cross/area scaling, and hull vertices. For the first three isometries, squared distance stays constant; for `scale2`, it increases ×4; for shear, no invalid distance assertion is made.
 
-**randomCase** sinh ngẫu nhiên có seed: 2.000 bộ thông thường và 500 bộ collinear có chủ đích, kể cả trường hợp đoạn suy biến.
+**randomCase** generates seeded random inputs: 2,000 general sets and 500 deliberately collinear sets, including degenerate segments.
 
-**check** luôn ném AssertionError nếu sai, không phụ thuộc JVM -ea. Nếu một trial thất bại, stdout thành công cuối sẽ không được in; thông báo lỗi chứa chỉ số trial và phép biến đổi.
+**check** always throws `AssertionError` on failure regardless of JVM `-ea`. If any trial fails, the final success stdout is omitted; the error message includes the trial index and transform.
 
-## 12. Độ phức tạp và phạm vi bảo đảm
+## 12. Complexity and Scope of Guarantees
 
-Với hai đoạn và tọa độ nguyên trong long, một lần kiểm tra orientation, onSegment hoặc giao đoạn dùng **O(1) phép hình học** trong mô hình số học đơn vị. Trên BigInteger, chi phí thực tế mỗi phép tính phụ thuộc độ dài bit, dù với đầu vào long và ma trận long thì số bit giá trị trung gian vẫn bị chặn.
+For two segments and integer `long` coordinates, a single orientation, `onSegment`, or intersection check performs **O(1) geometric operations** under a unit-cost arithmetic model. In `BigInteger`, actual runtime depends on bit length, though with `long` inputs and `long` matrices intermediate bit sizes remain bounded.
 
-Với h điểm:
-- Tính signedDoubleArea O(h).
-- ConvexHull monotone chain O(h log h) thời gian, O(h) bộ nhớ, với sort và hai lượt duyệt.
-- Kiểm tra biến đổi một bộ h điểm qua K ma trận cần O(Kh) để dựng ảnh; kiểm tra hull làm tổng **O(Kh log h)**.
+For h points:
+- `signedDoubleArea` takes O(h).
+- Monotone chain `convexHull` takes O(h log h) time and O(h) space for sorting and two scan passes.
+- Transforming h points through K matrices takes O(Kh) to map; checking the hull brings total time to **O(Kh log h)**.
 
-Với T bộ dữ liệu, toàn bộ harness có cận:
+Across T test cases, the harness scales as:
 
 \[
 \boxed{O(TK h\log h)}
 \]
 
-cho phần kiểm thử có bao lồi, cộng chi phí BigInteger/đối chiếu oracle. Bản demo dùng T=2500,K=5,h=6; đây là quy mô kiểm thử chức năng nhỏ, không phải benchmark thuật toán hull trên hàng triệu điểm.
+for the hull checks, plus `BigInteger` and oracle cross-check costs. The demo uses T=2500, K=5, h=6; this is a small functional verification harness, not a million-point hull benchmark.
 
-**Giới hạn quan trọng:** Metamorphic tests là bằng chứng thực nghiệm và giúp tìm lỗi, **không phải chứng minh thuật toán đúng mọi đầu vào**. Cần phối hợp với chứng minh toán học, oracle độc lập và regression cases.
+**Important limitation:** Metamorphic tests provide empirical evidence and find bugs, yet **they do not prove correctness on all inputs**. Combine them with mathematical proofs, independent oracles, and regression cases.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-1. Đòi mọi affine khả nghịch giữ khoảng cách Euclid.
-2. Đòi phản xạ giữ nguyên dấu orientation.
-3. Đòi scale2 giữ nguyên diện tích hoặc bình phương khoảng cách.
-4. Dùng phép chiếu det=0 trong bộ thử quan hệ giao đoạn bảo toàn.
-5. So danh sách hull nguyên vị trí sau phản xạ mà không chuẩn hóa vòng.
-6. Bỏ qua điểm thẳng hàng và bản sao điểm trong hợp đồng convex hull.
-7. Chỉ sinh đầu mút ngẫu nhiên độc lập, không tạo ca đồng tuyến có chủ đích.
-8. Quên đầu mút được tính trong đoạn đóng.
-9. Coi AABB chồng là đủ kết luận giao đoạn.
-10. Kiểm tra orientation bằng long nhưng tính hiệu trước khi ép BigInteger.
-11. Dùng double và epsilon tuyệt đối tùy tiện với tọa độ nguyên.
-12. Dùng Java longValue không kiểm tra tràn khi chuyển ảnh affine.
-13. So độ lớn cross thay vì nhân nó với det(M) trong test đúng.
-14. So diện tích có hướng với diện tích hình học không âm mà không lấy trị tuyệt đối.
-15. Khẳng định hull vertex relation đúng dưới affine suy biến.
-16. Đánh đồng thuộc tính tập hình học với thứ tự serialization của đỉnh.
-17. Không kiểm tra đổi thứ tự hai đoạn/đảo chiều đầu mút.
-18. Dùng mỗi thuật toán chính làm oracle cho chính nó.
-19. Không kiểm thử điểm trùng, đoạn suy biến, đường đứng, điểm thẳng hàng.
-20. Dùng Java assert khi không có -ea, khiến checks bị vô hiệu.
-21. Không lưu seed/trial khi gặp một case hiếm sai.
-22. Coi ArithmeticException do vượt long là phản ví dụ của định lý toán học.
-23. Đòi bảo toàn AABB dưới quay/shear.
-24. Dùng quan hệ shear bảo toàn khoảng cách chỉ vì shear có det=1.
-25. Chỉ test dấu orientation mà không test giá trị nhân định thức.
-26. Không phân biệt thuộc tính “bất biến” và “biến đổi có quy luật”.
-27. Không đưa phản ví dụ của giả thiết sai vào bộ test.
-28. Cho rằng vượt hàng nghìn test là chứng minh đầy đủ.
-29. Không rút gọn và lưu regression case từ một lỗi tìm được.
-30. Không đọc rõ quy ước giữ/loại collinear hull hoặc đoạn đóng/mở.
+1. Expecting every invertible affine map to preserve Euclidean distance.
+2. Expecting reflection to preserve orientation sign.
+3. Expecting `scale2` to preserve area or squared distance.
+4. Including a det=0 projection in a test asserting segment-intersection invariance.
+5. Comparing raw hull lists by index after reflection without normalizing cyclic order.
+6. Ignoring collinear points and duplicates in the convex hull contract.
+7. Generating only independent random endpoints without deliberate collinear cases.
+8. Forgetting that endpoints count in closed segments.
+9. Assuming overlapping AABBs imply segment intersection.
+10. Checking orientation in `long` by subtracting before converting to `BigInteger`.
+11. Using `double` and an arbitrary absolute epsilon on integer coordinates.
+12. Calling Java `longValue` without overflow checks when mapping affine images.
+13. Comparing raw cross magnitudes instead of multiplying by `det(M)` in tests.
+14. Comparing signed area against non-negative geometric area without taking absolute value.
+15. Claiming the hull vertex correspondence holds under singular affine maps.
+16. Equating geometric set equality with vertex serialization order.
+17. Not testing segment swapping or endpoint reversal.
+18. Using the main algorithm itself as its own oracle.
+19. Failing to test duplicates, degenerate segments, vertical lines, and collinear points.
+20. Using Java `assert` without `-ea`, disabling checks silently.
+21. Not logging seed/trial when catching a rare failure.
+22. Treating an `ArithmeticException` from `long` overflow as a counterexample to a mathematical theorem.
+23. Expecting AABBs to stay invariant under rotation or shear.
+24. Assuming shear preserves distance simply because shear has det=1.
+25. Checking only orientation sign rather than the determinant multiplication law.
+26. Failing to distinguish "invariant" properties from "equivariant/scaling" laws.
+27. Omitting counterexamples of false assumptions from the test suite.
+28. Assuming passing thousands of tests equals a complete proof.
+29. Not shrinking and saving regression cases from discovered bugs.
+30. Failing to check collinear hull policies or closed/open segment conventions.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Metamorphic testing là gì?
+**Question 1.** What is metamorphic testing?
 
-**Đáp án:** Kiểm thử quan hệ đã chứng minh giữa kết quả đầu vào gốc và đầu vào đã biến đổi; hữu ích khi không có đáp án trực tiếp cho mọi ca.
+**Answer:** Testing proven mathematical relationships between outputs on original inputs and transformed inputs; useful when ground-truth outputs are hard to compute directly for every case.
 
-**Câu 2.** Đổi thứ tự hai đoạn có đổi tập giao không?
+**Question 2.** Does swapping the two segments change their intersection set?
 
-**Đáp án:** Không, vì S1∩S2=S2∩S1.
+**Answer:** No, because S1∩S2=S2∩S1.
 
-**Câu 3.** Đảo A,B thành B,A làm orientation thay đổi thế nào?
+**Question 3.** How does swapping A, B to B, A change orientation?
 
-**Đáp án:** Đổi dấu; nhưng bản thân đoạn AB và BA là cùng tập điểm.
+**Answer:** It flips the sign; meanwhile segments AB and BA are the exact same point set.
 
-**Câu 4.** Điều kiện để affine bảo toàn loại giao đoạn NONE/POINT/OVERLAP?
+**Question 4.** Condition for an affine map to preserve segment intersection kind NONE/POINT/OVERLAP?
 
-**Đáp án:** det(M)≠0, tức phép affine khả nghịch.
+**Answer:** det(M)≠0, i.e., the affine map is invertible.
 
-**Câu 5.** Công thức orientation sau affine?
+**Question 5.** Formula for orientation after an affine map?
 
-**Đáp án:** orient(TA,TB,TC)=det(M)orient(A,B,C).
+**Answer:** orient(TA,TB,TC)=det(M)orient(A,B,C).
 
-**Câu 6.** Vì sao phản xạ đảo dấu orientation?
+**Question 6.** Why does reflection flip orientation sign?
 
-**Đáp án:** Phản xạ có định thức âm.
+**Answer:** Reflection has a negative determinant.
 
-**Câu 7.** Tại sao scale2 làm diện tích tăng 4?
+**Question 7.** Why does `scale2` multiply area by 4?
 
-**Đáp án:** det([[2,0],[0,2]])=4.
+**Answer:** det([[2,0],[0,2]])=4.
 
-**Câu 8.** Phóng đại ×2 làm bình phương khoảng cách tăng bao nhiêu?
+**Question 8.** Scaling by ×2 multiplies squared distance by what factor?
 
-**Đáp án:** Bốn lần, vì d'²=s²d².
+**Answer:** Four, since d'²=s²d².
 
-**Câu 9.** Shear x'=x+y làm d²((0,0),(1,1)) thành bao nhiêu?
+**Question 9.** Shear x'=x+y turns d²((0,0),(1,1)) into what?
 
-**Đáp án:** 5, từ điểm mới (2,1), so với 2 ban đầu.
+**Answer:** 5, from mapped point (2,1), compared to 2 originally.
 
-**Câu 10.** Khi kiểm thử hull qua phản xạ nên so gì?
+**Question 10.** When testing convex hull across reflection, what should be compared?
 
-**Đáp án:** Tập các đỉnh cực biên sau biến đổi, không so thô danh sách theo chỉ số.
+**Answer:** The sets of extreme vertices after transformation, not raw list elements by index.
 
-**Câu 11.** Vì sao sinh điểm đồng tuyến có chủ đích?
+**Question 11.** Why generate collinear points intentionally?
 
-**Đáp án:** Vì random độc lập có thể ít đụng nhánh suy biến khó.
+**Answer:** Independent random coordinates rarely hit tricky collinear branches.
 
-**Câu 12.** Phép chiếu (x,y)→(x,0) có bảo toàn loại giao đoạn không?
+**Question 12.** Does projection (x,y)→(x,0) preserve segment intersection kind?
 
-**Đáp án:** Không; hai đoạn song song rời nhau có thể thành hai đoạn trùng nhau.
+**Answer:** No; two parallel disjoint segments can collapse into overlapping segments.
 
-**Câu 13.** BigInteger giúp gì khi kiểm tra orientation tọa độ long?
+**Question 13.** How does `BigInteger` help when testing orientation on `long` coordinates?
 
-**Đáp án:** Tránh tràn ở hiệu và tích tọa độ trước khi lấy dấu.
+**Answer:** Prevents overflow in coordinate differences and products before taking the sign.
 
-**Câu 14.** Điều kiện để squared distance giữ nguyên qua tuyến tính M?
+**Question 14.** Condition for a linear matrix M to preserve squared distance?
 
-**Đáp án:** MᵀM=I.
+**Answer:** MᵀM=I.
 
-**Câu 15.** Oracle tham số khác giao đoạn dựa trên bốn orientation ở điểm nào?
+**Question 15.** How does the parametric oracle differ from four-orientation segment intersection?
 
-**Đáp án:** Nó kiểm tra t,u∈[0,1] của giao hai đường thẳng bằng phân số nguyên, thay vì so vị trí các đầu mút ở hai phía.
+**Answer:** It checks t,u∈[0,1] of the line intersection using exact integer fractions instead of comparing endpoint sides.
 
-**Câu 16.** Dùng Java assert mà không có -ea có rủi ro gì?
+**Question 16.** What is the risk of using Java `assert` without `-ea`?
 
-**Đáp án:** Assertion có thể bị tắt, test báo hoàn thành dù không kiểm tra điều kiện.
+**Answer:** Assertions can be disabled, making tests report completion without actually checking conditions.
 
-**Câu 17.** Tại sao seed ngẫu nhiên cố định hữu ích?
+**Question 17.** Why is a fixed random seed useful?
 
-**Đáp án:** Tái hiện chính xác ca lỗi, sau đó có thể rút gọn và lưu regression test.
+**Answer:** It reproduces failing cases deterministically so they can be shrunk and saved as regression tests.
 
-**Câu 18.** Vượt 2.500 bộ test có chứng minh đúng cho mọi đầu vào không?
+**Question 18.** Does passing 2,500 test cases prove correctness for all inputs?
 
-**Đáp án:** Không. Cần chứng minh các quan hệ và dùng test/oracle như bằng chứng bổ sung.
+**Answer:** No. Prove the relationships mathematically and treat tests/oracles as supporting evidence.
 
-**Tóm tắt:** Thiết kế kiểm thử hình học bằng **đối xứng, phép affine khả nghịch và quy luật định thức**. Giao đoạn, điểm thuộc đoạn và tập cực đỉnh hull được bảo toàn theo cách thích hợp; orientation và diện tích có hướng **nhân det(M)**; khoảng cách chỉ giữ nguyên dưới đẳng cự hoặc biến đổi theo s² với phép tỉ lệ đều. Muốn test đáng tin, hãy dùng **tọa độ nguyên tính bằng BigInteger**, ca đồng tuyến/suy biến có chủ đích, seed cố định, oracle tham số và phản ví dụ cho giả thiết không đúng.
+**Summary:** Design geometric tests using **symmetries, invertible affine transformations, and determinant laws**. Segment intersection kind, point-on-segment membership, and extreme hull vertex sets are preserved appropriately; orientation and signed area **multiply by det(M)**; distances are preserved only by isometries or scale by s² under uniform scaling. For reliable tests, use **integer coordinates computed with BigInteger**, deliberate collinear/degenerate cases, fixed seeds, parametric oracles, and counterexamples to false assumptions.

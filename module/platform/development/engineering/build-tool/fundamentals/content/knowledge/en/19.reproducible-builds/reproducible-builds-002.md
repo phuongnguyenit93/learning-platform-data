@@ -1,64 +1,64 @@
-# Những đầu vào cần cố định để giải thích một kết quả build
+# Inputs to Pin to Explain a Build Result
 
-Khi một lần build thành công trên máy lập trình viên nhưng thất bại trên CI, hoặc hai lần build từ cùng một commit tạo ra artifact khác nhau, câu hỏi đầu tiên thường là: **những đầu vào nào đã tham gia tạo ra kết quả này?** Mã nguồn chỉ là một phần của câu trả lời. Kết quả còn phụ thuộc vào build tool, JDK, compiler options, plugin, dependency, repository metadata, biến môi trường, hệ điều hành, dữ liệu bên ngoài và cách các task được thực thi.
+When a build succeeds on a developer's machine but fails on CI, or two builds from the same commit produce different artifacts, the first question is usually: **which inputs contributed to this result?** Source code is only part of the answer. The outcome also depends on the build tool, JDK, compiler options, plugins, dependencies, repository metadata, environment variables, operating system, external data, and how tasks are executed.
 
-Muốn giải thích và tái tạo một kết quả build, cần xác định các đầu vào có ảnh hưởng, cố định phiên bản hoặc giá trị của chúng khi phù hợp, đồng thời lưu lại thông tin đủ để truy vết. Không phải mọi chi tiết của máy đều cần giống nhau; cần phân biệt yếu tố có thể làm thay đổi kết quả với yếu tố chỉ ảnh hưởng đến tốc độ hoặc cách hiển thị log. Mục tiêu là biết artifact được tạo từ source nào, bằng công cụ nào, với dependency và cấu hình nào, trong môi trường nào.
+To explain and reproduce a build result, you must identify the influential inputs, pin their versions or values where appropriate, and record enough information for traceability. Not every detail of a machine needs to be identical; you must distinguish factors that can alter the result from those that only affect speed or log formatting. The goal is to know which source, tools, dependencies, configuration, and environment produced the artifact.
 
-## 1. Kết quả build phụ thuộc vào nhiều đầu vào
+## 1. Build Results Depend on Many Inputs
 
-Một lần build có thể được nhìn như một hàm nhận nhiều đầu vào và tạo ra một hoặc nhiều đầu ra:
+A build can be viewed as a function taking multiple inputs and producing one or more outputs:
 
 ```mermaid
 flowchart TD
-    A["Source revision và working tree"] --> H["Build process"]
-    B["Build tool, plugins và compiler"] --> H
-    C["Dependencies và repository metadata"] --> H
-    D["Build scripts và compiler options"] --> H
-    E["Environment và system properties"] --> H
-    F["OS, architecture, locale và filesystem"] --> H
-    G["External services, generated inputs và thời gian"] --> H
+    A["Source revision and working tree"] --> H["Build process"]
+    B["Build tool, plugins, and compiler"] --> H
+    C["Dependencies and repository metadata"] --> H
+    D["Build scripts and compiler options"] --> H
+    E["Environment and system properties"] --> H
+    F["OS, architecture, locale, and filesystem"] --> H
+    G["External services, generated inputs, and time"] --> H
     H --> I["Build result"]
     I --> J["JAR / WAR / image / package"]
-    I --> K["Test và analysis reports"]
-    I --> L["Logs và provenance metadata"]
+    I --> K["Test and analysis reports"]
+    I --> L["Logs and provenance metadata"]
 ```
 
-Nếu một đầu vào thay đổi, kết quả có thể thay đổi. Ví dụ, cùng source nhưng JDK khác có thể tạo bytecode khác; cùng build script nhưng dependency dynamic được resolve sang version mới có thể thay đổi classpath; cùng dependency nhưng biến môi trường khác có thể khiến ứng dụng đóng gói endpoint khác nhau.
+If one input changes, the result can change. For example, the same source with a different JDK can produce different bytecode; the same build script with a dynamic dependency resolved to a new version can change the classpath; the same dependencies with different environment variables can cause the application to package different endpoints.
 
-### 1.1. Hai loại kết quả cần phân biệt
+### 1.1. Two Types of Results to Distinguish
 
-Khi nói “kết quả build”, có thể đang nói đến hai điều:
+When referring to a "build result", we may mean two things:
 
-- **Kết quả thực thi:** build thành công hay thất bại, task nào chạy, test nào pass/fail, warning nào xuất hiện và thời gian chạy.
-- **Nội dung sản phẩm:** bytecode, resource, JAR/WAR, container image, báo cáo hoặc checksum được tạo ra.
+- **Execution result:** whether the build succeeded or failed, which tasks ran, which tests passed/failed, which warnings appeared, and runtime duration.
+- **Product content:** bytecode, resources, JAR/WAR, container image, reports, or checksums produced.
 
-Một thay đổi môi trường có thể làm build thất bại mà chưa tạo artifact. Ngược lại, build có thể thành công nhưng archive khác byte-for-byte do timestamp, thứ tự entry hoặc metadata đóng gói. Khi điều tra, hãy nêu rõ cần tái hiện trạng thái pass/fail, logic runtime hay chính xác từng byte của artifact.
+An environment change can cause a build to fail before producing an artifact. Conversely, a build can succeed while producing a byte-for-byte different archive due to timestamps, entry order, or packaging metadata. When investigating, clarify whether you need to reproduce the pass/fail status, runtime logic, or exact artifact bytes.
 
-### 1.2. Reproducible build và repeatable build
+### 1.2. Reproducible Build vs. Repeatable Build
 
-Các thuật ngữ đôi khi được dùng khác nhau giữa tổ chức, nhưng có thể phân biệt thực dụng:
+Terminology sometimes varies across organizations, but we can distinguish them pragmatically:
 
-- **Repeatable:** cùng một môi trường hoặc quy trình có thể chạy lại và cho kết quả tương đương.
-- **Reproducible:** một bên khác có thể sử dụng cùng các đầu vào đã xác định để tái tạo kết quả, lý tưởng là tạo artifact giống hệt từng byte.
+- **Repeatable:** the same environment or process can be re-run and yield equivalent results.
+- **Reproducible:** another party can use the same defined inputs to recreate the result, ideally producing a byte-for-byte identical artifact.
 
-Một build chạy lại thành công trên cùng máy chưa chứng minh nó reproducible. Máy đó có thể đang dùng cache, file chưa commit, JDK cài cục bộ hoặc biến môi trường mà repository không ghi nhận. Muốn tăng độ tái lập, cần loại bỏ các phụ thuộc ngầm và lưu lại đầu vào cần thiết.
+A build succeeding again on the same machine does not prove it is reproducible. That machine might be relying on cache, uncommitted files, a locally installed JDK, or environment variables not recorded in the repository. To improve reproducibility, eliminate implicit dependencies and record the required inputs.
 
-## 2. Cố định source revision và trạng thái working tree
+## 2. Pinning Source Revision and Working Tree State
 
-Source revision là đầu vào nền tảng. Một số thông tin cần lưu:
+The source revision is the foundational input. Information to record includes:
 
-- Git commit SHA đầy đủ.
-- Branch và tag liên quan, nếu có.
-- Trạng thái working tree tại thời điểm build.
-- Các thay đổi chưa commit, file untracked hoặc patch được áp dụng thêm.
-- Submodule commit và Git LFS object nếu repository sử dụng.
-- Source archive hoặc snapshot chính xác được đưa vào build.
+- Full Git commit SHA.
+- Relevant branch and tag, if any.
+- Working tree state at build time.
+- Uncommitted changes, untracked files, or additional patches applied.
+- Submodule commits and Git LFS objects if used by the repository.
+- Exact source archive or snapshot fed into the build.
 
-### 2.1. Commit SHA không phải lúc nào cũng đủ
+### 2.1. A Commit SHA Is Not Always Enough
 
-Commit SHA xác định nội dung đã commit trong Git tree. Nhưng nếu build chạy trên working tree có thay đổi chưa commit, artifact có thể chứa code không có trong commit đó. File untracked được script đọc hoặc generated source còn sót từ lần chạy trước cũng có thể ảnh hưởng kết quả.
+A commit SHA identifies committed content in the Git tree. However, if a build runs on a working tree with uncommitted changes, the artifact may contain code not present in that commit. Untracked files read by a script or leftover generated sources from a previous run can also affect the outcome.
 
-Trước khi build để phát hành, nên xác nhận working tree sạch hoặc ghi nhận patch bổ sung. Các lệnh hữu ích:
+Before building for release, verify the working tree is clean or record additional patches. Useful commands:
 
 ```bash
 git rev-parse HEAD
@@ -67,33 +67,33 @@ git diff --binary
 git submodule status --recursive
 ```
 
-`git status --short` cho biết file đã sửa, staged hoặc untracked. `git diff --binary` giúp lưu patch của thay đổi chưa commit khi cần tái hiện. Với thay đổi đã staged, cần xem thêm `git diff --cached`.
+`git status --short` shows modified, staged, or untracked files. `git diff --binary` saves a patch of uncommitted changes when reproduction is needed. For staged changes, also check `git diff --cached`.
 
-### 2.2. Submodule và Git LFS
+### 2.2. Submodules and Git LFS
 
-Nếu repository dùng Git submodule, commit cha chỉ ghi nhận commit được tham chiếu; cần checkout đúng commit submodule. `git submodule update --init --recursive` thường được dùng trong pipeline để lấy đúng trạng thái đã ghi nhận.
+If the repository uses Git submodules, the parent commit only records the referenced commit; the exact submodule commit must be checked out. `git submodule update --init --recursive` is commonly used in pipelines to fetch the recorded state.
 
-Với Git LFS, Git tree có thể chứa pointer file còn nội dung thật được tải từ LFS storage. Build cần lấy đúng LFS objects. Một checkout thiếu LFS object có thể khiến build thất bại hoặc vô tình xử lý pointer như dữ liệu thật.
+With Git LFS, the Git tree may contain pointer files while the actual content is downloaded from LFS storage. The build must fetch the correct LFS objects. A checkout missing LFS objects can cause the build to fail or accidentally process pointer files as real data.
 
-### 2.3. Generated source và file được tạo trước build
+### 2.3. Generated Source and Pre-Build Generated Files
 
-Source được sinh từ OpenAPI, Protocol Buffers, schema, template hoặc annotation processor cũng là đầu vào/đầu ra của quy trình. Cần ghi nhận:
+Source generated from OpenAPI, Protocol Buffers, schemas, templates, or annotation processors is also an input/output of the process. Record:
 
-- File schema/specification nguồn và version của nó.
+- Source schema/specification file and its version.
 - Generator/tool version.
-- Generator options và template.
-- Cách output được đưa vào source set hoặc compiler input.
-- Generated file có được commit hay được tạo lại trong mỗi build.
+- Generator options and templates.
+- How output is added to source sets or compiler inputs.
+- Whether generated files are committed or regenerated on every build.
 
-Không nên để build phụ thuộc vào generated source cũ còn sót trên máy. Nếu output được sinh tự động, task cần khai báo input/output để build có thể xác định khi nào phải chạy lại.
+Do not let the build depend on stale generated source left on the machine. If output is generated automatically, tasks must declare inputs/outputs so the build can determine when to re-run.
 
-## 3. Cố định build tool và Wrapper
+## 3. Pinning the Build Tool and Wrapper
 
-Gradle hoặc Maven điều phối task/phase, resolve dependency và gọi compiler/plugin. Phiên bản build tool có thể thay đổi cách cấu hình, resolution, task execution hoặc đóng gói.
+Gradle or Maven orchestrates tasks/phases, resolves dependencies, and invokes compilers/plugins. The build tool version can change configuration behavior, resolution, task execution, or packaging.
 
 ### 3.1. Gradle Wrapper
 
-Nên commit các file Wrapper và dùng Wrapper thay vì phụ thuộc vào Gradle cài toàn cục:
+Commit the Wrapper files and use the Wrapper instead of relying on a globally installed Gradle:
 
 ```text
 gradlew
@@ -102,58 +102,58 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ```
 
-Trong `gradle-wrapper.properties`, pin distribution URL:
+In `gradle-wrapper.properties`, pin the distribution URL:
 
 ```properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-8.10.2-bin.zip
 ```
 
-Khi cần xác minh distribution, có thể khai báo `distributionSha256Sum` theo checksum chính thức của đúng gói Gradle. Điều này giúp phát hiện file distribution không đúng nội dung dự kiến.
+When distribution verification is needed, declare `distributionSha256Sum` with the official checksum of that exact Gradle package. This detects distribution files that do not match expected contents.
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew --version
 ./gradlew clean build
 ```
 
-`--version` cho biết Gradle version và JVM đang chạy. Ghi nhận cả hai thông tin vì Wrapper cố định Gradle nhưng JDK khởi chạy Gradle vẫn là một đầu vào riêng.
+`--version` shows the Gradle version and the running JVM. Record both, because the Wrapper pins Gradle while the JDK launching Gradle remains a separate input.
 
 ### 3.2. Maven Wrapper
 
-Với Maven, commit `mvnw`, `mvnw.cmd` và thư mục `.mvn/wrapper/` chứa cấu hình Wrapper. Dùng:
+For Maven, commit `mvnw`, `mvnw.cmd`, and the `.mvn/wrapper/` directory containing the Wrapper configuration. Use:
 
 ```bash
 ./mvnw --version
 ./mvnw clean verify
 ```
 
-Không dùng `mvn` toàn cục làm lệnh chuẩn nếu repository đã cung cấp Maven Wrapper. `mvn -version` hoặc `./mvnw --version` cho biết Maven version và Java runtime mà Maven đang sử dụng.
+Do not use global `mvn` as the standard command if the repository provides the Maven Wrapper. `mvn -version` or `./mvnw --version` reports the Maven version and the Java runtime Maven is using.
 
-### 3.3. Plugin và build extensions cũng phải được cố định
+### 3.3. Plugins and Build Extensions Must Also Be Pinning-Controlled
 
-Wrapper chỉ pin phiên bản Gradle/Maven. Plugin và extension có thể thay đổi kết quả build nên cần quản lý riêng:
+The Wrapper only pins the Gradle/Maven version. Plugins and extensions can alter build results and must be managed separately:
 
-- Gradle plugin version trong `plugins {}` hoặc plugin management/convention plugin.
-- Plugin marker và plugin artifact repository.
-- Maven build plugin version trong `<build><plugins>` hoặc `pluginManagement`.
-- Build extension, compiler plugin, test plugin, packaging plugin và plugin sinh mã.
-- Dependency của chính plugin hoặc build logic.
+- Gradle plugin versions in `plugins {}` or plugin management/convention plugins.
+- Plugin markers and plugin artifact repositories.
+- Maven build plugin versions in `<build><plugins>` or `pluginManagement`.
+- Build extensions, compiler plugins, test plugins, packaging plugins, and code-generation plugins.
+- Dependencies of the plugins or build logic themselves.
 
-Một POM không pin plugin version có thể nhận plugin khác theo thời gian hoặc theo cấu hình Maven; Gradle plugin version không nên để thay đổi ngoài ý muốn. Hãy quản lý plugin version tập trung và review nâng cấp như một thay đổi build có chủ đích.
+A POM without pinned plugin versions can pick up different plugins over time or depending on Maven configuration; Gradle plugin versions should not change unexpectedly. Manage plugin versions centrally and review upgrades as intentional build changes.
 
-## 4. Cố định JDK, compiler và Java release
+## 4. Pinning the JDK, Compiler, and Java Release
 
-Java version có thể chỉ nhiều thứ khác nhau:
+Java version can refer to several distinct things:
 
-1. JDK dùng để chạy Gradle/Maven.
-2. JDK toolchain được chọn cho compile/test hoặc task Java khác.
-3. Java release mà mã nguồn hướng tới.
-4. Runtime Java dùng để chạy artifact trong môi trường đích.
+1. The JDK used to run Gradle/Maven.
+2. The JDK toolchain selected for compile/test or other Java tasks.
+3. The Java release targeted by the source code.
+4. The Java runtime used to run the artifact in the target environment.
 
-Các giá trị này có thể khác nhau. Ví dụ, Gradle chạy trên JDK 21, compiler toolchain là JDK 21, nhưng source/bytecode/API mục tiêu là Java 17.
+These values can differ. For example, Gradle runs on JDK 21, the compiler toolchain is JDK 21, while the source/bytecode/API target is Java 17.
 
-### 4.1. Gradle toolchain và release
+### 4.1. Gradle Toolchain and Release
 
 ```groovy
 java {
@@ -168,9 +168,9 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Toolchain cố định JDK compiler được yêu cầu; `options.release` kiểm soát ngôn ngữ, bytecode và Java API mục tiêu. Khi cần tái tạo build, ghi nhận cả JDK vendor/version và release level.
+The toolchain pins the required compiler JDK; `options.release` controls the target language, bytecode, and Java APIs. When reproducing a build, record both JDK vendor/version and release level.
 
-### 4.2. Maven compiler release
+### 4.2. Maven Compiler Release
 
 ```xml
 <properties>
@@ -179,35 +179,35 @@ Toolchain cố định JDK compiler được yêu cầu; `options.release` kiể
 </properties>
 ```
 
-Maven có thể dùng Maven Toolchains để chọn JDK compiler riêng với JDK chạy Maven. Nếu không dùng toolchains, hãy ghi nhận `JAVA_HOME`/JDK thực tế trong runner và cấu hình release rõ ràng.
+Maven can use Maven Toolchains to select a compiler JDK distinct from the JDK running Maven. If not using toolchains, record the actual `JAVA_HOME`/JDK in the runner and configure `release` explicitly.
 
-### 4.3. Ghi nhận môi trường Java
+### 4.3. Recording the Java Environment
 
-Các lệnh:
+Commands:
 
 ```bash
 java -version
 javac -version
 ./gradlew --version
-# Hoặc:
+# Or:
 ./mvnw --version
 ```
 
-Trong CI, log các phiên bản này ở đầu job giúp giải thích khác biệt khi compiler hoặc plugin hành xử khác. Đừng chỉ lưu `java.version`; vendor, patch version và toolchain cũng có thể quan trọng.
+In CI, logging these versions at the start of the job helps explain differences when the compiler or plugins behave differently. Do not store only `java.version`; vendor, patch version, and toolchain can also matter.
 
-## 5. Cố định dependency graph
+## 5. Pinning the Dependency Graph
 
-Dependency graph gồm dependency trực tiếp, dependency bắc cầu, constraint, variant, classifier và metadata từ repository. Chỉ ghi lại danh sách dependency trực tiếp chưa đủ để xác định chính xác classpath cuối cùng.
+A dependency graph includes direct dependencies, transitive dependencies, constraints, variants, classifiers, and repository metadata. Recording only the direct dependency list is not enough to determine the exact final classpath.
 
-### 5.1. Tránh version động trong build phát hành
+### 5.1. Avoiding Dynamic Versions in Release Builds
 
-Các khai báo như `1.+`, `latest.release`, version range hoặc snapshot mutable khiến kết quả resolution có thể thay đổi theo thời gian. Nếu repository publish version mới, lần build sau có thể lấy artifact khác dù source không đổi.
+Declarations such as `1.+`, `latest.release`, version ranges, or mutable snapshots allow resolution results to change over time. If a repository publishes a new version, the next build may fetch a different artifact even when source has not changed.
 
-Ưu tiên version tường minh cho release build. Nếu cần version động trong quá trình phát triển, hãy kiểm soát TTL, ghi lại version thực tế đã resolve và không dùng kết quả chưa khóa làm đầu vào phát hành quan trọng.
+Prefer explicit versions for release builds. If dynamic versions are needed during development, control TTLs, record the actually resolved versions, and do not use unlocked results as inputs for critical releases.
 
-### 5.2. Gradle dependency locking
+### 5.2. Gradle Dependency Locking
 
-Gradle dependency locking ghi nhận phiên bản đã resolve cho các configuration được bật locking. Ví dụ:
+Gradle dependency locking records the resolved versions for configurations with locking enabled. Example:
 
 ```groovy
 dependencyLocking {
@@ -215,40 +215,40 @@ dependencyLocking {
 }
 ```
 
-Sau đó tạo hoặc cập nhật lock state:
+Then generate or update the lock state:
 
 ```bash
 ./gradlew build --write-locks
 ```
 
-Lockfile giúp những lần build sau sử dụng cùng các version đã khóa. Khi nâng dependency, review thay đổi lock state cùng với source/test. Locking không tự khóa nội dung artifact nếu repository thay file tại cùng tọa độ; có thể kết hợp dependency verification để xác minh checksum/signature.
+Lockfiles ensure subsequent builds use the same locked versions. When upgrading dependencies, review lock state changes alongside source/tests. Locking does not by itself lock artifact content if a repository replaces a file at the same coordinates; combine it with dependency verification to verify checksums/signatures.
 
-### 5.3. Gradle dependency verification
+### 5.3. Gradle Dependency Verification
 
-Gradle hỗ trợ dependency verification qua file metadata, thường là `gradle/verification-metadata.xml`. File này có thể chứa checksum hoặc thông tin chữ ký của dependency/plugin cần xác minh.
+Gradle supports dependency verification via a metadata file, typically `gradle/verification-metadata.xml`. This file can contain checksums or signature information for dependencies/plugins to verify.
 
-Ví dụ tạo metadata lần đầu:
+Example for initial metadata generation:
 
 ```bash
 ./gradlew --write-verification-metadata sha256 help
 ```
 
-Lệnh trên minh họa việc tạo checksum metadata cho các artifact được resolve trong lần chạy. Cần review file sinh ra và commit nó; không nên chấp nhận checksum mới một cách mù quáng nếu có dấu hiệu artifact bị thay thế trái phép.
+The command above illustrates generating checksum metadata for artifacts resolved during the run. Review the generated file and commit it; do not blindly accept new checksums if there are signs an artifact was tampered with.
 
-Locking trả lời “version nào được chọn”; verification trả lời “artifact có nội dung đúng với checksum/signature được tin cậy không”. Hai cơ chế bổ sung cho nhau.
+Locking answers "which version was selected"; verification answers "does the artifact content match the trusted checksum/signature". The two mechanisms complement each other.
 
-### 5.4. Maven quản lý dependency version
+### 5.4. Maven Dependency Version Management
 
-Maven không có cơ chế dependency locking cốt lõi giống Gradle. Để giữ dependency graph ổn định, có thể:
+Maven does not have a built-in dependency locking mechanism like Gradle. To keep the dependency graph stable, you can:
 
-- Khai báo version rõ ràng cho dependency trực tiếp.
-- Dùng parent POM và `dependencyManagement`.
-- Import BOM đã được quản lý version.
-- Tránh snapshot/dynamic range trong release build.
-- Dùng Maven Enforcer để kiểm tra convergence và các quy tắc version.
-- Lưu dependency tree/effective POM hoặc SBOM của lần build phát hành.
+- Declare explicit versions for direct dependencies.
+- Use a parent POM and `dependencyManagement`.
+- Import a version-managed BOM.
+- Avoid snapshots/dynamic ranges in release builds.
+- Use Maven Enforcer to check convergence and version rules.
+- Save the dependency tree/effective POM or SBOM of the release build.
 
-Ví dụ quản lý version bằng BOM:
+Example managing versions with a BOM:
 
 ```xml
 <dependencyManagement>
@@ -264,137 +264,137 @@ Ví dụ quản lý version bằng BOM:
 </dependencyManagement>
 ```
 
-BOM cần có version bất biến và được kiểm thử. Khi build phát hành, lưu dependency tree của đúng configuration/scope giúp giải thích những artifact bắc cầu thực tế đã được chọn.
+The BOM must have an immutable, tested version. During release builds, saving the dependency tree for the exact configuration/scope helps explain which transitive artifacts were actually selected.
 
-### 5.5. Ghi nhận repository và metadata
+### 5.5. Recording Repositories and Metadata
 
-Dependency version có thể giống nhau nhưng artifact đến từ repository khác nhau. Nên ghi nhận repository/mirror được dùng, metadata source và checksum của artifact quan trọng. Repository manager có thể cache snapshot hoặc metadata; build cần chính sách rõ về update/TTL và không dựa vào một trạng thái cache không được ghi nhận.
+Dependency versions can be identical while artifacts come from different repositories. Record the repository/mirror used, metadata source, and checksums of key artifacts. Repository managers can cache snapshots or metadata; builds need clear update/TTL policies and must not rely on an unrecorded cache state.
 
-## 6. Cố định build configuration và compiler options
+## 6. Pinning Build Configuration and Compiler Options
 
-Build script cũng là source code và cần nằm trong cùng revision với ứng dụng. Những thay đổi sau có thể làm kết quả khác:
+Build scripts are also source code and must live in the same revision as the application. The following changes can alter results:
 
-- Gradle `build.gradle`, `build.gradle.kts`, `settings.gradle`, convention plugin và `gradle.properties`.
-- Maven `pom.xml`, parent POM, profile, `.mvn/maven.config`, `.mvn/jvm.config` và `settings.xml` liên quan.
-- Compiler flags như `--release`, `-encoding`, `-parameters`, `-g`, `-Xlint` và `-Werror`.
-- Annotation processor, generator options, test framework và test runner.
-- Resource filtering, archive manifest, file permissions và packaging rules.
-- Task inputs/outputs, environment variables và system properties.
+- Gradle `build.gradle`, `build.gradle.kts`, `settings.gradle`, convention plugins, and `gradle.properties`.
+- Maven `pom.xml`, parent POMs, profiles, `.mvn/maven.config`, `.mvn/jvm.config`, and relevant `settings.xml`.
+- Compiler flags such as `--release`, `-encoding`, `-parameters`, `-g`, `-Xlint`, and `-Werror`.
+- Annotation processors, generator options, test frameworks, and test runners.
+- Resource filtering, archive manifests, file permissions, and packaging rules.
+- Task inputs/outputs, environment variables, and system properties.
 
-### 6.1. Không để cấu hình quan trọng chỉ nằm trong IDE
+### 6.1. Do Not Keep Critical Configuration Only in the IDE
 
-Nếu IDE đặt language level hoặc compiler option riêng nhưng build script không khai báo, local build có thể khác CI. Cấu hình ảnh hưởng artifact hoặc kết quả kiểm tra nên được thể hiện trong build logic dùng chung. IDE chỉ nên bổ sung trải nghiệm phát triển và đồng bộ với cấu hình đó.
+If the IDE sets a specific language level or compiler option that the build script does not declare, local builds can differ from CI. Configuration that affects artifacts or verification results should be expressed in shared build logic. The IDE should only enhance developer experience and stay synchronized with that configuration.
 
-### 6.2. Profile và project properties
+### 6.2. Profiles and Project Properties
 
-Maven profile và Gradle project properties có thể bật các nhánh cấu hình khác nhau. Cần ghi lại profile/property đã truyền:
+Maven profiles and Gradle project properties can enable different configuration branches. Record the profiles/properties passed:
 
 ```bash
 ./mvnw -Pproduction-like verify
 ./gradlew -PbuildProfile=ci build
 ```
 
-Tên profile/property ở ví dụ là minh họa. Một build report hữu ích nên ghi lại tên các profile/flags có ảnh hưởng, nhưng không ghi giá trị secret.
+Profile/property names in the examples are illustrative. A useful build report records the names of influential profiles/flags without exposing secret values.
 
-### 6.3. Task custom cần khai báo input/output
+### 6.3. Custom Tasks Must Declare Inputs and Outputs
 
-Gradle incremental build và build cache dựa trên input/output được khai báo. Nếu task đọc một file, biến môi trường hoặc dữ liệu ngoài mà không khai báo, Gradle có thể coi task vẫn up-to-date dù đầu vào đã đổi. Kết quả được cache khi đó không đáng tin cậy.
+Gradle incremental builds and the build cache rely on declared task inputs/outputs. If a task reads a file, environment variable, or external data without declaring it, Gradle may treat the task as up-to-date even when inputs changed. The cached result is then unreliable.
 
-Task custom nên khai báo file input, property, environment input phù hợp và output. Với task type tái sử dụng, dùng annotation như `@Input`, `@InputFile`, `@InputDirectory`, `@OutputFile`, `@OutputDirectory` theo đúng ý nghĩa. Không khai báo output giả hoặc bỏ qua đầu vào chỉ để cache hit nhiều hơn.
+Custom tasks should declare input files, properties, relevant environment inputs, and outputs. For reusable task types, use annotations such as `@Input`, `@InputFile`, `@InputDirectory`, `@OutputFile`, and `@OutputDirectory` appropriately. Do not declare fake outputs or omit inputs just to increase cache hits.
 
-## 7. Cố định biến môi trường và system properties
+## 7. Pinning Environment Variables and System Properties
 
-Environment variables và JVM system properties thường ảnh hưởng đến cấu hình build hoặc ứng dụng.
+Environment variables and JVM system properties often affect build or application configuration.
 
-Ví dụ:
+Examples:
 
 ```bash
 APP_PROFILE=staging ./gradlew build
 ./gradlew -Duser.timezone=UTC test
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 $env:APP_PROFILE = 'staging'
 .\gradlew.bat build
 ```
 
-Những biến cần xác định có thể gồm:
+Variables to identify may include:
 
-- Profile ứng dụng/build.
-- Endpoint hoặc repository mirror.
-- Feature flag ảnh hưởng resource/package.
-- Locale, timezone và encoding.
-- Đường dẫn đến SDK, native tools hoặc generator.
-- Cấu hình proxy và certificate store.
-- Các cờ bật/tắt test, integration hoặc packaging.
+- Application/build profile.
+- Endpoint or repository mirror.
+- Feature flags affecting resources/packaging.
+- Locale, timezone, and encoding.
+- Paths to SDKs, native tools, or generators.
+- Proxy configuration and certificate stores.
+- Flags enabling/disabling tests, integration, or packaging.
 
-### 7.1. Secret cần được quản lý nhưng không được ghi lộ
+### 7.1. Secrets Must Be Managed Without Exposure
 
-Credential có thể quyết định build có truy cập được repository hoặc dịch vụ hay không. Khi giải thích kết quả, cần ghi nhận credential identity/permission hoặc tên secret được dùng và version/rotation context nếu liên quan, nhưng không ghi token, password hay private key vào log/provenance công khai.
+Credentials can determine whether a build can access a repository or service. When explaining results, record the credential identity/permissions or the secret name used and rotation/version context if relevant, but never log tokens, passwords, or private keys in public logs or provenance.
 
-Nếu secret được dùng để ký artifact hoặc giải mã nội dung, giá trị secret có thể ảnh hưởng đầu ra. Khi ấy cần ghi nhận key identifier, certificate fingerprint hoặc signing service identity, không lưu private key vào báo cáo build.
+If a secret is used to sign an artifact or decrypt content, the secret value can affect the output. In that case, record the key identifier, certificate fingerprint, or signing service identity—never store private keys in build reports.
 
-### 7.2. Working directory và đường dẫn tương đối
+### 7.2. Working Directory and Relative Paths
 
-Đường dẫn tương đối được phân giải theo quy tắc của shell, Gradle/Maven hoặc ứng dụng. Cùng một lệnh chạy từ hai thư mục khác nhau có thể đọc file cấu hình khác nhau. Ghi lại working directory hoặc chỉ định project root rõ ràng khi chạy build trong monorepo.
+Relative paths are resolved according to shell, Gradle/Maven, or application rules. The same command run from two different directories may read different config files. Record the working directory or specify the project root explicitly when running builds in a monorepo.
 
-Với Java runtime, `user.dir` thường phản ánh working directory của JVM. Với Gradle, project directory/root directory và shell CWD là các khái niệm riêng. Với Maven, POM được chọn xác định project base directory. Đừng giả định tất cả đường dẫn tương đối đều tính từ repository root.
+For the Java runtime, `user.dir` typically reflects the JVM's working directory. For Gradle, project directory/root directory and shell CWD are distinct concepts. For Maven, the selected POM determines the project base directory. Do not assume all relative paths resolve from the repository root.
 
-## 8. Cố định hệ điều hành, kiến trúc và môi trường thực thi
+## 8. Pinning Operating System, Architecture, and Execution Environment
 
-Không phải build nào cũng cần cùng hệ điều hành. Nhưng nếu kết quả phụ thuộc OS hoặc CPU architecture, cần ghi lại và có thể cố định môi trường bằng container/runner image.
+Not every build needs the exact same OS. However, if the result depends on OS or CPU architecture, record it and optionally pin the environment using container/runner images.
 
-Các yếu tố thường liên quan:
+Commonly relevant factors:
 
-- OS và version/kernel.
-- CPU architecture, ví dụ x86_64 hoặc ARM64.
-- JDK vendor/version và native libraries.
-- Filesystem case sensitivity, symbolic links và permission.
+- OS and version/kernel.
+- CPU architecture, such as x86_64 or ARM64.
+- JDK vendor/version and native libraries.
+- Filesystem case sensitivity, symbolic links, and permissions.
 - Line endings (`LF`/`CRLF`).
-- Locale, timezone và default charset.
-- Shell và version của công cụ hệ thống.
-- Native compiler, Docker/BuildKit hoặc SDK bên ngoài.
+- Locale, timezone, and default charset.
+- Shell and versions of system tools.
+- Native compilers, Docker/BuildKit, or external SDKs.
 
-### 8.1. Container image nên dùng digest khi cần cố định nội dung
+### 8.1. Container Images Should Use Digests When Pinning Content
 
-Tag như `eclipse-temurin:21` có thể được cập nhật theo thời gian. Nếu cần môi trường build có nội dung cố định, dùng image digest:
+A tag like `eclipse-temurin:21` can be updated over time. If a build environment with fixed content is needed, use an image digest:
 
 ```text
 eclipse-temurin:21-jdk@sha256:<image-digest>
 ```
 
-Digest phải được lấy từ registry đáng tin cậy và được cập nhật có chủ đích. Pin digest giúp xác định chính xác image, nhưng không tự cố định network input, mounted files, host kernel hoặc secrets.
+Digests must come from a trusted registry and be updated intentionally. Pinning a digest identifies the exact image, though it does not automatically pin network inputs, mounted files, host kernel, or secrets.
 
-### 8.2. GitHub Actions và CI actions
+### 8.2. GitHub Actions and CI Actions
 
-Workflow có thể tham chiếu action bằng tag như `@v4`. Tag có thể được cập nhật theo chính sách của maintainer. Với pipeline có yêu cầu supply-chain nghiêm ngặt, có thể pin action bằng commit SHA đầy đủ và cập nhật định kỳ theo quy trình review.
+Workflows may reference actions by a tag such as `@v4`. Tags can move according to maintainer policy. For pipelines with strict supply-chain requirements, pin actions by full commit SHA and update periodically under a review process.
 
-Tương tự, runner label như `ubuntu-latest` có thể chuyển sang phiên bản Ubuntu mới. Nếu OS image ảnh hưởng kết quả, cần dùng runner/container image được kiểm soát và ghi lại version thực tế trong log.
+Similarly, runner labels such as `ubuntu-latest` can shift to a newer Ubuntu release. If the OS image affects results, use a controlled runner/container image and log the actual version.
 
-### 8.3. File system và tên file
+### 8.3. Filesystem and Filenames
 
-Build có thể hoạt động trên filesystem không phân biệt chữ hoa/chữ thường nhưng thất bại trên Linux vì import hoặc đường dẫn không khớp chính xác. Quyền executable, symbolic link, path length và line ending cũng có thể ảnh hưởng script. Cần kiểm tra các yếu tố này nếu local và CI khác hệ điều hành.
+A build may work on a case-insensitive filesystem but fail on Linux because an import or path does not match exact casing. Executable permissions, symbolic links, path length, and line endings can also affect scripts. Check these factors when local and CI run different OSes.
 
-## 9. Cố định thời gian, tính ngẫu nhiên và dữ liệu bên ngoài
+## 9. Pinning Time, Randomness, and External Data
 
-Build có thể đọc những dữ liệu không nằm trong Git:
+Builds can read data that is not stored in Git:
 
-- API schema được tải từ server.
-- Database schema hoặc dữ liệu test.
-- Dependency được publish trong lúc build đang chạy.
-- Thời gian hiện tại, random seed hoặc generated UUID.
-- HTTP response, remote config hoặc feature flag.
-- Native tool, package manager hoặc container base image.
+- API schemas downloaded from a server.
+- Database schemas or test data.
+- Dependencies published while the build is running.
+- Current time, random seeds, or generated UUIDs.
+- HTTP responses, remote configs, or feature flags.
+- Native tools, package managers, or container base images.
 
-Những đầu vào này cần được version hóa, snapshot hoặc ghi nhận nếu chúng ảnh hưởng kết quả.
+These inputs must be versioned, snapshotted, or recorded if they affect results.
 
-### 9.1. Timestamp và build metadata
+### 9.1. Timestamps and Build Metadata
 
-Nhiều công cụ ghi thời gian tạo file vào JAR/ZIP, manifest hoặc generated source. Hai lần build ở thời điểm khác nhau có thể tạo archive khác checksum dù class file giống nhau.
+Many tools write file creation times into JARs/ZIPs, manifests, or generated sources. Two builds at different times can produce archives with different checksums even when class files are identical.
 
-Maven hỗ trợ property `project.build.outputTimestamp` để các plugin đóng gói có hỗ trợ có thể tạo archive với timestamp ổn định:
+Maven supports the `project.build.outputTimestamp` property so supporting packaging plugins can produce archives with stable timestamps:
 
 ```xml
 <properties>
@@ -402,9 +402,9 @@ Maven hỗ trợ property `project.build.outputTimestamp` để các plugin đó
 </properties>
 ```
 
-Giá trị trong ví dụ chỉ minh họa. Trong thực tế có thể dùng timestamp được xác định từ source revision hoặc quy tắc release. Cần xác nhận các plugin đóng gói đang dùng hỗ trợ property này.
+The value in the example is illustrative. In practice, you can use a timestamp derived from the source revision or release rules. Verify that the packaging plugins in use support this property.
 
-Gradle archive tasks có các tùy chọn như `preserveFileTimestamps` và `reproducibleFileOrder` để tạo archive ổn định hơn:
+Gradle archive tasks provide options such as `preserveFileTimestamps` and `reproducibleFileOrder` to make archives more stable:
 
 ```groovy
 tasks.withType(AbstractArchiveTask).configureEach {
@@ -413,137 +413,137 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ```
 
-Các tùy chọn này giúp chuẩn hóa timestamp và thứ tự entry trong archive. Chúng không bảo đảm toàn bộ build reproducible nếu bytecode, resource, manifest hoặc plugin vẫn nhúng dữ liệu thay đổi theo thời gian.
+These options help normalize timestamps and entry order in archives. They do not guarantee the entire build is reproducible if bytecode, resources, manifests, or plugins still embed time-varying data.
 
-### 9.2. Randomness và test
+### 9.2. Randomness and Tests
 
-Test dùng random data, UUID hoặc thứ tự collection không xác định có thể pass/fail khác nhau. Nếu random cần thiết, hãy ghi nhận seed và cho phép tái chạy với seed đó. Nếu test phụ thuộc thời gian hiện tại, cân nhắc tiêm `Clock` để test kiểm soát thời điểm.
+Tests using random data, UUIDs, or non-deterministic collection order can pass/fail inconsistently. If randomness is required, log the seed and allow re-running with that seed. If a test depends on the current time, consider injecting a `Clock` so the test controls time.
 
-Không nên thay toàn bộ thời gian hệ thống của runner nếu chỉ một test cần thời gian giả lập. Kiểm soát clock ở cấp ứng dụng/test giúp kết quả rõ ràng hơn.
+Do not change the entire runner system time if only a single test needs simulated time. Controlling the clock at the application/test level makes results clearer.
 
-### 9.3. Dịch vụ ngoài và dữ liệu test
+### 9.3. External Services and Test Data
 
-Integration test có thể phụ thuộc database, message broker, API hoặc container. Để tái tạo kết quả, cần ghi nhận:
+Integration tests may depend on databases, message brokers, APIs, or containers. To reproduce results, record:
 
-- Version image/dịch vụ và digest khi có thể.
-- Schema/migration version.
-- Dataset hoặc fixture được nạp.
-- Cấu hình network, port và timeout.
-- Response giả lập hoặc external API version.
-- Cách reset trạng thái trước và sau test.
+- Image/service versions and digests where possible.
+- Schema/migration versions.
+- Datasets or fixtures loaded.
+- Network, port, and timeout configurations.
+- Mocked responses or external API versions.
+- How state is reset before and after tests.
 
-Test gọi một API công khai có dữ liệu thay đổi theo thời gian không thể tái lập chỉ bằng source commit. Hãy dùng fixture, mock server hoặc snapshot có version khi mục tiêu là kiểm tra logic ổn định.
+Tests calling a public API whose data changes over time cannot be reproduced from a source commit alone. Use fixtures, mock servers, or versioned snapshots when the goal is verifying stable logic.
 
-## 10. Dependency repository, cache và nguồn artifact
+## 10. Dependency Repositories, Cache, and Artifact Sources
 
-Để giải thích classpath, cần biết không chỉ version mà cả nguồn artifact và metadata đã được dùng.
+To explain a classpath, you must know not only versions but also the artifact sources and metadata used.
 
-### 10.1. Release và snapshot
+### 10.1. Releases and Snapshots
 
-Release artifact nên bất biến: một tọa độ/version chỉ đại diện cho một nội dung. Snapshot hoặc changing module có thể thay đổi nội dung theo thời gian và do đó cần metadata/TTL. Nếu build phụ thuộc snapshot, hãy ghi lại timestamp/build number hoặc checksum của artifact thực tế đã resolve.
+Release artifacts should be immutable: one coordinate/version should represent one content payload. Snapshots or changing modules can alter content over time and thus require metadata/TTLs. If a build depends on a snapshot, record the timestamp/build number or checksum of the artifact actually resolved.
 
-### 10.2. Cache có thể che giấu đầu vào chưa cố định
+### 10.2. Cache Can Hide Unpinned Inputs
 
-Máy đã cache dependency có thể build thành công dù repository không còn cung cấp artifact. Máy mới hoặc CI cache trống sẽ thất bại. Vì vậy cần kiểm tra build từ môi trường sạch định kỳ và không coi cache cục bộ là nguồn artifact chính thức.
+A machine with cached dependencies can build successfully even if a repository no longer serves the artifact. A fresh machine or empty CI cache will fail. Therefore, test builds from clean environments periodically and do not treat local cache as an official artifact source.
 
-Gradle `--refresh-dependencies` và Maven `-U` yêu cầu kiểm tra lại trạng thái dependency theo cơ chế từng công cụ. Chúng không sửa version sai, artifact chưa publish hoặc permission bị từ chối.
+Gradle `--refresh-dependencies` and Maven `-U` request re-checking dependency state according to each tool's mechanism. They do not fix wrong versions, unpublished artifacts, or denied permissions.
 
-### 10.3. Ghi nhận checksum và nguồn gốc
+### 10.3. Recording Checksums and Provenance
 
-Checksum như SHA-256 giúp xác nhận nội dung artifact. Dependency verification của Gradle có thể kiểm tra checksum/signature. Với Maven, có thể thu thập checksum/SBOM và sử dụng các công cụ verification phù hợp trong pipeline.
+Checksums like SHA-256 confirm artifact content. Gradle dependency verification can check checksums/signatures. With Maven, checksums/SBOMs can be collected and appropriate verification tools used in the pipeline.
 
-Một manifest build có thể ghi:
+A build manifest can record:
 
-- Tọa độ dependency.
-- Version đã resolve.
-- Repository URL hoặc repository ID.
-- SHA-256 của file artifact.
-- Metadata/variant nếu cần.
+- Dependency coordinates.
+- Resolved version.
+- Repository URL or repository ID.
+- SHA-256 of the artifact file.
+- Metadata/variant if needed.
 
-Điều này giúp phân biệt trường hợp cùng tọa độ nhưng file trên repository bị thay đổi trái chính sách.
+This helps distinguish cases where the same coordinates had their file replaced in a repository in violation of policy.
 
-## 11. Build cache không đồng nghĩa với reproducible build
+## 11. Build Cache Does Not Equal a Reproducible Build
 
-Build cache và incremental build tối ưu thời gian bằng cách tái sử dụng output khi đầu vào được đánh giá là không đổi. Chúng hữu ích nhưng không thay thế việc cố định đầu vào.
+Build cache and incremental builds optimize time by reusing outputs when inputs are evaluated as unchanged. They are useful, but they do not replace pinning inputs.
 
-### 11.1. Gradle up-to-date checking
+### 11.1. Gradle Up-to-Date Checking
 
-Gradle so sánh input/output của task với lần chạy trước. Nếu task được đánh giá up-to-date, Gradle có thể bỏ qua action. Nếu task đọc biến môi trường hoặc file nhưng không khai báo nó là input, thay đổi đó có thể không được phát hiện.
+Gradle compares a task's inputs/outputs with the previous run. If a task is considered up-to-date, Gradle may skip its action. If the task reads an environment variable or file without declaring it as an input, changes to it may go undetected.
 
-### 11.2. Gradle build cache
+### 11.2. Gradle Build Cache
 
-Build cache có thể phục hồi output của task từ cache local hoặc remote. Để cache an toàn, task cần khai báo input/output chính xác và có hành vi phù hợp với caching. Task phụ thuộc vào thời gian, random, network response hoặc trạng thái máy mà không khai báo sẽ có nguy cơ nhận output cũ.
+The build cache can restore task outputs from a local or remote cache. For caching to be safe, tasks must declare accurate inputs/outputs and behave deterministically. Tasks depending on time, randomness, network responses, or undeclared machine state risk receiving stale outputs.
 
-### 11.3. Configuration cache
+### 11.3. Configuration Cache
 
-Gradle configuration cache lưu kết quả cấu hình build để giảm thời gian cấu hình ở lần chạy sau. Nó không khóa dependency version hoặc bảo đảm artifact giống nhau. Configuration cache và build cache có mục đích khác nhau; không nên coi việc bật cache là bằng chứng build reproducible.
+The Gradle configuration cache stores build configuration results to reduce configuration time on subsequent runs. It does not lock dependency versions or guarantee identical artifacts. Configuration cache and build cache serve different purposes; enabling caching should not be taken as proof of a reproducible build.
 
-### 11.4. Clean build là phép kiểm tra, không phải chính sách tái lập đầy đủ
+### 11.4. Clean Build Is a Check, Not a Full Reproducibility Policy
 
-`clean` xóa output của project trước khi build. Nó hữu ích để phát hiện output cũ bị sót, nhưng không xóa mọi dependency cache, không cố định JDK, plugin, repository metadata hay external service. Một clean build vẫn có thể cho kết quả khác nếu đầu vào bên ngoài thay đổi.
+`clean` deletes project outputs before building. It is useful for catching leftover stale outputs, but it does not clear all dependency caches, nor does it pin the JDK, plugins, repository metadata, or external services. A clean build can still yield different results if external inputs change.
 
-## 12. Cách thu thập thông tin để giải thích một lần build
+## 12. How to Collect Information to Explain a Build
 
-Một báo cáo build nên đủ thông tin để người khác xác định các đầu vào mà không cần đoán từ máy của người chạy.
+A build report should contain enough information for someone else to identify inputs without guessing from the runner's machine.
 
-### 12.1. Source và build configuration
+### 12.1. Source and Build Configuration
 
-Ghi nhận:
+Record:
 
-- Repository URL/identity và commit SHA.
-- Branch/tag và trạng thái working tree.
-- Submodule/LFS state nếu có.
-- Đường dẫn build root/module được chọn.
-- Build script revision và profile/property đã bật.
-- Lệnh build chính xác.
+- Repository URL/identity and commit SHA.
+- Branch/tag and working tree status.
+- Submodule/LFS state if applicable.
+- Build root/module path selected.
+- Build script revision and enabled profiles/properties.
+- Exact build command.
 
 ### 12.2. Toolchain
 
-Ghi nhận:
+Record:
 
 - Gradle/Maven Wrapper version.
-- JDK vendor, version và runtime dùng chạy build tool.
-- JDK toolchain/compiler thực tế.
+- JDK vendor, version, and runtime running the build tool.
+- Actual compiler/toolchain JDK.
 - Java release/source/target.
-- OS, version, architecture và container image digest nếu có.
-- Phiên bản plugin, compiler, annotation processor và generator quan trọng.
+- OS, version, architecture, and container image digest if applicable.
+- Versions of key plugins, compilers, annotation processors, and generators.
 
-### 12.3. Dependency
+### 12.3. Dependencies
 
-Ghi nhận:
+Record:
 
-- Dependency graph đã resolve theo configuration/scope quan trọng.
-- Lockfile hoặc effective POM/BOM.
-- Repository/mirror ID và metadata policy.
-- Checksum/signature của artifact quan trọng hoặc SBOM.
-- Snapshot timestamp hoặc dynamic version thực tế nếu còn sử dụng.
+- Resolved dependency graph for key configurations/scopes.
+- Lockfiles or effective POM/BOM.
+- Repository/mirror IDs and metadata policy.
+- Checksums/signatures of key artifacts or SBOM.
+- Snapshot timestamps or actual dynamic versions if still used.
 
-### 12.4. Environment và external inputs
+### 12.4. Environment and External Inputs
 
-Ghi nhận:
+Record:
 
-- Tên profile và các biến môi trường có ảnh hưởng, không ghi secret value.
-- System properties và JVM arguments liên quan.
+- Profile names and influential environment variables, without secret values.
+- Relevant system properties and JVM arguments.
 - Working directory.
 - Locale, timezone, encoding.
-- Dịch vụ ngoài, image digest, schema/data fixture và version.
-- Random seed hoặc build timestamp nếu chúng ảnh hưởng output.
+- External services, image digests, schema/data fixtures, and versions.
+- Random seeds or build timestamps if they affect output.
 
-### 12.5. Output và provenance
+### 12.5. Output and Provenance
 
-Ghi nhận:
+Record:
 
-- Build status và task/phase kết thúc.
-- Test/static analysis report.
-- Artifact coordinates, file name, size và SHA-256.
-- Build start/end time.
-- CI run ID hoặc build number.
-- Người/identity hoặc service account tạo artifact.
-- Quan hệ giữa artifact và source commit.
+- Build status and finishing task/phase.
+- Test/static analysis reports.
+- Artifact coordinates, filename, size, and SHA-256.
+- Build start/end times.
+- CI run ID or build number.
+- Identity or service account that created the artifact.
+- Relationship between the artifact and source commit.
 
-## 13. Ví dụ manifest mô tả đầu vào build
+## 13. Example Manifest Describing Build Inputs
 
-Một manifest đơn giản có thể được lưu cùng artifact hoặc trong hệ thống build metadata. Ví dụ JSON minh họa:
+A simple manifest can be stored alongside the artifact or in a build metadata system. Illustrative JSON example:
 
 ```json
 {
@@ -575,68 +575,68 @@ Một manifest đơn giản có thể được lưu cùng artifact hoặc trong 
 }
 ```
 
-Các giá trị trong dấu ngoặc nhọn là placeholder. Manifest thực tế nên được tạo tự động từ build/CI, không nhập tay. Không đưa secret, token, private key hoặc thông tin nhạy cảm vào manifest công khai. Nếu cần truy vết credential, ghi identity hoặc reference an toàn tới secret manager.
+Values in angle brackets are placeholders. Actual manifests should be generated automatically by the build/CI, not typed manually. Do not put secrets, tokens, private keys, or sensitive data into public manifests. If credential traceability is needed, record an identity or safe reference to a secret manager.
 
-## 14. Quy trình tái tạo một kết quả build
+## 14. Process for Reproducing a Build Result
 
-Khi cần giải thích một artifact cũ hoặc tái hiện lỗi CI, có thể thực hiện theo trình tự:
+When you need to explain an old artifact or reproduce a CI failure, follow this sequence:
 
-1. Lấy commit SHA và xác định working tree có thay đổi bổ sung hay không.
-2. Checkout đúng commit, lấy submodule/LFS objects tương ứng.
-3. Chọn đúng Gradle/Maven Wrapper từ repository.
-4. Cài/chọn JDK và toolchain đúng vendor/version/release.
-5. Khôi phục build scripts, profiles, project properties và compiler options.
-6. Resolve dependency từ đúng repository/mirror; dùng lockfile/verification metadata nếu có.
-7. Cấp environment variables và services cần thiết theo cách an toàn.
-8. Chạy đúng lệnh, build root, module path và working directory.
-9. Lưu log, test/analysis reports và dependency graph.
-10. Tính checksum artifact và so sánh với artifact cần tái tạo.
+1. Obtain the commit SHA and determine whether the working tree had additional changes.
+2. Check out the exact commit and fetch corresponding submodule/LFS objects.
+3. Select the exact Gradle/Maven Wrapper from the repository.
+4. Install/select the JDK and toolchain matching vendor/version/release.
+5. Restore build scripts, profiles, project properties, and compiler options.
+6. Resolve dependencies from the exact repository/mirror; use lockfiles/verification metadata if available.
+7. Provide required environment variables and services securely.
+8. Run the exact command, build root, module path, and working directory.
+9. Save logs, test/analysis reports, and the dependency graph.
+10. Compute the artifact checksum and compare it against the artifact being reproduced.
 
-Nếu kết quả khác, hãy so sánh từng lớp đầu vào. Không nên thay đổi đồng thời JDK, dependency, plugin và profile vì sẽ khó xác định yếu tố gây khác biệt.
+If results differ, compare each layer of inputs. Do not change the JDK, dependencies, plugins, and profiles simultaneously, as it will be difficult to identify which factor caused the difference.
 
-## 15. Reproducible artifact và kiểm tra checksum
+## 15. Reproducible Artifacts and Checksum Verification
 
-Hai artifact có cùng tên không nhất thiết có cùng nội dung. Checksum giúp xác định chính xác file:
+Two artifacts with the same name do not necessarily have the same content. Checksums identify the exact file:
 
 ```bash
 sha256sum build/libs/shop-app-1.0.0.jar
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath 'build/libs/shop-app-1.0.0.jar'
 ```
 
-Nếu hai lần build tạo checksum giống nhau, hai file giống nhau theo SHA-256 với xác suất va chạm cực thấp. Nếu checksum khác, cần so sánh nội dung archive, entry timestamp, manifest, class file và resource để tìm khác biệt.
+If two builds produce identical checksums, the two files are identical under SHA-256 with extremely low collision probability. If checksums differ, compare archive contents, entry timestamps, manifests, class files, and resources to find the divergence.
 
-### 15.1. Kiểm tra nội dung JAR
+### 15.1. Inspecting JAR Contents
 
 ```bash
 jar tf build/libs/shop-app-1.0.0.jar
 ```
 
-Có thể giải nén hai archive và so sánh file sau khi bỏ qua metadata đã biết là biến động. Tuy nhiên, nếu mục tiêu là byte-for-byte reproducibility, không nên bỏ qua khác biệt timestamp hay manifest; cần cấu hình build để tạo output ổn định ngay từ đầu.
+You can extract both archives and compare files after ignoring metadata known to vary. However, if the goal is byte-for-byte reproducibility, do not ignore timestamp or manifest differences; configure the build to produce stable output from the start.
 
-### 15.2. SBOM và provenance
+### 15.2. SBOM and Provenance
 
-Software Bill of Materials (SBOM) liệt kê các thành phần phần mềm trong sản phẩm, thường gồm dependency và version. SBOM giúp biết artifact chứa thư viện nào và hỗ trợ phân tích lỗ hổng.
+A Software Bill of Materials (SBOM) lists the software components in a product, typically dependencies and versions. An SBOM shows which libraries an artifact contains and aids vulnerability analysis.
 
-Provenance mô tả artifact được tạo từ source nào, bằng quy trình/công cụ nào và trong môi trường nào. Một provenance tốt liên kết artifact digest với source revision, build definition và identity của hệ thống build. SBOM trả lời “có những thành phần nào”; provenance trả lời “sản phẩm này được tạo ra như thế nào”. Hai loại metadata bổ sung cho nhau.
+Provenance describes which source, process/tools, and environment produced an artifact. Good provenance links an artifact digest to a source revision, build definition, and the build system's identity. An SBOM answers "what components are inside"; provenance answers "how was this product created". Both types of metadata complement each other.
 
-## 16. Ví dụ thiết lập một build có đầu vào được kiểm soát
+## 16. Example Setup for a Build with Controlled Inputs
 
-Giả sử dự án Gradle muốn kiểm soát các đầu vào chính:
+Suppose a Gradle project wants to control its main inputs:
 
-- Gradle Wrapper pin một phiên bản cụ thể và có distribution checksum.
-- Java toolchain cố định JDK compiler.
-- Java release và encoding được khai báo.
-- Plugin version được pin.
-- Dependency locking và verification metadata được commit.
-- CI chạy từ commit sạch trong container image được xác định.
-- Artifact checksum và build provenance được lưu.
+- Gradle Wrapper pins a specific version and has a distribution checksum.
+- Java toolchain pins the compiler JDK.
+- Java release and encoding are declared.
+- Plugin versions are pinned.
+- Dependency locking and verification metadata are committed.
+- CI runs from a clean commit in a defined container image.
+- Artifact checksums and build provenance are stored.
 
-Một phần build script có thể như sau:
+Part of the build script might look like:
 
 ```groovy
 plugins {
@@ -659,9 +659,9 @@ dependencyLocking {
 }
 ```
 
-Đây chỉ là một phần của cấu hình. Cần pin plugin version trong nơi áp dụng plugin, bật dependency verification, cấu hình repository và kiểm soát các task custom/external input. Trong CI, dùng Wrapper, chọn JDK 21, checkout đúng commit và chạy lệnh build đã thống nhất.
+This is only part of the configuration. You still need to pin plugin versions where plugins are applied, enable dependency verification, configure repositories, and control custom tasks and external inputs. In CI, use the Wrapper, select JDK 21, check out the exact commit, and run the agreed build command.
 
-Với Maven, một phần cấu hình có thể là:
+With Maven, part of the configuration might be:
 
 ```xml
 <properties>
@@ -671,53 +671,53 @@ Với Maven, một phần cấu hình có thể là:
 </properties>
 ```
 
-Kết hợp với Maven Wrapper, plugin version được pin, parent/BOM được quản lý và dependency version rõ ràng. `outputTimestamp` chỉ có tác dụng với plugin đóng gói hỗ trợ; timestamp cần được sinh theo quy tắc dự án thay vì dùng một giá trị tùy tiện.
+Combine this with the Maven Wrapper, pinned plugin versions, a managed parent/BOM, and explicit dependency versions. `outputTimestamp` only applies to supporting packaging plugins; the timestamp should be derived from project rules rather than an arbitrary value.
 
-## 17. Những đầu vào không nhất thiết phải cố định
+## 17. Inputs That Do Not Necessarily Need to Be Pinned
 
-Không cần khóa mọi thứ ở mức tuyệt đối. Một số khác biệt chỉ ảnh hưởng hiệu năng hoặc cách quan sát, không làm thay đổi artifact hoặc quyết định pass/fail.
+Not everything needs to be locked down absolutely. Some differences only affect performance or observability without altering the artifact or pass/fail outcome.
 
-Ví dụ có thể không ảnh hưởng nội dung artifact nếu được cấu hình đúng:
+Examples that may not affect artifact content when properly configured:
 
-- Số worker/parallelism, nếu task độc lập và không có race condition.
-- Mức log (`--info`, `--debug`) nếu chỉ thay đổi lượng thông tin được in.
-- Thư mục cache, nếu cache hợp lệ và không trở thành nguồn dữ liệu ngầm.
-- Thời gian thực thi, nếu timestamp không được nhúng vào output.
-- Vị trí cài JDK, nếu toolchain version/vendor được chọn và đường dẫn không được nhúng vào artifact.
+- Worker count/parallelism, if tasks are independent and free of race conditions.
+- Log level (`--info`, `--debug`) if it only changes printed verbosity.
+- Cache directory, if the cache is valid and does not become an implicit data source.
+- Execution time, if timestamps are not embedded in the output.
+- JDK installation location, if toolchain version/vendor is selected and paths are not embedded in the artifact.
 
-Tuy nhiên, cần kiểm chứng giả định. Parallel execution có thể làm lộ race condition; cache có thể che đầu vào thiếu khai báo; log debug có thể chứa thông tin nhạy cảm. Khi điều tra một build khác thường, ghi nhận thêm những yếu tố này để loại trừ nguyên nhân.
+However, verify assumptions. Parallel execution can expose race conditions; caching can hide undeclared inputs; debug logs can expose sensitive information. When investigating an anomalous build, record these factors as well to rule out causes.
 
-## 18. Các hiểu nhầm thường gặp
+## 18. Common Misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Có commit SHA là đủ tái tạo build | Cần cả working tree, submodule/LFS, toolchain, dependency và environment liên quan |
-| Dùng Wrapper là build đã reproducible | Wrapper pin build tool, nhưng JDK, plugin, dependency và external input vẫn có thể thay đổi |
-| Dependency version cố định nghĩa là artifact bất biến | Repository có thể bị ghi đè; cần checksum/verification và release policy |
-| Lockfile bảo đảm mọi byte artifact giống nhau | Lockfile chủ yếu khóa version được resolve; compiler, timestamp, environment và plugin vẫn ảnh hưởng output |
-| Build cache làm build đáng tin cậy hơn tự động | Cache chỉ an toàn khi input/output được khai báo đúng |
-| `clean build` loại bỏ mọi trạng thái cũ | `clean` xóa output project, không xóa mọi cache hoặc external state |
-| Cùng JDK major là đủ | Vendor, patch, toolchain, compiler options và runtime target có thể khác |
-| Cùng source và dependency thì archive chắc chắn giống | Timestamp, archive order, manifest và generated metadata có thể khác |
-| SBOM chứng minh artifact được tạo từ commit nào | SBOM liệt kê thành phần; provenance liên kết artifact với nguồn và quy trình tạo |
-| Cần ghi mọi secret vào báo cáo để tái tạo | Chỉ ghi identity/reference và cách cấp secret; không ghi giá trị nhạy cảm |
+| Having the commit SHA is enough to reproduce a build | You also need working tree state, submodules/LFS, toolchain, dependencies, and relevant environment |
+| Using a Wrapper makes the build reproducible | The Wrapper pins the build tool, but JDK, plugins, dependencies, and external inputs can still change |
+| Fixed dependency versions mean immutable artifacts | Repositories can allow overwrites; checksums/verification and release policies are needed |
+| A lockfile guarantees every byte of the artifact is identical | Lockfiles primarily pin resolved versions; compiler, timestamps, environment, and plugins still affect output |
+| Build cache automatically makes builds more reliable | Cache is only safe when inputs/outputs are declared properly |
+| `clean build` removes all stale state | `clean` removes project outputs, not all caches or external state |
+| Same major JDK is enough | Vendor, patch, toolchain, compiler options, and runtime targets can differ |
+| Same source and dependencies guarantee identical archives | Timestamps, archive order, manifests, and generated metadata can differ |
+| SBOM proves which commit created the artifact | SBOM lists components; provenance links the artifact to its source and creation process |
+| All secrets must be logged in the report to reproduce | Only record identities/references and how secrets are supplied; never log sensitive values |
 
-## 19. Checklist đầu vào cho một lần build cần truy vết
+## 19. Input Checklist for a Traceable Build
 
-Khi cần giải thích vì sao một build cho kết quả cụ thể, hãy thu thập các nhóm thông tin sau:
+When you need to explain why a build produced a specific result, collect these groups of information:
 
-| Nhóm | Thông tin cần lưu |
+| Group | Information to Record |
 |---|---|
-| Source | Repository, commit SHA, trạng thái working tree, submodule/LFS, generated source |
+| Source | Repository, commit SHA, working tree status, submodules/LFS, generated source |
 | Build tool | Wrapper version, distribution checksum, build command, build root |
 | Java toolchain | JDK vendor/version, compiler/toolchain, Java release, runtime baseline |
-| Build logic | Build scripts, plugin/extension version, compiler flags, profile/property |
-| Dependency | Dependency graph, lockfile/BOM, repository/mirror, checksum, snapshot/dynamic resolution |
+| Build logic | Build scripts, plugin/extension versions, compiler flags, profiles/properties |
+| Dependencies | Dependency graph, lockfile/BOM, repository/mirror, checksums, snapshot/dynamic resolution |
 | Environment | OS, architecture, container digest, environment variable names, system properties, working directory |
-| Locale/data | Encoding, locale, timezone, random seed, external fixture/schema/service version |
-| Execution | Task/phase, cache mode, parallelism nếu liên quan, test/analysis results |
+| Locale/data | Encoding, locale, timezone, random seeds, external fixture/schema/service versions |
+| Execution | Tasks/phases, cache mode, parallelism if relevant, test/analysis results |
 | Output | Artifact path, size, SHA-256, SBOM, provenance, CI run ID |
 
-Không phải dự án nào cũng cần lưu mọi trường ở mọi lần build. Hãy chọn mức chi tiết theo mục đích: build local để phát triển cần ít metadata hơn một artifact phát hành production hoặc một build phục vụ điều tra sự cố bảo mật.
+Not every project needs to store every field on every build. Choose the level of detail according to purpose: local development builds need less metadata than a production release artifact or a build supporting a security incident investigation.
 
-Một kết quả build chỉ có thể được giải thích đầy đủ khi ta biết source revision, build tool và plugin, JDK/compiler, dependency graph, cấu hình, môi trường và các dữ liệu bên ngoài đã tham gia. Wrapper, toolchain, lockfile, dependency verification, timestamp ổn định và provenance giúp biến các đầu vào quan trọng thành thông tin có thể kiểm soát và truy vết. Khi cần tái tạo một artifact hoặc điều tra khác biệt giữa local và CI, hãy so sánh từng lớp đầu vào và checksum đầu ra thay vì chỉ nhìn mã nguồn hoặc kết luận rằng hai máy “đều dùng Java 21”.
+A build result can only be fully explained when we know the source revision, build tool and plugins, JDK/compiler, dependency graph, configuration, environment, and external data involved. Wrappers, toolchains, lockfiles, dependency verification, stable timestamps, and provenance turn critical inputs into controllable, traceable information. When reproducing an artifact or investigating differences between local and CI, compare each layer of inputs and output checksums rather than looking only at source code or concluding that both machines "use Java 21".

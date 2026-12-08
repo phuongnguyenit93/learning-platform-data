@@ -1,100 +1,100 @@
-# project.build.outputTimestamp và metadata thời gian trong archive Maven
+# `project.build.outputTimestamp` and Time Metadata in Maven Archives
 
-## 1. Vấn đề: cùng source code nhưng JAR khác checksum
+## 1. The Problem: Identical Source Code Yet Different JAR Checksums
 
-Trong chủ đề **Build tái lập (reproducible builds)** của Maven, một tình huống thường gặp là cùng commit Git, cùng lệnh `mvn clean package`, cùng ứng dụng Java nhưng hai file `.jar` lại có **SHA-256 khác nhau**.
+In Maven **reproducible builds**, a common scenario is that the same Git commit, the same `mvn clean package` command, and the same Java application produce two `.jar` files with **different SHA-256 hashes**.
 
-Không phải lúc nào bytecode hay logic cũng thay đổi. JAR là một **ZIP archive**, trong đó mỗi entry có thông tin như tên, nội dung, kích thước, thời gian sửa đổi và các thuộc tính định dạng. Nếu plugin đóng gói lấy **thời điểm hiện tại** làm timestamp cho các entry, hai archive được tạo cách nhau vài phút có thể khác **ở bytes metadata** dù file `App.class` bên trong giống hệt.
+Not every change comes from bytecode or logic. A JAR is a **ZIP archive**, where each entry carries metadata such as name, contents, size, modification time, and format attributes. If the packaging plugin uses the **current wall-clock time** as the timestamp for entries, two archives built minutes apart can differ **in metadata bytes** even though the `App.class` inside is identical.
 
-Maven cung cấp thuộc tính:
+Maven provides the property:
 
 ```xml
 <project.build.outputTimestamp>2025-01-01T00:00:00Z</project.build.outputTimestamp>
 ```
 
-Những packaging plugins hỗ trợ reproducible archives, như Maven JAR Plugin phiên bản phù hợp, dùng giá trị này để **ổn định timestamp của entries trong archive** thay vì đóng dấu thời điểm build ngẫu nhiên.
+Packaging plugins that support reproducible archives, such as an appropriate version of Maven JAR Plugin, use this value to **stabilize entry timestamps inside the archive** instead of stamping arbitrary build times.
 
-Đây là **một phần** của reproducible build, không phải phép màu khiến mọi sản phẩm Java luôn giống nhau. Nếu source, dependencies, compiler, encoding, generated resources hoặc manifest khác nhau, cùng `outputTimestamp` vẫn có thể cho ra JAR khác checksum.
+This is **one part** of a reproducible build, not a magic switch that makes every Java artifact identical. If sources, dependencies, compilers, encodings, generated resources, or manifests differ, the same `outputTimestamp` can still yield JARs with different checksums.
 
-### Mục tiêu của bài
+### Lesson Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt **thời gian trên ổ đĩa** của file JAR với **timestamp của từng ZIP/JAR entry** và **chuỗi thời gian nhúng trong nội dung file**.
-2. Hiểu chính xác `project.build.outputTimestamp`, các định dạng ISO 8601 và Unix epoch.
-3. Cấu hình Maven JAR Plugin để tạo archive ổn định về metadata thời gian.
-4. Chạy dự án Java 17 + JUnit 5 có code, resource, test và công cụ kiểm tra ZIP entries.
-5. Build lại hai lần rồi so sánh SHA-256/byte-for-byte, không chỉ nhìn `BUILD SUCCESS`.
-6. Biết vì sao timestamp cố định là **điều kiện cần nhưng chưa đủ** và cách xử lý các nguồn nondeterminism khác.
-7. Thiết kế phép kiểm tra reproducibility cho CI, Maven đa module và quy trình release.
+1. Distinguish the **on-disk modification time** of the JAR file from **individual ZIP/JAR entry timestamps** and **time strings embedded inside file contents**.
+2. Understand `project.build.outputTimestamp`, ISO 8601 formats, and Unix epoch seconds accurately.
+3. Configure Maven JAR Plugin to produce archives with stable time metadata.
+4. Run a Java 17 + JUnit 5 project with source code, resources, tests, and a tool to inspect ZIP entries.
+5. Build twice and compare SHA-256/byte-for-byte, rather than only looking at `BUILD SUCCESS`.
+6. Know why a fixed timestamp is **necessary but not sufficient** and how to handle other sources of nondeterminism.
+7. Design reproducibility checks for CI, multi-module Maven builds, and release processes.
 
-## 2. “Build tái lập” được định nghĩa như thế nào?
+## 2. How Is a "Reproducible Build" Defined?
 
-Một build được gọi là **reproducible** khi cùng source, cùng điều kiện/toolchain và cùng build instructions có thể tạo ra **artifacts giống nhau từng byte**, cho phép một bên khác độc lập kiểm chứng.
+A build is called **reproducible** when the same source, same conditions/toolchain, and same build instructions produce **byte-for-byte identical artifacts**, enabling independent verification by another party.
 
-Cần phân biệt ba mức độ:
+Three levels must be distinguished:
 
-| Mức độ | Kiểm tra được gì? | Đã chứng minh reproducible chưa? |
+| Level | What Is Verified? | Is Reproducibility Proven? |
 | --- | --- | --- |
-| **Compile/test pass** | Code hoạt động với môi trường hiện tại | **Chưa** |
-| **Hai JAR cùng tên/size** | Filename và kích thước không đổi | **Chưa** |
-| **Hai JAR cùng SHA-256** | Hai output files có xác suất áp đảo giống bytes; dùng `cmp` để xác nhận chính xác | Có bằng chứng về **hai lần build đã thử** |
-| **Rebuild độc lập trên môi trường khác và bytes trùng** | Reproducibility có thể kiểm chứng độc lập | Bằng chứng mạnh hơn |
+| **Compile/test pass** | Code works in the current environment | **No** |
+| **Two JARs with same name/size** | Filename and size did not change | **No** |
+| **Two JARs with same SHA-256** | Both output files have overwhelming probability of identical bytes; use `cmp` to confirm | Evidence for **the two builds tested** |
+| **Independent rebuild in another environment with matching bytes** | Reproducibility can be independently verified | Stronger evidence |
 
-**Một SHA-256 bằng nhau trong hai build trên cùng máy chưa chứng minh mọi môi trường đều cho ra bytes giống nhau.** Có thể tồn tại phụ thuộc vào username, đường dẫn workspace, vùng giờ, JDK vendor/version hoặc OS mà phép thử cùng máy không phát hiện.
+**Matching SHA-256 hashes across two builds on the same machine do not prove every environment will produce identical bytes.** Dependencies on username, workspace path, timezone, JDK vendor/version, or OS may exist that a same-machine test fails to expose.
 
-Reproducibility hữu ích vì giúp:
+Reproducibility is valuable because it helps:
 
-- Kiểm chứng artifact được phát hành có đúng từ source được công bố.
-- Phát hiện tác động của toolchain, cache hoặc generated files không kiểm soát.
-- Tăng độ tin cậy của software supply chain và incident investigation.
-- So sánh artifacts giữa CI runners hoặc giữa bản do nhà phát triển và bên kiểm định build.
-- Tránh binary khác chỉ vì ngày giờ đóng gói.
+- Verify that a released artifact matches the published source.
+- Detect the impact of uncontrolled toolchains, caches, or generated files.
+- Increase trust in the software supply chain and incident investigations.
+- Compare artifacts across CI runners or between a developer's build and an auditor's build.
+- Prevent binaries from differing solely because of packaging date and time.
 
-**Không đồng nhất reproducibility với bảo mật tuyệt đối.** Hai artifacts giống bytes vẫn có thể cùng chứa lỗi hoặc lỗ hổng. Cần testing, dependency/SBOM scanning, provenance và code review bên cạnh phép so sánh.
+**Do not equate reproducibility with absolute security.** Two byte-identical artifacts can still share the same bugs or vulnerabilities. Testing, dependency/SBOM scanning, provenance, and code review are still needed alongside comparison.
 
-## 3. Có nhiều loại “timestamp” trong cùng một build
+## 3. Multiple Kinds of "Timestamps" Exist in One Build
 
-Đây là kiến thức trọng tâm của Menu này. Xem sơ đồ:
+This is the core concept of this lesson. Look at the diagram:
 
 ```text
 source file App.java
-  |  filesystem mtime (lúc lưu/checkout)
+  |  filesystem mtime (when saved/checked out)
   v
 javac -> target/classes/dev/course/App.class
-  |  filesystem mtime của .class (thường là khi compile)
+  |  filesystem mtime of .class (typically compile time)
   v
 Maven JAR Plugin
-  |  đọc project.build.outputTimestamp
-  |  đóng gói các ZIP entries:
+  |  reads project.build.outputTimestamp
+  |  packages ZIP entries:
   |    META-INF/MANIFEST.MF          -> ZIP entry timestamp
   |    dev/course/App.class         -> ZIP entry timestamp
   |    banner.txt                   -> ZIP entry timestamp
   v
 target/repro-archive-lab-1.0.0.jar
   |
-  +-- filesystem mtime của file JAR trên ổ đĩa
-  +-- ZIP entry timestamps bên trong JAR
-  +-- manifest/resource contents (có thể chứa text ngày giờ)
+  +-- filesystem mtime of the JAR file on disk
+  +-- ZIP entry timestamps inside the JAR
+  +-- manifest/resource contents (may contain date/time text)
 ```
 
-**Ba lớp cần tách riêng:**
+**Three layers must be separated:**
 
-### 3.1. Filesystem modification time (mtime)
+### 3.1. Filesystem Modification Time (mtime)
 
-Là metadata hệ điều hành cho **file JAR ở ngoài archive** hoặc files dưới `src/` và `target/classes/`. Khi Maven tạo lại JAR, `ls -l`, `stat`, File Explorer hoặc PowerShell có thể cho thấy mtime mới. Điều đó **không chứng minh JAR bytes khác nhau**.
+This is OS metadata for the **outer JAR file** or files under `src/` and `target/classes/`. When Maven recreates the JAR, `ls -l`, `stat`, File Explorer, or PowerShell may show a new mtime. That **does not prove the JAR bytes differ**.
 
-Một build có thể tạo hai file JAR với:
-- SHA-256 **giống nhau**.
-- Thời điểm file JAR được ghi xuống ổ đĩa **khác nhau**.
+A build can produce two JAR files with:
+- **Identical** SHA-256.
+- **Different** write times on disk.
 
-Mtime của file bao ngoài **không nhất thiết được lưu bên trong chính nội dung JAR**.
+The outer file's mtime is **not necessarily stored inside the JAR's own payload**.
 
-### 3.2. Timestamp của ZIP/JAR entry
+### 3.2. ZIP/JAR Entry Timestamp
 
-JAR là ZIP container. Mỗi entry (tệp hoặc thư mục trong ZIP) có metadata, trong đó có modification timestamp. Maven JAR Plugin hỗ trợ `outputTimestamp` để điều khiển **thời gian của archive entries**.
+A JAR is a ZIP container. Each entry (file or directory inside the ZIP) has metadata, including a modification timestamp. Maven JAR Plugin supports `outputTimestamp` to control the **time of archive entries**.
 
-Ví dụ:
+Example:
 
 ```text
 META-INF/
@@ -104,26 +104,26 @@ dev/course/Greeting.class
 banner.txt
 ```
 
-Khi thay đổi một byte metadata của entry, **checksum của toàn bộ JAR có thể thay đổi** dù nội dung code không đổi. Đây là lý do hai JAR tạo ở hai thời điểm khác nhau thường khác nhau nếu packaging không chuẩn hóa timestamps.
+Changing a single metadata byte of an entry can **change the checksum of the entire JAR** even though the code content is unchanged. This is why two JARs created at different times commonly differ if packaging does not normalize timestamps.
 
-### 3.3. Ngày giờ nằm ngay trong nội dung
+### 3.3. Date and Time Inside File Content
 
-Một resource hoặc manifest có thể chứa text:
+A resource or manifest may contain text:
 
 ```properties
 build.time=2026-11-10T09:15:00Z
 build.user=builder-123
 ```
 
-Nếu chúng được generated theo `Instant.now()`, môi trường hoặc ngày hiện tại, **outputTimestamp không tự thay nội dung text này**. Nó chỉ kiểm soát metadata archive đối với những plugins đã hỗ trợ.
+If these are generated from `Instant.now()`, environment, or current date, **`outputTimestamp` does not automatically alter this text content**. It only controls archive metadata for plugins that support it.
 
-Nếu `banner.txt` được resource filtering để chứa ngày giờ mỗi lần chạy, những bytes **bên trong entry** vẫn khác, dù metadata timestamp cố định. Cần sửa generator/filtering hoặc dùng giá trị reproducible từ source/release metadata.
+If `banner.txt` is filtered via resource filtering to include the current date/time on every run, the bytes **inside the entry** still differ despite fixed metadata timestamps. Fix the generator/filtering or use a reproducible value from source/release metadata.
 
-## 4. Cú pháp và ý nghĩa của project.build.outputTimestamp
+## 4. Syntax and Meaning of `project.build.outputTimestamp`
 
-Maven/packaging plugin hiện đại chấp nhận những dạng timestamp như sau:
+Modern Maven/packaging plugins accept timestamp formats such as:
 
-### 4.1. ISO 8601 có vùng giờ rõ
+### 4.1. ISO 8601 with Explicit Timezone
 
 ```xml
 <properties>
@@ -131,13 +131,13 @@ Maven/packaging plugin hiện đại chấp nhận những dạng timestamp như
 </properties>
 ```
 
-`Z` biểu thị UTC. Có thể dùng ISO 8601 với offset hợp lệ, nhưng UTC giúp giảm nhầm lẫn khi developers ở nhiều vùng giờ.
+`Z` denotes UTC. ISO 8601 with a valid offset can be used, though UTC reduces confusion across developers in different timezones.
 
-**Không chọn thời gian của từng lần CI run** nếu mục tiêu là build cùng source tạo bytes giống nhau. Hãy dùng một mốc **ổn định gắn với source/release**.
+**Do not choose the time of each CI run** if the goal is for builds of the same source to produce identical bytes. Use a **stable point tied to the source/release**.
 
-### 4.2. Số giây Unix epoch
+### 4.2. Unix Epoch Seconds
 
-Cùng mốc trên cũng có thể viết:
+The same point in time can also be written:
 
 ```xml
 <properties>
@@ -145,26 +145,26 @@ Cùng mốc trên cũng có thể viết:
 </properties>
 ```
 
-Giá trị **1735689600** là số **giây** từ `1970-01-01T00:00:00Z` tới `2025-01-01T00:00:00Z`.
+The value **1735689600** is the number of **seconds** from `1970-01-01T00:00:00Z` to `2025-01-01T00:00:00Z`.
 
-**Giây, không phải milliseconds.** Không thay bằng `1735689600000` mà vẫn nghĩ đó là timestamp cùng mốc; số này là milliseconds và không đúng định dạng epoch giây được yêu cầu.
+**Seconds, not milliseconds.** Do not replace it with `1735689600000` thinking it represents the same instant; that number is milliseconds and violates the required epoch-seconds format.
 
-### 4.3. Các định dạng cần tránh
+### 4.3. Formats to Avoid
 
 ```text
-Không nên:
-  2025-01-01                (chỉ có ngày, không đủ offset-time)
-  01/01/2025                (phụ thuộc locale, không đúng ISO offset)
-  now                       (không phải timestamp ổn định)
-  1735689600000             (milliseconds thay vì epoch seconds)
-  2025-01-01T00:00:00       (không có UTC offset)
+Avoid:
+  2025-01-01                (date only, missing offset-time)
+  01/01/2025                (locale-dependent, invalid ISO offset)
+  now                       (not a stable timestamp)
+  1735689600000             (milliseconds instead of epoch seconds)
+  2025-01-01T00:00:00       (missing UTC offset)
 ```
 
-Maven plugins/Archiver có thể báo lỗi parse khi giá trị không hợp lệ. **Không biến một lỗi parse timestamp thành “0 violations” hay build pass giả**. Sửa cấu hình đúng.
+Maven plugins/Archiver can fail parsing invalid values. **Do not turn a timestamp parse error into "0 violations" or a false passing build.** Fix the configuration properly.
 
-### 4.4. SOURCE_DATE_EPOCH và nguồn timestamp
+### 4.4. `SOURCE_DATE_EPOCH` and Timestamp Origins
 
-Dự án Reproducible Builds đề xuất biến môi trường `SOURCE_DATE_EPOCH`, một số nguyên giây Unix UTC gắn với source. Nếu hệ thống CI có mốc ổn định, có thể ánh xạ:
+The Reproducible Builds project proposes the `SOURCE_DATE_EPOCH` environment variable, an integer number of Unix UTC seconds tied to the source. If CI has a stable value, it can map:
 
 ```xml
 <properties>
@@ -172,32 +172,32 @@ Dự án Reproducible Builds đề xuất biến môi trường `SOURCE_DATE_EPO
 </properties>
 ```
 
-**Điều kiện:** CI phải thiết lập biến này trước khi Maven chạy. Nếu biến vắng mặt hoặc giá trị không phải số nguyên hợp lệ, kết quả phụ thuộc interpolation/plugin và có thể lỗi.
+**Condition:** CI must set this variable before Maven runs. If the variable is absent or not a valid integer, behavior depends on interpolation/plugin and may error.
 
-Cách dễ thử nhất trong bài là dùng **timestamp cố định trực tiếp trong POM**. Khi đưa vào production, chọn mốc source commit/release có thể tái lập, không tự lấy `date +%s` của **mỗi build**.
+The easiest approach for this lesson is a **fixed timestamp directly in the POM**. In production, pick a reproducible source commit/release timestamp rather than running `date +%s` on **every build**.
 
-Một số phiên bản Maven Archiver có cơ chế fallback từ `SOURCE_DATE_EPOCH` khi property chưa được cấu hình. Đó là **hành vi theo phiên bản archiver**, không lý do để bỏ kiểm tra effective property và plugin version của dự án.
+Some versions of Maven Archiver fall back to `SOURCE_DATE_EPOCH` when the property is unconfigured. That is **archiver-version-dependent behavior**, not a reason to skip checking the project's effective property and plugin versions.
 
-## 5. Maven core và plugin version: cấu hình theo môi trường
+## 5. Maven Core and Plugin Versions: Environment-Specific Configuration
 
-**Maven core không phải thành phần duy nhất quyết định reproducible archive.** Nhiều bước đóng gói diễn ra trong Maven plugins. Theo hướng dẫn chính thức Maven, một project trên Maven 3.9.x có thể bật bằng `project.build.outputTimestamp` và dùng những plugin versions đã hỗ trợ.
+**Maven core is not the only component governing reproducible archives.** Much packaging occurs inside Maven plugins. Per official Maven docs, a project on Maven 3.9.x can enable this via `project.build.outputTimestamp` and supporting plugin versions.
 
-Cần lưu ý một thay đổi theo thời gian:
+Note a change over time:
 
-- **Maven 3.9.x:** nên khai báo property tường minh trong POM/parent để rõ mục đích và không phụ thuộc mặc định.
-- **Maven 3.10.0 trở lên:** Maven Super POM cung cấp default `project.build.outputTimestamp`, nên chế độ reproducible-build được bật mặc định ở core.
-- **Maven 4.0.0-beta-5 trở lên** cũng có mặc định tương ứng theo hướng dẫn Maven.
-- **Dù core bật mặc định, plugin lỗi thời hoặc nội dung được sinh không ổn định vẫn làm artifact khác bytes.**
+- **Maven 3.9.x:** declare the property explicitly in the POM/parent to make intent clear and avoid relying on defaults.
+- **Maven 3.10.0 and newer:** Maven Super POM provides a default `project.build.outputTimestamp`, enabling reproducible-build mode by default in core.
+- **Maven 4.0.0-beta-5 and newer** also have corresponding defaults per Maven guidance.
+- **Even with core defaults enabled, outdated plugins or non-deterministic generated content will still cause artifact bytes to differ.**
 
-Nói cách khác: **“Maven mới” không đồng nghĩa “mọi artifact luôn tái lập được”**. Maven JAR Plugin, Source Plugin, WAR Plugin, Shade Plugin, Assembly Plugin, Spring Boot Maven Plugin hoặc custom packaging plugins phải được xét riêng theo versions/cấu hình.
+In other words: **"newer Maven" does not equal "every artifact is always reproducible".** Maven JAR Plugin, Source Plugin, WAR Plugin, Shade Plugin, Assembly Plugin, Spring Boot Maven Plugin, or custom packaging plugins must each be verified for version and configuration.
 
-Trong ví dụ dưới đây, ghim **maven-jar-plugin:3.4.2**, một bản hỗ trợ tham số `outputTimestamp` (feature xuất hiện từ JAR Plugin 3.2.0).
+In the example below, we pin **maven-jar-plugin:3.4.2**, a version supporting the `outputTimestamp` parameter (feature introduced in JAR Plugin 3.2.0).
 
-## 6. Ví dụ runnable: dự án Java 17 tạo JAR có timestamp cố định
+## 6. Runnable Example: Java 17 Project Producing a Fixed-Timestamp JAR
 
-Bài thực hành tự chứa đầy đủ POM, Java source, resource, JUnit tests và một công cụ Java kiểm tra entry timestamps.
+Self-contained lab with complete POM, Java source, resource, JUnit tests, and a Java utility to inspect entry timestamps.
 
-### 6.1. Cây thư mục
+### 6.1. Directory Tree
 
 ```text
 repro-archive-lab/
@@ -213,14 +213,14 @@ repro-archive-lab/
 │   └── test/
 │       └── java/dev/course/
 │           └── GreetingTest.java
-└── target/                 (Maven tạo sau build)
+└── target/                 (created by Maven after build)
 ```
 
-Điều kiện: JDK **17+**, Maven 3.9.x hoặc Maven mới hơn, khả năng tải plugins/JUnit từ repository (nếu local cache chưa có).
+Requirements: JDK **17+**, Maven 3.9.x or newer, ability to download plugins/JUnit from a repository (if not already in the local cache).
 
-### 6.2. pom.xml hoàn chỉnh
+### 6.2. Complete `pom.xml`
 
-Tạo `repro-archive-lab/pom.xml`:
+Create `repro-archive-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -281,17 +281,17 @@ Tạo `repro-archive-lab/pom.xml`:
 </project>
 ```
 
-**Vì sao POM này phù hợp?**
+**Why is this POM suitable?**
 
-- `project.build.outputTimestamp` được khai báo rõ ràng và cố định.
-- Maven JAR Plugin 3.4.2 mặc định đọc `${project.build.outputTimestamp}` cho tham số `outputTimestamp`. **Không cần một execution custom để “bật” lại goal jar**: lifecycle của `packaging=jar` đã gọi `jar:jar`.
-- Compiler ghim Java release 17, Resources Plugin 3.3.1 và Surefire/JAR Plugin có versions rõ.
-- `project.build.sourceEncoding=UTF-8` tránh lệch decoding với các resource/source Unicode.
-- JUnit Jupiter chỉ ở `test` scope; main app không có dependency runtime ngoài JDK.
-- POM không tạo executable fat JAR và chưa đặt `Main-Class`; chạy bằng `java -cp target/classes`.
-- Có **3 unit tests** để xác nhận logic, độc lập với phép đo reproducibility.
+- `project.build.outputTimestamp` is explicitly declared and fixed.
+- Maven JAR Plugin 3.4.2 reads `${project.build.outputTimestamp}` by default for the `outputTimestamp` parameter. **No custom execution is needed to "re-enable" the `jar` goal**: the `packaging=jar` lifecycle already invokes `jar:jar`.
+- Compiler pins Java release 17; Resources Plugin 3.3.1 and Surefire/JAR Plugin have explicit versions.
+- `project.build.sourceEncoding=UTF-8` prevents decoding mismatches on Unicode resources/sources.
+- JUnit Jupiter is in `test` scope only; the main app has no runtime dependencies beyond the JDK.
+- The POM does not create an executable fat JAR and does not set `Main-Class`; run via `java -cp target/classes`.
+- There are **3 unit tests** to verify logic, independent of reproducibility measurements.
 
-Nếu muốn viết tường minh rằng JAR plugin dùng property, đoạn **tùy chọn** sau nằm trong thẻ plugin `maven-jar-plugin`:
+If you want to make explicit that JAR plugin uses the property, the following **optional** block goes inside the existing `maven-jar-plugin` `<plugin>` element:
 
 ```xml
 <configuration>
@@ -299,11 +299,11 @@ Nếu muốn viết tường minh rằng JAR plugin dùng property, đoạn **t�
 </configuration>
 ```
 
-Với plugin 3.4.2, cấu hình này có cùng ý đồ với mặc định. **Không nhân đôi `maven-jar-plugin` thành hai thẻ riêng trong `<plugins>`** chỉ để thêm `configuration`; hãy bổ sung vào thẻ plugin đã tồn tại.
+In plugin 3.4.2, this configuration expresses the same intent as the default. **Do not duplicate `maven-jar-plugin` as two separate tags inside `<plugins>`** just to add `<configuration>`; add it to the existing plugin element.
 
-### 6.3. Greeting.java
+### 6.3. `Greeting.java`
 
-Tạo `src/main/java/dev/course/Greeting.java`:
+Create `src/main/java/dev/course/Greeting.java`:
 
 ```java
 package dev.course;
@@ -322,11 +322,11 @@ public final class Greeting {
 }
 ```
 
-Lớp này không đọc clock, process environment, filesystem hoặc random state. Cùng input cho cùng output, một thuận lợi khi minh họa build reproducibility.
+This class does not read clocks, process environment, filesystem, or random state. Identical inputs produce identical outputs, which is helpful when demonstrating build reproducibility.
 
-### 6.4. App.java
+### 6.4. `App.java`
 
-Tạo `src/main/java/dev/course/App.java`:
+Create `src/main/java/dev/course/App.java`:
 
 ```java
 package dev.course;
@@ -341,15 +341,15 @@ public final class App {
 }
 ```
 
-Dòng stdout **chính xác**:
+**Exact** stdout line:
 
 ```text
 APP: Xin chào, Maven!
 ```
 
-### 6.5. ArchiveInspector.java — xem thời gian của entries
+### 6.5. `ArchiveInspector.java` — Viewing Entry Timestamps
 
-Tạo `src/main/java/dev/course/ArchiveInspector.java`:
+Create `src/main/java/dev/course/ArchiveInspector.java`:
 
 ```java
 package dev.course;
@@ -392,31 +392,31 @@ public final class ArchiveInspector {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `java.util.zip.ZipFile` đọc **entries bên trong archive** mà không thực thi code trong JAR.
-- `ZipEntry.getLastModifiedTime()` trả về metadata modification time của từng entry dưới dạng `FileTime`.
-- `getName()` chỉ tên entry; `getLastModifiedTime()` **không phải mtime của file JAR bao ngoài**.
-- Code chỉ in ba entries quan trọng theo thứ tự tên để không gây noise.
-- Timestamp được JVM giải mã từ ZIP metadata; cách hiển thị bằng một số chương trình bên ngoài có thể sử dụng vùng giờ/local formatting khác. Vì thế **hash của artifact mới là tiêu chí byte-for-byte**.
+- `java.util.zip.ZipFile` reads **entries inside the archive** without executing code in the JAR.
+- `ZipEntry.getLastModifiedTime()` returns each entry's metadata modification time as a `FileTime`.
+- `getName()` is only the entry name; `getLastModifiedTime()` is **not the mtime of the outer JAR file**.
+- The code prints only three key entries sorted by name to avoid noise.
+- Timestamps are decoded by the JVM from ZIP metadata; display formatting in external tools may use local timezones/formatting. Therefore, **the artifact hash remains the byte-for-byte criterion**.
 
-Không nói chương trình này “kiểm chứng toàn bộ archive reproducible” chỉ vì ba dòng timestamp giống nhau; nó là **công cụ chẩn đoán metadata**, còn các bytes khác phải so sánh riêng.
+Do not claim this program "verifies the entire archive is reproducible" simply because three timestamp lines match; it is a **metadata diagnostic tool**, while all other bytes must be compared separately.
 
-### 6.6. banner.txt
+### 6.6. `banner.txt`
 
-Tạo `src/main/resources/banner.txt` chứa đúng nội dung sau và kết thúc bằng một newline:
+Create `src/main/resources/banner.txt` containing exactly the following content, ending with a newline:
 
 ```text
 Maven reproducible archive lab
 ```
 
-Resource bình thường này được Maven Resources Plugin copy vào `target/classes/banner.txt`, rồi đóng vào JAR.
+This normal resource is copied by Maven Resources Plugin into `target/classes/banner.txt`, then packaged into the JAR.
 
-**Không bật resource filtering dùng ngày hiện tại** trong ví dụ; nếu thêm `build.timestamp=...` sinh từ system clock, hash có thể khác dù ZIP entry times đã ổn định.
+**Do not enable resource filtering using the current date** in this example; adding `build.timestamp=...` generated from the system clock can cause hashes to differ even with fixed ZIP entry times.
 
-### 6.7. GreetingTest.java
+### 6.7. `GreetingTest.java`
 
-Tạo `src/test/java/dev/course/GreetingTest.java`:
+Create `src/test/java/dev/course/GreetingTest.java`:
 
 ```java
 package dev.course;
@@ -447,11 +447,11 @@ class GreetingTest {
 }
 ```
 
-Có **3 JUnit Jupiter tests**: chuẩn hóa whitespace, từ chối chuỗi blank, từ chối null. Chúng không viết files hoặc sinh dữ liệu random nên ít thêm biến số ngoài ý muốn cho lab.
+There are **3 JUnit Jupiter tests**: trimming whitespace, rejecting blank strings, and rejecting null. They do not write files or generate random data, minimizing extra variables in the lab.
 
-## 7. Build lần đầu: xác nhận chức năng và ZIP entries
+## 7. First Build: Verifying Functionality and ZIP Entries
 
-Đứng ở thư mục `repro-archive-lab`, chạy:
+From the `repro-archive-lab` directory, run:
 
 ```bash
 mvn -version
@@ -459,63 +459,63 @@ mvn -B -ntp clean verify
 java -cp target/classes dev.course.App
 ```
 
-Khi JDK/Maven/dependencies hợp lệ, Maven compile Java 17, chạy 3 tests, tạo JAR và báo build success.
+With a valid JDK/Maven/dependencies, Maven compiles Java 17, runs 3 tests, builds the JAR, and reports build success.
 
-Mốc log rút gọn:
+Abbreviated log milestone:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Đây là dấu hiệu trong output Maven, **không phải bản chép nguyên văn** của log.
+These are markers in the Maven output, **not a verbatim transcript** of the log.
 
-Stdout của ứng dụng:
+Application stdout:
 
 ```text
 APP: Xin chào, Maven!
 ```
 
-JAR được tạo tại:
+The JAR is created at:
 
 ```text
 target/repro-archive-lab-1.0.0.jar
 ```
 
-Kiểm tra các entry names:
+Inspect entry names:
 
 ```bash
 jar tf target/repro-archive-lab-1.0.0.jar
 ```
 
-Trong danh sách cần thấy `META-INF/MANIFEST.MF`, `dev/course/Greeting.class`, `dev/course/App.class`, `dev/course/ArchiveInspector.class`, `banner.txt` cùng Maven metadata có thể được sinh thêm.
+In the list you should see `META-INF/MANIFEST.MF`, `dev/course/Greeting.class`, `dev/course/App.class`, `dev/course/ArchiveInspector.class`, `banner.txt`, along with Maven metadata that may be generated.
 
-**Chú ý:** `jar tf` chỉ liệt kê entry names, **không phải** công cụ so sánh entry timestamps. Dùng `jar tvf` hoặc `ArchiveInspector` để kiểm tra thời gian:
+**Note:** `jar tf` only lists entry names; it is **not** a tool to compare entry timestamps. Use `jar tvf` or `ArchiveInspector` to inspect times:
 
 ```bash
 jar tvf target/repro-archive-lab-1.0.0.jar
 java -cp target/classes dev.course.ArchiveInspector target/repro-archive-lab-1.0.0.jar
 ```
 
-Ba entry được inspector in theo thứ tự tên:
+Three entries printed by the inspector sorted by name:
 
 ```text
-META-INF/MANIFEST.MF => <timestamp hiển thị bởi JVM>
-banner.txt => <timestamp hiển thị bởi JVM>
-dev/course/App.class => <timestamp hiển thị bởi JVM>
+META-INF/MANIFEST.MF => <timestamp displayed by JVM>
+banner.txt => <timestamp displayed by JVM>
+dev/course/App.class => <timestamp displayed by JVM>
 ```
 
-Các chuỗi `<timestamp hiển thị bởi JVM>` **là chú thích**, không phải stdout literal của chương trình. Người học phải quan sát output thật và xem các timestamps có ổn định qua hai build.
+The `<timestamp displayed by JVM>` strings **are annotations**, not literal program stdout. Observe the real output and verify whether timestamps stay stable across two builds.
 
-**Đừng nhầm time zone:** `jar tvf` có thể format giá trị ngày giờ theo time zone local. Một entry có cùng instant chuẩn hóa vẫn hiển thị khác giữa hai máy khi xem bằng công cụ khác nhau. Hash mới xác nhận bytes archive.
+**Do not confuse timezones:** `jar tvf` may format date-time values in the local timezone. An entry with the same normalized instant can still display differently across two machines using different tools. Hashes confirm archive bytes.
 
-## 8. Build hai lần: kiểm tra SHA-256 và byte-for-byte
+## 8. Building Twice: Checking SHA-256 and Byte-for-Byte
 
-Đây là phép thử quan trọng nhất.
+This is the most important test.
 
-### 8.1. Trên Bash/zsh (Linux/macOS)
+### 8.1. On Bash/zsh (Linux/macOS)
 
-Từ `repro-archive-lab`:
+From `repro-archive-lab`:
 
 ```bash
 mvn -B -ntp clean package
@@ -529,25 +529,25 @@ sha256sum ../reference.jar target/repro-archive-lab-1.0.0.jar
 cmp ../reference.jar target/repro-archive-lab-1.0.0.jar
 ```
 
-Cách diễn giải:
+Interpretation:
 
-- Lần build đầu tạo JAR rồi copy ra ngoài `target/` để `clean` không xóa.
-- `sleep 3` chỉ làm hai lần build cách nhau về wall-clock time, không ảnh hưởng `outputTimestamp` cố định.
-- Lần thứ hai `clean package` tạo JAR mới.
-- `sha256sum` liệt kê hai hash. **Nếu cả hai giống nhau**, hai artifacts có cùng hash.
-- `cmp` không in gì khi hai files giống nhau và trả exit code 0; nếu khác, nó báo vị trí/khác biệt và trả non-zero.
+- The first build creates the JAR and copies it outside `target/` so `clean` does not delete it.
+- `sleep 3` merely spaces the two builds in wall-clock time without affecting the fixed `outputTimestamp`.
+- The second `clean package` builds a fresh JAR.
+- `sha256sum` lists both hashes. **If both match**, the two artifacts share the same hash.
+- `cmp` prints nothing when the files match and returns exit code 0; if they differ, it reports the offset/difference and returns non-zero.
 
-**Bash/macOS lưu ý:** một số macOS cài `shasum -a 256` thay vì `sha256sum`. Khi đó dùng:
+**Bash/macOS note:** some macOS systems have `shasum -a 256` instead of `sha256sum`. In that case use:
 
 ```bash
 shasum -a 256 ../reference.jar target/repro-archive-lab-1.0.0.jar
 ```
 
-Không in ra một hash “dự kiến cố định” trong tài liệu: SHA-256 thực tế phụ thuộc bytes của plugins, bytecode, versions và file contents, phải tính từ artifact vừa build.
+No "fixed expected hash" is printed in this doc: actual SHA-256 depends on bytes of plugins, bytecode, versions, and file contents, and must be computed from the built artifact.
 
-### 8.2. Trên Windows PowerShell
+### 8.2. On Windows PowerShell
 
-Chạy từ `repro-archive-lab`:
+Run from `repro-archive-lab`:
 
 ```powershell
 mvn -B -ntp clean package
@@ -560,7 +560,7 @@ Get-FileHash ..\reference.jar -Algorithm SHA256
 Get-FileHash target\repro-archive-lab-1.0.0.jar -Algorithm SHA256
 ```
 
-Hai `Hash` trong PowerShell nên giống nhau nếu artifacts tái lập trên môi trường hiện tại. Để so bytes chính xác qua .NET:
+Both `Hash` values in PowerShell should match if the artifacts are reproducible in the current environment. To compare exact bytes via .NET:
 
 ```powershell
 $first = [System.IO.File]::ReadAllBytes((Resolve-Path ..\reference.jar))
@@ -568,106 +568,106 @@ $second = [System.IO.File]::ReadAllBytes((Resolve-Path target\repro-archive-lab-
 [System.Linq.Enumerable]::SequenceEqual[byte]($first, $second)
 ```
 
-Kỳ vọng in `True` khi các files có cùng bytes. Với JAR khổng lồ, cách đọc cả files vào RAM này không tối ưu; SHA-256 đủ hữu ích cho lab, hoặc dùng công cụ diff stream-based phù hợp.
+Expected to print `True` when the files have identical bytes. For huge JARs, reading entire files into RAM is suboptimal; SHA-256 is sufficient for the lab, or use a stream-based diff tool.
 
-### 8.3. Tại sao cần clean?
+### 8.3. Why Is `clean` Needed?
 
-Nếu chỉ gọi `mvn package` nhiều lần, JAR plugin hoặc các plugins khác có thể **bỏ qua tạo lại artifact** khi input không đổi. Hai hash giống nhau khi plugin không thật sự chạy lại **không chứng minh timestamp được chuẩn hóa**. Chạy `mvn clean package` khiến `target/` được xóa trước lần build mới, tạo phép thử đáng tin hơn.
+If you only invoke `mvn package` repeatedly, the JAR plugin or other plugins may **skip recreating the artifact** when inputs are unchanged. Matching hashes when the plugin did not actually re-run **do not prove timestamps are normalized**. Running `mvn clean package` deletes `target/` before each new build, creating a more reliable test.
 
-Tuy vậy, **clean không tự xóa cache Maven local repository**. Cùng máy có thể dùng cùng dependencies và toolchain. Để kiểm tra độc lập mạnh hơn, chạy trên workspace/container/runner riêng được quản lý rõ.
+Still, **`clean` does not clear the Maven local repository cache**. The same machine may use the same dependencies and toolchain. For a stronger independent check, run in separate, explicitly managed workspaces/containers/runners.
 
-## 9. Thử nghiệm thay outputTimestamp có chủ đích
+## 9. Intentionally Testing `outputTimestamp` Changes
 
-Giữ nguyên source, nhưng override property trên Maven CLI để thay chính **archive entry timestamp**.
+Keep the source identical, but override the property on the Maven CLI to alter only the **archive entry timestamp**.
 
-### 9.1. Thực hiện từ POM gốc với mốc A
+### 9.1. Running from the Original POM with Timestamp A
 
 ```bash
 mvn -B -ntp clean package "-Dproject.build.outputTimestamp=2025-01-01T00:00:00Z"
 ```
 
-Lưu kết quả lại ở vị trí ngoài `target/`:
+Save the result outside `target/`:
 
 ```bash
 cp target/repro-archive-lab-1.0.0.jar ../timestamp-A.jar
 ```
 
-### 9.2. Build với mốc B
+### 9.2. Building with Timestamp B
 
 ```bash
 mvn -B -ntp clean package "-Dproject.build.outputTimestamp=2025-01-02T00:00:00Z"
 ```
 
-Lưu:
+Save:
 
 ```bash
 cp target/repro-archive-lab-1.0.0.jar ../timestamp-B.jar
 sha256sum ../timestamp-A.jar ../timestamp-B.jar
 ```
 
-Nếu không có phần build nào khác ghi đè timestamp policy, **hai ZIP archives thường khác bytes** do timestamps bên trong thay đổi; kiểm tra bằng `jar tvf` hoặc `ArchiveInspector`.
+Unless another build step overrides the timestamp policy, **the two ZIP archives typically differ in bytes** because internal timestamps changed; inspect using `jar tvf` or `ArchiveInspector`.
 
-Không thể cam kết chính xác hash hoặc rằng mọi entry luôn có timestamp mới ở mọi plugin/format. Mục tiêu thí nghiệm là làm rõ **một input timestamp có thể ảnh hưởng bytes dù code giống nhau**.
+We cannot promise exact hashes or that every entry always gets a new timestamp in every plugin/format. The experiment's goal is to make clear **how a timestamp input affects bytes even when code is identical**.
 
-### 9.3. Build lại với mốc A
+### 9.3. Rebuilding with Timestamp A
 
 ```bash
 mvn -B -ntp clean package "-Dproject.build.outputTimestamp=2025-01-01T00:00:00Z"
 sha256sum ../timestamp-A.jar target/repro-archive-lab-1.0.0.jar
 ```
 
-Kỳ vọng hash quay về giá trị của mốc A khi build còn lại deterministic. **Cần cùng một JDK/compiler/plugin/config**; nếu môi trường khác hoặc source đã sửa, không suy luận lỗi thuộc timestamp.
+The hash is expected to return to Timestamp A's value when the rest of the build is deterministic. **The same JDK/compiler/plugin/config is required**; if the environment changed or source was edited, do not attribute failures to the timestamp.
 
-Bên Windows, PowerShell sử dụng cùng argument string `"-Dproject.build.outputTimestamp=..."` nhưng thay `cp` bằng `Copy-Item` và `sha256sum` bằng `Get-FileHash` như mục trước.
+On Windows, PowerShell uses the same argument string `"-Dproject.build.outputTimestamp=..."`, replacing `cp` with `Copy-Item` and `sha256sum` with `Get-FileHash` as shown earlier.
 
-## 10. ZIP metadata: chi tiết mà timestamp property xử lý
+## 10. ZIP Metadata: Details Handled by the Timestamp Property
 
-Một ZIP entry có thể có:
+A ZIP entry can contain:
 
-- Tên entry, ví dụ `dev/course/App.class`.
-- Dữ liệu nội dung đã nén.
-- Compression method và compressed/uncompressed size.
-- CRC của dữ liệu entry.
-- Thời gian sửa đổi theo ZIP header.
-- Extra fields (có thể chứa metadata thời gian mở rộng).
+- Entry name, e.g., `dev/course/App.class`.
+- Compressed payload data.
+- Compression method and compressed/uncompressed size.
+- CRC of the entry data.
+- Modification time in the ZIP header.
+- Extra fields (which may hold extended time metadata).
 - External attributes/mode, permission bits.
-- Thứ tự entries trong central directory.
-- Các trường và metadata riêng của tool đóng gói.
+- Entry ordering in the central directory.
+- Fields and metadata specific to the packaging tool.
 
-**`project.build.outputTimestamp` chủ yếu nhắm vào timestamp archive entries được plugin hỗ trợ**. Nó không có nghĩa mọi field ZIP đều sẽ giống nhau giữa các tools khác versions.
+**`project.build.outputTimestamp` mainly targets archive entry timestamps for supporting plugins**. It does not mean every ZIP field will match across tools of different versions.
 
-### 10.1. Giới hạn định dạng ZIP
+### 10.1. ZIP Format Limitations
 
-ZIP truyền thống có các trường thời gian kiểu MS-DOS; chúng có giới hạn về khoảng thời gian và **độ chính xác thường tới 2 giây**, không phải milliseconds chính xác. Một số implementations dùng ZIP extra fields với timestamps mở rộng.
+Classic ZIP uses MS-DOS-style time fields; these have range limits and **resolution typically of 2 seconds**, not exact milliseconds. Some implementations use ZIP extra fields with extended timestamps.
 
-Hệ quả:
+Consequences:
 
-- Tránh chọn timestamp quá xa ngoài khoảng thời gian hợp lệ của format/plugin.
-- Nếu cần so kết quả giữa các chương trình ZIP khác nhau, xem cả fields mở rộng, timezone interpretation và entry ordering.
-- Một giá trị ISO 8601 có giây lẻ có thể được biểu diễn/làm tròn khác giữa các công cụ; khi hướng dẫn cơ bản, chọn mốc UTC rõ ràng có giây chẵn như `2025-01-01T00:00:00Z`.
-- Đừng kết luận byte-level reproducibility chỉ dựa vào date string hiển thị trong Explorer/unzip listing.
+- Avoid choosing timestamps too far outside valid format/plugin bounds.
+- When comparing output across different ZIP programs, inspect extended fields, timezone interpretation, and entry ordering.
+- An ISO 8601 value with odd seconds may be represented/rounded differently across tools; in basic guides, pick a clear UTC timestamp with even seconds such as `2025-01-01T00:00:00Z`.
+- Do not conclude byte-level reproducibility based solely on date strings shown in File Explorer/`unzip` listings.
 
-### 10.2. Directories cũng là ZIP entries
+### 10.2. Directories Are Also ZIP Entries
 
-Một JAR có thể chứa entries cho thư mục như `META-INF/` và `dev/course/`. Nếu plugin chỉ cố định timestamps cho files nhưng không chuẩn hóa directory entries, JAR vẫn có nguy cơ khác checksum.
+A JAR can contain entries for directories such as `META-INF/` and `dev/course/`. If a plugin only fixes timestamps for files without normalizing directory entries, the JAR still risks checksum differences.
 
-Maven Archiver và những plugins có chế độ reproducible được thiết kế để xử lý archive metadata có liên quan; nhưng khi dùng **custom ZIP tasks hoặc plugins cũ**, cần kiểm tra cả entries directories, manifest và plugin-generated files.
+Maven Archiver and plugins with reproducible modes are designed to handle relevant archive metadata; however, when using **custom ZIP tasks or older plugins**, check directory entries, manifests, and plugin-generated files as well.
 
-### 10.3. Vì sao chênh lệch vài giây có thể thay checksum?
+### 10.3. Why Can a Few Seconds' Difference Change the Checksum?
 
-Một trong các ZIP headers có thể lưu timestamp encoded trong bit fields. Chỉ một byte thay đổi sẽ làm SHA-256 của toàn archive khác, dù CRC và payload contents của từng entry vẫn giống nhau.
+ZIP headers store encoded timestamps in bit fields. Even a single byte change alters the SHA-256 of the whole archive, even though each entry's CRC and payload contents remain identical.
 
-Đây là khác biệt giữa:
+This is the difference between:
 
-- **Same program behavior** (console output giống).
-- **Same class bytecode** (có thể giống).
-- **Same full JAR bytes** (đòi archive metadata và contents đều giống).
+- **Same program behavior** (same console output).
+- **Same class bytecode** (potentially identical).
+- **Same full JAR bytes** (requires both archive metadata and contents to match).
 
-Để release có thể xác minh độc lập, phải quan tâm **mức thứ ba**.
+For independently verifiable releases, you must care about **the third level**.
 
-## 11. Manifest, pom.properties và metadata do plugin sinh
+## 11. Manifest, `pom.properties`, and Plugin-Generated Metadata
 
-JAR thường có:
+A JAR typically contains:
 
 ```text
 META-INF/
@@ -680,88 +680,88 @@ dev/course/ArchiveInspector.class
 banner.txt
 ```
 
-Các thành phần có hai lớp thời gian:
+These components have two time layers:
 
-1. **ZIP entry timestamp** của chính `META-INF/MANIFEST.MF` hoặc `pom.properties`.
-2. **Nội dung text/bytes** của manifest hoặc generated metadata.
+1. **ZIP entry timestamp** of `META-INF/MANIFEST.MF` or `pom.properties` itself.
+2. **Text/byte content** of the manifest or generated metadata.
 
-`outputTimestamp` có thể giúp ổn định lớp thứ nhất. Nó **không tự xóa các trường** như `Build-Time: 2026-...`, timestamp generated resource, hoặc thông tin compiler/vendor trong manifest nếu plugin khác chèn vào **nội dung**.
+`outputTimestamp` helps stabilize the first layer. It **does not automatically strip fields** such as `Build-Time: 2026-...`, timestamps in generated resources, or compiler/vendor info in the manifest if another plugin injects them into the **contents**.
 
-### 11.1. Xem manifest
+### 11.1. Inspecting the Manifest
 
 ```bash
 unzip -p target/repro-archive-lab-1.0.0.jar META-INF/MANIFEST.MF
 ```
 
-Nếu hệ thống không có `unzip`, có thể dùng JDK:
+If `unzip` is unavailable, you can use the JDK:
 
 ```bash
 jar xf target/repro-archive-lab-1.0.0.jar META-INF/MANIFEST.MF
 ```
 
-Lệnh `jar xf` giải nén ra working directory hiện tại, có **side effect tạo file META-INF/MANIFEST.MF**. Chỉ chạy trong thư mục lab/trống thích hợp để không ghi đè tệp ngoài ý muốn. Khi chỉ muốn đọc trong CI, ưu tiên tool ZIP read-only hoặc Java JarFile API.
+The `jar xf` command extracts into the current working directory, having the **side effect of creating `META-INF/MANIFEST.MF`**. Only run this in an appropriate/empty lab directory so you do not overwrite files unintentionally. When only reading in CI, prefer a read-only ZIP tool or the Java `JarFile` API.
 
-### 11.2. Manifest fields có thể khác giữa JDK versions
+### 11.2. Manifest Fields Can Differ Across JDK Versions
 
-Một số phiên bản Maven Archiver có thể ghi các trường như `Build-Jdk-Spec` hoặc `Created-By`. Nếu build với JDK 17 và JDK 21, nội dung manifest hoặc bytecode `.class` có thể khác, dù `maven.compiler.release` được đặt là 17.
+Some versions of Maven Archiver write fields such as `Build-Jdk-Spec` or `Created-By`. If built with JDK 17 vs. JDK 21, manifest contents or `.class` bytecode may differ, even when `maven.compiler.release` is set to 17.
 
-**`--release 17` không có nghĩa JDK 21 tạo ra đúng cùng bytes như JDK 17.** Flag này giới hạn API/language target, không cam kết byte-for-byte across compiler versions.
+**`--release 17` does not mean JDK 21 produces the exact same bytes as JDK 17.** That flag limits API/language targets, not promising byte-for-byte identity across compiler versions.
 
-Cách kiểm tra: in `mvn -version` và `java -version` ở cả hai môi trường, so manifest contents và class bytes trước khi quy mọi chênh lệch cho ZIP timestamps.
+How to check: print `mvn -version` and `java -version` in both environments, and compare manifest contents and class bytes before blaming every discrepancy on ZIP timestamps.
 
-### 11.3. Maven metadata không phải build timestamp
+### 11.3. Maven Metadata Is Not a Build Timestamp
 
-Maven repository `maven-metadata.xml` là metadata của repository versioning/snapshots. Nó không đồng nhất với `META-INF/MANIFEST.MF` trong JAR và không tự được cố định chỉ bởi `project.build.outputTimestamp`.
+A Maven repository's `maven-metadata.xml` is repository versioning/snapshot metadata. It is distinct from `META-INF/MANIFEST.MF` inside the JAR and is not fixed merely by `project.build.outputTimestamp`.
 
-Nếu repo xuất bản timestamped snapshots, **timestamp/build number trong repository filename/metadata** có thể thay đổi theo lần deploy dù bên trong JAR được đóng gói reproducibly. Phân biệt:
+If a repo publishes timestamped snapshots, the **timestamp/build number in the repository filename/metadata** can change per deploy even if the inside of the JAR is packaged reproducibly. Distinguish:
 
-- **Artifact payload bytes** (JAR ZIP).
+- **Artifact payload bytes** (the JAR ZIP).
 - **Repository object key/filename/version metadata**.
-- **Thời điểm server nhận upload**.
-- **Filesystem mtime của downloaded file**.
+- **Server upload reception time**.
+- **Filesystem mtime of the downloaded file**.
 
-Một release artifact reproducible không đòi repository server phải ghi cùng upload time ở mọi lần thử.
+A reproducible release artifact does not require the repository server to record the same upload time on every attempt.
 
-## 12. Những nguồn không tái lập mà outputTimestamp không sửa
+## 12. Non-Reproducible Sources That `outputTimestamp` Does Not Fix
 
-Một số nguyên nhân rất phổ biến:
+Common causes:
 
-| Nguồn thay đổi | Ví dụ | Cách kiểm tra/giảm thiểu |
+| Source of Variance | Example | How to Check/Mitigate |
 | --- | --- | --- |
-| **Nội dung generated code** | Tạo class có `Instant.now()` mỗi build | Thay bằng stable version/SCM revision |
-| **Resource filtering** | `build.time=${maven.build.timestamp}` | Bỏ thời gian hiện tại; dùng source date ổn định |
-| **JDK/compiler khác** | JDK 17 vs JDK 21, vendor/version khác | Ghim JDK/toolchain, so class/manifest |
-| **Maven plugin version khác** | Jar 3.x vs bản cũ | Ghim versions, audit buildplan |
-| **Dependency range/SNAPSHOT** | Thư viện được cập nhật giữa builds | Dùng fixed released versions; quản lý checksum |
-| **OS newline** | CRLF trên Windows vs LF trên Unix | Cấu hình encoding/line endings, .gitattributes |
-| **Locale/timezone** | Generator format ngày theo locale mặc định | Dùng UTC/Locale.ROOT khi sinh nội dung |
-| **Filesystem paths** | Embed `/home/user/project` vào generated source | Dùng relative paths hoặc bỏ absolute path |
-| **Username/hostname** | Manifest `Built-By: alice` | Loại bỏ hoặc chuẩn hóa field |
-| **Random IDs** | Sinh UUID trong source/resources | Dùng stable, deterministic identifiers |
-| **Archive entry ordering** | Iteration HashMap/Set nondeterministic | Plugin chuẩn hóa ordering hoặc sort inputs |
-| **Permissions/external attrs** | ZIP entry mode khác trên Windows/Linux | Dùng plugin hỗ trợ metadata ổn định |
-| **Nén/ZIP implementation** | Khác compression library/level | Ghim plugin+archiver implementations |
-| **Generated source timestamps** | Annotation processor ghi giờ hiện tại | Cấu hình processor hoặc patch generator |
-| **SCM checkout semantics** | Dirty working tree/untracked files khác nhau | Build từ clean commit/tag với exclusions |
-| **Multi-module outputs** | Module A bị build từ cache khác nội dung | Build reactor đồng nhất, version đồng bộ |
-| **Profile/environment** | `-Pprod` vs `-Pdev` | Ghim profiles, CLI args, env |
-| **Secrets injection** | Copy token/key vào resources | Không đóng secrets vào binary; dùng runtime secret store |
-| **Native binaries** | JNI/graal/native compiler sinh metadata | Kiểm tra riêng toolchain native |
-| **Source/javadoc artifacts** | Sources JAR vẫn dùng timestamp hiện tại | Upgrade source/javadoc/assembly plugins hỗ trợ outputTimestamp |
+| **Generated code content** | Generating a class with `Instant.now()` each build | Replace with stable version/SCM revision |
+| **Resource filtering** | `build.time=${maven.build.timestamp}` | Remove current time; use stable source date |
+| **Different JDK/compiler** | JDK 17 vs. JDK 21, different vendor/version | Pin JDK/toolchain, compare classes/manifest |
+| **Different Maven plugin version** | Jar 3.x vs. older version | Pin versions, audit buildplan |
+| **Dependency range/SNAPSHOT** | Library updated between builds | Use fixed released versions; manage checksums |
+| **OS newlines** | CRLF on Windows vs. LF on Unix | Configure encoding/line endings, `.gitattributes` |
+| **Locale/timezone** | Generator formats dates in default locale | Use UTC/`Locale.ROOT` when generating content |
+| **Filesystem paths** | Embedding `/home/user/project` in generated source | Use relative paths or omit absolute paths |
+| **Username/hostname** | Manifest `Built-By: alice` | Remove or normalize field |
+| **Random IDs** | Generating UUIDs in source/resources | Use stable, deterministic identifiers |
+| **Archive entry ordering** | Nondeterministic HashMap/Set iteration | Plugin normalizes ordering or sort inputs |
+| **Permissions/external attrs** | ZIP entry mode differs on Windows/Linux | Use plugins supporting stable metadata |
+| **Compression/ZIP implementation** | Different compression library/level | Pin plugin+archiver implementations |
+| **Generated source timestamps** | Annotation processor writes current time | Configure processor or patch generator |
+| **SCM checkout semantics** | Dirty working tree/different untracked files | Build from clean commit/tag with exclusions |
+| **Multi-module outputs** | Module A built from cache with different content | Build reactor consistently, aligned versions |
+| **Profiles/environment** | `-Pprod` vs. `-Pdev` | Pin profiles, CLI args, env |
+| **Secrets injection** | Copying tokens/keys into resources | Do not package secrets into binaries; use runtime secret stores |
+| **Native binaries** | JNI/Graal/native compiler emits metadata | Inspect native toolchain separately |
+| **Source/javadoc artifacts** | Sources JAR still uses current timestamp | Upgrade source/javadoc/assembly plugins supporting `outputTimestamp` |
 
-Điểm quan trọng: **cùng source theo tên commit chưa đủ nếu build dependencies/plugin binaries được resolve khác nhau**. Một dependency version range hoặc SNAPSHOT có thể thay đổi nội dung mà POM vẫn không đổi.
+Key point: **having the same source by commit name is not enough if build dependencies/plugin binaries resolve differently**. A dependency version range or SNAPSHOT can alter contents even while the POM stays unchanged.
 
-Theo hướng dẫn Maven, chạy `artifact:check-buildplan` để rà build plugins với danh sách vấn đề reproducibility đã biết. Đây là một bước audit, **không chứng minh artifact bytes giống**.
+Per Maven guidance, run `artifact:check-buildplan` to scan build plugins against known reproducibility issues. This is an audit step, **not proof that artifact bytes match**.
 
-## 13. Source JAR, Javadoc JAR, WAR, EAR, Shade và Spring Boot
+## 13. Source JAR, Javadoc JAR, WAR, EAR, Shade, and Spring Boot
 
-Bài lab tạo **ordinary JAR**, nhưng trong dự án thật còn có nhiều archive types.
+The lab builds an **ordinary JAR**, while real projects have many archive types.
 
 ### 13.1. Source JAR
 
-Maven Source Plugin hỗ trợ tham số `outputTimestamp` và lấy mặc định từ `project.build.outputTimestamp` trong những versions phù hợp. Khi project attach `-sources.jar`, nó cũng là ZIP archive và cần timestamp entries ổn định.
+Maven Source Plugin supports the `outputTimestamp` parameter and defaults to `project.build.outputTimestamp` in compatible versions. When a project attaches `-sources.jar`, it is also a ZIP archive requiring stable entry timestamps.
 
-Snippet plugin (đặt trong `<build><plugins>`, đây **không phải POM độc lập**):
+Plugin snippet (place inside `<build><plugins>`; this is **not a standalone POM**):
 
 ```xml
 <plugin>
@@ -780,117 +780,117 @@ Snippet plugin (đặt trong `<build><plugins>`, đây **không phải POM độ
 </plugin>
 ```
 
-Kiểm tra riêng hashes của `target/repro-archive-lab-1.0.0-sources.jar` nếu thêm snippet. **Một main JAR tái lập được không chứng minh sources JAR cũng tái lập**.
+Separately verify hashes of `target/repro-archive-lab-1.0.0-sources.jar` if adding this snippet. **A reproducible main JAR does not prove the sources JAR is also reproducible.**
 
 ### 13.2. Javadoc JAR
 
-Javadoc tools có thể tạo HTML với metadata/format phụ thuộc JDK và các option. Packaging Javadoc JAR vẫn cần chuẩn hóa archive timestamps, đồng thời **nội dung HTML phải deterministic**. Ghim JDK và Maven Javadoc Plugin versions, kiểm tra các option liên quan timestamp trong toolchain thực dùng.
+Javadoc tools can generate HTML with metadata/formatting dependent on the JDK and options. Packaging a Javadoc JAR still requires normalizing archive timestamps, and **HTML content must be deterministic**. Pin JDK and Maven Javadoc Plugin versions, and check timestamp-related options in the actual toolchain used.
 
-### 13.3. WAR, EAR, Assembly ZIP và shaded/fat JAR
+### 13.3. WAR, EAR, Assembly ZIP, and Shaded/Fat JARs
 
-Các plugins này có thể đóng nhiều files, phụ thuộc third-party archives và tạo resource/manifest/index đặc biệt. Cần xác định:
-- Plugin version hỗ trợ reproducible output.
-- Nó dùng `project.build.outputTimestamp` trực tiếp hay qua cấu hình riêng.
-- Thứ tự entries có ổn định không.
-- Có nhúng thông tin build time hoặc filesystem metadata hay không.
-- Có unpack/repack dependencies với timestamps riêng không.
-- Main archive và các attached artifacts có khớp giữa hai builds không.
+These plugins package many files, depend on third-party archives, and create special resources/manifests/indexes. Verify:
+- The plugin version supports reproducible output.
+- Whether it uses `project.build.outputTimestamp` directly or via its own configuration.
+- Whether entry ordering is stable.
+- Whether it embeds build time or filesystem metadata.
+- Whether it unpacks/repacks dependencies with their own timestamps.
+- Whether both the main archive and attached artifacts match across two builds.
 
-**Đừng áp dụng một cách máy móc Maven JAR Plugin config sang Spring Boot `repackage` hoặc Shade Plugin rồi mặc định chắc chắn hiệu quả**. Mỗi plugin có parameters/version policy riêng; xem tài liệu plugin tương ứng.
+**Do not mechanically copy Maven JAR Plugin config to Spring Boot `repackage` or Shade Plugin and assume it works.** Each plugin has its own parameters/version policy; consult the corresponding plugin docs.
 
-### 13.4. Maven Release Plugin và timestamp
+### 13.4. Maven Release Plugin and Timestamps
 
-Theo hướng dẫn Reproducible Builds chính thức, Maven Release Plugin bản hỗ trợ từ **3.0.0-M1** có thể **tự cập nhật `project.build.outputTimestamp` trong release commit** cùng lúc chuyển version.
+Per the official Reproducible Builds guide, Maven Release Plugin starting from **3.0.0-M1** can **automatically update `project.build.outputTimestamp` in the release commit** at the same time it bumps versions.
 
-Vì vậy có một chiến lược:
-- SNAPSHOT build dùng timestamp theo policy của nhánh/source.
-- Khi chuẩn bị release, release plugin cập nhật một timestamp ổn định vào POM của commit được tag.
-- Bên kiểm chứng checkout **chính tag** và dùng timestamp trong POM, không lấy thời điểm rebuild thực tế.
+This enables a strategy:
+- SNAPSHOT builds use timestamps per branch/source policy.
+- When preparing a release, the release plugin updates a stable timestamp into the POM of the tagged commit.
+- Verifiers check out **that exact tag** and use the timestamp in the POM, rather than the actual rebuild time.
 
-Đây là cơ chế **chốt mốc cố định tại release source**, không phải cập nhật timestamp liên tục mỗi lần CI chạy. Nếu dùng release tooling tùy chỉnh, phải thiết kế phần cập nhật property tương đương hoặc dùng mốc source commit ổn định.
+This is a mechanism for **locking a fixed milestone in release source**, not continually updating the timestamp on every CI run. If using custom release tooling, design an equivalent property update or use a stable source commit timestamp.
 
-## 14. Dùng Maven Artifact Plugin để so sánh artifacts
+## 14. Using Maven Artifact Plugin to Compare Artifacts
 
-Kiểm tra SHA-256 thủ công hữu ích, nhưng Maven cũng có goal dành riêng cho reproducible builds.
+Manual SHA-256 checks are useful, and Maven also has goals dedicated to reproducible builds.
 
-### 14.1. Kiểm tra plugin buildplan
+### 14.1. Checking the Plugin Buildplan
 
 ```bash
 mvn org.apache.maven.plugins:maven-artifact-plugin:3.7.0:check-buildplan
 ```
 
-Goal này phân tích buildplan để phát hiện plugins/versions có vấn đề reproducible builds đã biết. Nó là **static check của cấu hình build**, không phải phép so sánh hai file JAR vừa build.
+This goal analyzes the buildplan to detect plugins/versions with known reproducible build issues. It is a **static check of the build configuration**, not a comparison of two newly built JAR files.
 
-### 14.2. So artifact hiện tại với bản đã install
+### 14.2. Comparing the Current Artifact Against an Installed Copy
 
-Từ dự án lab:
+From the lab project:
 
 ```bash
 mvn -B -ntp clean install
 mvn -B -ntp clean verify org.apache.maven.plugins:maven-artifact-plugin:3.7.0:compare
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `clean install` tạo artifact và cài vào local repository làm reference.
-2. Lần thứ hai `clean verify` build output mới từ cùng source.
-3. `artifact:compare` so output với reference đã install (hoặc repository tham chiếu theo cấu hình), tạo summary/diagnostics.
+1. `clean install` builds the artifact and installs it into the local repository as a reference.
+2. The second `clean verify` builds fresh output from the same source.
+3. `artifact:compare` compares the output against the installed reference (or configured reference repository), producing a summary/diagnostics.
 
-**Lưu ý:** so với một artifact đã cài trong cùng local repository là phép thử **tại chỗ**, chưa phải independent rebuild bởi một bên thứ ba. Maven Artifact Plugin có parameters như `referenceRepo` hoặc `-Dreference.repo=...` để so với repository tham chiếu phù hợp.
+**Note:** comparing against an artifact installed in the same local repository is a **local** check, not an independent rebuild by a third party. Maven Artifact Plugin has parameters such as `referenceRepo` or `-Dreference.repo=...` to compare against an appropriate reference repository.
 
-Có thể chạy:
+You may run:
 
 ```bash
 mvn -B -ntp clean verify org.apache.maven.plugins:maven-artifact-plugin:3.7.0:compare -Dreference.repo=central
 ```
 
-chỉ khi **GAV đó thực sự tồn tại trên Central**; project lab `dev.course:repro-archive-lab:1.0.0` không được publish nên sẽ không tìm được reference. Đừng dùng Central làm reference cho artifact chưa hề được upload.
+only when **that GAV actually exists on Central**; the lab project `dev.course:repro-archive-lab:1.0.0` is unpublished, so no reference will be found. Do not use Central as a reference for artifacts that have never been uploaded.
 
-### 14.3. Khi checksum không khớp
+### 14.3. When Checksums Do Not Match
 
-Các bước điều tra có hệ thống:
+Systematic investigation steps:
 
-1. Kiểm tra file reference và file hiện tại có **cùng GAV và đúng bytes phiên bản**.
-2. Chạy `mvn -version`/`java -version`, so JDK/Maven/plugins, OS và profiles.
-3. Dùng `jar tf` để so entry names/order.
-4. Dùng `jar tvf` hoặc `ArchiveInspector` để xem entry timestamps.
-5. So `META-INF/MANIFEST.MF` và `pom.properties`.
-6. Extract hai JAR vào **hai thư mục trống riêng**, so các entry payload contents và file lists.
-7. Nếu còn khác, dùng `diffoscope` hay công cụ binary/archive diff tương đương để tìm byte-level differences.
-8. Xác định **plugin/generator nào tạo file khác**; sửa tại nguồn, rồi chạy lại hai fresh builds.
+1. Verify the reference file and current file have the **same GAV and exact version bytes**.
+2. Run `mvn -version`/`java -version`, and compare JDK/Maven/plugins, OS, and profiles.
+3. Use `jar tf` to compare entry names/order.
+4. Use `jar tvf` or `ArchiveInspector` to inspect entry timestamps.
+5. Compare `META-INF/MANIFEST.MF` and `pom.properties`.
+6. Extract both JARs into **two separate empty directories**, and compare entry payload contents and file lists.
+7. If differences remain, use `diffoscope` or an equivalent binary/archive diff tool to find byte-level differences.
+8. Identify **which plugin/generator created the differing file**; fix at the source, then rerun two fresh builds.
 
-Ví dụ với diffoscope đã cài:
+Example with `diffoscope` installed:
 
 ```bash
 diffoscope ../reference.jar target/repro-archive-lab-1.0.0.jar
 ```
 
-Công cụ này không phải Maven plugin bắt buộc; nó chỉ giúp xem sự khác biệt. Không cần install diffoscope để hoàn thành ví dụ SHA-256 cơ bản.
+This tool is not a required Maven plugin; it just helps inspect differences. Installing `diffoscope` is not required to complete the basic SHA-256 example.
 
-## 15. So sánh metadata thời gian và nội dung thực
+## 15. Comparing Time Metadata and Actual Contents
 
-Để tránh suy luận sai, xem một số tình huống:
+To avoid flawed inferences, review several scenarios:
 
-| Tình huống | ZIP entry timestamp | File payload content | SHA-256 JAR |
+| Scenario | ZIP Entry Timestamp | File Payload Content | JAR SHA-256 |
 | --- | --- | --- | --- |
-| Cùng source, cùng outputTimestamp, cùng toolchain | Dự kiến giống | Dự kiến giống | **Có thể giống**, cần đo |
-| Cùng source, khác outputTimestamp | Có thể khác | Có thể giống | Thường khác |
-| Cùng outputTimestamp, generated resource dùng `Instant.now()` | Có thể giống | Khác | Khác |
-| Cùng outputTimestamp, JDK compiler major khác | Có thể giống | Bytecode/manifest có thể khác | Có thể khác |
-| Cùng ZIP bytes, file JAR trên filesystem có mtime khác | Giống | Giống | **Giống** |
-| Same file size và filenames, timestamps khác | Khác | Có thể giống | Khác |
-| Hai JAR cùng SHA-256 nhưng `ls -l` cho mtime khác | Giống | Giống | Giống |
+| Same source, same `outputTimestamp`, same toolchain | Expected equal | Expected equal | **Likely equal**, must measure |
+| Same source, different `outputTimestamp` | May differ | May match | Usually differs |
+| Same `outputTimestamp`, generated resource uses `Instant.now()` | May match | Differs | Differs |
+| Same `outputTimestamp`, different compiler JDK major | May match | Bytecode/manifest may differ | May differ |
+| Same ZIP bytes, outer JAR file has different filesystem mtime | Equal | Equal | **Equal** |
+| Same file size and filenames, different timestamps | Differs | May match | Differs |
+| Two JARs with same SHA-256 yet `ls -l` shows different mtime | Equal | Equal | Equal |
 
-**Không dùng file size hay Maven `BUILD SUCCESS` thay cho SHA-256/byte comparison.** Ngay cả khi timestamps hiển thị giống, differences ở manifest, file order hoặc class bytes vẫn có thể làm checksum khác.
+**Do not use file size or Maven `BUILD SUCCESS` in place of SHA-256/byte comparison.** Even when displayed timestamps match, differences in manifest, file order, or class bytes will still cause checksums to differ.
 
-## 16. CI/CD: kiểm tra reproducibility một cách có bằng chứng
+## 16. CI/CD: Verifying Reproducibility with Evidence
 
-Một CI gate đơn giản có thể build hai lần cùng checkout và so hash, nhưng phải bảo đảm **cả hai lần thực sự tạo artifacts mới**.
+A simple CI gate can build twice from the same checkout and compare hashes, provided **both runs actually produce fresh artifacts**.
 
-Luồng đề xuất:
+Proposed flow:
 
 ```text
-checkout commit/tag cố định
+checkout fixed commit/tag
           |
           +-- verify JDK, Maven, plugins, sources, dependencies
           |
@@ -907,7 +907,7 @@ checkout commit/tag cố định
           +-- mismatch -> inspect archive metadata and contents
 ```
 
-Ví dụ Bash dùng trên một CI runner (học thuật, chạy trong repo dự án này):
+Bash example on a CI runner (educational, running in this project's repo):
 
 ```bash
 set -eu
@@ -921,148 +921,148 @@ cmp ../ci-reference.jar target/repro-archive-lab-1.0.0.jar
 sha256sum ../ci-reference.jar target/repro-archive-lab-1.0.0.jar
 ```
 
-Như vậy, nếu bytes khác, `cmp` trả non-zero, `set -e` khiến shell step thất bại. Đừng thêm `|| true` để che mismatch khi yêu cầu kiểm tra bắt buộc.
+Thus, if bytes differ, `cmp` returns non-zero and `set -e` fails the shell step. Do not add `|| true` to mask a mismatch when mandatory verification is required.
 
-### 16.1. Kịch bản mạnh hơn: hai environments độc lập
+### 16.1. Stronger Scenario: Two Independent Environments
 
-Để chứng minh external reproducibility:
+To prove external reproducibility:
 
-- Checkout cùng source commit/tag vào **hai thư mục/workspaces riêng**.
-- Dùng Maven Wrapper hoặc version Maven được kiểm soát, JDK toolchain được kiểm soát.
-- Dùng dependency versions cố định, tránh mutable SNAPSHOT và version ranges.
-- Có thể dùng isolated Maven local repos để giảm nguy cơ artifact cũ.
-- Thiết lập locale/timezone/line endings theo policy và ghi lại environment info.
-- Build trên runners/containers độc lập.
-- So hashes của **tất cả các deliverable artifacts** (JAR, sources JAR, WAR, attached artifacts), không chỉ một file.
-- Phân tích mismatches và cập nhật policy/tooling.
+- Check out the same source commit/tag into **two separate directories/workspaces**.
+- Use Maven Wrapper or a controlled Maven version, and a controlled JDK toolchain.
+- Use fixed dependency versions, avoiding mutable SNAPSHOTs and version ranges.
+- Consider isolated Maven local repos to reduce risk from stale artifacts.
+- Set locale/timezone/line endings per policy and record environment info.
+- Build on independent runners/containers.
+- Compare hashes of **all deliverable artifacts** (JAR, sources JAR, WAR, attached artifacts), not just one file.
+- Analyze mismatches and update policy/tooling.
 
-**Một container không mặc nhiên biến build thành reproducible**. Container còn phụ thuộc image digest, build tools, downloaded dependencies và input files. Ghim image theo digest và cung cấp artifact checksums/provenance giúp giảm bất định.
+**A container does not automatically make a build reproducible.** Containers still depend on image digests, build tools, downloaded dependencies, and input files. Pinning images by digest and providing artifact checksums/provenance helps reduce uncertainty.
 
-### 16.2. Không dùng wall-clock timestamp làm mốc release
+### 16.2. Do Not Use a Wall-Clock Timestamp as the Release Baseline
 
-Một chiến lược tệ:
+A bad strategy:
 
 ```xml
 <project.build.outputTimestamp>${maven.build.timestamp}</project.build.outputTimestamp>
 ```
 
-nếu `maven.build.timestamp` được tính từ **thời điểm chạy Maven mới**. Cùng source mà timestamp mới mỗi lần build sẽ phá mục tiêu.
+when `maven.build.timestamp` is computed from **each new Maven execution time**. Having the same source produce a new timestamp on every build defeats the goal.
 
-Chiến lược tốt hơn:
-- Giá trị cố định trong tagged release POM.
-- Commit timestamp ổn định từ SCM (đúng commit đang build), được chuẩn hóa UTC.
-- `SOURCE_DATE_EPOCH` do CI cấp từ source/release metadata ổn định.
-- Có cơ chế release chính thức cập nhật POM timestamp **một lần khi chốt source**, không mỗi lần rebuild.
+Better strategies:
+- A fixed value in the tagged release POM.
+- A stable commit timestamp from SCM (of the exact commit being built), normalized to UTC.
+- `SOURCE_DATE_EPOCH` supplied by CI from stable source/release metadata.
+- An official release mechanism that updates the POM timestamp **once when cutting source**, not on every rebuild.
 
-## 17. Câu hỏi thường gặp
+## 17. Frequently Asked Questions
 
-**Q1. Có phải outputTimestamp đổi thời gian file JAR trong File Explorer?**
+**Q1. Does `outputTimestamp` change the JAR file's timestamp in File Explorer?**
 
-Không. Nó chủ yếu điều khiển timestamps của ZIP entries mà packaging plugin hỗ trợ. Filesystem mtime của JAR bao ngoài có thể là thời gian lần build cuối.
+No. It primarily controls timestamps of ZIP entries handled by supporting packaging plugins. The outer JAR's filesystem mtime can still reflect the last build time.
 
-**Q2. Cùng outputTimestamp là chắc chắn SHA-256 giống nhau?**
+**Q2. Does the same `outputTimestamp` guarantee identical SHA-256?**
 
-Không. File contents, manifest, plugin versions, JDK, paths, locale, source archive và entry ordering đều có thể khác.
+No. File contents, manifest, plugin versions, JDK, paths, locale, source archive, and entry ordering can all still differ.
 
-**Q3. Tại sao `jar tf` không cho thấy timestamp?**
+**Q3. Why doesn't `jar tf` show timestamps?**
 
-Vì `jar tf` liệt kê tên files/entries. Dùng `jar tvf`, `ArchiveInspector` hoặc ZIP inspector phù hợp để xem metadata thời gian.
+Because `jar tf` lists file/entry names. Use `jar tvf`, `ArchiveInspector`, or an appropriate ZIP inspector to view time metadata.
 
-**Q4. Tại sao cần mốc UTC?**
+**Q4. Why is a UTC reference needed?**
 
-Vì tránh diễn giải offset nhập nhằng. Các công cụ có thể hiển thị local timezone dù cùng instant, nên so bytes/hashes vẫn quan trọng hơn hình thức ngày giờ.
+To avoid ambiguous offset interpretations. Tools may display local timezones for the same instant, so comparing bytes/hashes remains more reliable than date formatting.
 
-**Q5. ISO 8601 và Unix epoch seconds có thể thay thế nhau không?**
+**Q5. Are ISO 8601 and Unix epoch seconds interchangeable?**
 
-Có, nếu đại diện cùng instant và plugin version hỗ trợ. Ví dụ `2025-01-01T00:00:00Z` bằng `1735689600` giây. Không dùng milliseconds.
+Yes, if representing the same instant and supported by the plugin version. For example, `2025-01-01T00:00:00Z` equals `1735689600` seconds. Do not use milliseconds.
 
-**Q6. Nếu dùng Maven 3.10.0 còn cần khai báo property trong POM?**
+**Q6. With Maven 3.10.0, is declaring the property in the POM still needed?**
 
-Core 3.10.0 cung cấp default reproducible outputTimestamp; vẫn có thể khai báo tường minh nếu muốn **mốc cố định theo source/release** hoặc để tương thích với môi trường Maven 3.9.x. Kiểm tra effective POM và plugin versions.
+Core 3.10.0 supplies a default reproducible `outputTimestamp`; declaring it explicitly is still helpful if you want a **fixed timestamp tied to source/release** or compatibility with Maven 3.9.x environments. Check effective POM and plugin versions.
 
-**Q7. Có phải Maven Jar Plugin 3.4.2 đã hỗ trợ outputTimestamp?**
+**Q7. Does Maven JAR Plugin 3.4.2 already support `outputTimestamp`?**
 
-Có. Tham số `outputTimestamp` được JAR Plugin hỗ trợ từ 3.2.0, mặc định sử dụng `${project.build.outputTimestamp}`.
+Yes. The `outputTimestamp` parameter has been supported since JAR Plugin 3.2.0 and defaults to `${project.build.outputTimestamp}`.
 
-**Q8. Vì sao build cùng source trên Windows và Linux khác?**
+**Q8. Why do builds of the same source differ on Windows and Linux?**
 
-Nguồn khác thường là line endings, paths, file permissions, toolchain/environment. Timestamp cố định không thay thế việc chuẩn hóa các yếu tố này.
+Common causes are line endings, paths, file permissions, and toolchain/environment. Fixed timestamps do not replace normalizing these factors.
 
-**Q9. Có cần xóa ~/.m2/repository trước mỗi lần kiểm thử không?**
+**Q9. Do I need to delete `~/.m2/repository` before every test?**
 
-Không nhất thiết, và không nên làm mù. Trước hết chạy `clean` để rebuild output; khi nghi cache/dependency mismatch, dùng isolated local repo có kiểm soát.
+Not necessarily, and never blindly. First run `clean` to rebuild outputs; when suspecting cache/dependency mismatches, use a controlled isolated local repo.
 
-**Q10. Tại sao archive entry date giống mà JAR bytes vẫn khác?**
+**Q10. Why can archive entry dates match while JAR bytes still differ?**
 
-Vì nhiều trường khác ngoài date: manifest content, bytecode, ordering, compressed data, generated resources, file attrs.
+Because many fields exist beyond dates: manifest content, bytecode, ordering, compressed data, generated resources, file attributes.
 
-**Q11. Filetime do Java Inspector in có luôn trùng chuỗi ISO trong POM không?**
+**Q11. Does the `FileTime` printed by the Java Inspector always match the ISO string in the POM?**
 
-Không nên khẳng định tuyệt đối trên mọi ZIP encoder/JVM/timezone toolchain. Nó cho biết metadata được Java giải mã; hash check mới xác nhận bit-for-bit output.
+Do not assert this universally across every ZIP encoder/JVM/timezone toolchain. It shows the metadata decoded by Java; a hash check confirms bit-for-bit output.
 
-**Q12. Nếu release Maven có timestamp tự động thì có tái lập được không?**
+**Q12. If a Maven release has an automatic timestamp, can it still be reproducible?**
 
-Nếu timestamp được chốt vào **release tag POM** một lần, rebuild từ đúng tag có thể dùng lại mốc đó. Nếu timestamp thay theo **mỗi lần Maven chạy**, thì không đạt mục tiêu.
+If the timestamp is locked into the **release tag POM** once, rebuilds from that exact tag can reuse that timestamp. If the timestamp changes on **every Maven run**, it does not meet the goal.
 
-## 18. Bài tập
+## 18. Exercises
 
-1. Vẽ sơ đồ ba lớp thời gian: source/output filesystem mtime, ZIP entry timestamp, text timestamp trong manifest/resource.
-2. Tạo POM/Java source/resource/tests đầy đủ trong bài, chạy `mvn clean verify`.
-3. Chạy `java -cp target/classes dev.course.App` và xác nhận stdout chính xác.
-4. Xem nội dung `META-INF/MANIFEST.MF` và `banner.txt`; giải thích ZIP metadata khác file contents.
-5. Dùng `jar tf` và `jar tvf`; chỉ ra vì sao hai lệnh thể hiện thông tin khác nhau.
-6. Chạy `ArchiveInspector`, ghi lại timestamps của ba ZIP entries.
-7. Rebuild bằng `mvn clean package` sau vài giây; so SHA-256 và bytes với JAR đã copy.
-8. Dùng epoch seconds `1735689600` thay ISO; vì sao cùng instant được mô tả?
-9. Override timestamp thành `2025-01-02T00:00:00Z`; quan sát entry timestamps và SHA-256.
-10. Override quay lại `2025-01-01T00:00:00Z`; so với reference A.
-11. Vì sao `mvn package` lần thứ hai không `clean` có thể gây false confidence khi JAR Plugin skip rebuild?
-12. Đổi nguồn `Greeting.java` để in thông báo khác nhưng giữ timestamp; checksum có còn giống không?
-13. Nếu một resource chứa `Instant.now()` được sinh lúc build, timestamp property có tự sửa bytes đó không?
-14. JDK 17 và JDK 21 cùng `--release 17` có chắc tạo bytecode/manifest giống nhau không?
-15. Vì sao source JAR và Javadoc JAR cần kiểm tra reproducibility riêng?
-16. Dùng Maven Artifact Plugin `check-buildplan` và giải thích nó kiểm tra gì, không kiểm tra gì.
-17. Dùng `artifact:compare` với reference đã install; vì sao đây chưa phải independent rebuild?
-18. Viết một CI step với `cmp` fail build khi artifacts khác nhau.
-19. Tại sao metadata timestamps của repository snapshot khác metadata bên trong JAR?
-20. Khi Maven 3.10+ mặc định đặt outputTimestamp, những nguyên nhân nào vẫn có thể làm artifacts không tái lập?
+1. Draw a diagram of the three time layers: source/output filesystem mtime, ZIP entry timestamp, text timestamp in manifest/resources.
+2. Create the complete POM/Java source/resource/tests from the lesson and run `mvn clean verify`.
+3. Run `java -cp target/classes dev.course.App` and verify exact stdout.
+4. Inspect `META-INF/MANIFEST.MF` and `banner.txt`; explain how ZIP metadata differs from file contents.
+5. Run `jar tf` and `jar tvf`; show why the two commands display different information.
+6. Run `ArchiveInspector` and record the timestamps of the three ZIP entries.
+7. Rebuild with `mvn clean package` after a few seconds; compare SHA-256 and bytes against the copied JAR.
+8. Use epoch seconds `1735689600` instead of ISO; why is the same instant represented?
+9. Override the timestamp to `2025-01-02T00:00:00Z`; observe entry timestamps and SHA-256.
+10. Override back to `2025-01-01T00:00:00Z`; compare against reference A.
+11. Why can a second `mvn package` without `clean` give false confidence when JAR Plugin skips rebuilding?
+12. Change `Greeting.java` to print a different message while keeping the timestamp; does the checksum stay the same?
+13. If a resource containing `Instant.now()` is generated at build time, does the timestamp property automatically fix those bytes?
+14. Are JDK 17 and JDK 21 with `--release 17` guaranteed to produce identical bytecode/manifests?
+15. Why must source JARs and Javadoc JARs be checked separately for reproducibility?
+16. Run Maven Artifact Plugin `check-buildplan` and explain what it checks and what it does not check.
+17. Run `artifact:compare` against an installed reference; why is this not yet an independent rebuild?
+18. Write a CI step with `cmp` that fails the build when artifacts differ.
+19. Why do repository snapshot metadata timestamps differ from metadata inside the JAR?
+20. When Maven 3.10+ sets `outputTimestamp` by default, what causes can still make artifacts non-reproducible?
 
-## 19. Checklist trước khi tuyên bố archive reproducible
+## 19. Checklist Before Declaring an Archive Reproducible
 
-- [ ] Source commit/tag xác định rõ và working tree sạch.
-- [ ] `project.build.outputTimestamp` là ISO offset-time hoặc epoch **giây** ổn định.
-- [ ] Giá trị timestamp không lấy `Instant.now()` tại mỗi build.
-- [ ] Maven version và JDK/toolchain được kiểm soát.
-- [ ] Maven build plugins ghim versions; JAR Plugin đủ mới hỗ trợ outputTimestamp.
-- [ ] Resource/source encoding và line endings được chuẩn hóa.
-- [ ] Không nhúng username, local paths, random IDs hoặc dynamic build time vào bytecode/resources/manifest.
-- [ ] Không dùng dependency version ranges/mutable snapshots không kiểm soát.
-- [ ] JAR entries gồm files/directories/manifest có timestamps ổn định.
-- [ ] Đã dùng `mvn clean package` thực sự build mới **hai lần**.
-- [ ] SHA-256 hai artifacts đã tính; kiểm tra bytes khi cần.
-- [ ] Không đánh đồng filesystem mtime với archive entry timestamps.
-- [ ] Đã xem ZIP entry names/order và payload nếu checksum không khớp.
-- [ ] Main JAR và attached artifacts (sources/javadoc/war/zip) đã được kiểm tra riêng.
-- [ ] Nếu muốn reproducibility độc lập, đã thử rebuild khác workspace/toolchain với policy rõ.
-- [ ] Kết quả compare, tool versions và artifact checksums được ghi nhận để audit.
+- [ ] Source commit/tag is clearly defined and the working tree is clean.
+- [ ] `project.build.outputTimestamp` is a stable ISO offset-time or epoch **seconds**.
+- [ ] The timestamp value does not invoke `Instant.now()` on every build.
+- [ ] Maven version and JDK/toolchain are controlled.
+- [ ] Maven build plugins pin versions; JAR Plugin is new enough to support `outputTimestamp`.
+- [ ] Resource/source encoding and line endings are normalized.
+- [ ] No username, local paths, random IDs, or dynamic build times are embedded in bytecode/resources/manifest.
+- [ ] No uncontrolled dependency version ranges/mutable snapshots are used.
+- [ ] JAR entries including files/directories/manifest have stable timestamps.
+- [ ] Used `mvn clean package` to genuinely rebuild **twice**.
+- [ ] SHA-256 of both artifacts computed; bytes compared when needed.
+- [ ] Filesystem mtime is not confused with archive entry timestamps.
+- [ ] Inspected ZIP entry names/order and payloads if checksums mismatched.
+- [ ] Main JAR and attached artifacts (`sources`/`javadoc`/war/zip) verified separately.
+- [ ] For independent reproducibility, tested rebuilding in a different workspace/toolchain with clear policy.
+- [ ] Comparison results, tool versions, and artifact checksums recorded for auditability.
 
-## 20. Tổng kết
+## 20. Summary
 
-**`project.build.outputTimestamp` là một input có thể cố định metadata thời gian của các file/directory entries trong archive do Maven plugins hỗ trợ tạo ra.** Nó không đổi trực tiếp thời gian file JAR được ghi ra ổ đĩa, không tự thay các chuỗi ngày giờ được nhúng trong manifest/resources và không đảm bảo mọi plugin/toolchain deterministic.
+**`project.build.outputTimestamp` is an input that fixes the time metadata of file/directory entries in archives created by supporting Maven plugins.** It does not directly alter the JAR file's disk write time, does not automatically rewrite date strings embedded in manifests/resources, and does not guarantee every plugin/toolchain is deterministic.
 
-Với Maven JAR Plugin 3.4.2, cấu hình:
+With Maven JAR Plugin 3.4.2, configuring:
 
 ```xml
 <project.build.outputTimestamp>2025-01-01T00:00:00Z</project.build.outputTimestamp>
 ```
 
-giúp bình ổn timestamps của ZIP entries trong JAR. Ví dụ Java 17 có **3 unit tests**, chương trình in **`APP: Xin chào, Maven!`**, một resource file và `ArchiveInspector` để xem thời gian archive entries. Build hai lần với `clean` và đối chiếu SHA-256/bytes mới là phép xác minh thực chất.
+stabilizes ZIP entry timestamps inside the JAR. The Java 17 example includes **3 unit tests**, a program printing **`APP: Xin chào, Maven!`**, a resource file, and `ArchiveInspector` to inspect archive entry times. Building twice with `clean` and comparing SHA-256/bytes provides real verification.
 
-Tư duy cần nhớ:
+Mindset to remember:
 
-> **Build reproducible = đầu vào/source/toolchain được kiểm soát + công cụ đóng gói tạo metadata ổn định + kiểm chứng artifacts giống từng byte.** Cố định outputTimestamp chỉ giải quyết một trong nhiều nguyên nhân gây sai khác.
+> **Reproducible build = controlled inputs/source/toolchain + packaging tools producing stable metadata + verifying byte-for-byte identical artifacts.** Fixing `outputTimestamp` solves just one of many causes of divergence.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
 - [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html)
 - [Apache Maven JAR Plugin — jar:jar parameters, outputTimestamp](https://maven.apache.org/plugins/maven-jar-plugin/jar-mojo.html)

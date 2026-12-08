@@ -1,178 +1,178 @@
-# Nguyên tắc đặc quyền tối thiểu và thu hẹp bề mặt tấn công
+# Principle of Least Privilege and Attack Surface Reduction
 
-## Vì sao cần giới hạn quyền và giảm bề mặt tấn công?
+## Why Limit Privileges and Reduce the Attack Surface?
 
-Một hệ thống máy tính thường có nhiều tài khoản người dùng, tiến trình, dịch vụ nền, cổng mạng, thư viện và giao diện quản trị. Mỗi thành phần cần một số quyền để hoàn thành công việc. Nếu mọi tài khoản và dịch vụ đều có quyền quản trị, hoặc máy chủ bật nhiều chức năng không sử dụng, một lỗi nhỏ cũng có thể tạo cơ hội cho kẻ tấn công chiếm quyền rộng hơn.
+A computer system typically has many user accounts, processes, background services, network ports, libraries, and administrative interfaces. Each component needs certain permissions to do its job. If every account and service holds administrative privileges, or if a server enables many unused features, even a minor bug can give an attacker an opportunity to seize broader control.
 
-**Nguyên tắc đặc quyền tối thiểu (Principle of Least Privilege – PoLP)** yêu cầu mỗi người dùng, tiến trình, dịch vụ hoặc thành phần chỉ được cấp những quyền cần thiết để thực hiện nhiệm vụ đã xác định, trong phạm vi và khoảng thời gian cần thiết. Khi nhiệm vụ thay đổi, quyền phải được rà soát và điều chỉnh.
+The **Principle of Least Privilege (PoLP)** requires that every user, process, service, or component be granted only the permissions necessary to perform its defined task, within the required scope and duration. When duties change, permissions must be reviewed and adjusted.
 
-**Thu hẹp bề mặt tấn công (Attack Surface Reduction – ASR)** là quá trình giảm số lượng và phạm vi các điểm mà kẻ tấn công có thể tiếp cận hoặc khai thác. Các biện pháp thường gồm tắt dịch vụ không cần, đóng cổng mạng không sử dụng, gỡ phần mềm thừa, giới hạn giao diện quản trị, giảm quyền truy cập và cấu hình ứng dụng an toàn.
+**Attack Surface Reduction (ASR)** is the process of reducing the number and scope of points that an attacker can reach or exploit. Typical measures include disabling unnecessary services, closing unused network ports, removing redundant software, restricting administrative interfaces, reducing access rights, and configuring applications securely.
 
-Hai nguyên tắc hỗ trợ lẫn nhau. Đặc quyền tối thiểu giới hạn thiệt hại khi một tài khoản hoặc tiến trình bị xâm nhập; thu hẹp bề mặt tấn công giảm số cơ hội để sự cố bắt đầu. Chúng là thành phần quan trọng của bảo vệ hệ thống, cùng với cập nhật phần mềm, phân vùng mạng, kiểm soát ứng dụng, giám sát và phản ứng sự cố.
+The two principles reinforce each other. Least privilege limits the damage when an account or process is compromised; attack surface reduction decreases the opportunities for an incident to start. Together they form key pillars of system protection, alongside software patching, network segmentation, application control, monitoring, and incident response.
 
-Trong phạm vi COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS, chủ đề này kết nối hệ điều hành, tiến trình, bộ nhớ, mạng, lưu trữ và ảo hóa. Hệ điều hành quyết định tiến trình được đọc/ghi tài nguyên nào; mạng quyết định dịch vụ nào có thể được tiếp cận; hypervisor và container tạo các ranh giới cách ly; còn quản trị cấu hình xác định thành phần nào được bật và ai có quyền thay đổi chúng.
+Within COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS, this topic connects operating systems, processes, memory, networking, storage, and virtualization. The OS determines which resources a process can read/write; networking determines which services are reachable; hypervisors and containers create isolation boundaries; and configuration management governs which components are enabled and who can change them.
 
-## Các khái niệm nền tảng
+## Foundational Concepts
 
-### Đặc quyền và quyền truy cập
+### Privileges and Permissions
 
-**Đặc quyền (privilege)** là khả năng thực hiện một hành động được bảo vệ, chẳng hạn thay đổi cấu hình hệ thống, nạp driver, quản lý tài khoản, đọc dữ liệu nhạy cảm hoặc mở cổng mạng đặc quyền.
+A **privilege** is the ability to perform a protected action, such as modifying system configuration, loading drivers, managing accounts, reading sensitive data, or binding privileged network ports.
 
-**Quyền truy cập (permission)** mô tả hành động cụ thể mà một chủ thể được phép thực hiện trên một đối tượng. Chủ thể (*subject*) có thể là người dùng, nhóm, tiến trình, dịch vụ hoặc workload. Đối tượng (*object*) có thể là tệp, thư mục, thiết bị, socket, khóa registry, cơ sở dữ liệu hoặc API.
+A **permission** describes a specific action that a subject is allowed to perform on an object. A *subject* can be a user, group, process, service, or workload. An *object* can be a file, directory, device, socket, registry key, database, or API.
 
-Ví dụ, một tiến trình web có thể cần quyền đọc tệp cấu hình, ghi vào thư mục dữ liệu và lắng nghe trên cổng dịch vụ. Nó thường không cần quyền cài phần mềm, thay đổi tài khoản người dùng, đọc khóa SSH của quản trị viên hay sửa cấu hình tường lửa.
+For example, a web process may need permission to read a configuration file, write to a data directory, and listen on a service port. It usually does not need permission to install software, modify user accounts, read administrator SSH keys, or alter firewall rules.
 
-Cần phân biệt quyền của tài khoản với quyền thực tế của tiến trình. Tiến trình có thể kế thừa nhóm, token, capability, quyền trên đối tượng hoặc thông tin xác thực từ môi trường khởi chạy. Vì vậy, kiểm tra tài khoản chạy dịch vụ là bước đầu; cần xem cả quyền hiệu lực mà tiến trình thực sự có.
+Account permissions must be distinguished from a process's effective permissions. A process can inherit groups, tokens, capabilities, object rights, or credentials from its launch environment. Therefore, checking the service account is only the first step; the effective privileges the process actually holds must also be examined.
 
-### Các mô hình kiểm soát truy cập
+### Access Control Models
 
-Hệ thống có thể dùng một hoặc kết hợp nhiều mô hình để quyết định chủ thể nào được thao tác trên đối tượng:
+Systems can use one or a combination of models to decide which subject can act on an object:
 
-- **DAC (Discretionary Access Control):** chủ sở hữu đối tượng hoặc chủ thể được ủy quyền có thể cấp quyền cho người khác. Quyền Unix truyền thống và ACL trên tệp thường có đặc điểm DAC.
-- **MAC (Mandatory Access Control):** hệ thống áp dụng chính sách tập trung dựa trên nhãn hoặc mức phân loại; người dùng không thể tự ý nới lỏng chính sách. SELinux là ví dụ về cơ chế thực thi chính sách kiểu MAC trên Linux.
-- **RBAC (Role-Based Access Control):** quyền được gắn với vai trò công việc; người dùng nhận quyền thông qua vai trò. Ví dụ, vai trò vận hành có thể xem log nhưng không được thay đổi cấu hình bảo mật.
-- **ABAC (Attribute-Based Access Control):** quyết định dựa trên thuộc tính của chủ thể, đối tượng, hành động và ngữ cảnh, chẳng hạn phòng ban, độ nhạy dữ liệu, thiết bị, thời gian hoặc vị trí truy cập.
+- **DAC (Discretionary Access Control):** the object owner or an authorized subject can grant permissions to others. Traditional Unix permissions and file ACLs typically exhibit DAC characteristics.
+- **MAC (Mandatory Access Control):** the system enforces a centralized policy based on labels or classification levels; users cannot arbitrarily relax the policy. SELinux is an example of a MAC-style policy enforcement mechanism on Linux.
+- **RBAC (Role-Based Access Control):** permissions are attached to job roles; users receive permissions via roles. For example, an operations role can view logs without being able to change security configurations.
+- **ABAC (Attribute-Based Access Control):** decisions are based on attributes of the subject, object, action, and context, such as department, data sensitivity, device, time, or access location.
 
-RBAC giúp quản lý quyền theo nhóm nhiệm vụ, còn ABAC hỗ trợ chính sách chi tiết theo ngữ cảnh. Dù dùng mô hình nào, vai trò và quy tắc vẫn cần được thiết kế theo nhu cầu thực tế, tránh cấp quyền rộng chỉ vì một người thuộc nhóm lớn.
+RBAC helps manage permissions by duty group, while ABAC supports fine-grained context-aware policies. Regardless of the model, roles and rules must still be designed around actual need, avoiding broad permissions merely because someone belongs to a large group.
 
-### Bề mặt tấn công (attack surface)
+### Attack Surface
 
-Bề mặt tấn công là tổng hợp các điểm vào, thành phần và đường tương tác mà qua đó một tác nhân có thể tác động đến hệ thống. Có thể chia thành một số nhóm:
+The attack surface is the sum of entry points, components, and interaction paths through which an actor can affect the system. It can be divided into several categories:
 
-| Nhóm bề mặt | Ví dụ | Rủi ro thường gặp |
+| Surface Category | Examples | Common Risks |
 |---|---|---|
-| Mạng | Cổng TCP/UDP, API công khai, dịch vụ từ xa, giao diện quản trị | Khai thác dịch vụ, dò mật khẩu, lỗi giao thức hoặc cấu hình |
-| Phần mềm | Hệ điều hành, thư viện, plugin, ứng dụng, driver | Lỗ hổng chưa vá, thành phần lỗi thời hoặc phụ thuộc không an toàn |
-| Danh tính và quyền | Tài khoản, khóa, token, mật khẩu, nhóm quản trị | Chiếm tài khoản, quyền thừa, thông tin xác thực bị lộ |
-| Dữ liệu và lưu trữ | Tệp cấu hình, backup, cơ sở dữ liệu, bucket, thiết bị gắn ngoài | Đọc/ghi trái phép, rò rỉ dữ liệu, sửa hoặc xóa dữ liệu |
-| Quản trị và vận hành | SSH/RDP, console hypervisor, CI/CD, công cụ quản lý | Chiếm quyền điều khiển, thay đổi cấu hình hoặc phát hành phần mềm |
-| Vật lý và firmware | Cổng USB, boot firmware, thiết bị ngoại vi, truy cập console | Khởi động từ thiết bị lạ, can thiệp phần cứng hoặc truy cập trực tiếp |
+| Network | TCP/UDP ports, public APIs, remote services, admin interfaces | Service exploitation, password guessing, protocol or configuration bugs |
+| Software | OS, libraries, plugins, applications, drivers | Unpatched vulnerabilities, outdated components, or insecure dependencies |
+| Identities and privileges | Accounts, keys, tokens, passwords, admin groups | Account takeover, excess privileges, exposed credentials |
+| Data and storage | Configuration files, backups, databases, buckets, external media | Unauthorized read/write, data leakage, data tampering or deletion |
+| Administration and operations | SSH/RDP, hypervisor console, CI/CD, management tools | Control takeover, unauthorized config changes or software releases |
+| Physical and firmware | USB ports, boot firmware, peripherals, console access | Booting from untrusted media, hardware tampering, or direct access |
 
-**Điểm vào (entry point)** là nơi dữ liệu hoặc yêu cầu đi vào hệ thống, ví dụ cổng HTTPS hoặc tệp được tải lên. **Đường tấn công (attack path)** là chuỗi bước có thể dẫn từ một điểm vào đến tài sản hoặc quyền có giá trị. Một API công khai có thể là điểm vào; nếu API chạy bằng tài khoản quản trị và có quyền đọc mọi tệp, một lỗi trong API có thể mở rộng thành chiếm quyền toàn máy.
+An **entry point** is where data or requests enter the system, such as an HTTPS port or an uploaded file. An **attack path** is a chain of steps that can lead from an entry point to a valuable asset or privilege. A public API may be an entry point; if that API runs under an administrative account and can read every file, a flaw in the API could escalate into full machine compromise.
 
-Bề mặt tấn công không chỉ là số cổng mạng. Một máy không mở cổng ra Internet vẫn có thể có bề mặt lớn qua tài khoản cục bộ, USB, tác vụ định kỳ, plugin, giao diện quản trị nội bộ hoặc phần mềm có quyền cao. Việc giảm số thành phần cũng cần đi cùng kiểm tra chức năng để không vô tình làm hỏng dịch vụ cần thiết.
+The attack surface is not merely the number of open network ports. A machine exposing no ports to the Internet can still have a large attack surface via local accounts, USB ports, scheduled tasks, plugins, internal admin interfaces, or over-privileged software. Reducing component counts must also be paired with functional testing so critical services are not accidentally broken.
 
-### Phân biệt lỗ hổng, vector tấn công và bề mặt tấn công
+### Distinguishing Vulnerability, Attack Vector, and Attack Surface
 
-- **Lỗ hổng (vulnerability):** điểm yếu trong thiết kế, mã, cấu hình hoặc vận hành có thể bị khai thác.
-- **Vector tấn công (attack vector):** phương thức hoặc con đường được dùng để tiếp cận và khai thác điểm yếu, chẳng hạn email độc hại, API, dịch vụ từ xa hoặc thiết bị USB.
-- **Bề mặt tấn công (attack surface):** tập hợp các điểm có thể tiếp cận và các đường tương tác tạo cơ hội cho tấn công.
+- **Vulnerability:** a weakness in design, code, configuration, or operations that can be exploited.
+- **Attack vector:** the method or path used to reach and exploit a weakness, such as a malicious email, API, remote service, or USB device.
+- **Attack surface:** the set of reachable points and interaction paths that create opportunities for attack.
 
-Thu hẹp bề mặt tấn công không tự động sửa mọi lỗ hổng. Ví dụ, tắt một dịch vụ không dùng làm điểm vào đó biến mất; nhưng lỗ hổng trong dịch vụ HTTPS vẫn cần được vá và cấu hình an toàn nếu dịch vụ phải tiếp tục hoạt động.
+Reducing the attack surface does not automatically fix all vulnerabilities. For example, disabling an unused service removes that entry point; however, a vulnerability in an HTTPS service still needs patching and secure configuration if that service must stay online.
 
-## Nguyên tắc đặc quyền tối thiểu
+## Principle of Least Privilege
 
-### Chỉ cấp quyền đủ dùng
+### Grant Only Necessary Permissions
 
-Mỗi chủ thể chỉ nên có các quyền cần thiết cho nhiệm vụ của nó. Khi thiết kế quyền, hãy xác định:
+Each subject should hold only the permissions needed for its task. When designing permissions, determine:
 
-1. Chủ thể nào cần thực hiện công việc?
-2. Chủ thể cần thao tác gì: đọc, ghi, thực thi, quản trị hay gọi API?
-3. Đối tượng nào cần được truy cập?
-4. Quyền cần tồn tại trong thời gian bao lâu?
-5. Ai phê duyệt, theo dõi và thu hồi quyền?
+1. Which subject needs to perform the work?
+2. Which operations does the subject need: read, write, execute, administer, or call APIs?
+3. Which objects need to be accessed?
+4. How long does the permission need to exist?
+5. Who approves, monitors, and revokes the permission?
 
-Ví dụ, dịch vụ xử lý ảnh cần đọc ảnh đầu vào và ghi ảnh đã xử lý vào một thư mục riêng. Dịch vụ không cần quyền đọc thư mục home của mọi người dùng, sửa cấu hình mạng hay cài package. Cấp quyền toàn hệ thống chỉ vì tiện triển khai sẽ làm tăng phạm vi thiệt hại nếu dịch vụ bị xâm nhập.
+For instance, an image-processing service needs to read input images and write processed images to a dedicated directory. It does not need permission to read every user's home directory, alter network settings, or install packages. Granting system-wide privileges merely for deployment convenience widens the blast radius if the service is compromised.
 
-### Mặc định từ chối, cho phép có chọn lọc
+### Default Deny, Selective Allow
 
-**Default deny** nghĩa là một hành động bị từ chối nếu chưa có quy tắc cho phép rõ ràng. Cách này thường an toàn hơn việc cho phép tất cả rồi cố gắng liệt kê những gì cần chặn.
+**Default deny** means an action is denied unless an explicit allow rule exists. This approach is generally safer than allowing everything and trying to list what to block.
 
-Ví dụ:
+Examples:
 
-- tường lửa chỉ cho phép các cổng và nguồn mạng đã xác định;
-- thư mục dữ liệu chỉ cho phép tài khoản dịch vụ cần thiết truy cập;
-- API yêu cầu xác thực và kiểm tra quyền trên từng tài nguyên;
-- tài khoản người dùng thông thường không có quyền quản trị mặc định.
+- Firewalls permit only specified ports and network sources;
+- Data directories grant access only to the required service accounts;
+- APIs require authentication and per-resource authorization checks;
+- Standard user accounts lack administrative privileges by default.
 
-Default deny phải được triển khai có chủ đích. Nếu chặn mọi thứ mà không hiểu luồng nghiệp vụ, hệ thống có thể ngừng hoạt động hoặc quản trị viên tự tạo ngoại lệ rộng để khắc phục. Cần xác định các luồng hợp lệ trước, áp dụng chính sách, sau đó kiểm thử cả trường hợp được phép và bị từ chối.
+Default deny must be implemented deliberately. Blocking everything without understanding business flows can halt operations or prompt administrators to create broad exceptions to work around issues. Identify legitimate flows first, apply policy, and test both allowed and denied cases.
 
-### Tách biệt nhiệm vụ và tài khoản
+### Separation of Duties and Accounts
 
-Không dùng một tài khoản có quyền cao cho mọi công việc. Tách tài khoản quản trị khỏi tài khoản làm việc hằng ngày, tách tài khoản dịch vụ theo ứng dụng và tách quyền triển khai khỏi quyền vận hành dữ liệu khi phù hợp.
+Do not use one highly privileged account for every job. Separate administrative accounts from daily working accounts, separate service accounts per application, and separate deployment permissions from data operation permissions where appropriate.
 
-Tách biệt nhiệm vụ (*separation of duties*) giảm khả năng một cá nhân hoặc một tài khoản tự thực hiện toàn bộ chuỗi hành động nhạy cảm. Ví dụ, người viết mã có thể tạo bản phát hành nhưng cần một quy trình phê duyệt riêng trước khi phát hành vào môi trường sản xuất.
+*Separation of duties* reduces the chance that one individual or account can execute an entire sensitive chain of actions alone. For example, a developer may create a release build, but a separate approval process is required before deploying to production.
 
-Tài khoản dùng chung làm giảm khả năng truy vết và khiến việc thu hồi quyền khó hơn. Mỗi người nên dùng danh tính riêng; dịch vụ nên dùng danh tính dịch vụ riêng; khóa và token phải gắn với chủ thể, mục đích và thời hạn cụ thể.
+Shared accounts reduce traceability and make revoking access harder. Each person should use an individual identity; services should use dedicated service identities; keys and tokens must be bound to a specific subject, purpose, and lifetime.
 
-### Quyền tạm thời và nâng quyền có kiểm soát
+### Temporary Privileges and Controlled Elevation
 
-Một người dùng có thể cần quyền quản trị trong một thao tác ngắn. Thay vì luôn đăng nhập bằng tài khoản quản trị, có thể dùng cơ chế nâng quyền có kiểm soát như **sudo** trên Unix-like hoặc **User Account Control (UAC)** trên Windows.
+A user may need administrative rights for a brief operation. Rather than staying logged in with an administrative account at all times, use controlled elevation mechanisms such as **sudo** on Unix-like systems or **User Account Control (UAC)** on Windows.
 
-Một quy trình nâng quyền tốt cần:
+A sound elevation workflow requires:
 
-- xác thực lại khi cần;
-- giới hạn lệnh hoặc phạm vi thao tác được phép;
-- ghi nhật ký ai đã nâng quyền, lúc nào và thực hiện hành động gì;
-- tự hết hạn quyền tạm thời;
-- yêu cầu phê duyệt bổ sung cho thao tác có tác động lớn.
+- re-authentication when needed;
+- restricting allowed commands or operation scope;
+- logging who elevated, when, and what action was taken;
+- automatic expiration of temporary privileges;
+- additional approval for high-impact operations.
 
-Trong môi trường doanh nghiệp, các mô hình **Just-in-Time (JIT) access** cấp quyền trong một khoảng thời gian ngắn theo yêu cầu đã được phê duyệt; **Just Enough Administration (JEA)** giới hạn người vận hành vào đúng nhóm lệnh cần dùng. Tên gọi và khả năng cụ thể tùy nền tảng quản lý danh tính.
+In enterprise environments, **Just-in-Time (JIT) access** models grant privileges for a short window upon approved request; **Just Enough Administration (JEA)** restricts operators to the exact set of commands needed. Exact names and capabilities depend on the identity management platform.
 
-### Rà soát và thu hồi quyền
+### Reviewing and Revoking Permissions
 
-Quyền cần được kiểm tra khi người dùng đổi vai trò, nhân viên rời tổ chức, dịch vụ ngừng hoạt động, hệ thống được chuyển giao hoặc khóa bị nghi ngờ lộ.
+Permissions must be reviewed when users change roles, employees leave the organization, services are decommissioned, systems change ownership, or keys are suspected of exposure.
 
-Một quy trình quản lý vòng đời quyền thường gồm:
+A permission lifecycle management process typically includes:
 
-1. Cấp quyền theo vai trò và nhu cầu đã được phê duyệt.
-2. Ghi nhận chủ sở hữu, mục đích, phạm vi và thời hạn.
-3. Rà soát định kỳ hoặc khi có thay đổi nhân sự/hệ thống.
-4. Thu hồi tài khoản, nhóm, khóa, token và phiên truy cập không còn cần thiết.
-5. Kiểm tra lại các quyền kế thừa và bản sao thông tin xác thực.
+1. Granting permissions based on approved roles and needs.
+2. Recording owner, purpose, scope, and expiration.
+3. Reviewing periodically or upon personnel/system changes.
+4. Revoking accounts, groups, keys, tokens, and active sessions that are no longer needed.
+5. Re-checking inherited permissions and credential copies.
 
-Không chỉ xóa tài khoản người dùng. Cần xem xét khóa API, token CI/CD, khóa SSH, tài khoản dịch vụ, quyền trên cloud, quyền truy cập backup và các phiên đang hoạt động.
+Do not delete only the user account. Also review API keys, CI/CD tokens, SSH keys, service accounts, cloud permissions, backup access rights, and active sessions.
 
-## Áp dụng đặc quyền tối thiểu trong hệ điều hành
+## Applying Least Privilege in the Operating System
 
-### Tài khoản người dùng và nhóm
+### User Accounts and Groups
 
-Hệ điều hành Unix-like thường dùng UID để định danh người dùng và GID để định danh nhóm. Quyền trên tệp cơ bản phân biệt chủ sở hữu, nhóm và người khác với các quyền đọc, ghi, thực thi. ACL có thể bổ sung quyền chi tiết hơn cho các danh tính cụ thể.
+Unix-like operating systems use UIDs to identify users and GIDs to identify groups. Basic file permissions distinguish owner, group, and others with read, write, and execute rights. ACLs can add finer-grained permissions for specific identities.
 
-Ví dụ, một thư mục dữ liệu của dịch vụ có thể thuộc về tài khoản riêng của dịch vụ và chỉ cho tài khoản đó ghi. Nhóm vận hành có thể được cấp quyền đọc để chẩn đoán, trong khi người dùng khác không có quyền truy cập.
+For example, a service's data directory can be owned by the service's dedicated account, allowing only that account to write. An operations group might receive read permission for diagnostics, while other users have no access.
 
-Trên Windows, access token của tiến trình chứa SID và các nhóm liên quan; NTFS ACL quyết định chủ thể nào có quyền đọc, ghi, sửa hoặc thực thi trên đối tượng. Tài khoản thông thường nên được dùng cho công việc hằng ngày; quyền Local Administrator chỉ cấp cho người hoặc tác vụ thực sự cần.
+On Windows, a process's access token contains SIDs and associated groups; NTFS ACLs determine which subjects have read, write, modify, or execute rights on an object. Standard accounts should be used for daily work; Local Administrator rights should be granted only to people or tasks that genuinely need them.
 
-### Quyền trên tệp và thư mục
+### File and Directory Permissions
 
-Quyền tệp cần theo đúng chức năng:
+File permissions should match function:
 
-- tệp thực thi và thư viện ứng dụng thường không cần cho tiến trình dịch vụ tự sửa;
-- tệp cấu hình chứa bí mật thường chỉ cho tài khoản dịch vụ và nhóm quản trị được đọc;
-- thư mục dữ liệu chỉ cấp ghi cho thành phần tạo hoặc cập nhật dữ liệu;
-- thư mục log có thể cho dịch vụ ghi và nhóm vận hành đọc;
-- backup cần quyền truy cập riêng vì thường chứa bản sao dữ liệu nhạy cảm.
+- executables and application libraries normally do not need to be writable by the service process itself;
+- configuration files containing secrets should normally be readable only by the service account and administrative group;
+- data directories should grant write permission only to the component creating or updating data;
+- log directories may allow the service to write and the operations group to read;
+- backups need separate access control because they often hold copies of sensitive data.
 
-Không nên dùng quyền rộng như **777** cho thư mục ứng dụng chỉ để tránh lỗi permission. Cần xác định chủ sở hữu, nhóm, quyền cần thiết và đường dẫn mà tiến trình thực sự sử dụng.
+Do not set overly broad permissions like **777** on application directories merely to silence permission errors. Identify the owner, group, needed permissions, and exact paths the process actually uses.
 
-### Tiến trình và dịch vụ
+### Processes and Services
 
-Dịch vụ nền nên chạy dưới tài khoản riêng, không đặc quyền, với quyền đọc/ghi được giới hạn vào các thư mục cần thiết. Nếu dịch vụ cần một thao tác đặc biệt, hãy tìm cơ chế cấp quyền hẹp hơn thay vì chạy toàn bộ dịch vụ với quyền root hoặc Administrator.
+Background services should run under dedicated, unprivileged accounts with read/write permissions restricted to needed directories. If a service requires a special operation, look for a narrower permission mechanism rather than running the entire service as root or Administrator.
 
-Trên Linux, **Linux capabilities** chia một số quyền vốn gắn với root thành các khả năng riêng, chẳng hạn quản lý một số thiết lập mạng hoặc bind vào cổng đặc quyền. Capability vẫn là quyền nhạy cảm; chỉ cấp capability cụ thể khi có nhu cầu và giới hạn phạm vi tiến trình. Trên Windows, service SID, service account và service hardening có thể giúp tách quyền giữa các dịch vụ.
+On Linux, **Linux capabilities** divide certain privileges traditionally tied to root into distinct capabilities, such as managing specific network settings or binding to privileged ports. Capabilities are still sensitive privileges; grant only specific capabilities when needed and bound the process scope. On Windows, service SIDs, dedicated service accounts, and service hardening help isolate privileges across services.
 
-Một dịch vụ chạy với quyền cao có thể làm tăng tác động của lỗi thực thi mã từ xa. Nếu một web server bị khai thác, kẻ tấn công có thể kế thừa quyền của tiến trình web. Tài khoản dịch vụ không đặc quyền và quyền trên tệp được giới hạn sẽ làm giảm khả năng đọc dữ liệu khác, cài mã độc hoặc chiếm quyền quản trị.
+A highly privileged service amplifies the impact of remote code execution bugs. If a web server is exploited, the attacker can inherit the web process's privileges. An unprivileged service account and restricted file permissions reduce the ability to read other data, install malware, or seize administrative control.
 
-### Ví dụ cấu hình dịch vụ Linux
+### Linux Service Configuration Example
 
-Giả sử một ứng dụng nội bộ tên là **image-worker** cần đọc cấu hình, xử lý tệp và ghi kết quả. Có thể tạo tài khoản hệ thống riêng, không cho đăng nhập tương tác, và cấp quyền ghi vào đúng thư mục dữ liệu.
+Suppose an internal application named **image-worker** needs to read configuration, process files, and write results. A dedicated system account without interactive login can be created, with write access granted only to the proper data directory.
 
 ~~~bash
-# Tạo tài khoản hệ thống không dùng để đăng nhập tương tác
+# Create a system account not used for interactive login
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin image-worker
 
-# Tạo thư mục dữ liệu do dịch vụ sở hữu
+# Create the data directory owned by the service
 sudo install -d -o image-worker -g image-worker -m 0750 /var/lib/image-worker
 
-# Tạo thư mục cấu hình: root quản lý, dịch vụ chỉ đọc qua group
+# Create the config directory: managed by root, read-only for the service via group
 sudo install -d -o root -g image-worker -m 0750 /etc/image-worker
 sudo chown root:image-worker /etc/image-worker/config.yml
 sudo chmod 0640 /etc/image-worker/config.yml
 ~~~
 
-Ví dụ này giả định tệp cấu hình đã tồn tại trước khi chạy lệnh chown và chmod. Trong triển khai thực tế, cần kiểm tra đường dẫn, nhóm, quyền kế thừa và nội dung cấu hình. Tài khoản dịch vụ có thể đọc cấu hình qua nhóm nhưng không thể tự sửa cấu hình do root sở hữu; nó có quyền ghi vào thư mục dữ liệu do chính nó sở hữu.
+This example assumes the configuration file already exists before running `chown` and `chmod`. In real deployments, verify paths, groups, inherited permissions, and configuration contents. The service account can read the configuration via the group but cannot modify the root-owned config itself; it has write access to the data directory it owns.
 
-Một đơn vị systemd có thể khai báo danh tính và một số giới hạn bổ sung:
+A systemd unit can declare identity and additional restrictions:
 
 ~~~ini
 [Service]
@@ -185,271 +185,270 @@ ProtectHome=yes
 ReadWritePaths=/var/lib/image-worker
 ~~~
 
-Các tùy chọn hardening cần được kiểm tra theo phiên bản systemd và yêu cầu ứng dụng. Ví dụ, ứng dụng có thể cần ghi log vào một đường dẫn khác, dùng thư mục tạm, truy cập socket hoặc đọc chứng thư. Hãy thử trong môi trường kiểm thử, cấp quyền ghi đúng nơi cần và xác minh ứng dụng vẫn hoạt động. Không nên bật một cấu hình hardening mà chưa kiểm tra luồng I/O thực tế.
+Hardening options should be tested against the systemd version and application requirements. For instance, the application may need to write logs to another path, use a temporary directory, access a socket, or read certificates. Test in a staging environment, grant write access to the exact needed paths, and verify the application still works. Do not enable a hardening configuration without testing real I/O flows.
 
-## Thu hẹp bề mặt tấn công ở cấp hệ thống
+## Attack Surface Reduction at the System Level
 
-### Chỉ cài và bật thành phần cần thiết
+### Install and Enable Only Needed Components
 
-Mỗi dịch vụ, package, plugin, driver và giao thức bổ sung đều có thể tạo thêm mã cần bảo trì và điểm tương tác. Một hệ thống tối thiểu thường dễ kiểm kê, cập nhật và giám sát hơn.
+Every additional service, package, plugin, driver, and protocol introduces more code to maintain and more interaction points. A minimal system is usually easier to inventory, patch, and monitor.
 
-Các biện pháp:
+Measures:
 
-- chọn bản cài đặt tối thiểu phù hợp vai trò máy;
-- gỡ package, plugin và công cụ không còn dùng;
-- tắt dịch vụ nền không cần thiết;
-- loại bỏ tài khoản mặc định hoặc thay đổi cấu hình mặc định không an toàn;
-- hạn chế giao diện quản trị và giao thức cũ;
-- kiểm kê định kỳ các thành phần mới được cài thêm.
+- choose a minimal installation suited to the machine's role;
+- remove unused packages, plugins, and tools;
+- disable unnecessary background services;
+- eliminate default accounts or change insecure default configurations;
+- restrict administrative interfaces and legacy protocols;
+- periodically inventory newly installed components.
 
-Không nên tắt dịch vụ chỉ dựa vào tên gọi. Một dịch vụ có thể là phụ thuộc của hệ thống hoặc ứng dụng. Trước khi tắt, xác định chủ sở hữu, quan hệ phụ thuộc, tác động vận hành và cách khôi phục.
+Do not disable services based solely on their names. A service may be a dependency of the OS or an application. Before disabling, identify its owner, dependency relationships, operational impact, and recovery method.
 
-### Giảm cổng và dịch vụ mạng được phơi bày
+### Reduce Exposed Network Ports and Services
 
-Mỗi dịch vụ lắng nghe trên một giao diện mạng có thể trở thành điểm vào. Hãy chỉ mở các cổng cần thiết, giới hạn địa chỉ nguồn có thể truy cập và đặt giao diện quản trị trong mạng riêng khi phù hợp.
+Every service listening on a network interface can become an entry point. Open only needed ports, restrict allowed source addresses, and place administrative interfaces on a private network where appropriate.
 
-| Dịch vụ | Chính sách tiếp cận hợp lý |
+| Service | Reasonable Exposure Policy |
 |---|---|
-| HTTPS cho ứng dụng công khai | Chỉ mở cổng dịch vụ cần thiết; dùng TLS và cập nhật máy chủ ứng dụng |
-| SSH quản trị | Chỉ cho phép từ mạng quản trị hoặc VPN; dùng xác thực mạnh và giới hạn danh tính |
-| Cơ sở dữ liệu | Chỉ cho phép từ máy ứng dụng hoặc subnet cần thiết; không công khai trực tiếp nếu không có lý do |
-| Giao diện quản trị hypervisor | Đặt trong mạng quản trị riêng, yêu cầu MFA nếu nền tảng hỗ trợ và giới hạn tài khoản |
-| Dịch vụ khám phá/legacy không dùng | Tắt hoặc gỡ sau khi xác nhận không còn phụ thuộc |
+| HTTPS for public applications | Open only needed service ports; use TLS and patch the application server |
+| Administrative SSH | Allow only from management network or VPN; use strong authentication and restrict identities |
+| Database | Allow only from application hosts or needed subnets; do not expose directly without reason |
+| Hypervisor admin interface | Place on an isolated management network, require MFA if supported, and restrict accounts |
+| Unused discovery/legacy services | Disable or remove after confirming no dependencies remain |
 
-Tường lửa host, firewall mạng, security group và network ACL có thể áp dụng chính sách theo hướng mặc định từ chối. Cần quản lý cả lưu lượng vào và ra: giới hạn kết nối đi có thể ngăn tiến trình bị xâm nhập tải payload hoặc gửi dữ liệu ra ngoài.
+Host firewalls, network firewalls, security groups, and network ACLs can enforce default-deny policies. Both ingress and egress traffic should be managed: restricting outbound connections can prevent a compromised process from downloading payloads or exfiltrating data.
 
-### Phân đoạn mạng
+### Network Segmentation
 
-**Network segmentation** chia mạng thành các vùng có chính sách truy cập riêng. Ví dụ, mạng người dùng, mạng máy chủ ứng dụng, mạng cơ sở dữ liệu, mạng quản trị và mạng backup không nên mặc nhiên tin cậy lẫn nhau.
+**Network segmentation** divides a network into zones with separate access policies. For example, user networks, application server networks, database networks, management networks, and backup networks should not implicitly trust one another.
 
 ~~~mermaid
 flowchart TB
-    U["Người dùng / Internet"]
+    U["Users / Internet"]
     FW["Firewall / Gateway"]
-    WEB["Vùng ứng dụng<br/>Web service"]
-    DB["Vùng dữ liệu<br/>Database"]
-    MGMT["Vùng quản trị<br/>SSH / Console"]
-    BACKUP["Vùng backup"]
+    WEB["Application zone<br/>Web service"]
+    DB["Data zone<br/>Database"]
+    MGMT["Management zone<br/>SSH / Console"]
+    BACKUP["Backup zone"]
     U --> FW
-    FW -->|"HTTPS theo chính sách"| WEB
-    WEB -->|"Cổng DB cần thiết"| DB
-    MGMT -->|"Quản trị có xác thực"| WEB
-    MGMT -->|"Quản trị có xác thực"| DB
-    DB -->|"Sao lưu theo lịch"| BACKUP
+    FW -->|"Policy-allowed HTTPS"| WEB
+    WEB -->|"Required DB port"| DB
+    MGMT -->|"Authenticated admin"| WEB
+    MGMT -->|"Authenticated admin"| DB
+    DB -->|"Scheduled backup"| BACKUP
 ~~~
 
-Sơ đồ chỉ minh họa luồng được phép. Chính sách thật cần quy định nguồn, đích, giao thức, cổng, danh tính và chủ sở hữu. Không nên cho phép mọi máy trong mạng nội bộ truy cập mọi dịch vụ chỉ vì chúng nằm sau cùng một router.
+The diagram illustrates allowed flows only. Real policies must specify sources, destinations, protocols, ports, identities, and owners. Do not allow every host on an internal network to reach every service merely because they sit behind the same router.
 
-Phân đoạn giúp giới hạn di chuyển ngang (*lateral movement*). Nếu máy web bị xâm nhập, kẻ tấn công sẽ khó truy cập trực tiếp máy quản trị hoặc kho backup nếu các luồng đó bị chặn và yêu cầu xác thực riêng.
+Segmentation helps limit *lateral movement*. If a web server is compromised, an attacker will find it harder to directly reach management hosts or backup stores if those flows are blocked and require separate authentication.
 
-### Cập nhật và quản lý cấu hình
+### Patching and Configuration Management
 
-Phần mềm lỗi thời có thể chứa lỗ hổng đã công bố. Quy trình vá lỗi cần có kiểm kê tài sản, phân loại mức độ ảnh hưởng, thử nghiệm, triển khai và xác minh.
+Outdated software can contain publicly known vulnerabilities. Patch management needs asset inventory, impact classification, testing, rollout, and verification.
 
-Một quy trình cơ bản:
+A basic workflow:
 
-1. Kiểm kê hệ điều hành, ứng dụng, thư viện, firmware và thiết bị.
-2. Theo dõi thông báo bảo mật từ nhà cung cấp và nguồn đáng tin cậy.
-3. Ưu tiên bản vá theo mức độ nghiêm trọng, mức phơi bày và khả năng bị khai thác.
-4. Kiểm thử tương thích trên môi trường phù hợp.
-5. Triển khai theo đợt, có kế hoạch rollback và sao lưu cần thiết.
-6. Xác minh phiên bản, trạng thái dịch vụ và nhật ký sau cập nhật.
+1. Inventory OS, applications, libraries, firmware, and devices.
+2. Monitor security advisories from vendors and trusted sources.
+3. Prioritize patches by severity, exposure, and exploitability.
+4. Test compatibility in an appropriate environment.
+5. Roll out in stages, with a rollback plan and necessary backups.
+6. Verify versions, service health, and logs after updating.
 
-Cấu hình an toàn nên được quản lý có phiên bản để phát hiện thay đổi ngoài dự kiến. Một thay đổi mở thêm cổng, cấp quyền quản trị hoặc bật dịch vụ mới cần có lý do, người chịu trách nhiệm và đánh giá tác động.
+Secure configurations should be version-controlled to detect unexpected changes. Any change that opens another port, grants admin rights, or enables a new service needs justification, an owner, and impact assessment.
 
-## Thu hẹp bề mặt tấn công ở cấp ứng dụng và dữ liệu
+## Attack Surface Reduction at the Application and Data Layers
 
-### Giới hạn API và chức năng
+### Limiting APIs and Features
 
-Một ứng dụng chỉ nên công bố các endpoint và chức năng cần thiết. API cần xác thực, kiểm tra quyền theo từng đối tượng, giới hạn kích thước đầu vào và áp dụng rate limiting phù hợp.
+An application should expose only necessary endpoints and functions. APIs need authentication, object-level authorization checks, input size limits, and appropriate rate limiting.
 
-Ví dụ, một người dùng có quyền xem hồ sơ của mình không nên mặc nhiên được đổi ID trong URL để đọc hồ sơ người khác. Đây là lỗi kiểm soát truy cập ở cấp đối tượng. Kiểm tra quyền ở giao diện người dùng là chưa đủ; server phải xác minh quyền trên từng yêu cầu.
+For example, a user permitted to view their own profile must not automatically be able to change an ID in the URL to read another user's profile. That is an object-level access control flaw. Checking permissions in the UI is insufficient; the server must verify permissions on every request.
 
-Các biện pháp khác:
+Other measures:
 
-- tắt endpoint debug, admin hoặc test trong môi trường sản xuất nếu không cần;
-- không để thông tin phiên bản, stack trace hoặc bí mật trong phản hồi lỗi;
-- giới hạn phương thức HTTP và định dạng đầu vào được hỗ trợ;
-- xác thực dữ liệu ở server và xử lý lỗi an toàn;
-- dùng rate limit, timeout và giới hạn tài nguyên để giảm lạm dụng.
+- disable debug, admin, or test endpoints in production if unnecessary;
+- do not expose version details, stack traces, or secrets in error responses;
+- restrict supported HTTP methods and input formats;
+- validate data on the server and handle errors safely;
+- use rate limits, timeouts, and resource limits to curb abuse.
 
-### Quản lý bí mật và thông tin xác thực
+### Managing Secrets and Credentials
 
-Mật khẩu, khóa API, token, chứng thư và khóa riêng là tài sản có giá trị. Không lưu bí mật trong mã nguồn, log hoặc tệp cấu hình mà mọi người dùng đều đọc được.
+Passwords, API keys, tokens, certificates, and private keys are valuable assets. Do not store secrets in source code, logs, or world-readable configuration files.
 
-Nên:
+Best practices:
 
-- dùng secret manager hoặc kho lưu trữ được bảo vệ khi phù hợp;
-- cấp token có scope nhỏ và thời hạn ngắn;
-- xoay vòng khóa theo chính sách và khi có dấu hiệu lộ;
-- giới hạn quyền đọc bí mật cho đúng tiến trình và người vận hành;
-- tránh dùng chung một khóa giữa nhiều ứng dụng;
-- không đưa bí mật vào tham số dòng lệnh hoặc log nếu có nguy cơ bị lộ.
+- use a secret manager or protected store where appropriate;
+- issue tokens with narrow scopes and short lifetimes;
+- rotate keys per policy and upon suspected exposure;
+- restrict secret read access to the exact processes and operators that need them;
+- avoid sharing one key across multiple applications;
+- do not pass secrets via command-line arguments or logs if exposure risk exists.
 
-Khi một token bị lộ, khả năng thiệt hại phụ thuộc phạm vi quyền, thời hạn và nơi token được chấp nhận. Token chỉ đọc một API trong vài phút có phạm vi rủi ro nhỏ hơn khóa quản trị dài hạn có quyền trên toàn hệ thống.
+When a token is leaked, potential damage depends on its permission scope, lifetime, and where it is accepted. A token limited to read-only access on one API for a few minutes carries a smaller risk radius than a long-lived admin key spanning the entire system.
 
-### Kiểm soát ứng dụng và sandbox
+### Application Control and Sandboxing
 
-**Application allowlisting** chỉ cho phép phần mềm đã được phê duyệt chạy trong môi trường cần kiểm soát chặt. Cơ chế này có thể dùng chữ ký, hash, publisher hoặc chính sách theo đường dẫn tùy nền tảng. Allowlisting giảm khả năng chạy mã lạ nhưng cần quy trình cập nhật và ngoại lệ rõ ràng.
+**Application allowlisting** permits only approved software to run in tightly controlled environments. Depending on the platform, this mechanism may rely on signatures, hashes, publishers, or path policies. Allowlisting reduces the chance of running unauthorized code, though it requires clear update and exception workflows.
 
-**Sandboxing** giới hạn những tài nguyên mà ứng dụng có thể truy cập. Ví dụ, trình duyệt có thể chạy nội dung web trong sandbox; Linux có thể dùng namespaces, seccomp, SELinux hoặc AppArmor; Windows có các cơ chế kiểm soát ứng dụng và sandbox riêng.
+**Sandboxing** limits which resources an application can access. For example, browsers can run web content in a sandbox; Linux can use namespaces, seccomp, SELinux, or AppArmor; Windows has its own application control and sandboxing mechanisms.
 
-Sandbox cần được cấu hình theo nguyên tắc tối thiểu. Nếu tiến trình trong sandbox vẫn có quyền truy cập thư mục nhạy cảm, socket quản trị hoặc thiết bị không cần thiết, hiệu quả cách ly sẽ giảm. Sandbox cũng không thay thế cập nhật phần mềm và kiểm soát quyền ở lớp hệ điều hành.
+A sandbox must be configured under least privilege. If a sandboxed process still has access to sensitive directories, administrative sockets, or unnecessary devices, isolation effectiveness drops. Sandboxing also does not replace software patching and OS-level permission controls.
 
-## Đặc quyền tối thiểu trong VM và container
+## Least Privilege in VMs and Containers
 
-Ảo hóa cung cấp thêm ranh giới cách ly, nhưng mỗi VM hoặc container vẫn cần được cấp quyền hợp lý.
+Virtualization provides additional isolation boundaries, yet each VM or container still needs appropriate privilege limits.
 
-### Máy ảo
+### Virtual Machines
 
-Trong môi trường VM:
+In a VM environment:
 
-- chỉ cấp vCPU, RAM, thiết bị và quyền quản trị cần thiết;
-- dùng tài khoản riêng cho quản trị hypervisor và guest OS;
-- hạn chế console, clipboard, thư mục chia sẻ và thiết bị passthrough;
-- phân đoạn mạng giữa các VM theo vai trò;
-- bảo vệ ảnh đĩa, snapshot và backup;
-- cập nhật hypervisor, guest tools và guest OS.
+- allocate only needed vCPU, RAM, devices, and administrative privileges;
+- use separate accounts for hypervisor management and guest OS administration;
+- restrict console access, clipboard sharing, shared folders, and passthrough devices;
+- segment networks between VMs by role;
+- protect disk images, snapshots, and backups;
+- keep the hypervisor, guest tools, and guest OS patched.
 
-Một guest bị xâm nhập không nên có đường mặc định để truy cập API quản trị hypervisor hoặc VM khác. Tài khoản quản trị guest cũng không đồng nghĩa với quyền quản trị host.
+A compromised guest should have no default path to access hypervisor management APIs or other VMs. Guest administrator accounts are also not equivalent to host administrator rights.
 
-### Container
+### Containers
 
-Container thường chia sẻ kernel host, vì vậy đặc quyền trong container cần được giới hạn cẩn thận:
+Containers typically share the host kernel, so privileges inside containers must be carefully constrained:
 
-- tránh chạy container bằng root nếu ứng dụng không cần;
-- dùng user ID không đặc quyền trong image;
-- không cấp privileged hoặc toàn bộ Linux capabilities nếu không có yêu cầu cụ thể;
-- giới hạn filesystem ghi được và mount thư mục host ở chế độ chỉ đọc khi phù hợp;
-- dùng seccomp, AppArmor hoặc SELinux profile phù hợp;
-- giới hạn CPU, RAM, số tiến trình và quyền truy cập thiết bị;
-- quét image, cập nhật base image và loại bỏ package không cần.
+- avoid running containers as root if the application does not require it;
+- use an unprivileged user ID inside the image;
+- do not grant `privileged` mode or all Linux capabilities without specific justification;
+- restrict writable filesystems and mount host directories read-only where suitable;
+- apply appropriate seccomp, AppArmor, or SELinux profiles;
+- cap CPU, RAM, process count, and device access;
+- scan images, update base images, and remove unnecessary packages.
 
-Không nên mount socket quản trị container engine vào một workload không tin cậy. Ví dụ, quyền truy cập Docker daemon thường tương đương quyền rất cao trên host vì client có thể yêu cầu daemon tạo container với mount hoặc cấu hình đặc quyền. Hãy xem quyền với socket quản trị như quyền quản trị hệ thống.
+Do not mount the container engine management socket into an untrusted workload. For example, access to the Docker daemon is typically equivalent to very high host privileges because a client can instruct the daemon to launch containers with arbitrary mounts or privileged flags. Treat access to the management socket as system-level administrative privilege.
 
-## Quy trình thực tế để giảm bề mặt tấn công
+## A Practical Process for Reducing the Attack Surface
 
-Có thể áp dụng một chu trình cải tiến liên tục:
+A continuous improvement cycle can be applied:
 
 ~~~mermaid
 flowchart TD
-    A["Kiểm kê tài sản và luồng dữ liệu"] --> B["Xác định điểm vào và quyền hiện có"]
-    B --> C["Đánh giá rủi ro và chức năng cần giữ"]
-    C --> D["Loại bỏ thành phần / quyền không cần"]
-    D --> E["Áp dụng chính sách và cấu hình an toàn"]
-    E --> F["Kiểm thử chức năng và kiểm thử truy cập"]
-    F --> G["Giám sát, ghi log và rà soát định kỳ"]
+    A["Inventory assets and data flows"] --> B["Identify entry points and current privileges"]
+    B --> C["Assess risks and functions to retain"]
+    C --> D["Remove unneeded components / privileges"]
+    D --> E["Apply secure policies and configurations"]
+    E --> F["Run functional and access tests"]
+    F --> G["Monitor, log, and review periodically"]
     G --> B
 ~~~
 
-### Bước 1: Kiểm kê
+### Step 1: Inventory
 
-Ghi nhận máy chủ, VM, container, ứng dụng, tài khoản, dịch vụ, cổng, thư viện, thiết bị và luồng dữ liệu. Nếu không biết hệ thống có gì, rất khó xác định thành phần nào không cần thiết.
+Record servers, VMs, containers, applications, accounts, services, ports, libraries, devices, and data flows. Without knowing what exists in the system, it is hard to tell which components are unnecessary.
 
-### Bước 2: Lập bản đồ quyền và điểm vào
+### Step 2: Map Privileges and Entry Points
 
-Với mỗi dịch vụ, ghi lại:
+For each service, document:
 
-- tài khoản hoặc danh tính chạy dịch vụ;
-- quyền trên tệp, thư mục, socket và API;
-- cổng lắng nghe và địa chỉ mạng;
-- các hệ thống mà dịch vụ có thể gọi;
-- bí mật mà dịch vụ có thể đọc;
-- quyền quản trị mà tài khoản hoặc pipeline triển khai đang có.
+- the account or identity running the service;
+- permissions on files, directories, sockets, and APIs;
+- listening ports and network addresses;
+- downstream systems the service can call;
+- secrets the service can read;
+- administrative privileges held by accounts or deployment pipelines.
 
-Bản đồ này giúp tìm quyền rộng bất thường và đường tấn công có thể đi từ một điểm vào đến tài sản quan trọng.
+This map helps uncover unusually broad permissions and potential attack paths from an entry point to critical assets.
 
-### Bước 3: Xác định yêu cầu thực sự
+### Step 3: Determine True Requirements
 
-Trao đổi với chủ sở hữu ứng dụng để phân biệt chức năng cần thiết và chức năng cũ. Kiểm tra log, luồng nghiệp vụ và phụ thuộc trước khi tắt dịch vụ hoặc thu hồi quyền. Không dựa duy nhất vào việc một cổng không có lưu lượng trong một khoảng thời gian ngắn.
+Consult application owners to distinguish necessary functions from legacy ones. Inspect logs, business flows, and dependencies before disabling services or revoking permissions. Do not rely solely on a port showing no traffic over a short observation window.
 
-### Bước 4: Áp dụng thay đổi nhỏ, có kiểm soát
+### Step 4: Apply Small, Controlled Changes
 
-Ưu tiên thu hẹp từng nhóm quyền hoặc từng điểm vào. Ghi nhận cấu hình trước thay đổi, áp dụng trong môi trường thử nghiệm, xác minh chức năng, rồi triển khai theo đợt. Chuẩn bị cách khôi phục nếu một phụ thuộc hợp lệ bị bỏ sót.
+Prioritize narrowing one permission group or one entry point at a time. Record the prior configuration, apply in a test environment, verify functionality, and then roll out in stages. Prepare a rollback path in case a valid dependency was overlooked.
 
-### Bước 5: Kiểm thử cả cho phép và từ chối
+### Step 5: Test Both Allow and Deny Cases
 
-Không chỉ kiểm tra ứng dụng còn hoạt động. Cần xác nhận:
+Do not test only that the application still works. Verify that:
 
-- tài khoản đúng vẫn thực hiện được tác vụ;
-- tài khoản không đúng bị từ chối;
-- tiến trình không thể đọc hoặc sửa dữ liệu ngoài phạm vi;
-- cổng không cần thiết không còn lắng nghe;
-- dịch vụ quản trị chỉ truy cập từ mạng và danh tính được phép;
-- container/VM không thể truy cập tài nguyên host ngoài cấu hình.
+- authorized accounts can still perform their tasks;
+- unauthorized accounts are denied;
+- processes cannot read or modify out-of-scope data;
+- unnecessary ports are no longer listening;
+- administrative services are reachable only from permitted networks and identities;
+- containers/VMs cannot access host resources beyond configuration.
 
-### Bước 6: Giám sát và rà soát
+### Step 6: Monitor and Review
 
-Theo dõi thay đổi tài khoản, quyền, dịch vụ, cổng, package và cấu hình. Rà soát lại sau khi phát hành tính năng, thay đổi nhân sự, di chuyển workload hoặc nâng cấp nền tảng. Đặc quyền tối thiểu là trạng thái cần duy trì, không phải một lần cấu hình rồi kết thúc.
+Track changes to accounts, permissions, services, ports, packages, and configurations. Re-evaluate after feature releases, personnel changes, workload migrations, or platform upgrades. Least privilege is a state to be maintained, not a one-time setup.
 
-## Ví dụ tình huống: máy chủ web bị khai thác
+## Scenario Example: Exploited Web Server
 
-Giả sử máy chủ chạy một ứng dụng web và cơ sở dữ liệu trên cùng mạng.
+Suppose a server environment runs a web application and a database on the same network.
 
-**Cấu hình rủi ro cao:**
+**High-risk configuration:**
 
-- ứng dụng web chạy bằng tài khoản root hoặc Administrator;
-- tiến trình web có quyền đọc mọi tệp cấu hình;
-- cơ sở dữ liệu mở cổng cho toàn bộ mạng;
-- SSH quản trị được mở công khai;
-- máy chủ cài nhiều dịch vụ và plugin không dùng;
-- tài khoản triển khai dùng khóa có quyền quản trị dài hạn.
+- web application runs as `root` or Administrator;
+- web process can read every configuration file;
+- database opens its port to the entire network;
+- administrative SSH is publicly exposed;
+- server has many unused services and plugins installed;
+- deployment account uses a key with long-lived admin privileges.
 
-Nếu kẻ tấn công khai thác lỗi trong ứng dụng web, tiến trình bị chiếm có thể kế thừa quyền cao, đọc bí mật, sửa tệp hệ thống, truy cập cơ sở dữ liệu và tìm cách di chuyển sang máy khác.
+If an attacker exploits a flaw in the web application, the compromised process can inherit high privileges, read secrets, modify system files, access the database, and attempt lateral movement to other hosts.
 
-**Cấu hình được thu hẹp:**
+**Reduced-surface configuration:**
 
-- web service chạy bằng tài khoản riêng không có shell đăng nhập;
-- tài khoản chỉ đọc mã và cấu hình cần thiết, chỉ ghi vào thư mục upload/cache được chỉ định;
-- database chỉ chấp nhận kết nối từ máy ứng dụng hoặc subnet cần thiết;
-- SSH chỉ truy cập từ VPN/mạng quản trị, dùng xác thực mạnh;
-- gỡ hoặc tắt dịch vụ không cần sau khi kiểm tra phụ thuộc;
-- pipeline triển khai dùng token có scope giới hạn, thời hạn ngắn và quyền phát hành được phê duyệt;
-- log và cảnh báo ghi nhận hành động quản trị, lỗi xác thực và thay đổi cấu hình.
+- web service runs under a dedicated account with no interactive login shell;
+- account can read only required code and config, and write only to designated upload/cache directories;
+- database accepts connections only from application hosts or required subnets;
+- SSH is reachable only from a VPN/management network, using strong authentication;
+- unused services are removed or disabled after dependency checks;
+- deployment pipeline uses scoped, short-lived tokens and approved release gates;
+- logs and alerts record administrative actions, authentication failures, and configuration changes.
 
 ~~~mermaid
 flowchart LR
-    A["Kẻ tấn công khai thác web"] --> B["Tiến trình web bị xâm nhập"]
-    B --> C["Tài khoản dịch vụ ít quyền"]
-    C --> D["Chỉ truy cập dữ liệu ứng dụng được cấp"]
-    C -. "bị chặn bởi quyền và phân đoạn" .-> E["Hệ điều hành / mạng quản trị"]
-    C -. "bị chặn bởi firewall" .-> F["Database ngoài phạm vi"]
+    A["Attacker exploits web flaw"] --> B["Web process compromised"]
+    B --> C["Low-privilege service account"]
+    C --> D["Accesses only granted app data"]
+    C -. "blocked by permissions and segmentation" .-> E["OS / management network"]
+    C -. "blocked by firewall" .-> F["Out-of-scope database"]
 ~~~
 
-Các biện pháp không bảo đảm ứng dụng không thể bị khai thác. Chúng làm giảm khả năng một lỗi đơn lẻ biến thành sự cố toàn máy hoặc toàn mạng. Ứng dụng vẫn cần vá lỗi, kiểm tra đầu vào, bảo vệ phiên đăng nhập, mã hóa và giám sát.
+These measures do not guarantee the application cannot be exploited. They reduce the chance that a single bug turns into a host-wide or network-wide incident. The application still needs patching, input validation, session protection, encryption, and monitoring.
 
-## Đo lường hiệu quả
+## Measuring Effectiveness
 
-Không có một con số duy nhất phản ánh đầy đủ mức độ thu hẹp bề mặt tấn công. Có thể theo dõi các chỉ số hỗ trợ như:
+No single number captures the full extent of attack surface reduction. Supporting indicators can be tracked:
 
-| Chỉ số | Điều cần quan sát |
+| Indicator | What to Observe |
 |---|---|
-| Dịch vụ và cổng đang mở | Số lượng, mục đích, chủ sở hữu, địa chỉ lắng nghe và nguồn được phép |
-| Tài khoản đặc quyền | Số tài khoản quản trị, tài khoản không dùng, tài khoản dùng chung và quyền tạm thời |
-| Quyền trên dữ liệu | Tài khoản có thể đọc/ghi dữ liệu nhạy cảm, quyền kế thừa và chia sẻ rộng |
-| Phần mềm và bản vá | Thành phần lỗi thời, package không dùng, thời gian xử lý bản vá quan trọng |
-| Bí mật và token | Phạm vi quyền, thời hạn, vị trí lưu, tình trạng xoay vòng và thu hồi |
-| Ngoại lệ chính sách | Số ngoại lệ, lý do, người phê duyệt và ngày hết hạn |
-| Kiểm thử truy cập | Tỷ lệ trường hợp hợp lệ được cho phép và trường hợp trái phép bị từ chối |
+| Open services and ports | Count, purpose, owner, listening address, and allowed sources |
+| Privileged accounts | Count of admin accounts, unused accounts, shared accounts, and temporary privileges |
+| Data permissions | Accounts able to read/write sensitive data, inherited permissions, and broad shares |
+| Software and patches | Outdated components, unused packages, time to remediate critical patches |
+| Secrets and tokens | Scope, lifetime, storage location, rotation and revocation status |
+| Policy exceptions | Number of exceptions, justifications, approvers, and expiration dates |
+| Access testing | Ratio of valid cases allowed and unauthorized cases denied |
 
-Số lượng cổng hoặc package giảm không tự động chứng minh hệ thống an toàn hơn. Một cổng duy nhất có thể phơi bày API quản trị rất nhạy cảm; một tài khoản đặc quyền duy nhất có thể tạo rủi ro lớn hơn hàng chục tài khoản chỉ đọc. Cần đánh giá mức độ phơi bày, giá trị tài sản, khả năng khai thác và tác động khi quyền bị lạm dụng.
+Reducing port or package counts does not automatically prove a system is safer. A single open port may expose a highly sensitive management API; a single over-privileged account can pose greater risk than dozens of read-only accounts. Exposure, asset value, exploitability, and impact of privilege misuse must be evaluated.
 
-## Những lỗi thường gặp khi triển khai
+## Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Cấp quyền quản trị để tránh lỗi permission | Một tiến trình bị xâm nhập có thể kiểm soát nhiều tài nguyên | Xác định đúng tệp, thao tác và quyền cần thiết |
-| Dùng chung tài khoản dịch vụ | Khó truy vết và thu hồi quyền theo từng ứng dụng | Tách danh tính và bí mật theo dịch vụ |
-| Mở toàn bộ mạng nội bộ cho database | Máy bị xâm nhập có thể di chuyển ngang | Giới hạn nguồn, cổng và danh tính kết nối |
-| Tắt dịch vụ mà không kiểm tra phụ thuộc | Ứng dụng hoặc chức năng quản trị có thể ngừng hoạt động | Kiểm kê, thử nghiệm và có phương án khôi phục |
-| Dùng snapshot như backup duy nhất | Lỗi host hoặc kho lưu trữ có thể làm mất cả snapshot | Lưu backup độc lập và kiểm tra khôi phục |
-| Tạo ngoại lệ quyền vĩnh viễn | Quyền thừa tích tụ theo thời gian | Gắn chủ sở hữu, thời hạn và lịch rà soát |
-| Chỉ bảo vệ ở firewall biên | Tấn công từ nội bộ hoặc sau khi xâm nhập vẫn có thể di chuyển ngang | Kết hợp host firewall, phân đoạn và kiểm soát danh tính |
-| Chỉ kiểm tra chức năng được phép | Không phát hiện quyền truy cập trái phép vẫn hoạt động | Kiểm thử cả trường hợp bị từ chối |
+| Granting admin rights to avoid permission errors | A compromised process can control many resources | Identify the exact files, operations, and permissions needed |
+| Sharing a service account across apps | Hard to trace and revoke permissions per application | Separate identities and secrets per service |
+| Opening the database to the entire internal network | Compromised hosts can move laterally | Restrict connection sources, ports, and identities |
+| Disabling services without checking dependencies | Applications or management features may stop working | Inventory, test, and have a recovery plan |
+| Treating snapshots as the only backup | Host or storage failure can lose snapshots too | Keep independent backups and test restoration |
+| Creating permanent permission exceptions | Excess privileges accumulate over time | Assign owners, expiration dates, and review schedules |
+| Protecting only at the perimeter firewall | Internal threats or post-compromise actors can still move laterally | Combine host firewalls, segmentation, and identity checks |
+| Testing only permitted functionality | Unauthorized access paths remain undetected | Test denied cases as well |
 
-## Ghi nhớ
+## Key Takeaways
 
-Nguyên tắc đặc quyền tối thiểu yêu cầu mỗi người dùng, tiến trình và dịch vụ chỉ có quyền cần thiết cho nhiệm vụ, phạm vi và thời gian xác định. Thu hẹp bề mặt tấn công giảm các điểm vào và thành phần có thể bị khai thác bằng cách tối giản dịch vụ, giới hạn cổng, cập nhật phần mềm, phân đoạn mạng, kiểm soát ứng dụng và bảo vệ thông tin xác thực.
+The Principle of Least Privilege requires that every user, process, and service hold only the permissions needed for a defined task, scope, and duration. Attack surface reduction decreases entry points and exploitable components by minimizing services, restricting ports, patching software, segmenting networks, controlling applications, and protecting credentials.
 
-Triển khai hiệu quả cần kiểm kê tài sản, lập bản đồ quyền, xác định luồng hợp lệ, áp dụng chính sách mặc định từ chối, kiểm thử cả quyền cho phép lẫn quyền bị từ chối, sau đó giám sát và rà soát định kỳ. Khi một thành phần bị xâm nhập, quyền hạn hẹp và ranh giới cách ly tốt giúp giới hạn phạm vi thiệt hại, bảo vệ dữ liệu và duy trì độ tin cậy của hệ thống.
-
+Effective implementation requires inventorying assets, mapping privileges, identifying legitimate flows, applying default-deny policies, testing both allow and deny cases, and monitoring and reviewing periodically. When a component is compromised, narrow privileges and strong isolation boundaries help contain damage, protect data, and preserve system reliability.

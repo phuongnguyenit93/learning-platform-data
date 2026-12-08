@@ -1,389 +1,389 @@
-# Tích hợp yêu cầu tuân thủ và bằng chứng kiểm chứng vào dòng công việc Agile
+# Integrating Compliance and Verifiable Evidence into Agile Workflows
 
-> **Tư tưởng chính:** Tuân thủ không nên là một “cửa kiểm tra giấy tờ” chỉ xuất hiện sau khi code đã xong. Một đội Agile cần biến **ràng buộc được xác nhận** thành **hành vi, kiểm soát và điều kiện hoàn thành có thể kiểm chứng**, đồng thời tạo và lưu **bằng chứng đáng tin cậy ngay tại bước công việc phát sinh**. Mục tiêu là giao phần mềm thích ứng, có giá trị và có thể chứng minh đã đáp ứng những nghĩa vụ liên quan — không phải biến Sprint thành quy trình xin chữ ký cho mọi thao tác nhỏ.
+> **Core idea:** Compliance should not be a "paperwork gate" that appears only after code is finished. An Agile team turns **confirmed constraints** into **verifiable behavior, controls, and completion criteria**, while generating and storing **trustworthy evidence right where work happens**. The goal is delivering adaptive, valuable software with provable fulfillment of relevant obligations—not turning every Sprint into a signature hunt for trivial edits.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **nghĩa vụ tuân thủ, chính sách nội bộ, rủi ro, kiểm soát, tiêu chí chấp nhận, bằng chứng và quyết định phê duyệt**.
-2. Chuyển một yêu cầu bảo vệ dữ liệu, quyền truy cập hoặc khả năng tiếp cận thành **Product Backlog Items**, acceptance criteria, test cases và bằng chứng có thể đối chiếu.
-3. Thiết lập **truy vết hai chiều** từ nguồn yêu cầu đến thay đổi code, kiểm tra, kết quả, phiên bản và người/chức năng có thẩm quyền xác nhận.
-4. Chọn mức kiểm tra thích hợp giữa **static checks, unit/component, contract/integration, E2E, kiểm tra thủ công và đánh giá chuyên môn**, không coi test tự động là bằng chứng cho mọi nghĩa vụ.
-5. Gắn kiểm soát vào **Definition of Done, CI/CD, review và chính sách phát hành** một cách tương xứng rủi ro.
-6. Nhận biết bằng chứng **thiếu ngữ cảnh, hết hạn, gắn sai phiên bản, không đủ tin cậy hoặc chứa dữ liệu nhạy cảm**.
-7. Xử lý **ngoại lệ, nợ tuân thủ, blocker và sự cố** minh bạch, với đúng quyền quyết định và biện pháp giảm thiểu.
-8. Vận dụng Scrum, Kanban, XP và các phép đo dòng công việc để giảm **thời gian chờ kiểm soát** mà vẫn bảo vệ chất lượng.
-9. Thiết kế kế hoạch kiểm chứng theo rủi ro cho một chức năng lưu tiến độ người học, kèm ma trận yêu cầu–bằng chứng và hành động cải tiến.
+1. Distinguish **compliance obligations, internal policies, risks, controls, acceptance criteria, evidence, and approval decisions**.
+2. Translate data-protection, access-control, or accessibility requirements into **Product Backlog Items**, acceptance criteria, test cases, and reconcilable evidence.
+3. Establish **bidirectional traceability** from obligation sources to code edits, checks, results, versions, and authorized confirming roles.
+4. Select suitable verification levels across **static checks, unit/component, contract/integration, E2E, manual checks, and expert reviews**, never mistaking automated tests for proof of every obligation.
+5. Embed controls into **Definition of Done, CI/CD, reviews, and release policies** proportionate to risk.
+6. Spot evidence that **lacks context, expired, matches the wrong version, lacks trustworthiness, or exposes sensitive data**.
+7. Handle **exceptions, compliance debt, blockers, and incidents** transparently with proper decision authority and mitigations.
+8. Apply Scrum, Kanban, XP, and flow metrics to cut **control wait times** while protecting quality.
+9. Design a risk-based verification plan for a learner progress-saving feature, including a requirement–evidence matrix and improvement actions.
 
-## 2. Tình huống mở đầu: “Code xong” nhưng chưa thể giao
+## 2. Opening Scenario: "Code Complete" Yet Unshippable
 
-Một Scrum Team xây nền tảng học trực tuyến muốn bổ sung khả năng **lưu tiến độ và tiếp tục bài học**.
+A Scrum Team building an online learning platform wants to add **progress saving and lesson resumption**.
 
-Đầu Sprint, nhóm chọn user story:
+Early in the Sprint, the team selects the user story:
 
-> “Là người học đang học dở, tôi muốn lưu và mở lại tiến độ để không phải học lại từ đầu.”
+> "As an active learner, I want to save and resume progress so I don't have to restart from the beginning."
 
-Developers hoàn tất code, unit tests xanh, giao diện chạy được. Nhưng sát ngày phát hành, nhóm mới nhận các câu hỏi:
+Developers finish coding, unit tests go green, and the UI runs. Right before release, questions hit:
 
-- **Ai được đọc tiến độ?** Một người học có xem dữ liệu người khác bằng cách đổi tham số API không?
-- **Dữ liệu nào thực sự cần lưu?** Có chứa chi tiết cá nhân không cần thiết không?
-- **Thông báo “Đã lưu” nghĩa gì?** Có thể báo thành công trước khi nơi lưu xác nhận không?
-- **Có dấu vết thay đổi không?** Quyết định về quyền truy cập và những kiểm tra bắt buộc được ghi ở đâu?
-- **Ai có thẩm quyền chấp nhận rủi ro còn lại?** Chính sách có đòi hỏi đánh giá riêng trước khi mở cho người dùng không?
-- **Bằng chứng nào gắn với bản phát hành?** Một ảnh CI xanh của nhánh khác có đủ không?
+- **Who may read progress?** Can a learner view someone else's data by changing an API parameter?
+- **Which data truly needs saving?** Does storage include unnecessary personal details?
+- **What does "Saved" mean?** Can UI show success before persistence confirms?
+- **Is there a change trail?** Where are access decisions and mandatory checks recorded?
+- **Who holds authority to accept residual risk?** Does policy demand a separate review before user enablement?
+- **Which evidence ties to this release?** Does a green CI screenshot from another branch suffice?
 
-Nhóm có thể đã xây đúng một phần chức năng nhưng **chưa chứng minh được các ràng buộc quan trọng**. Khi kiểm soát bị khám phá quá muộn, code phải làm lại, release bị chặn và người dùng chờ lâu.
+The team built partial functionality yet **failed to prove critical constraints**. Discovering controls late triggers rework, blocks releases, and delays user value.
 
-Một đội có năng lực Agile không phản ứng bằng cách tuyên bố “bỏ kiểm soát cho nhanh”. Họ **làm rõ yêu cầu với người có thẩm quyền, đưa chúng vào backlog và tiêu chí Done, kiểm chứng sớm, lưu bằng chứng đúng nơi** rồi thay đổi kế hoạch khi có thông tin mới.
+An Agile-capable team does not react by saying "skip controls to go fast." They **clarify obligations with authorities, pull them into backlogs and Done criteria, verify early, store evidence cleanly**, and adapt plans as new facts appear.
 
-> **Câu hỏi thiết kế dòng công việc:** “Yêu cầu nào bắt buộc với thay đổi này, bằng chứng gì chứng minh đã đạt, ai đánh giá nó và **ở bước nào** đội có thể nhận phản hồi sớm nhất mà vẫn đáng tin?”
+> **Workflow design question:** "Which requirements bind this change, what evidence proves compliance, who evaluates it, and **at which step** can the team get the earliest trustworthy feedback?"
 
-## 3. Thuật ngữ nền tảng: từ nghĩa vụ tới bằng chứng
+## 3. Foundational Terms: From Obligations to Evidence
 
-### 3.1. Không đồng nhất các khái niệm
+### 3.1. Do Not Conflate These Concepts
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ giả định trong nền tảng học |
-|---|---|---|
-| **Nguồn nghĩa vụ** | Điều này bắt buộc vì đâu? | Hợp đồng, chính sách bảo vệ dữ liệu, quy định hoặc yêu cầu kiểm soát nội bộ có hiệu lực |
-| **Yêu cầu tuân thủ** | Điều kiện cụ thể nào phải đáp ứng? | Chỉ tài khoản có quyền được truy cập tiến độ của người học tương ứng |
-| **Rủi ro** | Điều gì có thể xảy ra nếu không đáp ứng? | Một người học đọc/sửa tiến độ của người khác |
-| **Kiểm soát (control)** | Cơ chế phòng ngừa, phát hiện hoặc giảm tác động nào? | Kiểm tra quyền ở server trước thao tác đọc/ghi |
-| **Acceptance criteria** | Hành vi của PBI được chấp nhận thế nào? | Request trái quyền bị từ chối và không trả dữ liệu |
-| **Definition of Done (DoD)** | Chuẩn chất lượng chung để Increment được coi là hoàn thành? | Thay đổi tích hợp, kiểm thử theo rủi ro đạt, bằng chứng kiểm soát bắt buộc có thể truy tìm |
-| **Bằng chứng (evidence)** | Dựa vào gì để xác minh kiểm soát có hiệu lực cho phạm vi/version? | Kết quả integration test gắn commit/build cùng log test đã làm sạch dữ liệu |
-| **Đánh giá/phê duyệt** | Ai có quyền kết luận hoặc chấp nhận rủi ro còn lại? | Người/chức năng được quy định trong chính sách tổ chức |
-| **Ngoại lệ** | Có điều kiện nào chưa đạt và cần xử lý theo thẩm quyền? | Một kiểm tra bắt buộc chưa chạy do môi trường thử lỗi |
-| **Dấu vết (traceability)** | Có thể đi từ nghĩa vụ tới kiểm soát, PBI, code, test, bằng chứng và quyết định không? | Liên kết CTL-ACCESS-01 → PBI-42 → PR-42 → test → build |
+| Concept | Question Answered | Fictionalized Learning Platform Example |
+| --- | --- | --- |
+| **Obligation source** | Why is this mandatory? | Active contract, data protection policy, regulation, or internal control rule |
+| **Compliance requirement** | What exact condition must hold? | Only authorized accounts may access a given learner's progress |
+| **Risk** | What goes wrong if unmet? | One learner reads or alters another learner's progress |
+| **Control** | What preventive, detective, or corrective safeguard applies? | Server-side resource authorization check before reads/writes |
+| **Acceptance criteria** | How must the PBI behave to be accepted? | Unauthorized requests are denied without returning data |
+| **Definition of Done (DoD)** | Shared quality bar to consider an Increment complete? | Integrated, risk-based tests pass, mandatory control proof traceable |
+| **Evidence** | What proves the control works for this scope/version? | Integration test output tied to commit/build plus sanitized test logs |
+| **Review / approval** | Who holds authority to conclude or accept residual risk? | Role designated by organizational policy |
+| **Exception** | Which unmet condition needs authorized handling? | Mandatory test skipped due to broken staging environment |
+| **Traceability** | Can we trace obligations → controls → PBIs → code → tests → evidence → decisions? | Link CTL-ACCESS-01 → PBI-42 → PR-42 → tests → build |
 
-**Lưu ý:** Đường dẫn tới một kết quả test **không tự chứng minh** kiểm soát tuân thủ đã đủ. Kết quả còn phải đúng phạm vi, phiên bản, môi trường, tiêu chí và mức bảo đảm mà nghĩa vụ yêu cầu.
+**Note:** A link to a test run **never proves compliance automatically**. Results must still cover the right scope, version, environment, criteria, and assurance depth required by the obligation.
 
-### 3.2. Không phải mọi yêu cầu “compliance” đều giống nhau
+### 3.2. Not All "Compliance" Requirements Work the Same Way
 
-Trong thực tế, nguồn ràng buộc có thể là:
+Real constraints originate from:
 
-1. **Luật hoặc quy định áp dụng:** phụ thuộc khu vực pháp lý, loại dữ liệu, chủ thể và hoạt động của tổ chức.
-2. **Hợp đồng khách hàng/đối tác:** thỏa thuận về quyền truy cập, bảo mật, xử lý dữ liệu, báo cáo hoặc bằng chứng.
-3. **Chính sách và tiêu chuẩn nội bộ:** ví dụ quy trình quản lý quyền, bảo vệ bí mật, lưu vết thay đổi, review.
-4. **Tiêu chuẩn ngành hoặc yêu cầu chứng nhận:** phạm vi và cách chứng minh phụ thuộc chương trình cụ thể.
-5. **Ràng buộc kỹ thuật/vận hành:** độ tin cậy, khôi phục, kiểm soát phát hành và giới hạn hệ thống hiện có.
+1. **Applicable laws or regulations:** Depends on jurisdiction, data type, subjects, and business activities.
+2. **Customer / partner contracts:** Terms on access, security, data handling, reporting, or evidence.
+3. **Internal policies and standards:** E.g., permission governance, secret protection, change trails, reviews.
+4. **Industry standards or certifications:** Scope and proof depend on the specific program.
+5. **Technical / operational constraints:** Reliability, recovery, release controls, legacy system limits.
 
-Không tự tuyên bố một tiêu chuẩn nào đó **bắt buộc với mọi phần mềm**. Trước khi đưa việc vào backlog, cần xác nhận **nguồn, phiên bản, phạm vi áp dụng, người có thẩm quyền diễn giải và cách kiểm chứng được chấp nhận**.
+Never declare a standard **mandatory for all software**. Before scheduling work, confirm **source, version, applicable scope, authorized interpreter, and accepted verification proof**.
 
-Ví dụ bài này sử dụng **những chính sách giả định để học cách tổ chức công việc**; chúng không phải tư vấn pháp lý hay kết luận rằng một bộ luật/tiêu chuẩn cụ thể luôn áp dụng với nền tảng học.
+Examples here use **fictionalized policies to teach workflow design**; they are not legal advice or claims that any particular law/standard always governs learning platforms.
 
-### 3.3. Tuân thủ không có nghĩa sản phẩm có giá trị
+### 3.3. Compliance Does Not Guarantee Product Value
 
-Một chức năng có thể:
+A feature can:
 
-- **Đáp ứng một số kiểm soát** nhưng người học không cần.
-- Tạo **outcome người dùng tốt** nhưng vi phạm kiểm soát quyền truy cập.
-- Đạt **unit tests** nhưng chưa qua kiểm chứng kết nối với database thật.
-- Đã được **phê duyệt một bản release** nhưng không còn đáp ứng kiểm soát sau khi cấu hình thay đổi.
+- **Satisfy several controls** while learners have zero need for it.
+- Lift **user outcomes** while breaching access controls.
+- Pass **unit tests** without verifying real database connections.
+- Hold **release approval** once yet lose compliance after configuration drift.
 
-Đội phải nhìn đồng thời **Product Goal, chất lượng Increment, ràng buộc bắt buộc và phản hồi sử dụng**. “Đã tuân thủ” không được dùng như bằng chứng rằng mọi rủi ro biến mất.
+Teams must view **Product Goal, Increment quality, mandatory constraints, and usage feedback** together. "Compliant" never means all risks disappeared.
 
-### 3.4. Ba lớp bảo đảm nên được mô tả rõ
+### 3.4. Three Assurance Layers Should Stay Explicit
 
-| Lớp | Điều muốn biết | Cách xem |
-|---|---|---|
-| **Thiết kế kiểm soát** | Cơ chế dự định có phù hợp rủi ro và nghĩa vụ không? | Threat/risk review, kiến trúc, chính sách, chuyên gia |
-| **Hiện thực kiểm soát** | Code/cấu hình có triển khai cơ chế đó? | Review, static/unit/component/contract/integration tests |
-| **Hiệu lực vận hành** | Cơ chế có tiếp tục hoạt động trong hệ thống thực? | Quan sát, kiểm tra quyền, kiểm toán theo phạm vi, theo dõi sự cố |
+| Layer | What You Want to Know | How to Inspect |
+| --- | --- | --- |
+| **Control design** | Does the intended safeguard fit the risk and obligation? | Threat/risk review, architecture, policy, specialist review |
+| **Control implementation** | Do code and configs actually implement that safeguard? | Peer review, static/unit/component/contract/integration tests |
+| **Operational effectiveness** | Does the safeguard keep working in live production? | Telemetry, access audits, scoped audits, incident tracking |
 
-Một screenshot thiết kế không chứng minh code đã triển khai. Một CI run xanh không chứng minh cấu hình production chưa bị đổi. Nên mô tả **bằng chứng đang hỗ trợ lớp nào**.
+A design diagram never proves code exists. A green CI run never proves production configs stayed untouched. State clearly **which layer a piece of evidence supports**.
 
-## 4. Biến yêu cầu trừu tượng thành điều kiện có thể kiểm chứng
+## 4. Turning Abstract Requirements into Testable Conditions
 
-### 4.1. Bắt đầu từ mục đích kiểm soát
+### 4.1. Start from the Control Objective
 
-Yêu cầu quá chung:
+Overly vague requirement:
 
-> “Hệ thống phải bảo vệ dữ liệu người học.”
+> "The system must protect learner data."
 
-Nó khó kiểm thử vì không nói **dữ liệu nào, ai được làm gì, điều kiện truy cập nào, hậu quả gì**. Cần làm rõ bằng câu hỏi:
+Untestable as stated because it omits **which data, who acts, under what rules, and what happens on failure**. Clarify via concrete questions:
 
-- Dữ liệu nào cần bảo vệ: tiến độ, hồ sơ, nội dung bài, lịch sử hoạt động?
-- Ai là chủ thể: người học, người hướng dẫn, bộ phận hỗ trợ, quản trị?
-- Hoạt động nào: đọc, ghi, xóa, xuất, sửa?
-- Trong ngữ cảnh nào được phép: cùng tài khoản, vai trò, tổ chức, phiên?
-- Trường hợp bị từ chối phải thể hiện thế nào?
-- Có hành vi ghi log nào bắt buộc? Log được phép chứa những trường gì?
-- Có ràng buộc cụ thể về lưu giữ/xóa/định vị dữ liệu không? Ai xác nhận?
+- Which data needs protection: progress, profiles, lesson content, activity logs?
+- Who are the actors: learners, instructors, support, admins?
+- Which actions: read, write, delete, export, edit?
+- Under which context: same account, role, tenant, active session?
+- How must denials behave?
+- What logging is mandatory, and which fields may appear?
+- Are there retention, deletion, or residency rules? Who confirms?
 
-**Điều quan trọng:** Developers không nên tự diễn giải nghĩa vụ pháp lý chưa rõ thành một giá trị số hoặc chính sách bắt buộc chỉ vì cần viết test.
+**Crucial point:** Developers must never guess vague legal duties into arbitrary numbers or rigid policies just to write a test.
 
-### 4.2. Mẫu yêu cầu có thể truy vết
+### 4.2. Traceable Requirement Template
 
 ~~~yaml
-# Ví dụ học tập, không phải schema compliance chính thức.
+# Educational example, not an official compliance schema.
 requirement_id: REQ-ACCESS-01
-source_type: "Chính sách nội bộ giả định"
-source_reference: "POL-DATA-04, phiên bản được xác nhận"
-applicability: "API đọc và cập nhật tiến độ người học"
-purpose: "Ngăn đọc/sửa dữ liệu của người học khác trái quyền"
-risk: "Lộ hoặc sửa dữ liệu học tập không được phép"
+source_type: "Illustrative internal policy"
+source_reference: "POL-DATA-04, confirmed version"
+applicability: "Learner progress read and update APIs"
+purpose: "Prevent unauthorized reads/edits of another learner's data"
+risk: "Unauthorized disclosure or tampering of learning progress"
 control_id: CTL-ACCESS-01
-control: "Server kiểm tra quyền trên tài nguyên trước đọc/ghi"
+control: "Server enforces resource authorization prior to read/write"
 acceptance_examples:
-  - "Chủ thể có quyền đọc đúng tiến độ được phép"
-  - "Chủ thể không có quyền bị từ chối, không lộ dữ liệu"
+  - "Authorized subject reads own permitted progress"
+  - "Unauthorized subject is denied with zero data leak"
 verification:
-  - "Unit/component test quy tắc phân quyền"
-  - "API/integration test kiểm tra quyền với dữ liệu khác chủ"
+  - "Unit/component tests on authorization logic"
+  - "API/integration tests checking cross-account access"
 evidence_required:
-  - "Kết quả kiểm tra gắn với build/commit"
-  - "Review kiểm soát và kết luận theo chính sách"
-accountability: "Vai trò được chính sách tổ chức xác định"
-review_trigger: "Thay đổi chính sách, API, role model hoặc kiến trúc"
+  - "Test results tied to build/commit"
+  - "Control review and policy conclusion"
+accountability: "Role defined by organizational policy"
+review_trigger: "Policy, API, role model, or architecture changes"
 ~~~
 
-Thông tin **source_reference và accountability** phải lấy từ nguồn có thẩm quyền của sản phẩm thật. Ở ví dụ này chúng chỉ là nhãn minh họa.
+In real products, **source_reference and accountability** must come from authoritative owners. Here they serve purely as illustrative labels.
 
-### 4.3. Dùng acceptance examples để tránh hai cách hiểu
+### 4.3. Use Acceptance Examples to Eliminate Dual Interpretations
 
-Giả sử chính sách giả định là **người học chỉ được xem tiến độ của chính mình**, ngoại trừ những quyền đã được quy định rõ cho vai trò khác.
+Assume the illustrative policy: **learners may view only their own progress**, absent explicitly confirmed rights for other roles.
 
 ~~~gherkin
-Feature: Kiểm soát quyền truy cập tiến độ học
-  Để ngăn tiết lộ dữ liệu học tập trái quyền
+Feature: Progress access control
+  To prevent unauthorized disclosure of learning records
 
-  Scenario: Người học xem tiến độ của mình
-    Given tài khoản A đã xác thực hợp lệ
-    And tiến độ bài học thuộc về tài khoản A
-    When A yêu cầu đọc tiến độ đó
-    Then hệ thống trả dữ liệu được phép theo hợp đồng
+  Scenario: Learner views own progress
+    Given account A is validly authenticated
+    And lesson progress belongs to account A
+    When A requests to read that progress
+    Then the system returns permitted data per contract
 
-  Scenario: Người học không được xem tiến độ của người khác
-    Given tài khoản A đã xác thực hợp lệ
-    And tiến độ bài học thuộc về tài khoản B
-    And A không có quyền truy cập dữ liệu của B
-    When A yêu cầu đọc tiến độ của B
-    Then hệ thống từ chối yêu cầu theo chính sách
-    And không tiết lộ dữ liệu tiến độ của B
+  Scenario: Learner cannot view another's progress
+    Given account A is validly authenticated
+    And lesson progress belongs to account B
+    And A lacks authorization to access B's data
+    When A requests to read B's progress
+    Then the system denies the request per policy
+    And does not expose B's progress data
 ~~~
 
-Gherkin giúp diễn đạt hành vi nhưng **không tự tạo kiểm thử đã chạy**. Cần step definitions, môi trường, dữ liệu thử được kiểm soát và xác minh rằng các trường hợp đã bao phủ đúng rủi ro.
+Gherkin clarifies behavior yet **does not create executed tests automatically**. Step definitions, environments, controlled test data, and confirmation that scenarios match real risks are still needed.
 
-### 4.4. Làm rõ trường hợp biên và ngoại lệ
+### 4.4. Clarify Edge Cases and Exceptions
 
-Các điều cần hỏi thêm:
+Questions to resolve:
 
-| Câu hỏi | Tác động nếu không rõ |
-|---|---|
-| Người hướng dẫn có được xem tiến độ của học viên trong lớp mình không? | Quyền bị cấp quá rộng hoặc từ chối sai |
-| Hỗ trợ khách hàng có cần quyền đọc tạm thời không? | Chưa có quy trình phê duyệt/ghi nhận phù hợp |
-| Tài khoản đã khóa còn truy cập được dữ liệu cũ không? | Lỗi vòng đời quyền |
-| API trả lỗi nào khi thiếu quyền, thông tin nào được tiết lộ? | Rò rỉ tồn tại tài nguyên |
-| Quyền cache tại UI có thể cũ không? | Kiểm tra client không đủ bảo đảm server |
-| Một phiên xác thực hết hạn giữa thao tác thì sao? | Quy tắc xử lý biên chưa có |
-| Xóa tài khoản hoặc yêu cầu dữ liệu phải làm gì? | Nghĩa vụ lưu giữ/xóa chưa được diễn giải |
+| Question | Impact If Unclear |
+| --- | --- |
+| May instructors view progress for learners in their own class? | Permissions too broad or wrongly denied |
+| Does customer support need temporary read access? | Missing approval and logging controls |
+| Can locked accounts still reach old data? | Permission lifecycle flaw |
+| What error does the API return on denial, and what does it reveal? | Existence-enumeration leakage |
+| Could UI-cached permissions go stale? | Client checks fail to protect server data |
+| What if a session expires mid-action? | Unspecified edge behavior |
+| What happens on account deletion or data requests? | Unclear retention/deletion duties |
 
-Không nên tự thêm một role “support có toàn quyền” chỉ để đơn giản hóa kiểm tra. **Quyền và ngoại lệ phải được người có thẩm quyền xác nhận**.
+Never invent an "all-powerful support role" just to simplify testing. **Permissions and exceptions must be confirmed by authorized owners.**
 
-### 4.5. Tách tiêu chí hành vi và nghĩa vụ bằng chứng
+### 4.5. Separate Behavioral Criteria from Evidence Duties
 
-| Đầu ra cần có | Ý nghĩa | Ví dụ |
-|---|---|---|
-| **Acceptance criteria** | Tính năng phải cư xử thế nào | Chủ thể trái quyền bị từ chối |
-| **Test** | Kiểm chứng một ví dụ cụ thể | API test với hai tài khoản thử và ID khác nhau |
-| **Evidence artifact** | Ghi lại kết quả, phạm vi và phiên bản đã kiểm tra | Kết quả test gắn commit, môi trường, thời điểm |
-| **Control review** | Xác nhận thiết kế/độ bao phủ theo chính sách | Kết luận của reviewer có thẩm quyền |
-| **DoD** | Chuẩn chất lượng của Increment | Thay đổi tích hợp, kiểm thử và kiểm soát bắt buộc đạt |
-| **Release decision** | Có được phép mở cho người dùng trong điều kiện hiện tại? | Bằng chứng gate và rủi ro tồn dư được xử lý đúng thẩm quyền |
+| Needed Artifact | Meaning | Example |
+| --- | --- | --- |
+| **Acceptance criteria** | How the feature must behave | Unauthorized actor is denied |
+| **Test** | Verifies a specific example | API test with two test accounts and distinct IDs |
+| **Evidence artifact** | Records results, scope, and verified version | Test run tied to commit, environment, timestamp |
+| **Control review** | Confirms design and coverage per policy | Authorized reviewer's conclusion |
+| **DoD** | Increment-wide quality bar | Integrated, required tests and mandatory controls pass |
+| **Release decision** | Permitted to expose to users right now? | Gate evidence and residual risk handled under authority |
 
-**Một bài test có thể phục vụ nhiều mục tiêu**, nhưng cần nói rõ nó chứng minh phần nào, thay vì tạo thêm bản sao chỉ vì hai nhóm dùng hai thuật ngữ khác nhau.
+**One test can satisfy multiple goals**, yet note explicitly what it proves instead of duplicating suites just because two teams use different terminology.
 
-## 5. Truy vết từ nghĩa vụ tới Increment và ngược lại
+## 5. Tracing from Obligations to Increments and Back
 
-### 5.1. Vì sao truy vết hai chiều?
+### 5.1. Why Bidirectional Traceability?
 
-**Đi từ yêu cầu xuống thực thi:** Với REQ-ACCESS-01, các PBI, thay đổi code, test và kết quả nào cho thấy kiểm soát được thực hiện?
+**Top-down (obligation → execution):** For REQ-ACCESS-01, which PBIs, code changes, tests, and results prove the control works?
 
-**Đi từ thay đổi đi lên yêu cầu:** Với PR sửa API tiến độ, có yêu cầu/kiểm soát liên quan nào phải kiểm tra lại không? Có thay đổi nào làm bằng chứng cũ không còn phù hợp?
+**Bottom-up (change → obligations):** When a PR touches the progress API, which controls require re-verification, and which past evidence becomes stale?
 
-Truy vết chỉ có ích nếu giúp **phát hiện khoảng trống và đánh giá tác động thay đổi**, không phải chỉ để đếm số dòng trong bảng.
+Traceability only helps when it **spots gaps and gauges change impact**, not when counting table rows.
 
-### 5.2. Ma trận truy vết minh họa
+### 5.2. Illustrative Traceability Matrix
 
-| ID nguồn | Ràng buộc/kiểm soát | PBI hoặc việc | Kiểm chứng | Bằng chứng dự kiến | Trạng thái |
-|---|---|---|---|---|---|
-| REQ-ACCESS-01 | Đọc/ghi tiến độ đúng quyền | PBI-42 | Unit phân quyền; API integration trái quyền | Test run gắn build + review quyền | Đang thực hiện |
-| REQ-STATE-02 | Không báo “Đã lưu” khi thiếu xác nhận | PBI-43 | Component UI + contract + E2E chọn lọc | Test run và contract version | Chưa hoàn tất |
-| REQ-LOG-03 | Không ghi dữ liệu cá nhân quá mức trong log | PBI-44 | Review schema log + kiểm tra mẫu log test | Tài liệu kiểm soát và kết quả review | Cần xác nhận phạm vi |
-| REQ-A11Y-04 | Điều khiển và trạng thái hỗ trợ khả năng tiếp cận theo tiêu chí được chọn | PBI-45 | Static check + thao tác bàn phím + đánh giá cần thiết | Kết quả theo tiêu chí/phiên bản | Chưa thực hiện |
-| REQ-REL-05 | Có thể phát hiện và phục hồi lỗi lưu theo mục tiêu dịch vụ | PBI-46 | Integration/resilience + kiểm tra vận hành | Kịch bản, log, kết luận thử | Dự kiến |
+| Source ID | Constraint / Control | PBI or Work Item | Verification | Expected Evidence | Status |
+| --- | --- | --- | --- | --- | --- |
+| REQ-ACCESS-01 | Authorized progress read/write | PBI-42 | Auth unit tests; cross-account API integration | Build-linked test run + access review | In progress |
+| REQ-STATE-02 | Never show "Saved" without confirmation | PBI-43 | UI component + contract + targeted E2E | Test run and contract version | Incomplete |
+| REQ-LOG-03 | Avoid excess PII in logs | PBI-44 | Log schema review + test log inspection | Control doc and review output | Scope check needed |
+| REQ-A11Y-04 | Controls/status meet selected accessibility criteria | PBI-45 | Static checks + keyboard testing + expert check | Results per standard/version | Not started |
+| REQ-REL-05 | Detect and recover save errors per service targets | PBI-46 | Integration/resilience + ops checks | Scenarios, logs, trial conclusion | Planned |
 
-Các ID, ràng buộc và trạng thái trong bảng **hoàn toàn minh họa**. Trên sản phẩm thật, **REQ-A11Y-04** cần nêu rõ phiên bản tiêu chuẩn và tiêu chí áp dụng; **REQ-REL-05** cần ngưỡng do tổ chức xác nhận, không dùng số giả.
+All IDs, rules, and statuses are **purely illustrative**. Real products must specify exact standard versions for **REQ-A11Y-04** and organization-confirmed targets for **REQ-REL-05** instead of placeholder numbers.
 
-### 5.3. Sơ đồ chuỗi bằng chứng
+### 5.3. Evidence Chain Diagram
 
 ~~~mermaid
 flowchart TD
-    N["Nguồn nghĩa vụ có hiệu lực"] --> R["Yêu cầu trong phạm vi áp dụng"]
-    R --> C["Kiểm soát và rủi ro cần giảm"]
-    C --> P["PBI / tiêu chí chấp nhận / DoD"]
-    P --> I["Code, cấu hình, tài liệu được version"]
-    I --> T["Kiểm chứng: tự động + chuyên môn"]
-    T --> E["Bằng chứng: kết quả, thời gian, build, phạm vi"]
-    E --> D{"Đạt các điều kiện cần thiết?"}
-    D -->|"Chưa"| B["Blocker / sửa / đánh giá ngoại lệ đúng thẩm quyền"]
-    D -->|"Có"| A["Increment và quyết định phát hành phù hợp"]
-    A --> O["Quan sát hiệu lực vận hành, thay đổi và sự cố"]
+    N["Active obligation source"] --> R["Requirements in applicable scope"]
+    R --> C["Controls and target risk reduction"]
+    C --> P["PBIs / acceptance criteria / DoD"]
+    P --> I["Versioned code, configs, docs"]
+    I --> T["Verification: automated + specialist"]
+    T --> E["Evidence: result, time, build, scope"]
+    E --> D{"Required conditions met?"}
+    D -->|"Not yet"| B["Blocker / fix / authorized exception review"]
+    D -->|"Yes"| A["Increment and appropriate release decision"]
+    A --> O["Monitor live effectiveness, changes, incidents"]
     O --> R
 ~~~
 
-Sơ đồ là mô hình học tập, **không phải sơ đồ phê duyệt bắt buộc cho mọi tổ chức**. Sản phẩm khác nhau có thể cần thêm bước đánh giá hoặc cho phép những kiểm tra độc lập diễn ra song song.
+This educational model is **not a rigid approval diagram for every company**. Different products may insert gates or run independent checks in parallel.
 
-### 5.4. Truy vết phải có trạng thái cập nhật
+### 5.4. Traceability Status Must Stay Fresh
 
-Một ma trận ghi “test đạt” tháng trước **không tự hợp lệ** sau khi:
+A matrix marking "tests passed" last month **stops being valid** once:
 
-- API đổi hợp đồng.
-- Cấu hình quyền trong production thay đổi.
-- Nguồn nghĩa vụ được sửa phiên bản.
-- Service được chuyển nhà cung cấp hoặc vùng triển khai.
-- Một test không còn được chạy trong pipeline.
-- Cơ chế phân quyền bị refactor.
+- API contracts change.
+- Production permission configs change.
+- The obligation source updates versions.
+- A service switches providers or deployment regions.
+- A test stops running in the pipeline.
+- Authorization logic gets refactored.
 
-Khi có thay đổi, nhóm cần **đánh giá phạm vi bằng chứng cũ còn hiệu lực**, không chỉ sửa trạng thái trên spreadsheet.
+When changes hit, **reassess how much old evidence still holds**, rather than merely flipping spreadsheet cells.
 
-### 5.5. Truy vết không cần đòi nhập tay mọi liên kết
+### 5.5. Traceability Need Not Require Manual Linking Everywhere
 
-Có thể giảm chi phí bằng:
+Cut overhead using:
 
-- ID yêu cầu/kiểm soát ổn định trong ticket và PR.
-- Test case đặt tên mô tả hành vi và liên kết tới PBI/requirement.
-- CI tự gắn commit SHA, build ID, môi trường, thời điểm và test suite.
-- Tài liệu chính sách được version, có trạng thái hiệu lực.
-- Quy tắc review tập trung vào thay đổi kiểm soát quan trọng.
+- Stable requirement/control IDs in tickets and PRs.
+- Behavioral test names linked to PBIs/requirements.
+- CI automatically attaching commit SHA, build ID, environment, timestamp, and suite name.
+- Versioned policy documents with explicit effective status.
+- Review rules targeting high-risk control changes.
 
-Nhưng **tự động tạo link** chưa đồng nghĩa đã xác minh được mối liên hệ. Cần người phù hợp đánh giá xem test đúng **mục đích kiểm soát** hay chỉ có tên giống yêu cầu.
+Yet **automated links** do not verify control quality. Knowledgeable people still verify whether tests validate the **actual control goal** rather than merely sharing a requirement ID.
 
-## 6. Bằng chứng kiểm chứng có chất lượng là gì?
+## 6. What Makes Verification Evidence High Quality?
 
-### 6.1. Bằng chứng không chỉ là ảnh màn hình màu xanh
+### 6.1. Evidence Is More Than a Green Screenshot
 
-Một kết quả test có thể đúng nhưng **không đủ để kết luận cho release** nếu thiếu:
+A passing test still **fails release readiness** if it lacks:
 
-| Thuộc tính | Câu hỏi kiểm tra | Dấu hiệu thiếu sót |
-|---|---|---|
-| **Tính liên quan** | Có kiểm chứng đúng yêu cầu và rủi ro cần chứng minh? | Test chỉ gọi API thành công, trong khi nghĩa vụ là từ chối người trái quyền |
-| **Tính xác thực/nguồn gốc** | Ai/công cụ nào tạo bằng chứng, có thể kiểm tra nguồn? | Screenshot không có link build hoặc dữ liệu đầu vào |
-| **Đúng phiên bản** | Kết quả gắn với commit, artifact, cấu hình và contract nào? | Kết quả cũ từ nhánh khác được dùng để release |
-| **Đúng phạm vi/môi trường** | Môi trường test có đại diện cho rủi ro kiểm soát cần đánh giá? | Mock trả quyền đúng nhưng DB thật bỏ qua kiểm tra |
-| **Tính đầy đủ** | Có bao phủ các trường hợp chính, thất bại và ngoại lệ quan trọng? | Chỉ có happy path; không thử truy cập trái quyền |
-| **Có thể tái hiện/đối chiếu** | Có tiêu chí, bước thực hiện, dữ liệu thử hoặc phương pháp rõ? | Chỉ ghi “đã kiểm tra thủ công, OK” |
-| **Tính toàn vẹn** | Bằng chứng có được lưu và bảo vệ trước sửa/xóa trái phép? | File kết quả có thể bị thay mà không có dấu vết |
-| **Tính kịp thời/hiệu lực** | Có cần kiểm chứng lại sau thay đổi hay khoảng thời gian nào? | Cấu hình đổi nhưng bản review cũ vẫn được tính đạt |
-| **Bảo mật và tối thiểu dữ liệu** | Bằng chứng có lộ bí mật/dữ liệu nhạy cảm không? | Log chứa token hoặc nội dung cá nhân không cần thiết |
-| **Khả năng truy xuất** | Người được phép đánh giá có tìm được trong thời gian cần thiết? | Chỉ lưu ở máy cá nhân hoặc một đường link tạm |
+| Attribute | Verification Question | Gap Signal |
+| --- | --- | --- |
+| **Relevance** | Does it test the actual requirement and risk? | Test checks only valid API calls while obligation requires rejecting unauthorized users |
+| **Authenticity / provenance** | Who/what generated it; is the source verifiable? | Screenshot lacks build link or input context |
+| **Version accuracy** | Which commit, artifact, config, and contract ran? | Old branch result reused for new release |
+| **Scope / env fidelity** | Does test env represent the target control risk? | Mock approves rights while real DB query skips check |
+| **Completeness** | Covers happy path, failure modes, and key edges? | Happy path only; zero cross-account tests |
+| **Reproducibility** | Clear criteria, steps, test data, and method? | Note saying only "manually checked, OK" |
+| **Integrity** | Protected against tampering or accidental deletion? | Result file editable without trace |
+| **Timeliness / validity** | Needs re-test after changes or time window? | Config changed while old review stays marked valid |
+| **Security & data minimization** | Free of leaked secrets or sensitive PII? | Logs capture tokens or personal content |
+| **Retrievability** | Can authorized reviewers find it promptly? | Stored on a personal laptop or expiring link |
 
-Không phải mọi test đều cần thủ tục chứng thực như nhau. **Mức bảo đảm và thời gian lưu giữ phải phù hợp yêu cầu thực tế**, tránh tạo quá nhiều bước thủ công không đóng góp giá trị.
+Not every test needs identical formality. **Assurance depth and retention should fit real obligations**, avoiding busywork that adds zero confidence.
 
-### 6.2. Ví dụ bản ghi bằng chứng có cấu trúc
+### 6.2. Structured Evidence Record Example
 
 ~~~yaml
-# Manifest mẫu minh họa, không phải artifact chuẩn của một hệ CI.
+# Illustrative manifest example, not a specific CI system artifact.
 evidence_id: EVD-ACCESS-2026-0042
 requirement_id: REQ-ACCESS-01
 control_id: CTL-ACCESS-01
-verification_type: "API integration test và review kiểm soát"
+verification_type: "API integration test and control review"
 test_suite: "progress-access-integration"
-commit_sha: "<commit-sha-được-CI-ghi-thật>"
-build_id: "<build-id-được-CI-ghi-thật>"
-artifact_version: "<phiên-bản-artifact>"
-environment: "Môi trường integration được kiểm soát"
-execution_time: "<thời-điểm-UTC-thực>"
-result: "PASS nếu tất cả điều kiện bắt buộc thực sự đạt"
+commit_sha: "<actual-CI-recorded-commit-sha>"
+build_id: "<actual-CI-recorded-build-id>"
+artifact_version: "<artifact-version>"
+environment: "Controlled integration environment"
+execution_time: "<actual-UTC-timestamp>"
+result: "PASS only if all mandatory checks genuinely pass"
 test_summary:
-  allowed_access: "Đạt theo tiêu chí đã định"
-  denied_cross_account_access: "Đạt theo tiêu chí đã định"
+  allowed_access: "Passed per defined criteria"
+  denied_cross_account_access: "Passed per defined criteria"
 open_questions:
-  - "Phạm vi quyền của nhân sự hỗ trợ cần review riêng"
-review_reference: "<link tới kết luận và người có thẩm quyền>"
-storage_reference: "<vị-trí-lưu-được-phép>"
-retention_policy: "<chính-sách-được-xác-nhận>"
+  - "Support role access scope requires separate review"
+review_reference: "<link to authorized conclusion>"
+storage_reference: "<approved storage location>"
+retention_policy: "<confirmed retention rule>"
 ~~~
 
-Đây là **mẫu trường thông tin**, không phải bằng chứng đã tồn tại. Các giá trị nằm trong ngoặc nhọn phải được **hệ thống hoặc người có thẩm quyền ghi thật**, không được điền ngẫu nhiên cho đẹp báo cáo.
+These are **schema field examples**, not live evidence. Angle-bracket values must be **recorded by real systems or authorities**, never filled in manually to look clean.
 
-### 6.3. Một kết quả test phải đi kèm kết quả âm tính khi phù hợp
+### 6.3. Positive Results Must Pair with Negative Results Where Needed
 
-Với quyền truy cập, kiểm tra “A đọc được dữ liệu của A” là cần nhưng chưa đủ. Còn phải kiểm tra:
+For access control, testing "A reads A's progress" is necessary yet insufficient. Also test:
 
-- A không có quyền đọc dữ liệu B.
-- A không có quyền ghi vào dữ liệu B.
-- Vai trò hoặc phiên không hợp lệ bị xử lý đúng.
-- Không lộ thông tin nhạy cảm trong response/log theo chính sách.
+- A cannot read B's progress.
+- A cannot write B's progress.
+- Invalid roles or sessions fail safely.
+- Responses and logs omit sensitive details per policy.
 
-Trong một số sản phẩm, còn cần test cho quyền hỗ trợ, tổ chức nhiều tenant hoặc thay đổi quyền trong khi phiên hoạt động. **Phạm vi được xác nhận bởi mô hình quyền thật**, không sao chép một bộ trường hợp chung mà bỏ yêu cầu cụ thể.
+Some products also need tests for support roles, multi-tenant isolation, or mid-session permission revocations. **Derive cases from the real permission model**, never copying generic lists that miss product specifics.
 
-### 6.4. Bằng chứng thủ công có giá trị khi được mô tả đúng
+### 6.4. Manual Evidence Has Value When Documented Well
 
-Một đánh giá khả năng tiếp cận hoặc tình huống vận hành khó tự động hóa có thể cần người kiểm tra. Bản ghi nên nêu:
+Accessibility audits or complex operational drills often require human testing. Records should capture:
 
-- Tiêu chí hoặc requirement cụ thể.
-- Phạm vi trang/luồng/thiết bị/phiên bản được đánh giá.
-- Phương pháp và công cụ hỗ trợ.
-- Người thực hiện hoặc chức năng kiểm tra theo chính sách.
-- Các phát hiện, giới hạn, mức ảnh hưởng và kết luận.
-- Liên kết khắc phục nếu còn vấn đề.
+- Specific criteria or requirements checked.
+- Pages, flows, devices, and versions covered.
+- Methodology and assistive/test tools used.
+- Tester or authorized reviewer role per policy.
+- Findings, limits, severity, and conclusion.
+- Linked remediation items for open gaps.
 
-Không tự gọi một bài review thủ công là “tự động chứng minh tuân thủ”. Ngược lại, **không coi kiểm tra thủ công luôn kém giá trị**; có rủi ro mà test tự động hiện tại khó đánh giá đầy đủ.
+Never call a manual review "automated compliance proof." Conversely, **never dismiss manual verification** when automated tools miss real user risks.
 
-### 6.5. Tính toàn vẹn và vòng đời bằng chứng
+### 6.5. Evidence Integrity and Lifecycle
 
-Một luồng quản lý bằng chứng hợp lý:
+A sensible evidence lifecycle:
 
 ~~~mermaid
 flowchart LR
-    A["Kiểm chứng tạo kết quả"] --> B["Gắn source, build, thời điểm, phạm vi"]
-    B --> C["Lưu tại nơi được phép và phân quyền"]
-    C --> D["Review/đối chiếu theo chính sách"]
-    D --> E["Dùng cho quyết định chất lượng/phát hành"]
-    E --> F["Theo dõi thay đổi và thời hạn hiệu lực"]
-    F --> G{"Còn hợp lệ?"}
-    G -->|"Không"| H["Kiểm chứng lại hoặc thay thế"]
-    G -->|"Có"| I["Giữ và truy xuất khi cần"]
+    A["Verification produces result"] --> B["Attach source, build, timestamp, scope"]
+    B --> C["Store in authorized, access-controlled repository"]
+    C --> D["Review / reconcile per policy"]
+    D --> E["Inform quality / release decision"]
+    E --> F["Monitor changes and expiry"]
+    F --> G{"Still valid?"}
+    G -->|"No"| H["Re-verify or replace"]
+    G -->|"Yes"| I["Retain and retrieve when needed"]
 ~~~
 
-**Không đặt thời hạn lưu giữ tùy ý.** Nguồn nghĩa vụ có thể yêu cầu khoảng thời gian, hình thức, phạm vi truy cập hoặc xóa khác nhau; đội cần được người có thẩm quyền xác nhận và đưa yêu cầu đó vào thiết kế.
+**Never pick retention windows arbitrarily.** Obligation sources mandate varying durations, formats, access rules, and deletion duties; confirm them with authorities and design accordingly.
 
-### 6.6. Khi test xanh nhưng bằng chứng vẫn không đạt
+### 6.6. When Tests Are Green Yet Evidence Fails
 
-| Hiện tượng | Vì sao chưa đủ? | Bước tiếp |
-|---|---|---|
-| Unit tests xanh cho hàm quyền | Chưa kiểm tra cách API lấy danh tính và tài nguyên thật | Bổ sung kiểm chứng qua ranh giới phù hợp |
-| Test pass trong local branch, release từ commit khác | Không gắn đúng version | Chạy lại/gắn bằng chứng cho artifact được phát hành |
-| Log đủ kỹ thuật nhưng lộ token | Vi phạm nguyên tắc bảo vệ bằng chứng | Loại dữ liệu nhạy cảm và xử lý sự cố nếu cần |
-| Review phê duyệt nhưng chưa rõ phạm vi | Không xác định nghĩa vụ nào đã được đánh giá | Ghi lại phạm vi và xác nhận đúng thẩm quyền |
-| Dashboard báo compliance 100% | Có thể chỉ là tỷ lệ ô được tick | Xem chất lượng nguồn và mức bao phủ rủi ro |
-| CI bỏ qua test do môi trường không sẵn sàng | Không có bằng chứng PASS | Block, khôi phục môi trường hoặc xử lý ngoại lệ hợp lệ |
+| Symptom | Why Insufficient? | Next Step |
+| --- | --- | --- |
+| Unit tests pass for auth helper | Unproven how API extracts real identity/resource | Add boundary-level integration tests |
+| Local branch passes; release builds another commit | Version mismatch | Re-run and bind evidence to release artifact |
+| Technically complete log leaks tokens | Breaches evidence security rules | Scrub sensitive data; run incident steps if needed |
+| Review approved without scope statement | Unclear which obligations were assessed | State scope explicitly and confirm authority |
+| Dashboard shows 100% compliance | May only count checked boxes | Audit source quality and risk coverage |
+| CI skipped test due to down env | Zero PASS evidence exists | Block, restore env, or run valid exception path |
 
-## 7. Đưa kiểm tra vào CI/CD và dòng phát triển
+## 7. Embedding Checks into CI/CD and the Development Flow
 
-### 7.1. Dịch chuyển phản hồi sớm, không dồn kiểm tra vào release
+### 7.1. Shift Feedback Left Instead of Crowding Release Day
 
-Một chiến lược có thể gồm:
+A balanced strategy spans stages:
 
-| Thời điểm | Kiểm soát/phản hồi nên cân nhắc | Bằng chứng tạo ra |
-|---|---|---|
-| **Discovery/refinement** | Xác định nguồn nghĩa vụ, phạm vi, nguy cơ và ví dụ chấp nhận | Requirement record, risk/control mapping, câu hỏi chưa rõ |
-| **Thiết kế** | Threat modeling, data-flow review, chính sách quyền và dữ liệu | Kết luận thiết kế, quyết định, rủi ro còn lại |
-| **Khi code** | Compile, lint, unit/component tests, TDD, review code nhỏ | Test run local và thay đổi được version |
-| **Pull request** | Static/security checks theo rủi ro, contract/integration thiết yếu, peer review | Kết quả CI gắn commit/PR |
-| **Tích hợp** | API–DB, permission, schema/migration, logging, lỗi dependency | Kết quả tích hợp theo build/môi trường |
-| **Trước release** | Quality gates bắt buộc, đánh giá chuyên môn nếu chính sách yêu cầu, readiness | Kết luận release và bằng chứng liên kết |
-| **Sau release** | Monitoring, quyền thực tế, cấu hình, sự cố, kiểm tra lại khi thay đổi | Dấu vết vận hành và quyết định khắc phục |
+| Stage | Controls / Feedback to Consider | Generated Evidence |
+| --- | --- | --- |
+| **Discovery / refinement** | Confirm obligation source, scope, risks, acceptance examples | Requirement record, risk/control map, open questions |
+| **Design** | Threat modeling, data-flow review, access/data rules | Design conclusions, decisions, residual risks |
+| **Coding** | Compile, lint, unit/component tests, TDD, small reviews | Local runs and versioned changes |
+| **Pull request** | Risk-based static/security checks, core contracts, peer review | Commit/PR-linked CI output |
+| **Integration** | API–DB, permissions, schema/migrations, logging, dependency faults | Build/environment integration runs |
+| **Pre-release** | Mandatory quality gates, specialist sign-off if required, readiness | Release conclusion and linked evidence |
+| **Post-release** | Monitoring, live permissions, config drift, incidents, re-verification | Operational trails and remediation decisions |
 
-Đây là **cách tổ chức linh hoạt**, không áp một chuỗi phê duyệt duy nhất cho mọi dự án. Mỗi điều kiện quan trọng phải có **thời điểm nhận bằng chứng đủ sớm** để không gây tác hại khi phát hành.
+This is an **adaptable structure**, not a single rigid gate sequence for all projects. Every key rule needs **early feedback signals** so surprises don't block launch.
 
-### 7.2. Ví dụ pipeline mô tả bằng YAML
+### 7.2. Conceptual Pipeline in YAML
 
 ~~~yaml
-# Pseudocode: ý tưởng tổ chức, KHÔNG phải cấu hình sẵn chạy
-# trên một nhà cung cấp CI cụ thể.
+# Pseudocode: organizational pattern, NOT ready-to-run CI syntax
+# for any specific CI vendor.
 on_pull_request:
   - compile_and_type_check
   - unit_and_component_tests
@@ -412,137 +412,137 @@ after_release:
   - reassess_evidence_after_material_changes
 ~~~
 
-**Điểm quan trọng:** kết quả từ một bước **không được giả lập hoặc coi là PASS khi không chạy**. Nếu một kiểm tra bắt buộc chưa thể thực hiện, cần biểu diễn **Not Run/Blocked/Unknown** theo chính sách, không tự đổi thành xanh.
+**Critical rule:** Unexecuted steps **must never default to PASS**. Report **Not Run / Blocked / Unknown** honestly per policy instead of faking green.
 
-### 7.3. Không phải tất cả kiểm soát đều là CI check
+### 7.3. Not Every Control Is a CI Check
 
-Ví dụ:
+Examples:
 
-- **Secret scanning:** có thể tự động hỗ trợ tìm một số bí mật trong repository; không chứng minh mọi secret đã được quản lý an toàn.
-- **Dependency scanning:** cảnh báo phụ thuộc có vấn đề; phải đánh giá điều kiện khai thác, phạm vi và cách xử lý.
-- **SAST:** giúp tìm một số mẫu lỗi; vẫn có false positive/false negative.
-- **Contract tests:** bảo vệ kỳ vọng giữa consumer/provider; không chứng minh toàn bộ nghiệp vụ hoặc quyền thật.
-- **Accessibility static checks:** hỗ trợ phát hiện một số lỗi; còn cần đánh giá tương tác và trải nghiệm phù hợp.
-- **Threat-model review:** xem rủi ro thiết kế; không được thay bằng một badge công cụ.
-- **Production monitoring:** phát hiện một số vi phạm sau release; không phải giấy phép bỏ kiểm soát trước release.
+- **Secret scanning:** Catches some leaked secrets automatically; never proves all secrets are safely managed.
+- **Dependency scanning:** Flags vulnerable packages; still requires assessing exploitability, reachability, and remediation.
+- **SAST:** Finds certain flaw patterns; carries false positives and false negatives.
+- **Contract tests:** Guard producer/consumer expectations; do not prove business rules or real permissions.
+- **Static accessibility checks:** Catch common markup issues; manual interaction checks remain vital.
+- **Threat-model review:** Examines design flaws; cannot be replaced by a tool badge.
+- **Production monitoring:** Detects live anomalies post-release; never excuses skipping pre-release controls.
 
-**Tự động hóa bằng chứng có giới hạn**, nhưng nó giúp phản hồi sớm và giảm khối lượng sao chép giấy tờ nếu được thiết kế đúng.
+**Automation has limits**, yet cuts manual copy-pasting and accelerates early feedback when designed well.
 
-### 7.4. Dùng test ở mức thấp nhất nhưng đủ bảo đảm
+### 7.4. Test at the Lowest Layer That Delivers Real Assurance
 
-| Rủi ro | Mức kiểm tra có ích | Vì sao không dừng ở một mức? |
-|---|---|---|
-| Quy tắc truy cập dữ liệu | Unit/component + API integration + security review theo rủi ro | Unit test với mock không chứng minh API gắn đúng tài khoản |
-| Dữ liệu nhạy cảm bị ghi log | Code review + kiểm tra log/integration + vận hành | Static pattern không phát hiện mọi đường ghi log |
-| API đổi hợp đồng làm lộ trường mới | Contract + integration | Schema đúng vẫn có thể tiết lộ dữ liệu ngoài quyền |
-| Dữ liệu tiến độ không nhất quán sau migration | Integration/migration + kế hoạch khôi phục | Unit tests không bao phủ DB thật |
-| Trạng thái thông báo không hỗ trợ bàn phím/screen reader | Component UI + manual accessibility check khi cần | Test DOM tự động không phản ánh mọi trải nghiệm |
-| Một role có quyền rộng sau thay đổi cấu hình | Configuration review + integration/production control | Test trên môi trường staging có thể khác production |
+| Risk | Effective Verification Mix | Why One Layer Falls Short |
+| --- | --- | --- |
+| Data-access rules | Unit/component + API integration + risk-based security review | Mocked unit tests don't prove API identity binding |
+| Sensitive data in logs | Code review + log integration check + ops inspection | Static regex misses dynamic log paths |
+| API schema change exposing fields | Contract + integration tests | Valid schema can still leak unauthorized data |
+| Progress corrupted during migration | Integration/migration + recovery rehearsal | Unit tests miss real DB behavior |
+| Status alerts fail keyboard/screen reader | UI component + manual accessibility check | Automated DOM checks miss real usability |
+| Config drift widens role permissions | Config review + integration/live controls | Staging config may diverge from production |
 
-Không có **tỷ lệ unit/integration/E2E phổ quát**. Chọn danh mục dựa trên tác động, độ tin cậy và chi phí; vẫn bảo vệ các kiểm soát bắt buộc.
+There is no **universal unit/integration/E2E ratio**. Pick layers by impact, reliability, and cost while guarding mandatory controls.
 
-### 7.5. Phản hồi nhanh phải đáng tin
+### 7.5. Fast Feedback Must Stay Trustworthy
 
-Một pipeline trả kết quả trong ba phút nhưng thường **xanh giả** vì thiếu kiểm tra quyền không có nhiều giá trị. Một bộ đầy đủ chạy ba giờ mỗi commit cũng khiến đội dễ bỏ qua kết quả.
+A 3-minute pipeline that is **falsely green** because access checks are absent gives false comfort. A 3-hour suite on every commit gets ignored.
 
-Đội cần cân bằng:
+Balance:
 
-1. **Phát hiện:** kiểm soát quan trọng nào được đánh giá?
-2. **Độ trễ:** kết quả tới người có thể sửa khi nào?
-3. **Độ ổn định:** test có thường fail do môi trường/dữ liệu không liên quan không?
-4. **Khả năng chẩn đoán:** lỗi có chỉ đúng requirement/control và nguyên nhân?
-5. **Chi phí bảo trì:** test có dễ vỡ khi thay đổi chi tiết không ảnh hưởng hành vi?
-6. **Độ tin cậy của bằng chứng:** kết quả có gắn đúng phiên bản và phạm vi?
+1. **Detection:** Which critical controls are checked?
+2. **Latency:** How fast do results reach someone who can fix them?
+3. **Stability:** Do unrelated env/data flakes break runs?
+4. **Diagnosability:** Do failures pinpoint the broken control and root cause?
+5. **Upkeep cost:** Do tests break on harmless internal edits?
+6. **Evidence fidelity:** Do results bind to the right version and scope?
 
-Nếu công việc dồn ở cuối Sprint vì một kiểm tra tích hợp chưa từng chạy trước đó, đây là vấn đề **dòng phản hồi và thiết kế hệ thống làm việc**, không chỉ “QA làm chậm”.
+When integration tests bottleneck Sprint end because they never ran earlier, the issue is **feedback-loop and workflow design**, not "QA being slow."
 
-## 8. Definition of Done, acceptance criteria và điều kiện release
+## 8. Definition of Done, Acceptance Criteria, and Release Conditions
 
-### 8.1. Phân biệt ba lớp tiêu chí
+### 8.1. Distinguish Three Criteria Layers
 
-| Lớp | Phạm vi | Ví dụ |
-|---|---|---|
-| **Acceptance criteria** | Điều kiện cụ thể cho một PBI/khả năng | API không trả tiến độ B khi A không có quyền |
-| **Definition of Done** | Chuẩn chất lượng chung của Increment | Đã tích hợp, kiểm tra bắt buộc đạt, không còn yêu cầu chất lượng chưa thỏa |
-| **Release criteria/approval** | Điều kiện để đưa phiên bản cụ thể tới người dùng theo quy định thực tế | Artifact đúng build, kiểm soát bắt buộc được xác nhận, kế hoạch rollout/khôi phục sẵn sàng |
+| Layer | Scope | Example |
+| --- | --- | --- |
+| **Acceptance criteria** | Item-specific behavior for a PBI/capability | API denies B's progress when A lacks rights |
+| **Definition of Done** | Shared Increment quality bar | Integrated, mandatory checks pass, zero unmet quality bars |
+| **Release criteria / approval** | Rules to expose a version to users under real policy | Artifact matches build, controls verified, rollout/recovery ready |
 
-Một acceptance test xanh **không tự làm PBI Done** nếu các yêu cầu DoD liên quan chưa đáp ứng. Một Increment đạt DoD cũng **không nhất thiết đã phát hành**, vì quyết định release có thể có điều kiện riêng theo sản phẩm/tổ chức.
+Passing one acceptance test **does not make a PBI Done** if DoD criteria remain unmet. Meeting DoD **does not automatically mean released**, as release governance may carry separate operational or approval rules.
 
-### 8.2. Scrum và Definition of Done
+### 8.2. Scrum and Definition of Done
 
-Theo Scrum Guide 2020:
+Per Scrum Guide 2020:
 
-- **Increment** là phần sản phẩm có thể sử dụng, được tích hợp với Increment trước.
-- **Definition of Done** là mô tả chính thức về trạng thái Increment khi đáp ứng các chuẩn chất lượng cần thiết.
-- Nếu một Product Backlog Item không đáp ứng DoD, nó **không thể được phát hành hay trình bày như Increment đã hoàn thành** tại Sprint Review; công việc đó quay lại Product Backlog để xem xét.
-- Tổ chức có thể đặt **DoD như tiêu chuẩn tối thiểu**. Scrum Team phải tuân thủ; nếu không có chuẩn tổ chức thì Scrum Team tạo một DoD phù hợp với sản phẩm.
+- An **Increment** is a usable stepping stone integrated with prior Increments.
+- **Definition of Done** is the formal description of the Increment state when it meets required product quality measures.
+- If a PBI misses DoD, it **cannot be released or presented as a completed Increment** at Sprint Review; it returns to the Product Backlog.
+- Organizations may set **minimum DoD standards**. Scrum Teams must comply, or create an appropriate DoD if none exists.
 
-Trong môi trường có ràng buộc cụ thể, Scrum Team cần đưa **những điều kiện chất lượng bắt buộc liên quan** vào DoD và cách làm. Không có lý do Agile hợp lệ để tùy tiện hạ chất lượng khi Sprint sắp hết.
+In regulated or constrained settings, embed **relevant mandatory quality conditions** into DoD and daily engineering. No Agile rule authorizes weakening quality near Sprint end.
 
-### 8.3. Mẫu DoD cho thay đổi liên quan quyền dữ liệu
+### 8.3. Example DoD for Data-Permission Changes
 
-**Ví dụ tham khảo cần tổ chức xác nhận**, không phải một DoD chuẩn áp chung:
+**Illustrative reference needing organizational confirmation**, not a universal DoD:
 
-- Code đã tích hợp vào trạng thái xây dựng có thể sử dụng.
-- Acceptance criteria, gồm trường hợp trái quyền và lỗi, đã được kiểm chứng.
-- Unit/component/contract/integration checks bắt buộc **đạt theo phạm vi**.
-- Những cảnh báo bảo mật quan trọng được xử lý hoặc có kết luận đúng thẩm quyền.
-- Không lộ dữ liệu nhạy cảm trong log/test artifacts theo chính sách.
-- Yêu cầu kiểm soát liên quan được liên kết tới bằng chứng đúng build.
-- Tài liệu hợp đồng API/decision log được cập nhật khi hành vi đổi.
-- Kiểm tra vận hành cần thiết và kế hoạch khôi phục phù hợp rủi ro đã được xem.
+- Code integrated into a usable build state.
+- Acceptance criteria—including unauthorized and failure cases—verified.
+- Required unit/component/contract/integration checks **pass within scope**.
+- Critical security alerts resolved or concluded under proper authority.
+- Zero sensitive data leaked in logs or test artifacts per policy.
+- Relevant controls linked to evidence on the exact build.
+- API contracts and decision logs updated when behavior shifts.
+- Needed operational checks and risk-matched recovery plans reviewed.
 
-Không nên thêm vào DoD những điều kiện **quá đặc thù của mọi PBI** khiến nhóm phải ký hồ sơ giống nhau bất kể thay đổi. Có thể có **chính sách áp dụng theo loại thay đổi/rủi ro** cùng với chuẩn chất lượng chung và release controls rõ.
+Avoid stuffing item-specific rules into DoD if it forces every trivial edit through identical paperwork. Combine a **shared quality baseline** with **change-tier policies and clear release gates**.
 
-### 8.4. “Đã phê duyệt” không được đánh đồng với “đã kiểm chứng”
+### 8.4. "Approved" Never Equals "Verified"
 
-Một người có thể phê duyệt release dựa trên **bằng chứng do hệ thống và chuyên gia cung cấp**; lời phê duyệt là quyết định có thẩm quyền, không thay các test chưa chạy.
+Approvers sign off on releases using **evidence supplied by systems and specialists**; approval is an authority decision, never a substitute for unrun tests.
 
-Ngược lại, một bộ test xanh không có nghĩa hệ thống đã đáp ứng **quy trình phê duyệt độc lập** nếu nghĩa vụ thực sự yêu cầu. Scrum không tự quy định mọi loại approval này; cần phân biệt **accountability trong Scrum** và **thẩm quyền quản trị tổ chức**.
+Conversely, green tests do not satisfy an **independent review** when obligations demand separation. Scrum leaves such governance unprescribed; separate **Scrum accountabilities** from **organizational authority**.
 
-### 8.5. Khi thay đổi quá lớn để đạt DoD trong một Sprint
+### 8.5. When a Change Is Too Large to Hit DoD in One Sprint
 
-Đội có thể:
+Teams can:
 
-- Chia PBI thành **lát dọc nhỏ có giá trị, có thể tích hợp và kiểm chứng**.
-- Giữ những phần chưa đạt chuẩn là **chưa Done**, không đếm vào Increment hoàn thành.
-- Phân bổ năng lực cho test, tài liệu và review cần thiết ngay từ Planning.
-- Dùng feature flags/rollout được kiểm soát nếu phù hợp; vẫn phải kiểm tra trạng thái bật/tắt và rủi ro dữ liệu.
-- Thương lượng phạm vi với Product Owner khi học thêm, không tự bỏ kiểm soát bắt buộc.
+- Slice PBIs into **small usable vertical Slices** that integrate and verify cleanly.
+- Keep unfinished parts **not Done**, excluded from completed Increments.
+- Budget capacity for tests, docs, and required reviews from Sprint Planning onward.
+- Use feature flags / controlled rollouts safely while testing both states and data effects.
+- Renegotiate scope with the Product Owner as learning happens—never drop mandatory controls.
 
-Không nên “chuyển nợ compliance sang Sprint sau” mà vẫn trình bày chức năng có rủi ro như đã hoàn thành đầy đủ.
+Never push "compliance debt to next Sprint" while presenting risky features as finished.
 
-## 9. Gắn bằng chứng với quyết định phát hành
+## 9. Binding Evidence to Release Decisions
 
-### 9.1. Release không chỉ là nhấn nút Deploy
+### 9.1. Releasing Is Not Just Clicking Deploy
 
-Một release cần câu trả lời:
+Every release needs answers to:
 
-- Artifact nào sẽ phát hành? Có khớp build đã được kiểm tra?
-- Những thay đổi nào nằm trong phạm vi?
-- Các kiểm soát bắt buộc với thay đổi đó đã được xác minh?
-- Có kiểm tra/approval nào chưa hoàn tất? Tình trạng được ghi thế nào?
-- Rủi ro tồn dư, phụ thuộc, migration dữ liệu hoặc rollback có được đánh giá?
-- Ai có trách nhiệm đưa ra quyết định theo chính sách?
-- Nếu có vấn đề sau rollout, ai nhận tín hiệu và hành động thế nào?
+- Which artifact ships, and does it match the verified build?
+- Which changes sit inside scope?
+- Are mandatory controls for those changes verified?
+- Are any checks/approvals pending, and how are they recorded?
+- Were residual risks, dependencies, migrations, and rollbacks assessed?
+- Who holds decision authority under policy?
+- If post-rollout issues occur, who gets alerted and how do they act?
 
-Không cần một cuộc họp phê duyệt lớn cho mọi thay đổi ít rủi ro. **Mức kiểm soát phải tương xứng rủi ro, nghĩa vụ và khả năng đảo ngược**, không chỉ theo số dòng code.
+Low-risk edits need no heavy approval board. **Control depth scales with risk, obligations, and reversibility**, not line counts.
 
-### 9.2. Manifest phát hành và bằng chứng liên quan
+### 9.2. Release Manifest and Linked Evidence
 
 ~~~json
 {
   "releaseId": "learn-progress-release-example",
-  "artifactVersion": "<phiên-bản-thật>",
-  "commitSha": "<commit-thật>",
-  "buildId": "<build-thật>",
+  "artifactVersion": "<actual-version>",
+  "commitSha": "<actual-commit>",
+  "buildId": "<actual-build>",
   "controlScope": [
     "REQ-ACCESS-01",
     "REQ-STATE-02"
   ],
   "evidenceLinks": [
-    "<kết-quả-integration-thật>",
-    "<kết-luận-review-hợp-lệ>"
+    "<actual-integration-result>",
+    "<valid-review-conclusion>"
   ],
   "verificationStatus": "PENDING_UNTIL_EVIDENCE_IS_CHECKED",
   "residualRisks": [],
@@ -550,1064 +550,1064 @@ Không cần một cuộc họp phê duyệt lớn cho mọi thay đổi ít r�
 }
 ~~~
 
-Đây là **biểu mẫu dữ liệu minh họa**, cố ý để trạng thái chờ xác minh. **Không được đổi thành APPROVED khi chưa có bằng chứng và thẩm quyền thực**.
+This is an **illustrative data schema**, intentionally marked pending verification. **Never flip to APPROVED without real evidence and real authority.**
 
-### 9.3. Kiểm tra liên kết build–test–release
+### 9.3. Verify the Build–Test–Release Link
 
-Một lỗi phổ biến:
+A common failure:
 
-1. Test chạy trên commit **A**.
-2. Developer sửa quyền ở commit **B**.
-3. Pipeline tạo artifact từ commit **B** nhưng ảnh test xanh là của **A**.
-4. Hồ sơ release gắn ảnh test cũ và kết luận kiểm soát đạt.
+1. Tests run on commit **A**.
+2. A Developer tweaks authorization in commit **B**.
+3. Pipeline packages commit **B**, while release paperwork attaches **A**'s green test image.
+4. Release sign-off cites stale tests as proof.
 
-Vấn đề không phải “test đã đỏ hay chưa”, mà là **bằng chứng không đại diện cho artifact được phát hành**. Cần gắn định danh build/commit/cấu hình và quy định cách xác minh tính tương ứng.
+The issue isn't whether tests failed—it's that **evidence does not match the shipped artifact**. Bind commit, build ID, and config metadata, verifying alignment before release.
 
-Một pipeline có thể tự động hóa **linkage** này. Nếu công cụ chưa hỗ trợ, quy trình review phải đủ tin cậy nhưng cũng nên có kế hoạch giảm thao tác sao chép dễ sai.
+Pipelines should automate **this linkage**. Where tooling lags, manual reviews must check version parity while working to remove error-prone copying.
 
-### 9.4. Rollout có kiểm soát và trách nhiệm vận hành
+### 9.4. Controlled Rollouts and Operational Duties
 
-Tùy mức rủi ro, nhóm có thể:
+Matched to risk, teams can:
 
-- Phát hành lát cắt nhỏ.
-- Dùng feature flags với quyền và trạng thái được kiểm soát.
-- Rollout theo giai đoạn, theo dõi lỗi/guardrails.
-- Chuẩn bị cách giới hạn tác động hoặc khôi phục.
-- Ghi lại ai có thẩm quyền dừng rollout khi xuất hiện rủi ro.
+- Release small slices.
+- Use feature flags with controlled permissions and verified states.
+- Stage rollouts while watching error guardrails.
+- Prepare blast-radius caps and recovery plans.
+- Name who holds authority to halt rollouts.
 
-**Rollback không tự phục hồi dữ liệu đã mất hoặc đảo ngược mọi migration.** Với thay đổi có tác động dữ liệu, cần đánh giá tính đảo ngược, sao lưu/khôi phục và các ràng buộc liên quan.
+**Code rollback never restores lost data or reverses every migration.** Assess reversibility, backups, and data repair constraints upfront.
 
-### 9.5. Sau phát hành vẫn có nghĩa vụ kiểm tra
+### 9.5. Verification Duties Continue Post-Release
 
-Kiểm soát có thể mất hiệu lực do:
+Controls can decay due to:
 
-- Thay đổi role/permission trong production.
-- Drift cấu hình hoặc quyền cloud.
-- Key/secret hết hạn hoặc bị xử lý sai.
-- Dependency thay đổi hành vi.
-- Dịch vụ mới đọc dữ liệu theo hợp đồng khác.
-- Chính sách hoặc nghĩa vụ thay đổi.
+- Production role/permission edits.
+- Cloud config or IAM drift.
+- Expired or mishandled secrets/keys.
+- Dependency behavior changes.
+- New services reading data under altered contracts.
+- Policy or obligation updates.
 
-Vì thế, cần xác định **điểm kích hoạt kiểm chứng lại** và monitoring/hậu kiểm phù hợp. “Passed một lần” không luôn đồng nghĩa “vẫn đạt mãi”.
+Define **re-verification triggers** and ongoing monitoring. "Passed once" never guarantees "compliant forever."
 
-## 10. Quản lý thay đổi phạm vi tuân thủ trong Product Backlog
+## 10. Managing Compliance Scope in the Product Backlog
 
-### 10.1. Không coi tất cả yêu cầu kiểm soát là một loại ticket
+### 10.1. Do Not Force Every Control Item into One Ticket Mold
 
-Các hạng mục có thể xuất hiện trong Product Backlog:
+Product Backlogs can include:
 
-| Loại công việc | Ví dụ | Cách mô tả giá trị hoặc rủi ro |
-|---|---|---|
-| **Feature/PBI hành vi** | Người học tự lưu tiến độ | Tạo khả năng có giá trị, kèm acceptance criteria |
-| **Lát cắt bảo vệ quyền** | Ngăn tài khoản khác đọc tiến độ | Giảm rủi ro lộ dữ liệu, hỗ trợ mục tiêu sản phẩm |
-| **Enabler kỹ thuật** | Chuẩn hóa cơ chế kiểm tra quyền server | Làm các thay đổi tương lai ít lỗi và dễ kiểm chứng |
-| **Kiểm chứng hoặc nghiên cứu** | Xác định lưu giữ dữ liệu theo nguồn nghĩa vụ | Giảm bất định trước khi cam kết xây |
-| **Khắc phục phát hiện** | Sửa lỗi log chứa thông tin nhạy cảm | Xử lý rủi ro đã được xác minh |
-| **Bổ sung bằng chứng** | Kết nối test run với build release | Giảm sai lệch hồ sơ và thời gian kiểm tra |
-| **Thay đổi quy trình** | Chính sách cảnh báo PBI thiếu evidence | Phát hiện blocker trước thời điểm phát hành |
+| Work Type | Example | How to Express Value or Risk |
+| --- | --- | --- |
+| **Behavioral feature / PBI** | Learner saves progress | Creates user capability with acceptance criteria |
+| **Access-protection slice** | Block cross-account progress reads | Cuts data-exposure risk, supports Product Goal |
+| **Technical enabler** | Standardize server-side auth checks | Makes future edits safer and easier to verify |
+| **Verification / research** | Confirm data retention under obligation source | Cuts uncertainty before committing build |
+| **Defect remediation** | Strip sensitive fields from logs | Resolves verified risk |
+| **Evidence automation** | Bind CI test runs to release builds | Cuts record drift and inspection wait |
+| **Workflow improvement** | Alert on PBIs missing evidence | Catches blockers before release day |
 
-Không bắt buộc viết mọi việc thành user story “Là người dùng…”. Enabler và kiểm soát có thể được mô tả bằng **mục tiêu, tác động, điều kiện xác minh**, không cần giả một nhu cầu UI.
+Not every item needs "As a user..." framing. Express enablers and controls via **goal, impact, and verification criteria** rather than inventing fake UI stories.
 
-### 10.2. Các chiều để sắp thứ tự
+### 10.2. Prioritization Dimensions
 
-Product Owner cùng Scrum Team và chuyên gia liên quan cân nhắc:
+The Product Owner, Scrum Team, and specialists weigh:
 
-1. **Bắt buộc hay tùy chọn?** Nguồn và thẩm quyền của yêu cầu?
-2. **Mức ảnh hưởng nếu không thực hiện:** người dùng, dữ liệu, hoạt động, hợp đồng?
-3. **Thời điểm bắt buộc:** hạn thật, điều kiện release, phụ thuộc?
-4. **Mức chắc chắn về yêu cầu:** đã được diễn giải rõ hay cần nghiên cứu?
-5. **Khả năng giảm rủi ro bằng lát cắt nhỏ:** có cách làm sớm không?
-6. **Năng lực và phụ thuộc:** test, môi trường, chuyên gia, đối tác?
-7. **Chi phí cơ hội:** việc được làm trước sẽ đẩy việc gì lùi lại?
-8. **Tín hiệu kiểm chứng:** khi nào biết kiểm soát thực sự hiệu quả?
+1. **Mandatory vs. optional?** Obligation source and authority?
+2. **Impact if undone:** Users, data, operations, contracts?
+3. **Hard timing:** Real deadlines, release gates, dependencies?
+4. **Requirement clarity:** Confirmed interpretation or needs research?
+5. **Small-slice risk reduction:** Can we retire risk early?
+6. **Capacity and dependencies:** Tests, environments, specialists, vendors?
+7. **Opportunity cost:** What gets delayed if this goes first?
+8. **Verification signal:** How do we know the control works?
 
-Không nên dùng **một điểm ưu tiên chung** để bỏ qua nghĩa vụ bắt buộc hoặc rủi ro nghiêm trọng. Những hạn chế có thẩm quyền có thể là **ràng buộc của lựa chọn**, không chỉ một ứng viên để chấm điểm ngang với tính năng trang trí.
+Never let a **generic priority score** bury mandatory obligations or severe risks. Authorized rules act as **constraints on choices**, not optional items competing with cosmetic polish.
 
-### 10.3. Không tự tạo cam kết thời hạn chắc chắn
+### 10.3. Never Fabricate Hard Engineering Dates
 
-Một hạng mục compliance có hạn pháp lý/hợp đồng thật cần được nhận diện và quản lý; còn ngày hoàn thành kỹ thuật **vẫn là dự báo chịu bất định**.
+Compliance items with real statutory/contractual deadlines must be tracked cleanly; technical completion dates **remain forecasts carrying uncertainty**.
 
-Nhóm nên minh bạch:
+Maintain transparency on:
 
-- Nghĩa vụ và **ngày có hiệu lực/hạn phải đáp ứng** nếu được xác nhận.
-- Phạm vi cần xong để đáp ứng.
-- Năng lực, phụ thuộc, kiểm chứng/approval cần thiết.
-- Dự báo và mức tin cậy hiện tại.
-- Các lựa chọn giảm phạm vi hoặc triển khai từng bước không vi phạm nghĩa vụ.
-- Quyết định nào cần người có thẩm quyền, trước thời điểm nào.
+- Confirmed **effective dates and obligations**.
+- Exact scope needed to satisfy them.
+- Capacity, dependencies, and required tests/approvals.
+- Current forecast and confidence.
+- Safe phased or scoped options preserving compliance.
+- Decisions needing authority and by when.
 
-Không nên chấp nhận một “deadline” do ai đó nói trong chat thành luật; cũng không nên xem hạn đã xác minh như việc có thể tự trì hoãn bằng đổi thứ tự backlog.
+Never treat a casual chat date as law; never treat a verified statutory deadline as deferrable by reordering the backlog.
 
-### 10.4. Chia lát cắt tuân thủ thay vì làm một Epic vô tận
+### 10.4. Slice Compliance Work Instead of Creating Endless Epics
 
-Epic giả định: “Bảo vệ mọi dữ liệu người học, đáp ứng toàn bộ yêu cầu”.
+Illustrative huge epic: "Protect all learner data and meet all compliance rules."
 
-Cách chia khả thi hơn:
+Better vertical slices:
 
-1. **Kiểm tra quyền đọc tiến độ trên API chính**, có ví dụ được phép/trái quyền.
-2. **Kiểm tra quyền ghi và xử lý phiên hết hạn**, gắn bằng chứng đúng build.
-3. **Giảm thông tin nhạy cảm trong log**, có kiểm tra và chính sách truy cập.
-4. **Bảo vệ luồng xuất dữ liệu**, nếu đã được xác nhận nằm trong phạm vi.
-5. **Vận hành/giám sát quyền thực tế**, kích hoạt kiểm tra lại theo thay đổi.
+1. **Read-access enforcement on core progress API**, with allowed/denied cases.
+2. **Write-access enforcement and expired-session handling**, bound to build proof.
+3. **Sensitive-field log reduction**, with verification and log access rules.
+4. **Export-flow protections**, if confirmed in scope.
+5. **Live permission monitoring**, triggering re-checks on config shifts.
 
-Mỗi lát cắt nên **có kết quả kiểm chứng riêng** và tích hợp đủ để không tạo cảm giác “đã đạt toàn bộ compliance” khi chỉ hoàn thành bước đầu.
+Each slice yields **verifiable proof** and integrates cleanly—without pretending completing slice one satisfies all compliance.
 
-### 10.5. Discovery với người am hiểu nghĩa vụ
+### 10.5. Discovery with Obligation Experts
 
-Một cuộc trao đổi sớm có thể gồm:
+An early discovery sync may involve:
 
-- Product Owner: giá trị, Product Goal, phạm vi và ưu tiên.
-- Developers: kiến trúc, dữ liệu, dependency và phương án kiểm soát.
-- Tester/chuyên gia chất lượng: ví dụ kiểm chứng, trường hợp lỗi và bằng chứng.
-- Người có chuyên môn bảo mật/riêng tư/pháp chế/kiểm toán: cách hiểu nghĩa vụ, kiểm soát và approval trong phạm vi được trao quyền.
+- Product Owner: value, Product Goal, scope, priority.
+- Developers: architecture, data, dependencies, control design.
+- Tester / quality specialist: test examples, failure cases, evidence.
+- Security/privacy/legal/audit specialist: obligation meaning, controls, approvals within mandate.
 
-Đây là **hình thức cộng tác có thể lựa chọn**, không phải Scrum Event chính thức mới. Nếu nghĩa vụ chưa rõ, ghi câu hỏi và cần quyết định; **không suy đoán rồi biến giả định thành chính sách**.
+This is an **optional collaboration pattern**, not a new official Scrum event. When obligations stay unclear, log questions for authorized decision—**never guess and hardcode assumptions as policy**.
 
-## 11. Tích hợp quản trị vào Scrum mà không phá vỡ tính thực nghiệm
+## 11. Integrating Governance into Scrum Without Breaking Empiricism
 
-### 11.1. Scrum không “miễn trừ” nghĩa vụ tuân thủ
+### 11.1. Scrum Does Not "Exempt" Teams from Obligations
 
-Scrum định nghĩa trách nhiệm, sự kiện, artifacts và commitments để tạo giá trị trong môi trường phức tạp. Nó **không quy định bộ luật, mẫu hồ sơ hay framework compliance bắt buộc**, và cũng không cho phép bỏ nghĩa vụ đã được xác nhận.
+Scrum defines accountabilities, events, artifacts, and commitments for complex product delivery. It **prescribes no legal regime, paperwork templates, or compliance frameworks**, nor permits dropping confirmed duties.
 
-Trong một tổ chức có ràng buộc:
+Within a constrained organization:
 
-- **Product Owner** chịu trách nhiệm tối đa hóa giá trị và quản lý Product Backlog, gồm thứ tự hạng mục.
-- **Developers** chịu trách nhiệm tạo Increment có thể sử dụng, lập/điều chỉnh Sprint Backlog, bảo đảm chất lượng bằng DoD và chịu trách nhiệm nghề nghiệp với kế hoạch.
-- **Scrum Master** chịu trách nhiệm về hiệu quả Scrum Team, hỗ trợ Scrum, phối hợp gỡ trở ngại tổ chức.
-- **Chuyên gia/đơn vị kiểm soát** có thể có quyền xác nhận nghĩa vụ, yêu cầu đánh giá độc lập hoặc quyền phê duyệt theo quy định tổ chức. Họ không tự trở thành một Scrum accountability mới.
+- **Product Owner** owns value maximization and Product Backlog management, including ordering.
+- **Developers** own creating usable Increments, managing Sprint Backlog, upholding DoD, and professional accountability for plans.
+- **Scrum Master** owns Scrum Team effectiveness, supporting Scrum, and clearing systemic impediments.
+- **Control specialists/units** may hold authority to confirm duties, run independent assessments, or approve releases per policy. They do not become a new Scrum accountability.
 
-**Phân quyền tổ chức và Scrum accountabilities phải được làm rõ cùng nhau**, không để một bên dùng tên Scrum hoặc compliance để lấn sang quyết định ngoài thẩm quyền.
+**Organizational authority and Scrum accountabilities must align explicitly**, preventing anyone from misusing either Scrum or compliance to overstep mandates.
 
-### 11.2. Product Backlog refinement: nơi tốt để phát hiện nghĩa vụ sớm
+### 11.2. Product Backlog Refinement: Catch Obligations Early
 
-Khi làm rõ một PBI liên quan dữ liệu người học:
+When refining a learner-data PBI:
 
-1. Product Owner nêu **người dùng, Product Goal và giá trị**.
-2. Developers xác định **dữ liệu, service, giao diện và các ranh giới thay đổi**.
-3. Nhóm mời chuyên môn phù hợp để xác nhận **nguồn ràng buộc và phạm vi áp dụng**.
-4. Viết **acceptance examples** cho happy path, trái quyền, lỗi và ngoại lệ.
-5. Xác định **bằng chứng cần tạo** và điều kiện DoD/release liên quan.
-6. Chia PBI thành lát cắt đủ nhỏ để kiểm chứng sớm.
+1. Product Owner clarifies **users, Product Goal, and value**.
+2. Developers map **data, services, interfaces, and change boundaries**.
+3. Invite needed specialists to confirm **constraint sources and scope**.
+4. Draft **acceptance examples** covering happy paths, denied access, errors, and edges.
+5. Specify **required evidence** and DoD/release criteria.
+6. Slice PBIs small enough for early verification.
 
-Refinement là **hoạt động liên tục**, không phải Scrum Event chính thức. Không nên đợi buổi Sprint Planning mới bắt đầu hỏi về quyền và dữ liệu khi biết PBI có rủi ro cao từ trước.
+Refinement is an **ongoing activity**, not a formal Scrum event. Never wait until Sprint Planning to discover high-risk access/data duties.
 
-### 11.3. Sprint Planning: tính cả công việc kiểm chứng
+### 11.3. Sprint Planning: Budget Time for Verification
 
-Để có Sprint Goal khả thi, Developers cần tính:
+For a realistic Sprint Goal, Developers account for:
 
-- Thời gian xây và tích hợp chức năng.
-- Viết/chạy test theo rủi ro.
-- Review kiểm soát hoặc quyết định chuyên môn cần thiết.
-- Phụ thuộc môi trường, quyền truy cập và người phê duyệt theo chính sách.
-- Công việc khắc phục và bất định còn mở.
+- Implementation and integration work.
+- Writing and running risk-based tests.
+- Required control reviews or specialist checks.
+- Environment, access, and approval dependencies.
+- Remediation buffer and open unknowns.
 
-Nếu chỉ ước lượng code rồi xem kiểm chứng là “việc của QA sau Sprint”, nhóm dễ lập kế hoạch sai và dồn lỗi tới cuối.
+Estimating coding alone and treating verification as "QA's job after the Sprint" causes missed plans and end-of-Sprint bottlenecks.
 
-### 11.4. Daily Scrum: phát hiện blocker ảnh hưởng Sprint Goal
+### 11.4. Daily Scrum: Surface Goal-Threatening Blockers
 
-Daily Scrum là sự kiện **15 phút dành cho Developers** để kiểm tra tiến độ hướng Sprint Goal và thích ứng Sprint Backlog.
+Daily Scrum is a **15-minute Developers event** to inspect Sprint Goal progress and adapt the Sprint Backlog.
 
-Ví dụ:
+Example blockers:
 
-- Contract test của API tiến độ chưa có môi trường.
-- Người xác nhận chính sách quyền đang không sẵn sàng.
-- Một lỗi quyền truy cập trái phép mới được phát hiện.
-- Evidence gắn sai build và cần chạy lại kiểm tra.
+- Progress API contract tests lack a test environment.
+- Access-policy confirmer is unavailable.
+- A new cross-account leak was spotted.
+- Evidence bound to wrong build needs re-running.
 
-Developers cần **làm rõ kế hoạch**, phối hợp hỗ trợ và đưa trở ngại lên đúng người; không biến Daily Scrum thành cuộc họp phê duyệt tuân thủ hoặc bảng báo cáo cho quản lý.
+Developers **adapt plans**, swarm to help, and escalate impediments—never turning Daily Scrum into compliance sign-off or management status reporting.
 
-### 11.5. Sprint Review: kiểm tra Increment và rủi ro sản phẩm
+### 11.5. Sprint Review: Inspect the Increment and Product Risk
 
-Sprint Review giúp Scrum Team và stakeholders kiểm tra kết quả Sprint, bối cảnh thay đổi và những việc cần làm tiếp. Tại đây có thể:
+Sprint Review aligns the Scrum Team and stakeholders on Sprint results, shifting context, and next steps:
 
-- Trình bày **Increment thực sự đáp ứng DoD**.
-- Minh bạch điều gì đã được kiểm chứng về quyền/trạng thái dữ liệu.
-- Chia sẻ giới hạn bằng chứng và rủi ro cần xử lý.
-- Nhận phản hồi về trải nghiệm thông báo lỗi hoặc luồng học.
-- Điều chỉnh Product Backlog theo thông tin mới.
+- Present **Increments truly meeting DoD**.
+- Share transparently what access/data rules were verified.
+- Note evidence limits and remaining risks.
+- Gather UX feedback on error messages or resume flows.
+- Adapt the Product Backlog from fresh insights.
 
-**Sprint Review không phải một cổng nghiệm thu duy nhất** để kiểm tra control; các hoạt động kiểm chứng phải diễn ra đủ sớm trong Sprint. Một PBI chưa đạt DoD không nên được giới thiệu như Increment đã Done.
+**Sprint Review is never a single late gate** to start verifying controls; checks run throughout the Sprint. Never showcase non-DoD PBIs as Done Increments.
 
-### 11.6. Sprint Retrospective: cải tiến hệ thống kiểm chứng
+### 11.6. Sprint Retrospective: Improve the Verification System
 
-Retrospective có thể đặt câu hỏi:
+Retrospectives ask:
 
-- Kiểm soát nào thường bị phát hiện quá muộn?
-- Bằng chứng nào bị thiếu trường version/owner?
-- Approval nào liên tục chờ người không có giờ làm chung?
-- Test nào flaky khiến nhóm không tin CI?
-- Có bước sao chép hồ sơ bằng tay nào dễ lỗi mà có thể tự động hóa?
-- Chất lượng có bị đẩy thành việc ngoài giờ khi Sprint sắp kết thúc?
+- Which controls were discovered too late?
+- Which evidence lacked version or owner tags?
+- Which approvals stalled waiting on mismatched timezones?
+- Which flaky tests eroded CI trust?
+- Which manual copy-paste steps can be automated safely?
+- Did quality get squeezed into Sprint-end overtime?
 
-Kết quả nên là **một vài thử nghiệm cải tiến với người phối hợp và tín hiệu kiểm chứng**, không phải khẩu hiệu “làm compliance sớm hơn”.
+Leave with **one or two concrete improvement experiments with owners and signals**, not slogans like "do compliance sooner."
 
-### 11.7. Sprint Goal, phạm vi và quyền hủy Sprint
+### 11.7. Sprint Goal, Scope, and Cancellation Authority
 
-Trong Sprint, Sprint Goal tạo trọng tâm. Khi học thêm về một ràng buộc:
+During the Sprint, the Sprint Goal anchors focus. When a new constraint appears:
 
-- Developers có thể điều chỉnh Sprint Backlog và thương lượng phạm vi với Product Owner.
-- **Chất lượng không được giảm** chỉ vì xuất hiện kiểm soát chưa dự kiến.
-- Nếu Sprint Goal thực sự **trở nên lỗi thời**, chỉ Product Owner có thẩm quyền hủy Sprint theo Scrum Guide.
-- Một sự cố nghiêm trọng có thể cần ứng cứu ngay theo chính sách, **không nhất thiết đồng nghĩa hủy mọi Sprint**.
+- Developers adapt the Sprint Backlog and negotiate scope with the Product Owner.
+- **Quality never drops** because an unexpected control surfaced.
+- Only if the Sprint Goal genuinely **becomes obsolete** may the Product Owner cancel the Sprint per the Scrum Guide.
+- Severe production incidents demand immediate policy response—**not automatically canceling Sprints**.
 
-Khi có nghĩa vụ mới phát sinh, đội phải minh bạch tác động, năng lực và quyết định đúng thẩm quyền; không âm thầm “bỏ qua để kịp deadline”.
+Surface new obligations, capacity impacts, and options transparently; never silently skip controls to hit a deadline.
 
-## 12. Kanban: làm hiển thị kiểm chứng và thời gian chờ
+## 12. Kanban: Visualizing Verification and Wait Queues
 
-### 12.1. Kiểm soát cũng có thể tạo hàng chờ
+### 12.1. Controls Can Create Queues Too
 
-Nếu nhóm code xong sáu PBI rồi cùng chuyển sang “Awaiting Security Review”, tất cả có thể bị chặn đến cuối Sprint. Khi đó vấn đề không nhất thiết là chuyên gia an toàn “quá chậm”; có thể vì:
+If a team codes six PBIs and dumps all six into "Awaiting Security Review" simultaneously, everything stalls until Sprint end. The culprit isn't necessarily "slow security"; often it's:
 
-- PBI lớn, nhiều việc tới kiểm chứng cùng lúc.
-- Mỗi PBI yêu cầu review thủ công giống nhau dù rủi ro khác nhau.
-- Chưa có tiêu chí gửi review rõ ràng, phải hỏi đi hỏi lại.
-- Chuyên gia chỉ được mời khi mọi thứ đã hoàn thiện.
-- Bằng chứng không gắn build, phải làm lại.
-- Workflow không hiển thị thời điểm bắt đầu chờ hoặc người hỗ trợ.
+- Large PBIs hitting verification in batches.
+- Identical manual reviews forced on low- and high-risk items alike.
+- Vague review-entry criteria causing ping-pong questions.
+- Engaging specialists only after code locks.
+- Evidence unlinked to builds, forcing rework.
+- Workflows hiding wait start times and helpers.
 
-Kanban giúp mô tả **dòng công việc thực tế**, không chỉ dòng code.
+Kanban visualizes **the entire real workflow**, not coding alone.
 
-### 12.2. Definition of Workflow có thể bao gồm kiểm soát
+### 12.2. Definition of Workflow Can Reflect Controls
 
-Một workflow minh họa:
+Illustrative workflow:
 
 ~~~mermaid
 flowchart LR
-    A["Ready: yêu cầu / rủi ro rõ"] --> B["Implement + verify"]
-    B --> C["Review theo mức rủi ro"]
+    A["Ready: reqs / risks clear"] --> B["Implement + verify"]
+    B --> C["Risk-tiered review"]
     C --> D["Integrate + required checks"]
-    D --> E["Done theo DoD"]
-    B -. "Blocked" .-> F["Chờ nghĩa vụ / môi trường / thẩm quyền"]
+    D --> E["Done per DoD"]
+    B -. "Blocked" .-> F["Awaiting obligation / env / authority"]
     C -. "Blocked" .-> F
     D -. "Blocked" .-> F
-    F -. "Đã giải quyết" .-> B
+    F -. "Resolved" .-> B
 ~~~
 
-Không nhất thiết mọi PBI đều qua **cùng một cột review thủ công**. Có thể đưa kiểm tra phù hợp vào hoạt động xây dựng, nhưng phải giữ **Definition of Done và yêu cầu bắt buộc**.
+Not every PBI needs the **same manual review column**. Embed matching checks into build flow while upholding **Definition of Done and mandatory rules**.
 
-### 12.3. Các phép đo flow
+### 12.3. Flow Metrics
 
-| Phép đo | Định nghĩa cơ bản | Tín hiệu tuân thủ có thể thấy |
-|---|---|---|
-| **WIP** | Số hạng mục đã bắt đầu nhưng chưa hoàn thành | Có quá nhiều PBI mở đang chờ evidence/review? |
-| **Work item age** | Tuổi của hạng mục đang mở tính từ lúc bắt đầu | PBI nào đang chờ kiểm soát quá lâu? |
-| **Cycle time** | Thời gian từ bắt đầu tới Done của hạng mục đã xong | Tích hợp kiểm chứng sớm có rút thời gian đạt Done? |
-| **Throughput** | Số hạng mục Done trong một khoảng | Việc hoàn thành có đều, bền vững không? |
+| Metric | Basic Definition | Compliance Signal Visible |
+| --- | --- | --- |
+| **WIP** | Started items not yet finished | Are PBIs piling up waiting on evidence/review? |
+| **Work item age** | Elapsed time since an open item started | Which PBIs sit longest waiting on controls? |
+| **Cycle time** | Elapsed time from start to Done | Does early verification shorten time to Done? |
+| **Throughput** | Items hitting Done per period | Is completion steady and sustainable? |
 
-Các phép đo cần **định nghĩa thời điểm bắt đầu/Done nhất quán**. Không dùng throughput hoặc cycle time để xếp hạng cá nhân, và không chuyển PBI còn thiếu DoD sang Done để làm số đẹp.
+Use consistent **start/Done definitions**. Never use throughput or cycle time to rank individuals, and never move non-DoD PBIs to Done to flatter charts.
 
-### 12.4. Ví dụ work item age của kiểm soát
+### 12.4. Example Control Work Item Age
 
-| PBI | Trạng thái | Tuổi công việc minh họa | Rủi ro cần nhìn |
-|---|---|---:|---|
-| PBI-42 | Chờ API integration test | 6 ngày | Kiểm soát quyền chưa có bằng chứng qua ranh giới thật |
-| PBI-43 | Chờ định nghĩa retention | 4 ngày | Yêu cầu nguồn chưa được người có thẩm quyền làm rõ |
-| PBI-44 | Đang khắc phục log | 2 ngày | Có phát hiện dữ liệu nhạy cảm, cần xử lý phù hợp |
-| PBI-45 | Đã đạt DoD | Không tính age đang mở | Dùng cycle time khi phân tích công việc đã xong |
+| PBI | Status | Illustrative Age | Risk to Watch |
+| --- | --- | ---: | --- |
+| PBI-42 | Awaiting API integration test | 6 days | Access control lacks boundary proof |
+| PBI-43 | Awaiting retention definition | 4 days | Source rule unconfirmed by authority |
+| PBI-44 | Fixing log leak | 2 days | Sensitive data exposure found; remediating |
+| PBI-45 | Meets DoD | Not open | Inspect via cycle time for finished items |
 
-Số liệu **hoàn toàn minh họa**. Cần phân biệt chờ bình thường, chờ phụ thuộc không hợp lý và xử lý sự cố khẩn theo chính sách.
+Numbers are **purely illustrative**. Separate normal work, unreasonable dependency waits, and urgent incident handling per policy.
 
-### 12.5. WIP limit và chính sách ngoại lệ
+### 12.5. WIP Limits and Exception Rules
 
-Khi nhiều PBI chờ kiểm tra:
+When verification queues back up:
 
-- Tạm hạn chế kéo việc mới để giúp hoàn tất việc đang mở.
-- Chia PBI thành lát cắt nhỏ, có review và evidence sớm.
-- Tăng khả năng **tự kiểm tra** bằng checklists/tests đủ tin cậy.
-- Làm rõ đầu vào review để giảm vòng hỏi lại.
-- Thiết lập chính sách cho **hạng mục khẩn/sự cố**, tránh lạm dụng nhãn “compliance” để chen ngang mọi việc.
+- Pause pulling new work to finish open items.
+- Slice PBIs smaller for earlier reviews and evidence.
+- Strengthen **self-checks** via reliable checklists and automated tests.
+- Standardize review packets to cut clarification loops.
+- Define clear policies for **urgent/incident work** so "compliance" isn't abused to bypass queues randomly.
 
-Không có một con số WIP chuẩn cho mọi đội. Mục tiêu là **luồng hoàn thành đáng tin**, không làm giảm tiêu chuẩn kiểm soát.
+No single WIP limit fits every team. Aim for **predictable completion flow** without weakening controls.
 
-## 13. XP và Lean: xây chất lượng tại nguồn
+## 13. XP and Lean: Building Quality in at the Source
 
-### 13.1. Thực hành kỹ thuật giúp giảm “compliance làm sau”
+### 13.1. Engineering Practices Preventing "Compliance Bolted On Later"
 
-| Thực hành | Tác động có ích |
-|---|---|
-| **TDD** | Viết kiểm tra cho quy tắc quyền/trạng thái trước khi code, nhận phản hồi nhanh |
-| **BDD/ATDD** | Các bên làm rõ nghĩa vụ nghiệp vụ thành ví dụ chấp nhận trước implementation |
-| **Pair programming** | Phát hiện giả định sớm, chia tri thức và review khi xử lý kiểm soát khó |
-| **Refactoring** | Giữ kiến trúc dễ thay đổi khi chính sách hoặc cách hiểu yêu cầu đổi |
-| **Continuous Integration** | Kiểm tra thường xuyên và gắn bằng chứng với thay đổi |
-| **Small releases** | Khoanh vùng thay đổi, dễ đánh giá phạm vi rủi ro và nhận phản hồi |
-| **Collective code ownership** | Giảm phụ thuộc một người khi sửa kiểm soát thiết yếu |
-| **Sustainable pace** | Tránh cắt bỏ test/review khi áp lực giao hàng tích tụ |
+| Practice | Helpful Effect |
+| --- | --- |
+| **TDD** | Writes access/state checks before code for instant feedback |
+| **BDD / ATDD** | Aligns roles on business obligations as examples before coding |
+| **Pair programming** | Surfaces assumptions early, spreads knowledge during tricky control edits |
+| **Refactoring** | Keeps architecture easy to adapt when policies or interpretations shift |
+| **Continuous Integration** | Verifies continuously and binds evidence to changes |
+| **Small releases** | Isolates changes, clarifies risk blast radius, speeds feedback |
+| **Collective code ownership** | Reduces single-person bottlenecks on critical control fixes |
+| **Sustainable pace** | Prevents cutting tests/reviews under delivery stress |
 
-Không phải mọi tổ chức phải dùng toàn bộ XP, nhưng các thực hành có thể hỗ trợ **kiểm chứng sớm, code dễ thay đổi và kết quả dễ truy xuất**.
+Teams need not adopt all of XP wholesale, yet these practices drive **early checks, adaptable code, and traceable outputs**.
 
-### 13.2. TDD khác việc “có unit tests”
+### 13.2. TDD Differs from Merely "Having Unit Tests"
 
-TDD dùng vòng **Red → Green → Refactor**:
+TDD runs **Red → Green → Refactor**:
 
-1. Viết test thất bại cho hành vi nhỏ đã rõ.
-2. Viết code đủ làm test qua.
-3. Cải thiện thiết kế và chạy lại test.
+1. Write a failing test for one small clarified behavior.
+2. Write minimal code to pass.
+3. Clean design while keeping tests green.
 
-Với quy tắc phân quyền, một unit test có thể kiểm tra “chủ thể không đủ quyền bị từ chối”. Nhưng **unit test với fake repository không chứng minh API thực không rò dữ liệu**; vẫn cần integration/security tests theo rủi ro.
+For access rules, a unit test checks "unauthorized subject denied." Yet **unit tests with fake repositories never prove the real API doesn't leak data**; pair them with risk-based integration/security tests.
 
-### 13.3. BDD/ATDD là công cụ khám phá ràng buộc
+### 13.3. BDD / ATDD Explores Constraints Collaboratively
 
-Một buổi trao đổi theo các góc nhìn sản phẩm, phát triển và kiểm thử có thể hỏi:
+A cross-perspective conversation across product, dev, and QA asks:
 
-- “Thế nào là được phép truy cập tiến độ?”
-- “Tài khoản hỗ trợ có quyền gì trong trường hợp khẩn?”
-- “Nếu session hết hạn, API trả thông tin nào?”
-- “Người học biết kết quả lưu **chưa xác định** thế nào?”
-- “Những ví dụ nào chứng minh kiểm soát đạt điều kiện chấp nhận?”
+- "What defines authorized progress access?"
+- "What access does support hold during emergencies?"
+- "What does the API return when a session expires?"
+- "How does a learner see an **unconfirmed** save state?"
+- "Which examples prove the control meets acceptance?"
 
-BDD nhấn mạnh **Discovery và ngôn ngữ nghiệp vụ chung**. ATDD nhấn mạnh **các ví dụ chấp nhận được thống nhất trước code**. Chúng giao nhau nhưng **không nhất thiết là hai bộ test riêng**.
+BDD emphasizes **discovery and shared domain language**; ATDD emphasizes **agreed acceptance examples before coding**. They overlap and rarely require two separate test suites.
 
-### 13.4. Lean: giảm lãng phí mà không giảm kiểm soát
+### 13.4. Lean: Cut Waste Without Cutting Controls
 
-Một số lãng phí có thể giảm:
+Common wastes to eliminate:
 
-- Chụp cùng một ảnh test xanh nhiều lần cho nhiều báo cáo.
-- Gửi email xin phê duyệt mỗi PBI nhưng không kèm bối cảnh, phải hỏi đi hỏi lại.
-- Chạy thử quyền chỉ ở cuối Sprint và sửa lại cả UI–API.
-- Lưu evidence thủ công không gắn commit, tới release phải đối chiếu lại.
-- Bắt mọi PBI ít rủi ro qua cùng một review sâu như thay đổi phân quyền.
+- Screenshotting the same green test run three times for different reports.
+- Emailing bare PBI approval requests missing context, triggering repeated questions.
+- Testing access only at Sprint end, forcing UI+API rework.
+- Saving unlinked evidence manually, requiring pre-release reconciliation.
+- Forcing tiny low-risk edits through heavy authorization-tier reviews.
 
-**Một kiểm soát bắt buộc không phải “lãng phí” chỉ vì tốn công.** Lean hướng tới loại bỏ hoạt động không tạo giá trị, đồng thời xây chất lượng tại nguồn và giảm sai lệch, không tùy tiện bỏ biện pháp phòng rủi ro.
+**A mandatory control is not "waste" just because it takes effort.** Lean cuts non-value steps while building quality in and preventing defects—never casually deleting safeguards.
 
-### 13.5. Kết hợp vòng phản hồi kỹ thuật và sản phẩm
+### 13.5. Combining Technical and Product Feedback Loops
 
 ~~~mermaid
 flowchart TD
-    P["Product Goal + nghĩa vụ đã xác nhận"] --> D["BDD/ATDD: ví dụ và rủi ro"]
+    P["Product Goal + confirmed obligations"] --> D["BDD/ATDD: examples and risks"]
     D --> T["TDD + engineering practices"]
-    T --> C["CI: kiểm chứng và tạo evidence"]
-    C --> I["Increment đạt DoD"]
-    I --> R["Release theo rủi ro và thẩm quyền"]
-    R --> F["Feedback sản phẩm + quan sát kiểm soát"]
+    T --> C["CI: verify and generate evidence"]
+    C --> I["Increment meeting DoD"]
+    I --> R["Risk- and authority-based release"]
+    R --> F["Product feedback + control monitoring"]
     F --> P
 ~~~
 
-Một CI build xanh là **phản hồi kỹ thuật**; một quyết định release hợp lệ là **phản hồi quản trị**; outcome người dùng là **phản hồi giá trị**. Cần cả ba nếu sản phẩm có nghĩa vụ kiểm soát quan trọng.
+A green CI build is **technical feedback**; a valid release call is **governance feedback**; user outcomes are **value feedback**. Products with serious control obligations need all three.
 
-## 14. Ngoại lệ, kiểm tra chưa đạt và rủi ro tồn dư
+## 14. Exceptions, Unpassed Checks, and Residual Risk
 
-### 14.1. Không có bằng chứng không đồng nghĩa đã đạt
+### 14.1. Missing Evidence Never Means Passing
 
-Các trạng thái nên được phân biệt:
+Keep statuses distinct:
 
-| Trạng thái | Ý nghĩa |
-|---|---|
-| **PASS** | Đã chạy/đánh giá đúng tiêu chí trong phạm vi và kết quả đạt |
-| **FAIL** | Đã xác minh điều kiện không đạt |
-| **NOT RUN** | Kiểm tra chưa chạy; không có kết quả |
-| **BLOCKED** | Không thể kiểm tra vì dependency/môi trường/quyết định |
-| **NOT APPLICABLE** | Đã được người phù hợp xác nhận không nằm trong phạm vi áp dụng |
-| **EXCEPTION REQUESTED** | Có đề nghị ngoại lệ; chưa có quyết định hợp lệ |
-| **EXCEPTION APPROVED** | Ngoại lệ được chấp nhận **trong phạm vi và thời hạn** theo đúng thẩm quyền |
-| **EXPIRED/REVOKED** | Ngoại lệ không còn hiệu lực hoặc đã bị thu hồi |
+| Status | Meaning |
+| --- | --- |
+| **PASS** | Executed/assessed against criteria in scope and succeeded |
+| **FAIL** | Verified condition failed |
+| **NOT RUN** | Check never ran; no result exists |
+| **BLOCKED** | Cannot run due to dependency, env, or pending decision |
+| **NOT APPLICABLE** | Confirmed out of applicable scope by qualified role |
+| **EXCEPTION REQUESTED** | Exception proposed; no valid decision yet |
+| **EXCEPTION APPROVED** | Exception granted **within scope and expiry** by proper authority |
+| **EXPIRED / REVOKED** | Exception lapsed or canceled |
 
-**NOT APPLICABLE phải có lý do**, không phải nhãn tiện để bỏ qua test khó. **APPROVED EXCEPTION không biến một FAIL thành PASS**; nó là quyết định quản lý rủi ro riêng, với điều kiện và trách nhiệm tương ứng.
+**NOT APPLICABLE requires justification**, never serving as a shortcut around tough tests. **APPROVED EXCEPTION never converts FAIL into PASS**; it is a bounded risk decision carrying its own conditions and accountability.
 
-### 14.2. Phân biệt waiver, risk acceptance và remediation
+### 14.2. Remediation vs. Waiver vs. Risk Acceptance
 
-- **Remediation:** sửa nguyên nhân để kiểm soát đáp ứng yêu cầu.
-- **Compensating control:** một biện pháp khác được đánh giá đủ phù hợp khi kiểm soát gốc chưa thể thực hiện, **nếu chính sách cho phép**.
-- **Risk acceptance/waiver:** người có thẩm quyền chấp nhận rủi ro trong phạm vi, điều kiện và thời gian nhất định; **không phải lúc nào cũng hợp lệ**, nhất là nghĩa vụ pháp lý không cho miễn trừ.
-- **Temporary restriction:** giới hạn chức năng/rollout để tránh rủi ro trong khi chờ sửa.
-- **Defer feature:** hoãn một khả năng chưa đáp ứng kiểm soát, bảo vệ phần sản phẩm đang hoạt động.
+- **Remediation:** Fix root cause so the control passes.
+- **Compensating control:** An assessed alternative safeguard when the primary control cannot yet run, **if policy permits**.
+- **Risk acceptance / waiver:** Authorized role accepts exposure within defined scope, conditions, and timebox; **often disallowed** for non-waivable statutory duties.
+- **Temporary restriction:** Limit features or rollout to eliminate exposure pending fix.
+- **Defer feature:** Hold back non-compliant capabilities while protecting active software.
 
-Không dùng từ “waiver” như chiếc vé bỏ qua luật hoặc yêu cầu không thể miễn trừ. Nếu nghĩa vụ không cho phép ngoại lệ, phải **đáp ứng, thay đổi phạm vi hoạt động hoặc dừng chức năng liên quan theo thẩm quyền**.
+Never treat "waiver" as a blank ticket to ignore laws or non-waivable mandates. Where exceptions are disallowed, **comply, narrow scope, or disable the affected feature under authority**.
 
-### 14.3. Bản ghi ngoại lệ minh họa
+### 14.3. Illustrative Exception Record
 
 ~~~yaml
-# Mẫu quản trị ngoại lệ; KHÔNG phải một ngoại lệ đã được phê duyệt.
+# Exception governance template; NOT an approved exception.
 exception_id: EXC-ACCESS-02
 requirement_id: REQ-ACCESS-01
 requested_state: "EXCEPTION_REQUESTED"
-gap: "Một kiểm chứng tích hợp cần thiết chưa chạy được"
-reason: "Môi trường kiểm thử dùng chung không khả dụng"
-affected_scope: "Chức năng tiến độ chưa được mở cho người dùng"
-impact_assessment: "Chờ chuyên gia có thẩm quyền xác minh"
+gap: "Required integration check did not execute"
+reason: "Shared test environment unavailable"
+affected_scope: "Progress feature remains disabled for users"
+impact_assessment: "Awaiting authorized specialist verification"
 proposed_mitigation:
-  - "Không bật chức năng cho tới khi kiểm tra đạt"
-  - "Khôi phục môi trường và chạy kiểm tra liên quan"
-requested_by: "Người đề nghị có định danh thật trong công cụ"
-authorized_decision_maker: "Theo chính sách được xác nhận"
-valid_until: "Chỉ ghi nếu được phê duyệt hợp lệ"
-reassessment_trigger: "Môi trường khôi phục hoặc phạm vi thay đổi"
+  - "Keep feature disabled until check passes"
+  - "Restore environment and execute required checks"
+requested_by: "Named requester in system of record"
+authorized_decision_maker: "Per confirmed policy"
+valid_until: "Populate only if validly approved"
+reassessment_trigger: "Environment restored or scope shifted"
 decision: "PENDING"
 evidence_links: []
 ~~~
 
-Trong ví dụ, **đề nghị chưa phê duyệt và chưa có test**, vì vậy không được dùng làm căn cứ tuyên bố đáp ứng kiểm soát.
+Here, the request is **unapproved and untested**, so it cannot support declaring compliance.
 
-### 14.4. Chính sách ứng phó khi phát hiện vi phạm
+### 14.4. Incident Response When a Breach Surfaces
 
-Nếu một API đang sản xuất cho phép đọc dữ liệu người học khác trái quyền:
+If a live API exposes another learner's progress unlawfully:
 
-1. **Bảo vệ người dùng và giảm tác động** theo quy trình sự cố.
-2. Xác minh phạm vi, phiên bản và hành vi mà không mở rộng truy cập trái phép.
-3. Thu thập bằng chứng kỹ thuật bằng kênh được phép, tránh lan truyền dữ liệu nhạy cảm.
-4. Phối hợp với người có thẩm quyền về bảo mật, riêng tư, pháp lý và vận hành tùy bối cảnh.
-5. Sửa và kiểm chứng lại, không chỉ đổi trạng thái ticket.
-6. Đánh giá yêu cầu thông báo/báo cáo nếu có theo nghĩa vụ thật.
-7. Hậu kiểm cơ chế đã cho phép lỗi xuất hiện, lan và phát hiện muộn.
+1. **Protect users and contain impact** per incident process.
+2. Confirm scope, version, and behavior without widening unauthorized access.
+3. Gather forensic evidence safely, avoiding further PII spread.
+4. Engage security, privacy, legal, and ops authorities per context.
+5. Fix and re-verify rather than merely closing the ticket.
+6. Assess notification/reporting duties under real obligations.
+7. Run a postmortem on why the bug arose, spread, and escaped detection.
 
-Không đợi Sprint Retrospective để xử lý một sự cố nghiêm trọng đang xảy ra. **Retrospective** có thể giúp cải tiến hệ thống sau khi ứng cứu.
+Never wait for Sprint Retrospective to act on an active severe incident. **Retrospectives** address systemic improvements afterward.
 
-### 14.5. Trách nhiệm về khoảng trống kiểm soát
+### 14.5. Ownership of Control Gaps
 
-Một khoảng trống có thể bắt nguồn từ:
+Gaps stem from many sources:
 
-- Nghĩa vụ diễn giải chưa rõ.
-- Môi trường test/nhà cung cấp chưa sẵn sàng.
-- Kiến trúc cũ thiếu cơ chế kiểm soát.
-- Năng lực review chuyên môn bị giới hạn.
-- Một thay đổi policy mới.
+- Ambiguous obligation interpretations.
+- Unready test environments or vendors.
+- Legacy architecture lacking safeguards.
+- Limited specialist review capacity.
+- Newly enacted policies.
 
-Vì vậy, cần xác định **người chịu trách nhiệm phối hợp và người có thẩm quyền quyết định**, không tự đổ lỗi cho Developer hoặc Tester cuối chuỗi. Nhưng cũng không dùng cách nói “lỗi hệ thống” để che hành vi cố ý bỏ qua kiểm soát; các trường hợp nghiêm trọng phải xử lý qua kênh thích hợp.
+Assign **coordination and decision owners** instead of blaming the last Developer or Tester in line. At the same time, never use "systemic issue" to excuse deliberate control circumvention; address willful breaches via proper governance channels.
 
-## 15. Cộng tác với chức năng kiểm soát và đối tác ngoài đội
+## 15. Collaborating with Control Functions and External Partners
 
-### 15.1. Tránh mô hình “compliance làm kiểm toán cuối kỳ” nếu có thể
+### 15.1. Avoid "End-of-Phase Compliance Audits" Where Possible
 
-Một số đánh giá độc lập phải có thời điểm và thẩm quyền riêng. Tuy nhiên, nhiều câu hỏi kiểm soát có thể được **làm rõ trước code** để giảm công việc phải làm lại:
+Some independent assessments require specific timing and authority. Yet most control questions can be **clarified before coding** to cut rework:
 
-- API nào xử lý dữ liệu nhạy cảm?
-- Role model hiện tại đã được chấp nhận chưa?
-- Bằng chứng cho phép truy cập đúng quyền cần có gì?
-- Môi trường test có được dùng dữ liệu thật không?
-- Release có gate chuyên môn nào không thể bỏ?
+- Which APIs handle sensitive data?
+- Is the current role model approved?
+- What evidence proves valid access enforcement?
+- May test environments hold real data?
+- Which release gates require specialist sign-off?
 
-**Trao đổi sớm không làm mất tính độc lập** nếu nhiệm vụ của người đánh giá độc lập được bảo đảm theo chính sách.
+**Early collaboration preserves independence** as long as policy protects the assessor's independent judgment.
 
-### 15.2. RACI/RAPID và trách nhiệm Scrum: dùng để làm rõ, không áp máy móc
+### 15.2. RACI / RAPID and Scrum Accountabilities: Clarify Without Rigidity
 
-Tổ chức có thể dùng ma trận trách nhiệm như RACI để biết ai thực hiện, ai tham vấn, ai được thông báo. Nhưng cần tránh:
+Responsibility matrices like RACI clarify who executes, consults, or stays informed. Avoid misusing them to:
 
-- Dùng RACI để làm mờ accountability của Product Owner với Product Backlog.
-- Cho rằng Scrum Master có quyền ký mọi rủi ro tuân thủ.
-- Giao “security owner” cho Developer rồi bỏ qua thẩm quyền phê duyệt theo chính sách.
-- Xem mọi phê duyệt là quyền của người quản lý trực tiếp dù nghĩa vụ yêu cầu đánh giá độc lập.
+- Blur Product Owner accountability for the Product Backlog.
+- Treat the Scrum Master as signer for all compliance risks.
+- Name a Developer "security owner" while bypassing policy approvals.
+- Route every sign-off to a direct line manager when rules mandate independent assessment.
 
-Một bảng minh họa:
+Illustrative mapping:
 
-| Hoạt động | Product Owner | Developers | Scrum Master | Chuyên gia/đơn vị kiểm soát |
-|---|---|---|---|---|
-| Ưu tiên PBI đáp ứng giá trị và ràng buộc | Chịu accountability Product Backlog | Cung cấp khả năng/rủi ro/chi phí | Hỗ trợ gỡ trở ngại | Cung cấp nghĩa vụ và rủi ro liên quan |
-| Thiết kế/hiện thực kiểm soát trong code | Làm rõ hành vi sản phẩm | Thực hiện và giữ chất lượng Increment | Hỗ trợ hiệu quả phối hợp | Tham vấn/review theo trách nhiệm được giao |
-| Đánh giá nghĩa vụ/approval đặc thù | Phối hợp theo phạm vi sản phẩm | Cung cấp bằng chứng | Hỗ trợ tháo gỡ nghẽn | Thực hiện theo thẩm quyền của tổ chức |
-| Xử lý trở ngại khiến kiểm chứng bị chờ | Sắp lại phạm vi/giá trị nếu cần | Làm rõ trạng thái và phương án | Giúp tháo gỡ trở ngại | Hỗ trợ trong giới hạn thẩm quyền |
+| Activity | Product Owner | Developers | Scrum Master | Control Specialist / Unit |
+| --- | --- | --- | --- | --- |
+| Order PBIs balancing value and constraints | Accountable for Product Backlog | Provide feasibility, risk, cost | Help clear impediments | Supply obligations and risk context |
+| Design/implement controls in code | Clarify product behavior | Build and protect Increment quality | Support collaboration effectiveness | Consult/review per assigned mandate |
+| Assess obligations / special approvals | Align within product scope | Supply evidence | Help unblock queues | Execute per organizational authority |
+| Resolve verification blockers | Adjust scope/value if needed | Clarify status and options | Facilitate impediment removal | Support within delegated bounds |
 
-Bảng này **không thay chính sách chính thức**; mỗi tổ chức cần xác nhận tên vai trò và quyền thực tế.
+This table **never overrides formal policy**; verify exact titles and authorities locally.
 
-### 15.3. Handoff kiểm soát có cấu trúc
+### 15.3. Structured Control Handoffs
 
-Một yêu cầu review yếu:
+Weak review ping:
 
-> “@security kiểm tra giúp trước release, gấp.”
+> "@security check before release please, urgent."
 
-Một yêu cầu hữu ích nên có:
+Actionable handoff:
 
 ~~~text
-PBI / RELEASE: LEARN-42 — API lưu tiến độ
-MỤC ĐÍCH KIỂM SOÁT: Ngăn đọc/ghi dữ liệu tiến độ trái quyền
-NGUỒN NGHĨA VỤ: REQ-ACCESS-01, chính sách phiên bản đã xác nhận
-PHẠM VI THAY ĐỔI: Endpoint đọc/ghi, role mapping và schema liên quan
-ĐÃ KIỂM CHỨNG: Unit, contract, integration test với link build
-CHƯA KIỂM CHỨNG: Kịch bản quyền của vai trò hỗ trợ (chờ làm rõ)
-RỦI RO / QUYẾT ĐỊNH CẦN: Xác nhận phạm vi role hỗ trợ
-MỐC PHẢN HỒI MONG MUỐN: Ngày/giờ cụ thể với múi giờ và lý do
-LIÊN KẾT: PBI, PR, contract, test report, decision log
-NGƯỜI PHỐI HỢP: Đầu mối kỹ thuật/PO theo mục đích
+PBI / RELEASE: LEARN-42 — Progress Save API
+CONTROL OBJECTIVE: Prevent unauthorized reads/writes of progress data
+OBLIGATION SOURCE: REQ-ACCESS-01, confirmed policy version
+CHANGE SCOPE: Read/write endpoints, role mapping, related schema
+VERIFIED: Unit, contract, integration tests with build link
+UNVERIFIED: Support-role access cases (awaiting clarification)
+RISK / DECISION NEEDED: Confirm support-role scope
+TARGET RESPONSE TIME: Specific date/time with timezone and rationale
+LINKS: PBI, PR, contract, test report, decision log
+POINT OF CONTACT: Technical / PO lead as appropriate
 ~~~
 
-Handoff rõ giúp chuyên gia đánh giá **đúng câu hỏi**, giảm vòng hỏi lại và không bị áp lực phê duyệt một phạm vi chưa minh bạch.
+Clear handoffs let specialists assess **the right questions**, cutting ping-pong loops and avoiding pressure to sign off on opaque scope.
 
-### 15.4. Phụ thuộc nhà cung cấp
+### 15.4. Vendor Dependencies
 
-Nếu nền tảng học dùng dịch vụ ngoài cho định danh, lưu trữ hoặc gửi email, cần phân biệt:
+When platforms rely on external identity, storage, or email services, distinguish:
 
-- Điều tổ chức **có thể kiểm soát trực tiếp**.
-- Điều nhà cung cấp **cam kết theo hợp đồng**.
-- Điều phải được **đối chiếu bằng bằng chứng hoặc đánh giá phù hợp**.
-- Điều kiểm chứng trong môi trường thử **không thể thay bằng một giấy chứng nhận chung** của nhà cung cấp.
-- Cách xử lý khi nhà cung cấp đổi hợp đồng, phạm vi hoặc trạng thái dịch vụ.
+- What the organization **controls directly**.
+- What the vendor **commits contractually**.
+- What must be **verified via evidence or assessments**.
+- What staging verification **cannot delegate to a generic vendor certificate**.
+- How vendor contract, scope, or service changes get handled.
 
-Không giả định nhà cung cấp “đã có chứng nhận” nghĩa là sản phẩm của mình **tự động tuân thủ mọi nghĩa vụ**. Cần xác định **phạm vi trách nhiệm chia sẻ**, nguồn bằng chứng và thời điểm đánh giá lại.
+Never assume a vendor's certification makes your product **automatically compliant**. Define **shared responsibility**, evidence sources, and re-assessment triggers.
 
-### 15.5. Tài liệu nhiều nhưng không tìm được cũng là trở ngại
+### 15.5. Unfindable Documentation Is Also an Impediment
 
-Một hệ thống có hàng trăm file PDF và screenshot nhưng không truy vết được tới build/requirement sẽ khiến review chậm. Có thể cải thiện:
+Hundreds of PDFs and screenshots unlinked to builds or requirements slow every review. Improve via:
 
-- ID thống nhất cho control/requirement.
-- Link trực tiếp tới kết quả CI và build.
-- Quy tắc đặt tên, quyền truy cập và phiên bản.
-- Danh mục bằng chứng theo phạm vi/phiên bản.
-- Chủ sở hữu nội dung và kích hoạt review khi thay đổi.
-- Tránh bản sao rải rác nếu đã có nguồn chính.
+- Consistent control/requirement IDs.
+- Direct links to CI runs and builds.
+- Clear naming, access controls, and versioning.
+- Scoped/versioned evidence manifests.
+- Content owners and change-based review triggers.
+- Linking to canonical sources instead of scattered copies.
 
-**Truy xuất được đúng bằng chứng** có giá trị hơn “lưu càng nhiều file càng tốt”.
+**Retrievable, accurate evidence** beats "saving as many files as possible."
 
-## 16. Case study xuyên suốt: phát hành chức năng lưu tiến độ có thể kiểm chứng
+## 16. End-to-End Case Study: Shipping Verifiable Progress Persistence
 
-### 16.1. Bối cảnh và giả định
+### 16.1. Context and Assumptions
 
-Một Scrum Team xây dịch vụ học trực tuyến có **Product Goal**:
+A Scrum Team building an online learning service holds the **Product Goal**:
 
-> “Người học có thể bắt đầu, lưu và tiếp tục bài học đáng tin, từng bước tăng tỷ lệ hoàn thành bài đầu.”
+> "Learners can start, save, and resume lessons reliably, steadily increasing first-lesson completion."
 
-Đội chuẩn bị một Increment cho chức năng **lưu tiến độ và xem lại vị trí học**. Các thành phần gồm:
+The team prepares an Increment for **saving progress and resuming study position**. Components span:
 
-- Frontend web/mobile.
-- API đọc/ghi tiến độ.
-- Database lưu trạng thái.
-- Dịch vụ định danh.
-- Hệ thống log, metrics và CI/CD.
+- Web/mobile frontend.
+- Progress read/write APIs.
+- State persistence database.
+- Identity service.
+- Logging, metrics, and CI/CD.
 
-Để minh họa quy trình, giả định tổ chức đã xác nhận **ba yêu cầu nội bộ** sau:
+To illustrate the flow, assume the organization confirmed **three internal requirements**:
 
-1. **REQ-ACCESS-01:** chỉ chủ thể có quyền mới được đọc/ghi dữ liệu tiến độ.
-2. **REQ-STATE-02:** ứng dụng không được thông báo “Đã lưu” nếu chưa có xác nhận đáng tin theo hợp đồng.
-3. **REQ-LOG-03:** log vận hành phải tránh chứa trường dữ liệu nhạy cảm không cần thiết và chỉ được người có quyền truy cập.
+1. **REQ-ACCESS-01:** Only authorized subjects may read/write progress data.
+2. **REQ-STATE-02:** The app must never show "Saved" without trusted persistence confirmation per contract.
+3. **REQ-LOG-03:** Operational logs must avoid unnecessary sensitive fields and restrict access to authorized roles.
 
-Đây là **yêu cầu giả định phục vụ học tập**. Không thể suy ra luật hoặc thời hạn lưu dữ liệu thật của sản phẩm từ ba mã này.
+These are **educational requirements**. Real statutory rules or retention periods cannot be inferred from these three IDs.
 
-### 16.2. Phân tích rủi ro cùng các bên
+### 16.2. Joint Risk Analysis
 
-| Ràng buộc | Điều có thể sai | Người cần tham gia làm rõ | Mức kiểm tra dự kiến |
-|---|---|---|---|
-| REQ-ACCESS-01 | Người học A đọc/sửa tiến độ của B | PO, Developers, chuyên môn quyền dữ liệu | Quy tắc quyền, API/integration, review |
-| REQ-STATE-02 | UI báo lưu thành công giả khi timeout | PO, UI/API Developers, Tester | BDD/ATDD, TDD, contract và E2E chọn lọc |
-| REQ-LOG-03 | Log/CI artifact lộ dữ liệu người học | Developers, chuyên môn bảo mật/riêng tư, vận hành | Review schema log, kiểm tra mẫu và quyền |
+| Constraint | What Could Go Wrong | Who Clarifies | Planned Verification |
+| --- | --- | --- | --- |
+| REQ-ACCESS-01 | Learner A reads/edits B's progress | PO, Developers, data-access specialist | Permission rules, API/integration, review |
+| REQ-STATE-02 | UI fakes save success on timeout | PO, UI/API Developers, Tester | BDD/ATDD, TDD, contract, targeted E2E |
+| REQ-LOG-03 | Logs/CI artifacts leak learner PII | Developers, security/privacy, ops | Log schema review, sample check, access check |
 
-Nhóm ghi những câu chưa rõ, ví dụ **vai trò hỗ trợ khách hàng có được đọc tiến độ không**. Đây là đầu vào cho discovery có thẩm quyền; không tự bổ sung quyền rộng để “giảm thời gian code”.
+Open questions—like **whether customer support can read progress**—feed authorized discovery instead of guessing broad admin roles to code faster.
 
-### 16.3. Chọn Sprint Goal và lát cắt đầu
+### 16.3. Selecting Sprint Goal and First Slice
 
-**Sprint Goal minh họa:**
+**Illustrative Sprint Goal:**
 
-> “Người học có thể lưu và tiếp tục bài hợp lệ, nhận trạng thái lưu đúng; thao tác dữ liệu được kiểm soát quyền ở ranh giới API.”
+> "Authorized learners can save and resume valid lessons with accurate save status; data operations enforce authorization at the API boundary."
 
-Product Owner sắp backlog theo giá trị và rủi ro; Developers cân nhắc năng lực tích hợp, test và đánh giá bắt buộc. Nhóm chia:
+Product Owner orders the backlog by value and risk; Developers budget integration, tests, and required reviews. Slices:
 
-| PBI | Kết quả có thể giao | Kiểm soát liên quan |
-|---|---|---|
-| **LEARN-201** | Chủ tài khoản lưu và đọc lại tiến độ ở phiên có kết nối | REQ-ACCESS-01, REQ-STATE-02 |
-| **LEARN-202** | Từ chối đọc/ghi trái quyền trên API tiến độ | REQ-ACCESS-01 |
-| **LEARN-203** | UI phân biệt CONFIRMED/FAILED/UNKNOWN | REQ-STATE-02 |
-| **LEARN-204** | Log an toàn và bằng chứng kiểm chứng được truy xuất | REQ-LOG-03 |
-| **LEARN-205** | Kiểm tra vận hành và rollout có kiểm soát | Những nghĩa vụ đã xác nhận có liên quan |
+| PBI | Deliverable Behavior | Related Controls |
+| --- | --- | --- |
+| **LEARN-201** | Account owner saves and retrieves progress while connected | REQ-ACCESS-01, REQ-STATE-02 |
+| **LEARN-202** | Reject unauthorized reads/writes on progress API | REQ-ACCESS-01 |
+| **LEARN-203** | UI distinguishes CONFIRMED / FAILED / UNKNOWN | REQ-STATE-02 |
+| **LEARN-204** | Safe logging and traceable verification evidence | REQ-LOG-03 |
+| **LEARN-205** | Operational checks and controlled rollout | Applicable confirmed duties |
 
-Các lát cắt có thể được ghép khác nhau tùy kiến trúc, nhưng **không nên giao tính năng có thể làm lộ dữ liệu khi quyền chưa đạt chuẩn bắt buộc**.
+Slices can combine differently per architecture, yet **never ship data-leaking features before mandatory access controls hold**.
 
-### 16.4. Acceptance examples và kiểm thử
+### 16.4. Acceptance Examples and Testing
 
-Nhóm làm rõ hành vi:
+Clarified behaviors:
 
 ~~~gherkin
-Feature: Bảo vệ dữ liệu và trạng thái lưu tiến độ
+Feature: Progress data protection and accurate save state
 
-  Scenario: Chủ tài khoản đọc lại tiến độ đã xác nhận
-    Given người học A đã xác thực hợp lệ
-    And tiến độ của bài học thuộc A
-    When A yêu cầu lưu tiến độ
-    And hệ thống xác nhận đã lưu thành công
-    Then A có thể đọc lại tiến độ được phép
-    And giao diện thể hiện trạng thái "Đã lưu"
+  Scenario: Account owner reads back confirmed saved progress
+    Given learner A is validly authenticated
+    And lesson progress belongs to A
+    When A requests to save progress
+    And persistence confirms save success
+    Then A can read back permitted progress
+    And the UI shows status "Saved"
 
-  Scenario: Từ chối tài khoản khác đọc tiến độ
-    Given người học A và B là hai tài khoản khác nhau
-    And A không có quyền đọc dữ liệu của B
-    When A yêu cầu đọc tiến độ thuộc B
-    Then API từ chối yêu cầu theo chính sách
-    And không trả dữ liệu tiến độ của B
+  Scenario: Deny another account reading progress
+    Given learners A and B are distinct accounts
+    And A has no permission to read B's data
+    When A requests to read B's progress
+    Then the API rejects the request per policy
+    And returns zero data from B's progress
 
-  Scenario: Không khẳng định thành công khi kết quả chưa rõ
-    Given người học A đã gửi yêu cầu lưu hợp lệ
-    When kết nối ngắt trước khi có xác nhận đáng tin
-    Then giao diện không thể hiện "Đã lưu"
-    And hiển thị trạng thái chưa xác định theo quy tắc sản phẩm
+  Scenario: Do not confirm success when outcome is unknown
+    Given learner A sent a valid save request
+    When connection drops before trusted confirmation arrives
+    Then the UI does not display "Saved"
+    And displays an indeterminate status per product rules
 ~~~
 
-**Không tự động suy ra** timeout đồng nghĩa thất bại hoặc thành công. Nếu cơ chế thử lại/đối soát còn chưa rõ, nhóm phải làm rõ trước khi viết test khẳng định một chính sách tùy tiện.
+**Never automatically assume** a timeout means either failure or success. If retry or reconciliation rules remain unclear, clarify before encoding arbitrary assertions.
 
-### 16.5. Truy vết từ yêu cầu tới bằng chứng
+### 16.5. Tracing Requirements to Evidence
 
-| Kiểm soát | Evidence cần tạo | Tầng kiểm tra | Link gắn vào đâu? |
-|---|---|---|---|
-| Chỉ chủ tài khoản đọc tiến độ | Test cho phép đọc của A; test từ chối A đọc B | Unit + API/integration | PBI-201/202, CI build và control record |
-| Không báo lưu thành công giả | Test kết quả CONFIRMED/FAILED/UNKNOWN; kịch bản UI | Component/contract + E2E chọn lọc | PBI-203, API contract, CI |
-| Không ghi dữ liệu nhạy cảm quá mức | Review fields được log; kiểm tra mẫu log sau thao tác | Review + integration/operational check | PBI-204, kết quả review theo chính sách |
-| Đảm bảo trạng thái phát hành | Kiểm tra artifact, các gates và rollout decision | Pipeline + assessment cần thiết | Release manifest |
+| Control | Evidence Needed | Verification Layer | Where Linked? |
+| --- | --- | --- | --- |
+| Only owner reads progress | Positive test for A; negative test A reading B | Unit + API/integration | PBI-201/202, CI build, control record |
+| Zero fake save confirmations | Tests for CONFIRMED/FAILED/UNKNOWN; UI flows | Component/contract + targeted E2E | PBI-203, API contract, CI |
+| No excess sensitive fields logged | Logged-field review; sample log inspection | Review + integration/ops check | PBI-204, policy review record |
+| Release readiness confirmed | Artifact verification, gates, rollout call | Pipeline + required assessment | Release manifest |
 
-Nhóm không ghi “100% tuân thủ” chỉ vì có bốn hàng trong bảng. **Độ bao phủ được đánh giá theo nguồn nghĩa vụ, trường hợp rủi ro và phạm vi áp dụng thật**.
+Never claim "100% compliant" simply because four rows exist. **Assess coverage against obligation sources, risk cases, and real scope.**
 
-### 16.6. CI phát hiện kiểm soát chưa đạt trước merge
+### 16.6. CI Catches Unmet Control Before Merge
 
-Giả sử test cho thấy:
+Sample output:
 
 ~~~text
 Build: learn-progress-ci-0042
-Commit: <sha-thực-được-CI-ghi>
+Commit: <actual-CI-recorded-sha>
 
 unit/save-status-mapper ........ PASS
 contract/progress-api-v2 ....... PASS
 integration/owner-can-read ..... PASS
 integration/other-cannot-read .. FAIL
-log-sensitive-field-check ..... NOT RUN (môi trường thiếu)
+log-sensitive-field-check ..... NOT RUN (env missing)
 
-Kết luận:
-  KHÔNG đủ điều kiện coi các kiểm soát bắt buộc đã đạt.
-  Không dùng report này làm bằng chứng RELEASE APPROVED.
+Conclusion:
+  NOT eligible to claim mandatory controls met.
+  Do not cite this report as RELEASE APPROVED evidence.
 ~~~
 
-Đây là **kết quả minh họa** để phân biệt các trạng thái. Một thất bại quyền truy cập nghiêm trọng cần được **khắc phục, kiểm tra lại và xem xét rủi ro**. Bước NOT RUN không được đổi thành PASS; nếu bắt buộc với Increment/release thì vẫn là khoảng trống.
+This **illustrative run** distinguishes real states. A critical access failure requires **fixing, re-testing, and risk review**. NOT RUN cannot become PASS; if mandatory for the Increment/release, it stays an open gap.
 
-### 16.7. Xử lý sai lệch theo cách thực nghiệm
+### 16.7. Empirical Remediation
 
-Nhóm kiểm tra:
+The team investigates:
 
-1. **Mô tả lỗi:** A nhận được dữ liệu B qua một nhánh truy vấn API.
-2. **Phạm vi:** endpoint, role model, loại dữ liệu và môi trường nào bị ảnh hưởng?
-3. **Nguyên nhân có thể:** server dựa vào ID do client gửi thay vì xác minh quyền trên tài nguyên.
-4. **Biện pháp:** sửa kiểm tra quyền server, bổ sung test cho nhánh đó.
-5. **Kiểm chứng:** chạy lại unit/integration, đánh giá các endpoint cùng cơ chế.
-6. **Bằng chứng:** gắn đúng test run sau sửa vào commit/build được phát hành.
-7. **Rủi ro vận hành:** nếu có khả năng lỗi đã ở production, kích hoạt đánh giá sự cố theo chính sách.
+1. **Defect description:** A received B's data via a secondary query route.
+2. **Scope:** Affected endpoints, role models, data classes, and environments.
+3. **Likely cause:** Server trusted a client-supplied ID instead of verifying resource ownership.
+4. **Fix:** Enforce server-side resource authorization and add tests for that route.
+5. **Verify:** Re-run unit/integration suites; audit sibling endpoints sharing the pattern.
+6. **Evidence:** Bind post-fix test runs to the exact release commit/build.
+7. **Operational risk:** If potentially live in production, trigger incident assessment per policy.
 
-Không dừng ở việc “đổi response code thành 403”; cần xác minh **thực sự không lộ dữ liệu**, bao gồm những đường truy cập liên quan có rủi ro.
+Never stop at "changed response code to 403"; verify **zero data leakage** across all risky access paths.
 
-### 16.8. Đánh giá bằng chứng sau khi sửa
+### 16.8. Evaluating Post-Fix Evidence
 
-Giả sử bản sửa tạo build mới:
+New build output:
 
-| Điều kiện | Build 0042 | Build 0043 |
-|---|---|---|
-| Unit mapping trạng thái | PASS | PASS |
+| Condition | Build 0042 | Build 0043 |
+| --- | --- | --- |
+| Status-mapping unit tests | PASS | PASS |
 | API contract | PASS | PASS |
-| Đọc đúng chủ thể | PASS | PASS |
-| Từ chối truy cập trái quyền | **FAIL** | PASS sau khắc phục |
-| Kiểm tra schema log | **NOT RUN** | PASS sau khôi phục môi trường |
-| Review rủi ro quyền | Chưa đủ | Đã có kết luận theo giả định bài học |
-| Evidence gắn commit/artifact | Thiếu điều kiện | Có link tương ứng |
+| Owner read access | PASS | PASS |
+| Reject unauthorized access | **FAIL** | PASS post-fix |
+| Log schema check | **NOT RUN** | PASS post-env recovery |
+| Access risk review | Insufficient | Concluded per lesson premise |
+| Evidence tied to commit/artifact | Missing criteria | Properly linked |
 
-Những giá trị đều là **ví dụ giả định**, không phải bằng chứng thực. Trong sản phẩm thật cần đối chiếu logs, kết quả và người có thẩm quyền; một bảng tự điền PASS không thay hồ sơ xác minh.
+All values are **fictionalized examples**, not real evidence. Real products verify actual logs, test outputs, and authorized signers; self-typed PASS tables never replace verification.
 
-### 16.9. Điều kiện Done và quyết định release
+### 16.9. Done Criteria and Release Decision
 
-Với giả định các kiểm soát bắt buộc đã được kiểm chứng hợp lệ trên build 0043:
+Assuming mandatory checks validly pass on build 0043:
 
-- Các PBI đạt acceptance criteria, được tích hợp và đáp ứng DoD.
-- Những evidence links có thể truy xuất theo quyền và đúng phiên bản.
-- Các phát hiện chưa giải quyết đã được đánh giá theo thẩm quyền.
-- Phạm vi rollout, khả năng giảm tác động và giám sát được xem.
-- Quyết định phát hành được ghi **nếu chính sách yêu cầu**, không tự gán một nút CI xanh thành approval.
+- PBIs meet acceptance criteria, integrate cleanly, and satisfy DoD.
+- Evidence links remain retrievable under access rules for the exact version.
+- Open findings are dispositioned under proper authority.
+- Rollout scope, blast-radius caps, and monitoring are reviewed.
+- Release decision is recorded **where policy mandates**, never mistaking a green CI badge for formal approval.
 
-Nếu một review bắt buộc còn chờ, phải **giữ trạng thái minh bạch và xử lý theo chính sách**. “Chúng ta gần xong” không phải điều kiện tuân thủ.
+If a mandatory review remains pending, **keep status honest and follow policy**. "Almost done" is not compliant.
 
-### 16.10. Quan sát sau release
+### 16.10. Post-Release Monitoring
 
-Các tín hiệu minh họa:
+Illustrative signals:
 
-- API denied-access rate theo mẫu phù hợp, không ghi nội dung dữ liệu nhạy cảm.
-- Lỗi đọc/ghi tiến độ và timeout.
-- Số phát hiện quyền truy cập trái phép đã xác minh.
-- Lỗi hồi quy liên quan thay đổi role/permission.
-- Số người học bị mất tiến độ và khả năng tiếp tục bài.
-- Trạng thái bằng chứng khi dependency hoặc cấu hình production đổi.
+- API denied-access rate cleanly sampled without logging sensitive payloads.
+- Progress read/write errors and timeouts.
+- Verified unauthorized-access incidents.
+- Regressions tied to role/permission edits.
+- Progress-loss rates and lesson-resumption rates.
+- Evidence validity when dependencies or production configs change.
 
-**Không lấy tỷ lệ request bị từ chối cao làm bằng chứng chắc chắn có tấn công**; cần phân biệt request không hợp lệ bình thường, cấu hình sai, hành vi người dùng và hoạt động độc hại theo phương pháp an toàn.
+**Never treat high denied-access rates as automatic proof of attack**; distinguish benign bad requests, misconfigurations, user behavior, and malicious activity safely.
 
-### 16.11. Phản hồi trái giả định ban đầu
+### 16.11. Feedback Contradicting Initial Assumptions
 
-Giả sử unit và integration tests đều đạt, nhưng người học vẫn báo **“Đã lưu” rồi quay lại không thấy vị trí cũ** trên một thiết bị đặc thù.
+Suppose unit and integration tests pass, yet learners report seeing **"Saved" and later losing progress** on a specific device.
 
-Nhóm không nên tuyên bố “đã compliant nên phản hồi người dùng sai”. Họ cần:
+Never reply "we're compliant so the user is wrong." Instead:
 
-1. Thu thập tình huống và dữ liệu an toàn.
-2. Kiểm tra hiệu lực của bằng chứng trước đây: test đã bao phủ điều kiện thiết bị/mạng đó chưa?
-3. Xác định nghĩa vụ/acceptance criteria nào bị ảnh hưởng.
-4. Bổ sung kiểm tra ở tầng phù hợp (component, integration, E2E hoặc đánh giá môi trường).
-5. Điều chỉnh Product Backlog và kế hoạch, giữ DoD.
-6. Theo dõi sau khi sửa và cập nhật truy vết.
+1. Gather safe reproduction context and device facts.
+2. Check past evidence boundaries: did tests cover that device/network condition?
+3. Identify impacted obligations and acceptance criteria.
+4. Add tests at the right layer (component, integration, E2E, or environment checks).
+5. Adjust the Product Backlog and plan while upholding DoD.
+6. Monitor post-fix and update traceability.
 
-**Bằng chứng có giới hạn** phải được nhìn trong bối cảnh sản phẩm thật; nó không thay cho cải tiến liên tục.
+**Evidence always has limits** and must adapt alongside continuous improvement.
 
-### 16.12. Những bài học của case study
+### 16.12. Lessons from the Case Study
 
-1. Làm rõ nghĩa vụ và tiêu chí **trước implementation**, không phải ngày phát hành.
-2. Kiểm chứng quyền **cả đường được phép và trái quyền**.
-3. Dùng test ở nhiều mức cho đúng rủi ro, không dồn mọi thứ vào E2E.
-4. **NOT RUN và FAIL không phải PASS**, dù có áp lực thời gian.
-5. Bằng chứng cần gắn đúng **build, môi trường và phạm vi**.
-6. DoD bảo vệ Increment; điều kiện release/approval phụ thuộc chính sách thật.
-7. Các phát hiện sau release là đầu vào cho **kiểm chứng lại và Product Backlog**, không phải lý do đổ lỗi cá nhân.
+1. Clarify obligations and criteria **before coding**, not on release day.
+2. Verify access on **both allowed and denied paths**.
+3. Test at multiple layers matching risk instead of dumping everything into E2E.
+4. **NOT RUN and FAIL never equal PASS**, regardless of schedule stress.
+5. Bind evidence to exact **build, environment, and scope**.
+6. DoD guards Increments; release/approval conditions follow real policy.
+7. Post-release findings feed **re-verification and the Product Backlog**, never personal blame.
 
-## 17. Đo hiệu quả quản trị và kiểm chứng mà không chơi trò điểm số
+## 17. Measuring Governance and Verification Effectiveness Without Gaming
 
-### 17.1. Các tín hiệu nên nhìn cùng nhau
+### 17.1. Signals to Inspect Together
 
-| Nhóm | Tín hiệu | Câu hỏi | Bẫy khi dùng làm KPI |
-|---|---|---|---|
-| **Phát hiện sớm** | Tỷ lệ lỗi kiểm soát được phát hiện trước merge/release theo rủi ro | Có giảm lỗi phát hiện muộn không? | Đếm nhiều test FAIL là “đội kém” dù phát hiện sớm |
-| **Dòng công việc** | Work item age ở bước review, WIP, cycle time, throughput | Bằng chứng/phê duyệt tắc ở đâu? | Tối ưu số lượng ticket bằng cách chia giả |
-| **Độ tin cậy evidence** | Kết quả thiếu build ID, sai version, artifact không truy xuất | Bằng chứng có dùng được lúc cần không? | Tăng số file/report mà không cải thiện khả năng chứng minh |
-| **Chất lượng kiểm thử** | Test flaky, test bị bỏ qua, thời gian phản hồi CI | Phản hồi kỹ thuật có đủ tin cậy không? | Xóa tests để pipeline luôn xanh |
-| **Rủi ro tồn dư** | Phát hiện chưa giải quyết, ngoại lệ hết hạn, phạm vi chưa đánh giá | Có nguy cơ đang bị che không? | Đặt mục tiêu số ngoại lệ bằng 0 bằng cách không ghi |
-| **Vận hành** | Sự cố quyền/dữ liệu đã xác minh, thời gian phát hiện/khôi phục | Kiểm soát tiếp tục hiệu quả sau release không? | Dùng log thô để suy kết quả pháp lý |
-| **Outcome sản phẩm** | Lỗi mất tiến độ, tỷ lệ học tiếp, hoàn thành bài | Đội vẫn tạo giá trị cho người học không? | Coi compliance check là thước đo duy nhất |
-| **Nhịp bền vững** | Thời gian chờ chuyên môn, quá tải review, làm thêm giờ | Cách tích hợp kiểm soát có duy trì được không? | Ép người duyệt ngoài giờ |
+| Category | Signal | Question | KPI Gaming Trap |
+| --- | --- | --- | --- |
+| **Early detection** | Share of control bugs caught pre-merge/pre-release by risk | Are late escapes dropping? | Labeling high test FAILs "bad team" despite early catch |
+| **Flow** | Work item age in review, WIP, cycle time, throughput | Where do evidence/approvals stall? | Splitting tickets artificially to boost throughput |
+| **Evidence quality** | Results missing build ID, wrong version, untraceable files | Can evidence actually be used? | Generating more files without improving proof |
+| **Test health** | Flaky tests, skipped tests, CI turnaround | Is technical feedback trustworthy? | Deleting tests to keep pipelines green |
+| **Residual risk** | Unresolved findings, expired exceptions, unassessed scope | Are hazards being hidden? | Aiming for zero exceptions by hiding them |
+| **Operations** | Verified access/data incidents, time to detect/recover | Do controls hold post-release? | Inferring legal compliance from raw logs |
+| **Product outcome** | Progress-loss defects, study continuation, completion | Does the team still deliver learner value? | Treating compliance checks as the sole metric |
+| **Sustainability** | Specialist wait time, review overload, overtime | Is control integration sustainable? | Forcing reviewers into overtime |
 
-Một hệ thống có thể **tạo nhiều evidence hơn nhưng chất lượng thấp hơn**. Vì vậy, nên nhìn **tính phù hợp và khả năng đối chiếu**, không chỉ số lượng.
+Systems can **produce more evidence at lower quality**. Watch **fitness and reconcilability**, not sheer volume.
 
-### 17.2. Ví dụ số liệu trước–sau
+### 17.2. Illustrative Before–After Metrics
 
-Tất cả số liệu sau **hoàn toàn minh họa**, với điều kiện loại việc và mẫu số được ghi nhất quán:
+All figures below are **fictionalized**, assuming consistent work types and denominators:
 
-| Chỉ báo | Giai đoạn A | Giai đoạn B | Diễn giải thận trọng |
-|---|---:|---:|---|
-| PBI có kiểm soát được làm rõ trước khi code | 8/20 | 16/20 | Có dấu hiệu discovery sớm hơn |
-| Phát hiện kiểm soát đến cuối giai đoạn mới được chú ý | 6 | 2 | Cần xem mức độ nghiêm trọng và cách ghi |
-| Kết quả kiểm tra không gắn build ID | 12 | 1 | Khả năng truy xuất có thể tốt hơn |
-| Trung vị thời gian chờ review kiểm soát | 4 ngày | 2 ngày | Không được rút ngắn bằng bỏ review bắt buộc |
-| PBI hoàn thành đạt DoD | 13 | 15 | Cần xem loại PBI, độ phức tạp và lượng việc |
-| Sự cố dữ liệu người học đã xác minh | Chưa đủ dữ liệu | Chưa đủ dữ liệu | Không kết luận tác động tới production |
+| Indicator | Phase A | Phase B | Cautious Interpretation |
+| --- | ---: | ---: | --- |
+| PBIs with controls clarified pre-coding | 8/20 | 16/20 | Signs of earlier discovery |
+| Control findings spotted only late in phase | 6 | 2 | Check severity and logging consistency |
+| Test runs missing build ID | 12 | 1 | Traceability likely improved |
+| Median wait for control review | 4 days | 2 days | Confirm not achieved by skipping mandatory checks |
+| PBIs meeting DoD | 13 | 15 | Account for PBI type, complexity, and total load |
+| Verified learner data incidents | Insufficient data | Insufficient data | Cannot conclude production impact yet |
 
-Không thể khẳng định một điều chỉnh pipeline **gây ra** mọi thay đổi chỉ từ hai giai đoạn. Cần xem cỡ mẫu, scope, mùa vụ, chính sách và thay đổi đồng thời.
+Two periods alone cannot prove a pipeline tweak **caused** every shift. Inspect sample size, scope, seasonality, policies, and concurrent changes.
 
-### 17.3. Từ sự kiện tới thử nghiệm cải tiến
+### 17.3. From Observation to Improvement Experiment
 
 ~~~yaml
-# Ví dụ thử nghiệm cải tiến trong Retrospective.
+# Retrospective improvement experiment example.
 experiment_id: IMPROVE-EVIDENCE-01
-problem: "Đến cuối Sprint mới phát hiện thiếu evidence gắn build"
+problem: "Missing build-linked evidence discovered only at Sprint end"
 observations:
-  - "Nhiều test reports được chụp ảnh mà không ghi build ID"
-  - "Security reviewer phải hỏi lại phạm vi/version"
+  - "Multiple test screenshots lacked build IDs"
+  - "Security reviewers repeatedly asked for version/scope"
 hypothesis: >
-  Nếu CI tự gắn commit/build vào test report và PBI liên kết control,
-  thì thời gian chờ đối chiếu và tỷ lệ evidence không dùng được sẽ giảm.
-scope: "Các PBI thay đổi API tiến độ trong hai Sprint"
+  If CI attaches commit/build metadata automatically to test reports and
+  PBIs link control IDs, reconciliation wait and unusable evidence drop.
+scope: "PBIs touching the progress API over two Sprints"
 actions:
-  - "Dùng ID requirement/control trong PBI"
-  - "CI ghi build metadata vào kết quả test liên quan"
-  - "Handoff review liệt kê phạm vi và điều chưa đạt"
+  - "Include requirement/control IDs in PBIs"
+  - "Have CI embed build metadata in relevant test reports"
+  - "Use review handoff template listing scope and open gaps"
 signals:
-  - "Số báo cáo thiếu metadata cần thiết"
-  - "Work item age khi chờ review"
-  - "Số lần làm lại evidence vì sai version"
+  - "Count of reports missing required metadata"
+  - "Work item age while awaiting review"
+  - "Rework cycles caused by version mismatches"
 guardrails:
-  - "Không bỏ kiểm tra chất lượng bắt buộc"
-  - "Không đưa dữ liệu nhạy cảm vào reports"
-  - "Không làm tăng tải review ngoài giờ bất hợp lý"
-review_point: "Retrospective sau hai Sprint thử nghiệm"
-decision_options: ["Giữ", "Sửa", "Dừng"]
+  - "Never drop mandatory quality checks"
+  - "Never put sensitive data inside reports"
+  - "Never create unreasonable out-of-hours review load"
+review_point: "Retrospective after two trial Sprints"
+decision_options: ["Keep", "Adjust", "Stop"]
 ~~~
 
-### 17.4. Những chỉ số không nên coi là đích tự thân
+### 17.4. Targets Never to Treat as Goals in Themselves
 
-Không nên đặt mục tiêu kiểu:
+Avoid targets such as:
 
-- “Mỗi Developer phải tạo 20 bằng chứng/ngày.”
-- “Mọi PBI có ít nhất năm screenshot kiểm tra.”
-- “Số phát hiện compliance phải bằng 0 kể cả khi phát hiện lỗi sớm.”
-- “Không được ghi ngoại lệ để dashboard luôn xanh.”
-- “Thời gian phê duyệt phải bằng 0, dù thiếu reviewer chuyên môn.”
+- "Every Developer must produce 20 evidence items/day."
+- "Every PBI needs at least five test screenshots."
+- "Zero compliance findings ever—even during early checks."
+- "Never log exceptions so dashboards stay green."
+- "Zero approval time, even without qualified reviewers."
 
-Những con số này có thể khuyến khích **hành vi làm đẹp hồ sơ**, làm giảm khả năng minh bạch. Mục tiêu thật là **kiểm soát hiệu quả, bằng chứng đáng tin, flow hợp lý và giá trị người dùng**.
+Such targets drive **paperwork cosmetics** that destroy transparency. Real goals are **effective controls, credible evidence, healthy flow, and user value**.
 
-## 18. Những ngộ nhận và phản mẫu cần tránh
+## 18. Common Misconceptions and Anti-Patterns to Avoid
 
-| Ngộ nhận / phản mẫu | Vì sao nguy hiểm? | Cách tiếp cận phù hợp |
-|---|---|---|
-| “Agile thì không cần tuân thủ.” | Nhầm thích ứng với miễn trừ nghĩa vụ | Làm rõ ràng buộc và tích hợp vào cách giao Increment |
-| “Compliance chỉ cần xem trước ngày release.” | Phát hiện muộn, tạo hàng chờ và làm lại nhiều phần | Khám phá và kiểm chứng sớm theo rủi ro |
-| “Một người ghi ‘approved’ trong chat là đủ.” | Không rõ thẩm quyền, phạm vi và bằng chứng | Quyết định theo chính sách, có nguồn và dấu vết |
-| “Có quy định thì Developer tự diễn giải cho nhanh.” | Có thể áp sai phạm vi hoặc đưa chính sách giả vào code | Hỏi người có chuyên môn/thẩm quyền khi yêu cầu chưa rõ |
-| “Mọi control đều bắt buộc với mọi PBI.” | Tạo quá tải, đánh đồng thay đổi ít và nhiều rủi ro | Xác minh applicability và chính sách theo loại thay đổi |
-| “Đã pass unit tests nên kiểm soát quyền đạt.” | Mock không chứng minh ranh giới API/DB thật | Kiểm tra ở mức đủ bảo đảm, bổ sung integration/security |
-| “CI xanh nghĩa là tuân thủ toàn bộ.” | Có thể không chạy kiểm tra bắt buộc hoặc không bao phủ phạm vi | Kiểm chứng evidence, DoD và điều kiện release |
-| “Screenshot màu xanh là bằng chứng đầy đủ.” | Thiếu build/version, phạm vi, nguồn gốc | Gắn artifact, commit, tiêu chí, môi trường và kết quả |
-| “PASS ở build cũ dùng cho release mới cũng được.” | Sai đối tượng kiểm chứng | Đối chiếu artifact được phát hành với bằng chứng |
-| “NOT RUN nghĩa là không có lỗi.” | Không biết kết quả nên không thể kết luận | Phân biệt NOT RUN/BLOCKED/FAIL/PASS |
-| “Không có bug được báo nghĩa là bảo mật tốt.” | Thiếu tín hiệu không chứng minh không có lỗ hổng | Kiểm tra theo threat/risk, quan sát và review |
-| “Dùng tool quét là không cần chuyên gia.” | Tự động hóa có blind spots và false positives | Kết hợp kỹ thuật, ngữ cảnh và đánh giá chuyên môn |
-| “Dùng chuyên gia review là khỏi cần test.” | Một lần review không thay kiểm tra hành vi code | Có bằng chứng kỹ thuật đúng rủi ro |
-| “Bằng chứng càng nhiều file càng đáng tin.” | Nhiều bản sao, sai version, khó truy xuất | Chọn bằng chứng liên quan, đúng nguồn và có vòng đời |
-| “Evidence nên chứa toàn bộ dữ liệu thật để dễ đối chiếu.” | Lộ dữ liệu cá nhân, bí mật, quyền truy cập | Dùng dữ liệu thử và tối thiểu hóa thông tin nhạy cảm |
-| “Có ngoại lệ thì xem như đã PASS.” | Che rủi ro còn tồn tại | Ghi rủi ro/điều kiện/thời hạn; không sửa trạng thái kiểm tra |
-| “Mọi nghĩa vụ đều có thể xin miễn trừ.” | Có nghĩa vụ không cho waiver | Xác minh quyền miễn trừ; nếu không hợp lệ phải đáp ứng hoặc dừng phạm vi |
-| “Product Owner có thể ký bỏ kiểm soát bảo mật.” | Nhầm PO accountability với phê duyệt chuyên môn/tổ chức | Theo thẩm quyền thật, giữ Scrum accountability |
-| “Scrum Master là người phê duyệt compliance.” | Không đúng bản chất accountability Scrum | Scrum Master hỗ trợ hiệu quả và tháo gỡ trở ngại |
-| “Sửa lỗi gấp nên không cần DoD.” | Đẩy lỗi nguy hiểm tới người dùng | Ứng cứu đúng quy trình, bảo vệ chất lượng bắt buộc |
-| “Bước review chậm vì reviewer không chăm.” | Bỏ qua đầu vào thiếu, WIP, phụ thuộc, múi giờ | Xem flow và nguyên nhân hệ thống |
-| “Càng nhiều approval thì càng an toàn.” | Dễ tạo phê duyệt hình thức không có bằng chứng | Review theo rủi ro và thẩm quyền cần thiết |
-| “Risk score cao nhất luôn làm trước, không cần xem ràng buộc.” | Có thể lùi nghĩa vụ bắt buộc | Kết hợp ưu tiên giá trị với phạm vi và nghĩa vụ không thể bỏ |
-| “Đã có chứng nhận của vendor nên mình tự động compliant.” | Chứng nhận có phạm vi và trách nhiệm chia sẻ | Xác minh dịch vụ, cấu hình và nghĩa vụ của chính mình |
-| “Release đã được duyệt nên mãi mãi đạt.” | Cấu hình, dependency, luật/chính sách thay đổi | Xác định trigger kiểm tra lại và hiệu lực evidence |
-| “Đạt compliance đồng nghĩa Product Goal đạt.” | Có kiểm soát nhưng người dùng vẫn có thể không đạt giá trị | Theo dõi outcome và phản hồi sau release |
-| “Mỗi Sprint phải tăng số kiểm tra và screenshot.” | Metric gaming, chi phí duy trì cao | Đo mức bao phủ rủi ro và tính tin cậy, không chỉ số lượng |
-| “Việc compliance là của một phòng ban, không liên quan Developers.” | Kiểm soát đến sau implementation, khó sửa | Cộng tác sớm, nhưng giữ thẩm quyền đánh giá cần thiết |
-| “Log lỗi càng chi tiết càng tốt.” | Có thể lộ dữ liệu nhạy cảm trong CI/monitoring | Thiết kế log theo mục đích, quyền và tối thiểu dữ liệu |
-| “Bằng chứng lưu trên máy tôi là đủ.” | Không có truy xuất, backup, quyền và dấu vết phù hợp | Lưu theo chính sách, liên kết và quản lý vòng đời |
+| Misconception / Anti-Pattern | Why Dangerous? | Better Practice |
+| --- | --- | --- |
+| "Agile needs no compliance." | Confuses adaptability with obligation immunity | Clarify constraints and embed into Increment delivery |
+| "Check compliance only before release." | Late surprises, review queues, heavy rework | Discover and verify early based on risk |
+| "Someone typed 'approved' in chat, good enough." | Unclear authority, scope, and evidence | Decide per policy with source and audit trail |
+| "Developer guesses vague rules to code fast." | Wrong scope or bogus policies baked into code | Ask qualified owners when rules are unclear |
+| "Every control applies to every PBI." | Overload; treats tiny edits like high-risk shifts | Verify applicability by change class and policy |
+| "Unit tests passed, so access controls work." | Mocks don't prove real API/DB boundaries | Test at right assurance tier with integration/security |
+| "Green CI equals full compliance." | May omit required checks or miss scope | Verify evidence, DoD, and release criteria |
+| "Green screenshot proves everything." | Lacks build/version, scope, provenance | Bind artifact, commit, criteria, env, result |
+| "Reuse old build PASS for new release." | Evidence mismatches shipped binary | Reconcile evidence against released artifact |
+| "NOT RUN means zero bugs." | Missing execution proves nothing | Keep NOT RUN / BLOCKED / FAIL / PASS distinct |
+| "Zero reported bugs means secure." | Absence of reports isn't absence of flaws | Run threat/risk tests, monitoring, reviews |
+| "Scanners replace human specialists." | Tools carry blind spots and false positives | Pair automation with context and expert review |
+| "Expert review eliminates testing." | Reviews cannot verify runtime code behavior | Back reviews with risk-matched technical tests |
+| "More evidence files mean higher trust." | Duplicate copies, version drift, hard lookup | Curate relevant, authoritative, lifecycle-managed proof |
+| "Put real user data in evidence for fidelity." | Leaks PII, secrets, credentials | Use synthetic data and data minimization |
+| "An approved exception counts as PASS." | Masks active residual risk | Log risk/conditions/expiry; preserve real check status |
+| "Every duty can be waived." | Some statutory rules forbid waivers | Check waiver authority; else comply or cut scope |
+| "Product Owner can sign off skipping security." | Confuses PO mandate with org authority | Respect real authority alongside Scrum accountabilities |
+| "Scrum Master is the compliance signer." | Misreads Scrum accountability | Scrum Master removes impediments and boosts effectiveness |
+| "Emergency hotfix skips DoD." | Ships new hazards to users | Follow authorized emergency flow protecting core quality |
+| "Review is slow because reviewers are lazy." | Ignores missing inputs, high WIP, timezones | Inspect flow and systemic bottlenecks |
+| "More approvals equal more safety." | Breeds rubber-stamp approvals lacking evidence | Review by risk and necessary authority |
+| "Highest risk score always goes first blindly." | May starve mandatory obligations | Combine value priority with non-negotiable duties |
+| "Vendor has certification, so we're compliant." | Certs cover bounded scope and shared duties | Verify own services, configs, and obligations |
+| "Approved release stays compliant forever." | Configs, dependencies, laws, policies shift | Define re-check triggers and evidence expiry |
+| "Compliance met means Product Goal met." | Controls don't prove users gain value | Track outcomes and feedback post-release |
+| "Increase tests and screenshots every Sprint." | Metric gaming and maintenance bloat | Measure risk coverage and evidence reliability |
+| "Compliance belongs to another department." | Controls arrive post-implementation; costly rework | Collaborate early while keeping independent oversight |
+| "Log everything in max detail for errors." | Leaks PII/secrets into CI or logs | Design logs by purpose, access, and minimization |
+| "Saving evidence on my laptop suffices." | Unretrievable, unbacked, unprotected | Store in controlled, linked, lifecycle-managed systems |
 
-## 19. Checklist tích hợp tuân thủ vào dòng công việc
+## 19. Checklist for Integrating Compliance into the Workflow
 
-### 19.1. Trước khi chọn PBI
+### 19.1. Before Selecting a PBI
 
-1. **Nguồn:** yêu cầu xuất phát từ luật, hợp đồng, chính sách hay quyết định kỹ thuật nào?
-2. **Hiệu lực:** nguồn có đúng phiên bản và thời điểm áp dụng không?
-3. **Phạm vi:** dữ liệu, chức năng, role và môi trường nào chịu ảnh hưởng?
-4. **Thẩm quyền:** ai có quyền diễn giải và xác nhận điều chưa rõ?
-5. **Rủi ro:** điều gì có thể gây hại nếu kiểm soát thiếu hoặc sai?
-6. **Mục tiêu:** hạng mục liên hệ Product Goal và giá trị như thế nào?
-7. **Truy vết:** có ID requirement/control và nguồn tham chiếu rõ không?
-8. **Tính khẩn:** có thời hạn hay nghĩa vụ không thể trì hoãn được xác nhận không?
+1. **Source:** Does this stem from law, contract, policy, or technical choice?
+2. **Validity:** Is the source at the active version and effective date?
+3. **Scope:** Which data, features, roles, and environments apply?
+4. **Authority:** Who holds power to interpret and confirm unknowns?
+5. **Risk:** What harm occurs if the control fails or stays absent?
+6. **Goal:** How does this tie to the Product Goal and user value?
+7. **Traceability:** Are requirement/control IDs and source links clear?
+8. **Urgency:** Are hard deadlines or non-deferrable duties confirmed?
 
-### 19.2. Khi làm rõ và thiết kế
+### 19.2. During Refinement and Design
 
-9. **Ví dụ:** có trường hợp được phép, bị từ chối và lỗi quan trọng không?
-10. **Trường hợp biên:** role đặc biệt, timeout, trạng thái chưa rõ có được quyết định?
-11. **Thiết kế kiểm soát:** cơ chế phòng ngừa/phát hiện/giảm tác động phù hợp rủi ro chưa?
-12. **Dữ liệu:** có giảm tối thiểu dữ liệu sử dụng và trong test/log không?
-13. **Đầu ra kiểm chứng:** bằng chứng gì cần có, ở mức test nào?
-14. **Review:** cần chuyên gia/đánh giá độc lập hay gate nào theo chính sách?
-15. **DoD:** tiêu chí chất lượng chung có bao gồm ràng buộc liên quan không?
-16. **Cắt nhỏ:** có thể giao Increment nhỏ có kiểm chứng thay vì một epic mơ hồ không?
+9. **Examples:** Are permitted, denied, and key failure cases clear?
+10. **Edge cases:** Are special roles, timeouts, and unknown states decided?
+11. **Control design:** Do preventive/detective/corrective safeguards fit risk?
+12. **Data:** Are usage, test data, and logs minimized?
+13. **Verification outputs:** Which evidence is needed, at which test layer?
+14. **Reviews:** Which specialist/independent reviews or gates apply per policy?
+15. **DoD:** Does shared quality include relevant constraints?
+16. **Slicing:** Can we ship a small verifiable Increment instead of a vague epic?
 
-### 19.3. Khi hiện thực và tích hợp
+### 19.3. During Implementation and Integration
 
-17. **Code/review:** thay đổi nhạy cảm có được xem xét với ngữ cảnh và quyền phù hợp?
-18. **Test:** unit/component/contract/integration/E2E có bảo vệ đúng rủi ro?
-19. **CI:** kiểm tra bắt buộc chạy sớm, kết quả có đáng tin và gắn commit?
-20. **Bằng chứng:** có build, version, môi trường, phạm vi, thời gian và nguồn tạo?
-21. **Thất bại:** có phân biệt PASS/FAIL/NOT RUN/BLOCKED không?
-22. **Dữ liệu thử:** môi trường, tài khoản và log có được kiểm soát quyền?
-23. **Blocker:** việc chờ quyết định/review có hiển thị tuổi công việc và người hỗ trợ?
-24. **Truy vết ngược:** thay đổi code có đánh giá tác động tới control liên quan không?
+17. **Code / review:** Do sensitive edits get contextual, authorized review?
+18. **Tests:** Do unit/component/contract/integration/E2E suites guard real risks?
+19. **CI:** Do required checks run early, stay reliable, and bind to commits?
+20. **Evidence:** Captures build, version, env, scope, timestamp, provenance?
+21. **Failures:** Are PASS / FAIL / NOT RUN / BLOCKED kept strictly separate?
+22. **Test data:** Are staging envs, test accounts, and logs access-controlled?
+23. **Blockers:** Do decision/review waits show work item age and helpers?
+24. **Reverse trace:** Do code edits assess impact on linked controls?
 
-### 19.4. Trước và sau phát hành
+### 19.4. Pre- and Post-Release
 
-25. **Increment:** PBI đã đáp ứng Definition of Done hay chỉ xong code?
-26. **Artifact:** evidence có đại diện cho build/cấu hình sẽ phát hành không?
-27. **Phê duyệt:** nếu có gate theo quy định, người có thẩm quyền đã đánh giá phạm vi rõ chưa?
-28. **Ngoại lệ:** có được xử lý theo thẩm quyền, thời hạn và phạm vi? Có nghĩa vụ không cho miễn trừ?
-29. **Rollback/khôi phục:** dữ liệu và triển khai có kế hoạch giảm tác động phù hợp?
-30. **Quan sát:** kiểm soát và lỗi quan trọng được theo dõi thế nào sau release?
-31. **Đổi trạng thái:** chính sách, role, API hoặc vendor thay đổi có kích hoạt review lại?
-32. **Lưu trữ:** bằng chứng được giữ, truy cập và loại bỏ theo chính sách thật?
-33. **Outcome:** người dùng có thực sự nhận được giá trị và tránh rủi ro mong muốn?
-34. **Cải tiến:** Retro có xem thời gian chờ, evidence lỗi và cơ chế gây phát hiện muộn?
+25. **Increment:** Does the PBI meet Definition of Done rather than merely "coded"?
+26. **Artifact:** Does evidence match the exact build/config being shipped?
+27. **Approvals:** Where policy requires gates, did authorities assess clear scope?
+28. **Exceptions:** Handled within authority, expiry, and scope? Non-waivable duties respected?
+29. **Rollback / recovery:** Do data and deployment carry fitting mitigation plans?
+30. **Monitoring:** How are key controls and errors tracked post-release?
+31. **Drift:** Do policy, role, API, or vendor shifts trigger re-verification?
+32. **Retention:** Is evidence stored, accessed, and purged per real policy?
+33. **Outcomes:** Do users get intended value while avoiding target harms?
+34. **Improvement:** Do Retrospectives inspect waits, bad evidence, and late catches?
 
-Checklist phục vụ **đánh giá theo rủi ro**, không phải giấy phép biến mỗi PBI thành 34 thủ tục ký duyệt. Các tiêu chí áp dụng cụ thể phải được đội và người có thẩm quyền xác nhận.
+This checklist supports **risk-based assessment**, not turning every PBI into 34 sign-off forms. Confirm exact applicable criteria locally with authorities.
 
-## 20. Bài tập vận dụng
+## 20. Applied Exercises
 
-### Bài tập 1 — Phân loại các khái niệm
+### Exercise 1 — Classify the Concepts
 
-Hãy xác định mỗi phát biểu thuộc **nghĩa vụ, rủi ro, kiểm soát, acceptance criterion, bằng chứng, DoD hay release decision**:
+Classify each statement as **obligation, risk, control, acceptance criterion, evidence, DoD, or release decision**:
 
-1. “Người không có quyền không được đọc tiến độ người khác.”
-2. “API xác minh danh tính và quyền trên tài nguyên trước khi trả dữ liệu.”
-3. “Lộ tiến độ của người học do truy cập trái quyền.”
-4. “Test integration trên build 2043 chứng minh request A đọc B bị từ chối.”
-5. “Increment đã tích hợp và đạt những tiêu chuẩn chất lượng chung.”
-6. “Người có thẩm quyền quyết định bật tính năng sau khi xem hồ sơ kiểm soát.”
+1. "Unauthorized users must not read another person's progress."
+2. "API verifies identity and resource permission before returning data."
+3. "Learner progress exposed via unauthorized access."
+4. "Integration test on build 2043 proves request A reading B is denied."
+5. "Increment is integrated and passes shared quality standards."
+6. "Authorized role decides to enable feature after reviewing control record."
 
-**Gợi ý:** câu (1) có thể là yêu cầu/tiêu chí tùy cách ghi và nguồn; (2) là kiểm soát; (3) là rủi ro; (4) là mô tả bằng chứng; (5) là tiêu chuẩn DoD khi được áp dụng; (6) là quyết định release. Hãy nêu **điều kiện còn thiếu** để mô tả đủ chặt.
+**Guidance:** (1) can be a requirement or criterion depending on framing/source; (2) control; (3) risk; (4) evidence description; (5) DoD standard when applied; (6) release decision. Identify **missing details** needed to make each tight.
 
-### Bài tập 2 — Từ chính sách đến acceptance examples
+### Exercise 2 — From Policy to Acceptance Examples
 
-Chính sách giả định: “Một người học chỉ được cập nhật tiến độ của tài khoản mình, trừ trường hợp quyền khác được xác nhận.”
+Illustrative policy: "Learners may update only their own account's progress, unless separate permissions are explicitly confirmed."
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết requirement ID và nêu nguồn cần xác minh.
-2. Nêu rủi ro chính và kiểm soát ở server.
-3. Viết ba acceptance examples: được phép, trái quyền và phiên không hợp lệ.
-4. Chọn một unit test và một API integration test.
-5. Mô tả bằng chứng phải lưu cho build được phát hành.
-6. Nêu câu hỏi về vai trò hỗ trợ chưa thể tự quyết.
+1. Assign a requirement ID and state the source to confirm.
+2. State the primary risk and server-side control.
+3. Write three acceptance examples: permitted, unauthorized, and invalid session.
+4. Pick one unit test and one API integration test.
+5. Describe evidence to retain for the released build.
+6. Note a support-role question the team cannot resolve alone.
 
-### Bài tập 3 — Đọc ma trận truy vết
+### Exercise 3 — Audit a Traceability Trail
 
-Một PBI có:
+A PBI shows:
 
 ~~~text
 REQ-ACCESS-01 -> PBI-42 -> PR-42 -> unit test: PASS
 API integration test: NOT RUN
-Release build: B-005, commit khác PR-42
-Security review: "looks good" trong chat
+Release build: B-005, different commit from PR-42
+Security review: "looks good" in chat
 ~~~
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra ít nhất bốn khoảng trống.
-2. Nêu vì sao unit test PASS chưa chứng minh kiểm soát.
-3. Viết cách cập nhật trạng thái theo đúng tính chất evidence.
-4. Đề xuất bước kiểm chứng tiếp theo và ai cần xác nhận.
-5. Giải thích vì sao không nên chụp lại screenshot cũ để “điền đủ ô”.
+1. Point out at least four gaps.
+2. Explain why passing unit tests fails to prove the control.
+3. Write an accurate status reflecting true evidence state.
+4. Propose next verification steps and confirming authorities.
+5. Explain why reusing an old screenshot to "fill the cell" is wrong.
 
-### Bài tập 4 — Kiểm tra thuộc tính của bằng chứng
+### Exercise 4 — Check Evidence Attributes
 
-Nhóm có ba artifact:
+The team has three artifacts:
 
-- A: Screenshot CI xanh, không có commit hoặc đường link.
-- B: Kết quả test API gắn build/commit, có môi trường và ca trái quyền, nhưng log chứa token thật.
-- C: Báo cáo review quyền có phạm vi và kết luận, nhưng API đã đổi role mapping sau đó.
+- A: Green CI screenshot without commit or link.
+- B: API test output bound to build/commit with env and negative cases, yet logs hold live tokens.
+- C: Scoped access review with conclusion, yet the API updated role mappings afterward.
 
-Hãy đánh giá theo **tính liên quan, nguồn gốc, phiên bản, toàn vẹn, bảo mật và hiệu lực**, rồi đề xuất hành động sửa. Không gọi artifact nào “đủ” chỉ vì nhìn chuyên nghiệp.
+Evaluate against **relevance, provenance, version, integrity, security, and validity**, then propose fixes. Never call an artifact "sufficient" because it looks tidy.
 
-### Bài tập 5 — Thiết kế pipeline kiểm chứng có rủi ro
+### Exercise 5 — Design a Risk-Based Verification Pipeline
 
-Một đội chuẩn bị thay đổi:
+A team prepares three changes:
 
-- Sửa văn bản hướng dẫn trên trang.
-- Đổi API đọc dữ liệu tiến độ.
-- Sửa cấu hình quyền của dịch vụ.
+- Fix help copy on a page.
+- Modify the progress-reading API.
+- Edit service authorization config.
 
-**Yêu cầu:** thiết kế các checks tại local, PR, mainline, trước release và sau release. Giải thích vì sao ba thay đổi không cần **cùng độ sâu kiểm tra**, nhưng vẫn phải giữ DoD và các nghĩa vụ bắt buộc. Chỉ ra kiểm tra nào không thể thay bằng một static analyzer.
+**Task:** Design checks at local, PR, mainline, pre-release, and post-release. Explain why all three do not need **identical check depth** while upholding DoD and mandatory duties. Identify checks no static analyzer can replace.
 
-### Bài tập 6 — Scrum và một nghĩa vụ xuất hiện giữa Sprint
+### Exercise 6 — Scrum When a Mandatory Obligation Appears Mid-Sprint
 
-Sprint Goal là “Người học lưu và tiếp tục bài đáng tin”. Giữa Sprint, chuyên gia kiểm soát xác nhận rằng API đang thiếu kiểm tra quyền bắt buộc.
+Sprint Goal is "Learners save and resume lessons reliably." Mid-Sprint, a control specialist confirms the API lacks a mandatory permission check.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Product Owner, Developers và Scrum Master nên phối hợp ra sao?
-2. Nhóm cần làm gì với Sprint Backlog và phạm vi?
-3. Vì sao không được đánh dấu PBI Done khi kiểm soát bắt buộc chưa đạt?
-4. Khi nào chỉ Product Owner có thể hủy Sprint?
-5. Nêu một cách chia lát cắt để vẫn giữ giá trị và chất lượng.
+1. How should Product Owner, Developers, and Scrum Master collaborate?
+2. How should the team handle Sprint Backlog and scope?
+3. Why cannot the PBI be marked Done while the mandatory control is missing?
+4. When may the Product Owner alone cancel the Sprint?
+5. Propose a way to slice work preserving value and quality.
 
-### Bài tập 7 — Quản lý ngoại lệ đúng thẩm quyền
+### Exercise 7 — Govern Exceptions Under Proper Authority
 
-Một bài kiểm tra log bắt buộc không chạy do môi trường thử ngừng hoạt động. Người quản lý dự án nói “đánh dấu PASS để không trễ release”.
+A mandatory log test fails to run because staging is down. A project manager says "mark it PASS so we don't miss release."
 
-**Yêu cầu:**
+**Tasks:**
 
-- Ghi trạng thái thực của test.
-- Nêu mức rủi ro và điều chưa biết.
-- Phân biệt remediation, compensating control và waiver.
-- Đề xuất cách hạn chế tác động trong khi chờ kiểm chứng.
-- Chỉ ra ai cần xác nhận nếu tổ chức có quy trình ngoại lệ, và khi nào ngoại lệ không hợp lệ.
+- Record the test's true status.
+- State the risk and unknowns.
+- Distinguish remediation, compensating control, and waiver.
+- Propose impact limits pending verification.
+- Identify who confirms if exception workflows exist, and when exceptions are invalid.
 
-**Gợi ý:** không đổi **NOT RUN → PASS**. Một ngoại lệ hợp lệ, nếu cho phép, vẫn không biến kiểm tra chưa chạy thành kết quả đạt.
+**Hint:** Never flip **NOT RUN → PASS**. Even a valid exception never converts an unrun check into a passing one.
 
-### Bài tập 8 — Thiết kế Definition of Workflow cho kiểm chứng
+### Exercise 8 — Design a Definition of Workflow for Verification
 
-Một nhóm Kanban có nhiều PBI đợi review kiểm soát ở cuối Sprint. Hãy thiết kế workflow:
+A Kanban team sees PBIs queuing behind control reviews at Sprint end. Design the workflow:
 
 ~~~text
-Các trạng thái chính:
-Điều kiện kéo việc:
-Mốc tính WIP:
-Mốc tính cycle time:
-Khi nào cần báo Blocked:
-Thông tin cần gửi người review:
-Chính sách kiểm tra theo mức rủi ro:
-Ngoại lệ/sự cố khẩn:
-Tiêu chuẩn chuyển sang Done:
-Tín hiệu work item age và throughput:
-Điểm cải tiến trong Retrospective:
+Primary states:
+Pull criteria:
+WIP counting boundary:
+Cycle time boundary:
+When to flag Blocked:
+Required info sent to reviewers:
+Risk-tiered review policy:
+Urgent / exception path:
+Done transition bar:
+Work item age & throughput signals:
+Retrospective improvement focus:
 ~~~
 
-Đề xuất một WIP limit để thử, nhưng phải **giải thích cách xem lại** thay vì gọi nó là số chuẩn phổ quát.
+Propose a trial WIP limit while **explaining how to review it** rather than treating it as a universal constant.
 
-### Bài tập 9 — Nhà cung cấp có chứng nhận
+### Exercise 9 — Certified Vendors
 
-Nền tảng học dùng dịch vụ định danh bên ngoài. Nhà cung cấp quảng bá một chứng nhận bảo mật. Đội định xem như chức năng đăng nhập của mình đã đáp ứng mọi nghĩa vụ.
+The learning platform uses an external identity vendor advertising a security certification. The team assumes their login flow automatically meets all obligations.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Nêu ít nhất bốn câu hỏi về **phạm vi và trách nhiệm chia sẻ**.
-2. Chỉ ra kiểm soát mà đội vẫn có thể phải tự thực hiện, như mapping quyền với tiến độ.
-3. Đề xuất evidence cho cấu hình tích hợp.
-4. Nêu trigger kiểm chứng lại khi nhà cung cấp hoặc hợp đồng đổi.
-5. Giải thích tại sao chứng nhận của vendor không đồng nghĩa compliance end-to-end.
+1. List at least four questions on **scope and shared responsibility**.
+2. Identify controls the team still must own, like mapping access to progress.
+3. Propose evidence for integration configuration.
+4. List re-verification triggers when vendor or contracts change.
+5. Explain why vendor certification never equals end-to-end compliance.
 
-### Bài tập 10 — Ghi release manifest đúng
+### Exercise 10 — Author an Honest Release Manifest
 
-Tạo manifest phát hành mô tả:
+Build a release manifest covering:
 
 ~~~text
 Release ID:
-Artifact và commit:
-Những PBI/controls liên quan:
-Acceptance tests và kết quả:
-Integration/security reviews và kết quả:
-Evidence links với nguồn/phiên bản:
-Các kiểm tra NOT RUN/FAIL:
-Rủi ro tồn dư và ngoại lệ (nếu hợp lệ):
-Người/phạm vi có thẩm quyền quyết định:
-Điều kiện rollout/rollback:
-Monitoring sau release:
-Tình trạng quyết định hiện tại:
+Artifact and commit:
+Related PBIs / controls:
+Acceptance tests and outcomes:
+Integration / security reviews and outcomes:
+Evidence links with source / version:
+NOT RUN / FAIL checks:
+Residual risks and exceptions (if valid):
+Authorized decision role / scope:
+Rollout / rollback conditions:
+Post-release monitoring:
+Current decision status:
 ~~~
 
-**Yêu cầu quan trọng:** nếu một kiểm tra bắt buộc còn thiếu, giữ trạng thái thích hợp và **không tự viết APPROVED**.
+**Critical rule:** While any mandatory check stays missing, preserve pending status and **never self-write APPROVED**.
 
-### Bài tập 11 — Phân tích số liệu và metric gaming
+### Exercise 11 — Analyze Metrics and Metric Gaming
 
-Hai Sprint có dữ liệu giả định:
+Two Sprints show fictionalized data:
 
-| Tín hiệu | Sprint A | Sprint B |
-|---|---:|---:|
-| PBI bắt đầu | 20 | 20 |
-| PBI có control được làm rõ trước code | 8 | 16 |
-| Kết quả test thiếu build ID | 12 | 1 |
-| Thời gian chờ security review trung vị | 4 ngày | 2 ngày |
-| Lỗi sản phẩm sau release | Chưa đủ dữ liệu | Chưa đủ dữ liệu |
+| Signal | Sprint A | Sprint B |
+| --- | ---: | ---: |
+| PBIs started | 20 | 20 |
+| PBIs with controls clarified pre-code | 8 | 16 |
+| Test runs missing build ID | 12 | 1 |
+| Median security review wait | 4 days | 2 days |
+| Post-release product bugs | Insufficient data | Insufficient data |
 
-**Yêu cầu:** nêu hai tín hiệu cải thiện, ba yếu tố có thể gây nhiễu, một guardrail để không bỏ kiểm tra chỉ vì muốn review nhanh, và lý do chưa thể kết luận sản phẩm an toàn hơn.
+**Tasks:** Name two improvement signals, three confounders, one guardrail preventing rushing reviews, and why you cannot yet conclude the product is safer live.
 
-### Bài tập 12 — Lập thử nghiệm cải tiến cho đội của bạn
+### Exercise 12 — Design a Team Improvement Experiment
 
-Chọn một dòng công việc thật hoặc giả định nơi bằng chứng tuân thủ hay bị làm lại ở cuối Sprint.
+Pick a real or hypothetical workflow where compliance evidence gets reworked at Sprint end.
 
 ~~~text
-Product Goal và phạm vi kiểm soát:
-Yêu cầu / nguồn nghĩa vụ đã xác nhận:
-Tình trạng hiện tại và bằng chứng:
-Rủi ro nếu không hành động:
-Điểm nghẽn trong workflow:
-Giả thuyết nguyên nhân:
-Thử nghiệm cải tiến nhỏ:
-Người thực hiện và chức năng cần tham vấn:
-Thay đổi trong backlog/DoD/CI:
-Thông tin evidence cần tự động ghi:
-Chính sách bảo mật và quyền truy cập artifact:
-Tín hiệu flow và độ tin cậy:
-Guardrails về chất lượng và outcome:
-Mốc xem lại:
-Điều kiện giữ, sửa hoặc dừng:
+Product Goal and control scope:
+Confirmed requirement / obligation source:
+Current state and evidence:
+Risk of inaction:
+Workflow bottleneck:
+Cause hypothesis:
+Small improvement experiment:
+Implementers and consulted roles:
+Backlog / DoD / CI updates:
+Evidence metadata to automate:
+Artifact security and access policy:
+Flow and reliability signals:
+Quality and outcome guardrails:
+Review milestone:
+Keep, adjust, or stop criteria:
 ~~~
 
-**Tự đánh giá:** bạn có thể chọn một requirement, chỉ ra **kiểm soát cụ thể nào giảm rủi ro đó**, bằng chứng đúng **build và phạm vi** nào chứng minh điều kiện đã đạt, và **còn giới hạn gì** cần báo trước release hay không?
+**Self-check:** For one requirement, can you point to **which concrete control cuts that risk**, which **build- and scope-matched evidence proves it**, and **which limits** must be surfaced pre-release?
 
-## 21. Tổng kết
+## 21. Summary
 
-Tích hợp tuân thủ và bằng chứng vào dòng công việc giúp Agile **thích ứng mà không đánh đổi trách nhiệm**. Những nguyên tắc quan trọng:
+Integrating compliance and evidence into Agile workflows keeps teams **adaptive without sacrificing accountability**. Core principles:
 
-1. **Xác nhận nguồn và phạm vi nghĩa vụ trước khi thiết kế:** luật, hợp đồng, chính sách và tiêu chuẩn không mặc định áp dụng như nhau với mọi sản phẩm.
-2. **Chuyển nghĩa vụ thành hành vi/kiểm soát có thể kiểm chứng:** có requirement ID, rủi ro, acceptance examples, kiểm soát và kết quả mong đợi.
-3. **Truy vết hai chiều:** từ nguồn tới Product Backlog, code, test, evidence, release — và từ thay đổi trở lại những nghĩa vụ bị ảnh hưởng.
-4. **Tạo bằng chứng khi kiểm tra diễn ra:** gắn commit, build, môi trường, thời điểm, phương pháp, kết quả, phạm vi và review cần thiết; bảo vệ toàn vẹn, quyền truy cập và vòng đời.
-5. **Bằng chứng phải đủ đúng rủi ro:** unit tests, contract/integration, E2E, đánh giá chuyên môn và monitoring bổ trợ; không có một badge tự động chứng minh mọi nghĩa vụ.
-6. **Giữ Definition of Done và điều kiện release rõ:** test xanh không đồng nghĩa DoD hoặc approval; release phải dựa trên bằng chứng phù hợp với artifact và thẩm quyền thật.
-7. **Phân biệt PASS, FAIL, NOT RUN, BLOCKED và ngoại lệ:** waiver không biến FAIL thành PASS và có nghĩa vụ không thể miễn trừ.
-8. **Dùng Scrum/Kanban/XP để nhận phản hồi sớm:** refinement làm rõ yêu cầu, CI tạo evidence, WIP/work item age phơi bày hàng chờ, engineering practices giữ thay đổi an toàn.
-9. **Không để quản trị thành nghi thức hình thức:** tự động hóa phần lặp phù hợp, review theo rủi ro, giảm copy giấy tờ, không lấy số screenshot làm KPI.
-10. **Tiếp tục kiểm tra sau phát hành:** cấu hình, role, dependency, chính sách và hành vi người dùng có thể làm bằng chứng cũ không còn hiệu lực; cần cập nhật kiểm soát và backlog theo phản hồi.
+1. **Confirm obligation source and scope before designing:** Laws, contracts, policies, and standards do not apply identically everywhere.
+2. **Convert duties into verifiable behaviors and controls:** With requirement IDs, risks, acceptance examples, controls, and expected outputs.
+3. **Trace bidirectionally:** From obligations to Product Backlog, code, tests, evidence, and releases—and from code edits back to impacted duties.
+4. **Generate evidence as checks run:** Bind commits, builds, environments, timestamps, methods, results, scope, and required reviews; guard integrity, access, and retention.
+5. **Match evidence to risk:** Unit, contract/integration, E2E, specialist reviews, and monitoring reinforce each other; no single badge proves everything.
+6. **Keep Definition of Done and release criteria distinct:** Green tests never equal DoD or formal approval; base releases on artifact-matched proof and real authority.
+7. **Keep PASS, FAIL, NOT RUN, BLOCKED, and exceptions separate:** Waivers never turn FAIL into PASS, and some duties allow no waiver.
+8. **Use Scrum, Kanban, and XP for early feedback:** Refinement surfaces duties, CI captures evidence, WIP/age expose queues, engineering practices keep changes safe.
+9. **Avoid ceremonial compliance:** Automate repeatable links, tier reviews by risk, cut redundant copying, and never treat screenshot counts as KPIs.
+10. **Verify continuously post-release:** Configs, roles, dependencies, policies, and user behavior can invalidate old evidence; update controls and backlogs from feedback.
 
-> **Câu hỏi ghi nhớ:** “Đối với một thay đổi cụ thể, chúng ta có chỉ ra được **yêu cầu nào thật sự áp dụng, kiểm soát gì đã được triển khai, bằng chứng nào đúng phiên bản chứng minh nó đạt, ai có quyền kết luận, và điều kiện nào buộc kiểm chứng lại** không?”
+> **Guiding question:** "For a specific change, can we show **which requirements truly apply, which controls were built, which version-accurate evidence proves them, who holds conclusion authority, and what triggers require re-verification**?"
 
-### Tài liệu tham khảo
+### References
 
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Product Goal, Product Backlog, Sprint Goal, Increment, Definition of Done và trách nhiệm Scrum Team.
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 Principles](https://agilemanifesto.org/principles.html) — hợp tác với khách hàng, giao phần mềm giá trị và chú trọng sự xuất sắc kỹ thuật.
-- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, work item age, throughput và cycle time.
-- [NIST Secure Software Development Framework (SSDF)](https://csrc.nist.gov/projects/ssdf) — tham khảo về tổ chức các thực hành phát triển phần mềm an toàn và bảo đảm kiểm chứng.
-- [OWASP Application Security Verification Standard (ASVS)](https://owasp.org/www-project-application-security-verification-standard/) — nguồn tham khảo về yêu cầu kiểm chứng an toàn ứng dụng, cần chọn phạm vi và phiên bản phù hợp.
-- [OWASP Software Assurance Maturity Model (SAMM)](https://owaspsamm.org/) — tham khảo cách cải thiện thực hành bảo đảm phần mềm ở cấp tổ chức.
-- [W3C Web Content Accessibility Guidelines (WCAG)](https://www.w3.org/WAI/standards-guidelines/wcag/) — nguồn tham khảo khả năng tiếp cận; yêu cầu áp dụng và phiên bản cần được xác nhận.
-- [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — phản hồi tích hợp sớm và khả năng khôi phục build đáng tin.
-- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — TDD, CI, refactoring và phát hành nhỏ giúp phản hồi sớm.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Product Goal, Product Backlog, Sprint Goal, Increment, Definition of Done, and Scrum Team accountabilities.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Principles](https://agilemanifesto.org/principles.html) — customer collaboration, valuable software delivery, and technical excellence.
+- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, work item age, throughput, and cycle time.
+- [NIST Secure Software Development Framework (SSDF)](https://csrc.nist.gov/projects/ssdf) — reference on organizing secure software development and verifiable assurance practices.
+- [OWASP Application Security Verification Standard (ASVS)](https://owasp.org/www-project-application-security-verification-standard/) — reference for application security verification requirements, scoped and versioned appropriately.
+- [OWASP Software Assurance Maturity Model (SAMM)](https://owaspsamm.org/) — reference for improving software assurance organization-wide.
+- [W3C Web Content Accessibility Guidelines (WCAG)](https://www.w3.org/WAI/standards-guidelines/wcag/) — accessibility reference; confirm applicable requirements and versions.
+- [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — early integration feedback and reliable build recovery.
+- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — TDD, CI, refactoring, and small releases driving fast feedback.

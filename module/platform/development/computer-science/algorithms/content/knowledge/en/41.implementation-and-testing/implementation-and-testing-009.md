@@ -1,113 +1,113 @@
-# Kiểm thử đối kháng với đầu vào đã có thứ tự hoặc mất cân bằng
+# Adversarial Testing with Ordered or Imbalanced Inputs
 
-> **Chủ đề:** Computer Science Algorithms → **Cài đặt và kiểm thử**.  
-> **Mục tiêu:** Thiết kế, chạy và diễn giải các bộ kiểm thử có chủ ý khai thác điểm yếu của thuật toán khi dữ liệu **đã sắp xếp**, **đảo ngược**, **nhiều phần tử trùng**, hoặc có **cấu trúc mất cân bằng**. Bài tập trung vào kiểm tra tính đúng, độ phức tạp và độ sâu bộ nhớ: QuickSort/pivot và partition, cây tìm kiếm nhị phân, đồ thị dạng đường đi/ngôi sao, kiểm thử so sánh với oracle, kiểm thử thuộc tính và tái lập lỗi bằng seed. Ví dụ dùng Java 17.
+> **Topic:** Computer Science Algorithms → **Implementation and Testing**.  
+> **Goal:** Design, run, and interpret test suites that deliberately exploit algorithmic weaknesses when inputs are **already sorted**, **reversed**, **heavy with duplicates**, or **structurally imbalanced**. Focuses on verifying correctness, complexity, and memory depth: QuickSort/pivots and partitioning, binary search trees, path/star graphs, oracle differential testing, property-based testing, and seed-based reproducibility. Examples use Java 17.
 
-## 1. Kiểm thử đối kháng là gì?
+## 1. What Is Adversarial Testing?
 
-**Adversarial testing** (*kiểm thử đối kháng*) là việc chủ động tạo đầu vào thỏa đúng hợp đồng bài toán nhưng gây khó cho một giả định hoặc một nhánh của thuật toán: dữ liệu đã có thứ tự, cực nhiều giá trị bằng nhau, một cấu trúc dữ liệu kéo dài thành chuỗi, hay tập dữ liệu tập trung phần lớn công việc vào một nhánh.
+**Adversarial testing** means proactively crafting valid inputs that satisfy the problem contract yet stress a weak assumption or bad branch of an algorithm: already-ordered sequences, massive numbers of equal values, data structures degenerating into chains, or datasets concentrating nearly all work into a single partition.
 
-Mục đích không chỉ là tìm kết quả sai. Một thuật toán vẫn trả **đúng output** nhưng dùng số phép so sánh O(n²) thay vì O(n log n), dùng stack sâu O(n), hoặc phân bổ bộ nhớ vượt dự kiến. Các vấn đề này đều cần được phát hiện.
+The goal is not only catching wrong answers. An algorithm can return **the exact right output** while using O(n²) comparisons instead of O(n log n), O(n) stack depth, or excessive memory allocation. All of those regressions must be caught.
 
-**Phân biệt ba loại phép thử:**
+**Distinguish three kinds of tests:**
 
-- **Correctness test:** So kết quả với đáp án chính xác, kiểm invariants và yêu cầu đầu vào/đầu ra.
-- **Complexity stress:** Đo số phép toán, chiều cao cây, độ sâu đệ quy, bộ nhớ/queue; tìm trường hợp xấu về cấu trúc.
-- **Performance benchmark:** Đo thời gian và tài nguyên thực tế trong môi trường có kiểm soát. Một test nhanh/chậm đơn lẻ không chứng minh được độ phức tạp.
+- **Correctness test:** compares outputs against exact answers, checking invariants and input/output contracts.
+- **Complexity stress:** measures operation counts, tree height, recursion depth, and memory/queue peaks to uncover structural worst cases.
+- **Performance benchmark:** measures actual time and resources in a controlled environment. A single fast or slow run does not prove asymptotic complexity.
 
-Không được mặc định “random test chạy qua” nghĩa là không có worst case. Ví dụ QuickSort dùng phần tử cuối làm pivot thường không gặp đầu vào đã sắp xếp trong một bộ test ngẫu nhiên phân phối đều, dù đó là phản ví dụ rất đơn giản.
+Never assume "random tests passed" means no worst case exists. For instance, QuickSort picking the last element as pivot virtually never hits an already-sorted input under a uniform random generator, even though that is a trivial counterexample.
 
-### 1.1. Đầu vào đối kháng phải hợp lệ
+### 1.1. Adversarial Inputs Must Be Valid
 
-Nếu đề yêu cầu mảng số nguyên, dãy tăng, dãy giảm, dãy toàn phần tử bằng nhau đều **hợp lệ** trừ khi có ràng buộc loại trừ rõ ràng. Nếu đề không hỗ trợ null, một test null là kiểm tra validation input, không phải bằng chứng worst-case thuật toán.
+If a problem specifies an integer array, an increasing sequence, decreasing sequence, and all-equal sequence are all **valid** unless explicitly excluded by contract. If null is unsupported, a null test checks input validation, not an algorithmic worst case.
 
-Hãy ghi cụ thể: miền giá trị, n tối đa, có duplicate hay không, độ sâu/chiều rộng đồ thị, các ràng buộc về thứ tự, và bộ nhớ cho phép. Một case sai miền không nên được báo là thất bại của thuật toán trên miền hợp lệ.
+State explicitly: value domain, maximum n, whether duplicates are allowed, graph depth/width, ordering constraints, and memory budgets. An out-of-domain case must not be reported as an algorithmic failure on the valid domain.
 
-## 2. Bộ mẫu dữ liệu có chủ đích
+## 2. Purposeful Input Families
 
-Với thuật toán sắp xếp hoặc tìm kiếm trên mảng, đừng chỉ tạo `Random` rồi gọi đó là kiểm thử đầy đủ. Nên có các họ đầu vào sau:
+For array sorting or searching algorithms, do not call `Random` alone a complete suite. Include these families:
 
-| Dạng | Ví dụ | Điểm yếu muốn phát hiện |
+| Shape | Example | Weakness Targeted |
 |---|---|---|
-| Tăng dần | `[1,2,3,4,5,6]` | Pivot đầu/cuối gây chia lệch; cây BST chèn thành chuỗi |
-| Giảm dần | `[6,5,4,3,2,1]` | Pivot cực trị; lỗi ranh giới |
-| Tất cả bằng nhau | `[7,7,7,7,7]` | Partition hai nhánh với duplicate, vòng lặp không tiến |
-| Miền giá trị rất nhỏ | `[0,1,0,1,0,1]` | Rất nhiều equal keys, mất cân bằng partition |
-| Gần như đã sắp xếp | `[1,2,4,3,5,6]` | Thuật toán nhạy với ít nghịch thế/đổi vị trí |
-| Organ-pipe | `[1,2,3,4,3,2,1]` | Mẫu có đỉnh ở giữa; test chiến lược chọn pivot |
-| Sawtooth | `[0,1,2,0,1,2,0,1]` | Nhiều khóa lặp có cấu trúc |
-| Xen kẽ cực trị | `[1,9,2,8,3,7,4,6]` | So sánh/partition thiếu kiểm soát |
-| Đã sắp xếp với một ngoại lệ | `[1,2,3,100,4,5]` | Lỗi phân đoạn/điều kiện dừng |
-| Rỗng hoặc một phần tử | `[]`, `[5]` | Base case, lệch chỉ số, đọc vượt mảng |
+| Ascending | `[1,2,3,4,5,6]` | First/last pivot skew; BST insertion forming a chain |
+| Descending | `[6,5,4,3,2,1]` | Extreme pivots; boundary errors |
+| All equal | `[7,7,7,7,7]` | Two-way partitioning with duplicates, non-advancing loops |
+| Tiny value domain | `[0,1,0,1,0,1]` | Heavy equal keys, skewed partitions |
+| Nearly sorted | `[1,2,4,3,5,6]` | Algorithms sensitive to small inversions/swaps |
+| Organ-pipe | `[1,2,3,4,3,2,1]` | Peaked middle pattern; stresses pivot selection |
+| Sawtooth | `[0,1,2,0,1,2,0,1]` | Structured repeating keys |
+| Alternating extremes | `[1,9,2,8,3,7,4,6]` | Poorly checked comparisons/partitions |
+| Sorted with one outlier | `[1,2,3,100,4,5]` | Subrange / stopping condition bugs |
+| Empty or singleton | `[]`, `[5]` | Base cases, index skew, out-of-bounds reads |
 
-Các họ này **không đảm bảo** luôn là worst case cho mọi biến thể. Ví dụ pivot chọn ngẫu nhiên, median-of-three hoặc introsort có phản ứng khác hẳn pivot cuối. Đầu vào nào “đối kháng” phải gắn với **cơ chế thuật toán cụ thể**.
+These shapes are **not guaranteed** to be worst cases for every variant. Randomized pivots, median-of-three, and introsort behave very differently from last-element pivots. Which inputs are "adversarial" depends on **the specific algorithm's mechanics**.
 
-### 2.1. Thay đổi kích thước n
+### 2.1. Varying Size n
 
-Chạy các n như `0,1,2,3,4,7,8,15,16,31,32,63,64,...`, và thêm giá trị gần giới hạn đề bài. Test ở một n nhỏ chứng minh ví dụ tính toán; test ở n lớn giúp phát hiện stack overflow, O(n²) hoặc lỗi cấp phát.
+Test sizes such as `0,1,2,3,4,7,8,15,16,31,32,63,64,...`, plus values near problem limits. Small n tests verify concrete arithmetic; large n tests expose stack overflow, O(n²), or allocation failures.
 
-### 2.2. Số lượng duplicate là một chiều kiểm thử riêng
+### 2.2. Duplicate Cardinality Is Its Own Axis
 
-Các bộ test có đúng n giá trị phân biệt, 2 giá trị phân biệt, 1 giá trị phân biệt có thể làm thuật toán partition chạy rất khác. Tạo duplicate có chủ đích, đừng trông chờ bộ test ngẫu nhiên liên tục sinh ra đủ va chạm.
+Inputs with n distinct values, 2 distinct values, or 1 distinct value drive partitioning very differently. Construct duplicate-heavy inputs deliberately rather than hoping random sampling produces enough collisions.
 
-### 2.3. Kiểm soát nguồn ngẫu nhiên
+### 2.3. Controlling Randomness
 
-Sử dụng seed cố định (`new Random(543)`) giúp tái lập bộ input khi test lỗi. Khi một random test thất bại, lưu cả seed, kích thước, mảng tối giản và version thuật toán. Seed chỉ tạo khả năng lặp lại, **không thay thế** oracle.
+Using a fixed seed (`new Random(543)`) makes failing inputs reproducible. When a random test fails, save seed, size, the minimized array, and the algorithm version. Seeds provide reproducibility, **not an oracle**.
 
-## 3. QuickSort và trường hợp chia lệch
+## 3. QuickSort and Skewed Partitions
 
-Xét QuickSort với partition Lomuto:
+Consider QuickSort with Lomuto partitioning:
 
-1. Chọn phần tử **cuối** `a[hi]` làm pivot.
-2. Duyệt `j=lo..hi−1`.
-3. Đưa mọi phần tử `a[j] ≤ pivot` về phía trái.
-4. Đưa pivot về vị trí phân hoạch rồi đệ quy hai nửa.
+1. Pick the **last** element `a[hi]` as pivot.
+2. Scan `j=lo..hi−1`.
+3. Move elements `a[j] ≤ pivot` to the left.
+4. Place the pivot at the partition index and recurse on both halves.
 
-Nếu mảng tăng dần, pivot luôn là cực đại. Kết quả phân hoạch là hai phần kích thước `n−1` và `0`. Nếu mảng giảm dần, pivot cũng là cực trị (cực tiểu, rồi có thể luân phiên), tiếp tục tạo nhánh cực lệch.
+On an ascending array, the pivot is always the maximum, splitting into sizes `n−1` and `0`. On a descending array, the pivot is an extreme (minimum, then alternating), again producing maximally skewed branches.
 
-Đối với mảng **toàn phần tử bằng nhau**, điều kiện `≤ pivot` khiến tất cả phần tử bị gom sang bên trái, nên cũng tạo chuỗi đệ quy dài.
+On an **all-equal** array, `≤ pivot` pushes every element left, also creating a linear recursion chain.
 
-### 3.1. Đếm phép so sánh thay vì chỉ nhìn đồng hồ
+### 3.1. Counting Comparisons Instead of Watching a Wall Clock
 
-Tại một lần partition đoạn dài m, Lomuto duyệt m−1 phần tử. Nếu mỗi lần chỉ giảm kích thước 1, số lần so sánh là:
+Partitioning a segment of length m in Lomuto scans m−1 elements. If each step reduces size by only 1, comparisons total:
 
 `C(n)=(n−1)+(n−2)+...+1=n(n−1)/2`.
 
-Vậy:
+Thus:
 
 - n=12 ⇒ C=**66**.
 - n=64 ⇒ C=**2016**.
 - n=1000 ⇒ C=**499500**.
 
-Đây là O(n²), mặc dù output vẫn được sắp xếp đúng. Trong bản đệ quy trực tiếp, chiều sâu lời gọi có thể đạt O(n), nên input lớn có nguy cơ `StackOverflowError`.
+This is O(n²), even though the output array is sorted properly. In direct recursion, call depth reaches O(n), risking `StackOverflowError` on large inputs.
 
-### 3.2. Độ sâu đệ quy cũng là một metric
+### 3.2. Recursion Depth Is Also a Metric
 
-Trên mảng 12 phần tử tăng, giảm hoặc đều nhau, một implementation Lomuto pivot cuối với cách đếm “mỗi lời gọi trên đoạn không rỗng” có thể đạt `maxDepth=12`. Đừng chỉ assert mảng đầu ra đã sorted; hãy kiểm thêm `comparisons`, `maxDepth` và sự mất cân bằng.
+On a 12-element ascending, descending, or all-equal array, last-pivot Lomuto counting "every call on a nonempty range" reaches `maxDepth=12`. Never assert only that the output is sorted; assert `comparisons`, `maxDepth`, and balance too.
 
-### 3.3. Ba vùng cho duplicate
+### 3.3. Three-Way Partitioning for Duplicates
 
-**Three-way partition / Dutch National Flag** chia thành:
+**Three-way partition / Dutch National Flag** splits into:
 
 `[<pivot] | [=pivot] | [>pivot]`.
 
-Sau đó chỉ đệ quy vùng `<` và `>`, **không đệ quy vùng bằng**. Nếu mọi phần tử đều bằng pivot, chỉ cần quét n phần tử, không còn các lời gọi trên `n−1` phần tử: số lần so sánh được đếm theo vòng quét là **n**.
+It then recurses only on `<` and `>`, **skipping the equal region**. If all elements equal the pivot, one linear scan finishes in **n** loop comparisons, avoiding calls of size `n−1`.
 
-Tuy nhiên three-way **không tự bảo đảm O(n log n) trong mọi input**. Nếu luôn chọn pivot cực trị trên dữ liệu phân biệt, vẫn có thể chia lệch O(n²). Nó xử lý tốt trường hợp duplicate, không phải giải pháp đầy đủ cho mọi đầu vào đối kháng.
+However, three-way partitioning **does not guarantee O(n log n) on all inputs**. Consistently picking extreme pivots on distinct elements still degrades to O(n²). It solves duplicates, not every adversarial pattern.
 
-## 4. Những biện pháp chống suy biến và giới hạn của chúng
+## 4. Degeneracy Mitigations and Their Limits
 
-- **Randomized pivot:** giảm khả năng một mẫu đầu vào cố định ép pivot liên tục cực trị, nhưng không bảo đảm worst-case O(n log n) tuyệt đối cho mọi chuỗi chọn pivot; seed cần ghi lại khi debug.
-- **Median-of-three:** thường tránh pivot cực trị trên mảng tăng đơn giản, nhưng vẫn có các mẫu đối kháng có cấu trúc; không phải chứng minh O(n log n) worst-case.
-- **Three-way partition:** cải thiện dữ liệu nhiều duplicate, nhất là toàn bằng nhau.
-- **Introsort:** theo dõi chiều sâu, đến ngưỡng chuyển sang heapsort hoặc thuật toán có worst-case phù hợp để tránh phân hoạch sâu vô hạn. Đây là kỹ thuật bảo vệ về độ phức tạp, không phải chỉ chọn pivot “khôn” hơn.
-- **Đệ quy nhánh nhỏ trước, lặp trên nhánh lớn:** có thể giảm stack phụ xuống O(log n) ngay cả khi partition lệch, nhưng **không giảm** số phép so sánh O(n²) của pivot kém.
+- **Randomized pivot:** prevents a fixed input pattern from locking onto extreme pivots deterministically, yet does not guarantee strict worst-case O(n log n) across all pivot draws; record seeds when debugging.
+- **Median-of-three:** usually avoids extreme pivots on simple ascending data, yet structured adversarial patterns still exist; it is not an O(n log n) worst-case proof.
+- **Three-way partition:** improves duplicate-heavy inputs, especially all-equal arrays.
+- **Introsort:** tracks depth and falls back to heapsort or a guaranteed bound when depth exceeds a threshold to prevent unbounded recursion. This is a complexity safeguard, not merely "smarter" pivot picking.
+- **Recurse on smaller side first, loop on larger side:** bounds auxiliary stack depth to O(log n) even on skewed partitions, yet **does not reduce** the O(n²) comparisons of poor pivots.
 
-Trong Java 17, có thể dùng `Arrays.sort` làm oracle sắp xếp của test. Không được từ đó suy rằng tất cả implementation mang tên QuickSort đều có cùng hành vi; phải instrument implementation đang kiểm thử.
+In Java 17, `Arrays.sort` serves as a sorting oracle for tests. Never infer that all QuickSort implementations share its behavior; instrument the specific implementation under test.
 
-## 5. Java 17 — quan sát QuickSort đối kháng
+## 5. Java 17 — Observing Adversarial QuickSort
 
-Lưu file **PivotAdversarialDemo.java**. Đây là chương trình độc lập, có hai thuật toán tự cài đặt: Lomuto pivot cuối và three-way pivot đầu. Mỗi thuật toán đếm một phép so sánh mỗi khi kiểm một phần tử với pivot trong partition.
+Save the file **PivotAdversarialDemo.java**. This standalone program implements two variants: last-pivot Lomuto and first-pivot three-way. Each counts one comparison whenever comparing an element with the pivot inside partition.
 
 ```java
 import java.util.Arrays;
@@ -202,7 +202,7 @@ public class PivotAdversarialDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac -encoding UTF-8 PivotAdversarialDemo.java
@@ -218,45 +218,45 @@ allEqual lastPivot comparisons=66 depth=12 oracle=true
 allEqual threeWay comparisons=12 depth=1 oracle=true
 ```
 
-**Vì sao stdout xác định?** Input cố định, thuật toán đếm theo thao tác của nó; không phụ thuộc thời gian CPU, JIT hay scheduler.
+**Why is stdout deterministic?** Inputs are fixed and the algorithms count their own operations; nothing depends on CPU timing, JIT, or thread scheduling.
 
-**Lưu ý thực tế:** Đây là demo về trường hợp xấu, **không phải** một thư viện QuickSort production. Đừng đưa mảng hàng triệu phần tử đã sắp xếp vào hàm `quickLast` đệ quy không giới hạn; chính đó là ca stress có thể làm cạn stack. Với đầu vào lớn cần phiên bản có fallback/giới hạn stack hoặc thư viện đã được kiểm thử kỹ.
+**Practical note:** this is a worst-case demo, **not** a production QuickSort library. Never feed million-element sorted arrays into unbounded recursive `quickLast`; that stress case can blow the stack. Large inputs require bounded-stack fallbacks or thoroughly tested standard libraries.
 
-### 5.1. Bất biến phân hoạch
+### 5.1. Partition Invariants
 
-Lomuto: trước vòng lặp ở vị trí j, đoạn `[lo,i)` gồm các phần tử đã xét `≤pivot`, đoạn `[i,j)` gồm các phần tử đã xét `>pivot`, còn `[j,hi)` chưa xét. Sau khi đặt pivot vào i, mọi phần tử trước i `≤pivot`, mọi phần tử sau i `>pivot`.
+Lomuto: before loop position j, `[lo,i)` holds inspected elements `≤pivot`, `[i,j)` holds inspected elements `>pivot`, and `[j,hi)` is uninspected. After placing pivot at `i`, every element before `i` is `≤pivot` and every element after `i` is `>pivot`.
 
-Three-way: tại mọi bước, `[lo,lt)` nhỏ hơn pivot; `[lt,i)` bằng; `(gt,hi]` lớn hơn; `[i,gt]` chưa xử lý. Khi i>gt, vùng bằng được bỏ qua trong đệ quy. Điều này giải thích cả tính đúng lẫn độ cải thiện trên dữ liệu bằng nhau.
+Three-way: at every step, `[lo,lt)` is `<pivot`; `[lt,i)` is `=pivot`; `(gt,hi]` is `>pivot`; `[i,gt]` is unprocessed. Once `i>gt`, the equal middle is skipped in recursion, explaining both correctness and the speedup on duplicate keys.
 
-## 6. Đầu vào đã có thứ tự làm suy biến BST không tự cân bằng
+## 6. Ordered Inputs Degenerate Unbalanced BSTs
 
-Xét **binary search tree (BST)** thông thường, chèn một khóa bằng cách đi xuống trái nếu nhỏ hơn, phải nếu lớn hơn. Nếu chèn các khóa `1,2,...,n` theo đúng thứ tự tăng mà không có phép quay/cân bằng, mọi node mới đều đi sang phải.
+Consider an ordinary **binary search tree (BST)** inserting keys left when smaller and right otherwise. Inserting `1,2,...,n` in strictly ascending order without rotations sends every new node down the right spine.
 
-BST có **n node nhưng chiều cao n** (đếm theo số node trên đường dài nhất). Khi đó:
+The BST has **n nodes and height n** (counting nodes on the longest root-to-leaf path). Consequently:
 
-- Tìm khóa nằm sâu nhất cần O(n) node visits.
-- Chèn n khóa theo thứ tự tăng cần `0+1+...+(n−1)=n(n−1)/2` phép so sánh với node đã có, theo cách đếm trong demo.
-- Đệ quy tìm kiếm/duyệt một cây cực dài có thể tràn stack.
+- Searching for the deepest key visits O(n) nodes.
+- Inserting n ascending keys takes `0+1+...+(n−1)=n(n−1)/2` comparisons against existing nodes under the demo's counting convention.
+- Recursive search or traversal on a huge chain risks stack overflow.
 
-Nếu chèn theo thứ tự giảm, cây suy biến sang trái với độ sâu tương tự. Nếu luôn đưa duplicate sang phải, input toàn khóa bằng nhau cũng có thể tạo chain, tùy **quy ước xử lý duplicate** của implementation.
+Inserting in descending order degenerates leftward to the same depth. Routing duplicates consistently rightward also builds a chain on all-equal inputs, depending on **the implementation's duplicate policy**.
 
-### 6.1. Chèn cùng tập khóa theo thứ tự cân bằng
+### 6.1. Inserting the Same Keys in Balanced Order
 
-Với 15 khóa `1..15`, chèn midpoint trước:
+For 15 keys `1..15`, insert midpoints first:
 
 `8,4,2,1,3,6,5,7,12,10,9,11,14,13,15`.
 
-Cây thu được là BST hoàn hảo có chiều cao **4**. Tổng lượt so sánh khi chèn là **34** (một root0, hai node độ sâu1, bốn node độ sâu2, tám node độ sâu3).
+The resulting perfect BST has height **4**. Total insertion comparisons equal **34** (one root with 0, two depth-1 nodes, four depth-2 nodes, eight depth-3 nodes).
 
-Cả hai cây chứa **cùng bộ khóa**. Sự khác biệt nằm ở **thứ tự cập nhật**, không phải giá trị cuối của tập.
+Both trees hold **the exact same set of keys**. The difference comes solely from **insertion order**, not the final set values.
 
-### 6.2. Không nhầm BST với cây tự cân bằng
+### 6.2. Do Not Confuse Plain BSTs with Self-Balancing Trees
 
-AVL/Red-Black tree có tái cân bằng để tránh chain dài với các thao tác thường gặp, còn BST demo thì không. Trong Java, `TreeMap` dùng red-black tree; không được suy ra `TreeMap` suy biến giống class BST không quay ở dưới.
+AVL and Red-Black trees rebalance to prevent long chains across normal operations, whereas the demo BST does not. In Java, `TreeMap` uses a Red-Black tree; never infer that `TreeMap` degenerates like the rotation-free BST class below.
 
-## 7. Java 17 — kiểm thử chiều cao BST và số phép so sánh
+## 7. Java 17 — Auditing BST Height and Comparison Counts
 
-Lưu file **BstShapeAuditDemo.java**:
+Save file **BstShapeAuditDemo.java**:
 
 ```java
 import java.util.ArrayDeque;
@@ -362,7 +362,7 @@ public class BstShapeAuditDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac -encoding UTF-8 BstShapeAuditDemo.java
@@ -378,44 +378,44 @@ medianFirst height=4 insertComparisons=34 search15=4
 duplicateRight height=8
 ```
 
-**Tính đúng:** Với chèn tăng, node mới luôn nối vào nhánh phải sâu nhất, tạo đường dài15. Với chèn giảm, tương tự về nhánh trái. Với chèn midpoint trước, cây phân đôi đều và có bốn tầng. Duplicate được đưa phải để phơi bày vấn đề xử lý khóa trùng; đây là **quy tắc của class demo**, không phải quy tắc bắt buộc của mọi BST.
+**Correctness:** ascending insertions attach every new node down the deepest right child, creating a length-15 path. Descending insertions mirror down the left. Midpoint-first splits evenly into four levels. Duplicates go right to expose duplicate-key skew; that is **the demo class's rule**, not a requirement for every BST.
 
-**Chỉ số đo:** `insertComparisons` đếm số node đã tồn tại mà phép chèn mới so khóa với nó. Không tính riêng phép kiểm `root==null` cho lần chèn đầu. `searchVisits` đếm node đã thăm trong tìm kiếm.
+**Metrics:** `insertComparisons` counts existing nodes whose keys are compared during insertion, excluding the `root==null` check on the first node. `searchVisits` counts visited nodes during lookup.
 
-**Phòng lỗi:** Bài chọn `height()` dạng BFS thay vì DFS đệ quy, để phép kiểm chiều cao tự nó không bị giới hạn bởi stack lời gọi trên cây dài. Trên cây cực sâu, phương thức chèn vòng lặp cũng tránh chồng stack; nhưng O(n²) công việc vẫn còn.
+**Bug avoidance:** `height()` uses BFS rather than recursive DFS so height auditing itself is never bounded by call-stack depth on long chains. On deep trees, iterative `insert` also avoids call-stack growth, though O(n²) work remains.
 
-## 8. Cấu trúc mất cân bằng trong đồ thị
+## 8. Imbalanced Topologies in Graphs
 
-Đầu vào “mất cân bằng” không chỉ xảy ra ở mảng/cây tìm kiếm. Với cùng n đỉnh và n−1 cạnh, hình dạng đồ thị có thể làm bộ nhớ và độ sâu xử lý khác nhau:
+"Imbalanced" inputs occur not only in arrays and search trees. With the exact same n vertices and n−1 edges, graph topology drives different memory and depth peaks:
 
-- **Path graph:** `0—1—2—...—(n−1)`. DFS đệ quy từ0 có thể sâu **n**, BFS hàng đợi gần như chỉ chứa một đỉnh.
-- **Star graph:** đỉnh0 nối tất cả đỉnh1..n−1. DFS đệ quy từ0 trong một cây sao có độ sâu tối đa **2**, trong khi BFS từ0 có thể chứa **n−1** đỉnh trong queue sau khi mở rộng tâm.
+- **Path graph:** `0—1—2—...—(n−1)`. Recursive DFS from 0 reaches depth **n**, while BFS queue stays near size 1.
+- **Star graph:** vertex 0 connects to all vertices 1..n−1. Recursive DFS from 0 has max depth **2**, whereas BFS from 0 holds **n−1** vertices in the queue right after expanding the center.
 
-Hai đồ thị có cùng số đỉnh, cùng số cạnh, đều liên thông. Độ phức tạp thời gian BFS/DFS theo adjacency list đều O(V+E), nhưng **hình dạng quyết định peak recursion depth và peak queue size**.
+Both graphs have identical vertex count, identical edge count, and both are connected. Adjacency-list BFS/DFS time is O(V+E) for both, yet **topology dictates peak recursion depth and peak queue size**.
 
-### 8.1. Một test lớn có thể tự làm hỏng chương trình
+### 8.1. A Large Test Can Crash the Program Itself
 
-DFS đệ quy trên path dài có thể gây `StackOverflowError`, dù thuật toán về mặt toán học vẫn duyệt đúng. Để tránh phụ thuộc độ sâu stack, dùng DFS lặp với `ArrayDeque` hoặc xem xét giới hạn độ sâu hợp lý. Java không cho một độ sâu đệ quy an toàn cố định cho mọi JVM/cấu hình.
+Recursive DFS on a long path can trigger `StackOverflowError`, even when mathematically sound. To remove call-stack dependence, use iterative DFS with `ArrayDeque` or enforce reasonable depth limits. Java offers no universal fixed safe recursion depth across JVMs and configurations.
 
-### 8.2. Ghi visited khi enqueue
+### 8.2. Mark `visited` Upon Enqueue
 
-Trong BFS trên đồ thị có chu trình hoặc nhiều đường vào một đỉnh, đánh dấu `visited[v]=true` **ngay khi đưa vào queue** giúp tránh enqueue trùng. Nếu đánh dấu muộn sau khi dequeue, queue có thể phình và số lượt xử lý tăng.
+In BFS on graphs with cycles or multiple paths to one vertex, setting `visited[v]=true` **immediately upon enqueue** avoids duplicate queue entries. Marking late upon dequeue swells the queue and inflates work.
 
-### 8.3. Metric cần đo
+### 8.3. Metrics to Measure
 
-Tách các biến sau:
+Track separately:
 
-- Số đỉnh reachable.
-- Max recursion depth của DFS.
-- Peak queue length của BFS.
-- Tổng đỉnh/cạnh đã duyệt.
-- Output đúng, ví dụ tập đỉnh visited.
+- Reachable vertex count.
+- Max DFS recursion depth.
+- Peak BFS queue length.
+- Total vertices/edges processed.
+- Exact output, e.g., visited vertex set.
 
-Đừng so độ sâu DFS giữa hai thứ tự adjacency rồi khẳng định một thứ tự là bug; thứ tự duyệt có thể thay đổi theo graph representation.
+Never compare DFS depth between two different adjacency orderings and claim one ordering is a bug; traversal order depends on graph representation.
 
-## 9. Java 17 — path vs star, DFS depth và BFS queue
+## 9. Java 17 — Path vs. Star, DFS Depth, and BFS Queue
 
-Lưu file **GraphTopologyStressDemo.java**:
+Save file **GraphTopologyStressDemo.java**:
 
 ```java
 import java.util.ArrayDeque;
@@ -517,7 +517,7 @@ public class GraphTopologyStressDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac -encoding UTF-8 GraphTopologyStressDemo.java
@@ -532,34 +532,34 @@ star reached=15 dfsMaxDepth=2 bfsMaxQueue=14
 sameReachability=true
 ```
 
-**Giải thích:** Trong path từ0, mỗi DFS call phát sinh một DFS call con sâu thêm một mức, đạt15. Trong star, các lá trả về ngay nên chỉ sâu2. BFS path chỉ có tối đa một node chưa xử lý; BFS star chứa 14 lá sau khi mở rộng node tâm.
+**Explanation:** on the path from 0, each DFS call spawns one child one level deeper, reaching 15. On the star, leaves return immediately, reaching depth 2. Path BFS holds at most one pending vertex; star BFS holds all 14 leaves once the center expands.
 
-**Phạm vi của code:** Để minh họa chiều sâu DFS, input cố định n=15; không cố tình gây StackOverflowError bằng graph khổng lồ. Nếu triển khai DFS trên graph rất sâu, thay recursion bằng stack lặp. `measure` yêu cầu graph có ít nhất một đỉnh; đây là hợp đồng demo, còn hệ thống chung phải xử lý n=0 riêng.
+**Scope:** to illustrate DFS depth safely, input size is fixed at n=15 without triggering `StackOverflowError` on a giant graph. For production DFS on deep graphs, replace recursion with an explicit stack. `measure` assumes at least one vertex; that is a demo contract, whereas general systems must handle n=0 explicitly.
 
-## 10. Kiểm thử xác suất không thay bộ test cấu trúc
+## 10. Random Testing Does Not Replace Structured Test Suites
 
-Một chiến lược kiểm thử hiệu quả dùng **cả hai**:
+An effective strategy combines **both**:
 
-1. **Structured adversarial cases:** đã tăng, đã giảm, trùng, organ-pipe, gần sorted, sawtooth, xen kẽ cực trị.
-2. **Seeded randomized cases:** nhiều kích thước, nhiều giá trị trùng, âm/dương, biên n=0.
-3. **Independent oracle:** ví dụ sort cần so với `Arrays.sort(copy)` và kiểm multiset/sortedness.
-4. **Instrumented complexity:** số comparisons, chiều cao, độ sâu, max queue; không chỉ đúng/sai.
-5. **Metamorphic properties:** sắp xếp hai lần không đổi, hoán vị input không đổi kết quả sorted, thay thứ tự chèn làm chiều cao BST thay đổi nhưng tập khóa không thay.
-6. **Failure shrinking:** giảm n, loại bỏ phần tử không cần thiết để được phản ví dụ ngắn, giúp debug nhanh hơn.
+1. **Structured adversarial cases:** ascending, descending, duplicates, organ-pipe, nearly sorted, sawtooth, alternating extremes.
+2. **Seeded randomized cases:** varied sizes, duplicates, negative/positive values, n=0 boundaries.
+3. **Independent oracle:** e.g., compare a custom sort against `Arrays.sort(copy)` and check multiset + sortedness.
+4. **Instrumented complexity:** track comparisons, height, depth, and max queue rather than pass/fail alone.
+5. **Metamorphic properties:** sorting twice leaves output unchanged, permuting input leaves sorted output unchanged, changing insertion order alters BST height without changing its key set.
+6. **Failure shrinking:** reduce n and drop unneeded elements to obtain a minimal counterexample for debugging.
 
-### 10.1. Phân biệt oracle và bản cần kiểm
+### 10.1. Separating the Oracle from the System Under Test
 
-Không được “kiểm” QuickSort bằng cách gọi lại chính QuickSort ở cả hai bên. Oracle nên độc lập, ví dụ JDK `Arrays.sort` cho một thuật toán sort tự cài.
+Never "test" QuickSort by calling the same QuickSort on both sides. The oracle must be independent, such as JDK `Arrays.sort` for a custom sorter.
 
-Oracle cũng phải phù hợp contract. Nếu thuật toán cần **stable sort** với cùng key, chỉ so dãy key sau sort là không đủ; cần giữ ID của các phần tử bằng nhau để so thứ tự tương đối.
+The oracle must also match the contract. If **stable sorting** on equal keys is required, comparing sorted keys alone is insufficient; attach unique IDs to equal-key elements to check relative order.
 
-### 10.2. Không benchmark bằng stdout
+### 10.2. Never Benchmark via Stdout
 
-In ra nhiều triệu dòng hoặc log mỗi phép so sánh làm sai lệch toàn bộ benchmark. Đo counter trong bộ test complexity và đo elapsed time riêng với logging tắt. Một cải thiện độ phức tạp không cần được chứng minh bằng “máy của tôi chạy nhanh hơn trong một lần”.
+Printing millions of lines or logging every comparison distorts benchmarks completely. Measure operation counters in complexity tests and elapsed time separately with logging disabled. Complexity improvements should never rest on "it ran faster once on my machine."
 
-## 11. Java 17 — test matrix tự động và đối chiếu Arrays.sort
+## 11. Java 17 — Automated Test Matrix Against `Arrays.sort`
 
-Chương trình **AdversarialPropertyHarness.java** tự tạo bảy họ input cho mọi `n=0..64`, thêm 500 mảng pseudo-random có seed543, so QuickSort tự cài với JDK và kiểm tính idempotent.
+The program **AdversarialPropertyHarness.java** generates seven input families for all `n=0..64`, adds 500 pseudo-random arrays with seed 543, compares custom QuickSort against the JDK oracle, and checks idempotence.
 
 ```java
 import java.util.Arrays;
@@ -661,7 +661,7 @@ public class AdversarialPropertyHarness {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac -encoding UTF-8 AdversarialPropertyHarness.java
@@ -677,407 +677,407 @@ idempotence cases=955 PASS
 sorted64 comparisons=2016 worstBound=2016
 ```
 
-**Giải thích số lượng:** Có **65 kích thước** `0..64`, **7 hình dạng** mỗi kích thước, nên `65×7=455`. Có 500 random cases. Mỗi case kiểm một lần sort và một lần sort lặp lại nên có **955 idempotence checks**. Trường hợp ordered64 được kiểm riêng sau đó, không tính trong 955.
+**Counting explanation:** **65 sizes** `0..64` × **7 shapes** each = `65×7=455`. Plus 500 random cases. Each case verifies one sort and one repeated sort, giving **955 idempotence checks**. The `ordered64` check runs separately afterward and is not counted in 955.
 
-**Sự khác nhau giữa correctness và complexity assertion:**
+**Correctness vs. complexity assertions:**
 
-- Kiểm `Arrays.equals(result,oracle)` chứng minh sort đúng trên bộ case đã thử.
-- Kiểm idempotence giúp phát hiện tính không ổn định đầu ra sau sort lại; nhưng một thuật toán luôn trả mảng sai cố định vẫn có thể idempotent, vì vậy idempotence **không đủ** làm oracle.
-- Kiểm `comparisons==2016` là một **complexity regression guard** cho chính biến thể pivot-cuối; với một implementation đã được cải thiện, regression guard này cần đổi thành cận thích hợp, không nên giữ yêu cầu “phải kém” mãi.
+- `Arrays.equals(result,oracle)` verifies sorting correctness on all tested cases.
+- Idempotence detects instability under re-sorting; however, an algorithm returning a fixed wrong array can still be idempotent, so idempotence **alone** is not an oracle.
+- Asserting `comparisons==2016` is a **complexity regression guard** for this specific last-pivot variant; once the algorithm is improved, update that guard to an appropriate upper bound rather than enforcing badness forever.
 
-## 12. Cách thiết kế assertion cho từng loại bug
+## 12. Designing Assertions for Each Bug Class
 
-### 12.1. Tính đúng sau sort
+### 12.1. Sorting Correctness
 
-So toàn bộ kết quả với oracle. Với input có duplicate, nên kiểm cả output không thiếu/phát sinh giá trị. Việc so với `Arrays.sort` thỏa kiểm permutation và nondecreasing cùng lúc trong phạm vi số nguyên.
+Compare the entire array against the oracle. On duplicate-heavy inputs, ensure elements are neither dropped nor fabricated. Comparing against `Arrays.sort` simultaneously verifies permutation preservation and nondecreasing order for integers.
 
-Nếu test stable sort các bản ghi `(key,id)`, oracle phải kiểm relative order của các ID có key bằng nhau.
+When testing stable sorting on `(key,id)` records, check the relative order of IDs sharing equal keys.
 
-### 12.2. Budget so sánh
+### 12.2. Comparison Budgets
 
-Với Lomuto pivot-cuối, đường suy biến cho `n(n−1)/2` comparisons. Nếu bạn sửa thành một thuật toán có **cam kết worst-case O(n log n)**, hãy viết ngưỡng phù hợp với implementation, ví dụ dựa trên một cận lý thuyết hoặc đo nội bộ có tài liệu, không tùy tiện assert rằng mọi lần chạy “phải dưới 100 ms”.
+Last-pivot Lomuto takes `n(n−1)/2` comparisons on degenerate paths. When upgrading to an algorithm **guaranteed O(n log n) worst-case**, set a threshold matching the implementation — e.g., from a theoretical upper bound or documented internal counter — rather than arbitrarily asserting "must finish under 100 ms."
 
-### 12.3. Depth budget
+### 12.3. Depth Budgets
 
-Đếm `maxDepth` thực tế (hoặc chiều cao cây), không suy từ số phần tử. BST tăng dần n node với insertion không tự cân bằng có height=n. Với cây tự cân bằng, cần dựa vào bất biến AVL/Red-Black cụ thể để đặt cận; không gắn ngưỡng BST không cân bằng vào `TreeMap`.
+Measure actual `maxDepth` (or tree height) directly rather than inferring from item count. Unbalanced ascending BST insertion yields `height=n`. For self-balancing trees, derive bounds from AVL/Red-Black invariants rather than applying unbalanced BST thresholds to `TreeMap`.
 
-### 12.4. Stack và heap budget
+### 12.4. Stack and Heap Budgets
 
-Graph path tạo depth lớn cho DFS đệ quy; star tạo queue rộng cho BFS. Cùng O(V+E) time vẫn có cấu hình bộ nhớ xấu. Kiểm riêng peak stack/queue hoặc dùng iterative traversal.
+Graph paths drive high recursive DFS depth; stars drive wide BFS queues. Identical O(V+E) time hides vastly different memory peaks. Measure peak stack/queue separately or switch to iterative traversal.
 
-### 12.5. Phân phối công việc
+### 12.5. Work Partitioning
 
-Với thuật toán chia task hay chia dữ liệu, một partition có 95% công việc cũng là input đối kháng. Kiểm `maxWorkerCost`, `minWorkerCost`, số task rỗng, độ lệch và idle time; “mỗi worker có cùng số item” không bảo đảm cùng thời gian khi chi phí mỗi item khác nhau.
+In task or data partitioning algorithms, a partition holding 95% of the work is an adversarial input. Check `maxWorkerCost`, `minWorkerCost`, empty task counts, skew, and idle time; "equal item count per worker" does not guarantee equal runtime when item costs vary.
 
-## 13. Biên, kiểu số nguyên và comparator
+## 13. Boundaries, Integer Types, and Comparators
 
-Các bug chỉ xuất hiện tại ranh giới thường đi cùng dữ liệu đã sorted:
+Boundary bugs often surface alongside sorted inputs:
 
-- Loop partition `j<hi` khác `j<=hi`.
-- Điều kiện dừng `lo>=hi` cần chặn recursion rỗng/singleton.
-- Index từ0 nên mid an toàn thường là `lo+(hi−lo)/2` thay vì `(lo+hi)/2` để tránh overflow.
-- Comparator kiểu `return a-b` có thể overflow với `Integer.MIN_VALUE`/`MAX_VALUE`; dùng `Integer.compare(a,b)`.
-- Sắp xếp dữ liệu all equal dễ phát hiện loop partition không tiến (`i`, `lt`, `gt` không đổi).
-- Nếu có nhiều duplicate, thuật toán set-like không được tự xóa duplicate khi contract là sort một dãy có đa tập giá trị.
+- Partition loop `j<hi` vs. `j<=hi`.
+- Stopping condition `lo>=hi` guarding empty/singleton recursion.
+- 0-based safe midpoint is `lo+(hi−lo)/2` rather than `(lo+hi)/2` to avoid overflow.
+- Comparators like `return a-b` can overflow on `Integer.MIN_VALUE`/`MAX_VALUE`; use `Integer.compare(a,b)`.
+- All-equal inputs expose non-advancing partition loops (`i`, `lt`, `gt` stuck).
+- With duplicates, set-like logic must not silently deduplicate when sorting a multiset contract.
 
-Ví dụ:
+Example:
 
 `Integer.MIN_VALUE=-2147483648`, `Integer.MAX_VALUE=2147483647`.
 
-Phép trừ `MAX_VALUE-MIN_VALUE` trong `int` overflow. Comparator có thể trả dấu sai và vi phạm hợp đồng ordering. Đây là lý do cần test cực trị chứ không chỉ nặng về độ dài.
+Subtracting `MAX_VALUE-MIN_VALUE` overflows `int`. The comparator can return the wrong sign, breaking ordering contracts. That is why value extremes must be tested alongside large lengths.
 
-## 14. Tính tái lập và thu nhỏ phản ví dụ
+## 14. Reproducibility and Counterexample Shrinking
 
-Khi phát hiện lỗi, một bản báo cáo tốt nên chứa:
+When a failure is found, a solid bug report captures:
 
-- Tên thuật toán và biến thể (pivot cuối, three-way, AVL hay BST thường).
-- Input chính xác hoặc generator + seed.
-- Kích thước, miền giá trị và thứ tự xuất hiện.
-- Kết quả expected và actual; nếu performance regression, metric/cận đã dùng.
-- JVM/Java version, các cài đặt quan trọng khi benchmark.
-- Phản ví dụ đã **shrink** xuống ngắn nhất có thể.
+- Algorithm name and variant (last-pivot, three-way, AVL, or plain BST).
+- Exact input or generator + seed.
+- Size, value domain, and element order.
+- Expected vs. actual result; for performance regressions, the metric and bound used.
+- JVM/Java version and relevant benchmark flags.
+- Counterexample **shrunk** as small as possible.
 
-**Shrinking:** Nếu n=1.000.000 sorted gây lỗi, thử giảm n theo lũy thừa2 để tìm ngưỡng, sau đó binary-search độ dài nhỏ nhất còn lỗi. Nếu random input 1000 phần tử làm wrong answer, thử xóa từng đoạn, thu hẹp giá trị, giảm số distinct keys.
+**Shrinking:** if sorted n=1,000,000 fails, halve n by powers of 2 to locate the threshold, then binary search the minimum failing length. If a 1,000-element random array gives a wrong answer, delete slices, shrink value magnitudes, and reduce distinct key counts.
 
-Phân biệt lỗi tính đúng với lỗi tài nguyên: một case gây `StackOverflowError` ở n rất lớn nhưng output logic đúng trên n nhỏ cần báo “resource-safety failure”, không báo “wrong answer” nếu chưa có sai kết quả.
+Distinguish correctness failures from resource failures: a case throwing `StackOverflowError` at huge n while giving right outputs at small n should be reported as a "resource-safety failure," not "wrong answer," unless outputs are wrong.
 
-### 14.1. Hồi quy sau khi sửa
+### 14.1. Post-Fix Regression
 
-Sau khi sửa một lỗi, giữ lại minimal reproducer như **regression test cố định**. Không chỉ tăng số random cases. Tối ưu QuickSort để chống input sorted cần thêm test sorted/descending/equal vào bộ test vĩnh viễn.
+After fixing a bug, keep the minimal reproducer as a **permanent regression test** rather than merely cranking up random trial counts. Fixing QuickSort against sorted inputs means adding sorted, descending, and all-equal tests permanently.
 
-## 15. Chiến lược bộ test nhiều tầng
+## 15. Layered Test Suite Strategy
 
-| Tầng | Mục đích | Ví dụ |
+| Layer | Purpose | Example |
 |---|---|---|
-| Tiny exhaustive | Kiểm tất cả mảng nhỏ từ miền nhỏ | n≤6, giá trị 0/1/2 |
-| Structured | Đánh vào giả định thuật toán | sorted, reversed, equal, organ-pipe |
-| Differential seeded | Tìm bug khó đoán và tái lập | 500 mảng Random(543) |
-| Complexity assertion | Nhận diện suy biến | n(n−1)/2 comparisons, height=n |
-| Resource stress | Kiểm stack/queue, cấp phát | path dài, star rộng |
-| Benchmark | Đo throughput/latency thực | warmup, repeated runs, baseline |
+| Tiny exhaustive | Check every small array over a tiny domain | n≤6, values 0/1/2 |
+| Structured | Target algorithmic assumptions | sorted, reversed, equal, organ-pipe |
+| Seeded differential | Catch unexpected bugs reproducibly | 500 arrays via `Random(543)` |
+| Complexity assertions | Detect asymptotic degradation | `n(n−1)/2` comparisons, `height=n` |
+| Resource stress | Check stack/queue and allocations | long path, wide star |
+| Benchmark | Measure real throughput/latency | warmup, repeated runs, baseline |
 
-Không nhất thiết chạy tất cả tầng trong một unit test nhanh. Tầng resource stress lớn có thể tách thành suite riêng, chạy trong môi trường có giới hạn và giám sát; tránh làm CI thường ngày bị treo bởi intentionally worst-case input.
+Not every layer belongs in one fast unit-test run. Large resource-stress tests can live in a separate bounded, monitored suite so daily CI is not stalled by intentionally worst-case inputs.
 
-### 15.1. Exhaustive trên miền nhỏ
+### 15.1. Small-Domain Exhaustive
 
-Với miền `{-1,0,1}` và n=5, có `3^5=243` mảng. Có thể duyệt tất cả để test QuickSort của bạn trên trường hợp nhỏ, gồm rất nhiều duplicate và những thứ tự lạ. Exhaustive small cases bắt bug cấu trúc tốt, nhưng **không chứng minh** hành vi khi n lớn.
+Over `{−1,0,1}` at n=5, there are `3^5=243` arrays. Checking all of them tests QuickSort across small edge patterns, duplicates, and unusual orderings. Small exhaustive checks catch structural bugs well, yet **do not prove** large-n behavior.
 
-### 15.2. Nguyên tắc chi phí
+### 15.2. Cost Discipline
 
-Một test intentionally O(n²) với n quá lớn có thể khiến test suite chạy hàng giờ hoặc gây stack overflow ngay ở hệ thống test, không giúp chẩn đoán. Dùng **đếm phép toán** trên n vừa đủ; chỉ chạy resource stress lớn khi đã dự trù giới hạn CPU/RAM/stack.
+Running an intentionally O(n²) test at huge n can stall test suites for hours or crash the test harness itself without helping diagnosis. Use **operation counters** at moderate n, reserving large stress runs for explicit CPU/RAM/stack budgets.
 
-## 16. Kiểm thử các thuật toán không phải sort
+## 16. Testing Non-Sorting Algorithms
 
-### 16.1. Binary search và nhiều duplicate
+### 16.1. Binary Search and Heavy Duplicates
 
-Binary search trên mảng đã sorted là **đầu vào cần thiết**, không phải tình huống xấu tự thân. Nhưng nếu bài yêu cầu chỉ số **đầu tiên** của x, việc trả một vị trí bất kỳ của x có thể sai.
+A sorted array is a **required input** for binary search, not an adversarial case by itself. However, if a problem asks for the **first** index of x, returning an arbitrary occurrence of x is wrong.
 
-Ví dụ `[1,2,2,2,5]`, tìm first occurrence của 2 ⇒ đáp án1, không phải2 hoặc3. Tạo case all equal và duplicate dài để kiểm `lower_bound`/`upper_bound`, không chỉ kiểm “có tìm thấy không”.
+For `[1,2,2,2,5]`, first occurrence of 2 ⇒ answer 1, not 2 or 3. Include all-equal and long-duplicate runs to verify `lower_bound`/`upper_bound`, not just presence checks.
 
-### 16.2. Heap và priority queue
+### 16.2. Heaps and Priority Queues
 
-Nếu test input có nhiều priority bằng nhau, thứ tự phần tử được lấy khỏi priority queue có thể **không ổn định** nếu comparator chỉ so priority. Nếu output cần tie-break, comparator phải có khóa phụ (ID). Tập input đã sorted không tự biến heap operations thành O(n²) theo cùng lý do của QuickSort.
+When inputs share equal priorities, extraction order from a priority queue can be **unstable** if the comparator checks only priority. If tie-breaking matters, include a secondary key (ID) in the comparator. Sorted inputs do not turn heap operations into O(n²) for the same reason as QuickSort.
 
-### 16.3. Hash table và dữ liệu lệch
+### 16.3. Hash Tables and Skewed Keys
 
-Nhiều khóa có cùng hash bucket có thể tăng độ dài chain hoặc gây rehash nhiều. Cần kiểm đúng key/value và điều kiện hiệu năng của **implementation thực tế**, không suy cứng worst-case của một hash table lên mọi loại table của Java.
+Colliding keys landing in the same hash bucket lengthen chains or trigger excessive rehashing. Verify key/value correctness and performance characteristics of **the actual implementation**, never extrapolating worst-case assumptions of one hash table onto all Java map implementations.
 
-### 16.4. Graph/tree có hình dạng lệch
+### 16.4. Skewed Graph/Tree Topologies
 
-Path, star, cây hoàn hảo, cây chain, nhiều thành phần rời rạc, đỉnh có degree rất lớn là những mẫu nên có. Thuật toán DFS đệ quy, BFS theo queue và xử lý phân cấp có thể có **đỉnh điểm bộ nhớ khác nhau** trên các mẫu này.
+Include paths, stars, perfect trees, chains, disconnected components, and high-degree hubs. Recursive DFS, queue-based BFS, and hierarchical traversals exhibit **distinct memory peaks** across these shapes.
 
-## 17. Đo đạc đúng cách và những suy luận sai
+## 17. Measuring Properly and Avoiding False Inferences
 
-- **Không đồng nhất wall-clock với complexity:** JIT, GC, CPU turbo, cache, I/O và contention ảnh hưởng thời gian.
-- **Không lấy một sample nhỏ để ngoại suy:** O(n²) có thể vẫn rất nhanh ở n=12.
-- **Không coi test pass là chứng minh đầy đủ:** Random và structured tests bổ trợ cho bất biến thuật toán, không thay thế chúng.
-- **Không mặc định Arrays.sort giống implementation bạn viết:** Oracle giúp kiểm kết quả, không định nghĩa cách chọn pivot.
-- **Không khẳng định randomized pivot luôn tránh mọi worst case:** nó thay phân phối xác suất trên những đầu vào không thích nghi, không tạo đảm bảo tuyệt đối cho mọi hoàn cảnh.
-- **Không ép stack overflow thật để học về stack risk:** đếm depth trên input nhỏ giúp chỉ ra xu hướng mà không làm hỏng môi trường test.
-- **Không bỏ test sau khi tối ưu:** Sửa QuickSort để chống duplicate có thể gây lỗi non-termination trên các mẫu khác, nên phải giữ cả structured, seeded random và small exhaustive.
+- **Do not equate wall-clock time with complexity:** JIT, GC, CPU boost, caches, I/O, and contention affect timing.
+- **Do not extrapolate from one tiny sample:** O(n²) can still look fast at n=12.
+- **Do not treat passing tests as a complete proof:** random and structured tests complement invariants rather than replacing them.
+- **Do not assume `Arrays.sort` mirrors your implementation:** an oracle checks results, not pivot choices.
+- **Do not claim randomized pivots eliminate every worst case:** they shift probability distributions on oblivious inputs, without an absolute deterministic guarantee.
+- **Do not trigger real stack overflows just to study stack risk:** depth counting at small n reveals the growth trend without crashing the test environment.
+- **Do not drop tests after optimizing:** tuning QuickSort for duplicates can introduce non-termination on other shapes, so keep structured, seeded random, and tiny exhaustive tests.
 
-## 18. Các lỗi thường gặp
+## 18. Common Mistakes
 
-1. Chỉ dùng input random đều rồi tuyên bố đã test worst case.
-2. Không test sorted/reversed vì nghĩ “chúng quá dễ”.
-3. Chỉ test array distinct, bỏ all equal và low-cardinality.
-4. Tưởng three-way bảo đảm O(n log n) trong mọi trường hợp.
-5. Pivot cuối gây phân hoạch n−1/0 trên sorted nhưng không đo comparisons.
-6. Quicksort trả đúng output nên bỏ qua đệ quy sâu.
-7. Cố stress n quá lớn gây StackOverflowError không kiểm soát.
-8. Chọn median-of-three rồi mặc định không còn mẫu xấu.
-9. Đổi pivot mà không regression test duplicate.
-10. Quên trường hợp n=0,1.
-11. Partition không tăng i hoặc giảm gt ở một nhánh.
-12. Không giữ duplicate dù contract là multiset sorting.
-13. Chỉ so nondecreasing mà không so permutation.
-14. Dùng một implementation làm cả algorithm và oracle.
-15. Chỉ dùng idempotence, không đối chiếu expected.
-16. So output stable sort nhưng quên original ID.
-17. Không chốt seed, lỗi random khó tái lập.
-18. Không lưu input đã shrink sau khi sửa.
-19. Coi đồng hồ 1 lần là complexity proof.
-20. Test tăng dần BST thường mà suy ra TreeMap cũng suy biến.
-21. Không test thứ tự insert ngược hoặc duplicate.
-22. Dùng recursive height check trên cây chain khổng lồ.
-23. Đo BFS queue nhưng quên đánh dấu visited khi enqueue.
-24. Dùng DFS recursive cho path dài mà không kiểm depth.
-25. Coi graph cùng V,E sẽ có peak memory như nhau.
-26. Bỏ qua hot keys, skew và một partition quá nặng.
-27. Comparator `a-b` tràn số nguyên.
-28. Mid `(lo+hi)/2` có thể overflow.
-29. Đặt complexity budget không gắn implementation cụ thể.
-30. Giữ assertion “phải có 2016 comparisons” sau khi cải thiện pivot.
-31. Chạy resource stress lớn trong unit tests mặc định.
-32. Không tách correctness, resource stress và benchmark.
-33. Tưởng một test adversarial có thể đại diện mọi biến thể thuật toán.
-34. Coi duplicate input là invalid khi hợp đồng cho phép.
-35. Chỉ test một n, bỏ biên quanh lũy thừa hai.
-36. Chỉ đo mean time, không xem tail latency hoặc memory peak.
-37. Không kiểm giới hạn đầu vào của test generator.
-38. Không ghi số liệu, version, seed khi báo regression.
-39. Bỏ qua case toàn equal vì “không có thông tin”.
-40. Không đọc đề để biết cần first/last occurrence hay any occurrence.
+1. Running only uniform random inputs and claiming worst cases are tested.
+2. Skipping sorted/reversed tests thinking "they're too easy."
+3. Testing only distinct arrays while ignoring all-equal and low-cardinality keys.
+4. Assuming three-way partitioning guarantees O(n log n) in every case.
+5. Last-pivot producing n−1/0 splits on sorted data without counting comparisons.
+6. Ignoring deep recursion because QuickSort still produces sorted output.
+7. Running huge stress n causing uncontrolled `StackOverflowError`.
+8. Picking median-of-three and assuming no bad patterns remain.
+9. Changing pivot strategy without duplicate regression tests.
+10. Forgetting n=0, 1.
+11. Partition failing to advance `i` or decrement `gt` on some branch.
+12. Dropping duplicates when the contract specifies multiset sorting.
+13. Checking nondecreasing order without checking permutation preservation.
+14. Using the same implementation as both algorithm and oracle.
+15. Checking only idempotence without comparing against expected results.
+16. Testing stable sort outputs without original IDs.
+17. Leaving seeds unfixed, making random failures unreproducible.
+18. Not saving the shrunk failing input after fixing a bug.
+19. Treating one wall-clock run as a complexity proof.
+20. Testing ascending plain BST inserts and assuming `TreeMap` degrades identically.
+21. Skipping reversed or duplicate BST insertions.
+22. Using recursive height checks on giant chain trees.
+23. Measuring BFS queues while forgetting to mark `visited` on enqueue.
+24. Running recursive DFS on long paths without depth checks.
+25. Assuming graphs with equal V,E have equal memory peaks.
+26. Ignoring hot keys, skew, and overloaded partitions.
+27. Comparator `a-b` overflowing integers.
+28. Midpoint `(lo+hi)/2` overflowing.
+29. Setting complexity budgets unattached to a concrete implementation.
+30. Keeping `"comparisons==2016"` assertions after improving pivot selection.
+31. Running heavy resource stress inside default fast unit tests.
+32. Mixing correctness, resource stress, and performance benchmarks together.
+33. Assuming one adversarial test represents every algorithm variant.
+34. Treating duplicate inputs as invalid when the contract permits them.
+35. Testing only one size n while missing boundaries near powers of two.
+36. Reporting only mean time while ignoring tail latency or peak memory.
+37. Not validating bounds of test-generator inputs.
+38. Omitting metrics, version, and seed in regression reports.
+39. Skipping all-equal inputs because "they carry no information."
+40. Failing to check whether the spec asks for first/last occurrence or any occurrence.
 
-## 19. Bài tập có đáp án
+## 19. Exercises with Answers
 
-### Bài 1 — Phản ví dụ pivot cuối
+### Exercise 1 — Last-Pivot Counterexample
 
-Mảng `[1,2,3,4,5]` với Lomuto pivot cuối chia thế nào ở bước đầu?
+How does last-pivot Lomuto split `[1,2,3,4,5]` on the first step?
 
-**Đáp án:** Một nhánh 4 phần tử, một nhánh0; pivot5 vào vị trí cuối.
+**Answer:** One partition of 4 elements and one of 0; pivot 5 stays at the end.
 
-### Bài 2 — So sánh n=12
+### Exercise 2 — Comparisons at n=12
 
-`C(12)` của chuỗi partition n−1/0?
+`C(12)` for a chain of n−1/0 splits?
 
-**Đáp án:** 12×11/2=66.
+**Answer:** 12×11/2=66.
 
-### Bài 3 — So sánh n=64
+### Exercise 3 — Comparisons at n=64
 
-**Đáp án:** 64×63/2=2016.
+**Answer:** 64×63/2=2016.
 
-### Bài 4 — Cận khi n=1000
+### Exercise 4 — Bound at n=1000
 
-**Đáp án:** 1000×999/2=499500.
+**Answer:** 1000×999/2=499500.
 
-### Bài 5 — Equal keys
+### Exercise 5 — Equal Keys
 
-Vì sao Lomuto dùng `<=` có thể suy biến trên all-equal?
+Why can Lomuto using `<=` degrade on all-equal inputs?
 
-**Đáp án:** Mọi phần tử vào một phía, còn một nhánh dài n−1.
+**Answer:** Every element goes to one side, leaving a subproblem of size n−1.
 
-### Bài 6 — Three-way all-equal
+### Exercise 6 — Three-Way All-Equal
 
-Với 12 phần tử bằng nhau, số lần so sánh phần tử-với-pivot của demo?
+With 12 equal elements, how many element-vs-pivot comparisons does the demo make?
 
-**Đáp án:** 12.
+**Answer:** 12.
 
-### Bài 7 — Three-way worst case
+### Exercise 7 — Three-Way Worst Case
 
-Three-way có bảo đảm worst-case O(n log n) với pivot đầu không?
+Does first-pivot three-way guarantee O(n log n) worst-case?
 
-**Đáp án:** Không, pivot cực trị lặp lại có thể gây O(n²).
+**Answer:** No, repeated extreme pivots still yield O(n²).
 
-### Bài 8 — Random pivot
+### Exercise 8 — Random Pivot
 
-Một seed cố định giúp gì?
+What does a fixed seed help with?
 
-**Đáp án:** Tái lập chuỗi lựa chọn để debug, không bảo đảm không có case xấu.
+**Answer:** Replaying the exact pivot/input sequence for debugging, without guaranteeing absence of bad cases.
 
-### Bài 9 — Introsort
+### Exercise 9 — Introsort
 
-Vì sao introsort dùng fallback?
+Why does introsort use a fallback?
 
-**Đáp án:** Tránh đệ quy/partition lệch dẫn đến trường hợp xấu kéo dài.
+**Answer:** Prevents skewed recursion/partitioning from causing prolonged worst-case behavior.
 
-### Bài 10 — BST sorted
+### Exercise 10 — Sorted BST
 
-Chèn `1..15` vào BST không cân bằng cho chiều cao?
+Inserting `1..15` into an unbalanced BST gives what height?
 
-**Đáp án:** 15.
+**Answer:** 15.
 
-### Bài 11 — BST giảm
+### Exercise 11 — Descending BST
 
-Chèn `15..1` thì chiều cao?
+Inserting `15..1` gives what height?
 
-**Đáp án:** 15, chain nhánh trái.
+**Answer:** 15, a left-leaning chain.
 
-### Bài 12 — So sánh insert
+### Exercise 12 — Insert Comparisons
 
-Số so sánh trong BST chain15 theo demo?
+Number of comparisons in the 15-node chain BST per the demo?
 
-**Đáp án:** 105.
+**Answer:** 105.
 
-### Bài 13 — Median-first
+### Exercise 13 — Median-First
 
-Chèn midpoint trước với 15 khóa liên tiếp cho height?
+Inserting midpoint first for 15 consecutive keys yields what height?
 
-**Đáp án:** 4.
+**Answer:** 4.
 
-### Bài 14 — Balanced insert comparisons
+### Exercise 14 — Balanced Insert Comparisons
 
-**Đáp án:** 34.
+**Answer:** 34.
 
-### Bài 15 — Duplicates BST
+### Exercise 15 — BST Duplicates
 
-Đưa 8 khóa7 vào BST duplicate-to-right?
+Inserting eight `7`s into a duplicate-right BST?
 
-**Đáp án:** Chain height8.
+**Answer:** Chain of height 8.
 
-### Bài 16 — TreeMap
+### Exercise 16 — `TreeMap`
 
-Có thể dùng kết quả BST chain để kết luận Java TreeMap cũng height15?
+Can chain-BST heights imply Java's `TreeMap` also reaches height 15?
 
-**Đáp án:** Không, TreeMap tự cân bằng bằng Red-Black tree.
+**Answer:** No, `TreeMap` self-balances via a Red-Black tree.
 
-### Bài 17 — Graph path
+### Exercise 17 — Path Graph
 
-Path n15 có DFS max depth từ đầu mút?
+A 15-vertex path has what DFS max depth from an endpoint?
 
-**Đáp án:** 15 nếu tính số lời gọi chứa node.
+**Answer:** 15 counting active node calls.
 
-### Bài 18 — Graph star
+### Exercise 18 — Star Graph
 
-Star n15, DFS từ tâm max depth?
+15-vertex star, DFS max depth from the center?
 
-**Đáp án:** 2.
+**Answer:** 2.
 
-### Bài 19 — BFS star
+### Exercise 19 — Star BFS
 
-Peak queue length sau mở rộng tâm star n15?
+Peak queue length after expanding the center of a 15-vertex star?
 
-**Đáp án:** 14.
+**Answer:** 14.
 
-### Bài 20 — BFS path
+### Exercise 20 — Path BFS
 
-Peak queue của BFS từ đầu mút path?
+Peak queue length of BFS from an endpoint of a path?
 
-**Đáp án:** 1.
+**Answer:** 1.
 
-### Bài 21 — Bản chất input
+### Exercise 21 — Input Topology
 
-Hai graph path/star có cùng V,E nhưng cùng peak memory không?
+Do a path and star with identical V,E have identical peak memory?
 
-**Đáp án:** Không, độ sâu DFS và queue BFS khác nhau.
+**Answer:** No; DFS depth and BFS queue size differ starkly.
 
-### Bài 22 — Binary search
+### Exercise 22 — Binary Search
 
-First occurrence của2 trong `[1,2,2,2,5]`?
+First occurrence of 2 in `[1,2,2,2,5]`?
 
-**Đáp án:** Index1 (0-based).
+**Answer:** Index 1 (0-based).
 
-### Bài 23 — Comparator
+### Exercise 23 — Comparator
 
-Vì sao tránh `a-b`?
+Why avoid `a-b`?
 
-**Đáp án:** Overflow int làm sai dấu so sánh.
+**Answer:** `int` overflow flips comparison signs.
 
-### Bài 24 — Tính tái lập
+### Exercise 24 — Reproducibility
 
-Random(543) dùng để làm gì?
+What is `Random(543)` used for?
 
-**Đáp án:** Cố định chuỗi input random để có thể lặp lại và debug.
+**Answer:** Fixing the random input sequence for repeatable runs and debugging.
 
-### Bài 25 — Số structured cases
+### Exercise 25 — Structured Case Count
 
-Có 7 họ dữ liệu cho n=0..64, tổng số?
+With 7 data shapes for n=0..64, what is the total?
 
-**Đáp án:** 65×7=455.
+**Answer:** 65×7=455.
 
-### Bài 26 — Test tổng
+### Exercise 26 — Total Tests
 
-Thêm 500 random cases vào 455 structured cases?
+Adding 500 random cases to 455 structured cases?
 
-**Đáp án:** 955 cases.
+**Answer:** 955 cases.
 
-### Bài 27 — Idempotence
+### Exercise 27 — Idempotence
 
-`sort(sort(a))=sort(a)` có đủ để chứng minh sort đúng?
+Does `sort(sort(a))=sort(a)` prove sorting is correct?
 
-**Đáp án:** Không, một thuật toán sai có thể trả cùng kết quả sai lần hai.
+**Answer:** No; a broken algorithm can return the same wrong result twice.
 
-### Bài 28 — Oracle
+### Exercise 28 — Oracle
 
-Oracle độc lập phù hợp cho primitive integer sorting trong Java?
+Appropriate independent oracle for primitive integer sorting in Java?
 
-**Đáp án:** `Arrays.sort(copy)` và kiểm đầy đủ array.
+**Answer:** `Arrays.sort(copy)` checking the full array.
 
-### Bài 29 — Performance
+### Exercise 29 — Performance
 
-Đếm số comparisons có lợi gì so với wall-clock ở n nhỏ?
+Advantage of counting comparisons over wall-clock time at small n?
 
-**Đáp án:** Nhận diện chính xác chuỗi partition suy biến, giảm nhiễu runtime.
+**Answer:** Accurately exposes degenerate partition chains while avoiding runtime noise.
 
-### Bài 30 — Resource safety
+### Exercise 30 — Resource Safety
 
-Có cần cố gây StackOverflowError với n cực lớn để phát hiện xu hướng không?
+Must you trigger `StackOverflowError` at huge n to detect growth trends?
 
-**Đáp án:** Không; đo max depth trên n nhỏ và dùng stress lớn có giới hạn riêng.
+**Answer:** No; measure `maxDepth` at small n and isolate large stress tests under resource budgets.
 
-### Bài 31 — Stress size
+### Exercise 31 — Stress Size
 
-Nên chỉ test n=1000?
+Should you test only n=1000?
 
-**Đáp án:** Không; test cả n=0,1,2 và các n quanh biên quan trọng.
+**Answer:** No; also test n=0, 1, 2 and sizes around critical boundaries.
 
-### Bài 32 — Regression
+### Exercise 32 — Regression
 
-Sau khi sửa pivot, phải giữ lại input sorted đã gây lỗi?
+After fixing the pivot strategy, should you keep the sorted input that triggered the failure?
 
-**Đáp án:** Có, như test hồi quy cố định.
+**Answer:** Yes, as a permanent regression test.
 
-## 20. Checklist cho bộ kiểm thử đối kháng
+## 20. Adversarial Test Suite Checklist
 
-1. Đã đọc đúng hợp đồng input và giới hạn?
-2. Đã phân biệt correctness, complexity và benchmark?
-3. Có n=0, n=1 và n=2?
-4. Có array sorted?
-5. Có array reversed?
-6. Có all equal?
-7. Có low-cardinality duplicates?
-8. Có nearly sorted?
-9. Có organ-pipe?
-10. Có sawtooth?
-11. Có alternating extremes?
-12. Có case với `MIN_VALUE`/`MAX_VALUE`?
-13. Có kiểm comparator overflow?
-14. Có kiểm mid overflow?
-15. Có chọn test gắn với biến thể pivot thật?
-16. Có đếm comparisons?
-17. Có theo dõi partition balance?
-18. Có đo max recursion depth?
-19. Có so oracle độc lập?
-20. Có kiểm nondecreasing và permutation?
-21. Nếu stable sort, có kiểm tie order?
-22. Có kiểm idempotence?
-23. Có dùng seed fixed?
-24. Có lưu input thất bại?
-25. Có shrink phản ví dụ?
-26. Có random cases ngoài structured cases?
-27. Có kiểm hành vi khi nhiều duplicate?
-28. Có regression test sau khi sửa?
-29. Có BST insertion sorted?
-30. Có BST insertion reversed?
-31. Có BST duplicate policy rõ ràng?
-32. Có so height chain vs balanced?
-33. Có phân biệt BST thường và TreeMap tự cân bằng?
-34. Có graph path dài?
-35. Có graph star rộng?
-36. Có đo peak BFS queue?
-37. Có đo DFS recursion depth?
-38. Có visited-on-enqueue khi BFS?
-39. Có kiểm graph reachability cùng oracle?
-40. Có tránh cố tình làm sập test bằng stack khổng lồ?
-41. Có phân phối skew/hot key cho bài partition?
-42. Có đặt resource/time budget trong stress riêng?
-43. Có benchmark với warmup và nhiều lần đo?
-44. Có loại log khỏi benchmark?
-45. Có ghi JVM, thuật toán, seed và n khi báo lỗi?
-46. Có nêu rõ độ phức tạp chứng minh thay vì chỉ dựa vào số test?
-47. Có kiểm output đúng ngay cả khi performance xấu?
-48. Có đánh giá risk tràn bộ nhớ/stack riêng?
-49. Có lưu test đối kháng vào CI phù hợp?
-50. Có tránh biến một regression guard của phiên bản cũ thành rào cản cải thiện thuật toán?
+1. Have input contracts and limits been read accurately?
+2. Are correctness, complexity, and benchmarks separated?
+3. Are n=0, n=1, and n=2 included?
+4. Is a sorted array tested?
+5. Is a reversed array tested?
+6. Is an all-equal array tested?
+7. Are low-cardinality duplicates tested?
+8. Is a nearly sorted array tested?
+9. Is an organ-pipe array tested?
+10. Is a sawtooth array tested?
+11. Are alternating extremes tested?
+12. Are `MIN_VALUE`/`MAX_VALUE` cases included?
+13. Is comparator overflow tested?
+14. Is midpoint overflow checked?
+15. Are adversarial cases tailored to the actual pivot/algorithm variant?
+16. Are comparisons counted?
+17. Is partition balance monitored?
+18. Is max recursion depth measured?
+19. Is output checked against an independent oracle?
+20. Are both nondecreasing order and permutation verified?
+21. For stable sorts, is tie order checked?
+22. Is idempotence checked?
+23. Is a fixed seed used?
+24. Are failing inputs saved?
+25. Are counterexamples shrunk?
+26. Are seeded random cases included alongside structured cases?
+27. Is duplicate-heavy behavior checked?
+28. Are regression tests added after fixes?
+29. Is sorted BST insertion tested?
+30. Is reversed BST insertion tested?
+31. Is the BST duplicate policy explicit?
+32. Is chain height contrasted with balanced height?
+33. Is plain BST distinguished from self-balancing `TreeMap`?
+34. Is a long path graph tested?
+35. Is a wide star graph tested?
+36. Is peak BFS queue length measured?
+37. Is DFS recursion depth measured?
+38. Does BFS mark visited on enqueue?
+39. Is graph reachability checked against an oracle?
+40. Do tests avoid crashing the runner via giant stacks?
+41. Are skewed/hot-key distributions included for partitioning?
+42. Do separate stress runs enforce resource/time budgets?
+43. Do benchmarks include warmup and multiple runs?
+44. Is logging excluded from benchmarks?
+45. Are JVM, algorithm, seed, and n logged on failure?
+46. Are proven complexity bounds stated instead of relying solely on test counts?
+47. Is output correctness checked even under degraded performance?
+48. Is memory/stack overflow risk assessed separately?
+49. Are adversarial tests integrated appropriately into CI?
+50. Do complexity regression guards allow upgrading to better algorithms without blocking improvements?
 
-**Tổng kết:** Đầu vào đã có thứ tự và mất cân bằng thường không phá hợp đồng tính toán, mà phá **giả định về cấu trúc**: pivot bị chọn cực trị, cây chèn thành chain, DFS quá sâu, BFS queue quá rộng hoặc một worker có quá nhiều việc. Một bộ kiểm thử đáng tin cần kết hợp **mẫu cấu trúc có chủ đích**, **oracle độc lập**, **phép đo có giải thích** và **regression test có thể tái lập**. Đúng kết quả, đúng worst-case và chạy nhanh là ba câu hỏi khác nhau; phải kiểm riêng từng câu.
+**Summary:** Ordered and imbalanced inputs rarely break computational contracts; instead they break **structural assumptions**: extreme pivot selection, BST chains, deep DFS, wide BFS queues, or overloaded workers. A trustworthy test suite combines **purposeful structural patterns**, **independent oracles**, **explainable instrumentation**, and **reproducible regression tests**. Right answers, bounded worst-case complexity, and fast wall-clock execution are three distinct questions; test each one separately.

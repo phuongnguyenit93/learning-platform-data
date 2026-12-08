@@ -1,49 +1,49 @@
-# Phụ thuộc động, chuyển nguồn và vòng phản hồi
+# Dynamic Dependencies, Source Switching, and Feedback Loops
 
-Trong một hệ thống reactive, dữ liệu mới có thể làm thay đổi nguồn mà pipeline cần theo dõi. Người dùng đổi từ tài khoản này sang tài khoản khác, bộ lọc tìm kiếm thay đổi theo từng ký tự, hoặc trạng thái hiện tại quyết định bước xử lý tiếp theo. Khi đó, pipeline cần chuyển sang Publisher mới và ngừng quan sát nguồn cũ. Ở chiều ngược lại, một số hệ thống cần tạo sự kiện mới từ trạng thái vừa tính để tiếp tục xử lý. Đây là dạng vòng phản hồi (feedback loop).
+In a reactive system, new data can change which source a pipeline needs to observe. A user switches from one account to another, a search filter changes with every keystroke, or the current state determines the next processing step. In such cases, the pipeline must switch to a new Publisher and stop observing the old source. Conversely, some systems need to generate new events from newly computed state to continue processing. This is a form of feedback loop.
 
-Bài học thuộc chương **Phản ứng hàm** của module `REACTIVE_PROGRAMMING`. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, kết hợp toán tử, điều khiển scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trọng tâm ở đây là mô hình hóa phụ thuộc thay đổi theo dữ liệu, chuyển nguồn bằng `switchMap` và xây dựng vòng phản hồi có giới hạn, có điểm dừng và có kiểm soát tài nguyên.
+This lesson belongs to the **Functional Reactive** chapter of the `REACTIVE_PROGRAMMING` module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. The focus here is modeling data-driven dependencies, switching sources with `switchMap`, and building bounded feedback loops with explicit stopping conditions and resource control.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Biểu diễn một phụ thuộc động bằng luồng lựa chọn và Publisher con.
-- Chọn `switchMap`, `flatMap` hoặc `concatMap` theo chính sách xử lý nguồn cũ.
-- Phân biệt chuyển nguồn với fallback khi nguồn empty hoặc lỗi.
-- Giải thích cancellation khi một Publisher mới thay thế Publisher đang hoạt động.
-- Thiết kế feedback loop từ sự kiện, state và effect mà không tạo vòng lặp vô hạn ngoài ý muốn.
-- Dùng `scan`, `Sinks.Many` và scheduler để xây dựng một vòng phản hồi minh họa.
-- Kiểm thử việc chuyển nguồn, loại bỏ kết quả cũ, điều kiện dừng và cancellation.
+- Represent a dynamic dependency using a selection stream and inner Publishers.
+- Choose among `switchMap`, `flatMap`, or `concatMap` based on the policy for handling old sources.
+- Distinguish source switching from fallback on empty or error sources.
+- Explain cancellation when a new Publisher replaces an active Publisher.
+- Design a feedback loop from events, state, and effects without creating unintended infinite loops.
+- Use `scan`, `Sinks.Many`, and schedulers to build an illustrative feedback loop.
+- Test source switching, discarding stale results, stopping conditions, and cancellation.
 
-## 1. Phụ thuộc động là gì?
+## 1. What Is a Dynamic Dependency?
 
-Một pipeline tĩnh có thể được mô tả bằng chuỗi operator cố định: đọc nguồn, biến đổi, lọc và phát kết quả. Nhưng nhiều ứng dụng có một giá trị điều khiển thay đổi trong lúc chạy. Giá trị đó quyết định Publisher nào đang là nguồn dữ liệu cần quan sát.
+A static pipeline can be described by a fixed chain of operators: read a source, transform, filter, and emit results. However, many applications have a control value that changes at runtime. That value determines which Publisher is currently the data source to observe.
 
-Ví dụ:
+Examples:
 
-- Người dùng nhập từ khóa mới; kết quả tìm kiếm cần chuyển sang request tương ứng với từ khóa mới nhất.
-- Người dùng chọn một tài khoản; dashboard cần ngừng nghe tài khoản cũ và nghe tài khoản mới.
-- Thiết bị thay đổi chế độ hoạt động; pipeline cần chuyển sang nguồn telemetry của chế độ hiện tại.
-- Một luồng trạng thái chọn endpoint; các request tiếp theo phải đi qua endpoint đang được chọn.
+- A user enters a new keyword; search results must switch to the request for the latest keyword.
+- A user selects an account; the dashboard must stop listening to the old account and listen to the new one.
+- A device changes operating mode; the pipeline must switch to the telemetry source for the current mode.
+- A state stream selects an endpoint; subsequent requests must go through the currently selected endpoint.
 
-Trong một số thư viện FRP, hệ thống có thể theo dõi đồ thị phụ thuộc và tự cập nhật các node liên quan. Reactor là thư viện reactive streams, vì vậy ta biểu diễn sự thay đổi đó tường minh bằng một Publisher phát các lựa chọn và một toán tử chuyển sang Publisher con tương ứng. Đây là mô hình phụ thuộc động ở cấp pipeline.
+In some FRP libraries, the system can track a dependency graph and automatically update affected nodes. Reactor is a Reactive Streams library, so we express that change explicitly using a Publisher emitting selections and an operator switching to the corresponding inner Publisher. This is dynamic dependency modeling at the pipeline level.
 
 ```text
-luồng lựa chọn:   A -------- B -------- C -------->
+selection stream: A -------- B -------- C -------->
                   |          |          |
                   v          v          v
-Publisher con:  source-A   source-B   source-C
+inner Publisher: source-A   source-B   source-C
                   |          |          |
                   +----X     +----X     +---------->
-                       hủy        hủy       nguồn hiện tại
+                      cancel     cancel     current source
 ```
 
-Khi lựa chọn mới xuất hiện, pipeline có thể hủy subscription tới nguồn con cũ và chuyển sang nguồn con mới. `switchMap` là toán tử thường dùng cho chính sách này.
+When a new selection appears, the pipeline can cancel the subscription to the old inner source and switch to the new inner source. `switchMap` is the operator commonly used for this policy.
 
-## 2. `switchMap`: chỉ giữ Publisher con mới nhất
+## 2. `switchMap`: Keep Only the Latest Inner Publisher
 
-`switchMap` nhận mỗi phần tử từ nguồn điều khiển, tạo một Publisher con rồi chuyển tiếp tín hiệu từ Publisher con đang hoạt động mới nhất. Khi phần tử điều khiển tiếp theo đến, subscription tới Publisher con trước đó bị hủy và pipeline chuyển sang Publisher con mới.
+`switchMap` takes each element from the control source, creates an inner Publisher, and forwards signals from the latest active inner Publisher. When the next control element arrives, the subscription to the previous inner Publisher is canceled and the pipeline switches to the new inner Publisher.
 
-Ví dụ tìm kiếm theo từ khóa:
+Keyword search example:
 
 ```java
 Flux<String> queries = queryInput
@@ -55,51 +55,51 @@ Flux<SearchResult> results = queries
     .switchMap(query -> searchClient.search(query));
 ```
 
-Giả sử người dùng nhập `rea`, sau đó `reac`, rồi `react`. Pipeline bắt đầu request cho `rea`. Khi `reac` đến, request `rea` bị cancel và request `reac` được subscribe. Khi `react` đến, request `reac` bị cancel và request `react` trở thành nguồn hiện tại.
+Suppose the user types `rea`, then `reac`, then `react`. The pipeline starts a request for `rea`. When `reac` arrives, the `rea` request is canceled and the `reac` request is subscribed. When `react` arrives, the `reac` request is canceled and the `react` request becomes the current source.
 
-Đây là lựa chọn phù hợp khi kết quả cũ không còn giá trị sau khi lựa chọn mới xuất hiện, ví dụ tìm kiếm trực tiếp, xem chi tiết theo mục đang chọn hoặc theo dõi thiết bị hiện tại.
+This is the right choice when old results lose value once a new selection appears—such as live search, viewing details of the currently selected item, or monitoring the current device.
 
-### Cancellation không đảm bảo tác dụng bên ngoài bị đảo ngược
+### Cancellation does not guarantee external side effects are reversed
 
-`switchMap` hủy subscription tới Publisher con cũ. Nếu Publisher con tôn trọng cancellation, nó có thể dừng việc đọc dữ liệu hoặc hủy request đang chờ. Tuy nhiên, cancellation không thể bảo đảm một side effect đã được hệ thống bên ngoài chấp nhận sẽ bị hoàn tác.
+`switchMap` cancels the subscription to the old inner Publisher. If the inner Publisher honors cancellation, it can stop reading data or abort a pending request. However, cancellation cannot guarantee that a side effect already accepted by an external system will be undone.
 
-Ví dụ, một HTTP request ghi dữ liệu có thể đã tới server trước khi subscription bị hủy. `switchMap` không biến thao tác ghi đó thành rollback. Vì vậy:
+For example, an HTTP write request may already have reached the server before the subscription is canceled. `switchMap` does not turn that write operation into a rollback. Therefore:
 
-- Dùng `switchMap` cho tác vụ đọc hoặc tính toán mà kết quả cũ có thể bỏ.
-- Với lệnh ghi, thanh toán hoặc thao tác không thể đảo ngược, cân nhắc `concatMap`, idempotency key hoặc một giao thức xác nhận riêng.
-- Nếu Publisher con không hỗ trợ cancellation tốt, hãy kiểm tra thêm sequence/version để bỏ kết quả cũ khi nó hoàn tất muộn.
+- Use `switchMap` for reads or computations whose stale results can be discarded.
+- For writes, payments, or irreversible operations, consider `concatMap`, idempotency keys, or a separate confirmation protocol.
+- If the inner Publisher does not support cancellation well, also check sequence/version numbers to discard stale results if they complete late.
 
-## 3. Chọn giữa `switchMap`, `flatMap` và `concatMap`
+## 3. Choosing Between `switchMap`, `flatMap`, and `concatMap`
 
-Ba toán tử đều ánh xạ phần tử thành Publisher con, nhưng chính sách đối với các Publisher con đang hoạt động khác nhau.
+All three operators map elements to inner Publishers, but their policies for active inner Publishers differ.
 
-| Toán tử | Khi nguồn điều khiển phát lựa chọn mới | Thứ tự kết quả | Trường hợp phù hợp |
+| Operator | When control source emits a new selection | Result order | Suitable use cases |
 |---|---|---|---|
-| `switchMap` | Hủy Publisher con cũ, chuyển sang Publisher con mới nhất | Chỉ phát từ inner hiện tại; kết quả cũ bị bỏ sau khi chuyển | Tìm kiếm, lựa chọn hiện tại, dữ liệu đọc có thể thay thế. |
-| `flatMap` | Giữ các inner đang hoạt động và subscribe inner mới | Có thể xen kẽ theo thời điểm hoàn tất | Mọi request đều có giá trị và có thể chạy đồng thời. |
-| `concatMap` | Đưa lựa chọn mới vào hàng đợi, đợi inner trước hoàn tất | Giữ thứ tự nguồn | Lệnh ghi hoặc tác vụ cần xử lý tuần tự. |
+| `switchMap` | Cancels old inner Publisher, switches to the latest inner Publisher | Emits only from the current inner; old results are dropped after switching | Search, current selection, replaceable read data. |
+| `flatMap` | Keeps active inners and subscribes to the new inner | May interleave depending on completion times | Every request matters and can run concurrently. |
+| `concatMap` | Queues new selections, waits for the previous inner to complete | Preserves source order | Writes or tasks requiring sequential execution. |
 
-Ví dụ cùng một nguồn điều khiển:
+Example with the same control source:
 
 ```java
-// Chỉ kết quả của lựa chọn mới nhất còn được quan sát.
+// Only results of the latest selection are observed.
 Flux<Result> latest = selections
     .switchMap(this::loadResult);
 
-// Tất cả lựa chọn được xử lý; các inner có thể chạy đồng thời.
+// All selections are processed; inners may run concurrently.
 Flux<Result> concurrent = selections
     .flatMap(this::loadResult, 8);
 
-// Tất cả lựa chọn được xử lý tuần tự theo thứ tự nhận.
+// All selections are processed sequentially in arrival order.
 Flux<Result> sequential = selections
     .concatMap(this::loadResult);
 ```
 
-Đừng chọn `switchMap` chỉ vì muốn pipeline “nhanh hơn”. Nó thay đổi semantics bằng cách bỏ việc quan sát kết quả của các inner cũ. Nếu mọi lựa chọn đều là lệnh nghiệp vụ cần thực hiện, việc chuyển nguồn mới nhất có thể làm mất công việc.
+Do not choose `switchMap` merely to make a pipeline "faster." It changes semantics by stopping observation of older inners' results. If every selection is a business command that must execute, switching to the latest source can drop work.
 
-### Giảm số lần chuyển nguồn
+### Reducing source switches
 
-Nguồn điều khiển có thể phát nhiều giá trị giống nhau hoặc phát quá nhanh. Có thể giảm các lần tạo Publisher con bằng các operator đặt trước `switchMap`:
+A control source can emit identical values repeatedly or emit too rapidly. Inner Publisher creations can be reduced with operators placed before `switchMap`:
 
 ```java
 Flux<SearchResult> results = queryInput
@@ -110,11 +110,11 @@ Flux<SearchResult> results = queryInput
     .switchMap(searchClient::search);
 ```
 
-`distinctUntilChanged` bỏ lựa chọn trùng liên tiếp. `debounce` chỉ phát giá trị sau khi không có giá trị mới trong khoảng thời gian quy định, phù hợp với ô tìm kiếm để tránh request cho từng phím. `debounce` thay đổi thời điểm lựa chọn được phát; không dùng nó nếu mọi sự kiện điều khiển đều phải được xử lý.
+`distinctUntilChanged` skips consecutive duplicate selections. `debounce` emits a value only after no new value arrives within the specified duration, suitable for search boxes to avoid firing a request on every keystroke. `debounce` changes when selections are emitted; do not use it if every control event must be processed.
 
-## 4. Chuyển một luồng Publisher con bằng `switchOnNext`
+## 4. Switching a Stream of Inner Publishers with `switchOnNext`
 
-Đôi khi nguồn điều khiển đã phát ra Publisher thay vì chỉ phát một khóa để mapper tạo Publisher. Có thể dùng `Flux.switchOnNext` để chuyển sang Publisher con mới nhất:
+Sometimes the control source already emits Publishers rather than keys for a mapper to construct Publishers. `Flux.switchOnNext` can be used to switch to the latest inner Publisher:
 
 ```java
 Flux<Publisher<Reading>> selectedSources = deviceSelections
@@ -123,22 +123,22 @@ Flux<Publisher<Reading>> selectedSources = deviceSelections
 Flux<Reading> activeReadings = Flux.switchOnNext(selectedSources);
 ```
 
-Khi `selectedSources` phát Publisher mới, `switchOnNext` chuyển sang Publisher đó và hủy subscription inner trước. Mô hình này hữu ích khi một bước upstream đã chịu trách nhiệm chọn và tạo nguồn con.
+When `selectedSources` emits a new Publisher, `switchOnNext` switches to that Publisher and cancels the previous inner subscription. This pattern is useful when an upstream step is already responsible for selecting and creating inner sources.
 
-Nếu chỉ có một giá trị lựa chọn và cần ánh xạ nó thành Publisher, `switchMap` thường dễ đọc hơn. `switchOnNext` phù hợp khi chính luồng điều khiển đã chứa các Publisher con.
+If you only have a selection value and need to map it to a Publisher, `switchMap` is usually easier to read. `switchOnNext` fits when the control stream itself already contains inner Publishers.
 
-## 5. Chuyển nguồn khác với fallback
+## 5. Source Switching vs. Fallback
 
-Chuyển nguồn theo lựa chọn mới và fallback khi nguồn thất bại là hai chính sách khác nhau.
+Switching sources upon a new selection and falling back when a source fails are two different policies.
 
-| Tình huống | Toán tử | Điều kiện kích hoạt |
+| Situation | Operator | Trigger condition |
 |---|---|---|
-| Lựa chọn điều khiển mới xuất hiện | `switchMap` | Có phần tử mới từ nguồn điều khiển. |
-| Nguồn hiện tại hoàn tất empty | `switchIfEmpty` | Nguồn hoàn tất mà không phát phần tử. |
-| Nguồn hiện tại báo lỗi | `onErrorResume` | Nhận tín hiệu `onError`. |
-| Nguồn hiện tại không phát tín hiệu | `timeout` | Không có tín hiệu trong thời hạn. |
+| New control selection appears | `switchMap` | A new element arrives from the control source. |
+| Current source completes empty | `switchIfEmpty` | Source completes without emitting an element. |
+| Current source signals an error | `onErrorResume` | Receives an `onError` signal. |
+| Current source emits no signal | `timeout` | No signal within the deadline. |
 
-Ví dụ, mỗi tài khoản được chọn có thể dùng cache nếu nguồn chính empty, nhưng khi tài khoản khác được chọn thì toàn bộ nhánh cũ vẫn phải bị thay thế:
+For example, each selected account can fall back to cache if the primary source is empty, yet when another account is selected, the entire old branch must still be replaced:
 
 ```java
 Flux<AccountView> views = selectedAccountIds
@@ -151,39 +151,39 @@ Flux<AccountView> views = selectedAccountIds
     );
 ```
 
-Trong mỗi inner Publisher:
+Inside each inner Publisher:
 
-- `switchIfEmpty` xử lý trường hợp nguồn chính hoàn tất không có dữ liệu.
-- `onErrorResume` xử lý lỗi tạm thời được chỉ định.
-- `switchMap` ở ngoài thay toàn bộ nhánh tài khoản cũ khi ID mới xuất hiện.
+- `switchIfEmpty` handles the case where the primary source completes with no data.
+- `onErrorResume` handles the specified transient error.
+- Outer `switchMap` replaces the entire old account branch when a new ID appears.
 
-Nếu nguồn cache cũng lỗi, lỗi đó vẫn truyền xuống trừ khi có chính sách phục hồi khác. Không nên biến mọi lỗi thành empty vì điều đó có thể che giấu sự cố vận hành.
+If the cache source also errors, that error propagates downstream unless another recovery policy exists. Do not turn every error into empty, as doing so can hide operational incidents.
 
-## 6. Lỗi của inner Publisher và phạm vi phục hồi
+## 6. Inner Publisher Errors and Recovery Scope
 
-Một inner Publisher lỗi có thể làm toàn bộ chuỗi `switchMap` kết thúc bằng lỗi. Nếu chỉ muốn bỏ qua hoặc phục hồi lỗi của lựa chọn hiện tại rồi tiếp tục nhận lựa chọn mới, đặt xử lý lỗi bên trong mapper:
+An inner Publisher error can cause the entire `switchMap` chain to terminate with an error. If you only want to skip or recover from an error for the current selection and continue receiving new selections, place error handling inside the mapper:
 
 ```java
 Flux<SearchResult> results = queries
     .switchMap(query -> searchClient.search(query)
         .onErrorResume(SearchUnavailableException.class, error -> {
-            log.warn("Search tạm thời không khả dụng cho query={}", query, error);
+            log.warn("Search temporarily unavailable for query={}", query, error);
             return Flux.empty();
         })
     );
 ```
 
-Lỗi phù hợp được xử lý trong inner Publisher; nguồn `queries` bên ngoài vẫn tiếp tục nhận lựa chọn mới. Nếu đặt `onErrorResume` bên ngoài `switchMap`, lỗi inner có thể kết thúc toàn bộ chuỗi trước khi fallback bên ngoài chạy. Khi đó, nguồn điều khiển gốc có thể đã bị hủy và không còn lựa chọn mới nào được xử lý.
+Expected errors are handled inside the inner Publisher; the outer `queries` source continues receiving new selections. If `onErrorResume` is placed outside `switchMap`, an inner error can terminate the entire chain before the outer fallback runs. In that case, the original control source may already be canceled and no new selections will be processed.
 
-Hãy xác định phạm vi lỗi cần phục hồi:
+Define the error recovery scope:
 
-- Lỗi của một lần tải dữ liệu: xử lý bên trong mapper nếu các lựa chọn tiếp theo vẫn có ý nghĩa.
-- Lỗi của chính nguồn điều khiển: xử lý ở ngoài `switchMap`.
-- Lỗi nghiêm trọng hoặc lỗi lập trình: thường nên truyền tiếp thay vì âm thầm chuyển thành empty.
+- Failure of a single data load: handle inside the mapper if subsequent selections remain meaningful.
+- Failure of the control source itself: handle outside `switchMap`.
+- Severe or programming errors: usually propagate rather than silently turning into empty.
 
-## 7. Vòng phản hồi là gì?
+## 7. What Is a Feedback Loop?
 
-Một feedback loop hình thành khi trạng thái được tính từ sự kiện, rồi một effect dựa trên trạng thái đó phát ra sự kiện mới quay lại đầu vào. Mô hình này xuất hiện trong bộ điều khiển, hệ thống điều chỉnh tải, quy trình nhiều bước hoặc ứng dụng cần tự tạo lệnh tiếp theo sau khi cập nhật state.
+A feedback loop forms when state is computed from events, and an effect based on that state emits a new event back to the input. This pattern appears in controllers, load-regulation systems, multi-step workflows, or applications that generate follow-up commands after updating state.
 
 ```text
        Command / Event
@@ -192,23 +192,23 @@ Một feedback loop hình thành khi trạng thái được tính từ sự ki�
         State reducer
               |
               v
-         New State
+          New State
               |
               v
        Effect / Decision
               |
-              +--------> Command mới
+              +--------> New Command
                             |
-                            +------> đầu vào
+                            +------> input
 ```
 
-Trong mô hình hàm, reducer nên là phép biến đổi thuần: nhận state cũ và event mới, trả về state mới. Side effect được tách ra khỏi reducer. Effect có thể phát command mới, nhưng cần có điều kiện dừng, giới hạn tốc độ và chính sách lỗi rõ ràng.
+In a functional model, the reducer should be a pure transformation: taking old state and a new event, returning new state. Side effects are separated from the reducer. Effects can emit new commands, but they need clear stopping conditions, rate limits, and error policies.
 
-Một vòng phản hồi không có điều kiện dừng có thể tạo luồng sự kiện vô hạn. Nếu mỗi state đều phát lại một command khiến state tiếp tục thay đổi, pipeline có thể tiêu thụ CPU, tăng queue và giữ tài nguyên liên tục.
+A feedback loop without a stopping condition can create an infinite event stream. If every state emits another command that keeps changing state, the pipeline can consume CPU, grow queues, and hold resources indefinitely.
 
-## 8. Tạo state từ sự kiện bằng `scan`
+## 8. Building State from Events with `scan`
 
-`scan` là cách tự nhiên để biểu diễn state được cập nhật theo từng event:
+`scan` is a natural way to represent state updated event by event:
 
 ```java
 record CounterState(int value) {
@@ -235,13 +235,13 @@ Flux<CounterState> states = commands
     .distinctUntilChanged();
 ```
 
-Reducer không ghi database, không gọi HTTP và không phát command mới. Nó chỉ tính state tiếp theo. Cách tách này giúp kiểm thử reducer bằng unit test thuần và kiểm soát side effect ở một ranh giới riêng.
+The reducer does not write to a database, make HTTP calls, or emit new commands. It only computes the next state. This separation allows testing the reducer with pure unit tests and controlling side effects at a separate boundary.
 
-Với Java phiên bản chưa hỗ trợ sealed interface hoặc pattern matching cho switch, có thể dùng interface/class thông thường và `instanceof`. Ý tưởng kiến trúc không phụ thuộc cú pháp Java cụ thể.
+On Java versions that do not yet support sealed interfaces or pattern matching for switch, regular interfaces/classes and `instanceof` can be used. The architectural idea does not depend on specific Java syntax.
 
-## 9. Vòng phản hồi có kiểm soát bằng Sinks
+## 9. Controlled Feedback Loops with Sinks
 
-Reactor `Sinks.Many` cho phép ứng dụng đưa sự kiện vào một luồng. Có thể dùng sink làm ingress cho command, sau đó tính state bằng `scan`. Ví dụ sau tạo bộ đếm tự tăng đến một ngưỡng để minh họa feedback có điều kiện dừng:
+Reactor `Sinks.Many` allows an application to push events into a stream. A sink can serve as an ingress for commands, after which state is computed with `scan`. The following example creates a counter that increments itself up to a threshold to illustrate feedback with a stopping condition:
 
 ```java
 Sinks.Many<Integer> commands = Sinks.many()
@@ -260,42 +260,42 @@ Disposable feedback = states
     .subscribe(total -> {
         Sinks.EmitResult result = commands.tryEmitNext(1);
         if (result != Sinks.EmitResult.OK) {
-            log.warn("Không thể phát feedback command: {}", result);
+            log.warn("Unable to emit feedback command: {}", result);
         }
     });
 ```
 
-Khi `feedback` subscribe, `autoConnect(1)` kết nối luồng state với sink. `scan` phát seed `0`; effect phát command `1`. State lần lượt thành `1`, `2`, `3`, `4`, `5`. Khi state bằng `5`, filter không phát tiếp cho effect nên vòng phản hồi dừng.
+When `feedback` subscribes, `autoConnect(1)` connects the state stream to the sink. `scan` emits the seed `0`; the effect emits command `1`. State becomes `1`, `2`, `3`, `4`, `5` in turn. When state reaches `5`, the filter stops forwarding to the effect, so the feedback loop halts.
 
-Các chi tiết trong ví dụ có ý nghĩa:
+The details in the example are deliberate:
 
-- `unicast()` cho phép một subscriber trực tiếp đọc ingress; `replay(1).autoConnect(1)` chia sẻ state đã tính và giữ state gần nhất cho các subscriber phía sau.
-- `ArrayBlockingQueue<>(128)` giới hạn số command đang chờ; khi queue đầy, `tryEmitNext` có thể trả về `FAIL_OVERFLOW`.
-- `asSerialized()` bảo vệ sink trước nhiều lời gọi phát đồng thời hoặc tái nhập theo hợp đồng serialized của sink.
-- `publishOn(Schedulers.single())` tách effect khỏi đường phát đồng bộ của sink, tránh phát feedback lồng trực tiếp trong cùng call stack xử lý state.
-- Kết quả `tryEmitNext` luôn được kiểm tra; không được bỏ qua lỗi phát vì command có thể đã bị từ chối.
+- `unicast()` allows a single direct subscriber to read ingress; `replay(1).autoConnect(1)` shares computed state and retains the latest state for downstream subscribers.
+- `ArrayBlockingQueue<>(128)` bounds pending commands; when the queue is full, `tryEmitNext` can return `FAIL_OVERFLOW`.
+- `asSerialized()` protects the sink against concurrent or re-entrant emission calls according to the sink's serialized contract.
+- `publishOn(Schedulers.single())` decouples the effect from the sink's synchronous emission path, avoiding nested feedback emission directly on the same state-processing call stack.
+- The `tryEmitNext` result is always checked; emission failures must not be ignored because a command may have been rejected.
 
-Đây là ví dụ minh họa một feedback loop nhỏ. Ứng dụng thực tế cần quản lý `Disposable`, hoàn tất sink khi vòng đời kết thúc, quyết định xử lý overflow, và đảm bảo effect không tạo thêm command vô hạn. Nếu có nhiều nguồn phát command, hãy dùng sink serialized hoặc một ingress duy nhất có quyền sở hữu rõ ràng.
+This example illustrates a small feedback loop. Real-world applications must manage the `Disposable`, complete the sink when the lifecycle ends, decide how to handle overflow, and ensure effects cannot emit commands infinitely. If multiple sources emit commands, use a serialized sink or a single ingress with clear ownership.
 
-### Tránh vòng lặp không có điểm dừng
+### Avoiding unbounded loops
 
-Nếu bỏ điều kiện `total < 5`, mỗi state lại phát một command, khiến state tiếp tục tăng mãi. Hệ thống có thể không bao giờ idle và có thể tích lũy queue nếu tốc độ phát lớn hơn tốc độ xử lý.
+If the `total < 5` condition is removed, every state emits another command, causing state to grow forever. The system may never become idle and may accumulate a queue if emission speed exceeds processing speed.
 
-Một feedback loop production cần ít nhất:
+A production feedback loop needs at least:
 
-- Điều kiện kết thúc hoặc tiêu chí hội tụ.
-- Giới hạn số lần lặp hoặc deadline khi không thể chứng minh hội tụ.
-- Queue có giới hạn và chính sách overflow.
-- Kiểm soát tốc độ phát feedback.
-- Idempotency hoặc deduplication nếu command có thể được phát lại.
-- Quan sát số vòng lặp, độ dài queue, lỗi effect và thời gian hội tụ.
+- A termination condition or convergence criterion.
+- An iteration cap or deadline when convergence cannot be proven.
+- A bounded queue and overflow policy.
+- Rate control for feedback emission.
+- Idempotency or deduplication if commands may be re-emitted.
+- Observability for iteration count, queue length, effect errors, and convergence time.
 
-## 10. Không trộn reducer với side effect
+## 10. Do Not Mix Reducers with Side Effects
 
-Một cách viết khó kiểm soát là gọi dịch vụ hoặc phát command trực tiếp bên trong accumulator của `scan`:
+An approach that is difficult to control is calling services or emitting commands directly inside the `scan` accumulator:
 
 ```java
-// Không nên: accumulator có side effect và có thể chạy lại.
+// Avoid: accumulator has side effects and may re-execute.
 Flux<State> states = commands.scan(initialState, (state, command) -> {
     State next = reduce(state, command);
     commandSink.tryEmitNext(createFollowUp(next));
@@ -303,35 +303,35 @@ Flux<State> states = commands.scan(initialState, (state, command) -> {
 });
 ```
 
-Accumulator có thể được thực thi lại khi có subscription mới hoặc khi pipeline được retry. Side effect bên trong reducer làm cho việc tính state không còn thuần và khó dự đoán. Nó cũng có thể tạo phát tín hiệu lồng nhau, race hoặc lỗi phát bị bỏ qua.
+The accumulator may execute again upon a new subscription or when the pipeline retries. Side effects inside the reducer make state computation impure and unpredictable. It can also cause nested signal emissions, races, or ignored emission failures.
 
-Hãy tách thành hai phần:
+Split it into two parts:
 
-1. Reducer thuần tính state mới từ state cũ và event.
-2. Effect quan sát state mới, quyết định có cần hành động hay không, rồi phát command qua ingress có kiểm soát.
+1. A pure reducer computing new state from old state and an event.
+2. An effect observing the new state, deciding whether action is needed, and emitting commands through a controlled ingress.
 
-Khi cần effect chỉ chạy một lần cho mỗi state, hãy xác định rõ semantics của subscription và sharing. Một pipeline cold được subscribe hai lần có thể chạy effect hai lần. Dùng `share`, `publish`, `replay` hoặc một service sở hữu duy nhất tùy theo vòng đời mong muốn; các operator chia sẻ có hành vi connect/disconnect khác nhau nên cần được kiểm thử.
+When an effect must run only once per state, clearly define subscription and sharing semantics. A cold pipeline subscribed to twice can run effects twice. Use `share`, `publish`, `replay`, or a single owning service depending on the desired lifecycle; sharing operators have different connect/disconnect behaviors and should be tested.
 
-## 11. Khi feedback chỉ là phép mở rộng luồng, cân nhắc `expand`
+## 11. When Feedback Is Only Stream Expansion, Consider `expand`
 
-Không phải mọi quá trình lặp đều cần một sink và một feedback loop. Nếu mỗi giá trị tạo ra các giá trị kế tiếp theo một quy tắc đệ quy hữu hạn, Reactor có `expand` và `expandDeep`.
+Not every iterative process needs a sink and a feedback loop. If each value produces subsequent values according to a finite recursive rule, Reactor provides `expand` and `expandDeep`.
 
-Ví dụ duyệt cây theo từng lớp:
+Example of level-by-level tree traversal:
 
 ```java
 Flux<Node> breadthFirst = Mono.just(root)
     .expand(Node::children);
 ```
 
-`expand` mở rộng theo chiều rộng: phát node hiện tại rồi lần lượt mở rộng các node con. `expandDeep` đi sâu theo nhánh trước. Các toán tử này phù hợp với việc duyệt đồ thị hoặc sinh chuỗi giá trị đệ quy có cấu trúc; chúng không thay thế một feedback loop tương tác liên tục với nguồn event bên ngoài.
+`expand` expands breadth-first: emitting the current node and then expanding child nodes in turn. `expandDeep` traverses depth-first. These operators suit graph traversal or generating structured recursive sequences; they do not replace a feedback loop continuously interacting with external event sources.
 
-Nếu đồ thị có chu trình, cần có cơ chế phát hiện node đã thăm hoặc giới hạn số lần mở rộng. Nếu không, quá trình mở rộng có thể không kết thúc.
+If a graph has cycles, a mechanism to detect visited nodes or limit expansion depth is required. Otherwise, expansion may never terminate.
 
-## 12. Kiểm thử chuyển nguồn và feedback loop
+## 12. Testing Source Switching and Feedback Loops
 
-### Kiểm thử `switchMap` chỉ giữ nguồn mới nhất
+### Testing that `switchMap` keeps only the latest source
 
-`TestPublisher` cho phép điều khiển thời điểm phát dữ liệu của từng nguồn trong kiểm thử:
+`TestPublisher` lets tests control when each source emits data:
 
 ```java
 TestPublisher<TestPublisher<String>> selections = TestPublisher.create();
@@ -354,9 +354,9 @@ StepVerifier.create(selected)
     .verifyComplete();
 ```
 
-Ví dụ điều khiển riêng luồng lựa chọn để inner thứ nhất có thời gian phát `old` trước khi inner thứ hai được chọn. Khi lựa chọn mới đến, `switchMap` hủy inner đầu tiên; `assertCancelled()` xác nhận cancellation đã được gửi. Sau đó inner thứ hai phát `new` và hoàn tất. Cách điều khiển này tránh việc `Flux.just(first, second)` phát cả hai lựa chọn ngay khi subscribe, khiến inner đầu tiên bị hủy trước khi kiểm thử kịp phát dữ liệu.
+The example controls the selection stream separately so the first inner has time to emit `old` before the second inner is selected. When the new selection arrives, `switchMap` cancels the first inner; `assertCancelled()` verifies that cancellation was sent. Then the second inner emits `new` and completes. This control avoids `Flux.just(first, second)` emitting both selections immediately upon subscription, which would cancel the first inner before the test could emit data.
 
-### Kiểm thử điều kiện dừng của reducer
+### Testing the reducer stopping condition
 
 ```java
 StepVerifier.create(
@@ -368,48 +368,48 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Kiểm thử xác nhận state được tích lũy theo thứ tự và luồng bị giới hạn theo điều kiện. `takeWhile` ở đây dừng khi điều kiện không còn đúng; nếu dùng với nguồn vô hạn, đây là một cách đặt giới hạn phát dựa trên state.
+The test verifies that state accumulates in order and the stream is bounded by the condition. `takeWhile` stops here when the condition no longer holds; when used with an infinite source, this is one way to place a state-based emission bound.
 
-### Kiểm thử effect không phát vượt ngưỡng
+### Testing that effects do not emit past the threshold
 
-Với feedback loop dùng sink, hãy kiểm thử reducer riêng, sau đó kiểm thử tích hợp với sink bằng queue nhỏ và điều kiện dừng xác định. Xác nhận:
+For sink-based feedback loops, test the reducer in isolation first, then integration-test with the sink using a small queue and a deterministic stopping condition. Verify:
 
-- State khởi tạo đúng.
-- Mỗi command hợp lệ tạo đúng một state mới.
-- Effect chỉ phát command khi điều kiện cho phép.
-- Khi đạt ngưỡng, không có command mới được phát.
-- Queue overflow hoặc `EmitResult` thất bại được quan sát.
-- Cancellation/dispose dừng effect và giải phóng subscription.
+- Initial state is correct.
+- Each valid command produces exactly one new state.
+- The effect emits commands only when the condition allows.
+- Once the threshold is reached, no new commands are emitted.
+- Queue overflow or failed `EmitResult` is observed.
+- Cancellation/dispose stops the effect and releases subscriptions.
 
-Không dùng `Thread.sleep` để chờ feedback loop trong test. Ưu tiên `StepVerifier`, scheduler ảo khi phù hợp, hoặc latch/barrier có timeout để đồng bộ rõ ràng.
+Do not use `Thread.sleep` to wait for a feedback loop in tests. Prefer `StepVerifier`, virtual schedulers when appropriate, or latches/barriers with timeouts for explicit synchronization.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Cách làm sai | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `flatMap` khi chỉ cần nguồn mới nhất | Các inner cũ vẫn chạy và có thể phát kết quả lỗi thời. | Dùng `switchMap` khi lựa chọn mới thay thế lựa chọn cũ. |
-| Dùng `switchMap` cho mọi lệnh ghi | Lệnh cũ có thể bị cancel dù side effect đã bắt đầu. | Dùng `concatMap`, idempotency hoặc giao thức ghi phù hợp. |
-| Nhầm `switchMap` với `switchIfEmpty` | Fallback empty không phản ứng với lựa chọn điều khiển mới. | Dùng `switchMap` cho thay nguồn, `switchIfEmpty` cho completion empty. |
-| Đặt `onErrorResume` sai phạm vi | Một inner lỗi có thể kết thúc toàn bộ nguồn điều khiển. | Phục hồi trong mapper nếu chỉ muốn xử lý lỗi của inner hiện tại. |
-| Phát feedback trực tiếp trong accumulator | Reducer có side effect, dễ tái nhập và khó kiểm thử. | Tách reducer thuần khỏi effect. |
-| Tạo feedback không có điều kiện dừng | Luồng chạy vô hạn, tiêu thụ CPU và tài nguyên. | Xác định điều kiện dừng, giới hạn vòng lặp hoặc deadline. |
-| Bỏ qua kết quả `tryEmitNext` | Command có thể bị mất khi sink overflow, terminated hoặc không có subscriber. | Kiểm tra `EmitResult` và xử lý từng trạng thái thất bại. |
-| Dùng queue không giới hạn | Tải tăng có thể làm bộ nhớ tăng không kiểm soát. | Dùng queue có giới hạn và chính sách overflow. |
-| Giả định cancellation hoàn tác side effect | Tác động bên ngoài có thể đã được thực hiện. | Dùng idempotency, bù trừ hoặc transaction nếu cần. |
+| Using `flatMap` when only the latest source is needed | Old inners keep running and may emit stale results. | Use `switchMap` when a new selection replaces the old one. |
+| Using `switchMap` for all write commands | Old commands may be canceled even though side effects already started. | Use `concatMap`, idempotency, or an appropriate write protocol. |
+| Confusing `switchMap` with `switchIfEmpty` | Empty fallback does not react to new control selections. | Use `switchMap` for source switching, `switchIfEmpty` for empty completion. |
+| Placing `onErrorResume` in the wrong scope | One failing inner can terminate the entire control source. | Recover inside the mapper if only the current inner's error should be handled. |
+| Emitting feedback directly inside the accumulator | Reducer has side effects, is prone to re-entrancy, and is hard to test. | Separate pure reducer from effects. |
+| Creating feedback with no stopping condition | Stream runs forever, consuming CPU and resources. | Define a stopping condition, iteration cap, or deadline. |
+| Ignoring `tryEmitNext` results | Commands can be lost on sink overflow, termination, or missing subscribers. | Inspect `EmitResult` and handle each failure status. |
+| Using unbounded queues | Increasing load can cause uncontrolled memory growth. | Use bounded queues with an overflow policy. |
+| Assuming cancellation undoes side effects | External effects may already have been executed. | Use idempotency, compensation, or transactions if needed. |
 
-## 14. Checklist thiết kế phụ thuộc động và feedback
+## 14. Dynamic Dependency and Feedback Design Checklist
 
-Trước khi đưa pipeline vào production, hãy xác nhận:
+Before putting a pipeline into production, verify:
 
-- Giá trị nào điều khiển việc chọn Publisher con?
-- Khi lựa chọn mới xuất hiện, inner cũ cần bị hủy, chạy tiếp hay đợi hoàn tất?
-- Kết quả cũ có thể bị bỏ không; nguồn con có tôn trọng cancellation không?
-- Lỗi của inner có làm dừng nguồn điều khiển hay chỉ ảnh hưởng lựa chọn hiện tại?
-- Empty, error và timeout có chính sách riêng chưa?
-- Reducer có thuần và không thực hiện I/O hoặc phát command không?
-- Feedback có điều kiện dừng, giới hạn queue và chính sách overflow chưa?
-- Các effect có idempotent hoặc có cơ chế chống phát trùng chưa?
-- Subscription chia sẻ có vòng đời connect/disconnect rõ ràng không?
-- Kiểm thử đã bao gồm chuyển nguồn, kết quả cũ đến muộn, lỗi, cancellation và điều kiện dừng chưa?
+- Which value controls inner Publisher selection?
+- When a new selection appears, should the old inner be canceled, continue running, or finish first?
+- Can stale results be discarded; do inner sources honor cancellation?
+- Should an inner error stop the control source or affect only the current selection?
+- Do empty, error, and timeout cases have dedicated policies?
+- Is the reducer pure, performing no I/O and emitting no commands?
+- Does feedback have a stopping condition, queue bounds, and an overflow policy?
+- Are effects idempotent or protected against duplicate emissions?
+- Do shared subscriptions have a clear connect/disconnect lifecycle?
+- Do tests cover source switching, late stale results, errors, cancellation, and stopping conditions?
 
-Phụ thuộc động giúp pipeline phản ứng với lựa chọn mới bằng cách chuyển sang nguồn dữ liệu phù hợp. `switchMap` thích hợp khi nguồn mới thay thế nguồn cũ; `flatMap` và `concatMap` phù hợp với các chính sách giữ hoặc tuần tự hóa công việc khác. Feedback loop mở rộng mô hình đó bằng cách đưa command mới trở lại đầu vào, nhưng cần reducer thuần, effect tách biệt, điều kiện dừng và giới hạn tài nguyên để hệ thống luôn kiểm soát được.
+Dynamic dependencies allow a pipeline to react to new selections by switching to the appropriate data source. `switchMap` fits when a new source replaces the old one; `flatMap` and `concatMap` fit policies that retain or serialize work. Feedback loops extend that model by feeding new commands back to the input, but they require pure reducers, separated effects, stopping conditions, and resource bounds so the system stays under control.

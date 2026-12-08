@@ -1,160 +1,160 @@
-# Purpose limitation: Giới hạn mục đích sử dụng dữ liệu
+# Purpose limitation: Limiting the purpose of data usage
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-**Purpose limitation** là nguyên tắc chỉ thu thập và sử dụng dữ liệu cho những mục đích cụ thể đã được xác định và được phép theo chính sách áp dụng. Khi muốn dùng dữ liệu cho một mục đích khác, hệ thống cần có quyết định cho phép phù hợp thay vì suy rằng “đã có dữ liệu thì được dùng”.
+**Purpose limitation** is the principle of collecting and using data only for specific purposes that have been defined and permitted under the applicable policy. When data is intended to be used for a different purpose, the system needs an appropriate authorization decision rather than assuming that “because we already have the data, we can use it.”
 
-Trong chương **Privacy Rules** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, nguyên tắc này được chuyển thành các quy tắc nghiệp vụ có thể thực thi: ai được dùng dữ liệu nào, để làm việc gì, trên đối tượng nào, trong trạng thái nào và được chuyển đến đâu.
+In the **Privacy Rules** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, this principle is translated into enforceable business rules: who may use which data, to perform which task, on which object, in what state, and where it may be transferred.
 
-Ví dụ, số điện thoại cung cấp để phối hợp giao một đơn hàng không tự tạo quyền dùng số đó cho mọi chiến dịch quảng bá. Nhân viên có quyền xử lý sự cố giao hàng cũng không mặc nhiên có quyền xuất toàn bộ danh sách liên hệ của khách hàng.
+For example, a phone number provided to coordinate delivery of an order does not automatically grant permission to use that number for all promotional campaigns. Likewise, an employee authorized to handle delivery incidents does not implicitly have the right to export the entire customer contact list.
 
-Bài học tập trung vào thiết kế kỹ thuật để thực thi chính sách mục đích đã được xác lập cho sản phẩm. Các mục đích được phép, điều kiện sử dụng và thời hạn lưu cần được chủ sở hữu chính sách xác định; code phải biểu diễn và giữ được các ràng buộc đó.
+This lesson focuses on the technical design to enforce the purpose policy established for the product. Permitted purposes, usage conditions, and retention periods must be defined by policy owners; the code must represent and preserve those constraints.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt mục đích sử dụng với vai trò, thao tác API và lý do do caller tự khai.
-- Biểu diễn mục đích bằng một danh mục có chủ sở hữu, phạm vi và phiên bản.
-- Kiểm chứng mục đích từ ngữ cảnh nghiệp vụ có thẩm quyền.
-- Áp dụng giới hạn theo đối tượng, trường dữ liệu, người nhận và thời điểm thực thi.
-- Giữ ràng buộc khi xử lý bất đồng bộ, retry, export, dữ liệu dẫn xuất và audit.
-- Kiểm thử các đường lạm dụng biến một quyền hợp lệ thành quyền dùng dữ liệu ngoài mục đích.
+- Distinguish usage purpose from roles, API operations, and caller-asserted reasons.
+- Represent purposes using a catalog with owners, scopes, and versions.
+- Verify purpose from authoritative business context.
+- Enforce limits by object, data field, recipient, and execution time.
+- Preserve constraints across asynchronous processing, retries, exports, derived data, and auditing.
+- Test abuse paths that turn a valid permission into out-of-purpose data usage.
 
-## 2. Mục đích là một phần của quyết định quyền
+## 2. Purpose is part of the authorization decision
 
-### 2.1. Có quyền đọc chưa đủ để cho phép mọi cách dùng
+### 2.1. Read permission alone is not enough to allow every usage
 
-RBAC có thể xác định một người là `SUPPORT_AGENT`. Quyền theo đối tượng có thể xác định người đó được xử lý đơn `order-781`. Purpose limitation bổ sung câu hỏi: **đọc và dùng dữ liệu của đơn này để thực hiện công việc cụ thể nào?**
+RBAC can establish that a person is a `SUPPORT_AGENT`. Object-level authorization can establish that they are permitted to handle order `order-781`. Purpose limitation adds the question: **for which specific task are they reading and using this order's data?**
 
-Cùng một dữ liệu có thể được dùng trong nhiều quy trình, nhưng mỗi lần dùng phải đáp ứng điều kiện của quy trình tương ứng. Không thể lấy một mục đích hợp lệ làm nhãn chung cho mọi truy cập của vai trò đó.
+The same data may be used across multiple workflows, but each usage must satisfy the conditions of its corresponding workflow. A single valid purpose cannot serve as a blanket label for every access by that role.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 | --- | --- | --- |
-| Danh tính | Ai đang yêu cầu? | Nhân viên đã xác thực hoặc workload được nhận diện |
-| Vai trò/quyền | Chủ thể được thực hiện nhóm thao tác nào? | Được xử lý sự cố giao hàng |
-| Quyền đối tượng | Chủ thể được thao tác trên hồ sơ cụ thể nào? | Được phân công case liên quan đến đơn này |
-| Hành động | Tác động kỹ thuật hoặc nghiệp vụ là gì? | Xem trạng thái, gửi thông báo, xuất file |
-| Mục đích | Tác động đó phục vụ công việc được phép nào? | Giải quyết giao hàng thất bại |
-| Phạm vi dữ liệu | Cần dùng những trường, hàng và khoảng thời gian nào? | Trạng thái giao và tuyến liên hệ cho đúng đơn |
-| Người nhận | Dữ liệu hoặc kết quả được chuyển đến đâu? | Màn hình hỗ trợ hoặc kênh liên hệ được phê duyệt |
+| Identity | Who is making the request? | An authenticated employee or an identified workload |
+| Role/permission | Which group of operations may the subject perform? | Permitted to handle delivery incidents |
+| Object permission | Which specific records may the subject act upon? | Assigned to a case related to this order |
+| Action | What is the technical or business effect? | View status, send notification, export file |
+| Purpose | Which permitted task does the effect serve? | Resolving a failed delivery |
+| Data scope | Which fields, rows, and time range are needed? | Delivery status and contact route for that specific order |
+| Recipient | Where is the data or result sent? | The support console or an approved contact channel |
 
-Một lỗi phổ biến là kiểm tra vai trò tại API, sau đó để code bên trong dùng cả hồ sơ khách hàng cho mọi tác vụ. Khi ấy, kiểm tra ở cửa vào không còn bảo vệ được mục đích ở điểm dữ liệu bị sử dụng.
+A common mistake is checking the role at the API boundary and then letting internal code use the entire customer profile for any task. When that happens, the entry-point check no longer protects purpose at the point where the data is actually used.
 
-### 2.2. Các điều kiện phải được giữ cùng nhau
+### 2.2. Conditions must be held together
 
 ```text
-Một lần sử dụng dữ liệu được phép khi:
-    danh tính và workload hợp lệ
-    AND có quyền với đối tượng và tenant thực tế
-    AND mục đích đang được phép theo chính sách áp dụng
-    AND ngữ cảnh nghiệp vụ đủ điều kiện cho mục đích đó
-    AND hành động, trường dữ liệu và người nhận nằm trong phạm vi
-    AND các điều kiện thời gian, trạng thái và lựa chọn liên quan còn phù hợp
+A single data usage is permitted when:
+    the identity and workload are valid
+    AND the subject has permission on the actual object and tenant
+    AND the purpose is currently permitted under the applicable policy
+    AND the business context satisfies the conditions for that purpose
+    AND the action, data fields, and recipient are within scope
+    AND the relevant timing, state, and choice conditions remain satisfied
 ```
 
-Điều kiện “lựa chọn liên quan” có thể là một tùy chọn sử dụng dữ liệu hoặc sự cho phép mà chính sách yêu cầu cho mục đích cụ thể. Không dùng một biến toàn cục như `consent = true` để suy ra mọi mục đích đều hợp lệ; cũng không mặc định mọi luồng nghiệp vụ đều dùng cùng một loại điều kiện cho phép.
+The “relevant choice” condition may be a data usage preference or an authorization required by policy for a specific purpose. Do not use a global flag such as `consent = true` to infer that every purpose is valid; nor should you assume that every business flow uses the same type of authorization condition.
 
-### 2.3. Quan hệ với các cơ chế bảo vệ khác
+### 2.3. Relationship with other protection mechanisms
 
-- **Data minimization:** mục đích xác định công việc cần làm; tối thiểu hóa xác định chỉ lấy và dùng phần dữ liệu cần thiết cho công việc đó.
-- **State machine:** quy định case, đơn hàng hoặc yêu cầu phải ở trạng thái nào để việc dùng dữ liệu còn hợp lệ.
-- **Phê duyệt:** ràng buộc quyết định được duyệt với mục đích, tập dữ liệu, phạm vi và người nhận cụ thể.
-- **Transaction:** giữ các điều kiện quan trọng khỏi thay đổi không hợp lệ giữa lúc kiểm tra và lúc chấp nhận tác động.
-- **Idempotency:** tránh tạo tác động lặp khi retry một lần sử dụng đã được chấp nhận; không tự tạo quyền cho mục đích mới.
+- **Data minimization:** purpose determines the task to be done; minimization ensures only the data necessary for that task is retrieved and used.
+- **State machine:** specifies what state a case, order, or request must be in for data usage to remain valid.
+- **Approval:** binds an approved decision to a specific purpose, dataset, scope, and recipient.
+- **Transaction:** keeps critical conditions from changing invalidly between the check and acceptance of the effect.
+- **Idempotency:** prevents duplicate effects when retrying an already accepted usage; it does not grant permission for a new purpose.
 
-Mã hóa dữ liệu bảo vệ trước một số kiểu truy cập trái phép. Nó không ngăn một dịch vụ có khóa giải mã sử dụng dữ liệu sai mục đích nếu luồng nghiệp vụ không kiểm tra điều kiện đó.
+Data encryption protects against certain types of unauthorized access. It does not stop a service that holds the decryption key from using data for the wrong purpose if the business flow does not enforce that condition.
 
-## 3. Xây dựng danh mục mục đích có thể thực thi
+## 3. Building an enforceable purpose catalog
 
-### 3.1. Mục đích phải đủ cụ thể
+### 3.1. Purposes must be sufficiently specific
 
-Các nhãn như `BUSINESS`, `CUSTOMER_SERVICE` hoặc `IMPROVE_PRODUCT` thường quá rộng để suy ra dữ liệu và tác động được phép. Một mã như `DELIVERY_EXCEPTION_SUPPORT` dễ gắn với quy tắc hơn: xử lý một sự cố giao hàng có hồ sơ, đối tượng và người phụ trách xác định.
+Labels like `BUSINESS`, `CUSTOMER_SERVICE`, or `IMPROVE_PRODUCT` are usually too broad to derive permitted data and effects. A code like `DELIVERY_EXCEPTION_SUPPORT` is much easier to attach rules to: handling a delivery incident with a defined record, object, and assignee.
 
-Mã mục đích chỉ là định danh. Giá trị bảo vệ nằm ở định nghĩa cùng các điều kiện máy chủ thực thi.
+A purpose code is only an identifier. The protective value lies in its definition and the conditions enforced by the server.
 
-| Mục đích minh họa | Ngữ cảnh bắt buộc | Dữ liệu có thể cần | Giới hạn đầu ra |
+| Illustrative purpose | Required context | Data that may be needed | Output restrictions |
 | --- | --- | --- | --- |
-| `ORDER_FULFILLMENT` | Đơn hợp lệ đang được thực hiện | Dữ liệu giao hàng cần thiết cho đơn | Chỉ các thành phần thực hiện giao hàng được phép |
-| `DELIVERY_EXCEPTION_SUPPORT` | Case giao hàng còn mở, được phân công | Trạng thái giao, mã liên hệ giới hạn theo case | Màn hình hỗ trợ và hành động liên hệ được phê duyệt |
-| `REFUND_REVIEW` | Hồ sơ hoàn tiền đủ điều kiện xem xét | Khoản đã thu, khoản hoàn, dữ liệu phê duyệt cần thiết | Người hoặc dịch vụ xét duyệt đúng phạm vi |
-| `PROMOTIONAL_OUTREACH` | Chiến dịch được duyệt và đối tượng đủ điều kiện | Kênh liên hệ được phép cho chiến dịch | Đúng kênh, nội dung và nhóm nhận được duyệt |
-| `SECURITY_INVESTIGATION` | Hồ sơ điều tra và quyền điều tra phù hợp | Bằng chứng tối thiểu cần cho phạm vi điều tra | Kho bằng chứng và người xử lý được phân quyền |
+| `ORDER_FULFILLMENT` | Valid order currently being fulfilled | Delivery data necessary for the order | Only permitted fulfillment components |
+| `DELIVERY_EXCEPTION_SUPPORT` | Open, assigned delivery case | Delivery status, contact route reference scoped to the case | Support console and approved contact actions |
+| `REFUND_REVIEW` | Refund record eligible for review | Collected amount, refunded amount, required approval data | Properly scoped reviewer or review service |
+| `PROMOTIONAL_OUTREACH` | Approved campaign and eligible audience | Permitted contact channel for the campaign | Approved channel, content, and recipient group |
+| `SECURITY_INVESTIGATION` | Investigation record and appropriate investigation authority | Minimum evidence needed for the investigation scope | Evidence store and authorized handlers |
 
-Bảng là mô hình sản phẩm minh họa. Từng hệ thống phải xác định cụ thể điều kiện và trường dữ liệu của mình; tên mục đích không tự cấp phép truy cập.
+This table is an illustrative product model. Each system must explicitly define its own conditions and data fields; a purpose name does not grant access by itself.
 
-### 3.2. Những thông tin cần quản lý
+### 3.2. Information that needs to be managed
 
-Một mục đích nên có:
+A purpose should have:
 
-- Mã định danh ổn định, mô tả công việc và chủ sở hữu.
-- Trạng thái như `DRAFT`, `ACTIVE`, `SUSPENDED`, `RETIRED`.
-- Phiên bản chính sách và thời gian hiệu lực.
-- Các loại hành động, workload và vai trò được tham gia.
-- Điều kiện liên hệ với tenant, chủ thể dữ liệu và đối tượng nghiệp vụ.
-- Tập trường hoặc projection được phép cho từng hành động.
-- Người nhận, kênh chuyển dữ liệu và điều kiện xuất dữ liệu.
-- Quy tắc thời gian, lưu giữ và sử dụng tiếp ở hệ thống nhận.
-- Các điều kiện cho phép, hạn chế hoặc phê duyệt bổ sung.
+- A stable identifier, task description, and owner.
+- A status such as `DRAFT`, `ACTIVE`, `SUSPENDED`, or `RETIRED`.
+- A policy version and effective period.
+- Participating action types, workloads, and roles.
+- Linking conditions with the tenant, data subject, and business object.
+- Allowed field sets or projections per action.
+- Recipients, data transfer channels, and export conditions.
+- Timing, retention, and downstream usage rules in receiving systems.
+- Additional authorization, restriction, or approval conditions.
 
-Ví dụ, mục đích hỗ trợ giao hàng có thể cho phép xem trạng thái nhưng yêu cầu quyền riêng để mở tuyến liên hệ. Cùng mục đích không có nghĩa mọi hành động trong mục đích đó dùng một tập dữ liệu giống nhau.
+For example, the delivery support purpose may allow viewing status while requiring a separate permission to open a contact route. Sharing the same purpose does not mean every action under that purpose uses the same dataset.
 
-### 3.3. Quản lý phiên bản và thay đổi mục đích
+### 3.3. Managing versions and purpose changes
 
-Lưu phiên bản giúp giải thích tại sao một quyết định trước đây được cho phép. Nó không có nghĩa mọi job được tạo theo phiên bản cũ được tiếp tục vô thời hạn.
+Storing versions helps explain why a past decision was permitted. It does not mean every job created under an older version may continue indefinitely.
 
-Cần xác định chính sách áp dụng khi thực thi: điều kiện nào được cố định khi chấp nhận công việc, điều kiện nào phải xét lại, và thay đổi nào làm dừng công việc đang chờ. Đình chỉ một mục đích hoặc thu hồi một điều kiện cho phép có thể cần ngăn các lần sử dụng chưa xảy ra.
+It is necessary to define the policy applied at execution time: which conditions are fixed when a job is accepted, which conditions must be re-evaluated, and which changes stop pending work. Suspending a purpose or revoking an authorization condition may need to block usages that have not yet occurred.
 
-Mở rộng một mục đích để thêm người nhận hoặc tập dữ liệu mới là thay đổi chính sách có tác động. Không sửa mô tả cho rộng hơn rồi mặc định toàn bộ dữ liệu lịch sử đều được dùng theo phạm vi mới.
+Expanding a purpose to add new recipients or datasets is a high-impact policy change. Do not broaden a description and then assume all historical data may now be used under the new scope.
 
-## 4. Xác định mục đích từ ngữ cảnh đáng tin cậy
+## 4. Determining purpose from trusted context
 
-### 4.1. Không tin mục đích do client tự gắn
+### 4.1. Do not trust client-asserted purposes
 
-Request sau chỉ thể hiện điều caller yêu cầu:
+The following request only expresses what the caller asks for:
 
 ```http
 GET /customers/customer-42/profile
 X-Purpose: DELIVERY_EXCEPTION_SUPPORT
 ```
 
-Header không chứng minh có case hỗ trợ, caller được phân công hoặc khách hàng liên quan đến case. Nếu chỉ kiểm tra mã mục đích nằm trong danh sách hợp lệ, người dùng có thể tự chọn một mục đích có quyền rộng hơn.
+The header does not prove that a support case exists, that the caller is assigned to it, or that the customer is related to the case. If the server only checks whether the purpose code is in an allowlist, a user can simply pick a purpose with broader permissions.
 
-Máy chủ nên ánh xạ hành động và luồng nghiệp vụ sang mục đích được phép, sau đó tải ngữ cảnh có thẩm quyền. Với luồng hỗ trợ giao hàng, các bước kiểm chứng có thể là:
+The server should map the action and business flow to a permitted purpose, then load authoritative context. For a delivery support flow, verification steps may include:
 
-1. Xác thực actor và tenant của phiên làm việc.
-2. Tải case trong phạm vi tenant được phép; case ID từ request chỉ là khóa tra cứu cần kiểm chứng.
-3. Xác minh case thuộc loại sự cố giao hàng và đang ở trạng thái được xử lý.
-4. Xác minh actor được phân công hoặc có quan hệ truy cập được chính sách cho phép.
-5. Tải đơn và khách hàng qua quan hệ được lưu trên case, đối chiếu tenant thực tế.
-6. Xác định hành động, projection và người nhận được phép cho bước hiện tại.
-7. Đánh giá chính sách mục đích và các điều kiện bổ sung trước khi đọc hoặc gửi dữ liệu.
+1. Authenticate the actor and session tenant.
+2. Load the case within the permitted tenant scope; the case ID from the request is only a lookup key to verify.
+3. Verify the case is a delivery exception type and is in an active handling state.
+4. Verify the actor is assigned or has an access relationship permitted by policy.
+5. Load the order and customer through the relationship stored on the case, matching the actual tenant.
+6. Determine the action, projection, and recipient permitted for the current step.
+7. Evaluate the purpose policy and any additional conditions before reading or sending data.
 
 ```mermaid
 flowchart LR
-    A[Danh tính actor và workload] --> D[Kiểm chứng ngữ cảnh]
-    B[Case và đối tượng từ máy chủ] --> D
-    C[Danh mục mục đích có phiên bản] --> D
-    D --> E[Quyết định theo hành động và dữ liệu]
-    E --> F[Đọc projection được phép]
-    F --> G[Đầu ra và người nhận được phép]
+    A[Actor and workload identity] --> D[Context verification]
+    B[Server-side case and objects] --> D
+    C[Versioned purpose catalog] --> D
+    D --> E[Action and data decision]
+    E --> F[Read permitted projection]
+    F --> G[Permitted output and recipient]
 ```
 
-### 4.2. “Có ticket” vẫn chưa đủ
+### 4.2. “Having a ticket” is still not enough
 
-Nếu ai cũng có thể tạo ticket rồi tự gắn một customer ID bất kỳ, điều kiện “ticket tồn tại” chỉ chuyển lỗ hổng sang bước tạo ticket. Cần kiểm tra quyền tạo, quan hệ đối tượng, phân công, trạng thái và những phê duyệt mà chính sách yêu cầu.
+If anyone can create a ticket and attach an arbitrary customer ID, a “ticket exists” check merely shifts the vulnerability to ticket creation. You must check creation permissions, object relationships, assignment, state, and any policy-required approvals.
 
-Trường văn bản “lý do truy cập” giúp audit nhưng không phải bằng chứng độc lập. Một câu như “hỗ trợ khách hàng” do caller nhập không thay thế các quan hệ nghiệp vụ được máy chủ kiểm chứng.
+An “access reason” text field helps with auditing, not as independent proof. A caller-entered string like “customer support” does not replace server-verified business relationships.
 
-### 4.3. Ngữ cảnh đi qua nhiều dịch vụ
+### 4.3. Context crossing multiple services
 
-Khi dịch vụ A gọi dịch vụ B, B cần biết workload nào đang gọi, đang đại diện cho actor nào nếu có, thao tác nào và ngữ cảnh nghiệp vụ nào. Chỉ truyền `purpose=...` qua một header nội bộ không đủ nếu mọi workload đều có thể giả mạo header đó.
+When service A calls service B, B needs to know which workload is calling, which actor it represents if any, which operation, and which business context. Passing `purpose=...` in an internal header is not enough if any workload can forge that header.
 
-Có thể dùng ngữ cảnh được xác thực hoặc token có phạm vi hẹp. Thiết kế phải ràng buộc các thuộc tính cần thiết như issuer, audience, tenant, actor/workload, hành động, đối tượng, mục đích và thời hạn. Dịch vụ nhận vẫn kiểm tra điều kiện hiện tại theo trách nhiệm của nó.
+An authenticated context or narrowly scoped token may be used. The design must bind required attributes such as issuer, audience, tenant, actor/workload, action, object, purpose, and expiration. The receiving service still checks current conditions within its scope of responsibility.
 
-Chữ ký hợp lệ chứng minh một bên phát hành đã xác nhận các claim theo cơ chế đã thiết kế; nó không tự chứng minh bên phát hành có quyền cấp mọi phạm vi hoặc case hiện vẫn mở. Token có thời hạn ngắn cũng không tự giải quyết mọi yêu cầu thu hồi ngay.
+A valid signature proves that an issuer attested to the claims under the designed mechanism; it does not prove that the issuer had authority to grant every scope or that the case is still open. Short-lived tokens also do not automatically solve immediate revocation requirements.
 
-## 5. Biểu diễn quyết định và nguồn gốc dữ liệu
+## 5. Representing decisions and data provenance
 
-### 5.1. Quyết định sử dụng dữ liệu minh họa
+### 5.1. Illustrative data usage decision
 
 ```json
 {
@@ -182,45 +182,45 @@ Chữ ký hợp lệ chứng minh một bên phát hành đã xác nhận các c
 }
 ```
 
-Đây là bản ghi quyết định nội bộ, không phải JSON mà client có thể tự gửi lên để được tin là đã có quyền. Nếu dùng quyết định như một capability, cần thêm cơ chế xác thực, giới hạn sử dụng, thời hạn và thu hồi theo hợp đồng tương ứng.
+This is an internal decision record, not JSON that a client can submit to claim authorization. If a decision is used as a capability, an authentication mechanism, usage limits, expiration, and revocation must be added per the corresponding contract.
 
-`contact_route_ref` là tham chiếu đến một tuyến liên hệ có kiểm soát, không phải số điện thoại thô. Việc dùng tham chiếu để gửi thông báo là hành động khác, cần kiểm tra riêng mục đích, nội dung và người nhận. Một mã khó đoán không tự tạo ra quyền liên hệ.
+`contact_route_ref` is a reference to a controlled contact route, not a raw phone number. Using that reference to send a notification is a separate action that requires separate checks on purpose, content, and recipient. An unguessable identifier does not create permission to make contact.
 
-Trong ví dụ, `delivery_city` chỉ được đưa vào khi quy trình xử lý sự cố thực sự cần vùng giao hàng. Nếu bước hiện tại chỉ cần biết kiện hàng đã giao hay chưa, projection nên nhỏ hơn.
+In this example, `delivery_city` is included only when the incident handling workflow genuinely needs the delivery region. If the current step only needs to know whether the parcel has been delivered, the projection should be smaller.
 
-### 5.2. Ghi nhận nguồn gốc không đồng nghĩa cấp quyền vĩnh viễn
+### 5.2. Recording provenance does not mean perpetual permission
 
-Nguồn gốc dữ liệu có thể gồm điểm thu thập, đối tượng liên quan, mục đích thu thập, phiên bản thông báo/chính sách và các điều kiện sử dụng được quản lý. Những thông tin đó hỗ trợ đánh giá lần dùng sau.
+Data provenance may include the collection point, related object, collection purpose, notice/policy version, and managed usage conditions. That information supports evaluating subsequent usages.
 
-Một trường `collected_for=ORDER_FULFILLMENT` không có nghĩa dữ liệu được phép dùng cho mọi việc có chữ “order”. Một mảng `allowed_purposes` cũng chỉ có giá trị khi được quản lý theo chính sách, được cập nhật khi điều kiện thay đổi và không thể bị caller tự sửa.
+A field `collected_for=ORDER_FULFILLMENT` does not mean the data may be used for everything containing the word “order.” Similarly, an `allowed_purposes` array is only meaningful when managed by policy, updated when conditions change, and unmodifiable by the caller.
 
-Khi sao chép hoặc dẫn xuất dữ liệu, cần giữ được quan hệ nguồn gốc và hạn chế liên quan. Đổi tên cột, băm định danh hoặc chuyển dữ liệu sang kho phân tích không tự tạo ra một mục đích được phép mới.
+When copying or deriving data, provenance relationships and associated restrictions must be preserved. Renaming columns, hashing identifiers, or moving data to an analytics warehouse does not automatically create a new permitted purpose.
 
-## 6. Thực thi tại điểm đọc và điểm sử dụng dữ liệu
+## 6. Enforcement at data read and usage points
 
-### 6.1. Chọn projection trước khi tải dữ liệu
+### 6.1. Select the projection before loading data
 
-Một API có thể chỉ trả bốn trường nhưng bên trong đã tải cả hồ sơ khách hàng, ghi debug log rồi mới loại bỏ trường thừa. Cách làm đó vẫn tạo ra các lần sử dụng và bản sao dữ liệu ngoài phạm vi cần thiết.
+An API might return only four fields, yet internally load the entire customer profile, write it to debug logs, and only then strip excess fields. That approach still creates unnecessary data usages and copies outside the required scope.
 
-Nên thiết kế repository hoặc lớp truy cập dữ liệu theo projection đã được phê duyệt cho hành động. Tránh dùng `SELECT *`, serialize entity đầy đủ hoặc truyền nguyên hồ sơ sang dịch vụ khác rồi mong dịch vụ nhận tự lọc.
+Repositories or data access layers should be designed around approved projections for each action. Avoid `SELECT *`, serializing full entities, or passing entire profiles to another service hoping the receiver will filter them.
 
-Luồng minh họa:
+Illustrative flow:
 
 ```text
-Xác thực actor và workload
-Tải, kiểm chứng case và quan hệ đối tượng trong tenant thực tế
-Ánh xạ hành động sang mục đích được phép của luồng
-Đánh giá chính sách và nhận phạm vi dữ liệu được phép
-Truy vấn projection tương ứng, giữ điều kiện đối tượng/trạng thái cần thiết
-Chỉ đưa projection đó vào đầu ra dành cho người nhận được phép
-Ghi audit định danh quyết định, không ghi toàn bộ dữ liệu riêng tư
+Authenticate actor and workload
+Load and verify case and object relationships in the actual tenant
+Map action to the flow's permitted purpose
+Evaluate policy and obtain the permitted data scope
+Query the corresponding projection, keeping necessary object/state conditions
+Put only that projection into output intended for permitted recipients
+Audit the decision identifier without logging full private data
 ```
 
-Tách module thành các lớp không tự bảo đảm an toàn. Cần ngăn các đường gọi bỏ qua lớp chính sách hoặc dùng repository tổng quát để lấy dữ liệu rộng hơn. Quyền tài khoản cơ sở dữ liệu, quyền export và quyền truy cập kho dữ liệu cũng phải được giới hạn phù hợp với kiến trúc.
+Separating a module into layers does not guarantee safety on its own. Call paths that bypass the policy layer or use generic repositories to fetch broader data must be prevented. Database account permissions, export permissions, and data warehouse access must also be restricted in alignment with the architecture.
 
-### 6.2. Truy vấn theo ngữ cảnh hỗ trợ được kiểm chứng
+### 6.2. Querying by verified support context
 
-Giả sử mô hình có case gắn với một đơn và một shipment cụ thể. Chính sách ví dụ chỉ cho agent đang được phân công xem ngữ cảnh giao hàng khi case còn mở hoặc đang xử lý.
+Suppose the model links a case to a specific order and shipment. The example policy allows only the assigned agent to view delivery context while the case is open or in progress.
 
 ```sql
 SELECT
@@ -243,41 +243,41 @@ WHERE c.tenant_id = :tenant_id
   AND c.status IN ('OPEN', 'IN_PROGRESS');
 ```
 
-`:tenant_id` và `:actor_id` phải đến từ danh tính đã kiểm chứng và phạm vi máy chủ cho phép, không lấy tùy ý từ request. `:case_id` có thể do client chọn nhưng phải được bind an toàn và chỉ tìm thấy dữ liệu khi các điều kiện liên quan cùng khớp.
+`:tenant_id` and `:actor_id` must come from the verified identity and server-permitted scope, not arbitrarily from the request. `:case_id` may be chosen by the client, but it must be safely bound and must return data only when all related conditions match together.
 
-Truy vấn thể hiện một phần kiểm soát theo hàng và trường; nó không thay thế đánh giá mục đích đang hoạt động, quyền workload, điều kiện thời gian hay người nhận. Nếu sản phẩm có quyền giám sát cho người không trực tiếp được phân công, cần thiết kế một nhánh chính sách rõ ràng thay vì bỏ điều kiện phân công cho tất cả caller.
+The query enforces part of row- and field-level control; it does not replace checking whether the purpose is active, workload authorization, timing conditions, or recipients. If the product provides supervisory access for someone not directly assigned, an explicit policy branch must be designed rather than dropping the assignment condition for all callers.
 
-Nếu case có thể đóng hoặc đổi phân công giữa lần kiểm tra và lần đọc, các điều kiện quan trọng phải được kiểm tra trong truy vấn hoặc được bảo vệ bằng cơ chế nhất quán phù hợp. Việc kiểm tra một lần ở controller rồi đọc dữ liệu bằng một truy vấn không có ràng buộc đối tượng có thể tạo khoảng hở.
+If a case can be closed or reassigned between the check and the read, critical conditions must be checked inside the query or protected by an appropriate consistency mechanism. Checking once in the controller and then reading via a query without object constraints can create a race window.
 
-### 6.3. Giới hạn cả hành động và nội dung đầu ra
+### 6.3. Restrict both the action and output content
 
-Một tham chiếu liên hệ giúp tránh lộ số điện thoại thô, nhưng vẫn có thể bị lạm dụng để gửi quảng cáo dưới nhãn “hỗ trợ”. Endpoint liên hệ cần kiểm tra thêm:
+A contact reference avoids exposing raw phone numbers, yet it can still be abused to send advertisements labeled as “support.” A contact endpoint needs additional checks:
 
-- Case và người thực hiện còn đủ điều kiện.
-- Mục đích cho phép hành động gửi thông báo tại bước hiện tại.
-- Người nhận được giải quyết từ đối tượng nghiệp vụ có thẩm quyền.
-- Mẫu nội dung, kênh và các tham số nằm trong phạm vi được phép.
-- Tần suất và idempotency không tạo thông báo lặp ngoài cam kết.
+- The case and actor remain eligible.
+- The purpose permits the notification-sending action at the current step.
+- The recipient is resolved from an authoritative business object.
+- The template, channel, and parameters are within permitted scope.
+- Frequency and idempotency prevent duplicate notifications beyond commitment.
 
-Ví dụ, dùng mẫu thông báo sự cố giao hàng được quản lý với các tham số giới hạn, thay vì cho caller truyền một số điện thoại bất kỳ và toàn bộ nội dung tự do. Các kiểm soát kỹ thuật làm hẹp khả năng dùng sai; nội dung hoặc trường hợp cần đánh giá nghiệp vụ vẫn phải đi qua quy trình phù hợp.
+For example, use a managed delivery-incident notification template with constrained parameters instead of letting the caller pass an arbitrary phone number and free-form content. Technical controls narrow misuse; content or scenarios needing business review must still go through the appropriate workflow.
 
-Quyền xem không tự tạo quyền gửi, export hoặc đổi người nhận. Một phê duyệt export cần ràng buộc rõ tập dữ liệu, mục đích, hành động, phạm vi hàng, trường và nơi nhận. Nếu thay đổi các thuộc tính quan trọng sau phê duyệt, phải đánh giá lại theo chính sách.
+View permission does not create permission to send, export, or change recipients. An export approval must explicitly bind the dataset, purpose, action, row scope, fields, and destination. If key attributes change after approval, policy re-evaluation is required.
 
-### 6.4. Cache không được dùng chung sai phạm vi
+### 6.4. Caches must not be shared across scopes
 
-Một cache key chỉ có `customer_id` có thể khiến projection dành cho người có quyền rộng bị trả cho caller có quyền hẹp. Cache của kết quả sử dụng dữ liệu phải có phạm vi phù hợp với tenant, đối tượng, projection và những thuộc tính quyết định đầu ra.
+A cache key containing only `customer_id` can cause a projection meant for a broadly privileged caller to be returned to a narrowly privileged caller. Caches of data usage results must be scoped appropriately to tenant, object, projection, and attributes determining the output.
 
-Dữ liệu cache và quyền dùng dữ liệu là hai thứ khác nhau. Dù dữ liệu vẫn mới, việc phân công case hoặc trạng thái mục đích có thể đã thay đổi. Không dùng cache hit làm bằng chứng rằng caller hiện tại còn quyền truy cập.
+Cached data and data usage permission are two different things. Even if data is fresh, case assignment or purpose status may have changed. Do not treat a cache hit as proof that the current caller still has access.
 
-Nếu cache quyết định quyền, cần chính sách thời hạn, vô hiệu hóa và xử lý thay đổi có ảnh hưởng. Với yêu cầu thu hồi nhanh, TTL đơn thuần có thể không đáp ứng ranh giới hiệu lực cần thiết. Cần công bố và thực thi đúng mức nhất quán của sản phẩm.
+If permissions are cached, an expiration, invalidation, and impactful-change handling policy is needed. Where rapid revocation is required, a simple TTL may not meet the necessary validity boundary. The product's consistency level must be stated and enforced properly.
 
-## 7. Giữ mục đích qua workflow, job và retry
+## 7. Preserving purpose across workflows, jobs, and retries
 
-### 7.1. Ngữ cảnh phải theo được toàn bộ vòng đời
+### 7.1. Context must follow the entire lifecycle
 
-Một tác vụ có thể đi qua các bước: yêu cầu → xét quyền → duyệt → xếp hàng → dựng kết quả → gửi hoặc tải xuống. Việc được phép ở bước yêu cầu chưa đủ để suy rằng mọi bước sau đều được phép.
+A task may pass through steps: request → authorization check → approval → queueing → result generation → delivery or download. Being permitted at the request step is not enough to infer that every later step is permitted.
 
-Thông tin job tối thiểu có thể gồm:
+Minimal job information may include:
 
 ```json
 {
@@ -296,256 +296,256 @@ Thông tin job tối thiểu có thể gồm:
 }
 ```
 
-Các trường trên phải do thành phần có thẩm quyền xác lập. Consumer cần xác thực nguồn job và workload thực thi; không tin nội dung message chỉ vì nó đến qua hàng đợi nội bộ.
+These fields must be established by an authoritative component. Consumers need to verify the job source and executing workload; do not trust message contents merely because they arrive via an internal queue.
 
-Ưu tiên giữ định danh cần thiết thay vì đóng gói sẵn toàn bộ hồ sơ cá nhân trong message. Nếu phải lưu dữ liệu nhạy cảm để xử lý, cần phạm vi truy cập, thời hạn và bảo vệ lưu trữ phù hợp; mã hóa message không thay thế kiểm soát mục đích ở consumer.
+Prefer carrying necessary identifiers rather than packing the entire personal profile into the message. If sensitive data must be stored for processing, appropriate access scope, retention limits, and storage protection are required; message encryption does not replace purpose enforcement at the consumer.
 
-### 7.2. Kiểm tra lại tại điểm sử dụng
+### 7.2. Re-checking at the point of use
 
-Trước khi dựng nội dung hoặc gửi thông báo, worker cần đánh giá những điều kiện mà chính sách yêu cầu còn đúng tại lúc thực thi:
+Before building content or sending a notification, the worker must evaluate whether policy-required conditions still hold at execution time:
 
-- Case còn mở và còn liên hệ đúng đối tượng không.
-- Mục đích có đang bị đình chỉ hoặc đã ngừng sử dụng không.
-- Người nhận, kênh và mẫu nội dung còn trong phạm vi được phép không.
-- Điều kiện cho phép liên quan có thay đổi không.
-- Phê duyệt còn khớp với phạm vi thực thi không.
+- Is the case still open and still linked to the right object?
+- Is the purpose suspended or retired?
+- Are the recipient, channel, and template still within permitted scope?
+- Have relevant authorization conditions changed?
+- Does the approval still match the execution scope?
 
-Nếu case đã đóng, job có thể cần hủy hoặc chuyển sang chờ xem xét; không tự đổi nhãn sang một mục đích khác để gửi cho xong. Một luồng thông báo kết thúc case hợp lệ, nếu có, phải được định nghĩa bằng chính sách riêng phù hợp với hành động đó.
+If the case has closed, the job may need to be canceled or moved to review; do not relabel it to another purpose just to finish sending. A valid case-closure notification flow, if any, must be defined by a separate policy tailored to that action.
 
-Đối với một số tác vụ đã được chấp nhận, sản phẩm có thể quy định tiếp tục xử lý sau thay đổi trạng thái. Điều này cần được xác định rõ theo loại tác động, không suy từ việc job đã nằm trong hàng đợi.
+For certain already-accepted tasks, the product may specify continuing execution after a state change. This must be explicitly defined per effect type, not inferred from the fact that the job is already in the queue.
 
-### 7.3. Tránh khoảng hở giữa kiểm tra và tác động
+### 7.3. Avoiding the gap between check and effect
 
-Một worker có thể kiểm tra case còn mở, sau đó case đóng trước khi worker gửi thông báo. Muốn giữ ranh giới hiệu lực chặt chẽ, bước chấp nhận tác động phải phối hợp với thay đổi trạng thái hoặc thu hồi liên quan.
+A worker might check that the case is still open, and then the case closes before the worker sends the notification. To maintain tight validity boundaries, effect acceptance must coordinate with relevant state changes or revocations.
 
-Có thể dùng transaction, version, trạng thái operation hoặc giao thức điều phối phù hợp. Với tác động bên ngoài, việc kiểm tra nội bộ rồi gửi mạng vẫn có một ranh giới cần thiết kế. Token phiên bản chỉ giúp nếu thành phần thực thi thật sự kiểm tra và từ chối phiên bản không hợp lệ theo giao thức.
+Transactions, versions, operation states, or an appropriate coordination protocol may be used. For external effects, performing an internal check followed by a network call still leaves a boundary that must be designed for. Version tokens only help if the executing component genuinely checks and rejects invalid versions per protocol.
 
-Thông báo đã giao cho nhà cung cấp có thể không thu hồi được. Vì vậy, phải xác định điểm nào được coi là đã cam kết sử dụng, thay đổi chính sách ảnh hưởng từ điểm nào và cách xử lý công việc đang bay. Không tuyên bố thu hồi tức thời toàn bộ chỉ vì vừa cập nhật một cột trạng thái.
+A notification already handed off to a provider may not be recallable. Therefore, you must define which point counts as committed usage, from which point policy changes take effect, and how in-flight work is handled. Do not claim instant global revocation just because a status column was updated.
 
-### 7.4. Idempotency chỉ bảo vệ tác động lặp trong phạm vi đã định
+### 7.4. Idempotency only protects against duplicate effects within a defined scope
 
-Khóa idempotency của một thông báo có thể được xác định theo tenant, loại hành động, case, sự kiện nguồn và người nhận được chuẩn hóa. Khi retry, kiểm tra fingerprint để phát hiện payload quan trọng bị thay đổi.
+An idempotency key for a notification may be scoped by tenant, action type, case, source event, and normalized recipient. On retry, check a fingerprint to detect changes to significant payload fields.
 
-Mục đích cũng cần gắn với operation để không trả nhầm kết quả giữa hai luồng. Tuy nhiên, thêm mục đích vào key không tự cấp quyền cho mục đích đó. Caller thay `DELIVERY_EXCEPTION_SUPPORT` thành `PROMOTIONAL_OUTREACH` vẫn phải đi qua quyết định quyền và chính sách tương ứng.
+Purpose also needs to be bound to the operation so results are not cross-returned between two flows. However, adding purpose to the key does not grant permission for that purpose. A caller changing `DELIVERY_EXCEPTION_SUPPORT` to `PROMOTIONAL_OUTREACH` must still pass through the corresponding authorization decision and policy.
 
-Nếu lần đầu gửi đã thành công nhưng phản hồi bị mất, retry phải tìm lại operation và đối soát kết quả thay vì gửi thêm. Quyền đọc kết quả của operation cũng phải được kiểm tra; một key không phải giấy phép đọc dữ liệu.
+If the first send succeeded but the response was lost, a retry must look up the operation and reconcile the result rather than sending again. Permission to read the operation result must also be checked; a key is not a license to read data.
 
-## 8. Sử dụng tiếp, dữ liệu dẫn xuất và hệ thống nhận
+## 8. Further use, derived data, and receiving systems
 
-### 8.1. Tái sử dụng cần được đánh giá trước khi triển khai
+### 8.1. Reuse must be evaluated before implementation
 
-Một nhóm có thể muốn dùng dữ liệu hỗ trợ để phân tích hành vi, huấn luyện mô hình hoặc chọn khách hàng cho chiến dịch. Đây là một yêu cầu sử dụng cần được đánh giá theo mục đích, tập dữ liệu và điều kiện tương ứng.
+A team might want to use support data for behavioral analytics, model training, or selecting customers for a campaign. This is a usage request that must be evaluated against the corresponding purpose, dataset, and conditions.
 
-Cần trả lời:
+Questions to answer:
 
-1. Công việc mới cụ thể là gì và ai chịu trách nhiệm?
-2. Dữ liệu nào thực sự cần, bao gồm cả dữ liệu có thể suy ra khi kết hợp?
-3. Chính sách hiện có có cho phép cách dùng đó không, hay cần quyết định mới?
-4. Ai hoặc hệ thống nào sẽ nhận dữ liệu, đầu ra và dữ liệu dẫn xuất?
-5. Các điều kiện thời gian, lựa chọn, lưu giữ và ngừng sử dụng được thực thi thế nào?
-6. Có thể dùng dữ liệu ít chi tiết hơn hoặc dữ liệu tổng hợp phù hợp không?
+1. What is the specific new task, and who is accountable for it?
+2. Which data is truly needed, including data that can be inferred through combination?
+3. Does existing policy permit that usage, or is a new decision needed?
+4. Which person or system will receive the data, outputs, and derived data?
+5. How are timing, choice, retention, and decommissioning conditions enforced?
+6. Can less granular data or appropriate aggregates be used instead?
 
-Không giải quyết các câu hỏi này bằng cách thêm một mã mới vào enum rồi cấp quyền cho mọi service account. Danh mục mục đích và triển khai kỹ thuật cần cùng phản ánh quyết định đã được phê duyệt.
+Do not solve these questions by adding a new enum value and granting access to every service account. The purpose catalog and technical implementation must both reflect the approved decision.
 
-### 8.2. Bản sao và dữ liệu suy ra cũng cần phạm vi sử dụng
+### 8.2. Copies and inferred data also need usage scope
 
-Những nơi thường bị bỏ sót gồm:
+Commonly overlooked places include:
 
-- Data warehouse và bảng tổng hợp theo người dùng.
-- File export, email đính kèm và thư mục chia sẻ.
-- Search index, cache và bản sao phục vụ báo cáo.
-- Embedding, nhãn phân loại hoặc điểm số dẫn xuất từ hồ sơ.
-- Payload gửi đến công cụ phân tích hoặc dịch vụ AI bên ngoài.
-- Dữ liệu production được sao sang môi trường phát triển hoặc kiểm thử.
+- Data warehouses and per-user summary tables.
+- Export files, email attachments, and shared folders.
+- Search indexes, caches, and reporting replicas.
+- Embeddings, classification labels, or scores derived from profiles.
+- Payloads sent to external analytics tools or AI services.
+- Production data copied to development or testing environments.
 
-Mỗi đường chuyển cần xác định mục đích, dữ liệu, người nhận, thời hạn và quyền sử dụng tiếp. Chuyển qua một dịch vụ trung gian không làm mất các hạn chế của dữ liệu gốc.
+Every transfer path must define its purpose, data, recipient, retention period, and downstream usage rights. Passing through an intermediate service does not strip the restrictions of the source data.
 
-Nếu một downstream service nhận dữ liệu hỗ trợ rồi tự làm giàu hồ sơ marketing, việc API hỗ trợ ban đầu kiểm tra đúng vẫn chưa bảo vệ được toàn bộ luồng. Cần quản lý hợp đồng sử dụng, quyền workload và các điểm xuất dữ liệu ở cả phía nhận.
+If a downstream service receives support data and enriches marketing profiles with it, proper checking at the initial support API has not protected the full flow. Usage contracts, workload permissions, and egress points must be governed on the receiving side as well.
 
-### 8.3. Băm, giả danh và tổng hợp không tự xóa rủi ro
+### 8.3. Hashing, pseudonymization, and aggregation do not automatically eliminate risk
 
-Băm email hoặc thay customer ID bằng mã khác có thể giảm lộ trực tiếp nhưng dữ liệu vẫn có thể liên kết với một người qua các nguồn khác. Không mặc định dữ liệu đã vô danh chỉ vì không còn tên hoặc số điện thoại rõ.
+Hashing emails or replacing customer IDs with another code may reduce direct exposure, yet the data may still be linkable to an individual through other sources. Do not assume data is anonymous simply because clear names or phone numbers are absent.
 
-Dữ liệu tổng hợp cũng có thể để lộ thông tin khi nhóm quá nhỏ hoặc khi nhiều truy vấn kết hợp cho phép suy ngược. Cần đánh giá đặc tính dữ liệu và đầu ra theo chính sách trước khi coi nó đủ điều kiện dùng rộng hơn.
+Aggregated data can also disclose information when groups are too small or when multiple overlapping queries allow back-inference. Data characteristics and outputs must be evaluated under policy before considering them eligible for broader use.
 
-Điều này không có nghĩa mọi dữ liệu dẫn xuất đều phải giữ một tập quy tắc giống hệt dữ liệu nguồn. Nó có nghĩa việc giảm hạn chế cần có cơ sở đánh giá, không chỉ một phép biến đổi kỹ thuật được đặt tên là “anonymize”.
+This does not mean every derived dataset must keep the exact same rule set as the source data. It means relaxing restrictions requires an evaluative basis, not merely a technical transformation labeled “anonymize.”
 
-### 8.4. Dữ liệu lịch sử thiếu mục đích
+### 8.4. Historical data lacking purpose
 
-Khi hệ thống cũ không ghi ngữ cảnh thu thập hoặc điều kiện sử dụng, không tự điền mục đích rộng nhất để migration chạy qua. Có thể phân loại thành trạng thái cần xác minh, lập bản đồ nguồn và cho phép các luồng đã chứng minh đủ điều kiện.
+When legacy systems did not record collection context or usage conditions, do not backfill the broadest purpose just to push a migration through. You can classify it into a verification-needed state, map its sources, and allow flows that prove eligibility.
 
-Với sử dụng nhạy cảm mà điều kiện chưa xác định được, cần một quyết định xử lý rõ ràng từ chủ sở hữu chính sách. Trạng thái `UNKNOWN` không được âm thầm tương đương với `ALLOW_ALL`.
+For sensitive uses where conditions cannot be determined, an explicit handling decision from the policy owner is required. An `UNKNOWN` state must not silently equate to `ALLOW_ALL`.
 
-## 9. Thời hạn, lưu giữ và bằng chứng sử dụng
+## 9. Expiration, retention, and usage evidence
 
-### 9.1. Tách quyền lưu khỏi quyền sử dụng cho một mục đích
+### 9.1. Separating retention rights from usage rights for a purpose
 
-Một hồ sơ có thể cần được giữ theo nhiều chính sách đã xác lập. Khi mục đích hỗ trợ kết thúc, dữ liệu có thể vẫn còn được giữ cho một mục đích khác được phép, nhưng điều đó không tạo quyền tiếp tục dùng cho hỗ trợ hoặc quảng bá tùy ý.
+A record may need to be retained under multiple established policies. When the support purpose ends, the data may still be kept for another permitted purpose, but that does not grant permission to keep using it for support or arbitrary promotions.
 
-Ngược lại, việc một mục đích không còn hiệu lực cũng không có nghĩa mọi bản sao phải được xóa ngay mà không xét các chính sách lưu giữ còn áp dụng. Hệ thống cần biết dữ liệu nào đang được giữ vì lý do nào, ai được truy cập và cho hành động nào.
+Conversely, a purpose ceasing to be active does not mean every copy must be deleted immediately without considering still-applicable retention policies. The system needs to know which data is kept for which reason, who can access it, and for which actions.
 
-Những quyền sử dụng khác nhau cần được phân biệt ở lớp chính sách. Một cờ `retained=true` không đủ biểu diễn việc ai được đọc, được export hoặc được dùng dữ liệu để ra quyết định.
+Different usage rights must be distinguished at the policy layer. A `retained=true` flag cannot express who may read, export, or use the data to make decisions.
 
-### 9.2. Dữ liệu trong job, file và bản sao
+### 9.2. Data in jobs, files, and copies
 
-Quy trình ngừng sử dụng hoặc xóa theo chính sách cần xét cả job đang chờ, file đã tạo, cache, index và các bản sao downstream. Đánh dấu một hàng nguồn không còn được phép dùng sẽ không tự thay đổi mọi bản sao nếu kiến trúc không có cơ chế truyền và thực thi thay đổi.
+Policy-driven decommissioning or deletion workflows must account for pending jobs, generated files, caches, indexes, and downstream copies. Marking a source row as no longer usable will not automatically update every copy if the architecture lacks mechanisms to propagate and enforce the change.
 
-Với file export, cần kiểm tra quyền khi tạo và khi cung cấp quyền tải. Link đã ký có thời hạn vẫn có thể sử dụng đến khi hết hạn nếu hệ thống không có cơ chế thu hồi riêng. File đã được tải ra ngoài không thể được coi là đã thu hồi chỉ vì link bị vô hiệu hóa.
+For export files, check permissions both at creation and when granting download access. Time-limited signed URLs may remain usable until expiration unless the system has a dedicated revocation mechanism. Files already downloaded externally cannot be treated as revoked simply because the link was disabled.
 
-Chính sách với backup phải xác định cách xử lý vòng đời và trường hợp khôi phục. Tránh để việc restore làm dữ liệu hoặc quyền sử dụng đã ngừng trở lại trạng thái được phép mà không có bước áp dụng lại các quyết định liên quan.
+Backup policies must define lifecycle handling and restoration procedures. Avoid letting a restore return retired data or usages to a permitted state without a step that re-applies relevant decisions.
 
-### 9.3. Audit cần đủ bằng chứng và tối thiểu dữ liệu
+### 9.3. Auditing needs sufficient evidence and minimal data
 
-Một bản ghi sử dụng dữ liệu nên cho biết:
+A data usage record should indicate:
 
-- Ai và workload nào thực hiện, trong tenant nào.
-- Mục đích, hành động, đối tượng và ngữ cảnh nghiệp vụ.
-- Phiên bản chính sách, quyết định cho phép/từ chối và mã lý do.
-- Projection hoặc nhóm dữ liệu được dùng, người nhận và kết quả thực thi.
-- Request, operation hoặc job để nối chuỗi xử lý.
+- Who and which workload executed it, in which tenant.
+- Purpose, action, object, and business context.
+- Policy version, allow/deny decision, and reason codes.
+- Projection or data group used, recipient, and execution outcome.
+- Request, operation, or job IDs to link the processing chain.
 
-Không cần đưa toàn bộ số điện thoại, địa chỉ hoặc nội dung riêng tư vào audit để chứng minh đã đọc chúng. Nếu cần bằng chứng chi tiết, lưu theo cơ chế được phân quyền và thời hạn riêng phù hợp.
+There is no need to put full phone numbers, addresses, or private content into the audit log to prove they were read. If detailed evidence is needed, store it under a separate access-controlled mechanism with appropriate retention.
 
-Log audit cũng là dữ liệu có mục đích sử dụng. Người có quyền xem audit không mặc nhiên được trích xuất thông tin trong đó cho một mục đích khác. Đường debug, tracing và telemetry cần tránh vô tình trở thành một bản sao hồ sơ khách hàng không được quản lý.
+Audit logs are also data with a usage purpose. Someone authorized to view audit logs is not implicitly authorized to extract information from them for another purpose. Debug, tracing, and telemetry pipelines must avoid accidentally becoming unmanaged copies of customer profiles.
 
-## 10. Quyền quản trị và ngoại lệ được kiểm soát
+## 10. Administrative permissions and controlled exceptions
 
-### 10.1. Quyền quản lý chính sách khác quyền sử dụng dữ liệu
+### 10.1. Policy management permission differs from data usage permission
 
-Người có quyền sửa danh mục mục đích không tự có quyền đọc mọi dữ liệu trong các mục đích đó. Người có quyền export cũng không tự được phê duyệt một mục đích mới cho dữ liệu.
+Someone authorized to edit the purpose catalog does not automatically have permission to read all data under those purposes. Someone authorized to export also cannot unilaterally approve a new purpose for data.
 
-Cần kiểm soát các thao tác nhạy cảm như mở rộng projection, thêm người nhận, bật một purpose đã đình chỉ hoặc đổi quy tắc thời hạn. Với thay đổi có tác động lớn, chính sách có thể yêu cầu phê duyệt độc lập và bằng chứng đánh giá trước khi kích hoạt.
+Sensitive operations such as expanding a projection, adding recipients, re-enabling a suspended purpose, or changing expiration rules must be controlled. For high-impact changes, policy may require independent approval and review evidence before activation.
 
-Đường quản trị, công cụ nội bộ và service account phải thực thi cùng các giới hạn tương ứng. Một API công khai chặt chẽ vẫn có thể bị lách nếu dashboard nội bộ cho phép export bằng một tài khoản dịch vụ có quyền không giới hạn.
+Admin paths, internal tools, and service accounts must enforce the same corresponding limits. A tightly locked-down public API can still be bypassed if an internal dashboard allows exports using an unrestricted service account.
 
-### 10.2. Ngoại lệ cần phạm vi và vòng đời
+### 10.2. Exceptions need scope and lifecycle
 
-Một tình huống khẩn cấp có thể cần quyền truy cập bổ sung theo quy trình được xác lập. Quyết định ngoại lệ nên gắn với hồ sơ, người thực hiện, loại dữ liệu, hành động, mục đích cụ thể, thời hạn và audit.
+An emergency situation may require additional access under an established process. Exception decisions should be tied to a record, actor, data type, action, specific purpose, expiration, and audit trail.
 
-Không dùng một cờ chung như `skip_privacy_check=true` mà caller tự gửi được. Nếu có cơ chế truy cập khẩn cấp, máy chủ phải kiểm chứng quyền kích hoạt, điều kiện sử dụng và các giới hạn của chính cơ chế đó.
+Do not use a generic flag like `skip_privacy_check=true` that callers can send themselves. If an emergency access mechanism exists, the server must verify activation authority, usage conditions, and the bounds of the mechanism itself.
 
-Một ngoại lệ để điều tra sự cố cũng không tự cho phép sao dữ liệu sang máy cá nhân, gửi qua kênh chưa được duyệt hoặc dùng sau khi điều tra kết thúc. Từng đầu ra vẫn cần phù hợp với phạm vi đã cấp.
+An exception for investigating an incident also does not grant permission to copy data to personal devices, send it through unapproved channels, or use it after the investigation ends. Every output must still fit the granted scope.
 
-### 10.3. Các giới hạn của kiểm soát kỹ thuật
+### 10.3. Limits of technical controls
 
-Hệ thống không thể đọc được ý định thật trong suy nghĩ của một người chỉ từ một mã mục đích. Một người có case hợp lệ vẫn có thể cố lạm dụng thông tin họ đã thấy. Vì vậy, cần kết hợp ngữ cảnh kiểm chứng được, tối thiểu dữ liệu, giới hạn đầu ra, audit và quy trình xem xét hành vi.
+A system cannot read the true intent inside a person's mind from a purpose code alone. Someone with a valid case could still attempt to misuse information they have viewed. Therefore, verifiable context, data minimization, output limits, auditing, and behavioral review processes must be combined.
 
-Tài khoản cơ sở dữ liệu có quyền đọc rộng hoặc đường truy cập hạ tầng đặc quyền có thể vượt qua kiểm soát của ứng dụng. Phải xác định các đường đó, giới hạn quyền và theo dõi truy cập phù hợp. Không mô tả kiểm tra ở controller là bảo đảm cho mọi cách tiếp cận dữ liệu trong tổ chức.
+Database accounts with broad read privileges or privileged infrastructure access paths can bypass application controls. Those paths must be identified, least-privileged, and monitored appropriately. Do not describe controller checks as a guarantee over every data access path in the organization.
 
-## 11. Ca minh họa: hỗ trợ giao hàng không trở thành danh sách quảng bá
+## 11. Case study: delivery support does not become a promotional list
 
-### 11.1. Bối cảnh và quy tắc
+### 11.1. Context and rules
 
-Agent `agent-17` thuộc `tenant-demo` được phân công case `case-813` xử lý giao hàng thất bại của đơn `order-781`. Số liên hệ gốc nằm trong hệ thống giao nhận; màn hình hỗ trợ chỉ nhận dữ liệu giao hàng cần thiết và `contact_route_ref` nếu bước xử lý có quyền liên hệ.
+Agent `agent-17` in `tenant-demo` is assigned case `case-813` to handle a failed delivery for order `order-781`. The original contact number resides in the logistics system; the support screen receives only required delivery data and `contact_route_ref` if the handling step permits contact.
 
-Quy tắc của sản phẩm minh họa:
+Rules of the illustrative product:
 
-1. Mục đích `DELIVERY_EXCEPTION_SUPPORT` chỉ được dùng khi case còn mở hoặc đang xử lý và quan hệ phân công còn hợp lệ.
-2. Hành động xem chỉ trả projection đã quy định, không trả toàn bộ hồ sơ khách hàng.
-3. Hành động liên hệ dùng tuyến nhận do máy chủ giải quyết và mẫu nội dung được phép cho sự cố giao hàng.
-4. Quyền hỗ trợ không bao gồm export danh sách liên hệ cho chiến dịch quảng bá.
-5. Job thông báo hỗ trợ chưa cam kết gửi phải xét lại điều kiện case tại lúc thực thi theo giao thức của sản phẩm.
+1. Purpose `DELIVERY_EXCEPTION_SUPPORT` may be used only while the case is open or in progress and the assignment remains valid.
+2. The view action returns only the specified projection, not the entire customer profile.
+3. The contact action uses a server-resolved destination route and an approved template for delivery exceptions.
+4. Support permission does not include exporting contact lists for promotional campaigns.
+5. An uncommitted support notification job must re-evaluate case conditions at execution time per the product's protocol.
 
-### 11.2. Dòng thời gian
+### 11.2. Timeline
 
-| Thời điểm | Yêu cầu hoặc sự kiện | Quyết định mong đợi |
+| Time | Request or event | Expected decision |
 | --- | --- | --- |
-| 09:00 | Agent mở ngữ cảnh giao hàng của case được phân công | Cho phép đúng projection và ghi nhận quyết định |
-| 09:01 | Client thêm danh sách trường gồm email, số điện thoại và toàn bộ địa chỉ | Không mở rộng projection theo lựa chọn tùy ý của client |
-| 09:02 | Caller dùng quyền hỗ trợ để gọi export danh sách cho chiến dịch | Từ chối vì hành động, mục đích và người nhận không nằm trong phạm vi được cấp |
-| 09:02:30 | Một thông báo sự cố hợp lệ được chấp nhận để xử lý bất đồng bộ | Lưu operation, ngữ cảnh và thông tin mẫu cần thiết |
-| 09:03 | Case được đóng trước khi thông báo được cam kết gửi | Điều kiện dùng dữ liệu của job cần được xét lại |
-| 09:04 | Worker bắt đầu xử lý thông báo đang chờ | Hủy hoặc chuyển xem xét theo chính sách, không tự gửi bằng ngữ cảnh cũ |
+| 09:00 | Agent opens delivery context for assigned case | Allow exact projection and record decision |
+| 09:01 | Client adds field list including email, phone number, and full address | Do not expand projection based on arbitrary client selection |
+| 09:02 | Caller uses support permission to invoke campaign list export | Deny because action, purpose, and recipient are outside granted scope |
+| 09:02:30 | A valid incident notification is accepted for asynchronous processing | Store operation, context, and required template info |
+| 09:03 | Case is closed before notification is committed for sending | Job's data usage conditions must be re-evaluated |
+| 09:04 | Worker begins processing the pending notification | Cancel or route to review per policy; do not send using stale context |
 
-Nếu caller đổi header mục đích sang `PROMOTIONAL_OUTREACH`, máy chủ không được suy ra họ đã có quyền chiến dịch. Endpoint hỗ trợ có thể từ chối ngữ cảnh không phù hợp; endpoint chiến dịch phải kiểm tra chính sách và quyền riêng của luồng chiến dịch.
+If the caller switches the purpose header to `PROMOTIONAL_OUTREACH`, the server must not infer they have campaign permission. The support endpoint may reject the mismatched context; the campaign endpoint must enforce policy and permissions specific to the campaign flow.
 
-Nếu sau này sản phẩm muốn gửi quảng bá hợp lệ, cần đánh giá chiến dịch, người nhận, điều kiện sử dụng kênh liên hệ và dữ liệu được phép cho mục đích đó. Không tái sử dụng export bị từ chối bằng cách đổi tên file hoặc gọi nó là “thông báo hỗ trợ”.
+If the product later wants to send legitimate promotions, it must evaluate the campaign, recipients, contact channel usage conditions, and data permitted for that purpose. Do not reuse a denied export by renaming the file or calling it a “support notice.”
 
-### 11.3. Bằng chứng xác minh kết quả
+### 11.3. Verification evidence
 
-Cần kiểm tra cả dữ liệu và tác động:
+Both data and effects must be checked:
 
-- Truy vấn hỗ trợ không tải các trường ngoài projection được phép.
-- Response, cache và log không chứa bản sao của toàn bộ hồ sơ liên hệ.
-- Lần export trái phạm vi không tạo file, link tải hoặc job downstream có dữ liệu.
-- Job sau khi case đóng không gửi thông báo mới theo ngữ cảnh không còn hợp lệ.
-- Audit nối được actor, case, purpose, policy version, operation và lý do từ chối/hủy.
+- The support query does not load fields outside the permitted projection.
+- Responses, caches, and logs do not contain copies of the full contact profile.
+- Out-of-scope exports do not create files, download links, or downstream jobs containing data.
+- Jobs running after case closure do not send new notifications using stale context.
+- Audit records link actor, case, purpose, policy version, operation, and denial/cancellation reasons.
 
-HTTP 403 ở một endpoint chưa đủ chứng minh toàn bộ chuỗi an toàn. Có thể tác vụ export đã được đưa vào hàng đợi trước khi phản hồi lỗi hoặc file đã tạo nhưng link chưa trả về. Kiểm chứng phải tới nơi dữ liệu được đọc, lưu và chuyển ra ngoài.
+An HTTP 403 from one endpoint is not enough to prove the whole chain is safe. An export task might have been queued before returning the error, or a file created even though the link was not returned. Verification must reach the points where data is read, stored, and sent externally.
 
-## 12. Kiểm thử các tình huống lạm dụng logic
+## 12. Testing logic abuse scenarios
 
-### 12.1. Ma trận tình huống
+### 12.1. Scenario matrix
 
-| Tình huống | Điều cần kiểm chứng |
+| Scenario | What to verify |
 | --- | --- |
-| Caller tự gắn một purpose hợp lệ trong header | Không có quyền nếu thiếu ngữ cảnh và phạm vi được máy chủ kiểm chứng |
-| Case thuộc người khác hoặc tenant khác | Không trả dữ liệu hay tiết lộ ngữ cảnh riêng tư ngoài quyền |
-| Tự tạo ticket rồi gắn đối tượng tùy ý | Quy tắc tạo case và quan hệ đối tượng ngăn việc tạo ngữ cảnh giả |
-| Agent đúng vai trò nhưng không được phân công | Từ chối nếu không có nhánh quyền phù hợp được chính sách cho phép |
-| Case đã đóng hoặc đổi phân công | Truy cập mới tuân theo trạng thái và quan hệ hiện tại |
-| Purpose ở trạng thái `SUSPENDED` hoặc `RETIRED` | Không phát sinh lần dùng mới trái quy tắc chuyển trạng thái |
-| Client yêu cầu thêm trường ngoài projection | Không tải hoặc trả dữ liệu rộng hơn chỉ vì client yêu cầu |
-| Đổi người nhận hoặc kênh sau phê duyệt | Phát hiện thay đổi phạm vi và đánh giá/phê duyệt lại khi cần |
-| Dùng contact route để gửi mẫu quảng bá | Không biến quyền liên hệ hỗ trợ thành quyền dùng cho chiến dịch |
-| Gọi bulk API hoặc export thay vì API xem | Áp dụng quyền, mục đích và giới hạn đầu ra tương ứng |
-| Cache được tạo từ một quyền hoặc projection rộng hơn | Không trả dữ liệu rộng cho caller có quyền hẹp |
-| Job được phát lại hoặc consumer retry | Không tạo tác động lặp; không bỏ qua kiểm tra còn cần tại lúc dùng |
-| Điều kiện cho phép thay đổi khi job còn chờ | Job thực hiện đúng chính sách xét lại, hủy hoặc chuyển xem xét |
-| Cùng key nhưng đổi purpose, dữ liệu hoặc người nhận | Phát hiện xung đột theo hợp đồng; không cấp quyền bằng việc đổi key |
-| Downstream tự khai một purpose khác | Chỉ chấp nhận ngữ cảnh và quyền thực sự được cấp cho workload đó |
-| Dữ liệu lịch sử có purpose `UNKNOWN` | Không mặc định cho phép mọi mục đích |
-| Tạo export rồi mất quyền trước khi tải | Kiểm tra lại quyền tại điểm tải theo hợp đồng đã công bố |
-| Số liên hệ bị ghi vào debug log | Kiểm soát hoặc phát hiện bản sao dữ liệu vượt phạm vi |
-| Băm customer ID rồi đưa sang phân tích | Vẫn đánh giá điều kiện sử dụng và khả năng liên kết dữ liệu |
-| Gọi API quản trị để tự mở rộng mục đích | Kiểm tra đúng quyền quản lý chính sách, phạm vi và phê duyệt |
+| Caller inserts a valid purpose in a header | No access without server-verified context and scope |
+| Case belongs to another user or tenant | No data returned and no private context leaked outside authority |
+| Self-creating a ticket and attaching an arbitrary object | Case creation rules and object relations prevent fabricating context |
+| Agent has right role but is not assigned | Denied unless a policy-permitted permission branch applies |
+| Case closed or reassigned | New access follows current state and relationships |
+| Purpose in `SUSPENDED` or `RETIRED` state | No new usages generated violating state transition rules |
+| Client requests extra fields outside projection | Does not load or return broader data merely because client asked |
+| Recipient or channel changed after approval | Scope change detected and re-evaluated/re-approved when required |
+| Using contact route to send promotional template | Does not turn support contact permission into campaign usage permission |
+| Calling bulk or export API instead of view API | Enforces corresponding permissions, purpose, and output limits |
+| Cache populated under broader permission or projection | Does not return broader data to narrower-privileged caller |
+| Job replayed or consumer retried | No duplicate effects; required checks at usage time are not skipped |
+| Authorization conditions change while job is pending | Job follows policy to re-evaluate, cancel, or route to review |
+| Same key with changed purpose, data, or recipient | Conflict detected per contract; changing keys does not grant permission |
+| Downstream service asserts a different purpose | Only context and permissions actually granted to that workload are accepted |
+| Historical data with `UNKNOWN` purpose | Does not default to allowing every purpose |
+| Export created before losing permission prior to download | Re-checks permission at download point per stated contract |
+| Contact number written to debug log | Out-of-scope data copies controlled or detected |
+| Hashing customer ID before sending to analytics | Usage conditions and data linkability still evaluated |
+| Calling admin API to self-expand purpose | Proper policy management permission, scope, and approval enforced |
 
-### 12.2. Kiểm chứng tác động, không chỉ phản hồi
+### 12.2. Verify effects, not just responses
 
-Với ca từ chối, kiểm tra không có dữ liệu ngoài phạm vi trong response, file, message, cache và log liên quan. Với tác vụ bất đồng bộ, dùng bộ giả lập hệ thống nhận để đếm và xem đúng dữ liệu được chuyển đi.
+For denied cases, verify that no out-of-scope data appears in related responses, files, messages, caches, or logs. For asynchronous tasks, use a mock receiving system to count and inspect exactly what data was transferred.
 
-Với ca trạng thái thay đổi đồng thời, dùng điểm đồng bộ để kiểm soát thứ tự giữa đóng case, đánh giá quyền và chấp nhận tác động. Thử nghiệm cần xác định ranh giới cam kết của sản phẩm để phân biệt một tác động đã được chấp nhận hợp lệ với một lần sử dụng mới sau khi điều kiện không còn đúng.
+For concurrent state-change cases, use synchronization points to control ordering between case closure, authorization evaluation, and effect acceptance. Testing must identify the product's commitment boundary to distinguish a legitimately accepted effect from a new usage after conditions no longer hold.
 
-Cũng cần kiểm tra luồng hợp lệ vẫn hoạt động: agent đúng phân công xem được dữ liệu cần thiết, job hợp lệ dùng đúng template, retry không tạo tác động lặp và người dùng không bị buộc cung cấp thêm dữ liệu không cần thiết để hoàn tất nghiệp vụ.
+Valid flows must also be tested: assigned agents can view necessary data, valid jobs use the right template, retries do not cause duplicate effects, and users are not forced to provide unnecessary data to complete business tasks.
 
-### 12.3. Những dấu hiệu thiết kế cần xem lại
+### 12.3. Design smells to review
 
-- Có `purpose` trong log nhưng repository không nhận hoặc không thực thi phạm vi liên quan.
-- Endpoint cho phép chọn purpose tự do nhưng không xác minh ngữ cảnh nghiệp vụ.
-- Một DTO hoặc event chứa toàn bộ hồ sơ được dùng cho mọi mục đích.
-- Mọi service account cùng dùng một tài khoản cơ sở dữ liệu quyền rộng.
-- Job giữ payload cá nhân dài hạn mà không gắn với điều kiện sử dụng hiện tại.
-- Quản trị viên có một nút “bỏ qua privacy” không giới hạn phạm vi hoặc thời gian.
-- Export, debug và warehouse không nằm trong danh mục đường sử dụng dữ liệu.
+- `purpose` appears in logs, but the repository neither accepts nor enforces the corresponding scope.
+- Endpoints allow choosing a purpose freely without verifying business context.
+- A single DTO or event containing the full profile is reused for every purpose.
+- All service accounts share a single broadly privileged database account.
+- Jobs hold personal payloads long-term without tying them to current usage conditions.
+- Administrators have a “bypass privacy” button with no scope or time limit.
+- Exports, debug pipelines, and warehouses are omitted from the catalog of data usage paths.
 
-Các dấu hiệu trên giúp chọn nơi cần kiểm tra sâu; bản thân sự xuất hiện của một tên trường hoặc lớp trong code chưa chứng minh cơ chế đang đúng hay sai. Kết luận cần dựa trên đường thực thi và tác động thực tế.
+These signs help prioritize deeper inspection; the mere presence of a field or class name in code does not prove the mechanism is right or wrong. Conclusions must be based on execution paths and actual effects.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**Người dùng có vai trò hỗ trợ thì có thể đọc mọi dữ liệu khách hàng để làm việc không?**
+**Can a user with a support role read all customer data to do their job?**
 
-Không. Cần đúng đối tượng, ngữ cảnh, mục đích, hành động và phạm vi dữ liệu được phép. Vai trò chỉ là một thành phần của quyết định.
+No. The right object, context, purpose, action, and permitted data scope are all required. Role is only one part of the decision.
 
-**Tại sao header `X-Purpose` không đủ làm bằng chứng?**
+**Why is an `X-Purpose` header insufficient as proof?**
 
-Vì nó có thể chỉ là lời khai của caller. Máy chủ phải kiểm chứng mục đích bằng luồng được phép và ngữ cảnh có thẩm quyền như case, phân công, trạng thái và quan hệ đối tượng.
+Because it can simply be a caller assertion. The server must verify purpose via permitted flows and authoritative context such as case, assignment, state, and object relationships.
 
-**Một cờ đồng ý có đủ cho mọi lần sử dụng dữ liệu không?**
+**Is a single consent flag enough for every data usage?**
 
-Không. Điều kiện cho phép phải được hiểu theo mục đích, phạm vi và chính sách tương ứng. Một cờ chung không biểu diễn được các khác biệt giữa hành động, dữ liệu, kênh, người nhận và thời gian.
+No. Authorization conditions must be interpreted per corresponding purpose, scope, and policy. A generic flag cannot represent differences across actions, data, channels, recipients, and time.
 
-**Nếu response đã che số điện thoại thì luồng đã đáp ứng purpose limitation chưa?**
+**If the response masks the phone number, does the flow satisfy purpose limitation?**
 
-Chưa thể kết luận. Dữ liệu thô có thể đã được tải, log, cache hoặc gửi sang dịch vụ khác ngoài phạm vi. Cần kiểm tra toàn bộ đường đọc và sử dụng.
+Not necessarily. Raw data may still have been loaded, logged, cached, or sent to another service outside scope. The entire read and usage path must be checked.
 
-**Idempotency có làm một lần gửi sai mục đích trở nên hợp lệ không?**
+**Does idempotency make an out-of-purpose send valid?**
 
-Không. Nó chỉ giúp kiểm soát tác động lặp theo hợp đồng. Một thông báo chỉ gửi đúng một lần vẫn có thể sai mục đích hoặc sai người nhận.
+No. It only controls duplicate effects per contract. A notification sent strictly once can still have the wrong purpose or wrong recipient.
 
-**Case đóng rồi thì mọi dữ liệu của case phải được xóa ngay không?**
+**Once a case closes, must all case data be deleted immediately?**
 
-Không suy ra như vậy. Quyền tiếp tục dùng cho mục đích hỗ trợ và các chính sách lưu giữ khác cần được đánh giá riêng. Việc dữ liệu còn được giữ cũng không tự cho phép dùng cho mục đích mới.
+Do not jump to that conclusion. Continued usage rights for support and other retention policies must be evaluated separately. Retaining data also does not imply permission to use it for a new purpose.
 
-**Khi nào có thể nói cơ chế giới hạn mục đích được thực thi về mặt kỹ thuật?**
+**When can we say purpose limitation is technically enforced?**
 
-Khi quyết định mục đích gắn với ngữ cảnh được kiểm chứng, phạm vi hàng/trường/hành động/người nhận được giữ tại các điểm sử dụng, thay đổi trạng thái được xử lý theo hợp đồng rõ ràng, và kiểm thử xác minh cả truy cập hợp lệ lẫn các đường dùng sai trên chuỗi xử lý liên quan.
+When purpose decisions are bound to verified context, row/field/action/recipient scopes are upheld at usage points, state changes are handled under explicit contracts, and tests verify both legitimate access and misuse paths across the relevant processing chain.

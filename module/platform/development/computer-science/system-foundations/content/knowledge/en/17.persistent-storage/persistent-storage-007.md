@@ -1,68 +1,68 @@
-# Ghi nhật ký trước (write-ahead logging), điểm kiểm tra và phục hồi sau sự cố
+# Write-Ahead Logging, Checkpoints, and Crash Recovery
 
-Một hệ quản trị cơ sở dữ liệu có thể đã thay đổi dữ liệu trong bộ nhớ nhưng chưa ghi các trang dữ liệu xuống thiết bị lưu trữ khi máy chủ mất điện hoặc tiến trình bị dừng đột ngột. Để vẫn bảo đảm giao dịch đã xác nhận không bị mất và giao dịch chưa hoàn tất không để lại trạng thái dở dang, hệ thống cần một cơ chế ghi nhận thay đổi có thể phục hồi. **Write-ahead logging (WAL)** giải quyết vấn đề này bằng cách ghi mô tả thay đổi vào log bền vững trước khi ghi trang dữ liệu tương ứng. Khi khởi động lại, hệ thống đọc log để làm lại các thay đổi cần thiết và hoàn tác những thay đổi chưa commit.
+A database management system may have modified data in memory without yet writing data pages down to storage when a server loses power or a process terminates abruptly. To guarantee that confirmed transactions are not lost and incomplete transactions leave no partial state, the system needs a recoverable mechanism for recording changes. **Write-ahead logging (WAL)** solves this by writing change descriptions to a durable log before writing the corresponding data pages. On restart, the system reads the log to redo necessary changes and undo uncommitted ones.
 
-WAL thường đi cùng **checkpoint** (điểm kiểm tra), giúp giới hạn lượng log cần xem xét khi phục hồi. Checkpoint ghi lại mốc trạng thái và thông tin phục hồi; nó không thay thế backup và cũng không có nghĩa mọi giao dịch đang chạy đã kết thúc. Một thiết kế WAL đúng cần xác định thứ tự ghi log và data page, thời điểm xác nhận commit, cách flush dữ liệu xuống thiết bị, cách xử lý ghi dở dang và cách phục hồi sau từng loại sự cố.
+WAL is typically paired with **checkpoints**, which bound the amount of log that must be examined during recovery. A checkpoint records a recovery point and recovery metadata; it does not replace backups, nor does it mean all running transactions have finished. A sound WAL design must define the write order of logs and data pages, when commits are acknowledged, how data is flushed to devices, how partial writes are handled, and how recovery proceeds after each failure type.
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, bài học này kết nối lưu trữ bền vững với bộ nhớ đệm, filesystem, thiết bị lưu trữ, giao dịch và độ tin cậy của hệ thống. Ta sẽ theo dõi log sequence number (LSN), pageLSN, quy tắc write-ahead, commit, checkpoint, quy trình analysis/redo/undo, group commit, bảo vệ trước torn page và phục hồi theo thời điểm.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, this lesson connects persistent storage with caching, filesystems, storage devices, transactions, and system reliability. We will trace log sequence numbers (LSN), `pageLSN`, the write-ahead rule, commits, checkpoints, analysis/redo/undo phases, group commit, torn-page protection, and point-in-time recovery.
 
-## 1. Bài toán: dữ liệu trong RAM chưa chắc đã bền vững
+## 1. The Problem: Data in RAM Is Not Yet Durable
 
-Database thường giữ nhiều trang dữ liệu trong buffer pool ở RAM. Khi giao dịch cập nhật một bản ghi, engine có thể sửa trang trong buffer pool và đánh dấu trang đó là dirty. Việc ghi trang dirty xuống file dữ liệu có thể diễn ra sau đó, theo lịch của background writer hoặc cơ chế checkpoint.
+Databases typically keep many data pages in an in-RAM buffer pool. When a transaction updates a record, the engine can modify the page in the buffer pool and mark it dirty. Writing dirty pages down to data files may occur later, scheduled by a background writer or checkpoint mechanism.
 
-Ví dụ, một giao dịch chuyển 100 đơn vị từ tài khoản A sang tài khoản B:
+For example, a transaction transfers 100 units from account A to account B:
 
-1. Đọc trang chứa số dư A và B.
-2. Trừ 100 khỏi A trong buffer pool.
-3. Cộng 100 vào B trong buffer pool.
-4. Ghi nhận giao dịch commit.
-5. Trả kết quả thành công cho client.
-6. Các trang dữ liệu có thể được ghi xuống file ở thời điểm muộn hơn.
+1. Read pages holding balances A and B.
+2. Subtract 100 from A in the buffer pool.
+3. Add 100 to B in the buffer pool.
+4. Record the transaction commit.
+5. Return success to the client.
+6. Data pages may be written to files at a later time.
 
-Nếu hệ thống mất điện sau bước 5 nhưng trước bước 6, client đã nhận xác nhận nhưng file dữ liệu có thể chưa chứa các thay đổi. Nếu không có log bền vững, giao dịch đã commit có thể biến mất sau khởi động lại.
+If the system loses power after step 5 but before step 6, the client received confirmation yet data files may not reflect the changes. Without a durable log, committed transactions could vanish after restart.
 
-Một vấn đề khác xuất hiện nếu trang A đã được ghi xuống đĩa nhưng trang B chưa được ghi. Sau crash, trạng thái có thể chỉ trừ tiền ở A mà chưa cộng tiền ở B. Database cần phục hồi để đưa dữ liệu về trạng thái nhất quán theo quy tắc giao dịch.
+Another issue arises if page A was written to disk while page B was not. After a crash, the state might reflect money deducted from A without being added to B. The database must recover to restore data to a consistent state per transaction rules.
 
-WAL tách hai việc:
+WAL separates two tasks:
 
-- **Ghi log:** ghi mô tả thay đổi theo thứ tự có thể phục hồi.
-- **Ghi data page:** ghi các trang dữ liệu đã thay đổi xuống file chính, có thể trễ hơn.
+- **Writing logs:** recording change descriptions sequentially in a recoverable format.
+- **Writing data pages:** flushing modified pages to primary files, which can happen lazily later.
 
-Nhờ vậy, hệ thống không cần ghi đồng bộ mọi data page trước khi trả commit. Nó chỉ cần bảo đảm log đủ bền vững theo quy tắc WAL.
+As a result, the system does not need to synchronously write every data page before acknowledging commit. It only needs to ensure the log is durable per the WAL rule.
 
-## 2. Write-ahead logging là gì?
+## 2. What Is Write-Ahead Logging?
 
-**Write-ahead logging** nghĩa là ghi log trước khi ghi dữ liệu mà log mô tả. Trước khi một dirty page được ghi xuống storage, tất cả log record cần thiết để phục hồi trạng thái của trang đó phải được ghi bền vững đến ít nhất LSN tương ứng.
+**Write-ahead logging** means writing the log before writing the data the log describes. Before a dirty page is written to storage, all log records needed to recover that page's state must be durably written up to at least the corresponding LSN.
 
-Quy tắc cốt lõi:
+Core rule:
 
-> Log record mô tả một thay đổi phải được lưu bền vững trước khi data page chứa thay đổi đó được ghi bền vững.
+> A log record describing a change must be durably persisted before the data page containing that change is durably written.
 
-Với giao dịch cần bảo đảm durability, commit record cũng phải được flush bền vững trước khi database xác nhận commit thành công cho client, theo cấu hình durability mà hệ thống cam kết.
+For transactions requiring durability guarantees, the commit record must also be flushed durably before the database confirms commit success to the client, per the configured durability contract.
 
-WAL cho phép database:
+WAL enables a database to:
 
-- Ghi tuần tự vào log, thường hiệu quả hơn nhiều lần ghi rải rác vào data page.
-- Hoãn ghi data page mà vẫn giữ khả năng phục hồi.
-- Làm lại thay đổi đã commit sau crash.
-- Hoàn tác thay đổi chưa commit nếu chúng đã xuất hiện trong data file.
-- Hạn chế thời gian phục hồi bằng checkpoint.
+- Append sequentially to the log, often more efficient than scattered writes to data pages.
+- Defer data page writes while retaining recoverability.
+- Redo committed changes after a crash.
+- Undo uncommitted changes if they already reached data files.
+- Bound recovery time via checkpoints.
 
-WAL là một giao thức về thứ tự và tính bền vững của ghi, không chỉ là một file log văn bản. Log thường là cấu trúc nhị phân có header, loại record, transaction ID, LSN, checksum và payload.
+WAL is a protocol governing write ordering and durability, not merely a text log file. Logs are usually binary structures containing headers, record types, transaction IDs, LSNs, checksums, and payloads.
 
-## 3. Những thành phần thường gặp
+## 3. Common Components
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Transaction manager | Theo dõi trạng thái giao dịch, commit/abort |
-| Log manager | Tạo record, cấp LSN, buffer và flush log |
-| Buffer pool | Giữ các data page trong RAM |
-| Page writer | Ghi dirty page xuống data file |
-| Checkpoint manager | Tạo checkpoint và điều phối việc làm sạch page |
-| Recovery manager | Phân tích log và phục hồi sau crash |
-| Storage layer | Thực hiện ghi, flush và đồng bộ xuống thiết bị |
+| Transaction manager | Tracks transaction states, commit/abort |
+| Log manager | Creates records, assigns LSNs, buffers and flushes logs |
+| Buffer pool | Holds data pages in RAM |
+| Page writer | Writes dirty pages down to data files |
+| Checkpoint manager | Creates checkpoints and coordinates page flushing |
+| Recovery manager | Analyzes logs and recovers after crashes |
+| Storage layer | Executes writes, flushes, and device synchronization |
 
-Luồng dữ liệu khái quát:
+High-level data flow:
 
 ~~~text
 Transaction
@@ -81,15 +81,15 @@ Log buffer -> WAL file -> durable storage
                        Data file page
 ~~~
 
-Thứ tự chính xác giữa cập nhật buffer page và tạo log record phụ thuộc implementation. Điều bắt buộc là log tương ứng phải được bảo đảm bền vững trước khi data page được phép ghi xuống storage.
+The exact ordering between updating the buffer page and creating the log record depends on implementation. What is mandatory is that the corresponding log must be guaranteed durable before the data page is allowed to be written to storage.
 
-## 4. Log record, LSN và pageLSN
+## 4. Log Records, LSN, and pageLSN
 
-Mỗi log record mô tả một sự kiện phục hồi, chẳng hạn bắt đầu giao dịch, thay đổi page, commit/abort, compensation record khi undo, checkpoint hoặc cập nhật metadata.
+Each log record describes a recovery event, such as transaction start, page modification, commit/abort, compensation records during undo, checkpoints, or metadata updates.
 
-**LSN (Log Sequence Number)** là định danh thứ tự của record trong log. LSN thường tăng đơn điệu theo thứ tự log được tạo, cho phép engine xác định record nào xảy ra trước hoặc sau. LSN có thể là byte offset, cặp segment/offset hoặc một số thứ tự logic; không phải database nào cũng dùng cùng định dạng.
+An **LSN (Log Sequence Number)** is the ordering identifier of a record in the log. LSNs usually increase monotonically as log records are generated, letting the engine determine which record came before or after another. An LSN can be a byte offset, a segment/offset pair, or a logical sequence number; not all databases use the same format.
 
-Ví dụ:
+Example:
 
 ~~~text
 LSN 100  BEGIN T1
@@ -98,27 +98,27 @@ LSN 120  UPDATE T1, page P9, old=C, new=D
 LSN 130  COMMIT T1
 ~~~
 
-Trong nhiều thiết kế WAL kiểu ARIES, mỗi data page có **pageLSN**, ghi LSN của log record gần nhất đã được áp dụng vào trang. Nếu page P7 có pageLSN = 110, trạng thái trang đã phản ánh thay đổi tương ứng LSN 110 hoặc một trạng thái mới hơn theo quy tắc của engine.
+In many ARIES-style WAL designs, each data page carries a **pageLSN**, recording the LSN of the most recent log record applied to that page. If page P7 has `pageLSN = 110`, the page reflects the change at LSN 110 or a newer state per engine rules.
 
-Khi recovery redo record có LSN \(r\) cho page P:
+When recovery redoes a record with LSN \(r\) for page P:
 
-- Nếu pageLSN của P nhỏ hơn \(r\), thay đổi có thể chưa được phản ánh trên page và cần redo.
-- Nếu pageLSN của P lớn hơn hoặc bằng \(r\), page đã phản ánh record đó hoặc trạng thái mới hơn, nên có thể bỏ qua redo record này.
+- If P's `pageLSN` is less than \(r\), the change may not yet be reflected on the page and needs redo.
+- If P's `pageLSN` is greater than or equal to \(r\), the page already reflects that record or a newer state, so this redo record can be skipped.
 
-Đây là nguyên tắc khái quát. Engine còn phải xử lý page identity, generation, checksum, record loại đặc biệt và quy tắc riêng của định dạng lưu trữ. pageLSN giúp recovery không áp dụng mù quáng mọi thay đổi nhiều lần.
+This is the general principle. Engines must also handle page identity, generations, checksums, special record types, and storage-format-specific rules. `pageLSN` prevents recovery from blindly reapplying changes multiple times.
 
-## 5. Quy tắc WAL khi ghi data page
+## 5. The WAL Rule When Writing Data Pages
 
-Giả sử một dirty page có pageLSN bằng 500. Trước khi page được ghi xuống data file, log manager phải bảo đảm log đã được flush đến ít nhất LSN 500.
+Suppose a dirty page has `pageLSN` equal to 500. Before that page is written to the data file, the log manager must ensure the log has been flushed through at least LSN 500.
 
-Một quy trình khái quát:
+General sequence:
 
-1. Transaction sửa page trong buffer pool.
-2. Engine tạo WAL record với LSN 500.
-3. Page được đánh dấu dirty và pageLSN được cập nhật.
-4. Page writer muốn ghi page xuống data file.
-5. Page writer yêu cầu log manager flush log đến LSN 500.
-6. Chỉ sau khi flush hoàn tất, page writer mới được ghi page.
+1. Transaction modifies page in the buffer pool.
+2. Engine generates WAL record with LSN 500.
+3. Page is marked dirty and `pageLSN` is updated.
+4. Page writer wants to flush the page to the data file.
+5. Page writer asks the log manager to flush the log through LSN 500.
+6. Only after the flush completes may the page writer write the page.
 
 ~~~mermaid
 sequenceDiagram
@@ -126,81 +126,81 @@ sequenceDiagram
     participant B as Buffer pool
     participant L as Log manager
     participant S as Storage
-    T->>B: Sửa page P
-    T->>L: Tạo log record LSN 500
-    L-->>T: Trả LSN 500
-    B->>B: Đánh dấu dirty, pageLSN=500
-    B->>L: Yêu cầu flush đến LSN 500
-    L->>S: Ghi WAL và đồng bộ
+    T->>B: Modify page P
+    T->>L: Create log record LSN 500
+    L-->>T: Return LSN 500
+    B->>B: Mark dirty, pageLSN=500
+    B->>L: Request flush through LSN 500
+    L->>S: Write WAL and sync
     S-->>L: WAL durable
-    L-->>B: Cho phép flush page
-    B->>S: Ghi data page P
+    L-->>B: Allow page flush
+    B->>S: Write data page P
 ~~~
 
-Nếu data page được ghi trước WAL, crash có thể làm xuất hiện dữ liệu mới mà log phục hồi tương ứng chưa tồn tại. Recovery sẽ không có đủ thông tin để đưa database về trạng thái đúng. Đây chính là điều WAL ngăn chặn.
+If the data page were written before the WAL, a crash could leave new data on disk without the corresponding recovery log. Recovery would lack enough information to bring the database to a consistent state. This is precisely what WAL prevents.
 
-## 6. Commit và durability
+## 6. Commit and Durability
 
-Khi giao dịch commit, database cần bảo đảm log chứa đầy đủ thông tin để phục hồi giao dịch đó. Với WAL thông dụng:
+When a transaction commits, the database must ensure the log holds all information needed to recover that transaction. Under standard WAL:
 
-1. Ghi các log record thay đổi của transaction.
-2. Ghi commit record.
-3. Flush WAL đến commit record theo chế độ durability đang cam kết.
-4. Sau khi flush thành công, xác nhận commit cho client.
+1. Write the transaction's modification log records.
+2. Write the commit record.
+3. Flush the WAL through the commit record per the configured durability mode.
+4. Once the flush succeeds, acknowledge commit to the client.
 
-Data page chưa cần được ghi xuống data file trước khi trả commit. Nếu crash ngay sau khi client nhận thành công, recovery sẽ redo thay đổi từ WAL.
+Data pages do not need to be written to data files before returning commit. If a crash happens immediately after the client receives success, recovery will redo changes from the WAL.
 
-Nếu crash trước khi commit record được flush, database không thể khẳng định giao dịch đã commit bền vững. Khi recovery, giao dịch có thể được xem là chưa commit và bị undo nếu các thay đổi của nó đã ghi xuống data file.
+If a crash happens before the commit record is flushed, the database cannot confirm the transaction committed durably. During recovery, the transaction may be treated as uncommitted and undone if its changes had reached data files.
 
-Client có thể gặp tình huống không biết commit đã thành công hay chưa: request bị ngắt trước khi nhận phản hồi, trong khi server có thể đã flush commit record. Đây là **ambiguous commit outcome**. Ứng dụng cần thiết kế retry an toàn bằng transaction ID, idempotency key hoặc truy vấn trạng thái giao dịch thay vì gửi lại thao tác không kiểm soát.
+A client may face uncertainty over whether a commit succeeded: the connection drops before receiving a response while the server may have flushed the commit record. This is an **ambiguous commit outcome**. Applications must design safe retries using transaction IDs, idempotency keys, or transaction status queries rather than blindly re-issuing operations.
 
-Một số database cho phép chế độ commit bất đồng bộ hoặc giảm mức flush để đổi lấy latency. Khi đó, server có thể trả thành công trước khi log được bảo đảm trên thiết bị bền vững. Sự cố mất điện có thể làm mất một số giao dịch vừa được xác nhận, dù database vẫn phục hồi được cấu trúc. Vì vậy cần đọc rõ durability contract của cấu hình đang chạy.
+Some databases allow asynchronous commit modes or reduced flushing to trade durability for lower latency. In that case, the server may report success before the log is secured on durable storage. Power loss can lose recently confirmed transactions even though the database still recovers structural consistency. Always check the durability contract of the active configuration.
 
-WAL hỗ trợ atomicity và durability, nhưng mức bảo đảm cụ thể phụ thuộc cấu hình, storage stack và phạm vi sự cố. Consistency còn phụ thuộc ràng buộc dữ liệu và logic giao dịch.
+WAL supports atomicity and durability, yet exact guarantees depend on configuration, the storage stack, and the failure scope. Consistency also depends on data constraints and transaction logic.
 
-## 7. Flush log khác với ghi vào page cache
+## 7. Flushing Logs vs. Writing to the Page Cache
 
-Một lệnh ghi thành công không nhất thiết có nghĩa dữ liệu đã nằm trên phương tiện lưu trữ bền vững. Dữ liệu có thể mới được sao chép vào buffer của ứng dụng, kernel page cache, cache của controller hoặc cache của thiết bị.
+A successful write call does not necessarily mean data resides on persistent storage media. Data may only have been copied into application buffers, the kernel page cache, a controller cache, or a device cache.
 
-Trên Unix-like systems:
+On Unix-like systems:
 
-- write() thường chỉ xác nhận số byte đã được kernel nhận.
-- fdatasync() yêu cầu đồng bộ dữ liệu file và metadata cần để truy xuất dữ liệu.
-- fsync() yêu cầu đồng bộ dữ liệu cùng metadata file cần thiết.
-- Với một số thao tác tạo/rename file, cần đồng bộ cả directory để bảo đảm thay đổi tên file bền vững theo hợp đồng filesystem.
+- `write()` typically confirms only the number of bytes accepted by the kernel.
+- `fdatasync()` requests syncing file data and metadata required to retrieve that data.
+- `fsync()` requests syncing file data along with necessary file metadata.
+- For certain file creation/rename operations, the parent directory must also be synced to ensure filename changes are durable per filesystem contracts.
 
-Các API và semantics cụ thể khác nhau giữa hệ điều hành. Database thường đóng gói logic flush trong storage layer. Nếu ổ đĩa hoặc controller báo hoàn tất flush trước khi dữ liệu thực sự bền vững, database không thể tự khắc phục lời hứa sai từ tầng dưới. Power-loss protection, battery-backed cache hoặc firmware đúng chuẩn giúp tăng độ tin cậy.
+Exact APIs and semantics vary across operating systems. Databases usually encapsulate flush logic in a storage layer. If a drive or controller reports flush completion before data is genuinely durable, the database cannot compensate for false guarantees from lower layers. Power-loss protection, battery-backed caches, or compliant firmware improve reliability.
 
-## 8. STEAL và FORCE: hai lựa chọn ảnh hưởng recovery
+## 8. STEAL and FORCE: Two Policies Affecting Recovery
 
-Hai thuộc tính thiết kế thường dùng để mô tả buffer management:
+Two design choices commonly describe buffer pool management:
 
-- **STEAL:** buffer manager có thể ghi một dirty page chứa thay đổi của transaction chưa commit xuống data file.
-- **NO-STEAL:** không ghi page có thay đổi chưa commit xuống data file.
-- **FORCE:** khi transaction commit, buộc ghi tất cả page của transaction xuống data file trước khi xác nhận.
-- **NO-FORCE:** không cần ghi tất cả data page tại thời điểm commit; log đủ bền vững để recovery redo sau đó.
+- **STEAL:** the buffer manager may write a dirty page containing uncommitted transaction changes down to data files.
+- **NO-STEAL:** pages with uncommitted changes are never written to data files.
+- **FORCE:** when a transaction commits, all of its modified pages are forced to data files before acknowledging commit.
+- **NO-FORCE:** data pages need not all be flushed at commit time; durable logs suffice for recovery to redo them later.
 
-Nhiều database dùng chiến lược **STEAL + NO-FORCE** để tận dụng RAM và giảm chi phí commit. Điều này đòi hỏi recovery có cả redo và undo:
+Many databases choose **STEAL + NO-FORCE** to utilize RAM effectively and keep commits fast. This requires recovery to support both redo and undo:
 
-| Chính sách | Hệ quả |
+| Policy | Consequence |
 |---|---|
-| STEAL | Thay đổi chưa commit có thể đã xuất hiện trên data file; cần UNDO sau crash |
-| NO-FORCE | Thay đổi đã commit có thể chưa xuất hiện trên data file; cần REDO sau crash |
+| STEAL | Uncommitted changes may appear in data files; requires UNDO after a crash |
+| NO-FORCE | Committed changes may not yet appear in data files; requires REDO after a crash |
 
-Nếu dùng NO-STEAL, việc undo sau crash có thể đơn giản hơn nhưng buffer pool bị hạn chế vì phải giữ page chưa commit. Nếu dùng FORCE, commit có thể chậm vì phải ghi nhiều data page đồng bộ. WAL với redo/undo cho phép thiết kế linh hoạt hơn.
+Using NO-STEAL can simplify post-crash undo, yet restricts the buffer pool by pinning uncommitted pages in RAM. Using FORCE can slow commits by requiring synchronous writes of many data pages. WAL with redo/undo enables a more flexible design.
 
-## 9. REDO và UNDO
+## 9. REDO and UNDO
 
-Recovery cần trả lời hai câu hỏi:
+Recovery must answer two questions:
 
-- Những thay đổi nào đã commit nhưng chưa chắc được ghi xuống data file? Cần **REDO**.
-- Những thay đổi nào thuộc transaction chưa commit nhưng có thể đã ghi xuống data file? Cần **UNDO**.
+- Which committed changes may not have been written to data files yet? They require **REDO**.
+- Which uncommitted changes may already have been written to data files? They require **UNDO**.
 
-REDO áp dụng lại thay đổi đã có trong log để bảo đảm hiệu ứng của transaction commit xuất hiện trong database. Trong thiết kế kiểu ARIES, recovery thường redo các record cần thiết để tái tạo lịch sử đến thời điểm crash, sau đó undo các transaction chưa commit.
+REDO reapplies logged changes so the effects of committed transactions appear in the database. In ARIES-style designs, recovery typically redoes required records to reconstruct history up to the crash point, and then undoes uncommitted transactions.
 
-UNDO đảo ngược các thay đổi của transaction chưa commit. Log có thể lưu old value, before-image hoặc thông tin đủ để tạo thao tác ngược. Một số record cấu trúc không thể đảo ngược bằng cách ghi giá trị cũ đơn giản; engine cần loại record và thuật toán riêng.
+UNDO reverses changes from uncommitted transactions. Logs may store old values, before-images, or sufficient information to generate inverse operations. Some structural records cannot be reversed merely by restoring old values; engines require dedicated record types and algorithms.
 
-Ví dụ:
+Example:
 
 ~~~text
 T1 BEGIN
@@ -213,62 +213,62 @@ T2 UPDATE C:  200 -> 150
 CRASH
 ~~~
 
-Nếu T1 có commit record durable, recovery phải bảo đảm A=900 và B=600 sau khi phục hồi. T2 chưa commit nên thay đổi C=150 phải được undo nếu nó đã được ghi vào data page.
+If T1 has a durable commit record, recovery must ensure A=900 and B=600 afterward. Because T2 never committed, its change C=150 must be undone if it had been written to the data page.
 
-## 10. Before-image, after-image và loại log record
+## 10. Before-Images, After-Images, and Log Record Types
 
-Log có thể lưu dữ liệu cũ (before-image), dữ liệu mới (after-image) hoặc mô tả thao tác ở mức logic/physical. Cách lưu ảnh ảnh hưởng khả năng redo/undo và dung lượng log.
+Logs can store old data (before-image), new data (after-image), or logical/physical operation descriptions. Image choices affect redo/undo capabilities and log size.
 
-| Kiểu thông tin | Hữu ích cho | Ví dụ |
+| Information Type | Useful For | Example |
 |---|---|---|
-| Before-image | UNDO | Giá trị trước khi cập nhật |
-| After-image | REDO | Giá trị mới cần ghi lại |
-| Physical/logical operation | REDO/UNDO theo semantics | Thay đổi byte, slot, record hoặc thao tác logic |
-| Compensation Log Record (CLR) | Ghi nhận undo đã thực hiện | Record mô tả hành động bù và vị trí tiếp tục undo |
+| Before-image | UNDO | Value prior to update |
+| After-image | REDO | New value to rewrite |
+| Physical/logical operation | REDO/UNDO per semantics | Byte, slot, record, or logical modification |
+| Compensation Log Record (CLR) | Recording completed undo work | Record describing compensating action and next undo position |
 
-Một hệ thống có thể dùng physiological logging: log mô tả thao tác vật lý bên trong một page nhưng xác định page bằng định danh logic. Đây là cách cân bằng giữa log vật lý quá chi tiết và log logic quá khó tái hiện. Không phải database nào cũng lưu old/new value theo đúng dạng ví dụ; cấu trúc record là chi tiết implementation.
+A system may use physiological logging: the log describes physical operations within a single page while identifying the page logically. This balances overly verbose physical logging against hard-to-replay logical logging. Not all databases store old/new values in this exact form; record layout is an implementation detail.
 
-## 11. Checkpoint là gì?
+## 11. What Is a Checkpoint?
 
-Nếu database phải đọc log từ đầu lịch sử mỗi khi crash, thời gian recovery sẽ tăng theo kích thước log. **Checkpoint** tạo một mốc phục hồi để engine biết phần nào của log cần xét và trạng thái nào cần quan tâm.
+If a database had to read logs from the very beginning of history on every crash, recovery time would grow with total log history. A **checkpoint** creates a recovery point so the engine knows which portion of the log to inspect and what state matters.
 
-Checkpoint có thể ghi nhận:
+A checkpoint may record:
 
-- LSN tại thời điểm bắt đầu hoặc kết thúc checkpoint.
-- Danh sách transaction đang hoạt động.
-- Danh sách dirty page và recLSN của mỗi page.
-- Các metadata cần để khởi động recovery.
-- Mốc log cũ nhất chưa thể tái sử dụng.
+- LSN at checkpoint start or completion.
+- List of active transactions.
+- List of dirty pages and each page's `recLSN`.
+- Metadata required to initiate recovery.
+- The oldest log position not yet eligible for reuse.
 
-Checkpoint không nhất thiết ghi tất cả dirty page ngay lập tức. Trong nhiều engine, checkpoint là fuzzy checkpoint: giao dịch vẫn chạy, page vẫn được cập nhật và log tiếp tục tăng trong lúc checkpoint diễn ra.
+A checkpoint does not necessarily flush every dirty page immediately. In many engines, checkpoints are fuzzy checkpoints: transactions keep running, pages keep updating, and logs keep growing while checkpointing runs.
 
-Checkpoint khác backup:
+Checkpoints differ from backups:
 
-- Checkpoint giúp recovery bắt đầu gần trạng thái gần nhất và xác định log cần xử lý.
-- Backup là bản sao dữ liệu dùng để khôi phục khi data file mất hoặc hỏng.
-- Archive log/WAL cho phép phát lại các thay đổi sau backup, hỗ trợ phục hồi đến một thời điểm.
+- Checkpoints let recovery start near recent state and bound log processing.
+- Backups are copies of data used to restore when data files are lost or corrupted.
+- Archived logs/WAL allow replaying changes after a backup, enabling point-in-time recovery.
 
-Checkpoint không tạo ra bản sao độc lập của database và không thay thế backup.
+Checkpoints do not create an independent copy of the database and do not replace backups.
 
-## 12. Fuzzy checkpoint và dirty page table
+## 12. Fuzzy Checkpoints and the Dirty Page Table
 
-Một checkpoint đơn giản có thể dừng ghi, flush mọi dirty page và ghi một mốc duy nhất. Cách này dễ hình dung nhưng có thể gây pause dài với database lớn.
+A simple checkpoint could pause writes, flush all dirty pages, and record a single marker. While conceptually simple, this can cause long stalls on large databases.
 
-Fuzzy checkpoint giảm thời gian dừng bằng cách ghi lại trạng thái phục hồi trong khi hệ thống vẫn tiếp tục xử lý giao dịch. Một cấu trúc quan trọng trong kiểu ARIES là **Dirty Page Table (DPT)**, liệt kê các page có thể còn thay đổi chưa được ghi xuống data file.
+Fuzzy checkpoints reduce stalls by recording recovery state while the system continues processing transactions. A key ARIES-style structure is the **Dirty Page Table (DPT)**, listing pages that may hold modifications not yet written to data files.
 
-Với mỗi dirty page, DPT có thể lưu **recLSN**: LSN sớm nhất có thể cần redo cho page đó. Recovery không cần redo các record trước recLSN của page nếu trạng thái page trên disk đã phản ánh chúng.
+For each dirty page, the DPT can store **recLSN**: the earliest LSN that might need redo for that page. Recovery does not need to redo records earlier than a page's `recLSN` if the on-disk page already reflects them.
 
-| Page | recLSN | Ý nghĩa |
+| Page | recLSN | Meaning |
 |---|---:|---|
-| P1 | 120 | Thay đổi sớm nhất chưa chắc đã được flush bắt đầu ở LSN 120 |
-| P4 | 175 | P4 có thể cần redo từ LSN 175 |
-| P9 | 210 | P9 có thể cần redo từ LSN 210 |
+| P1 | 120 | Earliest potentially unflushed change starts at LSN 120 |
+| P4 | 175 | P4 may need redo starting from LSN 175 |
+| P9 | 210 | P9 may need redo starting from LSN 210 |
 
-LSN bắt đầu redo có thể là recLSN nhỏ nhất trong DPT, không nhất thiết là LSN của checkpoint record.
+The starting LSN for redo can be the smallest `recLSN` in the DPT, not necessarily the LSN of the checkpoint record itself.
 
-## 13. Checkpoint không có nghĩa mọi transaction đã commit
+## 13. Checkpoints Do Not Mean All Transactions Committed
 
-Một checkpoint có thể diễn ra trong khi transaction vẫn đang chạy:
+A checkpoint can occur while transactions are still running:
 
 ~~~text
 LSN 100  BEGIN T1
@@ -276,51 +276,51 @@ LSN 110  UPDATE T1, page P1
 LSN 120  CHECKPOINT BEGIN
 LSN 130  BEGIN T2
 LSN 140  UPDATE T2, page P2
-LSN 150  CHECKPOINT END (snapshot trạng thái)
+LSN 150  CHECKPOINT END (state snapshot)
 LSN 160  COMMIT T1
 CRASH
 ~~~
 
-T1 có thể commit sau checkpoint; T2 có thể chưa commit. Recovery phải dùng trạng thái transaction và dirty page tại checkpoint cùng các record sau đó để xác định công việc. Không thể chỉ thấy checkpoint rồi xem tất cả transaction trước đó đã hoàn tất.
+T1 may commit after the checkpoint; T2 may remain uncommitted. Recovery must use transaction and dirty-page state at the checkpoint together with subsequent records to determine needed work. Seeing a checkpoint never implies all prior transactions finished.
 
-Checkpoint giúp rút ngắn quá trình phân tích log, nhưng recovery vẫn phải xem các record cần thiết sau checkpoint và có thể phải xét các transaction bắt đầu trước checkpoint nhưng kết thúc sau đó.
+Checkpoints shorten log analysis, yet recovery still inspects necessary records after the checkpoint and may need to handle transactions that began before the checkpoint and ended afterward.
 
-## 14. ARIES: Analysis, Redo và Undo
+## 14. ARIES: Analysis, Redo, and Undo
 
-**ARIES (Algorithms for Recovery and Isolation Exploiting Semantics)** là một thuật toán recovery nổi tiếng cho database dùng WAL, STEAL và NO-FORCE. Nhiều hệ thống dùng biến thể hoặc nguyên tắc tương tự, nhưng không phải database nào cũng triển khai ARIES nguyên bản.
+**ARIES (Algorithms for Recovery and Isolation Exploiting Semantics)** is a well-known recovery algorithm for databases using WAL, STEAL, and NO-FORCE. Many systems use variants or similar principles, though not every database implements original ARIES verbatim.
 
-ARIES mô tả ba pha chính:
+ARIES describes three main phases:
 
-1. **Analysis:** xác định transaction nào đang hoạt động tại thời điểm crash và page nào có thể dirty.
-2. **Redo:** phát lại các thay đổi cần thiết để tái tạo trạng thái database tại thời điểm crash (repeat history).
-3. **Undo:** hoàn tác các transaction chưa commit.
+1. **Analysis:** determines which transactions were active at crash time and which pages may be dirty.
+2. **Redo:** replays necessary changes to reconstruct database state up to crash time (repeat history).
+3. **Undo:** rolls back uncommitted transactions.
 
 ~~~mermaid
 flowchart TD
-    A["Crash recovery bắt đầu"] --> B["Analysis: đọc checkpoint và log"]
-    B --> C["Dựng Transaction Table và Dirty Page Table"]
-    C --> D["Redo: phát lại các record cần thiết"]
-    D --> E["Database tái tạo lịch sử đến lúc crash"]
-    E --> F["Undo: hoàn tác transaction chưa commit"]
-    F --> G["Ghi CLR và trạng thái abort/end"]
-    G --> H["Recovery hoàn tất, cho phép phục vụ"]
+    A["Crash recovery starts"] --> B["Analysis: read checkpoint and log"]
+    B --> C["Build Transaction Table and Dirty Page Table"]
+    C --> D["Redo: replay needed records"]
+    D --> E["Database reconstructs history up to crash"]
+    E --> F["Undo: roll back uncommitted transactions"]
+    F --> G["Write CLRs and abort/end records"]
+    G --> H["Recovery complete, resume service"]
 ~~~
 
-**Analysis** bắt đầu từ checkpoint phù hợp và đọc tiếp log. Nó dựng Transaction Table (trạng thái transaction và lastLSN), Dirty Page Table (page có thể chưa được flush và recLSN tương ứng) cùng các mốc LSN cần thiết để redo và undo. Transaction đã có commit/end record được xem là hoàn tất; transaction còn active hoặc chưa commit tại crash được xem là loser transaction cần undo.
+**Analysis** starts from an appropriate checkpoint and scans forward through the log. It builds the Transaction Table (transaction states and `lastLSN`), the Dirty Page Table (potentially unflushed pages and their `recLSN`), and the LSN bounds needed for redo and undo. Transactions with commit/end records are complete; transactions still active or uncommitted at crash time are loser transactions requiring undo.
 
-**Redo** bắt đầu từ LSN sớm nhất cần thiết, thường dựa trên recLSN nhỏ nhất trong DPT. Với mỗi record có thể redo, recovery kiểm tra pageLSN trên page. Nếu pageLSN nhỏ hơn LSN record và record áp dụng được, thực hiện redo; nếu pageLSN đã bằng hoặc lớn hơn LSN record, có thể bỏ qua vì page đã phản ánh thay đổi đó.
+**Redo** begins at the earliest required LSN, typically based on the smallest `recLSN` in the DPT. For each redoable record, recovery checks `pageLSN` on the page. If `pageLSN` is less than the record's LSN and the record applies, redo executes; if `pageLSN` is already greater than or equal to the record's LSN, it can be skipped because the page already reflects that change.
 
-Redo có thể phát lại thay đổi của cả transaction sau này sẽ bị undo. Đây là ý tưởng **repeat history**: trước tiên tái tạo chính xác trạng thái lịch sử tại thời điểm crash, sau đó mới undo các loser transaction.
+Redo may replay changes even from transactions that will later be undone. This is the **repeat history** principle: first faithfully reconstruct the historical state at crash time, then undo loser transactions.
 
-**Undo** đi ngược chuỗi log của từng loser transaction để đảo ngược các thay đổi. Khi undo một record, ARIES ghi **Compensation Log Record (CLR)** mô tả thao tác bù đã thực hiện. CLR có thông tin như undoNextLSN để recovery biết record tiếp theo cần undo nếu lại crash.
+**Undo** walks backward through each loser transaction's log chain to reverse changes. When undoing a record, ARIES writes a **Compensation Log Record (CLR)** describing the compensating action taken. A CLR includes fields such as `undoNextLSN` so recovery knows which record to undo next if another crash occurs.
 
-CLR là redo-only: khi recovery chạy lại, nó phát lại hành động bù đã ghi nhận, không undo CLR một lần nữa. Nhờ đó, recovery có thể tự phục hồi nếu chính quá trình recovery bị crash.
+CLRs are redo-only: if recovery runs again, it replays recorded compensating actions without undoing a CLR itself. This allows recovery to recover cleanly even if recovery crashes repeatedly.
 
-## 15. Vì sao cần Compensation Log Record?
+## 15. Why Are Compensation Log Records Needed?
 
-Giả sử T2 đã cập nhật page P ở LSN 200 nhưng chưa commit. Recovery bắt đầu undo T2 và đảo ngược thay đổi đó. Nếu máy lại mất điện ngay sau khi undo nhưng trước khi ghi một dấu mốc bền vững, lần recovery tiếp theo không biết thao tác undo đã hoàn tất hay chưa.
+Suppose T2 updated page P at LSN 200 without committing. Recovery begins undoing T2 and reverses that change. If power drops immediately after undoing in memory/disk before recording durable progress, the next recovery pass would not know whether that undo already ran.
 
-CLR ghi nhận hành động bù như một phần của WAL:
+CLRs record compensating actions as part of the WAL:
 
 ~~~text
 LSN 200  UPDATE T2, page P
@@ -328,13 +328,13 @@ LSN 250  CLR T2, undo UPDATE P, undoNextLSN=180
 CRASH DURING RECOVERY
 ~~~
 
-Khi recovery chạy lại, nó redo CLR để bảo đảm thao tác bù được phản ánh, rồi tiếp tục undo từ undoNextLSN. CLR làm cho recovery có thể tiếp tục qua nhiều lần crash mà không đảo ngược nhầm một hành động bù đã hoàn tất.
+When recovery restarts, it redoes the CLR to ensure the compensating action is reflected, then continues undoing from `undoNextLSN`. CLRs let recovery survive multiple crashes without mistakenly re-reversing an already completed compensation.
 
-Đây là một chi tiết quan trọng của recovery hiện đại: không chỉ giao dịch ứng dụng cần WAL; chính các thao tác phục hồi cũng cần được ghi log bền vững.
+This is a key insight of modern recovery: not only do application transactions need WAL, recovery operations themselves must also be durably logged.
 
-## 16. Một ví dụ phục hồi đầy đủ
+## 16. A Complete Recovery Walkthrough
 
-Xét log và trạng thái page sau đây:
+Consider the following log and page states:
 
 ~~~text
 LSN 10  BEGIN T1
@@ -346,178 +346,178 @@ LSN 60  UPDATE T2, P3: count 5 -> 4
 CRASH
 ~~~
 
-Giả sử P1 và P2 đã được flush, P3 chưa được flush. T1 có commit record durable; T2 chưa commit.
+Assume P1 and P2 were flushed, while P3 was not flushed. T1 has a durable commit record; T2 never committed.
 
-Recovery cần:
+Recovery must:
 
-- Giữ thay đổi T1 trên P1 vì T1 đã commit.
-- Undo thay đổi của T2 trên P2 và P3 vì T2 chưa commit.
-- Không cần redo P1/P2 nếu pageLSN trên disk đã phản ánh record tương ứng; page P2 vẫn phải được undo vì thay đổi đó thuộc T2.
-- Ghi CLR cho mỗi thao tác undo cần được ghi nhận.
+- Retain T1's change on P1 because T1 committed.
+- Undo T2's changes on P2 and P3 because T2 did not commit.
+- Skip redoing P1/P2 if their on-disk `pageLSN` already reflects the corresponding records; page P2 must still be undone because that change belongs to T2.
+- Write CLRs for each undo operation requiring logging.
 
-Sau recovery:
+After recovery:
 
-| Dữ liệu | Trạng thái mong đợi |
+| Data | Expected State |
 |---|---|
 | P1.balance | 900 |
 | P2.stock | 20 |
 | P3.count | 5 |
 
-T1 được giữ lại; T2 được hoàn tác toàn bộ. Kết quả không phụ thuộc việc page nào đã được flush trước crash, miễn là WAL và recovery metadata tuân thủ giao thức.
+T1 is preserved; T2 is completely rolled back. The outcome does not depend on which pages happened to flush before the crash, as long as WAL and recovery metadata followed the protocol.
 
-## 17. Group commit: chia sẻ chi phí flush log
+## 17. Group Commit: Amortizing Log Flush Overhead
 
-Nếu mỗi transaction commit đều yêu cầu một lần flush đồng bộ riêng, throughput có thể bị giới hạn bởi latency của storage. **Group commit** cho phép nhiều transaction cùng chờ và dùng chung một lần flush log.
+If every committing transaction required its own synchronous flush, throughput would be capped by storage latency. **Group commit** allows multiple transactions to wait together and share a single log flush.
 
-Ví dụ:
+Example:
 
-1. T1 tạo commit record tại LSN 100.
-2. T2 tạo commit record tại LSN 110.
-3. T3 tạo commit record tại LSN 120.
-4. Log manager flush WAL đến LSN 120.
-5. Khi flush hoàn tất, T1, T2 và T3 có thể được xác nhận commit.
+1. T1 writes a commit record at LSN 100.
+2. T2 writes a commit record at LSN 110.
+3. T3 writes a commit record at LSN 120.
+4. The log manager flushes WAL through LSN 120.
+5. Once the flush finishes, T1, T2, and T3 can all be acknowledged as committed.
 
-Điều kiện là flush đến LSN 120 cũng làm bền vững mọi record trước đó trong cùng thứ tự log. Group commit cải thiện throughput bằng cách gom nhiều commit vào một I/O đồng bộ, nhưng có thể thêm một khoảng chờ ngắn để gom nhóm.
+The requirement is that flushing through LSN 120 also persists all preceding records in the log order. Group commit increases throughput by batching multiple commits into one synchronous I/O, though it may add a brief delay to gather a batch.
 
-Batch lớn có thể tăng throughput nhưng tăng commit latency; batch nhỏ giảm thời gian chờ nhưng tăng số lần flush. Hệ thống cần cân bằng theo workload, thiết bị và yêu cầu latency. Group commit không thay đổi quy tắc WAL; nó tối ưu cách thực hiện flush.
+Larger batches increase throughput at the cost of higher commit latency; smaller batches cut wait times at the cost of more flushes. Systems balance batching according to workload, hardware, and latency targets. Group commit does not alter the WAL rule; it optimizes how flushes execute.
 
-## 18. Checkpoint và việc tái sử dụng log
+## 18. Checkpoints and Log Reuse
 
-WAL thường được chia thành segment hoặc file nối tiếp. Log cũ chỉ có thể được tái sử dụng hoặc xóa khi chắc chắn không còn cần cho:
+WAL is usually divided into segments or sequential files. Old logs can only be recycled or deleted once guaranteed no longer needed for:
 
-- Recovery sau crash từ checkpoint hiện tại.
-- Undo transaction còn hoạt động.
-- Replica hoặc standby chưa nhận log, nếu hệ thống dùng replication.
-- Backup và point-in-time recovery.
-- Các consumer khác đang đọc log.
+- Crash recovery from the current checkpoint.
+- Undoing active transactions.
+- Replicas or standbys that have not yet received the logs, if replication is active.
+- Backups and point-in-time recovery.
+- Other consumers reading the log.
 
-Một checkpoint hoàn tất không nhất thiết cho phép xóa toàn bộ log trước checkpoint. Transaction lâu dài, dirty page chưa flush, replication slot hoặc backup có thể giữ lại một mốc log cũ hơn.
+Completing a checkpoint does not automatically permit deleting all logs before that checkpoint. Long-running transactions, unflushed dirty pages, replication slots, or backups may pin an older log position.
 
-Nếu log bị giữ lại quá lâu, dung lượng storage có thể tăng nhanh. Các nguyên nhân thường gặp gồm transaction mở quá lâu, checkpoint không theo kịp tốc độ ghi, replication consumer bị chậm, backup/archive bị gián đoạn hoặc page writer/storage quá chậm.
+If logs are retained too long, storage usage can grow rapidly. Common causes include overly long open transactions, checkpoints falling behind write rates, lagging replication consumers, stalled backups/archiving, or slow page writers/storage.
 
-Xóa log còn cần thiết có thể khiến recovery hoặc replica không thể tiếp tục. Retention phải do database quản lý theo metadata; không nên xóa thủ công file WAL đang được hệ thống sử dụng.
+Deleting logs that are still needed can break recovery or replicas. Log retention must be managed by the database via metadata; never manually delete WAL files actively used by the system.
 
-## 19. Torn page và partial write
+## 19. Torn Pages and Partial Writes
 
-Một data page có thể được ghi theo nhiều sector hoặc nhiều thao tác ở tầng thiết bị. Nếu crash giữa lúc ghi, page trên storage có thể chứa một phần dữ liệu cũ và một phần dữ liệu mới. Đây là **torn page** (trang bị xé/ghi dở).
+A data page may span multiple sectors or device operations. If a crash strikes mid-write, the page on storage can hold part old data and part new data. This is a **torn page**.
 
-WAL record có thể đủ để redo thay đổi logic, nhưng nếu page nền đã bị hỏng ở mức vật lý, engine cần biết cách tái tạo page hợp lệ. Một số hệ thống dùng:
+WAL records may suffice to redo logical changes, yet if the underlying page is physically corrupted, the engine needs a way to reconstruct a valid page. Systems may use:
 
-- **Full-page image/full-page write:** ghi ảnh đầy đủ của page vào WAL ở lần thay đổi đầu tiên sau checkpoint hoặc theo chính sách tương tự.
-- **Page checksum:** phát hiện page bị hỏng hoặc ghi dở.
-- **Atomic write support:** tận dụng khả năng ghi nguyên tử của thiết bị/sector nếu có và nếu storage contract bảo đảm.
-- **Doublewrite buffer:** ghi page vào vùng an toàn trước, đồng bộ, rồi mới ghi vị trí chính; khi crash có thể phục hồi từ bản sao hoàn chỉnh.
+- **Full-page images/full-page writes:** log the complete page image into WAL on its first modification after a checkpoint or per a similar policy.
+- **Page checksums:** detect corrupted or partially written pages.
+- **Atomic write support:** leverage device/sector atomic write capabilities where available and guaranteed by the storage contract.
+- **Doublewrite buffer:** write pages to a safe staging area first, sync, then write to primary locations; on crash, recover from the intact staging copy.
 
-Các kỹ thuật có chi phí về dung lượng log hoặc I/O. Chi tiết phụ thuộc database, filesystem, kích thước page và thiết bị. WAL không thay thế checksum, backup, replication hoặc kiểm tra lỗi thiết bị. Nếu cả data page và log record cần thiết đều hỏng, recovery có thể không đủ thông tin để khôi phục.
+These techniques incur log space or I/O overhead. Details depend on the database, filesystem, page size, and device. WAL does not replace checksums, backups, replication, or hardware error checking. If both a data page and its required log records are corrupted, recovery may lack enough information to restore.
 
-## 20. WAL và filesystem journaling
+## 20. WAL vs. Filesystem Journaling
 
-Database WAL và filesystem journaling có cùng ý tưởng ghi metadata/thay đổi vào journal trước khi áp dụng chúng vào vị trí chính, nhưng phạm vi và mục tiêu khác nhau.
+Database WAL and filesystem journaling share the concept of logging metadata/changes before applying them to primary locations, yet their scope and goals differ.
 
-| Khía cạnh | Database WAL | Filesystem journal |
+| Aspect | Database WAL | Filesystem Journal |
 |---|---|---|
-| Đối tượng | Transaction, record và data page của database | Metadata filesystem, đôi khi cả file data |
-| Mục tiêu | Atomicity, durability và recovery của database | Giữ cấu trúc filesystem nhất quán sau crash |
-| Transaction | Theo semantics SQL/database | Theo transaction nội bộ filesystem |
-| Redo/undo | Có thể phục hồi transaction đã commit và undo transaction chưa commit | Tùy chế độ journaling, thường tập trung vào consistency metadata |
-| Phạm vi | Nội dung logic của database | Cấu trúc và metadata filesystem |
+| Target | Database transactions, records, and data pages | Filesystem metadata, occasionally file data |
+| Goal | Database atomicity, durability, and recovery | Keep filesystem structure consistent after crashes |
+| Transactions | Per SQL/database semantics | Per internal filesystem transactions |
+| Redo/undo | Recovers committed transactions and undoes uncommitted ones | Depends on journaling mode; usually focused on metadata consistency |
+| Scope | Logical database contents | Filesystem structure and metadata |
 
-Một database WAL thường nằm trên filesystem, nên hai tầng cùng có thể dùng journaling hoặc cache. Điều này tạo ra nhiều tầng buffering và flush; database phải dùng API đồng bộ phù hợp để không dựa vào giả định sai về thứ tự ghi của filesystem.
+A database WAL usually sits atop a filesystem, so both layers may employ journaling or caching. This creates multiple buffering and flush layers; databases must use appropriate sync APIs so they do not rely on false assumptions about filesystem write ordering.
 
-Filesystem journal không thay thế database WAL. Ngược lại, database WAL cũng không bảo vệ toàn bộ metadata của filesystem.
+A filesystem journal does not replace a database WAL. Conversely, a database WAL does not protect all filesystem metadata.
 
-## 21. WAL trong SQLite và PostgreSQL
+## 21. WAL in SQLite and PostgreSQL
 
-Các hệ quản trị cơ sở dữ liệu phổ biến dùng WAL nhưng chi tiết khác nhau.
+Popular DBMSs use WAL with differing implementation details.
 
-### SQLite WAL mode
+### SQLite WAL Mode
 
-Trong WAL mode, SQLite ghi các thay đổi vào file WAL thay vì ghi đè ngay vào database file. Reader có thể đọc snapshot phù hợp; writer append frame vào WAL. Checkpoint chuyển các page từ WAL trở lại database file.
+In WAL mode, SQLite writes changes into a separate WAL file instead of immediately overwriting the main database file. Readers read a consistent snapshot; writers append frames to the WAL. Checkpointing transfers pages from the WAL back into the database file.
 
-Một số khái niệm:
+Key concepts:
 
-- WAL file chứa header và các frame.
-- Mỗi frame chứa page number, thông tin commit/snapshot và nội dung page.
-- Commit được xác định bằng metadata trong frame cuối của transaction.
-- Checkpoint copy các page cần thiết từ WAL về database file.
-- WAL có thể tiếp tục tồn tại sau checkpoint và được tái sử dụng tùy trạng thái reader/writer.
+- The WAL file contains a header and frames.
+- Each frame holds a page number, commit/snapshot metadata, and page contents.
+- Commits are marked via metadata in the transaction's final frame.
+- Checkpointing copies required pages from the WAL back to the database file.
+- The WAL file may persist after checkpointing and be reused depending on reader/writer state.
 
-Reader đang giữ snapshot cũ có thể khiến checkpoint không thể hoàn tất việc chuyển mọi frame về database file. Đây là một lý do WAL file có thể lớn dù ứng dụng vẫn đọc/ghi bình thường.
+Readers holding open older snapshots can prevent checkpointing from transferring all frames back to the database file. This is one reason a WAL file can grow large even under normal application reads and writes.
 
 ### PostgreSQL WAL
 
-PostgreSQL ghi WAL record mô tả thay đổi trước khi data page tương ứng được ghi xuống data file. Commit record được flush theo cấu hình durability; background writer và checkpoint writer ghi dirty buffers xuống data files. WAL cũng được dùng cho crash recovery, streaming replication và point-in-time recovery.
+PostgreSQL writes WAL records describing changes before corresponding data pages are written to data files. Commit records are flushed per durability settings; background writers and checkpointers flush dirty buffers to data files. WAL also underpins crash recovery, streaming replication, and point-in-time recovery.
 
-Một số thuật ngữ:
+Key terms:
 
-- WAL segment: file chứa một phần dải log.
-- Checkpoint: mốc phục hồi và đồng bộ dirty buffers theo chính sách.
-- Archive: sao chép segment đã hoàn tất sang kho lưu trữ.
-- LSN: vị trí trong luồng WAL.
-- Replication slot: có thể giữ WAL cần thiết cho consumer.
+- WAL segment: file holding a portion of the log stream.
+- Checkpoint: recovery point and dirty-buffer sync per policy.
+- Archive: copying completed segments to an archive store.
+- LSN: position in the WAL stream.
+- Replication slot: retains WAL needed by downstream consumers.
 
-Không nên áp dụng chi tiết frame của SQLite cho PostgreSQL hoặc ngược lại. Cả hai cùng dùng WAL nhưng cấu trúc record, checkpoint, concurrency và lifecycle file khác nhau.
+Do not apply SQLite frame specifics to PostgreSQL or vice versa. Both use WAL, yet record layouts, checkpoints, concurrency, and file lifecycles differ.
 
-## 22. Backup và Point-in-Time Recovery (PITR)
+## 22. Backups and Point-in-Time Recovery (PITR)
 
-WAL cho phép phục hồi từ backup đến một thời điểm cụ thể nếu có đủ log liên tục từ thời điểm backup đến mục tiêu.
+WAL enables restoring from a backup up to a specific point in time, provided continuous logs exist from the backup through the target point.
 
-Một quy trình PITR khái quát:
+A general PITR workflow:
 
-1. Tạo base backup nhất quán của database.
-2. Lưu trữ an toàn các WAL segment phát sinh từ lúc backup bắt đầu theo yêu cầu của database.
-3. Khi cần phục hồi, khôi phục base backup vào một vị trí mới.
-4. Cấu hình database phát lại WAL liên tục từ backup.
-5. Dừng replay tại target time, target LSN hoặc transaction marker đã chọn.
-6. Mở database ở trạng thái phục hồi mong muốn.
+1. Take a consistent base backup of the database.
+2. Safely archive WAL segments generated from when the backup started, per database requirements.
+3. When recovery is needed, restore the base backup to a new location.
+4. Configure the database to replay archived WAL continuously from the backup.
+5. Stop replay at the chosen target time, target LSN, or transaction marker.
+6. Open the database in the desired recovered state.
 
 ~~~mermaid
 flowchart LR
-    A["Base backup tại T0"] --> B["WAL segment liên tục"]
+    A["Base backup at T0"] --> B["Continuous WAL segments"]
     B --> C["WAL replay"]
     C --> D["Target time / LSN T1"]
-    D --> E["Database phục hồi tại T1"]
+    D --> E["Recovered database at T1"]
 ~~~
 
-PITR không thể phục hồi log chưa được archive hoặc đã mất. Một lỗ hổng trong chuỗi WAL có thể khiến không thể replay vượt qua điểm đó. Backup và WAL archive cần được kiểm tra, sao lưu và thử restore định kỳ.
+PITR cannot recover unarchived or missing logs. A gap in the WAL sequence can prevent replaying past that point. Backups and WAL archives must be verified, stored safely, and periodically restore-tested.
 
-**RPO (Recovery Point Objective)** là lượng dữ liệu tối đa có thể chấp nhận mất theo thời gian. **RTO (Recovery Time Objective)** là thời gian tối đa mong muốn để dịch vụ hoạt động trở lại. Commit durability, tần suất archive, checkpoint, tốc độ storage, kích thước log và quy trình restore đều ảnh hưởng RPO/RTO.
+**RPO (Recovery Point Objective)** is the maximum acceptable data loss measured in time. **RTO (Recovery Time Objective)** is the maximum target time to restore service operation. Commit durability, archive frequency, checkpoints, storage speed, log volume, and restore procedures all impact RPO/RTO.
 
-## 23. Các tình huống crash và kết quả mong đợi
+## 23. Crash Scenarios and Expected Outcomes
 
-| Thời điểm crash | Trạng thái log/data | Recovery mong đợi |
+| Crash Point | Log/Data State | Expected Recovery |
 |---|---|---|
-| Trước khi có log record | Chưa có thay đổi bền vững được ghi nhận | Transaction không để lại thay đổi |
-| Sau update log, trước commit | Có record cập nhật nhưng chưa commit | Undo transaction nếu thay đổi đã được ghi vào page |
-| Sau commit record nhưng trước flush commit | Commit chưa được bảo đảm durable | Có thể được xem là chưa commit sau crash |
-| Sau khi commit record durable, trước data page flush | WAL có commit bền vững, page có thể cũ | Redo để giữ giao dịch đã commit |
-| Trong lúc ghi data page | Page có thể mới, cũ hoặc torn | Dùng WAL cùng cơ chế bảo vệ page để phục hồi |
-| Trong lúc checkpoint | Checkpoint có thể chưa hoàn tất | Dùng checkpoint hợp lệ trước đó và log sau mốc cần thiết |
-| Trong lúc undo recovery | Một phần undo có thể đã xảy ra | Dùng CLR để redo hành động bù và tiếp tục undo |
+| Before any log record | No durable changes recorded | Transaction leaves no changes |
+| After update log, before commit | Update records exist without commit | Undo transaction if changes reached pages |
+| After commit record, before commit flush | Commit not guaranteed durable | May be treated as uncommitted after crash |
+| After durable commit record, before data page flush | WAL has durable commit; page may be stale | Redo to retain committed transaction |
+| While writing data page | Page may be new, old, or torn | Use WAL plus page-protection mechanism to recover |
+| During checkpoint | Checkpoint may be incomplete | Use prior valid checkpoint and subsequent required logs |
+| During undo recovery | Partial undo may have occurred | Use CLRs to redo compensating actions and resume undo |
 
-Điều quan trọng là trạng thái client nhìn thấy và trạng thái bền vững phải được xác định theo commit protocol. Nếu client không nhận được phản hồi, kết quả commit có thể chưa rõ; ứng dụng cần xử lý retry idempotent.
+Crucially, client-visible state and durable state must align with the commit protocol. If a client receives no response, commit outcome may be ambiguous; applications must handle idempotent retries.
 
-## 24. Theo dõi hoạt động WAL và checkpoint
+## 24. Monitoring WAL and Checkpoints
 
-Các hệ quản trị cung cấp thống kê hoặc view riêng để theo dõi:
+DBMSs expose statistics or dedicated views for monitoring:
 
-- Số byte/segment WAL được tạo theo thời gian.
-- Tốc độ flush và archive.
-- Checkpoint được yêu cầu, hoàn tất và thời lượng.
-- Dirty page được ghi trong checkpoint.
-- WAL giữ lại do replication hoặc backup.
-- Lỗi checksum, lỗi ghi hoặc lỗi archive.
-- Thời gian recovery gần nhất và lượng WAL phải replay.
+- WAL bytes/segments generated over time.
+- Flush and archive rates.
+- Requested vs. completed checkpoints and checkpoint duration.
+- Dirty pages written during checkpoints.
+- WAL retained by replication or backups.
+- Checksum, write, or archive errors.
+- Duration of last recovery and amount of WAL replayed.
 
-Với PostgreSQL, các view thống kê như pg_stat_wal và pg_stat_checkpointer (tùy phiên bản) cung cấp thông tin về WAL và checkpoint. Các cột và tên view thay đổi giữa phiên bản; cần xem tài liệu của đúng major version.
+In PostgreSQL, statistics views such as `pg_stat_wal` and `pg_stat_checkpointer` (depending on version) provide insights into WAL and checkpoints. Column names and views vary across versions; consult documentation for the exact major version.
 
-Với SQLite, có thể dùng lệnh WAL checkpoint qua API hoặc công cụ phù hợp, và quan sát kích thước file WAL. Cần cân nhắc reader đang mở vì snapshot của reader có thể giữ lại frame cần thiết.
+In SQLite, WAL checkpointing can be invoked and observed via appropriate APIs or tools while watching WAL file size. Watch for long-running readers whose snapshots pin needed frames.
 
-Không nên đánh giá sức khỏe WAL chỉ bằng kích thước file. WAL lớn có thể do workload ghi nhiều, checkpoint bị chậm, reader lâu hoặc archive/replication bị giữ lại. Cần kết hợp tốc độ tăng, checkpoint progress, lag và storage capacity.
+Never judge WAL health solely by file size. A large WAL can stem from heavy writes, throttled checkpoints, long-lived readers, or stalled archiving/replication. Combine growth rate, checkpoint progress, lag, and storage capacity.
 
-## 25. Thực hành mô phỏng WAL bằng bảng log
+## 25. Practice: Tracing WAL via a Log Table
 
-Xét các giao dịch sau:
+Consider these transactions:
 
 ~~~text
 LSN 10  BEGIN T1
@@ -532,66 +532,66 @@ LSN 90  UPDATE T3 P4: W 40 -> 45
 CRASH
 ~~~
 
-Giả sử:
+Assume:
 
-- Commit record của T1 đã durable.
-- T2 và T3 chưa commit.
-- P1 đã flush đến pageLSN 20.
-- P2 đã flush đến pageLSN 40.
-- P3 và P4 chưa flush.
-- Checkpoint metadata phản ánh T2 vẫn active và các dirty page liên quan; T3 bắt đầu sau checkpoint nên được nhận diện khi analysis đọc tiếp log.
+- T1's commit record is durable.
+- T2 and T3 did not commit.
+- P1 flushed up to `pageLSN` 20.
+- P2 flushed up to `pageLSN` 40.
+- P3 and P4 did not flush.
+- Checkpoint metadata reflects T2 active and associated dirty pages; T3 began after the checkpoint and is discovered when analysis scans forward.
 
-Hãy xác định:
+Determine:
 
-1. Transaction nào phải được giữ lại?
-2. Transaction nào phải undo?
-3. Những page nào cần redo?
-4. Nếu P2 đã có pageLSN 40, recovery có cần redo record LSN 40 không?
-5. Nếu crash xảy ra trong khi undo T2, record nào giúp lần recovery sau tiếp tục đúng?
+1. Which transaction must be preserved?
+2. Which transactions must be undone?
+3. Which pages need redo consideration?
+4. If P2 already has `pageLSN` 40, does recovery need to redo record LSN 40?
+5. If a crash occurs while undoing T2, which record helps the next recovery resume properly?
 
-Gợi ý đáp án:
+Answer hints:
 
-- T1 đã commit nên giữ hiệu ứng.
-- T2 và T3 chưa commit nên phải undo.
-- P1/P2 đã phản ánh record tương ứng theo giả định pageLSN; P3/P4 cần xem xét redo theo DPT và pageLSN, nhưng các thay đổi của loser transaction cuối cùng sẽ bị undo.
-- Nếu pageLSN P2 bằng 40, redo record LSN 40 có thể bỏ qua.
-- CLR ghi nhận thao tác bù và undoNextLSN giúp recovery tiếp tục nếu crash lần nữa.
+- T1 committed, so its effects are preserved.
+- T2 and T3 did not commit, so they must be undone.
+- P1/P2 already reflect their corresponding records per `pageLSN` assumptions; P3/P4 are considered for redo per the DPT and `pageLSN`, though loser transaction changes are ultimately undone.
+- Since P2's `pageLSN` equals 40, redoing LSN 40 can be skipped.
+- CLRs record compensating actions and `undoNextLSN`, allowing recovery to resume across subsequent crashes.
 
-## 26. Các lỗi thiết kế và vận hành thường gặp
+## 26. Common Design and Operational Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Ghi data page trước khi WAL tương ứng durable | Không đủ log để phục hồi page mới sau crash | Tuân thủ WAL rule theo pageLSN |
-| Xác nhận commit trước khi commit record durable nhưng vẫn tuyên bố durability đầy đủ | Giao dịch đã xác nhận có thể mất khi mất điện | Định nghĩa rõ synchronous/asynchronous commit |
-| Nghĩ checkpoint là backup | Không có bản sao độc lập khi data file hỏng | Tạo base backup và kiểm tra restore |
-| Xóa WAL thủ công để giải phóng dung lượng | Có thể phá recovery, archive hoặc replication | Dùng retention/cleanup do database quản lý |
-| Bỏ qua WAL archive gap | Không thể PITR vượt qua đoạn log bị thiếu | Giám sát tính liên tục và kiểm tra archive |
-| Không kiểm tra storage flush semantics | Database tưởng log durable nhưng thiết bị chưa bảo đảm | Xác minh filesystem, controller, cache và power-loss protection |
-| Chỉ dựa vào checksum mà không có bản phục hồi | Phát hiện page hỏng nhưng không tái tạo được dữ liệu | Kết hợp WAL, full-page protection, backup và replica |
-| Transaction mở quá lâu | Giữ log cũ, tăng WAL retention và cản checkpoint/vacuum tùy engine | Giám sát transaction age và giới hạn transaction |
-| Không thử crash recovery | Lỗi phục hồi chỉ xuất hiện khi có sự cố thật | Diễn tập crash/restore trong môi trường thử nghiệm |
+| Writing data pages before corresponding WAL is durable | Insufficient log to recover new pages after crash | Enforce WAL rule via `pageLSN` |
+| Confirming commit before commit record is durable while claiming full durability | Acknowledged transactions vanish on power loss | Clearly define synchronous/asynchronous commit modes |
+| Mistaking checkpoints for backups | No independent copy if data files corrupt | Take base backups and test restores |
+| Manually deleting WAL files to free disk space | Can break recovery, archiving, or replication | Rely on database-managed retention/cleanup |
+| Ignoring WAL archive gaps | Cannot perform PITR past missing segments | Monitor continuity and verify archives |
+| Failing to verify storage flush semantics | Database assumes log is durable while hardware does not guarantee it | Verify filesystem, controller, caches, and power-loss protection |
+| Relying on checksums without recovery copies | Detects corrupted pages yet cannot reconstruct data | Combine WAL, full-page protection, backups, and replicas |
+| Leaving transactions open too long | Pins old logs, grows WAL retention, blocks checkpoint/vacuum depending on engine | Monitor transaction age and enforce limits |
+| Never testing crash recovery | Recovery flaws surface only during real outages | Rehearse crashes and restores in test environments |
 
-## 27. Checklist thiết kế và vận hành WAL
+## 27. WAL Design and Operations Checklist
 
-- [ ] Log record có LSN hoặc định danh thứ tự ổn định không?
-- [ ] Mỗi dirty page có metadata đủ để xác định log đã phản ánh đến đâu không?
-- [ ] WAL được flush trước khi data page tương ứng được ghi xuống storage không?
-- [ ] Commit chỉ được xác nhận theo đúng durability contract đã công bố không?
-- [ ] Storage stack có thực thi flush/barrier đúng cam kết không?
-- [ ] Recovery có thể redo thay đổi đã commit và undo thay đổi chưa commit không?
-- [ ] Undo có được ghi nhận bằng log/CLR để chịu được crash trong recovery không?
-- [ ] Checkpoint có ghi đủ transaction state và dirty page metadata không?
-- [ ] Log cũ chỉ được tái sử dụng khi không còn recovery/replication/backup consumer cần không?
-- [ ] Có cơ chế phát hiện và xử lý torn page không?
-- [ ] WAL archive có liên tục và được giám sát không?
-- [ ] Base backup và PITR đã được thử restore định kỳ chưa?
-- [ ] Group commit và checkpoint được điều chỉnh theo latency/throughput mục tiêu chưa?
-- [ ] Có kế hoạch capacity cho WAL growth, archive lag và transaction dài không?
+- [ ] Do log records have LSNs or stable ordering identifiers?
+- [ ] Does every dirty page track metadata sufficient to tell which logs it reflects?
+- [ ] Is the WAL flushed before corresponding data pages are written to storage?
+- [ ] Are commits acknowledged only per the stated durability contract?
+- [ ] Does the storage stack honor flush/barrier commitments accurately?
+- [ ] Can recovery redo committed changes and undo uncommitted changes?
+- [ ] Are undos logged via CLRs/records to survive crashes during recovery?
+- [ ] Do checkpoints record sufficient transaction state and dirty-page metadata?
+- [ ] Are old logs recycled only when no recovery/replication/backup consumer needs them?
+- [ ] Are mechanisms in place to detect and handle torn pages?
+- [ ] Is the WAL archive continuous and actively monitored?
+- [ ] Have base backups and PITR been periodically restore-tested?
+- [ ] Are group commit and checkpoints tuned for target latency/throughput?
+- [ ] Is there a capacity plan for WAL growth, archive lag, and long transactions?
 
-## 28. Kết nối với lưu trữ bền vững và độ tin cậy hệ thống
+## 28. Connection to Persistent Storage and System Reliability
 
-WAL biến một chuỗi cập nhật trong RAM thành lịch sử thay đổi có thể phục hồi. LSN xác định thứ tự log; pageLSN cho biết một page đã phản ánh đến đâu; WAL rule bảo đảm log đi trước data page; commit flush xác định thời điểm giao dịch trở nên durable theo hợp đồng. Checkpoint ghi lại trạng thái phục hồi để giới hạn công việc sau crash.
+WAL turns a stream of in-RAM updates into a recoverable change history. LSNs establish log order; `pageLSN` indicates how far a page reflects logs; the WAL rule ensures logs precede data pages; commit flushes mark when transactions become durable under the contract. Checkpoints record recovery state to bound post-crash work.
 
-Khi crash, recovery dùng thông tin checkpoint và log để phân tích transaction/page, redo các thay đổi cần thiết và undo transaction chưa commit. CLR giúp chính quá trình undo cũng chịu được crash. Group commit tối ưu chi phí flush; full-page image, checksum hoặc doublewrite xử lý một số rủi ro ghi page dở dang; backup và WAL archive mở rộng khả năng phục hồi đến thời điểm mong muốn.
+During a crash, recovery uses checkpoint metadata and logs to analyze transactions/pages, redo necessary changes, and undo uncommitted transactions. CLRs make the undo process itself crash-safe. Group commit amortizes flush costs; full-page images, checksums, or doublewrite buffers address partial page writes; backups and WAL archives extend recoverability to arbitrary points in time.
 
-Một hệ thống bền vững cần phối hợp đúng giữa transaction manager, buffer pool, log manager, kernel, filesystem, controller và thiết bị lưu trữ. Khi đánh giá durability, hãy hỏi rõ **điều gì đã được xác nhận, log nào đã thật sự durable, page nào đã được flush, checkpoint nào hợp lệ và chuỗi backup/WAL nào còn dùng được**. Những câu hỏi này biến khái niệm WAL thành một quy trình có thể kiểm tra và diễn tập.
+A durable system requires coordinated behavior across the transaction manager, buffer pool, log manager, kernel, filesystem, controller, and storage device. When assessing durability, ask explicitly **what was acknowledged, which logs are truly durable, which pages flushed, which checkpoints are valid, and which backup/WAL chains remain intact**. Those questions turn WAL theory into an auditable, drill-tested operational discipline.

@@ -1,69 +1,69 @@
-# ZINCRBY và cập nhật điểm đồng thời
+# ZINCRBY and Concurrent Score Updates
 
-Trong Redis, **Sorted Set** (*tập hợp có thứ tự*, thường gọi là ZSet) lưu các **member duy nhất**, mỗi member gắn với một **score** dạng số thực. Redis sắp xếp member theo score, nhờ đó ứng dụng có thể xây bảng xếp hạng, hệ thống tích điểm, danh sách ưu tiên hoặc tập dữ liệu cần truy vấn theo khoảng điểm. Khi điểm thay đổi liên tục, đặc biệt khi nhiều tiến trình cùng cập nhật, lệnh **`ZINCRBY`** là công cụ quan trọng để tăng hoặc giảm điểm ngay trên máy chủ Redis.
+In Redis, **Sorted Set** (often called ZSet) stores **unique members**, each paired with a floating-point **score**. Redis orders members by score, enabling applications to build leaderboards, point systems, priority lists, or datasets queried by score range. When scores change frequently—especially when multiple processes update concurrently—the **`ZINCRBY`** command is essential for incrementing or decrementing scores directly on the Redis server.
 
-Lệnh này giúp tránh một loại lỗi phổ biến: hai client cùng đọc điểm cũ rồi ghi đè kết quả của nhau. Tuy nhiên, **nguyên tử của một lệnh Redis không đồng nghĩa bảo đảm một sự kiện nghiệp vụ chỉ được tính một lần**. Bài học thuộc chương *Sorted Set* của mô-đun Redis, tập trung cả vào cách dùng lệnh lẫn các quyết định về đồng thời, retry, độ chính xác số, TTL và thiết kế hệ thống Java.
+This command avoids a common bug: two clients both reading an old score and overwriting each other's result. However, **atomicity of a single Redis command does not guarantee that a business event is counted only once**. This lesson belongs to the *Sorted Set* chapter of the Redis module, focusing on command usage alongside concurrency, retries, numeric precision, TTL, and Java system design.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích mô hình member–score và cơ chế sắp thứ tự của Redis Sorted Set.
-- Dùng `ZINCRBY key increment member` để tăng hoặc giảm điểm và đọc lại score.
-- Hiểu kết quả khi member/khóa chưa tồn tại, increment âm, increment bằng không và dữ liệu sai kiểu.
-- Chứng minh vì sao `ZINCRBY` ngăn **lost update** do hai client cùng tăng điểm, còn `ZSCORE` + `ZADD` tách rời có thể làm mất cập nhật.
-- Phân biệt tính nguyên tử của lệnh với **idempotency** khi ứng dụng retry sau timeout hoặc xử lý thông điệp lặp.
-- Áp dụng `WATCH`/`MULTI`/`EXEC`, Lua/Redis Function hoặc request ID khi cần cập nhật có điều kiện.
-- Nhận biết vấn đề số thực, thứ hạng, TTL, tải trên một khóa và giới hạn Redis Cluster.
+- Explain the member–score model and ordering mechanism of Redis Sorted Set.
+- Use `ZINCRBY key increment member` to increase or decrease scores and read back the score.
+- Understand behavior when the member/key does not exist, with negative increments, zero increments, and wrong key types.
+- Demonstrate why `ZINCRBY` prevents **lost updates** from two clients incrementing concurrently, whereas separate `ZSCORE` + `ZADD` calls can lose updates.
+- Distinguish command atomicity from **idempotency** when an application retries after a timeout or processes duplicate messages.
+- Apply `WATCH`/`MULTI`/`EXEC`, Lua/Redis Functions, or request IDs when conditional updates are needed.
+- Recognize issues with floating-point numbers, ranks, TTL, single-key load, and Redis Cluster limits.
 
-## 2. Ôn lại mô hình Sorted Set
+## 2. Reviewing the Sorted Set Model
 
-Một ZSet gồm **một Redis key** và nhiều cặp *(member, score)*. Member là duy nhất trong ZSet đó; score quyết định thứ tự sắp xếp.
+A ZSet consists of **one Redis key** and multiple *(member, score)* pairs. Members are unique within that ZSet; scores determine sort order.
 
 ```redis
 ZADD demo:leaderboard 10 "alice" 7 "bob" 10 "carol"
 ZRANGE demo:leaderboard 0 -1 WITHSCORES
 ```
 
-Nếu khóa chưa tồn tại, `ZADD` thêm ba thành viên. Theo thứ tự **score tăng dần**, tập là:
+If the key did not exist, `ZADD` adds three members. In **ascending score** order, the set is:
 
 ```text
 Redis key: demo:leaderboard       Type: zset
 
-SCORE tăng dần
+Ascending SCORE
   7 ─── bob
  10 ─── alice
  10 ─── carol
 ```
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| Redis key | `demo:leaderboard`: định danh toàn bộ bảng điểm |
-| Member | `alice`, `bob`, `carol`: định danh duy nhất trong ZSet |
-| Score | `10`, `7`, `10`: giá trị dùng để sắp xếp |
-| Thứ tự | Score tăng dần là mặc định; có thể truy vấn ngược để lấy điểm cao trước |
+| Redis key | `demo:leaderboard`: identifies the entire scoreboard |
+| Member | `alice`, `bob`, `carol`: unique identifiers inside the ZSet |
+| Score | `10`, `7`, `10`: numeric values used for sorting |
+| Order | Ascending score by default; can query in reverse for high scores first |
 
-Hai member có thể **cùng score**. Với score bằng nhau, Redis sắp theo thứ tự từ điển của biểu diễn nhị phân member; thứ tự đảo ngược khi truy vấn ngược. Không coi đây là quy tắc “ai được cộng trước thì đứng trước”.
+Two members can share **the same score**. On tied scores, Redis orders by binary lexicographical comparison of the member; reverse queries invert that order. Do not treat this as "whoever was incremented first comes first".
 
-Redis Sorted Set khác Redis Set ở chỗ Set chỉ lưu member, còn ZSet lưu **score đi kèm** để hỗ trợ xếp hạng và truy vấn theo điểm. Khác với List, ZSet không giữ thứ tự chèn và không cho phép nhiều bản sao của cùng một member.
+Redis Sorted Set differs from Redis Set in that Set stores only members, whereas ZSet stores an **accompanying score** for ranking and score queries. Unlike List, ZSet does not keep insertion order and does not allow duplicate copies of the same member.
 
-## 3. ZINCRBY: cú pháp và kết quả
+## 3. ZINCRBY: Syntax and Results
 
-### 3.1. Cú pháp
+### 3.1. Syntax
 
 ```redis
 ZINCRBY key increment member
 ```
 
-Redis lấy score hiện tại của `member` trong `key`, cộng với `increment` rồi lưu lại:
+Redis takes the current score of `member` in `key`, adds `increment`, and saves it back:
 
 \[
 \mathrm{newScore(member)} = \mathrm{oldScore(member)} + \mathrm{increment}
 \]
 
-Nếu member chưa tồn tại, score ban đầu được xem là **0**. Nếu bản thân key chưa tồn tại, Redis có thể tạo ZSet mới chứa member đó.
+If the member does not exist yet, its initial score is treated as **0**. If the key itself does not exist, Redis creates a new ZSet containing that member.
 
-Ví dụ:
+Example:
 
 ```redis
 DEL demo:points
@@ -72,11 +72,11 @@ ZINCRBY demo:points 3 alice
 ZSCORE demo:points alice
 ```
 
-Kết quả sau `ZINCRBY` là score mới **13**; `ZSCORE` cũng trả score hiện tại là 13. `ZINCRBY` không trả “số member bị cập nhật” hay score cũ: **nó trả score sau khi tăng/giảm**.
+The result of `ZINCRBY` is the new score **13**; `ZSCORE` also returns 13. `ZINCRBY` does not return "number of updated members" or the old score: **it returns the score after incrementing/decrementing**.
 
-Phản hồi score thường được biểu diễn dạng chuỗi số trong RESP/`redis-cli` và có thể được thư viện Java chuyển thành `Double`. Không nên giả định rằng score luôn là số nguyên chỉ vì ví dụ sử dụng số nguyên.
+The score reply is typically represented as a numeric string in RESP/`redis-cli` and mapped to `Double` by Java libraries. Do not assume scores are always integers merely because examples use integers.
 
-### 3.2. Increment dương, âm và bằng không
+### 3.2. Positive, Negative, and Zero Increments
 
 ```redis
 ZINCRBY demo:points 5 bob
@@ -84,17 +84,17 @@ ZINCRBY demo:points -2 alice
 ZINCRBY demo:points 0 carol
 ```
 
-Giả sử bắt đầu từ `alice=13`, `bob=7`, `carol=10` như trên:
+Starting from `alice=13`, `bob=7`, `carol=10`:
 
-| Lệnh | Score trước | Score sau | Ý nghĩa |
+| Command | Score Before | Score After | Meaning |
 | --- | ---: | ---: | --- |
-| `ZINCRBY ... 5 bob` | 7 | 12 | Cộng thêm 5 |
-| `ZINCRBY ... -2 alice` | 13 | 11 | Trừ đi 2 |
-| `ZINCRBY ... 0 carol` | 10 | 10 | Giữ nguyên score, trả score hiện tại |
+| `ZINCRBY ... 5 bob` | 7 | 12 | Add 5 |
+| `ZINCRBY ... -2 alice` | 13 | 11 | Subtract 2 |
+| `ZINCRBY ... 0 carol` | 10 | 10 | Keep score unchanged, return current score |
 
-Score có thể **âm**; Redis không mặc định chặn điểm dưới 0. Nếu hệ thống tích điểm không cho phép số âm, phải tự thực thi điều kiện đó ở một thao tác máy chủ phù hợp, thay vì tin rằng `ZINCRBY` có sẵn giới hạn dưới.
+Scores can be **negative**; Redis does not block scores below 0 by default. If a points system forbids negative balances, enforce that constraint in an appropriate server-side atomic operation rather than relying on `ZINCRBY` having a lower bound.
 
-### 3.3. Member và key chưa tồn tại
+### 3.3. Non-Existent Member and Key
 
 ```redis
 ZINCRBY demo:points 4 dave
@@ -104,13 +104,13 @@ ZINCRBY demo:another-points 6 eve
 TYPE demo:another-points
 ```
 
-Member `dave` chưa có sẽ được thêm vào `demo:points` với score 4. Nếu `demo:another-points` chưa tồn tại, Redis tạo key kiểu `zset` và thành viên `eve` với score 6.
+Absent member `dave` is added to `demo:points` with score 4. If `demo:another-points` does not exist, Redis creates a `zset` key with member `eve` at score 6.
 
-**Increment bằng 0 trên member chưa tồn tại cũng có thể tạo member có score 0.** Vì vậy không được coi `ZINCRBY key 0 member` là phép đọc thuần; muốn chỉ đọc dùng `ZSCORE`.
+**Incrementing an absent member by 0 can also create the member with score 0.** Therefore, never treat `ZINCRBY key 0 member` as a pure read; use `ZSCORE` for read-only lookups.
 
-Nếu `key` đã tồn tại nhưng mang kiểu dữ liệu khác, chẳng hạn String hoặc Hash, Redis trả lỗi `WRONGTYPE`. `ZINCRBY` không tự chuyển kiểu của một khóa hiện có.
+If `key` already exists with a different data type, such as String or Hash, Redis returns a `WRONGTYPE` error. `ZINCRBY` never converts an existing key's type.
 
-### 3.4. Truy vấn kết quả và thứ hạng
+### 3.4. Querying Results and Ranks
 
 ```redis
 ZSCORE demo:points alice
@@ -120,26 +120,26 @@ ZRANGE demo:points 0 2 REV WITHSCORES
 ZREVRANK demo:points alice
 ```
 
-- `ZSCORE` trả score của một member; trả nil nếu member hoặc key không tồn tại.
-- `ZCARD` trả số member, **không** phải tổng điểm.
-- `ZRANGE ... WITHSCORES` trả cả member và score theo score tăng dần.
-- `ZRANGE ... REV WITHSCORES` trả theo chiều score giảm dần, hữu ích cho bảng xếp hạng.
-- `ZREVRANK` trả thứ hạng tính từ 0 theo chiều điểm cao trước; thứ hạng có thể đổi khi client khác cập nhật.
+- `ZSCORE` returns one member's score, or nil if the member or key does not exist.
+- `ZCARD` returns the member count, **not** the sum of scores.
+- `ZRANGE ... WITHSCORES` returns members and scores in ascending score order.
+- `ZRANGE ... REV WITHSCORES` returns them in descending score order, useful for leaderboards.
+- `ZREVRANK` returns the 0-based rank from highest score first; ranks can change as other clients update scores.
 
-`ZRANGE ... REV` được hỗ trợ trên các phiên bản Redis hiện đại (từ Redis 6.2); phiên bản cũ thường dùng `ZREVRANGE`. Việc hai lệnh `ZSCORE` và `ZREVRANK` gửi riêng rẽ có thể cho ảnh chụp tại **hai thời điểm khác nhau**.
+`ZRANGE ... REV` is supported in modern Redis versions (Redis 6.2+); older versions typically used `ZREVRANGE`. Sending `ZSCORE` and `ZREVRANK` as two separate commands can observe snapshots at **two different points in time**.
 
-## 4. Vì sao cập nhật điểm đồng thời dễ sai?
+## 4. Why Concurrent Score Updates Easily Go Wrong
 
-Giả sử người chơi `alice` có 10 điểm và **hai worker** cùng nhận hai sự kiện hợp lệ:
+Suppose player `alice` has 10 points and **two workers** receive two valid events concurrently:
 
-- Worker A cộng 5 điểm.
-- Worker B cộng 7 điểm.
+- Worker A adds 5 points.
+- Worker B adds 7 points.
 
-Kết quả đúng phải là **22 điểm**.
+The correct final score must be **22 points**.
 
-### 4.1. Cách sai: đọc điểm rồi ghi giá trị tuyệt đối
+### 4.1. Wrong Pattern: Read Score Then Write Absolute Value
 
-Một ứng dụng có thể viết logic như sau:
+An application might implement the logic like this:
 
 ```text
 score = ZSCORE leaderboard alice
@@ -147,7 +147,7 @@ newScore = score + reward
 ZADD leaderboard newScore alice
 ```
 
-Khi chạy đồng thời:
+When executed concurrently:
 
 ```mermaid
 sequenceDiagram
@@ -162,14 +162,14 @@ sequenceDiagram
     R-->>A: OK
     B->>R: ZADD alice 17
     R-->>B: OK
-    Note over R: Score cuối = 17, mất 5 điểm
+    Note over R: Final score = 17, 5 points lost
 ```
 
-Mỗi lệnh `ZSCORE` và `ZADD` có thể được Redis thực hiện riêng lẻ đúng cách. Lỗi nằm ở chỗ **quá trình đọc–tính–ghi gồm nhiều lệnh**, cho phép tiến trình khác thay đổi dữ liệu giữa các bước. Đây là hiện tượng *lost update* (mất cập nhật).
+Each individual `ZSCORE` and `ZADD` executes properly inside Redis. The bug lies in the **multi-command read–compute–write sequence**, allowing another process to alter the data between steps. This is a *lost update*.
 
-**Không thể sửa lỗi chỉ bằng cách tăng tốc độ mạng, giảm timeout hoặc thêm thread lock cục bộ** nếu nhiều instance ứng dụng vẫn cùng ghi Redis.
+**This bug cannot be fixed simply by speeding up the network, lowering timeouts, or adding a local thread lock** if multiple application instances still write to Redis concurrently.
 
-### 4.2. Cách đúng cho phép cộng độc lập: ZINCRBY
+### 4.2. Right Pattern for Independent Additions: ZINCRBY
 
 ```redis
 ZADD demo:race 10 alice
@@ -178,7 +178,7 @@ ZINCRBY demo:race 7 alice
 ZSCORE demo:race alice
 ```
 
-Kết quả cuối là `22`, dù hai lệnh tăng có thể đến Redis theo thứ tự ngược lại. Một lệnh `ZINCRBY` **vừa lấy score cũ vừa cộng rồi lưu score mới như một thao tác nguyên tử** đối với các lệnh khác trên Redis. Worker A và B không thể cùng nhìn thấy score cũ 10 rồi cùng ghi đè từ phép tính riêng của chúng.
+The final result is `22`, even if the two increments reach Redis in the opposite order. A single `ZINCRBY` command **reads the old score, adds the delta, and writes the new score as one atomic operation** relative to other Redis commands. Workers A and B cannot both read old score 10 and overwrite each other from separate calculations.
 
 ```mermaid
 sequenceDiagram
@@ -189,53 +189,53 @@ sequenceDiagram
     R-->>A: 15
     B->>R: ZINCRBY leaderboard 7 alice
     R-->>B: 22
-    Note over R: Score cuối = 22
+    Note over R: Final score = 22
 ```
 
-Nếu B đến trước, phản hồi có thể là 17 rồi 22, nhưng **score cuối vẫn 22** khi cả hai phép tăng được thực thi đúng một lần và không có thao tác khác chen vào làm thay đổi score.
+If B arrives first, replies are 17 then 22, yet the **final score is still 22** when both increments run exactly once and no other operation interferes.
 
-### 4.3. Nguyên tử ở phạm vi nào?
+### 4.3. What Scope Does Atomicity Cover?
 
-Redis thực thi các lệnh cập nhật dữ liệu như `ZINCRBY` theo thứ tự trên máy chủ. Điều đó bảo vệ **một thao tác tăng điểm cho một member**. Nó không tự bảo đảm:
+Redis executes mutating commands like `ZINCRBY` sequentially on the server. That protects **one score increment for one member**. It does not automatically guarantee:
 
-- Nhiều lệnh ở nhiều key được thực thi như một giao dịch nghiệp vụ.
-- Điểm không vượt trần hoặc không xuống âm.
-- Member chưa bị xóa hoặc cập nhật lại bởi một lệnh khác giữa các bước nghiệp vụ.
-- Một sự kiện gửi lại do timeout không làm tăng thêm lần nữa.
-- Dữ liệu chắc chắn sống sót sau mọi sự cố của Redis, replication hoặc failover.
+- Multiple commands across multiple keys executing as a business transaction.
+- Scores staying within a ceiling or non-negative floor.
+- The member not being deleted or overwritten by another command between business steps.
+- A retried event after a timeout not adding points a second time.
+- Data surviving every Redis crash, replication lag, or failover.
 
-Do đó, mỗi vấn đề cần một cơ chế thiết kế riêng.
+Each of these requirements needs its own design mechanism.
 
-## 5. ZINCRBY, ZADD và cập nhật có điều kiện
+## 5. ZINCRBY, ZADD, and Conditional Updates
 
-### 5.1. Khi nào dùng ZADD, khi nào dùng ZINCRBY?
+### 5.1. When to Use ZADD vs. ZINCRBY?
 
-| Nhu cầu | Lệnh phù hợp | Ví dụ |
+| Need | Suitable Command | Example |
 | --- | --- | --- |
-| Đặt score bằng giá trị tuyệt đối | `ZADD` | Đồng bộ điểm chuẩn từ nguồn dữ liệu chính |
-| Cộng/trừ một lượng độc lập | `ZINCRBY` | Mỗi trận thắng cộng 5 điểm |
-| Đọc score hiện tại | `ZSCORE` | Hiển thị điểm |
-| Chỉ tăng điểm khi thỏa quy tắc | Kết hợp điều kiện máy chủ hoặc cơ chế giao dịch | Không cho giảm dưới 0 |
-| Cập nhật score và trạng thái nghiệp vụ cùng nhau | Lua/Function, transaction phù hợp | Cộng điểm và lưu dấu vết sự kiện |
+| Set score to an absolute value | `ZADD` | Syncing authoritative score from primary DB |
+| Add/subtract an independent delta | `ZINCRBY` | Adding 5 points per match win |
+| Read current score | `ZSCORE` | Displaying points |
+| Update score only when rules hold | Server-side condition or transaction | Prevent dropping below 0 |
+| Update score and business state together | Lua/Function or appropriate transaction | Add points and record event marker |
 
-Lưu ý: `ZADD key 100 alice` **ghi score bằng 100**, không cộng thêm 100. Trái lại, `ZINCRBY key 100 alice` **cộng thêm 100** vào score hiện có. Nhầm hai lệnh là nguyên nhân gây sai bảng điểm khi xử lý lại yêu cầu.
+Note: `ZADD key 100 alice` **sets the score to 100**, it does not add 100. Conversely, `ZINCRBY key 100 alice` **adds 100** to the existing score. Mixing up the two commands corrupts scoreboards during retries.
 
-### 5.2. ZADD với tùy chọn INCR
+### 5.2. ZADD with the INCR Option
 
-Redis có cú pháp:
+Redis provides the syntax:
 
 ```redis
 ZADD key INCR increment member
 ```
 
-Với một cặp score–member, lệnh này hoạt động tương tự phép tăng score. `ZADD` còn cung cấp một số tùy chọn điều kiện:
+With a single score–member pair, this behaves like an increment operation. `ZADD` also provides conditional options:
 
-- `NX`: chỉ áp dụng nếu member **chưa tồn tại**.
-- `XX`: chỉ áp dụng nếu member **đã tồn tại**.
-- `GT`: chỉ cập nhật member hiện có nếu score mới **lớn hơn** score cũ.
-- `LT`: chỉ cập nhật member hiện có nếu score mới **nhỏ hơn** score cũ.
+- `NX`: apply only if member **does not exist**.
+- `XX`: apply only if member **already exists**.
+- `GT`: update existing member only if new score is **greater than** old score.
+- `LT`: update existing member only if new score is **less than** old score.
 
-Ví dụ:
+Example:
 
 ```redis
 ZADD demo:conditional 10 alice
@@ -244,52 +244,52 @@ ZADD demo:conditional XX INCR 3 missing-user
 ZSCORE demo:conditional missing-user
 ```
 
-`alice` được cộng thêm 3; `missing-user` vẫn chưa tồn tại do `XX`. Khi điều kiện không thỏa, câu lệnh ở chế độ `INCR` có thể trả nil.
+`alice` increases by 3; `missing-user` stays absent because of `XX`. When a condition is not met, `ZADD` in `INCR` mode returns nil.
 
-Các tùy chọn `GT`/`LT` chỉ có ở phiên bản Redis hỗ trợ (từ Redis 6.2). Trong các phiên bản tương ứng, `NX`, `GT` và `LT` là những lựa chọn loại trừ nhau; `XX` có thể kết hợp điều kiện cập nhật tương ứng. **Điều kiện score trong một lệnh không thay thế logic nghiệp vụ phức tạp**, chẳng hạn “chỉ cộng điểm khi trận đấu đã xác nhận và chưa từng cộng cho trận đó”.
+`GT`/`LT` options require a supporting Redis version (Redis 6.2+). In those versions, `NX`, `GT`, and `LT` are mutually exclusive; `XX` can be combined with update conditions. **Single-command score conditions do not replace complex business logic**, such as "only award points if the match is confirmed and points were never awarded for that match".
 
-### 5.3. Thêm thành viên và cập nhật score có khác nhau?
+### 5.3. Does Member Creation Differ from Score Update?
 
-`ZINCRBY` luôn cho phép thêm member mới nếu chưa có. Nếu nghiệp vụ yêu cầu **chỉ cộng cho thành viên đã đăng ký**, cần một điều kiện kiểm tra tồn tại trên máy chủ. Dùng `ZADD key XX INCR increment member` là một lựa chọn khi điều kiện chỉ phụ thuộc vào việc member có sẵn trong cùng ZSet.
+`ZINCRBY` always allows creating a new member if absent. If business rules require **incrementing only already-registered members**, you need an existence check on the server. Using `ZADD key XX INCR increment member` is an option when the condition depends only on membership inside that same ZSet.
 
-Nếu cần kiểm tra nhiều điều kiện, ví dụ tài khoản còn hiệu lực ở Hash riêng và sự kiện có ID chưa dùng, hãy thiết kế một thao tác nguyên tử với Lua/Function hoặc giao dịch, đồng thời chú ý quy tắc cùng hash slot khi dùng Redis Cluster.
+If multiple conditions must be checked—such as an active account in a separate Hash and an unused event ID—design an atomic operation using Lua/Functions or a transaction, while honoring same-hash-slot rules in Redis Cluster.
 
-## 6. Vấn đề retry: lệnh nguyên tử vẫn có thể cộng nhiều lần
+## 6. Retry Pitfalls: Atomic Commands Can Still Double-Count
 
-Một lệnh `ZINCRBY` **không idempotent** khi increment khác 0. Phát lại cùng một lệnh thường làm score thay đổi thêm một lần nữa.
+A `ZINCRBY` command is **not idempotent** when the increment is non-zero. Replaying the same command applies the score change a second time.
 
-Giả sử API nhận sự kiện `match-901:win:alice`, mỗi lần thắng cộng 5 điểm:
+Suppose an API receives event `match-901:win:alice`, adding 5 points per win:
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant R as Redis
     App->>R: ZINCRBY leaderboard 5 alice
     Note over R: Score 10 → 15
-    R--xApp: Phản hồi 15 bị mất
-    Note over App: Timeout, chưa biết lệnh đã chạy
+    R--xApp: Reply 15 is lost
+    Note over App: Timeout, unsure whether command ran
     App->>R: ZINCRBY leaderboard 5 alice (retry)
     Note over R: Score 15 → 20
     R-->>App: 20
 ```
 
-Ứng dụng muốn một lần thắng cộng 5 điểm, nhưng Redis đã cộng 10. Cả hai lệnh riêng lẻ đều nguyên tử; lỗi phát sinh vì **một sự kiện nghiệp vụ bị gửi hai lần**.
+The application intended one win to add 5 points, yet Redis added 10. Both individual commands were atomic; the bug happened because **one business event was sent twice**.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish:
 
-| Tình huống | `ZINCRBY` bảo vệ được không? | Cách xử lý |
+| Scenario | Does `ZINCRBY` Protect Against It? | How to Handle |
 | --- | --- | --- |
-| Hai sự kiện **khác nhau** cùng cộng score | Có, tránh mất phép cộng do đọc–ghi cạnh tranh | Gửi phép tăng trực tiếp |
-| Một sự kiện **bị retry** sau mất phản hồi | Không, có thể cộng lại | Request/event ID + chống trùng |
-| Hai service cùng ghi score tuyệt đối bằng `ZADD` từ dữ liệu cũ | Không | Dùng phép tăng hoặc cập nhật có điều kiện |
-| Điểm phải không âm, giới hạn tối đa hoặc theo trạng thái | Không tự kiểm tra rule | Lua/Function, transaction/logic nhất quán |
-| Redis failover làm mất ghi gần nhất | Không bảo đảm bền vững tuyệt đối | Thiết kế nguồn dữ liệu và đối soát |
+| Two **different** events adding scores concurrently | Yes, prevents lost updates from read–write races | Send increments directly |
+| One event **retried** after a lost reply | No, can add again | Stable request/event ID + deduplication |
+| Two services writing absolute scores via `ZADD` from stale reads | No | Use increments or conditional updates |
+| Score must stay non-negative, capped, or state-checked | Does not enforce rules automatically | Lua/Function or consistent transaction logic |
+| Redis failover loses recent write | Does not guarantee absolute durability | Design authoritative store and reconciliation |
 
-Đọc `ZSCORE` sau timeout không giúp kết luận lệnh của **chính sự kiện đó** đã chạy: có thể nhiều sự kiện khác cộng/trừ điểm cùng member.
+Reading `ZSCORE` after a timeout cannot prove whether **that specific event's** command executed: other events may concurrently add or subtract points for the same member.
 
-### 6.1. Request ID ổn định
+### 6.1. Stable Request IDs
 
-Mỗi sự kiện nghiệp vụ nên có một định danh duy nhất và **giữ nguyên qua mọi lần retry**, ví dụ:
+Every business event should carry a unique identifier that **remains identical across all retries**, for example:
 
 ```text
 eventId = match:901:alice:win
@@ -297,26 +297,26 @@ member  = alice
 delta   = 5
 ```
 
-Không tạo UUID mới cho từng lần gửi Redis của cùng một sự kiện. Nếu mỗi retry có event ID mới, hệ thống chống trùng sẽ coi chúng là các sự kiện khác nhau.
+Never generate a new UUID for each Redis send attempt of the same event. If every retry gets a new event ID, deduplication treats them as separate events.
 
-## 7. Ví dụ chống cộng trùng bằng Lua script
+## 7. Preventing Double-Counting with a Lua Script
 
-Giả sử leaderboard của mùa giải nằm ở khóa `lb:{season26}:scores`. Mỗi sự kiện có một khóa dấu vết riêng, ví dụ `lb:{season26}:event:match901-alice-win`. Hai khóa cùng hash tag `{season26}` để cùng slot trong Redis Cluster.
+Suppose the season leaderboard is at `lb:{season26}:scores`. Each event gets a marker key, e.g., `lb:{season26}:event:match901-alice-win`. Both keys share the `{season26}` hash tag so they map to the same slot in Redis Cluster.
 
-Mục tiêu của script:
+Goals of the script:
 
-1. Nếu đã thấy event ID, trả lại score đã ghi nhận trước đó mà không cộng nữa.
-2. Nếu chưa thấy event ID, cộng score đúng một lần rồi ghi dấu vết trong một lần thực thi Lua.
-3. Có TTL cho dấu vết để tránh giữ mọi event ID mãi mãi trong Redis.
+1. If the event ID was already seen, return the previously recorded score without adding again.
+2. If the event ID has not been seen, add the score once and record the marker within a single Lua execution.
+3. Attach a TTL to the marker so event IDs are not retained forever in Redis.
 
-### 7.1. Script minh họa
+### 7.1. Illustrative Script
 
 ```lua
 -- KEYS[1]: lb:{season26}:scores
 -- KEYS[2]: lb:{season26}:event:match901-alice-win
--- ARGV[1]: member, vd "alice"
--- ARGV[2]: increment, vd "5"
--- ARGV[3]: ttlSeconds cua dau vet, vd "86400"
+-- ARGV[1]: member, e.g. "alice"
+-- ARGV[2]: increment, e.g. "5"
+-- ARGV[3]: marker ttlSeconds, e.g. "86400"
 
 local ttl = tonumber(ARGV[3])
 local delta = tonumber(ARGV[2])
@@ -336,7 +336,7 @@ end
 
 local previous = redis.call('GET', KEYS[2])
 if previous then
-    -- 0 = event da duoc ghi nhan
+    -- 0 = event was already recorded
     return {0, previous}
 end
 
@@ -345,25 +345,25 @@ local updatedScore = redis.call(
 
 redis.call('SET', KEYS[2], updatedScore, 'EX', ttl)
 
--- 1 = event duoc ap dung lan dau
+-- 1 = event applied for the first time
 return {1, updatedScore}
 ```
 
-Ví dụ, nếu `alice` có 10 điểm, lần đầu script nhận `eventId=match901-alice-win` và `delta=5`, score trở thành 15, dấu vết lưu kết quả `15`. Nếu client không nhận phản hồi và gửi lại **cùng event ID**, script nhận ra dấu vết và trả score của lần xử lý đầu mà không cộng tiếp.
+For example, if `alice` has 10 points, the first call with `eventId=match901-alice-win` and `delta=5` sets score to 15 and saves marker `15`. If the client misses the reply and resends the **same event ID**, the script finds the marker and returns the score from the first execution without adding again.
 
-Lua script được Redis thực thi theo cách không cho các lệnh khác chen ngang quá trình thực thi; vì thế hai request đồng thời mang cùng event ID không cùng vượt qua bước `GET` để cộng điểm. Đây là khác biệt quan trọng so với cách client tự gọi `GET marker` rồi `ZINCRBY` bằng hai request rời rạc.
+Redis executes Lua scripts without interleaving other commands; hence two concurrent requests carrying the same event ID cannot both pass `GET` and add points. This is the key difference from calling `GET marker` and `ZINCRBY` as two separate client requests.
 
-**Đây là mẫu giáo dục, chưa phải cơ chế giao dịch bền vững hoàn chỉnh.** Các giới hạn cần xem kỹ:
+**This is an educational pattern, not a complete durable transaction mechanism.** Review these limitations carefully:
 
-- Redis script có tính nguyên tử **về cô lập thực thi**, nhưng **không có rollback cho mọi lỗi xảy ra sau một lệnh đã ghi**. Nếu `ZINCRBY` thành công nhưng lệnh `SET` sau đó lỗi, có thể có score đã tăng mà dấu vết chưa được lưu. Trong production phải kiểm tra kiểu dữ liệu, input, giới hạn score và điều kiện tài nguyên trước khi ghi; thiết kế đối soát cho lỗi khó tránh.
-- Dấu vết bị xóa, hết `TTL` hoặc bị eviction sẽ cho phép cùng event được xử lý lại. Chọn TTL theo cửa sổ retry/replay; nghiệp vụ yêu cầu chống trùng lâu dài thường cần lưu event ID ở hệ thống bền vững.
-- Dấu vết chỉ lưu score, **chưa so sánh payload**. Nếu vô tình tái sử dụng event ID cho member/delta khác, script sẽ bỏ qua sự kiện sau. Triển khai thật nên lưu fingerprint hoặc đầy đủ thông tin định danh và từ chối ID trùng nhưng nội dung không khớp.
-- Hai khóa trong Redis Cluster phải thuộc cùng hash slot. Không dùng script đọc/ghi thêm key ngoài danh sách `KEYS` mà client đã truyền.
-- Replication thường bất đồng bộ; failover có thể làm mất cả hoặc một phần trạng thái cần đối soát. Cơ chế script không biến Redis thành nguồn sự thật bền vững tuyệt đối cho điểm thưởng có giá trị tài chính.
+- Redis scripts are atomic **in execution isolation**, yet **have no rollback if an error happens after a write command**. If `ZINCRBY` succeeds and the subsequent `SET` fails, the score may have increased without the marker being saved. In production, validate types, inputs, score limits, and resource state before writing, and design reconciliation for unavoidable failures.
+- If the marker is deleted, hits `TTL`, or gets evicted, the same event can be processed again. Pick TTL to exceed retry/replay windows; business rules requiring long-term deduplication usually store event IDs in durable storage.
+- The marker stores only the score and **does not compare payloads**. Reusing an event ID accidentally for a different member/delta causes the script to skip the second event. Real implementations should store a fingerprint or full identifying attributes and reject mismatched payloads with duplicate IDs.
+- Both keys in Redis Cluster must reside in the same hash slot. Never make a script access keys outside the `KEYS` array passed by the client.
+- Replication is typically asynchronous; failover can lose part or all state requiring reconciliation. Scripts do not turn Redis into an absolutely durable source of truth for financially valuable points.
 
-### 7.2. Vì sao SET NX rồi ZINCRBY riêng không đủ?
+### 7.2. Why Separate SET NX Then ZINCRBY Is Not Enough
 
-Một cách triển khai dễ mắc lỗi:
+An error-prone implementation:
 
 ```text
 SET event:match901-alice-win 1 NX EX 86400
@@ -371,17 +371,17 @@ if OK:
     ZINCRBY leaderboard 5 alice
 ```
 
-Nếu ứng dụng chết **sau khi tạo marker nhưng trước khi cộng điểm**, retry sẽ thấy marker tồn tại và không cộng nữa: điểm bị **thiếu**. Đảo thứ tự thành `ZINCRBY` trước rồi `SET NX` sau lại có cửa sổ **cộng trùng**.
+If the application crashes **after creating the marker but before incrementing**, a retry sees the marker exists and skips incrementing: points are **lost**. Reversing the order to `ZINCRBY` first and `SET NX` second creates a **double-counting** window instead.
 
-Cần đưa kiểm tra, cập nhật và đánh dấu trong cùng một phạm vi xử lý nguyên tử, hoặc dùng mô hình nguồn sự thật/giao dịch bền vững với cơ chế phát lại và đối soát tương ứng.
+Checking, updating, and marking must execute within the same atomic scope, or rely on a durable source-of-truth/transaction model with appropriate replay and reconciliation.
 
-## 8. Cập nhật có điều kiện: trần điểm, giới hạn dưới và phiên bản
+## 8. Conditional Updates: Caps, Floors, and Versioning
 
-### 8.1. Không cho score giảm dưới 0
+### 8.1. Preventing Scores from Dropping Below 0
 
-Giả sử member có 2 điểm và một lệnh trừ 5 điểm đến. `ZINCRBY key -5 member` sẽ trả **-3**, vì Redis không có quy tắc “điểm phải không âm”.
+Suppose a member has 2 points and a command subtracts 5 points. `ZINCRBY key -5 member` returns **-3**, because Redis has no built-in "scores must be non-negative" rule.
 
-Một giải pháp đơn giản trên máy chủ có thể dùng Lua để đọc score, tính score mới, kiểm tra điều kiện rồi ghi:
+A simple server-side solution can use Lua to read the score, compute the new score, check the condition, and write:
 
 ```lua
 -- KEYS[1] = leaderboard
@@ -403,13 +403,13 @@ end
 return redis.call('ZADD', KEYS[1], tostring(updated), ARGV[1])
 ```
 
-Script trên chỉ minh họa **vị trí cần kiểm tra điều kiện trong cùng thao tác máy chủ**. Cần bổ sung kiểm tra score đầu vào, giới hạn tràn/NaN, quyền cập nhật, hành vi khi member chưa có và cách trả score theo nhu cầu thực tế. Lưu ý kết quả `ZADD` là **số member mới được thêm**, không phải score mới; nếu API muốn trả score, phải trả `updated` sau khi ghi thành công.
+This script only illustrates **where the condition check must happen inside the same server-side operation**. Add checks for valid score inputs, overflow/NaN, authorization, absent-member behavior, and returning the score if needed. Note that `ZADD` returns **the number of newly added members**, not the new score; if an API needs the score, return `updated` after writing successfully.
 
-Nếu có nhiều điều kiện như số lượt nhận thưởng còn lại, trạng thái tài khoản, hạn sử dụng sự kiện, quy tắc phải được xét cùng nhau; không ghép nhiều lời gọi client rồi giả định chúng nguyên tử.
+If multiple conditions apply—such as remaining reward quota, account status, and event expiration—evaluate all rules together rather than chaining separate client calls assuming atomicity.
 
 ### 8.2. WATCH / MULTI / EXEC
 
-Một lựa chọn khác cho cập nhật dựa trên giá trị cũ là optimistic locking:
+Another option for updates conditioned on old values is optimistic locking:
 
 ```text
 WATCH leaderboard
@@ -420,30 +420,30 @@ ZADD leaderboard newScore alice
 EXEC
 ```
 
-Nếu khóa theo dõi bị thay đổi trước `EXEC`, transaction có thể bị hủy và ứng dụng phải đọc lại dữ liệu, tính lại, thử lại **có giới hạn**. `WATCH` theo dõi ở cấp Redis key, nên nhiều member dùng cùng một leaderboard cũng có thể gây xung đột. Nếu một key rất nóng, Lua script hoặc cơ chế khác có thể phù hợp hơn.
+If the watched key changes before `EXEC`, the transaction aborts and the application must re-read, recompute, and retry **with a bound**. `WATCH` tracks at the Redis key level, so updates to other members on the same leaderboard also trigger conflicts. On a very hot key, Lua scripts or another design may fit better.
 
-`WATCH` gắn với connection; khi connection mất, trạng thái theo dõi không thể tiếp tục từ connection khác như không có chuyện gì xảy ra. Đồng thời, nếu phản hồi `EXEC` mất sau khi transaction có thể đã chạy, ứng dụng vẫn cần xử lý kết quả **không xác định** và nguy cơ gửi lại thao tác không idempotent.
+`WATCH` is tied to a connection; if the connection drops, watched state cannot continue seamlessly on another connection. Also, if the `EXEC` reply is lost after the transaction may have committed, the application still faces an **indeterminate** outcome and double-execution risk on non-idempotent retries.
 
-### 8.3. Đọc–ghi qua nhiều key
+### 8.3. Multi-Key Reads and Writes
 
-Ví dụ khi cộng điểm phải đồng thời cập nhật:
+Suppose awarding points must simultaneously update:
 
-- ZSet bảng xếp hạng;
-- Hash thống kê thắng/thua;
-- Set event ID đã xử lý.
+- Leaderboard ZSet;
+- Win/loss statistics Hash;
+- Processed event ID Set.
 
-Ba phần dữ liệu đó không tự đồng bộ chỉ vì một trong các lệnh là `ZINCRBY`. Redis transaction/Lua có thể gom thao tác trong phạm vi hỗ trợ; Redis Cluster yêu cầu các key liên quan thuộc cùng hash slot. Nếu dữ liệu đi qua database ngoài Redis, cần thêm thiết kế transaction/outbox/idempotent consumer hoặc đối soát ở hệ thống nguồn.
+Those three structures do not stay consistent merely because one of the commands is `ZINCRBY`. Redis transactions/Lua can group operations where supported; Redis Cluster requires all involved keys to belong to the same hash slot. When data spans an external database as well, add transaction/outbox/idempotent consumer patterns or reconciliation against the source system.
 
-## 9. Kiểu số thực và độ chính xác của score
+## 9. Floating-Point Type and Score Precision
 
-Redis dùng **số thực dấu phẩy động độ chính xác kép** cho score ZSet. Điều này ảnh hưởng đến phép tính:
+Redis uses **double-precision floating-point numbers** for ZSet scores. This affects arithmetic:
 
-1. **Số nguyên nhỏ** thường biểu diễn chính xác.
-2. **Phân số thập phân** như 0,1 không phải lúc nào cũng biểu diễn chính xác trong nhị phân.
-3. **Số nguyên rất lớn** có thể mất độ chính xác đơn vị.
-4. Các phép cộng rất nhỏ vào score rất lớn có thể không làm score thay đổi như mong đợi.
+1. **Small integers** are generally represented exactly.
+2. **Decimal fractions** such as 0.1 are not always exact in binary.
+3. **Very large integers** can lose unit precision.
+4. Very small additions to huge scores may leave the score unchanged.
 
-### 9.1. Cộng điểm phân số
+### 9.1. Adding Fractional Scores
 
 ```redis
 ZADD demo:fraction 0 alice
@@ -453,47 +453,47 @@ ZINCRBY demo:fraction 0.1 alice
 ZSCORE demo:fraction alice
 ```
 
-Trong một số trường hợp, biểu diễn nội bộ hoặc kết quả hiển thị có thể cho một giá trị **gần 0,3**, không phải phép toán thập phân chính xác tuyệt đối. Không dùng so sánh số thực `score == 0.3` làm điều kiện tài chính quan trọng nếu không có thiết kế độ chính xác rõ ràng.
+In some cases, internal representation or output may produce a value **close to 0.3**, rather than exact decimal arithmetic. Never rely on floating-point equality `score == 0.3` for critical financial checks without explicit precision design.
 
-### 9.2. Giới hạn số nguyên chính xác
+### 9.2. Exact Integer Limit
 
-Với IEEE 754 double, các số nguyên nằm trong phạm vi khoảng **±2^53** được biểu diễn chính xác; vượt phạm vi này, không phải mọi số nguyên liên tiếp đều có thể biểu diễn khác nhau.
+With IEEE 754 double, integers within roughly **±2^53** are represented exactly; beyond that range, not all consecutive integers can be distinguished.
 
-Ví dụ `2^53 = 9.007.199.254.740.992`. Nếu score đã rất lớn, cộng `1` có thể không còn tạo khác biệt như trên số nguyên tùy ý. Do đó, đừng dùng ZSet score làm bộ đếm chính xác cho các ID hoặc tổng tiền vượt phạm vi biểu diễn.
+For example, `2^53 = 9,007,199,254,740,992`. Once a score is that huge, adding `1` may no longer produce a distinct value as arbitrary-precision integers would. Therefore, never use ZSet scores as exact counters for IDs or monetary totals exceeding the representable integer range.
 
-### 9.3. Tiền, điểm thưởng và thứ hạng
+### 9.3. Money, Reward Points, and Rankings
 
-Nếu mỗi phần thưởng là 0,01 đơn vị tiền, có thể lưu **đơn vị nhỏ nhất** dưới dạng số nguyên (ví dụ 1 = một xu), đồng thời bảo đảm tổng tích lũy không vượt phạm vi số nguyên chính xác của double. Với giao dịch tài chính, nên dùng nguồn dữ liệu có kiểu decimal/chứng từ và ràng buộc nghiệp vụ phù hợp; Redis ZSet có thể là bảng xếp hạng/cache kết quả.
+If each reward is 0.01 currency units, you can store the **smallest unit** as an integer (e.g., 1 = one cent), while ensuring the cumulative total stays inside double's exact integer range. For financial transactions, use a source of truth with decimal types, ledgers, and proper business constraints; Redis ZSet can act as a derived leaderboard or cache.
 
-Score ảnh hưởng tới vị trí xếp hạng; hai số được làm tròn thành cùng score có thể thay đổi kết quả phân hạng so với tính toán thập phân chính xác. Với yêu cầu quan trọng, xác định quy tắc làm tròn/đơn vị ngay từ thiết kế.
+Scores determine rank; two numbers rounding to the same score can change rankings compared to exact decimal arithmetic. For critical requirements, specify rounding and unit rules up front.
 
-## 10. Độ phức tạp và tác động hiệu năng
+## 10. Complexity and Performance Impact
 
-`ZINCRBY` có độ phức tạp **O(log N)**, với `N` là số member trong Sorted Set. Redis phải duy trì cấu trúc hỗ trợ sắp xếp khi score của member thay đổi. `ZSCORE` thường có chi phí trung bình gần **O(1)**; lấy thứ hạng hoặc khoảng member có chi phí phụ thuộc số lượng và phạm vi kết quả.
+`ZINCRBY` has **O(log N)** complexity, where `N` is the number of members in the Sorted Set. Redis must maintain the ordered structure whenever a member's score changes. `ZSCORE` typically has average cost near **O(1)**; fetching ranks or member ranges depends on set size and result size.
 
-| Thao tác | Chi phí khái quát | Điều cần chú ý |
+| Operation | General Cost | Notes |
 | --- | --- | --- |
-| `ZINCRBY` | `O(log N)` | Cập nhật score và vị trí sắp xếp |
-| `ZADD` | `O(log N)` cho mỗi member | Ghi score tuyệt đối |
-| `ZSCORE` | Thường `O(1)` | Đọc một score |
-| `ZCARD` | `O(1)` | Đếm số member |
-| `ZRANGE ... WITHSCORES` | Tùy phần tử cần tìm và số trả về | Tránh lấy toàn bộ ZSet lớn |
+| `ZINCRBY` | `O(log N)` | Updates score and sort position |
+| `ZADD` | `O(log N)` per member | Writes absolute score |
+| `ZSCORE` | Usually `O(1)` | Reads one score |
+| `ZCARD` | `O(1)` | Counts members |
+| `ZRANGE ... WITHSCORES` | Depends on locate cost and returned count | Avoid fetching entire large ZSets |
 
-Một Redis key thuộc **một hash slot** trong Cluster; một leaderboard đơn lẻ vì thế có thể trở thành **hot key** nếu hàng nghìn worker liên tục cộng điểm cùng lúc. `ZINCRBY` giúp tránh mất cập nhật nhưng không loại bỏ điểm nghẽn hiệu năng trên một node.
+One Redis key belongs to **one hash slot** in Cluster; a single leaderboard can thus become a **hot key** if thousands of workers increment scores concurrently. `ZINCRBY` prevents lost updates, not single-node throughput bottlenecks.
 
-Các cách giảm tải tùy nhu cầu:
+Ways to reduce load depending on needs:
 
-- Chỉ truy vấn top-K bằng phạm vi giới hạn thay vì đọc toàn bộ bảng xếp hạng.
-- Phân vùng bảng điểm theo mùa giải, tenant, trò chơi hoặc loại sự kiện khi nghiệp vụ cho phép.
-- Batch hoặc gộp các sự kiện ở tầng ứng dụng khi có thể chấp nhận độ trễ và có cơ chế chống trùng.
-- Theo dõi latency, QPS, memory, throughput và sự phân bố tải Redis Cluster.
-- Không đánh đổi tính đúng đắn lấy batching thiếu kiểm soát; tổng điểm phải có cơ chế đối soát nếu có sự kiện bị mất hoặc phát lại.
+- Query only top-K with bounded ranges rather than fetching the whole leaderboard.
+- Partition leaderboards by season, tenant, game, or event type when business logic permits.
+- Batch or aggregate events in the application layer when latency allows and deduplication is in place.
+- Monitor latency, QPS, memory, throughput, and Redis Cluster load balance.
+- Never trade correctness for uncontrolled batching; totals need reconciliation if events can be dropped or replayed.
 
-Lưu ý: **Pipelining chỉ giảm round trip**, không tự gộp nhiều lệnh thành một giao dịch nguyên tử. Pipeline gồm nhiều `ZINCRBY` vẫn có thể bị gửi trùng một phần nếu mất phản hồi; cần phân biệt hiệu năng với tính đúng đắn.
+Note: **Pipelining only reduces round trips**; it does not combine multiple commands into an atomic transaction. A pipeline of `ZINCRBY` commands can still be partially re-sent if a response is lost; separate throughput optimizations from correctness guarantees.
 
-## 11. TTL, xóa member và tái tạo bảng điểm
+## 11. TTL, Removing Members, and Rebuilding Leaderboards
 
-TTL thông thường áp dụng cho **toàn Redis key** chứa ZSet:
+Standard TTL applies to the **entire Redis key** holding the ZSet:
 
 ```redis
 ZADD leaderboard:daily 10 alice
@@ -502,20 +502,20 @@ ZINCRBY leaderboard:daily 5 alice
 TTL leaderboard:daily
 ```
 
-`ZINCRBY` cập nhật member trong một ZSet có sẵn thường **giữ TTL của key**. Không có TTL riêng cho mỗi member chỉ nhờ gọi `ZINCRBY`. Nếu khóa hết hạn, toàn bộ member và score đều biến mất; lần `ZINCRBY` sau có thể tạo ZSet mới với score bắt đầu từ 0.
+`ZINCRBY` updating a member in an existing ZSet normally **preserves the key's TTL**. There is no per-member TTL simply from calling `ZINCRBY`. When the key expires, all members and scores disappear; a later `ZINCRBY` can create a brand-new ZSet starting from score 0.
 
-Điều này quan trọng với bảng xếp hạng theo ngày:
+This matters for daily leaderboards:
 
-- Đặt một key theo ngày, ví dụ `lb:daily:2026-11-29`; cần xác định múi giờ nghiệp vụ và thời hạn giữ dữ liệu.
-- Nếu score cần được lưu lâu dài, không để việc hết TTL gây mất nguồn sự thật.
-- Nếu member bị `ZREM` trong khi worker khác còn gửi sự kiện điểm, lần `ZINCRBY` sau có thể tạo lại member; cần quy tắc khóa/xóa theo trạng thái tài khoản.
-- Nếu TTL đã hết mà sự kiện cũ bị retry, bảng điểm cũ có thể bị tạo lại ngoài dự kiến nếu không có kiểm tra thời gian/sự kiện.
+- Use dated keys such as `lb:daily:2026-11-29`; clarify business time zone and retention period.
+- If scores must be kept long-term, do not let TTL expiration destroy the source of truth.
+- If a member is removed with `ZREM` while another worker still sends point events, a later `ZINCRBY` can recreate the member; enforce account-state checks/locks accordingly.
+- If TTL expired and an old event is retried, the old leaderboard could be recreated unexpectedly without event-timestamp/period checks.
 
-Tương tự, `DEL leaderboard` sẽ xóa toàn ZSet. Khi `ZREM` xóa member cuối, khóa ZSet có thể không còn tồn tại. Thiết kế thời gian và tái tạo dữ liệu phải dựa trên **ngữ nghĩa nghiệp vụ**, không chỉ vào việc lệnh Redis có khả năng tạo khóa tự động.
+Similarly, `DEL leaderboard` deletes the entire ZSet. When `ZREM` removes the final member, the ZSet key ceases to exist. Timing and rebuild policies must follow **business semantics**, not merely Redis's auto-creation behavior.
 
-## 12. Ví dụ Java với Lettuce
+## 12. Java Example with Lettuce
 
-Ví dụ dùng Lettuce trên một Redis thử nghiệm tại `localhost:6379`. Chương trình thể hiện thao tác tạo bảng điểm, tăng score và đọc thứ hạng:
+This example uses Lettuce against a test Redis at `localhost:6379`. It demonstrates creating a scoreboard, incrementing scores, and reading top rankings:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -533,7 +533,7 @@ public final class LeaderboardDemo {
             RedisCommands<String, String> redis = connection.sync();
             String key = "demo:java:leaderboard";
 
-            redis.del(key); // Chi xoa key demo trong moi truong thu nghiem
+            redis.del(key); // Delete demo key only in test environment
             redis.zadd(key, 10.0, "alice");
             redis.zadd(key, 7.0, "bob");
 
@@ -555,27 +555,27 @@ public final class LeaderboardDemo {
 }
 ```
 
-Những điểm cần chú ý:
+Key notes:
 
-1. `zincrby` gửi một lệnh tăng điểm ở Redis; không cần `zscore` rồi `zadd` để thực hiện phép cộng.
-2. `zscore` chỉ dành để đọc. Nếu member không tồn tại, client có thể trả giá trị null theo hợp đồng API cụ thể.
-3. `zrevrangeWithScores` đọc bảng xếp hạng điểm cao trước; ví dụ chọn tối đa 10 member để không tải toàn bộ ZSet.
-4. `Double` phản ánh bản chất score dấu phẩy động; các giá trị tiền/điểm chính xác cần quy tắc số học rõ ràng.
-5. Đoạn mã này **chưa có idempotency**: gọi `zincrby` lần nữa cùng sự kiện sẽ tăng score lần nữa.
+1. `zincrby` sends one server-side increment command; there is no need for `zscore` then `zadd` to add points.
+2. `zscore` is read-only. If the member does not exist, the client returns null per its API contract.
+3. `zrevrangeWithScores` reads high-to-low rankings; the example selects at most 10 members to avoid loading the whole ZSet.
+4. `Double` reflects the floating-point nature of scores; exact monetary/point values require explicit arithmetic rules.
+5. This snippet **is not idempotent**: calling `zincrby` again for the same event increases the score again.
 
-Trong ứng dụng Spring, có thể sử dụng `StringRedisTemplate.opsForZSet().incrementScore(key, member, delta)` cho thao tác tương ứng. Tên method, kiểu giá trị và cách xử lý null/exception phụ thuộc phiên bản thư viện; với logic production cần kiểm tra API đang dùng.
+In Spring applications, `StringRedisTemplate.opsForZSet().incrementScore(key, member, delta)` provides the corresponding operation. Method names, return types, and null/exception handling depend on library version; verify the exact API in use before deploying to production.
 
-### 12.1. Nhiều thread cùng cộng điểm
+### 12.1. Multiple Threads Incrementing Concurrently
 
-Giả sử có 100 sự kiện hợp lệ, mỗi sự kiện cộng `1` cho cùng member. Nếu mỗi sự kiện **thực sự gửi đúng một lệnh `ZINCRBY` thành công** và không có lệnh khác thay score, kết quả cuối phải tăng 100. Không cần khóa `synchronized` dùng chung giữa các instance Java để bảo vệ riêng phép cộng này: Redis xử lý phép tăng trên máy chủ.
+Suppose 100 valid events each add `1` to the same member. If every event **actually sends one `ZINCRBY` command that succeeds once** and no other command alters the score, the final score increases by 100. No shared `synchronized` lock across Java instances is needed just to protect that addition: Redis performs the addition server-side.
 
-Tuy nhiên, nếu một event bị consumer nhận hai lần hoặc client tự retry sau timeout, điểm có thể tăng hơn 100. Nếu một event bị mất, điểm có thể thấp hơn 100. Muốn kiểm thử “đúng một lần theo event” phải kiểm tra **ID sự kiện và vòng đời xử lý**, không chỉ chạy nhiều thread.
+However, if a consumer receives an event twice or the client retries after a timeout, the score can rise past 100. If an event is dropped, the score can fall short of 100. Testing "exactly-once per event" requires testing **event IDs and processing lifecycle**, not merely spawning many threads.
 
-## 13. Thiết kế kiểm thử tính đúng đắn
+## 13. Designing Correctness Tests
 
-### 13.1. Kiểm thử cơ bản
+### 13.1. Basic Test
 
-Trong một môi trường Redis cô lập:
+In an isolated Redis environment:
 
 ```redis
 DEL test:zincrby
@@ -586,114 +586,114 @@ ZSCORE test:zincrby alice
 ZCARD test:zincrby
 ```
 
-Kết quả cuối phải có `alice = 9` và một member trong tập. Đây là kiểm thử cho phép cộng có thứ tự, chưa phải kiểm thử đồng thời.
+Final state must have `alice = 9` and one member in the set. This tests sequential arithmetic, not concurrency.
 
-### 13.2. Kiểm thử nhiều worker
+### 13.2. Multi-Worker Test
 
-1. Tạo ZSet với `alice=0`.
-2. Tạo 100 tác vụ **khác nhau**, mỗi tác vụ gửi một lệnh `ZINCRBY ... 1 alice`.
-3. Bảo đảm 100 tác vụ đều được xác nhận gửi thành công đúng một lần.
-4. Đọc `ZSCORE`; kỳ vọng 100.
-5. Lặp với các delta âm/dương khác nhau, tính tổng mong đợi ở ứng dụng.
+1. Create the ZSet with `alice=0`.
+2. Create 100 **distinct** tasks, each sending `ZINCRBY ... 1 alice`.
+3. Ensure all 100 tasks are confirmed sent successfully once.
+4. Read `ZSCORE`; expect 100.
+5. Repeat with mixed positive and negative deltas, comparing against the expected sum computed in the application.
 
-Trong kiểm thử, nếu một tác vụ timeout và không biết lệnh đã thực thi, **không tự coi lần đó là chưa chạy**. Muốn kiểm thử thuộc tính nguyên tử thuần túy, cần kiểm soát số lần gửi; muốn kiểm thử hệ thống thực, cần mô phỏng timeout/retry và xác thực cơ chế chống trùng.
+During testing, if a task times out with unknown execution status, **do not assume it never ran**. To test pure command atomicity, control exact dispatch counts; to test a real system, simulate timeouts/retries and verify deduplication.
 
-### 13.3. Kiểm thử mất phản hồi
+### 13.3. Lost-Reply Test
 
-Kịch bản quan trọng hơn việc chỉ tắt Redis trước khi gửi lệnh:
+A scenario more important than simply stopping Redis before sending:
 
-1. Một event có ID `event-1001` được gửi tới Redis.
-2. Redis thực thi tăng điểm thành công nhưng client không nhận được response.
-3. Client hoặc message broker gửi lại **cùng event ID**.
-4. Hệ thống cần xác nhận không cộng lần thứ hai nếu đã thiết kế idempotency.
+1. Event ID `event-1001` is sent to Redis.
+2. Redis executes the score increment successfully, but the client misses the response.
+3. The client or message broker resends the **same event ID**.
+4. Verify the system does not add points a second time when idempotency is implemented.
 
-Kiểm thử này có thể dùng môi trường cô lập với proxy mạng hoặc cơ chế fault injection phù hợp; không cần gây lỗi Redis production. Phải kiểm tra cả score và dấu vết event sau quá trình retry/khôi phục.
+This test can run in an isolated environment using a network proxy or fault injection without disturbing production Redis. Verify both the score and the event marker after retry/recovery.
 
-### 13.4. Kiểm thử điểm thập phân
+### 13.4. Fractional Score Test
 
-Với score không nguyên, dùng kiểm tra sai số thích hợp trong test thay vì so sánh bằng nhau tuyệt đối cho mọi phép cộng dấu phẩy động. Nếu yêu cầu nghiệp vụ là số học chính xác, thay đổi cách biểu diễn dữ liệu và kiểm thử theo đơn vị nguyên phù hợp.
+For non-integer scores, assert within an appropriate tolerance in tests rather than expecting exact equality on arbitrary floating-point additions. If business rules require exact decimal math, change the representation and test in matching integer units.
 
-## 14. Giám sát và chẩn đoán lỗi cập nhật điểm
+## 14. Monitoring and Diagnosing Score Update Bugs
 
-Khi phát hiện score sai, cần xác định vấn đề thuộc nhóm **mất cập nhật**, **sự kiện bị xử lý trùng**, **sự kiện bị mất**, **giới hạn số thực** hay **khôi phục/failover**.
+When an incorrect score is detected, determine whether the root cause is **lost update**, **duplicate event processing**, **dropped event**, **floating-point precision**, or **recovery/failover**.
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Kết quả thấp hơn tổng delta hợp lệ | Đọc–ghi `ZSCORE`/`ZADD` làm lost update; thiếu sự kiện; reset key | Kiểm tra trace các lệnh và vòng đời event |
-| Kết quả cao hơn mong đợi | Retry `ZINCRBY`, consumer nhận lại event, event ID không ổn định | Đếm event ID duy nhất, dedupe hit, retry |
-| Member “biến mất” hoặc score reset | `ZREM`, `DEL`, TTL, eviction, tái tạo key | Kiểm tra TTL/loại lệnh ghi, memory policy |
-| Điểm có phần thập phân lạ | Sai số dấu phẩy động | Kiểm tra quy tắc serialize, delta, độ chính xác |
-| Thứ hạng đổi dù score gần như giữ nguyên | Member khác thay score hoặc có tie | Đọc rank/top-K với score, xem thời điểm |
-| Một bảng điểm có latency cao | Hot key, lượng cập nhật/đọc lớn | Latency, QPS, Redis Cluster slot, payload |
-| Score thay đổi sau failover | Ghi chưa được sao chép/lưu bền theo yêu cầu | Replication, persistence, sự kiện failover, đối soát nguồn |
+| Result lower than sum of valid deltas | `ZSCORE`/`ZADD` lost update; dropped events; key reset | Inspect command traces and event lifecycle |
+| Result higher than expected | Retried `ZINCRBY`, redelivered event, unstable event ID | Count unique event IDs, dedupe hits, retries |
+| Member "disappeared" or score reset | `ZREM`, `DEL`, TTL, eviction, key recreation | Inspect TTL/write commands, memory policy |
+| Unexpected trailing decimals | Floating-point rounding drift | Check serialization rules, deltas, precision |
+| Rank changed despite nearly unchanged score | Another member changed score or ties exist | Read rank/top-K with scores, check timestamps |
+| High latency on one scoreboard | Hot key, heavy read/write volume | Latency, QPS, Redis Cluster slot, payloads |
+| Score changed after failover | Write not replicated/persisted as required | Replication, persistence, failover logs, source reconciliation |
 
-Nên gắn **event ID**, **member**, **delta**, **kết quả xử lý** và thời điểm vào log/trace với chính sách bảo vệ dữ liệu phù hợp. Không đưa từng event ID thành nhãn metric vì có thể làm cardinality tăng rất lớn. Các metric hữu ích gồm số lần retry, số event trùng, số lần cập nhật bị từ chối theo quy tắc, latency và chênh lệch khi đối soát với nguồn sự thật.
+Attach **event ID**, **member**, **delta**, **processing outcome**, and timestamp to logs/traces under appropriate data-protection policies. Never put individual event IDs into metric labels, as unbounded cardinality will overload metrics backends. Useful metrics include retry counts, duplicate-event counts, rule rejections, latency, and reconciliation drift against the source of truth.
 
-Không dùng `MONITOR` thường trực trong Redis production chỉ để theo dõi mọi lệnh: nó có thể gây chi phí đáng kể và làm lộ dữ liệu trong nội dung lệnh. Ưu tiên tracing/metric có kiểm soát.
+Do not leave `MONITOR` running continuously on production Redis to inspect commands: it adds heavy overhead and exposes sensitive payloads. Prefer controlled tracing and metrics.
 
-## 15. Tình huống thực hành
+## 15. Practice Scenarios
 
-### Tình huống A — Hai trận thắng đồng thời
+### Scenario A — Two Concurrent Match Wins
 
-Score của `alice` đang là 20. Một worker cộng 10 điểm, worker khác cộng 15 điểm. Cả hai thực thi đồng thời.
+`alice`'s score is 20. One worker adds 10 points, another adds 15 points. Both execute concurrently.
 
-**Câu hỏi:** Vì sao `ZINCRBY` đủ để không mất phép cộng? Kết quả cuối là bao nhiêu khi cả hai lệnh thành công đúng một lần?
+**Question:** Why is `ZINCRBY` sufficient to avoid losing an addition? What is the final score when both commands succeed once?
 
-**Đáp án:** Vì mỗi lệnh cập nhật điểm ngay trong Redis, không có cặp đọc–ghi cạnh tranh. Score cuối là `45`, bất kể thứ tự hai phép cộng.
+**Answer:** Because each command updates the score directly inside Redis with no competing read–write pair. The final score is `45`, regardless of which increment arrives first.
 
-### Tình huống B — Một sự kiện được gửi hai lần
+### Scenario B — One Event Sent Twice
 
-Một event thắng trận cộng 5 điểm đã chạy, nhưng response mất. Client retry cùng `ZINCRBY leaderboard 5 alice`.
+A win event adding 5 points ran, but the reply was lost. The client retries the same `ZINCRBY leaderboard 5 alice`.
 
-**Câu hỏi:** Có thể tăng thêm lần nữa không? Cần bổ sung gì?
+**Question:** Can it increment a second time? What needs to be added?
 
-**Đáp án:** Có. `ZINCRBY` nguyên tử nhưng không idempotent. Cần event ID ổn định, dấu vết chống trùng và cơ chế cập nhật nguyên tử/đối soát.
+**Answer:** Yes. `ZINCRBY` is atomic, not idempotent. You need a stable event ID, a deduplication marker, and atomic check-and-update/reconciliation.
 
-### Tình huống C — Score không được âm
+### Scenario C — Score Must Not Go Negative
 
-`bob` có 3 điểm. Một yêu cầu trừ 5 điểm đến đồng thời với yêu cầu cộng 2 điểm.
+`bob` has 3 points. A request subtracting 5 points arrives concurrently with a request adding 2 points.
 
-**Câu hỏi:** Gọi `ZSCORE` rồi kiểm tra, sau đó `ZINCRBY` có bảo đảm không âm không?
+**Question:** Does calling `ZSCORE`, checking, and then calling `ZINCRBY` guarantee non-negativity?
 
-**Đáp án:** Không. Giá trị có thể thay đổi giữa lúc kiểm tra và cập nhật. Kiểm tra điều kiện và ghi phải nằm trong cùng phạm vi thực thi nguyên tử, với thứ tự xử lý và quy tắc khi không đủ điểm rõ ràng.
+**Answer:** No. The value can change between the check and the update. Condition checking and writing must happen in the same atomic execution scope, with clear ordering and insufficient-balance rules.
 
-### Tình huống D — Tích điểm tiền tệ
+### Scenario D — Monetary Point Accumulation
 
-Một hệ thống muốn lưu số tiền thưởng theo đơn vị 0,01, có thể tích lũy đến rất lớn.
+A system wants to track reward balances in units of 0.01, which can grow very large.
 
-**Câu hỏi:** Có nên dùng trực tiếp score double với các phép tăng 0,01 và coi là số dư chính xác?
+**Question:** Should it use double scores directly with 0.01 increments as an authoritative balance?
 
-**Đáp án:** Không. Số thực nhị phân có sai số; nên dùng đơn vị nhỏ nhất dưới dạng số nguyên trong giới hạn biểu diễn phù hợp, và quản lý giao dịch tại nguồn dữ liệu bền vững có kiểu dữ liệu/đảm bảo cần thiết.
+**Answer:** No. Binary floating point has rounding error; store smallest integer units within safe bounds and manage financial transactions in a durable source of truth with appropriate data types and guarantees.
 
-### Tình huống E — Cập nhật score và trạng thái thành viên
+### Scenario E — Updating Score and Member Status Together
 
-Service chỉ muốn cộng điểm khi tài khoản đang `active` trong Hash, và đồng thời ghi dấu vết event ID.
+A service wants to add points only if the account is `active` in a Hash, while also recording the event ID marker.
 
-**Câu hỏi:** Vì sao một `ZINCRBY` đơn lẻ chưa đủ?
+**Question:** Why is a standalone `ZINCRBY` insufficient?
 
-**Đáp án:** Lệnh chỉ tăng score trong ZSet; nó không kiểm tra Hash và không lưu event ID. Cần logic kiểm tra/cập nhật cùng thao tác nguyên tử phù hợp và quy tắc Redis Cluster cho các key liên quan.
+**Answer:** It only increments the score in the ZSet; it neither checks the Hash nor records the event ID. Combine checks and updates in an atomic operation and follow Redis Cluster rules for the involved keys.
 
-### Tình huống F — Reset bảng điểm theo ngày
+### Scenario F — Daily Leaderboard Reset
 
-Mỗi ngày dùng một leaderboard mới. Một sự kiện của ngày hôm qua đến muộn sau khi key cũ đã hết TTL.
+Each day uses a new leaderboard key. A late event from yesterday arrives after yesterday's key expired via TTL.
 
-**Câu hỏi:** Điều gì xảy ra nếu worker vẫn gọi `ZINCRBY oldKey delta member`?
+**Question:** What happens if a worker still calls `ZINCRBY oldKey delta member`?
 
-**Đáp án:** Redis có thể tạo lại ZSet cũ chỉ với member đó, làm sai dữ liệu lịch sử. Cần kiểm tra kỳ/mốc thời gian sự kiện, TTL và chính sách xử lý event đến muộn trước khi cập nhật.
+**Answer:** Redis can recreate the old ZSet containing just that member, corrupting historical data. Validate event period/timestamps, TTL policies, and late-event handling before updating.
 
-## 16. Checklist trước khi dùng ZINCRBY trong production
+## 16. Pre-Production Checklist for ZINCRBY
 
-- [ ] Đã phân biệt `ZADD` ghi **giá trị tuyệt đối** và `ZINCRBY` **cộng delta**.
-- [ ] Đã xác nhận member là duy nhất trong mỗi ZSet và score có thể âm hoặc phân số.
-- [ ] Đã dùng `ZINCRBY` để tránh mất cập nhật cho các phép tăng độc lập trên cùng member.
-- [ ] Không dùng `ZSCORE` + `ZADD` tách rời cho bài toán cộng điểm đồng thời.
-- [ ] Đã quyết định hành vi khi member chưa tồn tại; cân nhắc `ZADD XX INCR` nếu chỉ muốn sửa member có sẵn.
-- [ ] Đã xác định ngưỡng điểm, điều kiện chuyển trạng thái và cơ chế kiểm tra nguyên tử khi cần.
-- [ ] Đã có event/request ID ổn định để chống cộng trùng khi timeout, retry hoặc message redelivery.
-- [ ] Đã tính TTL, eviction, failover và thời gian lưu dấu vết idempotency.
-- [ ] Đã đánh giá sai số score double, đơn vị tiền/điểm và giới hạn số nguyên chính xác.
-- [ ] Đã quản lý cạnh tranh giữa tăng điểm, xóa member, reset leaderboard và truy vấn thứ hạng.
-- [ ] Đã kiểm soát tải hot key, latency `O(log N)` và yêu cầu cùng hash slot khi dùng nhiều key trong Redis Cluster.
-- [ ] Đã kiểm thử đồng thời, response bị mất, event trùng và đối soát theo nguồn sự thật.
+- [ ] Distinguished `ZADD` writing **absolute values** from `ZINCRBY` **adding deltas**.
+- [ ] Confirmed members are unique per ZSet and scores can be negative or fractional.
+- [ ] Used `ZINCRBY` to prevent lost updates on independent increments to the same member.
+- [ ] Avoided separate `ZSCORE` + `ZADD` for concurrent point additions.
+- [ ] Decided behavior when a member does not exist; considered `ZADD XX INCR` if updating existing members only.
+- [ ] Defined score bounds, state-transition rules, and atomic checks where required.
+- [ ] Established stable event/request IDs to prevent double-counting on timeouts, retries, or message redeliveries.
+- [ ] Accounted for TTL, eviction, failover, and idempotency marker retention windows.
+- [ ] Evaluated double rounding drift, currency/point units, and exact integer bounds.
+- [ ] Handled contention among score increments, member deletions, leaderboard resets, and rank queries.
+- [ ] Bounded hot-key load, `O(log N)` latency, and same-hash-slot requirements for multi-key Redis Cluster usage.
+- [ ] Tested concurrency, lost responses, duplicate events, and reconciliation against the source of truth.
 
-**Ghi nhớ:** **`ZINCRBY` cập nhật score của một member theo delta trong một lệnh Redis nguyên tử**, vì vậy nhiều phép tăng hợp lệ cùng diễn ra không làm mất cập nhật theo cách đọc–ghi thủ công. Nhưng phép cộng này có thể xảy ra **nhiều lần** khi cùng sự kiện bị retry. Để có bảng điểm đáng tin cậy, hãy kết hợp `ZINCRBY` với định danh sự kiện, kiểm tra điều kiện nghiệp vụ, lựa chọn độ chính xác số, thiết kế lưu bền và cơ chế đối soát phù hợp.
+**Key takeaway:** **`ZINCRBY` adjusts a member's score by a delta in one atomic Redis command**, so concurrent valid increments do not suffer lost updates as manual read–write loops do. Yet that addition can still execute **multiple times** if the same event is retried. For reliable scoreboards, pair `ZINCRBY` with event identifiers, server-side business checks, sound numeric precision choices, durable persistence, and reconciliation.

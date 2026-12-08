@@ -1,112 +1,83 @@
-# Lập lộ trình học nghiệp vụ và cải tiến mô hình liên tục
+# Building a Domain Learning Roadmap and Continuous Model Improvement
 
-Domain-Driven Design (DDD) xem việc xây dựng phần mềm là một quá trình học về
-nghiệp vụ. Mô hình miền không xuất hiện đầy đủ ngay từ đầu; nó được hình thành
-từ những cuộc trao đổi với chuyên gia nghiệp vụ, được kiểm chứng bằng ví dụ,
-được đưa vào code và tiếp tục thay đổi khi đội phát hiện ra điều mình hiểu
-chưa đúng.
+Domain-Driven Design (DDD) treats software development as a process of learning about the business domain. A domain model does not appear fully formed from day one; it takes shape through discussions with domain experts, gets verified with examples, enters code, and continues evolving whenever the team discovers where its understanding fell short.
 
-Vì vậy, lộ trình học DDD cần có hai nhịp chạy song song. Một nhịp giúp đội
-hiểu miền: khám phá domain, xác định subdomain, bounded context, ubiquitous
-language và các quy tắc nghiệp vụ. Nhịp còn lại giúp đội biến hiểu biết đó
-thành mô hình có thể sử dụng: entity, value object, aggregate, repository,
-domain service, domain event, application service và các kiểm thử bảo vệ
-quy tắc.
+Therefore, a DDD learning roadmap needs two parallel tracks. One track helps the team understand the domain: discovering the domain, identifying subdomains, bounded contexts, ubiquitous language, and business rules. The other track turns that understanding into an executable model: entities, value objects, aggregates, repositories, domain services, domain events, application services, and tests protecting the rules.
 
-Tài liệu này trình bày cách lập lộ trình học nghiệp vụ, cách ghi lại những gì
-đội đã học và cách tổ chức vòng cải tiến để mô hình không tách khỏi thực tế.
-Mục tiêu không phải là tạo thật nhiều tài liệu. Mục tiêu là để mọi người có
-thể trả lời rõ ba câu hỏi:
+This document shows how to build a domain learning roadmap, record what the team has learned, and organize an improvement loop so the model stays grounded in reality. The goal is not generating massive documentation. The goal is enabling everyone to clearly answer three questions:
 
-1. Chúng ta đang hiểu nghiệp vụ như thế nào?
-2. Phần hiểu biết nào đã được chuyển thành mô hình và code?
-3. Bằng chứng nào cho thấy mô hình hiện tại còn đúng hoặc cần thay đổi?
+1. How do we currently understand the business?
+2. Which parts of that understanding are already reflected in the model and code?
+3. What evidence shows the current model still holds or needs to change?
 
-## 1. Lộ trình DDD bắt đầu từ việc học, không bắt đầu từ cấu trúc package
+## 1. A DDD Roadmap Starts with Learning, Not Package Structures
 
-Một sai lầm phổ biến là bắt đầu bằng việc tạo các lớp Entity, Service,
-Repository rồi tìm nghiệp vụ để đặt vào đó. Cách này khiến kiến trúc kỹ thuật
-dẫn dắt mô hình thay vì mô hình phản ánh nghiệp vụ.
+A common mistake is starting by creating `Entity`, `Service`, and `Repository` classes and then hunting for business logic to place inside them. That lets technical structure drive the model instead of letting the model reflect the business.
 
-Lộ trình tốt bắt đầu bằng một giả thuyết về vấn đề kinh doanh và một nhóm
-người cần cùng nhau hiểu vấn đề đó. Sau mỗi vòng khám phá, đội bổ sung bằng
-chứng mới, điều chỉnh thuật ngữ, thay đổi ranh giới hoặc làm rõ quy tắc.
+A sound roadmap starts with a hypothesis about a business problem and the group of people who need to understand it together. After each discovery cycle, the team adds new evidence, refines terms, shifts boundaries, or clarifies rules.
 
-Có thể hình dung vòng học như sau:
+The learning loop can be pictured as follows:
 
 ~~~mermaid
 flowchart LR
-    A[Quan sát nghiệp vụ] --> B[Đặt câu hỏi]
-    B --> C[Thu thập ví dụ]
-    C --> D[Đề xuất mô hình]
-    D --> E[Đưa vào code và test]
-    E --> F[Đưa vào sử dụng]
-    F --> G[Quan sát phản hồi]
+    A[Observe business] --> B[Ask questions]
+    B --> C[Collect examples]
+    C --> D[Propose model]
+    D --> E[Implement in code and tests]
+    E --> F[Put into use]
+    F --> G[Observe feedback]
     G --> A
 ~~~
 
-Mỗi vòng không cần thay đổi lớn. Một thay đổi nhỏ trong thuật ngữ hoặc một
-quy tắc mới được phát hiện cũng là đầu vào hợp lệ cho vòng học tiếp theo.
+Each cycle does not require huge changes. A small terminology tweak or a newly uncovered rule is valid input for the next learning cycle.
 
-## 2. Xác định phạm vi học trước khi lập backlog
+## 2. Scope Learning Before Building a Backlog
 
-DDD có phạm vi rộng. Nếu cố tìm hiểu toàn bộ domain cùng lúc, đội dễ tạo ra
-một mô hình lớn nhưng không có đủ kiến thức để bảo vệ các quyết định trong
-mô hình đó.
+DDD spans a wide area. Trying to understand the whole domain at once often leads a team to build a large model without enough knowledge to justify its design decisions.
 
-Trước khi lập backlog học tập, hãy xác định:
+Before building a learning backlog, determine:
 
-| Câu hỏi | Kết quả cần ghi lại |
+| Question | Output to Record |
 |---|---|
-| Người dùng hoặc tổ chức đang cố đạt mục tiêu gì? | Business outcome |
-| Quy trình nào tạo ra hoặc bảo vệ giá trị? | Business capability/process |
-| Những ai hiểu quy trình đó sâu nhất? | Domain experts |
-| Quyết định nào có chi phí sai cao? | Critical business rules |
-| Phần nào đang gây nhiều tranh luận hoặc lỗi? | Discovery hotspot |
-| Phần nào cần mô hình hóa trước? | Learning scope |
+| What goal are users or the organization trying to reach? | Business outcome |
+| Which process creates or protects value? | Business capability/process |
+| Who understands that process most deeply? | Domain experts |
+| Which decisions carry high cost if wrong? | Critical business rules |
+| Which area triggers the most debate or errors? | Discovery hotspot |
+| Which area should be modeled first? | Learning scope |
 
-Phạm vi học nên đủ nhỏ để có thể tổ chức một vòng discovery và kiểm chứng
-trong thời gian hữu hạn. Khi có bằng chứng mới, phạm vi có thể mở rộng.
+Learning scope should be small enough to complete a discovery and validation cycle within a bounded timeframe. As new evidence arrives, scope can expand.
 
-Ví dụ, với hệ thống thương mại điện tử, đội có thể bắt đầu bằng quy trình
-đặt hàng thay vì cố mô hình hóa toàn bộ thương mại điện tử. Trong quá trình
-khám phá, đội có thể phát hiện rằng giữ chỗ tồn kho, thanh toán và giao hàng
-có luật riêng. Những phát hiện đó là dữ liệu để xác định các ranh giới tiếp
-theo.
+For example, in an e-commerce system, a team might start with the order-placement flow instead of modeling all of e-commerce. During discovery, they may realize inventory reservation, payment, and shipping have distinct rules. Those findings become data for defining subsequent boundaries.
 
-## 3. Chia lộ trình thành các lớp học tập
+## 3. Organizing the Roadmap into Learning Layers
 
-Một lộ trình DDD thực dụng có thể đi qua các lớp sau:
+A pragmatic DDD roadmap can progress through these layers:
 
-| Lớp | Câu hỏi chính | Artifact tiêu biểu |
+| Layer | Core Question | Typical Artifact |
 |---|---|---|
-| Domain discovery | Doanh nghiệp thực sự làm gì? | Event Storming, use case, ví dụ |
-| Domain classification | Phần nào tạo giá trị và phần nào hỗ trợ? | Core/supporting/generic subdomain |
-| Context discovery | Thuật ngữ và mô hình nào có cùng ý nghĩa? | Bounded Context, Context Map |
-| Shared language | Đội gọi sự vật và hành động bằng từ nào? | Ubiquitous Language |
-| Tactical modeling | Quy tắc nằm ở đâu? | Entity, Value Object, Aggregate |
-| Application flow | Use case điều phối thế nào? | Command, Application Service |
-| Integration | Context trao đổi gì? | Domain Event, Integration Event, ACL |
-| Verification | Mô hình có bảo vệ đúng luật không? | Unit, contract, acceptance tests |
-| Documentation | Quyết định và hiểu biết được lưu thế nào? | Model docs, ADR, examples |
-| Continuous learning | Điều gì đã thay đổi trong domain? | Review log, model change |
+| Domain discovery | What does the business actually do? | Event Storming, use cases, examples |
+| Domain classification | What creates core value vs. what supports it? | Core/supporting/generic subdomains |
+| Context discovery | Which terms and models share meaning? | Bounded Contexts, Context Map |
+| Shared language | What words does the team use for things and actions? | Ubiquitous Language |
+| Tactical modeling | Where do rules live? | Entities, Value Objects, Aggregates |
+| Application flow | How do use cases coordinate? | Commands, Application Services |
+| Integration | What do contexts exchange? | Domain Events, Integration Events, ACL |
+| Verification | Does the model protect the right rules? | Unit, contract, acceptance tests |
+| Documentation | How are decisions and knowledge preserved? | Model docs, ADRs, examples |
+| Continuous learning | What changed in the domain? | Review logs, model changes |
 
-Không nên xem các lớp này là một chuỗi khóa học phải hoàn thành một lần rồi
-đóng lại. Một team có thể quay từ tactical modeling về domain discovery khi
-code làm lộ ra một khái niệm chưa được hiểu đủ.
+Do not treat these layers as a one-pass curriculum to finish and close. A team can return from tactical modeling to domain discovery whenever code exposes a poorly understood concept.
 
-## 4. Đặt mục tiêu học bằng câu hỏi có thể kiểm chứng
+## 4. Set Learning Goals as Verifiable Questions
 
-Mục tiêu như “hiểu bounded context” quá rộng để đánh giá. Mục tiêu tốt hơn
-là một câu hỏi gắn với tình huống cụ thể:
+A goal like “understand bounded contexts” is too broad to evaluate. A better goal is a question tied to a concrete situation:
 
-> Khi một đơn hàng bị hủy sau khi đã thanh toán, context nào quyết định việc
-> hoàn tiền và context nào chỉ phản ứng với kết quả đó?
+> When an order is cancelled after payment, which context decides the refund and which contexts only react to that outcome?
 
-Một câu hỏi tốt tạo ra nhu cầu thu thập ví dụ. Sau buổi trao đổi, đội phải có
-thể trả lời câu hỏi bằng thuật ngữ và quy tắc cụ thể.
+A good question prompts collecting examples. After the session, the team should be able to answer using specific terms and rules.
 
-Có thể dùng mẫu sau cho learning backlog:
+A learning backlog template can look like this:
 
 ~~~text
 Learning item:
@@ -122,92 +93,70 @@ Learning item:
   Next review:
 ~~~
 
-Evidence quan trọng vì nó phân biệt điều đội biết với điều đội đang đoán.
-Một giả thuyết không có bằng chứng nên được ghi rõ là giả thuyết, thay vì
-được viết trong tài liệu như một sự thật.
+Evidence matters because it separates what the team knows from what it is guessing. An unverified hypothesis should be labeled clearly as a hypothesis rather than written in docs as fact.
 
-## 5. Dùng Event Storming để tạo điểm chung cho discovery
+## 5. Using Event Storming as Common Ground for Discovery
 
-Event Storming giúp nhóm nhìn domain qua các sự kiện nghiệp vụ đã xảy ra.
-Thay vì bắt đầu bằng bảng dữ liệu hoặc class diagram, nhóm đặt câu hỏi:
+Event Storming helps teams examine a domain through business events that have already occurred. Instead of starting with database tables or class diagrams, the team asks:
 
-- Điều gì đã xảy ra?
-- Ai hoặc cái gì làm điều đó xảy ra?
-- Điều kiện nào phải đúng trước đó?
-- Ai quan tâm đến kết quả?
-- Có chính sách nào được kích hoạt?
+- What happened?
+- Who or what made it happen?
+- Which conditions had to hold beforehand?
+- Who cares about the outcome?
+- Which policies are triggered?
 
-Một event nên được đặt tên bằng ngôn ngữ nghiệp vụ, thường ở dạng quá khứ:
-OrderPlaced, PaymentAuthorized, ReservationExpired.
+Events should be named in business language, usually in past tense: `OrderPlaced`, `PaymentAuthorized`, `ReservationExpired`.
 
-Sau khi có chuỗi sự kiện, nhóm tìm command, actor, policy, read model và các
-quy tắc. Những điểm có nhiều tranh luận là discovery hotspot rất có giá trị.
-Không nên cố giải quyết mọi tranh luận ngay tại bảng. Hãy ghi lại câu hỏi và
-đưa nó vào learning backlog nếu cần thêm bằng chứng.
+Once the event timeline exists, the group identifies commands, actors, policies, read models, and rules. Heavily debated spots are valuable discovery hotspots. Do not force every debate to settle at the board. Record the question and move it into the learning backlog if more evidence is needed.
 
-## 6. Chuyển từ discovery sang Ubiquitous Language
+## 6. Moving from Discovery to Ubiquitous Language
 
-Ubiquitous Language là ngôn ngữ chung được dùng trong hội thoại, tài liệu,
-test và code trong một bounded context. Nó không phải là một glossary tĩnh
-được viết một lần.
+Ubiquitous Language is the shared language used in conversations, documentation, tests, and code inside a bounded context. It is not a static glossary written once.
 
-Một mục từ nên có:
+A glossary entry should include:
 
-| Thành phần | Nội dung |
+| Component | Content |
 |---|---|
-| Term | Tên được thống nhất |
-| Meaning | Ý nghĩa trong context |
-| Example | Một hoặc nhiều tình huống thật |
-| Rules | Quy tắc liên quan |
-| Related terms | Các khái niệm gần |
-| Avoid | Từ đồng nghĩa dễ gây nhầm |
-| Owner/context | Context nơi ý nghĩa này có hiệu lực |
+| Term | Agreed name |
+| Meaning | Meaning inside the context |
+| Example | One or more real situations |
+| Rules | Related rules |
+| Related terms | Neighboring concepts |
+| Avoid | Easily confused synonyms |
+| Owner/context | Context where this meaning holds |
 
-Ví dụ, Customer trong context bán hàng có thể là người đặt đơn; trong
-context hỗ trợ, Customer có thể là hồ sơ người đang nhận hỗ trợ. Nếu hai
-khái niệm có hành vi và vòng đời khác nhau, việc ép chúng dùng cùng một
-model chỉ vì tên giống nhau sẽ tạo coupling không cần thiết.
+For example, `Customer` in Sales may be the party placing orders; in Support, `Customer` may be the profile of someone receiving support. If two concepts have different behaviors and lifecycles, forcing them into one model just because the name matches creates unnecessary coupling.
 
-Khi thuật ngữ thay đổi, đội cần kiểm tra cả code, test, API, message và tài
-liệu có dùng thuật ngữ cũ hay không. Đây là một dạng refactoring của domain
-model.
+When a term changes, the team must check code, tests, APIs, messages, and docs for old terminology. This is a form of domain model refactoring.
 
-## 7. Xác định Subdomain để ưu tiên thời gian học
+## 7. Identifying Subdomains to Prioritize Learning Time
 
-Không phải phần nào của domain cũng đáng đầu tư cùng một mức độ.
+Not every part of a domain deserves equal investment.
 
-| Loại | Đặc điểm | Cách tiếp cận |
+| Type | Characteristics | Approach |
 |---|---|---|
-| Core subdomain | Tạo lợi thế cạnh tranh hoặc quyết định giá trị chính | Đầu tư discovery và modeling sâu |
-| Supporting subdomain | Cần cho hoạt động nhưng không phải lợi thế chính | Mô hình vừa đủ |
-| Generic subdomain | Năng lực phổ biến, ít khác biệt | Có thể mua hoặc dùng giải pháp chuẩn |
+| Core subdomain | Creates competitive edge or primary value | Invest heavily in discovery and modeling |
+| Supporting subdomain | Needed for operations, not a key differentiator | Model just enough |
+| Generic subdomain | Common capability, little differentiation | Buy or use standard solutions |
 
-Phân loại này là giả thuyết chiến lược. Khi chiến lược kinh doanh thay đổi,
-phân loại cũng có thể thay đổi.
+This classification is a strategic hypothesis. When business strategy shifts, classification can shift too.
 
-Ví dụ, một công ty trước đây xem tối ưu giá là generic nhưng sau đó biến
-pricing thành lợi thế cạnh tranh. Khi đó pricing có thể trở thành core
-subdomain và cần một vòng học sâu hơn.
+For instance, a company that previously treated pricing optimization as generic might later turn pricing into a competitive differentiator. Pricing then becomes a core subdomain requiring deeper learning cycles.
 
-## 8. Xác định Bounded Context từ sự khác biệt về mô hình
+## 8. Identifying Bounded Contexts from Model Differences
 
-Bounded Context đặt ranh giới nơi một model và một Ubiquitous Language có ý
-nghĩa nhất quán. Ranh giới không nên chỉ được quyết định bởi team hoặc
-microservice.
+A Bounded Context sets the boundary where one model and one Ubiquitous Language hold consistent meaning. Boundaries should not be decided solely by team charts or microservices.
 
-Dấu hiệu một ranh giới có thể cần tách:
+Signs a boundary may need splitting:
 
-- Một từ có nghĩa khác nhau trong hai nhóm nghiệp vụ.
-- Một quy tắc thay đổi độc lập với quy tắc ở khu vực khác.
-- Hai nhóm có các invariant khác nhau.
-- Hai mô hình cần tốc độ thay đổi khác nhau.
-- Việc chia sẻ model làm một bên phải phụ thuộc vào quyết định của bên kia.
-- Một context có thể giao tiếp bằng contract rõ ràng thay vì chia sẻ cấu trúc
-  nội bộ.
+- One word carries different meanings across two business groups.
+- One rule changes independently from rules in another area.
+- Two groups enforce different invariants.
+- Two models evolve at different speeds.
+- Sharing a model forces one side to depend on another side’s decisions.
+- Contexts can communicate via explicit contracts rather than sharing internal structure.
 
-Context Map sau đó mô tả mối quan hệ giữa các context: upstream/downstream,
-customer-supplier, conformist, anti-corruption layer, shared kernel hoặc các
-quan hệ phù hợp với hệ thống thực tế.
+The Context Map then describes relationships among contexts: upstream/downstream, customer-supplier, conformist, anti-corruption layer, shared kernel, or whatever fits the real system.
 
 ~~~mermaid
 flowchart LR
@@ -217,76 +166,66 @@ flowchart LR
     Payment -->|PaymentAuthorized| Sales
 ~~~
 
-Điều quan trọng là ghi lại ý nghĩa của mối quan hệ và contract, thay vì chỉ
-vẽ mũi tên.
+What matters is documenting the meaning of relationships and contracts rather than merely drawing arrows.
 
-## 9. Ghi lại quyết định mô hình bằng ADR
+## 9. Recording Model Decisions with ADRs
 
-Architecture Decision Record (ADR) hữu ích khi đội phải lựa chọn giữa nhiều
-phương án. Một ADR tốt ghi lại bối cảnh tại thời điểm quyết định để người
-đọc sau này hiểu tại sao mô hình có hình dạng hiện tại.
+An Architecture Decision Record (ADR) is useful when a team chooses among multiple alternatives. A good ADR records the context at decision time so future readers understand why the model has its current shape.
 
 ~~~markdown
-# ADR-012: Tách Pricing khỏi Sales Order
+# ADR-012: Separate Pricing from Sales Order
 
 ## Context
-Quy tắc tính giá thay đổi độc lập với vòng đời đơn hàng.
+Pricing rules change independently of the order lifecycle.
 
 ## Decision
-Pricing là một bounded context riêng và cung cấp quote cho Sales.
+Pricing is a separate bounded context that provides quotes to Sales.
 
 ## Consequences
-- Sales không sở hữu thuật toán pricing.
-- Contract quote phải được version hóa.
-- Có eventual consistency ở một số read model.
+- Sales does not own pricing algorithms.
+- Quote contracts must be versioned.
+- Some read models experience eventual consistency.
 
 ## Evidence
-- Ba nhóm nghiệp vụ sử dụng quy tắc giá khác nhau.
-- Pricing thay đổi hàng tuần, Order thay đổi theo chu kỳ phát hành khác.
+- Three business units use distinct pricing rules.
+- Pricing changes weekly while Order changes on a different release cadence.
 ~~~
 
-ADR không thay thế model. Nó giải thích một quyết định quan trọng của model.
-Khi quyết định bị thay thế, ADR cũ nên được đánh dấu superseded và liên kết
-đến quyết định mới.
+An ADR does not replace the model. It explains an important model decision. When superseded, mark the old ADR superseded and link to the new decision.
 
-## 10. Ghi lại model bằng ví dụ thay vì chỉ bằng định nghĩa
+## 10. Documenting the Model with Examples Instead of Definitions Alone
 
-Một quy tắc nghiệp vụ thường dễ hiểu hơn qua ví dụ.
+A business rule is usually easier to grasp through examples.
 
-Thay vì chỉ ghi:
+Instead of writing only:
 
-> Đơn hàng không được chuyển sang Confirmed nếu thanh toán chưa được xác
-> nhận.
+> An order cannot transition to Confirmed if payment has not been verified.
 
-hãy thêm ví dụ:
+add examples:
 
-| Trạng thái đơn | Trạng thái thanh toán | Hành động | Kết quả |
+| Order Status | Payment Status | Action | Outcome |
 |---|---|---|---|
-| Draft | Pending | Xác nhận đơn | Bị từ chối |
-| Draft | Authorized | Xác nhận đơn | Confirmed |
-| Confirmed | Authorized | Hủy đơn | Tạo yêu cầu hoàn tiền |
-| Confirmed | Captured | Hủy đơn | Áp dụng chính sách hoàn tiền |
+| Draft | Pending | Confirm order | Rejected |
+| Draft | Authorized | Confirm order | Confirmed |
+| Confirmed | Authorized | Cancel order | Create refund request |
+| Confirmed | Captured | Cancel order | Apply refund policy |
 
-Các ví dụ này có thể trở thành acceptance test hoặc specification. Khi test
-và tài liệu dùng cùng ví dụ, khoảng cách giữa “điều được nói” và “điều được
-code” giảm xuống.
+These examples can become acceptance tests or executable specifications. When tests and documentation share the same examples, the gap between “what is said” and “what is coded” shrinks.
 
-## 11. Liên kết model với tactical design
+## 11. Connecting the Model to Tactical Design
 
-Sau discovery, tactical design biến khái niệm nghiệp vụ thành cấu trúc code.
-Không nên tạo class chỉ để minh họa thuật ngữ DDD. Mỗi building block cần
-giúp bảo vệ một quy tắc hoặc biểu đạt một khái niệm có ý nghĩa.
+After discovery, tactical design turns business concepts into code structures. Never create classes merely to showcase DDD jargon. Every building block should protect a rule or express a meaningful concept.
 
-| Khái niệm | Câu hỏi |
+| Concept | Question |
 |---|---|
-| Entity | Đối tượng có identity ổn định nào cần theo dõi? |
-| Value Object | Giá trị nào được xác định bởi thuộc tính và có thể bất biến? |
-| Aggregate | Invariant nào phải được bảo vệ cùng một transaction boundary? |
-| Repository | Aggregate nào cần được load/save như một đơn vị? |
-| Domain Service | Quy tắc nào không tự nhiên thuộc về một entity/value object? |
-| Domain Event | Sự kiện nghiệp vụ nào cần biểu đạt cho phần khác của domain? |
+| Entity | Which object needs a stable identity tracked over time? |
+| Value Object | Which value is defined by its attributes and can be immutable? |
+| Aggregate | Which invariants must be protected within one transaction boundary? |
+| Repository | Which aggregate needs to be loaded/saved as a unit? |
+| Domain Service | Which rule does not naturally belong to a single entity/value object? |
+| Domain Event | Which business occurrence must be expressed to other parts of the domain? |
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class Order {
@@ -302,14 +241,11 @@ public final class Order {
 }
 ~~~
 
-Điểm quan trọng của ví dụ là invariant nằm gần nơi nó được bảo vệ. Tên
-confirm và PaymentStatus.AUTHORIZED cũng phải khớp với ngôn ngữ mà domain
-expert sử dụng trong context đó.
+What matters in this example is that the invariant sits right where it is enforced. Names like `confirm` and `PaymentStatus.AUTHORIZED` must also match the language domain experts use in that context.
 
-## 12. Dùng test như tài liệu thực thi của mô hình
+## 12. Using Tests as Executable Model Documentation
 
-Test là một phần của documentation khi nó mô tả hành vi nghiệp vụ bằng
-ngôn ngữ rõ ràng.
+Tests become part of documentation when they describe business behavior in clear language.
 
 ~~~java
 @Test
@@ -321,62 +257,55 @@ void cannot_confirm_order_when_payment_is_pending() {
 }
 ~~~
 
-Một test tốt cho model trả lời được:
+A good model test answers:
 
-1. Điều kiện ban đầu là gì?
-2. Hành động nghiệp vụ nào xảy ra?
-3. Quy tắc nào được áp dụng?
-4. Kết quả quan sát được là gì?
+1. What is the initial state?
+2. Which business action occurs?
+3. Which rule applies?
+4. What is the observable outcome?
 
-Nếu tên test chỉ nói về implementation như shouldSetStatus2, tài liệu thực
-thi hành bị mất ngữ nghĩa. Khi refactor model, đội nên giữ nguyên ý nghĩa
-nghiệp vụ của test và chỉ thay đổi chi tiết kỹ thuật cần thiết.
+If a test name refers only to implementation like `shouldSetStatus2`, executable documentation loses its meaning. When refactoring a model, preserve the test’s business meaning and change only necessary technical details.
 
-## 13. Lập learning backlog theo độ bất định
+## 13. Prioritizing the Learning Backlog by Uncertainty
 
-Backlog học tập nên ưu tiên những câu hỏi có khả năng làm thay đổi mô hình.
-Một cách đơn giản là đánh giá mỗi item theo:
+The learning backlog should prioritize questions capable of reshaping the model. A simple way is scoring each item by:
 
 ~~~text
-Impact = mức ảnh hưởng nếu hiểu sai
-Uncertainty = mức chưa chắc chắn hiện tại
-Cost = chi phí để thu thập thêm bằng chứng
+Impact = severity if misunderstood
+Uncertainty = current level of doubt
+Cost = effort to gather more evidence
 ~~~
 
-Ưu tiên cao thường là item có Impact và Uncertainty lớn nhưng Cost không quá
-cao.
+High-priority items typically have high Impact and Uncertainty without prohibitive Cost.
 
-Ví dụ:
+Example:
 
-| Learning item | Impact | Uncertainty | Hành động |
+| Learning Item | Impact | Uncertainty | Action |
 |---|---:|---:|---|
-| Khi nào hoàn tiền được phép? | Cao | Cao | Workshop với chuyên gia |
-| Tên field của audit log | Thấp | Thấp | Ghi nhận sau |
-| Ai sở hữu trạng thái shipment? | Cao | Cao | Event Storming + Context Mapping |
-| Màu nút trên màn hình | Thấp | Thấp | UI backlog |
+| When is a refund permitted? | High | High | Workshop with experts |
+| Audit log field names | Low | Low | Note later |
+| Who owns shipment status? | High | High | Event Storming + Context Mapping |
+| UI button color | Low | Low | UI backlog |
 
-Đây là cách tránh dành phần lớn thời gian cho những chi tiết không ảnh hưởng
-đến domain model.
+This keeps teams from spending most of their time on details that do not affect the domain model.
 
-## 14. Thiết lập nhịp collaboration cố định
+## 14. Establishing a Regular Collaboration Cadence
 
-DDD cần collaboration liên tục. Một lịch thực dụng có thể gồm:
+DDD requires continuous collaboration. A pragmatic schedule may include:
 
-| Nhịp | Mục đích | Người tham gia | Đầu ra |
+| Cadence | Purpose | Participants | Output |
 |---|---|---|---|
-| Hằng ngày | Làm rõ câu hỏi nhỏ | Developer + người hiểu domain | Cập nhật model/test |
-| Hằng tuần | Review learning backlog | Developer + domain expert | Quyết định ưu tiên |
-| Theo feature | Discovery workshop | Cross-functional | Examples, events, rules |
-| Theo release | Model review | Team + stakeholder | Model changes |
-| Theo quý hoặc khi chiến lược đổi | Strategic review | Business + architecture | Subdomain/context review |
+| Daily | Clarify small questions | Developer + domain practitioner | Model/test updates |
+| Weekly | Review learning backlog | Developer + domain expert | Priority decisions |
+| Per feature | Discovery workshop | Cross-functional | Examples, events, rules |
+| Per release | Model review | Team + stakeholders | Model changes |
+| Quarterly or on strategy shift | Strategic review | Business + architecture | Subdomain/context review |
 
-Không phải cuộc họp nào cũng cần đông người. Mục tiêu là đưa đúng người vào
-đúng thời điểm, đặc biệt là người có quyền quyết định hoặc có kinh nghiệm
-thực tế về quy trình.
+Not every meeting needs a crowd. The goal is bringing the right people at the right time—especially those with decision authority or hands-on process experience.
 
-## 15. Tạo vòng Model Review
+## 15. Creating a Model Review Loop
 
-Một Model Review nên kiểm tra bốn lớp:
+A Model Review should inspect four layers:
 
 ~~~text
 Business reality
@@ -388,36 +317,32 @@ Domain Model
 Code + Tests
 ~~~
 
-Ở mỗi lớp, đặt câu hỏi:
+At each layer, ask:
 
-- Có tình huống thực tế nào mô hình chưa giải thích được?
-- Có thuật ngữ nào trong cuộc họp khác với thuật ngữ trong code?
-- Có invariant nào đang nằm ngoài aggregate?
-- Có test nào bảo vệ một quy tắc không còn đúng?
-- Có API hoặc event nào đang để lộ model nội bộ của context?
+- Are there real-world cases the model cannot yet explain?
+- Do any terms used in meetings differ from terms in code?
+- Are any invariants sitting outside aggregates?
+- Are any tests guarding a rule that is no longer true?
+- Do any APIs or events expose a context’s internal model?
 
-Model Review không phải buổi chấm điểm đội phát triển. Nó là một cơ chế phát
-hiện model drift trước khi drift trở thành chi phí lớn.
+A Model Review is not an audit grading developers. It is a mechanism to detect model drift before drift becomes costly.
 
-## 16. Nhận diện Model Drift
+## 16. Detecting Model Drift
 
-Model drift xảy ra khi model và thực tế nghiệp vụ dần tách nhau. Một số dấu
-hiệu:
+Model drift happens when the model and business reality gradually diverge. Warning signs include:
 
-- Domain expert dùng một từ nhưng code dùng từ khác.
-- Một rule quan trọng chỉ tồn tại trong tài liệu hoặc trong đầu một người.
-- Developer không giải thích được tại sao aggregate có invariant hiện tại.
-- Nhiều điều kiện kiểm tra cùng một quy tắc ở nhiều application service.
-- Integration event chứa cấu trúc database nội bộ.
-- Test vẫn pass nhưng người dùng mô tả một quy trình khác.
+- Domain experts use one word while code uses another.
+- An important rule exists only in docs or in one person’s head.
+- Developers cannot explain why an aggregate holds its current invariant.
+- Multiple application services repeat the same rule checks.
+- Integration events carry internal database structures.
+- Tests pass while users describe a different workflow.
 
-Khi phát hiện drift, đừng chỉ sửa tài liệu. Hãy tìm nguồn gây lệch: quy trình
-kinh doanh đã đổi, model cũ chưa được cập nhật, hay team đang dùng hai ngôn
-ngữ khác nhau.
+When drift appears, do not just patch documentation. Find the root cause: business processes changed, the old model was not updated, or teams are speaking two different languages.
 
-## 17. Quản lý thay đổi mô hình như một thay đổi nghiệp vụ
+## 17. Managing Model Changes as Business Changes
 
-Một thay đổi domain model nên có một chuỗi traceable:
+A domain model change should follow a traceable chain:
 
 ~~~text
 Business change
@@ -435,46 +360,41 @@ Integration contract
 Documentation update
 ~~~
 
-Ví dụ, doanh nghiệp thay đổi chính sách “đơn đã giao không thể hoàn tiền”.
-Đội cần xác định:
+For example, the business changes the policy “delivered orders cannot be refunded.” The team must determine:
 
-1. Thuật ngữ Delivered có nghĩa gì?
-2. Context nào sở hữu trạng thái giao hàng?
-3. Context nào quyết định refund?
-4. Rule được bảo vệ ở aggregate nào?
-5. Event nào thông báo trạng thái?
-6. Các consumer cũ có bị ảnh hưởng không?
-7. Acceptance test nào cần thay đổi?
+1. What does `Delivered` mean?
+2. Which context owns delivery status?
+3. Which context decides refunds?
+4. Which aggregate enforces the rule?
+5. Which event notifies status?
+6. Are existing consumers affected?
+7. Which acceptance tests must change?
 
-Nhờ vậy, một thay đổi nghiệp vụ không bị giới hạn thành một ticket “sửa một
-if” trong code.
+That way, a business change is never reduced to a ticket saying “edit one `if`” in code.
 
-## 18. Documentation nên có nhiều lớp
+## 18. Documentation Should Have Multiple Layers
 
-Một hệ thống DDD thường cần nhiều loại tài liệu, mỗi loại trả lời một câu
-hỏi khác nhau:
+A DDD system usually needs several document types, each answering a different question:
 
-| Tài liệu | Trả lời |
+| Document | Answers |
 |---|---|
-| Context Map | Các context liên hệ với nhau thế nào? |
-| Ubiquitous Language | Từ này nghĩa gì trong context? |
-| Use Case | Người dùng hoặc actor đạt mục tiêu bằng cách nào? |
-| Model example | Quy tắc hoạt động trong tình huống cụ thể ra sao? |
-| ADR | Vì sao đội chọn thiết kế này? |
-| Code | Quy tắc được thực thi thế nào? |
-| Test | Hành vi nào phải luôn đúng? |
-| Integration contract | Context trao đổi dữ liệu và semantics gì? |
-| Review log | Điều gì đã được học và thay đổi? |
+| Context Map | How do contexts relate to each other? |
+| Ubiquitous Language | What does this word mean inside the context? |
+| Use Case | How does a user or actor reach a goal? |
+| Model example | How does the rule work in a concrete case? |
+| ADR | Why did the team choose this design? |
+| Code | How is the rule enforced? |
+| Test | Which behavior must always hold? |
+| Integration contract | What data and semantics do contexts exchange? |
+| Review log | What was learned and changed? |
 
-Không nên đưa mọi thông tin vào một tài liệu duy nhất. Một tài liệu quá lớn
-sẽ khó cập nhật và khó xác định phần nào còn đúng.
+Never dump everything into a single document. An oversized document becomes hard to maintain and hard to tell which parts remain accurate.
 
-## 19. Giữ documentation gần nơi thay đổi
+## 19. Keep Documentation Close to Where Changes Happen
 
-Nếu một thay đổi model yêu cầu sửa code, test và tài liệu ở ba hệ thống
-không liên quan, khả năng tài liệu bị quên sẽ tăng.
+If a model change requires editing code, tests, and docs across three unrelated systems, docs are likely to be forgotten.
 
-Có thể thiết lập quy tắc:
+Establish a rule like:
 
 ~~~text
 Model change checklist
@@ -482,42 +402,37 @@ Model change checklist
   [ ] Example / use case
   [ ] Domain model
   [ ] Unit / acceptance test
-  [ ] ADR nếu là quyết định kiến trúc
-  [ ] Integration contract nếu có cross-context change
-  [ ] Context Map nếu boundary hoặc relationship thay đổi
-  [ ] Operational documentation nếu behavior quan sát được thay đổi
+  [ ] ADR if architectural decision
+  [ ] Integration contract if cross-context change
+  [ ] Context Map if boundary or relationship changed
+  [ ] Operational documentation if observable behavior changed
 ~~~
 
-Không phải thay đổi nào cũng cần tick tất cả. Checklist giúp đội hỏi đúng
-câu hỏi trước khi đóng một thay đổi.
+Not every change checks every box. The checklist ensures the team asks the right questions before closing a change.
 
-## 20. Thiết kế Workshop theo mục tiêu
+## 20. Designing Goal-Oriented Workshops
 
-Một workshop hiệu quả không bắt đầu bằng “hãy vẽ class diagram”. Hãy bắt đầu
-bằng một business scenario.
+An effective workshop never starts with “let’s draw a class diagram.” Start with a business scenario.
 
-Ví dụ agenda 90 phút:
+Sample 90-minute agenda:
 
-| Thời lượng | Hoạt động |
+| Duration | Activity |
 |---:|---|
-| 10 phút | Xác định scenario và outcome |
-| 20 phút | Liệt kê events và commands |
-| 15 phút | Tìm rules, policies và exceptions |
-| 15 phút | Xác định thuật ngữ gây tranh luận |
-| 15 phút | Phác thảo context/boundary |
-| 10 phút | Chọn một vài examples để kiểm chứng |
-| 5 phút | Ghi open questions và owner |
+| 10 min | Identify scenario and outcome |
+| 20 min | List events and commands |
+| 15 min | Find rules, policies, and exceptions |
+| 15 min | Spot disputed terms |
+| 15 min | Sketch contexts/boundaries |
+| 10 min | Pick several examples to verify |
+| 5 min | Record open questions and owners |
 
-Người điều phối cần bảo vệ mục tiêu học. Nếu cuộc thảo luận chuyển sang
-chi tiết framework hoặc database quá sớm, hãy ghi câu hỏi kỹ thuật vào
-backlog và quay lại business behavior.
+The facilitator must protect the learning goal. If discussion shifts prematurely into framework or database details, log technical questions in the backlog and return to business behavior.
 
-## 21. Ghi nhận bất đồng thay vì che giấu
+## 21. Record Disagreements Instead of Hiding Them
 
-Trong domain phức tạp, việc hai chuyên gia mô tả cùng một quy trình khác nhau
-là dữ liệu quan trọng. Đừng chọn một cách hiểu chỉ vì người nói to hơn.
+In complex domains, two experts describing the same process differently is valuable data. Never pick one interpretation simply because someone speaks louder.
 
-Có thể ghi:
+Record it like this:
 
 ~~~text
 Open question:
@@ -538,13 +453,11 @@ Decision owner:
   Operations
 ~~~
 
-Khi có quyết định, cập nhật model và ghi nguồn bằng chứng. Nếu chưa có quyết
-định, giữ trạng thái open để tránh biến giả định thành business rule.
+Once decided, update the model and record the evidence source. While undecided, keep it open to avoid turning an assumption into a business rule.
 
-## 22. Từ Model Canvas đến Implementation Slice
+## 22. From Model Canvas to Implementation Slice
 
-Khi đã có đủ hiểu biết cho một capability, nên chọn một vertical slice nhỏ
-để kiểm chứng model.
+Once enough understanding exists for a capability, pick a small vertical slice to test the model.
 
 ~~~mermaid
 flowchart TB
@@ -558,106 +471,95 @@ flowchart TB
     F --> L
 ~~~
 
-Một slice tốt đi xuyên từ business scenario tới code và test. Nó cho phép
-đội phát hiện sớm rằng một aggregate, event hoặc context boundary đang không
-phù hợp.
+A good slice cuts straight from a business scenario to code and tests. It lets the team catch early if an aggregate, event, or context boundary is misplaced.
 
-Ví dụ thay vì xây toàn bộ Order context, có thể chọn slice:
+For instance, instead of building the entire Order context, pick the slice:
 
-> “Khách hàng xác nhận đơn khi thanh toán đã được authorize.”
+> “A customer confirms an order when payment has been authorized.”
 
-Slice này đủ nhỏ để kiểm chứng thuật ngữ authorize, trạng thái Order,
-invariant xác nhận và event OrderConfirmed.
+This slice is small enough to validate the term `authorize`, Order states, confirmation invariants, and the `OrderConfirmed` event.
 
-## 23. Review Context Map theo thay đổi của tổ chức
+## 23. Review Context Maps as the Organization Changes
 
-Context Map không chỉ phản ánh kiến trúc runtime. Nó cũng phản ánh cách các
-nhóm tổ chức công việc và trao đổi thông tin.
+A Context Map does not only reflect runtime architecture. It also reflects how teams organize work and share information.
 
-Khi team ownership thay đổi, hãy hỏi:
+When team ownership changes, ask:
 
-- Upstream/downstream relationship còn đúng không?
-- Có context nào trở thành bottleneck không?
-- Có shared model nào đang làm chậm deployment?
-- Có contract nào không còn phù hợp?
-- Có context nào đang dần trở thành core capability?
+- Are upstream/downstream relationships still accurate?
+- Has any context become a bottleneck?
+- Is a shared model slowing down deployments?
+- Is any contract no longer suitable?
+- Is any context gradually becoming a core capability?
 
-Điều này giúp tránh việc giữ nguyên context boundary chỉ vì nó từng được vẽ
-trên một sơ đồ cũ.
+This avoids keeping a context boundary merely because it appeared on an old diagram.
 
-## 24. Dùng Event Storming và Context Map cùng nhau
+## 24. Using Event Storming and Context Maps Together
 
-Hai công cụ trả lời hai câu hỏi khác nhau:
+The two tools answer different questions:
 
-| Công cụ | Câu hỏi |
+| Tool | Question |
 |---|---|
-| Event Storming | Domain behavior diễn ra như thế nào? |
-| Context Map | Các model và team boundary liên hệ thế nào? |
+| Event Storming | How does domain behavior unfold? |
+| Context Map | How do models and team boundaries relate? |
 
-Có thể đi từ event storming đến context mapping bằng cách đánh dấu nơi một
-thuật ngữ hoặc rule thay đổi ý nghĩa. Những điểm đó thường là ứng viên để
-khảo sát bounded context.
+You can transition from Event Storming to Context Mapping by marking where a term or rule changes meaning. Those spots are prime candidates for investigating bounded contexts.
 
-Không nên suy ra rằng mỗi nhóm event là một microservice. Boundary của
-domain model cần được xác định bằng semantics và consistency requirements;
-quyết định deploy là bước kiến trúc tiếp theo.
+Never conclude that every event cluster equals a microservice. Domain model boundaries must follow semantics and consistency requirements; deployment topology is a subsequent architectural decision.
 
-## 25. Đánh giá tiến bộ bằng bằng chứng thay vì số lượng tài liệu
+## 25. Measure Progress with Evidence Instead of Document Volume
 
-Một team không trở nên tốt hơn chỉ vì có thêm nhiều sơ đồ.
+A team does not improve simply by drawing more diagrams.
 
-Các tín hiệu hữu ích hơn:
+More meaningful signals include:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| Domain expert sửa thuật ngữ sớm | Collaboration đang tạo learning |
-| Rule được biểu diễn bằng test | Model có executable feedback |
-| Boundary tranh luận ít hơn | Context semantics rõ hơn |
-| Thay đổi business có trace rõ | Documentation có giá trị |
-| Ít logic domain nằm trong controller | Model đang giữ đúng behavior |
-| Integration contract rõ | Context coupling có kiểm soát |
-| Team phát hiện giả định sai trước production | Feedback loop hiệu quả |
+| Domain experts correct terms early | Collaboration is generating learning |
+| Rules are expressed as tests | Model has executable feedback |
+| Fewer boundary debates | Context semantics are clearer |
+| Business changes have clear traces | Documentation provides value |
+| Less domain logic inside controllers | Model holds proper behavior |
+| Clear integration contracts | Context coupling is controlled |
+| Team catches wrong assumptions before production | Feedback loop is effective |
 
-Metric nên giúp đội học tốt hơn, không trở thành mục tiêu để tối ưu hình thức.
+Metrics should help the team learn better, not turn into targets optimized for appearances.
 
-## 26. Definition of Done cho một learning item
+## 26. Definition of Done for a Learning Item
 
-Một learning item có thể xem là hoàn thành khi:
+A learning item can be considered done when:
 
 ~~~text
-[ ] Câu hỏi nghiệp vụ đã được trả lời hoặc được xác định là chưa thể trả lời.
-[ ] Ví dụ thực tế đã được ghi nhận.
-[ ] Thuật ngữ liên quan đã được thống nhất trong context.
-[ ] Quy tắc quan trọng đã được biểu diễn rõ.
-[ ] Model đã được cập nhật nếu cần.
-[ ] Test hoặc bằng chứng khác bảo vệ hành vi đã học.
-[ ] Quyết định quan trọng có ADR hoặc ghi chú tương ứng.
-[ ] Open questions còn lại có owner.
-[ ] Next review được xác định khi cần.
+[ ] Business question is answered or explicitly marked unanswerable yet.
+[ ] Real examples have been recorded.
+[ ] Relevant terms are agreed within the context.
+[ ] Critical rules are clearly expressed.
+[ ] Model is updated if needed.
+[ ] Tests or other evidence protect learned behavior.
+[ ] Key decisions have an ADR or corresponding note.
+[ ] Remaining open questions have owners.
+[ ] Next review is scheduled where needed.
 ~~~
 
-Điều này giúp “học xong” có nghĩa cụ thể. Nếu câu hỏi chưa có bằng chứng,
-đừng đánh dấu hoàn thành chỉ vì workshop đã diễn ra.
+This gives “learning complete” concrete meaning. If a question lacks evidence, do not mark it done merely because a workshop occurred.
 
-## 27. Definition of Done cho một thay đổi model
+## 27. Definition of Done for a Model Change
 
-Một model change nên được xem xét qua các lớp:
+A model change should be reviewed across these layers:
 
-1. Business behavior đã được xác nhận.
-2. Ubiquitous Language đã được cập nhật.
-3. Model và invariant đã được điều chỉnh.
-4. Test mô tả behavior mới.
-5. Integration contract được kiểm tra nếu có.
-6. ADR hoặc decision log được cập nhật nếu đây là quyết định đáng kể.
-7. Context Map được cập nhật nếu boundary hoặc relationship thay đổi.
-8. Người sở hữu domain đã xác nhận ý nghĩa.
+1. Business behavior is confirmed.
+2. Ubiquitous Language is updated.
+3. Model and invariants are adjusted.
+4. Tests describe the new behavior.
+5. Integration contracts are checked if affected.
+6. ADRs or decision logs are updated for significant decisions.
+7. Context Map is updated if boundaries or relationships changed.
+8. Domain owner confirmed the meaning.
 
-Không phải mọi thay đổi đều cần một workshop lớn. Mức độ collaboration nên
-tương xứng với mức độ bất định và tác động của thay đổi.
+Not every change needs a big workshop. Collaboration effort should match uncertainty and change impact.
 
-## 28. Một ví dụ đầy đủ về vòng cải tiến
+## 28. Complete Example of an Improvement Cycle
 
-Giả sử team ban đầu mô hình hóa:
+Suppose the team initially models:
 
 ~~~text
 Order
@@ -665,77 +567,69 @@ Order
   confirm()
 ~~~
 
-Sau khi nói chuyện với bộ phận vận hành, team phát hiện Confirmed chỉ có
-nghĩa là đơn được xác nhận về mặt thương mại; fulfillment có một trạng thái
-riêng.
+After talking with operations, the team learns `Confirmed` only means commercially confirmed; fulfillment has a separate status.
 
-Vòng cải tiến có thể diễn ra như sau:
+The improvement cycle unfolds like this:
 
 ~~~text
 Discovery:
-  "Confirmed" có hai cách hiểu.
+  "Confirmed" has two interpretations.
 
 Language:
-  Sales dùng OrderConfirmed.
-  Fulfillment dùng FulfillmentAccepted.
+  Sales uses OrderConfirmed.
+  Fulfillment uses FulfillmentAccepted.
 
 Context:
-  Sales Order và Fulfillment Model giữ hai state machine riêng.
+  Sales Order and Fulfillment Model maintain two separate state machines.
 
 Integration:
-  Sales phát OrderConfirmed.
-  Fulfillment quyết định có thể nhận xử lý hay không.
+  Sales publishes OrderConfirmed.
+  Fulfillment decides whether it can accept processing.
 
 Model:
-  Không dùng chung một Order aggregate giữa hai context.
+  Do not share one Order aggregate between both contexts.
 
 Tests:
-  Sales kiểm tra invariant xác nhận đơn.
-  Fulfillment kiểm tra rule tiếp nhận fulfillment.
+  Sales tests order confirmation invariants.
+  Fulfillment tests fulfillment acceptance rules.
 
 Documentation:
-  Context Map + contract + ADR được cập nhật.
+  Context Map + contracts + ADR updated.
 ~~~
 
-Điểm quan trọng là team đã học được điều mới và để kiến thức đó thay đổi
-model. Đây chính là mục tiêu của continuous modeling.
+The key is that the team learned something new and let that knowledge reshape the model. That is the heart of continuous modeling.
 
-## 29. Khi nào nên refactor mô hình
+## 29. When to Refactor the Model
 
-Refactor model khi:
+Refactor the model when:
 
-- Một thuật ngữ mới phản ánh chính xác hơn business concept.
-- Một aggregate có quá nhiều invariant không cùng thuộc một consistency
-  boundary.
-- Một domain service chỉ tồn tại vì behavior đang đặt sai chỗ.
-- Một context phải hiểu quá nhiều chi tiết của context khác.
-- Một event không còn phản ánh business fact.
-- Code và tài liệu dùng hai mô hình khác nhau.
+- A new term expresses a business concept more accurately.
+- An aggregate holds too many invariants outside one consistency boundary.
+- A domain service exists solely because behavior sits in the wrong place.
+- One context must understand too many internal details of another context.
+- An event no longer reflects a business fact.
+- Code and documentation describe two different models.
 
-Refactor không nhất thiết đồng nghĩa với thay đổi database ngay lập tức.
-Có thể thay đổi domain model trước, sau đó dùng application/infrastructure
-mechanisms để chuyển đổi dữ liệu và contract theo từng bước.
+Refactoring does not require changing the database immediately. You can update the domain model first, then use application/infrastructure mechanisms to migrate data and contracts incrementally.
 
-## 30. Khi nào không nên mở rộng model
+## 30. When Not to Expand the Model
 
-Không phải mọi yêu cầu đều cần một abstraction mới.
+Not every requirement justifies a new abstraction.
 
-Nếu một khái niệm:
+If a concept:
 
-- chưa có behavior hoặc rule riêng,
-- không giúp diễn đạt business language,
-- chỉ tồn tại để phục vụ một framework,
-- hoặc chỉ làm code “trông giống DDD” hơn,
+- lacks distinct behavior or rules yet,
+- does not clarify business language,
+- exists solely to satisfy a framework,
+- or merely makes code “look more DDD,”
 
-thì chưa có đủ lý do để đưa nó thành một building block riêng.
+then there is insufficient reason to promote it into its own building block.
 
-Mô hình tốt có đủ khái niệm để biểu đạt domain nhưng vẫn giữ được khả năng
-thay đổi. Lộ trình học giúp đội biết khi nào mình có đủ bằng chứng để thêm
-khái niệm.
+A good model has enough concepts to express the domain while remaining easy to change. A learning roadmap tells the team when it has enough evidence to introduce a concept.
 
-## 31. Mẫu Model Learning Log
+## 31. Model Learning Log Template
 
-Đội có thể dùng một mẫu ngắn để ghi lại vòng học:
+Teams can use a short template to record learning cycles:
 
 ~~~markdown
 ## Model Learning Log
@@ -773,12 +667,11 @@ Participants:
 - Review date:
 ~~~
 
-Mẫu này có giá trị nhất khi chỉ ghi những thay đổi thực sự quan trọng. Nếu
-log trở thành một bản ghi hành chính dài, đội sẽ ngừng cập nhật nó.
+This template is most valuable when recording only truly significant changes. If the log turns into lengthy administrative paperwork, the team will stop updating it.
 
-## 32. Mẫu lộ trình học cho một capability
+## 32. Sample Learning Roadmap for a Capability
 
-Một roadmap có thể được khởi tạo như sau:
+A roadmap can be initialized like this:
 
 ~~~text
 Capability: Order Management
@@ -814,65 +707,53 @@ Phase 6 — Production feedback
   - Update model and learning backlog
 ~~~
 
-Roadmap này không phải một quy trình tuyến tính bất biến. Production feedback
-có thể đưa team quay về bất kỳ phase nào.
+This roadmap is not a rigid linear pipeline. Production feedback can send the team back to any phase.
 
-## 33. Vai trò của Domain Expert và Developer
+## 33. Roles of Domain Experts and Developers
 
-Domain expert cung cấp kiến thức về business behavior, constraints, exceptions
-và mục tiêu. Developer giúp biến kiến thức đó thành mô hình có thể thực thi,
-kiểm thử và tích hợp.
+Domain experts supply knowledge of business behavior, constraints, exceptions, and goals. Developers turn that knowledge into executable, testable, and integratable models.
 
-Không nên chia thành hai bên “người biết nghiệp vụ” và “người biết code” rồi
-chuyển tài liệu qua lại. Collaboration hiệu quả hơn khi hai bên cùng xem một
-scenario và cùng điều chỉnh ngôn ngữ.
+Do not split into “business people” and “code people” tossing documents over a wall. Collaboration works better when both sides inspect a scenario together and refine language jointly.
 
-Một câu hỏi của developer như “điều kiện nào làm giao dịch này không hợp lệ?”
-có thể giúp domain expert phát hiện một rule chưa từng được nói rõ. Ngược
-lại, một domain expert sửa tên event có thể làm developer nhận ra rằng model
-đang mô tả implementation thay vì business fact.
+A developer’s question like “what conditions make this transaction invalid?” can help domain experts surface an unstated rule. Conversely, a domain expert correcting an event name can help developers notice the model was describing implementation instead of a business fact.
 
-## 34. Tổ chức knowledge ownership
+## 34. Organizing Knowledge Ownership
 
-Không nên để một cá nhân trở thành “database sống” của domain. Khi một quy tắc
-chỉ tồn tại trong trí nhớ của một người, team có bus factor cao và khó review.
+Never let a single individual become the “living database” of the domain. When a rule lives only in one person’s memory, the team faces high bus-factor risk and difficult reviews.
 
-Hãy phân tán kiến thức qua:
+Distribute knowledge across:
 
 - Ubiquitous Language.
-- Ví dụ và acceptance tests.
-- ADR.
-- Context Map.
-- Domain model trong code.
-- Workshop notes có chọn lọc.
+- Examples and acceptance tests.
+- ADRs.
+- Context Maps.
+- Domain models in code.
+- Curated workshop notes.
 
-Domain expert vẫn là nguồn xác nhận quan trọng, nhưng kiến thức đã được ghi
-lại phải đủ rõ để người mới có thể đặt câu hỏi và tiếp tục học.
+Domain experts remain vital sources of confirmation, yet recorded knowledge must be clear enough for newcomers to ask questions and continue learning.
 
-## 35. Cách onboarding thành viên mới vào domain
+## 35. Onboarding New Members into the Domain
 
-Onboarding DDD nên bắt đầu từ behavior, không bắt đầu từ package tree.
+DDD onboarding should start with behavior, not package trees.
 
-Một trình tự hữu ích:
+A useful sequence:
 
-1. Đọc domain glossary của context.
-2. Đọc một vài use case quan trọng.
-3. Xem Context Map liên quan.
-4. Đọc các examples và acceptance tests.
-5. Chạy một scenario nhỏ qua code.
-6. Tham gia một session với domain expert.
-7. Tự giải thích lại một rule bằng ngôn ngữ của context.
-8. Nhận một learning item nhỏ và cập nhật model.
+1. Read the context’s domain glossary.
+2. Read a few core use cases.
+3. Review the related Context Map.
+4. Read examples and acceptance tests.
+5. Trace a small scenario through code.
+6. Join a session with a domain expert.
+7. Re-explain a rule in the context’s own language.
+8. Pick up a small learning item and update the model.
 
-Bước “giải thích lại” rất quan trọng. Nó biến onboarding thành một vòng kiểm
-chứng hiểu biết thay vì chỉ đọc tài liệu.
+The “re-explain” step is critical. It turns onboarding into an understanding-verification loop rather than passive reading.
 
-## 36. Continuous Modeling trong thực tế
+## 36. Continuous Modeling in Practice
 
-Continuous modeling không có nghĩa là liên tục vẽ lại sơ đồ. Nó có nghĩa là
-team luôn sẵn sàng cập nhật model khi bằng chứng mới xuất hiện.
+Continuous modeling does not mean endlessly redrawing diagrams. It means the team stays ready to update the model whenever new evidence emerges.
 
-Một vòng thực tế có thể là:
+A realistic cycle looks like:
 
 ~~~mermaid
 flowchart LR
@@ -886,67 +767,62 @@ flowchart LR
     H --> B
 ~~~
 
-Nếu vòng này chạy đều, tài liệu, model và code có xu hướng cùng tiến hóa.
-Nếu một mắt xích bị bỏ qua, drift có thể tích lũy.
+When this cycle runs steadily, documentation, models, and code tend to evolve together. If any link is skipped, drift accumulates.
 
-## 37. Checklist cuối mỗi vòng học
+## 37. End-of-Cycle Learning Checklist
 
 ~~~text
 Domain
-  [ ] Business outcome rõ
-  [ ] Scenario thực tế được chọn
-  [ ] Domain expert phù hợp tham gia
-  [ ] Rules và exceptions được xác nhận
+  [ ] Business outcome clear
+  [ ] Real scenarios chosen
+  [ ] Appropriate domain experts involved
+  [ ] Rules and exceptions confirmed
 
 Language
-  [ ] Terms được thống nhất
-  [ ] Synonyms/conflicts được xử lý
-  [ ] Context của từng nghĩa rõ
+  [ ] Terms agreed
+  [ ] Synonyms/conflicts resolved
+  [ ] Context for each meaning clear
 
 Strategic design
-  [ ] Subdomain classification có lý do
-  [ ] Bounded Context có boundary rõ
-  [ ] Context relationship có contract/meaning rõ
+  [ ] Subdomain classification justified
+  [ ] Bounded Context boundaries clear
+  [ ] Context relationships have clear contracts/meanings
 
 Tactical design
-  [ ] Entity/Value Object có lý do
-  [ ] Aggregate bảo vệ invariant
-  [ ] Repository phục vụ aggregate boundary
-  [ ] Domain Service chỉ dùng khi behavior không tự nhiên thuộc object
+  [ ] Entities/Value Objects justified
+  [ ] Aggregates protect invariants
+  [ ] Repositories serve aggregate boundaries
+  [ ] Domain Services used only when behavior does not naturally fit an object
 
 Verification
-  [ ] Examples được chuyển thành tests khi phù hợp
-  [ ] Cross-context contract được kiểm tra
-  [ ] Regression được cập nhật
+  [ ] Examples converted to tests where appropriate
+  [ ] Cross-context contracts verified
+  [ ] Regression suite updated
 
 Documentation
-  [ ] Ubiquitous Language cập nhật
-  [ ] ADR cập nhật nếu cần
-  [ ] Open questions có owner
-  [ ] Learning log ghi lại insight quan trọng
+  [ ] Ubiquitous Language updated
+  [ ] ADRs updated if needed
+  [ ] Open questions have owners
+  [ ] Learning log captures key insights
 
 Feedback
-  [ ] Có cách quan sát behavior thực tế
-  [ ] Next review được xác định
+  [ ] Ways to observe real behavior exist
+  [ ] Next review scheduled
 ~~~
 
-## 38. Nguyên tắc giữ lộ trình học hữu ích
+## 38. Principles for Keeping a Learning Roadmap Useful
 
-Một lộ trình DDD có thể được giữ gọn bằng vài nguyên tắc:
+A DDD roadmap can stay lean through a few principles:
 
-1. Học từ business scenario cụ thể.
-2. Ghi lại bằng chứng, không biến giả định thành sự thật.
-3. Dùng một ngôn ngữ nhất quán trong một bounded context.
-4. Để model phản ánh behavior và invariant.
-5. Dùng code và test để kiểm chứng model.
-6. Ghi quyết định quan trọng để giải thích lịch sử của model.
-7. Review context boundary khi domain hoặc tổ chức thay đổi.
-8. Ưu tiên câu hỏi có tác động cao và bất định cao.
-9. Giữ tài liệu ngắn, gần nơi thay đổi và có owner.
-10. Xem production feedback là một phần của quá trình học.
+1. Learn from concrete business scenarios.
+2. Record evidence; do not turn assumptions into facts.
+3. Maintain a consistent language inside each bounded context.
+4. Let the model reflect behavior and invariants.
+5. Use code and tests to verify the model.
+6. Record key decisions to explain model history.
+7. Review context boundaries when the domain or organization changes.
+8. Prioritize high-impact, high-uncertainty questions.
+9. Keep docs short, close to changes, and clearly owned.
+10. Treat production feedback as part of learning.
 
-Khi áp dụng các nguyên tắc này, documentation trở thành một phần của vòng
-học DDD. Event Storming giúp khám phá behavior, Ubiquitous Language giúp
-thống nhất cách gọi, Context Map giúp làm rõ ranh giới và quan hệ, tactical
-model giúp bảo vệ rule trong code, còn test và production feedback cung cấp
-bằng chứng cho vòng cải tiến tiếp theo.
+Applying these principles integrates documentation directly into the DDD learning loop. Event Storming discovers behavior, Ubiquitous Language unifies terminology, the Context Map clarifies boundaries and relationships, tactical models protect rules in code, and tests plus production feedback provide evidence for the next cycle of improvement.

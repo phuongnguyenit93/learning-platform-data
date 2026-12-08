@@ -1,23 +1,23 @@
-# Đầu ra biên dịch và artifact phân phối khác nhau như thế nào
+# How Compilation Outputs Differ from Distribution Artifacts
 
-Sau khi biên dịch một dự án Java, ta thường nhìn thấy các file `.class` trong thư mục output và có thể nghĩ rằng ứng dụng đã sẵn sàng để chuyển cho người khác. Thực tế, **đầu ra biên dịch** và **artifact phân phối** phục vụ hai mục đích khác nhau.
+After compiling a Java project, we often see `.class` files in the output directory and may assume the application is ready to hand off to others. In reality, **compilation outputs** and **distribution artifacts** serve two different purposes.
 
-Đầu ra biên dịch là kết quả trung gian mà compiler và các bước build tiếp theo sử dụng. Nó thường gồm bytecode `.class` và tài nguyên đã được xử lý, nằm trong một hoặc nhiều thư mục output. Artifact phân phối là sản phẩm được đóng gói để triển khai, cài đặt, phát hành hoặc chia sẻ cho hệ thống khác. Nó có thể là JAR, WAR, ZIP, TAR, image hoặc một gói chứa ứng dụng, dependency, cấu hình và script khởi chạy.
+A compilation output is an intermediate result used by the compiler and subsequent build steps. It typically consists of `.class` bytecode and processed resources located in one or more output directories. A distribution artifact is a packaged product intended for deployment, installation, release, or sharing with other systems. It can be a JAR, WAR, ZIP, TAR, image, or a bundle containing the application, dependencies, configuration, and launch scripts.
 
-Một JAR có thể được tạo từ đầu ra biên dịch, nhưng không phải mọi đầu ra biên dịch đều đã là một gói có thể triển khai. Một JAR thông thường cũng không tự động chứa toàn bộ dependency runtime. Vì vậy, khi thiết kế bước đóng gói, cần xác định rõ ai sẽ sử dụng sản phẩm, môi trường chạy cung cấp những gì và artifact cần mang theo thành phần nào.
+A JAR can be created from compilation outputs, but not every compilation output is already a deployable package. Nor does a standard JAR automatically contain all runtime dependencies. Therefore, when designing the packaging step, you must clearly identify who will consume the product, what the runtime environment provides, and which components the artifact must carry.
 
-## 1. Đầu ra biên dịch là gì?
+## 1. What Is a Compilation Output?
 
-Đầu ra biên dịch là các file được tạo trong quá trình chuyển mã nguồn và tài nguyên thành dạng mà JVM hoặc các bước build khác có thể sử dụng.
+Compilation outputs are the files generated during the process of turning source code and resources into a form that the JVM or other build steps can use.
 
-Với một dự án Java thông thường, đầu ra chính gồm:
+For a typical Java project, the primary outputs include:
 
-- **Bytecode `.class`:** kết quả biên dịch từ file `.java`.
-- **Resource đã xử lý:** file cấu hình, template, XML, JSON hoặc tài nguyên khác được copy/filter từ source resource.
-- **Generated source hoặc generated resource:** mã nguồn/tài nguyên do annotation processor, code generator hoặc task tùy chỉnh tạo ra; chúng có thể được biên dịch hoặc đóng gói ở bước sau.
-- **Metadata trung gian:** thông tin phục vụ compiler, test runner hoặc packaging task.
+- **`.class` bytecode:** the compiled result of `.java` files.
+- **Processed resources:** configuration files, templates, XML, JSON, or other assets copied/filtered from source resources.
+- **Generated sources or generated resources:** source code/resources produced by annotation processors, code generators, or custom tasks; they may be compiled or packaged in a later step.
+- **Intermediate metadata:** information used by the compiler, test runner, or packaging tasks.
 
-Ví dụ cấu trúc output thường gặp:
+Example of a common output structure:
 
 ```text
 project/
@@ -36,68 +36,68 @@ project/
         └── application.properties
 ```
 
-Maven thường đặt class và resource chính trong `target/classes`. Gradle Java Plugin thường tách class output ở `build/classes/java/main` và resource output ở `build/resources/main`. Các đường dẫn có thể được tùy chỉnh bởi cấu hình project.
+Maven typically places main classes and resources in `target/classes`. The Gradle Java Plugin typically separates class output in `build/classes/java/main` and resource output in `build/resources/main`. These paths can be customized through project configuration.
 
-### 1.1. File `.class` chưa phải ứng dụng hoàn chỉnh
+### 1.1. A `.class` File Is Not Yet a Complete Application
 
-File `.class` chứa bytecode cho một lớp Java. Nó có thể cần các lớp khác, thư viện runtime, tài nguyên và cấu hình để hoạt động. Một lớp `OrderService.class` có thể tham chiếu `ObjectMapper`, `Logger`, một interface trong module khác hoặc resource trên classpath.
+A `.class` file contains bytecode for a single Java class. It may need other classes, runtime libraries, resources, and configuration to function. A class `OrderService.class` may reference `ObjectMapper`, `Logger`, an interface in another module, or a resource on the classpath.
 
-Compiler có thể tạo được `.class` khi compile classpath có đủ API cần thiết. Nhưng điều đó không chứng minh runtime classpath sẽ có mọi thư viện cần thiết khi ứng dụng chạy. Ví dụ, driver JDBC có thể chỉ được cần khi mở kết nối, hoặc một thư viện được nạp bằng reflection có thể không xuất hiện trong compile classpath.
+The compiler can produce `.class` files as long as the compile classpath has the required APIs. However, that does not prove the runtime classpath will have every library needed when the application runs. For example, a JDBC driver might only be needed when opening a connection, or a library loaded via reflection might not appear on the compile classpath at all.
 
-Do đó, compile thành công chỉ chứng minh bước biên dịch đã hoàn thành theo cấu hình. Nó chưa chứng minh ứng dụng có thể được triển khai và chạy trong môi trường đích.
+Therefore, a successful compilation only proves that the compilation step completed according to configuration. It does not prove the application can be deployed and run in the target environment.
 
-### 1.2. Output directory là vùng làm việc của build
+### 1.2. The Output Directory Is the Build Workspace
 
-Thư mục `target/` hoặc `build/` thường chứa kết quả trung gian và sản phẩm cuối. Build tool có thể xóa các thư mục này trong task `clean`, sau đó tái tạo chúng từ source và cấu hình.
+The `target/` or `build/` directory typically holds intermediate results and final products. The build tool can delete these directories during a `clean` task and then recreate them from source and configuration.
 
-Không nên xem mọi file trong `target/` hoặc `build/` là artifact phát hành. Chúng có thể chứa:
+Not every file in `target/` or `build/` should be treated as a release artifact. They may contain:
 
 - class files;
-- resource đã copy;
-- file tạm;
-- báo cáo test;
-- mã nguồn được sinh;
-- JAR/WAR cuối;
-- ZIP/TAR phân phối;
-- metadata và file phụ trợ.
+- copied resources;
+- temporary files;
+- test reports;
+- generated source code;
+- final JAR/WAR;
+- distribution ZIP/TAR;
+- metadata and auxiliary files.
 
-Khi cần chia sẻ sản phẩm, hãy xác định chính xác file hoặc thư mục phân phối được tạo ra, thay vì gửi toàn bộ thư mục build một cách tùy tiện.
+When you need to share the product, identify the exact generated distribution file or directory rather than arbitrarily sending the entire build directory.
 
-## 2. Artifact phân phối là gì?
+## 2. What Is a Distribution Artifact?
 
-Artifact phân phối là sản phẩm được tạo để một bên khác có thể tiêu thụ, cài đặt, triển khai hoặc phát hành. Tùy loại ứng dụng, artifact có thể bao gồm nhiều thành phần hơn bytecode.
+A distribution artifact is a product created so that another party can consume, install, deploy, or release it. Depending on the application type, the artifact may include far more components than bytecode.
 
-Ví dụ:
+Examples:
 
-| Artifact | Mục đích | Nội dung thường có |
+| Artifact | Purpose | Typical Contents |
 |---|---|---|
-| JAR thư viện | Được project khác khai báo làm dependency | Class, resource, manifest và metadata cần thiết |
-| JAR ứng dụng thông thường | Chứa class và resource của ứng dụng | Class, resource, manifest; dependency ngoài có thể phải cung cấp riêng |
-| Executable/fat JAR | Chạy ứng dụng theo launcher hoặc cấu trúc đóng gói riêng | Application classes, resource và dependency được đóng gói theo quy ước plugin |
-| WAR | Triển khai ứng dụng web | Class, resource, thư viện trong `WEB-INF/lib`, metadata web |
-| ZIP/TAR distribution | Phân phối ứng dụng cùng thư viện và script | JAR ứng dụng, thư mục `lib`, script, README, cấu hình mẫu |
-| Container image | Chạy ứng dụng trong môi trường container | Runtime base image, ứng dụng, dependency và cấu hình cần thiết |
-| Installer hoặc native package | Cài ứng dụng theo nền tảng | Runtime, file ứng dụng, launcher, metadata cài đặt và tài nguyên |
+| Library JAR | Declared as a dependency by other projects | Classes, resources, manifest, and required metadata |
+| Plain application JAR | Contains the application's classes and resources | Classes, resources, manifest; external dependencies may need to be provided separately |
+| Executable/fat JAR | Runs the application via a launcher or custom packaging layout | Application classes, resources, and dependencies packaged according to plugin conventions |
+| WAR | Deploys a web application | Classes, resources, libraries in `WEB-INF/lib`, web metadata |
+| ZIP/TAR distribution | Distributes an application along with libraries and scripts | Application JAR, `lib` directory, scripts, README, sample configuration |
+| Container image | Runs an application in a container environment | Runtime base image, application, dependencies, and required configuration |
+| Installer or native package | Installs an application per platform | Runtime, application files, launcher, installation metadata, and resources |
 
-Artifact cần phản ánh cách ứng dụng được triển khai. Một thư viện Java thường chỉ cần JAR và metadata dependency. Một ứng dụng command-line có thể cần ZIP gồm JAR, thư viện, script chạy và tài liệu. Một ứng dụng web có thể cần WAR hoặc executable JAR. Một ứng dụng containerized có thể được phân phối dưới dạng image.
+The artifact should reflect how the application is deployed. A Java library typically needs only a JAR and dependency metadata. A command-line application may need a ZIP containing the JAR, libraries, launch scripts, and documentation. A web application may need a WAR or executable JAR. A containerized application can be distributed as an image.
 
-### 2.1. Artifact là hợp đồng giữa nhóm build và người triển khai
+### 2.1. An Artifact Is a Contract Between the Build Team and the Deployer
 
-Người nhận artifact cần biết:
+The artifact consumer needs to know:
 
-- file nào là entry point hoặc cách khởi chạy;
-- Java runtime phiên bản nào được yêu cầu;
-- dependency đã được đóng gói hay phải cung cấp bên ngoài;
-- cấu hình nào được nhúng và cấu hình nào phải truyền lúc chạy;
-- tài nguyên nào được đặt ở đâu;
-- version và nguồn gốc artifact;
-- cách kiểm tra tính toàn vẹn hoặc chữ ký nếu quy trình yêu cầu.
+- which file is the entry point or how to launch it;
+- which Java runtime version is required;
+- whether dependencies are packaged inside or must be provided externally;
+- which configuration is embedded and which must be supplied at runtime;
+- where resources are located;
+- the artifact version and provenance;
+- how to verify integrity or signatures if the process requires it.
 
-Nếu những thông tin này không rõ, artifact có thể build thành công nhưng khó triển khai hoặc không thể tái lập môi trường chạy.
+If these details are unclear, an artifact may build successfully yet be difficult to deploy or impossible to reproduce in the runtime environment.
 
-## 3. Quan hệ giữa compile output, package và distribution
+## 3. Relationship Between Compile Output, Package, and Distribution
 
-Một quy trình điển hình có thể được mô tả như sau:
+A typical pipeline can be described as follows:
 
 ```mermaid
 flowchart TD
@@ -112,30 +112,30 @@ flowchart TD
     F -->|Container| J[Container image]
 ```
 
-Compile tạo output trung gian. Package gom những thành phần cần thiết vào một định dạng artifact. Distribution có thể bổ sung thư viện, script, tài liệu, cấu hình mẫu, runtime hoặc metadata triển khai. Không phải mọi dự án đều cần một bước distribution riêng; một JAR hoặc WAR có thể chính là artifact cuối nếu phù hợp với môi trường tiêu thụ.
+Compilation produces intermediate outputs. Packaging gathers the necessary components into an artifact format. Distribution may add libraries, scripts, documentation, sample configuration, a runtime, or deployment metadata. Not every project needs a separate distribution step; a JAR or WAR itself can be the final artifact if it fits the consuming environment.
 
-### 3.1. Package không nhất thiết nhúng dependency
+### 3.1. Packaging Does Not Necessarily Embed Dependencies
 
-Một JAR thông thường có thể chứa class và resource của project nhưng không chứa tất cả JAR dependency. Nếu chạy bằng:
+A standard JAR may contain the project's classes and resources without containing all dependency JARs. If launched with:
 
 ```bash
 java -jar application.jar
 ```
 
-JVM cần biết cách tìm dependency runtime. Nếu dependency không được nhúng, không được tham chiếu qua manifest hoặc không được cung cấp bởi môi trường, ứng dụng có thể báo `ClassNotFoundException` hoặc `NoClassDefFoundError`.
+the JVM needs to know how to locate runtime dependencies. If dependencies are not embedded, referenced via the manifest, or provided by the environment, the application may throw `ClassNotFoundException` or `NoClassDefFoundError`.
 
-Một artifact có thể được đóng gói theo một trong các mô hình:
+An artifact can be packaged using one of these models:
 
-- **Thin JAR:** chỉ chứa class/resource của ứng dụng; dependency được cung cấp qua classpath hoặc thư mục bên cạnh.
-- **Executable/fat JAR:** chứa hoặc tổ chức dependency theo định dạng mà launcher/plugin hiểu.
-- **Distribution directory/ZIP:** chứa JAR ứng dụng, thư mục `lib` với dependency và script khởi chạy.
-- **WAR:** chứa application classes/resources và các thư viện web được đóng gói theo quy tắc WAR; thư viện do container cung cấp có thể bị loại khỏi archive.
+- **Thin JAR:** contains only the application's classes/resources; dependencies are supplied via the classpath or an adjacent directory.
+- **Executable/fat JAR:** contains or organizes dependencies in a format understood by a launcher/plugin.
+- **Distribution directory/ZIP:** contains the application JAR, a `lib` directory with dependencies, and launch scripts.
+- **WAR:** contains application classes/resources and web libraries packaged according to WAR rules; container-provided libraries may be excluded from the archive.
 
-Hãy chọn mô hình theo cách triển khai thực tế, không chỉ theo việc file có đuôi `.jar` hay `.war`.
+Choose the model based on actual deployment practices, not merely on whether the file extension is `.jar` or `.war`.
 
-## 4. JAR thông thường: cấu trúc và giới hạn
+## 4. Standard JAR: Structure and Limitations
 
-JAR là một file archive theo định dạng ZIP, có quy ước thư mục và metadata cho Java. Một JAR thư viện đơn giản có thể chứa:
+A JAR is a ZIP-format archive file with directory and metadata conventions for Java. A simple library JAR may contain:
 
 ```text
 catalog-core-1.4.0.jar
@@ -148,11 +148,11 @@ catalog-core-1.4.0.jar
             └── CatalogEntry.class
 ```
 
-JAR có thể chứa resource như `META-INF/services/...`, file cấu hình mặc định, schema hoặc dữ liệu cần thiết. Một JAR thư viện không nhất thiết có `Main-Class`, vì nó không phải ứng dụng độc lập.
+A JAR can contain resources such as `META-INF/services/...`, default configuration files, schemas, or required data. A library JAR does not necessarily need `Main-Class`, because it is not a standalone application.
 
 ### 4.1. Manifest
 
-Manifest thường nằm tại `META-INF/MANIFEST.MF`. Nó có thể chứa metadata như:
+The manifest typically resides at `META-INF/MANIFEST.MF`. It can contain metadata such as:
 
 ```text
 Manifest-Version: 1.0
@@ -161,70 +161,70 @@ Implementation-Version: 1.4.0
 Main-Class: com.example.catalog.Main
 ```
 
-`Main-Class` chỉ định lớp có phương thức `public static void main(String[] args)` mà launcher `java -jar` sẽ gọi. Có `Main-Class` không có nghĩa dependency runtime đã được đóng gói.
+`Main-Class` specifies the class with the `public static void main(String[] args)` method that the `java -jar` launcher will invoke. Having `Main-Class` does not mean runtime dependencies are packaged.
 
-Manifest có thể chứa thuộc tính khác do build plugin hoặc dự án tạo ra. Khi thêm metadata, cần kiểm tra định dạng manifest và giới hạn dòng theo quy tắc JAR manifest.
+The manifest can contain other attributes generated by build plugins or the project. When adding metadata, verify the manifest formatting and line limits according to JAR manifest rules.
 
-### 4.2. Chạy JAR với classpath bên ngoài
+### 4.2. Running a JAR with an External Classpath
 
-Nếu artifact là thin JAR, có thể chạy bằng classpath tường minh:
+If the artifact is a thin JAR, it can be run with an explicit classpath:
 
 ```bash
 java -cp "application.jar:lib/*" com.example.catalog.Main
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 java -cp "application.jar;lib\*" com.example.catalog.Main
 ```
 
-Lệnh này yêu cầu thư mục `lib` chứa các dependency runtime. Nếu gửi riêng `application.jar` mà không gửi dependency hoặc hướng dẫn cách resolve chúng, người nhận có thể không chạy được ứng dụng.
+This command requires the `lib` directory to contain the runtime dependencies. If you send `application.jar` alone without sending dependencies or instructions on how to resolve them, the recipient may not be able to run the application.
 
-### 4.3. `java -jar` và `-cp` có khác nhau không?
+### 4.3. Are `java -jar` and `-cp` Different?
 
-`java -jar application.jar` yêu cầu JVM chạy JAR theo manifest của archive. Khi dùng chế độ này, classpath do người gọi truyền qua `-cp` không được sử dụng theo cách thông thường để bổ sung application classpath; việc khai báo dependency bên ngoài thường dựa vào manifest `Class-Path`, launcher riêng hoặc cơ chế đóng gói.
+`java -jar application.jar` instructs the JVM to run the JAR according to the archive's manifest. In this mode, a classpath passed by the caller via `-cp` is not used in the normal way to supplement the application classpath; declaring external dependencies typically relies on manifest `Class-Path`, a custom launcher, or the packaging mechanism.
 
-Nếu muốn điều khiển classpath trực tiếp, dùng `-cp`/`--class-path` và chỉ định main class:
+If you want to control the classpath directly, use `-cp`/`--class-path` and specify the main class:
 
 ```bash
 java -cp "application.jar:lib/*" com.example.catalog.Main
 ```
 
-Với ứng dụng được tạo bởi framework có executable archive riêng, hãy dùng launcher và cấu trúc được framework quy định.
+For applications built by a framework that has its own executable archive format, use the launcher and structure defined by that framework.
 
-## 5. Executable JAR và fat/uber JAR
+## 5. Executable JAR and Fat/Uber JAR
 
-Một executable JAR có thể được cấu trúc để chạy trực tiếp, nhưng cách tổ chức dependency phụ thuộc plugin hoặc framework.
+An executable JAR can be structured to run directly, though how dependencies are organized depends on the plugin or framework.
 
-Các thuật ngữ thường gặp:
+Common terms:
 
-- **Executable JAR:** JAR có cách khởi chạy được định nghĩa, thường qua manifest hoặc launcher.
-- **Fat JAR:** archive chứa application classes cùng nhiều dependency.
-- **Uber JAR:** thường là một JAR hợp nhất nội dung của project và dependency.
+- **Executable JAR:** a JAR with a defined launch mechanism, usually via the manifest or a launcher.
+- **Fat JAR:** an archive containing application classes together with multiple dependencies.
+- **Uber JAR:** typically a single JAR merging the contents of the project and its dependencies.
 
-Các thuật ngữ này đôi khi được dùng thay thế nhau trong thực tế, nhưng cách đóng gói có thể khác. Một fat JAR có thể giữ dependency lồng trong cấu trúc riêng và dùng launcher để nạp; một uber JAR có thể giải nén và hợp nhất class từ nhiều dependency.
+These terms are sometimes used interchangeably in practice, though the packaging mechanism can differ. A fat JAR may keep nested dependencies in a custom layout and use a launcher to load them; an uber JAR may unpack and merge classes from multiple dependencies.
 
-### 5.1. Ưu điểm
+### 5.1. Advantages
 
-- triển khai bằng một file hoặc một gói đơn giản hơn;
-- không cần tự quản lý danh sách JAR bên cạnh trong một số mô hình;
-- phù hợp với ứng dụng command-line hoặc service nhỏ;
-- dễ gắn với một version artifact và chuyển qua pipeline.
+- simpler deployment with a single file or single bundle;
+- avoids manually managing a list of side-by-side JARs in some models;
+- suitable for command-line applications or small services;
+- easy to associate with a single artifact version and pass through a pipeline.
 
-### 5.2. Hạn chế
+### 5.2. Limitations
 
-- kích thước artifact có thể lớn;
-- class trùng lặp giữa dependency có thể gây xung đột khi hợp nhất;
-- metadata `META-INF/services`, chữ ký JAR và resource có thể cần xử lý đặc biệt;
-- nâng cấp một dependency thường đòi hỏi tạo lại toàn bộ archive;
-- cần hiểu launcher và cấu trúc archive của plugin.
+- artifact size can be large;
+- duplicate classes across dependencies can cause conflicts when merging;
+- `META-INF/services` metadata, JAR signatures, and resources may require special handling;
+- upgrading a single dependency usually requires rebuilding the entire archive;
+- requires understanding the plugin's launcher and archive layout.
 
-Không nên tự giải nén mọi JAR rồi ghép vào một thư mục mà không xử lý service descriptors, signature files, license và resource trùng tên. Hãy dùng plugin đóng gói được duy trì và kiểm tra kết quả.
+Do not manually unpack every JAR and merge them into a single directory without handling service descriptors, signature files, licenses, and colliding resource names. Use a maintained packaging plugin and inspect the result.
 
-## 6. WAR: artifact cho ứng dụng web
+## 6. WAR: Artifact for Web Applications
 
-WAR (Web Application Archive) là định dạng đóng gói ứng dụng web Java. Một cấu trúc WAR điển hình:
+WAR (Web Application Archive) is a packaging format for Java web applications. A typical WAR layout:
 
 ```text
 inventory.war
@@ -237,28 +237,28 @@ inventory.war
 │   ├── lib/
 │   │   ├── jackson-databind.jar
 │   │   └── application-service.jar
-│   └── web.xml                 # nếu ứng dụng sử dụng descriptor này
+│   └── web.xml                 # if the application uses this descriptor
 ```
 
-`WEB-INF/classes` chứa class và resource của ứng dụng. `WEB-INF/lib` chứa thư viện được đóng gói cùng WAR. Servlet container hoặc application server cung cấp một số API/runtime, chẳng hạn Servlet API, nên dependency được khai báo `provided` thường không được đưa vào `WEB-INF/lib`.
+`WEB-INF/classes` holds the application's classes and resources. `WEB-INF/lib` holds libraries packaged with the WAR. A servlet container or application server provides certain APIs/runtimes, such as the Servlet API, so dependencies declared as `provided` are normally excluded from `WEB-INF/lib`.
 
-WAR thường được triển khai lên servlet container như Tomcat hoặc một application server. Môi trường đó chịu trách nhiệm cung cấp các API và dịch vụ nền tảng mà ứng dụng yêu cầu.
+A WAR is typically deployed to a servlet container such as Tomcat or an application server. That environment is responsible for providing the foundational APIs and services the application requires.
 
-### 6.1. Vì sao WAR không chỉ là thư mục class output?
+### 6.1. Why Isn't a WAR Just a Class Output Directory?
 
-WAR gom nhiều thành phần cần cho triển khai web:
+A WAR gathers multiple components required for web deployment:
 
 - compiled classes;
 - processed resources;
-- dependency runtime cần đóng gói;
-- web descriptors hoặc metadata framework;
-- thư mục và cấu trúc mà container hiểu.
+- packaged runtime dependencies;
+- web descriptors or framework metadata;
+- directories and layout understood by the container.
 
-Vì thế, copy `target/classes` vào server không tương đương triển khai một WAR đúng cấu trúc. Cần đóng gói cùng các dependency và metadata cần thiết.
+Therefore, copying `target/classes` onto a server is not equivalent to deploying a properly structured WAR. You must package it together with the required dependencies and metadata.
 
-## 7. Distribution ZIP/TAR: ứng dụng kèm thư viện và script
+## 7. ZIP/TAR Distribution: Application with Libraries and Scripts
 
-Với ứng dụng command-line hoặc service Java, nhóm có thể phân phối một thư mục có cấu trúc:
+For Java command-line applications or services, a team can distribute a structured directory:
 
 ```text
 inventory-service-1.4.0/
@@ -275,19 +275,19 @@ inventory-service-1.4.0/
 └── LICENSE
 ```
 
-Distribution này có thể cung cấp:
+This distribution can provide:
 
-- launcher cho Linux/macOS và Windows;
-- ứng dụng JAR;
-- thư viện runtime trong `lib`;
-- cấu hình mẫu không chứa secret;
-- hướng dẫn chạy, version và license.
+- launchers for Linux/macOS and Windows;
+- the application JAR;
+- runtime libraries in `lib`;
+- sample configuration without secrets;
+- run instructions, version, and license.
 
-Sau đó đóng gói thư mục thành ZIP hoặc TAR. Người dùng tải một gói, giải nén và chạy script. Script thiết lập classpath từ `lib/*` hoặc gọi launcher phù hợp. Đây là một artifact phân phối rõ ràng hơn việc gửi một thư mục `build/classes`.
+The directory is then packaged into a ZIP or TAR. Users download one archive, extract it, and run the script. The script builds the classpath from `lib/*` or invokes the appropriate launcher. This is a clearer distribution artifact than sending a `build/classes` directory.
 
-### 7.1. Script khởi chạy
+### 7.1. Launch Scripts
 
-Một script Unix đơn giản có thể là:
+A simple Unix script might look like:
 
 ```bash
 #!/usr/bin/env sh
@@ -295,7 +295,7 @@ APP_HOME="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 exec java -cp "$APP_HOME/lib/*" com.example.inventory.Main "$@"
 ```
 
-Script Windows có thể thiết lập đường dẫn tương ứng:
+A Windows script can set up the corresponding paths:
 
 ```bat
 @echo off
@@ -303,11 +303,11 @@ set "APP_HOME=%~dp0.."
 java -cp "%APP_HOME%\lib\*" com.example.inventory.Main %*
 ```
 
-Đây là ví dụ tối giản. Script sản xuất cần xử lý đường dẫn có khoảng trắng, log, exit code, biến JVM options và cách xác định Java runtime. Không nên giả định `java` luôn có trong PATH hoặc đúng phiên bản.
+This is a minimal example. Production scripts should handle paths with spaces, logging, exit codes, JVM options variables, and Java runtime detection. Do not assume `java` is always on `PATH` or is the right version.
 
-## 8. Maven: từ compile output đến artifact
+## 8. Maven: From Compile Output to Artifact
 
-Maven tổ chức công việc qua lifecycle. Với packaging `jar`, các plugin mặc định gắn công việc vào các phase như `process-resources`, `compile`, `test`, `package` và các phase sau.
+Maven organizes work through lifecycles. With `jar` packaging, default plugins bind tasks to phases such as `process-resources`, `compile`, `test`, `package`, and later phases.
 
 ### 8.1. `mvn compile`
 
@@ -315,7 +315,7 @@ Maven tổ chức công việc qua lifecycle. Với packaging `jar`, các plugin
 ./mvnw compile
 ```
 
-Lệnh này biên dịch mã nguồn chính và tạo output trong `target/classes`. Nó không có nghĩa đã tạo artifact phân phối JAR/WAR cuối cùng.
+This command compiles main source code and generates output in `target/classes`. It does not mean the final JAR/WAR distribution artifact has been created.
 
 ### 8.2. `mvn package`
 
@@ -323,9 +323,9 @@ Lệnh này biên dịch mã nguồn chính và tạo output trong `target/class
 ./mvnw package
 ```
 
-Maven chạy các phase trước `package` trong default lifecycle, sau đó plugin packaging tạo artifact theo kiểu project. Với packaging `jar`, JAR thường được đặt trong `target/`; với `war`, WAR được đặt trong `target/`.
+Maven runs the phases preceding `package` in the default lifecycle, and then the packaging plugin creates the artifact according to the project type. With `jar` packaging, the JAR is normally placed in `target/`; with `war`, the WAR is placed in `target/`.
 
-Ví dụ tọa độ:
+Example coordinates:
 
 ```xml
 <groupId>com.example</groupId>
@@ -334,13 +334,13 @@ Ví dụ tọa độ:
 <packaging>jar</packaging>
 ```
 
-Artifact mặc định thường có tên:
+The default artifact is typically named:
 
 ```text
 target/inventory-service-1.4.0.jar
 ```
 
-Tên có thể thay đổi theo `finalName`, classifier và cấu hình plugin.
+The name can vary according to `finalName`, classifier, and plugin configuration.
 
 ### 8.3. `mvn verify`
 
@@ -348,27 +348,27 @@ Tên có thể thay đổi theo `finalName`, classifier và cấu hình plugin.
 ./mvnw verify
 ```
 
-`verify` chạy qua các phase trước đó và thực hiện các bước xác minh đã được cấu hình sau package, chẳng hạn integration test qua Failsafe hoặc kiểm tra artifact. Đây thường là mục tiêu phù hợp cho CI khi cần xác nhận build rộng hơn compile.
+`verify` runs through the preceding phases and executes configured post-package verification steps, such as integration tests via Failsafe or artifact checks. This is often an appropriate target for CI when broader build validation than compilation is needed.
 
-Tuy nhiên, `verify` không tự động bao gồm mọi kiểm tra của tổ chức. Những bước như quét lỗ hổng, kiểm tra license hoặc smoke test chỉ chạy nếu plugin/task được gắn vào lifecycle hoặc pipeline gọi riêng.
+However, `verify` does not automatically include every organizational check. Steps such as vulnerability scanning, license checks, or smoke tests only run if a plugin/task is bound to the lifecycle or invoked separately by the pipeline.
 
-### 8.4. `mvn install` và `mvn deploy`
+### 8.4. `mvn install` and `mvn deploy`
 
 ```bash
 ./mvnw install
 ```
 
-`install` đưa artifact vào local Maven repository để project khác trên cùng máy có thể sử dụng.
+`install` places the artifact into the local Maven repository so other projects on the same machine can use it.
 
 ```bash
 ./mvnw deploy
 ```
 
-`deploy` publish artifact lên remote repository được cấu hình trong `distributionManagement`. Đây là hành động chia sẻ hoặc phát hành artifact, không chỉ là biên dịch.
+`deploy` publishes the artifact to the remote repository configured in `distributionManagement`. This is an action of sharing or releasing the artifact, not merely compiling.
 
-### 8.5. Cấu hình final name
+### 8.5. Configuring Final Name
 
-Có thể điều khiển tên file artifact qua `finalName`:
+You can control the artifact filename via `finalName`:
 
 ```xml
 <build>
@@ -376,15 +376,15 @@ Có thể điều khiển tên file artifact qua `finalName`:
 </build>
 ```
 
-Khi package JAR, tên file có thể là `target/inventory-service.jar`. Cần cân nhắc việc bỏ version khỏi tên file: tọa độ/version vẫn nằm trong metadata, nhưng tên file không còn thể hiện version trực tiếp. Trong distribution, tên có version thường giúp người vận hành nhận diện binary rõ hơn.
+When packaging a JAR, the filename may become `target/inventory-service.jar`. Weigh the tradeoff of omitting the version from the filename: coordinates/version still reside in metadata, but the filename no longer shows the version directly. In distributions, versioned filenames usually help operators identify binaries more clearly.
 
-## 9. Maven: tạo executable JAR hoặc distribution
+## 9. Maven: Creating an Executable JAR or Distribution
 
-Maven mặc định có thể tạo JAR chứa classes/resources của project, nhưng không tự động nhúng toàn bộ dependency runtime vào JAR thông thường.
+By default, Maven can create a JAR containing the project's classes/resources, but it does not automatically embed all runtime dependencies into a standard JAR.
 
-### 9.1. Khai báo main class trong manifest
+### 9.1. Declaring the Main Class in the Manifest
 
-Maven JAR Plugin có thể cấu hình `Main-Class`:
+The Maven JAR Plugin can configure `Main-Class`:
 
 ```xml
 <plugin>
@@ -401,17 +401,17 @@ Maven JAR Plugin có thể cấu hình `Main-Class`:
 </plugin>
 ```
 
-Sau khi package, có thể gọi:
+After packaging, you can invoke:
 
 ```bash
 java -jar target/inventory-service-1.4.0.jar
 ```
 
-Điều này chỉ thiết lập entry point trong manifest. Dependency runtime vẫn phải được cung cấp bằng cách khác nếu JAR không nhúng chúng.
+This only sets the entry point in the manifest. Runtime dependencies must still be supplied by other means if the JAR does not embed them.
 
-### 9.2. Tạo distribution bằng Maven Assembly Plugin
+### 9.2. Creating a Distribution with Maven Assembly Plugin
 
-Maven Assembly Plugin có thể gom JAR ứng dụng, dependency, script và tài liệu vào một gói. Ví dụ cấu hình rút gọn:
+The Maven Assembly Plugin can bundle the application JAR, dependencies, scripts, and documentation into a single package. Condensed configuration example:
 
 ```xml
 <plugin>
@@ -440,33 +440,33 @@ Maven Assembly Plugin có thể gom JAR ứng dụng, dependency, script và tà
 </plugin>
 ```
 
-Descriptor `jar-with-dependencies` tạo một uber JAR cơ bản. Với dự án có resource trùng tên, service loader, signature hoặc cấu trúc phức tạp, cần cấu hình merge/filters phù hợp. Không phải mọi plugin assembly đều tự xử lý mọi trường hợp như một framework executable archive.
+The `jar-with-dependencies` descriptor creates a basic uber JAR. For projects with colliding resource names, service loaders, signatures, or complex structures, you must configure appropriate merge/filter rules. Not every assembly plugin automatically handles all edge cases the way a framework executable archive does.
 
-Nếu muốn distribution có thư mục `bin`, `lib`, `conf`, hãy dùng assembly descriptor tùy chỉnh để mô tả layout và cách copy từng thành phần. Điều này thường dễ vận hành hơn một JAR lớn khi cần script, cấu hình mẫu và tài liệu đi kèm.
+If you want a distribution with `bin`, `lib`, and `conf` directories, use a custom assembly descriptor to describe the layout and how each component is copied. This is often easier to operate than a single large JAR when scripts, sample configuration, and accompanying documentation are needed.
 
 ### 9.3. Maven WAR Plugin
 
-Với project có `<packaging>war</packaging>`, Maven WAR Plugin tạo WAR theo quy tắc web application. Có thể cấu hình plugin để điều chỉnh web resources, web descriptor và archive. Dependency scope ảnh hưởng việc JAR nào được đặt trong `WEB-INF/lib`.
+For projects with `<packaging>war</packaging>`, the Maven WAR Plugin creates a WAR according to web application conventions. You can configure the plugin to customize web resources, web descriptors, and the archive. Dependency scopes determine which JARs are placed in `WEB-INF/lib`.
 
-Đừng đóng gói Servlet API hoặc thư viện do container cung cấp vào WAR nếu môi trường đã quản lý chúng và project khai báo scope phù hợp. Kiểm tra archive sau package để xác nhận cấu trúc đúng.
+Do not package the Servlet API or container-provided libraries into the WAR if the environment manages them and the project declares the appropriate scope. Inspect the archive after packaging to confirm the layout is right.
 
-## 10. Gradle: từ compile output đến artifact
+## 10. Gradle: From Compile Output to Artifact
 
-Gradle Java Plugin tạo các task riêng cho compile, resource, classes và package.
+The Gradle Java Plugin creates separate tasks for compilation, resources, classes, and packaging.
 
-### 10.1. `compileJava` và `classes`
+### 10.1. `compileJava` and `classes`
 
 ```bash
 ./gradlew compileJava
 ```
 
-Task `compileJava` tạo class output trong `build/classes/java/main` theo cấu hình mặc định.
+The `compileJava` task produces class output in `build/classes/java/main` under default configuration.
 
 ```bash
 ./gradlew classes
 ```
 
-Task `classes` thường gom output của compile và xử lý resource, tức bao gồm các công việc cần thiết để tạo output chính của source set main. Nó vẫn là đầu ra trung gian; chưa nhất thiết tạo JAR phân phối.
+The `classes` task typically combines compile output and resource processing—that is, the work required to build the main source set's primary output. It is still an intermediate output; it does not necessarily create a distribution JAR.
 
 ### 10.2. `jar`
 
@@ -474,9 +474,9 @@ Task `classes` thường gom output của compile và xử lý resource, tức b
 ./gradlew jar
 ```
 
-Task `jar` đóng gói output của source set main thành JAR, thường nằm ở `build/libs/`. Nó có thể phụ thuộc vào `classes` để bảo đảm class và resource đã được tạo.
+The `jar` task packages the main source set output into a JAR, typically located in `build/libs/`. It can depend on `classes` to ensure classes and resources have been produced.
 
-Ví dụ cấu hình manifest:
+Manifest configuration example:
 
 ```kotlin
 tasks.jar {
@@ -489,21 +489,21 @@ tasks.jar {
 }
 ```
 
-Manifest có `Main-Class` cho phép Java xác định entry point khi gọi `java -jar`, nhưng JAR vẫn có thể là thin JAR. Dependency runtime không tự động được nhúng chỉ vì manifest đã có main class.
+A manifest with `Main-Class` lets Java identify the entry point when calling `java -jar`, but the JAR may still be a thin JAR. Runtime dependencies are not automatically embedded just because the manifest has a main class.
 
-### 10.3. `assemble` và `build`
+### 10.3. `assemble` and `build`
 
 ```bash
 ./gradlew assemble
 ```
 
-`assemble` là lifecycle task dùng để tạo các artifact của project. Với plugin Java, nó thường phụ thuộc vào `jar`.
+`assemble` is a lifecycle task used to build the project's artifacts. With the Java plugin, it typically depends on `jar`.
 
 ```bash
 ./gradlew build
 ```
 
-`build` thường gom `assemble` và `check`, do đó vừa tạo artifact vừa chạy các kiểm tra được nối vào lifecycle verification. Task cụ thể phụ thuộc plugin và cấu hình của project.
+`build` typically combines `assemble` and `check`, thereby both creating artifacts and running checks wired into the verification lifecycle. Specific tasks depend on the project's plugins and configuration.
 
 ### 10.4. `clean`
 
@@ -511,13 +511,13 @@ Manifest có `Main-Class` cho phép Java xác định entry point khi gọi `jav
 ./gradlew clean build
 ```
 
-`clean` xóa output build cũ, rồi `build` tái tạo artifact và chạy các bước kiểm tra theo task graph. Đây là cách kiểm tra quy trình không dựa vào file output còn sót từ lần trước.
+`clean` deletes old build outputs, and then `build` recreates artifacts and runs verification steps according to the task graph. This verifies that the pipeline does not rely on leftover output files from a previous run.
 
-## 11. Gradle Application Plugin: tạo distribution có cấu trúc
+## 11. Gradle Application Plugin: Creating a Structured Distribution
 
-Nếu project là ứng dụng Java có main class và cần gói kèm dependency, Gradle Application Plugin cung cấp các task như `run`, `installDist`, `distZip` và `distTar`.
+If a project is a Java application with a main class and needs to be bundled with dependencies, the Gradle Application Plugin provides tasks such as `run`, `installDist`, `distZip`, and `distTar`.
 
-Ví dụ:
+Example:
 
 ```kotlin
 plugins {
@@ -534,23 +534,23 @@ dependencies {
 }
 ```
 
-Application Plugin dùng runtime classpath của application để tạo distribution. Các task thường gặp:
+The Application Plugin uses the application's runtime classpath to build the distribution. Common tasks:
 
-| Task | Kết quả |
+| Task | Result |
 |---|---|
-| `run` | Chạy ứng dụng trong môi trường phát triển bằng runtime classpath |
-| `installDist` | Tạo distribution directory có cấu trúc `bin` và `lib` |
-| `distZip` | Tạo ZIP của distribution |
-| `distTar` | Tạo TAR của distribution |
-| `startScripts` | Tạo script khởi chạy phù hợp hệ điều hành |
+| `run` | Runs the application in the development environment using the runtime classpath |
+| `installDist` | Creates a distribution directory structured with `bin` and `lib` |
+| `distZip` | Creates a ZIP of the distribution |
+| `distTar` | Creates a TAR of the distribution |
+| `startScripts` | Generates OS-appropriate launch scripts |
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew installDist
 ```
 
-Output mặc định thường nằm dưới:
+The default output typically resides under:
 
 ```text
 build/install/inventory-service/
@@ -563,17 +563,17 @@ build/install/inventory-service/
     └── postgresql-42.7.3.jar
 ```
 
-Có thể chạy script trong `bin` để khởi động ứng dụng. Distribution ZIP được tạo bằng:
+You can run the scripts in `bin` to start the application. A ZIP distribution is created with:
 
 ```bash
 ./gradlew distZip
 ```
 
-File ZIP thường nằm trong `build/distributions/`. Có thể dùng `distTar` nếu quy trình triển khai cần TAR.
+The ZIP file is typically placed in `build/distributions/`. You can use `distTar` if the deployment workflow requires a TAR.
 
-### 11.1. Thêm file cấu hình và tài liệu vào distribution
+### 11.1. Adding Configuration Files and Documentation to the Distribution
 
-Gradle Application Plugin cho phép bổ sung nội dung vào thư mục distribution:
+The Gradle Application Plugin allows adding content to the distribution directory:
 
 ```kotlin
 distributions {
@@ -585,11 +585,11 @@ distributions {
 }
 ```
 
-Ví dụ đặt file mẫu trong `src/dist/conf` và tài liệu trong `src/dist/docs`. Chúng sẽ được copy vào distribution theo cấu trúc tương ứng. Hãy bảo đảm file cấu hình mẫu không chứa secret và tài liệu nêu rõ cách cung cấp cấu hình runtime.
+For example, place sample files in `src/dist/conf` and documentation in `src/dist/docs`. They will be copied into the distribution with the corresponding layout. Ensure sample configuration files contain no secrets and documentation clearly states how runtime configuration is supplied.
 
-## 12. WAR trong Gradle
+## 12. WAR in Gradle
 
-Gradle có plugin `war` để tạo Web Application Archive:
+Gradle has the `war` plugin to build a Web Application Archive:
 
 ```kotlin
 plugins {
@@ -602,80 +602,80 @@ dependencies {
 }
 ```
 
-Các configuration `providedCompile`/`providedRuntime` có trong mô hình War Plugin của Gradle; cách cấu hình có thể khác nếu dự án dùng plugin hoặc convention riêng. Hãy xác nhận phiên bản Gradle và plugin đang dùng.
+The `providedCompile`/`providedRuntime` configurations exist in Gradle's War Plugin model; configuration may vary if the project uses custom plugins or conventions. Verify the Gradle and plugin versions in use.
 
-Task `war` tạo archive, thường nằm ở `build/libs/`. WAR bao gồm web resources, class output và dependency phù hợp. Dependency được cung cấp bởi servlet container không nên bị đóng gói trùng nếu container chịu trách nhiệm cung cấp nó.
+The `war` task produces the archive, usually under `build/libs/`. A WAR includes web resources, class outputs, and appropriate dependencies. Dependencies provided by the servlet container should not be redundantly packaged if the container is responsible for providing them.
 
-## 13. Những thành phần nào nên có trong artifact phân phối?
+## 13. Which Components Should Be in a Distribution Artifact?
 
-Không có một danh sách chung cho mọi ứng dụng. Hãy dựa trên mô hình triển khai.
+There is no single universal list for every application. Base it on the deployment model.
 
-| Thành phần | Thư viện JAR | Ứng dụng command-line | WAR | Container image |
+| Component | Library JAR | Command-line App | WAR | Container Image |
 |---|---:|---:|---:|---:|
-| Compiled classes | Có | Có | Có | Có, thường ở trong JAR/WAR hoặc thư mục app |
-| Processed resources | Có nếu thư viện cần | Có | Có | Có |
-| Runtime dependencies | Metadata mô tả; thường consumer resolve | Có thể đóng gói trong `lib` hoặc fat JAR | Thư viện ứng dụng trong `WEB-INF/lib` | Có trong image hoặc được cung cấp bởi base/runtime image |
-| Main launcher/script | Thường không | Thường có | Do container khởi chạy | Entry point hoặc command trong image |
-| Cấu hình môi trường | Giá trị mặc định không nhạy cảm nếu cần | Cấu hình mẫu; cấu hình thật thường ngoài artifact | Cấu hình mẫu hoặc externalized config | Thường truyền qua environment/secret/config mount |
-| README/license | Metadata hoặc license phù hợp | Thường có | Tùy quy trình phân phối | Có thể có trong metadata hoặc tài liệu đi kèm |
-| Java runtime | Thường không nhúng | Thường yêu cầu người dùng cài JDK/JRE tương thích | Container/application server cung cấp | Có thể nằm trong base image |
-| Version/provenance | Có metadata | Có metadata và thông tin phát hành | Có metadata | Có tag/digest và provenance |
+| Compiled classes | Yes | Yes | Yes | Yes, usually inside JAR/WAR or app directory |
+| Processed resources | Yes if needed by library | Yes | Yes | Yes |
+| Runtime dependencies | Described in metadata; usually resolved by consumer | Can be packaged in `lib` or fat JAR | Application libraries in `WEB-INF/lib` | Included in image or provided by base/runtime image |
+| Main launcher/script | Usually no | Usually yes | Launched by container | Entry point or command in image |
+| Environment configuration | Non-sensitive defaults if needed | Sample config; real config usually external to artifact | Sample config or externalized config | Usually passed via environment/secret/config mount |
+| README/license | Appropriate metadata or license | Usually yes | Depends on distribution workflow | May be included in metadata or accompanying docs |
+| Java runtime | Usually not embedded | Usually requires user to install compatible JDK/JRE | Provided by container/application server | Can reside in the base image |
+| Version/provenance | Has metadata | Has metadata and release info | Has metadata | Has tag/digest and provenance |
 
-Một thư viện JAR thường không nên đóng gói runtime JDK. Người dùng thư viện sẽ dùng build tool để resolve dependency. Một ứng dụng command-line phân phối trực tiếp cho người vận hành có thể cần `lib` và launcher. Một container image thường chứa runtime để triển khai nhất quán.
+A library JAR normally should not bundle a JDK runtime. Library consumers will use their build tool to resolve dependencies. A command-line application distributed directly to operators may need `lib` and a launcher. A container image typically includes a runtime for consistent deployment.
 
-## 14. Runtime dependency và trách nhiệm của môi trường
+## 14. Runtime Dependencies and Environmental Responsibility
 
-Khi thiết kế artifact, cần quyết định dependency nào được đóng gói và dependency nào do môi trường cung cấp.
+When designing an artifact, decide which dependencies are packaged and which are supplied by the environment.
 
-Ví dụ:
+Examples:
 
-- Một JAR thư viện thường công bố dependency qua POM hoặc Gradle metadata để consumer resolve.
-- Một ứng dụng Spring Boot executable JAR có thể đóng gói dependency theo định dạng riêng của plugin.
-- Một WAR có thể loại Servlet API vì container cung cấp.
-- Một ZIP distribution có thể đặt runtime dependency vào `lib` và tạo script xây classpath.
-- Một container image có thể dùng JRE/JDK từ base image và copy application artifact vào image.
+- A library JAR typically publishes dependencies via POM or Gradle metadata for consumers to resolve.
+- A Spring Boot executable JAR application may bundle dependencies in the plugin's custom format.
+- A WAR may exclude the Servlet API because the container provides it.
+- A ZIP distribution may place runtime dependencies in `lib` and generate a script to build the classpath.
+- A container image may use a JRE/JDK from a base image and copy the application artifact into the image.
 
-Không nên đóng gói cùng một API nền tảng hai lần nếu môi trường triển khai đã cung cấp nó. Điều này có thể gây xung đột classloader, đặc biệt với servlet API, application server API hoặc thư viện do nền tảng quản lý.
+Do not package the same platform API twice if the deployment environment already provides it. Doing so can cause classloader conflicts, especially with Servlet APIs, application server APIs, or platform-managed libraries.
 
-### 14.1. Thin artifact và external dependencies
+### 14.1. Thin Artifacts and External Dependencies
 
-Thin JAR phù hợp với thư viện hoặc ứng dụng có cơ chế phân phối dependency rõ ràng. Nếu người dùng lấy JAR từ repository, build tool đọc metadata để resolve dependency. Nếu ứng dụng chạy trực tiếp, cần script, classpath hoặc launcher để cung cấp các JAR cần thiết.
+A thin JAR suits libraries or applications with an explicit dependency distribution mechanism. If consumers pull the JAR from a repository, the build tool reads metadata to resolve dependencies. If the application runs directly, a script, classpath, or launcher is required to supply the needed JARs.
 
-### 14.2. Fat artifact và dependency đóng gói
+### 14.2. Fat Artifacts and Embedded Dependencies
 
-Fat JAR phù hợp khi muốn phân phối một gói đơn giản. Tuy nhiên, cần xử lý resource trùng, service descriptors, chữ ký và license. Việc nhúng dependency cũng có nghĩa mọi dependency được đóng gói vào artifact; hãy kiểm tra license và chính sách phân phối.
+A fat JAR is suitable when distributing a single simple package. However, colliding resources, service descriptors, signatures, and licenses must be handled. Embedding dependencies also means every dependency is bundled into the artifact; check licenses and distribution policies.
 
-### 14.3. Externalized configuration
+### 14.3. Externalized Configuration
 
-Không nên nhúng password, token, private key hoặc thông tin môi trường production vào artifact. Hãy để runtime nhận cấu hình qua biến môi trường, file mount, secret manager hoặc hệ thống cấu hình. Artifact nên có cấu hình mặc định an toàn và file mẫu nếu cần.
+Do not embed passwords, tokens, private keys, or production environment details into the artifact. Let the runtime receive configuration via environment variables, mounted files, a secret manager, or a configuration system. Artifacts should contain safe defaults and sample files if needed.
 
-## 15. Version, tọa độ và tên file artifact
+## 15. Version, Coordinates, and Artifact Filename
 
-Artifact phát hành nên có version rõ ràng. Với Maven, tọa độ thường gồm `groupId:artifactId:version`; Gradle publication cũng có các giá trị group, artifact và version.
+A release artifact should have an explicit version. In Maven, coordinates usually consist of `groupId:artifactId:version`; Gradle publications also have group, artifact, and version values.
 
-Ví dụ:
+Example:
 
 ```text
 com.example:inventory-service:1.4.0
 ```
 
-Tên file có thể là `inventory-service-1.4.0.jar`, nhưng tên file không phải toàn bộ danh tính artifact. Metadata repository, classifier, packaging và checksum cũng có thể quan trọng.
+The filename may be `inventory-service-1.4.0.jar`, but the filename is not the artifact's entire identity. Repository metadata, classifier, packaging, and checksums can also matter.
 
-Một số quy tắc:
+Some rules:
 
-- release version nên bất biến sau khi publish;
-- thay đổi nội dung cần version mới;
-- sources/Javadoc có thể được publish như artifact có classifier;
-- tên distribution nên cho biết tên ứng dụng và version;
-- không dùng `latest` làm định danh triển khai nếu cần biết chính xác binary nào được chạy.
+- release versions should be immutable once published;
+- content changes require a new version;
+- sources/Javadoc can be published as artifacts with classifiers;
+- distribution names should indicate the application name and version;
+- do not use `latest` as a deployment identifier if you need to know the exact binary running.
 
-Trong CI, ghi nhận commit, version, build number và nguồn artifact giúp truy vết khi cần điều tra lỗi hoặc tái tạo bản phát hành.
+In CI, recording the commit, version, build number, and artifact source aids traceability when investigating failures or reproducing releases.
 
-## 16. Build một lần, promote cùng artifact qua các môi trường
+## 16. Build Once, Promote the Same Artifact Across Environments
 
-Một thực hành triển khai hữu ích là build và kiểm thử một artifact, sau đó promote chính artifact đó qua các môi trường. Không build lại cùng source cho từng môi trường nếu mục tiêu là bảo đảm binary đã test cũng là binary được triển khai.
+A helpful deployment practice is to build and test a single artifact, then promote that exact artifact across environments. Do not rebuild from the same source for each environment if the goal is to guarantee that the tested binary is also the deployed binary.
 
-Luồng ví dụ:
+Example flow:
 
 ```mermaid
 flowchart TD
@@ -687,42 +687,42 @@ flowchart TD
     F --> G[Promote same artifact to production]
 ```
 
-Khác biệt cấu hình môi trường nên được cung cấp lúc deploy/runtime thay vì tạo binary khác nhau, nếu ứng dụng hỗ trợ. Cách này giúp giảm khả năng staging chạy một JAR còn production chạy một JAR khác dù cùng version source.
+Environment configuration differences should be supplied at deploy/runtime rather than producing different binaries, provided the application supports it. This reduces the risk of staging running one JAR while production runs a different JAR despite having the same source version.
 
-Nếu artifact thực sự phải khác theo môi trường, hãy ghi nhận rõ tham số build và tạo version/metadata đủ để phân biệt. Không nên publish hai nội dung khác nhau dưới cùng tọa độ/version bất biến.
+If an artifact truly must differ per environment, clearly record the build parameters and produce versions/metadata sufficient to distinguish them. Do not publish two different contents under the same immutable coordinates/version.
 
-## 17. Tính tái lập và tính toàn vẹn của artifact
+## 17. Reproducibility and Integrity of Artifacts
 
-Artifact phân phối nên được tạo theo cách có thể giải thích và kiểm chứng.
+A distribution artifact should be produced in an explainable and verifiable manner.
 
-Các yếu tố ảnh hưởng:
+Influencing factors:
 
-- phiên bản JDK/compiler và build tool;
-- dependency và plugin version;
-- resource filtering và property môi trường;
-- timestamp hoặc thứ tự file trong archive;
-- manifest và metadata build;
-- cấu hình packaging và classifier;
-- hệ điều hành hoặc toolchain native nếu có.
+- JDK/compiler and build tool versions;
+- dependency and plugin versions;
+- resource filtering and environment properties;
+- timestamps or file ordering inside the archive;
+- manifest and build metadata;
+- packaging and classifier configuration;
+- operating system or native toolchain, if any.
 
-Để cải thiện khả năng tái lập:
+To improve reproducibility:
 
-1. Khóa phiên bản dependency và plugin.
-2. Dùng Maven Wrapper hoặc Gradle Wrapper để thống nhất build tool.
-3. Quản lý JDK/toolchain và Java release mục tiêu.
-4. Không dùng version dependency động trong release build nếu không có kiểm soát.
-5. Hạn chế timestamp ngẫu nhiên và đường dẫn tuyệt đối trong archive.
-6. Dùng resource filtering có cấu hình rõ ràng.
-7. Lưu checksum, provenance và build metadata khi quy trình yêu cầu.
-8. Build từ workspace sạch trong CI ở các mốc phát hành.
+1. Lock dependency and plugin versions.
+2. Use the Maven Wrapper or Gradle Wrapper to standardize the build tool.
+3. Manage JDK/toolchains and the target Java release.
+4. Avoid dynamic dependency versions in release builds unless controlled.
+5. Minimize random timestamps and absolute paths in archives.
+6. Use explicitly configured resource filtering.
+7. Store checksums, provenance, and build metadata when required by policy.
+8. Build from a clean workspace in CI at release milestones.
 
-Hai artifact được build từ cùng source không nhất thiết có checksum giống nhau nếu archive chứa timestamp hoặc metadata thay đổi. Nếu cần reproducible builds ở mức byte-for-byte, cần cấu hình công cụ và plugin hỗ trợ chuẩn hóa timestamp, thứ tự file và các nguồn biến thiên khác.
+Two artifacts built from the same source do not necessarily have identical checksums if the archive contains varying timestamps or metadata. If byte-for-byte reproducible builds are required, configure tools and plugins that support normalizing timestamps, file ordering, and other sources of variance.
 
-## 18. Kiểm tra artifact sau khi đóng gói
+## 18. Inspecting the Artifact After Packaging
 
-Không nên chỉ nhìn thông báo `BUILD SUCCESS`. Hãy kiểm tra artifact được tạo đúng loại, đúng nội dung và đúng cách chạy.
+Do not rely solely on a `BUILD SUCCESS` message. Verify that the generated artifact has the right type, contents, and execution behavior.
 
-### 18.1. Xác nhận file được tạo
+### 18.1. Verify the Created File
 
 Maven:
 
@@ -742,172 +742,172 @@ Distribution:
 build/distributions/inventory-service-1.4.0.zip
 ```
 
-Tên và vị trí thực tế phụ thuộc cấu hình. Hãy xem output của plugin/task hoặc liệt kê thư mục artifact.
+Actual names and locations depend on configuration. Check plugin/task outputs or list the artifact directory.
 
-### 18.2. Liệt kê nội dung JAR/WAR
+### 18.2. List JAR/WAR Contents
 
 ```bash
 jar --list --file target/inventory-service-1.4.0.jar
 ```
 
-Với WAR:
+For a WAR:
 
 ```bash
 jar --list --file target/inventory-service-1.4.0.war
 ```
 
-Kiểm tra:
+Check:
 
-- class output có mặt không;
-- resource cần thiết có được đưa vào không;
-- `META-INF/MANIFEST.MF` có main class/version đúng không;
-- dependency được nhúng có đúng không;
-- dependency do container cung cấp có bị đóng gói nhầm không;
-- test fixture hoặc file nội bộ không mong muốn có bị đưa vào artifact không.
+- whether compiled classes are present;
+- whether required resources are included;
+- whether `META-INF/MANIFEST.MF` has the right main class/version;
+- whether embedded dependencies are correct;
+- whether container-provided dependencies were accidentally packaged;
+- whether test fixtures or unintended internal files were included in the artifact.
 
-### 18.3. Xem manifest
+### 18.3. Inspect the Manifest
 
-Có thể trích xuất manifest:
+You can extract the manifest:
 
 ```bash
 jar --extract --file target/inventory-service-1.4.0.jar META-INF/MANIFEST.MF
 ```
 
-Đọc file `META-INF/MANIFEST.MF` được trích xuất. Xác nhận `Main-Class`, `Implementation-Version` và các thuộc tính mà launcher hoặc hệ thống vận hành cần.
+Read the extracted `META-INF/MANIFEST.MF` file. Confirm `Main-Class`, `Implementation-Version`, and attributes required by the launcher or operations systems.
 
-### 18.4. Thử chạy trong môi trường gần production
+### 18.4. Test Running in a Production-Like Environment
 
-Nếu artifact là executable JAR, chạy bằng đúng Java runtime mục tiêu. Nếu là ZIP distribution, giải nén vào thư mục mới và chạy script trong `bin`. Nếu là WAR, triển khai lên container tương thích. Nếu là container image, chạy image theo cấu hình tương đương môi trường triển khai.
+If the artifact is an executable JAR, run it with the exact target Java runtime. If it is a ZIP distribution, extract it into a fresh directory and run the script in `bin`. If it is a WAR, deploy it onto a compatible container. If it is a container image, run the image with configuration equivalent to the deployment environment.
 
-Không chỉ chạy từ IDE vì IDE có thể bổ sung classpath, resource hoặc biến môi trường mà artifact phân phối không có.
+Do not run only from an IDE, because an IDE may add classpaths, resources, or environment variables that the distribution artifact does not contain.
 
-### 18.5. Kiểm tra checksum
+### 18.5. Verify Checksums
 
-Có thể tính SHA-256 để ghi nhận chính xác file được chuyển giữa các pipeline:
+You can compute SHA-256 to record the exact file transferred across pipelines:
 
 ```bash
 sha256sum target/inventory-service-1.4.0.jar
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash target/inventory-service-1.4.0.jar -Algorithm SHA256
 ```
 
-Nếu artifact được upload rồi tải xuống ở bước sau, so sánh checksum để xác nhận file không thay đổi trong quá trình chuyển. Checksum không chứng minh nguồn phát hành đáng tin cậy nếu giá trị checksum đến từ cùng nguồn không được xác minh; chữ ký/provenance có thể cần thiết cho quy trình nghiêm ngặt hơn.
+If an artifact is uploaded and then downloaded in a later step, compare checksums to confirm the file was not altered in transit. A checksum does not prove a trusted publisher if the checksum comes from the same unverified source; signatures/provenance may be needed for stricter workflows.
 
-## 19. Chẩn đoán lỗi thường gặp
+## 19. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Fix |
 |---|---|---|
-| `compile` thành công nhưng `java -jar` báo thiếu class | JAR không chứa dependency runtime hoặc manifest/classpath không đúng | Kiểm tra runtime dependencies, manifest và mô hình đóng gói |
-| JAR chạy trong IDE nhưng không chạy khi tải về | IDE đã thêm dependency/resource ngoài artifact | Thử chạy artifact trong thư mục sạch, kiểm tra distribution và classpath |
-| WAR thiếu API hoặc bị xung đột với container | Scope dependency không phù hợp hoặc container cung cấp phiên bản khác | Kiểm tra `WEB-INF/lib`, dependency `provided` và phiên bản container |
-| JAR không có main manifest attribute | Chưa cấu hình `Main-Class` hoặc artifact là thư viện | Cấu hình manifest nếu cần executable JAR; thư viện không cần main class |
-| ZIP distribution thiếu script | Chưa cấu hình distribution contents hoặc plugin task | Kiểm tra `installDist`, `distZip` và source directory bổ sung |
-| Artifact chứa test classes hoặc fixture | Packaging lấy nhầm output/test resource | Kiểm tra source set, include/exclude và cấu hình plugin |
-| Artifact quá lớn | Nhúng dependency không cần thiết hoặc resource thừa | Kiểm tra nội dung archive và dependency runtime |
-| Hai lần build cùng version cho nội dung khác nhau | Release artifact bị ghi đè hoặc build phụ thuộc môi trường | Dùng version mới, khóa input và kiểm tra reproducibility |
-| File resource thiếu trong archive | Resource chưa được copy/đăng ký hoặc packaging bỏ qua | Kiểm tra `process-resources`/`processResources` và nội dung JAR/WAR |
-| Chạy distribution cần JDK khác dự kiến | Script không kiểm tra runtime hoặc Java trên PATH khác | Kiểm tra `java -version`, toolchain yêu cầu và script launcher |
+| `compile` succeeds but `java -jar` reports missing class | JAR lacks runtime dependencies or manifest/classpath is wrong | Check runtime dependencies, manifest, and packaging model |
+| JAR runs in IDE but fails when downloaded | IDE added dependencies/resources outside the artifact | Test running the artifact in a clean directory; check distribution and classpath |
+| WAR lacks API or conflicts with container | Wrong dependency scope or container provides a different version | Check `WEB-INF/lib`, `provided` dependencies, and container version |
+| JAR has no main manifest attribute | `Main-Class` not configured or artifact is a library | Configure manifest if an executable JAR is needed; libraries do not need a main class |
+| ZIP distribution missing scripts | Distribution contents or plugin task not configured | Check `installDist`, `distZip`, and additional source directories |
+| Artifact contains test classes or fixtures | Packaging picked up wrong outputs/test resources | Check source sets, includes/excludes, and plugin configuration |
+| Artifact is too large | Unnecessary dependencies or extra resources embedded | Inspect archive contents and runtime dependencies |
+| Two builds of same version produce different contents | Release artifact overwritten or build depends on environment | Use a new version, lock inputs, and check reproducibility |
+| Resource file missing from archive | Resource not copied/registered or ignored by packaging | Check `process-resources`/`processResources` and JAR/WAR contents |
+| Running distribution uses a different JDK than expected | Script does not check runtime or Java on `PATH` differs | Check `java -version`, required toolchain, and launcher script |
 
 ### 19.1. `no main manifest attribute`
 
-Lỗi này thường xuất hiện khi chạy `java -jar` trên JAR không có thuộc tính `Main-Class` hợp lệ trong manifest. Có thể JAR đó là thư viện, hoặc plugin chưa cấu hình main class.
+This error typically appears when running `java -jar` on a JAR without a valid `Main-Class` attribute in its manifest. The JAR may be a library, or the plugin may not have configured the main class.
 
-Nếu artifact được thiết kế là ứng dụng độc lập, cấu hình main class trong Maven JAR Plugin hoặc Gradle `jar` manifest. Nếu JAR là thư viện, không cần thêm main class; hãy chạy ứng dụng consumer hoặc chương trình có entry point riêng.
+If the artifact is designed as a standalone application, configure the main class in the Maven JAR Plugin or Gradle `jar` manifest. If the JAR is a library, do not add a main class; run a consumer application or a program with its own entry point.
 
-### 19.2. `ClassNotFoundException` sau khi package
+### 19.2. `ClassNotFoundException` After Packaging
 
-Compile output có thể chứa class của project nhưng JAR thông thường không chứa dependency ngoài. Hãy xem class bị thiếu thuộc artifact nào, dependency đó có trong runtime classpath không và mô hình distribution có cung cấp nó không.
+Compilation output may contain the project's classes, but a standard JAR does not contain external dependencies. Identify which artifact owns the missing class, whether that dependency is on the runtime classpath, and whether the distribution model supplies it.
 
-Nếu ứng dụng cần chạy độc lập, chọn một cách phân phối rõ ràng: fat/executable JAR, ZIP gồm `lib` và script, hoặc container image. Đừng chỉ thêm dependency vào compile classpath rồi giả định packaging sẽ tự nhúng.
+If the application must run standalone, choose an explicit distribution approach: a fat/executable JAR, a ZIP with `lib` and scripts, or a container image. Do not merely add a dependency to the compile classpath and assume packaging will embed it automatically.
 
-### 19.3. WAR hoạt động ở local nhưng lỗi trên server
+### 19.3. WAR Works Locally but Fails on Server
 
-IDE hoặc local server có thể cung cấp thư viện không có trên production server. Ngược lại, production container có thể cung cấp API version khác local. Hãy so sánh container version, dependency trong `WEB-INF/lib`, scope `provided` và cấu hình classloader.
+An IDE or local server may provide libraries absent on the production server. Conversely, a production container may supply a different API version than local. Compare container versions, dependencies in `WEB-INF/lib`, `provided` scope, and classloader settings.
 
-## 20. Chọn artifact theo loại sản phẩm
+## 20. Choosing an Artifact by Product Type
 
-| Loại project | Artifact thường phù hợp | Người tiêu thụ |
+| Project Type | Typically Suitable Artifact | Consumer |
 |---|---|---|
-| Thư viện Java dùng chung | JAR, POM/Gradle metadata, có thể kèm sources/Javadoc | Các ứng dụng hoặc thư viện khác qua dependency resolution |
-| Ứng dụng command-line | ZIP/TAR distribution hoặc executable JAR | Người vận hành hoặc hệ thống chạy batch |
-| Web application cho servlet container | WAR | Tomcat hoặc application server |
-| Spring Boot service | Executable JAR hoặc container image | JVM/container platform |
-| Ứng dụng triển khai bằng container | Container image được tag và nhận diện bằng digest | Container runtime/orchestrator |
-| Công cụ desktop | Distribution có launcher/runtime hoặc installer | Máy người dùng cuối |
+| Shared Java library | JAR, POM/Gradle metadata, optionally with sources/Javadoc | Other applications or libraries via dependency resolution |
+| Command-line application | ZIP/TAR distribution or executable JAR | Operators or batch runners |
+| Web application for servlet container | WAR | Tomcat or application server |
+| Spring Boot service | Executable JAR or container image | JVM/container platform |
+| Container-deployed application | Container image tagged and identified by digest | Container runtime/orchestrator |
+| Desktop tool | Distribution with launcher/runtime or installer | End-user machines |
 
-Một dự án có thể publish nhiều artifact, ví dụ JAR thư viện, sources JAR, Javadoc JAR và ZIP distribution. Mỗi artifact cần có tên, version, classifier hoặc metadata đủ rõ để người dùng chọn đúng sản phẩm.
+A single project can publish multiple artifacts, such as a library JAR, sources JAR, Javadoc JAR, and ZIP distribution. Each artifact needs a name, version, classifier, or metadata clear enough for users to select the right product.
 
-## 21. Quy trình đóng gói đề xuất
+## 21. Recommended Packaging Workflow
 
-Khi chuẩn bị artifact phân phối, có thể thực hiện theo trình tự:
+When preparing a distribution artifact, you can follow this sequence:
 
-1. **Xác định người tiêu thụ:** project khác, servlet container, người vận hành, container platform hay người dùng cuối.
-2. **Chọn định dạng:** JAR thư viện, executable JAR, WAR, ZIP/TAR hoặc container image.
-3. **Xác định runtime contract:** phiên bản Java, thư viện do môi trường cung cấp và cách truyền cấu hình.
-4. **Tạo compile output:** biên dịch mã chính và xử lý resource.
-5. **Chạy kiểm tra:** unit test, integration test và các kiểm tra được yêu cầu.
-6. **Package:** gom class/resource và dependency theo định dạng đã chọn.
-7. **Bổ sung metadata:** main class, version, manifest, script, README và license khi cần.
-8. **Kiểm tra archive:** liệt kê nội dung và xác nhận file cần thiết có mặt.
-9. **Thử triển khai:** chạy trong môi trường gần production, không dựa vào classpath IDE.
-10. **Ghi nhận artifact:** version, commit, checksum và provenance cần thiết.
-11. **Publish/promote:** chuyển đúng artifact đã kiểm thử đến repository hoặc môi trường tiếp theo.
+1. **Identify the consumer:** another project, servlet container, operator, container platform, or end user.
+2. **Choose the format:** library JAR, executable JAR, WAR, ZIP/TAR, or container image.
+3. **Define the runtime contract:** Java version, environment-provided libraries, and how configuration is passed.
+4. **Produce compile outputs:** compile main code and process resources.
+5. **Run checks:** unit tests, integration tests, and required validations.
+6. **Package:** bundle classes/resources and dependencies according to the chosen format.
+7. **Add metadata:** main class, version, manifest, scripts, README, and license as needed.
+8. **Inspect the archive:** list contents and verify required files are present.
+9. **Test deployment:** run in a production-like environment without relying on IDE classpaths.
+10. **Record the artifact:** version, commit, checksum, and required provenance.
+11. **Publish/promote:** move the exact tested artifact to the repository or next environment.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài 1 — So sánh compile output và JAR
+### Exercise 1 — Compare Compile Output and JAR
 
-Trong dự án Maven hoặc Gradle, chạy bước compile rồi xem thư mục output. Sau đó chạy package hoặc `jar`. Liệt kê file `.class` và resource trong output directory, rồi so sánh với nội dung JAR.
+In a Maven or Gradle project, run the compile step and inspect the output directory. Then run `package` or `jar`. List `.class` files and resources in the output directory, then compare them with the JAR contents.
 
-Ghi lại file nào chỉ là output trung gian và file nào được đưa vào artifact.
+Note which files are intermediate outputs only and which files are included in the artifact.
 
-### Bài 2 — Tạo thin JAR
+### Exercise 2 — Create a Thin JAR
 
-Tạo một ứng dụng Java có dependency bên ngoài. Cấu hình main class trong manifest, package JAR và thử `java -jar`. Quan sát lỗi nếu dependency không được cung cấp. Sau đó chạy bằng classpath tường minh có thư mục `lib`.
+Create a Java application with an external dependency. Configure the main class in the manifest, package the JAR, and try `java -jar`. Observe the error when dependencies are not provided. Then run it using an explicit classpath with a `lib` directory.
 
-### Bài 3 — Tạo distribution Gradle
+### Exercise 3 — Create a Gradle Distribution
 
-Áp dụng Application Plugin, cấu hình main class và runtime dependencies. Chạy:
+Apply the Application Plugin, configure the main class and runtime dependencies. Run:
 
 ```bash
 ./gradlew installDist
 ./gradlew distZip
 ```
 
-Khám phá thư mục `bin` và `lib`, giải nén ZIP vào một thư mục mới rồi chạy script. Xác nhận ứng dụng chạy mà không cần IDE.
+Explore the `bin` and `lib` directories, extract the ZIP into a new directory, and run the script. Confirm the application runs without an IDE.
 
-### Bài 4 — Tạo WAR
+### Exercise 4 — Create a WAR
 
-Tạo một project web nhỏ, cấu hình servlet API là dependency do container cung cấp và thêm một thư viện runtime. Package WAR, liệt kê nội dung archive và xác nhận API do container cung cấp không bị đóng gói trùng.
+Create a small web project, configure the servlet API as a container-provided dependency, and add a runtime library. Package the WAR, list the archive contents, and verify the container-provided API is not redundantly packaged.
 
-### Bài 5 — Kiểm tra artifact trong CI
+### Exercise 5 — Verify Artifacts in CI
 
-Tạo pipeline khái niệm gồm compile, test, package, kiểm tra nội dung archive và tính SHA-256. Chuyển đúng file artifact giữa các stage thay vì build lại ở stage deploy. Ghi nhận version và commit tương ứng.
+Design a conceptual pipeline containing compile, test, package, archive inspection, and SHA-256 computation. Pass the exact artifact file between stages instead of rebuilding in the deploy stage. Record the corresponding version and commit.
 
-### Bài 6 — Phân tích lỗi runtime
+### Exercise 6 — Analyze a Runtime Failure
 
-Tạo một thin JAR thiếu dependency runtime, chạy và ghi lại lỗi. Sau đó bổ sung dependency bằng classpath hoặc tạo distribution có thư mục `lib`. Giải thích vì sao compile vẫn thành công ở cả hai trường hợp.
+Create a thin JAR missing runtime dependencies, run it, and record the error. Then supply dependencies via the classpath or create a distribution with a `lib` directory. Explain why compilation succeeded in both cases.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Đầu ra biên dịch gồm những loại file nào?
-2. Vì sao thư mục `target/classes` hoặc `build/classes/java/main` chưa nhất thiết là artifact phân phối?
-3. Artifact phân phối cần mô tả những thông tin gì cho người tiêu thụ?
-4. JAR thông thường có tự động chứa dependency runtime không?
-5. Manifest `Main-Class` giải quyết vấn đề gì và không giải quyết vấn đề gì?
-6. Thin JAR khác fat/uber JAR như thế nào?
-7. WAR tổ chức application classes, resources và dependency ở những thư mục nào?
-8. Khi nào nên tạo ZIP/TAR distribution thay vì chỉ gửi JAR?
-9. Maven `compile`, `package`, `verify`, `install` và `deploy` khác nhau ở kết quả nào?
-10. Gradle `compileJava`, `classes`, `jar`, `assemble` và `build` phục vụ mục đích gì?
-11. Application Plugin của Gradle tạo những loại distribution nào?
-12. Vì sao dependency do servlet container cung cấp thường không được đóng gói vào WAR?
-13. Làm thế nào kiểm tra nội dung JAR/WAR và manifest?
-14. Vì sao nên build một lần rồi promote cùng artifact qua các môi trường?
-15. Checksum giúp kiểm tra điều gì và không chứng minh điều gì?
+1. What types of files make up compilation outputs?
+2. Why isn't `target/classes` or `build/classes/java/main` necessarily a distribution artifact yet?
+3. What information must a distribution artifact describe for its consumer?
+4. Does a standard JAR automatically contain runtime dependencies?
+5. What problem does manifest `Main-Class` solve, and what does it not solve?
+6. How does a thin JAR differ from a fat/uber JAR?
+7. Which directories does a WAR use to organize application classes, resources, and dependencies?
+8. When should you build a ZIP/TAR distribution instead of sending only a JAR?
+9. How do Maven `compile`, `package`, `verify`, `install`, and `deploy` differ in their results?
+10. What purposes do Gradle `compileJava`, `classes`, `jar`, `assemble`, and `build` serve?
+11. What kinds of distributions does Gradle's Application Plugin produce?
+12. Why are servlet container-provided dependencies usually excluded from a WAR?
+13. How do you inspect the contents of a JAR/WAR and its manifest?
+14. Why should you build once and promote the same artifact across environments?
+15. What does a checksum verify, and what does it not prove?
 
-Khi phân biệt được đầu ra biên dịch với artifact phân phối, bạn sẽ biết lúc nào cần thư mục class output, lúc nào cần JAR/WAR và lúc nào cần một gói đầy đủ gồm dependency, script, cấu hình và tài liệu. Đây là nền tảng để đóng gói sản phẩm Java đúng với môi trường tiêu thụ, kiểm tra artifact độc lập với IDE và chuyển cùng một sản phẩm đã kiểm thử qua các bước phát hành, triển khai.
+When you distinguish compilation outputs from distribution artifacts, you will know when you need a class output directory, when you need a JAR/WAR, and when you need a complete bundle containing dependencies, scripts, configuration, and documentation. This is the foundation for packaging Java products appropriately for the target environment, verifying artifacts independently of an IDE, and passing the exact tested product through release and deployment steps.

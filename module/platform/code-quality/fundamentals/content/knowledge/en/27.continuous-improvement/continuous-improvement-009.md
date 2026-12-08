@@ -1,287 +1,287 @@
-# Mở rộng cách làm đã có hiệu quả
+# Scaling Practices That Have Proven Effective
 
-Một nhóm phát hiện rằng mỗi lần thêm quy tắc nghiệp vụ mới, họ thường quên cập nhật một trong các luồng xử lý. Sau vài lần phát sinh lỗi, nhóm thống nhất một cách làm: xác định nơi sở hữu quy tắc, viết test cho các trường hợp biên và kiểm tra những điểm gọi cùng sử dụng quy tắc đó trong code review. Trong vài sprint, số lỗi do các luồng áp dụng chính sách không nhất quán giảm rõ rệt.
+One team discovers that whenever a new business rule is added, they often forget to update one of the processing flows. After several bugs, the team agrees on a practice: identify the rule owner, write boundary-case tests, and check all call sites sharing that rule during code reviews. Within a few sprints, bugs caused by inconsistent policy application drop sharply.
 
-Nhóm khác nghe thấy kết quả này và muốn áp dụng ngay. Họ sao chép nguyên checklist, yêu cầu mọi pull request phải có cùng số lượng test và cùng mẫu tài liệu. Nhưng nhóm thứ hai làm một dịch vụ xử lý batch, không có luồng HTTP hay nhiều use case tương tự. Checklist mới khiến review dài hơn mà không phát hiện thêm rủi ro đáng kể.
+Another team hears about this result and wants to adopt it right away. They copy the checklist verbatim, demanding every pull request contain the exact same test count and documentation template. Yet the second team builds a batch-processing service without HTTP flows or comparable use cases. The new checklist lengthens reviews without catching significant additional risk.
 
-Đây là khác biệt giữa **mở rộng một cách làm có hiệu quả** và **sao chép hình thức của nó**. Trong chương **Cải thiện liên tục** của module **CODE_QUALITY_FUNDAMENTALS**, bài học này tập trung vào cách nhân rộng một thực hành đã chứng minh giá trị mà vẫn giữ được nguyên nhân tạo ra kết quả, điều chỉnh theo bối cảnh và theo dõi tác động sau khi mở rộng.
+That is the difference between **scaling an effective practice** and **copying its outward ceremony**. In the **Continuous Improvement** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, this lesson focuses on propagating a proven practice while preserving the mechanism that creates results, adapting to context, and monitoring impact after scaling.
 
-Mục tiêu của cải thiện liên tục là giúp mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Khi một cách làm có ích ở một nhóm, việc mở rộng cần dựa trên bằng chứng, khả năng áp dụng và trách nhiệm duy trì, không chỉ dựa trên sự hào hứng ban đầu.
+Continuous improvement aims to keep source code **reliable, understandable, and easy to change**. When a practice helps one team, scaling must rest on evidence, applicability, and sustainable ownership—not initial enthusiasm alone.
 
-## 1. Mở rộng cách làm có hiệu quả nghĩa là gì?
+## 1. What Does Scaling an Effective Practice Mean?
 
-Một cách làm (practice) là tập hợp hành động, quyết định và công cụ giúp nhóm đạt một kết quả nhất định. Ví dụ:
+A practice is a set of actions, decisions, and tools helping a team achieve a defined result. Examples:
 
-- Viết kiểm thử cho bất biến dữ liệu trước khi thay đổi luồng ghi.
-- Dùng cùng một nguồn chính sách thay vì sao chép điều kiện nghiệp vụ.
-- Phân loại lỗi quality gate thành lỗi kiểm tra và lỗi công cụ không chạy được.
-- Thực hiện refactor theo bước nhỏ, có kiểm chứng hành vi.
-- Dùng checklist review theo rủi ro đối với dữ liệu, trạng thái, đồng thời và tài nguyên.
-- Ghi lại quyết định kiến trúc và điều kiện xem xét lại.
+- Writing tests for data invariants before modifying write flows.
+- Using one shared policy source instead of duplicating business conditions.
+- Classifying quality-gate failures into check failures vs. tool-execution failures.
+- Performing refactors in small, behavior-verified steps.
+- Using risk-based review checklists for data, state, concurrency, and resources.
+- Documenting architectural decisions and review triggers.
 
-**Mở rộng** có nghĩa là đưa cách làm đã chứng minh hiệu quả tới phạm vi lớn hơn: nhiều người hơn, nhiều nhóm hơn, nhiều module hơn, khối lượng thay đổi lớn hơn hoặc mức độ rủi ro cao hơn.
+**Scaling** means bringing a proven practice to a broader scope: more people, more teams, more modules, higher change volume, or higher risk tiers.
 
-Mở rộng không nhất thiết là yêu cầu mọi nhóm làm giống hệt nhau. Cần xác định phần nào tạo ra kết quả và phần nào phải thay đổi theo kiến trúc, quy mô, kỹ năng và ràng buộc của từng nhóm.
+Scaling does not require every team to act identically. Identify what drives the outcome and what must adapt to each team's architecture, size, skills, and constraints.
 
-### 1.1. Bốn kiểu mở rộng thường gặp
+### 1.1. Four Common Scaling Dimensions
 
-| Kiểu mở rộng | Thay đổi về phạm vi | Ví dụ |
+| Scaling dimension | Scope change | Example |
 | --- | --- | --- |
-| **Theo chiều rộng** | Thêm nhóm hoặc module áp dụng | Một nhóm áp dụng kiểm thử bất biến, sau đó hai nhóm khác thử |
-| **Theo chiều sâu** | Bảo vệ thêm nhiều đường đi hoặc loại rủi ro | Từ unit test cho domain sang integration test cho DB transaction |
-| **Theo quy mô** | Xử lý tải, dữ liệu hoặc tần suất lớn hơn | Chạy kiểm tra trên nhiều module hoặc nhiều dependency hơn |
-| **Theo mức độ tự động hóa** | Chuyển thao tác thủ công lặp lại thành công cụ hỗ trợ | Từ checklist review sang template PR và CI checks phù hợp |
+| **Horizontal (breadth)** | Add adopting teams or modules | One team applies invariant testing, then two others pilot it |
+| **Vertical (depth)** | Protect more paths or risk classes | From domain unit tests to DB-transaction integration tests |
+| **Scale (volume)** | Handle larger load, data, or frequency | Run checks across more modules or dependencies |
+| **Automation** | Turn repeated manual steps into supporting tools | From review checklist to PR templates and matching CI checks |
 
-Một cách làm có thể mở rộng theo một chiều nhưng chưa phù hợp theo chiều khác. Ví dụ, checklist review dễ chia sẻ cho nhiều nhóm, nhưng không có nghĩa một test concurrency chạy trong mọi pull request đều hợp lý về thời gian và tài nguyên.
+A practice may scale cleanly on one dimension yet fit poorly on another. For instance, sharing a review checklist across teams is easy, whereas running heavy concurrency tests on every pull request may not make sense for runtime and cost.
 
-### 1.2. Mở rộng kết quả, không nhân bản nghi thức
+### 1.2. Scale Outcomes, Do Not Clone Ceremony
 
-Hãy phân biệt ba thứ:
+Distinguish three things:
 
-- **Nguyên tắc:** điều cần bảo vệ, ví dụ mọi thao tác ghi phải giữ bất biến sức chứa.
-- **Cơ chế:** cách nguyên tắc được bảo vệ, ví dụ transaction, unique constraint và kiểm thử cạnh tranh.
-- **Nghi thức:** hình thức thực hiện, ví dụ một biểu mẫu có 12 ô hoặc một buổi họp review.
+- **Principle:** what must be protected—e.g., all writes preserve capacity invariants.
+- **Mechanism:** how the principle is protected—e.g., transactions, unique constraints, and contention tests.
+- **Ceremony:** outward form—e.g., a 12-box form or a review meeting.
 
-Nguyên tắc và cơ chế thường có khả năng tái sử dụng cao. Nghi thức cần được xem xét theo bối cảnh. Nếu chỉ sao chép biểu mẫu mà không mang theo cơ chế bảo vệ, nhóm có thể hoàn thành đủ ô nhưng vẫn không giữ được chất lượng.
+Principles and mechanisms are usually highly reusable. Ceremony must fit context. Copying the form without the underlying protective mechanism lets teams check every box while still failing to preserve quality.
 
-## 2. Chứng minh cách làm thực sự hiệu quả trước khi nhân rộng
+## 2. Prove the Practice Actually Works Before Scaling
 
-Một kết quả tốt trong một sprint chưa đủ để kết luận cách làm phù hợp với toàn tổ chức. Có thể kết quả đến từ thay đổi nhỏ, nhóm có kinh nghiệm đặc biệt, tải thấp hoặc một sự kiện ngẫu nhiên.
+Good results in one sprint do not prove an approach fits the whole organization. Gains might come from small changes, an unusually experienced team, low traffic, or luck.
 
-Trước khi mở rộng, cần trả lời:
+Before scaling, answer:
 
-1. Vấn đề ban đầu là gì và ảnh hưởng tới ai?
-2. Cách làm đã thay đổi điều gì trong quy trình hoặc hệ thống?
-3. Kết quả nào đã cải thiện?
-4. So sánh với mốc nào và trong khoảng thời gian nào?
-5. Có thay đổi nào khác cùng lúc ảnh hưởng kết quả không?
-6. Chi phí, tác dụng phụ hoặc rủi ro mới là gì?
-7. Nhóm khác có điều kiện tương tự không?
+1. What was the original problem and who felt it?
+2. What did the practice change in workflow or system behavior?
+3. Which outcomes improved?
+4. Against what baseline and over what timeframe?
+5. Did concurrent changes influence the result?
+6. What are the costs, side effects, or new risks?
+7. Do other teams share similar conditions?
 
-### 2.1. Đo kết quả, không chỉ đếm hoạt động
+### 2.1. Measure Outcomes, Not Just Activity Counts
 
-Ví dụ nhóm triển khai checklist review mới. Những số liệu sau có ý nghĩa khác nhau:
+Suppose a team adopts a new review checklist. These numbers mean different things:
 
-| Chỉ số | Đo điều gì? | Có chứng minh hiệu quả không? |
+| Metric | What it measures | Proves effectiveness? |
 | --- | --- | --- |
-| Số PR dùng checklist | Mức độ áp dụng | Chưa; chỉ cho biết có sử dụng |
-| Số comment review | Hoạt động review | Chưa; nhiều comment có thể là nhiễu |
-| Số lỗi lọt tới production thuộc phạm vi checklist | Kết quả chất lượng | Có ích nếu phân loại và so sánh nhất quán |
-| Thời gian từ mở PR đến merge | Chi phí vòng phản hồi | Cần xem cùng độ phức tạp và thời gian chờ |
-| Số lỗi hồi quy sau thay đổi | Độ tin cậy của thay đổi | Có ích nếu định nghĩa phạm vi và mức độ |
-| Mức độ hài lòng của người review | Trải nghiệm áp dụng | Bổ sung góc nhìn, không thay thế kết quả kỹ thuật |
+| PRs using checklist | Adoption level | Not yet; shows usage only |
+| Review comment count | Review activity | Not yet; many comments may be noise |
+| Production bugs within checklist scope | Quality outcome | Useful if classified and compared consistently |
+| Time from PR open to merge | Feedback loop cost | Must read alongside complexity and wait time |
+| Post-change regression bugs | Change reliability | Useful if scope and severity are defined |
+| Reviewer satisfaction | Adoption experience | Adds perspective, does not replace technical outcomes |
 
-Không nên kết luận checklist tốt chỉ vì 95% PR đã dùng nó. Tỷ lệ áp dụng cao chứng minh mức độ phổ biến, không chứng minh chất lượng tăng.
+Never conclude a checklist works just because 95% of PRs checked it off. High adoption proves ubiquity, not improved quality.
 
-### 2.2. Thiết lập baseline có ý nghĩa
+### 2.2. Establish a Meaningful Baseline
 
-Baseline là dữ liệu trước khi áp dụng cách làm, dùng để so sánh với giai đoạn sau.
+A baseline captures pre-practice data for post-change comparison.
 
-Một baseline tốt cần:
+A solid baseline should:
 
-- Có cùng định nghĩa chỉ số trước và sau.
-- Bao phủ thời gian đủ đại diện cho nhịp làm việc.
-- Ghi nhận quy mô thay đổi và mức độ phức tạp nếu có thể.
-- Phân biệt lỗi phát hiện trong CI với lỗi phát hiện sau phát hành.
-- Nêu rõ nguồn dữ liệu và phần dữ liệu thiếu.
-- Tránh chọn riêng giai đoạn tệ nhất làm mốc để tạo ra mức cải thiện có vẻ lớn.
+- Use identical metric definitions before and after.
+- Cover a window representative of work cadence.
+- Note change size and complexity where feasible.
+- Separate CI-caught defects from post-release defects.
+- State data sources and missing gaps.
+- Avoid cherry-picking the worst historical period to exaggerate gains.
 
-Ví dụ, số lỗi sau phát hành có thể giảm vì số lần triển khai cũng giảm. Khi đó nên xem tỷ lệ lỗi trên mỗi lần triển khai hoặc trên nhóm thay đổi tương đương, đồng thời xem thời gian phát hành có bị kéo dài quá mức không.
+For example, post-release bugs may drop simply because release frequency dropped. Inspect defect rate per deployment or across comparable change sets, and watch whether release lead time stretched unreasonably.
 
-### 2.3. Dùng nhiều loại bằng chứng
+### 2.3. Use Multiple Types of Evidence
 
-Không phải mọi lợi ích đều có thể đo bằng một con số. Có thể kết hợp:
+Not every gain reduces to one number. Combine:
 
-- **Định lượng:** tỷ lệ lỗi, thời gian xử lý, số lần rollback, chi phí CI.
-- **Định tính:** phản hồi của developer, reviewer, QA và vận hành.
-- **Kỹ thuật:** test report, trace, log, diff, kết quả phân tích và kiến trúc.
-- **Vận hành:** incident, cảnh báo, thời gian phục hồi, tải và tài nguyên.
-- **So sánh:** nhóm thử nghiệm với baseline hoặc nhóm có bối cảnh gần tương đương.
+- **Quantitative:** defect rates, handling times, rollbacks, CI costs.
+- **Qualitative:** feedback from developers, reviewers, QA, and operations.
+- **Technical:** test reports, traces, logs, diffs, analysis and architecture artifacts.
+- **Operational:** incidents, alerts, recovery times, load, and resources.
+- **Comparative:** pilot team vs. baseline or a peer team with close context.
 
-Khi bằng chứng chưa đủ, ghi rõ mức độ tin cậy và điều cần đo tiếp. Không cần biến một quan sát sơ bộ thành kết luận chắc chắn.
+When evidence is thin, state confidence levels and what to measure next. Avoid elevating preliminary observations into ironclad conclusions.
 
-## 3. Tìm cơ chế tạo ra kết quả
+## 3. Identify the Causal Mechanism
 
-Một cách làm có hiệu quả thường có một hoặc nhiều cơ chế cụ thể. Nếu không hiểu cơ chế, nhóm dễ sao chép bước bề mặt nhưng bỏ mất yếu tố quan trọng.
+Effective practices work through specific mechanisms. Without grasping the mechanism, teams copy surface steps and miss what actually mattered.
 
-Ví dụ: nhóm giảm lỗi cập nhật sức chứa nhờ thêm test cho hai request tranh chỗ cuối. Cơ chế tạo ra kết quả không phải “thêm một test có CountDownLatch”. Đó là:
+Example: a team cuts capacity-overrun bugs by adding a test where two requests race for the last seat. The causal mechanism is not "write a test using `CountDownLatch`." It is:
 
-1. Nhóm nhận diện bất biến sức chứa.
-2. Nhóm xác định điểm check-then-act có thể xảy ra đồng thời.
-3. Cơ chế cập nhật nguyên tử được đặt ở nơi sở hữu dữ liệu.
-4. Test tích hợp kiểm tra hành vi tại ranh giới DB.
-5. Review yêu cầu bằng chứng cho đường cạnh tranh và rollback.
+1. The team named the capacity invariant.
+2. The team spotted the concurrent check-then-act race.
+3. Atomic updates moved to the authoritative data owner.
+4. Integration tests exercised real database boundaries.
+5. Reviews required evidence for concurrency and rollback paths.
 
-Nhóm khác có thể dùng một kỹ thuật đồng bộ khác, miễn là bảo vệ được cùng bất biến ở đúng ranh giới.
+Another team can use a different synchronization technique, provided it enforces the same invariant at the right boundary.
 
-### 3.1. Tách phần cốt lõi và phần có thể tùy biến
+### 3.1. Separate Core Requirements from Customizable Details
 
-| Thành phần của practice | Mức độ cần giữ | Ví dụ |
+| Practice component | Preservation level | Example |
 | --- | --- | --- |
-| Mục tiêu chất lượng | Giữ nguyên | Không vượt sức chứa |
-| Bất biến hoặc hợp đồng cần bảo vệ | Giữ nguyên nếu cùng nghiệp vụ | Một suất chỉ được cấp cho một đăng ký hợp lệ |
-| Bằng chứng tối thiểu | Giữ nguyên ý nghĩa | Kiểm tra hành vi khi hai yêu cầu cạnh tranh |
-| Công cụ cụ thể | Có thể thay | JUnit, test framework khác hoặc test harness |
-| Cách tổ chức review | Có thể thay | Checklist, pairing hoặc review theo rủi ro |
-| Ngưỡng thời gian/chi phí | Cần hiệu chỉnh | Thời gian CI tùy kích thước dự án |
-| Người chịu trách nhiệm | Cần xác định tại từng nhóm | Owner của domain hoặc service |
-| Ngoại lệ | Có thể khác theo policy | Module batch không có luồng request đồng thời |
+| Quality goal | Keep fixed | Never exceed capacity |
+| Invariant or contract protected | Keep fixed if business matches | One slot granted to at most one valid enrollment |
+| Minimum evidence | Keep intent fixed | Verify behavior under two competing requests |
+| Specific tooling | Flexible | JUnit, another test framework, or custom harness |
+| Review organization | Flexible | Checklist, pairing, or risk-focused review |
+| Time/cost thresholds | Calibrate locally | CI budget scaled by project size |
+| Accountable owner | Assign locally per team | Domain or service owner |
+| Exceptions | Vary per policy | Batch module with no concurrent request paths |
 
-Một nguyên tắc tốt để nhân rộng là **giữ kết quả và cơ chế bảo vệ, cho phép thay đổi cách triển khai khi bối cảnh khác**.
+A sound scaling rule is **keep outcomes and protective mechanisms fixed, while allowing implementation details to adapt to context**.
 
-### 3.2. Kiểm tra điều kiện áp dụng
+### 3.2. Check Applicability Conditions
 
-Trước khi chuyển practice sang nhóm khác, hãy xem:
+Before transferring a practice to another team, check:
 
-- Nhóm đó có cùng loại rủi ro không?
-- Dữ liệu và trạng thái có cùng ranh giới sở hữu không?
-- Hệ thống có nhiều writer hoặc nhiều instance không?
-- Toolchain và môi trường test có hỗ trợ cách làm không?
-- Chi phí áp dụng có tương xứng với hậu quả nếu xảy ra lỗi?
-- Nhóm có người hiểu và duy trì practice không?
-- Có cách thử nghiệm nhỏ và quay lại nếu không hiệu quả không?
+- Does that team face the same risk category?
+- Do data and state share similar ownership boundaries?
+- Does the system have multiple writers or multiple instances?
+- Do local toolchains and test environments support the approach?
+- Do adoption costs match failure consequences?
+- Does the team have people able to understand and sustain it?
+- Can they pilot small and revert if ineffective?
 
-Nếu câu trả lời khác nhau, có thể cần một biến thể thay vì áp dụng nguyên bản.
+If answers differ, adapt a variant instead of forcing verbatim adoption.
 
-## 4. Chọn practice phù hợp để mở rộng
+## 4. Choose Practices Worth Scaling
 
-Không phải mọi thành công cục bộ đều đáng nhân rộng. Một thực hành có thể hữu ích nhưng chi phí duy trì cao, phụ thuộc một cá nhân hoặc chỉ giải quyết một tình huống hiếm.
+Not every local win deserves organization-wide scaling. A practice might help yet cost too much to maintain, hinge on one specialist, or solve a rare edge case.
 
-Có thể đánh giá qua ma trận:
+Evaluate using a matrix:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 | --- | --- |
-| **Tác động** | Nó giảm rủi ro hoặc chi phí nào? |
-| **Tính lặp lại** | Kết quả có xuất hiện qua nhiều lần áp dụng không? |
-| **Khả năng chuyển giao** | Nhóm khác có thể hiểu và thực hiện không? |
-| **Tính phù hợp** | Có nhóm nào thực sự gặp vấn đề tương tự không? |
-| **Chi phí** | Cần thêm bao nhiêu thời gian, tool và năng lực? |
-| **Khả năng duy trì** | Ai cập nhật tài liệu, template, rule và công cụ? |
-| **Khả năng kiểm chứng** | Có thể theo dõi adoption và outcome không? |
-| **Khả năng đảo ngược** | Có thể thu hẹp hoặc dừng nếu tác dụng phụ lớn không? |
+| **Impact** | Which risk or cost does it cut? |
+| **Repeatability** | Did gains hold across repeated uses? |
+| **Transferability** | Can other teams understand and run it? |
+| **Relevance** | Do other teams actually face this problem? |
+| **Cost** | How much time, tooling, and capacity does it add? |
+| **Maintainability** | Who keeps docs, templates, rules, and tools current? |
+| **Verifiability** | Can both adoption and outcomes be tracked? |
+| **Reversibility** | Can we narrow or pause it if side effects spike? |
 
-### 4.1. Khi nào chưa nên mở rộng?
+### 4.1. When Is It Too Early to Scale?
 
-Nên tiếp tục thử nghiệm hoặc tìm hiểu thêm nếu:
+Keep piloting or investigating if:
 
-- Kết quả mới xuất hiện một lần và chưa lặp lại.
-- Không có baseline hoặc không biết nguyên nhân cải thiện.
-- Practice phụ thuộc một chuyên gia duy nhất.
-- Chi phí áp dụng ở nhóm đầu đã vượt lợi ích.
-- Nhóm khác không gặp vấn đề mà practice giải quyết.
-- Chưa có cách xử lý khi practice làm chậm quy trình.
-- Chưa xác định người duy trì sau khi người khởi xướng rời nhóm.
+- Gains appeared only once and have not repeated.
+- Baseline is missing or causal mechanisms remain unclear.
+- The practice depends on a single expert.
+- Adoption costs already outweighed benefits in the first team.
+- Other teams do not encounter the target problem.
+- There is no plan if the practice slows down delivery.
+- Nobody is assigned to maintain it once the initiator moves on.
 
-Không mở rộng ngay không có nghĩa practice thất bại. Có thể nó chỉ phù hợp với một loại hệ thống hoặc cần được đơn giản hóa trước.
+Pausing expansion does not mean failure. It may simply fit one architecture or need simplification first.
 
-## 5. Mở rộng theo từng giai đoạn
+## 5. Scale in Stages
 
-Một lộ trình phổ biến là đi từ thử nghiệm nhỏ đến áp dụng có hỗ trợ, rồi mới đưa vào chuẩn chung.
+A common path runs from small trial to supported adoption, then into shared standards.
 
 ```mermaid
 flowchart TD
-    A["Nhận diện vấn đề và practice hiện có"] --> B["Thu thập baseline và bằng chứng"]
-    B --> C{"Kết quả có lặp lại và đáng tin?"}
-    C -- "Chưa" --> D["Tiếp tục đo hoặc điều chỉnh pilot"]
+    A["Identify problem and existing practice"] --> B["Collect baseline and evidence"]
+    B --> C{"Results repeatable and credible?"}
+    C -- "Not yet" --> D["Measure more or tune pilot"]
     D --> B
-    C -- "Có" --> E["Mô tả cơ chế và điều kiện áp dụng"]
-    E --> F["Thử ở một nhóm có bối cảnh khác"]
-    F --> G{"Outcome tốt, chi phí chấp nhận được?"}
-    G -- "Không" --> H["Điều chỉnh, giới hạn phạm vi hoặc dừng"]
-    G -- "Có" --> I["Tạo hướng dẫn, template và hỗ trợ"]
-    I --> J["Mở rộng theo nhóm/module"]
-    J --> K["Theo dõi adoption, outcome và tác dụng phụ"]
-    K --> L["Cập nhật hoặc loại bỏ practice khi cần"]
+    C -- "Yes" --> E["Document mechanism and applicability"]
+    E --> F["Pilot in a team with different context"]
+    F --> G{"Good outcomes, acceptable cost?"}
+    G -- "No" --> H["Adjust, narrow scope, or stop"]
+    G -- "Yes" --> I["Build guides, templates, and support"]
+    I --> J["Expand across teams/modules"]
+    J --> K["Track adoption, outcomes, and side effects"]
+    K --> L["Update or retire practice as needed"]
 ```
 
-### 5.1. Giai đoạn 1 — Thử nghiệm trong phạm vi nhỏ
+### 5.1. Stage 1 — Trial in a Small Scope
 
-Chọn một vấn đề cụ thể, một nhóm có quyền sở hữu rõ và thời gian thử nghiệm xác định.
+Pick one concrete problem, a team with clear ownership, and a fixed trial window.
 
-Cần ghi:
+Document:
 
-- Vấn đề và tác động hiện tại.
-- Practice sẽ được thử.
-- Giả thuyết về cơ chế tạo ra cải thiện.
-- Baseline và chỉ số theo dõi.
-- Rủi ro có thể phát sinh.
-- Điều kiện dừng hoặc quay lại cách cũ.
-- Người quyết định kết quả pilot.
+- Current problem and impact.
+- Practice to test.
+- Hypothesis on the causal mechanism.
+- Baseline and metrics to watch.
+- Potential risks.
+- Stop or revert conditions.
+- Decision maker for pilot outcomes.
 
-Pilot không phải dự án triển khai đầy đủ. Mục tiêu là học nhanh với chi phí và phạm vi có giới hạn.
+A pilot is not a full rollout project. Aim to learn fast with bounded cost and scope.
 
-### 5.2. Giai đoạn 2 — Thử ở bối cảnh khác
+### 5.2. Stage 2 — Test in a Different Context
 
-Một practice chỉ được kiểm chứng ở nhóm đầu có thể phù hợp với đặc điểm riêng của nhóm đó. Hãy chọn nhóm thứ hai có một số điểm khác biệt quan trọng: ngôn ngữ, kiến trúc, quy mô, mức tự động hóa hoặc loại dữ liệu.
+A practice proven in the first team may fit quirks unique to that team. Pick a second team differing meaningfully in language, architecture, scale, automation maturity, or data shape.
 
-Quan sát:
+Observe:
 
-- Thành phần nào dễ hiểu và tái sử dụng?
-- Bước nào gây khó khăn?
-- Có giả định nào chỉ đúng với nhóm đầu?
-- Kết quả có giữ được không?
-- Có chi phí mới xuất hiện không?
+- Which parts transfer cleanly and feel clear?
+- Which steps create friction?
+- Which assumptions held only for the first team?
+- Do outcomes hold up?
+- Do new costs emerge?
 
-Nếu phải thay đổi practice, ghi rõ **điều chỉnh nào là cần thiết và vì sao**. Đây là dữ liệu để tạo phiên bản phù hợp hơn.
+When adapting the practice, note **which adjustments were essential and why**. That data shapes a sturdier shared version.
 
-### 5.3. Giai đoạn 3 — Chuẩn hóa phần tối thiểu
+### 5.3. Stage 3 — Standardize the Minimum Core
 
-Khi có bằng chứng ở nhiều bối cảnh, hãy tạo tài liệu đủ để người khác tự áp dụng:
+Once evidence holds across contexts, document enough for others to self-serve:
 
-- Mục tiêu và vấn đề practice giải quyết.
-- Phạm vi và điều kiện áp dụng.
-- Các bước tối thiểu.
-- Bằng chứng cần tạo.
-- Vai trò và người hỗ trợ.
-- Ví dụ thành công và ví dụ không phù hợp.
-- Cách xử lý ngoại lệ.
-- Cách phản hồi và đề xuất thay đổi.
+- Goal and problem addressed.
+- Applicability scope and preconditions.
+- Minimum required steps.
+- Evidence required.
+- Roles and support contacts.
+- Good examples and poor-fit counterexamples.
+- Exception-handling process.
+- Feedback and change-proposal channel.
 
-Chuẩn hóa không có nghĩa mọi nhóm phải sử dụng cùng một công cụ. Chuẩn hóa **điều cần đạt và bằng chứng**, còn cách thực hiện có thể thay đổi khi hợp lý.
+Standardizing does not force identical tools on every team. Standardize **required outcomes and evidence**, letting execution vary where reasonable.
 
-### 5.4. Giai đoạn 4 — Mở rộng theo mức độ sẵn sàng
+### 5.4. Stage 4 — Expand by Readiness
 
-Có thể ưu tiên nhóm có rủi ro tương tự và đủ năng lực tiếp nhận. Không cần bật bắt buộc cho toàn bộ repository trong một lần.
+Prioritize teams with similar risks and capacity to absorb change. Avoid enabling mandatory rules repository-wide in one shot.
 
-Một rollout có thể chia thành:
+A rollout might step through:
 
-1. Nhóm tiên phong tự nguyện.
-2. Nhóm có hệ thống tương tự.
-3. Module có rủi ro cao hoặc nhiều writer.
-4. Phạm vi còn lại khi công cụ và hướng dẫn đã ổn định.
+1. Volunteer pioneer teams.
+2. Teams with matching architectures.
+3. High-risk or multi-writer modules.
+4. Remaining scopes once tooling and docs stabilize.
 
-Trong mỗi giai đoạn, kiểm tra outcome và chi phí trước khi chuyển tiếp.
+At every stage, check outcomes and costs before advancing.
 
-### 5.5. Giai đoạn 5 — Theo dõi và cải tiến sau mở rộng
+### 5.5. Stage 5 — Monitor and Evolve Post-Scaling
 
-Sau khi practice trở thành một phần của quy trình, tiếp tục theo dõi:
+Once established in workflows, keep monitoring:
 
-- Tỷ lệ áp dụng thực chất.
-- Kết quả chất lượng.
-- Thời gian và chi phí.
-- Số ngoại lệ.
-- Tác dụng phụ hoặc hành vi lách quy tắc.
-- Mức độ cập nhật của tài liệu và tool.
-- Phản hồi từ nhóm mới.
+- Substantive adoption rate.
+- Quality outcomes.
+- Time and resource costs.
+- Exception volume.
+- Side effects or rule-workarounds.
+- Freshness of docs and tooling.
+- Feedback from newly onboarded teams.
 
-Một practice từng hiệu quả có thể mất hiệu quả khi hệ thống hoặc tổ chức thay đổi. Cần có cơ chế xem xét lại, không coi việc chuẩn hóa là kết thúc cải thiện.
+A once-helpful practice can turn stale as systems or org structures shift. Build in periodic reviews rather than treating standardization as the finish line.
 
-## 6. Ví dụ xuyên suốt: nhân rộng kiểm tra bất biến đăng ký khóa học
+## 6. End-to-End Example: Scaling Course-Registration Invariant Checks
 
-Một nhóm quản lý khóa học gặp lỗi vượt sức chứa. Ban đầu, nhóm chỉ kiểm tra số chỗ còn lại trong bộ nhớ trước khi ghi đăng ký. Khi hai request đến đồng thời, cả hai cùng đọc thấy một chỗ và đều ghi thành công.
+A course-management team suffers capacity-overrun bugs. Originally, code checked remaining seats in memory before saving registrations. When two requests arrive simultaneously, both read one remaining slot and both write successfully.
 
-Nhóm thay đổi cách làm:
+The team changes its approach:
 
-- Xác định bất biến: số enrollment đang hoạt động không vượt sức chứa.
-- Xác định owner của sức chứa và vòng đời enrollment.
-- Bảo vệ thao tác giữ chỗ và tạo enrollment tại database trong cùng transaction.
-- Dùng unique constraint để ngăn đăng ký hoạt động trùng theo cặp lớp-học viên.
-- Thêm integration test cho hai request tranh suất cuối.
-- Theo dõi lỗi vượt sức chứa và lỗi constraint sau phát hành.
+- Name the invariant: active enrollments never exceed capacity.
+- Name owners of capacity and enrollment lifecycle.
+- Guard seat reservation and enrollment creation together inside one database transaction.
+- Add a unique constraint blocking duplicate active enrollments per class-student pair.
+- Add integration tests racing two requests for the final seat.
+- Monitor capacity breaches and constraint violations post-release.
 
-Sau một giai đoạn, nhóm ghi nhận số lỗi vượt sức chứa giảm. Nhóm muốn mở rộng practice này sang các dịch vụ khác có dữ liệu cạnh tranh.
+Over time, capacity-overrun bugs fall. The team wants to scale this practice to other services handling contended data.
 
-### 6.1. Gói practice được chia sẻ
+### 6.1. Shared Practice Package
 
 ```yaml
 practice:
@@ -305,11 +305,11 @@ practice:
     - Operational metric for invariant violations
 ```
 
-Đây là **mẫu mô tả practice**, không phải cấu hình tự động của một công cụ. Nhóm có thể đổi tên file, test framework hoặc database, nhưng cần giữ các ý nghĩa: bất biến, owner, ranh giới trạng thái chuẩn, cập nhật nguyên tử, bằng chứng và quan sát sau triển khai.
+This is a **practice template**, not an automated tool config. Teams can swap filenames, test frameworks, or databases, provided they preserve core concepts: invariant, owner, authoritative boundary, atomic transition, evidence, and post-deploy monitoring.
 
-### 6.2. Một ví dụ về kiểm tra cập nhật nguyên tử
+### 6.2. Example Atomic Update Check
 
-Đoạn SQL khái niệm, giả định bảng course có bộ đếm enrolled_count và bảng enrollment có các cột tương ứng:
+Conceptual SQL assuming table `course` has `enrolled_count` and table `enrollment` has matching columns:
 
 ```sql
 BEGIN;
@@ -319,7 +319,7 @@ SET enrolled_count = enrolled_count + 1
 WHERE course_id = :courseId
   AND enrolled_count < capacity;
 
--- Chỉ tiếp tục khi đúng một hàng được cập nhật.
+-- Proceed only when exactly one row was updated.
 INSERT INTO enrollment (
     enrollment_id, course_id, student_id, status
 ) VALUES (
@@ -329,386 +329,386 @@ INSERT INTO enrollment (
 COMMIT;
 ```
 
-Trong triển khai thật, cần kiểm tra số hàng cập nhật, rollback nếu insert thất bại và bảo vệ cặp lớp-học viên bằng constraint phù hợp. Cú pháp và isolation phụ thuộc DBMS. Practice không quy định mọi nhóm phải dùng đúng đoạn SQL này; nó yêu cầu **bằng chứng rằng cập nhật sức chứa và tạo enrollment được bảo vệ như một chuyển đổi nhất quán**.
+Production code must check updated row counts, roll back if insert fails, and guard class-student uniqueness via appropriate constraints. Syntax and isolation depend on the DBMS. The practice never dictates this exact SQL; it requires **evidence that capacity update and enrollment creation execute as one consistent transition**.
 
-### 6.3. Áp dụng cho dịch vụ khác
+### 6.3. Adapting to Other Services
 
-Một dịch vụ xử lý đặt lịch có thể có bất biến “một phòng không có hai lịch đặt trùng thời gian”. Cơ chế cụ thể có thể là exclusion constraint, khóa theo tài nguyên hoặc transaction phù hợp. Một hệ thống xử lý thanh toán có bất biến “một yêu cầu logic không thu tiền hai lần”, cần idempotency và đối soát.
+A room-booking service holds the invariant "no two overlapping bookings per room." Mechanisms might use exclusion constraints, resource-level locks, or proper transactions. A payment service holds "one logical request never charges twice," requiring idempotency and reconciliation.
 
-Các nhóm không nên sao chép nguyên bảng course hay tên enrolled_count. Họ cần thực hiện cùng phương pháp:
+Teams should not copy `course` tables or `enrolled_count` fields. They follow the same method:
 
-1. Xác định bất biến nghiệp vụ của mình.
-2. Xác định owner và nguồn chuẩn.
-3. Tìm mọi đường cập nhật cạnh tranh.
-4. Bảo vệ chuyển đổi ở ranh giới dữ liệu.
-5. Kiểm thử bằng adapter hoặc database thật khi cần.
-6. Theo dõi vi phạm và retry sau triển khai.
+1. Identify their domain invariant.
+2. Identify owner and source of truth.
+3. Map all concurrent write paths.
+4. Guard transitions at the persistence boundary.
+5. Test against real adapters or databases where required.
+6. Monitor violations and retries after deployment.
 
-### 6.4. Đo kết quả khi mở rộng
+### 6.4. Measuring Scaling Outcomes
 
-Một bộ chỉ số minh họa:
+Illustrative metrics:
 
-| Chỉ số | Trước pilot | Sau pilot | Cách diễn giải |
+| Metric | Pre-pilot | Post-pilot | Interpretation |
 | --- | ---: | ---: | --- |
-| Sự cố vượt sức chứa trong 30 ngày | 4 | 0 | Tín hiệu outcome tích cực, cần theo dõi thêm |
-| Integration test cho tranh chấp | 0 | 3 | Bằng chứng được bổ sung |
-| Thời gian CI trung vị của module | 6 phút | 7 phút | Chi phí tăng 1 phút cần cân nhắc |
-| Lỗi constraint khi đăng ký | Không đo riêng | 12 lần bị từ chối | Có thể là duplicate/race được ngăn; cần phân loại |
-| PR có review bất biến | 20% | 90% | Adoption tăng, chưa tự chứng minh outcome |
+| Capacity overrun incidents in 30 days | 4 | 0 | Positive outcome signal; keep monitoring |
+| Contention integration tests | 0 | 3 | Verification evidence added |
+| Median module CI duration | 6 minutes | 7 minutes | 1-minute cost increase to weigh |
+| Constraint errors during registration | Untracked separately | 12 rejected | Likely blocked duplicates/races; classify cases |
+| PRs with invariant review | 20% | 90% | Adoption rose; does not prove outcomes alone |
 
-Số liệu là **giả định minh họa**. Đặc biệt, số lỗi constraint tăng không nhất thiết là chất lượng xấu đi: trước đây hệ thống có thể chấp nhận dữ liệu trùng, nay constraint từ chối. Cần phân biệt thao tác hợp lệ bị từ chối nhầm với request trùng được ngăn đúng.
+Numbers are **illustrative hypotheticals**. Notably, rising constraint rejections need not mean worsening quality: previously the system may have silently accepted duplicates that constraints now block. Separate wrongly rejected valid actions from properly blocked duplicate requests.
 
-## 7. Tạo gói chuyển giao để nhóm khác có thể tự áp dụng
+## 7. Building Transferable Enablement Packages
 
-Một practice chỉ nằm trong đầu người khởi xướng sẽ khó mở rộng. Cần biến tri thức thành tài liệu và ví dụ có thể chuyển giao.
+A practice trapped in its creator's head cannot scale. Turn knowledge into transferable docs and examples.
 
-Một practice card ngắn có thể gồm:
+A concise practice card might cover:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Tên | Tên ngắn, dễ tìm |
-| Vấn đề | Tình huống practice giải quyết |
-| Kết quả mong đợi | Thay đổi chất lượng cần đạt |
-| Khi áp dụng | Điều kiện và dấu hiệu nhận biết |
-| Khi không áp dụng | Phạm vi loại trừ và lý do |
-| Các bước cốt lõi | Hành động tối thiểu theo thứ tự |
-| Bằng chứng | Test, report, metric hoặc review |
-| Chi phí | Thời gian, tài nguyên, kỹ năng cần có |
-| Owner | Người duy trì nội dung và công cụ |
-| Hỗ trợ | Kênh hỏi đáp, ví dụ và người hướng dẫn |
-| Phiên bản | Ngày cập nhật và thay đổi chính |
-| Xem xét lại | Ngày hoặc tín hiệu cần đánh giá practice |
+| Name | Short, searchable title |
+| Problem | Situation the practice addresses |
+| Expected outcome | Quality change sought |
+| When to apply | Applicability conditions and signals |
+| When not to apply | Exclusions and reasons |
+| Core steps | Minimal ordered actions |
+| Evidence | Tests, reports, metrics, or reviews |
+| Cost | Time, resources, skills needed |
+| Owner | Maintainer of guidance and tools |
+| Support | Q&A channels, examples, coaches |
+| Version | Last updated date and key changes |
+| Review date | Date or trigger to re-evaluate practice |
 
-### 7.1. Tài liệu nên trả lời câu hỏi thực tế
+### 7.1. Documentation Should Answer Practical Questions
 
-Người áp dụng mới thường cần biết:
+New adopters typically ask:
 
-- Tôi có đang gặp đúng vấn đề không?
-- Tôi bắt đầu từ file, test hoặc công cụ nào?
-- Ví dụ tối thiểu trông ra sao?
-- Làm thế nào để biết mình đã làm đúng?
-- Nếu hệ thống của tôi khác ví dụ thì điều gì cần giữ?
-- Khi nào nên xin tư vấn hoặc không áp dụng?
-- Tôi báo lỗi hoặc đề xuất thay đổi practice ở đâu?
+- Do I actually have the problem this addresses?
+- Which file, test, or tool do I touch first?
+- What does a minimal example look like?
+- How do I verify I did it right?
+- If my system differs from the example, what stays fixed?
+- When should I ask for advice or skip applying it?
+- Where do I report bugs or suggest changes to the practice?
 
-Một trang chỉ liệt kê các bước mà không có ví dụ, điều kiện và cách kiểm chứng sẽ khiến người mới phải hỏi lại người khởi xướng.
+A page listing steps without examples, boundaries, or verification clues forces newcomers to keep pinging the original author.
 
-### 7.2. Duy trì một nguồn chuẩn
+### 7.2. Maintain a Single Source of Truth
 
-Nếu checklist, template và hướng dẫn được sao chép vào nhiều repository, chúng dễ lệch phiên bản. Nên có một nguồn chuẩn và cơ chế liên kết hoặc phát hành phiên bản.
+Copying checklists, templates, and guides across dozens of repositories leads to version drift. Keep one authoritative source and link or version-publish from it.
 
-Khi thay đổi practice:
+When updating a practice:
 
-- Ghi lý do và tác động.
-- Cho biết phiên bản cũ còn được hỗ trợ không.
-- Nêu thay đổi bắt buộc và thay đổi tùy chọn.
-- Cập nhật ví dụ, test hoặc automation liên quan.
-- Thông báo tới các nhóm đang áp dụng.
-- Định thời điểm ngừng hỗ trợ phiên bản cũ nếu cần.
+- Document rationale and impact.
+- State whether older versions remain supported.
+- Distinguish mandatory changes from optional ones.
+- Update related examples, tests, or automation.
+- Notify adopting teams.
+- Set deprecation dates for legacy versions if needed.
 
-Không cần tạo một nền tảng quản trị phức tạp cho một practice đơn giản. Chọn mức quản lý phù hợp với số nhóm và mức rủi ro.
+Avoid building heavy governance platforms for simple practices. Match overhead to team count and risk level.
 
-## 8. Hỗ trợ nhóm áp dụng: đào tạo, đồng hành và phản hồi
+## 8. Supporting Adopters: Training, Pairing, and Feedback
 
-Gửi tài liệu rồi yêu cầu mọi người làm theo thường không đủ. Nhóm mới có thể không hiểu tại sao practice tồn tại hoặc không biết điều chỉnh cho hệ thống của họ.
+Sending a link and telling teams to comply rarely works. New teams may miss why the practice exists or struggle to adapt it to their stack.
 
-Các hình thức hỗ trợ:
+Enablement options:
 
-- **Buổi walkthrough:** giải thích vấn đề, cơ chế và ví dụ thực tế.
-- **Pairing:** người có kinh nghiệm cùng nhóm mới áp dụng lần đầu.
-- **Office hours:** thời gian cố định để hỏi về trường hợp khó.
-- **Community of practice:** nơi các nhóm chia sẻ biến thể và bài học.
-- **Champion tại nhóm:** người hiểu practice và giúp phản hồi sớm.
-- **Mẫu PR hoặc template:** giảm thao tác lặp lại.
-- **Tài liệu tự học:** hướng dẫn, ví dụ và câu hỏi thường gặp.
+- **Walkthrough sessions:** explain the problem, mechanism, and real examples.
+- **Pairing:** experienced practitioners work alongside new adopters on their first PR.
+- **Office hours:** scheduled slots for tricky edge cases.
+- **Community of practice:** forum where teams share adaptations and lessons.
+- **Local champions:** team members who understand the practice and give early feedback.
+- **PR templates/scaffolds:** cut repetitive boilerplate.
+- **Self-serve guides:** tutorials, examples, and FAQs.
 
-### 8.1. Đừng để practice phụ thuộc một chuyên gia
+### 8.1. Do Not Leave Practices Dependent on One Specialist
 
-Nếu chỉ một người có thể giải thích hoặc sửa công cụ, practice chưa sẵn sàng mở rộng rộng rãi. Cần:
+If only one person can explain or fix the tooling, the practice is not ready for broad scaling. Ensure:
 
-- Có ít nhất một người dự phòng hiểu cách vận hành.
-- Có hướng dẫn khắc phục lỗi phổ biến.
-- Có owner cho template và automation.
-- Có quy trình chuyển giao khi người phụ trách thay đổi vai trò.
-- Có kênh phản hồi không phụ thuộc vào một cá nhân.
+- At least one backup maintainer understands operations.
+- Common troubleshooting guides exist.
+- Templates and automation have clear owners.
+- Handover procedures exist when owners rotate roles.
+- Feedback channels do not bottleneck on one individual.
 
-### 8.2. Tạo phản hồi hai chiều
+### 8.2. Enable Two-Way Feedback
 
-Nhóm áp dụng phải có thể phản hồi rằng practice không phù hợp hoặc tạo ra chi phí ngoài dự kiến. Cần phân biệt:
+Adopting teams must be able to report when a practice misfires or adds unexpected costs. Distinguish:
 
-- **Không hiểu cách làm:** cần tài liệu hoặc đào tạo tốt hơn.
-- **Tool không hoạt động:** cần sửa automation/hạ tầng.
-- **Practice không phù hợp:** cần biến thể hoặc ngoại lệ.
-- **Practice không tạo outcome:** cần xem lại giả thuyết hoặc dừng.
-- **Practice tạo rủi ro mới:** cần tạm dừng mở rộng và điều tra.
+- **Misunderstanding:** needs clearer docs or training.
+- **Broken tooling:** needs automation/infra fixes.
+- **Poor fit:** needs a tailored variant or exception.
+- **No outcome:** revisit causal hypothesis or retire.
+- **New risk created:** pause expansion and investigate.
 
-Phản hồi không nên bị coi là chống đối. Nó là một phần của cải thiện liên tục.
+Feedback is not resistance—it is fuel for continuous improvement.
 
-## 9. Tự động hóa đúng phần việc lặp lại
+## 9. Automating the Right Repetitive Steps
 
-Khi một practice được lặp lại nhiều lần và có quy tắc ổn định, có thể tự động hóa một phần để giảm sai sót và chi phí.
+Once a practice repeats reliably with stable rules, automate parts of it to cut human error and friction.
 
-| Thao tác | Có thể tự động hóa? | Điều kiện |
+| Action | Automatable? | Conditions |
 | --- | --- | --- |
-| Tạo template PR có mục bất biến và test | Có | Các mục đủ ổn định và không gây nhiễu |
-| Chạy unit/integration test | Có | Test đáng tin, môi trường và thời gian phù hợp |
-| Kiểm tra migration có constraint | Có một phần | Rule rõ và công cụ hiểu schema |
-| Phân loại lỗi CI | Có một phần | Giữ trạng thái execution/result riêng, không suy đoán từ màu job |
-| Đánh giá một trade-off kiến trúc | Không nên tự động hoàn toàn | Cần ngữ cảnh, người chịu trách nhiệm và lập luận |
-| Quyết định ngoại lệ rủi ro cao | Không tự động chỉ dựa trên nhãn | Cần người có thẩm quyền theo policy |
+| PR template prompting invariants and tests | Yes | Prompts stay stable and low-noise |
+| Running unit/integration tests | Yes | Tests stay reliable within runtime/resource budgets |
+| Checking migrations for constraints | Partially | Clear rules and schema-aware tooling |
+| Triaging CI failures | Partially | Keep execution vs. check status separate; never guess from job color |
+| Weighing architectural trade-offs | Do not fully automate | Needs context, accountable humans, and reasoning |
+| Approving high-risk exceptions | Never automate on labels alone | Needs policy-authorized approvers |
 
-### 9.1. Tự động hóa sau khi hiểu quy trình
+### 9.1. Automate After Understanding the Workflow
 
-Nếu tự động hóa một quy trình chưa ổn định, nhóm chỉ làm cho lỗi xảy ra nhanh và rộng hơn.
+Automating an unstable workflow just spreads mistakes faster and wider.
 
-Trước khi tự động hóa, hãy xác nhận:
+Before automating, confirm:
 
-1. Practice đã được thử lặp lại.
-2. Đầu vào và đầu ra có thể nhận diện.
-3. Điều kiện lỗi và retry rõ.
-4. Có cách quan sát kết quả.
-5. Có owner cho công cụ.
-6. Có cách tắt hoặc quay lại khi automation gây vấn đề.
+1. The practice ran manually repeatedly.
+2. Inputs and outputs are clearly identifiable.
+3. Failure modes and retries are well-defined.
+4. Outcomes can be observed.
+5. Tooling has an assigned owner.
+6. Switches exist to disable or revert faulty automation.
 
-Automation nên giúp người dùng thực hiện đúng bước và tạo bằng chứng. Nó không nên biến một quyết định cần suy nghĩ thành một ô xanh không có ý nghĩa.
+Automation should guide practitioners through right steps and capture evidence—never turn thoughtful decisions into meaningless green checkboxes.
 
-## 10. Đo mức độ áp dụng và kết quả sau khi nhân rộng
+## 10. Measuring Adoption and Outcomes After Scaling
 
-Cần theo dõi ít nhất hai nhóm chỉ số riêng biệt.
+Track at least two separate metric categories.
 
-### 10.1. Adoption — mức độ áp dụng
+### 10.1. Adoption
 
-Ví dụ:
+Examples:
 
-- Bao nhiêu nhóm đã thử?
-- Bao nhiêu module thuộc phạm vi đã áp dụng?
-- Tỷ lệ PR liên quan có bằng chứng cần thiết?
-- Bao nhiêu người đã được hướng dẫn?
-- Có bao nhiêu ngoại lệ và lý do?
-- Có nhóm nào chỉ đánh dấu checklist mà không thực hiện cơ chế?
+- How many teams piloted it?
+- How many in-scope modules adopted it?
+- Share of relevant PRs carrying required evidence?
+- How many engineers completed onboarding/walkthroughs?
+- Exception count and reasons?
+- Are teams checking boxes without implementing underlying safeguards?
 
-Adoption giúp biết practice đã lan tới đâu. Nó **không phải outcome**.
+Adoption shows reach. It is **not the outcome**.
 
-### 10.2. Outcome — kết quả chất lượng
+### 10.2. Outcomes
 
-Ví dụ:
+Examples:
 
-- Tỷ lệ lỗi thuộc vấn đề practice nhắm tới.
-- Số lần vi phạm bất biến.
-- Số incident do thay đổi.
-- Thời gian phát hiện và phục hồi.
-- Chi phí CI hoặc thời gian review.
-- Số lần sửa lại do hiểu sai quy tắc.
-- Khả năng thay đổi chính sách mà không sửa nhiều nơi.
+- Defect rate matching the targeted problem class.
+- Invariant violation counts.
+- Change-induced incident counts.
+- Detection and recovery times.
+- CI cost or review turnaround.
+- Rework from misunderstood rules.
+- Ability to change policies without multi-place edits.
 
-Cần chọn outcome liên quan trực tiếp tới giả thuyết của practice. Nếu practice nhằm giảm lỗi duplicate enrollment, số lượt hoàn thành template không phải chỉ số kết quả chính.
+Pick outcomes tied directly to the practice's hypothesis. If the goal is cutting duplicate enrollments, completed templates are not your primary outcome metric.
 
-### 10.3. Guardrail — chỉ số cân bằng
+### 10.3. Guardrails
 
-Một practice có thể cải thiện một phía nhưng làm xấu phía khác. Theo dõi thêm:
+A practice can improve one aspect while hurting another. Also watch:
 
-- Thời gian chờ merge.
-- Tỷ lệ test flaky.
-- Chi phí runner.
-- Tỷ lệ false positive.
-- Tỷ lệ request hợp lệ bị từ chối.
-- Tải vận hành và số cảnh báo.
-- Mức độ phức tạp của code hoặc quy trình.
+- Merge wait times.
+- Flaky test rates.
+- Runner costs.
+- False-positive rates.
+- Valid requests wrongly blocked.
+- Operational load and alert noise.
+- Code or process complexity.
 
-Ví dụ, thêm integration test có thể giảm lỗi dữ liệu nhưng làm CI tăng từ 6 lên 25 phút. Khi đó nhóm có thể tối ưu fixture, chạy test theo tầng hoặc chọn suite theo rủi ro. Không nên bỏ toàn bộ test chỉ vì chi phí tăng; cũng không nên xem chi phí là không quan trọng.
+For example, adding integration tests cuts data bugs yet raises CI from 6 to 25 minutes. Respond by optimizing fixtures, tiering tests, or scoping suites by risk. Do not drop all tests over cost, nor ignore cost as irrelevant.
 
-### 10.4. Bảng chỉ số mẫu
+### 10.4. Sample Metric Table
 
-| Nhóm | Chỉ số | Câu hỏi |
+| Category | Metric | Question |
 | --- | --- | --- |
-| Adoption | Tỷ lệ module áp dụng | Practice đã lan đến phạm vi dự kiến chưa? |
-| Adoption | Tỷ lệ thực hiện đầy đủ bước cốt lõi | Có áp dụng cơ chế hay chỉ dùng biểu mẫu? |
-| Outcome | Sự cố thuộc rủi ro mục tiêu | Rủi ro có giảm không? |
-| Outcome | Tỷ lệ hồi quy | Thay đổi có đáng tin cậy hơn không? |
-| Outcome | Thời gian xử lý thay đổi | Mã có dễ thay đổi hơn không? |
-| Guardrail | Thời gian CI | Vòng phản hồi có quá chậm không? |
-| Guardrail | False positive/waiver | Rule có gây nhiễu hoặc không phù hợp? |
-| Sustainability | Số owner được đào tạo | Practice có phụ thuộc một người không? |
-| Sustainability | Tuổi của tài liệu/tool | Hướng dẫn có còn đúng không? |
+| Adoption | Share of modules adopting | Has the practice reached target scope? |
+| Adoption | Share executing core steps properly | Are mechanisms adopted or just forms? |
+| Outcome | Incidents in target risk class | Did risk actually drop? |
+| Outcome | Regression rate | Are changes more reliable? |
+| Outcome | Change handling time | Is code easier to change? |
+| Guardrail | CI duration | Is feedback slowing down too much? |
+| Guardrail | False positives / waivers | Are rules noisy or mismatched? |
+| Sustainability | Trained owners | Does practice hinge on one person? |
+| Sustainability | Age of docs/tools | Is guidance still accurate? |
 
-## 11. Tránh các cách mở rộng gây phản tác dụng
+## 11. Avoiding Counterproductive Scaling
 
-Một practice tốt có thể trở thành gánh nặng khi được triển khai thiếu điều kiện.
+Even strong practices become burdens when pushed without guardrails.
 
-### 11.1. Áp dụng bắt buộc trước khi có bằng chứng
+### 11.1. Enforcing Mandatory Gates Before Evidence
 
-Nếu nhóm chưa biết practice giải quyết vấn đề nào nhưng đã đưa vào quality gate, mọi người có thể tìm cách vượt qua. Hãy thử nghiệm, đo kết quả và xác định mức bắt buộc theo rủi ro.
+If teams do not understand what problem a gate solves, they look for workarounds. Pilot first, measure results, and calibrate enforcement to risk.
 
-### 11.2. Dùng cùng một ngưỡng cho mọi hệ thống
+### 11.2. Applying One Threshold to Every System
 
-Một dịch vụ đồng bộ có mục tiêu độ trễ khác một batch xử lý hàng triệu bản ghi. Dùng cùng một timeout, coverage hoặc giới hạn complexity có thể tạo ra kết quả sai.
+A synchronous API has different latency budgets than a batch job processing millions of rows. Identical timeouts, coverage targets, or complexity caps produce bad signals.
 
-Nên chuẩn hóa **cách định nghĩa và đo**, rồi hiệu chỉnh ngưỡng theo workload, kiến trúc và mục tiêu đã thống nhất.
+Standardize **definitions and measurement**, then calibrate thresholds to workload, architecture, and agreed goals.
 
-### 11.3. Đo hoạt động rồi thưởng cho số lượng
+### 11.3. Rewarding Activity Counts
 
-Nếu thưởng theo số test hoặc số comment, nhóm có thể tạo test ít giá trị hoặc comment về phong cách. Đo kết quả, chi phí và chất lượng bằng nhiều bằng chứng.
+Rewarding test counts or comment counts produces trivial tests and style nitpicks. Evaluate outcomes, costs, and quality using multiple forms of evidence.
 
-### 11.4. Tự động hóa một practice chưa ổn định
+### 11.4. Automating Unstable Practices
 
-Một script sai được chạy ở một nhóm gây một vấn đề. Một plugin sai được bật cho 50 repository có thể gây gián đoạn diện rộng. Mở rộng automation cần có pilot, rollout theo giai đoạn và khả năng rollback.
+A buggy script in one team causes a local hiccup. A buggy plugin pushed to 50 repositories causes widespread disruption. Automation rollouts require pilots, phased deployment, and rollback switches.
 
-### 11.5. Không có người duy trì
+### 11.5. Lacking Maintainers
 
-Template, rule và hướng dẫn có thể lỗi thời khi framework hoặc chính sách thay đổi. Mọi practice được chuẩn hóa cần có owner, thời điểm xem xét và kênh báo lỗi.
+Templates, rules, and guides rot when frameworks or policies shift. Every standardized practice needs an owner, review schedule, and bug-report channel.
 
-### 11.6. Không cho phép phản hồi hoặc biến thể
+### 11.6. Blocking Feedback and Variants
 
-Nếu nhóm mới không được điều chỉnh, họ có thể làm hình thức để đáp ứng kiểm tra. Hãy phân biệt phần cốt lõi cần giữ với phần được phép thay đổi, và yêu cầu giải thích khi có ngoại lệ.
+If new teams cannot adapt practices, they perform theater to pass checks. Separate immutable core invariants from flexible implementation details, and require rationale for exceptions.
 
-### 11.7. Mở rộng quá nhanh và không theo dõi tác dụng phụ
+### 11.7. Scaling Too Fast Without Watching Side Effects
 
-Rollout toàn tổ chức trước khi có dữ liệu có thể làm tăng chi phí CI, thời gian review hoặc lỗi pipeline. Tăng phạm vi theo giai đoạn và dừng để sửa khi guardrail vượt ngưỡng.
+Org-wide rollouts without data can spike CI bills, review queues, or pipeline failures. Expand in waves and pause to fix whenever guardrails trip.
 
-## 12. Quản lý ngoại lệ và khác biệt giữa các nhóm
+## 12. Managing Exceptions and Team Differences
 
-Một practice có thể không áp dụng cho một module hoặc cần cách thực hiện khác. Ngoại lệ nên là một quyết định có thông tin, không phải một cách bỏ qua tùy tiện.
+A practice may not fit a module or may require a different implementation. Exceptions should be informed decisions, not arbitrary bypasses.
 
-Một bản ghi ngoại lệ nên nêu:
+An exception record should specify:
 
-- Practice hoặc bước nào không áp dụng.
-- Lý do dựa trên kiến trúc, rủi ro hoặc môi trường.
-- Bất biến/kết quả nào vẫn phải được bảo vệ.
-- Cách thay thế để cung cấp bằng chứng tương đương.
-- Người chấp thuận theo policy.
-- Phạm vi và thời hạn.
-- Điều kiện xem xét lại.
+- Which practice or step does not apply.
+- Architectural, risk, or environmental rationale.
+- Which invariants/outcomes must still be protected.
+- Alternative mechanism providing equivalent evidence.
+- Policy-authorized approver.
+- Scope and expiration date.
+- Review trigger.
 
-Ví dụ, một thư viện tính toán thuần không có database hoặc trạng thái chia sẻ có thể không cần integration test transaction. Nhưng nó vẫn cần test các bất biến đầu vào/đầu ra phù hợp. Ngoại lệ phải giữ được mục tiêu chất lượng của practice.
+For instance, a pure math library lacking a database or shared state may skip transaction integration tests, yet still needs input/output invariant tests. Exceptions must preserve the underlying quality objective.
 
-### 12.1. Phân biệt ngoại lệ hợp lệ và việc bỏ qua do không hiểu
+### 12.1. Distinguish Valid Exceptions from Lack of Enablement
 
-Nếu một nhóm đánh dấu “không áp dụng” vì không biết cách thiết lập test, đó có thể là nhu cầu hỗ trợ chứ chưa phải lý do miễn. Hãy hỏi:
+If a team marks "not applicable" because they do not know how to write tests, that signals an enablement gap, not a valid exemption. Ask:
 
-1. Rủi ro mà practice bảo vệ có tồn tại không?
-2. Nếu có, cơ chế nào đang bảo vệ rủi ro đó?
-3. Nếu không có, có bằng chứng về phạm vi không áp dụng không?
-4. Ai xác nhận quyết định?
-5. Khi kiến trúc thay đổi, ngoại lệ có cần xem lại không?
+1. Does the risk this practice guards against exist here?
+2. If yes, what mechanism guards it instead?
+3. If no, is there evidence confirming non-applicability?
+4. Who approved the decision?
+5. When architecture changes, must the exception be re-reviewed?
 
-## 13. Duy trì practice và tránh sự suy giảm theo thời gian
+## 13. Sustaining Practices and Preventing Decay
 
-Sau khi được áp dụng rộng, practice có thể bị suy giảm:
+Over time after scaling, practices degrade:
 
-- Checklist dài dần nhưng ít ai đọc.
-- Template không còn khớp codebase.
-- Rule CI có quá nhiều waiver.
-- Test bị flaky và bị retry để che lỗi.
-- Owner rời nhóm nhưng tài liệu không được chuyển giao.
-- Metric không còn phản ánh rủi ro thực tế.
-- Một thay đổi kiến trúc làm giả định ban đầu không còn đúng.
+- Checklists grow bloated and unread.
+- Templates drift from the codebase.
+- CI rules accumulate waivers.
+- Flaky tests get masked by retries.
+- Owners leave without handing over docs.
+- Metrics stop reflecting real risks.
+- Architectural shifts invalidate old assumptions.
 
-Một chu kỳ xem xét định kỳ nên kiểm tra:
+Periodic reviews should examine:
 
-| Câu hỏi | Quyết định có thể cần |
+| Question | Possible decision needed |
 | --- | --- |
-| Practice còn giải quyết vấn đề quan trọng không? | Giữ, thay đổi hoặc dừng |
-| Cơ chế bảo vệ còn đúng ranh giới không? | Cập nhật thiết kế |
-| Bằng chứng còn đáng tin không? | Sửa test, report hoặc metric |
-| Chi phí có tăng quá mức không? | Tối ưu, chia tầng hoặc thu hẹp |
-| Có quá nhiều ngoại lệ không? | Xem lại rule hoặc phạm vi |
-| Có owner và người dự phòng không? | Chuyển giao trách nhiệm |
-| Nhóm mới có áp dụng được không? | Cải thiện hướng dẫn và enablement |
+| Does the practice still solve an important problem? | Keep, evolve, or retire |
+| Do safeguards still sit at the right boundary? | Update design |
+| Is evidence still trustworthy? | Fix tests, reports, or metrics |
+| Have costs grown excessive? | Optimize, tier, or narrow scope |
+| Are exceptions piling up? | Revisit rules or scope |
+| Are owner and backup active? | Transfer ownership |
+| Can new teams adopt smoothly? | Improve guides and enablement |
 
-### 13.1. Khi nào nên loại bỏ một practice?
+### 13.1. When Should a Practice Be Retired?
 
-Nên xem xét dừng hoặc thay thế nếu:
+Consider stopping or replacing when:
 
-- Vấn đề mục tiêu không còn tồn tại.
-- Một cơ chế khác bảo vệ cùng rủi ro với chi phí thấp hơn.
-- Practice tạo nhiều false positive hoặc làm chậm quy trình mà không cải thiện outcome.
-- Công cụ không còn được hỗ trợ.
-- Bối cảnh kiến trúc đã thay đổi.
-- Không thể duy trì bằng chứng hoặc owner.
+- The target problem no longer exists.
+- Another mechanism guards the same risk at lower cost.
+- The practice causes heavy noise or delays without improving outcomes.
+- Underlying tooling is end-of-life.
+- Architectural context shifted fundamentally.
+- Neither evidence nor ownership can be sustained.
 
-Dừng một practice không phải thất bại. Cải thiện liên tục bao gồm cả việc **loại bỏ cách làm đã hết giá trị**.
+Retiring a practice is not defeat. Continuous improvement includes **stopping practices that outlived their value**.
 
-## 14. Quy trình ra quyết định: mở rộng, điều chỉnh hay dừng?
+## 14. Decision Framework: Scale, Adjust, or Stop?
 
-Có thể dùng bảng quyết định:
+Use a decision table:
 
-| Bằng chứng hiện có | Hành động phù hợp |
+| Current evidence | Appropriate action |
 | --- | --- |
-| Kết quả lặp lại, cơ chế rõ, chi phí thấp, nhóm khác có cùng rủi ro | Mở rộng pilot sang nhóm tương tự |
-| Kết quả tốt nhưng chỉ trong một kiến trúc | Xác định điều kiện áp dụng và thử biến thể |
-| Adoption cao nhưng outcome không đổi | Xem lại cơ chế, cách thực hiện và chỉ số |
-| Outcome tốt nhưng chi phí CI tăng mạnh | Tối ưu hoặc chia test theo tầng/rủi ro |
-| Nhiều ngoại lệ vì cùng một nguyên nhân | Sửa practice hoặc thu hẹp phạm vi |
-| Kết quả chưa rõ, baseline yếu | Tiếp tục đo, chưa chuẩn hóa |
-| Rủi ro mới lớn hơn lợi ích | Dừng rollout và điều tra |
-| Practice không còn giải quyết vấn đề | Loại bỏ có kế hoạch và chuyển sang cơ chế phù hợp |
+| Repeatable gains, clear mechanism, low cost, peers share risk | Scale pilot to similar teams |
+| Strong gains yet tied to one architecture | Define applicability conditions and test variants |
+| High adoption yet flat outcomes | Audit mechanism, execution fidelity, and metrics |
+| Good outcomes yet steep CI cost | Optimize or tier tests by risk |
+| Clustered exceptions for the same reason | Fix the practice or narrow its scope |
+| Unclear outcomes, weak baseline | Measure more before standardizing |
+| New risks outweigh benefits | Halt rollout and investigate |
+| Practice no longer solves the problem | Retire systematically and adopt better mechanism |
 
-Một quyết định mở rộng nên trả lời được **vì sao mở rộng, mở rộng tới đâu, điều gì phải giữ, điều gì được tùy biến và khi nào đánh giá lại**.
+A scaling decision should answer **why scale, how far to scale, what stays fixed, what adapts, and when to re-evaluate**.
 
-## 15. Những ngộ nhận thường gặp
+## 15. Common Misconceptions
 
-| Ngộ nhận | Vì sao chưa đúng | Cách suy nghĩ phù hợp |
+| Misconception | Why it fails | Better mindset |
 | --- | --- | --- |
-| “Một nhóm làm tốt thì nhóm nào cũng nên làm y hệt.” | Bối cảnh, rủi ro và kiến trúc khác nhau | Chuyển giao cơ chế, điều chỉnh cách thực hiện |
-| “Tỷ lệ áp dụng cao chứng minh hiệu quả.” | Adoption chỉ cho biết practice được dùng | Theo dõi outcome và guardrail |
-| “Càng nhiều bước thì càng chất lượng.” | Bước thừa làm tăng chi phí và dễ bị làm hình thức | Giữ bước có cơ chế và bằng chứng rõ |
-| “Chỉ cần gửi tài liệu là đủ.” | Người mới cần ví dụ, hỗ trợ và phản hồi | Pairing, office hours và owner |
-| “Tự động hóa là bước đầu tiên.” | Quy trình chưa ổn định có thể được nhân rộng lỗi | Hiểu và thử practice trước |
-| “Chuẩn hóa nghĩa là mọi nhóm dùng cùng công cụ.” | Công cụ có thể khác mà hợp đồng chất lượng vẫn giống | Chuẩn hóa mục tiêu và bằng chứng |
-| “Ngoại lệ làm mất tính nhất quán.” | Một số bối cảnh không có rủi ro mà practice nhắm tới | Ghi ngoại lệ có căn cứ và phương án thay thế |
-| “Một practice thành công phải được giữ mãi.” | Công nghệ và rủi ro thay đổi | Xem xét và loại bỏ khi hết giá trị |
-| “Chỉ số giảm là đủ.” | Có thể do khối lượng công việc giảm hoặc cách đo đổi | So sánh baseline, mẫu số và guardrail |
-| “Nhóm mới không áp dụng được là do thiếu kỷ luật.” | Tài liệu, tool hoặc giả định có thể không phù hợp | Tìm nguyên nhân và cải thiện chuyển giao |
-| “Có checklist là đã bảo vệ bất biến.” | Checklist không thay thế cơ chế lưu trữ và kiểm thử | Xác minh hành vi tại đúng ranh giới |
-| “Mở rộng càng nhanh càng tốt.” | Rollout lớn làm tăng phạm vi tác động khi có lỗi | Mở rộng theo giai đoạn, có rollback |
+| "If it worked for one team, everyone should do it identically." | Contexts, risks, and architectures differ | Transfer mechanisms, adapt execution |
+| "High adoption proves effectiveness." | Adoption measures usage only | Track outcomes and guardrails separately |
+| "More steps equal higher quality." | Extra steps raise cost and invite checkbox theater | Keep only steps with clear mechanisms and evidence |
+| "Sending docs is enough." | New adopters need examples, pairing, and feedback | Provide pairing, office hours, and owners |
+| "Automate first." | Unstable workflows amplify errors at scale | Understand and pilot before automating |
+| "Standardizing means identical tools everywhere." | Tools may vary while quality contracts stay uniform | Standardize goals and evidence |
+| "Exceptions destroy consistency." | Some contexts lack the targeted risk | Log grounded exceptions with equivalent safeguards |
+| "Successful practices stay forever." | Tech stacks and risks evolve | Review and retire when value fades |
+| "Dropping numbers alone are enough." | Volume shifts or definition edits can fake gains | Compare baselines, denominators, and guardrails |
+| "Teams fail to adopt due to lack of discipline." | Docs, tools, or assumptions may be flawed | Find friction points and improve enablement |
+| "Having a checklist protects invariants." | Checklists do not replace storage guards and tests | Enforce and verify behavior at real boundaries |
+| "Scale as fast as possible." | Big-bang rollouts widen blast radius | Expand in waves with rollback readiness |
 
-## 16. Bài tập vận dụng: nhân rộng một cải tiến chất lượng
+## 16. Applied Exercise: Scaling a Quality Improvement
 
-Một nhóm Java duy trì dịch vụ quản lý đơn hàng. Nhóm nhận thấy các lỗi do thay đổi trạng thái đơn xuất hiện lặp lại: có luồng cho phép chuyển từ CANCELLED sang PAID, có luồng khác phát sự kiện trước khi transaction commit.
+A Java team maintains an order-management service. They observe recurring state-transition bugs: one flow allows transitioning from `CANCELLED` to `PAID`, while another publishes events before transaction commit.
 
-Nhóm thử một practice mới:
+The team pilots a new practice:
 
-1. Viết bảng chuyển trạng thái hợp lệ.
-2. Đặt thao tác chuyển trạng thái trong phương thức domain có tên rõ.
-3. Bổ sung unit test cho chuyển đổi hợp lệ và không hợp lệ.
-4. Ghi outbox trong cùng transaction với thay đổi trạng thái.
-5. Thêm integration test cho rollback và retry.
-6. Review các đường phát sự kiện để bảo đảm consumer nhận sự kiện đã commit.
+1. Write a valid state-transition table.
+2. Encapsulate transitions inside clearly named domain methods.
+3. Add unit tests for valid and invalid transitions.
+4. Write outbox rows inside the same transaction as state updates.
+5. Add integration tests for rollbacks and retries.
+6. Audit event-publishing paths to ensure consumers only receive committed events.
 
-Sau hai tháng, số incident thuộc nhóm lỗi này giảm. Hai nhóm khác muốn áp dụng practice.
+After two months, incidents in this defect class drop. Two other teams want to adopt the practice.
 
-**Bài tập:**
+**Tasks:**
 
-1. **Xác định baseline:** cần thu thập những số liệu nào trước khi kết luận practice hiệu quả? Định nghĩa mẫu số và khoảng thời gian.
-2. **Tìm cơ chế:** yếu tố nào thực sự tạo ra kết quả? Phân biệt bảng chuyển trạng thái, domain method, outbox và integration test với hình thức tài liệu.
-3. **Đánh giá khả năng chuyển giao:** một nhóm xử lý batch và một nhóm dùng event-driven architecture có cùng rủi ro nào, khác biệt nào?
-4. **Thiết kế pilot thứ hai:** chọn nhóm, phạm vi, thời gian, giả thuyết, outcome và guardrail.
-5. **Tạo practice card:** ghi mục tiêu, điều kiện áp dụng, bước cốt lõi, bằng chứng, owner và ngoại lệ.
-6. **Xây chỉ số:** đề xuất ít nhất hai chỉ số adoption, hai outcome và hai guardrail.
-7. **Lập kế hoạch rollout:** chia giai đoạn từ pilot đến áp dụng rộng, nêu điều kiện chuyển giai đoạn và điều kiện dừng.
-8. **Xử lý ngoại lệ:** nhóm batch không phát event ra ngoài có cần outbox không? Nếu không, cơ chế nào vẫn bảo vệ trạng thái và tác dụng phụ của nó?
-9. **Duy trì:** ai cập nhật hướng dẫn, hỗ trợ nhóm mới và xem xét practice sau sáu tháng?
-10. **Quyết định cuối:** trong tình huống nào nên mở rộng, điều chỉnh hoặc dừng practice?
+1. **Establish baseline:** which figures are needed before concluding the practice worked? Define denominators and time window.
+2. **Isolate mechanism:** what actually drove results? Separate transition tables, domain methods, outbox, and integration tests from documentation formatting.
+3. **Assess transferability:** what risks do a batch-processing team and an event-driven team share, and how do they differ?
+4. **Design the second pilot:** pick team, scope, duration, hypothesis, outcomes, and guardrails.
+5. **Draft a practice card:** state goal, applicability, core steps, evidence, owner, and exceptions.
+6. **Define metrics:** propose at least two adoption, two outcome, and two guardrail metrics.
+7. **Plan rollout:** stage progression from pilot to broad adoption with gate criteria and stop conditions.
+8. **Handle exceptions:** does a pure batch team emitting no external events need an outbox? If not, what still guards its state and side effects?
+9. **Sustain:** who updates guidance, supports incoming teams, and reviews the practice after six months?
+10. **Final decision:** under what conditions should you expand, adjust, or retire the practice?
 
-### Gợi ý tự đối chiếu
+### Self-Check Hints
 
-- Outcome cần đo lỗi chuyển trạng thái sai và sự kiện được phát trước commit; số trang tài liệu hoặc số test mới chỉ là hoạt động/bằng chứng.
-- Cơ chế cốt lõi là bảo vệ chuyển trạng thái tại nơi sở hữu domain và chỉ công bố sự kiện theo hợp đồng sau commit. Outbox phù hợp khi cần bảo đảm ý định phát sự kiện được lưu cùng thay đổi dữ liệu; batch thuần không phát sự kiện có thể không cần cơ chế này.
-- Nhóm khác có thể dùng framework hoặc cách triển khai khác nhưng phải bảo vệ cùng bất biến và cung cấp bằng chứng tương đương.
-- Pilot thứ hai nên chọn bối cảnh có khác biệt có chủ đích để kiểm tra khả năng chuyển giao.
-- Adoption cần được đo riêng với outcome; guardrail nên gồm thời gian CI, độ ổn định test và chi phí vận hành.
-- Ngoại lệ phải nêu rủi ro nào không tồn tại hoặc cơ chế thay thế nào đang bảo vệ, người phê duyệt và thời hạn xem lại.
+- Outcomes must measure invalid state transitions and pre-commit events; doc pages or raw test counts are activities/evidence.
+- The core mechanism is guarding transitions at the domain owner and publishing contract events only after commit. Outbox fits when event intent must persist atomically with data changes; pure batch jobs emitting no events may not need outbox.
+- Other teams may pick different frameworks or implementations while guarding identical invariants and providing comparable evidence.
+- Choose a second pilot with deliberate contextual differences to test transferability.
+- Measure adoption separately from outcomes; guardrails should include CI duration, test stability, and operational costs.
+- Exceptions must name absent risks or equivalent safeguards, approver, and review expiration.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Mở rộng một practice là nhân rộng kết quả và cơ chế tạo ra kết quả**, không sao chép nghi thức hoặc biểu mẫu.
-- **Chứng minh hiệu quả trước khi nhân rộng:** có baseline, kết quả lặp lại, nguyên nhân hợp lý và chi phí được hiểu.
-- **Phân biệt nguyên tắc, cơ chế và công cụ:** giữ điều cần bảo vệ, cho phép cách thực hiện thay đổi theo bối cảnh.
-- **Thử ở nhóm có bối cảnh khác** để phát hiện giả định chỉ đúng với nhóm đầu.
-- **Chuẩn hóa phần tối thiểu:** mục tiêu, điều kiện áp dụng, bằng chứng, owner, ngoại lệ và cách phản hồi.
-- **Mở rộng theo giai đoạn**, có điều kiện chuyển tiếp và khả năng dừng hoặc quay lại.
-- **Đo adoption, outcome và guardrail riêng biệt** để tránh tối ưu hình thức hoặc một phía.
-- **Đầu tư vào chuyển giao và hỗ trợ**, tránh để practice phụ thuộc một chuyên gia.
-- **Xem xét lại và loại bỏ practice khi hết giá trị**, vì cải thiện liên tục bao gồm cả việc dừng cách làm không còn phù hợp.
+- **Scaling a practice means replicating outcomes and causal mechanisms**, not cloning ceremony or forms.
+- **Prove effectiveness before scaling:** ensure baselines, repeatable outcomes, plausible causality, and understood costs.
+- **Separate principles, mechanisms, and tools:** preserve protections while adapting implementation to context.
+- **Pilot in a contrasting context** to catch assumptions tied only to the first team.
+- **Standardize the minimum core:** goals, applicability, evidence, owner, exceptions, and feedback loops.
+- **Expand in stages** with transition criteria and stop/rollback options.
+- **Track adoption, outcomes, and guardrails separately** to avoid theater or one-sided optimization.
+- **Invest in enablement and handoff** so practices never hinge on a single expert.
+- **Re-evaluate and retire practices once value fades**, since continuous improvement includes stopping outdated habits.
 
-Một cách làm chỉ thực sự có thể nhân rộng khi nhóm khác hiểu **vấn đề nó giải quyết, cơ chế nào tạo ra hiệu quả, điều kiện nào cần giữ và bằng chứng nào xác nhận kết quả**. Mở rộng có kiểm soát giúp tổ chức học từ thành công cục bộ, giảm lặp lại sai lầm và cải thiện chất lượng mã nguồn một cách bền vững.
+A practice is truly scalable only when other teams grasp **what problem it solves, which mechanism creates gains, what conditions must hold, and what evidence confirms results**. Controlled scaling turns local wins into shared organizational capability, reducing repeat mistakes and improving code quality sustainably.

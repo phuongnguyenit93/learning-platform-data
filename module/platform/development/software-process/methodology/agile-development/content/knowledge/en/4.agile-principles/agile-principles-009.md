@@ -1,265 +1,265 @@
-# Chú trọng năng lực kỹ thuật và thiết kế tốt
+# Continuous Attention to Technical Excellence and Good Design
 
-> “Continuous attention to technical excellence and good design enhances agility.”
+> "Continuous attention to technical excellence and good design enhances agility."
 >
-> — Nguyên tắc thứ 9 trong [12 nguyên tắc của Tuyên ngôn Agile](https://agilemanifesto.org/principles.html).
+> — Principle 9 among the [12 Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html).
 
-Có thể diễn đạt nguyên tắc này bằng tiếng Việt: **Liên tục chú trọng sự xuất sắc về kỹ thuật và thiết kế tốt giúp tăng khả năng linh hoạt, thích ứng**.
+This principle can be stated concisely: **Continuous attention to technical excellence and good design enhances agility and adaptability**.
 
-Một nhóm sản phẩm có thể giao chức năng mới rất nhanh trong vài tuần đầu. Nhưng sau nhiều tháng, mỗi thay đổi nhỏ lại kéo theo hàng loạt lỗi, kiểm thử mất hàng giờ, các thành viên ngại sửa những phần mã quan trọng và việc phát hành trở thành sự kiện căng thẳng. Khi ấy, dù nhóm vẫn có Sprint, user story và retrospective, **khả năng phản hồi trước thay đổi của họ đã suy giảm**.
+A product team may deliver new features rapidly during its first few weeks. Yet after several months, every small change triggers a wave of defects, testing takes hours, members fear touching critical modules, and releases become stressful events. At that point, even with Sprints, user stories, and retrospectives, the team's **ability to respond to change has deteriorated**.
 
-Nguyên tắc Agile thứ 9 nhắc rằng **chất lượng kỹ thuật không phải việc trang trí làm sau khi đã giao giá trị**. Nó là một phần của năng lực giao giá trị liên tục. Mã dễ hiểu, thiết kế phù hợp, kiểm thử đáng tin cậy và quy trình phát hành an toàn giúp đội học từ phản hồi sớm, sửa quyết định sai với chi phí thấp và duy trì nhịp phát triển bền vững.
+Agile Principle 9 reminds us that **technical quality is not decoration applied after value has been delivered**. It is an integral part of continuous value delivery. Readable code, appropriate design, reliable tests, and safe release pipelines let a team learn from early feedback, fix wrong decisions at low cost, and sustain a steady pace.
 
-Bài học thuộc chương **Nguyên tắc Agile** trong mô-đun **AGILE_DEVELOPMENT**. Nó kết nối nguyên tắc Agile với các thực hành user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc để làm rõ **vì sao chất lượng kỹ thuật phải được quan tâm trong từng lần giao tăng dần**.
+This lesson belongs to the **Agile Principles** chapter in the **AGILE_DEVELOPMENT** module. It connects Agile principles with user stories, backlogs, Scrum, Kanban, XP, and workflow metrics to clarify **why technical quality must be built into every incremental delivery**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích mối liên hệ nhân quả giữa năng lực kỹ thuật, thiết kế tốt và khả năng thích ứng với phản hồi.
-- Phân biệt tính đúng đắn, chất lượng bên trong, chất lượng bên ngoài, thiết kế tốt và việc tối ưu quá mức.
-- Nhận diện vai trò của kiểm thử tự động, TDD, CI, refactoring, code review, thiết kế tăng dần và phản hồi vận hành.
-- Viết ví dụ quy tắc nghiệp vụ nhỏ có thể kiểm thử, và phân biệt **refactoring** với **thay đổi hành vi**.
-- Đưa chất lượng kỹ thuật vào user story, backlog và Definition of Done (DoD) mà không biến nó thành bước xử lý cuối.
-- Đánh giá nợ kỹ thuật và theo dõi các tín hiệu chất lượng, tốc độ phản hồi, khả năng giao hàng.
-- Chọn cách phối hợp thích hợp trong Scrum, Kanban hoặc XP, thay vì phụ thuộc máy móc vào một công thức.
+- Explain the causal link between technical excellence, good design, and responsiveness to feedback.
+- Distinguish correctness, internal quality, external quality, good design, and over-engineering.
+- Identify the roles of automated testing, TDD, CI, refactoring, code review, incremental design, and operational feedback.
+- Write a small testable business rule example and distinguish **refactoring** from **changing behavior**.
+- Embed technical quality into user stories, backlogs, and Definition of Done (DoD) instead of leaving it to a final cleanup phase.
+- Evaluate technical debt and track quality, feedback speed, and delivery capability signals.
+- Choose fitting coordination approaches across Scrum, Kanban, or XP rather than relying mechanically on one recipe.
 
-## 2. Nguyên tắc này nói gì về Agile?
+## 2. What Does This Principle Say About Agile?
 
-### 2.1. “Continuous attention”: sự quan tâm phải diễn ra liên tục
+### 2.1. "Continuous Attention": Care Must Happen Continuously
 
-Từ khóa **liên tục** nhấn mạnh rằng công việc kỹ thuật tốt cần hiện diện trong hoạt động hằng ngày: trước khi bắt đầu một yêu cầu, khi thiết kế giải pháp, trong lúc viết mã, khi kiểm thử, tích hợp, triển khai và quan sát sau phát hành.
+The keyword **continuous** stresses that good engineering belongs in daily work: before starting a requirement, when designing a solution, while writing code, during testing, integration, deployment, and post-release observation.
 
-Ví dụ:
+For example:
 
-- Khi làm rõ yêu cầu, hỏi thêm về điều kiện lỗi, quyền truy cập, tải dự kiến và hành vi tại ranh giới dữ liệu.
-- Khi lập trình, tách trách nhiệm rõ ràng, đặt tên dễ hiểu, bổ sung kiểm thử tại nơi có rủi ro.
-- Khi tích hợp, phát hiện sớm lỗi hồi quy và xung đột giữa các thay đổi.
-- Khi review, kiểm tra tính đúng, độ dễ bảo trì, bảo mật và khả năng vận hành.
-- Khi phát hành, xác minh chức năng hoạt động trong môi trường thật và có cách xử lý khi không như mong đợi.
-- Khi retrospective, điều chỉnh cả **cách làm kỹ thuật**, không chỉ lịch họp hoặc cách chia ticket.
+- During requirement refinement, ask about error conditions, access permissions, expected load, and data-boundary behavior.
+- While coding, separate responsibilities cleanly, choose clear names, and add tests where risk lives.
+- During integration, catch regressions and conflicts across changes early.
+- During review, verify correctness, maintainability, security, and operability.
+- At release, confirm the feature works in production and have recovery options if expectations fail.
+- In retrospectives, improve **technical practices** as well, not only meeting cadences or ticket splitting.
 
-**Hiểu sai thường gặp:** “Chúng ta sẽ dành hai tuần cuối dự án để nâng chất lượng.” Cách này thường khiến lỗi thiết kế tích tụ và đến lúc sửa thì đã có nhiều mã phụ thuộc. Những đợt cải tiến tập trung vẫn có ích, nhưng không thay thế sự chú ý liên tục.
+**Common misconception:** "We'll spend the final two weeks raising quality." That approach lets design flaws accumulate until heavy code dependencies make fixes expensive. Focused improvement initiatives still help, yet cannot replace continuous attention.
 
-### 2.2. “Technical excellence”: năng lực giao thay đổi an toàn và đáng tin cậy
+### 2.2. "Technical Excellence": Capability to Deliver Change Safely and Reliably
 
-**Năng lực kỹ thuật** không chỉ là biết một ngôn ngữ, dùng framework mới hoặc tạo mã phức tạp. Trong bối cảnh Agile, nó thể hiện ở khả năng đội **hiểu, thay đổi, kiểm chứng, triển khai và vận hành** hệ thống với chất lượng phù hợp.
+**Technical excellence** is not just knowing a language, using the latest framework, or writing clever code. In Agile, it shows in the team's ability to **understand, modify, verify, deploy, and operate** the system at fitting quality.
 
-Có thể nhìn ở các chiều sau:
+Look across these dimensions:
 
-| Chiều chất lượng | Câu hỏi cần trả lời | Tín hiệu thực tế |
+| Quality Dimension | Question to Answer | Real-World Signal |
 | --- | --- | --- |
-| **Tính đúng và tính đầy đủ của hành vi** | Phần mềm có giải quyết đúng trường hợp nghiệp vụ, kể cả ngoại lệ? | Kiểm thử phù hợp, tiêu chí chấp nhận rõ, ít lỗi hồi quy |
-| **Dễ hiểu và dễ bảo trì** | Một người khác có thể đọc, sửa và kiểm chứng mã một cách an toàn? | Trách nhiệm rõ, độ phức tạp có chủ đích, ít phụ thuộc chằng chịt |
-| **Khả năng kiểm thử** | Có thể xác minh quy tắc mà không phải dựng toàn hệ thống cho mọi trường hợp? | Tách lớp phù hợp, kiểm thử chạy nhanh, dễ chẩn đoán lỗi |
-| **Khả năng tích hợp và phát hành** | Mã mới có thể kết hợp với mã hiện có và đến người dùng an toàn? | CI tin cậy, phát hiện lỗi sớm, triển khai có kiểm soát |
-| **Bảo mật và tin cậy** | Hệ thống có bảo vệ dữ liệu, xử lý lỗi và chịu được tình huống bất lợi? | Kiểm soát truy cập đúng, lỗi được giám sát, có phương án khôi phục |
-| **Khả năng quan sát** | Khi điều gì xảy ra ở môi trường thật, đội có phát hiện và giải thích được? | Log, metric, trace và cảnh báo hữu ích, tôn trọng dữ liệu nhạy cảm |
-| **Năng lực cộng tác** | Kiến thức và quyết định kỹ thuật có được chia sẻ? | Review có ý nghĩa, trao đổi thiết kế, hướng dẫn và cải tiến chung |
+| **Correctness and completeness of behavior** | Does the software handle intended business cases, including exceptions? | Appropriate tests, clear acceptance criteria, low regression rate |
+| **Readability and maintainability** | Can another engineer read, change, and verify the code safely? | Clear responsibilities, intentional complexity, few tangled dependencies |
+| **Testability** | Can rules be verified without spinning up the whole system for every case? | Clean layering, fast tests, easy failure diagnosis |
+| **Integrability and releasability** | Can new code merge with existing code and reach users safely? | Reliable CI, early defect detection, controlled rollout |
+| **Security and reliability** | Does the system protect data, handle errors, and withstand adverse conditions? | Sound access control, monitored errors, recovery mechanisms |
+| **Observability** | When something happens in production, can the team detect and explain it? | Useful logs, metrics, traces, and alerts respecting sensitive data |
+| **Collaborative capability** | Are technical knowledge and decisions shared across the team? | Meaningful reviews, design discussions, mentoring, shared improvements |
 
-Một hệ thống có thể có **rất nhiều unit test** nhưng vẫn không đạt chất lượng vì kiểm thử sai hành vi, thiếu kiểm tra phân quyền hoặc pipeline thường xuyên bị bỏ qua. Chất lượng cần được đánh giá bằng năng lực thực tế của hệ thống và đội, không bằng một chỉ số đơn lẻ.
+A system can have **thousands of unit tests** and still fail quality if it tests the wrong behavior, skips permission checks, or has an ignored pipeline. Quality must be judged by real system and team capability, never one isolated metric.
 
-### 2.3. “Good design”: thiết kế làm cho thay đổi hợp lý trở nên dễ dàng
+### 2.3. "Good Design": Design That Makes Reasonable Changes Easy
 
-**Thiết kế tốt** là cách tổ chức trách nhiệm, dữ liệu, hợp đồng giao tiếp, cấu trúc mã và kiến trúc để đáp ứng nhu cầu hiện tại, đồng thời không làm các thay đổi **có khả năng xảy ra** trở nên quá tốn kém hoặc nguy hiểm.
+**Good design** organizes responsibilities, data, communication contracts, code structure, and architecture to meet current needs without making **likely** changes prohibitively costly or risky.
 
-Thiết kế tốt không đồng nghĩa với:
+Good design does NOT mean:
 
-- Nhiều lớp, nhiều interface hoặc mọi thành phần đều có design pattern.
-- Dự đoán trước mọi yêu cầu trong tương lai.
-- Chọn microservices, event sourcing hay công nghệ mới nhất.
-- Mã ngắn nhất bằng mọi giá.
-- Không bao giờ phải sửa thiết kế đã chọn.
+- Lots of classes, interfaces, or forcing a design pattern onto every component.
+- Predicting every conceivable future requirement upfront.
+- Picking microservices, event sourcing, or the newest stack by default.
+- Writing the shortest possible code at all costs.
+- Never revising an earlier design choice.
 
-Tiêu chí quan trọng hơn là: **thiết kế có giải quyết đúng vấn đề hiện tại, thể hiện rõ ý định, hạn chế rủi ro thay đổi và phù hợp với chi phí vận hành của đội không?**
+Better criteria: **does the design solve the current problem cleanly, express intent clearly, limit change risk, and fit the team's operational budget?**
 
-### 2.4. Vì sao kỹ thuật tốt lại làm tăng tính linh hoạt?
+### 2.4. Why Does Sound Engineering Increase Agility?
 
-Xem một vòng thay đổi phổ biến:
+Look at a typical change cycle:
 
 ```mermaid
 flowchart LR
-    A["Nhận phản hồi mới"] --> B["Hiểu yêu cầu và tác động"]
-    B --> C["Sửa một phần sản phẩm"]
-    C --> D["Kiểm chứng hành vi và chất lượng"]
-    D --> E["Tích hợp, phát hành an toàn"]
-    E --> F["Quan sát kết quả thực tế"]
+    A["Receive new feedback"] --> B["Understand requirement and impact"]
+    B --> C["Modify part of the product"]
+    C --> D["Verify behavior and quality"]
+    D --> E["Integrate and release safely"]
+    E --> F["Observe real-world results"]
     F --> A
 ```
 
-Nếu mã khó hiểu, các phụ thuộc không rõ ràng và kiểm thử không đáng tin, thời gian ở các bước B, C, D, E tăng lên. Đội mất nhiều thời gian để xác định một thay đổi có an toàn hay không, dẫn đến phản hồi tới người dùng chậm. Thiết kế tốt và thực hành kỹ thuật phù hợp **giảm chi phí của mỗi vòng học**.
+When code is hard to understand, dependencies are murky, and tests are unreliable, steps B, C, D, and E slow down. The team spends longer verifying whether a change is safe, delaying feedback to users. Good design and sound engineering practices **lower the cost of every learning loop**.
 
-Chú ý rằng mối quan hệ này không có nghĩa “càng đầu tư nhiều công nghệ thì càng Agile”. Đầu tư kỹ thuật có ích khi làm giảm rủi ro và chi phí thay đổi trong bối cảnh cụ thể. Một tầng trừu tượng không cần thiết cũng có thể làm vòng học chậm hơn.
+Note that this relationship does not mean "more technology investment always equals more Agile." Engineering investment helps when it reduces risk and change cost in your specific context. Unnecessary abstraction layers can slow the learning loop just as much.
 
-## 3. Thiết kế tốt trong phát triển tăng dần
+## 3. Good Design in Incremental Development
 
-### 3.1. Đúng trách nhiệm, kết dính cao, phụ thuộc hợp lý
+### 3.1. Clear Responsibilities, High Cohesion, Appropriate Coupling
 
-Một số nguyên tắc thiết kế thực hành:
+Practical design guidelines:
 
-| Định hướng | Ví dụ dễ hiểu | Lợi ích |
+| Guideline | Straightforward Example | Benefit |
 | --- | --- | --- |
-| **Cohesion cao** — những việc liên quan ở cùng chỗ | Quy tắc tính phí vận chuyển nằm trong một thành phần chính sách phù hợp | Dễ tìm và kiểm chứng hành vi |
-| **Coupling hợp lý/thấp** — tránh kết nối không cần thiết | Quy tắc phí không phụ thuộc trực tiếp controller HTTP hay cơ sở dữ liệu | Thay đổi giao diện hoặc lưu trữ ít tác động đến quy tắc |
-| **Encapsulation** — che giấu chi tiết có thể thay đổi | Bên ngoài gọi một hàm tính phí, không truy cập cấu trúc nội bộ | Giảm số nơi cần sửa |
-| **Tính đơn giản có chủ đích** | Một quy tắc có hai nhánh dùng `if` rõ ràng | Tránh nhiều tầng trừu tượng trước khi có nhu cầu |
-| **Phụ thuộc có thể kiểm soát** | Gọi dịch vụ ngoài thông qua ranh giới được xác định và kiểm thử | Có thể kiểm chứng lỗi, timeout và hợp đồng tích hợp |
-| **Thiết kế hướng khả năng quan sát** | Có mã lỗi, trạng thái và thông tin chẩn đoán phù hợp | Sửa sự cố nhanh hơn, không phụ thuộc đoán mò |
+| **High cohesion** — related concerns stay together | Shipping fee rules live in a dedicated policy component | Easy to locate and verify behavior |
+| **Low/appropriate coupling** — avoid needless entanglement | Fee rules do not depend directly on HTTP controllers or raw DB details | UI or storage changes rarely impact rules |
+| **Encapsulation** — hide details likely to change | Callers invoke one fee-calculation method without touching internal structure | Fewer places require modification |
+| **Intentional simplicity** | A two-branch rule uses a clear `if` statement | Avoids extra abstraction layers before demand exists |
+| **Controlled dependencies** | External services sit behind defined, testable boundaries | Easy to verify errors, timeouts, and integration contracts |
+| **Design for observability** | Meaningful error codes, states, and diagnostic details | Faster incident debugging without guesswork |
 
-Không nguyên tắc nào được áp dụng bất chấp bối cảnh. Ví dụ, tách mọi hàm thành một class có thể làm mã phân mảnh và khó theo dõi. Ngược lại, giữ toàn bộ nghiệp vụ trong controller giúp viết nhanh lúc đầu nhưng khó thử và sửa khi quy tắc trở nên phức tạp.
+No guideline applies blindly regardless of context. Splitting every tiny function into its own class fragments code and hurts readability. Conversely, stuffing all business rules inside a controller feels fast initially yet becomes hard to test and modify as rules grow.
 
-### 3.2. Thiết kế tiến hóa (*evolutionary design*)
+### 3.2. Evolutionary Design
 
-Agile không khuyến khích việc phát triển thiếu thiết kế. **Thiết kế tiến hóa** bắt đầu từ hiểu biết và rủi ro hiện tại, rồi điều chỉnh cấu trúc khi có bằng chứng mới:
+Agile does not promote developing without design. **Evolutionary design** starts from current knowledge and risks, then adapts structure as new evidence arrives:
 
-1. Hiểu tình huống nghiệp vụ cần hỗ trợ và các ràng buộc cần thiết.
-2. Chọn cấu trúc **đủ tốt** cho tình huống và mức rủi ro đã biết.
-3. Viết kiểm thử/tiêu chí kiểm chứng để bảo vệ hành vi quan trọng.
-4. Giao thay đổi nhỏ và xem điều gì thực sự thay đổi.
-5. Refactor khi xuất hiện sự lặp lại có ý nghĩa, ranh giới trách nhiệm mới hoặc điểm khó sửa rõ rệt.
-6. Khi quyết định kiến trúc có tác động lớn, ghi lại lý do, phương án thay thế và điều kiện cần xem xét lại.
+1. Understand the business scenario to support and essential constraints.
+2. Pick a structure **good enough** for known scenarios and risk levels.
+3. Write tests or verification criteria protecting critical behavior.
+4. Deliver small changes and observe what actually evolves.
+5. Refactor when meaningful duplication, new responsibility boundaries, or clear friction appear.
+6. When an architectural choice has wide impact, record rationale, alternatives, and review triggers.
 
-Có thể cân nhắc ghi quyết định bằng **Architecture Decision Record (ADR)** ngắn khi chọn cách lưu dữ liệu, ranh giới dịch vụ hay cơ chế xác thực. Mục tiêu là giữ lại ngữ cảnh quyết định, không tạo thêm giấy tờ cho mọi lựa chọn nhỏ.
+Consider recording high-impact storage, service-boundary, or auth choices in a brief **Architecture Decision Record (ADR)**. The aim is preserving decision context, not generating paperwork for trivial choices.
 
-### 3.3. Đơn giản không phải sơ sài; trừu tượng không phải lúc nào cũng tốt
+### 3.3. Simple Is Not Sloppy; Abstraction Is Not Always Better
 
-Hai sai lầm đối xứng thường gặp:
+Two symmetrical traps appear often:
 
-- **Thiếu cấu trúc:** nhân bản quy tắc tính giảm giá trong nhiều API, khiến yêu cầu mới phải sửa nhiều nơi.
-- **Trừu tượng hóa quá sớm:** tạo hệ thống plugin cho năm chiến lược giảm giá khi thực tế mới có một quy tắc đơn giản và chưa biết nhu cầu tương lai.
+- **Under-structured:** copying discount rules across multiple APIs so every rule change requires editing several files.
+- **Premature abstraction:** building a plugin engine for five discount strategies when only one simple rule exists and future variants remain unknown.
 
-Có thể dùng các câu hỏi:
+Useful questions:
 
-- Phần nào đang thay đổi thường xuyên trên bằng chứng thực tế?
-- Hai đoạn mã giống nhau có thực sự thể hiện cùng một quy tắc nghiệp vụ không?
-- Abstraction này giúp người mới hiểu và kiểm thử dễ hơn hay buộc họ mở nhiều tệp hơn?
-- Nếu giả định kinh doanh đổi, cần sửa bao nhiêu nơi và rủi ro hồi quy thế nào?
-- Chi phí vận hành, học tập và bảo trì có tương xứng với lợi ích không?
+- Which parts actually change frequently based on real evidence?
+- Do two similar-looking code snippets truly represent the same business rule?
+- Does this abstraction make onboarding and testing easier, or force readers across more files?
+- If a business assumption shifts, how many spots change and what is the regression risk?
+- Are operational, learning, and maintenance costs proportional to the benefit?
 
-**YAGNI** (*You Aren't Gonna Need It*) khuyên không xây năng lực chưa có nhu cầu được chứng minh. **DRY** (*Don't Repeat Yourself*) khuyên tránh lặp lại kiến thức/quy tắc cần có một nguồn sự thật; không yêu cầu gộp mọi đoạn mã trông giống nhau thành một abstraction. Hai nguyên tắc hỗ trợ nhau khi dùng với phán đoán kỹ thuật.
+**YAGNI** (*You Aren't Gonna Need It*) advises against building capabilities without proven demand. **DRY** (*Don't Repeat Yourself*) advises maintaining a single source of truth for domain knowledge/rules—not merging every superficially similar snippet into one abstraction. Both principles complement each other when applied with engineering judgment.
 
-### 3.4. Chất lượng phi chức năng cũng là một phần của thiết kế
+### 3.4. Non-Functional Qualities Are Part of Design Too
 
-Thiết kế tốt cần xét những thuộc tính tác động đến khả năng sử dụng sản phẩm:
+Good design addresses attributes essential to usability and safety:
 
-- **Bảo mật và quyền riêng tư:** xác thực, phân quyền, bảo vệ dữ liệu, ghi log phù hợp.
-- **Độ tin cậy:** xử lý lỗi, dữ liệu nhất quán, retry an toàn khi có thể, khôi phục sau sự cố.
-- **Hiệu năng:** độ trễ, khả năng đáp ứng tải thật và tài nguyên tiêu thụ.
-- **Khả năng tiếp cận (*accessibility*):** hỗ trợ bàn phím, công nghệ hỗ trợ và giao diện dễ sử dụng.
-- **Khả năng tương thích:** giao tiếp với hệ thống khác mà không gây phụ thuộc mong manh.
-- **Khả năng bảo trì và vận hành:** thay đổi được an toàn, quan sát được trạng thái, khắc phục được lỗi.
+- **Security and privacy:** authentication, authorization, data protection, appropriate logging.
+- **Reliability:** error handling, data consistency, safe retries where applicable, incident recovery.
+- **Performance:** latency, real-load responsiveness, resource usage.
+- **Accessibility:** keyboard navigation, assistive tech compatibility, usable UI.
+- **Compatibility:** interacting with external systems without brittle coupling.
+- **Maintainability and operability:** safe changeability, state observability, diagnosability.
 
-Không nên chờ “sau khi chức năng xong” mới xem xét quyền truy cập dữ liệu hay lỗi giao dịch. Một Increment chưa đáp ứng các ràng buộc cốt lõi có thể không dùng được và tạo rủi ro tích lũy.
+Do not wait until "after the feature is done" to consider data permissions or transaction failures. An Increment missing core constraints can be unusable and accumulate hidden risk.
 
-## 4. Thực hành kỹ thuật giúp duy trì khả năng thay đổi
+## 4. Engineering Practices That Preserve Changeability
 
-Các thực hành sau xuất hiện nổi bật trong **Extreme Programming (XP)** và phong trào kỹ thuật Agile, đồng thời có thể được dùng trong Scrum, Kanban hoặc cách phối hợp khác. Không có thực hành đơn lẻ nào bảo đảm thành công; hiệu quả phụ thuộc vào mục đích, mức độ tin cậy và cách kết hợp.
+The following practices feature prominently in **Extreme Programming (XP)** and Agile engineering, and work smoothly inside Scrum, Kanban, or hybrid setups. No single practice guarantees success; effectiveness depends on purpose, reliability, and combination.
 
-### 4.1. Kiểm thử tự động: vòng phản hồi về tính đúng
+### 4.1. Automated Testing: Feedback Loop on Correctness
 
-Kiểm thử tự động giúp xác nhận một hành vi vẫn đúng sau khi chỉnh sửa. Một chiến lược hợp lý thường kết hợp:
+Automated testing confirms existing behavior still works after edits. A balanced strategy commonly blends:
 
-| Loại kiểm thử | Kiểm chứng điều gì? | Điểm mạnh và giới hạn |
+| Test Type | What It Verifies | Strengths and Limits |
 | --- | --- | --- |
-| **Unit test** | Quy tắc/hàm nhỏ trong ranh giới rõ | Nhanh, cho phản hồi sớm; không đủ để chứng minh mọi hệ thống tích hợp đúng |
-| **Integration test** | Tương tác giữa thành phần thật, cơ sở dữ liệu, API hoặc hệ thống phụ thuộc | Bắt lỗi hợp đồng và cấu hình; chi phí chạy và bảo trì cao hơn |
-| **End-to-end / acceptance test** | Một hành trình quan trọng nhìn từ người dùng hoặc hệ thống bên ngoài | Kiểm chứng luồng thực tế; thường chạy chậm và dễ bị ảnh hưởng bởi môi trường |
-| **Kiểm tra phi chức năng** | Bảo mật, hiệu năng, khả năng tiếp cận, độ tin cậy | Bảo vệ các ràng buộc thiết yếu nhưng cần công cụ và phương pháp riêng |
+| **Unit test** | Small rules/functions inside clear boundaries | Fast, immediate feedback; insufficient alone to prove full integration |
+| **Integration test** | Interactions among real components, DBs, APIs, or dependencies | Catches contract and config bugs; higher execution and upkeep cost |
+| **End-to-end / acceptance test** | Key journeys from user or external caller perspective | Verifies realistic flows; slower and more environment-sensitive |
+| **Non-functional checks** | Security, performance, accessibility, reliability | Protects vital constraints; requires specialized tools and methods |
 
-Không nên biến “tăng code coverage” thành mục tiêu độc lập. Coverage cho biết vùng mã đã được thực thi, **không chứng minh rằng kiểm thử đã kiểm tra đúng kết quả**. Một tập kiểm thử nhỏ, có ý nghĩa và ổn định có thể hữu ích hơn hàng nghìn test chỉ gọi hàm để làm đẹp tỷ lệ.
+Never treat "increasing code coverage" as an isolated goal. Coverage shows which lines ran, **not whether tests asserted meaningful outcomes**. A concise, stable, purposeful test suite outperforms thousands of shallow tests written solely to boost metrics.
 
 ### 4.2. Test-Driven Development (TDD)
 
-TDD là thực hành tạo phản hồi rất ngắn từ hành vi mong đợi đến hiện thực:
+TDD creates a tight feedback loop from expected behavior to implementation:
 
-1. **Red:** viết một kiểm thử nhỏ mô tả hành vi chưa có và thấy nó thất bại vì đúng lý do.
-2. **Green:** viết mã tối thiểu để kiểm thử đạt.
-3. **Refactor:** cải thiện cấu trúc mà giữ nguyên hành vi, sau đó chạy lại kiểm thử.
+1. **Red:** write a small test describing missing behavior and watch it fail for the right reason.
+2. **Green:** write minimal code to make the test pass.
+3. **Refactor:** improve internal structure while preserving behavior, then re-run tests.
 
 ```mermaid
 flowchart LR
-    R["RED: test cho hành vi mới thất bại"] --> G["GREEN: hiện thực tối thiểu để test đạt"]
-    G --> F["REFACTOR: cải thiện cấu trúc, giữ hành vi"]
+    R["RED: test for new behavior fails"] --> G["GREEN: minimal implementation passes test"]
+    G --> F["REFACTOR: improve structure, keep behavior"]
     F --> R
 ```
 
-TDD không bắt buộc cho mọi thay đổi, cũng không thay thế thử nghiệm tích hợp, khả năng sử dụng hoặc bảo mật. Nhưng ở phần có quy tắc rõ và dễ xảy ra hồi quy, TDD giúp làm sáng tỏ yêu cầu, giảm vòng thử-sai và cho phép refactor với sự tự tin cao hơn.
+TDD is not mandatory for every change, nor does it replace integration, usability, or security testing. Yet around clear business rules prone to regressions, TDD sharpens requirements, cuts trial-and-error loops, and gives confidence to refactor.
 
-### 4.3. Tích hợp liên tục (CI)
+### 4.3. Continuous Integration (CI)
 
-**Continuous Integration** là thực hành tích hợp thay đổi thường xuyên vào nhánh mã chung và xác nhận trạng thái tích hợp bằng quy trình build/test đáng tin cậy. Các công cụ như GitHub Actions, Jenkins hay GitLab CI chỉ là phương tiện thực hiện.
+**Continuous Integration** is the practice of merging changes frequently into a shared mainline and verifying integration health via a reliable build/test process. Tools like GitHub Actions, Jenkins, or GitLab CI are simply vehicles for the practice.
 
-Một luồng đơn giản:
+A simple flow:
 
 ```mermaid
 flowchart LR
-    A["Thay đổi nhỏ"] --> B["Build + kiểm tra tĩnh"]
-    B --> C["Unit / integration test phù hợp"]
-    C --> D{"Đạt tiêu chí?"}
-    D -->|Có| E["Tích hợp vào nhánh chung"]
-    D -->|Không| F["Sửa nguyên nhân và chạy lại"]
+    A["Small change"] --> B["Build + static checks"]
+    B --> C["Relevant unit / integration tests"]
+    C --> D{"Meets criteria?"}
+    D -->|Yes| E["Integrate into shared branch"]
+    D -->|No| F["Fix cause and re-run"]
     F --> B
 ```
 
-Các kiểm tra trước hay sau khi tích hợp có thể khác nhau tùy quy trình; điều thiết yếu là **mã tích hợp được kiểm chứng thường xuyên và lỗi được xử lý sớm**. Nếu pipeline thường xuyên đỏ hoặc mất quá lâu khiến mọi người bỏ qua, đội cần cải thiện nó như một phần của hệ thống phát triển.
+Whether checks run pre-merge or post-merge varies by workflow; what is essential is **verifying integrated code frequently and fixing breaks promptly**. If pipelines stay red often or run so slow people bypass them, fix the pipeline as part of improving the development system.
 
-### 4.4. Continuous Delivery và phát hành có kiểm soát
+### 4.4. Continuous Delivery and Controlled Release
 
-**Continuous Delivery** tập trung duy trì phần mềm trong trạng thái có thể đưa đến người dùng bằng quy trình triển khai tin cậy. Việc có thể phát hành **không có nghĩa phải** công bố tính năng cho mọi người ngay khi mã được hợp nhất.
+**Continuous Delivery** focuses on keeping software releasable through a reliable deployment process. Being releasable **does not force** exposing features to all users the moment code merges.
 
-Đội có thể kết hợp:
+Teams can combine:
 
-- Build lặp lại được và quản lý cấu hình phù hợp.
-- Kiểm tra theo rủi ro trước khi giao.
-- Phát hành từng phần, feature flag hoặc triển khai theo nhóm người dùng khi phù hợp.
-- Cơ chế quan sát tác động, khôi phục hoặc vô hiệu hóa tính năng khi gặp sự cố.
-- Phối hợp với trách nhiệm vận hành và các yêu cầu bảo mật/tuân thủ thực tế.
+- Repeatable builds and sound configuration management.
+- Risk-proportionate verification before delivery.
+- Phased rollouts, feature flags, or cohort releases where helpful.
+- Impact observability, rollback, or kill-switches when incidents occur.
+- Alignment with operational duties and real security/compliance requirements.
 
-Tích hợp liên tục là một nền tảng quan trọng cho delivery; đường ống tự động chưa đủ nếu đội không thể tin kết quả kiểm tra hay phản ứng với sự cố.
+CI is a vital foundation for delivery; automation pipelines alone are insufficient if the team cannot trust check results or respond to failures.
 
-### 4.5. Refactoring: đổi cấu trúc, giữ nguyên hành vi
+### 4.5. Refactoring: Changing Structure While Preserving Behavior
 
-**Refactoring** là thay đổi cấu trúc bên trong mã trong khi giữ nguyên hành vi quan sát được bên ngoài. Ví dụ: đổi tên cho rõ, trích một hàm nghiệp vụ, giảm lồng ghép hoặc tách một phụ thuộc khó kiểm thử.
+**Refactoring** modifies internal code structure without changing externally observable behavior. Examples: clearer naming, extracting a business method, flattening nesting, or isolating a hard-to-test dependency.
 
-Phân biệt:
+Distinguish clearly:
 
-| Hành động | Bản chất | Cách kiểm chứng |
+| Action | Nature | How to Verify |
 | --- | --- | --- |
-| Đổi tên hàm `calculate` thành `calculateShippingFee` cho rõ nghĩa | Refactoring, nếu hợp đồng và hành vi vẫn như cũ | Kiểm thử hồi quy và kiểm tra nơi gọi |
-| Tách quy tắc vận chuyển ra khỏi controller, không đổi kết quả | Refactoring | So sánh hành vi trước/sau bằng test |
-| Đổi ngưỡng miễn phí vận chuyển từ 500.000đ xuống 400.000đ | Thay đổi nghiệp vụ | Tiêu chí chấp nhận và test cho quy tắc mới |
-| Sửa lỗi tính phí bị lệch ở giá trị ranh giới | Bug fix làm thay đổi hành vi sai thành đúng | Test chứng minh lỗi cũ và hành vi mong đợi |
-| Viết lại toàn bộ module mà chưa hiểu hợp đồng đang dùng | Thay đổi có rủi ro lớn, không tự động là refactoring | Cần chiến lược xác minh, chuyển đổi và kiểm soát rủi ro |
+| Rename `calculate` to `calculateShippingFee` for clarity | Refactoring, if contract and behavior stay identical | Regression tests and caller checks |
+| Extract shipping rules out of a controller without altering results | Refactoring | Before/after behavior match via tests |
+| Lower free-shipping threshold from 500,000 VND to 400,000 VND | Business change | Acceptance criteria and tests for new rule |
+| Fix off-by-one fee calculation at boundary | Bug fix changing wrong behavior to right behavior | Test proving old failure and expected fix |
+| Rewrite an entire module without understanding active contracts | High-risk rewrite, not automatically refactoring | Requires migration, verification, and risk strategy |
 
-Refactor nhỏ và liên tục thường dễ kiểm soát hơn những lần “đại tu” không có kiểm thử đủ tin cậy. Tuy vậy, có tình huống cần chỉnh kiến trúc lớn; khi đó cần xác định phạm vi, đường chuyển đổi và bằng chứng an toàn thích hợp.
+Small, continuous refactoring is far easier to control than big-bang rewrites lacking trustworthy test nets. Occasionally major architectural changes are needed; those require explicit scope, migration paths, and safety verification.
 
-### 4.6. Code review, pair programming và chia sẻ tri thức
+### 4.6. Code Review, Pair Programming, and Knowledge Sharing
 
-Code review tốt nhằm làm rõ ý định, phát hiện vấn đề quan trọng và truyền đạt hiểu biết. Các câu hỏi review hữu ích gồm:
+Good code review clarifies intent, catches major risks, and spreads understanding. Helpful review questions:
 
-- Hành vi có đáp ứng nhu cầu và điều kiện ranh giới không?
-- Có rủi ro phân quyền, dữ liệu, hiệu năng hoặc vận hành nào chưa được xét?
-- Mã có dễ thay đổi tại chỗ dự kiến sẽ thay đổi không?
-- Kiểm thử có mô tả trường hợp thật sự quan trọng?
-- Có cách đơn giản hơn mà vẫn giữ được tính đúng đắn?
+- Does behavior match requirements and boundary conditions?
+- Are authorization, data integrity, performance, or ops risks addressed?
+- Is code easy to change where future edits are likely?
+- Do tests cover genuinely important scenarios?
+- Is there a simpler design that preserves correctness?
 
-**Pair programming** là hai người cùng giải quyết một vấn đề tại cùng thời điểm, luân phiên vai trò và trao đổi thiết kế ngay khi phát sinh. Nó hữu ích ở phần khó, rủi ro hoặc khi chia sẻ kiến thức, nhưng không nhất thiết phù hợp mọi thời điểm.
+**Pair programming** brings two people together on one problem simultaneously, alternating roles and resolving design choices in real time. It shines on tricky, risky tasks or knowledge transfer, though it need not apply everywhere at all times.
 
-Review không nên biến thành hàng chờ kéo dài chỉ để “đủ số người duyệt”. Nếu chờ review là nút thắt, đội có thể giảm kích thước thay đổi, cùng làm sớm, công khai tiêu chí ưu tiên hoặc điều chỉnh chính sách. Điều quan trọng là **bảo đảm chất lượng mà vẫn giữ dòng phản hồi ngắn**.
+Reviews should not become multi-day queues just to collect signatures. If review wait times bottleneck flow, shrink change size, collaborate earlier, publish review priorities, or tune policies. The goal is **ensuring quality while keeping feedback loops short**.
 
-## 5. Ví dụ Java: giữ quy tắc ổn định và đổi thiết kế an toàn
+## 5. Java Example: Keeping Rules Stable and Refactoring Safely
 
-Giả sử ứng dụng thương mại điện tử có quy tắc tính phí vận chuyển, sử dụng **số nguyên VND** để minh họa:
+Suppose an e-commerce app has shipping-fee rules, using **integer VND** for illustration:
 
-- Giao tiêu chuẩn: đơn hàng dưới **500.000đ** chịu phí **30.000đ**.
-- Giao tiêu chuẩn: đơn hàng từ **500.000đ trở lên** được miễn phí.
-- Giao nhanh: luôn thu phí **50.000đ**, không phụ thuộc ngưỡng trên.
+- Standard shipping: orders under **500,000 VND** pay **30,000 VND**.
+- Standard shipping: orders of **500,000 VND or more** ship free.
+- Express shipping: always **50,000 VND**, regardless of subtotal.
 
-Điều kiện “từ 500.000đ” bao gồm chính xác 500.000đ, nên kiểm thử ranh giới là rất quan trọng.
+"From 500,000 VND" includes exactly 500,000 VND, making boundary tests essential.
 
-### 5.1. Mã ban đầu: quy tắc dễ bị nhân bản
+### 5.1. Initial Code: Rule Easily Duplicated
 
-Trong phần xử lý đặt hàng, logic có thể bắt đầu như sau (đoạn minh họa rút gọn):
+In order checkout handling, logic might start like this (condensed illustration):
 
 ```java
 int shippingFee;
@@ -275,11 +275,11 @@ if (express) {
 invoice.setShippingFee(shippingFee);
 ```
 
-Mã trên không nhất thiết sai; nhưng nếu controller, tác vụ nền và báo cáo đều sao chép cùng quy tắc, mỗi thay đổi về phí sẽ phải sửa nhiều nơi. Việc nhân bản **kiến thức nghiệp vụ** khiến khả năng thay đổi suy giảm.
+This snippet is not inherently wrong; yet if controllers, background jobs, and reports duplicate the same logic, every fee policy update requires editing multiple locations. Duplicating **business knowledge** erodes adaptability.
 
-### 5.2. Bảo vệ hành vi bằng kiểm thử
+### 5.2. Protecting Behavior With Tests
 
-Dùng JUnit Jupiter (JUnit 5) để mô tả quy tắc mong đợi:
+Using JUnit Jupiter (JUnit 5) to specify expected rules:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -306,9 +306,9 @@ class ShippingPolicyTest {
 }
 ```
 
-Nếu viết test trước lớp chính sách, đây có thể là phần **Red** của TDD. Nếu lớp hiện có đã có logic đúng, nhóm có thể bổ sung test để chuẩn bị **refactor**. Hai quy trình khác nhau nhưng cùng cần một cơ sở xác minh hành vi.
+If tests are written before the policy class, that matches the **Red** step of TDD. If working logic already exists, adding characterization tests prepares safe **refactoring**. Different workflows share the same need for behavioral verification.
 
-### 5.3. Tách quy tắc thành thành phần dễ kiểm chứng
+### 5.3. Extracting the Rule Into an Easily Verifiable Component
 
 ```java
 final class ShippingPolicy {
@@ -322,280 +322,280 @@ final class ShippingPolicy {
 }
 ```
 
-Tại nơi xử lý đặt hàng:
+At order checkout:
 
 ```java
 ShippingPolicy policy = new ShippingPolicy();
 invoice.setShippingFee(policy.calculate(subtotalVnd, express));
 ```
 
-Trong ví dụ, việc tách trách nhiệm và đổi cấu trúc **không làm thay đổi ba quy tắc nghiệp vụ**. Nếu tất cả test đạt trước và sau, đó là một bằng chứng có ích cho refactoring. Tuy nhiên, kiểm thử này mới bao phủ những trường hợp đã mô tả; hệ thống thật cần xét thêm đầu vào âm/không hợp lệ, quy tắc hoàn tiền, ngoại lệ, tính nhất quán giao dịch và tích hợp với bảng giá.
+Here, separating responsibilities and restructuring **changed none of the three business rules**. Passing all tests before and after gives useful evidence for refactoring. However, these tests only cover stated cases; production systems must also consider negative/invalid inputs, refund rules, exceptions, transactional consistency, and pricing-table integration.
 
-**Lưu ý tài chính:** dùng `int` VND ở đây chỉ để minh họa vì giá trị phí là số nguyên. Với hệ thống thật có nhiều đơn vị tiền tệ, số tiền thập phân hay quy tắc làm tròn, nên dùng kiểu giá trị tiền tệ phù hợp (chẳng hạn biểu diễn bằng đơn vị nhỏ nhất hoặc `BigDecimal`) và quản lý chính sách làm tròn rõ ràng; tránh dựa vào `double` cho tiền.
+**Financial note:** `int` VND is used here solely for simplicity with integer fees. Real multi-currency systems with fractional amounts or rounding rules should use dedicated monetary representations (such as minor units or `BigDecimal`) with explicit rounding policies; avoid relying on `double` for money.
 
-### 5.4. Khi nghiệp vụ đổi, đó là yêu cầu mới
+### 5.4. When Business Rules Change, That Is a New Requirement
 
-Giả sử Product Owner xác nhận một quy tắc mới: tài khoản hạng ưu tiên được miễn phí **giao tiêu chuẩn** từ **400.000đ**, còn các tài khoản khác giữ ngưỡng 500.000đ. Đây **không phải refactoring** vì kết quả phải thay đổi với một số đầu vào.
+Suppose the Product Owner confirms a new rule: priority-tier accounts receive free **standard shipping** from **400,000 VND**, while regular accounts keep the 500,000 VND threshold. This is **not refactoring**, because outputs change for certain inputs.
 
-Cách xử lý theo tư duy Agile:
+Handling it with an Agile mindset:
 
-1. Ghi rõ điều kiện mới và nhóm người dùng chịu tác động trong backlog.
-2. Làm rõ trường hợp ranh giới 399.999đ / 400.000đ, quan hệ với giao nhanh và nguồn dữ liệu hạng tài khoản.
-3. Viết kiểm thử cho hành vi mới; giữ kiểm thử bảo vệ hành vi cũ cho tài khoản thường.
-4. Mở rộng chính sách tối thiểu, lựa chọn cách biểu diễn gọn và rõ.
-5. Chạy kiểm thử liên quan, kiểm tra tích hợp với tổng tiền hiển thị và phát hành có kiểm soát.
-6. Xem kết quả thực tế, xử lý phản hồi nếu quy tắc gây hiểu nhầm cho khách hàng.
+1. Record the new condition and affected user segment in the backlog.
+2. Clarify boundary cases (399,999 / 400,000 VND), interaction with express shipping, and source of account-tier data.
+3. Write tests for the new behavior while keeping tests guarding regular accounts.
+4. Extend the policy minimally, choosing a concise, readable representation.
+5. Run relevant tests, check integration with displayed totals, and release in a controlled manner.
+6. Observe real outcomes and address any customer confusion.
 
-Nếu hệ thống dần có nhiều loại phí và biến thể, lúc đó mới cân nhắc thêm mô hình chính sách phù hợp. **Thiết kế tốt phát triển cùng bằng chứng về mức độ biến đổi của nghiệp vụ.**
+If the system later accumulates many fee rules and variants, consider an extensible policy model then. **Good design evolves alongside evidence of real business variation.**
 
-## 6. “Definition of Done” và chất lượng được xây ngay trong công việc
+## 6. "Definition of Done" and Building Quality Into Daily Work
 
-### 6.1. Hoàn thành một ticket khác với sản phẩm sẵn sàng sử dụng
+### 6.1. Closing a Ticket Differs From Ready-to-Use Software
 
-Ví dụ, người phát triển viết xong chức năng đăng nhập nhưng chưa kiểm tra quyền truy cập, chưa tích hợp với dịch vụ xác thực thật hoặc chưa xử lý lỗi hết phiên. Đánh dấu `Done` vì “đã viết xong code” có thể khiến người khác hiểu sai trạng thái sản phẩm.
+Suppose a developer finishes login code without checking access permissions, integrating the real auth service, or handling expired sessions. Marking it `Done` because "coding is finished" misleads others about product readiness.
 
-Trong **Scrum Guide**, *Definition of Done* là mô tả chính thức về trạng thái Increment khi đáp ứng các tiêu chuẩn chất lượng cần thiết cho sản phẩm. Công việc không đạt Definition of Done **không được coi là một phần của Increment**. Nếu tổ chức có một tiêu chuẩn DoD chung, các Scrum Team phải tuân thủ mức tối thiểu đó; nếu chưa có, Scrum Team tạo định nghĩa phù hợp cho sản phẩm.
+In the **Scrum Guide**, *Definition of Done* is a formal description of the state of the Increment when it meets the quality measures required for the product. Work not meeting the Definition of Done **cannot be considered part of an Increment**. If an organization has an established DoD standard, all Scrum Teams must follow it as a minimum; otherwise, the Scrum Team creates one appropriate for the product.
 
-Một DoD minh họa cho đội phát triển web có thể bao gồm:
+An illustrative DoD for a web product team might cover:
 
-| Tiêu chí DoD minh họa | Cách có thể xác minh |
+| Sample DoD Criterion | How to Verify |
 | --- | --- |
-| Chức năng thỏa tiêu chí chấp nhận đã thống nhất | Review hành vi với ví dụ cụ thể và kiểm thử phù hợp |
-| Code đã tích hợp, build và bộ kiểm thử trọng yếu đạt | Pipeline CI tin cậy, không có lỗi bị bỏ qua không có giải trình |
-| Các thay đổi quan trọng được xem xét kỹ thuật | Review hoặc làm việc cặp theo chính sách của đội |
-| Bảo mật, dữ liệu, logging và khả năng truy cập đã được đánh giá theo rủi ro | Kiểm tra các trường hợp/tiêu chuẩn áp dụng |
-| Có thể phát hành và vận hành an toàn | Triển khai, cấu hình, quan sát và phương án phục hồi phù hợp |
-| Tài liệu cần thiết được cập nhật | Hợp đồng API, hướng dẫn vận hành hay quyết định thiết kế thực sự bị tác động |
+| Functionality satisfies agreed acceptance criteria | Review behavior with concrete examples and matching tests |
+| Code integrated, builds cleanly, critical test suites pass | Reliable CI pipeline, no unexplained skipped failures |
+| Significant changes technically reviewed | Peer review or pairing per team agreement |
+| Security, data integrity, logging, and accessibility assessed by risk | Check applicable standards and cases |
+| Safe to release and operate | Deployment, config, observability, and recovery ready |
+| Essential docs updated | Affected API contracts, runbooks, or design decisions updated |
 
-**Đây chỉ là ví dụ**, không phải danh sách bắt buộc mà Scrum Guide quy định chi tiết. DoD phải cụ thể, có thể kiểm tra và phù hợp bối cảnh; nếu quá chung như “code chất lượng tốt” thì khó dùng, còn nếu quá hình thức sẽ tạo công việc không đem lại an toàn.
+**These are examples only**, not a rigid checklist mandated by the Scrum Guide. DoD must be specific, verifiable, and context-fit; vague phrases like "good code quality" lack teeth, whereas bureaucratic checkboxes add overhead without safety.
 
-### 6.2. Acceptance criteria, DoD và mục tiêu sản phẩm
+### 6.2. Acceptance Criteria, DoD, and Product Goals
 
-Ba khái niệm giải quyết ba lớp vấn đề:
+Three concepts solve three distinct layers:
 
-- **Acceptance criteria (tiêu chí chấp nhận)** mô tả hành vi/ràng buộc cụ thể của một hạng mục. Ví dụ: phí giao tiêu chuẩn bằng 0 ở đúng ngưỡng 500.000đ.
-- **Definition of Done** xác định tiêu chuẩn chất lượng nhất quán để hạng mục được coi là hoàn thành trong Increment.
-- **Mục tiêu sản phẩm / Sprint Goal** cho biết vì sao các hạng mục được thực hiện và kết quả cần hướng tới.
+- **Acceptance criteria** specify concrete behavior/constraints of one item. Example: standard shipping is 0 at exactly 500,000 VND.
+- **Definition of Done** defines the consistent quality standard required for work to count inside an Increment.
+- **Product Goal / Sprint Goal** explains why items are built and what outcome they serve.
 
-Ví dụ, một user story “người mua thấy tổng tiền trước xác nhận” có thể đạt các tiêu chí giao diện nhưng vẫn chưa hoàn thành nếu thiếu kiểm tra phân quyền hay giao dịch. Ngược lại, một hạng mục đáp ứng DoD về kỹ thuật vẫn có thể **chưa tạo outcome mong muốn** nếu giả thuyết sản phẩm ban đầu sai. Đội cần cả hai vòng kiểm chứng: **sản phẩm có hoạt động đúng và an toàn không?**; **nó có tạo giá trị không?**
+For instance, a story "buyer sees total before confirming" might satisfy UI criteria yet fail completion if missing permission or transaction checks. Conversely, an item meeting technical DoD can still **fail to create the intended outcome** if the product hypothesis was flawed. Teams need both validation loops: **does the product work accurately and safely?** and **does it deliver value?**
 
-## 7. Nợ kỹ thuật: nhận diện, quản lý và lựa chọn đầu tư
+## 7. Technical Debt: Identifying, Managing, and Investing Deliberately
 
-**Nợ kỹ thuật (*technical debt*)** là cách nói về chi phí thay đổi trong tương lai do các quyết định, giới hạn hoặc giải pháp kỹ thuật hiện tại gây ra. Thuật ngữ “nợ” hữu ích khi nhấn mạnh rằng một lựa chọn nhanh trước mắt có thể làm công việc sau tốn thêm chi phí. Tuy nhiên, không phải mọi mã chưa hoàn hảo đều là nợ kỹ thuật, và không phải mọi khoản nợ đều là lỗi do thiếu trách nhiệm.
+**Technical debt** is a metaphor for future cost of change caused by current technical choices, limits, or workarounds. The "debt" framing helps highlight that a quick shortcut now can add recurring interest later. However, not all imperfect code is technical debt, and not all debt reflects irresponsibility.
 
-### 7.1. Nguồn gốc nợ kỹ thuật thường gặp
+### 7.1. Common Origins of Technical Debt
 
-- **Chủ động và có giới hạn:** đội chọn giải pháp đơn giản để kiểm chứng nhu cầu, biết rõ rủi ro và đặt điều kiện xem lại.
-- **Thiếu hiểu biết tại thời điểm xây:** sau khi người dùng sử dụng, đội mới biết mô hình dữ liệu ban đầu chưa phù hợp.
-- **Để lỗi tích tụ:** bỏ qua kiểm thử, vi phạm ranh giới kiến trúc, sao chép logic hoặc duy trì pipeline hỏng quá lâu.
-- **Môi trường thay đổi:** phụ thuộc hết hỗ trợ, yêu cầu bảo mật mới hoặc tải thực tế vượt giả định cũ.
+- **Deliberate and bounded:** team picks a simple approach to test demand, knows the risk, and sets conditions to revisit.
+- **Limited knowledge at build time:** after real usage, the team learns the initial data model fits poorly.
+- **Accumulated neglect:** skipping tests, violating architectural boundaries, duplicating logic, or tolerating broken pipelines.
+- **Changing environment:** deprecated dependencies, new security standards, or real traffic outgrowing initial assumptions.
 
-Điều cần quản lý không chỉ là “bao nhiêu nợ”, mà là **nợ ở đâu, tác động đến luồng tạo giá trị thế nào, và khi nào nên trả**.
+What must be managed is not just "how much debt," but **where debt sits, how it affects value flow, and when paying it down makes sense**.
 
-### 7.2. Ghi nợ dưới dạng rủi ro và tác động
+### 7.2. Framing Debt as Risk and Impact
 
-Một ghi nhận nợ kỹ thuật hữu ích có thể có các phần:
+A helpful technical-debt record includes:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| Vấn đề | Ba nơi khác nhau cùng tính phí vận chuyển |
-| Tác động hiện tại | Mỗi thay đổi quy tắc phải sửa và kiểm thử lặp lại; đã xuất hiện kết quả không nhất quán |
-| Rủi ro nếu trì hoãn | Sai phí giao hàng, tăng thời gian sửa và số lỗi hồi quy |
-| Phương án nhỏ nhất | Tách chính sách phí chung, bổ sung test ở trường hợp ranh giới |
-| Ước lượng/độ bất định | Phụ thuộc vào số nơi gọi và khả năng chuẩn hóa dữ liệu |
-| Điều kiện ưu tiên | Trước khi triển khai chính sách phí mới hoặc khi lỗi liên quan xuất hiện |
-| Cách kiểm chứng kết quả | Một nguồn quy tắc thống nhất, test đạt, lỗi phí giảm và thay đổi tiếp theo dễ hơn |
+| Problem | Three separate modules duplicate shipping-fee calculations |
+| Current impact | Every rule update requires triple edits and retesting; inconsistencies already surfaced |
+| Risk if deferred | Wrong shipping fees, slower fixes, more regressions |
+| Smallest fix | Extract shared fee policy and add boundary tests |
+| Estimate / uncertainty | Depends on caller count and data normalization needs |
+| Priority trigger | Before launching next fee policy or when fee bugs recur |
+| Verification criteria | Single source of truth, passing tests, fewer fee errors, faster future edits |
 
-Cách ghi này giúp Product Owner và đội kỹ thuật **thảo luận nợ như một vấn đề giá trị và rủi ro**, thay vì coi nó là nhu cầu kỹ thuật mơ hồ không liên quan backlog.
+Framing debt this way lets the Product Owner and engineers **discuss debt in terms of value and risk**, instead of treating it as vague technical complaints disconnected from the backlog.
 
-### 7.3. Khi nào nên trả nợ?
+### 7.3. When Should Debt Be Paid Down?
 
-Ưu tiên cao khi:
+Prioritize high when:
 
-- Nợ chặn những thay đổi có giá trị đã biết trong tương lai gần.
-- Gây lỗi hoặc rủi ro bảo mật, tin cậy, mất dữ liệu.
-- Là nút thắt làm nhiều hạng mục chờ đợi, kiểm thử khó hoặc triển khai thường xuyên thất bại.
-- Có cách cải thiện nhỏ, tác động rõ và dễ kiểm chứng.
+- Debt blocks known near-term valuable changes.
+- It causes defects or risks security, reliability, or data loss.
+- It creates a bottleneck delaying many items, breaking tests, or failing deployments.
+- A small, verifiable improvement yields clear impact.
 
-Có thể hoãn có chủ đích khi:
+Defer deliberately when:
 
-- Khu vực mã ít thay đổi, không gây rủi ro đáng kể.
-- Phương án “hoàn hảo hơn” tốn chi phí lớn nhưng lợi ích không rõ.
-- Nghiệp vụ còn bất định và một abstraction phức tạp sẽ bị thay thế sớm.
+- Code rarely changes and poses minimal risk.
+- A "cleaner" rewrite costs heavily with unclear benefit.
+- Domain rules remain uncertain and premature abstractions would soon be discarded.
 
-Quy tắc thực hành là **dọn sạch phần liên quan khi thay đổi** (*Boy Scout Rule*) trong phạm vi an toàn và phù hợp, thay vì bắt mọi hạng mục phải kèm theo cuộc đại tu không giới hạn.
+A sound habit is **leaving touched areas cleaner** (*Boy Scout Rule*) within safe bounds, rather than turning every item into an unbounded rewrite.
 
-## 8. Đo lường chất lượng kỹ thuật và khả năng thích ứng
+## 8. Measuring Technical Quality and Adaptability
 
-Đo lường nên giúp đội trả lời: “Chúng ta có thể **đưa một thay đổi có ích** tới người dùng sớm và an toàn đến mức nào?” Chỉ số riêng lẻ hiếm khi đủ.
+Metrics should help a team answer: "How early and safely can we **put a useful change** in front of users?" Isolated metrics rarely suffice.
 
-| Nhóm tín hiệu | Ví dụ | Điều cần thận trọng |
+| Signal Group | Examples | Cautions |
 | --- | --- | --- |
-| **Tốc độ và khả năng giao hàng** | Thời gian từ bắt đầu thay đổi đến khi phát hành, tần suất phát hành | Nhanh hơn không có nghĩa tính năng đúng hoặc có giá trị hơn |
-| **Độ tin cậy khi thay đổi** | Tỷ lệ thay đổi dẫn tới sự cố, thời gian khôi phục sau lỗi | Cần thống nhất cách phân loại thay đổi, sự cố và mốc thời gian |
-| **Dòng công việc** | WIP, throughput, cycle time, tuổi việc đang làm | Kích thước hạng mục khác nhau; số lượng không đồng nghĩa giá trị |
-| **Chất lượng phản hồi kỹ thuật** | Thời gian pipeline, tỷ lệ test không ổn định, độ trễ review | Không được tối ưu tốc độ bằng cách bỏ kiểm tra quan trọng |
-| **Chất lượng sản phẩm** | Lỗi lọt sản xuất, sự cố bảo mật, trải nghiệm người dùng, tỷ lệ hoàn tất tác vụ | Cần quan sát cả rủi ro và outcome; lỗi ít vì ít người dùng chưa chắc tốt |
-| **Dễ bảo trì** | Số nơi phải sửa cho một quy tắc, thời gian hiểu mã, phụ thuộc gây cản trở | Đánh giá cùng ngữ cảnh; tránh dùng một “điểm maintainability” làm sự thật tuyệt đối |
+| **Delivery speed & capability** | Time from change start to release; deployment frequency | Faster does not mean features are right or valuable |
+| **Change reliability** | Change failure rate; time to recover from incidents | Align definitions for change types, incidents, and timestamps |
+| **Workflow** | WIP, throughput, cycle time, work item age | Item sizes vary; volume never equals value |
+| **Technical feedback quality** | Pipeline duration, flaky test rate, review wait time | Never speed up by stripping vital checks |
+| **Product quality** | Production defects, security incidents, UX issues, task completion | Track both risk and outcome; low bug counts from zero users mean little |
+| **Maintainability** | Files touched per rule change, onboarding time, blocking dependencies | Interpret with context; never treat a single score as absolute truth |
 
-Những chỉ số như thời gian từ thay đổi mã đến triển khai, tần suất triển khai, tỷ lệ thay đổi gây lỗi và thời gian phục hồi thường được nhắc đến trong nghiên cứu **DORA** về hiệu suất giao phần mềm. Khái niệm/định nghĩa có thể thay đổi qua các phiên bản bộ đo; khi sử dụng cần công bố ranh giới đo và tham khảo hướng dẫn hiện hành.
+Metrics like lead time for changes, deployment frequency, change failure rate, and recovery time appear widely in **DORA** software-delivery research. Definitions evolve across research editions; always state measurement boundaries and consult current guidance when adopting them.
 
-**Không dùng số dòng mã, số commit, số story point hoặc code coverage để xếp hạng cá nhân.** Những phép đo này dễ bị tối ưu sai, không trực tiếp phản ánh khả năng giao giá trị đáng tin cậy. Với xu hướng cải tiến, nên xem số liệu theo thời gian, kết hợp câu chuyện thực tế đằng sau thay đổi, phân bố và điều kiện quan sát.
+**Never use lines of code, commit counts, story points, or code coverage to rank individuals.** Those numbers invite gaming and fail to reflect reliable value delivery. Watch trends over time alongside real stories, distributions, and observation conditions.
 
-### 8.1. Ví dụ sử dụng dữ liệu đúng cách
+### 8.1. Example of Using Data Properly
 
-Một đội thấy thời gian chờ code review tăng từ **0,5 ngày** lên **3 ngày** trong hai tháng, trong khi số hạng mục đang chờ review cũng tăng. Dữ liệu này gợi ý **nút thắt trong dòng công việc**; chưa đủ để kết luận người review thiếu năng lực.
+A team sees code review wait time climb from **0.5 days** to **3 days** over two months while items awaiting review pile up. This signals a **workflow bottleneck**—not proof that reviewers are incompetent.
 
-Đội có thể thử:
+The team can try:
 
-1. Chia thay đổi thành các phần nhỏ, vẫn giữ khả năng kiểm thử.
-2. Đặt WIP limit cho cột review và công khai chính sách ưu tiên.
-3. Dành thời gian xem xét thay đổi quan trọng sớm hơn; phối hợp thiết kế trước khi viết nhiều mã.
-4. Theo dõi thời gian chờ, tỷ lệ lỗi hồi quy và chất lượng phản hồi sau vài tuần.
+1. Splitting changes into smaller, still testable slices.
+2. Setting a WIP limit on review and publishing prioritization rules.
+3. Reviewing key changes earlier; aligning on design before writing lots of code.
+4. Checking wait time, regression rate, and feedback quality after a few weeks.
 
-Nếu thời gian chờ giảm nhưng lỗi hồi quy tăng, đội cần điều chỉnh; **tối ưu thời gian review bằng cách duyệt qua loa là tối ưu sai**.
+If wait time drops while regressions rise, adjust—**optimizing review speed by rubber-stamping is a false optimization**.
 
-## 9. Kết hợp nguyên tắc này với Scrum, Kanban và XP
+## 9. Combining This Principle With Scrum, Kanban, and XP
 
-Các cách tổ chức công việc giải quyết vấn đề khác nhau nhưng có thể kết hợp thực hành kỹ thuật:
+Work-organization methods solve different problems yet readily integrate engineering practices:
 
-| Bối cảnh | Cách áp dụng nguyên tắc |
+| Context | How to Apply the Principle |
 | --- | --- |
-| **Scrum** | Đưa chất lượng vào Definition of Done; chọn Sprint Goal có giá trị; bảo đảm Increment đáp ứng tiêu chuẩn; dùng Sprint Retrospective để cải thiện kỹ thuật và cách phối hợp |
-| **Kanban Method** | Trực quan hóa bước kiểm thử, review, triển khai; quản lý WIP; công khai chính sách chất lượng; quan sát điểm tắc nghẽn và chu kỳ phản hồi |
-| **XP** | Tập trung vào TDD/test-first, refactoring, CI, pair programming, thiết kế đơn giản và phát hành nhỏ; phối hợp chặt với phản hồi nghiệp vụ |
-| **User story và backlog** | Làm rõ hành vi, rủi ro kỹ thuật và mục tiêu giá trị; biểu diễn cải tiến chất lượng/rủi ro bằng hạng mục có thể ưu tiên; không giấu toàn bộ công việc bảo trì khỏi quá trình lập kế hoạch |
-| **Phát triển sản phẩm** | Kiểm chứng cả outcome của người dùng lẫn khả năng duy trì chất lượng; không dồn mọi sự quan tâm vào số tính năng đã giao |
+| **Scrum** | Embed quality in Definition of Done; choose valuable Sprint Goals; keep Increments up to standard; use Sprint Retrospectives to improve engineering and collaboration |
+| **Kanban Method** | Visualize testing, review, and deployment steps; manage WIP; make quality policies explicit; monitor bottlenecks and feedback cycles |
+| **XP** | Emphasize TDD/test-first, refactoring, CI, pairing, simple design, and small releases closely coupled with business feedback |
+| **User stories & backlog** | Clarify behavior, technical risks, and value goals; represent quality/risk work as prioritizable items rather than hiding maintenance off-plan |
+| **Product development** | Verify both user outcomes and sustainable quality instead of obsessing solely over shipped feature count |
 
-Điểm cần phân biệt: **Scrum không định nghĩa chi tiết phải dùng TDD hay pipeline CI nào**; **Kanban Method không tự động bảo đảm tính đúng của mã**; **XP không thay thế nhu cầu ưu tiên sản phẩm phù hợp**. Đội chọn các cơ chế phối hợp và kỹ thuật để giải quyết trở ngại thật, với tiêu chí kiểm chứng rõ ràng.
+Important distinctions: **Scrum does not prescribe specific TDD or CI tools**; **Kanban Method does not automatically ensure code correctness**; **XP does not remove the need for sound product prioritization**. Teams choose coordination and engineering practices to solve real obstacles with verifiable criteria.
 
-### 9.1. Không tách “công việc tính năng” và “công việc chất lượng” thành hai thế giới
+### 9.1. Never Split "Feature Work" and "Quality Work" Into Separate Worlds
 
-Một cách lập kế hoạch chưa tốt là luôn ưu tiên tính năng, rồi đặt mọi việc kiểm thử, refactor và bảo mật vào “khi nào rảnh”. Khi lỗi và chi phí thay đổi tăng, khả năng giao tính năng mới sẽ giảm.
+A poor planning habit always prioritizes features while relegating testing, refactoring, and security to "whenever we have spare time." As defects and change costs mount, feature delivery slows down.
 
-Cách trao đổi hiệu quả hơn:
+A better conversation:
 
-- Với **mỗi hạng mục**, xác định tiêu chí chất lượng cần đạt ngay trong lần giao.
-- Với **nợ kỹ thuật đáng kể**, mô tả rủi ro, giá trị của việc sửa và tác động nếu hoãn.
-- Khi cần đầu tư nền tảng lớn, chia thành các bước nhỏ có thể xác minh và phù hợp với kế hoạch sản phẩm.
-- Ưu tiên cải tiến trên cơ sở dữ liệu về nút thắt, sự cố, chi phí thay đổi và giá trị tương lai.
+- For **every item**, specify the quality bar required on delivery.
+- For **major tech debt**, describe risk, fix value, and cost of deferring.
+- When **large foundational investments** are needed, slice them into verifiable steps aligned with product plans.
+- Prioritize improvements using data on bottlenecks, incidents, change costs, and future value.
 
-Không có tỷ lệ phần trăm cố định được Agile áp đặt cho “tính năng” và “nợ kỹ thuật”. Đội cần cân đối theo rủi ro, mục tiêu và hiện trạng hệ thống.
+Agile sets no fixed percentage split between "features" and "tech debt." Balance them by risk, goals, and system health.
 
-## 10. Tình huống xuyên suốt: đội thanh toán bị chậm vì chất lượng tích tụ
+## 10. Running Case: Checkout Team Slowed by Accumulated Quality Issues
 
-Một nhóm phát triển sản phẩm thương mại điện tử muốn thay đổi cách tính phí, tích hợp cổng thanh toán mới và giao cải tiến hằng tuần. Họ dùng Sprint hai tuần, có user story và thực hiện Daily Scrum. Tuy vậy, mỗi lần sửa quy tắc tính tiền thường gây lỗi ở đơn hoàn tiền hoặc báo cáo doanh thu.
+An e-commerce team wants to update fee rules, integrate a new payment gateway, and deliver weekly improvements. They run two-week Sprints, write user stories, and hold Daily Scrums. Yet every pricing tweak breaks refunds or revenue reports.
 
-**Quan sát ban đầu (số liệu giả định để minh họa):**
+**Initial observations (illustrative scenario):**
 
-| Hiện trạng | Dấu hiệu |
+| Current State | Symptom |
 | --- | --- |
-| Quy tắc tính phí | Được chép trong ba module |
-| Kiểm thử | Chủ yếu kiểm tra thủ công sau khi hoàn tất tính năng |
-| Tích hợp | Nhiều nhánh tồn tại lâu; xung đột chỉ được phát hiện gần cuối Sprint |
-| Review | Nhiều thay đổi lớn cùng chờ một người |
-| Phát hành | Đội ngại phát hành nhỏ vì khó biết phần nào có thể bị hỏng |
-| Phản hồi sản phẩm | Người dùng phản ánh lỗi nhưng nguyên nhân khó truy vết |
+| Fee rules | Duplicated across three modules |
+| Testing | Mostly manual after features finish |
+| Integration | Long-lived branches; conflicts surfaced near Sprint end |
+| Reviews | Large batches queued behind one reviewer |
+| Releases | Fear of small releases because blast radius is unknown |
+| Product feedback | Users report bugs whose root causes are hard to trace |
 
-### 10.1. Chọn vấn đề theo rủi ro và tác động
+### 10.1. Pick Problems by Risk and Impact
 
-Nhóm xác định mục tiêu: **giảm lỗi quy tắc tính tiền và giảm thời gian đưa thay đổi an toàn ra môi trường sử dụng**. Product Owner quan tâm vì sai phí ảnh hưởng trực tiếp đến khách hàng. Developers và người phụ trách vận hành quan tâm vì lỗi mất nhiều thời gian sửa. Scrum Master (nếu đội dùng Scrum) hỗ trợ nhóm nhìn thấy trở ngại và cải tiến cách phối hợp, không tự đưa ra mọi quyết định kỹ thuật thay Developers.
+The team sets a goal: **cut pricing rule defects and shorten time to release safe changes**. The Product Owner cares because wrong fees hurt customers. Developers and ops care because bugs consume repair time. The Scrum Master (if using Scrum) helps expose impediments and improve collaboration rather than dictating technical fixes for Developers.
 
-Họ không bắt đầu bằng quyết định “viết lại toàn bộ hệ thống”. Thay vào đó, chọn một **lát cắt** có thể cải thiện ngay: quy tắc phí vận chuyển.
+Instead of a "full system rewrite," they pick one immediate **slice**: shipping-fee rules.
 
-### 10.2. Vòng cải tiến thứ nhất: tạo nền tảng tin cậy
+### 10.2. First Improvement Loop: Build a Reliable Foundation
 
-1. Thu thập các trường hợp nghiệp vụ và lỗi từng xảy ra, đặc biệt trường hợp ngưỡng và ngoại lệ.
-2. Bổ sung test đặc trưng hóa hành vi đang có, làm rõ hành vi nào thực sự đúng.
-3. Tách quy tắc phí khỏi các đường đi gọi khác nhau, giảm nhân bản.
-4. Tích hợp thường xuyên vào nhánh chung và cấu hình CI chạy kiểm thử nhanh, đáng tin.
-5. Giữ các thay đổi nhỏ và dùng review có trọng tâm ở những chỗ liên quan giao dịch.
+1. Collect business cases and past bugs, especially boundary and exception scenarios.
+2. Add characterization tests locking down expected behavior and clarifying ambiguities.
+3. Extract fee rules from separate call paths to eliminate duplication.
+4. Integrate frequently to mainline and configure fast, trustworthy CI checks.
+5. Keep changes small and focus reviews closely on transaction-critical paths.
 
-Khi test thất bại, nhóm phân biệt **lỗi do thay đổi hành vi**, **lỗi test không ổn định** và **vấn đề môi trường**, rồi xử lý nguyên nhân. Không đánh dấu thành công chỉ vì chạy lại nhiều lần cuối cùng có một lần xanh.
+When tests fail, distinguish **real behavior breaks**, **flaky tests**, and **environment issues**, fixing root causes. Never mark a build green just because re-running five times finally passed once.
 
-### 10.3. Vòng cải tiến thứ hai: quan sát luồng và phát hành
+### 10.3. Second Improvement Loop: Observe Flow and Releases
 
-Nhóm trực quan hóa các bước `Ready → In development → Review → Verification → Ready to release → Done`. Họ thấy công việc dồn tại `Review` và `Verification`, nên:
+The team visualizes `Ready → In development → Review → Verification → Ready to release → Done`. Seeing bottlenecks at `Review` and `Verification`, they:
 
-- Giới hạn việc dở dang theo năng lực thực tế.
-- Chia hạng mục lớn thành các phần trọn vẹn có thể kiểm chứng.
-- Bổ sung kiểm thử tích hợp tại hợp đồng với dịch vụ thanh toán.
-- Làm rõ chính sách xử lý lỗi khẩn và mức kiểm tra trước phát hành.
-- Ghi nhận thời gian chờ, sự cố và mức độ tin cậy khi triển khai.
+- Cap WIP to match actual capacity.
+- Slice large items into complete verifiable pieces.
+- Add contract integration tests around the payment gateway boundary.
+- Clarify expediting policy and pre-release check depth.
+- Track wait times, incidents, and deployment reliability.
 
-Nhóm vẫn cần nhìn **toàn bộ** từ yêu cầu đến giá trị người dùng. Một lần cải thiện thời gian CI nhưng không giảm hàng chờ review có thể chưa làm lead time tốt hơn.
+Still watch **end-to-end** flow from need to user value. Speeding up CI without shrinking review queues may leave lead time unchanged.
 
-### 10.4. Vòng cải tiến thứ ba: trả lời câu hỏi sản phẩm
+### 10.4. Third Improvement Loop: Answer Product Questions
 
-Khi quy tắc phí được kiểm chứng và phát hành ổn định hơn, Product Owner có thể thử chính sách phí mới cho một nhóm khách hàng trong phạm vi kiểm soát. Đội theo dõi tỷ lệ hoàn tất thanh toán, lỗi giao dịch và phản hồi về chi phí. Nếu giả thuyết sai, họ có thể điều chỉnh sớm mà ít phải lo phá vỡ toàn bộ hệ thống.
+With verified fee rules and steadier releases, the Product Owner can trial a new fee policy with a controlled customer cohort. The team monitors checkout completion, transaction errors, and pricing feedback. If the hypothesis fails, they adjust early without fearing system-wide breakage.
 
-**Đây là mối liên hệ trực tiếp với Agile:** năng lực kỹ thuật và thiết kế tốt giúp giảm rào cản giữa phản hồi mới và một quyết định sản phẩm được kiểm chứng. Mục tiêu cuối không phải “bộ test đẹp”, mà là **có thể thay đổi sản phẩm đúng hướng với rủi ro kiểm soát được**.
+**Here is the direct link to Agile:** technical excellence and good design remove friction between fresh feedback and a validated product decision. The end goal is not "a pretty test suite," but **steering the product in the right direction with controlled risk**.
 
-## 11. Những ngộ nhận phổ biến
+## 11. Common Misconceptions
 
-| Phát biểu | Điều cần hiểu lại |
+| Statement | What to Rethink |
 | --- | --- |
-| “Agile ưu tiên nhanh nên kiểm thử có thể làm sau” | Agile muốn giao giá trị thường xuyên và bền vững; bỏ chất lượng thường làm thay đổi về sau chậm hơn. |
-| “Thiết kế tốt là thiết kế hoàn chỉnh toàn hệ thống trước khi code” | Cần thiết kế đủ theo rủi ro và ràng buộc đã biết, rồi cải tiến có kiểm chứng khi học thêm. |
-| “Refactoring là sửa bug hoặc bổ sung tính năng” | Refactoring giữ nguyên hành vi quan sát được; bug fix và tính năng mới làm thay đổi hành vi. |
-| “Có 100% code coverage tức là hệ thống an toàn” | Coverage không chứng minh kiểm thử đúng, cũng không bao phủ mọi tích hợp, bảo mật và vận hành. |
-| “CI nghĩa là mua một công cụ chạy pipeline” | CI là thực hành tích hợp và xác minh thường xuyên; công cụ chỉ hỗ trợ thực hành đó. |
-| “Đội Scrum phải dùng TDD” | Scrum Guide không bắt buộc TDD. Đội chọn thực hành kỹ thuật phù hợp để đạt chất lượng của Increment. |
-| “Một lớp/interface cho mỗi hàm là thiết kế tốt” | Trừu tượng cần làm trách nhiệm và thay đổi rõ hơn; quá nhiều lớp có thể tăng độ phức tạp. |
-| “Mọi mã cũ phải viết lại” | Cần ưu tiên theo rủi ro và tác động; nhiều cải tiến nhỏ, có test, an toàn hơn một lần viết lại không kiểm soát. |
-| “Nợ kỹ thuật chỉ do lập trình viên lười” | Nợ có thể đến từ lựa chọn có ý thức, thay đổi bối cảnh hoặc thiếu thông tin; cần quản lý như vấn đề hệ thống. |
-| “Tối ưu tốc độ hoàn thành ticket là đủ” | Nên đo khả năng giao giá trị và phản hồi với thay đổi, cùng chất lượng và độ ổn định. |
-| “Review càng nhiều vòng càng an toàn” | Thêm vòng chỉ có ích khi giảm rủi ro đủ lớn; bàn giao và chờ đợi dư thừa có thể làm hệ thống chậm. |
+| "Agile prioritizes speed, so testing can wait" | Agile seeks frequent, sustainable value; skipping quality makes later changes slower. |
+| "Good design means designing the entire system upfront" | Design enough for known risks and constraints, then evolve with verified learning. |
+| "Refactoring means fixing bugs or adding features" | Refactoring preserves observable behavior; bug fixes and features alter behavior. |
+| "100% code coverage means a safe system" | Coverage proves neither right assertions nor integration, security, and ops readiness. |
+| "CI means buying a pipeline tool" | CI is the practice of frequent integration and automated verification; tools merely support it. |
+| "Scrum teams must use TDD" | Scrum Guide does not mandate TDD. Teams choose fitting technical practices to meet Increment quality. |
+| "A class/interface per method is good design" | Abstractions should clarify responsibilities and change; excess layers add complexity. |
+| "All legacy code must be rewritten" | Prioritize by risk and impact; small, test-backed incremental fixes are safer than uncontrolled rewrites. |
+| "Tech debt only comes from lazy developers" | Debt can stem from deliberate trade-offs, shifting context, or missing info; manage it systemically. |
+| "Optimizing ticket completion speed is enough" | Measure value delivery and responsiveness alongside quality and stability. |
+| "More review rounds always mean higher safety" | Extra rounds help only when cutting real risk; redundant handoffs and waits slow flow. |
 
-## 12. Hướng dẫn thực hành cho đội phát triển
+## 12. Practical Guide for Development Teams
 
-Đội có thể bắt đầu bằng một vòng cải tiến nhỏ, tránh áp dụng đồng loạt các quy tắc mà không biết vấn đề nào cần giải quyết.
+Start with one small improvement loop instead of imposing sweeping rules without knowing which bottleneck matters.
 
-### Bước 1 — Chọn một vấn đề kỹ thuật đang cản trở giá trị
+### Step 1 — Pick One Technical Issue Blocking Value
 
-Ví dụ: “Mỗi lần sửa phí vận chuyển có nguy cơ gây sai tổng tiền ở màn hình thanh toán”. Diễn đạt này cụ thể hơn “code thiếu clean”.
+Example: "Every shipping-fee edit risks miscalculating checkout totals." That is far sharper than "code isn't clean."
 
-### Bước 2 — Thu thập bằng chứng
+### Step 2 — Gather Evidence
 
-Xem những lỗi từng xảy ra, số vị trí cùng định nghĩa quy tắc, thời gian kiểm thử, thời gian review và thời gian đến môi trường thật. Hỏi người vận hành hoặc hỗ trợ khách hàng về hậu quả thực tế.
+Check past defects, how many places define the rule, test duration, review waits, and time to reach production. Ask operations or support about real-world fallout.
 
-### Bước 3 — Xác định tiêu chí thành công và giới hạn an toàn
+### Step 3 — Define Success Criteria and Safety Boundaries
 
-Ví dụ: các trường hợp ngưỡng phí đều có test; mỗi thay đổi quy tắc chỉ cần sửa một nơi; lỗi phí mới không tăng; thời gian đến phát hành được theo dõi. Các điều kiện phân quyền, nhất quán dữ liệu và bảo mật vẫn bắt buộc.
+For instance: boundary cases have automated tests; rule edits touch one place; zero rise in fee bugs; lead time to release is tracked. Authorization, data integrity, and security stay mandatory.
 
-### Bước 4 — Chọn hành động nhỏ có khả năng tác động
+### Step 4 — Choose One High-Impact Small Action
 
-Có thể bổ sung kiểm thử ranh giới, tách chính sách nghiệp vụ, cải thiện CI hoặc giảm kích thước thay đổi để review nhanh hơn. Không nhất thiết làm mọi việc cùng lúc.
+Add boundary tests, extract a business policy, stabilize CI, or shrink PR sizes to speed reviews. You do not have to fix everything at once.
 
-### Bước 5 — Đưa việc chất lượng vào cách lập kế hoạch hiện có
+### Step 5 — Fold Quality Work Into Existing Planning
 
-Nếu dùng Scrum, gắn tiêu chuẩn chất lượng với DoD và xem lại trở ngại tại retrospective. Nếu dùng Kanban, đặt chính sách chất lượng cho các bước và theo dõi WIP. Nếu chọn thực hành XP, dùng TDD/CI/refactoring theo rủi ro và khả năng đội.
+In Scrum, tie quality standards to DoD and inspect obstacles in retrospectives. In Kanban, set explicit stage policies and monitor WIP. If adopting XP practices, apply TDD/CI/refactoring based on risk and team skill.
 
-### Bước 6 — Đo lại sau thay đổi và tiếp tục học
+### Step 6 — Re-Measure After the Change and Keep Learning
 
-So sánh số lỗi, độ tin cậy, thời gian từ thay đổi đến phát hành và phản hồi của người dùng. Nếu cải tiến làm một chỉ số tốt lên nhưng làm chỉ số khác xấu đi, cần tìm nguyên nhân trước khi mở rộng.
+Compare defects, reliability, change-to-release time, and user feedback. If one metric improves while another worsens, diagnose causes before scaling the change.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một nhóm hoàn thành nhiều story mỗi Sprint nhưng thường xuyên gây lỗi hồi quy vẫn có thể **thiếu khả năng Agile thực chất**?
-2. Với quy tắc phí vận chuyển trong ví dụ Java, hãy xác định rõ một **refactoring**, một **bug fix** và một **thay đổi nghiệp vụ**.
-3. Nếu pipeline CI chạy **80 phút** và thường xuyên báo lỗi không ổn định, những hệ quả nào có thể xuất hiện đối với vòng phản hồi? Hãy đề xuất cách kiểm tra nguyên nhân trước khi tối ưu.
-4. Khi nào việc thêm một interface là hợp lý? Khi nào nó có thể chỉ làm tăng độ phức tạp?
-5. Một đội không có Sprint nhưng liên tục tích hợp, kiểm thử, phát hành an toàn và cải tiến luồng công việc có đang thực hành tinh thần nguyên tắc thứ 9 không? Vì sao?
-6. Nếu lỗi bảo mật tăng trong khi tần suất phát hành cũng tăng, đội cần điều chỉnh cách đo và chính sách chất lượng thế nào?
+1. Why can a team finishing many stories each Sprint yet causing frequent regressions still lack **real agility**?
+2. Using the Java shipping-fee example, define a clear **refactoring**, a **bug fix**, and a **business requirement change**.
+3. If a CI pipeline runs **80 minutes** and flakes often, how might that affect feedback loops? How would you investigate causes before optimizing?
+4. When does adding an interface make sense, and when does it just add complexity?
+5. Does a team without Sprints that continuously integrates, tests, releases safely, and improves flow practice Principle 9? Why?
+6. If security bugs climb alongside deployment frequency, how should the team adjust metrics and quality policies?
 
-### Tóm tắt
+### Summary
 
-**Năng lực kỹ thuật và thiết kế tốt là điều kiện giúp Agile bền vững qua thời gian.** TDD, kiểm thử tự động, CI, refactoring, review, thiết kế tiến hóa và khả năng quan sát là các thực hành hỗ trợ xây dựng phần mềm dễ thay đổi và đáng tin cậy. Chúng cần được lựa chọn theo rủi ro và mục tiêu, không dùng như nghi thức hoặc chỉ tiêu hình thức.
+**Technical excellence and good design keep Agile sustainable over time.** TDD, automated testing, CI, refactoring, code reviews, evolutionary design, and observability support building changeable, reliable software. Pick them by risk and purpose—never as rituals or vanity quotas.
 
-Scrum, Kanban, XP, user story và backlog giúp tổ chức và thực hiện công việc ở những cấp độ khác nhau. Khi kết hợp các cơ chế đó với chất lượng được xây dựng liên tục, đội có thể **nhận phản hồi sớm → thay đổi nhỏ → kiểm chứng nhanh → giao an toàn → học và cải tiến**, đúng với tinh thần Agile.
+Scrum, Kanban, XP, user stories, and backlogs organize and execute work at complementary levels. Pairing those mechanisms with continuous quality lets a team **gather early feedback → make small changes → verify quickly → deliver safely → learn and improve**, faithful to Agile's core spirit.
 
-## Tài liệu tham khảo
+## References
 
-1. [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — nguyên tắc thứ 9 về chú trọng năng lực kỹ thuật và thiết kế tốt; các nguyên tắc liên quan đến giao thường xuyên, tính đơn giản và cải tiến liên tục.
-2. [Manifesto for Agile Software Development](https://agilemanifesto.org/) — bốn giá trị cốt lõi của Agile.
-3. [The Scrum Guide](https://scrumguides.org/scrum-guide.html) (Scrum Guide 2020) — Increment, Definition of Done, trách nhiệm của Scrum Team và các cơ chế kiểm tra, thích ứng.
-4. [Martin Fowler — Refactoring](https://martinfowler.com/books/refactoring.html) — cải thiện cấu trúc bên trong mà không thay đổi hành vi quan sát được.
-5. [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — thực hành tích hợp thay đổi thường xuyên và kiểm chứng bằng build/test tự động.
-6. [Agile Alliance — Extreme Programming (XP)](https://agilealliance.org/glossary/xp/) — phương pháp XP và các thực hành phát triển phần mềm.
-7. [DORA — Research and guides](https://dora.dev/) — nghiên cứu về năng lực giao phần mềm, hiệu suất vận hành và cải tiến dựa trên dữ liệu.
+1. [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — Principle 9 on technical excellence and good design; related principles on frequent delivery, simplicity, and continuous improvement.
+2. [Manifesto for Agile Software Development](https://agilemanifesto.org/) — the four core values of Agile.
+3. [The Scrum Guide](https://scrumguides.org/scrum-guide.html) (Scrum Guide 2020) — Increment, Definition of Done, Scrum Team accountabilities, and inspect-and-adapt mechanisms.
+4. [Martin Fowler — Refactoring](https://martinfowler.com/books/refactoring.html) — improving internal structure without changing observable behavior.
+5. [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — integrating changes frequently and verifying via automated builds/tests.
+6. [Agile Alliance — Extreme Programming (XP)](https://agilealliance.org/glossary/xp/) — XP methodology and software development practices.
+7. [DORA — Research and guides](https://dora.dev/) — research on software delivery performance, operational reliability, and data-driven improvement.

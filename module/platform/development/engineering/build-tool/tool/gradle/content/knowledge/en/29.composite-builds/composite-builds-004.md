@@ -1,8 +1,8 @@
-# Dùng thư viện từ source cục bộ thay artifact đã công bố với Gradle Composite Build
+# Consuming a Library from Local Source Instead of a Published Artifact with Gradle Composite Builds
 
-## 1. Bài toán: sửa thư viện và kiểm tra ứng dụng mà không publish lặp đi lặp lại
+## 1. The Problem: Editing a Library and Testing an App Without Repeated Publishing
 
-Giả sử một ứng dụng Java dùng thư viện nội bộ đã phát hành trên Maven repository:
+Suppose a Java application uses an internal library published to a Maven repository:
 
 ```kotlin
 dependencies {
@@ -10,38 +10,38 @@ dependencies {
 }
 ```
 
-Thông thường Gradle tìm module `dev.learning:greeter-lib:1.0.0` trong các repository đã cấu hình, tải POM/Gradle Module Metadata và JAR rồi đưa artifact được chọn vào classpath.
+Normally, Gradle searches for module `dev.learning:greeter-lib:1.0.0` in configured repositories, downloads the POM/Gradle Module Metadata and JAR, and puts the selected artifact on the classpath.
 
-Khi cần sửa nhanh code của `greeter-lib` và chạy thử ứng dụng với thay đổi chưa công bố, một vòng làm việc thủ công có thể là:
+When you need to quickly edit `greeter-lib` code and test the application with unpublished changes, a manual workflow might look like:
 
 ```text
-Sửa source greeter-lib
+Edit greeter-lib source
     ↓
-Biên dịch + publish vào Maven local / kho thử nghiệm
+Compile + publish to Maven local / staging repo
     ↓
-Kiểm tra repository/cache/phiên bản
+Check repository/cache/version
     ↓
-Chạy lại demo-app
+Re-run demo-app
     ↓
-Sửa thêm → lặp lại publish
+Edit more → repeat publish
 ```
 
-Cách này tốn thời gian, tạo nguy cơ dùng nhầm artifact cũ trong cache và có thể ghi đè cùng một tọa độ đã công bố.
+This approach is time-consuming, risks picking up stale cached artifacts, and can overwrite the same published coordinates.
 
-**Gradle Composite Build** giải quyết trường hợp này bằng cách **kết hợp nhiều build độc lập**, rồi áp dụng **dependency substitution**: thay một module dependency có tọa độ Maven bằng project tương ứng trong một **included build**. Nhờ vậy ứng dụng có thể giữ nguyên:
+**Gradle Composite Builds** solve this case by **combining multiple independent builds** and applying **dependency substitution**: replacing a Maven-coordinate module dependency with the corresponding project in an **included build**. As a result, the application can keep:
 
 ```kotlin
 implementation("dev.learning:greeter-lib:1.0.0")
 ```
 
-nhưng khi bật composite, Gradle build `greeter-lib` từ source cục bộ và sử dụng output project đó thay cho JAR repository. Không cần publish lại sau mỗi lần sửa.
+yet when composite mode is enabled, Gradle builds `greeter-lib` from local source and uses that project output in place of the repository JAR. There is no need to republish after every edit.
 
-**Điểm chính:** Composite build thay đổi **cách Gradle resolve dependency trong build đang chạy**, không chỉnh dependency declaration trong source, không thay bytes của artifact đã phát hành và không tự publish source cục bộ lên repository.
+**Key takeaway:** Composite builds change **how Gradle resolves dependencies in the running build**; they do not edit dependency declarations in source, do not modify the bytes of the published artifact, and do not automatically publish local source to a repository.
 
-### 1.1. Mô hình trước và sau
+### 1.1. Before and After Model
 
 ```text
-KHÔNG dùng composite:
+WITHOUT composite:
 
 demo-app
   implementation("dev.learning:greeter-lib:1.0.0")
@@ -56,7 +56,7 @@ demo-app
                 compileClasspath/runtimeClasspath
 
 
-CÓ dùng composite:
+WITH composite:
 
 demo-app/settings.gradle.kts
   includeBuild("../greeter-lib")
@@ -68,7 +68,7 @@ demo-app/settings.gradle.kts
 demo-app: implementation("dev.learning:greeter-lib:1.0.0")
                           |
                           v
-              project source của greeter-lib
+              project source of greeter-lib
                           |
                           v
                   compileJava / jar
@@ -77,56 +77,56 @@ demo-app: implementation("dev.learning:greeter-lib:1.0.0")
                 compileClasspath/runtimeClasspath
 ```
 
-Ở cả hai nhánh, code Java consumer import cùng lớp và gọi cùng API. Khác biệt là **producer của dependency**: artifact repository so với project output từ source cục bộ.
+In both branches, consumer Java code imports the same class and calls the same API. The difference is the **producer of the dependency**: a repository artifact versus project output from local source.
 
-## 2. Composite build là gì?
+## 2. What Is a Composite Build?
 
-Một **Gradle build** có một `settings.gradle(.kts)` riêng, một root project và có thể nhiều subprojects.
+A **Gradle build** has its own `settings.gradle(.kts)`, a root project, and potentially multiple subprojects.
 
-**Composite build** kết nối một build chính với một hoặc nhiều **included builds**. Những build đó vẫn giữ bản sắc và cấu hình riêng:
+A **composite build** connects a main build with one or more **included builds**. Those builds retain their own identity and configuration:
 
-- Mỗi build có `settings.gradle(.kts)` riêng.
-- Mỗi build có thể có `build.gradle(.kts)`, source sets, versions, repositories và plugins riêng.
-- Included build **không bị biến thành một subproject** của main build.
-- Gradle có thể chạy các task cần thiết của included build theo dependency graph.
-- Gradle có thể thay module dependency bằng project phù hợp trong included build.
-- Build chính không cần thay `implementation("group:artifact:version")` thành `project(":lib")`.
+- Each build has its own `settings.gradle(.kts)`.
+- Each build can have its own `build.gradle(.kts)`, source sets, versions, repositories, and plugins.
+- An included build **is not turned into a subproject** of the main build.
+- Gradle can run required tasks of the included build via the dependency graph.
+- Gradle can substitute a module dependency with a matching project in the included build.
+- The main build does not have to replace `implementation("group:artifact:version")` with `project(":lib")`.
 
-Cấu hình ở settings của build chính:
+Configuration in the main build's settings:
 
 ```kotlin
 includeBuild("../greeter-lib")
 ```
 
-Đường dẫn là đường dẫn **thư mục build được include**, thường tương đối với vị trí settings của build chính. Thư mục đích phải là một Gradle build hợp lệ với project được cấu hình đúng.
+The path is the path to the **included build directory**, typically relative to the location of the main build's settings file. The target directory must be a valid Gradle build with properly configured projects.
 
-### 2.1. Phân biệt ba quan hệ thường bị nhầm
+### 2.1. Distinguishing Three Commonly Confused Relationships
 
-| Đặc điểm | Multi-project build | Composite build | Module artifact từ repository |
+| Characteristic | Multi-project build | Composite build | Module artifact from repository |
 | --- | --- | --- | --- |
-| Root settings | Một settings quản lý các subprojects | Nhiều builds, mỗi build có settings | Consumer chỉ cần biết repositories |
-| Liên kết project | `include(":lib")` | `includeBuild("../lib")` | Không include source build |
-| Dependency consumer | Thường `implementation(project(":lib"))` | Có thể giữ `implementation("g:a:v")` | `implementation("g:a:v")` |
-| Source producer | Cùng một build | Build riêng được include | Không cần source tại máy consumer |
-| Có cần publish trước khi dùng? | Không | Không, khi substitution thành công | Có, hoặc artifact đã có trong repository/cache |
-| Tác động vào repository | Không tự publish | Không tự publish | Tải metadata/artifact |
-| Dùng khi | Một repository nhiều modules thống nhất | Tích hợp builds vốn độc lập, debug thư viện local | Tiêu thụ release chính thức |
+| Root settings | One settings manages subprojects | Multiple builds, each with its own settings | Consumer only needs to know repositories |
+| Linking projects | `include(":lib")` | `includeBuild("../lib")` | No source build included |
+| Consumer dependency | Usually `implementation(project(":lib"))` | Can keep `implementation("g:a:v")` | `implementation("g:a:v")` |
+| Source producer | Same build | Separate included build | No source needed on consumer machine |
+| Must publish before use? | No | No, when substitution succeeds | Yes, or artifact already in repository/cache |
+| Effect on repository | Does not auto-publish | Does not auto-publish | Downloads metadata/artifact |
+| Use when | One unified multi-module repository | Integrating independent builds, debugging local libraries | Consuming official releases |
 
-**Không đồng nhất `include(":lib")` và `includeBuild("../lib")`.** `include` đăng ký subproject trong một build; `includeBuild` đăng ký cả một Gradle build độc lập.
+**Do not equate `include(":lib")` and `includeBuild("../lib")`.** `include` registers a subproject within one build; `includeBuild` registers an entire independent Gradle build.
 
-### 2.2. Composite build không phải Git submodule
+### 2.2. A Composite Build Is Not a Git Submodule
 
-Git submodule/worktree/monorepo là **cách lưu trữ source**. Composite build là **cách Gradle kết nối builds và resolve dependencies**. Bạn có thể đặt included build ở thư mục sibling, Git worktree khác hoặc checkout của repository riêng. Git submodule không tự làm Gradle substitution; vẫn cần cấu hình `includeBuild` phù hợp.
+Git submodules/worktrees/monorepos are **ways to store source**. Composite builds are **how Gradle connects builds and resolves dependencies**. You can place an included build in a sibling directory, another Git worktree, or a separate repository checkout. A Git submodule does not automatically trigger Gradle substitution; you still need proper `includeBuild` configuration.
 
-### 2.3. Composite build không phải Maven local
+### 2.3. A Composite Build Is Not Maven Local
 
-`mavenLocal()` cho phép Gradle đọc artifact đã publish vào Maven local, thường ở thư mục người dùng. Nếu muốn thử code mới với cách đó, cần publish lại JAR/metadata khi source thay đổi.
+`mavenLocal()` lets Gradle read artifacts published to the local Maven directory, typically under the user's home directory. To test new code that way, you must republish the JAR/metadata whenever source changes.
 
-Composite build dùng **task outputs của local project** trực tiếp khi được chọn, và Gradle có thể biên dịch lại source đã sửa theo task graph. Nó tránh vòng publish thủ công cho mỗi thay đổi nhưng **không chứng minh bản artifact đã phát hành sẽ có metadata y hệt**.
+A composite build consumes **local project task outputs** directly when selected, and Gradle can recompile edited source via the task graph. It avoids the manual publish loop for every edit, but it **does not prove the published artifact will have identical metadata**.
 
-## 3. Cơ chế thay module dependency bằng project
+## 3. Mechanism for Substituting a Module Dependency with a Project
 
-Trong trường hợp đơn giản, Gradle có thể tự nhận diện mapping cho các projects của included build theo:
+In the simple case, Gradle can automatically recognize mappings for projects in an included build using:
 
 ```text
 module group + module name
@@ -134,40 +134,40 @@ module group + module name
 project.group + project.name
 ```
 
-Ví dụ:
+For example:
 
 ```text
-Dependency request ở ứng dụng:
+Dependency request in application:
   dev.learning:greeter-lib:1.0.0
 
-Project trong included build:
+Project in included build:
   group        = "dev.learning"
   project.name = "greeter-lib"
 
-Kết quả:
-  module dev.learning:greeter-lib được thay bằng project greeter-lib
+Result:
+  module dev.learning:greeter-lib is substituted with project greeter-lib
 ```
 
-Phần **group** và **project name** phải đúng để automatic substitution khớp. Version của request không được dùng như một điều kiện bảo đảm rằng local project có nội dung tương đương release cùng số version. Việc chọn project local có thể áp dụng cho module requests với các versions khác nhau; vì vậy phải thận trọng với compatibility và tests.
+Both **group** and **project name** must match for automatic substitution to engage. The request's version is not used as a guarantee that the local project has content equivalent to the release of that version number. Selecting the local project can apply to module requests with different versions; therefore, be careful with compatibility and testing.
 
-### 3.1. Substitution diễn ra trong quá trình resolution
+### 3.1. Substitution Occurs During Resolution
 
-Khi Gradle resolve một configuration của consumer, nó cần:
+When Gradle resolves a consumer configuration, it must:
 
-1. Xác định module dependency requests.
-2. Xem những substitution rules, nếu có.
-3. Chọn một dependency target: external module hoặc project.
-4. Thực hiện variant-aware resolution từ project/module được chọn.
-5. Xây task dependencies cần để cung cấp project outputs.
-6. Đưa các artifacts/outputs phù hợp vào classpath.
+1. Identify module dependency requests.
+2. Consult substitution rules, if any.
+3. Select a dependency target: external module or project.
+4. Perform variant-aware resolution from the selected project/module.
+5. Build task dependencies needed to supply project outputs.
+6. Place the matching artifacts/outputs onto the classpath.
 
-Nếu substitution thành công, Gradle có thể tự thêm các task cần thiết của included build vào graph của consumer, ví dụ `compileJava`/`jar` của thư viện. Không nên tự viết một task shell publish JAR rồi copy file vào `lib` nếu đang dùng quan hệ project substitution chuẩn.
+When substitution succeeds, Gradle automatically adds the required tasks of the included build to the consumer's graph, such as `compileJava`/`jar` of the library. Do not write a custom shell task to publish a JAR and copy the file into `lib` when using standard project substitution.
 
-### 3.2. Automatic substitution và explicit substitution
+### 3.2. Automatic Substitution vs. Explicit Substitution
 
-**Automatic substitution** phù hợp khi tọa độ đã công bố của module trùng với `project.group` và `project.name` ở included build.
+**Automatic substitution** fits when the module's published coordinates match `project.group` and `project.name` in the included build.
 
-**Explicit substitution** hữu ích khi một artifact publish với `artifactId` tùy biến hoặc khi module coordinates khác project name. Ví dụ:
+**Explicit substitution** is useful when an artifact is published with a custom `artifactId` or when module coordinates differ from the project name. For example:
 
 ```kotlin
 includeBuild("../greeter-lib") {
@@ -178,45 +178,45 @@ includeBuild("../greeter-lib") {
 }
 ```
 
-Mảnh trên nằm trong `settings.gradle.kts` của consumer. Nó yêu cầu dependency có module identity `dev.learning:greeter-api` dùng **root project** (`project(":")`) của included build `../greeter-lib`. Dấu `:` trong `project(":")` là **đường dẫn project bên trong included build**, không phải root project của consumer.
+The snippet above lives in the consumer's `settings.gradle.kts`. It instructs any dependency with module identity `dev.learning:greeter-api` to use the **root project** (`project(":")`) of included build `../greeter-lib`. The `:` in `project(":")` is the **project path inside the included build**, not the consumer's root project.
 
-Không dán explicit rule này vào bài lab nếu consumer đang dùng đúng `dev.learning:greeter-lib`; automatic substitution đã đáp ứng. Đây là một **phương án thay thế** khi tên Maven module khác project name.
+Do not paste this explicit rule into the lab if the consumer uses `dev.learning:greeter-lib`; automatic substitution already handles it. This is an **alternative** when the Maven module name differs from the project name.
 
-### 3.3. Version không được coi là dấu xác thực tính tương đương
+### 3.3. Version Should Not Be Treated as Proof of Equivalence
 
-Giả sử consumer yêu cầu:
+Suppose the consumer requests:
 
 ```text
 dev.learning:greeter-lib:1.0.0
 ```
 
-nhưng checkout local đã chứa các thay đổi chuẩn bị cho `2.0.0`. Composite build có thể vẫn thay module theo group/name. Kết quả:
+while the local checkout already contains changes preparing for `2.0.0`. The composite build can still substitute the module by group/name. Consequences:
 
-- Local test pass **không chứng minh** API 1.0.0 đã phát hành có cùng khả năng.
-- Breaking change ở local source có thể bị che khi developer chỉ chạy một chế độ.
-- Một consumer yêu cầu 1.0.0 có thể chạy với local project đang mang `project.version=2.0.0` nếu substitution được áp dụng.
-- Khi bỏ composite, consumer quay lại artifact từ repository; hành vi có thể khác.
+- Passing local tests **does not prove** the released 1.0.0 API has the same capability.
+- Breaking changes in local source can be masked if developers only run one mode.
+- A consumer requesting 1.0.0 can run against a local project carrying `project.version=2.0.0` when substitution applies.
+- When disabling composite, the consumer reverts to the repository artifact; behavior may differ.
 
-Vì thế cần kiểm tra **cả chế độ local source lẫn published artifact** trước khi đưa thay đổi ra release.
+Thus, test **both local source mode and published artifact mode** before shipping a release.
 
-## 4. Ví dụ hoàn chỉnh: hai Gradle builds dùng Java 17
+## 4. Complete Example: Two Gradle Builds Using Java 17
 
-Bài thực hành tạo một thư viện và một ứng dụng trong hai build độc lập. Ta sẽ:
+The lab creates a library and an application in two independent builds. We will:
 
-1. Publish thư viện phiên bản đầu vào repository Maven **biệt lập trong thư mục lab**.
-2. Chạy ứng dụng bằng artifact đã publish để lấy kết quả đối chứng.
-3. Sửa source thư viện cục bộ **nhưng không republish**.
-4. Bật `includeBuild` bằng một Gradle property và chạy ứng dụng.
-5. Quan sát kết quả đổi ngay theo local source.
-6. Tắt composite và xác nhận ứng dụng lại dùng artifact cũ.
+1. Publish the initial library version to a Maven repository **isolated inside the lab directory**.
+2. Run the application using the published artifact to obtain a baseline control.
+3. Edit the library source locally **without republishing**.
+4. Enable `includeBuild` via a Gradle property and run the application.
+5. Observe the output change immediately to reflect local source.
+6. Turn off composite and confirm the application goes back to the old artifact.
 
-Cấu hình này là ví dụ **thực sự có thể chạy**; không cần Maven Central hoặc credentials vì chỉ dùng Gradle built-in plugins và Java standard library. Cần Gradle tương thích và JDK 17/toolchain có sẵn.
+This setup is **actually runnable**; no Maven Central access or credentials are needed because it uses only built-in Gradle plugins and the Java standard library. A compatible Gradle and available JDK 17/toolchain are required.
 
-### 4.1. Cây thư mục
+### 4.1. Directory Tree
 
 ```text
 composite-lab/
-├── greeter-lib/               (build thư viện độc lập)
+├── greeter-lib/               (independent library build)
 │   ├── settings.gradle.kts
 │   ├── build.gradle.kts
 │   └── src/
@@ -225,7 +225,7 @@ composite-lab/
 │               └── dev/
 │                   └── learning/
 │                       └── Greeter.java
-├── demo-app/                  (build ứng dụng độc lập)
+├── demo-app/                  (independent application build)
 │   ├── settings.gradle.kts
 │   ├── build.gradle.kts
 │   └── src/
@@ -233,12 +233,12 @@ composite-lab/
 │           └── java/
 │               └── demo/
 │                   └── Main.java
-└── published-repo/            (tạo sau khi publish thư viện)
+└── published-repo/            (created after publishing the library)
 ```
 
-Hai thư mục `greeter-lib` và `demo-app` có `settings.gradle.kts` riêng. **Không tạo một settings ở `composite-lab` để include chúng như subprojects**; bài lab muốn học sự khác biệt của composite builds.
+Both `greeter-lib` and `demo-app` have their own `settings.gradle.kts`. **Do not create a settings file in `composite-lab` to include them as subprojects**; the lab teaches the difference of composite builds.
 
-### 4.2. Settings cho thư viện
+### 4.2. Settings for the Library
 
 **File `greeter-lib/settings.gradle.kts`:**
 
@@ -246,9 +246,9 @@ Hai thư mục `greeter-lib` và `demo-app` có `settings.gradle.kts` riêng. **
 rootProject.name = "greeter-lib"
 ```
 
-Tên root project là `greeter-lib`. Đây là phần quan trọng của automatic substitution khi app yêu cầu module `dev.learning:greeter-lib`.
+The root project name is `greeter-lib`. This is key for automatic substitution when the app requests module `dev.learning:greeter-lib`.
 
-### 4.3. Build script cho thư viện
+### 4.3. Build Script for the Library
 
 **File `greeter-lib/build.gradle.kts`:**
 
@@ -280,19 +280,19 @@ publishing {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `java-library` tạo Java software component và các outgoing variants API/runtime.
-- `maven-publish` có thể xuất bản component thành Maven POM và Gradle Module Metadata.
-- `group="dev.learning"` và root name `greeter-lib` tạo identity `dev.learning:greeter-lib`.
-- `version="1.0.0"` là version của published artifact.
-- `url = uri("../published-repo")` đặt Maven repository file-based ở cùng cấp với hai builds, trong thư mục lab.
-- Không dùng `mavenLocal()` nên không ảnh hưởng `~/.m2/repository` hoặc cache Maven local của các project khác.
-- Cú pháp ``java-library`` và ``maven-publish`` dùng backticks trong Kotlin DSL vì tên plugin accessor có dấu gạch nối.
+- `java-library` creates the Java software component and outgoing API/runtime variants.
+- `maven-publish` can publish the component as a Maven POM and Gradle Module Metadata.
+- `group="dev.learning"` and root name `greeter-lib` form identity `dev.learning:greeter-lib`.
+- `version="1.0.0"` is the version of the published artifact.
+- `url = uri("../published-repo")` places a file-based Maven repository alongside both builds inside the lab directory.
+- `mavenLocal()` is avoided so `~/.m2/repository` and other projects' local Maven caches are unaffected.
+- ``java-library`` and ``maven-publish`` use backticks in Kotlin DSL because the plugin accessor names contain hyphens.
 
-Bài thực hành này **không cần tự attach JAR** bằng `artifact(tasks.jar)` vì `from(components["java"])` đã mang đúng component artifacts.
+This lab **does not need to manually attach a JAR** via `artifact(tasks.jar)` because `from(components["java"])` already carries the component artifacts.
 
-### 4.4. Mã Java của thư viện, phiên bản đã công bố
+### 4.4. Library Java Code, Published Version
 
 **File `greeter-lib/src/main/java/dev/learning/Greeter.java`:**
 
@@ -309,9 +309,9 @@ public final class Greeter {
 }
 ```
 
-Java `String.strip()` có từ Java 11, dùng được với toolchain Java 17. Phần code đơn giản để khi chạy có thể dễ dàng thấy ứng dụng dùng **published version** hay **local source**.
+Java `String.strip()` was introduced in Java 11 and works with the Java 17 toolchain. The code is simple so that at runtime you can immediately tell whether the app used the **published version** or **local source**.
 
-### 4.5. Settings cho ứng dụng có thể bật/tắt composite
+### 4.5. Settings for the Application with Composite Toggle
 
 **File `demo-app/settings.gradle.kts`:**
 
@@ -327,16 +327,16 @@ if (useLocalLib) {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Mặc định nếu không truyền `-PuseLocalLib=true`, build chỉ dùng repositories của `demo-app`.
-- Khi bật `-PuseLocalLib=true`, Gradle include `../greeter-lib`.
-- Vì producer có `group=dev.learning` và `project.name=greeter-lib`, dependency substitution tự động có thể thay module cùng tên.
-- Build không yêu cầu sửa `dependencies` hoặc commit những đường dẫn local cố định vào published source.
+- By default without `-PuseLocalLib=true`, the build only uses `demo-app`'s repositories.
+- When `-PuseLocalLib=true` is enabled, Gradle includes `../greeter-lib`.
+- Since the producer has `group=dev.learning` and `project.name=greeter-lib`, automatic dependency substitution can replace the module of the same name.
+- The build does not require editing `dependencies` or committing fixed local paths into published sources.
 
-Với repository thực tế, tránh commit một đường dẫn hardcode chỉ đúng trên một máy. Trong bài lab, hai thư mục sibling được tạo cố định theo hướng dẫn; môi trường tổ chức có thể dùng một local property được validate hoặc Gradle CLI composite option và quy định checkout path riêng.
+In real repositories, avoid committing a hardcoded path that only works on one machine. In the lab, two sibling directories are created consistently as instructed; organizational environments can use a validated local property or Gradle CLI composite option with a standard checkout layout.
 
-### 4.6. Build script cho ứng dụng
+### 4.6. Build Script for the Application
 
 **File `demo-app/build.gradle.kts`:**
 
@@ -364,11 +364,11 @@ application {
 }
 ```
 
-**Giữ nguyên dòng `implementation("dev.learning:greeter-lib:1.0.0")` trong mọi thí nghiệm.** Bài học là sự thay đổi ở **resolution source** chứ không phải ở tên dependency.
+**Keep `implementation("dev.learning:greeter-lib:1.0.0")` unchanged across all experiments.** The lesson is about changing the **resolution source**, not the dependency name.
 
-Repository file-based dùng bản đã publish để tạo đối chứng và vẫn hoạt động khi composite tắt. Không dùng JAR thật ở một tổ chức khác hoặc tọa độ Maven không tồn tại.
+The file-based repository holds the published baseline for control and still works when composite mode is off. Do not use a real JAR from another organization or nonexistent Maven coordinates.
 
-### 4.7. Mã ứng dụng
+### 4.7. Application Code
 
 **File `demo-app/src/main/java/demo/Main.java`:**
 
@@ -387,17 +387,17 @@ public final class Main {
 }
 ```
 
-`String.strip()` của producer sẽ xóa dấu cách đầu/cuối chuỗi. Khi dùng bản thư viện đầu tiên, chương trình in đúng:
+`String.strip()` in the producer trims leading/trailing whitespace. Using the initial library version, the program prints:
 
 ```text
 Published artifact: Gradle
 ```
 
-Ứng dụng không biết tại compile time nó lấy thư viện từ Maven repository hay local project; Gradle resolution và classpath quyết định điều đó.
+The application does not know at compile time whether it gets the library from a Maven repository or a local project; Gradle resolution and the classpath decide that.
 
-### 4.8. Chuẩn bị Gradle Wrapper cho hai builds độc lập
+### 4.8. Preparing the Gradle Wrapper for Two Independent Builds
 
-Nếu mỗi build đã có Gradle Wrapper phù hợp, sử dụng Wrapper có sẵn. Với hai thư mục mới chưa có wrapper, máy cần một bản Gradle tương thích đã cài để tạo một lần trong từng build.
+If each build already has a compatible Gradle Wrapper, use the existing Wrapper. For two fresh directories without wrappers, the machine needs a compatible preinstalled Gradle to generate them once per build.
 
 Linux/macOS:
 
@@ -408,7 +408,7 @@ cd ../demo-app
 gradle wrapper
 ```
 
-Windows PowerShell với Gradle được cài trong PATH:
+Windows PowerShell with Gradle on PATH:
 
 ```powershell
 Set-Location composite-lab\greeter-lib
@@ -417,13 +417,13 @@ Set-Location ..\demo-app
 gradle.bat wrapper
 ```
 
-Các lệnh trên giả sử bạn bắt đầu từ thư mục **cha của `composite-lab`**. Nếu đang ở `composite-lab`, dùng `cd greeter-lib` thay vì `cd composite-lab/greeter-lib`.
+These commands assume you start from the **parent directory of `composite-lab`**. If you are already inside `composite-lab`, use `cd greeter-lib` instead of `cd composite-lab/greeter-lib`.
 
-Cần JDK 17 được Gradle tìm thấy làm toolchain. Gradle không tự bảo đảm luôn tải JDK nếu máy chưa có resolver phù hợp. Kiểm tra `./gradlew javaToolchains` khi cần.
+JDK 17 must be detectable by Gradle as a toolchain. Gradle does not guarantee downloading a JDK unless a proper resolver is configured. Check `./gradlew javaToolchains` if needed.
 
-## 5. Thực hành giai đoạn 1: publish và tiêu thụ artifact
+## 5. Lab Phase 1: Publish and Consume the Artifact
 
-Từ thư mục `composite-lab/greeter-lib`, chạy:
+From `composite-lab/greeter-lib`, run:
 
 ```bash
 ./gradlew publishMavenJavaPublicationToLabRepository --console=plain
@@ -435,7 +435,7 @@ PowerShell:
 .\gradlew.bat publishMavenJavaPublicationToLabRepository --console=plain
 ```
 
-Từ build script, Gradle tạo repository dưới:
+Per the build script, Gradle creates the repository under:
 
 ```text
 composite-lab/published-repo/dev/learning/greeter-lib/1.0.0/
@@ -444,13 +444,13 @@ composite-lab/published-repo/dev/learning/greeter-lib/1.0.0/
 └── greeter-lib-1.0.0.module
 ```
 
-Ngoài ba file chủ đạo, repository có thể còn checksum sidecars hoặc Maven metadata khác. Tên repository publication task được suy ra từ publication `mavenJava` và repository `Lab`.
+In addition to the three main files, the repository may contain checksum sidecars or Maven metadata. The publication task name is derived from publication `mavenJava` and repository `Lab`.
 
-**Quan trọng:** repository chứa bản thư viện có chuỗi `"Published artifact: "` tại thời điểm publish. Ta sẽ sửa source sau đó mà **không chạy publish lại**, để quan sát sự khác biệt.
+**Important:** the repository holds the version of the library containing `"Published artifact: "` at publish time. We will edit the source afterward **without republishing**, to observe the difference.
 
-### 5.1. Chạy ứng dụng khi composite tắt
+### 5.1. Running the Application with Composite Off
 
-Từ thư mục `composite-lab/demo-app`:
+From `composite-lab/demo-app`:
 
 ```bash
 ./gradlew --quiet run
@@ -462,30 +462,30 @@ PowerShell:
 .\gradlew.bat --quiet run
 ```
 
-**Stdout do Java Main in ra:**
+**Stdout printed by Java Main:**
 
 ```text
 Published artifact: Gradle
 ```
 
-Ở chế độ này, settings của app không gọi `includeBuild` vì property `useLocalLib` vắng hoặc không phải `true`. Gradle tìm `dev.learning:greeter-lib:1.0.0` trong repository `../published-repo`.
+In this mode, the app's settings does not call `includeBuild` because `useLocalLib` is absent or not `true`. Gradle fetches `dev.learning:greeter-lib:1.0.0` from repository `../published-repo`.
 
-### 5.2. Kiểm tra graph ở chế độ published
+### 5.2. Inspecting the Graph in Published Mode
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath --console=plain
 ./gradlew dependencyInsight --dependency greeter-lib --configuration runtimeClasspath
 ```
 
-Tùy Gradle version, output hiển thị external module `dev.learning:greeter-lib:1.0.0`. Chúng ta không cần thuộc nguyên văn toàn bộ dependency tree: điều quan trọng là module được lấy từ repository chứ **chưa** được substitute bởi local project.
+Depending on Gradle version, the output shows external module `dev.learning:greeter-lib:1.0.0`. We do not need to memorize the entire dependency tree verbatim: what matters is that the module comes from the repository and is **not** substituted with a local project.
 
-Nếu module không tìm thấy, kiểm tra đường dẫn `published-repo`, tọa độ group/name/version, task publish đã thành công và repository có JAR/POM. Đừng sửa bằng cách thêm một thư viện khác vào `implementation`.
+If the module cannot be found, check the `published-repo` path, group/name/version coordinates, whether the publish task succeeded, and whether the repository has the JAR/POM. Do not fix it by adding another library to `implementation`.
 
-## 6. Thực hành giai đoạn 2: đổi source nhưng không publish
+## 6. Lab Phase 2: Edit Source Without Publishing
 
-Mở file **`greeter-lib/src/main/java/dev/learning/Greeter.java`** và đổi duy nhất nội dung chuỗi trả về.
+Open **`greeter-lib/src/main/java/dev/learning/Greeter.java`** and change only the returned string prefix.
 
-**Toàn bộ file sau khi sửa:**
+**Complete file after editing:**
 
 ```java
 package dev.learning;
@@ -500,20 +500,20 @@ public final class Greeter {
 }
 ```
 
-Không đổi package, class name, method signature, group, project name hoặc version. **Không chạy `publish` sau thay đổi này**.
+Do not change package, class name, method signature, group, project name, or version. **Do not run `publish` after this edit**.
 
-Tại thời điểm này:
+At this point:
 
-- Source cục bộ của thư viện trả về `Local source: Gradle`.
-- Artifact đã xuất bản trong `published-repo` vẫn chứa logic `Published artifact: Gradle`.
-- Dependency trong `demo-app/build.gradle.kts` vẫn khai báo `dev.learning:greeter-lib:1.0.0`.
-- Ứng dụng chưa biết source đã sửa nếu chế độ composite chưa bật.
+- Local library source returns `Local source: Gradle`.
+- The published artifact in `published-repo` still contains `Published artifact: Gradle`.
+- The dependency in `demo-app/build.gradle.kts` still declares `dev.learning:greeter-lib:1.0.0`.
+- The application does not see the edited source unless composite mode is turned on.
 
-Đây là trạng thái đối chứng hoàn hảo cho cơ chế substitution.
+This is the ideal control state for observing substitution.
 
-### 6.1. Bật composite và chạy ứng dụng
+### 6.1. Enable Composite and Run the Application
 
-Từ `composite-lab/demo-app`:
+From `composite-lab/demo-app`:
 
 ```bash
 ./gradlew -PuseLocalLib=true --quiet run
@@ -525,19 +525,19 @@ PowerShell:
 .\gradlew.bat -PuseLocalLib=true --quiet run
 ```
 
-**Stdout chính xác do `Main.main` in ra:**
+**Exact stdout printed by `Main.main`:**
 
 ```text
 Local source: Gradle
 ```
 
-Không có lệnh publish nào được chạy trong bước này. Gradle tự dùng source/project outputs của included build nhờ substitution tự động.
+No publish command was run in this step. Gradle automatically consumes the included build's source/project outputs thanks to automatic substitution.
 
-Nếu lần đầu chạy cần compiler JDK 17 hoặc Gradle wrapper chưa được tải, môi trường có thể cần chuẩn bị network/toolchain; điều đó không làm thay đổi nguyên lý của ví dụ.
+If the first run needs the JDK 17 compiler or the Gradle wrapper has not been downloaded yet, the environment may need network/toolchain preparation; that does not change the principle of the example.
 
-### 6.2. Xem dependency đã được substitute
+### 6.2. Inspecting the Substituted Dependency
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew -PuseLocalLib=true dependencyInsight \
@@ -545,7 +545,7 @@ Chạy:
     --configuration runtimeClasspath
 ```
 
-Nếu shell không hỗ trợ nối dòng bằng backslash, chạy một dòng:
+If your shell does not support backslash line continuation, run on one line:
 
 ```bash
 ./gradlew -PuseLocalLib=true dependencyInsight --dependency greeter-lib --configuration runtimeClasspath
@@ -557,13 +557,13 @@ PowerShell:
 .\gradlew.bat -PuseLocalLib=true dependencyInsight --dependency greeter-lib --configuration runtimeClasspath
 ```
 
-Kết quả thường có dấu hiệu module `dev.learning:greeter-lib:1.0.0` được chọn qua **project trong included build**, ví dụ một dòng liên quan đến `project :greeter-lib` hoặc lý do dependency substitution. Dòng chữ cụ thể thay đổi theo Gradle release và format báo cáo.
+The output typically indicates that module `dev.learning:greeter-lib:1.0.0` was selected via a **project in the included build**, e.g. a line referencing `project :greeter-lib` or a dependency substitution reason. Exact wording varies across Gradle releases and report formats.
 
-Đừng coi `dependencyInsight` là bằng chứng duy nhất: kết hợp với sự thay đổi stdout, việc chưa republish và kiểm tra artifact đã publish còn nguyên sẽ chứng minh rõ hơn nguồn code được sử dụng.
+Do not treat `dependencyInsight` as the sole piece of evidence: combined with the changed stdout, not having republished, and verifying the published artifact remains untouched, it clearly proves which code source was used.
 
-### 6.3. Tắt composite và chạy lại
+### 6.3. Turn Composite Off and Re-Run
 
-Từ `demo-app`:
+From `demo-app`:
 
 ```bash
 ./gradlew --quiet run
@@ -575,21 +575,21 @@ Expected stdout:
 Published artifact: Gradle
 ```
 
-Không cần sửa lại source local. Khi property không có, settings không include build thư viện; Gradle tiêu thụ artifact đã publish ở repository, trong đó logic cũ vẫn còn.
+No need to revert the local source. When the property is absent, settings does not include the library build; Gradle consumes the published artifact in the repository, where the old logic still lives.
 
-**Kết luận thực nghiệm:**
+**Experimental conclusion:**
 
-| Chế độ | Source hiện tại trong `greeter-lib` | Published JAR | Stdout |
+| Mode | Current Source in `greeter-lib` | Published JAR | Stdout |
 | --- | --- | --- | --- |
-| Trước khi sửa, không composite | `Published artifact:` | `Published artifact:` | `Published artifact: Gradle` |
-| Sau khi sửa, có composite | `Local source:` | `Published artifact:` | `Local source: Gradle` |
-| Sau khi sửa, tắt composite | `Local source:` | `Published artifact:` | `Published artifact: Gradle` |
+| Before edit, no composite | `Published artifact:` | `Published artifact:` | `Published artifact: Gradle` |
+| After edit, with composite | `Local source:` | `Published artifact:` | `Local source: Gradle` |
+| After edit, composite off | `Local source:` | `Published artifact:` | `Published artifact: Gradle` |
 
-Không cần xóa Gradle cache thủ công để đổi giữa hai chế độ. Task inputs và dependency graph sẽ phản ánh lựa chọn module/project; nếu có custom tasks thiếu input tracking, đó là lỗi cấu hình riêng cần điều tra.
+There is no need to manually wipe Gradle caches to switch between the two modes. Task inputs and the dependency graph reflect the module/project selection; if custom tasks lack input tracking, that is a separate configuration bug to investigate.
 
-## 7. Khi tự động substitution không khớp: explicit mapping
+## 7. When Automatic Substitution Does Not Match: Explicit Mapping
 
-Giả sử một thư viện publish artifact với tên Maven là `greeter-api` nhưng tên project source là `greeter-lib`.
+Suppose a library publishes an artifact with Maven name `greeter-api` while its source project name is `greeter-lib`.
 
 Consumer request:
 
@@ -599,14 +599,14 @@ dependencies {
 }
 ```
 
-Included build có:
+Included build has:
 
 ```text
 project.group = dev.learning
 project.name  = greeter-lib
 ```
 
-Automatic substitution dựa trên `group:name` của project sẽ không tìm thấy **`dev.learning:greeter-api`**. Trong trường hợp này, tại **settings của consumer**:
+Automatic substitution based on project `group:name` will not find **`dev.learning:greeter-api`**. In that case, in the **consumer's settings**:
 
 ```kotlin
 rootProject.name = "demo-app"
@@ -619,9 +619,9 @@ includeBuild("../greeter-lib") {
 }
 ```
 
-Đây là **phương án thay thế** cho cấu hình settings ở mục 4.5, không phải hai settings cần dán cạnh nhau. Nó yêu cầu mọi request phù hợp với module `dev.learning:greeter-api` được thay bằng root project của included build.
+This is an **alternative** to the settings configuration in section 4.5, not two settings blocks to paste side-by-side. It instructs any request matching module `dev.learning:greeter-api` to be replaced with the root project of the included build.
 
-Nếu included build là multi-project, có thể map tới một subproject:
+If the included build is multi-project, you can map to a subproject:
 
 ```kotlin
 includeBuild("../library-repo") {
@@ -632,11 +632,11 @@ includeBuild("../library-repo") {
 }
 ```
 
-Đường dẫn `:api` ở đây thuộc **included build `library-repo`**, không phải consumer. Mảnh minh họa yêu cầu subproject `:api` thực sự tồn tại.
+The path `:api` here belongs to **included build `library-repo`**, not the consumer. This illustrative snippet requires subproject `:api` to actually exist.
 
-### 7.1. Vì sao artifactId có thể khác project.name?
+### 7.1. Why Can `artifactId` Differ from `project.name`?
 
-Một build có thể publish:
+A build may publish:
 
 ```kotlin
 publishing {
@@ -649,21 +649,21 @@ publishing {
 }
 ```
 
-trong khi `project.name` vẫn là `greeter-lib`. Gradle automatic substitution dựa trên identity của **project**, không nhất thiết đọc toàn bộ publication customization để suy ra tọa độ phát hành.
+while `project.name` remains `greeter-lib`. Gradle automatic substitution relies on **project** identity and does not necessarily inspect every publication customization to infer published coordinates.
 
-Vì vậy một dự án publish nhiều artifacts hoặc cấu hình artifactId tùy biến cần explicit mapping đúng. Không cố “điều chỉnh” consumer dependency version để chữa lỗi group/name mismatch.
+Therefore, a project publishing multiple artifacts or configuring a custom artifactId needs proper explicit mapping. Do not try to “tweak” consumer dependency versions to fix a group/name mismatch.
 
-### 7.2. Quy tắc explicit không tự kiểm chứng tính tương đương
+### 7.2. Explicit Rules Do Not Automatically Verify Equivalence
 
-Bạn có thể map `dev.learning:greeter-api` sang bất kỳ project nào bằng cấu hình, nhưng chỉ nên làm vậy nếu project đó thực sự cung cấp API/ABI và runtime behavior tương đương artifact consumer mong đợi.
+You can map `dev.learning:greeter-api` to any project via configuration, yet you should only do so if that project truly provides equivalent API/ABI and runtime behavior expected by the consumer.
 
-Nếu mapping sang project khác chứa lớp không đúng, Gradle có thể resolve thành công nhưng Java compilation vẫn báo thiếu class/method hoặc runtime gây lỗi. **Một rule substitution hợp lệ về cú pháp không chứng minh source đang được dùng là đúng thư viện.**
+If mapped to another project containing the wrong classes, Gradle may resolve successfully while Java compilation still reports missing classes/methods or runtime fails. **A syntactically valid substitution rule does not prove the source being used is the right library.**
 
-## 8. Phân biệt source local substitution với project dependency
+## 8. Distinguishing Local Source Substitution from Project Dependencies
 
-Có hai cách consumer dùng source từ một Gradle project:
+There are two ways a consumer uses source from a Gradle project:
 
-**Cách A — multi-project dependency:**
+**Approach A — multi-project dependency:**
 
 ```kotlin
 dependencies {
@@ -671,9 +671,9 @@ dependencies {
 }
 ```
 
-Cách này phù hợp khi `greeter-lib` là **subproject của cùng build** và được đăng ký trong settings bằng `include(":greeter-lib")`.
+This fits when `greeter-lib` is a **subproject of the same build** and is registered in settings via `include(":greeter-lib")`.
 
-**Cách B — composite build substitution:**
+**Approach B — composite build substitution:**
 
 ```kotlin
 dependencies {
@@ -681,50 +681,50 @@ dependencies {
 }
 ```
 
-với:
+with:
 
 ```kotlin
 includeBuild("../greeter-lib")
 ```
 
-ở settings build chính. Consumer giữ **module dependency** nhưng Gradle sử dụng local project nhờ substitution.
+in the main build's settings. The consumer keeps the **module dependency**, while Gradle uses the local project via substitution.
 
-Cả hai có thể build source local, nhưng tổ chức/khả năng publish và độc lập của builds khác nhau:
+Both can build local source, yet their structure, publishing behavior, and build independence differ:
 
-| Tiêu chí | Multi-project | Composite |
+| Criterion | Multi-project | Composite |
 | --- | --- | --- |
-| Cấu hình settings | Một build chung | Mỗi build độc lập, có includeBuild |
-| Dạng dependency khai báo | `project(":lib")` | `"group:artifact:version"` |
-| Tính độc lập của source repository | Ít hoặc phụ thuộc layout monorepo | Có thể giữ repositories/checkouts riêng |
-| Dùng published artifact khi tắt chế độ | Phải đổi dependency declaration/logic | Có thể tắt includeBuild mà giữ dependency |
-| Tái sử dụng build logic | Chung các convention/central settings tùy thiết kế | Included build tự có build logic của nó |
-| Mục tiêu chính | Cấu trúc một build gồm nhiều modules | Tích hợp/override module giữa các builds |
+| Settings config | One shared build | Independent builds with includeBuild |
+| Declared dependency form | `project(":lib")` | `"group:artifact:version"` |
+| Source repository independence | Low or tied to monorepo layout | Can maintain separate repositories/checkouts |
+| Using published artifact when toggled off | Must change dependency declaration/logic | Can disable includeBuild while keeping dependency |
+| Reusing build logic | Shared conventions/central settings by design | Included build maintains its own build logic |
+| Primary purpose | Structuring one build with multiple modules | Integrating/overriding modules across builds |
 
-Composite không phải “cách tốt hơn trong mọi trường hợp”. Nếu mọi module đã thuộc cùng một repository, có cùng release lifecycle và settings, multi-project có thể đơn giản hơn. Khi hai dự án có release cycles độc lập, composite là công cụ rất hữu ích để phát triển cùng lúc.
+Composite is not “always better in every case.” If all modules already live in the same repository and share a release lifecycle and settings, multi-project can be simpler. When two projects have independent release cycles, composite is a very useful tool for simultaneous development.
 
-## 9. Included build vẫn có settings, repositories và build logic riêng
+## 9. Included Builds Still Have Separate Settings, Repositories, and Build Logic
 
-Một trong những điểm khác nhau lớn là **isolation** giữa builds.
+One of the biggest differences is **isolation** between builds.
 
-Ví dụ consumer dùng `repositories { mavenCentral() }` không tự khiến included build có thể giải quyết mọi plugin/dependency của nó. Included build vẫn có `settings.gradle.kts`/`build.gradle.kts` của mình và repositories do chính nó cấu hình.
+For example, the consumer using `repositories { mavenCentral() }` does not automatically let the included build resolve its plugins/dependencies. The included build retains its own `settings.gradle.kts`/`build.gradle.kts` and the repositories it configures itself.
 
-Trong bài lab, included build không có third-party dependencies nên không cần Maven Central. Nhưng dự án thật có thể có:
+In the lab, the included build has no third-party dependencies so it does not need Maven Central. Real projects, however, may have:
 
-- Build plugin repositories riêng (`pluginManagement`).
-- Dependency repositories riêng, ví dụ Maven Central hoặc repository nội bộ.
-- Version catalogs và dependency locking riêng.
-- Toolchains/JDK requirements riêng.
-- CI/testing conventions riêng.
-- Java/Android/Kotlin plugin versions riêng.
-- Những Gradle tasks và artifact publishing rules riêng.
+- Separate build plugin repositories (`pluginManagement`).
+- Separate dependency repositories, such as Maven Central or an internal repository.
+- Separate version catalogs and dependency locking.
+- Separate toolchains/JDK requirements.
+- Separate CI/testing conventions.
+- Separate Java/Android/Kotlin plugin versions.
+- Separate Gradle tasks and artifact publishing rules.
 
-**Không coi `includeBuild` là thao tác merge toàn bộ Gradle scripts thành một project duy nhất.**
+**Do not treat `includeBuild` as an operation that merges all Gradle scripts into a single project.**
 
-### 9.1. Những thay đổi Gradle version, plugin version và JDK vẫn phải tương thích
+### 9.1. Gradle Version, Plugin Version, and JDK Changes Must Still Be Compatible
 
-Một composite build chạy trong cùng Gradle invocation, nên thực tế cần bảo đảm plugin APIs, Gradle wrapper được chọn và JDK/toolchain requirements của cả builds có thể hoạt động cùng nhau.
+A composite build runs inside a single Gradle invocation, so in practice you must ensure the plugin APIs, selected Gradle wrapper, and JDK/toolchain requirements of both builds can work together.
 
-Nếu consumer Wrapper dùng Gradle không tương thích plugin của included build, việc source có ở local cũng không giải quyết lỗi. Cần kiểm tra:
+If the consumer Wrapper uses a Gradle version incompatible with a plugin in the included build, having the source locally will not fix the error. Check:
 
 ```bash
 ./gradlew --version
@@ -732,11 +732,11 @@ Nếu consumer Wrapper dùng Gradle không tương thích plugin của included 
 ./gradlew -PuseLocalLib=true help --stacktrace
 ```
 
-Chạy các lệnh trong `demo-app` để xem invocation consumer. Nếu thư viện có Wrapper khác, Gradle composite **không tự chạy một Gradle daemon/Wrapper riêng cho từng included build** theo cách hai lệnh hoàn toàn tách biệt. Hãy thử cả builds độc lập và trong composite.
+Run these commands inside `demo-app` to inspect the consumer invocation. If the library has a different Wrapper, Gradle composite **does not spin up a separate Gradle daemon/Wrapper per included build** like two completely separate commands. Test both standalone builds and the composite.
 
-### 9.2. Plugin resolution không giống library substitution
+### 9.2. Plugin Resolution Differs from Library Substitution
 
-`includeBuild("../greeter-lib")` trong settings để dùng **library source** khác với cách include một **plugin-producing build** qua:
+`includeBuild("../greeter-lib")` in settings to consume **library source** differs from including a **plugin-producing build** via:
 
 ```kotlin
 pluginManagement {
@@ -744,13 +744,13 @@ pluginManagement {
 }
 ```
 
-Cơ chế trong `pluginManagement` phục vụ plugin resolution ở settings/plugins DSL. Nó không đồng nghĩa với việc tự thay mọi Maven dependency của ứng dụng bằng build logic plugin.
+The `pluginManagement` mechanism handles plugin resolution for settings/plugins DSL. It does not mean replacing arbitrary application Maven dependencies with build-logic plugins.
 
-Nếu bạn đang debug lỗi `Plugin ... was not found`, cần kiểm tra plugin ID, pluginManagement và build-logic, không mặc định thêm `includeBuild` vào cuối settings sẽ sửa mọi loại plugin lỗi.
+If you are debugging `Plugin ... was not found`, check plugin IDs, pluginManagement, and build-logic rather than assuming adding `includeBuild` at the bottom of settings fixes every plugin error.
 
-## 10. Task graph và build outputs trong composite
+## 10. Task Graph and Build Outputs in a Composite
 
-Khi bật substitution, Gradle có thể nhận ra consumer compile cần outputs của included library. Nó kết nối dependencies tới các tasks tạo artifact/classes phù hợp theo variant model. Ví dụ trong bài lab:
+When substitution is active, Gradle recognizes that consumer compilation needs outputs of the included library. It wires dependencies to tasks producing the required artifacts/classes per the variant model. In the lab:
 
 ```text
 :demo-app:run
@@ -765,253 +765,253 @@ Khi bật substitution, Gradle có thể nhận ra consumer compile cần output
 included greeter-lib project outputs
     |
     v
-:greeter-lib:compileJava / :greeter-lib:jar (tùy variant)
+:greeter-lib:compileJava / :greeter-lib:jar (depending on variant)
 ```
 
-Sơ đồ minh họa quan hệ, không phải output chính xác của mọi Gradle version/variant; Gradle có thể chọn classes hoặc JAR artifacts khác nhau tùy nhu cầu/attributes.
+The diagram illustrates the relationship, not the exact output of every Gradle version/variant; Gradle may select classes or JAR artifacts differently depending on requirements/attributes.
 
-Xem task graph mà chưa thực thi:
+Preview the task graph without executing:
 
 ```bash
 ./gradlew -PuseLocalLib=true run --dry-run --console=plain
 ```
 
-Lệnh `--dry-run` hữu ích để thấy những task của included build có thể được thêm. Nó không compile/execute thật và **không chứng minh ứng dụng chạy được**. Sau đó phải chạy `run` như mục 6.1.
+`--dry-run` is helpful to see which included-build tasks will be added. It does not compile or execute anything and **does not prove the application runs**. Always follow up by running `run` as in section 6.1.
 
-### 10.1. Chạy task của included build trực tiếp
+### 10.1. Running Included Build Tasks Directly
 
-Với included build root name `greeter-lib`, bạn có thể gọi task của nó từ composite root bằng task path phù hợp:
+With included build root name `greeter-lib`, you can invoke its tasks from the composite root using the proper task path:
 
 ```bash
 ./gradlew -PuseLocalLib=true :greeter-lib:tasks --all
 ```
 
-Hoặc chạy trực tiếp trong `greeter-lib` bằng Wrapper của chính thư viện:
+Or run directly inside `greeter-lib` using the library's own Wrapper:
 
 ```bash
 ./gradlew tasks --all
 ./gradlew build
 ```
 
-Khi dùng path ở composite build, nên kiểm tra tên included build trong logs và đặt root project names đủ khác nhau để tránh trùng identity.
+When using paths in a composite build, verify the included build name in logs and choose distinct root project names to avoid identity collisions.
 
-### 10.2. Build output không bị copy vào Maven repository
+### 10.2. Build Outputs Are Not Copied into the Maven Repository
 
-Sau khi đổi source và chạy chế độ composite, output build của included project xuất hiện trong `greeter-lib/build/` (hoặc vị trí đã tùy chỉnh). **`published-repo` vẫn giữ artifact đã publish trước đó**.
+After editing source and running in composite mode, the included project's build outputs appear in `greeter-lib/build/` (or a customized build directory). **`published-repo` still holds the previously published artifact**.
 
-Composite là cơ chế dependency resolution và task execution, không phải pipeline để publish/rewrite artifacts trên repository. Việc không thay repository là điều cần kiểm chứng trong ví dụ, tránh hiểu nhầm “Gradle đã cập nhật artifact cũ”.
+Composite is a dependency resolution and task execution mechanism, not a pipeline to publish or rewrite artifacts in a repository. Keeping the repository untouched is important to verify in the example, avoiding the misconception that “Gradle updated the old artifact.”
 
-## 11. Những giới hạn của source substitution so với artifact thật
+## 11. Limitations of Source Substitution Compared to Real Artifacts
 
-Đây là phần dễ dẫn tới false confidence nhất khi phát triển thư viện.
+This is the area most likely to create false confidence when developing a library.
 
-### 11.1. Published metadata có thể khác project outgoing variants
+### 11.1. Published Metadata Can Differ from Project Outgoing Variants
 
-Khi Gradle publish một module, publication có thể:
+When Gradle publishes a module, the publication can:
 
-- Đổi `artifactId`, group hoặc version.
-- Ánh xạ API/runtime dependencies sang Maven POM.
-- Thêm hoặc bỏ variants/capabilities.
-- Tạo source/Javadoc JARs.
-- Thêm classifiers, artifacts đặc biệt.
-- Tùy chỉnh Gradle Module Metadata, constraints hoặc version mapping.
-- Áp dụng relocation/signing/provenance policy.
+- Change `artifactId`, group, or version.
+- Map API/runtime dependencies into a Maven POM.
+- Add or remove variants/capabilities.
+- Produce source/Javadoc JARs.
+- Add classifiers or special artifacts.
+- Customize Gradle Module Metadata, constraints, or version mappings.
+- Apply relocation/signing/provenance policies.
 
-Composite build chủ yếu sử dụng **outgoing project variants** của included build cho substitution. Nó không nhất thiết mô phỏng mọi chi tiết của **POM/`.module` đã upload**. Nếu producer publish custom artifacts/variants, local composite có thể **không phản ánh chính xác hành vi consumer dùng release thật**.
+A composite build primarily uses the **outgoing project variants** of the included build for substitution. It does not necessarily emulate every detail of the uploaded **POM/`.module`**. If the producer publishes custom artifacts/variants, local composite mode may **not accurately reflect how a consumer behaves with the real release**.
 
-Vì vậy cần kiểm thử **hai mode**:
+Therefore, test **both modes**:
 
-1. Composite source mode cho vòng sửa/debug nhanh.
-2. Published artifact mode từ repository staging/official để xác nhận metadata và packaging.
+1. Composite source mode for fast edit/debug cycles.
+2. Published artifact mode from a staging/official repository to verify metadata and packaging.
 
-### 11.2. Version alignment có thể bị che khuất
+### 11.2. Version Alignment Can Be Masked
 
-Một thư viện local có thể là snapshot chuẩn bị version mới, còn app vẫn yêu cầu `1.0.0`. Substitution có thể khiến app dùng code mới mà không đổi dependency declaration.
+A local library may be a snapshot preparing a new version while the app still requests `1.0.0`. Substitution lets the app run against new code without altering the dependency declaration.
 
-Ưu điểm: thử thay đổi trước khi release.
+Advantage: testing changes before release.
 
-Rủi ro: kết quả local pass không chứng minh artifact `1.0.0` đã publish hoạt động như vậy. Khi tắt composite, lỗi cũ có thể xuất hiện.
+Risk: passing locally does not prove the published `1.0.0` artifact works the same way. Once composite is turned off, old bugs may resurface.
 
-Hãy ghi rõ trong PR/CI rằng source-mode tests chỉ là một phần kiểm thử. Khi sửa breaking API, cần thay version/contract đúng và thử consumer bằng artifact mới đã publish.
+Clearly document in PRs/CI that source-mode tests are only half of verification. When making breaking API changes, update versions/contracts properly and test the consumer against the newly published artifact.
 
-### 11.3. Không thay thế hoàn toàn kiểm tra artifact integrity
+### 11.3. Not a Complete Replacement for Artifact Integrity Checks
 
-Source mode có thể chạy mà không yêu cầu chữ ký/metadata/repository. Artifact mode mới giúp kiểm tra:
+Source mode can run without signatures/metadata/repositories. Artifact mode is needed to check:
 
-- JAR được đóng gói có những class/resources nào.
-- Maven POM và Gradle Module Metadata đúng không.
-- Repository có upload tất cả file không.
-- Checksum/signatures hoặc dependency verification theo policy.
-- Consumer dùng đúng Java variant/runtime classpath.
-- Artifact có reproducible hoặc immutable không.
+- Which classes/resources are inside the packaged JAR.
+- Whether the Maven POM and Gradle Module Metadata are accurate.
+- Whether the repository uploaded all files.
+- Checksums/signatures or dependency verification per policy.
+- Whether the consumer selects the intended Java variant/runtime classpath.
+- Whether the artifact is reproducible or immutable.
 
-Composite hữu ích để phát triển nhưng không phải một phép kiểm chứng release supply chain đầy đủ.
+Composites are great for development, but they are not a full release supply-chain check.
 
-## 12. Dependency substitution và version conflicts
+## 12. Dependency Substitution and Version Conflicts
 
-Hãy phân biệt các khái niệm:
+Distinguish these concepts:
 
-- **Dependency substitution**: thay một dependency request bằng một project/module khác trước hoặc trong resolution theo rules.
-- **Dependency conflict resolution**: quyết định version được chọn khi graph chứa nhiều requests/constraints.
-- **Dependency locking**: ghi lại versions đã resolved để hạn chế thay đổi ngoài ý muốn.
-- **Dependency constraints/platform/BOM**: đưa yêu cầu version/compatibility vào graph.
+- **Dependency substitution**: replacing a dependency request with another project/module before or during resolution via rules.
+- **Dependency conflict resolution**: deciding which version wins when a graph contains multiple requests/constraints.
+- **Dependency locking**: recording resolved versions to prevent unintended drift.
+- **Dependency constraints/platform/BOM**: injecting version/compatibility requirements into the graph.
 
-Một composite substitution có thể thay một module request phù hợp thành project dependency, nhưng điều đó không đồng nghĩa lockfile tự chứng nhận local project tương đương đúng phiên bản đã khóa.
+A composite substitution can turn a matching module request into a project dependency, yet that does not mean a lockfile certifies the local project matches the locked version.
 
-### 12.1. Khi consumer lock version 1.0.0
+### 12.1. When the Consumer Locks Version 1.0.0
 
-Nếu lockfile consumer ghi module `dev.learning:greeter-lib:1.0.0`, bật composite có thể làm dependency target trở thành project. Hành vi resolution/locking tùy configuration và Gradle version; không nên kỳ vọng lockfile sẽ tự theo dõi mọi commit của local source.
+If the consumer lockfile records module `dev.learning:greeter-lib:1.0.0`, enabling composite can turn the dependency target into a project. Resolution/locking behavior varies by configuration and Gradle version; do not expect lockfiles to track every local source commit.
 
-Để biết đã chọn cái gì, chạy `dependencies`/`dependencyInsight` trong chế độ tương ứng. Để tái lập chính xác source mode, cần **commit hash của included build**, không chỉ module version string.
+To see what was selected, run `dependencies`/`dependencyInsight` in each mode. To reproduce source mode exactly, you need the **commit hash of the included build**, not just the module version string.
 
-### 12.2. Chế độ published vẫn phải cố định version hợp lý
+### 12.2. Published Mode Must Still Pin Sensible Versions
 
-Không thay dependency thành một dynamic version như `dev.learning:greeter-lib:+` chỉ để thử local source. Điều này có thể khiến chế độ published nhận một release khác với bản dự kiến.
+Do not switch the dependency to a dynamic version like `dev.learning:greeter-lib:+` just to test local source. Doing so can cause published mode to pull an unintended release.
 
-Trong dự án thật nên có phiên bản được quản lý rõ và không phát hành lại nhiều bytes dưới cùng một release coordinates. Composite giúp thử code chưa publish, không phải lý do bỏ quản lý version của thư viện.
+In real projects, manage versions clearly and never publish different bytes under the same release coordinates. Composites help test unpublished code—they are not an excuse to abandon library version management.
 
-## 13. Debug khi substitution không xảy ra
+## 13. Debugging When Substitution Does Not Happen
 
-Một số lỗi thường gặp và quy trình xử lý:
+Common failures and troubleshooting steps:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| App vẫn in `Published artifact: Gradle` khi bật `useLocalLib` | Settings không include build hoặc local source chưa được sửa | Kiểm tra `-PuseLocalLib=true`, settings, đúng file source |
-| Gradle báo included build path không tồn tại | Sai đường dẫn `../greeter-lib` | Đặt sibling directory như layout bài lab |
-| `Could not find dev.learning:greeter-lib:1.0.0` dù có includeBuild | Group/project name khác tọa độ hoặc settings condition không bật | Kiểm tra identity, dùng explicit mapping nếu cần |
-| `No matching variant` | Attributes Java usage/category/JVM không phù hợp | Xem producer `outgoingVariants` và consumer requirements |
-| Không tìm class `dev.learning.Greeter` | Source path/package/class không khớp hoặc variant thiếu JAR | Kiểm tra source, compiler task và output |
-| Gradle chạy producer project nhưng app vẫn dùng bản cũ | Cấu hình khác được resolve hoặc test đang chạy chế độ published | Kiểm tra graph thật, log `--info` |
-| App chỉ lỗi khi tắt composite | Published artifact/metadata chưa được cập nhật hoặc bản cũ có bug | Publish version mới trong staging và test artifact |
-| App chỉ lỗi khi bật composite | Local source chưa compile hoặc đang thay API không tương thích | Chạy producer tests và composite consumer tests |
-| ArtifactId đã publish khác project name | Automatic mapping không match | Dùng `dependencySubstitution` explicit |
-| Có hai included builds cung cấp cùng module | Identity/rules trùng hoặc ambiguous | Làm rõ owner, sửa mapping/checkout |
-| Compiler JDK không tương thích | Included build có toolchain/plugin requirements khác | Kiểm tra `--version` và `javaToolchains` |
-| Gradle plugin không tương thích | Hai builds dùng plugin APIs không hợp Gradle invocation | Đối chiếu plugin/Gradle versions |
-| Gradle có offline cache nhưng không resolve published mode | Artifact chưa publish vào local file repo hoặc tọa độ sai | Kiểm tra repository và metadata |
-| Maven local chứa JAR cũ, hành vi khó dự đoán | Dependency được lấy từ `mavenLocal` trước remote repo | Tránh dùng Maven local bừa, ưu tiên repository lab biệt lập |
-| Task `run` thiếu khi chạy từ root library | Library là `java-library`, không áp dụng Application plugin | Chạy `run` ở `demo-app` |
-| Task `publish` thiếu trong app | App không áp dụng `maven-publish` | Chạy publishing task ở thư viện |
-| `project(":lib")` không tồn tại ở app | Nhầm composite với multi-project | Dùng module notation và `includeBuild` |
+| App still prints `Published artifact: Gradle` with `useLocalLib` enabled | Settings did not include build or local source was not edited | Check `-PuseLocalLib=true`, settings, and the exact source file |
+| Gradle reports included build path does not exist | Wrong path `../greeter-lib` | Place sibling directories per lab layout |
+| `Could not find dev.learning:greeter-lib:1.0.0` despite includeBuild | Group/project name differs from coordinates or settings condition off | Verify identity; use explicit mapping if needed |
+| `No matching variant` | Java usage/category/JVM attributes incompatible | Inspect producer `outgoingVariants` and consumer requirements |
+| Class `dev.learning.Greeter` not found | Source path/package/class mismatch or variant missing JAR | Check source, compiler task, and outputs |
+| Gradle runs producer project yet app uses old code | Different configuration resolved or test runs in published mode | Inspect actual graph, `--info` logs |
+| App only fails when composite is off | Published artifact/metadata outdated or old version buggy | Publish new version to staging and test artifact |
+| App only fails when composite is on | Local source fails to compile or breaks API compatibility | Run producer tests and composite consumer tests |
+| Published artifactId differs from project name | Automatic mapping does not match | Use explicit `dependencySubstitution` |
+| Two included builds supply the same module | Duplicate or ambiguous identity/rules | Clarify owner, fix mapping/checkout |
+| Incompatible compiler JDK | Included build has different toolchain/plugin requirements | Check `--version` and `javaToolchains` |
+| Incompatible Gradle plugin | Both builds use plugin APIs incompatible with the invocation Gradle | Compare plugin/Gradle versions |
+| Gradle has offline cache yet fails in published mode | Artifact not published to local file repo or coordinates wrong | Check repository and metadata |
+| Maven local has stale JAR causing unpredictable behavior | Dependency pulled from `mavenLocal` before remote repo | Avoid indiscriminate Maven local; prefer isolated lab repo |
+| Missing `run` task when invoked from library root | Library uses `java-library`, does not apply Application plugin | Run `run` in `demo-app` |
+| Missing `publish` task in app | App does not apply `maven-publish` | Run publishing task in the library |
+| `project(":lib")` does not exist in app | Confusing composite with multi-project | Use module notation and `includeBuild` |
 
-### 13.1. Checklist debug từng bước
+### 13.1. Step-by-Step Debug Checklist
 
-1. Trong `demo-app`, xem `./gradlew --version` và xác nhận Gradle invocation hợp lệ.
-2. Xem `demo-app/settings.gradle.kts` có điều kiện bật `includeBuild` không.
-3. Xem build thư viện có `group=dev.learning` và root name `greeter-lib` hay không.
-4. Xác nhận app vẫn khai báo `implementation("dev.learning:greeter-lib:1.0.0")`.
-5. Chạy `./gradlew -PuseLocalLib=true dependencies --configuration runtimeClasspath`.
-6. Chạy `dependencyInsight` cho `greeter-lib`.
-7. Nếu không match do tọa độ, dùng explicit substitution rule đúng project path.
-8. Nếu variant mismatch, xem producer `outgoingVariants` và Java toolchain/attributes.
-9. Chạy app ở cả source mode và published mode, so sánh stdout.
-10. Nếu lỗi chỉ xuất hiện ở CI/release, publish artifact staging rồi test consumer từ repository thật.
+1. In `demo-app`, run `./gradlew --version` to verify a valid Gradle invocation.
+2. Check `demo-app/settings.gradle.kts` to see if `includeBuild` is conditionally enabled.
+3. Check the library build for `group=dev.learning` and root name `greeter-lib`.
+4. Confirm the app still declares `implementation("dev.learning:greeter-lib:1.0.0")`.
+5. Run `./gradlew -PuseLocalLib=true dependencies --configuration runtimeClasspath`.
+6. Run `dependencyInsight` for `greeter-lib`.
+7. If coordinates do not match, add an explicit substitution rule with the right project path.
+8. If variant mismatch occurs, check producer `outgoingVariants` and Java toolchains/attributes.
+9. Run the app in both source mode and published mode and compare stdout.
+10. If errors only occur in CI/release, publish a staging artifact and test the consumer from a real repository.
 
-## 14. Các lệnh kiểm tra hữu ích
+## 14. Useful Inspection Commands
 
-Đứng trong `demo-app`:
+Inside `demo-app`:
 
 ```bash
-# Gradle và JVM invocation:
+# Gradle and JVM invocation:
 ./gradlew --version
 
-# Không bật composite:
+# Without composite:
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency greeter-lib --configuration runtimeClasspath
 
-# Bật composite:
+# With composite:
 ./gradlew -PuseLocalLib=true dependencies --configuration runtimeClasspath
 ./gradlew -PuseLocalLib=true dependencyInsight --dependency greeter-lib --configuration runtimeClasspath
 
-# Xem task graph mà không thực thi:
+# Preview task graph without executing:
 ./gradlew -PuseLocalLib=true run --dry-run --console=plain
 
-# Thực thi và xem thông tin chi tiết:
+# Execute and inspect detailed output:
 ./gradlew -PuseLocalLib=true run --info --console=plain
 ```
 
-Trong `greeter-lib`:
+Inside `greeter-lib`:
 
 ```bash
 # Library outgoing variants:
 ./gradlew outgoingVariants --console=plain
 
-# Build độc lập của library:
+# Standalone library build:
 ./gradlew build --console=plain
 
-# Metadata khi publish:
+# Metadata for publishing:
 ./gradlew generateMetadataFileForMavenJavaPublication
 ./gradlew generatePomFileForMavenJavaPublication
 
-# Publication task của lab:
+# Lab publication task:
 ./gradlew publishMavenJavaPublicationToLabRepository
 ```
 
-Lệnh `outgoingVariants` cho thấy outgoing configurations/attributes của producer project. `dependencies` và `dependencyInsight` cho thấy cách consumer đã resolve một configuration cụ thể. Hai phía giúp chẩn đoán rõ hơn thay vì chỉ nhìn log lỗi cuối.
+`outgoingVariants` reveals the producer project's outgoing configurations/attributes. `dependencies` and `dependencyInsight` show how the consumer resolved a specific configuration. Checking both sides diagnoses issues far better than reading only the final error log.
 
-### 14.1. Không dùng `--refresh-dependencies` như phép sửa mọi lỗi
+### 14.1. Do Not Use `--refresh-dependencies` as a Cure-All
 
-`--refresh-dependencies` giúp Gradle kiểm tra lại dependency metadata/cache theo cơ chế của nó. Nó không sửa:
+`--refresh-dependencies` tells Gradle to recheck dependency metadata/caches per its caching rules. It does not fix:
 
-- Group/project name sai.
-- `includeBuild` đặt sai thư mục.
-- Project không có outgoing variant phù hợp.
-- Plugin API/JDK incompatibility.
-- Public Java API breaking change.
-- Artifact metadata published sai.
+- Wrong group/project name.
+- `includeBuild` pointing to the wrong directory.
+- A project lacking a compatible outgoing variant.
+- Plugin API/JDK incompatibilities.
+- Public Java API breaking changes.
+- Incorrect published artifact metadata.
 
-Nếu app đang ở source mode, xóa toàn bộ `~/.gradle/caches` thường không phải bước đầu tiên cần làm. Đọc dependency graph và task graph trước.
+If the app is in source mode, wiping all of `~/.gradle/caches` is rarely the right first step. Read the dependency graph and task graph first.
 
-## 15. Thiết kế workflow developer để không nhầm chế độ
+## 15. Designing Developer Workflows Without Mode Confusion
 
-Một workflow khuyến nghị:
+A recommended workflow:
 
-**Chế độ bình thường — published artifact**
+**Normal mode — published artifact**
 
 ```bash
 ./gradlew check
 ./gradlew run
 ```
 
-**Chế độ phát triển tích hợp — local source**
+**Integrated development mode — local source**
 
 ```bash
 ./gradlew -PuseLocalLib=true check
 ./gradlew -PuseLocalLib=true run
 ```
 
-Trong ví dụ tối giản chưa có test source nên `check` có thể chỉ chạy những verification tasks sẵn có và `test` có thể `NO-SOURCE`. Với dự án thực, cần unit/integration tests đủ mạnh để quality gate có ý nghĩa.
+In this minimal example without test sources, `check` only runs existing verification tasks and `test` may report `NO-SOURCE`. Real projects need solid unit/integration tests for quality gates to matter.
 
-### 15.1. Toggle bằng Gradle property có ưu/nhược điểm gì?
+### 15.1. Pros and Cons of Toggling via a Gradle Property
 
-Ưu điểm:
+Advantages:
 
-- Không phải sửa file `dependencies` khi chuyển chế độ.
-- Thay đổi cục bộ qua command-line hoặc developer Gradle properties.
-- Dependency declaration luôn phản ánh tọa độ đã công bố mà ứng dụng định dùng.
-- Dễ viết hai CI jobs so sánh.
+- No editing of `dependencies` files when switching modes.
+- Local toggling via command line or developer Gradle properties.
+- Dependency declarations always reflect the published coordinates the app intends to consume.
+- Easy to write two comparative CI jobs.
 
-Cần thận trọng:
+Cautions:
 
-- CI không nên vô tình bật source mode khi nó định kiểm thử release artifact.
-- Property có thể được đặt trong user `gradle.properties` và khiến developer quên rằng local substitution đang bật.
-- Phải chỉ rõ điều kiện/đường dẫn của included build; checkout thiếu source sẽ fail khi bật.
-- **Không thay published artifact tests bằng source tests duy nhất.**
-- Khi dùng cấu hình cache, xác minh thay đổi mode làm Gradle cấu hình lại/resolution đúng theo property; tránh đọc environment ngoài Provider API một cách mơ hồ.
+- CI must not accidentally enable source mode when intending to test the release artifact.
+- The property might be left in a user's `gradle.properties`, making a developer forget local substitution is active.
+- Conditions/paths for included builds must be explicit; missing checkouts will fail when enabled.
+- **Never replace published-artifact tests with source tests alone.**
+- When using configuration cache, verify toggling modes triggers proper reconfiguration/resolution per the property; avoid reading environment outside the Provider API ambiguously.
 
-Trong một đội phát triển, có thể đặt script alias rõ tên `runWithLocalLib` để tránh nhập nhầm property. Nhưng script không nên cố tình che mode đang chạy trong logs/CI.
+Within a team, you can create a clearly named script alias like `runWithLocalLib` to avoid mistyping properties. However, scripts should never obscure which mode is active in logs/CI.
 
-### 15.2. Không bật composite bằng cách đổi version động
+### 15.2. Do Not Enable Composite by Switching to Dynamic Versions
 
-Một anti-pattern là thay `implementation("dev.learning:greeter-lib:1.0.0")` thành `implementation("dev.learning:greeter-lib:+")` khi local source thay đổi. Điều đó không cần thiết cho composite, và ở published mode có thể kéo artifact ngoài dự kiến.
+Replacing `implementation("dev.learning:greeter-lib:1.0.0")` with `implementation("dev.learning:greeter-lib:+")` when local source changes is an antipattern. Composites do not require it, and in published mode it can pull unexpected artifacts.
 
-Giữ module coordinates rõ ràng; dùng substitution để quyết định source hay repo. Nếu local API đã thực sự breaking, cần cập nhật version và thử một published candidate tương ứng trong release workflow.
+Keep module coordinates clear; use substitution to choose between source and repository. If the local API is genuinely breaking, bump the version and test a corresponding published candidate in the release workflow.
 
-## 16. CI và release: giữ hai vòng kiểm thử riêng
+## 16. CI and Releases: Keep Two Verification Loops Separate
 
-Composite rất phù hợp cho PR phát triển đồng thời app + library nhưng không phải bằng chứng đầy đủ rằng artifact có thể được tiêu thụ từ Maven repository.
+Composites are ideal for PRs co-developing app + library, yet they are not complete proof that an artifact can be consumed from a Maven repository.
 
-Một CI workflow có thể có hai nhánh:
+A CI workflow can have two branches:
 
 ```text
 Branch: development
@@ -1024,48 +1024,48 @@ Branch: development
     |      source changes → consumer code
     |
     v
-Tìm lỗi API/logic trước publish
+Catch API/logic errors before publishing
 
 
 Branch: release / artifact validation
     |
-    +-- Build + quality checks library
+    +-- Build + quality checks for library
     |
-    +-- Publish vào staging Maven repository
+    +-- Publish to staging Maven repository
     |      POM + .module + JAR
     |
-    +-- Consumer tests từ tọa độ Maven của staging
-    |      KHÔNG include local source build
+    +-- Consumer tests from staging Maven coordinates
+    |      DO NOT include local source build
     |
-    +-- Verify JVM baseline/metadata/checksum
+    +-- Verify JVM baseline/metadata/checksums
     |
     v
-Cho phép promote release
+Allow release promotion
 ```
 
-**Composite source mode:** kiểm tra việc source của hai builds có làm việc cùng nhau không.
+**Composite source mode:** checks whether the sources of both builds work together.
 
-**Published artifact mode:** kiểm tra artifact, POM/GMM, runtime dependencies, repository, versions và cách consumer bên ngoài thực sự resolve.
+**Published artifact mode:** checks the artifact, POM/GMM, runtime dependencies, repository, versions, and how external consumers actually resolve it.
 
-Nếu một publication có custom artifactId, feature variants hoặc POM mapping đặc biệt, **published consumer test càng quan trọng** vì composite có thể không mô phỏng tất cả metadata đã upload.
+If a publication has a custom artifactId, feature variants, or special POM mapping, **published consumer tests are even more critical** because composites may not simulate all uploaded metadata.
 
-### 16.1. Không tự ghi đè Maven releases
+### 16.1. Never Overwrite Maven Releases
 
-Trường hợp một thư viện cần sửa, không nên publish lại bytes khác dưới cùng một release coordinate `1.0.0` trong repository production. Proxy/cache/lockfiles có thể giữ kết quả khác nhau; người dùng có thể lấy version cùng số nhưng nội dung khác.
+When a library needs a fix, do not republish different bytes under the same `1.0.0` release coordinates in a production repository. Proxies/caches/lockfiles may keep different results, leaving users with the same version number yet different contents.
 
-Với thử nghiệm local, source substitution không thay remote artifacts. Với phát hành mới, quản lý version mới theo policy. Một Maven file repo trong lab dùng để minh họa khác production artifact repository có yêu cầu bất biến.
+For local testing, source substitution does not touch remote artifacts. For new releases, manage new versions per policy. The lab's file-based Maven repo is purely illustrative and differs from production artifact repositories that enforce immutability.
 
-### 16.2. Tránh source substitution vượt scope
+### 16.2. Avoid Over-Scoped Source Substitution
 
-Trong hệ thống lớn, cùng một module có thể được nhiều modules sử dụng. `includeBuild` có thể khiến các dependency requests phù hợp được thay trên nhiều configurations. Điều này hữu ích khi debug nhưng cũng có thể làm thay đổi nhiều classpaths hơn người dùng dự kiến.
+In large systems, the same module may be consumed by many modules. `includeBuild` can cause matching dependency requests to be substituted across many configurations. While useful for debugging, it can alter more classpaths than intended.
 
-Hãy đọc `dependencyInsight`/`dependencies` trên những configurations có ý nghĩa (`compileClasspath`, `runtimeClasspath`, test classpaths, custom configurations). Không giả định chỉ duy nhất một dòng `implementation` bị tác động.
+Inspect `dependencyInsight`/`dependencies` on all meaningful configurations (`compileClasspath`, `runtimeClasspath`, test classpaths, custom configurations). Do not assume only a single `implementation` line is affected.
 
-## 17. Một số trường hợp cần cấu hình riêng
+## 17. Cases Requiring Custom Configuration
 
-### 17.1. Included build có nhiều subprojects
+### 17.1. Included Build with Multiple Subprojects
 
-Giả sử:
+Suppose:
 
 ```text
 library-repo/
@@ -1076,7 +1076,7 @@ library-repo/
     └── build.gradle.kts
 ```
 
-Các projects trong included build có thể được tự động thay nếu group và project name tương ứng. Khi artifact names tùy biến, mapping explicit:
+Projects inside the included build can be automatically substituted if group and project name match. When artifact names are customized, map explicitly:
 
 ```kotlin
 includeBuild("../library-repo") {
@@ -1090,140 +1090,140 @@ includeBuild("../library-repo") {
 }
 ```
 
-Không dùng `project(":api")` nếu included build không có subproject `api`. Đường dẫn là project path của **included build**.
+Do not use `project(":api")` if the included build has no `:api` subproject. The path is a project path within the **included build**.
 
-### 17.2. Thư viện local có additional feature variants
+### 17.2. Local Library with Additional Feature Variants
 
-Nếu producer xuất bản một feature variant phụ thuộc custom capability/attributes, bạn phải kiểm tra liệu variant đó có sẵn và được chọn đúng khi composite. Với library dùng classifier artifact đặc biệt hoặc publication không chuẩn, automatic substitution có thể không tương đương với metadata đã publish.
+If the producer publishes a feature variant relying on custom capabilities/attributes, verify whether that variant is available and selected properly under composite mode. With libraries using special classifier artifacts or non-standard publications, automatic substitution may not match published metadata.
 
-Đừng kết luận “composite build báo success nghĩa là mọi consumer ngoài repository đều success”. Hãy test published mode với đúng artifact và metadata.
+Do not conclude “composite build succeeded, therefore all external repository consumers will succeed.” Test published mode with the exact artifact and metadata.
 
-### 17.3. Hai included builds có identity gây trùng
+### 17.3. Two Included Builds with Colliding Identities
 
-Nếu hai builds có root name giống nhau, hoặc cả hai quảng bá module identity `dev.learning:greeter-lib`, Gradle có thể báo xung đột tên build hoặc resolution không rõ ràng tùy cấu trúc.
+If two builds share the same root name, or both advertise module identity `dev.learning:greeter-lib`, Gradle may report build name conflicts or ambiguous resolution depending on layout.
 
-Thiết kế:
+Design:
 
-- Root build names độc nhất trong composite.
-- Mỗi module identity có một owner/source rõ.
-- Explicit mapping khi coordinates không suy ra được.
-- Không include nhiều checkouts của cùng module một cách tùy tiện.
+- Unique root build names in the composite.
+- One clear owner/source per module identity.
+- Explicit mapping when coordinates cannot be inferred.
+- Never arbitrarily include multiple checkouts of the same module.
 
-### 17.4. Thư viện local cần một JDK khác
+### 17.4. Local Library Requiring a Different JDK
 
-Ví dụ app dùng Java 17 nhưng included build có toolchain 21. Nếu app phải chạy Java 17, việc dùng library bytecode Java 21 có thể gây variant mismatch hoặc runtime failure. Composite không tự hạ bytecode/API của thư viện.
+Suppose the app targets Java 17 while the included build has toolchain 21. If the app must run on Java 17, consuming Java 21 library bytecode can cause variant mismatches or runtime failures. Composites do not downgrade a library's bytecode/API.
 
-Kiểm tra toolchains và Java target attributes ở **cả** producer và consumer; một project local đang ở nhánh phát triển Java 21 không nhất thiết tương đương release Java 17.
+Check toolchains and Java target attributes in **both** producer and consumer; a local project on a Java 21 development branch is not necessarily equivalent to a Java 17 release.
 
-### 17.5. IDE import nhiều builds
+### 17.5. IDE Importing Multiple Builds
 
-Một IDE có Gradle integration thường có thể nhận composite project models và source attachments, giúp breakpoint trong source thư viện local. Tuy nhiên behavior phụ thuộc IDE/Gradle plugin version. Nếu CLI source mode chạy đúng nhưng IDE vẫn mở binary library từ cache, cần refresh/sync đúng Gradle model, kiểm tra Gradle arguments/properties IDE sử dụng và không giả định IDE đang bật cùng `useLocalLib` như terminal.
+An IDE with Gradle integration usually recognizes composite project models and source attachments, enabling breakpoints in local library source. Behavior depends on IDE/Gradle plugin versions. If CLI source mode works yet the IDE still opens a cached binary library, refresh/sync the Gradle model, check the Gradle arguments/properties the IDE passes, and do not assume the IDE has the same `useLocalLib` enabled as your terminal.
 
-## 18. Các lỗi thực tế khi dùng local source thay artifact
+## 18. Practical Pitfalls When Using Local Source Instead of Artifacts
 
-| Vấn đề | Điều cần phân biệt | Hướng xử lý |
+| Issue | What to Distinguish | Remedy |
 | --- | --- | --- |
-| Chạy source mode vẫn dùng artifact | IncludeBuild không được kích hoạt hoặc mapping không match | Kiểm tra settings/property/group:name, dependencyInsight |
-| Không tìm thấy artifact khi tắt source mode | Chưa publish hoặc repo URL sai | Publish thư viện vào file repo, xác minh POM/JAR |
-| App compile được nhưng runtime lỗi | Local API/implementation/dependencies không tương thích | Kiểm tra runtimeClasspath, producer Java tests |
-| Chỉ source mode pass, published mode fail | Artifact chưa có fix hoặc publication sai | Publish version mới vào staging và test consumer |
-| Included build compile fail | Source đang ở trạng thái chưa hợp lệ | Chạy library build/test độc lập |
-| `No matching variant` | JVM baseline hoặc attributes không tương thích | So sánh outgoingVariants và consumer attributes |
-| Automatic substitution không match artifactId custom | Project name khác Maven artifactId | Explicit `dependencySubstitution` |
-| Dynamic version bị thay source khác release | Substitution theo module identity không chứng minh version equivalence | Pin version, kiểm tra commit/source/API |
-| Repo local chứa nhiều phiên bản thử | Cache/repo có artifacts cũ | Dùng isolated repo, immutable test versions |
-| CI không có thư mục sibling | IncludeBuild chỉ hoạt động khi property bật nhưng checkout thiếu | Checkout cả builds hoặc tắt mode đúng mục đích |
-| IDE vẫn debug JAR | IDE Gradle model/property khác terminal | Refresh Gradle project và cấu hình property IDE |
-| App task graph không chạy producer task | Dependency không được chọn qua included build hoặc task UP-TO-DATE | Kiểm tra graph và runtimeClasspath |
-| Maven POM khác composite project variants | Publication customization không được mô phỏng | Consumer test trên repository staging |
-| Source mode dùng Java cao hơn production | Included build toolchain/target mới | Cấu hình Java baseline, runtime tests |
-| Lỗi plugin trong included build | Separate settings/plugins và Gradle invocation không tương thích | Đọc lỗi plugin trong included build và Gradle version |
-| Thay group/name để “fix” làm vỡ publication | Project identity đã ảnh hưởng module coordinates | Dùng explicit rule nếu public coordinates khác |
-| Gradle dùng cache và không thấy sửa code | Task inputs/custom outputs sai hoặc chạy nhầm build | Xác nhận source path, run --info, clean đúng build khi cần |
-| Chạy `publish` tưởng composite tự cập nhật | Publishing và substitution là hai việc riêng | Bỏ publish khỏi vòng thử local, xem module/project resolution |
-| Consumer test chỉ chạy trong repo library | Không test đúng published dependency graph | Test app ở cả hai chế độ |
+| Source mode still uses published artifact | IncludeBuild not active or mapping didn't match | Check settings/property/group:name, dependencyInsight |
+| Artifact not found when source mode is off | Not published or wrong repo URL | Publish library to file repo, verify POM/JAR |
+| App compiles yet fails at runtime | Incompatible local API/implementation/dependencies | Check runtimeClasspath, producer Java tests |
+| Only source mode passes, published mode fails | Artifact lacks fix or publication is broken | Publish new version to staging and test consumer |
+| Included build fails to compile | Source is in an invalid state | Run library build/tests standalone |
+| `No matching variant` | Incompatible JVM baseline or attributes | Compare outgoingVariants and consumer attributes |
+| Automatic substitution ignores custom artifactId | Project name differs from Maven artifactId | Explicit `dependencySubstitution` |
+| Dynamic version gets swapped with non-release source | Identity-based substitution does not prove version parity | Pin versions, check commit/source/API |
+| Local repo holds many test versions | Cache/repo contains stale artifacts | Use isolated repo, immutable test versions |
+| CI lacks sibling directory | IncludeBuild activates on property yet checkout is missing | Check out both builds or disable mode as intended |
+| IDE still debugs JAR | IDE Gradle model/properties differ from terminal | Refresh Gradle project and configure IDE properties |
+| App task graph skips producer task | Dependency not resolved via included build or task UP-TO-DATE | Check graph and runtimeClasspath |
+| Maven POM differs from composite project variants | Publication customization is not emulated | Run consumer test on staging repository |
+| Source mode uses newer Java than production | Included build uses newer toolchain/target | Configure Java baseline, runtime tests |
+| Plugin error in included build | Separate settings/plugins incompatible with invocation Gradle | Read plugin errors in included build and Gradle version |
+| Changing group/name as a “fix” breaks publication | Project identity affected module coordinates | Use explicit rule if public coordinates differ |
+| Gradle uses cache and misses code edit | Wrong task inputs/custom outputs or wrong build run | Verify source path, run --info, clean target build if needed |
+| Running `publish` expecting composite to update | Publishing and substitution are separate actions | Drop publish from local loop, inspect module/project resolution |
+| Consumer tests only run inside library repo | Fails to test actual published dependency graph | Test app in both modes |
 
-## 19. Checklist áp dụng vào dự án thật
+## 19. Checklist for Adopting Composite Builds in Real Projects
 
-Trước khi chọn composite build cho một thư viện local, hãy trả lời:
+Before choosing a composite build for a local library, answer:
 
-1. App đang tiêu thụ module coordinates nào?
-2. Included project có `group` và `name` gì?
-3. Automatic substitution có khớp hay phải explicit mapping?
-4. Source checkout tồn tại ở path nào trên mọi máy developer/CI?
-5. Gradle Wrapper, plugins và JDK requirements có tương thích?
-6. Thư viện có build/test độc lập thành công không?
-7. Consumer có giữ nguyên module dependency notation không?
-8. Trong source mode, `dependencyInsight` cho thấy project substitution đúng chưa?
-9. Output khi local source thay đổi có được dùng thực sự không?
-10. Có nguy cơ bỏ qua custom published variants/metadata không?
-11. Consumer Java version có phù hợp producer outgoing variant không?
-12. Có cách tắt composite nhanh để trở lại published artifact không?
-13. CI có tách source integration tests với published artifact tests không?
-14. Publish version có được kiểm soát và bất biến sau release không?
-15. Có cần đánh dấu rõ source commit hash để tái lập lỗi ở local mode không?
+1. Which module coordinates does the app consume?
+2. What are the `group` and `name` of the included project?
+3. Does automatic substitution match, or is explicit mapping required?
+4. At what path does the source checkout reside on every developer/CI machine?
+5. Are the Gradle Wrapper, plugins, and JDK requirements compatible?
+6. Does the library build and pass tests standalone?
+7. Does the consumer preserve its module dependency notation?
+8. In source mode, does `dependencyInsight` show the right project substitution?
+9. Are outputs from edited local source actually being consumed?
+10. Is there any risk of bypassing custom published variants/metadata?
+11. Does the consumer Java version match the producer's outgoing variant?
+12. Is there a quick way to disable composite and revert to the published artifact?
+13. Does CI separate source integration tests from published artifact tests?
+14. Are published versions controlled and immutable after release?
+15. Do we need to record the source commit hash to reproduce bugs in local mode?
 
-Không nên bật composite mặc định trên môi trường release nếu điều kiện phát hành yêu cầu kiểm chứng artifact đã được publish. Source mode phục vụ **vòng phát triển**; published mode phục vụ **hợp đồng release và khả năng tái lập**.
+Do not enable composite by default in release environments if release criteria require verifying the published artifact. Source mode serves the **development loop**; published mode serves the **release contract and reproducibility**.
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-**Bài tập A — làm lab hai builds.** Tạo `greeter-lib` và `demo-app` theo mục 4. Publish bản đầu, chạy app không bật composite và ghi stdout `Published artifact: Gradle`.
+**Exercise A — build the two-build lab.** Create `greeter-lib` and `demo-app` per section 4. Publish the first release, run the app with composite off, and observe stdout `Published artifact: Gradle`.
 
-**Bài tập B — thay source không publish.** Đổi thư viện sang `Local source: `, không publish lại. Chạy app với `-PuseLocalLib=true`; xác minh stdout `Local source: Gradle`.
+**Exercise B — edit source without publishing.** Change the library to `Local source: ` without republishing. Run the app with `-PuseLocalLib=true`; verify stdout `Local source: Gradle`.
 
-**Bài tập C — tắt composite.** Không sửa code thư viện, chạy app không có property; giải thích vì sao stdout trở lại `Published artifact: Gradle`.
+**Exercise C — turn composite off.** Without editing library code, run the app without the property; explain why stdout reverts to `Published artifact: Gradle`.
 
-**Bài tập D — quan sát dependency graph.** So sánh `dependencyInsight`/`dependencies --configuration runtimeClasspath` ở hai chế độ. Tìm dấu hiệu external module so với project substitution.
+**Exercise D — inspect dependency graphs.** Compare `dependencyInsight`/`dependencies --configuration runtimeClasspath` across both modes. Spot external module resolution vs. project substitution.
 
-**Bài tập E — đổi project name.** Trong bản sao `greeter-lib`, thử đổi root project name thành `local-greeter` mà giữ Maven coordinates ở app. Vì sao automatic mapping `group:name` không còn match? Thử explicit substitution đúng project.
+**Exercise E — rename project.** In a copy of `greeter-lib`, rename the root project to `local-greeter` while keeping the app's Maven coordinates. Why does automatic `group:name` mapping stop matching? Try adding explicit substitution targeting the project.
 
-**Bài tập F — custom artifactId.** Giả sử publication của library có `artifactId="greeter-api"` nhưng project name vẫn `greeter-lib`. Viết explicit rule để consumer request `dev.learning:greeter-api` được thay bằng included root project.
+**Exercise F — custom artifactId.** Suppose the library's publication sets `artifactId="greeter-api"` while its project name stays `greeter-lib`. Write an explicit rule so consumer requests for `dev.learning:greeter-api` are replaced by the included root project.
 
-**Bài tập G — tách hai builds.** Giải thích vì sao `include(":greeter-lib")` trong app settings không tương đương `includeBuild("../greeter-lib")` khi thư viện có settings riêng.
+**Exercise G — separating two builds.** Explain why `include(":greeter-lib")` in app settings is not equivalent to `includeBuild("../greeter-lib")` when the library has its own settings.
 
-**Bài tập H — lỗi Java compatibility.** Sửa included library để yêu cầu API/bytecode Java 21 nhưng consumer nhắm Java 17. Dự đoán variant matching/runtime outcome, rồi nêu biện pháp đúng để giữ baseline.
+**Exercise H — Java compatibility error.** Edit the included library to require Java 21 APIs/bytecode while the consumer targets Java 17. Predict variant matching/runtime outcomes, and explain how to preserve the baseline.
 
-**Bài tập I — published metadata.** Thêm source/Javadoc variants hoặc custom artifact metadata vào producer. So sánh kết quả source mode với consumer đọc POM/.module thật sau publish. Điều gì composite không đảm bảo mô phỏng?
+**Exercise I — published metadata.** Add source/Javadoc variants or custom artifact metadata to the producer. Compare source mode results against a consumer reading the real POM/`.module` after publishing. What does composite fail to guarantee emulating?
 
-**Bài tập J — CI mode.** Thiết kế hai jobs: một job dùng includeBuild để test thay đổi đồng thời, một job publish version candidate vào staging Maven repository rồi test app không include source. Lý do cần cả hai?
+**Exercise J — CI modes.** Design two jobs: one using includeBuild to test co-developed changes, and one publishing a candidate version to a staging Maven repository then testing the app without including source. Why are both needed?
 
-**Bài tập K — source commit hash.** Nếu một test local pass với `greeter-lib` ở commit chưa phát hành, cần ghi những thông tin nào (commit, Gradle, JDK, dependency graph) để tái lập build?
+**Exercise K — source commit hash.** If local tests pass with `greeter-lib` at an unpublished commit, what information (commits, Gradle, JDK, dependency graph) must be recorded to reproduce the build?
 
-**Bài tập L — tránh Maven local.** Thử mô tả vì sao `mavenLocal()` có thể làm developer nhận JAR cũ. Composite và file repo biệt lập trong lab xử lý vấn đề đó như thế nào?
+**Exercise L — avoiding Maven local.** Explain why `mavenLocal()` can cause developers to receive stale JARs. How do composites and the isolated file repository in the lab solve that problem?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Composite build khác multi-project build ở đâu?
-2. `includeBuild("../greeter-lib")` được khai báo trong file nào?
-3. Vì sao `implementation("dev.learning:greeter-lib:1.0.0")` có thể giữ nguyên khi dùng source local?
-4. Automatic substitution dùng những phần nào của module/project identity?
-5. Vì sao version request không bảo đảm local source trùng release?
-6. Khi nào cần `dependencySubstitution` explicit?
-7. `project(":")` trong rule của included build chỉ project nào?
-8. Included build có tự dùng settings/repositories của consumer không?
-9. Vì sao cần publish artifact một lần trước khi chạy mode đối chứng trong lab?
-10. Source mode có tự ghi lại bytes mới vào `published-repo` không?
-11. Lệnh nào kiểm tra một module dependency đã được substitute?
-12. `--dry-run` chứng minh task đã compile/run thật không?
-13. `outgoingVariants` có ích cho producer ở điểm nào?
-14. Vì sao test qua `project(...)` không thay thế hoàn toàn test artifact qua repository?
-15. Gradle Module Metadata/POM có thể khác local outgoing project model như thế nào?
-16. Java 17 app có thể dùng một local library chỉ phát hành Java 21 bytecode không?
-17. Khi composite bật, Gradle có thể lên lịch task của included build ra sao?
-18. Git submodule có tự tạo Gradle dependency substitution không?
-19. Khi published mode lỗi mà source mode pass, nên kiểm tra những phần nào?
-20. Vì sao CI nên có cả source integration và published artifact validation?
-21. Có nên xuất bản lại cùng coordinates với bytes khác lên repository production không?
-22. Composite có thay thế Maven repositories với những dependencies không được substitute không?
-23. Nếu project name khác Maven artifactId, nên đổi public coordinates hay dùng mapping có chủ đích?
-24. Khi IDE không thấy source local, cần đối chiếu property/configuration nào?
-25. Vì sao một pull request local pass chưa chứng minh release artifact đã sẵn sàng?
+1. How does a composite build differ from a multi-project build?
+2. In which file is `includeBuild("../greeter-lib")` declared?
+3. Why can `implementation("dev.learning:greeter-lib:1.0.0")` stay unchanged when consuming local source?
+4. Which parts of module/project identity does automatic substitution use?
+5. Why does the requested version not guarantee local source matches the release?
+6. When is explicit `dependencySubstitution` required?
+7. Which project does `project(":")` refer to inside an included build's rule?
+8. Does an included build automatically inherit the consumer's settings/repositories?
+9. Why did we publish the artifact once before running the control mode in the lab?
+10. Does source mode automatically write updated bytes into `published-repo`?
+11. Which command checks whether a module dependency was substituted?
+12. Does `--dry-run` prove tasks actually compiled and ran?
+13. How is `outgoingVariants` useful for the producer?
+14. Why does testing via `project(...)` not fully replace testing artifacts via a repository?
+15. How can Gradle Module Metadata/POM differ from the local outgoing project model?
+16. Can a Java 17 app consume a local library that only emits Java 21 bytecode?
+17. When composite is enabled, how can Gradle schedule tasks of the included build?
+18. Does a Git submodule automatically create Gradle dependency substitution?
+19. When published mode fails while source mode passes, what should you inspect?
+20. Why should CI include both source integration and published artifact validation?
+21. Should you republish different bytes under the same coordinates to a production repository?
+22. Does composite replace Maven repositories for dependencies that are not substituted?
+23. If project name differs from Maven artifactId, should you alter public coordinates or use intentional mapping?
+24. When the IDE misses local source, which properties/configurations should you compare?
+25. Why does a locally passing pull request not yet prove the release artifact is ready?
 
-**Tài liệu chính thức:**
+**Official Documentation:**
 - [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html)
 - [Gradle — Dependency Substitution](https://docs.gradle.org/current/userguide/resolution_rules.html)
 - [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html)
 - [Gradle — Variant-Aware Resolution](https://docs.gradle.org/current/userguide/variant_aware_resolution.html)
 - [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html)
 
-**Ghi nhớ:** Để dùng **local source thay artifact đã công bố**, composite build dùng `includeBuild` và dependency substitution để ánh xạ module `group:artifact` tới project của included build. Consumer có thể giữ nguyên dependency notation; Gradle thực thi các tasks cần thiết của thư viện local mà **không publish lại mỗi lần sửa**. Nhưng source mode không bảo đảm tương đương hoàn toàn với bản release đã publish; phải thử lại **POM/GMM/JAR thực** và consumer mode từ repository trước khi phát hành.
+**Takeaway:** To use **local source instead of a published artifact**, composite builds use `includeBuild` and dependency substitution to map a `group:artifact` module to a project in an included build. The consumer keeps its dependency notation unchanged; Gradle runs the required tasks of the local library **without republishing on every edit**. However, source mode does not guarantee full equivalence with the published release; always test against the **actual POM/GMM/JAR** in repository consumer mode before releasing.

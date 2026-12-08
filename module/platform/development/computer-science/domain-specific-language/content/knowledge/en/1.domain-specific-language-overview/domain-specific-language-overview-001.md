@@ -1,60 +1,60 @@
-# DSL là gì và giải quyết bài toán nào?
+# What is a DSL and What Problem Does It Solve?
 
-DSL là viết tắt của **Domain-Specific Language**, thường được dịch là **ngôn ngữ chuyên biệt theo miền**. Đây là ngôn ngữ được thiết kế để mô tả một nhóm vấn đề tương đối hẹp bằng những khái niệm gần với lĩnh vực đó. SQL tập trung vào truy vấn dữ liệu quan hệ, regular expression tập trung vào mô tả mẫu văn bản, còn CSS tập trung vào cách trình bày giao diện.
+DSL stands for **Domain-Specific Language**, often translated as a **domain-specific language**. It is a language designed to describe a relatively narrow set of problems using concepts close to that domain. SQL focuses on querying relational data, regular expressions focus on describing text patterns, and CSS focuses on interface styling and layout.
 
-Ý tưởng cốt lõi của DSL là giúp người viết diễn đạt trực tiếp điều họ muốn làm trong một miền cụ thể. Thay vì phải mô tả mọi bước bằng các cấu trúc lập trình tổng quát, người viết có thể dùng những từ khóa, quy tắc và cấu trúc được thiết kế riêng cho công việc đó.
+The core idea of a DSL is to help the writer express directly what they want to do in a specific domain. Instead of describing every step using general-purpose programming constructs, the writer can use keywords, rules, and structures designed specifically for that task.
 
-## 1. Vì sao cần ngôn ngữ chuyên biệt?
+## 1. Why Do We Need Domain-Specific Languages?
 
-Các ngôn ngữ mục đích tổng quát như Python, Java, C# hay JavaScript có thể giải quyết rất nhiều loại bài toán. Chúng cung cấp biến, kiểu dữ liệu, hàm, vòng lặp, điều kiện, cấu trúc dữ liệu và nhiều cơ chế khác. Tính linh hoạt này rất hữu ích khi xây dựng ứng dụng, nhưng đôi khi khiến một quy tắc nghiệp vụ đơn giản phải được diễn đạt qua nhiều chi tiết kỹ thuật.
+General-purpose languages such as Python, Java, C#, or JavaScript can solve a wide variety of problems. They provide variables, data types, functions, loops, conditionals, data structures, and many other mechanisms. This flexibility is very useful when building applications, but it can sometimes force a simple business rule to be expressed through many technical details.
 
-Ví dụ, một cửa hàng có chính sách tính phí giao hàng:
+For example, a store has a shipping fee policy:
 
-- Đơn hàng từ 1.000.000 đồng được miễn phí giao hàng.
-- Đơn hàng thấp hơn mức đó có phí cơ bản 30.000 đồng.
-- Địa chỉ thuộc khu vực xa được cộng thêm 15.000 đồng.
+- Orders from 1,000,000 VND receive free shipping.
+- Orders below that amount have a base fee of 30,000 VND.
+- Addresses in a remote area incur an additional 15,000 VND.
 
-Trong một ngôn ngữ mục đích tổng quát, lập trình viên có thể viết các câu lệnh điều kiện để tính khoản phí. Cách làm này hoàn toàn hợp lệ. Tuy nhiên, khi có nhiều chính sách, các điều kiện có thể nằm rải rác trong nhiều hàm hoặc dịch vụ. Người phụ trách nghiệp vụ phải hiểu cách tổ chức mã nguồn mới có thể kiểm tra một thay đổi. Những quy tắc tương tự cũng có nguy cơ được viết lại ở nhiều nơi và dần cho kết quả không nhất quán.
+In a general-purpose language, a developer can write conditional statements to calculate the fee. That approach is completely valid. However, when there are many policies, the conditions can become scattered across multiple functions or services. Business stakeholders must understand how the source code is organized just to verify a change. Similar rules also risk being rewritten in multiple places and gradually producing inconsistent results.
 
-Vấn đề nằm ở khoảng cách giữa cách chuyên gia miền mô tả công việc và cách chương trình tổng quát phải biểu diễn công việc đó. DSL được tạo ra để thu hẹp khoảng cách này.
+The problem lies in the gap between how a domain expert describes the work and how a general-purpose program must represent it. A DSL is created to narrow this gap.
 
-## 2. DSL là gì?
+## 2. What Is a DSL?
 
-DSL là một ngôn ngữ có **phạm vi sử dụng được giới hạn có chủ đích**. Từ vựng, cấu trúc và quy tắc của nó xoay quanh một miền, chẳng hạn truy vấn dữ liệu, mô tả giao diện, cấu hình hạ tầng, định tuyến mạng, tính giá hoặc kiểm tra quyền truy cập.
+A DSL is a language with an **intentionally limited scope of use**. Its vocabulary, structures, and rules revolve around a single domain, such as data querying, UI description, infrastructure configuration, network routing, pricing, or access control checks.
 
-Một DSL thường có những đặc điểm sau:
+A DSL typically has the following characteristics:
 
-1. **Có miền mục tiêu rõ ràng.** Người thiết kế có thể nói DSL dùng để truy vấn dữ liệu, mô tả quy tắc tính phí hay định nghĩa quy trình triển khai.
-2. **Dùng khái niệm của miền.** Cú pháp có thể chứa các từ khóa và tên gọi gần với nghiệp vụ, chẳng hạn `SELECT`, `FROM`, `WHERE`, `margin`, `route`, `resource` hoặc `permission`, tùy lĩnh vực.
-3. **Có cú pháp và ngữ nghĩa xác định.** Cú pháp quy định biểu thức nào hợp lệ; ngữ nghĩa quy định một biểu thức hợp lệ có ý nghĩa gì và được xử lý ra sao.
-4. **Có cách kiểm tra hoặc thực thi.** Một công cụ có thể phân tích, xác thực, diễn giải, biên dịch hoặc chuyển DSL thành dạng mà hệ thống khác xử lý được.
+1. **A clear target domain.** The designer can state whether the DSL is used to query data, describe pricing rules, or define deployment workflows.
+2. **Domain concepts.** The syntax can contain keywords and names close to the business domain, such as `SELECT`, `FROM`, `WHERE`, `margin`, `route`, `resource`, or `permission`, depending on the field.
+3. **Defined syntax and semantics.** Syntax specifies which expressions are valid; semantics specifies what a valid expression means and how it is processed.
+4. **A way to validate or execute.** A tool can parse, validate, interpret, compile, or transform the DSL into a form that another system can process.
 
-Không có một danh sách tính năng bắt buộc để một ngôn ngữ được gọi là DSL. Điểm quan trọng nhất là nó được tối ưu cho một miền cụ thể, thay vì hướng tới mọi loại bài toán.
+There is no mandatory checklist of features for a language to be called a DSL. The most important point is that it is optimized for a specific domain rather than targeting every kind of problem.
 
-### DSL và ngôn ngữ mục đích tổng quát
+### DSL vs. General-Purpose Language
 
-| Khía cạnh | Ngôn ngữ mục đích tổng quát | DSL |
+| Aspect | General-Purpose Language | DSL |
 |---|---|---|
-| Phạm vi | Có thể dùng cho nhiều loại bài toán | Tập trung vào một miền hoặc một nhóm tác vụ |
-| Khái niệm | Cung cấp các cấu trúc lập trình tổng quát | Cung cấp khái niệm gần với nghiệp vụ của miền |
-| Người dùng chính | Thường là lập trình viên | Có thể gồm lập trình viên và chuyên gia miền, tùy thiết kế |
-| Mức độ linh hoạt | Rộng, có thể biểu đạt nhiều kiểu thuật toán | Hẹp hơn, ưu tiên cách diễn đạt phù hợp với miền |
-| Ví dụ | Python, Java, C# | SQL, regular expressions, CSS, HCL dùng trong Terraform |
+| Scope | Can be used for many types of problems | Focuses on one domain or a group of tasks |
+| Concepts | Provides general-purpose programming constructs | Provides concepts close to the domain's business logic |
+| Primary users | Usually developers | Can include developers and domain experts, depending on design |
+| Flexibility | Broad; can express many kinds of algorithms | Narrower; prioritizes expressions suited to the domain |
+| Examples | Python, Java, C# | SQL, regular expressions, CSS, HCL used in Terraform |
 
-DSL không nhất thiết phải ngắn hơn trong mọi trường hợp. Giá trị của nó nằm ở việc biểu thức trở nên phù hợp và dễ hiểu hơn đối với công việc cụ thể.
+A DSL is not necessarily shorter in every case. Its value lies in making expressions more appropriate and easier to understand for a specific job.
 
-## 3. Những ví dụ quen thuộc về DSL
+## 3. Familiar Examples of DSLs
 
-| DSL | Miền sử dụng | Điều người viết mô tả |
+| DSL | Domain of Use | What the Writer Describes |
 |---|---|---|
-| SQL | Cơ sở dữ liệu quan hệ | Dữ liệu cần đọc, lọc, kết hợp, nhóm hoặc cập nhật |
-| Regular expressions (regex) | Xử lý văn bản | Mẫu ký tự cần tìm hoặc kiểm tra |
-| CSS | Trình bày giao diện web | Quy tắc về màu sắc, bố cục, phông chữ và trạng thái hiển thị |
-| HCL trong Terraform | Hạ tầng dưới dạng mã | Tài nguyên hạ tầng, thuộc tính và quan hệ giữa chúng |
-| Ngôn ngữ công thức bảng tính | Tính toán trên bảng | Công thức và quan hệ giữa các ô dữ liệu |
-| Cú pháp workflow của GitHub Actions | Tự động hóa quy trình phát triển phần mềm | Sự kiện kích hoạt, công việc và các bước trong quy trình |
+| SQL | Relational databases | Data to read, filter, join, group, or update |
+| Regular expressions (regex) | Text processing | Character patterns to search for or validate |
+| CSS | Web interface presentation | Rules for colors, layout, fonts, and display states |
+| HCL in Terraform | Infrastructure as code | Infrastructure resources, attributes, and relationships between them |
+| Spreadsheet formula language | Table calculations | Formulas and relationships between data cells |
+| GitHub Actions workflow syntax | Software development workflow automation | Trigger events, jobs, and steps in a pipeline |
 
-Ví dụ một truy vấn SQL:
+Example of an SQL query:
 
 ```sql
 SELECT customer_id, SUM(total) AS revenue
@@ -64,47 +64,47 @@ GROUP BY customer_id
 ORDER BY revenue DESC;
 ```
 
-Đoạn SQL trên diễn đạt trực tiếp các ý niệm của miền dữ liệu: chọn cột, lấy dữ liệu từ bảng, lọc đơn hàng đã thanh toán, nhóm theo khách hàng và sắp xếp doanh thu. Người viết không phải tự mô tả cách duyệt từng bản ghi, tổ chức bộ nhớ hay triển khai thuật toán nhóm. Hệ quản trị cơ sở dữ liệu đảm nhận các chi tiết thực thi.
+The SQL snippet above directly expresses data-domain concepts: selecting columns, retrieving data from a table, filtering paid orders, grouping by customer, and sorting revenue. The writer does not have to describe how to iterate through each record, organize memory, or implement a grouping algorithm. The database management system handles the execution details.
 
-Với CSS, người viết khai báo phần tử nào cần có kiểu trình bày nào. Với regex, người viết mô tả cấu trúc của chuỗi cần khớp. Mỗi ngôn ngữ đều thu hẹp cách diễn đạt để tập trung vào một nhiệm vụ.
+With CSS, the writer declares which elements should have which presentation styles. With regex, the writer describes the structure of the string to match. Each language narrows its expressiveness to focus on a single task.
 
-**Lưu ý:** YAML và JSON tự thân chủ yếu là định dạng biểu diễn dữ liệu, không tự động trở thành DSL. Tuy nhiên, khi một hệ thống quy định một tập trường, cấu trúc, kiểu giá trị và ý nghĩa nghiệp vụ cụ thể trên YAML hoặc JSON, tài liệu cấu hình đó có thể đóng vai trò như một DSL. Chẳng hạn, cú pháp workflow của GitHub Actions được biểu diễn bằng YAML, nhưng ý nghĩa của `jobs`, `steps` và `on` đến từ mô hình workflow mà nền tảng định nghĩa.
+**Note:** YAML and JSON on their own are primarily data serialization formats and do not automatically become DSLs. However, when a system defines a specific set of fields, structures, value types, and domain semantics on top of YAML or JSON, that configuration document can act like a DSL. For example, GitHub Actions workflow syntax is represented in YAML, but the meaning of `jobs`, `steps`, and `on` comes from the workflow model defined by the platform.
 
-## 4. DSL giải quyết những bài toán nào?
+## 4. What Problems Does a DSL Solve?
 
-### 4.1. Thu hẹp khoảng cách giữa nghiệp vụ và mã nguồn
+### 4.1. Narrowing the Gap Between Business Logic and Source Code
 
-DSL có thể dùng từ vựng mà người trong lĩnh vực đã quen thuộc. Một chuyên gia dữ liệu thường hiểu `SELECT`, `JOIN` và `GROUP BY`; người làm giao diện hiểu selector và thuộc tính CSS; người vận hành hạ tầng hiểu tài nguyên máy chủ, mạng và lưu trữ.
+A DSL can use vocabulary that people in the field are already familiar with. A data specialist usually understands `SELECT`, `JOIN`, and `GROUP BY`; a frontend developer understands CSS selectors and properties; an infrastructure operator understands servers, networks, and storage resources.
 
-Khi quy tắc được viết bằng các khái niệm này, người đọc có thể tập trung vào ý nghĩa của quy tắc thay vì phải giải mã nhiều chi tiết triển khai. Điều đó giúp trao đổi giữa chuyên gia miền và lập trình viên rõ ràng hơn. Mức độ dễ tiếp cận còn phụ thuộc vào cách thiết kế cú pháp và công cụ hỗ trợ; không phải DSL nào cũng phù hợp với người không lập trình.
+When rules are written using these concepts, readers can focus on the meaning of the rule instead of decoding many implementation details. This makes communication between domain experts and developers clearer. How accessible it is also depends on syntax design and supporting tooling; not every DSL is suited for non-programmers.
 
-### 4.2. Giảm phần mã lặp lại cho một loại công việc
+### 4.2. Reducing Repetitive Code for a Class of Tasks
 
-Nếu một nhóm tác vụ xuất hiện thường xuyên, DSL có thể cung cấp sẵn các cấu trúc biểu đạt đúng với tác vụ đó. Người viết chỉ nêu thông tin hoặc quy tắc cần thiết, còn bộ xử lý DSL đảm nhận phần công việc chung.
+If a group of tasks appears frequently, a DSL can provide built-in constructs tailored to that task. The writer only specifies the necessary information or rules, while the DSL processor handles the common underlying work.
 
-Ví dụ, thay vì mỗi nhóm tự viết mã để lọc, sắp xếp và phân trang dữ liệu theo cùng một mẫu, một hệ thống có thể cung cấp DSL truy vấn với các toán tử đã được định nghĩa. Cách này giảm mã lặp và giúp các truy vấn có cấu trúc nhất quán.
+For example, instead of each team writing code to filter, sort, and paginate data following the same pattern, a system can provide a query DSL with predefined operators. This reduces duplicate code and keeps query structures consistent.
 
-### 4.3. Giới hạn những gì người dùng có thể yêu cầu
+### 4.3. Limiting What Users Can Request
 
-Vì DSL chỉ hỗ trợ một tập cú pháp và thao tác nhất định, hệ thống có thể từ chối các biểu thức nằm ngoài phạm vi. Một DSL tính giá có thể cho phép so sánh số tiền, kiểm tra khu vực và cộng phụ phí, nhưng không cần cho phép người viết mở tệp tùy ý hoặc truy cập mạng.
+Because a DSL only supports a specific set of syntax and operations, the system can reject out-of-scope expressions. A pricing DSL can allow comparing amounts, checking regions, and adding surcharges, without needing to let the writer open arbitrary files or access the network.
 
-Giới hạn này giúp xác thực quy tắc sớm hơn và giảm những hành động ngoài ý muốn. Nó cũng có thể tạo ranh giới an toàn tốt hơn khi DSL được dùng để nhận biểu thức từ người dùng hoặc hệ thống bên ngoài. Dù vậy, một DSL vẫn cần được kiểm soát quyền, giới hạn tài nguyên và kiểm tra đầu vào phù hợp; cú pháp hẹp không tự động bảo đảm an toàn.
+This restriction helps validate rules earlier and reduces unintended actions. It can also create a better safety boundary when the DSL is used to accept expressions from users or external systems. Even so, a DSL still needs proper permission checks, resource limits, and input validation; narrow syntax does not automatically guarantee safety.
 
-### 4.4. Tách quy tắc miền khỏi chương trình xử lý
+### 4.4. Separating Domain Rules from the Processing Program
 
-Một ứng dụng có thể cung cấp bộ máy thực thi ổn định, trong khi các quy tắc thay đổi thường xuyên được lưu dưới dạng DSL. Ví dụ, dịch vụ tính phí giao hàng đọc các quy tắc về mức phí, ngưỡng miễn phí và khu vực phụ thu. Khi chính sách thay đổi, người quản trị có thể cập nhật quy tắc theo quy trình được kiểm soát mà không phải sửa trực tiếp thuật toán nền tảng.
+An application can provide a stable execution engine while frequently changing rules are stored in a DSL. For example, a shipping fee service reads rules about fee rates, free-shipping thresholds, and surcharge zones. When policies change, administrators can update the rules through a controlled workflow without directly modifying the core algorithm.
 
-Việc tách này có ích khi quy tắc thay đổi độc lập với mã chương trình. Nó không có nghĩa mọi thay đổi đều không cần lập trình viên: nếu miền nghiệp vụ thay đổi căn bản hoặc DSL chưa hỗ trợ một loại quy tắc mới, bộ xử lý DSL vẫn cần được mở rộng.
+This separation is useful when rules change independently of application code. It does not mean every change eliminates the need for developers: if the business domain changes fundamentally or the DSL does not yet support a new rule type, the DSL processor still needs to be extended.
 
-### 4.5. Tăng tính nhất quán và khả năng kiểm tra
+### 4.5. Increasing Consistency and Verifiability
 
-Khi mọi quy tắc được viết theo cùng một ngôn ngữ, hệ thống có thể áp dụng cùng cách xác thực kiểu dữ liệu, kiểm tra trường bắt buộc, phát hiện tên không hợp lệ và báo lỗi theo vị trí. Các quy tắc cũng dễ được lưu phiên bản, xem xét, kiểm thử và so sánh hơn nếu DSL có công cụ hỗ trợ phù hợp.
+When all rules are written in the same language, the system can apply uniform data-type validation, required-field checks, invalid-name detection, and location-based error reporting. Rules are also easier to version, review, test, and compare when the DSL has appropriate tooling support.
 
-## 5. Ví dụ: mô tả chính sách giao hàng bằng DSL
+## 5. Example: Describing a Shipping Policy with a DSL
 
-Giả sử ứng dụng cần áp dụng ba quy tắc đã nêu: phí cơ bản 30.000 đồng cho đơn hàng dưới 1.000.000 đồng, miễn phí cho đơn hàng đạt ngưỡng, và cộng 15.000 đồng nếu địa chỉ ở khu vực xa.
+Suppose an application needs to apply the three rules mentioned earlier: a base fee of 30,000 VND for orders under 1,000,000 VND, free shipping for orders meeting the threshold, and an additional 15,000 VND if the address is in a remote area.
 
-Một DSL minh họa có thể viết như sau:
+An illustrative DSL could be written as follows:
 
 ```text
 RULE standard_shipping
@@ -120,9 +120,9 @@ RULE remote_area_surcharge
   ADD 15_000 TO shipping.fee
 ```
 
-Đây là cú pháp giả định để minh họa ý tưởng, không phải ngôn ngữ có sẵn. Để đoạn DSL có thể thực thi đúng, hệ thống phải định nghĩa rõ ngữ nghĩa của nó. Trong ví dụ này, ta giả định các quy tắc được đánh giá theo thứ tự xuất hiện; mọi quy tắc có điều kiện đúng đều được áp dụng; `SET` gán giá trị và `ADD` cộng vào giá trị hiện tại. Hai quy tắc đầu thiết lập phí cơ bản, còn quy tắc cuối cộng phụ phí nếu phù hợp.
+This is a hypothetical syntax to illustrate the idea, not an existing language. For the DSL snippet to execute properly, the system must clearly define its semantics. In this example, we assume rules are evaluated in order of appearance; every rule whose condition is true is applied; `SET` assigns a value and `ADD` adds to the current value. The first two rules set the base fee, while the last rule adds a surcharge if applicable.
 
-Cùng chính sách đó có thể được viết bằng Python:
+The same policy can be written in Python:
 
 ```python
 def calculate_shipping_fee(order, destination):
@@ -137,83 +137,83 @@ def calculate_shipping_fee(order, destination):
     return fee
 ```
 
-Cả hai cách đều có thể biểu đạt cùng kết quả. Điểm khác biệt là đoạn Python mô tả trực tiếp các bước điều khiển chương trình, còn DSL dùng các khái niệm `RULE`, `WHEN`, `SET` và `ADD` của miền chính sách giao hàng. Nếu nhân viên nghiệp vụ thường xuyên xem xét hoặc chỉnh sửa các quy tắc, cách biểu đạt DSL có thể dễ trao đổi hơn.
+Both approaches can produce the same result. The difference is that the Python snippet directly describes program control steps, whereas the DSL uses `RULE`, `WHEN`, `SET`, and `ADD` concepts from the shipping-policy domain. If business staff frequently review or edit the rules, the DSL representation can be easier to discuss.
 
-Để xử lý đoạn DSL, một hệ thống thường thực hiện các bước như sau:
+To process the DSL snippet, a system typically performs the following steps:
 
-1. **Phân tích cú pháp:** đọc văn bản và kiểm tra cấu trúc có đúng ngữ pháp hay không.
-2. **Kiểm tra ngữ nghĩa:** xác nhận các tên như `order.subtotal` và `shipping.fee` tồn tại, kiểu dữ liệu phù hợp, toán tử được phép dùng và quy tắc không mâu thuẫn với các ràng buộc đã định nghĩa.
-3. **Tạo biểu diễn trung gian:** chuyển biểu thức thành cấu trúc dữ liệu, chẳng hạn cây cú pháp trừu tượng (AST), để chương trình có thể xử lý.
-4. **Đánh giá hoặc chuyển đổi:** chạy các điều kiện và hành động theo ngữ nghĩa đã quy định, hoặc biên dịch chúng sang một dạng khác.
-5. **Trả kết quả và thông tin lỗi:** cung cấp kết quả tính phí hoặc chỉ ra quy tắc nào sai, sai ở đâu và vì sao.
+1. **Parsing:** reading the text and checking whether the structure follows the grammar.
+2. **Semantic checking:** verifying that names like `order.subtotal` and `shipping.fee` exist, data types match, operators are allowed, and rules do not conflict with defined constraints.
+3. **Generating an intermediate representation:** transforming the expression into a data structure, such as an Abstract Syntax Tree (AST), so the program can process it.
+4. **Evaluating or transforming:** executing conditions and actions according to defined semantics, or compiling them into another form.
+5. **Returning results and error information:** providing the calculated fee or indicating which rule failed, where it failed, and why.
 
-Ví dụ này cho thấy DSL không tự hoạt động chỉ vì cú pháp trông giống ngôn ngữ tự nhiên. Cần có một bộ phân tích và bộ xử lý hiểu chính xác các cấu trúc của nó.
+This example shows that a DSL does not work automatically just because its syntax resembles natural language. A parser and processor that accurately understand its constructs are required.
 
-## 6. Các cách phân loại DSL
+## 6. Ways to Classify DSLs
 
-Có hai cách phân loại thường gặp. Chúng mô tả hai khía cạnh khác nhau nên không loại trừ lẫn nhau.
+There are two common classifications. They describe two different dimensions and are therefore not mutually exclusive.
 
-### 6.1. DSL bên ngoài và DSL nhúng
+### 6.1. External DSL vs. Embedded DSL
 
-- **DSL bên ngoài (external DSL):** có cú pháp riêng, thường được phân tích bởi parser hoặc công cụ chuyên dụng. SQL và regex là những ví dụ quen thuộc. Cú pháp của chúng không cần tuân theo cú pháp của một ngôn ngữ lập trình chủ.
-- **DSL nhúng (embedded hoặc internal DSL):** được biểu đạt bên trong một ngôn ngữ chủ, tận dụng cú pháp và cơ chế của ngôn ngữ đó. Một DSL nhúng có thể dùng chuỗi lời gọi hàm, toán tử hoặc cấu trúc khối để tạo cách viết gần với ngôn ngữ riêng.
+- **External DSL:** has its own syntax, usually parsed by a dedicated parser or tool. SQL and regex are familiar examples. Their syntax does not have to conform to the syntax of a host programming language.
+- **Embedded (or internal) DSL:** is expressed inside a host language, leveraging that language's syntax and mechanisms. An embedded DSL can use method chaining, operators, or block structures to create a writing style that feels like its own language.
 
-DSL bên ngoài cho phép kiểm soát cú pháp độc lập nhưng thường cần xây dựng parser, trình soạn thảo và công cụ gỡ lỗi. DSL nhúng có thể tận dụng hệ sinh thái của ngôn ngữ chủ, nhưng cú pháp và trải nghiệm viết bị giới hạn phần nào bởi ngôn ngữ đó.
+An external DSL allows independent control over syntax, but usually requires building a parser, editor support, and debugging tools. An embedded DSL can leverage the host language's ecosystem, though its syntax and authoring experience are somewhat constrained by that language.
 
-### 6.2. DSL khai báo và DSL mệnh lệnh
+### 6.2. Declarative DSL vs. Imperative DSL
 
-- **Khai báo (declarative):** mô tả kết quả, trạng thái hoặc điều kiện mong muốn; bộ xử lý quyết định cách đạt được chúng. SQL thường được xem là khai báo vì truy vấn nêu dữ liệu cần lấy mà không yêu cầu người viết chỉ rõ từng bước duyệt dữ liệu.
-- **Mệnh lệnh (imperative):** mô tả các bước hoặc hành động theo trình tự. Một DSL tự động hóa có thể cung cấp các lệnh để thực hiện từng bước của quy trình.
+- **Declarative:** describes the desired result, state, or conditions; the processor decides how to achieve them. SQL is generally considered declarative because a query specifies what data to retrieve without requiring the writer to spell out every data-traversal step.
+- **Imperative:** describes steps or actions in sequence. An automation DSL might provide commands to execute each step of a workflow.
 
-Không nên đồng nhất hai cặp khái niệm. “Bên ngoài hay nhúng” nói về cách DSL được tích hợp và viết; “khai báo hay mệnh lệnh” nói về cách mô tả hành vi. Một DSL bên ngoài có thể mang tính khai báo hoặc mệnh lệnh.
+These two pairs of concepts should not be conflated. "External vs. embedded" refers to how a DSL is integrated and written; "declarative vs. imperative" refers to how behavior is described. An external DSL can be either declarative or imperative.
 
-## 7. DSL khác gì tệp cấu hình, API và framework?
+## 7. How Does a DSL Differ from Configuration Files, APIs, and Frameworks?
 
-Các khái niệm này có thể liên quan nhưng không đồng nghĩa:
+These concepts can be related, but they are not synonymous:
 
-| Khái niệm | Vai trò | Quan hệ với DSL |
+| Concept | Role | Relationship to DSL |
 |---|---|---|
-| Tệp cấu hình | Lưu các giá trị và lựa chọn để điều chỉnh một chương trình | Có thể chỉ là dữ liệu đơn giản; nếu có cú pháp và ngữ nghĩa chuyên biệt để mô tả quy tắc miền, nó có thể hoạt động như DSL |
-| API | Cung cấp thao tác hoặc điểm truy cập để phần mềm khác sử dụng | Một API dạng fluent có thể tạo thành DSL nhúng, nhưng mọi API không phải DSL |
-| Framework | Cung cấp cấu trúc và cơ chế để xây dựng ứng dụng | Framework có thể đi kèm DSL, nhưng bản thân framework không nhất thiết là ngôn ngữ |
-| Ngôn ngữ mục đích tổng quát | Cung cấp công cụ để xây dựng nhiều loại chương trình | Có thể được dùng để triển khai DSL hoặc nhúng DSL, nhưng phạm vi của nó rộng hơn |
+| Configuration file | Stores values and options to adjust a program | May just be plain data; if it has specialized syntax and semantics for describing domain rules, it can act as a DSL |
+| API | Provides operations or entry points for other software to use | A fluent API can form an embedded DSL, but not every API is a DSL |
+| Framework | Provides structure and mechanisms to build applications | A framework may include a DSL, but the framework itself is not necessarily a language |
+| General-purpose language | Provides tools to build many types of programs | Can be used to implement or embed a DSL, but has a broader scope |
 
-Vì vậy, không nên gọi mọi tệp YAML, JSON hay mọi đoạn cấu hình là DSL. Cần xem cấu trúc đó có một mô hình miền, các quy tắc hợp lệ và ngữ nghĩa được định nghĩa hay không.
+Therefore, not every YAML, JSON, or configuration snippet should be called a DSL. One must check whether that structure has a domain model, validity rules, and defined semantics.
 
-## 8. Khi nào nên xây dựng hoặc sử dụng DSL?
+## 8. When Should You Build or Use a DSL?
 
-DSL thường đáng cân nhắc khi:
+A DSL is usually worth considering when:
 
-- Một nhóm quy tắc hoặc tác vụ thuộc cùng miền xuất hiện lặp đi lặp lại.
-- Người dùng cần diễn đạt quy tắc bằng khái niệm nghiệp vụ thay vì chi tiết triển khai.
-- Có một tập thao tác tương đối ổn định và có thể xác định rõ biểu thức hợp lệ.
-- Nhiều người hoặc nhiều hệ thống cần đọc, kiểm tra hay chia sẻ cùng một quy tắc.
-- Việc giới hạn quyền biểu đạt giúp giảm lỗi hoặc kiểm soát các hành động mà người dùng được phép yêu cầu.
+- A group of rules or tasks in the same domain appears repeatedly.
+- Users need to express rules in business concepts rather than implementation details.
+- There is a relatively stable set of operations and valid expressions can be clearly defined.
+- Multiple people or systems need to read, verify, or share the same rules.
+- Restricting expressive power helps reduce errors or control the actions users are allowed to request.
 
-Ngược lại, DSL có thể không phù hợp khi bài toán chỉ có một vài quy tắc đơn giản, khi yêu cầu thay đổi liên tục đến mức ngôn ngữ phải sửa thường xuyên, hoặc khi ngôn ngữ mục đích tổng quát đã diễn đạt rõ ràng và dễ bảo trì. Nếu phải xây dựng parser, trình gỡ lỗi, tài liệu và công cụ triển khai phức tạp chỉ để thay thế vài câu lệnh thông thường, chi phí có thể lớn hơn lợi ích.
+Conversely, a DSL may not be appropriate when the problem has only a few simple rules, when requirements change so constantly that the language must be modified frequently, or when a general-purpose language already expresses the logic clearly and maintainably. If you have to build a complex parser, debugger, documentation, and deployment tooling just to replace a few ordinary statements, the cost may outweigh the benefits.
 
-### Một số câu hỏi trước khi chọn DSL
+### Questions to Ask Before Choosing a DSL
 
-1. Miền bài toán có đủ rõ để xác định từ vựng và các thao tác hợp lệ không?
-2. Những người cần đọc hoặc chỉnh sửa quy tắc có hiểu được các khái niệm mà DSL cung cấp không?
-3. DSL có giúp giảm lỗi, giảm lặp lại hoặc tăng khả năng kiểm tra một cách đo lường được không?
-4. Ai chịu trách nhiệm phát triển, bảo trì, kiểm thử và quản lý phiên bản của DSL?
-5. Khi cú pháp sai hoặc quy tắc xung đột, hệ thống có thể giải thích lỗi đủ rõ để người dùng sửa không?
+1. Is the problem domain clear enough to define its vocabulary and valid operations?
+2. Will the people who need to read or edit the rules understand the concepts provided by the DSL?
+3. Does the DSL measurably reduce errors, reduce duplication, or improve verifiability?
+4. Who is responsible for developing, maintaining, testing, and versioning the DSL?
+5. When syntax is wrong or rules conflict, can the system explain the error clearly enough for users to fix it?
 
-## 9. Những chi phí và giới hạn cần tính đến
+## 9. Costs and Limitations to Consider
 
-DSL làm cho một miền dễ diễn đạt hơn, nhưng việc tạo ra ngôn ngữ cũng tạo thêm một lớp phần mềm cần duy trì.
+A DSL makes a domain easier to express, but creating a language also introduces an additional layer of software to maintain.
 
-- **Chi phí thiết kế:** phải chọn từ vựng, cú pháp, kiểu dữ liệu, thứ tự ưu tiên và ngữ nghĩa cho từng cấu trúc. Một cú pháp dễ đọc nhưng ngữ nghĩa mơ hồ sẽ gây lỗi khó tìm.
-- **Chi phí công cụ:** parser, bộ kiểm tra, trình định dạng, tô màu cú pháp, tự động hoàn thành, tài liệu và công cụ gỡ lỗi đều có thể cần thiết khi DSL được sử dụng rộng rãi.
-- **Khả năng biểu đạt có giới hạn:** thao tác nằm ngoài phạm vi DSL có thể cần mở rộng ngôn ngữ hoặc gọi đến chương trình chủ. Nếu liên tục thêm tính năng tổng quát, DSL có thể trở nên khó hiểu và mất lợi thế ban đầu.
-- **Quản lý thay đổi:** thay đổi cú pháp hoặc ngữ nghĩa có thể làm hỏng các quy tắc cũ. Cần có phiên bản, quy tắc tương thích và lộ trình chuyển đổi khi DSL được dùng trong nhiều hệ thống.
-- **Kiểm soát thực thi:** cần giới hạn quyền truy cập, thời gian chạy và tài nguyên nếu biểu thức có thể kích hoạt hành động hoặc xử lý dữ liệu lớn.
+- **Design cost:** you must choose vocabulary, syntax, data types, operator precedence, and semantics for every construct. A readable syntax with ambiguous semantics leads to hard-to-find bugs.
+- **Tooling cost:** a parser, validator, formatter, syntax highlighting, autocomplete, documentation, and debugging tools may all be needed when the DSL is widely used.
+- **Limited expressive power:** operations outside the DSL's scope may require extending the language or calling into the host program. Continuously adding general-purpose features can make the DSL hard to understand and lose its initial advantages.
+- **Change management:** changes to syntax or semantics can break existing rules. Versioning, compatibility rules, and migration paths are needed when the DSL is used across multiple systems.
+- **Execution control:** access permissions, runtime duration, and resources must be bounded if expressions can trigger actions or process large datasets.
 
-Khi thiết kế DSL, nên bắt đầu từ các tình huống thực tế trong miền và chỉ đưa vào những cấu trúc cần thiết. Mỗi cấu trúc cần có ý nghĩa nhất quán, thông báo lỗi dễ hiểu và ví dụ kiểm thử. Một ngôn ngữ nhỏ nhưng có quy tắc rõ ràng thường hữu ích hơn một ngôn ngữ có quá nhiều tính năng mà người dùng khó dự đoán.
+When designing a DSL, start from real scenarios in the domain and include only the necessary constructs. Each construct needs consistent meaning, understandable error messages, and test examples. A small language with clear rules is usually more useful than one with too many features that users find hard to predict.
 
-## 10. Kết luận
+## 10. Conclusion
 
-DSL là ngôn ngữ được thiết kế để giải quyết hiệu quả một nhóm bài toán thuộc miền cụ thể. Nó giúp diễn đạt quy tắc bằng khái niệm gần với lĩnh vực, giảm phần chi tiết lập trình lặp lại, giới hạn các thao tác được phép và tạo điều kiện để kiểm tra quy tắc nhất quán.
+A DSL is a language designed to effectively solve a group of problems within a specific domain. It helps express rules using concepts close to the field, reduces repetitive programming details, limits allowed operations, and enables consistent rule validation.
 
-DSL phù hợp khi lợi ích của cách diễn đạt chuyên biệt lớn hơn chi phí thiết kế và duy trì ngôn ngữ cùng bộ công cụ của nó. Khi đánh giá một DSL, hãy bắt đầu từ câu hỏi: **ngôn ngữ này giúp ai diễn đạt công việc nào rõ ràng hơn, và bộ xử lý sẽ bảo đảm ý nghĩa của biểu thức đó ra sao?**
+A DSL is a good fit when the benefits of specialized expression outweigh the costs of designing and maintaining the language and its tooling. When evaluating a DSL, start with the question: **who does this language help express which task more clearly, and how will the processor guarantee the meaning of those expressions?**

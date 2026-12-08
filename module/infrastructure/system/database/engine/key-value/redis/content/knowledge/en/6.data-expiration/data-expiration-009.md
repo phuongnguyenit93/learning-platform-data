@@ -1,25 +1,25 @@
-# Rải thời hạn dữ liệu để tránh hết hạn đồng loạt trong Redis
+# Spreading Data Expirations (TTL Jitter) to Avoid Synchronized Expiration in Redis
 
-Redis thường được dùng làm cache nhờ các lệnh như `SET`, `GET` và cơ chế hết hạn khóa (`TTL`). Khi mỗi khóa được đặt cùng một thời gian sống và được ghi vào Redis gần như cùng lúc, chúng có thể **hết hạn trong một khoảng thời gian rất ngắn**. Hàng loạt lần đọc cache sau đó trở thành cache miss, khiến ứng dụng đồng thời truy vấn database, gọi API hoặc tính toán lại dữ liệu. Hiện tượng này thường được gọi là **hết hạn đồng loạt** (*synchronized expiration*, *expiration burst*), và có thể góp phần tạo **cache stampede**.
+Redis is commonly used for caching via commands such as `SET`, `GET`, and key expiration (`TTL`). When keys are assigned the exact same time to live and written into Redis around the same time, they can **expire within a very short window**. A wave of subsequent cache reads then becomes cache misses, causing the application to query databases, call APIs, or recompute data simultaneously. This phenomenon is commonly called **synchronized expiration** (*expiration burst*), and can contribute to a **cache stampede**.
 
-Một kỹ thuật thiết kế đơn giản là thêm độ lệch ngẫu nhiên vào TTL của từng khóa, thường gọi là **TTL jitter**. Thay vì đặt 100.000 khóa đều sống đúng 300 giây, ta rải thời gian sống của chúng trong một khoảng phù hợp với yêu cầu nghiệp vụ, ví dụ từ 270 đến 330 giây. Kết quả là các thời điểm hết hạn có xu hướng trải ra theo thời gian, giúp giảm đỉnh cache miss và tải tái tạo dữ liệu.
+A simple design technique is adding random variance to each key's TTL, often called **TTL jitter**. Instead of setting 100,000 keys to live for exactly 300 seconds, we spread their lifetimes across a business-acceptable range, such as 270 to 330 seconds. As a result, expiration times tend to spread out over time, reducing peak cache misses and data-rebuilding load.
 
-Bài thuộc chương **Thời hạn dữ liệu** của mô-đun Redis. Nội dung kết nối thiết kế khóa, String/Hash/Set/Sorted Set/Streams, cache, TTL, tính nguyên tử của thao tác, Java client và chẩn đoán hiệu năng. **TTL jitter là một biện pháp giảm tải**, không tự bảo đảm không còn stampede, không thay thế cơ chế giới hạn đồng thời hoặc cách xử lý tính đúng đắn của dữ liệu.
+This lesson belongs to the **Data Expiration** chapter of the Redis module. It connects key design, String/Hash/Set/Sorted Set/Streams, caching, TTL, command atomicity, Java clients, and performance diagnostics. **TTL jitter is a load-smoothing measure**; it does not by itself guarantee zero stampedes, nor does it replace concurrency limits or data-correctness handling.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao nhiều khóa có cùng TTL có thể hết hạn gần đồng thời, tạo tải lớn lên hệ thống phía sau Redis.
-2. Phân biệt **hạn hiệu lực logic của khóa**, **việc thu hồi bộ nhớ**, **cache miss** và **tái tạo cache**.
-3. Chọn một cách rải TTL phù hợp: lệch giảm, lệch hai phía hoặc dải thời gian có giới hạn.
-4. Viết lệnh Redis và mã Java để đặt giá trị kèm TTL ngẫu nhiên **ngay trong một thao tác**.
-5. Nhận ra các trường hợp không nên rải TTL như thời điểm hết hạn của token bảo mật, dữ liệu chịu yêu cầu lưu giữ chính xác hoặc quy tắc nghiệp vụ có deadline cố định.
-6. Kết hợp jitter với kiểm soát tải tái tạo cache, theo dõi metric và kiểm tra tính đúng đắn dưới tải.
+1. Explain why many keys sharing the same TTL can expire nearly simultaneously, placing heavy load on systems behind Redis.
+2. Distinguish **logical key expiration**, **memory reclamation**, **cache misses**, and **cache rebuilding**.
+3. Choose a suitable TTL spreading approach: downward-only jitter, two-sided jitter, or bounded ranges.
+4. Write Redis commands and Java code to set values with randomized TTLs **in a single atomic operation**.
+5. Recognize cases where TTL should not be jittered, such as security token expirations, data with strict retention requirements, or business rules with fixed deadlines.
+6. Combine jitter with cache-rebuild load control, monitor metrics, and verify correctness under load.
 
-## 2. Khi nào xuất hiện hết hạn đồng loạt?
+## 2. When Does Synchronized Expiration Occur?
 
-Giả sử hệ thống chạy một job lúc 12:00, nạp 100.000 sản phẩm vào Redis và đặt cùng TTL:
+Suppose a system runs a job at 12:00 that loads 100,000 products into Redis with the exact same TTL:
 
 ```text
 12:00:00  SET cache:product:1   "..." EX 300
@@ -28,30 +28,30 @@ Giả sử hệ thống chạy một job lúc 12:00, nạp 100.000 sản phẩm 
 12:00:10  SET cache:product:100000 "..." EX 300
 ```
 
-Các khóa có thể trở nên hết hạn từ khoảng **12:05:00 đến 12:05:10**. Nếu ngay lúc đó có lưu lượng đọc cao, ứng dụng phải truy vấn dữ liệu gốc và ghi lại Redis cho nhiều khóa gần như cùng lúc. Hiệu ứng còn rõ hơn khi các worker dùng lịch làm mới giống nhau, khi toàn bộ cache được khởi tạo lại sau deploy/restart hoặc khi nhiều tiến trình đồng thời nạp dữ liệu cùng một đợt.
+All those keys can expire between roughly **12:05:00 and 12:05:10**. If read traffic is high at that moment, the application must query the origin store and rewrite Redis for many keys almost simultaneously. The effect is even stronger when workers share identical refresh schedules, when the entire cache is repopulated after a deploy/restart, or when multiple processes bulk-load data together.
 
 ```mermaid
 flowchart LR
-    A["Nhiều khóa được cache<br/>gần cùng thời điểm"] --> B["TTL giống nhau"]
-    B --> C["Nhiều khóa hết hạn<br/>trong một khoảng ngắn"]
-    C --> D["Nhiều request gặp cache miss"]
-    D --> E["DB / API gốc / tính toán lại<br/>chịu tải đột biến"]
-    E --> F["Độ trễ tăng, timeout,<br/>retry có thể khuếch đại tải"]
+    A["Many keys cached<br/>at nearly the same time"] --> B["Identical TTL"]
+    B --> C["Many keys expire<br/>within a short window"]
+    C --> D["Many requests hit cache miss"]
+    D --> E["Origin DB / API / recomputation<br/>suffers load spike"]
+    E --> F["Latency rises, timeouts,<br/>retries may amplify load"]
 ```
 
-**Điểm cần tách biệt:**
+**Distinctions to keep separate:**
 
-- *Hết hạn đồng loạt của nhiều khóa*: nhiều khóa khác nhau hết hạn gần nhau.
-- *Cache stampede trên một khóa nóng*: nhiều request cùng cần tái tạo **một khóa** vừa hết hạn, ví dụ `cache:homepage`. Jitter có thể giảm việc nhiều **khóa khác nhau** hết hạn đồng thời, nhưng không ngăn 1.000 request cùng đập vào nguồn dữ liệu để tái tạo **một khóa nóng**.
-- *Cache avalanche*: cách gọi thường dùng cho tình huống nhiều cache miss hoặc cache service gặp sự cố cùng lúc, khiến tải đổ dồn xuống nguồn dữ liệu. TTL đồng loạt là một nguyên nhân có thể dẫn đến tình huống này, không phải nguyên nhân duy nhất.
+- *Synchronized expiration across many keys*: many different keys expiring close together.
+- *Cache stampede on a single hot key*: many requests simultaneously needing to rebuild **one key** that just expired, such as `cache:homepage`. Jitter reduces **different keys** expiring together, but does not stop 1,000 requests from hitting the origin store to rebuild **a single hot key**.
+- *Cache avalanche*: a term commonly used when widespread cache misses or cache service outages occur together, flooding the underlying data source. Uniform TTLs are one possible contributor, not the only cause.
 
-Redis quản lý TTL ở cấp khóa. Các cấu trúc Redis khác nhau có thể được gắn thời gian sống cho **khóa chứa chúng**; vì vậy việc dùng Hash hoặc Sorted Set không tự tránh được hiện tượng TTL đồng loạt.
+Redis manages TTL at the key level. Various Redis structures can have lifetimes attached to their **enclosing keys**; using Hashes or Sorted Sets does not inherently avoid synchronized TTL expiration.
 
-## 3. Redis thực hiện hết hạn như thế nào?
+## 3. How Does Redis Execute Expiration?
 
-### 3.1. TTL và các lệnh nền tảng
+### 3.1. TTL and Foundational Commands
 
-Ví dụ:
+Examples:
 
 ```bash
 redis-cli SET cache:product:9 '{"name":"Keyboard"}' EX 300
@@ -61,99 +61,99 @@ redis-cli EXPIRE cache:product:9 180
 redis-cli EXPIRETIME cache:product:9
 ```
 
-- `SET ... EX 300` ghi giá trị và đặt TTL **300 giây trong cùng một lệnh**.
-- `TTL` trả thời gian sống còn lại tính bằng giây; `PTTL` trả mili giây.
-- `EXPIRE key seconds` đặt lại hạn sử dụng của một khóa đang tồn tại.
-- `EXPIRETIME` (trên các phiên bản hỗ trợ) trả thời điểm hết hạn tuyệt đối dưới dạng Unix timestamp tính bằng giây.
+- `SET ... EX 300` writes the value and sets a **300-second TTL in one command**.
+- `TTL` returns remaining lifetime in seconds; `PTTL` returns milliseconds.
+- `EXPIRE key seconds` updates the expiration of an existing key.
+- `EXPIRETIME` (on supported versions) returns the absolute expiration timestamp as Unix seconds.
 
-Ý nghĩa đặc biệt của `TTL`:
+Special return meanings for `TTL`:
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| Số dương hoặc `0` | Khóa còn tồn tại và có hạn sử dụng; số giây còn lại được làm tròn theo cách Redis trả kết quả |
-| `-1` | Khóa tồn tại nhưng **không có TTL** |
-| `-2` | Khóa không tồn tại, bao gồm trường hợp đã hết hạn |
+| Positive number or `0` | Key exists and has an expiration; remaining seconds rounded per Redis semantics |
+| `-1` | Key exists but has **no TTL** |
+| `-2` | Key does not exist, including when expired |
 
-Khi `TTL` trả `-2`, không thể chỉ từ kết quả đó biết khóa bị xóa chủ động hay đã hết hạn.
+When `TTL` returns `-2`, that result alone cannot tell whether the key was explicitly deleted or expired.
 
-### 3.2. Hết hiệu lực không đồng nghĩa thu hồi RAM ngay lập tức
+### 3.2. Logical Expiration Does Not Mean Immediate RAM Reclamation
 
-Redis có hai đường xử lý hết hạn chính:
+Redis has two primary expiration paths:
 
-- **Passive expiration:** khi một client truy cập khóa đã quá thời điểm hết hạn, Redis có thể phát hiện khóa không còn hợp lệ và xử lý hết hạn.
-- **Active expiration:** Redis định kỳ tìm và dọn các khóa đã hết hạn, ngay cả khi không có client truy cập.
+- **Passive expiration:** when a client accesses a key past its expiration timestamp, Redis detects the key is invalid and processes expiration.
+- **Active expiration:** Redis periodically samples and sweeps expired keys even without client accesses.
 
-Không nên hiểu Redis lập một bộ hẹn giờ riêng và giải phóng toàn bộ bộ nhớ **đúng tại một mili giây cố định** cho mọi khóa. Khóa có thể đã hết hiệu lực với ứng dụng, trong khi hoạt động dọn bộ nhớ diễn ra ở thời điểm khác. Tải từ việc hết hạn hàng loạt có thể đến từ **cả các cache miss ở tầng ứng dụng lẫn công việc expire của Redis**, nhưng hai đường chi phí này không giống nhau.
+Do not imagine Redis creates an individual timer and frees all memory **at an exact millisecond** for every key. A key can already be logically invalid to the application while memory cleanup happens at another time. Load from mass expirations can stem from **both application-layer cache misses and Redis expiration work**, though those two cost paths differ.
 
-TTL jitter làm thay đổi **thời điểm khóa hết hiệu lực** mà Redis lưu trong metadata; nó không thay thế active/passive expiration và không phải công tắc điều khiển tốc độ thu hồi bộ nhớ.
+TTL jitter changes the **expiration timestamp** stored by Redis in metadata; it does not replace active/passive expiration and is not a knob controlling memory reclamation speed.
 
-## 4. TTL jitter là gì?
+## 4. What Is TTL Jitter?
 
-Gọi:
+Let:
 
-- `T`: TTL cơ sở, ví dụ 300 giây.
-- `J`: độ lệch tối đa, ví dụ 30 giây.
-- `U(a, b)`: giá trị ngẫu nhiên được lấy trong khoảng từ `a` đến `b` theo quy tắc chọn.
+- `T`: base TTL, e.g., 300 seconds.
+- `J`: maximum offset, e.g., 30 seconds.
+- `U(a, b)`: random value drawn between `a` and `b` according to the selection rule.
 
-Hai công thức thường gặp:
+Two common formulas:
 
-**Lệch hai phía:**
+**Two-sided jitter:**
 
 \[
 \mathrm{TTL}_i = T + U(-J,J)
 \]
 
-Với `T = 300` và `J = 30`, TTL của mỗi khóa nằm trong khoảng **270–330 giây**. Trung bình theo phân phối đều lý tưởng là khoảng 300 giây; độ tươi dữ liệu tối đa có thể là **330 giây**.
+With `T = 300` and `J = 30`, each key's TTL lies in **270–330 seconds**. Under an ideal uniform distribution, the mean is about 300 seconds; maximum data staleness can reach **330 seconds**.
 
-**Chỉ giảm so với giới hạn tối đa:**
+**Downward-only jitter from a hard cap:**
 
 \[
 \mathrm{TTL}_i = T - U(0,J)
 \]
 
-Với cùng tham số, TTL nằm trong khoảng **270–300 giây**. Cách này hợp lý khi **300 giây là thời gian cache tối đa được phép tồn tại** và không muốn một khóa nào bị giữ lâu hơn giới hạn đó.
+With the same parameters, TTL lies in **270–300 seconds**. This makes sense when **300 seconds is the maximum allowed cache lifetime** and no key may live past that cap.
 
 ```mermaid
 flowchart TB
-    Input["Mỗi khóa được ghi vào cache"] --> Decide{"Giới hạn TTL nghiệp vụ?"}
-    Decide -->|"Tối đa 300 giây"| Down["Chọn ngẫu nhiên 270–300 giây"]
-    Decide -->|"Cho phép tới 330 giây"| Two["Chọn ngẫu nhiên 270–330 giây"]
+    Input["Each key written to cache"] --> Decide{"Business TTL limit?"}
+    Decide -->|"Max 300 seconds"| Down["Pick randomly 270–300 seconds"]
+    Decide -->|"Up to 330 seconds allowed"| Two["Pick randomly 270–330 seconds"]
     Down --> Write["SET key value EX ttl"]
     Two --> Write
-    Write --> Dist["Các khóa phân tán thời điểm hết hạn"]
+    Write --> Dist["Keys spread out expiration times"]
 ```
 
-### 4.1. Phân phối đều, tỷ lệ phần trăm và dải cố định
+### 4.1. Uniform Distribution, Percentages, and Fixed Ranges
 
-| Cách chọn | Ví dụ | Khi thích hợp | Lưu ý |
+| Selection method | Example | When appropriate | Notes |
 | --- | --- | --- | --- |
-| Dải đều cố định | `270–330s` | Cache cùng nhóm có TTL mục tiêu 300s | Có thể tăng tuổi cache tối đa lên 330s |
-| Dải giảm | `270–300s` | TTL 300s là giới hạn tuyệt đối | TTL trung bình ngắn hơn, tăng tỷ lệ tải nguồn theo thời gian |
-| Theo tỷ lệ | `T ± 10%` | Các nhóm cache có TTL cơ sở khác nhau | Phải tính cận hợp lệ cho từng nhóm |
-| Phân lớp theo loại dữ liệu | Sản phẩm 4–5 phút; cấu hình 15–20 phút | Các loại dữ liệu có mức tươi khác nhau | Không dùng một công thức cho mọi khóa |
-| Thời điểm tuyệt đối được xác định trước | `EXAT deadline` | Token, thời hạn nghiệp vụ | Không tự ý random hóa deadline |
+| Fixed uniform range | `270–330s` | Cache group targeting 300s TTL | Can increase max cache age to 330s |
+| Downward range | `270–300s` | 300s TTL is an absolute cap | Lower average TTL, slightly higher origin refresh rate over time |
+| Percentage-based | `T ± 10%` | Cache groups with differing base TTLs | Must compute valid bounds per group |
+| Tiered by data type | Products 4–5 min; configs 15–20 min | Data classes with different freshness needs | Avoid one formula for every key |
+| Predetermined absolute timestamp | `EXAT deadline` | Tokens, business deadlines | Never randomize deadlines arbitrarily |
 
-Jitter nên được tính **độc lập khi ghi mỗi khóa hoặc mỗi lần làm mới**. Nếu mọi tiến trình dùng cùng một giá trị jitter cho cả batch, các khóa trong batch vẫn có thể hết hạn cùng nhau.
+Jitter should be computed **independently per key write or refresh**. If all processes reuse one jitter value for an entire batch, keys in that batch can still expire together.
 
-### 4.2. Dải jitter rộng đến đâu?
+### 4.2. How Wide Should the Jitter Range Be?
 
-Một nguyên tắc khởi đầu là chọn độ lệch tương đối vừa phải, chẳng hạn **5–20% của TTL cơ sở**, rồi kiểm chứng bằng workload thật. Con số này là **tham số thử nghiệm**, không phải chuẩn cố định cho mọi hệ thống.
+A starting rule of thumb is a moderate relative spread, such as **5–20% of the base TTL**, then validate against real workloads. This figure is an **experimental starting point**, not a universal constant for every system.
 
-Dải quá hẹp có thể không làm giảm đáng kể đỉnh cache miss. Dải quá rộng có thể làm dữ liệu quá cũ (nếu tăng TTL) hoặc làm cache miss thường xuyên hơn (nếu giảm TTL). Do đó cần cùng lúc xem:
+Too narrow a range may fail to meaningfully lower peak misses. Too wide a range can serve overly stale data (if extending TTL) or cause frequent misses (if shortening TTL). Consider simultaneously:
 
-1. Giới hạn chấp nhận được về độ cũ của dữ liệu.
-2. Tốc độ ghi/làm mới cache và phân phối lưu lượng đọc.
-3. Khả năng chịu tải của DB hoặc dịch vụ nguồn.
-4. Tỷ lệ cache miss và mức chênh lệch giữa request trung bình với request cao điểm.
-5. Bản chất đối tượng: khóa nóng, khóa lạnh, dữ liệu ít thay đổi hoặc dữ liệu yêu cầu tính đúng đắn cao.
+1. Acceptable bounds on data staleness.
+2. Cache write/refresh rate and read traffic distribution.
+3. Load capacity of the origin DB or upstream service.
+4. Cache miss ratio and peak-to-average traffic difference.
+5. Object characteristics: hot keys, cold keys, rarely changing data, or strict-consistency data.
 
-**Ví dụ tính tải kỳ vọng:** 60.000 khóa được ghi gần cùng lúc, nếu mọi khóa dùng đúng 300 giây thì chúng có thể hết hạn trong cùng một khoảng rất nhỏ. Nếu TTL được lấy độc lập và tương đối đều trong **60 giá trị giây khác nhau**, kỳ vọng lý tưởng khoảng **1.000 khóa đạt hạn trên mỗi giây**. Đây chỉ là phép tính minh họa phân phối; tải thực tế còn phụ thuộc thời điểm ghi, mức truy cập từng khóa, ngẫu nhiên và hoạt động expire của Redis. Không có bảo đảm mỗi giây đúng 1.000 cache miss.
+**Expected load illustration:** 60,000 keys written nearly together with an exact 300-second TTL can expire in a tiny window. If TTLs are chosen independently and fairly uniformly across **60 distinct integer-second values**, the idealized expectation is roughly **1,000 keys reaching deadline per second**. This is strictly an illustrative distribution calculation; real load also depends on write timing, per-key traffic, randomness, and Redis expiration activity. There is no guarantee of exactly 1,000 misses per second.
 
-## 5. Thực hành bằng Redis CLI
+## 5. Hands-On with Redis CLI
 
-### 5.1. Thử một nhóm khóa có TTL bằng nhau
+### 5.1. Testing a Group of Keys with Equal TTLs
 
-Trên Redis **dành riêng cho thực hành**:
+On a **dedicated practice Redis instance**:
 
 ```bash
 redis-cli SET demo:ttl:fixed:1 v1 EX 300
@@ -165,11 +165,11 @@ redis-cli TTL demo:ttl:fixed:2
 redis-cli TTL demo:ttl:fixed:3
 ```
 
-Nếu ghi gần nhau, các giá trị TTL còn lại thường gần bằng nhau. Đọc `TTL` vào những thời điểm khác nhau nên không mong đợi kết quả hoàn toàn trùng nhau.
+When written close together, remaining TTLs are usually nearly equal. `TTL` reads happen at different times, so exact identical outputs should not be expected.
 
-### 5.2. Rải TTL cho các khóa mẫu
+### 5.2. Spreading TTLs for Sample Keys
 
-Để nhìn rõ ý tưởng, đặt sẵn **ba giá trị đã được chọn** thay cho hàm ngẫu nhiên; trong ứng dụng thật, hãy sinh TTL độc lập cho từng lần ghi:
+To see the idea clearly, specify **three pre-chosen values** instead of a random function; in real applications, generate TTL independently on each write:
 
 ```bash
 redis-cli SET demo:ttl:jitter:1 v1 EX 275
@@ -182,11 +182,11 @@ redis-cli TTL demo:ttl:jitter:3
 redis-cli PTTL demo:ttl:jitter:2
 ```
 
-Các khóa có thời hạn khác nhau ngay từ lúc đặt, nên không còn cùng mốc hết hạn nếu chúng được ghi gần nhau. Ví dụ dùng `SET ... EX ttl` vì việc ghi giá trị và TTL diễn ra **nguyên tử trong một lệnh**. Tránh quy trình ghi `SET` rồi sau đó mới gọi `EXPIRE` riêng nếu công việc yêu cầu khóa luôn có TTL ngay khi được tạo: ứng dụng có thể gặp sự cố giữa hai lệnh và để lại một khóa không hạn sử dụng.
+Keys start with different lifetimes right from write time, so they no longer share the same deadline even when written together. The example uses `SET ... EX ttl` because writing value and TTL executes **atomically in one command**. Avoid running `SET` followed separately by `EXPIRE` when keys must always carry a TTL upon creation: a crash between commands can leave a key without an expiration.
 
-### 5.3. Khi nào dùng `EXPIRE`?
+### 5.3. When to Use `EXPIRE`?
 
-Với khóa đã tồn tại, có thể đổi hạn:
+On an existing key, you can change the expiration:
 
 ```bash
 redis-cli SET demo:ttl:extend v EX 300
@@ -194,16 +194,16 @@ redis-cli EXPIRE demo:ttl:extend 285
 redis-cli TTL demo:ttl:extend
 ```
 
-Nhưng cần hiểu:
+Understand, however:
 
-- `EXPIRE` thay **thời điểm hết hạn của khóa hiện có**, không sửa dữ liệu bên trong.
-- `SET key value` thông thường sẽ **xóa TTL cũ** nếu không kèm tùy chọn TTL phù hợp; ứng dụng phải đặt lại hạn bằng `EX`/`PX` hoặc cân nhắc `KEEPTTL` nếu thực sự muốn giữ deadline cũ.
-- `SET ... KEEPTTL` giữ TTL đang có của khóa, **không tạo một TTL jitter mới**. Dùng sai có thể khiến một bản cache vừa được làm mới vẫn sớm hết hạn do giữ deadline cũ.
-- `EXPIRE key seconds NX|XX|GT|LT` (ở các phiên bản hỗ trợ) giúp đặt hoặc thay TTL có điều kiện; không phải mọi chính sách TTL đều cần tính năng này.
+- `EXPIRE` replaces the **existing key's expiration timestamp** without modifying its stored data.
+- Plain `SET key value` **clears the old TTL** unless an appropriate TTL option is included; the app must reapply expiration via `EX`/`PX` or consider `KEEPTTL` if genuinely intending to preserve the old deadline.
+- `SET ... KEEPTTL` preserves the key's existing TTL and **does not generate a new jittered TTL**. Misusing it can cause a newly refreshed cache entry to expire immediately under the old deadline.
+- `EXPIRE key seconds NX|XX|GT|LT` (on supported versions) sets or updates TTL conditionally; not every TTL policy needs this feature.
 
-## 6. Mẫu Java với Lettuce: sinh TTL khi ghi cache
+## 6. Java Pattern with Lettuce: Generating TTL on Cache Write
 
-Giả sử ứng dụng Java sử dụng Lettuce và muốn mỗi khóa cache sản phẩm tồn tại tối đa **300 giây**, tối thiểu **270 giây**. Giá trị TTL phải là số nguyên dương và được chọn khi ghi.
+Suppose a Java application uses Lettuce and wants each product cache key to live at most **300 seconds** and at least **270 seconds**. The TTL must be a positive integer chosen at write time.
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -213,12 +213,12 @@ import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.sync.RedisCommands;
 
 public final class CacheWithTtlJitter {
-    // Quy tắc nghiệp vụ: không giữ cache sản phẩm quá 300 giây.
+    // Business rule: do not cache product data longer than 300 seconds.
     private static final long MIN_TTL_SECONDS = 270L;
     private static final long MAX_TTL_SECONDS = 300L;
 
     private static long randomTtlSeconds() {
-        // nextLong(lower, upper) bao gồm lower, không bao gồm upper.
+        // nextLong(lower, upper) is inclusive of lower, exclusive of upper.
         return ThreadLocalRandom.current()
                 .nextLong(MIN_TTL_SECONDS, MAX_TTL_SECONDS + 1L);
     }
@@ -236,11 +236,11 @@ public final class CacheWithTtlJitter {
 
             long ttlSeconds = randomTtlSeconds();
 
-            // Ghi giá trị và TTL nguyên tử trên Redis.
+            // Write value and TTL atomically on Redis.
             commands.setex(key, ttlSeconds, payload);
 
-            System.out.println("TTL da chon: " + ttlSeconds + " giay");
-            System.out.println("TTL con lai: " + commands.ttl(key));
+            System.out.println("Chosen TTL: " + ttlSeconds + " seconds");
+            System.out.println("Remaining TTL: " + commands.ttl(key));
         } finally {
             client.shutdown();
         }
@@ -248,144 +248,144 @@ public final class CacheWithTtlJitter {
 }
 ```
 
-Lưu ý về đoạn mã:
+Notes on the snippet:
 
-- Cần thêm dependency `lettuce-core` tương thích trong dự án. Ví dụ giả định Redis local không yêu cầu xác thực; môi trường thật phải cấu hình URL/ACL/TLS theo chính sách.
-- `ThreadLocalRandom` cung cấp giá trị giả ngẫu nhiên phù hợp cho mục tiêu **phân tán tải**, không dùng làm nguồn sinh token bí mật hoặc dữ liệu mật mã.
-- `nextLong(min, max + 1)` cho kết quả trong khoảng nguyên **270–300**. Với các giới hạn cực lớn, cần kiểm tra tràn số; ví dụ này dùng TTL nhỏ đã kiểm soát.
-- `setex` ghi giá trị kèm thời hạn trong cùng một lệnh Redis; không có khoảng trống logic giữa hai lệnh `SET` và `EXPIRE`.
-- Trong trường hợp nhiều request cùng gặp cache miss cho **một khóa**, mỗi request có thể tự tính TTL và viết cache. Jitter không giải quyết tranh chấp khi tái tạo cùng khóa; cần xem phần tiếp theo.
+- Include a compatible `lettuce-core` dependency in your project. This example assumes local Redis without authentication; real environments must configure URL/ACL/TLS per policy.
+- `ThreadLocalRandom` provides pseudorandom values suitable for **load spreading**, not for generating secret tokens or cryptographic material.
+- `nextLong(min, max + 1)` produces integers in **270–300**. For huge bounds, guard against overflow; this example uses small controlled TTLs.
+- `setex` writes value and expiration in a single Redis command, leaving no logical gap between `SET` and `EXPIRE`.
+- When many requests miss **one key** simultaneously, each request might compute a TTL and write the cache. Jitter does not resolve contention when rebuilding the same key; see the next section.
 
-Nếu chính sách cho phép TTL đối xứng từ 270 đến 330 giây, thay cận thành `MIN_TTL_SECONDS = 270L` và `MAX_TTL_SECONDS = 330L`; chỉ thực hiện khi việc giữ dữ liệu cache thêm tối đa 30 giây là chấp nhận được.
+If policy allows symmetric TTLs from 270 to 330 seconds, change the bounds to `MIN_TTL_SECONDS = 270L` and `MAX_TTL_SECONDS = 330L`; only do so when retaining cached data up to 30 extra seconds is acceptable.
 
-## 7. Jitter trong luồng cache-aside
+## 7. Jitter in the Cache-Aside Flow
 
-**Cache-aside** thường hoạt động như sau:
+**Cache-aside** typically works as follows:
 
-1. Ứng dụng đọc cache bằng `GET`.
-2. Nếu tìm thấy giá trị hợp lệ, trả kết quả.
-3. Nếu miss, ứng dụng đọc DB hoặc gọi service nguồn.
-4. Ứng dụng ghi giá trị mới vào Redis với TTL.
-5. Lần đọc sau được phục vụ từ cache.
+1. Application reads cache via `GET`.
+2. If a valid value is found, return it.
+3. On a miss, application reads from the DB or origin service.
+4. Application writes the new value to Redis with a TTL.
+5. Subsequent reads are served from cache.
 
 ```mermaid
 flowchart TD
-    Request["Request đọc sản phẩm"] --> Get["GET cache:product:id"]
+    Request["Product read request"] --> Get["GET cache:product:id"]
     Get --> Hit{"Cache hit?"}
-    Hit -->|"Có"| Return["Trả dữ liệu"]
-    Hit -->|"Không"| Load["Đọc DB / API nguồn"]
-    Load --> Select["Chọn TTL jitter độc lập"]
+    Hit -->|"Yes"| Return["Return data"]
+    Hit -->|"No"| Load["Read origin DB / API"]
+    Load --> Select["Pick independent jitter TTL"]
     Select --> Set["SET key value EX ttl"]
     Set --> Return
 ```
 
-Khi nhiều khóa hết hạn đồng loạt, jitter có thể làm **phân tán số cache miss theo thời gian**. Nhưng với một sản phẩm rất nóng, 1.000 request có thể vẫn cùng đi qua nhánh miss trước khi request đầu tiên ghi giá trị mới. Cần kết hợp các biện pháp khác tùy ngữ cảnh:
+When many keys expire together, jitter can **spread cache misses over time**. Yet for a very hot product, 1,000 requests can still take the miss branch before the first request writes the new value. Combine with other mitigations depending on context:
 
-| Biện pháp | Giải quyết vấn đề gì? | Giới hạn |
+| Mitigation | What problem does it solve? | Limitation |
 | --- | --- | --- |
-| **TTL jitter** | Rải thời điểm hết hạn giữa nhiều khóa | Không bảo đảm chỉ một request tái tạo một khóa nóng |
-| **Single-flight trong một instance ứng dụng** | Gộp các request đồng thời cho cùng khóa thành một lần tải nguồn trên **một tiến trình** | Không tự gộp giữa nhiều instance |
-| **Điều phối tái tạo phân tán** | Giảm việc nhiều instance cùng xây lại một khóa | Cần thiết kế lock/lease, timeout, tính idempotent và xử lý lỗi |
-| **Làm mới trước hạn (refresh-ahead)** | Tái tạo dữ liệu trước khi cache hết hiệu lực | Có thể tăng công việc nền và làm mới cả dữ liệu ít được dùng |
-| **Phục vụ dữ liệu cũ có kiểm soát (stale-while-revalidate)** | Giảm miss chờ nguồn khi dữ liệu cũ còn được phép dùng | Không phù hợp nghiệp vụ đòi hỏi dữ liệu luôn mới |
-| **Rate limit, bulkhead, circuit breaker** | Bảo vệ DB/API gốc khi có đỉnh tải | Có thể phải từ chối hoặc suy giảm chức năng khi vượt ngưỡng |
+| **TTL jitter** | Spreads expiration times across many keys | Does not ensure only one request rebuilds a hot key |
+| **In-process single-flight** | Coalesces concurrent requests for the same key into one origin load per **process** | Does not coalesce across multiple instances |
+| **Distributed rebuild coordination** | Reduces multiple instances rebuilding the same key | Requires lock/lease design, timeouts, idempotency, and error handling |
+| **Refresh-ahead** | Rebuilds data before cache expires | Can increase background work and refresh rarely read keys |
+| **Stale-while-revalidate** | Reduces origin-wait misses when slightly stale data is acceptable | Unsuitable where strictly fresh data is mandatory |
+| **Rate limit, bulkhead, circuit breaker** | Protects origin DB/API during load spikes | May reject or degrade requests when thresholds are exceeded |
 
-Không có một giải pháp phù hợp cho mọi khóa. Với cache thông tin sản phẩm, cho phép dữ liệu cũ thêm một khoảng ngắn có thể ổn; với số dư tài khoản, tồn kho cần chính xác hoặc kết quả thanh toán, yêu cầu nhất quán phải được ưu tiên hơn việc giảm cache miss.
+No single pattern fits every key. For product info caches, slight staleness may be fine; for account balances, exact inventory, or payment results, consistency must take priority over reducing cache misses.
 
-### 7.1. Lưu ý khi làm mới bởi nhiều worker
+### 7.1. Notes When Multiple Workers Refresh Data
 
-Nếu mọi instance ứng dụng dùng **cùng một công thức nhưng sinh số độc lập**, TTL có xu hướng được rải. Tránh:
+If every application instance uses the **same formula while generating numbers independently**, TTLs tend to spread out. Avoid:
 
-- Khởi tạo một random seed cố định giống nhau ở mỗi worker, khiến các worker có thể tạo **chuỗi TTL giống nhau**.
-- Chọn **một số ngẫu nhiên duy nhất cho cả đợt** rồi áp dụng cho mọi khóa.
-- Chạy job preload đồng loạt mỗi lần deploy và áp dụng đúng một TTL cứng cho cả batch.
-- Dùng thời gian hệ thống được làm tròn (ví dụ “hết hạn đúng mỗi phút”) làm deadline cho toàn bộ khóa nếu không có yêu cầu nghiệp vụ.
+- Initializing an identical fixed random seed in every worker, causing workers to emit the **same TTL sequence**.
+- Picking **one random number for an entire batch** and applying it to every key.
+- Running preload jobs simultaneously on every deploy with a single hard-coded TTL across the batch.
+- Using rounded system times (e.g., "expire right on every minute") as deadlines for all keys unless required by business logic.
 
-Với keyspace rất lớn, ngoài jitter có thể **rải lịch preload và refresh** để tránh đỉnh ghi đồng thời. TTL jitter chỉ phân phối thời điểm mất hiệu lực; việc tạo lại dữ liệu cũng cần có lịch và giới hạn tài nguyên.
+For very large keyspaces, beyond jitter you can **stagger preload and refresh schedules** to avoid write spikes. TTL jitter only distributes invalidation times; rebuilding data also needs scheduling and resource bounds.
 
-## 8. Giới hạn quan trọng: không random hóa mọi loại thời hạn
+## 8. Important Limit: Do Not Randomize Every Kind of Expiration
 
-Có những khóa có hạn sử dụng **mang ý nghĩa nghiệp vụ hoặc bảo mật**, không được phép kéo dài hay rút ngắn tùy ý.
+Some keys have expirations carrying **business or security meaning** and must not be extended or shortened arbitrarily.
 
-### 8.1. Token và phiên đăng nhập
+### 8.1. Tokens and Login Sessions
 
-Giả sử một token phải hết hạn đúng 15:00 theo chính sách bảo mật. Nếu random thêm 10% TTL, một số token có thể còn tồn tại sau 15:00, vi phạm yêu cầu. Giải pháp là dùng deadline tuyệt đối hoặc thời hạn được tính chính xác dựa trên thời điểm hiện tại và quy tắc xác thực.
+Suppose a token must expire strictly at 15:00 per security policy. Adding ±10% random TTL could leave some tokens alive past 15:00, violating requirements. The solution is an absolute deadline or an expiration computed precisely from current time and authentication rules.
 
-Ví dụ lệnh Redis hỗ trợ thời điểm tuyệt đối:
+Example Redis command supporting absolute timestamps:
 
 ```text
 SET session:tokenA value EXAT <unix_timestamp_seconds>
 ```
 
-`EXAT` cho Redis một timestamp tuyệt đối, với phiên bản hỗ trợ; trong ứng dụng thật phải thay placeholder bằng thời điểm đã được tính từ chính sách. Định dạng thời điểm có thể cần xét đồng hồ hệ thống, chênh lệch thời gian và thời điểm ban hành token.
+`EXAT` passes an absolute timestamp to Redis on supported versions; in real applications, replace the placeholder with the timestamp computed from policy. Deadline formatting may need to consider system clocks, clock skew, and token issuance time.
 
-Một cache phụ trợ có liên quan đến token chỉ có thể áp dụng jitter nếu **không vượt quá hạn hiệu lực thực tế** và các kiểm tra xác thực vẫn được thực hiện đầy đủ.
+Auxiliary caches related to tokens may use jitter only if they **never outlive the true validity deadline** and full authentication checks remain enforced.
 
-### 8.2. Dữ liệu có TTL tối đa theo yêu cầu pháp lý hoặc nghiệp vụ
+### 8.2. Data with Maximum Retention by Law or Business Rules
 
-Nếu dữ liệu chỉ được phép giữ tối đa 24 giờ, không dùng jitter đối xứng có thể tăng lên 26 giờ. Có thể chọn jitter giảm, nhưng cần xác định việc xóa sớm có phá vỡ chức năng hay không. Nếu yêu cầu là **xóa đúng một thời điểm** hoặc bảo đảm xóa theo quy trình quản trị, cần cơ chế bổ sung ngoài TTL vì việc thu hồi bộ nhớ vật lý của Redis không nhất thiết xảy ra đúng mili giây hết hạn.
+If data may only be retained for at most 24 hours, never use symmetric jitter that could extend it to 26 hours. Downward-only jitter is an option, provided early removal does not break functionality. When requirements demand **deletion at an exact time** or auditable deletion workflows, add mechanisms beyond TTL because Redis physical memory reclamation need not occur at the exact millisecond of expiration.
 
-### 8.3. Các trường hợp không nên dùng jitter
+### 8.3. Cases Where Jitter Should Not Be Used
 
-- Thời hạn thanh toán, khuyến mãi, vé, đặt chỗ hoặc giữ quyền truy cập có deadline chính xác.
-- Rate limit cần ranh giới cửa sổ cố định được định nghĩa rõ ràng; thay TTL có thể thay đổi ngữ nghĩa bộ đếm.
-- Lock/lease phân tán khi thời hạn là một phần của giao thức an toàn; việc sửa TTL tùy tiện có thể làm thay đổi điều kiện sở hữu.
-- Quy tắc xóa dữ liệu có yêu cầu kiểm toán hoặc thời hạn chính xác.
-- Khóa vốn không cần TTL hoặc cần được quản lý lâu dài; jitter không phải lý do để thêm TTL một cách máy móc.
+- Payment windows, promotions, tickets, reservations, or access grants with exact deadlines.
+- Rate limits requiring clearly defined fixed window boundaries; altering TTL changes counter semantics.
+- Distributed locks/leases where duration is part of the safety protocol; arbitrary TTL shifts alter ownership invariants.
+- Data deletion rules with audit requirements or strict deadlines.
+- Keys that do not need TTLs or require long-term management; jitter is no excuse to slap TTLs onto keys blindly.
 
-**Quy tắc:** jitter chỉ phù hợp khi có một **khoảng thời gian sống được nghiệp vụ cho phép**. Đừng chọn ngẫu nhiên trước rồi mới cân nhắc tính đúng đắn.
+**Rule:** jitter is only appropriate when there is a **business-permitted lifetime window**. Never pick random values first and check correctness afterward.
 
-## 9. Phối hợp TTL jitter với thiết kế cấu trúc dữ liệu
+## 9. Aligning TTL Jitter with Data Structure Design
 
-Cơ chế TTL trong các ví dụ tác động lên **khóa**:
+TTL in these examples operates on **keys**:
 
-| Khóa | Kiểu Redis | Ý nghĩa khi hết TTL |
+| Key | Redis type | Meaning when TTL expires |
 | --- | --- | --- |
-| `cache:product:9` | String | Chuỗi dữ liệu sản phẩm bị coi là hết hiệu lực |
-| `cache:user:42` | Hash | Toàn bộ Hash ở khóa đó hết hiệu lực |
-| `cache:tags:9` | Set | Toàn bộ tập tag biến mất khỏi keyspace |
-| `leaderboard:weekly` | Sorted Set | Cả bảng xếp hạng ở khóa đó hết hiệu lực |
-| `stream:events:temp` | Stream | Cả Stream bị hết hạn; không phải chỉ một sự kiện |
-| `cache:product:9:v2` | String | Khóa phiên bản mới có lịch hết hạn riêng |
+| `cache:product:9` | String | Product data string becomes invalid |
+| `cache:user:42` | Hash | The entire Hash at that key expires |
+| `cache:tags:9` | Set | The entire tag set vanishes from keyspace |
+| `leaderboard:weekly` | Sorted Set | The whole leaderboard at that key expires |
+| `stream:events:temp` | Stream | The entire Stream expires; not just one event |
+| `cache:product:9:v2` | String | New versioned key has its own expiration schedule |
 
-Nếu nhiều field của Hash cần thời hạn độc lập, dùng TTL cấp khóa không tự tách hạn từng field. Một số phiên bản Redis mới cung cấp cơ chế hết hạn ở cấp field của Hash, nhưng khả năng hỗ trợ cần được kiểm tra với phiên bản triển khai. Với các kiểu dữ liệu khác, đừng giả định mỗi phần tử tự có TTL riêng chỉ vì khóa chứa nó có TTL.
+If multiple fields in a Hash need independent lifetimes, key-level TTL will not expire fields separately. Some newer Redis versions provide field-level expiration for Hashes, though support must be verified against your deployment version. For other data types, never assume individual elements inherit separate TTLs just because their enclosing key has a TTL.
 
-Khi dùng **Redis Cluster**, các khóa được phân phối qua các primary theo hash slot. TTL jitter nên được áp dụng trong đường ghi cache trên mọi primary/shard liên quan. Việc rải TTL giữa các khóa vẫn có giá trị, nhưng cần quan sát số cache miss và tải nguồn theo **từng shard**, đặc biệt khi nhiều khóa nóng tập trung vào một nhóm hash tag.
+When using **Redis Cluster**, keys are distributed across primaries by hash slot. Apply TTL jitter in cache write paths across all relevant primaries/shards. Spreading TTL across keys remains valuable, yet observe cache misses and origin load **per shard**, especially if hot keys cluster under a single hash tag.
 
-### 9.1. Vòng đời cache và thay đổi TTL khi cập nhật
+### 9.1. Cache Lifecycle and TTL Changes on Update
 
-Giả sử `cache:product:9` có TTL còn 20 giây. Ứng dụng ghi lại giá trị mới:
+Suppose `cache:product:9` has 20 seconds of TTL left. The application writes a new value:
 
 ```bash
 redis-cli SET cache:product:9 "new-value" EX 285
 redis-cli TTL cache:product:9
 ```
 
-Sau lệnh, khóa nhận một TTL mới, không tiếp tục đếm 20 giây. Điều này phù hợp với chính sách **làm mới cache bắt đầu thời hạn sống mới**. Nếu nghiệp vụ yêu cầu hạn sử dụng tuyệt đối tính từ nguồn dữ liệu, việc làm mới có thể cần **giữ hoặc tính lại deadline dựa trên nguồn**, không dùng một TTL mới một cách mù quáng.
+After the command, the key gets a new TTL rather than continuing the 20-second countdown. This fits a **cache refresh starting a fresh lifetime** policy. If business rules require an absolute expiration measured from the origin data, refreshing may need to **keep or recompute the deadline from the origin**, rather than blindly assigning a fresh TTL.
 
-Một trường hợp khác là chỉ đổi giá trị bằng `SET key new-value` không kèm hạn: TTL có thể bị xóa và khóa trở thành **không có hạn sử dụng**. Vì vậy, bất kỳ đường ghi cache nào cũng cần nhất quán về việc thiết lập TTL.
+Another case is changing only the value with `SET key new-value` without an expiration option: the TTL can be stripped and the key becomes **persistent without expiration**. Every cache write path must therefore apply TTL consistently.
 
-## 10. Cách thử nghiệm và đo hiệu quả
+## 10. How to Test and Measure Effectiveness
 
-TTL jitter là kỹ thuật giảm đỉnh tải nên cần kiểm chứng bằng số liệu. Trên môi trường thử nghiệm, có thể so sánh hai kịch bản dưới cùng workload:
+TTL jitter is a peak-load reduction technique and should be verified with measurements. In a test environment, compare two scenarios under identical workloads:
 
-- **Kịch bản A (cố định):** cùng batch 10.000 khóa được ghi trong một khoảng ngắn với `EX 300`.
-- **Kịch bản B (có jitter):** cùng batch 10.000 khóa, cùng kiểu và kích thước giá trị, nhưng TTL được chọn độc lập trong khoảng **270–330 giây**, với tải đọc giống kịch bản A.
+- **Scenario A (fixed):** a batch of 10,000 keys written within a short window with `EX 300`.
+- **Scenario B (jittered):** the same 10,000 keys, same value types and sizes, with TTL chosen independently in **270–330 seconds**, under identical read traffic to Scenario A.
 
-Các chỉ số cần quan sát:
+Metrics to observe:
 
-| Chỉ số | Vì sao quan trọng | Nguồn theo dõi gợi ý |
+| Metric | Why it matters | Suggested tracking source |
 | --- | --- | --- |
-| Cache hit/miss theo giây | Thấy đỉnh miss quanh thời điểm hết hạn | Metrics trong Java client/cache layer |
-| Số lượt truy vấn DB hoặc gọi API nguồn theo giây | Đo trực tiếp tải tái tạo cache | Metrics DB, API upstream, traces |
-| p50/p95/p99 latency của request | Xác định ảnh hưởng lên người dùng | APM, tracing, histogram tại service |
-| Thời gian tái tạo một khóa và số job đồng thời | Tìm hiện tượng nhiều request tái tạo cùng một khóa | Metrics của cache loader/single-flight |
-| `expired_keys` | Đếm số khóa Redis đã hết hạn theo thống kê | `INFO stats` |
-| `keyspace_hits` / `keyspace_misses` | Quan sát xu hướng hit/miss tại Redis | `INFO stats` (cần hiểu phạm vi thống kê) |
-| `used_memory`, `evicted_keys` | Phân biệt expire và áp lực eviction | `INFO memory`, `INFO stats` |
-| CPU và độ trễ Redis | Xác định chi phí active expire hoặc lệnh nặng | `INFO cpu`, `LATENCY LATEST`, metrics host |
+| Cache hits/misses per second | Reveals miss spikes around expiration time | Metrics in Java client/cache layer |
+| Origin DB queries or API calls per second | Directly measures cache-rebuild load | DB metrics, upstream API, traces |
+| Request p50/p95/p99 latency | Determines user-facing impact | APM, tracing, service histograms |
+| Single-key rebuild time and concurrent rebuild jobs | Detects multiple requests rebuilding the same key | Cache loader / single-flight metrics |
+| `expired_keys` | Counts keys expired by Redis stats | `INFO stats` |
+| `keyspace_hits` / `keyspace_misses` | Observes Redis-level hit/miss trends | `INFO stats` (understand metric scope) |
+| `used_memory`, `evicted_keys` | Separates expiration from eviction pressure | `INFO memory`, `INFO stats` |
+| Redis CPU and latency | Identifies active-expire or heavy-command overhead | `INFO cpu`, `LATENCY LATEST`, host metrics |
 
-Một số lệnh gợi ý:
+Suggested commands:
 
 ```bash
 redis-cli INFO stats
@@ -396,91 +396,90 @@ redis-cli SLOWLOG GET 10
 redis-cli LATENCY LATEST
 ```
 
-**Cách đọc đúng metric:**
+**Reading metrics accurately:**
 
-- Các chỉ số `expired_keys`, `keyspace_hits` và `keyspace_misses` là **bộ đếm tích lũy** của instance; muốn so sánh theo giây, lấy chênh lệch giữa các lần đo trong khoảng thời gian xác định.
-- Redis hit/miss theo lệnh không nhất thiết trùng 1:1 với **cache hit/miss nghiệp vụ** của ứng dụng. Ví dụ, pipeline, nhiều lần đọc cùng khóa, kiểm tra tồn tại và các lệnh khác có thể ảnh hưởng kết quả.
-- `evicted_keys` phản ánh việc Redis loại khóa do chính sách bộ nhớ, **khác với `expired_keys`**. Nếu Redis thiếu RAM, cache miss có thể tăng vì eviction dù TTL chưa hết.
-- `SLOWLOG` cho biết thời gian thực thi lệnh ở Redis, không bao gồm toàn bộ network và thời gian chờ DB phía ứng dụng. Jitter có thể làm giảm latency ở tầng ứng dụng mà không làm thời gian `GET` trong Redis thay đổi đáng kể.
+- `expired_keys`, `keyspace_hits`, and `keyspace_misses` are **instance cumulative counters**; to get per-second rates, take deltas over fixed measurement intervals.
+- Redis command-level hits/misses do not always map 1:1 to **application business cache hits/misses**. For example, pipelines, multiple reads of the same key, existence checks, and other commands affect counts.
+- `evicted_keys` reflects removals by memory policy, **distinct from `expired_keys`**. If Redis runs low on RAM, cache misses can climb from eviction even before TTL expires.
+- `SLOWLOG` measures command execution time inside Redis, excluding full network time and application DB wait times. Jitter can reduce application-level latency without noticeably changing `GET` execution time inside Redis.
 
-### 10.1. Tiêu chí chấp nhận kết quả
+### 10.1. Acceptance Criteria
 
-Không chỉ nhìn tỷ lệ hit trung bình. Một thử nghiệm hữu ích kiểm tra:
+Do not look solely at average hit rate. A useful evaluation checks:
 
-1. Đỉnh **cache miss/giây** và **DB queries/giây** có giảm so với cấu hình TTL cố định không?
-2. **p95/p99 request latency** và timeout của upstream có cải thiện không?
-3. Tần suất cập nhật cache và lượng băng thông Redis có tăng quá nhiều không?
-4. Độ tươi dữ liệu tối đa có nằm trong giới hạn nghiệp vụ không?
-5. Hiệu quả còn giữ được khi số lượng khóa, mức hot-key và thời điểm deploy thay đổi không?
+1. Did peak **cache misses/sec** and **DB queries/sec** drop compared to fixed TTL?
+2. Did **p95/p99 request latency** and upstream timeouts improve?
+3. Did cache refresh frequency and Redis bandwidth increase excessively?
+4. Does maximum data staleness stay within business limits?
+5. Do gains hold when key count, hot-key skew, and deploy times vary?
 
-Nếu dải jitter chỉ thay đổi vài giây trong khi 10.000 khóa được làm mới trong cùng giây, kết quả có thể không cải thiện đáng kể. Ngược lại, dải quá rộng có thể tăng miss nền hoặc dữ liệu cũ. Điều chỉnh theo **phân phối đo được**.
+If the jitter range spans only a few seconds while 10,000 keys refresh in the same second, improvements may be negligible. Conversely, an overly wide range can elevate baseline misses or stale reads. Tune based on **measured distributions**.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Mọi khóa dùng `EX 300` và đều được nạp lúc 12:00 | Hàng loạt khóa hết hạn gần 12:05 | Chọn TTL độc lập theo khoảng hợp lệ; cân nhắc rải lịch preload |
-| Chọn một số ngẫu nhiên cho cả batch | Mọi khóa trong batch vẫn cùng deadline | Sinh jitter **cho từng khóa/lần ghi** |
-| Dùng `SET` rồi `EXPIRE` thành hai lệnh, không có bảo đảm nào | Nếu ngắt giữa hai lệnh, khóa có thể không có TTL | Dùng `SET ... EX` hoặc `SETEX` để đặt cùng lúc |
-| Jitter đối xứng cho dữ liệu có hạn tối đa cứng | Một số khóa sống lâu quá thời hạn | Dùng jitter chỉ giảm hoặc deadline tuyệt đối |
-| Jitter quá nhỏ so với quy mô batch | Vẫn có đỉnh hết hạn đáng kể | Tăng dải có kiểm soát sau khi đo |
-| Jitter quá lớn, làm TTL rất ngắn | Cache miss nền cao, tăng tải DB | Đặt cận dưới, kiểm tra hit rate và chi phí tái tạo |
-| Làm mới cache bằng `SET` không có `EX` | Mất TTL, khóa có thể tồn tại không giới hạn | Thống nhất API ghi kèm TTL cho toàn bộ đường cập nhật |
-| Dùng `KEEPTTL` khi mong muốn TTL mới | Giá trị mới vẫn hết hạn theo deadline cũ | Chọn rõ chính sách giữ TTL hay làm mới TTL |
-| Nghĩ jitter ngăn đồng thời xây lại một khóa nóng | Cache stampede vẫn xảy ra | Thêm single-flight, điều phối tái tạo, giới hạn tải |
-| Chỉ đo `expired_keys` mà không đo DB/load | Không biết gánh nặng thực tế của cache miss | Đo cả cache layer, upstream và request latency |
-| Đặt TTL cho cả Stream khi chỉ muốn dọn một phần tử | Cả Stream biến mất khi khóa hết hạn | Thiết kế giới hạn/trim Stream theo yêu cầu riêng |
-| Xem TTL như cơ chế xóa vật lý đúng giờ tuyệt đối | Không đáp ứng yêu cầu xóa có kiểm chứng | Kết hợp quy trình xóa/kiểm toán phù hợp với chính sách |
+| Every key uses `EX 300` and is loaded at 12:00 | Wave of keys expires near 12:05 | Choose independent TTLs within an allowed range; consider staggering preload schedules |
+| Picking one random number for the entire batch | All keys in the batch still share one deadline | Generate jitter **per key/write** |
+| Running `SET` then `EXPIRE` as two commands without guarantees | Crash in between leaves key with no TTL | Use `SET ... EX` or `SETEX` to set atomically |
+| Symmetric jitter on data with a hard max lifetime | Some keys outlive the maximum limit | Use downward-only jitter or absolute deadlines |
+| Jitter range too small relative to batch size | Significant expiration spike remains | Widen range in a controlled manner after measuring |
+| Jitter range too wide, making TTLs very short | High baseline misses, higher DB load | Set a lower bound; monitor hit rate and rebuild cost |
+| Refreshing cache with `SET` lacking `EX` | TTL lost; key may live indefinitely | Standardize TTL-enabled write APIs across all update paths |
+| Using `KEEPTTL` when a fresh TTL is intended | New value still expires at the old deadline | Choose explicitly between keeping TTL and refreshing TTL |
+| Assuming jitter stops concurrent rebuilds of one hot key | Cache stampede still happens | Add single-flight, rebuild coordination, load shedding |
+| Measuring only `expired_keys` without DB/load metrics | Unaware of actual miss impact | Measure cache layer, upstream, and request latency together |
+| Setting TTL on an entire Stream when wanting to trim old entries | Whole Stream vanishes on expiry | Configure Stream length/trimming separately per requirements |
+| Treating TTL as an exact-time physical deletion mechanism | Fails auditable deletion requirements | Pair with policy-compliant deletion/audit workflows |
 
-## 12. Bài thực hành gợi ý
+## 12. Suggested Practice Exercise
 
-**Bối cảnh:** ứng dụng bán hàng có 20.000 khóa `cache:product:<id>`. Một job preload chạy sau mỗi lần deploy và đặt TTL đúng 5 phút. Dữ liệu sản phẩm được phép cache tối đa 5 phút; database chịu được tải đều nhưng dễ timeout khi có quá nhiều lần tải lại trong vài giây.
+**Scenario:** an e-commerce app has 20,000 `cache:product:<id>` keys. A preload job runs after each deploy and sets TTL to exactly 5 minutes. Product data may be cached for at most 5 minutes; the database handles steady load well but times out when hit by too many reloads within a few seconds.
 
-**Thiết kế cần đạt:**
+**Target design:**
 
-1. Giữ TTL tối đa **300 giây**, không để cache quá cũ.
-2. Chọn TTL độc lập trong khoảng **270–300 giây** cho mỗi lần ghi.
-3. Dùng lệnh `SET key value EX ttl` hoặc API client tương đương để tránh khóa không có TTL.
-4. Với sản phẩm nóng, thêm cơ chế single-flight hoặc giới hạn số lần tái tạo đồng thời.
-5. Rải lịch preload thay vì ghi hết 20.000 khóa trong một đợt cực ngắn nếu workload cho phép.
-6. Đo cache miss, lưu lượng DB và p99 latency trước/sau thay đổi.
+1. Keep maximum TTL at **300 seconds**, avoiding overly stale caches.
+2. Pick an independent TTL between **270–300 seconds** on each write.
+3. Use `SET key value EX ttl` or the equivalent client API to avoid keys without TTLs.
+4. For hot products, add single-flight or concurrency limits on rebuilds.
+5. Stagger preload timing rather than writing all 20,000 keys in one tiny burst if workload permits.
+6. Measure cache misses, DB query rate, and p99 latency before/after the change.
 
-Giả sử 20.000 khóa được ghi gần cùng giây và TTL có 31 giá trị nguyên giây từ 270 đến 300, kỳ vọng giản lược là khoảng **645 khóa chạm deadline mỗi giây** trong cửa sổ này; đó không phải cam kết số miss thực tế. Nếu cần giảm đỉnh hơn nữa mà không thể tăng TTL trên 300 giây, có thể cân nhắc rải **thời điểm tạo cache** hoặc làm mới chủ động, thay vì tiếp tục mở rộng phần TTL ngắn gây nhiều miss nền.
+Suppose 20,000 keys are written within roughly the same second and TTL takes 31 integer-second values from 270 to 300; the simplified expectation is around **645 keys reaching deadline per second** across that window—not a guarantee of actual miss counts. If peak load must drop further without raising TTL above 300 seconds, consider staggering **cache creation times** or proactive refreshes rather than extending the lower end and causing excess baseline misses.
 
-### 12.1. Câu hỏi kiểm tra
+### 12.1. Check-Your-Understanding Questions
 
-**Câu 1.** Tại sao đặt cùng một TTL cho nhiều khóa không phải lúc nào cũng gây hết hạn đồng loạt?
+**Question 1.** Why does setting the same TTL on many keys not always cause synchronized expiration?
 
-**Đáp án:** Deadline là thời điểm ghi cộng TTL. Nếu các khóa được ghi rải đều theo thời gian thì cùng TTL vẫn có thể dẫn đến deadline phân tán. Nguy cơ cao khi thời điểm ghi đồng bộ, có preload hàng loạt hoặc job refresh theo lịch giống nhau.
+**Answer:** The deadline is write time plus TTL. If keys are written evenly over time, identical TTLs still yield distributed deadlines. Risk is high when writes synchronize, during bulk preloads, or with scheduled refresh jobs.
 
-**Câu 2.** Công thức `300 + U(-30,30)` có phù hợp khi dữ liệu chỉ được phép cache tối đa 300 giây không?
+**Question 2.** Is `300 + U(-30,30)` suitable when data may be cached for at most 300 seconds?
 
-**Đáp án:** Không, vì một số khóa có thể sống tới 330 giây. Chọn TTL trong khoảng không vượt quá 300, ví dụ `300 - U(0,30)`, hoặc dùng chính sách deadline phù hợp.
+**Answer:** No, because some keys can live up to 330 seconds. Pick TTLs not exceeding 300, such as `300 - U(0,30)`, or use an appropriate deadline policy.
 
-**Câu 3.** Jitter cho 5.000 khóa khác nhau có ngăn được 1.000 request cùng tái tạo `cache:homepage` không?
+**Question 3.** Does jitter across 5,000 distinct keys prevent 1,000 requests from simultaneously rebuilding `cache:homepage`?
 
-**Đáp án:** Không. Jitter phân tán thời hạn giữa các khóa, còn một khóa nóng vẫn có thể bị nhiều request cùng tải lại. Cần cơ chế gộp request, điều phối tái tạo hoặc phục vụ stale có kiểm soát.
+**Answer:** No. Jitter spreads expirations across different keys, whereas a single hot key can still be reloaded concurrently by many requests. You need request coalescing, rebuild coordination, or controlled stale serving.
 
-**Câu 4.** `INFO stats` báo `evicted_keys` tăng mạnh trong khi `expired_keys` tương đối ổn định. Nên nghi ngờ điều gì?
+**Question 4.** `INFO stats` reports `evicted_keys` rising steeply while `expired_keys` stays fairly flat. What should you suspect?
 
-**Đáp án:** Redis có thể đang loại khóa vì áp lực bộ nhớ/chính sách eviction, khác với hết hạn do TTL. Cần xem `maxmemory`, kích thước keyspace và tải ghi.
+**Answer:** Redis may be removing keys due to memory pressure/eviction policy rather than TTL expiration. Inspect `maxmemory`, keyspace size, and write load.
 
-**Câu 5.** Sau khi làm mới `cache:product:9` bằng `SET cache:product:9 new-value`, `TTL` trả `-1`. Vì sao?
+**Question 5.** After refreshing `cache:product:9` via `SET cache:product:9 new-value`, `TTL` returns `-1`. Why?
 
-**Đáp án:** `SET` không kèm tùy chọn thời hạn thông thường làm mất TTL trước đó. Đường ghi cache phải dùng `SET ... EX ttl` hoặc API tương đương.
+**Answer:** `SET` without an expiration option clears the previous TTL. Cache write paths must use `SET ... EX ttl` or the equivalent API.
 
-**Câu 6.** Redis Cluster có nhiều primary. Có thể chỉ đo `INFO stats` ở một node rồi kết luận tình hình TTL của toàn hệ thống không?
+**Question 6.** A Redis Cluster has multiple primaries. Can you inspect `INFO stats` on a single node and draw conclusions about TTL behavior for the entire system?
 
-**Đáp án:** Không. `INFO` là thống kê của instance/node được hỏi. Cần tổng hợp các primary liên quan, đồng thời đo tải DB và các cache miss tại ứng dụng.
+**Answer:** No. `INFO` reports statistics only for the queried instance/node. Aggregate across relevant primaries, while also measuring DB load and misses at the application tier.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **TTL jitter** rải thời hạn theo khoảng được phép để tránh nhiều khóa được ghi cùng lúc hết hạn tại một mốc giống nhau.
-- Với **giới hạn thời gian sống tối đa cứng**, dùng dải TTL không vượt quá hạn đó; chỉ dùng jitter hai phía nếu nghiệp vụ chấp nhận tăng tuổi cache.
-- **Sinh TTL độc lập** cho từng khóa/lần ghi và **đặt TTL ngay trong lệnh ghi** là hai điều kiện triển khai quan trọng.
-- **TTL jitter không tự ngăn cache stampede của một khóa nóng**. Kết hợp single-flight, refresh-ahead hoặc giới hạn tải khi cần.
-- **Expire khác eviction**, và hết hiệu lực logic không đồng nghĩa giải phóng RAM vật lý tức thì. Muốn biết có cải thiện thật không, cần đo cả cache hit/miss, DB RPS, p95/p99 latency, Redis và workload.
-- **Không random hóa deadline nghiệp vụ**, thời hạn bảo mật hoặc dữ liệu có quy định lưu giữ chính xác.
+- **TTL jitter** spreads lifetimes over an acceptable interval so keys written together do not all expire at the same instant.
+- With a **hard maximum lifetime**, use a TTL range that never exceeds that cap; use two-sided jitter only if business rules tolerate extended cache age.
+- **Generating TTL independently** per key/write and **setting TTL right inside the write command** are two essential implementation rules.
+- **TTL jitter alone does not prevent a cache stampede on one hot key**. Pair with single-flight, refresh-ahead, or load limits when needed.
+- **Expiration differs from eviction**, and logical expiration does not mean immediate physical RAM release. To confirm real improvement, measure cache hit/miss, DB RPS, p95/p99 latency, Redis, and workload together.
+- **Never randomize business deadlines**, security expirations, or data with strict retention rules.
 
-Khi thiết kế cache cho Redis, hãy chọn TTL dựa trên độ tươi nghiệp vụ trước, sau đó quyết định dải jitter và cơ chế bảo vệ nguồn dữ liệu. Đây là cách rải hạn sử dụng có kiểm soát, đồng thời giữ được tính đúng đắn của ứng dụng và khả năng quan sát hiệu năng.
-
+When designing Redis caches, base TTL on business freshness first, then choose the jitter range and origin-protection mechanisms. That gives controlled expiration spreading while preserving application correctness and performance observability.

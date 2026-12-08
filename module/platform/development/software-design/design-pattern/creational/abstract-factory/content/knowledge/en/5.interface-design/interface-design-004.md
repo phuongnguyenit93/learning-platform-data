@@ -1,30 +1,30 @@
-# Truyền cấu hình chung và tham số riêng mà không làm lộ lớp triển khai
+# Passing Shared Configuration and Per-Product Parameters Without Exposing Implementation Classes
 
-Trong **Abstract Factory**, client sử dụng một tập **loại sản phẩm trừu tượng** (ví dụ `Button`, `Checkbox`) và chọn **một họ triển khai** (Windows hoặc macOS) thông qua factory. Vấn đề xuất hiện khi các sản phẩm cần cấu hình: ngôn ngữ và giao diện chung cho cả màn hình, nhãn riêng của từng nút, trạng thái ban đầu của checkbox và đôi khi là những tùy chọn đặc thù nền tảng.
+In **Abstract Factory**, clients use a set of **abstract product types** (for example, `Button`, `Checkbox`) and select **an implementation family** (Windows or macOS) through a factory. A challenge arises when products need configuration: shared language and theme for the whole screen, individual button labels, initial checkbox states, and sometimes platform-specific options.
 
-Thiết kế không khéo sẽ buộc client biết `WindowsButtonConfig`, `MacCheckbox` hoặc native toolkit để tạo đúng đối tượng. Điều đó làm mất phần lớn lợi ích của Abstract Factory.
+A clumsy design forces clients to know `WindowsButtonConfig`, `MacCheckbox`, or native toolkits just to create the right objects. That forfeits most of the benefits of Abstract Factory.
 
-Bài thuộc chương **Thiết kế interface** của module **Học về abstract factory trong design pattern**. Mục tiêu là xây dựng API phân biệt rõ **cấu hình chung**, **tham số riêng lúc tạo sản phẩm**, **trạng thái thay đổi khi sử dụng** và **chi tiết triển khai nội bộ**. Cách phân chia này giúp client truyền đủ thông tin mà vẫn lập trình qua interface.
+This lesson belongs to the **Interface Design** chapter of the **Learning Abstract Factory in Design Patterns** module. The goal is to build an API that cleanly separates **shared configuration**, **per-product creation parameters**, **runtime state that changes during use**, and **internal implementation details**. This separation lets clients pass all required information while still programming against interfaces.
 
-## 1. Năm nhóm thông tin cần phân biệt
+## 1. Five Categories of Information to Separate
 
-Giả sử màn hình cài đặt có nút Lưu và checkbox Nhận thông báo. Yêu cầu gồm:
+Suppose a settings screen has a Save button and a Receive notifications checkbox. Requirements include:
 
-| Nhóm thông tin | Ví dụ | Ai quyết định? | Nơi phù hợp |
+| Information category | Example | Who decides? | Where it belongs |
 | --- | --- | --- | --- |
-| **Chọn họ sản phẩm** | Windows hoặc macOS | Composition root / phần khởi động ứng dụng | Chọn concrete factory **một lần** |
-| **Cấu hình chung của họ** | Theme sáng/tối, `Locale`, mật độ hiển thị | Cấu hình ứng dụng hoặc màn hình | Cung cấp khi tạo factory; factory dùng cho các sản phẩm |
-| **Tham số riêng của mỗi sản phẩm** | Nhãn nút, enabled, callback; nhãn checkbox, giá trị ban đầu | Client hiểu ngữ nghĩa nghiệp vụ | Truyền qua `createButton(ButtonSpec)`, `createCheckbox(CheckboxSpec)` |
-| **Trạng thái trong quá trình sử dụng** | Checkbox hiện đang chọn hay bỏ chọn | Tương tác người dùng | Phương thức trên `Checkbox`, ví dụ `setChecked()` |
-| **Chi tiết riêng của nền tảng** | Native handle, Win32 style flag, AppKit control, renderer | Concrete factory và concrete product | Ẩn trong lớp triển khai hoặc adapter |
+| **Product family selection** | Windows or macOS | Composition root / application startup | Choose the concrete factory **once** |
+| **Family-wide shared configuration** | Light/Dark theme, `Locale`, display density | Application or screen configuration | Provided when creating the factory; factory applies it to products |
+| **Per-product parameters** | Button label, enabled, callback; checkbox label, initial value | Client that understands business semantics | Passed via `createButton(ButtonSpec)`, `createCheckbox(CheckboxSpec)` |
+| **Runtime usage state** | Whether the checkbox is currently checked or unchecked | User interaction | Methods on `Checkbox`, such as `setChecked()` |
+| **Platform-specific details** | Native handle, Win32 style flags, AppKit control, renderer | Concrete factory and concrete product | Hidden inside implementation classes or adapters |
 
-Nhóm thứ hai và thứ ba đều là “cấu hình” theo nghĩa rộng nhưng có **vòng đời khác nhau**. Theme có thể áp dụng cho mọi widget trong một màn hình; nhãn “Lưu” chỉ thuộc một nút cụ thể. Trạng thái checkbox lại có thể thay đổi sau khi sản phẩm đã được tạo.
+The second and third categories are both “configuration” in a broad sense, yet they have **different lifecycles**. A theme may apply to every widget on a screen; the `"Save"` label belongs to one specific button. Meanwhile, checkbox state can change after the product has already been created.
 
-**Quy tắc hữu ích:** Thông tin dùng nhất quán cho cả họ thường đi vào **factory**; thông tin thay đổi theo từng sản phẩm đi vào **phương thức tạo sản phẩm**; thông tin thay đổi theo tương tác đi vào **hợp đồng hành vi của sản phẩm**.
+**Useful rule:** Information shared consistently across the entire family usually goes into the **factory**; information varying per product goes into the **product creation method**; information changing through interaction goes into the **product's behavioral contract**.
 
-## 2. Phản ví dụ: API làm lộ lớp triển khai
+## 2. Anti-Example: An API That Exposes Implementation Classes
 
-Xét một factory tưởng như tổng quát nhưng yêu cầu caller biết kiểu của từng nền tảng:
+Consider a supposedly generic factory that requires callers to know platform-specific types:
 
 ```java
 interface UiFactory {
@@ -33,9 +33,9 @@ interface UiFactory {
 }
 ```
 
-API trên chỉ phục vụ Windows. Một `MacUiFactory` không thể trả về `MacButton` khác kiểu mà vẫn thỏa hợp đồng này. Client phải import `WindowsButtonConfig`, biết chi tiết riêng của Windows, rồi sửa lại khi đổi họ.
+This API serves Windows only. A `MacUiFactory` cannot return a different `MacButton` type while still satisfying this contract. Clients must import `WindowsButtonConfig`, know Windows-specific details, and rewrite code when switching families.
 
-Một biến thể khác trộn việc chọn họ và thông số sản phẩm trong từng lời gọi:
+Another variant mixes family selection and product parameters in every call:
 
 ```java
 interface UiFactory {
@@ -44,18 +44,18 @@ interface UiFactory {
 }
 ```
 
-Nhược điểm:
+Drawbacks:
 
-- Caller có thể truyền `"windows"` cho nút và `"mac"` cho checkbox, tạo bộ không nhất quán.
-- `nativeStyle` và `nativeFlags` buộc client dùng chung hiểu các mã của toolkit.
-- Danh sách tham số dài, dễ truyền nhầm; mỗi lần thêm tùy chọn lại phải thay chữ ký.
-- Cấu hình dùng chung như theme hoặc locale bị lặp ở nhiều lệnh tạo sản phẩm.
+- Callers could pass `"windows"` for the button and `"mac"` for the checkbox, producing an inconsistent suite.
+- `nativeStyle` and `nativeFlags` force shared clients to understand toolkit-specific codes.
+- Parameter lists grow long and error-prone; every new option changes the signature.
+- Shared settings like theme or locale are duplicated across multiple creation calls.
 
-Tách đối tượng cấu hình không tự động giải quyết vấn đề nếu đối tượng đó chỉ là một lớp triển khai cụ thể. Điều quan trọng là **kiểu dữ liệu công khai phải diễn đạt nhu cầu mà client thật sự có**, không phản chiếu chi tiết của một nền tảng.
+Extracting a configuration object does not automatically solve the problem if that object is just a concrete implementation class. What matters is that **public data types express the needs the client actually has**, rather than mirroring one platform's internals.
 
-## 3. Phác thảo API hướng tới nhu cầu người dùng
+## 3. Sketching a User-Needs-Driven API
 
-Trong ví dụ, ta định nghĩa:
+In this example, we define:
 
 ```java
 record UiConfig(Theme theme, Locale locale, int density) {}
@@ -68,36 +68,36 @@ interface WidgetFactory {
 }
 ```
 
-Ý nghĩa:
+Intent:
 
-- `UiConfig` mô tả **thuộc tính trung lập nền tảng** dùng cho các sản phẩm cùng họ; factory giữ cấu hình này.
-- `ButtonSpec` và `CheckboxSpec` mô tả **yêu cầu riêng cho từng instance**. Chúng không chứa `WindowsButton`, `MacCheckbox` hay native control.
-- `WidgetFactory` trả về **product interfaces**; caller chỉ biết nút hỗ trợ hành vi nào và checkbox hỗ trợ hành vi nào.
-- Concrete factory sử dụng cả `UiConfig` đã giữ và `spec` vừa nhận để chọn lớp triển khai thích hợp.
+- `UiConfig` describes **platform-neutral attributes** shared across products in the same family; the factory holds this configuration.
+- `ButtonSpec` and `CheckboxSpec` describe **requirements specific to each instance**. They do not mention `WindowsButton`, `MacCheckbox`, or native controls.
+- `WidgetFactory` returns **product interfaces**; callers only know which behaviors buttons and checkboxes support.
+- The concrete factory combines the retained `UiConfig` with the received `spec` to select and construct the appropriate implementation class.
 
-Sơ đồ luồng dữ liệu:
+Data flow diagram:
 
 ```mermaid
 flowchart TD
-    A["Composition root"] -->|"Chọn Platform và UiConfig"| B["Tạo một WidgetFactory"]
+    A["Composition root"] -->|"Selects Platform and UiConfig"| B["Creates one WidgetFactory"]
     B --> C["SettingsPage"]
-    C -->|"ButtonSpec: nhãn, enabled, callback"| D["WidgetFactory.createButton"]
-    C -->|"CheckboxSpec: nhãn, initial state"| E["WidgetFactory.createCheckbox"]
+    C -->|"ButtonSpec: label, enabled, callback"| D["WidgetFactory.createButton"]
+    C -->|"CheckboxSpec: label, initial state"| E["WidgetFactory.createCheckbox"]
     B --> D
     B --> E
     D --> F["Button interface"]
     E --> G["Checkbox interface"]
-    H["Concrete factory (nội bộ)"] -. "quyết định class cụ thể" .-> D
-    H -. "quyết định class cụ thể" .-> E
+    H["Concrete factory (internal)"] -. "decides concrete class" .-> D
+    H -. "decides concrete class" .-> E
 ```
 
-Điểm quyết định nền tảng và cấu hình chung nằm ở **composition root**. Khi trang tạo sản phẩm, trang chỉ cung cấp các thông tin riêng theo loại; việc chọn `WindowsButton` hay `MacButton` do concrete factory thực hiện.
+The decision point for platform and shared configuration sits at the **composition root**. When the page creates products, it supplies only per-type information; choosing `WindowsButton` or `MacButton` is handled by the concrete factory.
 
-## 4. Ví dụ Java 17 hoàn chỉnh
+## 4. Complete Java 17 Example
 
-Ví dụ dùng Java thuần để chạy độc lập, không phụ thuộc framework GUI. `render()` trả về chuỗi mô phỏng giao diện để dễ quan sát; trong ứng dụng thực, mỗi concrete product có thể gọi API render native hoặc web tương ứng.
+This example uses plain Java so it runs standalone without GUI framework dependencies. `render()` returns a string simulating the UI for easy observation; in a real application, each concrete product calls the corresponding native or web rendering API.
 
-Lưu toàn bộ mã sau vào tệp `Demo.java`:
+Save all of the following code to `Demo.java`:
 
 ```java
 import java.util.Locale;
@@ -106,7 +106,7 @@ import java.util.Objects;
 public final class Demo {
     private Demo() {}
 
-    // 1. Hai trục độc lập: họ sản phẩm và cấu hình dùng chung
+    // 1. Two independent axes: product family and shared configuration
     public enum Platform { WINDOWS, MAC }
     public enum Theme { LIGHT, DARK }
 
@@ -120,7 +120,7 @@ public final class Demo {
         }
     }
 
-    // 2. Tham số riêng cho mỗi lần tạo sản phẩm
+    // 2. Per-product parameters for each creation call
     public record ButtonSpec(
         String label, boolean enabled, Runnable onClick
     ) {
@@ -140,7 +140,7 @@ public final class Demo {
         }
     }
 
-    // 3. Product interfaces: hợp đồng mà client sử dụng
+    // 3. Product interfaces: contracts used by the client
     public interface Button {
         String render();
         void click();
@@ -152,13 +152,13 @@ public final class Demo {
         boolean isChecked();
     }
 
-    // 4. Abstract Factory không nhắc đến các concrete class
+    // 4. Abstract Factory without mentioning concrete classes
     public interface WidgetFactory {
         Button createButton(ButtonSpec spec);
         Checkbox createCheckbox(CheckboxSpec spec);
     }
 
-    // 5. Composition root gọi một entry point công khai
+    // 5. Composition root calls a single public entry point
     public static WidgetFactory createFactory(
         Platform platform, UiConfig config
     ) {
@@ -171,7 +171,7 @@ public final class Demo {
         };
     }
 
-    // Helper nội bộ chỉ để mô phỏng cách render
+    // Internal helper purely to simulate rendering
     private static String describe(
         String family, UiConfig config, String kind, String label
     ) {
@@ -181,7 +181,7 @@ public final class Demo {
             + kind + ": " + label;
     }
 
-    // 6. Concrete factories giữ một bản cấu hình chung
+    // 6. Concrete factories retain one shared configuration snapshot
     private static final class WindowsFactory implements WidgetFactory {
         private final UiConfig config;
 
@@ -218,7 +218,7 @@ public final class Demo {
         }
     }
 
-    // 7. Concrete products: xử lý chi tiết của từng họ
+    // 7. Concrete products: handle family-specific details
     private static final class WindowsButton implements Button {
         private final UiConfig config;
         private final ButtonSpec spec;
@@ -319,7 +319,7 @@ public final class Demo {
         }
     }
 
-    // 8. Client chỉ nhìn thấy factory, product interface và spec
+    // 8. Client sees only factory, product interfaces, and specs
     public static final class SettingsPage {
         private final Button saveButton;
         private final Checkbox notifications;
@@ -359,7 +359,7 @@ public final class Demo {
 }
 ```
 
-Chạy từ thư mục chứa `Demo.java`:
+Run from the directory containing `Demo.java`:
 
 ```bash
 javac Demo.java
@@ -367,7 +367,7 @@ java Demo windows
 java Demo mac
 ```
 
-Kết quả minh họa với `java Demo mac`:
+Sample output with `java Demo mac`:
 
 ```text
 [macOS] [DARK, vi-VN, density=2] Button: Lưu
@@ -375,36 +375,36 @@ Kết quả minh họa với `java Demo mac`:
 saved=1
 ```
 
-Chạy cấu hình Windows cho tiền tố `[Windows]` nhưng giữ nguyên `DARK`, `vi-VN`, `density=2` và quy tắc lưu. Các thông số chung được chọn một lần; nhãn nút, trạng thái checkbox và callback được truyền riêng ở lúc tạo sản phẩm.
+Running the Windows configuration prints the `[Windows]` prefix while preserving `DARK`, `vi-VN`, `density=2`, and the save rule. Shared settings are selected once; button labels, checkbox state, and callbacks are passed per product at creation time.
 
-### 4.1. Vì sao ví dụ không làm lộ lớp triển khai?
+### 4.1. Why Doesn't This Example Expose Implementation Classes?
 
-- `WidgetFactory` trả về `Button` và `Checkbox`, không trả về `WindowsButton` hoặc `MacCheckbox`.
-- `createButton(...)` chỉ nhận `ButtonSpec` trung lập nền tảng; `createCheckbox(...)` chỉ nhận `CheckboxSpec`.
-- `createFactory(platform, common)` chọn họ và chuyển cấu hình vào concrete factory. Client không tự chọn lớp widget cho từng phương thức.
-- Các concrete factory và concrete product là **lớp lồng `private`**, nên caller bên ngoài `Demo` không thể tham chiếu trực tiếp các class đó.
-- `SettingsPage` làm việc hoàn toàn với interface. Cùng một client có thể dùng factory Windows hoặc macOS.
+- `WidgetFactory` returns `Button` and `Checkbox`, not `WindowsButton` or `MacCheckbox`.
+- `createButton(...)` accepts only the platform-neutral `ButtonSpec`; `createCheckbox(...)` accepts only `CheckboxSpec`.
+- `createFactory(platform, common)` selects the family and passes the configuration into the concrete factory. The client never picks widget classes per method call.
+- Concrete factories and concrete products are **`private` nested classes**, so callers outside `Demo` cannot reference those classes directly.
+- `SettingsPage` works entirely with interfaces. The same client can use either the Windows or macOS factory.
 
-Điểm cần hiểu: code tạo `new WindowsButton(config, spec)` vẫn hiện diện trong **concrete factory**. Abstract Factory không xóa đi các lớp cụ thể; nó đưa trách nhiệm chọn và tạo chúng về đúng nơi.
+Key insight: code like `new WindowsButton(config, spec)` still exists inside the **concrete factory**. Abstract Factory does not eliminate concrete classes; it places responsibility for choosing and instantiating them in the right location.
 
-## 5. Chọn nơi truyền tham số dựa trên vòng đời
+## 5. Choosing Where to Pass Parameters Based on Lifecycle
 
-Không có quy tắc bắt buộc mọi cấu hình phải đi vào constructor factory. Cần phân biệt **phạm vi tác động** và **thời điểm thay đổi**:
+There is no rule forcing every setting into the factory constructor. Distinguish **scope of impact** and **when values change**:
 
-| Thông tin | Cần đổi theo từng lần tạo? | Cách truyền thường hợp lý |
+| Information | Needs to change per creation? | Typical appropriate way to pass |
 | --- | --- | --- |
-| Họ nền tảng | Không, trong suốt vòng đời một factory | Chọn concrete factory lúc khởi tạo |
-| Theme của cả màn hình | Thường không | `UiConfig` của factory |
-| Locale của cả màn hình | Thường không | `UiConfig` của factory |
-| Nhãn của nút A và nút B | Có | `ButtonSpec` của từng lần `createButton()` |
-| Enabled ban đầu | Có | `ButtonSpec.enabled` |
-| Checkbox được chọn ban đầu | Có | `CheckboxSpec.initiallyChecked` |
-| Checkbox được chọn sau khi người dùng nhấn | Thay đổi trong vòng đời sản phẩm | `Checkbox.setChecked()` |
-| Native style mask, toolkit context | Tùy implementation | Concrete factory/product nội bộ |
+| Platform family | No, across the lifetime of a factory | Choose the concrete factory at initialization |
+| Screen-wide theme | Usually no | Factory's `UiConfig` |
+| Screen-wide locale | Usually no | Factory's `UiConfig` |
+| Labels of button A and button B | Yes | `ButtonSpec` on each `createButton()` call |
+| Initial enabled state | Yes | `ButtonSpec.enabled` |
+| Initial checkbox checked state | Yes | `CheckboxSpec.initiallyChecked` |
+| Checkbox state after user clicks | Changes during product lifecycle | `Checkbox.setChecked()` |
+| Native style mask, toolkit context | Implementation-dependent | Internal to concrete factory/product |
 
-Nếu một thông số cần thay đổi thường xuyên **giữa các lần tạo sản phẩm**, đừng tùy tiện đặt nó trong factory bất biến rồi cập nhật bằng setter. Hãy xác định rõ nó là tham số riêng của từng lần tạo hay cần một factory mới cho một cấu hình chung khác.
+If a parameter needs to change frequently **between product creations**, do not casually put it inside an immutable-looking factory and mutate it via setters. Determine clearly whether it is a per-creation parameter or whether a new factory is needed for a different shared configuration.
 
-Ví dụ, hai nút chung theme nhưng có nhãn khác nhau nên được tạo từ **cùng factory**:
+For example, two buttons sharing a theme but having different labels should be created from the **same factory**:
 
 ```java
 Demo.WidgetFactory factory = Demo.createFactory(
@@ -422,13 +422,13 @@ Demo.Button cancel = factory.createButton(
 );
 ```
 
-Không cần tạo `WindowsSaveButtonFactory`, `WindowsCancelButtonFactory` hoặc constructor riêng cho từng nhãn.
+There is no need to create `WindowsSaveButtonFactory`, `WindowsCancelButtonFactory`, or separate constructors per label.
 
-## 6. Đặc thù nền tảng nên nằm ở đâu?
+## 6. Where Should Platform-Specific Features Live?
 
-Đôi khi UI trên một nền tảng cần cờ native hoặc thông số không tồn tại ở nền tảng khác. Ví dụ, một nút macOS có kiểu focus ring riêng và một nút Windows có cờ native style.
+Sometimes a UI on one platform needs native flags or options that do not exist on another. For example, a macOS button has a specific focus ring style while a Windows button has native style flags.
 
-**Không nên** mở rộng hợp đồng chung thành:
+**Do not** expand the shared contract into:
 
 ```java
 record ButtonSpec(
@@ -438,16 +438,16 @@ record ButtonSpec(
 ) {}
 ```
 
-Client macOS sẽ phải biết Windows, và client Windows phải biết macOS. Mỗi lần bổ sung họ mới, `ButtonSpec` lại phình ra.
+macOS clients would have to know about Windows, and Windows clients would have to know about macOS. Every time a new family is added, `ButtonSpec` swells.
 
-Thay vào đó, cân nhắc các hướng sau theo yêu cầu:
+Instead, consider these approaches based on requirements:
 
-1. **Ánh xạ từ thuộc tính chung sang thuộc tính native:** nếu client muốn nút mang ý nghĩa `PRIMARY` hoặc `DANGER`, khai báo một kiểu trung lập như `ButtonRole`; concrete product tự chuyển nó sang native style thích hợp.
-2. **Cấu hình nằm trong adapter/concrete factory:** nếu thuộc tính chỉ là chi tiết kỹ thuật để render, đừng yêu cầu client khai báo. Concrete factory biết cách dựng native control.
-3. **Capability interface riêng:** nếu chỉ một số nền tảng hỗ trợ một tính năng có ý nghĩa với client, tách hợp đồng tùy chọn với cách phát hiện khả năng rõ ràng; không ép mọi `Button` cài đặt thao tác vô nghĩa.
-4. **Extension point cấp nền tảng:** nếu thư viện phục vụ mã chỉ dành cho Windows, có thể mở một API chuyên biệt trong module Windows. Phần client xuyên nền tảng vẫn chỉ dùng `WidgetFactory` chung.
+1. **Map from shared attributes to native attributes:** if clients want buttons representing `PRIMARY` or `DANGER`, declare a neutral type like `ButtonRole`; concrete products translate it to the appropriate native style.
+2. **Keep configuration inside the adapter/concrete factory:** if an attribute is strictly a technical rendering detail, do not require clients to declare it. The concrete factory knows how to build the native control.
+3. **Separate capability interfaces:** if only certain platforms support a feature meaningful to clients, extract an optional contract with explicit capability discovery; do not force every `Button` to implement meaningless operations.
+4. **Platform-level extension points:** if a library serves Windows-only code, you can expose a specialized API in the Windows module. Cross-platform clients continue using only the shared `WidgetFactory`.
 
-Ví dụ nâng cấp `ButtonSpec` theo ý nghĩa sản phẩm:
+Example upgrading `ButtonSpec` to reflect product semantics:
 
 ```java
 enum ButtonRole { PRIMARY, SECONDARY, DANGER }
@@ -455,45 +455,45 @@ enum ButtonRole { PRIMARY, SECONDARY, DANGER }
 record ButtonSpec(String label, ButtonRole role, Runnable onClick) {}
 ```
 
-`WindowsButton` và `MacButton` có thể render `PRIMARY` theo cách khác nhau. Điều cần thống nhất là **ý nghĩa nghiệp vụ của role**, không phải pixel hay tên API native. Mẫu ở mục 4 dùng `enabled` cho đơn giản; trong dự án thật có thể kết hợp `role` và các tham số khác đã được xác nhận.
+`WindowsButton` and `MacButton` may render `PRIMARY` differently. What must remain consistent is the **business meaning of the role**, not pixels or native API names. The sample in Section 4 uses `enabled` for simplicity; real projects can combine `role` with other validated parameters.
 
-## 7. Thiết kế object cấu hình an toàn
+## 7. Designing Safe Configuration Objects
 
-### 7.1. Ưu tiên cấu hình bất biến và validation tại ranh giới
+### 7.1. Prefer Immutable Configuration and Boundary Validation
 
-Khi nhiều sản phẩm dùng chung config, đối tượng bất biến giúp tránh tình huống nút A được tạo theo theme cũ nhưng checkbox B lại dùng theme mới do caller sửa `config` ở giữa.
+When multiple products share a configuration, immutable objects prevent situations where button A is created with the old theme while checkbox B uses a new theme because the caller mutated `config` in between.
 
-`UiConfig` ở ví dụ là Java `record`, chứa `Theme`, `Locale` và `int`; các kiểu này không mang trạng thái thay đổi từ bên ngoài nên phù hợp làm **snapshot bất biến**. `record` chỉ bất biến ở mức tham chiếu các field, không tự sao chép sâu các cấu trúc mutable. Nếu bổ sung `List`, `Map` hoặc object có trạng thái, cần phòng vệ bằng `List.copyOf`, `Map.copyOf` hoặc cơ chế copy phù hợp.
+`UiConfig` in the example is a Java `record` containing `Theme`, `Locale`, and `int`; these types do not carry externally mutable state, making them suitable as an **immutable snapshot**. A `record` is only immutable in terms of its field references—it does not deep-copy mutable structures automatically. If you add a `List`, `Map`, or stateful object, protect it defensively using `List.copyOf`, `Map.copyOf`, or appropriate copying.
 
-Validation nên đặt ở nơi lỗi được phát hiện sớm:
+Validation should be placed where errors are caught early:
 
-- `UiConfig`: theme và locale khác null; density nằm trong miền hỗ trợ.
-- `ButtonSpec`: nhãn không rỗng; callback bắt buộc khác null nếu hợp đồng yêu cầu.
-- `CheckboxSpec`: nhãn hợp lệ; trạng thái boolean đã có miền giá trị rõ.
-- Concrete factory: xác minh những điều kiện nội bộ (ví dụ tài nguyên nền tảng sẵn sàng) và thông báo lỗi có nghĩa.
+- `UiConfig`: theme and locale are non-null; density is within the supported range.
+- `ButtonSpec`: label is non-blank; required callbacks are non-null if mandated by the contract.
+- `CheckboxSpec`: valid label; boolean state already has a well-defined domain.
+- Concrete factory: verify internal preconditions (such as platform resource availability) and report meaningful errors.
 
-Tránh để một tham số được chấp nhận ở public API nhưng chỉ gây lỗi khó hiểu tại native renderer nhiều bước sau.
+Avoid accepting a parameter in the public API only to trigger a cryptic failure inside a native renderer several steps later.
 
-### 7.2. Phân biệt cấu hình ban đầu với trạng thái hiện tại
+### 7.2. Distinguish Initial Configuration from Current State
 
-`CheckboxSpec.initiallyChecked` chỉ quyết định trạng thái **khi mới tạo**. Sau đó `Checkbox.setChecked(boolean)` thay đổi trạng thái hiện tại. Một sai lầm là đọc mãi `initiallyChecked` trong `isChecked()`, khiến checkbox không bao giờ lưu được thay đổi của người dùng.
+`CheckboxSpec.initiallyChecked` determines only the state **at creation time**. Afterward, `Checkbox.setChecked(boolean)` updates the current state. A common mistake is reading `initiallyChecked` repeatedly inside `isChecked()`, preventing the checkbox from ever retaining user changes.
 
-Với `ButtonSpec.enabled`, nếu ứng dụng cần bật/tắt nút theo kết quả kiểm tra form sau khi đã tạo, hợp đồng `Button` có thể thêm `setEnabled(boolean)` với ngữ nghĩa nhất quán. Không nên yêu cầu client tạo lại toàn bộ factory chỉ để thay một thuộc tính runtime của một nút.
+For `ButtonSpec.enabled`, if the application needs to enable/disable a button based on form validation after creation, the `Button` contract can add `setEnabled(boolean)` with consistent semantics. Clients should not have to recreate the entire factory just to change one runtime property of a single button.
 
-### 7.3. Thay cấu hình chung lúc chạy
+### 7.3. Changing Shared Configuration at Runtime
 
-Ví dụ theme đổi từ `LIGHT` sang `DARK` trong khi màn hình đang hiển thị. Hai cách tiếp cận thường gặp:
+Suppose the theme changes from `LIGHT` to `DARK` while a screen is displayed. Two common approaches are:
 
-- **Snapshot và tạo lại bộ sản phẩm:** tạo `UiConfig` mới, factory mới, rồi dựng lại cả nhóm widget cần đổi theme. Cách này dễ đảm bảo tất cả sản phẩm cùng cấu hình tại thời điểm xây dựng.
-- **Nguồn cấu hình thay đổi có kiểm soát:** product nhận interface theo dõi theme và cập nhật khi có sự kiện. Cách này phức tạp hơn: phải xác định đồng bộ, vòng đời subscription, khả năng update đồng thời và xử lý lỗi.
+- **Snapshot and rebuild the product suite:** create a new `UiConfig` and a new factory, then rebuild the widget group that needs the theme change. This makes it easy to guarantee all products share the configuration at build time.
+- **Controlled mutable configuration source:** products receive an interface that observes theme changes and updates on events. This is more complex: synchronization, subscription lifecycles, concurrent updates, and error handling must all be defined.
 
-Không nên mặc định sửa `UiConfig` mutable giữa hai lời gọi `createButton()` và `createCheckbox()`, vì cả hai sản phẩm có thể chụp hai phiên bản khác nhau. Nếu yêu cầu thay theme cùng lúc, cần có **ranh giới cập nhật nhất quán** cho cả bộ.
+Do not casually mutate a shared `UiConfig` between `createButton()` and `createCheckbox()` calls, as the two products could capture two different versions. If themes must update together, establish a **consistent update boundary** for the entire suite.
 
-## 8. Kiểm thử API, tham số và hợp đồng
+## 8. Testing the API, Parameters, and Contract
 
-Khi viết test, kiểm tra các hành vi client có thể quan sát **qua interface**, ví dụ nút disabled không gọi callback, checkbox bắt đầu đúng trạng thái đã khai báo, và hai factory áp dụng cấu hình/nhãn cùng ý nghĩa.
+When writing tests, verify behaviors observable by clients **through interfaces**—for example, disabled buttons do not invoke callbacks, checkboxes start in the declared initial state, and both factories apply configuration and labels with the same meaning.
 
-Ví dụ JUnit 5 cho các interface công khai ở mục 4 (cần cấu hình JUnit Jupiter trong dự án):
+JUnit 5 example for the public interfaces in Section 4 (requires JUnit Jupiter configured in the project):
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -557,61 +557,61 @@ class WidgetFactoryTest {
 }
 ```
 
-Trong ví dụ mô phỏng, `render()` cho phép nhìn thấy nhãn; kiểm thử có thể so sánh phần nhãn thay vì ép kiểu về `WindowsButton`. Với UI thật, hãy kiểm tra observable output hoặc hành vi user-facing phù hợp. Có thể thêm parameterized tests áp dụng cùng contract cho cả hai họ, kết hợp integration test để xác minh nền tảng tạo đúng loại widget.
+In the simulated example, `render()` makes labels observable; tests can assert on label content instead of casting to `WindowsButton`. With a real UI, verify appropriate observable outputs or user-facing behavior. You can add parameterized tests applying the same contract to both families, combined with integration tests verifying the platform instantiates the right widget types.
 
-**Lưu ý:** `ButtonSpec` là record có tham chiếu `Runnable`. Record giữ nguyên tham chiếu callback, chứ không làm cho mọi tác dụng phụ của callback trở nên bất biến; việc nhấn nút có thể cập nhật trạng thái bên ngoài như `AtomicInteger` trong test.
+**Note:** `ButtonSpec` is a record holding a `Runnable` reference. A record preserves the callback reference rather than making side effects of the callback immutable; clicking the button can still update external state such as `AtomicInteger` in tests.
 
-## 9. Các lỗi thường gặp và cách xử lý
+## 9. Common Mistakes and How to Fix Them
 
-| Dấu hiệu | Hệ quả | Cách cải thiện |
+| Symptom | Consequence | Improvement |
 | --- | --- | --- |
-| `createButton(WindowsButtonConfig)` trong factory chung | Client phụ thuộc Windows; khó thay họ | Dùng `ButtonSpec` trung lập nền tảng |
-| `createButton(platform, ...)` và `createCheckbox(platform, ...)` | Caller có thể trộn họ khác nhau | Chọn họ khi tạo factory |
-| Mỗi lần tạo nút lại truyền theme/locale giống nhau | Lặp dữ liệu, dễ truyền lệch cấu hình | Cho factory giữ `UiConfig` dùng chung |
-| Một `GenericOptions` có mọi trường của nút/checkbox/dialog | Nhiều trường vô nghĩa, nhiều nhánh và null | Tách spec theo từng **loại sản phẩm** |
-| Spec chứa native handle hoặc enum của một toolkit | Lộ lớp triển khai vào public API | Mapping nội bộ hoặc extension point riêng |
-| Factory giữ một `CheckboxSpec` mutable chia sẻ giữa các widget | Trạng thái có thể ảnh hưởng chéo | Snapshot immutable và state riêng cho mỗi product |
-| Gọi `setTheme` giữa lúc tạo một bộ widget | Các sản phẩm có thể lấy cấu hình khác nhau | Snapshot cấu hình và cập nhật cả bộ nhất quán |
-| Ném `UnsupportedOperationException` với option phổ biến ở một họ | Contract không thay thế được giữa các họ | Định nghĩa khả năng chung thực sự hoặc tách capability |
-| Thêm 10 tham số positional vào `createButton()` | Khó đọc và dễ đảo thứ tự | Spec có tên field, validation, default rõ |
+| `createButton(WindowsButtonConfig)` in a shared factory | Client depends on Windows; hard to swap families | Use platform-neutral `ButtonSpec` |
+| `createButton(platform, ...)` and `createCheckbox(platform, ...)` | Callers can mix different families | Select the family when creating the factory |
+| Passing the same theme/locale every time a button is created | Duplicate data, easy to pass mismatched settings | Let the factory retain shared `UiConfig` |
+| One `GenericOptions` holding every field for button/checkbox/dialog | Many meaningless fields, branches, and nulls | Split specs by **product type** |
+| Spec contains a native handle or toolkit enum | Exposes implementation classes in public API | Internal mapping or separate extension point |
+| Factory keeps a mutable `CheckboxSpec` shared across widgets | State can leak across instances | Immutable snapshot and per-product state |
+| Calling `setTheme` partway through creating a widget suite | Products may pick up different configurations | Snapshot config and update the whole suite consistently |
+| Throwing `UnsupportedOperationException` on a common option in one family | Contract is not substitutable across families | Define truly shared capabilities or split capabilities |
+| Adding 10 positional parameters to `createButton()` | Hard to read and easy to misorder | Spec with named fields, validation, and clear defaults |
 
-## 10. Khi nào không nên dùng một object cấu hình chung?
+## 10. When Not to Use a Shared Configuration Object?
 
-`UiConfig` chỉ nên chứa những gì thật sự được **nhiều sản phẩm cùng dùng và có cùng ngữ nghĩa**. Không gom vào đó các thông số chỉ xuất hiện ở một sản phẩm:
+`UiConfig` should hold only what is genuinely **shared by multiple products with the same semantics**. Do not stuff parameters into it that appear on only one product:
 
-- Kích thước tối đa của một `TextField` cụ thể nên là `TextFieldSpec.maxLength`, không phải `UiConfig.globalMaxLength`, trừ khi đây thực sự là chính sách toàn cục.
-- URL ảnh của một thumbnail chỉ thuộc sản phẩm thumbnail, không thuộc mọi factory.
-- Callback nhấn Lưu thường thuộc `ButtonSpec` hoặc client đăng ký trên `Button`, không phải `UiConfig.onAnyButtonClicked`.
+- The maximum length of a specific `TextField` should be `TextFieldSpec.maxLength`, not `UiConfig.globalMaxLength`, unless it truly is a global policy.
+- An image URL for a thumbnail belongs solely to the thumbnail product, not every factory.
+- A Save click callback usually belongs in `ButtonSpec` or is registered by the client on `Button`, not `UiConfig.onAnyButtonClicked`.
 
-Ngược lại, một dịch vụ hạ tầng có thể dùng chung nhiều sản phẩm nhưng không nên xuất hiện trong spec nghiệp vụ: ví dụ native resource manager, telemetry, font resolver. Nơi wiring có thể truyền những dependency này vào concrete factory thông qua constructor **nội bộ**, giữ API client đơn giản.
+Conversely, infrastructure services shared across products should not appear in business specs either: for example, a native resource manager, telemetry, or font resolver. Wiring code can pass these dependencies into concrete factories via **internal** constructors, keeping the client API simple.
 
-Số lượng record/spec nên phản ánh **các nhóm hành vi thực tế**, không phải mỗi biến thể nền tảng một DTO. Abstract Factory có thể hỗ trợ nhiều họ nhưng không yêu cầu nhân bản `ButtonSpec` thành `WindowsButtonSpec`, `MacButtonSpec`, `LinuxButtonSpec`.
+The number of records/specs should reflect **real behavioral groups**, rather than one DTO per platform variant. Abstract Factory can support many families without duplicating `ButtonSpec` into `WindowsButtonSpec`, `MacButtonSpec`, and `LinuxButtonSpec`.
 
-## 11. Checklist review thiết kế interface
+## 11. Interface Design Review Checklist
 
-Trước khi chấp nhận API Abstract Factory, hãy kiểm tra:
+Before accepting an Abstract Factory API, verify:
 
-1. **Client cần điều gì?** Họ sản phẩm, thuộc tính chung, thuộc tính riêng và trạng thái hiện tại đã được tách rõ chưa?
-2. **Ai chọn họ?** Có một nơi chọn `Platform` và cấp factory, hay caller được chọn nền tảng ở từng phương thức?
-3. **Product interface có trung lập nền tảng?** Kiểu trả về và phương thức có tránh `WindowsButton` hay `MacCheckbox` không?
-4. **Spec có đúng loại sản phẩm?** `ButtonSpec` chỉ có dữ liệu cần cho nút; `CheckboxSpec` chỉ có dữ liệu cần cho checkbox?
-5. **Validation đặt ở đâu?** Lỗi null, nhãn rỗng, miền giá trị không hợp lệ có được phát hiện trước khi vào native API?
-6. **Cấu hình chung có bất biến?** Khi tạo nhiều sản phẩm cùng họ, tất cả có nhận cùng snapshot mong muốn?
-7. **Trạng thái runtime có được tách khỏi initial config?** Có cho client đổi state đúng cách mà không phá tính nhất quán của factory?
-8. **Tùy chọn đặc thù được giấu đúng nơi?** Có thể thêm một họ mới mà không buộc client sửa import hay truyền native flags?
-9. **Test dùng abstraction?** Test có thể kiểm tra hành vi qua `Button`, `Checkbox`, `WidgetFactory` thay vì ép kiểu về concrete product?
+1. **What does the client need?** Are product family, shared attributes, per-product attributes, and current runtime state clearly separated?
+2. **Who chooses the family?** Is there a single place picking `Platform` and supplying the factory, or can callers pick the platform per method?
+3. **Are product interfaces platform-neutral?** Do return types and methods avoid `WindowsButton` or `MacCheckbox`?
+4. **Are specs aligned with product types?** Does `ButtonSpec` hold only button data, and `CheckboxSpec` hold only checkbox data?
+5. **Where is validation placed?** Are nulls, blank labels, and out-of-range values caught before reaching native APIs?
+6. **Is shared configuration immutable?** When creating multiple products in the same family, do all of them receive the intended snapshot?
+7. **Is runtime state separated from initial configuration?** Can clients update state properly without breaking factory consistency?
+8. **Are platform-specific options hidden in the right place?** Can a new family be added without forcing clients to change imports or pass native flags?
+9. **Do tests use abstractions?** Can tests verify behavior via `Button`, `Checkbox`, and `WidgetFactory` instead of casting to concrete products?
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercise
 
-**Tình huống:** Ứng dụng bán hàng xuất báo cáo PDF và HTML. Cả hai họ sản phẩm đều có `Header` và `Table`. Các tài liệu cùng dùng locale và thương hiệu, nhưng mỗi header có tiêu đề khác nhau, mỗi table nhận tập dữ liệu khác nhau.
+**Scenario:** A sales application exports reports in PDF and HTML. Both product families have `Header` and `Table`. Documents share locale and branding, but each header has a different title, and each table receives a different dataset.
 
-Hãy tự thiết kế:
+Design on your own:
 
-1. `ReportConfig` chứa những thông tin **chung** và được truyền khi tạo `ReportFactory`.
-2. `HeaderSpec` chứa tiêu đề và phụ đề; `TableSpec` chứa danh sách hàng và cách trình bày mang ý nghĩa trung lập định dạng.
-3. `ReportFactory.createHeader(HeaderSpec)` và `createTable(TableSpec)` trả về `Header`, `Table` interfaces; `PdfReportFactory` và `HtmlReportFactory` tạo các concrete product tương ứng.
-4. Một `ReportScreen` chỉ nhận `ReportFactory`, không cần import `PdfHeader` hoặc `HtmlTable`.
+1. `ReportConfig` containing **shared** information, passed when creating `ReportFactory`.
+2. `HeaderSpec` containing title and subtitle; `TableSpec` containing row data and format-neutral presentation options.
+3. `ReportFactory.createHeader(HeaderSpec)` and `createTable(TableSpec)` returning `Header` and `Table` interfaces; `PdfReportFactory` and `HtmlReportFactory` creating the corresponding concrete products.
+4. A `ReportScreen` that takes only `ReportFactory`, without importing `PdfHeader` or `HtmlTable`.
 
-**Câu hỏi mở rộng:** Nếu PDF cần font embedding còn HTML cần CSS class, bạn sẽ đưa chi tiết đó vào đâu để `ReportFactory` và `ReportScreen` không rò rỉ lớp triển khai? Nếu người dùng đổi locale giữa hai lần xuất báo cáo, bạn sẽ tạo factory mới hay dùng cơ chế cấu hình động, và vì sao?
+**Follow-up questions:** If PDF requires font embedding while HTML requires CSS classes, where will you place those details so `ReportFactory` and `ReportScreen` do not leak implementation classes? If a user changes the locale between two report exports, will you create a new factory or use a dynamic configuration mechanism, and why?
 
-**Ghi nhớ:** Trong Abstract Factory, việc truyền tham số tốt bắt đầu từ **phạm vi và vòng đời của thông tin**. Đưa cấu hình chung vào factory, đưa thông số theo từng sản phẩm vào `Spec` của đúng loại, đặt trạng thái runtime trong product interface và giữ chi tiết nền tảng bên trong concrete factory/product. Nhờ vậy client có thể cấu hình đúng nhu cầu mà vẫn thay cả họ sản phẩm bằng một quyết định ở ranh giới tạo đối tượng.
+**Takeaway:** in Abstract Factory, good parameter passing starts with **the scope and lifecycle of each piece of information**. Put shared configuration into the factory, put per-product parameters into a `Spec` of the corresponding type, place runtime state in the product interface, and keep platform details inside concrete factories and products. That way, clients can configure exactly what they need while still swapping an entire product family with a single decision at the object-creation boundary.

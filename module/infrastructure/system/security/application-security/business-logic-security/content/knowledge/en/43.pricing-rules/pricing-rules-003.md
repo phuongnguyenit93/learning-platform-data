@@ -1,45 +1,45 @@
-# Price effective period — Khoảng hiệu lực của giá
+# Price effective period
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Price effective period là khoảng thời gian một mức giá được phép áp dụng trong một phạm vi kinh doanh cụ thể. Với bảo mật logic nghiệp vụ, lưu hai cột bắt đầu và kết thúc chưa đủ: hệ thống phải xác định **giá nào, cho ai, trong ngữ cảnh nào, được chọn tại thời điểm nào và còn được thực hiện đến khi nào**.
+A price effective period is the time window during which a price is permitted to apply within a specific business scope. In business logic security, storing two start and end columns is not enough: the system must determine **which price, for whom, in which context, is selected at what time, and until when it remains executable**.
 
-Bài học thuộc chương **Pricing Rules**, tập trung vào ngăn dùng giá chưa bắt đầu hoặc đã hết hạn, tự lùi thời gian mua, sửa lịch giá trái quyền, giữ giá cũ vô hạn và khai thác tranh chấp giữa báo giá với thanh toán. Các hàng rào gồm business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử ranh giới thời gian.
+This lesson belongs to the **Pricing Rules** chapter, focusing on preventing the use of prices that have not started or have already expired, backdating purchase times, unauthorized schedule edits, indefinite retention of old prices, and exploiting races between quoting and payment. Guardrails include business invariants, state machines, object-level authorization, transactions, idempotency, and time-boundary testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa khoảng hiệu lực không mơ hồ ở điểm bắt đầu/kết thúc.
-- Phân biệt thời hạn của bảng giá, báo giá, phê duyệt và thanh toán.
-- Thiết kế lịch giá tránh chồng lấn hoặc lựa chọn không xác định.
-- Kiểm tra thời gian có thẩm quyền tại hàng rào thực hiện.
-- Bảo vệ lịch giá và kết quả đã chốt trước sửa nội dung, retry và yêu cầu đồng thời.
+- Define effective periods unambiguously at start and end boundaries.
+- Distinguish expiration times of price lists, quotes, approvals, and payments.
+- Design price schedules to avoid overlaps or nondeterministic selection.
+- Check authoritative time at the execution gate.
+- Protect price schedules and finalized results against content edits, retries, and concurrent requests.
 
-Các mốc thời gian và giá trong bài là ví dụ giả định. Những quyết định như giữ giá sau khi chương trình kết thúc phải đến từ chính sách sản phẩm, không được tự suy ra từ việc client đã mở màn hình mua hàng.
+Timestamps and prices in this lesson are hypothetical examples. Decisions such as honoring a price after a campaign ends must come from product policy, never inferred simply because the client already opened the checkout screen.
 
-## 2. Một giá trị đúng nhưng được dùng sai thời điểm
+## 2. A valid value used at the wrong time
 
-Một sản phẩm có lịch giá, trong cùng ngày và cùng múi giờ UTC:
+A product has a price schedule, on the same day and in UTC:
 
-| Khoảng | Giá |
+| Window | Price |
 | --- | --- |
-| Trước 10:00 | 100.000 VND |
-| Từ 10:00 đến trước 11:00 | 80.000 VND |
-| Từ 11:00 trở đi | 100.000 VND |
+| Before 10:00 | 100,000 VND |
+| From 10:00 to before 11:00 | 80,000 VND |
+| From 11:00 onward | 100,000 VND |
 
-Các cách lạm dụng thường gặp:
+Common abuse patterns:
 
-- Gửi `effectiveAt = 10:30` lúc 11:20 để máy chủ chọn lại giá khuyến mại.
-- Lấy `priceId` của chương trình chưa bắt đầu rồi gọi thẳng checkout.
-- Mở giỏ lúc 10:59 nhưng giữ request đến nhiều giờ sau mới thanh toán bằng giá cũ.
-- Thay `expiresAt` trong payload hoặc xin gia hạn liên tục mà không định giá lại.
-- Gửi request trước 11:00, để nó chờ khóa, rồi dùng kết quả kiểm tra thời gian cũ sau 11:00.
-- Lạm dụng quyền vận hành để lùi ngày hiệu lực hoặc sửa số tiền của phiên bản giá đã được khách duyệt.
+- Sending `effectiveAt = 10:30` at 11:20 so the server re-selects the promotional price.
+- Taking the `priceId` of an unstarted campaign and calling checkout directly.
+- Opening a cart at 10:59 and holding the request for hours before paying at the old price.
+- Changing `expiresAt` in the payload or requesting repeated extensions without repricing.
+- Sending a request before 11:00, letting it wait on a lock, and then using the pre-11:00 time check result after 11:00.
+- Abusing operational permissions to backdate effective dates or edit the amount of a price version already approved by the customer.
 
-Không thể kết luận mọi thanh toán sau 11:00 bằng giá 80.000 đều sai. Một báo giá hợp lệ có thể được cam kết giữ đến 11:04. Điều phải kiểm tra là **cam kết nào đã được cấp và điều kiện nào cho phép thực hiện**, thay vì so thời gian với một cột bất kỳ.
+We cannot conclude that every payment after 11:00 at 80,000 is wrong. A valid quote might be committed until 11:04. What must be checked is **which commitment was issued and which conditions permit execution**, rather than comparing time against an arbitrary column.
 
-## 3. Dùng khoảng nửa kín: có bắt đầu, không có kết thúc
+## 3. Using half-open intervals: inclusive start, exclusive end
 
-Một quy ước rõ ràng cho lịch giá là:
+A clear convention for price schedules is:
 
 ```text
 [start_at, end_at)
@@ -47,80 +47,80 @@ Một quy ước rõ ràng cho lịch giá là:
 isEffective(t) = start_at <= t AND t < end_at
 ```
 
-Nếu không có hạn kết thúc, chỉ kiểm tra `start_at <= t`. Khoảng hữu hạn phải thỏa `start_at < end_at`.
+If there is no end deadline, check only `start_at <= t`. A finite interval must satisfy `start_at < end_at`.
 
-Hai khoảng nối tiếp:
+Two consecutive intervals:
 
 ```text
 P1: [10:00, 11:00)
 P2: [11:00, 12:00)
 ```
 
-Tại đúng 11:00, P1 không còn hiệu lực và P2 bắt đầu. Không dùng `BETWEEN start_at AND end_at` nếu điều đó bao gồm cả hai đầu và làm hai giá cùng hợp lệ ở ranh giới.
+At exactly 11:00, P1 is no longer in effect and P2 begins. Do not use `BETWEEN start_at AND end_at` if it includes both endpoints and makes two prices valid at the boundary.
 
-| Thời điểm quyết định | P1 có hiệu lực? |
+| Decision time | Is P1 in effect? |
 | --- | --- |
-| Trước 10:00 | Không |
-| Đúng 10:00 | Có |
-| Ngay trước 11:00 ở độ chính xác lưu trữ | Có |
-| Đúng 11:00 | Không |
-| Sau 11:00 | Không |
+| Before 10:00 | No |
+| Exactly 10:00 | Yes |
+| Immediately before 11:00 at storage precision | Yes |
+| Exactly 11:00 | No |
+| After 11:00 | No |
 
-Không biểu diễn cuối ngày bằng `23:59:59.999` rồi hy vọng không còn phần nhỏ hơn. Với lịch theo ngày, có thể biểu diễn kết thúc bằng đầu ngày kế tiếp, sau khi chuyển đúng múi giờ kinh doanh thành thời điểm tuyệt đối.
+Do not represent end-of-day as `23:59:59.999` and hope no smaller fraction exists. For daily schedules, represent the end as the start of the next day, after converting from the business timezone to an absolute instant.
 
-Cùng khoảng thời gian chưa đủ để xác định giá. Phạm vi giá còn có thể gồm tenant, SKU, currency, kênh bán, nhóm khách, loại hợp đồng và bậc số lượng. Một giá còn hạn của tenant khác hoặc dành riêng khách VIP không được áp dụng cho mọi người.
+A matching time window alone does not uniquely determine a price. Price scope may also include tenant, SKU, currency, sales channel, customer segment, contract type, and quantity tier. An active price belonging to another tenant or reserved for VIP customers must not apply to everyone.
 
-## 4. Phân biệt các mốc thời gian và các loại hiệu lực
+## 4. Distinguishing timestamps and validity types
 
-| Trường/khái niệm | Ý nghĩa | Không được nhầm với |
+| Field/concept | Meaning | Must not be confused with |
 | --- | --- | --- |
-| `valid_from`, `valid_until` | Khoảng một mức giá được phép chọn | Thời điểm nhân viên nhập giá |
-| `published_at` | Lúc cấu hình được phát hành | Lúc chương trình bắt đầu |
-| `recorded_at` | Lúc hệ thống ghi nhận bản ghi/sự kiện | Ngày hiệu lực nghiệp vụ |
-| `quoted_at` | Lúc server cấp báo giá | Cam kết giữ giá vô hạn |
-| `quote_expires_at` | Hạn dùng báo giá theo chính sách | Hạn thanh toán ngoài hệ thống |
-| `approval_expires_at` | Hạn của sự chấp thuận hoặc quyền thực hiện | Hạn của lịch giá gốc |
-| `accepted_at` | Thời điểm vượt hàng rào chấp nhận lệnh | Thời điểm client bấm nút |
-| `posted_at` | Lúc kết quả được ghi nhận | Thời điểm dùng để chọn lại giá lịch sử |
-| `service_at` | Ngày/giờ sử dụng dịch vụ nếu sản phẩm có | Mặc định là thời điểm mua |
+| `valid_from`, `valid_until` | Window in which a price is eligible for selection | Time when staff entered the price |
+| `published_at` | Time when configuration was published | Time when the campaign starts |
+| `recorded_at` | Time when the system recorded the entry/event | Business effective date |
+| `quoted_at` | Time when the server issued a quote | Indefinite price-lock commitment |
+| `quote_expires_at` | Quote usage deadline per policy | External payment deadline |
+| `approval_expires_at` | Expiration of approval or execution authority | Expiration of the underlying price schedule |
+| `accepted_at` | Time of crossing the command acceptance gate | Time the client clicked a button |
+| `posted_at` | Time when the result was posted | Time used to re-select historical prices |
+| `service_at` | Date/time of service usage if the product has one | Defaulting to purchase time |
 
-Một bản ghi có thể được công bố hôm nay nhưng bắt đầu tuần sau. Trạng thái `PUBLISHED` không đồng nghĩa `effective now`.
+A record may be published today yet start next week. `PUBLISHED` status is not synonymous with `effective now`.
 
-Trong bài, giá bán tức thời được chọn theo thời gian máy chủ. Với vé, thuê chỗ hoặc dịch vụ có giá theo ngày sử dụng, thời điểm định giá có thể là `service_at`. Client được đề xuất ngày sử dụng nhưng server phải kiểm tra đó là phần hợp lệ của dịch vụ đang mua; không cho dùng một `effectiveAt` tùy ý, tách rời đơn hàng, để quay về giá cũ.
+In this lesson, instant-purchase prices are selected using server time. For tickets, rentals, or services priced by usage date, the pricing time may be `service_at`. The client may propose a usage date, but the server must verify it is a valid part of the purchased service; never allow an arbitrary `effectiveAt` detached from the order to roll back to an old price.
 
-Khi cần trả lời cả “giá nào có hiệu lực vào ngày X” và “hệ thống biết thông tin đó từ lúc nào”, phải lưu riêng lịch hiệu lực và lịch sử ghi nhận/thay đổi. Một cột `updated_at` không trả lời được cả hai câu hỏi. Sửa hồi tố cần quyền và quy trình riêng, không được thay lịch sử của đơn đã hoàn tất.
+When required to answer both "which price was effective on day X" and "since when did the system know that information", store the effective schedule and the recording/change history separately. A single `updated_at` column cannot answer both questions. Retroactive edits require dedicated permissions and workflows, and must never alter the history of completed orders.
 
-## 5. Thời gian có thẩm quyền và múi giờ
+## 5. Authoritative time and timezones
 
-### 5.1. Client không quyết định đồng hồ giao dịch
+### 5.1. The client does not decide the transaction clock
 
-Trong luồng mua tức thời, các trường như `clientNow`, timezone trình duyệt, HTTP `Date` từ phía gọi hoặc thời gian ký một request không tự quyết định giá hiện hành. Danh tính, phạm vi giá và thời điểm quyết định phải được kiểm tra ở server.
+In an instant-purchase flow, fields like `clientNow`, browser timezone, caller-sent HTTP `Date`, or a request signing timestamp do not determine current prices. Identity, price scope, and decision time must be checked server-side.
 
-Client có thể gửi `priceId`, nhưng server phải tải mức giá đó và kiểm tra cả phạm vi, trạng thái phát hành, version và khoảng hiệu lực. ID khó đoán không phải quyền sử dụng giá.
+The client may send `priceId`, but the server must load that price and verify its scope, publication status, version, and effective period. An unguessable ID is not authorization to use the price.
 
-Chọn nguồn thời gian nhất quán cho quyết định cuối, chẳng hạn đồng hồ của cơ sở dữ liệu giao dịch. Đồng bộ đồng hồ giữa các node và giám sát sai lệch vẫn cần thiết; dùng UTC chỉ giải quyết biểu diễn, không tự làm đồng hồ chính xác.
+Choose a consistent time source for final decisions, such as the transactional database clock. Clock synchronization across nodes and drift monitoring remain necessary; using UTC solves representation only, not clock accuracy on its own.
 
-### 5.2. Chuyển giờ kinh doanh thành thời điểm tuyệt đối
+### 5.2. Converting business hours to absolute instants
 
-Lịch do người vận hành nhập cần có timezone kinh doanh rõ ràng. Sau khi kiểm tra, chuyển sang các thời điểm tuyệt đối để so sánh, đồng thời giữ timezone/đầu vào gốc phục vụ giải thích.
+Schedules entered by operators need an explicit business timezone. After validation, convert them to absolute instants for comparison while retaining the original timezone/inputs for explanation.
 
-Không suy timezone từ máy đang chạy tác vụ nền. Khi hệ thống phục vụ vùng có đổi giờ mùa hè, một giờ địa phương có thể không tồn tại hoặc xuất hiện hai lần; cần quy tắc chấp nhận/từ chối hay chọn offset cụ thể. Java mô tả các trường hợp gap/overlap trong [ZonedDateTime API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html).
+Do not infer the timezone from the machine running a background job. When serving regions with daylight saving transitions, a local time may not exist or may occur twice; define explicit rules to accept, reject, or select a specific offset. Java describes gap/overlap cases in the [ZonedDateTime API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html).
 
-Nếu giá lặp theo lịch “mỗi ngày từ 09:00 đến 17:00 tại vùng X”, lưu quy tắc lịch và timezone có quản trị, rồi xác định từng cửa sổ. Không coi một ngày lịch luôn bằng đúng 86.400 giây tại mọi vùng.
+If prices recur on a schedule like "daily from 09:00 to 17:00 in region X", store the governed schedule rule and timezone, then resolve each window. Never assume a calendar day is always exactly 86,400 seconds in every region.
 
-### 5.3. Độ chính xác và thời điểm lấy đồng hồ
+### 5.3. Precision and when to sample the clock
 
-Chuẩn hóa độ chính xác timestamp giữa API, Java, database và dữ liệu được ký. Nếu database dùng microsecond mà token chứa nanosecond, cần một quy tắc chuyển đổi thống nhất trước khi chốt nội dung; không để mỗi tầng tự làm tròn khác nhau ở ranh giới.
+Standardize timestamp precision across the API, Java, database, and signed payloads. If the database uses microseconds while a token holds nanoseconds, apply a consistent conversion rule before finalizing content; never let each layer round differently at boundaries.
 
-Trong PostgreSQL, `CURRENT_TIMESTAMP`/`now()` phản ánh thời điểm bắt đầu transaction; `statement_timestamp()` là đầu statement, còn `clock_timestamp()` lấy thời gian tại lúc gọi. Vì thế, một transaction bắt đầu trước khi giá hết hạn có thể kiểm tra sai nếu dùng timestamp đầu transaction sau một lần chờ dài. Xem [PostgreSQL — Current Date/Time](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
+In PostgreSQL, `CURRENT_TIMESTAMP`/`now()` reflects transaction start time; `statement_timestamp()` is statement start, while `clock_timestamp()` reads the time when called. Thus, a transaction started before a price expires can mischeck if it uses the transaction-start timestamp after a long lock wait. See [PostgreSQL — Current Date/Time](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
 
-Lấy một thời điểm quyết định phù hợp sau khi chờ các khóa cần thiết, dùng nó nhất quán cho hàng rào cuối và lưu lại. Không lấy thời gian ở API rồi mang nguyên giá trị đó qua mọi lần retry hoặc chờ hàng đợi.
+Capture an appropriate decision timestamp after acquiring necessary locks, use it consistently at the final gate, and persist it. Never take a timestamp at the API edge and reuse that exact value across all retries or queue waits.
 
-## 6. Hai chính sách báo giá cần phân biệt
+## 6. Two quote policies to distinguish
 
-### 6.1. Giá phải còn hiệu lực tại lúc chấp nhận
+### 6.1. Price must still be effective at acceptance time
 
-Với chính sách chặt theo cửa sổ chương trình, báo giá không được sống quá hạn giá nguồn:
+Under a strict campaign-window policy, a quote must not outlive the source price's expiration:
 
 ```text
 quote_expires_at = min(
@@ -130,11 +130,11 @@ quote_expires_at = min(
 )
 ```
 
-Giá được chọn lúc 10:59:50, chương trình kết thúc 11:00 và TTL tối đa 5 phút thì quote chỉ dùng đến trước 11:00. Báo giá không tự tạo ngoại lệ cho chương trình.
+If a price is selected at 10:59:50, the campaign ends at 11:00, and max TTL is 5 minutes, the quote is usable only before 11:00. A quote does not automatically create an exception to the campaign.
 
-### 6.2. Cam kết giữ giá của quote
+### 6.2. Price-lock commitment of a quote
 
-Một sản phẩm khác có thể cho phép cấp quote trong thời gian chương trình, rồi giữ giá thêm 5 phút:
+Another product may allow issuing a quote during the campaign and holding the price for an extra 5 minutes:
 
 ```text
 quoted_at = 10:59:50
@@ -142,17 +142,17 @@ source_price_valid_until = 11:00:00
 quote_expires_at = 11:04:50
 ```
 
-Thực hiện lúc 11:02 có thể hợp lệ nếu quote được cấp đúng điều kiện, còn hạn, chưa dùng và chưa bị thu hồi theo hợp đồng đã định nghĩa. Đây là cam kết giá riêng, không phải bằng chứng rằng bảng giá cũ vẫn còn hiệu lực.
+Execution at 11:02 can be valid if the quote was issued properly, is unexpired, unused, and unrevoked under the defined contract. This is a separate price commitment, not evidence that the old price list is still effective.
 
-Chính sách quote cần định nghĩa khả năng thu hồi, điều kiện hết hạn, giới hạn số lượng và phạm vi đảm bảo. Giữ giá không tự giữ hàng, giữ hạn mức khuyến mại hoặc kéo dài quyền ghi nợ. Các tài nguyên đó có trạng thái/thời hạn riêng và phải được phối hợp.
+Quote policies must define revocability, expiration conditions, quantity limits, and scope of guarantee. Holding a price does not automatically hold inventory, promotional budget, or extend debit authorization. Those resources have their own states and deadlines and must be coordinated.
 
-### 6.3. Không gia hạn giá cũ bằng thao tác kỹ thuật
+### 6.3. Do not extend old prices through technical operations
 
-Không làm mới `quoted_at` hoặc `expires_at` mỗi lần client mở giỏ, heartbeat hoặc retry. Một báo giá mới phải được định giá và cấp quyền theo điều kiện đang áp dụng, hoặc đi qua nghiệp vụ gia hạn được cho phép rõ ràng.
+Do not refresh `quoted_at` or `expires_at` every time the client opens the cart, sends a heartbeat, or retries. A new quote must be repriced and authorized under currently applicable conditions, or go through an explicitly permitted renewal business flow.
 
-Có thể hạn chế số quote đang mở, số lượng hàng và ngân sách được giữ theo chính sách để chống gom quote nhằm giữ lợi ích quá mức. Các bộ đếm dùng chung phải được bảo vệ trước yêu cầu đồng thời; giới hạn trong bộ nhớ từng node không đủ cho một cam kết toàn hệ thống.
+Policies can limit open quotes, item quantities, and held budgets to prevent quote hoarding for excessive benefit. Shared counters must be protected against concurrent requests; per-node in-memory limits are insufficient for a system-wide commitment.
 
-Quote cần gắn ít nhất với:
+A quote should bind at least:
 
 ```text
 quote_id, tenant_id, authorized_subject
@@ -164,11 +164,11 @@ quoted_at, not_before, expires_at
 state, consumed_by_order_id
 ```
 
-Nếu dùng token có chữ ký, chữ ký bảo vệ tính toàn vẹn của nội dung. Nó không tự ngăn dùng lại, không kiểm tra quyền hiện tại và không thay trạng thái thu hồi/tiêu thụ khi nghiệp vụ cần. Không tin bản sao unsigned của cùng các trường do client gửi kèm.
+If using a signed token, the signature protects content integrity. It does not prevent reuse, check current permissions, or replace revocation/consumption state when required by business logic. Never trust unsigned copies of the same fields sent alongside by the client.
 
-## 7. Ví dụ Java cho khoảng hiệu lực
+## 7. Java example for effective periods
 
-Đoạn mã minh họa dùng `Instant` và quy ước `[start, end)`. Hạn cuối `null` có nghĩa không giới hạn trên trong mô hình này.
+The illustrative code uses `Instant` and the `[start, end)` convention. A `null` end deadline means no upper bound in this model.
 
 ```java
 import java.time.Clock;
@@ -204,34 +204,34 @@ final class PriceTimeGate {
 }
 ```
 
-Trong một quyết định có nhiều điều kiện, lấy `decisionAt` một lần ở đúng vị trí rồi truyền cho các phép kiểm tra liên quan. Không gọi `now()` ở mỗi dòng và để một số điều kiện dùng trước ranh giới, số còn lại dùng sau ranh giới.
+In a decision involving multiple conditions, capture `decisionAt` once at the proper point and pass it to related checks. Do not call `now()` on every line and let some conditions evaluate before a boundary while others evaluate after it.
 
-Có thể truyền `Clock.fixed(...)` để kiểm thử đúng điểm bắt đầu, đúng điểm kết thúc hoặc ngay trước kết thúc mà không cần chờ thời gian thực. `Clock` hỗ trợ thay nguồn thời gian phục vụ kiểm thử; bản thân nó không bảo đảm một quyết định là có thẩm quyền. Xem [Java Clock API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html).
+`Clock.fixed(...)` can be injected to test exact start, exact end, or immediately before end without waiting in real time. `Clock` supports swapping the time source for testing; it does not by itself ensure a decision is authoritative. See [Java Clock API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html).
 
-Đoạn mã chưa kiểm tra trạng thái published, khách hàng được hưởng giá, tenant, số tiền hoặc tranh chấp dữ liệu. Kiểm tra ở application giúp thiết kế dễ hiểu; hàng rào thực hiện và trạng thái dùng một lần vẫn phải được bảo vệ tại nơi ghi dữ liệu.
+The snippet does not yet check published status, customer price entitlement, tenant, amounts, or data contention. Application-level checks make the design clear; execution gates and single-use state must still be enforced where data is written.
 
-## 8. Viết bất biến theo chính sách đã chọn
+## 8. Writing invariants according to the chosen policy
 
-| Mã | Bất biến | Cách bảo vệ |
+| Code | Invariant | Protection mechanism |
 | --- | --- | --- |
-| P1 | Tối đa một mức giá được chọn trong cùng scope tại một thời điểm | Lịch không chồng lấn hoặc quy tắc ưu tiên tường minh |
-| P2 | Giá được chọn đúng tenant, SKU, currency và điều kiện khách hàng | Server xác định scope và kiểm tra quyền/điều kiện |
-| P3 | Chỉ mức giá đã phát hành được dùng để cấp quote | Workflow phát hành và quyền theo đối tượng |
-| P4 | Thời điểm lựa chọn/thực hiện đến từ nguồn có thẩm quyền | Không tin timestamp tự khai của client |
-| P5 | Lệnh mới không tiêu thụ quote ngoài khoảng cho phép | Kiểm tra cuối và chuyển trạng thái có điều kiện |
-| P6 | Nội dung thực hiện khớp nội dung đã được giữ giá và duyệt | Snapshot bất biến, version và fingerprint |
-| P7 | Mỗi quote dùng một lần theo hợp đồng của ví dụ | Khóa/chuyển trạng thái và ràng buộc nghiệp vụ |
-| P8 | Retry của kết quả đã commit không tạo giao dịch mới | Idempotency bền vững và kết quả gốc |
-| P9 | Thay đổi lịch không âm thầm sửa đơn đã chấp nhận | Snapshot của đơn và dấu vết thay đổi lịch |
-| P10 | Lỗi thời hạn hoặc điều kiện không để lại biến động tiền một phần | Transaction cho toàn bộ hiệu ứng cục bộ |
+| P1 | At most one price selected in the same scope at a given time | Non-overlapping schedule or explicit precedence rules |
+| P2 | Selected price matches tenant, SKU, currency, and customer conditions | Server resolves scope and checks permissions/eligibility |
+| P3 | Only published prices are used to issue quotes | Publication workflow and object-level authorization |
+| P4 | Selection/execution time comes from an authoritative source | Never trust client-declared timestamps |
+| P5 | New commands do not consume quotes outside the allowed window | Final gate check and conditional state transition |
+| P6 | Executed content matches the quoted and approved content | Immutable snapshot, version, and fingerprint |
+| P7 | Each quote is single-use per the example contract | Locking/state transition and business constraints |
+| P8 | Retries of committed outcomes do not create new transactions | Durable idempotency and original result |
+| P9 | Schedule changes do not silently alter accepted orders | Order snapshot and schedule change audit trail |
+| P10 | Expiration or condition failures leave no partial monetary changes | Transaction covering all local effects |
 
-“Trong cùng scope” phải được định nghĩa đầy đủ. Nếu vừa có giá thường vừa có giá hợp đồng có thể khớp khách hàng, cần một quy tắc chọn mức ưu tiên được phê duyệt. Không lấy mức thấp nhất hoặc bản ghi mới nhất chỉ vì truy vấn trả nhiều dòng.
+"In the same scope" must be fully defined. If both a regular price and a contract price can match a customer, an approved precedence rule is required. Never pick the lowest price or latest record simply because a query returned multiple rows.
 
-Một mô hình chọn giá cơ sở duy nhất có thể cấm chồng lấn. Một mô hình giá cơ sở cộng khuyến mại lại có các tầng độc lập; các tầng được phép trùng thời gian không nên bị cấm một cách máy móc. Phải kiểm soát thứ tự áp dụng và khả năng kết hợp của từng tầng.
+A single base-price selection model may forbid overlaps. A base-price-plus-promotion model has independent layers; layers permitted to overlap in time should not be mechanically forbidden. Control application order and stackability of each layer.
 
-## 9. Minh họa lịch giá không chồng lấn bằng PostgreSQL
+## 9. Illustrating non-overlapping price schedules in PostgreSQL
 
-Schema sau dành cho mô hình **một giá cơ sở được công bố trong một scope**, chưa mô tả các tầng khuyến mại. Scope mẫu gồm SKU, currency, kênh và segment; nếu sản phẩm có bậc số lượng hoặc hợp đồng riêng, chúng phải có biểu diễn tương ứng trong phạm vi chọn giá.
+The following schema is for a **single published base price per scope** model and does not yet model promotion layers. The sample scope includes SKU, currency, channel, and segment; if products have quantity tiers or dedicated contracts, those must be represented in the pricing scope.
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS btree_gist;
@@ -275,11 +275,11 @@ CREATE TABLE price_period (
 );
 ```
 
-`tstzrange` biểu diễn khoảng thời gian có timezone; exclusion constraint kết hợp toán tử chồng lấn `&&` ngăn các khoảng được công bố trùng nhau trong cùng scope. Xem [PostgreSQL — Range Types](https://www.postgresql.org/docs/18/rangetypes.html). Extension [btree_gist](https://www.postgresql.org/docs/18/btree-gist.html) hỗ trợ các thành phần so sánh scalar như UUID trong chỉ mục ghép này.
+`tstzrange` represents a timezone-aware time range; an exclusion constraint with the overlap operator `&&` prevents published intervals from overlapping in the same scope. See [PostgreSQL — Range Types](https://www.postgresql.org/docs/18/rangetypes.html). The [btree_gist](https://www.postgresql.org/docs/18/btree-gist.html) extension supports scalar equality components like UUID in this composite index.
 
-Giá zero được schema cho phép để minh họa sản phẩm có hàng miễn phí; nếu nghiệp vụ cấm hoặc cần phê duyệt riêng, bổ sung điều kiện tương ứng. Registry currency, quyền thay đổi giá, audit và quản lý version đầy đủ chưa được biểu diễn trong schema rút gọn.
+Zero price is allowed by the schema to illustrate products with free items; if the business forbids it or requires separate approval, add corresponding constraints. Currency registry, price change permissions, auditing, and full version management are omitted from this simplified schema.
 
-Truy vấn chọn giá dùng thời điểm có thẩm quyền:
+Price-selection query using authoritative time:
 
 ```sql
 SELECT p.price_period_id, p.unit_price_minor, s.currency,
@@ -293,28 +293,28 @@ WHERE p.tenant_id = :verified_tenant_id
   AND p.effective_window @> CAST(:decision_at AS timestamptz);
 ```
 
-Kỳ vọng đúng một mức giá cho scope được yêu cầu. Không có giá thì dừng định giá hoặc áp dụng fallback đã được chính sách quy định rõ. Không chọn một giá đã hết hạn để lấp chỗ trống. Nhiều kết quả là lỗi bất biến cần xử lý, không thêm `ORDER BY ... LIMIT 1` để che dữ liệu mâu thuẫn.
+Exactly one price is expected for the requested scope. If no price exists, halt pricing or apply a policy-defined fallback. Never select an expired price to fill a gap. Multiple results indicate an invariant violation to handle, not something to mask by adding `ORDER BY ... LIMIT 1`.
 
-Exclusion constraint ngăn chồng lấn, không bảo đảm lịch không có khoảng trống. Nếu sản phẩm cần bán liên tục, quy trình phát hành phải kiểm tra độ phủ của lịch trong chân trời đã cam kết. Các scope khác nhau cũng có thể cùng khớp một khách hàng; điều đó cần được giải quyết ở quy tắc routing/ưu tiên.
+The exclusion constraint prevents overlaps, not gaps. If a product must be sold continuously, the publication workflow must check schedule coverage across the committed horizon. Different scopes may also match the same customer; that must be resolved by routing/precedence rules.
 
-Để chuyển một mức giá không hạn cuối sang giá mới, đóng khoảng cũ và công bố khoảng mới trong cùng transaction. Các thao tác phát hành phải khóa cùng bản ghi scope hoặc có giao thức tương đương. Không thực hiện “kiểm tra chưa trùng” rồi ghi bằng hai bước không có ràng buộc và kiểm soát đồng thời.
+To transition an open-ended price to a new price, close the old interval and publish the new interval in the same transaction. Publication operations must lock the same scope record or use an equivalent protocol. Never perform a "check-not-overlapping" followed by an unconstrained two-step write without concurrency control.
 
-Số tiền và nội dung giá đã phát hành không được sửa tùy ý. Việc thay lịch tương lai hoặc kết thúc sớm cần version/audit và quy trình có quyền; lịch sử đã dùng để chấp nhận đơn phải còn truy vết được. DDL trên không tự triển khai toàn bộ chính sách bất biến hay lịch sử hai chiều thời gian.
+Published price amounts and contents must not be edited arbitrarily. Changing future schedules or ending early requires versioning/auditing and authorized workflows; history used for accepted orders must remain traceable. The DDL above does not by itself implement all invariant policies or bitemporal history.
 
-## 10. Hàng rào chấp nhận phải nằm sau các lần chờ khóa
+## 10. The acceptance gate must sit after lock waits
 
-Giả sử quote hết hạn lúc 11:00:
+Suppose a quote expires at 11:00:
 
 ```text
-10:59:59  Request đến API, kiểm tra sơ bộ thấy còn hạn
-10:59:59  Request chờ khóa của quote hoặc order
-11:00:03  Khóa được cấp
-11:00:03  Hàng rào cuối phải dùng thời gian mới
+10:59:59  Request arrives at API, preliminary check sees it unexpired
+10:59:59  Request waits for lock on quote or order
+11:00:03  Lock is granted
+11:00:03  Final gate must use fresh time
 ```
 
-Nếu hợp đồng là phải được chấp nhận trước 11:00, request trên không được thực hiện như một lệnh mới. Việc đến gateway hoặc bắt đầu transaction trước hạn không đồng nghĩa đã được chấp nhận.
+If the contract requires acceptance before 11:00, the request above must not execute as a new command. Reaching the gateway or starting a transaction before the deadline does not mean it has been accepted.
 
-Một luồng thiết kế có thể là:
+A design flow could be:
 
 ```text
 acceptPricedOrder(actor, quoteId, approvalId, key):
@@ -357,11 +357,11 @@ acceptPricedOrder(actor, quoteId, approvalId, key):
     return committed result
 ```
 
-Thứ tự khóa cụ thể cần được chọn thống nhất cho toàn hệ thống. Các đường hủy, thu hồi, phát hành và thực hiện phải phối hợp trên dữ liệu chung, không mỗi đường khóa một thứ tự khác nhau. Các điều kiện trên đối tượng có thể thay đổi phải được bảo vệ bằng khóa hoặc version phù hợp.
+A specific locking order must be chosen consistently across the whole system. Cancellation, revocation, publication, and execution paths must coordinate on shared data rather than each path locking in a different order. Conditions on mutable objects must be protected with appropriate locks or versions.
 
-### Chuyển quote có điều kiện tại một mốc quyết định
+### Conditional quote transition at a single decision point
 
-Ví dụ PostgreSQL dưới đây giả định **quote và các bản ghi điều khiển cần thiết đã được khóa trong transaction**, các kiểm tra tốn thời gian đã hoàn thành. Tên cột minh họa những trường cần có trên bảng quote.
+The PostgreSQL example below assumes **the quote and required control records have already been locked in the transaction** and expensive checks have completed. Column names illustrate fields required on the quote table.
 
 ```sql
 WITH gate AS MATERIALIZED (
@@ -383,115 +383,115 @@ WHERE q.tenant_id = :verified_tenant_id
 RETURNING q.quote_id, q.accepted_at, q.currency, q.total_minor;
 ```
 
-Các tham số về chủ thể, version và epoch lấy từ dữ liệu đã xác minh/khóa, không lấy trực tiếp từ client. Cần đúng một dòng trả về; không có dòng thì không tiếp tục hiệu ứng tiền.
+Subject, version, and epoch parameters come from verified/locked data, never directly from the client. Exactly one row must be returned; if zero rows, do not proceed with monetary effects.
 
-Nếu chưa khóa quote trước, mốc lấy trong CTE có thể xuất hiện trước một lần chờ khóa của chính UPDATE. Không sao chép câu lệnh rồi bỏ tiền điều kiện về khóa và vị trí lấy thời gian. `MATERIALIZED` giúp dùng một giá trị gate nhất quán trong ví dụ, không tự giải quyết mọi tranh chấp.
+If the quote was not locked beforehand, the timestamp captured in the CTE could occur before a lock wait on the `UPDATE` itself. Do not copy the statement while omitting its preconditions on locking and clock-sampling placement. `MATERIALIZED` ensures a consistent gate value in the example, without solving all contention on its own.
 
-Epoch ở ví dụ là cơ chế thu hồi theo chính sách. Không tăng nó cho mọi thay đổi lịch thông thường nếu cam kết giữ giá yêu cầu tôn trọng quote cũ. Quyền thu hồi khẩn cấp, phạm vi ảnh hưởng và luồng cập nhật epoch phải được định nghĩa riêng và phối hợp cùng hàng rào này.
+The epoch in the example is a policy-driven revocation mechanism. Do not increment it for routine schedule changes if price-lock commitments require honoring old quotes. Emergency revocation authority, blast radius, and epoch-update flows must be defined separately and coordinated with this gate.
 
-### Chấp nhận trước hạn khác với commit trước hạn
+### Acceptance before deadline differs from commit before deadline
 
-Điều kiện tại gate chứng minh lệnh được chấp nhận ở thời điểm ghi nhận trong transaction thành công. Nó không chứng minh commit, capture bên ngoài hoặc giao hàng đều hoàn tất trước hạn giá. Một kiểm tra `now < expires_at` không bảo đảm những mốc khác đó.
+The condition at the gate proves the command was accepted at the recorded time in a successful transaction. It does not prove commit, external capture, or delivery all finished before the price deadline. A `now < expires_at` check does not guarantee those other milestones.
 
-Nếu transaction rollback thì việc tiêu thụ quote cũng rollback. Retry phải kiểm tra lại nếu chưa có kết quả commit. Nếu đã commit và response bị mất, retry chỉ trả kết quả cũ; không coi quote đã dùng/hết hạn là lý do tạo một thanh toán mới.
+If the transaction rolls back, quote consumption also rolls back. Retries must re-check if no committed result exists. If already committed and the response was lost, retries simply return the old result; do not treat a used/expired quote as a reason to create a new payment.
 
-## 11. Phát hành, đổi lịch và thu hồi giá
+## 11. Publishing, rescheduling, and revoking prices
 
-Lịch giá có thể cho phép nhiều bản nháp, nhưng chỉ cấu hình được duyệt mới được công bố. Quyền nên xét cả tenant, SKU/scope và loại thao tác, thay vì chỉ có role chung `ADMIN`.
+Price schedules may allow multiple drafts, but only approved configurations may be published. Permissions should consider tenant, SKU/scope, and operation type rather than relying solely on a generic `ADMIN` role.
 
-Một quy trình phát hành có thể yêu cầu:
+A publication workflow may require:
 
-1. Kiểm tra người có quyền sửa và người có quyền phê duyệt theo chính sách; nếu cần tách vai trò thì không cho tự duyệt.
-2. Kiểm tra tiền tệ, miền giá, thời gian, độ phủ và xung đột trong cùng scope.
-3. Kiểm tra version lịch mà người vận hành đã đọc, tránh ghi đè thay đổi của người khác.
-4. Khóa scope, cập nhật các khoảng liên quan, tăng schedule revision và ghi audit trong một transaction.
-5. Phát sự kiện thay đổi qua outbox để cập nhật cache và các bản đọc.
+1. Checking edit and approval permissions per policy; if separation of duties is required, forbid self-approval.
+2. Validating currency, price bounds, timestamps, coverage, and conflicts within the same scope.
+3. Checking the schedule version read by the operator to prevent overwriting someone else's changes.
+4. Locking the scope, updating affected intervals, incrementing schedule revision, and recording audit logs in one transaction.
+5. Emitting change events via outbox to update caches and read models.
 
-Ngày bắt đầu trong quá khứ hoặc thay đổi hồi tố cần quyền/quy trình riêng. Không cho client tùy chọn `overrideEffectiveAt` để nhân viên hỗ trợ biến một giao dịch mới thành giao dịch thuộc thời kỳ giá cũ.
+Past start dates or retroactive changes require dedicated permissions and workflows. Never offer clients an `overrideEffectiveAt` option allowing support staff to turn a new transaction into one belonging to an old pricing period.
 
-Nếu phải thu hồi một mức giá sai, phân biệt tác động lên việc cấp quote mới với các quote đã cam kết. Có thể dừng cấp mới nhưng vẫn tôn trọng quote đã cấp; cũng có thể cần thu hồi theo một điều khoản được xác định trước. Hệ thống phải biểu đạt được hai hành vi, không âm thầm sửa amount của quote.
+If an erroneous price must be revoked, distinguish impact on issuing new quotes versus already-committed quotes. One can stop issuing new quotes while honoring existing ones; or revocation under a predefined clause may be necessary. The system must express both behaviors without silently modifying quote amounts.
 
-Lệnh publish cạnh tranh với quote issuance phải có thứ tự hiệu lực rõ ràng. Nếu yêu cầu là không được cấp quote mới từ lịch đã bị thay thế, cả hai luồng cần đọc/khóa revision hoặc cơ chế điều phối tương đương tại điểm cấp quote. Đọc bản sao trễ rồi ghi quote có thể bỏ qua thay đổi.
+Publication commands racing with quote issuance must have a clear ordering of effects. If the requirement is that no new quotes may be issued from a superseded schedule, both flows must read/lock the revision or use an equivalent coordination mechanism at quote issuance. Reading a stale replica and writing a quote can miss the change.
 
-## 12. Cache, hàng đợi và thanh toán bất đồng bộ
+## 12. Caches, queues, and asynchronous payments
 
-### Cache không phải hàng rào quyền sử dụng giá
+### Caches are not an entitlement gate for price usage
 
-Cache cần chứa scope, revision và khoảng hiệu lực, không chỉ `SKU -> unitPrice`. TTL có thể được cắt ở ranh giới lịch gần nhất nhưng không thay việc kiểm tra thời gian và điều kiện tại server.
+Caches must contain scope, revision, and effective period, not just `SKU -> unitPrice`. TTL can be capped at the nearest schedule boundary, but does not replace server-side time and condition checks.
 
-Một giá được cache 10 phút lúc 10:58 không tự được phép dùng đến 11:08 khi chương trình kết thúc 11:00. Invalidation giúp giảm dữ liệu cũ nhưng có thể đến muộn hoặc bị phát lại; kiểm tra gate vẫn cần dữ liệu có thẩm quyền hoặc cam kết quote hợp lệ.
+A price cached for 10 minutes at 10:58 is not automatically permitted until 11:08 when the campaign ends at 11:00. Invalidation reduces stale data but can arrive late or be replayed; gate checks still require authoritative data or a valid quote commitment.
 
-Read replica phù hợp cho hiển thị theo độ trễ được chấp nhận, nhưng không nên tự quyết định quyền mới từ dữ liệu cũ nếu chính sách yêu cầu thu hồi/phát hành có hiệu lực ngay. Cache key cũng phải phân biệt currency, segment, kênh và phiên bản liên quan.
+Read replicas are suitable for display within acceptable lag, but should not decide new entitlements from stale data if policy requires revocations/publications to take effect immediately. Cache keys must also distinguish currency, segment, channel, and relevant versions.
 
-### Hàng đợi không tự giữ giá
+### Queues do not hold prices by themselves
 
-Request được enqueue trước hạn nhưng worker chạy sau hạn vẫn phải tuân thủ mốc chấp nhận đã định nghĩa. Muốn đảm bảo giá ngay khi nhận vào hàng đợi, phải có bước chấp nhận bền vững và giữ cam kết/tài nguyên theo chính sách tại thời điểm đó. Một timestamp do producer tự khai không tạo ra cam kết.
+Requests enqueued before a deadline whose worker runs after the deadline must still obey the defined acceptance point. To guarantee a price at enqueue time, there must be a durable acceptance step holding commitments/resources per policy at that point. A producer-declared timestamp creates no commitment.
 
-Retry job dùng cùng intent/quote và định danh nghiệp vụ. Không xin lại quote giá cũ bằng cách tái sử dụng `quoted_at` hoặc đổi `expires_at` trong message. Consumer kiểm tra version và trạng thái nguồn thay vì tin hoàn toàn bản sao trong hàng đợi.
+Job retries must use the same intent/quote and business identifier. Do not re-request a quote at the old price by reusing `quoted_at` or changing `expires_at` in the message. Consumers must verify source versions and statuses rather than fully trusting a queued copy.
 
-### Thanh toán đến sau khi giá nguồn kết thúc
+### Payments arriving after source price ends
 
-Nếu đơn đã được chấp nhận hợp lệ và giữ giá, callback sau khi lịch giá kết thúc có thể hoàn tất đơn theo snapshot gốc, trong hạn thanh toán riêng. Không định giá lại theo bảng hiện tại chỉ vì callback đến muộn.
+If an order was validly accepted with a price lock, a callback arriving after the price schedule ends can complete the order using the original snapshot within its separate payment deadline. Do not re-price against current lists simply because the callback arrived late.
 
-Ngược lại, một lệnh chưa được chấp nhận không được hợp thức hóa bằng thời điểm trên màn hình client hoặc một sự kiện không gắn đúng payment attempt. Đối chiếu merchant, reference, currency, amount và trạng thái tiền có thẩm quyền. Kết quả bên ngoài chưa biết cần đối soát; không tạo charge mới chỉ vì giá/quote trước đã hết hạn sau timeout.
+Conversely, an unaccepted command must not be legitimized by a client-screen timestamp or an event not bound to the right payment attempt. Reconcile merchant, reference, currency, amount, and authoritative monetary state. Unknown external outcomes require reconciliation; never create a new charge simply because the prior price/quote expired after a timeout.
 
-Thời hạn thanh toán, thời hạn giữ hàng và thời hạn quote cần trạng thái riêng. Gia hạn một hạn không được âm thầm gia hạn tất cả. Đơn đã chấp nhận nhưng quá hạn thanh toán có thể cần hủy hoặc báo giá lại theo workflow đã định nghĩa.
+Payment deadlines, inventory-hold deadlines, and quote deadlines need separate states. Extending one deadline must not silently extend all of them. An accepted order past its payment deadline may need cancellation or re-quoting under a defined workflow.
 
-## 13. Các kiểu tấn công và hàng rào tương ứng
+## 13. Attack patterns and corresponding guardrails
 
-| Thao tác | Lỗi thiết kế | Hàng rào |
+| Action | Design flaw | Guardrail |
 | --- | --- | --- |
-| Gửi thời gian quá khứ | Tin `effectiveAt` ở luồng mua tức thời | Dùng thời gian/ngữ cảnh có thẩm quyền |
-| Chọn giá tương lai bằng ID | Chỉ kiểm tra giá tồn tại | Kiểm tra trạng thái, scope và khoảng hiệu lực |
-| Sửa amount hoặc expiresAt của quote | Tin bản sao do client gửi | Dữ liệu server hoặc token toàn vẹn kèm kiểm tra trạng thái |
-| Mở giỏ để giữ giá vô hạn | Không có cam kết/TTL rõ ràng | Quote có hạn, ràng buộc nội dung và quy tắc gia hạn |
-| Spam quote lúc cuối chương trình | Không giới hạn tài nguyên cam kết | Giới hạn số lượng/ngân sách và kiểm soát đồng thời |
-| Đổi SKU/quantity sau khi lấy quote | Quote không gắn nội dung | ID/version, fingerprint và phê duyệt lại |
-| Chờ khóa qua hạn rồi thực hiện | Kiểm tra thời gian quá sớm | Gate sau lần chờ cần thiết |
-| Dùng epoch/revision cũ sau thu hồi | Chỉ đọc cache/replica | Giao thức thu hồi và kiểm tra phiên bản có thẩm quyền |
-| Phát lại quote với key mới | Chỉ chống trùng theo request key | Quote dùng một lần và unique theo nghiệp vụ |
-| Hai người cùng publish lịch chồng | Check-then-insert không khóa/ràng buộc | Khóa scope, revision và constraint phù hợp |
-| Truy cập giá hợp đồng người khác | Chỉ kiểm tra thời gian | Quyền theo đối tượng và điều kiện khách hàng |
+| Submitting a past timestamp | Trusting `effectiveAt` in instant-purchase flow | Use authoritative time and context |
+| Selecting a future price by ID | Only checking price existence | Check status, scope, and effective period |
+| Editing quote amount or expiresAt | Trusting client-sent copy | Server data or integrity token with state check |
+| Opening a cart to lock prices indefinitely | No clear commitment/TTL | Time-bounded quote, content binding, and renewal rules |
+| Spamming quotes at campaign end | Unlimited committed resources | Quantity/budget limits and concurrency control |
+| Changing SKU/quantity after getting a quote | Quote unbound from content | ID/version, fingerprint, and re-approval |
+| Waiting out a lock past deadline then executing | Checking time too early | Gate after necessary lock waits |
+| Using old epoch/revision after revocation | Reading only cache/replica | Revocation protocol and authoritative version check |
+| Replaying a quote with a new key | Deduplicating only by request key | Single-use quote and business uniqueness |
+| Two people publishing overlapping schedules | Check-then-insert without locks/constraints | Scope locking, revisions, and suitable constraints |
+| Accessing another's contract price | Checking only time | Object-level authorization and customer eligibility |
 
-Nếu đồng hồ bị lùi hoặc sai lệch lớn, cần phát hiện và xử lý theo chính sách vận hành. Không mở lại quote đã ở trạng thái terminal như `EXPIRED` hoặc `CONSUMED` chỉ vì một node hiện đọc thời gian sớm hơn. Đồng hồ đơn điệu có ích để đo khoảng thời gian trong một tiến trình, nhưng không tự thay thế thời điểm tuyệt đối đã lưu và chia sẻ giữa nhiều máy.
+If a clock steps backward or drifts significantly, detect and handle it per operational policy. Never reopen a quote already in a terminal state like `EXPIRED` or `CONSUMED` simply because a node currently reads an earlier time. Monotonic clocks help measure elapsed intervals within one process, but do not replace absolute timestamps stored and shared across machines.
 
-## 14. Đặc tả kiểm thử tình huống tấn công logic
+## 14. Logic attack test specification
 
-Các ca sau là hướng dẫn xây dựng test khi triển khai, không phải báo cáo đã chạy. Kiểm tra cả mức giá được chọn, state, accepted_at, snapshot đơn, biến động tiền và kết quả retry.
+The following cases guide test construction during implementation, not a report of executed tests. Inspect selected price, state, accepted_at, order snapshot, monetary changes, and retry outcomes.
 
-| Ca thử | Thiết lập/thao tác | Kết quả bắt buộc |
+| Test case | Setup/action | Required outcome |
 | --- | --- | --- |
-| Trước bắt đầu | `t < start_at` | Không chọn giá đó |
-| Đúng bắt đầu | `t = start_at` | Giá được chọn nếu các điều kiện khác hợp lệ |
-| Ngay trước kết thúc | Mốc cuối trước end ở độ chính xác đã chọn | Giá vẫn có hiệu lực |
-| Đúng kết thúc | `t = end_at` | Giá cũ không còn được chọn |
-| Hai khoảng kề nhau | P1 kết thúc đúng lúc P2 bắt đầu | Chỉ P2 khớp tại ranh giới |
-| Khoảng sai | Start bằng hoặc sau end | Không phát hành |
-| Không hạn cuối | End không có, t sau start | Có hiệu lực theo trạng thái và phạm vi |
-| Khoảng chồng | Hai lịch published cùng scope | Constraint/workflow từ chối công bố chồng |
-| Khoảng trống | Không có giá khớp | Không tự dùng giá hết hạn hoặc giá tương lai |
-| Client lùi thời gian | Gửi `effectiveAt` cũ trong mua tức thời | Không thay nguồn thời gian định giá |
-| Scope ngoài quyền | Giá VIP/tenant khác vẫn còn hạn | Không áp dụng cho chủ thể không đủ điều kiện |
-| Strict-window quote | Cấp sát cuối chương trình, thực hiện sau end | Từ chối lệnh mới |
-| Guaranteed quote | Cấp hợp lệ, thực hiện sau end nguồn nhưng trước quote expiry | Chấp nhận nếu hợp đồng giữ giá và điều kiện khác cho phép |
-| Chờ khóa qua hạn | Request vào trước hạn, gate chạy sau hạn | Từ chối lệnh mới theo thời điểm gate |
-| Retry sau commit | Kết quả đã commit, nay quote đã hết hạn | Trả kết quả cũ, không ghi nợ thêm |
-| Retry trước commit | Lần trước rollback, nay đã hết hạn | Kiểm tra lại và không tạo chấp nhận muộn |
-| Key cũ đổi nội dung | Đổi quote, order version hoặc amount | Xung đột, không thực hiện nội dung mới |
-| Hai execute song song | Cùng quote, key khác nhau | Tối đa một lần tiêu thụ/biến động nghiệp vụ |
-| Cache còn giá cũ | Cache chưa invalidated sau ranh giới | Gate không cấp quyền sai từ cache |
-| Lịch bị sửa đồng thời | Publish/thu hồi cạnh tranh cấp quote hoặc execute | Tuân thủ thứ tự hiệu lực và hợp đồng giữ giá đã định nghĩa |
-| Múi giờ bất thường | Local time gap/overlap của vùng hỗ trợ | Xử lý đúng quy tắc đã chọn, không tự suy offset |
-| Khác precision | API và database có độ chính xác khác nhau | Hành vi ranh giới khớp quy tắc chuẩn hóa |
-| Callback muộn | Đơn đã nhận giá, callback trong hạn thanh toán riêng | Dùng snapshot gốc, không định giá lại tùy tiện |
+| Before start | `t < start_at` | Price is not selected |
+| Exactly at start | `t = start_at` | Price selected if other conditions hold |
+| Immediately before end | Last point before end at chosen precision | Price remains effective |
+| Exactly at end | `t = end_at` | Old price is no longer selected |
+| Two adjacent intervals | P1 ends right when P2 starts | Only P2 matches at boundary |
+| Invalid interval | Start equal to or after end | Publication rejected |
+| Open-ended | No end, t after start | Effective per status and scope |
+| Overlapping intervals | Two published schedules in same scope | Constraint/workflow rejects overlapping publication |
+| Schedule gap | No matching price | Never silently use expired or future price |
+| Client backdates time | Sends old `effectiveAt` in instant purchase | Does not alter pricing time source |
+| Out-of-scope privilege | Other VIP/tenant price still active | Does not apply to ineligible subject |
+| Strict-window quote | Issued near campaign end, executed after end | Rejects new command |
+| Guaranteed quote | Validly issued, executed after source end but before quote expiry | Accepted if price lock and other conditions permit |
+| Lock wait past expiry | Request enters before deadline, gate runs after | Rejects new command per gate timestamp |
+| Retry after commit | Already committed, quote now expired | Returns old result, no extra debit |
+| Retry before commit | Prior attempt rolled back, now expired | Re-checks and prevents late acceptance |
+| Old key, changed content | Swaps quote, order version, or amount | Conflict, does not execute new content |
+| Two parallel executions | Same quote, different keys | At most one consumption/business mutation |
+| Stale cached price | Cache not invalidated past boundary | Gate does not grant wrong entitlement from cache |
+| Concurrent schedule edit | Publish/revocation races quote issuance or execution | Obeys defined ordering and price-lock contract |
+| Unusual timezone | Local time gap/overlap in supported region | Handled per chosen rule, never guessed offset |
+| Precision mismatch | API and database have different precisions | Boundary behavior matches normalization rules |
+| Late callback | Order accepted price, callback within payment window | Uses original snapshot, no arbitrary repricing |
 
-Dùng `Clock.fixed` hoặc nguồn thời gian kiểm soát được cho test domain. Test tích hợp cần kiểm tra cách database lấy thời gian, độ chính xác và hành vi chờ khóa; chỉ mock `Clock` Java không chứng minh được SQL gate.
+Use `Clock.fixed` or a controllable time source for domain tests. Integration tests must verify how the database samples time, precision, and lock-wait behavior; mocking Java `Clock` alone does not prove the SQL gate.
 
-Tạo tranh chấp bằng barrier hoặc điều phối transaction, không chỉ thêm `sleep` rồi chờ hết hạn trong thời gian thực. Phép thử cùng quote nhưng hai key khác nhau kiểm chứng hàng rào nghiệp vụ; phép thử cùng key kiểm chứng idempotency. Hai nhóm không thay thế nhau.
+Create contention using barriers or transaction coordination rather than merely adding `sleep` and waiting for real-time expiration. Testing the same quote with two different keys verifies the business guardrail; testing the same key verifies idempotency. The two groups do not replace each other.
 
-## 15. Nhật ký và rà soát thiết kế
+## 15. Logging and design review
 
-Một quyết định giá cần giải thích được:
+A pricing decision must be explainable:
 
 ```text
 actor/workload + tenant
@@ -504,17 +504,17 @@ actor/workload + tenant
   -> idempotency result
 ```
 
-Lưu lý do từ chối như `PRICE_NOT_YET_EFFECTIVE`, `PRICE_PERIOD_ENDED`, `NO_APPLICABLE_PRICE`, `AMBIGUOUS_PRICE`, `QUOTE_EXPIRED`, `QUOTE_CONTENT_CHANGED`, `QUOTE_REVOKED` hoặc `PRICE_SCOPE_NOT_ALLOWED`. Phản hồi ngoài API cần tránh lộ giá hợp đồng hoặc dữ liệu tenant khác; audit nội bộ giữ chi tiết theo quyền truy cập.
+Log rejection reasons such as `PRICE_NOT_YET_EFFECTIVE`, `PRICE_PERIOD_ENDED`, `NO_APPLICABLE_PRICE`, `AMBIGUOUS_PRICE`, `QUOTE_EXPIRED`, `QUOTE_CONTENT_CHANGED`, `QUOTE_REVOKED`, or `PRICE_SCOPE_NOT_ALLOWED`. External API responses must avoid leaking contract prices or other tenants' data; internal audits retain details per access permissions.
 
-Quan sát nhiều request sát hạn, nhiều lần gia hạn, lượng quote chưa dùng bất thường, nhiều giao dịch cố lùi thời gian và độ trễ giữa received_at với accepted_at. Đây là tín hiệu để phân tích cùng chính sách, không phải bằng chứng độc lập rằng người dùng gian lận.
+Watch for many requests near deadlines, frequent extensions, unusual volumes of unused quotes, repeated attempts to backdate time, and latency between `received_at` and `accepted_at`. These are signals to analyze alongside policy, not standalone proof of fraud.
 
-Khi rà soát, xác định được:
+During review, verify:
 
-1. Mốc thời gian nào dùng để chọn giá và mốc nào dùng để chấp nhận lệnh.
-2. Quy ước biên, timezone, precision và nguồn đồng hồ có thẩm quyền.
-3. Scope, quy tắc ưu tiên và cách xử lý lịch trùng hoặc thiếu giá.
-4. Quote có giữ giá sau hạn nguồn không, có được thu hồi/gia hạn không.
-5. Điểm khóa, kiểm tra cuối và chuyển trạng thái trong transaction.
-6. Kết quả của retry, callback muộn và thay đổi lịch sau khi đơn đã chấp nhận.
+1. Which timestamp is used to select prices and which is used to accept commands.
+2. Boundary conventions, timezone, precision, and authoritative clock source.
+3. Scope, precedence rules, and handling of overlapping or missing schedules.
+4. Whether quotes hold prices past source expiry and whether they can be revoked/extended.
+5. Lock placement, final checks, and state transitions inside transactions.
+6. Behavior of retries, late callbacks, and schedule changes after order acceptance.
 
-Khoảng hiệu lực của giá cần được thực thi như một quy tắc nghiệp vụ có phạm vi và điểm quyết định rõ ràng. Khi lịch giá, cam kết quote và snapshot đơn được tách đúng vai trò, việc đổi timestamp hoặc trì hoãn request không còn đủ để tự kéo dài một mức giá ngoài quyền được cấp.
+Price effective periods must be enforced as a business rule with clear scope and decision points. When price schedules, quote commitments, and order snapshots are properly separated in role, changing a timestamp or delaying a request is no longer enough to extend a price beyond granted authority.

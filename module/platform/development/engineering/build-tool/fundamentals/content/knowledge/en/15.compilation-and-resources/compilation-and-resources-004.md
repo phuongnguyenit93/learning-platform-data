@@ -1,31 +1,31 @@
-# Encoding và các lựa chọn biên dịch ảnh hưởng đến kết quả
+# Encoding and Compilation Options That Affect Build Output
 
-Một dự án Java có thể biên dịch thành công trên máy này nhưng tạo ra kết quả khác trên máy khác. Nguyên nhân không chỉ nằm ở mã nguồn: compiler có thể đọc file bằng encoding khác nhau, chọn mức Java khác nhau, dùng annotation processor khác phiên bản hoặc ghi metadata khác vào bytecode. Các tài nguyên đi kèm như YAML, properties, XML, template và file văn bản cũng có thể bị đọc hoặc xử lý bằng charset không thống nhất.
+A Java project may compile successfully on one machine yet produce different results on another. The cause does not lie solely in the source code: the compiler may read files using different encodings, select different Java levels, use different annotation processor versions, or write different metadata into bytecode. Accompanying resources such as YAML, properties, XML, templates, and text files may also be read or processed with inconsistent charsets.
 
-Để build ổn định, cần kiểm soát hai nhóm yếu tố. **Encoding** quyết định cách byte trong file được diễn giải thành ký tự và cách ký tự được ghi trở lại thành byte. **Compiler options** quyết định ngôn ngữ Java, API nền tảng, bytecode, metadata và các kiểm tra được áp dụng trong quá trình biên dịch. Những lựa chọn này nên được khai báo trong build để terminal, IDE và CI dùng cùng một quy tắc.
+For stable builds, two groups of factors must be controlled. **Encoding** determines how bytes in a file are interpreted as characters and how characters are written back as bytes. **Compiler options** determine the Java language, platform APIs, bytecode, metadata, and checks applied during compilation. These choices should be declared in the build so that terminal, IDE, and CI share the same rules.
 
-## 1. Encoding là gì?
+## 1. What Is Encoding?
 
-Máy tính lưu file dưới dạng byte. Một file văn bản cần một quy ước để ánh xạ các byte đó thành ký tự. Quy ước này gọi là **character encoding** hoặc **charset**.
+Computers store files as bytes. A text file needs a convention to map those bytes to characters. This convention is called a **character encoding** or **charset**.
 
-Ví dụ, cùng một ký tự có dấu có thể được biểu diễn bằng các chuỗi byte khác nhau tùy encoding. Nếu file được lưu bằng UTF-8 nhưng compiler đọc như Windows-1252 hoặc một charset khác, chuỗi byte có thể bị diễn giải sai. Kết quả thường là ký tự bị biến thành dấu hỏi, ký tự lạ hoặc lỗi biên dịch do một phần mã nguồn không còn hợp lệ.
+For example, the same accented character can be represented by different byte sequences depending on the encoding. If a file is saved as UTF-8 but the compiler reads it as Windows-1252 or another charset, the byte sequence may be misinterpreted. The result is often characters turning into question marks, garbled characters, or compilation errors because part of the source code is no longer valid.
 
-### 1.1. Phân biệt character set và encoding
+### 1.1. Distinguishing Character Set and Encoding
 
-- **Character set** mô tả tập ký tự và các mã số tương ứng.
-- **Encoding** mô tả cách mã hóa các ký tự đó thành byte và giải mã byte thành ký tự.
+- **Character set** describes a set of characters and their corresponding numeric codes.
+- **Encoding** describes how those characters are encoded into bytes and how bytes are decoded into characters.
 
-Trong thực tế, các tên như UTF-8, UTF-16 và Windows-1252 thường được gọi chung là encoding/charset. Khi cấu hình Java, ta thường truyền tên charset mà JVM hoặc compiler hỗ trợ.
+In practice, names such as UTF-8, UTF-16, and Windows-1252 are commonly referred to collectively as encoding/charset. When configuring Java, we usually pass a charset name supported by the JVM or compiler.
 
 ### 1.2. UTF-8
 
-UTF-8 là encoding Unicode có độ dài biến đổi: một ký tự được mã hóa bằng một đến bốn byte. UTF-8 tương thích với ASCII ở vùng ký tự ASCII, được sử dụng rộng rãi trong source code, tài liệu, API và repository hiện đại.
+UTF-8 is a variable-length Unicode encoding: a character is encoded using one to four bytes. UTF-8 is compatible with ASCII in the ASCII range and is widely used across modern source code, documentation, APIs, and repositories.
 
-Với dự án Java mới, UTF-8 thường là lựa chọn mặc định hợp lý cho source và resource văn bản. Tuy vậy, không nên dựa vào mặc định của máy hoặc JDK. Hãy khai báo rõ encoding trong build và dùng API Java nhận charset tường minh khi đọc/ghi file.
+For new Java projects, UTF-8 is usually a sensible default for sources and text resources. Even so, do not rely on machine or JDK defaults. Explicitly declare the encoding in the build and use Java APIs that accept an explicit charset when reading/writing files.
 
-### 1.3. Vì sao encoding không thống nhất gây lỗi?
+### 1.3. Why Inconsistent Encoding Causes Errors
 
-Giả sử file `Greeting.java` được lưu dưới dạng UTF-8 và chứa:
+Suppose `Greeting.java` is saved as UTF-8 and contains:
 
 ```java
 public class Greeting {
@@ -35,39 +35,39 @@ public class Greeting {
 }
 ```
 
-Nếu compiler đọc file bằng UTF-8, các ký tự tiếng Việt được giải mã đúng. Nếu compiler đọc cùng byte bằng một encoding khác, phần literal có thể bị sai. Mã nguồn ASCII thuần có thể vẫn biên dịch bình thường, nên lỗi đôi khi chỉ xuất hiện sau khi thêm comment, string literal hoặc identifier có ký tự ngoài ASCII.
+If the compiler reads the file using UTF-8, Vietnamese characters are decoded properly. If the compiler reads the same bytes using a different encoding, the literal may be corrupted. Pure ASCII source code may still compile normally, so the error sometimes appears only after adding comments, string literals, or identifiers with non-ASCII characters.
 
-Encoding sai cũng có thể không gây lỗi compile. Compiler có thể đọc ra các ký tự sai nhưng vẫn hợp lệ về cú pháp, khiến chuỗi được ghi vào class file đã sai ngay từ đầu. Vì thế, “build xanh” không đủ chứng minh nội dung văn bản đã được xử lý đúng.
+Incorrect encoding might also fail to cause a compile error. The compiler may decode the wrong characters yet still find them syntactically valid, causing corrupted strings to be written into the class file from the start. Therefore, a "green build" is not sufficient proof that text content was processed accurately.
 
-## 2. Encoding của source code, resource và dữ liệu runtime là ba việc riêng
+## 2. Encoding of Source Code, Resources, and Runtime Data Are Three Separate Concerns
 
-Một dự án Java có nhiều điểm đọc/ghi văn bản. Cần xác định encoding ở từng điểm thay vì giả định một thiết lập duy nhất tự động áp dụng cho tất cả.
+A Java project has multiple text read/write points. Encoding must be specified at each point rather than assuming a single setting automatically applies everywhere.
 
-| Thành phần | Ví dụ | Encoding cần quan tâm |
+| Component | Example | Encoding to care about |
 |---|---|---|
-| Java source | `src/main/java/*.java` | Charset compiler dùng để đọc file source |
-| Generated source | Java file do generator/annotation processor tạo | Encoding khi generator ghi file và compiler đọc file |
-| Resource | YAML, XML, JSON, template, SQL, `.properties` | Encoding của bước copy/filter và cách ứng dụng đọc resource |
-| File cấu hình bên ngoài | `config/application.yml` | Charset được API hoặc framework dùng khi đọc file |
-| Standard input/output | Terminal log, console | Encoding của tiến trình, terminal và hệ điều hành |
-| HTTP/message payload | JSON, XML, CSV | Charset trong protocol/header và cách client/server decode |
-| Database | Text column | Encoding của database, connection và driver |
+| Java source | `src/main/java/*.java` | Charset the compiler uses to read source files |
+| Generated source | Java files created by generators/annotation processors | Encoding when the generator writes files and the compiler reads them |
+| Resources | YAML, XML, JSON, templates, SQL, `.properties` | Encoding of the copy/filter step and how the application reads resources |
+| External config files | `config/application.yml` | Charset used by the API or framework when reading the file |
+| Standard input/output | Terminal logs, console | Encoding of the process, terminal, and operating system |
+| HTTP/message payload | JSON, XML, CSV | Charset in protocol/headers and how client/server decode it |
+| Database | Text column | Encoding of the database, connection, and driver |
 
-Ví dụ, cấu hình `javac -encoding UTF-8` chỉ nói cho compiler cách đọc Java source. Nó không tự chuyển một file `application.yml` sang UTF-8, không thay đổi encoding của database và không quyết định cách một ứng dụng khác đọc file cấu hình ở runtime.
+For example, configuring `javac -encoding UTF-8` only tells the compiler how to read Java source files. It does not convert an `application.yml` file to UTF-8, does not change database encoding, and does not dictate how another application reads a config file at runtime.
 
-## 3. Encoding khi biên dịch Java source
+## 3. Encoding When Compiling Java Source
 
-Java compiler `javac` có tùy chọn `-encoding` để chỉ định charset dùng khi đọc file nguồn.
+The Java compiler `javac` provides the `-encoding` option to specify the charset used when reading source files.
 
 ```bash
 javac -encoding UTF-8 Greeting.java
 ```
 
-Nếu không chỉ định `-encoding`, compiler dùng charset mặc định của môi trường theo hành vi của JDK. Từ JDK 18, JEP 400 chuẩn hóa default charset của Java thành UTF-8 trên hầu hết môi trường, trừ khi có cấu hình tương thích đặc biệt. Dự án vẫn nên khai báo encoding tường minh để thể hiện ý định và tránh phụ thuộc vào JDK hoặc thiết lập cũ.
+If `-encoding` is not specified, the compiler uses the environment's default charset according to JDK behavior. Starting from JDK 18, JEP 400 standardizes Java's default charset to UTF-8 on most environments, unless special compatibility configurations are applied. Projects should still declare encoding explicitly to state intent and avoid depending on JDKs or legacy settings.
 
-### 3.1. Encoding trong Gradle
+### 3.1. Encoding in Gradle
 
-Với Gradle Java plugin, cấu hình `options.encoding` cho các task `JavaCompile`:
+With the Gradle Java plugin, configure `options.encoding` for `JavaCompile` tasks:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -75,7 +75,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Nếu dùng Kotlin DSL:
+If using Kotlin DSL:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -83,13 +83,13 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Thiết lập này áp dụng cho các task biên dịch Java phù hợp với cấu hình. Trong build nhiều module, có thể đặt cấu hình trong convention plugin hoặc build logic dùng chung để tránh mỗi module tự khai báo khác nhau.
+This setting applies to Java compilation tasks matching the configuration. In multi-module builds, this can be placed in a convention plugin or shared build logic so each module does not declare it differently.
 
-### 3.2. Encoding trong Maven
+### 3.2. Encoding in Maven
 
-Maven thường dùng property `project.build.sourceEncoding` làm encoding chuẩn của project. Maven Compiler Plugin có tham số `encoding`; khi không cấu hình riêng, các phiên bản plugin phổ biến sử dụng property này làm giá trị mặc định.
+Maven commonly uses the `project.build.sourceEncoding` property as the project's standard encoding. The Maven Compiler Plugin has an `encoding` parameter; when not configured separately, common plugin versions use this property as the default value.
 
-Ví dụ:
+For example:
 
 ```xml
 <properties>
@@ -97,7 +97,7 @@ Ví dụ:
 </properties>
 ```
 
-Có thể cấu hình rõ trong Maven Compiler Plugin:
+It can be explicitly configured in the Maven Compiler Plugin:
 
 ```xml
 <build>
@@ -114,19 +114,19 @@ Có thể cấu hình rõ trong Maven Compiler Plugin:
 </build>
 ```
 
-Version plugin ở ví dụ là minh họa; dự án nên dùng phiên bản đã được kiểm thử và quản lý tập trung. Việc pin plugin version cũng quan trọng vì hành vi và tùy chọn có thể khác giữa các phiên bản.
+The plugin version in the example is illustrative; projects should use a tested and centrally managed version. Pinning plugin versions is also important because behavior and options can vary across versions.
 
-### 3.3. Kiểm tra encoding thực tế
+### 3.3. Checking Actual Encoding
 
-Khi nghi ngờ compiler đang đọc source sai, hãy kiểm tra:
+When suspecting the compiler is reading sources incorrectly, check:
 
-- Encoding mà editor dùng để mở và lưu file.
-- Encoding khai báo trong Gradle/Maven build.
-- Phiên bản JDK và charset mặc định của tiến trình.
-- File có BOM hoặc byte không hợp lệ hay không.
-- Generated source có được ghi cùng encoding với compiler không.
+- The encoding used by the editor to open and save the file.
+- The encoding declared in the Gradle/Maven build.
+- The JDK version and process default charset.
+- Whether the file has a BOM or invalid bytes.
+- Whether generated sources are written in the same encoding used by the compiler.
 
-Trong Java, có thể in charset mặc định để chẩn đoán:
+In Java, you can print the default charset for diagnostics:
 
 ```java
 import java.nio.charset.Charset;
@@ -138,17 +138,17 @@ public class CharsetInfo {
 }
 ```
 
-Đây là thông tin môi trường runtime. Nó không thay thế việc xem `options.encoding` hoặc compiler argument được truyền trong build.
+This is runtime environment information. It does not replace checking `options.encoding` or the compiler arguments passed during the build.
 
-## 4. Encoding của resource và quá trình filtering
+## 4. Resource Encoding and the Filtering Process
 
-Java plugin thường copy resource từ `src/main/resources` vào output của source set, sau đó đưa chúng vào JAR. Việc copy file nhị phân như ảnh, font hoặc PDF khác với việc đọc và thay thế placeholder trong file văn bản.
+The Java plugin typically copies resources from `src/main/resources` to the source set output and then includes them in the JAR. Copying binary files such as images, fonts, or PDFs differs from reading and replacing placeholders in text files.
 
 ### 4.1. Gradle `processResources`
 
-Nếu chỉ copy resource mà không biến đổi nội dung, Gradle có thể giữ nguyên byte của file. Nếu sử dụng filtering hoặc token expansion, task cần biết charset để decode văn bản trước khi thay thế rồi encode lại.
+When copying resources without transforming their content, Gradle can preserve file bytes as-is. If using filtering or token expansion, the task needs to know the charset to decode text before substitution and encode it back.
 
-Ví dụ:
+For example:
 
 ```groovy
 tasks.withType(ProcessResources).configureEach {
@@ -156,9 +156,9 @@ tasks.withType(ProcessResources).configureEach {
 }
 ```
 
-`filteringCharset` có ý nghĩa khi resource được xử lý bằng filter/expansion. Nó không phải một lệnh chuyển đổi mọi file trong thư mục resource. Nếu project dùng `expand(...)`, `filter(...)` hoặc một filter tùy chỉnh, hãy cấu hình encoding tương ứng và kiểm tra output thực tế.
+`filteringCharset` applies when resources are processed via filtering/expansion. It is not a command to convert every file in the resource directory. If the project uses `expand(...)`, `filter(...)`, or a custom filter, configure the appropriate encoding and inspect the actual output.
 
-Ví dụ một resource được lọc:
+Example of a filtered resource:
 
 ```groovy
 tasks.named('processResources') {
@@ -168,11 +168,11 @@ tasks.named('processResources') {
 }
 ```
 
-Nếu file có ký tự ngoài ASCII, hãy đảm bảo `filteringCharset` được đặt đúng. Không áp dụng text filtering lên file nhị phân như `.png`, `.jpg`, `.woff` hoặc `.pdf`; thao tác decode/encode có thể làm hỏng nội dung.
+If the file contains non-ASCII characters, make sure `filteringCharset` is set properly. Do not apply text filtering to binary files such as `.png`, `.jpg`, `.woff`, or `.pdf`; decoding/encoding can corrupt their contents.
 
 ### 4.2. Maven Resources Plugin
 
-Maven Resources Plugin xử lý việc copy resource và có thể filtering placeholder. Property `project.build.sourceEncoding` thường được dùng làm encoding của resource; có thể cấu hình rõ trong plugin:
+The Maven Resources Plugin handles copying resources and can filter placeholders. The `project.build.sourceEncoding` property is typically used as the resource encoding; it can also be configured explicitly in the plugin:
 
 ```xml
 <properties>
@@ -198,11 +198,11 @@ Maven Resources Plugin xử lý việc copy resource và có thể filtering pla
 </build>
 ```
 
-Danh sách extension cần điều chỉnh theo tài nguyên thực tế. Những file nhị phân nên được loại khỏi filtering. Nếu không cần thay placeholder trong resource, có thể tắt filtering để giữ nguyên byte.
+The extension list should be adjusted according to actual resources. Binary files should be excluded from filtering. If placeholder substitution in resources is not needed, disable filtering to preserve bytes unchanged.
 
-### 4.3. `.properties` và quy tắc Unicode
+### 4.3. `.properties` and Unicode Rules
 
-File Java properties có lịch sử encoding đặc biệt. API `Properties.load(InputStream)` diễn giải byte theo ISO-8859-1 và dùng escape Unicode cho các ký tự ngoài phạm vi đó. Trong khi đó, `Properties.load(Reader)` dùng ký tự mà Reader đã giải mã, vì vậy ứng dụng có thể chủ động đọc UTF-8:
+Java properties files have a special encoding history. The `Properties.load(InputStream)` API interprets bytes as ISO-8859-1 and uses Unicode escapes for characters outside that range. In contrast, `Properties.load(Reader)` uses characters decoded by the Reader, so an application can actively read UTF-8:
 
 ```java
 import java.io.Reader;
@@ -223,13 +223,13 @@ public class ReadProperties {
 }
 ```
 
-Không nên giả định mọi thư viện hoặc framework đều dùng cùng cách đọc properties. Kiểm tra API cụ thể và phiên bản framework. Với file properties truyền thống cần tương thích với `load(InputStream)`, có thể dùng escape Unicode theo quy tắc của Java properties.
+Do not assume all libraries or frameworks read properties the same way. Check the specific API and framework version. For traditional properties files that must remain compatible with `load(InputStream)`, Unicode escapes can be used according to Java properties rules.
 
-## 5. Encoding khi đọc và ghi file ở runtime
+## 5. Encoding When Reading and Writing Files at Runtime
 
-Ngay cả khi source và resource được biên dịch đúng, ứng dụng vẫn có thể đọc sai file bên ngoài nếu dùng API phụ thuộc charset mặc định.
+Even when sources and resources are compiled properly, an application can still misread external files if it uses APIs relying on the default charset.
 
-Nên chỉ định charset tường minh với Java NIO:
+Specify the charset explicitly with Java NIO:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -243,28 +243,28 @@ Path output = Path.of("build", "customers-copy.txt");
 Files.writeString(output, content, StandardCharsets.UTF_8);
 ```
 
-Khi dùng `InputStreamReader` hoặc `OutputStreamWriter`, truyền charset rõ ràng:
+When using `InputStreamReader` or `OutputStreamWriter`, pass the charset explicitly:
 
 ```java
 try (var reader = new java.io.InputStreamReader(
         Files.newInputStream(input), StandardCharsets.UTF_8)) {
-    // Đọc văn bản đã giải mã.
+    // Read decoded text.
 }
 ```
 
-Điều này giúp kết quả nhất quán giữa các hệ điều hành và cấu hình locale. Nếu dữ liệu đến từ HTTP, CSV hoặc hệ thống bên ngoài, cần tuân theo charset được quy định bởi format/protocol thay vì mặc định ép mọi dữ liệu thành UTF-8.
+This keeps results consistent across operating systems and locale configurations. If data comes from HTTP, CSV, or an external system, follow the charset defined by the format/protocol rather than forcing all data to UTF-8 by default.
 
-### 5.1. Default charset và JDK
+### 5.1. Default Charset and the JDK
 
-Từ JDK 18, default charset của Java được chuẩn hóa thành UTF-8 theo JEP 400 trong hầu hết trường hợp. Điều này giảm khác biệt giữa các hệ điều hành so với các JDK cũ, nhưng không làm cho mọi API tự động biết encoding của file bên ngoài.
+Since JDK 18, Java's default charset has been standardized to UTF-8 under JEP 400 in most cases. This reduces differences across operating systems compared to older JDKs, but it does not make every API automatically know the encoding of external files.
 
-Một số API có overload nhận charset, một số API cũ dùng default charset hoặc có quy tắc riêng. Hãy ưu tiên overload nhận `Charset`/`CharsetDecoder`/`CharsetEncoder` khi làm việc với file hoặc stream văn bản. Đối với API không hỗ trợ charset, cần hiểu chính xác contract của nó.
+Some APIs have overloads accepting a charset, while some older APIs use the default charset or follow their own rules. Prefer overloads taking `Charset`/`CharsetDecoder`/`CharsetEncoder` when working with text files or streams. For APIs without charset support, understand their exact contract.
 
-### 5.2. Unicode normalization
+### 5.2. Unicode Normalization
 
-Unicode cho phép một số ký tự hiển thị giống nhau được biểu diễn bằng các chuỗi code point khác nhau. Ví dụ, một ký tự có dấu có thể được mã hóa thành một code point dựng sẵn hoặc một chữ cái cộng dấu kết hợp. Hai chuỗi có thể trông giống nhau nhưng không bằng nhau khi so sánh trực tiếp.
+Unicode allows certain visually identical characters to be represented by different code point sequences. For example, an accented character can be encoded as a precomposed code point or a base letter plus a combining mark. Two strings may look identical yet compare unequal directly.
 
-Nếu dữ liệu cần so sánh/đối chiếu ổn định, có thể chuẩn hóa bằng `java.text.Normalizer` theo quy tắc nghiệp vụ:
+If data requires consistent comparison/matching, you can normalize with `java.text.Normalizer` according to business rules:
 
 ```java
 import java.text.Normalizer;
@@ -272,45 +272,45 @@ import java.text.Normalizer;
 String normalized = Normalizer.normalize(input, Normalizer.Form.NFC);
 ```
 
-Không nên tự ý normalize mọi dữ liệu mà không hiểu yêu cầu. Việc này có thể ảnh hưởng identifier, chữ ký số, checksum hoặc dữ liệu cần giữ nguyên byte. Encoding chuyển byte thành ký tự; normalization thay đổi dạng biểu diễn Unicode ở mức ký tự. Đây là hai thao tác khác nhau.
+Do not blindly normalize all data without understanding the requirements. Doing so can affect identifiers, digital signatures, checksums, or data whose exact bytes must be preserved. Encoding converts bytes to characters; normalization changes Unicode representation at the character level. These are two distinct operations.
 
-## 6. Các lựa chọn biên dịch cơ bản: `source`, `target` và `release`
+## 6. Basic Compiler Options: `source`, `target`, and `release`
 
-Compiler options có thể thay đổi ngôn ngữ được chấp nhận, bytecode được tạo và API Java mà mã nguồn có thể sử dụng.
+Compiler options can alter the accepted language, generated bytecode, and Java APIs that source code can use.
 
 ### 6.1. `-source`
 
-`-source` chỉ định phiên bản cú pháp/ngôn ngữ Java mà compiler chấp nhận. Ví dụ, nếu đặt source level thấp hơn, compiler có thể từ chối cú pháp mới được thêm vào các phiên bản Java sau.
+`-source` specifies the Java syntax/language version accepted by the compiler. For example, setting a lower source level causes the compiler to reject new syntax added in later Java versions.
 
 ### 6.2. `-target`
 
-`-target` chỉ định mức phiên bản class file/bytecode mà compiler tạo. Tuy nhiên, chỉ đặt `-source` và `-target` không tự giới hạn đầy đủ Java API mà source có thể gọi. Một mã nguồn có thể dùng API chỉ tồn tại ở JDK mới nhưng vẫn được biên dịch với target thấp hơn, dẫn đến lỗi `NoSuchMethodError` hoặc `ClassNotFoundException` khi chạy trên runtime cũ.
+`-target` specifies the class file/bytecode version level generated by the compiler. However, setting only `-source` and `-target` does not fully restrict the Java APIs that source code can call. Source code might call an API existing only in a newer JDK while still compiling with a lower target, leading to `NoSuchMethodError` or `ClassNotFoundException` on an older runtime.
 
 ### 6.3. `--release`
 
-Từ JDK 9, `javac --release N` là cách được khuyến nghị để biên dịch hướng đến một Java release cụ thể. Nó kết hợp:
+Since JDK 9, `javac --release N` is the recommended way to compile targeting a specific Java release. It combines:
 
-- Mức ngôn ngữ Java được chấp nhận.
-- Mức bytecode/class file được tạo.
-- Tập API Java SE được phép sử dụng cho release mục tiêu.
+- The accepted Java language level.
+- The generated bytecode/class file level.
+- The allowed Java SE API set for the target release.
 
-Ví dụ:
+For example:
 
 ```bash
 javac --release 17 -encoding UTF-8 Greeting.java
 ```
 
-Nếu build dùng JDK 21 nhưng đặt `--release 17`, compiler kiểm tra source theo Java 17 và API Java 17, đồng thời tạo class file tương thích với release đó. Đây là cách phù hợp khi muốn dùng JDK mới để build nhưng cần sản phẩm chạy trên Java 17.
+If a build uses JDK 21 but sets `--release 17`, the compiler checks sources against Java 17 and Java 17 APIs while generating class files compatible with that release. This is the right approach when using a newer JDK to build while needing the product to run on Java 17.
 
-`--release` không thể dùng để biên dịch nhắm tới release cao hơn JDK compiler đang chạy. Ví dụ, JDK 17 không thể dùng `--release 21`.
+`--release` cannot be used to compile targeting a release higher than the running JDK compiler. For example, JDK 17 cannot use `--release 21`.
 
-### 6.4. Khi nào còn dùng `source` và `target`?
+### 6.4. When Are `source` and `target` Still Used?
 
-Các dự án cũ hoặc toolchain cũ có thể vẫn dùng `sourceCompatibility`/`targetCompatibility` của Gradle hoặc `maven.compiler.source`/`maven.compiler.target` của Maven. Nếu JDK/compiler hỗ trợ, nên ưu tiên cấu hình release để kiểm soát API nền tảng. Khi phải hỗ trợ JDK cũ không có `--release`, cần có cách kiểm tra API tương thích riêng và tài liệu hóa giới hạn.
+Legacy projects or older toolchains may still use Gradle's `sourceCompatibility`/`targetCompatibility` or Maven's `maven.compiler.source`/`maven.compiler.target`. If the JDK/compiler supports it, prefer configuring release to control platform APIs. When older JDKs without `--release` must be supported, establish a separate way to verify API compatibility and document the limitation.
 
-## 7. Cấu hình release trong Gradle
+## 7. Configuring Release in Gradle
 
-Gradle Java plugin cho phép cấu hình Java toolchain và release level. Ví dụ Groovy DSL:
+The Gradle Java plugin allows configuring the Java toolchain and release level. Groovy DSL example:
 
 ```groovy
 java {
@@ -325,9 +325,9 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Trong ví dụ, Gradle dùng compiler toolchain Java 21 nhưng tạo output hướng tới Java 17. JDK 21 cần có sẵn hoặc được provision theo chính sách toolchain của dự án.
+In the example, Gradle uses a Java 21 compiler toolchain while producing output targeting Java 17. JDK 21 must be available or provisioned according to the project's toolchain policy.
 
-Nếu mục tiêu của dự án là chạy trên Java 21, đặt toolchain và release tương ứng. Không sao chép version từ ví dụ mà không xét runtime baseline thực tế.
+If the project targets Java 21 at runtime, set the toolchain and release accordingly. Do not copy versions from examples without considering the actual runtime baseline.
 
 Kotlin DSL:
 
@@ -344,9 +344,9 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-### 7.1. Source/target compatibility trong Gradle
+### 7.1. Source/Target Compatibility in Gradle
 
-Gradle cũng có các thuộc tính:
+Gradle also provides these properties:
 
 ```groovy
 java {
@@ -355,15 +355,15 @@ java {
 }
 ```
 
-Các thuộc tính này biểu diễn source/target compatibility cho Java compilation. Với JDK hiện đại, `options.release` thường là cách rõ hơn để giới hạn cả API nền tảng. Tránh đặt release và source/target theo các giá trị mâu thuẫn.
+These properties express source/target compatibility for Java compilation. With modern JDKs, `options.release` is generally a clearer way to restrict platform APIs as well. Avoid setting release and source/target to conflicting values.
 
-### 7.2. Dùng cùng toolchain cho compile và test
+### 7.2. Using the Same Toolchain for Compile and Test
 
-Java Toolchains giúp Gradle chọn JDK phù hợp cho các task Java được hỗ trợ, bao gồm compile và test launcher theo cấu hình. Cần phân biệt JVM chạy Gradle daemon với toolchain được chọn cho từng task. Nếu build script hoặc plugin dùng một compiler/launcher tùy chỉnh, hãy xác nhận cấu hình đó cũng tuân theo baseline dự án.
+Java Toolchains help Gradle pick the right JDK for supported Java tasks, including compile and test launchers as configured. Distinguish the JVM running the Gradle daemon from the toolchain selected for individual tasks. If a build script or plugin uses a custom compiler/launcher, confirm that configuration also conforms to the project baseline.
 
-## 8. Cấu hình release trong Maven
+## 8. Configuring Release in Maven
 
-Với Maven Compiler Plugin hiện đại, có thể khai báo `maven.compiler.release`:
+With modern Maven Compiler Plugin versions, you can declare `maven.compiler.release`:
 
 ```xml
 <properties>
@@ -372,7 +372,7 @@ Với Maven Compiler Plugin hiện đại, có thể khai báo `maven.compiler.r
 </properties>
 ```
 
-Hoặc cấu hình rõ trong plugin:
+Or configure it explicitly in the plugin:
 
 ```xml
 <build>
@@ -390,25 +390,25 @@ Hoặc cấu hình rõ trong plugin:
 </build>
 ```
 
-Maven Compiler Plugin cần chạy bằng JDK hỗ trợ release mục tiêu. Nếu dự án cần dùng JDK khác với JDK đang chạy Maven, có thể cấu hình Maven Toolchains để chọn compiler toolchain phù hợp.
+The Maven Compiler Plugin must run on a JDK that supports the target release. If the project needs a JDK different from the one running Maven, Maven Toolchains can be configured to choose an appropriate compiler toolchain.
 
-### 8.1. Vì sao cần pin plugin version?
+### 8.1. Why Pin Plugin Versions?
 
-Nếu không pin plugin version, Maven có thể chọn phiên bản plugin theo cơ chế mặc định hoặc super POM/metadata, khiến kết quả khác giữa môi trường hoặc thay đổi khi plugin resolution thay đổi. Khai báo plugin version rõ ràng giúp nhóm kiểm soát hành vi compiler, tham số được hỗ trợ và cách tích hợp với JDK.
+Without pinning plugin versions, Maven may choose plugin versions via defaults or super POM/metadata, causing results to differ across environments or change when plugin resolution changes. Declaring explicit plugin versions helps teams control compiler behavior, supported parameters, and JDK integration.
 
-### 8.2. Không trộn release với source/target tùy tiện
+### 8.2. Do Not Arbitrarily Mix release with source/target
 
-Nếu đã dùng `<release>17</release>`, không cần đặt source/target thành các mức khác nhau. Cấu hình mâu thuẫn có thể khiến plugin báo lỗi hoặc tạo kết quả không đúng ý định. Hãy chọn một baseline và dùng nó nhất quán cho mọi module.
+If `<release>17</release>` is already used, there is no need to set source/target to different levels. Conflicting settings can cause plugin errors or unintended output. Choose one baseline and apply it consistently across all modules.
 
-## 9. Các compiler options ảnh hưởng đến bytecode hoặc hành vi build
+## 9. Compiler Options Affecting Bytecode or Build Behavior
 
-Ngoài encoding và release, một số tùy chọn có thể làm thay đổi nội dung class file, khả năng reflection, debug hoặc việc build có thành công hay không.
+Beyond encoding and release, several options can change class file contents, reflection capabilities, debugging, or whether a build succeeds.
 
 ### 9.1. `-parameters`
 
-Mặc định, tên tham số method không nhất thiết được lưu trong class file theo dạng reflection có thể đọc. Tùy chọn `-parameters` yêu cầu compiler lưu metadata tên tham số.
+By default, method parameter names are not necessarily stored in class files in a form readable by reflection. The `-parameters` option instructs the compiler to store parameter name metadata.
 
-Ví dụ:
+For example:
 
 ```java
 public class UserService {
@@ -417,7 +417,7 @@ public class UserService {
 }
 ```
 
-Khi biên dịch có `-parameters`, reflection có thể đọc tên `email` và `age` qua `Parameter.getName()` (và `isNamePresent()` trả về true). Một số framework dùng metadata này để ánh xạ tham số controller, dependency injection hoặc binding.
+When compiled with `-parameters`, reflection can read the names `email` and `age` via `Parameter.getName()` (and `isNamePresent()` returns true). Some frameworks use this metadata for controller parameter mapping, dependency injection, or binding.
 
 Gradle:
 
@@ -435,11 +435,11 @@ Maven:
 </configuration>
 ```
 
-Thêm tùy chọn này có thể làm metadata trong class file khác đi. Nếu framework phụ thuộc tên tham số, hãy cấu hình nhất quán cho các module tạo class được framework đọc.
+Adding this option changes metadata inside class files. If frameworks rely on parameter names, configure it consistently across modules producing classes read by those frameworks.
 
-### 9.2. Debug information: `-g`
+### 9.2. Debug Information: `-g`
 
-Debug information giúp debugger liên hệ bytecode với source code, dòng lệnh và biến cục bộ. `javac -g` yêu cầu tạo debug information; `-g:none` loại bỏ thông tin debug. Mức mặc định của compiler thường tạo một số debug metadata, nhưng build có thể thay đổi tùy chọn này.
+Debug information helps debuggers associate bytecode with source code, line numbers, and local variables. `javac -g` requests full debug information generation; `-g:none` strips debug information. Compiler defaults typically generate some debug metadata, though builds can alter this option.
 
 Gradle:
 
@@ -449,11 +449,11 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Maven Compiler Plugin có cấu hình `<debug>true</debug>`. Việc bật/tắt debug information có thể thay đổi kích thước và nội dung class file, đồng thời ảnh hưởng khả năng debug production. Nó không thay đổi logic Java thông thường, nhưng là một phần của artifact được tạo.
+Maven Compiler Plugin provides `<debug>true</debug>`. Enabling or disabling debug information alters class file size and contents and affects production debuggability. It does not alter normal Java logic, but it is part of the generated artifact.
 
-### 9.3. `-Xlint` và `-Werror`
+### 9.3. `-Xlint` and `-Werror`
 
-`-Xlint` bật các nhóm cảnh báo compiler chi tiết hơn, ví dụ deprecation, unchecked operations hoặc raw types. `-Werror` yêu cầu compiler coi warning là lỗi và làm build thất bại khi có cảnh báo thuộc phạm vi được bật.
+`-Xlint` enables more detailed compiler warning categories, such as deprecation, unchecked operations, or raw types. `-Werror` instructs the compiler to treat warnings as errors and fail the build when warnings within enabled scopes occur.
 
 Gradle:
 
@@ -463,7 +463,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Nếu muốn coi warning là lỗi:
+To treat warnings as errors:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -483,15 +483,15 @@ Maven:
 </configuration>
 ```
 
-`-Xlint` chủ yếu ảnh hưởng diagnostics. `-Werror` ảnh hưởng điều kiện thành công của build. Khi bật trên codebase lớn, nên xử lý warning theo lộ trình hoặc giới hạn nhóm warning để tránh biến mọi build thành một đợt sửa lỗi không kiểm soát.
+`-Xlint` mainly affects diagnostics. `-Werror` affects the build's success criteria. When enabling it on a large codebase, address warnings in phases or limit warning categories to avoid turning every build into an uncontrolled wave of fixes.
 
-### 9.4. Annotation processing
+### 9.4. Annotation Processing
 
-Annotation processor có thể sinh source code hoặc resource trong lúc compile. Ví dụ, processor có thể đọc annotation rồi tạo mapper, metamodel hoặc class hỗ trợ.
+Annotation processors can generate source code or resources during compilation. For example, a processor can read annotations and generate mappers, metamodels, or helper classes.
 
-Compiler options và processor path ảnh hưởng kết quả sinh mã. Nếu local và CI dùng processor khác version, source được sinh ra có thể khác dù source code ban đầu giống nhau.
+Compiler options and the processor path affect code generation output. If local and CI environments use different processor versions, generated sources may differ even with identical initial source code.
 
-Với Gradle, processor nên được khai báo trong configuration `annotationProcessor`:
+With Gradle, processors should be declared in the `annotationProcessor` configuration:
 
 ```groovy
 dependencies {
@@ -500,63 +500,63 @@ dependencies {
 }
 ```
 
-Với Maven, cấu hình processor trong Maven Compiler Plugin, thường qua `annotationProcessorPaths` khi cần kiểm soát rõ processor path. Không nên để processor vô tình được tìm thấy từ classpath runtime hoặc một thư viện cục bộ không được khai báo.
+With Maven, configure processors in the Maven Compiler Plugin, typically via `annotationProcessorPaths` when explicit processor path control is needed. Do not let processors be discovered accidentally from the runtime classpath or an undeclared local library.
 
-Tùy chọn `-proc:none` tắt annotation processing. Nếu dự án cần processor để tạo source, bật tùy chọn này có thể làm thiếu class được sinh hoặc khiến compile thất bại. Chỉ dùng khi biết rõ module/task không cần annotation processing.
+The `-proc:none` option disables annotation processing. If the project relies on processors to generate sources, enabling this option can cause generated classes to be missing or compilation to fail. Use it only when certain a module/task does not need annotation processing.
 
-### 9.5. Preview features
+### 9.5. Preview Features
 
-Một số phiên bản Java cung cấp preview language/runtime features. Để sử dụng, compiler và JVM thường cần được chạy với tùy chọn preview tương ứng, ví dụ `--enable-preview`, gắn với release/JDK cụ thể.
+Some Java versions offer preview language/runtime features. To use them, the compiler and JVM typically need to be run with corresponding preview flags, such as `--enable-preview`, tied to a specific release/JDK.
 
-Gradle cần cấu hình compiler args cho `JavaCompile` và JVM args cho test/application tương ứng. Maven cần truyền compiler args và cấu hình JVM chạy test. Preview feature không phải target Java ổn định để chạy trên bất kỳ JDK mới hơn nào; artifact phụ thuộc vào runtime có hỗ trợ preview của đúng release đó.
+Gradle requires configuring compiler args for `JavaCompile` and JVM args for the corresponding test/application tasks. Maven requires passing compiler args and configuring the JVM running tests. Preview features are not a stable Java target capable of running on arbitrary newer JDKs; the artifact depends on a runtime supporting the preview of that exact release.
 
-### 9.6. Annotation, parameter metadata và debug có thể thay đổi artifact
+### 9.6. Annotations, Parameter Metadata, and Debug Info Can Change Artifacts
 
-Hai lần compile cùng source có thể tạo class file khác nhau nếu một lần bật `-parameters`, lần kia tắt; nếu debug info khác; hoặc processor tạo metadata/source khác. Vì vậy, khi cần reproducible build hoặc so sánh checksum artifact, cần kiểm soát toàn bộ compiler options và phiên bản processor/plugin.
+Two compilations of the same source can produce different class files if one enables `-parameters` and the other disables it; if debug info differs; or if processors generate different metadata/sources. Therefore, when reproducible builds or artifact checksum comparisons are needed, control all compiler options and processor/plugin versions.
 
-## 10. Compiler toolchain, JDK và compiler implementation
+## 10. Compiler Toolchain, JDK, and Compiler Implementation
 
-Kết quả compile phụ thuộc compiler thực tế được gọi. Dự án có thể dùng `javac` đi cùng JDK, hoặc một compiler implementation khác như Eclipse Compiler for Java (ECJ) thông qua plugin/cấu hình phù hợp.
+Compilation output depends on the actual compiler invoked. A project may use `javac` bundled with the JDK, or another compiler implementation such as Eclipse Compiler for Java (ECJ) via appropriate plugins/configuration.
 
-Những yếu tố cần kiểm soát:
+Factors to control:
 
-- Phiên bản JDK chạy Gradle/Maven.
-- JDK toolchain dùng cho JavaCompile.
-- Compiler implementation và version.
-- Plugin build và phiên bản plugin.
-- Annotation processor và version.
-- Compiler options truyền trực tiếp hoặc được plugin thêm vào.
+- JDK version running Gradle/Maven.
+- JDK toolchain used for `JavaCompile`.
+- Compiler implementation and version.
+- Build plugins and plugin versions.
+- Annotation processors and versions.
+- Compiler options passed directly or added by plugins.
 
-Gradle Java Toolchains giúp chọn JDK theo version/vendor/implementation khi cần. Maven Toolchains cho phép Maven plugin dùng toolchain được khai báo thay vì mặc định lấy JDK đang chạy Maven. Nếu chỉ kiểm tra `java -version` trong terminal, bạn mới biết một phần môi trường; hãy xem toolchain và cấu hình plugin để biết compiler thực tế.
+Gradle Java Toolchains help select JDKs by version/vendor/implementation when needed. Maven Toolchains allow Maven plugins to use a declared toolchain instead of defaulting to the JDK running Maven. Checking `java -version` in the terminal only tells part of the environment story; inspect toolchain and plugin configurations to identify the actual compiler.
 
-### 10.1. `JAVA_HOME` và JDK chạy build
+### 10.1. `JAVA_HOME` and the JDK Running the Build
 
-`JAVA_HOME` thường được dùng để xác định JDK khởi chạy Gradle/Maven. IDE có thể dùng một JDK riêng cho Gradle JVM hoặc Maven runner. CI runner cũng có thể chọn JDK bằng action/setup hoặc image.
+`JAVA_HOME` is typically used to locate the JDK launching Gradle/Maven. IDEs may use a separate JDK for the Gradle JVM or Maven runner. CI runners may also choose a JDK via an action/setup step or container image.
 
-Hãy phân biệt JDK chạy build với JDK toolchain dùng compile. Một build có thể chạy Gradle bằng JDK 21 nhưng dùng toolchain JDK 17 để compile. Điều này hợp lệ nếu phiên bản Gradle/plugin hỗ trợ JDK chạy build và toolchain mục tiêu có sẵn.
+Distinguish the JDK running the build from the JDK toolchain used to compile. A build can run Gradle on JDK 21 while using a JDK 17 toolchain to compile. This is valid if the Gradle/plugin version supports the build-running JDK and the target toolchain is available.
 
-### 10.2. Toolchain giúp loại bỏ phụ thuộc vào cài đặt cục bộ
+### 10.2. Toolchains Eliminate Reliance on Local Installations
 
-Khai báo toolchain trong build script là cách công bố yêu cầu JDK cho toàn nhóm. Mỗi máy không cần cài JDK ở cùng một đường dẫn; Gradle/Maven có thể tìm toolchain đã cài hoặc provision theo cấu hình/chính sách. Tuy nhiên, việc tự tải JDK phụ thuộc cấu hình resolver, mạng và quyền truy cập; không nên mặc định rằng mọi máy sẽ tự tải được.
+Declaring a toolchain in the build script documents JDK requirements for the whole team. Each machine does not need the JDK installed at the exact same path; Gradle/Maven can locate an installed toolchain or provision one according to configuration/policy. However, automatic JDK downloading depends on resolver configuration, network access, and permissions; do not assume every machine can download automatically.
 
-## 11. Compiler options trong IDE, terminal và CI
+## 11. Compiler Options in IDE, Terminal, and CI
 
-IDE có thể cung cấp compiler settings riêng, chẳng hạn language level, annotation processing, encoding, debug hoặc compiler implementation. Nếu IDE dùng compiler nội bộ để build, các tùy chọn đó có thể không giống task Gradle/Maven.
+IDEs may offer separate compiler settings such as language level, annotation processing, encoding, debug info, or compiler implementation. If the IDE uses its internal compiler to build, those options may not match Gradle/Maven tasks.
 
-Để giữ nhất quán:
+To maintain consistency:
 
-- Đặt encoding và release trong build script/POM.
-- Dùng Gradle/Maven Wrapper trong terminal và CI.
-- Cấu hình IDE import build tool và delegate build/test cho Gradle/Maven khi cần xác nhận kết quả chuẩn.
-- Nếu IDE có thiết lập language level hoặc compiler riêng, bảo đảm nó không mâu thuẫn với build configuration.
-- Kiểm tra annotation processing và generated source trong cả IDE lẫn build tool.
-- Tránh chỉ lưu compiler option quan trọng trong một Run Configuration cá nhân.
+- Set encoding and release in the build script/POM.
+- Use the Gradle/Maven Wrapper in terminals and CI.
+- Configure the IDE to import the build tool model and delegate builds/tests to Gradle/Maven when confirming authoritative results.
+- If the IDE has separate language level or compiler settings, ensure they do not conflict with the build configuration.
+- Verify annotation processing and generated sources in both IDE and build tool.
+- Avoid storing critical compiler options only in a personal Run Configuration.
 
-Một IDE có thể vẫn dùng compiler nội bộ cho phản hồi nhanh khi gõ code. Nhưng artifact được phát hành nên được tạo bởi quy trình build đã khai báo trong repository và được CI xác minh.
+An IDE may still use its internal compiler for fast feedback while typing code. However, released artifacts should be produced by the build process declared in the repository and verified by CI.
 
-## 12. Ví dụ cấu hình Gradle đầy đủ
+## 12. Complete Gradle Configuration Example
 
-Ví dụ sau minh họa một dự án dùng JDK 21 để chạy build, biên dịch theo Java 17, đọc source UTF-8, lưu parameter names và bật một số warning:
+The following example illustrates a project using JDK 21 to run the build, compiling for Java 17, reading UTF-8 sources, preserving parameter names, and enabling selected warnings:
 
 ```groovy
 plugins {
@@ -584,20 +584,20 @@ tasks.withType(ProcessResources).configureEach {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. Java toolchain chọn compiler JDK 21.
-2. `options.release = 17` giới hạn language/API/bytecode ở Java 17.
-3. `options.encoding` quy định cách compiler giải mã source file.
-4. `-parameters` lưu tên tham số trong class file.
-5. `-Xlint` bật các cảnh báo được chọn.
-6. `filteringCharset` quy định charset cho resource filtering khi task thực sự lọc nội dung.
+1. Java toolchain selects the JDK 21 compiler.
+2. `options.release = 17` restricts language/API/bytecode to Java 17.
+3. `options.encoding` specifies how the compiler decodes source files.
+4. `-parameters` stores parameter names in class files.
+5. `-Xlint` enables selected warnings.
+6. `filteringCharset` specifies the charset for resource filtering when the task actually filters content.
 
-Nếu project không filtering resource, dòng `filteringCharset` có thể không cần thiết. Nếu dùng generated source, hãy bảo đảm generator ghi UTF-8 và được nối vào `compileJava` đúng cách.
+If the project does not filter resources, the `filteringCharset` line may not be necessary. If generated sources are used, ensure the generator writes UTF-8 and is wired properly into `compileJava`.
 
-## 13. Ví dụ cấu hình Maven đầy đủ
+## 13. Complete Maven Configuration Example
 
-Ví dụ sau minh họa cấu hình Maven Compiler Plugin và Resources Plugin:
+The following example illustrates configuring Maven Compiler Plugin and Resources Plugin:
 
 ```xml
 <properties>
@@ -637,56 +637,56 @@ Ví dụ sau minh họa cấu hình Maven Compiler Plugin và Resources Plugin:
 </build>
 ```
 
-Ở đây `release` kiểm soát mức Java mục tiêu; `encoding` áp dụng cho compiler source; `parameters` yêu cầu lưu tên tham số; `debug` bật debug information; `showWarnings` hiển thị warning; `compilerArgs` truyền thêm javac options. Resources Plugin dùng cùng property encoding khi xử lý resource văn bản.
+Here `release` controls the target Java level; `encoding` applies to compiler sources; `parameters` requests storing parameter names; `debug` enables debug information; `showWarnings` displays warnings; and `compilerArgs` passes extra `javac` options. The Resources Plugin uses the same encoding property when processing text resources.
 
-Khi dùng resource filtering, cần khai báo rõ resource nào được filter và loại file nhị phân nào không được filter. Không bật filtering cho toàn bộ thư mục nếu có ảnh, font, archive hoặc file binary.
+When using resource filtering, explicitly declare which resources are filtered and which binary file types must not be filtered. Do not enable filtering for an entire directory if it contains images, fonts, archives, or binary files.
 
-## 14. Các lựa chọn khác có thể ảnh hưởng kết quả build
+## 14. Other Options That Can Affect Build Output
 
-### 14.1. Annotation processor và generated source
+### 14.1. Annotation Processors and Generated Sources
 
-Processor version thay đổi có thể sinh code khác nhau. Hãy pin version, khai báo processor path riêng và kiểm soát các option truyền vào processor. Nếu processor đọc file schema/config, khai báo chúng là input để build incremental có thể phát hiện thay đổi.
+Changing a processor version can generate different code. Pin versions, declare a separate processor path, and control options passed to processors. If a processor reads schema/config files, declare them as inputs so incremental builds can detect changes.
 
-### 14.2. Compiler arguments theo môi trường
+### 14.2. Environment-Specific Compiler Arguments
 
-Không nên để local bật một compiler argument mà CI không bật nếu argument đó ảnh hưởng source compatibility, preview features, warning policy hoặc output. Nếu một option chỉ dành cho debug, cần đặt ở cấu hình task/profile có chủ đích và ghi rõ phạm vi.
+Avoid enabling a compiler argument locally that CI does not enable if that argument affects source compatibility, preview features, warning policy, or output. If an option is only for debugging, place it in an intentional task/profile configuration and document its scope.
 
-### 14.3. Incremental compilation
+### 14.3. Incremental Compilation
 
-Gradle có thể biên dịch tăng dần bằng cách chỉ compile phần source bị ảnh hưởng. Cơ chế này dựa trên quan hệ input/output và khả năng phân tích thay đổi. Nếu task tùy chỉnh sửa source ngoài luồng hoặc generator không khai báo output/input chính xác, incremental compile có thể không phản ánh đầy đủ thay đổi.
+Gradle can compile incrementally by recompiling only affected sources. This mechanism relies on input/output relationships and change analysis. If a custom task modifies sources out-of-band or a generator fails to declare inputs/outputs accurately, incremental compilation may not reflect all changes.
 
-Khi nghi ngờ output cũ, có thể chạy `clean` để xác nhận liệu build sạch có cho kết quả khác. Tuy nhiên, `clean` không phải giải pháp lâu dài cho một task khai báo input/output sai.
+When suspecting stale output, run `clean` to check whether a clean build produces a different result. However, `clean` is not a long-term fix for a task with incorrect input/output declarations.
 
-### 14.4. File line ending và byte order mark
+### 14.4. File Line Endings and Byte Order Marks
 
-Line ending (`LF` hoặc `CRLF`) không phải encoding, nhưng có thể ảnh hưởng script, parser hoặc công cụ xử lý văn bản. BOM (Byte Order Mark) là dấu hiệu byte đầu file có thể được dùng để nhận diện encoding hoặc byte order; không phải mọi compiler/plugin đều xử lý BOM giống nhau.
+Line endings (`LF` or `CRLF`) are not encodings, yet they can affect scripts, parsers, or text-processing tools. A BOM (Byte Order Mark) is a leading byte sequence that can indicate encoding or byte order; not all compilers/plugins handle BOMs identically.
 
-Nên thống nhất line ending bằng `.gitattributes` nếu repository cần, và kiểm tra BOM khi một file văn bản không được parse như mong đợi. Đừng thay đổi byte đầu file bằng tay nếu chưa xác định format và công cụ đọc file.
+Standardize line endings with `.gitattributes` if the repository needs it, and check for BOMs when a text file is not parsed as expected. Do not manually alter leading file bytes without first determining the format and the tool reading the file.
 
-### 14.5. Compiler version và reproducible output
+### 14.5. Compiler Version and Reproducible Output
 
-Cùng source và cùng release level chưa chắc tạo class file byte-for-byte giống nhau nếu compiler version, processor, debug options hoặc metadata khác nhau. Nếu dự án cần so sánh checksum hoặc reproducible artifact, cần pin compiler/toolchain, plugin, processor và toàn bộ option có ảnh hưởng output. Một số thông tin build timestamp hoặc archive metadata cũng có thể làm gói cuối khác checksum dù bytecode tương đương.
+The same source and same release level do not necessarily produce byte-for-byte identical class files if compiler versions, processors, debug options, or metadata differ. If a project needs checksum comparisons or reproducible artifacts, pin the compiler/toolchain, plugins, processors, and all output-affecting options. Build timestamps or archive metadata can also cause final packages to differ in checksum even with equivalent bytecode.
 
-## 15. Chẩn đoán lỗi encoding và compiler option
+## 15. Diagnosing Encoding and Compiler Option Issues
 
-| Triệu chứng | Nguyên nhân có thể | Nơi cần kiểm tra |
+| Symptom | Possible cause | Where to check |
 |---|---|---|
-| Ký tự tiếng Việt thành `?` hoặc ký tự lạ | Source/resource được decode bằng charset sai | Editor encoding, `options.encoding`, Maven source encoding, resource filtering |
-| Compile báo unmappable character | Compiler không giải mã được byte theo charset đã chọn | `javac -encoding`, file encoding thực tế, generated source |
-| Local compile được nhưng CI lỗi ký tự | Encoding hoặc toolchain khác nhau | Wrapper, JDK, build config, file encoding trong Git |
-| Chạy trên JDK mới được nhưng JDK cũ lỗi API | Chỉ đặt source/target mà không giới hạn platform API | `--release`, toolchain và runtime baseline |
-| Framework không đọc được tên tham số | Class file không có parameter metadata | `-parameters`, Maven `<parameters>` |
-| Debugger không hiện local variable/line | Debug information bị tắt hoặc thiếu | `-g`, Gradle debug options, Maven `<debug>` |
-| Build fail khi bật warning policy | `-Werror` hoặc warning mới từ compiler/plugin | `-Xlint`, `-Werror`, compiler version |
-| Generated class khác giữa máy | Annotation processor hoặc option khác version | Processor path/version, compiler args, generated source |
-| Resource trong JAR sai dấu | Resource filtering/copy dùng encoding khác | Resources Plugin, `filteringCharset`, runtime loader |
-| Test chỉ lỗi trên một máy | Default charset, locale, timezone hoặc file system khác | JDK, API đọc file, environment và test data |
+| Vietnamese characters turn into `?` or garbled characters | Source/resource decoded with wrong charset | Editor encoding, `options.encoding`, Maven source encoding, resource filtering |
+| Compiler reports unmappable character | Compiler cannot decode bytes under selected charset | `javac -encoding`, actual file encoding, generated sources |
+| Compiles locally but CI has character errors | Different encoding or toolchain | Wrapper, JDK, build config, file encoding in Git |
+| Runs on new JDK but older JDK fails on API | Only source/target set without restricting platform APIs | `--release`, toolchain, and runtime baseline |
+| Framework cannot read parameter names | Class file lacks parameter metadata | `-parameters`, Maven `<parameters>` |
+| Debugger does not show local variables/lines | Debug information disabled or missing | `-g`, Gradle debug options, Maven `<debug>` |
+| Build fails when warning policy is enabled | `-Werror` or new warnings from compiler/plugins | `-Xlint`, `-Werror`, compiler version |
+| Generated classes differ across machines | Different annotation processor or option versions | Processor path/version, compiler args, generated sources |
+| Resources inside JAR have corrupted characters | Resource filtering/copy uses different encoding | Resources Plugin, `filteringCharset`, runtime loader |
+| Tests fail only on one machine | Different default charset, locale, timezone, or file system | JDK, file-reading APIs, environment, and test data |
 
-### 15.1. Kiểm tra byte và charset của file
+### 15.1. Checking File Bytes and Charset
 
-Khi editor hiển thị sai, hãy xác nhận encoding thực tế của file bằng chức năng status/encoding của editor hoặc công cụ kiểm tra byte. Không đổi encoding hàng loạt chỉ dựa trên việc ký tự đang hiển thị sai; có thể editor đang decode sai một file vốn đã đúng.
+When an editor displays text incorrectly, confirm the actual file encoding using the editor's status/encoding indicator or a byte-inspection tool. Do not batch-convert file encodings solely because characters appear garbled; the editor might simply be misdecoding an already valid file.
 
-Với Java, đọc file theo charset đã biết và in code point khi cần:
+In Java, read a file with a known charset and print code points when needed:
 
 ```java
 String text = Files.readString(path, StandardCharsets.UTF_8);
@@ -694,29 +694,29 @@ text.codePoints().forEach(codePoint ->
         System.out.printf("U+%04X%n", codePoint));
 ```
 
-Điều này giúp phân biệt ký tự Unicode thực tế trong chuỗi với cách terminal đang hiển thị nó.
+This helps distinguish the actual Unicode characters in a string from how the terminal displays them.
 
-### 15.2. Xác nhận compiler command line
+### 15.2. Verifying the Compiler Command Line
 
-Khi Gradle/Maven gọi compiler, hãy bật log đủ chi tiết hoặc kiểm tra compiler options của task để xác nhận `-encoding`, `--release`, processor path và các argument thực sự được truyền. Không chỉ nhìn file build: plugin hoặc convention plugin có thể bổ sung hoặc ghi đè tùy chọn.
+When Gradle/Maven invokes the compiler, enable sufficient logging or inspect the task's compiler options to confirm `-encoding`, `--release`, processor path, and the arguments actually passed. Do not look only at the build file: plugins or convention plugins may add or override options.
 
-Trong Gradle có thể in thông tin cấu hình task trong một task chẩn đoán hoặc xem log compile với mức chi tiết phù hợp. Với Maven, dùng `mvn -X` khi cần xem cấu hình plugin và command line; cần chú ý log debug có thể chứa đường dẫn hoặc thông tin môi trường nhạy cảm.
+In Gradle, you can print task configuration in a diagnostic task or view compile logs at an appropriate verbosity level. With Maven, use `mvn -X` when needing to inspect plugin configuration and command lines; note that debug logs may contain paths or sensitive environment details.
 
-### 15.3. So sánh artifact sau clean build
+### 15.3. Comparing Artifacts After a Clean Build
 
-Nếu nghi ngờ incremental output hoặc cache, chạy clean build trong cùng toolchain và so sánh class/resource trong JAR. Có thể dùng `jar tf` để xem nội dung archive và giải nén file resource để kiểm tra byte. Nếu cần so sánh checksum, bảo đảm cùng compiler, plugin, processor, debug settings và metadata đầu ra.
+If suspecting incremental outputs or caching, run a clean build using the same toolchain and compare classes/resources in the JAR. You can use `jar tf` to list archive contents and extract resource files to inspect bytes. If comparing checksums, ensure identical compiler, plugin, processor, debug settings, and output metadata.
 
-## 16. Nguyên tắc cấu hình cho dự án
+## 16. Project Configuration Principles
 
-- Chọn UTF-8 cho source và resource văn bản nếu format/hệ thống không yêu cầu charset khác.
-- Khai báo encoding rõ trong Gradle/Maven; không dựa vào default charset của máy.
-- Dùng API đọc/ghi file có charset tường minh.
-- Tách encoding source, encoding resource và encoding dữ liệu runtime.
-- Dùng `--release` hoặc cấu hình tương đương để kiểm soát ngôn ngữ, bytecode và API mục tiêu.
-- Pin JDK toolchain, build plugin và annotation processor version.
-- Chỉ bật compiler option khi hiểu tác động đến bytecode, metadata hoặc build outcome.
-- Cấu hình IDE để đồng bộ encoding/language level và dùng build tool của project khi xác nhận build.
-- Chạy cùng Wrapper và cùng lệnh build trên terminal, IDE và CI.
-- Kiểm tra output thực tế khi thay đổi encoding, release hoặc compiler options.
+- Choose UTF-8 for sources and text resources unless formats/systems require another charset.
+- Declare encoding explicitly in Gradle/Maven; do not rely on the machine's default charset.
+- Use file read/write APIs with an explicit charset.
+- Separate source encoding, resource encoding, and runtime data encoding.
+- Use `--release` or equivalent configuration to control target language, bytecode, and APIs.
+- Pin JDK toolchain, build plugin, and annotation processor versions.
+- Enable compiler options only when you understand their impact on bytecode, metadata, or build outcomes.
+- Configure IDEs to sync encoding/language levels and use the project's build tool to verify builds.
+- Run the same Wrapper and build commands across terminal, IDE, and CI.
+- Inspect actual outputs whenever changing encoding, release, or compiler options.
 
-Encoding và compiler options là một phần của đầu vào build. Encoding quyết định cách source/resource được giải mã và xử lý; release level quyết định ngôn ngữ, bytecode và API Java được phép sử dụng; các tùy chọn như `-parameters`, debug info, lint và annotation processing có thể thay đổi metadata, output hoặc điều kiện thành công. Khi những thiết lập này được khai báo rõ và dùng thống nhất trong mọi môi trường, dự án sẽ giảm lỗi ký tự, tránh vô tình dùng API vượt runtime baseline và tạo artifact dễ tái lập hơn.
+Encoding and compiler options are part of the build inputs. Encoding governs how sources/resources are decoded and processed; release level governs which Java language, bytecode, and APIs are permitted; options such as `-parameters`, debug info, lint, and annotation processing can alter metadata, outputs, or success conditions. When these settings are declared explicitly and applied consistently across all environments, a project reduces character corruption, avoids accidentally using APIs beyond its runtime baseline, and produces more reproducible artifacts.

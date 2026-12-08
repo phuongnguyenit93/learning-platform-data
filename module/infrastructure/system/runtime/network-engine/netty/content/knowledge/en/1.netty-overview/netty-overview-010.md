@@ -1,104 +1,104 @@
-# Chọn bộ phiên bản, Java và mô-đun thư viện tương thích
+# Choosing Compatible Netty Version, Java, and Library Modules
 
-> **Chương:** Tổng quan Netty  
-> **Phạm vi:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với EventLoop, Channel, pipeline handler, codec, TCP/UDP; làm việc với ByteBuf, reference counting, backpressure, TLS và kiểm thử EmbeddedChannel.
+> **Chapter:** Netty Overview  
+> **Scope:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients/servers with EventLoop, Channel, handler pipelines, codecs, TCP/UDP; working with ByteBuf, reference counting, backpressure, TLS, and EmbeddedChannel testing.
 
-Một ứng dụng Netty có thể biên dịch thành công nhưng lỗi ngay khi chạy vì **các JAR Netty không cùng phiên bản**, Java chạy thấp hơn Java dùng để biên dịch, hoặc thư viện native không tương ứng với hệ điều hành và kiến trúc CPU. Vì vậy, trước khi viết server, cần chọn được một **bộ tương thích** gồm phiên bản Netty, JDK, các mô-đun chính, thư viện bổ sung và môi trường triển khai.
+A Netty application can compile cleanly yet fail immediately at runtime because **Netty JARs are from mismatched versions**, the runtime Java version is older than the compiled Java version, or native libraries do not match the operating system and CPU architecture. Therefore, before writing a server, you must pick a **compatible combination** of Netty version, JDK, core modules, auxiliary libraries, and deployment environment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn dòng Netty được hỗ trợ theo vòng đời dự án, phân biệt phiên bản ổn định và phiên bản thử nghiệm.
-2. Phân biệt **Java tối thiểu mà thư viện hỗ trợ**, **JDK biên dịch** và **JRE/JDK thực sự chạy ứng dụng**.
-3. Chọn đúng các artifact như `netty-transport`, `netty-codec`, `netty-handler`, `netty-codec-http` và native transport.
-4. Dùng `netty-bom` để đồng bộ phiên bản trong Maven hoặc Gradle, phát hiện dependency bắc cầu bị lệch phiên bản.
-5. Kiểm tra khả năng hoạt động trên TCP/UDP, TLS, Linux/macOS/Windows và chuẩn bị nâng cấp từ Netty 4.1 sang 4.2.
+1. Select a Netty release line supported for your project lifecycle, distinguishing stable releases from experimental ones.
+2. Distinguish **minimum Java supported by the library**, **compilation JDK**, and **runtime JRE/JDK executing the application**.
+3. Choose the right artifacts such as `netty-transport`, `netty-codec`, `netty-handler`, `netty-codec-http`, and native transports.
+4. Use `netty-bom` to align versions in Maven or Gradle and detect version-mismatched transitive dependencies.
+5. Verify compatibility across TCP/UDP, TLS, Linux/macOS/Windows, and prepare for upgrading from Netty 4.1 to 4.2.
 
-## 2. Chọn dòng Netty trước khi chọn số phiên bản
+## 2. Choose the Netty Line Before Choosing a Version Number
 
-**Ảnh chụp tại ngày 30/11/2026:** Netty phát hành `4.2.21.Final` vào ngày 16/11/2026; nhánh 4.1 có `4.1.141.Final` cùng ngày. Netty thông báo **4.1 sẽ kết thúc hỗ trợ vào 01/07/2027**. Đây là mốc tham khảo tại thời điểm viết; khi bắt đầu dự án mới hoặc cập nhật bảo mật, hãy kiểm tra [trang thông báo phát hành](https://netty.io/news/) và [Maven Central](https://central.sonatype.com/artifact/io.netty/netty-bom/versions) để chọn bản vá mới nhất được phép triển khai.
+**Snapshot as of 30/11/2026:** Netty released `4.2.21.Final` on 16/11/2026; the 4.1 branch had `4.1.141.Final` on the same day. Netty announced **4.1 will reach End of Life on 01/07/2027**. This is a reference point at the time of writing; when starting a new project or applying security updates, check the [Netty news/release announcements](https://netty.io/news/) and [Maven Central](https://central.sonatype.com/artifact/io.netty/netty-bom/versions) to pick the latest patch permitted for deployment.
 
-| Dòng | Trạng thái và ý nghĩa | Khi nào chọn? |
+| Line | Status and Meaning | When to Choose? |
 | --- | --- | --- |
-| **4.2.x.Final** | Nhánh ổn định được dự án Netty khuyến nghị cho triển khai mới; nhận tính năng và bản vá. | **Lựa chọn mặc định** cho ứng dụng TCP/UDP mới, nếu thư viện/framework tích hợp đã tương thích. |
-| **4.1.x.Final** | Nhánh bảo trì, chủ yếu nhận bản sửa lỗi và bảo mật; ngày EOL đã công bố là **01/07/2027**. | Hệ thống hiện hữu còn ràng buộc với 4.1; cần lên kế hoạch chuyển sang 4.2. |
-| **4.0.x, 3.x** | Đã hết vòng đời hỗ trợ. | Không dùng cho dự án mới; ứng dụng cũ cần kế hoạch thay thế. |
-| **5.0 Alpha / snapshot** | Phiên bản thử nghiệm, không phải đường nâng cấp ổn định cho ứng dụng production. | Chỉ nghiên cứu hoặc thử nghiệm có chủ đích; không tự xem `5.x` là bản nên dùng vì số lớn hơn. |
+| **4.2.x.Final** | Stable branch recommended by the Netty project for new deployments; receives features and patches. | **Default choice** for new TCP/UDP applications, provided integrated libraries/frameworks are compatible. |
+| **4.1.x.Final** | Maintenance branch, primarily receiving bug and security fixes; announced EOL date is **01/07/2027**. | Existing systems still tied to 4.1; plan migration to 4.2. |
+| **4.0.x, 3.x** | End of support lifecycle. | Do not use for new projects; legacy apps need a replacement plan. |
+| **5.0 Alpha / snapshot** | Experimental versions, not a stable upgrade path for production apps. | Research or intentional experimentation only; do not assume `5.x` is preferred just because the number is higher. |
 
-`Final` là nhãn phát hành ổn định. `Alpha`, `Beta`, `RC` và `SNAPSHOT` thể hiện các mức phát triển hoặc chuẩn bị phát hành, không phải lựa chọn mặc định cho môi trường vận hành. **Không tự động lấy phiên bản cao nhất của mọi dòng rồi trộn vào cùng classpath.** Netty 4.1 và 4.2 dùng nhiều package trùng nhau nhưng không được cùng tồn tại trong một classpath của ứng dụng.
+`Final` denotes a stable release label. `Alpha`, `Beta`, `RC`, and `SNAPSHOT` indicate development or pre-release stages, not default choices for production environments. **Never automatically grab the highest version of every line and mix them on the same classpath.** Netty 4.1 and 4.2 share many package names and must not coexist on an application's classpath.
 
-### Quy trình ra quyết định ngắn
+### Short Decision Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Netty cần chạy ở đâu?"] --> B{"Framework hoặc thư viện cấp trên quản lý Netty?"}
-    B -->|Có| C["Kiểm tra ma trận hỗ trợ và BOM của framework"]
-    B -->|Không| D["Ưu tiên nhánh Netty 4.2.Final đang được hỗ trợ"]
-    C --> E["Chọn bộ Netty được tích hợp hỗ trợ"]
+    A["Where will the Netty app run?"] --> B{"Does a higher-level framework or library manage Netty?"}
+    B -->|Yes| C["Check the framework's support matrix and BOM"]
+    B -->|No| D["Prefer a supported Netty 4.2.Final branch"]
+    C --> E["Pick the Netty set supported by the integration"]
     D --> E
-    E --> F{"Java và OS/CPU đáp ứng?"}
-    F -->|Không| G["Điều chỉnh Java, OS hoặc phương án transport"]
-    F -->|Có| H["Đồng bộ BOM, chọn modules và transport"]
+    E --> F{"Do Java and OS/CPU meet requirements?"}
+    F -->|No| G["Adjust Java, OS, or transport option"]
+    F -->|Yes| H["Align BOM, select modules and transport"]
     G --> F
-    H --> I["Kiểm tra cây phụ thuộc, build và kiểm thử runtime"]
+    H --> I["Inspect dependency tree, build, and run runtime tests"]
 ~~~
 
-Ví dụ, một ứng dụng viết Netty trực tiếp trên Java 17 có thể chọn Netty 4.2.21.Final ở thời điểm nêu trên. Trái lại, một ứng dụng dùng Spring Boot, Reactor Netty, Vert.x hoặc gRPC cần kiểm tra phiên bản do chính hệ sinh thái đó hỗ trợ trước khi ghi đè BOM. Thư viện cấp trên có thể dùng API nội bộ hoặc kỳ vọng một phiên bản Netty cụ thể; việc build thành công chưa đủ xác nhận tương thích khi chạy.
+For example, an application writing directly against Netty on Java 17 can choose Netty 4.2.21.Final at the date noted above. Conversely, an application using Spring Boot, Reactor Netty, Vert.x, or gRPC must check the version supported by that ecosystem before overriding the BOM. Higher-level libraries may use internal APIs or expect a specific Netty version; a successful compile is not enough to confirm runtime compatibility.
 
-## 3. Java: yêu cầu tối thiểu khác với lựa chọn vận hành
+## 3. Java: Minimum Requirements Differ from Operational Choices
 
-| Trường hợp | Mức Java / lưu ý | Quyết định thực tế |
+| Case | Java Level / Note | Practical Decision |
 | --- | --- | --- |
-| Netty **4.2** phần lõi | **Java 8 trở lên**. | Có thể dùng Java 8 về mặt tương thích Netty, nhưng dự án mới nên chọn bản JDK được tổ chức hỗ trợ dài hạn, ví dụ Java 17 hoặc 21, khi phù hợp các dependency khác. |
-| Netty **4.1** phần lõi | Dòng 4.1 lịch sử có mức bytecode tối thiểu Java 6; đó là ngưỡng kỹ thuật, **không phải khuyến nghị vận hành Java 6**. | Kiểm tra cả Java tối thiểu của framework và các thư viện phụ trợ. |
-| Netty **4.2 + io_uring** | **Java 9 trở lên** cho transport `io_uring`, ngoài điều kiện Linux/kernel. | Chọn JDK hiện đại, xác minh API/native library và thiết bị đích trước khi bật. |
-| Netty **4.2 + epoll/kqueue** | JDK đáp ứng mức lõi vẫn chưa đủ: cần đúng hệ điều hành, kiến trúc, native binary và libc khi áp dụng. | Bắt đầu với NIO rồi đánh giá transport native riêng. |
-| Ứng dụng dùng **JPMS** (`module-info.java`) | Cần Java 9+ để chạy module path; Netty 4.2 có các mô-đun JPMS tường minh. | Kiểm tra tên mô-đun, `requires`, thư viện native và tham số runtime. |
+| Netty **4.2** core | **Java 8 or higher**. | Java 8 works in terms of Netty compatibility, but new projects should choose an organization-supported LTS JDK such as Java 17 or 21 when compatible with other dependencies. |
+| Netty **4.1** core | Historically 4.1 has a minimum bytecode level of Java 6; that is a technical floor, **not a recommendation to run Java 6**. | Check the minimum Java version of both frameworks and supporting libraries. |
+| Netty **4.2 + io_uring** | **Java 9 or higher** for the `io_uring` transport, in addition to Linux/kernel requirements. | Choose a modern JDK and verify APIs/native libraries and target hosts before enabling. |
+| Netty **4.2 + epoll/kqueue** | Meeting core JDK version is not enough: matching OS, architecture, native binaries, and libc are required where applicable. | Start with NIO, then evaluate native transports separately. |
+| Apps using **JPMS** (`module-info.java`) | Requires Java 9+ to run on the module path; Netty 4.2 provides explicit JPMS modules. | Verify module names, `requires`, native libraries, and runtime flags. |
 
-Ba phiên bản Java cần ghi trong thiết kế:
+Three Java versions to record in your design:
 
-- **Build JDK:** Java dùng để chạy Maven hoặc Gradle và biên dịch mã.
-- **Target bytecode:** mức class file đặt bằng `--release` hoặc `maven.compiler.release`; ví dụ 17.
-- **Runtime JDK:** Java thực sự có trong Docker image, máy chủ hoặc môi trường chạy test/CI.
+- **Build JDK:** Java used to run Maven or Gradle and compile code.
+- **Target bytecode:** class file level set via `--release` or `maven.compiler.release`; e.g., 17.
+- **Runtime JDK:** Java actually present in the Docker image, server, or test/CI runner.
 
-Ví dụ, build bằng JDK 21 với `--release 17` tạo bytecode tương thích Java 17, **nếu mọi thư viện và API được dùng cũng tương thích Java 17**. Ngược lại, build cho Java 21 nhưng chạy trên Java 17 dễ gặp `UnsupportedClassVersionError`. Chỉ đặt phiên bản JDK trong IDE mà bỏ qua JDK của pipeline CI hoặc image chạy ứng dụng là một lỗi cấu hình phổ biến.
+For example, building with JDK 21 and `--release 17` produces Java 17-compatible bytecode, **provided every library and API used is also Java 17-compatible**. Conversely, compiling for Java 21 while running on Java 17 readily triggers `UnsupportedClassVersionError`. Setting the JDK version only in the IDE while overlooking the CI pipeline JDK or runtime container image is a common configuration mistake.
 
-Với TLS, tương thích còn phụ thuộc vào tính năng của JDK và nhà cung cấp TLS (JDK TLS hay OpenSSL/BoringSSL qua `netty-tcnative`). Đặc biệt khi dùng HTTP/2 cần kiểm tra ALPN, cipher suites và phiên bản giao thức TLS trên **runtime thực tế**, thay vì kết luận chỉ từ mức Java tối thiểu.
+For TLS, compatibility also depends on JDK capabilities and TLS providers (JDK TLS vs. OpenSSL/BoringSSL via `netty-tcnative`). Especially when using HTTP/2, verify ALPN, cipher suites, and TLS protocol versions on the **actual runtime**, rather than inferring solely from the minimum Java version.
 
-## 4. Bản đồ các mô-đun Netty
+## 4. Map of Netty Modules
 
-Netty được chia thành nhiều Maven artifact trong group `io.netty`. Các artifact có phụ thuộc bắc cầu, vì vậy chỉ khai báo trực tiếp những thành phần ứng dụng **thực sự cần** và để công cụ build giải quyết dependency còn lại.
+Netty is split into multiple Maven artifacts under group `io.netty`. Artifacts have transitive dependencies, so declare directly only what the application **actually needs** and let the build tool resolve the rest.
 
-| Artifact | Vai trò | Ví dụ cần dùng |
+| Artifact | Role | Example Use |
 | --- | --- | --- |
-| `netty-common` | Tiện ích chung, executor, reference counting và hạ tầng nội bộ. | Được kéo theo bởi các mô-đun khác. |
-| `netty-buffer` | `ByteBuf`, `ByteBufAllocator` và quản lý bộ đệm. | Xử lý frame nhị phân, zero-copy hoặc kiểm tra leak. |
-| `netty-transport` | `Channel`, `EventLoop`, bootstrap, TCP/UDP với Java NIO và `EmbeddedChannel`. | Client/server mạng cơ bản, kiểm thử pipeline. |
-| `netty-resolver` / `netty-resolver-dns` | Phân giải địa chỉ, DNS bất đồng bộ khi cần. | Client kết nối hostname, DNS tùy biến. |
-| `netty-codec` | Hạ tầng codec và frame decoder/encoder như `ByteToMessageDecoder`. | TCP protocol tự định nghĩa, giao thức có delimiter hoặc length field. |
-| `netty-handler` | Các handler bổ sung, bao gồm `SslHandler` và timeout/traffic shaping. | TLS, idle timeout, quản lý tương tác pipeline. |
-| `netty-codec-http` | HTTP/1.1, request/response codec, WebSocket liên quan. | Xây dựng HTTP server/client hoặc nâng cấp WebSocket. |
-| `netty-codec-http2` | Frame và connection handler cho HTTP/2. | HTTP/2, gRPC tích hợp theo phiên bản tương thích. |
-| `netty-codec-mqtt`, `netty-codec-dns`, v.v. | Codec theo giao thức chuyên biệt. | Chỉ thêm khi có yêu cầu giao thức cụ thể. |
-| `netty-transport-native-epoll` | Native transport Linux dựa trên epoll. | Tối ưu Linux sau khi đã đo hiệu năng. |
-| `netty-transport-native-kqueue` | Native transport macOS/BSD dựa trên kqueue. | Tối ưu môi trường phù hợp. |
-| `netty-transport-native-io_uring` | Native transport io_uring trong **Netty 4.2**. | Linux phù hợp và Java 9+, cần kiểm tra riêng. |
-| `netty-pkitesting` | Công cụ tạo chứng chỉ phục vụ **kiểm thử**, được đưa vào 4.2. | Test TLS/certificate chain; không phải thành phần triển khai production mặc định. |
+| `netty-common` | Common utilities, executors, reference counting, internal infra. | Pulled in transitively by other modules. |
+| `netty-buffer` | `ByteBuf`, `ByteBufAllocator`, and buffer management. | Processing binary frames, zero-copy, or leak detection. |
+| `netty-transport` | `Channel`, `EventLoop`, bootstraps, TCP/UDP with Java NIO, and `EmbeddedChannel`. | Basic network clients/servers, pipeline testing. |
+| `netty-resolver` / `netty-resolver-dns` | Address resolution, asynchronous DNS when needed. | Clients connecting to hostnames, custom DNS. |
+| `netty-codec` | Codec infrastructure and frame decoders/encoders like `ByteToMessageDecoder`. | Custom TCP protocols, delimiter or length-field protocols. |
+| `netty-handler` | Additional handlers, including `SslHandler` and timeout/traffic shaping. | TLS, idle timeouts, pipeline interaction management. |
+| `netty-codec-http` | HTTP/1.1, request/response codecs, related WebSocket support. | Building HTTP servers/clients or WebSocket upgrades. |
+| `netty-codec-http2` | Frames and connection handlers for HTTP/2. | HTTP/2, gRPC integrations at compatible versions. |
+| `netty-codec-mqtt`, `netty-codec-dns`, etc. | Specialized protocol codecs. | Add only when specific protocol requirements exist. |
+| `netty-transport-native-epoll` | Linux native transport based on epoll. | Linux optimization after measuring performance. |
+| `netty-transport-native-kqueue` | macOS/BSD native transport based on kqueue. | Optimization on matching platforms. |
+| `netty-transport-native-io_uring` | `io_uring` native transport in **Netty 4.2**. | Compatible Linux and Java 9+, requires dedicated verification. |
+| `netty-pkitesting` | Certificate-generation utilities for **testing**, introduced in 4.2. | Testing TLS/certificate chains; not a default production runtime component. |
 
-**Các bộ thông dụng:**
+**Common combinations:**
 
-1. **TCP/UDP với codec tự viết:** `netty-transport` + `netty-codec`; thêm `netty-handler` khi cần TLS, timeout hoặc các handler tương ứng.
-2. **HTTP/1.1 và WebSocket:** thêm `netty-codec-http` trên nền transport và handler.
-3. **HTTP/2:** thêm `netty-codec-http2`; luôn kiểm tra các yêu cầu TLS/ALPN và thư viện ứng dụng cấp trên.
-4. **DNS client tùy chỉnh:** thêm `netty-resolver-dns`.
-5. **Native transport:** thêm artifact/classes và JAR native đúng nền tảng; **không** tự thay transport NIO nếu runtime không hỗ trợ.
+1. **TCP/UDP with custom codecs:** `netty-transport` + `netty-codec`; add `netty-handler` when needing TLS, timeouts, or corresponding handlers.
+2. **HTTP/1.1 and WebSocket:** add `netty-codec-http` on top of transport and handlers.
+3. **HTTP/2:** add `netty-codec-http2`; always verify TLS/ALPN requirements and upper-level application libraries.
+4. **Custom DNS client:** add `netty-resolver-dns`.
+5. **Native transport:** add platform-matching artifacts/classes and native JARs; do **not** swap out NIO transport blindly if the runtime does not support it.
 
-`netty-all` thuận tiện để thử nghiệm ngắn vì gom nhiều phần Netty dưới một dependency. Với hệ thống cần kiểm soát kích thước, audit thư viện và phụ thuộc bắc cầu, nên dùng **BOM + artifact cụ thể**. `netty-all` cũng không có nghĩa là mọi native binary của mọi nền tảng đều sẽ sẵn sàng trong runtime.
+`netty-all` is convenient for quick experiments because it bundles many Netty parts under one dependency. For systems needing footprint control, dependency auditing, and clean transitive management, use **BOM + specific artifacts**. `netty-all` also does not guarantee that native binaries for every platform will be available at runtime.
 
-## 5. Maven: một BOM, nhiều artifact đồng phiên bản
+## 5. Maven: One BOM, Many Version-Aligned Artifacts
 
-Ví dụ dưới đây dành cho dự án Java 17 dùng TCP codec, TLS và tùy chọn HTTP/1.1. Bản `4.2.21.Final` chỉ là **mốc đã xác minh ngày 30/11/2026**; khi triển khai cần rà soát bản vá mới và compatibility với framework của dự án.
+The example below targets a Java 17 project using TCP codecs, TLS, and optional HTTP/1.1. Version `4.2.21.Final` is simply a **snapshot verified on 30/11/2026**; when deploying, review newer patches and compatibility with your project's frameworks.
 
 ~~~xml
 <properties>
@@ -125,19 +125,19 @@ Ví dụ dưới đây dành cho dự án Java 17 dùng TCP codec, TLS và tùy 
         <artifactId>netty-transport</artifactId>
     </dependency>
 
-    <!-- Frame decoder/encoder, ByteToMessageDecoder -->
+    <!-- Frame decoders/encoders, ByteToMessageDecoder -->
     <dependency>
         <groupId>io.netty</groupId>
         <artifactId>netty-codec</artifactId>
     </dependency>
 
-    <!-- TLS, timeout, các handler có sẵn -->
+    <!-- TLS, timeouts, built-in handlers -->
     <dependency>
         <groupId>io.netty</groupId>
         <artifactId>netty-handler</artifactId>
     </dependency>
 
-    <!-- Chỉ thêm nếu ứng dụng xử lý HTTP/1.1 -->
+    <!-- Add only if application handles HTTP/1.1 -->
     <dependency>
         <groupId>io.netty</groupId>
         <artifactId>netty-codec-http</artifactId>
@@ -145,17 +145,17 @@ Ví dụ dưới đây dành cho dự án Java 17 dùng TCP codec, TLS và tùy 
 </dependencies>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `dependencyManagement` **quản lý phiên bản**; chỉ import BOM chưa tự mang `netty-transport` hay `netty-handler` vào project.
-- Các dependency được chọn **không ghi version riêng**: Maven lấy version được khai báo trong `netty-bom`.
-- `netty-buffer`, `netty-common` và các dependency cần thiết khác có thể được kéo theo. Có thể khai báo trực tiếp một artifact nếu mã nguồn sử dụng nó và muốn thể hiện dependency tường minh.
-- Khi thay bản vá, cập nhật **một** `netty.version`; sau đó kiểm tra lại toàn bộ cây phụ thuộc.
-- BOM Netty chủ yếu quản lý các artifact được liệt kê trong BOM, **không bảo đảm** mọi thư viện thuộc hệ sinh thái khác (ví dụ incubator, thư viện framework hoặc mọi codec bên thứ ba) tự tương thích.
+- `dependencyManagement` **manages versions**; importing the BOM alone does not bring `netty-transport` or `netty-handler` into the project.
+- Selected dependencies **omit individual versions**: Maven pulls the version declared in `netty-bom`.
+- `netty-buffer`, `netty-common`, and other needed dependencies may be pulled transitively. You may declare an artifact directly if your source code uses it and you want the dependency explicit.
+- When applying a patch release, update **one** `netty.version`; then re-verify the entire dependency tree.
+- The Netty BOM primarily manages artifacts listed in the BOM; it **does not guarantee** that libraries from other ecosystems (e.g., incubator modules, framework libraries, or third-party codecs) are automatically compatible.
 
-Nếu trong dự án đã có BOM của framework, không import thêm BOM Netty theo cảm tính. Trước hết xác định BOM nào quản lý phiên bản cuối cùng và đối chiếu tài liệu hỗ trợ của framework; nếu cần override vì bản vá bảo mật, phải kiểm thử lại các thư viện tích hợp.
+If the project already includes a framework BOM, do not blindly import the Netty BOM on top. First determine which BOM governs final versions and consult the framework's compatibility docs; if an override is needed for a security patch, re-test all integrated libraries.
 
-## 6. Gradle (Kotlin DSL): cùng một nguyên tắc
+## 6. Gradle (Kotlin DSL): Same Principle
 
 ~~~kotlin
 plugins {
@@ -178,37 +178,37 @@ dependencies {
     implementation("io.netty:netty-codec")
     implementation("io.netty:netty-handler")
 
-    // Bỏ dòng dưới nếu không dùng HTTP/1.1
+    // Remove the line below if not using HTTP/1.1
     implementation("io.netty:netty-codec-http")
 }
 ~~~
 
-Gradle `platform(...)` nhập các version constraints từ BOM. Nếu project có nhiều platform hoặc dependency quy định phiên bản khác, hãy kiểm tra **resolved version** trong `runtimeClasspath`, không chỉ đọc file `build.gradle.kts`. `enforcedPlatform(...)` có thể ép phiên bản mạnh hơn nhưng dễ ảnh hưởng các thư viện cấp trên; chỉ dùng khi hiểu rõ xung đột mà nó tạo ra.
+Gradle `platform(...)` imports version constraints from the BOM. If a project has multiple platforms or dependencies imposing different versions, inspect the **resolved versions** in `runtimeClasspath`, not just `build.gradle.kts`. `enforcedPlatform(...)` enforces versions more aggressively but can break higher-level libraries; use it only when you understand the conflicts it creates.
 
-**Maven và Gradle đều cần một nguồn quyết định phiên bản Netty** cho từng ứng dụng. Không đặt `4.2.x` cho `netty-handler` rồi để dependency khác kéo `4.1.x` chỉ vì lệnh build chưa báo lỗi.
+**Both Maven and Gradle need a single source of truth for the Netty version** per application. Never set `4.2.x` for `netty-handler` while letting another dependency pull `4.1.x` just because the build didn't fail.
 
-## 7. Chọn transport theo hệ điều hành và native library
+## 7. Selecting Transport by OS and Native Libraries
 
-`NIO` là lựa chọn đầu tiên tốt cho ứng dụng đa nền tảng. Native transport có thể mang lại cải thiện đáng kể trong một số tải nhưng phải xác minh OS, CPU, libc, môi trường container và đặc tính workload.
+`NIO` is a solid first choice for cross-platform applications. Native transports can deliver notable gains under certain loads, yet you must verify OS, CPU, libc, container environment, and workload characteristics.
 
-| Transport | Runtime | Có cần JAR native/classifier? | Khi nào cân nhắc? |
+| Transport | Runtime | Needs Native JAR / Classifier? | When to Consider? |
 | --- | --- | --- | --- |
-| **Java NIO** | Windows, Linux, macOS với JVM được hỗ trợ | Không cần JAR transport native. | Bắt đầu phát triển, CI đa nền tảng, mặc định khi chưa đo hiệu năng. |
-| **epoll** | Linux và bản native phù hợp | Có, ví dụ `linux-x86_64` hoặc `linux-aarch_64`. | Server Linux nhiều kết nối, đã có benchmark so sánh NIO. |
-| **kqueue** | macOS/BSD tương thích | Có, ví dụ `osx-x86_64` hoặc `osx-aarch_64` khi artifact cung cấp. | Dịch vụ chạy trên nền tảng tương ứng. |
-| **io_uring (4.2)** | Linux hỗ trợ io_uring, **Java 9+** | Có, thêm artifact/classifier đúng kiến trúc. | Khi cần đặc tính io_uring và đã kiểm chứng kernel/container/native. |
+| **Java NIO** | Windows, Linux, macOS with supported JVM | No native transport JAR needed. | Starting development, cross-platform CI, default before benchmarking. |
+| **epoll** | Linux and matching native build | Yes, e.g., `linux-x86_64` or `linux-aarch_64`. | High-connection Linux servers after benchmarking against NIO. |
+| **kqueue** | Compatible macOS/BSD | Yes, e.g., `osx-x86_64` or `osx-aarch_64` where artifacts provide it. | Services running on corresponding platforms. |
+| **io_uring (4.2)** | Linux supporting `io_uring`, **Java 9+** | Yes, add matching architecture artifact/classifier. | When `io_uring` traits are needed and kernel/container/native support is verified. |
 
-Ví dụ Maven cho **Linux x86_64 + epoll**, dựa trên BOM ở phần 5:
+Maven example for **Linux x86_64 + epoll**, building on the BOM in Section 5:
 
 ~~~xml
 <dependencies>
-    <!-- API/classes cho epoll -->
+    <!-- API/classes for epoll -->
     <dependency>
         <groupId>io.netty</groupId>
         <artifactId>netty-transport-native-epoll</artifactId>
     </dependency>
 
-    <!-- Native binary đúng hệ điều hành/CPU, dùng khi chạy -->
+    <!-- Native binary matching OS/CPU, used at runtime -->
     <dependency>
         <groupId>io.netty</groupId>
         <artifactId>netty-transport-native-epoll</artifactId>
@@ -218,9 +218,9 @@ Ví dụ Maven cho **Linux x86_64 + epoll**, dựa trên BOM ở phần 5:
 </dependencies>
 ~~~
 
-`classifier` chính là phần định danh biến thể native. Docker image Linux chạy trên ARM64 **không** thể dùng JAR `linux-x86_64` rồi kỳ vọng JVM tự chuyển kiến trúc. Trên Alpine Linux dùng musl libc, các binary chính thức của Netty Linux native được xây dựng với **glibc**, do đó không được mặc định coi chúng tương thích với musl. Với Netty 4.2, tài liệu migration nêu mốc glibc tối thiểu là **2.17** cho native transport; vẫn phải kiểm tra release cụ thể và image đích, vì một bản phát hành có thể thay đổi yêu cầu thư viện nền. Chẳng hạn Netty 4.2.21 đã sửa lỗi tăng yêu cầu glibc ngoài ý muốn ở 4.2.20.
+The `classifier` identifies the native variant. A Linux Docker image running on ARM64 **cannot** use a `linux-x86_64` JAR and expect the JVM to translate architectures. On Alpine Linux using musl libc, official Netty Linux native binaries are built against **glibc**, so they must not be assumed compatible with musl. For Netty 4.2, migration docs cite a minimum glibc baseline of **2.17** for native transports; always verify the specific release and target image, because a release can alter underlying library requirements. For example, Netty 4.2.21 fixed an unintended glibc requirement bump in 4.2.20.
 
-Đoạn chọn epoll có fallback về NIO:
+Snippet selecting epoll with fallback to NIO:
 
 ~~~java
 import io.netty.channel.EventLoopGroup;
@@ -233,79 +233,79 @@ EventLoopGroup group = Epoll.isAvailable()
     ? new MultiThreadIoEventLoopGroup(EpollIoHandler.newFactory())
     : new MultiThreadIoEventLoopGroup(NioIoHandler.newFactory());
 
-// Nếu đi cùng ServerBootstrap, chọn channel class tương ứng:
+// When pairing with ServerBootstrap, pick matching channel class:
 // epoll: EpollServerSocketChannel.class
 // NIO:   NioServerSocketChannel.class
-// Khi kết thúc vòng đời ứng dụng: group.shutdownGracefully()
+// At application shutdown: group.shutdownGracefully()
 ~~~
 
-Ví dụ áp dụng API được khuyến nghị trong Netty 4.2; ở ứng dụng 4.1 API/EventLoopGroup có khác biệt. Khi dùng epoll, kiểm tra `Epoll.isAvailable()` và nguyên nhân từ `Epoll.unavailabilityCause()`; không chỉ dựa vào việc hệ điều hành có tên Linux. Cần bảo đảm loại `Channel` khớp với transport `EventLoopGroup`.
+This example uses the API recommended in Netty 4.2; in 4.1 applications the EventLoopGroup API differs. When using epoll, check `Epoll.isAvailable()` and inspect `Epoll.unavailabilityCause()`; do not rely solely on the OS name containing Linux. Ensure the `Channel` type matches the `EventLoopGroup` transport.
 
-Đối với UDP, dùng `NioDatagramChannel` cho NIO hoặc DatagramChannel của native transport tương ứng; không dùng `SocketChannel` của TCP. Chọn native transport là quyết định về I/O, không tự động giải quyết backpressure, lỗi ByteBuf, hoặc thao tác chặn EventLoop.
+For UDP, use `NioDatagramChannel` for NIO or the corresponding native transport's DatagramChannel; do not use TCP `SocketChannel`. Choosing a native transport is an I/O decision—it does not automatically solve backpressure, ByteBuf leaks, or blocking the EventLoop.
 
-## 8. TLS, JPMS và mô-đun phụ trợ cần kiểm tra riêng
+## 8. TLS, JPMS, and Auxiliary Modules Requiring Separate Verification
 
-### TLS và nhà cung cấp mật mã
+### TLS and Cryptography Providers
 
-`netty-handler` chứa các lớp như `SslHandler`, `SslContextBuilder`. Ứng dụng có thể bắt đầu với TLS do JDK cung cấp. Nếu sử dụng OpenSSL/BoringSSL, sẽ xuất hiện dependency `netty-tcnative` hoặc `netty-tcnative-boringssl-static` với **lịch phiên bản khác Netty core** và có thể cần native classifier. Khi đó:
+`netty-handler` contains classes such as `SslHandler` and `SslContextBuilder`. Applications can start with JDK-provided TLS. If using OpenSSL/BoringSSL, you will introduce `netty-tcnative` or `netty-tcnative-boringssl-static` with a **different release schedule from Netty core** and potentially needing native classifiers. In that case:
 
-1. Xác minh phiên bản tcnative được BOM/Netty khuyến nghị và artifact có binary cho OS/CPU hiện tại.
-2. Chạy bắt tay TLS thực tế với certificate chain, SNI, hostname verification, protocol/cipher và ALPN cần dùng.
-3. Kiểm tra cả đường kết nối thành công lẫn đường từ chối chứng chỉ không hợp lệ; không tắt xác minh hostname để làm bài test “xanh”.
+1. Verify the `tcnative` version recommended by the BOM/Netty and check that the artifact provides binaries for the current OS/CPU.
+2. Run real TLS handshakes with the target certificate chain, SNI, hostname verification, protocols/ciphers, and ALPN.
+3. Test both valid connection paths and rejection of invalid certificates; never disable hostname verification just to make tests pass.
 
-Khi đổi từ Netty 4.1 sang 4.2, **TLS client bật hostname verification theo mặc định** (mặc định `HTTPS` thay cho `null`). Điều này sửa hành vi thiếu an toàn trước đây nhưng có thể làm lộ lỗi certificate hoặc tên miền của hệ thống cũ. Hãy cấu hình rõ ràng `SslContextBuilder.endpointIdentificationAlgorithm("HTTPS")` và sửa certificate/SNI phù hợp trước khi nâng cấp.
+When moving from Netty 4.1 to 4.2, **TLS clients enable hostname verification by default** (defaulting to `HTTPS` instead of `null`). This fixes previously insecure behavior yet can expose certificate or domain-name issues in legacy systems. Explicitly configure `SslContextBuilder.endpointIdentificationAlgorithm("HTTPS")` and fix certificates/SNI before upgrading.
 
 ### Java Platform Module System
 
-Netty 4.2 chuyển từ automatic modules sang các mô-đun JPMS tường minh. Dự án dùng `module-info.java` phải đưa JAR thích hợp lên **module path** và khai báo các `requires` cần thiết, chẳng hạn `io.netty.transport`, `io.netty.codec` hay `io.netty.handler` theo nội dung mã. Các tên module cần được xác minh trên chính JAR sẽ đóng gói; classpath và module path có khác biệt về cơ chế nạp lớp và quyền truy cập. Nếu dự án chỉ dùng classpath, không cần thêm `module-info.java` để sử dụng Netty.
+Netty 4.2 transitions from automatic modules to explicit JPMS modules. Projects using `module-info.java` must place appropriate JARs on the **module path** and declare required `requires` clauses, such as `io.netty.transport`, `io.netty.codec`, or `io.netty.handler` per code usage. Module names should be verified against the exact JARs packaged; classpath and module path differ in classloading and access rules. If a project only uses the classpath, there is no need to add `module-info.java` to use Netty.
 
-### Codec hoặc native ngoài phần lõi
+### Codecs or Native Libraries Outside Core
 
-Không suy rằng `netty-bom` đồng bộ tất cả thư viện liên quan. Protobuf, BouncyCastle, tcnative, QUIC/HTTP3 và các artifact `io.netty.incubator` (nếu framework còn sử dụng) phải được đối chiếu theo **từng bản Netty và từng thư viện tích hợp**. Ví dụ hướng dẫn Netty 4.2 lưu ý thay đổi các artifact BouncyCastle từ `*-jdk15on` sang `*-jdk18on`, cập nhật Protobuf và việc `netty-codec` được chia nhỏ thành nhiều JAR phụ thuộc nhau.
+Do not assume `netty-bom` aligns every related library. Protobuf, BouncyCastle, tcnative, QUIC/HTTP3, and `io.netty.incubator` artifacts (if a framework still uses them) must be cross-checked **per Netty version and per integrated library**. For instance, the Netty 4.2 guide notes BouncyCastle artifact changes from `*-jdk15on` to `*-jdk18on`, Protobuf updates, and `netty-codec` being split into multiple interdependent JARs.
 
-## 9. Nâng cấp Netty 4.1 → 4.2 có kiểm soát
+## 9. Controlled Upgrade from Netty 4.1 → 4.2
 
-Netty 4.2 nhìn chung tương thích API với 4.1 nhưng **không phải** thay số phiên bản là xong. Có thay đổi hành vi TLS, bộ cấp phát bộ nhớ, native transport và dependency. Quy trình triển khai nên theo thứ tự:
+Netty 4.2 is largely API-compatible with 4.1, yet it is **not** a trivial version-number bump. There are changes in TLS behavior, memory allocators, native transports, and dependencies. Roll out in order:
 
-1. **Chụp trạng thái hiện tại:** ghi lại Java runtime, Netty 4.1 hiện hành, dependency tree, native classifier, TLS provider, throughput, memory/direct memory và số lượng connection trước nâng cấp.
-2. **Đưa 4.1 lên bản bảo trì phù hợp** và bảo đảm toàn bộ thành phần sử dụng cùng dòng, cùng bản vá; sửa trước các cảnh báo API và lỗi hiện hữu.
-3. **Xác minh hostname của TLS client:** cấu hình tường minh `endpointIdentificationAlgorithm("HTTPS")` ở các client thích hợp và kiểm tra certificate chain/SNI.
-4. **Giữ allocator cũ trong vòng nâng cấp đầu:** đặt `-Dio.netty.allocator.type=pooled` để giảm số thay đổi đồng thời. Netty 4.2 đổi mặc định thành `adaptive`, trong khi 4.1 dùng `pooled` mặc định.
-5. **Nâng BOM lên 4.2.Final đồng loạt:** kiểm tra không còn phiên bản 4.1 trong `runtimeClasspath`; cập nhật các framework/client được tích hợp.
-6. **Sửa điểm không tương thích:** `netty-codec` tách thành các module phụ; các dependency BouncyCastle/Protobuf, JPMS, glibc/native cần được rà soát. Nếu đang dùng `netty-incubator-transport-io_uring`, chuyển sang `netty-transport-native-io_uring` và API `IoUring*` của 4.2; đây không phải thao tác đổi artifact đơn thuần.
-7. **Chạy kiểm thử và triển khai theo giai đoạn:** TCP, UDP, TLS, HTTP nếu có, kiểm tra `EmbeddedChannel`, leak ByteBuf, xử lý lỗi, backpressure, native loading và tải dài hạn.
-8. **Đánh giá allocator adaptive trong vòng riêng:** bỏ cấu hình `pooled` sau khi hệ thống ổn định, so sánh direct memory, GC, latency và throughput. Nếu workload không phù hợp, có thể tiếp tục giữ `pooled`.
+1. **Snapshot current state:** record Java runtime, current Netty 4.1 version, dependency tree, native classifiers, TLS provider, throughput, heap/direct memory, and connection counts prior to upgrading.
+2. **Update 4.1 to a current maintenance patch** and ensure all components share the same line and patch; resolve existing deprecation warnings and bugs first.
+3. **Verify TLS client hostnames:** explicitly configure `endpointIdentificationAlgorithm("HTTPS")` on applicable clients and validate certificate chains/SNI.
+4. **Keep the old allocator in the first upgrade pass:** set `-Dio.netty.allocator.type=pooled` to minimize simultaneous changes. Netty 4.2 changes the default to `adaptive`, whereas 4.1 defaulted to `pooled`.
+5. **Bump the BOM to 4.2.Final all at once:** verify no 4.1 artifacts remain in `runtimeClasspath`; update integrated frameworks/clients.
+6. **Fix incompatibilities:** `netty-codec` splits into submodules; review BouncyCastle/Protobuf dependencies, JPMS, and glibc/natives. If using `netty-incubator-transport-io_uring`, migrate to `netty-transport-native-io_uring` and 4.2's `IoUring*` APIs; this is not a simple artifact rename.
+7. **Run staged tests and rollout:** TCP, UDP, TLS, HTTP if used, `EmbeddedChannel` tests, ByteBuf leak checks, error handling, backpressure, native loading, and soak tests.
+8. **Evaluate the adaptive allocator in a separate pass:** remove the `pooled` flag once stable, and compare direct memory, GC, latency, and throughput. If your workload performs better on `pooled`, keep `pooled`.
 
-Ví dụ, trong Netty 4.1 có thể gặp `new NioEventLoopGroup()`; ở 4.2 API mới được khuyến nghị là `new MultiThreadIoEventLoopGroup(NioIoHandler.newFactory())`. Cách cũ có thể còn hoạt động nhưng đã bị deprecated ở dòng mới. Khi thay đổi, nhớ kiểm tra phần `Bootstrap.channel(...)` cùng loại transport.
+For example, in Netty 4.1 you often see `new NioEventLoopGroup()`; in 4.2 the newly recommended API is `new MultiThreadIoEventLoopGroup(NioIoHandler.newFactory())`. The older pattern may still work yet is deprecated in the new line. When updating, check that `Bootstrap.channel(...)` uses the matching transport type.
 
-## 10. Kiểm tra dependency và runtime trước khi bàn giao
+## 10. Verifying Dependencies and Runtime Before Handoff
 
-**Mục tiêu của việc kiểm tra:** đảm bảo ứng dụng thực sự chạy cùng bộ thư viện đã chọn, trên Java và máy đích được dự kiến.
+**Goal of verification:** ensure the application actually runs with the selected libraries on the intended Java version and target machines.
 
 ~~~bash
-# Xác minh JDK trên máy build hoặc container
+# Verify JDK on build machine or container
 java -version
 mvn -version
 
-# Maven: hiển thị các artifact Netty và phiên bản được resolve
+# Maven: display Netty artifacts and resolved versions
 mvn dependency:tree -Dincludes=io.netty
 
-# Gradle: xem classpath thực chạy và nguyên nhân chọn một phiên bản
+# Gradle: inspect actual runtime classpath and why a version was chosen
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency netty-transport --configuration runtimeClasspath
 ~~~
 
-Trên Windows có thể dùng `gradlew.bat`. Ở Gradle, kiểm tra cả `compileClasspath` và `runtimeClasspath` khi cần. Kết quả cần chứng minh:
+On Windows you can use `gradlew.bat`. In Gradle, inspect both `compileClasspath` and `runtimeClasspath` when needed. Output should prove:
 
-- Các artifact lõi Netty trong runtime được resolve theo cùng **một bản** của dòng đã chọn.
-- Không tồn tại hai biến thể 4.1/4.2 cùng classpath, cũng không có thư viện tự đóng gói (shading) làm mờ xung đột.
-- Không xuất hiện `SNAPSHOT`, `Alpha` hoặc dependency bị pin cứng ngoài ý muốn.
-- JDK chạy thực tế đủ mức bytecode; native artifact đúng OS, CPU và libc nếu có.
-- Thư viện cấp trên (Reactor Netty, gRPC, v.v.) đã được kiểm chứng với phiên bản cuối cùng.
+- Core Netty artifacts at runtime resolve to the exact **same version** of the chosen line.
+- No mix of 4.1/4.2 variants exists on the classpath, nor shaded libraries obscuring conflicts.
+- No unintended `SNAPSHOT`, `Alpha`, or hard-pinned dependencies appear.
+- Runtime Java meets the bytecode target; native artifacts match OS, CPU, and libc if used.
+- Higher-level libraries (Reactor Netty, gRPC, etc.) are verified against the final version.
 
-### Smoke test không cần mở cổng mạng
+### Smoke Test Without Opening Network Ports
 
-`EmbeddedChannel` giúp xác minh các mô-đun lõi/codec đã có mặt và pipeline xử lý được một frame đơn giản. Ví dụ dưới đây tiêu thụ `ByteBuf` đúng cách:
+`EmbeddedChannel` verifies core/codec modules are present and a pipeline handles a simple frame. The snippet below consumes `ByteBuf` cleanly:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -321,20 +321,20 @@ public class NettyDependencySmokeTest {
             new EmbeddedChannel(new LineBasedFrameDecoder(1024));
         try {
             ByteBuf input = Unpooled.copiedBuffer("ping\n", StandardCharsets.UTF_8);
-            channel.writeInbound(input); // Decoder nhận quyền xử lý/release input.
+            channel.writeInbound(input); // Decoder takes ownership/releases input.
 
             ByteBuf frame = channel.readInbound();
             if (frame == null) {
-                throw new AssertionError("Không giải mã được frame");
+                throw new AssertionError("Failed to decode frame");
             }
             try {
                 String value = frame.toString(StandardCharsets.UTF_8);
                 if (!"ping".equals(value)) {
-                    throw new AssertionError("Sai nội dung: " + value);
+                    throw new AssertionError("Unexpected content: " + value);
                 }
                 System.out.println("Netty codec OK: " + value);
             } finally {
-                frame.release(); // Bên nhận sở hữu frame và phải release.
+                frame.release(); // Receiver owns frame and must release it.
             }
         } finally {
             channel.finishAndReleaseAll();
@@ -343,44 +343,44 @@ public class NettyDependencySmokeTest {
 }
 ~~~
 
-Đoạn này kiểm tra bộ class Netty cơ bản và codec, **không chứng minh** native transport, DNS, TLS hoặc benchmark. Với native, phải chạy một integration test trên máy/container đích (bao gồm `Epoll.isAvailable()` hoặc kiểm tra tương ứng) và test kết nối thật. Với TLS, kiểm thử cả certificate hợp lệ và certificate không khớp hostname; với backpressure, dùng tải đủ lớn để quan sát `Channel.isWritable()`, hàng đợi outbound và độ trễ.
+This snippet checks basic Netty classes and codecs; it **does not prove** native transports, DNS, TLS, or benchmark performance. For native transports, run an integration test on the target host/container (checking `Epoll.isAvailable()` or equivalent) plus a real connection test. For TLS, test both valid certificates and hostname-mismatch certificates; for backpressure, apply enough load to observe `Channel.isWritable()`, outbound queues, and latency.
 
-### Bảng chẩn đoán lỗi tương thích
+### Compatibility Troubleshooting Table
 
-| Triệu chứng | Khả năng nguyên nhân | Kiểm tra/xử lý |
+| Symptom | Likely Cause | Check / Resolution |
 | --- | --- | --- |
-| `NoSuchMethodError` / `NoSuchFieldError` | JAR Netty khác version hoặc framework biên dịch với API khác. | In dependency tree và xác định class đến từ JAR nào; đồng bộ BOM/framework rồi thử lại. |
-| `ClassNotFoundException` / `NoClassDefFoundError` | Thiếu module codec/handler/native class hoặc dependency bị loại khỏi runtime. | Kiểm tra artifact, scope và `runtimeClasspath`. |
-| `UnsupportedClassVersionError` | Java chạy thấp hơn bytecode đã biên dịch. | So sánh `java -version` của máy chạy với target bytecode và thư viện. |
-| `UnsatisfiedLinkError` hoặc `Epoll.isAvailable() == false` | Thiếu native binary, classifier/CPU sai, kernel/libc hoặc quyền môi trường không hợp lệ. | Xem `unavailabilityCause()` và xác minh OS/CPU/image; fallback NIO khi phù hợp. |
-| TLS handshake/hostname verification thất bại sau nâng cấp | Chứng chỉ, SNI, hostname hoặc TLS provider không tương thích; 4.2 bật xác minh hostname client mặc định. | Xác minh endpoint, chain, tên chứng chỉ, ALPN và cấu hình TLS. |
-| `IllegalReferenceCountException` / cảnh báo leak | `ByteBuf` bị release trùng, dùng sau release hoặc không release. | Kiểm tra quyền sở hữu buffer và handler; dùng leak detector/test. Đây không nhất thiết là lỗi version. |
-| Chỉ lỗi khi chạy ở module path | Cấu hình JPMS hoặc quyền truy cập module khác classpath. | Kiểm tra module descriptor, `requires` và dependency có module tương thích. |
+| `NoSuchMethodError` / `NoSuchFieldError` | Mismatched Netty JAR versions or framework compiled against a different API. | Print dependency tree and trace which JAR provides the class; align BOM/framework and re-test. |
+| `ClassNotFoundException` / `NoClassDefFoundError` | Missing codec/handler/native module or dependency excluded from runtime. | Check artifacts, scopes, and `runtimeClasspath`. |
+| `UnsupportedClassVersionError` | Runtime Java is older than compiled bytecode. | Compare `java -version` on runtime host against target bytecode and libraries. |
+| `UnsatisfiedLinkError` or `Epoll.isAvailable() == false` | Missing native binary, wrong classifier/CPU, incompatible kernel/libc, or environment permissions. | Inspect `unavailabilityCause()` and verify OS/CPU/image; fall back to NIO where appropriate. |
+| TLS handshake/hostname verification fails after upgrade | Incompatible cert, SNI, hostname, or TLS provider; 4.2 enables client hostname verification by default. | Verify endpoint, chain, cert SANs, ALPN, and TLS config. |
+| `IllegalReferenceCountException` / leak warnings | `ByteBuf` double-released, used after release, or never released. | Audit buffer ownership and handlers; use leak detector/tests. Not necessarily a version bug. |
+| Fails only when running on module path | JPMS configuration or module access rules differ from classpath. | Check module descriptors, `requires`, and module-compatible dependencies. |
 
-## 11. Tình huống lựa chọn và thực hành
+## 11. Selection Scenarios and Practice
 
-**Tình huống A — TCP server mới, phát triển trên Windows, triển khai Linux, Java 17.** Chọn Netty 4.2.Final được hỗ trợ, dùng BOM với `netty-transport`, `netty-codec` và `netty-handler` nếu cần TLS/timeout. Triển khai **NIO trước** để chương trình chạy trên cả môi trường phát triển và môi trường CI; benchmark epoll sau khi đã có số liệu cơ sở.
+**Scenario A — New TCP server, developed on Windows, deployed on Linux, Java 17.** Choose a supported Netty 4.2.Final, use the BOM with `netty-transport`, `netty-codec`, and `netty-handler` if TLS/timeouts are needed. Implement **NIO first** so the program runs across both dev and CI environments; benchmark epoll once baseline metrics exist.
 
-**Tình huống B — TCP client cũ dùng Netty 4.1, Java 8, phải duy trì dịch vụ.** Java 8 không phải trở ngại kỹ thuật đối với lõi Netty 4.2; trở ngại có thể nằm ở framework hoặc dependency khác. Lập kế hoạch nâng 4.1 lên bản bảo trì mới nhất phù hợp, chuẩn hóa TLS client, đồng bộ BOM và chuyển 4.2 trước ngày EOL của 4.1.
+**Scenario B — Legacy TCP client using Netty 4.1, Java 8, must stay operational.** Java 8 is not a technical blocker for Netty 4.2 core; blockers may lie in other frameworks or dependencies. Plan to update 4.1 to the latest suitable maintenance patch, standardize TLS client verification, align the BOM, and migrate to 4.2 before 4.1 EOL.
 
-**Tình huống C — gateway Linux ARM64 muốn dùng epoll.** Chọn native classifier tương ứng ARM64 và xác nhận hệ thống dùng glibc phù hợp. Không sao chép máy móc `linux-x86_64` từ ví dụ Maven; luôn có kiểm thử trên image ARM64 thật.
+**Scenario C — Linux ARM64 gateway wanting to use epoll.** Select the matching ARM64 native classifier and confirm the system uses compatible glibc. Do not blindly copy `linux-x86_64` from Maven examples; always test on a real ARM64 image.
 
-**Tình huống D — dự án dùng Reactor Netty/gRPC đã phụ thuộc Netty 4.1.** Không thêm `netty-bom:4.2.x` để ép toàn bộ ứng dụng ngay. Trước tiên tra ma trận tương thích của phiên bản framework hiện dùng và lên kế hoạch nâng framework hoặc thư viện tích hợp cùng nhau.
+**Scenario D — Project using Reactor Netty/gRPC already depending on Netty 4.1.** Do not add `netty-bom:4.2.x` to force the entire app immediately. First consult the compatibility matrix of the framework version in use and plan upgrading the framework or integrated libraries together.
 
-**Bài tập tự kiểm tra:**
+**Self-check exercises:**
 
-1. Tạo bảng quyết định cho một server TCP/UDP Java 21 chạy trên Linux x86_64 và Windows: version Netty, module tối thiểu, transport mặc định, native tùy chọn, cách fallback.
-2. Tạo cấu hình Maven hoặc Gradle cùng BOM; thêm một codec có framing, kiểm tra resolved dependency và chạy ví dụ `EmbeddedChannel` trên Java runtime của CI.
-3. Giả lập nâng 4.1 lên 4.2 trong một ứng dụng TLS client: chỉ ra những thay đổi phải kiểm tra về hostname verification, allocator, native classifier và các thư viện bắc cầu.
+1. Create a decision table for a Java 21 TCP/UDP server running on Linux x86_64 and Windows: Netty version, minimal modules, default transport, optional native transport, and fallback strategy.
+2. Create a Maven or Gradle config with the BOM; add a framing codec, inspect resolved dependencies, and run the `EmbeddedChannel` example on CI's Java runtime.
+3. Simulate upgrading 4.1 to 4.2 in a TLS client application: point out every change to verify regarding hostname verification, allocator, native classifiers, and transitive libraries.
 
-**Tiêu chí hoàn thành:** Bạn giải thích được *vì sao* một tập hợp phiên bản và mô-đun chạy được cùng nhau, đưa ra dependency tree đã đồng bộ, chứng minh mức Java hợp lệ và có ít nhất một kiểm thử runtime thành công. Chọn đúng artifact mới là bước đầu; hệ thống Netty ổn định còn đòi hỏi quản lý ByteBuf, không chặn EventLoop, kiểm soát backpressure và TLS đúng cách.
+**Completion criteria:** you can explain *why* a given set of versions and modules work together, produce an aligned dependency tree, verify valid Java levels, and pass at least one runtime test. Picking the right artifacts is only the first step; a stable Netty system also requires proper ByteBuf management, never blocking the EventLoop, backpressure control, and sound TLS setup.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
-- [Netty — danh sách bản phát hành](https://netty.io/news/) và [Netty 4.2.21.Final, 16/11/2026](https://netty.io/news/2026/11/16/4-2-21-Final.html).
-- [Netty — thông báo EOL dòng 4.1 vào 01/07/2027](https://netty.io/news/2026/09/09/4-1-EOL-announcement.html).
-- [Netty 4.2 Migration Guide](https://netty.io/wiki/netty-4.2-migration-guide.html): Java, TLS, allocator, io_uring, codec, JPMS và quá trình nâng cấp.
-- [Netty — Native transports](https://netty.io/wiki/native-transports.html): classifier và các giới hạn nền tảng.
-- [Netty trên GitHub — System requirements](https://github.com/netty/netty) và [Netty BOM trên Maven Central](https://central.sonatype.com/artifact/io.netty/netty-bom).
+- [Netty — Release announcements](https://netty.io/news/) and [Netty 4.2.21.Final, 16/11/2026](https://netty.io/news/2026/11/16/4-2-21-Final.html).
+- [Netty — 4.1 EOL announcement on 01/07/2027](https://netty.io/news/2026/09/09/4-1-EOL-announcement.html).
+- [Netty 4.2 Migration Guide](https://netty.io/wiki/netty-4.2-migration-guide.html): Java, TLS, allocator, io_uring, codecs, JPMS, and upgrade process.
+- [Netty — Native transports](https://netty.io/wiki/native-transports.html): classifiers and platform limitations.
+- [Netty on GitHub — System requirements](https://github.com/netty/netty) and [Netty BOM on Maven Central](https://central.sonatype.com/artifact/io.netty/netty-bom).
 
-> **Lưu ý về thời điểm:** Các ví dụ version trong bài dùng thông tin tại **30/11/2026**. Khi áp dụng cho dự án thật, chọn bản vá hiện hành từ nguồn phát hành chính thức và kiểm tra lại toàn bộ cây phụ thuộc trước khi đưa vào vận hành.
+> **Note on timing:** Version examples in this lesson reflect information as of **30/11/2026**. When applying to real projects, pick current patch releases from official sources and re-verify the entire dependency tree before deploying to production.

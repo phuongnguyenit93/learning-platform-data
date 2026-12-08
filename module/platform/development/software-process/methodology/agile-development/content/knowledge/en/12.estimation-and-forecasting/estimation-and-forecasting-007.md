@@ -1,206 +1,206 @@
-# Dự báo từ thông lượng và dữ liệu thời gian hoàn thành
+# Forecasting from Throughput and Completion Time Data
 
-## 1. Vì sao Agile cần dự báo dựa trên dòng công việc?
+## 1. Why Does Agile Need Flow-Based Forecasting?
 
-Một nhóm phát triển nền tảng học trực tuyến có 18 hạng mục trong product backlog mà các bên liên quan muốn hoàn tất trước khi mở chương trình tuyển sinh. Câu hỏi xuất hiện rất tự nhiên:
+An e-learning platform team has 18 items in its Product Backlog that stakeholders hope to complete before enrollment opens. A natural question arises:
 
-> “Với năng lực giao hàng hiện tại, nhóm có thể hoàn thành 18 hạng mục vào thời điểm nào? Nếu chỉ còn ba tuần, phạm vi nào khả thi?”
+> "Given our current delivery capability, when can the team finish these 18 items? If only three weeks remain, what scope is feasible?"
 
-Nhóm có thể trả lời bằng ước lượng từng hạng mục, nhưng vẫn cần đối mặt với bất định: câu hỏi nghiệp vụ đến muộn, lỗi tích hợp, kiểm thử, người dùng yêu cầu điều chỉnh và công việc khẩn cấp. Thay vì chỉ cộng các con số ước lượng, nhóm còn có thể quan sát **bao nhiêu hạng mục thực sự hoàn tất trong mỗi khoảng thời gian** và **mỗi hạng mục mất bao lâu để đi hết luồng công việc**.
+The team could estimate every item individually, yet still faces uncertainty: late business questions, integration bugs, testing, user-requested tweaks, and urgent incidents. Instead of only summing estimates, teams can observe **how many items actually finish per time period** and **how long each item takes to move through the workflow**.
 
-Trong module **AGILE_DEVELOPMENT**, đây là một cách dùng dữ liệu để lập kế hoạch thích ứng: kết hợp product backlog, giao phần tăng dần, phản hồi sớm và cải tiến luồng công việc. Dữ liệu không loại bỏ bất định, nhưng giúp nhóm đưa ra dự báo minh bạch, cập nhật được và có căn cứ hơn.
+In the **AGILE_DEVELOPMENT** module, this is an empirical approach to adaptive planning: combining the Product Backlog, incremental delivery, early feedback, and workflow improvement. Data does not eliminate uncertainty, yet enables transparent, updatable, grounded forecasts.
 
-Bài học tập trung vào hai câu hỏi khác nhau:
+This lesson addresses two distinct questions:
 
-1. **“Bao nhiêu công việc có thể hoàn tất trước một thời điểm?”** — thường dự báo từ **thông lượng (throughput)**.
-2. **“Một hạng mục cần bao lâu để hoàn tất sau khi bắt đầu?”** — thường xem **phân bố cycle time** và **tuổi công việc đang thực hiện (work item age)**.
+1. **"How much work can finish before a given date?"** — typically forecast via **throughput**.
+2. **"How long does one item take to finish once started?"** — typically analyzed via **cycle time distributions** and **work item age**.
 
-Hai câu hỏi có thể liên hệ, nhưng **không đồng nhất**. Một nhóm có thể hoàn thành năm hạng mục mỗi tuần trong khi một hạng mục riêng vẫn mất ba tuần để đi qua các hàng đợi. Không nên dùng tốc độ hoàn tất trung bình để khẳng định một story cụ thể sẽ xong vào một ngày nhất định.
+The two questions are related, yet **not identical**. A team might finish five items per week while a single item still takes three weeks to pass through queues. Never use average completion pace to assert a specific story will finish on a particular day.
 
-## 2. Ước lượng, dự báo và cam kết khác nhau thế nào?
+## 2. How Do Estimation, Forecasting, and Commitment Differ?
 
-| Khái niệm | Câu hỏi chính | Ví dụ | Lưu ý |
+| Concept | Core question | Example | Note |
 | --- | --- | --- | --- |
-| **Ước lượng (estimation)** | Hạng mục có thể cần bao nhiêu công sức, độ phức tạp hoặc thời gian? | Nhóm đánh giá một tích hợp có rủi ro cao hơn việc sửa nhãn giao diện | Có bất định; không phải lời hứa chắc chắn |
-| **Dự báo (forecasting)** | Với dữ liệu và giả định hiện có, điều gì *có khả năng* xảy ra? | Dự báo khoảng thời gian để hoàn thành 18 hạng mục | Cần ghi rõ phạm vi, điều kiện và mức tin cậy |
-| **Mục tiêu (target)** | Tổ chức muốn đạt điều gì, vào khi nào? | Muốn sẵn sàng cho mùa tuyển sinh | Mục tiêu có thể khác kết quả dự báo |
-| **Cam kết (commitment)** | Điều gì được các bên chịu trách nhiệm thống nhất thực hiện? | Trong Scrum, Sprint Goal là commitment của Sprint Backlog | Không nên giả vờ dự báo chắc chắn chỉ vì có áp lực thời hạn |
+| **Estimation** | How much effort, complexity, or time might an item take? | Team judges an integration carries higher risk than fixing a UI label | Holds uncertainty; not a firm promise |
+| **Forecasting** | Given current data and assumptions, what is *likely* to happen? | Forecasting a timeframe to complete 18 items | Must record scope, conditions, and confidence level |
+| **Target** | What does the organization want to achieve, and by when? | Ready for enrollment season | Target may differ from forecast outcome |
+| **Commitment** | What do responsible parties agree to uphold? | In Scrum, the Sprint Goal is the Sprint Backlog commitment | Never pretend a forecast is certain merely under deadline pressure |
 
-Một mốc kinh doanh quan trọng có thể không thay đổi; khi đó nhóm cần thảo luận **phạm vi, thứ tự ưu tiên, cách giảm rủi ro và chất lượng bắt buộc**, thay vì sửa số liệu dự báo cho khớp ngày mong muốn.
+An important business date may be immovable; when so, discuss **scope, priority order, risk mitigation, and mandatory quality**, rather than doctoring forecast numbers to match the desired date.
 
-**Dự báo là một công cụ quyết định**, không phải phép bói toán. Một câu trả lời hữu ích thường có dạng:
+**Forecasting is a decision-making tool**, not fortune-telling. A helpful answer looks like:
 
-> “Với 18 hạng mục có kích thước tương tự lịch sử, nếu tốc độ hoàn thành và lượng việc phát sinh giữ gần mức gần đây, kết quả trung tâm khoảng bốn tuần; để trao đổi xác suất hoàn thành trước từng mốc, chúng ta cần mô phỏng hoặc xem phân bố lịch sử. Dự báo sẽ được cập nhật hằng tuần.”
+> "For 18 items similar in size to history, if completion pace and incoming work stay near recent levels, the central estimate is around four weeks; to discuss probabilities of finishing before specific dates, we need simulation or historical distributions. Forecasts will update weekly."
 
-Tuyên bố “18 hạng mục chắc chắn xong sau bốn tuần” không được hỗ trợ chỉ bằng phép chia trung bình.
+Claiming "18 items will definitely finish in four weeks" is unsupported by dividing by an average alone.
 
-## 3. Những chỉ số dòng công việc cần hiểu đúng
+## 3. Workflow Metrics You Must Understand Correctly
 
-### 3.1. Bốn chỉ số nền tảng
+### 3.1. Four Foundational Metrics
 
-| Chỉ số | Ý nghĩa | Đơn vị và cách đọc |
+| Metric | Meaning | Unit and interpretation |
 | --- | --- | --- |
-| **Throughput — Thông lượng** | Số hạng mục **hoàn tất** trong một đơn vị thời gian | Ví dụ: 5 hạng mục/tuần |
-| **Cycle time — Thời gian chu kỳ** | Thời gian từ mốc **bắt đầu thực hiện** đến mốc **hoàn tất** đã định nghĩa | Ví dụ: 6 ngày làm việc/hạng mục |
-| **Work Item Age — Tuổi công việc** | Thời gian đã trôi qua từ mốc bắt đầu đến hiện tại đối với **hạng mục chưa hoàn tất** | Ví dụ: một hạng mục đang làm được 9 ngày |
-| **Work in Progress (WIP)** | Số hạng mục đang nằm trong phạm vi công việc đã bắt đầu nhưng chưa hoàn tất | Ví dụ: đang có 7 hạng mục trong luồng |
+| **Throughput** | Number of items **completed** per unit of time | Example: 5 items/week |
+| **Cycle time** | Elapsed time from **start of active work** to defined **completion** | Example: 6 working days/item |
+| **Work Item Age** | Elapsed time from start milestone to present for **unfinished items** | Example: an active item has been in progress for 9 days |
+| **Work in Progress (WIP)** | Number of started, unfinished items inside workflow boundaries | Example: 7 items currently in the flow |
 
-Nhóm cũng có thể đo **lead time** từ mốc tiếp nhận yêu cầu đến khi đáp ứng nhu cầu hoặc giao hàng. Điểm bắt đầu của lead time thường sớm hơn điểm bắt đầu của cycle time, nhưng các tổ chức có thể chọn ranh giới khác nhau. Vì vậy, **phải công bố rõ cách đo**, không suy rằng hai chỉ số luôn giống hoặc khác nhau một khoảng cố định.
+Teams may also track **lead time** from request intake to fulfillment or delivery. Lead time's start point usually precedes cycle time's, though organizations pick different boundaries. Always **publish exact measurement definitions**, rather than assuming the two metrics are identical or separated by a fixed offset.
 
-### 3.2. Định nghĩa “bắt đầu” và “hoàn tất” trước khi đo
+### 3.2. Define "Started" and "Completed" Before Measuring
 
-Ví dụ cho luồng xử lý user story:
+Example user story workflow:
 
 ~~~mermaid
 flowchart LR
-    A["Backlog: chưa bắt đầu"] --> B["Đang thực hiện"]
-    B --> C["Review và kiểm thử"]
-    C --> D["Đạt Definition of Done"]
-    D --> E["Phát hành khi phù hợp"]
-    C -->|"Cần sửa"| B
+    A["Backlog: not started"] --> B["In progress"]
+    B --> C["Review and testing"]
+    C --> D["Meets Definition of Done"]
+    D --> E["Release when appropriate"]
+    C -->|"Needs fixes"| B
 ~~~
 
-Nếu nhóm chọn **bắt đầu** ở lúc story chuyển vào “Đang thực hiện” và **hoàn tất** ở lúc đáp ứng Definition of Done (DoD), cycle time phải được đo nhất quán giữa hai mốc đó. Một nhóm khác có thể đo thời gian từ lúc khách hàng yêu cầu đến khi phát hành; chỉ số đó trả lời câu hỏi khác.
+If the team marks **started** when a story enters "In progress" and **completed** upon meeting the Definition of Done (DoD), cycle time must be measured consistently between those exact boundaries. Another team might measure from customer request to production release; that answers a different question.
 
-Trong Scrum, Increment cần đáp ứng **Definition of Done**. Không nên đếm một story là hoàn tất khi chỉ “code xong” nhưng chưa kiểm thử hoặc tích hợp đúng tiêu chuẩn. Một Increment Done không bắt buộc phải được phát hành công khai ngay lập tức; nếu người hỏi muốn dự báo **ngày khách hàng sử dụng được**, cần tính thêm những bước phát hành hoặc phê duyệt nằm sau mốc Done.
+In Scrum, an Increment must satisfy the **Definition of Done**. Do not count a story as finished when merely "code complete" without proper testing or integration. A Done Increment does not have to be publicly released immediately; if someone wants to forecast **when users can actually use it**, include post-Done release or approval steps.
 
-Những điều cần thống nhất trong quy tắc dữ liệu:
+Data rules to align on:
 
-- Một hạng mục được đếm **một lần** ở mốc hoàn tất, không cộng thêm mỗi khi bị mở lại.
-- Throughput theo tuần sử dụng các tuần có độ dài và lịch làm việc so sánh được.
-- Các trạng thái “Blocked” vẫn nằm trong phạm vi cycle time nếu hạng mục đã bắt đầu và chưa Done; đừng âm thầm bỏ thời gian chờ.
-- Hạng mục chưa hoàn tất không có cycle time đầy đủ; phải xem **work item age** để không bỏ quên công việc tồn lâu.
-- Các loại công việc (tính năng, lỗi, nghiên cứu, bảo trì) phải được phân nhóm rõ khi cách hoàn tất khác nhau.
-- Nếu story lớn được chia nhỏ hoặc quy tắc Done thay đổi, chuỗi số liệu có thể không còn so sánh trực tiếp.
+- Count each item **once** at completion; never re-count if reopened.
+- Weekly throughput uses weeks with comparable length and working days.
+- "Blocked" states remain inside cycle time once started and not yet Done; never silently exclude waiting time.
+- Unfinished items have no complete cycle time; monitor **work item age** so aging work is not forgotten.
+- Group distinct work types (features, bugs, spikes, maintenance) when completion behaviors differ.
+- If large stories are split or Done rules shift, historical series may no longer compare directly.
 
-### 3.3. Đếm theo hạng mục, không theo số dòng mã
+### 3.3. Count Items, Not Lines of Code
 
-Throughput thường là **số hạng mục được hoàn tất**. Một chuyện quan trọng: hạng mục không đồng kích thước. Một story xử lý toàn bộ thanh toán có thể khác xa một lỗi sửa văn bản.
+Throughput typically counts **completed items**. Crucially, items are not uniform in size: a full checkout story differs vastly from a typo fix.
 
-Vì vậy, dự báo từ throughput đáng tin hơn khi:
+Thus, throughput forecasts are more reliable when:
 
-1. Hạng mục được chia tương đối nhất quán theo **lát cắt giá trị**.
-2. Đơn vị đếm và chính sách “Done” ổn định.
-3. Phân bố loại công việc trong tương lai gần giống dữ liệu lịch sử, hoặc đã được phân nhóm/điều chỉnh.
-4. Nhóm không tăng số hạng mục bằng cách tách việc giả tạo nhằm “làm đẹp throughput”.
+1. Items are split fairly consistently into **valuable slices**.
+2. Counting units and "Done" policies stay stable.
+3. Upcoming work-type mix mirrors history, or is segmented/adjusted.
+4. The team does not inflate counts via artificial micro-splitting to "beautify throughput."
 
-Đếm nhiều task kỹ thuật không nhất thiết chứng minh người dùng nhận được nhiều phần giá trị hơn. Mục đích của chỉ số là **dự báo và cải thiện hệ thống giao hàng**, không phải xếp hạng từng lập trình viên.
+Counting lots of technical tasks does not prove users received more value. Metrics serve to **forecast and improve the delivery system**, not rank individual developers.
 
-## 4. Tạo tập dữ liệu thông lượng lịch sử
+## 4. Building a Historical Throughput Dataset
 
-Giả sử nhóm hoàn tất số hạng mục theo tuần như sau. Đây là dữ liệu **giả định để thực hành**, tất cả hạng mục được đo bằng cùng định nghĩa Done.
+Suppose a team completes weekly items as follows. This is **hypothetical practice data**, all measured under one Done definition.
 
-| Tuần | Hạng mục hoàn tất | Ghi chú tình huống |
+| Week | Items completed | Context notes |
 | --- | ---: | --- |
-| 1 | 4 | Nhịp thông thường |
-| 2 | 5 | Nhịp thông thường |
-| 3 | 3 | Có một sự cố tích hợp |
-| 4 | 6 | Nhiều hạng mục nhỏ đã được hoàn tất |
-| 5 | 5 | Nhịp thông thường |
-| 6 | 4 | Có thời gian hỗ trợ vận hành |
-| 7 | 5 | Nhịp thông thường |
-| 8 | 4 | Nhịp thông thường |
-| **Tổng 8 tuần** | **36** | **Trung bình 4,5 hạng mục/tuần** |
+| 1 | 4 | Normal pace |
+| 2 | 5 | Normal pace |
+| 3 | 3 | Integration incident occurred |
+| 4 | 6 | Several small items finished |
+| 5 | 5 | Normal pace |
+| 6 | 4 | Operational support consumed time |
+| 7 | 5 | Normal pace |
+| 8 | 4 | Normal pace |
+| **8-week total** | **36** | **Average 4.5 items/week** |
 
-Thông lượng trung bình:
+Average throughput:
 
 \[
 \overline{T}=\frac{4+5+3+6+5+4+5+4}{8}
-=\frac{36}{8}=4{,}5\ \text{hạng mục/tuần}
+=\frac{36}{8}=4.5\ \text{items/week}
 \]
 
-Số 4,5 **không phải tuyên bố nhóm có thể hoàn thành nửa một hạng mục mỗi tuần**; đó là giá trị trung bình trên nhiều tuần. Thực tế mỗi tuần nhóm hoàn tất một số nguyên hạng mục.
+The number 4.5 **does not claim the team finishes half an item every week**; it is a multi-week mean. In reality, each week finishes a whole integer count.
 
-Tập dữ liệu cho thấy các mức đã quan sát nằm từ **3 đến 6 hạng mục/tuần**. Đây chưa phải giới hạn chắc chắn của tương lai. Nếu tuần tới xuất hiện sự cố nghiêm trọng, thay đổi nhân sự hoặc backlog có nhiều công việc rất lớn, kết quả có thể nằm ngoài khoảng lịch sử.
+Observed values range from **3 to 6 items/week**. These are not guaranteed future bounds. Next week, a major incident, staffing shift, or unusually heavy item could push results outside historical range.
 
-### 4.1. Tại sao dùng phân bố thay vì chỉ một trung bình?
+### 4.1. Why Use a Distribution Instead of Just an Average?
 
-Hai nhóm đều có trung bình 5 hạng mục/tuần nhưng có thể khác rất nhiều:
+Two teams can both average 5 items/week while behaving very differently:
 
-- Nhóm A: 5, 5, 5, 5, 5, 5.
-- Nhóm B: 1, 9, 2, 8, 1, 9.
+- Team A: 5, 5, 5, 5, 5, 5.
+- Team B: 1, 9, 2, 8, 1, 9.
 
-Trung bình bằng nhau, nhưng khả năng dự báo một tuần cụ thể khác nhau. Nhóm B có mức biến động lớn và cần giải thích vì sao: luồng công việc theo lô, hạng mục không đều, phát hành dồn cuối kỳ, phụ thuộc hoặc cách ghi nhận.
+Identical averages, yet single-week predictability differs sharply. Team B has high variance requiring investigation: batching, uneven sizing, end-of-cycle releases, dependencies, or recording habits.
 
-Một biểu đồ đường đơn giản theo tuần và một bảng tần suất mức throughput có thể giúp quan sát:
+A simple weekly run chart and throughput frequency table reveal patterns:
 
-| Throughput mỗi tuần | Số tuần xuất hiện trong ví dụ |
+| Weekly throughput | Weeks observed in example |
 | --- | ---: |
 | 3 | 1 |
 | 4 | 3 |
 | 5 | 3 |
 | 6 | 1 |
 
-Nếu dùng dữ liệu để dự báo theo tuần, cần giữ cả những tuần ít hoàn thành. **Bỏ tuần có sự cố khỏi chuỗi số liệu chỉ vì “không điển hình”** có thể làm dự báo lạc quan giả tạo, trừ khi đã có lý do và mô hình tách rõ các chế độ vận hành.
+When forecasting by week, keep low-output weeks. **Dropping incident weeks as "atypical"** creates falsely optimistic forecasts, unless separate operating modes are explicitly modeled.
 
-## 5. Dự báo khi nào hoàn tất một nhóm hạng mục
+## 5. Forecasting When a Set of Items Will Finish
 
-### 5.1. Phép tính trung tâm đơn giản
+### 5.1. Simple Central Calculation
 
-Giả sử hiện có **18 hạng mục** đã được làm rõ, và nhóm dự định hoàn tất toàn bộ. Nếu thông lượng trung bình tương lai giống mức 4,5 hạng mục/tuần:
+Suppose **18 items** are refined, and the team plans to finish all of them. Assuming future average throughput matches 4.5 items/week:
 
 \[
-\text{Thời lượng trung tâm gần đúng}
-=\frac{\text{Số hạng mục cần hoàn tất}}{\text{Thông lượng trung bình}}
-=\frac{18}{4{,}5}=4\ \text{tuần}
+\text{Approximate central duration}
+=\frac{\text{Items to complete}}{\text{Average throughput}}
+=\frac{18}{4.5}=4\ \text{weeks}
 \]
 
-Phép chia này hữu ích để **ước lượng quy mô lịch giao**, nhưng cần nhắc rõ các điều kiện:
+This division helps **gauge schedule scale**, provided these conditions are noted:
 
-- 18 hạng mục không bị thêm bớt, hoặc việc thêm bớt được xử lý trong bản cập nhật dự báo.
-- Quy tắc Done, cách chia hạng mục, nhóm người và năng lực vận hành tương đối ổn định.
-- Throughput đo được phản ánh cả kiểm thử, tích hợp, sửa lỗi và sự cố thông thường.
-- Không có phụ thuộc mới nghiêm trọng khiến nhiều hạng mục đồng thời bị chặn.
-- Mức biến động được chấp nhận; bốn tuần không phải bảo đảm xác suất 100%.
+- The 18 items do not grow or shrink, or additions/removals trigger forecast updates.
+- Done rules, splitting style, staffing, and operational load stay relatively stable.
+- Measured throughput already reflects normal testing, integration, bug fixes, and support.
+- No severe new dependency blocks many items simultaneously.
+- Variance is acknowledged; four weeks is not a 100% guarantee.
 
-**Quan trọng:** Kết quả của \(\text{số việc}/\text{throughput trung bình}\) chỉ là **tỷ số của hai giá trị**, không nhất thiết bằng thời gian hoàn tất trung bình được mô phỏng khi tính đến sự biến động và làm tròn theo tuần. Không nên tự gắn cho phép tính này nhãn “P50” hoặc “85% chắc chắn”.
+**Important:** \(\text{item count}/\text{average throughput}\) is merely a **ratio of two numbers**—not necessarily equal to simulated mean completion time once variance and weekly rounding apply. Never slap "P50" or "85% sure" onto this ratio.
 
-### 5.2. So sánh kịch bản theo thông lượng đã quan sát
+### 5.2. Comparing Scenarios from Observed Throughput
 
-Với cùng 18 hạng mục:
+For the same 18 items:
 
-| Thông lượng giả định | Thời gian theo phép chia | Cách diễn giải |
+| Assumed throughput | Duration via division | Interpretation |
 | --- | ---: | --- |
-| 6 hạng mục/tuần | 3 tuần | Kịch bản tốc độ bằng tuần tốt nhất đã quan sát |
-| 4,5 hạng mục/tuần | 4 tuần | Kịch bản tốc độ bằng trung bình lịch sử |
-| 3 hạng mục/tuần | 6 tuần | Kịch bản tốc độ bằng tuần thấp nhất đã quan sát |
+| 6 items/week | 3 weeks | Pace matching the best observed week |
+| 4.5 items/week | 4 weeks | Pace matching the historical average |
+| 3 items/week | 6 weeks | Pace matching the lowest observed week |
 
-Các mức **3–6 tuần** chỉ là **kịch bản minh họa**, không phải khoảng tin cậy thống kê. Một chuỗi tuần tương lai có thể chậm hơn 3 hạng mục/tuần hoặc nhanh hơn 6; backlog có thể lớn lên, và số lượng cần hoàn tất có thể thay đổi.
+The range **3–6 weeks** is purely **illustrative scenarios**, not a statistical confidence interval. Future weeks could run slower than 3/week or faster than 6; the backlog could expand, altering remaining counts.
 
-Nếu người liên quan hỏi “Có thể giao trong ba tuần không?”, dữ liệu gợi ý phải duy trì **6 hạng mục/tuần trong cả ba tuần**, tức liên tiếp đạt mức tốt nhất trong mẫu lịch sử. Đó là mục tiêu rủi ro hơn phép chia trung bình, không thể chỉ trả lời “có” vì đã từng có một tuần đạt 6.
+If stakeholders ask "Can we ship in three weeks?", data shows that requires sustaining **6 items/week across all three weeks**—hitting the sample's best week three times in a row. That is far riskier than the average, not something you answer "yes" to just because one week hit 6.
 
-### 5.3. Dự báo từ thời hạn cố định
+### 5.3. Forecasting from a Fixed Deadline
 
-Đảo lại câu hỏi: nếu chỉ còn **4 tuần**, nhóm có thể hoàn tất khoảng bao nhiêu hạng mục?
+Flip the question: if only **4 weeks** remain, roughly how many items can finish?
 
 \[
-\text{Sản lượng trung tâm gần đúng}
-=4\ \text{tuần}\times4{,}5\ \text{hạng mục/tuần}
-=18\ \text{hạng mục}
+\text{Approximate central output}
+=4\ \text{weeks}\times4.5\ \text{items/week}
+=18\ \text{items}
 \]
 
-Kết quả này giúp thảo luận **phạm vi**. Ví dụ, nếu backlog có 26 hạng mục nhưng hạn giao còn bốn tuần, không nên mặc định cả 26 sẽ hoàn tất. Nhóm có thể xác định 18 hạng mục ưu tiên cao theo giả định trung tâm, làm rõ rủi ro và chuẩn bị phương án điều chỉnh. Tuy nhiên, **18 vẫn không phải cam kết chắc chắn**.
+This informs **scope discussions**. If the backlog holds 26 items yet the deadline is four weeks away, do not assume all 26 will finish. Identify the top 18 priority items under central assumptions, clarify risks, and prepare fallback plans. Still, **18 is not a guaranteed commitment**.
 
-Trong Agile, nên ưu tiên **giá trị và các lát cắt có thể sử dụng**, không chọn hạng mục chỉ để đủ số lượng. Một lỗi bảo mật nghiêm trọng hoặc khả năng thanh toán cốt lõi có thể cần ưu tiên dù làm giảm tổng số hạng mục được đếm.
+In Agile, prioritize **value and usable slices**, not items picked just to hit a count. A critical security fix or core checkout capability may take precedence even if it reduces total item count.
 
-## 6. Dự báo theo xác suất bằng mô phỏng Monte Carlo
+## 6. Probabilistic Forecasting via Monte Carlo Simulation
 
-Khi muốn trả lời câu hỏi “**Có bao nhiêu phần trăm khả năng hoàn tất trước ngày X?**”, việc lấy trung bình rồi gắn nhãn xác suất là sai phương pháp. Một cách phổ biến là dùng **mô phỏng Monte Carlo dựa trên dữ liệu lịch sử**.
+To answer "**What is the percentage likelihood of finishing before date X?**", dividing by an average and slapping on a percentage is methodologically invalid. A common valid approach uses **Monte Carlo simulation on historical data**.
 
-Ý tưởng cơ bản: xem từng tuần throughput lịch sử là một mẫu đại diện có thể xuất hiện trong tương lai; lấy mẫu ngẫu nhiên nhiều lần, cộng dồn cho đến khi hoàn tất số hạng mục mong muốn, rồi xem phân bố số tuần cần dùng.
+Core idea: treat each historical week's throughput as a plausible future sample; randomly sample repeatedly, accumulate until reaching the target item count, and examine the resulting distribution of weeks needed.
 
-### 6.1. Các bước mô phỏng cho 18 hạng mục
+### 6.1. Simulation Steps for 18 Items
 
-**Đầu vào minh họa:**
+**Illustrative inputs:**
 
 ~~~text
-Thông lượng tuần lịch sử: [4, 5, 3, 6, 5, 4, 5, 4]
-Số hạng mục còn lại: 18
-Số lần mô phỏng đề xuất: 10.000
-Đơn vị thời gian: tuần
+Historical weekly throughput: [4, 5, 3, 6, 5, 4, 5, 4]
+Remaining items: 18
+Recommended simulation runs: 10,000
+Time unit: weeks
 ~~~
 
-**Giả mã mô phỏng:**
+**Simulation pseudocode:**
 
 ~~~text
 history = [4, 5, 3, 6, 5, 4, 5, 4]
@@ -222,396 +222,396 @@ report(percentile(results, 85))
 report(percentile(results, 95))
 ~~~
 
-Đây là **giả mã để giải thích ý tưởng**, không phải một chương trình đã chạy hay kết quả mô phỏng thật. Mỗi lượt mô phỏng giả định mức throughput của một tuần được rút từ các quan sát lịch sử **có hoàn lại**, tức cùng một giá trị có thể xuất hiện nhiều tuần.
+This is **pseudocode explaining the concept**, not an executed program or real simulation run. Each simulated week draws from historical observations **with replacement**, meaning the same value can occur across multiple weeks.
 
-**Cách đọc đầu ra khi đã chạy mô phỏng:**
+**Reading output once a simulation has run:**
 
-- **P50 của số tuần:** Khoảng một nửa kịch bản mô phỏng hoàn tất không muộn hơn mốc này.
-- **P85 của số tuần:** Khoảng 85% kịch bản mô phỏng hoàn tất không muộn hơn mốc này, theo mô hình đã dùng.
-- **P95 của số tuần:** Mốc thận trọng hơn, đổi lại thường có thời gian dài hơn.
+- **P50 weeks:** Roughly half the simulated scenarios finish no later than this milestone.
+- **P85 weeks:** Roughly 85% of simulated scenarios finish no later than this milestone, under the chosen model.
+- **P95 weeks:** More conservative mark, usually trading for a longer timeline.
 
-Không được diễn giải “P85” thành **cam kết rằng xác suất thực tế đúng chính xác 85%**. Mô phỏng phụ thuộc các giả định về tính đại diện của dữ liệu, mức độc lập giữa tuần, backlog, năng lực và thay đổi hệ thống.
+Never interpret "P85" as a **guarantee that real-world probability is exactly 85%**. Simulations rest on assumptions of data representativeness, weekly independence, stable backlog, capacity, and system continuity.
 
-### 6.2. Vì sao không nên tự gắn xác suất từ mẫu nhỏ?
+### 6.2. Why Not Assign Probabilities from Small Samples?
 
-Tám tuần dữ liệu là ví dụ phù hợp để học phép tính, nhưng chưa đủ để mô tả đáng tin cậy mọi biến cố. Có thể có mùa cao điểm, tuần nghỉ lễ, đợt bảo trì lớn hoặc sự cố hiếm chưa từng xuất hiện.
+Eight weeks of data is great for learning the mechanics, yet insufficient to capture every rare event reliably. Peak seasons, holidays, major maintenance, or rare outages may never have appeared in those eight weeks.
 
-Ngay cả mô phỏng 10.000 lần cũng **không tạo ra 10.000 tuần quan sát độc lập**: các lượt đó chỉ tổ hợp lại tám tuần đã có. Tăng số lần chạy giúp kết quả tính toán ổn định hơn dưới mô hình, **không khắc phục được việc mẫu lịch sử không đại diện**.
+Even 10,000 runs **do not manufacture 10,000 independent observed weeks**: they merely recombine the existing eight. More runs stabilize model arithmetic, **not unrepresentative historical samples**.
 
-Nên ghi vào báo cáo:
+Include in reports:
 
-- Khoảng thời gian lịch sử được dùng và lý do chọn.
-- Định nghĩa “Done” và đơn vị throughput.
-- Số hạng mục còn lại, việc đang làm dở, mức thay đổi phạm vi dự kiến.
-- Thay đổi năng lực, chính sách WIP hoặc quy trình có thể khiến lịch sử không còn tương đồng.
-- Các kết quả P50/P85/P95 **chỉ sau khi mô phỏng thực sự được thực hiện**, không bịa số hoặc xem chúng là bảo đảm.
+- Historical window used and selection rationale.
+- Definition of "Done" and throughput units.
+- Remaining items, active WIP, and expected scope churn.
+- Capacity, WIP policy, or process changes making history less comparable.
+- P50/P85/P95 figures **only after running an actual simulation**, never fabricated or treated as guarantees.
 
-### 6.3. Hai câu hỏi mô phỏng cần phân biệt
+### 6.3. Distinguish Two Simulation Questions
 
-| Câu hỏi | Đầu vào cố định | Kết quả mô phỏng |
+| Question | Fixed input | Simulation output |
 | --- | --- | --- |
-| **When — Khi nào xong?** | Số hạng mục cần hoàn tất, phân bố throughput lịch sử | Phân bố số tuần cần để hoàn tất |
-| **How many — Xong bao nhiêu?** | Số tuần còn lại, phân bố throughput lịch sử | Phân bố số hạng mục có thể hoàn tất trong thời hạn |
+| **When will it finish?** | Items to complete, historical throughput distribution | Distribution of weeks required |
+| **How many will finish?** | Weeks remaining, historical throughput distribution | Distribution of items completable within deadline |
 
-Không được dùng kết quả “P85 của số tuần cần hoàn tất 18 hạng mục” thay thế trực tiếp cho “P85 số hạng mục hoàn tất trong bốn tuần”. Hai bài toán có **biến đầu ra khác nhau**, cần mô phỏng và diễn giải đúng.
+Never swap "P85 weeks to finish 18 items" directly for "P85 items completable in four weeks." The two problems model **different output variables** and must be simulated and interpreted properly.
 
-## 7. Cycle time: dự báo thời gian hoàn thành một hạng mục
+## 7. Cycle Time: Forecasting Single-Item Completion Duration
 
-Thông lượng trả lời về **tập hạng mục**. Với một hạng mục đã bắt đầu, người liên quan có thể muốn biết: “Story này thường đi hết luồng trong bao lâu?”.
+Throughput answers about a **batch of items**. For an item already underway, stakeholders may ask: "How long does a story like this usually take to clear the flow?"
 
-Hãy dùng **phân bố cycle time** của những hạng mục hoàn tất, cùng định nghĩa bắt đầu/kết thúc và cùng loại công việc nếu có thể.
+Use the **cycle time distribution** of completed items sharing the same start/end definitions and work type where possible.
 
-### 7.1. Ví dụ dữ liệu cycle time
+### 7.1. Cycle Time Data Example
 
-Giả sử 12 hạng mục cùng loại đã hoàn tất có cycle time tính theo **ngày làm việc**, sắp xếp tăng dần:
+Suppose 12 completed items of the same type have cycle times in **working days**, sorted ascending:
 
 ~~~text
 2, 3, 4, 4, 5, 5, 6, 6, 7, 8, 9, 14
 ~~~
 
-| Thống kê mô tả | Giá trị | Ý nghĩa |
+| Descriptive statistic | Value | Meaning |
 | --- | --- | --- |
-| Số hạng mục | 12 | Quy mô mẫu nhỏ, chỉ để minh họa |
-| Nhỏ nhất | 2 ngày | Hạng mục nhanh nhất trong mẫu |
-| Trung vị (median) | 5,5 ngày | Trung bình của giá trị ở vị trí 6 và 7 trong 12 quan sát |
-| Trung bình | \(73/12\approx6{,}08\) ngày | Bị kéo lên bởi hạng mục 14 ngày |
-| P85 theo cách **nearest-rank** | 9 ngày | Quan sát tại vị trí \(\lceil0{,}85\times12\rceil=11\) |
-| P95 theo cách **nearest-rank** | 14 ngày | Quan sát tại vị trí \(\lceil0{,}95\times12\rceil=12\) |
+| Item count | 12 | Small sample, illustrative only |
+| Minimum | 2 days | Fastest item in sample |
+| Median | 5.5 days | Average of 6th and 7th values among 12 observations |
+| Mean | \(73/12\approx6.08\) days | Pulled upward by the 14-day outlier |
+| **Nearest-rank** P85 | 9 days | Observation at rank \(\lceil0.85\times12\rceil=11\) |
+| **Nearest-rank** P95 | 14 days | Observation at rank \(\lceil0.95\times12\rceil=12\) |
 
-**Lưu ý về phân vị:** Có nhiều phương pháp ước lượng percentile, nên công cụ thống kê khác có thể cho số khác với cách **nearest-rank** ở mẫu nhỏ. Khi dùng một con số trong báo cáo hoặc Service Level Expectation, hãy ghi rõ phương pháp tính và khung dữ liệu.
+**Note on percentiles:** Multiple percentile estimation formulas exist, so different statistical tools may produce slightly different figures than **nearest-rank** on small samples. When reporting a number or setting a Service Level Expectation, state the calculation method and dataset window.
 
-Trong 12 quan sát này, có **11 hạng mục hoàn tất trong không quá 9 ngày**, còn một hạng mục mất 14 ngày. Nói “P85 khoảng 9 ngày trong mẫu” là cách mô tả lịch sử theo phương pháp đã chọn; **không bảo đảm hạng mục tiếp theo sẽ xong trong 9 ngày với xác suất đúng bằng 85%**.
+Among these 12 observations, **11 items finished within 9 days**, while one took 14 days. Saying "historical P85 is 9 days in this sample" describes history under the chosen method; **it does not guarantee the next item finishes within 9 days with exact 85% probability**.
 
-### 7.2. Vì sao chỉ nhìn trung bình dễ gây hiểu nhầm?
+### 7.2. Why Looking Only at the Average Misleads
 
-Nếu nhóm chỉ báo “cycle time trung bình 6 ngày”, một người có thể ngộ nhận rằng phần lớn story sẽ xong đúng ngày thứ sáu. Nhưng dữ liệu có một hạng mục kéo dài 14 ngày; phân bố không đối xứng.
+If a team reports "average cycle time is 6 days," listeners may assume most stories finish right on day six. Yet the sample includes a 14-day item; the distribution is skewed.
 
-Trung vị, các phân vị cao hơn và biểu đồ phân bố giúp diễn đạt rõ mức biến động. **Phân vị cao không phải hạn chót phải ép mọi hạng mục đạt bằng mọi giá**. Nó là cơ sở nhận diện rủi ro và trao đổi kỳ vọng.
+Medians, higher percentiles, and distribution charts clarify variance. **Higher percentiles are not rigid deadlines to force onto every item.** They support risk identification and expectation setting.
 
-Khi chọn dữ liệu nên cân nhắc:
+When selecting data, check:
 
-- Hạng mục nào đủ giống nhau về loại, kích thước và điều kiện hoàn tất?
-- Số lượng mẫu có đủ lớn để ước lượng phân vị ổn định không?
-- Có thay đổi lớn nào về nhóm, quy trình, môi trường hoặc cách đo?
-- Có hạng mục bị chặn rất lâu chưa hoàn tất và do đó chưa xuất hiện trong tập cycle time hoàn thành?
-- Có cần đo theo ngày làm việc hay ngày lịch, và điểm bắt đầu đã được xác định giống nhau?
+- Which items share similar type, size, and completion conditions?
+- Is sample size sufficient for stable percentile estimates?
+- Have team, process, environment, or measurement shifts occurred?
+- Are long-blocked items still unfinished and therefore absent from completed cycle times?
+- Are times measured in working days or calendar days, with consistent start points?
 
-## 8. Service Level Expectation và tuổi công việc đang làm
+## 8. Service Level Expectation and Work Item Age
 
-Trong quản lý dòng chảy, nhóm có thể thiết lập **Service Level Expectation (SLE)**: một kỳ vọng dựa trên dữ liệu về thời gian một hạng mục cần để đi hết luồng, thường được diễn đạt bằng **thời gian và xác suất/khoảng tỷ lệ dự kiến**.
+In flow management, teams can establish a **Service Level Expectation (SLE)**: a data-informed expectation of how long an item takes to traverse the workflow, usually expressed as **a duration and expected probability/proportion**.
 
-Ví dụ:
+Example:
 
-> “Đối với loại hạng mục tính năng nhỏ với ranh giới từ lúc bắt đầu phát triển đến lúc đạt Done, chúng tôi đang dùng kỳ vọng khoảng **85% hoàn tất trong không quá 9 ngày làm việc**, dựa trên số liệu lịch sử hiện có. Mẫu này còn nhỏ và sẽ được cập nhật.”
+> "For small feature items measured from development start to Done, we currently use an expectation of roughly **85% completing within 9 working days**, based on available history. This sample is still small and will be updated."
 
-Đây là **ví dụ về cách phát biểu SLE**, không phải chỉ tiêu bắt buộc của mọi nhóm. Nếu chỉ có 12 hạng mục như mẫu trên, hãy nói rõ mức tin cậy của ước lượng còn hạn chế và không biến con số đó thành điều khoản bảo đảm.
+This is an **example SLE statement**, not a mandatory quota for every team. With just 12 items like above, explicitly note low precision and never treat it as a contractual warranty.
 
-### 8.1. Work item age giúp phát hiện sớm việc có nguy cơ chậm
+### 8.1. Work Item Age Spots Late Risks Early
 
-**Cycle time** chỉ tính đầy đủ khi một hạng mục đã Done. **Work item age** đo từ lúc bắt đầu đến *hiện tại* cho hạng mục còn đang làm.
+**Cycle time** is finalized only once an item reaches Done. **Work item age** measures elapsed time from start to *now* for active items.
 
-Giả sử có ba hạng mục đang thực hiện:
+Suppose three items are currently in progress:
 
-| Hạng mục | Tuổi hiện tại | So với P85 = 9 ngày của mẫu | Hành động phù hợp |
+| Item | Current age | Compared to sample P85 = 9 days | Appropriate action |
 | --- | ---: | --- | --- |
-| A — Sửa thông tin khóa | 2 ngày | Còn trẻ so với mẫu | Theo dõi bình thường, bảo đảm không bị chặn |
-| B — Lưu yêu thích | 8 ngày | Gần mốc lịch sử | Kiểm tra hàng chờ review, phụ thuộc, khả năng hoàn tất |
-| C — Tích hợp đăng ký | 11 ngày | Đã vượt mốc lịch sử | Tập trung gỡ nghẽn, trao đổi tác động và điều chỉnh ưu tiên |
+| A — Edit course details | 2 days | Young relative to sample | Monitor normally, ensure unblocked |
+| B — Save favorites | 8 days | Approaching historical mark | Check review queue, dependencies, completion path |
+| C — Enrollment integration | 11 days | Exceeded historical mark | Swarm to unblock, communicate impact, adjust priority |
 
-**Không nên tính “C chắc còn 14 − 11 = 3 ngày”** chỉ vì cycle time dài nhất trong mẫu cũ là 14. Các hạng mục còn tồn tại đã vượt qua một số mốc của phân bố; dự báo thời gian còn lại cần dữ liệu và mô hình phù hợp với **điều kiện đã sống sót đến tuổi hiện tại**, cùng bối cảnh thực tế của hạng mục.
+**Do not calculate "C definitely has 14 − 11 = 3 days left"** just because the longest past cycle time was 14. Items surviving past earlier milestones require **age-conditioned remaining-time analysis** alongside real item status.
 
-Một thông tin đơn giản như “Story C đã 11 ngày và chưa Done, đang chờ môi trường tích hợp” thường hữu ích hơn lời hứa thiếu căn cứ về đúng ngày hoàn tất.
+A plain update like "Story C is at 11 days and not yet Done, waiting on integration environment" beats an unfounded promise of an exact finish date.
 
-### 8.2. Tránh thiên lệch chỉ nhìn công việc đã Done
+### 8.2. Avoid Survivorship Bias on Done Work Only
 
-Nếu chỉ tính cycle time của hạng mục hoàn tất trong một tuần, nhóm có thể thấy chỉ số rất đẹp vì toàn bộ hạng mục khó còn tồn trong luồng. Đây là một dạng **thiên lệch chọn mẫu**.
+Measuring only items that finished this week can make metrics look great while all difficult items stay stuck in progress. That is **selection/survivorship bias**.
 
-Khi đánh giá khả năng giao hàng, hãy xem đồng thời:
+To evaluate delivery capability, inspect simultaneously:
 
-1. Phân bố cycle time của hạng mục đã hoàn tất.
-2. Work item age của hạng mục chưa hoàn tất.
-3. Số lượng WIP và nơi công việc đang bị chặn.
-4. Throughput theo thời gian để biết luồng đang hoàn tất được bao nhiêu.
+1. Cycle time distribution of completed items.
+2. Work item age of unfinished items.
+3. WIP levels and where items are blocked.
+4. Throughput over time to track system completion output.
 
-Cải thiện một chỉ số riêng lẻ không bảo đảm hệ thống đã tốt hơn. Ví dụ, chỉ chọn hạng mục cực nhỏ có thể làm cycle time thấp nhưng backlog có giá trị cao vẫn tồn đọng.
+Optimizing one metric in isolation does not prove system improvement. Picking only tiny items lowers cycle time while high-value backlog items sit untouched.
 
-## 9. Mối quan hệ giữa WIP, throughput và cycle time
+## 9. Relationship Among WIP, Throughput, and Cycle Time
 
-Trong một hệ thống luồng **đủ ổn định và thỏa mãn các giả định cần thiết**, **Little's Law** diễn đạt mối quan hệ giữa WIP trung bình, tốc độ hoàn tất trung bình và thời gian một hạng mục nằm trong hệ thống:
-
-\[
-\text{WIP trung bình}
-=\text{Thông lượng trung bình}\times\text{Cycle time trung bình}
-\]
-
-Ví dụ *độc lập với dữ liệu ở các phần trên*: một hệ thống có WIP trung bình khoảng **6 hạng mục** và throughput trung bình **3 hạng mục/tuần**. Khi các ranh giới và giả định ổn định được đáp ứng, cycle time trung bình tương ứng xấp xỉ:
+In a flow system that is **sufficiently stable and meets required assumptions**, **Little's Law** expresses the relationship among average WIP, average completion rate, and average system residence time:
 
 \[
-\frac{6\ \text{hạng mục}}{3\ \text{hạng mục/tuần}}
-=2\ \text{tuần}
+\text{Average WIP}
+=\text{Average Throughput}\times\text{Average Cycle Time}
 \]
 
-Đây là **quan hệ ở mức trung bình dài hạn**, không nói hạng mục nào cũng mất hai tuần và không thể được dùng như công thức dự báo chắc chắn trong hệ thống có biến động lớn.
+An example *independent of the data above*: a system averaging **6 items** in progress with average throughput of **3 items/week**—when boundaries and stability hold—yields an approximate average cycle time of:
 
-Các điều kiện phải cân nhắc: cùng ranh giới đo, đơn vị thời gian nhất quán, quá trình đủ ổn định, dòng vào và ra không tạo xu hướng WIP tăng vô hạn, không có cách đếm lại hạng mục hoặc thay đổi quy tắc đo liên tục.
+\[
+\frac{6\ \text{items}}{3\ \text{items/week}}
+=2\ \text{weeks}
+\]
 
-**Giảm WIP có thể giúp giảm thời gian chờ và cycle time**, nhất là khi nhóm đang mở quá nhiều việc. Nhưng không phải cứ giảm WIP một nửa là mọi story chắc chắn nhanh gấp đôi: năng lực và throughput cũng có thể thay đổi khi luồng bị thiếu việc, phụ thuộc bên ngoài hoặc giới hạn kỹ năng.
+This is a **long-run average relationship**, not a rule that every item takes two weeks or a reliable formula in highly volatile systems.
 
-### Đừng tối ưu WIP bằng cách giấu công việc
+Conditions to check: identical boundaries, consistent time units, sufficient stability, arrivals not causing unbounded WIP growth, and no continual item re-counting or shifting rules.
 
-Nếu nhóm đổi trạng thái từ “Đang làm” sang “Chưa bắt đầu” chỉ để con số WIP nhỏ đi dù công việc vẫn thực chất đang thực hiện, số liệu sẽ mất ý nghĩa. Chính sách luồng và ranh giới đo cần phản ánh công việc thật.
+**Lowering WIP can reduce waiting and cycle time**, especially when teams juggle too many open items. Yet halving WIP does not automatically double every item's speed: capacity and throughput can also shift if queues starve, external dependencies block work, or skill constraints bind.
 
-## 10. Những biến động khiến dự báo cũ không còn phù hợp
+### Do Not Optimize WIP by Hiding Work
 
-Dữ liệu lịch sử là bằng chứng, không phải định luật. Khi điều kiện vận hành thay đổi, nhóm cần cập nhật giả định hoặc chia dữ liệu thành những nhóm so sánh được.
+Moving cards from "In progress" back to "Not started" merely to shrink WIP counts while work is actively underway destroys metric integrity. Flow policies and measurement boundaries must mirror real work.
 
-| Thay đổi | Tác động có thể có | Cách xử lý |
+## 10. Shifts That Invalidate Old Forecasts
+
+Historical data is evidence, not a physical law. When operating conditions shift, update assumptions or segment comparable datasets.
+
+| Change | Possible impact | How to handle |
 | --- | --- | --- |
-| Nhóm tăng hoặc giảm người, đổi chuyên môn | Throughput và hàng chờ có thể thay đổi | Dùng dữ liệu mới và xem phụ thuộc kỹ năng |
-| Phân rã story nhỏ hơn nhiều | Số item hoàn tất có thể tăng mà giá trị không tăng tương ứng | Chuẩn hóa đơn vị hạng mục hoặc phân nhóm theo loại |
-| Definition of Done thay đổi | Số được tính Done không còn tương đồng | Ghi ngày thay đổi, tránh so sánh trực tiếp mà không giải thích |
-| Sự cố vận hành tăng đột ngột | Năng lực cho backlog giảm, WIP có thể bị chặn | Phân loại sự cố, cập nhật dự báo và chính sách ưu tiên |
-| Phần mềm mới có nhiều tích hợp phức tạp | Cycle time có thể dài hơn lịch sử tính năng đơn giản | Dự báo riêng cho loại công việc hoặc mô hình rủi ro |
-| Tự động hóa kiểm thử và CI ổn định hơn | Luồng có thể cải thiện, nhưng cần thời gian quan sát | Theo dõi mẫu sau cải tiến, không áp lịch sử cũ mãi |
-| Ngày nghỉ, mùa cao điểm, thay đổi thị trường | Lượng việc mới hoặc thời gian khả dụng thay đổi | Dự báo theo lịch thực tế, tránh coi mọi tuần tương đương |
-| Backlog liên tục được bổ sung | Mốc hoàn thành toàn bộ backlog có thể lùi mãi | Tách phạm vi mục tiêu đã thống nhất khỏi mọi yêu cầu mới |
+| Headcount or skill changes | Throughput and queues may shift | Use fresh data and check skill dependencies |
+| Splitting stories much smaller | Item counts rise without proportional value gain | Standardize item units or group by type |
+| Definition of Done changes | Done counts lose comparability | Record change date; avoid direct unannotated comparison |
+| Sudden spike in production incidents | Backlog capacity drops, WIP stalls | Classify incidents, update forecasts and priority policies |
+| Upcoming work has heavy complex integrations | Cycle time may exceed simple-feature history | Forecast separately by work type or risk model |
+| Test automation and CI stabilize | Flow may improve, yet needs observation time | Track post-improvement samples instead of clinging to old history |
+| Holidays, peak seasons, market events | Arrivals or available capacity shift | Forecast using real calendars rather than treating all weeks identically |
+| Backlog grows continually | "Finish entire backlog" date slips endlessly | Separate agreed target scope from new incoming requests |
 
-### 10.1. “Bao giờ hết backlog?” có thể là câu hỏi không phù hợp
+### 10.1. "When Will the Backlog Be Empty?" Can Be the Wrong Question
 
-Product Backlog là danh sách phát triển theo điều nhóm học được. Nó có thể được bổ sung, loại bỏ hoặc sắp thứ tự lại sau phản hồi người dùng. Nếu mỗi tuần xuất hiện năm hạng mục mới trong khi throughput trung bình là bốn hạng mục/tuần, **số lượng backlog có xu hướng tăng**; việc dự báo “ngày xong toàn bộ backlog” có thể không mang ý nghĩa.
+A Product Backlog evolves with learning. Items get added, removed, or reordered from user feedback. If five new items arrive weekly while average throughput is four, **the backlog tends to grow**; forecasting "when the entire backlog ends" becomes meaningless.
 
-Một câu hỏi tốt hơn:
+A better question:
 
-> “Khi nào chúng ta có thể hoàn thành **nhóm hạng mục cần thiết cho phiên bản tuyển sinh**, với các điều kiện chất lượng và ranh giới phạm vi đã thống nhất?”
+> "When can we complete **the group of items needed for the enrollment release**, under agreed quality standards and scope boundaries?"
 
-Khi phạm vi thay đổi, cần tính lại số việc còn lại; giữ bản ghi giả định để tránh việc hai bên trao đổi trên hai backlog khác nhau.
+When scope shifts, recalculate remaining work; log assumptions so stakeholders never argue over two different backlogs.
 
-### 10.2. Tách luồng cho các loại hạng mục thật khác nhau
+### 10.2. Separate Flows for Truly Different Item Types
 
-Thông lượng tổng có thể bao gồm sửa lỗi nhỏ, yêu cầu hỗ trợ, tính năng lớn và nghiên cứu. Nếu bản phát hành mới chỉ có những tích hợp phức tạp, lấy số item tổng rồi chia trung bình có thể lạc quan.
+Aggregate throughput may mix tiny bug fixes, support requests, large features, and spikes. If the next release consists purely of complex integrations, dividing by overall average item throughput is overly optimistic.
 
-Có thể:
+Options include:
 
-- Tạo phân loại theo **loại công việc và quy tắc Done tương đồng**.
-- Đánh giá kích thước story và chia hạng mục thành phần giá trị nhỏ, tương đối nhất quán.
-- Mô phỏng riêng theo nhóm hoặc bổ sung giả định năng lực, nhưng không phân nhóm quá nhỏ khiến mỗi nhóm có ít dữ liệu.
-- Trình bày mức bất định rõ hơn nếu dữ liệu tương đồng không đủ.
+- Classify by **work type and comparable Done rules**.
+- Review story sizes and split items into fairly consistent, small value slices.
+- Simulate separately per class or adjust capacity assumptions—without slicing groups so thin that sample sizes collapse.
+- Communicate wider uncertainty if comparable data is lacking.
 
-Phân nhóm không phải để loại bỏ những tuần “xấu” hoặc hạng mục khó khỏi kết quả. Nó nhằm mô hình hóa **sự khác biệt thực sự có căn cứ**.
+Segmentation is not for hiding "bad" weeks or hard items; it models **genuine, evidence-backed structural differences**.
 
-## 11. Dùng dữ liệu để cập nhật dự báo theo nhịp Agile
+## 11. Using Data to Update Forecasts on an Agile Cadence
 
-Một quy trình nhẹ có thể dùng hằng tuần hoặc tại thời điểm bổ sung backlog:
+A lightweight cycle usable weekly or upon major backlog changes:
 
 ~~~mermaid
 flowchart TD
-    A["Xác định phạm vi và câu hỏi dự báo"]
-    B["Lấy dữ liệu Done, throughput, cycle time, WIP, age"]
-    C["Kiểm tra chất lượng và tính tương đồng"]
-    D["Tính kịch bản hoặc mô phỏng phân bố"]
-    E["Trình bày giả định, mốc và mức bất định"]
-    F["Trao đổi ưu tiên, phạm vi, rủi ro và năng lực"]
-    G["Giao phần tăng dần, nhận phản hồi và cập nhật"]
+    A["Define scope and forecast question"]
+    B["Gather Done, throughput, cycle time, WIP, age data"]
+    C["Check data quality and comparability"]
+    D["Calculate scenarios or simulate distributions"]
+    E["Share assumptions, milestones, and uncertainty"]
+    F["Discuss priorities, scope, risks, and capacity"]
+    G["Deliver increments, gather feedback, and update"]
     A --> B --> C --> D --> E --> F --> G --> B
 ~~~
 
-### Bước 1 — Xác định câu hỏi cần trả lời
+### Step 1 — Define the Question to Answer
 
-Đừng bắt đầu bằng “hãy xuất biểu đồ đẹp”. Hỏi rõ:
+Do not start with "export a pretty chart." Clarify:
 
-- Dự báo **khi nào hoàn thành N hạng mục** hay **bao nhiêu hạng mục trước ngày X**?
-- Đang tính tới mốc **Done**, **phát hành** hay **người dùng đã sử dụng được**?
-- Người nhận dự báo cần mốc trung tâm hay cần khoảng phù hợp mức rủi ro của quyết định?
-- Phạm vi là toàn bộ backlog thay đổi liên tục hay một nhóm hạng mục có mục tiêu rõ?
+- Forecasting **when N items finish** or **how many items finish by date X**?
+- Measuring to **Done**, **release**, or **users actively benefiting**?
+- Does the recipient need a central mark or a range matching decision risk tolerance?
+- Is scope a continuously changing backlog or a clearly bounded target set?
 
-### Bước 2 — Thu thập dữ liệu và kiểm tra ranh giới
+### Step 2 — Collect Data and Check Boundaries
 
-Lấy ngày bắt đầu/hoàn tất, loại hạng mục, WIP, tuổi công việc, các tuần throughput; kiểm tra trạng thái bị ghi sai, thay đổi workflow, gộp/chia task và sự khác biệt về thời gian nghỉ.
+Pull start/completion dates, item types, WIP, work item age, and weekly throughput; check for mislogged statuses, workflow changes, merged/split tasks, and holidays.
 
-Không có dữ liệu đáng tin thì **chưa nên khẳng định một xác suất giao hàng**. Có thể dùng nhận định của chuyên gia như giả định ban đầu, đồng thời thiết lập đo lường để cập nhật bằng dữ liệu thật.
+Without trustworthy data, **do not claim a delivery probability**. Use expert judgment as initial assumptions while establishing proper measurement to replace guesses with real data.
 
-### Bước 3 — Lập dự báo với giả định phù hợp
+### Step 3 — Build Forecasts with Fitting Assumptions
 
-- Với số hạng mục cố định: thử **throughput trung bình**, kịch bản và mô phỏng.
-- Với thời gian hạng mục: xem **cycle time distribution**, percentiles, work item age.
-- Với công việc có WIP cao: tìm nút nghẽn trước khi chỉ dựa vào tỷ lệ hoàn tất.
-- Với thay đổi đột ngột: dùng kịch bản năng lực khác nhau hoặc ghi rõ dữ liệu mới còn thiếu.
+- Fixed item set: check **average throughput**, scenarios, and simulation.
+- Single-item duration: inspect **cycle time distributions**, percentiles, and work item age.
+- High-WIP systems: resolve bottlenecks before trusting raw completion rates.
+- Sudden shifts: run varying capacity scenarios or explicitly flag missing current data.
 
-### Bước 4 — Thảo luận quyết định dựa trên dự báo
+### Step 4 — Discuss Decisions Based on the Forecast
 
-Nếu thời hạn ba tuần nhưng phạm vi 18 hạng mục đòi hỏi liên tục đạt tuần cao nhất lịch sử, nhóm có thể:
+If the deadline is three weeks yet 18 items demand matching the best historical week every single week, the team can:
 
-1. Ưu tiên những lát cắt mang lại giá trị thiết yếu cho người dùng.
-2. Chia nhỏ các hạng mục có thể giao độc lập.
-3. Giảm WIP và ưu tiên xử lý review/kiểm thử để tăng khả năng hoàn tất.
-4. Giải quyết phụ thuộc hoặc rủi ro tích hợp càng sớm càng tốt.
-5. Thương lượng phạm vi, thời hạn hoặc nguồn lực với người có thẩm quyền.
-6. Giữ **Definition of Done** và các tiêu chuẩn an toàn bắt buộc; không tạo throughput giả bằng cách đổi nghĩa chữ “hoàn tất”.
+1. Prioritize slices delivering essential user value.
+2. Split items deliverable independently.
+3. Lower WIP and clear review/testing queues to raise completion capability.
+4. Resolve dependencies or integration risks as early as possible.
+5. Negotiate scope, deadlines, or resources with authorized decision-makers.
+6. Uphold **Definition of Done** and mandatory safety standards; never fake throughput by redefining "Done."
 
-Không nên tự suy ra rằng “thêm người chắc chắn tăng throughput theo tỷ lệ”, vì onboarding, phụ thuộc kỹ năng và khả năng phối hợp có thể khiến hiệu quả thay đổi chậm.
+Do not assume "adding people raises throughput proportionally," as onboarding, skill bottlenecks, and coordination overhead slow gains.
 
-### Bước 5 — Cập nhật và kiểm tra sai lệch
+### Step 5 — Update and Check Variance
 
-Mỗi kỳ, xem:
+Each cadence, inspect:
 
-- Số hạng mục thực sự hoàn tất so với phân bố dự báo.
-- Câu hỏi sản phẩm hoặc yêu cầu mới nào làm thay đổi phạm vi.
-- Công việc nào già đi trong luồng, tại sao còn bị chặn.
-- Những thay đổi năng lực hoặc chất lượng làm dữ liệu cũ kém phù hợp.
-- Dự báo có đang liên tục quá lạc quan hoặc quá bi quan, và vì sao.
+- Actual completed items versus forecast distribution.
+- Product discoveries or new requests altering scope.
+- Which items are aging in flow and why they are blocked.
+- Capacity or quality shifts making old data less relevant.
+- Whether forecasts systematically lean optimistic or pessimistic, and why.
 
-Nếu dự báo lệch, hãy cải thiện **mô hình và hệ thống làm việc**, không sửa số liệu quá khứ hoặc tìm người chịu lỗi chỉ vì tuần vừa rồi có biến động.
+When forecasts miss, improve **the model and work system**—do not doctor past data or blame individuals for normal weekly variance.
 
-## 12. Trình bày dự báo sao cho người liên quan có thể quyết định
+## 12. Presenting Forecasts So Stakeholders Can Decide
 
-Một bản báo cáo dự báo tốt có thể rất ngắn nhưng cần đủ ngữ cảnh:
+A good forecast report can be very short while carrying full context:
 
-| Thành phần | Ví dụ minh họa |
+| Component | Illustrative example |
 | --- | --- |
-| **Câu hỏi** | Khi nào hoàn tất 18 hạng mục cốt lõi của luồng đăng ký khóa học? |
-| **Mốc Done** | Hạng mục đáp ứng DoD, chưa bao gồm thủ tục phát hành sau đó nếu có |
-| **Dữ liệu** | 8 tuần gần nhất: 4, 5, 3, 6, 5, 4, 5, 4 hạng mục hoàn tất/tuần |
-| **Thông tin trung tâm** | Trung bình 4,5/tuần; phép chia 18/4,5 cho kết quả 4 tuần |
-| **Biến động** | Quan sát trong mẫu có tuần từ 3 đến 6 hạng mục |
-| **Giới hạn** | Mẫu nhỏ, phạm vi và cách chia item cần tương đồng; dự báo chưa bao gồm thay đổi lớn |
-| **Quyết định cần thiết** | Ưu tiên lát cắt phải có trong bản mở tuyển sinh; xử lý rủi ro tích hợp sớm |
-| **Cập nhật** | Xem lại sau mỗi tuần khi có throughput và WIP mới |
+| **Question** | When will the 18 core course-enrollment flow items finish? |
+| **Done milestone** | Items meet DoD, excluding post-Done release procedures if any |
+| **Data** | Last 8 weeks: 4, 5, 3, 6, 5, 4, 5, 4 completed items/week |
+| **Central metric** | Average 4.5/week; 18/4.5 gives 4 weeks |
+| **Variance** | Sample weeks ranged from 3 to 6 items |
+| **Limitations** | Small sample, assumes comparable scope/splitting; excludes major emergent changes |
+| **Required decision** | Prioritize must-have slices for enrollment launch; de-risk integrations early |
+| **Updates** | Revisit weekly as fresh throughput and WIP arrive |
 
-Nếu đã chạy mô phỏng, thêm **mốc P50/P85/P95 thực tế** và phương pháp lấy mẫu. Nếu chưa chạy, chỉ trình bày kịch bản hoặc phép tính trung tâm và **nói rõ chưa có xác suất định lượng đáng tin cậy**.
+If a simulation was run, add **actual P50/P85/P95 milestones** and sampling details. If not, present scenarios or central arithmetic and **state clearly that no quantified probability is yet established**.
 
-### Cách diễn đạt nên tránh và nên dùng
+### Phrasing to Avoid vs. Phrasing to Use
 
-| Tránh nói | Nên nói |
+| Avoid saying | Say instead |
 | --- | --- |
-| “Theo tốc độ trung bình, chắc chắn bốn tuần xong.” | “Bốn tuần là phép tính trung tâm theo dữ liệu hiện tại; còn biến động và giả định cần theo dõi.” |
-| “85% story sẽ xong trong chín ngày nên story này còn đúng ba ngày.” | “P85 lịch sử là chín ngày; story hiện tại đã tồn lâu cần kiểm tra trạng thái và rủi ro riêng.” |
-| “Tuần trước chỉ làm được ba việc nên đội kém hiệu quả.” | “Tuần đó có sự cố tích hợp; cần xem công việc bị chặn, chất lượng và mức biến động trước khi kết luận.” |
-| “Tăng velocity là có thể cam kết giao sớm hơn.” | “Cần xem throughput thực tế, chất lượng Done, loại công việc và năng lực để dự báo.” |
-| “Đã tăng throughput nên chắc chắn giá trị sản phẩm tăng.” | “Cần kiểm tra phản hồi người dùng và outcome; số hạng mục hoàn tất không tự đo giá trị.” |
+| "At average speed, it will definitely finish in four weeks." | "Four weeks is our central calculation from current data; variance and assumptions need tracking." |
+| "85% of stories finish in nine days, so this story has three days left." | "Historical P85 is nine days; this aging story needs individual status and risk inspection." |
+| "Last week only three items finished, so the team is underperforming." | "An integration incident occurred; check blocked work, quality, and variance before judging." |
+| "Raising velocity means we can commit earlier." | "Inspect actual throughput, Done quality, work types, and capacity to forecast." |
+| "Throughput rose, so product value definitely rose." | "Verify user feedback and outcomes; item count alone does not measure value." |
 
-## 13. Áp dụng dự báo với Scrum, Kanban và XP
+## 13. Applying Forecasting with Scrum, Kanban, and XP
 
-### 13.1. Scrum: dự báo để hỗ trợ mục tiêu, không thay thế Sprint Goal
+### 13.1. Scrum: Forecasting Supports Goals Without Replacing the Sprint Goal
 
-Trong Scrum, Product Owner chịu trách nhiệm giá trị và thứ tự Product Backlog. Developers chọn các Product Backlog Item trong Sprint Planning qua trao đổi với Product Owner, dựa trên năng lực, hiểu biết về công việc và Definition of Done. Scrum Team cùng tạo Sprint Goal.
+In Scrum, the Product Owner is accountable for product value and Product Backlog ordering. Developers select PBIs during Sprint Planning through discussion with the Product Owner based on capacity, work understanding, and Definition of Done. The Scrum Team collaborates on the Sprint Goal.
 
-Thông lượng và cycle time có thể giúp thảo luận việc gì **có khả năng hoàn tất**, nhưng Scrum **không bắt buộc** dùng số story point, velocity hoặc một phương pháp dự báo duy nhất. **Sprint Goal là commitment**, còn danh sách item được chọn và kế hoạch thực hiện có thể được làm rõ hoặc điều chỉnh phù hợp khi có thông tin mới.
+Throughput and cycle time help discuss what is **likely completable**, yet Scrum **does not mandate** story points, velocity, or a single forecasting technique. The **Sprint Goal is the commitment**, whereas selected items and plans adapt as new insights emerge.
 
-Sprint Review cung cấp cơ hội kiểm tra kết quả và điều chỉnh Product Backlog theo giá trị mới học được; Sprint Retrospective giúp nhóm xem lại nút nghẽn, DoD và độ tin cậy của cách dự báo.
+Sprint Review offers a chance to inspect outcomes and adapt the Product Backlog; Sprint Retrospective lets the team examine bottlenecks, DoD, and forecast reliability.
 
-**Lưu ý:** Nếu throughput được tính theo tuần trong khi Sprint dài hai tuần, cần thống nhất cách quy đổi và lấy dữ liệu. Không nên trộn “item/Sprint” với “item/tuần” trong một phép tính.
+**Note:** When throughput is measured weekly on two-week Sprints, align conversion and sampling rules. Never mix "items/Sprint" with "items/week" in one calculation.
 
-### 13.2. Kanban: dự báo dòng công việc và Service Level Expectation
+### 13.2. Kanban: Workflow Forecasting and Service Level Expectations
 
-Kanban thường chú trọng **WIP, throughput, work item age và cycle time**, cùng chính sách luồng rõ ràng. Dữ liệu này hỗ trợ:
+Kanban stresses **WIP, throughput, work item age, and cycle time**, paired with explicit flow policies. This data supports:
 
-- Dự báo khi nào một nhóm hạng mục có thể hoàn tất.
-- Thiết lập kỳ vọng thời gian hoàn thành theo loại công việc.
-- Phát hiện hạng mục già đi và hàng chờ cần ưu tiên gỡ nghẽn.
-- Điều chỉnh giới hạn WIP, chính sách kéo việc và mức ưu tiên khi công việc khẩn xuất hiện.
+- Forecasting when a batch of items may finish.
+- Setting cycle time expectations per work type.
+- Spotting aging items and queues needing unblocking.
+- Adjusting WIP limits, pull policies, and priority rules when urgent work arrives.
 
-Một SLE rõ ràng cần nêu **đơn vị thời gian, xác suất/kỳ vọng và các mốc bắt đầu/kết thúc**. Nó giúp trao đổi với các bên liên quan nhưng không mặc định là bảo đảm theo hợp đồng.
+A clear SLE states **time unit, probability/expectation, and start/end milestones**. It guides stakeholder conversations without defaulting to a contractual guarantee.
 
-### 13.3. XP: dữ liệu phải phản ánh khả năng giao giá trị có chất lượng
+### 13.3. XP: Data Must Reflect Quality Value Delivery
 
-XP nhấn mạnh kiểm thử tự động, tích hợp liên tục, refactoring, phản hồi nhanh và phát hành nhỏ. Những thực hành này có thể giúp giảm hàng chờ, lỗi tích hợp và thời gian giao một lát cắt giá trị.
+XP emphasizes automated testing, continuous integration, refactoring, fast feedback, and small releases. These cut queues, integration defects, and delivery time for valuable slices.
 
-Dự báo không nên thưởng cho việc bỏ kiểm thử để làm đẹp throughput. Cần đo các hạng mục **thực sự đáp ứng chuẩn hoàn tất**, có thể sử dụng và tạo cơ hội nhận phản hồi.
+Forecasting must never reward skipping tests to inflate throughput. Count only items **truly meeting completion standards**, usable by customers, and open to feedback.
 
-| Cách tiếp cận | Dữ liệu hữu ích | Quyết định được hỗ trợ |
+| Approach | Helpful data | Decisions supported |
 | --- | --- | --- |
-| **Scrum** | Throughput, cycle time, năng lực, số hạng mục Done, trở ngại | Thảo luận phạm vi và rủi ro hướng tới Sprint Goal/Product Goal |
-| **Kanban** | Throughput, WIP, work item age, cycle time, SLE | Dự báo dòng chảy, điều chỉnh WIP và chính sách phục vụ |
-| **XP** | Luồng hoàn tất, lỗi tích hợp, thời gian phản hồi CI, chu kỳ giao nhỏ | Cải thiện thực hành kỹ thuật để giao phần tăng dần an toàn |
+| **Scrum** | Throughput, cycle time, capacity, Done item count, impediments | Discussing scope and risk toward Sprint Goal / Product Goal |
+| **Kanban** | Throughput, WIP, work item age, cycle time, SLE | Flow forecasting, tuning WIP, and service policies |
+| **XP** | Completion flow, integration defects, CI feedback time, small release cycles | Improving engineering practices for safe incremental delivery |
 
-Mỗi cách tiếp cận có trọng tâm riêng; **không nên biến một công thức throughput thành quy định bắt buộc cho mọi framework**.
+Each approach has its own focus; **never turn one throughput formula into a rigid mandate across every framework**.
 
-## 14. Những sai lầm thường gặp khi dự báo
+## 14. Common Forecasting Mistakes
 
-**1. Dùng trung bình như ngày chắc chắn hoàn tất.** Phép chia số hạng mục cho throughput trung bình không tự cung cấp xác suất hoặc mức tin cậy.
+**1. Treating an average as a guaranteed completion date.** Dividing items by average throughput yields neither probability nor confidence levels.
 
-**2. Nhầm throughput với velocity.** Throughput đếm hạng mục Done theo thời gian; velocity thường là tổng đơn vị ước lượng hoàn tất trong một Sprint. Hai chỉ số không tương đương và velocity không phải yêu cầu bắt buộc của Scrum.
+**2. Confusing throughput with velocity.** Throughput counts Done items over time; velocity sums estimated units completed per Sprint. They are not equivalent, and velocity is not mandatory in Scrum.
 
-**3. Đếm việc “code xong” như hoàn tất.** Khi story chưa đạt DoD, số liệu làm lạc quan giả tạo và che khuất hàng chờ kiểm thử/tích hợp.
+**3. Counting "code complete" as Done.** Stories missing DoD create falsely optimistic numbers and hide testing/integration queues.
 
-**4. Thay đổi kích thước hạng mục liên tục nhưng vẫn so sánh số lượng.** Throughput có thể tăng chỉ vì chia task nhỏ hơn, không chứng minh khả năng giao giá trị tăng tương ứng.
+**4. Continuously shrinking item size while comparing raw counts.** Throughput can climb solely from splitting tasks smaller without proving faster value delivery.
 
-**5. Bỏ các tuần có sự cố để làm đẹp dữ liệu.** Những tuần khó khăn có thể là một phần rủi ro vận hành. Chỉ tách dữ liệu khi có giả định và lý do rõ.
+**5. Dropping incident weeks to beautify data.** Rough weeks may reflect real operational risk. Segregate data only with clear assumptions and rationale.
 
-**6. Đưa backlog có thêm việc mới vào phép chia như một con số cố định.** Nếu số hạng mục liên tục thay đổi, dự báo hoàn tất toàn bộ backlog cần được cập nhật hoặc xác định lại phạm vi mục tiêu.
+**6. Dividing a growing backlog as if it were fixed.** When items keep arriving, full-backlog forecasts must update or narrow to a defined target scope.
 
-**7. Dùng cycle time của item đã Done mà không xem work item age.** Hạng mục chậm đang nằm dở có thể bị bỏ khỏi thống kê, khiến nhóm tưởng mọi việc đều nhanh.
+**7. Using Done cycle time while ignoring work item age.** Slow items stuck in progress vanish from completed stats, making everything look fast.
 
-**8. Gắn xác suất tùy tiện cho một khoảng kịch bản.** “3–6 tuần” từ min/max thông lượng lịch sử **không phải** khoảng tin cậy 85% hoặc 95%.
+**8. Slapping arbitrary probabilities onto scenario ranges.** "3–6 weeks" from min/max historical throughput is **not** an 85% or 95% confidence interval.
 
-**9. Chạy mô phỏng nhiều lần rồi coi kết quả là chắc chắn.** Số lượt mô phỏng lớn không cứu được dữ liệu đầu vào không đại diện hoặc giả định không còn đúng.
+**9. Running many simulations and assuming certainty.** High iteration counts cannot rescue unrepresentative inputs or broken assumptions.
 
-**10. Dùng P85 của cycle time để nói story hiện tại chắc còn vài ngày.** Hạng mục đã tồn lâu cần phân tích trạng thái, các biến cố và thời gian còn lại có điều kiện.
+**10. Using cycle time P85 to claim an active story has a few days left.** Aging items need status inspection, blockers analysis, and conditional remaining-time reasoning.
 
-**11. Tối ưu chỉ số thay vì sản phẩm.** Nhóm có thể tăng số item đóng nhưng bỏ qua chất lượng, bảo mật hoặc nhu cầu người dùng.
+**11. Optimizing metrics instead of the product.** Teams can close more tickets while neglecting quality, security, or user needs.
 
-**12. Giấu bất định vì muốn làm hài lòng người nhận dự báo.** Minh bạch mức tin cậy và phương án thích ứng giúp quyết định tốt hơn một mốc “chắc chắn” không có căn cứ.
+**12. Hiding uncertainty to please forecast recipients.** Transparent confidence levels and adaptive options yield better decisions than an unfounded "certain" date.
 
-## 15. Bài tập tình huống: dự báo cho đợt mở tuyển sinh
+## 15. Case Exercise: Forecasting for Enrollment Launch
 
-Một nhóm phát triển nền tảng học trực tuyến có **18 hạng mục cốt lõi** cần cân nhắc cho bản mở tuyển sinh. Nhóm có dữ liệu Done theo tám tuần:
+An e-learning team has **18 core items** under consideration for enrollment launch. They have eight weeks of Done data:
 
 ~~~text
-Tuần:        1  2  3  4  5  6  7  8
-Hoàn tất:    4  5  3  6  5  4  5  4
+Week:       1  2  3  4  5  6  7  8
+Completed:  4  5  3  6  5  4  5  4
 ~~~
 
-Một mẫu riêng gồm **12 hạng mục cùng loại đã hoàn tất** có cycle time tính theo ngày làm việc:
+A separate sample of **12 completed items of the same type** has working-day cycle times:
 
 ~~~text
 2, 3, 4, 4, 5, 5, 6, 6, 7, 8, 9, 14
 ~~~
 
-Ngoài ra, một story tích hợp hiện đã **11 ngày làm việc kể từ khi bắt đầu**, vẫn đang chờ review và kiểm tra môi trường. Khách hàng muốn bàn giao toàn bộ 18 hạng mục trong **ba tuần**.
+Additionally, one integration story has spent **11 working days since starting**, still waiting on review and environment checks. Stakeholders want all 18 items delivered in **three weeks**.
 
-### Câu hỏi
+### Questions
 
-1. Tính tổng throughput và throughput trung bình của tám tuần.
-2. Nếu giữ mức trung bình, phép chia đơn giản gợi ý bao nhiêu tuần để hoàn tất 18 hạng mục?
-3. Để hoàn tất trong ba tuần, nhóm cần throughput bình quân bao nhiêu mỗi tuần? Điều này có đáng lo theo dữ liệu không?
-4. Theo cách tính percentile **nearest-rank**, xác định trung vị, P85 và P95 của 12 cycle time.
-5. Có thể khẳng định story đang có tuổi 11 ngày chắc chắn hoàn tất trong ba ngày nữa không? Vì sao?
-6. Muốn trình bày xác suất hoàn tất 18 item trước mốc bốn tuần, nhóm cần làm thêm gì?
-7. Nếu khách hàng không thể dời thời điểm mở tuyển sinh, nhóm nên thảo luận những phương án nào mà không hạ DoD?
+1. Compute total throughput and average throughput over the eight weeks.
+2. At the average pace, how many weeks does simple division suggest for 18 items?
+3. To finish in three weeks, what average weekly throughput is needed? Is this concerning based on data?
+4. Using **nearest-rank** percentiles, find the median, P85, and P95 of the 12 cycle times.
+5. Can we assert the 11-day-old story will definitely finish in three more days? Why or why not?
+6. To state a probability of finishing 18 items before four weeks, what more must the team do?
+7. If stakeholders cannot move the enrollment launch date, what options should the team discuss without lowering DoD?
 
-### Gợi ý lời giải
+### Solution Hints
 
-**Câu 1:** Tổng \(4+5+3+6+5+4+5+4=36\) hạng mục. Trung bình \(36/8=4{,}5\) hạng mục/tuần.
+**Question 1:** Total \(4+5+3+6+5+4+5+4=36\) items. Average \(36/8=4.5\) items/week.
 
-**Câu 2:** \(18/4{,}5=4\) tuần là **mốc trung tâm theo phép chia**, không phải hạn giao được bảo đảm.
+**Question 2:** \(18/4.5=4\) weeks is a **central division mark**, not a guaranteed deadline.
 
-**Câu 3:** \(18/3=6\) hạng mục/tuần. Mức 6 chỉ xuất hiện **một trong tám tuần**; duy trì liên tiếp mức này trong ba tuần là giả định rủi ro hơn mức thông thường. Không đủ căn cứ để hứa chắc sẽ đạt.
+**Question 3:** \(18/3=6\) items/week. A rate of 6 appeared in only **one of eight weeks**; sustaining it for three straight weeks is noticeably riskier than typical performance—insufficient basis to promise completion.
 
-**Câu 4:** Dữ liệu đã sắp xếp tăng dần. Trung vị bằng trung bình của vị trí 6 và 7 là \((5+6)/2=5{,}5\) ngày làm việc. Với **nearest-rank**, P85 ở vị trí \(\lceil0{,}85\times12\rceil=11\), bằng **9 ngày**; P95 ở vị trí \(\lceil0{,}95\times12\rceil=12\), bằng **14 ngày**.
+**Question 4:** Data is sorted ascending. Median is the average of positions 6 and 7: \((5+6)/2=5.5\) working days. Under **nearest-rank**, P85 sits at rank \(\lceil0.85\times12\rceil=11\), equal to **9 days**; P95 sits at rank \(\lceil0.95\times12\rceil=12\), equal to **14 days**.
 
-**Câu 5:** Không. Việc một item đã 11 ngày và chưa Done cần được xem theo **work item age**, nguyên nhân chờ review, rủi ro tích hợp và trạng thái thực tế. Lấy 14 trừ 11 chỉ là phép trừ từ giá trị dài nhất trong mẫu, **không phải dự báo thời gian còn lại**.
+**Question 5:** No. An item open 11 days without Done must be examined via **work item age**, review wait reasons, integration risks, and actual status. Subtracting 11 from 14 merely subtracts from the sample maximum—**not a remaining-time forecast**.
 
-**Câu 6:** Nhóm có thể mô phỏng **how many** cho bốn tuần bằng cách lấy mẫu throughput tuần lịch sử nhiều lần, cộng số item hoàn tất trong mỗi kịch bản rồi tính tỷ lệ mô phỏng đạt **ít nhất 18 item**. Cần nêu các giả định: mẫu đại diện, cách đo Done ổn định, số item không thay đổi, các tuần đủ tương đồng. Nếu chưa chạy mô phỏng, không tự công bố xác suất.
+**Question 6:** The team can run a **how many** simulation for four weeks by repeatedly sampling historical weekly throughput, summing completed items per trial, and computing the share reaching **at least 18 items**. State assumptions: representative sample, stable Done criteria, fixed item count, comparable weeks. Without running the simulation, never publish probabilities.
 
-**Câu 7:** Làm rõ hạng mục nào **thật sự cần có** để người học đăng ký thành công; ưu tiên lát cắt giá trị, chia việc lớn thành phần dùng được, giải quyết hàng chờ review/tích hợp, giảm WIP, thảo luận nguồn lực hoặc cách phát hành theo giai đoạn. Tất cả thay đổi ảnh hưởng cam kết phải được người có thẩm quyền thống nhất; **không bỏ kiểm thử hay hạ Definition of Done** để đạt một mốc giả tạo.
+**Question 7:** Clarify which items are **truly essential** for learners to register successfully; prioritize value slices, split large items into usable pieces, clear review/integration queues, limit WIP, and discuss staffing or phased rollout. Any commitment changes require authorized agreement; **never drop testing or lower the Definition of Done** to hit an artificial milestone.
 
-### Bài tập mở rộng: đặt câu hỏi đúng về rủi ro
+### Extension Exercise: Asking the Right Risk Questions
 
-Giả sử sau tuần tiếp theo nhóm chỉ hoàn tất hai hạng mục do một sự cố bảo mật. Hãy viết lại bản báo cáo dự báo gồm: **số việc còn lại, dữ liệu nào vừa thay đổi, giả định nào không còn đúng, phương án phạm vi và mốc cập nhật tiếp theo**. Không chỉ lấy trung bình cũ rồi tiếp tục tuyên bố “đúng bốn tuần sẽ xong”.
+Suppose next week the team finishes only two items due to a security incident. Rewrite the forecast report covering: **remaining items, what data changed, which assumptions broke, scope options, and the next update checkpoint**. Never cling to the old average and keep promising "done in exactly four weeks."
 
-## 16. Danh sách kiểm tra trước khi công bố một dự báo
+## 16. Pre-Publication Forecast Checklist
 
-Trước khi gửi mốc dự báo cho Product Owner hoặc các bên liên quan, tự hỏi:
+Before sending a forecast milestone to the Product Owner or stakeholders, ask:
 
-1. **Câu hỏi rõ chưa?** Khi nào hoàn tất N item, hay xong bao nhiêu item trước ngày X?
-2. **Mốc rõ chưa?** Đang đo Done, phát hành hay người dùng đã nhận được giá trị?
-3. **Ranh giới thống nhất chưa?** Điểm bắt đầu, điểm hoàn tất, loại item và đơn vị thời gian đã được định nghĩa?
-4. **Dữ liệu đủ tin cậy chưa?** Có lỗi ghi nhận, thay đổi workflow, chia/gộp item hoặc thiếu tuần bất thường không?
-5. **Phạm vi có ổn định hoặc được kiểm soát chưa?** Backlog sẽ còn thêm việc nào, dự báo có cần tách một nhóm mục tiêu?
-6. **Có xem biến động không?** Ngoài trung bình, đã xem phân bố, tuổi item, WIP và hàng chờ?
-7. **Có phân biệt kịch bản và xác suất không?** Có chạy mô phỏng thật mới công bố P50/P85/P95?
-8. **Giả định có hợp lý không?** Loại công việc, năng lực, DoD và mức hỗ trợ vận hành tương đồng quá khứ?
-9. **Có cách thích ứng không?** Nếu dự báo lệch, nhóm sẽ điều chỉnh phạm vi, thứ tự ưu tiên hoặc giải quyết nút nghẽn ra sao?
-10. **Kết quả có giá trị không?** Mục tiêu không chỉ là đếm item, mà là giao phần mềm có chất lượng và giúp người dùng đạt kết quả?
+1. **Is the question clear?** When will N items finish, or how many finish before date X?
+2. **Is the milestone clear?** Measuring Done, release, or user-received value?
+3. **Are boundaries aligned?** Start point, end point, item types, and time units defined?
+4. **Is data reliable?** Any logging errors, workflow shifts, merged/split items, or omitted outlier weeks?
+5. **Is scope stable or controlled?** Will items be added, or must the forecast isolate a target subset?
+6. **Is variance accounted for?** Beyond averages, did we inspect distributions, item age, WIP, and queues?
+7. **Are scenarios and probabilities separated?** Did an actual simulation run before publishing P50/P85/P95?
+8. **Are assumptions reasonable?** Work types, capacity, DoD, and operational load comparable to history?
+9. **Are adaptation options ready?** If the forecast shifts, how will the team adjust scope, priority, or bottlenecks?
+10. **Is the outcome valuable?** Is the focus delivering quality software and user outcomes rather than merely counting items?
 
-**Ghi nhớ:** **Thông lượng** giúp dự báo lượng công việc hoàn tất theo thời gian; **cycle time** mô tả phân bố thời gian hoàn thành; **work item age** giúp nhận diện rủi ro của công việc còn dở; **WIP** và các chính sách luồng giải thích vì sao công việc bị chờ. Dự báo đáng tin cậy cần dữ liệu có ranh giới rõ, mức bất định được nói thẳng và cập nhật theo phản hồi thực tế. Agile không đòi hỏi dự đoán tương lai chính xác tuyệt đối, mà giúp nhóm **ra quyết định tốt hơn khi tương lai chưa chắc chắn**.
+**Remember:** **Throughput** helps forecast volume completed over time; **cycle time** describes completion duration distributions; **work item age** flags risks in unfinished work; **WIP** and flow policies explain why items wait. Trustworthy forecasts need clearly bounded data, candid uncertainty, and empirical updates. Agile does not demand perfect prediction—it helps teams **make better decisions when the future is uncertain**.

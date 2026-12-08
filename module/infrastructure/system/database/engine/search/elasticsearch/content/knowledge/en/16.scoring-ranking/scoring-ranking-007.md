@@ -1,47 +1,47 @@
-# Explain API và diễn giải vì sao tài liệu đứng trước
+# Explain API and Interpreting Why a Document Ranks Higher
 
-## 1. Khi kết quả tìm kiếm có vẻ không đúng thứ tự
+## 1. When Search Results Look Out of Order
 
-Một người dùng tìm `"elasticsearch scoring"` trong kho tài liệu kỹ thuật. Search trả về ba bài:
+Suppose a user searches `"elasticsearch scoring"` in a technical documentation repository. Search returns three articles:
 
-- Bài A có tiêu đề “Elasticsearch Scoring Explained” và phần thân tập trung vào BM25.
-- Bài B có tiêu đề “Search Performance” nhưng chỉ nhắc scoring một lần trong phần nội dung.
-- Bài C có tiêu đề “Elasticsearch” và lặp từ “scoring” nhiều lần trong một bài rất dài.
+- Article A has title “Elasticsearch Scoring Explained” and a body focused on BM25.
+- Article B has title “Search Performance” and mentions scoring only once in the body.
+- Article C has title “Elasticsearch” and repeats the word “scoring” many times in a very long article.
 
-Người dùng kỳ vọng bài A đứng đầu. Nhưng nếu bài C hoặc B lại xuất hiện trước, đội phát triển cần trả lời được:
+The user expects Article A to rank first. Yet if Article C or B appears ahead of it, the engineering team needs to answer:
 
-- Document có thật sự khớp query không?
-- Term nào tạo ra điểm và term nào không khớp?
-- Điểm đến từ field nào: title, summary hay body?
-- Field boost có được áp dụng không?
-- BM25 đánh giá term frequency, IDF và độ dài field ra sao?
-- Một nhánh `bool.should`, phrase query hay `function_score` có làm thay đổi thứ hạng?
-- Search đang sort theo `_score` hay theo một field nghiệp vụ khác?
+- Did the document actually match the query?
+- Which terms generated score and which terms did not match?
+- Which field did the score come from: `title`, `summary`, or `body`?
+- Was the field boost applied?
+- How did BM25 evaluate term frequency, IDF, and field length?
+- Did a `bool.should` branch, phrase query, or `function_score` alter the rank?
+- Is Search sorting by `_score` or by another business field?
 
-**Explain API** giúp phân tích lý do một document khớp query và cách Elasticsearch tính điểm cho document đó. Đây là công cụ chẩn đoán relevance, đặc biệt hữu ích khi điều chỉnh BM25, multi-field search, boost và ranking.
+The **Explain API** analyzes why a document matched a query and how Elasticsearch computed its score. It is a relevance diagnostic tool, especially valuable when tuning BM25, multi-field search, boosts, and ranking.
 
-Bài thuộc chương **Điểm và xếp hạng** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Module này hướng dẫn lập chỉ mục và tìm kiếm toàn văn trên document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation, vector search, shard, bảo mật và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Scoring and Ranking** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. The module covers indexing and full-text search on documents—from mappings, analyzers, Query DSL, and relevance scoring to aggregations, vector search, shards, security, and Java/Spring Data Elasticsearch integration.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Explain API cho một document với `explain: true` trên Search API.
-2. Đọc cấu trúc `matched`, `value`, `description` và `details`.
-3. Diễn giải các thành phần BM25 như term frequency, IDF, field length và boost.
-4. Tìm ra clause hoặc field khiến một document được xếp cao hơn.
-5. Phân biệt score từ `must`/`should` với điều kiện lọc trong `filter`.
-6. Nhận biết khi sort, shard statistics, analyzer hoặc function score làm thay đổi thứ hạng.
-7. Dùng `_explain`, Profile API và các bước kiểm tra có hệ thống.
-8. Tích hợp chẩn đoán relevance vào công cụ nội bộ bằng Java/Spring.
+1. Distinguish the single-document Explain API from `explain: true` on the Search API.
+2. Read the `matched`, `value`, `description`, and `details` structure.
+3. Interpret BM25 components such as term frequency, IDF, field length, and boosts.
+4. Identify the clause or field causing one document to rank higher than another.
+5. Distinguish scores from `must`/`should` from filtering conditions in `filter`.
+6. Recognize when sorting, shard statistics, analyzers, or `function_score` change rankings.
+7. Use `_explain`, the Profile API, and systematic diagnostic steps.
+8. Integrate relevance diagnostics into internal tools using Java/Spring.
 
-## 2. Explain API trả lời câu hỏi gì?
+## 2. What Question Does the Explain API Answer?
 
-Explain API trả lời câu hỏi:
+The Explain API answers the question:
 
-**“Nếu chạy query này trên document có ID đã biết, Elasticsearch có match không và vì sao nó có score như vậy?”**
+**“If we run this query against a document with a known ID, does Elasticsearch match it and why does it get this score?”**
 
-Request có ba thành phần: index hoặc target chứa document, document ID cần kiểm tra và Query DSL muốn giải thích.
+A request has three parts: the target index containing the document, the document ID to inspect, and the Query DSL to explain.
 
 ```http
 GET /<index>/_explain/<document-id>
@@ -54,43 +54,43 @@ GET /<index>/_explain/<document-id>
 }
 ```
 
-Response thường có:
+The response typically contains:
 
-- `matched`: document có khớp query hay không.
-- `explanation.value`: giá trị score được tính.
-- `explanation.description`: mô tả phép tính ở nút hiện tại.
-- `explanation.details`: các thành phần con tạo nên phép tính.
+- `matched`: whether the document matched the query.
+- `explanation.value`: the computed score value.
+- `explanation.description`: description of the operation at the current node.
+- `explanation.details`: sub-components contributing to the operation.
 
-`details` là một cây giải thích. Một nút có thể chứa các nút con cho từng term, field, boost, similarity hoặc query clause.
+`details` forms an explanation tree. A node can contain child nodes for each term, field, boost, similarity, or query clause.
 
-### 2.1. Explain không phải công cụ xếp hạng toàn bộ index
+### 2.1. Explain Is Not a Corpus-Wide Ranking Tool
 
-Explain API giải thích **một document tại một thời điểm**. Nó không tự trả về danh sách các document đứng trước hoặc sau document đó, không thay thế Search API và không giải thích đầy đủ mọi quyết định của UI.
+The Explain API explains **one document at a time**. It does not return a list of documents ranked above or below that document, does not replace the Search API, and does not explain every UI-level decision.
 
-Muốn so sánh hai document:
+To compare two documents:
 
-1. Chạy cùng một query trên Search API để quan sát thứ tự và `_score`.
-2. Gọi Explain API cho document A.
-3. Gọi Explain API cho document B.
-4. So sánh các nhánh explanation và xác định tín hiệu tạo chênh lệch.
+1. Run the same query via the Search API to observe order and `_score`.
+2. Call the Explain API for document A.
+3. Call the Explain API for document B.
+4. Compare explanation branches and identify the signal creating the gap.
 
-Nếu cần explanation cho nhiều hit trong một lần search, dùng `explain: true` trên Search API. Tính năng này làm response lớn hơn và tăng chi phí; chỉ bật cho tập kết quả nhỏ trong quá trình điều tra.
+If you need explanations for multiple hits in a single search, use `explain: true` on the Search API. This enlarges responses and increases cost; enable it only for small result sets during investigation.
 
-### 2.2. Explain không trả lời mọi nguyên nhân của thứ tự hiển thị
+### 2.2. Explain Does Not Answer Every Cause of Display Order
 
-Document có score cao hơn chưa chắc xuất hiện trước nếu Search request sắp xếp theo field khác. Thứ tự còn có thể chịu ảnh hưởng của:
+A higher-scoring document may still not appear first if the Search request sorts by another field. Ordering can also be affected by:
 
-- `sort` theo giá, thời gian, popularity hoặc field khác.
-- `search_after`, PIT và quy tắc phân trang.
-- Collapse hoặc các bước xử lý kết quả ở ứng dụng.
-- Rescore hoặc tầng reranking riêng.
-- Filter, alias, routing và target index.
+- `sort` by price, timestamp, popularity, or another field.
+- `search_after`, PIT, and pagination rules.
+- Collapse or post-processing steps in the application.
+- Rescoring or a separate reranking layer.
+- Filters, aliases, routing, and target indices.
 
-Vì vậy, hãy xem Explain cùng request Search thực tế. Không kết luận thứ hạng chỉ từ một con số score.
+Therefore, review Explain alongside the actual Search request. Do not infer display rank solely from a score number.
 
-## 3. Hai cách sử dụng Explain
+## 3. Two Ways to Use Explain
 
-### 3.1. Explain API cho một document
+### 3.1. Explain API for a Single Document
 
 ```http
 GET /articles/_explain/a-1001
@@ -105,7 +105,7 @@ GET /articles/_explain/a-1001
 }
 ```
 
-Có thể dùng `POST` thay cho `GET` khi client hoặc proxy không xử lý GET body tốt:
+You can use `POST` instead of `GET` when clients or proxies do not handle GET request bodies well:
 
 ```http
 POST /articles/_explain/a-1001
@@ -118,9 +118,9 @@ POST /articles/_explain/a-1001
 }
 ```
 
-Hai request là hai ví dụ riêng. Trong thực tế, phần `query` phải giống phần query của Search request mà bạn đang điều tra.
+These two requests are separate examples. In practice, the `query` block must match the `query` section of the Search request you are investigating.
 
-### 3.2. Explain trên Search API
+### 3.2. Explain on the Search API
 
 ```http
 GET /articles/_search
@@ -137,26 +137,26 @@ GET /articles/_search
 }
 ```
 
-Mỗi hit có thể chứa trường `_explanation` cùng score. Đây là cách thuận tiện để so sánh một nhóm nhỏ kết quả bằng cùng một request.
+Each hit can include an `_explanation` field alongside its score. This is a convenient way to compare a small group of results within one request.
 
-### 3.3. Khi nào dùng cách nào?
+### 3.3. When to Use Which Tool?
 
-| Nhu cầu | Cách phù hợp |
+| Need | Appropriate Tool |
 |---|---|
-| Kiểm tra một document cụ thể có match hay không | Explain API |
-| Hiểu vì sao một document có score nhất định | Explain API |
-| So sánh explanation của 3–5 hit trong cùng query | Search API với `explain: true` |
-| Tìm query nào tốn thời gian thực thi | Profile API |
-| Xem query được rewrite như thế nào | Validate Query API với `explain=true` |
-| Đánh giá chất lượng ranking trên tập query có nhãn | Rank Evaluation API |
+| Check whether a specific document matches | Explain API |
+| Understand why a document received a given score | Explain API |
+| Compare explanations of 3–5 hits in the same query | Search API with `explain: true` |
+| Find which query parts take execution time | Profile API |
+| Inspect how a query gets rewritten | Validate Query API with `explain=true` |
+| Evaluate ranking quality on a labeled query set | Rank Evaluation API |
 
-Các API này bổ sung cho nhau; chúng không cùng giải quyết một câu hỏi.
+These APIs complement one another; they do not answer the exact same question.
 
-## 4. Chuẩn bị REST lab
+## 4. Preparing the REST Lab
 
-Các lệnh trong bài chạy trên Kibana Dev Tools hoặc REST client của cluster thử nghiệm. Tạo index `explain-ranking-lab` riêng để tránh ảnh hưởng dữ liệu hiện có.
+Commands in this lesson run in Kibana Dev Tools or a REST client against a test cluster. Create a dedicated index `explain-ranking-lab` to avoid touching existing data.
 
-### Bước 1 — Tạo mapping
+### Step 1 — Create the Mapping
 
 ```http
 PUT /explain-ranking-lab
@@ -188,9 +188,9 @@ PUT /explain-ranking-lab
 }
 ```
 
-Index một primary shard giúp lab dễ diễn giải thống kê BM25 hơn. `number_of_replicas: 0` chỉ dành cho cluster một node; production cần replica theo yêu cầu sẵn sàng.
+A single-primary-shard index makes BM25 statistics easier to interpret in the lab. `number_of_replicas: 0` is only for a single-node cluster; production needs replicas per availability requirements.
 
-### Bước 2 — Nạp document có mức độ liên quan khác nhau
+### Step 2 — Ingest Documents with Varying Relevance
 
 ```http
 POST /explain-ranking-lab/_bulk?refresh=wait_for
@@ -206,9 +206,9 @@ POST /explain-ranking-lab/_bulk?refresh=wait_for
 {"title":"Elasticsearch scoring explained","summary":"A duplicate title with a shorter body","body":"BM25 scoring.","category":"search","status":"draft","popularity":20,"published_at":"2026-11-28T09:00:00Z"}
 ```
 
-Bulk body dùng NDJSON, không phải JSON array. Mỗi action và source nằm trên một dòng riêng; request thực tế cần newline cuối. Kiểm tra `errors` và từng phần tử `items`. `refresh=wait_for` giúp các document searchable trong lab.
+The Bulk body uses NDJSON, not a JSON array. Each action and source sits on its own line; real requests require a trailing newline. Check `errors` and each element of `items`. `refresh=wait_for` makes documents searchable in the lab.
 
-### Bước 3 — Chạy truy vấn cơ sở
+### Step 3 — Run a Baseline Query
 
 ```http
 GET /explain-ranking-lab/_search
@@ -222,18 +222,18 @@ GET /explain-ranking-lab/_search
 }
 ```
 
-Quan sát:
+Observe:
 
-- Document nào khớp cả hai term?
-- Document nào có title/summary phù hợp nhưng body ít khớp?
-- Document nào lặp term nhiều lần?
-- Document nào có body ngắn hoặc dài?
+- Which documents match both terms?
+- Which documents have relevant `title`/`summary` yet few matches in `body`?
+- Which documents repeat a term many times?
+- Which documents have a short or long `body`?
 
-Không đặt trước thứ tự hoặc `_score` cố định. Điểm phụ thuộc analyzer, dữ liệu, thống kê field, shard và phiên bản.
+Do not assume a fixed order or `_score` beforehand. Scores depend on analyzers, data, field statistics, shards, and version.
 
-## 5. Đọc response của Explain API
+## 5. Reading the Explain API Response
 
-Gọi Explain cho document A:
+Call Explain for document A:
 
 ```http
 GET /explain-ranking-lab/_explain/a-1001
@@ -246,7 +246,7 @@ GET /explain-ranking-lab/_explain/a-1001
 }
 ```
 
-Response có cấu trúc minh họa:
+Illustrative response structure:
 
 ```json
 {
@@ -272,45 +272,45 @@ Response có cấu trúc minh họa:
 }
 ```
 
-Các số trong JSON chỉ minh họa hình dạng response. Không dùng các con số này để so sánh với cluster thực tế; nội dung `description` và độ sâu `details` thay đổi theo query, similarity và phiên bản Lucene/Elasticsearch.
+The numbers in this JSON only illustrate response shape. Never compare these numbers against a real cluster; `description` wording and `details` depth vary by query, similarity, and Lucene/Elasticsearch version.
 
 ### 5.1. `matched`
 
-- `true`: document thỏa query.
-- `false`: document tồn tại nhưng không thỏa query.
+- `true`: the document satisfied the query.
+- `false`: the document exists but did not satisfy the query.
 
-Nếu ID không tồn tại, Explain API trả lỗi document không tìm thấy thay vì một kết quả `matched: false`.
+If the ID does not exist, the Explain API returns a document-not-found error rather than a `matched: false` result.
 
 ### 5.2. `explanation.value`
 
-Đây là giá trị score được giải thích ở nút hiện tại. Ở nút gốc, nó thường tương ứng với score của document đối với query được gửi trong Explain request.
+This is the score value explained at the current node. At the root node, it typically corresponds to the document's score for the query sent in the Explain request.
 
-Score là giá trị phục vụ sắp hạng, không phải xác suất, phần trăm đúng hoặc mức độ liên quan tuyệt đối. Một document có score 8 không thể mặc định “liên quan gấp đôi” document có score 4.
+Score is a ranking value, not a probability, percentage correctness, or absolute measure of relevance. A document scoring 8 cannot automatically be interpreted as “twice as relevant” as a document scoring 4.
 
 ### 5.3. `explanation.description`
 
-Chuỗi mô tả phép tính ở nút đó. Ví dụ có thể cho biết tổng điểm của các clause, kết quả Boolean query, trọng số term trong field, phép tính BM25 hoặc boost/function score.
+A string describing the calculation at that node. For example, it may show the sum of clauses, Boolean query result, term weight in a field, BM25 computation, or boost/function score.
 
-Không nên viết chương trình production phụ thuộc vào việc parse chính xác chuỗi description. Đây là thông tin phục vụ người đọc và có thể thay đổi theo phiên bản.
+Do not write production programs that depend on exact string parsing of `description`. It is human-readable diagnostic output and may change across versions.
 
 ### 5.4. `explanation.details`
 
-Đây là danh sách các thành phần con. Mỗi thành phần lại có thể có `value`, `description` và `details` riêng, tạo thành cây.
+A list of child components. Each component can have its own `value`, `description`, and `details`, forming a tree.
 
-Hãy đọc từ gốc xuống lá:
+Read from root to leaves:
 
-1. Nút gốc nói tổng score được tạo như thế nào.
-2. Nút con cho biết clause hoặc field nào đóng góp.
-3. Nút sâu hơn mô tả BM25, term frequency, IDF, norm hoặc boost.
-4. So sánh các nhánh để tìm tín hiệu khiến document này cao hơn document khác.
+1. The root node tells how the overall score was combined.
+2. Child nodes show which clauses or fields contributed.
+3. Deeper nodes describe BM25, term frequency, IDF, norms, or boosts.
+4. Compare branches to find the signal lifting one document above another.
 
-Không phải mọi query đều tạo cây có cùng cấu trúc. Một `match`, `multi_match`, `bool`, `function_score` hoặc query có synonym có thể tạo các dạng explanation khác nhau.
+Not every query builds the same tree shape. `match`, `multi_match`, `bool`, `function_score`, or queries with synonyms can produce different explanation structures.
 
-## 6. Diễn giải BM25 trong explanation
+## 6. Interpreting BM25 Inside Explanations
 
-Với full-text query trên field `text`, BM25 thường là similarity mặc định. Explain có thể cho thấy các thành phần tương ứng với term frequency trong document, inverse document frequency, độ dài field, tham số BM25 và boost.
+For full-text queries on `text` fields, BM25 is normally the default similarity. Explain can expose components corresponding to document term frequency, inverse document frequency, field length, BM25 parameters, and boosts.
 
-Một dạng công thức BM25 cho term \(t\) và document \(d\):
+A form of the BM25 formula for term \(t\) and document \(d\):
 
 \[
 score(t,d)=IDF(t)\cdot
@@ -318,45 +318,45 @@ score(t,d)=IDF(t)\cdot
 {f(t,d)+k_1\left(1-b+b\frac{dl}{avgdl}\right)}
 \]
 
-Trong đó:
+Where:
 
-- \(f(t,d)\): số lần term xuất hiện trong field.
-- \(IDF(t)\): độ hiếm của term trong tập document của field.
-- \(dl\): độ dài field của document.
-- \(avgdl\): độ dài trung bình field.
-- \(k_1\): mức bão hòa của term frequency.
-- \(b\): mức chuẩn hóa theo độ dài.
+- \(f(t,d)\): how many times the term appears in the field.
+- \(IDF(t)\): rarity of the term across documents having the field.
+- \(dl\): field length of the document.
+- \(avgdl\): average field length.
+- \(k_1\): term frequency saturation level.
+- \(b\): length normalization strength.
 
-### 6.1. Term frequency
+### 6.1. Term Frequency
 
-Nếu một document lặp term query nhiều lần, TF có thể tăng điểm. Nhưng BM25 dùng saturation, nên lần lặp tiếp theo đóng góp ít dần. Explain giúp xem term frequency có thực sự là nguyên nhân document được xếp cao hay không.
+If a document repeats a query term multiple times, TF can increase the score. Yet BM25 applies saturation, so later occurrences contribute progressively less. Explain helps verify whether term frequency truly caused a document to rank higher.
 
-Nếu document C lặp `elasticsearch scoring` rất nhiều lần nhưng vẫn đứng sau document A, hãy kiểm tra:
+If document C repeats `elasticsearch scoring` many times yet still ranks below document A, check:
 
-- A có khớp thêm term khác hoặc khớp ở field được boost không?
-- C có field dài hơn đáng kể và bị length normalization không?
-- Query có `minimum_should_match`, phrase hoặc các điều kiện Boolean khác không?
-- A có được boost qua `function_score` hoặc query clause khác không?
+- Did A match additional terms or match in a boosted field?
+- Does C have a much longer field penalized by length normalization?
+- Does the query have `minimum_should_match`, phrase requirements, or other Boolean clauses?
+- Was A boosted via `function_score` or another query clause?
 
-### 6.2. Inverse document frequency
+### 6.2. Inverse Document Frequency
 
-IDF thường cao hơn với term hiếm. Một từ như `elasticsearch` có thể xuất hiện ở nhiều tài liệu kỹ thuật, trong khi một cụm chuyên biệt chỉ xuất hiện trong một số ít document.
+IDF is typically higher for rare terms. A word like `elasticsearch` might appear across many technical docs, whereas a specialized phrase appears in only a handful.
 
-Explain có thể cho thấy thành phần IDF. Khi một term hiếm kéo document lên cao, hãy kiểm tra term đó có thực sự mang ý nghĩa phân biệt hay chỉ là một mã/chuỗi ngẫu nhiên.
+Explain reveals the IDF component. When a rare term pulls a document to the top, check whether that term is genuinely discriminative or just a random code/string.
 
-### 6.3. Field length normalization
+### 6.3. Field Length Normalization
 
-BM25 điều chỉnh TF dựa trên độ dài field. Hai document cùng có term xuất hiện 3 lần nhưng document A có body 40 token, còn document B có body 2.000 token, thì 3 lần xuất hiện trong body ngắn có thể là tín hiệu nổi bật hơn. Explain có thể thể hiện các giá trị liên quan đến field length và norm; cách mô tả chính xác phụ thuộc Lucene version.
+BM25 adjusts TF based on field length. If two documents both contain a term 3 times, yet document A has a 40-token body while document B has a 2,000-token body, 3 occurrences in the short body can be a stronger signal. Explain can expose values related to field length and norm; exact wording depends on Lucene version.
 
 ### 6.4. Boost
 
-Boost có thể được đưa vào từ field boost như `title^4`, query boost trong một clause, hoặc boost của Boolean/dis_max/function score.
+Boosts can enter from field boosts such as `title^4`, a clause-level query boost, or Boolean/`dis_max`/`function_score` boosts.
 
-Nếu explanation có nhánh cho biết boost được áp dụng, hãy xác định nó thuộc field hay query clause nào. Không suy ra score cuối cùng bằng cách nhân score hiển thị với một hệ số duy nhất nếu query có nhiều tầng kết hợp.
+When an explanation branch shows a boost applied, identify which field or query clause it belongs to. Do not estimate final scores by multiplying a displayed score by a single factor if the query combines multiple layers.
 
-## 7. Vì sao document A đứng trước document B?
+## 7. Why Does Document A Rank Ahead of Document B?
 
-Hãy chạy cùng query trên Search API để biết thứ tự thực tế:
+Run the same query on the Search API to inspect actual order:
 
 ```http
 GET /explain-ranking-lab/_search
@@ -372,7 +372,7 @@ GET /explain-ranking-lab/_search
 }
 ```
 
-Giả sử kết quả cho thấy A đứng trước B. Điều tra:
+Suppose results show A ahead of B. Investigate:
 
 ```http
 GET /explain-ranking-lab/_explain/a-1001
@@ -398,23 +398,23 @@ GET /explain-ranking-lab/_explain/a-1002
 }
 ```
 
-So sánh cây explanation:
+Compare the explanation trees:
 
-| Thành phần | Câu hỏi cần đặt ra |
+| Component | Questions to Ask |
 |---|---|
-| Field match | A khớp title trong khi B chỉ khớp body? |
-| Field boost | A có đóng góp từ `title^4` hoặc `summary^2`? |
-| Term frequency | Một document có term lặp nhiều hơn? |
-| IDF | Term nào hiếm và đóng góp mạnh? |
-| Field length | Body dài có bị chuẩn hóa nhiều hơn? |
-| Boolean logic | Có clause bắt buộc hoặc tùy chọn nào chỉ A khớp? |
-| Function score | Popularity/freshness có thay đổi điểm cuối? |
+| Field match | Did A match `title` while B matched only `body`? |
+| Field boost | Did A receive contributions from `title^4` or `summary^2`? |
+| Term frequency | Did one document repeat terms more often? |
+| IDF | Which term is rare and contributing strongly? |
+| Field length | Was a long `body` normalized down more heavily? |
+| Boolean logic | Was there a required or optional clause only A matched? |
+| Function score | Did popularity/freshness alter the final score? |
 
-Không nên dừng ở kết luận “A có score cao hơn”. Mục tiêu là tìm **nguyên nhân có thể điều chỉnh** và kiểm tra xem nguyên nhân đó có phù hợp ý định tìm kiếm hay không.
+Do not stop at concluding “A has a higher score.” The goal is finding an **actionable cause** and checking whether that cause aligns with search intent.
 
-## 8. Đọc explanation của Boolean query
+## 8. Reading Explanations of Boolean Queries
 
-Một query thực tế thường dùng `bool`:
+Real-world queries frequently use `bool`:
 
 ```http
 GET /explain-ranking-lab/_search
@@ -459,27 +459,27 @@ GET /explain-ranking-lab/_search
 
 ### 8.1. `must`
 
-Document phải khớp clause. Các query scoring trong `must` đóng góp vào `_score`. Explain có thể hiển thị các thành phần score của từng clause.
+Documents must match these clauses. Scoring queries inside `must` contribute to `_score`. Explain displays score components for each clause.
 
 ### 8.2. `should`
 
-Clause `should` thường là tín hiệu bổ sung. Khi `bool` đã có `must` hoặc `filter`, `should` mặc định không bắt buộc phải khớp. Nó có thể tăng score cho document khớp.
+`should` clauses are usually supplementary signals. When `bool` already contains `must` or `filter`, `should` is optional by default and boosts scores of matching documents.
 
-Nếu nghiệp vụ yêu cầu ít nhất một `should` phải khớp, dùng `minimum_should_match`. Khi đọc explanation, hãy kiểm tra clause đó đang chỉ boost hay thực sự ảnh hưởng điều kiện match.
+If business logic requires at least one `should` clause to match, use `minimum_should_match`. When reading explanations, check whether that clause is only boosting or actually governing match eligibility.
 
 ### 8.3. `filter`
 
-Filter quyết định document có được giữ lại hay không nhưng không đóng góp relevance score. Ví dụ `status=published`, `active=true`, tenant hoặc khoảng giá thường thuộc filter context.
+Filters decide whether a document is retained without contributing relevance score. For instance, `status=published`, `active=true`, tenant, or price range belong in filter context.
 
-Nếu một document bị loại bởi filter, nó không trở thành kết quả chỉ vì có BM25 cao. Explain cho một document không match có thể giúp xác định query không thỏa điều kiện; cần đọc `matched` và phần explanation tương ứng.
+If a document is excluded by a filter, it will not appear regardless of how high its BM25 score would be. Explain on a non-matching document helps spot which filter failed; read `matched` and the corresponding explanation section.
 
 ### 8.4. `must_not`
 
-Loại document khớp clause. Nó không được dùng để cộng điểm relevance. Khi document không xuất hiện, kiểm tra cả `must_not` thay vì chỉ xem các nhánh full-text.
+Excludes documents matching the clause. It is not used to add relevance points. When an expected document is missing, check `must_not` as well rather than inspecting only full-text branches.
 
-## 9. Diễn giải multi-field query và field boost
+## 9. Interpreting Multi-Field Queries and Field Boosts
 
-Với query:
+With the query:
 
 ```http
 GET /explain-ranking-lab/_search
@@ -499,29 +499,29 @@ GET /explain-ranking-lab/_search
 }
 ```
 
-hãy kiểm tra field nào có điểm cao nhất, field nào được boost, các field phụ có đóng góp qua `tie_breaker` không và query có khớp ở nhiều field hay chỉ một field.
+check which field scored highest, which fields were boosted, whether secondary fields contributed via `tie_breaker`, and whether the query matched across multiple fields or just one.
 
 ### 9.1. `best_fields`
 
-`best_fields` ưu tiên field có score cao nhất; `tie_breaker` cho phép các field còn lại đóng góp thêm. Nếu title khớp tốt, nó có thể quyết định điểm chính.
+`best_fields` prioritizes the highest-scoring field; `tie_breaker` lets remaining fields contribute partially. If `title` matches well, it may drive the main score.
 
 ### 9.2. `most_fields`
 
-`most_fields` kết hợp điểm từ nhiều field. Nếu các field là các biểu diễn gần trùng nhau, có thể có hiện tượng cùng một tín hiệu được tính nhiều lần. Explain giúp xác định field nào đang đóng góp.
+`most_fields` combines scores across multiple fields. If fields are near-duplicate representations, the same signal can be counted repeatedly. Explain reveals which fields are contributing.
 
 ### 9.3. `cross_fields`
 
-`cross_fields` phù hợp khi nhiều field là các phần của cùng một thuộc tính logic, thường cần analyzer tương thích. Ví dụ first name và last name có thể cùng tạo thành tên người. Không nên mặc định dùng cross_fields cho title và body dài có vai trò khác nhau.
+`cross_fields` fits when multiple fields represent parts of one logical attribute, typically requiring compatible analyzers. For example, first name and last name together form a person's name. Do not default to `cross_fields` across a short `title` and a long `body` that serve different roles.
 
-### 9.4. Cẩn thận khi thay đổi query type
+### 9.4. Be Careful When Switching Query Types
 
-Khi chuyển từ `best_fields` sang `most_fields` hoặc `cross_fields`, cấu trúc cây explanation và cách kết hợp điểm có thể thay đổi. Hãy so sánh tập document match, thứ tự top-k, điểm/các nhánh explanation và độ trễ query.
+When switching from `best_fields` to `most_fields` or `cross_fields`, explanation tree structures and score combination change. Compare matched document sets, top-k order, explanation branches, and query latency.
 
-## 10. Explain với exact match, phrase và synonym
+## 10. Explain with Exact Match, Phrases, and Synonyms
 
-Không phải mọi clause đều dùng BM25 giống full-text.
+Not every clause uses full-text BM25 in the same way.
 
-### 10.1. Exact keyword match
+### 10.1. Exact Keyword Match
 
 ```http
 GET /products/_explain/p-1001
@@ -537,9 +537,9 @@ GET /products/_explain/p-1001
 }
 ```
 
-`term` trên `keyword` là exact matching. Explain giúp xác nhận clause có match và boost có tham gia. Không diễn giải nó như full-text BM25 trên một field `text`.
+`term` on a `keyword` field is exact matching. Explain confirms whether the clause matched and whether the boost participated. Do not interpret it as full-text BM25 on a `text` field.
 
-### 10.2. Phrase query
+### 10.2. Phrase Query
 
 ```http
 GET /articles/_explain/a-1001
@@ -556,15 +556,15 @@ GET /articles/_explain/a-1001
 }
 ```
 
-Phrase query quan tâm thứ tự và vị trí token. Nếu phrase không match, kiểm tra analyzer, token positions, stop words và synonym graph. Explain có thể cho biết document không match, nhưng `_analyze` thường là bước bổ sung để xem query và source đã biến thành token nào.
+Phrase queries care about token order and positions. If a phrase does not match, inspect analyzers, token positions, stop words, and synonym graphs. Explain shows that the document failed to match, while `_analyze` is usually the complementary step to see which tokens the query and source produced.
 
-### 10.3. Synonym graph
+### 10.3. Synonym Graph
 
-Khi search analyzer dùng `synonym_graph`, query có thể được mở rộng thành nhiều đường đi token. Explain sẽ phản ánh query đã được xây dựng từ analyzer và có thể có nhiều nhánh term/phrase. Đừng cố đọc một chuỗi description duy nhất để suy ra toàn bộ synonym rule; hãy kiểm tra `_analyze` trước, sau đó đối chiếu cây explanation.
+When a search analyzer uses `synonym_graph`, queries can expand into multiple token paths. Explain reflects the query constructed from the analyzer and may show multiple term/phrase branches. Do not try to reconstruct an entire synonym rule from a single description string; inspect `_analyze` first, then match against the explanation tree.
 
-## 11. Explain khi dùng function_score
+## 11. Explain When Using `function_score`
 
-Giả sử hệ thống cần kết hợp relevance văn bản với popularity:
+Suppose a system needs to combine text relevance with popularity:
 
 ```http
 GET /explain-ranking-lab/_search
@@ -589,26 +589,26 @@ GET /explain-ranking-lab/_search
 }
 ```
 
-Khi dùng Explain API với cùng query, cây giải thích có thể cho biết score query gốc, giá trị từ `field_value_factor`, kết quả biến đổi như `log1p` và cách kết hợp theo `score_mode`/`boost_mode`.
+When calling the Explain API with the same query, the explanation tree reveals the original query score, the value from `field_value_factor`, the transformed result such as `log1p`, and how `score_mode`/`boost_mode` combined them.
 
-Nếu document phổ biến đứng trước dù text relevance thấp hơn, hãy kiểm tra nhánh popularity có đóng góp quá lớn hay không.
+If popular documents rank first despite weaker textual relevance, inspect whether the popularity branch contributes too much.
 
-### 11.1. Phân biệt `score_mode` và `boost_mode`
+### 11.1. Distinguishing `score_mode` and `boost_mode`
 
-- `score_mode`: kết hợp nhiều function score nếu có nhiều function.
-- `boost_mode`: kết hợp score từ function với score của query gốc.
+- `score_mode`: combines multiple function scores when several functions exist.
+- `boost_mode`: combines the function score with the base query score.
 
-Các mode như `sum`, `multiply`, `avg`, `max`, `min` hoặc `replace` tạo hành vi khác nhau. Explain giúp nhìn thấy thành phần, nhưng cần hiểu cấu hình request để giải thích phép kết hợp.
+Modes like `sum`, `multiply`, `avg`, `max`, `min`, or `replace` produce distinct behaviors. Explain exposes the components, yet you need to understand the request configuration to interpret the combination operation.
 
-### 11.2. Script score và decay
+### 11.2. Script Score and Decay
 
-`script_score` và các decay function có thể đưa tín hiệu nghiệp vụ vào score. Chúng cũng làm explanation phức tạp hơn và có thể tăng chi phí CPU. Chỉ dùng khi tín hiệu có giá trị rõ ràng, giới hạn phạm vi document và đo hiệu năng.
+`script_score` and decay functions can inject business signals into scores. They also make explanations more complex and can increase CPU cost. Use them only when signals carry clear value, bound candidate scope, and measure performance.
 
-Không nên cho client truyền Painless script tùy ý. Script nên do service sở hữu, được review và kiểm thử.
+Never let clients supply arbitrary Painless scripts. Scripts should be owned, reviewed, and tested by the service.
 
-## 12. Sort có thể làm thứ tự khác với score
+## 12. Sorting Can Make Display Order Differ from Score
 
-Giả sử Search request:
+Suppose a Search request is:
 
 ```http
 GET /explain-ranking-lab/_search
@@ -624,9 +624,9 @@ GET /explain-ranking-lab/_search
 }
 ```
 
-Kết quả được sắp theo popularity, không phải theo `_score` làm tiêu chí chính. Khi sort theo field, Elasticsearch không nhất thiết phải theo dõi score nếu request không yêu cầu; có thể dùng `track_scores: true` nếu cần score trong hit, nhưng nó **không thay đổi thứ tự sort**.
+Results are ordered by `popularity`, not `_score` as the primary criterion. When sorting by a field, Elasticsearch does not necessarily track scores unless requested; `track_scores: true` can return scores on hits, yet **does not change the sort order**.
 
-Nếu muốn relevance trước, popularity chỉ phá hòa:
+To put relevance first and use popularity only as a tie-breaker:
 
 ```http
 GET /explain-ranking-lab/_search
@@ -644,13 +644,13 @@ GET /explain-ranking-lab/_search
 }
 ```
 
-Khi người dùng báo “document có điểm thấp nhưng vẫn đứng trước”, kiểm tra `sort` trước khi chỉnh BM25. Có thể thứ tự hiển thị đang được quyết định bởi field sort chứ không phải relevance.
+When users report “a low-scoring document still ranks first,” check `sort` before adjusting BM25. Display order might be governed by a field sort rather than relevance.
 
-## 13. Analyzer và mapping: nguồn gốc của nhiều bất ngờ
+## 13. Analyzers and Mappings: Source of Many Surprises
 
-Explain chỉ giải thích query đã được phân tích và thực thi. Nếu token đầu vào không như mong đợi, cần kiểm tra analyzer.
+Explain only explains the analyzed and executed query. If input tokens are not what you expect, inspect analyzers.
 
-### 13.1. Dùng `_analyze`
+### 13.1. Using `_analyze`
 
 ```http
 POST /explain-ranking-lab/_analyze
@@ -660,9 +660,9 @@ POST /explain-ranking-lab/_analyze
 }
 ```
 
-Kiểm tra query được tách thành token nào, chữ hoa/thường và dấu được xử lý ra sao, có stop word/stemming/synonym filter hay không và search analyzer có khác index analyzer không.
+Check which tokens the query splits into, how casing and diacritics are handled, whether stop-word/stemming/synonym filters exist, and whether `search_analyzer` differs from index-time `analyzer`.
 
-### 13.2. Kiểm tra mapping
+### 13.2. Inspecting Mappings
 
 ```http
 GET /explain-ranking-lab/_mapping
@@ -670,9 +670,9 @@ GET /explain-ranking-lab/_mapping
 GET /explain-ranking-lab/_settings
 ```
 
-Xác minh field đang query có đúng là `text` không, analyzer/search analyzer có đúng tên không, similarity nào được gán, norms có bị tắt không và field boost có áp dụng lên đúng field không.
+Verify that the queried field is actually `text`, `analyzer`/`search_analyzer` names are correct, which `similarity` is assigned, whether `norms` are disabled, and whether field boosts target the intended fields.
 
-### 13.3. Khi cần Term Vectors
+### 13.3. When Term Vectors Are Needed
 
 ```http
 GET /explain-ranking-lab/_termvectors/a-1001
@@ -685,20 +685,20 @@ GET /explain-ranking-lab/_termvectors/a-1001
 }
 ```
 
-Term Vectors giúp quan sát token, tần suất trong document và một số thống kê term/field. Đây là công cụ bổ trợ, không thay thế Explain. Thống kê trả về có thể theo shard chứa document và không phải lúc nào cũng đại diện thống kê toàn cluster.
+Term Vectors helps inspect tokens, in-document frequencies, and some term/field statistics. It is a supplementary diagnostic tool, not a replacement for Explain. Returned statistics can be specific to the shard holding the document and do not always reflect cluster-wide statistics.
 
-## 14. Shard statistics và sự khác biệt giữa Explain với Search
+## 14. Shard Statistics and Differences Between Explain and Search
 
-Trong distributed search, score có thể chịu ảnh hưởng của thống kê term trên shard. Với `query_then_fetch`, mỗi shard thường tính điểm dựa trên thống kê cục bộ. Nếu phân bố document giữa các shard lệch, IDF có thể khác nhau.
+In distributed search, scores can be affected by per-shard term statistics. With `query_then_fetch`, each shard generally computes scores using local statistics. If document distribution across shards is skewed, IDFs can differ.
 
-### 14.1. Khi nào điều này đáng chú ý?
+### 14.1. When Does This Become Noticeable?
 
-- Index có nhiều shard nhỏ.
-- Một term phổ biến trên shard này nhưng hiếm trên shard khác.
-- Custom routing tạo phân bố tenant hoặc loại document không đồng đều.
-- Search chạy qua nhiều index có corpus khác nhau.
+- An index has many small shards.
+- A term is common on one shard yet rare on another.
+- Custom routing creates uneven tenant or document-type distributions.
+- Search runs across multiple indices with differing corpora.
 
-### 14.2. Thử `dfs_query_then_fetch`
+### 14.2. Trying `dfs_query_then_fetch`
 
 ```http
 GET /explain-ranking-lab/_search?search_type=dfs_query_then_fetch
@@ -711,25 +711,25 @@ GET /explain-ranking-lab/_search?search_type=dfs_query_then_fetch
 }
 ```
 
-DFS thu thập thống kê term từ các shard liên quan trước khi tính score, có thể làm điểm nhất quán hơn khi thống kê cục bộ lệch. Nó thêm một lượt trao đổi và có thể tăng latency.
+DFS collects term statistics from participating shards before computing scores, which can yield more consistent scores when local statistics skew. It adds an extra round trip and can raise latency.
 
-Khi điều tra một document, Explain API và Search request cần được so sánh trong cùng điều kiện target, routing và search type. Nếu Search đang dùng DFS còn Explain chạy theo ngữ cảnh shard thông thường, đừng mặc định mọi giá trị score phải giống tuyệt đối.
+When investigating a document, compare the Explain API and Search request under identical target, routing, and search type conditions. If Search uses DFS while Explain runs in single-shard context, do not expect every score number to match identically.
 
-### 14.3. Không so sánh `_score` như thang đo toàn cục
+### 14.3. Do Not Compare `_score` as a Global Scale
 
-Score phụ thuộc query và term đã phân tích, index/shard/thống kê corpus, similarity/mapping/analyzer, boost/Boolean và function score/rescore.
+Score depends on the analyzed query and terms, index/shard/corpus statistics, similarity/mapping/analyzer, boosts/Boolean logic, and `function_score`/rescoring.
 
-Vì vậy, không nên đặt ngưỡng như `_score > 5` để khẳng định một kết quả “chắc chắn liên quan” trên mọi query/index. Nếu cần ngưỡng nghiệp vụ, phải hiệu chuẩn theo tập query và use case cụ thể.
+Therefore, do not set thresholds like `_score > 5` to claim a result is “definitely relevant” across arbitrary queries/indices. If a business threshold is needed, calibrate it for the specific query set and use case.
 
-## 15. Explain, Profile và Validate Query khác nhau thế nào?
+## 15. How Do Explain, Profile, and Validate Query Differ?
 
-| Công cụ | Câu hỏi chính | Không dùng để |
+| Tool | Primary Question | Not Used For |
 |---|---|---|
-| Explain API | Vì sao document này match và có score này? | Đo chính xác thời gian thực thi query toàn cluster. |
-| Search `explain: true` | Vì sao từng hit trong search response có score như vậy? | Bật mặc định cho mọi request production. |
-| Profile API | Query chạy qua các thành phần nào và tốn thời gian ở đâu? | Thay thế giải thích relevance. |
-| Validate Query API | Query có hợp lệ và được rewrite như thế nào? | Giải thích score của một document cụ thể. |
-| Rank Evaluation API | Thay đổi query có cải thiện ranking trên tập nhãn không? | Thay thế phân tích từng document trong một lỗi cụ thể. |
+| Explain API | Why did this document match and get this score? | Measuring exact cluster-wide query execution time. |
+| Search `explain: true` | Why did each hit in a search response get its score? | Enabling by default on every production request. |
+| Profile API | Which components did the query execute and where was time spent? | Replacing relevance explanations. |
+| Validate Query API | Is the query valid and how is it rewritten? | Explaining a specific document's score. |
+| Rank Evaluation API | Did query changes improve ranking on a labeled set? | Replacing single-document root-cause analysis. |
 
 ### 15.1. Profile API
 
@@ -746,7 +746,7 @@ GET /explain-ranking-lab/_search
 }
 ```
 
-Profile trả chi tiết thời gian thực thi query trên shard. Nó hữu ích khi search chậm, nhưng profiling thêm overhead và tạo response lớn. Dùng trong môi trường điều tra hoặc với một số request đại diện.
+Profile returns detailed per-shard query execution timings. It is useful when search is slow, though profiling adds overhead and produces large responses. Use it in investigative environments or on representative sample requests.
 
 ### 15.2. Validate Query API
 
@@ -762,50 +762,50 @@ GET /explain-ranking-lab/_validate/query?explain=true
 }
 ```
 
-Validate giúp xác định query có hợp lệ và xem query rewrite. Nó không cho biết document cụ thể nào đứng trước.
+Validate verifies query validity and reveals query rewriting. It does not explain why one specific document ranks ahead of another.
 
 ### 15.3. Rank Evaluation API
 
-Khi thay đổi boost hoặc query type, cần đánh giá trên tập query có relevance labels. Rank Eval giúp tính các metric như DCG/NDCG hoặc precision/recall tùy cấu hình metric. Explain dùng để hiểu một trường hợp; Rank Eval dùng để đánh giá thay đổi trên một tập trường hợp.
+When changing boosts or query types, evaluate across a query set with relevance labels. Rank Eval computes metrics such as DCG/NDCG or precision/recall depending on metric configuration. Explain diagnoses a single case; Rank Eval measures changes across a suite of cases.
 
-## 16. Quy trình điều tra “vì sao tài liệu đứng trước”
+## 16. Workflow for Investigating “Why Does Document A Rank First?”
 
-Khi nhận báo cáo ranking bất thường, đi theo thứ tự:
+When receiving an anomalous ranking report, proceed in order:
 
-1. **Chụp lại Search request thực tế:** query, target, routing, sort, search type, rescore, collapse và pagination.
-2. **Xác nhận tập kết quả:** kiểm tra document có thật sự match và thứ tự được quyết định bởi `_score` hay field sort.
-3. **Chạy Explain cho document đứng trước:** xem clause, field và thành phần score.
-4. **Chạy Explain cho document đứng sau:** dùng cùng query và cùng điều kiện target/routing.
-5. **Kiểm tra analyzer:** `_analyze` query và mapping field.
-6. **Kiểm tra BM25:** TF, IDF, norms, độ dài field và similarity.
-7. **Kiểm tra Boolean:** `must`, `should`, `filter`, `must_not`, `minimum_should_match`.
-8. **Kiểm tra boost/function score:** field boost, query boost, popularity, freshness hoặc script score.
-9. **Kiểm tra shard statistics:** cân nhắc `dfs_query_then_fetch` nếu có dấu hiệu thống kê lệch.
-10. **Đề xuất thay đổi nhỏ:** chỉ thay một biến mỗi lần, ví dụ boost title hoặc điều kiện should.
-11. **Đánh giá lại:** chạy query set, Rank Eval và benchmark latency.
-12. **Ghi lại nguyên nhân:** lưu request, document IDs, explanation và thay đổi đã thử để tái hiện.
+1. **Capture the exact Search request:** query, target, routing, `sort`, search type, rescore, collapse, and pagination.
+2. **Verify the result set:** confirm documents truly matched and whether ordering is controlled by `_score` or a field sort.
+3. **Run Explain on the higher-ranked document:** inspect clauses, fields, and score components.
+4. **Run Explain on the lower-ranked document:** use the exact same query and target/routing conditions.
+5. **Check analyzers:** run `_analyze` on the query and inspect field mappings.
+6. **Check BM25:** TF, IDF, norms, field lengths, and similarity.
+7. **Check Boolean logic:** `must`, `should`, `filter`, `must_not`, `minimum_should_match`.
+8. **Check boosts/`function_score`:** field boost, query boost, popularity, freshness, or `script_score`.
+9. **Check shard statistics:** consider `dfs_query_then_fetch` if skewed statistics are suspected.
+10. **Propose a small change:** vary one knob at a time, e.g., `title` boost or `should` clause.
+11. **Re-evaluate:** run the query set, Rank Eval, and latency benchmarks.
+12. **Document findings:** save request, document IDs, explanations, and tested changes for reproducibility.
 
-### Bảng ghi nhận chẩn đoán
+### Diagnostic Record Table
 
-| Trường | Nội dung cần lưu |
+| Field | Information to Record |
 |---|---|
-| Query ID | Tên truy vấn hoặc request correlation ID |
-| Query DSL | Body search đã chuẩn hóa |
-| Target | Index/alias và routing |
-| Document A/B | `_index`, `_id`, score và thứ tự |
+| Query ID | Query name or request correlation ID |
+| Query DSL | Normalized search body |
+| Target | Index/alias and routing |
+| Documents A/B | `_index`, `_id`, score, and rank |
 | Match status | `matched` true/false |
-| Main explanation | Các nhánh đóng góp lớn |
-| Analyzer | Token của query và field |
-| Sort | `_score` hay field khác |
-| Root cause | Field boost, TF, IDF, norms, filter, function score... |
-| Change | Thay đổi query/mapping/similarity |
-| Evaluation | Metric relevance và latency trước/sau |
+| Main explanation | Major contributing branches |
+| Analyzer | Query and field tokens |
+| Sort | `_score` or another field |
+| Root cause | Field boost, TF, IDF, norms, filter, function score, etc. |
+| Change | Query/mapping/similarity change |
+| Evaluation | Before/after relevance metrics and latency |
 
-## 17. Tích hợp Java API Client
+## 17. Java API Client Integration
 
-### 17.1. Explain một document
+### 17.1. Explaining a Single Document
 
-Ví dụ dùng Elasticsearch Java API Client:
+Example using the Elasticsearch Java API Client:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -838,9 +838,9 @@ public class SearchDiagnostics {
 }
 ```
 
-Ví dụ minh họa typed client. Tên builder hoặc kiểu response có thể thay đổi theo phiên bản Java API Client; cần dùng đúng dependency tương thích với Elasticsearch server của dự án.
+The example illustrates the typed client. Builder names or response types may vary across Java API Client versions; use dependencies compatible with your project's Elasticsearch server.
 
-### 17.2. Search với explain
+### 17.2. Search with Explain
 
 ```java
 var response = client.search(s -> s
@@ -860,13 +860,13 @@ response.hits().hits().forEach(hit -> {
 });
 ```
 
-Search với explain thích hợp cho công cụ debug nội bộ. Không nên bật cho mọi truy vấn công khai vì response có thể lớn và chứa thông tin chi tiết về ranking.
+Search with explain suits internal debugging tools. Do not enable it on public traffic because responses can become large and expose internal ranking details.
 
 ## 18. Spring Data Elasticsearch
 
-Spring Data Elasticsearch có thể chạy search qua `ElasticsearchOperations` hoặc Java API Client. Khi cần Explain API chuyên biệt, có thể gọi Java API Client được cấu hình trong ứng dụng; abstraction repository không nhất thiết phơi bày mọi endpoint chẩn đoán của Elasticsearch.
+Spring Data Elasticsearch can execute searches via `ElasticsearchOperations` or the Java API Client. When specialized Explain API calls are needed, you can invoke the configured Java API Client in the application; repository abstractions do not necessarily expose every Elasticsearch diagnostic endpoint.
 
-Ví dụ service dùng Java API Client trong ứng dụng Spring:
+Example service using the Java API Client inside a Spring application:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -896,117 +896,117 @@ public class SearchExplainService {
 }
 ```
 
-Trong production, không nên nhận `index`, field hoặc raw Query DSL tùy ý từ caller. Hãy whitelist các index được phép debug, giới hạn quyền và ghi audit. Explain có thể tiết lộ field, cấu trúc query và các tín hiệu ranking nội bộ.
+In production, never accept arbitrary `index`, field names, or raw Query DSL from external callers. Whitelist debuggable indices, restrict permissions, and audit usage. Explanations can reveal fields, query structure, and internal ranking signals.
 
-## 19. Lỗi thường gặp và cách xử lý
+## 19. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Explain trả `matched: false` | Document không thỏa query | Kiểm tra query, filter, `must_not` và analyzer. |
-| Explain báo document không tồn tại | Sai index/ID hoặc thiếu routing | Xác minh `_index`, `_id` và custom routing. |
-| Score Explain khác score Search | Query/target/routing/search type khác hoặc shard statistics khác | Dùng cùng query và cùng điều kiện; kiểm tra DFS và shard. |
-| Document đứng đầu dù text ít liên quan | Sort field, function score hoặc boost khác | Kiểm tra Search request, sort và các nhánh score. |
-| Field boost không có tác dụng như mong đợi | Query type, field mapping hoặc field không match | Dùng Explain và `_analyze`; xác nhận đúng field. |
-| Một term không xuất hiện trong explanation | Analyzer loại/biến đổi term hoặc document không chứa token | Chạy `_analyze`, xem mapping và Term Vectors. |
-| Explanation quá dài | Query nhiều field/clause hoặc synonym expansion lớn | Thu nhỏ query và số document cần debug. |
-| Query chậm nhưng Explain không cho biết thời gian | Explain giải thích score, không profile hiệu năng | Dùng Profile API và metrics. |
-| Profile chậm hơn bình thường | Profiling tạo overhead | Chỉ bật cho request điều tra, không bật đại trà. |
-| Điểm dao động giữa shard | Term statistics cục bộ hoặc phân bố dữ liệu lệch | Kiểm tra routing/shards; thử DFS nếu có căn cứ. |
-| `filter` không làm score tăng | Filter context không đóng góp score | Đặt tín hiệu cần boost trong scoring clause, giữ điều kiện bắt buộc trong filter. |
-| `_score` không khớp thứ tự UI | UI sort theo field khác hoặc tự rerank | Kiểm tra sort và logic sau Elasticsearch. |
+| Explain returns `matched: false` | Document failed the query | Check query, filters, `must_not`, and analyzers. |
+| Explain reports document not found | Wrong index/ID or missing routing | Verify `_index`, `_id`, and custom routing. |
+| Explain score differs from Search score | Different query/target/routing/search type or shard stats | Use identical query and conditions; check DFS and shards. |
+| Document ranks first despite low text relevance | Sort field, `function_score`, or another boost | Check Search request, `sort`, and scoring branches. |
+| Field boost has no expected effect | Query type, field mapping, or field did not match | Use Explain and `_analyze`; confirm right field. |
+| A term is missing from explanation | Analyzer dropped/transformed term or document lacks token | Run `_analyze`, inspect mapping and Term Vectors. |
+| Explanation is huge | Many fields/clauses or large synonym expansion | Shrink query and number of documents debugged. |
+| Query is slow but Explain shows no timing | Explain explains score, not execution performance | Use the Profile API and metrics. |
+| Profile runs slower than normal | Profiling adds overhead | Enable only for investigation requests, never broadly. |
+| Scores fluctuate across shards | Local term statistics or skewed data distribution | Inspect routing/shards; test DFS if justified. |
+| `filter` does not increase score | Filter context contributes no score | Put boostable signals in scoring clauses, mandatory rules in filters. |
+| `_score` mismatches UI order | UI sorts by another field or reranks externally | Inspect `sort` and post-Elasticsearch application logic. |
 
-## 20. Checklist trước khi thay đổi ranking
+## 20. Pre-Change Ranking Checklist
 
 **Request**
 
-- Đã lưu đúng Search request thực tế chưa?
-- Target có đúng index/alias không?
-- Routing, search type và sort có giống production không?
-- Có rescore, collapse hoặc logic reranking sau search không?
+- Has the exact production Search request been captured?
+- Does the target point to the right index/alias?
+- Do routing, search type, and `sort` match production?
+- Is there any rescore, collapse, or post-search reranking logic?
 
 **Document**
 
-- Đã xác nhận `_index` và `_id`?
-- Explain có `matched: true`?
-- Có chạy cùng query cho document đứng trước và document đứng sau?
+- Are `_index` and `_id` confirmed?
+- Does Explain report `matched: true`?
+- Was the same query run for both the higher-ranked and lower-ranked documents?
 
 **Scoring**
 
-- Field nào đóng góp score?
-- TF/IDF/norms có giải thích được chênh lệch?
-- Boost, `should`, phrase và function score có đúng mục tiêu?
-- Filter có đang bị hiểu nhầm là tín hiệu scoring?
+- Which fields contribute score?
+- Do TF/IDF/norms explain the score difference?
+- Are boosts, `should`, phrases, and `function_score` behaving as intended?
+- Is a filter being mistaken for a scoring signal?
 
-**Mapping và phân tán**
+**Mapping and Distribution**
 
-- Analyzer có tạo đúng token?
-- Similarity/norms đúng cấu hình?
-- Shard statistics hoặc routing có tạo khác biệt?
+- Do analyzers produce the expected tokens?
+- Are similarity/norms configured properly?
+- Do shard statistics or routing cause differences?
 
-**Thay đổi và đánh giá**
+**Change and Evaluation**
 
-- Chỉ thay một biến trong mỗi thử nghiệm?
-- Có query set và relevance labels?
-- Đã so sánh Rank Eval và latency?
-- Có ghi lại cấu hình cũ để rollback?
+- Are you changing only one variable per experiment?
+- Do you have a query set and relevance labels?
+- Have Rank Eval and latency been compared?
+- Is the previous configuration recorded for rollback?
 
-## 21. Bài tập thực hành và câu hỏi tự kiểm tra
+## 21. Practice Exercises and Self-Check Questions
 
-### Bài tập 1 — Giải thích hai document
+### Exercise 1 — Explaining Two Documents
 
-Trong `explain-ranking-lab`, chạy cùng query `elasticsearch scoring` cho `a-1001` và `a-1002`.
+In `explain-ranking-lab`, run the same `elasticsearch scoring` query for `a-1001` and `a-1002`.
 
-1. So sánh `matched`.
-2. So sánh `explanation.value`.
-3. Tìm nhánh term frequency và IDF.
-4. Xác định field nào tạo phần lớn score.
-5. Viết một đoạn giải thích vì sao document đứng trước.
+1. Compare `matched`.
+2. Compare `explanation.value`.
+3. Locate the term frequency and IDF branches.
+4. Identify which field generated most of the score.
+5. Write a short explanation of why the higher document ranked first.
 
-### Bài tập 2 — Boost title
+### Exercise 2 — Title Boost
 
-Chạy multi_match với `title^1`, sau đó `title^5`. Dùng Explain cho cùng document trước và sau. Ghi lại thay đổi score và thứ hạng top-k.
+Run `multi_match` with `title^1`, then `title^5`. Run Explain on the same document before and after. Record changes in score and top-k rank.
 
-### Bài tập 3 — Filter hay should?
+### Exercise 3 — `filter` or `should`?
 
-Tạo hai query:
+Create two queries:
 
-- `active=true` trong `filter`.
-- Một nhánh `should` có boost cho `active=true`.
+- `active=true` inside `filter`.
+- A boosted `should` branch for `active=true`.
 
-So sánh tập hit và score. Giải thích vì sao điều kiện trạng thái thường phải là filter thay vì chỉ là boost.
+Compare hit sets and scores. Explain why status conditions usually belong in `filter` rather than merely a boost.
 
-### Bài tập 4 — Function score
+### Exercise 4 — Function Score
 
-Thêm `field_value_factor` theo popularity. Explain hai document có text relevance khác nhau và popularity khác nhau. Xác định lúc nào popularity lấn át BM25.
+Add `field_value_factor` on `popularity`. Explain two documents with different text relevance and different popularity. Identify when popularity overwhelms BM25.
 
-### Bài tập 5 — Sort và score
+### Exercise 5 — Sort and Score
 
-Chạy một query sort theo popularity, rồi chạy lại sort `_score` trước popularity. Giải thích vì sao thứ tự thay đổi dù query không đổi.
+Run a query sorted by `popularity`, then re-run sorting by `_score` before `popularity`. Explain why the order changes even though the query did not change.
 
-### Câu hỏi
+### Questions
 
-1. Explain API khác `explain: true` trên Search API như thế nào?
-2. `matched: false` khác lỗi document không tồn tại ra sao?
-3. `explanation.value`, `description` và `details` thể hiện điều gì?
-4. Vì sao không nên parse chuỗi description để tạo logic production?
-5. BM25 đóng góp TF, IDF và field length vào score như thế nào?
-6. Vì sao filter không làm tăng `_score`?
-7. Khi nào `should` là tùy chọn và khi nào cần `minimum_should_match`?
-8. Vì sao Explain không nhất thiết giải thích thứ tự hiển thị nếu có sort field?
-9. Profile API khác Explain API ở mục đích nào?
-10. Khi nào nên thử `dfs_query_then_fetch`?
-11. Vì sao phải kiểm tra analyzer trước khi thay boost?
-12. Vì sao Explain/Profile nên được giới hạn trong công cụ chẩn đoán nội bộ?
+1. How does the Explain API differ from `explain: true` on the Search API?
+2. How does `matched: false` differ from a document-not-found error?
+3. What do `explanation.value`, `description`, and `details` represent?
+4. Why should you not parse `description` strings for production logic?
+5. How does BM25 factor TF, IDF, and field length into the score?
+6. Why does `filter` not increase `_score`?
+7. When is `should` optional and when is `minimum_should_match` needed?
+8. Why does Explain not necessarily explain display order if a field sort is active?
+9. How does the Profile API differ in purpose from the Explain API?
+10. When should you test `dfs_query_then_fetch`?
+11. Why must you check analyzers before adjusting boosts?
+12. Why should Explain/Profile be restricted to internal diagnostic tools?
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official References
 
-- [Explain API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-explain): giải thích việc một document có match query hay không và cách tính score.
-- [Explain search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/explain-search-results): bật explanation trên các hit của Search API.
-- [Profile search requests](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile): phân tích thời gian thực thi query.
-- [BM25 similarity](https://www.elastic.co/docs/reference/elasticsearch/index-settings/similarity): `k1`, `b` và cấu hình similarity.
-- [Multi-match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query): cách tìm nhiều field và kết hợp score.
+- [Explain API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-explain): explains whether a document matches a query and how its score is calculated.
+- [Explain search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/explain-search-results): enabling explanations on Search API hits.
+- [Profile search requests](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile): analyzing query execution timing.
+- [BM25 similarity](https://www.elastic.co/docs/reference/elasticsearch/index-settings/similarity): `k1`, `b`, and similarity configuration.
+- [Multi-match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query): searching across multiple fields and combining scores.
 - [Bool query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query): `must`, `should`, `filter`, `must_not`.
-- [Rank Evaluation API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-rank-eval): đánh giá chất lượng ranking theo tập query và relevance labels.
-- [Consistent scoring](https://www.elastic.co/docs/solutions/search/full-text/search-relevance/consistent-scoring): ảnh hưởng của thống kê shard và DFS.
+- [Rank Evaluation API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-rank-eval): evaluating ranking quality across a labeled query set.
+- [Consistent scoring](https://www.elastic.co/docs/solutions/search/full-text/search-relevance/consistent-scoring): impact of shard statistics and DFS.
 
-**Ghi nhớ:** Explain API giúp trả lời vì sao một document khớp và nhận điểm như vậy. Hãy đọc cây `explanation` từ nút gốc xuống các term, field, boost và function; so sánh hai document bằng cùng một query; đồng thời kiểm tra analyzer, filter, sort và shard statistics. Explain giải thích relevance, Profile phân tích chi phí thực thi, còn Rank Evaluation đo chất lượng trên tập truy vấn có nhãn. Dùng đúng công cụ cho đúng câu hỏi sẽ giúp điều chỉnh ranking có căn cứ thay vì tăng boost theo cảm tính.
+**Key Takeaway:** The Explain API answers why a document matched and received its score. Read the `explanation` tree from the root down to terms, fields, boosts, and functions; compare two documents using the exact same query; and inspect analyzers, filters, sorting, and shard statistics. Explain clarifies relevance, Profile breaks down execution cost, and Rank Evaluation measures quality on a labeled query set. Picking the right tool for the right question lets you tune rankings on evidence rather than guessing boosts.

@@ -1,104 +1,104 @@
-# Đặt tên sự kiện theo sự việc đã xảy ra và thời điểm nghiệp vụ
+# Naming Events After What Happened and Business Timing
 
-Trong Domain-Driven Design (DDD), **Domain Event (sự kiện miền)** mô tả một sự việc có ý nghĩa nghiệp vụ đã thực sự xảy ra. Tên sự kiện vì vậy nên diễn đạt một sự thật đã hoàn tất, thường dùng dạng quá khứ như `OrderSubmitted`, `PaymentAuthorized` hoặc `InvoiceIssued`. Tên gọi cần giúp người đọc hiểu điều gì đã xảy ra mà không phải suy đoán từ tên hàm, trạng thái kỹ thuật hay mã lỗi.
+In Domain-Driven Design (DDD), a **Domain Event** describes a business-significant occurrence that has actually taken place. Event names should therefore express a completed fact, typically using past tense such as `OrderSubmitted`, `PaymentAuthorized`, or `InvoiceIssued`. The name should help readers understand what happened without having to infer it from method names, technical statuses, or error codes.
 
-Thời điểm đi cùng sự kiện cũng cần phản ánh đúng ý nghĩa nghiệp vụ. Thời điểm một giao dịch thực sự xảy ra có thể khác thời điểm hệ thống ghi nhận, phát đi hoặc xử lý sự kiện. Một điều chỉnh giá được phê duyệt hôm nay nhưng có hiệu lực từ đầu tháng là ví dụ điển hình: ngày phê duyệt và ngày bắt đầu hiệu lực là hai thông tin khác nhau. Nếu gộp chúng thành một timestamp, lịch sử và các phép tính về sau có thể bị sai.
+The timestamp accompanying an event must also reflect its true business meaning. The time a transaction actually occurred may differ from the time the system recorded, published, or processed the event. A price adjustment approved today that takes effect at the beginning of the month is a classic example: the approval date and the effective date are two distinct pieces of information. Combining them into a single timestamp can corrupt history and subsequent calculations.
 
-## 1. Domain Event ghi nhận một sự thật đã xảy ra
+## 1. A Domain Event Records a Fact That Happened
 
-Một Domain Event là bản ghi về một sự việc trong miền nghiệp vụ mà các bên liên quan cần biết. Sự kiện có thể làm thay đổi trạng thái của một quy trình, kích hoạt hành động tiếp theo hoặc tạo ra thông tin cần lưu trong lịch sử.
+A Domain Event is a record of an occurrence in the business domain that stakeholders need to know about. An event may alter the state of a workflow, trigger subsequent actions, or produce information that must be kept in history.
 
-Ví dụ trong hệ thống thương mại:
+Examples in a commerce system:
 
-- `OrderSubmitted`: khách hàng đã gửi đơn hàng.
-- `QuoteValidated`: báo giá đã được xác nhận còn hiệu lực.
-- `InventoryReserved`: hàng đã được giữ cho đơn.
-- `PaymentAuthorized`: khoản thanh toán đã được cấp phép.
-- `OrderConfirmed`: đơn hàng đã được xác nhận.
-- `ShipmentDispatched`: lô hàng đã được bàn giao để vận chuyển.
-- `PaymentRefunded`: khoản tiền đã được hoàn lại.
+- `OrderSubmitted`: the customer has submitted an order.
+- `QuoteValidated`: the quote has been verified as still valid.
+- `InventoryReserved`: inventory has been reserved for the order.
+- `PaymentAuthorized`: the payment has been authorized.
+- `OrderConfirmed`: the order has been confirmed.
+- `ShipmentDispatched`: the shipment has been handed over for delivery.
+- `PaymentRefunded`: the amount has been refunded.
 
-Điểm chung của các tên này là chúng mô tả kết quả hoặc sự việc đã xảy ra. Khi một thành phần khác nhận `OrderConfirmed`, nó có thể hiểu rằng đơn đã được xác nhận theo quy tắc của context sở hữu sự kiện.
+What these names have in common is that they describe an outcome or something that has happened. When another component receives `OrderConfirmed`, it can understand that the order was confirmed according to the rules of the context that owns the event.
 
-Một event không phải là lời dự đoán, yêu cầu hoặc ý định. `ConfirmOrder` diễn đạt yêu cầu xác nhận; `OrderConfirmed` ghi nhận việc xác nhận đã thành công. Nếu yêu cầu bị từ chối, `OrderConfirmed` không được phát ra.
+An event is not a prediction, request, or intention. `ConfirmOrder` expresses a request to confirm; `OrderConfirmed` records that the confirmation succeeded. If the request is rejected, `OrderConfirmed` is not emitted.
 
-## 2. Phân biệt Command, Event và State
+## 2. Distinguishing Command, Event, and State
 
-Ba khái niệm thường xuất hiện trong cùng một luồng nhưng trả lời các câu hỏi khác nhau:
+These three concepts often appear in the same flow but answer different questions:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| Command | Muốn hệ thống thực hiện điều gì? | `ConfirmOrder` |
-| Domain Event | Điều gì đã xảy ra? | `OrderConfirmed` |
-| State | Đối tượng hiện đang ở tình trạng nào? | `OrderStatus.CONFIRMED` |
+| Command | What do we want the system to do? | `ConfirmOrder` |
+| Domain Event | What has happened? | `OrderConfirmed` |
+| State | What condition is the object currently in? | `OrderStatus.CONFIRMED` |
 
-Command có thể được chấp nhận hoặc từ chối. Event chỉ được ghi nhận khi sự việc tương ứng đã xảy ra. State mô tả tình trạng hiện tại sau khi áp dụng các hành động và sự kiện liên quan.
+A command can be accepted or rejected. An event is only recorded when the corresponding occurrence has happened. State describes the current condition after applying related actions and events.
 
-Ví dụ:
+For example:
 
-1. Khách hàng gửi command `SubmitOrder`.
-2. Aggregate kiểm tra các điều kiện gửi đơn.
-3. Nếu hợp lệ, đơn chuyển từ `DRAFT` sang `PENDING_CONFIRMATION`.
-4. Hệ thống ghi nhận `OrderSubmitted`.
-5. Nếu báo giá hết hạn, command bị từ chối và event `OrderSubmitted` không được tạo. Nếu việc từ chối có ý nghĩa nghiệp vụ cần lưu hoặc thông báo, có thể ghi nhận một sự kiện riêng như `OrderSubmissionRejected`.
+1. The customer sends the `SubmitOrder` command.
+2. The aggregate checks submission conditions.
+3. If valid, the order transitions from `DRAFT` to `PENDING_CONFIRMATION`.
+4. The system records `OrderSubmitted`.
+5. If the quote has expired, the command is rejected and the `OrderSubmitted` event is not created. If the rejection has business significance worth storing or notifying, a separate event such as `OrderSubmissionRejected` can be recorded.
 
-Không nên đặt tên event giống command rồi coi việc nhận command là bằng chứng hành động đã thành công. Ví dụ, nhận `CancelOrder` không có nghĩa đơn đã hủy; kết quả có thể là `OrderCancelled` hoặc một lỗi nghiệp vụ nếu đơn đã được giao.
+Do not name an event the same as a command and then treat receiving the command as proof that the action succeeded. For example, receiving `CancelOrder` does not mean the order was cancelled; the outcome could be `OrderCancelled` or a business error if the order has already been delivered.
 
-## 3. Đặt tên bằng ngôn ngữ nghiệp vụ
+## 3. Naming Using Business Language
 
-Tên sự kiện nên sử dụng thuật ngữ mà chuyên gia nghiệp vụ và đội phát triển đã thống nhất trong bounded context sở hữu sự kiện. Một tên tốt thường cho biết:
+Event names should use terminology agreed upon by domain experts and the development team within the bounded context that owns the event. A good name typically indicates:
 
-- Đối tượng hoặc khái niệm nào liên quan.
-- Sự việc gì đã xảy ra với đối tượng đó.
-- Kết quả hoặc ý nghĩa nghiệp vụ nào đã hoàn tất.
+- Which object or concept is involved.
+- What happened to that object.
+- What business outcome or meaning has been completed.
 
-Trong mã nguồn, cách đặt tên phổ biến là `Subject + PastParticiple` hoặc một cụm danh từ diễn tả sự thật đã xảy ra:
+In source code, a common naming convention is `Subject + PastParticiple` or a noun phrase describing an established fact:
 
-| Tên mơ hồ hoặc mang tính lệnh | Tên sự kiện rõ hơn | Ý nghĩa |
+| Vague or Imperative Name | Clearer Event Name | Meaning |
 | --- | --- | --- |
-| `ProcessOrder` | `OrderSubmitted` | Đơn đã được gửi |
-| `ConfirmOrder` | `OrderConfirmed` | Đơn đã được xác nhận |
-| `UpdatePayment` | `PaymentAuthorized` | Khoản thanh toán đã được cấp phép |
-| `ChangeInvoice` | `InvoiceIssued` | Hóa đơn đã được phát hành |
-| `SendShipment` | `ShipmentDispatched` | Lô hàng đã được gửi đi |
-| `HandleReturn` | `ReturnApproved` | Yêu cầu trả hàng đã được chấp thuận |
+| `ProcessOrder` | `OrderSubmitted` | The order has been submitted |
+| `ConfirmOrder` | `OrderConfirmed` | The order has been confirmed |
+| `UpdatePayment` | `PaymentAuthorized` | The payment has been authorized |
+| `ChangeInvoice` | `InvoiceIssued` | The invoice has been issued |
+| `SendShipment` | `ShipmentDispatched` | The shipment has been dispatched |
+| `HandleReturn` | `ReturnApproved` | The return request has been approved |
 
-Không nhất thiết mọi event đều phải kết thúc bằng `-ed`. Điều quan trọng là tên phải diễn đạt một sự việc đã xảy ra và có ý nghĩa rõ ràng. Ví dụ `PaymentDeclined`, `OrderExpired` hoặc `DeliveryDelayed` đều có thể là tên event phù hợp.
+Not every event has to end in `-ed`. What matters is that the name expresses an occurrence that has happened and carries clear meaning. For example, `PaymentDeclined`, `OrderExpired`, or `DeliveryDelayed` can all be appropriate event names.
 
-### Dùng tên cụ thể thay cho tên quá tổng quát
+### Use Specific Names Instead of Overly Generic Names
 
-Tên như `OrderUpdated` hoặc `StatusChanged` có thể hữu ích nếu chính việc cập nhật tổng quát là điều nghiệp vụ cần quan tâm. Tuy nhiên, nếu sự kiện thực tế là đơn đã được xác nhận, hủy hoặc giao, tên cụ thể sẽ giúp consumer hiểu kết quả và phản ứng đúng hơn.
+Names like `OrderUpdated` or `StatusChanged` can be useful if a generic update itself is what the business cares about. However, if the actual occurrence is that the order was confirmed, cancelled, or delivered, a specific name helps consumers understand the outcome and react more accurately.
 
-Ví dụ, `OrderStatusChanged` buộc consumer phải đọc thêm trường `newStatus` mới biết chuyện gì xảy ra. `OrderCancelled` đã thể hiện rõ sự thật nghiệp vụ và giúp hợp đồng dễ hiểu hơn.
+For example, `OrderStatusChanged` forces consumers to read an additional `newStatus` field just to know what happened. `OrderCancelled` already conveys the business fact clearly and makes the contract easier to understand.
 
-### Không nhét thời gian hoặc chi tiết triển khai vào tên
+### Do Not Embed Time or Implementation Details in the Name
 
-Tránh những tên như `OrderConfirmedAt2026`, `OrderConfirmedFromApi` hoặc `OrderConfirmedAfterDatabaseUpdate`. Thời gian, nguồn phát sinh và chi tiết triển khai là metadata hoặc dữ liệu liên quan; chúng không nên làm biến dạng tên sự kiện. Tên event cần ổn định khi cách triển khai thay đổi.
+Avoid names like `OrderConfirmedAt2026`, `OrderConfirmedFromApi`, or `OrderConfirmedAfterDatabaseUpdate`. Timing, origin source, and implementation details belong in metadata or related data; they should not distort the event name. Event names should remain stable when implementation details change.
 
-## 4. Sự kiện từ chối và thất bại cũng có thể là sự thật nghiệp vụ
+## 4. Rejections and Failures Can Also Be Business Facts
 
-Không phải mọi Domain Event đều diễn tả một kết quả thành công. Một quyết định từ chối có thể là một sự việc nghiệp vụ quan trọng:
+Not every Domain Event describes a successful outcome. A rejection decision can be an important business occurrence:
 
-- `CreditApplicationRejected`: hồ sơ tín dụng đã bị từ chối.
-- `OrderSubmissionRejected`: yêu cầu gửi đơn đã bị từ chối.
-- `ReturnRequestDeclined`: yêu cầu trả hàng đã không được chấp thuận.
-- `PaymentDeclined`: nhà cung cấp thanh toán đã từ chối giao dịch.
+- `CreditApplicationRejected`: a credit application was rejected.
+- `OrderSubmissionRejected`: an order submission request was rejected.
+- `ReturnRequestDeclined`: a return request was declined.
+- `PaymentDeclined`: the payment provider declined the transaction.
 
-Hãy phân biệt kết quả nghiệp vụ với lỗi kỹ thuật. `PaymentDeclined` có thể là phản hồi hợp lệ từ nhà cung cấp; `PaymentGatewayConnectionTimedOut` thường mô tả tình trạng kỹ thuật hoặc một kết quả chưa xác định. Timeout không chứng minh rằng khoản thanh toán đã thất bại: nhà cung cấp có thể đã xử lý nhưng phản hồi bị mất.
+Distinguish business outcomes from technical errors. `PaymentDeclined` can be a valid response from a provider; `PaymentGatewayConnectionTimedOut` usually describes a technical condition or an undetermined result. A timeout does not prove that the payment failed: the provider may have processed it while the response was lost.
 
-Chỉ đưa một thất bại vào Domain Event khi nó có ý nghĩa đối với nghiệp vụ hoặc vòng đời quy trình. Không cần biến mọi exception, HTTP 500 hay lỗi truy vấn thành sự kiện miền.
+Only turn a failure into a Domain Event when it has meaning for the business or the workflow lifecycle. There is no need to turn every exception, HTTP 500, or query error into a domain event.
 
-## 5. Một event cần ghi nhận sự thật nào?
+## 5. What Facts Should an Event Record?
 
-Payload của event nên chứa dữ kiện đủ để consumer hiểu sự việc và thực hiện trách nhiệm của mình. Thường cần:
+An event's payload should contain enough facts for consumers to understand the occurrence and fulfill their responsibilities. Typically needed:
 
-- Định danh của đối tượng hoặc giao dịch liên quan.
-- Các định danh liên quan cần thiết để liên kết quy trình.
-- Những dữ kiện nghiệp vụ cần thiết tại thời điểm sự việc xảy ra.
-- Thời điểm nghiệp vụ xảy ra.
-- Phiên bản hoặc metadata cần thiết để diễn giải hợp đồng.
+- The identifier of the relevant object or transaction.
+- Related identifiers needed to correlate workflows.
+- Essential business facts at the time the occurrence happened.
+- The business timestamp when it occurred.
+- Version or metadata needed to interpret the contract.
 
-Ví dụ:
+Example:
 
 ```java
 public record OrderConfirmed(
@@ -109,55 +109,55 @@ public record OrderConfirmed(
 ) implements DomainEvent {}
 ```
 
-Sự kiện ghi nhận đơn nào đã được xác nhận, thuộc khách hàng nào, dựa trên báo giá nào và xảy ra khi nào. Nó không cần mang toàn bộ object graph của `Order`, cũng không nên chứa tham chiếu đến Entity mutable. Consumer cần dữ kiện khác có thể truy vấn qua hợp đồng phù hợp hoặc nhận thêm event liên quan.
+The event records which order was confirmed, which customer it belongs to, which quote it was based on, and when it occurred. It does not need to carry the entire `Order` object graph, nor should it contain references to mutable Entities. Consumers needing additional facts can query through an appropriate contract or receive additional related events.
 
-Đừng đưa quá nhiều dữ liệu chỉ vì consumer hiện tại muốn tiện sử dụng. Payload lớn và chứa nhiều trường nội bộ làm producer khó thay đổi mô hình, đồng thời tạo phụ thuộc không cần thiết. Ngược lại, payload quá ít có thể khiến consumer phải gọi ngược producer cho mọi thông tin. Hãy chọn dữ kiện dựa trên ý nghĩa sự kiện và hợp đồng tích hợp.
+Do not include excessive data just for the convenience of a current consumer. Large payloads containing many internal fields make it difficult for the producer to evolve its model and create unnecessary coupling. Conversely, payloads with too little data may force consumers to call back to the producer for every piece of information. Choose facts based on the event's meaning and the integration contract.
 
-## 6. Phân biệt thời điểm nghiệp vụ và thời điểm hệ thống
+## 6. Distinguishing Business Time From System Time
 
-Một sự kiện có thể đi qua nhiều thời điểm khác nhau. Không nên dùng một trường `timestamp` chung chung nếu các thời điểm mang ý nghĩa khác nhau.
+An event can pass through multiple timestamps. Do not use a single generic `timestamp` field if the points in time carry different meanings.
 
-| Trường thời gian | Ý nghĩa | Ví dụ |
+| Time Field | Meaning | Example |
 | --- | --- | --- |
-| `occurredAt` | Thời điểm sự việc nghiệp vụ thực sự xảy ra theo nguồn có thẩm quyền | Đơn được xác nhận lúc 10:15 |
-| `effectiveAt` / `effectiveFrom` | Thời điểm quy tắc hoặc thay đổi bắt đầu có hiệu lực trong nghiệp vụ | Giá mới có hiệu lực từ ngày đầu tháng |
-| `recordedAt` | Thời điểm event được lưu vào event store hoặc nhật ký bền vững | Event được ghi lúc 10:15:02 |
-| `publishedAt` | Thời điểm event được gửi ra broker hoặc kênh tích hợp | Message được publish lúc 10:15:03 |
-| `receivedAt` | Thời điểm consumer nhận được message | Consumer nhận lúc 10:15:05 |
-| `processedAt` | Thời điểm consumer hoàn tất xử lý | Consumer xử lý xong lúc 10:15:06 |
+| `occurredAt` | Time when the business event actually happened according to the authoritative source | Order confirmed at 10:15 |
+| `effectiveAt` / `effectiveFrom` | Time when a rule or change takes effect in the business | New price takes effect on the first of the month |
+| `recordedAt` | Time when the event was persisted to the event store or durable log | Event recorded at 10:15:02 |
+| `publishedAt` | Time when the event was sent to the broker or integration channel | Message published at 10:15:03 |
+| `receivedAt` | Time when the consumer received the message | Consumer received at 10:15:05 |
+| `processedAt` | Time when the consumer finished processing | Consumer finished processing at 10:15:06 |
 
-Các trường này không bắt buộc phải xuất hiện hết trong payload Domain Event. `occurredAt` và dữ kiện hiệu lực có thể thuộc nội dung nghiệp vụ; `recordedAt`, `publishedAt`, `receivedAt` và `processedAt` thường thuộc envelope hoặc metadata của hạ tầng.
+These fields do not all have to appear in the Domain Event payload. `occurredAt` and effective dates can belong to the business content; `recordedAt`, `publishedAt`, `receivedAt`, and `processedAt` usually belong to the envelope or infrastructure metadata.
 
-### Ví dụ: phê duyệt hôm nay, có hiệu lực từ ngày trước đó
+### Example: Approved Today, Effective From an Earlier Date
 
-Một thay đổi giá được phê duyệt vào ngày 10 tháng 4 nhưng có hiệu lực từ ngày 1 tháng 4. Sự kiện có thể là `PriceAdjustmentApproved`, với:
+A price change is approved on April 10 but takes effect from April 1. The event might be `PriceAdjustmentApproved`, with:
 
-- `occurredAt`: ngày 10 tháng 4 — thời điểm phê duyệt thực sự xảy ra.
-- `effectiveFrom`: ngày 1 tháng 4 — ngày mức giá mới bắt đầu được áp dụng.
+- `occurredAt`: April 10 — the time the approval actually took place.
+- `effectiveFrom`: April 1 — the date the new price begins to apply.
 
-Không nên đặt `occurredAt` thành ngày 1 tháng 4 chỉ vì giá có hiệu lực từ ngày đó. Làm như vậy sẽ viết sai lịch sử phê duyệt. Hai thời điểm trả lời hai câu hỏi khác nhau và cần được lưu riêng.
+Do not set `occurredAt` to April 1 merely because the price is effective from that date. Doing so would falsify the approval history. The two timestamps answer two different questions and should be stored separately.
 
-## 7. Chọn kiểu thời gian phù hợp
+## 7. Choosing the Right Time Type
 
-Trong Java, kiểu thời gian cần phản ánh đúng ý nghĩa:
+In Java, the time type should accurately reflect the semantics:
 
-| Kiểu | Dùng khi |
+| Type | Use When |
 | --- | --- |
-| `Instant` | Cần một thời điểm tuyệt đối trên dòng thời gian, có thể so sánh giữa các hệ thống |
-| `LocalDate` | Nghiệp vụ quan tâm đến ngày lịch, không phải một thời điểm cụ thể trong ngày |
-| `LocalDateTime` | Cần ngày và giờ địa phương nhưng múi giờ được quản lý riêng hoặc không có ý nghĩa trong khái niệm |
-| `ZonedDateTime` | Cần thời gian địa phương gắn với múi giờ và quy tắc lịch của vùng |
-| `OffsetDateTime` | Cần ngày giờ cùng độ lệch UTC tại thời điểm ghi nhận |
+| `Instant` | You need an absolute point on the timeline, comparable across systems |
+| `LocalDate` | The business cares about a calendar date rather than a specific time of day |
+| `LocalDateTime` | You need local date and time where the time zone is managed separately or is irrelevant conceptually |
+| `ZonedDateTime` | You need local time tied to a time zone and regional calendar rules |
+| `OffsetDateTime` | You need date and time along with the UTC offset at the time of recording |
 
-Với `occurredAt` của một giao dịch trên hệ thống phân tán, `Instant` thường là lựa chọn phù hợp. Khi hiển thị, ứng dụng chuyển sang múi giờ của người dùng hoặc địa điểm kinh doanh. Với một `BusinessDate` như ngày hạch toán, ngày bán hàng hoặc ngày làm việc, `LocalDate` có thể phù hợp hơn.
+For `occurredAt` of a transaction in a distributed system, `Instant` is usually the appropriate choice. For display, the application converts to the user's or business location's time zone. For a `BusinessDate` such as an accounting date, sales date, or business day, `LocalDate` may be more appropriate.
 
-Không nên lưu một thời điểm toàn cầu dưới dạng `LocalDateTime` rồi giả định mọi consumer hiểu cùng múi giờ. Nếu thời gian địa phương có ý nghĩa nghiệp vụ, hãy lưu cả `ZoneId` hoặc dữ kiện vùng cần thiết. Ví dụ, giờ đóng cửa của cửa hàng tại TP. Hồ Chí Minh phụ thuộc múi giờ `Asia/Ho_Chi_Minh`, trong khi một event được trao đổi giữa nhiều hệ thống nên có thể dùng `Instant` để xác định thời điểm tuyệt đối.
+Do not store a global point in time as `LocalDateTime` and assume every consumer interprets the same time zone. If local time carries business meaning, also store `ZoneId` or the required regional context. For example, a store's closing time in Ho Chi Minh City depends on the `Asia/Ho_Chi_Minh` time zone, whereas an event exchanged across multiple systems should typically use `Instant` to specify an absolute point in time.
 
-## 8. Đưa thời gian vào event một cách xác định
+## 8. Providing Time to Events Deterministically
 
-Không nên gọi `Instant.now()` rải rác bên trong Entity hoặc Policy. Việc đọc đồng hồ trực tiếp khiến kiểm thử khó xác định và có thể tạo ra các thời điểm không nhất quán trong cùng một thao tác.
+Do not scatter calls to `Instant.now()` inside Entities or Policies. Reading the clock directly makes tests non-deterministic and can produce inconsistent timestamps within the same operation.
 
-Một cách rõ ràng là lấy thời gian từ `Clock` ở application layer rồi truyền vào hành vi miền:
+A clean approach is to obtain the time from a `Clock` in the application layer and pass it into domain behavior:
 
 ```java
 public void confirm(Instant occurredAt) {
@@ -167,7 +167,7 @@ public void confirm(Instant occurredAt) {
 }
 ```
 
-Application service cung cấp thời gian:
+The application service supplies the timestamp:
 
 ```java
 public final class ConfirmOrderHandler {
@@ -189,22 +189,22 @@ public final class ConfirmOrderHandler {
 }
 ```
 
-Trong kiểm thử, có thể tiêm `Clock.fixed(...)` để xác nhận event mang đúng thời điểm. Điều này giúp kiểm thử các quy tắc theo ngày hiệu lực, hạn thanh toán hoặc thời hạn reservation mà không phụ thuộc thời gian thực của máy chạy test.
+In tests, `Clock.fixed(...)` can be injected to assert that the event carries the exact expected timestamp. This enables testing rules around effective dates, payment deadlines, or reservation expirations without depending on the test runner's real-time clock.
 
-Thời điểm nên được lấy gần với thời điểm sự việc được quyết định và ghi nhận. Nếu một quy trình kéo dài nhiều bước, không nên dùng thời gian bắt đầu request làm `occurredAt` cho một sự kiện chỉ xảy ra sau khi các điều kiện hoàn tất.
+The timestamp should be captured close to when the event is decided and recorded. If a process spans multiple steps, do not use the request start time as `occurredAt` for an event that only happens after conditions are completed.
 
-## 9. Thời gian xảy ra không phải thứ tự nhân quả
+## 9. Occurrence Time Is Not Causal Order
 
-Trong hệ thống phân tán, timestamp không phải lúc nào cũng đủ để xác định thứ tự sự kiện:
+In distributed systems, timestamps are not always sufficient to determine event order:
 
-- Đồng hồ của các máy có thể lệch nhau.
-- Hai sự kiện có thể có cùng độ chính xác timestamp.
-- Event xảy ra trước có thể được publish hoặc nhận sau do retry, mạng hoặc hàng đợi.
-- Một consumer có thể xử lý message theo thứ tự khác với thứ tự phát sinh.
+- Clocks across machines can drift.
+- Two events may share the same timestamp precision.
+- An earlier event may be published or received later due to retries, network delays, or queues.
+- A consumer may process messages in a different order than they were raised.
 
-Vì vậy, đừng dùng riêng `occurredAt` để quyết định thứ tự tuyệt đối hoặc kết luận quan hệ nhân quả. Với các event thuộc cùng Aggregate, có thể dùng `aggregateVersion` hoặc sequence number tăng dần để xác định thứ tự thay đổi. Với quy trình qua nhiều context, cần thêm quan hệ nhân quả hoặc correlation metadata nếu nghiệp vụ yêu cầu.
+Therefore, do not rely solely on `occurredAt` to decide absolute order or infer causality. For events belonging to the same Aggregate, you can use `aggregateVersion` or a monotonically increasing sequence number to establish change order. For workflows spanning multiple contexts, causal or correlation metadata should be added if business rules require it.
 
-Ví dụ envelope:
+Envelope example:
 
 ```java
 public record EventEnvelope<T extends DomainEvent>(
@@ -218,85 +218,85 @@ public record EventEnvelope<T extends DomainEvent>(
 ) {}
 ```
 
-Trong đó:
+Where:
 
-- `eventId` nhận diện một message event cụ thể để hỗ trợ deduplication.
-- `aggregateId` cho biết event phát sinh từ Aggregate nào.
-- `aggregateVersion` hoặc sequence cho biết thứ tự thay đổi trong Aggregate đó.
-- `correlationId` liên kết các thông điệp thuộc cùng một quy trình.
-- `causationId` cho biết command hoặc event nào dẫn đến message hiện tại.
-- `recordedAt` là thời điểm envelope được ghi nhận.
+- `eventId` identifies a specific event message to support deduplication.
+- `aggregateId` indicates which Aggregate emitted the event.
+- `aggregateVersion` or sequence indicates the order of changes within that Aggregate.
+- `correlationId` links messages belonging to the same workflow.
+- `causationId` indicates which command or event led to the current message.
+- `recordedAt` is the time the envelope was recorded.
 
-Các trường metadata này không thay thế nội dung nghiệp vụ của event. Chúng hỗ trợ vận hành, truy vết và xử lý message.
+These metadata fields do not replace the event's business content. They support operations, tracing, and message processing.
 
-## 10. Xử lý event đến trễ hoặc sai thứ tự
+## 10. Handling Late or Out-of-Order Events
 
-Giả sử `OrderConfirmed` xảy ra lúc 10:00 nhưng do broker retry, consumer chỉ nhận được lúc 10:05. `occurredAt` vẫn là 10:00; `receivedAt` là 10:05. Consumer không nên sửa thời điểm xảy ra để khớp với thời điểm nhận.
+Suppose `OrderConfirmed` occurred at 10:00, but due to broker retries, the consumer did not receive it until 10:05. `occurredAt` remains 10:00; `receivedAt` is 10:05. The consumer should not alter the occurrence time to match the receipt time.
 
-Một consumer cần xem xét:
+A consumer needs to consider:
 
-- Event có bị gửi lặp không? Dùng `eventId` hoặc khóa nghiệp vụ để xử lý idempotent.
-- Event có cũ hơn trạng thái consumer đã xử lý không? Dùng version hoặc sequence khi hợp đồng cung cấp.
-- Có event trước đó còn thiếu không? Có cần chờ, tải lại dữ liệu hoặc đối soát không?
-- Quy tắc nghiệp vụ dùng thời điểm xảy ra hay thời điểm xử lý? Ví dụ, hạn thanh toán thường dựa vào thời điểm nghiệp vụ, không phải thời điểm message được tiêu thụ.
-- Nếu event đến muộn làm thay đổi kết quả báo cáo, hệ thống có cơ chế cập nhật lại projection không?
+- Was the event delivered redundantly? Use `eventId` or a business key for idempotent processing.
+- Is the event older than the state the consumer has already processed? Use version or sequence when provided by the contract.
+- Is a preceding event missing? Should it wait, reload data, or reconcile?
+- Do business rules use occurrence time or processing time? For instance, payment deadlines usually depend on business time, not when the message was consumed.
+- If a late event alters reporting results, does the system have a mechanism to update projections?
 
-Với event đến từ nhiều Aggregate hoặc nhiều bounded context, không tồn tại một thứ tự toàn cục đáng tin cậy chỉ dựa trên timestamp. Hãy xác định thứ tự nào thực sự cần cho nghiệp vụ và dùng metadata hoặc quy trình điều phối phù hợp.
+For events coming from multiple Aggregates or bounded contexts, no reliable global order exists based on timestamps alone. Determine what ordering the business actually needs and use appropriate metadata or orchestration workflows.
 
-## 11. Phạm vi ngữ nghĩa và bounded context
+## 11. Semantic Scope and Bounded Contexts
 
-Tên event cần có ý nghĩa trong bounded context phát sinh nó. `OrderConfirmed` trong Order Management có thể ghi nhận đơn đã thỏa điều kiện xác nhận của context đó. Fulfillment có thể nhận event này và tạo quy trình thực hiện đơn; nó không nên diễn giải event như thể hàng đã được đóng gói hoặc giao đi.
+An event name must make sense within the bounded context that emits it. `OrderConfirmed` in Order Management may record that the order satisfied that context's confirmation criteria. Fulfillment may receive this event and create an order fulfillment workflow; it should not interpret the event as meaning the goods have already been packed or shipped.
 
-Một số lưu ý:
+Some guidelines:
 
-- Dùng thuật ngữ của context phát sinh event.
-- Không đặt tên theo cách consumer suy đoán từ mô hình nội bộ của producer.
-- Nếu cần chia sẻ ra ngoài context, thiết kế integration event hoặc contract phù hợp với bên nhận.
-- Không giả định event nội bộ và event tích hợp phải có cùng payload hoặc cùng tên nếu ngữ nghĩa công bố khác nhau.
-- Nếu cùng một từ có nghĩa khác ở hai context, hãy làm rõ mapping thay vì ép hai context dùng một event mơ hồ.
+- Use the terminology of the context that raises the event.
+- Do not name events based on how consumers guess the producer's internal model works.
+- When sharing outside the context, design an integration event or contract suited to recipients.
+- Do not assume internal events and integration events must share the same payload or name if the published semantics differ.
+- If the same word has different meanings in two contexts, clarify the mapping instead of forcing both contexts to share an ambiguous event.
 
-Ví dụ, Order Management có thể phát `OrderConfirmed`; một adapter tích hợp chuyển nó thành message `SalesOrderAccepted` theo ngôn ngữ của hệ thống đối tác. Việc chuyển đổi giúp mỗi bên giữ mô hình riêng và tạo hợp đồng rõ ràng.
+For example, Order Management may raise `OrderConfirmed`; an integration adapter translates it into a `SalesOrderAccepted` message in the partner system's language. This translation lets each side keep its own model and establishes a clear contract.
 
-## 12. Domain Event khác Audit Log và Technical Event
+## 12. Domain Events Differ From Audit Logs and Technical Events
 
-Ba loại thông tin này có thể cùng được lưu hoặc gửi qua message broker nhưng mục đích khác nhau:
+These three types of information may be stored or sent through a message broker together, yet serve different purposes:
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 | --- | --- | --- |
-| Domain Event | Ghi nhận sự thật có ý nghĩa nghiệp vụ | `InvoiceIssued` |
-| Audit Record | Ghi ai đã thực hiện hành động nào, khi nào, theo quyền nào | `user-42 updated invoice address` |
-| Technical Event | Theo dõi hoạt động hoặc sự cố của hạ tầng | `DatabaseConnectionPoolExhausted` |
+| Domain Event | Records a business-significant fact | `InvoiceIssued` |
+| Audit Record | Records who performed which action, when, and under what authority | `user-42 updated invoice address` |
+| Technical Event | Monitors infrastructure activity or incidents | `DatabaseConnectionPoolExhausted` |
 
-Một hành động nghiệp vụ có thể tạo ra cả Domain Event và audit record. Ví dụ, `CreditLimitChanged` ghi nhận sự thật nghiệp vụ; audit record có thể ghi người phê duyệt, địa chỉ IP và lý do truy cập. Không nên nhồi mọi thông tin kiểm toán hoặc kỹ thuật vào payload Domain Event nếu chúng không thuộc ngữ nghĩa của sự kiện.
+A business action can generate both a Domain Event and an audit record. For example, `CreditLimitChanged` records the business fact; the audit record may capture the approver, IP address, and access reason. Do not stuff all auditing or technical details into a Domain Event payload if they do not belong to the event's semantics.
 
-## 13. Tính bất biến của event và thay đổi hợp đồng
+## 13. Event Immutability and Contract Changes
 
-Event là sự thật lịch sử đã xảy ra. Sau khi được công bố hoặc lưu trữ, không nên sửa nội dung để làm cho lịch sử trông giống trạng thái hiện tại. Nếu có thông tin mới hoặc phát hiện sai sót, hãy ghi nhận một event mới có ý nghĩa như `InvoiceCorrectionIssued` hoặc `PaymentReconciliationCompleted` theo ngôn ngữ nghiệp vụ.
+An event is a historical fact that has happened. Once published or stored, its contents should not be edited to make history look like the current state. If new information arrives or an error is discovered, record a new meaningful event such as `InvoiceCorrectionIssued` or `PaymentReconciliationCompleted` in business language.
 
-Tên và ý nghĩa của event cũng là một phần của hợp đồng. Khi consumer đã phụ thuộc vào `OrderConfirmed`, không nên âm thầm đổi tên hoặc thay đổi ý nghĩa của nó. Khi cấu trúc payload cần thay đổi, hãy cân nhắc:
+An event's name and meaning are also part of its contract. Once consumers depend on `OrderConfirmed`, do not silently rename it or change its meaning. When payload structure must change, consider:
 
-- Thêm trường tùy chọn tương thích ngược nếu consumer cũ có thể bỏ qua.
-- Dùng version schema hoặc version event khi thay đổi cấu trúc không tương thích.
-- Chuyển đổi event cũ sang mô hình đọc mới bằng upcaster hoặc adapter khi cần.
-- Công bố event mới nếu ngữ nghĩa nghiệp vụ thực sự khác.
+- Adding backward-compatible optional fields if old consumers can ignore them.
+- Using schema versions or event versions when structural changes are incompatible.
+- Transforming old events into the new read model using an upcaster or adapter when needed.
+- Publishing a new event if the business semantics truly differ.
 
-Không dùng version để che giấu việc một event đã đổi ý nghĩa. `OrderConfirmed` phiên bản mới vẫn cần nói về cùng một sự thật; nếu nó chuyển từ “đơn được chấp thuận” thành “đơn đã giao”, đó là một sự kiện khác và cần tên khác.
+Do not use versioning to disguise that an event changed its meaning. A new version of `OrderConfirmed` must still refer to the same fact; if it shifts from "order accepted" to "order delivered," that is a different event and needs a different name.
 
-## 14. Ví dụ tổng hợp: tên event và thời điểm
+## 14. Combined Example: Event Names and Timestamps
 
-Một luồng đơn hàng có thể tạo ra các sự kiện sau:
+An order flow might produce the following events:
 
-| Event | occurredAt | Dữ kiện thời gian khác | Ý nghĩa |
+| Event | occurredAt | Other Time Facts | Meaning |
 | --- | --- | --- | --- |
-| `OrderSubmitted` | 09:00 | — | Đơn đã được gửi |
-| `InventoryReserved` | 09:00:02 | `reservationExpiresAt` = 09:15 | Hàng đã được giữ đến hạn |
-| `PaymentAuthorized` | 09:00:05 | — | Khoản thanh toán đã được cấp phép |
-| `OrderConfirmed` | 09:00:06 | — | Đơn đã được xác nhận |
-| `ShipmentDispatched` | 14:30 | `businessDate` = ngày giao | Lô hàng đã được gửi đi |
+| `OrderSubmitted` | 09:00 | — | Order has been submitted |
+| `InventoryReserved` | 09:00:02 | `reservationExpiresAt` = 09:15 | Inventory reserved until expiration |
+| `PaymentAuthorized` | 09:00:05 | — | Payment has been authorized |
+| `OrderConfirmed` | 09:00:06 | — | Order has been confirmed |
+| `ShipmentDispatched` | 14:30 | `businessDate` = dispatch date | Shipment has been dispatched |
 
-Giả sử `PaymentAuthorized` được publish lúc 09:00:07 nhưng consumer nhận lúc 09:00:20. Consumer vẫn phải hiểu sự kiện xảy ra lúc 09:00:05. Nếu một báo cáo cần tính số đơn được xác nhận trong ngày, nó nên dựa trên thời điểm nghiệp vụ hoặc business date theo quy tắc báo cáo đã thống nhất, không tự động dùng thời điểm nhận message.
+Suppose `PaymentAuthorized` is published at 09:00:07, but the consumer receives it at 09:00:20. The consumer must still understand that the event occurred at 09:00:05. If a report needs to count the number of orders confirmed on a given day, it should rely on the business timestamp or business date per agreed reporting rules, rather than automatically using message receipt time.
 
-Một event có thể được biểu diễn bằng Java như sau:
+An event can be represented in Java as follows:
 
 ```java
 public record InventoryReserved(
@@ -309,23 +309,23 @@ public record InventoryReserved(
 ) implements DomainEvent {}
 ```
 
-`occurredAt` cho biết việc giữ hàng đã xảy ra lúc nào; `reservationExpiresAt` cho biết thời điểm lượt giữ hàng hết hiệu lực. Hai trường không thể thay thế nhau. Nếu reservation được gia hạn, hệ thống có thể ghi một sự kiện mới như `InventoryReservationExtended` với thời điểm xảy ra và hạn mới.
+`occurredAt` indicates when the stock reservation occurred; `reservationExpiresAt` indicates when the reservation expires. The two fields cannot replace each other. If the reservation is extended, the system can record a new event such as `InventoryReservationExtended` with the occurrence time and the new expiration.
 
-## 15. Kiểm thử tên và thời điểm của Domain Event
+## 15. Testing Domain Event Names and Timestamps
 
-Kiểm thử event không chỉ xác nhận lớp event được tạo mà còn cần kiểm tra ngữ nghĩa và thời điểm:
+Testing events should not only verify that the event class is created, but also check its semantics and timestamps:
 
-- Tên event có phản ánh sự việc đã xảy ra không?
-- Event có chỉ được ghi khi hành động nghiệp vụ thành công không?
-- Event từ chối có được phân biệt với command bị từ chối và lỗi kỹ thuật không?
-- `occurredAt` có được lấy từ nguồn thời gian xác định không?
-- `effectiveAt` có được tách khỏi `occurredAt` khi quy tắc có hiệu lực hồi tố không?
-- Consumer có phân biệt thời điểm xảy ra với thời điểm nhận và xử lý không?
-- Có dùng version/sequence thay vì timestamp đơn thuần khi cần thứ tự trong Aggregate không?
-- Event có thể được xử lý lặp mà không tạo side effect trùng không?
-- Payload có đủ dữ kiện nghiệp vụ nhưng không làm lộ mô hình nội bộ không?
+- Does the event name reflect what happened?
+- Is the event recorded only when the business action succeeds?
+- Are rejection events distinguished from rejected commands and technical errors?
+- Is `occurredAt` obtained from a deterministic time source?
+- Is `effectiveAt` separated from `occurredAt` when rules take retroactive effect?
+- Does the consumer distinguish occurrence time from receipt and processing time?
+- Are versions/sequences used instead of raw timestamps when ordering within an Aggregate is needed?
+- Can the event be processed repeatedly without creating duplicate side effects?
+- Does the payload contain sufficient business facts without exposing the internal model?
 
-Ví dụ kiểm thử với đồng hồ cố định:
+Example test with a fixed clock:
 
 ```java
 Clock fixedClock = Clock.fixed(
@@ -341,59 +341,59 @@ assertEquals(
 );
 ```
 
-Ví dụ giả định test có thể quan sát event được ghi hoặc publish. Trong hệ thống dùng transactional outbox, có thể kiểm tra event đã được lưu cùng transaction; việc publish ra broker là bước riêng và có thể xảy ra muộn hơn.
+The example assumes the test can observe the recorded or published event. In a system using a transactional outbox, you can verify that the event was saved within the same transaction; publishing to the broker is a separate step and may happen later.
 
-## 16. Những lỗi thường gặp khi đặt tên và gắn thời gian
+## 16. Common Mistakes With Naming and Timing
 
-**Đặt tên event như command.** `ConfirmOrder` khiến người đọc không biết đó là yêu cầu hay kết quả. Hãy dùng `OrderConfirmed` cho sự thật đã xảy ra.
+**Naming events like commands.** `ConfirmOrder` leaves readers unsure whether it is a request or an outcome. Use `OrderConfirmed` for a fact that has occurred.
 
-**Dùng tên tổng quát cho mọi thay đổi.** `DataUpdated` hoặc `StatusChanged` buộc consumer phải suy luận từ payload. Hãy chọn tên phản ánh sự kiện nghiệp vụ cụ thể khi có thể.
+**Using generic names for all changes.** `DataUpdated` or `StatusChanged` forces consumers to infer from the payload. Choose names reflecting specific business events whenever possible.
 
-**Phát event trước khi hành động thành công.** Consumer có thể thực hiện bước tiếp theo dựa trên một sự thật chưa xảy ra. Chỉ ghi event sau khi điều kiện và thay đổi được xác nhận; công bố ra ngoài cần cơ chế nhất quán với lưu trữ.
+**Emitting events before the action succeeds.** Consumers might execute the next step based on a fact that never happened. Record events only after conditions and changes are confirmed; external publishing requires a mechanism consistent with persistence.
 
-**Dùng thời điểm xử lý thay cho thời điểm xảy ra.** Message đến muộn không làm sự kiện xảy ra muộn hơn. Giữ `occurredAt` và `receivedAt` riêng.
+**Using processing time instead of occurrence time.** A late message does not make the event happen later. Keep `occurredAt` and `receivedAt` separate.
 
-**Dùng một timestamp cho cả thời điểm xảy ra và hiệu lực.** Một quyết định được phê duyệt hôm nay có thể áp dụng từ ngày khác. Hãy lưu `occurredAt` và `effectiveFrom` riêng.
+**Using one timestamp for both occurrence time and effective time.** A decision approved today may apply from another date. Store `occurredAt` and `effectiveFrom` separately.
 
-**Dùng LocalDateTime không kèm múi giờ cho thời điểm toàn cục.** Các hệ thống có thể diễn giải khác nhau. Dùng `Instant` cho thời điểm tuyệt đối và lưu múi giờ khi ngữ nghĩa địa phương cần thiết.
+**Using LocalDateTime without a time zone for global points in time.** Systems may interpret it differently. Use `Instant` for absolute timestamps and store the time zone when local semantics are required.
 
-**Sắp xếp event chỉ bằng timestamp.** Đồng hồ lệch và message đến sai thứ tự có thể tạo kết quả sai. Dùng sequence/version và metadata nhân quả khi phù hợp.
+**Ordering events solely by timestamp.** Clock skew and out-of-order delivery can yield wrong results. Use sequence/version and causal metadata when appropriate.
 
-**Đổi ý nghĩa event mà giữ nguyên tên.** Consumer cũ sẽ diễn giải sai lịch sử. Nếu ý nghĩa nghiệp vụ khác, tạo event khác; nếu chỉ đổi schema, quản lý phiên bản tương thích.
+**Changing an event's meaning while keeping its name.** Old consumers will misinterpret history. If business meaning differs, create a different event; if only the schema changes, manage compatible versions.
 
-## 17. Quy trình đặt tên và thiết kế thời gian cho event
+## 17. Workflow for Naming and Designing Event Timing
 
-Có thể áp dụng quy trình sau:
+You can apply the following steps:
 
-1. **Xác định sự việc:** mô tả bằng một câu điều gì đã thực sự xảy ra trong nghiệp vụ.
-2. **Kiểm tra trạng thái thành công:** xác nhận command đã hoàn tất hay chỉ mới được yêu cầu/tiếp nhận.
-3. **Dùng thuật ngữ của bounded context:** chọn danh từ và động từ mà chuyên gia nghiệp vụ hiểu thống nhất.
-4. **Đặt tên như một sự thật:** dùng dạng quá khứ hoặc cụm từ diễn tả kết quả; tránh tên lệnh, dự đoán hoặc chi tiết kỹ thuật.
-5. **Xác định dữ kiện cần công bố:** chọn định danh, dữ kiện nghiệp vụ và thông tin cần cho consumer.
-6. **Chọn thời điểm nghiệp vụ:** xác định chính xác sự việc xảy ra lúc nào và dùng `occurredAt` phù hợp.
-7. **Tách thời điểm hiệu lực:** thêm `effectiveAt`, `effectiveFrom` hoặc `businessDate` nếu nghiệp vụ cần.
-8. **Xác định metadata hệ thống:** ghi riêng thời điểm lưu, publish, nhận và xử lý ở envelope hoặc log.
-9. **Xác định thứ tự và quan hệ nhân quả:** dùng version, sequence, correlation ID hoặc causation ID khi cần.
-10. **Kiểm thử và quản lý hợp đồng:** xác nhận event được phát đúng lúc, consumer xử lý lặp an toàn và thay đổi schema không làm sai ý nghĩa lịch sử.
+1. **Identify the occurrence:** describe in one sentence what actually happened in the business.
+2. **Verify completion status:** confirm whether the command has completed or was merely requested/accepted.
+3. **Use bounded context terminology:** select nouns and verbs understood consistently by domain experts.
+4. **Name it as a fact:** use past tense or a phrase expressing the outcome; avoid imperative names, predictions, or technical details.
+5. **Identify facts to publish:** choose identifiers, business facts, and information needed by consumers.
+6. **Choose business timing:** determine precisely when the occurrence happened and use `occurredAt` accordingly.
+7. **Separate effective timing:** add `effectiveAt`, `effectiveFrom`, or `businessDate` if the business needs it.
+8. **Define system metadata:** record storage, publish, receipt, and processing times separately in envelopes or logs.
+9. **Define order and causality:** use versions, sequences, correlation IDs, or causation IDs when needed.
+10. **Test and manage the contract:** verify events are emitted at the right time, consumers are idempotent, and schema changes do not corrupt historical meaning.
 
-## 18. Checklist rà soát Domain Event
+## 18. Domain Event Review Checklist
 
-Trước khi công bố một event, hãy hỏi:
+Before publishing an event, ask:
 
-- Tên event có nói rõ điều gì đã xảy ra không?
-- Người hiểu nghiệp vụ có nhận ra ý nghĩa tên gọi trong bounded context này không?
-- Event có bị nhầm với command, state hoặc thông báo kỹ thuật không?
-- Event chỉ được tạo sau khi sự việc thực sự hoàn tất chưa?
-- Payload có định danh và dữ kiện cần thiết cho consumer không?
-- `occurredAt` có phản ánh thời điểm nghiệp vụ thay vì thời điểm nhận hoặc xử lý không?
-- Có cần phân biệt `effectiveAt`, `businessDate` hoặc thời hạn không?
-- Múi giờ và độ chính xác thời gian đã rõ chưa?
-- Có cần version/sequence để xác định thứ tự thay đổi không?
-- Consumer có thể xử lý message trùng hoặc đến trễ an toàn không?
-- Tên và schema có được quản lý như một hợp đồng ổn định không?
+- Does the event name clearly state what happened?
+- Would someone familiar with the domain recognize the meaning of the name in this bounded context?
+- Could the event be confused with a command, state, or technical notification?
+- Is the event created only after the occurrence has actually completed?
+- Does the payload have the identifiers and facts required by consumers?
+- Does `occurredAt` reflect business time rather than receipt or processing time?
+- Do `effectiveAt`, `businessDate`, or expiration deadlines need to be distinguished?
+- Are time zone and time precision clear?
+- Is a version/sequence needed to establish change order?
+- Can consumers safely handle duplicate or late messages?
+- Are the name and schema managed as a stable contract?
 
-## 19. Nguyên tắc cần ghi nhớ
+## 19. Principles to Remember
 
-Tên Domain Event cần diễn đạt một sự thật nghiệp vụ đã xảy ra, dùng ngôn ngữ thống nhất trong bounded context và phân biệt rõ với command hoặc state. Payload cần chứa dữ kiện đủ để hiểu sự việc; không nên trộn chi tiết triển khai hoặc mọi thông tin audit vào event.
+A Domain Event name should express a business fact that has happened, using the ubiquitous language within a bounded context and clearly separated from commands or state. The payload should contain enough facts to understand the occurrence; avoid mixing implementation details or all audit information into the event.
 
-Thời điểm xảy ra, thời điểm có hiệu lực và thời điểm hệ thống ghi nhận hoặc xử lý là những khái niệm khác nhau. Hãy lưu chúng riêng khi nghiệp vụ cần, dùng kiểu thời gian phù hợp, và không dựa riêng vào timestamp để suy ra thứ tự nhân quả. Khi tên gọi và thời gian đều chính xác, event trở thành lịch sử nghiệp vụ đáng tin cậy để các context phối hợp và giải thích những gì đã xảy ra.
+Occurrence time, effective time, and system recording or processing time are distinct concepts. Store them separately when the business needs them, choose appropriate time types, and do not rely solely on timestamps to infer causal order. When both naming and timing are accurate, events become a reliable business history enabling contexts to collaborate and explain what happened.

@@ -1,53 +1,53 @@
-# Validate header, content type và encoding
+# Validating headers, content types, and encodings
 
-## 1. Vì sao phải kiểm tra header, content type và encoding?
+## 1. Why validate headers, content types, and encodings?
 
-HTTP request đi vào API không chỉ có body. Trước khi ứng dụng đọc JSON hoặc gọi service nghiệp vụ, nó đã nhận header, thông tin framing của HTTP, media type, content coding và các byte cần giải mã. Nếu gateway, proxy, web server và application diễn giải request khác nhau, attacker có thể khai thác sự không nhất quán để vượt qua kiểm soát bảo mật.
+An HTTP request entering an API consists of more than just a body. Before the application reads JSON or invokes business services, it receives headers, HTTP framing metadata, media types, content codings, and raw bytes to decode. If the gateway, proxy, web server, and application interpret a request differently, attackers can exploit that inconsistency to bypass security controls.
 
-Validation ở lớp này giúp xác định request có đúng giao thức, đúng định dạng và nằm trong giới hạn mà API hỗ trợ hay không. Những lỗi phổ biến gồm:
+Validation at this layer verifies whether the request conforms to the protocol, matches expected formats, and stays within the API's supported limits. Common flaws include:
 
-- Header bị thiếu, lặp lại, quá dài, chứa ký tự không hợp lệ hoặc có giá trị mâu thuẫn.
-- Client gửi Content-Type không được endpoint hỗ trợ nhưng server vẫn cố parse body.
-- Request khai báo một charset nhưng body được mã hóa theo charset khác.
-- Content-Encoding không được hỗ trợ hoặc payload nén giải nén thành dữ liệu khổng lồ.
-- Proxy và backend hiểu khác nhau về Content-Length hoặc Transfer-Encoding.
-- Dữ liệu Unicode có nhiều cách biểu diễn khiến validation, authorization, chữ ký và lưu trữ không nhất quán.
-- Header định danh, tenant hoặc IP do caller tự khai được ứng dụng tin như dữ liệu đã xác minh.
+- Missing, duplicated, oversized headers, headers with invalid characters, or conflicting values.
+- Clients sending a `Content-Type` unsupported by the endpoint while the server still attempts to parse the body.
+- Requests declaring one charset while the body is encoded in another charset.
+- Unsupported `Content-Encoding` or compressed payloads expanding into massive data.
+- Proxies and backends disagreeing on `Content-Length` or `Transfer-Encoding`.
+- Unicode data having multiple representations, causing inconsistent validation, authorization, signatures, and storage.
+- Caller-supplied identity, tenant, or IP headers trusted by the application as verified data.
 
-Trong phạm vi **SECURITY_API_SECURITY**, kiểm tra header, content type và encoding là một phần của validation theo từng endpoint. HTTPS bảo vệ dữ liệu trên đường truyền nhưng không bảo đảm request có cấu trúc hợp lệ hoặc phù hợp với contract. Authentication xác minh caller nhưng không làm cho header tùy ý trở nên đáng tin cậy.
+Within **SECURITY_API_SECURITY**, validating headers, content types, and encodings is part of per-endpoint validation. HTTPS protects data in transit but does not guarantee a request is structurally valid or conforms to the contract. Authentication verifies the caller, yet it does not make arbitrary headers trustworthy.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định header nào cần có, được phép, có thể lặp và phải có giới hạn.
-2. Kiểm tra Content-Type, Accept và Content-Encoding theo contract của endpoint.
-3. Phân biệt HTTP message framing với content coding.
-4. Xử lý UTF-8, Unicode, percent-encoding và canonicalization nhất quán.
-5. Giảm rủi ro request smuggling, parser differential và decompression bomb.
-6. Thiết kế validation, phản hồi lỗi và negative tests cho các trường hợp header/body bất thường.
+1. Identify which headers are required, allowed, repeatable, and bounded.
+2. Validate `Content-Type`, `Accept`, and `Content-Encoding` against the endpoint contract.
+3. Distinguish HTTP message framing from content coding.
+4. Handle UTF-8, Unicode, percent-encoding, and canonicalization consistently.
+5. Reduce risks of request smuggling, parser differentials, and decompression bombs.
+6. Design validation, error responses, and negative tests for abnormal header/body cases.
 
-## 2. Phân biệt các lớp dữ liệu của HTTP request
+## 2. Distinguishing data layers of an HTTP request
 
-Một request có nhiều lớp và mỗi lớp có quy tắc riêng:
+A request has multiple layers, each governed by its own rules:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Request line hoặc pseudo-headers | Xác định method, target và phiên bản/giao thức | POST /v1/orders |
-| Header fields | Metadata và điều khiển request | Authorization, Content-Type |
-| Message framing | Xác định ranh giới message/body trong giao thức | Content-Length, Transfer-Encoding |
-| Content coding | Biến đổi biểu diễn body để truyền tải | Content-Encoding: gzip |
-| Media type | Mô tả định dạng nội dung sau khi giải mã content coding | application/json |
-| Character encoding | Ánh xạ byte thành ký tự trong một số định dạng văn bản | UTF-8 |
-| Application schema | Cấu trúc dữ liệu và quy tắc trường | JSON Schema/DTO |
+| Request line or pseudo-headers | Specifies method, target, and protocol/version | `POST /v1/orders` |
+| Header fields | Metadata and request controls | `Authorization`, `Content-Type` |
+| Message framing | Defines message/body boundaries in the protocol | `Content-Length`, `Transfer-Encoding` |
+| Content coding | Transforms body representation for transport | `Content-Encoding: gzip` |
+| Media type | Describes content format after decoding content coding | `application/json` |
+| Character encoding | Maps bytes to characters in certain text formats | `UTF-8` |
+| Application schema | Data structure and field rules | JSON Schema/DTO |
 
-Cần tránh nhầm lẫn:
+Avoid confusing these:
 
-- Content-Type nói body thuộc định dạng nào.
-- Content-Encoding nói body đã được mã hóa/nén bằng content coding nào.
-- Transfer-Encoding trong HTTP/1.1 liên quan đến cách message được truyền/framing giữa các hop.
-- Charset quy định cách giải mã byte thành ký tự trong một số media type.
-- Schema quy định cấu trúc dữ liệu sau khi parser đã đọc đúng định dạng.
+- `Content-Type` specifies what format the body belongs to.
+- `Content-Encoding` specifies which content coding encoded/compressed the body.
+- `Transfer-Encoding` in HTTP/1.1 relates to how messages are framed/transferred between hops.
+- Charset specifies how bytes are decoded into characters in certain media types.
+- Schema defines data structure after the parser has read the right format.
 
-Ví dụ:
+Example:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -59,424 +59,424 @@ Content-Length: 128
 <compressed bytes>
 ```
 
-Trong ví dụ, body được nén gzip; sau khi giải nén, nội dung là JSON. Content-Length ở HTTP/1.1 mô tả độ dài message content theo quy tắc framing của request đó, không phải số ký tự JSON sau giải nén.
+In this example, the body is gzip-compressed; after decompression, the content is JSON. `Content-Length` in HTTP/1.1 describes the message content length under that request's framing rules, not the number of JSON characters after decompression.
 
-Không nên cố xử lý body bằng JSON parser trước khi xác định framing, content coding và media type. Mỗi bước phải có giới hạn và một cách diễn giải thống nhất giữa các tầng.
+Do not attempt to process the body with a JSON parser before resolving framing, content coding, and media type. Each step must have bounds and a single consistent interpretation across layers.
 
-## 3. Xác định contract header cho từng endpoint
+## 3. Defining header contracts per endpoint
 
-Header có thể là bắt buộc, tùy chọn, do proxy thêm hoặc chỉ có ý nghĩa với một số operation. API cần định nghĩa rõ thay vì chấp nhận mọi giá trị rồi để từng controller tự suy đoán.
+Headers can be required, optional, proxy-added, or meaningful only to certain operations. The API must define them clearly rather than accepting arbitrary values and letting individual controllers guess.
 
-### 3.1. Phân loại header
+### 3.1. Header classification
 
-| Nhóm | Ví dụ | Cách xử lý |
+| Group | Examples | Handling |
 |---|---|---|
-| Authentication | Authorization, X-API-Key | Xác minh bằng cơ chế bảo mật; không log giá trị |
-| Content metadata | Content-Type, Content-Encoding | Kiểm tra theo media type/coding được hỗ trợ |
-| Negotiation | Accept, Accept-Encoding | Chọn response representation phù hợp |
-| Conditional request | If-Match, If-None-Match | Parse theo semantics của HTTP và endpoint |
-| Idempotency | Idempotency-Key | Kiểm tra format, độ dài, scope và thời gian lưu |
-| Correlation/tracing | traceparent, request ID | Parse theo chuẩn; giới hạn độ dài; không dùng làm identity |
-| Proxy/network | Forwarded, X-Forwarded-For | Chỉ tin từ proxy đã cấu hình |
-| Application-specific | X-Client-Version | Định nghĩa format, độ dài và ý nghĩa |
-| Hop-by-hop | Connection, Transfer-Encoding | Để HTTP stack/proxy xử lý đúng giao thức; không tự chuyển tiếp tùy tiện |
+| Authentication | `Authorization`, `X-API-Key` | Verify via security mechanism; never log values |
+| Content metadata | `Content-Type`, `Content-Encoding` | Validate against supported media types/codings |
+| Negotiation | `Accept`, `Accept-Encoding` | Select an appropriate response representation |
+| Conditional requests | `If-Match`, `If-None-Match` | Parse per HTTP and endpoint semantics |
+| Idempotency | `Idempotency-Key` | Validate format, length, scope, and retention |
+| Correlation/tracing | `traceparent`, request ID | Parse per standard; bound length; never use as identity |
+| Proxy/network | `Forwarded`, `X-Forwarded-For` | Trust only from configured proxies |
+| Application-specific | `X-Client-Version` | Define format, length, and meaning |
+| Hop-by-hop | `Connection`, `Transfer-Encoding` | Let HTTP stack/proxy handle per protocol; never forward arbitrarily |
 
-### 3.2. Header bắt buộc và tùy chọn
+### 3.2. Required and optional headers
 
-Mỗi endpoint nên quy định header nào cần thiết. Ví dụ:
+Each endpoint should specify which headers are required. For example:
 
-- Endpoint nhận JSON yêu cầu Content-Type: application/json.
-- Endpoint upload yêu cầu media type multipart đã được hỗ trợ.
-- Endpoint ghi có thể yêu cầu Idempotency-Key.
-- Endpoint có optimistic locking có thể yêu cầu If-Match.
-- Endpoint xác thực yêu cầu đúng credential scheme.
+- JSON-accepting endpoints require `Content-Type: application/json`.
+- Upload endpoints require a supported multipart media type.
+- Write endpoints may require `Idempotency-Key`.
+- Endpoints with optimistic locking may require `If-Match`.
+- Authenticated endpoints require the appropriate credential scheme.
 
-Nếu thiếu header bắt buộc, server trả lỗi phù hợp theo contract. Không tự đoán content type từ body hoặc từ phần mở rộng tên file khi API yêu cầu một định dạng cụ thể.
+If a required header is missing, the server returns an error per contract. Do not guess content type from the body or filename extension when the API mandates a specific format.
 
-### 3.3. Allowlist có chủ đích
+### 3.3. Intentional allowlisting
 
-Không nhất thiết phải từ chối mọi header không biết đến vì proxy, tracing hoặc client library có thể thêm metadata hợp lệ. Tuy nhiên, endpoint cần allowlist cho các header ảnh hưởng đến bảo mật và nghiệp vụ.
+It is not strictly necessary to reject every unknown header because proxies, tracing, or client libraries may add valid metadata. However, endpoints must allowlist headers that affect security and business logic.
 
-Nên:
+You should:
 
-- Chỉ đọc các header mà endpoint thực sự sử dụng.
-- Định nghĩa rõ header nội bộ nào được gateway thêm.
-- Loại bỏ header identity do public client tự gửi trước khi tạo trusted context.
-- Từ chối hoặc bỏ qua header application-specific không hợp lệ theo policy đã công bố.
-- Không để một header lạ vô tình điều khiển role, tenant, routing, feature flag hoặc chế độ debug.
+- Read only headers the endpoint actually uses.
+- Explicitly define which internal headers the gateway adds.
+- Strip identity headers sent by public clients before building a trusted context.
+- Reject or ignore invalid application-specific headers per published policy.
+- Prevent an unknown header from inadvertently controlling roles, tenants, routing, feature flags, or debug modes.
 
-Header X-User-Id không phải bằng chứng danh tính. Nếu hệ thống dùng header nội bộ để truyền identity, gateway phải xác thực nguồn, xóa giá trị caller gửi và ghi đè bằng thông tin lấy từ token/session đã xác minh. Backend chỉ được tin header đó trên một trust boundary được bảo vệ.
+An `X-User-Id` header is not proof of identity. If the system uses internal headers to propagate identity, the gateway must authenticate the source, strip caller-sent values, and overwrite them with information derived from the verified token/session. Backends may trust that header only across a protected trust boundary.
 
-## 4. Kiểm tra cú pháp, số lượng và kích thước header
+## 4. Validating header syntax, count, and size
 
-Header là dữ liệu đầu vào không tin cậy. Trước khi sử dụng, cần áp dụng giới hạn ở ingress và application.
+Headers are untrusted input. Before using them, enforce limits at ingress and in the application.
 
-Các giới hạn thường cần xác định:
+Limits commonly required:
 
-- Tổng kích thước header của một request.
-- Số lượng header fields.
-- Độ dài tối đa của từng field name và value.
-- Độ dài riêng cho Authorization, cookie và application-specific header.
-- Số lần xuất hiện của một header.
-- Kích thước request target, path và query string.
-- Kích thước trailer nếu giao thức và hạ tầng cho phép.
+- Total header size for a request.
+- Number of header fields.
+- Maximum length of each field name and value.
+- Dedicated length limits for `Authorization`, cookies, and application-specific headers.
+- Occurrence count of a header.
+- Size of request target, path, and query string.
+- Trailer size if trailers are permitted by protocol and infrastructure.
 
-Ngưỡng phải phù hợp với gateway, web server, framework và nghiệp vụ. Nếu ingress cho phép 64 KB nhưng backend chỉ xử lý 16 KB, request có thể bị từ chối ở các tầng khác nhau hoặc tạo ra khác biệt parser. Cần đồng bộ giới hạn và kiểm thử qua toàn bộ đường đi.
+Thresholds must align across gateway, web server, framework, and business needs. If ingress allows 64 KB while the backend only handles 16 KB, requests may be rejected at different layers or create parser differentials. Align limits and test along the full path.
 
-### 4.1. Tên header và giá trị header
+### 4.1. Header names and header values
 
-Tên header HTTP không phân biệt chữ hoa/chữ thường. Vì vậy, Content-Type, content-type và CONTENT-TYPE phải được xử lý như cùng một field name.
+HTTP header names are case-insensitive. Therefore, `Content-Type`, `content-type`, and `CONTENT-TYPE` must be treated as the exact same field name.
 
-Không nên dùng so sánh chuỗi có phân biệt hoa/thường để tạo nhiều policy khác nhau cho cùng một header. Hãy chuẩn hóa tên theo quy tắc của HTTP stack hoặc dùng API header chuẩn của framework.
+Do not use case-sensitive string comparisons that create different policies for the same header. Normalize names per HTTP stack rules or use the framework's standard header APIs.
 
-Giá trị header có cú pháp riêng. Không tự tách bằng dấu phẩy hoặc dấu chấm phẩy nếu grammar của header có thể chứa quoted string hoặc cấu trúc phức tạp. Dùng parser phù hợp với từng header chuẩn.
+Header values have their own syntax. Do not split blindly on commas or semicolons when header grammar may contain quoted strings or complex structures. Use parsers appropriate to each standard header.
 
-### 4.2. Header lặp và giá trị mâu thuẫn
+### 4.2. Repeated headers and conflicting values
 
-Một số header có semantics cho phép nhiều field line hoặc danh sách giá trị; một số header không thể gộp tùy tiện. Ví dụ Set-Cookie không thể xử lý như một danh sách comma-separated thông thường. Các header nhạy cảm như Content-Length, Host, Authorization hoặc header định danh nội bộ cần policy rõ ràng nếu xuất hiện nhiều lần.
+Some headers allow multiple field lines or value lists; others cannot be merged arbitrarily. For example, `Set-Cookie` cannot be parsed like a normal comma-separated list. Sensitive headers such as `Content-Length`, `Host`, `Authorization`, or internal identity headers require clear policies if repeated.
 
-Không mặc định rằng framework luôn trả đúng giá trị đầu tiên hoặc cuối cùng theo cách mọi proxy đều thống nhất. Cần xác định:
+Do not assume the framework always returns the first or last value in a way every proxy agrees on. Define:
 
-- Header nào cho phép lặp.
-- Header nào được phép kết hợp theo grammar.
-- Header nào phải xuất hiện đúng một lần.
-- Hành vi khi có giá trị trùng hoặc mâu thuẫn.
-- Hành vi khi proxy và backend diễn giải khác nhau.
+- Which headers allow repetition.
+- Which headers may be combined per grammar.
+- Which headers must appear exactly once.
+- Behavior on duplicate or conflicting values.
+- Behavior when proxy and backend interpret differently.
 
-Với header quan trọng có nhiều giá trị mâu thuẫn, lựa chọn an toàn thường là từ chối request ở tầng HTTP edge và bảo đảm các tầng sau có cùng cách xử lý.
+For critical headers with conflicting values, the safe choice is usually to reject the request at the HTTP edge and ensure downstream layers behave identically.
 
-### 4.3. Ký tự điều khiển và CRLF
+### 4.3. Control characters and CRLF
 
-Không chấp nhận ký tự CR (\r), LF (\n), NUL hoặc các control character không được phép trong header value. Nếu dữ liệu header được nối vào response, log hoặc downstream protocol mà không kiểm soát, attacker có thể gây header injection hoặc log injection.
+Do not accept `CR` (`\r`), `LF` (`\n`), `NUL`, or disallowed control characters in header values. If header data is interpolated into responses, logs, or downstream protocols without control, attackers can trigger header injection or log injection.
 
-HTTP field values có grammar cụ thể; không tự trim hoặc sửa mọi ký tự sai rồi tiếp tục xử lý. Từ chối input không hợp lệ giúp tránh hai tầng hiểu cùng một chuỗi theo cách khác nhau.
+HTTP field values follow a specific grammar; do not arbitrarily trim or fix invalid characters and continue processing. Rejecting invalid input prevents two layers from interpreting the same string differently.
 
-### 4.4. Không tự phân tích raw header khi framework đã xử lý
+### 4.4. Do not re-parse raw headers when the framework already parsed them
 
-Ứng dụng nên dùng API HTTP của framework để đọc header đã được parser xử lý. Không tự lấy raw socket bytes rồi viết parser header đơn giản trong controller. Parser tự viết dễ sai về whitespace, quoted values, duplicate fields, line endings và protocol version.
+Applications should use the framework's HTTP APIs to read parsed headers. Never grab raw socket bytes and write an ad-hoc header parser inside a controller. Hand-rolled parsers easily get whitespace, quoted values, duplicate fields, line endings, and protocol versions wrong.
 
-Ở tầng edge, web server/proxy cần được cập nhật và cấu hình nhất quán. Ở tầng ứng dụng, chỉ xử lý các header đã được HTTP stack cung cấp và tiếp tục validate semantics theo endpoint.
+At the edge, keep web servers/proxies updated and configured consistently. In the application, process only headers provided by the HTTP stack and validate their semantics per endpoint.
 
-## 5. Request smuggling và sự không nhất quán về framing
+## 5. Request smuggling and framing inconsistencies
 
-HTTP request smuggling có thể xảy ra khi hai thành phần trên cùng đường request diễn giải ranh giới message khác nhau. Attacker khai thác sự bất đồng giữa frontend proxy/load balancer và backend để làm một phần dữ liệu được hiểu thành request khác.
+HTTP request smuggling can occur when two components along the request path interpret message boundaries differently. Attackers exploit disagreements between a frontend proxy/load balancer and a backend so part of one payload is interpreted as a separate request.
 
-### 5.1. Content-Length và Transfer-Encoding
+### 5.1. Content-Length and Transfer-Encoding
 
-Trong HTTP/1.1, Content-Length có thể xác định độ dài message body. Transfer-Encoding: chunked là một cơ chế framing khác. Nếu một request chứa cả hai hoặc các giá trị mâu thuẫn, proxy và backend có thể chọn cách diễn giải khác nhau.
+In HTTP/1.1, `Content-Length` can specify the message body length. `Transfer-Encoding: chunked` is an alternative framing mechanism. If a request contains both or conflicting values, the proxy and backend may choose different interpretations.
 
-Không tự viết logic ưu tiên Content-Length hoặc Transfer-Encoding ở ứng dụng. HTTP parser và proxy phải tuân thủ RFC 9112 và chính sách triển khai thống nhất. Request có framing mơ hồ hoặc sai cú pháp cần bị từ chối, kết nối được xử lý theo cách an toàn và không được chuyển tiếp như một request bình thường.
+Do not implement custom `Content-Length` vs. `Transfer-Encoding` precedence logic in the application. HTTP parsers and proxies must comply with RFC 9112 and follow a uniform deployment policy. Requests with ambiguous or malformed framing must be rejected, connections handled safely, and never forwarded as ordinary requests.
 
-Các nguyên tắc:
+Principles:
 
-- Không để frontend và backend có cách diễn giải khác nhau về framing.
-- Từ chối request có Content-Length lặp hoặc mâu thuẫn theo policy parser.
-- Xử lý Transfer-Encoding đúng grammar và chỉ cho phép coding được hỗ trợ.
-- Không chuyển tiếp nguyên header hop-by-hop sang hop tiếp theo.
-- Không cho ứng dụng tự sửa framing header sau khi HTTP server đã parse.
-- Cập nhật proxy, load balancer và framework để xử lý các biến thể request smuggling đã biết.
+- Prevent frontend and backend from disagreeing on framing.
+- Reject requests with duplicate or conflicting `Content-Length` per parser policy.
+- Handle `Transfer-Encoding` per grammar and permit only supported codings.
+- Never forward raw hop-by-hop headers to the next hop.
+- Never allow application code to modify framing headers after the HTTP server has parsed them.
+- Keep proxies, load balancers, and frameworks patched against known request smuggling variants.
 
-### 5.2. Transfer-Encoding không phải Content-Encoding
+### 5.2. Transfer-Encoding is not Content-Encoding
 
-Hai field có tên gần nhau nhưng mục đích khác:
+These two fields have similar names yet serve different purposes:
 
-- Transfer-Encoding điều khiển cách message được đóng khung hoặc biến đổi khi truyền trong HTTP/1.1.
-- Content-Encoding mô tả coding áp dụng lên representation body, chẳng hạn gzip.
+- `Transfer-Encoding` controls how the message is framed or transformed during transfer in HTTP/1.1.
+- `Content-Encoding` describes the coding applied to the representation body, such as `gzip`.
 
-Transfer-Encoding: chunked không có nghĩa body là gzip hoặc JSON. Content-Encoding: gzip không xác định ranh giới HTTP message.
+`Transfer-Encoding: chunked` does not mean the body is gzip or JSON. `Content-Encoding: gzip` does not define HTTP message boundaries.
 
-Không dùng một validator cho cả hai. Framing thuộc trách nhiệm HTTP stack/proxy; content coding thuộc pipeline xử lý representation của ứng dụng hoặc middleware.
+Do not use one validator for both. Framing belongs to the HTTP stack/proxy; content coding belongs to the application or middleware representation pipeline.
 
-### 5.3. HTTP/2 và HTTP/3
+### 5.3. HTTP/2 and HTTP/3
 
-HTTP/2 và HTTP/3 dùng framing khác HTTP/1.1. Header block có pseudo-header như :method, :scheme, :authority, :path; các quy tắc của HTTP/1.1 không được áp dụng máy móc.
+HTTP/2 and HTTP/3 use different framing from HTTP/1.1. Header blocks include pseudo-headers such as `:method`, `:scheme`, `:authority`, and `:path`; HTTP/1.1 rules must not be applied mechanically.
 
-Cần để HTTP stack xử lý pseudo-header và protocol constraints. Ví dụ, Host và :authority phải được xử lý nhất quán theo quy tắc chuyển đổi protocol; không để proxy và backend định tuyến đến hai authority khác nhau. Không chấp nhận connection-specific header trái quy định của HTTP/2. Khi gateway chuyển HTTP/2 xuống HTTP/1.1, phải kiểm tra việc chuyển đổi không tạo ra framing ambiguity.
+Let the HTTP stack handle pseudo-headers and protocol constraints. For example, `Host` and `:authority` must be handled consistently per protocol translation rules; do not allow proxy and backend to route to two different authorities. Reject connection-specific headers prohibited by HTTP/2. When a gateway downgrades HTTP/2 to HTTP/1.1, verify the translation cannot introduce framing ambiguity.
 
-## 6. Validate Content-Type
+## 6. Validating Content-Type
 
-Content-Type mô tả media type của representation trong request body. Server dùng nó để chọn parser và validation pipeline.
+`Content-Type` describes the media type of the request body representation. The server uses it to select the parser and validation pipeline.
 
-Ví dụ:
+Examples:
 
-- application/json
-- application/problem+json
-- application/xml
-- multipart/form-data; boundary=...
-- application/octet-stream
-- text/csv; charset=utf-8
+- `application/json`
+- `application/problem+json`
+- `application/xml`
+- `multipart/form-data; boundary=...`
+- `application/octet-stream`
+- `text/csv; charset=utf-8`
 
-### 6.1. So sánh media type đúng cách
+### 6.1. Comparing media types properly
 
-Media type gồm type và subtype; tên type/subtype không phân biệt hoa thường. Parameter có grammar riêng và có thể có quoted value. Không nên so sánh toàn bộ header bằng một phép equals đơn giản nếu endpoint cho phép parameter hợp lệ.
+A media type consists of type and subtype; type/subtype names are case-insensitive. Parameters have their own grammar and may contain quoted values. Do not compare the entire header with a simple string `equals` when the endpoint permits valid parameters.
 
-Ví dụ application/json; charset=utf-8 và application/json có thể được xử lý như cùng một JSON media type nếu contract cho phép parameter đó. Nhưng server không nên bỏ qua parameter không hỗ trợ hoặc chấp nhận mọi media type chỉ vì chuỗi bắt đầu bằng application/json.
+For instance, `application/json; charset=utf-8` and `application/json` may be treated as the same JSON media type if the contract permits that parameter. However, the server must not ignore unsupported parameters or accept every media type merely because the string starts with `application/json`.
 
-Nên parse thành cấu trúc media type bằng thư viện chuẩn, sau đó kiểm tra:
+Parse into a structured media type using a standard library, then check:
 
-1. Type/subtype có nằm trong allowlist của endpoint không?
-2. Parameter có hợp lệ và được hỗ trợ không?
-3. Boundary có bắt buộc không nếu là multipart?
-4. Charset có được media type và contract cho phép không?
-5. Body có thực sự parse được theo media type đã khai báo không?
+1. Are type/subtype in the endpoint's allowlist?
+2. Are parameters valid and supported?
+3. Is `boundary` present and valid if multipart?
+4. Is `charset` allowed by the media type and contract?
+5. Does the body actually parse under the declared media type?
 
-### 6.2. Không tin phần mở rộng file hoặc nội dung tự khai
+### 6.2. Do not trust filename extensions or self-declared content
 
-Tên file report.json không chứng minh nội dung là JSON. Header Content-Type: application/pdf cũng không chứng minh bytes là PDF hợp lệ.
+A filename `report.json` does not prove the content is JSON. A header `Content-Type: application/pdf` does not prove the bytes are a valid PDF.
 
-Với upload, cần kiểm tra nhiều lớp:
+For uploads, check multiple layers:
 
-- Media type được khai báo có được phép không?
-- File signature/magic bytes có phù hợp không?
-- Parser chuyên biệt có đọc được file không?
-- Kích thước, số trang, số entry, độ sâu archive và thời gian xử lý có giới hạn không?
-- File có được lưu ở vùng cách ly trước khi scan hoặc xử lý không?
+- Is the declared media type allowed?
+- Do file signatures/magic bytes match?
+- Can a specialized parser safely read the file?
+- Are size, page count, entry count, archive depth, and processing time bounded?
+- Is the file quarantined before scanning or processing?
 
-Magic bytes chỉ là một tín hiệu, không phải bằng chứng hoàn chỉnh. File có thể chứa payload đa định dạng hoặc khai báo type giả. Không dùng một phép kiểm tra MIME duy nhất để cho phép file nguy hiểm.
+Magic bytes are only one signal, not complete proof. Files can contain polyglot payloads or spoofed types. Never rely on a single MIME check to allow potentially dangerous files.
 
-### 6.3. Thiếu Content-Type
+### 6.3. Missing Content-Type
 
-Với endpoint có body, cần quy định rõ có chấp nhận thiếu Content-Type không. Nếu endpoint yêu cầu JSON, thông thường nên từ chối khi header thiếu thay vì đoán body là JSON.
+For endpoints with a body, explicitly specify whether a missing `Content-Type` is accepted. If an endpoint expects JSON, it is usually best to reject missing headers instead of guessing the body is JSON.
 
-Một số request không có body hoặc dùng media type mặc định theo giao thức có thể không cần Content-Type. Policy cần phân biệt endpoint có body bắt buộc, body tùy chọn và request không có body.
+Some requests without bodies or using protocol-defined defaults may omit `Content-Type`. Policy must distinguish endpoints with required bodies, optional bodies, and bodyless requests.
 
-### 6.4. Media type không hỗ trợ
+### 6.4. Unsupported media types
 
-Nếu endpoint không hỗ trợ media type được gửi, trả lỗi 415 Unsupported Media Type. Response nên nêu định dạng được chấp nhận ở mức phù hợp, không tiết lộ parser nội bộ hoặc stack trace.
+If an endpoint does not support the submitted media type, return `415 Unsupported Media Type`. The response should indicate accepted formats at an appropriate level without leaking internal parsers or stack traces.
 
-Không cố parse XML như JSON hoặc JSON như text chỉ để “cứu” request. Fallback parser làm tăng bề mặt tấn công và có thể tạo cách diễn giải khác nhau giữa các thành phần.
+Do not try to parse XML as JSON or JSON as plain text just to "rescue" a request. Fallback parsers expand the attack surface and can create differing interpretations across components.
 
-## 7. Phân biệt Content-Type, Accept và Content-Encoding
+## 7. Distinguishing Content-Type, Accept, and Content-Encoding
 
-Ba header này thường bị nhầm lẫn:
+These headers are frequently confused:
 
-| Header | Hướng và ý nghĩa | Ví dụ |
+| Header | Direction and meaning | Example |
 |---|---|---|
-| Content-Type | Media type của body request hoặc response | application/json |
-| Accept | Media type client muốn nhận trong response | application/json, application/problem+json |
-| Content-Encoding | Coding được áp dụng lên body representation | gzip |
-| Accept-Encoding | Content coding client có thể nhận trong response | gzip, br |
+| `Content-Type` | Media type of the request or response body | `application/json` |
+| `Accept` | Media type the client wants in the response | `application/json`, `application/problem+json` |
+| `Content-Encoding` | Coding applied to the body representation | `gzip` |
+| `Accept-Encoding` | Content codings the client can receive in the response | `gzip`, `br` |
 
-### 7.1. Accept không xác định request body
+### 7.1. Accept does not define the request body
 
-Client gửi Accept: application/json nghĩa là client ưu tiên hoặc chấp nhận JSON trong response. Nó không có nghĩa request body là JSON. Content-Type mới mô tả request body.
+A client sending `Accept: application/json` means the client prefers or accepts JSON in the response. It does not mean the request body is JSON. `Content-Type` describes the request body.
 
-Nếu server không thể tạo representation phù hợp với Accept, có thể trả 406 Not Acceptable theo negotiation policy. Nếu request body dùng media type không hỗ trợ, phản hồi thường là 415 Unsupported Media Type.
+If the server cannot produce a representation matching `Accept`, it may return `406 Not Acceptable` per negotiation policy. If the request body uses an unsupported media type, the response is typically `415 Unsupported Media Type`.
 
-### 7.2. Content negotiation phải có quy tắc
+### 7.2. Content negotiation must follow rules
 
-Khi endpoint hỗ trợ nhiều response media type, server cần xử lý Accept và quality value (q) đúng grammar. Không tự tách header bằng dấu phẩy rồi chọn phần tử đầu tiên nếu chưa xử lý wildcard, quality và parameter.
+When an endpoint supports multiple response media types, the server must process `Accept` and quality values (`q`) per grammar. Do not split the header by commas and pick the first item without handling wildcards, quality weights, and parameters.
 
-Nếu API chỉ hỗ trợ JSON, có thể công bố rõ response luôn là JSON và quyết định policy khi Accept không tương thích. Dù chọn cách nào, hành vi cần nhất quán giữa gateway và application.
+If an API only supports JSON, explicitly document that responses are always JSON and define the policy for incompatible `Accept` headers. Whichever approach is chosen, behavior must be consistent across gateway and application.
 
-### 7.3. Không nhầm Accept-Encoding với request Content-Encoding
+### 7.3. Do not confuse Accept-Encoding with request Content-Encoding
 
-Accept-Encoding: gzip thường cho biết client có thể nhận response nén gzip. Content-Encoding: gzip cho biết body request hiện tại đã được nén gzip. Một endpoint có thể hỗ trợ response compression nhưng không hỗ trợ compressed request body.
+`Accept-Encoding: gzip` generally indicates the client can receive gzip-compressed responses. `Content-Encoding: gzip` indicates the current request body is gzip-compressed. An endpoint may support response compression without supporting compressed request bodies.
 
-Chỉ bật request decompression khi có nhu cầu và đã đặt giới hạn. Không tự động giải nén mọi coding mà thư viện hoặc server có thể nhận.
+Enable request decompression only when needed and with limits in place. Do not automatically decompress every coding a library or server happens to support.
 
-## 8. Validate Content-Encoding và chống decompression bomb
+## 8. Validating Content-Encoding and preventing decompression bombs
 
-Content coding có thể giảm băng thông nhưng cũng làm tăng chi phí CPU và bộ nhớ. Một payload nhỏ sau nén có thể giải nén thành dữ liệu rất lớn.
+Content coding can save bandwidth, yet it also increases CPU and memory cost. A small compressed payload can decompress into huge data.
 
-### 8.1. Allowlist coding
+### 8.1. Allowlist codings
 
-Endpoint nên xác định rõ coding được hỗ trợ, ví dụ không hỗ trợ request compression hoặc chỉ cho phép gzip. Nếu nhận coding khác, từ chối theo policy, thường bằng 415 Unsupported Media Type.
+Endpoints should clearly specify supported codings, such as disallowing request compression or allowing only `gzip`. If another coding is received, reject per policy, typically with `415 Unsupported Media Type`.
 
-Không bật nhiều thuật toán nén chỉ vì framework hỗ trợ. Mỗi decoder bổ sung là một bề mặt xử lý input phức tạp cần cập nhật và kiểm thử.
+Do not enable multiple compression algorithms merely because the framework supports them. Every additional decoder adds a complex input-processing surface to patch and test.
 
-### 8.2. Giới hạn cả compressed và decompressed size
+### 8.2. Bound both compressed and decompressed sizes
 
-Cần đặt ít nhất:
+Set at least:
 
-- Giới hạn byte truyền vào trước giải nén.
-- Giới hạn byte sau giải nén.
-- Giới hạn tỷ lệ expansion nếu phù hợp.
-- Giới hạn thời gian CPU và thời gian đọc.
-- Giới hạn số layer coding và số lần giải nén.
-- Giới hạn concurrency của tác vụ giải nén.
+- Limit on incoming bytes before decompression.
+- Limit on bytes after decompression.
+- Limit on expansion ratio where appropriate.
+- Limits on CPU time and read timeout.
+- Limit on coding layers and decompression passes.
+- Limit on decompression task concurrency.
 
-Không chỉ kiểm tra Content-Length, vì request có thể dùng streaming hoặc framing khác. Bộ đếm byte phải theo dõi dữ liệu thực tế đi qua pipeline.
+Do not check only `Content-Length`, as requests may use streaming or other framing. Byte counters must track actual bytes flowing through the pipeline.
 
-### 8.3. Giải nén theo streaming
+### 8.3. Streaming decompression
 
-Tránh đọc toàn bộ compressed body vào memory rồi giải nén thành một mảng byte không giới hạn. Dùng streaming parser và giới hạn số byte output. Khi vượt ngưỡng, dừng xử lý, đóng stream đúng cách và trả lỗi phù hợp.
+Avoid reading the entire compressed body into memory and decompressing into an unbounded byte array. Use a streaming parser and enforce an output byte limit. Once the threshold is exceeded, stop processing, close streams properly, and return an appropriate error.
 
-Cần kiểm tra decoder có xử lý trailing data, concatenated members hoặc malformed stream theo cách nào. Hành vi cần thống nhất và không để một tầng bỏ qua phần bytes mà tầng khác diễn giải.
+Verify how the decoder handles trailing data, concatenated members, or malformed streams. Behavior must be consistent so one layer never ignores trailing bytes that another layer interprets.
 
-### 8.4. Nén nhiều lớp
+### 8.4. Multi-layer compression
 
-Không cho phép chuỗi coding lồng nhau tùy ý như nhiều lớp gzip/deflate nếu API không có yêu cầu. Nếu hỗ trợ nhiều coding, quy định thứ tự giải mã và giới hạn số lớp. Nếu không, từ chối request có chuỗi coding không nằm trong allowlist.
+Do not allow arbitrary nested coding chains such as multiple layers of gzip/deflate if the API does not require them. If multiple codings are supported, specify decoding order and cap layer depth. Otherwise, reject requests whose coding list is outside the allowlist.
 
-## 9. Charset, UTF-8 và JSON
+## 9. Charsets, UTF-8, and JSON
 
-### 9.1. JSON dùng UTF-8
+### 9.1. JSON uses UTF-8
 
-JSON trao đổi giữa các hệ thống theo RFC 8259 phải được mã hóa UTF-8. Với JSON qua network, không cần gửi charset parameter; server nên xử lý UTF-8 nhất quán.
+JSON exchanged between systems under RFC 8259 must be UTF-8 encoded. For JSON over the network, sending a `charset` parameter is unnecessary; servers should process UTF-8 consistently.
 
-Nếu client gửi Content-Type: application/json; charset=... với charset khác UTF-8, endpoint có thể từ chối theo contract thay vì âm thầm giải mã theo charset tùy ý. Không dùng platform default charset vì kết quả có thể khác giữa máy phát triển và production.
+If a client sends `Content-Type: application/json; charset=...` with a charset other than UTF-8, the endpoint may reject it per contract rather than silently decoding with an arbitrary charset. Never use the platform default charset, because results can differ between development machines and production.
 
-### 9.2. Giải mã byte nghiêm ngặt
+### 9.2. Strict byte decoding
 
-Không dùng decoder thay thế byte sai bằng ký tự replacement rồi tiếp tục xử lý dữ liệu nhạy cảm. Ví dụ UTF-8 decoder có thể được cấu hình để báo lỗi khi gặp byte sequence không hợp lệ.
+Do not use decoders that replace invalid bytes with replacement characters and continue processing sensitive data. For example, a UTF-8 decoder can be configured to report errors on invalid byte sequences.
 
-Nếu dữ liệu là JSON, parser phải nhận đúng chuỗi đã được giải mã theo encoding được cho phép. Malformed UTF-8 nên bị từ chối với lỗi client, không âm thầm sửa nội dung.
+For JSON data, the parser must receive strings decoded strictly under the allowed encoding. Malformed UTF-8 should be rejected with a client error rather than silently altering content.
 
-### 9.3. BOM và byte order mark
+### 9.3. BOM and byte order marks
 
-UTF-8 BOM không cần thiết trong JSON network. Cần xác định parser có chấp nhận BOM hay không và bảo đảm mọi tầng có cùng hành vi. Nếu gateway bỏ BOM nhưng backend giữ BOM, signature, logging hoặc validation có thể thấy dữ liệu khác nhau.
+A UTF-8 BOM is unnecessary in networked JSON. Define whether parsers accept a BOM and ensure every layer behaves identically. If the gateway strips the BOM while the backend keeps it, signatures, logging, or validation may observe different data.
 
-Một policy rõ ràng có thể từ chối BOM ở request JSON hoặc chấp nhận theo parser đã được kiểm thử; không để các tầng tự xử lý khác nhau.
+An explicit policy can reject BOMs in JSON requests or accept them consistently with tested parsers; never let layers handle them inconsistently.
 
-### 9.4. Charset của media type khác
+### 9.4. Charsets for other media types
 
-Không phải mọi media type văn bản đều có cùng quy tắc. Một số media type có thể dùng charset parameter; một số định dạng có encoding mặc định riêng. Hãy đọc contract và đặc tả của media type được hỗ trợ, thay vì áp dụng một quy tắc charset chung cho mọi body.
+Not all text media types follow the same rules. Some media types use a `charset` parameter; others define their own default encoding. Consult the contract and specification for each supported media type rather than applying a single blanket charset rule to every body.
 
-Nếu API chỉ cần JSON, giới hạn media type còn giúp giảm số parser và encoding path cần bảo vệ.
+If an API needs only JSON, restricting media types also reduces the number of parsers and encoding paths that must be hardened.
 
-## 10. Unicode và canonicalization
+## 10. Unicode and canonicalization
 
-Unicode cho phép cùng một nội dung nhìn giống nhau nhưng có thể có chuỗi code point khác nhau. Ví dụ một ký tự có thể được biểu diễn bằng code point dựng sẵn hoặc một ký tự cơ sở kết hợp dấu.
+Unicode allows the same visible content to be represented by different code point sequences. For example, a character can be encoded as a precomposed code point or a base character followed by combining marks.
 
-Điều này có thể ảnh hưởng:
+This can affect:
 
-- So sánh username hoặc tên tài nguyên.
-- Kiểm tra allowlist/blocklist.
-- Tìm kiếm và uniqueness constraint.
-- Chữ ký số hoặc HMAC trên nội dung.
-- Đường dẫn file và object key.
-- Log, audit và phát hiện giả mạo.
+- Comparing usernames or resource names.
+- Allowlist/blocklist checks.
+- Search and uniqueness constraints.
+- Digital signatures or HMACs over content.
+- File paths and object keys.
+- Logging, auditing, and spoofing detection.
 
-### 10.1. Normalize theo mục đích
+### 10.1. Normalize according to purpose
 
-Nếu nghiệp vụ cần so sánh chuỗi văn bản người dùng theo dạng tương đương, có thể chuẩn hóa Unicode, thường cân nhắc NFC ở một ranh giới xác định. Nhưng không nên tự động normalize mọi dữ liệu.
+If business logic needs to compare user text strings for equivalence, Unicode normalization (often NFC) may be considered at a defined boundary. However, do not automatically normalize all data.
 
-Không normalize tùy tiện:
+Do not arbitrarily normalize:
 
-- API key, token hoặc secret.
-- Chữ ký và dữ liệu đã ký.
-- Opaque identifier do hệ thống khác cấp.
-- Byte sequence mà protocol yêu cầu giữ nguyên.
-- Password, trừ khi authentication protocol và policy đã định nghĩa rõ.
+- API keys, tokens, or secrets.
+- Signatures and signed payloads.
+- Opaque identifiers issued by external systems.
+- Byte sequences that protocols require preserving verbatim.
+- Passwords, unless the authentication protocol and policy explicitly specify it.
 
-Quy tắc là phải thống nhất nơi canonicalize và nơi xác minh chữ ký. Nếu signer ký bytes gốc nhưng verifier normalize trước khi kiểm tra, chữ ký sẽ không còn xác minh trên cùng dữ liệu.
+The rule is to align where canonicalization occurs and where signatures are verified. If the signer signs raw bytes while the verifier normalizes before checking, verification no longer checks the same data.
 
-### 10.2. Tránh double decoding
+### 10.2. Avoid double decoding
 
-Một giá trị URL-encoded có thể bị decode nhiều lần ở proxy, router và ứng dụng. Ví dụ %252e%252e sau một lần decode thành %2e%2e, sau lần nữa mới thành ...
+A URL-encoded value can be decoded multiple times across proxies, routers, and applications. For example, `%252e%252e` becomes `%2e%2e` after one decode, and `..` after another.
 
-Cần xác định rõ tầng nào chịu trách nhiệm decode path/query. Không decode lại giá trị đã được framework parse. Kiểm thử các trường hợp percent-encoding kép, encoded slash, encoded NUL và dấu phân cách để tránh bypass validation hoặc path traversal.
+Clearly assign which layer decodes paths/queries. Do not re-decode values already parsed by the framework. Test double percent-encoding, encoded slashes, encoded NULs, and separators to prevent validation bypass or path traversal.
 
-### 10.3. Identifier nên có grammar rõ
+### 10.3. Identifiers should have clear grammars
 
-Với ID nội bộ, mã giao dịch hoặc slug, nên định nghĩa alphabet, độ dài và quy tắc canonical. Ví dụ UUID nên parse thành UUID thay vì chỉ kiểm tra chuỗi “trông giống UUID”. Với identifier không cần Unicode, allowlist ASCII thường giảm ambiguity.
+For internal IDs, transaction codes, or slugs, define alphabet, length, and canonical rules. For example, parse UUIDs into UUID types rather than just checking strings that "look like UUIDs." For identifiers not requiring Unicode, ASCII allowlists typically reduce ambiguity.
 
-Với tên hiển thị tự do, cho phép Unicode nhưng cần giới hạn code point/byte length, xử lý control characters và áp dụng normalization policy nhất quán. Không nên dùng regex đơn giản để tự kiểm tra toàn bộ Unicode security.
+For free-form display names, allow Unicode while bounding code point/byte lengths, handling control characters, and applying a consistent normalization policy. Do not rely on simple regexes to enforce complete Unicode security.
 
-### 10.4. Confusable và bidirectional controls
+### 10.4. Confusables and bidirectional controls
 
-Một số ký tự Unicode trông gần giống Latin hoặc có thể thay đổi thứ tự hiển thị bằng bidirectional control. Điều này có thể gây nhầm lẫn trong tên tài khoản, domain, log và màn hình quản trị.
+Some Unicode characters resemble Latin letters or alter display order using bidirectional control characters. This can cause confusion in account names, domains, logs, and admin screens.
 
-Với identifier nhạy cảm, cân nhắc hạn chế script được chấp nhận hoặc dùng profile xử lý identifier phù hợp. Với nội dung hiển thị tự do, có thể giữ Unicode nhưng cần escape/control display trong log và giao diện quản trị. Không xóa ký tự một cách âm thầm nếu điều đó làm thay đổi nội dung nghiệp vụ.
+For sensitive identifiers, consider restricting accepted scripts or using an appropriate identifier profile. For free-form display text, Unicode may be preserved while escaping/controlling display in logs and admin UIs. Do not silently strip characters if doing so alters business meaning.
 
-## 11. Validate các header bảo mật và nghiệp vụ quan trọng
+## 11. Validating security- and business-critical headers
 
 ### 11.1. Authorization
 
-- Chỉ chấp nhận authentication scheme đã công bố.
-- Parse token theo grammar phù hợp.
-- Không chấp nhận nhiều Authorization header mâu thuẫn.
-- Không log bearer token hoặc API key.
-- Xác minh chữ ký, issuer, audience, thời hạn và scope ở lớp authentication.
-- Không dùng token chỉ vì header có mặt.
+- Accept only published authentication schemes.
+- Parse tokens per appropriate grammar.
+- Reject multiple conflicting `Authorization` headers.
+- Never log bearer tokens or API keys.
+- Verify signatures, issuer, audience, expiration, and scopes in the authentication layer.
+- Never trust a token merely because the header is present.
 
-Nếu API hỗ trợ nhiều cơ chế credential, quy định rõ cách xử lý khi client gửi đồng thời Authorization và X-API-Key. Không để gateway chọn một credential còn backend chọn credential khác.
+If the API supports multiple credential mechanisms, specify how to handle requests sending both `Authorization` and `X-API-Key`. Never let the gateway pick one credential while the backend picks the other.
 
-### 11.2. Host và authority
+### 11.2. Host and authority
 
-Host trong HTTP/1.1 và :authority trong HTTP/2/3 ảnh hưởng routing và virtual host. Không dùng giá trị do caller gửi để tạo absolute URL, password reset link hoặc redirect mà không kiểm tra against allowlist host.
+`Host` in HTTP/1.1 and `:authority` in HTTP/2/3 affect routing and virtual hosting. Never use caller-supplied values to construct absolute URLs, password reset links, or redirects without checking against a host allowlist.
 
-Cần cấu hình trusted host list ở ingress/application. Nếu có proxy chuyển đổi protocol, bảo đảm authority được xử lý nhất quán. Host header injection có thể ảnh hưởng cache, link generation và routing nội bộ.
+Configure a trusted host list at ingress/application. If a proxy translates protocols, ensure authority is handled consistently. Host header injection can affect caches, link generation, and internal routing.
 
-### 11.3. Origin và Referer
+### 11.3. Origin and Referer
 
-Origin và Referer có thể hỗ trợ chính sách CORS/CSRF hoặc audit, nhưng không phải bằng chứng authentication. Không cho phép một request chỉ vì Origin có domain tin cậy nếu token/session không hợp lệ.
+`Origin` and `Referer` can support CORS/CSRF policies or auditing, but they are not proof of authentication. Never allow a request solely because `Origin` matches a trusted domain when the token/session is invalid.
 
-CORS là cơ chế browser kiểm soát việc JavaScript đọc response; nó không thay thế authorization và không ngăn mọi client ngoài browser gọi API.
+CORS is a browser mechanism controlling whether JavaScript can read responses; it does not replace authorization and does not stop non-browser clients from calling the API.
 
-### 11.4. Forwarded và X-Forwarded-*
+### 11.4. Forwarded and X-Forwarded-*
 
-Chỉ tin các header forwarding từ proxy nằm trong trust configuration. Không để public caller tự đặt X-Forwarded-Host, X-Forwarded-Proto hoặc X-Forwarded-For rồi ứng dụng dùng để tạo link, xác định HTTPS hoặc quyết định access policy.
+Trust forwarding headers only from proxies included in the trust configuration. Never let public callers supply `X-Forwarded-Host`, `X-Forwarded-Proto`, or `X-Forwarded-For` that the application then uses to generate links, detect HTTPS, or make access decisions.
 
-Proxy cần xóa giá trị caller gửi và tạo lại header từ thông tin mà nó quan sát được. Ứng dụng phải biết chính xác proxy nào được phép gửi metadata này.
+Proxies must strip caller-sent values and regenerate headers from observed connection metadata. The application must know precisely which proxies are trusted to provide this metadata.
 
-### 11.5. Idempotency-Key và trace headers
+### 11.5. Idempotency-Key and trace headers
 
-Idempotency-Key nên có độ dài và alphabet giới hạn, gắn với đúng principal/tenant và operation, có thời hạn lưu phù hợp. Không dùng key tùy ý làm đường dẫn hoặc tên file.
+`Idempotency-Key` should have a bounded length and alphabet, be scoped to the exact principal/tenant and operation, and have an appropriate retention window. Never use arbitrary keys as file paths or filenames.
 
-traceparent và request ID cần được parse theo grammar, giới hạn độ dài và không được dùng làm authorization identity. Trace context do caller gửi có thể hỗ trợ correlation nhưng không phải bằng chứng caller đáng tin.
+`traceparent` and request IDs must be parsed per grammar, bounded in length, and never used as authorization identity. Caller-supplied trace context can aid correlation but is not proof of a trusted caller.
 
-## 12. Multipart và upload
+## 12. Multipart and file uploads
 
-multipart/form-data có boundary để phân tách các part. Parser cần xử lý boundary đúng grammar và giới hạn tài nguyên.
+`multipart/form-data` uses boundaries to separate parts. Parsers must handle boundaries per grammar and enforce resource limits.
 
-Các giới hạn nên có:
+Recommended limits:
 
-- Tổng kích thước request.
-- Số part tối đa.
-- Kích thước tối đa của mỗi part.
-- Độ dài header trong mỗi part.
-- Kích thước tên field và filename.
-- Số file upload đồng thời.
-- Thời gian upload và xử lý.
-- Kích thước sau giải nén nếu file là archive.
+- Total request size.
+- Maximum number of parts.
+- Maximum size of each part.
+- Header length within each part.
+- Field name and filename sizes.
+- Concurrent upload count.
+- Upload and processing timeouts.
+- Decompressed size if the file is an archive.
 
-### 12.1. Filename là dữ liệu không tin cậy
+### 12.1. Filenames are untrusted data
 
-Không dùng filename do client gửi làm đường dẫn lưu trực tiếp. Filename có thể chứa path separator, Unicode bất thường, control character hoặc tên trùng. Tạo tên lưu nội bộ ngẫu nhiên, lưu filename gốc dưới dạng metadata đã được làm sạch và escape khi hiển thị.
+Never use a client-supplied filename directly as a storage path. Filenames can contain path separators, unusual Unicode, control characters, or colliding names. Generate random internal storage names, store the original filename as sanitized metadata, and escape it when displayed.
 
-Không dựa vào phần mở rộng file để quyết định parser. Kết hợp media type, signature, parser thực tế và scan phù hợp với loại file.
+Do not rely on filename extensions to choose parsers. Combine declared media type, file signatures, actual parsing, and file-type-appropriate scanning.
 
-### 12.2. Nested archive và file bomb
+### 12.2. Nested archives and file bombs
 
-Nếu cho phép ZIP hoặc định dạng archive, cần giới hạn:
+If ZIP or other archive formats are allowed, limit:
 
-- Tổng kích thước giải nén.
-- Số entry.
-- Độ sâu thư mục.
-- Tỷ lệ nén.
-- Kích thước từng entry.
-- Path traversal trong tên entry.
-- Thời gian giải nén và scan.
+- Total decompressed size.
+- Entry count.
+- Directory depth.
+- Compression ratio.
+- Per-entry size.
+- Path traversal in entry names.
+- Extraction and scanning timeouts.
 
-Giải nén vào thư mục cách ly, chuẩn hóa path và xác minh đích nằm trong vùng cho phép. Không cho archive ghi ra ngoài thư mục làm việc qua ../, absolute path hoặc symlink.
+Extract into an isolated directory, normalize paths, and verify destinations stay inside the permitted zone. Never allow archives to write outside the working directory via `../`, absolute paths, or symlinks.
 
-### 12.3. Lưu file và xử lý bất đồng bộ
+### 12.3. File storage and asynchronous processing
 
-File mới upload nên ở trạng thái quarantine/pending cho đến khi validation và scan hoàn tất. Không cho client truy cập trực tiếp file theo URL dự đoán được. Signed URL cần thời hạn, phạm vi object và quyền phù hợp.
+Newly uploaded files should remain in quarantine/pending state until validation and scanning finish. Do not expose files via predictable URLs. Signed URLs need short lifetimes, object scoping, and appropriate permissions.
 
-Nếu chuyển file sang worker xử lý, message phải tham chiếu object ID nội bộ và metadata đã xác minh; không đưa credential vào queue.
+When handing a file off to worker processing, messages must reference internal object IDs and verified metadata; never place credentials on queues.
 
-## 13. Ánh xạ lỗi validation sang HTTP status
+## 13. Mapping validation errors to HTTP status codes
 
-Response lỗi cần ổn định, không lộ parser detail, stack trace hoặc nội dung nhạy cảm.
+Error responses must be stable and never reveal parser internals, stack traces, or sensitive content.
 
-| Tình huống | Status thường dùng | Ghi chú |
+| Scenario | Common status | Notes |
 |---|---|---|
-| Header sai cú pháp hoặc thiếu field bắt buộc | 400 Bad Request | Nêu field/code ở mức an toàn |
-| Header hoặc request body vượt giới hạn | 431 Request Header Fields Too Large hoặc 413 Content Too Large | Chọn theo phần bị vượt |
-| Media type không được hỗ trợ | 415 Unsupported Media Type | Có thể mô tả media type được chấp nhận |
-| Content coding không được hỗ trợ | 415 Unsupported Media Type | Không thử decoder tùy ý |
-| Byte sequence/JSON sai cú pháp | 400 Bad Request | Không trả stack trace |
-| Request hợp lệ về cú pháp nhưng sai quy tắc nghiệp vụ | 422 Unprocessable Content hoặc 400 theo contract | Giữ semantics nhất quán |
-| Accept không có representation phù hợp | 406 Not Acceptable | Áp dụng content negotiation |
-| Request vượt rate limit | 429 Too Many Requests | Có thể kèm Retry-After |
+| Malformed header or missing required field | `400 Bad Request` | Identify field/code safely |
+| Header or request body exceeds limit | `431 Request Header Fields Too Large` or `413 Content Too Large` | Pick based on which part exceeded its limit |
+| Unsupported media type | `415 Unsupported Media Type` | May describe accepted media types |
+| Unsupported content coding | `415 Unsupported Media Type` | Do not attempt arbitrary decoders |
+| Malformed byte sequence/JSON | `400 Bad Request` | Do not return stack traces |
+| Syntactically valid request violating business rules | `422 Unprocessable Content` or `400` per contract | Keep semantics consistent |
+| `Accept` has no matching representation | `406 Not Acceptable` | Applies content negotiation |
+| Request exceeds rate limit | `429 Too Many Requests` | May include `Retry-After` |
 
-Không dùng một status code duy nhất cho mọi lỗi. Client cần phân biệt request sai format, media type không hỗ trợ, payload quá lớn và vượt giới hạn tốc độ để có thể xử lý đúng.
+Do not use one single status code for every error. Clients need to distinguish malformed format, unsupported media type, oversized payload, and rate limiting so they can respond properly.
 
 ### 13.1. Error body
 
-Có thể dùng một cấu trúc lỗi ổn định, ví dụ:
+A stable error structure can be used, for example:
 
 ```json
 {
@@ -489,13 +489,13 @@ Có thể dùng một cấu trúc lỗi ổn định, ví dụ:
 }
 ```
 
-Không đưa raw header, token, cookie, body hoặc exception message vào detail. Với request smuggling hoặc lỗi framing ở tầng proxy, có thể connection bị đóng trước khi application tạo error body; đây là hành vi có thể cần thiết để tránh tiếp tục xử lý message mơ hồ.
+Do not include raw headers, tokens, cookies, bodies, or exception messages in `detail`. For request smuggling or proxy-level framing errors, closing the connection before the application constructs an error body may be necessary to avoid continuing to process an ambiguous message.
 
-## 14. Ví dụ validation trong Java và Spring
+## 14. Validation examples in Java and Spring
 
-### 14.1. Kiểm tra media type theo allowlist
+### 14.1. Media type allowlisting
 
-Ví dụ khái niệm với Spring:
+Conceptual Spring example:
 
 ```java
 @PostMapping(
@@ -510,11 +510,11 @@ public OrderResponse createOrder(
 }
 ```
 
-Khai báo consumes giúp Spring chọn handler theo media type. Tuy nhiên, cần kiểm tra cách framework xử lý thiếu Content-Type, media type có parameter, duplicate header và lỗi parser ở phiên bản đang dùng. Cấu hình gateway và web server cũng phải có giới hạn tương ứng.
+Declaring `consumes` helps Spring match handlers by media type. However, verify how your exact framework version handles missing `Content-Type`, media types with parameters, duplicate headers, and parser errors. Gateway and web server configurations must also enforce corresponding limits.
 
-### 14.2. Kiểm tra charset JSON nghiêm ngặt
+### 14.2. Strict JSON charset checking
 
-Với JSON, nên quy định UTF-8 theo contract và dùng parser/decoder có thể báo lỗi khi byte sequence không hợp lệ. Không lấy charset từ platform default hoặc tự chuyển đổi qua một charset khác để cố đọc request.
+For JSON, mandate UTF-8 in the contract and use parsers/decoders that fail on invalid byte sequences. Do not pick up the platform default charset or transcode across arbitrary charsets to force a request to parse.
 
 Pseudo-code:
 
@@ -527,203 +527,202 @@ CharsetDecoder decoder = StandardCharsets.UTF_8
 String json = decoder.decode(ByteBuffer.wrap(bodyBytes)).toString();
 ```
 
-Đoạn này chỉ minh họa bước decode. Trong ứng dụng thực tế, cần đọc body theo streaming với giới hạn byte, để HTTP framework quản lý lifecycle và không giữ toàn bộ body lớn trong memory. JSON parser sau đó phải có giới hạn độ sâu, số phần tử và kích thước chuỗi phù hợp.
+This snippet illustrates only the decoding step. In real applications, read bodies via streaming with byte limits, let the HTTP framework manage lifecycles, and avoid holding huge bodies in memory. The JSON parser must then enforce depth, element count, and string size limits.
 
-### 14.3. Không tự đọc header forwarding
+### 14.3. Do not read forwarding headers blindly
 
-Không nên viết:
+Avoid writing:
 
 ```java
 String clientIp = request.getHeader("X-Forwarded-For").split(",")[0];
 ```
 
-Cách này tin header caller có thể giả mạo và không xác minh proxy chain. Hãy dùng cấu hình trusted proxy của ingress/framework hoặc một resolver biết rõ proxy nào được tin cậy và cách chuẩn hóa chuỗi.
+This trusts a caller-spoofable header without verifying the proxy chain. Use the ingress/framework's trusted proxy configuration or a resolver that knows precisely which proxies are trusted and how to normalize the chain.
 
-### 14.4. Đặt giới hạn ở nhiều tầng
+### 14.4. Enforcing limits at multiple layers
 
-Ví dụ một hệ thống có thể cấu hình:
+For example, a system can configure:
 
-- Gateway: giới hạn tổng header, request target, body size và timeout.
-- HTTP server: giới hạn header count/size, request line và framing.
-- Middleware: kiểm tra content coding, media type và identity header.
-- Controller/parser: schema, độ sâu JSON và giới hạn field.
-- File service: multipart, file signature, archive expansion và scan.
-- Business service: tenant, object authorization và trạng thái nghiệp vụ.
+- Gateway: total headers, request target, body size, and timeouts.
+- HTTP server: header count/size, request line, and framing limits.
+- Middleware: content coding, media type, and identity header checks.
+- Controller/parser: schema, JSON depth, and field limits.
+- File service: multipart, file signatures, archive expansion, and scanning.
+- Business service: tenant, object authorization, and business state checks.
 
-Không nên đặt toàn bộ trách nhiệm ở controller vì request có thể đã tiêu tốn tài nguyên hoặc bị parse không an toàn trước khi controller được gọi.
+Do not place all responsibility in the controller, as a request can consume resources or be parsed unsafely before the controller is ever reached.
 
-## 15. Kiểm thử header, content type và encoding
+## 15. Testing headers, content types, and encodings
 
-Kiểm thử cần bao phủ cả request hợp lệ, malformed input, parser differential và giới hạn tài nguyên.
+Tests must cover valid requests, malformed inputs, parser differentials, and resource limits.
 
-### 15.1. Header syntax và cardinality
+### 15.1. Header syntax and cardinality
 
-- Header bắt buộc bị thiếu.
-- Header lạ hoặc không được endpoint hỗ trợ.
-- Tên header viết hoa/thường khác nhau.
-- Header lặp với giá trị giống nhau.
-- Header lặp với giá trị mâu thuẫn.
-- Header value chứa CR, LF, NUL hoặc control character.
-- Header tổng thể quá lớn.
-- Quá nhiều header fields.
-- Cookie hoặc Authorization vượt giới hạn.
-- Header có quoted parameter hoặc comma list được parse đúng grammar.
+- Missing required header.
+- Unknown or endpoint-unsupported header.
+- Header names in varied upper/lower case.
+- Repeated header with identical values.
+- Repeated header with conflicting values.
+- Header value containing `CR`, `LF`, `NUL`, or control characters.
+- Oversized total headers.
+- Too many header fields.
+- Oversized `Cookie` or `Authorization` headers.
+- Headers with quoted parameters or comma lists parsed per grammar.
 
-### 15.2. Content-Type và negotiation
+### 15.2. Content-Type and negotiation
 
-- Content-Type hợp lệ.
-- Thiếu Content-Type ở endpoint bắt buộc body.
-- Media type sai hoặc không hỗ trợ.
-- Media type có parameter hợp lệ.
-- Charset không được hỗ trợ.
-- Multipart thiếu hoặc sai boundary.
-- Accept không tương thích với response.
-- Accept có wildcard và quality value.
-- Content-Type khai báo JSON nhưng body không phải JSON.
-- File extension và MIME header không khớp file signature.
+- Valid `Content-Type`.
+- Missing `Content-Type` on body-required endpoints.
+- Wrong or unsupported media type.
+- Media type with valid parameters.
+- Unsupported charset.
+- Multipart missing or invalid boundary.
+- Incompatible `Accept` for response.
+- `Accept` with wildcards and quality values.
+- `Content-Type` declaring JSON when body is not JSON.
+- File extension and MIME header mismatching file signature.
 
-### 15.3. Content-Encoding và resource limits
+### 15.3. Content-Encoding and resource limits
 
-- Coding được hỗ trợ và body giải nén hợp lệ.
-- Coding không được hỗ trợ.
-- Gzip stream bị cắt hoặc checksum sai.
-- Compressed body vượt giới hạn.
-- Decompressed body vượt giới hạn.
-- Expansion ratio bất thường.
-- Coding lồng nhiều lớp.
-- Giải nén kéo dài hoặc tiêu tốn CPU quá mức.
-- Streaming bị ngắt giữa chừng.
-- Decoder lỗi nhưng application không tiếp tục parse dữ liệu một phần.
+- Supported coding and valid decompressed body.
+- Unsupported coding.
+- Truncated gzip stream or invalid checksum.
+- Compressed body exceeding limit.
+- Decompressed body exceeding limit.
+- Abnormal expansion ratio.
+- Multi-layer nested codings.
+- Slow or CPU-intensive decompression.
+- Interrupted streaming mid-transfer.
+- Decoder errors not causing the application to continue parsing partial data.
 
-### 15.4. Encoding và Unicode
+### 15.4. Encoding and Unicode
 
-- UTF-8 hợp lệ.
-- UTF-8 malformed hoặc byte sequence không đầy đủ.
-- BOM theo đúng policy.
-- Ký tự Unicode kết hợp và dạng NFC/NFD.
-- Control character và bidirectional controls.
-- Percent-encoding kép.
-- Encoded slash, NUL và path separator.
-- Ký tự confusable trong identifier.
-- Signature verification với bytes gốc, không normalize ngoài protocol.
+- Valid UTF-8.
+- Malformed UTF-8 or incomplete byte sequences.
+- BOM handling per policy.
+- Combining Unicode characters and NFC/NFD forms.
+- Control characters and bidirectional controls.
+- Double percent-encoding.
+- Encoded slashes, NULs, and path separators.
+- Confusable characters in identifiers.
+- Signature verification against raw bytes, without out-of-protocol normalization.
 
-### 15.5. Protocol differential và request smuggling
+### 15.5. Protocol differentials and request smuggling
 
-Các bài kiểm thử framing cần được thực hiện trong môi trường kiểm thử được kiểm soát, qua đúng ingress/proxy/backend path:
+Framing tests must run in controlled test environments across the real ingress/proxy/backend path:
 
-- Content-Length lặp hoặc mâu thuẫn.
-- Content-Length kết hợp với Transfer-Encoding.
-- Chunked body sai cú pháp.
-- Header whitespace/line ending bất thường.
-- HTTP/2 pseudo-header không hợp lệ.
-- Host và :authority không nhất quán.
-- Proxy chuyển HTTP/2 sang HTTP/1.1.
-- Kết nối keep-alive sau request lỗi framing.
+- Duplicate or conflicting `Content-Length`.
+- `Content-Length` combined with `Transfer-Encoding`.
+- Malformed chunked bodies.
+- Abnormal header whitespace/line endings.
+- Invalid HTTP/2 pseudo-headers.
+- Mismatched `Host` and `:authority`.
+- Proxy downgrading HTTP/2 to HTTP/1.1.
+- Keep-alive connection state after framing errors.
 
-Mục tiêu là xác nhận các tầng từ chối hoặc chuẩn hóa request theo cùng một quy tắc. Không chỉ test controller trực tiếp vì lỗi parser có thể xảy ra trước application.
+The objective is confirming all layers reject or normalize requests under the same rules. Do not test only the controller directly, because parser bugs often occur upstream of the application.
 
-### 15.6. Kiểm thử không rò rỉ dữ liệu
+### 15.6. Testing against data leakage
 
-- Token và API key không xuất hiện trong access log.
-- Header nhạy cảm không xuất hiện trong exception hoặc trace.
-- Error body không chứa raw request.
-- Filename không được dùng trực tiếp làm path.
-- Request bị từ chối không tạo side effect nghiệp vụ.
-- Body quá lớn hoặc decompression bomb không làm cạn memory/CPU.
+- Tokens and API keys never appear in access logs.
+- Sensitive headers never appear in exceptions or traces.
+- Error bodies do not contain raw requests.
+- Filenames are never used directly as paths.
+- Rejected requests produce no business side effects.
+- Oversized bodies or decompression bombs do not exhaust memory/CPU.
 
-## 16. Logging, monitoring và vận hành
+## 16. Logging, monitoring, and operations
 
-Theo dõi validation giúp phát hiện tấn công và cấu hình client sai. Tuy nhiên, log phải tránh lưu credential và dữ liệu nhạy cảm.
+Monitoring validation helps detect attacks and client misconfigurations. However, logs must avoid storing credentials and sensitive data.
 
-Metric hữu ích:
+Useful metrics:
 
-- Số request bị từ chối theo error code và endpoint.
-- Tỷ lệ header malformed hoặc duplicate quan trọng.
-- Số request có media type/coding không được hỗ trợ.
-- Số byte compressed và decompressed.
-- Decompression ratio và thời gian giải nén.
-- Số lỗi UTF-8/JSON parser.
-- Tỷ lệ 400, 413, 415, 431 và 406.
-- Số lỗi framing ở gateway/proxy.
-- Số upload bị từ chối theo loại file và lý do.
-- p95/p99 thời gian parse, decode và validate.
+- Rejected request count by error code and endpoint.
+- Rate of malformed or critical duplicate headers.
+- Count of requests with unsupported media types/codings.
+- Compressed and decompressed byte volumes.
+- Decompression ratios and decompression durations.
+- UTF-8/JSON parser error counts.
+- Rates of `400`, `413`, `415`, `431`, and `406`.
+- Gateway/proxy framing error counts.
+- Rejected uploads by file type and reason.
+- p95/p99 parse, decode, and validate latencies.
 
-### 16.1. Không log raw header hoặc body nhạy cảm
+### 16.1. Do not log raw headers or sensitive bodies
 
-Không ghi toàn bộ Authorization, Cookie, X-API-Key, session token hoặc request body chứa dữ liệu cá nhân. Nếu cần điều tra, ghi tên header, validation result, endpoint, trace ID và một định danh đã được che hoặc pseudonymize.
+Never log full `Authorization`, `Cookie`, `X-API-Key`, session tokens, or request bodies with personal data. When investigation is needed, log header name, validation result, endpoint, trace ID, and a masked or pseudonymized identifier.
 
-Đối với IP, tuân theo chính sách retention và quyền riêng tư. Với metric, tránh dùng user ID, key ID hoặc tenant ID có cardinality cao làm label không giới hạn.
+For IP addresses, follow retention and privacy policies. For metrics, avoid high-cardinality labels like user IDs, key IDs, or tenant IDs that can explode metric series.
 
-### 16.2. Phân biệt lỗi client và sự cố hạ tầng
+### 16.2. Distinguishing client errors from infrastructure issues
 
-Một đợt tăng 415 có thể do client release sai Content-Type. Một đợt 431 có thể do cookie/session phình to. Một đợt malformed framing có thể chỉ ra proxy misconfiguration hoặc request smuggling attempt.
+A spike in `415`s may come from a client release sending the wrong `Content-Type`. A spike in `431`s may come from bloated cookies/sessions. A spike in malformed framing may indicate proxy misconfiguration or request smuggling probes.
 
-Dashboard nên kết hợp status code, endpoint, client version, gateway instance và thời điểm triển khai. Alert cần phân biệt lỗi phân tán trên nhiều client với lỗi tập trung ở một integration hoặc một proxy.
+Dashboards should correlate status codes, endpoints, client versions, gateway instances, and deployment timestamps. Alerts should distinguish errors spread across many clients from errors concentrated on one integration or one proxy.
 
-### 16.3. Quản lý thay đổi parser và gateway
+### 16.3. Managing parser and gateway changes
 
-Nâng phiên bản framework, proxy, compression library hoặc JSON parser có thể thay đổi hành vi với malformed input. Trước khi rollout:
+Upgrading frameworks, proxies, compression libraries, or JSON parsers can change behavior on malformed inputs. Before rollout:
 
-- Kiểm thử contract và negative cases.
-- So sánh behavior giữa gateway và backend.
-- Kiểm tra giới hạn header/body có tương thích.
-- Kiểm tra log và metric sau triển khai.
-- Có khả năng rollback hoặc tắt coding không cần thiết nếu phát hiện lỗi.
+- Run contract and negative tests.
+- Compare behavior between gateway and backend.
+- Verify header/body limits remain compatible.
+- Monitor logs and metrics after deployment.
+- Keep the ability to roll back or disable unnecessary codings if issues emerge.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-1. **Tin mọi header caller gửi.** Header identity hoặc proxy có thể bị giả mạo.
-2. **Chỉ so sánh Content-Type bằng chuỗi.** Parameter, case và grammar có thể bị xử lý sai.
-3. **Đoán media type từ body hoặc filename.** Parser fallback mở rộng bề mặt tấn công.
-4. **Nhầm Accept với Content-Type.** Server đọc sai định dạng request hoặc trả representation không phù hợp.
-5. **Nhầm Transfer-Encoding với Content-Encoding.** Framing và compression bị xử lý sai tầng.
-6. **Không giới hạn header size/count.** Attacker có thể tiêu tốn memory và CPU trước business logic.
-7. **Chấp nhận duplicate header mâu thuẫn.** Proxy và backend có thể chọn giá trị khác nhau.
-8. **Tự viết HTTP parser.** Khác biệt grammar và normalization có thể tạo lỗ hổng.
-9. **Không đồng bộ proxy và backend.** Có nguy cơ request smuggling.
-10. **Giải nén không giới hạn.** Payload nhỏ có thể trở thành dữ liệu rất lớn.
-11. **Dùng platform default charset.** Kết quả phụ thuộc môi trường runtime.
-12. **Thay byte UTF-8 lỗi bằng replacement character.** Validation và signature có thể thấy nội dung khác nhau.
-13. **Decode URL nhiều lần.** Có thể bypass path validation hoặc tạo traversal.
-14. **Normalize mọi chuỗi.** Token, signature và opaque identifier có thể bị thay đổi.
-15. **Tin MIME header hoặc phần mở rộng file.** File thực tế có thể thuộc định dạng khác.
-16. **Dùng filename trực tiếp làm path.** Có nguy cơ path traversal và overwrite.
-17. **Log toàn bộ header/body.** Credential và dữ liệu nhạy cảm có thể bị lộ.
-18. **Chỉ test controller.** Không phát hiện được lỗi parser ở gateway, proxy hoặc HTTP server.
+1. **Trusting every caller-sent header.** Identity or proxy headers can be spoofed.
+2. **Comparing `Content-Type` with plain strings.** Parameters, casing, and grammar can be mishandled.
+3. **Guessing media types from body or filename.** Fallback parsers widen the attack surface.
+4. **Confusing `Accept` with `Content-Type`.** Server parses the wrong request format or returns unsuitable representations.
+5. **Confusing `Transfer-Encoding` with `Content-Encoding`.** Framing and compression get handled at the wrong layer.
+6. **Not bounding header size/count.** Attackers can exhaust memory and CPU before business logic runs.
+7. **Accepting conflicting duplicate headers.** Proxy and backend may select different values.
+8. **Writing custom HTTP parsers.** Grammar and normalization discrepancies create vulnerabilities.
+9. **Not aligning proxy and backend.** Creates request smuggling risk.
+10. **Unbounded decompression.** Small payloads can expand into huge data.
+11. **Using platform default charsets.** Outcomes depend on the runtime environment.
+12. **Replacing bad UTF-8 bytes with replacement characters.** Validation and signatures may see altered content.
+13. **Decoding URLs multiple times.** Can bypass path validation or enable traversal.
+14. **Normalizing every string.** Tokens, signatures, and opaque identifiers can be corrupted.
+15. **Trusting MIME headers or filename extensions.** Actual file contents may be a different format.
+16. **Using filenames directly as paths.** Risks path traversal and overwrites.
+17. **Logging entire headers/bodies.** Credentials and sensitive data can leak.
+18. **Testing only controllers.** Misses parser flaws in gateways, proxies, or HTTP servers.
 
-## 18. Checklist thiết kế và triển khai
+## 18. Design and implementation checklist
 
-Trước khi phát hành endpoint, hãy xác nhận:
+Before releasing an endpoint, confirm:
 
-- [ ] Contract xác định header bắt buộc, tùy chọn, lặp và header nội bộ.
-- [ ] Có giới hạn tổng header size, số lượng field và độ dài value.
-- [ ] Header name được xử lý không phân biệt hoa/thường theo HTTP.
-- [ ] Header quan trọng có policy rõ khi lặp hoặc mâu thuẫn.
-- [ ] CR/LF, NUL và control character không hợp lệ bị từ chối.
-- [ ] Proxy chỉ chuyển tiếp header forwarding đã được xác minh.
-- [ ] Host/:authority và routing được xử lý nhất quán.
-- [ ] Gateway và backend có cách xử lý framing tương thích.
-- [ ] Request framing mơ hồ hoặc sai cú pháp bị từ chối.
-- [ ] Content-Type được parse và so với allowlist của endpoint.
-- [ ] Accept được xử lý riêng cho response negotiation.
-- [ ] Content-Encoding chỉ cho phép coding đã được hỗ trợ.
-- [ ] Có giới hạn compressed/decompressed bytes, ratio, CPU và thời gian.
-- [ ] JSON được giải mã UTF-8 theo policy rõ ràng.
-- [ ] Byte sequence sai encoding bị từ chối, không âm thầm thay thế.
-- [ ] Unicode normalization chỉ diễn ra tại ranh giới được xác định.
-- [ ] URL không bị decode nhiều lần.
-- [ ] Multipart boundary, số part, file size và archive expansion có giới hạn.
-- [ ] Filename không được dùng trực tiếp làm đường dẫn lưu file.
-- [ ] Status 400, 413, 415, 431, 406 và 429 được dùng nhất quán.
-- [ ] Có negative tests qua toàn bộ gateway/proxy/application path.
-- [ ] Log không chứa token, API key, cookie hoặc raw body nhạy cảm.
-- [ ] Có metric và alert cho malformed header, parser errors và decompression behavior.
+- [ ] Contract specifies required, optional, repeatable, and internal headers.
+- [ ] Limits exist for total header size, field count, and value length.
+- [ ] Header names are handled case-insensitively per HTTP.
+- [ ] Critical headers have explicit policies for repetition or conflicts.
+- [ ] `CR`/`LF`, `NUL`, and invalid control characters are rejected.
+- [ ] Proxies only pass verified forwarding headers.
+- [ ] `Host`/`:authority` and routing are handled consistently.
+- [ ] Gateway and backend have compatible framing behavior.
+- [ ] Ambiguous or malformed request framing is rejected.
+- [ ] `Content-Type` is parsed and checked against the endpoint allowlist.
+- [ ] `Accept` is handled separately for response negotiation.
+- [ ] `Content-Encoding` allows only supported codings.
+- [ ] Limits cover compressed/decompressed bytes, ratios, CPU, and time.
+- [ ] JSON is UTF-8 decoded under an explicit policy.
+- [ ] Malformed encoding byte sequences are rejected, never silently replaced.
+- [ ] Unicode normalization occurs only at defined boundaries.
+- [ ] URLs are not decoded multiple times.
+- [ ] Multipart boundaries, part counts, file sizes, and archive expansions are bounded.
+- [ ] Filenames are never used directly as storage paths.
+- [ ] Statuses `400`, `413`, `415`, `431`, `406`, and `429` are used consistently.
+- [ ] Negative tests cover the full gateway/proxy/application path.
+- [ ] Logs exclude tokens, API keys, cookies, or sensitive raw bodies.
+- [ ] Metrics and alerts track malformed headers, parser errors, and decompression behavior.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Validate header, content type và encoding giúp API hiểu request theo một cách thống nhất trước khi xử lý nghiệp vụ. Header cần được kiểm tra cú pháp, số lượng, kích thước, giá trị lặp và nguồn tin cậy. Content-Type cần được parse theo media type được endpoint cho phép; Accept và Content-Encoding phải được xử lý theo đúng vai trò riêng. HTTP framing cần do các parser/proxy chuẩn xử lý nhất quán để giảm nguy cơ request smuggling.
+Validating headers, content types, and encodings ensures the API interprets requests consistently before running business logic. Headers must be checked for syntax, count, size, repetition, and trust source. `Content-Type` must be parsed against endpoint-allowed media types; `Accept` and `Content-Encoding` must be handled in their respective roles. HTTP framing must be handled consistently by standard parsers/proxies to reduce request smuggling risk.
 
-Với body văn bản, UTF-8 và Unicode cần có policy rõ về decode, malformed input, BOM, normalization và percent-encoding. Với payload nén hoặc multipart, phải giới hạn cả dữ liệu đầu vào lẫn chi phí sau giải nén và xử lý. Không dựa vào header MIME hoặc filename để kết luận nội dung an toàn.
+For text bodies, UTF-8 and Unicode require clear policies on decoding, malformed input, BOMs, normalization, and percent-encoding. For compressed or multipart payloads, bound both input bytes and downstream decompression/processing costs. Never rely on MIME headers or filenames to conclude content is safe.
 
-Một quy trình đáng tin cậy đặt giới hạn ở gateway, HTTP server và application; trả lỗi có semantics ổn định; kiểm thử cả malformed input lẫn parser differential; và log kết quả mà không làm lộ credential. Khi các bước này được thực hiện nhất quán, validation ở tầng giao thức sẽ giảm rủi ro trước khi dữ liệu đi vào logic phân quyền và nghiệp vụ.
-
+A reliable pipeline sets limits across the gateway, HTTP server, and application; returns errors with stable semantics; tests both malformed inputs and parser differentials; and logs outcomes without exposing credentials. When executed consistently, protocol-layer validation reduces risk before data ever reaches authorization and business logic.

@@ -1,47 +1,47 @@
-# So sánh chuỗi con bằng chỉ mục và dấu vân tay
+# Substring Comparison with Indexing and Fingerprinting
 
-**So sánh chuỗi con (substring comparison)** là thao tác xác định hai đoạn liên tiếp của chuỗi có **giống hệt nhau** hay không, đoạn nào **nhỏ hơn theo thứ tự từ điển**, hoặc chúng có **tiền tố chung dài nhất** (longest common extension / LCE) dài bao nhiêu. Nếu chỉ có một truy vấn, ta có thể duyệt từng ký tự. Nhưng khi cần hàng chục nghìn đến hàng triệu truy vấn trên **cùng một chuỗi không đổi**, việc so sánh từ đầu ở mỗi truy vấn rất tốn kém. Khi đó, nên **tiền xử lý thành chỉ mục (index)** hoặc **dấu vân tay (fingerprint/hash)**.
+**Substring comparison** determines whether two contiguous slices of a string are **identical**, which slice is **lexicographically smaller**, or how long their **longest common prefix** (longest common extension / LCE) is. For a single query, scanning character by character works well. However, when handling tens of thousands to millions of queries on **the same immutable string**, comparing from scratch on every query is prohibitively expensive. In that scenario, **preprocessing into an index** or **fingerprint (hash)** pays off.
 
-Bài học thuộc nhóm **Xử lý chuỗi nâng cao** của Computer Science Algorithms. Ta sẽ học cách mô tả đoạn bằng hai chỉ số, phép so sánh trực tiếp, **rolling hash đa thức** và công thức lấy hash một đoạn trong O(1), kỹ thuật **double hash** và giới hạn va chạm, so sánh thứ tự từ điển bằng tìm **LCP nhị phân**, cùng chỉ mục **suffix array + LCP (Kasai) + RMQ** để so sánh chính xác trong O(1) sau tiền xử lý. Bài có giải thích bằng chứng đúng, độ phức tạp, lỗi thường gặp và chương trình **Java 17+** độc lập, kiểm tra bằng các oracle trực tiếp và hàng nghìn truy vấn ngẫu nhiên.
+This lesson belongs to **Advanced String Processing** in Computer Science Algorithms. We cover slice representation with two indices, direct comparison, **polynomial rolling hash** and O(1) slice hashing, **double hashing** and collision bounds, lexicographic comparison via binary-searched **LCP**, and an exact **suffix array + LCP (Kasai) + RMQ** index supporting O(1) comparisons after preprocessing. The lesson includes correctness proofs, complexity tables, common pitfalls, and a standalone **Java 17+** program verified against direct oracles and thousands of random queries.
 
-## 1. Đặc tả chính xác: hai đầu chỉ số và ba loại câu hỏi
+## 1. Exact Specification: Endpoint Indices and Three Query Types
 
-Cho chuỗi `S` dài `n`. Dùng quy ước **đoạn nửa mở**:
+Given a string `S` of length `n`, use the **half-open interval** convention:
 
 `S[l,r) = S[l] S[l+1] … S[r−1]`.
 
-Với mọi truy vấn phải có:
+Every query must satisfy:
 
 `0 ≤ l ≤ r ≤ n`.
 
-Độ dài đoạn là `len=r−l`; khi `l=r`, đoạn **rỗng**, và `S[n,n)` cũng hợp lệ. Quy ước [l,r) giúp nối các đoạn không chồng lên nhau, vì `S[a,c)=S[a,b)+S[b,c)` khi `a≤b≤c`.
+The slice length is `len=r−l`; when `l=r`, the slice is **empty**, and `S[n,n)` is also valid. The `[l,r)` convention makes concatenating adjacent slices natural, since `S[a,c)=S[a,b)+S[b,c)` whenever `a≤b≤c`.
 
-Cho hai đoạn `A=S[a,b)` và `B=S[c,d)`. Có ba bài toán thường xuất hiện:
+Given two slices `A=S[a,b)` and `B=S[c,d)`, three problems arise regularly:
 
-1. **Bằng nhau (equality):** cả hai có cùng độ dài và mọi ký tự tương ứng giống nhau?
-2. **So sánh từ điển (lexicographic comparison):** A nhỏ hơn, bằng hay lớn hơn B?
-3. **Tiền tố chung dài nhất (LCP of substrings):** có bao nhiêu ký tự đầu giống nhau trước khi một đoạn kết thúc hoặc xuất hiện khác biệt?
+1. **Equality:** do both slices have the same length and identical characters at every position?
+2. **Lexicographic comparison:** is A less than, equal to, or greater than B?
+3. **Longest common prefix (LCP of substrings):** how many leading characters match before one slice ends or a mismatch occurs?
 
-Ví dụ với `S="banana"`:
+Examples with `S="banana"`:
 
-| Đoạn thứ nhất | Đoạn thứ hai | Kết quả |
+| First slice | Second slice | Result |
 | --- | --- | --- |
-| `S[1,4)="ana"` | `S[3,6)="ana"` | Bằng nhau |
-| `S[0,3)="ban"` | `S[2,5)="nan"` | "ban" nhỏ hơn "nan" |
-| `S[1,6)="anana"` | `S[3,6)="ana"` | Có LCP dài 3; "ana" nhỏ hơn "anana" |
-| `S[2,2)=""` | `S[6,6)=""` | Hai đoạn rỗng bằng nhau |
+| `S[1,4)="ana"` | `S[3,6)="ana"` | Equal |
+| `S[0,3)="ban"` | `S[2,5)="nan"` | `"ban"` is smaller than `"nan"` |
+| `S[1,6)="anana"` | `S[3,6)="ana"` | LCP length 3; `"ana"` is smaller than `"anana"` |
+| `S[2,2)=""` | `S[6,6)=""` | Two empty slices are equal |
 
-**Không được chỉ so hash mà quên độ dài.** Dù hai chuỗi có fingerprint giống nhau, kết luận bằng nhau chỉ có thể được xem xét khi độ dài bằng nhau.
+**Never compare hashes while forgetting length.** Even if two strings produce identical fingerprints, equality can only be considered when their lengths also match.
 
-### Thứ tự từ điển theo đơn vị nào?
+### Which Unit Defines Lexicographic Order?
 
-Bài và code Java 17 dùng **UTF-16 code unit**, đúng thứ tự `String.compareTo` và chỉ số `String.substring`. Một emoji ngoài BMP chiếm hai `char`; chương trình vẫn có thể so đoạn cắt giữa surrogate pair nếu caller cung cấp chỉ số như vậy. Đây là **ngữ nghĩa dãy mã Java**, không phải phép so sánh theo Unicode grapheme cluster hoặc thứ tự từ điển của tiếng Việt theo ngôn ngữ học.
+This lesson and the Java 17 code use **UTF-16 code units**, matching `String.compareTo` and `String.substring` indexing. A non-BMP emoji occupies two `char` units; the program can even compare slices split inside a surrogate pair if the caller passes such indices. These are **Java code-sequence semantics**, not Unicode grapheme clusters or linguistic Vietnamese dictionary order.
 
-Nếu yêu cầu so **code point, grapheme cluster, không phân biệt hoa/thường hoặc tương đương Unicode NFC**, phải định nghĩa và tiền xử lý theo đơn vị/tính tương đương đó trước; không thể đổi nhãn kết quả UTF-16 thành kết quả grapheme một cách tùy tiện.
+If you need comparison by **code points, grapheme clusters, case-insensitivity, or Unicode NFC equivalence**, define and preprocess into that unit/equivalence beforehand; you cannot arbitrarily relabel UTF-16 results as grapheme results.
 
-## 2. Cách đơn giản: so sánh trực tiếp từ hai vị trí
+## 2. Simple Approach: Direct Comparison from Two Positions
 
-Nếu đoạn A và B cần kiểm tra **bằng nhau**, trước tiên so độ dài; nếu khác nhau, trả false. Nếu bằng nhau, so lần lượt:
+To check **equality** of slices A and B, compare lengths first; if they differ, return `false`. Otherwise compare sequentially:
 
 ~~~text
 DIRECT_EQUAL(S, a, b, c, d):
@@ -53,7 +53,7 @@ DIRECT_EQUAL(S, a, b, c, d):
     return true
 ~~~
 
-Với so sánh từ điển:
+For lexicographic comparison:
 
 ~~~text
 DIRECT_COMPARE(S, a, b, c, d):
@@ -64,146 +64,146 @@ DIRECT_COMPARE(S, a, b, c, d):
     return sign((b-a) - (d-c))
 ~~~
 
-Quy tắc: ở **vị trí khác đầu tiên**, đoạn có ký tự nhỏ hơn đứng trước. Nếu mọi ký tự của đoạn ngắn đều trùng, **đoạn ngắn là tiền tố** và đứng trước đoạn dài. Hai đoạn rỗng bằng nhau; đoạn rỗng đứng trước đoạn không rỗng.
+Rule: at the **first differing position**, the slice with the smaller character comes first. If every character of the shorter slice matches, **the shorter slice is a prefix** and precedes the longer slice. Two empty slices are equal; an empty slice precedes any nonempty slice.
 
-**Chi phí:** tối đa `O(min(|A|,|B|))` lần so ký tự cho so từ điển; với equality cùng độ dài k, tối đa O(k). Trường hợp khác ngay ký tự đầu có thể rẻ, nhưng nếu có nhiều truy vấn trên đoạn dài giống nhau, chi phí lặp lại lớn.
+**Cost:** at most `O(min(|A|,|B|))` character comparisons for lexicographic comparison; for equality of equal length k, at most O(k). Mismatching early at the first character is cheap, yet many queries across long matching slices incur heavy repeated work.
 
-### Khi nào direct là lựa chọn tốt?
+### When Is Direct Comparison a Good Choice?
 
-- Chỉ vài truy vấn, hoặc các đoạn cực ngắn.
-- Muốn kết quả **chính xác tuyệt đối**, không cần cấu trúc chỉ mục.
-- Chuỗi thay đổi sau mỗi truy vấn, không đáng tiền xử lý.
-- Dùng làm **oracle** độc lập để kiểm chứng thuật toán tối ưu.
+- Only a few queries, or very short slices.
+- Requiring **absolute exactness** without an index structure.
+- String mutates between queries, making preprocessing unworthwhile.
+- Serving as an independent **oracle** to verify optimized algorithms.
 
-Không phải mọi bài toán chuỗi đều cần rolling hash hoặc suffix array. Chỉ mục có chi phí tạo và bộ nhớ cần cân nhắc.
+Not every string task warrants rolling hashes or suffix arrays. An index introduces build cost and memory overhead to weigh carefully.
 
-## 3. Chỉ số đoạn [l,r) chính là “index” đơn giản nhất
+## 3. Slice Indices [l,r) Are the Simplest “Index”
 
-Để biểu diễn một chuỗi con, thường **không cần tạo String mới**. Thay vào đó, lưu bộ ba:
+To represent a substring, you usually **do not need to allocate a new `String`**. Instead, store a triple:
 
 `(S, l, r)`.
 
-Nhiều truy vấn có thể dùng cùng một chuỗi gốc và chỉ thay cặp chỉ số. Ưu điểm:
+Many queries can reference the same underlying string while changing only the index pair. Benefits:
 
-- Lấy độ dài trong O(1): `r-l`.
-- Không phải cấp phát hoặc sao chép nội dung cho mỗi truy vấn.
-- Không bị nhầm đoạn kết thúc bao gồm r hay không.
-- Dễ dùng cho hash tiền tố, suffix-index và kiểm tra các đoạn chồng lấn.
+- Obtain length in O(1): `r-l`.
+- Avoid allocating or copying slice contents per query.
+- Eliminate confusion over whether right endpoint r is inclusive.
+- Works seamlessly with prefix hashes, suffix indices, and overlapping slices.
 
-**Ví dụ:** `S="aaaaa"`, `S[0,3)="aaa"`, `S[1,4)="aaa"` và `S[2,5)="aaa"` bằng nhau dù **chồng lấn**. Không được loại trừ so sánh chỉ vì hai khoảng có chung một phần ký tự; chúng được phép nằm trong cùng nguồn dữ liệu.
+**Example:** `S="aaaaa"`, `S[0,3)="aaa"`, `S[1,4)="aaa"`, and `S[2,5)="aaa"` are equal even though they **overlap**. Never forbid comparisons merely because intervals share characters; overlapping slices within the same source are completely valid.
 
-**Lưu ý về “index”:** trong thuật toán chuỗi, từ *index* còn chỉ một **cấu trúc tra cứu** như suffix array, suffix tree hay suffix automaton. Phần sau xây suffix array để trả lời LCE nhanh; nó khác với việc chỉ lưu hai vị trí [l,r).
+**Note on the term “index”:** in string algorithms, *index* also refers to a **lookup structure** such as a suffix array, suffix tree, or suffix automaton. Later sections build a suffix array for fast LCE; that differs from merely storing two positions `[l,r)`.
 
-## 4. Dấu vân tay đa thức (polynomial rolling hash)
+## 4. Polynomial Rolling Hash
 
-Muốn so sánh nhiều đoạn nhanh, ta có thể mã hóa một chuỗi con thành một **giá trị hash**.
+To compare many slices rapidly, encode a substring into a **hash value**.
 
-Cho cơ số `B` và mô-đun nguyên tố `M`. Mỗi đơn vị mã `x_i` được chuyển thành một số `v_i`, ở đây:
+Pick a base `B` and prime modulus `M`. Map each code unit `x_i` to a number `v_i`, here:
 
 `v_i = (int)S.charAt(i) + 1`.
 
-Cộng 1 giúp đơn vị mã 0 không trở thành hệ số 0; đây là quy ước mã hóa, không phải Unicode normalization.
+Adding 1 prevents code unit 0 from acting as a zero coefficient; this is an encoding convention, not Unicode normalization.
 
-Hash của đoạn `S[l,r)` dài k:
+The hash of slice `S[l,r)` of length k is:
 
 `H(l,r) = (v_l·B^(k−1) + v_(l+1)·B^(k−2) + ... + v_(r−1)) mod M`.
 
-Với đoạn rỗng k=0, hash là 0. Ta tiền xử lý hai mảng:
+For an empty slice `k=0`, the hash is 0. Precompute two arrays:
 
 - `pow[t]=B^t mod M`.
-- `prefix[i]` là hash của `S[0,i)`.
+- `prefix[i]` is the hash of `S[0,i)`.
 
-Khởi tạo:
+Initialize:
 
-`pow[0]=1` và `prefix[0]=0`.
+`pow[0]=1` and `prefix[0]=0`.
 
-Cập nhật từ trái sang phải:
+Update left to right:
 
 `pow[i+1] = pow[i]·B mod M`.
 
 `prefix[i+1] = (prefix[i]·B + v_i) mod M`.
 
-### Công thức tách một đoạn trong O(1)
+### Formula to Extract Any Slice in O(1)
 
-Từ tính chất hash đa thức:
+From polynomial hash properties:
 
 `prefix[r] = prefix[l]·B^(r−l) + H(l,r) (mod M)`.
 
-Suy ra:
+Therefore:
 
 `H(l,r) = (prefix[r] − prefix[l]·pow[r−l]) mod M`.
 
-Trong Java, phép trừ có thể cho số âm. Vì cả hai số hạng sau khi modulo thuộc `[0,M−1]`, tính an toàn theo dạng:
+In Java, subtraction can yield a negative number. Because both terms after modulo lie in `[0,M−1]`, compute safely as:
 
 ~~~java
 long product = prefix[l] * power[r - l] % MOD;
 long sliceHash = (prefix[r] - product + MOD) % MOD;
 ~~~
 
-Đây là **mảnh mã**, các biến `prefix, power, MOD, l, r` phải được khởi tạo. Chương trình đầy đủ ở mục 13 triển khai riêng cho hai mô-đun.
+This is a **code snippet**; variables `prefix`, `power`, `MOD`, `l`, and `r` must be initialized. The complete program in Section 13 runs this separately for two moduli.
 
-**Lỗi hay gặp:** dùng `prefix[r]−prefix[l]` mà không nhân `B^(r−l)`. Cách đó không loại bỏ đúng đóng góp của tiền tố khi hash phụ thuộc vị trí các ký tự.
+**Common error:** writing `prefix[r]−prefix[l]` without multiplying by `B^(r−l)`. That fails to cancel the prefix's positional contribution properly.
 
-### Ví dụ tính bằng số nhỏ
+### Small Numerical Example
 
-Giả sử chỉ minh họa với `B=3`, `M=101`, chuỗi hai chữ "ab", với `v('a')=98`, `v('b')=99`:
+For illustration only, take `B=3`, `M=101`, string `"ab"` with `v('a')=98`, `v('b')=99`:
 
 `H("ab")=(98·3+99) mod 101=393 mod 101=90`.
 
-Hash của `"b"` là `99 mod 101=99`. Nếu đã biết prefix[2] và prefix[1], lấy đoạn [1,2) bằng:
+The hash of `"b"` is `99 mod 101=99`. Knowing `prefix[2]` and `prefix[1]`, slice `[1,2)` evaluates to:
 
 `(prefix[2]−prefix[1]·pow[1]) mod 101`
 
-và nhận đúng 99 sau chuẩn hóa modulo. Đây là minh họa cho đại số loại tiền tố; **không dùng M=101 làm hash production** vì va chạm rất dễ.
+giving 99 after modular normalization. This illustrates prefix-removal algebra; **never use `M=101` in production** since collisions occur effortlessly.
 
-## 5. Vì sao cần double hash?
+## 5. Why Do We Need Double Hashing?
 
-Hash biến một tập rất lớn các chuỗi khả dĩ vào tập giá trị có kích thước M. Theo **nguyên lý chuồng bồ câu**, nếu số chuỗi khả dĩ nhiều hơn số hash thì chắc chắn có những chuỗi khác nhau nhận cùng giá trị: **collision**.
+A hash maps a huge set of possible strings into M values. By the **pigeonhole principle**, when possible strings outnumber hash values, distinct strings must collide on the same hash: a **collision**.
 
-- Nếu hai chuỗi thực sự bằng nhau và dùng cùng quy ước B,M, hash **chắc chắn bằng nhau**.
-- Nếu hai chuỗi khác nhau nhưng hash bằng nhau, đó là **va chạm**.
-- Vì vậy hash bằng nhau **không phải chứng minh toán học** rằng hai chuỗi bằng nhau.
+- If two strings are truly identical under the same B and M, their hashes **must match**.
+- If two distinct strings produce equal hashes, that is a **collision**.
+- Thus matching hashes are **not mathematical proof** that two strings are equal.
 
-### Double hash
+### Double Hash
 
-Tính hai fingerprint độc lập về mô-đun:
+Compute two fingerprints under independent moduli:
 
 `F(l,r)=(H_1(l,r),H_2(l,r),r−l)`,
 
-ví dụ:
+for example:
 
 - `M1=1 000 000 007`.
 - `M2=1 000 000 009`.
-- `B=911 382 323` (nhỏ hơn cả hai mô-đun).
+- `B=911 382 323` (smaller than both moduli).
 
-So hai fingerprint đòi **cả hai hash và độ dài bằng nhau**. Việc dùng hai mô-đun khác nhau giảm nguy cơ va chạm ngẫu nhiên trong nhiều bối cảnh, nhưng **không loại bỏ hoàn toàn khả năng va chạm**; xác suất còn phụ thuộc mô hình chọn dữ liệu/cơ số và kẻ tấn công có thể cố ý tạo collision.
+Comparing two fingerprints requires **both hashes and the length to match**. Using two distinct moduli reduces accidental collision risk in many settings, yet **never completely eliminates collisions**; probability depends on the data/base model, and an adversary can deliberately craft collisions.
 
-Cơ số được cố định trong demo để đầu ra và test tái lập. Trong môi trường đối kháng, cần xem xét **randomized base/seed phù hợp** (cùng thống nhất giữa các đối tượng được so) hoặc dùng chỉ mục/so sánh **chính xác tuyệt đối**, không hứa hẹn double hash sẽ chống mọi tấn công.
+The base is fixed in the demo for reproducible outputs and tests. In adversarial settings, consider an appropriate **randomized base/seed** (shared across compared entities) or an **exact** index/comparison; never promise double hashing resists all attacks.
 
-### Ví dụ collision cực nhỏ
+### Tiny Collision Example
 
-Với hash một ký tự `v=(char+1) mod 5`:
+With single-character hash `v=(char+1) mod 5`:
 
 - `hash("a")=98 mod 5=3`.
 - `hash("f")=103 mod 5=3`.
 
-Hai chuỗi **khác nhau** có cùng hash! Chương trình in `toyCollision=true exactEqual=false`. Đây là hash toy có mô-đun 5 để nhìn thấy va chạm, **không phải collision được chứng minh cho double hash production**.
+Two **distinct** strings share the same hash! The program prints `toyCollision=true exactEqual=false`. This is a toy mod-5 hash to demonstrate collisions visibly, **not a collision demonstrated against production double hashing**.
 
-### Kết quả cần chính xác tuyệt đối thì làm sao?
+### What If Absolute Exactness Is Required?
 
-Có ba chiến lược:
+Three strategies exist:
 
-1. **Hash làm bộ lọc:** nếu fingerprint khác nhau thì chắc chắn không bằng; nếu giống nhau, gọi `regionMatches`/so trực tiếp để **xác minh**. Phép xác minh có thể tốn O(k) trong các truy vấn cần thiết, nhưng cho đáp án đúng tuyệt đối.
-2. **Suffix array + LCP + RMQ:** tiền xử lý sâu hơn để trả lời LCE và equality **không có rủi ro hash**.
-3. **Dùng cấu trúc exact khác** tùy yêu cầu: suffix tree, deterministic LCE index, hoặc lưu trực tiếp các chuỗi đã chuẩn hóa.
+1. **Hash as a filter:** differing fingerprints guarantee inequality; matching fingerprints trigger `regionMatches`/direct comparison to **verify**. Verification can cost O(k) on matching queries while guaranteeing 100% exactness.
+2. **Suffix array + LCP + RMQ:** heavier preprocessing answering LCE and equality **with zero hash risk**.
+3. **Other exact structures** per requirements: suffix tree, deterministic LCE index, or storing normalized strings directly.
 
-**Không dùng fingerprint làm khóa duy nhất cho dữ liệu an toàn/bảo mật** nếu một va chạm có thể gây hậu quả; rolling hash của thuật toán chuỗi không phải hàm băm mật mã.
+**Never use non-cryptographic fingerprints as sole keys for security/safety checks** where a collision causes harm; string rolling hashes are not cryptographic hash functions.
 
-## 6. So sánh bằng dấu vân tay: bằng nhau và thứ tự từ điển
+## 6. Comparing via Fingerprints: Equality and Lexicographic Order
 
-### 6.1. Kiểm tra equality
+### 6.1. Equality Check
 
-Với hai đoạn `A=S[a,b)` và `B=S[c,d)`:
+Given two slices `A=S[a,b)` and `B=S[c,d)`:
 
 ~~~text
 HASH_EQUAL(A, B):
@@ -211,9 +211,9 @@ HASH_EQUAL(A, B):
     return doubleHash(a,b) == doubleHash(c,d)
 ~~~
 
-Sau tiền xử lý O(n), mỗi lần lấy fingerprint O(1); một equality query có **O(1)** thời gian hash (đổi lại là **kết quả xác suất** về độ chính xác nếu tin hash mà không đối chiếu nội dung).
+After O(n) preprocessing, fingerprint retrieval takes O(1); an equality query runs in **O(1)** hashing time (in exchange for a **probabilistic** result if trusting hashes without verifying contents).
 
-Khi cần exact equality:
+For exact equality:
 
 ~~~text
 VERIFIED_EQUAL(A, B):
@@ -222,42 +222,42 @@ VERIFIED_EQUAL(A, B):
     return DIRECT_EQUAL(A, B)
 ~~~
 
-Nếu hash khác, không có trường hợp bằng nhau thật bị loại, vì hash của hai chuỗi bằng nhau bắt buộc trùng. Nếu hash giống, kiểm chứng trực tiếp loại mọi va chạm.
+Differing hashes never reject truly equal strings because equal strings always yield equal hashes. On matching hashes, direct verification eliminates all collisions.
 
-### 6.2. So sánh từ điển không thể chỉ so thứ tự hash
+### 6.2. Lexicographic Comparison Cannot Compare Hash Numbers Directly
 
-**Giá trị số hash không có quan hệ thứ tự từ điển.** Không được viết `hash(A)<hash(B) ⇒ A<B`. Hash chỉ hỗ trợ **kiểm tra bằng nhau của các tiền tố**.
+**Numeric hash values have no lexicographic ordering relationship.** Never write `hash(A)<hash(B) ⇒ A<B`. Hashes only support **prefix equality tests**.
 
-Để so thứ tự từ điển:
+To compare lexicographically:
 
-1. Đặt `limit=min(|A|,|B|)`.
-2. Tìm độ dài tiền tố chung dài nhất `k∈[0,limit]` bằng **binary search**: một tiền tố độ dài x của A và B có fingerprint bằng nhau không?
-3. Nếu `k=limit`, đoạn ngắn hơn đứng trước; nếu bằng chiều dài thì hai đoạn bằng nhau.
-4. Nếu `k<limit`, so `S[a+k]` với `S[c+k]` — **ký tự khác đầu tiên** — để quyết định thứ tự.
+1. Set `limit=min(|A|,|B|)`.
+2. Find the longest common prefix length `k∈[0,limit]` via **binary search**: do length-x prefixes of A and B have matching fingerprints?
+3. If `k=limit`, the shorter slice comes first; if lengths match, the two slices are equal.
+4. If `k<limit`, compare `S[a+k]` and `S[c+k]` — the **first differing character** — to decide order.
 
-Giả thiết “hai tiền tố có fingerprint giống nhau ⇒ giống nhau thật” là **xác suất**, do có thể xảy ra collision. Vì vậy cả giá trị LCP lẫn kết quả so từ điển của phương pháp hash này **không có bảo đảm tuyệt đối**. Nếu yêu cầu chính xác tuyệt đối, dùng suffix-index LCE hoặc direct compare để xác minh.
+The assumption “two prefixes with equal fingerprints are truly equal” is **probabilistic** due to possible collisions. Hence both the LCP length and lexicographic outcome of this hash method **lack an absolute guarantee**. If absolute exactness is required, verify using a suffix-index LCE or direct comparison.
 
-### Tại sao tìm LCP được bằng binary search?
+### Why Can Binary Search Find LCP?
 
-Mệnh đề “hai tiền tố độ dài x bằng nhau” có dạng **đúng với tất cả x≤k** và **sai với tất cả x>k**, khi phép kiểm tra equality là **chính xác**. Với hash, ta dựa vào giả định không có collision ở các tiền tố đang xét. Phương pháp binary search tìm k trong O(log limit) lượt, mỗi lượt truy vấn hash O(1).
+The predicate “prefixes of length x are equal” is **true for all `x≤k`** and **false for all `x>k`** when equality testing is **exact**. With hashing, we rely on the assumption of no collisions among the probed prefixes. Binary search finds k in `O(log limit)` probes, each checking hashes in O(1).
 
-Nếu sai khác ngay ký tự đầu, k=0; nếu đoạn ngắn là tiền tố đoạn dài, k bằng độ dài đoạn ngắn. Khi limit=0, LCP bằng 0 và so theo độ dài.
+If the first characters already differ, `k=0`; if the shorter slice is a prefix of the longer one, k equals the shorter slice's length. When `limit=0`, LCP is 0 and lengths decide order.
 
-## 7. Chỉ mục suffix array: so sánh chính xác theo hậu tố
+## 7. Suffix Array Index: Exact Comparison via Suffixes
 
-**Hậu tố (suffix)** tại vị trí i là `S[i,n)`. **Suffix array (SA)** là danh sách các vị trí bắt đầu hậu tố, được sắp theo thứ tự từ điển của các hậu tố.
+The **suffix** at position i is `S[i,n)`. The **Suffix Array (SA)** lists suffix starting positions sorted in lexicographic order of the suffixes.
 
-Với `S="banana"`:
+For `S="banana"`:
 
 ~~~text
-Suffix tại 0: banana
-Suffix tại 1: anana
-Suffix tại 2: nana
-Suffix tại 3: ana
-Suffix tại 4: na
-Suffix tại 5: a
+Suffix at 0: banana
+Suffix at 1: anana
+Suffix at 2: nana
+Suffix at 3: ana
+Suffix at 4: na
+Suffix at 5: a
 
-Sắp từ điển:
+Lexicographic sort:
 SA[0] = 5 -> a
 SA[1] = 3 -> ana
 SA[2] = 1 -> anana
@@ -268,17 +268,17 @@ SA[5] = 2 -> nana
 SA = [5, 3, 1, 0, 4, 2]
 ~~~
 
-Tạo mảng `rank[pos]` là vị trí của hậu tố bắt đầu tại `pos` trong SA. Từ đây, biết thứ tự hậu tố trong O(1). Nhưng **rank của hậu tố không đủ để trực tiếp so hai chuỗi con có độ dài giới hạn**, vì một đoạn có thể là **tiền tố** của đoạn kia dù thứ tự hậu tố kéo dài sau đoạn ấy.
+Build `rank[pos]` as the position of suffix `pos` in SA. This yields suffix ordering in O(1). However, **suffix rank alone is insufficient for comparing bounded-length substrings**, because one slice can be a **prefix** of another even though the full suffixes continue past the slices.
 
-Ví dụ `S[1,4)="ana"` và `S[3,6)="ana"` bằng nhau, mặc dù hậu tố tại 1 là "anana" và tại 3 là "ana", có rank khác nhau. Cần thêm **LCP/LCE**.
+For instance, `S[1,4)="ana"` and `S[3,6)="ana"` are equal, even though suffix 1 is `"anana"` and suffix 3 is `"ana"`, which have different ranks. We also need **LCP/LCE**.
 
-## 8. Mảng LCP kề nhau và truy vấn min (RMQ)
+## 8. Adjacent LCP Array and Range Minimum Query (RMQ)
 
-Cho SA đã sắp. Định nghĩa:
+Given sorted SA, define:
 
 `adjLCP[k] = LCP(S[SA[k],n),S[SA[k+1],n))`.
 
-Với `banana`:
+For `"banana"`:
 
 ~~~text
 SA       = [5, 3, 1, 0, 4, 2]
@@ -291,134 +291,134 @@ adjLCP   = [1, 3, 0, 0, 2]
 "na"    vs "nana"    -> 2
 ~~~
 
-**Tính chất nền tảng:** nếu hai hậu tố tại vị trí i,j có rank SA lần lượt p<q, thì:
+**Fundamental property:** if two suffixes at positions i and j have SA ranks `p<q`, then:
 
 `LCE(i,j) = min(adjLCP[p],adjLCP[p+1],...,adjLCP[q−1])`.
 
-Khi i=j, LCE là `n−i`. Nếu một hậu tố bắt đầu tại n thì nó rỗng, LCE bằng 0 trừ trường hợp hai vị trí cùng n (cũng 0).
+When `i=j`, LCE is `n−i`. If a suffix starts at n, it is empty and LCE is 0 (including when both start at n).
 
-### Vì sao min LCP giữa hai rank là đúng?
+### Why Is the Minimum LCP Between Two Ranks Exact?
 
-Các hậu tố đứng cạnh nhau trong thứ tự từ điển có tiền tố chung được ghi trong adjLCP. Nếu mọi cặp hậu tố kề nhau từ rank p tới q đều chung ít nhất k ký tự, thì **tất cả hậu tố trong khoảng** chia sẻ tiền tố k ấy, nên hai đầu cũng chia sẻ ít nhất k. Ngược lại, nếu hai hậu tố đầu-cuối chia sẻ k ký tự, mọi hậu tố nằm **giữa chúng trong thứ tự từ điển** cũng phải bắt đầu bằng tiền tố k; nếu không, nó sẽ nằm ngoài khoảng từ điển. Vì vậy tiền tố chung hai đầu chính bằng **LCP kề nhau nhỏ nhất trên khoảng rank**.
+Adjacent suffixes in lexicographic order share prefixes recorded in `adjLCP`. If every adjacent pair from rank p to q shares at least k characters, then **all suffixes in the interval** share that length-k prefix, so both endpoints share at least k. Conversely, if both endpoint suffixes share k characters, every suffix lying **between them lexicographically** must also start with that length-k prefix; otherwise it would fall outside the lexicographic interval. Thus the endpoints' common prefix equals the **minimum adjacent LCP across the rank interval**.
 
-### Kasai xây adjLCP trong O(n)
+### Kasai Computes adjLCP in O(n)
 
-Sau khi có SA và rank, thuật toán **Kasai** duyệt các vị trí bắt đầu hậu tố theo thứ tự vị trí gốc:
+Once SA and rank exist, **Kasai's algorithm** scans suffix starting positions in original text order:
 
-1. Với hậu tố tại i, lấy hậu tố kế tiếp trong SA là `j=SA[rank[i]+1]`.
-2. So từ độ dài tiền tố chung hiện tại h.
-3. Ghi `adjLCP[rank[i]]=h`.
-4. Khi chuyển từ hậu tố bắt đầu tại i sang i+1, có thể bắt đầu với `max(0,h−1)` thay vì so lại từ 0, vì nếu hai hậu tố bắt đầu bằng h ký tự giống nhau thì bỏ ký tự đầu vẫn còn ít nhất h−1 ký tự giống nhau.
+1. For the suffix at i, get the next suffix in SA: `j=SA[rank[i]+1]`.
+2. Compare starting from current common prefix length h.
+3. Record `adjLCP[rank[i]]=h`.
+4. When advancing from suffix i to `i+1`, start from `max(0,h−1)` rather than 0, because if two suffixes share h leading characters, dropping their first characters leaves at least `h−1` matching characters.
 
-Do h tăng nhiều nhất n lần trong toàn lượt và giảm có kiểm soát, Kasai chạy **O(n)** thời gian và O(n) không gian sau SA.
+Since h increases at most n times across the entire pass and decreases cleanly, Kasai runs in **O(n)** time and O(n) space after SA.
 
-### Sparse table cho RMQ O(1)
+### Sparse Table for O(1) RMQ
 
-Dựng **sparse table** trên `adjLCP` để trả lời giá trị nhỏ nhất của một khoảng:
+Build a **sparse table** on `adjLCP` to answer range minimums:
 
 `min(adjLCP[L..R))`.
 
-Lưu `st[k][i]` là min trên đoạn dài `2^k` bắt đầu tại i. Công thức:
+Store `st[k][i]` as the minimum over the length-`2^k` slice starting at i. Recurrence:
 
 `st[0][i]=adjLCP[i]`.
 
 `st[k][i]=min(st[k−1][i],st[k−1][i+2^(k−1)])`.
 
-Với khoảng dài t>0, đặt `k=floor(log2(t))` và lấy min hai đoạn độ dài `2^k` từ hai đầu (có thể chồng lấn). Phép min **idempotent** nên chồng lấn không làm sai kết quả.
+For any interval of length `t>0`, set `k=floor(log2(t))` and take the minimum of two length-`2^k` blocks covering both ends (possibly overlapping). Because `min` is **idempotent**, overlapping does not affect the result.
 
-- Tiền xử lý RMQ: O(n log n) thời gian, O(n log n) bộ nhớ.
-- Mỗi LCE giữa hai hậu tố: **O(1)** qua một RMQ.
-- LCP hai chuỗi con: `min(|A|,|B|,LCE(a,c))`.
-- Equality hai chuỗi con: chiều dài bằng nhau và LCP đoạn bằng chiều dài.
-- Lex order: nếu LCP đoạn bằng độ dài đoạn ngắn, so chiều dài; nếu không, so hai code unit ở vị trí khác đầu tiên.
+- RMQ preprocessing: O(n log n) time, O(n log n) space.
+- Any LCE between two suffixes: **O(1)** via one RMQ.
+- LCP of two substrings: `min(|A|,|B|,LCE(a,c))`.
+- Equality of two substrings: equal lengths and slice LCP equals length.
+- Lexicographic order: if slice LCP equals shorter length, compare lengths; otherwise compare the two code units at the first differing position.
 
-**Kết quả exact, không có va chạm hash.**
+**Results are exact, with zero hash collisions.**
 
-## 9. Xây suffix array trong Java theo prefix doubling
+## 9. Building the Suffix Array in Java via Prefix Doubling
 
-Có nhiều thuật toán xây SA với độ phức tạp khác nhau. Để ưu tiên mã dễ hiểu, chương trình demo sử dụng **prefix doubling**:
+Several SA construction algorithms exist with varying complexities. To prioritize readable code, the demo uses **prefix doubling**:
 
-1. Khởi tạo rank của hậu tố tại i theo code unit `S[i]`.
-2. Với độ dài bước `k=1,2,4,8,...`, sắp các vị trí i theo cặp khóa:
+1. Initialize the rank of suffix i to code unit `S[i]`.
+2. For step lengths `k=1,2,4,8,...`, sort positions i by key pair:
 
    `(rank[i], rank[i+k])`
 
-   với thành phần thứ hai là `−1` nếu vượt n (sentinel nhỏ hơn mọi rank hợp lệ).
+   where the second component is `−1` if out of bounds (a sentinel smaller than every valid rank).
 
-3. Gán rank mới tăng dần cho các khóa phân biệt; nếu đã có n rank phân biệt, dừng.
-4. Sau khi chiều dài tiền tố đã đủ để phân biệt mọi hậu tố, SA chứa thứ tự chính xác.
+3. Assign ascending new ranks to distinct pairs; stop early if n distinct ranks exist.
+4. Once the considered prefix length distinguishes all suffixes, SA holds the exact order.
 
-**Vì sao phải có sentinel?** Trong so sánh hậu tố, một hậu tố kết thúc sớm hơn và là tiền tố của hậu tố khác phải đứng trước. Giá trị `−1` nhỏ hơn mọi rank hợp lệ tạo đúng thứ tự ấy.
+**Why is sentinel −1 needed?** In suffix ordering, a shorter suffix that is a prefix of a longer suffix must come first. Value `−1` being smaller than all valid ranks produces that exact order.
 
-Mã minh họa dùng `Arrays.sort(Integer[], comparator)` cho mỗi vòng doubling. Mỗi vòng sắp O(n log n), có O(log n) vòng, nên:
+The sample code uses `Arrays.sort(Integer[], comparator)` per doubling round. Each round sorts in O(n log n) across O(log n) rounds, giving:
 
-`O(n log² n)` thời gian xây SA trong mô hình so cặp rank O(1).
+`O(n log² n)` SA build time under O(1) rank-pair comparison.
 
-Kasai thêm O(n), sparse table thêm O(n log n). Tổng tiền xử lý của **demo** là **O(n log² n)**; bộ nhớ **O(n log n)** do RMQ. Có những cách xây SA hiệu quả hơn, nhưng không nên gán sai cận O(n log n) cho chính cài đặt đang dùng `Arrays.sort` ở mỗi vòng.
+Kasai adds O(n), and the sparse table adds O(n log n). Total preprocessing in **the demo** is **O(n log² n)** time and **O(n log n)** space due to RMQ. Faster SA builders exist, yet one must not misattribute O(n log n) to an implementation running `Arrays.sort` every round.
 
-## 10. So sánh ba cách một cách thực dụng
+## 10. Practical Comparison of the Three Approaches
 
-| Thuật toán | Tiền xử lý (một chuỗi dài n) | Equality hai đoạn | Lex comparison hai đoạn | Độ chính xác |
+| Method | Preprocessing (one length-n string) | Slice equality | Slice lex comparison | Accuracy |
 | --- | --- | --- | --- | --- |
-| So trực tiếp | O(1) | O(k) khi cùng độ dài k | O(min độ dài) | Tuyệt đối |
-| Double rolling hash | O(n) | O(1) theo fingerprint | O(log(min độ dài)) bằng LCP nhị phân | Xác suất, trừ khi xác minh |
-| Suffix array + Kasai + RMQ | O(n log² n) trong demo | O(1) | O(1) | Tuyệt đối |
+| Direct comparison | O(1) | O(k) for equal length k | O(min length) | Exact |
+| Double rolling hash | O(n) | O(1) by fingerprint | O(log(min length)) via binary LCP | Probabilistic unless verified |
+| Suffix array + Kasai + RMQ | O(n log² n) in demo | O(1) | O(1) | Exact |
 
-**Bộ nhớ bổ sung**: direct O(1) ngoài đầu vào/đầu ra, double hash O(n) cho tiền tố/lũy thừa, SA+LCP+sparse table O(n log n).
+**Extra memory**: direct O(1) beyond input/output, double hash O(n) for prefix/power arrays, SA+LCP+sparse table O(n log n).
 
-Khi truy vấn ít, direct thường đơn giản và rẻ. Khi nhiều truy vấn equality và đầu vào tin cậy, double hash có thể rất hiệu quả. Khi cần lượng truy vấn lớn **và đúng tuyệt đối**, suffix index có lợi, miễn chấp nhận chi phí tiền xử lý/bộ nhớ.
+When queries are few, direct comparison is simple and cheap. With many equality queries on trusted inputs, double hashing is very efficient. When massive query volume requires **absolute exactness**, suffix indexing shines provided preprocessing cost and memory fit your budget.
 
-### Tại sao fingerprint không dùng để sắp xếp trực tiếp?
+### Why Can't Fingerprints Be Used Directly to Sort?
 
-Nếu dùng giá trị hash làm khóa sắp xếp, bạn đang sắp theo số modulo, **không phải thứ tự từ điển**. Có thể dùng hash để **tìm tiền tố khác đầu tiên**, rồi so ký tự tại vị trí ấy, nhưng kể cả cách này vẫn có xác suất sai do collision. SA+LCP đưa ra thứ tự từ điển chuẩn theo code unit mà không cần hash.
+Sorting by numeric hash value sorts by modular arithmetic, **not lexicographic order**. You can use hashing to **locate the first differing prefix** and compare characters there, yet even that retains collision risk. SA+LCP yields true code-unit lexicographic order without hashing.
 
-## 11. Các trường hợp biên cần định nghĩa trước
+## 11. Edge Cases to Define Upfront
 
-### Đoạn rỗng
+### Empty Slices
 
-Nếu `a=b` và `c=d`, hai đoạn rỗng bằng nhau dù vị trí bắt đầu khác nhau. LCP hai **đoạn** bằng 0 và lex comparison bằng 0. Hash đoạn rỗng cũng phải cho giá trị thống nhất (0,0,length0).
+If `a=b` and `c=d`, two empty slices are equal regardless of starting position. Their **slice** LCP is 0 and lexicographic comparison returns 0. Empty-slice hashes must also match consistently `(0,0,length 0)`.
 
-Nếu một đoạn rỗng và đoạn kia không rỗng, equality=false; đoạn rỗng **nhỏ hơn** đoạn không rỗng.
+If one slice is empty and the other is nonempty, equality is `false` and the empty slice is **smaller** than the nonempty slice.
 
-### Đoạn chồng lấn
+### Overlapping Slices
 
-Ví dụ `S="aaaaa"`, ba đoạn [0,3), [1,4), [2,5) đều là "aaa". Tiền xử lý hash và LCP hoạt động bình thường dù các khoảng chồng lấn; không cần nhân bản dữ liệu hay tách riêng chuỗi.
+For `S="aaaaa"`, `[0,3)`, `[1,4)`, and `[2,5)` all equal `"aaa"`. Prefix hashing and LCP work normally even when intervals overlap; there is no need to clone data or isolate strings.
 
-### Đoạn tại cuối chuỗi
+### Slices at the End of the String
 
-`S[n,n)=""` là hợp lệ. SA thông thường có **n hậu tố không rỗng**, bắt đầu ở 0..n−1; khi cần LCE(i,j), có thể thêm xử lý đặc biệt cho i=n hoặc j=n. Không đọc `rank[n]`, vì chỉ có n phần tử rank hợp lệ.
+`S[n,n)=""` is valid. Standard SA holds **n nonempty suffixes** starting at `0..n−1`; when computing `LCE(i,j)`, handle `i=n` or `j=n` explicitly. Never read `rank[n]`, since `rank` has only n valid entries.
 
-### Đoạn đầy đủ
+### Full String Slice
 
-`S[0,n)` phải được trả nguyên văn; index/rolling hash cần cho phép r=n mà không đọc `S[n]`. Với n=0, mọi truy vấn hợp lệ có [0,0).
+`S[0,n)` must work cleanly; index and rolling hash must allow `r=n` without reading `S[n]`. When `n=0`, the only valid query range is `[0,0)`.
 
-### Chỉ số sai
+### Invalid Indices
 
-Các khoảng như `[−1,2)`, `[2,1)`, `[0,n+1)` là không hợp lệ. Thay vì lặng lẽ cắt biên hoặc trả false như một chuỗi bình thường, code demo **ném IllegalArgumentException** để người gọi biết dữ liệu đầu vào sai.
+Ranges like `[−1,2)`, `[2,1)`, `[0,n+1)` are invalid. Instead of silently clamping bounds or returning `false` as if normal, the demo code **throws `IllegalArgumentException`** so callers immediately see invalid inputs.
 
-### Unicode và surrogate pair
+### Unicode and Surrogate Pairs
 
-`"A🙂B🙂"` dài **6 UTF-16 code unit**; hai emoji giống nhau ở [1,3) và [4,6), so sánh chính xác bằng nhau, LCP dài 2 **theo code unit**. Hai đoạn [1,2) và [4,5) cũng bằng nhau nếu chỉ xét high-surrogate code unit — nhưng chúng **không phải hai emoji hoàn chỉnh**. Nếu API yêu cầu Unicode code point/grapheme thì phải dùng biên giới phần tử phù hợp.
+`"A🙂B🙂"` has length **6 UTF-16 code units**; the two emoji at `[1,3)` and `[4,6)` compare equal with LCP length 2 **in code units**. Slices `[1,2)` and `[4,5)` also compare equal if inspecting only high-surrogate code units—even though they are **not complete displayed emoji**. If your API requires Unicode code points or graphemes, operate on those element boundaries instead.
 
-### Chuẩn hóa làm thay đổi vị trí
+### Normalization Changes Positions
 
-`"é"` có thể biểu diễn khác `"e\u0301"` dù nhìn tương đương. Demo **không chuẩn hóa** và cố ý làm việc theo dãy code unit. Nếu muốn so tương đương Unicode, chuẩn hóa **trước khi tạo chỉ mục/hash** và ghi rõ index được đo trên **chuỗi đã chuẩn hóa**; khi cần offset gốc phải có ánh xạ gốc–đích tin cậy. Không được dùng trực tiếp offset sau NFC làm vị trí ban đầu khi chuỗi đổi chiều dài.
+`"é"` differs in code units from `"e\u0301"` despite looking equivalent. The demo **does not normalize** and deliberately operates on code-unit sequences. If Unicode equivalence is desired, normalize **before creating the index/hash** and document that indices refer to the **normalized string**; if original offsets are needed, keep a reliable source-to-target mapping. Never use post-NFC offsets directly as original offsets when string length changes.
 
-## 12. Từ mô hình đến mã: chọn API rõ ràng
+## 12. From Model to Code: Choosing Clear APIs
 
-Để kết quả dễ xác minh, chương trình Java có ba thành phần:
+To make results easy to verify, the Java program separates three components:
 
-- `RollingHash`: lưu hai mảng prefix và power cho hai mô-đun; `fingerprint(l,r)`, `same(l1,r1,l2,r2)` và `compare(l1,r1,l2,r2)`.
-- `SuffixIndex`: xây SA bằng prefix doubling, Kasai adjacent LCP, sparse RMQ; `lce(i,j)`, `lcpSlices`, `same`, `compare` chính xác.
-- `Direct`: `directSame` và `directCompare` là oracle chính xác bằng so code unit; dùng `String.substring(...).compareTo(...)` trong kiểm thử để đối chiếu.
+- `RollingHash`: stores two prefix and power arrays for two moduli; provides `fingerprint(l,r)`, `same(l1,r1,l2,l2)`, and `compare(l1,r1,l2,r2)`.
+- `SuffixIndex`: builds SA via prefix doubling, Kasai adjacent LCP, and sparse RMQ; provides exact `lce(i,j)`, `lcpSlices`, `same`, and `compare`.
+- `Direct`: `directSame` and `directCompare` act as exact code-unit oracles; tests also cross-check against `String.substring(...).compareTo(...)`.
 
-**Với double hash:** so fingerprint là thao tác nhanh; `verifiedSame` xác nhận trực tiếp khi hai fingerprint trùng. Riêng phương pháp `hash.compare` **không** tự trở thành exact vì LCP nhị phân cũng dựa trên hash. Nếu không được phép sai dù tỷ lệ collision cực nhỏ, dùng `SuffixIndex.compare` hoặc `directCompare`.
+**For double hash:** comparing fingerprints is fast; `verifiedSame` checks directly whenever fingerprints match. Note that `hash.compare` does **not** magically become exact because binary-searched LCP also relies on hashes. When even negligible collision risk is unacceptable, use `SuffixIndex.compare` or `directCompare`.
 
-**Với index:** cùng một đối tượng `SuffixIndex` chỉ so các đoạn của **một chuỗi cố định** mà nó xây chỉ mục. Nếu chuỗi thay đổi, phải xây lại; nếu muốn so chéo hai văn bản, cần mô hình chung (ví dụ ghép hai chuỗi có separator an toàn) hoặc cấu trúc/thuật toán thích hợp.
+**For the index:** one `SuffixIndex` instance compares slices of **the single fixed string** it indexed. If the string changes, rebuild; to compare across two texts, use a combined model (e.g., concatenating with a safe separator) or a suitable cross-string algorithm.
 
-## 13. Java 17+ hoàn chỉnh: fingerprint kép và suffix-index exact
+## 13. Complete Java 17+: Double Fingerprint and Exact Suffix Index
 
-Lưu tệp **`SubstringIndexFingerprintDemo.java`** bằng UTF-8:
+Save **`SubstringIndexFingerprintDemo.java`** as UTF-8:
 
 ~~~java
 import java.util.ArrayList;
@@ -857,16 +857,16 @@ public class SubstringIndexFingerprintDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
-Yêu cầu **JDK 17 trở lên**:
+Requires **JDK 17 or newer**:
 
 ~~~bash
 javac -encoding UTF-8 SubstringIndexFingerprintDemo.java
 java SubstringIndexFingerprintDemo
 ~~~
 
-**Đầu ra kỳ vọng** với thứ tự duyệt và bộ dữ liệu được định nghĩa trong `main`:
+**Expected output** for the traversal order and dataset defined in `main`:
 
 ~~~text
 banana sa=[5, 3, 1, 0, 4, 2] lcp=[1, 3, 0, 0, 2]
@@ -886,228 +886,228 @@ emptyText exact=true hash=true verified=true index=true lcp=0 directCmp=0 hashCm
 randomCheck=PASS (300 strings, 18000 queries)
 ~~~
 
-### Diễn giải test
+### Interpreting the Test Output
 
-- **bananaSame:** cả hai đoạn là "ana", cùng chiều dài và LCP bằng 3; direct, double hash và suffix-index cho equality true và comparison 0.
-- **bananaLess:** "ban" đứng trước "nan" theo code unit; khác ở ký tự đầu nên LCP=0 và kết quả so từ điển là −1.
-- **bananaPrefix:** "ana" là tiền tố của "anana"; LCP=3, đoạn dài hơn đứng sau, nên so "anana" với "ana" trả +1.
-- **bananaEmpty / bananaEmptySame:** hai đoạn rỗng luôn bằng nhau, kể cả ở hai vị trí khác nhau hoặc cùng một vị trí.
-- **bananaEmptyLess:** đoạn rỗng đứng trước "a"; không đọc ký tự tại vị trí kết thúc n.
-- **repeat:** nhiều hậu tố của "aaaaa" chia sẻ các tiền tố rất dài; SA và adjacent LCP phát triển có quy luật. Hai đoạn "aaa" chồng lấn vẫn bằng nhau.
-- **unicodeEmoji:** emoji chiếm 2 đơn vị mã UTF-16; so hai đoạn [1,3) và [4,6) bằng nhau, LCP=2.
-- **unicodeHighUnit:** so hai high-surrogate code unit riêng lẻ vẫn bằng nhau **theo UTF-16**, nhưng không có nghĩa đó là hai ký tự hiển thị hoàn chỉnh.
-- **toyCollision:** có collision thật với mô-đun cực nhỏ 5; minh họa lý do không dùng hash bằng nhau như một chứng minh tuyệt đối.
-- **invalidRange:** chỉ số ngoài chuỗi bị từ chối bằng ngoại lệ thay vì âm thầm cắt biên.
-- **emptyText:** code xử lý n=0 mà không truy cập `sa[0]` hoặc RMQ rỗng.
-- **randomCheck:** tạo 300 chuỗi ngẫu nhiên có thể chứa ASCII, dấu dựng sẵn, dấu kết hợp và emoji. Mỗi chuỗi có 60 truy vấn khoảng nửa mở, tổng **18.000 truy vấn**, đối chiếu từng equality/lexicographic comparison với `String.substring(...).equals/compareTo`, đối chiếu SA với cách sắp hậu tố trực tiếp, LCP kề và LCP đoạn với phép đếm ký tự trực tiếp. Vì test có thể chọn các chỉ số nằm giữa surrogate pair, nó cố ý kiểm tra **đúng ngữ nghĩa code unit** của bản demo.
+- **bananaSame:** both slices are `"ana"`, equal length and LCP 3; direct, double hash, and suffix-index give equality `true` and comparison 0.
+- **bananaLess:** `"ban"` precedes `"nan"` by code unit; differs at the first character so `LCP=0` and lexicographic comparison is `−1`.
+- **bananaPrefix:** `"ana"` is a prefix of `"anana"`; `LCP=3`, the longer slice comes after, so comparing `"anana"` against `"ana"` returns `+1`.
+- **bananaEmpty / bananaEmptySame:** two empty slices are always equal, whether at different positions or the same position.
+- **bananaEmptyLess:** empty slice precedes `"a"`; never reads out-of-bounds at end position n.
+- **repeat:** many suffixes of `"aaaaa"` share long prefixes; SA and adjacent LCP grow regularly. Overlapping `"aaa"` slices compare equal.
+- **unicodeEmoji:** emoji takes 2 UTF-16 code units; `[1,3)` and `[4,6)` match with `LCP=2`.
+- **unicodeHighUnit:** two isolated high-surrogate code units still match **under UTF-16**, even though they are not complete visual characters.
+- **toyCollision:** a real collision under tiny modulus 5, demonstrating why hash equality is not absolute proof.
+- **invalidRange:** out-of-bounds indices are rejected with an exception rather than silently clamped.
+- **emptyText:** handles `n=0` without indexing `sa[0]` or an empty RMQ.
+- **randomCheck:** generates 300 random strings potentially containing ASCII, precomposed accents, combining marks, and emoji. Each string runs 60 half-open queries, totaling **18,000 queries**, comparing every equality/lexicographic check against `String.substring(...).equals/compareTo`, comparing SA against direct suffix sorting, and comparing adjacent LCP and slice LCP against direct character counting. Because tests may pick indices inside surrogate pairs, it deliberately validates the demo's **exact code-unit semantics**.
 
-### Vì sao kiểm thử đủ độc lập để phát hiện lỗi điển hình?
+### Why Are These Tests Independent Enough to Catch Typical Bugs?
 
-**Oracle thứ nhất:** `substring` tạo đoạn thật và `String.equals/compareTo` so theo quy tắc Java; các hàm tối ưu không được xem giá trị oracle trước khi tính kết quả.
+**First oracle:** `substring` allocates actual slices and `String.equals/compareTo` compares under Java rules; optimized methods never see oracle outputs before computing.
 
-**Oracle thứ hai:** sắp các hậu tố bằng `s.substring(i).compareTo(s.substring(j))` rồi so với suffix array xây theo prefix doubling. Kiểm tra thêm từng adjacent LCP bằng cách duyệt ký tự trực tiếp.
+**Second oracle:** sorts suffixes via `s.substring(i).compareTo(s.substring(j))` and compares against prefix-doubling SA. Also verifies every adjacent LCP by direct character scanning.
 
-**Oracle thứ ba:** đếm tiền tố chung của từng cặp đoạn bằng vòng so `charAt`, rồi đối chiếu với LCE từ RMQ và kết quả LCP nhị phân từ hash.
+**Third oracle:** counts common prefixes of each slice pair via `charAt` loops, comparing against RMQ-based LCE and binary-search hash LCP.
 
-**Phạm vi:** bộ test chứng minh tính nhất quán trên các dữ liệu đã thử, không thể biến rolling hash thành thuật toán exact trong mọi trường hợp. Với chuỗi dài hoặc đầu vào đối kháng, va chạm vẫn có thể tồn tại. Nếu exact correctness là yêu cầu bắt buộc, dùng suffix-index hoặc verified equality.
+**Scope:** tests prove consistency on the tested inputs; they cannot turn rolling hash into an exact algorithm for all inputs. For long strings or adversarial inputs, collisions can still occur. When exact correctness is mandatory, use suffix-index or verified equality.
 
-## 14. Tính đúng của các cấu trúc
+## 14. Correctness of the Structures
 
-### 14.1. Rolling hash đoạn
+### 14.1. Slice Rolling Hash
 
-Bất biến sau khi xử lý i đơn vị đầu:
+Invariant after processing the first i units:
 
-`prefix[i] = H(S[0,i))` và `pow[i]=B^i mod M`.
+`prefix[i] = H(S[0,i))` and `pow[i]=B^i mod M`.
 
-Công thức cập nhật nối v_i vào cuối nên giữ đúng định nghĩa đa thức. Khi loại phần đầu dài l, `prefix[l]·B^(r−l)` chính là đóng góp của các ký tự trước l trong hash tiền tố r; trừ nó theo modulo lấy đúng hash đoạn [l,r). Do vậy mỗi fingerprint **được tính đúng theo hàm hash đã định nghĩa**. Chứng minh này **không** suy ra “fingerprint bằng nhau ⇒ chuỗi bằng nhau”, vì hàm hash hữu hạn có collision.
+The recurrence appends `v_i` at the end, preserving the polynomial definition. When removing a prefix of length l, `prefix[l]·B^(r−l)` equals the contribution of characters before l inside `prefix[r]`; subtracting it modulo M recovers `H(l,r)` for `[l,r)`. Hence each fingerprint **is computed accurately per the hash definition**. This does **not** imply “equal fingerprints ⇒ equal strings”, because any finite hash admits collisions.
 
-### 14.2. Suffix array prefix doubling
+### 14.2. Prefix-Doubling Suffix Array
 
-Sau vòng có bước k, mỗi hậu tố được xếp theo **hai đoạn rank dài k**, tức tiền tố dài tới 2k. Thành phần rank ngoài biên được coi là −1 để hậu tố kết thúc sớm đứng trước. Khi không còn rank trùng hoặc độ dài xét đã bao trùm mọi hậu tố, các thứ tự rank chính là thứ tự từ điển toàn bộ hậu tố. Suy ra SA chính xác theo ký tự UTF-16.
+After step k, suffixes are ordered by **two rank segments of length k**, covering prefixes up to length 2k. Out-of-bounds ranks are treated as `−1` so suffixes ending earlier precede longer ones. Once no duplicate ranks remain or the covered length spans all suffixes, the rank order equals the full suffix order. Hence SA is exact in UTF-16 units.
 
-### 14.3. Kasai và RMQ
+### 14.3. Kasai and RMQ
 
-Kasai duy trì độ dài tiền tố chung đã biết, giảm tối đa một đơn vị khi dịch vị trí hậu tố, chỉ tăng khi cần; nó tính đúng LCP của từng cặp hậu tố liền kề trong SA. Tính chất min trên khoảng rank chứng minh LCE của hai hậu tố bằng RMQ trên adjacentLCP. Sparse table tính min qua hai đoạn phủ hết khoảng yêu cầu, nên kết quả LCE chính xác.
+Kasai maintains the known common prefix length, decreases it by at most one when advancing suffix start position, and extends only as needed; it accurately computes LCP for every adjacent pair in SA. The rank-interval minimum property proves LCE of any two suffixes equals RMQ on `adjacentLCP`. The sparse table takes the minimum of two blocks covering the interval, so LCE is exact.
 
-### 14.4. Equality và lex comparison của hai chuỗi con
+### 14.4. Equality and Lexicographic Comparison of Two Substrings
 
-Nếu `k=min(|A|,|B|,LCE(a,c))`:
+With `k=min(|A|,|B|,LCE(a,c))`:
 
-- Với độ dài bằng nhau k=|A|, tất cả ký tự của cả hai đoạn bằng nhau, vậy equality=true.
-- Nếu k nhỏ hơn chiều dài đoạn ngắn, tại vị trí k hai đoạn khác nhau; so hai ký tự ấy cho thứ tự từ điển.
-- Nếu k bằng chiều dài đoạn ngắn, đoạn ngắn là tiền tố của đoạn dài; thứ tự từ điển do độ dài quyết định.
+- If lengths match and `k=|A|`, every character of both slices matches, so `equality=true`.
+- If k is less than the shorter slice's length, at position k the two slices differ; comparing those two characters decides lexicographic order.
+- If k equals the shorter slice's length, the shorter slice is a prefix of the longer one; lengths decide lexicographic order.
 
-Như vậy phương pháp suffix-index đưa ra equality, LCP và lex order **đúng tuyệt đối**, miễn chuỗi gốc và chỉ mục không bị thay đổi sau tiền xử lý.
+Thus suffix-index yields **exact** equality, LCP, and lexicographic order, provided the source string and index remain unchanged after preprocessing.
 
-## 15. Mở rộng và các lựa chọn khác
+## 15. Extensions and Alternatives
 
-### 15.1. Nhiều chuỗi và so chéo
+### 15.1. Multiple Strings and Cross-Comparison
 
-Rolling hash có thể áp dụng cho nhiều chuỗi khác nhau nếu chúng dùng **cùng cơ số, mô-đun và quy ước mã hóa**. Nếu muốn dùng suffix-array/LCE để so chéo hai văn bản, có thể xây **generalized suffix array** hoặc ghép văn bản với các ký hiệu phân cách mà không xuất hiện trong dữ liệu; cần bảo đảm ranh giới không cho LCE đi xuyên qua hai nguồn không mong muốn.
+Rolling hashes work across multiple strings provided they use **the same base, moduli, and character encoding**. To compare across two texts using suffix-array/LCE, build a **generalized suffix array** or concatenate texts with separator symbols absent from the data, ensuring boundaries prevent LCE from crossing between separate sources unintentionally.
 
-Không được gọi một `SuffixIndex` xây từ chuỗi A để so các offset trên chuỗi B; đó là hai không gian chỉ số khác nhau.
+Never pass offsets from string B into a `SuffixIndex` built on string A; those are two separate index spaces.
 
-### 15.2. Cập nhật ký tự trong chuỗi
+### 15.2. Character Updates in the String
 
-Prefix-hash và suffix array tĩnh được tính từ dữ liệu ban đầu. **Sửa một ký tự** có thể ảnh hưởng nhiều prefix hash, suffix order và adjacent LCP; không thể chỉ đổi `s` trong một đối tượng bất biến rồi tiếp tục trả lời như cũ.
+Static prefix hashes and suffix arrays are computed from initial data. **Editing a single character** can alter many prefix hashes, suffix orders, and adjacent LCPs; you cannot mutate `s` in an immutable index object and continue querying as before.
 
-Nếu có cập nhật động và truy vấn hash đoạn, có thể cân nhắc **segment tree** với phép ghép hash; chi phí mỗi update/query thường O(log n), tùy cách biểu diễn. Nhưng exact lex comparison động khó hơn nhiều, cần thiết kế riêng.
+If dynamic updates and slice hash queries are needed, consider a **segment tree** combining hashes; each update/query typically takes O(log n) depending on representation. Dynamic exact lexicographic comparison is considerably harder and requires specialized design.
 
-### 15.3. Tìm đoạn chung dài nhất / LCE
+### 15.3. Longest Common Extension / LCE Queries
 
-Sau khi có suffix-index, truy vấn `LCE(i,j)` giữa hai hậu tố bất kỳ mất O(1), qua rank+RMQ. Từ đó:
+Once `SuffixIndex` is built, `LCE(i,j)` between any two suffixes takes O(1) via `rank+RMQ`. From there:
 
-- Kiểm tra hai substring dài k bằng nhau trong O(1).
-- So từ điển hai substring tùy độ dài trong O(1).
-- Tính số ký tự trùng đầu của hai đoạn trong O(1).
-- Hỗ trợ các thuật toán truy vấn lặp, tìm chuỗi con lặp và xử lý khoảng.
+- Test equality of two length-k substrings in O(1).
+- Lexicographically compare two substrings of arbitrary lengths in O(1).
+- Compute the common prefix length of two slices in O(1).
+- Support repetition queries, finding repeated substrings, and interval algorithms.
 
-**Cẩn thận:** truy vấn *longest common substring giữa hai văn bản khác nhau* là bài toán lớn hơn, không chỉ gọi LCE của một chỉ mục từ một chuỗi.
+**Caution:** *longest common substring between two different texts* is a larger problem, not merely calling LCE on a single-text index.
 
-### 15.4. Khi cần an toàn tuyệt đối
+### 15.4. When Absolute Safety Is Required
 
-Dùng **direct/verified equality** hoặc một chỉ mục deterministic. Double polynomial hash là công cụ tối ưu thuật toán dựa trên xác suất va chạm thấp trong các giả thiết phù hợp, không phải bằng chứng ngữ nghĩa và không phải kiểm tra toàn vẹn mật mã. Nếu dữ liệu do đối phương kiểm soát, có thể cần thuật toán exact hoặc hashing với tính chất bảo mật cụ thể bên ngoài phạm vi rolling hash.
+Use **direct/verified equality** or a deterministic index. Double polynomial hashing is an algorithmic optimization relying on low collision probability under suitable assumptions—not semantic proof and not cryptographic integrity verification. If inputs are adversary-controlled, use exact algorithms or cryptographic hashing beyond rolling hash's scope.
 
-## 16. Sai lầm phổ biến
+## 16. Common Mistakes
 
-1. Nhầm `[l,r)` với `[l,r]`, tạo lỗi lệch một ký tự.
-2. Cho phép `r>n` hoặc `l>r` mà không báo dữ liệu sai.
-3. Lấy độ dài `r-l+1` cho đoạn nửa mở.
-4. Dùng `substring` tạo bản sao ở mọi truy vấn lớn và bỏ qua chi phí.
-5. So hai hash mà không so độ dài.
-6. Tin rằng hai hash bằng nhau là hai chuỗi chắc chắn bằng nhau.
-7. Dùng một mô-đun quá nhỏ rồi bỏ qua va chạm.
-8. Tuyên bố double hash loại bỏ mọi collision.
-9. So số hash để suy ra thứ tự từ điển.
-10. Quên `pow[r-l]` trong công thức tách hash.
-11. Quên chuẩn hóa giá trị âm sau phép trừ modulo.
-12. Dùng `int` cho phép nhân hash với mô-đun khoảng 10^9, gây tràn số.
-13. Chọn `long` nhưng không kiểm tra tích `BASE×MOD` có vượt giới hạn 64 bit hay không.
-14. Trộn hai cơ số hoặc quy ước mã hóa khác nhau rồi so fingerprint như cùng hệ.
-15. Dùng binary search LCP với hash mà không nhắc tới rủi ro collision.
-16. Tính LCP hai đoạn nhưng quên chặn theo độ dài đoạn ngắn.
-17. Khi một đoạn là tiền tố của đoạn kia, đọc ký tự ở ngoài đoạn để phân định thứ tự.
-18. Dùng rank hậu tố để kết luận hai substring bằng nhau dù chiều dài bị giới hạn.
-19. Nhầm adjacent LCP với LCP của mọi cặp hậu tố tùy ý.
-20. Lấy `max` thay `min` trên khoảng rank khi tính LCE.
-21. Sai khoảng RMQ: cần kề từ rank nhỏ tới trước rank lớn.
-22. Không có xử lý `i=j` trong LCE, khiến query khoảng RMQ rỗng.
-23. Truy cập `rank[n]` khi so đoạn bắt đầu ở cuối chuỗi.
-24. Không xử lý n=0 hoặc n=1 khi dựng SA/Kasai/sparse table.
-25. Bỏ sentinel −1 trong prefix doubling, khiến thứ tự hậu tố ngắn sai.
-26. Gán rank mới dựa vào vị trí ban đầu thay vì thứ tự đã sort.
-27. Giả định sorting comparator trên toàn substring ở mọi vòng có O(1).
-28. Tuyên bố code prefix doubling `Arrays.sort` là O(n log n) tổng quát, trong khi demo O(n log² n).
-29. Tuyên bố sparse table RMQ dùng O(n) bộ nhớ, bỏ qua O(n log n).
-30. Không kiểm tra những đoạn bằng nhau nhưng chồng lấn.
-31. Đánh đồng UTF-16 code unit với Unicode grapheme.
-32. So emoji theo nửa surrogate nhưng lại gắn nhãn “so ký tự hiển thị”.
-33. Chuẩn hóa Unicode sau khi dựng chỉ mục nhưng vẫn dùng hash/SA cũ.
-34. Trả offset bản chuẩn hóa như offset gốc mà không có mapping.
-35. Dùng thư viện hash mật mã một cách mù quáng mà không xét chi phí/truy vấn, hoặc ngược lại dùng rolling hash cho xác thực.
-36. Tái sử dụng chỉ mục cũ sau khi sửa chuỗi.
-37. Cho rằng suffix array xây một văn bản tự động tra cứu substring của văn bản khác.
-38. Chỉ test những chuỗi khác ngay ký tự đầu, bỏ qua tiền tố dài và periodic strings.
-39. Chỉ kiểm thử equality mà không kiểm thử lex order và LCP.
-40. Coi bộ test ngẫu nhiên là bằng chứng rolling hash không bao giờ xảy ra collision.
+1. Confusing `[l,r)` with `[l,r]`, causing off-by-one errors.
+2. Allowing `r>n` or `l>r` without rejecting invalid inputs.
+3. Computing length `r-l+1` for half-open slices.
+4. Calling `substring` to copy strings on every large query while ignoring copy cost.
+5. Comparing two hashes without comparing lengths.
+6. Believing equal hashes guarantee equal strings.
+7. Picking a tiny modulus and ignoring collisions.
+8. Claiming double hashing eliminates all collisions.
+9. Comparing hash numbers directly to infer lexicographic order.
+10. Forgetting `pow[r-l]` in the slice-hash subtraction formula.
+11. Forgetting to normalize negative remainders after modular subtraction.
+12. Using `int` for hash multiplication with moduli around `10^9`, causing overflow.
+13. Choosing `long` without checking whether `BASE×MOD` fits in 64 bits.
+14. Mixing two bases or encodings and comparing fingerprints as compatible.
+15. Using binary-search LCP with hashing without noting collision risk.
+16. Computing slice LCP without capping by the shorter slice's length.
+17. When one slice is a prefix of the other, reading characters past the slice end to break ties.
+18. Using suffix ranks to conclude two bounded-length substrings are equal.
+19. Confusing adjacent LCP with LCP of arbitrary suffix pairs.
+20. Taking `max` instead of `min` over the rank interval when computing LCE.
+21. Wrong RMQ interval: must span adjacent entries from the smaller rank to just before the larger rank.
+22. Not handling `i=j` in LCE, querying RMQ over an empty range.
+23. Indexing `rank[n]` when comparing slices starting at the end of the string.
+24. Failing to handle `n=0` or `n=1` when building SA/Kasai/sparse table.
+25. Omitting sentinel `−1` in prefix doubling, misordering short suffixes.
+26. Assigning new ranks by original position rather than sorted order.
+27. Assuming a comparator comparing full substrings each doubling round runs in O(1).
+28. Claiming `Arrays.sort` prefix doubling is O(n log n) overall, whereas the demo is O(n log² n).
+29. Claiming sparse table RMQ uses O(n) space, overlooking O(n log n).
+30. Failing to test equal slices that overlap.
+31. Equating UTF-16 code units with Unicode graphemes.
+32. Comparing half-surrogates of emoji while labeling it “visual character comparison”.
+33. Normalizing Unicode after building an index yet keeping old hashes/SA.
+34. Returning normalized offsets as original offsets without mapping.
+35. Blindly using cryptographic hashes without checking per-query cost, or conversely using rolling hashes for security.
+36. Reusing an old index after editing the string.
+37. Assuming a suffix array built on one text automatically queries substrings of another text.
+38. Testing only strings that differ at the first character, skipping long shared prefixes and periodic strings.
+39. Testing only equality without testing lexicographic order and LCP.
+40. Treating passing random tests as proof that rolling hash can never collide.
 
-## 17. Bài tập có lời giải
+## 17. Exercises with Solutions
 
-**Bài 1.** Với S="banana", đoạn `[1,4)` là gì? **Đáp án:** "ana", dài 3.
+**Exercise 1.** For `S="banana"`, what is slice `[1,4)`? **Answer:** `"ana"`, length 3.
 
-**Bài 2.** Đoạn `[3,6)` có bằng `[1,4)` không? **Đáp án:** có, cả hai là "ana".
+**Exercise 2.** Is `[3,6)` equal to `[1,4)`? **Answer:** yes, both are `"ana"`.
 
-**Bài 3.** Với n=6, đoạn `[6,6)` có hợp lệ không? **Đáp án:** có, là chuỗi rỗng.
+**Exercise 3.** For `n=6`, is `[6,6)` valid? **Answer:** yes, it is the empty string.
 
-**Bài 4.** Hai đoạn rỗng ở vị trí khác nhau có bằng nhau không? **Đáp án:** có, đều dài 0 và chứa cùng dãy ký tự rỗng.
+**Exercise 4.** Are two empty slices at different positions equal? **Answer:** yes, both have length 0 and contain the same empty character sequence.
 
-**Bài 5.** "ana" và "anana" đoạn nào nhỏ hơn theo thứ tự từ điển? **Đáp án:** "ana" nhỏ hơn vì là tiền tố ngắn hơn.
+**Exercise 5.** Between `"ana"` and `"anana"`, which is lexicographically smaller? **Answer:** `"ana"` is smaller because it is a shorter prefix.
 
-**Bài 6.** "ban" và "nan" đoạn nào nhỏ hơn? **Đáp án:** "ban" nhỏ hơn ngay ở ký tự đầu.
+**Exercise 6.** Between `"ban"` and `"nan"`, which is smaller? **Answer:** `"ban"` is smaller at the very first character.
 
-**Bài 7.** Công thức chiều dài đoạn `[l,r)`? **Đáp án:** `r-l`.
+**Exercise 7.** Formula for the length of `[l,r)`? **Answer:** `r-l`.
 
-**Bài 8.** Có cần sao chép substring để lưu truy vấn không? **Đáp án:** không; có thể lưu chuỗi gốc và cặp chỉ số.
+**Exercise 8.** Do you need to copy substrings to store queries? **Answer:** no; store the original string and the index pair.
 
-**Bài 9.** Trên S="aaaaa", ba đoạn `[0,3),[1,4),[2,5)` có bằng nhau không? **Đáp án:** có, đều "aaa" dù chồng lấn.
+**Exercise 9.** On `S="aaaaa"`, are `[0,3)`, `[1,4)`, `[2,5)` equal? **Answer:** yes, all are `"aaa"` despite overlapping.
 
-**Bài 10.** Công thức prefix polynomial hash? **Đáp án:** `pref[i+1]=(pref[i]·B+v_i) mod M`, `pow[i+1]=pow[i]·B mod M`.
+**Exercise 10.** Formula for prefix polynomial hash? **Answer:** `pref[i+1]=(pref[i]·B+v_i) mod M`, `pow[i+1]=pow[i]·B mod M`.
 
-**Bài 11.** Công thức hash đoạn `[l,r)`? **Đáp án:** `H=(pref[r]−pref[l]·pow[r-l]) mod M`, chuẩn hóa kết quả về không âm.
+**Exercise 11.** Formula for slice hash `[l,r)`? **Answer:** `H=(pref[r]−pref[l]·pow[r-l]) mod M`, normalized to be nonnegative.
 
-**Bài 12.** Vì sao cần lưu `pow`? **Đáp án:** để loại phần đóng góp của prefix dài l khỏi hash đến r trong O(1).
+**Exercise 12.** Why store `pow`? **Answer:** to cancel the length-l prefix's contribution from the prefix hash up to r in O(1).
 
-**Bài 13.** Hash equality khi có n truy vấn sau tiền xử lý là O(?) mỗi truy vấn? **Đáp án:** O(1), theo giả thiết độ rộng số và số mô-đun hằng.
+**Exercise 13.** Hash equality per query after preprocessing is O(?)? **Answer:** O(1), assuming constant word width and constant number of moduli.
 
-**Bài 14.** Hai fingerprint trùng nhau có bảo đảm hai chuỗi trùng không? **Đáp án:** không, có thể collision.
+**Exercise 14.** Do matching fingerprints guarantee matching strings? **Answer:** no, collisions can occur.
 
-**Bài 15.** Vì sao ví dụ hash("a")=hash("f") mod 5? **Đáp án:** với mã char+1, 98 và 103 đều dư 3 khi chia 5.
+**Exercise 15.** Why does `hash("a")=hash("f") mod 5` in the example? **Answer:** with encoding `char+1`, 98 and 103 both leave remainder 3 modulo 5.
 
-**Bài 16.** Double hash có làm collision không thể xảy ra? **Đáp án:** không; chỉ giảm rủi ro trong điều kiện phù hợp.
+**Exercise 16.** Does double hashing make collisions impossible? **Answer:** no; it only reduces risk under suitable conditions.
 
-**Bài 17.** Muốn equality **chính xác tuyệt đối** sau khi hash trùng, làm gì? **Đáp án:** so thực tế `regionMatches` hoặc dùng chỉ mục exact.
+**Exercise 17.** To achieve **absolute exactness** after hashes match, what do you do? **Answer:** compare directly with `regionMatches` or use an exact index.
 
-**Bài 18.** Có được so trị số hash để suy ra thứ tự từ điển không? **Đáp án:** không.
+**Exercise 18.** May numeric hash values be compared to deduce lexicographic order? **Answer:** no.
 
-**Bài 19.** Hash hỗ trợ so từ điển ra sao? **Đáp án:** binary search độ dài tiền tố chung bằng equality hash, sau đó so ký tự khác đầu tiên hoặc độ dài.
+**Exercise 19.** How does hashing support lexicographic comparison? **Answer:** binary search the common prefix length using hash equality, then compare the first differing character or lengths.
 
-**Bài 20.** Độ phức tạp tìm LCP bằng double hash? **Đáp án:** O(log(min độ dài)) truy vấn hash, chưa tính rủi ro collision.
+**Exercise 20.** Complexity of finding LCP via double hashing? **Answer:** `O(log(min length))` hash queries, ignoring collision risk.
 
-**Bài 21.** Suffix array của "banana" là gì? **Đáp án:** `[5,3,1,0,4,2]`.
+**Exercise 21.** What is the suffix array of `"banana"`? **Answer:** `[5,3,1,0,4,2]`.
 
-**Bài 22.** Adjacent LCP của "banana"? **Đáp án:** `[1,3,0,0,2]`.
+**Exercise 22.** Adjacent LCP of `"banana"`? **Answer:** `[1,3,0,0,2]`.
 
-**Bài 23.** Rank SA dùng để làm gì? **Đáp án:** ánh xạ vị trí bắt đầu hậu tố sang vị trí của nó trong thứ tự SA.
+**Exercise 23.** What is SA `rank` used for? **Answer:** maps a suffix starting position to its position in SA order.
 
-**Bài 24.** LCE(i,j) lấy từ adjacent LCP thế nào? **Đáp án:** min của đoạn adjacent LCP giữa hai rank của hai hậu tố; nếu i=j thì n−i.
+**Exercise 24.** How is `LCE(i,j)` retrieved from adjacent LCP? **Answer:** minimum of the adjacent LCP slice between the two suffixes' ranks; if `i=j`, `n−i`.
 
-**Bài 25.** Tại sao RMQ sparse table cho min có thể dùng hai đoạn chồng lấn? **Đáp án:** phép min idempotent; lặp lại phần tử không làm đổi kết quả.
+**Exercise 25.** Why can sparse table RMQ for `min` use two overlapping blocks? **Answer:** `min` is idempotent; repeating elements does not change the result.
 
-**Bài 26.** Kasai tính mảng LCP trong bao lâu sau SA? **Đáp án:** O(n).
+**Exercise 26.** How long does Kasai take to compute LCP given SA? **Answer:** O(n).
 
-**Bài 27.** Prefix doubling dùng `Arrays.sort` comparator mỗi vòng có cận thời gian xây SA? **Đáp án:** O(n log² n).
+**Exercise 27.** What is the SA build time bound of prefix doubling using `Arrays.sort` comparator each round? **Answer:** O(n log² n).
 
-**Bài 28.** Truy vấn equality/lex order bằng SA + Kasai + sparse RMQ mất bao lâu? **Đáp án:** O(1) sau tiền xử lý, theo mô hình code unit.
+**Exercise 28.** How long do equality and lexicographic queries take using SA + Kasai + sparse RMQ? **Answer:** O(1) after preprocessing, under the code-unit model.
 
-**Bài 29.** Bộ nhớ sparse table RMQ? **Đáp án:** O(n log n).
+**Exercise 29.** Space complexity of sparse table RMQ? **Answer:** O(n log n).
 
-**Bài 30.** Với S="A🙂B🙂", hai emoji ở những khoảng UTF-16 nào? **Đáp án:** `[1,3)` và `[4,6)`.
+**Exercise 30.** For `S="A🙂B🙂"`, what are the UTF-16 ranges of the two emoji? **Answer:** `[1,3)` and `[4,6)`.
 
-**Bài 31.** Vì sao hai đoạn high surrogate riêng lẻ cũng có thể bằng nhau trong code demo? **Đáp án:** code so **đơn vị mã UTF-16**, không tự phân đoạn grapheme.
+**Exercise 31.** Why can two isolated high-surrogate slices also compare equal in the demo code? **Answer:** the code compares **UTF-16 code units**, without segmenting graphemes.
 
-**Bài 32.** Nếu chuẩn hóa NFC làm thay đổi độ dài, offset hash/index dùng được cho chuỗi gốc không? **Đáp án:** không mặc định; cần xây index trên bản tương ứng hoặc mapping.
+**Exercise 32.** If NFC normalization changes length, are hash/index offsets valid for the original string? **Answer:** not by default; build the index on the corresponding normalized string or maintain a mapping.
 
-**Bài 33.** Sửa một ký tự của S rồi vẫn dùng prefix hash/suffix array cũ có đúng không? **Đáp án:** không; chỉ mục tĩnh đã lỗi thời.
+**Exercise 33.** After mutating one character of S, is reusing the old prefix hash or suffix array valid? **Answer:** no; static indices become stale.
 
-**Bài 34.** Nhiều truy vấn equality, yêu cầu đúng tuyệt đối và có đủ bộ nhớ: chọn gì? **Đáp án:** SA+LCP+RMQ hoặc phương pháp exact khác; double hash không đủ chứng nhận tuyệt đối.
+**Exercise 34.** Many equality queries, absolute exactness required, and sufficient memory: what to choose? **Answer:** SA+LCP+RMQ or another exact method; double hashing does not guarantee absolute certainty.
 
-**Bài 35.** Vì sao test nên dùng substring compare trực tiếp làm oracle? **Đáp án:** so theo cách đơn giản độc lập để phát hiện lỗi chỉ số, prefix/hash hoặc RMQ.
+**Exercise 35.** Why should tests use direct substring comparison as an oracle? **Answer:** it compares independently and simply, catching bugs in indices, prefixes/hashes, or RMQ.
 
-## 18. Checklist trước khi triển khai
+## 18. Pre-Implementation Checklist
 
-1. Đã quy ước `[l,r)`, chỉ số 0-based và đơn vị UTF-16/code point/grapheme chưa?
-2. Mọi truy vấn có `0≤l≤r≤n`, kể cả r=n và đoạn rỗng không?
-3. Chỉ cần equality, hay cả LCP/lexicographic comparison?
-4. Chuỗi có **bất biến** suốt đời sống của chỉ mục không?
-5. Số truy vấn có đủ lớn để bù tiền xử lý không?
-6. Có cần **chính xác tuyệt đối** hay chấp nhận rủi ro rolling hash?
-7. Nếu dùng hash, cả hai bên có chung B, M và mã hóa ký tự không?
-8. Đã lưu prefix, power đúng và chuẩn hóa modulo sau phép trừ chưa?
-9. Đã kiểm tra nhân `BASE×MOD` không tràn kiểu dữ liệu chưa?
-10. Fingerprint có đính kèm **độ dài đoạn** khi so equality không?
-11. Có xem hai fingerprint trùng nhau là **ứng viên match**, không phải chứng minh exact không?
-12. Nếu cần exact equality, có bước xác minh trực tiếp hoặc index xác định không?
-13. Nếu cần lex comparison từ hash, có tìm LCP rồi so ký tự, thay vì so hash số học không?
-14. LCP hai đoạn đã chặn theo độ dài đoạn ngắn chưa?
-15. Suffix array có xử lý sentinel và các hậu tố kết thúc sớm chính xác không?
-16. Kasai có đúng hướng và adjacent LCP dài n−1 không?
-17. RMQ có lấy **min trên khoảng rank** và xử lý i=j/i=n không?
-18. Có nhớ sparse table dùng O(n log n) bộ nhớ?
-19. Đã kiểm tra trên `banana`, chuỗi lặp `aaaaa`, chuỗi rỗng và emoji chưa?
-20. Với Unicode, có định nghĩa offset trên bản gốc hay sau chuẩn hóa chưa?
-21. Có test so sánh đoạn chồng lấn và đoạn là tiền tố nhau không?
-22. Đã kiểm thử cả equality, LCP và lex order bằng oracle độc lập chưa?
-23. Khi so hai chuỗi khác nhau, đã xây cấu trúc/định dạng chung phù hợp chưa?
-24. Nếu dữ liệu thay đổi, đã chọn tái dựng hoặc cấu trúc động thay vì dùng index cũ chưa?
+1. Are `[l,r)`, 0-based indexing, and unit choice (UTF-16 / code point / grapheme) fixed?
+2. Do all queries satisfy `0≤l≤r≤n`, including `r=n` and empty slices?
+3. Is only equality needed, or also LCP / lexicographic comparison?
+4. Does the string remain **immutable** over the index's lifetime?
+5. Is query count large enough to amortize preprocessing?
+6. Is **absolute exactness** required, or is rolling-hash risk acceptable?
+7. When hashing, do both sides share B, M, and character encoding?
+8. Are `prefix`, `power`, and modular normalization after subtraction handled correctly?
+9. Have you verified `BASE×MOD` does not overflow the numeric type?
+10. Does fingerprint comparison include **slice length** for equality?
+11. Are matching fingerprints treated as **candidate matches**, not exact proof?
+12. If exact equality is needed, is there direct verification or a deterministic index?
+13. If lexicographic comparison uses hashes, does it find LCP and compare characters rather than comparing hash numbers?
+14. Is slice LCP capped by the shorter slice's length?
+15. Does suffix array construction handle sentinel `−1` and early-ending suffixes properly?
+16. Does Kasai go in the right direction with `adjacentLCP` of length `n−1`?
+17. Does RMQ take **minimum over the rank interval** and handle `i=j`/`i=n`?
+18. Did you account for sparse table using O(n log n) memory?
+19. Have you tested `"banana"`, repeated `"aaaaa"`, empty string, and emoji?
+20. For Unicode, have you defined whether offsets refer to original or normalized text?
+21. Have you tested overlapping equal slices and prefix-related slices?
+22. Have equality, LCP, and lexicographic order all been checked against an independent oracle?
+23. When comparing across two distinct strings, is an appropriate combined structure/format used?
+24. If data changes, do you rebuild or use a dynamic structure rather than querying a stale index?
 
-**Ghi nhớ:** cặp chỉ số **[l,r)** giúp biểu diễn chuỗi con không cần sao chép; **double rolling hash** cho equality rất nhanh sau tiền xử lý nhưng vẫn có **collision**; **suffix array + Kasai LCP + sparse-table RMQ** cho phép xác định **tiền tố chung và so sánh từ điển chính xác** trên cùng chuỗi tĩnh. Trước khi tối ưu tốc độ, phải thống nhất **đơn vị ký tự, ranh giới, mức độ bảo đảm đúng và hệ offset của dữ liệu**.
+**Key takeaway:** index pairs **`[l,r)`** represent substrings without copying; **double rolling hash** provides very fast equality after preprocessing while still admitting **collisions**; **suffix array + Kasai LCP + sparse-table RMQ** supports **exact common-prefix and lexicographic comparisons** on a static string. Before optimizing speed, lock down **character units, boundaries, correctness guarantees, and the data's offset system**.

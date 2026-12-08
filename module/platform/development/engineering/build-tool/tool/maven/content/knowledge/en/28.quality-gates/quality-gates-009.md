@@ -1,91 +1,91 @@
-# Chia sẻ chính sách qua parent và quản lý ngoại lệ tường minh trong Maven
+# Sharing Policies via a Parent POM and Managing Explicit Exceptions in Maven
 
-## 1. Bài toán: cổng chất lượng phải thống nhất nhưng không máy móc
+## 1. The Problem: Quality Gates Must Be Consistent Without Being Rigid
 
-Một repository Maven lớn có nhiều modules. Mỗi nhóm phát triển đều muốn build nhanh, nhưng tổ chức cần một **cổng chất lượng (quality gate)** chung: mọi module phải dùng một mức Java/Maven được hỗ trợ, không được kéo những dependency đã cấm, phải chạy tests và đáp ứng những kiểm tra về style, coverage hoặc security phù hợp.
+A large Maven repository has many modules. Every team wants fast builds, while the organization needs a shared **quality gate**: every module must use a supported Java/Maven level, avoid banned dependencies, run tests, and satisfy appropriate style, coverage, or security checks.
 
-Nếu mỗi module sao chép nguyên cấu hình plugin, sau một thời gian sẽ xảy ra **policy drift**:
+If every module copies plugin configuration verbatim, **policy drift** inevitably occurs over time:
 
-- Module A dùng Java 17, module B vẫn cho phép Java 11.
-- Module C tắt Maven Enforcer để bỏ qua một dependency cũ, vô tình bỏ luôn kiểm tra Maven/JDK.
-- Module D chạy Checkstyle ở `verify`, module E chỉ sinh report nhưng không fail build.
-- Plugin versions khác nhau khiến local và CI kiểm tra không giống nhau.
-- Một module chứa code generated cần ngoại lệ Checkstyle, nhưng nhóm lại tắt Checkstyle cho cả Reactor.
-- Một luật được thay ở parent nhưng các POM con không thực sự kế thừa hoặc kích hoạt plugin đó.
-- Ngoại lệ xuất hiện mà không có lý do, người phụ trách, ticket hay hạn xử lý.
+- Module A targets Java 17 while module B still permits Java 11.
+- Module C disables Maven Enforcer to bypass an old dependency, accidentally dropping Maven/JDK checks too.
+- Module D runs Checkstyle at `verify` while module E only generates a report without failing the build.
+- Divergent plugin versions cause local builds and CI to enforce different checks.
+- A module with generated code needs a Checkstyle exception, yet the team turns off Checkstyle for the whole Reactor.
+- A rule changes in the parent, yet child POMs fail to inherit or activate that plugin.
+- Exceptions appear without rationale, owners, tickets, or expiration dates.
 
-Giải pháp là **đặt chính sách mặc định ở parent POM**, để phần lớn modules kế thừa; khi có nhu cầu ngoại lệ, chỉ mở một phạm vi **nhỏ nhất có thể**, ghi rõ lý do và kiểm tra rằng các cổng còn lại vẫn hoạt động.
+The solution is to **define default policies in the parent POM** so most modules inherit them; whenever an exception is needed, open **the narrowest possible scope**, record clear justification, and verify that all remaining gates stay active.
 
-Bài Knowledge thuộc nhóm **Cổng chất lượng**, với các mục tiêu:
+This Knowledge lesson belongs to **Quality Gates**, with these goals:
 
-1. Phân biệt **parent POM**, **aggregator POM**, `pluginManagement`, `build/plugins` và cấu hình inherited.
-2. Biết đặt phiên bản plugin, executions, rules và lifecycle phase ở đúng nơi để các modules thực sự chịu chính sách.
-3. Hiểu quy tắc "mặc định nghiêm ngặt, ngoại lệ có kiểm soát", không lấy `skip=true` làm đường tắt.
-4. Dùng Maven Enforcer Plugin để kiểm tra Maven/JDK versions và dependency bị cấm.
-5. Dùng `bannedDependencies` với `includes` để **ngoại lệ chính xác** một dependency trong một module.
-6. Thực hành Maven 3 + Java 17 + JUnit Jupiter với parent và hai modules, tạo một trường hợp PASS và một trường hợp FAIL có chủ đích.
-7. Hiểu cách mở rộng cùng phương pháp sang Surefire, Failsafe, Checkstyle, JaCoCo và các quality gates khác.
-8. Biết kiểm tra effective POM, plugin execution logs, Reactor Build Order và reports trong CI.
-9. Thiết kế hồ sơ ngoại lệ gồm **phạm vi, lý do, người duyệt, ticket, thời hạn, bằng chứng và điều kiện gỡ bỏ**.
+1. Distinguish **parent POM**, **aggregator POM**, `pluginManagement`, `build/plugins`, and inherited configuration.
+2. Know where to place plugin versions, executions, rules, and lifecycle phases so modules actually enforce the policy.
+3. Understand the rule "strict by default, controlled exceptions," never treating `skip=true` as a shortcut.
+4. Use Maven Enforcer Plugin to enforce Maven/JDK versions and banned dependencies.
+5. Use `bannedDependencies` with `includes` to grant an **exact exception** for one dependency in one module.
+6. Practice Maven 3 + Java 17 + JUnit Jupiter with a parent and two modules, creating both a passing case and an intentional failing case.
+7. Understand how to extend the same approach to Surefire, Failsafe, Checkstyle, JaCoCo, and other quality gates.
+8. Inspect effective POMs, plugin execution logs, Reactor Build Order, and reports in CI.
+9. Design an exception record containing **scope, rationale, approver, ticket, expiration, evidence, and removal criteria**.
 
-**Phạm vi ví dụ:** Maven 3.8+ chạy trên JDK 17+, Java source target 17. Các plugin versions trong demo được cố định để tái hiện, không khẳng định là mới nhất.
+**Example scope:** Maven 3.8+ running on JDK 17+, Java source target 17. Plugin versions in the demo are fixed for reproducibility and are not claimed to be the latest.
 
-## 2. Ba lớp thiết kế: chính sách chung, thực thi, ngoại lệ
+## 2. Three Design Layers: Shared Policy, Enforcement, Exceptions
 
-Một hệ thống quản trị cổng chất lượng tốt có thể mô tả như sau:
+A well-governed quality gate system can be depicted as:
 
 ~~~text
                      parent POM
-              (chính sách áp dụng chung)
+              (shared baseline policy)
                       │
           ┌───────────┴───────────┐
           ▼                       ▼
        core module           legacy-adapter module
           │                       │
-      kế thừa gate           kế thừa gate
+     inherits gate           inherits gate
           │                       │
-      không ngoại lệ         cho phép đúng dependency cũ 1.2
+     no exceptions          permits exact legacy dep 1.2
           │                       │
           └───────────┬───────────┘
                       ▼
-           CI chạy Maven clean verify
+           CI runs Maven clean verify
                       │
         ┌─────────────┴─────────────┐
         ▼                           ▼
-  Rule violation → FAIL      Rules + tests PASS
+  Rule violation -> FAIL     Rules + tests PASS
 ~~~
 
-Có ba câu hỏi độc lập:
+There are three independent questions:
 
-1. **Chính sách:** "Module phải chạy Maven >= 3.8 và JDK >= 17, không dùng dependency `commons-logging:commons-logging` theo mặc định."
-2. **Thực thi:** Plugin nào kiểm tra điều này? Goal chạy ở phase nào? Có tự chạy khi gọi `mvn verify` không?
-3. **Ngoại lệ:** Nếu legacy module tạm cần phiên bản `commons-logging:commons-logging:1.2`, làm sao cho phép **riêng module ấy, riêng artifact/version ấy** mà không mất kiểm tra Maven/JDK?
+1. **Policy:** "Modules must run Maven >= 3.8 and JDK >= 17, and must not use `commons-logging:commons-logging` by default."
+2. **Enforcement:** Which plugin checks this? In which phase does the goal run? Does it run automatically on `mvn verify`?
+3. **Exception:** If a legacy module temporarily needs `commons-logging:commons-logging:1.2`, how do we allow **only that module and only that artifact/version** without losing Maven/JDK checks?
 
-Một ngoại lệ đúng không phải chỉ khiến pipeline xanh. Nó phải chứng minh **những điều vẫn bị cấm tiếp tục bị chặn**.
+A proper exception does not merely turn the pipeline green. It must prove **everything else that remains banned stays blocked**.
 
-### Nguyên tắc phạm vi nhỏ nhất
+### Least-Scope Principle
 
-| Mức mở ngoại lệ | Ví dụ | Rủi ro |
+| Exception Level | Example | Risk |
 | --- | --- | --- |
-| Toàn tổ chức | Xóa Enforcer khỏi parent. | Mọi module mất chính sách. |
-| Toàn build | `mvn -Denforcer.skip=true verify`. | Bỏ qua mọi Enforcer checks trong invocation. |
-| Toàn module | `<skip>true</skip>` ở Enforcer của một module. | Module đó mất cả luật không liên quan. |
-| Một execution | Override chỉ execution `dependency-policy`. | Hạn chế hơn, nhưng toàn bộ luật trong execution có thể bị bỏ. |
-| **Một rule/một artifact** | `bannedDependencies/includes` cho `commons-logging:commons-logging:1.2` trong legacy module. | **Ưu tiên** khi rule hỗ trợ ngoại lệ đủ hẹp. |
-| Một file/một lỗi style | Checkstyle `SuppressionFilter` cho rule và file xác định. | Ít ảnh hưởng, cần bảo trì và theo dõi hạn. |
+| Organization-wide | Removing Enforcer from the parent. | Every module loses the policy. |
+| Build-wide | `mvn -Denforcer.skip=true verify`. | Bypasses every Enforcer check in the invocation. |
+| Module-wide | `<skip>true</skip>` on Enforcer in one module. | That module also loses unrelated rules. |
+| Single execution | Overriding just the `dependency-policy` execution. | More bounded, though every rule in that execution can be bypassed. |
+| **Single rule / single artifact** | `bannedDependencies/includes` for `commons-logging:commons-logging:1.2` in the legacy module. | **Preferred** when the rule supports narrow exceptions. |
+| Single file / single style rule | Checkstyle `SuppressionFilter` for a specific rule and file. | Minimal blast radius; requires tracking and expiration. |
 
-Không phải plugin nào cũng hỗ trợ cùng một loại ngoại lệ. Khi rule không có cơ chế scope hẹp, cân nhắc tách execution hoặc cấu hình trong một module, nhưng phải giải thích phần nào bị bỏ qua.
+Not every plugin supports the same exception granularity. When a rule lacks a narrow exception mechanism, consider splitting executions or configuring within a single module while documenting exactly what is exempted.
 
-## 3. Parent POM khác aggregator POM
+## 3. Parent POM vs. Aggregator POM
 
-Một **aggregator POM** có `<modules>` để Maven Reactor thu thập các modules khi gọi build tại root.
+An **aggregator POM** declares `<modules>` so the Maven Reactor collects modules when invoked from the root.
 
-Một **parent POM** được module khai báo qua `<parent>` để kế thừa một phần cấu hình Maven model: properties, dependencyManagement, pluginManagement, build/plugins và các execution/configuration được phép inherit.
+A **parent POM** is referenced by child modules via `<parent>` to inherit Maven model settings: properties, `dependencyManagement`, `pluginManagement`, `build/plugins`, and inheritable executions/configurations.
 
-Hai vai trò có thể do cùng một POM đảm nhiệm, nhưng không bắt buộc.
+One POM can serve both roles, though it is not required.
 
 ~~~xml
-<!-- Root aggregator đồng thời là parent -->
+<!-- Root aggregator that is also the parent -->
 <groupId>demo.quality</groupId>
 <artifactId>quality-parent</artifactId>
 <version>1.0.0-SNAPSHOT</version>
@@ -96,7 +96,7 @@ Hai vai trò có thể do cùng một POM đảm nhiệm, nhưng không bắt bu
 </modules>
 ~~~
 
-Module con:
+Child module:
 
 ~~~xml
 <parent>
@@ -107,15 +107,15 @@ Module con:
 </parent>
 ~~~
 
-**Có tên trong `<modules>` không tự khiến module kế thừa parent**: nó phải khai báo `<parent>`. Ngược lại, module có thể kế thừa một parent POM từ repository mà không nằm trong Reactor build hiện tại.
+**Being listed in `<modules>` does not automatically make a module inherit from the parent**: it must explicitly declare `<parent>`. Conversely, a module can inherit from a parent POM resolved from a repository without belonging to the current Reactor build.
 
-Để quality gates áp dụng nhất quán, phải kiểm tra **quan hệ inheritance** thực sự của những modules cần chịu chính sách, không chỉ nhìn cây thư mục.
+To apply quality gates consistently, verify the actual **inheritance chain** of modules needing enforcement rather than assuming from directory layout.
 
-## 4. `pluginManagement` và `build/plugins`: cấu hình khác kích hoạt
+## 4. `pluginManagement` vs. `build/plugins`: Configuration vs. Activation
 
-Đây là lỗi thường gặp nhất khi muốn "chia sẻ cổng chất lượng".
+This is the single most common mistake when trying to "share quality gates."
 
-### `pluginManagement`: quản lý mặc định
+### `pluginManagement`: Managing Defaults
 
 ~~~xml
 <build>
@@ -131,11 +131,11 @@ Module con:
 </build>
 ~~~
 
-Cấu hình này quản lý version cho plugin khi nó được dùng/được lifecycle binding kích hoạt; `pluginManagement` **không phải cam kết rằng một execution tùy ý sẽ tự chạy ở mọi module**.
+This manages plugin versions when a plugin is used or activated by lifecycle bindings; `pluginManagement` **does not guarantee an arbitrary execution will run across every module**.
 
-Ví dụ Surefire đã có default lifecycle binding cho `jar` projects ở phase `test`, nên quản lý version của Surefire vẫn có ý nghĩa. Nhưng một custom quality plugin như Maven Enforcer, nếu **chỉ** được đặt trong pluginManagement mà không có plugin declaration thực thi ở nơi cần, có thể không chạy khi chỉ gọi `mvn verify`.
+For example, Surefire already has a default lifecycle binding for `jar` projects at `test`, so managing Surefire's version takes effect. By contrast, a custom quality plugin like Maven Enforcer placed **only** in `pluginManagement`, without an active plugin declaration where needed, may never run on `mvn verify`.
 
-### `build/plugins`: khai báo plugin áp dụng cho build
+### `build/plugins`: Declaring Plugins Applied to the Build
 
 ~~~xml
 <build>
@@ -158,58 +158,58 @@ Ví dụ Surefire đã có default lifecycle binding cho `jar` projects ở phas
 </build>
 ~~~
 
-Đây là **mảnh minh họa**; khi đặt trong parent, plugin declaration/execution có thể được các child kế thừa theo cơ chế Maven, vì plugin mặc định `<inherited>true</inherited>`. Nếu muốn **tắt inheritance** cho một execution, có `<inherited>false</inherited>` — hãy cân nhắc kỹ vì đó có thể làm child mất cổng chất lượng.
+This is an **illustrative snippet**; when placed in a parent, plugin declarations and executions are inherited by children per Maven's model because plugins default to `<inherited>true</inherited>`. You can disable inheritance with `<inherited>false</inherited>` — think carefully before doing so, as it can strip quality gates from children.
 
-**Lưu ý:** goal `enforce` cần `<rules>` cụ thể; một execution chỉ có goal mà không có rules không phải ví dụ policy hoàn chỉnh. POM runnable ở mục 7 sẽ có rules đầy đủ.
+**Note:** the `enforce` goal needs concrete `<rules>`; an execution listing only the goal without rules is not a complete policy example. The runnable POM in Section 7 includes full rules.
 
-### Tóm tắt khác biệt
+### Difference Summary
 
-| Khái niệm | Chức năng | Sai lầm thường gặp |
+| Concept | Purpose | Common Mistake |
 | --- | --- | --- |
-| `dependencyManagement` | Quản lý thông số dependency khi dependency thực được khai báo. | Nghĩ nó tự thêm library vào classpath. |
-| `dependencies` | Khai báo dependency mà project thật sự dùng. | Khai báo version tùy tiện ở nhiều modules. |
-| `pluginManagement` | Quản lý versions/configurations cho plugins. | Nghĩ nó luôn tự kích hoạt quality goal không có lifecycle binding. |
-| `build/plugins` | Đưa plugin vào build, cho phép execution được thực thi/kế thừa theo POM. | Đặt plugin ở parent nhưng tắt inheritance ngoài ý muốn. |
-| `executions` | Gắn plugin goal với phase và configuration. | Chỉ cấu hình plugin mà quên goal/phase. |
-| `profiles` | Thay đổi model khi profile active. | Chỉ bật gate ở profile mà CI không kích hoạt. |
+| `dependencyManagement` | Manages dependency attributes when a dependency is actually declared. | Thinking it automatically adds libraries to the classpath. |
+| `dependencies` | Declares dependencies the project genuinely uses. | Duplicating arbitrary versions across many modules. |
+| `pluginManagement` | Manages versions and default config for plugins. | Thinking it automatically activates quality goals lacking lifecycle bindings. |
+| `build/plugins` | Activates plugins in the build, letting executions run and inherit per POM. | Placing a plugin in parent yet disabling inheritance accidentally. |
+| `executions` | Binds a plugin goal to a phase and configuration. | Configuring a plugin without declaring goal/phase. |
+| `profiles` | Modifies the model when a profile is active. | Enabling a gate only in a profile that CI forgets to activate. |
 
-## 5. Chọn cổng chất lượng theo vòng đời build
+## 5. Selecting Quality Gates Across the Build Lifecycle
 
-Các quality gates thường gặp:
+Common quality gates:
 
-| Cổng | Ví dụ công cụ | Phase thường dùng | Điều cần kiểm chứng |
+| Gate | Example Tool | Typical Phase | What to Verify |
 | --- | --- | --- | --- |
-| Maven/JDK runtime policy | Maven Enforcer | `validate` | Build dừng nếu môi trường không đủ điều kiện. |
-| Dependency policy | Enforcer `bannedDependencies`, `dependencyConvergence` | `validate` hoặc phase phù hợp | Dependency bị cấm hay version conflict bị phát hiện. |
-| Source conventions | Maven Checkstyle Plugin | `validate` hoặc `verify` tùy config | Có rule thực thi và fail trên violation khi cần. |
-| Unit tests | Maven Surefire | `test` | Test discovery, exit status, report. |
-| Integration tests | Maven Failsafe | `integration-test` + `verify` | Có chạy IT, cleanup và `failsafe:verify` xử lý failure. |
-| Coverage threshold | JaCoCo `check` | Thường `verify` | Có execution data và rule/threshold thực thi. |
-| Static analysis | SpotBugs/PMD | Theo plugin execution | Tool chạy đúng module và fail theo policy, không chỉ sinh report. |
+| Maven/JDK runtime policy | Maven Enforcer | `validate` | Build halts if environment fails prerequisites. |
+| Dependency policy | Enforcer `bannedDependencies`, `dependencyConvergence` | `validate` or matching phase | Banned dependencies or version conflicts are caught. |
+| Source conventions | Maven Checkstyle Plugin | `validate` or `verify` per config | Rules execute and fail on violations when required. |
+| Unit tests | Maven Surefire | `test` | Test discovery, exit status, reports. |
+| Integration tests | Maven Failsafe | `integration-test` + `verify` | ITs execute, teardown runs, `failsafe:verify` evaluates failures. |
+| Coverage threshold | JaCoCo `check` | Typically `verify` | Execution data exists and threshold rules execute. |
+| Static analysis | SpotBugs/PMD | Per plugin execution | Tool runs on right modules and fails per policy, not report-only. |
 
-Một số điểm cần tránh nhầm:
+Points to avoid confusing:
 
-- `mvn validate` chỉ chạy các goals được gắn tới phase `validate`; không chứng minh tests/coverage đã PASS.
-- `mvn test` chưa chạy quality check nếu plugin chỉ bind ở `verify`.
-- `mvn verify` chạy các phases trước nó, nhưng **không tự chạy một goal không hề được bind**.
-- Sinh HTML/XML report khác với cấu hình **fail build khi không đạt threshold**.
-- Dự án `packaging=pom` không phải Java module; quy tắc JDK/Maven có thể áp dụng được, nhưng coverage theo bundle cần xử lý khác với JAR module.
+- `mvn validate` runs only goals bound to `validate`; it does not prove tests or coverage PASSed.
+- `mvn test` has not run quality checks bound only to `verify`.
+- `mvn verify` runs prior phases, yet **never runs an unbound goal**.
+- Generating HTML/XML reports differs from configuring **build failure on missed thresholds**.
+- A `packaging=pom` project is not a Java module; JDK/Maven rules apply, whereas bundle coverage requires different handling from JAR modules.
 
-Trong demo, ta dùng Enforcer để tạo **hai executions riêng**: luật môi trường và luật dependency. Chia execution giúp xác định ranh giới ngoại lệ rõ ràng.
+In our demo, we use Enforcer to define **two separate executions**: environment rules and dependency rules. Splitting executions creates clean exception boundaries.
 
-## 6. Maven Enforcer: chính sách nền và luật dependency
+## 6. Maven Enforcer: Baseline Policy and Dependency Rules
 
-Maven Enforcer Plugin có built-in rules:
+Maven Enforcer Plugin includes built-in rules:
 
-- `requireJavaVersion`: kiểm tra phiên bản **Java đang chạy Maven**, không tự chứng minh bytecode target.
-- `requireMavenVersion`: kiểm tra Maven runtime version.
-- `bannedDependencies`: chặn dependency khớp danh sách `excludes`, có thể cho phép ngoại lệ qua `includes`.
-- `dependencyConvergence`, `requireUpperBoundDeps`: kiểm tra khía cạnh version graph với ý nghĩa/giới hạn riêng.
-- Các rules khác tùy plugin version và mục tiêu governance.
+- `requireJavaVersion`: checks the **Java version running Maven**, not compiled bytecode target.
+- `requireMavenVersion`: checks the Maven runtime version.
+- `bannedDependencies`: blocks dependencies matching `excludes`, permitting exceptions via `includes`.
+- `dependencyConvergence`, `requireUpperBoundDeps`: validate version graph properties with distinct semantics and bounds.
+- Additional rules depending on plugin version and governance needs.
 
-Chốt plugin version, ví dụ `3.6.2`, để cùng POM không bất ngờ đổi hành vi giữa CI và local.
+Pin the plugin version, e.g., `3.6.2`, so the same POM does not unexpectedly change behavior between CI and local machines.
 
-### Luật môi trường
+### Environment Rule
 
 ~~~xml
 <rules>
@@ -222,11 +222,11 @@ Chốt plugin version, ví dụ `3.6.2`, để cùng POM không bất ngờ đ�
 </rules>
 ~~~
 
-Đây là **version range**: Maven ít nhất 3.8 và Java ít nhất 17 theo rule semantics. Nó **không** yêu cầu đúng Maven 3.8.0 hoặc chỉ Java 17; các version cao hơn cũng được chấp nhận theo range. Nếu tổ chức cần chỉ cho phép một danh sách cụ thể, phải cấu hình range/policy chặt hơn.
+These are **version ranges**: Maven at least 3.8 and Java at least 17 per rule semantics. They do **not** restrict you to exact Maven 3.8.0 or only Java 17; newer versions are accepted. If an organization permits only a specific list, tighten the range/policy accordingly.
 
-**Chú ý:** `<maven.compiler.release>17</maven.compiler.release>` là compiler target/API constraint khi Compiler Plugin build source; nó không có nghĩa Maven runtime nhất thiết chạy trên JDK 17. Enforcer `requireJavaVersion` và Compiler `release` trả lời hai câu hỏi khác nhau.
+**Note:** `<maven.compiler.release>17</maven.compiler.release>` is a compiler target/API constraint when Compiler Plugin compiles sources; it does not mean Maven itself must run on JDK 17. Enforcer `requireJavaVersion` and Compiler `release` answer two separate questions.
 
-### Luật chặn dependency
+### Banned Dependency Rule
 
 ~~~xml
 <rules>
@@ -239,13 +239,13 @@ Chốt plugin version, ví dụ `3.6.2`, để cùng POM không bất ngờ đ�
 </rules>
 ~~~
 
-Rule này chặn `commons-logging:commons-logging` nếu nó xuất hiện trong dependency graph theo phạm vi mà Enforcer kiểm tra. `searchTransitive=true` bao gồm cả transitive dependencies (đây là default của rule; demo viết tường minh).
+This rule blocks `commons-logging:commons-logging` whenever it appears in the dependency graph within Enforcer's inspected scope. `searchTransitive=true` includes transitive dependencies (the rule's default; written explicitly in the demo).
 
-**Đây là policy minh họa của demo**, không phải tuyên bố `commons-logging` hoặc phiên bản 1.2 luôn có lỗ hổng hay bị cấm trên thực tế. Doanh nghiệp chỉ nên cấm một thư viện dựa trên đánh giá license, security, duy trì hoặc tiêu chuẩn kiến trúc cụ thể.
+**This is an illustrative demo policy**, not a claim that `commons-logging` or version 1.2 always has vulnerabilities or should be banned in practice. Organizations should only ban libraries based on documented licensing, security, maintenance, or architectural assessments.
 
-### `includes` là ngoại lệ của `excludes`
+### `includes` Is an Exception to `excludes`
 
-Với `bannedDependencies`:
+With `bannedDependencies`:
 
 ~~~xml
 <bannedDependencies>
@@ -259,13 +259,13 @@ Với `bannedDependencies`:
 </bannedDependencies>
 ~~~
 
-`includes` **không phải danh sách dependencies cần tải**. Nó là **danh sách ngoại lệ**: chỉ những artifacts khớp exclude mới có ý nghĩa với include. Ở đây, commons-logging **đúng phiên bản 1.2** được cho phép; những version khác vẫn bị luật exclude chặn.
+`includes` **is not a list of dependencies to download**. It is an **exception list**: only artifacts matching an exclude are evaluated against `includes`. Here, `commons-logging` **at version 1.2** is permitted; other versions remain blocked by the exclude rule.
 
-Nếu mục tiêu chỉ ban những version cũ và cho phép version mới, có thể thiết kế `excludes` theo version range thay vì whitelist một version, tùy policy. Không dùng include quá rộng như `commons-logging:*` nếu chỉ có lý do ngoại lệ cho một bản cụ thể.
+If the goal is merely banning older versions while allowing newer ones, configure `excludes` with a version range rather than whitelisting one version, depending on policy. Never use overly broad patterns like `commons-logging:*` when only a single version requires an exception.
 
-## 7. Project Java 17 đa module: parent chia sẻ policy
+## 7. Multi-Module Java 17 Project: Parent Sharing Policy
 
-Ví dụ có ba POM và mã Java đơn giản:
+The example contains three POMs and simple Java code:
 
 ~~~text
 quality-parent-demo/
@@ -282,13 +282,13 @@ quality-parent-demo/
         └── test/java/demo/legacy/LegacyBridgeTest.java
 ~~~
 
-`core` chỉ dùng JDK cho mã sản phẩm. `legacy-adapter` sử dụng `core` và dependency `commons-logging:commons-logging:1.2` vì mô phỏng adapter cần thư viện cũ.
+`core` uses only the JDK for production code. `legacy-adapter` depends on `core` plus `commons-logging:commons-logging:1.2`, simulating an adapter that still requires a legacy library.
 
-Chính sách Enforcer nằm trong parent và được **cả hai modules kế thừa**. Riêng `legacy-adapter` khai báo lại **đúng execution ID** của luật banned dependency, thêm một `include` ngoại lệ cho version 1.2. Luật môi trường vẫn hoạt động ở cả hai modules.
+The Enforcer policy lives in the parent and is **inherited by both modules**. Only `legacy-adapter` redeclares **the exact execution ID** of the banned dependency rule, adding an `include` exception for version 1.2. The environment rule remains active across both modules.
 
-### 7.1. Root `pom.xml` hoàn chỉnh
+### 7.1. Complete Root `pom.xml`
 
-Tạo `quality-parent-demo/pom.xml`:
+Create `quality-parent-demo/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -383,19 +383,19 @@ Tạo `quality-parent-demo/pom.xml`:
 </project>
 ~~~
 
-**Giải thích chính xác:**
+**Exact explanation:**
 
-- Root là aggregator vì có `<modules>` và là parent nhờ modules khai báo `<parent>` ở POM riêng.
-- `pluginManagement` ghim Compiler, Surefire, JAR Plugin versions cho các modules.
-- Enforcer nằm trong **`build/plugins`**, không chỉ trong management.
-- Hai executions có IDs khác nhau: `environment-baseline` và `dependency-policy`.
-- Cả hai bind `enforce` tới `validate`, nên được kích hoạt khi `mvn validate`, `mvn test` hoặc `mvn verify` đi qua phase này.
-- Chúng được thừa kế bởi child POM theo mặc định.
-- Luật môi trường không trộn với luật dependency thành một execution duy nhất; điều đó cho phép module con override phạm vi cụ thể.
-- `fail=true` làm build thất bại nếu rule kiểm tra không đạt; không chuyển thành cảnh báo mặc định.
-- `bannedDependencies` xét dependency graph của từng project; không cần Java source có import thư viện mới áp dụng được.
+- Root is an aggregator because of `<modules>` and a parent because child POMs declare `<parent>`.
+- `pluginManagement` pins Compiler, Surefire, and JAR Plugin versions for modules.
+- Enforcer sits in **`build/plugins`**, not solely in management.
+- Two executions carry distinct IDs: `environment-baseline` and `dependency-policy`.
+- Both bind `enforce` to `validate`, triggering whenever `mvn validate`, `mvn test`, or `mvn verify` crosses this phase.
+- They are inherited by child POMs by default.
+- Environment rules are kept separate from dependency rules rather than merged into one execution, letting a child module override a specific scope cleanly.
+- `fail=true` fails the build when rules fail rather than turning them into default warnings.
+- `bannedDependencies` inspects each project's dependency graph; Java code does not even have to import the library for the rule to apply.
 
-### 7.2. `core/pom.xml` hoàn chỉnh
+### 7.2. Complete `core/pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -425,7 +425,7 @@ Tạo `quality-parent-demo/pom.xml`:
 </project>
 ~~~
 
-`core` không khai báo plugin Enforcer riêng, nhưng kế thừa các executions do parent đặt trong `build/plugins`. Test dependency `junit-jupiter` thuộc scope `test`; nó không tự tạo ngoại lệ cho `bannedDependencies`.
+`core` does not declare Enforcer itself, yet inherits both executions declared in the parent's `build/plugins`. Test dependency `junit-jupiter` is in `test` scope and creates no exception for `bannedDependencies`.
 
 ### 7.3. `core/src/main/java/demo/core/Greeting.java`
 
@@ -449,7 +449,7 @@ public final class Greeting {
 }
 ~~~
 
-Đây là Java 17 hợp lệ. `String.isBlank()` có từ Java 11, nên dùng được với target 17.
+This is valid Java 17 code. `String.isBlank()` has been available since Java 11, so it works with target 17.
 
 ### 7.4. `core/src/test/java/demo/core/GreetingTest.java`
 
@@ -476,9 +476,9 @@ class GreetingTest {
 }
 ~~~
 
-Hai JUnit Jupiter tests hoạt động độc lập, không cần external services. File đúng quy tắc tên `*Test.java` cho Maven Surefire.
+Two standalone JUnit Jupiter tests requiring no external services. The filename follows the `*Test.java` convention for Maven Surefire.
 
-### 7.5. `legacy-adapter/pom.xml` hoàn chỉnh, có ngoại lệ
+### 7.5. Complete `legacy-adapter/pom.xml`, with Exception
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -547,17 +547,17 @@ Hai JUnit Jupiter tests hoạt động độc lập, không cần external servi
 </project>
 ~~~
 
-Điểm then chốt:
+Key points:
 
-1. POM child khai báo lại **cùng plugin coordinates** và **cùng execution ID `dependency-policy`** của parent.
-2. Maven merge/inheritance cấu hình execution cùng ID; phase `validate` và goal `enforce` ở parent vẫn được kế thừa khi không đổi.
-3. Child ghi lại `excludes` và thêm `includes` chính xác cho `commons-logging:commons-logging:1.2`. Việc khai báo lại exclude giúp reviewer đọc được **cả phạm vi bị cấm lẫn ngoại lệ** mà không phải đoán kết quả merge.
-4. Child **không** override execution `environment-baseline`, nên yêu cầu Maven/JDK vẫn được giữ nguyên.
-5. Child không có `<skip>true</skip>` và không dùng `enforcer.skip`.
-6. Những dependency khác không khớp include vẫn phải tuân thủ chính sách. Nếu một transitive dependency khác cũng là `commons-logging` nhưng version ngoài 1.2, nó vẫn thuộc phạm vi bị cấm.
-7. XML comment mang ý nghĩa tài liệu, **không tự tạo deadline hoặc approval control**. Trong dự án thật, hãy thêm issue/ticket ID, owner và ngày hết hạn có thật rồi quản lý bằng CI/bộ kiểm tra policy thích hợp.
+1. The child POM redeclares **the exact plugin coordinates** and **the exact execution ID `dependency-policy`** from the parent.
+2. Maven merges/inherits configuration on matching execution IDs; parent `validate` phase and `enforce` goal are preserved when unchanged.
+3. The child repeats `excludes` and adds the exact `includes` for `commons-logging:commons-logging:1.2`. Repeating the exclude lets reviewers see **both the banned scope and the exception** without guessing merge behavior.
+4. The child **does not** override `environment-baseline`, so Maven/JDK constraints remain intact.
+5. The child does not set `<skip>true</skip>` or pass `enforcer.skip`.
+6. Any other dependency outside `includes` must still follow policy. If another transitive dependency pulls a `commons-logging` version other than 1.2, it remains blocked.
+7. XML comments serve only as documentation; they **do not enforce deadlines or approval workflows**. In real projects, record real issue/ticket IDs, owners, and expiration dates managed by CI/policy checks.
 
-**Lưu ý về merge:** XML configuration của Maven có cơ chế merge giữa parent và child; cách merge cụ thể có thể chịu ảnh hưởng `combine.self`/`combine.children` ở một POM thật. Vì vậy sau khi viết ngoại lệ, **bắt buộc xem `help:effective-pom`** của module, không chỉ tin vào source POM.
+**Note on merging:** Maven's XML merge behavior between parent and child can be affected by `combine.self`/`combine.children` in real POMs. Always **run `help:effective-pom`** on the module after writing an exception rather than trusting source POMs by eye.
 
 ### 7.6. `legacy-adapter/src/main/java/demo/legacy/LegacyBridge.java`
 
@@ -582,7 +582,7 @@ public final class LegacyBridge {
 }
 ~~~
 
-Class này sử dụng cả dependency nội bộ `core` và `commons-logging`. Việc gọi logging chỉ minh họa lý do module cũ vẫn cần thư viện; đó **không phải lời khuyên** tiếp tục dùng dependency bị policy thật cấm vĩnh viễn.
+This class uses both internal dependency `core` and `commons-logging`. Logging simply illustrates why the legacy module still relies on the library; it is **not advice** to keep using dependencies banned by real policies indefinitely.
 
 ### 7.7. `legacy-adapter/src/test/java/demo/legacy/LegacyBridgeTest.java`
 
@@ -603,32 +603,32 @@ class LegacyBridgeTest {
 }
 ~~~
 
-Với logging config thông thường, phương thức tạo message không phụ thuộc vào logger output. JUnit assertion kiểm tra **giá trị trả về**, không dựa vào stdout của Maven logs hoặc output không cố định của logging implementation.
+Under normal logging setups, the return value does not depend on logger output. The JUnit assertion checks **the return value**, avoiding dependence on Maven log stdout or variable logger formatting.
 
-## 8. Chạy project và xác minh cả hai tầng quality gates
+## 8. Running the Project and Verifying Both Quality Gate Layers
 
-### 8.1. Kiểm tra môi trường
+### 8.1. Checking the Environment
 
-Từ root `quality-parent-demo`:
+From the root `quality-parent-demo`:
 
 ~~~bash
 mvn --version
 java -version
 ~~~
 
-Đảm bảo Maven đáp ứng range `[3.8,)` và JVM chạy Maven thuộc Java `[17,)`. Nếu không thỏa, execution `environment-baseline` sẽ chặn ở phase `validate`. Compiler release 17 cũng đòi JDK/toolchain phù hợp để build mã Java 17.
+Ensure Maven satisfies `[3.8,)` and the JVM running Maven satisfies `[17,)`. Otherwise `environment-baseline` blocks the build at `validate`. Compiler release 17 also requires a compatible JDK/toolchain to compile Java 17 code.
 
-### 8.2. Chạy chỉ phase `validate`
+### 8.2. Running Only the `validate` Phase
 
 ~~~bash
 mvn -B -ntp validate
 ~~~
 
-Kỳ vọng Maven chạy các Enforcer executions được inherited trên các projects trong Reactor. Root/`core` không có dependency bị cấm. `legacy-adapter` có `commons-logging:commons-logging:1.2` nhưng được include exception.
+Maven runs the inherited Enforcer executions on each project in the Reactor. Root and `core` have no banned dependencies; `legacy-adapter` uses `commons-logging:commons-logging:1.2`, which is covered by its include exception.
 
-Với JDK/Maven phù hợp và dependencies có thể resolve, quality checks kết thúc `BUILD SUCCESS`. **Đây không phải kết luận unit tests đã chạy**, vì phase `validate` đến trước `test`.
+With a valid JDK/Maven and resolvable dependencies, quality checks finish with `BUILD SUCCESS`. **This does not mean unit tests ran**, because `validate` precedes `test`.
 
-Dòng log thật có thể có:
+Actual logs may contain lines like:
 
 ~~~text
 maven-enforcer-plugin:3.6.2:enforce (environment-baseline)
@@ -637,35 +637,35 @@ maven-enforcer-plugin:3.6.2:enforce (dependency-policy)
 BUILD SUCCESS
 ~~~
 
-Đây là **trích đoạn minh họa về goal/execution**, không phải stdout đầy đủ. Cần quan sát log của cả các modules và không đếm số dòng plugin như số tests.
+This is an **illustrative snippet of goals/executions**, not full stdout. Inspect logs across all modules and never confuse plugin log lines with test counts.
 
-### 8.3. Build, chạy unit tests và đóng gói
+### 8.3. Building, Running Unit Tests, and Packaging
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Từ root, Maven Reactor sắp `core` trước `legacy-adapter` vì module sau phụ thuộc module trước. Theo project mẫu:
+From root, the Maven Reactor builds `core` before `legacy-adapter` because the latter depends on the former. For this sample project:
 
-- Parent POM được build, chạy Enforcer rules; không tạo Java JAR.
-- `core` chạy `environment-baseline` và `dependency-policy`, biên dịch, có **2 JUnit tests PASS**.
-- `legacy-adapter` chạy **cả hai executions Enforcer**, được phép dependency `commons-logging:1.2` trong phạm vi ngoại lệ, biên dịch, có **1 JUnit test PASS**.
-- Các JAR main của hai modules được đóng gói.
-- Trong điều kiện môi trường đúng, Maven kết thúc `BUILD SUCCESS`.
+- Parent POM builds and runs Enforcer rules; produces no Java JAR.
+- `core` runs `environment-baseline` and `dependency-policy`, compiles, and gets **2 JUnit tests PASS**.
+- `legacy-adapter` runs **both Enforcer executions**, is permitted `commons-logging:1.2` within its exception scope, compiles, and gets **1 JUnit test PASS**.
+- Both modules package their main JARs.
+- Under valid environment settings, Maven ends with `BUILD SUCCESS`.
 
-Một bảng dự kiến:
+Expected summary table:
 
-| Module | Enforcer environment | Enforcer dependency | Unit tests | Build |
+| Module | Enforcer Environment | Enforcer Dependency | Unit Tests | Build |
 | --- | --- | --- | ---: | --- |
-| `quality-parent` | PASS | PASS | Không có Java tests | PASS |
+| `quality-parent` | PASS | PASS | No Java tests | PASS |
 | `core` | PASS | PASS | 2 PASS | PASS |
-| `legacy-adapter` | PASS | PASS, có exception chính xác | 1 PASS | PASS |
+| `legacy-adapter` | PASS | PASS, exact exception | 1 PASS | PASS |
 
-Đây là **kỳ vọng của demo**, không phải log build thực sự được chạy trong bất kỳ repository production nào. Báo cáo Surefire trong từng module nằm ở `core/target/surefire-reports` và `legacy-adapter/target/surefire-reports`. Không nhầm root `target` là nơi duy nhất chứa test reports.
+These are **demo expectations**, not live logs from a production repo. Surefire reports for each module live in `core/target/surefire-reports` and `legacy-adapter/target/surefire-reports`. Never assume root `target` holds all test reports.
 
-### 8.4. Chạy chương trình Java có stdout kiểm chứng được
+### 8.4. Running the Java Program with Verifiable Stdout
 
-`Greeting` trong module `core` có `main` dùng JDK và mã chính nó, nên có thể chạy:
+`Greeting` in `core` provides a `main` using only the JDK and its own code, so it can run directly:
 
 **Linux/macOS:**
 
@@ -679,31 +679,31 @@ java -cp core/target/classes demo.core.Greeting
 java -cp "core\target\classes" demo.core.Greeting
 ~~~
 
-**Stdout chính xác của riêng chương trình:**
+**Exact stdout of the program itself:**
 
 ~~~text
 Hello Maven from core
 ~~~
 
-Không dùng `java -jar core/target/core-1.0.0-SNAPSHOT.jar` trong ví dụ vì JAR Plugin chưa được cấu hình `Main-Class`. Cũng không cần tự tìm JAR commons-logging để chạy `Greeting`: class này không dùng dependency đó.
+Do not run `java -jar core/target/core-1.0.0-SNAPSHOT.jar` in this example because the JAR Plugin does not configure `Main-Class`. Nor is `commons-logging` needed on the classpath to run `Greeting`, as this class does not use it.
 
-### 8.5. Build chọn lọc một module
+### 8.5. Selective Single-Module Build
 
 ~~~bash
 mvn -pl :legacy-adapter -am -B -ntp clean verify
 ~~~
 
-`-pl` chọn `legacy-adapter`; `-am` bổ sung `core` là module upstream nằm trong Reactor, và parent liên quan cũng có thể tham gia theo Reactor relationships. Đây là cách kiểm chứng legacy module **cùng source core hiện tại** thay vì phụ thuộc một JAR core cũ đã cài trong local repository.
+`-pl` selects `legacy-adapter`; `-am` adds `core` as an upstream module in the Reactor, and the parent participates per Reactor relationships. This tests the legacy module **against current `core` source** instead of relying on a stale `core` JAR installed in the local repository.
 
-**Không khẳng định `-am` là ngoại lệ chất lượng**: nó chỉ thay tập modules được build; mỗi module được chọn vẫn phải đi qua những quality gate được inherited/bind.
+**Never claim `-am` is a quality exemption**: it only changes the active module subset; each selected module still runs all inherited/bound quality gates.
 
-## 9. Chứng minh ngoại lệ thật sự hẹp bằng negative test
+## 9. Proving the Exception Is Truly Narrow with a Negative Test
 
-Một quality gate chỉ đáng tin nếu ta biết **đổi sai sẽ làm build FAIL**.
+A quality gate is trustworthy only if we know **a wrong change makes the build FAIL**.
 
-### 9.1. Thí nghiệm A — bỏ `includes` ở legacy module
+### 9.1. Experiment A — Removing `includes` from the Legacy Module
 
-Trên một nhánh/checkout thử nghiệm, tạm xóa:
+On a temporary branch/checkout, remove:
 
 ~~~xml
 <includes>
@@ -711,89 +711,89 @@ Trên một nhánh/checkout thử nghiệm, tạm xóa:
 </includes>
 ~~~
 
-trong `legacy-adapter/pom.xml`. Giữ nguyên dependency `commons-logging:1.2`, các POM khác không đổi.
+from `legacy-adapter/pom.xml`. Keep the `commons-logging:1.2` dependency and leave other POMs unchanged.
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B -ntp validate
 ~~~
 
-Dự kiến:
+Expected result:
 
-- Parent/`core` vẫn đạt rule môi trường và dependency, nếu runtime đúng.
-- `legacy-adapter` vi phạm `bannedDependencies` vì dependency bị exclude mà không còn include exception.
-- Maven báo **BUILD FAILURE** tại `dependency-policy`; không cần chờ compile/test.
+- Parent and `core` still pass environment and dependency rules if the runtime is valid.
+- `legacy-adapter` violates `bannedDependencies` because the dependency is excluded without an include exception.
+- Maven reports **BUILD FAILURE** at `dependency-policy`, without waiting for compile/test.
 
-Kết quả này chứng minh parent policy đang được áp dụng lên legacy module. Không nên dùng chính cờ `-Denforcer.skip=true` để "sửa" lần fail này, vì làm vậy bỏ luôn bằng chứng quality gate hoạt động.
+This proves the parent policy governs the legacy module. Do not use `-Denforcer.skip=true` to "fix" this failure, as that defeats the proof that the quality gate works.
 
-### 9.2. Thí nghiệm B — khôi phục ngoại lệ
+### 9.2. Experiment B — Restoring the Exception
 
-Khôi phục chính xác `includes` cho version 1.2 rồi chạy:
+Restore the exact `includes` for version 1.2 and run:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Dự kiến build PASS khi môi trường phù hợp. Đây là một biến thể cho phép có chủ đích, không phải mặc định nới luật cho toàn repository.
+The build is expected to PASS in a valid environment. This is an intentional, targeted variant, not a default relaxation for the whole repository.
 
-### 9.3. Thí nghiệm C — kiểm tra gate nền vẫn còn
+### 9.3. Experiment C — Verifying the Baseline Gate Remains Active
 
-Từ module con, đọc effective POM để xác nhận hai Enforcer executions vẫn tồn tại. Nếu muốn thử negative case của version gate, **trong một bản sao/branch tạm** có thể thay required Java version thành một range không được máy hỗ trợ, chẳng hạn `[99,)`, rồi chạy `mvn validate` để quan sát failure. Sau đó hoàn tác ngay thay đổi kiểm thử.
+Inspect the child module's effective POM to verify both Enforcer executions still exist. To run a negative test on the version gate, **in a temporary copy/branch** you can temporarily change the required Java range to an unsupported one like `[99,)`, run `mvn validate` to observe the failure, and revert the test change immediately.
 
-Không khuyến nghị chỉnh parent quality policy trên branch chính chỉ để tạo lỗi. Không để một cấu hình test cố ý thất bại lọt vào pull request thật.
+Never modify parent quality policies on the main branch solely to induce errors. Never let an intentionally failing test configuration slip into a real pull request.
 
-### 9.4. Không viết test dựa vào log line cố định
+### 9.4. Do Not Write Tests Coupled to Exact Log Wording
 
-Enforcer có thể thay đổi wording giữa các phiên bản và Maven runtime có thể khác. Khi viết CI verification, dùng **exit code, rule/execution identity và trạng thái artifact**; log là bằng chứng bổ sung.
+Enforcer wording can change across versions, and Maven runtimes vary. In CI verification, assert **exit codes, rule/execution identity, and artifact status**; treat log text as supporting evidence.
 
-## 10. Cách kiểm tra effective POM để xác nhận inheritance
+## 10. Inspecting the Effective POM to Verify Inheritance
 
-Sau khi parent và child POM được soạn, **đừng chỉ đọc POM nguồn** để kết luận đã kế thừa. Dùng Maven Help Plugin:
+After editing parent and child POMs, **never just read source POMs** to conclude inheritance worked. Use Maven Help Plugin:
 
 ~~~bash
 mvn -pl :core help:effective-pom -Doutput=core-effective.xml
 mvn -pl :legacy-adapter help:effective-pom -Doutput=legacy-effective.xml
 ~~~
 
-Những lệnh này có thể tải Maven Help Plugin khi chưa cache. Đường dẫn file output thực tế có thể liên quan module base directory; đọc log và tìm file được ghi. Đây là **báo cáo phát sinh**, không phải file POM nguồn để sửa trực tiếp.
+These commands may download Maven Help Plugin if not cached. Actual output file paths may be relative to each module's base directory; read logs to find where files were written. These are **generated diagnostic reports**, not source POMs to edit directly.
 
-Trong **effective POM của `core`**, cần xác minh:
+In **`core`'s effective POM**, verify:
 
-- Plugin `maven-enforcer-plugin:3.6.2` nằm trong build plugins.
-- Execution `environment-baseline` bind `validate`, kiểm tra Java/Maven versions.
-- Execution `dependency-policy` bind `validate`, chặn `commons-logging:commons-logging`.
-- Không có include exception vô tình lan từ module legacy.
-- Surefire/Compiler plugin versions được quản lý theo parent.
+- Plugin `maven-enforcer-plugin:3.6.2` appears under build plugins.
+- Execution `environment-baseline` binds `validate` and checks Java/Maven versions.
+- Execution `dependency-policy` binds `validate` and blocks `commons-logging:commons-logging`.
+- No include exception leaked in from the legacy module.
+- Surefire/Compiler plugin versions are managed by the parent.
 
-Trong **effective POM của `legacy-adapter`**, cần xác minh:
+In **`legacy-adapter`'s effective POM**, verify:
 
-- Execution `environment-baseline` vẫn tồn tại, không bị tắt.
-- Execution `dependency-policy` vẫn bind `validate` và có `bannedDependencies`.
-- `excludes` vẫn chứa `commons-logging:commons-logging`.
-- `includes` chứa **đúng** `commons-logging:commons-logging:1.2`.
-- `fail=true` không bị đổi thành `false`.
-- Không có `skip=true` hoặc `enforcer.skip` dẫn đến việc bỏ toàn rule.
-- Dependency `commons-logging` chỉ trong module legacy, không lan sang core qua parent `dependencies`.
+- Execution `environment-baseline` still exists and is not disabled.
+- Execution `dependency-policy` still binds `validate` with `bannedDependencies`.
+- `excludes` still contains `commons-logging:commons-logging`.
+- `includes` contains **only** `commons-logging:commons-logging:1.2`.
+- `fail=true` was not flipped to `false`.
+- Neither `skip=true` nor `enforcer.skip` disables the rules.
+- `commons-logging` exists only in the legacy module, never leaking into `core` via parent `dependencies`.
 
-### Sự khác nhau giữa hiệu lực và thực thi
+### Effective Config vs. Execution
 
-- **Effective POM** chứng minh Maven model có cấu hình mong đợi.
-- **Maven execution log** chứng minh goal thực sự được chạy ở lifecycle phase.
-- **Negative test** chứng minh rule có thể làm build FAIL.
-- **Surefire reports** chứng minh test methods thực sự chạy và kết quả.
+- **Effective POM** proves the Maven model contains the expected configuration.
+- **Maven execution log** proves the goal actually ran in the lifecycle phase.
+- **Negative test** proves the rule can FAIL a build.
+- **Surefire reports** prove test methods actually ran and report their outcomes.
 
-Một build `BUILD SUCCESS` mà cổng chất lượng không hề chạy **không phải bằng chứng** chính sách đang được thực thi.
+A `BUILD SUCCESS` build where quality gates never ran **is not evidence** that policies are enforced.
 
-## 11. Ngoại lệ ở plugin level, execution level và rule level
+## 11. Exceptions at Plugin Level, Execution Level, and Rule Level
 
-### 11.1. Rule-level exception (ưu tiên)
+### 11.1. Rule-Level Exception (Preferred)
 
-Ví dụ `bannedDependencies/includes` trong module cụ thể. Nó cho phép một artifact/version nhưng những dependency khác vẫn bị chặn. Đây là chiến lược trong demo.
+For instance, `bannedDependencies/includes` in a specific module. It permits one artifact/version while keeping all other banned dependencies blocked. This is the strategy used in the demo.
 
-### 11.2. Execution-level exception (chỉ khi cần)
+### 11.2. Execution-Level Exception (Only When Necessary)
 
-Đôi khi plugin không có mechanism `includes` hoặc suppression đủ hẹp. Nếu parent tách các executions `environment-baseline` và `dependency-policy`, module con có thể điều chỉnh đúng execution `dependency-policy`. Chẳng hạn:
+Sometimes a plugin lacks a sufficiently narrow `includes` or suppression mechanism. When the parent separates `environment-baseline` and `dependency-policy` executions, a child can adjust just `dependency-policy`. For example:
 
 ~~~xml
 <execution>
@@ -804,19 +804,19 @@ Ví dụ `bannedDependencies/includes` trong module cụ thể. Nó cho phép m�
 </execution>
 ~~~
 
-Đây là **anti-pattern để phân tích**, không thêm vào demo runnable: nó bỏ **toàn execution dependency policy** trong module. Environment execution có thể vẫn chạy do ID khác, nhưng quality risk cao hơn include exception.
+This is an **anti-pattern for analysis** (do not add to the runnable demo): it disables **the entire dependency-policy execution** in that module. The environment execution still runs due to its distinct ID, yet the quality risk is much higher than a single include exception.
 
-Nếu buộc phải dùng, cần issue, phê duyệt, giới hạn modules, hạn gỡ bỏ và CI chứng minh các executions khác vẫn chạy. Nếu có thể mở phạm vi theo một rule duy nhất, không chọn skip execution.
+If forced to use it, require a tracked issue, approval, module scope limits, expiration date, and CI verification that other executions still run. Whenever a single-rule exception is possible, never skip the whole execution.
 
-### 11.3. Plugin-level/global skip (nguy hiểm nhất)
+### 11.3. Plugin-Level / Global Skip (Most Dangerous)
 
 ~~~bash
 mvn -Denforcer.skip=true verify
 ~~~
 
-Theo Enforcer usage, đây là user property để skip kiểm tra. Lệnh này có thể bypass tất cả Enforcer executions trong phạm vi build, bao gồm Java/Maven requirements và dependency policy. **Không dùng nó trong pipeline chính thức chỉ vì một exception legacy**.
+Per Enforcer usage docs, this user property skips checks. It bypasses all Enforcer executions across the build, including Java/Maven requirements and dependency policies. **Never use it in official pipelines merely to work around a legacy exception.**
 
-Tương tự:
+Similarly:
 
 ~~~xml
 <configuration>
@@ -824,63 +824,63 @@ Tương tự:
 </configuration>
 ~~~
 
-đặt tại mức toàn plugin của một module có thể bỏ nhiều rules hơn dự định. Đặt trong parent còn nguy hiểm hơn vì lan sang mọi module con.
+placed at the plugin level of a module disables more rules than intended. Placing it in the parent is even worse, disabling checks across every child module.
 
-### 11.4. `fail=false` không phải PASS đúng nghĩa
+### 11.4. `fail=false` Is Not a Genuine PASS
 
-Enforcer hỗ trợ `fail=false`: lỗi rule có thể được ghi dưới dạng warning thay vì fail build. Điều đó không có nghĩa policy đã đạt; cần tách rõ **violation tồn tại** và **build gate quyết định fail hay không**.
+Enforcer supports `fail=false`: rule violations are logged as warnings instead of failing the build. That does not mean the policy passed; keep **whether a violation exists** distinct from **whether the build gate fails**.
 
-Một rule có thể hỗ trợ `level=WARN`, nhưng cảnh báo cũng không thay cho ngoại lệ có thời hạn. Nếu organization muốn chuyển dần sang enforce, giai đoạn warning cần được ghi nhận/giám sát trước khi bật error.
+Individual rules support `level=WARN`, though warnings still do not replace time-bounded exceptions. If an organization is phasing in enforcement, the warning period should be monitored and tracked before promoting to `ERROR`.
 
-## 12. Mẫu quản trị ngoại lệ: không chỉ là XML comment
+## 12. Exception Governance Template: More Than an XML Comment
 
-Một exception nên được nhìn như **khoản nợ kỹ thuật được kiểm soát**, không phải một dòng cấu hình lặng lẽ.
+Treat an exception as **managed technical debt**, not a silent config tweak.
 
-Một mẫu record (đây là **ví dụ quy trình**, không phải metadata mà Maven tự hiểu):
+Sample record (a **process example**, not metadata parsed by Maven):
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
 | Exception ID | `QG-017` |
 | Module | `legacy-adapter` |
 | Gate/rule | Enforcer `dependency-policy` / `bannedDependencies` |
-| Chính xác thứ được cho phép | `commons-logging:commons-logging:1.2` |
-| Lý do | Module tích hợp hệ thống cũ chưa thể thay adapter ngay. |
-| Rủi ro | Phụ thuộc thư viện nằm ngoài chính sách chung. |
-| Người phụ trách | Owner của module legacy. |
-| Người phê duyệt | Người chịu trách nhiệm quality/security policy. |
-| Ticket | Một issue có thể truy vết trong hệ thống của nhóm. |
-| Hạn xem xét | Ngày cụ thể do team quyết định, không được bỏ trống dài hạn. |
-| Kế hoạch gỡ | Thay adapter/logging API, xóa `includes`, chạy lại tests. |
-| Bằng chứng | CI run, dependency tree, effective POM, negative test. |
+| Exact allowance | `commons-logging:commons-logging:1.2` |
+| Rationale | Module integrates a legacy system whose adapter cannot yet be replaced. |
+| Risk | Relies on a library outside standard policy. |
+| Owner | Legacy module owner. |
+| Approver | Quality/security policy owner. |
+| Ticket | Traceable issue in the team's tracker. |
+| Review deadline | Specific date set by the team, never open-ended indefinitely. |
+| Removal plan | Migrate adapter/logging API, remove `includes`, re-run tests. |
+| Evidence | CI run, dependency tree, effective POM, negative test. |
 
-Các giá trị `QG-017`, owner, ticket là **ví dụ**, không phải sự kiện có thật. Khi dùng trong tổ chức, thay bằng thông tin đã được phê duyệt, tránh tự dựng approval.
+Values like `QG-017`, owner, and ticket are **examples**, not real records. In production, substitute approved data rather than inventing approvals.
 
-### Vì sao cần thời hạn?
+### Why Require an Expiration Date?
 
-Một exception được thêm vì "đang migrate" có thể còn trong POM nhiều năm. Nếu không có expiry/review cadence và trách nhiệm, cổng chất lượng dần trở thành danh sách ngoại lệ vô hạn.
+An exception added "during migration" can linger in a POM for years. Without expiration, periodic reviews, and clear ownership, quality gates degrade into an unbounded exception list.
 
-POM XML comment **không tự hết hạn**. Có thể dùng:
+POM XML comments **never expire on their own**. Use:
 
-- PR/issue với due date và người phụ trách.
-- CI script kiểm tra exception registry (ví dụ YAML/JSON được quản lý riêng).
-- Review định kỳ policies, số ngoại lệ và mức nghiêm trọng.
-- Automation có kiểm soát để nhắc owner kiểm tra trước khi hết hạn.
+- PRs/issues with explicit due dates and owners.
+- CI scripts validating an exception registry (e.g., separately managed YAML/JSON).
+- Periodic audits of policies, exception counts, and severity.
+- Controlled automation reminding owners ahead of expiration.
 
-Khi policy được đổi, cần review lại tất cả exceptions: một exception hợp lệ theo luật cũ có thể vượt quá phạm vi khi luật mới thay đổi.
+Whenever a policy changes, re-audit all exceptions: an exception valid under old rules may exceed safe bounds once new rules take effect.
 
-## 13. Quản lý ngoại lệ Checkstyle cho một file và một rule
+## 13. Managing Checkstyle Exceptions for One File and One Rule
 
-Một tình huống khác: parent áp dụng Checkstyle để kiểm tra style, nhưng một source file generated hoặc legacy chưa thể đáp ứng **một** rule cụ thể.
+Another common scenario: the parent enforces Checkstyle across modules, yet one generated or legacy source file cannot yet comply with **one** specific rule.
 
-Không nên:
+Do not use:
 
 ~~~xml
 <skip>true</skip>
 ~~~
 
-để tắt Checkstyle toàn module nếu chỉ có một file vi phạm.
+to silence Checkstyle for the whole module when only one file violates a rule.
 
-Checkstyle hỗ trợ **SuppressionFilter**. Cấu hình minh họa tại `checkstyle.xml`:
+Checkstyle supports **`SuppressionFilter`**. Illustrative setup in `checkstyle.xml`:
 
 ~~~xml
 <?xml version="1.0"?>
@@ -897,7 +897,7 @@ Checkstyle hỗ trợ **SuppressionFilter**. Cấu hình minh họa tại `check
 </module>
 ~~~
 
-File suppression riêng, ví dụ `checkstyle-suppressions.xml`:
+Dedicated suppression file, e.g., `checkstyle-suppressions.xml`:
 
 ~~~xml
 <?xml version="1.0"?>
@@ -910,9 +910,9 @@ File suppression riêng, ví dụ `checkstyle-suppressions.xml`:
 </suppressions>
 ~~~
 
-Đây là **các file minh họa cho một cấu hình Checkstyle khác**, không phải file cần có trong dự án Enforcer runnable ở mục 7. Pattern ở `files` là regular expression; cần xác nhận cách plugin đưa đường dẫn và tên checks vào báo cáo theo Checkstyle version thực tế.
+These are **illustrative files for a separate Checkstyle setup**, not files needed in the runnable Enforcer project in Section 7. The `files` attribute is a regular expression; verify how your Checkstyle version formats file paths and check names in reports.
 
-Trong Maven Checkstyle Plugin, một mảnh configuration có thể dùng:
+In Maven Checkstyle Plugin, a configuration snippet might look like:
 
 ~~~xml
 <configuration>
@@ -921,23 +921,23 @@ Trong Maven Checkstyle Plugin, một mảnh configuration có thể dùng:
 </configuration>
 ~~~
 
-**Điểm khác biệt:** Enforcer `bannedDependencies/includes` loại trừ một artifact khỏi danh sách bị cấm; Checkstyle `SuppressionFilter` loại trừ một **loại vi phạm** tại file/đường dẫn phù hợp. Hai cơ chế đều tuân thủ tư tưởng ngoại lệ nhỏ, nhưng cú pháp và ý nghĩa thuộc **hai plugin khác nhau**.
+**Key difference:** Enforcer `bannedDependencies/includes` exempts an artifact from a denylist; Checkstyle `SuppressionFilter` suppresses a **violation type** on matching files/paths. Both follow the least-scope exception philosophy, yet their syntax and semantics belong to **two different plugins**.
 
-Đừng cấu hình `suppressionsLocation` mà quên khai báo `SuppressionFilter` trong rule set, hoặc cho rằng file suppressions được Maven tự áp dụng cho mọi plugin. Khi triển khai thật, nên có một negative test chứng minh rule style vẫn chặn những file không được miễn trừ.
+Never set `suppressionsLocation` while forgetting to declare `SuppressionFilter` in the ruleset, or assume Maven applies suppressions globally across plugins. In real rollouts, write a negative test proving the style rule still blocks unexempted files.
 
-## 14. JaCoCo coverage gate: ngoại lệ phải dựa trên dữ liệu đúng
+## 14. JaCoCo Coverage Gates: Exceptions Must Rest on Accurate Data
 
-Với coverage, tổ chức có thể đặt threshold ở parent nhưng phải cân nhắc bản chất module:
+For coverage, an organization can set parent thresholds while respecting module differences:
 
-- Java library có unit tests có thể kiểm theo `LINE COVEREDRATIO`.
-- DTO generated code hoặc mapping code đặc thù có thể cần policy riêng cho generated artifacts.
-- Integration-test module có thể cần kết hợp dữ liệu từ Failsafe, không chỉ Surefire.
-- Parent aggregator `packaging=pom` không có bundle bytecode giống JAR module.
-- Module mới rất nhỏ hoặc chưa có tests cần **quy tắc rõ**, không tự gán coverage=100% chỉ vì không có file report.
+- Java libraries with unit tests can enforce `LINE COVEREDRATIO`.
+- Generated DTOs or specialized mapping modules may need dedicated policies for generated artifacts.
+- Integration-test modules may need combined Failsafe data rather than Surefire alone.
+- `packaging=pom` parent aggregators have no bytecode bundle like JAR modules.
+- Tiny new modules or testless modules need **explicit rules**, rather than defaulting to 100% coverage just because a report is missing.
 
-JaCoCo Maven Plugin có goal `prepare-agent` để chuẩn bị agent, `report` tạo báo cáo, `check` đánh giá ngưỡng theo rule cấu hình; `check` thường bind ở phase `verify`. Muốn một gate hiệu lực, phải bảo đảm **execution data thực sự được sinh**, report/check được gọi và rule áp dụng đúng module.
+JaCoCo Maven Plugin provides `prepare-agent` to attach the agent, `report` to generate reports, and `check` to enforce rule thresholds (usually bound to `verify`). For a gate to work, **execution data must actually be generated**, `report`/`check` must run, and rules must target the right modules.
 
-Ví dụ **mảnh cấu hình check**:
+Example **check configuration snippet**:
 
 ~~~xml
 <execution>
@@ -963,27 +963,27 @@ Ví dụ **mảnh cấu hình check**:
 </execution>
 ~~~
 
-Mảnh này **không phải POM chạy JaCoCo hoàn chỉnh**: còn cần plugin declaration/version, cách chuẩn bị agent và lifecycle phù hợp. Với Surefire/Failsafe, không dùng `forkCount=0` nếu mong JaCoCo agent gắn qua `argLine` của forked JVM. Nếu Surefire `argLine` có cấu hình riêng, cần bảo toàn cách JaCoCo cấp JVM agent options.
+This snippet **is not a complete runnable JaCoCo POM**: it still requires plugin declaration/version, agent setup, and matching lifecycle bindings. With Surefire/Failsafe, never use `forkCount=0` when attaching the JaCoCo agent via `argLine` on forked JVMs. If Surefire customizes `argLine`, preserve JaCoCo's agent options.
 
-Một ngoại lệ coverage đúng nên:
+A proper coverage exception should:
 
-1. Chỉ ra **module/bundle/package** cần policy đặc biệt.
-2. Xác định ngưỡng, rule hoặc danh sách generated files rõ ràng.
-3. Tránh tắt toàn bộ `jacoco:check` ở parent để "giải cứu" một module.
-4. Có ticket, owner và ngày xem xét.
-5. Được kiểm chứng bằng cả report, check goal và negative test khi thích hợp.
+1. Identify the exact **module/bundle/package** needing a special policy.
+2. Specify explicit thresholds, rules, or generated-file lists.
+3. Avoid disabling `jacoco:check` in the parent just to "rescue" one module.
+4. Carry a ticket, owner, and review date.
+5. Be verified with reports, the `check` goal, and negative tests where appropriate.
 
-Không nên dùng `jacoco.skip=true` toàn CI để né một module chưa đạt ngưỡng. Nếu muốn ngưỡng khác nhau, có thể dùng cấu hình/inheritance riêng từng child nhưng cần xác nhận effective POM.
+Never set `jacoco.skip=true` across CI to dodge one module below threshold. If modules need different thresholds, override configuration/inheritance per child and verify the effective POM.
 
-## 15. Surefire và Failsafe: không biến "không có test" thành PASS
+## 15. Surefire and Failsafe: Never Turn "Zero Tests" into PASS
 
-Trong quality policy, test gate không chỉ là câu lệnh `mvn test`.
+In quality policies, a test gate is more than `mvn test`.
 
 ### Surefire
 
-Surefire thường chạy unit tests ở phase `test` và ghi `target/surefire-reports`. Một build được đánh dấu SUCCESS không chứng minh **mọi module đã chạy đủ test** nếu chúng bị skip hoặc test discovery patterns không phù hợp.
+Surefire typically runs unit tests at `test` and writes `target/surefire-reports`. A `BUILD SUCCESS` status does not prove **every module ran enough tests** if tests were skipped or discovery patterns missed them.
 
-Có thể cấu hình `failIfNoTests` cho những Java modules **bắt buộc có unit tests**:
+You can set `failIfNoTests` on Java modules **required to have unit tests**:
 
 ~~~xml
 <configuration>
@@ -991,29 +991,29 @@ Có thể cấu hình `failIfNoTests` cho những Java modules **bắt buộc c�
 </configuration>
 ~~~
 
-Nhưng nếu áp cứng cho parent packaging `pom` hoặc modules vốn không có tests, cần cân nhắc execution/lifecycle. Trong demo `core` và `legacy-adapter` đều có JUnit tests, nên có thể kiểm tra reports mà không cần ép property này trên mọi loại module.
+However, if applied rigidly to a `pom` parent or test-free modules, consider execution/lifecycle placement carefully. In the demo, both `core` and `legacy-adapter` have JUnit tests, so reports can be inspected without forcing that property indiscriminately on every module type.
 
 ### Failsafe
 
-Failsafe thường chạy integration tests ở `integration-test` và kiểm tra kết quả tại `verify`. Nếu một module không có IT nhưng team không yêu cầu IT ở module đó, đừng đặt một `failIfNoTests=true` chung không phân biệt module khiến build fail giả.
+Failsafe runs integration tests at `integration-test` and checks results at `verify`. If a module has no ITs and policy does not require them there, avoid applying a blanket `failIfNoTests=true` across all modules that causes false build failures.
 
-Nếu module bắt buộc chạy IT, chính sách nên kiểm tra số tests thực sự và goal `failsafe:verify` đã chạy; không chỉ kiểm tra thư mục report có tồn tại.
+Where ITs are mandatory, policy should verify actual executed test counts and that `failsafe:verify` ran, rather than merely checking whether the report directory exists.
 
-### Ngoại lệ test policy phải có mục tiêu rõ
+### Test Policy Exceptions Must Be Targeted
 
-Thay vì global `-DskipTests`:
+Instead of global `-DskipTests`:
 
-- Cho phép một module chưa có IT bằng cách cấu hình **chỉ Failsafe của module đó**, còn unit tests vẫn chạy.
-- Ghi lý do: chưa có external environment hay integration suite nào?
-- Xác định thời hạn và owner của kế hoạch thêm tests.
-- Kiểm chứng trong CI: module còn chạy Enforcer/JUnit unit gate?
-- Không cho phép bypass test ở các modules critical mà không có phê duyệt.
+- Exempt a module lacking ITs by configuring **only Failsafe in that module**, keeping unit tests active.
+- Document why: missing external environment or integration suite?
+- Record a deadline and owner for adding tests.
+- Verify in CI: does the module still pass Enforcer and JUnit unit gates?
+- Prohibit test bypasses on critical modules without formal approval.
 
-Một policy chung chỉ có giá trị nếu pipeline công bố **gate nào đã chạy, gate nào bị miễn, gate nào không áp dụng**.
+A shared policy works only when the pipeline explicitly reports **which gates ran, which were exempted, and which did not apply**.
 
-## 16. Đừng nhầm Maven profiles với cơ chế ngoại lệ an toàn
+## 16. Do Not Confuse Maven Profiles with Safe Exception Mechanisms
 
-Một số nhóm tạo profile:
+Some teams create profiles like:
 
 ~~~xml
 <profile>
@@ -1025,99 +1025,99 @@ Một số nhóm tạo profile:
 </profile>
 ~~~
 
-Đây là **anti-pattern để phân tích**, không thêm vào demo runnable. Profile này cho phép tắt nhiều gates, dễ bị CI vô tình bật hoặc bị người dùng dùng làm lối tắt thường xuyên.
+This is an **anti-pattern for analysis** (do not add to the runnable demo). Such a profile turns off multiple gates at once, risks accidental activation in CI, and invites habitual developer shortcuts.
 
-Profiles có thể thích hợp cho những kiểm tra **phụ thuộc môi trường** (ví dụ module platform-specific, integration environment), nhưng chúng phải:
+Profiles can suit **environment-dependent** checks (e.g., platform-specific modules, integration environments), provided they:
 
-- Có tên nêu rõ phạm vi thay vì “bỏ hết”.
-- Được kích hoạt/khóa tại đúng pipeline.
-- Giữ các baseline gates không liên quan.
-- Có output cho thấy profile nào active.
-- Có negative test hoặc guard để không âm thầm skip khi release build.
+- Carry names reflecting specific scope rather than "skip everything."
+- Are activated/locked appropriately per pipeline.
+- Keep unrelated baseline gates active.
+- Log clearly which profiles were active.
+- Have negative tests or guards so release builds never skip checks silently.
 
-Chạy `mvn help:active-profiles` và xem effective POM trong profile phù hợp giúp phát hiện policy bị thay bởi activation conditions.
+Running `mvn help:active-profiles` and inspecting effective POMs under active profiles catches policies altered by profile activation conditions.
 
-### Không dùng property "skip" làm hợp đồng ngoại lệ lâu dài
+### Never Use "Skip" Properties as Long-Term Exception Contracts
 
-Các tham số như `-Denforcer.skip=true`, `-Dcheckstyle.skip=true` hay `-DskipTests` tiện để chẩn đoán ngắn hạn, nhưng chúng thường có phạm vi **quá rộng**. Một exception thật nên được khai báo và review trong source-controlled configuration hoặc registry riêng, không phụ thuộc một biến môi trường bí mật mà không ai kiểm tra.
+Parameters like `-Denforcer.skip=true`, `-Dcheckstyle.skip=true`, or `-DskipTests` help for short-term debugging, yet their scope is **far too broad**. Real exceptions belong in reviewed, source-controlled configuration or a dedicated registry, not hidden behind unmonitored environment flags.
 
-## 17. Test cổng chất lượng như test phần mềm
+## 17. Test Quality Gates Like Software
 
-Quality configuration cũng có thể lỗi. Hãy làm **positive test** và **negative test**.
+Quality configurations can have bugs too. Run both **positive tests** and **negative tests**.
 
-| Kiểm chứng | Hành động | Kỳ vọng |
+| Verification | Action | Expected Result |
 | --- | --- | --- |
-| Positive baseline | Build source/POM chuẩn trên Maven/JDK đạt yêu cầu. | Enforcer executions + JUnit tests PASS. |
-| Negative environment | Trong bản sao, đặt required Java range không đáp ứng. | Build FAIL ở `environment-baseline`. |
-| Negative dependency | Trong bản sao, bỏ include trong legacy module. | Build FAIL ở `dependency-policy`. |
-| Exception scope | Giữ include chỉ ở legacy module. | `core` vẫn không có quyền dùng dependency bị cấm. |
-| Effective model | Xem effective POM của cả core và legacy. | Rules inherited và include xuất hiện đúng nơi. |
-| CI test gate | `mvn clean verify`, đọc Surefire reports. | 2 core tests và 1 legacy test chạy. |
-| Profile test | Bật đúng CI/release profile. | Các gates bắt buộc vẫn được thực thi. |
-| Regression cleanup | Gỡ exception khi không còn dependency cũ. | Mọi modules PASS mà không cần include. |
+| Positive baseline | Build clean source/POM on compliant Maven/JDK. | Enforcer executions + JUnit tests PASS. |
+| Negative environment | In a copy, set an unattainable required Java range. | Build FAILs at `environment-baseline`. |
+| Negative dependency | In a copy, remove `include` in the legacy module. | Build FAILs at `dependency-policy`. |
+| Exception scope | Keep `include` only in the legacy module. | `core` remains barred from the banned dependency. |
+| Effective model | Inspect effective POMs of both `core` and `legacy-adapter`. | Rules inherit and `include` appears only where intended. |
+| CI test gate | `mvn clean verify`, read Surefire reports. | 2 `core` tests and 1 legacy test execute. |
+| Profile test | Activate the real CI/release profile. | Mandatory gates still execute. |
+| Regression cleanup | Remove exception once legacy dep is gone. | All modules PASS without `include`. |
 
-**Mọi negative tests làm hỏng cấu hình phải diễn ra trên branch/checkout tạm hoặc được hoàn tác có kiểm soát**. Không tạo lỗi giả ngay trên branch release rồi dựa vào việc nhớ sửa lại.
+**Every negative test breaking configuration must run on a temporary branch/checkout or be cleanly reverted.** Never inject fake breaks directly on a release branch hoping someone remembers to undo them.
 
-### Vì sao cần kiểm tra vị trí và tên execution?
+### Why Check Execution Placement and IDs?
 
-Maven plugin executions có `id`; khi parent/child cùng khai báo execution ID, Maven dùng cơ chế merge/inheritance. Nếu child dùng ID mới (ví dụ `dependency-policy-legacy` thay vì `dependency-policy`), nó có thể **tạo execution thứ hai**, không phải override policy gốc. Kết quả là rule cấm vẫn chạy và legacy module vẫn FAIL.
+Maven plugin executions have an `id`; when parent and child share the same execution ID, Maven merges/inherits configuration. If a child creates a new ID (such as `dependency-policy-legacy` instead of `dependency-policy`), it **adds a second execution** rather than overriding the parent policy. The original ban rule still executes and the legacy module still FAILs.
 
-Do đó khi tùy biến execution: giữ đúng plugin coordinates, đúng execution ID, đọc effective POM và logs. Không suy luận từ tên file.
+Thus when customizing executions: match exact plugin coordinates, match exact execution IDs, and verify with effective POMs and logs. Never guess from filenames.
 
-### Vì sao không chỉ nhìn `BUILD SUCCESS`?
+### Why Not Look Only at `BUILD SUCCESS`?
 
-Một module không bật `-am` khi build chọn lọc có thể dùng dependency binary cũ; một plugin đặt trong management có thể không chạy; một profile có thể tắt gate; một suite có thể không discover tests. Quality gate QA cần **bằng chứng rule đã chạy và có thể fail**, không chỉ exit code 0.
+A selective build missing `-am` can consume stale binaries; a plugin in `pluginManagement` might never execute; a profile might disable gates; a suite might discover zero tests. Quality gate QA requires **evidence that rules executed and can fail**, not merely exit code `0`.
 
-## 18. Triển khai ở CI/CD với bằng chứng có thể kiểm tra
+## 18. Deploying in CI/CD with Auditable Evidence
 
-Một pipeline Maven đa module có thể bắt đầu:
+A multi-module Maven pipeline can start with:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Khi chỉ muốn kiểm tra legacy module cùng upstream:
+When testing only the legacy module plus upstream dependencies:
 
 ~~~bash
 mvn -B -ntp -pl :legacy-adapter -am clean verify
 ~~~
 
-Các bước CI nên:
+CI steps should:
 
-1. Dùng Maven/JDK versions được công bố rõ.
-2. Checkout đúng commit và dùng root aggregator POM.
-3. Ghi lại active profiles và Maven command thực tế.
-4. Chạy các Enforcer executions, Surefire và các quality plugin khác được bind.
-5. Tải/lưu Surefire, Failsafe, Checkstyle, JaCoCo reports khi có; không để report mất khi job fail.
-6. Phân biệt **FAIL**, **PASS**, **NOT RUN** và **APPROVED EXCEPTION** cho từng gate.
-7. Xuất danh sách ngoại lệ đang active (module, rule, artifact/file, owner, expiry).
-8. So phạm vi exception với policy đã duyệt; thay đổi ngoại lệ phải qua code review.
-9. Kiểm tra không có cờ skip toàn cục ngoài chính sách.
-10. Lưu build ID, commit, Maven/JDK/plugin versions và hạn xử lý các ngoại lệ.
+1. Use clearly declared Maven/JDK versions.
+2. Check out the exact commit and build from the root aggregator POM.
+3. Log active profiles and exact Maven commands.
+4. Execute bound Enforcer executions, Surefire, and all other quality plugins.
+5. Collect/archive Surefire, Failsafe, Checkstyle, and JaCoCo reports when present, even when jobs fail.
+6. Distinguish **FAIL**, **PASS**, **NOT RUN**, and **APPROVED EXCEPTION** per gate.
+7. Surface active exceptions (module, rule, artifact/file, owner, expiration).
+8. Validate exception scopes against approved policy; require code review for exception changes.
+9. Reject unauthorized global skip flags.
+10. Record build ID, commit SHA, Maven/JDK/plugin versions, and exception deadlines.
 
-**Không gửi secrets vào logs:** effective POM và debug output có thể chứa repository URLs, properties hoặc cấu hình nhạy cảm. Giới hạn artifact access phù hợp.
+**Never leak secrets into logs:** effective POMs and debug output can reveal repository URLs, properties, or sensitive config. Restrict artifact access appropriately.
 
-### Ví dụ bảng CI Quality Gate
+### Example CI Quality Gate Table
 
-| Module | JDK/Maven | Dependency rule | Unit tests | Ngoại lệ | Kết luận |
+| Module | JDK/Maven | Dependency Rule | Unit Tests | Exception | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| `core` | PASS | PASS | 2 PASS | Không | PASS |
-| `legacy-adapter` | PASS | PASS sau include hẹp | 1 PASS | JCL 1.2, được duyệt | PASS với ngoại lệ |
-| Module chưa được build | NOT RUN | NOT RUN | NOT RUN | Không kết luận | UNKNOWN |
+| `core` | PASS | PASS | 2 PASS | None | PASS |
+| `legacy-adapter` | PASS | PASS after narrow include | 1 PASS | JCL 1.2, approved | PASS with exception |
+| Unbuilt module | NOT RUN | NOT RUN | NOT RUN | No conclusion | UNKNOWN |
 
-Bảng mang tính minh họa; không có tool nào tự tạo đầy đủ status, approval và expiry chỉ từ XML POM. CI/quality governance phải định nghĩa cách thu thập và xác minh các trạng thái này.
+This table is illustrative; no tool generates full statuses, approvals, and expirations from a POM XML alone. CI and quality governance must collect and verify those states.
 
-## 19. Những tình huống khó và trade-off
+## 19. Tricky Scenarios and Trade-Offs
 
-### 19.1. Parent POM có module không phải Java
+### 19.1. Parent POMs Serving Non-Java Modules
 
-Nếu parent được dùng bởi frontend, documentation, BOM hoặc `packaging=pom` modules, không phải plugin nào cũng áp dụng giống nhau. Enforcer runtime/version rule có thể hợp lệ cho root POM; JaCoCo coverage cho POM-only module thường cần skip hoặc execution scope riêng theo thiết kế.
+If frontend, documentation, BOM, or `packaging=pom` modules inherit from a shared parent, not every plugin applies uniformly. Enforcer runtime/version rules work at root; JaCoCo coverage on POM-only modules usually needs skipping or targeted execution scoping by design.
 
-Đặt **baseline phổ quát** ở parent chung, còn **gate đặc thù ngôn ngữ/module type** trong parent tầng dưới hoặc plugin activation ở nhóm modules phù hợp.
+Place **universal baselines** in the top parent, and **language/module-type-specific gates** in intermediate parents or targeted module groups.
 
-### 19.2. Parent nhiều tầng
+### 19.2. Multi-Tier Parents
 
-Một tổ chức có thể có:
+An organization might structure parents as:
 
 ~~~text
 organization-parent
@@ -1129,100 +1129,100 @@ organization-parent
           └── service
 ~~~
 
-Parent tầng tổ chức đặt Maven/JDK/security baseline; parent tầng library/service đặt Checkstyle, Surefire, Failsafe, JaCoCo thresholds phù hợp. Child chỉ khai báo ngoại lệ nhỏ.
+The organization parent sets Maven/JDK/security baselines; library/service parents set Checkstyle, Surefire, Failsafe, and JaCoCo thresholds. Child modules declare only minimal exceptions.
 
-Cần xác minh chính xác `<parent>` chain, không cho rằng module ở cùng Git repository luôn kế thừa cùng policy. Nếu một child dùng parent từ remote Maven repository, phiên bản parent policy có thể khác những modules khác; phải kiểm tra effective POM và version release process.
+Always verify the exact `<parent>` chain instead of assuming modules in the same Git repo share the same policy. If a child pulls a parent from a remote Maven repository, its parent policy version may lag behind sibling modules; audit effective POMs and parent release workflows.
 
-### 19.3. Exception cho transitive dependency
+### 19.3. Exceptions for Transitive Dependencies
 
-`bannedDependencies` mặc định tìm cả transitive dependencies. Nếu violation nằm ở dependency gián tiếp, có thể:
+`bannedDependencies` inspects transitive dependencies by default. When a violation arrives indirectly, you can:
 
-- Nâng dependency trực tiếp để lấy transitive version khác.
-- Dùng Maven `<exclusions>` tại đúng cạnh dependency nếu thư viện bị cấm không cần dùng.
-- Thay thư viện hoặc kiến trúc phụ thuộc.
-- Nếu thực sự không tránh được, khai báo include exception hẹp, có owner và expiry.
+- Upgrade the direct dependency to pick up a compliant transitive version.
+- Use Maven `<exclusions>` on that specific dependency edge if the banned library is unneeded.
+- Replace the library or adjust dependency architecture.
+- If genuinely unavoidable, declare a narrow include exception with an owner and expiration.
 
-Đừng tắt `searchTransitive` toàn parent chỉ để không nhìn thấy vấn đề: nó có thể bỏ sót những dependency khác cũng bị cấm.
+Never disable `searchTransitive` parent-wide just to hide the problem: that lets other banned dependencies slip in undetected.
 
-### 19.4. Một version ngoại lệ được nâng cấp
+### 19.4. When an Exempted Version Is Upgraded
 
-Trong demo include đúng `commons-logging:commons-logging:1.2`. Nếu dependency đổi lên version khác mà rule ban vẫn giữ nguyên, build **cần fail** cho đến khi policy/approval được review. Đó là ưu điểm của exception có version cụ thể.
+The demo includes exact `commons-logging:commons-logging:1.2`. If the dependency changes to another version while the ban remains, the build **should fail** until policy/approval is reviewed. That is the benefit of version-exact exceptions.
 
-Tuy nhiên nếu policy đã cho phép một dải versions an toàn, có thể mã hóa range phù hợp thay vì cấp exceptions vụn vặt theo từng patch. Quyết định dựa trên threat model/compatibility, không dựa vào convenience.
+If policy approves a safe range of versions, encode the exact range instead of handing out piecemeal patch exceptions. Base the choice on threat models and compatibility, not convenience.
 
-### 19.5. Ngoại lệ che lỗi thật
+### 19.5. Exceptions Masking Real Risks
 
-Một module có thể PASS vì include, nhưng điều đó không chứng minh thư viện đã an toàn. Build gate chỉ thực thi **chính sách đã cấu hình**, không thay cho vulnerability scanning hay threat analysis. Exception record phải nêu rủi ro được chấp nhận và biện pháp hạn chế đi kèm.
+A module may PASS thanks to an `include`, yet that does not certify the library is safe. Build gates only enforce **configured policies**, never replacing vulnerability scanning or threat analysis. Exception records must document accepted risks and compensating controls.
 
-### 19.6. Parent thay policy và ảnh hưởng diện rộng
+### 19.6. Broad Impact of Parent Policy Updates
 
-Nếu cập nhật Enforcer exclude từ một artifact thành cả group wildcard, mọi child có thể bị ảnh hưởng; những includes cũ có thể vô tình cho phép nhiều hơn dự kiến, hoặc mất hiệu lực. Mỗi policy change nên chạy full Reactor, kiểm tra effective POM ở modules có ngoại lệ và so negative tests.
+Widening an Enforcer exclude from a single artifact to a group wildcard impacts every child; existing includes may inadvertently permit more than intended or stop working. After any policy change, run the full Reactor, inspect effective POMs on modules with exceptions, and run negative tests.
 
-## 20. Các lỗi thường gặp và hướng sửa
+## 20. Common Errors and Remedies
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remedy |
 | --- | --- | --- |
-| Parent có Enforcer config nhưng child không thấy goal chạy. | Plugin chỉ nằm ở pluginManagement hoặc child không inherit parent. | Kiểm tra parent chain, `build/plugins`, effective POM và phase binding. |
-| Child có rule nhưng `mvn verify` vẫn PASS khi vi phạm. | Execution không bind, `skip` hoặc `fail=false`. | Xem effective POM và thử negative test. |
-| Thay execution ở child tạo hai lần Enforcer. | Execution ID khác parent. | Dùng cùng `<id>` nếu định override, xác minh merged model. |
-| Ngoại lệ cho một dependency vẫn bị ban. | `includes` không khớp exact GAV/version, hoặc merge mất includes. | Xem effective rule, dependency tree và version thực tế. |
-| Ngoại lệ lan sang mọi module. | Include được đặt ở parent thay vì child. | Đưa ngoại lệ về POM module và review các inherited settings. |
-| `enforcer.skip=true` khiến cả JDK gate mất hiệu lực. | Skip toàn Enforcer. | Bỏ skip, dùng includes/rule-level exception. |
-| Maven/JDK version vẫn không đạt dù đã include. | Include chỉ áp dụng bannedDependencies. | Sửa môi trường hoặc chính sách hợp lệ, không bypass baseline. |
-| Core không thể resolve dependency legacy. | Dependency ngoài repo hoặc Reactor/POM version lệch. | Kiểm tra đúng repositories, tọa độ và parent/module dependencies. |
-| JaCoCo report trống trên CI. | Agent không chạy, Surefire fork bị tắt, test không được discover. | Kiểm tra `prepare-agent`, `argLine`, `forkCount` và test logs. |
-| Checkstyle suppression không có tác dụng. | Chưa bật `SuppressionFilter`, regex không khớp, path sai. | Kiểm tra configLocation, suppressionsLocation và report. |
-| Checkstyle pass dù source có lỗi. | Chỉ chạy `checkstyle:checkstyle` để sinh report, chưa có fail gate. | Bind `checkstyle:check` với fail policy phù hợp. |
-| `mvn validate` PASS nhưng coverage chưa được kiểm. | JaCoCo check nằm ở `verify`. | Chạy `mvn verify`. |
-| Module không có IT bị fail bởi `failIfNoTests=true`. | Chính sách IT áp dụng đồng loạt không theo loại module. | Tách parent/activation, chỉ buộc IT ở modules bắt buộc. |
-| CI reports xanh nhưng có 0 tests. | Test skip, naming mismatch hoặc provider config. | Kiểm tra test counts, fail-if-no-tests policy theo module. |
-| Parent policy đổi nhưng child dùng version cũ. | Child kế thừa parent release khác. | Rà soát parent coordinates và effective POM. |
-| `BUILD SUCCESS` nhưng thực tế gate không chạy. | Plugin thiếu execution hoặc profile không active. | Log execution + negative test, không tin mỗi exit code. |
-| Exception để mãi không ai gỡ. | Không có owner/expiry/issue. | Ghi registry, review định kỳ, CI guard expiry. |
-| Build chọn lọc dùng binary core cũ. | `-pl` thiếu `-am`. | Chạy `-pl :legacy-adapter -am clean verify`. |
-| Rule chặn một dependency ngoài ý muốn. | Transitive dependency match exclude wildcard. | Xem dependency:tree, sửa dependency/exclusion hoặc exception được duyệt. |
+| Parent defines Enforcer yet child never runs the goal | Plugin only in `pluginManagement` or child doesn't inherit parent | Check parent chain, `build/plugins`, effective POM, phase binding |
+| Child has rule yet `mvn verify` PASSes on violation | Unbound execution, `skip`, or `fail=false` | Inspect effective POM and run negative test |
+| Overriding execution in child runs Enforcer twice | Child used a different execution ID | Use matching `<id>` to override, check merged model |
+| Exempted dependency is still banned | `includes` misses exact GAV/version or merge dropped `includes` | Inspect effective rule, dependency tree, actual version |
+| Exception leaks across every module | `include` placed in parent instead of child | Move exception to child POM and audit inherited settings |
+| `enforcer.skip=true` disables JDK gate too | Skipped all of Enforcer | Remove skip, use `includes`/rule-level exception |
+| Maven/JDK check still fails despite `include` | `include` applies only to `bannedDependencies` | Fix environment or valid policy, never bypass baseline |
+| `core` fails resolving legacy dependency | Missing repo or Reactor/POM version mismatch | Check repositories, coordinates, parent/module deps |
+| Empty JaCoCo report on CI | Agent didn't run, Surefire forks disabled, tests undiscovered | Check `prepare-agent`, `argLine`, `forkCount`, test logs |
+| Checkstyle suppression has no effect | `SuppressionFilter` missing, regex mismatch, wrong path | Check `configLocation`, `suppressionsLocation`, report |
+| Checkstyle passes despite source violations | Ran `checkstyle:checkstyle` report only, no fail gate | Bind `checkstyle:check` with fail policy |
+| `mvn validate` PASSes yet coverage went unchecked | JaCoCo check is in `verify` | Run `mvn verify` |
+| IT-less module fails on `failIfNoTests=true` | Uniform IT policy applied regardless of module type | Split parent/activation, require ITs only where applicable |
+| Green CI reports with 0 tests | Skipped tests, naming mismatch, provider config | Check test counts, per-module `failIfNoTests` policy |
+| Parent policy changed yet child runs old version | Child inherits an older released parent | Audit parent coordinates and effective POM |
+| `BUILD SUCCESS` yet gate never executed | Missing execution or inactive profile | Check execution logs + negative tests, not just exit code |
+| Exceptions linger forever unremoved | Missing owner/expiry/issue | Maintain registry, periodic audits, CI expiry guards |
+| Selective build uses stale `core` binary | `-pl` omitted `-am` | Run `-pl :legacy-adapter -am clean verify` |
+| Rule blocks an unexpected dependency | Transitive dependency matched exclude wildcard | Run `dependency:tree`, update dep/exclusion or approved exception |
 
-## 21. Checklist thiết kế và review quality policy
+## 21. Quality Policy Design and Review Checklist
 
-### 21.1. Chính sách parent
+### 21.1. Parent Policy
 
-- [ ] Parent POM là nguồn cấu hình chung có version và ownership rõ.
-- [ ] Các modules thực sự khai báo `<parent>` đúng; không nhầm aggregation với inheritance.
-- [ ] Plugin versions được ghim/managed, không phụ thuộc phiên bản mặc định thay đổi theo môi trường.
-- [ ] Các quality goals được kích hoạt bằng `build/plugins` và executions/lifecycle đúng.
-- [ ] Enforcer Maven/JDK baseline không bị skip ở modules con.
-- [ ] Source/test/coverage gates áp dụng đúng loại module, không buộc POM-only modules có Java coverage.
-- [ ] Có cách xác minh effective POM và execution logs trong CI.
+- [ ] Parent POM serves as the shared configuration source with clear versioning and ownership.
+- [ ] Modules explicitly declare `<parent>`; aggregation is not confused with inheritance.
+- [ ] Plugin versions are pinned/managed rather than relying on environment-dependent defaults.
+- [ ] Quality goals are activated via `build/plugins` and proper executions/lifecycles.
+- [ ] Enforcer Maven/JDK baselines cannot be skipped by child modules.
+- [ ] Source/test/coverage gates match module types without forcing Java coverage on POM-only modules.
+- [ ] CI provides ways to verify effective POMs and execution logs.
 
-### 21.2. Phạm vi ngoại lệ
+### 21.2. Exception Scope
 
-- [ ] Có lý do kỹ thuật/kinh doanh cụ thể, không chỉ "để build PASS".
-- [ ] Ngoại lệ gắn **đúng module** chứ không đặt global ở parent.
-- [ ] Chọn scope hẹp nhất: rule, artifact version, file, package, threshold hoặc execution.
-- [ ] Không vô hiệu hóa thêm những gate không liên quan.
-- [ ] Có owner/approver/ticket/expiry và kế hoạch gỡ bỏ.
-- [ ] Đã đọc effective POM sau merge parent/child.
-- [ ] Có positive và negative tests chứng minh policy hoạt động.
-- [ ] CI ghi PASS với ngoại lệ khác PASS không cần ngoại lệ.
-- [ ] Nếu có transitive dependencies, đã kiểm tra cả dependency tree.
-- [ ] Không chấp nhận `enforcer.skip`/`skipTests`/`checkstyle.skip` toàn pipeline một cách vô thức.
+- [ ] Backed by concrete technical/business justification, never just "to turn the build green."
+- [ ] Scoped to **the exact module** rather than placed globally in the parent.
+- [ ] Uses the narrowest scope possible: rule, artifact version, file, package, threshold, or execution.
+- [ ] Leaves unrelated gates enabled.
+- [ ] Has owner, approver, ticket, expiration, and removal plan.
+- [ ] Verified in the merged parent/child effective POM.
+- [ ] Covered by positive and negative tests proving policy enforcement.
+- [ ] CI distinguishes PASS-with-exception from exception-free PASS.
+- [ ] Dependency tree checked whenever transitive dependencies are involved.
+- [ ] Rejects blind pipeline-wide `enforcer.skip`/`skipTests`/`checkstyle.skip`.
 
-### 21.3. Trước khi merge PR
+### 21.3. Before Merging a PR
 
-- [ ] `mvn -B -ntp clean verify` trên Reactor thật PASS.
-- [ ] Đã xem Surefire/Failsafe test count và quality reports.
-- [ ] Không có changes ngoài phạm vi POM/rules/exception.
-- [ ] Chạy negative test trong branch/checkout thử nghiệm.
-- [ ] Plugin and JDK/Maven versions trong CI đúng policy.
-- [ ] Xem security/license impact của dependencies được miễn.
-- [ ] Exception được phê duyệt, có hạn xem lại thực tế.
-- [ ] Có kế hoạch đưa module trở về policy chung.
+- [ ] `mvn -B -ntp clean verify` passes on the real Reactor.
+- [ ] Reviewed Surefire/Failsafe test counts and quality reports.
+- [ ] No extraneous changes outside the intended POM/rules/exception scope.
+- [ ] Ran negative tests on a temporary branch/checkout.
+- [ ] Plugin and JDK/Maven versions in CI comply with policy.
+- [ ] Reviewed security/licensing impact of exempted dependencies.
+- [ ] Exception approved with a realistic review deadline.
+- [ ] Plan exists to bring the module back into standard policy.
 
-## 22. Bài tập thực hành
+## 22. Practical Exercises
 
-### Bài A — xác định kế thừa
+### Exercise A — Identifying Inheritance
 
-Cho root POM có:
+Given a root POM containing:
 
 ~~~xml
 <build>
@@ -1238,85 +1238,85 @@ Cho root POM có:
 </build>
 ~~~
 
-Câu hỏi:
+Questions:
 
-1. Cấu hình này có bảo đảm `enforcer:enforce` được chạy tại `validate` ở mọi child không?
-2. Nếu không, phải khai báo plugin/execution ở đâu?
-3. Nếu child không khai báo `<parent>` trỏ đúng root, child có tự inherit chỉ vì nằm trong `<modules>` không?
-4. Nếu một child tạo execution ID mới, Maven có thể thêm execution hay override cái cũ?
+1. Does this guarantee `enforcer:enforce` runs at `validate` in every child?
+2. If not, where must the plugin/execution be declared?
+3. If a child omits `<parent>` pointing to root, does it inherit automatically just by appearing in `<modules>`?
+4. If a child defines a new execution ID, does Maven add an execution or override the parent's?
 
-**Gợi ý đáp án:** pluginManagement chỉ quản lý cấu hình khi plugin được dùng, không tự tạo phase execution; cần plugin declaration và goal binding ở parent/build hoặc chỗ kích hoạt thích hợp; aggregation khác inheritance; execution ID phải khớp khi muốn override.
+**Answer hints:** `pluginManagement` only manages configuration when a plugin is used and does not create phase executions; declare the plugin and goal binding in parent `build` or wherever activated; aggregation differs from inheritance; execution IDs must match to override.
 
-### Bài B — chạy demo
+### Exercise B — Running the Demo
 
-1. Tạo đầy đủ ba POM và bốn Java files ở mục 7.
-2. Chạy `mvn --version`, `java -version` để xác nhận Maven/JDK.
-3. Chạy `mvn -B -ntp validate`, xác nhận hai Enforcer executions chạy ở các modules.
-4. Chạy `mvn -B -ntp clean verify`, kiểm tra `core` có 2 unit tests và `legacy-adapter` có 1 unit test.
-5. Chạy `java -cp core/target/classes demo.core.Greeting`, xác nhận stdout `Hello Maven from core`.
-6. Chạy `mvn -pl :legacy-adapter -am -B -ntp clean verify` để kiểm chứng selective Reactor.
-7. Xem effective POM của cả hai modules và đối chiếu `dependency-policy`/`environment-baseline`.
-8. Trong bản sao thử nghiệm, bỏ include ở legacy; xác nhận build fail do banned dependency.
-9. Khôi phục include, kiểm tra build PASS; không bỏ baseline gate.
-10. Viết record ngoại lệ với owner, ticket, expiry và điều kiện gỡ (dùng thông tin thật nếu áp dụng vào dự án).
+1. Create all three POMs and four Java files from Section 7.
+2. Run `mvn --version` and `java -version` to confirm Maven/JDK.
+3. Run `mvn -B -ntp validate` and confirm both Enforcer executions run across modules.
+4. Run `mvn -B -ntp clean verify`, checking `core` runs 2 unit tests and `legacy-adapter` runs 1 unit test.
+5. Run `java -cp core/target/classes demo.core.Greeting` and verify stdout `Hello Maven from core`.
+6. Run `mvn -pl :legacy-adapter -am -B -ntp clean verify` to verify selective Reactor execution.
+7. Inspect effective POMs of both modules and verify `dependency-policy` and `environment-baseline`.
+8. In a test copy, remove `include` in legacy and confirm the build fails on the banned dependency.
+9. Restore `include` and confirm PASS while keeping the baseline gate intact.
+10. Draft an exception record with owner, ticket, expiry, and removal criteria (using real details if applying to an actual project).
 
-### Bài C — chọn cách mở ngoại lệ
+### Exercise C — Choosing the Right Exception Approach
 
-Tình huống 1: Checkstyle báo một rule ở một file generated, các file khác đúng.
+Scenario 1: Checkstyle flags one rule in one generated file; all other files pass.
 
-Tình huống 2: Legacy module cần đúng một version của dependency bị ban, các modules còn lại không dùng.
+Scenario 2: A legacy module needs one exact version of a banned dependency; all other modules do not use it.
 
-Tình huống 3: Một module bắt buộc có integration tests nhưng environment chưa sẵn trong CI.
+Scenario 3: A module requires integration tests, yet the CI environment is not ready yet.
 
-Tình huống 4: Parent phải chạy Maven >=3.8 và Java >=17; một developer định dùng `-Denforcer.skip=true` để build bằng Java cũ.
+Scenario 4: Parent requires Maven >= 3.8 and Java >= 17; a developer plans to pass `-Denforcer.skip=true` to build on an older Java.
 
-Hãy đề xuất cho mỗi trường hợp:
+For each case, propose:
 
-- Gate nào cần giữ?
-- Có thể mở ngoại lệ hẹp tới file/rule/artifact/module hay không?
-- Ai duyệt và khi nào hết hạn?
-- Làm positive và negative tests thế nào?
-- Có cần thay CI environment thay vì đổi policy không?
+- Which gates must remain active?
+- Can the exception be narrowed to file/rule/artifact/module?
+- Who approves it and when does it expire?
+- How will you write positive and negative tests?
+- Should the CI environment change instead of altering policy?
 
-**Gợi ý:** (1) suppression đúng file/rule; (2) include đúng artifact/version ở child; (3) xem policy/test environment và có ngoại lệ tạm được ghi nhận cho đúng IT execution khi hợp lệ; (4) nâng JDK/Maven hoặc tuân thủ policy, không skip toàn Enforcer.
+**Hints:** (1) file/rule-specific suppression; (2) exact artifact/version `include` in that child; (3) review test/environment policy and document a temporary IT-only execution exemption if valid; (4) upgrade JDK/Maven or follow policy rather than skipping all of Enforcer.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Aggregator và parent POM khác nhau ở điểm nào?
-- `pluginManagement` có tự kích hoạt goal mới ở một phase không?
-- Khi nào nên đặt Enforcer trong `build/plugins`?
-- Vì sao cần execution ID cố định?
-- `bannedDependencies/includes` có tác dụng gì?
-- Include artifact có tự thêm dependency đó vào classpath không?
-- Vì sao `enforcer.skip=true` quá rộng cho một ngoại lệ?
-- Một module đã PASS `validate` có chứng minh unit tests đã chạy không?
-- `mvn verify` có tự chạy plugin goal chưa được bind không?
-- Làm sao biết một child POM thật sự kế thừa environment gate?
-- Vì sao cổng coverage cần agent execution data trước khi dùng `check`?
-- Checkstyle suppression cần giới hạn theo file và rule như thế nào?
-- Tại sao XML comment không tự làm exception hết hạn?
-- Vì sao negative tests quan trọng với quality policy?
-- Khi nâng version dependency được miễn từ 1.2 lên phiên bản khác, rule nên phản ứng thế nào?
+- How do aggregator and parent POMs differ?
+- Does `pluginManagement` automatically bind a new goal to a phase?
+- When should Enforcer live in `build/plugins`?
+- Why are stable execution IDs essential?
+- What does `bannedDependencies/includes` do?
+- Does listing an artifact in `includes` add it to the classpath?
+- Why is `enforcer.skip=true` too broad for a single exception?
+- Does a module passing `validate` prove unit tests ran?
+- Does `mvn verify` run an unbound plugin goal?
+- How do you verify a child POM actually inherited the environment gate?
+- Why does a coverage gate need agent execution data before running `check`?
+- How should Checkstyle suppressions be scoped by file and rule?
+- Why do XML comments fail to enforce exception expiration?
+- Why are negative tests critical for quality policies?
+- When upgrading an exempted dependency from 1.2 to another version, how should the rule react?
 
-## 23. Kết luận
+## 23. Conclusion
 
-**Chính sách chung đặt ở parent; ngoại lệ có chủ đích đặt đúng module và đúng rule.** Maven hỗ trợ thiết kế này thông qua inheritance, plugin executions, cấu hình được quản lý và cơ chế merge giữa parent/child POM.
+**Shared policies belong in the parent; intentional exceptions belong in the specific module and specific rule.** Maven supports this architecture via inheritance, plugin executions, managed configuration, and parent/child POM merging.
 
-Ghi nhớ:
+Key takeaways:
 
-- `pluginManagement` quản lý defaults, **không đồng nghĩa mọi quality goal đã được bind/thi hành**.
-- `build/plugins` với executions/phase rõ ràng giúp các cổng như Enforcer thực thi và kế thừa theo đúng model.
-- Tách baseline environment rule và dependency policy thành những executions có IDs ổn định giúp quản lý phạm vi ngoại lệ.
-- `bannedDependencies/includes` cho phép một artifact/version mà vẫn giữ rule chặn các trường hợp khác.
-- `enforcer.skip`, `skipTests` hay `checkstyle.skip` là bypass rộng; không dùng như cơ chế ngoại lệ lâu dài nếu chỉ một module/file có vấn đề.
-- Effective POM + logs + positive/negative tests mới chứng minh policy **được áp dụng và có thể phát hiện vi phạm**.
-- Ngoại lệ cần owner, approval, issue, expiry và kế hoạch loại bỏ; Maven XML không tự thực thi những quy tắc quản trị đó.
+- `pluginManagement` manages defaults, **which is not the same as binding/executing every quality goal**.
+- `build/plugins` with explicit executions and phases makes gates like Enforcer execute and inherit cleanly.
+- Separating baseline environment rules from dependency policies across stable execution IDs keeps exception boundaries clear.
+- `bannedDependencies/includes` permits a specific artifact/version while keeping all other violations blocked.
+- `enforcer.skip`, `skipTests`, and `checkstyle.skip` are broad bypasses; never use them as long-term exception mechanisms when only one module or file needs an exemption.
+- Effective POMs + execution logs + positive/negative tests prove a policy **is both active and capable of catching violations**.
+- Exceptions require owners, approvals, tickets, expirations, and removal plans; Maven XML does not enforce governance on its own.
 
-Mục tiêu không phải làm mọi pipeline xanh bằng cách nới chuẩn. Mục tiêu là có **một baseline dễ duy trì, các trường hợp đặc biệt minh bạch, và bằng chứng kiểm chứng được rằng phần lớn hệ thống vẫn chịu cùng chất lượng tối thiểu**.
+The goal is not turning every pipeline green by lowering standards. The goal is **a maintainable baseline, transparent exceptions, and verifiable proof that the rest of the system upholds the same minimum quality bar**.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- Apache Maven — POM Reference (inheritance, pluginManagement, plugin configuration): https://maven.apache.org/pom.html
+- Apache Maven — POM Reference (inheritance, `pluginManagement`, plugin configuration): https://maven.apache.org/pom.html
 - Apache Maven — Guide to Configuring Plugins: https://maven.apache.org/guides/mini/guide-configuring-plugins.html
 - Apache Maven — Guide to Working with Multiple Modules: https://maven.apache.org/guides/mini/guide-multiple-modules.html
 - Apache Maven — Build Lifecycle: https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html

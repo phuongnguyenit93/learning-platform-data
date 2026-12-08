@@ -1,93 +1,93 @@
-# Phân biệt lưu phiên bản với ghi bền dữ liệu xuống thiết bị lưu trữ
+# Distinguishing Versioning from Durable Persistence to Storage
 
-Trong cấu trúc dữ liệu, **lưu phiên bản** thường có nghĩa là sau một lần cập nhật, ta vẫn có thể truy cập trạng thái cũ và trạng thái mới. Một persistent data structure đạt điều này bằng cách tạo phiên bản mới, thường dùng tính bất biến và structural sharing để chia sẻ các phần không đổi. **Ghi bền dữ liệu xuống thiết bị lưu trữ** lại là bảo đảm dữ liệu đã được ghi qua các lớp đệm và có thể phục hồi sau khi tiến trình dừng, hệ điều hành gặp sự cố hoặc mất điện theo mức bảo đảm của hệ thống lưu trữ. Hai khái niệm có liên quan nhưng không thay thế cho nhau: giữ được nhiều phiên bản trong RAM không có nghĩa các phiên bản đó đã được ghi bền xuống SSD hoặc đĩa.
+In data structures, **versioning** usually means that after an update, we can still access both the old state and the new state. A persistent data structure achieves this by creating a new version, typically using immutability and structural sharing to reuse unchanged parts. **Durable persistence to storage** is the guarantee that data has been written through buffering layers and can be recovered after a process stops, an OS crashes, or power fails, according to the storage system's guarantees. The two concepts are related yet do not substitute for each other: retaining multiple versions in RAM does not mean those versions have been durably written to SSD or disk.
 
-Bài thuộc chương **Bất biến và phiên bản** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời phân tích bất biến, thao tác và độ phức tạp thời gian/bộ nhớ. Bài này làm rõ hai nghĩa thường bị gọi chung là “persistence”: khả năng giữ các phiên bản logic của cấu trúc dữ liệu và tính bền vững của dữ liệu trên thiết bị lưu trữ. Ta sẽ đi từ immutable values, structural sharing và MVCC đến buffer, flush, fsync, atomic replace, write-ahead log và phục hồi sau crash, kèm ví dụ Python để thấy ranh giới giữa hai lớp.
+This lesson belongs to the **Immutability and Versions** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds a foundation in data structures through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while analyzing invariants, operations, and time/memory complexity. This lesson clarifies the two meanings often grouped under "persistence": the ability to keep logical versions of a data structure and the durability of data on storage devices. We will move from immutable values, structural sharing, and MVCC to buffers, flush, fsync, atomic replace, write-ahead logs, and crash recovery, accompanied by Python examples showing the boundary between the two layers.
 
-## 1. Hai câu hỏi khác nhau: còn phiên bản cũ không, và dữ liệu có sống sót sau crash không?
+## 1. Two Different Questions: Do Old Versions Remain, and Does Data Survive a Crash?
 
-Hãy xét một ứng dụng chỉnh sửa tài liệu. Người dùng thay đổi nội dung từ phiên bản V1 thành V2.
+Consider a document editing application. A user changes content from version V1 to V2.
 
-Có hai câu hỏi:
+There are two questions:
 
-1. **Versioning:** Sau khi tạo V2, ứng dụng có thể mở lại V1 không? Có thể tạo nhánh mới từ V1 không?
-2. **Durability:** Nếu ứng dụng báo đã lưu V2 rồi máy bị mất điện ngay sau đó, V2 có còn sau khi khởi động lại không?
+1. **Versioning:** After creating V2, can the application reopen V1? Can a new branch be created from V1?
+2. **Durability:** If the application reports V2 is saved and the machine loses power immediately afterward, does V2 still exist after reboot?
 
-Câu hỏi thứ nhất thuộc thiết kế dữ liệu và quản lý phiên bản. Câu hỏi thứ hai thuộc hệ thống lưu trữ, thứ tự ghi, bộ đệm và cơ chế phục hồi.
+The first question belongs to data design and version management. The second question belongs to storage systems, write ordering, buffering, and recovery mechanisms.
 
-Một ứng dụng có thể giữ V1 và V2 trong RAM rất tốt nhưng mất cả hai khi tiến trình bị kết thúc. Ngược lại, một ứng dụng có thể ghi đè một file duy nhất xuống đĩa rất bền nhưng không giữ lịch sử để quay lại V1.
+An application may keep V1 and V2 in RAM cleanly yet lose both when the process terminates. Conversely, an application may durably overwrite a single file on disk without retaining history to revert to V1.
 
-| Khả năng | Lưu phiên bản | Ghi bền xuống storage |
+| Capability | Versioning | Durable persistence to storage |
 | --- | --- | --- |
-| Giữ trạng thái cũ sau cập nhật | Có | Không tự cung cấp |
-| Đọc trạng thái mới nhất | Có | Có nếu đã ghi và phục hồi đúng |
-| Tạo nhánh từ phiên bản cũ | Có thể | Không tự cung cấp |
-| Sống sót sau process crash | Chỉ nếu phiên bản đã được lưu ở nơi còn tồn tại | Mục tiêu chính |
-| Sống sót sau mất điện | Không được bảo đảm chỉ bằng RAM | Phụ thuộc giao thức và storage stack |
-| Chi phí chính | Bộ nhớ cho node/metadata phiên bản | I/O, flush, log, đồng bộ và phục hồi |
+| Keep old state after update | Yes | Not provided automatically |
+| Read latest state | Yes | Yes if written and recovered properly |
+| Branch from old version | Possible | Not provided automatically |
+| Survive process crash | Only if version was stored somewhere still intact | Primary goal |
+| Survive power loss | Not guaranteed by RAM alone | Depends on protocol and storage stack |
+| Primary cost | Memory for version nodes/metadata | I/O, flush, logging, sync, and recovery |
 
-## 2. “Persistent” có hai nghĩa trong kỹ thuật
+## 2. "Persistent" Has Two Technical Meanings
 
-Trong lý thuyết cấu trúc dữ liệu, **persistent data structure** là cấu trúc mà các phiên bản trước vẫn có thể được truy cập sau cập nhật. Từ “persistent” ở đây nói về thời gian sống của các phiên bản logic.
+In data structure theory, a **persistent data structure** is a structure whose previous versions remain accessible after updates. The word "persistent" here refers to the lifetime of logical versions.
 
-Trong hệ thống lưu trữ, **durability** là thuộc tính dữ liệu đã được xác nhận ghi vẫn tồn tại sau sự cố nằm trong phạm vi bảo đảm. Từ “durable” nói về việc dữ liệu đã vượt qua các lớp lưu trữ tạm thời và được ghi theo giao thức phù hợp.
+In storage systems, **durability** is the property that acknowledged written data survives failures within the guaranteed scope. The word "durable" refers to data having passed through volatile buffer layers and being recorded according to an appropriate protocol.
 
-Không nên suy ra durability từ tên “persistent data structure”. Một cây bất biến có thể giữ mười phiên bản trong RAM; nếu không serialize và ghi bền, cả mười phiên bản có thể biến mất khi tiến trình kết thúc.
+Do not infer durability from the name "persistent data structure." An immutable tree can keep ten versions in RAM; without serializing and durably writing them, all ten versions can vanish when the process exits.
 
-Cũng không nên suy ra versioning từ durability. Một file được fsync thành công có thể bền, nhưng nếu lần lưu tiếp theo ghi đè file cũ thì lịch sử trước đó không còn để truy cập.
+Likewise, do not infer versioning from durability. A file successfully fsynced may be durable, yet if the next save overwrites the old file, prior history is no longer accessible.
 
-## 3. Bất biến (immutability) là nền tảng thuận tiện để tạo phiên bản
+## 3. Immutability Is a Convenient Foundation for Versioning
 
-Một đối tượng bất biến không bị thay đổi sau khi tạo. Muốn cập nhật, ta tạo đối tượng mới biểu diễn trạng thái sau cập nhật.
+An immutable object cannot be modified after creation. To update, we create a new object representing the post-update state.
 
-Ví dụ với một stack:
+Example with a stack:
 
-- V0 là stack rỗng.
-- Push A tạo V1.
-- Push B trên V1 tạo V2.
-- Pop trên V2 tạo V3.
+- V0 is an empty stack.
+- Pushing A creates V1.
+- Pushing B onto V1 creates V2.
+- Popping from V2 creates V3.
 
-V0, V1 và V2 vẫn có thể được đọc vì các thao tác không sửa node cũ. Một biến tham chiếu có thể được đổi sang root mới, nhưng các root phiên bản trước vẫn tồn tại nếu còn tham chiếu.
+V0, V1, and V2 can still be read because operations never mutate old nodes. A reference variable may be switched to the new root, while prior version roots persist as long as references remain.
 
-Bất biến giúp:
-- Đọc một phiên bản mà không lo luồng khác sửa nội dung dưới chân.
-- Chia sẻ node giữa nhiều phiên bản.
-- Tạo snapshot nhất quán.
-- So sánh hoặc quay lại trạng thái trước.
-- Giảm nhu cầu khóa khi các node thực sự chỉ đọc.
+Immutability helps:
+- Read a version without worrying about another thread mutating data underneath.
+- Share nodes across multiple versions.
+- Create consistent snapshots.
+- Compare or revert to previous states.
+- Reduce locking needs when nodes are truly read-only.
 
-Bất biến không tự động làm dữ liệu bền. Nó chỉ kiểm soát cách trạng thái logic được thay đổi trong bộ nhớ.
+Immutability does not automatically make data durable. It only governs how logical state changes in memory.
 
-## 4. Ephemeral và persistent data structures
+## 4. Ephemeral vs. Persistent Data Structures
 
-Một cấu trúc **ephemeral** chỉ giữ trạng thái hiện tại. Cập nhật sửa cấu trúc tại chỗ hoặc thay thế trạng thái cũ, nên phiên bản trước không còn truy cập trực tiếp được.
+An **ephemeral** structure retains only the current state. Updates modify the structure in place or replace the old state, so previous versions are no longer directly accessible.
 
-Một cấu trúc **persistent** giữ các phiên bản trước sau cập nhật. Thay vì sửa node đang được dùng bởi phiên bản cũ, thao tác tạo node mới và trả về root mới.
+A **persistent** structure retains previous versions after updates. Instead of mutating nodes used by old versions, operations create new nodes and return a new root.
 
-Ví dụ:
+Example:
 
 ~~~text
 Ephemeral:
 V0 --update--> V1
-V0 bị ghi đè, chỉ còn V1
+V0 is overwritten, only V1 remains
 
 Persistent:
 V0 --update--> V1
  |              |
- +-- vẫn đọc    +-- trạng thái mới
+ +-- still read +-- new state
 ~~~
 
-Persistent không nhất thiết nghĩa là mọi phiên bản được lưu mãi mãi. Một phiên bản chỉ còn tồn tại khi hệ thống còn giữ root hoặc một đường tham chiếu tới các node của nó. Garbage collector hoặc cơ chế reference counting có thể thu hồi node không còn được phiên bản nào sử dụng.
+Persistent does not necessarily mean every version is stored forever. A version exists only while the system keeps its root or a reference path to its nodes. Garbage collectors or reference counting can reclaim nodes no longer used by any version.
 
-## 5. Partial, full và confluent persistence
+## 5. Partial, Full, and Confluent Persistence
 
-Có nhiều mức khả năng tạo phiên bản:
+There are multiple levels of versioning capability:
 
-- **Partial persistence:** có thể đọc mọi phiên bản cũ, nhưng chỉ cập nhật phiên bản mới nhất.
-- **Full persistence:** có thể cập nhật từ bất kỳ phiên bản nào, tạo ra nhiều nhánh lịch sử.
-- **Confluent persistence:** ngoài việc tạo nhánh, cấu trúc còn hỗ trợ kết hợp hai phiên bản thành một phiên bản mới theo quy tắc được định nghĩa.
+- **Partial persistence:** every old version can be read, yet only the latest version can be updated.
+- **Full persistence:** updates can start from any version, creating multiple history branches.
+- **Confluent persistence:** in addition to branching, the structure supports combining two versions into a new version per defined rules.
 
-Ví dụ full persistence:
+Full persistence example:
 
 ~~~text
              V0
@@ -97,35 +97,35 @@ Ví dụ full persistence:
          V3      V4
 ~~~
 
-V3 được tạo từ V1, còn V4 được tạo từ V2. Hai nhánh cùng chia sẻ tổ tiên V0 nhưng có thay đổi riêng.
+V3 is created from V1, while V4 is created from V2. Both branches share ancestor V0 yet hold separate changes.
 
-Confluent persistence khó hơn vì cần định nghĩa chính xác cách hợp nhất hai trạng thái. Không phải mọi cấu trúc dữ liệu đều có phép merge tự nhiên; với một map, chẳng hạn, phải quy định xung đột khi hai nhánh thay đổi cùng một khóa.
+Confluent persistence is harder because it must precisely define how to merge two states. Not every data structure has a natural merge operation; for a map, for instance, rules must specify conflicts when both branches modify the same key.
 
-Các thuật ngữ này mô tả cách truy cập và cập nhật phiên bản, không mô tả dữ liệu có được ghi xuống thiết bị lưu trữ hay không.
+These terms describe how versions are accessed and updated, not whether data is written to a storage device.
 
-## 6. Structural sharing: chia sẻ phần không đổi
+## 6. Structural Sharing: Sharing Unchanged Parts
 
-Nếu mỗi lần cập nhật sao chép toàn bộ cấu trúc, một phiên bản mới có thể tốn O(n) thời gian và bộ nhớ. **Structural sharing** tạo mới chỉ phần đường đi bị ảnh hưởng và dùng lại các node không đổi.
+If every update copied the entire structure, a new version could cost O(n) time and memory. **Structural sharing** creates new nodes only along the affected path and reuses unchanged nodes.
 
-Ví dụ persistent linked list:
+Persistent linked list example:
 
 ~~~text
 V1: A -> B -> C -> nil
 V2: X -> A -> B -> C -> nil
 
-V1 và V2 dùng chung các node A, B, C.
-V2 chỉ cần tạo node X mới.
+V1 and V2 share nodes A, B, C.
+V2 only needs to create new node X.
 ~~~
 
-Với persistent binary search tree, khi thay đổi một khóa, ta tạo lại các node trên đường từ root đến vị trí khóa. Các cây con ở nhánh không đi qua vẫn được chia sẻ.
+With a persistent binary search tree, when changing a key, we recreate nodes along the path from the root to the key's location. Subtrees on untraversed branches remain shared.
 
-Nếu cây cân bằng có chiều cao O(log n), một cập nhật có thể tạo O(log n) node mới thay vì sao chép O(n) node. Chi phí chính xác phụ thuộc cấu trúc, thuật toán cân bằng và số node phải tái tạo.
+If a balanced tree has height O(log n), an update can create O(log n) new nodes instead of copying O(n) nodes. Exact costs depend on the structure, balancing algorithm, and number of nodes that must be rebuilt.
 
-Structural sharing giảm chi phí lưu phiên bản, nhưng nó không ghi node mới xuống storage. Nếu muốn phục hồi sau crash, cần serialize hoặc ghi log các thay đổi cùng root/version metadata theo một giao thức bền.
+Structural sharing lowers versioning cost, yet it does not write new nodes to storage. To recover after a crash, changes along with root/version metadata must be serialized or logged under a durable protocol.
 
-## 7. Ví dụ persistent stack bằng Python
+## 7. Python Example: Persistent Stack
 
-Node của stack được khai báo frozen. Thao tác push tạo node mới trỏ tới node đầu cũ; pop trả giá trị và stack mới mà không sửa stack cũ.
+Stack nodes are declared frozen. Pushing creates a new node pointing to the old head; popping returns the value and new stack without mutating the old stack.
 
 ~~~python
 from dataclasses import dataclass
@@ -168,14 +168,14 @@ assert v2.head.value == 20
 assert v3.head.value == 10
 ~~~
 
-V1 và V2 chia sẻ phần đuôi chứa node 10. Pop tạo root mới trỏ tới node 10; V2 vẫn giữ node 20 ở đầu. Đây là versioning trong bộ nhớ, chưa có thao tác nào ghi V0–V3 xuống file.
+V1 and V2 share the tail containing node 10. Popping creates a new root pointing to node 10; V2 still keeps node 20 at the head. This is in-memory versioning; no operation writes V0–V3 to a file yet.
 
-## 8. Persistent tree và cập nhật theo đường đi
+## 8. Persistent Trees and Path-Based Updates
 
-Với cây tìm kiếm bất biến, insert một khóa chỉ cần tạo lại các node trên đường tìm kiếm. Các cây con không đổi được chia sẻ.
+In an immutable search tree, inserting a key only needs to recreate nodes along the search path. Unchanged subtrees are shared.
 
 ~~~text
-Trước khi chèn 7:
+Before inserting 7:
 
           10
          /  \
@@ -183,7 +183,7 @@ Trước khi chèn 7:
        / \
       2   8
 
-Sau khi chèn 7:
+After inserting 7:
 
           10                 10'
          /  \               /   \
@@ -193,17 +193,17 @@ Sau khi chèn 7:
                          /
                         7
 
-Các node trên đường tìm kiếm được tạo mới.
-Nhánh 15 không thay đổi nên được chia sẻ.
+Nodes on the search path are newly created.
+Branch 15 is unchanged and thus shared.
 ~~~
 
-Trong cây cân bằng, chiều cao thường O(log n), vì vậy path copying tạo O(log n) node cho một cập nhật. Nếu cây không cân bằng và có chiều cao O(n), cập nhật có thể tạo O(n) node.
+In a balanced tree, height is typically O(log n), so path copying creates O(log n) nodes per update. If a tree is unbalanced and has height O(n), an update can create O(n) nodes.
 
-Cấu trúc persistent tree thường dùng root làm định danh phiên bản. Giữ lại root cũ là giữ lại khả năng truy cập trạng thái cũ.
+Persistent tree structures commonly use roots as version identifiers. Keeping an old root preserves the ability to access the old state.
 
-## 9. Version root, snapshot và vòng đời phiên bản
+## 9. Version Roots, Snapshots, and Version Lifecycles
 
-Một phiên bản thường được đại diện bởi một root pointer hoặc một ID trỏ tới root:
+A version is usually represented by a root pointer or an ID pointing to a root:
 
 ~~~text
 versions:
@@ -211,27 +211,27 @@ versions:
   v101 -> root_B
   v102 -> root_C
 
-root_B và root_C có thể chia sẻ nhiều node.
+root_B and root_C can share many nodes.
 ~~~
 
-Metadata phiên bản có thể gồm:
-- ID hoặc số thứ tự phiên bản.
+Version metadata can include:
+- Version ID or sequence number.
 - Parent version.
-- Root pointer hoặc root object.
-- Thời điểm tạo.
-- Người tạo hoặc transaction tạo phiên bản.
-- Mô tả thay đổi.
-- Trạng thái đã commit hay chỉ là phiên bản tạm.
+- Root pointer or root object.
+- Creation timestamp.
+- Creator or transaction that created the version.
+- Change description.
+- Whether committed or merely a temporary version.
 
-Khi xóa metadata của một phiên bản, node chỉ được thu hồi nếu không còn root nào khác tham chiếu tới chúng. Reference counting hoặc tracing garbage collection có thể xử lý việc này trong bộ nhớ.
+When deleting a version's metadata, nodes are reclaimed only if no other root references them. Reference counting or tracing garbage collection can handle this in memory.
 
-Snapshot trong RAM là một mốc logic. Để snapshot có thể phục hồi sau crash, cần lưu nội dung và metadata snapshot xuống storage theo thứ tự đảm bảo tính nhất quán.
+A snapshot in RAM is a logical point in time. For a snapshot to survive crashes, its contents and metadata must be written to storage in an order guaranteeing consistency.
 
-## 10. MVCC: nhiều phiên bản trong cơ sở dữ liệu
+## 10. MVCC: Multiple Versions in Databases
 
-**Multi-Version Concurrency Control (MVCC)** cho phép nhiều transaction đọc các phiên bản dữ liệu phù hợp với snapshot của chúng trong khi transaction khác cập nhật.
+**Multi-Version Concurrency Control (MVCC)** lets multiple transactions read data versions matching their snapshots while other transactions update data.
 
-Một bản ghi có thể có nhiều version:
+A record can have multiple versions:
 
 ~~~text
 key = account:7
@@ -241,79 +241,79 @@ v2: balance = 130, visible from timestamp 25
 v3: balance = 90,  visible from timestamp 40
 ~~~
 
-Transaction có snapshot timestamp 30 có thể đọc v2, trong khi transaction bắt đầu sau timestamp 40 đọc v3. Việc cập nhật tạo version mới hoặc metadata mới, còn version cũ được giữ cho reader chưa hoàn thành.
+A transaction with snapshot timestamp 30 can read v2, whereas a transaction starting after timestamp 40 reads v3. Updates create new versions or new metadata, while old versions are retained for unfinished readers.
 
-MVCC giải quyết cô lập và khả năng đọc snapshot; nó không tự bảo đảm version mới đã được ghi bền. Database còn cần write-ahead log, commit protocol và cấu hình durability để phục hồi các transaction đã xác nhận.
+MVCC solves isolation and snapshot reads; it does not by itself guarantee that new versions have been durably written. Databases still need write-ahead logs, commit protocols, and durability configurations to recover acknowledged transactions.
 
-Một database có thể giữ nhiều version logic trong buffer pool hoặc page cache. Nếu mất điện trước khi log/commit record được ghi bền, transaction chưa được bảo đảm durable dù reader từng nhìn thấy dữ liệu trong bộ nhớ.
+A database may hold many logical versions in its buffer pool or page cache. If power fails before log/commit records are durably written, the transaction is not guaranteed durable even if readers previously observed the data in memory.
 
-## 11. RAM, page cache và thiết bị lưu trữ
+## 11. RAM, Page Cache, and Storage Devices
 
-Một lần gọi hàm ghi file không nhất thiết đưa dữ liệu thẳng xuống thiết bị lưu trữ. Đường đi thường có nhiều lớp:
+Calling a file write function does not necessarily send data straight down to the storage device. The path typically has multiple layers:
 
 ~~~text
-Ứng dụng
+Application
    |
    v
-Buffer của thư viện/runtime
+Library/runtime buffer
    |
    v
 System call / kernel
    |
    v
-Page cache của hệ điều hành
+OS page cache
    |
    v
-Driver / controller / thiết bị
+Driver / controller / device
    |
    v
-SSD hoặc HDD
+SSD or HDD
 ~~~
 
-Mỗi lớp có thể giữ dữ liệu tạm. Một thao tác write thành công thường chỉ xác nhận dữ liệu đã được nhận ở một lớp nào đó, không nhất thiết đã nằm trên media ổn định.
+Each layer can buffer data temporarily. A successful `write` call usually only confirms that data was accepted by some layer, not necessarily that it rests on stable media.
 
-Khi process crash, buffer riêng của process có thể mất. Khi kernel crash hoặc mất điện, dữ liệu chỉ ở page cache có thể mất. Để có durability, ứng dụng hoặc database phải dùng giao thức đồng bộ phù hợp với hệ điều hành, filesystem, controller và thiết bị.
+On a process crash, process-private buffers can be lost. On a kernel crash or power loss, data residing only in the page cache can be lost. To achieve durability, an application or database must use synchronization protocols suited to the OS, filesystem, controller, and device.
 
-## 12. write, flush, fsync và close không có cùng ý nghĩa
+## 12. `write`, `flush`, `fsync`, and `close` Do Not Mean the Same Thing
 
-Các thao tác thường gặp:
+Common operations:
 
-- **write:** yêu cầu hệ điều hành nhận dữ liệu; dữ liệu có thể còn trong cache.
-- **flush ở thư viện:** đẩy buffer của runtime xuống kernel; không đồng nghĩa đã ghi bền lên thiết bị.
-- **fsync:** yêu cầu hệ điều hành đồng bộ dữ liệu và metadata cần thiết của file tới storage theo hợp đồng của nền tảng.
-- **fdatasync:** trên hệ thống hỗ trợ, ưu tiên đồng bộ dữ liệu và metadata cần thiết để đọc lại dữ liệu.
-- **close:** đóng file descriptor; không nên xem close đơn thuần là bảo đảm durability.
+- **write:** asks the OS to accept data; data may remain in caches.
+- **library flush:** pushes runtime buffers down to the kernel; does not mean durably written to device.
+- **fsync:** asks the OS to synchronize file data and necessary metadata to storage per the platform's contract.
+- **fdatasync:** on supported systems, prioritizes synchronizing file data and metadata required to read it back.
+- **close:** closes the file descriptor; should not be treated merely as a durability guarantee.
 
-Ngay cả khi fsync trả thành công, bảo đảm cuối cùng còn phụ thuộc filesystem, mount option, thiết bị, controller và việc phần cứng có thực hiện đúng lệnh flush hay không. Một số thiết bị có write cache cần nguồn điện dự phòng hoặc firmware tuân thủ flush để bảo vệ dữ liệu.
+Even when `fsync` returns success, the final guarantee still depends on the filesystem, mount options, device, controller, and whether hardware properly obeys flush commands. Some devices have write caches requiring backup power or flush-compliant firmware to protect data.
 
-Vì vậy, phải đọc tài liệu của nền tảng và storage stack nếu ứng dụng cần bảo đảm chống mất điện nghiêm ngặt. Không nên dùng “đã gọi write” hoặc “đã close file” làm bằng chứng dữ liệu đã bền.
+Therefore, consult platform and storage stack documentation if the application requires strict power-loss guarantees. Never use "called `write`" or "closed the file" as proof that data is durable.
 
-## 13. Atomicity khác durability
+## 13. Atomicity Differs from Durability
 
-Hai khái niệm này thường bị trộn:
+These two concepts are often conflated:
 
-- **Atomicity:** một thao tác được quan sát như xảy ra toàn bộ hoặc không xảy ra; tránh trạng thái ghi dở dang.
-- **Durability:** sau khi thao tác đã được xác nhận commit, kết quả vẫn còn sau sự cố trong phạm vi bảo đảm.
+- **Atomicity:** an operation is observed as occurring wholly or not at all; avoids half-written states.
+- **Durability:** after an operation is acknowledged as committed, the result survives failures within guaranteed bounds.
 
-Một file có thể được thay thế nguyên tử nhưng rename chưa được đồng bộ xuống thư mục nên tên file mới chưa chắc sống sót sau mất điện trên mọi filesystem. Ngược lại, ghi bền từng phần không tự đảm bảo một cập nhật nhiều file là atomic.
+A file can be atomically replaced yet the rename was not synced to the directory, so the new filename is not guaranteed to survive power loss on every filesystem. Conversely, durably writing parts piecemeal does not make a multi-file update atomic.
 
-Trong database:
-- Atomicity thuộc tính ACID đảm bảo transaction không để lại nửa chừng.
-- Durability thuộc tính ACID đảm bảo transaction đã commit được phục hồi sau crash theo cấu hình cam kết.
+In databases:
+- ACID Atomicity ensures transactions leave no half-applied effects.
+- ACID Durability ensures committed transactions recover after crashes per the configured commitment.
 
-Một giao thức cần cả hai nếu muốn cập nhật nhất quán và bền.
+A protocol needs both for consistent, durable updates.
 
-## 14. Ghi file an toàn bằng file tạm và atomic replace
+## 14. Safe File Writing via Temporary Files and Atomic Replace
 
-Một mẫu thường dùng để thay file cấu hình hoặc snapshot là:
+A common pattern for replacing a configuration or snapshot file is:
 
-1. Tạo file tạm trong cùng filesystem với file đích.
-2. Ghi toàn bộ nội dung vào file tạm.
-3. Flush buffer của Python.
-4. Gọi fsync trên file tạm.
-5. Đóng file.
-6. Dùng atomic replace/rename để đổi tên file tạm thành file đích.
-7. Trên POSIX, fsync thư mục cha để đồng bộ thay đổi directory entry nếu cần bảo đảm rename sau crash.
+1. Create a temporary file on the same filesystem as the target file.
+2. Write the full content to the temporary file.
+3. Flush Python's buffer.
+4. Call `fsync` on the temporary file.
+5. Close the file.
+6. Use atomic replace/rename to swap the temporary file into the target file.
+7. On POSIX, `fsync` the parent directory to synchronize the directory entry change if rename survival after crash is needed.
 
 ~~~python
 import os
@@ -339,12 +339,12 @@ def durable_replace(path: str, content: bytes) -> None:
             temp_file.flush()
             os.fsync(temp_file.fileno())
 
-        # Cùng filesystem giúp replace/rename có thể atomic theo nền tảng.
+        # Same filesystem allows replace/rename to be atomic per platform.
         os.replace(temp_name, target)
         temp_name = None
 
-        # POSIX: đồng bộ directory entry sau rename.
-        # Trên Windows, cách mở/fsync directory khác và không portable.
+        # POSIX: sync directory entry after rename.
+        # On Windows, opening/fsyncing a directory differs and is not portable.
         if os.name == "posix":
             directory_fd = os.open(parent, os.O_RDONLY)
             try:
@@ -360,38 +360,38 @@ def durable_replace(path: str, content: bytes) -> None:
                 pass
 ~~~
 
-Đây là mẫu minh họa, không phải một API portable bảo đảm giống nhau trên mọi hệ điều hành và filesystem. Atomic replace thường yêu cầu file tạm cùng filesystem; quyền truy cập, metadata, symlink, antivirus và semantics rename có thể khác giữa nền tảng. Ứng dụng cần xác định rõ mục tiêu crash consistency và kiểm tra hành vi trên môi trường triển khai.
+This is an illustrative pattern, not a portable API guaranteeing identical behavior across all OSes and filesystems. Atomic replace typically requires the temporary file to be on the same filesystem; permissions, metadata, symlinks, antivirus software, and rename semantics can vary across platforms. Applications must clarify crash-consistency targets and verify behavior in their deployment environment.
 
-## 15. Write-ahead log: ghi log trước khi xác nhận transaction
+## 15. Write-Ahead Log: Logging Before Acknowledging a Transaction
 
-Database thường dùng **Write-Ahead Logging (WAL)** để tách thời điểm commit khỏi thời điểm ghi các data page cuối cùng.
+Databases commonly use **Write-Ahead Logging (WAL)** to decouple commit time from the time final data pages are written.
 
-Một trình tự khái quát:
+A general sequence:
 
 ~~~text
-1. Tạo log record mô tả thay đổi
-2. Append log record vào WAL
-3. Ghi commit record
-4. Flush và fsync WAL theo chính sách durability
-5. Xác nhận commit cho client
-6. Ghi data page xuống vị trí chính thức sau đó
-7. Checkpoint để rút ngắn recovery
+1. Create log record describing change
+2. Append log record to WAL
+3. Write commit record
+4. Flush and fsync WAL per durability policy
+5. Acknowledge commit to client
+6. Write data pages to official locations later
+7. Checkpoint to shorten recovery
 ~~~
 
-Quy tắc write-ahead yêu cầu log mô tả thay đổi phải được ghi bền trước khi data page tương ứng được ghi xuống vị trí chính thức. Nếu crash sau khi commit log đã bền nhưng data page chưa được ghi, database có thể replay log để dựng lại trạng thái.
+The write-ahead rule requires that the log describing a change be durably written before the corresponding data page is written to its official location. If a crash occurs after the commit log is durable while data pages are not yet written, the database can replay the log to reconstruct state.
 
-Nếu database xác nhận commit trước khi commit record được ghi bền, mất điện có thể làm transaction đã báo thành công biến mất. Một số database cho phép asynchronous commit để giảm latency; khi đó mức bảo đảm durability yếu hơn và cần hiểu rõ cấu hình.
+If a database acknowledges commit before the commit record is durable, power loss can cause an acknowledged transaction to vanish. Some databases allow asynchronous commits to lower latency; in that case, durability guarantees are weaker and the configuration must be understood clearly.
 
-Group commit cho phép gom nhiều transaction vào một lần fsync, giảm số lần đồng bộ nhưng vẫn phải đảm bảo commit record của từng transaction được ghi bền trước khi xác nhận theo chính sách synchronous commit.
+Group commit allows batching multiple transactions into a single `fsync`, reducing sync operations while still ensuring each transaction's commit record is durable before acknowledgment under synchronous commit policies.
 
-## 16. Snapshot, checkpoint và phục hồi sau crash
+## 16. Snapshots, Checkpoints, and Crash Recovery
 
-Một database hoặc hệ thống versioning có thể kết hợp snapshot với log:
+A database or versioning system can combine snapshots with logs:
 
-- Snapshot ghi trạng thái tại một mốc.
-- WAL lưu các thay đổi sau mốc snapshot.
-- Checkpoint xác nhận các data page đã được ghi theo một mốc log nhất định.
-- Recovery tải snapshot/page đã bền rồi replay các log record cần thiết.
+- Snapshots record state at a point in time.
+- WAL stores changes after the snapshot point.
+- Checkpoints confirm data pages have been written up to a given log position.
+- Recovery loads durable snapshots/pages and replays necessary log records.
 
 ~~~text
 Snapshot S100
@@ -401,27 +401,27 @@ Snapshot S100
                          +-- crash
                               |
                               v
-                  Load S100, replay log bền
-                  tới transaction đã commit
+                  Load S100, replay durable log
+                  up to committed transactions
 ~~~
 
-Để phục hồi đúng, snapshot phải nhất quán với vị trí log mà nó ghi nhận. Nếu snapshot metadata nói đã chứa T103 nhưng snapshot thực tế chưa có dữ liệu đó, hoặc log T103 bị xóa quá sớm, recovery có thể mất dữ liệu.
+For correct recovery, the snapshot must match the log position it claims. If snapshot metadata claims it already includes T103 while the actual snapshot lacks that data, or log T103 was deleted prematurely, recovery can lose data.
 
-Hệ thống thường ghi snapshot vào file tạm, đồng bộ file, atomic replace, đồng bộ thư mục, rồi chỉ sau đó mới cập nhật metadata checkpoint và thu hồi log cũ theo giao thức an toàn.
+Systems usually write the snapshot to a temp file, sync the file, atomically replace, sync the directory, and only afterward update checkpoint metadata and prune old logs under a safe protocol.
 
-## 17. Kết hợp persistent data structure với durable storage
+## 17. Combining Persistent Data Structures with Durable Storage
 
-Một ứng dụng có thể dùng persistent tree trong RAM để tạo phiên bản nhanh, rồi ghi các phiên bản xuống storage:
+An application can use a persistent tree in RAM to create versions quickly, then persist versions to storage:
 
 ~~~text
-Persistent tree trong RAM
+Persistent tree in RAM
     |
     +-- root V10
-    +-- root V11 (chia sẻ node với V10)
-    +-- root V12 (chia sẻ node với V11)
+    +-- root V11 (shares nodes with V10)
+    +-- root V12 (shares nodes with V11)
              |
              v
-Serialize snapshot hoặc append version log
+Serialize snapshot or append version log
              |
              v
 Flush / fsync / commit protocol
@@ -430,82 +430,81 @@ Flush / fsync / commit protocol
 Durable storage
 ~~~
 
-Cần quyết định thời điểm phiên bản được xem là:
+We must decide when a version is considered:
 
-- **Created:** root mới đã được tạo trong bộ nhớ.
-- **Published:** reader trong tiến trình có thể nhìn thấy root mới.
-- **Committed:** giao thức transaction đã chấp nhận phiên bản.
-- **Durable:** dữ liệu cần thiết để phục hồi phiên bản đã được ghi bền theo cam kết.
+- **Created:** the new root has been built in memory.
+- **Published:** readers in the process can observe the new root.
+- **Committed:** the transaction protocol has accepted the version.
+- **Durable:** data needed to recover the version has been durably written per commitment.
 
-Các mốc này có thể trùng nhau trong một thiết kế đơn giản, nhưng không nên coi chúng mặc nhiên là một. Ví dụ, ứng dụng có thể publish root mới cho reader trước khi fsync; nếu crash trước fsync, reader đã từng thấy phiên bản nhưng phiên bản không được bảo đảm phục hồi.
+These milestones may coincide in a simple design, yet should never be assumed identical by default. For example, an application might publish a new root to readers before `fsync`; if it crashes before `fsync`, readers saw the version yet it is not guaranteed recoverable.
 
-Một thiết kế cần durability nghiêm ngặt thường ghi log hoặc snapshot bền trước khi trả lời “đã lưu thành công” cho caller.
+Designs requiring strict durability typically write durable logs or snapshots before returning "saved successfully" to the caller.
 
-## 18. Bảng phân biệt bảo đảm
+## 18. Guarantee Distinction Table
 
-| Cơ chế | Giữ phiên bản logic cũ | Chia sẻ node | Sống sót sau process crash | Sống sót sau mất điện |
+| Mechanism | Keeps old logical versions | Shares nodes | Survives process crash | Survives power loss |
 | --- | --- | --- | --- | --- |
-| Mutable object | Không tự động | Không áp dụng | Không nếu chỉ ở RAM | Không |
-| Immutable object | Giá trị không đổi, nhưng cần giữ tham chiếu | Có thể | Không nếu chỉ ở RAM | Không |
-| Persistent data structure | Có khi còn giữ root | Thường có | Không tự động | Không tự động |
-| Snapshot trong RAM | Có trong tiến trình | Có thể | Không tự động | Không |
-| File write chưa fsync | Không nhất thiết có lịch sử | Không áp dụng | Thường qua process crash nếu kernel còn sống, tùy buffer | Không được bảo đảm |
-| File snapshot đã đồng bộ đúng | Chỉ có các snapshot đã lưu | Không áp dụng | Có theo semantics storage | Có theo phạm vi bảo đảm storage |
-| Database transaction commit synchronous | Tùy database có version history hay không | Không bắt buộc | Có | Có theo durability contract |
-| WAL + checkpoint | Có thể phục hồi trạng thái đã commit | Không bắt buộc | Có | Có theo giao thức và storage contract |
+| Mutable object | Not automatically | Not applicable | No if only in RAM | No |
+| Immutable object | Value unchanged, yet references must be kept | Possible | No if only in RAM | No |
+| Persistent data structure | Yes while root kept | Usually yes | Not automatically | Not automatically |
+| In-RAM snapshot | Yes within process | Possible | Not automatically | No |
+| File write without fsync | Not necessarily versioned | Not applicable | Usually across process crash if kernel alive, depending on buffers | Not guaranteed |
+| Properly synced file snapshot | Only saved snapshots | Not applicable | Yes per storage semantics | Yes within storage guarantee scope |
+| Synchronous database transaction commit | Depends on whether database keeps version history | Not required | Yes | Yes per durability contract |
+| WAL + checkpoint | Can recover committed state | Not required | Yes | Yes per protocol and storage contract |
 
-Không có một hàng nào thay thế mọi hàng khác. Persistent data structure giải quyết quản lý phiên bản trong bộ nhớ; WAL, fsync và snapshot giải quyết khả năng phục hồi.
+No single row replaces all others. Persistent data structures solve in-memory version management; WAL, fsync, and snapshots solve recoverability.
 
-## 19. Lỗi thường gặp và cách kiểm tra
+## 19. Common Mistakes and How to Test
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Nghĩ persistent data structure đồng nghĩa dữ liệu đã bền | Mất mọi phiên bản khi process/máy dừng | Serialize và dùng giao thức storage durability |
-| Nghĩ immutable object tự được lưu vĩnh viễn | Node không còn root có thể bị GC | Quản lý root/version retention |
-| Gọi write rồi báo đã lưu bền | Dữ liệu có thể mới ở page cache | Flush và fsync theo hợp đồng nền tảng |
-| Coi flush của Python là fsync | Nhầm buffer runtime với storage | Flush file object rồi fsync file descriptor |
-| Coi close là durability | Dữ liệu có thể chưa xuống thiết bị | Dùng sync primitive phù hợp |
-| Coi rename atomic là durable | Directory entry có thể chưa bền sau crash | Đồng bộ file và thư mục theo nền tảng |
-| Ghi data page trước WAL bền | Recovery không đủ thông tin dựng lại | Tuân thủ write-ahead rule |
-| Xác nhận commit trước khi log bền | Transaction có thể biến mất sau crash | Đồng bộ commit record trước ACK khi cần synchronous durability |
-| Xóa WAL trước khi snapshot/checkpoint bền | Không thể replay để phục hồi | Chỉ thu hồi log sau checkpoint an toàn |
-| Nhầm atomicity với durability | Cập nhật có thể nguyên tử nhưng mất sau mất điện | Thiết kế cả transaction atomicity và durable commit |
-| Không kiểm tra crash ở mọi điểm ghi | Lỗi chỉ xuất hiện trong tình huống hiếm | Fault-injection và recovery tests |
+| Thinking persistent data structure means durable data | All versions lost when process/machine stops | Serialize and use storage durability protocols |
+| Thinking immutable objects stay stored forever | Nodes without roots can be GC'd | Manage root/version retention |
+| Calling `write` then reporting durably saved | Data may still sit in page cache | Flush and fsync per platform contract |
+| Treating Python's `flush` as `fsync` | Confuses runtime buffer with storage | Flush file object then fsync file descriptor |
+| Treating `close` as durability | Data may not have reached device | Use proper sync primitives |
+| Treating atomic rename as durable | Directory entry may not be durable after crash | Sync files and directories per platform |
+| Writing data pages before durable WAL | Recovery lacks information to rebuild | Obey write-ahead rule |
+| Acknowledging commit before durable log | Transaction can vanish after crash | Sync commit record before ACK when synchronous durability needed |
+| Deleting WAL before durable snapshot/checkpoint | Cannot replay to recover | Reclaim logs only after safe checkpoints |
+| Confusing atomicity with durability | Update may be atomic yet lost on power loss | Design both transaction atomicity and durable commit |
+| Not testing crashes at every write boundary | Bugs appear only in rare scenarios | Fault-injection and recovery tests |
 
-Các bài kiểm tra nên mô phỏng process termination, kernel/power-loss nếu môi trường cho phép, crash giữa các bước ghi, file bị cắt ngắn, log record dở dang và snapshot chưa hoàn tất. Chỉ test rằng “đọc lại được ngay sau write” chưa đủ để chứng minh durability.
+Tests should simulate process termination, kernel/power loss where the environment permits, crashes between write steps, truncated files, incomplete log records, and unfinished snapshots. Testing only that "reading back right after write works" is insufficient to prove durability.
 
-## 20. Quy trình lựa chọn và câu hỏi tự kiểm tra
+## 20. Selection Process and Self-Check Questions
 
-Khi thiết kế hệ thống cần phiên bản và lưu bền, hãy đi theo các bước:
+When designing a system needing versioning and durable persistence, follow these steps:
 
-1. **Xác định yêu cầu versioning:** có cần đọc phiên bản cũ, tạo nhánh hay merge hai nhánh không?
-2. **Chọn mô hình cập nhật:** mutable, immutable, partial persistence hay full persistence?
-3. **Chọn cấu trúc:** persistent list/tree/map phù hợp với thao tác và độ phức tạp mong muốn.
-4. **Tận dụng structural sharing:** chỉ tạo node mới ở phần thay đổi; giữ root cho từng phiên bản cần truy cập.
-5. **Đặt chính sách retention:** xác định khi nào root cũ được giữ, xóa hoặc thu hồi node.
-6. **Xác định durability contract:** dữ liệu cần sống sót sau process crash, OS crash hay mất điện?
-7. **Thiết kế write protocol:** file snapshot, atomic replace, WAL hoặc database transaction.
-8. **Xác định thời điểm ACK:** chỉ báo durable sau khi các bước đồng bộ cần thiết hoàn tất.
-9. **Thiết kế recovery:** snapshot, log replay, checksum, commit marker và checkpoint.
-10. **Kiểm thử lỗi:** dừng tiến trình ở từng ranh giới ghi và xác nhận trạng thái phục hồi.
+1. **Identify versioning needs:** do you need to read old versions, branch, or merge two branches?
+2. **Choose update model:** mutable, immutable, partial persistence, or full persistence?
+3. **Choose structure:** persistent list/tree/map suited to desired operations and complexity.
+4. **Leverage structural sharing:** create new nodes only in changed parts; keep roots for each accessible version.
+5. **Set retention policy:** decide when old roots are kept, deleted, or nodes reclaimed.
+6. **Define durability contract:** must data survive process crash, OS crash, or power loss?
+7. **Design write protocol:** snapshot files, atomic replace, WAL, or database transactions.
+8. **Define ACK timing:** report durable only after necessary sync steps finish.
+9. **Design recovery:** snapshots, log replay, checksums, commit markers, and checkpoints.
+10. **Fault testing:** terminate the process at every write boundary and verify recovered state.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Persistent data structure có nghĩa gì trong lý thuyết cấu trúc dữ liệu?
-2. Durability khác versioning ở điểm nào?
-3. Vì sao immutable object chưa chắc còn tồn tại nếu không có root tham chiếu?
-4. Structural sharing giúp giảm chi phí tạo phiên bản như thế nào?
-5. Partial persistence khác full persistence ra sao?
-6. Confluent persistence cần giải quyết thêm vấn đề gì?
-7. Vì sao một persistent stack trong RAM không tự sống sót sau mất điện?
-8. MVCC giữ nhiều version để phục vụ mục đích nào?
-9. write, flush, fsync và close khác nhau thế nào?
-10. Atomicity khác durability ra sao?
-11. Vì sao atomic rename chưa chắc đủ để bảo đảm file mới sống sót sau power loss?
-12. Write-ahead log yêu cầu thứ tự ghi nào?
-13. Vì sao commit record cần bền trước khi database xác nhận synchronous commit?
-14. Snapshot và WAL phối hợp thế nào trong recovery?
-15. Làm thế nào kết hợp persistent tree với durable storage mà không nhầm thời điểm created, published, committed và durable?
+1. What does "persistent data structure" mean in data structure theory?
+2. How does durability differ from versioning?
+3. Why is an immutable object not guaranteed to keep existing if no root references it?
+4. How does structural sharing reduce version-creation costs?
+5. How does partial persistence differ from full persistence?
+6. What additional problem must confluent persistence solve?
+7. Why does a persistent stack in RAM not automatically survive power loss?
+8. What purpose does MVCC serve by keeping multiple versions?
+9. How do `write`, `flush`, `fsync`, and `close` differ?
+10. How does atomicity differ from durability?
+11. Why is atomic rename not guaranteed to ensure the new file survives power loss?
+12. What write ordering does a write-ahead log require?
+13. Why must a commit record be durable before a database acknowledges a synchronous commit?
+14. How do snapshots and WAL coordinate during recovery?
+15. How do you combine a persistent tree with durable storage without conflating created, published, committed, and durable times?
 
-**Ghi nhớ:** Lưu phiên bản là giữ các trạng thái logic cũ để có thể đọc hoặc tạo nhánh mới; persistent data structures thường dùng immutability và structural sharing để làm việc đó hiệu quả. Ghi bền là bảo đảm dữ liệu đã được xác nhận có thể phục hồi sau sự cố theo storage contract; nó cần giao thức như flush/fsync, atomic replace, WAL và checkpoint. Một phiên bản trong RAM chưa chắc durable, còn một file durable chưa chắc giữ lịch sử phiên bản. Hãy thiết kế và kiểm thử hai bảo đảm này riêng biệt, rồi xác định rõ thời điểm phiên bản được tạo, công bố, commit và ghi bền.
-
+**Key Takeaways:** Versioning is retaining old logical states so they can be read or branched; persistent data structures typically use immutability and structural sharing to do this efficiently. Durable persistence is guaranteeing acknowledged data can recover after failures per a storage contract; it requires protocols like flush/fsync, atomic replace, WAL, and checkpoints. A version in RAM is not automatically durable, while a durable file does not automatically retain version history. Design and test these two guarantees separately, and clearly define when a version is created, published, committed, and made durable.

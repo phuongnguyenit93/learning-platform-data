@@ -1,139 +1,139 @@
-# Xác định hợp đồng tại ranh giới dịch vụ và đối tác
+# Defining Contracts at Service and Partner Boundaries
 
-Khi các thành phần phần mềm giao tiếp với nhau, mỗi bên cần hiểu rõ bên kia có thể gửi gì, nhận gì, thực hiện hành động nào và phản hồi ra sao khi có vấn đề. Những kỳ vọng này tạo thành hợp đồng tại ranh giới dịch vụ (service boundary) hoặc ranh giới tích hợp với đối tác. Nếu hợp đồng mơ hồ, một thay đổi có thể làm hỏng hệ thống gọi, khiến dữ liệu bị hiểu sai, tạo giao dịch trùng hoặc làm quy trình nghiệp vụ bị gián đoạn dù từng dịch vụ vẫn chạy bình thường.
+When software components communicate with each other, each side needs to clearly understand what the other can send, what it will receive, what actions it performs, and how it responds when problems occur. These expectations form a contract at a service boundary or a partner integration boundary. If the contract is ambiguous, a change can break the calling system, cause data to be misinterpreted, create duplicate transactions, or disrupt a business workflow even while each individual service still runs normally.
 
-Xác định hợp đồng là bước quan trọng trong chiến lược kiểm thử vì nó biến kỳ vọng giữa các bên thành điều kiện có thể kiểm chứng. Nhóm cần xác định hợp đồng bao gồm cấu trúc dữ liệu, ý nghĩa nghiệp vụ, giao thức, lỗi, bảo mật, thứ tự và thời điểm xử lý, cùng các giới hạn vận hành. Sau đó, hợp đồng được dùng làm căn cứ cho kiểm thử API, kiểm thử hợp đồng, kiểm thử tích hợp và kiểm thử tương thích trước khi phát hành.
+Defining contracts is a critical step in a testing strategy because it turns expectations between parties into verifiable conditions. Teams need to define contracts covering data structure, business semantics, protocols, errors, security, ordering and timing of processing, and operational limits. The contract is then used as the basis for API testing, contract testing, integration testing, and compatibility testing before release.
 
-## 1. Hợp đồng API là gì và vì sao cần xác định rõ?
+## 1. What Is an API Contract and Why Must It Be Clearly Defined?
 
-Hợp đồng API (API contract) là tập hợp các quy tắc mà bên cung cấp và bên sử dụng thống nhất khi trao đổi qua một giao diện. API có thể là HTTP/REST, RPC, GraphQL, giao tiếp qua hàng đợi, webhook, giao thức tệp hoặc một giao diện thư viện. Hợp đồng mô tả cả hình thức trao đổi lẫn ý nghĩa của hành vi.
+An API contract is the set of rules agreed upon by a provider and a consumer when exchanging data across an interface. An API may use HTTP/REST, RPC, GraphQL, queue-based messaging, webhooks, file protocols, or a library interface. A contract describes both the form of the exchange and the meaning of the behavior.
 
-Một hợp đồng tốt trả lời được các câu hỏi:
+A good contract answers the following questions:
 
-- Bên gọi có thể thực hiện thao tác nào và trong điều kiện nào?
-- Dữ liệu đầu vào có cấu trúc, kiểu, định dạng và giới hạn gì?
-- Bên cung cấp trả về dữ liệu nào, với ý nghĩa và trạng thái nào?
-- Những lỗi nào có thể xảy ra và bên gọi cần xử lý ra sao?
-- Yêu cầu cần xác thực, phân quyền và bảo vệ dữ liệu như thế nào?
-- Có bảo đảm về thứ tự, tính lặp an toàn, thời gian phản hồi hoặc tính nhất quán không?
-- Thay đổi phiên bản được thông báo và chuyển đổi như thế nào?
+- What operations can the caller perform, and under what conditions?
+- What structure, types, formats, and constraints apply to input data?
+- What data does the provider return, with what meaning and status?
+- What errors can occur, and how should the caller handle them?
+- How must requests be authenticated, authorized, and data-protected?
+- Are there guarantees around ordering, idempotency, response time, or consistency?
+- How are version changes communicated and transitioned?
 
-Hợp đồng không chỉ là tài liệu mô tả endpoint hoặc schema JSON. Hai hệ thống có thể trao đổi dữ liệu đúng cấu trúc nhưng vẫn hiểu sai ý nghĩa. Ví dụ, trường `amount` có thể là số nguyên nhưng một bên hiểu là đồng, bên kia hiểu là xu; trường `createdAt` có thể chứa timestamp nhưng không nêu múi giờ; trạng thái `SUCCESS` có thể có nghĩa là yêu cầu đã được tiếp nhận hoặc giao dịch đã hoàn tất. Những khác biệt ngữ nghĩa này thường gây lỗi nghiêm trọng hơn lỗi cú pháp.
+A contract is not merely documentation describing endpoints or JSON schemas. Two systems can exchange structurally valid data and still misinterpret its meaning. For example, an `amount` field may be an integer where one side interprets it as dong and the other interprets it as cents; a `createdAt` field may contain a timestamp without specifying the time zone; a `SUCCESS` status may mean either that the request was accepted or that the transaction is complete. These semantic discrepancies often cause more severe failures than syntax errors.
 
-### Lợi ích của hợp đồng rõ ràng
+### Benefits of a Clear Contract
 
-- **Giảm phụ thuộc ngầm:** bên sử dụng không cần suy đoán hành vi từ mã nguồn của bên cung cấp.
-- **Phát hiện thay đổi phá vỡ sớm:** thay đổi schema, trạng thái hoặc quy tắc có thể được kiểm tra trước khi triển khai.
-- **Cho phép phát triển độc lập:** các nhóm có thể xây dựng và kiểm thử theo hợp đồng đã thống nhất.
-- **Cải thiện khả năng chẩn đoán:** lỗi được phân loại và diễn giải nhất quán giữa các bên.
-- **Hỗ trợ tích hợp đối tác:** trách nhiệm, giới hạn, bảo mật và quy trình xử lý sự cố được xác định trước.
-- **Tạo cơ sở cho tự động hóa:** schema validation, contract test và kiểm tra tương thích có thể chạy trong CI.
+- **Reduces implicit dependencies:** consumers do not need to infer behavior from the provider's source code.
+- **Detects breaking changes early:** changes to schemas, statuses, or rules can be checked before deployment.
+- **Enables independent development:** teams can build and test against an agreed contract.
+- **Improves diagnosability:** errors are categorized and interpreted consistently across parties.
+- **Supports partner integration:** responsibilities, limits, security, and incident handling processes are defined upfront.
+- **Establishes a foundation for automation:** schema validation, contract tests, and compatibility checks can run in CI.
 
-## 2. Xác định ranh giới và các bên tham gia
+## 2. Identifying Boundaries and Participating Parties
 
-Trước khi viết hợp đồng, hãy xác định ranh giới nào đang được mô tả và ai chịu trách nhiệm ở mỗi phía. Một hệ thống lớn có thể có nhiều loại ranh giới: giữa mô-đun trong cùng ứng dụng, giữa các dịch vụ nội bộ, giữa nền tảng và nhà cung cấp bên ngoài, hoặc giữa sản phẩm và khách hàng tích hợp API.
+Before writing a contract, identify which boundary is being described and who is responsible on each side. A large system can have many types of boundaries: between modules within the same application, between internal services, between the platform and external providers, or between the product and customers integrating with the API.
 
-### Phân biệt bên cung cấp và bên sử dụng
+### Distinguishing Provider and Consumer
 
-- **Bên cung cấp (provider):** công bố giao diện, tiếp nhận yêu cầu hoặc sự kiện, thực thi hành vi và trả kết quả theo hợp đồng.
-- **Bên sử dụng (consumer):** gửi yêu cầu hoặc nhận sự kiện, dựa vào hợp đồng để xử lý kết quả và các tình huống lỗi.
-- **Chủ sở hữu hợp đồng:** chịu trách nhiệm duy trì nội dung, phê duyệt thay đổi và phối hợp giữa các bên. Trong một số tổ chức, trách nhiệm này được chia sẻ.
-- **Bên vận hành:** duy trì môi trường, xác thực, giám sát, giới hạn tài nguyên và quy trình phản ứng khi tích hợp gặp sự cố.
+- **Provider:** publishes the interface, receives requests or events, executes the behavior, and returns results according to the contract.
+- **Consumer:** sends requests or receives events, relying on the contract to handle results and error scenarios.
+- **Contract owner:** is responsible for maintaining content, approving changes, and coordinating across parties. In some organizations, this responsibility is shared.
+- **Operations side:** maintains environments, authentication, monitoring, resource limits, and response procedures when an integration encounters an incident.
 
-Một dịch vụ có thể vừa là provider vừa là consumer. Ví dụ, dịch vụ đơn hàng cung cấp API tra cứu cho giao diện khách hàng, đồng thời sử dụng API thanh toán của nhà cung cấp. Vì vậy, cần lập bản đồ các tương tác theo từng hướng, không chỉ nhìn một dịch vụ như một khối duy nhất.
+A service can be both a provider and a consumer. For example, an order service provides a lookup API for the customer UI while simultaneously consuming a provider's payment API. Therefore, interactions should be mapped per direction rather than viewing a service as a single block.
 
-### Vẽ luồng tương tác trước khi xác định hợp đồng
+### Mapping Interaction Flows Before Defining Contracts
 
-Với mỗi luồng nghiệp vụ quan trọng, ghi nhận:
+For each critical business flow, record:
 
-- Thành phần khởi tạo tương tác và thành phần nhận.
-- Giao thức hoặc cơ chế truyền tải.
-- Dữ liệu được gửi và phản hồi được nhận.
-- Thành phần chịu trách nhiệm xác thực, phân quyền và kiểm tra dữ liệu.
-- Trạng thái được lưu ở mỗi bên và nguồn dữ liệu được coi là chuẩn.
-- Cách xử lý timeout, retry, lỗi và các phản hồi đến trễ.
-- Tác động nếu một bên ngừng hoạt động hoặc thay đổi phiên bản.
+- The component initiating the interaction and the receiving component.
+- The protocol or transport mechanism.
+- The data sent and the response received.
+- The component responsible for authentication, authorization, and data validation.
+- The state stored on each side and the authoritative source of truth.
+- How timeouts, retries, errors, and late responses are handled.
+- The impact if one side stops operating or changes versions.
 
-Ví dụ luồng thanh toán có thể gồm giao diện gọi dịch vụ đơn hàng, dịch vụ đơn hàng gọi cổng thanh toán, cổng thanh toán gửi webhook, rồi dịch vụ đơn hàng cập nhật trạng thái và phát sự kiện cho kho. Mỗi mũi tên là một ranh giới cần xác định hợp đồng. Webhook là một tương tác riêng, dù nó thuộc cùng nghiệp vụ thanh toán.
+For example, a payment flow might consist of the UI calling the order service, the order service calling the payment gateway, the payment gateway sending a webhook, and then the order service updating its state and emitting an event to the warehouse. Each arrow is a boundary that needs a contract definition. A webhook is a separate interaction, even though it belongs to the same payment business flow.
 
 ```mermaid
 flowchart LR
-    U[Ứng dụng khách hàng] -->|Tạo đơn hàng| O[Dịch vụ đơn hàng]
-    O -->|Yêu cầu thanh toán| P[Nhà cung cấp thanh toán]
-    P -->|Webhook kết quả| O
-    O -->|Sự kiện đơn đã thanh toán| W[Dịch vụ kho]
-    U -->|Tra cứu trạng thái| O
+    U[Customer Application] -->|Create order| O[Order Service]
+    O -->|Payment request| P[Payment Provider]
+    P -->|Result webhook| O
+    O -->|Order paid event| W[Warehouse Service]
+    U -->|Query status| O
 ```
 
-### Xác định phạm vi trách nhiệm
+### Defining Scope of Responsibility
 
-Hợp đồng cần làm rõ bên nào chịu trách nhiệm cho từng kiểm soát. Bên cung cấp thường xác thực dữ liệu và quyền truy cập trước khi xử lý; bên sử dụng vẫn phải gửi dữ liệu hợp lệ và xử lý phản hồi theo quy định. Với webhook, provider cần xác thực nguồn gửi và chính sách gửi lại; consumer cần xác minh chữ ký, chống xử lý trùng và quản lý sự kiện đến trễ.
+The contract needs to clarify which side is responsible for each control. The provider typically validates data and access permissions before processing; the consumer must still send valid data and handle responses as specified. For webhooks, the provider must authenticate the origin and define the redelivery policy; the consumer must verify signatures, prevent duplicate processing, and manage late-arriving events.
 
-Không nên giả định rằng một bên đã kiểm tra thì bên kia không cần kiểm tra. Ranh giới tin cậy cần được bảo vệ ở phía nhận, vì dữ liệu và yêu cầu có thể đến từ nhiều nguồn hoặc bị thay đổi trên đường truyền.
+Never assume that because one side has performed a check, the other side does not need to check. Trust boundaries must be protected on the receiving side, because data and requests can arrive from multiple sources or be altered in transit.
 
-## 3. Những thành phần cần có trong hợp đồng
+## 3. Essential Components of a Contract
 
-Một hợp đồng API nên mô tả đủ các khía cạnh cần thiết cho hành vi có thể dự đoán. Không phải giao diện nào cũng cần cùng mức chi tiết, nhưng các mục sau là điểm khởi đầu hữu ích.
+An API contract should describe all aspects necessary for predictable behavior. Not every interface requires the same level of detail, but the following items are a useful starting point.
 
-### Định danh và mục đích
+### Identification and Purpose
 
-Ghi tên giao diện, phiên bản, mục đích nghiệp vụ, chủ sở hữu, các bên sử dụng và môi trường áp dụng. Định nghĩa rõ phạm vi: API này dùng để tạo yêu cầu, tra cứu trạng thái hay xác nhận một giao dịch đã hoàn tất.
+Record the interface name, version, business purpose, owner, consumers, and applicable environments. Clearly define the scope: whether this API is used to create a request, query a status, or confirm that a transaction has completed.
 
-### Giao thức và định dạng trao đổi
+### Protocol and Exchange Format
 
-Mô tả giao thức, phương thức, đường dẫn, header, encoding, schema và cơ chế truyền tải. Với HTTP API, cần nêu method, path, content type, authentication scheme và mã trạng thái quan trọng. Với sự kiện, cần mô tả tên sự kiện, envelope, metadata, schema payload và cơ chế giao nhận.
+Describe the protocol, methods, paths, headers, encoding, schemas, and transport mechanisms. For an HTTP API, state the method, path, content type, authentication scheme, and key status codes. For events, describe the event name, envelope, metadata, payload schema, and delivery mechanism.
 
-### Dữ liệu đầu vào
+### Input Data
 
-Mỗi trường nên có:
+Each field should specify:
 
-- Tên và ý nghĩa nghiệp vụ.
-- Kiểu dữ liệu, định dạng và đơn vị.
-- Bắt buộc hay tùy chọn; giá trị mặc định nếu có.
-- Giới hạn độ dài, miền giá trị, độ chính xác và quy tắc làm tròn.
-- Quy tắc null, chuỗi rỗng, trường bị bỏ qua và trường không được hỗ trợ.
-- Quy tắc kiểm tra, chuẩn hóa và mã hóa dữ liệu.
-- Ví dụ hợp lệ và không hợp lệ.
+- Name and business meaning.
+- Data type, format, and unit.
+- Whether it is required or optional; default value if any.
+- Length limits, value ranges, precision, and rounding rules.
+- Rules for null, empty strings, omitted fields, and unsupported fields.
+- Validation, normalization, and encoding rules.
+- Valid and invalid examples.
 
-Phân biệt trường không xuất hiện với trường có giá trị `null`. Một bên có thể hiểu trường bị bỏ qua là “giữ nguyên giá trị hiện tại”, trong khi `null` có nghĩa “xóa giá trị”. Nếu không nêu rõ, cập nhật một phần dữ liệu có thể gây mất thông tin.
+Distinguish between an omitted field and a field with a `null` value. One side may interpret an omitted field as "keep the current value," while `null` means "clear the value." If not clearly stated, partial updates can cause data loss.
 
-### Dữ liệu đầu ra và ý nghĩa trạng thái
+### Output Data and Status Semantics
 
-Mô tả schema phản hồi, trường bắt buộc, kiểu dữ liệu, đơn vị, thứ tự nếu có ý nghĩa và quan hệ giữa các trường. Định nghĩa rõ trạng thái nghiệp vụ. Ví dụ `ACCEPTED` chỉ xác nhận yêu cầu đã được tiếp nhận; nó không nhất thiết có nghĩa thanh toán đã thành công. Nếu xử lý bất đồng bộ, hợp đồng cần chỉ ra cách tra cứu hoặc nhận kết quả cuối cùng.
+Describe the response schema, required fields, data types, units, ordering if meaningful, and relationships between fields. Clearly define business statuses. For example, `ACCEPTED` only confirms that the request was received; it does not necessarily mean the payment succeeded. If processing is asynchronous, the contract must indicate how to query or receive the final result.
 
-### Hành vi lỗi
+### Error Behavior
 
-Hợp đồng cần nêu các nhóm lỗi có thể xảy ra, cách biểu diễn lỗi, mã hoặc loại lỗi ổn định, thông tin có thể dùng để xử lý và trường hợp nào có thể thử lại. Không nên để bên gọi phải phân tích thông điệp văn bản tự do để quyết định hành động.
+The contract needs to specify the categories of errors that can occur, how errors are represented, stable error codes or types, actionable information that can be used for handling, and which cases are retryable. Callers should not be forced to parse free-form text messages to decide what action to take.
 
-### Bảo mật và quyền riêng tư
+### Security and Privacy
 
-Ghi rõ cơ chế xác thực, quyền cần có, phạm vi dữ liệu, quy tắc phân tách tenant, dữ liệu nhạy cảm, yêu cầu mã hóa, chữ ký thông điệp và chính sách lưu trữ. Không đưa token, khóa bí mật hoặc dữ liệu cá nhân thật vào ví dụ hợp đồng.
+Specify authentication mechanisms, required permissions, data scopes, tenant isolation rules, sensitive data, encryption requirements, message signatures, and retention policies. Do not include real tokens, secret keys, or personal data in contract examples.
 
-### Giới hạn và đặc tính vận hành
+### Operational Limits and Characteristics
 
-Xác định giới hạn kích thước payload, số lượng bản ghi, phân trang, rate limit, timeout, retry, thông lượng dự kiến, thời gian phản hồi, mức sẵn sàng và chính sách bảo trì nếu chúng ảnh hưởng đến bên sử dụng. Nêu rõ các cam kết là mục tiêu, giới hạn cứng hay chỉ số tham khảo.
+Define payload size limits, record count limits, pagination, rate limits, timeouts, retries, expected throughput, response times, availability levels, and maintenance policies if they affect consumers. Clearly state whether commitments are targets, hard limits, or reference metrics.
 
-## 4. Xác định hợp đồng cho API đồng bộ
+## 4. Defining Contracts for Synchronous APIs
 
-API đồng bộ thường trả phản hồi trong cùng một tương tác. HTTP/REST là ví dụ phổ biến, nhưng các nguyên tắc cũng áp dụng cho RPC và giao diện gọi hàm qua mạng.
+Synchronous APIs typically return a response within the same interaction. HTTP/REST is a common example, though the principles also apply to RPC and networked function-call interfaces.
 
-### Phương thức và ngữ nghĩa thao tác
+### Methods and Operation Semantics
 
-Không chỉ ghi tên endpoint; hãy mô tả ý nghĩa và tác dụng phụ của thao tác. Với HTTP, các phương thức thường được dùng theo quy ước:
+Do not just list endpoint names; describe the meaning and side effects of the operation. With HTTP, methods are typically used by convention:
 
-| Phương thức | Ý nghĩa thường gặp | Điểm cần xác định trong hợp đồng |
+| Method | Common Meaning | Points to Specify in the Contract |
 |---|---|---|
-| GET | Đọc tài nguyên hoặc dữ liệu | Tham số lọc, phân trang, cache, quyền đọc và tính nhất quán |
-| POST | Tạo tài nguyên hoặc thực hiện thao tác | Quy tắc tạo mới, xử lý yêu cầu lặp và mã phản hồi |
-| PUT | Thay thế toàn bộ biểu diễn tài nguyên | Ý nghĩa trường bị bỏ qua, tính lặp an toàn và cập nhật đồng thời |
-| PATCH | Cập nhật một phần tài nguyên | Ngữ nghĩa trường bị bỏ qua, null, phép cập nhật và xung đột |
-| DELETE | Xóa hoặc đánh dấu xóa tài nguyên | Xóa vật lý hay logic, kết quả khi tài nguyên không tồn tại |
+| GET | Read a resource or data | Filter parameters, pagination, caching, read permissions, and consistency |
+| POST | Create a resource or perform an operation | Creation rules, duplicate request handling, and response codes |
+| PUT | Replace the entire representation of a resource | Meaning of omitted fields, idempotency, and concurrent updates |
+| PATCH | Partially update a resource | Semantics of omitted fields, null, update operations, and conflicts |
+| DELETE | Delete or mark a resource as deleted | Physical or logical deletion, result when the resource does not exist |
 
-Không nên chỉ dựa vào tên method để suy ra toàn bộ hành vi. Ví dụ, API `POST /payments` có thể tạo yêu cầu thanh toán nhưng cần thêm mã idempotency để bên gọi có thể thử lại an toàn khi không nhận được phản hồi.
+Do not infer the entire behavior from the method name alone. For example, a `POST /payments` API may create a payment request, yet also require an idempotency key so the caller can safely retry when no response is received.
 
-### Mã trạng thái và cấu trúc phản hồi
+### Status Codes and Response Structure
 
-Định nghĩa mã HTTP và schema phản hồi theo tình huống. Ví dụ:
+Define HTTP status codes and response schemas by scenario. For example:
 
 ```http
 POST /v1/orders
@@ -149,7 +149,7 @@ Idempotency-Key: 7d2a-example-key
 }
 ```
 
-Phản hồi khi đơn hàng được tạo:
+Response when the order is created:
 
 ```http
 HTTP/1.1 201 Created
@@ -164,52 +164,52 @@ Content-Type: application/json
 }
 ```
 
-Ví dụ này cần được hiểu theo hợp đồng: `totalAmount` là đơn vị đồng hay đơn vị nhỏ hơn; `createdAt` sử dụng UTC; `PENDING_PAYMENT` có nghĩa đơn đã được tạo nhưng chưa được xác nhận thanh toán. Các giá trị ví dụ không thay thế định nghĩa trường và quy tắc nghiệp vụ.
+This example must be interpreted according to the contract: whether `totalAmount` is in dong or a smaller unit; `createdAt` uses UTC; `PENDING_PAYMENT` means the order has been created but payment has not yet been confirmed. Example values do not replace field definitions and business rules.
 
-### Phân trang, lọc và sắp xếp
+### Pagination, Filtering, and Sorting
 
-Với API trả danh sách, hợp đồng nên mô tả:
+For APIs that return lists, the contract should describe:
 
-- Cách truyền số trang hoặc cursor.
-- Kích thước trang mặc định và tối đa.
-- Trường nào được phép lọc và cú pháp lọc.
-- Trường sắp xếp được hỗ trợ và thứ tự mặc định.
-- Cách xử lý bản ghi thay đổi trong khi client đang duyệt nhiều trang.
-- Metadata phân trang và điều kiện kết thúc.
+- How page numbers or cursors are passed.
+- Default and maximum page sizes.
+- Which fields may be filtered and the filter syntax.
+- Supported sort fields and default ordering.
+- How records changing while the client traverses pages are handled.
+- Pagination metadata and termination conditions.
 
-Cursor pagination có thể ổn định hơn offset khi dữ liệu thay đổi liên tục, nhưng cần mô tả cursor có hết hạn không và có gắn với bộ lọc/sắp xếp cụ thể không. Không nên để client dựa vào thứ tự ngẫu nhiên nếu API không cam kết thứ tự.
+Cursor pagination can be more stable than offset pagination when data changes continuously, but the contract must describe whether the cursor expires and whether it is tied to a specific filter/sort. Clients should not rely on arbitrary ordering if the API does not guarantee order.
 
-### Tính lặp an toàn và cập nhật đồng thời
+### Idempotency and Concurrent Updates
 
-Tính lặp an toàn (idempotency) nghĩa là thực hiện cùng một yêu cầu nhiều lần tạo ra cùng hiệu quả nghiệp vụ như thực hiện một lần, trong phạm vi được định nghĩa. Điều này đặc biệt quan trọng với thao tác tạo thanh toán, đặt hàng hoặc chuyển tiền khi client có thể timeout và không biết server đã xử lý hay chưa.
+Idempotency means performing the same request multiple times produces the same business effect as performing it once, within a defined scope. This is especially important for operations such as creating payments, placing orders, or transferring funds when the client might time out and not know whether the server has processed the request.
 
-Hợp đồng cần quy định:
+The contract must specify:
 
-- Header hoặc trường nào mang khóa idempotency.
-- Phạm vi duy nhất của khóa và thời gian lưu khóa.
-- Điều gì xảy ra khi cùng khóa được gửi với payload khác nhau.
-- Kết quả được trả lại khi yêu cầu trùng được nhận.
-- Cách xử lý hai yêu cầu đồng thời có cùng khóa.
+- Which header or field carries the idempotency key.
+- The uniqueness scope of the key and how long the key is retained.
+- What happens when the same key is sent with a different payload.
+- What result is returned when a duplicate request is received.
+- How two concurrent requests with the same key are handled.
 
-Với cập nhật đồng thời, có thể dùng version, ETag hoặc cơ chế optimistic locking. Hợp đồng nên mô tả cách client nhận biết xung đột và hành động tiếp theo, thay vì âm thầm ghi đè dữ liệu.
+For concurrent updates, versions, ETags, or optimistic locking mechanisms can be used. The contract should describe how the client detects conflicts and what follow-up action to take, rather than silently overwriting data.
 
-## 5. Xác định hợp đồng cho API bất đồng bộ và sự kiện
+## 5. Defining Contracts for Asynchronous APIs and Events
 
-Trong giao tiếp bất đồng bộ, bên gửi thường không nhận kết quả nghiệp vụ cuối cùng trong cùng một lần gọi. Thông điệp có thể được đưa vào hàng đợi, xử lý sau, gửi lại hoặc đến không đúng thứ tự. Hợp đồng phải mô tả các đặc tính này để bên nhận xây dựng xử lý phù hợp.
+In asynchronous communication, the sender usually does not receive the final business outcome in the same call. Messages may be queued, processed later, redelivered, or arrive out of order. The contract must describe these characteristics so the receiver can build appropriate handling.
 
-### Envelope và payload sự kiện
+### Event Envelope and Payload
 
-Một sự kiện thường có phần metadata chung (envelope) và phần dữ liệu nghiệp vụ (payload). Metadata có thể gồm:
+An event typically has a common metadata section (envelope) and a business data section (payload). Metadata may include:
 
-- `eventId`: định danh duy nhất của sự kiện.
-- `eventType`: loại sự kiện và phiên bản schema.
-- `occurredAt`: thời điểm sự kiện xảy ra.
-- `producer`: hệ thống phát sự kiện.
-- `correlationId`: định danh luồng nghiệp vụ liên quan.
-- `aggregateId`: định danh thực thể nghiệp vụ nếu có.
-- `payload`: dữ liệu của sự kiện.
+- `eventId`: unique identifier of the event.
+- `eventType`: event type and schema version.
+- `occurredAt`: timestamp when the event occurred.
+- `producer`: system that emitted the event.
+- `correlationId`: identifier of the related business flow.
+- `aggregateId`: identifier of the business entity, if applicable.
+- `payload`: data of the event.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -228,51 +228,51 @@ Ví dụ:
 }
 ```
 
-Hợp đồng cần định nghĩa đơn vị, trạng thái, trường bắt buộc, khả năng mở rộng và quy tắc tương thích của payload. `eventId` cần có ngữ nghĩa rõ để consumer nhận biết sự kiện đã xử lý; `occurredAt` không nhất thiết là thời điểm consumer nhận được thông điệp.
+The contract needs to define units, statuses, required fields, extensibility, and compatibility rules for the payload. `eventId` needs clear semantics so the consumer can recognize already-processed events; `occurredAt` is not necessarily the time the consumer received the message.
 
-### Giao nhận, thứ tự và xử lý trùng
+### Delivery, Ordering, and Duplicate Handling
 
-Không nên giả định thông điệp chỉ được giao đúng một lần nếu nền tảng không bảo đảm điều đó. Nhiều hệ thống sử dụng giao nhận ít nhất một lần (at-least-once), nghĩa là thông điệp có thể được gửi lại. Consumer thường cần xử lý idempotent bằng cách lưu dấu sự kiện đã xử lý hoặc dùng khóa nghiệp vụ duy nhất.
+Do not assume a message is delivered only once if the platform does not guarantee it. Many systems use at-least-once delivery, meaning a message may be redelivered. Consumers typically need idempotent processing by recording processed event markers or using a unique business key.
 
-Hợp đồng cần trả lời:
+The contract needs to answer:
 
-- Giao nhận có thể là at-most-once, at-least-once hay có bảo đảm khác?
-- Thứ tự được bảo đảm toàn cục, theo partition, theo aggregate hay không được bảo đảm?
-- Chính sách retry, khoảng cách giữa các lần thử và số lần tối đa là gì?
-- Thông điệp không xử lý được được chuyển đến đâu, chẳng hạn dead-letter queue?
-- Consumer cần xác nhận (acknowledge) vào thời điểm nào?
-- Sự kiện cũ hoặc đến trễ được xử lý thế nào?
-- Có cơ chế phát lại (replay) và consumer cần chuẩn bị ra sao?
+- Is delivery at-most-once, at-least-once, or subject to another guarantee?
+- Is ordering guaranteed globally, per partition, per aggregate, or not guaranteed?
+- What are the retry policy, backoff intervals, and maximum retry count?
+- Where are unprocessable messages routed, such as a dead-letter queue?
+- When does the consumer need to acknowledge the message?
+- How are stale or late-arriving events handled?
+- Is there a replay mechanism, and what must the consumer prepare for?
 
-Nếu hai sự kiện `payment.completed` và `payment.refunded` đến sai thứ tự, consumer cần dùng version hoặc trạng thái nghiệp vụ để tránh đưa giao dịch từ `REFUNDED` quay lại `PAID`. Hợp đồng nên mô tả bất biến trạng thái và cách giải quyết sự kiện không hợp lệ.
+If two events `payment.completed` and `payment.refunded` arrive out of order, the consumer needs to use a version or business state to avoid moving a transaction from `REFUNDED` back to `PAID`. The contract should describe state invariants and how invalid event transitions are resolved.
 
-### Webhook từ đối tác
+### Partner Webhooks
 
-Webhook là yêu cầu HTTP do bên cung cấp gửi đến endpoint của bên nhận khi một sự kiện xảy ra. Hợp đồng webhook cần quy định:
+A webhook is an HTTP request sent by a provider to a receiver's endpoint when an event occurs. A webhook contract must specify:
 
-- Cấu trúc payload, tên sự kiện và phiên bản schema.
-- Cách xác minh nguồn gửi, chẳng hạn chữ ký HMAC, timestamp và chống phát lại.
-- Thời hạn bên nhận phải trả phản hồi xác nhận.
-- Mã phản hồi nào được coi là đã nhận thành công.
-- Chính sách retry, khoảng cách retry và thời hạn gửi lại.
-- Khả năng gửi trùng, sai thứ tự và cách truy vấn lại sự kiện.
-- Cách xoay vòng bí mật và thông báo thay đổi cấu hình endpoint.
+- Payload structure, event names, and schema versions.
+- How to verify the sender's origin, such as HMAC signatures, timestamps, and replay protection.
+- The deadline by which the receiver must return an acknowledgement response.
+- Which response status codes are considered successful delivery.
+- Retry policy, retry intervals, and redelivery window.
+- Possibility of duplicate delivery, out-of-order delivery, and how to re-query events.
+- How secrets are rotated and endpoint configuration changes are communicated.
 
-Consumer nên xác minh chữ ký trước khi tin payload, kiểm tra timestamp theo cửa sổ cho phép và xử lý idempotent. Endpoint thường nên xác nhận đã nhận hợp lệ nhanh chóng rồi đưa công việc vào hàng đợi nội bộ; không nên giữ kết nối webhook quá lâu trong khi thực hiện nghiệp vụ nặng nếu hợp đồng của đối tác yêu cầu phản hồi nhanh.
+The consumer should verify the signature before trusting the payload, check the timestamp against the allowed window, and process idempotently. The endpoint should typically acknowledge valid receipt quickly and enqueue the work internally; it should not hold the webhook connection open while executing heavy business logic if the partner's contract requires a fast response.
 
-## 6. Định nghĩa lỗi và cách phục hồi
+## 6. Defining Errors and Recovery
 
-Hợp đồng lỗi phải giúp bên gọi phân biệt lỗi do đầu vào, quyền truy cập, trạng thái tài nguyên, giới hạn, dịch vụ tạm thời hay lỗi nội bộ. Bên gọi cần biết lỗi nào có thể thử lại, lỗi nào cần sửa yêu cầu và lỗi nào cần chuyển cho người vận hành.
+An error contract must help the caller distinguish errors caused by input, access permissions, resource state, limits, temporary service issues, or internal failures. The caller needs to know which errors are retryable, which require fixing the request, and which must be escalated to operations.
 
-### Cấu trúc lỗi nhất quán
+### Consistent Error Structure
 
-Một cấu trúc lỗi có thể gồm mã ổn định, thông điệp dành cho người đọc, chi tiết có thể hành động và mã tương quan. Ví dụ:
+An error structure can include a stable code, a human-readable message, actionable details, and a correlation ID. For example:
 
 ```json
 {
   "error": {
     "code": "ORDER_VERSION_CONFLICT",
-    "message": "Đơn hàng đã được cập nhật bởi một yêu cầu khác.",
+    "message": "The order has already been updated by another request.",
     "details": {
       "currentVersion": 8
     },
@@ -281,174 +281,174 @@ Một cấu trúc lỗi có thể gồm mã ổn định, thông điệp dành c
 }
 ```
 
-Thông điệp có thể thay đổi để dễ hiểu hơn, vì vậy client nên dựa vào `code` ổn định thay vì so khớp chuỗi `message`. Không trả stack trace, câu truy vấn, bí mật hoặc dữ liệu nội bộ nhạy cảm trong phản hồi công khai.
+Messages may change to become clearer, so clients should rely on the stable `code` rather than matching the `message` string. Do not return stack traces, query strings, secrets, or sensitive internal data in public responses.
 
-### Phân loại lỗi và hành vi thử lại
+### Error Classification and Retry Behavior
 
-| Nhóm lỗi | Ví dụ | Hành động thường phù hợp |
+| Error Category | Example | Typically Appropriate Action |
 |---|---|---|
-| Đầu vào không hợp lệ | Thiếu trường bắt buộc, sai định dạng | Sửa dữ liệu; không retry cùng payload |
-| Không xác thực hoặc không đủ quyền | Token hết hạn, vai trò không được phép | Làm mới thông tin xác thực hoặc xử lý quyền; không lặp vô hạn |
-| Không tìm thấy hoặc xung đột trạng thái | Tài nguyên không tồn tại, version không khớp | Kiểm tra trạng thái và quyết định nghiệp vụ |
-| Bị giới hạn | Rate limit hoặc quota | Tuân thủ `Retry-After` hoặc chính sách giới hạn |
-| Lỗi tạm thời | Timeout, dịch vụ phụ thuộc không sẵn sàng | Retry có giới hạn và backoff nếu thao tác an toàn |
-| Lỗi nội bộ không xác định | Lỗi server không dự kiến | Ghi nhận correlation ID, xử lý theo chính sách và tránh retry vô hạn |
+| Invalid input | Missing required field, wrong format | Fix data; do not retry the same payload |
+| Unauthenticated or unauthorized | Expired token, role not permitted | Refresh credentials or handle permissions; do not loop indefinitely |
+| Not found or state conflict | Resource does not exist, version mismatch | Check state and make a business decision |
+| Rate-limited | Rate limit or quota exceeded | Honor `Retry-After` or limit policy |
+| Transient error | Timeout, dependent service unavailable | Bounded retry with backoff if the operation is safe |
+| Unknown internal error | Unexpected server error | Record correlation ID, handle per policy, and avoid infinite retries |
 
-Retry chỉ an toàn khi hợp đồng xác định rõ tính lặp an toàn hoặc thao tác không tạo tác dụng phụ. Với thao tác không idempotent, timeout không cho biết server đã thực hiện hay chưa. Client cần truy vấn trạng thái hoặc dùng khóa idempotency trước khi gửi lại.
+Retrying is only safe when the contract clearly defines idempotency or when the operation produces no side effects. For non-idempotent operations, a timeout does not tell the client whether the server has already executed the operation. The client needs to query the status or use an idempotency key before resending.
 
-### Timeout, retry và backoff
+### Timeouts, Retries, and Backoff
 
-Hợp đồng hoặc tài liệu tích hợp nên quy định timeout hợp lý cho kết nối và phản hồi, số lần thử lại, khoảng chờ, jitter và điều kiện dừng. Retry đồng loạt không có khoảng chờ có thể làm dịch vụ đang quá tải càng quá tải hơn. Exponential backoff cùng jitter thường giúp phân tán các lần thử lại, nhưng giá trị cụ thể cần phù hợp với giới hạn của dịch vụ và thời hạn nghiệp vụ.
+The contract or integration guide should specify reasonable connection and response timeouts, retry counts, wait intervals, jitter, and stop conditions. Simultaneous retries without waiting intervals can overload an already strained service even further. Exponential backoff with jitter generally helps spread out retry attempts, though specific values must fit the service's capacity and business deadlines.
 
-Nếu API trả `429 Too Many Requests` hoặc `503 Service Unavailable`, hợp đồng có thể dùng `Retry-After` để hướng dẫn thời điểm thử lại. Bên gọi cần tôn trọng giới hạn và không tự đặt chính sách retry vượt quá khả năng của provider.
+If an API returns `429 Too Many Requests` or `503 Service Unavailable`, the contract may use `Retry-After` to guide when to retry. The caller must respect limits and not configure retry policies that exceed the provider's capacity.
 
-## 7. Bảo mật, định danh và ranh giới tin cậy
+## 7. Security, Identity, and Trust Boundaries
 
-Hợp đồng cần mô tả cách các bên nhận diện nhau, xác minh quyền và bảo vệ dữ liệu. Bảo mật không nên chỉ được ghi chung là “dùng HTTPS”; cần xác định ai được gọi thao tác nào và dữ liệu nào được phép truy cập.
+The contract must describe how parties identify each other, verify permissions, and protect data. Security should not simply be written generically as "use HTTPS"; it must specify who can call which operations and what data may be accessed.
 
-### Xác thực và phân quyền
+### Authentication and Authorization
 
-Phân biệt xác thực (authentication) với phân quyền (authorization). Xác thực xác định bên gọi là ai; phân quyền xác định bên đó được làm gì với tài nguyên nào. Hợp đồng cần ghi cơ chế token, chứng thư hoặc chữ ký, phạm vi quyền (scope), thời hạn, cách làm mới và cách thu hồi nếu có.
+Distinguish authentication from authorization. Authentication determines who the caller is; authorization determines what that party is allowed to do with which resources. The contract must state the token, certificate, or signature mechanism, permission scopes, lifetimes, refresh flows, and revocation procedures if applicable.
 
-Với hệ thống nhiều khách hàng (multi-tenant), cần định nghĩa cách xác định tenant và bảo đảm mọi truy vấn, thao tác, sự kiện và cache đều giữ đúng phạm vi. Không nên tin một `tenantId` do client tự gửi nếu danh tính đã xác thực không có quyền với tenant đó.
+For multi-tenant systems, define how the tenant is identified and ensure every query, operation, event, and cache maintains proper tenant isolation. Do not trust a `tenantId` sent directly by the client if the authenticated identity does not have permission for that tenant.
 
-### Bảo vệ dữ liệu
+### Data Protection
 
-Hãy xác định trường nào là dữ liệu cá nhân, tài chính hoặc bí mật; trường nào được phép trả về; trường nào cần che hoặc loại bỏ khỏi log. Ghi rõ yêu cầu mã hóa khi truyền và khi lưu nếu thuộc phạm vi hợp đồng, thời hạn lưu, mục đích sử dụng và quy tắc xóa hoặc xuất dữ liệu.
+Identify which fields are personal, financial, or confidential data; which fields are allowed to be returned; and which fields must be masked or omitted from logs. Specify encryption requirements in transit and at rest if within the contract's scope, retention periods, permitted usage, and rules for data deletion or export.
 
-### Chữ ký và chống phát lại
+### Signatures and Replay Protection
 
-Với webhook hoặc callback, chữ ký số/HMAC có thể giúp xác minh thông điệp đến từ bên gửi hợp lệ và chưa bị thay đổi. Để chống phát lại, hợp đồng nên quy định timestamp, nonce hoặc event ID, cửa sổ thời gian chấp nhận và cách quản lý khóa. Xác minh chữ ký cần thực hiện trên đúng nội dung byte theo quy tắc đã thống nhất; tự chuẩn hóa JSON khác nhau có thể khiến hai bên tính chữ ký không khớp.
+For webhooks or callbacks, digital/HMAC signatures help verify that a message comes from a valid sender and has not been tampered with. To prevent replay attacks, the contract should specify timestamps, nonces or event IDs, accepted time windows, and key management procedures. Signature verification must be performed on the exact byte payload according to the agreed rules; normalizing JSON differently on each side can cause signature mismatches.
 
-### Không tiết lộ thông tin nhạy cảm
+### Do Not Leak Sensitive Information
 
-Phản hồi lỗi và log cần tránh token, mật khẩu, khóa API, thông tin thẻ, dữ liệu cá nhân hoặc payload đầy đủ khi không cần thiết. Dùng mã tương quan để điều tra giữa các bên. Nếu đối tác cần bằng chứng, cung cấp thông tin tối thiểu đã được phép chia sẻ.
+Error responses and logs must avoid exposing tokens, passwords, API keys, card details, personal data, or full payloads when unnecessary. Use correlation IDs to investigate across parties. If a partner needs evidence, provide only the minimum information permitted to be shared.
 
-## 8. Hợp đồng phi chức năng và giới hạn vận hành
+## 8. Non-Functional Contracts and Operational Limits
 
-Một API có thể đúng về schema nhưng không thể sử dụng nếu phản hồi quá chậm, thường xuyên bị giới hạn hoặc không có cách phục hồi. Vì vậy, hợp đồng tại ranh giới dịch vụ và đối tác cần ghi nhận các đặc tính vận hành quan trọng.
+An API can be schema-valid yet unusable if responses are too slow, frequently throttled, or lack recovery mechanisms. Therefore, contracts at service and partner boundaries must record key operational characteristics.
 
-| Chủ đề | Nội dung cần xác định | Kiểm thử hoặc bằng chứng |
+| Topic | Content to Define | Testing or Evidence |
 |---|---|---|
-| Độ trễ | Mục tiêu P50/P95/P99, timeout và điều kiện tải | Kiểm thử hiệu năng và theo dõi latency theo endpoint |
-| Thông lượng | Số yêu cầu hoặc sự kiện trong một khoảng thời gian | Kiểm thử tải, burst và khả năng mở rộng |
-| Rate limit | Giới hạn theo khóa, người dùng, tenant hoặc endpoint | Kiểm thử ngưỡng, phản hồi 429 và Retry-After |
-| Kích thước | Giới hạn payload, tệp, số phần tử và độ dài trường | Kiểm thử kích thước biên và payload quá lớn |
-| Sẵn sàng | Mục tiêu uptime, cửa sổ bảo trì và thông báo sự cố | Kiểm thử health check, failover và giám sát |
-| Nhất quán | Thời gian dữ liệu trở nên nhất quán và nguồn dữ liệu chuẩn | Kiểm thử đọc sau ghi, cập nhật trễ và đối soát |
-| Khôi phục | RPO/RTO hoặc thời hạn phục hồi nếu có cam kết | Diễn tập backup/restore và phục hồi tích hợp |
-| Hỗ trợ | Kênh liên hệ, thời gian phản hồi và quy trình escalation | Diễn tập sự cố và xác nhận quy trình phối hợp |
+| Latency | P50/P95/P99 targets, timeouts, and load conditions | Performance testing and per-endpoint latency monitoring |
+| Throughput | Number of requests or events within a time window | Load testing, burst testing, and scalability checks |
+| Rate limit | Limits per key, user, tenant, or endpoint | Threshold testing, 429 responses, and Retry-After |
+| Size | Payload, file, element count, and field length limits | Boundary size testing and oversized payload testing |
+| Availability | Uptime targets, maintenance windows, and incident notices | Health check testing, failover, and monitoring |
+| Consistency | Time for data to become consistent and authoritative source of truth | Read-after-write testing, delayed updates, and reconciliation |
+| Recovery | RPO/RTO or recovery deadlines if committed | Backup/restore drills and integration recovery drills |
+| Support | Contact channels, response times, and escalation process | Incident drills and verification of coordination workflows |
 
-Không nên đưa con số tùy ý vào hợp đồng. Ngưỡng phải dựa trên nhu cầu nghiệp vụ, khả năng kỹ thuật, tải dự kiến và thỏa thuận giữa các bên. Phân biệt rõ mục tiêu dịch vụ (SLO), cam kết dịch vụ (SLA) và chỉ số theo dõi nội bộ nếu tổ chức sử dụng các khái niệm này.
+Do not put arbitrary numbers into the contract. Thresholds must be based on business needs, technical capability, expected load, and mutual agreement. Clearly distinguish service level objectives (SLOs), service level agreements (SLAs), and internal tracking metrics if the organization uses those terms.
 
-## 9. Quản lý phiên bản và khả năng tương thích
+## 9. Versioning and Compatibility
 
-Hợp đồng có vòng đời. Provider có thể cần thêm trường, thay đổi quy tắc, loại bỏ endpoint hoặc sửa lỗi. Consumer cũng có thể cần thời gian triển khai. Quản lý phiên bản giúp thay đổi diễn ra có kiểm soát.
+Contracts have a lifecycle. Providers may need to add fields, change rules, remove endpoints, or fix bugs. Consumers may also need time to deploy updates. Version management enables controlled change.
 
-### Thay đổi tương thích và phá vỡ tương thích
+### Compatible vs. Breaking Changes
 
-Một thay đổi tương thích (backward-compatible) cho phép consumer hiện tại tiếp tục hoạt động theo hợp đồng cũ trong điều kiện đã cam kết. Một thay đổi phá vỡ (breaking change) khiến consumer có thể phải sửa mã hoặc thay đổi hành vi.
+A backward-compatible change allows existing consumers to continue operating under the old contract within committed conditions. A breaking change means consumers may have to modify code or change behavior.
 
-Ví dụ thường gặp:
+Common examples:
 
-| Thay đổi | Tác động tiềm tàng | Cần đánh giá |
+| Change | Potential Impact | What to Evaluate |
 |---|---|---|
-| Thêm trường phản hồi tùy chọn | Thường tương thích nếu consumer bỏ qua trường chưa biết | Client có parser nghiêm ngặt hay không |
-| Thêm giá trị enum | Có thể phá vỡ consumer giả định chỉ có các giá trị cũ | Client có xử lý giá trị không nhận diện không |
-| Đổi tên hoặc xóa trường | Thường là breaking change | Các consumer đang sử dụng trường đó |
-| Đổi kiểu hoặc đơn vị trường | Có thể làm sai dữ liệu mà không gây lỗi cú pháp | Kiểu, đơn vị, độ chính xác và ngữ nghĩa |
-| Thay đổi mã lỗi hoặc ý nghĩa trạng thái | Có thể làm thay đổi logic xử lý | Client phân nhánh theo mã và trạng thái |
-| Thay đổi thứ tự hoặc giao nhận sự kiện | Có thể phá vỡ xử lý trạng thái | Consumer phụ thuộc thứ tự hoặc giả định giao một lần |
+| Add an optional response field | Usually compatible if consumers ignore unknown fields | Whether clients use strict parsers |
+| Add an enum value | Can break consumers assuming only old values exist | Whether clients handle unrecognized values |
+| Rename or remove a field | Usually a breaking change | Which consumers are currently using that field |
+| Change field type or unit | Can corrupt data without causing syntax errors | Type, unit, precision, and semantics |
+| Change error code or status meaning | Can alter handling logic | Clients branching on codes and statuses |
+| Change event ordering or delivery | Can break state handling | Consumers relying on ordering or single-delivery assumptions |
 
-Thêm trường không phải lúc nào cũng an toàn. Consumer có thể dùng giải tuần tự nghiêm ngặt hoặc coi mọi giá trị enum mới là lỗi. Hợp đồng nên yêu cầu consumer xử lý trường và giá trị chưa biết theo chính sách được thống nhất, hoặc provider cần dùng phiên bản mới khi không thể bảo đảm tương thích.
+Adding a field is not always safe. A consumer may use strict deserialization or treat any new enum value as an error. Contracts should require consumers to handle unknown fields and values according to an agreed policy, or the provider should introduce a new version when compatibility cannot be guaranteed.
 
-### Chiến lược phiên bản
+### Versioning Strategies
 
-Các chiến lược phổ biến gồm phiên bản trong URL như `/v1/orders`, header phiên bản, schema version cho sự kiện hoặc phiên bản theo nội dung hợp đồng. Không có một cách duy nhất phù hợp mọi hệ thống. Điều quan trọng là xác định:
+Common strategies include URL versioning like `/v1/orders`, version headers, schema versions for events, or contract-content versioning. No single approach fits every system. What matters is defining:
 
-- Cách consumer chọn phiên bản.
-- Phiên bản được hỗ trợ trong bao lâu.
-- Cách thông báo thay đổi và thời hạn ngừng hỗ trợ.
-- Cách chạy song song phiên bản cũ và mới.
-- Cách chuyển dữ liệu hoặc sự kiện đang tồn đọng.
-- Tiêu chí kết thúc hỗ trợ phiên bản cũ.
+- How consumers select a version.
+- How long a version is supported.
+- How changes and deprecation deadlines are communicated.
+- How old and new versions run in parallel.
+- How in-flight data or pending events are migrated.
+- Criteria for retiring an old version.
 
-### Quy trình thay đổi hợp đồng
+### Contract Change Process
 
-1. Đề xuất thay đổi cùng lý do nghiệp vụ hoặc kỹ thuật.
-2. Xác định các consumer, provider và luồng tích hợp chịu ảnh hưởng.
-3. Phân loại mức tương thích và rủi ro.
-4. Cập nhật schema, tài liệu, ví dụ và kiểm thử hợp đồng.
-5. Chạy kiểm tra với các consumer/provider liên quan.
-6. Thông báo, triển khai theo thứ tự an toàn và theo dõi lỗi.
-7. Ngừng phiên bản cũ theo kế hoạch đã thống nhất.
+1. Propose the change along with its business or technical rationale.
+2. Identify affected consumers, providers, and integration flows.
+3. Classify compatibility level and risk.
+4. Update schemas, documentation, examples, and contract tests.
+5. Run checks with relevant consumers/providers.
+6. Communicate, deploy in a safe order, and monitor errors.
+7. Retire the old version according to the agreed plan.
 
-Với thay đổi phá vỡ, cách triển khai thường an toàn hơn khi provider hỗ trợ cả phiên bản cũ và mới trong một giai đoạn chuyển tiếp. Consumer chuyển sang phiên bản mới, xác nhận bằng telemetry, rồi provider mới loại bỏ phiên bản cũ sau khi hết thời hạn và không còn bên sử dụng.
+For breaking changes, deployment is usually safer when the provider supports both the old and new versions during a transition period. Consumers migrate to the new version, confirm migration via telemetry, and only then does the provider remove the old version once the deadline passes and no consumers remain.
 
-## 10. Kiểm thử hợp đồng giữa provider và consumer
+## 10. Contract Testing Between Provider and Consumer
 
-Kiểm thử hợp đồng (contract testing) xác nhận một bên giao tiếp đáp ứng kỳ vọng được định nghĩa tại ranh giới. Mục tiêu là phát hiện sai lệch giữa các bên mà không phải luôn chạy toàn bộ hệ thống tích hợp.
+Contract testing verifies that a communicating party meets expectations defined at the boundary. The goal is to detect mismatches between parties without always running the entire integrated system.
 
-### Kiểm thử hợp đồng provider
+### Provider Contract Testing
 
-Provider test xác nhận dịch vụ cung cấp đáp ứng hợp đồng đã công bố. Kiểm thử có thể gửi yêu cầu mẫu và xác nhận mã phản hồi, schema, trường bắt buộc, quy tắc lỗi, bảo mật và các hành vi quan trọng.
+Provider tests verify that the providing service conforms to its published contract. Tests can send sample requests and verify response codes, schemas, required fields, error rules, security, and key behaviors.
 
-Ví dụ với API tra cứu đơn hàng, provider test có thể xác nhận:
+For example, for an order lookup API, provider tests can verify:
 
-- Đơn hàng tồn tại trả đúng cấu trúc và trạng thái.
-- Đơn hàng không tồn tại trả mã lỗi theo hợp đồng.
-- Người dùng không có quyền không thể đọc đơn hàng của tenant khác.
-- Trường tiền tệ và số tiền có đơn vị, kiểu và độ chính xác đúng.
-- Trường bổ sung không làm thay đổi ý nghĩa của trường hiện tại.
+- Existing orders return the expected structure and status.
+- Non-existent orders return the error code defined by the contract.
+- Unauthorized users cannot read orders belonging to another tenant.
+- Currency and amount fields have the right units, types, and precision.
+- Additional fields do not alter the meaning of existing fields.
 
-### Kiểm thử hợp đồng consumer
+### Consumer Contract Testing
 
-Consumer test xác nhận cách consumer sử dụng provider và những kỳ vọng mà consumer thực sự phụ thuộc. Trong consumer-driven contract testing, consumer mô tả các tương tác cần thiết và chia sẻ hợp đồng kỳ vọng với provider. Provider chạy xác minh để bảo đảm các tương tác đó vẫn được hỗ trợ.
+Consumer tests verify how the consumer uses the provider and which expectations the consumer actually depends on. In consumer-driven contract testing, the consumer describes the required interactions and shares the expected contract with the provider. The provider runs verification to ensure those interactions remain supported.
 
-Consumer test cần tránh khóa chặt các chi tiết không thuộc hợp đồng. Nếu consumer chỉ cần `orderId` và `status`, không nên yêu cầu provider trả mọi trường nội bộ không cần thiết. Hợp đồng nhỏ và tập trung giúp giảm phụ thuộc và làm thay đổi an toàn hơn.
+Consumer tests should avoid locking down details outside the contract. If a consumer only needs `orderId` and `status`, it should not require the provider to return every unnecessary internal field. Small, focused contracts reduce coupling and make changes safer.
 
-### Kiểm thử tương thích schema
+### Schema Compatibility Testing
 
-Schema validation xác nhận thông điệp phù hợp cấu trúc được định nghĩa. Tuy nhiên, schema validation không chứng minh đầy đủ ý nghĩa nghiệp vụ. Một trường `status` có thể đúng kiểu chuỗi nhưng mang giá trị không được consumer hiểu; một số tiền có thể đúng kiểu số nhưng sai đơn vị.
+Schema validation verifies that messages conform to the defined structure. However, schema validation does not fully prove business semantics. A `status` field may be a valid string type while carrying a value the consumer does not understand; a monetary amount may be a valid number in the wrong unit.
 
-Do đó, nên kết hợp:
+Therefore, combine:
 
-- Kiểm tra schema và kiểu dữ liệu.
-- Kiểm tra quy tắc nghiệp vụ và bất biến.
-- Kiểm tra mã lỗi và trạng thái.
-- Kiểm tra tương thích giữa phiên bản.
-- Kiểm tra hành vi khi dữ liệu thiếu, thừa, null hoặc có giá trị mới.
+- Schema and data type checks.
+- Business rule and invariant checks.
+- Error code and status checks.
+- Cross-version compatibility checks.
+- Behavior checks when data is missing, extra, null, or contains new values.
 
-### Khi nào cần integration test?
+### When Is Integration Testing Needed?
 
-Contract test thường nhanh và cô lập hơn nhưng không kiểm chứng toàn bộ hành vi mạng, cấu hình, xác thực thật hoặc trạng thái phân tán. Integration test vẫn cần cho các rủi ro như giao dịch dữ liệu, retry, timeout, serialization, hàng đợi, webhook và phụ thuộc thực tế. E2E test có chọn lọc xác nhận luồng nghiệp vụ hoàn chỉnh.
+Contract tests are typically faster and more isolated, but they do not verify full network behavior, configuration, real authentication, or distributed state. Integration tests are still needed for risks such as data transactions, retries, timeouts, serialization, queues, webhooks, and real dependencies. Selective E2E tests verify complete business flows.
 
-| Loại kiểm thử | Điều được xác nhận | Giới hạn chính |
+| Test Type | What It Verifies | Main Limitation |
 |---|---|---|
-| Schema test | Cấu trúc thông điệp đúng định nghĩa | Không xác nhận đầy đủ ngữ nghĩa và hành vi |
-| Consumer contract test | Provider hỗ trợ tương tác consumer cần | Không kiểm tra mọi consumer hoặc mọi điều kiện vận hành |
-| Provider contract test | Provider đáp ứng hợp đồng đã công bố | Không bảo đảm cấu hình triển khai và mạng thực tế |
-| Integration test | Các thành phần phối hợp trong môi trường tích hợp | Có thể chậm và khó cô lập nguyên nhân |
-| E2E test | Luồng nghiệp vụ hoàn chỉnh qua nhiều thành phần | Tốn kém, dễ phụ thuộc môi trường và khó chẩn đoán |
+| Schema test | Message structure matches definition | Does not fully verify semantics and behavior |
+| Consumer contract test | Provider supports interactions needed by consumer | Does not test all consumers or all operational conditions |
+| Provider contract test | Provider satisfies published contract | Does not guarantee real deployment configuration and network |
+| Integration test | Components collaborate in an integrated environment | Can be slow and harder to isolate root cause |
+| E2E test | Complete business flow across multiple components | Expensive, environment-sensitive, and hard to diagnose |
 
-## 11. Tài liệu hóa hợp đồng để có thể kiểm chứng
+## 11. Documenting Contracts So They Are Verifiable
 
-Hợp đồng nên được lưu ở định dạng dễ đọc, có thể kiểm soát phiên bản và có thể dùng cho công cụ. Với HTTP API, OpenAPI thường được dùng để mô tả endpoint, schema, security scheme và phản hồi. Với sự kiện, có thể dùng AsyncAPI hoặc schema registry và định dạng như JSON Schema, Avro hay Protobuf tùy hệ thống.
+Contracts should be stored in a readable, version-controlled format that tools can consume. For HTTP APIs, OpenAPI is commonly used to describe endpoints, schemas, security schemes, and responses. For events, AsyncAPI or a schema registry with formats such as JSON Schema, Avro, or Protobuf can be used depending on the system.
 
-Một mô tả API nên có:
+An API description should include:
 
-- Tên, mục đích, chủ sở hữu và phiên bản.
-- Endpoint, method, header và cơ chế xác thực.
-- Schema request/response với trường bắt buộc, tùy chọn và ví dụ.
-- Mã trạng thái và cấu trúc lỗi.
-- Ngữ nghĩa nghiệp vụ, đơn vị, trạng thái và bất biến.
-- Giới hạn, timeout, retry, idempotency và phân trang.
-- Quy tắc tương thích và chính sách ngừng hỗ trợ.
-- Các trường hợp kiểm thử hoặc liên kết đến bộ contract test.
+- Name, purpose, owner, and version.
+- Endpoints, methods, headers, and authentication mechanisms.
+- Request/response schemas with required fields, optional fields, and examples.
+- Status codes and error structures.
+- Business semantics, units, statuses, and invariants.
+- Limits, timeouts, retries, idempotency, and pagination.
+- Compatibility rules and deprecation policy.
+- Test cases or links to the contract test suite.
 
-Tài liệu không nên chỉ được cập nhật sau khi mã đã thay đổi. Với thay đổi lớn, nhóm có thể dùng contract-first: thống nhất hợp đồng trước, review với consumer, tạo mock hoặc stub, rồi phát triển provider và consumer song song. Nếu triển khai theo code-first, cần tự động sinh hoặc cập nhật tài liệu từ mã và vẫn yêu cầu review các thay đổi ngữ nghĩa.
+Documentation should not only be updated after code changes. For major changes, teams can use contract-first: agree on the contract upfront, review with consumers, generate mocks or stubs, and then develop provider and consumer in parallel. If implementing code-first, documentation must be auto-generated or updated from code while still requiring review of semantic changes.
 
-### Ví dụ schema đơn giản
+### Simple Schema Example
 
 ```yaml
 Order:
@@ -461,7 +461,7 @@ Order:
   properties:
     orderId:
       type: string
-      description: Định danh duy nhất của đơn hàng
+      description: Unique identifier of the order
     status:
       type: string
       enum:
@@ -470,164 +470,164 @@ Order:
         - CANCELLED
     currency:
       type: string
-      description: Mã tiền tệ ISO 4217
+      description: ISO 4217 currency code
       example: VND
     totalAmount:
       type: integer
       minimum: 0
-      description: Số tiền tính theo đơn vị nhỏ nhất được định nghĩa cho currency
+      description: Amount in the smallest unit defined for the currency
 ```
 
-Schema trên chỉ là ví dụ rút gọn. Trong hợp đồng thực tế, cần định nghĩa rõ đơn vị của `totalAmount`, quy tắc làm tròn, giá trị enum mới, trạng thái chuyển tiếp và các điều kiện có thể khiến đơn hàng chưa có tổng tiền cuối cùng.
+The schema above is only an abbreviated example. In a real contract, you must clearly define the unit of `totalAmount`, rounding rules, new enum values, state transitions, and conditions under which an order may not yet have a final total amount.
 
-## 12. Xác định hợp đồng với đối tác bên ngoài
+## 12. Defining Contracts with External Partners
 
-Tích hợp đối tác thường có thêm rủi ro vì hai bên không cùng kiểm soát mã nguồn, lịch phát hành, hạ tầng và quy trình hỗ trợ. Hợp đồng cần bao gồm cả khía cạnh kỹ thuật lẫn trách nhiệm vận hành và phối hợp.
+Partner integrations carry additional risk because the two parties do not share control over source code, release schedules, infrastructure, and support processes. The contract must cover both technical aspects and operational and coordination responsibilities.
 
-### Thông tin cần thống nhất trước tích hợp
+### Information to Agree Upon Before Integration
 
-- Môi trường sandbox, staging và production; cách cấp tài khoản và thông tin xác thực.
-- Endpoint, IP allowlist hoặc yêu cầu mạng nếu có.
-- Cơ chế xác thực, chữ ký, xoay vòng khóa và thu hồi quyền.
-- Schema, ví dụ request/response và bộ mã lỗi.
-- Giới hạn request, quota, timeout và chính sách retry.
-- Cách xử lý webhook, sự kiện trùng, sai thứ tự và phát lại.
-- Quy trình đối soát, xử lý giao dịch không rõ kết quả và hoàn tác.
-- Lịch bảo trì, thông báo thay đổi, phiên bản và thời hạn ngừng hỗ trợ.
-- Kênh hỗ trợ, mức độ ưu tiên sự cố và thời gian phản hồi.
-- Yêu cầu bảo vệ dữ liệu, lưu trữ, xóa và thông báo vi phạm nếu áp dụng.
+- Sandbox, staging, and production environments; how accounts and credentials are provisioned.
+- Endpoints, IP allowlists, or network requirements if applicable.
+- Authentication mechanisms, signatures, key rotation, and permission revocation.
+- Schemas, request/response examples, and error code sets.
+- Request limits, quotas, timeouts, and retry policies.
+- How webhooks, duplicate events, out-of-order events, and replays are handled.
+- Reconciliation procedures, handling ambiguous transaction outcomes, and reversals.
+- Maintenance schedules, change notifications, versioning, and deprecation timelines.
+- Support channels, incident priority levels, and response times.
+- Data protection, retention, deletion, and breach notification requirements where applicable.
 
-### Xử lý kết quả không rõ ràng
+### Handling Ambiguous Outcomes
 
-Một tình huống phổ biến là client gửi yêu cầu thanh toán, đối tác đã xử lý nhưng phản hồi bị mất. Client chỉ nhìn thấy timeout và không biết giao dịch thành công hay thất bại. Hợp đồng cần quy định cách truy vấn trạng thái bằng mã tham chiếu, sử dụng idempotency key, đối soát định kỳ hoặc liên hệ hỗ trợ. Không nên tự động tạo giao dịch mới chỉ vì không nhận được phản hồi.
+A common scenario occurs when a client sends a payment request, the partner processes it, but the response is lost. The client sees only a timeout and does not know whether the transaction succeeded or failed. The contract must specify how to query status by reference ID, use idempotency keys, run periodic reconciliation, or contact support. Do not automatically create a new transaction simply because no response was received.
 
-### Kiểm thử tích hợp đối tác
+### Partner Integration Testing
 
-Trước khi kết nối production, nên kiểm tra:
+Before connecting to production, verify:
 
-- Trường hợp thành công, từ chối, lỗi xác thực và dữ liệu không hợp lệ.
-- Timeout ở các giai đoạn khác nhau và phản hồi không đúng định dạng.
-- Retry, idempotency, webhook trùng, webhook trễ và sai thứ tự.
-- Rate limit, quota, payload lớn và tải tăng đột biến.
-- Chứng thư, chữ ký, thời hạn token và quy trình xoay vòng bí mật.
-- Đối soát khi trạng thái hai bên khác nhau.
-- Tương thích khi đối tác thêm trường hoặc thay đổi phiên bản.
+- Success cases, rejections, authentication errors, and invalid data.
+- Timeouts at different stages and malformed responses.
+- Retries, idempotency, duplicate webhooks, late webhooks, and out-of-order webhooks.
+- Rate limits, quotas, large payloads, and traffic bursts.
+- Certificates, signatures, token lifetimes, and secret rotation procedures.
+- Reconciliation when the two sides' states diverge.
+- Compatibility when the partner adds fields or changes versions.
 
-Sandbox không phải lúc nào cũng mô phỏng đầy đủ production. Cần ghi rõ những hành vi không thể kiểm tra trong sandbox và bổ sung giám sát, giới hạn phát hành hoặc kiểm tra xác nhận sau khi triển khai.
+Sandboxes do not always fully simulate production. Behaviors that cannot be tested in the sandbox must be documented, and monitoring, phased rollouts, or post-deployment verification checks should be added.
 
-## 13. Theo dõi và duy trì hợp đồng trong suốt vòng đời
+## 13. Monitoring and Maintaining Contracts Throughout Their Lifecycle
 
-Hợp đồng cần được xem là tài sản có chủ sở hữu. Khi API thay đổi, tài liệu, schema, test, ví dụ và thông tin consumer cần được cập nhật đồng bộ.
+A contract should be treated as an owned asset. When an API changes, documentation, schemas, tests, examples, and consumer records must be updated in sync.
 
-Một quy trình quản lý có thể gồm:
+A management process may include:
 
-1. Lưu hợp đồng trong hệ thống kiểm soát phiên bản hoặc registry được quản lý.
-2. Gắn chủ sở hữu và danh sách consumer/provider liên quan.
-3. Review thay đổi hợp đồng như review mã nguồn.
-4. Chạy schema validation và contract test trong CI.
-5. Kiểm tra khả năng tương thích trước khi phát hành.
-6. Theo dõi phiên bản đang được sử dụng và các consumer chưa chuyển đổi.
-7. Thông báo thay đổi, thời hạn chuyển đổi và ngừng hỗ trợ theo kế hoạch.
-8. Rà soát định kỳ các endpoint, sự kiện và trường dữ liệu không còn sử dụng.
+1. Store contracts in version control or a managed registry.
+2. Assign an owner and maintain a list of related consumers/providers.
+3. Review contract changes like code reviews.
+4. Run schema validation and contract tests in CI.
+5. Check compatibility before release.
+6. Track versions in use and consumers that have not yet migrated.
+7. Communicate changes, migration deadlines, and retirements according to plan.
+8. Periodically review endpoints, events, and fields that are no longer used.
 
-### Quan sát hành vi thực tế
+### Observing Real Behavior
 
-Log, metric và trace nên hỗ trợ nhận diện phiên bản API, consumer, mã lỗi, độ trễ và mã tương quan mà không tiết lộ dữ liệu nhạy cảm. Những tín hiệu này giúp phát hiện consumer vẫn gọi phiên bản cũ, tỷ lệ lỗi tăng sau thay đổi hoặc một đối tác không tuân thủ giới hạn.
+Logs, metrics, and traces should help identify the API version, consumer, error codes, latency, and correlation IDs without exposing sensitive data. These signals help detect consumers still calling old versions, rising error rates after a change, or a partner violating limits.
 
-Nên theo dõi:
+Track:
 
-- Tỷ lệ request thành công và thất bại theo endpoint, phiên bản và consumer.
-- Phân vị độ trễ và số lượng timeout.
-- Tỷ lệ retry, request trùng và webhook gửi lại.
-- Số lượng lỗi schema hoặc giá trị enum không nhận diện.
-- Tỷ lệ sử dụng phiên bản cũ và consumer chưa chuyển đổi.
-- Chênh lệch đối soát giữa các hệ thống.
+- Request success and failure rates by endpoint, version, and consumer.
+- Latency percentiles and timeout counts.
+- Retry rates, duplicate requests, and webhook redeliveries.
+- Counts of schema errors or unrecognized enum values.
+- Old version usage ratios and unmigrated consumers.
+- Reconciliation discrepancies between systems.
 
-## 14. Ví dụ tổng hợp: hợp đồng giữa dịch vụ đơn hàng và đối tác thanh toán
+## 14. End-to-End Example: Contract Between an Order Service and a Payment Partner
 
-Giả sử dịch vụ đơn hàng tích hợp với một nhà cung cấp thanh toán. Nhóm cần xác định hợp đồng cho cả API tạo thanh toán và webhook kết quả.
+Suppose an order service integrates with a payment provider. The team needs to define contracts for both the payment creation API and the result webhook.
 
-### Hợp đồng yêu cầu thanh toán
+### Payment Request Contract
 
-| Thành phần | Quy tắc cần thống nhất |
+| Component | Rules to Agree Upon |
 |---|---|
-| Request | `orderId`, `amount`, `currency`, `returnUrl` và mã idempotency |
-| Xác thực | Credential dịch vụ hoặc cơ chế ký được hai bên hỗ trợ |
-| Thành công khi tiếp nhận | Trả `paymentId` và trạng thái `PENDING` hoặc URL chuyển hướng |
-| Lỗi đầu vào | Mã lỗi ổn định cho số tiền, tiền tệ hoặc đơn hàng không hợp lệ |
-| Timeout | Client tra cứu theo mã tham chiếu hoặc gửi lại cùng idempotency key |
-| Tính lặp an toàn | Cùng key và cùng payload trả lại kết quả của giao dịch đã tạo; payload khác phải được xử lý theo quy tắc xung đột |
+| Request | `orderId`, `amount`, `currency`, `returnUrl`, and idempotency key |
+| Authentication | Service credentials or signing mechanism supported by both parties |
+| Success on receipt | Return `paymentId` and `PENDING` status or redirect URL |
+| Input errors | Stable error codes for invalid amount, currency, or order |
+| Timeout | Client queries by reference ID or resends with the same idempotency key |
+| Idempotency | Same key and same payload return the already-created transaction result; a different payload must follow conflict rules |
 
-### Hợp đồng webhook
+### Webhook Contract
 
-| Thành phần | Quy tắc cần thống nhất |
+| Component | Rules to Agree Upon |
 |---|---|
-| Event ID | Định danh duy nhất để chống xử lý trùng |
-| Event type | `payment.completed`, `payment.failed`, `payment.refunded` và phiên bản schema |
-| Chữ ký | Xác minh HMAC hoặc cơ chế chữ ký theo đặc tả của đối tác |
-| Timestamp | Thời điểm sự kiện xảy ra và cửa sổ chống phát lại |
-| Retry | Điều kiện gửi lại, số lần và khoảng cách giữa các lần thử |
-| Thứ tự | Không giả định thứ tự nếu đối tác không cam kết; kiểm tra trạng thái và version |
-| Acknowledgement | Phản hồi xác nhận đã nhận hợp lệ trong thời gian quy định |
+| Event ID | Unique identifier to prevent duplicate processing |
+| Event type | `payment.completed`, `payment.failed`, `payment.refunded` and schema version |
+| Signature | Verify HMAC or signature mechanism per the partner's specification |
+| Timestamp | When the event occurred and replay-protection window |
+| Retry | Redelivery conditions, attempt count, and intervals between attempts |
+| Ordering | Do not assume ordering if the partner does not commit to it; check state and version |
+| Acknowledgement | Acknowledgement response confirming valid receipt within the specified time |
 
-### Trường hợp kiểm thử quan trọng
+### Key Test Cases
 
-1. Gửi yêu cầu hợp lệ và xác nhận trạng thái ban đầu là `PENDING`.
-2. Gửi lại cùng idempotency key và payload; xác nhận không tạo thanh toán mới.
-3. Gửi cùng key với payload khác; xác nhận provider trả lỗi xung đột theo hợp đồng.
-4. Mô phỏng timeout sau khi provider đã tạo giao dịch; truy vấn trạng thái trước khi quyết định gửi lại.
-5. Gửi webhook `payment.completed` hai lần; xác nhận đơn hàng chỉ chuyển trạng thái một lần.
-6. Gửi webhook `payment.refunded` trước một sự kiện cũ `payment.completed`; xác nhận trạng thái không quay lùi.
-7. Gửi webhook có chữ ký sai hoặc timestamp quá cũ; xác nhận bị từ chối và không thay đổi dữ liệu.
-8. Mô phỏng đối tác bị giới hạn hoặc ngừng hoạt động; xác nhận retry, cảnh báo và đối soát hoạt động đúng.
-9. Thêm trường mới vào payload; xác nhận consumer xử lý theo chính sách trường chưa biết.
+1. Send a valid request and verify the initial status is `PENDING`.
+2. Resend with the same idempotency key and payload; verify no new payment is created.
+3. Send the same key with a different payload; verify the provider returns a conflict error per the contract.
+4. Simulate a timeout after the provider has created the transaction; query status before deciding to resend.
+5. Send the `payment.completed` webhook twice; verify the order transitions state only once.
+6. Send the `payment.refunded` webhook before an older `payment.completed` event; verify the state does not regress.
+7. Send a webhook with an invalid signature or an overly stale timestamp; verify it is rejected and does not modify data.
+8. Simulate the partner being rate-limited or unavailable; verify retries, alerts, and reconciliation work properly.
+9. Add a new field to the payload; verify the consumer handles it according to the unknown-fields policy.
 
-### Bằng chứng để chấp thuận tích hợp
+### Evidence to Approve the Integration
 
-Trước khi phát hành, nhóm cần có schema và tài liệu đã thống nhất, kết quả provider/consumer contract test, kết quả integration test cho retry và webhook, xác nhận bảo mật, cấu hình timeout/rate limit, quy trình đối soát và kênh hỗ trợ sự cố. Những rủi ro không thể kiểm tra trong sandbox cần được ghi nhận cùng biện pháp giám sát hoặc giới hạn triển khai.
+Before release, the team needs agreed schemas and documentation, provider/consumer contract test results, integration test results for retries and webhooks, security verification, timeout/rate limit configurations, reconciliation procedures, and incident support channels. Risks that cannot be tested in the sandbox must be recorded along with monitoring measures or rollout limits.
 
-## 15. Những sai lầm thường gặp khi xác định hợp đồng
+## 15. Common Pitfalls When Defining Contracts
 
-- **Chỉ mô tả cấu trúc JSON:** schema đúng không bảo đảm đơn vị, trạng thái và ý nghĩa nghiệp vụ đúng.
-- **Không phân biệt tiếp nhận với hoàn tất:** phản hồi thành công ở tầng HTTP có thể chỉ xác nhận đã nhận yêu cầu.
-- **Bỏ qua trường null và trường bị thiếu:** hai trạng thái có thể mang ý nghĩa cập nhật khác nhau.
-- **Giả định thông điệp chỉ đến một lần hoặc đúng thứ tự:** hàng đợi và webhook có thể gửi trùng, trễ hoặc sai thứ tự.
-- **Retry mọi lỗi:** retry không an toàn có thể tạo giao dịch trùng hoặc làm tăng tải khi dịch vụ đang quá tải.
-- **Dùng message tự do làm mã lỗi:** thay đổi câu chữ có thể làm hỏng logic client.
-- **Thêm enum mà không xem consumer:** consumer có thể thất bại khi nhận giá trị mới.
-- **Không xác định chủ sở hữu và consumer:** thay đổi hợp đồng có thể không đến được các bên bị ảnh hưởng.
-- **Chỉ kiểm thử với mock:** mock có thể không phản ánh serialization, xác thực, cấu hình và hành vi thật của provider.
-- **Coi sandbox tương đương production:** một số giới hạn và sự cố chỉ xuất hiện trong môi trường thật.
-- **Không có quy trình ngừng phiên bản:** consumer cũ có thể tiếp tục phụ thuộc vào API đã thay đổi.
-- **Đưa dữ liệu nhạy cảm vào log hoặc ví dụ:** tài liệu và tín hiệu vận hành cũng cần tuân thủ chính sách bảo vệ dữ liệu.
+- **Describing only JSON structure:** a valid schema does not guarantee correct units, statuses, and business meaning.
+- **Not distinguishing acceptance from completion:** an HTTP-level success response may only confirm that the request was received.
+- **Ignoring null and missing fields:** these two states can carry different update meanings.
+- **Assuming messages arrive once or in order:** queues and webhooks can deliver duplicates, delays, or out-of-order messages.
+- **Retrying every error:** unsafe retries can create duplicate transactions or amplify load when a service is overloaded.
+- **Using free-form messages as error codes:** wording changes can break client logic.
+- **Adding enum values without checking consumers:** consumers may fail upon receiving new values.
+- **Not identifying owners and consumers:** contract changes may never reach affected parties.
+- **Testing only with mocks:** mocks may not reflect real serialization, authentication, configuration, and provider behavior.
+- **Treating sandbox as equivalent to production:** some limits and incidents only appear in the real environment.
+- **Having no version retirement process:** old consumers may continue relying on changed APIs.
+- **Putting sensitive data into logs or examples:** documentation and operational signals must also comply with data protection policies.
 
-## 16. Danh sách kiểm tra trước khi công bố hoặc thay đổi hợp đồng
+## 16. Checklist Before Publishing or Changing a Contract
 
-**Phạm vi và trách nhiệm**
+**Scope and Responsibility**
 
-- Provider, consumer, chủ sở hữu và các luồng nghiệp vụ liên quan đã được xác định chưa?
-- Ranh giới tin cậy và trách nhiệm kiểm tra ở mỗi phía đã rõ chưa?
-- Nguồn dữ liệu chuẩn và trạng thái nghiệp vụ đã được thống nhất chưa?
+- Have the provider, consumers, owner, and related business flows been identified?
+- Are trust boundaries and validation responsibilities clear on each side?
+- Have the authoritative source of truth and business statuses been agreed upon?
 
-**Schema và ngữ nghĩa**
+**Schema and Semantics**
 
-- Trường bắt buộc, tùy chọn, null, kiểu, đơn vị và giới hạn đã được mô tả chưa?
-- Mã trạng thái và lỗi có ý nghĩa ổn định, có thể xử lý bằng máy không?
-- Hành vi đồng bộ, bất đồng bộ, retry, thứ tự và idempotency đã rõ chưa?
+- Are required, optional, null, type, unit, and constraint details described?
+- Do status codes and errors have stable, machine-processable meanings?
+- Are synchronous, asynchronous, retry, ordering, and idempotency behaviors clear?
 
-**Bảo mật và vận hành**
+**Security and Operations**
 
-- Xác thực, phân quyền, chữ ký và chống phát lại đã được xác định chưa?
-- Timeout, rate limit, kích thước payload và giới hạn thông lượng đã được thống nhất chưa?
-- Log, metric, trace, đối soát và quy trình hỗ trợ có đủ để vận hành không?
+- Are authentication, authorization, signatures, and replay protection defined?
+- Have timeouts, rate limits, payload sizes, and throughput limits been agreed upon?
+- Are logs, metrics, traces, reconciliation, and support workflows sufficient for operations?
 
-**Tương thích và kiểm thử**
+**Compatibility and Testing**
 
-- Thay đổi có tương thích ngược không? Consumer nào chịu ảnh hưởng?
-- Có schema validation, consumer/provider contract test và integration test phù hợp không?
-- Phiên bản, thời hạn chuyển đổi và ngừng hỗ trợ đã được thông báo chưa?
-- Có bằng chứng kiểm thử và người chấp nhận rủi ro còn lại không?
+- Is the change backward-compatible? Which consumers are affected?
+- Are appropriate schema validation, consumer/provider contract tests, and integration tests in place?
+- Have versions, migration deadlines, and deprecation dates been communicated?
+- Are test evidence and sign-off for remaining risks documented?
 
-## Kết luận
+## Conclusion
 
-Hợp đồng tại ranh giới dịch vụ và đối tác xác định cách các bên trao đổi dữ liệu, hiểu ý nghĩa nghiệp vụ, xử lý lỗi và đáp ứng các yêu cầu bảo mật cùng vận hành. Một hợp đồng đầy đủ cần mô tả schema, ngữ nghĩa, trạng thái, giao nhận, giới hạn, phiên bản và trách nhiệm của từng bên. Khi được quản lý như tài sản có chủ sở hữu và kiểm chứng bằng schema validation, contract test, integration test cùng giám sát vận hành, hợp đồng giúp các nhóm và đối tác thay đổi độc lập hơn mà vẫn duy trì khả năng tương thích và độ tin cậy của hệ thống.
+Contracts at service and partner boundaries define how parties exchange data, interpret business meaning, handle errors, and satisfy security and operational requirements. A complete contract must describe schemas, semantics, statuses, delivery, limits, versioning, and each party's responsibilities. When managed as an owned asset and verified through schema validation, contract tests, integration tests, and operational monitoring, contracts enable teams and partners to evolve more independently while preserving system compatibility and reliability.

@@ -1,19 +1,19 @@
-# Tái sử dụng thành phần mà không tạo phụ thuộc vòng
+# Reusing Components Without Creating Circular Dependencies
 
-Trong module **MODEL_VIEW_CONTROLLER**, ứng dụng được tổ chức để Model quản lý trạng thái và quy tắc nghiệp vụ, View trình bày thông tin, còn Controller tiếp nhận tương tác và điều phối xử lý. Khi nhiều chức năng cần dùng chung một khả năng, ta thường tách khả năng đó thành thành phần có thể tái sử dụng. Tuy nhiên, nếu các thành phần gọi ngược và phụ thuộc lẫn nhau, mã nguồn dễ hình thành **phụ thuộc vòng** (circular dependency).
+In the **MODEL_VIEW_CONTROLLER** module, an application is organized so that the Model manages state and business rules, the View presents information, and the Controller receives interactions and coordinates processing. When multiple features need to share a capability, we often extract that capability into a reusable component. However, if components call back and depend on one another, the source code easily forms a **circular dependency**.
 
-Phụ thuộc vòng làm ranh giới trách nhiệm khó hiểu, gây khó khăn khi kiểm thử và có thể khiến ứng dụng không khởi tạo được khi dùng dependency injection. Muốn tái sử dụng tốt, cần xác định ai sở hữu một khả năng, thành phần nào cần nó và hợp đồng nào cho phép trao đổi mà không buộc hai bên phụ thuộc trực tiếp vào nhau.
+Circular dependencies obscure responsibility boundaries, make testing difficult, and can prevent an application from starting when using dependency injection. Effective reuse requires identifying who owns a capability, which components need it, and which contract allows communication without forcing both sides to depend directly on each other.
 
-## 1. Phụ thuộc giữa các thành phần là gì?
+## 1. What Is a Dependency Between Components?
 
-Một thành phần phụ thuộc vào thành phần khác khi nó cần biết hoặc sử dụng kiểu dữ liệu, giao diện hay hành vi do thành phần kia cung cấp. Trong Java, một lớp có thể phụ thuộc vào lớp khác qua:
+One component depends on another when it needs to know about or use data types, interfaces, or behaviors provided by the other component. In Java, a class can depend on another class by:
 
-- Khai báo field hoặc constructor parameter có kiểu của lớp kia.
-- Gọi phương thức hoặc tạo đối tượng của lớp kia.
-- Kế thừa lớp hoặc triển khai interface do lớp kia định nghĩa.
-- Sử dụng kiểu dữ liệu, annotation hoặc API được công bố từ package/module khác.
+- Declaring a field or constructor parameter typed as the other class.
+- Calling a method or instantiating an object of the other class.
+- Extending a class or implementing an interface defined by the other class.
+- Using data types, annotations, or APIs exposed from another package/module.
 
-Ví dụ, **OrderController** nhận **OrderService** qua constructor:
+For example, **OrderController** receives **OrderService** via its constructor:
 
 ~~~java
 public final class OrderController {
@@ -25,11 +25,11 @@ public final class OrderController {
 }
 ~~~
 
-Controller phụ thuộc vào dịch vụ xử lý đơn hàng vì nó cần gọi khả năng đó. Đây là một hướng phụ thuộc rõ ràng. Phụ thuộc không tự động là xấu; ứng dụng cần các thành phần phối hợp. Vấn đề xuất hiện khi hướng phụ thuộc tạo thành chu trình hoặc khi một thành phần biết quá nhiều về nội bộ của thành phần khác.
+The Controller depends on the order processing service because it needs to call that capability. This is a clear dependency direction. Dependencies are not inherently bad; an application needs components that collaborate. Problems arise when dependency directions form a cycle or when one component knows too much about another's internals.
 
-## 2. Phụ thuộc vòng hình thành như thế nào?
+## 2. How Do Circular Dependencies Form?
 
-Phụ thuộc vòng xảy ra khi ta có thể đi theo các quan hệ phụ thuộc từ một thành phần và quay lại chính thành phần đó. Ví dụ, A phụ thuộc B, B phụ thuộc C và C lại phụ thuộc A.
+A circular dependency occurs when following dependency links from one component leads back to the same component. For instance, A depends on B, B depends on C, and C depends back on A.
 
 ~~~mermaid
 flowchart LR
@@ -38,7 +38,7 @@ flowchart LR
     C --> A
 ~~~
 
-Một trường hợp thường gặp là hai dịch vụ gọi trực tiếp lẫn nhau:
+A common scenario is two services directly calling each other:
 
 ~~~java
 public final class OrderService {
@@ -53,7 +53,7 @@ public final class OrderService {
     }
 
     public void placeOrder(Order order) {
-        // Lưu đơn hàng
+        // Save order
         orders.save(order);
         notifications.sendOrderPlaced(order.id());
     }
@@ -72,61 +72,61 @@ public final class NotificationService {
 
     public void sendOrderPlaced(OrderId id) {
         Order order = orders.findById(id);
-        // Gửi thông báo
+        // Send notification
     }
 }
 ~~~
 
-Ở ví dụ này, **OrderService** cần **NotificationService** để gửi thông báo; **NotificationService** lại cần **OrderService** để lấy đơn hàng. Hai lớp tạo thành chu trình phụ thuộc. Với constructor injection, container không thể tạo một đối tượng trước vì mỗi đối tượng đều cần đối tượng còn lại đã được tạo.
+In this example, **OrderService** needs **NotificationService** to send notifications; **NotificationService** in turn needs **OrderService** to fetch the order. The two classes form a dependency cycle. With constructor injection, the container cannot instantiate either object first because each requires the other to already exist.
 
-Không phải mọi lời gọi qua lại trong lúc chạy đều là phụ thuộc vòng ở mức mã nguồn. Một callback hoặc luồng xử lý có thể quay lại thành phần trước đó mà không tạo chu trình trong đồ thị phụ thuộc tĩnh. Khi phân tích kiến trúc, cần xem các quan hệ kiểu, module và cấu hình tạo đối tượng, đồng thời phân biệt chúng với thứ tự gọi trong một request.
+Not every back-and-forth call at runtime is a source-level circular dependency. A callback or execution flow can return to a previous component without creating a cycle in the static dependency graph. When analyzing architecture, examine type relationships, modules, and object creation configurations, and distinguish them from the call order within a request.
 
-## 3. Vì sao phụ thuộc vòng gây khó khăn?
+## 3. Why Do Circular Dependencies Cause Difficulties?
 
-| Hệ quả | Biểu hiện trong dự án |
+| Consequence | Manifestation in a Project |
 | --- | --- |
-| Khó hiểu trách nhiệm | Không rõ thành phần nào sở hữu quy tắc và thành phần nào chỉ đang hỗ trợ |
-| Khó kiểm thử độc lập | Muốn kiểm thử A phải tạo B, nhưng B lại cần A hoặc cần nhiều thành phần liên quan |
-| Khởi tạo phức tạp | Dependency injection báo circular reference hoặc cần cơ chế trì hoãn để né chu trình |
-| Khó tái sử dụng | Thành phần chỉ dùng được khi mang theo cả nhóm phụ thuộc liên kết |
-| Khó thay đổi | Một thay đổi nhỏ ở A có thể kéo theo B và C |
-| Ranh giới module yếu | Các package hoặc module không thể được biên dịch, triển khai hay quản lý độc lập như dự kiến |
+| Unclear responsibilities | Unclear which component owns the rules and which is merely supporting |
+| Hard to test independently | Testing A requires creating B, yet B requires A or many related components |
+| Complex initialization | Dependency injection reports a circular reference or needs deferred resolution to work around the cycle |
+| Hard to reuse | A component can only be used by dragging along its entire linked dependency cluster |
+| Hard to change | A small change in A can pull along B and C |
+| Weak module boundaries | Packages or modules cannot be compiled, deployed, or managed independently as intended |
 
-Một số framework có cách xử lý tham chiếu trì hoãn hoặc proxy để ứng dụng vẫn khởi động. Cách đó có thể hữu ích trong một số tình huống, nhưng nó không tự giải quyết nguyên nhân kiến trúc. Nếu hai thành phần thực sự cần biết lẫn nhau, trách nhiệm hoặc hợp đồng giữa chúng vẫn cần được xem xét.
+Some frameworks offer deferred references or proxies so the application can still boot. That may help in certain situations, but it does not fix the underlying architectural cause. If two components genuinely need to know about each other, their responsibilities or contracts still need examination.
 
-## 4. Hướng phụ thuộc nên được tổ chức ra sao?
+## 4. How Should Dependency Direction Be Organized?
 
-Một cách hữu ích là biểu diễn các thành phần như đồ thị có hướng. Mỗi mũi tên A → B có nghĩa là A phụ thuộc vào B. Với các module cần được xây dựng và kiểm thử độc lập, ta thường muốn đồ thị phụ thuộc không có chu trình (DAG).
+A helpful approach is representing components as a directed graph. Every arrow A → B means A depends on B. For modules that need to be built and tested independently, we generally want a directed acyclic graph (DAG).
 
-Ví dụ một cách chia lớp cho ứng dụng web MVC:
+Example of a layered breakdown for an MVC web application:
 
 ~~~mermaid
 flowchart TD
-    W[Web: Controller và binding] --> A[Application: use case]
-    A --> D[Domain: Model và quy tắc nghiệp vụ]
-    I[Infrastructure: database và dịch vụ ngoài] --> A
-    C[Composition root: cấu hình ứng dụng] --> W
+    W[Web: Controller and binding] --> A[Application: use cases]
+    A --> D[Domain: Model and business rules]
+    I[Infrastructure: database and external services] --> A
+    C[Composition root: application config] --> W
     C --> A
     C --> I
 ~~~
 
-Sơ đồ minh họa một hướng tổ chức thường dùng:
+The diagram illustrates a common organizational direction:
 
-- **Web** nhận HTTP request, binding dữ liệu và chọn response. Nó gọi use case ở tầng ứng dụng.
-- **Application** điều phối hành động của người dùng, sử dụng các quy tắc và kiểu miền cần thiết.
-- **Domain** chứa khái niệm và quy tắc nghiệp vụ cốt lõi, không cần biết Controller hoặc template.
-- **Infrastructure** cung cấp triển khai cụ thể cho các cổng truy cập dữ liệu hoặc dịch vụ bên ngoài được khai báo ở ranh giới phù hợp.
-- **Composition root** là nơi lắp ráp các triển khai cụ thể với các hợp đồng mà thành phần cần.
+- **Web** receives HTTP requests, binds data, and chooses responses. It invokes use cases in the application layer.
+- **Application** orchestrates user actions using required domain rules and types.
+- **Domain** holds core business concepts and rules, without needing to know about Controllers or templates.
+- **Infrastructure** provides concrete implementations for data access or external service ports declared at appropriate boundaries.
+- **Composition root** is where concrete implementations are wired to the contracts components require.
 
-Mũi tên từ Infrastructure về Application trong sơ đồ có nghĩa adapter hạ tầng triển khai hoặc sử dụng hợp đồng do tầng ứng dụng công bố. Khi tổ chức module theo quy tắc dependency inversion, mã nghiệp vụ không cần import lớp triển khai JPA hoặc email client.
+The arrow from Infrastructure to Application in the diagram means infrastructure adapters implement or use contracts published by the application layer. When organizing modules using dependency inversion, business code does not need to import JPA implementations or email clients.
 
-Đây là một cách tổ chức tham khảo, không phải yêu cầu mọi dự án MVC phải có đúng năm module. Ứng dụng nhỏ có thể dùng ít package hơn; điều quan trọng là giữ được hướng phụ thuộc dễ giải thích và tránh để tầng nghiệp vụ phụ thuộc ngược vào chi tiết giao diện hoặc hạ tầng.
+This is a reference structure, not a requirement that every MVC project must have exactly five modules. Small applications can use fewer packages; what matters is keeping dependency directions easy to explain and preventing the business layer from depending back on UI or infrastructure details.
 
-## 5. Cách 1: Tách hợp đồng mà bên sử dụng cần
+## 5. Approach 1: Extract the Contract Needed by the Consumer
 
-Khi một dịch vụ cần gửi thông báo, nó chỉ cần biết khả năng gửi thông báo, không cần biết lớp email cụ thể hoặc dịch vụ thông báo có thể gọi lại OrderService.
+When a service needs to send notifications, it only needs to know the capability to send a notification—it does not need to know the concrete email class or have the notification service call back into `OrderService`.
 
-Ta định nghĩa một cổng (port) mô tả nhu cầu:
+We define a port describing the need:
 
 ~~~java
 public interface OrderNotification {
@@ -141,7 +141,7 @@ public record OrderPlacedMessage(
 ) {}
 ~~~
 
-Use case phụ thuộc vào hợp đồng đó:
+The use case depends on that contract:
 
 ~~~java
 public final class PlaceOrderService {
@@ -172,7 +172,7 @@ public final class PlaceOrderService {
 }
 ~~~
 
-Triển khai cụ thể có thể dùng email client:
+A concrete implementation can use an email client:
 
 ~~~java
 public final class EmailOrderNotification implements OrderNotification {
@@ -186,44 +186,44 @@ public final class EmailOrderNotification implements OrderNotification {
     public void sendOrderPlaced(OrderPlacedMessage message) {
         emailClient.send(
                 message.customerEmail(),
-                "Đơn hàng " + message.orderNumber() + " đã được tạo"
+                "Order " + message.orderNumber() + " has been created"
         );
     }
 }
 ~~~
 
-Lúc này, **PlaceOrderService** phụ thuộc vào **OrderNotification**. **EmailOrderNotification** triển khai hợp đồng và phụ thuộc vào **EmailClient**. Thành phần gửi email không cần gọi ngược về PlaceOrderService vì thông tin cần thiết đã được chuyển qua **OrderPlacedMessage**.
+Now, **PlaceOrderService** depends on **OrderNotification**. **EmailOrderNotification** implements the contract and depends on **EmailClient**. The email-sending component does not need to call back to `PlaceOrderService` because the necessary data has been passed through **OrderPlacedMessage**.
 
-Hợp đồng nên được đặt tại nơi sở hữu nhu cầu. Nếu use case đặt hàng cần khả năng gửi thông báo, application có thể định nghĩa port đó; adapter email nằm ở infrastructure. Như vậy, hướng phụ thuộc mã nguồn đi từ adapter đến hợp đồng, trong khi lúc chạy use case vẫn gọi đối tượng adapter đã được tiêm vào.
+The contract should be placed where the need is owned. If the order placement use case needs the ability to send notifications, application can define that port; the email adapter resides in infrastructure. Thus, source code dependencies flow from the adapter to the contract, while at runtime the use case invokes the injected adapter object.
 
-## 6. Cách 2: Chuyển trách nhiệm điều phối lên use case
+## 6. Approach 2: Move Orchestration Responsibility Up to a Use Case
 
-Đôi khi chu trình xuất hiện vì hai dịch vụ đang điều phối lẫn nhau. Hãy xem xét có một hành động cấp cao hơn đang cần phối hợp cả hai hay không. Nếu có, tạo use case hoặc orchestrator sở hữu trình tự công việc.
+Sometimes cycles appear because two services are orchestrating each other. Check whether a higher-level action needs to coordinate both. If so, create a use case or orchestrator that owns the sequence of work.
 
-Ví dụ, **OrderService** vừa tạo đơn vừa gọi **CustomerService** để gửi email; **CustomerService** lại gọi **OrderService** để lấy thông tin đơn. Có thể tách thành:
+For example, **OrderService** both creates orders and calls **CustomerService** to send emails; **CustomerService** calls **OrderService** to fetch order details. This can be separated into:
 
-- **PlaceOrderUseCase:** điều phối việc tạo đơn và yêu cầu gửi thông báo.
-- **OrderRepository:** cung cấp khả năng lưu hoặc truy vấn đơn hàng.
-- **NotificationPort:** cung cấp khả năng gửi thông báo.
-- **EmailNotificationAdapter:** triển khai NotificationPort bằng email client.
+- **PlaceOrderUseCase:** orchestrates creating the order and requesting notification sending.
+- **OrderRepository:** provides the ability to save or query orders.
+- **NotificationPort:** provides the ability to send notifications.
+- **EmailNotificationAdapter:** implements `NotificationPort` using an email client.
 
-Use case nhận dữ liệu cần thiết từ quá trình tạo đơn và gửi nó qua port. Dịch vụ gửi thông báo không cần truy vấn ngược dịch vụ đặt hàng.
+The use case receives the required data from order creation and sends it through the port. The notification service does not need to query back into the order service.
 
-Không nên tạo một **Manager** hoặc **Coordinator** chung chung chỉ để chuyển lời gọi giữa các lớp. Tên và trách nhiệm của orchestrator cần thể hiện một use case cụ thể, ví dụ **PlaceOrderService** hoặc **CancelBookingUseCase**.
+Do not create a generic **Manager** or **Coordinator** just to forward calls between classes. The orchestrator's name and responsibility should represent a concrete use case, such as **PlaceOrderService** or **CancelBookingUseCase**.
 
-## 7. Cách 3: Dùng sự kiện khi các chức năng cần biết một việc đã xảy ra
+## 7. Approach 3: Use Events When Features Need to Know Something Happened
 
-Nếu một hành động có thể kích hoạt nhiều chức năng độc lập, sự kiện nghiệp vụ hoặc application event có thể giảm phụ thuộc trực tiếp. Ví dụ, khi đơn hàng được tạo, các bên quan tâm có thể cập nhật báo cáo, gửi email hoặc phát thông báo.
+If one action can trigger multiple independent features, business events or application events can reduce direct dependencies. For example, when an order is created, interested parties may update analytics, send an email, or push a notification.
 
 ~~~mermaid
 flowchart TD
-    A[PlaceOrderUseCase] --> B[Phát OrderPlaced]
+    A[PlaceOrderUseCase] --> B[Publish OrderPlaced]
     B --> C[Email listener]
     B --> D[Analytics listener]
     B --> E[Customer notification listener]
 ~~~
 
-Sự kiện **OrderPlaced** diễn tả một điều đã xảy ra. Các listener đăng ký quan tâm đến sự kiện và thực hiện công việc riêng. Use case phát sự kiện không cần biết tất cả listener cụ thể.
+The **OrderPlaced** event states something that has already happened. Listeners subscribe to the event and carry out their own work. The use case publishing the event does not need to know every concrete listener.
 
 ~~~java
 public record OrderPlaced(
@@ -242,53 +242,53 @@ public final class OrderEventHandler {
     public void on(OrderPlaced event) {
         emailClient.send(
                 event.customerEmail(),
-                "Đơn hàng " + event.orderNumber() + " đã được tạo"
+                "Order " + event.orderNumber() + " has been created"
         );
     }
 }
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc sự kiện; framework có thể dùng event publisher và listener để kết nối chúng. Với sự kiện đồng bộ trong cùng tiến trình, listener có thể chạy ngay trong luồng xử lý request. Với sự kiện bất đồng bộ hoặc message broker, cần xác định rõ độ tin cậy, retry, thứ tự, xử lý trùng lặp và tính nhất quán dữ liệu. Không nên dùng event chỉ để thay mọi lời gọi phương thức trực tiếp.
+The example only illustrates event structure; a framework can use an event publisher and listeners to connect them. For synchronous in-process events, listeners may run directly inside the request thread. For asynchronous events or message brokers, reliability, retries, ordering, duplicate handling, and data consistency must be clearly defined. Do not use events merely to replace every direct method call.
 
-Sự kiện cũng không tự động loại bỏ mọi chu trình. Nếu listener gọi ngược use case đã phát sự kiện và phát lại cùng sự kiện, hệ thống có thể tạo vòng lặp xử lý ở runtime. Hợp đồng sự kiện và trách nhiệm của listener vẫn phải được thiết kế rõ.
+Events also do not automatically eliminate every cycle. If a listener calls back into the use case that published the event and re-publishes the same event, the system can create a runtime processing loop. Event contracts and listener responsibilities must still be cleanly designed.
 
-## 8. Cách 4: Tách mã dùng chung thành module có trách nhiệm rõ
+## 8. Approach 4: Extract Shared Code into a Module with Clear Responsibilities
 
-Khi nhiều chức năng cần dùng cùng một kiểu hoặc quy tắc nhỏ, có thể đưa nó vào module dùng chung. Tuy nhiên, package **common** hoặc **shared** không nên trở thành nơi gom mọi thứ.
+When multiple features need the same small type or rule, it can be moved into a shared module. However, a **common** or **shared** package should not become a catch-all bin.
 
-Một module dùng chung phù hợp thường có các đặc điểm:
+A well-suited shared module typically has these traits:
 
-- Có khái niệm hoặc tiện ích thực sự được nhiều thành phần sử dụng.
-- Có API nhỏ, ổn định và không phụ thuộc ngược vào các module tính năng.
-- Không chứa quy tắc chỉ thuộc một chức năng cụ thể.
-- Có chủ sở hữu và mục đích đủ rõ để quyết định thay đổi.
+- Contains concepts or utilities genuinely used by multiple components.
+- Has a small, stable API and does not depend back on feature modules.
+- Does not contain rules belonging exclusively to one specific feature.
+- Has clear enough ownership and purpose to govern changes.
 
-Ví dụ, kiểu **Money** có thể là một khái niệm miền được dùng bởi đơn hàng, thanh toán và hoàn tiền. Nhưng một hàm **calculateOrderDiscountForCampaignX** chỉ thuộc một quy tắc khuyến mãi cụ thể; đưa nó vào **common** sẽ làm module chung phụ thuộc vào một tính năng.
+For example, a **Money** type can be a domain concept shared by orders, payments, and refunds. But a function **calculateOrderDiscountForCampaignX** belongs solely to a specific promotion rule; putting it in **common** makes the shared module depend on a single feature.
 
-Nếu một module shared import các lớp của Order, Customer và Payment, trong khi cả ba module cũng import shared, shared không còn là tầng nền ổn định. Hãy tìm khái niệm thực sự chung, hoặc đặt hợp đồng ở module sở hữu nhu cầu thay vì gom tất cả vào một package tiện dụng.
+If a `shared` module imports classes from `Order`, `Customer`, and `Payment` while all three modules also import `shared`, `shared` is no longer a stable foundation layer. Look for the genuinely shared concept, or place the contract in the module owning the need instead of dumping everything into a convenient package.
 
-## 9. Tái sử dụng trong ứng dụng MVC
+## 9. Reuse in MVC Applications
 
-Trong MVC, không nên để Controller của chức năng này gọi trực tiếp Controller của chức năng khác để tái sử dụng nghiệp vụ. Controller là adapter của giao thức HTTP; gọi Controller khác dễ kéo theo request context, response type và quy tắc web không cần thiết.
+In MVC, one feature's Controller should not directly call another feature's Controller to reuse business logic. A Controller is an HTTP protocol adapter; calling another Controller easily drags along unnecessary request contexts, response types, and web rules.
 
-Ví dụ, trang chi tiết đơn hàng cần thông tin khách hàng. Một cách tổ chức dễ bảo trì là:
+For example, an order detail page needs customer information. A maintainable organization is:
 
-- **OrderController** gọi **OrderDetailQuery** để lấy dữ liệu cho trang.
-- **OrderDetailQuery** gọi các hợp đồng truy vấn phù hợp và tạo **OrderDetailViewModel**.
-- **CustomerQuery** hoặc một cổng truy vấn cung cấp thông tin khách hàng mà use case được phép xem.
-- View chỉ nhận view model đã được chuẩn bị.
+- **OrderController** calls **OrderDetailQuery** to retrieve data for the page.
+- **OrderDetailQuery** invokes appropriate query contracts and builds **OrderDetailViewModel**.
+- **CustomerQuery** or a query port provides the customer information the use case is allowed to view.
+- The View only receives the prepared view model.
 
-Không cần gọi **CustomerController** từ **OrderController**. Nếu nhiều màn hình cần cùng một khả năng truy vấn khách hàng, hãy tái sử dụng query service hoặc hợp đồng ứng dụng phù hợp.
+There is no need to call **CustomerController** from **OrderController**. If multiple screens need the same customer querying capability, reuse the appropriate query service or application contract.
 
-Tương tự, các Controller có thể dùng chung validation hoặc mapper nếu thành phần đó có trách nhiệm ổn định. Nhưng validation nghiệp vụ phải được thực thi tại use case hoặc Model để các đường gọi khác như API, tác vụ nền cũng tuân thủ quy tắc.
+Similarly, Controllers can share validation or mappers if those components have stable responsibilities. However, business validation must be enforced in use cases or the Model so that other call paths such as APIs and background jobs also adhere to the rules.
 
-## 10. Dependency injection có giải quyết phụ thuộc vòng không?
+## 10. Does Dependency Injection Solve Circular Dependencies?
 
-Dependency injection giúp một thành phần nhận phụ thuộc từ bên ngoài, thường qua constructor. Nó làm rõ những gì lớp cần và cho phép thay triển khai trong kiểm thử. Tuy nhiên, DI không tự phá vỡ chu trình.
+Dependency injection lets a component receive dependencies from outside, usually via constructors. It clarifies what a class needs and allows swapping implementations in tests. However, DI does not break cycles by itself.
 
-Nếu A cần B trong constructor và B cũng cần A trong constructor, container vẫn phải đối mặt với chu trình tạo đối tượng. Một số framework có thể hỗ trợ proxy, lazy provider hoặc tham chiếu trì hoãn, nhưng đó là cơ chế xử lý khởi tạo; nó không chứng minh ranh giới trách nhiệm đã hợp lý.
+If A needs B in its constructor and B also needs A in its constructor, the container still faces an object creation cycle. Some frameworks support proxies, lazy providers, or deferred references, yet that is only an initialization workaround; it does not prove responsibility boundaries are sound.
 
-Constructor injection thường giúp phát hiện vấn đề sớm:
+Constructor injection often surfaces the problem early:
 
 ~~~java
 public final class AService {
@@ -300,19 +300,19 @@ public final class BService {
 }
 ~~~
 
-Hai constructor cho thấy chu trình trực tiếp ngay trong khai báo. Khi gặp trường hợp này, hãy xem lại hợp đồng, trách nhiệm và hướng phụ thuộc trước khi dùng lazy injection để né lỗi khởi tạo.
+Both constructors immediately reveal a direct cycle in their declarations. When encountering this case, review contracts, responsibilities, and dependency directions before using lazy injection to bypass startup errors.
 
-## 11. Cách phát hiện và ngăn phụ thuộc vòng
+## 11. How to Detect and Prevent Circular Dependencies
 
-Có thể kết hợp nhiều cách kiểm tra:
+Multiple inspection techniques can be combined:
 
-- **Đọc constructor và import:** tìm các cặp lớp hoặc package tham chiếu qua lại.
-- **Vẽ đồ thị phụ thuộc:** ghi mỗi module thành một nút và mỗi quan hệ phụ thuộc thành một mũi tên; tìm chu trình.
-- **Dùng công cụ kiểm tra kiến trúc:** ArchUnit có thể kiểm tra quy tắc package, chẳng hạn application không được phụ thuộc vào web.
-- **Kiểm tra module build:** với dự án chia thành Gradle hoặc Maven module, xác nhận dependency graph không có vòng khiến các module không thể build độc lập.
-- **Kiểm tra khởi tạo ứng dụng:** container DI có thể báo lỗi circular reference khi tạo bean.
+- **Read constructors and imports:** look for pairs of classes or packages referencing each other back and forth.
+- **Draw a dependency graph:** represent each module as a node and each dependency relation as an arrow; look for cycles.
+- **Use architecture testing tools:** ArchUnit can check package rules, such as preventing `application` from depending on `web`.
+- **Check build modules:** for projects split into Gradle or Maven modules, verify the dependency graph has no cycles preventing modules from building independently.
+- **Check application startup:** the DI container may report a circular reference error when instantiating beans.
 
-Ví dụ một quy tắc ArchUnit minh họa:
+Example of an illustrative ArchUnit rule:
 
 ~~~java
 @AnalyzeClasses(packages = "com.example")
@@ -326,22 +326,22 @@ class ArchitectureTest {
 }
 ~~~
 
-Quy tắc trên ngăn package domain phụ thuộc vào web. Dự án cần điều chỉnh package pattern theo cấu trúc thật và có thể bổ sung các quy tắc khác như web chỉ phụ thuộc application, infrastructure không bị application import trực tiếp.
+The rule above prevents the `domain` package from depending on `web`. Projects should adapt package patterns to match their actual structure and can add other rules such as `web` only depending on `application`, and `infrastructure` not being imported directly by `application`.
 
-## 12. Quy trình xử lý khi phát hiện một chu trình
+## 12. Process for Resolving a Detected Cycle
 
-Khi phát hiện A → B → C → A, đừng vội di chuyển lớp theo tên package. Hãy lần theo lý do mỗi cạnh tồn tại:
+When discovering A → B → C → A, do not rush to move classes around based on package names. Trace why each edge exists:
 
-1. Xác định chức năng nào đang được tái sử dụng và ai thực sự sở hữu quy tắc đó.
-2. Xác định dữ liệu hoặc khả năng tối thiểu mà bên gọi cần.
-3. Tách hợp đồng tại ranh giới phù hợp, để bên sử dụng phụ thuộc vào hợp đồng.
-4. Chuyển triển khai cụ thể sang module phù hợp và để composition root lắp ráp các thành phần.
-5. Nếu các chức năng chỉ cần biết một việc đã xảy ra, cân nhắc event với semantics rõ ràng.
-6. Nếu có một trình tự nghiệp vụ phối hợp nhiều thành phần, đặt trình tự đó trong một use case có tên cụ thể.
-7. Kiểm tra lại đồ thị phụ thuộc và chạy các kiểm thử liên quan.
+1. Identify which capability is being reused and who truly owns that rule.
+2. Identify the minimum data or capability the caller needs.
+3. Extract a contract at the appropriate boundary so the consumer depends on the contract.
+4. Move the concrete implementation to the appropriate module and let the composition root wire the components.
+5. If features only need to know something occurred, consider events with clear semantics.
+6. If a business sequence coordinates multiple components, place that sequence in a specifically named use case.
+7. Recheck the dependency graph and run relevant tests.
 
-Không phải mọi chu trình đều có cùng cách sửa. Nếu hai lớp thực sự thuộc cùng một khái niệm và luôn thay đổi cùng nhau, có thể chúng đang bị tách quá nhỏ; hợp nhất chúng thành một thành phần có trách nhiệm rõ ràng có thể hợp lý hơn. Nếu chu trình xuất hiện giữa các module độc lập, cần tách hợp đồng hoặc chuyển quyền sở hữu để giữ ranh giới.
+Not every cycle has the same fix. If two classes genuinely belong to the same concept and always change together, they may have been split too finely; merging them into a single component with a clear responsibility can be more sensible. If a cycle occurs between independent modules, extract contracts or reassign ownership to preserve boundaries.
 
-## Kết luận
+## Conclusion
 
-Tái sử dụng thành phần hiệu quả đòi hỏi hợp đồng rõ và hướng phụ thuộc có chủ đích. Trong MVC, Controller nên gọi use case hoặc dịch vụ dùng chung thay vì gọi Controller khác; tầng nghiệp vụ nên phụ thuộc vào khả năng cần thiết qua hợp đồng; hạ tầng cung cấp triển khai cụ thể ở ranh giới. Khi đồ thị phụ thuộc không có chu trình, các thành phần dễ kiểm thử, thay thế và phát triển độc lập hơn.
+Effective component reuse requires explicit contracts and intentional dependency directions. In MVC, Controllers should invoke use cases or shared services rather than calling other Controllers; the business layer should depend on needed capabilities through contracts; infrastructure provides concrete implementations at the boundaries. When the dependency graph is acyclic, components are easier to test, replace, and evolve independently.

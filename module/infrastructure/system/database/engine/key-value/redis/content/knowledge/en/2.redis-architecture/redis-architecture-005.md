@@ -1,80 +1,80 @@
-# Lệnh chậm, lệnh chặn và ảnh hưởng tới các kết nối khác trong Redis
+# Slow Commands, Blocking Commands, and Their Impact on Other Connections in Redis
 
-## 1. Vấn đề cần hiểu
+## 1. The Problem to Understand
 
-Redis thường xử lý lệnh rất nhanh vì dữ liệu chủ yếu nằm trong bộ nhớ và đường thực thi lệnh được tối ưu. Tuy nhiên, **một lệnh chạy lâu có thể khiến nhiều kết nối khác tăng độ trễ**, kể cả những kết nối chỉ gửi `GET` hoặc `PING`. Ngược lại, một kết nối đang chờ bằng `BLPOP` hoặc `XREAD BLOCK` không có nghĩa toàn bộ Redis ngừng phục vụ yêu cầu.
+Redis typically processes commands very quickly because data resides primarily in memory and the command execution path is heavily optimized. However, **one long-running command can increase latency across many other connections**, even connections merely sending `GET` or `PING`. Conversely, a connection waiting via `BLPOP` or `XREAD BLOCK` does not mean all of Redis stops serving requests.
 
-Trong kiến trúc Redis, cần tách ba khái niệm:
+In Redis architecture, three concepts must be kept separate:
 
-1. **Lệnh xử lý chậm (slow command):** Redis đang thực thi một thao tác tốn CPU, duyệt nhiều phần tử hoặc xử lý dữ liệu lớn. Trong thời gian đó, các lệnh khác phải đợi đến lượt thực thi.
-2. **Lệnh chờ có chủ đích (blocking command):** Redis ghi nhận một client đang đợi dữ liệu, xác nhận hoặc timeout rồi tiếp tục xử lý các client khác. Kết nối chờ chưa nhận được phản hồi, nhưng vòng lặp xử lý lệnh không bị giữ lại chỉ vì việc chờ đó.
-3. **Chờ ở phía ứng dụng:** Yêu cầu chưa lấy được kết nối từ pool, mạng chậm, hoặc thread ứng dụng bị giữ bởi lời gọi đồng bộ. Trường hợp này có thể xảy ra dù Redis không có lệnh chậm.
+1. **Slow command:** Redis is actively executing a CPU-intensive operation, scanning many elements, or processing a large payload. During that time, other commands must wait their turn to execute.
+2. **Intentional waiting command (blocking command):** Redis records that a client is waiting for data, an acknowledgment, or a timeout, and continues processing other clients. The waiting connection does not receive a reply yet, but the command execution loop is not stalled solely by that wait.
+3. **Application-side waiting:** A request has not yet obtained a connection from the pool, the network is slow, or an application thread is blocked on a synchronous call. This can happen even when Redis has zero slow commands.
 
-**Kết quả học tập:** sau bài này, bạn có thể giải thích hiện tượng *head-of-line blocking* trên Redis, phân biệt chậm toàn máy chủ với chặn riêng kết nối, đọc số liệu chẩn đoán và thiết kế cách khắc phục an toàn trong ứng dụng Java.
+**Learning outcome:** After this lesson, you will be able to explain *head-of-line blocking* in Redis, distinguish server-wide slowness from per-connection blocking, read diagnostic metrics, and design safe mitigations in Java applications.
 
-## 2. Vì sao một lệnh có thể ảnh hưởng đến nhiều kết nối?
+## 2. Why Can One Command Affect Many Connections?
 
-### 2.1. Đường thực thi lệnh và hàng đợi
+### 2.1. Command Execution Path and Queuing
 
-Ở cấu hình Redis thông thường, phần thực thi các lệnh trên cấu trúc dữ liệu chủ yếu diễn ra tuần tự trên luồng chính. Redis sử dụng event loop để theo dõi socket và điều phối công việc. Một số phiên bản hỗ trợ các luồng I/O cho việc đọc/ghi mạng và nhiều công việc nền như lưu bền hoặc giải phóng bộ nhớ; điều đó **không biến các thao tác lệnh thông thường thành các phép xử lý song song trên nhiều lõi**.
+In a standard Redis configuration, executing commands against data structures occurs primarily sequentially on the main thread. Redis uses an event loop to monitor sockets and dispatch work. Some versions support I/O threads for network reads/writes and several background tasks such as persistence or memory reclamation; that **does not turn ordinary command operations into parallel computations across multiple cores**.
 
 ```mermaid
 flowchart TD
-    A[Client A: lệnh tốn 120 ms] --> Q[Event loop / luồng thực thi lệnh]
+    A[Client A: 120 ms command] --> Q[Event loop / command execution thread]
     B[Client B: GET] --> Q
     C[Client C: PING] --> Q
     D[Client D: SET] --> Q
-    Q --> E[Thực thi lần lượt]
-    E --> F[Trả kết quả cho từng client]
+    Q --> E[Execute sequentially]
+    E --> F[Return result to each client]
 ```
 
-Giả sử client A bắt đầu một lệnh tốn **120 ms**. Nếu yêu cầu `GET` của B tới ngay sau khi A bắt đầu, B có thể phải đợi gần 120 ms trước khi được thực thi, dù bản thân `GET` chỉ cần một khoảng thời gian rất ngắn. Nếu nhiều kết nối gửi lệnh trong thời gian A đang chạy, độ trễ tăng đồng loạt. Đây là **head-of-line blocking** tại luồng thực thi lệnh.
+Suppose Client A starts a command taking **120 ms**. If Client B's `GET` arrives right after A begins, B may have to wait nearly 120 ms before executing, even though `GET` itself takes only a tiny amount of time. If many connections submit commands while A is running, latency rises across the board. This is **head-of-line blocking** on the command execution thread.
 
-Lưu ý: 120 ms là số liệu minh họa, không phải ngưỡng cố định. Độ trễ thực tế còn phụ thuộc lịch đến của yêu cầu, tải CPU, số lệnh đang chờ và đường truyền mạng.
+Note: 120 ms is an illustrative number, not a fixed threshold. Actual latency also depends on request arrival timing, CPU load, queued command count, and network paths.
 
-### 2.2. Thời gian thực thi khác thời gian phản hồi
+### 2.2. Execution Time Differs from Response Time
 
-Độ trễ mà ứng dụng quan sát có thể gồm:
+Latency observed by an application can consist of:
 
 ```text
-Thời gian phía ứng dụng
-  = chờ lấy connection từ pool
-  + gửi dữ liệu qua mạng
-  + chờ lệnh trước đó hoàn thành trên Redis
-  + thời gian thực thi lệnh
-  + truyền kết quả qua mạng
-  + xử lý kết quả tại client
+Application-side time
+  = waiting to borrow a connection from the pool
+  + sending data over the network
+  + waiting for prior commands to finish on Redis
+  + command execution time
+  + transferring the reply over the network
+  + processing the result on the client
 ```
 
-Vì vậy, một yêu cầu mất 300 ms không chứng minh Redis đã **thực thi chính lệnh đó** trong 300 ms. Nó có thể đã chờ lệnh của client khác, chờ connection hoặc nhận một phản hồi lớn. Phân biệt các thành phần này là nền tảng để đọc `SLOWLOG` đúng cách.
+Therefore, a request taking 300 ms does not prove Redis spent 300 ms **executing that specific command**. It may have waited behind another client's command, waited for a pool connection, or received a huge reply. Separating these components is essential for interpreting `SLOWLOG` accurately.
 
-## 3. Nhận diện lệnh thực thi chậm
+## 3. Identifying Slow-Executing Commands
 
-### 3.1. Độ phức tạp và kích thước dữ liệu
+### 3.1. Complexity and Data Size
 
-Redis có các lệnh O(1) hoặc O(log N), nhưng cũng có nhiều lệnh cần duyệt toàn bộ keyspace hay toàn bộ phần tử của một key. Khi dữ liệu tăng, thời gian xử lý có thể tăng đáng kể.
+Redis offers `O(1)` and `O(log N)` commands, but also many commands that traverse the entire keyspace or every element of a key. As data grows, processing time can increase substantially.
 
-| Lệnh hoặc cách dùng | Nguyên nhân có thể chậm | Cách tiếp cận thường tốt hơn |
+| Command or Usage | Potential Slowdown Cause | Generally Better Approach |
 |---|---|---|
-| `KEYS pattern` | Duyệt toàn bộ keyspace, O(N) theo số key | `SCAN` theo từng đợt nếu cần liệt kê |
-| `HGETALL big-hash` | Duyệt và trả toàn bộ field/value | `HGET` các field cần thiết hoặc `HSCAN` |
-| `SMEMBERS big-set` | Trả toàn bộ thành viên của set | `SISMEMBER` khi kiểm tra thành viên; `SSCAN` khi duyệt |
-| `LRANGE list 0 -1` | Tạo và trả toàn bộ phần tử của list | Chia thành các khoảng `LRANGE start stop` nhỏ |
-| `ZRANGE big-zset 0 -1` | Trả toàn bộ phần tử được chọn | Chia trang với giới hạn cụ thể; thiết kế phạm vi truy vấn |
-| `SUNION`, `SINTER` trên tập lớn | Duyệt nhiều thành viên và tính toán tập hợp | Xem lại kích thước dữ liệu, mô hình truy vấn hoặc xử lý từng đợt |
-| `SORT` trên dữ liệu lớn | Sắp xếp nhiều phần tử, có thể phát sinh bộ nhớ trung gian | Xem xét sorted set hoặc lưu thứ tự phù hợp ngay từ lúc ghi |
-| `DEL` một key rất lớn | Có thể mất thời gian giải phóng nhiều đối tượng con | Xem xét `UNLINK` để chuyển phần giải phóng phù hợp sang nền |
-| `EVAL`, `EVALSHA`, Redis Functions | Logic lặp hoặc truy cập quá nhiều phần tử trong một lần chạy | Rút ngắn logic, chia đợt khi không cần tính nguyên tử xuyên suốt |
+| `KEYS pattern` | Scans the entire keyspace; O(N) in key count | `SCAN` in batches when enumeration is needed |
+| `HGETALL big-hash` | Iterates and returns all fields/values | `HGET` specific fields or `HSCAN` |
+| `SMEMBERS big-set` | Returns every member of a set | `SISMEMBER` for membership checks; `SSCAN` for iteration |
+| `LRANGE list 0 -1` | Builds and returns every element in a list | Split into small `LRANGE start stop` slices |
+| `ZRANGE big-zset 0 -1` | Returns all selected elements | Paginate with explicit bounds; design bounded query ranges |
+| `SUNION`, `SINTER` on large sets | Traverses many members and computes set operations | Re-examine data sizes, query model, or batch processing |
+| `SORT` on large data | Sorts many elements, potentially allocating temporary memory | Consider a sorted set or maintain desired order at write time |
+| `DEL` on a very large key | Can spend time freeing many sub-allocations | Consider `UNLINK` to offload eligible memory reclamation to the background |
+| `EVAL`, `EVALSHA`, Redis Functions | Looping logic or accessing too many elements in one call | Shorten logic; split into batches when end-to-end atomicity is not required |
 
-Độ phức tạp thuật toán là **dấu hiệu cần xem xét, không phải kết luận về độ trễ**. Một `HGETALL` trên hash vài field có thể rất nhanh; cùng lệnh trên hash hàng trăm nghìn field có thể gây vấn đề. Cần đánh giá theo kích thước dữ liệu, số lượng lệnh mỗi giây và ngưỡng độ trễ của hệ thống.
+Algorithmic complexity is a **signal to inspect, not a standalone conclusion about latency**. An `HGETALL` on a hash with a few fields can be very fast; the same command on a hash with hundreds of thousands of fields can cause serious problems. Evaluate based on data size, commands per second, and your system's latency targets.
 
-### 3.2. Big key và phản hồi lớn
+### 3.2. Big Keys and Large Replies
 
-*Big key* không nhất thiết là key có tên dài: đó có thể là string rất lớn, hash có quá nhiều field, list dài, set có rất nhiều thành viên hoặc sorted set có kích thước lớn. Big key làm tăng chi phí đọc, ghi, xóa, truyền mạng và lưu bền.
+A *big key* does not necessarily mean a key with a long name: it can be a very large string, a hash with too many fields, a long list, a set with very many members, or a large sorted set. Big keys increase read, write, deletion, network transfer, and persistence costs.
 
-Một phản hồi có kích thước lớn có thể làm phía client chậm ngay cả khi thời gian thực thi lệnh mà `SLOWLOG` ghi nhận không quá cao; `SLOWLOG` không tính thời gian mạng I/O để gửi phản hồi. Việc tạo dữ liệu phản hồi vẫn có thể tiêu tốn CPU trên Redis.
+A large reply can slow down the client side even when the command execution time recorded by `SLOWLOG` is not very high; `SLOWLOG` does not include network I/O time to send the reply. Constructing the reply payload can still consume CPU inside Redis.
 
-Một số câu lệnh để kiểm tra **key đã biết** trong môi trường được phép quan sát:
+Some read-only commands to inspect a **known key** in a permitted observation environment:
 
 ```redis
 TYPE order:items
@@ -85,30 +85,30 @@ TYPE job:queue
 LLEN job:queue
 ```
 
-Các lệnh đọc cũng có chi phí, đặc biệt trên dữ liệu lớn hoặc khi đo bộ nhớ; nên dùng có chọn lọc thay vì quét liên tục mọi key trên hệ thống đang chịu tải.
+Inspection commands also carry cost, especially on large keys or when sampling memory; use them selectively rather than continuously scanning every key on a system under load.
 
-### 3.3. Tác động của transaction, script và các tác vụ hệ thống
+### 3.3. Impact of Transactions, Scripts, and System Tasks
 
-- Một khối lệnh trong `MULTI`/`EXEC` được thực hiện liên tiếp theo tính chất nguyên tử của transaction. Nếu khối xử lý dài, các client khác phải đợi phần thực thi đó.
-- Lua script (`EVAL`, `EVALSHA`) và Redis Functions được thực thi nguyên tử đối với các lệnh khác. Vòng lặp lớn hoặc thao tác quá nhiều phần tử trong script có thể làm toàn server tăng độ trễ. Không dựa vào timeout phía client để coi script đã dừng: client timeout không đồng nghĩa lệnh phía Redis đã bị hủy.
-- `SAVE` là thao tác lưu snapshot đồng bộ và có thể giữ server trong quá trình thực hiện; trong thực tế vận hành thường ưu tiên cơ chế nền như `BGSAVE` khi phù hợp.
-- Dù thực thi lưu bền ở nền, các sự kiện như `fork`, áp lực bộ nhớ, page fault, AOF/fsync, xóa/expire nhiều dữ liệu hoặc contention CPU vẫn có thể khiến độ trễ tăng. Các nguyên nhân này cần quan sát bằng chỉ số hệ thống và latency monitoring, vì chúng có thể không xuất hiện dưới dạng một lệnh chậm trong `SLOWLOG`.
+- A block of commands in `MULTI`/`EXEC` runs back-to-back due to transaction atomicity. If the block takes long to process, other clients must wait for that execution.
+- Lua scripts (`EVAL`, `EVALSHA`) and Redis Functions run atomically with respect to other commands. Large loops or touching too many elements inside a script can increase latency server-wide. Do not rely on a client-side timeout to assume a script stopped: a client timeout does not cancel an already-running command inside Redis.
+- `SAVE` creates a snapshot synchronously and can stall the server while running; in operational practice, background mechanisms such as `BGSAVE` are normally preferred when appropriate.
+- Even when persistence runs in the background, events such as `fork`, memory pressure, page faults, AOF/fsync, mass key deletion/expiration, or CPU contention can still cause latency spikes. These causes require system metrics and latency monitoring, because they may not appear as a slow command in `SLOWLOG`.
 
-## 4. “Blocking command” không đồng nghĩa khóa cả Redis
+## 4. A "Blocking Command" Does Not Lock All of Redis
 
-### 4.1. Redis xử lý kết nối đang chờ như thế nào?
+### 4.1. How Does Redis Handle Waiting Connections?
 
-Một số lệnh được thiết kế để đợi khi chưa có dữ liệu. Ví dụ:
+Some commands are designed to wait when data is not yet available. For example:
 
 ```redis
 BLPOP queue:email 5
 XREAD BLOCK 5000 STREAMS stream:events $
 ```
 
-- `BLPOP queue:email 5` đợi tối đa **5 giây** để lấy phần tử bên trái của list; nếu hết thời gian mà không có dữ liệu, kết quả là nil.
-- `XREAD BLOCK 5000 ...` đợi tối đa **5.000 mili giây** để có entry mới; nếu hết thời gian không có entry phù hợp, trả về nil. Ký hiệu `$` chỉ nên dùng có chủ ý khi bắt đầu đọc các entry mới, vì có thể bỏ qua dữ liệu đã tồn tại.
+- `BLPOP queue:email 5` waits up to **5 seconds** to pop an element from the left of the list; if the timeout expires with no data, it returns nil.
+- `XREAD BLOCK 5000 ...` waits up to **5,000 milliseconds** for new entries; if none arrive before timeout, it returns nil. The `$` ID should only be used intentionally when starting to read new entries, as it can skip existing entries.
 
-Nếu chưa thỏa điều kiện, Redis đánh dấu **client đó** đang bị chặn, đưa nó vào cơ chế chờ và tiếp tục xử lý lệnh của client khác. Khi dữ liệu xuất hiện, Redis đánh thức client phù hợp để hoàn thành thao tác. Không có một lệnh `BLPOP` nào bận quay CPU suốt 5 giây để chờ dữ liệu.
+If the condition is not yet met, Redis marks **that specific client** as blocked, places it in a wait structure, and continues executing commands from other clients. When data arrives, Redis wakes the appropriate client to complete the operation. No `BLPOP` command busy-spins the CPU for 5 seconds waiting for data.
 
 ```mermaid
 sequenceDiagram
@@ -116,47 +116,47 @@ sequenceDiagram
     participant R as Redis
     participant B as Client B (API)
     W->>R: BLPOP queue:email 5
-    Note over R,W: A chờ dữ liệu; Redis vẫn phục vụ client khác
+    Note over R,W: A waits for data; Redis still serves other clients
     B->>R: PING
     R-->>B: PONG
     B->>R: LPUSH queue:email job-42
-    R-->>B: Số phần tử hiện có
+    R-->>B: Current item count
     R-->>W: queue:email, job-42
 ```
 
-Một số lệnh có kiểu chờ tương tự gồm `BRPOP`, `BLMOVE`, `BZPOPMIN`, `BZPOPMAX`, `BLMPOP`, `BZMPOP`, `XREAD BLOCK`, `XREADGROUP BLOCK`. `WAIT` và `WAITAOF` (khi phiên bản Redis hỗ trợ) cũng có thể khiến **kết nối gọi lệnh** phải đợi xác nhận hoặc hết thời hạn, trong khi Redis vẫn phục vụ các kết nối khác. Cơ chế và tính năng cụ thể phụ thuộc phiên bản Redis.
+Commands with similar waiting semantics include `BRPOP`, `BLMOVE`, `BZPOPMIN`, `BZPOPMAX`, `BLMPOP`, `BZMPOP`, `XREAD BLOCK`, and `XREADGROUP BLOCK`. `WAIT` and `WAITAOF` (where supported by the Redis version) can also cause the **calling connection** to wait for acknowledgments or timeout while Redis continues serving other connections. Exact behavior and availability depend on the Redis version.
 
-**Phân biệt timeout:** thời gian chờ của `BLPOP` dùng đơn vị **giây**, còn tham số `BLOCK` của `XREAD`/`XREADGROUP` dùng **mili giây**. Giá trị `0` trong các lệnh chờ này thường biểu thị đợi vô hạn; cần chủ động xác định cách worker dừng khi triển khai.
+**Distinguish timeout units:** `BLPOP` wait duration uses **seconds**, whereas the `BLOCK` argument of `XREAD`/`XREADGROUP` uses **milliseconds**. Passing `0` to these blocking commands typically means waiting indefinitely; you must explicitly design how workers shut down in production.
 
-### 4.2. Bảng đối chiếu hai loại “chặn”
+### 4.2. Comparison Table of Two Types of "Blocking"
 
-| Tình huống | Luồng thực thi lệnh có bị giữ? | Ảnh hưởng chính |
+| Scenario | Is the Command Execution Thread Held? | Primary Impact |
 |---|---|---|
-| `EVAL` duyệt rất nhiều dữ liệu trong 400 ms | Có, trong khoảng script thực thi | Các client khác chờ đến lượt; tail latency tăng |
-| `KEYS *` quét keyspace lớn | Có, trong quá trình duyệt | Các thao tác khác bị trì hoãn |
-| `BLPOP queue:email 5` khi queue rỗng | Không, Redis đưa client vào trạng thái chờ | Kết nối gọi `BLPOP` chưa trả về |
-| `XREADGROUP ... BLOCK 5000` khi chưa có entry | Không, client đang đợi entry thích hợp | Giữ một yêu cầu đọc trên kết nối của consumer |
-| Lời gọi Java chờ lấy connection từ pool | Không nhất thiết | Thread/request ứng dụng đợi pool, có thể timeout |
+| `EVAL` iterating over massive data for 400 ms | Yes, for the duration of script execution | Other clients wait their turn; tail latency spikes |
+| `KEYS *` scanning a large keyspace | Yes, during the scan | Other operations are delayed |
+| `BLPOP queue:email 5` on an empty queue | No, Redis puts the client into a wait state | Only the connection calling `BLPOP` has not returned yet |
+| `XREADGROUP ... BLOCK 5000` with no entries | No, client awaits matching entries | Holds one read request on that consumer's connection |
+| Java call waiting to borrow a connection from a pool | Not necessarily | Application thread/request waits on pool, may time out |
 
-### 4.3. Khi lệnh chờ làm ứng dụng chậm dù Redis vẫn khỏe
+### 4.3. When Blocking Commands Slow Down the Application Even While Redis Is Healthy
 
-Giả sử Java API và background worker dùng chung pool chỉ có 8 kết nối. Tám worker gọi `BLPOP` với thời gian chờ rất dài và chiếm cả tám connection. API muốn `GET session:123` không lấy được connection trống; request có thể timeout mặc dù Redis vẫn phản hồi ngay cho những client **có kết nối riêng**.
+Suppose a Java API and background workers share a single pool of only 8 connections. Eight workers call `BLPOP` with very long timeouts and occupy all eight connections. An API thread needing `GET session:123` cannot obtain a free connection; the request may time out even though Redis responds immediately to any client **with its own connection**.
 
-Đây là **cạn connection pool ở phía ứng dụng**, không phải Redis bị chặn toàn cục.
+This is **application-side connection pool exhaustion**, not global Redis blocking.
 
-Cách tổ chức thường dùng:
+Commonly used setup patterns:
 
-- Dành connection hoặc pool riêng cho các worker sử dụng lệnh chờ; dành pool khác cho đường xử lý API thông thường.
-- Giới hạn số consumer và kích thước pool tương ứng, theo dõi số connection đang được mượn và thời gian chờ lấy connection.
-- Dùng timeout hữu hạn và quy trình dừng worker rõ ràng; chú ý luồng retry và xử lý lỗi mạng.
-- Với luồng công việc cần lưu trạng thái xử lý và xác nhận hoàn thành, cân nhắc Redis Streams với consumer group (`XREADGROUP`, `XACK`) thay vì giả định pop khỏi list đồng nghĩa xử lý thành công.
+- Dedicate separate connections or a separate pool for workers using blocking commands; keep another pool for regular API traffic.
+- Bound consumer count and size pools accordingly; monitor active borrowed connections and pool wait times.
+- Use finite timeouts and clean worker shutdown procedures; pay attention to retry loops and network error handling.
+- For workflows needing processing state and completion acknowledgment, consider Redis Streams with consumer groups (`XREADGROUP`, `XACK`) instead of assuming popping from a list guarantees successful processing.
 
-Ví dụ Java dùng Jedis với một pool **dành riêng cho worker** (giả sử `blockingPool` đã được cấu hình trước):
+Java example using Jedis with a **dedicated worker pool** (assuming `blockingPool` is pre-configured):
 
 ```java
-// Chạy trong worker, không chiếm connection phục vụ HTTP request.
+// Runs in a worker, without occupying connections serving HTTP requests.
 try (Jedis jedis = blockingPool.getResource()) {
-    // Jedis nhận timeout theo giây; trả null nếu hết thời gian chờ.
+    // Jedis accepts timeout in seconds; returns null if wait times out.
     List<String> item = jedis.blpop(5, "queue:email");
     if (item != null) {
         String queueName = item.get(0);
@@ -166,13 +166,13 @@ try (Jedis jedis = blockingPool.getResource()) {
 }
 ```
 
-Đây là đoạn minh họa cách dùng pool, cần bổ sung xử lý lỗi và cơ chế xác nhận công việc cho hệ thống thực tế. Với list pop thông thường, phần tử đã rời queue trước khi `processJob` hoàn thành; nếu worker chết, công việc có thể thất lạc. Tùy yêu cầu có thể dùng thiết kế queue tin cậy hoặc Streams với ack.
+This snippet illustrates pool usage; error handling and job acknowledgment must be added for production systems. With a plain list pop, the element has already left the queue before `processJob` finishes; if the worker crashes, the job can be lost. Depending on requirements, use a reliable queue pattern or Streams with acknowledgments.
 
-## 5. Chẩn đoán lệnh chậm và độ trễ
+## 5. Diagnosing Slow Commands and Latency
 
-### 5.1. Đọc `SLOWLOG` theo đúng ý nghĩa
+### 5.1. Interpreting `SLOWLOG` Accurately
 
-`SLOWLOG` ghi lại lệnh có **thời gian thực thi phía Redis** vượt ngưỡng cấu hình. Đơn vị ngưỡng và thời lượng trong slow log là **micro giây (µs)**; slow log không tính thời gian chờ socket hay truyền phản hồi qua mạng.
+`SLOWLOG` records commands whose **Redis-side execution duration** exceeds a configured threshold. Both the threshold and durations in the slow log are in **microseconds (µs)**; the slow log excludes socket wait time and network reply transmission.
 
 ```redis
 CONFIG GET slowlog-log-slower-than
@@ -181,13 +181,13 @@ SLOWLOG LEN
 SLOWLOG GET 10
 ```
 
-Ví dụ, ngưỡng `10000` tương ứng **10 ms**, không phải 10.000 ms. `SLOWLOG GET` trả bản ghi gồm mã, timestamp, thời lượng thực thi, lệnh và (tùy phiên bản) thông tin client. Nội dung đối số trong log có thể bị cắt ngắn để giới hạn kích thước.
+For example, a threshold of `10000` corresponds to **10 ms**, not 10,000 ms. `SLOWLOG GET` returns entries containing an ID, timestamp, execution duration, command, and (depending on version) client info. Argument contents in the log may be truncated to limit size.
 
-Chỉ thay đổi `slowlog-log-slower-than` hoặc `slowlog-max-len` khi có quyền vận hành và đã đánh giá tải cũng như chính sách cấu hình. Giá trị `0` ghi nhận tất cả lệnh, có thể gây thêm chi phí quan sát; giá trị `-1` vô hiệu việc ghi slow log. `SLOWLOG RESET` xóa lịch sử hiện có nên không dùng khi đang điều tra nếu chưa lưu bằng chứng cần thiết.
+Only modify `slowlog-log-slower-than` or `slowlog-max-len` when authorized and after evaluating load and configuration policies. A value of `0` logs every command, adding observation overhead; `-1` disables slow logging. `SLOWLOG RESET` clears existing history, so avoid running it during an investigation before preserving needed evidence.
 
-**Giới hạn quan trọng:** Nếu ứng dụng mất 200 ms nhưng `SLOWLOG` chỉ thấy lệnh 1 ms, không thể kết luận Redis vô can. Request có thể chờ **trước khi lệnh được thực thi**, hoặc mất thời gian ở mạng, pool, I/O, truyền phản hồi và hệ điều hành.
+**Crucial limitation:** If an application call takes 200 ms yet `SLOWLOG` shows only 1 ms commands, you cannot conclude Redis is uninvolved. The request may have queued **before execution began**, or lost time in networking, pooling, I/O, reply transfer, or the OS.
 
-### 5.2. Kết hợp chỉ số server và client
+### 5.2. Combining Server and Client Metrics
 
 ```redis
 INFO clients
@@ -197,23 +197,23 @@ INFO persistence
 CLIENT LIST
 ```
 
-Quan sát theo cửa sổ thời gian tương ứng với lúc độ trễ tăng:
+Observe metrics across the exact time window when latency spiked:
 
-| Nguồn | Chỉ số / dấu hiệu | Câu hỏi cần trả lời |
+| Source | Metric / Signal | Question to Answer |
 |---|---|---|
-| `INFO commandstats` | `calls`, `usec`, `usec_per_call` của từng `cmdstat_*` | Nhóm lệnh nào đang tiêu tốn thời gian thực thi? |
-| `INFO clients` | `connected_clients`, `blocked_clients` | Có bao nhiêu kết nối; bao nhiêu client chủ động đợi lệnh blocking? |
-| `CLIENT LIST` | `cmd`, `flags`, tuổi kết nối, bộ đệm | Những client nào đang đợi; có client nhận phản hồi chậm không? |
-| `INFO stats` | throughput, `evicted_keys`, `expired_keys` | Có tải tăng đột ngột, eviction hoặc nhiều key hết hạn? |
-| `INFO persistence` | trạng thái RDB/AOF | Độ trễ có trùng thời điểm thao tác lưu bền không? |
-| Hệ điều hành / nền tảng | CPU, memory pressure, I/O, network | Có nghẽn hạ tầng bên dưới Redis không? |
-| Ứng dụng Java | thời gian chờ pool, timeout, p95/p99, số connection đang bận | Vấn đề nằm trước lệnh, khi gọi lệnh hay sau phản hồi? |
+| `INFO commandstats` | `calls`, `usec`, `usec_per_call` per `cmdstat_*` | Which command types are consuming total execution time? |
+| `INFO clients` | `connected_clients`, `blocked_clients` | How many connections exist; how many clients are intentionally waiting on blocking commands? |
+| `CLIENT LIST` | `cmd`, `flags`, connection age, buffers | Which clients are waiting; are any clients reading replies slowly? |
+| `INFO stats` | throughput, `evicted_keys`, `expired_keys` | Is there a sudden load spike, eviction, or mass key expiration? |
+| `INFO persistence` | RDB/AOF status | Does latency coincide with persistence operations? |
+| OS / infrastructure | CPU, memory pressure, I/O, network | Is there an infrastructure bottleneck beneath Redis? |
+| Java application | pool wait time, timeouts, p95/p99, busy connections | Is the delay before sending, during command call, or after receiving the reply? |
 
-Chú ý: `blocked_clients` cao **không tự nó là báo động**. Một hệ thống có nhiều consumer đang chờ `XREADGROUP BLOCK` có thể hoạt động bình thường. Cần đối chiếu với mục đích kết nối, độ trễ lệnh khác, giới hạn client và tình trạng pool. `CLIENT LIST` có thể trả dữ liệu dài và cần quyền truy cập phù hợp; tránh gọi với tần suất cao khi số kết nối rất lớn.
+Note: a high `blocked_clients` count **is not automatically an alarm**. A system with many consumers waiting on `XREADGROUP BLOCK` can be completely healthy. Correlate it with connection purpose, latency of other commands, client limits, and pool health. `CLIENT LIST` can return large output and requires appropriate permissions; avoid polling it frequently when connection counts are very high.
 
-### 5.3. Quan sát latency spike
+### 5.3. Observing Latency Spikes
 
-Redis cung cấp các công cụ quan sát độ trễ, ví dụ:
+Redis provides latency diagnostic tools, for example:
 
 ```redis
 CONFIG GET latency-monitor-threshold
@@ -221,113 +221,113 @@ LATENCY LATEST
 LATENCY DOCTOR
 ```
 
-Latency monitor truyền thống chỉ thu thập các sự kiện khi ngưỡng `latency-monitor-threshold` được bật (đơn vị **mili giây**); cấu hình mặc định có thể để `0` tức tắt. `LATENCY DOCTOR` hữu ích khi đã có dữ liệu sự kiện. Ngoài ra có thể dùng `redis-cli --latency` để đo vòng khứ hồi từ một vị trí client, rồi so sánh với số liệu từ ứng dụng. Vòng khứ hồi này bao gồm mạng và xếp hàng, nên không tương đương thời gian thực thi lệnh.
+The traditional latency monitor only captures events when `latency-monitor-threshold` is enabled (unit: **milliseconds**); the default may be `0` (disabled). `LATENCY DOCTOR` is helpful once event data has been collected. You can also run `redis-cli --latency` to measure round-trip latency from a client host and compare it with application metrics. This round trip includes networking and queuing, so it is not equivalent to command execution time.
 
-Không dùng `MONITOR` như công cụ theo dõi liên tục trên production: nó có thể tạo thêm tải đáng kể và có khả năng hiển thị dữ liệu lệnh nhạy cảm. Nếu phải dùng để điều tra, chỉ bật trong phạm vi, thời gian và môi trường được kiểm soát.
+Do not use `MONITOR` as a continuous monitoring tool in production: it can add substantial overhead and may expose sensitive command data. If needed for targeted investigation, enable it only within a controlled scope, duration, and environment.
 
-## 6. Hướng xử lý theo nguyên nhân
+## 6. Root-Cause Mitigations
 
-### 6.1. Thay thao tác toàn bộ bằng thao tác chia đợt
+### 6.1. Replace Whole-Collection Operations with Batched Operations
 
-Thay vì quét toàn bộ keyspace trong một lệnh:
+Instead of scanning the entire keyspace in one command:
 
 ```redis
-# Tránh trên keyspace lớn đang phục vụ production:
+# Avoid on a large keyspace serving production:
 KEYS cache:product:*
 
-# Trả về một cursor và một nhóm key để tiếp tục duyệt:
+# Returns a cursor and a batch of keys to continue iterating:
 SCAN 0 MATCH cache:product:* COUNT 100
 ```
 
-Lặp lại `SCAN` với cursor được trả về cho tới khi cursor là `0`. `COUNT 100` chỉ là **gợi ý khối lượng công việc**, không bảo đảm trả đúng 100 key hay giới hạn cứng thời gian chạy. Các lệnh `SCAN`/`HSCAN`/`SSCAN`/`ZSCAN` có thể trả kết quả lặp; dữ liệu đang thay đổi trong lúc quét không tạo ra một ảnh chụp nhất quán. Bên dùng phải xử lý trùng lặp và chấp nhận tính chất duyệt dần.
+Repeat `SCAN` with the returned cursor until the cursor becomes `0`. `COUNT 100` is only a **work hint**, not a guarantee of returning exactly 100 keys or a hard runtime cap. `SCAN`/`HSCAN`/`SSCAN`/`ZSCAN` may return duplicates, and concurrent mutations during iteration mean they do not produce a consistent snapshot. Callers must handle duplicates and tolerate incremental traversal semantics.
 
-Đối với phản hồi lớn, chỉ lấy trường/phạm vi cần thiết, giới hạn kích thước mỗi trang và đặt giới hạn dữ liệu hợp lý ngay từ thiết kế. Tổng công việc vẫn có thể là O(N), nhưng chia đợt giúp Redis có cơ hội phục vụ các kết nối khác giữa các lệnh nhỏ.
+For large replies, fetch only needed fields/ranges, bound page sizes, and enforce sensible collection limits by design. Total work may still be O(N), but batching gives Redis opportunities to serve other connections between small commands.
 
-### 6.2. Tránh giải phóng đối tượng lớn đồng bộ khi có thể
+### 6.2. Avoid Synchronous Deallocation of Huge Objects When Possible
 
 ```redis
-# DEL có thể làm phát sinh chi phí giải phóng bộ nhớ trên đường thực thi lệnh:
+# DEL can incur memory-freeing cost directly on the command execution path:
 DEL cache:large-object
 
-# UNLINK tách key ra khỏi keyspace và giải phóng bộ nhớ phù hợp ở nền:
+# UNLINK removes the key from the keyspace and defers eligible memory freeing to background:
 UNLINK cache:large-object
 ```
 
-`UNLINK` thường giúp giảm thời gian chặn do giải phóng giá trị lớn, nhưng không có nghĩa mọi phần công việc đều diễn ra tức thời hoặc chi phí bộ nhớ/CPU biến mất. Nếu xóa nhiều key, vẫn nên chia lô và điều tiết tốc độ; không chạy hai lệnh ví dụ trên cùng key để đo hiệu năng vì sau lệnh thứ nhất key đã không còn.
+`UNLINK` typically reduces blocking time caused by freeing large values, though it does not mean everything happens instantaneously or that CPU/memory costs vanish. When deleting many keys, still batch and rate-limit operations; do not run both example commands above on the same key to benchmark performance, because after the first command the key no longer exists.
 
-### 6.3. Rút ngắn công việc nguyên tử
+### 6.3. Shorten Atomic Work
 
-Nếu một Lua script xử lý hàng trăm nghìn phần tử, kiểm tra phần nào thực sự cần nguyên tử. Có thể thiết kế lại dữ liệu, di chuyển xử lý nặng sang ứng dụng, hoặc chia công việc thành nhiều lần gọi ngắn **khi chấp nhận được thay đổi về tính nguyên tử và cạnh tranh dữ liệu**. Tương tự, tránh transaction chứa quá nhiều lệnh; pipeline giúp giảm round trip nhưng pipeline quá lớn cũng có thể tạo tải và bộ đệm đáng kể.
+If a Lua script processes hundreds of thousands of elements, inspect which parts genuinely require atomicity. You can redesign the data structure, move heavy processing to the application, or break work into multiple short calls **when relaxed atomicity and concurrency semantics are acceptable**. Similarly, avoid transactions holding excessive commands; pipelining cuts round trips, yet oversized pipelines can also create noticeable load and buffer pressure.
 
-### 6.4. Quản lý tải và ranh giới giữa các kết nối
+### 6.4. Manage Load and Connection Boundaries
 
-- Tách pool dành cho thao tác blocking khỏi pool yêu cầu thông thường; đo thời gian chờ lấy connection.
-- Giới hạn kích thước dữ liệu và số lượng phần tử trên mỗi key bằng chính sách lưu trữ/TTL và mô hình key phù hợp.
-- Tránh đồng loạt hết hạn một lượng key rất lớn tại cùng một thời điểm nếu có thể phân tán TTL hợp lý; quan sát eviction và expiration.
-- Theo dõi cả **latency p95/p99** lẫn thông lượng; tốc độ trung bình tốt vẫn có thể che giấu các đợt nghẽn kéo dài.
-- Kiểm tra các tác vụ nền, tài nguyên máy chủ và phân bố tải trước khi vội kết luận nguyên nhân chỉ do một lệnh.
+- Separate pools for blocking operations from pools for regular requests; measure connection pool wait time.
+- Bound data size and element counts per key through retention/TTL policies and sound key modeling.
+- Avoid expiring massive numbers of keys at the exact same instant if TTL jitter/distribution is feasible; monitor evictions and expirations.
+- Track both **p95/p99 latency** and throughput; healthy averages can hide prolonged stalls.
+- Check background tasks, host resources, and load distribution before prematurely blaming a single command.
 
-## 7. Hai tình huống thực hành
+## 7. Two Hands-On Scenarios
 
-### Tình huống A: `BLPOP` đang chờ nhưng `PING` vẫn chạy
+### Scenario A: `BLPOP` Is Waiting While `PING` Still Runs
 
-Thực hiện trong một Redis **dùng để học tập**, với hai cửa sổ `redis-cli` và queue riêng `lesson:arch005:queue`.
+Run in a Redis instance **dedicated to learning**, using two `redis-cli` windows and a dedicated queue `lesson:arch005:queue`.
 
-**Cửa sổ A:**
+**Window A:**
 
 ```redis
 BLPOP lesson:arch005:queue 10
 ```
 
-Khi queue rỗng, A sẽ đợi tối đa 10 giây. Trong lúc A còn đợi, chạy ở **cửa sổ B**:
+When the queue is empty, A waits up to 10 seconds. While A is still waiting, run in **Window B**:
 
 ```redis
 PING
 LPUSH lesson:arch005:queue job-42
 ```
 
-Quan sát kỳ vọng:
+Expected observations:
 
-1. `PING` ở B trả `PONG` ngay khi Redis có thể phục vụ lệnh đó, dù A chưa nhận kết quả.
-2. `LPUSH` đánh thức A; A nhận tên list và phần tử `job-42`.
-3. Nếu A hết timeout trước khi B `LPUSH`, A nhận nil. Khi đó phần tử mới được đẩy vào sẽ ở lại list cho lần đọc tiếp theo.
+1. `PING` in B returns `PONG` as soon as Redis can serve it, even though A has not received a result yet.
+2. `LPUSH` wakes A; A receives the list name and element `job-42`.
+3. If A times out before B runs `LPUSH`, A receives nil. In that case, the newly pushed element remains in the list for the next read.
 
-Nếu muốn xem trạng thái trong lúc A đang chờ, ở B chạy `INFO clients` để quan sát `blocked_clients`. Giá trị này cũng bao gồm các client blocking khác nếu môi trường có nhiều người sử dụng.
+To view state while A is waiting, run `INFO clients` in B to observe `blocked_clients`. This counter also includes any other blocking clients if the environment is shared.
 
-### Tình huống B: request `GET` chậm khi có một lệnh đắt tiền
+### Scenario B: Slow `GET` Requests Alongside an Expensive Command
 
-Giả sử hệ thống có hai biểu đồ đồng thời: `SLOWLOG` xuất hiện các lệnh `HGETALL` trên một hash rất lớn, còn API báo p99 của các yêu cầu `GET` đơn giản tăng mạnh đúng thời điểm đó. Có thể kiểm tra theo trình tự:
+Suppose two graphs correlate at the same time: `SLOWLOG` shows `HGETALL` commands on a huge hash, while the API reports a sharp p99 spike for simple `GET` requests. You can investigate in sequence:
 
-1. Đối chiếu thời điểm, thời lượng trong `SLOWLOG`, `INFO commandstats` và phân bố latency của API. Chỉ có tương quan thời gian chưa đủ kết luận nhân quả.
-2. Dùng `HLEN` và kích thước phản hồi để đánh giá hash có quá lớn so với nhu cầu truy vấn hay không; xác minh có client nào đang yêu cầu toàn bộ dữ liệu.
-3. Thử lấy đúng field bằng `HGET`, hoặc chia dữ liệu và dùng `HSCAN` khi cần duyệt, trên môi trường thử nghiệm có tập dữ liệu tương đương.
-4. Đo lại p95/p99 và khối lượng dữ liệu truyền qua mạng. Kỳ vọng: các khoảng chờ do `HGETALL` giảm, đồng thời tránh tạo phản hồi quá lớn.
+1. Correlate timestamps, durations in `SLOWLOG`, `INFO commandstats`, and API latency distribution. Time correlation alone is not yet proof of causation.
+2. Use `HLEN` and reply sizes to assess whether the hash is oversized for query needs; verify whether a client is requesting the entire dataset.
+3. Try fetching only required fields with `HGET`, or splitting data and using `HSCAN` when iteration is necessary, in a test environment with comparable data volume.
+4. Re-measure p95/p99 and network bytes transferred. Expected outcome: wait stalls caused by `HGETALL` drop, while avoiding oversized replies.
 
-Nếu `SLOWLOG` không có lệnh chậm nhưng các request vẫn cao, chuyển hướng điều tra sang pool kết nối, network, event latency, hoạt động lưu bền hoặc hạ tầng. Đừng mặc định mọi độ trễ đều cần giải bằng `SCAN`.
+If `SLOWLOG` shows no slow commands yet requests remain slow, pivot the investigation toward connection pools, networking, latency events, persistence activity, or infrastructure. Do not reflexively assume every latency issue is solved with `SCAN`.
 
-## 8. Quy trình kiểm tra nhanh khi gặp sự cố
+## 8. Quick Troubleshooting Flow During Incidents
 
 ```mermaid
 flowchart TD
-    A[API hoặc Redis p99 tăng] --> B{SLOWLOG có lệnh thực thi lâu?}
-    B -- Có --> C[Xác định loại lệnh, kích thước key và tần suất]
-    C --> D[Giảm chi phí từng lệnh, giới hạn dữ liệu, chia đợt]
-    B -- Không rõ / Không --> E{Client đang chờ pool hay lệnh blocking?}
-    E -- Có --> F[Đối chiếu INFO clients và metric pool; tách pool, chỉnh timeout]
-    E -- Không --> G[Kiểm tra latency events, network, I/O, CPU, persistence]
-    D --> H[Đo lại p95/p99 và throughput]
+    A[API or Redis p99 increases] --> B{Does SLOWLOG show slow commands?}
+    B -- Yes --> C[Identify command type, key size, and frequency]
+    C --> D[Reduce per-command cost, bound data, batch work]
+    B -- Unclear / No --> E{Are clients waiting on pool or blocking commands?}
+    E -- Yes --> F[Cross-check INFO clients and pool metrics; isolate pools, tune timeouts]
+    E -- No --> G[Inspect latency events, network, I/O, CPU, persistence]
+    D --> H[Re-measure p95/p99 and throughput]
     F --> H
     G --> H
 ```
 
-Một chẩn đoán hữu ích phải chỉ ra **điểm chờ nằm ở đâu**, **client nào bị ảnh hưởng** và **thay đổi nào làm độ trễ giảm sau khi đo lại**. `KEYS`, script dài hoặc xóa big key có thể tạo hiện tượng các kết nối cùng chậm; `BLPOP` và `XREAD BLOCK` chủ yếu giữ kết nối gọi lệnh trong trạng thái chờ. Hiểu chính xác ranh giới này giúp thiết kế Redis và pool kết nối Java ổn định khi số client tăng.
+A useful diagnosis must pinpoint **where the wait occurs**, **which clients are affected**, and **which change reduces latency upon re-measurement**. `KEYS`, long scripts, or deleting big keys can slow down connections collectively; `BLPOP` and `XREAD BLOCK` primarily hold the calling connection in a wait state. Understanding this boundary precisely helps keep Redis and Java connection pools stable as client counts grow.
 
-## 9. Tự kiểm tra hiểu biết
+## 9. Self-Check Questions
 
-1. Một API báo `GET` mất 250 ms nhưng `SLOWLOG` không ghi `GET` chậm. Hãy nêu ít nhất ba thành phần khác có thể làm tăng thời gian phản hồi.
-2. Tại sao 100 worker chờ `XREADGROUP BLOCK` không đủ chứng minh Redis đã bị nghẽn? Những số liệu nào giúp xác minh?
-3. Khi thay `KEYS` bằng `SCAN`, điều gì được cải thiện và những giới hạn nào về trùng lặp, độ nhất quán và tổng công việc vẫn còn?
-4. Vì sao không nên chia một transaction hoặc Lua script thành nhiều đợt nếu nghiệp vụ yêu cầu tất cả thay đổi phải nguyên tử?
-5. Nếu tám worker `BLPOP` cùng chờ và pool Redis có đúng tám connection, vì sao API `GET` có thể timeout dù server vẫn khỏe? Đề xuất cách cô lập pool kết nối.
+1. An API reports `GET` taking 250 ms, yet `SLOWLOG` records no slow `GET`. Name at least three other components that could inflate response time.
+2. Why are 100 workers waiting on `XREADGROUP BLOCK` insufficient proof that Redis is overloaded? Which metrics help verify?
+3. When replacing `KEYS` with `SCAN`, what improves, and what limitations remain regarding duplicates, consistency, and total work?
+4. Why shouldn't a transaction or Lua script be split into batches if business logic requires all mutations to be atomic?
+5. If eight `BLPOP` workers are waiting simultaneously and the Redis pool has exactly eight connections, why can an API `GET` time out even though the server is healthy? Propose how to isolate connection pools.
 
-**Ghi nhớ:** chậm trên **luồng thực thi lệnh Redis**, chờ **dữ liệu trên một kết nối**, và chờ **connection ở ứng dụng** là ba vấn đề khác nhau. Phép đo và cách khắc phục phải tương ứng với đúng vị trí phát sinh độ trễ.
+**Takeaway:** Slowness on the **Redis command execution thread**, waiting for **data on a single connection**, and waiting for a **connection in the application** are three distinct problems. Both measurements and fixes must target the exact layer where latency originates.

@@ -1,40 +1,40 @@
-# Dependency cục bộ từ `files`, `fileTree` và hạn chế metadata trong Gradle
+# Local Dependencies from `files`, `fileTree`, and Metadata Limitations in Gradle
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một dự án Java đôi khi cần dùng JAR chỉ có sẵn trên máy, được nhà cung cấp gửi dưới dạng binary, hoặc chưa được publish vào Maven/Ivy repository. Gradle cho phép đưa JAR đó vào classpath bằng `files(...)` hoặc lấy nhiều file theo mẫu tên bằng `fileTree(...)`. Hai API này tiện dụng nhưng thường dễ bị hiểu nhầm: **đưa JAR vào classpath không đồng nghĩa Gradle đã hiểu JAR là một module có group, version, transitive dependencies và variants**.
+A Java project sometimes needs a JAR that exists only locally on disk, was delivered by a vendor as a binary, or has not yet been published to a Maven/Ivy repository. Gradle lets you place that JAR onto the classpath using `files(...)` or collect multiple files by filename pattern using `fileTree(...)`. These two APIs are convenient, yet often misunderstood: **putting a JAR onto the classpath does not mean Gradle understands the JAR as a module with group, version, transitive dependencies, and variants**.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Khai báo file dependency đúng scope trong **Gradle Kotlin DSL** (`build.gradle.kts`).
-- Phân biệt `files("libs/a.jar")` với `fileTree("libs") { include("*.jar") }` và module dependency `group:name:version`.
-- Hiểu vì sao JAR cục bộ **không mang metadata module** và Gradle không tự resolve dependency bắc cầu cho JAR.
-- Tạo và chạy một ứng dụng **Java 17+** sử dụng JAR local hoàn toàn bằng JDK tools và Gradle Wrapper.
-- Phát hiện vấn đề do thiếu transitives, class trùng, thứ tự FileTree, khác biệt compile/runtime và artifact publication.
-- Nối một JAR **do task sinh ra** với producer bằng task-output provider/`builtBy`.
-- Biết lúc nào nên chuyển sang **project dependency** hoặc module publish với POM/Gradle Module Metadata.
-- Chẩn đoán bằng `dependencies`, `jar --list`, `jdeps`, Gradle logs và một consumer project độc lập.
+- Declare file dependencies in the proper scope using **Gradle Kotlin DSL** (`build.gradle.kts`).
+- Distinguish `files("libs/a.jar")` from `fileTree("libs") { include("*.jar") }` and module dependencies `group:name:version`.
+- Understand why local JARs **carry no module metadata** and Gradle does not automatically resolve transitive dependencies for them.
+- Build and run a **Java 17+** application using a local JAR entirely with JDK tools and the Gradle Wrapper.
+- Spot issues caused by missing transitives, duplicate classes, FileTree ordering, compile/runtime differences, and artifact publication.
+- Wire a **task-generated** JAR to its producer via task-output providers or `builtBy`.
+- Know when to migrate to a **project dependency** or a published module with POM/Gradle Module Metadata.
+- Diagnose with `dependencies`, `jar --list`, `jdeps`, Gradle logs, and an independent consumer project.
 
-Các lệnh `./gradlew` minh họa Linux/macOS; dùng `.\gradlew.bat` trên Windows PowerShell. Những nơi có mã chưa độc lập được đánh dấu rõ; không đoán rằng một file demo chưa tồn tại có thể tự xuất hiện.
+`./gradlew` commands illustrate Linux/macOS; use `.\gradlew.bat` on Windows PowerShell. Places with non-standalone snippets are clearly marked; do not assume a demo file that does not yet exist will appear automatically.
 
-## 2. Ba loại dependency không giống nhau
+## 2. Three Different Dependency Types
 
-| Loại | Cách khai báo | Gradle biết gì? | Đặc trưng |
+| Type | How It Is Declared | What Does Gradle Know? | Characteristics |
 | --- | --- | --- | --- |
-| **Module dependency** | `implementation("org.example:lib:1.0")` | Module coordinates, metadata từ repository, có thể có phiên bản/variants/transitives. | Tốt nhất cho thư viện phát hành và chia sẻ. |
-| **Project dependency** | `implementation(project(":lib"))` | Project component, outgoing variants, task và dependency edges trong build. | Tốt cho module mã nguồn cùng build. |
-| **File dependency** | `implementation(files("libs/lib.jar"))` | Một đường dẫn file/tập file được thêm vào configuration. | Không có module metadata, không tự suy ra transitives. |
-| **FileTree dependency** | `implementation(fileTree("libs") { include("*.jar") })` | Các file được chọn theo pattern. | Vẫn là file dependency; thứ tự file không đảm bảo. |
+| **Module dependency** | `implementation("org.example:lib:1.0")` | Module coordinates, metadata from repository, potentially versions/variants/transitives. | Best for published and shared libraries. |
+| **Project dependency** | `implementation(project(":lib"))` | Project component, outgoing variants, tasks, and dependency edges within the build. | Best for source modules in the same build. |
+| **File dependency** | `implementation(files("libs/lib.jar"))` | A file path or collection of files added to a configuration. | No module metadata; transitives cannot be inferred automatically. |
+| **FileTree dependency** | `implementation(fileTree("libs") { include("*.jar") })` | Files matched by a pattern. | Still a file dependency; file ordering is not guaranteed. |
 
-**Điểm quan trọng:** trong `implementation(files("libs/a.jar"))`, `implementation` cho biết phạm vi sử dụng (configuration), còn `files(...)` cho biết nguồn dữ liệu là một file/tập file, **không phải** module từ repository. Gradle có thể fingerprint nội dung JAR như classpath input cho `JavaCompile`; việc thiếu **module metadata** không có nghĩa Gradle mù trước mọi thay đổi bytes của file.
+**Key point:** in `implementation(files("libs/a.jar"))`, `implementation` specifies the usage scope (configuration), whereas `files(...)` specifies that the source is a file or set of files, **not** a module from a repository. Gradle can still fingerprint JAR contents as a classpath input for `JavaCompile`; lacking **module metadata** does not mean Gradle is blind to byte-level changes in the file.
 
-### Từ module đến artifact
+### From Module to Artifact
 
-Với module dependency thông thường, Gradle đọc metadata như `.module`, Maven `pom.xml` hoặc Ivy `ivy.xml` để xác định dependencies, version rules và variants, rồi resolve artifacts. Với `files(...)`, Gradle đã có một file path trực tiếp, nên **không có graph metadata để truy ra JAR bắc cầu**. Tên file `commons-codec-1.15.jar` trông giống Maven artifact không tự mang `group = commons-codec` và `version = 1.15` vào Gradle component model.
+For ordinary module dependencies, Gradle reads metadata such as `.module`, Maven `pom.xml`, or Ivy `ivy.xml` to determine dependencies, version rules, and variants before resolving artifacts. With `files(...)`, Gradle already has a direct file path, so **there is no graph metadata to trace transitive JARs**. A filename like `commons-codec-1.15.jar` that looks like a Maven artifact does not automatically inject `group = commons-codec` and `version = 1.15` into Gradle's component model.
 
-## 3. `files(...)`: liệt kê file trực tiếp
+## 3. `files(...)`: Listing Files Directly
 
-Cách cơ bản trên `build.gradle.kts`:
+Basic usage in `build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -48,17 +48,17 @@ dependencies {
 }
 ~~~
 
-Đây là **mẫu cú pháp**, giả định các JAR đã thực sự tồn tại. Không có dependency tự động được tải chỉ vì bạn viết tên file.
+This is a **syntax template**, assuming those JARs actually exist. No dependency is downloaded automatically just because you wrote a filename.
 
-- `implementation(files(...))` đưa JAR vào compile và runtime classpath thông thường của Java project.
-- `compileOnly(files(...))` chỉ phục vụ biên dịch, không tự có trên runtime classpath.
-- `runtimeOnly(files(...))` có lúc chạy, không đủ để mã nguồn chính trực tiếp import class lúc compile.
-- `testImplementation(files(...))` phục vụ test source set, không tự đưa JAR vào artifact production.
-- Những bucket này xuất hiện khi plugin Java/Java Library/Application hoặc plugin phù hợp được áp dụng. Chỉ viết `dependencies` trong project trống không tự tạo `implementation`.
+- `implementation(files(...))` puts the JAR on the standard Java project compile and runtime classpaths.
+- `compileOnly(files(...))` serves compilation only and is not automatically on the runtime classpath.
+- `runtimeOnly(files(...))` is available at runtime, insufficient for main source to import classes directly at compile time.
+- `testImplementation(files(...))` serves the test source set without automatically placing the JAR in production artifacts.
+- These buckets exist once the Java, Java Library, Application, or another appropriate plugin is applied. Writing `dependencies` in an empty project does not create `implementation` on its own.
 
-Đường dẫn `libs/vendor-api.jar` là **đường dẫn tương đối của project** đang cấu hình. Trong multi-project build, `app/build.gradle.kts` với `files("libs/x.jar")` thường trỏ tới `app/libs/x.jar`, không phải tự động root `libs/x.jar`. Nếu cần file ở root, chỉ rõ bằng Gradle layout API thích hợp; tránh đường dẫn tuyệt đối riêng từng máy như `C:\Users\alice\Downloads\vendor.jar`.
+The path `libs/vendor-api.jar` is **relative to the project** being configured. In a multi-project build, `app/build.gradle.kts` with `files("libs/x.jar")` normally points to `app/libs/x.jar`, not automatically to root `libs/x.jar`. If you need a file at the root, point to it explicitly with the appropriate Gradle layout API; avoid machine-specific absolute paths like `C:\Users\alice\Downloads\vendor.jar`.
 
-### Nhiều file explicit
+### Multiple Explicit Files
 
 ~~~kotlin
 dependencies {
@@ -66,13 +66,13 @@ dependencies {
 }
 ~~~
 
-Cách này giúp người review thấy danh sách file chính xác. Không “tối ưu” bằng việc chuyển sang glob nếu bạn chỉ có vài JAR: một file mới không nên lặng lẽ nhập classpath. `files` không phải cú pháp tải module từ Maven: `repositories { mavenCentral() }` không làm Gradle tự kiếm transitive metadata cho các file đã được chỉ định bằng path.
+This lets reviewers see the exact list of files. Do not "optimize" by switching to a glob when you only have a few JARs: a new file should not silently enter the classpath. `files` is not a Maven module download syntax: `repositories { mavenCentral() }` does not make Gradle fetch transitive metadata for path-specified files.
 
-## 4. Bài thực hành Java 17 chạy được, không cần repository bên ngoài
+## 4. Runnable Java 17 Hands-On Lab Without External Repositories
 
-Mục tiêu: tự biên dịch một class Java thành `libs/local-greeter.jar`, rồi chạy ứng dụng Gradle dùng class đó. Tất cả mã có thể biên dịch bằng JDK 17+.
+Goal: compile a Java class into `libs/local-greeter.jar` yourself, then run a Gradle application using that class. All code compiles with JDK 17+.
 
-### 4.1. Cấu trúc
+### 4.1. Structure
 
 ~~~text
 local-dependency-demo/
@@ -84,10 +84,10 @@ local-dependency-demo/
 ├── src/local/java/demo/local/LocalGreeter.java
 ├── src/main/java/example/App.java
 └── libs/
-    └── local-greeter.jar   # sẽ được tạo bằng JDK jar
+    └── local-greeter.jar   # to be created with JDK jar
 ~~~
 
-Giả định bạn đã có Gradle Wrapper hoạt động trong dự án thử. `settings.gradle.kts`:
+Assuming you already have a working Gradle Wrapper in the test project. `settings.gradle.kts`:
 
 ~~~kotlin
 rootProject.name = "local-dependency-demo"
@@ -125,9 +125,9 @@ public final class App {
 }
 ~~~
 
-### 4.2. Build script
+### 4.2. Build Script
 
-Toàn bộ `build.gradle.kts`:
+Complete `build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -149,11 +149,11 @@ dependencies {
 }
 ~~~
 
-Không cần `mavenCentral()` vì library này là file dependency. `application` bao gồm chức năng Java và tạo task `run`; Java toolchain yêu cầu JDK 17 phù hợp hoặc cơ chế provisioning đã cấu hình.
+No `mavenCentral()` is required because this library is a file dependency. `application` includes Java support and creates the `run` task; the Java toolchain requires a matching JDK 17 or configured provisioning.
 
-### 4.3. Tạo JAR bằng JDK
+### 4.3. Creating the JAR with the JDK
 
-Linux/macOS, chạy ở root:
+Linux/macOS, run at root:
 
 ~~~bash
 mkdir -p libs build/local-classes
@@ -172,9 +172,9 @@ jar --create --file libs/local-greeter.jar -C build/local-classes .
 jar --list --file libs/local-greeter.jar
 ~~~
 
-`javac -encoding UTF-8` giữ đúng chuỗi tiếng Việt nếu source được lưu bằng UTF-8. `jar --create` đóng `demo/local/LocalGreeter.class` vào `libs/local-greeter.jar`. `jar --list` hiển thị danh sách entries, cần nhìn thấy class kể trên. Không nên gọi `javac` từ `build.gradle.kts` ở cấp cấu hình như một side effect chỉ để tạo JAR; đây là quy trình tạo dữ liệu mẫu bên ngoài Gradle.
+`javac -encoding UTF-8` preserves Unicode strings when sources are saved as UTF-8. `jar --create` packages `demo/local/LocalGreeter.class` into `libs/local-greeter.jar`. `jar --list` displays the entries, where the class above should appear. Do not invoke `javac` from `build.gradle.kts` at configuration time as a side effect just to build the JAR; this is an external step to prepare sample input outside Gradle.
 
-### 4.4. Chạy và xác nhận output
+### 4.4. Running and Confirming Output
 
 ~~~bash
 ./gradlew -q run
@@ -182,25 +182,25 @@ jar --list --file libs/local-greeter.jar
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Stdout của `example.App.main` là:
+Stdout from `example.App.main` is:
 
 ~~~text
 Xin chào, Gradle!
 ~~~
 
-Thông báo khác của Gradle/daemon có thể phụ thuộc phiên bản và môi trường, đặc biệt lần đầu chọn toolchain. Nếu không thấy kết quả, kiểm tra `jar --list`, package name, classpath, file path và trạng thái `compileJava`.
+Other Gradle/daemon messages depend on version and environment, especially the first time a toolchain is resolved. If you do not see the output, check `jar --list`, package name, classpath, file path, and the status of `compileJava`.
 
-Điểm rút ra:
+Key takeaways:
 
-1. App **biên dịch** nhờ file JAR được Gradle đưa lên compileClasspath.
-2. App **chạy** nhờ JAR được đưa lên runtimeClasspath.
-3. Gradle **không tự biết group/version hoặc transitive metadata** chỉ từ `libs/local-greeter.jar`.
-4. Nếu sửa class `LocalGreeter`, tái tạo JAR rồi chạy lại, Gradle có thể phát hiện classpath input thay đổi. **Thiếu module metadata không đồng nghĩa bỏ qua nội dung JAR trong up-to-date checks**.
-5. `dependencyInsight` với group/name tưởng tượng không biến file local thành module: cần xem path/classpath và nội dung artifact khi chẩn đoán.
+1. App **compiles** because Gradle puts the JAR file onto `compileClasspath`.
+2. App **runs** because the JAR is placed onto `runtimeClasspath`.
+3. Gradle **does not automatically know group, version, or transitive metadata** solely from `libs/local-greeter.jar`.
+4. If you modify `LocalGreeter`, recreate the JAR, and run again, Gradle can detect the changed classpath input. **Lacking module metadata does not mean skipping JAR content in up-to-date checks**.
+5. Running `dependencyInsight` with an invented group/name does not turn a local file into a module: inspect paths, classpaths, and artifact contents when diagnosing.
 
-## 5. `fileTree(...)`: chọn một nhóm file theo pattern
+## 5. `fileTree(...)`: Selecting a Group of Files by Pattern
 
-Khi vendor giao một thư mục nhiều JAR:
+When a vendor supplies a directory containing multiple JARs:
 
 ~~~text
 libs/
@@ -214,7 +214,7 @@ libs/
     └── notes.txt
 ~~~
 
-Cách liệt kê toàn bộ JAR:
+Listing all JARs:
 
 ~~~kotlin
 plugins {
@@ -231,47 +231,47 @@ dependencies {
 }
 ~~~
 
-`fileTree("libs")` tạo FileTree cho thư mục này. `include`/`exclude` lọc file bằng **glob pattern**. `**/*.jar` phù hợp khi cần cả file trong thư mục con; `*.jar` thường được dùng cho tập JAR ở cấp thư mục trực tiếp. Nếu cần giới hạn chỉ một loại JAR, hãy dùng naming convention rõ ràng và kiểm tra tập file đã chọn thực tế.
+`fileTree("libs")` creates a FileTree rooted at that directory. `include`/`exclude` filters files using **glob patterns**. `**/*.jar` fits when subdirectories are included; `*.jar` is commonly used for JARs directly in the top directory. When restricting to a specific kind of JAR, use clear naming conventions and inspect the actual matched file set.
 
-### So sánh nhanh với `files`
+### Quick Comparison with `files`
 
-| Đặc điểm | `files("libs/a.jar", "libs/b.jar")` | `fileTree("libs") { include("*.jar") }` |
+| Aspect | `files("libs/a.jar", "libs/b.jar")` | `fileTree("libs") { include("*.jar") }` |
 | --- | --- | --- |
-| Chọn gì? | Hai đường dẫn explicit. | Mọi file match pattern. |
-| Thêm file mới | Không tự trở thành dependency. | Có thể tự được chọn. |
-| Review build logic | Có danh sách cụ thể. | Cần xem nội dung thư mục. |
-| Thứ tự file | Danh sách explicit dễ kiểm soát hơn. | **Không được Gradle đảm bảo ổn định**. |
-| Group/version | Không có. | Không có. |
-| Transitive metadata | Không có. | Không có. |
-| Áp dụng module conflict resolution | Không như dependency có module identity. | Cũng không. |
-| Khả năng tái lập | Tốt hơn nếu file bytes/đường dẫn cố định. | Dễ dao động khi file set/order đổi. |
+| What is selected? | Two explicit paths. | Every file matching the pattern. |
+| Adding a new file | Does not automatically become a dependency. | Can be picked up automatically. |
+| Reviewing build logic | Explicit list visible in script. | Requires inspecting directory contents. |
+| File ordering | Explicit list is easier to control. | **Not guaranteed stable by Gradle**. |
+| Group/version | None. | None. |
+| Transitive metadata | None. | None. |
+| Module conflict resolution | Not applied as module-identity dependencies. | Also not applied. |
+| Reproducibility | Better when file bytes and paths are fixed. | Prone to drift when file set/order changes. |
 
-**Lưu ý quan trọng từ tài liệu Gradle:** thứ tự các file trong `FileTree` có thể thay đổi **ngay trên cùng một máy**. Điều này ảnh hưởng các task có classpath/order-sensitive inputs và khả năng dùng cache. Đừng dùng fileTree để lựa chọn “JAR mới nhất”, “JAR ưu tiên”, hoặc coi thứ tự glob là một chính sách version resolution.
+**Important note from Gradle documentation:** the order of files in a `FileTree` can vary **even on the same machine**. This affects tasks with classpath/order-sensitive inputs and cache hit rates. Do not use `fileTree` to select "the newest JAR" or "the preferred JAR", or treat glob order as a version resolution policy.
 
-### Những lỗi do glob quá rộng
+### Pitfalls of Overly Broad Globs
 
-- Thư mục chứa cả `library-1.0.jar` và `library-2.0.jar`: cả hai có thể cùng lên classpath, không có module conflict resolution giúp chọn một version.
-- Thư mục có `library-sources.jar`, `library-javadoc.jar`: fileTree có thể đưa nhầm vào runtimeClasspath.
-- Có một JAR mới do IDE/download đặt vào `libs`: nó có thể gia nhập classpath khi build script không đổi.
-- Những bản JVM/Gradle/task khác nhau có thể xử lý thứ tự classpath hơi khác; nếu có **class trùng package/name** trong nhiều JAR, hành vi runtime dễ khó đoán.
+- The directory contains both `library-1.0.jar` and `library-2.0.jar`: both may enter the classpath, with no module conflict resolution to pick one version.
+- The directory has `library-sources.jar` or `library-javadoc.jar`: `fileTree` can accidentally pull them onto `runtimeClasspath`.
+- A new JAR placed in `libs` by an IDE or download: it joins the classpath even though the build script did not change.
+- Different JVMs, Gradle versions, or tasks may handle classpath ordering slightly differently; if **duplicate classes sharing package and name** exist across multiple JARs, runtime behavior becomes unpredictable.
 
-Với số lượng ít, **ưu tiên `files` explicit**. Với thư viện chia sẻ dài hạn, **ưu tiên publish module có metadata thật**.
+With a small number of files, **prefer explicit `files`**. For long-term shared libraries, **prefer publishing modules with real metadata**.
 
-## 6. Hạn chế metadata: khác với module dependency ra sao?
+## 6. Metadata Limitations: How Do They Differ from Module Dependencies?
 
-Một module từ Maven/Ivy/Gradle repository có thể có:
+A module from a Maven/Ivy/Gradle repository can provide:
 
-- Danh tính **group:name:version**, nguồn gốc và version metadata.
-- Danh sách dependency khác mà nó cần (transitives).
-- Scopes và version constraints.
-- Gradle variants/attributes, capabilities, artifact variants, Java API/runtime distinction.
-- Artifact được publish có tổ chức và kiểm tra tính toàn vẹn theo chính sách repository.
+- **group:name:version** identity, origin, and version metadata.
+- Lists of other dependencies it requires (transitives).
+- Scopes and version constraints.
+- Gradle variants/attributes, capabilities, artifact variants, and Java API/runtime separation.
+- Organized artifact publication with integrity checks per repository policy.
 
-File dependency chỉ mô tả file: `libs/vendor.jar`. Gradle không mở JAR rồi “đoán POM” hoặc tên các thư viện nó cần.
+A file dependency describes only a file: `libs/vendor.jar`. Gradle does not open the JAR and "guess a POM" or the libraries it requires.
 
-### Hệ quả 1: không tự resolve transitive dependencies
+### Consequence 1: No Automatic Resolution of Transitive Dependencies
 
-Giả sử `vendor-client.jar` được biên dịch với API từ `commons-codec`. Chỉ khai báo:
+Suppose `vendor-client.jar` was compiled against APIs from `commons-codec`. Simply declaring:
 
 ~~~kotlin
 dependencies {
@@ -279,9 +279,9 @@ dependencies {
 }
 ~~~
 
-**Không** làm Gradle tự thêm `commons-codec:commons-codec`. Nếu public method signature của vendor-client đụng type từ codec, bạn có thể gặp lỗi **compile**. Nếu app chỉ gọi một method mà bên trong vendor-client mới nạp codec, compile có thể thành công nhưng lúc chạy có thể ném `NoClassDefFoundError` hoặc `ClassNotFoundException`.
+**Does not** cause Gradle to add `commons-codec:commons-codec`. If `vendor-client`'s public method signatures expose types from codec, you may hit **compile** errors. If the app calls a method that loads codec internally at runtime, compilation may succeed while execution throws `NoClassDefFoundError` or `ClassNotFoundException`.
 
-Sửa tạm khi đã biết đúng dependency:
+Temporary workaround once you know the exact dependency:
 
 ~~~kotlin
 repositories {
@@ -294,27 +294,27 @@ dependencies {
 }
 ~~~
 
-Gradle lúc này nhận `commons-codec` như một **dependency riêng của ứng dụng**, không phải một cạnh bắc cầu được khôi phục từ metadata của `vendor-client.jar`. Nếu vendor có POM chính thức, tốt hơn nên sử dụng hoặc publish module đúng cách thay vì tự duy trì danh sách JAR thủ công.
+Gradle now treats `commons-codec` as a **separate direct dependency of the application**, not a transitive edge recovered from `vendor-client.jar`'s metadata. If the vendor provides an official POM, it is far better to consume or publish the module properly instead of maintaining manual JAR lists.
 
-### Hệ quả 2: không có version conflict resolution theo module identity
+### Consequence 2: No Version Conflict Resolution by Module Identity
 
-Hai file `libs/codec-1.11.jar` và `libs/codec-1.15.jar` không mang group/name để Gradle coi là hai versions của **cùng module** rồi chọn một. Nếu cả hai vào classpath, chúng có thể chứa class giống hệt FQCN mà JVM chọn theo thứ tự. Một **dependency constraint** như `constraints { implementation("commons-codec:commons-codec:1.15") }` chỉ tác động **module identity** trong graph, không tự thay thế file `codec-1.11.jar` bằng một JAR khác.
+Two files `libs/codec-1.11.jar` and `libs/codec-1.15.jar` lack group/name identity for Gradle to recognize them as two versions of **the same module** and pick one. If both land on the classpath, they may contain classes with identical FQCNs where the JVM picks whichever comes first. A **dependency constraint** such as `constraints { implementation("commons-codec:commons-codec:1.15") }` affects only **module identities** in the graph; it does not swap out `codec-1.11.jar` for another JAR.
 
-Tương tự, version catalog alias chỉ là cách tham chiếu module coordinates; nó không gán version logic cho các JAR trong `libs/`.
+Similarly, a version catalog alias only references module coordinates; it does not attach logical version semantics to JARs in `libs/`.
 
-### Hệ quả 3: variant/capability metadata bị mất
+### Consequence 3: Variant and Capability Metadata Are Lost
 
-Với module/project dependency có metadata, Gradle có thể chọn variant `java-api` khi compile và `java-runtime` khi chạy; có thể giải quyết capabilities conflicts. Với local JAR, bạn đưa **chính file ấy** vào configuration tương ứng. Gradle không biết local JAR nào là API variant, runtime variant, bản phù hợp Java 17 hay bản có feature khác trừ khi bạn xây dựng model bổ sung.
+For module/project dependencies with metadata, Gradle can choose the `java-api` variant at compile time and `java-runtime` at runtime, and resolve capability conflicts. With a local JAR, you place **that exact file** into the chosen configuration. Gradle does not know which local JAR is an API variant, a runtime variant, targeted at Java 17, or carrying a feature unless you model it explicitly.
 
-### Hệ quả 4: công cụ audit không có đầy đủ thông tin
+### Consequence 4: Audit Tools Lack Complete Information
 
-Một file JAR có tên dễ hiểu vẫn không nói chắc nhà phát hành, version, license hoặc provenance. Các công cụ chỉ đọc module dependency graph có thể bỏ sót local binary. Với JAR vendor, cần quản lý checksum, nguồn tải, license, version và kế hoạch cập nhật ngoài graph khi chưa có metadata. Không nên dùng JAR local để lách các chính sách dependency kiểm soát an toàn.
+A descriptive JAR filename still does not prove publisher, version, license, or provenance. Tools reading only the module dependency graph may miss local binaries. For vendor JARs, track checksums, download sources, licenses, versions, and update plans outside the graph when metadata is absent. Do not use local JARs to bypass dependency security governance policies.
 
-## 7. Thí nghiệm có hai JAR: app chạy thiếu dependency bắc cầu
+## 7. Two-JAR Experiment: App Fails at Runtime Due to Missing Transitive Dependency
 
-Một ví dụ Java 17 không dùng library bên ngoài minh họa trực tiếp hậu quả thiếu metadata.
+A Java 17 example without external libraries directly illustrates the consequence of missing metadata.
 
-### Hai class source độc lập
+### Two Independent Source Classes
 
 `src/local/java/demo/base/BaseFormatter.java`:
 
@@ -348,7 +348,7 @@ public final class Adapter {
 }
 ~~~
 
-Tạo hai JAR bằng Linux/macOS JDK 17:
+Create both JARs with JDK 17 on Linux/macOS:
 
 ~~~bash
 mkdir -p libs build/base-classes build/adapter-classes
@@ -358,7 +358,7 @@ javac -cp libs/base.jar -d build/adapter-classes src/local/java/demo/adapter/Ada
 jar --create --file libs/adapter.jar -C build/adapter-classes .
 ~~~
 
-Trên Windows PowerShell, tạo `libs` và hai thư mục `build/...-classes` trước bằng `New-Item -ItemType Directory -Force ... | Out-Null`, sau đó chạy các lệnh `javac` và `jar` tương tự. `Adapter.class` dùng `BaseFormatter.class` nhưng **không chứa** class BaseFormatter trong `adapter.jar`.
+On Windows PowerShell, create `libs` and the two `build/...-classes` directories first with `New-Item -ItemType Directory -Force ... | Out-Null`, then run the same `javac` and `jar` commands. `Adapter.class` uses `BaseFormatter.class`, yet `adapter.jar` **does not contain** `BaseFormatter`.
 
 `src/main/java/example/App.java`:
 
@@ -377,7 +377,7 @@ public final class App {
 }
 ~~~
 
-`settings.gradle.kts` vẫn đặt tên project và `build.gradle.kts` dùng `application`, `mainClass` bằng `example.App`. Ban đầu chỉ khai báo:
+`settings.gradle.kts` names the project, and `build.gradle.kts` uses `application` with `mainClass` set to `example.App`. Initially declare only:
 
 ~~~kotlin
 dependencies {
@@ -385,13 +385,13 @@ dependencies {
 }
 ~~~
 
-`App` chỉ cần class `Adapter` để compile và method `message()` có signature trả `String`, nên compile có thể thành công. Nhưng khi chạy, JVM sẽ cố tải `demo.base.BaseFormatter` **không có ở runtimeClasspath**. Một lỗi có thể gặp là:
+`App` only needs `Adapter` to compile, and `message()` returns `String`, so compilation succeeds. When run, however, the JVM tries to load `demo.base.BaseFormatter`, which is **missing from `runtimeClasspath`**. A typical error is:
 
 ~~~text
 java.lang.NoClassDefFoundError: demo/base/BaseFormatter
 ~~~
 
-Đây là **loại lỗi kỳ vọng**, không phải toàn bộ stacktrace bất biến của JVM/Gradle. Thêm file còn thiếu:
+This is the **expected error category**, not the full immutable JVM/Gradle stacktrace. Add the missing file:
 
 ~~~kotlin
 dependencies {
@@ -399,19 +399,19 @@ dependencies {
 }
 ~~~
 
-Chạy `./gradlew -q run`, stdout của `main` là:
+Run `./gradlew -q run`; stdout from `main` is:
 
 ~~~text
 Hello, Gradle
 ~~~
 
-**Bản chất:** khi `adapter.jar` được compile bằng `base.jar`, thông tin “adapter phụ thuộc base” **không trở thành metadata module Gradle**. Consumer chỉ nhận những JAR đã được khai báo. Nếu hai JAR được publish như modules cùng POM/Gradle Module Metadata mô tả quan hệ, consumer có thể nhận base transitively.
+**Root cause:** compiling `adapter.jar` against `base.jar` does **not turn** "adapter depends on base" into Gradle module metadata. Consumers receive only the JARs explicitly declared. If the two JARs were published as modules with POM/Gradle Module Metadata describing their relationship, consumers would receive `base` transitively.
 
-## 8. File dependency được publish như thế nào?
+## 8. How Are File Dependencies Published?
 
-Đây là một giới hạn quan trọng được Gradle nói rõ: **file dependencies không được đưa vào published dependency descriptor** (POM/Ivy/Gradle module publication theo cách một module dependency bình thường được khai báo). Vì vậy, một thư viện chỉ dùng `api(files("libs/vendor-api.jar"))` khi đang làm việc trong monorepo **không đủ** để đảm bảo consumer từ repository nhận vendor-api.jar.
+This is a critical limitation explicitly documented by Gradle: **file dependencies are not included in published dependency descriptors** (POM/Ivy/Gradle module publications in the way normal module dependencies are declared). Consequently, a library relying on `api(files("libs/vendor-api.jar"))` inside a monorepo **is not sufficient** to ensure repository consumers receive `vendor-api.jar`.
 
-Ví dụ project `:sdk`:
+Example project `:sdk`:
 
 ~~~kotlin
 plugins {
@@ -423,26 +423,26 @@ dependencies {
 }
 ~~~
 
-Nếu project `:app` cùng build dùng `implementation(project(":sdk"))`, file dependency của `:sdk` có thể tham gia **transitive dependencies trong cùng build**, tùy variant/model. Đây là khả năng được tài liệu Gradle nêu rõ. Nhưng sau khi `:sdk` được **publish** thành module để một **build độc lập** gọi `implementation("com.company:sdk:1.0")`, published dependency descriptor không mang một module dependency tương ứng cho `vendor-api.jar`. Consumer ngoài có thể bị thiếu class.
+If project `:app` in the same build uses `implementation(project(":sdk"))`, `:sdk`'s file dependency may participate in **transitive dependencies within the same build**, depending on the variant/model. Gradle documentation notes this capability. However, once `:sdk` is **published** as a module so an **independent build** declares `implementation("com.company:sdk:1.0")`, the published dependency descriptor carries no corresponding module dependency for `vendor-api.jar`. External consumers may fail with missing classes.
 
-**Không đánh đồng hai câu:**
-- Trong **cùng một build** file dependencies có thể được truyền theo project dependency.
-- Với **published component metadata**, file dependencies không được tự chuyển thành dependencies được publish cho consumer ngoài.
+**Do not conflate these two facts:**
+- Within **the same build**, file dependencies can be propagated via project dependencies.
+- In **published component metadata**, file dependencies are not automatically converted into published dependencies for external consumers.
 
-**Giải pháp:** xuất bản binary vendor thành module `group:name:version` với metadata và những transitives thực sự cần, rồi cho `:sdk` khai báo module dependency với `api` hoặc `implementation` đúng vị trí. Sau khi publish, tạo một **consumer project độc lập** chỉ dùng repository/artifact publish và chạy compile/runtime tests. Không kết luận an toàn chỉ vì project monorepo của bạn chạy được.
+**Solution:** publish the vendor binary as a `group:name:version` module with proper metadata and its actual transitives, then have `:sdk` declare a module dependency in `api` or `implementation` as appropriate. After publishing, create an **independent consumer project** consuming only the repository/published artifacts and run compile and runtime tests. Do not assume safety merely because your monorepo build passes.
 
-## 9. Khi JAR được tạo bởi một Gradle task khác
+## 9. When a JAR Is Generated by Another Gradle Task
 
-Nếu `libs/vendor.jar` đã tồn tại trước build, `files(...)` chỉ đúng path. Nhưng nếu file được một **task producer** tạo ra, đừng viết mỗi `files("build/generated/helper.jar")` rồi mong Gradle tự biết phải chạy producer trước consumer.
+If `libs/vendor.jar` already exists before the build starts, `files(...)` simply points to the path. However, if the file is produced by a **producer task**, do not write bare `files("build/generated/helper.jar")` expecting Gradle to know it must run the producer before the consumer.
 
-Có hai yếu tố riêng biệt:
+There are two separate concerns:
 
-1. **Task dependency/producer association** để file được sinh trước khi task tiêu thụ đọc.
-2. **Module metadata** để biết dependency bắc cầu, variants và version. Có yếu tố 1 không tự đem lại yếu tố 2.
+1. **Task dependency / producer association** so the file is built before the consuming task reads it.
+2. **Module metadata** for transitive dependencies, variants, and versions. Having concern 1 does not automatically grant concern 2.
 
-### File collection từ TaskProvider
+### File Collection from a TaskProvider
 
-Mảnh `build.gradle.kts` minh họa:
+Illustrative `build.gradle.kts` snippet:
 
 ~~~kotlin
 plugins {
@@ -460,11 +460,11 @@ dependencies {
 }
 ~~~
 
-Đoạn code **giả định thư mục `prebuilt-classes` đã chứa các `.class`**; task `Jar` không biên dịch source. `files(generateLocalJar)` sử dụng output của TaskProvider và có thể mang thông tin dependency để Gradle sắp xếp producer trước consumer. Với nguồn Java trong cùng build, `project(":lib")` thường là lựa chọn tốt hơn khi có thể.
+This snippet **assumes the `prebuilt-classes` directory already contains `.class` files**; the `Jar` task does not compile sources. `files(generateLocalJar)` uses the TaskProvider's output and carries task dependency metadata so Gradle orders the producer before the consumer. For Java sources within the same build, `project(":lib")` is usually the better choice when possible.
 
-### Nếu bạn chỉ biết output path: `builtBy`
+### When You Only Know the Output Path: `builtBy`
 
-Mảnh minh họa khác, **không dán đồng thời với mẫu trùng tên nếu chưa thiết kế lại**:
+Another illustrative snippet — **do not paste alongside an identically named task without redesigning**:
 
 ~~~kotlin
 val localJar = files(
@@ -478,7 +478,7 @@ dependencies {
 }
 ~~~
 
-Ở đây `builtBy` nói rõ task nào tạo file; **nó không tự viết file**, và không bổ sung POM/module metadata. Task `generateLocalJar` phải thực sự tồn tại và tạo output tương ứng. Nếu producer còn cần inputs/outputs chuẩn để up-to-date checking và Build Cache, chúng cũng phải được khai báo chính xác.
+Here `builtBy` specifies which task builds the file; **it does not create the file itself**, nor does it add POM/module metadata. The `generateLocalJar` task must actually exist and produce the corresponding output. If the producer needs proper inputs/outputs for up-to-date checks and the Build Cache, declare those accurately as well.
 
 **Anti-pattern:**
 
@@ -488,11 +488,11 @@ dependencies {
 }
 ~~~
 
-Nếu JAR chỉ được sinh sau một task khác nhưng không có producer association, Gradle có thể compile trước khi file xuất hiện hoặc dựa vào file cũ tình cờ còn trong build directory. Không dùng `afterEvaluate` hoặc ghi file ngay khi configuration để “sửa” thứ tự; hãy khai báo quan hệ task và output phù hợp.
+If the JAR is generated by another task without producer association, Gradle may compile before the file exists or pick up a stale file left in the build directory. Never use `afterEvaluate` or write files during configuration to "fix" ordering; declare proper task relationships and outputs.
 
-## 10. `flatDir` cũng không tạo metadata chuẩn
+## 10. `flatDir` Does Not Produce Standard Metadata Either
 
-Trong những dự án legacy thường thấy:
+Commonly seen in legacy projects:
 
 ~~~kotlin
 repositories {
@@ -506,21 +506,21 @@ dependencies {
 }
 ~~~
 
-`flatDir` có thể tìm artifact dựa trên tên file và tạo **metadata tạm** từ JAR hiện diện. Nhưng nó **không hỗ trợ POM/Ivy metadata** đầy đủ nên không biết transitive dependencies thật của vendor-client. Gradle khuyến nghị **tránh flatDir** nếu có thể dùng repository chuẩn.
+`flatDir` can locate artifacts by filename and synthesize **minimal metadata** from the present JAR. However, it **does not support full POM/Ivy metadata** and therefore does not know `vendor-client`'s real transitive dependencies. Gradle recommends **avoiding flatDir** whenever a proper repository can be used.
 
-| Phương pháp | Có repo lookup? | Đọc POM/Gradle Module Metadata thật? | Tự giải quyết transitives? |
+| Approach | Repository Lookup? | Reads Real POM/Gradle Module Metadata? | Resolves Transitives Automatically? |
 | --- | --- | --- | --- |
-| `files("libs/a.jar")` | Không. | Không. | Không. |
-| `fileTree("libs")` | Không. | Không. | Không. |
-| `flatDir { dirs("libs") }` | Có theo artifact filename. | Không; metadata tổng hợp. | Không biết transitives thật. |
-| Maven/Ivy repository có metadata | Có. | Có, nếu publication đúng. | Có, dựa theo metadata. |
-| Project dependency | Không phải tra binary repo. | Dùng Gradle project model/variants. | Có thể qua project graph. |
+| `files("libs/a.jar")` | No. | No. | No. |
+| `fileTree("libs")` | No. | No. | No. |
+| `flatDir { dirs("libs") }` | Yes, by artifact filename. | No; synthesized metadata. | Does not know real transitives. |
+| Maven/Ivy repository with metadata | Yes. | Yes, if published properly. | Yes, based on metadata. |
+| Project dependency | No binary repo lookup needed. | Uses Gradle project model/variants. | Yes, via the project graph. |
 
-Nếu Gradle tìm thấy cùng một module cả trong flatDir lẫn repository có metadata thật, Gradle thường ưu tiên metadata thực. FlatDir không phải cách ép override mọi Maven module.
+If Gradle finds the same module in both `flatDir` and a repository with real metadata, Gradle typically prefers the real metadata. `flatDir` is not a way to force-override every Maven module.
 
-### Tốt hơn: publish module vào Maven/Ivy repository
+### Better: Publish the Module to a Maven/Ivy Repository
 
-Cấu trúc Maven repository giả định:
+Hypothetical Maven repository layout:
 
 ~~~text
 repo/
@@ -529,7 +529,7 @@ repo/
     └── vendor-client-1.0.pom
 ~~~
 
-Nếu JAR đã được publish đúng với POM chứa dependencies và tọa độ hợp lệ, consumer có thể khai báo:
+Once the JAR is properly published with a POM containing its dependencies and valid coordinates, consumers can declare:
 
 ~~~kotlin
 repositories {
@@ -543,63 +543,63 @@ dependencies {
 }
 ~~~
 
-**Đây là ví dụ tiêu thụ**, không phải quy trình tự động tạo repo/POM. Chỉ đổi tên và chép JAR vào thư mục trên không tự sinh metadata bắc cầu. Cần publish POM/Gradle Module Metadata **đúng** bằng Maven Publish plugin hay quy trình quản lý artifact của tổ chức. Với CI/đa máy, repository nội bộ có kiểm soát thường tốt hơn phụ thuộc một thư mục cục bộ chỉ có trên máy tác giả.
+**This is a consumption example**, not an automated procedure to generate a repo or POM. Merely renaming and copying a JAR into that directory does not create transitive metadata. You must publish valid POM/Gradle Module Metadata using the Maven Publish plugin or your organization's artifact management workflow. For CI and multi-machine teams, a controlled internal repository is generally better than relying on a local folder present only on the author's machine.
 
-## 11. `@jar`, classifier và file dependency: phân biệt rõ
+## 11. `@jar`, Classifiers, and File Dependencies: Clear Distinctions
 
-Gradle có cú pháp **artifact-only notation** với module coordinate như:
+Gradle supports **artifact-only notation** on module coordinates such as:
 
 ~~~kotlin
 dependencies {
-    // Minh họa cú pháp; artifact com.example:legacy:1.0 không được tạo ở đây.
+    // Syntax illustration; artifact com.example:legacy:1.0 is not created here.
     implementation("com.example:legacy:1.0@jar")
 }
 ~~~
 
-Đây **không phải** cùng cơ chế với `files("libs/legacy.jar")`: nó vẫn là một declaration dạng module notation yêu cầu artifact extension, nhưng nó có thể **bỏ qua metadata module/transitive/variant resolution** cho request đó. Vì thế dùng `@jar` chỉ để “lấy được một JAR nhanh” có thể làm mất dependencies bắc cầu tương tự khi dùng file local.
+This is **not** the same mechanism as `files("libs/legacy.jar")`: it remains a module-notation declaration requesting a specific artifact extension, yet it can **bypass module/transitive/variant metadata resolution** for that request. Using `@jar` just to "grab a single JAR quickly" can drop transitive dependencies similarly to using local files.
 
-**Classifier** như `sources` hoặc `javadoc` cũng không đồng nghĩa Gradle variant. Một module có thể publish artifacts khác nhau nhưng vẫn cần metadata/attributes để biết cái nào dùng lúc compile/runtime. Không đưa `sources.jar` vào classpath chạy chỉ vì glob chọn được file đó.
+A **classifier** such as `sources` or `javadoc` is also not synonymous with a Gradle variant. A module can publish multiple artifacts yet still rely on metadata/attributes to select the right one for compile vs. runtime. Do not put `sources.jar` onto the runtime classpath simply because a glob matched it.
 
-**Kết luận:** nếu cần module dependency management, dùng module notation bình thường với repository/metadata. Cả `files`, `fileTree`, `flatDir` và artifact-only `@jar` đều có trade-off; không nên lạm dụng chúng để che metadata bị thiếu.
+**Conclusion:** when module dependency management is needed, use normal module notation with a repository and metadata. `files`, `fileTree`, `flatDir`, and artifact-only `@jar` all carry trade-offs; do not overuse them to mask missing metadata.
 
-## 12. Version catalogs, constraints, lockfiles và security
+## 12. Version Catalogs, Constraints, Lockfiles, and Security
 
-Những công cụ quản lý dependency nổi tiếng **không tự sửa được metadata thiếu** của local file.
+Well-known dependency management features **cannot automatically fix missing metadata** on local files.
 
-- **Version catalog**: `libs.versions.toml` định nghĩa alias cho module dependency; nếu bạn khai báo `implementation(files("libs/a.jar"))`, catalog không tự đặt group/version cho file.
-- **Dependency constraints**: `constraints { implementation("g:n:1.2") }` quản lý version của **module g:n đã có mặt trong graph**; nó không tìm file `libs/n-1.0.jar` và tự thay bằng bản 1.2.
-- **Dependency locking**: khóa resolved versions của module graph để build tái lập; không tự biến một JAR vô danh thành module publish.
-- **Dependency verification**: có cơ chế xác thực dependency artifacts theo support của Gradle. Đối với local binary, vẫn phải xác minh checksum/chữ ký/vendor/provenance theo chính sách; không nên mặc định mọi local file được kiểm tra như một module từ repository.
-- **SBOM/license audit**: một số công cụ dựa trên module coordinates có thể không có đủ thông tin để xác định file local. Giữ bản kê tên file, hash, nhà cung cấp, license và version tương ứng nếu dự án bắt buộc tích hợp JAR local.
+- **Version catalog**: `libs.versions.toml` defines aliases for module dependencies; if you write `implementation(files("libs/a.jar"))`, the catalog does not assign a group or version to the file.
+- **Dependency constraints**: `constraints { implementation("g:n:1.2") }` governs versions of **module g:n already present in the graph**; it does not locate `libs/n-1.0.jar` and replace it with 1.2.
+- **Dependency locking**: locks resolved versions of a module graph for reproducible builds; it does not turn an anonymous JAR into a published module.
+- **Dependency verification**: provides Gradle artifact verification where supported. For local binaries, you must still verify checksums, signatures, vendors, and provenance per policy; do not assume local files are verified automatically like repository modules.
+- **SBOM/license audits**: tools relying on module coordinates may lack sufficient information to identify local files. Maintain a manifest recording filename, hash, vendor, license, and version if the project must embed local JARs.
 
-Ví dụ một bản kê ngoài build (không phải cú pháp Gradle):
+Example external manifest (not Gradle syntax):
 
 ~~~text
 File: libs/vendor-client.jar
-Vendor: nhà cung cấp đã được xác thực
-Version: phiên bản được ghi trong tài liệu bàn giao
-SHA-256: giá trị tính từ đúng file phát hành
-Required libraries: danh sách module/JAR theo tài liệu vendor
-License: giấy phép được kiểm tra trước khi phân phối
+Vendor: verified supplier
+Version: version recorded in handoff documentation
+SHA-256: value computed from the exact release file
+Required libraries: list of modules/JARs per vendor documentation
+License: license verified prior to distribution
 ~~~
 
-Đừng chèn giá trị hash giả trong README rồi gọi là bằng chứng. Tính hash trên bytes thật bằng công cụ hệ điều hành/JDK được phép; kiểm tra với giá trị do nguồn đáng tin cung cấp. Không chạy JAR từ nguồn không rõ chỉ để thử xem nó hoạt động.
+Do not invent fake hash values in a README and call them evidence. Compute hashes on actual bytes using approved OS/JDK tools; compare against values published by a trusted source. Never run JARs from unknown sources just to see if they work.
 
-## 13. Khả năng tái lập: kiểm soát file set và classpath order
+## 13. Reproducibility: Controlling File Sets and Classpath Order
 
-Một file dependency dùng path riêng của tác giả làm CI dễ thất bại. Hãy dùng project-relative path hoặc một repository quản lý artifact đúng cách.
+A file dependency using a developer's personal path easily breaks CI. Use project-relative paths or a properly managed artifact repository.
 
-Với `fileTree`, cần thêm ba bước kiểm soát:
+With `fileTree`, apply three additional controls:
 
-1. **Giới hạn file set**: include/exclude và quy tắc tên; loại bản cũ, source/doc/test JAR khỏi runtime.
-2. **Không dựa vào thứ tự FileTree**: Gradle không bảo đảm thứ tự traversal, thậm chí trên cùng máy. Nếu classpath chứa hai JAR cung cấp cùng fully-qualified class name, không nên dựa vào thứ tự file để “chọn version”.
-3. **Theo dõi binary content**: khi JAR được cập nhật mà tên vẫn như cũ, source control, checksum hoặc artifact repository phải ghi nhận bytes. Gradle tasks có thể phát hiện thay đổi classpath input, nhưng audit/versioning vẫn là việc riêng.
+1. **Restrict the file set**: tight include/exclude patterns and naming rules; keep old versions and source/doc/test JARs out of runtime.
+2. **Do not rely on FileTree order**: Gradle does not guarantee traversal order, even on the same machine. If the classpath has two JARs providing the same fully qualified class name, do not rely on file ordering to "pick a version".
+3. **Track binary contents**: when a JAR is updated while keeping the same filename, source control, checksums, or the artifact repository must record the byte changes. Gradle tasks can detect classpath input changes, while auditing and versioning remain separate responsibilities.
 
-Một build “hôm qua chạy được” không tự chứng minh JAR hôm nay có cùng nội dung hoặc giấy phép. Tương tự, chỉ vì `build.gradle.kts` không đổi không có nghĩa tập `fileTree("libs")` không đổi.
+A build that "worked yesterday" does not prove today's JAR has the same bytes or license. Similarly, an unchanged `build.gradle.kts` does not guarantee the `fileTree("libs")` file set stayed unchanged.
 
-## 14. Chẩn đoán bằng Gradle/JDK
+## 14. Diagnosing with Gradle and the JDK
 
-Từ ví dụ ở mục 4:
+From the section 4 example:
 
 ~~~bash
 ./gradlew --version
@@ -611,80 +611,80 @@ jar --list --file libs/local-greeter.jar
 jdeps libs/local-greeter.jar
 ~~~
 
-- `--version`: xác định Gradle/JDK thực sự dùng.
-- `run`: kiểm tra class có trên runtimeClasspath và chương trình hoạt động.
-- `compileJava --info`: tìm lý do task compile bị chạy lại; classpath có thể là input được theo dõi.
-- `dependencies --configuration ...`: kiểm tra cách Gradle lập configuration và file dependencies có mặt; report có thể hiển thị `files`, không có cây Maven transitives.
-- `jar --list`: xác nhận JAR có class/package đúng, không giúp tự suy ra thông tin POM.
-- `jdeps`: phân tích static class references, hữu ích để gợi ý thiếu thư viện nhưng không bảo đảm phát hiện reflection/service loader hay tái tạo publish metadata.
-- `dependencyInsight --dependency g:n --configuration runtimeClasspath`: rất hữu ích khi đang phân tích **module** selection, nhưng không nên kỳ vọng nó giải thích GAV cho local file chưa có identity.
+- `--version`: identifies the exact Gradle and JDK in use.
+- `run`: verifies the class is on `runtimeClasspath` and the program executes.
+- `compileJava --info`: reveals why compilation re-ran; classpaths are tracked inputs.
+- `dependencies --configuration ...`: checks how Gradle configured the configuration and whether file dependencies are included; the report may display `files` without a Maven transitive tree.
+- `jar --list`: confirms the JAR contains the expected classes/packages, without inferring POM info.
+- `jdeps`: analyzes static class references, useful for hinting at missing libraries, though it cannot guarantee detecting reflection/ServiceLoader usage or recreating publish metadata.
+- `dependencyInsight --dependency g:n --configuration runtimeClasspath`: very useful when analyzing **module** selection, but do not expect it to explain GAV coordinates for an identity-less local file.
 
-### Các lỗi thường gặp
+### Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng sửa |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| `package ... does not exist` ở compile | JAR không ở compileClasspath, path sai hoặc file không chứa class. | Kiểm tra `implementation(files(...))`, package, `jar --list`. |
-| `NoClassDefFoundError` khi run | Dependency bắc cầu thiếu JAR hoặc dùng `compileOnly` sai. | Xem runtimeClasspath, tài liệu vendor, thêm module/file đúng. |
-| `NoSuchMethodError` | Classpath chứa binary version không tương thích, nhiều JAR chứa class trùng. | Loại JAR trùng, kiểm tra version và thứ tự classpath. |
-| `dependencyInsight` không thấy tên local library | File dependency không có module identity. | Xem file path/classpath/JAR entries thay vì đoán group. |
-| Thêm một JAR vào `libs` làm build thay đổi | `fileTree` pattern quá rộng. | Explicit `files` hoặc thu hẹp pattern/di trú module. |
-| CI không thấy `libs/vendor.jar` | File chưa được phân phối hoặc đường dẫn local máy cá nhân. | Cung cấp binary bằng nguồn kiểm soát, path thống nhất, checksum. |
-| Consumer từ Maven bị thiếu vendor classes | File dependency không có trong published descriptor. | Publish vendor như module có metadata, kiểm thử consumer độc lập. |
-| Task Java chạy trước task đóng JAR | Dependency là path trần, thiếu producer association. | Dùng task outputs/`builtBy`/task dependency đúng. |
-| Build Cache giảm hit sau khi dùng `fileTree` | File ordering/set thay đổi. | Ưu tiên explicit files hoặc module dependency, kiểm soát file set. |
-| `flatDir` không tự kéo dependent modules | Không có POM/Ivy metadata đầy đủ. | Publish vào Maven/Ivy repository có metadata. |
-| Muốn nâng version local JAR bằng constraint không hiệu lực | Constraint tác động module GAV, không tác động file path. | Quản lý artifact explicit hoặc publish module để dùng constraint. |
-| `implementation` unresolved trong Kotlin DSL | Chưa apply plugin tạo configuration. | Apply `java`, `java-library`, `application`... đúng dự án. |
+| `package ... does not exist` at compile time | JAR not on `compileClasspath`, wrong path, or file lacks the class. | Check `implementation(files(...))`, package, `jar --list`. |
+| `NoClassDefFoundError` at runtime | Missing transitive JAR or improper `compileOnly`. | Inspect `runtimeClasspath`, vendor docs, add required module/file. |
+| `NoSuchMethodError` | Incompatible binary version on classpath, duplicate classes in multiple JARs. | Remove duplicate JARs, check versions and classpath order. |
+| `dependencyInsight` cannot find local library name | File dependency has no module identity. | Inspect file path, classpath, and JAR entries instead of guessing group. |
+| Adding a JAR to `libs` alters the build | Overly broad `fileTree` pattern. | Use explicit `files` or narrow patterns / migrate to modules. |
+| CI cannot find `libs/vendor.jar` | File not distributed or uses personal machine path. | Supply binary from controlled source, consistent path, checksum. |
+| Maven consumers miss vendor classes | File dependencies are absent from published descriptors. | Publish vendor as a module with metadata; test an independent consumer. |
+| Java task runs before JAR-producing task | Dependency is a raw path lacking producer association. | Use task outputs / `builtBy` / proper task dependencies. |
+| Build Cache hits drop after using `fileTree` | File ordering or matched set varies. | Prefer explicit files or module dependencies; control the file set. |
+| `flatDir` fails to pull dependent modules | Lacks complete POM/Ivy metadata. | Publish to a Maven/Ivy repository with metadata. |
+| Constraint fails to upgrade local JAR version | Constraints apply to module GAVs, not file paths. | Manage the artifact explicitly or publish a module to use constraints. |
+| `implementation` unresolved in Kotlin DSL | Plugin creating the configuration has not been applied. | Apply `java`, `java-library`, `application`, etc. to the project. |
 
-## 15. Quy trình lựa chọn cho dự án sản phẩm
+## 15. Decision Workflow for Production Projects
 
-1. **Có mã nguồn thư viện trong cùng build?** Ưu tiên `project(":lib")`: Gradle có model variant và task dependencies.
-2. **Có module publish chính thức?** Dùng `group:name:version` và repository thật, không copy JAR về `libs`.
-3. **Chỉ có file vendor?** Kiểm tra nguồn gốc/giấy phép/hash và transitive list; tạm dùng `files(...)` explicit để giới hạn phạm vi.
-4. **Vendor giao nhiều JAR cùng một bundle?** Có thể dùng `fileTree` có include/exclude chặt, nhưng kiểm tra class/version trùng, không dựa vào glob order.
-5. **JAR do task của build tạo?** Sử dụng output provider hoặc `builtBy` và tránh copy đường dẫn build output qua project bằng string.
-6. **Library sẽ publish cho bên ngoài?** Publish vendor binary như module có metadata, sửa dependency declaration và kiểm thử consumer ở một build khác.
-7. **Sau migration?** So sánh compileClasspath/runtimeClasspath, chạy test/runtime, kiểm tra transitive graph, artifact bytes và bản kê license.
+1. **Is the library source in the same build?** Prefer `project(":lib")`: Gradle provides variant modeling and task dependencies.
+2. **Is there an official published module?** Use `group:name:version` and a real repository rather than copying JARs into `libs`.
+3. **Only a vendor binary exists?** Verify origin, license, hash, and transitive list; use explicit `files(...)` temporarily to keep scope tight.
+4. **Vendor provides a multi-JAR bundle?** You may use `fileTree` with tight include/exclude patterns, checking for duplicate classes/versions and never relying on glob order.
+5. **JAR generated by another task in the build?** Use output providers or `builtBy`, avoiding raw string paths across projects.
+6. **Will the library be published externally?** Publish the vendor binary as a module with metadata, update the dependency declaration, and test a consumer in a separate build.
+7. **After migrating?** Compare `compileClasspath`/`runtimeClasspath`, run tests/runtime checks, and verify the transitive graph, artifact bytes, and license manifest.
 
-### Checklist review
+### Review Checklist
 
-- [ ] Local JAR có lý do sử dụng thay vì module/project dependency.
-- [ ] Đường dẫn không phụ thuộc máy cá nhân; CI có thể lấy đúng bytes.
-- [ ] `files` explicit khi chỉ có vài JAR; `fileTree` có pattern chặt nếu phải dùng.
-- [ ] Không chứa nhiều version JAR hoặc class trùng một cách không kiểm soát.
-- [ ] Scope `implementation`/`runtimeOnly`/`compileOnly`/`testImplementation` phản ánh cách dùng.
-- [ ] Không dựa vào file dependency để tự suy ra transitive modules, version constraints hoặc variants.
-- [ ] Các JAR do task tạo có producer association chuẩn, không phụ thuộc file cũ.
-- [ ] Published dependency descriptor được kiểm thử riêng; không assume file dependency được publish.
-- [ ] Có thông tin vendor, hash, license, update plan và JAR provenance.
-- [ ] Đã chạy compile/runtime tests trên môi trường giống CI và đọc artifact thực.
-- [ ] Không dùng `flatDir` hay `@jar` như giải pháp mặc định để “lấy lại” metadata.
+- [ ] Local JAR has a justified reason over a module or project dependency.
+- [ ] Paths are independent of personal machines; CI resolves the exact same bytes.
+- [ ] Explicit `files` used for a small set of JARs; tight patterns on `fileTree` if unavoidable.
+- [ ] No uncontrolled duplicate JAR versions or duplicate classes.
+- [ ] Scope (`implementation`/`runtimeOnly`/`compileOnly`/`testImplementation`) reflects actual usage.
+- [ ] File dependencies are not expected to infer transitive modules, version constraints, or variants.
+- [ ] Task-generated JARs have proper producer association, avoiding stale files.
+- [ ] Published dependency descriptors are tested independently; file dependencies are not assumed to be published.
+- [ ] Vendor, hash, license, update plan, and JAR provenance are documented.
+- [ ] Compile and runtime tests run in a CI-like environment against actual artifacts.
+- [ ] Neither `flatDir` nor `@jar` is used as a default workaround to "recover" metadata.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. **`files("libs/a.jar")` có tự biết version a.jar không?** Không. Nó là file path, không phải GAV module.
-2. **`fileTree` có tự resolve transitive dependencies không?** Không; nó chỉ chọn file theo glob.
-3. **Thứ tự FileTree có ổn định trên cùng máy?** Gradle không đảm bảo, có thể ảnh hưởng classpath và cache.
-4. **Một JAR có tên `codec-1.15.jar` có tương đương `commons-codec:commons-codec:1.15` không?** Không, chỉ tương đương về bytes nếu bạn chứng minh, không tương đương về metadata.
-5. **Nếu adapter.jar dùng base.jar ở runtime, chỉ khai báo adapter.jar thì sao?** App có thể compile nhưng runtime thiếu `BaseFormatter`; phải thêm base.jar hoặc dùng module metadata đúng.
-6. **File dependency có được theo dõi bytes bởi JavaCompile không?** Có thể, vì classpath là task input. Thiếu module metadata là khái niệm khác.
-7. **`api(files(...))` trong project có tự xuất hiện như module dependency trong POM publish không?** Không, file dependencies không được đưa vào published dependency descriptor.
-8. **Trong multi-project build, file dependency có thể được truyền transitively không?** Có thể qua project variants trong cùng build; không đồng nghĩa consumer ngoài nhận được.
-9. **`flatDir` có đọc Maven POM đầy đủ không?** Không, dùng metadata tổng hợp từ artifact.
-10. **Dependency constraint có tự nâng `libs/codec-1.11.jar` lên JAR 1.15 không?** Không, constraint áp cho module identity trong graph.
-11. **Nếu local JAR được task khác sinh, phải làm gì?** Nối TaskProvider output hoặc `builtBy`/dependency để producer chạy trước.
-12. **`@jar` có giữ nguyên metadata/transitives của module không?** Artifact-only notation có thể bỏ qua metadata cho dependency đó.
-13. **Vì sao một JAR mới trong `libs` có thể làm build thay đổi dù script y nguyên?** Nếu fileTree match pattern, file mới gia nhập classpath.
-14. **Nên dùng gì với nhiều thư viện chia sẻ giữa repository?** Module versioned trên Maven/Ivy repository với POM/Gradle Module Metadata đúng.
-15. **Làm sao biết thiếu class do transitive file dependency?** Xem runtimeClasspath, `jar --list`, `jdeps` và stacktrace; không chỉ kiểm tra compile pass.
+1. **Does `files("libs/a.jar")` automatically know the version of `a.jar`?** No. It is a file path, not a GAV module.
+2. **Does `fileTree` automatically resolve transitive dependencies?** No; it only selects files by glob.
+3. **Is `FileTree` order guaranteed to be stable on the same machine?** Gradle does not guarantee it, which can affect classpaths and caching.
+4. **Is a JAR named `codec-1.15.jar` equivalent to `commons-codec:commons-codec:1.15`?** No; at most equivalent in bytes if verified, never equivalent in metadata.
+5. **If `adapter.jar` uses `base.jar` at runtime and only `adapter.jar` is declared, what happens?** App may compile, yet runtime lacks `BaseFormatter`; you must add `base.jar` or use proper module metadata.
+6. **Are file dependency bytes tracked by `JavaCompile`?** Yes, because the classpath is a task input. Missing module metadata is a separate concept.
+7. **Does `api(files(...))` in a project appear as a module dependency in a published POM?** No; file dependencies are omitted from published dependency descriptors.
+8. **In a multi-project build, can a file dependency propagate transitively?** Possibly via project variants within the same build; that does not mean external consumers will receive it.
+9. **Does `flatDir` read full Maven POMs?** No; it uses synthesized metadata from the artifact.
+10. **Can a dependency constraint upgrade `libs/codec-1.11.jar` to a 1.15 JAR?** No; constraints target module identities in the graph.
+11. **If a local JAR is generated by another task, what must you do?** Wire the `TaskProvider` output or `builtBy`/task dependency so the producer runs first.
+12. **Does `@jar` preserve a module's metadata and transitives?** Artifact-only notation can bypass metadata for that dependency.
+13. **Why can a new JAR placed in `libs` change a build even when the script is untouched?** If `fileTree` matches the pattern, the new file enters the classpath.
+14. **What should be used for libraries shared across repositories?** Versioned modules on a Maven/Ivy repository with proper POM/Gradle Module Metadata.
+15. **How do you diagnose missing classes caused by transitive file dependencies?** Inspect `runtimeClasspath`, `jar --list`, `jdeps`, and stacktraces rather than checking compile pass alone.
 
-## Tài liệu Gradle chính thức
+## Official Gradle Documentation
 
-- [Declaring Dependencies — File Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies_basics.html): `files`, `fileTree`, metadata, thứ tự FileTree, publication và `builtBy`.
-- [Repository Types](https://docs.gradle.org/current/userguide/supported_repository_types.html): vì sao `flatDir` không có POM/Ivy metadata thật.
-- [Dependency Resolution](https://docs.gradle.org/current/userguide/dependency_resolution.html): tách graph resolution khỏi artifact resolution.
-- [Metadata Formats](https://docs.gradle.org/current/userguide/supported_metadata_formats.html): Gradle Module Metadata, POM, Ivy, variants và transitive graph.
-- [Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories_basics.html): local Maven/Ivy và repository layouts.
+- [Declaring Dependencies — File Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies_basics.html): `files`, `fileTree`, metadata, FileTree ordering, publication, and `builtBy`.
+- [Repository Types](https://docs.gradle.org/current/userguide/supported_repository_types.html): why `flatDir` lacks real POM/Ivy metadata.
+- [Dependency Resolution](https://docs.gradle.org/current/userguide/dependency_resolution.html): separating graph resolution from artifact resolution.
+- [Metadata Formats](https://docs.gradle.org/current/userguide/supported_metadata_formats.html): Gradle Module Metadata, POM, Ivy, variants, and transitive graphs.
+- [Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories_basics.html): local Maven/Ivy and repository layouts.
 - [Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies`, `dependencyInsight`.
-- [Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html): FileCollection, FileTree và file operations.
-- [Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): publication semantics và variants.
+- [Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html): FileCollection, FileTree, and file operations.
+- [Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): publication semantics and variants.

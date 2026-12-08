@@ -1,68 +1,68 @@
-# Discount stacking — Kết hợp ưu đãi có kiểm soát
+# Discount stacking — Controlled promotion combining
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Discount stacking là việc áp dụng nhiều ưu đãi lên cùng một đơn hàng, một dòng hàng hoặc các thành phần khác nhau như hàng hóa và vận chuyển. Kết hợp ưu đãi có thể là tính năng hợp lệ. Lỗi bảo mật xuất hiện khi hệ thống cho phép một tổ hợp ngoài chính sách, áp dụng cùng quyền lợi nhiều lần hoặc tạo kết quả tiền tệ không được phê duyệt.
+Discount stacking is the application of multiple promotions to the same order, line item, or different components such as merchandise and shipping. Combining promotions can be a legitimate feature. Security flaws arise when the system permits an out-of-policy combination, applies the same benefit multiple times, or produces an unapproved monetary outcome.
 
-Bài học thuộc chương **Discounts**, tập trung vào bảo vệ quy tắc nghiệp vụ trước việc luân phiên mã, trộn ưu đãi tự động với mã nhập tay, đổi thứ tự tính, bỏ qua giới hạn theo khách hàng và tranh ngân sách khi checkout đồng thời. Các cơ chế chính gồm business invariants, quyền theo đối tượng, state machine, transaction, idempotency và kiểm thử tình huống tấn công logic.
+This lesson belongs to the **Discounts** chapter and focuses on protecting business rules against code alternation, mixing automatic promotions with manually entered codes, changing calculation order, bypassing per-customer limits, and budget contention during concurrent checkouts. Key mechanisms include business invariants, object-level authorization, state machines, transactions, idempotency, and logic attack scenario testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tính hợp lệ của từng ưu đãi với tính hợp lệ của cả tổ hợp.
-- Đặc tả khả năng kết hợp, thứ tự tính, giới hạn tổng và phạm vi hưởng lợi.
-- Thiết kế bộ tính giá tập trung, có kết quả ổn định và truy vết được.
-- Bảo vệ lượt sử dụng, ngân sách và trạng thái tiêu thụ trước replay hoặc yêu cầu đồng thời.
-- Xử lý sửa giỏ hàng, hủy và hoàn tiền mà không tạo quyền lợi bổ sung ngoài chính sách.
+- Distinguish the validity of individual promotions from the validity of the combined set.
+- Specify combinability, calculation order, aggregate caps, and benefit scope.
+- Design a centralized pricing engine with deterministic and traceable results.
+- Protect usage counts, budgets, and consumption states against replay or concurrent requests.
+- Handle cart edits, cancellations, and refunds without creating unintended extra benefits.
 
-## 2. Một ưu đãi hợp lệ không làm mọi tổ hợp trở nên hợp lệ
+## 2. Valid individual promotions do not make every combination valid
 
-Giả sử giá hàng trước giảm là 1.000.000 VND. Hệ thống có:
+Suppose the pre-discount merchandise price is 1,000,000 VND. The system has:
 
-- A: giảm 20% trên sản phẩm thuộc chương trình.
-- B: giảm 10% trên giá trị hàng còn lại sau ưu đãi sản phẩm.
-- C: giảm cố định 100.000 VND, không được dùng cùng A hoặc B.
-- S: miễn phí vận chuyển, được phép dùng cùng A và B.
+- A: 20% off eligible products.
+- B: 10% off the remaining merchandise value after product promotions.
+- C: fixed 100,000 VND off, cannot be used with A or B.
+- S: free shipping, allowed to be used with A and B.
 
-A, B, C và S có thể đều đang còn hạn và người dùng đều đủ điều kiện riêng lẻ. Nhưng điều đó không cho phép áp dụng A + B + C + S.
+A, B, C, and S may all be unexpired and the user may be individually eligible for each. However, that does not allow applying A + B + C + S.
 
-Một lỗi điển hình là endpoint áp dụng mã chỉ ghi nhớ mã cuối:
+A classic bug is a code-application endpoint that only remembers the last code:
 
 ```text
-apply(A): giảm giá, lastApplied = A
-apply(A): bị chặn vì trùng lastApplied
-apply(B): giảm tiếp, lastApplied = B
-apply(A): lại được giảm vì A khác lastApplied
+apply(A): applies discount, lastApplied = A
+apply(A): blocked because it matches lastApplied
+apply(B): applies further discount, lastApplied = B
+apply(A): discounts again because A differs from lastApplied
 ```
 
-Kẻ tấn công có thể luân phiên A, B, A, B để lặp quyền lợi. Một biến `lastApplied` không biểu diễn tập ưu đãi đã dùng, còn việc lấy tổng hiện tại rồi trừ tiếp khiến lỗi tích lũy.
+An attacker can alternate A, B, A, B to repeat the benefit. A single `lastApplied` variable does not represent the set of applied promotions, and subtracting from the running total causes errors to accumulate.
 
-OWASP coi việc áp dụng lại mã hoặc kết hợp ưu đãi ngoài dự kiến là lỗi logic nghiệp vụ, và khuyến nghị xác minh/tính giảm giá từ phía máy chủ. Xem [Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+OWASP treats re-applying codes or unintended promotion combinations as business logic flaws and recommends server-side verification and discount calculation. See [Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-Cách thiết kế cần hướng tới là: từ dữ liệu có thẩm quyền và một tập ứng viên, server xây dựng **một kế hoạch giảm giá hoàn chỉnh**; kế hoạch được kiểm tra rồi mới tạo hiệu ứng tiền hoặc tiêu thụ quyền lợi.
+The target design is: from authoritative data and a set of candidates, the server builds **a complete discount plan**; the plan is validated before producing monetary effects or consuming entitlements.
 
-## 3. Đưa mọi nguồn ưu đãi vào cùng phạm vi đánh giá
+## 3. Bringing all promotion sources into the same evaluation scope
 
-| Nguồn | Ví dụ | Rủi ro nếu tính riêng |
+| Source | Example | Risk if calculated separately |
 | --- | --- | --- |
-| Mã khách nhập | `WELCOME10` | Không thấy ưu đãi tự động đã có |
-| Ưu đãi tự động | Giảm theo mùa hoặc danh mục | Không bị tính vào giới hạn số ưu đãi |
-| Ưu đãi thành viên | Giá hoặc giảm cho nhóm khách | Bị áp dụng như một lớp bí mật ngoài trần giảm |
-| Ưu đãi vận chuyển | Miễn hoặc giảm phí giao hàng | Dùng lặp, tạo phí vận chuyển âm |
-| Buy X get Y | Mua đủ số lượng để nhận hàng miễn phí | Cùng một đơn vị hàng bị dùng sai vai trò nhiều lần |
-| Giảm thủ công | Nhân viên hỗ trợ điều chỉnh | Bỏ qua kiểm tra tổ hợp và phê duyệt |
-| Ưu đãi từ đối tác | Chiết khấu do đối tác tài trợ | Không kiểm soát phần ngân sách cùng chịu |
+| Customer-entered code | `WELCOME10` | Unaware of existing automatic promotions |
+| Automatic promotion | Seasonal or category discount | Not counted toward promotion count limits |
+| Membership benefit | Tier pricing or group discount | Applied as a hidden layer outside the discount cap |
+| Shipping promotion | Free or reduced delivery fee | Applied repeatedly, creating negative shipping fees |
+| Buy X get Y | Buying qualifying quantity for free items | The same item unit misused in multiple roles |
+| Manual discount | Support agent adjustment | Bypasses combination checks and approvals |
+| Partner promotion | Partner-funded discount | Shared funding budget left uncontrolled |
 
-Không chỉ chạy bộ kiểm tra trên các mã có trong request. Các ưu đãi tự động, quyền lợi thành viên và khoản giảm vận hành cũng phải được nhận diện khi đánh giá tổng hợp. Ngoại lệ cho một nguồn phải được biểu đạt thành chính sách có quyền rõ ràng, không phải đường gọi bỏ qua toàn bộ bộ tính giá.
+Do not run the validator solely on the codes present in the request. Automatic promotions, membership benefits, and operational adjustments must also be recognized during aggregate evaluation. Exceptions for a source must be expressed as an explicitly authorized policy, not a call path that bypasses the pricing engine entirely.
 
-Gift card hoặc số dư trả trước thường là **phương thức thanh toán**, không phải discount. Nếu đơn sau ưu đãi còn 720.000 VND, dùng gift card 100.000 và trả 620.000 bằng phương thức khác vẫn là thanh toán nghĩa vụ 720.000. Không vừa trừ gift card khỏi giá như ưu đãi, vừa trừ số dư gift card như thanh toán.
+Gift cards or prepaid balances are typically **payment methods**, not discounts. If an order after promotions is 720,000 VND, paying 100,000 via gift card and 620,000 via another method still settles a 720,000 obligation. Do not both subtract the gift card from the price as a discount and deduct the gift card balance as payment.
 
-Điểm thưởng cần được mô hình hóa theo bản chất của sản phẩm: có thể là đổi quyền lợi, giảm giá hoặc một loại tài sản dùng thanh toán. Không dùng tên gọi “điểm” để bỏ qua kiểm soát giá trị, ngân sách và giới hạn sử dụng.
+Reward points must be modeled according to the product's nature: as benefit redemption, a discount, or a payment asset. Do not use the label "points" to bypass value, budget, and usage-limit controls.
 
-## 4. Chính sách kết hợp cần kiểm tra nhiều lớp
+## 4. Combining policies require multi-layer checks
 
-Tài liệu Shopify phân biệt các lớp giảm trên sản phẩm, đơn hàng và vận chuyển, đồng thời yêu cầu cài đặt của các ưu đãi cho phép kết hợp với nhau. Đây là một ví dụ sản phẩm thực tế có chính sách kết hợp tường minh, không phải bộ quy tắc chung cho mọi nền tảng. Xem [Combining discounts](https://help.shopify.com/en/manual/discounts/discount-combinations).
+Shopify's documentation distinguishes discount classes across products, orders, and shipping, and requires settings on promotions to permit combining with one another. This is a real-world product example with an explicit combining policy, not a universal rule set for every platform. See [Combining discounts](https://help.shopify.com/en/manual/discounts/discount-combinations).
 
-Một mô hình chính sách có thể lưu:
+A policy model might store:
 
 ```text
 promotion_id, campaign_id, policy_version
@@ -78,124 +78,124 @@ max_count_per_order, aggregate_discount_cap
 usage_limit, subject_limit, budget_rule
 ```
 
-Các trường do server quản lý. Client đề xuất mã hoặc lựa chọn, không được tự gửi `canStack: true`, `priority`, `discountAmount` hay policy version rồi yêu cầu server tin chúng.
+These fields are server-managed. The client proposes codes or selections and must not send `canStack: true`, `priority`, `discountAmount`, or policy version expecting the server to trust them.
 
-### 4.1. Kiểm tra từng ưu đãi
+### 4.1. Per-promotion checks
 
-Mỗi ứng viên phải đúng tenant, chương trình, thời hạn, sản phẩm, kênh, khách hàng, số lượng và mức chi tiêu. Người biết mã chưa chắc có quyền hưởng mã. Giá trị giảm cố định cần đúng currency; phần trăm phải có miền hợp lệ và trần tiền theo chính sách.
+Each candidate must match the tenant, campaign, validity window, items, channel, customer, quantity, and spend threshold. Knowing a code does not imply authorization to use it. Fixed discount amounts must match the currency; percentages must have valid ranges and monetary caps per policy.
 
-### 4.2. Kiểm tra từng cặp
+### 4.2. Pairwise checks
 
-Một quy tắc kết hợp đối xứng trong ví dụ có thể là:
+A symmetric combining rule in the example might be:
 
 ```text
 pairAllowed(A, B, context) =
-    A cho phép B
-    AND B cho phép A
-    AND không có deny rule áp dụng
-    AND không vi phạm xung đột trên phần hàng được phân bổ
+    A allows B
+    AND B allows A
+    AND no deny rule applies
+    AND no conflict on allocated line portions
 ```
 
-Không chỉ kiểm tra phía ưu đãi mới thêm vào. Nếu A cho B nhưng B cấm A, tổ hợp vẫn không hợp lệ theo hợp đồng đối xứng này. Nếu sản phẩm chọn quy tắc khác, phải đặc tả rõ và áp dụng nhất quán.
+Do not check only from the newly added promotion's side. If A allows B but B forbids A, the combination is still invalid under this symmetric contract. If a product chooses an asymmetric rule, it must be specified clearly and enforced consistently.
 
-Ma trận cho ví dụ đầu bài:
+Matrix for the opening example:
 
-| Cặp | Được kết hợp? |
+| Pair | Combinable? |
 | --- | --- |
-| A + B | Có |
-| A + C | Không |
-| B + C | Không |
-| A + S | Có |
-| B + S | Có |
-| C + S | Có |
+| A + B | Yes |
+| A + C | No |
+| B + C | No |
+| A + S | Yes |
+| B + S | Yes |
+| C + S | Yes |
 
-Khả năng kết hợp có thể phụ thuộc phạm vi. Hai ưu đãi sản phẩm được dùng trên hai dòng khác nhau chưa chắc được phép cùng áp vào một đơn vị hàng. Một boolean toàn cục `stackable` không diễn đạt đủ trường hợp này.
+Combinability can be scope-dependent. Two product promotions used on two different lines may not be permitted to apply to the same item unit. A global boolean `stackable` does not adequately express this case.
 
-### 4.3. Kiểm tra toàn bộ tập
+### 4.3. Whole-set checks
 
-Các cặp hợp lệ vẫn chưa chứng minh cả tập hợp lệ. Một chương trình có thể cho mọi cặp trong ba mã kết hợp nhưng chỉ cho tối đa hai mã trên một đơn. Cũng có thể tổng giảm vượt trần, nhiều mã thuộc cùng một họ ưu đãi hoặc cùng dùng một ngân sách chung.
+Valid pairs still do not prove the whole set is valid. A campaign might allow every pair among three codes to combine while permitting at most two codes per order. Total discount might also exceed a cap, multiple codes might belong to the same promotion family, or they might draw from a shared budget.
 
-Cần kiểm tra:
+Verify:
 
-- Số ưu đãi theo lớp và tổng số, bao gồm các nguồn tự động/thủ công liên quan.
-- Số ưu đãi cùng campaign/family hoặc nhóm loại trừ.
-- Khả năng sử dụng cùng dòng hoặc cùng đơn vị hàng.
-- Tổng mức giảm trên từng phạm vi và phần tài trợ của từng bên.
-- Lượt dùng theo khách hàng, chương trình và ngân sách còn lại.
+- Promotion counts by class and overall total, including relevant automatic/manual sources.
+- Count of promotions in the same campaign/family or exclusive group.
+- Eligibility to apply to the same line or same item unit.
+- Total discount per scope and each sponsor's funding share.
+- Usage counts per customer, campaign, and remaining budget.
 
-Không coi kiểm tra ma trận cặp là bộ kiểm tra hoàn chỉnh.
+Never treat a pairwise matrix check as a complete validation.
 
-## 5. Thứ tự tính và cơ sở tính là một phần hợp đồng
+## 5. Calculation order and basis are part of the contract
 
-### 5.1. Hai tỷ lệ giảm không mặc định được cộng
+### 5.1. Two discount rates are not additive by default
 
-Với A = 20%, B = 10% và giá hàng 1.000.000 VND, cách tính nối tiếp trong ví dụ là:
-
-```text
-A = 1.000.000 × 20% = 200.000
-remaining_after_A = 800.000
-B = 800.000 × 10% = 80.000
-net_merchandise = 720.000
-Tổng giảm = 280.000, tương đương 28%
-```
-
-Nếu chính sách tính cả hai trên giá gốc, tổng giảm sẽ là 300.000, tương đương 30%. Cả hai là những hợp đồng khác nhau; server phải chọn một cách xác định trước. Không suy ra công thức chỉ từ chữ “được kết hợp”.
-
-### 5.2. Giảm cố định và giảm phần trăm có thể đổi kết quả theo thứ tự
+With A = 20%, B = 10%, and merchandise price 1,000,000 VND, sequential calculation in the example is:
 
 ```text
-Giảm 100.000 rồi giảm 20%:
-    (1.000.000 - 100.000) × 80% = 720.000
-
-Giảm 20% rồi giảm 100.000:
-    1.000.000 × 80% - 100.000 = 700.000
+A = 1,000,000 × 20% = 200,000
+remaining_after_A = 800,000
+B = 800,000 × 10% = 80,000
+net_merchandise = 720,000
+Total discount = 280,000, equivalent to 28%
 ```
 
-Không cho client quyết định thứ tự bằng cách đảo mảng mã hoặc gọi endpoint theo thứ tự có lợi hơn. Server sắp theo stage, priority và quy tắc phá hòa ổn định. Đối với các phép toán thuần phần trăm không cap và không làm tròn trung gian, một số thứ tự có thể cho cùng kết quả; điều đó không còn được bảo đảm khi có giảm cố định, trần hoặc rounding.
+If policy calculates both on the original price, the total discount would be 300,000, equivalent to 30%. Both are different contracts; the server must choose one deterministically in advance. Do not infer a formula merely from the words "can be combined".
 
-### 5.3. Định nghĩa trần trên đúng phạm vi
-
-Trong ví dụ A + B, tổng giảm hàng là 280.000. Nếu trần giảm hàng bằng 30% giá hàng đủ điều kiện trước giảm, trần là 300.000. Phí vận chuyển ban đầu 30.000 được S miễn riêng:
+### 5.2. Fixed and percentage discounts can yield different results by order
 
 ```text
-Giá hàng:                1.000.000
-Giảm hàng A + B:          -280.000
-Phí vận chuyển:            30.000
-Giảm vận chuyển S:         -30.000
-Phải trả trước thuế/phí khác: 720.000
+100,000 off then 20% off:
+    (1,000,000 - 100,000) × 80% = 720,000
+
+20% off then 100,000 off:
+    1,000,000 × 80% - 100,000 = 700,000
 ```
 
-Nếu trần chỉ cho hàng hóa, khoản giảm vận chuyển không được âm thầm tính vào hoặc loại khỏi một trần khác. Mọi trần phải có cơ sở, currency và phạm vi rõ ràng.
+Do not let the client dictate order by reversing the code array or calling endpoints in a more favorable sequence. The server sorts by stage, priority, and a stable tie-breaker rule. For pure percentage operations without caps or intermediate rounding, some orders may produce the same result; that guarantee disappears once fixed amounts, caps, or rounding are involved.
 
-Nếu tổ hợp vượt trần, chính sách có thể từ chối, chọn tổ hợp khác hoặc cắt mức hưởng theo quy tắc đã công bố. Việc cắt mức hưởng cũng phải được tính vào quote trước khi duyệt. Không chấp nhận tổng giảm sai rồi dùng `max(0, payable)` để che lỗi; số tiền cuối không âm chưa chứng minh các quyền lợi hợp lệ.
+### 5.3. Defining caps on the right scope
 
-### 5.4. Làm tròn và phân bổ
+In the A + B example, total merchandise discount is 280,000. If the merchandise discount cap is 30% of eligible merchandise price before discounts, the cap is 300,000. The initial shipping fee of 30,000 is waived separately by S:
 
-Dùng số học tiền chính xác; không tính tổng bằng `double`. Định nghĩa nơi làm tròn cho mỗi stage và cách phân bổ giảm toàn đơn xuống các dòng. Tổng phân bổ phải bằng đúng mức giảm đã chốt theo từng currency.
+```text
+Merchandise price:                 1,000,000
+Merchandise discount A + B:         -280,000
+Shipping fee:                         30,000
+Shipping discount S:                 -30,000
+Payable before tax/other fees:       720,000
+```
 
-Tax được tính theo cơ sở và chính sách thuế áp dụng. Không tự áp dụng một công thức duy nhất cho mọi loại ưu đãi hoặc cộng lại khoản thuế đã bao gồm trong giá. Snapshot cuối cần thể hiện đủ tiền hàng, giảm giá, vận chuyển, thuế, phí và tổng phải thu.
+If a cap is for merchandise only, shipping discounts must not silently be included in or excluded from another cap. Every cap must have an explicit basis, currency, and scope.
 
-## 6. Điều kiện ngưỡng và phạm vi hàng cần được đánh giá ổn định
+If a combination exceeds a cap, policy may reject it, select a different combination, or trim the benefit according to published rules. Trimming must also be reflected in the quote prior to approval. Do not accept an invalid total discount and mask the error with `max(0, payable)`; a non-negative final amount does not prove the benefits are valid.
 
-Một mã “giảm 100.000 khi mua từ 500.000” chưa đủ đặc tả. Ngưỡng 500.000 có thể tính trên:
+### 5.4. Rounding and allocation
 
-- Giá hàng niêm yết trước ưu đãi.
-- Giá hàng đủ điều kiện sau ưu đãi sản phẩm, trước mã toàn đơn.
-- Một tập dòng cụ thể, không bao gồm vận chuyển, gift card hoặc hàng không tham gia.
+Use exact monetary arithmetic; do not sum totals using `double`. Define where rounding occurs at each stage and how order-level discounts are allocated down to lines. Total allocations must equal the finalized discount amount per currency.
 
-Chọn cơ sở theo chính sách. Nếu ngưỡng được xét trước chính mã đó thì việc giảm giá làm số cuối xuống dưới ngưỡng không tự làm mã mất hiệu lực. Ngược lại, không được dùng giá trước giảm nếu chính sách yêu cầu xét sau ưu đãi sản phẩm.
+Tax is calculated according to the applicable tax basis and policy. Do not invent a single formula for all promotion types or re-add tax already included in prices. The final snapshot must clearly show merchandise, discounts, shipping, tax, fees, and total payable.
 
-Tránh quy tắc vòng tròn như “B chỉ hợp lệ nếu tổng sau B còn trên ngưỡng, nhưng hủy B lại làm tổng đủ ngưỡng” rồi lặp tính đến khi có vẻ ổn định. Thiết kế các stage và dependency rõ ràng; phát hiện cấu hình phụ thuộc vòng trước khi phát hành.
+## 6. Threshold conditions and item scopes must be evaluated consistently
 
-Sau khi thêm/bớt hàng, đổi quantity, kênh, địa chỉ hoặc danh tính khách hàng, tính lại toàn bộ kế hoạch từ dữ liệu có thẩm quyền. Không giữ nguyên các khoản giảm đã cộng dồn rồi chỉ sửa subtotal.
+A code saying "100,000 off orders from 500,000" is underspecified. The 500,000 threshold could be evaluated on:
 
-Với Buy X get Y, cần xác định đơn vị nào làm điều kiện và đơn vị nào hưởng lợi. Hàng tặng không được tự kích hoạt thêm lượt tặng nếu chính sách không cho phép. Khi cùng một đơn vị hàng xuất hiện trong nhiều chương trình, việc tái sử dụng vai trò phải tuân theo quy tắc phân bổ, không chỉ đếm quantity tổng.
+- Listed merchandise price before promotions.
+- Eligible merchandise price after item-level promotions, before order-level codes.
+- A specific set of lines, excluding shipping, gift cards, or non-participating items.
 
-Không nhân giảm cố định theo số dòng do client tự chia nếu quyền lợi là một lần trên đơn. Hai dòng cùng SKU không tự tạo hai entitlement.
+Choose the basis according to policy. If the threshold is checked before the code itself, then the code reducing the final total below the threshold does not automatically invalidate it. Conversely, do not use pre-discount prices if policy requires evaluation after item-level promotions.
 
-## 7. Ví dụ Java kiểm tra tập và tính tương thích đối xứng
+Avoid circular rules such as "B is valid only if total after B remains above the threshold, yet removing B brings total back above the threshold" and looping until it appears to stabilize. Design explicit stages and dependencies; detect circular configuration dependencies before publishing.
 
-Đoạn mã sau minh họa một mô hình nhỏ: mọi rule trong danh sách thuộc cùng phạm vi đánh giá, ID đã được server chuẩn hóa, `allowedPeers` là allowlist cụ thể và mỗi exclusive group chỉ cho một rule.
+After adding/removing items or changing quantity, channel, address, or customer identity, recalculate the entire plan from authoritative data. Do not retain accumulated discounts and only adjust the subtotal.
+
+For Buy X get Y, define which units act as the qualifying condition and which units receive the benefit. Free items must not automatically trigger additional freebies if policy forbids it. When the same item unit appears across multiple campaigns, role reuse must follow allocation rules rather than simply counting total quantity.
+
+Do not multiply a fixed discount by the number of client-split lines if the benefit is once per order. Two lines with the same SKU do not automatically create two entitlements.
+
+## 7. Java example checking set validity and symmetric compatibility
+
+The code below illustrates a small model: all rules in the list belong to the same evaluation scope, IDs have been normalized by the server, `allowedPeers` is an explicit allowlist, and each exclusive group permits at most one rule.
 
 ```java
 import java.util.HashSet;
@@ -251,32 +251,32 @@ final class StackingGuard {
 }
 ```
 
-Các dữ liệu rule và maximum phải đến từ cấu hình server có version. Đoạn mã không kiểm tra eligibility, số tiền, trần tổng, thời hạn, quyền, giới hạn lượt dùng hoặc ngân sách; các lớp đó vẫn bắt buộc.
+Rule data and maximums must come from versioned server configuration. This snippet does not check eligibility, amounts, aggregate caps, expiration, authorization, usage limits, or budgets; those layers remain mandatory.
 
-Mô hình group toàn cục ở ví dụ không thay được luật xung đột theo từng dòng hàng. Một sản phẩm cho phép hai ưu đãi trên hai dòng khác nhau cần đánh giá trên các phần phân bổ cụ thể, thay vì gắn chúng vào một nhóm loại trừ toàn đơn.
+The global group model in the example cannot substitute for per-line conflict rules. A product allowing two promotions on two different lines needs evaluation against specific allocations rather than putting them in an order-wide exclusive group.
 
-Chuẩn hóa mã theo hợp đồng rồi resolve tới ID có thẩm quyền. Hai cách viết hoặc hai alias trỏ cùng một promotion không được trở thành hai quyền lợi. Nếu nhiều promotion khác ID cùng thuộc một campaign chỉ cho một lần, kiểm tra thêm giới hạn campaign/family; kiểm tra ID trùng không đủ.
+Normalize codes per contract and resolve to authoritative IDs. Two spellings or two aliases pointing to the same promotion must not become two benefits. If multiple promotions with different IDs belong to a campaign allowing only one use, additionally enforce campaign/family limits; checking duplicate IDs is not enough.
 
-Giới hạn số mã đầu vào, chiều dài và số ứng viên tự động được mở rộng trước khi chạy thuật toán tốn chi phí. Vòng kiểm tra cặp có độ phức tạp bậc hai, nên không để client tạo một tập không giới hạn.
+Bound the number of input codes, string lengths, and expanded automatic candidates before running expensive algorithms. Pairwise checks have quadratic complexity, so never let the client construct an unbounded set.
 
-## 8. Xây dựng kế hoạch giảm giá từ đầu, không cộng dồn hiệu ứng
+## 8. Building a discount plan from scratch, not accumulating effects
 
-Một bộ tính giá nên nhận snapshot giỏ và các ứng viên, sau đó tạo kết quả mới:
+A pricing engine should take a cart snapshot and candidates, then compute a fresh outcome:
 
 ```text
 cart snapshot + verified subject + pricing context
-  -> giá gốc và điều kiện có thẩm quyền
-  -> ứng viên từ mọi nguồn liên quan
-  -> chuẩn hóa ID và kiểm tra eligibility
-  -> chọn tập hợp lệ theo pair/global/line rules
-  -> tính theo stage, basis và rounding đã định nghĩa
-  -> kiểm tra cap, phân bổ và tổng phải thu
-  -> discount plan có ID và version
+  -> authoritative base prices and eligibility
+  -> candidates from all relevant sources
+  -> normalize IDs and check eligibility
+  -> select valid set per pair/global/line rules
+  -> calculate per defined stage, basis, and rounding
+  -> verify caps, allocations, and total payable
+  -> discount plan with ID and version
 ```
 
-Không lấy `currentTotal` do client gửi rồi trừ thêm coupon. Cũng không đọc một tổng đã giảm nhưng mất thông tin thành phần, sau đó tiếp tục áp giảm như thể đó là giá gốc.
+Do not take a client-sent `currentTotal` and subtract another coupon. Nor read an already-discounted total that lost component details and then apply further discounts as if it were the original price.
 
-Kế hoạch có thể lưu:
+A plan can store:
 
 ```text
 plan_id, tenant_id, subject_id
@@ -294,69 +294,69 @@ currency, valid_until
 state, fingerprint
 ```
 
-Các ứng viên không được chọn nên có lý do như `NOT_ELIGIBLE`, `EXCLUSIVE_GROUP_CONFLICT`, `STACK_PAIR_NOT_ALLOWED`, `COUNT_LIMIT`, `AGGREGATE_CAP` hoặc `BETTER_VALID_PLAN_SELECTED`. Không ghi mã riêng tư hoặc dữ liệu tenant khác vào phản hồi để giải thích.
+Unselected candidates should carry reasons such as `NOT_ELIGIBLE`, `EXCLUSIVE_GROUP_CONFLICT`, `STACK_PAIR_NOT_ALLOWED`, `COUNT_LIMIT`, `AGGREGATE_CAP`, or `BETTER_VALID_PLAN_SELECTED`. Never expose private codes or other tenants' data in responses to explain exclusions.
 
-Nếu sản phẩm tự chọn tổ hợp có lợi nhất, phải xác định hàm mục tiêu và các ràng buộc. Chọn mã giảm lớn nhất từng bước không luôn cho kết quả tốt nhất toàn cục. Có thể đánh giá các tổ hợp trong một tập đã giới hạn hoặc dùng một thuật toán có hợp đồng rõ ràng; không tuyên bố “tốt nhất” nếu bộ chọn chỉ dùng heuristic không bảo đảm điều đó.
+If the product automatically chooses the most beneficial combination, define the objective function and constraints. Greedily picking the largest single discount at each step does not always yield the globally optimal result. Combinations can be evaluated within a bounded set or via an algorithm with an explicit contract; do not claim "best" if the selector uses a heuristic without that guarantee.
 
-Nếu sản phẩm yêu cầu khách chọn một tổ hợp cụ thể, khi tổ hợp sai có thể từ chối và trả lựa chọn hợp lệ. Không tự bỏ một mã, đổi tổng rồi thu tiền bằng phê duyệt cũ.
+If the product requires the customer to select a specific combination, an invalid combination can be rejected while returning valid options. Do not silently drop a code, alter the total, and charge under a stale approval.
 
-### Bất biến của kết quả tính giá
+### Pricing result invariants
 
 ```text
-selected promotions không trùng entitlement theo quy tắc
-mọi cặp và toàn bộ tập đều thỏa chính sách
-mọi allocation chỉ tác động dòng/đơn vị đủ điều kiện
-sum(line allocations) = benefit của promotion theo currency
-merchandise_discount <= merchandise cap đã định nghĩa
-shipping_discount <= phí vận chuyển đủ điều kiện
-payable = tổng các thành phần đã chốt, không tính trùng
+selected promotions do not duplicate entitlements per policy
+every pair and the whole set satisfy policy
+every allocation affects only eligible lines/units
+sum(line allocations) = promotion benefit per currency
+merchandise_discount <= defined merchandise cap
+shipping_discount <= eligible shipping fee
+payable = sum of finalized components, with no double counting
 ```
 
-Một giỏ có tổng bằng zero có thể hợp lệ nếu chính sách cho phép. Nó vẫn phải vượt qua kiểm tra quyền, eligibility, ngân sách và trạng thái. Không dùng việc “không cần charge” để bỏ qua toàn bộ checkout.
+A zero-total cart may be valid if policy allows it. It must still pass authorization, eligibility, budget, and state checks. Never use "no charge needed" to bypass the entire checkout.
 
-## 9. Phân biệt xem trước, giữ chỗ và tiêu thụ quyền lợi
+## 9. Distinguishing preview, reservation, and consumption
 
-Xem giá không đồng nghĩa đã dùng coupon. Nếu mỗi lần preview đều tăng bộ đếm sử dụng, thao tác mở giỏ hoặc retry có thể làm cạn chương trình. Ngược lại, quote được hứa giữ ngân sách nhưng không reserve có thể thất bại khi nhiều người thanh toán.
+Previewing a price does not mean a coupon has been used. If every preview increments usage counters, opening a cart or retrying could drain a campaign. Conversely, a quote promising held budget without actually reserving it can fail when multiple people check out.
 
-Một vòng đời reservation minh họa:
+An illustrative reservation lifecycle:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> HELD: Giữ lượt và ngân sách cho plan
-    HELD --> CONSUMED: Đơn được chấp nhận theo chính sách
-    HELD --> RELEASED: Hủy hoặc hết hạn được xác nhận
+    [*] --> HELD: Hold uses and budget for plan
+    HELD --> CONSUMED: Order accepted per policy
+    HELD --> RELEASED: Confirmed cancellation or expiration
     CONSUMED --> [*]
     RELEASED --> [*]
 ```
 
-Đây là vòng đời quyền lợi, không phải toàn bộ trạng thái đơn hoặc thanh toán. Hệ thống cũng có thể chỉ consume tại checkout mà không giữ chỗ trước; khi đó preview phải mô tả đúng mức cam kết, không bảo đảm ngân sách chưa được giữ.
+This is the benefit lifecycle, not the full order or payment state machine. A system may also consume directly at checkout without pre-holding; in that case, previews must accurately describe the commitment level and never guarantee unreserved budget.
 
-Với reservation, cần định nghĩa:
+For reservations, define:
 
-- Thời hạn và chủ thể/đơn/plan được quyền sử dụng.
-- Mỗi campaign bị giữ bao nhiêu lượt, tiền hoặc hàng tặng.
-- Mốc chuyển từ giữ sang tiêu thụ: nhận đơn, charge hay một sự kiện khác.
-- Khi nào được trả ngân sách hoặc cấp lại entitlement.
-- Cách xử lý payment đang chờ hoặc kết quả bên ngoài chưa biết.
+- Expiration time and which subject/order/plan is authorized to use it.
+- How many uses, monetary budget, or free items are held per campaign.
+- The transition trigger from held to consumed: order acceptance, charge, or another event.
+- When budget is returned or entitlements are re-granted.
+- How pending payments or unknown external outcomes are handled.
 
-Plan bị sửa không được tiếp tục dùng reservation cũ cho số tiền hoặc sản phẩm khác. Thay reservation phải là một cập nhật có kiểm soát: kiểm tra quyền lợi mới và hoàn tất thay đổi cùng transaction, tránh giữ cả cũ lẫn mới hoặc giải phóng cũ rồi mất khả năng quay lại khi bước mới thất bại.
+A modified plan must not continue using an old reservation for a different amount or different items. Replacing a reservation must be a controlled update: verify new entitlements and complete the swap within the same transaction, avoiding holding both old and new or releasing the old one and losing fallback if the new step fails.
 
-Hết hạn theo đồng hồ và chuyển state `RELEASED` cần phối hợp. Consumer không được tiêu thụ một hold đã hết hạn chỉ vì worker dọn dẹp chưa chạy. Worker cũng không được giải phóng lần nữa sau khi checkout đã tiêu thụ nó.
+Clock-based expiration and transitions to `RELEASED` must be coordinated. A consumer must not consume an expired hold merely because a cleanup worker has not yet run. Nor must a worker release it again after checkout has consumed it.
 
-## 10. Giữ lượt và ngân sách an toàn trước tranh chấp
+## 10. Holding uses and budgets safely under contention
 
-Một campaign có thể có cả giới hạn số lần và giới hạn tổng tiền tài trợ. Hai giới hạn không thay thế nhau. Một ưu đãi miễn phí vận chuyển cũng tạo chi phí, không thể bỏ qua ngân sách chỉ vì khoản giảm không nằm trên tiền hàng.
+A campaign may have both a usage count limit and a total funding budget limit. Neither replaces the other. A free-shipping promotion also incurs cost; budget cannot be ignored just because the discount is not on merchandise.
 
-Đặt:
+Let:
 
 ```text
-budget_limit_minor = trần ngân sách của một bucket theo currency
-spent_minor = phần đã tiêu thụ
-held_minor = phần đang giữ
+budget_limit_minor = budget cap of a bucket per currency
+spent_minor = consumed portion
+held_minor = held portion
 available_minor = budget_limit_minor - spent_minor - held_minor
 ```
 
-Schema phải bảo vệ các quan hệ không âm, `spent_minor <= budget_limit_minor` và `held_minor <= budget_limit_minor - spent_minor`. Ví dụ hàng rào giữ ngân sách:
+The schema must enforce non-negative invariants, `spent_minor <= budget_limit_minor`, and `held_minor <= budget_limit_minor - spent_minor`. Example budget hold guard:
 
 ```sql
 UPDATE promotion_budget
@@ -370,11 +370,11 @@ WHERE tenant_id = :verified_tenant_id
 RETURNING held_minor;
 ```
 
-Các giá trị và cột phải nằm trong miền số nguyên được hỗ trợ; các ràng buộc trên giúp phép cộng không vượt trần ngân sách. Chi phí do server tính từ phần tài trợ đã phân bổ, không mặc định bằng toàn bộ mức giảm nếu nhiều bên cùng tài trợ. Với ngân sách quy đổi tiền tệ, cần một chính sách tỷ giá rõ ràng thay vì cộng raw amount khác loại.
+Values and columns must stay within supported integer ranges; the constraints above prevent addition from exceeding the budget cap. Server-computed cost comes from the allocated funding share, not blindly defaulting to the full discount if multiple sponsors share funding. For currency-converted budgets, an explicit exchange-rate policy is required rather than adding raw amounts of different currencies.
 
-Phải có đúng một dòng trả về. Nếu plan dùng A và B mà chỉ giữ được ngân sách A, lỗi B phải rollback cả lần giữ A. Cập nhật lượt, giới hạn khách hàng và reservation cùng transaction với ngân sách. Đọc thấy còn tiền rồi cập nhật ở bước sau không có hàng rào sẽ để hai request cùng chiếm phần còn lại.
+Exactly one row must be returned. If a plan uses A and B and succeeds in holding A's budget but fails on B, the failure must roll back A's hold as well. Update usage counts, customer limits, and reservations in the same transaction as the budget. Reading available funds and updating in a later unguarded step lets two requests both claim the remainder.
 
-Khi consume một hold có chi phí D:
+When consuming a hold with cost D:
 
 ```text
 held_minor := held_minor - D
@@ -382,27 +382,27 @@ spent_minor := spent_minor + D
 reservation: HELD -> CONSUMED
 ```
 
-Khi release:
+When releasing:
 
 ```text
 held_minor := held_minor - D
 reservation: HELD -> RELEASED
 ```
 
-Chuyển state và bộ đếm phải cùng transaction, có điều kiện trên trạng thái cũ. Hai worker cùng nhận sự kiện release chỉ được hoàn ngân sách một lần. Không trực tiếp trừ bộ đếm chỉ vì nhận một message có chữ “cancel”.
+State transition and counter updates must be in the same transaction, conditioned on the prior state. Two workers receiving the same release event must only return budget once. Never blindly decrement counters merely upon receiving a message containing the word "cancel".
 
-### Ràng buộc theo nghiệp vụ
+### Business constraints
 
-Ví dụ bảng application chỉ chứa kết quả cuối của mỗi promotion trên một đơn:
+Example of an application table storing only the final outcome per promotion on an order:
 
 ```sql
 CREATE UNIQUE INDEX uq_order_promotion_application
 ON discount_application (tenant_id, order_id, promotion_id);
 ```
 
-Các cột phải `NOT NULL`. Nếu lưu nhiều phiên bản preview trong cùng bảng, cần mô hình riêng hoặc ràng buộc có phạm vi phù hợp; không áp dụng chỉ mục trên rồi làm hỏng lịch sử định giá.
+Columns must be `NOT NULL`. If storing multiple preview versions in the same table, use a separate model or appropriately scoped constraint; do not apply the index above and break pricing history.
 
-Với một campaign cho mỗi chủ thể tối đa một lần giữ hoặc dùng có hiệu lực:
+For a campaign allowing at most one active hold or use per subject:
 
 ```sql
 CREATE UNIQUE INDEX uq_campaign_subject_active_claim
@@ -410,13 +410,13 @@ ON promotion_claim (tenant_id, campaign_id, subject_id)
 WHERE state IN ('HELD', 'CONSUMED');
 ```
 
-Đây là ví dụ giới hạn một lần, không dùng nguyên xi cho chương trình cho phép nhiều lần. Với giới hạn lớn hơn một, dùng bộ đếm hoặc slot được kiểm soát đồng thời. `subject_id` phải được xác định từ danh tính/entitlement có thẩm quyền; lấy từ body cho phép đổi ID để né giới hạn.
+This is a single-use limit example—do not copy it verbatim for multi-use campaigns. For limits greater than one, use counters or slots controlled under concurrency. `subject_id` must be determined from authoritative identity/entitlement; reading it from the request body allows swapping IDs to evade limits.
 
-Giới hạn theo tài khoản chỉ chứng minh chính sách trên tài khoản đó. Nếu chương trình yêu cầu giới hạn theo một loại danh tính khác, cần mô hình chủ thể tương ứng; không mặc định một tài khoản luôn tương đương một con người.
+Account-based limits only prove policy enforcement on that account. If the campaign requires limiting by another identity type, model the corresponding subject; never assume one account always equals one human being.
 
-## 11. Checkout phải dùng cùng kế hoạch đã được duyệt
+## 11. Checkout must use the exact approved plan
 
-Pseudocode sau giả định reservation, đơn, ngân sách và dữ liệu tiền quyết định nằm trong cùng cơ sở dữ liệu giao dịch:
+The following pseudocode assumes reservations, orders, budgets, and decisive pricing data reside in the same transactional database:
 
 ```text
 checkoutWithDiscounts(actor, cartId, planId, approvalId, key):
@@ -460,129 +460,129 @@ checkoutWithDiscounts(actor, cartId, planId, approvalId, key):
     return committed result
 ```
 
-Mọi cập nhật có điều kiện phải kiểm tra số dòng ảnh hưởng. Bất kỳ bước nào thất bại phải rollback toàn bộ hiệu ứng cục bộ; không commit ưu đãi A rồi thử B ở transaction khác cho một checkout yêu cầu cả tổ hợp.
+Every conditional update must check affected row counts. Any failed step must roll back all local effects; never commit promotion A and then try B in another transaction for a checkout requiring the full combination.
 
-Các chương trình có thể thay đổi sau preview. Chính sách phải nói rõ reservation giữ quyền lợi phiên bản cũ hay phải áp điều kiện mới. Nếu điều kiện thực hiện yêu cầu đổi kết quả tiền, lập plan/version mới và phê duyệt lại theo workflow. Không âm thầm bớt giảm giá rồi charge nhiều hơn số khách đã duyệt.
+Campaigns can change after preview. Policy must clarify whether reservations retain old-version benefits or must apply new conditions. If execution conditions require changing monetary outcomes, create a new plan/version and re-approve via workflow. Never silently reduce a discount and charge more than the customer approved.
 
-Kiểm tra thời hạn tại hàng rào cuối sau những lần chờ khóa liên quan, dùng thời gian có thẩm quyền. Quyền “khách mua lần đầu” cũng cần nguồn dữ liệu và cơ chế cạnh tranh: hai giỏ khác nhau của cùng khách không được cùng dựa vào một lần đọc “chưa có đơn” rồi cùng hưởng quyền một lần.
+Check expiration at the final guard after acquiring relevant locks, using authoritative time. "First-time buyer" eligibility also needs an authoritative data source and race protection: two different carts from the same customer must not both rely on reading "no prior orders" and both claim a one-time entitlement.
 
-### Idempotency không thay thế chống dùng lại entitlement
+### Idempotency does not replace anti-reuse checks on entitlements
 
-Scope có thể là `(tenant, authenticated actor, operation, key)`. Nội dung phải gắn với cart/version, plan/version và approval tương ứng. Cùng key nhưng đổi tập ưu đãi hoặc plan không được trở thành một checkout mới.
+Scope can be `(tenant, authenticated actor, operation, key)`. Content must bind to cart/version, plan/version, and corresponding approval. Reusing the same key while changing the promotion set or plan must not become a new checkout.
 
-Key mới không được dùng lại cùng cart operation hoặc entitlement đã tiêu thụ. Vì thế vẫn cần các ràng buộc nghiệp vụ bên cạnh idempotency. Sau commit nhưng mất response, retry trả order/posting gốc, không tính lại và không tiêu thụ thêm ngân sách.
+A new key must not reuse the same cart operation or an already-consumed entitlement. Thus business constraints remain necessary alongside idempotency. After commit with a lost response, a retry returns the original order/posting without recalculating or consuming extra budget.
 
-Trước khi trả cached result vẫn kiểm tra quyền truy cập. Biết key, plan ID hoặc mã promotion không cấp quyền đọc/chi tiêu quyền lợi của khách khác.
+Before returning a cached result, continue verifying access permissions. Knowing a key, plan ID, or promotion code does not grant permission to read or spend another customer's entitlement.
 
-Nếu bên ngoài cũng áp giảm tự động, cần bảo đảm không giảm lần nữa trên một amount đã được giảm nội bộ. Adapter và đối soát phải thống nhất ý nghĩa khoản tiền; một chữ ký callback đúng không chứng minh amount/currency/discount plan đúng với đơn.
+If an external party also applies automatic discounts, ensure no double discounting occurs on an amount already discounted internally. Adapters and reconciliation must agree on amount semantics; a valid callback signature does not prove the amount, currency, or discount plan matches the order.
 
-Không gọi dịch vụ thanh toán lâu bên trong transaction rồi kỳ vọng rollback cục bộ hoàn tác được charge bên ngoài. Dùng payment attempt và idempotency của nhà cung cấp khi có, lưu kết quả bền vững và xử lý trạng thái chưa biết. Không giải phóng một reservation đang gắn với kết quả charge chưa biết chỉ vì HTTP timeout, rồi để cùng ngân sách được dùng cho giao dịch khác mà không có quy trình giải quyết rủi ro đó.
+Never call slow external payment services inside a transaction and expect local rollback to undo external charges. Use payment attempts and provider idempotency where supported, persist outcomes durably, and handle unknown states. Never release a reservation tied to an unknown charge outcome merely due to an HTTP timeout, allowing the same budget to be used by another transaction without resolving that risk.
 
-## 12. Hủy và hoàn tiền không được tạo thêm lợi ích
+## 12. Cancellations and refunds must not create extra benefits
 
-### 12.1. Giải phóng không đồng nghĩa hoàn lại mọi quyền
+### 12.1. Releasing is not restoring every entitlement
 
-Hủy một reservation chưa dùng có thể trả lượt và ngân sách. Hủy hoặc hoàn một đơn đã consume lại phụ thuộc chính sách: có chương trình cho dùng lại, có chương trình không, và phần tài trợ có thể được hoàn theo các mốc khác nhau.
+Cancelling an unused reservation may return uses and budget. Cancelling or refunding a consumed order depends on policy: some campaigns allow reuse, some do not, and funding shares may be settled at different milestones.
 
-Không tự đổi `CONSUMED` về `HELD` hoặc xóa claim khi thấy trạng thái đơn thay đổi. Lưu nghiệp vụ hoàn/điều chỉnh riêng với tham chiếu tới application gốc. Mỗi lần trả ngân sách phải có định danh và hàng rào dùng một lần.
+Do not blindly flip `CONSUMED` back to `HELD` or delete claims upon seeing an order state change. Record a dedicated reversal/adjustment operation referencing the original application. Each budget return must have an identifier and single-use guard.
 
-Nếu callback hủy và thanh toán thành công cạnh tranh, hai luồng phải có giao thức trạng thái thống nhất. Không để một bên trả ngân sách trong khi bên còn lại ghi đơn hưởng ưu đãi thành công.
+If a cancellation callback and a payment-success callback race, both flows must follow a unified state protocol. Never let one side return budget while the other records a successful discounted order.
 
-### 12.2. Hoàn theo tiền đã phân bổ, không theo giá niêm yết
+### 12.2. Refund by allocated net paid, not list price
 
-Giả sử sản phẩm có giá gốc 1.000.000 VND, sau A + B khách thực trả 720.000 VND cho hàng. Hoàn cùng sản phẩm theo giá gốc 1.000.000 sẽ trả nhiều hơn phần tiền khách đã trả, nếu không có một quyền lợi bổ sung được cho phép riêng.
+Suppose a product has original price 1,000,000 VND, and after A + B the customer actually paid 720,000 VND for the merchandise. Refunding that product at list price 1,000,000 would return more money than the customer paid, unless an extra benefit is separately authorized.
 
-Đơn phải lưu phân bổ giảm theo dòng và đơn vị/phần có thể hoàn. Refund dùng net paid của phần đó, thuế/phí hoàn được theo quy tắc và các phần funding tương ứng. Tổng các phần giảm đã phân bổ phải vẫn khớp snapshot gốc, kể cả phần dư làm tròn.
+The order must store discount allocations by line and refundable unit/portion. Refunds use the net paid of that portion, refundable tax/fees per policy, and corresponding funding shares. Total allocated discounts must still match the original snapshot, including rounding remainders.
 
-Với Buy X get Y hoặc ngưỡng chi tiêu, hoàn một phần có thể làm điều kiện ban đầu không còn đúng. Chính sách phải xác định cách xử lý: giữ phân bổ gốc, điều chỉnh mức hoàn hoặc một nghiệp vụ khác đã được chấp thuận. Không tự ghi nợ thêm khách bằng một quy tắc mới xuất hiện sau mua.
+For Buy X get Y or spend thresholds, a partial refund may invalidate the original condition. Policy must define how to handle it: keep original allocation, adjust the refund amount, or perform another approved operation. Never retroactively debit the customer using a rule introduced after purchase.
 
-Không khôi phục coupon hoặc ngân sách lần nữa khi cùng refund event được gửi lặp. Hai refund khác key cũng phải tranh phần còn lại của cùng application an toàn; idempotency từng request không bảo vệ được tổng giữa các lệnh độc lập.
+Do not restore coupons or budgets multiple times when the same refund event is redelivered. Two refunds with different keys must also safely contend for the remaining capacity of the same application; per-request idempotency does not protect the aggregate across independent commands.
 
-### 12.3. Cashback và lợi ích phát sau cần cùng lineage
+### 12.3. Cashback and post-purchase benefits require the same lineage
 
-Nếu một chương trình còn phát cashback, điểm hoặc quà sau mua, gắn việc phát với order/application gốc và trạng thái đủ điều kiện. Một đơn được hoàn không được vừa giữ toàn bộ lợi ích sau mua, vừa nhận hoàn vượt chính sách. Việc đảo hoặc giữ lợi ích phải có quy tắc rõ ràng và không được thực hiện lặp do sự kiện trùng.
+If a campaign also grants cashback, points, or gifts post-purchase, tie issuance to the original order/application and eligibility state. A refunded order must not both retain full post-purchase benefits and receive refunds exceeding policy. Reversal or retention rules must be explicit and never executed repeatedly on duplicate events.
 
-## 13. Các kiểu tấn công và hàng rào tương ứng
+## 13. Attack patterns and corresponding guards
 
-| Thao tác | Lỗi thiết kế | Hàng rào |
+| Action | Design flaw | Guard |
 | --- | --- | --- |
-| Luân phiên A, B, A | Chỉ nhớ mã áp dụng cuối | Tập entitlement chuẩn hóa và tính lại plan |
-| Gửi alias/cách viết khác | So sánh raw code | Resolve cùng canonical promotion/entitlement |
-| Dùng hai mã khác nhau cùng campaign | Chỉ chống trùng promotion ID | Giới hạn campaign/family |
-| Trộn mã với ưu đãi tự động bị bỏ sót | Kiểm tra riêng mỗi nguồn | Tổng hợp mọi nguồn liên quan trong bộ chọn |
-| Đảo thứ tự request | Áp tuần tự theo thứ tự client | Stage/priority do server quản lý |
-| Gửi `canStack`, `discountAmount` | Tin thuộc tính quyền lợi từ client | Policy và amount có thẩm quyền |
-| Gửi ba mã mà mọi cặp đều hợp lệ | Chỉ có kiểm tra cặp | Giới hạn toàn tập và cap |
-| Chia dòng để nhân giảm cố định | Nhầm đơn vị áp dụng | Phạm vi theo đơn/dòng/đơn vị được đặc tả |
-| Xóa hàng đủ ngưỡng sau khi áp mã | Không tính lại eligibility | Cart version, tính lại và vô hiệu hóa plan cũ |
-| Dùng mã cá nhân của người khác | Mã được coi là quyền đầy đủ | Subject, tenant và entitlement có thẩm quyền |
-| Hai checkout tranh ngân sách | Đọc rồi cập nhật không bảo vệ | Cập nhật có điều kiện và transaction |
-| Key mới cho cùng plan đã dùng | Chỉ chống trùng theo key | Trạng thái dùng một lần và unique theo nghiệp vụ |
-| Hoàn nhiều lần để lấy lại lượt | Reset claim theo trạng thái đơn | Nghiệp vụ hoàn có lineage và điều kiện dùng một lần |
-| Dùng API hỗ trợ để thêm giảm thủ công | Role nội bộ bỏ qua kiểm tra | Quyền theo scope, giới hạn và phê duyệt cụ thể |
+| Alternating A, B, A | Remembering only the last applied code | Canonical entitlement set and full plan recalculation |
+| Sending aliases/different spellings | Comparing raw code strings | Resolve to the same canonical promotion/entitlement |
+| Using two different codes from the same campaign | Deduplicating only by promotion ID | Campaign/family limits |
+| Mixing codes with overlooked automatic promotions | Checking each source in isolation | Aggregate all relevant sources in the selector |
+| Reversing request order | Applying sequentially in client order | Server-managed stage/priority |
+| Sending `canStack`, `discountAmount` | Trusting benefit attributes from client | Authoritative policy and amounts |
+| Sending three codes where all pairs are allowed | Pairwise checks only | Whole-set count limits and caps |
+| Splitting lines to multiply fixed discounts | Confusing application units | Explicit order/line/unit scope specification |
+| Removing qualifying items after applying code | Not re-evaluating eligibility | Cart version, recalculation, and invalidating old plans |
+| Using someone else's personal code | Treating the code as full authorization | Authoritative subject, tenant, and entitlement |
+| Two checkouts racing for budget | Unguarded read-then-update | Conditional updates and transactions |
+| New key for an already-used plan | Deduplicating only by key | Single-use state and business uniqueness constraints |
+| Refunding multiple times to regain uses | Resetting claims based on order state | Lineage-tracked reversal with single-use conditions |
+| Using support APIs to add manual discounts | Internal role bypasses validation | Scoped permissions, limits, and explicit approvals |
 
-Giới hạn tần suất thử mã có thể giảm việc dò mã hoặc tự động hóa, nhưng không thay thế các bất biến. Một request duy nhất cũng có thể chứa một tổ hợp sai nếu server cho phép.
+Rate limiting code attempts can slow brute-forcing or automation, but does not replace invariants. A single request can also carry an invalid combination if the server permits it.
 
-Cấu hình của người quản trị cũng cần được kiểm tra. Ví dụ A cho B, B cấm A; một ưu đãi vừa thuộc nhóm độc quyền vừa được đánh dấu kết hợp với mọi nhóm; hoặc chuỗi điều kiện phụ thuộc vòng. Không tự chọn nhánh có lợi hơn để giải quyết cấu hình mâu thuẫn. Chặn phát hành hoặc đưa về một cách xử lý đã được chính sách định nghĩa, có khả năng giải thích.
+Admin configurations also require validation. For instance, A allows B while B denies A; a promotion both belongs to an exclusive group and is marked combinable with all groups; or circular dependency chains. Never arbitrarily pick the more favorable branch to resolve conflicting config. Block publishing or normalize to a defined, explainable policy behavior.
 
-## 14. Đặc tả kiểm thử tình huống tấn công logic
+## 14. Logic attack test specification
 
-Các ca dưới đây là hướng dẫn xây dựng kiểm thử khi triển khai, không phải báo cáo đã chạy test. Quan sát cả kế hoạch giá, phân bổ, order, claim, budget, ledger và kết quả idempotency.
+The cases below serve as an implementation testing guide, not a report of executed tests. Observe the pricing plan, allocations, order, claim, budget, ledger, and idempotency result.
 
-| Ca thử | Thiết lập/thao tác | Kết quả cần có |
+| Test case | Setup/action | Expected result |
 | --- | --- | --- |
-| Tổ hợp hợp lệ | A 20%, B 10% nối tiếp trên 1.000.000 | Giảm hàng 280.000; net hàng 720.000 |
-| Mã hợp lệ riêng, cặp bị cấm | Dùng A + C theo ví dụ | Không thực hiện tổ hợp bị cấm |
-| Cho phép một chiều | A cho B, B không cho A | Từ chối theo chính sách đối xứng |
-| Ràng buộc ba phần tử | Mọi cặp hợp lệ nhưng maximum bằng 2 | Tập ba bị loại dù kiểm tra cặp đều pass |
-| Áp lặp | A rồi B rồi A | A không tạo thêm quyền lợi lần hai |
-| Alias trùng | Hai mã cùng canonical promotion | Không giảm hai lần |
-| Campaign trùng | Hai promotion khác ID thuộc family giới hạn một | Không né giới hạn family |
-| Ưu đãi ẩn ngoài request | Có auto discount, thêm mã không tương thích | Bộ chọn xét cả auto discount |
-| Thứ tự bị đảo | Cùng tập mã, đổi thứ tự mảng/call | Cùng plan theo thứ tự server, nếu lịch sử call không có nghĩa nghiệp vụ |
-| Fixed và percent | 100.000 cố định với 20% | Kết quả đúng stage đã cấu hình, không do client chọn |
-| Cap toàn tập | Tập hợp hợp lệ về cặp nhưng vượt trần | Từ chối/chọn lại/cắt theo policy trước phê duyệt |
-| Vận chuyển | Hai ưu đãi shipping cùng tranh một phí | Không tạo phí âm hoặc dùng vượt số ưu đãi được phép |
-| Ngưỡng sau sửa giỏ | Áp mã rồi xóa hàng qualifying | Plan cũ không được checkout cho cart mới |
-| Phạm vi dòng | Hai ưu đãi cùng một đơn vị bị cấm | Không vượt luật overlap dù tổng đơn còn hợp lệ |
-| Chia dòng | Tách cùng SKU để nhân fixed-off một lần trên đơn | Không tạo thêm entitlement |
-| Sai currency | Mã giảm VND cho đơn currency khác | Không trừ raw amount khác loại |
-| Khác chủ thể/tenant | Dùng mã cá nhân hoặc plan người khác | Không lộ dữ liệu hoặc cấp sai quyền lợi |
-| Ngân sách còn một phần | Hai đơn khác nhau cùng tranh phần còn lại | Chỉ mức giữ/tiêu thụ trong trần được commit |
-| Hai ưu đãi, một budget thất bại | Giữ được A nhưng B hết ngân sách | Không để lại hold A một phần |
-| Quyền lần đầu đồng thời | Hai giỏ của cùng khách cùng checkout | Không dùng entitlement một lần cho cả hai |
-| Retry sau commit | Mất response, gửi lại cùng key | Cùng order; không tăng spent hoặc count thêm |
-| Key mới | Gửi lại cùng cart operation/claim đã dùng | Không tạo lần tiêu thụ thứ hai |
-| Plan đổi sau duyệt | Đổi tập ưu đãi hoặc payable | Phê duyệt cũ không được dùng để thu tổng mới |
-| Release trùng | Hai worker release cùng reservation | Budget được trả đúng một lần |
-| Refund | Hoàn hàng đã mua với nhiều ưu đãi | Theo net/phân bổ và giới hạn hoàn, không theo giá niêm yết tùy ý |
-| Lỗi giữa transaction | Lỗi sau cập nhật budget, trước order/ledger | Rollback các hiệu ứng cục bộ |
+| Valid combination | Sequential A 20%, B 10% on 1,000,000 | Merchandise discount 280,000; net merchandise 720,000 |
+| Individually valid codes, forbidden pair | Apply A + C per example | Forbidden combination is not executed |
+| One-way allowance | A allows B, B does not allow A | Rejected per symmetric policy |
+| Three-element constraint | Every pair allowed, maximum is 2 | Three-code set rejected even though pairwise checks pass |
+| Repeated application | A then B then A | A does not grant a second benefit |
+| Duplicate alias | Two codes mapping to same canonical promotion | Not discounted twice |
+| Duplicate campaign | Two promotions with different IDs in a one-per-family limit | Cannot bypass family limit |
+| Hidden off-request promotion | Auto discount active, incompatible code added | Selector considers auto discount too |
+| Reversed order | Same code set, reversed array/call order | Same plan per server order, if call history has no business meaning |
+| Fixed and percent | 100,000 fixed with 20% | Outcome matches configured stages, not client choice |
+| Aggregate cap | Pairwise-valid set exceeding cap | Rejected/reselected/trimmed per policy before approval |
+| Shipping | Two shipping promotions competing for one fee | No negative fee or exceeding allowed promotion count |
+| Threshold after cart edit | Apply code then delete qualifying item | Old plan cannot be checked out for new cart |
+| Line scope | Two promotions on the same unit forbidden | Does not breach overlap rule even if order total remains valid |
+| Line splitting | Split same SKU to multiply once-per-order fixed-off | Does not create extra entitlements |
+| Wrong currency | VND discount code on order in another currency | Does not subtract raw amounts across currencies |
+| Different subject/tenant | Use personal code or plan of another user | No data leakage or misallocated benefits |
+| Partial remaining budget | Two different orders racing for remaining funds | Only holds/consumptions within cap commit |
+| Two promotions, one budget fails | A held, B out of budget | No partial hold left on A |
+| Concurrent first-time entitlement | Two carts of same customer checking out together | Single-use entitlement not used by both |
+| Retry after commit | Lost response, resend same key | Same order; no extra spent or count increase |
+| New key | Resubmit same already-used cart operation/claim | Does not create a second consumption |
+| Plan changed after approval | Alter promotion set or payable | Old approval cannot be used to charge new total |
+| Duplicate release | Two workers release the same reservation | Budget returned exactly once |
+| Refund | Return item bought with multiple promotions | Based on net/allocations and refund limits, not arbitrary list price |
+| Mid-transaction failure | Failure after budget update, before order/ledger | Local effects rolled back |
 
-Các thuộc tính cần giữ trong mô hình:
+Properties to preserve in the model:
 
 ```text
-không có entitlement được áp dụng trùng ngoài chính sách
-mọi tập được chọn thỏa pair rules và global rules
-mọi khoản giảm có dòng, cơ sở và currency phù hợp
-sum(allocations) = tổng giảm đã chốt
+no entitlement applied twice outside policy
+every selected set satisfies pair rules and global rules
+every discount has matching line, basis, and currency
+sum(allocations) = finalized total discount
 spent_minor + held_minor <= budget_limit_minor
-một nghiệp vụ checkout chỉ tiêu thụ các claim tương ứng một lần
-retry không làm thay đổi tổng hoặc tạo thêm quyền lợi
-refund/release không trả lại tiền hoặc ngân sách quá mức được phép
+one checkout operation consumes corresponding claims once
+retries do not alter totals or create extra benefits
+refunds/releases do not return money or budget beyond permitted limits
 ```
 
-Kiểm thử hoán vị cần giữ cùng tập ứng viên, cùng snapshot và policy version. Nếu chính sách cho phép thứ tự lựa chọn của khách có ý nghĩa riêng, thứ tự đó phải là một phần nội dung được duyệt; không mặc định mọi hoán vị đều tương đương.
+Permutation tests must keep the same candidate set, snapshot, and policy version. If policy assigns distinct business meaning to the customer's selection order, that order must be part of the approved content; do not assume all permutations are equivalent.
 
-Kiểm thử tranh ngân sách phải dùng hai đơn và hai key khác nhau. Nếu chỉ gửi lặp cùng một key, test chủ yếu chứng minh cơ chế chống trùng, chưa chứng minh trần chung trước các giao dịch độc lập. Dùng barrier hoặc điều phối transaction để tạo tranh chấp có thể lặp lại; mock repository không chứng minh được hành vi khóa hay unique constraint của database.
+Budget contention tests must use two different orders and two different keys. Repeating the same key primarily proves deduplication, not the shared cap against independent transactions. Use synchronization barriers or transaction coordination to reproduce contention deterministically; mock repositories do not prove database locking or unique constraint behavior.
 
-## 15. Nhật ký quyết định và rà soát thiết kế
+## 15. Decision logs and design review
 
-Một checkout cần nối được các bằng chứng:
+A checkout should connect a chain of evidence:
 
 ```text
 actor/workload + tenant
   -> cart ID/version + pricing snapshot
-  -> canonical candidates từ mọi nguồn
+  -> canonical candidates from all sources
   -> selected set + policy/promotion versions
   -> application order + basis + line allocations
   -> reservation/claim + funding bucket
@@ -590,17 +590,17 @@ actor/workload + tenant
   -> idempotency result + refund/release references
 ```
 
-Log có cấu trúc nên ghi lý do chọn/loại, các ID/version và amount kèm currency. Không log toàn bộ mã khuyến mại cá nhân, token hoặc dữ liệu khách hàng nhạy cảm nếu không cần cho điều tra; có thể dùng tham chiếu nội bộ được kiểm soát quyền truy cập.
+Structured logs should record selection/rejection reasons, IDs/versions, and amounts with currency. Do not log full personal promo codes, tokens, or sensitive customer data unless needed for investigation; access-controlled internal references can be used instead.
 
-Theo dõi nhiều lần luân phiên mã, alias trùng, nhiều lần xung đột cap, reservation chưa dùng bất thường, hoàn/hủy rồi dùng lại nhanh và ngân sách chênh so với tổng application. Những tín hiệu này cần được đối chiếu với chính sách và lịch sử, không tự coi mọi khách tìm tổ hợp tốt hơn là gian lận.
+Monitor frequent code alternation, duplicate aliases, repeated cap conflicts, unusually high unused reservations, rapid refund/cancel-then-reuse cycles, and budget discrepancies against application totals. Correlate these signals with policy and history rather than automatically treating any customer seeking a better combination as fraudulent.
 
-Khi rà soát một thiết kế, phải trả lời được:
+When reviewing a design, you must be able to answer:
 
-1. Các nguồn giảm giá nào được đưa vào cùng một quyết định và nguồn nào có ngoại lệ được cho phép.
-2. Cách xác định eligibility, tương thích từng cặp, giới hạn toàn tập và overlap trên dòng.
-3. Thứ tự, cơ sở tính, rounding, cap và phân bổ ảnh hưởng tổng tiền như thế nào.
-4. Điểm giữ, tiêu thụ và trả lại lượt/ngân sách có được bảo vệ trong transaction không.
-5. Cart/plan/approval có cùng version và nội dung tiền hay không.
-6. Retry, key mới, hủy và refund có thể tạo thêm hiệu ứng nào ngoài quyền được cấp hay không.
+1. Which discount sources are included in the same decision and which sources have authorized exceptions.
+2. How eligibility, pairwise compatibility, whole-set limits, and line overlap are determined.
+3. How order, calculation basis, rounding, caps, and allocations affect total amounts.
+4. Whether holding, consuming, and returning uses/budget are protected inside transactions.
+5. Whether cart/plan/approval share the same versions and monetary contents.
+6. Whether retries, new keys, cancellations, and refunds can produce any side effects beyond granted entitlements.
 
-Discount stacking an toàn giữ quyền lựa chọn ưu đãi trong khuôn khổ một kế hoạch được xác định và kiểm chứng đầy đủ. Khi cả tổ hợp, tổng tiền và vòng đời quyền lợi đều được bảo vệ, đổi mã, đổi thứ tự hoặc gửi lại request không còn đủ để nhân quyền lợi ngoài chính sách.
+Safe discount stacking keeps promotion selection within a fully deterministic and verified plan. When combinations, totals, and benefit lifecycles are all protected, changing codes, changing order, or replaying requests is no longer enough to multiply benefits outside policy.

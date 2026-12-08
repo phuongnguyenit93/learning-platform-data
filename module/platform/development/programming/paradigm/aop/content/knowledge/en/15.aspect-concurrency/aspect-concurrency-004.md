@@ -1,35 +1,35 @@
-# Trạng thái theo luồng và giới hạn với nhóm luồng trong Aspect/AOP
+# Thread-Local State and Its Limits with Thread Pools in Aspect/AOP
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming — AOP**), một **aspect** thường cần dữ liệu để thực hiện advice: mã tương quan của lượt gọi, thời điểm bắt đầu đo thời lượng, thông tin truy vết, cờ chống tái nhập, hoặc trạng thái đã mở một scope. Khi nhiều lời gọi chạy đồng thời, câu hỏi then chốt là **trạng thái nào thuộc một lời gọi, trạng thái nào thuộc một luồng (thread), và trạng thái nào được chia sẻ?**
+In **Aspect-Oriented Programming (AOP)**, an **aspect** often needs data to execute advice: an invocation's correlation ID, a start timestamp for measuring duration, tracing metadata, a reentrancy guard flag, or whether a scope has been opened. When multiple calls run concurrently, the key question is: **which state belongs to a single invocation, which belongs to a thread, and which is shared?**
 
-Một lựa chọn phổ biến để giữ thông tin gắn với thread trên JVM là **`ThreadLocal<T>`**. Mỗi thread truy cập cùng một đối tượng `ThreadLocal` sẽ có **giá trị riêng của thread đó**. Nhờ vậy, một advice có thể đọc dữ liệu mà một bước bên ngoài thiết lập trên **cùng thread** mà không cần thêm tham số vào mọi phương thức. Tuy nhiên, `ThreadLocal` **không phải request scope tự động**, không phải đối tượng per-invocation và không tự truyền context qua executor, future hay mọi kiểu công việc bất đồng bộ.
+A common choice for holding thread-bound information on the JVM is **`ThreadLocal<T>`**. Each thread accessing the same `ThreadLocal` object gets **its own value for that thread**. As a result, advice can read data set by an outer step on the **same thread** without adding parameters to every method. However, `ThreadLocal` is **not an automatic request scope**, not a per-invocation object, and does not propagate context automatically across executors, futures, or arbitrary asynchronous work.
 
-Vấn đề càng quan trọng khi dùng **nhóm luồng (thread pool)**: worker thường sống lâu và được **tái sử dụng cho nhiều tác vụ khác nhau**. Nếu advice hoặc một bộ chặn đặt dữ liệu vào `ThreadLocal` mà không dọn sau khi xử lý, tác vụ sau có thể đọc dữ liệu của tác vụ trước. Đây vừa là lỗi về tính đúng, vừa là nguy cơ giữ tham chiếu trong bộ nhớ và rò rỉ dữ liệu giữa những yêu cầu.
+This becomes even more critical when using **thread pools**: workers are typically long-lived and **reused across many distinct tasks**. If advice or an interceptor places data into `ThreadLocal` without clearing it afterward, a later task can read the prior task's data. This is both a correctness bug and a risk of retaining references in memory and leaking data between requests.
 
-**Nguyên tắc xuyên suốt:** lựa chọn vòng đời trạng thái theo **đơn vị công việc cần bảo vệ**, không tự đồng nhất **thread**, **lượt gọi advice**, **dynamic control flow**, **logical request** hay **transaction**. Khi phải dùng `ThreadLocal`, cần xác định chủ sở hữu scope, hỗ trợ lời gọi lồng nhau, **khôi phục/xóa trong `finally`**, và quy định rõ ranh giới async/thread pool.
+**Guiding principle:** choose state lifecycle according to **the unit of work needing protection**, rather than conflating **thread**, **advice invocation**, **dynamic control flow**, **logical request**, or **transaction**. When `ThreadLocal` must be used, identify the scope owner, support nested calls, **restore/remove in `finally`**, and define explicit async/thread-pool boundaries.
 
-Bài trình bày **Aspect/AOP cơ bản và nâng cao nói chung**. Cơ chế instantiation và weaving của mỗi công nghệ có thể khác nhau. Ví dụ dùng Java 17 và JDK dynamic proxy để minh họa một cách cài AOP qua proxy; nó không đại diện cho mọi loại join point hoặc cho một bộ bytecode weaver cụ thể.
+This lesson covers **general basic and advanced Aspect/AOP**. Instantiation and weaving mechanisms differ across technologies. The example uses Java 17 and JDK dynamic proxies to illustrate one proxy-based AOP implementation; it does not represent every join point kind or a specific bytecode weaver.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích khác biệt giữa **trạng thái dùng chung của aspect instance**, **trạng thái cục bộ của một lần advice** và **trạng thái theo thread**.
-2. Hiểu `ThreadLocal` lưu dữ liệu theo **danh tính thread**, không theo yêu cầu HTTP hay tác vụ nghiệp vụ.
-3. Phân biệt **per-thread**, **per-control-flow**, **per-target/per-this** và **per-invocation** khi mô hình AOP hỗ trợ các chính sách tương ứng.
-4. Mô tả điều gì xảy ra khi các worker thread trong pool được tái sử dụng, đặc biệt khi `set()` thiếu `remove()`.
-5. Thiết kế scope theo nguyên tắc **lưu giá trị trước → thiết lập giá trị mới → thực thi → khôi phục** trên cả đường return và throw.
-6. Hiểu giới hạn của `InheritableThreadLocal`, executor, callback, `CompletableFuture`, parallel processing và các mô hình bất đồng bộ.
-7. Xác định khi nào cần truyền một **context snapshot** hoặc mã tương quan bất biến qua ranh giới task thay vì chia sẻ toàn bộ object mutable.
-8. Nhận diện race condition do field trên singleton aspect, rò bộ nhớ qua thread pool và nguy cơ bảo mật của dữ liệu còn sót.
-9. Chạy ví dụ Java 17 có JDK proxy, nested scope, lỗi nghiệp vụ, worker tái sử dụng và explicit propagation.
-10. Thiết kế kiểm thử cho trạng thái theo thread, scope lồng nhau, thời điểm dọn và độ phủ join point.
+1. Explain the differences between **shared aspect-instance state**, **local state of one advice invocation**, and **per-thread state**.
+2. Understand that `ThreadLocal` stores data by **thread identity**, not by HTTP request or business task.
+3. Distinguish **per-thread**, **per-control-flow**, **per-target/per-this**, and **per-invocation** when an AOP model supports those policies.
+4. Describe what happens when worker threads in a pool are reused, especially when `set()` lacks `remove()`.
+5. Design scopes following **save previous value → set new value → execute → restore** on both return and throw paths.
+6. Understand the limits of `InheritableThreadLocal`, executors, callbacks, `CompletableFuture`, parallel processing, and async models.
+7. Decide when to pass an immutable **context snapshot** or correlation ID across task boundaries instead of sharing a whole mutable object.
+8. Identify race conditions caused by singleton aspect fields, memory retention through thread pools, and security risks of leftover data.
+9. Run a Java 17 example featuring a JDK proxy, nested scopes, business errors, reused workers, and explicit propagation.
+10. Design tests for per-thread state, nested scopes, cleanup timing, and join-point coverage.
 
-## 2. Tách ba loại trạng thái trước khi chọn công cụ
+## 2. Separate three kinds of state before picking a tool
 
-### 2.1. Biến cục bộ theo một lần gọi advice
+### 2.1. Local variables per advice invocation
 
-Một around advice đo thời gian có thể khai báo biến cục bộ:
+A timing around advice can declare a local variable:
 
 ```text
 around invocation:
@@ -40,13 +40,13 @@ around invocation:
         record(monotonicClock() - start)
 ```
 
-Đây là **giả mã**, không phải API Java hoàn chỉnh. Biến `start` gắn với **một lần advice chạy**; hai lời gọi đồng thời không dùng cùng một biến cục bộ của cùng stack frame.
+This is **pseudocode**, not a complete Java API. The `start` variable belongs to **one advice execution**; two concurrent calls do not share the local variable of the same stack frame.
 
-Nếu chỉ cần thời gian của một lần gọi, **biến cục bộ** thường đơn giản hơn `ThreadLocal`: không phải quản lý gắn/dỡ ngữ cảnh trên worker và không vô ý truyền dữ liệu sang những lời gọi khác.
+If you only need a single call's duration, **local variables** are usually simpler than `ThreadLocal`: there is no attaching/detaching context on workers and no risk of accidentally passing data to other calls.
 
-### 2.2. Field trên aspect instance
+### 2.2. Fields on an aspect instance
 
-Nếu một aspect dùng chung có:
+If a shared aspect has:
 
 ```java
 final class UnsafeAspect {
@@ -58,76 +58,76 @@ final class UnsafeAspect {
 }
 ```
 
-Đây là **lớp minh họa**, không có `main` hoặc API AOP tự động. Nếu một instance được dùng bởi hai thread, A đặt `currentRequestId="A"`, B đặt `"B"`, rồi A đọc field thì có thể thấy `"B"`. Đây là race condition và rủi ro lẫn ngữ cảnh.
+This is an **illustrative class**, without `main` or an automatic AOP API. If one instance is used by two threads, A sets `currentRequestId="A"`, B sets `"B"`, and then A reads the field, A may observe `"B"`. This is a race condition and a context-mixing hazard.
 
-Một aspect dùng chung vẫn phù hợp với **trạng thái thật sự dùng chung**, ví dụ một bộ đếm thread-safe có chính sách rõ ràng; không phù hợp để tự giữ một “request hiện tại” duy nhất cho tất cả thread.
+A shared aspect still fits **truly shared state**, such as a thread-safe counter with a clear policy; it is not suitable for holding a single "current request" across all threads.
 
-### 2.3. Trạng thái theo thread
+### 2.3. Per-thread state
 
-Với:
+With:
 
 ```java
 private static final ThreadLocal<String> REQUEST_ID =
         new ThreadLocal<>();
 ```
 
-Thread A có thể `set("A")`, thread B có thể `set("B")`; mỗi thread đọc lại giá trị của mình. Trên **cùng thread**, nhiều phương thức hoặc advice được gọi liên tiếp có thể đọc chung context ấy.
+Thread A can `set("A")` and thread B can `set("B")`; each thread reads back its own value. On the **same thread**, multiple consecutive methods or advice executions can read that shared context.
 
-**Giới hạn:** nếu thread A xử lý request A xong nhưng không `remove()`, rồi xử lý request C, C có thể đọc lại giá trị A. Việc không lẫn với **thread B** không có nghĩa không lẫn giữa **hai tác vụ tuần tự trên A**.
+**Limitation:** if thread A finishes request A without calling `remove()` and then handles request C, C can read A's value. Not mixing with **thread B** does not prevent mixing between **two sequential tasks on thread A**.
 
-### 2.4. So sánh phạm vi
+### 2.4. Comparing scopes
 
-| Nơi lưu | Đơn vị gắn dữ liệu | Ưu điểm | Giới hạn |
+| Storage location | Unit data is bound to | Pros | Limits |
 | --- | --- | --- | --- |
-| Biến cục bộ của advice | Một lần advice invocation | Tách biệt tự nhiên, cleanup cùng call stack | Không tự chia sẻ qua nhiều join point |
-| Tham số/context tường minh | Lượt gọi hoặc logical operation | Dễ nhìn ownership và truyền qua API | Phải chuyền dữ liệu qua các tầng cần dùng |
-| Field singleton aspect | Một instance sống dài | Phù hợp trạng thái tổng hợp có đồng bộ | Nguy cơ race và giữ request ngoài ý muốn |
-| `ThreadLocal` | Một thread | Thuận tiện cho call stack đồng bộ trên cùng thread | Thread pool tái sử dụng; async chuyển thread không tự thấy |
-| Per-target/per-this aspect | Đối tượng tương ứng nếu mô hình hỗ trợ | State theo đối tượng | Không tương đương mỗi request |
-| Per-control-flow aspect | Một dynamic flow được chọn nếu mô hình hỗ trợ | Có thể giữ state theo lần đi vào root | Không mặc định lan qua async/thread khác |
-| Context theo task/request | Một đơn vị nghiệp vụ được định nghĩa | Phù hợp async khi có propagation | Phải thiết kế capture, restore, ownership, expiry |
+| Advice local variable | One advice invocation | Natural isolation, cleans up with call stack | Not automatically shared across multiple join points |
+| Explicit parameter/context | Call or logical operation | Clear ownership and API visibility | Must pass data through intermediate layers |
+| Singleton aspect field | One long-lived instance | Fits synchronized aggregate state | Race risk and unintended request retention |
+| `ThreadLocal` | One thread | Convenient for synchronous call stacks on one thread | Thread pool reuse; async thread hops do not see it automatically |
+| Per-target/per-this aspect | Corresponding object if model supports | Per-object state | Not equivalent to per-request |
+| Per-control-flow aspect | A selected dynamic flow if model supports | Can hold state per root entry | Does not propagate by default across async/other threads |
+| Per-task/request context | A defined business unit | Fits async when propagation is wired | Must design capture, restore, ownership, expiry |
 
-**Không có lựa chọn tốt nhất cho mọi trạng thái.** Bắt đầu với biến cục bộ hoặc context tường minh; chỉ đưa trạng thái sang cơ chế sống dài hơn khi thật sự cần các điểm can thiệp khác nhau cùng truy cập.
+**No single option wins for all state.** Start with local variables or explicit context; promote state to a longer-lived mechanism only when different interception points genuinely need shared access.
 
-## 3. Cơ chế `ThreadLocal` trong Java
+## 3. How `ThreadLocal` works in Java
 
-Một `ThreadLocal<T>` đóng vai trò **khóa** để mỗi thread có một giá trị gắn riêng. Các thao tác cơ bản:
+A `ThreadLocal<T>` acts as a **key** so each thread has its own attached value. Basic operations:
 
-- `get()`: đọc giá trị liên kết với **thread hiện tại**. Với `new ThreadLocal<>()`, chưa gán thì thường nhận `null`.
-- `set(value)`: thiết lập giá trị cho thread hiện tại.
-- `remove()`: bỏ mapping của thread hiện tại; lần `get()` sau có thể dùng `initialValue()`/supplier nếu có.
-- `ThreadLocal.withInitial(supplier)`: tạo giá trị ban đầu khi thread gọi `get()` mà chưa có giá trị, theo hợp đồng Java.
+- `get()`: reads the value associated with the **current thread**. With `new ThreadLocal<>()`, if unassigned it typically returns `null`.
+- `set(value)`: sets the value for the current thread.
+- `remove()`: clears the current thread's mapping; a subsequent `get()` may invoke `initialValue()`/supplier if present.
+- `ThreadLocal.withInitial(supplier)`: creates an initial value when a thread calls `get()` without a mapping, per the Java contract.
 
-Không nên coi `get()` là tra cứu theo request ID. Nếu hai request đi qua cùng thread ở những thời điểm khác nhau, chúng có thể dùng **cùng entry của ThreadLocal** nếu code không thay/xóa đúng cách.
+Do not treat `get()` as a lookup by request ID. If two requests run on the same thread at different times, they can access the **same `ThreadLocal` entry** if code does not replace/remove it properly.
 
-### 3.1. `withInitial` không biến giá trị thành per-request
+### 3.1. `withInitial` does not make values per-request
 
-Ví dụ:
+Example:
 
 ```java
 ThreadLocal<StringBuilder> scratch =
         ThreadLocal.withInitial(StringBuilder::new);
 ```
 
-Mỗi thread có thể tạo một `StringBuilder` lần đầu, rồi **tái sử dụng cùng builder qua nhiều tác vụ** nếu không `remove()` hoặc reset. Nếu buffer chứa dữ liệu lớn của request trước, nội dung/bộ nhớ có thể tồn tại dài hơn mong muốn.
+Each thread creates a `StringBuilder` the first time and then **reuses the same builder across many tasks** unless `remove()` or reset is called. If the buffer holds large data from a prior request, its contents/memory can persist longer than wanted.
 
-Đừng suy rằng supplier của `withInitial` chạy lại mỗi khi bắt đầu một logical request. Nó hoạt động theo trạng thái mapping của **thread**.
+Do not infer that `withInitial`'s supplier runs anew at the start of every logical request. It operates according to the **thread's** mapping state.
 
-### 3.2. Weak key không tự bảo đảm value được giải phóng
+### 3.2. Weak keys do not guarantee values are freed
 
-Cách giữ entry nội bộ của JVM có thể sử dụng tham chiếu yếu tới key `ThreadLocal`, nhưng value trong entry vẫn có thể được giữ **mạnh** cho tới khi được dọn bởi hành vi của map/thread. Điều này khiến việc tạo vô hạn các `ThreadLocal` ngắn hạn trên worker lâu sống có nguy cơ giữ object ngoài ý muốn.
+Internal JVM entry storage may hold a weak reference to the `ThreadLocal` key, yet the entry's value can remain **strongly referenced** until cleared by map/thread activity. Creating unbounded short-lived `ThreadLocal` instances on long-lived workers therefore risks unintended object retention.
 
-Không nên dựa vào việc key biến mất hoặc gọi `System.gc()` để thay `remove()`. Hành vi dọn phụ thuộc cài đặt và hoạt động tương lai của thread; **cleanup có chủ đích tại biên công việc** đáng tin hơn.
+Do not rely on keys disappearing or call `System.gc()` in place of `remove()`. Cleanup behavior depends on implementation and future thread activity; **intentional cleanup at work boundaries** is far more reliable.
 
-### 3.3. Không đồng nhất `set(null)` với `remove()`
+### 3.3. Do not equate `set(null)` with `remove()`
 
-`set(null)` có thể để lại một entry có value null; `remove()` xóa liên kết của thread. Với `withInitial`, kết quả `get()` sau hai thao tác này còn có thể khác nhau: sau `remove()`, supplier có thể chạy lại; sau `set(null)`, `get()` có thể trả null mà không gọi supplier.
+`set(null)` can leave behind an entry whose value is `null`; `remove()` deletes the thread's binding. With `withInitial`, `get()` behavior after these two calls can also differ: after `remove()`, the supplier can run again; after `set(null)`, `get()` may return `null` without calling the supplier.
 
-Khi muốn dọn sạch context, dùng `remove()` theo hợp đồng. Khi cần phân biệt “không có mapping” và “giá trị null hợp lệ”, cần một biểu diễn trạng thái rõ hoặc một scope abstraction.
+When you want to clean up context, call `remove()` per contract. When you must distinguish "no binding" from "a valid `null` value", design an explicit state representation or scope abstraction.
 
-## 4. Vì sao nhóm luồng làm lỗi trở nên khó phát hiện?
+## 4. Why do thread pools make these bugs harder to detect?
 
-Một nhóm luồng thường có số worker hữu hạn và tái sử dụng:
+A thread pool typically has a bounded set of reused workers:
 
 ```text
 Time 1: Worker-1 handles Request-A
@@ -141,27 +141,27 @@ Time 3: Worker-2 handles Request-C
             CONTEXT.get()  -> null or own value
 ```
 
-Request B có thể thấy dữ liệu A; Request C lại không có lỗi. Tùy task được scheduler giao cho thread nào, lỗi có thể **không ổn định**, xuất hiện ngẫu nhiên dưới tải.
+Request B can observe A's data, while Request C sees no error. Depending on which thread the scheduler assigns a task to, the bug may be **intermittent**, appearing randomly under load.
 
-Một worker thread có thể sống suốt vòng đời ứng dụng, vì vậy dữ liệu stale trong ThreadLocal có thể tiếp tục reachable tới khi được dọn hoặc worker kết thúc. Nếu value giữ request context, user data, credentials, payload, target hay resource, có thể gây **rò rỉ ngữ cảnh và giữ bộ nhớ**.
+A worker thread can live for the lifetime of the application, so stale data in `ThreadLocal` can stay reachable until cleared or the worker exits. If the value holds a request context, user data, credentials, payload, target, or resource, it can cause **context leaks and memory retention**.
 
-### 4.1. Cùng một pool, hai loại nguy cơ
+### 4.1. One pool, two categories of risk
 
-**Nguy cơ tính đúng:** tác vụ sau đọc trạng thái cũ và áp sai correlation ID, identity hoặc thông tin kiểm tra quyền.
+**Correctness risk:** a later task reads stale state and applies the wrong correlation ID, identity, or authorization data.
 
-**Nguy cơ vòng đời:** thread còn sống giữ object mà request trước đã hoàn tất, làm nó không được GC thu gom đúng nhu cầu; nó có thể tiếp tục giữ một đồ thị dữ liệu lớn.
+**Lifetime risk:** a live thread retains objects from an already-completed request, preventing GC reclamation as expected; it may keep a large object graph alive.
 
-Cùng một lỗi thiếu teardown có thể tạo cả hai. Một heap không tăng mãi không có nghĩa không nguy hiểm: chỉ một identity sai được tái sử dụng cũng có thể gây lỗi bảo mật.
+The exact same missing-teardown bug can cause both. A heap that does not grow forever does not mean there is no hazard: even a single reused wrong identity can create a security breach.
 
-### 4.2. Không sửa bằng cách “luôn dùng nhiều thread hơn”
+### 4.2. Do not fix it by "just using more threads"
 
-Tăng kích thước pool không dọn context. Nó chỉ làm lỗi phân bố khác và có thể tăng số entry được giữ. Đổi executor, restart thường xuyên hoặc dùng `System.gc()` cũng không thay thế hợp đồng scope.
+Increasing pool size does not clear contexts. It only changes error distribution and may increase the number of retained entries. Swapping executors, restarting frequently, or calling `System.gc()` does not replace a scope contract either.
 
-Biện pháp gốc là **không giữ state request sau biên kết thúc công việc** và không coi worker là request.
+The root fix is **not keeping request state past the end-of-work boundary** and never equating a worker with a request.
 
-## 5. Scope an toàn: lưu trước, thiết lập, khôi phục
+## 5. Safe scopes: save previous, set, restore
 
-Nếu nhiều advice hoặc phương thức trong **cùng call stack đồng bộ** cần context, hãy mô hình hóa một scope:
+If multiple advice blocks or methods on the **same synchronous call stack** need context, model a scope:
 
 ```text
 previous = CONTEXT.get()
@@ -175,14 +175,14 @@ finally:
         CONTEXT.set(previous)
 ```
 
-Đây là giả mã. Nó có hai điểm mạnh:
+This is pseudocode. It has two strengths:
 
-1. Dọn state trên đường **return lẫn throw**.
-2. Cho phép **nested scope** trả lại state của outer thay vì luôn xóa mọi thứ.
+1. Cleans up state on both **return and throw** paths.
+2. Allows **nested scopes** to restore the outer state instead of always wiping everything.
 
-### 5.1. Vì sao `remove()` vô điều kiện không đủ cho nested scope?
+### 5.1. Why unconditional `remove()` is insufficient for nested scopes
 
-Ví dụ:
+Example:
 
 ```text
 Outer starts: context = A
@@ -191,36 +191,36 @@ Outer starts: context = A
 Outer continues: context = missing (A lost)
 ```
 
-Nếu inner **khôi phục A** sau khi kết thúc, outer vẫn có dữ liệu đúng. Cách dọn nên là **khôi phục trạng thái trước đó** theo ownership, không chỉ “xóa mọi context khi tôi xong”.
+If inner **restores A** when it finishes, outer still has the right data. Cleanup should mean **restoring the prior state** according to ownership, not just "delete all context when I finish."
 
-Nếu code chỉ cho phép một scope top-level và không bao giờ lồng, `remove()` trong `finally` thường đủ; nhưng đừng mở rộng giả định đó sang luồng điều khiển phức tạp.
+If code allows only one top-level scope and never nests, `remove()` in `finally` is usually sufficient; never carry that assumption over to complex control flows.
 
-### 5.2. Scope theo token và `AutoCloseable`
+### 5.2. Token scopes and `AutoCloseable`
 
-Trong Java có thể tạo một class scope nhận context mới, ghi lại context trước đó, rồi triển khai `AutoCloseable.close()` để khôi phục. Sử dụng `try-with-resources` sẽ giúp đường thoát rõ ràng.
+In Java, you can build a scope class that takes the new context, records the previous context, and implements `AutoCloseable.close()` to restore it. Using `try-with-resources` makes exit paths clear.
 
-Tuy nhiên, **không được tự gọi `close()` từ thread khác** với thread đã mở nếu scope dùng `ThreadLocal`: như vậy nó sẽ tác động vào ThreadLocal của **thread đang đóng**, không phải thread đã thiết lập trước đó. Một thiết kế mạnh có thể kiểm tra owner thread và thứ tự LIFO khi cho phép nested scope.
+However, **never call `close()` from a different thread** than the one that opened it if the scope uses `ThreadLocal`: doing so modifies the `ThreadLocal` of the **closing thread**, not the thread that set it earlier. A robust design can verify owner thread and LIFO order when nested scopes are permitted.
 
-### 5.3. Nếu khởi tạo scope thất bại?
+### 5.3. What if scope initialization fails?
 
-Nếu việc kiểm tra quyền, cấp context hoặc bắt đầu tài nguyên ném lỗi **trước khi scope hoạt động**, cần biết có phần nào đã được cấp và cần rollback không. Không `pop()` một stack nếu `push()` chưa thành công; không `remove()` context của parent vì một scope con không mở xong.
+If authorization checks, context allocation, or resource acquisition throws **before the scope is active**, know what was already allocated and whether rollback is needed. Do not `pop()` a stack if `push()` did not succeed; do not `remove()` a parent's context because a child scope failed to open.
 
-Không dùng một `finally` mơ hồ không biết chính xác ownership để dọn những tài nguyên do thành phần khác tạo.
+Do not use a vague `finally` block unaware of exact ownership to clean up resources created by another component.
 
-## 6. Per-thread khác per-control-flow và per-invocation
+## 6. Per-thread vs. per-control-flow and per-invocation
 
-Một số mô hình AOP có chính sách tạo instance **theo dynamic control flow**, ví dụ các thuật ngữ `cflow`/`percflow` trong những ngôn ngữ AOP hỗ trợ chúng. Đây **không phải** từ khóa của Java hay API chung cho mọi cơ chế.
+Some AOP models provide instance policies based on **dynamic control flow**, such as terms like `cflow`/`percflow` in AOP languages supporting them. These are **not** Java keywords or universal APIs across all mechanisms.
 
-Cần phân biệt:
+Distinguish:
 
-- **`cflow(P)`** có thể dùng để *lọc join point* nằm trong call flow của điểm P.
-- **`percflow(P)`** trong mô hình hỗ trợ có thể định nghĩa **một aspect instance cho mỗi activation** của flow P.
-- **`ThreadLocal`** chỉ cung cấp **dữ liệu riêng cho thread đang chạy**; nó không tự tạo per-flow instance khi P được vào hoặc tự xóa khi P thoát.
-- **Per-invocation** có thể dùng biến cục bộ trong advice; không cần ThreadLocal nếu chỉ một lần advice dùng state.
+- **`cflow(P)`** can *filter join points* occurring within the call flow of point P.
+- **`percflow(P)`** in supporting models can define **one aspect instance per activation** of flow P.
+- **`ThreadLocal`** merely provides **per-thread storage for the running thread**; it does not automatically create a per-flow instance when P is entered or delete it when P exits.
+- **Per-invocation** can use local variables inside advice; `ThreadLocal` is unnecessary if only one advice execution uses the state.
 
-Một thread có thể thực hiện nhiều flow **tuần tự**, hoặc có flow **lồng nhau**. Vì vậy `ThreadLocal<Aspect>` đặt một giá trị duy nhất và không hỗ trợ restore có thể làm hỏng per-flow semantics khi inner kết thúc.
+One thread can execute multiple flows **sequentially** or have **nested** flows. Hence a `ThreadLocal<Aspect>` holding a single value without restoration can break per-flow semantics when an inner flow ends.
 
-### 6.1. Call stack không tự đi qua biên async
+### 6.1. Call stacks do not cross async boundaries automatically
 
 ```text
 Thread-A: request.handle()
@@ -232,54 +232,54 @@ Thread-A: request.handle()
 Thread-B:                 task.run()
 ```
 
-Task chạy trên B có **một call stack khác**. Không có quy tắc chung rằng `cflow` đồng bộ của A tự kéo dài qua B, và một ThreadLocal trong A cũng không tự có mặt trong B.
+The task running on B has a **different call stack**. There is no universal rule that synchronous `cflow` on A automatically extends to B, and a `ThreadLocal` on A is not automatically present on B.
 
-Nếu một công nghệ AOP hỗ trợ context propagation hoặc asynchronous-aware flow, cần kiểm tra ngữ nghĩa thực tế. Không dùng một ví dụ ThreadLocal để suy rộng thành hành vi của mọi bộ weaving.
+If an AOP technology supports context propagation or async-aware flows, check its actual semantics. Do not generalize a `ThreadLocal` example into the behavior of every weaver.
 
-### 6.2. Mục tiêu là logical request hay thread?
+### 6.2. Is the target a logical request or a thread?
 
-Một logical request có thể bao gồm nhiều task; cùng một thread có thể chạy nhiều logical request. Nếu trạng thái phải thuộc request thay vì thread, có thể nên dùng **context object tường minh** hoặc một cơ chế truyền context được thiết kế cho async, với biên dọn xác định.
+A logical request can span multiple tasks; a single thread can execute multiple logical requests. If state must belong to the request rather than the thread, consider an **explicit context object** or an async-designed context carrier with a well-defined cleanup boundary.
 
-ThreadLocal chỉ là **một phương tiện lưu dữ liệu trên đoạn đồng bộ trong thread**, không phải câu trả lời tự động cho lifecycle xuyên task.
+`ThreadLocal` is merely **a way to store data across synchronous execution on a thread**, not an automatic answer for cross-task lifecycles.
 
-## 7. `InheritableThreadLocal` và giới hạn với thread pool
+## 7. `InheritableThreadLocal` and its limits with thread pools
 
-Java có `InheritableThreadLocal<T>` cho phép một thread mới tạo kế thừa giá trị từ parent tại thời điểm tạo thread, theo hợp đồng tương ứng. Điều này **không đồng nghĩa** tự truyền context sang mọi task được submit cho thread pool.
+Java provides `InheritableThreadLocal<T>`, allowing a newly created thread to inherit values from its parent at thread creation time under its contract. This **does not mean** automatic context transfer to every task submitted to a thread pool.
 
-Vì sao?
+Why?
 
-1. Worker trong pool có thể đã được tạo **trước khi** request có context.
-2. Một worker có thể được tạo trong bối cảnh request A rồi được tái sử dụng cho B; giá trị inherited khi tạo thread không tự đổi theo từng `submit`.
-3. Nếu giá trị kế thừa là một object mutable, các thread có thể chia sẻ tham chiếu tới cùng object theo mặc định hoặc theo quy tắc `childValue` của triển khai.
-4. Dữ liệu nhạy cảm từ parent có thể vô tình tồn tại trên thread con lâu hơn dự kiến.
+1. Pool workers may already have been created **before** the request had context.
+2. A worker might be created during request A and later reused for B; the value inherited at thread creation does not automatically update on each `submit`.
+3. If the inherited value is a mutable object, threads may share a reference to the same object by default or per the implementation's `childValue` rules.
+4. Sensitive data from a parent may linger on child threads longer than intended.
 
-Vì thế `InheritableThreadLocal` không phải giải pháp chung cho truyền request context vào executor. Với nhóm luồng sống lâu, cần **gói công việc với context capture/restore tại thời điểm submit/run**, hoặc truyền dữ liệu rõ qua tham số.
+Therefore `InheritableThreadLocal` is not a general solution for passing request context to executors. With long-lived thread pools, you must **wrap work with context capture/restore at submit/run time**, or pass data explicitly via parameters.
 
-### 7.1. Capture context khi nào?
+### 7.1. When to capture context?
 
-Có ít nhất hai thời điểm:
+There are at least two moments:
 
-- **Submit time:** caller tạo task khi đang giữ correlation ID; có thể snapshot ID ở thời điểm này.
-- **Execution time:** worker nhận task về sau, có thể đã chạy công việc khác; đọc ThreadLocal của worker không nói gì về caller đã submit.
+- **Submit time:** the caller creates the task while holding the correlation ID; the ID can be snapshotted here.
+- **Execution time:** the worker picks up the task later, possibly after running other work; reading the worker's `ThreadLocal` says nothing about which caller submitted it.
 
-Một propagation wrapper đúng thường capture **metadata cần thiết từ caller tại submit**, sau đó mở scope **trong worker khi task chạy** và khôi phục state cũ khi task kết thúc.
+A proper propagation wrapper captures **needed metadata from the caller at submit time**, then opens a scope **on the worker when the task runs**, and restores prior state when the task finishes.
 
-Nếu một task được submit sau khi request scope đã đóng, việc capture lúc đó có thể ra dữ liệu khác; không nên âm thầm đoán request “gần nhất”.
+If a task is submitted after the request scope has already closed, capturing then may yield different data; do not silently guess the "most recent" request.
 
-### 7.2. Tránh capture toàn bộ đối tượng request
+### 7.2. Avoid capturing the entire request object
 
-Không phải mọi thứ trong context đều nên truyền:
+Not everything in context should be propagated:
 
-- Truyền **correlation ID bất biến** có thể đủ cho tracing.
-- Truyền đối tượng identity/authorization phải dựa trên hợp đồng tin cậy và thời hạn hiệu lực.
-- Truyền connection, lock, mutable transaction hoặc request-scoped resource sang task chạy muộn có thể làm nó bị dùng sau khi đóng.
-- Truyền `ThreadLocal` value là cùng một mutable object sang nhiều worker có thể tạo race condition; việc value nằm trong ThreadLocal ở mỗi worker **không tự sao chép sâu object**.
+- Passing an **immutable correlation ID** may suffice for tracing.
+- Passing identity/authorization objects must rely on trust contracts and validity periods.
+- Passing connections, locks, mutable transactions, or request-scoped resources to a delayed task can cause use-after-close bugs.
+- Passing a `ThreadLocal` value referencing the same mutable object to multiple workers can create race conditions; sitting inside each worker's `ThreadLocal` **does not deep-copy the object**.
 
-Thiết kế propagation phải nói rõ **trường dữ liệu nào được copy**, quyền sở hữu ra sao và khi nào bị xóa.
+Propagation design must specify **which fields are copied**, who owns them, and when they are cleared.
 
-## 8. Mô hình AOP qua proxy: trạng thái được đặt ở đâu?
+## 8. Proxy-based AOP: where is state placed?
 
-Một JDK dynamic proxy có thể chặn lời gọi phương thức **qua giao diện của proxy**. Giả sử handler tạo scope:
+A JDK dynamic proxy can intercept method calls **through the proxy interface**. Suppose the handler creates a scope:
 
 ```text
 caller -> proxy handler
@@ -291,34 +291,34 @@ caller -> proxy handler
         result / error
 ```
 
-Các phương thức chạy đồng bộ trên cùng thread bên trong target có thể đọc ThreadLocal. Tuy nhiên:
+Methods running synchronously on the same thread inside the target can read `ThreadLocal`. However:
 
-- Caller giữ **đối tượng gốc** và gọi trực tiếp có thể bypass proxy và scope.
-- **Self-invocation** `this.otherMethod()` trong target có thể không quay lại proxy; nếu scope được mở ở entry bên ngoài thì method bên trong vẫn có thể đọc context, nhưng **advice riêng của method bên trong** có thể không được kích hoạt.
-- JDK proxy không tự chặn field access, constructor, private method hoặc mọi loại join point.
-- Handler phải phân biệt những phương thức thuộc pointcut và tránh áp dụng scope nhầm cho `Object` methods hoặc overload khác.
-- Nếu một interceptor ngoài short-circuit trước khi handler/guard cần thiết chạy, scope có thể không được mở.
-- Nếu around advice gọi tiếp nhiều lần để retry, phải xác định scope mở **mỗi attempt** hay cho cả logical request.
+- A caller holding the **raw target** and calling it directly bypasses both proxy and scope.
+- **Self-invocation** `this.otherMethod()` inside the target may not route back through the proxy; if the scope was opened at an outer entry, the inner method can still read context, yet **advice specific to the inner method** may not run.
+- JDK proxies do not intercept field access, constructors, private methods, or arbitrary join points.
+- The handler must distinguish methods belonging to the pointcut and avoid accidentally scoping `Object` methods or unintended overloads.
+- If an outer interceptor short-circuits before the required handler/guard runs, the scope may not open.
+- If an around advice proceeds multiple times for retries, define whether the scope opens **per attempt** or once for the whole logical request.
 
-### 8.1. Thứ tự context và retry
+### 8.1. Ordering of context and retry
 
 ```text
 ContextScope(Retry(Target))
 ```
 
-Có thể mở một context cho logical request và giữ nó qua nhiều attempts.
+This can open one context for the logical request and keep it across multiple attempts.
 
 ```text
 Retry(ContextScope(Target))
 ```
 
-Có thể mở context mới cho mỗi attempt nếu phần đuôi của chain được chạy lại. Mỗi phương án có ý nghĩa khác về tracing span, timing, identity snapshot và cleanup.
+This can open a new context for each attempt if the tail of the chain re-runs. Each layout has different implications for tracing spans, timing, identity snapshots, and cleanup.
 
-Không mặc định thứ tự trong một bộ AOP; phải kiểm tra precedence của cơ chế sử dụng và **lời gọi thực tế tới `proceed`**.
+Do not assume ordering in an AOP framework; check the precedence rules of the mechanism in use and the **actual calls to `proceed`**.
 
-### 8.2. Cleanup có được bảo đảm khi target throw?
+### 8.2. Is cleanup guaranteed when the target throws?
 
-Nếu handler dùng:
+If the handler uses:
 
 ```text
 scope = open()
@@ -328,20 +328,20 @@ finally:
     scope.close()
 ```
 
-thì scope đóng trên đường return/throw thông thường. Nhưng nếu `open()` đã cấp một phần tài nguyên rồi lỗi trước `try`, phải có chiến lược cleanup cho cấp phát từng phần. Nếu `close()` tự ném lỗi, nó có thể **che lỗi nghiệp vụ gốc**; hợp đồng phải quy định cách xử lý.
+then the scope closes on normal return and throw paths. However, if `open()` partially acquires resources and fails before entering `try`, you need a cleanup strategy for partial allocation. If `close()` itself throws, it can **mask the original business error**; the contract must specify how to handle it.
 
-## 9. Ví dụ Java 17 chạy độc lập: proxy, scope lồng nhau, thread pool và propagation
+## 9. Standalone Java 17 example: proxy, nested scopes, thread pool, and propagation
 
-Chương trình sau minh họa bốn tình huống bằng **JDK thuần**:
+The following program illustrates four scenarios using **plain JDK**:
 
-1. Proxy mở scope theo ID của một lần gọi, rồi khôi phục context trước đó kể cả khi target ném ngoại lệ.
-2. Nested scope `outer` bao một lời gọi proxy `inner`: khi lời gọi trong kết thúc, trạng thái của outer được khôi phục.
-3. Một `newSingleThreadExecutor()` chạy hai task tuần tự trên **cùng worker**: task đầu cố ý để lại `ThreadLocal`, task sau nhìn thấy giá trị stale.
-4. Caller giữ context `parent` và submit task: worker **không tự nhận** context ấy; một wrapper tường minh đưa correlation ID sang worker rồi dọn khi task hoàn tất.
+1. Proxy opens a scope using an invocation's ID and restores the previous context even when the target throws an exception.
+2. Nested scope `outer` wraps a proxy call `inner`: when the inner call ends, outer's state is restored.
+3. A `newSingleThreadExecutor()` runs two tasks sequentially on the **same worker**: the first task intentionally leaves `ThreadLocal` behind, and the second sees the stale value.
+4. Caller holds context `parent` and submits a task: the worker **does not automatically receive** that context; an explicit wrapper passes the correlation ID to the worker and cleans up when the task completes.
 
-Ví dụ chỉ minh họa dữ liệu tương quan là chuỗi, không truyền identity bảo mật hoặc transaction. Nó không phải một hệ AOP tự động biến đổi bytecode.
+The example models correlation data as strings only, without propagating security identities or transactions. It is not an automatic bytecode-weaving AOP framework.
 
-Lưu toàn bộ thành `ThreadStateAopDemo.java`:
+Save the complete code as `ThreadStateAopDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -462,7 +462,7 @@ public class ThreadStateAopDemo {
             pool.submit(() -> {
                 CONTEXT.set("stale");
                 System.out.println("UNSAFE set " + current());
-                // Cố ý không remove() để tái hiện lỗi.
+                // Intentionally omit remove() to reproduce the bug.
             }).get();
 
             pool.submit(() -> {
@@ -496,14 +496,14 @@ public class ThreadStateAopDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac -encoding UTF-8 ThreadStateAopDemo.java
 java ThreadStateAopDemo
 ```
 
-**Stdout dự kiến chính xác** khi chạy chương trình này:
+**Exact expected stdout** when running this program:
 
 ```text
 OUTER before outer
@@ -528,90 +528,90 @@ PARENT after tasks parent
 MAIN final none
 ```
 
-### 9.1. Vì sao `OUTER after outer` đúng?
+### 9.1. Why is `OUTER after outer` right?
 
-`main` mở `Scope("outer")`, sau đó gọi `proxy.handle("inner")`. Proxy đọc `previous="outer"`, thiết lập `"inner"`, gọi target rồi đóng scope. `Scope.close()` **khôi phục `"outer"`**, không xóa toàn bộ state của main thread.
+`main` opens `Scope("outer")`, then calls `proxy.handle("inner")`. The proxy reads `previous="outer"`, sets `"inner"`, calls the target, and closes the scope. `Scope.close()` **restores `"outer"`** instead of clearing the main thread's entire state.
 
-Nếu handler chỉ gọi `CONTEXT.remove()` khi `inner` kết thúc, dòng `OUTER after` sẽ sai: scope cha vẫn đang chạy nhưng dữ liệu đã bị mất.
+If the handler had simply called `CONTEXT.remove()` when `inner` ended, the `OUTER after` line would be wrong: the parent scope is still running, yet its data was wiped.
 
-### 9.2. Vì sao lỗi `bad` không để lại context?
+### 9.2. Why does the `bad` error not leave context behind?
 
-`WorkService.handle("bad")` ném `IllegalArgumentException`. `callTarget` bóc `InvocationTargetException` để giữ nguyên lỗi gốc; handler ghi `THROW` rồi truyền lỗi. Dù lỗi xảy ra, `try-with-resources` vẫn gọi `Scope.close()` cho scope đã mở.
+`WorkService.handle("bad")` throws `IllegalArgumentException`. `callTarget` unwraps `InvocationTargetException` to preserve the original error; the handler logs `THROW` and rethrows. Even though an error occurs, `try-with-resources` still calls `Scope.close()` for the opened scope.
 
-Vì trước `bad` main thread không có context, close gọi `remove()`, do đó `MAIN after error=none`.
+Because the main thread had no context before `bad`, `close` invokes `remove()`, giving `MAIN after error=none`.
 
-### 9.3. Vì sao `REUSED saw stale` xuất hiện?
+### 9.3. Why does `REUSED saw stale` appear?
 
-`Executors.newSingleThreadExecutor()` tuần tự thực hiện các task trên một worker (trừ trường hợp cần thay worker do lỗi). Trong ví dụ các task hoàn thành bình thường, và `Future.get()` giúp main đợi task trước xong mới gửi/kiểm tra tiếp.
+`Executors.newSingleThreadExecutor()` executes tasks sequentially on one worker (unless a worker must be replaced after an unhandled failure). In the example, tasks complete normally, and `Future.get()` ensures `main` waits for each task before submitting/checking the next.
 
-Task thứ nhất đặt `"stale"` và cố ý **không dọn**. Task tiếp theo chạy trên worker đó và thấy giá trị cũ. Nó gọi `remove()` để những task sau bắt đầu sạch.
+The first task sets `"stale"` and intentionally **does not clean up**. The next task runs on that same worker and sees the old value. It calls `remove()` so subsequent tasks start clean.
 
-Phần “UNSAFE” là đoạn **cố tình sai để học**, không phải mẫu code nên dùng trong hệ thật.
+The "UNSAFE" block is **intentionally buggy for learning**, not a pattern to use in production systems.
 
-### 9.4. Vì sao `ASYNC default none`?
+### 9.4. Why `ASYNC default none`?
 
-Main thread đang giữ `"parent"` nhưng worker thread không tự thừa hưởng `ThreadLocal` thông thường. Task async đọc ThreadLocal của **chính worker**. Worker đã được dọn từ task trước, nên nó thấy `none`.
+The main thread holds `"parent"`, yet the worker thread does not automatically inherit a plain `ThreadLocal`. The async task reads the **worker's own** `ThreadLocal`. Since the worker was cleaned in the preceding task, it sees `none`.
 
-### 9.5. Vì sao explicit propagation không làm lẫn context?
+### 9.5. Why does explicit propagation avoid mixing context?
 
-Main thread capture **chuỗi correlation ID** `"parent"`, submit một task sử dụng `new Scope(captured)` **trên worker**. Worker thấy `parent` trong scope; khi task kết thúc, scope khôi phục previous của worker (ở ví dụ là null), rồi `ASYNC cleaned none`.
+The main thread captures the **correlation ID string** `"parent"`, then submits a task using `new Scope(captured)` **on the worker**. The worker sees `parent` inside the scope; when the task finishes, the scope restores the worker's previous value (`null` here), giving `ASYNC cleaned none`.
 
-Main thread vẫn ở scope parent, nên `PARENT after tasks parent`; sau khi parent close, `MAIN final none`.
+The main thread stays in the `parent` scope, so `PARENT after tasks parent`; after `parent` closes, `MAIN final none`.
 
-**Điều quan trọng:** wrapper không chuyển trực tiếp toàn bộ ThreadLocalMap và không chia sẻ một object request mutable. Nó truyền **một giá trị đơn giản, được lựa chọn có chủ đích**.
+**Important:** the wrapper does not transfer the entire `ThreadLocalMap` directly and does not share a mutable request object. It transfers **a single, deliberately chosen value**.
 
-### 9.6. Vì sao `Scope` giữ `owner`?
+### 9.6. Why does `Scope` track `owner`?
 
-Một `Scope` dựa trên ThreadLocal chỉ được đóng ở thread đã mở. Nếu đóng trên thread khác, nó sẽ restore dữ liệu trong ThreadLocal của **thread đang gọi close**, không phải của owner. Kiểm tra `Thread.currentThread() != owner` giúp phát hiện việc dùng sai mô hình trong ví dụ.
+A `ThreadLocal`-based `Scope` must only be closed on the thread that opened it. Closing it on another thread restores data in the **closing thread's** `ThreadLocal`, not the owner's. Checking `Thread.currentThread() != owner` catches misuse in the example.
 
-Ví dụ vẫn không có stack token kiểm tra thứ tự LIFO giữa nhiều scope; cần sử dụng `try-with-resources` đúng cấu trúc. Một abstraction sản xuất có thể cần chống đóng sai thứ tự, khởi tạo/đóng lặp, hủy task và logging lỗi cleanup có hệ thống.
+The example still lacks a token stack checking LIFO ordering across multiple scopes; `try-with-resources` must be structured properly. A production abstraction may need protection against out-of-order closing, duplicate open/close, task cancellation, and systematic cleanup error logging.
 
-### 9.7. Giới hạn của chương trình
+### 9.7. Limitations of the program
 
-- JDK dynamic proxy chỉ chặn lời gọi đi qua **giao diện `WorkPort`**; không weave bytecode của `WorkService`.
-- Handler lọc phương thức `handle(String)`; lời gọi trực tiếp vào target gốc sẽ không đi qua handler.
-- `Scope` là mô hình thủ công, không có bộ AOP tự lựa chọn pointcut theo annotation, field access hay constructor.
-- Ví dụ chạy tuần tự trong mỗi task; không minh họa một shared mutable context được truy cập đồng thời từ hai thread.
-- Correlation ID là chuỗi mô phỏng; không phải giấy phép kiểm tra quyền hay chứng nhận identity.
-- `ThreadLocal` dùng giá trị null để biểu thị “không có scope” trong bản học tập; nếu null có nghĩa nghiệp vụ hợp lệ, cần type/marker rõ hơn.
-- `pool.shutdown()` sau các `get()` hoàn tất giúp kết thúc executor; ứng dụng thật có lifecycle executor riêng.
-- Không được kết luận mọi `ThreadLocal` đều gây leak: leak xuất hiện khi **ownership/lifetime/teardown sai**, không phải chỉ vì API tồn tại.
+- JDK dynamic proxy only intercepts calls going through the **`WorkPort` interface**; it does not weave `WorkService` bytecode.
+- The handler filters for `handle(String)`; direct calls to the underlying target bypass the handler.
+- `Scope` is a manual model without an AOP engine selecting pointcuts by annotations, field access, or constructors.
+- Tasks run sequentially one after another; the example does not demonstrate a shared mutable context accessed concurrently by two threads.
+- Correlation ID is a simulated string, not an authorization capability or identity proof.
+- `ThreadLocal` uses `null` to represent "no scope" in this learning version; if `null` has valid business meaning, an explicit type/marker is needed.
+- `pool.shutdown()` after all `get()` calls completes executor teardown; real apps manage executor lifecycles separately.
+- Do not conclude that every `ThreadLocal` leaks: leaks happen when **ownership/lifetime/teardown are wrong**, not merely because the API exists.
 
-## 10. Khi có nhiều executor, callback và parallel processing
+## 10. With multiple executors, callbacks, and parallel processing
 
-Không phải mọi tác vụ chạy trên thread nhận request ban đầu:
+Not every task runs on the thread that originally received the request:
 
-- `ExecutorService.submit`: task có thể chạy trên worker khác, ngay cả khi code được gọi bên trong một method đang có context.
-- `CompletableFuture.supplyAsync`: phần việc có thể được lên lịch trên executor riêng hoặc common pool, tùy overload.
-- Callback không có ràng buộc về thread nhất định theo mọi API; không được giả định thread của producer luôn chạy consumer.
-- `parallelStream` có thể phân chia công việc ra nhiều worker; ThreadLocal của thread gọi không phải state tường minh cho toàn bộ tập.
-- Event loop/reactive-style processing có thể xen kẽ nhiều logical requests trên ít thread; lưu request vào ThreadLocal mà không ràng buộc callback dễ dẫn đến sai context.
-- Timer, scheduler hoặc message listener có thể chạy trên thread quản lý riêng.
+- `ExecutorService.submit`: tasks can run on another worker, even if called from inside a method holding context.
+- `CompletableFuture.supplyAsync`: work may be scheduled on a specified executor or the common pool, depending on overload.
+- Callbacks have no universal thread affinity across APIs; never assume the producer thread always runs the consumer.
+- `parallelStream` splits work across multiple workers; the calling thread's `ThreadLocal` is not explicit state for the whole collection.
+- Event loops/reactive-style processing interleave many logical requests on few threads; storing requests in `ThreadLocal` without binding callbacks easily corrupts context.
+- Timers, schedulers, or message listeners may run on their own managed threads.
 
-Bất cứ khi nào luồng điều khiển **có thể đổi thread**, phải xác định rõ cơ chế capture/restore; nếu không biết task đang chạy ở đâu, không dùng `ThreadLocal.get()` làm nguồn sự thật của logical request.
+Whenever control flow **can switch threads**, define capture/restore explicitly; if you do not know which thread runs a task, never use `ThreadLocal.get()` as the source of truth for the logical request.
 
-### 10.1. `CompletableFuture` và thời điểm kết thúc
+### 10.1. `CompletableFuture` and completion timing
 
-Một method trả `CompletableFuture<Result>` có thể trả về **trước khi** công việc hoàn tất. Nếu around advice mở ThreadLocal ở method đó và đóng scope ngay sau return, worker hoàn thành future về sau không còn call stack đồng bộ của method.
+A method returning `CompletableFuture<Result>` can return **before** the work finishes. If an around advice opens `ThreadLocal` on that method and closes the scope upon return, the worker completing the future later no longer runs inside the method's synchronous call stack.
 
-Nếu advice muốn ghi metric **thời gian hoàn thành tác vụ**, phải theo dõi completion stage hoặc cơ chế tương ứng theo hợp đồng, không chỉ đo thời gian method trả future.
+If advice aims to record **task completion duration**, it must observe the completion stage or equivalent contract, not just time until the method returns the future handle.
 
-### 10.2. Có nên truyền ThreadLocal qua mọi task?
+### 10.2. Should ThreadLocal be propagated to every task?
 
-Không nhất thiết. Truyền quá nhiều context có thể:
+Not necessarily. Propagating too much context can:
 
-- Giữ request/session/credential ngoài vòng đời;
-- Đưa dữ liệu nhạy cảm tới worker không cần dùng;
-- Kéo dài tài nguyên đã đóng;
-- Gây race nếu giá trị là object mutable dùng chung;
-- Làm hành vi khó tái hiện khi một task chạy rất muộn;
-- Khó dọn đúng nếu worker bị hủy/cancel giữa chừng.
+- Keep requests/sessions/credentials alive beyond their lifetime;
+- Expose sensitive data to workers that do not need it;
+- Extend the life of closed resources;
+- Cause races if values are shared mutable objects;
+- Make behavior hard to reproduce when a task runs much later;
+- Complicate cleanup if a worker is canceled mid-flight.
 
-Chỉ capture **những trường cần thiết**, ưu tiên các giá trị bất biến, xác định thời hạn và người sở hữu. Khi cần đầy đủ transaction context hoặc authorization, dùng giao thức/hợp đồng rõ, không copy tùy tiện.
+Capture only **needed fields**, prefer immutable values, and specify expiry and ownership. When full transaction context or authorization is required, use an explicit protocol/contract rather than copying blindly.
 
-## 11. ThreadLocal và an toàn bộ nhớ
+## 11. ThreadLocal and memory safety
 
-Một worker sống lâu có thể giữ `ThreadLocal` value qua nhiều lượt xử lý. Nếu value tham chiếu:
+A long-lived worker can hold a `ThreadLocal` value across many runs. If that value references:
 
 ```text
 Thread pool worker (long-lived)
@@ -628,27 +628,27 @@ RequestContext
      +--> Resource handle
 ```
 
-thì các object liên quan có thể còn reachable ngoài thời gian cần thiết. Đây có thể là **unintended retention**, dù heap không nhất thiết tăng mãi: một field giữ request gần nhất có thể chỉ giữ một đồ thị lớn, còn một map không giới hạn có thể giữ hàng nghìn đồ thị.
+then related objects stay reachable longer than needed. This can cause **unintended retention**, even if the heap does not grow monotonically: a single field holding the latest request might retain one large graph, while an unbounded map might retain thousands.
 
-Để điều tra:
+To investigate:
 
-1. Tạo workload tuần tự nhiều task trên cùng pool.
-2. Kiểm tra rằng sau mỗi task, **context cục bộ của task không còn tồn tại**.
-3. Quan sát số lượng object còn sống và paths to GC roots bằng công cụ heap analysis khi cần.
-4. Tìm ThreadLocalMap, callback, registry hoặc cache đang giữ value.
-5. Sửa tại nơi **thiết lập scope** hoặc nơi capture object, không chỉ gọi `System.gc()`.
+1. Run a sequential workload of many tasks on the same pool.
+2. Verify that after each task, **task-local context no longer exists**.
+3. Inspect live object counts and paths to GC roots using heap analysis tools when needed.
+4. Locate `ThreadLocalMap`, callbacks, registries, or caches holding references.
+5. Fix at **scope setup** or object capture sites, rather than just calling `System.gc()`.
 
-Một reference cycle không tự là memory leak trong tracing GC nếu không còn reachable từ root. Vấn đề là đường tham chiếu mạnh từ worker sống lâu tới dữ liệu đã hết vòng đời.
+A reference cycle is not by itself a memory leak under tracing GC if unreachable from roots. The problem is a strong reference path from a long-lived worker to expired data.
 
-### 11.1. `ThreadLocal.remove()` có giải quyết mọi tài nguyên không?
+### 11.1. Does `ThreadLocal.remove()` solve every resource?
 
-Không. Nó bỏ liên kết giá trị trong ThreadLocal của thread hiện tại. Nếu value chứa một socket/file/transaction còn mở, chỉ remove mapping **không tự đóng tài nguyên**.
+No. It removes the value binding in the current thread's `ThreadLocal`. If the value holds an open socket/file/transaction, removing the mapping **does not automatically close the resource**.
 
-Hợp đồng phải nêu ai thực hiện `close()`, `rollback()`, `unlock()` hoặc hủy registration nếu cần. Thứ tự cleanup cũng quan trọng: tài nguyên phải được đóng đúng owner và không còn được task async dùng.
+The contract must state who performs `close()`, `rollback()`, `unlock()`, or unregistration when needed. Cleanup order also matters: resources must be closed by the proper owner and no longer used by async tasks.
 
-### 11.2. Scope kéo dài quá lâu
+### 11.2. Overly broad scopes
 
-Nếu code mở một scope bao quanh toàn bộ vòng lặp worker:
+If code opens a scope around the entire worker loop:
 
 ```text
 openScope(requestA)
@@ -657,13 +657,13 @@ while (workerAlive):
 closeScope()
 ```
 
-scope đã bị đặt sai ranh giới. Mỗi task B/C sẽ vẫn nhìn thấy dữ liệu A. Đối với dữ liệu per-task, cần scope riêng **cho mỗi lượt thực thi**, không phải scope theo vòng đời worker.
+the scope boundary is placed wrong. Subsequent tasks B and C will keep seeing A's data. For per-task data, open a separate scope **for each execution**, not for the worker's lifetime.
 
-## 12. ThreadLocal không tự bảo đảm an toàn đồng thời
+## 12. ThreadLocal does not automatically guarantee concurrency safety
 
-Dù từng thread có giá trị riêng, **giá trị đó có thể là cùng một object** nếu chương trình đưa cùng tham chiếu vào nhiều thread.
+Even though each thread has its own slot, **that slot can hold the exact same object** if the program passes the same reference to multiple threads.
 
-Ví dụ:
+Example:
 
 ```text
 SharedMutableContext shared = ...
@@ -671,38 +671,38 @@ Thread A: TL.set(shared)
 Thread B: TL.set(shared)
 ```
 
-Đây là giả mã. A và B đọc `TL.get()` trên thread của mình, nhưng cả hai đều nhận **cùng object `shared`**. Các phép ghi vào field mutable của object đó vẫn cần đồng bộ hoặc một thiết kế sở hữu duy nhất.
+This is pseudocode. A and B call `TL.get()` on their own threads, yet both receive **the same `shared` object**. Writes to mutable fields on that object still require synchronization or a single-owner design.
 
-`ThreadLocal` bảo vệ **mapping theo thread**, không tự bảo vệ **nội dung mutable** được các thread chia sẻ bằng tham chiếu.
+`ThreadLocal` isolates the **per-thread mapping**, not **mutable contents** shared by reference across threads.
 
-### 12.1. Aspect singleton và `ThreadLocal`
+### 12.1. Singleton aspects and `ThreadLocal`
 
-Một aspect instance dùng chung có thể giữ field:
+A shared aspect instance may hold a field:
 
 ```java
 private final ThreadLocal<String> requestId =
         new ThreadLocal<>();
 ```
 
-Các thread có entry riêng, nhưng cần làm rõ:
+Threads have separate entries, yet you must clarify:
 
-- Field `ThreadLocal` sống theo aspect instance và có thể rất lâu;
-- Mỗi thread được set phải được restore/remove theo scope;
-- Không được trao nhầm context của thread sang async worker;
-- Nếu aspect tạo một `ThreadLocal` mới cho **mỗi invocation** và không cleanup, có thể tăng số key/value rác trên worker;
-- Nếu nhiều aspect cần cùng context, nên có abstraction ownership chung, không để mỗi aspect tự remove state do aspect khác đặt.
+- The `ThreadLocal` field lives as long as the aspect instance, potentially very long;
+- Every thread set must restore/remove per scope;
+- A thread's context must not be handed mistakenly to an async worker;
+- If the aspect allocates a new `ThreadLocal` **per invocation** without cleanup, garbage keys/values can accumulate on workers;
+- If multiple aspects share a context, provide a shared ownership abstraction instead of letting each aspect remove state set by another.
 
-Một lựa chọn kiến trúc là một **scope/interceptor ngoài cùng** sở hữu việc thiết lập/dọn context, những advice bên trong chỉ **đọc** thông qua API có hợp đồng rõ. Việc ghi hoặc thay đổi context nên giới hạn cho những thành phần được phép.
+One architectural option is an **outermost scope/interceptor** owning setup/teardown while inner advice only **reads** via a contractually defined API. Writing or mutating context should be restricted to authorized components.
 
-### 12.2. Dữ liệu bảo mật tuyệt đối không lấy từ ThreadLocal stale
+### 12.2. Security data must never come from stale ThreadLocal
 
-Nếu `currentUser` hoặc `authorized` được để lại từ request trước, request sau có thể được xử lý dưới danh tính/quyền sai. Không nên coi một cờ trong ThreadLocal là quyết định bảo mật đáng tin nếu nó có thể được set bởi luồng không xác thực hoặc có đường bypass.
+If `currentUser` or `authorized` is left over from a prior request, the next request may execute under the wrong identity/permissions. Never treat a flag in `ThreadLocal` as a trusted security decision if it can be set by untrusted paths or bypassed.
 
-Với chính sách bắt buộc, xác thực/ủy quyền phải được bảo vệ tại ranh giới đáng tin cậy, dùng dữ liệu có nguồn gốc và thời hạn rõ, và thất bại an toàn khi context thiếu/không hợp lệ.
+For mandatory policies, authentication/authorization must be enforced at trusted boundaries, use data with clear provenance and validity, and fail safely when context is missing or invalid.
 
-## 13. Context propagation và owner
+## 13. Context propagation and ownership
 
-Một wrapper propagation có thể thực hiện bốn bước:
+A propagation wrapper can perform four steps:
 
 ```text
 Caller at submit:
@@ -717,115 +717,115 @@ Worker at run:
         context.restore(previous)
 ```
 
-Đây là giả mã; không phải API chuẩn của AOP. Những câu hỏi phải có đáp án:
+This is pseudocode, not a standard AOP API. Questions that must be answered:
 
-- **Capture khi nào?** lúc tạo task hay lúc submit?
-- **Điều gì được copy?** correlation ID, tenant, identity hay object mutable?
-- **Điều gì không được copy?** session lớn, stream, lock, open transaction?
-- **Thời hạn là gì?** task chạy sau khi request đã kết thúc có còn hợp lệ không?
-- **Ai dọn?** wrapper, scheduler hay task body?
-- **Scope lồng nhau?** restore previous hay remove?
-- **Nhiều task con?** chia sẻ parent metadata và độc lập state từng task ra sao?
-- **Task bị cancel trước khi run?** có cần hủy callback/retention của snapshot không?
-- **Task lỗi?** wrapper có cleanup trong `finally` không?
-- **Worker đã có context của một task trước?** phải khôi phục context trước đó theo ownership.
+- **When to capture?** at task creation or at submit time?
+- **What is copied?** correlation ID, tenant, identity, or mutable objects?
+- **What must not be copied?** large sessions, streams, locks, open transactions?
+- **What is the expiry?** is a task running after the request ended still valid?
+- **Who cleans up?** wrapper, scheduler, or task body?
+- **Nested scopes?** restore previous or remove?
+- **Multiple child tasks?** how do they share parent metadata while keeping per-task state independent?
+- **Task canceled before running?** must snapshot callbacks/retention be canceled?
+- **Task throws?** does the wrapper clean up in `finally`?
+- **Worker already has context from an earlier task?** must restore prior context according to ownership.
 
-### 13.1. Không chuyển một mutable request object nguyên vẹn
+### 13.1. Do not pass an entire mutable request object intact
 
-Nếu một `RequestContext` chứa danh tính, thông tin giao dịch, payload và connection rồi được capture trong `Runnable`, nó có thể ở lại trong queue cho tới khi task chạy hoặc bị hủy. Nếu queue trì hoãn, payload bị giữ lâu. Nếu task được phân nhánh, mutable data có thể bị dùng đồng thời.
+If a `RequestContext` holds identity, transaction info, payload, and connections and is captured in a `Runnable`, it can sit in a queue until run or canceled. If the queue backs up, payloads stay retained. If tasks branch, mutable data can be accessed concurrently.
 
-Chỉ dùng context tối thiểu; đặt chính sách giới hạn queue/deadline và giải phóng những registration/closure khi task không còn cần.
+Pass only minimal context; enforce queue bounds/deadlines and release registrations/closures when tasks are no longer needed.
 
-### 13.2. Task scope khác thread scope
+### 13.2. Task scope differs from thread scope
 
-Ở thread pool, một worker có thể thực thi nhiều task lần lượt. Một wrapper đúng phải mở context cho **mỗi lần task chạy**, không set một lần khi worker được tạo.
+In a thread pool, one worker can run many tasks sequentially. A proper wrapper opens context for **each task run**, rather than setting it once when the worker is created.
 
-Một task có thể có nested subtasks; nếu chạy trực tiếp trên cùng thread, scope nested phải được khôi phục; nếu chạy thread khác, cần truyền context riêng theo hợp đồng. Không dùng các khái niệm này thay cho nhau.
+A task can also have nested subtasks; if run directly on the same thread, nested scopes must restore properly; if run on another thread, separate context must be propagated per contract. Never treat these concepts as interchangeable.
 
-## 14. AOP per-control-flow và `cflow` cần được diễn giải riêng
+## 14. Per-control-flow AOP and `cflow` must be interpreted separately
 
-Một số mô hình AOP có pointcut theo **dynamic control flow** và cơ chế tạo aspect instance theo flow. Điều đó khác với lưu một giá trị trong ThreadLocal thuần.
+Some AOP models have pointcuts for **dynamic control flow** and per-flow aspect instantiation. That differs from simply storing a value in plain `ThreadLocal`.
 
 ```text
 Root.handle(A)                 -> Flow F1
    |
-   +-- child.method()          -> advice dùng flow F1
+   +-- child.method()          -> advice uses flow F1
    |
-   +-- Root.handle(B)          -> có thể tạo nested F2
+   +-- Root.handle(B)          -> may create nested F2
          |
-         +-- child.method()    -> advice theo F2
+         +-- child.method()    -> advice uses F2
    |
-   +-- child.method()          -> trở lại F1
+   +-- child.method()          -> back to F1
 ```
 
-Nếu công nghệ hỗ trợ **per-control-flow instantiation**, chính sách xác định khi nào có instance F1/F2 và advice thuộc instance nào. `ThreadLocal` có thể được một công cụ sử dụng bên trong, nhưng **không phải bằng chứng mọi công nghệ triển khai per-flow bằng ThreadLocal**.
+If a technology supports **per-control-flow instantiation**, its policy defines when F1/F2 instances exist and which instance owns the advice. A tool might use `ThreadLocal` internally, yet **that is not proof that every technology implements per-flow via `ThreadLocal`**.
 
-### 14.1. Truyền context không tự kéo dài một dynamic control flow
+### 14.1. Context propagation does not automatically extend dynamic control flow
 
-Một wrapper chuyển trace ID từ thread A sang B chỉ chuyển dữ liệu đã chọn; nó **không** tự làm cho call stack ở B trở thành phần bên dưới method execution root trên A trong ngữ nghĩa của một pointcut `cflow` truyền thống.
+A wrapper copying a trace ID from thread A to B only transfers selected data; it **does not** automatically make B's call stack part of the root method execution on A in the semantics of a traditional `cflow` pointcut.
 
-Nếu cần theo dõi logical operation xuyên async, phải dùng mô hình propagation hỗ trợ, không chỉ tạo một chuỗi giống nhau ở hai thread rồi coi đó là native `cflow`.
+To track a logical operation across async boundaries, use a supported propagation model rather than merely placing matching strings on two threads and calling it native `cflow`.
 
-### 14.2. Scope per-thread vs per-invocation với lời gọi lồng nhau
+### 14.2. Per-thread vs. per-invocation scope with nested calls
 
-Nếu một advice đọc ThreadLocal trong scope outer rồi nested advice ghi một ID khác, nó phải khôi phục outer. Nhưng một aspect per-invocation có thể giữ mỗi ID trong **biến cục bộ** của lời gọi và không cần ThreadLocal. Chỉ chọn per-thread khi có nhiều thành phần **trên cùng thread** cần truy cập context mà không tiện chuyền tham số.
+If advice reads `ThreadLocal` in an outer scope and nested advice writes a different ID, it must restore the outer value. However, a per-invocation aspect can keep each ID in a **local variable** of the call and avoid `ThreadLocal` entirely. Pick per-thread storage only when multiple components **on the same thread** need shared access without conveniently passing parameters.
 
-## 15. Những sai lầm dễ gặp
+## 15. Common mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Coi ThreadLocal là request scope | Context stale ở worker tái sử dụng | Tách scope theo từng task/request, teardown rõ |
-| Quên `remove()` sau `set()` | Lẫn dữ liệu và giữ object | `finally`/try-with-resources |
-| Inner scope luôn gọi `remove()` | Mất outer context | Lưu và khôi phục previous |
-| Dùng `set(null)` như tương đương `remove()` | Để lại entry/khác `withInitial` | Dùng remove khi muốn xóa mapping |
-| Dùng `InheritableThreadLocal` để truyền request qua pool | Giá trị kế thừa lúc tạo worker, không theo submit | Snapshot + scope trong task |
-| Cho rằng ThreadLocal bảo vệ mutable value | Hai thread vẫn có thể chia sẻ cùng object | Immutable snapshot hoặc đồng bộ rõ |
-| Lưu identity trong field singleton aspect | Race, lẫn quyền, retention | Context per-invocation đáng tin |
-| Mở scope khi tạo worker thay vì khi chạy task | Task sau thừa hưởng context cũ | Scope trên từng `Runnable/Callable` |
-| Tạo ThreadLocal mới liên tục và bỏ quên | Stale entries/value giữ bộ nhớ | Tái sử dụng key có owner, cleanup đầy đủ |
-| Thay ThreadLocal bằng static global | Lẫn giữa các thread | Thiết kế theo ownership, không dùng state chung tùy tiện |
-| Propagate cả request mutable sang async | Race, giữ payload/tài nguyên | Chỉ dữ liệu tối thiểu, TTL/ownership rõ |
-| Đóng scope ở thread khác | Khôi phục sai ThreadLocal | Gắn owner thread và đóng đúng thread |
-| Tưởng proxy tự bao phủ self-invocation | Advice mong đợi không chạy | Kiểm tra đường gọi/proxy/weaver thực |
-| Chỉ test đường thành công | Rò context khi throw | Test return, throw, cancel/timeout |
-| Chỉ quan sát tổng heap | Khó thấy retention hoặc lẫn identity | Kiểm tra context thực tế và path to GC root |
-| Tưởng cùng correlation ID nghĩa là cùng request hợp lệ | Dữ liệu stale/tampering | Xác minh nguồn gốc, phạm vi và thời hạn |
-| Dùng future return làm completion | Dọn quá sớm hoặc đo sai | Theo dõi completion stage thực tế |
+| Treating `ThreadLocal` as request scope | Stale context on reused workers | Scope per task/request with explicit teardown |
+| Forgetting `remove()` after `set()` | Data mixing and object retention | `finally`/try-with-resources |
+| Inner scope always calls `remove()` | Outer context lost | Save and restore `previous` |
+| Treating `set(null)` as `remove()` | Leaves entry / differs for `withInitial` | Use `remove` when clearing mapping |
+| Using `InheritableThreadLocal` for pool propagation | Inherits at worker creation, not per submit | Snapshot + task-level scope |
+| Assuming `ThreadLocal` protects mutable values | Two threads can share the same object | Immutable snapshots or clear synchronization |
+| Storing identity in singleton aspect field | Races, permission leaks, retention | Reliable per-invocation context |
+| Opening scope at worker creation instead of task run | Later tasks inherit stale context | Scope around each `Runnable/Callable` |
+| Creating new `ThreadLocal` repeatedly and leaking | Stale entries/values retain memory | Reuse owned key with full cleanup |
+| Replacing `ThreadLocal` with static global | Cross-thread contamination | Design by ownership, avoid arbitrary globals |
+| Propagating full mutable request to async | Races, retaining payloads/resources | Minimal data, explicit TTL/ownership |
+| Closing scope on another thread | Restores wrong thread's `ThreadLocal` | Track owner thread and close on that thread |
+| Assuming proxies cover self-invocation | Expected advice never runs | Verify actual call paths/proxy/weaver |
+| Testing only happy path | Context leaks on throw | Test return, throw, cancel/timeout |
+| Watching only total heap size | Misses retention or identity leaks | Verify actual context and path to GC roots |
+| Assuming same correlation ID means valid request | Stale/tampered data | Verify provenance, scope, and expiry |
+| Using future return as task completion | Cleans up too early or mismeasures | Track the actual completion stage |
 
-## 16. Ma trận kiểm thử gợi ý
+## 16. Suggested test matrix
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What to prove |
 | --- | --- |
-| Lời gọi qua proxy trên thread chính | Scope mở, target thấy context, scope đóng |
-| Target trả về bình thường | Result giữ nguyên, ThreadLocal restore |
-| Target ném ngoại lệ | Lỗi gốc được truyền, context không rò |
-| Nested scope | Inner tạm thay state; outer được khôi phục |
-| Hai request tuần tự trên một worker | Request sau không nhìn thấy state cũ |
-| Nhiều worker đồng thời | Mỗi thread có mapping riêng, không dùng chung mutable value trái hợp đồng |
-| Cố ý quên cleanup | Regression test phát hiện giá trị stale |
-| Worker task không có propagation | Không mặc định thấy context của caller |
-| Propagation được bật rõ | Worker thấy snapshot được cấp, sau task sạch |
-| Caller sau submit | Scope gốc không bị worker sửa |
-| Dùng `InheritableThreadLocal` với pool | Không dựa vào inheritance per submit |
-| `withInitial` + `remove()` | Giá trị được khởi tạo lại theo hợp đồng |
-| Async completion sau return | Không dùng context đã hết hạn hoặc resource đóng |
-| Task bị cancel/timeout | Snapshot/callback và cleanup theo lifecycle thực |
-| Lời gọi trực tiếp target | Không tự nhận advice của proxy |
-| Self-invocation | Hiểu điểm nào bypass interception |
-| Nhiều overload cùng tên | Bộ lọc chữ ký không chọn sai |
-| Dữ liệu quyền bắt buộc | Không chấp nhận context thiếu/stale |
-| Hoán đổi thứ tự retry/context scope | Phạm vi per-attempt/per-request đúng |
-| Heap sau workload | Không giữ request graph qua worker sống lâu trái ý định |
+| Call via proxy on main thread | Scope opens, target sees context, scope closes |
+| Target returns normally | Result preserved, `ThreadLocal` restored |
+| Target throws exception | Original error propagated, context does not leak |
+| Nested scope | Inner temporarily overrides state; outer restored |
+| Two sequential requests on one worker | Second request does not see old state |
+| Multiple concurrent workers | Each thread has separate mapping; no illicit shared mutable values |
+| Intentionally omitted cleanup | Regression test detects stale value |
+| Worker task without propagation | Does not see caller context by default |
+| Propagation explicitly enabled | Worker sees supplied snapshot, clean after task |
+| Caller after submit | Original scope not altered by worker |
+| `InheritableThreadLocal` with pool | Does not rely on per-submit inheritance |
+| `withInitial` + `remove()` | Value reinitialized per contract |
+| Async completion after return | Does not use expired context or closed resources |
+| Canceled/timed-out task | Snapshot/callback and cleanup match real lifecycle |
+| Direct target call | Does not receive proxy advice automatically |
+| Self-invocation | Know which points bypass interception |
+| Multiple same-named overloads | Signature filter picks accurately |
+| Mandatory authorization data | Rejects missing/stale context |
+| Swapping retry/context-scope order | Correct per-attempt vs. per-request scope |
+| Heap after workload | Long-lived workers do not retain request graphs unexpectedly |
 
-### 16.1. Test nên kiểm tra giá trị, không dựa vào timing GC
+### 16.1. Tests should check values, not depend on GC timing
 
-Một test rõ ràng với `newSingleThreadExecutor()` có thể đặt giá trị ở task thứ nhất và đọc nó ở task thứ hai. Dùng `Future.get()` để buộc thứ tự, không cần `Thread.sleep()`.
+A clear test using `newSingleThreadExecutor()` can set a value in the first task and read it in the second. Use `Future.get()` to enforce order rather than `Thread.sleep()`.
 
-Đối với memory leak, test hành vi có thể kiểm tra `ThreadLocal` đã được dọn và registry/callback đã được tháo; heap dump/path to GC root hữu ích khi phân tích retention, nhưng **không** dùng việc gọi `System.gc()` rồi chờ object biến mất trong khoảng thời gian cứng làm tiêu chí duy nhất.
+For memory leaks, behavioral tests can verify `ThreadLocal` is cleared and registries/callbacks are unregistered; heap dumps/paths to GC roots help analyze retention, yet **never** rely solely on calling `System.gc()` and waiting a fixed time for objects to vanish.
 
-### 16.2. Test giá trị trước và sau nested scope
+### 16.2. Testing values before and after nested scopes
 
-Một bộ test tối thiểu:
+A minimal test suite:
 
 ```text
 Set A
@@ -837,104 +837,104 @@ close A
 assert current == none
 ```
 
-Đây là giả mã. Cần bổ sung đường throw: nếu scope B ném lỗi, trạng thái A vẫn được khôi phục, lỗi gốc vẫn tới caller và không có context B còn sống ở worker.
+This is pseudocode. Add a throw path: if scope B throws an error, state A is still restored, the original error reaches the caller, and no context B remains on the worker.
 
-## 17. Tài nguyên, bảo mật và vận hành
+## 17. Resources, security, and operations
 
-### 17.1. Không lưu đối tượng nhạy cảm nếu chỉ cần correlation ID
+### 17.1. Do not store sensitive objects when only a correlation ID is needed
 
-Một aspect tracing có thể chỉ cần correlation ID đã chuẩn hóa. Lưu cả token đăng nhập, `HttpRequest`, credential, payload hay connection trong ThreadLocal sẽ mở rộng đồ thị retention và rủi ro heap dump/log.
+A tracing aspect may need only a normalized correlation ID. Storing login tokens, `HttpRequest`, credentials, payloads, or connections in `ThreadLocal` expands the retention graph and increases heap-dump/log exposure risks.
 
-Metadata quan sát nên được allowlist, hạn chế độ dài, có TTL/owner theo logical task và được xử lý theo chính sách riêng tư. Correlation ID không phải chứng cứ ủy quyền.
+Observability metadata should be allowlisted, length-bounded, given TTL/ownership per logical task, and handled under privacy rules. Correlation IDs are not authorization proofs.
 
-### 17.2. Readiness và cleanup lỗi
+### 17.2. Readiness and cleanup failures
 
-Nếu cơ chế mở scope bắt buộc không thể hoạt động, cần có chính sách có được đi tiếp target hay không. Đặc biệt với guard bảo mật, không thể âm thầm bỏ qua khi hệ thống AOP hoặc proxy không được cấu hình đúng.
+If a mandatory scope mechanism cannot operate, decide whether execution may proceed to the target. Especially for security guards, never silently skip when the AOP system or proxy is misconfigured.
 
-Nếu thao tác cleanup có lỗi, cần phân loại: lỗi observer có thể được cô lập để không che ngoại lệ target, còn lỗi giải phóng transaction/lock có thể tạo trạng thái chưa chắc chắn. Không có một `catch(Throwable)` đúng cho mọi tình huống.
+If cleanup fails, classify: observer errors may be isolated so they do not mask target exceptions, whereas failures releasing transactions/locks can leave uncertain state. No single `catch(Throwable)` fits every situation.
 
-### 17.3. Đo trạng thái theo đơn vị phù hợp
+### 17.3. Measure state in the right units
 
-Đừng dùng “số thread hiện có” làm số request đang xử lý. Một worker có thể tuần tự làm nhiều task; một task có thể fan out sang nhiều thread. Các chỉ số hữu ích thường là **số scope được mở/đóng**, số task thiếu context bắt buộc, số lần stale context bị phát hiện, số propagation bị từ chối và số resource còn mở.
+Do not use "current thread count" as active request count. One worker can run many tasks sequentially; one task can fan out across many threads. Useful metrics include **scopes opened/closed**, tasks missing mandatory context, stale contexts detected, rejected propagations, and still-open resources.
 
-Không ghi toàn bộ ThreadLocal values để debug: nó có thể chứa dữ liệu nhạy cảm và bản ghi quá lớn.
+Do not dump all `ThreadLocal` values for debugging: they may contain sensitive data and oversized records.
 
-## 18. Bài tập vận dụng có đáp án
+## 18. Applied exercises with answers
 
-### Bài 1 — Hai tác vụ, một worker
+### Exercise 1 — Two tasks, one worker
 
-Task A đặt `CURRENT.set("A")` rồi kết thúc. Task B được pool giao cho đúng worker ấy và gọi `CURRENT.get()`. Có chắc thấy null không?
+Task A sets `CURRENT.set("A")` and exits. Task B is assigned by the pool to that exact worker and calls `CURRENT.get()`. Is it guaranteed to see `null`?
 
-**Đáp án:** Không. Nếu A không remove/restore, B có thể thấy `"A"`. Thread pool tái sử dụng thread, trong khi ThreadLocal gắn với thread chứ không gắn với mỗi task.
+**Answer:** No. If A does not remove/restore, B can see `"A"`. Thread pools reuse threads, whereas `ThreadLocal` binds to the thread rather than each task.
 
-### Bài 2 — Nested scope
+### Exercise 2 — Nested scope
 
-Outer đặt context `A`. Inner đặt `B` rồi đóng. Nếu inner chỉ gọi `remove()`, điều gì sai?
+Outer sets context `A`. Inner sets `B` and closes. If inner only calls `remove()`, what is wrong?
 
-**Đáp án:** State A của outer bị mất. Cần lưu previous trước khi set B, sau khi inner kết thúc phải restore A; chỉ remove nếu trước đó thật sự không có scope.
+**Answer:** Outer's state `A` is lost. You must save `previous` before setting `B` and restore `A` when inner finishes; call `remove()` only when there truly was no prior scope.
 
-### Bài 3 — Worker async
+### Exercise 3 — Async worker
 
-Main thread giữ correlation ID `Q-7`, rồi submit task sang `ExecutorService`. ThreadLocal thông thường có tự xuất hiện trong worker không?
+Main thread holds correlation ID `Q-7` and submits a task to `ExecutorService`. Does a regular `ThreadLocal` appear in the worker automatically?
 
-**Đáp án:** Không. Phải truyền snapshot dữ liệu cần thiết và mở scope trên worker, sau đó cleanup/restore khi task kết thúc.
+**Answer:** No. You must pass a snapshot of needed data, open a scope on the worker, and clean up/restore when the task ends.
 
-### Bài 4 — InheritableThreadLocal
+### Exercise 4 — InheritableThreadLocal
 
-Một worker của thread pool được tạo trước request. Request A sau đó `set("A")` vào `InheritableThreadLocal` trên thread gọi và submit task. Worker có chắc thấy A không?
+A thread pool worker was created before a request arrived. Request A later calls `set("A")` on an `InheritableThreadLocal` on the calling thread and submits a task. Is the worker guaranteed to see A?
 
-**Đáp án:** Không. Kế thừa giá trị gắn với lúc **thread được tạo**, không tự cập nhật theo mỗi task submit. Pool tái sử dụng làm giả định ấy sai.
+**Answer:** No. Value inheritance happens at **thread creation**, not dynamically on each task submit. Pool reuse invalidates that assumption.
 
-### Bài 5 — Shared object
+### Exercise 5 — Shared object
 
-Thread A và B đều `TL.set(sharedMutableContext)`. Mỗi thread có mapping riêng. Có cần bảo vệ race khi sửa field trong `sharedMutableContext` không?
+Threads A and B both call `TL.set(sharedMutableContext)`. Each thread has its own mapping. Must you still protect against races when modifying fields on `sharedMutableContext`?
 
-**Đáp án:** Có. Mapping riêng không tạo bản sao của object. Cả hai vẫn giữ cùng tham chiếu và có thể ghi/đọc đè lên nhau.
+**Answer:** Yes. Separate mappings do not copy the object. Both still hold the same reference and can overwrite or misread each other.
 
-### Bài 6 — Lỗi nghiệp vụ
+### Exercise 6 — Business error
 
-Around advice mở scope, target ném lỗi. Nếu dọn context chỉ ở nhánh after-returning, hậu quả?
+Around advice opens a scope and the target throws an error. If cleanup happens only on the after-returning branch, what happens?
 
-**Đáp án:** Nhánh throw không gọi after-returning, nên context có thể bị giữ trong worker. Dùng finally/teardown tương ứng và truyền lỗi gốc.
+**Answer:** The throw path skips after-returning, leaving context on the worker. Use `finally`/equivalent teardown and rethrow the original error.
 
-### Bài 7 — Dữ liệu quyền
+### Exercise 7 — Permission data
 
-Một ThreadLocal còn giữ `authorized=true` từ task trước. Có được xem nó là quyền của task hiện tại không?
+A `ThreadLocal` still holds `authorized=true` from a previous task. Can it be treated as the current task's permission?
 
-**Đáp án:** Không. Đây là dữ liệu stale không có nguồn xác thực hợp lệ cho task hiện tại. Bảo vệ effect bằng guard đáng tin, phân biệt thiếu/không hợp lệ, và dọn context theo scope.
+**Answer:** No. This is stale data without valid authentication provenance for the current task. Protect effects with trusted guards, distinguish missing/invalid state, and clean up per scope.
 
-### Bài 8 — Per-flow hay per-thread?
+### Exercise 8 — Per-flow or per-thread?
 
-Một thread xử lý hai lời gọi root riêng biệt. Nếu muốn aspect instance riêng cho từng root, chỉ dùng một `ThreadLocal<Aspect>` set một lần khi worker sinh ra có đủ không?
+One thread handles two separate root calls. If you want a separate aspect instance per root, is setting a `ThreadLocal<Aspect>` once when the worker starts sufficient?
 
-**Đáp án:** Không. Phải tạo/kích hoạt/khôi phục instance theo từng **root activation**, không theo cả vòng đời worker. Nếu công nghệ hỗ trợ per-control-flow, dùng hợp đồng đó; nếu không, tự quản lý context scope rõ ràng.
+**Answer:** No. Instances must be created/activated/restored per **root activation**, not for the worker's entire lifetime. If the technology supports per-control-flow, use that contract; otherwise manage explicit context scopes.
 
-### Bài 9 — Dùng `set(null)`
+### Exercise 9 — Using `set(null)`
 
-Một `ThreadLocal` tạo bằng `withInitial`. Sau `set(null)`, gọi `get()` có giống sau `remove()` rồi `get()` không?
+A `ThreadLocal` is created with `withInitial`. After `set(null)`, does calling `get()` behave identically to calling `remove()` and then `get()`?
 
-**Đáp án:** Không nhất thiết. `set(null)` để value null; `remove()` bỏ mapping và lần `get()` sau có thể gọi supplier để tạo giá trị mới.
+**Answer:** Not necessarily. `set(null)` stores a null value; `remove()` clears the mapping so the next `get()` can invoke the supplier to create a fresh value.
 
-### Bài 10 — Proxy bypass
+### Exercise 10 — Proxy bypass
 
-Một aspect qua JDK proxy mở ThreadLocal khi `WorkPort.handle` được gọi, nhưng người dùng gọi trực tiếp `new WorkService().handle()`. Có scope của proxy không?
+A JDK proxy aspect opens a `ThreadLocal` when `WorkPort.handle` is called, yet a caller invokes `new WorkService().handle()` directly. Does the proxy scope run?
 
-**Đáp án:** Không. Đường gọi trực tiếp target bỏ qua handler của proxy. Cần kiểm tra đường cấp tham chiếu và loại join point được cơ chế hỗ trợ; không dùng ThreadLocal như bằng chứng mọi lời gọi đã được can thiệp.
+**Answer:** No. Direct calls to the target bypass the proxy handler. Verify how references are handed out and which join points the mechanism supports; do not treat `ThreadLocal` as proof that every call was intercepted.
 
-### Bài 11 — Khối async trả future
+### Exercise 11 — Async block returning a future
 
-Một advice mở scope, gọi method trả `CompletableFuture`, rồi đóng scope ở after-returning. Tác vụ future chạy muộn trên worker có nằm trong scope đó không?
+An advice opens a scope, calls a method returning `CompletableFuture`, and closes the scope in after-returning. Does future work running later on a worker stay inside that scope?
 
-**Đáp án:** Không thể mặc định. Method đã trả future nhưng tác vụ chưa chắc hoàn thành; cần context propagation và lifecycle theo completion/worker phù hợp.
+**Answer:** Not by default. The method returned the future, yet the work may not have finished; proper context propagation and completion/worker lifecycle management are needed.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- **Trạng thái theo thread không đồng nghĩa trạng thái theo request, flow hay invocation.** Thread có thể phục vụ nhiều task, còn một request có thể dùng nhiều thread.
-- **`ThreadLocal` tách mapping theo thread**, không tự deep-copy value mutable và không tự truyền giá trị sang executor.
-- **Nhóm luồng tái sử dụng worker**: quên restore/remove gây context stale, lẫn dữ liệu bảo mật và giữ object ngoài ý muốn.
-- **Nested scope phải khôi phục trạng thái cha**; cleanup sau return/throw là một phần hợp đồng của advice.
-- **`InheritableThreadLocal` không giải quyết propagation per-task của thread pool** và có nguy cơ copy tham chiếu mutable sai phạm vi.
-- Khi có async, **capture dữ liệu tối thiểu từ caller và cài scope trên worker khi task chạy**, rồi restore/cleanup.
-- Chỉ dùng trạng thái theo thread khi nhiều điểm trên **cùng synchronous call stack** thật sự cần đọc chung context; ưu tiên **biến cục bộ và context tường minh** nếu đủ.
-- AOP qua proxy có **đường bypass**, và bytecode weaving có mô hình điểm can thiệp riêng; không xem một giá trị ThreadLocal là bằng chứng chính sách đã áp ở mọi đường.
-- Với chính sách quan trọng, phải kiểm thử **đúng scope, lỗi, nested calls, thread reuse, propagation, memory retention và độ phủ join point**.
+- **Per-thread state does not mean per-request, per-flow, or per-invocation state.** A thread can serve many tasks, while one request can span many threads.
+- **`ThreadLocal` isolates mappings by thread**, does not deep-copy mutable values, and does not propagate values across executors automatically.
+- **Thread pools reuse workers**: forgetting restore/remove causes stale contexts, security leaks, and unintended object retention.
+- **Nested scopes must restore parent state**; cleanup on both return and throw is part of the advice contract.
+- **`InheritableThreadLocal` does not solve per-task thread pool propagation** and risks copying mutable references into the wrong scope.
+- When async work exists, **capture minimal caller data, install scope on the worker when the task runs**, and restore/clean up afterward.
+- Use per-thread state only when multiple points on the **same synchronous call stack** genuinely need shared context; prefer **local variables and explicit context** whenever sufficient.
+- Proxy-based AOP has **bypass paths**, and bytecode weaving has its own interception model; never take a `ThreadLocal` value as proof that policy ran on all paths.
+- For critical policies, test **proper scoping, errors, nested calls, thread reuse, propagation, memory retention, and join-point coverage**.

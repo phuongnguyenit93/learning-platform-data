@@ -1,79 +1,79 @@
-# Tái cấu trúc từng phần, ghi rõ ngoại lệ kiến trúc và đường chuyển tiếp
+# Incremental Refactoring, Explicit Architectural Exceptions, and Transition Paths
 
-Bài học này thuộc module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, trong chương **Cải tiến hệ thống hiện có**. Module hướng tới cách tổ chức phần mềm theo kiến trúc phân tầng, với presentation tiếp nhận giao tiếp bên ngoài, application điều phối ca sử dụng, business/domain bảo vệ quy tắc và data access/infrastructure làm việc với cơ sở dữ liệu hoặc hệ thống khác. Trong một hệ thống đã vận hành lâu năm, các trách nhiệm này thường chưa được tách rõ hoặc đã bị trộn lẫn qua nhiều lần bổ sung tính năng.
+This lesson belongs to the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, in the **Existing System Refactoring** chapter. The module teaches software organization using layered architecture, where presentation handles external communication, application orchestrates use cases, business/domain enforces rules, and data access/infrastructure interacts with databases or external systems. In a system that has been operating for years, these responsibilities are often not clearly separated or have become mixed through repeated feature additions.
 
-Tái cấu trúc hệ thống hiện có cần một đường chuyển tiếp có thể kiểm soát. Không phải lúc nào cũng có thể dừng phát triển để viết lại toàn bộ ứng dụng. Thay vào đó, nhóm có thể cải tiến từng phần, duy trì khả năng phát hành và ghi nhận rõ các ngoại lệ kiến trúc còn tồn tại. Mỗi bước cần có mục tiêu, bằng chứng kiểm tra và điều kiện để tiếp tục hoặc quay lui.
+Refactoring an existing system requires a controllable transition path. It is not always possible to halt development to rewrite the entire application. Instead, a team can improve parts incrementally, maintain releasability, and explicitly document remaining architectural exceptions. Each step needs a clear goal, verification evidence, and criteria to proceed or roll back.
 
-## 1. Vì sao cần tái cấu trúc từng phần?
+## 1. Why is incremental refactoring necessary?
 
-Một ứng dụng lâu năm có thể chứa controller truy vấn database trực tiếp, service vừa điều phối vừa tính quy tắc, entity JPA được trả thẳng ra API, hoặc nhiều module cùng phụ thuộc vào một package dùng chung. Những cấu trúc này có thể đã hoạt động và đang phục vụ người dùng; thay đổi lớn cùng lúc dễ tạo ra rủi ro mới.
+A long-running application may contain controllers querying the database directly, services doing both orchestration and rule calculation, JPA entities returned straight from APIs, or multiple modules depending on a shared package. These structures may already work and serve users; changing everything at once creates new risks.
 
-Tái cấu trúc từng phần phù hợp khi:
+Incremental refactoring fits when:
 
-- Hệ thống vẫn cần phát hành tính năng trong lúc cải tiến.
-- Có những khu vực rủi ro cao cần được bảo vệ trước.
-- Chưa hiểu đầy đủ mọi hành vi của hệ thống cũ.
-- Dữ liệu và tích hợp bên ngoài không thể chuyển đổi trong một lần.
-- Nhiều nhóm cùng sở hữu các phần khác nhau.
-- Cần giữ tương thích với API, message hoặc quy trình đang được sử dụng.
+- The system must continue shipping features during improvement.
+- High-risk areas must be protected first.
+- Not all legacy behaviors are fully understood yet.
+- Data and external integrations cannot be migrated all at once.
+- Multiple teams own different parts of the codebase.
+- Compatibility must be maintained with APIs, messages, or workflows currently in use.
 
-Mục tiêu của mỗi bước không nhất thiết là đạt kiến trúc đích ngay lập tức. Có thể bắt đầu bằng việc tạo một ranh giới cho một ca sử dụng, cô lập truy cập dữ liệu hoặc bảo vệ một quy tắc đang bị lặp. Sau đó, nhóm tiếp tục chuyển các luồng liên quan khi có đủ hiểu biết và kiểm thử.
+The goal of each step does not have to be reaching the target architecture immediately. You can start by establishing a boundary for a single use case, isolating data access, or protecting a duplicated rule. Then the team migrates related flows once sufficient understanding and tests are in place.
 
-Tái cấu trúc (refactoring) theo nghĩa chặt chẽ là thay đổi cấu trúc bên trong mà giữ nguyên hành vi quan sát được. Một thay đổi đồng thời đổi quy tắc nghiệp vụ hoặc hợp đồng API là một thay đổi chức năng/thiết kế rộng hơn; nó vẫn có thể cần thiết, nhưng phải được đánh giá và phát hành như một thay đổi có tác động tới người dùng.
+Refactoring, strictly speaking, changes internal structure while preserving observable behavior. A change that simultaneously alters business rules or API contracts is a broader functional/design change; it may still be necessary, but it must be evaluated and released as a user-impacting change.
 
-## 2. Đánh giá hiện trạng trước khi chọn điểm bắt đầu
+## 2. Assessing the current state before choosing a starting point
 
-Không nên chọn điểm refactor chỉ vì package có tên chưa đẹp. Hãy hiểu luồng thực tế, người sử dụng và hậu quả nếu thay đổi sai.
+Do not pick a refactoring target just because a package has an ugly name. Understand actual flows, consumers, and the consequences of making a wrong change.
 
-### 2.1. Lập bản đồ một luồng nghiệp vụ
+### 2.1. Mapping a business flow
 
-Ví dụ luồng xem đơn hàng có thể đang đi theo đường:
+For example, an order-viewing flow might currently follow this path:
 
 ```text
 HTTP Controller
    |
    +--> JPA Repository
    |
-   +--> Tự tính tổng và kiểm tra trạng thái
+   +--> Inline total calculation and status checks
    |
-   +--> Trả trực tiếp OrderEntity thành JSON
+   +--> Return OrderEntity directly as JSON
    |
    v
 Database
 ```
 
-Luồng này có thể đang trộn nhiều trách nhiệm:
+This flow may be mixing several responsibilities:
 
-- Controller biết cấu trúc lưu trữ và truy vấn.
-- Quy tắc tính tổng nằm ngoài mô hình nghiệp vụ.
-- API phụ thuộc vào entity và quan hệ ORM.
-- Khó gọi cùng hành vi từ tác vụ nền hoặc message consumer.
-- Kiểm thử controller có thể cần database thật chỉ để xác minh một quy tắc đơn giản.
+- The controller knows storage structure and queries.
+- Total calculation rules live outside the business model.
+- The API depends on ORM entities and relationships.
+- It is hard to invoke the same behavior from background tasks or message consumers.
+- Testing the controller may require a real database just to verify a simple rule.
 
-Trước khi sửa, ghi nhận luồng gọi, dữ liệu đầu vào/đầu ra, các side effect, transaction và hệ thống phụ thuộc. Có thể dùng trace, log, test hiện có và trao đổi với người vận hành để xác định những hành vi mà mã nguồn chưa thể hiện đầy đủ.
+Before modifying code, record the call flow, inputs/outputs, side effects, transactions, and dependent systems. Use traces, logs, existing tests, and discussions with operators to uncover behaviors not fully visible in source code.
 
-### 2.2. Xác định rủi ro và giá trị
+### 2.2. Identifying risks and value
 
-Có thể đánh giá từng khu vực theo các tiêu chí:
+Each area can be evaluated against criteria such as:
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Question to answer |
 |---|---|
-| Tác động nghiệp vụ | Nếu lỗi, có ảnh hưởng tiền, dữ liệu, quyền hoặc hoạt động cốt lõi không? |
-| Tần suất thay đổi | Khu vực này có thường xuyên nhận yêu cầu mới không? |
-| Mức độ phụ thuộc | Có bao nhiêu module, API hoặc nhóm đang sử dụng nó? |
-| Khả năng kiểm thử | Có test đủ để nhận ra hành vi bị thay đổi không? |
-| Khả năng cô lập | Có thể tạo adapter hoặc facade để chuyển đổi từng bước không? |
-| Chi phí chuyển đổi | Cần migration dữ liệu, thay API hoặc phối hợp nhiều nhóm không? |
+| Business impact | If broken, does it affect money, data, permissions, or core operations? |
+| Change frequency | Does this area frequently receive new requirements? |
+| Dependency level | How many modules, APIs, or teams rely on it? |
+| Testability | Are there enough tests to detect changed behavior? |
+| Isolability | Can an adapter or façade be placed for incremental migration? |
+| Migration cost | Does it require data migrations, API changes, or multi-team coordination? |
 
-Một khu vực thay đổi thường xuyên, có nhiều lỗi và có thể cô lập tốt thường là ứng viên phù hợp. Một module ít thay đổi nhưng có dữ liệu quan trọng và thiếu kiểm thử có thể cần được bảo vệ bằng characterization test trước khi refactor.
+An area that changes often, has frequent bugs, and can be cleanly isolated is typically a strong candidate. A rarely changing module with critical data and sparse tests may need characterization tests first before refactoring.
 
-Không cần chấm điểm chính xác cho mọi tiêu chí. Mục đích là làm rõ lý do chọn điểm bắt đầu và tránh thay đổi một khu vực chỉ vì nó dễ đổi tên.
+You do not need exact numeric scores for every criterion. The purpose is to clarify why a starting point is chosen and avoid modifying an area simply because it is easy to rename.
 
-## 3. Tạo đường chuyển tiếp bằng ranh giới nhỏ
+## 3. Creating a transition path with small boundaries
 
-Một cách cải tiến thường dùng là đặt một ranh giới mới trước phần cũ, rồi chuyển dần trách nhiệm qua ranh giới đó. Ranh giới có thể là application service, interface, facade, adapter hoặc module API tùy vấn đề cần giải quyết.
+A common improvement technique is placing a new boundary in front of legacy code, then migrating responsibilities across that boundary gradually. The boundary may be an application service, interface, façade, adapter, or module API depending on the problem being solved.
 
-Ví dụ ban đầu, controller gọi trực tiếp repository và tự tính tổng:
+In an initial example, the controller calls a repository directly and computes the total itself:
 
 ```java
 @RestController
@@ -101,7 +101,7 @@ class LegacyOrderController {
 }
 ```
 
-Một bước chuyển tiếp có thể đưa việc đọc và tính toán vào một application service, đồng thời giữ nguyên endpoint và response:
+A transition step can move reading and calculation into an application service while keeping the endpoint and response unchanged:
 
 ```java
 @Service
@@ -121,7 +121,7 @@ class GetOrderService {
 }
 ```
 
-Controller sau chuyển đổi chỉ còn chuyển đổi HTTP và gọi ca sử dụng:
+After the change, the controller only translates HTTP and invokes the use case:
 
 ```java
 @RestController
@@ -141,25 +141,25 @@ class OrderController {
 }
 ```
 
-Ví dụ minh họa cấu trúc chuyển tiếp; kiểu `OrderRepository` và `Order` có thể được đưa vào dần. Ở bước đầu, repository adapter vẫn có thể dùng entity cũ bên trong. Sau khi có test và ranh giới ổn định, nhóm mới cân nhắc tách persistence entity khỏi domain model nếu lợi ích đủ lớn.
+This example illustrates the transitional structure; `OrderRepository` and `Order` types can be introduced gradually. In the first step, the repository adapter may still wrap the legacy entity internally. Once tests and boundaries stabilize, the team can decide whether separating persistence entities from domain models brings enough value.
 
-Điểm quan trọng là hợp đồng HTTP không cần thay đổi trong cùng lần refactor. Có thể thay đổi cách tổ chức nội bộ trước, giữ đường dẫn, status code và response để giảm số bên bị ảnh hưởng.
+Crucially, the HTTP contract does not have to change in the same refactoring. Internal organization can evolve first while keeping paths, status codes, and responses intact to minimize impact on external parties.
 
-## 4. Chọn kỹ thuật chuyển đổi phù hợp
+## 4. Choosing the right transition technique
 
-Không có một kỹ thuật duy nhất cho mọi hệ thống. Hãy chọn cách tạo đường chuyển tiếp phù hợp với kiểu phụ thuộc đang tồn tại.
+No single technique fits every system. Pick a transition mechanism suited to the existing dependency structure.
 
-### 4.1. Facade hoặc application service
+### 4.1. Façade or application service
 
-Facade cung cấp một điểm vào ổn định cho một nhóm thao tác cũ. Application service diễn đạt một ca sử dụng và điều phối các bước cần thiết. Có thể đặt một lớp mới trước subsystem cũ để caller mới không phải biết cấu trúc nội bộ.
+A façade provides a stable entry point for a group of legacy operations. An application service expresses a use case and orchestrates the required steps. Placing a new layer in front of a legacy subsystem shields new callers from internal structure.
 
-Kỹ thuật này hữu ích khi nhiều controller hoặc module đang gọi trực tiếp nhiều thành phần cũ. Thay vì sửa tất cả caller cùng lúc, có thể chuyển từng caller sang facade rồi dần thu hẹp API cũ.
+This technique helps when many controllers or modules call multiple legacy components directly. Instead of modifying all callers at once, migrate callers one by one to the façade and gradually narrow the old API.
 
-Không nên để facade trở thành một lớp chuyển tiếp vĩnh viễn chứa mọi logic. Khi trách nhiệm được chuyển xong, facade nên được giữ như hợp đồng có ý nghĩa hoặc được loại bỏ nếu không còn giá trị.
+Do not let the façade become a permanent pass-through class holding everything. Once responsibilities finish moving, either keep the façade as a meaningful contract or remove it if it no longer adds value.
 
 ### 4.2. Adapter
 
-Adapter chuyển đổi giữa hợp đồng mới và API cũ. Ví dụ, application service cần `OrderRepository`, còn hệ thống hiện có chỉ cung cấp `LegacyOrderDao`. Một adapter có thể triển khai hợp đồng mới bằng cách gọi DAO cũ và chuyển đổi dữ liệu.
+An adapter translates between a new contract and an old API. For example, an application service requires `OrderRepository`, while the existing system only provides `LegacyOrderDao`. An adapter implements the new contract by delegating to the old DAO and transforming data.
 
 ```java
 class LegacyOrderRepositoryAdapter implements OrderRepository {
@@ -181,13 +181,13 @@ class LegacyOrderRepositoryAdapter implements OrderRepository {
 }
 ```
 
-Adapter cho phép phía mới phụ thuộc vào hợp đồng mà nó cần, trong khi chi tiết cũ được cô lập. Khi thay DAO cũ bằng implementation mới, application không nhất thiết phải thay đổi.
+Adapters let new code depend on the contract it needs while isolating legacy details. When replacing the old DAO with a new implementation, Application does not necessarily have to change.
 
 ### 4.3. Strangler pattern
 
-Strangler pattern chuyển dần chức năng từ hệ thống cũ sang hệ thống mới. Một routing layer, gateway hoặc facade quyết định yêu cầu nào đi vào luồng cũ và yêu cầu nào đi vào luồng mới.
+The Strangler pattern gradually shifts functionality from an old system to a new one. A routing layer, gateway, or façade decides which requests go to the legacy path and which go to the new path.
 
-Ví dụ:
+Example:
 
 ```text
 Client
@@ -195,9 +195,9 @@ Client
   v
 API Gateway / Routing Facade
   |
-  +----> Luồng cũ: các chức năng chưa chuyển
+  +----> Legacy path: unmigrated functionality
   |
-  +----> Luồng mới: ca sử dụng đã được thay thế
+  +----> New path: replaced use cases
                   |
                   v
              Application
@@ -207,82 +207,82 @@ API Gateway / Routing Facade
              Adapters
 ```
 
-Cách này phù hợp khi có thể tách chức năng theo endpoint, use case, tenant hoặc nhóm người dùng. Cần có tiêu chí rõ để chọn tuyến, theo dõi lưu lượng và biết khi nào luồng cũ có thể ngừng hoạt động.
+This suits cases where functionality can be partitioned by endpoint, use case, tenant, or user segment. Define clear routing criteria, monitor traffic, and establish criteria for retiring the legacy path.
 
-Không nên định tuyến ngẫu nhiên hai phiên bản cho thao tác ghi nếu chúng cùng cập nhật một dữ liệu mà không có cơ chế nhất quán. Việc chạy song song để so sánh kết quả cần được giới hạn ở luồng đọc hoặc môi trường có thể kiểm soát side effect.
+Do not randomly route write operations across two implementations updating the same data without consistency guarantees. Parallel execution to compare results should be limited to read paths or environments where side effects are controlled.
 
 ### 4.4. Branch by abstraction
 
-Khi nhiều caller đang phụ thuộc trực tiếp vào một implementation, có thể tạo abstraction ở giữa trước, rồi chuyển caller sang abstraction từng bước. Sau đó thay implementation cũ bằng implementation mới phía sau abstraction.
+When multiple callers depend directly on a concrete implementation, introduce an abstraction in between first, migrate callers to the abstraction step by step, and then swap the old implementation behind the abstraction for the new one.
 
-Ví dụ, nhiều lớp đang gọi trực tiếp `LegacyPricingClient`. Nhóm tạo interface `PricingGateway`, viết adapter dùng client cũ, chuyển caller sang interface, rồi thay adapter bằng client mới khi đã kiểm chứng.
+For example, many classes directly call `LegacyPricingClient`. The team creates a `PricingGateway` interface, writes an adapter using the legacy client, migrates callers to the interface, and finally replaces the adapter with the new client once verified.
 
-Kỹ thuật này giảm số thay đổi đồng thời và giúp có thể chuyển implementation mà không phải sửa toàn bộ caller một lần. Tuy nhiên, abstraction cần thể hiện hợp đồng thực sự ổn định; không nên tạo interface chỉ để có thêm một tầng tên gọi.
+This technique reduces simultaneous edits and enables swapping implementations without changing all callers in one shot. However, the abstraction must express a genuinely stable contract; do not introduce interfaces purely to add another naming indirection.
 
-## 5. Ghi rõ ngoại lệ kiến trúc
+## 5. Making architectural exceptions explicit
 
-Trong giai đoạn chuyển tiếp, có thể tồn tại những trường hợp chưa tuân theo kiến trúc mục tiêu. Ví dụ:
+During a transition, cases that do not yet conform to the target architecture will exist. For example:
 
-- Một controller cũ vẫn truy vấn repository trực tiếp.
-- Một module mới tạm thời gọi adapter cũ vì chưa chuyển xong dữ liệu.
-- Một module dùng chung vẫn được nhiều khu vực phụ thuộc trong khi nhóm đang tách API.
-- Một luồng legacy cần giữ entity JPA để tương thích với schema hoặc batch job hiện tại.
+- A legacy controller still queries a repository directly.
+- A new module temporarily calls a legacy adapter because data migration is incomplete.
+- A shared module is still referenced by several areas while the team splits APIs.
+- A legacy flow must keep JPA entities for compatibility with current schemas or batch jobs.
 
-Ngoại lệ không nhất thiết là lỗi cần sửa ngay. Vấn đề xuất hiện khi ngoại lệ không được nhìn thấy, không có người chịu trách nhiệm hoặc không có điều kiện kết thúc. Khi đó, “tạm thời” dễ trở thành cấu trúc mặc định.
+An exception is not automatically a bug that must be fixed immediately. Problems arise when exceptions are invisible, lack an owner, or have no exit condition—causing "temporary" setups to become the permanent default.
 
-### 5.1. Nội dung cần có trong một ngoại lệ
+### 5.1. What an exception record should contain
 
-Một mục ghi nhận ngoại lệ nên có các thông tin:
+An architectural exception entry should document:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| ID | Mã tham chiếu duy nhất hoặc liên kết tới issue/ADR |
-| Phạm vi | Module, package, class hoặc dependency cụ thể |
-| Quy tắc bị ngoại lệ | Quy tắc kiến trúc nào đang chưa được tuân thủ |
-| Lý do | Ràng buộc kỹ thuật, tương thích hoặc ưu tiên nghiệp vụ |
-| Rủi ro | Tác động có thể xảy ra và phạm vi ảnh hưởng |
-| Biện pháp kiểm soát | Test, adapter, logging, quyền truy cập hoặc giới hạn sử dụng |
-| Người/nhóm sở hữu | Ai chịu trách nhiệm theo dõi |
-| Điều kiện kết thúc | Việc gì phải hoàn tất để bỏ ngoại lệ |
-| Thời điểm xem xét | Ngày hoặc mốc phát hành cần đánh giá lại |
+| ID | Unique reference ID or link to an issue/ADR |
+| Scope | Specific module, package, class, or dependency |
+| Rule excepted | Which architectural rule is currently not satisfied |
+| Reason | Technical constraint, compatibility need, or business priority |
+| Risk | Potential impact and blast radius |
+| Controls | Tests, adapters, logging, access restrictions, or usage limits |
+| Owner / owning team | Who is responsible for tracking it |
+| Exit condition | What must finish to remove the exception |
+| Review date | Date or release milestone for re-evaluation |
 
-Ví dụ:
+Example:
 
 ```text
 ID: ARCH-EX-014
-Phạm vi: legacy-order.web.OrderController
-Quy tắc: Presentation không truy cập Spring Data repository trực tiếp
-Lý do: Endpoint đang phục vụ client cũ; chưa có contract test đủ tin cậy
-Rủi ro: Controller phụ thuộc schema và có thể kích hoạt truy vấn ngoài ý muốn
-Kiểm soát: Giữ response hiện tại; thêm characterization test cho endpoint
-Sở hữu: Nhóm Order
-Điều kiện kết thúc: Endpoint gọi GetOrderUseCase và repository chỉ được truy cập qua adapter
-Xem xét lại: Khi hoàn thành migration luồng đọc Order
+Scope: legacy-order.web.OrderController
+Rule: Presentation must not access Spring Data repositories directly
+Reason: Endpoint serves legacy clients; reliable contract tests not yet in place
+Risk: Controller depends on schema and may trigger unintended queries
+Controls: Preserve current response; add characterization tests for the endpoint
+Owner: Order Team
+Exit condition: Endpoint calls GetOrderUseCase and repositories are accessed only via adapters
+Review by: Upon completing migration of the Order read flow
 ```
 
-Đây là ví dụ minh họa. Mốc xem xét nên gắn với một sự kiện có thể xác minh, không chỉ ghi “sẽ xử lý sau”.
+This is an illustrative example. Review milestones should tie to verifiable events rather than vague notes like "fix later."
 
-### 5.2. Ngoại lệ cần hẹp và có giới hạn
+### 5.2. Exceptions must be narrow and bounded
 
-Một ngoại lệ tốt chỉ mở ra phạm vi cần thiết. Ví dụ cho phép một controller cụ thể truy cập một repository trong giai đoạn chuyển đổi rõ ràng sẽ dễ quản lý hơn việc cho phép toàn bộ package web truy cập mọi persistence package.
+A good exception opens only the minimum necessary scope. Allowing one specific controller to access one repository during an explicit transition is far easier to manage than allowing the entire web package to access every persistence package.
 
-Không nên dùng ngoại lệ để bỏ qua toàn bộ quy tắc kiến trúc. Nếu có nhiều trường hợp giống nhau, hãy xem xét cập nhật kiến trúc mục tiêu hoặc tạo một adapter/hợp đồng chính thức. Có thể kiến trúc ban đầu không phù hợp với thực tế và cần được điều chỉnh có chủ đích.
+Do not use exceptions to bypass entire architectural rules. If many similar exceptions accumulate, consider updating the target architecture or creating an official adapter/contract. The original target architecture may not fit reality and may need deliberate adjustment.
 
-### 5.3. Ngoại lệ có thời hạn và điều kiện loại bỏ
+### 5.3. Time-bound exceptions and removal criteria
 
-Mỗi ngoại lệ nên có người sở hữu và mốc xem xét. Mốc có thể là ngày cụ thể, release hoặc điều kiện như “sau khi tất cả caller chuyển sang interface mới”. Khi tới mốc, nhóm phải quyết định một trong ba việc:
+Every exception needs an owner and a review checkpoint. A checkpoint can be a specific date, a release, or a condition such as "once all callers move to the new interface." At that milestone, the team must make one of three decisions:
 
-- Loại bỏ ngoại lệ vì phần chuyển đổi đã hoàn tất.
-- Gia hạn với lý do và biện pháp kiểm soát được cập nhật.
-- Chấp nhận ngoại lệ như một quyết định kiến trúc dài hạn và sửa lại quy tắc tương ứng.
+- Remove the exception because the transition is complete.
+- Renew it with updated rationale and controls.
+- Accept the exception as a long-term architectural decision and revise the corresponding rule.
 
-Không nên để ngoại lệ hết hạn tự động làm build hỏng nếu nhóm chưa có quy trình xử lý phù hợp; nhưng cũng không nên bỏ qua cảnh báo hết hạn mãi mãi. Công cụ kiểm tra có thể báo cáo các ngoại lệ quá hạn để đưa vào review.
+Do not let expired exceptions break the build automatically if the team lacks a process to handle them—but also do not ignore expiration warnings forever. Verification tools can report overdue exceptions for review.
 
-## 6. Biến ngoại lệ thành quy tắc kiểm tra được
+## 6. Turning exceptions into verifiable rules
 
-Tài liệu ngoại lệ giúp con người hiểu lý do; architecture test giúp ngăn phạm vi ngoại lệ lan rộng.
+Documenting exceptions helps humans understand why; architecture tests prevent exception scopes from spreading.
 
-Ví dụ với ArchUnit, có thể cấm package web truy cập persistence, nhưng tạm cho phép một class cụ thể:
+For example, with ArchUnit, you can forbid the web package from accessing persistence while temporarily exempting one specific class:
 
 ```java
 @AnalyzeClasses(packages = "com.example")
@@ -298,148 +298,147 @@ class LayerRulesTest {
 }
 ```
 
-Ví dụ chỉ minh họa cách thu hẹp một ngoại lệ trong test. Tên package phải điều chỉnh theo dự án. Cần liên kết ngoại lệ trong code review hoặc ADR để người đọc hiểu vì sao class được miễn trừ và điều kiện loại bỏ là gì.
+This example only illustrates narrowing an exception in tests. Package names must match your project. Link the exception in code reviews or ADRs so readers know why the class is exempted and what the removal condition is.
 
-Khi chuyển đổi hoàn tất, xóa ngoại lệ khỏi test cùng với việc loại bỏ dependency cũ. Nếu chỉ xóa annotation hoặc sửa test mà chưa loại bỏ đường phụ thuộc, nhóm có thể mất cơ chế bảo vệ mà không đạt được kiến trúc mục tiêu.
+When the transition finishes, remove the exception from tests alongside removing the old dependency. Deleting the exemption or editing tests without removing the dependency edge eliminates protection without reaching the target architecture.
 
-Một lựa chọn khác là giữ allowlist ngoại lệ trong một test hoặc cấu hình tập trung. Cách này giúp báo cáo phạm vi và thời điểm xem xét, nhưng không nên biến allowlist thành một danh sách dài không có người sở hữu. Mỗi entry cần có liên kết tới quyết định và trạng thái hiện tại.
+Another option is maintaining an exception allowlist in a test or centralized configuration. This makes it easier to report scope and review dates, though the allowlist must not become a long, unowned list. Every entry needs a link to a decision and its current status.
 
-## 7. Lập đường chuyển tiếp theo các bước nhỏ
+## 7. Planning a transition path in small steps
 
-Một kế hoạch refactor hữu ích mô tả trạng thái hiện tại, trạng thái đích và các trạng thái trung gian có thể triển khai an toàn.
+A useful refactoring plan describes the current state, the target state, and intermediate states that can be safely deployed.
 
-Ví dụ chuyển một luồng đọc đơn hàng:
+Example migration of an order-reading flow:
 
-| Giai đoạn | Trạng thái | Bằng chứng cần có |
+| Stage | State | Required evidence |
 |---|---|---|
-| 0. Hiện trạng | Controller truy vấn JPA và tự ánh xạ response | Ghi nhận hành vi, response mẫu, query và test hiện có |
-| 1. Bảo vệ hành vi | Thêm characterization test cho endpoint | Test xác nhận status, body và trường hợp lỗi |
-| 2. Tạo ranh giới | Controller gọi application use case; use case dùng adapter cũ | Web test và application test chạy ổn định |
-| 3. Cô lập lưu trữ | Adapter chuyển entity thành read model/domain view | Repository integration test và mapper test |
-| 4. Thu hẹp ngoại lệ | Xóa quyền truy cập persistence trực tiếp từ controller | Architecture test không còn allowlist cho class đó |
-| 5. Dọn cấu trúc | Xóa DAO hoặc đường gọi cũ không còn dùng | Build, test và quan sát runtime xác nhận không còn caller |
+| 0. Baseline | Controller queries JPA and maps responses inline | Document behavior, sample responses, queries, and existing tests |
+| 1. Protect behavior | Add characterization tests for the endpoint | Tests verify status codes, bodies, and error cases |
+| 2. Introduce boundary | Controller calls application use case; use case uses legacy adapter | Web tests and application tests run reliably |
+| 3. Isolate storage | Adapter converts entities to read models/domain views | Repository integration tests and mapper tests |
+| 4. Narrow exception | Remove direct persistence access from controller | Architecture tests no longer list an allowlist entry for the class |
+| 5. Clean up | Delete unused DAOs or legacy call paths | Build, tests, and runtime observation confirm zero remaining callers |
 
-Mỗi giai đoạn nên có thể review và phát hành độc lập khi phù hợp. Nếu một bước quá lớn, hãy chia tiếp theo endpoint, use case hoặc nhóm dữ liệu. Không cần di chuyển mọi class trong một pull request chỉ để đạt sơ đồ package cuối cùng.
+Each stage should be independently reviewable and releasable when appropriate. If one step is too large, break it down further by endpoint, use case, or data group. You do not have to move every class in one pull request just to achieve the final package diagram.
 
-### 7.1. Characterization test trước khi đổi cấu trúc
+### 7.1. Characterization tests before changing structure
 
-Hệ thống cũ có thể có hành vi chưa được ghi trong tài liệu, kể cả hành vi kỳ lạ mà client đang phụ thuộc. Characterization test ghi lại những gì hệ thống thực sự làm trước khi thay đổi.
+Legacy systems often exhibit undocumented behaviors—including quirks that clients depend on. Characterization tests record what the system actually does before changes are made.
 
-Test này có thể lưu response mẫu, status code, thứ tự side effect hoặc kết quả truy vấn ở những tình huống quan trọng. Không phải mọi hành vi hiện tại đều là hành vi mong muốn; nhưng cần phân biệt lỗi đã biết với hợp đồng đang được sử dụng.
+These tests can capture sample responses, status codes, side-effect ordering, or query results in key scenarios. Not every existing behavior is desirable, yet known bugs must be distinguished from active contracts.
 
-Khi nhóm muốn sửa một hành vi sai, hãy tạo test mới cho hành vi đích và ghi rõ đó là thay đổi chức năng. Đừng âm thầm thay đổi kết quả trong một commit được mô tả chỉ là refactor.
+When the team wants to fix incorrect behavior, write a new test for the target behavior and explicitly record it as a functional change. Do not silently alter outputs in a commit described purely as refactoring.
 
-### 7.2. Chuyển từng caller
+### 7.2. Migrating callers incrementally
 
-Khi abstraction mới đã có, chuyển caller theo từng nhóm và theo dõi việc sử dụng API cũ. Trong thời gian chuyển tiếp, có thể giữ adapter cũ và mới cùng tồn tại.
+Once the new abstraction exists, migrate callers in batches and monitor usage of the old API. During transition, old and new adapters may coexist.
 
-Cần tránh hai implementation cùng sở hữu dữ liệu mà không có quy tắc rõ. Nếu cả hai cùng ghi, cần xác định nguồn dữ liệu chính, thứ tự cập nhật, cách xử lý lỗi và cơ chế đối soát. Nếu không thể bảo đảm nhất quán, hãy chuyển một nhóm caller hoặc một phạm vi dữ liệu tại một thời điểm.
+Avoid having two implementations share data ownership without clear rules. If both perform writes, define the source of truth, update ordering, error handling, and reconciliation mechanisms. If consistency cannot be guaranteed, migrate one caller group or one data scope at a time.
 
-### 7.3. Dọn đường cũ sau khi chuyển xong
+### 7.3. Cleaning up old paths after migration
 
-Sau khi caller đã chuyển, cần tìm và loại bỏ API, adapter, package hoặc dependency cũ không còn sử dụng. Nếu chỉ thêm đường mới nhưng giữ nguyên mọi đường cũ, hệ thống sẽ ngày càng có nhiều cách làm cùng một việc.
+Once callers have moved, locate and remove unused legacy APIs, adapters, packages, or dependencies. Adding new paths while leaving every old path intact causes the system to accumulate multiple ways of doing the same thing.
 
-Việc dọn dẹp nên có bằng chứng: không còn caller, metric cho thấy lưu lượng cũ bằng không trong khoảng thời gian phù hợp, contract test của client đã chuyển và không có job nền phụ thuộc đường cũ.
+Cleanup should rely on evidence: zero remaining callers, metrics showing zero legacy traffic over a suitable window, passing contract tests on migrated clients, and no background jobs depending on the legacy path.
 
-## 8. Chuyển đổi dữ liệu và hợp đồng an toàn
+## 8. Safe data and contract transitions
 
-Refactor thường chạm đến schema hoặc cấu trúc dữ liệu. Thay đổi code và migration database cần được phối hợp để phiên bản ứng dụng cũ và mới có thể cùng tồn tại trong thời gian triển khai.
+Refactoring often touches schemas or data structures. Code changes and database migrations must be coordinated so old and new application versions can coexist during deployment.
 
-Một chiến lược phổ biến là expand-and-contract:
+A common strategy is expand-and-contract:
 
-1. **Expand:** thêm cột, bảng hoặc API mới theo cách tương thích với phiên bản đang chạy.
-2. **Migrate:** chuyển hoặc backfill dữ liệu theo lô, có kiểm tra và khả năng tiếp tục.
-3. **Switch:** chuyển ứng dụng đọc/ghi sang cấu trúc mới sau khi đã xác minh dữ liệu.
-4. **Contract:** chỉ xóa cột hoặc API cũ khi không còn phiên bản hoặc caller nào cần chúng.
+1. **Expand:** add new columns, tables, or API fields compatibly with the running version.
+2. **Migrate:** migrate or backfill data in batches with validation and resumability.
+3. **Switch:** switch the application to read/write the new structure once data is verified.
+4. **Contract:** remove old columns or APIs only when no running version or caller still needs them.
 
-Ví dụ, đổi `customer_name` thành `display_name` trong database có thể được triển khai theo nhiều release. Đầu tiên thêm cột mới, sau đó đồng bộ/backfill dữ liệu, chuyển code đọc sang cột mới, chuyển ghi và kiểm tra chênh lệch, cuối cùng mới xóa cột cũ khi mọi ứng dụng liên quan đã chuyển.
+For example, renaming `customer_name` to `display_name` in a database can roll out across multiple releases: first add the new column, then sync/backfill data, switch reads to the new column, switch writes and verify discrepancies, and finally drop the old column once all related applications have migrated.
 
-Không nên duy trì dual write lâu hơn cần thiết. Hai lần ghi vào hai cấu trúc có thể lệch nhau nếu một thao tác thành công còn thao tác kia thất bại. Nếu buộc phải dual write trong giai đoạn chuyển tiếp, cần transaction phù hợp nếu cùng resource, hoặc outbox/đối soát nếu khác resource; cần metric để phát hiện sai lệch và kế hoạch kết thúc cụ thể.
+Do not maintain dual writes longer than necessary. Two writes to two structures can drift apart if one succeeds while the other fails. If temporary dual writes are unavoidable, use an appropriate transaction when sharing a resource, or an outbox/reconciliation process across resources; set up discrepancy metrics and a concrete end date.
 
-Với API hoặc message contract, có thể thêm trường tùy chọn trước, cập nhật consumer, rồi mới ngừng phát trường cũ. Thay đổi phá vỡ tương thích cần phiên bản hoặc giai đoạn chuyển tiếp được thông báo rõ.
+For API or message contracts, add optional fields first, update consumers, and only then stop emitting old fields. Breaking changes require versioning or a clearly communicated transition period.
 
-## 9. Kiểm soát phát hành và khả năng quay lui
+## 9. Controlling releases and rollback capability
 
-Tái cấu trúc có thể được phát hành dần bằng feature flag, routing theo nhóm người dùng hoặc chuyển tuyến ở gateway. Những cơ chế này hữu ích khi cần giới hạn phạm vi ảnh hưởng và quan sát hành vi thực tế.
+Refactorings can be rolled out gradually via feature flags, user-group routing, or gateway routing. These mechanisms are useful when limiting blast radius and observing real behavior.
 
-Một kế hoạch phát hành nên xác định:
+A release plan should specify:
 
-- Phiên bản hoặc luồng nào được bật trước.
-- Điều kiện thành công: lỗi, latency, tỷ lệ kết quả sai hoặc số lượng bản ghi chênh lệch.
-- Điều kiện dừng hoặc quay lại luồng cũ.
-- Ai có quyền thay đổi flag/routing.
-- Cách xử lý dữ liệu đã được ghi theo cấu trúc mới.
-- Thời điểm loại bỏ flag và đường cũ.
+- Which version or flow is enabled first.
+- Success criteria: error rates, latency, mismatch rates, or record discrepancies.
+- Stop or rollback criteria back to the legacy flow.
+- Who has permission to toggle flags/routing.
+- How data already written under the new structure is handled.
+- When flags and legacy paths will be removed.
 
-Quay lại code cũ không luôn đồng nghĩa quay lại dữ liệu cũ. Nếu migration đã thay đổi schema hoặc ghi dữ liệu mới, phiên bản cũ có thể không đọc được. Vì vậy, cần thiết kế tương thích ngược trước khi phát hành và xác định cách xử lý dữ liệu nếu phải rollback.
+Rolling back code does not always roll back data. If migrations changed schemas or wrote new formats, the old version may fail to read them. Design backward compatibility before releasing and decide how data will be handled if rollback becomes necessary.
 
-Feature flag không nên tồn tại mãi. Khi luồng mới ổn định và đã chuyển hết caller, hãy xóa flag, code cũ và cấu hình routing để giảm số trạng thái phải duy trì.
+Feature flags should not live forever. Once the new flow is stable and all callers have migrated, delete flags, legacy code, and routing rules to reduce the number of states to maintain.
 
-## 10. Ghi quyết định kiến trúc và theo dõi tiến độ
+## 10. Recording architectural decisions and tracking progress
 
-Khi một bước chuyển tiếp ảnh hưởng nhiều nhóm hoặc tạo ngoại lệ, nên ghi lại quyết định kiến trúc (Architecture Decision Record - ADR) ngắn gọn. ADR có thể nêu:
+When a transition step affects multiple teams or introduces exceptions, record a concise Architecture Decision Record (ADR). An ADR can cover:
 
-- Bối cảnh và vấn đề đang gặp.
-- Các lựa chọn đã cân nhắc.
-- Quyết định được chọn và lý do.
-- Hệ quả, rủi ro và đánh đổi.
-- Ngoại lệ được cho phép, phạm vi và điều kiện kết thúc.
-- Trạng thái quyết định: đề xuất, đã chấp nhận, bị thay thế hoặc đã hoàn tất.
+- Context and problem faced.
+- Options considered.
+- Chosen decision and rationale.
+- Consequences, risks, and trade-offs.
+- Approved exceptions, scope, and exit conditions.
+- Decision status: proposed, accepted, superseded, or completed.
 
-ADR không cần trở thành tài liệu dài cho mọi thay đổi nhỏ. Mục đích là giúp người sau hiểu vì sao hệ thống đang có hai cách triển khai hoặc vì sao một dependency tạm thời được phép.
+ADRs do not need to be lengthy documents for minor edits. Their purpose is to help future readers understand why two implementations currently coexist or why a temporary dependency is allowed.
 
-Có thể theo dõi tiến độ chuyển đổi bằng một bảng nhỏ:
+Transition progress can be tracked in a compact table:
 
-| Khu vực | Trạng thái hiện tại | Đích tiếp theo | Người sở hữu | Điều kiện hoàn tất |
+| Area | Current state | Next target | Owner | Completion criteria |
 |---|---|---|---|---|
-| Order read API | Controller gọi JPA trực tiếp | Gọi application use case | Nhóm Order | Web test và architecture rule pass |
-| Pricing client | Caller phụ thuộc client cũ | Dùng PricingGateway | Nhóm Pricing | Caller chuyển xong, client cũ không còn được gọi |
-| Customer schema | Hai cột cùng tồn tại | Chỉ dùng display_name | Nhóm Data | Backfill và kiểm tra dữ liệu hoàn tất |
+| Order read API | Controller calls JPA directly | Call application use case | Order Team | Web tests and architecture rules pass |
+| Pricing client | Callers depend on legacy client | Use `PricingGateway` | Pricing Team | All callers migrated; legacy client unreferenced |
+| Customer schema | Both columns coexist | Use `display_name` only | Data Team | Backfill and data verification complete |
 
-Trạng thái nên phản ánh bằng chứng thực tế, chẳng hạn test đã chạy, metric đã đạt hoặc caller đã chuyển. Không đánh dấu hoàn tất chỉ vì code mới đã được merge.
+Status should reflect real evidence, such as passing tests, met metrics, or migrated callers—never mark work complete merely because new code was merged.
 
-## 11. Những sai lầm thường gặp khi refactor hệ thống cũ
+## 11. Common mistakes when refactoring legacy systems
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Viết lại toàn bộ trước khi hiểu hành vi | Phạm vi lớn, khó so sánh và khó quay lui | Chọn một luồng có ranh giới rõ và chuyển từng bước |
-| Tạo package mới nhưng giữ nguyên phụ thuộc cũ | Cấu trúc nhìn khác nhưng coupling không đổi | Kiểm tra dependency thực tế bằng test và review |
-| Cho phép ngoại lệ không có owner hoặc điều kiện kết thúc | Ngoại lệ trở thành kiến trúc mặc định | Ghi phạm vi, rủi ro, người sở hữu và mốc xem xét |
-| Giữ cả đường cũ và mới vô thời hạn | Tăng số cách xử lý và chi phí bảo trì | Theo dõi caller rồi xóa đường cũ khi đủ điều kiện |
-| Dual write không có đối soát | Dữ liệu hai nơi lệch nhau | Xác định nguồn chính, transaction hoặc outbox và kiểm tra sai lệch |
-| Thay hợp đồng trong cùng một bước refactor | Khó xác định lỗi do cấu trúc hay do hành vi mới | Tách thay đổi cấu trúc và thay đổi chức năng khi có thể |
-| Dựa vào unit test để kết luận migration an toàn | Không phát hiện lỗi SQL, transaction hoặc dữ liệu cũ | Thêm integration test và kiểm tra migration |
-| Không có kế hoạch quay lui dữ liệu | Code cũ có thể không tương thích schema mới | Dùng expand-and-contract và xác định rollback path |
+| Rewriting everything before understanding behavior | Huge scope, hard to compare and roll back | Pick one clearly bounded flow and migrate step by step |
+| Creating new packages while keeping old dependencies | Structure looks different, yet coupling stays the same | Verify actual dependencies with tests and reviews |
+| Allowing exceptions without owners or exit conditions | Exceptions become default architecture | Record scope, risk, owner, and review milestone |
+| Keeping both old and new paths indefinitely | Increases code paths and maintenance cost | Monitor callers and delete old paths once safe |
+| Dual writes without reconciliation | Data diverges between two stores | Define source of truth, transactions or outbox, and discrepancy checks |
+| Changing contracts inside the same refactoring step | Hard to tell structural bugs from new-behavior bugs | Separate structural changes from functional changes when possible |
+| Relying on unit tests to deem migrations safe | Misses SQL errors, transactions, or legacy data quirks | Add integration tests and test migrations |
+| No data rollback plan | Old code may be incompatible with new schema | Use expand-and-contract and define a rollback path |
 
-Một ngoại lệ có thể được chấp nhận nếu nó giúp chuyển đổi an toàn. Nhưng mỗi ngoại lệ cần có chi phí được nhìn thấy và quyết định tiếp tục hoặc loại bỏ. Nếu nhiều ngoại lệ lặp lại vì cùng một lý do, có thể kiến trúc mục tiêu cần được điều chỉnh.
+An exception is acceptable when it enables a safe transition. Yet every exception must have visible cost and an explicit decision to continue or eliminate. If multiple exceptions recur for the same reason, the target architecture itself may need revision.
 
-## 12. Checklist review một thay đổi refactor
+## 12. Checklist for reviewing a refactoring change
 
-Trước khi hợp nhất một bước chuyển đổi, hãy kiểm tra:
+Before merging a transition step, check:
 
-1. Phạm vi và mục tiêu của thay đổi có đủ nhỏ để review không?
-2. Hành vi hiện tại và hợp đồng cần giữ có được ghi nhận bằng test hoặc tài liệu không?
-3. Trách nhiệm được chuyển tới đúng tầng chưa: presentation, application, domain hay data access?
-4. Dependency mới có tạo hướng phụ thuộc rõ ràng không?
-5. Có ngoại lệ kiến trúc nào được thêm, sửa hoặc loại bỏ không? Mỗi ngoại lệ có owner và điều kiện kết thúc chưa?
-6. API, message và schema có tương thích với phiên bản đang chạy không?
-7. Migration có thể chạy an toàn, tiếp tục sau lỗi và được kiểm tra không?
-8. Transaction, dual write và side effect có được xử lý rõ không?
-9. Có metric hoặc log để nhận biết luồng mới đang hoạt động đúng không?
-10. Có điều kiện dừng, quay lui và kế hoạch xử lý dữ liệu đã ghi không?
-11. Sau khi chuyển xong, đường cũ và feature flag nào cần xóa?
-12. Test unit, integration, contract và architecture nào chứng minh bước này an toàn?
+1. Are the scope and goal of the change small enough to review?
+2. Are existing behaviors and preserved contracts documented via tests or specs?
+3. Have responsibilities moved to the right layer: presentation, application, domain, or data access?
+4. Do new dependencies establish clear dependency direction?
+5. Were any architectural exceptions added, modified, or removed? Does each have an owner and exit condition?
+6. Are APIs, messages, and schemas compatible with running versions?
+7. Can migrations run safely, resume after failure, and be verified?
+8. Are transactions, dual writes, and side effects handled explicitly?
+9. Do metrics or logs confirm the new flow behaves properly?
+10. Are stop conditions, rollback criteria, and handling of already-written data defined?
+11. After migration completes, which legacy paths and feature flags must be deleted?
+12. Which unit, integration, contract, and architecture tests prove this step is safe?
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-- Tái cấu trúc hệ thống đang vận hành nên bắt đầu từ một luồng và một ranh giới có thể kiểm soát, với hiểu biết về hành vi hiện tại.
-- Giữ hợp đồng bên ngoài ổn định khi có thể; tách refactor cấu trúc khỏi thay đổi chức năng để dễ đánh giá.
-- Facade, adapter, branch by abstraction và strangler pattern tạo đường chuyển tiếp khi caller hoặc implementation cũ chưa thể thay ngay.
-- Ngoại lệ kiến trúc cần phạm vi hẹp, lý do, rủi ro, biện pháp kiểm soát, người sở hữu và điều kiện kết thúc.
-- Architecture test có thể cho phép ngoại lệ cụ thể trong thời gian chuyển đổi và giúp ngăn dependency lan rộng.
-- Chuyển từng caller, kiểm thử từng bước và loại bỏ đường cũ khi đã có bằng chứng không còn sử dụng.
-- Dùng expand-and-contract cho schema và contract để phiên bản cũ/mới có thể cùng tồn tại trong thời gian triển khai.
-- Dual write cần cơ chế nhất quán, đối soát và thời điểm kết thúc rõ ràng.
-- Kế hoạch phát hành phải có điều kiện thành công, dừng và quay lui; rollback code không tự động khôi phục dữ liệu.
-- ADR và bảng theo dõi giúp nhóm hiểu lý do chuyển tiếp, ngoại lệ còn lại và bằng chứng hoàn tất.
-
+- Refactoring a running system should begin with a single controllable flow and boundary, backed by knowledge of current behavior.
+- Keep external contracts stable whenever possible; separate structural refactoring from functional changes for easier evaluation.
+- Façades, adapters, branch by abstraction, and the strangler pattern create transition paths when legacy callers or implementations cannot be swapped immediately.
+- Architectural exceptions require narrow scope, rationale, risks, controls, an owner, and an exit condition.
+- Architecture tests can permit specific transitional exceptions while preventing unwanted dependencies from spreading.
+- Migrate callers incrementally, verify each step, and delete legacy paths once usage drops to zero with evidence.
+- Use expand-and-contract for schemas and contracts so old and new versions can coexist during deployment.
+- Dual writes require consistency guarantees, reconciliation, and a clear end point.
+- Release plans must specify success, stop, and rollback conditions; rolling back code does not automatically restore data.
+- ADRs and tracking tables help teams understand transition rationale, remaining exceptions, and completion evidence.

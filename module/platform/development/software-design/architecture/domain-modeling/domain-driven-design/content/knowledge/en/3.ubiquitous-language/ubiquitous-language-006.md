@@ -1,42 +1,42 @@
-# Đưa thuật ngữ vào tên lớp, phương thức, sự kiện và thông báo lỗi
+# Putting Domain Terms into Class, Method, Event, and Error Message Names
 
-Trong Domain-Driven Design (DDD), ngôn ngữ chung (Ubiquitous Language) chỉ có giá trị khi nó xuất hiện nhất quán trong trao đổi, tài liệu, mô hình và mã nguồn. Nếu chuyên gia nghiệp vụ nói về việc “xác nhận đơn hàng”, nhưng mã nguồn lại gọi thao tác đó là `process()`, `updateStatus()` hoặc `executeStep2()`, đội phát triển phải liên tục dịch qua lại giữa hai cách diễn đạt. Khoảng cách này khiến ý nghĩa nghiệp vụ khó được nhận ra và dễ bị sai lệch khi hệ thống thay đổi.
+In Domain-Driven Design (DDD), Ubiquitous Language only delivers value when it appears consistently across conversations, documentation, models, and source code. If domain experts talk about "confirming an order", yet the source code calls that operation `process()`, `updateStatus()`, or `executeStep2()`, the development team must constantly translate back and forth between two expressions. That gap makes business meaning hard to recognize and easy to distort when the system changes.
 
-Đưa thuật ngữ vào tên lớp, phương thức, sự kiện và thông báo lỗi giúp người đọc nhận ra hệ thống đang mô tả khái niệm nào, hành động nào được thực hiện và vì sao một thao tác không hợp lệ. Công việc này không đơn thuần là đổi tên biến cho đẹp. Nó đòi hỏi đội ngũ hiểu đúng thuật ngữ, thống nhất cách dùng trong từng ngữ cảnh và cập nhật tên gọi khi hiểu biết nghiệp vụ thay đổi.
+Putting domain terms into class names, methods, events, and error messages helps readers see which concept the system describes, which action is performed, and why an operation is invalid. This work is not merely renaming variables to look nice. It requires the team to understand the terms properly, agree on usage within each context, and update names as business understanding evolves.
 
-## 1. Tên trong mã nguồn là một phần của ngôn ngữ chung
+## 1. Names in Source Code Are Part of the Ubiquitous Language
 
-Ngôn ngữ chung là tập hợp thuật ngữ được chuyên gia nghiệp vụ và đội phát triển cùng hiểu, cùng sử dụng trong một phạm vi nghiệp vụ. Nó được hình thành qua trao đổi và được kiểm chứng bằng các ví dụ thực tế. Mã nguồn là một trong những nơi quan trọng nhất để thể hiện ngôn ngữ đó, vì mã nguồn ghi lại cách hệ thống diễn giải và thực thi nghiệp vụ.
+Ubiquitous Language is the set of terms mutually understood and used by domain experts and the development team within a business scope. It is shaped through discussion and verified with real examples. Source code is one of the most important places to express that language, because source code records how the system interprets and executes the business.
 
-Hãy xét quy trình xử lý đơn hàng. Người làm nghiệp vụ phân biệt các khái niệm:
+Consider an order processing workflow. Business practitioners distinguish these concepts:
 
-- **Bản nháp (Draft Order):** đơn hàng đang được chuẩn bị và có thể chỉnh sửa.
-- **Báo giá (Quote):** đề xuất giá có thời hạn hiệu lực và các điều kiện áp dụng.
-- **Giữ hàng (Inventory Reservation):** việc dành một lượng hàng cho đơn trong một khoảng thời gian.
-- **Xác nhận đơn hàng (Order Confirmation):** quyết định chuyển đơn sang trạng thái đã xác nhận sau khi thỏa mãn các điều kiện.
-- **Đơn hàng đã xác nhận (Confirmed Order):** đơn hàng đã hoàn tất bước xác nhận và có thể chuyển sang quy trình tiếp theo.
+- **Draft Order:** an order being prepared that can still be edited.
+- **Quote:** a price proposal with a validity period and applicable terms.
+- **Inventory Reservation:** holding a quantity of stock for an order for a period of time.
+- **Order Confirmation:** the decision to move an order to confirmed status after conditions are met.
+- **Confirmed Order:** an order that has completed confirmation and can move to subsequent workflows.
 
-Nếu những khái niệm này được biểu diễn bằng các tên chung chung như `Data`, `Info`, `Processor`, `Manager` hoặc `updateFlag()`, người đọc phải tìm hiểu nhiều nơi mới biết chúng đại diện cho điều gì. Khi tên mã nguồn dùng đúng thuật ngữ nghiệp vụ, cấu trúc chương trình trở thành một bản diễn đạt có thể kiểm tra được của mô hình miền.
+If these concepts are represented with generic names like `Data`, `Info`, `Processor`, `Manager`, or `updateFlag()`, readers must search multiple places just to learn what they represent. When source code names use accurate business terms, the program structure becomes a verifiable expression of the domain model.
 
-Một thuật ngữ không nhất thiết phải có cùng ý nghĩa trong toàn bộ doanh nghiệp. “Khách hàng” trong bán hàng có thể là người mua; trong kế toán, khái niệm liên quan có thể là bên nhận hóa đơn hoặc pháp nhân chịu trách nhiệm thanh toán. Ngôn ngữ chung được duy trì trong **bounded context** cụ thể. Nếu hai ngữ cảnh thực sự có khái niệm khác nhau, hãy đặt tên theo cách hiểu của từng ngữ cảnh và làm rõ quan hệ khi trao đổi giữa chúng, thay vì ép chúng dùng một tên có vẻ thống nhất nhưng mơ hồ.
+A term does not have to carry the same meaning across the entire enterprise. "Customer" in sales may be the buyer; in accounting, the related concept may be the billing recipient or the legal entity responsible for payment. Ubiquitous Language is maintained within a specific **bounded context**. If two contexts genuinely have different concepts, name them according to each context's understanding and clarify their relationship when communicating across boundaries, rather than forcing them into a seemingly unified yet ambiguous name.
 
-## 2. Đưa thuật ngữ nghiệp vụ vào tên lớp và kiểu dữ liệu
+## 2. Putting Business Terms into Class Names and Data Types
 
-Tên lớp thường biểu diễn một khái niệm, vai trò hoặc đối tượng mà nghiệp vụ nhận biết. Vì vậy, hãy ưu tiên danh từ hoặc cụm danh từ có ý nghĩa rõ ràng trong miền.
+Class names usually represent a concept, role, or object recognized by the business. Therefore, prefer nouns or noun phrases with clear meaning in the domain.
 
-| Tên chung chung | Tên phản ánh nghiệp vụ | Ý nghĩa rõ hơn |
+| Generic Name | Business-Reflecting Name | Clearer Meaning |
 | --- | --- | --- |
-| `Data` | `Order` | Đơn hàng có định danh và vòng đời riêng |
-| `Info` | `Quote` | Báo giá có giá trị và thời hạn áp dụng |
-| `Processor` | `OrderConfirmationPolicy` | Chính sách quyết định điều kiện xác nhận đơn |
-| `Flag` | `CreditHold` | Trạng thái giữ tín dụng có ý nghĩa nghiệp vụ |
-| `AddressData` | `BillingAddress` | Địa chỉ dùng để lập hóa đơn |
+| `Data` | `Order` | An order with its own identity and lifecycle |
+| `Info` | `Quote` | A price quote with value and validity period |
+| `Processor` | `OrderConfirmationPolicy` | A policy determining order confirmation conditions |
+| `Flag` | `CreditHold` | A credit hold state with business significance |
+| `AddressData` | `BillingAddress` | Address used for invoicing |
 
-Không phải cứ dùng danh từ nghiệp vụ là tên đã tốt. `Customer` có thể quá rộng nếu trong ngữ cảnh hiện tại đội ngũ cần phân biệt `Buyer`, `BillToParty` và `CreditAccount`. Tên nên diễn đạt đúng khái niệm mà lớp đảm nhiệm, trong phạm vi mà lớp đó tồn tại.
+Simply using a business noun does not automatically make a name good. `Customer` may be too broad if within the current context the team needs to distinguish `Buyer`, `BillToParty`, and `CreditAccount`. A name should express the exact concept the class is responsible for, within the scope where that class exists.
 
-Các kiểu dữ liệu cũng có thể mang thuật ngữ miền. Ví dụ `Money`, `CreditLimit`, `DeliveryWindow` hoặc `TaxIdentifier` cho biết ý nghĩa của dữ liệu và có thể gom các quy tắc liên quan. Một kiểu `Money` có thể kiểm tra đơn vị tiền tệ và phép tính hợp lệ; kiểu `DeliveryWindow` có thể bảo vệ điều kiện thời gian bắt đầu phải trước thời gian kết thúc.
+Data types can also carry domain terms. For instance, `Money`, `CreditLimit`, `DeliveryWindow`, or `TaxIdentifier` indicate what the data means and can encapsulate related rules. A `Money` type can validate currency units and valid operations; a `DeliveryWindow` type can enforce the rule that start time must precede end time.
 
-Ví dụ:
+Example:
 
 ```java
 public record DeliveryWindow(
@@ -53,32 +53,32 @@ public record DeliveryWindow(
 }
 ```
 
-`DeliveryWindow` cho người đọc biết hai mốc thời gian tạo thành một khoảng giao hàng có ý nghĩa nghiệp vụ. Nếu chỉ truyền hai giá trị `start` và `end` rời rạc, quy tắc và mục đích của chúng khó được nhận ra hơn. Ví dụ trên dùng `IllegalArgumentException` để minh họa việc bảo vệ dữ liệu đầu vào của value object; trong ứng dụng thực tế, cách chuyển lỗi thành thông báo cho người dùng cần được xử lý ở lớp phù hợp.
+`DeliveryWindow` tells readers that the two timestamps form a delivery interval with business meaning. If two separate `start` and `end` values are passed loosely, their rule and purpose are harder to recognize. The example above uses `IllegalArgumentException` to illustrate guarding input invariants on a value object; in a real application, turning errors into user-facing messages should be handled in the appropriate layer.
 
-Một số nguyên tắc đặt tên lớp hữu ích:
+Several useful class-naming guidelines:
 
-- Dùng từ mà chuyên gia nghiệp vụ thực sự sử dụng, sau khi đã thống nhất định nghĩa.
-- Tránh hậu tố kỹ thuật như `Impl`, `Helper`, `Util` hoặc `Manager` nếu chúng che khuất trách nhiệm nghiệp vụ. Hậu tố kỹ thuật vẫn có thể phù hợp ở adapter hoặc lớp hạ tầng khi nó giúp nhận diện vai trò triển khai.
-- Không thêm từ `Entity`, `DTO` hoặc `Model` vào mọi tên chỉ vì một lớp thuộc một loại kỹ thuật. Chỉ dùng khi sự phân biệt đó thực sự giúp người đọc.
-- Đừng tạo một lớp cho mọi danh từ trong tài liệu. Chỉ tạo kiểu riêng khi nó có trách nhiệm, quy tắc, vòng đời hoặc ranh giới đáng được biểu diễn.
+- Use words domain experts actually use, once definitions are agreed upon.
+- Avoid technical suffixes like `Impl`, `Helper`, `Util`, or `Manager` when they obscure business responsibilities. Technical suffixes can still fit adapters or infrastructure classes when they help identify implementation roles.
+- Do not append `Entity`, `DTO`, or `Model` to every name just because a class belongs to a technical category. Use them only when that distinction genuinely helps readers.
+- Do not create a class for every noun in a document. Create a dedicated type only when it has responsibilities, rules, a lifecycle, or boundaries worth representing.
 
-## 3. Đặt tên phương thức bằng hành động nghiệp vụ
+## 3. Naming Methods After Business Actions
 
-Tên phương thức nên cho biết đối tượng đang thực hiện hành động gì và hành động đó có ý nghĩa ra sao đối với nghiệp vụ. Ưu tiên động từ hoặc cụm động từ đã được thống nhất.
+Method names should indicate what action the object is performing and what that action means to the business. Prefer agreed verbs or verb phrases.
 
-So sánh:
+Comparison:
 
-| Tên khó hiểu | Tên thể hiện ý định | Người đọc có thể suy ra |
+| Hard-to-Understand Name | Intent-Expressing Name | What Readers Can Infer |
 | --- | --- | --- |
-| `process()` | `confirmOrder()` | Thực hiện quyết định xác nhận đơn hàng |
-| `updateStatus()` | `cancelOrder()` | Hủy đơn theo quy tắc nghiệp vụ |
-| `check()` | `isQuoteValidFor(order)` | Kiểm tra báo giá có áp dụng cho đơn này không |
-| `doAction()` | `reserveInventory()` | Giữ hàng cho một nhu cầu cụ thể |
-| `setFlag(false)` | `releaseReservation()` | Giải phóng lượng hàng đã giữ |
+| `process()` | `confirmOrder()` | Executes the decision to confirm an order |
+| `updateStatus()` | `cancelOrder()` | Cancels an order per business rules |
+| `check()` | `isQuoteValidFor(order)` | Checks whether the quote applies to this order |
+| `doAction()` | `reserveInventory()` | Holds stock for a specific need |
+| `setFlag(false)` | `releaseReservation()` | Releases previously held inventory |
 
-Tên phương thức tốt giúp người đọc hiểu ý định mà không cần mở phần thân hàm ngay lập tức. Tuy nhiên, tên phải phản ánh đúng kết quả. Nếu `confirmOrder()` chỉ gửi yêu cầu xác nhận đến một hệ thống khác và chưa xác nhận thành công, tên như `requestOrderConfirmation()` có thể chính xác hơn.
+Good method names help readers grasp intent without immediately opening the method body. However, the name must accurately reflect the outcome. If `confirmOrder()` only sends a confirmation request to another system without having confirmed it yet, a name like `requestOrderConfirmation()` may be more accurate.
 
-Ví dụ một hành vi trên đơn hàng:
+Example of a behavior on an order:
 
 ```java
 public final class Order {
@@ -102,24 +102,24 @@ public final class Order {
 }
 ```
 
-Lời gọi `order.confirm(quote, reservation)` thể hiện hành động nghiệp vụ trực tiếp. Những điều kiện để xác nhận được kiểm tra cùng nơi với thay đổi trạng thái, giúp bảo vệ quy tắc của đơn hàng. Tên `setStatus(CONFIRMED)` chỉ mô tả thao tác kỹ thuật lên một trường dữ liệu; nó không cho biết vì sao đơn được phép chuyển trạng thái hoặc những điều kiện nào phải thỏa mãn.
+The call `order.confirm(quote, reservation)` directly expresses the business action. Conditions for confirmation are checked in the same place as the state change, helping protect order invariants. A name like `setStatus(CONFIRMED)` only describes a technical operation on a data field; it does not explain why the order is allowed to change state or what conditions must be met.
 
-Không phải mọi phương thức đều cần nằm trong entity hay aggregate. Một quy trình điều phối nhiều thành phần có thể thuộc application service; một chính sách nghiệp vụ có thể có kiểu riêng nếu nó có trách nhiệm rõ ràng. Dù đặt ở đâu, tên vẫn nên sử dụng cùng thuật ngữ đã thống nhất. Tránh để một nơi gọi là `approve`, nơi khác gọi là `accept`, và nơi thứ ba gọi là `confirm` nếu cả ba đang nói về cùng một hành động.
+Not every method needs to live inside an entity or aggregate. A workflow coordinating multiple components can belong to an application service; a business policy can have its own type if it carries clear responsibility. Wherever it resides, the name should still use the agreed terms. Avoid having one place call it `approve`, another call it `accept`, and a third call it `confirm` if all three refer to the exact same action.
 
-## 4. Phân biệt lệnh và sự kiện bằng tên gọi
+## 4. Distinguishing Commands and Events by Name
 
-Trong DDD, tên sự kiện miền (domain event) cần diễn đạt một sự việc nghiệp vụ **đã xảy ra**. Cách đặt tên thường dùng là cụm từ ở dạng quá khứ hoặc trạng thái đã hoàn tất.
+In DDD, a domain event name must express a business fact **that has happened**. Common naming uses a past-tense phrase or completed-state wording.
 
-| Lệnh hoặc ý định (command) | Sự kiện đã xảy ra (event) |
+| Command or Intent | Event That Occurred |
 | --- | --- |
 | `ConfirmOrder` | `OrderConfirmed` |
 | `CancelOrder` | `OrderCancelled` |
 | `ReserveInventory` | `InventoryReserved` |
 | `IssueInvoice` | `InvoiceIssued` |
 
-Lệnh thể hiện yêu cầu hoặc ý định thực hiện hành động. Sự kiện ghi nhận kết quả đã xảy ra. Vì vậy, `ConfirmOrder` không đồng nghĩa với `OrderConfirmed`: lệnh có thể bị từ chối do đơn đã hủy hoặc báo giá hết hiệu lực; sự kiện chỉ được phát ra khi việc xác nhận thực sự hoàn tất.
+A command expresses a request or intent to perform an action. An event records a result that has occurred. Thus, `ConfirmOrder` is not synonymous with `OrderConfirmed`: the command may be rejected because the order was cancelled or the quote expired; the event is only emitted when confirmation has truly completed.
 
-Ví dụ:
+Example:
 
 ```java
 public record OrderConfirmed(
@@ -130,40 +130,40 @@ public record OrderConfirmed(
 ) implements DomainEvent {}
 ```
 
-Tên `OrderConfirmed` cho biết một sự kiện đã hoàn tất. Các trường dữ liệu đi kèm giúp bên nhận hiểu sự kiện liên quan đến đơn nào, dựa trên báo giá và lượt giữ hàng nào, xảy ra khi nào. Nội dung sự kiện nên mang dữ kiện nghiệp vụ cần thiết, có kiểu dữ liệu rõ ràng và không phụ thuộc vào cấu trúc bảng nội bộ.
+The name `OrderConfirmed` tells readers an event has completed. The accompanying fields help consumers understand which order the event relates to, based on which quote and reservation, and when it occurred. Event content should carry necessary business facts, have clear data types, and not depend on internal database table structures.
 
-Khi đặt tên sự kiện, cần chú ý:
+When naming events, note:
 
-- Chỉ phát sự kiện sau khi điều kiện nghiệp vụ đã được thỏa mãn và thay đổi tương ứng đã được ghi nhận theo thiết kế nhất quán của hệ thống.
-- Dùng tên mô tả sự thật, không dùng tên mô tả một lệnh chưa được thực hiện như thể nó đã thành công.
-- Phân biệt sự kiện nghiệp vụ với thông báo kỹ thuật. `OrderConfirmed` là sự kiện miền; `OrderConfirmationEmailSent` có thể là sự kiện về hoạt động gửi thông báo, tùy mô hình và mục đích theo dõi.
-- Duy trì thuật ngữ trong tên event, payload, tài liệu tích hợp và log để người đọc có thể lần theo cùng một khái niệm.
+- Emit events only after business conditions have been satisfied and corresponding changes have been recorded under the system's consistency design.
+- Use names describing facts, not names describing an unexecuted command as if it had already succeeded.
+- Distinguish business events from technical notifications. `OrderConfirmed` is a domain event; `OrderConfirmationEmailSent` may be a notification-activity event, depending on the model and tracking goals.
+- Maintain terminology across event names, payloads, integration documentation, and logs so readers can trace the same concept.
 
-Nếu quy trình có bước tiếp nhận yêu cầu bất đồng bộ, hãy đặt tên theo điều thực sự xảy ra. Ví dụ, `OrderConfirmationRequested` có thể ghi nhận yêu cầu đã được tiếp nhận; `OrderConfirmed` chỉ ghi nhận đơn đã xác nhận. Hai sự kiện này biểu diễn hai thời điểm khác nhau và không nên dùng thay thế cho nhau.
+If a workflow has an asynchronous request-acceptance step, name it after what actually happened. For instance, `OrderConfirmationRequested` can record that the request was received; `OrderConfirmed` only records that the order was confirmed. These two events represent two different points in time and should not be used interchangeably.
 
-## 5. Viết thông báo lỗi bằng ngôn ngữ nghiệp vụ
+## 5. Writing Error Messages in Business Language
 
-Thông báo lỗi là một phần của giao tiếp giữa hệ thống với người sử dụng. Nếu hệ thống hiển thị những câu như “Invalid state transition”, “Constraint violation” hoặc “Error code 1042” cho nhân viên xử lý đơn hàng, họ phải tự dịch lỗi kỹ thuật thành câu hỏi nghiệp vụ: thao tác nào thất bại, vì sao và cần làm gì tiếp theo?
+Error messages are part of communication between the system and its users. If the system displays messages like "Invalid state transition", "Constraint violation", or "Error code 1042" to order-handling staff, they have to translate technical errors into business questions themselves: which operation failed, why, and what to do next?
 
-Một thông báo hữu ích nên:
+A helpful message should:
 
-1. Gọi đúng đối tượng hoặc hành động nghiệp vụ.
-2. Nêu nguyên nhân đủ cụ thể để người dùng hiểu tình huống.
-3. Hướng dẫn bước tiếp theo nếu có thể.
-4. Không tiết lộ stack trace, tên bảng, câu SQL, đường dẫn nội bộ hoặc thông tin nhạy cảm.
+1. Name the right business object or action.
+2. State the cause specifically enough for users to understand the situation.
+3. Guide the next step if possible.
+4. Never expose stack traces, table names, SQL queries, internal paths, or sensitive data.
 
-Ví dụ:
+Example:
 
-| Thông báo kém hữu ích | Thông báo theo ngôn ngữ nghiệp vụ |
+| Unhelpful Message | Message in Business Language |
 | --- | --- |
-| `Invalid status` | `Không thể xác nhận đơn hàng vì đơn đã bị hủy.` |
-| `Constraint violation` | `Không thể đặt lịch giao vì thời gian kết thúc phải sau thời gian bắt đầu.` |
-| `Not found` | `Không tìm thấy báo giá còn hiệu lực cho đơn hàng này.` |
-| `Operation failed` | `Không thể giữ hàng vì số lượng khả dụng không đủ.` |
+| `Invalid status` | `Cannot confirm the order because the order has already been cancelled.` |
+| `Constraint violation` | `Cannot schedule delivery because end time must be after start time.` |
+| `Not found` | `No valid quote found for this order.` |
+| `Operation failed` | `Cannot reserve stock because available quantity is insufficient.` |
 
-Thông báo cũng cần phù hợp với người nhận. Nhân viên vận hành có thể cần biết mã đơn và lý do giữ hàng thất bại; khách hàng cuối có thể chỉ cần một hướng dẫn dễ hiểu như “Sản phẩm hiện không đủ số lượng. Vui lòng giảm số lượng hoặc chọn thời điểm khác.” Hai thông báo có thể diễn đạt cùng một nguyên nhân ở mức chi tiết khác nhau.
+Messages must also suit their audience. Operations staff may need the order ID and the reason stock reservation failed; end customers might only need clear guidance such as "This product currently does not have enough stock. Please reduce the quantity or choose another time." Two messages can express the same root cause at different levels of detail.
 
-Trong mã nguồn, nên phân biệt **mã lỗi ổn định** với **câu thông báo hiển thị**. Mã lỗi có thể được API hoặc client sử dụng để xử lý; câu chữ có thể được bản địa hóa theo ngôn ngữ người dùng.
+In source code, separate **stable error codes** from **display message text**. Error codes can be used programmatically by APIs or clients; display text can be localized to the user's language.
 
 ```java
 public enum OrderErrorCode {
@@ -173,84 +173,84 @@ public enum OrderErrorCode {
 }
 ```
 
-Ở lớp trình bày, mã lỗi có thể được ánh xạ thành thông báo phù hợp:
+In the presentation layer, error codes can be mapped to appropriate messages:
 
 ```text
 QUOTE_EXPIRED
-  -> Báo giá đã hết hiệu lực. Vui lòng yêu cầu báo giá mới.
+  -> The quote has expired. Please request a new quote.
 
 INVENTORY_NOT_AVAILABLE
-  -> Số lượng hàng khả dụng không đủ. Vui lòng điều chỉnh số lượng.
+  -> Available inventory quantity is insufficient. Please adjust the quantity.
 ```
 
-Không nên dùng nguyên văn thông báo để làm định danh logic, vì câu chữ có thể thay đổi khi hiệu chỉnh hoặc dịch thuật. Cũng không nên đặt mọi lỗi thành một thông báo chung chung chỉ để tránh lộ chi tiết. Hãy giữ thông tin kỹ thuật trong log có kiểm soát, còn thông báo cho người dùng cần phản ánh nguyên nhân nghiệp vụ ở mức phù hợp.
+Do not use literal message strings as logical identifiers, because wording may change during copyediting or translation. Nor should you turn every error into a generic message just to avoid leaking details. Keep technical details in controlled logs, while user-facing messages reflect business causes at an appropriate level.
 
-## 6. Giữ thuật ngữ nhất quán trong toàn bộ luồng
+## 6. Keeping Terms Consistent Across the Entire Flow
 
-Một thuật ngữ có thể xuất hiện ở nhiều nơi: tên lớp, phương thức, sự kiện, API, kiểm thử, log, tài liệu hỗ trợ và thông báo lỗi. Nếu mỗi nơi dùng một từ khác nhau, ngôn ngữ chung sẽ bị phân mảnh.
+A term can appear in many places: class names, methods, events, APIs, tests, logs, support docs, and error messages. If each place uses a different word, the Ubiquitous Language fragments.
 
-Ví dụ, nếu nghiệp vụ đã thống nhất dùng “giữ hàng” cho hành động dành trước tồn kho, hãy cân nhắc sử dụng cùng khái niệm trong:
+For example, if the business agreed on "inventory reservation" for holding stock in advance, consider using the same concept in:
 
 ```text
-InventoryReservation       // Khái niệm giữ hàng
-reserveInventory()          // Hành động giữ hàng
-InventoryReserved          // Sự kiện giữ hàng đã hoàn tất
-INVENTORY_NOT_AVAILABLE    // Mã lỗi liên quan đến khả năng giữ hàng
+InventoryReservation       // Inventory reservation concept
+reserveInventory()          // Action of reserving inventory
+InventoryReserved          // Event that reservation completed
+INVENTORY_NOT_AVAILABLE    // Error code related to reservation availability
 ```
 
-Không cần làm cho mọi tên có cùng một gốc từ bằng mọi giá. Tên vẫn phải tự nhiên trong ngôn ngữ lập trình và phản ánh đúng vai trò. Điều cần duy trì là mối liên hệ ngữ nghĩa: người đọc nhận ra các tên trên đang nói về cùng một khái niệm nghiệp vụ.
+You do not need to force every name to share the exact same word stem at all costs. Names must still feel natural in the programming language and accurately reflect their role. What must be preserved is the semantic link: readers recognize that the names above refer to the same business concept.
 
-Một bảng thuật ngữ nhỏ có thể giúp nhóm duy trì sự thống nhất:
+A small glossary can help the team maintain consistency:
 
-| Thuật ngữ | Định nghĩa trong ngữ cảnh | Cách dùng trong mã |
+| Term | Definition in Context | Usage in Code |
 | --- | --- | --- |
-| Đơn hàng | Yêu cầu mua hàng có vòng đời từ bản nháp đến hoàn tất hoặc hủy | `Order`, `confirm()`, `OrderConfirmed` |
-| Báo giá | Đề xuất giá có thời hạn và điều kiện áp dụng | `Quote`, `isValidFor()`, `QUOTE_EXPIRED` |
-| Giữ hàng | Dành trước lượng hàng cho một đơn trong thời hạn xác định | `InventoryReservation`, `reserveInventory()`, `InventoryReserved` |
-| Xác nhận đơn | Quyết định chuyển đơn nháp thành đơn đã xác nhận khi đủ điều kiện | `confirm()`, `OrderConfirmed` |
+| Order | Purchase request with lifecycle from draft to fulfillment or cancellation | `Order`, `confirm()`, `OrderConfirmed` |
+| Quote | Price proposal with validity period and applicable terms | `Quote`, `isValidFor()`, `QUOTE_EXPIRED` |
+| Inventory Reservation | Holding stock quantity for an order for a specified duration | `InventoryReservation`, `reserveInventory()`, `InventoryReserved` |
+| Order Confirmation | Decision transitioning a draft order to confirmed when conditions are met | `confirm()`, `OrderConfirmed` |
 
-Bảng này không phải từ điển bất biến. Khi khám phá thêm nghiệp vụ, nhóm có thể phát hiện hai thuật ngữ tưởng giống nhau thực ra khác nghĩa, hoặc một tên cũ không còn phù hợp. Khi đó, hãy cập nhật định nghĩa, tên trong mã nguồn và các tài liệu liên quan cùng nhau.
+This table is not an immutable dictionary. As more of the business is discovered, the team may realize two seemingly similar terms actually mean different things, or an old name no longer fits. When that happens, update definitions, source code names, and related documentation together.
 
-## 7. Cách tìm và sửa tên chưa phản ánh đúng nghiệp vụ
+## 7. How to Find and Fix Names That Do Not Reflect the Business
 
-Có thể rà soát ngôn ngữ trong mã nguồn theo một quy trình ngắn:
+You can review language in source code with a short workflow:
 
-1. **Chọn một luồng nghiệp vụ cụ thể:** ví dụ xác nhận đơn hàng, hoàn tiền hoặc phê duyệt hạn mức.
-2. **Ghi lại thuật ngữ người làm nghiệp vụ sử dụng:** hỏi ý nghĩa, điều kiện, ngoại lệ và kết quả của từng bước. Đừng mặc định rằng một từ quen thuộc đã có định nghĩa chung.
-3. **Đối chiếu với mã nguồn:** tìm các tên như `process`, `handle`, `data`, `status`, `flag`, `manager` và xác định chúng đang đại diện cho khái niệm hoặc hành động nào.
-4. **Đề xuất tên dựa trên ví dụ:** kiểm tra tên mới bằng cách đọc một câu gọi phương thức hoặc một luồng xử lý. Nếu câu đó nghe không tự nhiên hoặc hàm ý sai kết quả, cần xem lại thuật ngữ.
-5. **Kiểm tra ranh giới ngữ cảnh:** xác nhận tên đang dùng đúng ý nghĩa trong bounded context hiện tại. Nếu chuyển dữ liệu sang context khác, hãy diễn giải qua hợp đồng hoặc mapping rõ ràng.
-6. **Cập nhật các nơi liên quan:** đổi tên lớp, phương thức, sự kiện, kiểm thử và tài liệu trong cùng một thay đổi có kiểm soát. Kiểm tra các điểm tích hợp nếu tên được công khai qua API hoặc message.
-7. **Trao đổi lại với chuyên gia nghiệp vụ:** đọc tên và ví dụ cho họ nghe. Nếu họ hiểu sai hoặc không nhận ra thuật ngữ, mô hình và cách đặt tên cần được điều chỉnh.
+1. **Pick a concrete business flow:** e.g., order confirmation, refunding, or credit limit approval.
+2. **Record the terms business practitioners use:** ask about meaning, conditions, exceptions, and outcomes of each step. Do not assume a familiar word already has a shared definition.
+3. **Cross-check with source code:** look for names like `process`, `handle`, `data`, `status`, `flag`, `manager` and identify which concept or action they actually represent.
+4. **Propose names based on examples:** test new names by reading a method call or workflow aloud. If the sentence sounds unnatural or implies the wrong outcome, revisit the term.
+5. **Check context boundaries:** confirm the name carries the right meaning in the current bounded context. If transferring data to another context, translate via an explicit contract or mapping.
+6. **Update related places:** rename classes, methods, events, tests, and documentation in one controlled change. Check integration points if names are exposed publicly via APIs or messages.
+7. **Review again with domain experts:** read the names and examples aloud to them. If they misunderstand or do not recognize the term, adjust the model and naming.
 
-Ví dụ, một phương thức `processOrder()` có thể đang làm ba việc: kiểm tra báo giá, giữ hàng và xác nhận đơn. Việc đổi tên nó thành `confirmOrder()` chỉ giải quyết phần ngôn ngữ nếu hành vi thực sự là xác nhận. Nếu phương thức còn điều phối nhiều bước, có thể đặt tên application service là `ConfirmOrderService` hoặc `ConfirmOrderHandler`, trong khi hành vi bảo vệ trạng thái vẫn nằm ở mô hình miền phù hợp. Tên mới cần phản ánh trách nhiệm thực tế của từng thành phần.
+For instance, a `processOrder()` method might be doing three things: checking the quote, reserving inventory, and confirming the order. Renaming it to `confirmOrder()` only solves the language part if the behavior is truly confirmation. If the method coordinates multiple steps, the application service might be named `ConfirmOrderService` or `ConfirmOrderHandler`, while state-guarding behavior remains on the appropriate domain model. New names must reflect each component's actual responsibility.
 
-Khi đổi tên, không nên thay thế thuật ngữ máy móc trên toàn repository. Cùng một từ có thể mang nghĩa khác nhau ở context khác; một tên kỹ thuật cũng có thể phù hợp ở lớp hạ tầng. Hãy thay đổi dựa trên phạm vi và ý nghĩa đã xác minh.
+When renaming, do not mechanically find-and-replace terms across the entire repository. The same word can mean different things in another context; a technical name can also be appropriate in the infrastructure layer. Make changes based on verified scope and meaning.
 
-## 8. Những lỗi thường gặp khi áp dụng
+## 8. Common Mistakes When Applying
 
-**Dùng thuật ngữ nghe có vẻ chuyên môn nhưng chưa được thống nhất.** Một lập trình viên tự đặt tên `Settlement` trong khi bộ phận kế toán đang phân biệt đối soát, thanh toán và quyết toán. Tên có vẻ đúng nhưng có thể làm sai mô hình. Hãy hỏi chuyên gia và ghi lại định nghĩa trước khi phổ biến tên đó.
+**Using jargon-sounding terms that have not been agreed upon.** A developer picks `Settlement` on their own while the accounting team distinguishes reconciliation, payment, and final settlement. The name sounds right yet can distort the model. Ask experts and record definitions before spreading the name.
 
-**Dùng một tên cho nhiều khái niệm.** `Customer` có thể đại diện cho người mua, bên nhận hóa đơn và tài khoản tín dụng. Khi các khái niệm có quy tắc và vòng đời khác nhau, cần phân biệt chúng trong mô hình hoặc bounded context.
+**Using one name for multiple concepts.** `Customer` might represent the buyer, billing recipient, and credit account. When concepts have different rules and lifecycles, distinguish them in the model or bounded context.
 
-**Đặt tên theo cấu trúc dữ liệu thay vì ý nghĩa nghiệp vụ.** `updateOrderStatus()` có thể cho phép bất kỳ nơi nào chuyển trạng thái tùy ý. Một phương thức như `cancel()` hoặc `confirm()` thể hiện rõ hành động và tạo điểm để bảo vệ điều kiện hợp lệ.
+**Naming after data structures instead of business meaning.** `updateOrderStatus()` can let any caller change status arbitrarily. A method like `cancel()` or `confirm()` clearly expresses the action and creates a point to guard valid conditions.
 
-**Đặt tên sự kiện như thể lệnh đã thành công.** Phát `OrderConfirmed` ngay khi nhận `ConfirmOrder` sẽ khiến bên nhận hiểu sai nếu thao tác sau đó bị từ chối. Hãy đặt tên theo sự thật đã xảy ra.
+**Naming events as though a command succeeded.** Emitting `OrderConfirmed` right when receiving `ConfirmOrder` misleads consumers if the operation is later rejected. Name events after facts that have occurred.
 
-**Đưa chi tiết kỹ thuật vào thông báo cho người dùng.** Tên constraint hoặc lỗi cơ sở dữ liệu không giúp người vận hành biết phải làm gì. Hãy chuyển lỗi thành ngôn ngữ nghiệp vụ ở lớp giao tiếp, đồng thời lưu chi tiết kỹ thuật trong log phù hợp.
+**Putting technical details into user-facing messages.** Constraint names or database errors do not help operators know what to do. Translate errors into business language at the communication layer while keeping technical details in appropriate logs.
 
-**Cố tạo một bộ tên thống nhất cho mọi bounded context.** Một từ có thể mang ý nghĩa khác nhau giữa bán hàng, kho vận và kế toán. Mục tiêu là rõ ràng trong từng ngữ cảnh và có cách chuyển đổi minh bạch giữa các ngữ cảnh, không phải ép mọi nơi dùng cùng một mô hình.
+**Trying to create one uniform set of names for every bounded context.** One word can carry different meanings across sales, warehouse, and accounting. The goal is clarity within each context and transparent translation across contexts, not forcing everywhere to use the same model.
 
-## 9. Tiêu chí kiểm tra chất lượng tên gọi
+## 9. Criteria for Checking Naming Quality
 
-Trước khi chấp nhận một tên lớp, phương thức, sự kiện hoặc thông báo lỗi, hãy tự hỏi:
+Before accepting a class, method, event, or error message name, ask yourself:
 
-- Người hiểu nghiệp vụ có nhận ra thuật ngữ này không?
-- Tên có đúng ý nghĩa trong bounded context hiện tại không?
-- Người đọc có thể hiểu vai trò hoặc hành động mà không phải lần theo nhiều lớp mã không?
-- Tên phương thức có mô tả đúng kết quả và không hứa hẹn điều chưa xảy ra không?
-- Tên sự kiện có ghi nhận một sự thật đã hoàn tất không?
-- Thông báo lỗi có nói rõ điều gì xảy ra và hướng xử lý tiếp theo không?
-- Tên gọi có nhất quán với kiểm thử, API, message và tài liệu liên quan không?
+- Would someone familiar with the business recognize this term?
+- Does the name carry the right meaning in the current bounded context?
+- Can readers understand the role or action without tracing through many layers of code?
+- Does the method name accurately describe the outcome without promising something that has not happened?
+- Does the event name record a completed fact?
+- Does the error message clearly explain what happened and the next step to handle it?
+- Is the naming consistent with related tests, APIs, messages, and documentation?
 
-Ngôn ngữ chung không được hoàn thiện một lần rồi đóng băng. Nó phát triển cùng hiểu biết về miền nghiệp vụ. Khi đội ngũ phát hiện một khái niệm mới, một ngoại lệ hoặc một ranh giới chưa rõ, hãy trao đổi, cập nhật định nghĩa và phản ánh thay đổi vào mã nguồn. Khi tên lớp, phương thức, sự kiện và thông báo lỗi cùng kể một câu chuyện nghiệp vụ nhất quán, mã nguồn trở thành nơi lưu giữ và thực thi mô hình mà cả chuyên gia lẫn đội phát triển có thể cùng hiểu.
+Ubiquitous Language is not finished once and frozen. It evolves alongside understanding of the business domain. When the team uncovers a new concept, an exception, or an unclear boundary, discuss it, update definitions, and reflect the change in source code. When class, method, event, and error message names tell one consistent business story together, source code becomes the place storing and enforcing a model that both experts and developers can understand together.

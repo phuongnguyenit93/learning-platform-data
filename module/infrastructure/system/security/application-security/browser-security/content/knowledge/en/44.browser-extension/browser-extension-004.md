@@ -1,65 +1,65 @@
-# Background script: service worker chạy nền trong extension Manifest V3
+# Background Scripts: Background Service Workers in Manifest V3 Extensions
 
-Trong browser extension, background script xử lý các sự kiện không phụ thuộc vào việc người dùng đang mở popup hay một trang extension cụ thể. Với Manifest V3, Chrome dùng **extension service worker** làm background context. Service worker được browser khởi động khi có sự kiện cần xử lý và có thể bị dừng khi không còn hoạt động; nó không phải một tiến trình chạy liên tục.
+In a browser extension, a background script handles events independent of whether the user currently has a popup or a specific extension page open. With Manifest V3, Chrome uses an **extension service worker** as the background context. The service worker is started by the browser when there is an event to handle and can be terminated when idle; it is not a continuously running process.
 
-Khác với background page của Manifest V2, extension service worker không có DOM, không có window và không thể dựa vào biến global để lưu trạng thái lâu dài. Nó đăng ký event listener ở phạm vi top-level, xử lý message, alarm, tab/action và network event phù hợp, rồi lưu trạng thái cần giữ qua lần khởi động vào chrome.storage hoặc IndexedDB.
+Unlike Manifest V2 background pages, an extension service worker has no DOM, no `window`, and cannot rely on global variables to store long-term state. It registers event listeners at the top level, handles messages, alarms, tab/action events, and eligible network events, and persists state needed across restarts in `chrome.storage` or IndexedDB.
 
-Bài học thuộc chương **Browser extension**, theo đề bài **Background script**, trong phạm vi **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**: phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+This lesson belongs to the **Browser extension** chapter, under the topic **Background script**, within **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**: analyzing security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practicing defense against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real behavior.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt background page kiểu cũ với extension service worker của Manifest V3.
-2. Giải thích lifecycle event-driven, cold start và lý do worker có thể bị terminate.
-3. Khai báo background service worker trong manifest.
-4. Đăng ký event listener đồng bộ ở top-level để browser có thể khôi phục worker.
-5. Lưu trạng thái lâu dài bằng chrome.storage hoặc IndexedDB.
-6. Dùng chrome.alarms thay cho timer cần tồn tại qua worker restart.
-7. Thiết kế message passing an toàn giữa popup, content script và background worker.
-8. Xác minh sender, tab, frame, origin và schema của message.
-9. Áp dụng permissions, host_permissions và activeTab theo nguyên tắc least privilege.
-10. Hiểu khác biệt quyền network giữa extension service worker và content script.
-11. Bảo vệ extension khỏi XSS, code injection, dữ liệu không tin cậy và lộ secret.
-12. Debug, kiểm thử cold start, alarm, message và storage bằng DevTools.
+1. Distinguish legacy background pages from Manifest V3 extension service workers.
+2. Explain event-driven lifecycles, cold starts, and why a worker can be terminated.
+3. Declare a background service worker in the manifest.
+4. Register event listeners synchronously at the top level so the browser can wake the worker.
+5. Persist long-term state using `chrome.storage` or IndexedDB.
+6. Use `chrome.alarms` instead of timers that must survive worker restarts.
+7. Design secure message passing between popup, content scripts, and the background worker.
+8. Verify message sender, tab, frame, origin, and schema.
+9. Apply `permissions`, `host_permissions`, and `activeTab` following the principle of least privilege.
+10. Understand network privilege differences between extension service workers and content scripts.
+11. Protect the extension from XSS, code injection, untrusted data, and secret exposure.
+12. Debug and test cold starts, alarms, messages, and storage using DevTools.
 
-## 2. Background script trong Manifest V3
+## 2. Background Scripts in Manifest V3
 
-Extension thường có nhiều execution context:
+An extension typically has multiple execution contexts:
 
-| Context | Nhiệm vụ | Đặc điểm bảo mật |
+| Context | Responsibility | Security Characteristics |
 | --- | --- | --- |
-| Popup | UI ngắn hạn khi người dùng bấm icon | Có thể đóng bất cứ lúc nào; không dùng làm nơi giữ trạng thái lâu dài. |
-| Options page | Cấu hình extension | Extension page có quyền theo manifest; cần bảo vệ form và dữ liệu cấu hình. |
-| Content script | Đọc/tương tác DOM trang web | Chạy trong isolated world nhưng chia sẻ DOM với trang; dữ liệu trang là không tin cậy. |
-| Background service worker | Điều phối event, message, storage, API và network | Có quyền extension nhưng không có DOM/window; lifecycle do browser quản lý. |
-| Offscreen document | Thực hiện một số tác vụ cần DOM khi API cho phép | Là document extension có vòng đời và lý do tạo riêng; không thay background worker tùy tiện. |
+| Popup | Short-lived UI when the user clicks the icon | Can close at any time; do not use to hold long-term state. |
+| Options page | Extension configuration | Extension page with manifest permissions; protect forms and configuration data. |
+| Content script | Read/interact with web page DOM | Runs in an isolated world but shares the DOM with the page; page data is untrusted. |
+| Background service worker | Coordinate events, messages, storage, APIs, and network | Holds extension privileges but has no DOM/`window`; lifecycle managed by browser. |
+| Offscreen document | Perform specific tasks requiring a DOM when API permits | Extension document with its own lifecycle and creation reason; not an arbitrary substitute for background workers. |
 
-### Manifest V2 và Manifest V3
+### Manifest V2 and Manifest V3
 
-Manifest V2 thường dùng background page hoặc event page. Manifest V3 chuyển background logic của Chrome sang extension service worker.
+Manifest V2 commonly used background pages or event pages. Manifest V3 moves Chrome's background logic to an extension service worker.
 
-| Đặc điểm | Background page kiểu cũ | MV3 extension service worker |
+| Characteristic | Legacy Background Page | MV3 Extension Service Worker |
 | --- | --- | --- |
-| Runtime | Page/context tồn tại lâu hơn | Event-driven, có thể dừng và khởi động lại |
-| DOM | Background page có DOM | Không có DOM hoặc window |
-| Global variables | Có thể tồn tại trong vòng đời page | Chỉ tồn tại trong một worker instance |
-| Timer | Timer chạy theo page lifecycle | Không được dựa vào timer để giữ worker sống |
-| Persistent state | Có thể dựa vào page state (không nên cho dữ liệu quan trọng) | Dùng storage/IndexedDB |
-| Network | Theo quyền extension và browser | Theo quyền extension và service worker APIs |
+| Runtime | Longer-lived page/context | Event-driven, can stop and restart |
+| DOM | Background page has a DOM | No DOM or `window` |
+| Global variables | Persist for the page lifetime | Exist only within a single worker instance |
+| Timers | Timers follow page lifecycle | Must not rely on timers to keep the worker alive |
+| Persistent state | Could rely on page state (discouraged for important data) | Use storage/IndexedDB |
+| Network | Per extension and browser permissions | Per extension permissions and service worker APIs |
 
-Không port nguyên xi background page sang MV3. Mã cần được thiết kế để xử lý một event độc lập, đọc trạng thái bền vững khi cần và ghi kết quả trước khi event kết thúc.
+Do not port a background page verbatim to MV3. Code must be designed to handle an event independently, read persisted state when needed, and write results before the event finishes.
 
-## 3. Khai báo background service worker
+## 3. Declaring a Background Service Worker
 
-Manifest V3 khai báo worker trong trường background.service_worker:
+Manifest V3 declares the worker in `background.service_worker`:
 
 ```json
 {
   "manifest_version": 3,
   "name": "Browser Security Lab",
   "version": "1.0.0",
-  "description": "Extension minh họa background service worker",
+  "description": "Extension demonstrating a background service worker",
   "permissions": [
     "storage",
     "alarms",
@@ -73,7 +73,7 @@ Manifest V3 khai báo worker trong trường background.service_worker:
     "service_worker": "service-worker.js"
   },
   "action": {
-    "default_title": "Kiểm tra trang hiện tại"
+    "default_title": "Check current page"
   },
   "content_scripts": [
     {
@@ -89,17 +89,17 @@ Manifest V3 khai báo worker trong trường background.service_worker:
 }
 ```
 
-Đây là manifest tối giản để học. Quyền thật của extension phải được giới hạn theo tính năng cần có; không sao chép host permission rộng vào production.
+This is a minimal manifest for learning. Production extension permissions must be restricted to required features; never copy broad host permissions into production.
 
-### service_worker path
+### service_worker Path
 
-- Đường dẫn tương đối tới JavaScript file trong package extension.
-- File phải được đóng gói cùng extension.
-- Không tải file worker từ remote host.
-- Worker có thể dùng JavaScript module nếu khai báo cấu hình module được browser mục tiêu hỗ trợ.
-- Không dùng dynamic import hoặc cơ chế tải code từ xa như một cách cập nhật logic extension.
+- Relative path to a JavaScript file inside the extension package.
+- The file must be bundled with the extension.
+- Do not load the worker file from a remote host.
+- The worker can use JavaScript modules if declared with a module configuration supported by the target browser.
+- Do not use dynamic imports or remote code loading mechanisms as a way to update extension logic.
 
-Ví dụ khai báo module trong Chrome:
+Example module declaration in Chrome:
 
 ```json
 {
@@ -113,24 +113,24 @@ Ví dụ khai báo module trong Chrome:
 }
 ```
 
-Với module worker, dùng static import từ file đã đóng gói. Nếu cần hỗ trợ nhiều browser, kiểm tra manifest schema và khả năng module service worker của từng browser; không giả định mọi API extension hoàn toàn giống Chrome.
+With module workers, use static imports from packaged files. If supporting multiple browsers, check each browser's manifest schema and module service worker support; do not assume all extension APIs behave identically to Chrome.
 
-## 4. Lifecycle: worker được đánh thức theo event
+## 4. Lifecycle: Event-Driven Worker Wakeups
 
-Extension service worker không chạy liên tục. Browser có thể khởi động worker khi:
+An extension service worker does not run continuously. The browser can start the worker when:
 
-- Extension được cài đặt, cập nhật hoặc browser khởi động.
-- Người dùng bấm extension action.
-- Popup hoặc extension page gửi message.
-- Content script gửi message.
-- Alarm tới hạn.
-- Một extension API event khác được đăng ký xảy ra.
+- The extension is installed, updated, or the browser starts.
+- The user clicks the extension action.
+- A popup or extension page sends a message.
+- A content script sends a message.
+- An alarm fires.
+- Another registered extension API event occurs.
 
-Sau khi xử lý xong, worker có thể bị terminate. Chrome có các giới hạn lifecycle theo phiên bản và loại hoạt động; trong cấu hình thông thường, worker có thể bị dừng sau một khoảng idle khoảng 30 giây, và các event/API call kéo dài cũng có giới hạn riêng. Hãy thiết kế theo nguyên tắc worker có thể dừng bất kỳ lúc nào sau khi event hoàn tất, thay vì phụ thuộc một mốc thời gian cố định.
+After finishing work, the worker can be terminated. Chrome has lifecycle limits depending on version and activity type; under normal configuration, a worker can be stopped after an idle period of around 30 seconds, and long-running events/API calls also have limits. Design under the principle that the worker can stop at any moment after an event finishes, rather than relying on a fixed timeout threshold.
 
-### Cold start
+### Cold Start
 
-Cold start là khi browser tạo một instance service worker mới để xử lý event. Toàn bộ biến global được khởi tạo lại:
+A cold start occurs when the browser creates a new service worker instance to handle an event. All global variables are re-initialized:
 
 ```js
 let requestCount = 0;
@@ -141,11 +141,11 @@ chrome.runtime.onMessage.addListener((message) => {
 });
 ```
 
-requestCount chỉ phản ánh số message trong instance hiện tại. Khi worker bị terminate và khởi động lại, nó trở về 0. Không dùng global variable để lưu user preference, token, job progress hoặc trạng thái cần tồn tại qua restart.
+`requestCount` reflects only the message count in the current instance. When the worker is terminated and restarted, it resets to 0. Do not use global variables to store user preferences, tokens, job progress, or state that must survive restarts.
 
-### Event listener phải được đăng ký ở top-level
+### Event Listeners Must Be Registered at the Top Level
 
-Đăng ký listener ngay khi worker được evaluate:
+Register listeners immediately when the worker is evaluated:
 
 ```js
 chrome.runtime.onInstalled.addListener((details) => {
@@ -163,32 +163,32 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 ```
 
-Không đợi một Promise, fetch hoặc callback bất đồng bộ rồi mới đăng ký listener. Nếu listener được đăng ký trễ sau khi worker đã khởi động để xử lý event, browser có thể không tìm thấy handler cho event đó.
+Do not wait for a Promise, fetch, or asynchronous callback before registering listeners. If a listener is registered late after the worker wakes up for an event, the browser may fail to find a handler for that event.
 
-### Không giữ worker sống bằng vòng lặp
+### Do Not Keep the Worker Alive with Loops
 
-Tránh:
+Avoid:
 
-- setInterval để polling vô hạn.
-- Vòng lặp chạy nền chỉ để giữ extension hoạt động.
-- Promise không bao giờ settle.
-- Port/message connection được giữ chỉ để chống terminate.
-- Timer giả định worker sẽ tồn tại tới một thời điểm cụ thể.
+- `setInterval` for infinite polling.
+- Background loops solely to keep the extension active.
+- Promises that never settle.
+- Ports/message connections held open just to prevent termination.
+- Timers assuming the worker will remain alive until a specific time.
 
-Hãy xử lý event, lưu tiến độ và kết thúc. Nếu cần công việc định kỳ, dùng chrome.alarms. Nếu tác vụ dài, chia thành bước có thể tiếp tục sau khi worker khởi động lại.
+Handle the event, save progress, and finish. If periodic work is needed, use `chrome.alarms`. If a task is long, split it into steps that can resume after the worker restarts.
 
-## 5. Đăng ký event và khởi tạo extension
+## 5. Registering Events and Initializing the Extension
 
 ### onInstalled
 
-onInstalled được phát khi extension được cài, cập nhật hoặc browser cập nhật. details.reason giúp phân biệt:
+`onInstalled` fires when the extension is installed, updated, or the browser updates. `details.reason` distinguishes:
 
-- install: extension mới được cài.
-- update: extension được cập nhật.
-- chrome_update: browser được cập nhật.
-- shared_module_update: trường hợp module chia sẻ được cập nhật trong mô hình liên quan.
+- `install`: extension newly installed.
+- `update`: extension updated.
+- `chrome_update`: browser updated.
+- `shared_module_update`: when a shared module updates in relevant models.
 
-Ví dụ tạo alarm khi cài/cập nhật:
+Example creating an alarm on install/update:
 
 ```js
 const STATUS_ALARM = 'refresh-status';
@@ -216,11 +216,11 @@ function ensureStatusAlarm() {
 }
 ```
 
-Ví dụ dùng callback để minh họa cách tương thích với API event. Trong code thực tế, kiểm tra API signature và Promise support theo browser/version mà extension hỗ trợ.
+This example uses callbacks to illustrate API event compatibility. In real code, verify API signatures and Promise support for the supported browsers/versions.
 
 ### onStartup
 
-onStartup được phát khi profile/browser khởi động. Có thể dùng để kiểm tra lại alarm hoặc đồng bộ metadata cần thiết:
+`onStartup` fires when the profile/browser starts. It can be used to re-verify alarms or sync necessary metadata:
 
 ```js
 chrome.runtime.onStartup.addListener(() => {
@@ -228,25 +228,25 @@ chrome.runtime.onStartup.addListener(() => {
 });
 ```
 
-Không giả định mọi alarm chắc chắn còn nguyên qua mọi lần restart hoặc thay đổi version/browser. Kiểm tra alarm hiện có và tạo lại nếu cần.
+Do not assume every alarm definitely survives every restart or browser/version change. Check existing alarms and recreate them if needed.
 
-### Khởi tạo idempotent
+### Idempotent Initialization
 
-Initialization nên idempotent: gọi nhiều lần không tạo nhiều alarm, listener trùng hoặc dữ liệu mặc định bị ghi đè.
+Initialization should be idempotent: invoking it multiple times does not create duplicate alarms, duplicate listeners, or overwrite default data unexpectedly.
 
-- Dùng tên alarm cố định.
-- Kiểm tra trạng thái trước khi tạo.
-- Chỉ tạo default preference khi chưa có.
-- Không xóa user settings trong onStartup.
-- Xử lý update/migration theo version lưu trong storage.
+- Use fixed alarm names.
+- Check existing state before creating.
+- Create default preferences only when absent.
+- Do not wipe user settings in `onStartup`.
+- Handle updates/migrations based on a version stored in storage.
 
-## 6. Lưu trạng thái qua worker restart
+## 6. Persisting State Across Worker Restarts
 
-Background service worker không có localStorage và không có window. Dùng extension storage APIs hoặc IndexedDB tùy loại dữ liệu.
+The background service worker has no `localStorage` and no `window`. Use extension storage APIs or IndexedDB depending on data type.
 
 ### chrome.storage.local
 
-Lưu dữ liệu cục bộ trong profile:
+Stores data locally within the profile:
 
 ```js
 async function savePreferences(preferences) {
@@ -263,36 +263,36 @@ async function loadPreferences() {
 }
 ```
 
-Phù hợp với cấu hình, trạng thái extension và dữ liệu cần tồn tại qua worker restart. Storage này không phải secret vault; không lưu password, session cookie hoặc access token nếu không có thiết kế bảo vệ rõ ràng.
+Suitable for configuration, extension state, and data that must survive worker restarts. This storage is not a secret vault; do not store passwords, session cookies, or access tokens without an explicit protection design.
 
 ### chrome.storage.session
 
-storage.session giữ dữ liệu trong bộ nhớ của browser session và tồn tại qua worker restart trong session đó. Nó phù hợp với trạng thái tạm thời không cần đồng bộ xuống disk, nhưng bị xóa khi browser session/extension lifecycle tương ứng kết thúc.
+`storage.session` keeps data in memory for the browser session and persists across worker restarts during that session. It suits temporary state that should not be written to disk, and is cleared when the corresponding browser session/extension lifecycle ends.
 
-Mặc định storage.session không được content scripts truy cập; không thay đổi access level nếu không có nhu cầu cụ thể.
+By default, `storage.session` is not accessible to content scripts; do not change its access level without a specific need.
 
 ### chrome.storage.sync
 
-storage.sync có thể đồng bộ dữ liệu cấu hình giữa các browser profile đã bật sync và có quota/giới hạn kích thước. Không dùng cho dữ liệu lớn, dữ liệu nhạy cảm hoặc trạng thái cần consistency mạnh.
+`storage.sync` can sync configuration data across browser profiles with sync enabled and has quota/size limits. Do not use it for large data, sensitive data, or state requiring strong consistency.
 
 ### chrome.storage.managed
 
-storage.managed chứa policy do quản trị viên tổ chức cung cấp cho extension enterprise. Đây là nguồn cấu hình do admin kiểm soát; extension không thể tùy ý ghi dữ liệu vào đó.
+`storage.managed` contains policies provisioned by an organization's administrator for enterprise extensions. It is an admin-controlled configuration source; the extension cannot arbitrarily write to it.
 
-### So sánh storage
+### Storage Comparison
 
-| API | Tồn tại qua worker restart | Qua browser restart | Mục đích |
+| API | Survives Worker Restart | Survives Browser Restart | Purpose |
 | --- | --- | --- | --- |
-| Biến global | Không | Không | Cache tạm trong instance. |
-| storage.session | Có trong browser session | Không | State tạm theo session. |
-| storage.local | Có | Có | Settings và state cục bộ. |
-| storage.sync | Có | Có, theo sync/account | Settings nhỏ cần đồng bộ. |
-| storage.managed | Theo policy admin | Theo policy admin | Cấu hình enterprise chỉ đọc. |
-| IndexedDB | Có | Có | Dữ liệu có cấu trúc hoặc lượng lớn hơn. |
+| Global variable | No | No | Temporary in-instance cache. |
+| `storage.session` | Yes within browser session | No | Temporary per-session state. |
+| `storage.local` | Yes | Yes | Local settings and state. |
+| `storage.sync` | Yes | Yes, per sync/account | Small settings needing sync. |
+| `storage.managed` | Per admin policy | Per admin policy | Read-only enterprise configuration. |
+| IndexedDB | Yes | Yes | Structured or larger data. |
 
-### Giới hạn truy cập storage
+### Restricting Storage Access
 
-Extension storage có thể được dùng từ nhiều context. Với dữ liệu chỉ background/extension page cần truy cập, giới hạn access level nếu API/browser hỗ trợ:
+Extension storage can be accessed from multiple contexts. For data only the background/extension pages need, restrict the access level if supported by the API/browser:
 
 ```js
 chrome.storage.local.setAccessLevel({
@@ -300,11 +300,11 @@ chrome.storage.local.setAccessLevel({
 });
 ```
 
-Thực hiện cấu hình này sớm trong lifecycle và kiểm tra browser support. Không mở storage cho content script nếu không cần; content script tương tác với trang web có thể xử lý dữ liệu không tin cậy.
+Configure this early in the lifecycle and check browser support. Do not open storage to content scripts unnecessarily; content scripts interact with web pages and may handle untrusted data.
 
-### Storage thay đổi
+### Storage Changes
 
-Có thể lắng nghe thay đổi:
+You can listen for changes:
 
 ```js
 chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -314,24 +314,24 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 });
 ```
 
-Chỉ log metadata cần thiết, không log giá trị chứa secret hoặc dữ liệu cá nhân.
+Log only needed metadata; never log values containing secrets or personal data.
 
 ### IndexedDB
 
-IndexedDB có thể dùng từ service worker để lưu dữ liệu có cấu trúc, queue công việc hoặc cache dữ liệu do extension quản lý. Nó bất đồng bộ và phù hợp hơn cho dữ liệu lớn/phức tạp so với lưu một object nhỏ trong storage.local.
+IndexedDB can be used from the service worker to store structured data, job queues, or extension-managed caches. It is asynchronous and better suited for large/complex data than storing a small object in `storage.local`.
 
-IndexedDB không tự giải quyết xung đột giữa các context. Cần transaction, schema version và xử lý migration phù hợp.
+IndexedDB does not automatically resolve cross-context conflicts. Use transactions, schema versions, and proper migration handling.
 
-## 7. Alarm thay cho timer nền
+## 7. Alarms Instead of Background Timers
 
-Service worker có thể bị dừng, vì vậy setInterval không phải scheduler đáng tin cậy:
+Because the service worker can be stopped, `setInterval` is not a reliable scheduler:
 
 ```js
-// Không dùng làm lịch nền lâu dài:
+// Do not use as a long-term background schedule:
 setInterval(refreshStatus, 30 * 60 * 1000);
 ```
 
-Dùng chrome.alarms:
+Use `chrome.alarms`:
 
 ```js
 const STATUS_ALARM = 'refresh-status';
@@ -352,41 +352,41 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 ```
 
-Alarm đánh thức service worker khi tới hạn và phù hợp với công việc định kỳ. Thời điểm chạy có thể bị trì hoãn do browser/device state; không dùng alarm làm đồng hồ chính xác cho giao dịch hoặc bảo mật.
+Alarms wake the service worker when due and fit periodic tasks. Execution timing can be delayed by browser/device state; do not use alarms as precision clocks for transactions or security.
 
-### Không dùng alarm cho deadline bảo mật duy nhất
+### Do Not Use Alarms as the Sole Security Deadline
 
-Nếu một token/session hết hạn, server phải kiểm tra expiry khi request tới. Không dựa vào alarm để revoke đúng giây. Alarm chỉ hỗ trợ housekeeping hoặc đồng bộ trạng thái; server-side expiry là nguồn quyết định.
+If a token/session expires, the server must check expiry when a request arrives. Do not rely on an alarm to revoke at the exact second. Alarms only support housekeeping or state syncing; server-side expiry is authoritative.
 
-### Công việc dài cần checkpoint
+### Long Tasks Need Checkpoints
 
-Nếu tác vụ có nhiều bước:
+If a task has multiple steps:
 
-1. Đọc job state từ storage.
-2. Thực hiện một bước có giới hạn.
-3. Lưu checkpoint và kết quả.
-4. Nếu còn việc, lên alarm/queue bước tiếp theo.
-5. Khi worker được đánh thức, tiếp tục từ checkpoint.
+1. Read job state from storage.
+2. Execute one bounded step.
+3. Save checkpoint and results.
+4. If work remains, schedule an alarm/queue for the next step.
+5. When the worker wakes, resume from the checkpoint.
 
-Thiết kế thao tác idempotent để worker restart hoặc event được gửi lại không gây gửi trùng request hoặc ghi trùng dữ liệu.
+Design operations idempotently so worker restarts or redelivered events do not cause duplicate requests or duplicate writes.
 
-## 8. Message passing giữa các context
+## 8. Message Passing Between Contexts
 
-Popup, options page, content script và background worker có thể trao đổi message bằng runtime messaging.
+Popup, options page, content scripts, and background worker can exchange messages using runtime messaging.
 
-| API | Dùng khi |
+| API | When to Use |
 | --- | --- |
-| chrome.runtime.sendMessage | Gửi một message tới listener trong extension. |
-| chrome.tabs.sendMessage | Gửi message tới content script trong tab/frame cụ thể. |
-| chrome.runtime.onMessage | Nhận message một lần. |
-| chrome.runtime.connect | Mở Port để trao đổi nhiều message. |
-| chrome.runtime.onConnect | Nhận Port từ context khác. |
+| `chrome.runtime.sendMessage` | Send a single message to listeners in the extension. |
+| `chrome.tabs.sendMessage` | Send a message to a content script in a specific tab/frame. |
+| `chrome.runtime.onMessage` | Receive a one-time message. |
+| `chrome.runtime.connect` | Open a Port for exchanging multiple messages. |
+| `chrome.runtime.onConnect` | Receive a Port from another context. |
 
-Message passing là ranh giới tin cậy quan trọng: content script có thể đọc dữ liệu do trang web điều khiển và gửi lên background. Background có quyền extension rộng hơn, vì vậy phải xác minh mọi message.
+Message passing is a critical trust boundary: content scripts can read web-page-controlled data and send it to the background. The background has broader extension privileges, so it must verify every message.
 
-### Message schema
+### Message Schema
 
-Thiết kế message có type rõ ràng và dữ liệu tối thiểu:
+Design messages with explicit types and minimal data:
 
 ```js
 {
@@ -395,29 +395,29 @@ Thiết kế message có type rõ ràng và dữ liệu tối thiểu:
 }
 ```
 
-Không nhận một message tự do rồi thực thi tên API, tên function hoặc code mà sender cung cấp.
+Do not accept a free-form message and dynamically execute API names, function names, or code supplied by the sender.
 
-### Xác minh sender
+### Verifying the Sender
 
-Trong onMessage, sender có thể cung cấp:
+In `onMessage`, `sender` can provide browser-supplied metadata:
 
-- sender.id: extension ID của sender.
-- sender.url: URL context gửi message.
-- sender.origin: origin khi có.
-- sender.tab: thông tin tab nếu message đến từ tab.
-- sender.frameId: frame gửi message.
+- `sender.id`: extension ID of the sender.
+- `sender.url`: URL of the context sending the message.
+- `sender.origin`: origin when available.
+- `sender.tab`: tab info if the message comes from a tab.
+- `sender.frameId`: frame sending the message.
 
-Chính sách nên phân biệt extension page và content script:
+Policies should distinguish extension pages from content scripts:
 
-- Extension page: xác nhận sender.id là extension hiện tại và sender.url thuộc extension origin.
-- Content script: xác nhận sender.id, tab/frame phù hợp và sender.url thuộc host được extension hỗ trợ.
-- External extension/web page: chỉ nhận nếu có use case rõ, cấu hình externally_connectable và xác minh sender riêng.
+- Extension page: verify `sender.id` matches the current extension and `sender.url` belongs to the extension origin.
+- Content script: verify `sender.id`, appropriate tab/frame, and `sender.url` belonging to a host supported by the extension.
+- External extension/web page: accept only with a clear use case, `externally_connectable` configuration, and dedicated sender verification.
 
-Không coi sender.tab.url luôn tồn tại. Không chấp nhận sender.url chỉ vì nó chứa một chuỗi hostname; parse URL và so khớp origin chính xác.
+Do not assume `sender.tab.url` always exists. Do not accept `sender.url` merely because it contains a hostname substring; parse the URL and match the exact origin.
 
-### Listener bất đồng bộ
+### Asynchronous Listeners
 
-Ví dụ dùng sendResponse callback:
+Example using the `sendResponse` callback:
 
 ```js
 chrome.runtime.onMessage.addListener(
@@ -449,11 +449,11 @@ chrome.runtime.onMessage.addListener(
 );
 ```
 
-return true giữ message response channel mở để gọi sendResponse sau khi Promise hoàn tất trong các browser/API implementation dùng callback semantics. Một số browser hỗ trợ trả Promise trực tiếp; chọn cách theo browser target và tài liệu API tương ứng.
+`return true` keeps the message response channel open so `sendResponse` can be called after the Promise settles in browser/API implementations using callback semantics. Some browsers support returning a Promise directly; choose the pattern according to the target browser and API documentation.
 
-### Validate payload
+### Payload Validation
 
-Ví dụ kiểm tra message từ content script:
+Example validating a message from a content script:
 
 ```js
 function isAllowedContentSender(sender) {
@@ -476,11 +476,11 @@ function isPageStatusMessage(message) {
 }
 ```
 
-Sau khi validate sender, vẫn phải validate từng field và giới hạn kích thước message. Sender hợp lệ không có nghĩa payload đáng tin; nội dung DOM mà content script đọc được vẫn do website kiểm soát.
+After validating the sender, still validate every field and enforce message size limits. A valid sender does not mean a trustworthy payload; DOM content read by a content script is still controlled by the website.
 
-## 9. Ví dụ background worker tối thiểu
+## 9. Minimal Background Worker Example
 
-File service-worker.js:
+File `service-worker.js`:
 
 ```js
 const STATUS_ALARM = 'refresh-status';
@@ -579,9 +579,9 @@ async function refreshStatus() {
 }
 ```
 
-Ví dụ này minh họa cấu trúc event-driven và kiểm tra sender. Production cần bổ sung error handling, schema validation, rate limiting phù hợp, kiểm soát dữ liệu và chính sách quyền cụ thể.
+This example demonstrates event-driven structure and sender verification. Production requires adding error handling, schema validation, appropriate rate limiting, data controls, and specific permission policies.
 
-### Content script tương ứng
+### Corresponding Content Script
 
 ```js
 chrome.runtime.onMessage.addListener((message) => {
@@ -597,33 +597,33 @@ chrome.runtime.onMessage.addListener((message) => {
 });
 ```
 
-Ví dụ này chỉ gửi một message không kèm dữ liệu trang vì background chỉ cần đọc trạng thái đã lưu. Nếu tính năng cần title hoặc URL, mở rộng schema có kiểm soát, giới hạn độ dài và chỉ gửi field thực sự cần; không để content script gửi URL tùy ý để background fetch mà không có allowlist.
+This example sends a message with no page data because the background only needs to read stored state. If a feature requires the title or URL, extend the schema carefully, cap lengths, and send only truly needed fields; never let a content script pass arbitrary URLs for the background to fetch without an allowlist.
 
-## 10. Quyền extension và host permissions
+## 10. Extension Permissions and Host Permissions
 
-Background worker có thể truy cập API theo permissions trong manifest. Mỗi permission làm tăng quyền của extension và tác động đến cảnh báo cài đặt hoặc quyền riêng tư.
+The background worker can access APIs according to manifest permissions. Each permission increases the extension's privileges and impacts install warnings or privacy.
 
 ### permissions
 
-Một số permission thường gặp:
+Common permissions:
 
-| Permission | Dùng cho |
+| Permission | Used For |
 | --- | --- |
-| storage | chrome.storage |
-| alarms | Lập lịch event bằng alarm |
-| tabs | Đọc một số thuộc tính nhạy cảm của tab như URL/title/favIconUrl; không cần chỉ để gửi message tới tab |
-| activeTab | Quyền tạm thời với tab sau user gesture phù hợp |
-| scripting | Inject script/CSS theo quyền tab/host |
-| notifications | Hiển thị notification |
-| contextMenus | Tạo context menu |
-| webNavigation | Quan sát navigation event theo permission |
-| declarativeNetRequest | Rule network request theo API và quyền được khai báo |
+| `storage` | `chrome.storage` |
+| `alarms` | Scheduling events with alarms |
+| `tabs` | Reading sensitive tab properties like URL/title/favIconUrl; not needed just to send a message to a tab |
+| `activeTab` | Temporary permission for a tab after an eligible user gesture |
+| `scripting` | Injecting scripts/CSS per tab/host permissions |
+| `notifications` | Displaying notifications |
+| `contextMenus` | Creating context menus |
+| `webNavigation` | Observing navigation events per permission |
+| `declarativeNetRequest` | Network request rules per declared API and permissions |
 
-Chỉ yêu cầu permission khi tính năng cần nó. Không thêm tabs, history, webRequest hoặc quyền rộng chỉ để tiện debug.
+Request a permission only when a feature needs it. Do not add `tabs`, `history`, `webRequest`, or broad permissions just for debugging convenience.
 
 ### host_permissions
 
-Host permissions cấp quyền extension truy cập origin/host cụ thể qua API extension phù hợp và cross-origin request trong extension context:
+Host permissions grant the extension access to specific origins/hosts via eligible extension APIs and cross-origin requests in the extension context:
 
 ```json
 {
@@ -633,11 +633,11 @@ Host permissions cấp quyền extension truy cập origin/host cụ thể qua A
 }
 ```
 
-Không dùng <all_urls> nếu chỉ cần một API host. Với Chrome, phần path trong host permission match pattern không giới hạn quyền theo path; quyền được cấp theo scheme/host. Nếu chỉ muốn gọi một số endpoint, vẫn phải kiểm tra origin, path và method bằng allowlist trong code trước khi fetch.
+Do not use `<all_urls>` if only one API host is needed. In Chrome, the path portion of a host permission match pattern does not restrict access by path; permissions are granted by scheme/host. If you only want to call specific endpoints, still validate origin, path, and method with an allowlist in code before fetching.
 
-### activeTab và scripting
+### activeTab and scripting
 
-Nếu extension chỉ cần thao tác trên tab sau khi người dùng bấm icon, activeTab kết hợp scripting có thể giảm quyền thường trực:
+If the extension only needs to act on a tab after the user clicks the icon, `activeTab` combined with `scripting` can reduce standing privileges:
 
 ```js
 chrome.action.onClicked.addListener(async (tab) => {
@@ -652,22 +652,22 @@ chrome.action.onClicked.addListener(async (tab) => {
 });
 ```
 
-Kiểm tra quyền tạm thời, frame target và trang bị hạn chế như browser internal pages. Không cố inject vào chrome://, Chrome Web Store hoặc origin mà browser cấm.
+Check temporary permissions, target frames, and restricted pages like browser internal pages. Do not try to inject into `chrome://`, the Chrome Web Store, or origins prohibited by the browser.
 
-### Optional permissions
+### Optional Permissions
 
-Với tính năng chỉ một số người dùng cần, cân nhắc optional_permissions và optional_host_permissions rồi xin quyền khi người dùng chủ động bật tính năng. Giải thích rõ extension cần truy cập website nào và vì sao.
+For features needed by only some users, consider `optional_permissions` and `optional_host_permissions` and request them when the user actively enables the feature. Clearly explain which websites the extension needs to access and why.
 
-## 11. Background fetch, CORS và ranh giới origin
+## 11. Background Fetch, CORS, and Origin Boundaries
 
-Extension service worker và content script có quyền network khác nhau:
+The extension service worker and content scripts have different network privileges:
 
-- Content script chạy trong context của trang và chịu các giới hạn web platform của trang đối với request cross-origin.
-- Extension service worker có thể thực hiện request tới host đã được khai báo trong host_permissions theo quyền extension/browser.
-- Host permission không tự động cấp quyền cho website thường hoặc content script.
-- API server vẫn cần authentication, authorization, rate limit và kiểm tra dữ liệu.
+- Content scripts run in the page context and are subject to the page's web platform restrictions for cross-origin requests.
+- The extension service worker can make requests to hosts declared in `host_permissions` under extension/browser rules.
+- Host permissions do not automatically grant privileges to regular websites or content scripts.
+- API servers still require authentication, authorization, rate limiting, and input validation.
 
-Ví dụ fetch từ extension service worker:
+Example fetch from the extension service worker:
 
 ```js
 async function fetchPublicStatus() {
@@ -690,17 +690,17 @@ async function fetchPublicStatus() {
 }
 ```
 
-Host https://api.example.test/* cần nằm trong host_permissions phù hợp. credentials: omit tránh gửi cookie ambient của API trong request này. Nếu API cần credential, thiết kế authentication riêng và không hardcode secret trong extension package.
+The host `https://api.example.test/*` must be in the appropriate `host_permissions`. `credentials: 'omit'` avoids sending ambient cookies for the API in this request. If the API needs credentials, design dedicated authentication and never hardcode secrets in the extension package.
 
-### CORS không phải authorization
+### CORS Is Not Authorization
 
-CORS là cơ chế browser điều khiển việc JavaScript đọc response cross-origin. Nó không chứng minh request được phép về mặt nghiệp vụ. Server vẫn phải xác thực người dùng và kiểm tra quyền trên từng resource.
+CORS is a browser mechanism controlling whether JavaScript can read cross-origin responses. It does not prove a request is authorized at the business level. The server must still authenticate the user and check permissions on every resource.
 
-Extension có host permission có thể có network capability mà page script không có. Vì vậy, không biến background worker thành open proxy: message từ content script không được chỉ định URL tùy ý để worker fetch thay nó.
+An extension with host permissions can have network capabilities that page scripts lack. Therefore, do not turn the background worker into an open proxy: messages from content scripts must not specify arbitrary URLs for the worker to fetch on their behalf.
 
-### URL allowlist
+### URL Allowlist
 
-Nếu worker cần gọi nhiều endpoint, parse URL và kiểm tra origin/path/method:
+If the worker needs to call multiple endpoints, parse the URL and check origin/path/method:
 
 ```js
 function isAllowedApiUrl(value) {
@@ -714,90 +714,90 @@ function isAllowedApiUrl(value) {
 }
 ```
 
-Không kiểm tra bằng substring như includes('example.test'); hostname giả có thể chứa chuỗi đó. Kiểm tra cả origin, path, method và redirect behavior theo yêu cầu. Nếu API không cần redirect, từ chối redirect hoặc kiểm tra URL cuối theo policy.
+Do not check using substrings like `includes('example.test')`; forged hostnames can contain that string. Check origin, path, method, and redirect behavior as required. If the API does not need redirects, reject redirects or verify the final URL against policy.
 
-## 12. Content script, isolated world và dữ liệu không tin cậy
+## 12. Content Scripts, Isolated World, and Untrusted Data
 
-Content script thường chạy trong isolated world: JavaScript global scope tách khỏi page script, nhưng cả hai cùng truy cập DOM. Isolated world giúp giảm va chạm biến và một số kiểu can thiệp trực tiếp, nhưng không làm DOM trở thành dữ liệu đáng tin.
+Content scripts usually run in an isolated world: their JavaScript global scope is separate from page scripts, though both access the same DOM. The isolated world reduces variable collisions and certain direct tampering, but it does not make the DOM trusted data.
 
-### Những gì page có thể kiểm soát
+### What the Page Can Control
 
-- Nội dung text/attribute trong DOM.
-- Form field và URL.
-- Event phát sinh từ DOM.
-- Các node mà content script đọc.
-- Thông tin được page script ghi vào DOM hoặc custom event.
+- Text/attribute contents in the DOM.
+- Form fields and URLs.
+- Events emitted from the DOM.
+- Nodes read by the content script.
+- Information written into the DOM or custom events by page scripts.
 
-Nếu content script đọc nội dung rồi gửi cho background, background phải coi đó là input không tin cậy.
+If a content script reads content and sends it to the background, the background must treat it as untrusted input.
 
-### Không dùng DOM làm kênh bí mật
+### Do Not Use the DOM as a Secret Channel
 
-Không đặt API secret, extension token hoặc dữ liệu privileged vào DOM với giả định page script không đọc được. Page script có thể quan sát/chỉnh DOM và kích hoạt event.
+Do not place API secrets, extension tokens, or privileged data in the DOM assuming page scripts cannot read them. Page scripts can observe/modify the DOM and trigger events.
 
-### Main world injection
+### Main World Injection
 
-Một số extension cần tương tác với page JavaScript world. Khi inject vào MAIN world, code chạy cùng môi trường với script của trang và chịu rủi ro bị page script can thiệp. Chỉ dùng khi cần; giữ logic privileged trong background và trao đổi qua message schema hẹp.
+Some extensions need to interact with the page JavaScript world. When injecting into the `MAIN` world, code runs in the same environment as page scripts and risks tampering by page scripts. Use it only when needed; keep privileged logic in the background and communicate via narrow message schemas.
 
-### Không đưa page data vào HTML sink
+### Do Not Put Page Data into HTML Sinks
 
-Không ghép text lấy từ trang vào innerHTML. Dùng textContent, createElement và API an toàn. Tránh eval, Function constructor và inline script.
+Do not concatenate text read from the page into `innerHTML`. Use `textContent`, `createElement`, and safe APIs. Avoid `eval`, the `Function` constructor, and inline scripts.
 
-## 13. Bảo vệ message và quyền đặc biệt
+## 13. Protecting Messages and Special Privileges
 
-Background worker là context có quyền cao; lỗi xác thực message có thể biến thành confused deputy — extension dùng quyền của nó thay mặt một sender không đáng tin.
+The background worker is a high-privilege context; message validation flaws can turn into a confused deputy — the extension using its privileges on behalf of an untrusted sender.
 
-### Các kiểm soát cần có
+### Required Controls
 
-1. Xác minh sender.id.
-2. Xác minh sender.url/origin bằng URL parser và exact allowlist.
-3. Giới hạn sender.tab và sender.frameId nếu chức năng chỉ dành cho tab chính.
-4. Kiểm tra message type theo allowlist.
-5. Validate schema, kiểu dữ liệu, độ dài và enum.
-6. Không nhận URL, path, permission hoặc function name tùy ý.
-7. Kiểm tra quyền user/session trước hành động nhạy cảm.
-8. Giới hạn tốc độ message/action nếu cần.
-9. Trả lỗi tổng quát, không tiết lộ internal state.
-10. Không log token hoặc nội dung trang nhạy cảm.
+1. Verify `sender.id`.
+2. Verify `sender.url`/origin with a URL parser and exact allowlist.
+3. Restrict `sender.tab` and `sender.frameId` if the feature is intended only for the main tab/frame.
+4. Check message type against an allowlist.
+5. Validate schema, data types, lengths, and enums.
+6. Do not accept arbitrary URLs, paths, permissions, or function names.
+7. Check user/session authorization before sensitive actions.
+8. Rate-limit messages/actions if needed.
+9. Return generic errors without leaking internal state.
+10. Do not log tokens or sensitive page contents.
 
-### Không tin dữ liệu từ content script
+### Do Not Trust Data from Content Scripts
 
-Content script có thể được extension cài vào trang do attacker kiểm soát. Dù sender.id đúng extension, payload có thể chứa HTML, URL, text hoặc event do page attacker tạo ra. Kiểm tra nguồn gửi và kiểm tra dữ liệu là hai bước khác nhau.
+A content script may be injected into an attacker-controlled page. Even if `sender.id` matches the extension, the payload can contain HTML, URLs, text, or events created by the attacker's page. Sender verification and data validation are two separate steps.
 
-### External messaging
+### External Messaging
 
-Chỉ khai báo externally_connectable khi có tích hợp từ website/extension khác. Giới hạn matches/IDs cụ thể; không mở cho mọi trang. Trong onMessageExternal, xác minh sender.url/id và xác thực request theo protocol riêng.
+Declare `externally_connectable` only when integrating with external websites/extensions. Restrict specific `matches`/`ids`; never open it to all pages. In `onMessageExternal`, verify `sender.url`/`id` and authenticate requests per a dedicated protocol.
 
-## 14. Extension security policy và remote code
+## 14. Extension Security Policy and Remote Code
 
-Manifest V3 giới hạn extension không được tải và thực thi remote hosted code như một cách thay đổi logic. Code thực thi phải nằm trong package extension đã review/phát hành.
+Manifest V3 restricts extensions from loading and executing remote hosted code as a way to alter logic. Executable code must reside in the reviewed/released extension package.
 
-Tránh:
+Avoid:
 
-- eval() và new Function().
-- Script source từ CDN/website bên ngoài.
-- Tải JavaScript rồi đưa vào script element.
-- Dùng cấu hình từ server để tạo code tùy ý.
-- Thực thi nội dung trang web như code extension.
+- `eval()` and `new Function()`.
+- Script sources from external CDNs/websites.
+- Fetching JavaScript and inserting it into script elements.
+- Using server configurations to dynamically generate arbitrary code.
+- Executing web page contents as extension code.
 
-Có thể tải dữ liệu hoặc cấu hình từ server, nhưng dữ liệu không được biến thành mã thực thi. Dùng schema, allowlist và validation.
+Data or configurations can be fetched from a server, but data must never become executable code. Use schemas, allowlists, and validation.
 
 ### Content Security Policy
 
-Extension pages có CSP riêng theo manifest và browser. Giữ policy nghiêm, chỉ cho script đã đóng gói chạy. Không nới policy để cho phép unsafe-eval hoặc remote script nhằm làm thư viện cũ hoạt động; thay thế thư viện hoặc điều chỉnh build.
+Extension pages have their own CSP defined by the manifest and browser. Keep policies strict, allowing only bundled scripts to run. Do not relax the policy to permit `unsafe-eval` or remote scripts just to make legacy libraries work; replace the library or adjust the build.
 
-### Dependency
+### Dependencies
 
-- Bundle dependency vào package.
-- Theo dõi phiên bản và lỗ hổng.
-- Giảm dependency trong background.
-- Không dùng thư viện không cần thiết có quyền truy cập storage/network.
-- Review update và nguồn phát hành.
+- Bundle dependencies into the package.
+- Track versions and vulnerabilities.
+- Minimize dependencies in the background worker.
+- Do not use unnecessary libraries that access storage/network.
+- Review updates and release sources.
 
-## 15. Alarm, event và xử lý lỗi
+## 15. Alarms, Events, and Error Handling
 
-Event handler nên có error boundary rõ ràng. Một rejected Promise không được xử lý có thể làm tác vụ thất bại và khó debug.
+Event handlers should have explicit error boundaries. An unhandled rejected Promise can cause tasks to fail silently and make debugging difficult.
 
-Ví dụ:
+Example:
 
 ```js
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -813,84 +813,84 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 ```
 
-Không log error object nếu nó có thể chứa request URL, headers hoặc dữ liệu nhạy cảm. Chuẩn hóa lỗi thành mã và correlation ID.
+Do not log error objects if they could contain request URLs, headers, or sensitive data. Normalize errors into codes and correlation IDs.
 
 ### Idempotency
 
-Browser có thể gửi lại event, worker có thể restart giữa quy trình hoặc người dùng bấm nhiều lần. Tác vụ nên idempotent:
+The browser may redeliver events, the worker may restart mid-flow, or the user may click multiple times. Tasks should be idempotent:
 
-- Gắn operation ID.
-- Lưu trạng thái đang xử lý/đã hoàn tất.
-- Tránh tạo bản ghi hoặc notification trùng.
-- Dùng server idempotency key nếu gọi API có side effect.
-- Cập nhật checkpoint trước khi kết thúc event.
+- Attach an operation ID.
+- Persist in-progress/completed state.
+- Avoid creating duplicate records or notifications.
+- Use server idempotency keys when calling APIs with side effects.
+- Update checkpoints before the event ends.
 
-### Retry
+### Retries
 
-Retry cần backoff và giới hạn:
+Retries require backoff and limits:
 
-- Phân biệt lỗi network tạm thời với 4xx không retry.
-- Giới hạn số lần thử.
-- Dùng alarm cho retry sau này thay vì timer dài trong worker.
-- Không retry hành động nhạy cảm nếu không có idempotency.
-- Tôn trọng Retry-After khi API cung cấp.
+- Distinguish transient network errors from non-retryable 4xx errors.
+- Limit retry attempts.
+- Use alarms for deferred retries instead of long timers inside the worker.
+- Do not retry sensitive actions without idempotency.
+- Respect `Retry-After` when provided by the API.
 
-## 16. Debug background service worker
+## 16. Debugging Background Service Workers
 
-### Mở service worker DevTools
+### Opening Service Worker DevTools
 
-Trong Chrome:
+In Chrome:
 
-1. Mở chrome://extensions.
-2. Bật Developer mode.
-3. Tìm extension đang phát triển.
-4. Chọn liên kết Inspect views/Service Worker để mở DevTools của worker.
-5. Quan sát Console, Sources và Network.
+1. Open `chrome://extensions`.
+2. Enable Developer mode.
+3. Locate the extension under development.
+4. Click the Inspect views / Service Worker link to open the worker's DevTools.
+5. Inspect Console, Sources, and Network.
 
-Tên và vị trí nút có thể thay đổi theo phiên bản Chrome. Nếu worker chưa chạy, phát một event như bấm action hoặc gửi message để browser khởi động nó.
+Button names and locations may vary by Chrome version. If the worker is not running, trigger an event such as clicking the action or sending a message so the browser starts it.
 
-### Kiểm tra worker restart
+### Testing Worker Restarts
 
-1. Mở DevTools của extension service worker.
-2. Quan sát log khởi tạo và event.
-3. Dùng nút Stop trong trang extensions để dừng worker khi đang debug.
-4. Bấm action hoặc gửi message để đánh thức worker.
-5. Xác nhận biến global được khởi tạo lại.
-6. Xác nhận state đã lưu trong storage vẫn còn.
+1. Open the extension service worker DevTools.
+2. Observe initialization and event logs.
+3. Use the Stop button on the extensions page to terminate the worker during debugging.
+4. Click the action or send a message to wake the worker.
+5. Verify global variables are re-initialized.
+6. Verify state saved in storage persists.
 
-Đây là cách kiểm tra code có phụ thuộc worker chạy liên tục hay không.
+This verifies whether the code relies on the worker running continuously.
 
-### Kiểm tra storage
+### Inspecting Storage
 
-Trong DevTools, kiểm tra extension storage/IndexedDB theo context được hỗ trợ. Có thể quan sát bằng console:
+In DevTools, inspect extension storage/IndexedDB in supported contexts. You can inspect via console:
 
 ```js
 await chrome.storage.local.get(null);
 ```
 
-Chỉ chạy trên profile lab. Không copy dữ liệu nhạy cảm từ storage vào issue, log hoặc ảnh chụp.
+Run only on lab profiles. Never copy sensitive data from storage into issues, logs, or screenshots.
 
-### Kiểm tra message
+### Inspecting Messages
 
-- Đặt breakpoint trong onMessage.
-- Kiểm tra sender.id, sender.url, sender.tab và sender.frameId.
-- Xem payload có đúng schema không.
-- Thử gửi message sai type hoặc field để xác nhận bị từ chối.
-- Kiểm tra response/error handling ở popup/content script.
+- Set breakpoints in `onMessage`.
+- Check `sender.id`, `sender.url`, `sender.tab`, and `sender.frameId`.
+- Verify whether the payload matches the schema.
+- Try sending messages with invalid types or fields to confirm rejection.
+- Check response/error handling in the popup/content script.
 
-### Kiểm tra network
+### Inspecting Network
 
-- Quan sát request từ extension service worker.
-- Kiểm tra host permission đã khai báo.
-- Kiểm tra redirect và URL cuối.
-- Kiểm tra credentials mode.
-- Xác nhận response không ghi secret vào console.
+- Observe requests from the extension service worker.
+- Verify declared host permissions.
+- Check redirects and final URLs.
+- Check credentials mode.
+- Confirm responses do not log secrets to the console.
 
-## 17. Thực hành: xây dựng background worker lab
+## 17. Practice: Building a Background Worker Lab
 
-Thực hành trong extension local do người học kiểm soát. Không cài extension thử nghiệm không rõ nguồn lên profile chứa tài khoản thật.
+Practice in a local extension controlled by the learner. Never install untrusted test extensions on a profile containing real accounts.
 
-### 17.1. Tạo cấu trúc
+### 17.1. Create the Structure
 
 ```text
 extension-lab/
@@ -901,140 +901,140 @@ extension-lab/
   popup.js
 ```
 
-Khai báo manifest MV3 với storage, alarms, activeTab, scripting và host permission cho một API lab. Không dùng all_urls nếu bài lab chỉ cần app.example.test và api.example.test.
+Declare an MV3 manifest with `storage`, `alarms`, `activeTab`, `scripting`, and host permission for a lab API. Do not use `all_urls` if the lab only needs `app.example.test` and `api.example.test`.
 
-### 17.2. Kiểm tra event registration
+### 17.2. Test Event Registration
 
-Đăng ký onInstalled, onStartup, alarms.onAlarm, runtime.onMessage và action.onClicked ở top-level.
+Register `onInstalled`, `onStartup`, `alarms.onAlarm`, `runtime.onMessage`, and `action.onClicked` at the top level.
 
-Kỳ vọng:
+Expected:
 
-- Worker được browser đánh thức bởi event.
-- Listener hoạt động ngay cả sau khi worker bị terminate và khởi động lại.
-- Không cần mở popup để nhận alarm.
+- The worker is woken up by the browser on events.
+- Listeners work even after the worker is terminated and restarted.
+- Opening the popup is not required to receive alarms.
 
-### 17.3. Kiểm tra global state
+### 17.3. Test Global State
 
-Thêm counter global và tăng mỗi lần nhận message. Dừng worker rồi gửi message lần nữa.
+Add a global counter and increment it on every received message. Stop the worker, then send another message.
 
-Kỳ vọng: counter trở về giá trị khởi tạo. Đây là bằng chứng global variable không phải persistent storage.
+Expected: the counter resets to its initial value. This proves global variables are not persistent storage.
 
-### 17.4. Kiểm tra storage
+### 17.4. Test Storage
 
-Lưu preference vào storage.local, restart worker và đọc lại.
+Save preferences into `storage.local`, restart the worker, and read them back.
 
-Kỳ vọng: preference vẫn tồn tại. Lưu một giá trị tạm vào storage.session và kiểm tra hành vi khi worker restart trong cùng browser session.
+Expected: preferences persist. Save a temporary value into `storage.session` and observe behavior when the worker restarts within the same browser session.
 
-### 17.5. Kiểm tra alarm
+### 17.5. Test Alarms
 
-Tạo alarm lab với chu kỳ phù hợp giới hạn browser, log thời điểm event được xử lý và restart worker.
+Create a lab alarm with a period compliant with browser limits, log when the event is processed, and restart the worker.
 
-Kỳ vọng: alarm đánh thức worker; không cần setInterval để giữ worker sống. Ghi nhận rằng alarm có thể bị trì hoãn và không phải scheduler thời gian thực.
+Expected: the alarm wakes the worker; `setInterval` is not needed to keep the worker alive. Note that alarms can be delayed and are not real-time schedulers.
 
-### 17.6. Kiểm tra message sender
+### 17.6. Test Message Senders
 
-Gửi message từ content script được match trên app.example.test. Sau đó thử:
+Send a message from a content script matched on `app.example.test`. Then test:
 
-- Message có type không nằm allowlist.
-- Payload thiếu field.
-- Payload có field sai kiểu.
-- Message từ frame không được phép.
-- Message từ origin khác.
+- A message with a type not in the allowlist.
+- A payload missing fields.
+- A payload with fields of wrong types.
+- A message from a disallowed frame.
+- A message from a different origin.
 
-Kỳ vọng: background từ chối message không hợp lệ và không gọi privileged API.
+Expected: background rejects invalid messages and does not invoke privileged APIs.
 
-### 17.7. Kiểm tra fetch permission
+### 17.7. Test Fetch Permissions
 
-Từ background worker gọi API host được khai báo. Sau đó thử một host không được khai báo.
+From the background worker, call the declared API host. Then try an undeclared host.
 
-Kỳ vọng: request tới host đã cấp quyền hoạt động theo browser policy; request tới host ngoài quyền bị chặn hoặc không được phép. Content script không tự thừa hưởng toàn bộ host permission của worker.
+Expected: requests to granted hosts work per browser policy; requests to ungranted hosts are blocked or disallowed. Content scripts do not automatically inherit all host permissions of the worker.
 
-### 17.8. Kiểm tra storage access level
+### 17.8. Test Storage Access Level
 
-Nếu browser hỗ trợ setAccessLevel, đặt storage.local chỉ cho trusted contexts. Kiểm tra content script không đọc được dữ liệu chỉ background cần truy cập.
+If the browser supports `setAccessLevel`, restrict `storage.local` to trusted contexts only. Verify content scripts cannot read data meant only for the background.
 
-Không lưu secret thật trong bài lab.
+Do not store real secrets in the lab.
 
-### 17.9. Kiểm tra restart và error recovery
+### 17.9. Test Restarts and Error Recovery
 
-Cho worker dừng giữa một job giả lập, sau đó phát event tiếp theo để khởi động lại. Đọc checkpoint và tiếp tục job.
+Stop the worker midway through a simulated job, then trigger the next event to wake it. Read the checkpoint and resume the job.
 
-Kỳ vọng: không mất tiến độ đã commit và không thực hiện side effect trùng.
+Expected: committed progress is not lost and duplicate side effects are avoided.
 
-### 17.10. Bằng chứng cần lưu
+### 17.10. Evidence to Retain
 
-| Bằng chứng | Điều cần xác nhận |
+| Evidence | What to Verify |
 | --- | --- |
-| Manifest | service_worker khai báo đúng và quyền tối thiểu. |
-| Event listeners | Listener được đăng ký top-level. |
-| Cold start | Worker khởi động lại và global state reset. |
-| Persistent state | storage.local/IndexedDB giữ state qua restart. |
-| Session state | storage.session giữ state trong browser session theo thiết kế. |
-| Alarm | Event được phát mà không cần timer giữ worker sống. |
-| Message validation | Sender và payload sai bị từ chối. |
-| Host permissions | Fetch chỉ tới host được cấp quyền. |
-| Storage access | Content script không đọc storage trusted-only. |
-| Recovery | Job tiếp tục từ checkpoint và tránh side effect trùng. |
+| Manifest | `service_worker` properly declared and minimal permissions. |
+| Event listeners | Listeners registered at top level. |
+| Cold start | Worker restarts and global state resets. |
+| Persistent state | `storage.local`/IndexedDB retains state across restarts. |
+| Session state | `storage.session` retains state within browser session as designed. |
+| Alarm | Events fire without timers keeping the worker alive. |
+| Message validation | Invalid senders and payloads are rejected. |
+| Host permissions | Fetches go only to granted hosts. |
+| Storage access | Content scripts cannot read trusted-only storage. |
+| Recovery | Jobs resume from checkpoints and avoid duplicate side effects. |
 
-## 18. Những lỗi thường gặp
+## 18. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Listener không nhận event | Đăng ký listener sau async initialization | Đăng ký top-level đồng bộ, load state bên trong handler. |
-| Worker dừng và mất state | Dùng global variable như persistent storage | Lưu state vào chrome.storage/IndexedDB. |
-| Timer không chạy khi worker dừng | Dùng setInterval/setTimeout cho lịch nền | Dùng chrome.alarms. |
-| Alarm chạy nhiều lần | Tạo alarm mới mỗi startup mà không kiểm tra | Dùng tên cố định và kiểm tra alarm tồn tại. |
-| Message không có response | Quên return true với callback async hoặc không gọi sendResponse | Dùng đúng async messaging pattern theo browser target. |
-| Background thực hiện lệnh ngoài ý muốn | Tin message content script hoặc page | Validate sender, schema, allowlist và quyền. |
-| Extension thành open proxy | Worker fetch URL tùy ý do content script gửi | Chỉ cho phép endpoint/origin/path/method cụ thể. |
-| Content script đọc được secret | Mở storage access level quá rộng | Giới hạn TRUSTED_CONTEXTS và không lưu secret không cần thiết. |
-| CORS bị hiểu sai | Nghĩ host permission là authorization server-side | API vẫn xác thực và kiểm tra quyền; CORS không thay authorization. |
-| Dữ liệu DOM gây lỗi privileged action | Tin nội dung page do content script gửi | Coi DOM/message là input không tin cậy và validate. |
-| Worker dùng DOM/window | Port code từ background page | Chuyển thao tác DOM vào content script/offscreen document có kiểm soát. |
-| MV3 extension bị từ chối code | Tải remote script hoặc dùng eval | Bundle code đã review trong extension package. |
-| Job bị chạy trùng sau restart | Không có checkpoint/idempotency | Lưu trạng thái và dùng operation ID. |
+| Listener misses events | Registered after async initialization | Register synchronously at top level; load state inside handlers. |
+| Worker stops and loses state | Using global variables as persistent storage | Persist state in `chrome.storage`/IndexedDB. |
+| Timers do not run when worker stops | Using `setInterval`/`setTimeout` for background schedules | Use `chrome.alarms`. |
+| Alarm fires multiple times | Creating a new alarm on every startup without checking | Use a fixed name and check if the alarm already exists. |
+| Message receives no response | Forgot `return true` with async callback or didn't call `sendResponse` | Use the proper async messaging pattern for the target browser. |
+| Background performs unintended commands | Trusting content script or page messages | Validate sender, schema, allowlists, and permissions. |
+| Extension becomes an open proxy | Worker fetches arbitrary URLs sent by content scripts | Allowlist specific endpoints/origins/paths/methods. |
+| Content script reads secrets | Storage access level too permissive | Restrict to `TRUSTED_CONTEXTS` and avoid storing unneeded secrets. |
+| CORS misunderstood | Thinking host permission is server-side authorization | APIs must still authenticate and authorize; CORS does not replace authorization. |
+| DOM data causes flawed privileged actions | Trusting page content sent by content scripts | Treat DOM/messages as untrusted input and validate. |
+| Worker uses DOM/`window` | Ported code from a background page | Move DOM operations to controlled content scripts/offscreen documents. |
+| MV3 extension rejected for code | Loading remote scripts or using `eval` | Bundle reviewed code inside the extension package. |
+| Job executes twice after restart | Missing checkpoints/idempotency | Save state and use operation IDs. |
 
-## 19. Checklist production
+## 19. Production Checklist
 
-| Hạng mục | Câu hỏi rà soát | Kết quả mong đợi |
+| Item | Review Question | Expected Outcome |
 | --- | --- | --- |
-| Manifest | Có dùng Manifest V3 và khai báo service_worker đúng? | Worker nằm trong package extension. |
-| Lifecycle | Code có chịu được cold start/termination? | Không phụ thuộc global state hoặc worker sống liên tục. |
-| Listener | Event listener có đăng ký top-level? | Browser tìm thấy handler sau restart. |
-| Initialization | Init có idempotent? | Không tạo alarm/listener/data trùng. |
-| Persistent state | State có được lưu đúng storage? | storage.local/IndexedDB; session state dùng storage.session. |
-| Secrets | Có lưu password/token trong storage không? | Tránh secret; có threat model và kiểm soát nếu bắt buộc. |
-| Storage access | Content scripts có đọc storage không cần thiết? | Giới hạn trusted contexts khi hỗ trợ. |
-| Alarm | Công việc định kỳ có dùng chrome.alarms? | Không phụ thuộc timer trong worker. |
-| Long jobs | Job có checkpoint và idempotency? | Có thể tiếp tục sau restart mà không lặp side effect. |
-| Messaging | Có validate sender.id/url/tab/frame? | Chỉ context được phép gửi lệnh. |
-| Payload | Message có schema, type và size limit? | Không thực thi lệnh tùy ý. |
-| Permissions | Manifest có quyền dư thừa? | Least privilege và optional permission khi phù hợp. |
-| Host permissions | Có dùng all_urls không cần thiết? | Chỉ allowlist host/path cần thiết. |
-| Network | Background fetch có URL allowlist và credentials policy? | Không làm open proxy; API authorization riêng. |
-| Content scripts | DOM/page data có được coi là untrusted? | Validate và encode an toàn. |
-| Remote code | Có eval hoặc remote hosted code? | Code được bundle/review trong package. |
-| CSP | Extension page có policy nghiêm? | Không nới unsafe-eval/remote script. |
-| Logging | Có log token, cookie, page content hoặc full URL? | Redact và giới hạn retention. |
-| Debugging | Có test stop/restart worker và alarm? | Cold start và recovery được xác minh. |
-| Browser support | Có kiểm tra API differences theo browser/version? | Manifest/API compatibility được test. |
+| Manifest | Uses Manifest V3 and declares `service_worker` properly? | Worker resides inside extension package. |
+| Lifecycle | Code survives cold starts/termination? | Does not rely on global state or a continuously alive worker. |
+| Listeners | Event listeners registered at top level? | Browser finds handlers after restart. |
+| Initialization | Initialization is idempotent? | No duplicate alarms/listeners/data created. |
+| Persistent state | State saved in appropriate storage? | `storage.local`/IndexedDB; session state uses `storage.session`. |
+| Secrets | Passwords/tokens stored in storage? | Avoid secrets; threat model and controls if unavoidable. |
+| Storage access | Content scripts read storage unnecessarily? | Restricted to trusted contexts when supported. |
+| Alarms | Periodic tasks use `chrome.alarms`? | Does not rely on timers inside worker. |
+| Long jobs | Jobs have checkpoints and idempotency? | Resumes after restart without repeating side effects. |
+| Messaging | Validates `sender.id`/`url`/`tab`/`frame`? | Only permitted contexts can send commands. |
+| Payloads | Messages have schema, type, and size limits? | No arbitrary command execution. |
+| Permissions | Manifest has redundant permissions? | Least privilege and optional permissions when appropriate. |
+| Host permissions | Uses `all_urls` unnecessarily? | Allowlist only needed hosts/paths. |
+| Network | Background fetch has URL allowlist and credentials policy? | Not an open proxy; separate API authorization. |
+| Content scripts | DOM/page data treated as untrusted? | Safely validated and encoded. |
+| Remote code | Uses `eval` or remote hosted code? | Code is bundled/reviewed in package. |
+| CSP | Extension pages have strict policy? | No relaxing to `unsafe-eval`/remote scripts. |
+| Logging | Logs tokens, cookies, page content, or full URLs? | Redacted and limited retention. |
+| Debugging | Tested worker stop/restart and alarms? | Cold start and recovery verified. |
+| Browser support | Checked API differences per browser/version? | Manifest/API compatibility tested. |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Background page của Manifest V2 khác extension service worker Manifest V3 như thế nào?
-2. Vì sao background service worker không phải một tiến trình chạy liên tục?
-3. Cold start ảnh hưởng global variable ra sao?
-4. Vì sao event listener nên được đăng ký đồng bộ ở top-level?
-5. Khi nào dùng storage.local, storage.session, storage.sync và IndexedDB?
-6. Vì sao setInterval không phù hợp làm scheduler nền lâu dài?
-7. chrome.alarms có những giới hạn nào so với scheduler thời gian thực?
-8. Message passing giữa content script và background có rủi ro confused deputy nào?
-9. sender.id, sender.url, sender.tab và sender.frameId giúp kiểm tra điều gì?
-10. Vì sao payload từ content script vẫn là dữ liệu không tin cậy?
-11. activeTab khác host_permissions như thế nào?
-12. Vì sao background fetch không được biến thành open proxy?
-13. CORS và host permission khác authorization ra sao?
-14. Vì sao Manifest V3 hạn chế remote hosted code và eval?
-15. Làm thế nào kiểm tra worker restart, storage và alarm bằng DevTools?
+1. How does a Manifest V2 background page differ from a Manifest V3 extension service worker?
+2. Why is a background service worker not a continuously running process?
+3. How do cold starts affect global variables?
+4. Why should event listeners be registered synchronously at the top level?
+5. When should you use `storage.local`, `storage.session`, `storage.sync`, and IndexedDB?
+6. Why is `setInterval` unsuitable as a long-term background scheduler?
+7. What limitations does `chrome.alarms` have compared to a real-time scheduler?
+8. What confused deputy risk exists in message passing between content scripts and the background?
+9. What do `sender.id`, `sender.url`, `sender.tab`, and `sender.frameId` help verify?
+10. Why is a payload from a content script still untrusted data?
+11. How does `activeTab` differ from `host_permissions`?
+12. Why must background fetch not become an open proxy?
+13. How do CORS and host permissions differ from authorization?
+14. Why does Manifest V3 restrict remote hosted code and `eval`?
+15. How can you test worker restarts, storage, and alarms using DevTools?
 
-**Tiêu chí hoàn thành:** người học có thể khai báo và triển khai Manifest V3 background service worker, đăng ký event listener top-level, thiết kế state persistence và alarm, xác minh message sender/payload, giới hạn permissions/host access, bảo vệ network và storage, đồng thời kiểm chứng cold start, restart và recovery bằng DevTools trong môi trường lab.
+**Completion Criteria:** learners can declare and implement a Manifest V3 background service worker, register top-level event listeners, design state persistence and alarms, verify message senders/payloads, restrict permissions/host access, protect network and storage, and verify cold start, restart, and recovery with DevTools in a lab environment.

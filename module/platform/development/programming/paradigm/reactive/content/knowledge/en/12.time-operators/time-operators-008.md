@@ -1,30 +1,30 @@
-# Đua giữa nguồn dữ liệu, bộ định thời và tín hiệu hủy
+# Racing Data Sources, Timers, and Cancellation Signals
 
-Trong một pipeline reactive, một kết quả có thể đến từ nhiều nguồn: dịch vụ chính, bản sao dự phòng, cache hoặc một bộ định thời. Ứng dụng thường cần quyết định nguồn nào thắng, khi nào phải dừng chờ và điều gì xảy ra với các công việc còn lại. Project Reactor cung cấp các toán tử như `firstWithSignal` và `timeout` để phối hợp những tín hiệu này. Cơ chế hủy subscription giúp dừng việc tiêu thụ các nguồn thua cuộc khi kết quả không còn cần thiết.
+In a reactive pipeline, a result may come from multiple sources: a primary service, a backup replica, a cache, or a timer. Applications often need to decide which source wins, when to stop waiting, and what happens to the remaining work. Project Reactor provides operators such as `firstWithSignal` and `timeout` to coordinate these signals. Subscription cancellation stops consuming losing sources once a result is no longer needed.
 
-Bài học thuộc chương **Thời gian** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy theo các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Nội dung tập trung vào cuộc đua giữa Publisher dữ liệu, timer và cancellation trong Project Reactor.
+This lesson belongs to the **Time** chapter of the **REACTIVE_PROGRAMMING** module. The module teaches thinking in terms of asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. The content focuses on racing data Publishers, timers, and cancellation in Project Reactor.
 
-## Cuộc đua giữa các tín hiệu
+## Racing Between Signals
 
-Một Publisher không chỉ phát dữ liệu. Nó có thể phát `onNext`, kết thúc bình thường bằng `onComplete` hoặc kết thúc bằng `onError`. Khi nhiều Publisher cùng tham gia một cuộc đua, cần xác định loại tín hiệu nào được xem là điều kiện thắng.
+A Publisher does more than emit data. It can emit `onNext`, terminate normally with `onComplete`, or terminate with `onError`. When multiple Publishers participate in a race, you must define which signal type counts as the winning condition.
 
-Ví dụ, một ứng dụng cần lấy hồ sơ người dùng từ dịch vụ chính và một bản sao dự phòng. Có thể có ba tình huống:
+For example, an application needs to fetch a user profile from a primary service and a backup replica. Three scenarios can occur:
 
-- Dịch vụ chính trả về dữ liệu trước: kết quả chính được dùng.
-- Dịch vụ dự phòng trả về dữ liệu trước: kết quả dự phòng được dùng.
-- Một nguồn phát lỗi hoặc hoàn tất rỗng trước khi nguồn còn lại có dữ liệu: kết quả phụ thuộc chính sách chọn tín hiệu của toán tử.
+- The primary service returns data first: the primary result is used.
+- The backup service returns data first: the backup result is used.
+- One source emits an error or completes empty before the other has data: the outcome depends on the operator's signal-selection policy.
 
-Toán tử đua không tự hiểu ý nghĩa nghiệp vụ của dữ liệu. Nó chỉ áp dụng quy tắc chọn tín hiệu mà ta đã yêu cầu.
+A racing operator does not infer the business meaning of data on its own. It simply applies the signal-selection rule you specify.
 
-## Chọn tín hiệu đầu tiên bằng Mono.firstWithSignal
+## Choosing the First Signal with Mono.firstWithSignal
 
-`Mono.firstWithSignal(...)` chọn `Mono` phát tín hiệu đầu tiên. Tín hiệu đó có thể là:
+`Mono.firstWithSignal(...)` selects the `Mono` that emits a signal first. That signal can be:
 
-- `onNext(value)`: Publisher phát một giá trị.
-- `onComplete`: Publisher hoàn tất mà không có giá trị.
-- `onError(error)`: Publisher kết thúc bằng lỗi.
+- `onNext(value)`: the Publisher emits a value.
+- `onComplete`: the Publisher completes without a value.
+- `onError(error)`: the Publisher terminates with an error.
 
-Ví dụ, hai dịch vụ trả về cùng kiểu kết quả:
+For example, two services returning the same result type:
 
 ~~~java
 Mono<Profile> fastestProfile = Mono.firstWithSignal(
@@ -33,24 +33,24 @@ Mono<Profile> fastestProfile = Mono.firstWithSignal(
 );
 ~~~
 
-Publisher phát tín hiệu đầu tiên sẽ quyết định kết quả của `fastestProfile`. Khi một nguồn thắng, các nguồn còn lại bị hủy theo cơ chế cancellation của toán tử.
+The Publisher that emits the first signal determines the result of `fastestProfile`. Once one source wins, the remaining sources are cancelled via the operator's cancellation mechanism.
 
-Điều cần chú ý là **tín hiệu đầu tiên không đồng nghĩa với giá trị hợp lệ đầu tiên**. Nếu dịch vụ chính hoàn tất rỗng trước khi bản sao dự phòng phát dữ liệu, `firstWithSignal` có thể hoàn tất rỗng ngay. Nếu dịch vụ chính phát lỗi trước, lỗi đó có thể kết thúc cuộc đua dù bản sao dự phòng sắp trả về dữ liệu.
+An important point to note is that **the first signal is not synonymous with the first valid value**. If the primary service completes empty before the replica emits data, `firstWithSignal` can complete empty immediately. If the primary service emits an error first, that error can end the race even if the replica was about to return data.
 
-Ví dụ thể hiện rõ trường hợp rỗng:
+An example illustrating the empty case clearly:
 
 ~~~java
 Mono<String> result = Mono.firstWithSignal(
     Mono.<String>empty(),
-    Mono.just("giá trị từ bản sao")
+    Mono.just("value from replica")
 );
 ~~~
 
-Nguồn rỗng phát `onComplete` ngay, nên cuộc đua có thể kết thúc mà không phát chuỗi từ bản sao. Nếu yêu cầu nghiệp vụ là chọn **giá trị đầu tiên**, cần dùng chính sách phù hợp với giá trị thay vì coi mọi tín hiệu kết thúc là kết quả thắng.
+The empty source emits `onComplete` immediately, so the race can finish without emitting the string from the replica. If the business requirement is to pick the **first value**, use a value-oriented policy instead of treating every terminal signal as a winning outcome.
 
-## Chọn giá trị đầu tiên bằng Mono.firstWithValue
+## Choosing the First Value with Mono.firstWithValue
 
-Khi có nhiều `Mono` và chỉ một giá trị thực sự mới được xem là thành công, `Mono.firstWithValue(...)` phù hợp hơn `firstWithSignal`. Nó chọn nguồn phát `onNext` đầu tiên; một nguồn hoàn tất rỗng hoặc phát lỗi không lập tức được xem là giá trị thắng trong khi các nguồn khác vẫn có thể trả về dữ liệu.
+When you have multiple `Mono`s and only an actual value counts as success, `Mono.firstWithValue(...)` fits better than `firstWithSignal`. It chooses the source that emits `onNext` first; a source completing empty or emitting an error does not immediately win while other sources may still return data.
 
 ~~~java
 Mono<Profile> fastestAvailableProfile = Mono.firstWithValue(
@@ -60,31 +60,31 @@ Mono<Profile> fastestAvailableProfile = Mono.firstWithValue(
 );
 ~~~
 
-Nếu không nguồn nào phát giá trị, kết quả cuối cùng sẽ là lỗi thay vì một giá trị giả định. Vì vậy, tầng gọi vẫn cần xác định cách xử lý trường hợp tất cả nguồn đều rỗng hoặc lỗi.
+If no source emits a value, the final outcome will be an error rather than a fabricated value. Therefore, the calling layer still needs to define how to handle the case where all sources are empty or fail.
 
-Có thể ghi nhớ sự khác nhau:
+You can keep the difference in mind:
 
-| Toán tử | Điều kiện thắng | Khi phù hợp |
+| Operator | Winning Condition | When Appropriate |
 |---|---|---|
-| `Mono.firstWithSignal(...)` | Tín hiệu đầu tiên: giá trị, hoàn tất rỗng hoặc lỗi | Cần phản ứng ngay với bất kỳ kết thúc nào của một nguồn |
-| `Mono.firstWithValue(...)` | Giá trị `onNext` đầu tiên | Cần giá trị thành công đầu tiên từ nhiều nguồn |
+| `Mono.firstWithSignal(...)` | First signal: value, empty completion, or error | Need to react immediately to any termination of a source |
+| `Mono.firstWithValue(...)` | First `onNext` value | Need the first successful value across multiple sources |
 
-Không nên dùng `firstWithValue` chỉ để che giấu lỗi. Nếu mọi nguồn đều lỗi, ứng dụng cần ghi nhận và xử lý thất bại theo chính sách riêng. Khi nguồn có thể trả về rỗng hợp lệ, cũng cần xác định rõ rỗng có phải một kết quả nghiệp vụ hay cần chuyển thành trạng thái khác.
+Do not use `firstWithValue` merely to mask errors. If all sources fail, the application must record and handle the failure according to its own policy. When sources can validly return empty, clarify whether empty is a valid business outcome or should be converted into another state.
 
-## Đua giữa nguồn dữ liệu và bộ định thời bằng timeout
+## Racing a Data Source Against a Timer with timeout
 
-Một yêu cầu thường có giới hạn thời gian chờ. Nếu nguồn không phát tín hiệu trong khoảng thời gian quy định, ứng dụng cần kết thúc yêu cầu hoặc chuyển sang nguồn dự phòng.
+A request often has a wait-time limit. If the source does not emit a signal within the specified duration, the application must terminate the request or switch to a fallback source.
 
-Với `Mono`, có thể dùng `timeout(Duration)`:
+With `Mono`, you can use `timeout(Duration)`:
 
 ~~~java
 Mono<Profile> profile = profileService.fetch(userId)
     .timeout(Duration.ofSeconds(2));
 ~~~
 
-Nếu nguồn không phát giá trị hoặc tín hiệu kết thúc trước thời hạn, `timeout` phát lỗi `TimeoutException`. Nếu nguồn hoàn tất rỗng trước thời hạn, kết quả vẫn là hoàn tất rỗng; timeout không biến một kết quả rỗng bình thường thành lỗi.
+If the source emits neither a value nor a completion signal before the deadline, `timeout` emits `TimeoutException`. If the source completes empty before the deadline, the result remains an empty completion; `timeout` does not turn a normal empty result into an error.
 
-Có thể cung cấp Publisher dự phòng khi hết thời gian:
+A fallback Publisher can be supplied when time runs out:
 
 ~~~java
 Mono<Profile> profile = profileService.fetch(userId)
@@ -94,15 +94,15 @@ Mono<Profile> profile = profileService.fetch(userId)
     );
 ~~~
 
-Khi thời hạn hết mà nguồn chính chưa phát tín hiệu, Reactor hủy subscription của nguồn chính và đăng ký Publisher dự phòng. `Mono.defer` trì hoãn việc gọi hàm tạo Publisher dự phòng cho đến khi nhánh fallback thực sự được subscribe. Điều này hữu ích nếu việc tạo fallback có side effect hoặc cần đọc trạng thái tại đúng thời điểm chuyển nhánh.
+When the deadline expires without the primary source emitting a signal, Reactor cancels the primary source subscription and subscribes to the fallback Publisher. `Mono.defer` postpones invoking the fallback factory until the fallback branch is actually subscribed to. This helps when constructing the fallback has side effects or must read state at the exact moment of switching.
 
-`timeout` là cách biểu diễn trực tiếp cho yêu cầu “nguồn này phải phản hồi trong thời hạn”. So với việc tự ghép `Mono.delay` bằng toán tử đua, `timeout` diễn đạt rõ mục đích và xử lý việc hủy nguồn bị quá hạn.
+`timeout` directly expresses the requirement "this source must respond within the deadline". Compared to manually composing `Mono.delay` with a racing operator, `timeout` states the intent clearly and handles cancelling the overdue source.
 
-## Tự ghép timer với nguồn dữ liệu
+## Manually Pairing a Timer with a Data Source
 
-Đôi khi timer không chỉ biểu diễn lỗi timeout. Nó có thể là một nhánh nghiệp vụ: hết thời gian thì trả trạng thái mặc định, phát cảnh báo hoặc chuyển sang chế độ dự phòng.
+Sometimes a timer represents more than just a timeout error. It can represent a business branch: when time expires, return a default status, emit an alert, or switch to a fallback mode.
 
-`Mono.delay(Duration)` tạo một `Mono<Long>` phát giá trị sau khoảng thời gian đã định. Có thể chuyển tín hiệu timer thành một kết quả miền rồi đua với nguồn dữ liệu:
+`Mono.delay(Duration)` creates a `Mono<Long>` that emits a value after a specified duration. You can map the timer signal to a domain result and race it against the data source:
 
 ~~~java
 Mono<LoadResult> data = repository.load();
@@ -113,24 +113,24 @@ Mono<LoadResult> deadline = Mono.delay(Duration.ofSeconds(3))
 Mono<LoadResult> result = Mono.firstWithSignal(data, deadline);
 ~~~
 
-Ở ví dụ này, timer phát một giá trị `LoadResult.timedOut()` sau ba giây. Nguồn dữ liệu và timer cùng được đăng ký; nhánh phát tín hiệu đầu tiên thắng, nhánh còn lại bị hủy.
+In this example, the timer emits `LoadResult.timedOut()` after three seconds. Both the data source and the timer are subscribed to; whichever branch emits a signal first wins, and the other branch is cancelled.
 
-Nếu `data` hoàn tất rỗng hoặc lỗi trước khi timer phát, tín hiệu đó cũng thắng vì đang dùng `firstWithSignal`. Nếu chỉ muốn dữ liệu hợp lệ thắng, hãy dùng `firstWithValue` với các Publisher có kiểu kết quả tương thích và định nghĩa rõ hành vi khi không nguồn nào phát giá trị.
+If `data` completes empty or errors before the timer fires, that signal also wins because `firstWithSignal` is used. If you only want valid data to win, use `firstWithValue` with Publishers of compatible result types and clearly define behavior when no source emits a value.
 
-Không nên tạo timer bằng một lời gọi blocking như `Thread.sleep` bên trong `map` hoặc `fromCallable`. `Mono.delay` biểu diễn thời gian chờ bằng scheduler, cho phép subscription bị hủy mà không chiếm một thread chỉ để ngủ.
+Do not implement a timer with a blocking call such as `Thread.sleep` inside `map` or `fromCallable`. `Mono.delay` represents wait time via a scheduler, allowing the subscription to be cancelled without tying up a thread just to sleep.
 
-## Timeout giữa các phần tử của Flux
+## Timeout Between Elements of a Flux
 
-Với `Flux`, `timeout(Duration)` thường được dùng để phát hiện khoảng thời gian không có phần tử. Bộ định thời được áp dụng từ lúc subscribe và được đặt lại khi phần tử tiếp theo đến. Vì vậy, đây là **idle timeout**: pipeline lỗi nếu upstream im lặng quá lâu giữa hai phần tử.
+With `Flux`, `timeout(Duration)` is typically used to detect intervals with no elements. The timer applies from subscription time and resets whenever the next element arrives. Thus, this is an **idle timeout**: the pipeline errors if upstream stays silent too long between two elements.
 
 ~~~java
 Flux<Event> events = eventSource.events()
     .timeout(Duration.ofSeconds(5));
 ~~~
 
-Nếu nguồn phát các sự kiện cách nhau lần lượt hai giây, luồng tiếp tục bình thường. Nếu một khoảng giữa hai sự kiện vượt quá năm giây, timeout phát `TimeoutException` và hủy upstream.
+If the source emits events two seconds apart, the stream continues normally. If any gap between two events exceeds five seconds, `timeout` emits `TimeoutException` and cancels upstream.
 
-Có thể dùng fallback Publisher để thay thế luồng khi không có sự kiện đúng hạn:
+A fallback Publisher can replace the stream when events fail to arrive on time:
 
 ~~~java
 Flux<Event> events = eventSource.events()
@@ -140,45 +140,45 @@ Flux<Event> events = eventSource.events()
     );
 ~~~
 
-Hãy phân biệt idle timeout với deadline tổng:
+Distinguish idle timeout from an overall deadline:
 
-- Idle timeout giới hạn thời gian chờ giữa các phần tử; mỗi phần tử mới làm bắt đầu một khoảng chờ tiếp theo.
-- Deadline tổng giới hạn toàn bộ thời gian của một thao tác, kể cả khi thao tác vẫn phát các phần tử đều đặn.
+- Idle timeout bounds wait time between elements; each new element starts the next wait window.
+- Overall deadline bounds the total duration of an operation, even if it continues emitting elements steadily.
 
-Nếu cần giới hạn tổng thời gian, phải mô hình hóa deadline riêng. Không nên giả định `Flux.timeout(Duration)` tự giới hạn tổng thời gian sống của một luồng có hoạt động liên tục. Với trường hợp chỉ cần ngừng phát sau một khoảng thời gian và hoàn tất bình thường, có thể cân nhắc `take(Duration)`; nếu hết deadline phải là lỗi, hãy dùng một timer/deadline Publisher và quy tắc kết thúc phù hợp.
+If total duration must be bounded, model the deadline separately. Do not assume `Flux.timeout(Duration)` automatically limits the total lifetime of an actively emitting stream. When you only need to stop emitting after a duration and complete normally, consider `take(Duration)`; when exceeding the deadline must be an error, use a timer/deadline Publisher and an appropriate termination rule.
 
-## Cancellation khi một nhánh thắng
+## Cancellation When One Branch Wins
 
-Trong cuộc đua, khi một nhánh đã thắng, các nhánh còn lại không còn cần thiết. Reactor gửi tín hiệu `cancel` tới subscription của những Publisher thua cuộc. Với nguồn hỗ trợ cancellation, việc này có thể:
+In a race, once one branch wins, the remaining branches are no longer needed. Reactor sends a `cancel` signal to the subscriptions of the losing Publishers. For sources that support cancellation, this can:
 
-- Hủy request HTTP đang chờ và giải phóng kết nối.
-- Dừng timer đã lên lịch.
-- Hủy truy vấn hoặc thao tác đọc có hỗ trợ hủy.
-- Đóng tài nguyên gắn với subscription.
+- Abort an in-flight HTTP request and release the connection.
+- Stop a scheduled timer.
+- Cancel a query or read operation that supports cancellation.
+- Close resources tied to the subscription.
 
-Cancellation là một tín hiệu hợp tác. Nó yêu cầu Publisher dừng gửi tín hiệu tiếp theo và giải phóng tài nguyên nếu có thể. Nó không bảo đảm một API blocking đã chạy sẽ dừng tức thì, cũng không rollback side effect đã được gửi tới hệ thống bên ngoài.
+Cancellation is a cooperative signal. It asks the Publisher to stop sending further signals and release resources if possible. It does not guarantee that an already-running blocking API halts instantaneously, nor does it roll back side effects already sent to an external system.
 
-Ví dụ, một request đến dịch vụ thanh toán có thể đã được xử lý trước khi cancellation đến. Hủy subscription chỉ dừng việc chờ hoặc tiêu thụ kết quả ở phía reactive; nó không chứng minh giao dịch chưa xảy ra. Các thao tác quan trọng cần idempotency, mã giao dịch và cơ chế đối soát độc lập.
+For example, a request to a payment service may have already been processed before cancellation arrives. Cancelling the subscription only stops waiting for or consuming the result on the reactive side; it does not prove the transaction did not occur. Critical operations need idempotency, transaction IDs, and independent reconciliation mechanisms.
 
-Sơ đồ minh họa cuộc đua có một nhánh dữ liệu thắng trước deadline:
+Diagram illustrating a race where a data branch wins before the deadline:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Subscriber
-    participant R as Nguồn dữ liệu
+    participant R as Data Source
     participant T as Timer
     C->>R: subscribe
     C->>T: subscribe
     R-->>C: onNext(value)
     C--xT: cancel
-    Note over C,T: Timer không còn cần thiết
+    Note over C,T: Timer is no longer needed
 ~~~
 
-Nếu timer thắng trước, hành vi đảo ngược: nguồn dữ liệu bị hủy và pipeline phát lỗi timeout hoặc kết quả fallback đã cấu hình.
+If the timer wins first, the behavior reverses: the data source is cancelled and the pipeline emits a timeout error or the configured fallback result.
 
-## Xử lý lỗi và fallback có chủ đích
+## Intentional Error Handling and Fallbacks
 
-Timeout, lỗi từ nguồn chính và kết quả rỗng là ba trạng thái khác nhau. Có thể biểu diễn fallback theo từng trạng thái:
+Timeouts, primary-source errors, and empty results are three distinct states. Fallbacks can be expressed per state:
 
 ~~~java
 Mono<Profile> profile = primaryProfileService.fetch(userId)
@@ -193,19 +193,19 @@ Mono<Profile> profile = primaryProfileService.fetch(userId)
         error -> staleProfileCache.fetch(userId));
 ~~~
 
-Pipeline trên thể hiện ba quyết định:
+The pipeline above expresses three decisions:
 
-1. Nếu nguồn chính không phát tín hiệu trong hai giây, chuyển sang bản sao dự phòng.
-2. Nếu Publisher kết quả hoàn tất rỗng, đọc cache.
-3. Nếu lỗi thuộc loại dịch vụ không khả dụng, dùng cache cũ theo chính sách đã định.
+1. If the primary source does not emit a signal within two seconds, switch to the backup replica.
+2. If the resulting Publisher completes empty, read from cache.
+3. If an error indicates service unavailability, use the stale cache according to defined policy.
 
-Thứ tự toán tử có ý nghĩa. `timeout` chỉ xử lý trường hợp quá thời hạn; `switchIfEmpty` xử lý hoàn tất rỗng; `onErrorResume` xử lý lỗi. Trong ứng dụng thật, cần tránh để fallback tạo vòng lặp hoặc che giấu lỗi dữ liệu. Hãy ghi log/metric cho nhánh được dùng và giữ lại thông tin nguồn gốc để chẩn đoán.
+Operator order matters. `timeout` handles only exceeding the time limit; `switchIfEmpty` handles empty completion; `onErrorResume` handles errors. In real applications, avoid creating fallback loops or hiding data errors. Log or emit metrics for which branch was used and preserve root-cause information for diagnostics.
 
-## Kiểm thử thời gian mà không phải chờ thật
+## Testing Time Without Real Waiting
 
-`StepVerifier.withVirtualTime` cho phép kiểm thử các pipeline dựa trên timer mà không phải chờ thời gian thực. Publisher cần được tạo bên trong supplier của `withVirtualTime` để virtual scheduler được cài đặt trước khi pipeline được lắp ráp.
+`StepVerifier.withVirtualTime` allows testing timer-based pipelines without waiting in real time. Publishers must be constructed inside the `withVirtualTime` supplier so the virtual scheduler is installed before pipeline assembly.
 
-Kiểm thử một nguồn `Mono` không phản hồi:
+Testing an unresponsive `Mono` source:
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -216,7 +216,7 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ~~~
 
-Kiểm thử fallback sau timeout:
+Testing fallback after timeout:
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -230,7 +230,7 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-Kiểm thử một nguồn dữ liệu thắng và timer bị hủy:
+Testing a data source winning and the timer being cancelled:
 
 ~~~java
 AtomicBoolean timerCancelled = new AtomicBoolean();
@@ -251,31 +251,31 @@ StepVerifier.withVirtualTime(() -> {
 assertTrue(timerCancelled.get());
 ~~~
 
-Trong ví dụ cuối, nguồn dữ liệu phát sau một giây, trước timer năm giây. Timer thua cuộc nhận cancellation; kiểm thử xác nhận hành vi đó bằng `doOnCancel`. Đây là cách kiểm tra tài nguyên và công việc nền được dừng khi kết quả đã có.
+In the last example, the data source emits after one second, ahead of the five-second timer. The losing timer receives cancellation; the test verifies that behavior via `doOnCancel`. This verifies that background resources and tasks are stopped once a result is available.
 
-Khi kiểm thử `Flux.timeout`, nên kiểm tra cả trường hợp luồng phát đều đặn và trường hợp im lặng vượt ngưỡng. Với virtual time, có thể dùng `thenAwait` để đẩy đồng hồ kiểm thử tiến lên mà không phải ngủ trong test. Nếu pipeline sử dụng scheduler tùy chỉnh, hãy bảo đảm scheduler đó cũng tương thích với cơ chế virtual time hoặc inject scheduler để kiểm thử có thể điều khiển được.
+When testing `Flux.timeout`, test both steady emission and silence exceeding the threshold. With virtual time, you can use `thenAwait` to advance the test clock without sleeping in tests. If the pipeline uses a custom scheduler, make sure that scheduler is also compatible with virtual time or inject the scheduler so tests can control it.
 
-## Những lỗi thường gặp khi phối hợp timer và nguồn dữ liệu
+## Common Mistakes When Coordinating Timers and Data Sources
 
-| Cách làm | Vấn đề | Cách xử lý |
+| Practice | Problem | Fix |
 |---|---|---|
-| Dùng `firstWithSignal` trong khi chỉ giá trị mới là thành công | `onComplete` rỗng hoặc `onError` có thể thắng trước giá trị | Dùng `firstWithValue` hoặc chuẩn hóa kết quả theo nghiệp vụ |
-| Dùng `Thread.sleep` để tạo timeout | Chiếm thread và không hủy được timer một cách reactive | Dùng `Mono.delay` hoặc `timeout` |
-| Xem `Flux.timeout(Duration)` là deadline tổng | Luồng phát đều có thể chạy lâu hơn thời lượng đó | Phân biệt idle timeout với deadline tổng |
-| Giả định cancellation rollback side effect | Hệ thống ngoài có thể đã thực hiện thao tác | Dùng idempotency và đối soát |
-| Tạo fallback có side effect ngay khi lắp ráp pipeline | Công việc có thể chạy dù nhánh fallback không được chọn | Dùng `Mono.defer` hoặc `Flux.defer` |
-| Chỉ kiểm thử kết quả mà không kiểm thử nhánh thua | Timer/request nền có thể vẫn giữ tài nguyên | Dùng `doOnCancel` và kiểm tra cancellation |
+| Using `firstWithSignal` when only a value counts as success | Empty `onComplete` or `onError` can win before a value arrives | Use `firstWithValue` or normalize results by business rules |
+| Using `Thread.sleep` to implement a timeout | Occupies a thread and cannot cancel the timer reactively | Use `Mono.delay` or `timeout` |
+| Treating `Flux.timeout(Duration)` as an overall deadline | A steadily emitting stream can run longer than that duration | Distinguish idle timeout from overall deadline |
+| Assuming cancellation rolls back side effects | External systems may have already executed the operation | Use idempotency and reconciliation |
+| Creating a fallback with side effects at pipeline assembly | Work may run even when the fallback branch is not chosen | Use `Mono.defer` or `Flux.defer` |
+| Testing only the winning result without checking losing branches | Background timers or requests may still hold resources | Use `doOnCancel` and assert cancellation |
 
-## Nguyên tắc thiết kế cuộc đua
+## Guidelines for Designing Races
 
-Trước khi ghép nguồn dữ liệu với timer hoặc nguồn dự phòng, hãy xác định:
+Before combining data sources with timers or backup sources, determine:
 
-1. Điều kiện thắng là tín hiệu đầu tiên hay giá trị đầu tiên?
-2. Hoàn tất rỗng có phải kết quả hợp lệ hay cần tiếp tục chờ nguồn khác?
-3. Lỗi từ một nguồn có được phép kết thúc toàn bộ cuộc đua không?
-4. Khi timeout, ứng dụng phát lỗi, trả giá trị mặc định hay đăng ký nguồn dự phòng?
-5. Nhánh thua có hỗ trợ cancellation và giải phóng tài nguyên không?
-6. Timeout là giới hạn cho lần phản hồi đầu tiên, khoảng im lặng giữa các phần tử hay deadline tổng?
-7. Kiểm thử có xác nhận cả tín hiệu kết quả, thời gian và cancellation không?
+1. Is the winning condition the first signal or the first value?
+2. Is empty completion a valid outcome or should the race keep waiting for other sources?
+3. Should an error from one source terminate the entire race?
+4. On timeout, should the application emit an error, return a default value, or subscribe to a backup source?
+5. Do losing branches support cancellation and resource cleanup?
+6. Is the timeout limiting the first response, idle gaps between elements, or an overall deadline?
+7. Do tests verify output signals, timing, and cancellation?
 
-Các toán tử đua và timer giúp pipeline phản ứng với nguồn dữ liệu nhanh nhất, giới hạn thời gian chờ và dừng những công việc không còn cần thiết. Khi phân biệt đúng tín hiệu đầu tiên với giá trị đầu tiên, idle timeout với deadline tổng, và cancellation với rollback, ta có thể xây dựng luồng reactive dễ dự đoán và an toàn hơn.
+Racing operators and timers help pipelines respond to the fastest data source, bound wait times, and stop work that is no longer needed. By properly distinguishing first signal from first value, idle timeout from overall deadline, and cancellation from rollback, you can build reactive streams that are more predictable and safer.

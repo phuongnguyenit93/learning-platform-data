@@ -1,124 +1,124 @@
-# Timeout, giới hạn thử lại và circuit breaker ở phía ứng dụng
+# Application-Side Timeouts, Bounded Retries, and Circuit Breakers
 
-Ứng dụng kết nối Elasticsearch qua mạng, HTTP client và connection pool. Dù cluster vẫn hoạt động, một truy vấn có thể thất bại vì không lấy được connection, không thiết lập được TCP/TLS, node đang quá tải, proxy trả lỗi hoặc phản hồi đến muộn. Khi sự cố kéo dài, các request chờ đợi có thể chiếm hết thread và connection của ứng dụng, làm lỗi lan sang những chức năng vốn không phụ thuộc Elasticsearch.
+Applications connect to Elasticsearch over a network, HTTP clients, and connection pools. Even when the cluster is running, a query can fail because a connection cannot be acquired, TCP/TLS setup fails, a node is overloaded, a proxy returns an error, or a response arrives late. During prolonged incidents, waiting requests can exhaust the application's threads and connections, spreading failures to features that do not even depend on Elasticsearch.
 
-Ba cơ chế giúp kiểm soát tình huống này là **timeout**, **retry có giới hạn** và **circuit breaker**. Chúng giải quyết các vấn đề khác nhau:
+Three mechanisms help control this situation: **timeouts**, **bounded retries**, and **circuit breakers**. They solve distinct problems:
 
-- Timeout đặt giới hạn chờ ở một giai đoạn hoặc toàn bộ luồng xử lý.
-- Retry thử lại một lỗi tạm thời khi thao tác có thể thực hiện an toàn lần nữa.
-- Circuit breaker tạm ngừng gửi request khi dependency liên tục lỗi hoặc phản hồi quá chậm, rồi thăm dò lại khi đã có thời gian phục hồi.
+- Timeouts bound waiting at a single stage or across the entire processing flow.
+- Retries re-attempt a transient error when the operation can be safely executed again.
+- Circuit breakers temporarily stop sending requests when a dependency repeatedly fails or responds too slowly, then probe again once recovery time has elapsed.
 
-Các cơ chế này cần phối hợp với connection pool, giới hạn concurrency, rate limit và quan sát hệ thống. Retry quá nhiều có thể làm cluster quá tải hơn; timeout quá ngắn có thể khiến ứng dụng bỏ cuộc trong khi Elasticsearch vẫn đang xử lý; circuit breaker cũng không tự giới hạn số request đang chạy đồng thời.
+These mechanisms must work alongside connection pools, concurrency limits, rate limits, and system observability. Excessive retries can overload the cluster further; overly short timeouts can make the application give up while Elasticsearch is still processing; circuit breakers also do not independently cap concurrent in-flight requests.
 
-## 1. Nhận diện các kiểu lỗi khi gọi Elasticsearch
+## 1. Classifying error types when calling Elasticsearch
 
-Trước khi chọn chính sách, hãy phân loại lỗi theo nguyên nhân và khả năng phục hồi.
+Before choosing a policy, categorize errors by root cause and recoverability.
 
-| Tình huống | Ví dụ | Hành động phù hợp |
+| Scenario | Example | Appropriate action |
 |---|---|---|
-| Lỗi cấu hình hoặc đầu vào | Query DSL sai, field không tồn tại, mapping conflict | Trả lỗi cho caller, sửa request hoặc mapping; không retry tự động |
-| Lỗi xác thực và quyền | HTTP 401 hoặc 403 | Sửa credential hoặc privilege; không retry liên tục |
-| Không tìm thấy tài nguyên | Index hoặc alias không tồn tại, HTTP 404 | Xử lý theo nghiệp vụ; chỉ retry nếu hệ thống có quy trình tạo index đang diễn ra và có lý do rõ ràng |
-| Quá tải tạm thời | HTTP 429, queue đầy hoặc thread pool từ chối công việc | Giảm tốc độ, backoff rồi thử lại có giới hạn nếu thao tác an toàn |
-| Lỗi gateway hoặc node tạm thời | HTTP 502, 503, 504 từ proxy hoặc tầng phục vụ | Có thể retry có giới hạn với backoff và deadline |
-| Lỗi kết nối | Connection reset, DNS tạm thời, không thiết lập được kết nối | Có thể retry sau khi xác định lỗi có tính tạm thời |
-| Phản hồi chậm | Search mất nhiều thời gian, connection pool chờ lâu | Đo từng giai đoạn, đặt ngân sách phù hợp, giới hạn concurrency và cân nhắc circuit breaker |
-| Kết quả không chắc chắn sau timeout | Request ghi đã tới cluster nhưng ứng dụng chưa nhận được response | Kiểm tra tính idempotent và trạng thái dữ liệu trước khi retry |
+| Configuration or input error | Invalid Query DSL, nonexistent field, mapping conflict | Return error to caller, fix request or mapping; do not auto-retry |
+| Authentication and authorization error | HTTP 401 or 403 | Fix credentials or privileges; do not retry continuously |
+| Resource not found | Index or alias does not exist, HTTP 404 | Handle per business logic; retry only if an async index creation flow is underway with clear justification |
+| Transient overload | HTTP 429, full queue, or thread pool rejection | Throttle rate, back off, then retry with bounds if operation is safe |
+| Transient gateway or node error | HTTP 502, 503, 504 from proxy or serving tier | Can retry with bounds, backoff, and deadline |
+| Connection error | Connection reset, transient DNS, unable to establish connection | Can retry after confirming the error is transient |
+| Slow response | Search takes too long, connection pool waits long | Measure each stage, set proper budgets, limit concurrency, and consider a circuit breaker |
+| Uncertain outcome after timeout | Write request reached cluster but app never got response | Check idempotency and data state before retrying |
 
-Không nên gom mọi exception thành “Elasticsearch unavailable”. Lỗi mapping, lỗi quyền, lỗi nghiệp vụ và lỗi quá tải cần cách xử lý khác nhau. Nếu mọi lỗi đều kích hoạt retry, ứng dụng sẽ lặp lại những request chắc chắn tiếp tục thất bại.
+Never lump every exception into "Elasticsearch unavailable." Mapping errors, permission errors, business errors, and overload errors require different handling. If every error triggers retries, the application will repeat requests guaranteed to keep failing.
 
-## 2. Phân biệt các lớp timeout
+## 2. Distinguishing timeout layers
 
-Một request đi qua nhiều giai đoạn. Mỗi giai đoạn có thể có timeout riêng, nhưng tổng thời gian xử lý phải nằm trong ngân sách mà API của ứng dụng cam kết.
+A request passes through multiple stages. Each stage can have its own timeout, yet total processing time must stay within the budget committed by the application's API.
 
 ### 2.1. Connection pool acquisition timeout
 
-HTTP client thường duy trì pool connection để tái sử dụng TCP/TLS connection. Khi tất cả connection đang bận, request mới phải chờ một connection được trả về pool.
+HTTP clients typically maintain a connection pool to reuse TCP/TLS connections. When all connections are busy, new requests must wait for a connection to return to the pool.
 
-Connection request timeout (hay connection lease timeout) giới hạn thời gian chờ lấy connection. Nếu không đặt giới hạn, request có thể nằm trong hàng đợi của client quá lâu và giữ thread của ứng dụng.
+Connection request timeout (or connection lease timeout) bounds the wait to acquire a connection. Without a bound, requests can sit in client queues too long and hold application threads hostage.
 
-Theo dõi:
+Monitor:
 
-- Số connection đang leased, available và pending.
-- Thời gian chờ lấy connection.
-- Số request bị từ chối hoặc hết thời gian chờ do pool cạn.
-- Mối quan hệ giữa pool size, concurrency và thời gian phản hồi của Elasticsearch.
+- Leased, available, and pending connection counts.
+- Connection acquisition wait times.
+- Requests rejected or timed out due to pool exhaustion.
+- Relationship between pool size, concurrency, and Elasticsearch response time.
 
-Không giải quyết pool cạn bằng cách tăng pool vô hạn. Quá nhiều connection đồng thời có thể làm Elasticsearch chịu thêm tải. Hãy tìm nguyên nhân request giữ connection quá lâu, giới hạn concurrency và chọn pool size theo năng lực cluster.
+Do not solve pool exhaustion by increasing pool size indefinitely. Too many concurrent connections can put extra load on Elasticsearch. Find why requests hold connections too long, limit concurrency, and size the pool according to cluster capacity.
 
 ### 2.2. Connect timeout
 
-Connect timeout giới hạn thời gian thiết lập kết nối TCP, bao gồm TLS handshake trong cấu hình client tương ứng. Nó hữu ích khi node không thể truy cập, DNS hoặc network có vấn đề, hay TLS handshake bị treo.
+Connect timeout limits the time spent establishing a TCP connection, including the TLS handshake in corresponding client configurations. It helps when a node is unreachable, DNS or networking has issues, or TLS handshakes stall.
 
-Connect timeout không giới hạn thời gian Elasticsearch xử lý query sau khi connection đã thiết lập. Giá trị cần đủ để bao phủ độ trễ mạng bình thường và handshake, đặc biệt khi ứng dụng gọi qua proxy hoặc mạng liên vùng.
+Connect timeout does not bound how long Elasticsearch spends processing a query once the connection is established. The value should cover normal network latency and handshakes, especially when applications call through proxies or across regions.
 
-### 2.3. Socket timeout và response timeout
+### 2.3. Socket timeout and response timeout
 
-Socket timeout thường giới hạn thời gian chờ I/O trên socket đã thiết lập. Response timeout giới hạn khoảng thời gian client chờ dữ liệu phản hồi. Cách áp dụng cụ thể phụ thuộc HTTP client và phiên bản Elasticsearch Java client.
+Socket timeout generally bounds I/O waiting on an established socket. Response timeout bounds how long the client waits for response data. Exact behavior depends on the HTTP client and Elasticsearch Java client version.
 
-Có một điểm vận hành quan trọng: tài liệu Elasticsearch khuyến nghị tránh đặt response timeout ngắn trong HTTP client. Một số API có thể cần vài phút để hoàn thành; nếu client bỏ cuộc sớm rồi gửi lại request, request cũ có thể vẫn đang nằm trong hàng đợi của cluster. Request retry làm tăng tải và khiến cả hai lần gọi hoàn thành muộn hơn. Với thao tác không idempotent, timeout còn khiến ứng dụng không biết lần ghi trước đã được thực hiện hay chưa.
+One key operational detail: Elasticsearch documentation advises against setting short response timeouts in HTTP clients. Some APIs can take several minutes to complete; if the client gives up early and resends the request, the old request may still sit in the cluster's queue. Retries add load and make both calls finish even later. For non-idempotent operations, timeouts also leave the application unsure whether the prior write succeeded.
 
-Vì vậy:
+Therefore:
 
-- Ưu tiên đặt giới hạn rõ cho việc lấy connection và thiết lập kết nối.
-- Chỉ đặt socket/response timeout sau khi đã đo thời gian xử lý theo loại API và hiểu tác động của việc client ngắt chờ.
-- Tránh dùng một response timeout ngắn cho mọi thao tác, đặc biệt là bulk, reindex, snapshot hoặc truy vấn phân tích dài.
-- Với tác vụ dài, cân nhắc API chạy bất đồng bộ và theo dõi task thay vì giữ một HTTP request mở trong thời gian dài.
-- Dùng TCP keepalive và health check để phát hiện connection chết; đừng dùng response timeout ngắn như cách duy nhất để phát hiện mất mạng.
+- Prioritize explicit bounds on connection acquisition and connection setup.
+- Set socket/response timeouts only after measuring processing durations per API type and understanding the impact of client cancellation.
+- Avoid applying one short response timeout to every operation, especially bulk, reindex, snapshot, or long analytical queries.
+- For long-running tasks, consider async APIs and task tracking instead of holding an HTTP request open indefinitely.
+- Use TCP keepalive and health checks to detect dead connections; do not rely on short response timeouts as the sole way to detect network loss.
 
 ### 2.4. Application deadline
 
-Application deadline là tổng ngân sách thời gian mà một thao tác nghiệp vụ được phép sử dụng. Nó bao gồm thời gian chờ pool, kết nối, gửi request, Elasticsearch xử lý, nhận response, deserialize, backoff và các lần retry.
+The application deadline is the total time budget a business operation is allowed to consume. It includes pool wait, connection setup, sending the request, Elasticsearch execution, receiving the response, deserialization, backoff, and retries.
 
-Nếu API gateway dành 1.000 ms cho một request, service cần giữ một phần thời gian cho xác thực, xử lý nghiệp vụ và tạo response. Ngân sách dành cho Elasticsearch phải nhỏ hơn deadline đầu vào. Retry chỉ được thực hiện khi vẫn còn đủ thời gian để hoàn thành một lần thử khác.
+If an API gateway allots 1,000 ms for a request, the service must reserve budget for authentication, business logic, and response building. The budget dedicated to Elasticsearch must be smaller than the incoming deadline. Retries should run only when enough time remains to complete another attempt.
 
-Có thể mô hình hóa ngân sách như sau:
+You can model the budget as follows:
 
 \[
 T_{total} = T_{pool} + T_{connect} + \sum_{i=1}^{n} T_{attempt_i} + \sum_{i=1}^{n-1} T_{backoff_i} + T_{application}
 \]
 
-Trong đó `n` là tổng số lần thử, bao gồm lần gọi đầu tiên. Nếu deadline còn lại không đủ cho một lần thử có ý nghĩa, hãy dừng retry và trả lỗi có thể xử lý thay vì tiếp tục chờ.
+Where `n` is the total number of attempts, including the initial call. If remaining deadline is insufficient for a meaningful attempt, stop retrying and return a handleable error rather than waiting further.
 
-Resilience4j `TimeLimiter` có thể giới hạn `Future` hoặc `CompletionStage`. `cancelRunningFuture: true` yêu cầu hủy future khi hết thời gian, nhưng không bảo đảm Elasticsearch đã dừng xử lý request ở phía server. Với client đồng bộ được bọc trong một executor, việc caller ngừng chờ có thể chỉ giải phóng luồng gọi sau này trong khi request vẫn tiếp tục chạy. Ưu tiên API bất đồng bộ và cơ chế cancellation mà transport hỗ trợ; vẫn phải xử lý trường hợp kết quả phía server chưa rõ.
+Resilience4j `TimeLimiter` can bound a `Future` or `CompletionStage`. `cancelRunningFuture: true` requests future cancellation upon timeout, but does not guarantee Elasticsearch stopped executing the request server-side. With synchronous clients wrapped in an executor, a caller giving up may only release the calling thread later while the request continues running. Prefer async APIs and transport-supported cancellation; you must still handle uncertain server-side outcomes.
 
-Ví dụ minh họa cho một API tra cứu nhanh:
+Illustrative example for a fast lookup API:
 
-| Thành phần | Ngân sách ví dụ |
+| Component | Example budget |
 |---|---:|
-| Tổng deadline của endpoint | 1.000 ms |
-| Xác thực, nghiệp vụ và tạo response | 150 ms |
-| Ngân sách gọi Elasticsearch | 700 ms |
-| Phần dự phòng | 150 ms |
+| Total endpoint deadline | 1,000 ms |
+| Authentication, business logic, and response building | 150 ms |
+| Elasticsearch call budget | 700 ms |
+| Buffer headroom | 150 ms |
 
-Nếu chính sách cho phép tối đa hai lần thử, mỗi lần có ngân sách 250 ms và backoff 100 ms, tổng dự kiến là `250 + 100 + 250 = 600 ms`, chưa kể thời gian lấy connection và xử lý ở ứng dụng. Đây chỉ là ví dụ tính ngân sách; giá trị thực tế phải dựa trên latency p95/p99 và khả năng hủy request của client. Không ép các thao tác vốn cần thời gian dài vào cùng ngân sách này.
+If policy allows at most two attempts, each budgeted at 250 ms with a 100 ms backoff, expected total is `250 + 100 + 250 = 600 ms`, excluding connection acquisition and application overhead. This is merely a budgeting example; real values must reflect p95/p99 latency and client cancellation support. Do not force inherently long operations into this same budget.
 
-### 2.5. Search timeout ở phía Elasticsearch không phải HTTP timeout
+### 2.5. Server-side Elasticsearch search timeout is not an HTTP timeout
 
-Search API có tham số `timeout` để giới hạn thời gian xử lý search ở phía shard. Khi hết thời gian, Elasticsearch có thể trả kết quả một phần và đánh dấu `timed_out`; response cũng có thông tin shard thành công hoặc thất bại.
+The Search API has a `timeout` parameter to bound search execution time per shard. When time expires, Elasticsearch can return partial results and mark `timed_out`; the response also reports succeeded or failed shard counts.
 
-Ví dụ:
+Example:
 
 ```http
 POST /products/_search?timeout=500ms&allow_partial_search_results=false
 {
   "query": {
     "match": {
-      "name": "tai nghe chống ồn"
+      "name": "noise cancelling headphones"
     }
   }
 }
 ```
 
-Tham số search timeout không giới hạn thời gian thiết lập TCP, lấy connection từ pool hoặc truyền response qua mạng. Nó cũng không tương đương với một deadline cứng cho toàn bộ request HTTP. Hãy kiểm tra `timed_out`, `_shards.failed` và chính sách partial results trước khi coi response là đầy đủ.
+The search timeout parameter does not bound TCP setup, pool acquisition, or network response transfer. Nor is it equivalent to a hard deadline for the entire HTTP request. Always inspect `timed_out`, `_shards.failed`, and partial result policies before treating a response as complete.
 
-Nếu sản phẩm chấp nhận kết quả một phần, cần thể hiện trạng thái đó rõ trong API ứng dụng. Nếu không chấp nhận, hãy đặt `allow_partial_search_results=false` và xử lý lỗi tương ứng. Không được âm thầm chuyển một kết quả chưa đầy đủ thành kết quả thành công hoàn chỉnh.
+If the product accepts partial results, surface that status clearly in the application API. If not, set `allow_partial_search_results=false` and handle the error appropriately. Never silently pass off an incomplete result as a completely successful one.
 
-## 3. Cấu hình timeout cho Java và Spring Data Elasticsearch
+## 3. Configuring timeouts for Java and Spring Data Elasticsearch
 
 ### 3.1. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp `ClientConfiguration` để cấu hình connect timeout và socket timeout. Ví dụ dưới đây dùng imperative client và HTTPS:
+Spring Data Elasticsearch provides `ClientConfiguration` to configure connect timeout and socket timeout. The example below uses the imperative client and HTTPS:
 
 ```java
 import java.time.Duration;
@@ -142,22 +142,22 @@ public class ElasticsearchClientConfig extends ElasticsearchConfiguration {
 }
 ```
 
-Các giá trị `2s` và `30s` chỉ minh họa. Connect timeout giới hạn giai đoạn kết nối; socket timeout kiểm soát thời gian chờ I/O trên socket theo HTTP client. Hãy đo workload và đối chiếu khuyến nghị timeout của Elasticsearch trước khi chọn giá trị production. Với client reactive, không chặn event loop bằng thao tác chờ hoặc `Thread.sleep`.
+The `2s` and `30s` values are illustrative. Connect timeout limits the connection phase; socket timeout controls I/O waiting on the socket in the underlying HTTP client. Measure workloads and check Elasticsearch timeout recommendations before selecting production values. With reactive clients, never block the event loop with blocking waits or `Thread.sleep`.
 
-Spring Data có callback để cấu hình sâu hơn HTTP client được sử dụng bên dưới, bao gồm connection manager và request configuration. Tên callback phụ thuộc loại client và phiên bản Spring Data Elasticsearch đang dùng. Kiểm tra đúng cấu hình `Rest5Client` hoặc client legacy trước khi áp dụng ví dụ từ phiên bản khác.
+Spring Data exposes callbacks to customize the underlying HTTP client further, including the connection manager and request configuration. Callback names depend on the client type and Spring Data Elasticsearch version. Verify exact `Rest5Client` or legacy client configurations before applying examples from another version.
 
 ### 3.2. Elasticsearch Java REST 5 client
 
-Với Java REST 5 client, các timeout có vai trò riêng:
+With the Java REST 5 client, timeouts serve distinct roles:
 
-| Timeout | Cấu hình | Mục đích |
+| Timeout | Configuration | Purpose |
 |---|---|---|
-| Connect | `ConnectionConfig` | Thiết lập TCP/TLS connection |
-| Socket | `ConnectionConfig` | Chờ I/O trên socket đã thiết lập |
-| Connection request | `RequestConfig` | Chờ lấy connection từ pool |
-| Response | `RequestConfig` | Chờ dữ liệu response |
+| Connect | `ConnectionConfig` | Establish TCP/TLS connection |
+| Socket | `ConnectionConfig` | Wait for I/O on an established socket |
+| Connection request | `RequestConfig` | Wait to lease a connection from the pool |
+| Response | `RequestConfig` | Wait for response data |
 
-Ví dụ đặt connect, socket và connection request timeout:
+Example configuring connect, socket, and connection request timeouts:
 
 ```java
 import org.apache.hc.core5.util.Timeout;
@@ -174,130 +174,130 @@ Rest5Client restClient = Rest5Client.builder(
     .build();
 ```
 
-Ví dụ không đặt response timeout ngắn. Nếu một workload cần response timeout riêng, hãy cấu hình theo loại request, thử nghiệm với tải thực tế và kiểm tra khả năng hủy request của transport. Lưu ý một số bản Java client 9.x từng bỏ qua per-request `RequestConfig`; lỗi này được sửa trong các bản 9.4.10, 9.5.7 và 9.6.0 tương ứng với nhánh phát hành. Kiểm tra known issues của đúng phiên bản đang triển khai trước khi dựa vào timeout per-request.
+The example intentionally omits a short response timeout. If a specific workload needs its own response timeout, configure it per request type, test under realistic load, and verify transport cancellation behavior. Note that some Java client 9.x releases ignored per-request `RequestConfig`; this bug was fixed in 9.4.10, 9.5.7, and 9.6.0 across respective release branches. Check known issues for your exact version before relying on per-request timeouts.
 
-## 4. Thiết kế retry có giới hạn
+## 4. Designing bounded retries
 
-Retry hữu ích khi lỗi có khả năng tự hết sau một khoảng ngắn. Nó không phải cách sửa lỗi cấu hình, mapping, quyền truy cập hoặc query sai.
+Retries help when errors are likely to resolve after a brief interval. They are not a fix for misconfigurations, mapping errors, permission issues, or malformed queries.
 
-### 4.1. Chọn lỗi được phép retry
+### 4.1. Selecting retryable errors
 
-Một chính sách thường bắt đầu bằng danh sách hẹp:
+A policy typically starts with a narrow allowlist:
 
-- HTTP 429: cluster đang quá tải hoặc từ chối request; chờ rồi thử lại với backoff.
-- HTTP 502, 503, 504: có thể là lỗi tạm thời ở gateway hoặc tầng phục vụ; retry giới hạn nếu thao tác an toàn.
-- Một số lỗi kết nối hoặc I/O có tính tạm thời: chỉ retry sau khi phân loại exception của HTTP transport.
-- Timeout: chỉ retry nếu deadline còn đủ và thao tác idempotent hoặc có cơ chế chống ghi trùng.
+- HTTP 429: cluster is overloaded or rejecting requests; wait and retry with backoff.
+- HTTP 502, 503, 504: potentially transient gateway or serving-tier errors; retry with bounds if the operation is safe.
+- Certain transient connection or I/O errors: retry only after classifying HTTP transport exceptions.
+- Timeouts: retry only if sufficient deadline remains and the operation is idempotent or has duplicate-write protection.
 
-Không retry mặc định cho:
+Do not retry by default for:
 
-- HTTP 400 do query hoặc mapping không hợp lệ.
-- HTTP 401/403 do xác thực hoặc phân quyền.
-- HTTP 404 do index, alias hoặc document không tồn tại, trừ khi nghiệp vụ có quy trình tạo tài nguyên bất đồng bộ.
-- HTTP 409 do version conflict; cần đọc trạng thái mới và xử lý optimistic concurrency theo nghiệp vụ.
-- Lỗi parse, serialize, validation hoặc lỗi logic của ứng dụng.
+- HTTP 400 from invalid queries or mappings.
+- HTTP 401/403 from authentication or authorization failures.
+- HTTP 404 from missing indices, aliases, or documents, unless business logic includes an async resource creation flow.
+- HTTP 409 from version conflicts; read the latest state and handle optimistic concurrency per business rules.
+- Parsing, serialization, validation, or application logic errors.
 
-Elasticsearch trả HTTP 429 khi cluster quá bận. Nên chờ một khoảng ngắn; nếu tiếp tục nhận 429, tăng dần thời gian chờ theo exponential backoff. Việc retry liên tục ngay lập tức sẽ tạo thêm tải lên node đang quá tải.
+Elasticsearch returns HTTP 429 when the cluster is too busy. Wait briefly; if 429 continues, increase wait intervals via exponential backoff. Immediate tight-loop retries pile extra load onto already overloaded nodes.
 
-### 4.2. Giới hạn số lần thử
+### 4.2. Bounding attempt counts
 
-`maxAttempts` của Resilience4j tính cả lần gọi ban đầu. Ví dụ `maxAttempts: 3` nghĩa là tối đa ba lần gọi: một lần đầu và hai lần retry.
+Resilience4j's `maxAttempts` includes the initial call. For example, `maxAttempts: 3` means at most three calls total: one initial attempt and two retries.
 
-Giới hạn cả ba yếu tố:
+Bound all three dimensions:
 
-1. Số lần thử tối đa.
-2. Thời gian chờ giữa các lần thử.
-3. Tổng deadline của thao tác nghiệp vụ.
+1. Maximum number of attempts.
+2. Wait duration between attempts.
+3. Overall deadline of the business operation.
 
-Không dùng retry vô hạn. Một retry policy tốt phải kết thúc trước khi request bên ngoài hết deadline và phải giải phóng connection/thread khi không còn cơ hội thành công.
+Never use unbounded retries. A good retry policy must finish before the external request deadline expires and must release connections/threads when success is no longer feasible.
 
-### 4.3. Exponential backoff và jitter
+### 4.3. Exponential backoff and jitter
 
-Exponential backoff tăng khoảng chờ sau mỗi lần thất bại. Một công thức thường dùng là:
+Exponential backoff increases the wait interval after each failure. A common formula is:
 
 \[
 delay_n = \min(cap, base \times 2^{n-1})
 \]
 
-Jitter thêm một thành phần ngẫu nhiên để các instance không đồng loạt retry cùng thời điểm sau một đợt lỗi.
+Jitter adds randomness so multiple instances do not retry simultaneously in lockstep after an error wave.
 
-Ví dụ với `base = 100 ms`, `cap = 1.000 ms`:
+Example with `base = 100 ms`, `cap = 1,000 ms`:
 
-| Lần chờ | Backoff không jitter |
+| Wait # | Backoff without jitter |
 |---:|---:|
 | 1 | 100 ms |
 | 2 | 200 ms |
 | 3 | 400 ms |
 | 4 | 800 ms |
-| 5 | 1.000 ms (đã chạm cap) |
+| 5 | 1,000 ms (hit cap) |
 
-Trong production, có thể dùng full jitter: chọn ngẫu nhiên thời gian từ `0` đến giá trị backoff đã tính. Với retry 429, ưu tiên tôn trọng hướng dẫn retry từ server hoặc gateway nếu có.
+In production, full jitter can be used: randomly choose a delay from `0` to the computed backoff value. For 429 retries, prioritize honoring retry guidance from the server or gateway if provided.
 
-### 4.4. Retry phải xét tính idempotent
+### 4.4. Retries must consider idempotency
 
-Timeout không chứng minh request chưa được Elasticsearch thực hiện. Server có thể đã ghi document thành công nhưng response bị mất trên đường về. Nếu ứng dụng gửi lại một thao tác không idempotent, dữ liệu có thể bị nhân đôi hoặc thay đổi nhiều lần.
+A timeout does not prove Elasticsearch did not execute the request. The server may have committed the document while the response was lost in transit. Resending a non-idempotent operation can duplicate data or apply mutations multiple times.
 
-| Thao tác | Rủi ro khi retry | Cách xử lý |
+| Operation | Retry risk | Mitigation |
 |---|---|---|
-| Search/Get | Thường an toàn, nhưng vẫn tốn tài nguyên | Retry có giới hạn và kiểm tra deadline |
-| Index bằng `PUT` với `_id` xác định và cùng nội dung | Thường idempotent ở trạng thái document, nếu pipeline không tạo side effect | Có thể retry khi đảm bảo cùng ID, cùng payload và semantics version |
-| Index bằng `POST /_doc` để Elasticsearch tự sinh ID | Có thể tạo document trùng | Dùng ID nghiệp vụ xác định hoặc idempotency key |
-| Create với `op_type=create` | Lần đầu có thể thành công, lần sau trả 409 | Khi retry cần xác minh document đã tồn tại có đúng payload không |
-| Update tăng counter hoặc append vào array | Có thể áp dụng nhiều lần | Dùng version/sequence hoặc thiết kế update idempotent |
-| Bulk | Một số item thành công, một số item thất bại | Chỉ retry item lỗi có thể retry; không gửi lại toàn bộ batch mù quáng |
+| Search/Get | Usually safe, though still consumes resources | Retry with bounds and check deadline |
+| Index via `PUT` with explicit `_id` and identical payload | Usually idempotent on document state, if ingest pipelines have no side effects | Safe to retry when same ID, payload, and version semantics hold |
+| Index via `POST /_doc` with auto-generated ID | Can create duplicate documents | Use deterministic business IDs or idempotency keys |
+| Create with `op_type=create` | First attempt may succeed, retry returns 409 | On retry, verify whether existing document matches payload |
+| Update incrementing a counter or appending to an array | Can apply multiple times | Use versions/sequences or design idempotent updates |
+| Bulk | Some items succeed while others fail | Retry only failed items with retryable errors; never blindly resend the entire batch |
 
-Với bulk, kiểm tra `errors` và từng phần tử trong `items`. HTTP status tổng thể có thể thành công trong khi một số item thất bại. Retry đúng các item có lỗi tạm thời, giữ nguyên ID và bảo đảm thứ tự nghiệp vụ nếu các bản ghi phụ thuộc nhau.
+For bulk operations, inspect `errors` and individual elements in `items`. Overall HTTP status can succeed even when certain items failed. Retry only items with transient failures, preserve IDs, and enforce business ordering if records depend on one another.
 
-### 4.5. Tránh retry storm và retry chồng lớp
+### 4.5. Avoiding retry storms and layered retries
 
-Retry có thể tồn tại ở nhiều tầng: HTTP transport, Elasticsearch client, service, gateway và message consumer. Nếu mỗi tầng đều retry ba lần, một request có thể nhân thành nhiều lần gọi backend.
+Retries can exist at multiple layers: HTTP transport, Elasticsearch client, service, gateway, and message consumers. If each layer retries three times, one logical request can multiply into many backend calls.
 
-Java API Client ủy thác một phần xử lý transport như connection pooling, node discovery và retry cho HTTP client bên dưới. Hãy kiểm tra chính sách của transport đang dùng trước khi thêm retry ở service. Ghi rõ tầng nào chịu trách nhiệm retry, số lần tối đa ở mỗi tầng và tổng số request có thể đến cluster. Tránh retry cùng một lỗi tại nhiều lớp mà không có deadline chung. Với message queue, tính cả số lần redelivery và dead-letter policy.
+The Java API Client delegates part of transport handling such as connection pooling, node discovery, and retries to the underlying HTTP client. Check the transport's active policy before adding service-level retries. Document clearly which layer owns retries, maximum attempts per layer, and maximum requests that can hit the cluster. Avoid retrying the same failure across multiple layers without a shared deadline. For message queues, account for redelivery counts and dead-letter policies as well.
 
-## 5. Circuit breaker ở phía ứng dụng
+## 5. Application-side circuit breakers
 
-Circuit breaker của ứng dụng theo dõi kết quả các lần gọi Elasticsearch và tạm thời chặn request khi dependency có dấu hiệu không khỏe. Resilience4j cung cấp implementation có ba trạng thái chính.
+An application circuit breaker tracks Elasticsearch call outcomes and temporarily blocks requests when the dependency shows signs of ill health. Resilience4j provides an implementation with three main states.
 
-| Trạng thái | Hành vi |
+| State | Behavior |
 |---|---|
-| `CLOSED` | Cho phép gọi Elasticsearch và ghi nhận tỷ lệ lỗi/slow call trong sliding window |
-| `OPEN` | Chặn request mới, trả lỗi nhanh hoặc chuyển sang fallback an toàn |
-| `HALF_OPEN` | Sau thời gian chờ, chỉ cho phép một số request thăm dò; thành công thì đóng lại, thất bại thì mở lại |
+| `CLOSED` | Permits calls to Elasticsearch and tracks error/slow-call rates in a sliding window |
+| `OPEN` | Blocks new requests, failing fast or routing to a safe fallback |
+| `HALF_OPEN` | After wait duration, permits a limited number of probe requests; closes on success, reopens on failure |
 
-### 5.1. Chọn cửa sổ và ngưỡng
+### 5.1. Choosing window and thresholds
 
-Circuit breaker có thể dùng cửa sổ đếm số request hoặc cửa sổ thời gian. Các tham số quan trọng:
+A circuit breaker can use a count-based or time-based sliding window. Key parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `slidingWindowType` | Cửa sổ theo số request (`COUNT_BASED`) hoặc thời gian (`TIME_BASED`) |
-| `slidingWindowSize` | Số mẫu hoặc số bucket thời gian được quan sát |
-| `minimumNumberOfCalls` | Số call tối thiểu trước khi tính tỷ lệ lỗi/slow call |
-| `failureRateThreshold` | Tỷ lệ lỗi để chuyển sang OPEN |
-| `slowCallRateThreshold` | Tỷ lệ call chậm để chuyển sang OPEN |
-| `slowCallDurationThreshold` | Thời gian vượt ngưỡng được xem là call chậm |
-| `waitDurationInOpenState` | Thời gian ở OPEN trước khi chuyển sang HALF_OPEN |
-| `permittedNumberOfCallsInHalfOpenState` | Số request thăm dò được cho phép |
+| `slidingWindowType` | Count-based (`COUNT_BASED`) or time-based (`TIME_BASED`) window |
+| `slidingWindowSize` | Number of samples or time buckets observed |
+| `minimumNumberOfCalls` | Minimum calls required before calculating failure/slow-call rates |
+| `failureRateThreshold` | Failure percentage triggering transition to OPEN |
+| `slowCallRateThreshold` | Slow-call percentage triggering transition to OPEN |
+| `slowCallDurationThreshold` | Duration threshold above which a call is counted as slow |
+| `waitDurationInOpenState` | Duration in OPEN before transitioning to HALF_OPEN |
+| `permittedNumberOfCallsInHalfOpenState` | Number of probe calls allowed |
 
-Ví dụ, nếu `minimumNumberOfCalls` là 10, circuit breaker chưa tính tỷ lệ lỗi cho đến khi có ít nhất 10 call trong cửa sổ. Điều này tránh mở circuit vì một vài request đầu tiên thất bại ngẫu nhiên.
+For example, if `minimumNumberOfCalls` is 10, the circuit breaker will not calculate failure rates until at least 10 calls exist in the window. This prevents tripping the circuit from a few sporadic initial failures.
 
-Đặt `slowCallDurationThreshold` dựa trên mục tiêu latency của ứng dụng. Nếu ngưỡng quá thấp, breaker có thể mở trong những giai đoạn tải bình thường; nếu quá cao, breaker chỉ phản ứng khi người dùng đã chờ quá lâu.
+Set `slowCallDurationThreshold` based on application latency targets. If set too low, the breaker can trip during normal load peaks; if too high, it reacts only after users have already waited too long.
 
-### 5.2. Circuit breaker không phải concurrency limit
+### 5.2. A circuit breaker is not a concurrency limit
 
-Resilience4j CircuitBreaker không khóa toàn bộ lời gọi khi đang ở CLOSED. Nhiều thread có thể cùng được phép gọi dependency; `slidingWindowSize` là kích thước cửa sổ đo, không phải số request đồng thời tối đa.
+Resilience4j `CircuitBreaker` does not serialize calls while `CLOSED`. Many threads can invoke the dependency concurrently; `slidingWindowSize` is the measurement window size, not a cap on concurrent requests.
 
-Nếu cần giới hạn số request đồng thời, hãy kết hợp Bulkhead. Với hệ thống có nhiều request tìm kiếm tốn tài nguyên, có thể dùng semaphore bulkhead hoặc thread-pool bulkhead để giới hạn lượng công việc đang chờ và đang chạy.
+To limit concurrent calls, combine it with a Bulkhead. For systems with heavy resource-intensive search requests, use a semaphore bulkhead or thread-pool bulkhead to cap queued and active work.
 
-### 5.3. Phân biệt circuit breaker ứng dụng và circuit breaker của Elasticsearch
+### 5.3. Distinguishing application circuit breakers from Elasticsearch circuit breakers
 
-Elasticsearch cũng có các circuit breaker ở phía server để bảo vệ heap và từ chối thao tác có nguy cơ vượt quá giới hạn bộ nhớ. Đây là cơ chế bảo vệ tài nguyên của node, thường trả lỗi như circuit breaker exception.
+Elasticsearch also has server-side circuit breakers to protect heap and reject operations risking memory limits. These protect node resources and usually return errors such as circuit breaker exceptions.
 
-Circuit breaker của Resilience4j nằm ở phía ứng dụng, theo dõi sức khỏe dependency và quyết định có gửi request mới hay không. Hai cơ chế có mục đích khác nhau; không chỉnh các giới hạn heap của Elasticsearch để thay thế circuit breaker ứng dụng.
+Resilience4j's circuit breaker sits on the application side, monitors dependency health, and decides whether to send new requests. The two mechanisms serve different goals; never tune Elasticsearch heap limits as a substitute for an application circuit breaker.
 
-## 6. Cấu hình Resilience4j trong Spring Boot
+## 6. Configuring Resilience4j in Spring Boot
 
-Ví dụ dưới đây dùng hai instance riêng cho luồng tìm kiếm Elasticsearch. Các ngưỡng là điểm khởi đầu cho môi trường lab; hãy hiệu chỉnh bằng latency và tỷ lệ lỗi thực tế.
+The example below configures two separate instances for an Elasticsearch search flow. Thresholds are lab starting points; tune using observed latency and failure rates.
 
 ```yaml
 resilience4j:
@@ -336,13 +336,13 @@ resilience4j:
           - com.example.search.NonRetryableBackendFailure
 ```
 
-`retryExceptions` chỉ gồm các exception đã được adapter phân loại là lỗi tạm thời. `recordExceptions` làm circuit breaker ghi nhận các lỗi đó; lỗi validation và authorization được bỏ qua. Trong hệ thống thực tế, có thể thêm predicate để phân loại exception theo HTTP status và nguyên nhân cụ thể.
+`retryExceptions` includes only exceptions classified by the adapter as transient errors. `recordExceptions` makes the circuit breaker count those failures; validation and authorization errors are ignored. In real systems, add predicates to classify exceptions by exact HTTP status and cause.
 
-Không nên dùng một instance chung cho mọi cluster và mọi loại thao tác nếu chúng có đặc tính khác nhau. Ví dụ, search interactive, bulk indexing và quản trị snapshot có thời gian xử lý cũng như mức độ quan trọng khác nhau; nên có chính sách và metric riêng.
+Do not share a single instance across different clusters or operation types if their characteristics differ. Interactive search, bulk indexing, and snapshot management have distinct durations and criticality; give them separate policies and metrics.
 
-## 7. Tích hợp với Elasticsearch Java API Client
+## 7. Integrating with Elasticsearch Java API Client
 
-Ví dụ sau minh họa cách phân loại lỗi từ Java API Client và bọc thao tác bằng Retry cùng CircuitBreaker. Phần `ElasticsearchException.status()` dùng để nhận biết HTTP status do Elasticsearch trả về.
+The following example illustrates classifying errors from the Java API Client and wrapping calls with Retry and CircuitBreaker. `ElasticsearchException.status()` inspects the HTTP status returned by Elasticsearch.
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -403,8 +403,8 @@ public class ProductSearchGateway {
             }
         };
 
-        // CircuitBreaker ngoài Retry: ghi nhận kết quả cuối cùng của một
-        // thao tác nghiệp vụ sau khi Retry đã dùng hết số lần thử.
+        // CircuitBreaker wraps Retry: records the final outcome of a
+        // business operation after Retry has exhausted its attempts.
         Supplier<SearchResponse<Product>> retried =
             Retry.decorateSupplier(retry, oneAttempt);
         Supplier<SearchResponse<Product>> protectedCall =
@@ -419,123 +419,123 @@ public class ProductSearchGateway {
 }
 ```
 
-`Product`, `ElasticsearchTransportFailure`, `RetryableBackendFailure`, `NonRetryableBackendFailure` và `SearchTemporarilyUnavailable` là các kiểu của ứng dụng. Các exception wrapper cần có constructor nhận cause và giữ nguyên thông tin lỗi gốc để log, metric và xử lý nghiệp vụ.
+`Product`, `ElasticsearchTransportFailure`, `RetryableBackendFailure`, `NonRetryableBackendFailure`, and `SearchTemporarilyUnavailable` are application-defined types. Wrapper exceptions should accept the underlying cause in their constructors to preserve original error details for logging, metrics, and business handling.
 
-Ở ví dụ trên:
+In the example above:
 
-- Lỗi I/O được chuyển thành `ElasticsearchTransportFailure`.
-- Chỉ status `429`, `502`, `503`, `504` được chuyển thành `RetryableBackendFailure`.
-- Các status khác trở thành lỗi không retry.
-- Circuit breaker bao quanh toàn bộ chuỗi retry, do đó ghi nhận kết quả cuối cùng của một thao tác logic. Retry metrics vẫn cần theo dõi riêng số lần thử.
-- Khi circuit OPEN, `CallNotPermittedException` được chuyển thành lỗi dịch vụ tạm thời để tầng API quyết định trả HTTP 503 hoặc fallback phù hợp.
+- I/O errors are wrapped into `ElasticsearchTransportFailure`.
+- Only statuses `429`, `502`, `503`, and `504` become `RetryableBackendFailure`.
+- Other statuses become non-retryable errors.
+- The circuit breaker wraps the entire retry chain, thus recording the final outcome of one logical operation. Retry metrics still need separate tracking for attempt counts.
+- When the circuit is OPEN, `CallNotPermittedException` is translated into a temporary service error so the API tier can return HTTP 503 or an appropriate fallback.
 
-Ví dụ gom mọi `IOException` vào `ElasticsearchTransportFailure` để làm rõ luồng xử lý. Trong production, hãy phân loại nguyên nhân sâu hơn: lỗi DNS hoặc connection reset tạm thời có thể retry; lỗi chứng thư TLS, hostname hoặc cấu hình endpoint thường không tự hết và cần được xử lý như lỗi cấu hình.
+The example groups all `IOException` instances into `ElasticsearchTransportFailure` for clarity. In production, classify deeper causes: transient DNS or connection reset errors may be retried; TLS certificate, hostname, or endpoint configuration errors will not self-heal and should be treated as configuration errors.
 
-Nếu đặt Retry ở ngoài CircuitBreaker, từng lần thử sẽ đi qua breaker và được ghi nhận riêng. Cách sắp xếp đó có thể khiến breaker mở giữa chuỗi retry. Chọn thứ tự theo cách muốn đo: một thao tác nghiệp vụ hay từng lần thử tới backend.
+If Retry wraps outside CircuitBreaker, each attempt passes through the breaker and is recorded individually. That ordering can trip the breaker mid-retry chain. Choose ordering based on whether you want to measure one logical business operation or individual backend attempts.
 
-## 8. Fallback và phản hồi khi Elasticsearch không sẵn sàng
+## 8. Fallbacks and responses when Elasticsearch is unavailable
 
-Fallback giúp ứng dụng duy trì chức năng khi dependency không thể phục vụ, nhưng chỉ nên dùng khi dữ liệu thay thế có ý nghĩa đúng với nghiệp vụ.
+Fallbacks help applications maintain functionality when a dependency cannot serve, but should be used only when substitute data is meaningful to the business.
 
-| Chức năng | Fallback có thể cân nhắc | Điều cần tránh |
+| Feature | Fallback to consider | What to avoid |
 |---|---|---|
-| Search catalog | Cache kết quả gần nhất, kèm timestamp và nhãn dữ liệu có thể cũ | Trả danh sách rỗng như thể tìm kiếm thành công |
-| Gợi ý sản phẩm | Dùng danh sách gợi ý tĩnh hoặc cache | Gọi lại Elasticsearch qua một đường code khác và bỏ qua breaker |
-| Trang chi tiết | Đọc từ database nguồn nếu có và phù hợp | Trả document cache cũ mà không thể hiện trạng thái nhất quán |
-| Ghi đơn hàng vào projection | Đưa event vào outbox/queue để xử lý lại | Báo thành công khi chưa có nơi lưu bền vững |
-| Bulk indexing | Giữ item lỗi trong hàng đợi retry có giới hạn hoặc dead-letter queue | Gửi lại toàn bộ batch đã có item thành công |
-| Báo cáo dài | Thông báo đang xử lý và trả task ID | Giữ request HTTP đồng bộ vô thời hạn |
+| Catalog search | Cache latest results with timestamp and stale-data label | Returning an empty list as if search succeeded |
+| Product recommendations | Static or cached recommendation lists | Calling Elasticsearch through another code path bypassing the breaker |
+| Detail page | Read from source database if available and suitable | Serving stale cached documents without indicating consistency status |
+| Writing orders to projection | Put events into outbox/queue for reprocessing | Reporting success before durable storage |
+| Bulk indexing | Hold failed items in bounded retry queue or dead-letter queue | Resending the entire batch containing succeeded items |
+| Long reports | Report processing status and return a task ID | Holding synchronous HTTP requests open indefinitely |
 
-Fallback cho thao tác đọc có thể chấp nhận dữ liệu cũ nếu sản phẩm công khai giới hạn đó. Với thao tác ghi, cần có source of truth hoặc queue bền vững để không mất dữ liệu. Không biến lỗi dependency thành response thành công giả.
+Read fallbacks can tolerate stale data if the product discloses that limitation. Write paths require a source of truth or durable queue so data is not lost. Never turn dependency failures into fake success responses.
 
-## 9. Giới hạn concurrency bằng Bulkhead
+## 9. Limiting concurrency with Bulkheads
 
-Circuit breaker ngăn request mới khi đã nhận diện dependency không khỏe, nhưng trước thời điểm breaker mở có thể có nhiều request cùng đi vào Elasticsearch. Bulkhead giới hạn số thao tác đồng thời để bảo vệ thread, memory và connection pool của ứng dụng.
+A circuit breaker stops new requests once it detects an unhealthy dependency, yet before it opens, many requests can pile into Elasticsearch simultaneously. Bulkheads cap concurrent operations to protect application threads, memory, and connection pools.
 
-Ví dụ, service có thể giới hạn tối đa 40 search call đồng thời. Nếu đủ 40 slot, request tiếp theo bị từ chối nhanh hoặc chờ trong một hàng đợi ngắn có giới hạn. Không tạo queue vô hạn vì hàng đợi dài làm tăng latency và giữ tài nguyên.
+For example, a service can cap concurrent search calls at 40. Once all 40 slots are occupied, subsequent requests fail fast or wait in a short bounded queue. Never create unbounded queues because long queues spike latency and pin resources.
 
-Khi chọn giới hạn:
+When choosing limits:
 
-- Đo concurrency thực tế và số connection có sẵn trong HTTP pool.
-- Chừa tài nguyên cho health check, quản trị và các request quan trọng.
-- Tách bulk indexing khỏi search interactive nếu hai workload cạnh tranh tài nguyên.
-- Theo dõi số request bị bulkhead từ chối và thời gian chờ slot.
-- Tránh tạo thêm thread pool lớn mà không có giới hạn queue.
+- Measure real concurrency and available connections in the HTTP pool.
+- Reserve resources for health checks, administration, and critical requests.
+- Isolate bulk indexing from interactive search if the two workloads contend for resources.
+- Monitor bulkhead-rejected requests and slot wait times.
+- Avoid creating large thread pools with unbounded queues.
 
-## 10. Quan sát và điều chỉnh chính sách
+## 10. Observing and tuning policies
 
-Không thể đặt timeout và retry một lần rồi bỏ qua. Hãy quan sát hành vi trong điều kiện bình thường, tải cao và khi cluster gặp sự cố.
+You cannot set timeouts and retries once and forget them. Observe behavior under normal load, peak load, and cluster failures.
 
-Các metric nên theo dõi:
+Metrics to track:
 
-| Nhóm | Metric |
+| Group | Metrics |
 |---|---|
-| Latency | p50, p95, p99 của toàn endpoint và riêng Elasticsearch call |
+| Latency | p50, p95, p99 for full endpoints and Elasticsearch calls specifically |
 | Connection pool | leased, available, pending, connection acquisition timeouts |
 | Network | connect failures, TLS failures, socket/I/O errors |
-| Retry | số lần thử trung bình, retry attempts, retry exhaustion, tỷ lệ lỗi theo status |
-| Circuit breaker | trạng thái CLOSED/OPEN/HALF_OPEN, failure rate, slow-call rate, rejected calls |
-| Bulkhead | số call đang chạy, số slot còn lại, queue depth, rejected calls |
-| Elasticsearch | HTTP 429, search timeout, shard failures, thread-pool rejection, circuit breaker exception |
-| Nghiệp vụ | tỷ lệ fallback, dữ liệu cache cũ, event pending, dead-letter count |
+| Retry | average attempts, retry attempts, retry exhaustion, error rate by status |
+| Circuit breaker | CLOSED/OPEN/HALF_OPEN state, failure rate, slow-call rate, rejected calls |
+| Bulkhead | active calls, available slots, queue depth, rejected calls |
+| Elasticsearch | HTTP 429, search timeouts, shard failures, thread-pool rejections, circuit breaker exceptions |
+| Business | fallback rate, stale cache hits, pending events, dead-letter count |
 
-Log nên chứa operation name, index/alias, request correlation ID, attempt number, elapsed time, status code và exception category. Tránh log toàn bộ payload có dữ liệu nhạy cảm hoặc query chứa thông tin cá nhân.
+Logs should capture operation name, index/alias, request correlation ID, attempt number, elapsed time, status code, and exception category. Avoid logging full payloads containing sensitive data or queries with personal information.
 
-Resilience4j tích hợp với Micrometer và Spring Boot Actuator để xuất metric và event. Bảo vệ các endpoint Actuator; chỉ công khai các metric cần thiết cho hệ thống giám sát.
+Resilience4j integrates with Micrometer and Spring Boot Actuator to export metrics and events. Secure Actuator endpoints; expose only metrics needed by your monitoring system.
 
-## 11. Quy trình xử lý sự cố
+## 11. Incident response procedure
 
-Khi ứng dụng bắt đầu timeout hoặc circuit breaker mở, hãy thực hiện theo thứ tự:
+When the application begins timing out or circuit breakers trip, proceed in order:
 
-1. Kiểm tra latency p95/p99, connection pool pending và connect failure để xác định request chậm ở phía client hay phía Elasticsearch.
-2. Phân loại status code và exception; xác định có 429, lỗi gateway, network hoặc lỗi request không hợp lệ.
-3. Kiểm tra Elasticsearch cluster health, thread-pool queue/rejection, node CPU/heap và shard pressure bằng công cụ monitoring phù hợp.
-4. Kiểm tra retry attempts có đang làm request tăng đột biến hay không. Nếu retry storm xảy ra, giảm max attempts, tăng backoff hoặc tạm ngừng retry.
-5. Kiểm tra circuit breaker state và tỷ lệ slow call. Xác minh threshold có phù hợp với workload hay đang mở quá nhạy.
-6. Giảm concurrency hoặc tạm dừng workload ít quan trọng bằng Bulkhead/RateLimiter.
-7. Khôi phục dependency, chờ HALF_OPEN thăm dò và theo dõi kết quả trước khi tăng tải trở lại.
-8. Đối soát các thao tác ghi bị timeout để xác định request nào đã commit, request nào cần replay.
+1. Inspect p95/p99 latency, connection pool pending counts, and connect failures to isolate whether slowness is client-side or Elasticsearch-side.
+2. Categorize status codes and exceptions; check for 429s, gateway errors, network errors, or invalid requests.
+3. Inspect Elasticsearch cluster health, thread-pool queues/rejections, node CPU/heap, and shard pressure with appropriate monitoring tools.
+4. Check whether retry attempts are amplifying request spikes. If a retry storm is occurring, reduce max attempts, increase backoff, or temporarily disable retries.
+5. Inspect circuit breaker states and slow-call rates. Confirm thresholds fit the workload rather than tripping overly aggressively.
+6. Reduce concurrency or pause lower-priority workloads via Bulkhead/RateLimiter.
+7. Restore the dependency, let HALF_OPEN probes run, and monitor results before ramping traffic back up.
+8. Reconcile timed-out write operations to determine which requests committed and which need replay.
 
-Không reset breaker liên tục để ép request đi qua khi Elasticsearch vẫn đang quá tải. OPEN là tín hiệu bảo vệ hệ thống; cần tìm nguyên nhân và giảm tải trước khi cho traffic trở lại.
+Never repeatedly reset breakers to force traffic through while Elasticsearch remains overloaded. OPEN is a protective signal; find the root cause and shed load before restoring traffic.
 
-## 12. Bài thực hành
+## 12. Hands-on exercise
 
-Một ứng dụng Spring Boot gọi Elasticsearch để tìm kiếm sản phẩm. Endpoint `/api/search` có deadline 1 giây. Khi cluster bận, ứng dụng nhận 429 và một số request bị timeout. Một job khác dùng Bulk API để cập nhật 5.000 sản phẩm mỗi batch.
+A Spring Boot application calls Elasticsearch to search products. The `/api/search` endpoint has a 1-second deadline. When the cluster is busy, the app receives 429s and some requests time out. Another job uses the Bulk API to update 5,000 products per batch.
 
-Hãy thực hiện các nhiệm vụ sau trong môi trường lab:
+Complete the following tasks in a lab environment:
 
-1. Cấu hình connect timeout, socket timeout và connection request timeout cho Java client. Giải thích từng timeout bao phủ giai đoạn nào.
-2. Đo p50/p95/p99 của endpoint và ước lượng ngân sách dành cho Elasticsearch sau khi trừ thời gian xử lý ứng dụng.
-3. Tạo retry policy tối đa ba lần thử, exponential backoff và jitter. Chỉ cho phép retry các lỗi tạm thời đã phân loại.
-4. Tạo một test trả 429 hai lần rồi thành công; xác nhận thời gian chờ tăng và tổng thời gian vẫn nằm trong deadline.
-5. Tạo test trả 400, 401 và 403; xác nhận ứng dụng không retry.
-6. Gửi một lệnh index với ID xác định, làm mất response sau khi server commit rồi retry. Kiểm tra document không bị nhân đôi.
-7. Thử một lệnh update tăng counter và chứng minh vì sao retry mù có thể tăng counter hai lần. Thiết kế cách xử lý idempotent.
-8. Cấu hình circuit breaker với cửa sổ đo, minimum calls, failure threshold và HALF_OPEN probes. Làm backend lỗi liên tục rồi khôi phục.
-9. Tạo tải đồng thời vượt giới hạn Bulkhead và xác nhận request bị từ chối có kiểm soát.
-10. Với Bulk API, tạo batch có một số item 429 và một số item thành công; chỉ retry item phù hợp và đối soát kết quả cuối cùng.
-11. Xuất metric latency, retry, circuit breaker, bulkhead và tỷ lệ fallback; tạo dashboard quan sát.
+1. Configure connect timeout, socket timeout, and connection request timeout for the Java client. Explain which phase each timeout covers.
+2. Measure p50/p95/p99 for the endpoint and estimate the Elasticsearch budget after subtracting application processing time.
+3. Create a retry policy with at most three attempts, exponential backoff, and jitter. Permit retries only for classified transient errors.
+4. Write a test returning 429 twice before succeeding; verify wait durations increase and total duration stays within the deadline.
+5. Write tests returning 400, 401, and 403; verify the application does not retry.
+6. Send an index command with a deterministic ID, drop the response after server commit, and retry. Verify no duplicate document is created.
+7. Test an update incrementing a counter and demonstrate why blind retries increment it twice. Design an idempotent alternative.
+8. Configure a circuit breaker with measurement window, minimum calls, failure threshold, and HALF_OPEN probes. Simulate continuous backend errors and then recover.
+9. Generate concurrent load exceeding the Bulkhead limit and verify controlled rejection.
+10. For the Bulk API, craft a batch with some 429 items and some succeeded items; retry only eligible items and reconcile final outcomes.
+11. Export latency, retry, circuit breaker, bulkhead, and fallback metrics; build an observability dashboard.
 
-**Câu hỏi tự kiểm tra**
+**Self-check questions**
 
-1. Connect timeout khác response timeout và application deadline ở điểm nào?
-2. Vì sao Elasticsearch khuyến nghị tránh response timeout ngắn trong HTTP client?
-3. `maxAttempts: 3` có nghĩa là ba lần retry hay ba lần thử tổng cộng?
-4. Vì sao HTTP 429 cần backoff thay vì retry ngay lập tức?
-5. Những thao tác ghi nào thường không an toàn khi retry sau timeout?
-6. Circuit breaker có giới hạn số request đang chạy đồng thời không? Cơ chế nào đảm nhiệm việc đó?
-7. Vì sao cần phân biệt circuit breaker ở ứng dụng với circuit breaker bảo vệ heap của Elasticsearch?
-8. Khi circuit breaker OPEN, loại fallback nào có thể phù hợp cho thao tác đọc và thao tác ghi?
-9. Vì sao không nên đặt retry policy độc lập ở mọi tầng của hệ thống?
-10. Cần kiểm tra dữ liệu nào để biết một request ghi đã commit trước khi client timeout?
+1. How do connect timeout, response timeout, and application deadline differ?
+2. Why does Elasticsearch advise against short response timeouts in HTTP clients?
+3. Does `maxAttempts: 3` mean three retries or three total attempts?
+4. Why does HTTP 429 require backoff rather than immediate retries?
+5. Which write operations are typically unsafe to retry after a timeout?
+6. Does a circuit breaker cap concurrent in-flight requests? Which mechanism handles that?
+7. Why distinguish an application circuit breaker from Elasticsearch's heap-protection circuit breakers?
+8. When the circuit breaker is OPEN, what fallbacks suit read operations versus write operations?
+9. Why should you avoid independent retry policies at every system layer?
+10. What data should be checked to verify whether a write request committed before the client timed out?
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Elasticsearch HTTP client configuration](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/networking-settings#http-client-configuration) — khuyến nghị về response timeout, retry và TCP keepalive.
-- [Elasticsearch Java REST 5 client: configuring timeouts](https://www.elastic.co/docs/reference/elasticsearch/clients/java/transport/rest5-client/config/timeouts) — connect, socket, response và connection request timeout.
-- [Elasticsearch Java client known issues](https://www.elastic.co/docs/release-notes/elasticsearch/clients/java/known-issues) — các phiên bản bị ảnh hưởng khi cấu hình timeout theo request.
-- [Spring Data Elasticsearch: client configuration](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/clients.html) — cấu hình connect/socket timeout và callback cho client.
-- [Resilience4j Retry](https://resilience4j.readme.io/docs/retry) — giới hạn attempts, exception predicate và interval function.
-- [Resilience4j CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker) — trạng thái, sliding window, failure rate và slow-call rate.
-- [Resilience4j TimeLimiter](https://resilience4j.readme.io/docs/timeout) — giới hạn thời gian cho `Future` và `CompletionStage`.
-- [Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) — Java client đồng bộ/bất đồng bộ và transport layer.
+- [Elasticsearch HTTP client configuration](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/networking-settings#http-client-configuration) — recommendations on response timeouts, retries, and TCP keepalive.
+- [Elasticsearch Java REST 5 client: configuring timeouts](https://www.elastic.co/docs/reference/elasticsearch/clients/java/transport/rest5-client/config/timeouts) — connect, socket, response, and connection request timeouts.
+- [Elasticsearch Java client known issues](https://www.elastic.co/docs/release-notes/elasticsearch/clients/java/known-issues) — affected versions for per-request timeout configurations.
+- [Spring Data Elasticsearch: client configuration](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/clients.html) — configuring connect/socket timeouts and client callbacks.
+- [Resilience4j Retry](https://resilience4j.readme.io/docs/retry) — attempt limits, exception predicates, and interval functions.
+- [Resilience4j CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker) — states, sliding windows, failure rates, and slow-call rates.
+- [Resilience4j TimeLimiter](https://resilience4j.readme.io/docs/timeout) — time limits for `Future` and `CompletionStage`.
+- [Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) — synchronous/asynchronous Java client and transport layer.

@@ -1,60 +1,60 @@
-# Địa chỉ bind, cổng lắng nghe và tên máy chủ
+# Bind Address, Listening Port, and Hostname
 
-Khi một ứng dụng Java web chạy trên Apache Tomcat, người vận hành thường phải trả lời ba câu hỏi: Tomcat nhận kết nối trên địa chỉ IP nào, nhận kết nối ở cổng nào, và người dùng truy cập ứng dụng bằng tên máy chủ nào? Ba thông tin này liên quan với nhau nhưng đại diện cho các lớp khác nhau của mạng.
+When running a Java web application on Apache Tomcat, operators frequently need to answer three questions: Which IP address does Tomcat accept connections on, which port does it listen on, and which hostname do users use to access the application? These three pieces of information are related, yet they represent different layers of networking.
 
-**Địa chỉ bind** xác định địa chỉ mạng cục bộ mà một socket của Tomcat gắn vào. **Cổng lắng nghe** xác định điểm tiếp nhận kết nối của giao thức vận chuyển trên địa chỉ đó. **Tên máy chủ** thường là tên DNS mà client dùng để tìm địa chỉ đích và gửi yêu cầu đến đúng website. Hiểu đúng ba khái niệm giúp cấu hình Tomcat an toàn, thiết kế reverse proxy và xử lý các lỗi kiểu “truy cập được trên máy chủ nhưng máy khác không truy cập được”.
+The **bind address** specifies the local network address to which a Tomcat socket attaches. The **listening port** specifies the transport-protocol endpoint receiving connections on that address. The **hostname** is typically the DNS name clients use to locate the destination address and direct requests to the right website. Understanding these three concepts helps configure Tomcat securely, design reverse proxies, and troubleshoot issues like "works locally on the server, but other machines cannot connect."
 
-## 1. Ba khái niệm ở ba lớp khác nhau
+## 1. Three concepts at three different layers
 
-### 1.1. Địa chỉ IP và địa chỉ bind
+### 1.1. IP address and bind address
 
-Địa chỉ IP xác định một điểm cuối ở lớp mạng. Một máy chủ có thể có nhiều địa chỉ IP: địa chỉ loopback, địa chỉ của card mạng nội bộ, địa chỉ của card mạng quản trị, địa chỉ IPv6 hoặc nhiều địa chỉ được gán cho cùng một giao diện.
+An IP address identifies an endpoint at the network layer. A server can have multiple IP addresses: a loopback address, an internal NIC address, a management NIC address, an IPv6 address, or multiple addresses assigned to the same interface.
 
-Khi một tiến trình mở socket ở chế độ lắng nghe, hệ điều hành cần biết socket đó nhận kết nối đến địa chỉ cục bộ nào. Địa chỉ mà tiến trình gắn socket vào được gọi là **địa chỉ bind**. Địa chỉ này quyết định giao diện mạng nào có thể đưa kết nối tới socket, trong phạm vi các quy tắc mạng và tường lửa cho phép.
+When a process opens a socket in listening mode, the operating system needs to know which local address that socket should accept connections for. The address to which the process binds the socket is called the **bind address**. This address determines which network interfaces can deliver connections to the socket, subject to network routing and firewall rules.
 
-Một số địa chỉ IPv4 thường gặp:
+Common IPv4 addresses:
 
-| Địa chỉ | Ý nghĩa khi bind |
+| Address | Meaning when binding |
 |---|---|
-| `127.0.0.1` | Chỉ nhận kết nối qua giao diện loopback IPv4 của chính máy |
-| `0.0.0.0` | Địa chỉ wildcard IPv4, yêu cầu lắng nghe trên các địa chỉ IPv4 cục bộ phù hợp |
-| `192.168.1.20` | Chỉ gắn socket với địa chỉ IPv4 cụ thể này, nếu địa chỉ được cấu hình trên máy |
-| `10.0.0.15` | Một địa chỉ IPv4 riêng khác; chỉ bind được nếu máy sở hữu địa chỉ đó |
+| `127.0.0.1` | Accepts connections only via the machine's own IPv4 loopback interface |
+| `0.0.0.0` | IPv4 wildcard address, requesting to listen on suitable local IPv4 addresses |
+| `192.168.1.20` | Binds the socket only to this specific IPv4 address, if configured on the machine |
+| `10.0.0.15` | Another private IPv4 address; binding succeeds only if the host owns that address |
 
-`0.0.0.0` là địa chỉ wildcard dùng khi bind, không phải địa chỉ đích mà người dùng nên nhập vào trình duyệt. Để truy cập dịch vụ trên cùng máy, dùng `127.0.0.1` hoặc `localhost`; để truy cập từ máy khác, dùng địa chỉ mạng có thể định tuyến tới máy chủ.
+`0.0.0.0` is a wildcard address used when binding, not a destination address users should enter into a browser. To access a service on the same host, use `127.0.0.1` or `localhost`; to access it from another host, use a network address routable to the server.
 
-Với IPv6, `::1` là loopback và `::` là địa chỉ unspecified/wildcard. Cách một socket IPv6 wildcard tiếp nhận cả kết nối IPv4 hay chỉ IPv6 phụ thuộc hệ điều hành và cấu hình socket. Không nên giả định mọi môi trường đều có hành vi dual-stack giống nhau.
+With IPv6, `::1` is loopback and `::` is the unspecified/wildcard address. Whether a wildcard IPv6 socket accepts both IPv4 and IPv6 connections or only IPv6 depends on the operating system and socket configuration. Never assume all environments share identical dual-stack behavior.
 
-### 1.2. Cổng lắng nghe
+### 1.2. Listening port
 
-Cổng TCP hoặc UDP là số hiệu 16 bit được dùng để phân biệt các điểm cuối dịch vụ trên một địa chỉ IP. Tomcat thường mở một TCP listening socket cho HTTP Connector, ví dụ `8080`. Khi client kết nối tới địa chỉ IP và cổng đó, hệ điều hành chuyển kết nối đến socket đang lắng nghe.
+A TCP or UDP port is a 16-bit number used to distinguish service endpoints on an IP address. Tomcat typically opens a TCP listening socket for its HTTP Connector, such as `8080`. When a client connects to that IP address and port, the OS delivers the connection to the listening socket.
 
-Một dịch vụ web thường được biểu diễn bằng cặp **địa chỉ IP và cổng**, cùng giao thức vận chuyển. Ví dụ:
+A web service is typically identified by an **IP address and port** pair along with the transport protocol. For example:
 
-- `127.0.0.1:8080` — cổng TCP 8080 trên loopback IPv4.
-- `192.168.1.20:8080` — cổng TCP 8080 trên địa chỉ mạng nội bộ.
-- `[2001:db8::20]:8080` — cổng TCP 8080 trên địa chỉ IPv6; dấu ngoặc vuông giúp phân tách địa chỉ IPv6 với số cổng.
+- `127.0.0.1:8080` — TCP port 8080 on IPv4 loopback.
+- `192.168.1.20:8080` — TCP port 8080 on an internal network address.
+- `[2001:db8::20]:8080` — TCP port 8080 on an IPv6 address; square brackets separate the IPv6 address from the port number.
 
-TCP và UDP có không gian cổng riêng. Một tiến trình có thể mở cùng số cổng cho TCP và UDP nếu ứng dụng và hệ điều hành cho phép, nhưng hai socket đó phục vụ hai giao thức khác nhau. Tomcat HTTP Connector thông thường dùng TCP.
+TCP and UDP have separate port spaces. A process can open the same port number for both TCP and UDP if allowed by the application and OS, though those two sockets serve different protocols. A standard Tomcat HTTP Connector uses TCP.
 
-Không phải mọi cổng đều dành cho server. Khi trình duyệt mở kết nối tới `app.example.com:8080`, client thường dùng một cổng nguồn tạm thời do hệ điều hành cấp và kết nối tới cổng đích 8080. Vì vậy, cần phân biệt cổng lắng nghe của Tomcat với cổng nguồn tạm thời của client.
+Not every port belongs to the server. When a browser opens a connection to `app.example.com:8080`, the client typically uses an ephemeral source port assigned by the OS and connects to destination port `8080`. Therefore, distinguish Tomcat's listening port from the client's ephemeral source port.
 
-### 1.3. Tên máy chủ và DNS
+### 1.3. Hostname and DNS
 
-Tên máy chủ như `app.example.com` là tên dễ nhớ mà client dùng để xác định dịch vụ. DNS có thể phân giải tên đó thành một hoặc nhiều địa chỉ IP thông qua bản ghi A (IPv4), AAAA (IPv6) hoặc các bản ghi liên quan.
+A hostname such as `app.example.com` is a human-friendly name clients use to identify a service. DNS resolves that name into one or more IP addresses through `A` (IPv4), `AAAA` (IPv6), or related records.
 
-Tên máy chủ không tự tạo ra một địa chỉ bind. DNS giúp client tìm địa chỉ đích; địa chỉ bind quyết định socket cục bộ của Tomcat nhận kết nối trên địa chỉ nào. Một tên DNS có thể trỏ tới reverse proxy hoặc load balancer thay vì trỏ trực tiếp tới máy Tomcat.
+A hostname does not automatically create a bind address. DNS helps clients find the target IP address; the bind address determines which local address Tomcat's socket accepts connections on. A DNS name may point to a reverse proxy or load balancer rather than directly to the Tomcat host.
 
-Ví dụ, `app.example.com` có thể phân giải tới địa chỉ công khai của reverse proxy. Proxy chuyển yêu cầu qua mạng nội bộ tới `127.0.0.1:8080` hoặc `10.0.0.15:8080` của Tomcat. Người dùng chỉ biết tên miền công khai, trong khi Tomcat có thể chỉ lắng nghe trên loopback hoặc mạng riêng.
+For example, `app.example.com` may resolve to the public IP address of a reverse proxy. The proxy forwards requests over an internal network to Tomcat at `127.0.0.1:8080` or `10.0.0.15:8080`. Users only know the public domain name, while Tomcat may listen strictly on loopback or a private network.
 
-## 2. Tomcat sử dụng địa chỉ bind và cổng ở đâu?
+## 2. Where does Tomcat use bind addresses and ports?
 
-Tomcat tiếp nhận kết nối qua các **Connector** được khai báo trong cấu hình server. HTTP Connector thường được cấu hình trong `conf/server.xml`. Hai thuộc tính cần chú ý là:
+Tomcat accepts connections through **Connectors** declared in its server configuration. HTTP Connectors are typically configured in `conf/server.xml`. Two attributes to pay attention to are:
 
-- `port`: cổng mà Connector mở để nhận kết nối.
-- `address`: địa chỉ IP cục bộ mà Connector bind vào.
+- `port`: the port the Connector opens to accept connections.
+- `address`: the local IP address the Connector binds to.
 
-Ví dụ một HTTP Connector chỉ nhận kết nối IPv4 từ chính máy chủ:
+Example of an HTTP Connector accepting IPv4 connections only from the local host:
 
 ~~~xml
 <Connector
@@ -65,9 +65,9 @@ Ví dụ một HTTP Connector chỉ nhận kết nối IPv4 từ chính máy ch�
     redirectPort="8443" />
 ~~~
 
-Trong ví dụ này, Tomcat mở HTTP Connector trên `127.0.0.1:8080`. Ứng dụng có thể được truy cập từ cùng máy bằng `http://127.0.0.1:8080/`, nhưng một máy khác không thể kết nối trực tiếp tới địa chỉ loopback của máy chủ đó.
+In this example, Tomcat opens an HTTP Connector on `127.0.0.1:8080`. The application can be accessed from the same machine via `http://127.0.0.1:8080/`, while another machine cannot connect directly to that host's loopback address.
 
-Nếu cần nhận kết nối trên các địa chỉ IPv4 cục bộ, có thể cấu hình:
+To accept connections across local IPv4 addresses, you can configure:
 
 ~~~xml
 <Connector
@@ -77,266 +77,266 @@ Nếu cần nhận kết nối trên các địa chỉ IPv4 cục bộ, có th�
     connectionTimeout="20000" />
 ~~~
 
-Bind wildcard giúp kết nối đi tới bất kỳ địa chỉ IPv4 cục bộ phù hợp nào có thể đến được máy chủ. Điều đó không tự động làm dịch vụ có thể truy cập từ Internet: định tuyến, NAT, firewall của hệ điều hành, security group, network policy và các lớp kiểm soát khác vẫn quyết định đường đi.
+Wildcard binding lets connections reach any suitable local IPv4 address available on the host. That alone does not automatically expose the service to the Internet: routing, NAT, OS firewalls, security groups, network policies, and other control layers still govern traffic paths.
 
-Nếu bỏ thuộc tính `address`, Connector của Tomcat thường lắng nghe trên các địa chỉ cục bộ theo hành vi mặc định của phiên bản/runtime. Khi cần giới hạn bề mặt truy cập, nên cấu hình địa chỉ cụ thể một cách tường minh và xác minh socket thực tế sau khi khởi động.
+If the `address` attribute is omitted, Tomcat's Connector typically listens on local addresses according to the version/runtime default behavior. When you need to restrict the access surface, explicitly configure a specific address and verify the actual listening socket after startup.
 
-Thay đổi `address` hoặc `port` thường cần khởi động lại Tomcat để Connector tạo socket theo cấu hình mới. Khi chỉnh `server.xml`, hãy sao lưu cấu hình, kiểm tra cú pháp XML và xem log khởi động để phát hiện lỗi bind hoặc lỗi cấu hình.
+Changing `address` or `port` typically requires restarting Tomcat so the Connector creates sockets under the new settings. When editing `server.xml`, back up the configuration, validate XML syntax, and check startup logs for bind or configuration errors.
 
-## 3. Địa chỉ bind không phải địa chỉ mà người dùng truy cập
+## 3. The bind address is not the address users visit
 
-Một nhầm lẫn phổ biến là lấy địa chỉ bind của Tomcat làm URL công khai. Thực tế, địa chỉ client kết nối có thể khác địa chỉ mà Tomcat bind do có reverse proxy, NAT, load balancer hoặc container network ở giữa.
+A common mistake is treating Tomcat's bind address as the public URL. In practice, the address clients connect to may differ from Tomcat's bind address because a reverse proxy, NAT, load balancer, or container network sits in between.
 
 ~~~mermaid
 flowchart LR
-    C[Trình duyệt] -->|app.example.com:443| P[Reverse proxy]
+    C[Browser] -->|app.example.com:443| P[Reverse proxy]
     P -->|10.0.0.15:8080| T[Tomcat Connector]
-    T --> A[Ứng dụng Java web]
-    DNS[DNS: app.example.com] -.->|Phân giải tới IP proxy| P
+    T --> A[Java web application]
+    DNS[DNS: app.example.com] -.->|Resolves to proxy IP| P
 ~~~
 
-Trong mô hình này:
+In this topology:
 
-1. DNS giúp trình duyệt tìm địa chỉ IP của reverse proxy.
-2. Trình duyệt kết nối tới proxy ở cổng 443.
-3. Proxy chuyển tiếp yêu cầu tới Tomcat ở địa chỉ nội bộ `10.0.0.15`, cổng 8080.
-4. Tomcat xử lý yêu cầu và trả response qua proxy về trình duyệt.
+1. DNS helps the browser find the reverse proxy's IP address.
+2. The browser connects to the proxy on port 443.
+3. The proxy forwards the request to Tomcat at internal address `10.0.0.15`, port 8080.
+4. Tomcat processes the request and returns the response through the proxy to the browser.
 
-URL bên ngoài là `https://app.example.com/`; URL backend mà proxy dùng có thể là `http://10.0.0.15:8080/`. Hai địa chỉ này có mục đích khác nhau. Không cần công bố cổng backend ra Internet nếu chỉ proxy được phép kết nối tới Tomcat.
+The external URL is `https://app.example.com/`; the backend URL used by the proxy might be `http://10.0.0.15:8080/`. These two addresses serve different purposes. There is no need to expose the backend port to the Internet if only the proxy is permitted to connect to Tomcat.
 
-## 4. Phân biệt hostname, HTTP Host header và virtual host của Tomcat
+## 4. Distinguishing hostname, HTTP Host header, and Tomcat virtual hosts
 
-Tên máy chủ xuất hiện ở nhiều bước của một kết nối web, nhưng mỗi bước có vai trò riêng.
+The hostname appears at multiple stages of a web connection, each with a distinct role.
 
 ### 4.1. DNS name
 
-DNS name được client phân giải để tìm địa chỉ IP đích. Việc phân giải có thể dựa vào DNS công cộng, DNS nội bộ, file hosts hoặc cơ chế phân giải tên của môi trường chạy. DNS không quyết định Tomcat sẽ chọn ứng dụng nào sau khi nhận request.
+The DNS name is resolved by the client to locate the destination IP address. Resolution may rely on public DNS, internal DNS, hosts files, or runtime name-resolution mechanisms. DNS does not decide which application Tomcat selects after receiving the request.
 
 ### 4.2. HTTP Host header
 
-Với HTTP/1.1, request thường chứa header `Host`, ví dụ:
+In HTTP/1.1, a request typically carries a `Host` header, for example:
 
 ~~~http
 GET /orders HTTP/1.1
 Host: app.example.com
 ~~~
 
-Header `Host` cho máy chủ HTTP biết tên authority mà client muốn truy cập. Nhiều website có thể dùng chung một địa chỉ IP và cổng; máy chủ dựa vào hostname trong request để chọn website phù hợp.
+The `Host` header tells the HTTP server which authority name the client wants to access. Many websites can share a single IP address and port; the server uses the hostname in the request to select the matching site.
 
-Với HTTP/2 và HTTP/3, thông tin authority được biểu diễn trong pseudo-header `:authority`; proxy và server có thể chuyển đổi hoặc ánh xạ thông tin này sang mô hình xử lý tương ứng. Khi phân tích traffic, cần nhận biết giao thức HTTP đang dùng.
+In HTTP/2 and HTTP/3, authority information is carried in the `:authority` pseudo-header; proxies and servers translate or map this information into their respective processing models. When analyzing traffic, account for which HTTP protocol version is in use.
 
 ### 4.3. TLS SNI
 
-Với HTTPS, TLS handshake diễn ra trước khi server nhận được HTTP request đã giải mã. Client thường gửi tên máy chủ mong muốn trong phần mở rộng **Server Name Indication (SNI)** của TLS ClientHello. Server có thể dùng SNI để chọn cấu hình TLS hoặc chứng chỉ phù hợp với hostname.
+With HTTPS, the TLS handshake takes place before the server sees the decrypted HTTP request. The client typically sends the desired hostname in the **Server Name Indication (SNI)** extension of the TLS `ClientHello`. The server can use SNI to choose the TLS configuration or certificate matching that hostname.
 
-SNI và HTTP Host có liên quan nhưng không phải cùng một trường:
+SNI and the HTTP `Host` header are related but are not the same field:
 
-- SNI được gửi trong TLS handshake để hỗ trợ chọn cấu hình TLS/chứng chỉ.
-- Host hoặc `:authority` xuất hiện ở lớp HTTP sau khi kênh TLS được thiết lập.
+- SNI is sent during the TLS handshake to help choose the TLS configuration/certificate.
+- `Host` or `:authority` appears at the HTTP layer after the TLS channel is established.
 
-Nếu SNI, Host header, chứng chỉ và cấu hình virtual host không nhất quán, người dùng có thể gặp cảnh báo chứng chỉ, nhận nhầm website hoặc bị định tuyến sai.
+If SNI, the `Host` header, the certificate, and virtual host configuration are inconsistent, users may encounter certificate warnings, reach the wrong website, or be routed incorrectly.
 
-### 4.4. Virtual host trong Tomcat
+### 4.4. Virtual hosts in Tomcat
 
-Trong Tomcat, phần tử `<Host>` bên trong `<Engine>` đại diện cho một virtual host ở tầng ứng dụng. Nó giúp Tomcat chọn web application phù hợp với tên máy chủ của request. Cấu hình virtual host này không phải là thao tác bind socket của hệ điều hành.
+In Tomcat, a `<Host>` element inside `<Engine>` represents an application-layer virtual host. It allows Tomcat to select the web application matching the request's hostname. This virtual host configuration is not an OS socket bind operation.
 
-Có thể hình dung các trách nhiệm như sau:
+These responsibilities can be mapped as follows:
 
-| Thành phần | Câu hỏi được trả lời |
+| Component | Question answered |
 |---|---|
-| DNS | Tên miền phân giải tới địa chỉ IP nào? |
-| Connector `address` | Tomcat nhận kết nối trên địa chỉ IP cục bộ nào? |
-| Connector `port` | Tomcat nhận kết nối ở cổng nào? |
-| TLS SNI | Client muốn thiết lập TLS cho tên máy chủ nào? |
-| HTTP `Host` / `:authority` | Request đang nhắm tới website nào? |
-| Tomcat `<Host>` | Tomcat chọn virtual host và nhóm ứng dụng web nào? |
-| Context path | Ứng dụng web nào trong virtual host sẽ xử lý đường dẫn? |
+| DNS | Which IP address does the domain name resolve to? |
+| Connector `address` | Which local IP address does Tomcat accept connections on? |
+| Connector `port` | Which port does Tomcat accept connections on? |
+| TLS SNI | Which hostname is the client trying to establish TLS for? |
+| HTTP `Host` / `:authority` | Which website is the request targeting? |
+| Tomcat `<Host>` | Which virtual host and group of web applications does Tomcat select? |
+| Context path | Which web application within the virtual host handles the path? |
 
-Một request có thể đi qua nhiều bước: kết nối tới socket của Connector, hoàn thành TLS nếu có, được phân tích thành HTTP request, được chọn virtual host, rồi được ánh xạ tới context và servlet. Địa chỉ bind và cổng lắng nghe chỉ giải quyết bước tiếp nhận kết nối.
+A single request passes through several steps: connecting to the Connector socket, completing TLS if enabled, being parsed as an HTTP request, selecting a virtual host, and mapping to a context and servlet. The bind address and listening port only govern the connection-acceptance step.
 
-## 5. Địa chỉ bind, cổng và hostname trong các môi trường triển khai
+## 5. Bind address, port, and hostname across deployment environments
 
-### 5.1. Tomcat chạy trực tiếp trên máy chủ
+### 5.1. Tomcat running directly on a host
 
-Nếu Tomcat và reverse proxy chạy trên cùng máy, có thể để Connector bind vào `127.0.0.1:8080`. Proxy kết nối qua loopback, còn client bên ngoài chỉ truy cập proxy ở cổng công khai.
+If Tomcat and a reverse proxy run on the same host, the Connector can bind to `127.0.0.1:8080`. The proxy connects over loopback, while external clients only reach the proxy on public ports.
 
-Nếu máy khác trong mạng nội bộ cần gọi trực tiếp Tomcat, hãy bind vào địa chỉ mạng nội bộ thích hợp, ví dụ `10.0.0.15:8080`, sau đó chỉ cho phép các nguồn mạng cần thiết truy cập cổng này.
+If other hosts on an internal network need to call Tomcat directly, bind to the appropriate internal IP address, such as `10.0.0.15:8080`, and permit access to that port only from the required network sources.
 
-### 5.2. Tomcat chạy trong container
+### 5.2. Tomcat running in a container
 
-Container có network namespace riêng. Địa chỉ `127.0.0.1` bên trong container là loopback của container, không phải loopback của máy host. Nếu Connector chỉ bind vào loopback bên trong container, cơ chế publish port từ host thường không thể chuyển kết nối tới địa chỉ loopback đó như mong đợi.
+A container has its own network namespace. `127.0.0.1` inside a container is the container's loopback, not the host's loopback. If the Connector binds strictly to loopback inside the container, host port publishing typically cannot forward connections to that loopback address as expected.
 
-Một cấu hình phổ biến là để Tomcat trong container bind vào địa chỉ phù hợp bên trong container (thường là wildcard của giao diện container), sau đó publish cổng có kiểm soát từ host. Ví dụ với Docker:
+A common pattern is having Tomcat inside the container bind to an appropriate address inside the container (usually the wildcard address of the container interface), and then publishing the port from the host in a controlled manner. For example with Docker:
 
 ~~~bash
 docker run --name tomcat-app -p 127.0.0.1:8080:8080 tomcat
 ~~~
 
-Trong ví dụ minh họa này, host chỉ publish cổng 8080 trên loopback của host. Proxy trên host có thể kết nối tới `127.0.0.1:8080`, trong khi máy khác không thể kết nối trực tiếp tới cổng publish đó qua giao diện mạng bên ngoài. Cấu hình thực tế còn phụ thuộc image, network driver và cách khởi chạy container.
+In this illustrative example, the host publishes port 8080 only on the host's loopback. A proxy running on the host can connect to `127.0.0.1:8080`, while other machines cannot connect directly to that published port over external network interfaces. Actual behavior also depends on the container image, network driver, and how the container is launched.
 
-Không nhầm địa chỉ bind trong container với địa chỉ publish trên host. Đây là hai lớp cấu hình khác nhau; cần kiểm tra cả socket bên trong container và mapping cổng của runtime container.
+Do not confuse the bind address inside a container with the published address on the host. They are two separate configuration layers; verify both the listening socket inside the container and the container runtime's port mapping.
 
-### 5.3. Tomcat sau NAT hoặc load balancer
+### 5.3. Tomcat behind NAT or a load balancer
 
-Khi Tomcat nằm sau NAT hoặc load balancer, địa chỉ IP mà client nhìn thấy có thể không tồn tại trên máy Tomcat. Client kết nối tới địa chỉ công khai; thiết bị trung gian chuyển tiếp tới địa chỉ riêng của backend.
+When Tomcat sits behind NAT or a load balancer, the IP address seen by the client may not exist on the Tomcat machine at all. Clients connect to a public address; the intermediary forwards traffic to the backend's private address.
 
-Vì vậy, không nên cố bind Tomcat vào một địa chỉ public mà máy backend không sở hữu. Tomcat phải bind vào địa chỉ cục bộ thực sự có trên máy hoặc giao diện mạng của container. Địa chỉ public được xử lý ở lớp NAT, load balancer hoặc proxy.
+Therefore, do not attempt to bind Tomcat to a public IP that the backend host does not own. Tomcat must bind to a local address actually configured on the host or container network interface. The public IP is handled at the NAT, load balancer, or proxy layer.
 
-### 5.4. Môi trường nhiều giao diện mạng
+### 5.4. Multi-homed environments
 
-Máy chủ có thể có một giao diện cho mạng ứng dụng và một giao diện cho quản trị. Nếu Tomcat bind wildcard, Connector có thể tiếp nhận kết nối đi tới nhiều giao diện. Nếu chỉ bind vào địa chỉ ứng dụng, các kết nối đi tới địa chỉ quản trị sẽ không được socket đó nhận.
+A server may have one interface for application traffic and another for administration. If Tomcat binds to a wildcard address, the Connector can accept connections arriving on multiple interfaces. If it binds only to the application interface address, connections sent to the management address will not be accepted by that socket.
 
-Hãy xác định rõ giao diện nào được phép nhận lưu lượng ứng dụng. Không nên dùng wildcard chỉ vì cấu hình nhanh hơn nếu máy chủ có nhiều mạng với mức độ tin cậy khác nhau.
+Clearly define which interfaces are allowed to receive application traffic. Do not use wildcard binding merely because it is faster to configure when the host spans multiple networks with different trust levels.
 
-## 6. Cách chọn địa chỉ bind và cổng
+## 6. Choosing a bind address and port
 
-### 6.1. Chọn địa chỉ theo luồng truy cập
+### 6.1. Choosing an address based on access flow
 
-| Tình huống | Cấu hình thường phù hợp | Lưu ý |
+| Scenario | Typically suitable setting | Notes |
 |---|---|---|
-| Chỉ có proxy cùng máy truy cập Tomcat | `127.0.0.1` | Backend không nhận kết nối trực tiếp từ mạng ngoài qua IPv4 |
-| Chỉ các máy trong một mạng nội bộ gọi Tomcat | Địa chỉ IP nội bộ cụ thể | Kết hợp firewall hoặc network policy |
-| Container cần nhận kết nối qua giao diện container | Địa chỉ container phù hợp, thường là wildcard trong container | Giới hạn cổng publish và nguồn truy cập ở host |
-| Dịch vụ cần nhận trên nhiều giao diện IPv4 | `0.0.0.0` | Chỉ dùng khi chủ đích mở trên tất cả giao diện phù hợp |
-| Dịch vụ chỉ phục vụ IPv6 | Địa chỉ IPv6 cụ thể hoặc `::` theo yêu cầu | Xác minh hành vi dual-stack của hệ điều hành |
+| Only a proxy on the same host accesses Tomcat | `127.0.0.1` | Backend accepts no direct IPv4 connections from external networks |
+| Only machines on an internal network call Tomcat | Specific internal IP address | Combine with firewall or network policy |
+| Container must accept traffic via container interface | Suitable container address, usually container wildcard | Restrict published ports and allowed sources on the host |
+| Service must listen on multiple IPv4 interfaces | `0.0.0.0` | Use only when intentionally exposing across all suitable interfaces |
+| Service serves IPv6 only | Specific IPv6 address or `::` as required | Verify OS dual-stack socket behavior |
 
-Địa chỉ wildcard tăng khả năng tiếp cận nhưng cũng tăng bề mặt mạng mà Connector có thể nhận kết nối. Hãy chọn phạm vi bind nhỏ nhất đáp ứng kiến trúc.
+Wildcard addresses expand reachability but also enlarge the network surface exposed by the Connector. Choose the smallest bind scope that satisfies the architecture.
 
-### 6.2. Chọn cổng
+### 6.2. Choosing a port
 
-Tomcat thường dùng 8080 cho HTTP trong các cấu hình phổ biến, nhưng đây là quy ước có thể thay đổi. Cổng phải:
+Tomcat commonly uses `8080` for HTTP in default configurations, though this is just a changeable convention. The port must:
 
-- Chưa bị một tiến trình khác chiếm trên cùng địa chỉ và giao thức.
-- Được phép sử dụng theo chính sách của hệ điều hành và môi trường triển khai.
-- Được mở trong firewall hoặc network policy nếu client cần truy cập từ xa.
-- Được khai báo nhất quán trong Tomcat, proxy, load balancer, container mapping và tài liệu vận hành.
+- Not already be occupied by another process on the same address and protocol.
+- Be permitted by OS and deployment environment policies.
+- Be opened in firewalls or network policies if remote clients need access.
+- Be declared consistently across Tomcat, proxies, load balancers, container mappings, and operational documentation.
 
-Trên một số hệ điều hành Unix-like, các cổng thấp hơn 1024 có thể yêu cầu quyền đặc biệt hoặc capability tương ứng. Cách cấp quyền cụ thể tùy hệ điều hành và cách đóng gói dịch vụ. Nhiều triển khai chọn để Tomcat chạy bằng tài khoản không đặc quyền trên cổng backend cao, sau đó để reverse proxy hoặc load balancer nhận cổng công khai.
+On some Unix-like operating systems, ports below 1024 may require special privileges or capabilities. Exact privilege mechanisms depend on the OS and service packaging. Many deployments run Tomcat under an unprivileged account on a high backend port, letting a reverse proxy or load balancer accept traffic on public ports.
 
-Hai socket TCP có thể cùng dùng số cổng nếu bind vào các địa chỉ IP cục bộ khác nhau và không có xung đột với wildcard hoặc tùy chọn socket. Tuy nhiên, không nên dựa vào khả năng này để thiết kế cấu hình phức tạp khi một Connector hoặc một reverse proxy có thể đáp ứng yêu cầu rõ ràng hơn.
+Two TCP sockets can share the same port number if they bind to different local IP addresses without conflicting with wildcard binds or socket options. However, do not rely on this to build complex layouts when a single Connector or reverse proxy meets the requirement more cleanly.
 
-### 6.3. Chọn hostname
+### 6.3. Choosing a hostname
 
-Hostname nên phản ánh tên dịch vụ mà người dùng hoặc hệ thống client cần truy cập, chẳng hạn `app.example.com` hoặc `admin.example.com`. Cần bảo đảm:
+The hostname should reflect the service name users or client systems use, such as `app.example.com` or `admin.example.com`. Ensure:
 
-- DNS A/AAAA trỏ tới đúng địa chỉ công khai hoặc địa chỉ nội bộ theo thiết kế.
-- Chứng chỉ TLS có tên phù hợp với hostname được client sử dụng.
-- Reverse proxy chuyển tiếp đúng Host header hoặc `:authority` nếu backend cần thông tin này.
-- Virtual host của Tomcat có hostname và alias phù hợp khi Tomcat trực tiếp xử lý nhiều website.
-- URL callback, redirect, cookie domain và cấu hình ứng dụng sử dụng hostname nhất quán.
+- DNS `A`/`AAAA` records point to the intended public or internal address.
+- TLS certificates include names matching the hostnames used by clients.
+- Reverse proxies preserve or forward the expected `Host` header or `:authority` if the backend relies on it.
+- Tomcat virtual hosts declare matching hostnames and aliases when Tomcat directly serves multiple websites.
+- Callback URLs, redirects, cookie domains, and application configuration use hostnames consistently.
 
-Không nên dùng địa chỉ IP làm URL lâu dài nếu hệ thống yêu cầu chứng chỉ theo tên miền, virtual hosting hoặc thay đổi địa chỉ backend. Địa chỉ IP vẫn hữu ích để kiểm tra kết nối và cô lập sự cố.
+Avoid using IP addresses as long-term URLs if the system relies on domain-based certificates, virtual hosting, or backend IP changes. IP addresses remain useful for connectivity tests and fault isolation.
 
-## 7. Các lỗi cấu hình thường gặp
+## 7. Common configuration errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible causes | What to check |
 |---|---|---|
-| Tomcat báo `Address already in use` khi khởi động | Cổng hoặc địa chỉ socket đã được tiến trình khác sử dụng | Xác định PID đang lắng nghe; kiểm tra địa chỉ bind và cổng |
-| Truy cập `localhost:8080` được nhưng máy khác không truy cập được | Connector bind loopback; firewall chặn; thiếu route hoặc NAT | Kiểm tra địa chỉ bind thực tế và thử từ máy cùng mạng |
-| Máy chủ truy cập được qua IP nhưng hostname không được | DNS sai, cache DNS, proxy hoặc virtual host chưa cấu hình | Phân giải DNS, kiểm tra Host header và cấu hình virtual host |
-| Hostname trỏ đúng IP nhưng trình duyệt báo lỗi chứng chỉ | Chứng chỉ không bao phủ hostname; SNI/cấu hình TLS sai | Kiểm tra chứng chỉ, SNI và Connector HTTPS |
-| Kết nối tới cổng đúng nhưng nhận website mặc định | Host header không khớp virtual host hoặc request rơi vào default host | Kiểm tra Host header, `<Engine defaultHost>` và các `<Host>` |
-| Kết nối bị timeout | Firewall, security group, route, NAT hoặc backend không phản hồi | Kiểm tra từng chặng mạng và trạng thái socket |
-| Kết nối bị từ chối ngay | Không có tiến trình lắng nghe tại địa chỉ/cổng đích hoặc firewall chủ động từ chối | Kiểm tra Connector, log khởi động và trạng thái listening |
-| Chỉ IPv4 hoặc chỉ IPv6 hoạt động | DNS trả cả A và AAAA nhưng Connector hoặc mạng chỉ hỗ trợ một họ địa chỉ | Kiểm tra phân giải A/AAAA và socket IPv4/IPv6 |
+| Tomcat logs `Address already in use` at startup | Port or socket address is already held by another process | Identify the listening PID; check bind address and port |
+| `localhost:8080` works, but other machines cannot connect | Connector bound to loopback; firewall blocks; missing route or NAT | Check actual bind address and test from a host on the same network |
+| Reachable by IP, but hostname fails | Incorrect DNS, DNS cache, proxy, or unconfigured virtual host | Resolve DNS, inspect `Host` header, and check virtual host config |
+| Hostname points to right IP, but browser shows certificate error | Certificate does not cover hostname; wrong SNI/TLS configuration | Inspect certificate, SNI, and HTTPS Connector |
+| Connects to right port, but serves the default website | `Host` header does not match virtual host or request falls back to default host | Inspect `Host` header, `<Engine defaultHost>`, and `<Host>` entries |
+| Connection times out | Firewall, security group, route, NAT, or unresponsive backend | Check each network hop and socket state |
+| Connection refused immediately | Nothing listening at destination address/port or firewall actively rejects | Check Connector, startup logs, and listening state |
+| Only IPv4 or only IPv6 works | DNS returns both A and AAAA, but Connector or network supports only one family | Check A/AAAA resolution and IPv4/IPv6 listening sockets |
 
-Một lỗi có thể xuất hiện ở nhiều lớp. Ví dụ, DNS phân giải đúng nhưng firewall chặn cổng vẫn khiến client không kết nối được. Ngược lại, socket đang lắng nghe không chứng minh rằng hostname, chứng chỉ hoặc virtual host đã được cấu hình đúng.
+A problem can span multiple layers. For example, DNS resolving accurately while a firewall blocks the port still prevents clients from connecting. Conversely, a listening socket does not prove that the hostname, certificate, or virtual host is configured correctly.
 
-## 8. Quy trình kiểm tra từ client tới Tomcat
+## 8. Diagnostic procedure from client to Tomcat
 
-Nên kiểm tra theo thứ tự từ tên miền tới tiến trình để xác định lớp gây lỗi.
+Test in order from domain name to process to pinpoint the failing layer.
 
-### Bước 1: Kiểm tra phân giải tên
+### Step 1: Verify name resolution
 
-Trên Linux, có thể dùng:
+On Linux, you can use:
 
 ~~~bash
 getent hosts app.example.com
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 nslookup app.example.com
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 Resolve-DnsName app.example.com
 ~~~
 
-So sánh địa chỉ trả về với địa chỉ của reverse proxy, load balancer hoặc máy chủ theo thiết kế. Nếu DNS trả nhiều địa chỉ, kiểm tra từng địa chỉ và cả bản ghi IPv4 lẫn IPv6.
+Compare the returned addresses against the intended reverse proxy, load balancer, or server address. If DNS returns multiple addresses, verify each address as well as both IPv4 and IPv6 records.
 
-### Bước 2: Kiểm tra socket đang lắng nghe trên máy Tomcat
+### Step 2: Check listening sockets on the Tomcat machine
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 ss -ltnp
 ~~~
 
-Có thể lọc theo cổng:
+You can filter by port:
 
 ~~~bash
 ss -ltnp 'sport = :8080'
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 Get-NetTCPConnection -LocalPort 8080 -State Listen
 ~~~
 
-Kết quả cần cho biết địa chỉ local, cổng và tiến trình sở hữu socket. Ví dụ `127.0.0.1:8080` khác với `0.0.0.0:8080` và khác với `10.0.0.15:8080`.
+Output should show the local address, port, and process owning the socket. For example, `127.0.0.1:8080` differs from `0.0.0.0:8080` and from `10.0.0.15:8080`.
 
-### Bước 3: Thử kết nối ngay trên máy chủ
+### Step 3: Test connecting locally on the server
 
 ~~~bash
 curl -v http://127.0.0.1:8080/
 ~~~
 
-Nếu Connector bind vào địa chỉ mạng nội bộ cụ thể, hãy thử đúng địa chỉ đó:
+If the Connector binds to a specific internal network address, test that exact address:
 
 ~~~bash
 curl -v http://10.0.0.15:8080/
 ~~~
 
-Kết quả HTTP 404 vẫn cho thấy kết nối TCP và trao đổi HTTP đã tới được một server; lúc đó cần kiểm tra context path hoặc routing ứng dụng. Connection refused thường chỉ ra không có socket nhận tại điểm cuối hoặc kết nối bị từ chối. Timeout thường gợi ý vấn đề đường mạng hoặc chính sách lọc.
+An HTTP `404` still proves that TCP connectivity and HTTP exchange reached a server; in that case, check context path or application routing. `Connection refused` typically means no socket is listening at that endpoint or the connection was rejected. Timeouts usually indicate network routing or packet filtering issues.
 
-### Bước 4: Kiểm tra từ máy client khác
+### Step 4: Test from another client host
 
 ~~~bash
 curl -v http://10.0.0.15:8080/
 ~~~
 
-Hoặc kiểm tra TCP trên Windows:
+Or check TCP connectivity on Windows:
 
 ~~~powershell
 Test-NetConnection 10.0.0.15 -Port 8080
 ~~~
 
-Nếu truy cập local thành công nhưng truy cập từ xa thất bại, tập trung kiểm tra địa chỉ bind, firewall, route, NAT và chính sách mạng.
+If local access works while remote access fails, focus on bind address, firewall, routing, NAT, and network policies.
 
-### Bước 5: Kiểm tra hostname và virtual host
+### Step 5: Verify hostname and virtual host
 
-Có thể ép curl kết nối tới một IP nhưng vẫn gửi hostname mong muốn:
+You can force `curl` to connect to a specific IP while still sending the desired hostname:
 
 ~~~bash
 curl -v --resolve app.example.com:8080:10.0.0.15 http://app.example.com:8080/
 ~~~
 
-Lệnh này hữu ích để tách lỗi DNS khỏi lỗi xử lý hostname ở HTTP. Với HTTPS, cần dùng URL HTTPS và kiểm tra chứng chỉ/SNI tương ứng; không nên tắt xác minh chứng chỉ như một cách khắc phục lâu dài.
+This command is useful to separate DNS issues from HTTP hostname handling issues. For HTTPS, use an HTTPS URL and inspect the corresponding certificate/SNI; never disable certificate verification as a long-term workaround.
 
-### Bước 6: Đối chiếu log và cấu hình
+### Step 6: Correlate logs and configuration
 
-Nếu socket không xuất hiện sau khi Tomcat khởi động, xem log khởi động để tìm lỗi bind, lỗi cổng hoặc lỗi đọc `server.xml`. Nếu socket đã tồn tại nhưng ứng dụng không được chọn đúng, kiểm tra access log, Host header, virtual host và context path. Khi có reverse proxy, đối chiếu log của proxy với log Tomcat theo thời gian, request URI và request ID nếu có.
+If the socket does not appear after Tomcat starts, check startup logs for bind errors, port conflicts, or `server.xml` parsing errors. If the socket exists but the wrong application responds, check the access log, `Host` header, virtual hosts, and context paths. When a reverse proxy is involved, correlate proxy logs with Tomcat logs using timestamps, request URIs, and request IDs if available.
 
-## 9. Ví dụ cấu hình theo hai kiến trúc
+## 9. Example configurations for two architectures
 
-### 9.1. Tomcat chỉ phục vụ backend trên cùng máy
+### 9.1. Tomcat serving only a backend on the same host
 
-Giả sử Apache HTTP Server tiếp nhận HTTPS ở cổng 443 và chuyển tiếp tới Tomcat. Connector backend có thể bind loopback:
+Suppose Apache HTTP Server accepts HTTPS on port 443 and forwards requests to Tomcat. The backend Connector can bind to loopback:
 
 ~~~xml
 <Connector
@@ -346,7 +346,7 @@ Giả sử Apache HTTP Server tiếp nhận HTTPS ở cổng 443 và chuyển ti
     connectionTimeout="20000" />
 ~~~
 
-Luồng truy cập:
+Traffic flow:
 
 ~~~mermaid
 flowchart LR
@@ -355,11 +355,11 @@ flowchart LR
     T --> W[Web application]
 ~~~
 
-Ưu điểm là backend Tomcat không nhận kết nối trực tiếp qua các giao diện mạng bên ngoài. Cần bảo đảm proxy thực sự chạy cùng máy và được cấu hình chuyển tiếp tới đúng địa chỉ loopback.
+The advantage is that the Tomcat backend accepts no direct connections from external network interfaces. Ensure the proxy actually runs on the same host and is configured to forward to that loopback address.
 
-### 9.2. Tomcat nhận kết nối từ mạng ứng dụng
+### 9.2. Tomcat accepting connections from an application network
 
-Nếu reverse proxy ở một máy khác trong mạng riêng, Tomcat cần bind vào địa chỉ mạng nội bộ của máy backend:
+If the reverse proxy runs on a separate machine in a private network, Tomcat must bind to the backend host's internal network address:
 
 ~~~xml
 <Connector
@@ -369,7 +369,7 @@ Nếu reverse proxy ở một máy khác trong mạng riêng, Tomcat cần bind 
     connectionTimeout="20000" />
 ~~~
 
-Luồng truy cập:
+Traffic flow:
 
 ~~~mermaid
 flowchart LR
@@ -378,26 +378,26 @@ flowchart LR
     T --> W[Web application]
 ~~~
 
-Firewall của backend nên chỉ cho phép các proxy hoặc workload cần thiết kết nối tới TCP 8080. Không nên mở cổng backend tới mọi nguồn nếu kiến trúc chỉ cần lưu lượng nội bộ.
+The backend's firewall should permit only the required proxies or workloads to reach TCP port 8080. Do not open the backend port to all sources if the architecture requires only internal traffic.
 
-## 10. Checklist trước khi đưa vào production
+## 10. Pre-production checklist
 
-- Xác định rõ client kết nối trực tiếp tới Tomcat hay đi qua reverse proxy/load balancer.
-- Chọn địa chỉ bind đúng giao diện mạng; dùng loopback cho backend cùng máy khi phù hợp.
-- Xác nhận cổng không xung đột và được khai báo nhất quán ở Tomcat, proxy, container mapping và firewall.
-- Kiểm tra DNS A/AAAA và bảo đảm hostname trỏ tới đúng điểm vào của hệ thống.
-- Đồng bộ hostname giữa URL, TLS certificate, SNI, Host header và virtual host.
-- Giới hạn nguồn truy cập tới cổng backend bằng firewall hoặc network policy.
-- Kiểm tra cả IPv4 và IPv6 nếu DNS hoặc hạ tầng có công bố cả hai.
-- Xác minh socket listening sau mỗi thay đổi cấu hình và kiểm tra log khởi động Tomcat.
-- Ghi lại địa chỉ backend, cổng, hostname công khai và đường đi qua các thành phần trung gian để hỗ trợ vận hành.
+- Clearly determine whether clients connect directly to Tomcat or pass through a reverse proxy/load balancer.
+- Select a bind address matching the intended network interface; use loopback for same-host backends where appropriate.
+- Confirm the port has no conflicts and is declared consistently across Tomcat, proxies, container mappings, and firewalls.
+- Verify DNS `A`/`AAAA` records and confirm the hostname points to the system's intended entry point.
+- Align hostnames across URLs, TLS certificates, SNI, `Host` headers, and virtual hosts.
+- Restrict source access to backend ports via firewalls or network policies.
+- Test both IPv4 and IPv6 if DNS or infrastructure advertises both.
+- Verify listening sockets after every configuration change and inspect Tomcat startup logs.
+- Document backend addresses, ports, public hostnames, and intermediary paths for operational support.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-Địa chỉ bind, cổng lắng nghe và tên máy chủ là ba thông tin bổ sung cho nhau:
+Bind address, listening port, and hostname complement one another:
 
-- **Địa chỉ bind** cho biết socket Tomcat nhận kết nối trên địa chỉ cục bộ nào.
-- **Cổng lắng nghe** cho biết kết nối đi tới dịch vụ qua cổng TCP/UDP nào.
-- **Hostname** giúp client tìm điểm vào của dịch vụ và giúp lớp HTTP/TLS chọn đúng website, chứng chỉ hoặc virtual host.
+- The **bind address** specifies which local address Tomcat's socket accepts connections on.
+- The **listening port** specifies which TCP/UDP port receives connections for the service.
+- The **hostname** helps clients locate the service's entry point and helps HTTP/TLS layers choose the right website, certificate, or virtual host.
 
-Khi xử lý sự cố, hãy lần theo đường đi từ DNS, địa chỉ IP đích, firewall và socket listening tới TLS, Host header, virtual host và ứng dụng. Cách phân lớp này giúp xác định chính xác điểm lỗi, đồng thời tránh mở Tomcat ra mạng rộng hơn mức cần thiết.
+When troubleshooting, trace the path from DNS, destination IP, firewall, and listening socket through TLS, `Host` header, virtual host, and the application. This layered approach pinpoints errors accurately while avoiding exposing Tomcat wider on the network than necessary.

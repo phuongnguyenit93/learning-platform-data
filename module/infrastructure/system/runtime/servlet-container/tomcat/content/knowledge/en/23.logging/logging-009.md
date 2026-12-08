@@ -1,29 +1,29 @@
-# Che dữ liệu nhạy cảm trong URL, header và thông báo lỗi
+# Redacting Sensitive Data in URLs, Headers, and Error Messages
 
-Nhật ký (log) là nguồn dữ liệu quan trọng để vận hành Apache Tomcat: nhận biết request nào bị lỗi, ứng dụng nào có độ trễ tăng, Connector có từ chối kết nối hay không và một bản triển khai WAR có gặp sự cố. Tuy nhiên, **chính log có thể trở thành một kho chứa bí mật** khi HTTP request, response, exception hoặc dữ liệu nghiệp vụ được ghi nguyên văn. Một URL chứa token khôi phục tài khoản, header `Authorization`, session cookie, chuỗi kết nối database hay stack trace có thể tồn tại trong nhiều hệ thống thu thập log lâu hơn vòng đời của credential.
+Logs are an essential data source for operating Apache Tomcat: identifying which requests failed, which applications have rising latency, whether Connectors are rejecting connections, and whether a WAR deployment encountered issues. However, **logs themselves can become a repository of secrets** when HTTP requests, responses, exceptions, or business data are recorded verbatim. A URL containing an account recovery token, an `Authorization` header, a session cookie, a database connection string, or a stack trace can persist across multiple log collection systems far longer than the credential's lifetime.
 
-Đối với chương **Nhật ký** của module `RUNTIME_SERVLET_CONTAINER_TOMCAT`, bài học này tập trung vào việc **che, tránh ghi và giảm thiểu dữ liệu nhạy cảm trong URL, header và thông báo lỗi** khi xây dựng/vận hành ứng dụng Java chạy trên Tomcat. Bối cảnh bao gồm Connector, servlet, filter, classloader, WAR, session/JNDI, TLS và các công cụ monitoring production. Mục tiêu không chỉ là tìm một regular expression để thay chữ “password”, mà là thiết kế ranh giới dữ liệu an toàn từ đầu đến cuối đường đi của request.
+For the **Logging** chapter of the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module, this lesson focuses on **redacting, avoiding recording, and minimizing sensitive data in URLs, headers, and error messages** when building and operating Java applications running on Tomcat. The context spans Connectors, servlets, filters, classloaders, WARs, sessions/JNDI, TLS, and production monitoring tools. The goal is not merely finding a regular expression to replace the word "password", but designing safe data boundaries end-to-end along the request path.
 
-**Quy tắc ưu tiên:** *không thu thập dữ liệu nhạy cảm nếu không thật sự cần; nếu cần giữ thông tin để điều tra, chỉ giữ bản đã được chọn lọc/chuẩn hóa; nếu dữ liệu đã bị lộ, xử lý nó như một sự cố bảo mật.* Việc che trong một dòng access log không tự làm an toàn tất cả reverse proxy, application logs, traces, exception trackers và bản sao log khác.
+**Priority rule:** *do not collect sensitive data unless genuinely necessary; if data is needed for investigation, keep only selected/normalized fields; if data has already leaked, treat it as a security incident.* Redacting in one access log line does not automatically make all reverse proxies, application logs, traces, exception trackers, and other log copies safe.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài, người đọc có thể:
+After completing this lesson, the reader will be able to:
 
-1. Nhận diện bí mật và dữ liệu cá nhân có thể xuất hiện trong **URL path, query, HTTP headers, cookies, request body và exception**.
-2. Phân biệt **data minimization, allowlisting, redaction, masking, pseudonymization** và hashing.
-3. Giải thích hành vi các directive thường dùng của Tomcat `AccessLogValve` như `%r`, `%U`, `%q`, `%{Header}i` và những rủi ro của `combined` access log.
-4. Thiết kế access log tối thiểu nhưng vẫn có **HTTP status, method, route, latency, correlation ID** phục vụ xử lý sự cố.
-5. Tránh ghi thẳng `Authorization`, `Cookie`, `Set-Cookie`, API key, token, session ID, query-string và payload nhạy cảm.
-6. Dùng structured logging và lớp redaction có quy tắc **allowlist** ở ứng dụng Java; tránh log injection/CRLF.
-7. Cấu hình Tomcat `ErrorReportValve` và error pages để không trả stack trace, đường dẫn, phiên bản container hoặc thông báo database cho client.
-8. Phân biệt nội dung lỗi được trả cho người dùng với dữ liệu được giữ trong log nội bộ.
-9. Kiểm tra rò rỉ tại Tomcat, reverse proxy, framework, APM/tracing, log collector và hệ thống lưu trữ tập trung.
-10. Xử lý khi đã lộ token/credential trong log: thu hồi, xóa bản sao có kiểm soát, khoanh vùng và cải tiến quy trình.
+1. Identify secrets and personal data that can appear in **URL paths, queries, HTTP headers, cookies, request bodies, and exceptions**.
+2. Distinguish **data minimization, allowlisting, redaction, masking, pseudonymization**, and hashing.
+3. Explain the behavior of common Tomcat `AccessLogValve` directives such as `%r`, `%U`, `%q`, `%{Header}i` and the risks of `combined` access logs.
+4. Design minimal access logs that still capture **HTTP status, method, route, latency, and correlation ID** for incident handling.
+5. Avoid directly writing `Authorization`, `Cookie`, `Set-Cookie`, API keys, tokens, session IDs, query strings, and sensitive payloads.
+6. Use structured logging and an **allowlist**-based redaction layer in Java applications; prevent log injection/CRLF.
+7. Configure Tomcat `ErrorReportValve` and error pages so stack traces, file paths, container versions, or database messages are not returned to clients.
+8. Distinguish error content returned to users from data retained in internal logs.
+9. Check for leaks across Tomcat, reverse proxies, frameworks, APM/tracing, log collectors, and centralized storage.
+10. Respond when tokens/credentials appear in logs: revocation, controlled copy deletion, containment, and process improvement.
 
-## 2. Mô hình đe dọa: log bị lộ như thế nào?
+## 2. Threat Model: How Do Logs Leak?
 
-Một request đi qua nhiều tầng và có thể bị log nhiều lần:
+A request traverses multiple layers and can be logged multiple times:
 
 ~~~mermaid
 flowchart LR
@@ -42,7 +42,7 @@ flowchart LR
     COL --> SIEM[(SIEM / log storage)]
 ~~~
 
-Nếu client gửi:
+If a client sends:
 
 ~~~http
 GET /reset?token=lab-secret-example&email=alice%40example.test HTTP/1.1
@@ -53,124 +53,124 @@ Referer: https://portal.example.test/welcome?invite=lab-invite
 User-Agent: ExampleClient/1.0
 ~~~
 
-thì bí mật có thể bị ghi ở nhiều vị trí:
+secrets may be written in multiple places:
 
-| Vị trí | Dữ liệu dễ lọt vào log | Hậu quả |
+| Location | Data Easily Leaking into Logs | Consequence |
 |---|---|---|
-| Reverse proxy access log | Request line chứa query, `Referer` | Token/invite code tồn tại ngoài Tomcat |
-| Tomcat AccessLogValve | `%r`, `%q`, `%{Authorization}i`, `%{Cookie}i` | Bí mật lưu ở file access log |
-| Servlet/Filter logging | In cả request/headers/body | Credential, PII và payload nghiệp vụ |
-| Framework logs | Handler exceptions, SQL args, security debug | Lộ identity, input, SQL parameters |
-| Tomcat JULI/Container | Exception messages, diagnostics khi DEBUG/FINE | Đường dẫn, cấu hình, thông tin nhạy cảm |
-| APM/tracing | `http.url`, span attributes, baggage | Query, token hoặc user data bị đẩy sang SaaS |
-| HTTP error response | Stack trace, exception text, server version | Client nhận metadata nhạy cảm |
-| Log shipping/storage | Raw log hoặc bản sao archive | Tăng số người/hệ thống có khả năng đọc bí mật |
+| Reverse proxy access log | Request line with query, `Referer` | Tokens/invite codes exist outside Tomcat |
+| Tomcat `AccessLogValve` | `%r`, `%q`, `%{Authorization}i`, `%{Cookie}i` | Secrets stored in access log files |
+| Servlet/Filter logging | Dumping whole request/headers/body | Credentials, PII, and business payloads |
+| Framework logs | Handler exceptions, SQL args, security debug | Exposes identity, inputs, SQL parameters |
+| Tomcat JULI/Container | Exception messages, diagnostics at `DEBUG`/`FINE` | Paths, configurations, sensitive details |
+| APM/tracing | `http.url`, span attributes, baggage | Queries, tokens, or user data shipped to SaaS |
+| HTTP error response | Stack traces, exception text, server version | Clients receive sensitive metadata |
+| Log shipping/storage | Raw logs or archive copies | Expands who/what systems can read secrets |
 
-Kể cả khi Tomcat không ghi request body, một Filter do ứng dụng tự phát triển hoặc HTTP tracing middleware vẫn có thể ghi body. Từ góc nhìn phòng vệ, phải khảo sát **các nhà sản xuất dữ liệu log** chứ không chỉ một file `localhost_access_log.*.txt`.
+Even if Tomcat does not log request bodies, a custom application Filter or HTTP tracing middleware might still log them. From a defensive standpoint, audit **all log producers**, not just a single `localhost_access_log.*.txt` file.
 
-### 2.1. Ai có thể đọc log?
+### 2.1. Who Can Read Logs?
 
-Nhóm cần xem xét gồm operator, developer, nhà cung cấp quan sát hệ thống, nhân viên hỗ trợ, bộ phận bảo mật, automation có quyền log query và bất kỳ attacker nào xâm nhập được log store. Một token với thời gian sống dài có thể tiếp tục hoạt động ngay cả khi log gốc bị xóa nhưng các bản sao đã được lập chỉ mục hoặc export.
+Groups to consider include operators, developers, observability vendors, support staff, security teams, automation with log query access, and any attacker who compromises the log store. A long-lived token remains active even if the original log is deleted while copies remain indexed or exported.
 
-Quyền đọc log cần được quản lý như quyền truy cập dữ liệu sản phẩm: role-based access, thời hạn lưu trữ, retention, encryption, audit truy cập và quy trình phản ứng rò rỉ.
+Log read access must be governed like production data access: role-based access, storage retention limits, encryption, access auditing, and breach-response procedures.
 
-## 3. Phân loại dữ liệu nào cần bảo vệ
+## 3. Classifying Which Data Needs Protection
 
-| Dữ liệu | Ví dụ minh họa | Cách xử lý mặc định |
+| Data | Illustrative Example | Default Handling |
 |---|---|---|
-| Password, OTP, recovery code | `password=...`, `otp=...` | Không log; revoke/rotate nếu lộ |
-| Access/refresh tokens | `Authorization: Bearer ...` | Không log nguyên văn |
-| Session identifier | `JSESSIONID` | Không log giá trị; chỉ ghi trạng thái/session metadata an toàn |
-| API key, client secret | `X-API-Key`, OAuth client_secret | Không log; masking trước mọi sink |
-| Cookie | `Cookie`/`Set-Cookie` | Không log toàn bộ; mặc định bỏ |
-| URL query parameters | `?token=...&email=...` | Tránh query trong request/access log |
-| URL path identifiers | `/users/alice@example.test`, `/download/secret...` | Dùng route template thay raw path nếu nhạy cảm |
-| PII | Email, số điện thoại, định danh khách hàng | Minimize, pseudonymize khi có cơ sở và nhu cầu |
-| Thanh toán và tài chính | Số thẻ, CVV, tài khoản ngân hàng | Không log số thẻ/CVV; tuân thủ quy định tương ứng |
-| Database secrets | JDBC URL với password, DB connection exception | Không ghi raw connection string có credential |
-| Headers người dùng tự gửi | `Referer`, `User-Agent`, `X-Forwarded-For` | Xem là untrusted, giới hạn độ dài và kiểm soát injection |
-| Request/response body | JSON đăng nhập, thông tin cá nhân | Không bật body logging mặc định |
-| Server internals | File paths, stack traces, class names/version | Không đưa cho client; hạn chế trong log nội bộ |
+| Passwords, OTPs, recovery codes | `password=...`, `otp=...` | Never log; revoke/rotate if exposed |
+| Access/refresh tokens | `Authorization: Bearer ...` | Never log verbatim |
+| Session identifiers | `JSESSIONID` | Never log values; log safe session status/metadata only |
+| API keys, client secrets | `X-API-Key`, OAuth `client_secret` | Never log; mask before every sink |
+| Cookies | `Cookie`/`Set-Cookie` | Never log in full; omit by default |
+| URL query parameters | `?token=...&email=...` | Avoid queries in request/access logs |
+| URL path identifiers | `/users/alice@example.test`, `/download/secret...` | Use route templates instead of raw paths if sensitive |
+| PII | Emails, phone numbers, customer identifiers | Minimize; pseudonymize when justified and needed |
+| Payment and financial data | Card numbers, CVV, bank accounts | Never log card numbers/CVV; comply with applicable regulations |
+| Database secrets | JDBC URLs with passwords, DB connection exceptions | Never write raw connection strings with credentials |
+| Client-sent headers | `Referer`, `User-Agent`, `X-Forwarded-For` | Treat as untrusted; cap length and guard against injection |
+| Request/response bodies | Login JSON, personal details | Do not enable body logging by default |
+| Server internals | File paths, stack traces, class names/versions | Never return to clients; restrict in internal logs |
 
-**Không thể dựa vào tên key duy nhất để kết luận an toàn.** Token có thể nằm trong query parameter tên `code`, `state`, `ticket`, `assertion` hoặc được đặt thẳng trong path. Nếu chỉ xóa đúng chuỗi `password=`, những vị trí khác vẫn bị lộ.
+**You cannot rely solely on key names to determine safety.** Tokens can appear in query parameters named `code`, `state`, `ticket`, or `assertion`, or sit directly in the path. Stripping only `password=` leaves other locations exposed.
 
-### 3.1. Phân biệt các kỹ thuật che dữ liệu
+### 3.1. Distinguishing Data-Hiding Techniques
 
-| Biện pháp | Cách làm | Giới hạn |
+| Measure | Approach | Limitation |
 |---|---|---|
-| **Không thu thập** | Không ghi query, headers/body nhạy cảm | An toàn nhất khi không cần dữ liệu ấy |
-| **Allowlist** | Chỉ ghi method, route template, status, latency | Cần duy trì danh sách field hợp lệ |
-| **Redaction** | Thay giá trị bằng `[REDACTED]` | Phải xử lý trước khi log được gửi |
-| **Masking** | Giữ rất ít ký tự không nhạy cảm | Có thể vẫn làm lộ nếu token ngắn/dễ đoán |
-| **Pseudonymization** | Dùng mã định danh thay user identifier | Cần quản lý mapping/khả năng đảo ngược |
-| **Hashing** | Băm một giá trị để thống kê/truy vết | Không mặc nhiên ẩn danh; dữ liệu ít entropy có thể dò |
-| **HMAC** | HMAC với khóa bí mật cho identifier cần đối chiếu | Phải bảo vệ key, quản lý rotation và mục đích xử lý |
+| **Do not collect** | Omit sensitive queries, headers/bodies | Safest when the data is unnecessary |
+| **Allowlist** | Log only method, route template, status, latency | Requires maintaining valid field lists |
+| **Redaction** | Replace values with `[REDACTED]` | Must run before logs are emitted |
+| **Masking** | Keep very few non-sensitive characters | Can still leak if tokens are short/guessable |
+| **Pseudonymization** | Use an alias in place of user identifier | Requires managing mappings/reversibility |
+| **Hashing** | Hash a value for stats/tracking | Not inherently anonymous; low-entropy data can be brute-forced |
+| **HMAC** | HMAC with secret key for correlatable identifiers | Must protect key, manage rotation, and define purpose |
 
-Ví dụ hash SHA-256 của một email **không tự động bảo đảm riêng tư**: attacker có thể thử danh sách email phổ biến để khôi phục tương quan. Nếu thật sự cần nhận biết các bản ghi cùng người mà không giữ email, có thể dùng HMAC với key được bảo vệ, kiểm soát phạm vi và retention; ngay cả vậy kết quả vẫn có thể là dữ liệu cá nhân theo policy.
+For instance, a SHA-256 hash of an email **does not automatically ensure privacy**: attackers can test common email lists to recover correlations. If you genuinely need to recognize records for the same user without storing emails, use HMAC with a protected key, scoped usage, and bounded retention; even then, the output may still count as personal data under policy.
 
-### 3.2. Tối thiểu hóa thay vì che sau khi lưu
+### 3.2. Minimize Rather Than Redact After Storage
 
-Định dạng log:
+Log transformation:
 
 ~~~text
 GET /reset?token=secret123 -> GET /reset?token=[REDACTED]
 ~~~
 
-chỉ giảm rủi ro nếu quá trình che diễn ra **trước khi** token xuất hiện ở mọi sink. Nếu Tomcat raw access log vẫn chứa `secret123` và pipeline SIEM mới che bản sao khi hiển thị, thì dữ liệu đã bị thu thập và có thể nằm trong storage/index/backups.
+only reduces risk if redaction happens **before** the token hits any sink. If Tomcat's raw access log still contains `secret123` and only the SIEM masks copies at display time, the data was already collected and may sit in storage, indexes, and backups.
 
-Ưu tiên thiết kế:
+Prefer the design:
 
 ~~~text
 HTTP request -> select safe fields -> structured log -> collector
 ~~~
 
-thay vì:
+over:
 
 ~~~text
 HTTP request -> raw full dump -> collector -> redact in dashboard
 ~~~
 
-## 4. Vì sao URL là nơi đặc biệt nguy hiểm?
+## 4. Why Are URLs Especially Dangerous?
 
-URL thường có mặt trong:
+URLs routinely appear in:
 
-- Access logs của browser, proxy, gateway, CDN và Tomcat.
-- Browser history, bookmarks, analytics và crash reports.
-- `Referer` header gửi tới bên khác tùy Referrer-Policy và ngữ cảnh điều hướng.
-- Tracing spans như `url.full`, `http.url` hoặc trường tương tự.
-- Error messages, reverse proxy diagnostics và công cụ hỗ trợ khách hàng.
+- Access logs of browsers, proxies, gateways, CDNs, and Tomcat.
+- Browser history, bookmarks, analytics, and crash reports.
+- `Referer` headers sent to third parties depending on `Referrer-Policy` and navigation context.
+- Tracing spans such as `url.full`, `http.url`, or similar fields.
+- Error messages, reverse proxy diagnostics, and customer support tools.
 
-Do vậy **đừng đưa password, Bearer token, API key, OTP hoặc refresh token vào URL**. Dù URL dùng HTTPS, đường dẫn và query vẫn có thể bị ghi lại ở hai đầu kết nối và ở TLS terminator. HTTPS bảo vệ dữ liệu **trên đường truyền phù hợp**, không bảo đảm log ở endpoint được che.
+Therefore, **never place passwords, Bearer tokens, API keys, OTPs, or refresh tokens in URLs**. Even over HTTPS, paths and queries can be logged at both ends of the connection and at TLS terminators. HTTPS protects data **in transit appropriately**, not from being logged unredacted at endpoints.
 
-### 4.1. Query-string có token
+### 4.1. Query Strings with Tokens
 
-Thiết kế dễ lộ:
+Leaky design:
 
 ~~~http
 GET /api/export?access_token=lab-token&customerEmail=alice@example.test HTTP/1.1
 ~~~
 
-Thiết kế tốt hơn cho API:
+Better API design:
 
 ~~~http
 GET /api/export HTTP/1.1
 Authorization: Bearer lab-token
 ~~~
 
-**Lưu ý:** chuyển token sang `Authorization` không có nghĩa header ấy có thể được log. Nó chỉ giảm nguy cơ lộ qua URL/history/Referer; logger vẫn phải chủ động bỏ header xác thực.
+**Note:** moving tokens to `Authorization` does not mean that header may be logged. It merely eliminates exposure via URLs/history/`Referer`; loggers must still actively exclude authentication headers.
 
-Một số flow đặc biệt (ví dụ magic link hoặc password reset link) vẫn cần một lần gửi mã qua URL. Trong trường hợp đó:
+Some special flows (e.g., magic links or password reset links) still require sending a one-time code in a URL. In those cases:
 
-1. Dùng token ngắn hạn, một lần hoặc có cơ chế vô hiệu hóa khi dùng.
-2. Hạn chế token scope và bảo vệ chống replay.
-3. Không ghi request URL/query chứa token vào log trên mọi hop.
-4. Đặt `Referrer-Policy` phù hợp và tránh tải third-party resources trên trang nhận token.
-5. Sau khi xác nhận token, điều hướng sang URL sạch (không có token).
-6. Có quy trình thu hồi nếu link/token bị lộ.
+1. Use short-lived, single-use tokens or tokens invalidated upon consumption.
+2. Restrict token scope and protect against replay.
+3. Never log request URLs/queries containing tokens at any hop.
+4. Set an appropriate `Referrer-Policy` and avoid loading third-party resources on the token-receiving page.
+5. After validating the token, redirect to a clean URL (without the token).
+6. Maintain a revocation procedure if links/tokens leak.
 
-### 4.2. Dữ liệu trong path cũng có thể nhạy cảm
+### 4.2. Path Segments Can Also Be Sensitive
 
-Ví dụ:
+Examples:
 
 ~~~text
 /customers/alice@example.test/invoices/2026
@@ -178,13 +178,13 @@ Ví dụ:
 /patients/0123456789/records
 ~~~
 
-Chỉ bỏ query `%q` khỏi access log **không giải quyết** các URL này, vì path vẫn xuất hiện khi ghi `%U` hoặc `%r`. Khi thiết kế API mới, dùng opaque IDs không mang nghĩa nếu phù hợp, và ưu tiên log **route template** như `/customers/{customerId}/invoices/{year}` thay cho raw path.
+Simply removing `%q` from access logs **does not solve** these URLs, because paths still appear via `%U` or `%r`. When designing new APIs, use opaque meaningless IDs where appropriate, and prefer logging **route templates** like `/customers/{customerId}/invoices/{year}` instead of raw paths.
 
-Nếu bắt buộc lưu raw path để điều tra, phải có phân loại dữ liệu, công cụ redaction chuyên biệt và quyền truy cập/retention hạn chế; không coi path là dữ liệu công khai.
+If storing raw paths is mandatory for investigations, apply data classification, specialized redaction tools, and restricted access/retention; never treat paths as public data.
 
-### 4.3. Encoding và double encoding
+### 4.3. Encoding and Double Encoding
 
-Một query có thể chứa:
+A query may contain:
 
 ~~~text
 token=a%2Bb%2Fc
@@ -192,52 +192,52 @@ token=a%252Bb%252Fc
 email=alice%40example.test
 ~~~
 
-Nếu redaction dựa trên regex tìm trực tiếp ký tự `@` hoặc dấu `/`, dữ liệu được URL-encode sẽ không được nhận diện. Ngược lại, giải mã lặp vô hạn dễ tạo lỗi hoặc biến đổi bất ngờ. Cách an toàn hơn là **không log raw query**, hoặc parse một lần theo tiêu chuẩn, chỉ lấy những key đã được allowlist, giới hạn độ dài và tránh normalize tùy tiện.
+If redaction relies on regexes matching literal `@` or `/`, URL-encoded data will slip past. Conversely, repeatedly decoding in a loop can trigger errors or unexpected mutations. The safer approach is **not logging raw queries**, or parsing once per standard, extracting only allowlisted keys, capping length, and avoiding arbitrary normalization.
 
-## 5. Tomcat AccessLogValve có thể ghi những gì?
+## 5. What Can Tomcat `AccessLogValve` Record?
 
-Tomcat cung cấp `org.apache.catalina.valves.AccessLogValve` để ghi HTTP access logs. Pattern cho phép chọn các trường từ request và response. Một số mã cần nhớ:
+Tomcat provides `org.apache.catalina.valves.AccessLogValve` to write HTTP access logs. Patterns select fields from requests and responses. Key codes to remember:
 
-| Directive | Ý nghĩa thông thường | Rủi ro |
+| Directive | Typical Meaning | Risk |
 |---|---|---|
-| `%m` | HTTP method | Ít nhạy cảm, nhưng vẫn giới hạn dữ liệu đầu vào |
-| `%U` | Requested URL path, không gồm query-string | Path có thể chứa token/PII |
-| `%q` | Query-string, thường có dấu `?` ở đầu | Có thể chứa credential hoặc dữ liệu cá nhân |
-| `%r` | First line/request line | Thường chứa **path và query** |
-| `%s` | HTTP response status | Thường an toàn |
-| `%b` / `%B` | Byte count của response | Thường an toàn, xem policy |
-| `%D` / `%T` | Thời gian xử lý theo đơn vị được docs quy định | Thường an toàn |
-| `%a` | Client IP theo request/proxy handling | Dữ liệu cá nhân ở nhiều bối cảnh |
-| `%h` | Remote host | Có thể định danh client |
-| `%u` | Authenticated remote user | Identity nhạy cảm |
-| `%{Header}i` | Request header cụ thể | Rất nguy hiểm nếu chọn Authorization/Cookie |
-| `%{Header}o` | Response header cụ thể | Nguy hiểm nếu chọn Set-Cookie/Location |
-| `%{name}c` | Cookie request cụ thể | Có thể để lộ session identifier |
-| `%{name}r` | Request attribute cụ thể | Phụ thuộc ai set attribute và nó có nhạy cảm không |
+| `%m` | HTTP method | Low sensitivity, still bound input |
+| `%U` | Requested URL path, excluding query string | Path may still carry tokens/PII |
+| `%q` | Query string, typically prefixed with `?` | Can contain credentials or personal data |
+| `%r` | First line/request line | Usually contains **both path and query** |
+| `%s` | HTTP response status | Usually safe |
+| `%b` / `%B` | Response byte count | Usually safe; check policy |
+| `%D` / `%T` | Processing duration in units defined by docs | Usually safe |
+| `%a` | Client IP per request/proxy handling | Personal data in many contexts |
+| `%h` | Remote host | Can identify clients |
+| `%u` | Authenticated remote user | Sensitive identity |
+| `%{Header}i` | Specific request header | Very dangerous if logging `Authorization`/`Cookie` |
+| `%{Header}o` | Specific response header | Dangerous if logging `Set-Cookie`/`Location` |
+| `%{name}c` | Specific request cookie | Can expose session identifiers |
+| `%{name}r` | Specific request attribute | Depends on who sets it and whether it is sensitive |
 
-Các mã và suffix là của Tomcat AccessLogValve, **không phải** cú pháp log framework nào cũng giống. Cần đối chiếu tài liệu tương ứng với bản Tomcat 9/10.1/11 đang chạy.
+These codes and suffixes belong to Tomcat `AccessLogValve`, **not** identical across every logging framework. Consult documentation for the exact Tomcat 9/10.1/11 version running.
 
-### 5.1. Pattern common/combined và rủi ro
+### 5.1. `common`/`combined` Patterns and Risks
 
-Một pattern dạng common điển hình có:
+A typical `common` pattern expands to:
 
 ~~~text
 %h %l %u %t "%r" %s %b
 ~~~
 
-Một pattern dạng combined thường bổ sung:
+A `combined` pattern typically appends:
 
 ~~~text
 "%{Referer}i" "%{User-Agent}i"
 ~~~
 
-Những pattern này hữu ích cho vận hành truyền thống, nhưng **`%r` có thể ghi query** và `Referer` có thể mang token/PII từ trang trước. `User-Agent` là dữ liệu client tự kiểm soát, có thể chứa chuỗi dài hoặc payload nhằm làm nhiễu log.
+These patterns help traditional operations, yet **`%r` can log queries** and `Referer` can carry tokens/PII from prior pages. `User-Agent` is client-controlled data that can hold huge strings or log-polluting payloads.
 
-Không mặc định `pattern="combined"` phù hợp để dùng trên endpoint reset password, OAuth callback hoặc API có query chứa thông tin cá nhân. Đừng giả định “Tomcat đã tự che query” nếu chưa kiểm chứng pattern có hiệu lực.
+Do not assume `pattern="combined"` is safe on password-reset endpoints, OAuth callbacks, or APIs passing personal data in queries. Never assume "Tomcat automatically strips queries" without verifying the active pattern.
 
-### 5.2. Các trường header dễ lộ
+### 5.2. Easily Exposed Header Fields
 
-**Không** thêm các directive này vào access log:
+**Do not** add these directives to access logs:
 
 ~~~text
 %{Authorization}i
@@ -248,20 +248,20 @@ Không mặc định `pattern="combined"` phù hợp để dùng trên endpoint 
 %{X-Auth-Token}i
 ~~~
 
-Chúng có thể khiến token, cookie hoặc khóa API lưu trong log. Với `Location` response header, giá trị có thể chứa code/token khi redirect theo flow kém an toàn; cũng không ghi nguyên văn nếu chưa xác định chính sách dữ liệu.
+They can store tokens, cookies, or API keys in logs. For `Location` response headers, values can contain codes/tokens during unsafe redirects; never log verbatim without an explicit data policy.
 
-### 5.3. Ghi `%u` có cần thiết?
+### 5.3. Is Logging `%u` Necessary?
 
-`%u` thường ghi remote username được container xác thực, không phải một “mã vô danh”. Nếu ứng dụng dùng framework security riêng, giá trị này có thể trống hoặc khác identity mà framework đang sử dụng. Nếu cần điều tra hành động theo user, nên cân nhắc một **pseudonymous stable identifier** từ nguồn đã được xác thực, kèm chính sách retention/role, thay vì luôn ghi username/email.
+`%u` logs the container-authenticated remote username, not an "anonymous code." If the app uses its own security framework, this field may be empty or differ from the framework's identity. When tracking user actions is required, consider a **pseudonymous stable identifier** from an authenticated source, paired with retention/role controls, instead of always logging usernames/emails.
 
-## 6. Cấu hình AccessLogValve theo nguyên tắc tối thiểu
+## 6. Configuring `AccessLogValve` by Data-Minimization Principles
 
-Đối với một dịch vụ xử lý dữ liệu nhạy cảm, cấu hình đầu tiên nên tránh raw URL và query. Ví dụ **mẫu cơ bản** trong Host của `server.xml`:
+For services handling sensitive data, start by avoiding raw URLs and queries. **Basic sample** in a `Host` in `server.xml`:
 
 ~~~xml
 <Host name="localhost" appBase="webapps"
       unpackWARs="true" autoDeploy="false">
-    <!-- Chỉ minh họa phần Valve; giữ các thành phần Host đang có. -->
+    <!-- Illustrates only the Valve; keep existing Host elements. -->
     <Valve className="org.apache.catalina.valves.AccessLogValve"
            directory="logs"
            prefix="access_safe."
@@ -271,39 +271,39 @@ Chúng có thể khiến token, cookie hoặc khóa API lưu trong log. Với `L
 </Host>
 ~~~
 
-Các trường trong pattern:
+Fields in the pattern:
 
 ~~~text
 timestamp method status duration_ms response_bytes
 ~~~
 
-Chúng **không chứa raw path, query, header, cookie hoặc username**. Pattern trên hữu ích để đo xu hướng toàn instance; nhược điểm là không cho biết route nào tạo lỗi. Có thể bổ sung **route template đã được ứng dụng chuẩn hóa** và request ID theo các bước dưới đây, thay vì đưa nguyên `%r` vào log.
+They **contain no raw paths, queries, headers, cookies, or usernames**. This pattern helps track instance-wide trends; its drawback is not showing which route failed. You can add an **application-normalized route template** and request ID as shown below, instead of putting `%r` in logs.
 
-Ví dụ kết quả giả định:
+Hypothetical output example:
 
 ~~~text
 [28/Nov/2026:10:20:30 +0700] GET 200 15 842
 [28/Nov/2026:10:20:31 +0700] POST 503 108 271
 ~~~
 
-Đây là output minh họa; format thời gian/giá trị phụ thuộc pattern và cấu hình thực tế. Ở phiên bản Tomcat hiện hành, `%D` là thời gian xử lý tính theo **mili giây**; nếu cần độ phân giải khác, tra tài liệu `AccessLogValve` của đúng version, không suy từ cú pháp Apache HTTP Server.
+This is illustrative output; timestamp formats/values depend on pattern and actual configuration. In the current Tomcat version, `%D` is processing time in **milliseconds**; if you need a different resolution, consult the `AccessLogValve` documentation for your exact version rather than inferring from Apache HTTP Server syntax.
 
-### 6.1. Đừng thay nguyên Host hoặc tạo hai AccessLogValves không kiểm soát
+### 6.1. Do Not Replace the Whole Host or Add Two Uncontrolled `AccessLogValve`s
 
-Đoạn XML trên chỉ minh họa nơi đặt Valve, không phải `server.xml` đầy đủ. Nếu Host đã có một `AccessLogValve` với pattern `combined`, **phải sửa hoặc thay đúng cấu hình đang được dùng**; thêm một Valve an toàn thứ hai trong khi Valve cũ vẫn ghi raw request line **không giải quyết rò rỉ**.
+The XML above only shows where a Valve goes, not a complete `server.xml`. If the Host already has an `AccessLogValve` using `combined`, **edit or replace the active Valve**; adding a second safe Valve while the old Valve continues logging raw request lines **does not stop the leak**.
 
-Hệ thống có thể có AccessLogValve ở Engine, Host hoặc Context, và một reverse proxy có access log riêng. Sau thay đổi, xác minh **tất cả bản ghi** phát sinh cho cùng request, tránh có một bản an toàn và một bản còn token.
+A system may have `AccessLogValve`s at Engine, Host, or Context, plus a reverse proxy's own access log. After changes, verify **all log records** emitted for a single request to ensure there isn't one safe copy and another copy still leaking tokens.
 
-### 6.2. Dùng request attribute đã được ứng dụng kiểm soát
+### 6.2. Using Application-Controlled Request Attributes
 
-Tomcat AccessLogValve hỗ trợ lấy request attribute theo pattern `%{name}r`. Một ứng dụng có thể đặt attribute an toàn:
+Tomcat `AccessLogValve` reads request attributes via `%{name}r`. An application can set safe attributes:
 
 ~~~text
 safeRoute=orders.list
 requestId=4e21c6a1-77d2-4d76-b5f1-233a7db4b5ab
 ~~~
 
-và cấu hình:
+and configure:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -313,27 +313,27 @@ và cấu hình:
        pattern="%t %m %s %D %{safeRoute}r %{requestId}r" />
 ~~~
 
-**Điều kiện an toàn:** các attribute này phải do server-side code tạo, được giới hạn ký tự/độ dài và không lấy thẳng từ query/header do client kiểm soát. Nếu không set, logger có thể ghi dấu trống hoặc giá trị mặc định theo implementation. Nếu request bị từ chối trước khi vào Filter, attribute do Filter tạo có thể vắng mặt; đó là hành vi bình thường, không phải lý do để log raw URL làm fallback.
+**Safety requirement:** these attributes must be generated by server-side code, bounded in characters/length, and never copied straight from client-controlled queries/headers. When unset, the logger writes a placeholder or empty marker per implementation. If a request is rejected before entering the Filter, attributes set by the Filter will be absent; that is normal behavior, not a reason to fall back to logging raw URLs.
 
-### 6.3. Có nên dùng conditionIf/conditionUnless để bỏ log?
+### 6.3. Should `conditionIf`/`conditionUnless` Be Used to Skip Logs?
 
-Một số phiên bản Tomcat cho phép AccessLogValve bỏ qua request dựa trên request attribute condition. Điều này **giúp kiểm soát volume**, nhưng với request nhạy cảm, bỏ hoàn toàn access log có thể làm mất audit trail. Nếu định bỏ URL chứa credential, cân nhắc ghi một sự kiện tối thiểu (method/status/route ID) thay vì bỏ hết thông tin về request.
+Some Tomcat versions let `AccessLogValve` skip requests based on a request-attribute condition. This **helps control volume**, yet for sensitive requests, skipping access logs altogether destroys the audit trail. Instead of dropping URLs containing credentials, log a minimal event (method/status/route ID) rather than suppressing every record of the request.
 
-Đừng coi `conditionUnless` là data-redaction mechanism: nó là điều kiện **ghi hoặc không ghi toàn bộ entry**, không che từng field.
+Never treat `conditionUnless` as a data-redaction mechanism: it decides **whether to write the whole entry**, not how to redact individual fields.
 
-### 6.4. Những trường vẫn có thể nhạy cảm trong pattern tối thiểu
+### 6.4. Fields That Can Still Be Sensitive in a Minimal Pattern
 
-Thời điểm và status đôi khi liên hệ tới hành động người dùng; IP, user name, request ID có thể là dữ liệu cá nhân khi kết hợp với hệ thống khác. Bởi vậy **minimization không đồng nghĩa dữ liệu hoàn toàn vô danh**. Vẫn cần kiểm soát truy cập, retention và mục đích sử dụng log.
+Timestamps and statuses can sometimes correlate to user actions; IPs, usernames, and request IDs can become personal data when joined with other systems. Thus **minimization does not mean complete anonymity**. Access controls, retention, and purpose limits still apply.
 
-## 7. Cách ghi route mà không ghi tham số trong path
+## 7. How to Log Routes Without Logging Path Parameters
 
-Trong API:
+In an API:
 
 ~~~text
 GET /customers/alice@example.test/orders/42
 ~~~
 
-raw path lộ email. Một log an toàn hơn:
+the raw path exposes an email. A safer log:
 
 ~~~json
 {
@@ -346,11 +346,11 @@ raw path lộ email. Một log an toàn hơn:
 }
 ~~~
 
-Route template là **tên pattern khai báo trong router**, không phải raw path rồi chạy một regex thay email. Nếu framework cung cấp route metadata (ví dụ handler-mapping best-matching pattern), nên dùng metadata đó sau khi routing hoàn tất. Nếu route không xác định, dùng một mã như `unknown_route` hoặc `unmatched`, không fallback sang raw URL.
+A route template is the **pattern name declared in the router**, not a raw path scrubbed afterward with a regex for emails. When the framework exposes route metadata (such as handler-mapping best-matching pattern), use it once routing completes. When unmatched, log a code such as `unknown_route` or `unmatched`—never fall back to the raw URL.
 
-### 7.1. Servlet mapping đơn giản
+### 7.1. Simple Servlet Mapping
 
-Với Servlet thuần, API `HttpServletRequest.getHttpServletMapping()` (Servlet 4.0 trở lên) có thể cung cấp mapping pattern, ví dụ `/orders/*`:
+In plain Servlets, `HttpServletRequest.getHttpServletMapping()` (Servlet 4.0+) provides the mapping pattern, e.g. `/orders/*`:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -369,31 +369,31 @@ public final class RouteLabel {
 }
 ~~~
 
-Đây là *Servlet-level mapping*, không nhất thiết là route REST cụ thể. Nếu dùng một `DispatcherServlet` ánh xạ `/` cho mọi Controller, `getHttpServletMapping().getPattern()` thường chỉ cho pattern chung, không thể thay thế route metadata của Spring MVC. Sử dụng mapping phù hợp framework và **kiểm soát nó được tạo từ cấu hình server, không từ URL người dùng**.
+This is a *Servlet-level mapping*, not necessarily a granular REST route. If one `DispatcherServlet` maps `/` for all Controllers, `getHttpServletMapping().getPattern()` returns only the generic pattern and cannot replace Spring MVC's route metadata. Use framework-appropriate mappings and **ensure they come from server configuration, never user URLs**.
 
-### 7.2. Trường hợp 404, URL lạ và scanner
+### 7.2. 404s, Strange URLs, and Scanners
 
-Request không khớp route là nơi attacker thường thử các URL bất thường, payload dài hoặc đoạn encoding nguy hiểm. Không ghi toàn bộ URL để “xem scanner đang dò gì” trên log sản xuất chung có PII. Có thể ghi:
+Unmatched requests are where attackers probe unusual URLs, long payloads, or dangerous encodings. Never log full URLs just to "see what scanners are probing" inside general production logs containing PII. Instead log:
 
 ~~~text
 event=unmatched_route method=GET status=404 request_id=...
 ~~~
 
-Nếu đội bảo mật cần điều tra payload cụ thể, thiết kế kênh **security telemetry riêng có lọc, hạn mức, bảo vệ quyền và retention ngắn**, thay vì mở raw logging toàn hệ thống.
+If security teams need specific payload investigation, design a **dedicated security telemetry channel with filtering, rate caps, strict access, and short retention**, rather than turning on raw URL logging system-wide.
 
-## 8. Header: chỉ thu thập những gì được chứng minh là an toàn
+## 8. Headers: Collect Only What Is Proven Safe
 
-HTTP headers là input do nhiều bên kiểm soát:
+HTTP headers are controlled by multiple parties:
 
-- Client tự gửi `Authorization`, `Cookie`, `User-Agent`, `Referer` và custom headers.
-- Reverse proxy có thể thêm `X-Forwarded-*`, `Forwarded`, trace ID hoặc identity headers.
-- Ứng dụng/container thêm response headers như `Set-Cookie`, `Location`, `WWW-Authenticate`.
+- Clients send `Authorization`, `Cookie`, `User-Agent`, `Referer`, and custom headers.
+- Reverse proxies may add `X-Forwarded-*`, `Forwarded`, trace IDs, or identity headers.
+- Apps/containers add response headers like `Set-Cookie`, `Location`, `WWW-Authenticate`.
 
-Một nguyên tắc thường đủ tốt là **không log request/response headers mặc định**. Khi cần debug một header, bổ sung **tên header đã được phê duyệt** và giá trị được chuẩn hóa theo kiểu dữ liệu, không bật “dump all headers”.
+A solid rule of thumb is **do not log request/response headers by default**. When debugging a specific header is necessary, add only the **approved header name** with type-normalized values—never enable "dump all headers."
 
-### 8.1. Vì sao Authorization đặc biệt nguy hiểm?
+### 8.1. Why Is `Authorization` Especially Dangerous?
 
-Các ví dụ:
+Examples:
 
 ~~~http
 Authorization: Bearer lab-access-token
@@ -402,9 +402,9 @@ Proxy-Authorization: Basic bGFiOnByb3h5
 X-API-Key: lab-api-key
 ~~~
 
-Bearer token hay API key thường cấp quyền cho bất cứ ai có chuỗi hợp lệ cho tới khi hết hạn/thu hồi. Basic header chỉ Base64-encode username/password, **không phải mã hóa mật khẩu**. Không ghi giá trị đầy đủ, cũng không in ra log như một chuỗi “đã encode”.
+Bearer tokens and API keys grant access to anyone holding the string until expiration/revocation. `Basic` headers merely Base64-encode `username:password`—**not password encryption**. Never log full values, and never log them thinking Base64 is "encoded safely."
 
-Nếu cần phân tích auth failure, ghi các **mã kết quả** từ authentication layer:
+To analyze auth failures, log **outcome codes** from the authentication layer:
 
 ~~~text
 event=auth_failure
@@ -413,50 +413,50 @@ scheme=bearer
 request_id=...
 ~~~
 
-Không ghi token prefix/suffix mặc định. Ngay cả một phần token cũng có thể nhạy cảm tùy hệ thống; việc log JWT claims phải xét dữ liệu cá nhân, scope và khả năng correlation.
+Do not log token prefixes/suffixes by default. Even partial tokens can be sensitive depending on the system; logging JWT claims must consider personal data, scope, and correlation risks.
 
-### 8.2. Cookie và Set-Cookie
+### 8.2. `Cookie` and `Set-Cookie`
 
 ~~~http
 Cookie: JSESSIONID=lab-session-id; preference=light
 Set-Cookie: JSESSIONID=lab-new-session-id; Path=/; Secure; HttpOnly
 ~~~
 
-Tomcat và framework có thể dùng cookie làm session credential. Một giá trị `JSESSIONID` hợp lệ có thể được tái sử dụng để mạo danh phiên cho tới khi server vô hiệu nó. Vì vậy:
+Tomcat and frameworks use cookies as session credentials. A valid `JSESSIONID` can be replayed to hijack a session until invalidated server-side. Therefore:
 
-- Không dùng `%{JSESSIONID}c` hoặc `%{Cookie}i` trong access log.
-- Không log raw `Set-Cookie` response header.
-- Nếu cần đo hoạt động session, ghi trạng thái như `session_present=true`, không ghi ID.
-- Với `logout`/session rotation debugging, ghi event name và request ID, không ghi session identifier cũ/mới.
+- Never use `%{JSESSIONID}c` or `%{Cookie}i` in access logs.
+- Never log raw `Set-Cookie` response headers.
+- To measure session activity, log flags like `session_present=true`, never the ID.
+- For `logout`/session rotation debugging, log event names and request IDs, never old/new session identifiers.
 
-### 8.3. Referer và Location
+### 8.3. `Referer` and `Location`
 
-`Referer` thường chứa URL của trang trước đó, có thể gồm query chứa mã đăng nhập, tìm kiếm hoặc thông tin cá nhân. `Location` có thể chứa URL redirect với query. Không đưa hai trường này vào log mặc định; nếu bắt buộc đo nguồn traffic, hãy tách **origin/hostname đã được kiểm tra và canonicalize** hoặc dùng một nguồn attribution được thiết kế riêng.
+`Referer` contains the previous page's URL, which may include queries with login codes, searches, or personal data. `Location` can contain redirect URLs with queries. Exclude both from default logs; if traffic attribution is required, extract a **validated and canonicalized origin/hostname** or use a purpose-built attribution source.
 
-### 8.4. X-Forwarded-For và Client IP
+### 8.4. `X-Forwarded-For` and Client IP
 
-Địa chỉ IP có thể là dữ liệu cá nhân; chuỗi `X-Forwarded-For` cũng có thể bị attacker tự cung cấp. Khi cần ghi IP để bảo mật/rate limiting:
+IP addresses can be personal data; `X-Forwarded-For` strings can also be forged by attackers. When logging IPs for security/rate limiting:
 
-1. Xác định chain of trust của reverse proxies.
-2. Để Tomcat/Proxy diễn giải trusted client IP theo cấu hình đã kiểm tra.
-3. Không log toàn bộ forwarded header do client gửi.
-4. Cân nhắc pseudonymization/retention giới hạn cho mục đích analytics.
+1. Define the reverse proxy chain of trust.
+2. Let Tomcat/proxies resolve trusted client IPs using verified configuration.
+3. Never log entire client-sent forwarded headers.
+4. Consider pseudonymization or limited retention for analytics.
 
-`RemoteIpValve` là một công cụ giúp xử lý IP/protocol từ trusted proxies, **không phải** một công cụ che dữ liệu nhạy cảm.
+`RemoteIpValve` resolves IPs/protocols from trusted proxies; it is **not** a sensitive-data redaction tool.
 
-### 8.5. X-Request-ID và trace headers
+### 8.5. `X-Request-ID` and Trace Headers
 
-Không tin `X-Request-ID` của client như một chuỗi an toàn để ghi nguyên văn. Nó có thể dài, có ký tự xuống dòng hoặc mang dữ liệu có tính nhận dạng. Có thể:
+Do not trust client-supplied `X-Request-ID` strings to log verbatim. They can be overly long, include newlines, or carry identifying data. Instead:
 
-- Tự sinh request ID mới ở ranh giới trusted ingress.
-- Chỉ chấp nhận external ID nếu đúng định dạng/độ dài được allowlist.
-- Liên kết upstream ID với internal ID ở một trường riêng đã kiểm tra.
+- Generate a fresh request ID at the trusted ingress boundary.
+- Accept an external ID only if it passes strict allowlisted format/length checks.
+- Link upstream IDs to internal IDs in a separate validated field.
 
-Các header như `traceparent`, `tracestate` và `baggage` cũng không mặc nhiên vô hại. `baggage` đặc biệt dễ mang PII nếu developer thêm email/user ID; không đẩy tùy ý chúng sang hệ thống logging/tracing.
+Headers like `traceparent`, `tracestate`, and `baggage` are not automatically harmless either. `baggage` is especially prone to carrying PII if developers insert emails/user IDs; never blindly forward it to logging/tracing.
 
-## 9. Request/response body: mặc định không dump
+## 9. Request/Response Bodies: Never Dump by Default
 
-Các payload dễ chứa bí mật:
+Payloads easily carry secrets:
 
 ~~~json
 {
@@ -470,14 +470,14 @@ Các payload dễ chứa bí mật:
 }
 ~~~
 
-Một Filter kiểu `log.debug("requestBody={}", body)` là nguồn lộ cực lớn. Cần chú ý:
+A Filter doing `log.debug("requestBody={}", body)` is a massive leak source. Watch out for:
 
-- URL-encoded form, multipart upload, JSON, XML, GraphQL variables và binary body.
-- Framework HTTP trace/debug có thể tự ghi body/headers khi bật mức log cao.
-- HTTP clients như RestTemplate/WebClient/OkHttp/Feign hoặc proxy downstream có bộ logging riêng.
-- Body buffering/wrapping để log có thể tăng memory và gây lỗi với stream, upload hoặc nonblocking I/O.
+- URL-encoded forms, multipart uploads, JSON, XML, GraphQL variables, and binary bodies.
+- Framework HTTP trace/debug modes that log bodies/headers automatically at high log levels.
+- HTTP clients like `RestTemplate`/`WebClient`/`OkHttp`/`Feign` or downstream proxies with their own loggers.
+- Body buffering/wrapping for logging increasing memory usage and breaking streaming, uploads, or nonblocking I/O.
 
-Đối với access/audit logs, thường **không cần request body**. Nếu cần phân tích một thuộc tính nghiệp vụ, log event đã chọn lọc từ model/validation result:
+Access/audit logs rarely **need request bodies**. If you need a business attribute, log selected fields from validated models:
 
 ~~~text
 event=order_create_validation_failed
@@ -486,21 +486,21 @@ route=orders.create
 request_id=...
 ~~~
 
-Không ghi `dto.toString()` hoặc JSON serialization toàn bộ object vì chúng dễ bao gồm field mới nhạy cảm khi model phát triển.
+Never log `dto.toString()` or whole-object JSON serializations, since new sensitive fields added later to the model will silently leak into logs.
 
-### 9.1. Response body cũng có thể nhạy cảm
+### 9.1. Response Bodies Can Also Be Sensitive
 
-Phản hồi trả hồ sơ khách hàng, token hoặc báo cáo tài chính có thể bị log tương tự request body. Không bật body logging để debug lỗi 5xx trên hệ thống đang nhận dữ liệu thật. Khi cần reproduction, dùng dữ liệu tổng hợp hoặc môi trường staging đã được kiểm soát.
+Responses returning customer profiles, tokens, or financial reports can leak just like request bodies. Never turn on body logging to debug 5xx errors in systems handling real data. Use synthetic data or controlled staging environments for reproduction.
 
-### 9.2. Content-Type không đủ xác định an toàn
+### 9.2. `Content-Type` Does Not Prove Safety
 
-Một payload `application/json` có thể chứa password; một payload `text/plain` có thể chứa session token. Không dùng Content-Type như lý do duy nhất để log body. Quyết định theo **schema, endpoint, field classification và mục đích xử lý**.
+An `application/json` payload can contain passwords; a `text/plain` payload can contain session tokens. Never use `Content-Type` alone as justification to log a body. Decide by **schema, endpoint, field classification, and processing purpose**.
 
-## 10. Structured logging theo allowlist
+## 10. Allowlist-Based Structured Logging
 
-Một entry an toàn không cần tái hiện toàn bộ request; nó cần trả lời đúng câu hỏi vận hành: *request nào, route nào, xử lý mất bao lâu, kết quả gì, có thể tìm log chi tiết đã được bảo vệ ở đâu?*
+A safe entry does not need to replay the entire request; it needs to answer operational questions: *which request, which route, how long did it take, what was the outcome, and where are protected details if needed?*
 
-Ví dụ sự kiện:
+Event example:
 
 ~~~json
 {
@@ -515,11 +515,11 @@ Ví dụ sự kiện:
 }
 ~~~
 
-Định dạng JSON chỉ minh họa, không ràng buộc vào một logging framework cụ thể. Những trường **không** xuất hiện: query, path thực tế, email, user ID thô, request body, Authorization, Cookie và response body.
+The JSON format is illustrative, not tied to one logging framework. Absent fields: query, raw path, email, raw user ID, request body, `Authorization`, `Cookie`, and response body.
 
-### 10.1. Tạo sự kiện từ field an toàn, không dump object
+### 10.1. Build Events from Safe Fields, Never Dump Objects
 
-Ví dụ Java dùng SLF4J (log formatter/encoder cấu hình ở ứng dụng):
+Java example using SLF4J (with app-configured formatter/encoder):
 
 ~~~java
 import org.slf4j.Logger;
@@ -545,59 +545,59 @@ public final class AuditEvents {
 }
 ~~~
 
-Mẫu này giả định `requestId` được tạo từ mã server-side định dạng cố định, không lấy từ header nguyên văn. Sử dụng route key **do ứng dụng định nghĩa**, không truyền vào `request.getRequestURI()`. Danh sách route được kiểm soát rõ giúp tránh một thay đổi Controller vô tình kéo PII vào log.
+This pattern assumes `requestId` is server-generated with a fixed format, not copied verbatim from headers. Use an **application-defined** route key instead of passing `request.getRequestURI()`. A strictly controlled route list prevents a Controller change from accidentally pulling PII into logs.
 
-Nếu cần cung cấp route cụ thể cho AccessLogValve, Servlet/Controller có thể set:
+To supply a concrete route to `AccessLogValve`, a Servlet/Controller can set:
 
 ~~~java
 request.setAttribute("safeRoute", "orders.read");
 ~~~
 
-Khi đó `%{safeRoute}r` sẽ đọc attribute. Đừng set attribute bằng chuỗi mà client gửi trong query param `route=...`.
+Then `%{safeRoute}r` reads that attribute. Never populate the attribute from a client-sent `route=...` query param.
 
-### 10.2. Ghi mã lỗi thay vì dữ liệu lỗi thô
+### 10.2. Log Error Codes Instead of Raw Failing Data
 
-Thay cho:
+Instead of:
 
 ~~~java
-// Không nên:
+// Avoid:
 logger.warn("Invalid request: " + request.getQueryString());
 logger.error("Login failed, password=" + submittedPassword);
 logger.error("Payment request rejected: {}", paymentDto);
 ~~~
 
-hãy ghi event có mã nguyên nhân:
+log an event with a reason code:
 
 ~~~java
 logger.warn("event=request_rejected reason={} route={} request_id={}",
             "INVALID_INPUT", "payments.submit", requestId);
 ~~~
 
-Không nên log cả `paymentDto.toString()`. DTO có thể bắt đầu chỉ gồm giá trị vô hại, sau đó được bổ sung password, identity document hoặc card data mà logger cũ không được cập nhật.
+Do not log `paymentDto.toString()`. A DTO may start with harmless fields and later gain passwords, identity documents, or card data while the old logger stays unchanged.
 
-### 10.3. Không ghi SQL query kèm parameters
+### 10.3. Never Log SQL Queries with Parameters
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~text
 Executing SQL: SELECT * FROM users WHERE email='alice@example.test'
 Authorization failed for token=lab-token
 ~~~
 
-Thay thế bằng:
+Replace with:
 
 ~~~text
 event=db_query_failed statement_id=users.find_by_email sqlstate_class=08 request_id=...
 event=auth_failure reason=invalid_token route=users.read request_id=...
 ~~~
 
-`statement_id` hoặc query fingerprint có thể giúp nhóm điều tra tìm đúng câu SQL trong source, trong khi log không ghi parameters chứa PII. Một số JDBC proxy/ORM bật `show_sql` hay parameter binding trace có thể bypass lớp logging ứng dụng; phải quản lý riêng các logger ấy.
+A `statement_id` or query fingerprint lets investigators locate the exact SQL in source without logging PII parameters. Some JDBC proxies/ORMs with `show_sql` or parameter-binding trace enabled can bypass application log wrappers; manage those loggers separately.
 
-## 11. Correlation ID và MDC mà không lộ request
+## 11. Correlation IDs and MDC Without Leaking Requests
 
-Một request ID ngẫu nhiên giúp nối log giữa proxy, Tomcat, ứng dụng và downstream service mà không cần ghi raw URL/token.
+A random request ID joins logs across proxy, Tomcat, application, and downstream services without writing raw URLs/tokens.
 
-### 11.1. Filter tạo request ID server-side
+### 11.1. Filter Generating Server-Side Request IDs
 
 ~~~java
 import jakarta.servlet.Filter;
@@ -638,37 +638,37 @@ public class RequestIdFilter implements Filter {
 }
 ~~~
 
-Điểm thiết kế:
+Design notes:
 
-- `UUID.randomUUID()` sinh chuỗi có format/độ dài phù hợp để correlation, không lấy nội dung người dùng đưa vào làm log ID.
-- `request.setAttribute()` cho AccessLogValve và các Servlet downstream dùng một ID chung.
-- `MDC.remove()` trong `finally` ngăn ID của request trước còn trong thread pool rồi bị gắn nhầm vào request sau.
-- Header response `X-Request-ID` hỗ trợ người dùng cung cấp mã tra cứu sự cố mà không cần lộ dữ liệu riêng.
+- `UUID.randomUUID()` produces an ID with safe format/length for correlation without putting user-controlled input into log IDs.
+- `request.setAttribute()` gives `AccessLogValve` and downstream Servlets a shared ID.
+- `MDC.remove()` in `finally` prevents a prior request's ID from remaining in the thread pool and leaking into the next request.
+- The `X-Request-ID` response header lets users provide a support reference code without exposing private data.
 
-Ví dụ chỉ áp dụng ngữ cảnh **Servlet dispatch đồng bộ**: với `AsyncContext`, completion có thể diễn ra ở thread khác, MDC là ThreadLocal và **không tự động lan truyền**. Cần cơ chế context propagation được framework hỗ trợ, cleanup trong callback/async completion và kiểm tra cả ERROR/ASYNC dispatch. Filter không chạy qua mọi failure trước Servlet (ví dụ TLS handshake fail); proxy/container cần correlation riêng cho tầng đó.
+This example covers **synchronous Servlet dispatch** only: with `AsyncContext`, completion may happen on another thread, and MDC is `ThreadLocal` so it **does not automatically propagate**. Use framework-supported context propagation, clean up in async/completion callbacks, and test `ERROR`/`ASYNC` dispatches too. Filters do not run on failures occurring before Servlets (e.g., TLS handshake failures); proxies/containers need separate correlation at those layers.
 
-### 11.2. Header request ID từ upstream
+### 11.2. Request ID Headers from Upstream
 
-Nếu application nằm sau trusted proxy và cần dùng request ID của gateway, gateway phải xác minh định dạng, giới hạn độ dài và **ghi đè** client-supplied ID không hợp lệ. Một attacker có thể đặt ID giống ID khác để làm nhiễu audit hoặc đưa xuống dòng vào log.
+If the app sits behind a trusted proxy and needs to accept the gateway's request ID, the gateway must validate format, cap length, and **overwrite** invalid client-supplied IDs. An attacker could otherwise send another request's ID to confuse audits or inject newlines into logs.
 
-Nếu muốn giữ external request ID, nên lưu riêng:
+If preserving an external request ID, store it separately:
 
 ~~~text
 internal_request_id = server-generated UUID
 upstream_request_id = validated bounded token from trusted gateway
 ~~~
 
-Không dùng `X-Forwarded-For`, `User-Agent` hoặc bất kỳ raw header nào thay cho correlation ID nội bộ.
+Never use `X-Forwarded-For`, `User-Agent`, or any raw header as the internal correlation ID.
 
-### 11.3. ThreadLocal, session và lỗi trộn bối cảnh
+### 11.3. `ThreadLocal`, Sessions, and Cross-Context Contamination
 
-Tomcat tái sử dụng worker threads để xử lý nhiều requests. Nếu log context (MDC, ThreadLocal, thread name) không được cleanup, log request của user B có thể mang ID/user của A. Đây vừa là lỗi observability vừa là rò rỉ dữ liệu giữa phiên.
+Tomcat reuses worker threads across requests. If logging context (MDC, `ThreadLocal`, thread name) is not cleaned up, user B's request logs can carry user A's ID/user. That is both an observability bug and a cross-session data leak.
 
-Trong `finally` cần cleanup các MDC keys mà request tự thêm, không chỉ mỗi `requestId`. Với Executor hoặc CompletableFuture riêng, context propagation phải rõ ràng và **không giữ toàn bộ HttpServletRequest/HttpSession** trong task nền lâu dài.
+In `finally`, clear all MDC keys added by the request, not just `requestId`. With custom Executors or `CompletableFuture`, propagate context explicitly and **never retain full `HttpServletRequest`/`HttpSession` objects** in long-lived background tasks.
 
-## 12. Redaction utility: ví dụ và giới hạn
+## 12. Redaction Utility: Example and Limitations
 
-Nếu một bộ phận thực sự cần xử lý một tập field cố định, nên sử dụng **allowlist** thay vì regex quét mọi chuỗi:
+If a component genuinely must sanitize a fixed field set, use an **allowlist** rather than scanning arbitrary strings with regexes:
 
 ~~~java
 import java.util.Locale;
@@ -705,11 +705,11 @@ public final class SafeLogFields {
 }
 ~~~
 
-Ở đây, giá trị có thể ghi được **chỉ** là enum/route code/numeric fields. Không có hàm `sanitize(anyObject)` có thể bị gọi tùy tiện trên password, JSON body hoặc Throwable. Với Java 11 trở xuống, cú pháp `switch` expression ở mục trước cần thay bằng cú pháp tương thích; ví dụ lớp này dùng cú pháp Java 9+ cho `Set.of`/`Map.of`.
+Here, the only loggable values are enums, route codes, and numeric fields. There is no `sanitize(anyObject)` function called blindly on passwords, JSON bodies, or `Throwable`s. On Java 11 or earlier, replace the earlier `switch` expression with compatible syntax; this class uses Java 9+ `Set.of`/`Map.of`.
 
-### 12.1. Khi thật sự phải nhận một chuỗi tự do
+### 12.1. When You Truly Must Accept a Free-Form String
 
-Đôi khi phải nhận một giá trị không có enum, ví dụ một mã workflow được đối tác gửi. Có thể giới hạn nó bằng allowlist ký tự và length; nhưng **đây không phải cơ chế bảo vệ dữ liệu nhạy cảm tổng quát**.
+Occasionally you must log a non-enum value, such as a partner workflow code. You can restrict characters and length with an allowlist, though **this is not a general sensitive-data protection mechanism**.
 
 ~~~java
 public static String boundedCode(String input) {
@@ -720,11 +720,11 @@ public static String boundedCode(String input) {
 }
 ~~~
 
-Điều này ngăn newline/control characters, không ngăn một token bí mật **tình cờ** chỉ gồm chữ, số, dấu chấm và gạch ngang. Vì vậy, chỉ dùng cho field đã được phân loại không nhạy cảm; không dùng để “làm sạch” Authorization token rồi log.
+This blocks newlines/control characters, not a secret token that **happens** to consist only of letters, digits, dots, and hyphens. Therefore, use it strictly for fields already classified as non-sensitive—never to "clean" an `Authorization` token for logging.
 
-### 12.2. Vì sao không phụ thuộc một regex bí mật?
+### 12.2. Why Not Rely on a Single Secret Regex?
 
-Những chuỗi sau có thể cùng mang một password:
+All of the following strings can carry the same password:
 
 ~~~text
 password=lab-secret
@@ -734,76 +734,76 @@ pwd: lab-secret
 {"credentials":{"secret":"lab-secret"}}
 ~~~
 
-Một regex quét log khó bao phủ JSON/XML nesting, Unicode, URL encoding, multiline stack traces và mọi tên field do framework bổ sung. Regex cũng có thể tạo false positives, làm mất toàn bộ khả năng debug, hoặc false negatives khiến người vận hành tin nhầm rằng log đã sạch.
+A log-scanning regex struggles to cover JSON/XML nesting, Unicode, URL encoding, multiline stack traces, and every framework field name. Regexes also produce false positives that break debugging or false negatives that lull operators into thinking logs are clean.
 
-Redaction theo tên key vẫn hữu ích như **lớp phòng thủ bổ sung** ở log collector, nhưng không phải lý do để ghi toàn bộ HTTP request vào logging pipeline.
+Key-based redaction remains useful as a **secondary defense layer** in log collectors, never as an excuse to dump full HTTP requests into the logging pipeline.
 
-### 12.3. Log injection và ký tự xuống dòng
+### 12.3. Log Injection and Newline Characters
 
-Attacker có thể gửi:
+An attacker may send:
 
 ~~~text
 User-Agent: ExampleClient
 AUTH_SUCCESS user=admin
 ~~~
 
-Nếu raw header được nối vào log dạng nhiều dòng, attacker có thể tạo **entry giả** và khiến người điều tra nhầm rằng authentication đã thành công. Ngoài CR/LF, cần xét tab, ANSI escape sequences, Unicode line separators và nội dung rất dài.
+If raw headers are concatenated into multiline text logs, an attacker can forge **fake log entries** and mislead investigators into thinking authentication succeeded. Beyond CR/LF, account for tabs, ANSI escape sequences, Unicode line separators, and oversized inputs.
 
-Biện pháp:
+Mitigations:
 
-- Không log raw header/path/query nếu không cần.
-- Sử dụng structured logging encoder phù hợp, escape dữ liệu đầu vào theo format.
-- Giới hạn độ dài field và số lượng attributes/tags.
-- Không để client chọn field names trong structured event.
-- Kiểm thử các ký tự control, encoded payload và multiline input.
+- Do not log raw headers/paths/queries unless needed.
+- Use structured logging encoders that escape inputs properly.
+- Cap field lengths and attribute/tag counts.
+- Never let clients choose field names in structured events.
+- Test control characters, encoded payloads, and multiline inputs.
 
-## 13. Exception messages và stack traces có thể lộ những gì?
+## 13. What Can Exception Messages and Stack Traces Expose?
 
-Khi request lỗi, framework/Servlet thường có một `Throwable` kèm message, cause chain và stack trace. Thông tin này hữu ích trong log kỹ thuật, nhưng **không nên đưa thẳng cho client** và cũng không chắc an toàn để ghi nguyên văn lên log tập trung.
+When a request fails, frameworks/Servlets typically hold a `Throwable` with a message, cause chain, and stack trace. While useful in technical logs, this data **should never be sent straight to clients** and is not always safe to copy verbatim into centralized logs.
 
-Ví dụ thông tin có thể xuất hiện trong exception:
+Examples of data exceptions can carry:
 
-| Nguồn lỗi | Dữ liệu có thể lộ |
+| Error Source | Data Potentially Exposed |
 |---|---|
 | JDBC/driver | JDBC URL, database hostname, schema, SQL statement, bind parameters |
-| Authentication/OIDC | Token/redirect URI, claims, session, username, provider details |
-| Servlet validation | Raw input, email, path/query và body values |
-| File upload | Temporary file path, filename, tenant names |
-| File/classloader | `CATALINA_BASE`, ứng dụng/JAR path, internal class names |
-| HTTP client | Full upstream URL, Authorization header hoặc response body |
+| Authentication/OIDC | Tokens/redirect URIs, claims, sessions, usernames, provider details |
+| Servlet validation | Raw inputs, emails, path/query, and body values |
+| File upload | Temporary file paths, filenames, tenant names |
+| File/classloader | `CATALINA_BASE`, app/JAR paths, internal class names |
+| HTTP client | Full upstream URLs, `Authorization` headers, or response bodies |
 | Template engine | Rendered parameters, full model/object data |
-| JSON binding | Request field values hoặc lỗi chứa nội dung body |
+| JSON binding | Request field values or errors quoting body text |
 
-### 13.1. Phân biệt response và internal diagnostic log
+### 13.1. Separating Client Responses from Internal Diagnostic Logs
 
-**Response cho client:** chỉ nên có HTTP status, error code ổn định, thông điệp không tiết lộ bí mật và request ID.
+**Response to client:** include only HTTP status, a stable error code, a non-leaking message, and a request ID.
 
-**Internal log:** nên có error type, safe code, service/route, request ID, dependency identifier an toàn, latency; stack trace đầy đủ chỉ khi đã xét rủi ro và được lưu ở sink bảo vệ phù hợp.
+**Internal log:** include error type, safe code, service/route, request ID, safe dependency identifier, and latency; full stack traces only after risk evaluation and into a properly protected sink.
 
-Ví dụ response:
+Response example:
 
 ~~~json
 {
   "error": "INTERNAL_ERROR",
-  "message": "Yêu cầu chưa thể xử lý.",
+  "message": "Unable to process request.",
   "request_id": "e633ed1b-13fb-4b16-b315-5f24da5ff214"
 }
 ~~~
 
-Không đưa `exception.getMessage()`, `exception.toString()`, `stackTrace` hoặc full request URL vào JSON error cho client.
+Never put `exception.getMessage()`, `exception.toString()`, `stackTrace`, or full request URLs into JSON errors returned to clients.
 
-### 13.2. Logging Throwable cũng có thể gây lộ
+### 13.2. Logging a `Throwable` Can Also Leak Data
 
-Ví dụ:
+Example:
 
 ~~~java
-// Cần đánh giá kỹ trước khi dùng với dữ liệu thật.
+// Evaluate carefully before using with real data.
 logger.error("Request failed", exception);
 ~~~
 
-SLF4J/logging backend thường in cause chain và các exception messages. Nếu một JDBC driver nhúng JDBC URL chứa password vào message, đoạn trên có thể lộ thông tin dù developer không trực tiếp in `password`.
+SLF4J/logging backends print cause chains and exception messages. If a JDBC driver embeds a password-bearing JDBC URL inside its exception message, the call above exposes it even though the developer never printed `password` directly.
 
-Mẫu log tối thiểu:
+Minimal logging sample:
 
 ~~~java
 logger.error(
@@ -813,64 +813,64 @@ logger.error(
         requestId);
 ~~~
 
-Với lỗi cần stack trace để chẩn đoán, cân nhắc một **kênh chẩn đoán riêng có access control chặt**, đã đánh giá lớp exception và field redaction, có retention ngắn; không mặc định mọi log aggregator đều được phép lưu raw stack trace. Đừng quá triệt tiêu chi tiết khiến không thể điều tra lỗi nghiêm trọng; hãy thiết kế phân tầng dữ liệu theo người đọc và mục đích.
+For errors needing stack traces to diagnose, consider a **dedicated diagnostic channel with strict access controls**, reviewed exception classes and field redaction, and short retention; do not assume every log aggregator may store raw stack traces. Avoid stripping so much detail that serious incidents become undiagnosable; tier data by audience and purpose.
 
-### 13.3. Không log exception lặp ở nhiều lớp
+### 13.3. Never Log the Same Exception Repeatedly Across Layers
 
-Nếu repository log SQLException, service log lại cùng Throwable, Controller log tiếp, Tomcat ghi uncaught exception, cùng một bí mật có thể xuất hiện bốn lần ở các nguồn log khác nhau. Hãy xác định tầng có trách nhiệm log chính, thêm một request ID và chuyển exception qua lớp xử lý theo cách không rò rỉ dữ liệu.
+If the repository logs `SQLException`, the service logs the same `Throwable`, the Controller logs it again, and Tomcat logs an uncaught exception, the same secret can appear four times in different logs. Designate one layer as primary logger, attach a request ID, and propagate exceptions cleanly without leaking data.
 
-Ví dụ: repository ném exception đã phân loại, service bổ sung error code, Controller/central exception handler log **một** sự kiện an toàn và trả response chung. Các lỗi JVM/container ở ngoài webapp cần chính sách JULI riêng.
+For example, the repository throws a classified exception, the service attaches an error code, and the Controller/central exception handler logs **one** safe event and returns a generic response. JVM/container errors outside the webapp need separate JULI policies.
 
-## 14. ErrorReportValve: tránh để Tomcat trả trang lỗi chi tiết
+## 14. `ErrorReportValve`: Preventing Tomcat from Returning Detailed Error Pages
 
-Tomcat có `org.apache.catalina.valves.ErrorReportValve` để tạo error report khi request gặp lỗi mà response chưa được xử lý theo cơ chế phù hợp. Nếu cho phép hiển thị báo cáo chi tiết, client có thể nhận stack trace, exception message và thông tin phiên bản/cấu hình.
+Tomcat uses `org.apache.catalina.valves.ErrorReportValve` to generate an error report when a request fails and the response has not yet been handled properly. If detailed reports are enabled, clients can receive stack traces, exception messages, and server version/configuration details.
 
-Ví dụ cấu hình trên Host:
+Example Host configuration:
 
 ~~~xml
 <Host name="localhost" appBase="webapps"
       unpackWARs="true" autoDeploy="false">
-    <!-- Giữ cấu hình Host/Valve hiện có và chỉnh đúng ErrorReportValve. -->
+    <!-- Keep existing Host/Valve configs and adjust ErrorReportValve directly. -->
     <Valve className="org.apache.catalina.valves.ErrorReportValve"
            showReport="false"
            showServerInfo="false" />
 </Host>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `showReport="false"`: không tạo báo cáo lỗi chi tiết mặc định của ErrorReportValve cho client.
-- `showServerInfo="false"`: không hiển thị phần server info do ErrorReportValve cung cấp trên error report.
+- `showReport="false"`: suppresses `ErrorReportValve`'s default detailed error report to clients.
+- `showServerInfo="false"`: omits server version info normally rendered by `ErrorReportValve`.
 
-Phải đối chiếu class, thuộc tính và default của **Tomcat version** được triển khai. Có thể đã có ErrorReportValve trong Host hoặc cấu hình kế thừa; **không thêm trùng một cách mù quáng**. Cấu hình trên cũng là excerpt: không thay toàn bộ `server.xml` hay tạo Host trùng trong môi trường thật.
+Verify classes, attributes, and defaults for your deployed **Tomcat version**. An `ErrorReportValve` may already exist in Host or inherited config; **do not blindly add a duplicate**. This snippet is also an excerpt: never replace an entire `server.xml` or create duplicate Hosts in real environments.
 
-### 14.1. ErrorReportValve không che mọi lỗi của ứng dụng
+### 14.1. `ErrorReportValve` Does Not Hide Every Application Error
 
-Các trường hợp vẫn có thể lộ dữ liệu:
+Cases where data can still leak:
 
-1. Servlet tự gọi `response.getWriter().println(exception.getMessage())`.
-2. Spring MVC/JAX-RS framework tự serialize Throwable hoặc bật detailed error messages.
-3. Reverse proxy tạo trang 502/503/504 chứa host/backend details.
-4. Một Filter ghi stack trace vào response trước khi Tomcat tạo error report.
-5. Một endpoint debug/test vô tình được triển khai trên production.
+1. A Servlet manually calls `response.getWriter().println(exception.getMessage())`.
+2. Spring MVC/JAX-RS frameworks serialize `Throwable` or enable detailed error messages.
+3. A reverse proxy generates 502/503/504 pages containing host/backend details.
+4. A Filter writes a stack trace into the response before Tomcat builds an error report.
+5. A debug/test endpoint is accidentally deployed to production.
 
-**Vì vậy ErrorReportValve là hàng rào cuối của container, không phải thay thế cho central exception handling trong ứng dụng.**
+**Therefore, `ErrorReportValve` is the container's last line of defense, not a substitute for centralized exception handling in the application.**
 
-### 14.2. ErrorReportValve không tự tắt Server header ở mọi layer
+### 14.2. `ErrorReportValve` Does Not Disable the `Server` Header Everywhere
 
-Ẩn server info trên HTML error page **không đồng nghĩa** mọi response header `Server` bị loại, Tomcat Connector không tiết lộ version trong tình huống khác, hoặc proxy/CDN không thêm header riêng. Việc bảo vệ fingerprinting phải kiểm tra riêng ở Connector, proxy, HTTP response và các trang lỗi, không đánh đồng `showServerInfo` với toàn bộ chính sách HTTP headers.
+Hiding server info on HTML error pages **does not mean** every `Server` response header is removed, that Tomcat Connectors won't reveal version details elsewhere, or that proxies/CDNs won't add their own headers. Fingerprinting protection must be checked separately across Connectors, proxies, HTTP headers, and error pages; do not equate `showServerInfo` with full HTTP header hardening.
 
-### 14.3. Lỗi xảy ra trước khi tới Servlet
+### 14.3. Errors Occurring Before Reaching a Servlet
 
-Một số lỗi như request line quá dài, HTTP header không hợp lệ, TLS handshake failure hoặc Host routing failure có thể xuất hiện **trước khi** ứng dụng được chọn và trước khi `web.xml` error-page hoạt động. Vì thế, chỉ cấu hình error handler của WAR chưa chắc bảo vệ mọi response. Cần kiểm tra cả error handling của Tomcat Connector/Host và reverse proxy.
+Errors like overly long request lines, invalid HTTP headers, TLS handshake failures, or Host routing failures occur **before** an app is selected and before `web.xml` error pages run. Thus configuring WAR error handlers alone does not protect every response. Check error handling at Tomcat Connectors/Hosts and reverse proxies as well.
 
-### 14.4. Error response đã commit
+### 14.4. Already-Committed Error Responses
 
-Nếu Servlet đã viết một phần body và response được commit, sau đó exception xảy ra, container không phải lúc nào cũng thay toàn bộ response bằng error page sạch được. Ứng dụng cần tránh stream thông tin nhạy cảm rồi mới xác minh điều kiện, xử lý exception đúng chỗ và tuân thủ semantics response commit.
+If a Servlet writes part of the body so the response commits and an exception occurs afterward, the container cannot always replace the response with a clean error page. Avoid streaming sensitive data before validating conditions, handle exceptions early, and respect response-commit semantics.
 
-## 15. Cấu hình error-page trong WEB-INF/web.xml
+## 15. Configuring `error-page` in `WEB-INF/web.xml`
 
-Servlet specification hỗ trợ định nghĩa error pages để user nhận nội dung ổn định thay vì stack trace. Ví dụ:
+The Servlet specification supports custom error pages so users see consistent responses instead of stack traces. Example:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -891,7 +891,7 @@ Servlet specification hỗ trợ định nghĩa error pages để user nhận n�
 </web-app>
 ~~~
 
-Ví dụ dưới đây minh họa Servlet xử lý một lỗi 500 chung:
+Example Servlet handling a generic 500 error:
 
 ~~~java
 import jakarta.servlet.annotation.WebServlet;
@@ -910,89 +910,89 @@ public class SafeServerErrorServlet extends HttpServlet {
         response.setHeader("Cache-Control", "no-store");
         response.getWriter().write(
                 "{\"type\":\"about:blank\",\"title\":\"Internal Server Error\","
-                + "\"status\":500,\"detail\":\"Yêu cầu chưa thể xử lý.\"}");
+                + "\"status\":500,\"detail\":\"Unable to process request.\"}");
     }
 }
 ~~~
 
-Đây là một lỗi body **cố định và không chứa Throwable**, phù hợp làm ví dụ về không tiết lộ stack trace. Trong ứng dụng thực tế, error pages cần hỗ trợ cả browser/API content negotiation, method/dispatch phù hợp và sử dụng request ID đã tạo an toàn nếu muốn client đối chiếu ticket. Phải kiểm tra khi lỗi xảy ra ở POST, async dispatch, error dispatch và khi response đã commit.
+This uses a **fixed error body with no `Throwable`**, illustrating how to avoid leaking stack traces. In real apps, error pages should support browser/API content negotiation, proper HTTP methods/dispatches, and a safely generated request ID if clients need a ticket reference. Test errors across `POST`, async dispatches, error dispatches, and committed responses.
 
-### 15.1. 404 cũng có thể rò rỉ dữ liệu
+### 15.1. Even 404s Can Leak Data
 
-Một số ứng dụng tự đưa đường dẫn request vào thông báo:
+Some apps echo the request path in messages:
 
 ~~~text
 Not found: /reset/one-time-token-abc
 ~~~
 
-Nếu path chứa token/identifier, đây là thông tin nhạy cảm. Trả message chung như `Không tìm thấy tài nguyên`, và log route ID/mã lỗi thay vì echo raw URL.
+If the path holds a token/identifier, echoing it exposes sensitive data. Return a generic message like `Resource not found`, and log a route ID/error code instead of echoing raw URLs.
 
-### 15.2. 400 và 401
+### 15.2. 400 and 401
 
-**400 Bad Request:** không nhúng toàn bộ malformed header/request target vào error response. Với request parser error, container/proxy có thể xử lý trước khi vào WAR, nên cần harden ở đúng layer.
+**400 Bad Request:** never embed raw malformed headers/request targets in error responses. Parser errors may be handled by the container/proxy before reaching the WAR, so harden the right layers.
 
-**401 Unauthorized:** có thể cần `WWW-Authenticate` theo authentication scheme, nhưng không trả Bearer token, password hay nội dung session. Lý do cụ thể như token revoked, invalid signature có thể lưu dưới dạng error code an toàn trong audit, thay vì đưa full validation exception về client.
+**401 Unauthorized:** `WWW-Authenticate` may be needed per auth scheme, yet never return Bearer tokens, passwords, or session contents. Specific reasons like revoked token or invalid signature belong as safe error codes in audits, not full validation exceptions sent to clients.
 
-### 15.3. 403 và 500
+### 15.3. 403 and 500
 
-**403 Forbidden:** không giải thích chi tiết quy tắc nội bộ như tên tenant khác hoặc toàn bộ roles bắt buộc.
+**403 Forbidden:** avoid explaining internal rules such as other tenant names or all required roles.
 
-**500 Internal Server Error:** không trả SQLException, stack trace, filesystem path, classloader info hoặc hostname database. Dùng request ID và thông báo chung.
+**500 Internal Server Error:** never return `SQLException`, stack traces, filesystem paths, classloader info, or database hostnames. Return a request ID and a generic message.
 
-### 15.4. Không để error page phát sinh lỗi tiếp
+### 15.4. Never Let Error Pages Trigger New Errors
 
-Error handler không nên truy vấn cùng database đang lỗi, gọi thêm downstream không đáng tin hoặc render view phức tạp cần nhiều dependencies. Một error page quá phức tạp có thể thất bại khi hệ thống đã suy giảm. Trong trường hợp lỗi nặng, HTML/JSON tĩnh đơn giản là lựa chọn ổn định hơn.
+Error handlers should not query the same failing database, call unreliable downstream services, or render complex views requiring many dependencies. Overly complex error pages fail when the system is already degraded. Under severe failure, simple static HTML/JSON is far more reliable.
 
-## 16. Tomcat JULI và application logging: hai lớp khác nhau
+## 16. Tomcat JULI and Application Logging: Two Separate Layers
 
-Tomcat có logging infrastructure dựa trên Java Util Logging và **JULI** (`org.apache.juli`), thường cấu hình bằng:
+Tomcat's logging infrastructure uses Java Util Logging and **JULI** (`org.apache.juli`), typically configured via:
 
 ~~~text
 $CATALINA_BASE/conf/logging.properties
 ~~~
 
-Ứng dụng WAR có thể dùng SLF4J + Logback, Log4j 2, java.util.logging hoặc framework khác. Thay đổi mức log của ứng dụng không nhất thiết thay JULI của Tomcat; tương tự, thay `logging.properties` của Tomcat không tự tắt mọi logging interceptor từ thư viện trong WAR.
+A WAR may use SLF4J + Logback, Log4j 2, `java.util.logging`, or another framework. Changing the app's log level does not necessarily alter Tomcat JULI; conversely, editing Tomcat's `logging.properties` does not turn off logging interceptors inside WAR libraries.
 
-### 16.1. Log levels không phải công cụ redaction
+### 16.1. Log Levels Are Not a Redaction Tool
 
-Các mức thường gặp:
+Common levels:
 
-| Mức | Mục đích | Rủi ro |
+| Level | Purpose | Risk |
 |---|---|---|
-| ERROR/SEVERE | Lỗi cần xử lý | Throwable messages có thể lộ secrets |
-| WARN/WARNING | Suy giảm/cấu hình bất thường | Có thể log full URL hoặc identity |
-| INFO | Events vận hành thông thường | Audit vô tình ghi PII |
-| DEBUG/FINE | Chi tiết chẩn đoán | Dễ lộ header, body, SQL bindings |
-| TRACE/FINEST | Chi tiết sâu từng bước | Nguy cơ lộ lớn, log volume và overhead cao |
+| `ERROR`/`SEVERE` | Actionable errors | `Throwable` messages can expose secrets |
+| `WARN`/`WARNING` | Degradation/abnormal config | Can log full URLs or identities |
+| `INFO` | Normal operational events | Audits inadvertently recording PII |
+| `DEBUG`/`FINE` | Diagnostic details | Easily leaks headers, bodies, SQL bindings |
+| `TRACE`/`FINEST` | Deep step-by-step detail | High leak risk, huge volume and overhead |
 
-**Hạ từ DEBUG xuống INFO giúp giảm lượng dữ liệu, nhưng không bảo đảm rằng INFO không chứa token.** Redaction cần có trong thiết kế field và message, độc lập với mức severity.
+**Lowering `DEBUG` to `INFO` reduces volume, yet does not guarantee `INFO` contains no tokens.** Redaction belongs in field and message design, independent of severity level.
 
-### 16.2. Tomcat Connector và protocol debug
+### 16.2. Tomcat Connector and Protocol Debugging
 
-Khi bật logging chi tiết của các lớp xử lý HTTP hoặc TLS, log có thể chứa thông tin request/response, lỗi parse hoặc metadata về kết nối tùy phiên bản và logger. Không bật FINEST/TRACE trong production lâu dài chỉ để điều tra một lỗi lẻ. Nên:
+Enabling verbose logging on HTTP or TLS classes can capture request/response details, parse failures, or connection metadata depending on version and logger. Never leave `FINEST`/`TRACE` enabled long-term in production to chase a single bug. Instead:
 
-1. Tái hiện lỗi trong staging với dữ liệu giả.
-2. Nếu bắt buộc bật log chi tiết trên production, dùng thời gian ngắn, phạm vi node/logger được giới hạn, approval và monitoring.
-3. Xác định output sink và retention trước khi bật.
-4. Sau khi kết thúc, khôi phục log level và rà soát xem có secrets bị thu thập không.
+1. Reproduce the error in staging with synthetic data.
+2. If verbose production logging is unavoidable, use a short window, narrow node/logger scope, approval, and monitoring.
+3. Verify output sinks and retention before enabling.
+4. Afterward, restore baseline levels and audit whether secrets were captured.
 
-### 16.3. Application logging cấu hình ở framework
+### 16.3. Application Logging Is Configured in the Framework
 
-Spring Boot/Logback/Log4j có nhiều cách cấu hình logger levels, appenders và encoders. Một vài thư viện có tính năng **HTTP request/response logging tự động**; nếu bật debug, phải kiểm tra riêng các thư viện xử lý security, OAuth/OIDC, JDBC, ORM, REST clients và tracing.
+Spring Boot/Logback/Log4j offer many ways to set logger levels, appenders, and encoders. Some libraries feature **automatic HTTP request/response logging**; when enabling debug, check security, OAuth/OIDC, JDBC, ORM, REST client, and tracing libraries separately.
 
-Không dùng một bộ redaction riêng của Logback để mặc định kết luận JULI, proxy access log và APM của Tomcat đã được che theo cùng quy tắc.
+Never assume a Logback redaction rule automatically scrubs Tomcat JULI, proxy access logs, and APM telemetry.
 
-### 16.4. Không sửa logging.properties để giả định log cũ được xóa
+### 16.4. Editing `logging.properties` Does Not Erase Old Logs
 
-Một thay đổi pattern/level thường chỉ áp dụng cho **dòng log mới** sau khi cấu hình có hiệu lực. File log cũ, file đã rotate, compressed archive, backup và bản sao trên SIEM vẫn có thể chứa secrets. Nếu có incident, phải xử lý bản sao và thu hồi credential theo quy trình, không chỉ sửa file cấu hình.
+Pattern/level changes apply only to **new log lines** after the config takes effect. Old files, rotated files, compressed archives, backups, and SIEM copies may still contain secrets. During an incident, remediate existing copies and revoke credentials per procedure rather than merely editing config files.
 
-## 17. Reverse proxy, CDN, WAF và ingress cũng phải được che
+## 17. Reverse Proxies, CDNs, WAFs, and Ingresses Must Also Be Redacted
 
-Một request có thể kết thúc TLS ở NGINX, HAProxy, Apache HTTP Server, cloud load balancer hoặc ingress controller trước khi vào Tomcat. Mỗi thành phần có access log, error log và debug facilities độc lập.
+A request may terminate TLS at NGINX, HAProxy, Apache HTTP Server, a cloud load balancer, or an ingress controller before reaching Tomcat. Each component has independent access logs, error logs, and debug facilities.
 
-### 17.1. NGINX: tránh raw request
+### 17.1. NGINX: Avoid Raw Requests
 
-Một cấu hình thường gặp:
+A common configuration:
 
 ~~~nginx
 log_format combined_unsafe '$remote_addr - $remote_user [$time_local] '
@@ -1000,7 +1000,7 @@ log_format combined_unsafe '$remote_addr - $remote_user [$time_local] '
                            '"$http_referer" "$http_user_agent"';
 ~~~
 
-`$request` có thể chứa query; `$http_referer` có thể chứa URL kèm token. Ví dụ format tối thiểu:
+`$request` can include queries; `$http_referer` can carry URLs with tokens. Minimal format example:
 
 ~~~nginx
 log_format minimized 'status=$status method=$request_method '
@@ -1009,51 +1009,51 @@ log_format minimized 'status=$status method=$request_method '
 access_log /var/log/nginx/access_minimized.log minimized;
 ~~~
 
-Đây chỉ là **snippet minh họa**, không thay thế cấu hình đầy đủ của NGINX. Có thể cần thêm route ID an toàn/trusted request ID theo kiến trúc. Nếu cần thống kê IP bảo mật, dùng policy riêng với quyền truy cập/retention hạn chế.
+This is an **illustrative snippet**, not a full NGINX config. Add safe route IDs or trusted request IDs per architecture. For security IP analytics, apply a separate policy with tight access and retention.
 
-Chỉ sửa Tomcat AccessLogValve không giúp nếu NGINX vẫn log `$request_uri` hoặc `$request`. Cần rà soát từng `log_format` trên từng server/location và logging của WAF/CDN.
+Fixing Tomcat `AccessLogValve` alone achieves nothing if NGINX still logs `$request_uri` or `$request`. Audit every `log_format` across all servers/locations as well as WAF/CDN logging.
 
-### 17.2. HAProxy: dùng format được kiểm soát
+### 17.2. HAProxy: Use Controlled Formats
 
-HAProxy HTTP logging có thể ghi HTTP request line, headers/captured fields hoặc các biến do `log-format` khai báo. Trước khi bật custom log format, nên kiểm tra việc sử dụng request URI, captured headers, cookies, query variables và error snapshots.
+HAProxy HTTP logging can record HTTP request lines, captured headers/fields, or variables declared in `log-format`. Before enabling custom formats, review usage of request URIs, captured headers, cookies, query variables, and error snapshots.
 
-Một cấu hình tối thiểu có thể chỉ chọn status, method và thời gian xử lý theo biến HAProxy được tài liệu của phiên bản đó hỗ trợ. Không copy tùy ý Apache/Tomcat pattern sang HAProxy vì cú pháp khác nhau.
+A minimal configuration logs only status, method, and processing time using variables supported by your exact HAProxy version. Never blindly copy Apache/Tomcat patterns into HAProxy since syntax differs.
 
-### 17.3. Apache HTTP Server access logs
+### 17.3. Apache HTTP Server Access Logs
 
-Trong Apache HTTP Server, pattern dùng `%r` thường ghi request line (có query), và `%{Referer}i` lấy request header. Không mặc định `LogFormat combined` an toàn cho URL có token. Chọn pattern chỉ có các field được cho phép, bảo đảm proxy và Tomcat cùng thực hiện minimization.
+In Apache HTTP Server, patterns using `%r` record the request line (including queries), and `%{Referer}i` reads the request header. Never assume `LogFormat combined` is safe for URLs carrying tokens. Pick allowlisted fields so both the proxy and Tomcat enforce minimization.
 
-### 17.4. Error pages của proxy
+### 17.4. Proxy Error Pages
 
-Ngay cả khi Tomcat trả lỗi an toàn, reverse proxy vẫn có thể phát sinh 502/503/504 chứa upstream hostname, path hoặc diagnostic details tùy cấu hình. Thiết kế proxy error page thống nhất, không đưa nguyên request target và internal addresses vào body. Kiểm tra phản hồi khi **backend Tomcat không kết nối được** vì khi đó Servlet error handler hoàn toàn không chạy.
+Even when Tomcat returns safe errors, reverse proxies can emit 502/503/504 pages exposing upstream hostnames, paths, or diagnostic details depending on configuration. Design uniform proxy error pages omitting raw request targets and internal addresses. Test responses when **backend Tomcat is unreachable**, since Servlet error handlers do not execute at all then.
 
-### 17.5. Khi nào cần một security log riêng?
+### 17.5. When Is a Separate Security Log Needed?
 
-WAF và IDS đôi khi cần ghi request metadata chi tiết để điều tra abuse. Không có nghĩa phải cho phép mọi developer đọc raw WAF logs. Nếu telemetry bảo mật buộc phải giữ một số input nhạy cảm:
+WAFs and IDSs sometimes need detailed request metadata to investigate abuse. That does not mean all developers should read raw WAF logs. When security telemetry must retain sensitive inputs:
 
-- Định nghĩa mục đích và pháp lý rõ.
-- Giới hạn fields, sampling, độ dài và thời gian lưu.
-- Restrict access/dual control cho trường nhạy cảm.
-- Mã hóa, audit truy cập và xóa đúng vòng đời.
-- Đặt guardrail chống logging passwords, cookies, token, payment data theo khả năng công cụ.
+- Define clear purpose and legal basis.
+- Cap fields, sampling, lengths, and retention duration.
+- Enforce restricted access/dual control on sensitive fields.
+- Encrypt, audit reads, and purge per lifecycle.
+- Add guardrails against logging passwords, cookies, tokens, and payment data where supported.
 
-Kênh bảo mật vẫn nên ưu tiên metadata/safe indicators; raw payload phải là ngoại lệ, không phải default.
+Even security channels should favor safe metadata/indicators; raw payloads must be the exception, not the default.
 
-## 18. APM, OpenTelemetry, distributed tracing và error trackers
+## 18. APM, OpenTelemetry, Distributed Tracing, and Error Trackers
 
-Ứng dụng Tomcat có thể tự động phát spans/metrics/logs qua OpenTelemetry Java agent, OpenTelemetry SDK hoặc APM của bên thứ ba. Những hệ thống này rất hữu ích để điều tra request xuyên nhiều services, nhưng cũng thường thu thập dữ liệu từ URL, request/response headers, SQL và exception.
+Tomcat apps may automatically emit spans/metrics/logs via the OpenTelemetry Java agent, SDK, or third-party APMs. These systems aid cross-service troubleshooting yet frequently capture URLs, request/response headers, SQL, and exceptions.
 
-### 18.1. Không đặt raw URL làm span name
+### 18.1. Never Use Raw URLs as Span Names
 
-Ví dụ tệ:
+Bad example:
 
 ~~~text
 Span name = GET /customers/alice@example.test/orders/42?token=lab-secret
 ~~~
 
-Tên span vừa chứa dữ liệu nhạy cảm vừa tạo **high cardinality**, gây tăng volume và khó tổng hợp.
+The span name leaks sensitive data and creates **high cardinality**, inflating volume and hurting aggregation.
 
-Lựa chọn tốt hơn:
+Better choice:
 
 ~~~text
 Span name = GET /customers/{customerId}/orders/{orderId}
@@ -1063,41 +1063,41 @@ Span attributes:
   http.response.status_code = 200
 ~~~
 
-Tên attribute và cách dùng tùy theo phiên bản **OpenTelemetry Semantic Conventions**. Các instrumentation cũ có thể dùng `http.url`; conventions mới thường tách `url.full`, `url.path`, `url.query` và `http.route`. Không chỉ xem span name: rà soát **toàn bộ span attributes** và baggage vì raw URL có thể còn được xuất dưới tên field khác.
+Attribute names and usage vary by **OpenTelemetry Semantic Conventions** version. Older instrumentation may emit `http.url`; newer conventions split `url.full`, `url.path`, `url.query`, and `http.route`. Look beyond span names: audit **all span attributes** and baggage, as raw URLs can appear under other keys.
 
-### 18.2. Baggage và user identity
+### 18.2. Baggage and User Identity
 
-OpenTelemetry baggage thường đi theo request qua nhiều services. Nếu developer đặt:
+OpenTelemetry baggage propagates across services with requests. If a developer sets:
 
 ~~~text
 baggage: user.email=alice@example.test,session=lab-session-id
 ~~~
 
-dữ liệu có thể lan đến nhiều hệ thống và xuất hiện trong debug/traces ngoài ý muốn. **Không đặt password, token, session ID hoặc PII thô vào baggage**. Nếu cần tenant hoặc service correlation, dùng pseudonymous, scoped identifier theo chính sách, và chỉ propagate những field đã được phê duyệt.
+that data spreads across downstream systems and surfaces unexpectedly in debug/traces. **Never put passwords, tokens, session IDs, or raw PII in baggage.** For tenant or service correlation, use scoped pseudonymous identifiers per policy and propagate only approved fields.
 
-### 18.3. Sampling không phải redaction
+### 18.3. Sampling Is Not Redaction
 
-Lấy mẫu 10% traces vẫn có thể ghi một token đặc biệt có giá trị cao nếu request chứa token được chọn. Sampling giảm volume/chi phí, **không tạo bảo đảm rằng bí mật sẽ không bị ghi**. Redaction/minimization phải xảy ra **trước khi** sampling/exporter chuyển dữ liệu.
+Sampling 10% of traces can still capture a high-value token if that request is sampled. Sampling reduces volume/cost; **it provides zero guarantee against recording secrets**. Redaction/minimization must run **before** sampling/exporters transmit data.
 
-### 18.4. Exception events và stacktrace attributes
+### 18.4. Exception Events and Stacktrace Attributes
 
-Tracing instrumentation có thể tạo exception event chứa `exception.message`, `exception.stacktrace` hoặc các field tương đương. Một central exception handler của ứng dụng không bảo đảm APM đã ẩn chúng. Cần kiểm tra:
+Tracing instrumentation can emit exception events carrying `exception.message`, `exception.stacktrace`, or equivalent fields. A centralized application exception handler does not guarantee the APM hid them. Check:
 
-- Auto-instrumentation có capture exception message/stack hay không.
-- HTTP request/response headers nào được capture.
-- URL attributes có query/raw path không.
-- DB instrumentation có ghi statement text và parameters không.
-- Exporters/processors có áp dụng attribute filtering **trước khi gửi ra ngoài** không.
+- Does auto-instrumentation capture exception messages/stacks?
+- Which HTTP request/response headers are captured?
+- Do URL attributes include queries/raw paths?
+- Does DB instrumentation log statement text and bind parameters?
+- Do exporters/processors filter attributes **before shipping externally**?
 
-### 18.5. Trường user ID có cần thiết?
+### 18.5. Is a User ID Field Necessary?
 
-Để phân tích lỗi theo tenant/user, nên xác định rõ mục đích và quyền truy cập. Nếu một hệ thống APM external không cần user identity, **không gửi** field đó. Nếu cần correlation theo account, dùng identifier đã được cân nhắc về khả năng liên kết dữ liệu và retention, không dùng email làm default.
+To analyze errors by tenant/user, establish clear purpose and access control. If an external APM does not need user identities, **do not send** that field. When account correlation is required, use an identifier reviewed for linkability and retention, never email addresses by default.
 
-## 19. Lưu trữ, quyền truy cập và vòng đời của log
+## 19. Storage, Access Control, and Log Lifecycle
 
-Ngay cả dữ liệu log đã được giảm thiểu vẫn cần bảo vệ vì có thể cho thấy hành vi và lịch sử truy cập. Dữ liệu raw lỡ thu thập càng cần hạn chế nghiêm ngặt.
+Even minimized logs require protection because they reveal usage patterns and access history. Any raw data accidentally captured requires even tighter restriction.
 
-### 19.1. Các tầng lưu trữ phổ biến
+### 19.1. Common Storage Tiers
 
 ~~~mermaid
 flowchart TD
@@ -1110,45 +1110,45 @@ flowchart TD
     E --> G[(Backups / snapshots / archive)]
 ~~~
 
-Nếu log chứa bí mật, xóa local file trên Tomcat **không** xóa được các bản đã được truyền tới collector, indexer, dashboard cached results hoặc backups. Có thể có cả dữ liệu trong debug artifact/ticket liên quan.
+If logs contain secrets, deleting local files on Tomcat **does not** erase copies already shipped to collectors, indexers, cached dashboard results, or backups. Data may also linger in debug artifacts or support tickets.
 
-### 19.2. Chính sách vận hành
+### 19.2. Operational Policies
 
-| Kiểm soát | Vì sao cần |
+| Control | Why Needed |
 |---|---|
-| Data inventory | Biết log nào chứa PII/secrets, ở đâu |
-| Least privilege | Developer/operator chỉ đọc service, environment và log class cần thiết |
-| Encryption in transit | Log shipping không bị đọc giữa collector và storage |
-| Encryption at rest | Hạn chế lộ dữ liệu nếu storage media bị truy cập |
-| Retention | Không giữ log nhạy cảm lâu hơn mục đích vận hành và yêu cầu pháp lý |
-| Audit queries/exports | Biết ai xem và export dữ liệu |
-| Redaction at source | Giảm cơ hội tạo bản sao raw sensitive data |
-| Backup/snapshot policy | Tránh giữ bản sao vĩnh viễn sau khi log chính đã xóa |
-| Incident process | Xử lý khi thấy credential/PII trong bất kỳ sink nào |
+| Data inventory | Know which logs contain PII/secrets and where they live |
+| Least privilege | Developers/operators read only needed services, envs, and log classes |
+| Encryption in transit | Prevents interception between collectors and storage |
+| Encryption at rest | Limits exposure if storage media is accessed |
+| Retention | Never keep sensitive logs longer than operational and legal needs |
+| Audit queries/exports | Track who viewed or exported data |
+| Redaction at source | Reduces creation of raw sensitive copies |
+| Backup/snapshot policy | Prevents permanent retention after primary logs expire |
+| Incident process | Handles credentials/PII found in any sink |
 
-Không có một số ngày retention phù hợp cho tất cả dịch vụ. Phải dựa vào nhu cầu điều tra, chính sách bảo vệ dữ liệu, quy định ngành và khả năng xóa/thu hồi thực tế.
+No single retention period fits every service. Base it on forensic needs, data protection policy, industry regulations, and practical deletion/revocation capabilities.
 
-### 19.3. File permissions trên máy Tomcat
+### 19.3. File Permissions on Tomcat Hosts
 
-Log files, backup logs và cấu hình logging của `$CATALINA_BASE` cần quyền đọc/ghi phù hợp với account chạy Tomcat và operators được ủy quyền. Tránh thư mục log được phục vụ công khai bằng DefaultServlet/static mapping. Log rotation cần tạo file mới với quyền thích hợp; không tự chép log ra thư mục webroot chỉ để tiện download.
+Log files, rotated backups, and logging configs under `$CATALINA_BASE` need permissions limited to the Tomcat runtime account and authorized operators. Ensure log directories are never served publicly by `DefaultServlet` or static mappings. Log rotation must apply proper permissions to newly created files; never copy logs into the webroot for convenient downloading.
 
-### 19.4. Rotation và retention không phải phép che
+### 19.4. Rotation and Retention Are Not Redaction
 
-Tomcat `AccessLogValve` và JULI handlers có thể hỗ trợ rotation theo kiểu riêng; logging framework của WAR và proxy có chính sách rotation khác. Rotation giúp quản lý dung lượng, **không ngăn token bị ghi lúc đầu**. Một file đã rotate nhưng còn trong archive vẫn chứa bí mật.
+Tomcat `AccessLogValve` and JULI handlers support rotation in their own ways; WAR logging frameworks and proxies follow separate rotation policies. Rotation manages disk space, **not whether tokens were written initially**. Rotated files sitting in archives still hold secrets.
 
-### 19.5. Tách kênh log theo sensitivity
+### 19.5. Splitting Log Channels by Sensitivity
 
-Một thiết kế có thể chia:
+One architecture divides logs into:
 
-- **Operational access events:** status, route, duration, request ID; nhiều operator có thể xem.
-- **Security audit events:** auth outcomes, pseudonymous actor ID, policy reason; quyền hẹp và lưu trữ theo chính sách.
-- **Restricted diagnostics:** stack trace hoặc dữ liệu bổ sung có thể nhạy cảm; chỉ được tạo khi thật cần, lưu ngắn hạn và kiểm soát truy cập chặt.
+- **Operational access events:** status, route, duration, request ID; broader operator read access.
+- **Security audit events:** auth outcomes, pseudonymous actor ID, policy reason; narrow permissions and policy retention.
+- **Restricted diagnostics:** stack traces or potentially sensitive context; emitted only when needed, short-lived, tightly access-controlled.
 
-Tách sink chỉ giúp khi có **phân quyền thực sự**. Nếu tất cả sinks cuối cùng đổ chung vào một dashboard ai cũng xem được, ranh giới trên không còn hiệu lực.
+Splitting sinks works only with **real access boundaries**. If every sink funnels into one dashboard readable by everyone, those boundaries vanish.
 
-## 20. Kiểm thử rò rỉ bằng dữ liệu giả có dấu nhận biết
+## 20. Testing for Leaks Using Recognizable Dummy Canaries
 
-Không cần dùng password/token thật để kiểm thử khả năng masking. Tạo **synthetic canary** hoàn toàn vô hiệu và duy nhất:
+You do not need real passwords or tokens to test masking. Create completely inert, unique **synthetic canaries**:
 
 ~~~text
 LOG_CANARY_URL_20261128_X1
@@ -1157,22 +1157,22 @@ LOG_CANARY_BODY_20261128_X3
 LOG_CANARY_EXCEPTION_20261128_X4
 ~~~
 
-Các chuỗi này chỉ dành cho kiểm tra; không phải credential hợp lệ. Trước khi thử, xác định rõ phạm vi lab/staging và quyền đọc những nguồn log cần kiểm.
+These strings are strictly for testing and are not valid credentials. Before running tests, confirm lab/staging scope and read access to all target log sinks.
 
-### 20.1. URL/query test
+### 20.1. URL/Query Test
 
-Giả sử một ứng dụng test có endpoint `/test/echo`:
+Suppose a test app exposes `/test/echo`:
 
 ~~~bash
 curl --silent --show-error \
   'https://staging.example.test/test/echo?token=LOG_CANARY_URL_20261128_X1'
 ~~~
 
-Sau đó kiểm tra những nơi có thể phát sinh log: proxy, Tomcat access log, framework, APM và collector. Kỳ vọng với pattern an toàn: không có canary trong dữ liệu lưu trữ.
+Then inspect every potential log sink: proxy, Tomcat access log, framework, APM, and collector. Under a safe pattern, zero canaries appear in stored logs.
 
-**Không chạy phép thử này với token thật.** Trong shell history có thể xuất hiện URL của lệnh; vì đây là chuỗi giả vô hiệu nên rủi ro thấp hơn, nhưng vẫn không nên dùng payload khách hàng.
+**Never run this test with real tokens.** Commands can remain in shell history; inert dummy strings reduce risk, yet never use customer payloads either.
 
-### 20.2. Header test
+### 20.2. Header Test
 
 ~~~bash
 curl --silent --show-error \
@@ -1180,11 +1180,11 @@ curl --silent --show-error \
   'https://staging.example.test/test/echo'
 ~~~
 
-Mục tiêu là xác minh log không ghi canary từ header `Authorization`. Nếu endpoint trả 401 là bình thường; test **không yêu cầu** bypass authentication.
+The goal is verifying logs do not record the canary from `Authorization`. Returning 401 is normal; the test **does not require** bypassing authentication.
 
-### 20.3. Body test
+### 20.3. Body Test
 
-Trong một endpoint staging được thiết kế nhận JSON giả:
+Against a staging endpoint designed to accept dummy JSON:
 
 ~~~bash
 curl --silent --show-error \
@@ -1194,82 +1194,82 @@ curl --silent --show-error \
   'https://staging.example.test/test/validate'
 ~~~
 
-Kiểm tra cả request logs, validation exceptions, APM spans và HTTP error body. Mục tiêu là không có canary xuất hiện ở log/trace hoặc phản hồi không được phép.
+Check request logs, validation exceptions, APM spans, and HTTP error bodies. The canary must not appear in unauthorized logs, traces, or responses.
 
-### 20.4. Exception test
+### 20.4. Exception Test
 
-Trong một test harness **không chứa dữ liệu thật**, tạo một exception message có canary, ví dụ:
+In a test harness **with zero real data**, throw an exception message containing a canary:
 
 ~~~java
 throw new IllegalStateException(
         "Synthetic failure: LOG_CANARY_EXCEPTION_20261128_X4");
 ~~~
 
-Nếu ứng dụng hoặc APM tự động ghi Throwable raw, canary sẽ xuất hiện. Dựa trên kết quả để cấu hình handler/diagnostic sink an toàn hơn, nhưng không áp dụng cơ chế “bỏ mọi lỗi” khiến incident không thể điều tra.
+If the app or APM logs raw `Throwable`s automatically, the canary will surface. Use findings to harden handlers/diagnostic sinks without going to the extreme of "swallowing all errors" and blinding incident response.
 
-### 20.5. Ghi nhận kết quả theo từng sink
+### 20.5. Recording Results per Sink
 
-| Sink | URL canary | Header canary | Body canary | Exception canary |
+| Sink | URL Canary | Header Canary | Body Canary | Exception Canary |
 |---|---|---|---|---|
-| Tomcat AccessLogValve | Không được có | Không được có | Không được có | Không được có trong access entry |
-| Tomcat JULI | Kiểm tra | Kiểm tra | Kiểm tra | Theo chính sách restricted diagnostic |
-| Application logs | Không được có trong normal log | Không được có | Không được có | Không có trong normal log |
-| Reverse proxy access/error | Không được có | Không được có | Không được có | Không áp dụng hoặc kiểm tra nếu được truyền |
-| APM/traces | Không được có trong URL attrs | Không được có | Không được có | Theo chính sách exporter |
-| Central log store | Không được có | Không được có | Không được có | Theo sensitivity và policy |
-| HTTP error response | Không được có | Không được có | Không được có | Không được có |
+| Tomcat `AccessLogValve` | Must be absent | Must be absent | Must be absent | Must be absent from access entry |
+| Tomcat JULI | Verify | Verify | Verify | Per restricted diagnostic policy |
+| Application logs | Absent from normal logs | Must be absent | Must be absent | Absent from normal logs |
+| Reverse proxy access/error | Must be absent | Must be absent | Must be absent | N/A or check if forwarded |
+| APM/traces | Absent from URL attrs | Must be absent | Must be absent | Per exporter policy |
+| Central log store | Must be absent | Must be absent | Must be absent | Per sensitivity and policy |
+| HTTP error response | Must be absent | Must be absent | Must be absent | Must be absent |
 
-Các ngoại lệ về log diagnostic phải được giải thích, phân loại và phê duyệt; không coi việc canary xuất hiện ở restricted sink là tự động chấp nhận nếu policy **không cho phép** raw exception message.
+Any diagnostic-log exception must be documented, classified, and approved; do not treat a canary appearing in a restricted sink as automatically acceptable if policy **forbids** raw exception messages.
 
-### 20.6. Những đường đi kiểm thử thường bị bỏ sót
+### 20.6. Commonly Missed Test Paths
 
-- Request thành công 200 và request lỗi 400/401/403/404/500.
-- URL có dấu `?`, path chứa marker, encoded query và double-encoded marker.
-- Header có ký tự lạ/multiline hoặc dài hơn giới hạn.
-- POST JSON, form-urlencoded, multipart và request body bị parser từ chối.
-- Redirect/callback OAuth2 và trang password reset.
-- Request qua public proxy so với direct Tomcat ở mạng lab.
-- Async Servlet, error dispatch, timeout và client disconnect.
-- HTTP/1.1 so với HTTP/2 (lưu ý pseudo headers và proxy translation).
-- Request đi tới Host/Context không tồn tại, được Tomcat trả lỗi trước ứng dụng.
-- Logging sau WAR redeploy hoặc thay mức logger.
+- Successful 200 requests and 400/401/403/404/500 error requests.
+- URLs with `?`, markers in path segments, URL-encoded queries, and double-encoded markers.
+- Headers with unusual/multiline characters or exceeding length limits.
+- POST JSON, form-urlencoded, multipart, and bodies rejected by parsers.
+- OAuth2 redirects/callbacks and password-reset pages.
+- Traffic through the public proxy vs. direct Tomcat on lab networks.
+- Async Servlets, error dispatches, timeouts, and client disconnects.
+- HTTP/1.1 vs. HTTP/2 (watch pseudo-headers and proxy translation).
+- Requests targeting nonexistent Hosts/Contexts rejected by Tomcat before reaching apps.
+- Logging behavior after WAR redeploys or logger level changes.
 
-Sau khi chạy, cần tìm canary ở **tất cả các bản sao** trong giới hạn quyền truy cập, không chỉ xem `tail` của một file trên Tomcat. Hệ thống log collector có thể mất vài giây/phút để lập chỉ mục; dùng quy trình xác minh ingestion lag thay vì kết luận sạch quá sớm.
+After running tests, search for canaries across **all copies** within your access scope, not just `tail`ing one Tomcat file. Collectors can take seconds/minutes to index; account for ingestion lag before declaring a clean bill of health.
 
-## 21. Runbook khi token, password hoặc PII đã xuất hiện trong log
+## 21. Runbook When Tokens, Passwords, or PII Appear in Logs
 
-Phát hiện một token trong access log không chỉ là “bug cần xóa string”. Hãy coi đây là **sự cố dữ liệu** vì bí mật có thể đã được nhân bản sang log store, backup hoặc bộ nhớ đệm.
+Finding a token in an access log is not merely "a bug to scrub a string." Treat it as a **data incident**, because secrets may already be replicated into log stores, backups, or caches.
 
-### 21.1. Khoanh vùng và ngăn phát sinh thêm
+### 21.1. Contain and Stop Further Exposure
 
-1. **Xác nhận loại dữ liệu:** password, access token, refresh token, session ID, API key, PII, payment data hay metadata hạ tầng.
-2. **Đánh giá quyền truy cập:** những người, service accounts, vendors và exported datasets nào có thể đã xem dữ liệu?
-3. **Tắt nguồn thu thập không an toàn:** đổi Tomcat AccessLogValve `%r` sang pattern phù hợp, tắt header/body dump của Filter, sửa proxy log format và exporter/tracer.
-4. **Không dán bí mật vào ticket/chat:** thay bằng loại secret, fingerprint được phê duyệt hoặc mã incident; bảo vệ bằng chứng theo quy trình.
-5. **Đánh dấu thời gian và nguồn:** biết từ lúc nào tới lúc nào dữ liệu có thể bị ghi, service/instance nào, sink/backup nào.
+1. **Identify the data type:** password, access token, refresh token, session ID, API key, PII, payment data, or infrastructure metadata.
+2. **Assess access exposure:** which people, service accounts, vendors, and exported datasets could have viewed the data?
+3. **Shut off unsafe collection:** change Tomcat `AccessLogValve` `%r` to a safe pattern, disable Filter header/body dumps, fix proxy log formats and exporters/tracers.
+4. **Never paste secrets into tickets/chats:** reference secret type, an approved fingerprint, or incident ID; protect evidence per procedure.
+5. **Determine timeframe and sources:** identify start/end window, affected services/instances, and all sinks/backups.
 
-Nếu việc đổi logging configuration cần restart/redeploy, dùng quy trình an toàn để giảm downtime. Trong khi chờ sửa, có thể tạm giới hạn quyền đọc/ship log hoặc chặn endpoint tạo rò rỉ theo phê duyệt, nhưng không tự ý xóa bằng chứng quan trọng.
+If updating logging configs requires restarts/redeploys, follow safe procedures to minimize downtime. While deploying fixes, temporarily tighten log read/shipping access or block the leaking endpoint with approval—never blindly destroy critical forensic evidence.
 
-### 21.2. Thu hồi credential ngay khi cần
+### 21.2. Revoke Credentials Promptly When Needed
 
-Với credential còn hiệu lực, ưu tiên giảm rủi ro bị khai thác:
+For still-valid credentials, prioritize reducing exploitation risk:
 
-| Loại dữ liệu | Hành động |
+| Data Type | Action |
 |---|---|
-| Access token | Revoke nếu hệ thống hỗ trợ; cân nhắc thời hạn còn lại, scope và owner |
-| Refresh token | Thu hồi refresh token/session và phát hành lại an toàn |
-| Session cookie | Invalidate session liên quan; có thể yêu cầu user đăng nhập lại |
-| Password | Reset/rotate credential; đánh giá reuse và MFA |
-| API key/client secret | Thu hồi và tạo key mới; cập nhật các consumer hợp lệ |
-| DB password | Rotate database service account credentials với kế hoạch không gián đoạn |
-| One-time token | Vô hiệu hóa token, kiểm tra đã sử dụng hoặc bị replay chưa |
-| PII không phải credential | Theo quy trình privacy incident và nghĩa vụ thông báo tương ứng |
+| Access token | Revoke if supported; evaluate remaining TTL, scope, and owner |
+| Refresh token | Revoke refresh token/session and re-issue securely |
+| Session cookie | Invalidate affected sessions; require users to re-authenticate |
+| Password | Reset/rotate credentials; evaluate reuse and MFA |
+| API key/client secret | Revoke and issue new keys; update legitimate consumers |
+| DB password | Rotate database service account credentials with zero-downtime plan |
+| One-time token | Invalidate token; check whether already consumed or replayed |
+| Non-credential PII | Follow privacy incident procedures and applicable notification rules |
 
-Không trì hoãn rotate secret còn hiệu lực chỉ vì chưa xóa được mọi bản sao log. **Revoke/rotate làm giảm giá trị của bí mật bị lộ**, còn remediation storage cần xử lý song song.
+Never delay rotating an active secret just because every log copy hasn't been purged yet. **Revoking/rotating neutralizes the leaked secret's value**, while storage remediation proceeds in parallel.
 
-### 21.3. Kiểm soát bản sao và lưu trữ
+### 21.3. Remediate Copies and Storage
 
-Xác định vị trí:
+Locate all copies:
 
 ~~~mermaid
 flowchart TD
@@ -1285,160 +1285,160 @@ flowchart TD
     F --> G[Retention / purging / legal hold review]
 ~~~
 
-Không “xóa sạch ngay” khi tổ chức có yêu cầu lưu giữ bằng chứng incident hoặc legal hold; phối hợp security/privacy/legal để bảo toàn dấu vết cần thiết, giới hạn quyền truy cập và purging những bản không cần lưu theo chính sách. Một tác vụ xóa local log không thể thay thế rà soát indexes và backups.
+Do not "wipe everything immediately" if your organization requires preserving incident evidence or legal holds; coordinate with security/privacy/legal to preserve necessary artifacts, restrict access, and purge unneeded copies per policy. Deleting a local Tomcat log never substitutes for auditing indexes and backups.
 
-### 21.4. Kiểm tra đã khắc phục
+### 21.4. Verify Remediation
 
-Sau khi sửa:
+After fixing:
 
-- Dùng synthetic canaries của mục 20 để kiểm tra lại đúng trường gây lộ.
-- Xác minh patterns ở từng instance, đúng Host/Context và đúng backend proxy.
-- Kiểm tra error response với cả 4xx/5xx và lỗi trước Servlet.
-- Theo dõi log shipping/indexing của khoảng thời gian sau fix.
-- Xác nhận credentials cũ đã bị vô hiệu hóa.
-- Bổ sung regression tests để tránh bật lại raw logging khi upgrade Tomcat/framework.
+- Re-run Section 20 synthetic canaries against the exact leaking fields.
+- Verify patterns on every instance, Host/Context, and backend proxy.
+- Verify error responses across 4xx/5xx and pre-Servlet errors.
+- Monitor log shipping/indexing in the post-fix window.
+- Confirm old credentials are invalidated.
+- Add regression tests so Tomcat/proxy/framework upgrades do not re-enable raw logging.
 
-### 21.5. Báo cáo hậu sự cố
+### 21.5. Post-Incident Report
 
-Một postmortem nên trả lời:
+A postmortem should answer:
 
-1. Tại sao token được đưa vào URL hoặc header/body lại bị log?
-2. Điểm thu thập đầu tiên là gì: ứng dụng, Tomcat, proxy hay APM?
-3. Có bao nhiêu sinks/bản sao và retention window?
-4. Có bằng chứng token bị sử dụng trái phép hoặc dữ liệu bị truy vấn không?
-5. Credential đã revoke/rotate thế nào?
-6. Guardrails nào sẽ ngăn lặp: secure-by-default log format, review rule, canary test, CI check hay privacy approval?
+1. Why was the token placed in the URL or why were headers/bodies logged?
+2. What was the first collection point: app, Tomcat, proxy, or APM?
+3. How many sinks/copies existed and what were their retention windows?
+4. Is there evidence of unauthorized token usage or unauthorized log queries?
+5. How were credentials revoked/rotated?
+6. What guardrails prevent recurrence: secure-by-default log formats, review rules, canary tests, CI checks, or privacy reviews?
 
-Không kết luận “không có sự cố” chỉ vì người vận hành chưa thấy dữ liệu bị truy cập. Cần đánh giá theo dữ kiện và khả năng quan sát thực tế.
+Never conclude "no compromise occurred" simply because operators saw no access logs of abuse. Assess strictly based on facts and actual observability coverage.
 
-## 22. Troubleshooting theo triệu chứng
+## 22. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Path |
 |---|---|---|
-| Query token vẫn xuất hiện dù đã bỏ `%q` | `%r` còn ghi request line | Kiểm tra AccessLogValve pattern hiệu lực |
-| Bỏ `%r` nhưng vẫn lộ email | Email nằm trong URL path; `%U` còn được ghi | Dùng route template hoặc bỏ raw path |
-| Tomcat sạch nhưng SIEM còn token | Proxy/WAF/APM đang thu thập, hoặc bản ghi cũ | Phân biệt thời điểm, nguồn index và log provenance |
-| Access log vẫn có token sau khi thêm Valve mới | Valve cũ pattern `combined` vẫn hoạt động | Tìm các Valve ở Engine/Host/Context |
-| 500 response chứa stack trace | Ứng dụng tự ghi Throwable hoặc error handler framework mặc định | ErrorReportValve, `web.xml` error-page, framework handler |
-| 400 response lộ URL xấu | Parser/proxy sinh lỗi trước khi vào Servlet | Kiểm tra Connector/Host/proxy error response |
-| `ErrorReportValve` đã tắt report nhưng stack vẫn xuất hiện | Ứng dụng đã commit message hoặc trả JSON exception | Truy vết response origin |
-| Token nằm trong log SQL | ORM/JDBC logger in parameter bindings | Tắt parameter/body debug, dùng statement ID |
-| Token nằm trong distributed trace | Auto-instrumentation export raw URL/headers/exception | OTel processor/filter và capture config |
-| Session ID vẫn xuất hiện | Log `Cookie`/`Set-Cookie`/`%{JSESSIONID}c` | Xóa cấu hình field ấy tại mọi sink |
-| Request ID chứa newline/chuỗi lạ | Tin `X-Request-ID` của client trực tiếp | Tạo ID nội bộ, kiểm tra format/độ dài |
-| Log của user B chứa context user A | MDC/ThreadLocal chưa cleanup | `finally`, async context propagation, thread pool |
-| Không tra được route sau khi bỏ raw URL | Chưa thiết kế route ID trong structured event | Server-side route template và correlation ID |
-| Log bất thường nhiều entry giả | CRLF/log injection từ header/path | Không log raw field, structured encoding và bounded input |
-| Dữ liệu tiếp tục lộ sau restart một node | Nhiều instances không cùng cấu hình | Config drift, proxy replica, WAR versions |
-| Ghi INFO vẫn lộ secret | Exception message hoặc event ở INFO chứa secret | Redaction tại callsite, không dựa vào log level |
-| User thấy Tomcat version ở header nhưng error page sạch | HTTP Server header/proxy metadata riêng | Kiểm tra Connector/proxy headers riêng |
-| 404 của scanner in full path | Framework ghi unmatched URL | Dùng `unmatched_route` và optional restricted security telemetry |
+| Query token still appears after removing `%q` | `%r` still logs the request line | Check active `AccessLogValve` pattern |
+| Removed `%r` but email still leaks | Email is in URL path; `%U` still logged | Switch to route templates or omit raw paths |
+| Tomcat is clean, SIEM still shows tokens | Proxy/WAF/APM still collecting, or old records | Check timestamps, index source, and log provenance |
+| Access log still leaks tokens after adding new Valve | Old `combined` Valve still active | Find all Valves on Engine/Host/Context |
+| 500 response contains stack trace | App writes `Throwable` or default framework error handler | Check `ErrorReportValve`, `web.xml` error pages, framework handlers |
+| 400 response exposes ugly URL | Parser/proxy generates error before Servlet | Inspect Connector/Host/proxy error responses |
+| `ErrorReportValve` disabled report, stack still shows | App already committed message or returned JSON exception | Trace response origin |
+| Token appears in SQL logs | ORM/JDBC logger prints bind parameters | Disable parameter/body debug; use statement IDs |
+| Token appears in distributed traces | Auto-instrumentation exports raw URLs/headers/exceptions | Check OTel processors/filters and capture config |
+| Session ID still appears | Logging `Cookie`/`Set-Cookie`/`%{JSESSIONID}c` | Remove that field across all sinks |
+| Request ID has newlines/weird strings | Trusting client `X-Request-ID` directly | Mint internal IDs; validate format/length |
+| User B's logs hold user A's context | Uncleaned MDC/`ThreadLocal` | `finally`, async context propagation, thread pools |
+| Cannot trace routes after dropping raw URLs | Route ID missing from structured events | Server-side route templates and correlation IDs |
+| Logs show suspicious fake entries | CRLF/log injection via headers/paths | Never log raw fields; structured encoding and bounded inputs |
+| Leaks persist after restarting one node | Inconsistent config across instances | Config drift, proxy replicas, WAR versions |
+| `INFO` logs still leak secrets | Exception message or `INFO` event includes secrets | Redact at callsites; never rely on log level |
+| Client sees Tomcat version in header despite clean error page | Separate HTTP `Server` header/proxy metadata | Audit Connector/proxy headers separately |
+| Scanner 404s print full paths | Framework logs unmatched URLs | Use `unmatched_route` and optional restricted security telemetry |
 
-### 22.1. Chẩn đoán từng hop bằng request ID
+### 22.1. Diagnosing Hop-by-Hop with Request IDs
 
-Giả sử một request 500 qua:
+Suppose a 500 traverses:
 
 ~~~text
 Client -> NGINX -> Tomcat Connector -> orders.war -> PostgreSQL
 ~~~
 
-Thay vì mở raw logging toàn tuyến, thực hiện:
+Instead of turning on raw logging everywhere:
 
-1. Dùng request ID được gateway hoặc Tomcat tạo và validate.
-2. Đối chiếu timestamp và status tại NGINX.
-3. Xem Tomcat AccessLogValve có cùng request ID và duration không.
-4. Xem application event `internal_error` có error type, route và request ID.
-5. Xem database metrics/statement ID liên quan mà không ghi parameters.
-6. Tìm root cause trong restricted diagnostics đã được phê duyệt.
+1. Use a request ID generated and validated by the gateway or Tomcat.
+2. Check timestamp and status at NGINX.
+3. Check Tomcat `AccessLogValve` for the matching request ID and duration.
+4. Check app `internal_error` event for error type, route, and request ID.
+5. Check related database metrics/`statement_id` without logging parameters.
+6. Investigate root cause inside approved restricted diagnostics.
 
-Cách này giữ khả năng điều tra mà không cần lưu toàn bộ Authorization header hoặc raw request body.
+This preserves investigative power without storing full `Authorization` headers or raw request bodies.
 
-### 22.2. Khi đã tắt raw URL nhưng vẫn cần phân tích abuse
+### 22.2. When Raw URLs Are Disabled but Abuse Analysis Is Needed
 
-Cần phân biệt **security detection** và **operational access logging**. Dữ liệu đủ để phát hiện brute-force có thể là route, principal pseudonym, source network, kết quả auth, rate-limit decision và thời gian; không nhất thiết cần URL/token đầy đủ.
+Distinguish **security detection** from **operational access logging**. Detecting brute-force attacks usually needs route, pseudonymous principal, source network, auth outcome, rate-limit decision, and timestamp—not full URLs or tokens.
 
-Đối với payload attack patterns (SQL injection, traversal, scanner), WAF có thể tạo classification/reason code an toàn. Nếu bắt buộc lưu raw request để forensic, phải có chính sách restricted capture rõ ràng, không tự bật `%r` cho mọi user.
+For attack payload patterns (SQL injection, path traversal, scanners), WAFs can emit safe classifications/reason codes. If capturing raw requests is mandatory for forensics, enforce a clear restricted-capture policy rather than turning on `%r` for all users.
 
-## 23. Bài thực hành
+## 23. Lab Exercises
 
-Các bài tập dành cho **Tomcat lab hoặc staging** với dữ liệu giả. Không dùng token hợp lệ, database password thật hoặc hồ sơ khách hàng. Không chỉnh logging production ngoài quy trình change đã được phê duyệt.
+Exercises are for **Tomcat lab or staging** using synthetic data only. Never use valid tokens, real database passwords, or customer records. Never alter production logging outside approved change processes.
 
-### Bài 1: So sánh pattern kết hợp và pattern tối thiểu
+### Exercise 1: Comparing Combined vs. Minimal Patterns
 
-Tạo một WAR nhỏ với endpoint `/hello`. Ở môi trường lab, cấu hình lần lượt:
+Create a small WAR with `/hello`. In the lab, configure sequentially:
 
 ~~~text
 Pattern A: %h %l %u %t "%r" %s %b
 Pattern B: %t %m %s %D %b
 ~~~
 
-Gửi URL có marker `LOG_CANARY_URL_20261128_X1` trong query, đọc log của từng pattern và trả lời:
+Send a URL with `LOG_CANARY_URL_20261128_X1` in the query, inspect logs for each pattern, and answer:
 
-- Pattern nào có thể chứa query?
-- Pattern B có còn cung cấp status, method và latency không?
-- Nếu marker chuyển vào URL path, dùng `%U` có an toàn không?
+- Which pattern can capture queries?
+- Does Pattern B still provide status, method, and latency?
+- If the marker moves into the URL path, is `%U` safe?
 
-Mục tiêu là tự chứng minh **không ghi query/raw path**, không phải học một regex để vá token sau khi log.
+The goal is proving **not logging queries/raw paths**, not learning a regex to patch tokens after logging.
 
-### Bài 2: Ghi route template và request ID
+### Exercise 2: Logging Route Templates and Request IDs
 
-Tạo `@WebFilter` sinh UUID server-side và set attribute `requestId`. Cho Controller/Servlet set `safeRoute` là một tên đã được allowlist. Cấu hình AccessLogValve:
+Create a `@WebFilter` that generates a server-side UUID and sets attribute `requestId`. Have the Controller/Servlet set `safeRoute` to an allowlisted name. Configure `AccessLogValve`:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
        pattern="%t %m %s %D %{safeRoute}r %{requestId}r" />
 ~~~
 
-Gửi requests tới hai URL có tham số path khác nhau cùng route. Log kỳ vọng có **cùng route name** nhưng request IDs khác nhau, không chứa giá trị path.
+Send requests to two URLs with different path parameters matching the same route. Expected logs show **the same route name** with distinct request IDs and zero path parameter values.
 
-### Bài 3: Kiểm thử header và body redaction
+### Exercise 3: Testing Header and Body Redaction
 
-Gửi synthetic canaries vào `Authorization`, `Cookie`, `Referer` và body JSON. Bật những logger bình thường mà ứng dụng thực sự dùng (không bật raw request dump). Tìm marker trong local logs, proxy logs và APM. Nếu xuất hiện, ghi rõ nguồn nào đã capture, sửa tại nguồn rồi thử lại.
+Send synthetic canaries in `Authorization`, `Cookie`, `Referer`, and a JSON body. Enable only normal application loggers (no raw request dumps). Search for markers in local logs, proxy logs, and APM. If found, record which source captured them, fix at the source, and re-test.
 
-### Bài 4: ErrorReportValve và web.xml error-page
+### Exercise 4: `ErrorReportValve` and `web.xml` `error-page`
 
-Trong lab, tạo Servlet cố tình ném một `IllegalStateException` có marker:
+In the lab, create a Servlet intentionally throwing an `IllegalStateException` containing a marker:
 
 ~~~java
 throw new IllegalStateException(
         "Synthetic failure: LOG_CANARY_EXCEPTION_20261128_X4");
 ~~~
 
-So sánh HTTP response trước và sau khi bật `showReport="false"` / `showServerInfo="false"` và cấu hình error-page chung. Kết luận:
+Compare HTTP responses before and after enabling `showReport="false"` / `showServerInfo="false"` and configuring a generic error page. Conclude:
 
-1. Client có còn nhận exception message/stack trace không?
-2. Tomcat JULI hoặc app logger có còn ghi marker không?
-3. Error page có giữ status 500 và không để lộ metadata nội bộ không?
+1. Does the client still receive the exception message/stack trace?
+2. Does Tomcat JULI or the app logger still record the marker?
+3. Does the error page preserve status 500 without leaking internal metadata?
 
-### Bài 5: Kiểm thử lỗi trước Servlet
+### Exercise 5: Testing Pre-Servlet Errors
 
-Từ client lab, gửi một request bị Tomcat/parser từ chối do request target hoặc header không hợp lệ. Quan sát response 400, error page và proxy logs. Chỉ dùng chuỗi giả và test có kiểm soát, **không** gửi payload độc hại hay tải lớn.
+From a lab client, send a request rejected by Tomcat/parser due to an invalid request target or header. Observe the 400 response, error page, and proxy logs. Use only inert strings and controlled tests—**never** malicious payloads or heavy load.
 
-Mục tiêu: xác nhận WAR-level error-page không phải lớp bảo vệ duy nhất khi request không vào Servlet.
+Goal: verify WAR-level error pages are not the only defense layer when requests never reach Servlets.
 
-### Bài 6: Truy tìm dữ liệu ở distributed tracing
+### Exercise 6: Hunting Data in Distributed Tracing
 
-Trên môi trường staging có APM/OTel, gọi endpoint với query canary. Tìm marker trong:
+In a staging environment with APM/OTel, call an endpoint with a query canary. Search for the marker in:
 
 - Span names.
-- URL attributes (`url.full`, `url.query`, `http.url` nếu có).
+- URL attributes (`url.full`, `url.query`, `http.url` if present).
 - Exception events.
 - Baggage.
 - Exported logs.
 
-Xóa raw URL capture hoặc cấu hình processor/attribute filtering thích hợp rồi xác minh lại. Không coi sampling là cách che.
+Remove raw URL capture or configure proper processors/attribute filtering and re-verify. Never treat sampling as redaction.
 
-### Bài 7: Chứng minh MDC được cleanup
+### Exercise 7: Proving MDC Cleanup
 
-Cho nhiều requests chạy trên cùng Servlet worker pool với correlation IDs khác nhau. Trên luồng xử lý đồng bộ, xác minh log không mang ID của request trước. Sau đó thử `AsyncContext` hoặc Executor, phân tích khi nào MDC không tự truyền và cách framework context propagation hỗ trợ.
+Run multiple requests through the same Servlet worker pool with distinct correlation IDs. On synchronous paths, verify logs never carry a prior request's ID. Then test `AsyncContext` or an Executor, analyzing when MDC stops propagating automatically and how framework context propagation helps.
 
-### Bài 8: Diễn tập lộ API key giả
+### Exercise 8: Synthetic API Key Leak Drill
 
-Trong môi trường lab, giả định token `LOG_CANARY_HEADER_20261128_X2` đã bị ghi bởi proxy. Thiết kế incident report: nguồn, khoảng thời gian, sinks đã index, account/role có thể truy cập, revoke/rotation giả định, purge theo chính sách và regression test. Mục tiêu là luyện quy trình, không cần sử dụng credential thật.
+In the lab, assume `LOG_CANARY_HEADER_20261128_X2` was logged by the proxy. Draft an incident report: source, timeframe, indexed sinks, accounts/roles with access, simulated revocation/rotation, policy-based purge, and regression tests. The goal is practicing the workflow without using real credentials.
 
-### Bài 9: Review pull request logging
+### Exercise 9: Reviewing a Logging Pull Request
 
-Một developer đề xuất:
+A developer proposes:
 
 ~~~java
 logger.info("request {}", request.getRequestURL());
@@ -1446,58 +1446,58 @@ logger.debug("headers {}", allHeaders);
 logger.error("database failed", exception);
 ~~~
 
-Hãy review từng dòng: field nào có thể lộ, có cần log không, thay bằng safe event nào và khi cần stack trace thì lưu trong sink nào. Chú ý `getRequestURL()` thường không bao gồm query; **đừng vì thế kết luận** việc log raw path hoặc các trường khác đã an toàn. `getQueryString()` và reverse proxy logs có thể vẫn ghi query.
+Review each line: what fields might leak, whether logging is necessary, what safe event should replace it, and where stack traces belong if needed. Note that `getRequestURL()` normally omits queries; **do not conclude from that** that logging raw paths or other fields is safe. `getQueryString()` and reverse proxy logs may still capture queries.
 
-## 24. Checklist production
+## 24. Production Checklist
 
-- [ ] Có data classification cho URL, header, cookie, body, exception và identity.
-- [ ] Không truyền password/API key/refresh token qua URL trong thiết kế API thông thường.
-- [ ] Những flow bắt buộc có token trong URL dùng token ngắn hạn, one-time, Referrer-Policy và URL sạch sau sử dụng.
-- [ ] Tomcat AccessLogValve không ghi `%r`/`%q` khi URL/query có thể chứa bí mật.
-- [ ] Nếu ghi `%U`, đã đánh giá path có PII/token hay không; ưu tiên route template.
-- [ ] Không có directive log `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, API key hoặc session ID.
-- [ ] Không mặc định log Referer, User-Agent, Location hoặc arbitrary request attributes.
-- [ ] Access log pattern hiệu lực được kiểm tra ở Engine/Host/Context; không còn Valve khác ghi raw request.
-- [ ] Reverse proxy/CDN/WAF/ingress log formats được rà soát độc lập với Tomcat.
-- [ ] Structured application logging chỉ gồm các field được allowlist; không serialize toàn DTO/request.
-- [ ] Route name được tạo từ server-side mapping, không từ raw path của client.
-- [ ] Internal request ID được tạo/validate, giới hạn format và độ dài.
-- [ ] MDC/ThreadLocal được cleanup trong `finally`; có chiến lược propagation cho async.
-- [ ] Không log exception message/stack trace chưa được phân loại vào sink rộng rãi.
-- [ ] SQL/ORM/JDBC log không chứa query bind values hoặc connection strings có credential.
-- [ ] `ErrorReportValve` và error pages không đưa stack trace, server info hoặc raw request vào HTTP response.
-- [ ] Test lỗi 400/401/403/404/500, kể cả lỗi trước Servlet và sau proxy.
-- [ ] Server header/fingerprinting được đánh giá riêng; không coi `showServerInfo` là toàn bộ hardening.
-- [ ] Debug/TRACE logging có guardrails, thời hạn, phạm vi node và approval.
-- [ ] OpenTelemetry/APM không export raw `url.full`/`url.query`, token headers, baggage PII hoặc exception data ngoài policy.
-- [ ] Log injection/CRLF, Unicode control chars và very-long inputs được kiểm thử.
-- [ ] Log storage dùng least privilege, encryption, audit, retention và backup policy rõ.
-- [ ] Canary tests xác minh tất cả sinks đã được che **trước khi** export/ingestion.
-- [ ] Có runbook khi phát hiện credential trong log: khoanh vùng, revoke, rotate, storage remediation, follow-up.
-- [ ] Có regression tests để thay đổi Tomcat/Proxy/framework không khôi phục raw logging.
-- [ ] Quá trình review/privacy/security kiểm tra log field mới trước khi phát hành.
+- [ ] Data classification exists for URLs, headers, cookies, bodies, exceptions, and identities.
+- [ ] Passwords/API keys/refresh tokens are never passed in URLs in normal API designs.
+- [ ] Flows requiring URL tokens use short-lived, single-use tokens, `Referrer-Policy`, and clean post-use redirects.
+- [ ] Tomcat `AccessLogValve` omits `%r`/`%q` whenever URLs/queries may contain secrets.
+- [ ] If logging `%U`, paths are audited for PII/tokens; route templates are preferred.
+- [ ] Zero directives log `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, API keys, or session IDs.
+- [ ] `Referer`, `User-Agent`, `Location`, and arbitrary request attributes are not logged by default.
+- [ ] Effective access log patterns are audited across Engine/Host/Context; no leftover Valve logs raw requests.
+- [ ] Reverse proxy/CDN/WAF/ingress log formats are audited independently from Tomcat.
+- [ ] Structured application logs include only allowlisted fields; whole DTOs/requests are never serialized.
+- [ ] Route names come from server-side mappings, never raw client paths.
+- [ ] Internal request IDs are minted/validated with bounded format and length.
+- [ ] MDC/`ThreadLocal` are cleared in `finally`; async paths have explicit context propagation.
+- [ ] Unclassified exception messages/stack traces are not sent to broad-access sinks.
+- [ ] SQL/ORM/JDBC logs omit bind values and credential-bearing connection strings.
+- [ ] `ErrorReportValve` and error pages omit stack traces, server info, and raw requests from HTTP responses.
+- [ ] Tested 400/401/403/404/500 error responses, including pre-Servlet and behind-proxy errors.
+- [ ] `Server` headers/fingerprinting are assessed separately; `showServerInfo` is not treated as total hardening.
+- [ ] `DEBUG`/`TRACE` logging has guardrails, deadlines, node scoping, and approvals.
+- [ ] OpenTelemetry/APM does not export raw `url.full`/`url.query`, token headers, PII baggage, or unreviewed exception data.
+- [ ] Log injection/CRLF, Unicode control chars, and oversized inputs are tested.
+- [ ] Log storage enforces least privilege, encryption, auditing, retention, and clear backup policies.
+- [ ] Canary tests verify all sinks are redacted **before** export/ingestion.
+- [ ] Incident runbooks exist for credentials found in logs: containment, revocation, rotation, storage remediation, follow-up.
+- [ ] Regression tests ensure Tomcat/proxy/framework upgrades do not reintroduce raw logging.
+- [ ] Privacy/security reviews inspect new log fields prior to release.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**Log an toàn bắt đầu từ quyết định không ghi dữ liệu nhạy cảm.** Với Tomcat, `AccessLogValve` có thể vô tình ghi token/PII thông qua `%r`, `%q`, `%U`, request/response headers và cookie directives. Một pattern tối thiểu gồm method, status, duration và request ID, kết hợp route template do ứng dụng tạo, thường đủ để chẩn đoán nhiều tình huống mà không cần giữ raw URL.
+**Safe logging begins with deciding not to record sensitive data.** On Tomcat, `AccessLogValve` can inadvertently capture tokens/PII via `%r`, `%q`, `%U`, request/response headers, and cookie directives. A minimal pattern with method, status, duration, and request ID paired with an application-generated route template usually diagnoses most issues without keeping raw URLs.
 
-**Một hệ thống có nhiều điểm ghi log:** Tomcat JULI, access logs, Servlet/framework, JDBC/ORM, reverse proxy, WAF, APM và central storage. Che tại một sink không đảm bảo các sink khác sạch. Sử dụng structured logging với allowlist, server-generated correlation ID, kiểm soát MDC/async và không dump body/header/Throwable chưa được phân loại.
+**A system has many log writers:** Tomcat JULI, access logs, Servlets/frameworks, JDBC/ORM, reverse proxies, WAFs, APMs, and central storage. Redacting in one sink does not keep other sinks clean. Use allowlist structured logging, server-generated correlation IDs, disciplined MDC/async handling, and avoid dumping bodies, headers, or unreviewed `Throwable`s.
 
-**Thông báo lỗi cho client phải ngắn gọn và không tiết lộ nội bộ.** `ErrorReportValve` của Tomcat và `<error-page>` trong `web.xml` là các lớp bảo vệ khác nhau; lỗi trước Servlet hoặc do proxy tạo phải được kiểm tra riêng. Không phản hồi `exception.getMessage()`, stack trace, database URL hoặc dữ liệu người dùng trong raw path.
+**Client-facing error messages must be concise and reveal no internals.** Tomcat's `ErrorReportValve` and `web.xml` `<error-page>` are separate defense layers; pre-Servlet and proxy errors must be tested independently. Never return `exception.getMessage()`, stack traces, database URLs, or user data from raw paths.
 
-Sau cùng, **canary testing và incident response** quyết định liệu chính sách trên giấy có vận hành thật hay không. Kiểm tra cả lỗi 4xx/5xx, raw URL/query, headers, body, exception, proxy và traces; nếu phát hiện credential đã bị ghi, hãy **thu hồi/rotate trước**, rà soát các bản sao, giảm quyền truy cập và bổ sung regression tests thay vì chỉ xóa một dòng log.
+Ultimately, **canary testing and incident response** decide whether paper policies actually hold in practice. Test 4xx/5xx errors, raw URLs/queries, headers, bodies, exceptions, proxies, and traces; if a credential is ever logged, **revoke/rotate first**, audit all copies, tighten access, and add regression tests rather than merely deleting one log line.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat – The Valve Component](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html): AccessLogValve, pattern directives, ErrorReportValve và các thuộc tính liên quan.
-- [Apache Tomcat – Logging in Tomcat](https://tomcat.apache.org/tomcat-11.0-doc/logging.html): JULI, `logging.properties` và logging ở container/application.
-- [Apache Tomcat – Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html): hardening production và cách giảm thông tin nhạy cảm.
-- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/): error pages, HTTP request API, dispatch và Servlet lifecycle.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu không nên log, injection, kiểm soát truy cập và kiểm thử.
-- [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html): tránh tiết lộ stack traces và lỗi nội bộ.
-- [OWASP Information Exposure Through an Error Message](https://owasp.org/www-community/Improper_Error_Handling): các rủi ro khi lỗi hiển thị chi tiết.
-- [OpenTelemetry Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): HTTP route, URL fields, exception events và tracing metadata.
-- [NGINX HTTP Log Module](https://nginx.org/en/docs/http/ngx_http_log_module.html): log_format và access_log phía proxy.
-- [Apache HTTP Server mod_log_config](https://httpd.apache.org/docs/2.4/mod/mod_log_config.html): request line, headers và access log format.
+- [Apache Tomcat – The Valve Component](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html): `AccessLogValve`, pattern directives, `ErrorReportValve`, and related attributes.
+- [Apache Tomcat – Logging in Tomcat](https://tomcat.apache.org/tomcat-11.0-doc/logging.html): JULI, `logging.properties`, and container/application logging.
+- [Apache Tomcat – Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html): production hardening and minimizing sensitive disclosures.
+- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/): error pages, HTTP request APIs, dispatching, and Servlet lifecycle.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): what not to log, injection, access controls, and testing.
+- [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html): preventing stack trace and internal error exposure.
+- [OWASP Information Exposure Through an Error Message](https://owasp.org/www-community/Improper_Error_Handling): risks of verbose error details.
+- [OpenTelemetry Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): HTTP routes, URL fields, exception events, and tracing metadata.
+- [NGINX HTTP Log Module](https://nginx.org/en/docs/http/ngx_http_log_module.html): `log_format` and proxy-side `access_log`.
+- [Apache HTTP Server mod_log_config](https://httpd.apache.org/docs/2.4/mod/mod_log_config.html): request line, headers, and access log formatting.
 
-Các ví dụ dùng Jakarta Servlet trên Tomcat hiện đại; Tomcat 9 sử dụng `javax.servlet.*` thay vì `jakarta.servlet.*`. Trước khi áp dụng, đối chiếu **phiên bản Tomcat/JDK, logging backend, framework, reverse proxy và OpenTelemetry instrumentation**; không suy các thuộc tính, defaults hoặc field naming giữa các phiên bản là giống nhau. Các token, địa chỉ, email và marker trong bài chỉ là dữ liệu giả dành cho học tập, không phải thông tin xác thực thật.
+Examples use Jakarta Servlet on modern Tomcat; Tomcat 9 uses `javax.servlet.*` rather than `jakarta.servlet.*`. Before applying, verify **Tomcat/JDK versions, logging backends, frameworks, reverse proxies, and OpenTelemetry instrumentation**; do not assume attributes, defaults, or field names match across versions. Tokens, addresses, emails, and markers in this article are synthetic study data, not real credentials.

@@ -1,49 +1,49 @@
-# API rule documentation: tài liệu hóa quy tắc nghiệp vụ của API
+# API rule documentation: Documenting API business rules
 
-## 1. Mô tả endpoint chưa đủ để mô tả hợp đồng nghiệp vụ
+## 1. Endpoint descriptions alone cannot express a business contract
 
-Một tài liệu ghi:
+Documentation stating:
 
 ```text
 POST /expense-requests/{id}/approve
-Yêu cầu đăng nhập.
-Trả 200 khi thành công.
+Authentication required.
+Returns 200 on success.
 ```
 
-Người đọc vẫn chưa biết ai được duyệt, có được tự duyệt không, đang duyệt phiên bản nào, một phiếu có đủ hoàn tất workflow không và gửi lại sau timeout có tạo thêm quyết định hay không.
+still leaves readers unaware of who may approve, whether self-approval is allowed, which version is being approved, whether one vote completes the workflow, or whether resending after a timeout creates another decision.
 
-Những khoảng trống này dễ biến thành cách hiểu khác nhau giữa backend, frontend, worker và người kiểm thử. Một client có thể tưởng `200` nghĩa là đã được duyệt toàn bộ; một consumer có thể phát lệnh chi trả ngay khi mới có phiếu đầu tiên.
+These gaps easily turn into conflicting assumptions across backend, frontend, workers, and QA. A client might assume `200` means fully approved; a consumer might issue a payout instruction right after the first vote.
 
-**API rule documentation** là việc mô tả những quy tắc, điều kiện và bảo đảm nghiệp vụ mà mỗi thao tác API phải thực thi, cùng giới hạn và cách quan sát kết quả của nó.
+**API rule documentation** is describing the business rules, conditions, and guarantees each API operation must enforce, together with its limits and how outcomes are observed.
 
-Trong bảo vệ logic nghiệp vụ, tài liệu cần giúp người đọc xác định được:
+In business logic security, documentation should enable readers to determine:
 
-- Hành động nào đang được yêu cầu và ai được phép thực hiện.
-- Dữ liệu nào do client đề nghị, dữ liệu nào bắt buộc do server quyết định.
-- Bất biến nào phải giữ trước và sau thao tác.
-- Trạng thái, version và căn cứ nào được dùng.
-- Điều gì đã commit, điều gì còn chờ xử lý và điều gì chưa biết kết quả.
-- Client phải làm gì khi lỗi, xung đột hoặc gửi lại.
+- Which action is requested and who is allowed to perform it.
+- Which data the client proposes and which data the server must decide.
+- Which invariants must hold before and after the operation.
+- Which state, version, and basis are used.
+- What has committed, what is pending, and what has an unknown outcome.
+- What the client must do on errors, conflicts, or resends.
 
-Tài liệu không tự thực thi những điều đó. Giá trị của nó nằm ở hợp đồng đủ rõ để triển khai, kiểm thử và vận hành cùng một nghĩa.
+Documentation does not enforce these rules itself. Its value lies in establishing a contract clear enough for implementation, testing, and operations to share one meaning.
 
-## 2. Phân biệt schema, rule và bảo đảm thực thi
+## 2. Distinguish schemas, rules, and enforcement guarantees
 
-| Lớp mô tả | Trả lời câu hỏi | Ví dụ |
+| Description layer | Question answered | Example |
 |---|---|---|
-| Hợp đồng giao thức | Gọi method/đường dẫn nào, nhận response gì? | POST action, mã lỗi, header, định dạng body |
-| Schema dữ liệu | Field nào có mặt, kiểu và giới hạn biểu diễn? | `expectedVersion`, note, định danh basis |
-| Quy tắc nghiệp vụ | Trong ngữ cảnh nào dữ liệu/hành động được chấp nhận? | Không tự duyệt; đúng vòng và hạn mức |
-| Bảo đảm nhất quán | Điều kiện được giữ tới đâu khi có cạnh tranh? | Decision và cập nhật tiến trình cùng transaction |
-| Hợp đồng vận hành | Khi retry, lỗi dependency hoặc nhận event thì làm gì? | Replay không tạo phiếu mới; event có thể được giao lại |
+| Protocol contract | Which method/path to call, what responses to receive? | POST action, error codes, headers, body format |
+| Data schema | Which fields appear, with what types and representation bounds? | `expectedVersion`, note, basis identifier |
+| Business rules | Under what context is data/action accepted? | No self-approval; right round and limit |
+| Consistency guarantees | How far do conditions hold under concurrency? | Decision and progress update in same transaction |
+| Operational contract | What to do on retry, dependency failure, or event delivery? | Replay creates no new vote; events may redeliver |
 
-### 2.1. Schema không tự biểu đạt hết ý nghĩa
+### 2.1. Schemas do not express full semantics on their own
 
-`state` là enum hợp lệ không chứng minh client được gán trạng thái đó. `approvedBy` đúng kiểu ID không chứng minh người được ghi đã duyệt. Giá trị dương không chứng minh giá đúng nguồn.
+`state` being a valid enum does not prove the client may assign that state. `approvedBy` having a valid ID format does not prove that person approved. A positive value does not prove the price matches an authoritative source.
 
-Đặc tả như OpenAPI có thể mô tả cấu trúc, response và gắn tham chiếu tới business rule. Nhưng việc ghi rule trong mô tả hoặc custom extension không làm server tự thực thi rule nếu không có cơ chế triển khai tương ứng.
+Specifications such as OpenAPI can describe structures, responses, and attach references to business rules. However, writing rules in descriptions or custom extensions does not make the server enforce them without corresponding implementation.
 
-Ví dụ sau chỉ minh họa một liên kết tài liệu tùy dự án:
+The following example illustrates only a project-specific documentation link:
 
 ```yaml
 operationId: recordExpenseApproval
@@ -55,62 +55,62 @@ x-business-rule-ids:
   - IDEM-01
 ```
 
-Các giá trị `x-business-rule-ids` không phải cơ chế phân quyền có sẵn. Tooling của dự án phải được thiết kế nếu muốn kiểm tra hoặc sinh tài liệu từ chúng.
+Values like `x-business-rule-ids` are not built-in authorization mechanisms. Project tooling must be built if you want to validate against them or generate documentation from them.
 
-### 2.2. Tách điều bắt buộc, lựa chọn và ví dụ
+### 2.2. Separate mandatory rules, options, and examples
 
-Phát biểu bắt buộc cần đủ cụ thể: “server không ghi decision nếu actor thuộc tập maker bị loại của basis hiện tại”.
+Mandatory statements must be specific: "the server records no decision if the actor belongs to the excluded maker set of the current basis".
 
-Một khuyến nghị như “nên dùng idempotency” chưa mô tả hợp đồng endpoint. Cần nói header có bắt buộc không, scope, fingerprint và hành vi replay là gì.
+A recommendation like "should use idempotency" does not describe an endpoint contract. State whether the header is mandatory, its scope, fingerprint, and replay behavior.
 
-Ví dụ payload hỗ trợ hiểu rule nhưng không thay rule. Không để một con số, role hoặc trạng thái trong ví dụ trở thành giới hạn ngầm mà code/test mỗi nơi suy ra khác nhau.
+Payload examples help readers understand rules without replacing rules. Never let a number, role, or state in an example turn into an implicit limit that code and tests infer differently.
 
-## 3. Xây danh mục rule có định danh và phạm vi
+## 3. Build a rule catalog with identifiers and scopes
 
-### 3.1. Một rule nên có những thông tin nào?
+### 3.1. What information should a rule entry contain?
 
-Một mục quy tắc có thể gồm:
+A rule entry can include:
 
 ```text
-ruleId và phiên bản
-mục tiêu/bất biến cần bảo vệ
-action và loại đối tượng áp dụng
-tenant/scope và chủ thể liên quan
-dữ liệu đầu vào có thẩm quyền
-điều kiện cho phép hoặc điều kiện cấm
-thời điểm kiểm tra và giới hạn nhất quán
-outcome khi không đạt hoặc chưa đánh giá được
-ngoại lệ có chủ ý nếu có
-tham chiếu tới triển khai và kiểm thử
+ruleId and version
+target/invariant to protect
+applicable action and object type
+tenant/scope and involved subjects
+authoritative input data
+permitted or prohibited conditions
+evaluation timing and consistency bounds
+outcome when unmet or unevaluated
+intentional exceptions if any
+references to implementation and tests
 ```
 
-Không cần biến mọi câu mô tả thành một hệ thống cấu hình phức tạp. Mục tiêu là có đủ thông tin để không còn phải đoán các điều kiện an ninh quan trọng.
+Do not turn every prose sentence into a complex configuration system. The goal is having enough clarity so critical security conditions are never left to guesswork.
 
-### 3.2. Ví dụ danh mục cho action ghi phiếu duyệt
+### 3.2. Example catalog for recording an approval vote
 
-| Rule ID | Phát biểu chuẩn tắc trong ví dụ |
+| Rule ID | Normative statement in the example |
 |---|---|
-| `AUTH-01` | Lệnh mới chỉ được ghi khi actor có quyền duyệt hiện hành trong tenant và phạm vi của hồ sơ |
-| `AUTH-02` | Actor thuộc tập maker bị loại theo chính sách không được duyệt basis đó, kể cả qua account/đại diện mà policy yêu cầu đối chiếu |
-| `BASIS-01` | Decision chỉ áp dụng cho basis package và vòng duyệt được xác nhận; không kế thừa ngầm sang nội dung mới |
-| `STATE-01` | Lệnh mới yêu cầu hồ sơ ở `IN_REVIEW`, vòng hiện tại còn mở và version phù hợp |
-| `QUORUM-01` | Hồ sơ chỉ đủ duyệt khi tập decision hợp lệ đáp ứng số người độc lập và vai trò được yêu cầu |
-| `TX-01` | Decision, tiến trình hồ sơ, audit thành công và outbox bắt buộc được commit hoặc rollback cùng nhau trong phạm vi transaction được thiết kế |
-| `IDEM-01` | Gửi lại cùng ý định theo idempotency contract không tạo thêm decision nghiệp vụ |
+| `AUTH-01` | A new command is recorded only when the actor holds active approval permission within the record's tenant and scope |
+| `AUTH-02` | Actors in the policy-excluded maker set may not approve that basis, including across accounts/delegations required to be reconciled by policy |
+| `BASIS-01` | Decisions apply only to the confirmed basis package and approval round; never implicitly inherited by new content |
+| `STATE-01` | New commands require the record in `IN_REVIEW`, an open current round, and a matching version |
+| `QUORUM-01` | A record reaches approval only when valid decisions meet required independent counts and roles |
+| `TX-01` | Decision, record progress, success audit, and mandatory outbox commit or roll back together within the designed transaction scope |
+| `IDEM-01` | Resending the same intent under the idempotency contract creates no additional business decision |
 
-Những rule này là ví dụ cho bài học, không phải khẳng định hệ thống cụ thể đã triển khai chúng.
+These rules are examples for this lesson, not assertions that a specific system already implements them.
 
-### 3.3. Viết theo ý nghĩa, không khóa cứng vào một dòng code
+### 3.3. Write by meaning, not locked to a line of code
 
-“Không tự duyệt theo danh tính được chính sách xác định” bền vững hơn “kiểm tra hai field khác nhau ở dòng X”. Cách triển khai có thể đổi nhưng bất biến vẫn cần giữ.
+"No self-approval under policy-defined identity" is more durable than "check two different fields on line X". Implementations can change while the invariant still must hold.
 
-Ngược lại, phát biểu “phân quyền đúng” quá mơ hồ để kiểm thử. Cần nêu rõ quan hệ, phạm vi và điều kiện bị cấm.
+Conversely, stating "proper authorization" is too vague to test. Specify relationships, scopes, and prohibited conditions.
 
-## 4. Mẫu hợp đồng cho một endpoint cụ thể
+## 4. Contract template for a concrete endpoint
 
-### 4.1. Mục đích và ý nghĩa thành công
+### 4.1. Purpose and success semantics
 
-Giả sử endpoint ghi **một quyết định phê duyệt của actor** cho vòng/basis hiện tại. Workflow minh họa cần hai người độc lập ở những vai trò đã được cấu hình.
+Suppose the endpoint records **one actor's approval decision** for the current round/basis. The illustrative workflow requires two independent people in configured roles.
 
 ```http
 POST /tenants/{tenantId}/expense-requests/{expenseId}/approve
@@ -120,75 +120,75 @@ Idempotency-Key: client-command-key
 {
   "expectedVersion": 12,
   "basisPackageId": "basis-4",
-  "note": "Đã đối chiếu chứng từ"
+  "note": "Cross-checked supporting documents"
 }
 ```
 
-Thành công của command nghĩa là decision đã được ghi theo hợp đồng. Nó không tự có nghĩa hồ sơ đã đạt quorum, đã chi trả hoặc tác động ngoài hệ thống đã hoàn tất.
+Command success means the decision was recorded per contract. It does not automatically mean the record reached quorum, was paid out, or completed external effects.
 
-### 4.2. Tài liệu hóa từng field và nguồn thẩm quyền
+### 4.2. Document every field and authority source
 
-| Field/dữ kiện | Nguồn | Quy tắc trong mẫu |
+| Field/fact | Source | Rule in template |
 |---|---|---|
-| `tenantId` trên route | Client chọn, server xác minh | Không tạo membership hay quyền chỉ vì xuất hiện trên URL |
-| `expenseId` | Client chỉ định mục tiêu | Nạp trong tenant/scope được phép |
-| `expectedVersion` | Client khai căn cứ muốn thao tác | Số nguyên không âm; server đối chiếu version hiện tại |
-| `basisPackageId` | Client chọn căn cứ muốn xác nhận | ID mờ phân biệt hoa/thường theo hợp đồng, phải khớp basis hiện tại |
-| `note` | Client cung cấp | Không bắt buộc trong ví dụ, tối đa 500 Unicode code point |
-| Actor, role, hạn mức | Ngữ cảnh/nguồn server đã xác minh | Không nhận từ body để quyết định quyền |
-| Người duyệt, thời gian, trạng thái kết quả | Server | Được tạo sau các kiểm tra cần thiết |
+| `tenantId` in route | Client selects, server verifies | Grants neither membership nor permission merely by appearing in URL |
+| `expenseId` | Client specifies target | Loaded within permitted tenant/scope |
+| `expectedVersion` | Client declares basis to act upon | Non-negative integer; server compares against current version |
+| `basisPackageId` | Client selects basis to confirm | Case-sensitive opaque ID per contract; must match current basis |
+| `note` | Client supplies | Optional in example, max 500 Unicode code points |
+| Actor, role, limit | Server-verified context/sources | Never read from body to decide permissions |
+| Approver, timestamp, result state | Server | Generated after required checks |
 
-Giới hạn note là ví dụ có đơn vị đo rõ; triển khai phải kiểm tra đúng đơn vị đã công bố. Không ghi “tối đa 500 ký tự” rồi để các lớp hiểu khác nhau về byte, code point hoặc đơn vị chuỗi.
+The `note` limit is an example with an explicit measurement unit; implementation must check the exact published unit. Never write "max 500 characters" and leave layers interpreting bytes, code points, or string units differently.
 
-Mẫu chọn từ chối field ngoài hợp đồng. Nếu dự án chọn bỏ qua unknown field để tương thích, phải ghi rõ và bảo đảm chúng không được mapper phía sau áp dụng.
+The template chooses to reject out-of-contract fields. If a project chooses to ignore unknown fields for compatibility, state that explicitly and ensure downstream mappers do not apply them.
 
-### 4.3. Ghi rõ những field không được cập nhật ở action này
+### 4.3. Explicitly state fields not updatable by this action
 
-Endpoint không chấp nhận thay `amount`, `currency`, `ownerId`, `approvedBy`, `state`, role hoặc cờ bỏ qua phê duyệt. Muốn thay căn cứ cần lệnh và quyền riêng.
+The endpoint does not accept changing `amount`, `currency`, `ownerId`, `approvedBy`, `state`, roles, or approval-bypass flags. Changing the basis requires a separate command and permission.
 
-Không mô tả endpoint bằng một entity rộng rồi hy vọng người đọc biết field nào chỉ để hiển thị. Request và response có vai trò khác nhau.
+Do not describe an endpoint using a broad entity schema and hope readers guess which fields are display-only. Requests and responses serve distinct roles.
 
-## 5. Authorization, trạng thái và căn cứ duyệt
+## 5. Authorization, state, and approval basis
 
-### 5.1. Mô tả quyền theo hành động và đối tượng
+### 5.1. Describe permissions by action and object
 
-“Yêu cầu role APPROVER” chưa đủ. Cần nói actor có phạm vi phòng ban/đơn vị nào, hạn mức và loại tiền nào, quan hệ nào bị loại, quyền đại diện được xét ra sao.
+"Requires `APPROVER` role" is insufficient. Specify which department/unit scope the actor has, which limits and currencies apply, which relationships are excluded, and how delegation is evaluated.
 
-Nếu một người thuộc nhiều tenant, quyền phải được lấy trong tenant mục tiêu. Nếu nhiều account cùng một người cần bị coi là một danh tính, tài liệu phải nêu namespace và nguồn liên kết theo mô hình của hệ thống.
+If one person belongs to multiple tenants, permissions must be resolved inside the target tenant. If multiple accounts of one person must be treated as one identity, documentation must specify the namespace and linking source per system model.
 
-Không mặc định từ tên `ADMIN` rằng được bỏ qua mọi bất biến. Ngoại lệ, nếu có, cần thẩm quyền, phạm vi và dấu vết riêng.
+Never assume the name `ADMIN` grants permission to bypass every invariant. Exceptions, if any, need their own authority, scope, and trail.
 
-### 5.2. State transition phải gắn với ý nghĩa action
+### 5.2. State transitions must tie to action semantics
 
-Ví dụ một phần hợp đồng workflow:
+Part of an illustrative workflow contract:
 
-| Action | Trạng thái nguồn | Kết quả | Điều kiện đáng chú ý |
+| Action | Source state | Outcome | Notable conditions |
 |---|---|---|---|
-| Ghi approve | `IN_REVIEW` | Vẫn `IN_REVIEW` hoặc sang `APPROVED` | Đúng basis/vòng, actor độc lập, đủ bằng chứng; chỉ hoàn tất khi đủ quorum |
-| Ghi reject | `IN_REVIEW` | `REJECTED` | Người có thẩm quyền, lý do theo policy; đóng vòng theo quy tắc |
-| Withdraw | `IN_REVIEW` | `DRAFT` | Người được rút; trong ví dụ chưa có quyết định kết thúc; vô hiệu hóa vòng cũ |
+| Record approve | `IN_REVIEW` | Remains `IN_REVIEW` or moves to `APPROVED` | Matching basis/round, independent actor, sufficient evidence; completes only when quorum met |
+| Record reject | `IN_REVIEW` | `REJECTED` | Authorized actor, reason per policy; closes round per rules |
+| Withdraw | `IN_REVIEW` | `DRAFT` | Permitted withdrawer; in the example, before a terminal decision; invalidates old round |
 
-Nếu đã có một phiếu approve nhưng chưa đủ quorum, policy của ví dụ cho rút và giữ phiếu cũ làm lịch sử không còn được tính. Đây là một lựa chọn cần ghi rõ, không phải mặc định chung.
+If one approval vote exists prior to quorum, the example policy allows withdrawal and retains the old vote as non-counted history. That is a choice needing explicit documentation, not a universal default.
 
-Approve và withdraw chạy đồng thời phải giữ thứ tự/cạnh tranh theo version và transaction đã thiết kế. Không được vừa rút thành công vừa để phiếu cũ tiếp tục có hiệu lực trái quy tắc.
+Concurrent approve and withdraw must preserve ordering/contention rules per designed versioning and transactions. Never allow both withdrawal to succeed and the old vote to remain effective against rules.
 
-### 5.3. Phân biệt version và basis
+### 5.3. Distinguish version and basis
 
-Một phiếu mới có thể làm tăng request version nhưng không đổi nội dung basis. Một thay đổi số tiền hoặc người nhận có thể buộc tạo basis và vòng mới.
+A new vote may increment the request version without changing basis content. An amount or recipient edit may force creating a new basis and round.
 
-Tài liệu cần nêu dữ liệu nào làm đổi từng loại version và client xử lý xung đột thế nào. Không chỉ ghi một field `version` rồi để mọi người tự suy nó bao phủ cả ledger, bảng con và nguồn quyền.
+Documentation should state which data alters each version type and how clients handle conflicts. Never document just a `version` field and let everyone assume it covers ledgers, child tables, and permission sources alike.
 
-### 5.4. Điều kiện bằng chứng phải kiểm tra được
+### 5.4. Evidence conditions must be testable
 
-“Có đủ chứng từ” cần tham chiếu tới tập requirement xác định: đúng đối tượng, loại bằng chứng, phiên bản, kết quả xác minh và thời hạn khi áp dụng.
+"Sufficient supporting documents" must reference a concrete requirement set: exact object, evidence type, version, verification outcome, and expiration where applicable.
 
-Nếu requirement thay đổi trong vòng đang mở, cần quy tắc chuyển tiếp. Không đếm phiếu theo hai bộ điều kiện khác nhau mà không xác định chúng có cùng đáp ứng hợp đồng không.
+If requirements change during an open round, define a transition rule. Never count votes under two differing requirement sets without determining whether they satisfy the same contract.
 
-## 6. Tài liệu hóa response và lỗi theo ý nghĩa
+## 6. Documenting responses and errors by meaning
 
-### 6.1. Response thành công nêu đúng điều đã xảy ra
+### 6.1. Success responses state accurately what occurred
 
-Ví dụ phiếu đầu được ghi đồng bộ:
+Example when the first vote is recorded synchronously:
 
 ```http
 HTTP/1.1 200 OK
@@ -203,172 +203,172 @@ Content-Type: application/json
 }
 ```
 
-Nếu đủ quorum, `workflowState` có thể là `APPROVED`. Không trả một cờ chung `success` rồi buộc client đoán nó có nghĩa ghi phiếu, duyệt toàn bộ hay chi trả xong.
+If quorum is met, `workflowState` may be `APPROVED`. Never return a generic `success` flag forcing clients to guess whether it means vote recorded, fully approved, or payout completed.
 
-Nếu API tạo tài nguyên decision có địa chỉ riêng và chọn `201`, mô tả `Location` và dữ liệu của tài nguyên mới. Nếu dùng `204`, không đưa một response body mâu thuẫn với hợp đồng không có nội dung.
+If the API creates a decision resource with its own address and chooses `201`, document `Location` and the new resource data. If using `204`, do not include a response body contradicting a no-content contract.
 
-### 6.2. Bảng lỗi cần cả nguyên nhân và bảo đảm tác động
+### 6.2. Error tables need both causes and effect guarantees
 
-| Nhóm | Mã minh họa | Hành vi trong hợp đồng |
+| Category | Illustrative code | Contract behavior |
 |---|---|---|
-| Sai cấu trúc/field ngoài hợp đồng | `400` | Không thực hiện lệnh nghiệp vụ |
-| Chưa xác thực hợp lệ | `401` | Không mở dữ liệu/tác động cần danh tính |
-| Thiếu quyền, tự duyệt | `403` hoặc cách che sự tồn tại đã chọn | Không tạo decision có hiệu lực |
-| Không có đối tượng trong scope | `404` | Không tiết lộ dữ liệu ngoài phạm vi |
-| Sai trạng thái, version hoặc basis | `409` | Không tự chấp nhận căn cứ mới thay người dùng |
-| Precondition HTTP không thỏa mãn | `412` nếu dùng hợp đồng tương ứng | Client xử lý lại điều kiện theo API |
-| Chưa đủ evidence/rule dữ liệu | `400` hoặc `422` theo lựa chọn dự án | Không ghi quyết định duyệt trái requirement |
-| Dependency bắt buộc lỗi | Lỗi dịch vụ như `503` | Không coi chưa kiểm tra được là permit |
+| Invalid structure / out-of-contract field | `400` | Business command not executed |
+| Invalid authentication | `401` | Opens no data/effects requiring identity |
+| Lacks permission, self-approval | `403` or chosen existence-hiding pattern | Creates no effective decision |
+| No object in scope | `404` | Leaks no out-of-scope data |
+| Wrong state, version, or basis | `409` | Does not auto-accept new basis for user |
+| Unmet HTTP precondition | `412` if matching contract used | Client rehandles condition per API |
+| Insufficient evidence / data rule | `400` or `422` per project choice | Records no approval violating requirements |
+| Required dependency failed | Service error such as `503` | Never treats inability to check as permit |
 
-Chọn một hợp đồng cụ thể cho endpoint thật. Không để bảng tài liệu cho phép mọi mã thay thế nhau mà không nói khi nào dùng mã nào.
+Choose one concrete contract for a real endpoint. Do not let documentation tables list interchangeable codes without stating when each applies.
 
-### 6.3. Không viết “mọi lỗi đều không có thay đổi”
+### 6.3. Never write "all errors leave nothing changed"
 
-Một response có thể thất bại sau khi transaction đã commit nhưng trước khi client nhận được kết quả. Timeout hoặc lỗi đường trả response không chứng minh command chưa chạy.
+A response can fail after the transaction committed yet before the client received the result. Timeouts or response-path errors do not prove the command never ran.
 
-Tài liệu cần phân biệt lỗi xác định được trước commit với trạng thái kết quả chưa rõ. Client retry cùng ý định theo idempotency contract hoặc tra cứu kết quả được phép, không tự sinh key mới để thử lại một nghĩa vụ có thể đã thực hiện.
+Documentation must distinguish pre-commit deterministic failures from unknown-outcome states. Clients retry the same intent per the idempotency contract or look up permitted results, rather than generating a new key to retry an obligation that may already have run.
 
-### 6.4. Từ chối authorization khác ghi quyết định reject
+### 6.4. Authorization denial differs from recording a `reject` decision
 
-Một người không có quyền gọi approve không làm hồ sơ trở thành `REJECTED`. Ngược lại, người có quyền gọi action reject có thể nhận HTTP thành công trong khi kết quả nghiệp vụ là từ chối hồ sơ.
+Someone lacking permission calling `approve` does not turn the record into `REJECTED`. Conversely, someone authorized calling `reject` may receive HTTP success while the business outcome rejects the record.
 
-Cần phân biệt trong mã lỗi, response, event và audit, tránh để consumer hoặc UI hiểu sai.
+Distinguish these in error codes, responses, events, and audits so consumers and UIs do not misinterpret them.
 
-## 7. Hợp đồng idempotency và retry phải đủ cụ thể
+## 7. Idempotency and retry contracts must be concrete
 
-### 7.1. Những thông tin cần công bố
+### 7.1. Information to publish
 
-- Header/key có bắt buộc không và giới hạn biểu diễn là gì.
-- Namespace của key và phạm vi chủ thể/tenant/action/đối tượng.
-- Các field nào tham gia fingerprint, cùng quy tắc chuẩn hóa có ý nghĩa.
-- Hành vi khi cùng key cùng nội dung, cùng key khác nội dung và request còn đang xử lý.
-- Kết quả được giữ trong bao lâu hoặc được quản lý vòng đời theo quy tắc nào.
-- Quyền cần có để nhận lại kết quả và hành vi sau khi key không còn được lưu.
+- Whether headers/keys are mandatory and their representation bounds.
+- Key namespace and subject/tenant/action/object scope.
+- Which fields enter the fingerprint, along with meaningful canonicalization rules.
+- Behavior for same key + same content, same key + different content, and in-flight requests.
+- How long results are retained or what lifecycle rules govern them.
+- Permissions needed to receive a saved result and behavior after key expiration.
 
-Không có một thời gian lưu chung đúng cho mọi nghiệp vụ. Tài liệu API thật cần giá trị hoặc quy tắc xác định được, không chỉ để chữ “một khoảng thời gian”.
+No single retention duration fits every business domain. Real API docs need concrete values or deterministic rules, not just "for some period of time".
 
-### 7.2. Mẫu semantics cho endpoint duyệt
+### 7.2. Example semantics for the approval endpoint
 
-Trong ví dụ, key được ràng buộc với tenant, chủ thể, action và hồ sơ. Fingerprint bao gồm các field có ý nghĩa của lệnh sau chuẩn hóa theo hợp đồng.
+In the example, keys are bound to tenant, subject, action, and record. The fingerprint includes the command's meaningful fields after contract canonicalization.
 
-Replay hợp lệ trả kết quả đã commit, không ghi thêm phiếu và không bắt trạng thái nguồn cũ phải còn như một lệnh mới. Cùng key khác nội dung nhận xung đột theo hợp đồng.
+Valid replays return the committed result without recording an extra vote and without requiring the old source state to persist as for a new command. Same key with different content receives a conflict per contract.
 
-Một lệnh mới yêu cầu quyền ghi phiếu hiện hành. Với replay, mẫu chọn kiểm tra quyền hiện tại để đọc biên nhận tương ứng; mất quyền approve không tự xóa lịch sử, nhưng cũng không tự cấp quyền xem mọi kết quả. Nếu dự án chọn yêu cầu vẫn còn quyền approve để nhận replay, phải ghi khác biệt đó rõ ràng.
+A new command requires current vote-recording permission. For replay, the template checks current permission to read the corresponding receipt; losing approve permission does not erase history, yet also does not grant broad access to read any result. If a project chooses to still require approve permission for replay, document that difference explicitly.
 
-### 7.3. Khác key không tạo quyền thực hiện thêm
+### 7.3. Different keys do not grant extra execution rights
 
-Uniqueness theo vòng/danh tính và state machine vẫn phải ngăn một người được tính nhiều lần. Idempotency không thay bất biến domain.
+Per-round/per-identity uniqueness and state machines must still prevent one person from being counted multiple times. Idempotency never replaces domain invariants.
 
-Tài liệu cần nêu khi nào client đang retry một ý định và khi nào thay basis/nội dung tạo một ý định mới. Không bảo client đổi key sau mọi lỗi mà không biết kết quả lần trước.
+Documentation should explain when a client is retrying one intent versus when changing basis/content forms a new intent. Never tell clients to swap keys after every error without knowing the prior outcome.
 
-### 7.4. Hướng dẫn retry theo loại outcome
+### 7.4. Retry guidance by outcome type
 
-Lỗi cấu trúc cần sửa request. Lỗi quyền không nên được retry bằng credential mạnh hơn tự động. Xung đột có thể cần đọc lại và xác nhận căn cứ. Lỗi tạm thời có thể retry có kiểm soát theo key cũ nếu vẫn là cùng ý định.
+Structural errors require fixing the request. Permission errors should not automatically retry with stronger credentials. Conflicts may require re-reading and re-confirming grounds. Transient errors can be retried safely under the old key if the intent remains identical.
 
-Các hướng dẫn này phải phù hợp với trạng thái lệnh đang xử lý và retention thực tế, không chỉ là một trường `retryable = true` thiếu ngữ cảnh.
+This guidance must align with in-flight command states and actual retention, not just a context-free `retryable = true` field.
 
-## 8. Transaction, quyền hiện hành và tác động bất đồng bộ
+## 8. Transactions, permission freshness, and asynchronous effects
 
-### 8.1. Ghi rõ phạm vi nguyên tử
+### 8.1. State atomic scope clearly
 
-Ví dụ `TX-01` bao gồm decision, request version/state, audit thành công và outbox trong cùng transaction cục bộ. Nó không nói rằng transaction đó rollback được một khoản tiền đã chuyển ở hệ thống ngoài.
+Example `TX-01` covers decision, request version/state, success audit, and outbox within the same local transaction. It does not claim that transaction can roll back funds transferred in an external system.
 
-Cần mô tả những nguồn nằm ngoài phạm vi và cách phối hợp: operation, reservation, outbox/inbox, idempotency hoặc đối soát theo thiết kế.
+Document out-of-scope sources and coordination mechanisms: operations, reservations, outbox/inbox, idempotency, or designed reconciliation.
 
-### 8.2. Độ mới của quyền là một phần hợp đồng
+### 8.2. Permission freshness is part of the contract
 
-“Kiểm tra quyền” cần được hiểu theo nguồn và thời điểm. Nếu dùng cache, cần xác định giới hạn cũ cho loại hành động. Nếu yêu cầu thu hồi ngăn commit dựa trên quyền cũ, phải có giao thức bảo vệ đủ mạnh giữa đường thu hồi và đường thực thi.
+"Permission check" must be understood by source and timing. If caching is used, specify staleness bounds per action type. If revocation must block commits relying on stale permissions, ensure a sufficiently strong protocol between revocation and execution paths.
 
-Không ghi “thu hồi có hiệu lực tức thời” chỉ vì có event invalidation hoặc vì đọc role trong transaction. Kho quyền ngoài hệ thống và sự kiện trễ cần được phản ánh trong bảo đảm thực tế.
+Never document "revocations take effect immediately" solely because event invalidation exists or roles are read inside a transaction. External permission stores and delayed events must be reflected in realistic guarantees.
 
-### 8.3. 202 phải chỉ ra điều còn chờ
+### 8.3. `202` must indicate what remains pending
 
-Nếu endpoint trả `202`, tài liệu cần nói đã tiếp nhận công việc gì, operation nào theo dõi được, các trạng thái cuối và quyền đọc kết quả.
+If an endpoint returns `202`, documentation must explain what work was accepted, which operation can be tracked, terminal states, and result-read permissions.
 
-Không dùng `202` chỉ vì workflow còn cần người duyệt tiếp theo trong khi lệnh ghi phiếu hiện tại đã commit hoàn tất. Đó là hai khái niệm khác nhau.
+Never use `202` merely because the workflow still needs another approver while the current vote-recording command committed completely. Those are two different concepts.
 
-### 8.4. Event phải nói đúng mốc nghiệp vụ
+### 8.4. Events must state exact business milestones
 
-| Event minh họa | Điều đã được xác nhận | Điều không tự suy ra |
+| Illustrative event | What is confirmed | What must not be inferred |
 |---|---|---|
-| `ApprovalDecisionRecorded` | Một decision đã commit cho vòng/basis | Toàn bộ quorum đã đủ |
-| `ExpenseApproved` | Điều kiện kết luận duyệt đã đạt theo policy | Đã chi tiền thành công |
-| `PaymentRequested` | Có operation được chấp nhận để xử lý | Cổng ngoài đã thực hiện thành công |
+| `ApprovalDecisionRecorded` | One decision committed for round/basis | Entire quorum is met |
+| `ExpenseApproved` | Approval conclusion conditions met per policy | Funds were successfully disbursed |
+| `PaymentRequested` | An operation was accepted for processing | External gateway executed successfully |
 
-Mô tả tenant, aggregate version, basis/round, operation và ý nghĩa chống trùng của event. Nếu có thể giao lại hoặc đảo thứ tự, ghi rõ trong hợp đồng consumer, không hứa thứ tự toàn cục khi hệ thống không bảo đảm.
+Document tenant, aggregate version, basis/round, operation, and deduplication semantics for events. If redelivery or reordering can occur, state so in consumer contracts rather than promising global ordering when the system does not guarantee it.
 
-### 8.5. Audit deny không cùng nghĩa với audit thành công
+### 8.5. Denial audits differ from success audits
 
-Audit thành công có thể nằm trong transaction nghiệp vụ. Audit từ chối cần cơ chế không mất theo rollback. Tài liệu vận hành nội bộ cần nêu yêu cầu liên quan và cách xử lý khi kênh quan sát lỗi.
+Success audits can reside in the business transaction. Denial audits need a mechanism that is not lost on rollback. Internal operational docs should specify related requirements and handling when observability channels fail.
 
-Không coi việc ghi “đã cố thao tác” là quyết định nghiệp vụ, và không để thiếu audit biến thành lý do mở quyền.
+Never treat recording "attempted operation" as a business decision, and never let audit unavailability become a reason to open permissions.
 
-## 9. Query, preview và dữ liệu cần client hiểu đúng
+## 9. Queries, previews, and data clients must interpret accurately
 
-### 9.1. Tài liệu query phải nêu mức cam kết
+### 9.1. Query docs must state commitment levels
 
-Một query về eligibility hoặc capacity cần mô tả:
+A query for eligibility or capacity should document:
 
-- Câu hỏi domain và nguồn dữ liệu được dùng.
-- Có tính pending/reservation hay không và theo ngữ nghĩa nào.
-- Đơn vị, loại tiền, công thức và quy tắc làm tròn khi liên quan.
-- Độ mới, snapshot/version và cách hiểu `dataAsOf`.
-- Có tạo reservation/cam kết không.
-- Kết quả có được dùng như căn cứ cho command sau hay chỉ hỗ trợ quyết định.
+- Domain question and data sources used.
+- Whether pending/reservations are included and with what semantics.
+- Units, currency, formulas, and rounding rules where relevant.
+- Freshness, snapshot/version, and how to interpret `dataAsOf`.
+- Whether any reservation/commitment is created.
+- Whether the result can serve as grounds for a later command or only supports decision-making.
 
-Không để client hiểu `canApprove = true` là quyền dùng vĩnh viễn hoặc `refundable = 150000` là đã giữ 150.000 cho riêng họ.
+Never let clients assume `canApprove = true` is a permanent entitlement or `refundable = 150000` exclusively reserves 150,000 for them.
 
-### 9.2. Preview có tham chiếu không tự là capability
+### 9.2. A preview with a reference is not automatically a capability
 
-Một `previewId` hoặc response có chữ ký cần được mô tả đúng: nó tham chiếu phép tính hay trao một quyền có giới hạn? Nếu là cam kết, giữ điều gì, đến khi nào và dùng đồng thời ra sao?
+A `previewId` or signed response must be accurately described: does it reference a calculation or grant a bounded right? If a commitment, what is held, until when, and how is concurrent use handled?
 
-Command vẫn phải kiểm tra điều kiện còn bắt buộc và quyền nhận/thực hiện. Không cho phép chỉ gửi lại response query rồi bỏ các guards.
+Commands must still verify required remaining conditions and acceptance/execution permissions. Never allow merely re-submitting a query response to bypass guards.
 
-### 9.3. Hướng dẫn client cần tránh tạo đường vòng
+### 9.3. Client guidance must prevent creating bypasses
 
-Ghi rõ trường UI chỉ để hiển thị, cache nào không có thẩm quyền và bước nào cần người dùng xác nhận lại khi căn cứ đổi.
+Clearly document UI-only display fields, non-authoritative caches, and steps requiring user re-confirmation when bases change.
 
-Client không nên tự đổi version để ép command chạy, tự chọn role từ cache hoặc coi timeout là thất bại chắc chắn. Những điều này cần xuất hiện trong ví dụ luồng, không chỉ ở một ghi chú xa endpoint.
+Clients must not bump versions automatically to force commands through, select roles from cache, or treat timeouts as guaranteed failures. These belong in flow examples, not buried in a distant footnote.
 
-## 10. Tài liệu công khai, nội bộ và quản lý thay đổi
+## 10. Public docs, internal docs, and change management
 
-### 10.1. Công khai đủ để tích hợp, không lộ bí mật không cần thiết
+### 10.1. Publish enough to integrate without leaking unnecessary secrets
 
-Client cần biết điều kiện đầu vào, quyền theo ý nghĩa nghiệp vụ, outcome, lỗi và cách retry. Không cần công khai credential, khóa ký, dữ liệu owner riêng tư hoặc mọi ngưỡng phát hiện lạm dụng nội bộ.
+Clients need input rules, business-meaningful permissions, outcomes, errors, and retry rules. Do not publish credentials, signing keys, private owner data, or every internal abuse-detection threshold.
 
-Tài liệu nội bộ có thể bổ sung nguồn authority, thuật toán phối hợp, constraint, event, tracing và runbook. Quyền xem tài liệu đó phải phù hợp dữ liệu được mô tả.
+Internal docs can add authority sources, coordination algorithms, constraints, events, tracing, and runbooks. Access to those docs should match the sensitivity of the data described.
 
-Không dựa vào việc giấu tên role hoặc đường dẫn như hàng rào chính. Server vẫn phải kiểm tra đúng khi người gọi biết toàn bộ API contract.
+Never rely on hiding role names or paths as a primary defense. The server must still validate properly when callers know the entire API contract.
 
-### 10.2. Một nơi có thẩm quyền cho phát biểu rule
+### 10.2. One authoritative home for rule statements
 
-Có thể có rule catalog, mô tả endpoint và test liên kết bằng ID. Tránh sao chép cùng một quy tắc ở nhiều nơi rồi để mỗi bản trôi khác nhau.
+Rule catalogs, endpoint specs, and tests can link via IDs. Avoid duplicating the same rule prose across many places and letting versions drift apart.
 
-Tài liệu endpoint nêu các rule áp dụng và semantics riêng; rule dùng chung có thể được tham chiếu. Cần biết bản nào là chuẩn khi phát hiện mâu thuẫn, thay vì để client tự chọn cách hiểu có lợi.
+Endpoint docs state applicable rules and endpoint-specific semantics; shared rules can be referenced. Clarify which source is authoritative when discrepancies appear rather than letting clients pick whichever reading favors them.
 
-### 10.3. Tương thích nghiệp vụ rộng hơn tương thích JSON
+### 10.3. Business compatibility is broader than JSON compatibility
 
-Thêm một requirement chứng từ, đổi hạn mức hoặc đổi điều kiện người duyệt có thể khiến request cũ bị từ chối dù schema không đổi.
+Adding a document requirement, changing limits, or altering approver criteria can reject old requests even when schemas stay unchanged.
 
-Khi thay rule, xác định phạm vi ảnh hưởng, thời điểm áp dụng, workflow đang mở, quote/approval đã chốt và client cũ. Không mặc định chỉ đổi version URL mới là thay hợp đồng đáng chú ý.
+When changing rules, determine impact scope, effective time, open workflows, locked quotes/approvals, and legacy clients. Never assume only a URL version bump counts as a notable contract change.
 
-### 10.4. Giữ lịch sử rule và quyết định
+### 10.4. Preserve rule and decision history
 
-Ghi policy/rule version giúp giải thích quyết định trước đây. Nó không tự cho phép lệnh mới dùng policy cũ để bỏ qua thu hồi hoặc điều kiện bắt buộc hiện tại.
+Recording policy/rule versions helps explain past decisions. It does not automatically let new commands use old policies to bypass revocations or current mandatory conditions.
 
-Nếu đổi rule làm cần xử lý dữ liệu đang chạy, mô tả migration hoặc quy trình chuyển tiếp. Không sửa lịch sử để giả vờ một quyết định luôn được đưa ra theo policy mới.
+If rule changes affect in-flight data, document migrations or transition workflows. Never rewrite history to pretend a decision was always made under the new policy.
 
-### 10.5. Ngoại lệ phải là một hợp đồng có thể truy vết
+### 10.5. Exceptions must be traceable contracts
 
-Nếu có thao tác khẩn cấp hoặc override, ghi rõ ai được làm, điều kiện, phạm vi, hiệu lực, audit và kiểm tra bổ sung. Không để một cờ ẩn trong endpoint chung trở thành ngoại lệ không được tài liệu hóa.
+If emergency actions or overrides exist, document who may perform them, conditions, scope, validity, audits, and extra checks. Never let a hidden flag in a general endpoint become an undocumented exception.
 
-Nếu invariant là tuyệt đối, tài liệu cũng cần nêu rằng không có đường admin bỏ qua trong phạm vi được thiết kế. Khả năng sửa trực tiếp dữ liệu bên dưới là một ranh giới đặc quyền khác cần được đánh giá riêng.
+If an invariant is absolute, docs should also state no admin bypass exists within the designed scope. Direct underlying data modification is a separate privilege boundary requiring independent review.
 
-## 11. Liên kết rule, code và kiểm thử
+## 11. Linking rules, code, and tests
 
-### 11.1. Dùng định danh để truy vết, không thay triển khai
+### 11.1. Use identifiers for traceability, not in place of implementation
 
-Ví dụ một interface có thể tham chiếu rule:
+Example interface referencing rules:
 
 ```java
 interface ApprovalUseCase {
@@ -386,66 +386,66 @@ interface ApprovalUseCase {
 }
 ```
 
-Comment không làm method an toàn. Nó tạo một điểm để reviewer tìm được phát biểu chuẩn tắc và test chứng minh hành vi tương ứng.
+Comments do not make methods secure. They give reviewers a hook to locate normative statements and tests proving the corresponding behavior.
 
-### 11.2. Ma trận truy vết minh họa
+### 11.2. Illustrative traceability matrix
 
-| Rule | Thành phần cần thực thi | Kiểm thử có ý nghĩa |
+| Rule | Component enforcing it | Meaningful test |
 |---|---|---|
-| `AUTH-01` | Policy theo tenant/đối tượng | Role đúng nhưng sai tenant/phòng ban không ghi được phiếu |
-| `AUTH-02` | Quan hệ maker–reviewer và danh tính | Maker đủ role vẫn bị chặn, account phụ không tạo độc lập giả |
-| `BASIS-01` | Gói căn cứ và version | Sửa số tiền/người nhận không thừa hưởng decision trái policy |
-| `STATE-01` | State machine và cập nhật có điều kiện | Approve sau reject/withdraw không ghi vào vòng đã kết thúc |
-| `QUORUM-01` | Tập decision có hiệu lực | Phiếu đầu chưa hoàn tất; đủ người/vai trò mới đạt |
-| `TX-01` | Transaction, repository, outbox | Lỗi ghi bắt buộc không commit một phần |
-| `IDEM-01` | Ledger idempotency và uniqueness | Mất response sau commit rồi retry không thêm phiếu |
+| `AUTH-01` | Tenant/object policy | Right role with wrong tenant/department cannot record vote |
+| `AUTH-02` | Maker-reviewer relationship & identity | Maker with approver role still blocked; secondary account yields no fake independence |
+| `BASIS-01` | Basis package & version | Editing amount/recipient does not inherit decision against policy |
+| `STATE-01` | State machine & conditional update | Approving after reject/withdraw writes nothing into closed round |
+| `QUORUM-01` | Effective decision set | First vote leaves incomplete; completes only with sufficient people/roles |
+| `TX-01` | Transaction, repository, outbox | Mandatory write failure commits no partial changes |
+| `IDEM-01` | Idempotency ledger & uniqueness | Post-commit lost response + retry adds no extra vote |
 
-### 11.3. Viết ví dụ Given–When–Then đủ cô lập nguyên nhân
+### 11.3. Write Given-When-Then examples isolating causes
 
-Ví dụ cho `AUTH-02`:
+Example for `AUTH-02`:
 
 ```text
 Given:
-    Actor là maker của basis hiện tại.
-    Actor có role duyệt, đúng tenant/phạm vi và đủ hạn mức.
-    Hồ sơ đang IN_REVIEW, version và evidence hợp lệ.
+    Actor is the maker of the current basis.
+    Actor holds approve role, right tenant/scope, and sufficient limit.
+    Record is IN_REVIEW with valid version and evidence.
 
 When:
-    Actor gửi lệnh approve cho basis đó.
+    Actor sends approve command for that basis.
 
 Then:
-    Request bị từ chối theo hợp đồng quyền.
-    Không có decision có hiệu lực mới.
-    Không đổi trạng thái/quorum hoặc phát event cho phép chi trả.
+    Request is rejected per permission contract.
+    No new effective decision exists.
+    State/quorum unchanged and no payout-enabling event emitted.
 ```
 
-Nếu fixture không cấp role duyệt, test có thể xanh dù kiểm tra tự duyệt đã bị xóa. Tài liệu rule nên giúp tạo đúng fixture để chứng minh nguyên nhân.
+If fixtures omit the approve role, tests can pass even if self-approval checks were deleted. Rule docs should guide building fixtures that prove the exact cause.
 
-### 11.4. Kiểm tra cả luồng hợp lệ và ranh giới thực thi
+### 11.4. Test both happy paths and enforcement boundaries
 
-Cần có hai người độc lập đúng vai trò hoàn tất được workflow. Một implementation luôn trả lỗi không đáp ứng hợp đồng.
+Two independent users with appropriate roles must be able to complete the workflow. An implementation that always errors does not meet the contract.
 
-Kiểm thử qua HTTP để xác nhận schema/method/error mapping, qua cơ sở dữ liệu cho transaction/constraint và qua cổng tác động để kiểm tra event/operation. Không chỉ assert tên hàm policy đã được gọi.
+Test via HTTP for schema/method/error mappings, via database for transactions/constraints, and via side-effect ports for events/operations. Never merely assert that a policy method name was invoked.
 
-### 11.5. Ví dụ tài liệu không phải bằng chứng đã chạy
+### 11.5. Documented examples are not test-run evidence
 
-Payload, bảng rule và test scenario trong tài liệu là mô tả. Muốn kết luận triển khai đạt, cần kết quả chạy tương ứng với code, cấu hình và nguồn dữ liệu của hệ thống đó.
+Payloads, rule tables, and test scenarios in documentation are descriptions. Concluding an implementation passes requires actual execution results matching that system's code, configuration, and data sources.
 
-Khi contract đổi, xem lại ví dụ, test và client behavior liên quan. Tránh giữ ví dụ cũ hứa một outcome mà implementation đã thay nghĩa.
+When contracts change, review related examples, tests, and client behaviors. Avoid leaving old examples promising an outcome whose implementation semantics changed.
 
-## 12. Tự rà soát tài liệu rule của API
+## 12. Self-reviewing API rule documentation
 
-Trước khi coi một endpoint đã được mô tả đủ, hãy trả lời:
+Before considering an endpoint sufficiently documented, answer:
 
-1. Người đọc có biết action thành công nghĩa là điều gì đã thực sự xảy ra không?
-2. Quyền được mô tả theo tenant, đối tượng, danh tính và phân tách nhiệm vụ, hay chỉ là một tên role?
-3. Nguồn thẩm quyền của từng dữ kiện và những field không được ghi có rõ không?
-4. Trạng thái, basis, version và các requirement đã được xác định đủ để kiểm thử chưa?
-5. Response/lỗi có phân biệt deny, conflict, quyết định reject và kết quả chưa rõ không?
-6. Retry/idempotency có scope, fingerprint, vòng đời và quyền nhận kết quả cụ thể không?
-7. Phạm vi transaction, độ mới quyền và giới hạn với hệ thống ngoài có được nói đúng không?
-8. Query/preview, operation và event có bị hiểu nhầm là một cam kết rộng hơn không?
-9. Có quy tắc chuyển tiếp khi policy thay đổi và đường ngoại lệ có chủ ý không?
-10. Mỗi bất biến quan trọng có liên kết tới nơi thực thi và kiểm thử có ý nghĩa không?
+1. Do readers know what action success means actually happened?
+2. Are permissions described by tenant, object, identity, and separation of duties rather than just a role name?
+3. Are authority sources for every fact and non-writable fields clear?
+4. Are states, bases, versions, and requirements specified clearly enough to test?
+5. Do responses/errors distinguish denies, conflicts, reject decisions, and unknown outcomes?
+6. Do retries/idempotency specify concrete scope, fingerprint, lifecycle, and result-access permissions?
+7. Are transaction scope, permission freshness, and external-system limits stated accurately?
+8. Could queries/previews, operations, and events be mistaken for broader commitments?
+9. Are there transition rules for policy changes and explicit handling for intentional exceptions?
+10. Does every critical invariant link to enforcement points and meaningful tests?
 
-Tài liệu API tốt làm cho quyền, quy tắc và bảo đảm của một thao tác trở nên kiểm chứng được. Nó phải nói đúng điều hệ thống cam kết, giới hạn điều chưa bảo đảm và giúp mọi thành phần giữ cùng một ý nghĩa nghiệp vụ.
+Good API documentation makes an operation's permissions, rules, and guarantees verifiable. It must state accurately what the system commits to, bound what is not guaranteed, and help every component maintain consistent business semantics.

@@ -1,32 +1,32 @@
-# Phân biệt DI, Factory, Strategy và cơ chế callback
+# Distinguishing DI, Factory, Strategy, and Callbacks
 
-## 1. Bốn khái niệm giải quyết bốn câu hỏi khác nhau
+## 1. Four concepts answering four different questions
 
-Khi xây dựng một ứng dụng Java, ta thường gặp yêu cầu: thay nhà cung cấp dịch vụ mà không sửa logic nghiệp vụ, tạo đối tượng theo cấu hình, thay thuật toán theo chính sách và thông báo cho thành phần khác khi công việc hoàn tất. **Dependency Injection (DI)**, **Factory**, **Strategy** và **callback** đều có thể góp phần giải quyết, nhưng chúng không cùng một loại khái niệm.
+When building a Java application, we frequently encounter requirements to swap service providers without modifying business logic, instantiate objects from configuration, swap algorithms by policy, and notify another component when work finishes. **Dependency Injection (DI)**, **Factory**, **Strategy**, and **callbacks** can all contribute to solutions, yet they are not the same kind of concept.
 
-Hãy hình dung một chức năng thanh toán đơn hàng:
+Imagine an order checkout feature:
 
-- `CheckoutService` cần một cổng thanh toán (`PaymentGateway`), nhưng không nên tự quyết định lớp triển khai cụ thể.
-- Ứng dụng phải tạo cổng thanh toán thích hợp với kênh `card` hoặc `wallet`.
-- Mức giảm giá thay đổi theo chiến dịch mà vẫn giữ nguyên quy trình thanh toán.
-- Khi thanh toán thành công, một hàm cần được gọi để ghi nhận hoặc thông báo kết quả.
+- `CheckoutService` needs a payment gateway (`PaymentGateway`), yet should not decide the concrete implementation class itself.
+- The application must create a payment gateway matching the `card` or `wallet` channel.
+- Discount rates vary by campaign while keeping the checkout workflow intact.
+- When payment succeeds, a function must be called to record or report the result.
 
-Mỗi yêu cầu tương ứng với một câu hỏi:
+Each requirement corresponds to one question:
 
-| Khái niệm | Câu hỏi trọng tâm | Vai trò trong ví dụ |
+| Concept | Core question | Role in the example |
 | --- | --- | --- |
-| **Dependency Injection** | Đối tượng **nhận dependency từ đâu**? | `CheckoutService` nhận `PaymentGateway` qua constructor |
-| **Factory** | Đối tượng **được tạo bằng cách nào**? | Tạo hiện thực gateway theo kênh thanh toán |
-| **Strategy** | **Thuật toán/chính sách nào** được thực thi? | Chọn cách tính giảm giá |
-| **Callback** | **Khi nào và bởi ai** một hàm được gọi lại? | Chạy xử lý sau khi thanh toán thành công |
+| **Dependency Injection** | **Where does an object receive** its dependencies from? | `CheckoutService` receives `PaymentGateway` via constructor |
+| **Factory** | **How is an object** instantiated? | Creates gateway implementation by payment channel |
+| **Strategy** | **Which algorithm/policy** is executed? | Selects how discounts are computed |
+| **Callback** | **When and by whom** is a function invoked back? | Runs post-processing after payment succeeds |
 
-Đây là bài trong chương **Nguyên lý liên quan** của module **Dependency Injection**. Mục tiêu xuyên suốt là hiểu **Inversion of Control (IoC)** và tách việc *sử dụng* dependency khỏi việc *tạo và lắp ghép* đối tượng. Ta sẽ dùng constructor injection, composition root, ví dụ Java thuần và kiểm thử không cần DI container; từ đó có cơ sở để hiểu cơ chế container, scope và vòng đời sau này.
+This lesson is part of the **Related Principles** chapter of the **Dependency Injection** module. The overarching goal is understanding **Inversion of Control (IoC)** and separating *using* dependencies from *creating and wiring* objects. We will use constructor injection, a composition root, plain Java examples, and testing without a DI container, building a basis for understanding container mechanisms, scopes, and lifecycles later.
 
-## 2. Dependency Injection: ai cung cấp dependency cho đối tượng?
+## 2. Dependency Injection: who supplies dependencies to an object?
 
-### 2.1. Khi không có DI
+### 2.1. Without DI
 
-`CheckoutService` tự tạo một hiện thực gateway:
+`CheckoutService` creates a gateway implementation itself:
 
 ```java
 final class CheckoutService {
@@ -38,11 +38,11 @@ final class CheckoutService {
 }
 ```
 
-Ở đây service phụ thuộc vào quyết định cụ thể `new CardGateway()`. Muốn dùng ví điện tử trong một cấu hình khác hoặc dùng fake trong kiểm thử, ta phải đổi service hoặc thêm logic tạo/chọn hiện thực vào nó.
+Here the service depends on the concrete decision `new CardGateway()`. To use an e-wallet in another configuration or a fake in tests, we must edit the service or add creation/selection logic inside it.
 
 ### 2.2. Constructor injection
 
-Tách phần khởi tạo ra bên ngoài:
+Move instantiation outside:
 
 ```java
 interface PaymentGateway {
@@ -61,20 +61,20 @@ final class CheckoutService {
     }
 }
 
-// Trong composition root, nơi lắp ghép ứng dụng:
+// In the composition root, where the application is wired:
 PaymentGateway gateway = new CardGateway();
 CheckoutService checkout = new CheckoutService(gateway);
 ```
 
-Constructor của `CheckoutService` khai báo **nó cần gì**; mã ở **composition root** quyết định **đưa instance nào vào**. Đây là DI thủ công (manual DI), không cần annotation hay thư viện. Đoạn code trên cố ý chỉ xét dependency gateway; ví dụ hoàn chỉnh ở mục 7 bổ sung cả Strategy và callback.
+`CheckoutService`'s constructor declares **what it needs**; code at the **composition root** decides **which instance to pass in**. This is manual DI, requiring no annotations or libraries. The snippet above intentionally considers only the gateway dependency; the complete example in section 7 adds both Strategy and callback.
 
-DI không bắt buộc dùng interface: một dependency là lớp cụ thể cũng có thể được inject. Tuy nhiên, dùng abstraction như `PaymentGateway` thường giúp thay thế hiện thực và kiểm thử thuận lợi hơn. DI cũng không tự quyết định dependency tồn tại bao lâu: nơi tạo/lắp ghép vẫn phải xác định trách nhiệm quản lý vòng đời.
+DI does not require interfaces: a concrete class dependency can also be injected. However, using an abstraction like `PaymentGateway` usually makes swapping implementations and testing easier. DI also does not automatically determine how long a dependency lives: the creation/wiring site still has to establish lifecycle management responsibility.
 
-**Điểm nhận diện DI:** đối tượng sử dụng dependency nhận nó qua một ranh giới rõ ràng (constructor, phương thức hoặc setter), thay vì tự tìm/tạo dependency mà nó cần.
+**Identifying mark of DI:** the object using a dependency receives it across an explicit boundary (constructor, method, or setter), rather than looking up or creating the dependency it needs itself.
 
-## 3. Factory: đóng gói quá trình tạo đối tượng
+## 3. Factory: encapsulating object creation
 
-Factory tập trung **logic khởi tạo** ở một nơi. Điều này hữu ích khi cách tạo phụ thuộc vào cấu hình, tham số, hiện thực cụ thể hoặc các bước khởi tạo nhiều tầng.
+A Factory centralizes **instantiation logic** in one place. This is useful when creation depends on configuration, arguments, concrete implementations, or multi-step initialization.
 
 ```java
 final class PaymentGatewayFactory {
@@ -91,23 +91,23 @@ final class PaymentGatewayFactory {
 }
 ```
 
-Nếu composition root gọi:
+If the composition root calls:
 
 ```java
 PaymentGateway gateway = new PaymentGatewayFactory().create("wallet");
 CheckoutService checkout = new CheckoutService(gateway);
 ```
 
-thì ta đang dùng **cả Factory lẫn DI**: Factory *tạo* gateway, còn constructor injection *cung cấp* gateway cho service. Factory tự thân không thực hiện DI nếu sản phẩm được tạo ra mà không được đưa vào consumer qua một cơ chế injection.
+then we are using **both Factory and DI**: the Factory *creates* the gateway, while constructor injection *supplies* the gateway to the service. A Factory by itself does not perform DI if the created product is not passed into the consumer through an injection mechanism.
 
-### 3.1. Factory được gọi bên ngoài hay bên trong service?
+### 3.1. Is the Factory called outside or inside the service?
 
-Hai lựa chọn có ý nghĩa vòng đời khác nhau:
+The two choices carry different lifecycle implications:
 
-- **Tạo tại composition root, inject instance:** phù hợp khi service dùng một gateway đã chọn cho suốt vòng đời của nó.
-- **Inject factory, tạo theo mỗi thao tác:** phù hợp khi mỗi lần gọi cần một sản phẩm mới, ví dụ một stream, phiên xử lý hoặc gateway phụ thuộc tham số runtime.
+- **Create at composition root, inject instance:** fits when the service uses one chosen gateway for its entire lifetime.
+- **Inject factory, create per operation:** fits when each call needs a fresh product, such as a stream, processing session, or gateway depending on runtime arguments.
 
-Ví dụ thứ hai:
+Second example:
 
 ```java
 final class OperationService {
@@ -124,15 +124,15 @@ final class OperationService {
 }
 ```
 
-Ở đây **factory chính là dependency được inject**. Cách này có cơ sở khi sản phẩm cần được chọn/tạo cho từng thao tác. Nếu service luôn cần đúng một gateway cố định, inject trực tiếp `PaymentGateway` thường đơn giản và thể hiện rõ trách nhiệm hơn.
+Here **the factory itself is the injected dependency**. This makes sense when the product must be chosen/created per operation. If the service always needs a single fixed gateway, injecting `PaymentGateway` directly is usually simpler and expresses responsibilities more clearly.
 
-**Factory không đồng nghĩa với DI container.** Container có thể đảm nhiệm nhiều việc của factory (tạo instance) và việc lắp ghép (inject), nhưng một factory Java thuần không mặc nhiên có cơ chế scope, quản lý vòng đời hay giải quyết toàn bộ đồ thị phụ thuộc.
+**A Factory is not synonymous with a DI container.** A container can take on many duties of a factory (instantiating instances) and wiring (injecting), yet a plain Java factory does not inherently provide scopes, lifecycle management, or full object-graph resolution.
 
-## 4. Strategy: đóng gói và hoán đổi một thuật toán
+## 4. Strategy: encapsulating and swapping an algorithm
 
-**Strategy** là mẫu thiết kế hành vi. Nó định nghĩa một hợp đồng cho một nhóm thuật toán và cho phép context sử dụng các hiện thực khác nhau mà không phải tự chứa nhiều nhánh quyết định thuật toán.
+**Strategy** is a behavioral design pattern. It defines a contract for a family of algorithms and lets a context use different implementations without embedding numerous algorithmic decision branches itself.
 
-Ví dụ chính sách giảm giá:
+Discount policy example:
 
 ```java
 interface DiscountPolicy {
@@ -163,27 +163,27 @@ final class PercentageDiscount implements DiscountPolicy {
 }
 ```
 
-`DiscountPolicy` là **hợp đồng Strategy**; `NoDiscount` và `PercentageDiscount` là hai thuật toán có thể hoán đổi. `CheckoutService` gọi `discountCents` nhưng không cần biết công thức bên trong.
+`DiscountPolicy` is the **Strategy contract**; `NoDiscount` and `PercentageDiscount` are two interchangeable algorithms. `CheckoutService` calls `discountCents` without needing to know the internal formula.
 
-### Strategy khác DI như thế nào?
+### How does Strategy differ from DI?
 
-Strategy trả lời **thay đổi thuật toán nào**. DI trả lời **đưa đối tượng chứa thuật toán vào context bằng cách nào**. Ta có thể kết hợp hai cơ chế:
+Strategy answers **which algorithm varies**. DI answers **how the object holding the algorithm is supplied into the context**. We can combine both mechanisms:
 
 ```java
 DiscountPolicy promotion = new PercentageDiscount(10);
 PaymentSuccessCallback callback =
     (orderId, amount) -> System.out.println("Paid: " + orderId);
-// Với CheckoutService hoàn chỉnh ở mục 7:
+// With the complete CheckoutService from section 7:
 CheckoutService checkout = new CheckoutService(gateway, promotion, callback);
 ```
 
-Ở đây `promotion` là **Strategy được inject**. Không phải mọi dependency đều là Strategy: logger, clock, repository hay HTTP client được inject có thể không đại diện cho thuật toán có thể hoán đổi. Ngược lại, Strategy không bắt buộc được chọn qua DI; một chương trình nhỏ có thể truyền trực tiếp strategy vào phương thức xử lý.
+Here `promotion` is an **injected Strategy**. Not every dependency is a Strategy: an injected logger, clock, repository, or HTTP client may not represent an interchangeable algorithm. Conversely, Strategy does not have to be chosen via DI; a small program can pass a strategy directly into a processing method.
 
-Trong Java, Strategy có thể được biểu diễn bằng class hoặc lambda khi hợp đồng có một phương thức trừu tượng. Hình thức cú pháp không quyết định khái niệm: **vai trò thay thế thuật toán** mới là điểm chính.
+In Java, a Strategy can be represented by a class or a lambda when the contract has a single abstract method. Syntax does not define the concept: **the role of substituting algorithms** is what matters.
 
-## 5. Callback: trao một hàm để bên khác gọi khi đến thời điểm
+## 5. Callback: handing over a function for another party to invoke when ready
 
-**Callback** là một hàm/hành vi mà thành phần A cung cấp cho B để **B quyết định khi nào gọi lại** theo hợp đồng. Callback thường dùng khi có sự kiện, khi một thao tác hoàn tất, khi lặp qua dữ liệu hoặc khi thư viện/framework nắm quyền điều khiển luồng chạy.
+A **Callback** is a function/behavior that component A supplies to B so **B decides when to call back** according to a contract. Callbacks are commonly used on events, when an operation completes, while iterating data, or when a library/framework owns execution flow control.
 
 ```java
 @FunctionalInterface
@@ -199,7 +199,7 @@ final class ConsolePaymentCallback implements PaymentSuccessCallback {
 }
 ```
 
-Consumer có thể truyền callback bằng object hoặc lambda:
+The consumer can pass a callback as an object or lambda:
 
 ```java
 PaymentSuccessCallback callback =
@@ -207,45 +207,45 @@ PaymentSuccessCallback callback =
         System.out.println("Callback for " + orderId + ": " + chargedCents);
 ```
 
-Trong luồng thanh toán, `CheckoutService` gọi `callback.onPaid(...)` **sau** khi `gateway.charge(...)` trả về thành công. Bên cung cấp callback quyết định *phải làm gì khi được gọi*; service quyết định *khi nào gọi* theo quy trình.
+In the payment flow, `CheckoutService` calls `callback.onPaid(...)` **after** `gateway.charge(...)` returns successfully. The callback provider decides *what to do when invoked*; the service decides *when to invoke it* according to the workflow.
 
-### 5.1. Callback không nhất thiết chạy bất đồng bộ
+### 5.1. Callbacks do not necessarily run asynchronously
 
-Ví dụ gọi `onPaid` trực tiếp là **đồng bộ**: hàm callback chạy trên cùng luồng và hoàn tất trước khi `checkout` trả về. Callback cũng có thể được giữ lại và gọi sau bởi scheduler, event loop hoặc kết quả của tác vụ bất đồng bộ. Muốn biết hành vi thực tế, phải đọc hợp đồng về thời điểm gọi, thread, thứ tự, số lần gọi và cách xử lý lỗi.
+Calling `onPaid` directly in the example is **synchronous**: the callback runs on the same thread and finishes before `checkout` returns. A callback can also be stored and invoked later by a scheduler, event loop, or upon completion of an asynchronous task. To know actual behavior, inspect the contract regarding invocation timing, thread, ordering, invocation count, and error handling.
 
-### 5.2. Callback khác Strategy ra sao?
+### 5.2. How do callbacks differ from Strategy?
 
-Cả Strategy lẫn callback đều có thể là interface một phương thức hoặc lambda. Chúng khác nhau chủ yếu ở **mục đích trong thiết kế**:
+Both Strategy and callback can be single-method interfaces or lambdas. They differ primarily in **design intent**:
 
-- Strategy cung cấp **chính sách/thuật toán** để context thực hiện một bước xử lý, chẳng hạn tính giảm giá.
-- Callback cung cấp **phản ứng/hook** được kích hoạt tại một thời điểm hoặc sự kiện, chẳng hạn thông báo thanh toán thành công.
+- Strategy supplies a **policy/algorithm** for the context to carry out a processing step, such as computing a discount.
+- Callback supplies a **reaction/hook** triggered at a particular point or event, such as notifying on payment success.
 
-Một hàm nhận từ bên ngoài có thể đóng cả hai vai trò tùy hợp đồng; không có ranh giới cú pháp tuyệt đối. Chẳng hạn `Comparator` được truyền vào phép sort thường đóng vai trò Strategy so sánh, dù thư viện liên tục “gọi lại” phương thức `compare`.
+A function received from outside can play either role depending on the contract; there is no absolute syntactic boundary. For example, a `Comparator` passed to sorting typically plays the Strategy role for comparison, even though the library repeatedly "calls back" into `compare`.
 
-## 6. So sánh nhanh trên cùng trục thiết kế
+## 6. Quick comparison along the same design axes
 
-| Tiêu chí | DI | Factory | Strategy | Callback |
+| Criterion | DI | Factory | Strategy | Callback |
 | --- | --- | --- | --- | --- |
-| Loại cơ chế | Cung cấp/lắp ghép dependency | Khởi tạo đối tượng | Mẫu hành vi hoán đổi thuật toán | Cơ chế giao quyền gọi hàm |
-| Thay đổi chủ yếu | Nguồn cung cấp dependency | Cách tạo hoặc chọn hiện thực | Quy tắc tính toán/hành vi | Phản ứng khi xảy ra bước/sự kiện |
-| Được chọn ở đâu? | Composition root hoặc điểm injection | Nơi gọi factory | Root, cấu hình hoặc runtime | Bên đăng ký/truyền callback |
-| Bên nào chủ động lúc sử dụng? | Consumer gọi dependency đã nhận | Caller yêu cầu factory tạo | Context gọi thuật toán đang chọn | Bên giữ callback kích hoạt nó |
-| Cần interface? | Không bắt buộc | Không bắt buộc | Thường có một hợp đồng chung | Interface hàm, lambda hoặc method reference |
-| Tự quản lý scope/lifecycle? | Không | Không mặc nhiên | Không | Không |
-| Ví dụ | `new CheckoutService(gateway)` | `factory.create("card")` | `discountPolicy.discountCents(total)` | `callback.onPaid(orderId, due)` |
+| Mechanism type | Supplying/wiring dependencies | Instantiating objects | Behavioral pattern for swapping algorithms | Mechanism handing over function invocation authority |
+| Primary axis of change | Source supplying dependencies | How implementations are created or chosen | Calculation/behavior rules | Reaction when a step/event occurs |
+| Where is it selected? | Composition root or injection site | Where the factory is called | Root, config, or runtime | Party registering/passing the callback |
+| Who initiates at usage time? | Consumer calls received dependency | Caller asks factory to create | Context calls selected algorithm | Party holding the callback triggers it |
+| Requires an interface? | Not mandatory | Not mandatory | Usually has a shared contract | Functional interface, lambda, or method reference |
+| Manages scope/lifecycle automatically? | No | Not by default | No | No |
+| Example | `new CheckoutService(gateway)` | `factory.create("card")` | `discountPolicy.discountCents(total)` | `callback.onPaid(orderId, due)` |
 
-**Quy tắc đọc code:** gặp `new` trong factory thì nghĩ tới *creation*; gặp constructor nhận dependency thì nghĩ tới *injection*; gặp nhiều hiện thực của cùng một hành vi thì nghĩ tới *strategy*; gặp đăng ký hoặc truyền hàm để bên khác gọi lại tại một sự kiện thì nghĩ tới *callback*.
+**Rule of thumb when reading code:** seeing `new` inside a factory points to *creation*; seeing a constructor accept dependencies points to *injection*; seeing multiple implementations of one behavior points to *strategy*; seeing a function registered or passed to be called back on an event points to *callback*.
 
-## 7. Ví dụ kết hợp hoàn chỉnh bằng Java thuần
+## 7. Complete combined example in plain Java
 
-Ví dụ sau mô phỏng một lần checkout bằng Java 8 trở lên. Nó không thực hiện giao dịch thật; các gateway chỉ ghi ra console để làm rõ luồng điều khiển.
+The following example simulates a checkout run on Java 8 or later. It does not perform real transactions; the gateways simply log to the console to make control flow clear.
 
-Tạo file `DiFactoryStrategyCallbackDemo.java`:
+Create `DiFactoryStrategyCallbackDemo.java`:
 
 ```java
 import java.util.Objects;
 
-// Dependency contract của checkout.
+// Checkout dependency contract.
 interface PaymentGateway {
     void charge(String orderId, int amountCents);
 }
@@ -264,7 +264,7 @@ final class WalletGateway implements PaymentGateway {
     }
 }
 
-// FACTORY: quyết định cách tạo hiện thực PaymentGateway.
+// FACTORY: decides how to create a PaymentGateway implementation.
 final class PaymentGatewayFactory {
     PaymentGateway create(String channel) {
         switch (channel) {
@@ -278,7 +278,7 @@ final class PaymentGatewayFactory {
     }
 }
 
-// STRATEGY: hợp đồng thuật toán giảm giá.
+// STRATEGY: discount algorithm contract.
 @FunctionalInterface
 interface DiscountPolicy {
     int discountCents(int subtotalCents);
@@ -300,7 +300,7 @@ final class PercentageDiscount implements DiscountPolicy {
     }
 }
 
-// CALLBACK: hành vi được gọi sau một lần charge thành công.
+// CALLBACK: behavior invoked after a successful charge.
 @FunctionalInterface
 interface PaymentSuccessCallback {
     void onPaid(String orderId, int chargedCents);
@@ -311,7 +311,7 @@ final class CheckoutService {
     private final DiscountPolicy discountPolicy;
     private final PaymentSuccessCallback onPaid;
 
-    // DI: nhận ba cộng tác viên, không tự tạo hiện thực của chúng.
+    // DI: receives three collaborators, does not instantiate their implementations.
     CheckoutService(
             PaymentGateway gateway,
             DiscountPolicy discountPolicy,
@@ -334,14 +334,14 @@ final class CheckoutService {
 
         int due = subtotalCents - discount;
         gateway.charge(orderId, due);
-        // Gọi đồng bộ sau khi gateway.charge không ném lỗi.
+        // Invoked synchronously after gateway.charge does not throw.
         onPaid.onPaid(orderId, due);
     }
 }
 
 public final class DiFactoryStrategyCallbackDemo {
     public static void main(String[] args) {
-        // Composition root: tạo, lựa chọn và lắp ghép object graph.
+        // Composition root: creates, selects, and wires the object graph.
         PaymentGatewayFactory factory = new PaymentGatewayFactory();
         PaymentGateway gateway = factory.create("card"); // Factory
 
@@ -357,25 +357,25 @@ public final class DiFactoryStrategyCallbackDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac DiFactoryStrategyCallbackDemo.java
 java DiFactoryStrategyCallbackDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 CARD charged O-42: 90000
 Callback: O-42 completed with 90000
 ```
 
-Trong ví dụ này, dùng `new PercentageDiscount(10)` tại root là **tạo Strategy**; truyền nó vào constructor là **DI**. Dùng `factory.create("card")` là **Factory**; việc service gọi `discountPolicy.discountCents` là **áp dụng Strategy**; việc gọi `onPaid.onPaid` khi charge thành công là **kích hoạt callback**.
+In this example, calling `new PercentageDiscount(10)` at the root is **creating a Strategy**; passing it into the constructor is **DI**. Calling `factory.create("card")` is **Factory**; the service calling `discountPolicy.discountCents` is **applying Strategy**; calling `onPaid.onPaid` when charge succeeds is **triggering a callback**.
 
-### 7.1. Hai sơ đồ của cùng một luồng
+### 7.1. Two diagrams of the same flow
 
-**Cấu trúc lắp ghép:**
+**Wiring structure:**
 
 ```mermaid
 flowchart TB
@@ -386,17 +386,17 @@ flowchart TB
     C["PaymentSuccessCallback"]
     Checkout["CheckoutService"]
 
-    Root -->|"gọi create"| F
-    F -->|"tạo"| G
-    Root -->|"chọn Strategy"| S
-    Root -->|"khai báo Callback"| C
+    Root -->|"calls create"| F
+    F -->|"creates"| G
+    Root -->|"selects Strategy"| S
+    Root -->|"declares Callback"| C
     Root -->|"constructor injection"| Checkout
-    Checkout -.->|"dùng"| G
-    Checkout -.->|"dùng"| S
-    Checkout -.->|"gọi khi thành công"| C
+    Checkout -.->|"uses"| G
+    Checkout -.->|"uses"| S
+    Checkout -.->|"calls on success"| C
 ```
 
-**Thứ tự xử lý lúc chạy:**
+**Runtime execution order:**
 
 ```mermaid
 sequenceDiagram
@@ -414,37 +414,37 @@ sequenceDiagram
     Checkout->>Strategy: discountCents(100000)
     Strategy-->>Checkout: 10000
     Checkout->>Gateway: charge("O-42", 90000)
-    Gateway-->>Checkout: thành công
+    Gateway-->>Checkout: success
     Checkout->>Callback: onPaid("O-42", 90000)
 ```
 
-**Điểm cần chú ý:** trong ví dụ mô phỏng, `charge` trả về `void` và không ném exception được xem là thành công. Hệ thống thật cần hợp đồng biểu diễn rõ kết quả thanh toán và xử lý các trạng thái thất bại, timeout hoặc trùng yêu cầu.
+**Important note:** in the simulation example, `charge` returns `void` and not throwing an exception is treated as success. Real systems need contracts explicitly representing payment outcomes and handling failures, timeouts, or duplicate requests.
 
-## 8. DI và callback liên hệ với Inversion of Control như thế nào?
+## 8. How do DI and callbacks relate to Inversion of Control?
 
-**Inversion of Control (IoC)** là nguyên tắc rộng: một phần quyền quyết định vốn nằm trong đối tượng ứng dụng được chuyển cho một bên khác theo một hợp đồng. Nhưng nơi xảy ra việc đảo quyền điều khiển khác nhau:
+**Inversion of Control (IoC)** is a broad principle: part of the decision authority originally inside an application object is transferred to another party under a contract. However, where control inversion happens differs:
 
-- **DI:** consumer không tự điều khiển *việc tạo và tìm dependency*; composition root/container cấp dependency cho nó.
-- **Callback:** bên gửi callback không tự quyết định *thời điểm callback được chạy*; bên nhận callback gọi nó khi đạt sự kiện/điều kiện đã hứa.
-- **Strategy:** context vẫn là bên chủ động gọi thuật toán, còn logic thuật toán nằm trong strategy được chọn. Chọn Strategy qua DI có thể kết hợp hai cơ chế.
-- **Factory:** caller chủ động yêu cầu tạo sản phẩm nhưng giao *chi tiết khởi tạo* cho factory; đây là phân chia trách nhiệm tạo đối tượng, không tự động đồng nghĩa với toàn bộ IoC.
+- **DI:** the consumer does not control *creating and locating dependencies*; the composition root/container supplies dependencies to it.
+- **Callback:** the party supplying the callback does not decide *when the callback executes*; the receiver invokes it when the promised event/condition occurs.
+- **Strategy:** the context remains the active party calling the algorithm, while the algorithm logic sits inside the chosen strategy. Selecting a Strategy via DI combines both mechanisms.
+- **Factory:** the caller actively requests creating a product while delegating *instantiation details* to the factory; this is dividing object-creation responsibility, not automatically synonymous with full IoC.
 
-Không nên nói mọi callback đều là DI, hoặc mọi factory đều là IoC container. Hai khái niệm có thể kết hợp nhưng phục vụ các mối quan tâm khác nhau.
+Do not say every callback is DI, or every factory is an IoC container. Two concepts can be combined while serving different concerns.
 
-Một nguyên lý liên quan là **Dependency Inversion Principle (DIP)**: chính sách nghiệp vụ cấp cao nên phụ thuộc vào abstraction phù hợp thay vì bị buộc vào chi tiết triển khai cấp thấp. `CheckoutService` phụ thuộc vào `PaymentGateway` là một cách áp dụng tinh thần đó; còn **DI là cơ chế cấp instance theo hợp đồng**. Có DI không bảo đảm tự động rằng hệ thống đã áp dụng tốt DIP, nhất là khi constructor vẫn nhận một lớp cụ thể có nhiều chi tiết hạ tầng.
+A related principle is the **Dependency Inversion Principle (DIP)**: high-level business policy should depend on appropriate abstractions rather than being tied to low-level implementation details. `CheckoutService` depending on `PaymentGateway` applies that spirit; **DI is the mechanism supplying instances per contract**. Using DI does not automatically guarantee the system follows DIP well, especially when a constructor still accepts a concrete class packed with infrastructure details.
 
-## 9. Factory, Strategy và callback ảnh hưởng vòng đời/scope ra sao?
+## 9. How do Factory, Strategy, and callbacks affect lifecycle and scope?
 
-**Tạo được một object không có nghĩa biết ai sở hữu và khi nào đóng nó.** DI, Factory, Strategy và callback đều không tự thiết lập ownership hay scope trong Java thuần.
+**Being able to create an object does not mean knowing who owns it and when to close it.** DI, Factory, Strategy, and callbacks do not establish ownership or scope on their own in plain Java.
 
-Xét một dependency có tài nguyên như `Connection`, stream hoặc socket:
+Consider a resource-holding dependency such as a `Connection`, stream, or socket:
 
-1. Nếu composition root tạo một instance và inject vào nhiều service, root phải quyết định khi nào instance kết thúc vòng đời và liệu nó có an toàn để dùng chung không.
-2. Nếu factory tạo một instance mới cho **mỗi thao tác**, hợp đồng factory cần nói rõ bên gọi có nhận **quyền sở hữu** tài nguyên và phải đóng hay không.
-3. Nếu Strategy có trạng thái thay đổi, phải xác định nó được dùng chung trong toàn ứng dụng hay tạo riêng theo request. Stateless Strategy bất biến thường dễ chia sẻ hơn.
-4. Nếu callback chạy bất đồng bộ, cần chú ý thời gian sống của các đối tượng mà callback giữ tham chiếu. Callback được gọi sau khi scope kết thúc có thể chạm tài nguyên đã đóng.
+1. If the composition root creates one instance and injects it into multiple services, the root must decide when the instance's lifecycle ends and whether sharing it is safe.
+2. If a factory creates a new instance for **each operation**, the factory contract must state whether the caller receives **ownership** of the resource and must close it.
+3. If a Strategy holds mutable state, decide whether it is shared across the application or created per request. Immutable stateless Strategies are typically easier to share.
+4. If a callback runs asynchronously, pay attention to the lifetime of objects captured by the callback. A callback invoked after a scope ends can touch already-closed resources.
 
-Ví dụ về factory cấp resource cho từng thao tác, trong đó bên gọi nhận trách nhiệm đóng:
+Example of a factory supplying a per-operation resource where the caller takes responsibility for closing it:
 
 ```java
 interface InputFactory {
@@ -459,7 +459,7 @@ final class ImportService {
     }
 
     long countBytes() throws java.io.IOException {
-        // Factory được inject; stream do thao tác này sở hữu và đóng.
+        // Factory is injected; the stream is owned and closed by this operation.
         try (java.io.InputStream input = inputFactory.open()) {
             long count = 0;
             while (input.read() != -1) {
@@ -471,15 +471,15 @@ final class ImportService {
 }
 ```
 
-Ngược lại, nếu factory trả về một connection **mượn** từ pool, `close()` có thể mang nghĩa trả connection về pool; phải tuân theo hợp đồng của API/pool cụ thể. Không thể suy ra ownership chỉ bằng việc nhìn thấy tên `create` hay `get`.
+Conversely, if a factory returns a connection **borrowed** from a pool, `close()` may mean returning the connection to the pool; you must follow the specific API/pool contract. Ownership cannot be inferred merely from seeing the name `create` or `get`.
 
-Một trường hợp khác cần cảnh giác: callback được ứng dụng giữ lâu nhưng lambda đóng trên dữ liệu thuộc request ngắn hạn, ví dụ context gắn với giao dịch đã kết thúc. Trong hệ thống có scope, phải kiểm tra thời điểm callback chạy và tránh giữ trực tiếp đối tượng có vòng đời ngắn hơn.
+Another case to watch out for: a callback retained long-term by the application whose lambda closes over short-lived request data, such as a context tied to a finished transaction. In scoped systems, verify when the callback runs and avoid directly retaining shorter-lived objects.
 
-## 10. Kiểm thử từng vai trò mà không dùng DI container
+## 10. Testing each role without a DI container
 
-Constructor injection cho phép thay gateway thật bằng fake, Strategy tùy chỉnh và callback ghi nhận. Ta có thể kiểm tra **số tiền**, **thứ tự gọi** và **điều kiện kích hoạt** bằng Java thuần.
+Constructor injection lets us replace the real gateway with a fake, customize the Strategy, and record the callback. We can assert **amounts**, **call order**, and **trigger conditions** in plain Java.
 
-Đặt file `DiFactoryStrategyCallbackTest.java` bên cạnh file demo ở mục 7:
+Place `DiFactoryStrategyCallbackTest.java` next to the demo file from section 7:
 
 ```java
 import java.util.ArrayList;
@@ -490,14 +490,14 @@ public final class DiFactoryStrategyCallbackTest {
     public static void main(String[] args) {
         List<String> calls = new ArrayList<>();
 
-        // Fake gateway: không thực hiện thanh toán thật.
+        // Fake gateway: performs no real payment.
         PaymentGateway fakeGateway = (id, cents) ->
             calls.add("charge:" + cents);
 
-        // Strategy test: giảm cố định 100 cents.
+        // Test strategy: flat 100 cents discount.
         DiscountPolicy policy = subtotal -> 100;
 
-        // Callback test: ghi nhận sau khi gateway xử lý.
+        // Test callback: records after gateway processing.
         PaymentSuccessCallback callback = (id, cents) ->
             calls.add("callback:" + cents);
 
@@ -511,7 +511,7 @@ public final class DiFactoryStrategyCallbackTest {
             throw new AssertionError("Unexpected calls: " + calls);
         }
 
-        // Nếu gateway ném lỗi, callback thành công không được gọi.
+        // If gateway throws, the success callback must not run.
         int[] successCallbacks = {0};
         PaymentGateway failingGateway = (id, cents) -> {
             throw new IllegalStateException("declined");
@@ -526,7 +526,7 @@ public final class DiFactoryStrategyCallbackTest {
             failing.checkout("O-failed", 1_000);
             throw new AssertionError("Expected gateway failure");
         } catch (IllegalStateException expectedFailure) {
-            // Dự kiến: gateway ném lỗi trước khi callback được gọi.
+            // Expected: gateway threw before callback ran.
         }
 
         if (successCallbacks[0] != 0) {
@@ -537,58 +537,58 @@ public final class DiFactoryStrategyCallbackTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac DiFactoryStrategyCallbackDemo.java DiFactoryStrategyCallbackTest.java
 java DiFactoryStrategyCallbackTest
 ```
 
-Điều cần rút ra: test **không cần tạo Factory** vì service chỉ quan tâm `PaymentGateway` đã được inject; test có thể thay Strategy để kiểm chứng quy tắc tính; callback có thể được quan sát độc lập. Đây là lợi ích trực tiếp của việc tách các vai trò.
+Key takeaway: the test **does not need to construct a Factory** because the service only cares about the injected `PaymentGateway`; the test can swap the Strategy to verify calculation rules; the callback can be observed independently. This is a direct benefit of separating roles.
 
-Nếu cần kiểm thử bản thân Factory, hãy kiểm tra nó tạo đúng hiện thực từ đầu vào hợp lệ và từ chối đầu vào không hợp lệ. Nếu cần kiểm thử từng Strategy, kiểm tra các giá trị biên như 0%, 100%, số tiền 0 và đầu vào không hợp lệ. Những kiểm thử này có mục tiêu khác với kiểm thử luồng checkout.
+To test the Factory itself, verify it produces the expected implementations for valid inputs and rejects invalid inputs. To test each Strategy, check boundary values such as 0%, 100%, zero subtotal, and invalid inputs. Those tests serve a different purpose from testing the checkout workflow.
 
-## 11. Các nhầm lẫn và lỗi thiết kế thường gặp
+## 11. Common misconceptions and design mistakes
 
-| Nhầm lẫn | Vì sao chưa đúng? | Cách thiết kế rõ hơn |
+| Misconception | Why is it inaccurate? | Clearer design |
 | --- | --- | --- |
-| “Dùng Factory là đã áp dụng DI.” | Factory chỉ đóng gói việc tạo, còn service có thể vẫn tự chọn/tự gọi factory cố định. | Để composition root chọn và inject instance, hoặc inject factory khi cần tạo theo thao tác. |
-| “Có interface tức là Strategy.” | Interface có thể biểu diễn repository, logger, gateway; không phải tất cả đều là thuật toán hoán đổi. | Nhận diện Strategy qua vai trò chính sách/hành vi và context sử dụng nó. |
-| “Callback luôn chạy trong luồng khác.” | Callback có thể được gọi đồng bộ ngay trong phương thức. | Định nghĩa rõ đồng bộ/bất đồng bộ, thread và hợp đồng lỗi. |
-| “Inject Strategy thì Strategy chính là DI.” | Strategy là cái được chọn; DI là cách cung cấp nó. | Tách quyết định thuật toán khỏi cơ chế lắp ghép. |
-| “Một lambda luôn là callback.” | Lambda chỉ là cách viết implementation của functional interface. | Xem vai trò: thuật toán, callback, mapper, filter hoặc dependency khác. |
-| “DI container sẽ tự giải quyết mọi tài nguyên.” | Ownership/scope khác nhau, đặc biệt khi object do factory tự tạo hoặc thoát scope. | Xác định rõ người sở hữu, điểm đóng, phạm vi sử dụng. |
-| “Callback thành công nghĩa là toàn bộ hệ thống đã giao dịch thành công.” | Callback có thể lỗi sau khi gateway đã charge xong. | Định nghĩa semantics thành công, xử lý lỗi, retry/idempotency. |
-| “Mọi lớp đều cần Factory, Strategy và callback.” | Quá nhiều lớp trung gian làm code khó theo dõi. | Chọn cơ chế đúng với loại biến đổi thực sự cần thiết. |
+| "Using a Factory means applying DI." | A Factory only encapsulates creation; the service may still pick/call a fixed factory itself. | Let the composition root select and inject an instance, or inject a factory when per-operation creation is needed. |
+| "Having an interface means it's a Strategy." | Interfaces can represent repositories, loggers, gateways; not all are interchangeable algorithms. | Identify Strategy by its policy/behavior role and the context using it. |
+| "Callbacks always run on a different thread." | Callbacks can be invoked synchronously inside the method. | Clearly define sync/async, thread, and error contracts. |
+| "Injecting a Strategy makes Strategy itself DI." | Strategy is what is selected; DI is how it is supplied. | Separate algorithm decisions from wiring mechanisms. |
+| "A lambda is always a callback." | A lambda is just a syntax for implementing a functional interface. | Check its role: algorithm, callback, mapper, filter, or another dependency. |
+| "The DI container automatically resolves all resources." | Ownership/scope varies, especially when factory-created objects outlive or exit a scope. | Explicitly identify owner, close point, and usage scope. |
+| "Callback success means the whole system transaction succeeded." | A callback can fail after the gateway has already charged. | Define success semantics, error handling, retries/idempotency. |
+| "Every class needs a Factory, Strategy, and callback." | Too many intermediate layers make code hard to follow. | Choose the mechanism matching the variation actually required. |
 
-### 11.1. Đặc biệt lưu ý lỗi callback sau thao tác không thể hoàn tác
+### 11.1. Special caution on callback failures after irreversible operations
 
-Trong ví dụ, `gateway.charge` hoàn tất rồi mới gọi callback. Nếu callback ném exception, phương thức `checkout` cũng có thể ném exception **mặc dù gateway đã xử lý xong**. Vì vậy, trong hệ thống thanh toán thật cần thiết kế hợp đồng kết quả, retry, idempotency và tách các tác vụ thông báo khỏi quyết định trạng thái giao dịch. Callback chỉ là cơ chế gọi hàm, không tự tạo transaction hoặc khả năng hoàn tác.
+In the example, `gateway.charge` completes before the callback is called. If the callback throws an exception, `checkout` may also throw **even though the gateway already completed processing**. Therefore, real payment systems must design outcome contracts, retries, idempotency, and decouple notification tasks from transaction state decisions. A callback is purely a call mechanism; it does not create transactions or rollback capability by itself.
 
-## 12. Bài tập áp dụng
+## 12. Practice exercises
 
-**Bài 1 — Nhận diện vai trò.** Một ứng dụng gọi `new EmailSender(smtpClient)` ở startup, trong khi `smtpClient` được tạo bằng `SenderFactory.create(config)`. Khi gửi email xong, `EmailSender` gọi `onDelivered.accept(messageId)`. Xác định DI, Factory và callback.
+**Exercise 1 — Identify roles.** An application calls `new EmailSender(smtpClient)` at startup, while `smtpClient` is created by `SenderFactory.create(config)`. After sending an email, `EmailSender` invokes `onDelivered.accept(messageId)`. Identify DI, Factory, and callback.
 
-*Gợi ý:* constructor là injection; factory tạo SMTP client; `onDelivered` là callback. Nếu ứng dụng có nhiều cách chọn nội dung/email policy hoán đổi, chính sách đó có thể là Strategy.
+*Hint:* constructor is injection; factory creates the SMTP client; `onDelivered` is the callback. If the application has multiple interchangeable ways to choose email content/policy, that policy can be a Strategy.
 
-**Bài 2 — Thay chính sách.** `ShippingService` tính phí bằng nhiều khối `if/else` cho “tiêu chuẩn”, “nhanh”, “hỏa tốc”. Hãy thiết kế `ShippingCostPolicy` với hai hiện thực, rồi inject hiện thực được chọn vào service.
+**Exercise 2 — Swapping policies.** `ShippingService` calculates fees using several `if/else` blocks for "standard," "express," and "same-day." Design `ShippingCostPolicy` with two implementations, then inject the chosen implementation into the service.
 
-*Gợi ý:* phí vận chuyển là hành vi Strategy; constructor inject giúp service không cần chọn lớp cụ thể. Nếu chính sách đổi theo từng request, có thể truyền strategy theo mỗi lần gọi hoặc inject bộ chọn Strategy với hợp đồng rõ ràng.
+*Hint:* shipping cost is a Strategy behavior; constructor injection keeps the service from selecting concrete classes. If the policy changes per request, pass the strategy per call or inject a Strategy selector with a clear contract.
 
-**Bài 3 — Factory theo thao tác.** `ImageProcessor` mở một stream mới cho mỗi ảnh. Nếu constructor inject duy nhất một stream và service xử lý nhiều ảnh, điều gì có thể sai?
+**Exercise 3 — Per-operation Factory.** `ImageProcessor` opens a new stream for each image. If a single stream is constructor-injected and the service processes multiple images, what can go wrong?
 
-*Gợi ý:* stream có vòng đời một thao tác; inject một factory tạo stream, dùng `try-with-resources` và xác định ai chịu trách nhiệm đóng. Không chia sẻ một stream đã đọc/đóng cho nhiều lần xử lý.
+*Hint:* the stream has a single-operation lifetime; inject a stream-creating factory, use `try-with-resources`, and define who is responsible for closing. Do not share an already-read/closed stream across multiple processing runs.
 
-**Bài 4 — Callback bất đồng bộ.** Một service đăng ký callback giữ tham chiếu tới `RequestContext`. Callback chỉ được gọi sau khi request đã kết thúc. Cần kiểm tra điều gì?
+**Exercise 4 — Asynchronous callback.** A service registers a callback holding a reference to `RequestContext`. The callback is only invoked after the request has finished. What should be checked?
 
-*Gợi ý:* vòng đời context, thời điểm chạy callback, tính hợp lệ của dữ liệu, thread an toàn, số lần gọi và xử lý lỗi. Có thể truyền snapshot dữ liệu bất biến thay vì giữ object thuộc request.
+*Hint:* context lifetime, callback execution timing, data validity, thread safety, invocation count, and error handling. Consider passing an immutable data snapshot instead of retaining a request-scoped object.
 
-**Bài 5 — Chọn cơ chế phù hợp.** Yêu cầu: “Mỗi lần nhập tệp phải tạo parser mới theo định dạng; thuật toán kiểm tra checksum có thể thay; sau khi nhập thành công cần ghi log”.
+**Exercise 5 — Choosing appropriate mechanisms.** Requirement: "Each file import must create a new parser by format; the checksum verification algorithm can vary; after import succeeds, log a record."
 
-*Gợi ý:* Factory tạo parser theo định dạng; Strategy biểu diễn checksum; callback hoặc observer thông báo khi nhập xong; DI lắp ghép các dependency cần thiết như parser factory, checksum policy và nơi nhận sự kiện.
+*Hint:* Factory creates parsers by format; Strategy represents checksum; callback or observer notifies when import finishes; DI wires required dependencies such as parser factory, checksum policy, and event sink.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-**DI cung cấp dependency; Factory tạo đối tượng; Strategy thay thuật toán; callback giao hành vi để được gọi vào thời điểm quy định.** Chúng thường cùng xuất hiện trong một hệ thống nhưng không thay thế nhau.
+**DI supplies dependencies; Factory creates objects; Strategy swaps algorithms; callbacks hand over behavior to be invoked at specified points.** They frequently appear together in a system yet do not replace one another.
 
-Một thiết kế Java thuần hợp lý thường bắt đầu ở **composition root**: chọn hiện thực, tạo object graph, inject dependency qua constructor; chỉ bổ sung Factory khi việc tạo cần được đóng gói hoặc thực hiện theo từng thao tác; dùng Strategy khi có chính sách hoán đổi; dùng callback khi cần trao phản ứng cho bên điều khiển sự kiện. Cuối cùng, hãy gắn rõ **scope, ownership và điểm kết thúc vòng đời** cho các đối tượng và kiểm thử từng hợp đồng một cách độc lập trước khi mở rộng sang DI container.
+A sound plain Java design usually starts at the **composition root**: selecting implementations, constructing the object graph, and injecting dependencies via constructors; adding a Factory only when creation needs encapsulation or per-operation instantiation; using Strategy when policies are interchangeable; and using callbacks when handing reactions to an event controller. Finally, explicitly attach **scope, ownership, and lifecycle end points** to objects and test each contract independently before scaling up to a DI container.

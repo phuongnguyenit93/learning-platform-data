@@ -1,108 +1,108 @@
-# Hot Threads, pending tasks và tác vụ đang chạy
+# Hot Threads, Pending Tasks, and Running Tasks
 
-Khi Elasticsearch phản hồi chậm, CPU tăng cao hoặc thao tác quản trị bị treo, ba câu hỏi cần được trả lời là: **node đang tiêu tốn thời gian vào đâu, cluster đang chờ việc gì và tác vụ nào vẫn đang chạy**. Elasticsearch cung cấp ba nhóm API giúp quan sát các góc nhìn đó: Hot Threads để lấy mẫu stack trace của thread bận, Pending Tasks để xem hàng đợi cập nhật cluster state và Tasks API để liệt kê tác vụ đang thực thi.
+When Elasticsearch responds slowly, CPU spikes, or administrative operations hang, three questions need to be answered: **where is the node spending its time, what is the cluster waiting on, and which tasks are still running**. Elasticsearch provides three API groups to observe these perspectives: Hot Threads to sample stack traces of busy threads, Pending Tasks to inspect the cluster state update queue, and the Tasks API to list currently executing operations.
 
-Ba nguồn dữ liệu này bổ sung cho nhau nhưng không thay thế nhau. Hot Threads cho biết thread đang làm gì tại thời điểm lấy mẫu; Pending Tasks phản ánh các thay đổi cluster state đang chờ master xử lý; Tasks API cho biết các operation có thể theo dõi ở cấp task như search, reindex, snapshot hoặc một số thao tác quản trị. Kết hợp chúng với thread pool, JVM, indexing/search stats và log sẽ giúp khoanh vùng nguyên nhân có căn cứ hơn.
+These three data sources complement one another without replacing one another. Hot Threads shows what threads are doing at sampling time; Pending Tasks reflects cluster state changes waiting for the master to process; the Tasks API reports trackable operation-level tasks such as search, reindex, snapshot, or certain administrative operations. Combining them with thread pools, JVM, indexing/search stats, and logs enables evidence-based root cause isolation.
 
-## 1. Phân biệt ba loại tín hiệu
+## 1. Distinguishing the Three Signal Types
 
-| Công cụ | Trả lời câu hỏi | Phạm vi | Ví dụ vấn đề có thể phát hiện |
+| Tool | Question Answered | Scope | Examples of Detectable Issues |
 |---|---|---|---|
-| Hot Threads API | Thread nào đang bận và stack trace cho thấy đang thực thi gì? | Thread trên một hoặc nhiều node | CPU bị chiếm bởi search, indexing, merge, script hoặc GC |
-| Pending Tasks API | Những cập nhật cluster state nào đang chờ được xử lý? | Hàng đợi cluster coordination, thường do master xử lý | Tạo index hàng loạt, cập nhật mapping/settings hoặc node churn tạo backlog |
-| Tasks API | Operation nào đang chạy, chạy bao lâu, trên node nào và có thể hủy không? | Task đang thực thi trên các node | Reindex dài, search/report nặng, snapshot hoặc task quản trị kéo dài |
+| Hot Threads API | Which threads are busy and what do their stack traces show executing? | Threads on one or more nodes | CPU consumed by search, indexing, merge, scripts, or GC |
+| Pending Tasks API | Which cluster state updates are waiting to be processed? | Cluster coordination queue, usually processed by the master | Mass index creation, mapping/settings updates, or node churn creating a backlog |
+| Tasks API | Which operations are running, for how long, on which nodes, and can they be cancelled? | Currently executing tasks across nodes | Long reindex, heavy search/reporting, snapshot, or prolonged admin tasks |
 
-Một request search có thể xuất hiện trong Tasks API khi còn chạy, đồng thời tiêu thụ CPU trên data node và tạo stack trace trong Hot Threads. Pending Tasks lại là loại công việc khác: nó tập trung vào các thay đổi cluster state chờ xử lý, không phải danh sách mọi truy vấn search hay bulk request đang chạy.
+A search request may appear in the Tasks API while running, while simultaneously consuming CPU on data nodes and producing stack traces in Hot Threads. Pending Tasks is a different kind of work: it focuses on queued cluster state updates, not a list of every running search or bulk request.
 
 ```mermaid
 flowchart TD
-    A[Triệu chứng: latency cao, CPU cao hoặc thao tác quản trị chậm] --> B[Hot Threads]
+    A[Symptom: high latency, high CPU, or slow admin operations] --> B[Hot Threads]
     A --> C[Pending Tasks]
     A --> D[Tasks API]
-    B --> E[Thread / stack trace đang bận]
+    B --> E[Busy threads / stack traces]
     C --> F[Cluster state update queue]
-    D --> G[Operation đang chạy và task ID]
-    E --> H[Đối chiếu thread pool, JVM, disk và workload]
+    D --> G[Running operations and task IDs]
+    E --> H[Correlate with thread pools, JVM, disk, and workload]
     F --> H
     G --> H
-    H --> I[Xác định nguyên nhân và chọn hành động an toàn]
+    H --> I[Identify root cause and choose safe action]
 ```
 
-## 2. Hot Threads API: xem thread đang tiêu tốn tài nguyên
+## 2. Hot Threads API: Inspecting Resource-Consuming Threads
 
-Hot Threads API lấy nhiều mẫu stack trace trong một khoảng thời gian ngắn rồi hiển thị các thread bận nhất. Đây là công cụ chẩn đoán nhanh khi một node có CPU cao, search latency tăng hoặc indexing/merge gây áp lực tài nguyên.
+The Hot Threads API takes multiple stack trace samples over a short interval and displays the busiest threads. It is a rapid diagnostic tool when a node has high CPU, search latency spikes, or indexing/merging causes resource pressure.
 
-Lấy mẫu trên toàn cluster:
+Sample across the entire cluster:
 
 ```http
 GET _nodes/hot_threads?threads=10&interval=500ms&snapshots=10&ignore_idle_threads=true&type=cpu
 ```
 
-Các tham số thường dùng:
+Common parameters:
 
-| Tham số | Ý nghĩa | Gợi ý sử dụng |
+| Parameter | Meaning | Usage Tip |
 |---|---|---|
-| `threads` | Số thread nóng nhất được trả về cho mỗi node | Bắt đầu với 5–10 thread |
-| `interval` | Khoảng thời gian giữa các lần lấy mẫu | `500ms` hoặc `1s` thường đủ cho lần kiểm tra ban đầu |
-| `snapshots` | Số lần lấy mẫu stack trace | Tăng khi cần thấy hoạt động kéo dài qua nhiều mẫu |
-| `ignore_idle_threads` | Bỏ qua thread đang idle | Để `true` khi tập trung vào hoạt động thực tế |
-| `type` | Loại thread cần lấy mẫu | `cpu`, `wait`, `block` hoặc `all` tùy tình huống và phiên bản |
+| `threads` | Number of hottest threads returned per node | Start with 5–10 threads |
+| `interval` | Duration between stack trace samples | `500ms` or `1s` is usually enough for initial checks |
+| `snapshots` | Number of stack trace samples | Increase when you need to see sustained activity across multiple samples |
+| `ignore_idle_threads` | Skip idle threads | Set `true` to focus on active work |
+| `type` | Type of threads to sample | `cpu`, `wait`, `block`, or `all` depending on scenario and version |
 
-Khi đã xác định node có vấn đề, chỉ lấy mẫu node đó để giảm lượng output:
+Once you identify a problematic node, sample only that node to reduce output volume:
 
 ```http
 GET _nodes/es-data-03/hot_threads?threads=10&interval=1s&snapshots=5&type=cpu
 ```
 
-Có thể đổi kiểu lấy mẫu để điều tra nguyên nhân khác:
+You can change the sampling type to investigate other causes:
 
 ```http
-# Thread tiêu tốn CPU
+# CPU-consuming threads
 GET _nodes/es-data-03/hot_threads?type=cpu&threads=10&snapshots=5
 
-# Thread đang chờ
+# Waiting threads
 GET _nodes/es-data-03/hot_threads?type=wait&threads=10&snapshots=5
 
-# Thread bị block
+# Blocked threads
 GET _nodes/es-data-03/hot_threads?type=block&threads=10&snapshots=5
 ```
 
-Tên loại và chi tiết output có thể khác theo phiên bản. Hãy đối chiếu API reference của phiên bản đang chạy nếu tham số không được hỗ trợ.
+Type names and output details may vary by version. Consult the API reference for your running version if a parameter is unsupported.
 
-### Đọc kết quả Hot Threads
+### Reading Hot Threads Output
 
-Output thường nhóm theo node, sau đó liệt kê thread, mức sử dụng CPU hoặc thời gian hoạt động và stack trace lấy mẫu. Khi đọc, tập trung vào các frame xuất hiện lặp lại trong nhiều snapshot:
+Output is usually grouped by node, then lists each thread, its CPU usage or active time, and sampled stack traces. When reading, focus on frames that appear repeatedly across multiple snapshots:
 
-- **Search:** stack có các lớp Lucene query, collector, aggregation hoặc search execution có thể cho thấy truy vấn/aggregation tốn CPU.
-- **Indexing:** stack liên quan đến indexing, analysis, ingest hoặc write có thể phản ánh lượng ghi lớn hay processor tốn CPU.
-- **Merge:** thread tên gần với `Lucene Merge Thread` hoặc stack merge cho thấy segment đang được hợp nhất.
-- **Script:** stack script execution lặp lại có thể chỉ ra runtime script hoặc query script tốn tài nguyên.
-- **GC/JVM:** stack liên quan garbage collection hoặc safepoint cần được đối chiếu với JVM stats và GC log.
-- **Transport/network:** thread chờ hoặc xử lý transport có thể gợi ý nghẽn giao tiếp, nhưng cần đối chiếu network và node khác trước khi kết luận.
+- **Search:** stacks containing Lucene query, collector, aggregation, or search execution classes may indicate CPU-heavy queries or aggregations.
+- **Indexing:** stacks related to indexing, analysis, ingest, or write may reflect heavy write volume or CPU-intensive processors.
+- **Merge:** threads named similarly to `Lucene Merge Thread` or merge stacks indicate segments are being merged.
+- **Script:** repeated script execution stacks can point to expensive runtime scripts or query scripts.
+- **GC/JVM:** stacks related to garbage collection or safepoints should be correlated with JVM stats and GC logs.
+- **Transport/network:** threads waiting on or processing transport may suggest communication bottlenecks, though you should cross-check network and peer nodes before concluding.
 
-Một stack trace đơn lẻ không chứng minh nguyên nhân gốc. Hot Threads là lấy mẫu trong thời gian ngắn; tác vụ có thể kết thúc trước khi API lấy mẫu hoặc chỉ xuất hiện ở một số snapshot. Hãy lấy nhiều mẫu cách nhau một khoảng thời gian và đối chiếu với thời điểm metric tăng.
+A single stack trace does not prove root cause. Hot Threads samples over a brief window; an operation may finish before sampling or appear only in some snapshots. Take multiple samples spaced apart and correlate with metric spike timestamps.
 
-## 3. Pending Tasks API: kiểm tra hàng đợi cluster state
+## 3. Pending Tasks API: Inspecting the Cluster State Queue
 
-Pending Tasks API cho biết các tác vụ cập nhật cluster state đang chờ được xử lý. Những tác vụ này thường được điều phối qua master, ví dụ tạo hoặc xóa index, cập nhật mapping/settings, thay đổi allocation hoặc phản ứng với node tham gia/rời cluster.
+The Pending Tasks API shows cluster state update tasks waiting to be processed. These tasks are typically coordinated through the master—for example, creating or deleting indices, updating mappings/settings, changing allocation, or reacting to nodes joining/leaving the cluster.
 
-Gọi API:
+Call the API:
 
 ```http
 GET _cluster/pending_tasks
 ```
 
-Response có thể chứa các trường như:
+The response may contain fields such as:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `insert_order` | Thứ tự task được đưa vào hàng đợi |
-| `priority` | Mức ưu tiên của task |
-| `source` | Mô tả nguồn gốc thay đổi cluster state |
-| `time_in_queue_millis` | Thời gian task đã chờ trong hàng đợi |
-| `time_in_queue` | Biểu diễn thời gian chờ theo định dạng dễ đọc, nếu phiên bản trả về |
+| `insert_order` | Order in which the task entered the queue |
+| `priority` | Task priority level |
+| `source` | Description of the cluster state change source |
+| `time_in_queue_millis` | Time the task has waited in the queue |
+| `time_in_queue` | Human-readable wait duration, if returned by the version |
 
-Ví dụ response rút gọn:
+Truncated example response:
 
 ```json
 {
@@ -123,160 +123,160 @@ Ví dụ response rút gọn:
 }
 ```
 
-Đây là dữ liệu minh họa. Các giá trị ưu tiên và task thực tế phụ thuộc hoạt động cluster.
+This is illustrative data. Actual priority values and tasks depend on cluster activity.
 
-### Khi nào pending tasks đáng lo?
+### When Are Pending Tasks Concerning?
 
-Một vài task chờ trong thời gian ngắn có thể bình thường, nhất là khi cluster vừa khởi động, đang recovery hoặc có thay đổi index. Cần điều tra khi:
+A few tasks waiting briefly can be normal, especially when a cluster starts up, is recovering, or undergoes index changes. Investigate when:
 
-- Số lượng pending task tăng liên tục thay vì giảm sau khi workload ổn định.
-- `time_in_queue_millis` tăng kéo dài.
-- Task có priority cao chờ lâu.
-- Các thao tác quản trị như tạo index, cập nhật mapping hoặc thay đổi allocation bị chậm.
-- Master node có CPU/heap cao hoặc cluster state publish kéo dài.
+- The number of pending tasks grows continuously instead of draining once workload stabilizes.
+- `time_in_queue_millis` increases persistently.
+- High-priority tasks wait for a long time.
+- Administrative operations such as index creation, mapping updates, or allocation changes become slow.
+- The master node has high CPU/heap or cluster state publishing takes a long time.
 
-Pending Tasks không phải queue chung của mọi request. Search request chạy lâu thường được quan sát bằng Tasks API và search thread pool, không phải bằng `_cluster/pending_tasks`.
+Pending Tasks is not a general queue for all requests. Long-running search requests are observed via the Tasks API and the search thread pool, not `_cluster/pending_tasks`.
 
-### Tìm nguyên nhân backlog
+### Finding the Cause of a Backlog
 
-Đọc `source` để hiểu loại thay đổi đang chờ. Nếu nhiều task liên quan tạo index hoặc cập nhật mapping, kiểm tra automation có đang tạo quá nhiều index hoặc template update không. Nếu task liên quan shard started/failed hoặc reroute, kiểm tra shard recovery, node churn và allocation. Nếu backlog tập trung quanh master, xem Hot Threads, JVM, cluster state size và log master.
+Read `source` to understand what kind of change is waiting. If many tasks involve index creation or mapping updates, check whether automation is creating too many indices or template updates. If tasks involve shard started/failed or reroute events, check shard recovery, node churn, and allocation. If the backlog centers on the master, examine master Hot Threads, JVM, cluster state size, and master logs.
 
-Không nên gửi thêm hàng loạt thay đổi cluster state trong lúc queue đã tăng cao. Tạm dừng automation không cần thiết, giảm số thay đổi đồng thời và chờ master xử lý backlog trước khi tiếp tục.
+Avoid sending batches of additional cluster state changes while the queue is already backed up. Pause unnecessary automation, reduce concurrent changes, and let the master drain the backlog before proceeding.
 
-## 4. Tasks API: liệt kê operation đang chạy
+## 4. Tasks API: Listing Running Operations
 
-Tasks API cho phép xem các operation đang thực thi trên node, thời điểm bắt đầu, thời gian chạy, action, mô tả và khả năng hủy. Đây là công cụ phù hợp khi một reindex, search, snapshot hoặc thao tác quản trị chạy lâu hơn dự kiến.
+The Tasks API lets you inspect operations currently executing on nodes, including start time, running duration, action, description, and whether they are cancellable. It is the right tool when a reindex, search, snapshot, or administrative operation runs longer than expected.
 
-Liệt kê task trên toàn cluster:
+List tasks cluster-wide:
 
 ```http
 GET _tasks?detailed=true&group_by=nodes
 ```
 
-Liệt kê dạng gọn bằng CAT API:
+List concisely with the CAT API:
 
 ```http
 GET _cat/tasks?v&detailed=true
 ```
 
-Response Tasks API thường có cấu trúc theo node, mỗi task có những thông tin như:
+Tasks API responses are typically structured by node, with each task containing fields such as:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `node` | Node đang thực thi task |
-| `id` | Task ID cục bộ trên node |
-| `action` | Loại operation, ví dụ search, reindex hoặc snapshot |
-| `description` | Mô tả bổ sung về task |
-| `start_time_in_millis` | Thời điểm task bắt đầu |
-| `running_time_in_nanos` | Thời gian task đã chạy |
-| `cancellable` | Task có hỗ trợ cancellation hay không |
-| `cancelled` | Trạng thái cancellation được ghi nhận |
-| `parent_task_id` | Task cha nếu đây là task con |
+| `node` | Node executing the task |
+| `id` | Node-local task ID |
+| `action` | Operation type, e.g., search, reindex, or snapshot |
+| `description` | Additional description of the task |
+| `start_time_in_millis` | Timestamp when the task started |
+| `running_time_in_nanos` | How long the task has been running |
+| `cancellable` | Whether the task supports cancellation |
+| `cancelled` | Recorded cancellation status |
+| `parent_task_id` | Parent task if this is a child task |
 
-Task ID đầy đủ thường có dạng `node_id:task_id`. Hãy lưu đúng ID này khi cần xem chi tiết hoặc yêu cầu hủy task.
+A full task ID usually has the format `node_id:task_id`. Record this exact ID when inspecting details or requesting cancellation.
 
-### Lọc task theo action hoặc node
+### Filtering Tasks by Action or Node
 
-Không nên đọc toàn bộ danh sách nếu cluster có nhiều task. Có thể lọc theo action pattern:
+Avoid reading the full list if the cluster has many tasks. Filter by action pattern:
 
 ```http
-# Các task reindex
+# Reindex tasks
 GET _tasks?detailed=true&actions=*reindex
 
-# Các task search
+# Search tasks
 GET _tasks?detailed=true&actions=indices:data/read/search*
 
-# Task trên một node cụ thể
+# Tasks on a specific node
 GET _tasks?nodes=es-data-03&detailed=true
 ```
 
-Action name thực tế có thể thay đổi theo loại operation và phiên bản. Nếu bộ lọc không trả kết quả, xem `action` trong response tổng quan rồi dùng pattern phù hợp. Task ngắn có thể kết thúc trước khi truy vấn API; Tasks API là ảnh chụp trạng thái tại thời điểm gọi, không phải lịch sử đầy đủ của mọi request.
+Actual action names may vary by operation type and version. If a filter returns nothing, inspect `action` in an unfiltered response and use an appropriate pattern. Short tasks may complete before the API call; the Tasks API is a point-in-time snapshot, not a complete history of all requests.
 
-### Xem chi tiết một task
+### Inspecting a Single Task
 
-Khi đã có task ID, truy vấn riêng:
+Once you have a task ID, query it directly:
 
 ```http
 GET _tasks/node_id:12345
 ```
 
-Thay `node_id:12345` bằng ID thực tế. Chi tiết task giúp xác định operation, node thực thi, thời gian chạy và trạng thái. Với task cha/con, cần xem `parent_task_id` để hiểu một operation được chia thành nhiều task trên các node.
+Replace `node_id:12345` with the actual ID. Task details help identify the operation, executing node, running time, and status. For parent/child tasks, check `parent_task_id` to understand how one operation splits into sub-tasks across nodes.
 
-## 5. Hủy task đang chạy một cách an toàn
+## 5. Safely Cancelling a Running Task
 
-Một số task hỗ trợ cancellation, nhưng không phải mọi task đều có thể hủy. Trước khi gửi yêu cầu, kiểm tra `cancellable: true`, xác định task thuộc workload nào và đánh giá tác động đến ứng dụng.
+Some tasks support cancellation, though not every task can be cancelled. Before sending a cancel request, verify `cancellable: true`, identify which workload owns the task, and evaluate the impact on the application.
 
-Ví dụ gửi yêu cầu hủy:
+Example cancel request:
 
 ```http
 POST _tasks/node_id:12345/_cancel
 ```
 
-API trả về thông tin về task được yêu cầu hủy. Cancellation có thể diễn ra bất đồng bộ và task không nhất thiết dừng ngay lập tức. Kiểm tra lại Tasks API để xác nhận task đã kết thúc hoặc trạng thái cancellation đã được ghi nhận.
+The API returns information about the task requested for cancellation. Cancellation can happen asynchronously and the task will not necessarily stop immediately. Check the Tasks API again to confirm the task has ended or that the cancellation status has been recorded.
 
-Các lưu ý quan trọng:
+Important caveats:
 
-- Hủy reindex có thể để lại index đích chứa một phần dữ liệu. Kiểm tra và quyết định giữ, xóa hoặc chạy lại theo quy trình ứng dụng.
-- Hủy search có thể làm request phía client thất bại; cần xác định request có phải truy vấn nghiệp vụ quan trọng không.
-- Hủy snapshot hoặc thao tác quản trị có thể để lại trạng thái đang cleanup hoặc cần kiểm tra lại repository/index.
-- Task không hỗ trợ cancellation sẽ không dừng chỉ vì gửi request cancel.
-- Không hủy task chỉ vì nó chạy lâu; có thể đó là recovery, snapshot hoặc reindex hợp lệ.
+- Cancelling a reindex may leave the destination index partially populated. Inspect and decide whether to keep, delete, or rerun per application procedures.
+- Cancelling a search may cause client requests to fail; determine whether the request is a critical business query.
+- Cancelling a snapshot or admin operation may leave cleanup state behind or require rechecking the repository/index.
+- Tasks that do not support cancellation will not stop simply because a cancel request was sent.
+- Never cancel a task solely because it has been running long; it may be a legitimate recovery, snapshot, or reindex.
 
-Ưu tiên dừng producer hoặc automation tạo thêm tải trước khi hủy operation đang chạy. Nếu một task có tác động dữ liệu, hãy ghi lại task ID, action, node, mục tiêu và lý do trước khi thao tác.
+Prioritize stopping the producer or automation generating additional load before cancelling an active operation. If a task has data impact, record the task ID, action, node, target, and rationale before acting.
 
-## 6. Kết hợp với thread pool và node stats
+## 6. Correlating with Thread Pools and Node Stats
 
-Hot Threads, Pending Tasks và Tasks API cho biết hoạt động; thread pool và node stats cung cấp bối cảnh về tài nguyên.
+Hot Threads, Pending Tasks, and the Tasks API show activity; thread pools and node stats provide resource context.
 
-Xem thread pool:
+Inspect thread pools:
 
 ```http
 GET _cat/thread_pool?v
 ```
 
-Các cột thường cần quan sát gồm `active`, `queue`, `rejected` và `completed`. `queue` tăng kéo dài có thể cho thấy pool đang nhận nhiều công việc hơn khả năng xử lý. `rejected` tăng là dấu hiệu request bị từ chối do pool hoặc giới hạn tài nguyên. Tên pool và loại thread có thể khác theo phiên bản.
+Columns to monitor typically include `active`, `queue`, `rejected`, and `completed`. Sustained `queue` growth suggests the pool is receiving more work than it can process. Increasing `rejected` indicates requests are being refused due to pool or resource limits. Pool names and thread types may differ by version.
 
-Xem thread pool theo node:
+Inspect thread pools per node:
 
 ```http
 GET _nodes/stats/thread_pool
 ```
 
-Đọc JVM, process, filesystem và indexing/search stats:
+Read JVM, process, filesystem, and indexing/search stats:
 
 ```http
 GET _nodes/stats/jvm,process,fs,indices,thread_pool
 ```
 
-Một số tín hiệu cần đối chiếu:
+Signals to cross-check:
 
-| Tín hiệu | Có thể gợi ý | Cần kiểm tra thêm |
+| Signal | Possible Indication | Further Checks |
 |---|---|---|
-| CPU cao, Hot Threads lặp stack search | Query hoặc aggregation nặng | Search latency, shard count, query profile, search pool |
-| CPU cao, stack merge | Lucene merge đang tiêu tốn CPU | Merge stats, refresh interval, disk throughput và segment count |
-| Write queue/rejected tăng | Ingest vượt năng lực xử lý | Bulk size/concurrency, indexing pressure, ingest pipeline và storage |
-| Search queue/rejected tăng | Search concurrency quá cao hoặc query chậm | Coordinating/data node load, shard fan-out, aggregation và timeout |
-| Pending tasks tăng, master CPU/heap cao | Cluster state update backlog | Master hot threads, cluster state publish, index churn và allocation |
-| JVM heap/GC tăng cùng latency | Áp lực bộ nhớ hoặc allocation nhiều | Heap pressure, GC logs, fielddata, aggregation và cache |
-| Disk latency cao cùng merge/recovery | Storage bottleneck | IOPS, throughput, queue depth, watermark và node allocation |
+| High CPU, Hot Threads repeating search stacks | Heavy query or aggregation | Search latency, shard count, query profile, search pool |
+| High CPU, merge stacks | Lucene merge consuming CPU | Merge stats, refresh interval, disk throughput, and segment count |
+| Write queue/rejected rising | Ingest exceeds processing capacity | Bulk size/concurrency, indexing pressure, ingest pipelines, and storage |
+| Search queue/rejected rising | Excessive search concurrency or slow queries | Coordinating/data node load, shard fan-out, aggregations, and timeouts |
+| Pending tasks rising, high master CPU/heap | Cluster state update backlog | Master hot threads, cluster state publish, index churn, and allocation |
+| JVM heap/GC rising with latency | Memory pressure or high allocation | Heap pressure, GC logs, fielddata, aggregations, and caches |
+| High disk latency alongside merge/recovery | Storage bottleneck | IOPS, throughput, queue depth, watermarks, and node allocation |
 
-Không kết luận nguyên nhân từ một metric đơn lẻ. Ví dụ CPU cao có thể là search, indexing, merge hoặc GC; queue tăng có thể do request burst hoặc một task kéo dài. Cần ghép timestamp của metric với hot threads và task details.
+Do not conclude root cause from a single metric. For instance, high CPU can stem from search, indexing, merging, or GC; rising queues can result from a request burst or one long-running task. Correlate metric timestamps with hot threads and task details.
 
-## 7. Quy trình điều tra khi cluster chậm
+## 7. Investigation Workflow When a Cluster Slows Down
 
-Khi nhận cảnh báo latency hoặc node CPU cao, thực hiện theo trình tự để giữ được mối liên hệ giữa triệu chứng và dữ liệu quan sát:
+When receiving a latency or high node CPU alert, follow a sequence that preserves the link between symptoms and observed evidence:
 
-1. **Ghi nhận thời điểm và phạm vi:** node nào, index nào, loại request nào, bắt đầu lúc nào; so sánh với deploy, rollover, snapshot hoặc job định kỳ.
-2. **Kiểm tra cluster health và node:** xác nhận node còn trong cluster, shard có recovery/relocation hay không và master có ổn định không.
-3. **Lấy Hot Threads:** bắt đầu với `type=cpu`, sau đó dùng `wait` hoặc `block` nếu cần phân biệt CPU-bound với thread đang chờ.
-4. **Kiểm tra Pending Tasks:** xác định cluster state update có đang xếp hàng và `time_in_queue_millis` có tăng không.
-5. **Kiểm tra Tasks API:** tìm operation chạy lâu, action, node, thời gian và khả năng cancellation.
-6. **Đối chiếu thread pool và node stats:** xem queue/rejection, JVM, GC, CPU, filesystem và indexing/search/merge metrics.
-7. **Khoanh vùng thay đổi gần nhất:** kiểm tra query mới, bulk concurrency, pipeline, mapping update, index creation, shard movement hoặc snapshot.
-8. **Thực hiện một thay đổi có kiểm soát:** giảm concurrency, dừng job không cần thiết, tối ưu query hoặc xử lý allocation; đo lại sau mỗi thay đổi.
-9. **Xác nhận phục hồi:** queue giảm, pending tasks được xử lý, task hoàn tất, latency trở lại ngưỡng và không phát sinh lỗi dữ liệu.
+1. **Record timestamp and scope:** which node, which index, which request type, when it started; compare against deploys, rollovers, snapshots, or scheduled jobs.
+2. **Check cluster health and nodes:** verify nodes are still in the cluster, whether shards are recovering/relocating, and whether the master is stable.
+3. **Collect Hot Threads:** start with `type=cpu`, then use `wait` or `block` if you need to separate CPU-bound work from waiting threads.
+4. **Check Pending Tasks:** determine whether cluster state updates are queuing and whether `time_in_queue_millis` is rising.
+5. **Check the Tasks API:** locate long-running operations, their actions, nodes, durations, and cancellability.
+6. **Correlate thread pools and node stats:** inspect queue/rejections, JVM, GC, CPU, filesystem, and indexing/search/merge metrics.
+7. **Isolate recent changes:** check new queries, bulk concurrency, pipelines, mapping updates, index creation, shard movement, or snapshots.
+8. **Make one controlled change:** reduce concurrency, stop non-essential jobs, optimize queries, or address allocation; re-measure after each change.
+9. **Confirm recovery:** queues drain, pending tasks clear, tasks finish, latency returns within thresholds, and no data errors occur.
 
-Các API tổng quan có thể gọi trong một lần điều tra:
+Overview APIs you can run during a single investigation:
 
 ```http
 GET _cluster/health?pretty
@@ -287,55 +287,55 @@ GET _tasks?detailed=true&group_by=nodes
 GET _cat/thread_pool?v
 ```
 
-Nếu cluster có nhiều node, giới hạn Hot Threads vào node đang có vấn đề để giảm output và tập trung phân tích. Lưu timestamp của mỗi lần gọi để so sánh với monitoring dashboard và log.
+If the cluster has many nodes, restrict Hot Threads to the affected node to reduce output and focus analysis. Save the timestamp of each call to compare against monitoring dashboards and logs.
 
-## 8. Một số tình huống thực tế
+## 8. Real-World Scenarios
 
-### Tình huống A: Search latency tăng và CPU data node cao
+### Scenario A: Rising Search Latency and High Data Node CPU
 
-Hot Threads cho thấy nhiều stack liên quan Lucene search hoặc aggregation trên cùng data node. Tasks API có thể cho thấy một số search task chạy lâu. Kiểm tra search thread pool, số shard tham gia truy vấn, aggregation cardinality và query mới được triển khai.
+Hot Threads shows many stacks related to Lucene search or aggregation on the same data node. The Tasks API may reveal several long-running search tasks. Check the search thread pool, number of shards queried per request, aggregation cardinality, and newly deployed queries.
 
-Hành động có thể gồm giới hạn concurrency, tối ưu filter/query, giảm fan-out shard, phân trang phù hợp hoặc tách workload search nặng. Không hủy hàng loạt task nếu chưa xác định request nào có thể bỏ.
+Actions may include throttling concurrency, optimizing filters/queries, reducing shard fan-out, using appropriate pagination, or isolating heavy search workloads. Do not bulk-cancel tasks without knowing which requests can safely be dropped.
 
-### Tình huống B: Cluster state update bị chậm
+### Scenario B: Slow Cluster State Updates
 
-Pending Tasks có nhiều task `put-mapping`, `create-index`, `shard-started` hoặc allocation update với thời gian chờ tăng. Master Hot Threads cho thấy hoạt động cluster coordination hoặc xử lý metadata. Kiểm tra automation có tạo index quá thường xuyên, mapping update lặp lại, node churn hoặc shard recovery bất thường không.
+Pending Tasks shows many `put-mapping`, `create-index`, `shard-started`, or allocation updates with rising queue wait times. Master Hot Threads shows cluster coordination or metadata processing activity. Check whether automation is creating indices too frequently, repeating mapping updates, causing node churn, or triggering abnormal shard recovery.
 
-Tạm giảm các thay đổi metadata không cần thiết, hạn chế job tạo index hàng loạt và để master xử lý queue. Không restart master chỉ vì pending tasks cao; restart có thể làm gián đoạn coordination và kéo dài thời gian xử lý.
+Temporarily throttle unnecessary metadata changes, pause mass index creation jobs, and allow the master to drain the queue. Do not restart the master simply because pending tasks are high; restarting can disrupt coordination and prolong processing.
 
-### Tình huống C: Reindex chạy lâu làm ảnh hưởng ingest
+### Scenario C: Long-Running Reindex Impacting Ingest
 
-Tasks API hiển thị reindex task chạy trên nhiều node. Thread pool write/search và Hot Threads cho thấy CPU hoặc disk bị cạnh tranh. Kiểm tra tốc độ reindex, batch/slices, throttling và indexing pressure.
+The Tasks API shows a reindex task running across multiple nodes. Write/search thread pools and Hot Threads indicate CPU or disk contention. Check reindex speed, batch/slices, throttling, and indexing pressure.
 
-Nếu cần, điều chỉnh `requests_per_second` bằng Reindex task rethrottle API khi task hỗ trợ, giảm concurrency hoặc tạm dừng job theo kế hoạch. Nếu quyết định hủy, kiểm tra index đích có dữ liệu một phần và xử lý rõ ràng trước khi chạy lại.
+If needed, adjust `requests_per_second` via the Reindex task rethrottle API when supported, reduce concurrency, or pause the job on schedule. If you decide to cancel, inspect the partially populated destination index and handle it cleanly before rerunning.
 
-### Tình huống D: CPU thấp nhưng thao tác vẫn chậm
+### Scenario D: Low CPU Yet Operations Remain Slow
 
-Hot Threads với `type=wait` hoặc `block` có thể cho thấy thread đang chờ. Đối chiếu disk latency, network, thread pool queue, shard recovery và log. CPU thấp không có nghĩa node khỏe; node có thể bị giới hạn bởi I/O hoặc đang chờ tài nguyên bên ngoài.
+Hot Threads with `type=wait` or `block` may show waiting threads. Cross-check disk latency, network, thread pool queues, shard recovery, and logs. Low CPU does not mean a node is healthy; the node may be I/O-bound or waiting on external resources.
 
-## 9. Các lỗi diễn giải thường gặp
+## 9. Common Interpretation Mistakes
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Hot Threads chỉ ra chính xác request gây tải | API lấy mẫu stack của thread; cần ghép với task, log và metric để tìm request |
-| Pending Tasks là danh sách mọi request đang chạy | Đây là queue của các cập nhật cluster state, không phải search/index request queue |
-| Task chạy lâu chắc chắn bị treo | Snapshot, recovery hoặc reindex lớn có thể chạy lâu hợp lệ |
-| Gửi cancel là task dừng ngay | Cancellation có thể bất đồng bộ và chỉ áp dụng cho task hỗ trợ hủy |
-| Không có task trong Tasks API nghĩa là không có tải | Task ngắn có thể kết thúc trước lúc truy vấn; thread pool và metrics vẫn cần kiểm tra |
-| Queue/rejected tăng luôn là thiếu node | Có thể do burst, query chậm, bulk concurrency, giới hạn pool hoặc storage bottleneck |
-| Restart node là cách xử lý pending task | Restart có thể tạo thêm node churn, shard recovery và cluster state updates |
+| Hot Threads pinpoints the exact load-causing request | The API samples thread stacks; correlate with tasks, logs, and metrics to find the request |
+| Pending Tasks lists all running requests | It is the cluster state update queue, not a search/index request queue |
+| Any long-running task is stuck | Large snapshots, recoveries, or reindexes legitimately run for a long time |
+| Sending cancel stops a task immediately | Cancellation can be asynchronous and applies only to cancellable tasks |
+| No tasks in the Tasks API means no load | Short tasks can complete before the query; thread pools and metrics must still be checked |
+| Rising queue/rejected always means too few nodes | It can result from bursts, slow queries, bulk concurrency, pool limits, or storage bottlenecks |
+| Restarting a node fixes pending tasks | Restarting can cause more node churn, shard recovery, and cluster state updates |
 
-## 10. Checklist vận hành
+## 10. Operational Checklist
 
-- [ ] Ghi lại timestamp, node, triệu chứng và loại workload bị ảnh hưởng.
-- [ ] Kiểm tra cluster health, node roles và shard recovery.
-- [ ] Lấy Hot Threads trên node nghi vấn với nhiều snapshot và loại phù hợp.
-- [ ] Kiểm tra Pending Tasks và thời gian chờ của từng cluster state update.
-- [ ] Liệt kê Tasks API, lọc action/node và ghi lại task ID quan trọng.
-- [ ] Chỉ gửi cancel khi task có `cancellable: true` và đã đánh giá tác động.
-- [ ] Đối chiếu thread pool queue/rejected với JVM, CPU, filesystem và indexing/search stats.
-- [ ] Kiểm tra deploy, automation, mapping/index churn, bulk job, reindex và snapshot gần thời điểm lỗi.
-- [ ] Thay đổi từng yếu tố, đo lại và xác nhận queue/latency phục hồi.
-- [ ] Ghi nguyên nhân gốc, task ID, hành động đã thực hiện và kết quả vào incident/runbook.
+- [ ] Record timestamp, node, symptoms, and affected workload type.
+- [ ] Check cluster health, node roles, and shard recovery.
+- [ ] Capture Hot Threads on suspect nodes with multiple snapshots and appropriate types.
+- [ ] Check Pending Tasks and wait times for each cluster state update.
+- [ ] List Tasks API entries, filter by action/node, and record key task IDs.
+- [ ] Only send cancel when `cancellable: true` and impact has been evaluated.
+- [ ] Correlate thread pool queues/rejections with JVM, CPU, filesystem, and indexing/search stats.
+- [ ] Review deployments, automation, mapping/index churn, bulk jobs, reindex, and snapshots near the incident time.
+- [ ] Change one factor at a time, re-measure, and verify queue/latency recovery.
+- [ ] Document root cause, task IDs, actions taken, and outcomes in the incident/runbook.
 
-Hot Threads, Pending Tasks và Tasks API cung cấp ba góc nhìn cần thiết khi điều tra Elasticsearch: hoạt động của thread, hàng đợi cluster state và operation đang chạy. Khi kết hợp chúng với thread pool, JVM, disk, search/indexing stats và log, quản trị viên có thể phân biệt CPU-bound, I/O-bound, cluster coordination backlog và workload chạy lâu, từ đó chọn biện pháp xử lý an toàn thay vì restart hoặc hủy task theo cảm tính.
+Hot Threads, Pending Tasks, and the Tasks API provide three essential perspectives when investigating Elasticsearch: thread activity, the cluster state queue, and running operations. Combining them with thread pools, JVM, disk, search/indexing stats, and logs enables operators to distinguish CPU-bound work, I/O-bound work, cluster coordination backlogs, and legitimate long-running workloads—allowing safe remediation instead of reactive restarts or blind task cancellations.

@@ -1,56 +1,56 @@
-# Kiểu dữ liệu trừu tượng hàng đợi ưu tiên và khóa ưu tiên
+# Priority Queue Abstract Data Type and Priority Keys
 
-Một hệ thống xử lý công việc thường không muốn lấy yêu cầu đến trước nhất; nó muốn xử lý **yêu cầu quan trọng nhất hoặc cần được xử lý sớm nhất**. Bộ lập lịch CPU có thể ưu tiên tiến trình có mức ưu tiên cao, hệ thống định tuyến có thể chọn sự kiện có thời điểm gần nhất, còn thuật toán đường đi ngắn cần liên tục lấy đỉnh có khoảng cách tạm thời nhỏ nhất. Cấu trúc dữ liệu phù hợp cho các tình huống này là **hàng đợi ưu tiên (Priority Queue)**.
+A job-processing system often does not want to take the request that arrived first; it wants to process **the most important request or the one that needs to be handled soonest**. A CPU scheduler may prioritize processes with high priority levels, a routing system may pick the event with the nearest timestamp, and a shortest-path algorithm needs to repeatedly extract the vertex with the smallest tentative distance. The appropriate data structure for these scenarios is a **Priority Queue**.
 
-Điểm quan trọng là hàng đợi ưu tiên được định nghĩa bởi **hành vi trừu tượng**: thêm một phần tử kèm khóa ưu tiên, xem phần tử có ưu tiên cao nhất theo quy tắc đã chọn, rồi lấy phần tử đó ra. Nó không bắt buộc phải dùng heap. **Heap là một cách triển khai phổ biến** vì cân bằng tốt giữa chi phí thêm và lấy phần tử ưu tiên nhất.
+The key point is that a priority queue is defined by **abstract behavior**: inserting an element together with a priority key, inspecting the element with the highest priority according to a chosen rule, and extracting that element. It does not mandate using a heap. **A heap is a common implementation** because it balances the costs of inserting and extracting the highest-priority element well.
 
-Bài thuộc chương **Heap và hàng đợi ưu tiên** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **Priority Queue ADT, khóa ưu tiên và hợp đồng thứ tự**, làm nền tảng để hiểu heap ở các bài tiếp theo.
+This lesson belongs to the **Heaps and Priority Queues** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data-structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while studying invariants, operations, and time/space complexity to choose suitable structures. This lesson focuses on **the Priority Queue ADT, priority keys, and ordering contracts**, forming the foundation for understanding heaps in subsequent lessons.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Định nghĩa **Priority Queue ADT** và phân biệt nó với queue FIFO, stack LIFO.
-2. Giải thích vai trò của **priority key** và phân biệt khóa ưu tiên với payload/dữ liệu phần tử.
-3. Phân biệt **min-priority queue** và **max-priority queue**.
-4. Mô tả các thao tác `insert`, `peek`, `extract` và những thao tác mở rộng như `update_priority`, `remove` hoặc `meld`.
-5. Xác định cách xử lý **các phần tử có cùng độ ưu tiên**, bao gồm chính sách ổn định FIFO.
-6. Nêu các yêu cầu đối với comparator và giải thích vì sao khóa ưu tiên không nên thay đổi âm thầm khi phần tử đang nằm trong hàng đợi.
-7. So sánh các cách triển khai bằng mảng/danh sách chưa sắp xếp, mảng/danh sách đã sắp xếp, heap và cây tìm kiếm cân bằng.
-8. Chọn cấu trúc phù hợp dựa trên tỷ lệ thêm, xem đầu, lấy đầu, cập nhật khóa và yêu cầu bộ nhớ.
-9. Nhận diện các ứng dụng như lập lịch, mô phỏng sự kiện, tìm đường và xử lý top-k.
+1. Define the **Priority Queue ADT** and distinguish it from FIFO queues and LIFO stacks.
+2. Explain the role of the **priority key** and distinguish the priority key from the element's payload/data.
+3. Distinguish between a **min-priority queue** and a **max-priority queue**.
+4. Describe the `insert`, `peek`, and `extract` operations as well as extended operations such as `update_priority`, `remove`, or `meld`.
+5. Determine how to handle **elements with equal priority**, including a FIFO stability policy.
+6. State the requirements for a comparator and explain why priority keys should not mutate silently while an element is in the queue.
+7. Compare implementations using unsorted arrays/lists, sorted arrays/lists, heaps, and balanced search trees.
+8. Choose an appropriate structure based on the ratio of inserts, peeks, extracts, key updates, and memory requirements.
+9. Recognize applications such as scheduling, event simulation, pathfinding, and top-k processing.
 
-## 2. Queue FIFO, stack LIFO và Priority Queue khác nhau thế nào?
+## 2. How Do FIFO Queues, LIFO Stacks, and Priority Queues Differ?
 
-Ba cấu trúc đều lưu một tập phần tử, nhưng chọn phần tử tiếp theo theo quy tắc khác nhau:
+All three structures store a collection of elements, but they select the next element according to different rules:
 
-| Cấu trúc | Quy tắc lấy phần tử | Ví dụ |
+| Structure | Extraction Rule | Example |
 |---|---|---|
-| **Queue FIFO** | Phần tử vào trước ra trước | Khách đến quầy trước được phục vụ trước |
-| **Stack LIFO** | Phần tử vào sau ra trước | Lệnh gọi hàm hoặc thao tác undo |
-| **Priority Queue** | Phần tử có khóa ưu tiên đứng đầu theo comparator | Công việc khẩn cấp được xử lý trước |
+| **FIFO Queue** | First-in, first-out | Customers arriving at a counter first are served first |
+| **LIFO Stack** | Last-in, first-out | Function calls or undo operations |
+| **Priority Queue** | Element whose priority key ranks first by comparator | Urgent jobs are processed first |
 
-Ví dụ có ba tác vụ được đưa vào theo thứ tự:
+For example, suppose three tasks are inserted in order:
 
 ```text
-Thời điểm thêm:       1          2          3
-Tác vụ:              A          B          C
-Ưu tiên:             5          1          3
+Insertion time:       1          2          3
+Task:                 A          B          C
+Priority:             5          1          3
 
-Nếu số nhỏ hơn nghĩa là ưu tiên cao hơn:
+If a smaller number means higher priority:
 
-Queue FIFO:          A → B → C
-Stack LIFO:          C → B → A
+FIFO Queue:          A → B → C
+LIFO Stack:          C → B → A
 Min-Priority Queue:  B → C → A
 ```
 
-Priority Queue không quan tâm đơn thuần tác vụ nào đến trước. Nó quan tâm **khóa ưu tiên** của từng phần tử. Thứ tự giữa hai phần tử có cùng khóa phụ thuộc chính sách tie-breaking mà API quy định.
+A Priority Queue does not simply care which task arrived first. It cares about each element's **priority key**. The order between two elements with the same key depends on the tie-breaking policy specified by the API.
 
-## 3. Priority Queue là một ADT
+## 3. Priority Queue Is an ADT
 
-**Abstract Data Type (ADT)** mô tả dữ liệu và các thao tác mà người dùng được phép thực hiện, không quy định cách lưu trữ nội bộ.
+An **Abstract Data Type (ADT)** describes the data and the operations users are permitted to perform without prescribing internal storage.
 
-Priority Queue thường được mô tả như một tập các entry:
+A Priority Queue is often described as a collection of entries:
 
 ```text
 Entry = (priority_key, payload)
@@ -63,205 +63,205 @@ PriorityQueue:
     size()
 ```
 
-Trong đó:
+Where:
 
-- `priority_key`: khóa dùng để so sánh thứ tự ưu tiên.
-- `payload`: phần dữ liệu cần xử lý, có thể là tác vụ, đỉnh đồ thị, sự kiện, đối tượng hoặc bản ghi.
+- `priority_key`: the key used to compare priority order.
+- `payload`: the data to be processed, which may be a task, graph vertex, event, object, or record.
 
-ADT bảo đảm rằng `peek` và `extract` trả về entry đứng đầu theo **quy tắc ưu tiên đã định nghĩa**. ADT không bắt buộc entry phải nằm trong một mảng, danh sách liên kết, heap hay cây.
+The ADT guarantees that `peek` and `extract` return the leading entry according to the **defined priority rule**. The ADT does not require entries to reside in an array, linked list, heap, or tree.
 
-### Hợp đồng cơ bản
+### Basic Contract
 
-Một hợp đồng tối thiểu có thể nói:
+A minimal contract might state:
 
-1. `insert(p, item)` thêm một entry mới vào hàng đợi.
-2. `peek()` trả entry có ưu tiên cao nhất mà không xóa nó.
-3. `extract()` trả và loại entry có ưu tiên cao nhất.
-4. Nếu nhiều entry có cùng ưu tiên, thứ tự giữa chúng được xử lý theo chính sách tie-breaking.
-5. `is_empty()` cho biết có entry nào hay không; `size()` trả số entry hiện tại.
+1. `insert(p, item)` adds a new entry to the queue.
+2. `peek()` returns the highest-priority entry without removing it.
+3. `extract()` returns and removes the highest-priority entry.
+4. If multiple entries share the same priority, their relative order is handled by the tie-breaking policy.
+5. `is_empty()` reports whether any entries exist; `size()` returns the current entry count.
 
-Nếu hàng đợi rỗng, `peek`/`extract` có thể ném ngoại lệ, trả `None`/sentinel hoặc dùng kiểu kết quả `Optional`. Đây là quyết định của API; người dùng phải biết rõ hợp đồng.
+If the queue is empty, `peek`/`extract` may raise an exception, return `None`/a sentinel, or use an `Optional` result type. This is an API decision; callers must know the contract clearly.
 
-## 4. Khóa ưu tiên và payload là hai khái niệm khác nhau
+## 4. Priority Key and Payload Are Two Different Concepts
 
-**Priority key** quyết định entry đứng trước hay sau. **Payload** là phần dữ liệu mà ứng dụng muốn lấy ra khi entry được chọn.
+The **priority key** determines whether an entry comes before or after another. The **payload** is the data the application wants to retrieve when the entry is selected.
 
-Ví dụ trong hệ thống hỗ trợ:
+For example, in a support ticketing system:
 
 ```text
 priority_key = 1
 payload = {
     ticket_id: "HD-204",
     customer: "Lan",
-    issue: "Không đăng nhập được"
+    issue: "Cannot log in"
 }
 ```
 
-Nếu quy ước số nhỏ hơn là ưu tiên cao hơn, ticket có khóa `1` được xử lý trước. Nội dung khách hàng, mã ticket và mô tả sự cố không cần tham gia so sánh.
+If the convention is that smaller numbers mean higher priority, the ticket with key `1` is processed first. The customer details, ticket ID, and issue description do not need to participate in the comparison.
 
-Một payload có thể là một cấu trúc phức tạp, không hỗ trợ phép so sánh. Điều đó không thành vấn đề nếu hàng đợi chỉ so sánh priority key. **Không nên vô tình so sánh payload khi hai khóa ưu tiên bằng nhau**, trừ khi API chủ ý quy định payload là tiêu chí phụ.
+A payload may be a complex structure that does not support comparison operators. That is not a problem if the queue compares only priority keys. **Do not accidentally compare payloads when two priority keys are equal**, unless the API intentionally designates the payload as a secondary criterion.
 
-### Ví dụ khác
+### Additional Examples
 
-| Ứng dụng | Priority key | Payload |
+| Application | Priority key | Payload |
 |---|---|---|
-| Lập lịch tác vụ | Mức khẩn cấp | Đối tượng task |
-| Mô phỏng sự kiện | Thời điểm xảy ra | Sự kiện cần xử lý |
-| Dijkstra | Khoảng cách tạm thời | Đỉnh đồ thị |
-| Hệ thống ticket | Mức ưu tiên hỗ trợ | Nội dung ticket |
-| Top-k | Điểm xếp hạng | Sản phẩm hoặc bản ghi |
+| Task scheduling | Urgency level | Task object |
+| Event simulation | Occurrence timestamp | Event to process |
+| Dijkstra | Tentative distance | Graph vertex |
+| Ticket system | Support priority level | Ticket contents |
+| Top-k | Ranking score | Product or record |
 
-Một priority key có thể là số, thời điểm, tuple nhiều thành phần hoặc một đối tượng có comparator. Nó không nhất thiết là một số nguyên đơn giản.
+A priority key can be a number, timestamp, multi-component tuple, or an object with a comparator. It does not have to be a simple integer.
 
-## 5. Min-Priority Queue và Max-Priority Queue
+## 5. Min-Priority Queue and Max-Priority Queue
 
-Có hai quy ước phổ biến:
+There are two common conventions:
 
-- **Min-Priority Queue:** phần tử có khóa nhỏ nhất được lấy trước.
-- **Max-Priority Queue:** phần tử có khóa lớn nhất được lấy trước.
+- **Min-Priority Queue:** the element with the smallest key is extracted first.
+- **Max-Priority Queue:** the element with the largest key is extracted first.
 
-Ví dụ:
+Example:
 
 ```text
-Các entry:
+Entries:
     (priority=8, payload=A)
     (priority=2, payload=B)
     (priority=5, payload=C)
 
 Min-PQ:
     extract() → B (2)
-    tiếp theo C (5), rồi A (8)
+    next C (5), then A (8)
 
 Max-PQ:
     extract() → A (8)
-    tiếp theo C (5), rồi B (2)
+    next C (5), then B (2)
 ```
 
-Từ “ưu tiên cao” không tự động có nghĩa là số lớn hơn. Trong một ứng dụng, mức `1` có thể là khẩn cấp nhất; trong ứng dụng khác, điểm `100` có thể là tốt nhất. Vì vậy, hãy xác định **hướng so sánh** ngay trong hợp đồng.
+The phrase "high priority" does not automatically mean a larger number. In one application, level `1` may be the most urgent; in another, a score of `100` may be best. Therefore, specify the **comparison direction** right in the contract.
 
-### Định nghĩa bằng comparator
+### Defining via a Comparator
 
-Ta có thể định nghĩa một hàm so sánh `higher(a, b)`:
+We can define a comparison function `higher(a, b)`:
 
-- Min-PQ: `a` có ưu tiên cao hơn `b` nếu `a.priority < b.priority`.
-- Max-PQ: `a` có ưu tiên cao hơn `b` nếu `a.priority > b.priority`.
+- Min-PQ: `a` has higher priority than `b` if `a.priority < b.priority`.
+- Max-PQ: `a` has higher priority than `b` if `a.priority > b.priority`.
 
-Nếu dùng comparator tổng quát, thuật toán không nên giả định khóa là số. Nó chỉ cần biết cách xác định entry nào đứng trước.
+When using a general comparator, the algorithm should not assume keys are numeric. It only needs to know how to determine which entry comes first.
 
-## 6. Các thao tác cốt lõi
+## 6. Core Operations
 
 ### 6.1. Insert / offer
 
-Thêm một entry:
+Add an entry:
 
 ```text
 insert(priority_key, payload)
 ```
 
-Mỗi lần insert tạo một **entry mới**. Hai entry có thể mang cùng payload hoặc cùng priority key; nếu API cho phép, chúng vẫn là hai lần thêm riêng biệt.
+Each insert creates a **new entry**. Two entries may carry the same payload or the same priority key; if the API allows it, they remain two separate insertions.
 
 ### 6.2. Peek / find-min / find-max
 
-Xem entry ưu tiên nhất mà **không loại bỏ** nó:
+Inspect the highest-priority entry **without removing** it:
 
 ```text
 entry = peek()
-// Hàng đợi không thay đổi.
+// The queue does not change.
 ```
 
-Trong min-PQ, thao tác thường được gọi là `find_min`; trong max-PQ, là `find_max`. `peek` là tên trung lập.
+In a min-PQ, this operation is often called `find_min`; in a max-PQ, `find_max`. `peek` is a neutral name.
 
 ### 6.3. Extract / remove-top
 
-Lấy và xóa entry ưu tiên nhất:
+Retrieve and remove the highest-priority entry:
 
 ```text
 entry = extract()
-// Entry không còn nằm trong hàng đợi.
+// The entry is no longer in the queue.
 ```
 
-Sau extract, entry tiếp theo trở thành phần tử mà `peek` sẽ trả về.
+After extraction, the next entry becomes the element that `peek` will return.
 
-### 6.4. Size và is_empty
+### 6.4. Size and is_empty
 
-- `size()` trả số entry hiện tại.
-- `is_empty()` trả `true` khi không có entry.
+- `size()` returns the current number of entries.
+- `is_empty()` returns `true` when there are no entries.
 
-Đây là các thao tác quản lý trạng thái, không quyết định thứ tự ưu tiên.
+These are state-management operations and do not determine priority order.
 
-## 7. Các thao tác mở rộng
+## 7. Extended Operations
 
-Không phải mọi Priority Queue đều hỗ trợ các thao tác sau. Chúng xuất hiện khi ứng dụng cần cập nhật hoặc quản lý entry đã được thêm.
+Not every Priority Queue supports the following operations. They appear when an application needs to update or manage already-inserted entries.
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 |---|---|
-| `update_priority(handle, new_key)` | Thay khóa ưu tiên của một entry đã có |
-| `decrease_key(handle, new_key)` | Giảm khóa trong min-PQ, thường làm entry ưu tiên hơn |
-| `increase_key(handle, new_key)` | Tăng khóa trong min-PQ, thường làm entry kém ưu tiên hơn |
-| `remove(handle)` | Xóa một entry cụ thể, không nhất thiết là entry đầu |
-| `contains(handle)` | Kiểm tra entry còn nằm trong hàng đợi |
-| `meld(other)` | Gộp hai hàng đợi ưu tiên thành một |
+| `update_priority(handle, new_key)` | Change the priority key of an existing entry |
+| `decrease_key(handle, new_key)` | Decrease the key in a min-PQ, usually making the entry higher priority |
+| `increase_key(handle, new_key)` | Increase the key in a min-PQ, usually making the entry lower priority |
+| `remove(handle)` | Remove a specific entry, not necessarily the top one |
+| `contains(handle)` | Check whether an entry is still in the queue |
+| `meld(other)` | Merge two priority queues into one |
 
-Tên `decrease_key`/`increase_key` mô tả thay đổi giá trị khóa, không phải tăng/giảm mức quan trọng theo cách nói thông thường. Với max-PQ, giảm số có thể làm phần tử **kém ưu tiên hơn**. Luôn diễn giải theo comparator.
+The names `decrease_key`/`increase_key` describe changing the key's value, not increasing/decreasing importance in everyday speech. In a max-PQ, decreasing a number can make an element **lower priority**. Always interpret them according to the comparator.
 
-### Handle là gì?
+### What Is a Handle?
 
-Nếu có nhiều entry trùng payload hoặc trùng priority key, chỉ truyền payload vào `update_priority` có thể không xác định được entry cần cập nhật. Một **handle** là định danh tham chiếu tới đúng entry đã insert.
+If multiple entries share the same payload or priority key, passing only the payload to `update_priority` may fail to identify which entry to update. A **handle** is an identifier referencing the exact inserted entry.
 
-Handle có thể là ID duy nhất do hàng đợi tạo, con trỏ/iterator tới node trong cấu trúc hỗ trợ, hoặc chỉ số trong một mảng vị trí nếu cấu trúc duy trì ánh xạ index.
+A handle may be a unique ID generated by the queue, a pointer/iterator to a node in the backing structure, or an index in a position array if the structure maintains an index mapping.
 
-Hợp đồng cần quy định handle có hợp lệ sau `extract`, `remove` hay `meld` không. Không nên dùng một handle đã hết hiệu lực.
+The contract must specify whether a handle remains valid after `extract`, `remove`, or `meld`. An expired handle should never be used.
 
-## 8. Khóa ưu tiên có thể là tuple
+## 8. Priority Keys Can Be Tuples
 
-Trong thực tế, một tiêu chí duy nhất thường không đủ. Có thể dùng tuple làm priority key:
+In practice, a single criterion is often insufficient. A tuple can be used as a priority key:
 
 ```text
 (deadline, -business_value, insertion_sequence)
 ```
 
-Với thứ tự từ điển tăng dần, hệ thống sẽ:
+Under ascending lexicographical order, the system will:
 
-1. Ưu tiên deadline sớm hơn.
-2. Nếu cùng deadline, ưu tiên business value cao hơn vì giá trị được đảo dấu.
-3. Nếu vẫn bằng nhau, entry được thêm sớm hơn đứng trước.
+1. Prioritize earlier deadlines.
+2. If deadlines match, prioritize higher business value because the value is negated.
+3. If still tied, the entry inserted earlier comes first.
 
-Ví dụ:
+Example:
 
-| Priority key | Payload | Vị trí trong min-PQ |
+| Priority key | Payload | Position in min-PQ |
 |---|---|---|
-| `(10:00, -90, 4)` | Task A | Trước |
-| `(10:00, -90, 7)` | Task B | Sau A |
-| `(10:05, -100, 1)` | Task C | Sau các task 10:00 |
+| `(10:00, -90, 4)` | Task A | First |
+| `(10:00, -90, 7)` | Task B | After A |
+| `(10:05, -100, 1)` | Task C | After the 10:00 tasks |
 
-Tuple giúp biến nhiều tiêu chí thành một khóa duy nhất, nhưng phải chọn thứ tự các thành phần đúng với chính sách nghiệp vụ.
+Tuples turn multiple criteria into a single key, but the component order must match the business policy.
 
-Không phải mọi tuple đều phù hợp: nếu một thành phần không thể so sánh với thành phần tương ứng của entry khác, comparator có thể thất bại. Payload không nên được đưa vào tuple chỉ để “cho đủ trường”.
+Not every tuple is suitable: if one component cannot be compared with the corresponding component of another entry, the comparator can fail. The payload should not be placed in the tuple just to "fill fields."
 
-## 9. Các phần tử có cùng ưu tiên
+## 9. Elements with Equal Priority
 
-Priority Queue thường cho phép nhiều entry có **priority key bằng nhau**. Nhưng khi đó câu hỏi là: entry nào được lấy trước?
+A Priority Queue typically allows multiple entries with **equal priority keys**. The question then is: which entry is extracted first?
 
-Có ba chính sách phổ biến:
+There are three common policies:
 
-1. **Không cam kết thứ tự:** bất kỳ entry nào trong nhóm cùng ưu tiên có thể được lấy trước.
-2. **Ổn định FIFO (stable):** entry được insert trước được lấy trước trong nhóm cùng ưu tiên.
-3. **Tie-break theo tiêu chí phụ:** ví dụ deadline, ID hoặc một thứ tự nghiệp vụ khác.
+1. **Arbitrary / unspecified order:** any entry in the equal-priority group may be extracted first.
+2. **FIFO stable:** the entry inserted first is extracted first within the equal-priority group.
+3. **Secondary criterion tie-break:** for example, deadline, ID, or another business ordering.
 
 ### Stable Priority Queue
 
-Để đảm bảo FIFO trong nhóm cùng ưu tiên, có thể gắn một số thứ tự tăng dần `sequence`:
+To guarantee FIFO order within an equal-priority group, an increasing sequence number `sequence` can be attached:
 
 ```text
 effective_key = (priority_key, sequence)
 ```
 
-Trong min-PQ, tuple được so sánh tăng dần:
+In a min-PQ, tuples are compared in ascending order:
 
-- Priority key nhỏ hơn đứng trước.
-- Nếu priority bằng nhau, sequence nhỏ hơn (được thêm sớm hơn) đứng trước.
+- A smaller priority key comes first.
+- If priorities are equal, a smaller sequence (added earlier) comes first.
 
-Ví dụ:
+Example:
 
 ```text
 insert(2, A)  → (2, 0, A)
@@ -271,32 +271,32 @@ insert(2, C)  → (2, 2, C)
 extract order: B, A, C
 ```
 
-**Tính ổn định không tự có** chỉ vì cấu trúc tên là Priority Queue hoặc heap. Nếu ứng dụng cần FIFO khi bằng ưu tiên, phải đưa điều đó vào hợp đồng và triển khai tie-break rõ ràng.
+**Stability is not automatic** merely because a structure is called a Priority Queue or heap. If the application needs FIFO ordering on ties, that must be included in the contract and implemented explicitly as a tie-break.
 
-### Khi cập nhật ưu tiên, sequence có thay đổi không?
+### When Updating Priority, Does the Sequence Change?
 
-Đây cũng là một quyết định API:
+This is also an API decision:
 
-- **Giữ sequence gốc:** entry vẫn giữ vị trí đến trước trong nhóm ưu tiên mới.
-- **Cấp sequence mới:** việc đổi ưu tiên được xem như tái gia nhập nhóm tại thời điểm cập nhật.
+- **Keep the original sequence:** the entry retains its earlier arrival position in the new priority group.
+- **Assign a new sequence:** changing priority is treated as re-entering the group at the time of update.
 
-Hai cách cho kết quả khác nhau. Hãy chọn một cách và ghi rõ trong hợp đồng.
+The two approaches yield different results. Choose one and document it clearly in the contract.
 
-## 10. Comparator phải tạo ra một thứ tự nhất quán
+## 10. Comparators Must Produce a Consistent Order
 
-Priority Queue phụ thuộc vào khả năng so sánh priority key. Comparator cần nhất quán, đặc biệt phải tránh các quan hệ mâu thuẫn.
+A Priority Queue relies on being able to compare priority keys. The comparator must be consistent and especially avoid contradictory relationships.
 
-Với thứ tự tăng dần thông thường:
+For standard ascending order:
 
-- Nếu `a < b` và `b < c`, thì `a < c` (tính bắc cầu).
-- Một khóa không nên vừa nhỏ hơn chính nó vừa không nhỏ hơn chính nó theo những cách gây mâu thuẫn.
-- Nếu hai khóa được xem là tương đương, comparator phải xử lý chúng nhất quán với các khóa khác.
+- If `a < b` and `b < c`, then `a < c` (transitivity).
+- A key should never be both less than itself and not less than itself in contradictory ways.
+- If two keys are considered equivalent, the comparator must treat them consistently relative to other keys.
 
-Một comparator không nhất quán có thể khiến heap hoặc cây không thể duy trì invariant thứ tự. Kết quả `peek`/`extract` lúc đó không còn đáng tin cậy.
+An inconsistent comparator can prevent a heap or tree from maintaining its ordering invariant. The results of `peek`/`extract` then become unreliable.
 
-### Ví dụ nguy hiểm: NaN
+### Dangerous Example: NaN
 
-Với số thực IEEE 754, `NaN` không có thứ tự thông thường:
+With IEEE 754 floating-point numbers, `NaN` has no standard ordering:
 
 ```python
 nan = float("nan")
@@ -305,11 +305,11 @@ print(nan > 1.0)   # False
 print(nan == 1.0)  # False
 ```
 
-Nếu khóa ưu tiên có thể là NaN, cần quy định rõ vị trí của nó (đầu, cuối hoặc từ chối). Không nên để comparator mặc định xử lý mà không kiểm tra.
+If a priority key can be `NaN`, its placement must be explicitly defined (first, last, or rejected). Do not let a default comparator process it unchecked.
 
-## 11. Không âm thầm thay đổi khóa khi entry đang ở trong hàng đợi
+## 11. Do Not Silently Mutate Keys While an Entry Is in the Queue
 
-Giả sử min-PQ đang chứa:
+Suppose a min-PQ contains:
 
 ```text
           2
@@ -317,92 +317,92 @@ Giả sử min-PQ đang chứa:
        5     7
 ```
 
-Nếu phần tử mang khóa `7` bị sửa trực tiếp thành `1` mà không thông báo cho hàng đợi, cấu trúc nội bộ vẫn có thể nghĩ rằng `2` là phần tử nhỏ nhất. `peek` khi đó trả kết quả sai.
+If the element with key `7` is modified directly to `1` without notifying the queue, the internal structure may still assume `2` is the smallest element. `peek` then returns the wrong result.
 
-Nguyên tắc:
+Rule:
 
-- Priority key nên bất biến trong thời gian entry nằm trong hàng đợi, hoặc
-- Mọi thay đổi phải đi qua thao tác `update_priority`/`decrease_key`/`increase_key` để cấu trúc sửa lại vị trí.
+- Priority keys should be immutable while the entry resides in the queue, or
+- Every change must go through `update_priority`/`decrease_key`/`increase_key` so the structure restores its position.
 
-Đây là **invariant thứ tự** của Priority Queue. Một khóa đổi mà không cập nhật cấu trúc có thể phá invariant dù không có phần tử nào được thêm hoặc xóa.
+This is the **ordering invariant** of a Priority Queue. Changing a key without updating the structure can break the invariant even when no element is added or removed.
 
-Nếu khóa được tính từ trạng thái bên ngoài (ví dụ mức pin, thời gian còn lại, điểm rủi ro), hãy lưu snapshot hoặc dùng cơ chế cập nhật có kiểm soát.
+If a key is computed from external state (e.g., battery level, remaining time, risk score), store a snapshot or use a controlled update mechanism.
 
-## 12. Priority Queue không tự quyết định chính sách ưu tiên
+## 12. Priority Queue Does Not Decide Priority Policy Itself
 
-ADT chỉ sắp xếp theo khóa được cung cấp. Nó không tự biết tác vụ nào quan trọng trong thế giới thực.
+The ADT only orders according to the keys provided. It does not inherently know which task is important in the real world.
 
-Ví dụ hệ thống ticket:
+Example ticketing system:
 
-- Priority key `1`: sự cố toàn hệ thống.
-- Priority key `2`: người dùng không thể đăng nhập.
-- Priority key `3`: yêu cầu thông tin thông thường.
+- Priority key `1`: system-wide outage.
+- Priority key `2`: user cannot log in.
+- Priority key `3`: routine information request.
 
-Ứng dụng phải quyết định cách gán khóa. Nếu gán sai, Priority Queue vẫn hoạt động đúng theo comparator nhưng kết quả nghiệp vụ không đúng mong muốn.
+The application must decide how to assign keys. If assigned poorly, the Priority Queue still operates correctly per the comparator, but the business outcome will not match expectations.
 
-### Starvation (bỏ đói)
+### Starvation
 
-Nếu tác vụ ưu tiên cao liên tục xuất hiện, tác vụ ưu tiên thấp có thể phải chờ rất lâu hoặc không bao giờ được xử lý. Đây là vấn đề của **chính sách lập lịch**, không phải lỗi sắp xếp của Priority Queue.
+If high-priority tasks arrive continuously, low-priority tasks may wait very long or never be processed. This is a **scheduling policy** issue, not an ordering bug in the Priority Queue.
 
-Các cách giảm starvation có thể gồm aging (tăng mức ưu tiên theo thời gian chờ), chia quota hoặc round-robin giữa các nhóm, dùng deadline/độ tuổi làm tiêu chí phụ, hoặc đặt giới hạn số tác vụ ưu tiên cao liên tiếp.
+Ways to mitigate starvation include aging (increasing priority over waiting time), quota sharing or round-robin across groups, using deadline/age as a secondary criterion, or capping consecutive high-priority tasks.
 
-Nếu aging làm thay đổi priority key của các entry đang nằm trong hàng đợi, cần cập nhật cấu trúc hoặc thiết kế khóa sao cho thứ tự được tính lại một cách có kiểm soát.
+If aging changes the priority keys of entries already in the queue, the structure must be updated or keys designed so ordering is recomputed in a controlled manner.
 
-## 13. Triển khai bằng mảng hoặc danh sách chưa sắp xếp
+## 13. Implementation with an Unsorted Array or List
 
-Ta có thể lưu entry theo thứ tự thêm, không duy trì thứ tự ưu tiên trong nội bộ.
+Entries can be stored in insertion order without maintaining priority order internally.
 
-| Thao tác | Độ phức tạp |
+| Operation | Complexity |
 |---|---:|
-| Insert | `O(1)` khấu hao nếu append |
+| Insert | Amortized `O(1)` if appending |
 | Peek | `O(n)` |
-| Extract | `O(n)` để tìm cực trị, thêm `O(1)` để xóa nếu dùng swap với cuối |
+| Extract | `O(n)` to find the extremum, plus `O(1)` to remove using swap-with-last |
 
-Ưu điểm:
+Advantages:
 
-- Cài đặt đơn giản.
-- Thêm entry nhanh.
-- Hợp với workload thêm rất nhiều nhưng ít khi lấy phần tử ưu tiên nhất.
+- Simple to implement.
+- Fast entry insertion.
+- Suits workloads with heavy insertions and rare extractions of the highest-priority element.
 
-Nhược điểm:
+Disadvantages:
 
-- Mỗi lần peek/extract phải quét để tìm min/max.
-- Không phù hợp khi cần liên tục lấy phần tử ưu tiên nhất.
+- Every peek/extract must scan to find the min/max.
+- Unsuitable when repeatedly extracting the highest-priority element.
 
-Đây vẫn là một Priority Queue hợp lệ: ADT quan tâm kết quả quan sát được, không yêu cầu dữ liệu bên trong luôn được sắp xếp.
+This is still a valid Priority Queue: the ADT cares about observable behavior, not whether internal data is always sorted.
 
-## 14. Triển khai bằng mảng hoặc danh sách đã sắp xếp
+## 14. Implementation with a Sorted Array or List
 
-Nếu giữ các entry theo thứ tự ưu tiên, phần tử đầu hoặc cuối luôn là phần tử cần lấy.
+If entries are kept in priority order, the first or last element is always the one to retrieve.
 
-| Thao tác | Độ phức tạp điển hình |
+| Operation | Typical Complexity |
 |---|---:|
-| Insert | `O(n)` để tìm vị trí/chèn và dịch phần tử |
+| Insert | `O(n)` to locate/insert and shift elements |
 | Peek | `O(1)` |
-| Extract | `O(1)` nếu lấy ở đầu/cuối phù hợp |
+| Extract | `O(1)` if taking from the appropriate end |
 
-Ưu điểm:
+Advantages:
 
-- Peek và extract rất nhanh.
-- Dễ quan sát trạng thái đã sắp xếp.
+- Very fast peek and extract.
+- Easy to inspect sorted state.
 
-Nhược điểm:
+Disadvantages:
 
-- Insert phải dịch nhiều phần tử trong mảng động hoặc tìm/chèn vào danh sách.
-- Nếu insert thường xuyên, chi phí có thể cao.
+- Insert must shift many elements in a dynamic array or search/insert into a list.
+- If insertions are frequent, cost can be high.
 
-Một danh sách liên kết có thể chèn sau khi tìm vị trí, nhưng tìm vị trí vẫn `O(n)`; nếu đã có vị trí chèn thì liên kết mới có thể thêm `O(1)`.
+A linked list can insert after finding the position, yet finding the position is still `O(n)`; if the insertion position is already known, linking a new node is `O(1)`.
 
-## 15. Triển khai bằng binary heap
+## 15. Implementation with a Binary Heap
 
-**Binary heap** là một cấu trúc thường dùng để triển khai Priority Queue. Với min-heap:
+A **binary heap** is a structure commonly used to implement a Priority Queue. For a min-heap:
 
-- Mỗi nút có tối đa hai con.
-- Khóa của cha không lớn hơn khóa của các con.
-- Root chứa phần tử có khóa nhỏ nhất.
-- Cây có hình dạng **complete binary tree**: các tầng đầy từ trên xuống, tầng cuối điền từ trái sang phải.
+- Each node has at most two children.
+- A parent's key is no greater than its children's keys.
+- The root holds the element with the smallest key.
+- The tree has the shape of a **complete binary tree**: levels are full from top to bottom, and the last level is filled from left to right.
 
-Ví dụ:
+Example:
 
 ```text
              2
@@ -411,70 +411,70 @@ Ví dụ:
          / \   /
         9   8  10
 
-Mảng theo level-order:
+Level-order array:
     [2, 5, 7, 9, 8, 10]
 ```
 
-Heap không giữ toàn bộ mảng được sắp xếp. Nó chỉ bảo đảm **khóa của cha đứng trước hoặc bằng khóa của con theo thứ tự heap**. Với min-heap, khóa cha không lớn hơn khóa con; với max-heap, khóa cha không nhỏ hơn khóa con. Vì vậy root là cực trị, còn những phần tử khác có thể nằm ở nhiều vị trí hợp lệ.
+A heap does not keep the entire array sorted. It only guarantees that **each parent's key precedes or equals its children's keys in heap order**. In a min-heap, parent keys are at most child keys; in a max-heap, parent keys are at least child keys. Thus the root is an extremum, while other elements can occupy many valid positions.
 
-### Chi phí điển hình của binary heap
+### Typical Binary Heap Costs
 
-| Thao tác | Chi phí |
+| Operation | Cost |
 |---|---:|
 | Peek | `O(1)` |
 | Insert | `O(log n)` |
 | Extract min/max | `O(log n)` |
-| Build heap từ `n` entry | `O(n)` |
-| Search tùy ý một payload | `O(n)` |
-| Update priority có handle/index | `O(log n)` |
+| Build heap from `n` entries | `O(n)` |
+| Arbitrary payload search | `O(n)` |
+| Update priority with handle/index | `O(log n)` |
 
-Binary heap cân bằng tốt insert và extract; vì vậy nó là lựa chọn mặc định phổ biến cho Priority Queue tổng quát.
+A binary heap balances insert and extract well; hence it is the popular default choice for a general-purpose Priority Queue.
 
-## 16. Triển khai bằng cây tìm kiếm cân bằng
+## 16. Implementation with a Balanced Search Tree
 
-Một AVL tree hoặc Red–Black tree có thể lưu entry theo khóa tổng hợp `(priority, tie_breaker)`.
+An AVL tree or Red–Black tree can store entries by a composite key `(priority, tie_breaker)`.
 
-Khi đó:
+Then:
 
-- Tìm cực trị trái/phải: `O(log n)` trong cây cân bằng.
+- Finding the leftmost/rightmost extremum: `O(log n)` in a balanced tree.
 - Insert: `O(log n)`.
-- Remove cực trị: `O(log n)`.
-- Update priority: xóa entry cũ và chèn entry mới, thường `O(log n)`.
-- Tìm/xóa entry cụ thể: `O(log n)` nếu có khóa định danh duy nhất.
+- Remove extremum: `O(log n)`.
+- Update priority: delete the old entry and insert the new entry, typically `O(log n)`.
+- Find/remove a specific entry: `O(log n)` if a unique identifying key exists.
 
-Ưu điểm:
+Advantages:
 
-- Hỗ trợ thứ tự toàn phần, range query hoặc duyệt theo thứ tự.
-- Có thể tìm phần tử kế tiếp/kề cận.
-- Có thể hỗ trợ nhiều thao tác theo khóa mà binary heap không tối ưu.
+- Supports total ordering, range queries, or in-order traversal.
+- Can find successor/neighbor elements.
+- Can support additional key-based operations where a binary heap is suboptimal.
 
-Nhược điểm:
+Disadvantages:
 
-- Nhiều con trỏ và metadata hơn.
-- Hằng số triển khai thường lớn hơn heap mảng.
-- Nếu chỉ cần peek/extract cực trị, cây có thể phức tạp hơn mức cần thiết.
+- More pointers and metadata.
+- Implementation constant factors are typically larger than an array-based heap.
+- If only peeking/extracting extrema is needed, a tree can be more complex than necessary.
 
-## 17. Bảng so sánh các cách triển khai
+## 17. Comparison of Implementations
 
-Giả sử `n` là số entry và bỏ qua chi phí so sánh khóa:
+Assume `n` is the number of entries and ignore key comparison cost:
 
-| Cách triển khai | Insert | Peek cực trị | Extract cực trị | Update key | Ghi chú |
+| Implementation | Insert | Peek extremum | Extract extremum | Update key | Notes |
 |---|---:|---:|---:|---:|---|
-| Mảng chưa sắp xếp | `O(1)` khấu hao | `O(n)` | `O(n)` | `O(n)` nếu phải tìm entry | Đơn giản, thêm nhanh |
-| Mảng đã sắp xếp | `O(n)` | `O(1)` | `O(1)` | `O(n)` | Đọc đầu nhanh |
-| Binary heap | `O(log n)` | `O(1)` | `O(log n)` | `O(log n)` nếu có handle | Cân bằng tốt |
-| BST cân bằng | `O(log n)` | `O(log n)` hoặc `O(1)` nếu cache min/max | `O(log n)` | `O(log n)` | Hỗ trợ thứ tự đầy đủ |
-| Bucket queue | Có thể `O(1)` hoặc phụ thuộc miền khóa | Phụ thuộc cách dò bucket | Phụ thuộc | Phụ thuộc | Hợp khóa nguyên trong miền nhỏ |
+| Unsorted array | Amortized `O(1)` | `O(n)` | `O(n)` | `O(n)` if searching for entry | Simple, fast append |
+| Sorted array | `O(n)` | `O(1)` | `O(1)` | `O(n)` | Fast top reads |
+| Binary heap | `O(log n)` | `O(1)` | `O(log n)` | `O(log n)` with handle | Well balanced |
+| Balanced BST | `O(log n)` | `O(log n)` or `O(1)` if caching min/max | `O(log n)` | `O(log n)` | Supports full ordering |
+| Bucket queue | Can be `O(1)` or depend on key range | Depends on bucket scan | Depends | Depends | Suits integer keys in a small range |
 
-Không có một cấu trúc tốt nhất cho mọi workload. Nếu ứng dụng chỉ insert rồi extract nhiều, binary heap thường hợp lý. Nếu insert áp đảo, mảng chưa sắp xếp có thể đơn giản và nhanh. Nếu cần range query, cây cân bằng có thể đáng giá.
+There is no single best structure for every workload. If the application inserts and extracts heavily, a binary heap is usually sensible. If inserts dominate overwhelmingly, an unsorted array can be simple and fast. If range queries are needed, a balanced tree may be worthwhile.
 
-## 18. Ví dụ dùng Priority Queue trong Python
+## 18. Priority Queue Example in Python
 
-Python có module `heapq`, cung cấp các thao tác trên **min-heap**. Ví dụ sau dùng tuple `(priority, sequence, task)` để:
+Python has the `heapq` module, which provides operations on a **min-heap**. The following example uses tuples `(priority, sequence, task)` to:
 
-- Ưu tiên số nhỏ hơn.
-- Giữ FIFO khi hai tác vụ có cùng priority.
-- Không yêu cầu đối tượng task phải so sánh được với nhau, vì `sequence` là duy nhất.
+- Prioritize smaller numbers.
+- Preserve FIFO order when two tasks have the same priority.
+- Avoid requiring task objects to be comparable with one another, because `sequence` is unique.
 
 ```python
 import heapq
@@ -520,195 +520,195 @@ print(pq.extract())  # (1, {"task": "C"})
 print(pq.extract())  # (5, {"task": "A"})
 ```
 
-### Vì sao tuple có sequence?
+### Why Does the Tuple Have a Sequence?
 
-Nếu chỉ lưu `(priority, payload)`, khi hai priority bằng nhau, `heapq` sẽ thử so sánh payload. Nếu payload là dictionary hoặc object không hỗ trợ phép so sánh, chương trình có thể phát sinh `TypeError`. Thêm `sequence` duy nhất khiến so sánh dừng ở thành phần thứ hai, đồng thời tạo thứ tự FIFO cho các priority bằng nhau.
+If only `(priority, payload)` were stored, when two priorities are equal, `heapq` would attempt to compare the payloads. If the payload is a dictionary or an object without comparison support, the program can raise `TypeError`. Adding a unique `sequence` stops comparison at the second element while establishing FIFO order for equal priorities.
 
-Ví dụ là một **min-PQ ổn định**. Nó không triển khai `update_priority` hoặc `remove(handle)`; nếu cần các thao tác đó, phải thêm ánh xạ handle và quy tắc xử lý entry cũ.
+This example is a **stable min-PQ**. It does not implement `update_priority` or `remove(handle)`; if those operations are needed, a handle mapping and rules for handling old entries must be added.
 
-## 19. Cập nhật ưu tiên: decrease-key và lazy invalidation
+## 19. Priority Updates: Decrease-Key and Lazy Invalidation
 
-Một số thuật toán cần thay đổi khóa của entry đang nằm trong Priority Queue. Ví dụ Dijkstra tìm được đường tốt hơn tới một đỉnh nên khoảng cách tạm thời của đỉnh giảm.
+Some algorithms need to change the key of an entry already inside the Priority Queue. For instance, Dijkstra finds a better path to a vertex, so that vertex's tentative distance decreases.
 
-### Hướng A — Cập nhật trực tiếp với handle
+### Approach A — Direct Update with a Handle
 
-Nếu cấu trúc lưu vị trí của mỗi entry, có thể:
+If the structure tracks each entry's position, it can:
 
-1. Tìm entry qua handle trong `O(1)` (qua bảng ánh xạ).
-2. Thay priority key.
-3. Sift-up hoặc sift-down để khôi phục heap.
+1. Locate the entry via its handle in `O(1)` (via a lookup table).
+2. Replace the priority key.
+3. Sift-up or sift-down to restore the heap.
 
-Trong binary heap có bảng `handle → index`, thao tác thường tốn `O(log n)`. Mỗi lần swap hai phần tử, bảng index phải được cập nhật.
+In a binary heap with a `handle → index` map, this operation typically costs `O(log n)`. Whenever two elements are swapped, the index map must be updated.
 
-### Hướng B — Lazy invalidation
+### Approach B — Lazy Invalidation
 
-Với một heap không hỗ trợ update trực tiếp, có thể:
+With a heap that does not support direct updates, you can:
 
-1. Tạo một entry mới với priority mới.
-2. Ghi nhận phiên bản mới nhất của handle.
-3. Đánh dấu entry cũ là stale hoặc đã bị hủy.
-4. Khi extract, bỏ qua entry stale cho tới khi gặp entry còn hiệu lực.
+1. Create a new entry with the new priority.
+2. Record the latest version for the handle.
+3. Mark the old entry as stale or canceled.
+4. On extract, skip stale entries until a valid entry is reached.
 
-Ví dụ Dijkstra có thể đẩy một cặp `(distance, vertex)` mới mỗi lần tìm được đường ngắn hơn. Khi pop, nếu distance lấy ra không còn bằng distance tốt nhất hiện tại của vertex, bỏ qua nó.
+For example, Dijkstra can push a new `(distance, vertex)` pair whenever a shorter path is found. On pop, if the popped distance no longer matches the vertex's current best distance, discard it.
 
-Ưu điểm là code đơn giản, không cần giảm khóa tại chỗ. Nhược điểm là heap có thể chứa nhiều entry cũ, làm bộ nhớ và số lần pop tăng. Nếu cập nhật liên tục, cần cân nhắc compaction hoặc cấu trúc có handle.
+The advantage is simple code without in-place key decreases. The drawback is that the heap can hold many stale entries, increasing memory usage and pop counts. If updates occur continuously, consider compaction or a handle-based structure.
 
-## 20. Ứng dụng 1: lập lịch tác vụ
+## 20. Application 1: Task Scheduling
 
-Một hệ thống có các tác vụ:
+A system has tasks:
 
-| Tác vụ | Priority | Ý nghĩa |
+| Task | Priority | Meaning |
 |---|---:|---|
-| Khôi phục dịch vụ | 1 | Khẩn cấp |
-| Gửi báo cáo | 4 | Bình thường |
-| Dọn cache | 6 | Có thể trì hoãn |
+| Restore service | 1 | Urgent |
+| Send report | 4 | Normal |
+| Clean cache | 6 | Can be deferred |
 
-Với min-PQ, hệ thống lấy tác vụ `1` trước, rồi `4`, rồi `6`.
+With a min-PQ, the system takes task `1` first, then `4`, then `6`.
 
-Tuy nhiên, Priority Queue chỉ quyết định thứ tự theo khóa. Hệ thống còn phải quan tâm:
+However, the Priority Queue only determines order by key. The system must also address:
 
-- Một tác vụ đang chạy có thể bị preempt hay không?
-- Hai tác vụ cùng ưu tiên có FIFO không?
-- Tác vụ ưu tiên thấp có thể bị starvation không?
-- Khi deadline thay đổi, có cập nhật priority key không?
-- Tác vụ đã hoàn tất có bị xóa khỏi hàng đợi hay không?
+- Can a running task be preempted?
+- Are two equal-priority tasks FIFO?
+- Can low-priority tasks suffer starvation?
+- When deadlines change, are priority keys updated?
+- Is a completed task removed from the queue?
 
-Đây là các quyết định của scheduler và hợp đồng ứng dụng.
+These are scheduler and application-contract decisions.
 
-## 21. Ứng dụng 2: mô phỏng sự kiện
+## 21. Application 2: Event Simulation
 
-Trong mô phỏng rời rạc theo thời gian, mỗi sự kiện có:
+In discrete-event simulation over time, each event has:
 
 ```text
 priority_key = event_time
 payload = event
 ```
 
-Priority Queue lấy sự kiện có thời điểm nhỏ nhất trước:
+The Priority Queue extracts the event with the smallest timestamp first:
 
-1. Lấy sự kiện sớm nhất.
-2. Cập nhật đồng hồ mô phỏng tới thời điểm sự kiện.
-3. Xử lý sự kiện.
-4. Sự kiện có thể tạo thêm các sự kiện tương lai và insert chúng.
-5. Tiếp tục extract sự kiện sớm nhất.
+1. Extract the earliest event.
+2. Advance the simulation clock to the event time.
+3. Process the event.
+4. The event may schedule future events and insert them.
+5. Continue extracting the earliest event.
 
-Nếu nhiều sự kiện có cùng timestamp, hệ thống cần quy định tie-break: thứ tự tạo, loại sự kiện, hoặc một sequence ID. Không có tie-break, kết quả mô phỏng có thể khác nhau giữa các lần chạy nếu thứ tự cùng khóa không được bảo đảm.
+If multiple events share the same timestamp, the system needs a tie-break rule: creation order, event type, or a sequence ID. Without a tie-break, simulation outcomes may vary across runs if equal-key ordering is unspecified.
 
-## 22. Ứng dụng 3: Dijkstra và các thuật toán đồ thị
+## 22. Application 3: Dijkstra and Graph Algorithms
 
-Trong Dijkstra, mỗi đỉnh có một khoảng cách tạm thời `dist[v]`. Ta cần liên tục chọn đỉnh chưa hoàn tất có `dist` nhỏ nhất:
+In Dijkstra's algorithm, each vertex has a tentative distance `dist[v]`. We must repeatedly choose the unsettled vertex with the smallest `dist`:
 
 ```text
 priority_key = dist[v]
 payload = v
 ```
 
-Min-PQ phù hợp vì `extract_min` chọn đỉnh có khoảng cách nhỏ nhất hiện tại. Khi tìm được đường tốt hơn tới một đỉnh, cần cập nhật priority hoặc thêm một entry mới và bỏ qua entry cũ khi lấy ra.
+A min-PQ fits because `extract_min` selects the vertex with the currently smallest distance. When a better path to a vertex is discovered, either update its priority or insert a new entry and skip the old entry when extracted.
 
-**Điều kiện quan trọng:** Dijkstra chuẩn yêu cầu trọng số cạnh không âm. Priority Queue không làm thuật toán đúng nếu giả định về trọng số bị vi phạm; nó chỉ cung cấp thao tác lấy khóa nhỏ nhất.
+**Important precondition:** standard Dijkstra requires non-negative edge weights. A Priority Queue does not make the algorithm correct if the weight assumption is violated; it merely provides the minimum-key extraction operation.
 
-Một lựa chọn khác như A* dùng khóa `f(v)=g(v)+h(v)` để sắp xếp thứ tự mở rộng. Đây là ví dụ cho thấy priority key có thể là một giá trị được tính từ nhiều thành phần.
+Another variant like A* uses key `f(v)=g(v)+h(v)` to order expansion. This illustrates that a priority key can be a value computed from multiple components.
 
-## 23. Khi nào không nên dùng Priority Queue?
+## 23. When Should You Not Use a Priority Queue?
 
-Priority Queue không phải câu trả lời cho mọi yêu cầu thứ tự:
+A Priority Queue is not the answer to every ordering requirement:
 
-- Nếu cần lấy đúng phần tử thêm trước, dùng FIFO queue.
-- Nếu cần lấy phần tử thêm sau, dùng stack.
-- Nếu cần truy cập phần tử bất kỳ theo khóa, hash map hoặc cây tìm kiếm có thể phù hợp hơn.
-- Nếu cần duyệt toàn bộ dữ liệu theo thứ tự nhiều lần, một cấu trúc đã sắp xếp có thể hiệu quả hơn.
-- Nếu cần lấy k phần tử nhỏ nhất một lần, có thể dùng heap kích thước `k` hoặc sort tùy kích thước và workload.
+- If you strictly need the earliest-added element, use a FIFO queue.
+- If you need the most-recently-added element, use a stack.
+- If you need arbitrary key-based access, a hash map or search tree may fit better.
+- If you need to traverse all data in sorted order repeatedly, a sorted structure can be more efficient.
+- If you need the k smallest elements once, a heap of size `k` or sorting may work depending on size and workload.
 
-Priority Queue phù hợp nhất khi ứng dụng **liên tục thêm entry và nhiều lần lấy entry cực trị theo một quy tắc ưu tiên**.
+A Priority Queue fits best when the application **continuously inserts entries and repeatedly extracts the extremum according to a priority rule**.
 
-## 24. Những lỗi và ngộ nhận phổ biến
+## 24. Common Mistakes and Misconceptions
 
-| Ngộ nhận | Vì sao sai? | Cách hiểu đúng |
+| Misconception | Why It Is Wrong | Correct Understanding |
 |---|---|---|
-| “Priority Queue luôn là heap” | ADT không quy định cấu trúc nội bộ | Heap chỉ là một implementation phổ biến |
-| “Ưu tiên cao luôn là số lớn” | Hướng so sánh do ứng dụng chọn | Ghi rõ min-PQ hay max-PQ |
-| “Priority key chính là payload” | Một cái quyết định thứ tự, một cái là dữ liệu cần xử lý | Tách priority và payload |
-| “Các phần tử cùng priority luôn FIFO” | Stability không mặc định | Dùng sequence hoặc ghi rõ không cam kết |
-| “Payload phải so sánh được” | Không cần nếu comparator chỉ so priority và tie-break | Không đưa payload vào khóa phụ vô tình |
-| “Đổi priority trực tiếp trên object là đủ” | Cấu trúc có thể không biết để sắp xếp lại | Dùng update/decrease/increase key |
-| “Extract chỉ xem đầu, không thay đổi cấu trúc” | Extract phải loại phần tử và duy trì invariant | Phân biệt peek và extract |
-| “ADT bảo đảm mọi thao tác `O(log n)`” | Độ phức tạp phụ thuộc implementation | Nêu rõ cấu trúc được dùng |
-| “Min-PQ tự ngăn starvation” | Nó chỉ lấy cực trị theo khóa hiện tại | Chính sách scheduler phải xử lý aging/fairness |
-| “Comparator nào cũng được” | Thứ tự không nhất quán phá invariant | Comparator phải có quan hệ thứ tự hợp lệ |
-| “Dijkstra dùng PQ thì luôn đúng” | Còn phụ thuộc trọng số cạnh không âm | Giữ đúng giả định thuật toán |
+| "A Priority Queue is always a heap" | The ADT does not prescribe internal structure | A heap is only one common implementation |
+| "Higher priority always means a larger number" | Comparison direction is chosen by the application | Specify min-PQ or max-PQ clearly |
+| "The priority key is the payload" | One determines order; the other is data to process | Separate priority and payload |
+| "Equal-priority elements are always FIFO" | Stability is not guaranteed by default | Use a sequence or explicitly note no ordering guarantee |
+| "The payload must be comparable" | Unnecessary if the comparator checks only priority and tie-break | Do not accidentally include payload in secondary comparisons |
+| "Mutating priority directly on the object is enough" | The structure may not know to re-order it | Use update/decrease/increase key |
+| "Extract only inspects the front without changing the structure" | Extract must remove the element and maintain invariants | Distinguish peek and extract |
+| "The ADT guarantees every operation is `O(log n)`" | Complexity depends on the implementation | State the specific structure used |
+| "A min-PQ prevents starvation automatically" | It only extracts the extremum by current key | Scheduler policy must handle aging/fairness |
+| "Any comparator works" | Inconsistent ordering breaks invariants | Comparator must define a valid ordering relation |
+| "Dijkstra with a PQ is always correct" | Still depends on non-negative edge weights | Maintain algorithm assumptions |
 
-## 25. Bài tập vận dụng
+## 25. Practice Exercises
 
-**Bài 1 — Phân biệt ADT và implementation.** Vì sao có thể nói “binary heap triển khai Priority Queue” nhưng không nên nói “Priority Queue là binary heap”?
+**Exercise 1 — Distinguishing ADT and implementation.** Why is it accurate to say "a binary heap implements a Priority Queue" rather than "a Priority Queue is a binary heap"?
 
-**Gợi ý:** ADT mô tả hành vi; heap là một cấu trúc cụ thể để thực hiện hành vi đó. Mảng chưa sắp xếp hoặc cây cân bằng cũng có thể triển khai Priority Queue.
+**Hint:** An ADT describes behavior; a heap is a concrete structure realizing that behavior. Unsorted arrays or balanced trees can also implement a Priority Queue.
 
-**Bài 2 — Min hay max?** Một hệ thống gán số `1` cho sự cố khẩn cấp nhất và `5` cho việc ít khẩn cấp. Nên dùng min-PQ hay max-PQ?
+**Exercise 2 — Min or max?** A system assigns `1` to the most urgent incident and `5` to the least urgent task. Should it use a min-PQ or max-PQ?
 
-**Gợi ý:** Min-PQ, vì khóa nhỏ nhất được lấy trước.
+**Hint:** Min-PQ, because the smallest key is extracted first.
 
-**Bài 3 — Priority và payload.** Với entry `(priority=2, payload={"task":"backup"})`, phần nào được comparator sử dụng?
+**Exercise 3 — Priority and payload.** Given entry `(priority=2, payload={"task":"backup"})`, which part does the comparator use?
 
-**Gợi ý:** Priority key `2`; payload chỉ được trả về khi peek/extract.
+**Hint:** Priority key `2`; the payload is only returned on peek/extract.
 
-**Bài 4 — Tie-breaking.** Ba entry cùng priority `4` được thêm theo thứ tự A, B, C. Muốn FIFO trong nhóm này cần bổ sung gì?
+**Exercise 4 — Tie-breaking.** Three entries with priority `4` are added in order A, B, C. What must be added to get FIFO order within this group?
 
-**Gợi ý:** Sequence tăng dần và so sánh `(priority, sequence)`.
+**Hint:** An increasing sequence and comparison on `(priority, sequence)`.
 
-**Bài 5 — Comparator.** Vì sao một comparator có thể cho `a<b`, `b<c` nhưng lại `a` không nhỏ hơn `c` gây vấn đề?
+**Exercise 5 — Comparator.** Why does a comparator that yields `a<b`, `b<c`, yet `a` not less than `c` cause problems?
 
-**Gợi ý:** Vi phạm tính bắc cầu; cấu trúc không thể duy trì thứ tự nhất quán.
+**Hint:** It violates transitivity; the structure cannot maintain a consistent ordering.
 
-**Bài 6 — Mảng chưa sắp xếp.** Nếu workload có một triệu insert nhưng chỉ một extract, implementation nào có thể đáng cân nhắc?
+**Exercise 6 — Unsorted array.** If a workload has one million inserts and only one extract, which implementation is worth considering?
 
-**Gợi ý:** Mảng chưa sắp xếp: insert khấu hao `O(1)`, chỉ trả chi phí quét `O(n)` một lần khi extract.
+**Hint:** Unsorted array: amortized `O(1)` insert, paying the `O(n)` scan cost only once on extract.
 
-**Bài 7 — Mảng đã sắp xếp.** Nếu insert rất ít nhưng peek/extract cực trị diễn ra liên tục, mảng đã sắp xếp có lợi thế gì?
+**Exercise 7 — Sorted array.** If inserts are rare while peeking/extracting the extremum happens continuously, what advantage does a sorted array have?
 
-**Gợi ý:** Peek và extract ở đầu/cuối phù hợp có thể `O(1)`; đổi lại insert `O(n)`.
+**Hint:** Peek and extract at the appropriate end can be `O(1)`, at the trade-off of `O(n)` insert.
 
-**Bài 8 — Binary heap.** Vì sao peek min-heap là `O(1)` nhưng extract-min là `O(log n)`?
+**Exercise 8 — Binary heap.** Why is peeking a min-heap `O(1)` while extract-min is `O(log n)`?
 
-**Gợi ý:** Root đã chứa min; extract phải đưa phần tử cuối lên root rồi sift-down để khôi phục heap.
+**Hint:** The root already holds the minimum; extract must move the last element to the root and sift-down to restore the heap.
 
-**Bài 9 — Handle.** Nếu hai task có cùng payload và cùng priority, tại sao `update_priority(payload, p)` có thể mơ hồ?
+**Exercise 9 — Handle.** If two tasks share the same payload and priority, why can `update_priority(payload, p)` be ambiguous?
 
-**Gợi ý:** Không xác định được entry cụ thể; dùng handle/ID duy nhất.
+**Hint:** It cannot identify the specific entry; use a unique handle/ID.
 
-**Bài 10 — Dijkstra.** Khi tìm được đường ngắn hơn tới một đỉnh, vì sao có thể cần decrease-key hoặc thêm entry mới?
+**Exercise 10 — Dijkstra.** When a shorter path to a vertex is found, why might decrease-key or inserting a new entry be needed?
 
-**Gợi ý:** `dist[v]` đã đổi; vị trí của entry phải phản ánh khóa mới. Nếu không hỗ trợ decrease-key, dùng lazy duplicate và bỏ qua entry cũ.
+**Hint:** `dist[v]` changed; the entry's position must reflect the new key. If decrease-key is unsupported, use lazy duplicates and skip old entries.
 
-**Bài 11 — Starvation.** Vì sao một tác vụ ưu tiên thấp có thể không bao giờ được lấy ra?
+**Exercise 11 — Starvation.** Why might a low-priority task never be extracted?
 
-**Gợi ý:** Tác vụ ưu tiên cao liên tục được thêm; scheduler cần aging, quota hoặc fairness policy.
+**Hint:** High-priority tasks keep being added; the scheduler needs aging, quotas, or a fairness policy.
 
-**Bài 12 — Chọn cấu trúc.** Một ứng dụng cần insert, peek-min và extract-min thường xuyên với số entry lớn. Vì sao binary heap là lựa chọn hợp lý?
+**Exercise 12 — Choosing a structure.** An application needs frequent insert, peek-min, and extract-min with many entries. Why is a binary heap a sensible choice?
 
-**Gợi ý:** Insert và extract `O(log n)`, peek `O(1)`, triển khai mảng gọn và không phải giữ toàn bộ thứ tự như mảng đã sắp xếp.
+**Hint:** `O(log n)` insert and extract, `O(1)` peek, compact array layout, and no need to maintain full sorted order like a sorted array.
 
-## 26. Checklist thiết kế một Priority Queue
+## 26. Priority Queue Design Checklist
 
-Trước khi chọn implementation, hãy xác định:
+Before choosing an implementation, determine:
 
-1. **Mục tiêu ưu tiên:** lấy khóa nhỏ nhất hay lớn nhất?
-2. **Priority key:** kiểu dữ liệu nào và comparator ra sao?
-3. **Payload:** có được tách biệt khỏi priority key không?
-4. **Tie-breaking:** cùng ưu tiên thì tùy ý, FIFO hay theo tiêu chí phụ?
-5. **Stability khi update:** đổi priority có giữ sequence cũ không?
-6. **Operations:** chỉ insert/peek/extract hay còn update, remove, meld?
-7. **Handles:** có cần định danh ổn định cho từng entry không?
-8. **Mutable key:** làm thế nào để ngăn priority đổi âm thầm?
-9. **Empty behavior:** peek/extract trên hàng đợi rỗng trả gì?
-10. **Workload:** tỷ lệ insert, peek, extract, update và số entry lớn nhất?
-11. **Implementation:** mảng chưa sắp xếp, mảng đã sắp xếp, heap, cây cân bằng hay bucket?
-12. **Fairness:** có nguy cơ starvation và có cần aging/quota không?
-13. **Complexity:** đang nói độ phức tạp của ADT hay của một implementation cụ thể?
+1. **Priority goal:** extract the smallest or largest key?
+2. **Priority key:** what data type and comparator?
+3. **Payload:** is it cleanly separated from the priority key?
+4. **Tie-breaking:** arbitrary, FIFO, or secondary criterion for equal priorities?
+5. **Stability on update:** does changing priority keep the old sequence?
+6. **Operations:** only insert/peek/extract, or also update, remove, meld?
+7. **Handles:** is a stable identifier needed per entry?
+8. **Mutable keys:** how to prevent priority from mutating silently?
+9. **Empty behavior:** what do peek/extract return on an empty queue?
+10. **Workload:** ratio of insert, peek, extract, update, and peak entry count?
+11. **Implementation:** unsorted array, sorted array, heap, balanced tree, or bucket?
+12. **Fairness:** is there starvation risk and is aging/quota needed?
+13. **Complexity:** are we stating the complexity of the ADT or of a specific implementation?
 
-## 27. Tổng kết
+## 27. Summary
 
-**Priority Queue là một ADT lưu các entry gồm khóa ưu tiên và payload, hỗ trợ thêm entry, xem phần tử ưu tiên nhất và lấy phần tử đó ra.** Min-PQ lấy khóa nhỏ nhất; max-PQ lấy khóa lớn nhất. Hướng so sánh, cách xử lý khóa bằng nhau, tính ổn định và hành vi khi hàng đợi rỗng đều phải được quy định rõ.
+**A Priority Queue is an ADT storing entries consisting of a priority key and payload, supporting insertion, inspecting the highest-priority element, and extracting it.** A min-PQ extracts the smallest key; a max-PQ extracts the largest key. Comparison direction, tie handling, stability, and empty-queue behavior must all be specified clearly.
 
-**Priority key không đồng nghĩa với payload**: khóa quyết định thứ tự, payload là dữ liệu ứng dụng cần nhận lại. Comparator phải nhất quán, và khóa của entry không được thay đổi âm thầm khi nó đang nằm trong hàng đợi. Nếu cần cập nhật, dùng thao tác có kiểm soát và handle phù hợp.
+**Priority key is not synonymous with payload**: the key determines order, while the payload is the data the application needs back. The comparator must be consistent, and an entry's key must not be mutated silently while it resides in the queue. When updates are required, use controlled operations and appropriate handles.
 
-ADT không bắt buộc dùng heap. Mảng chưa sắp xếp có insert nhanh; mảng đã sắp xếp có peek/extract nhanh; binary heap cân bằng insert `O(log n)`, peek `O(1)` và extract `O(log n)`; cây tìm kiếm cân bằng hỗ trợ thêm các truy vấn theo thứ tự. **Chọn implementation theo workload và hợp đồng thực tế**, đồng thời nhớ rằng chính sách ưu tiên và fairness thuộc về ứng dụng, còn Priority Queue chỉ thực thi thứ tự đã được định nghĩa.
+The ADT does not mandate a heap. Unsorted arrays have fast insert; sorted arrays have fast peek/extract; binary heaps balance `O(log n)` insert, `O(1)` peek, and `O(log n)` extract; balanced search trees additionally support ordered queries. **Choose the implementation based on actual workload and contract**, and remember that priority policy and fairness belong to the application while the Priority Queue enforces the defined ordering.

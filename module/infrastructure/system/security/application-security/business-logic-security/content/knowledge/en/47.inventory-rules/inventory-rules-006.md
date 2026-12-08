@@ -1,175 +1,175 @@
-# Inventory adjustment authority — Thẩm quyền điều chỉnh tồn kho
+# Inventory adjustment authority
 
-## 1. Điều chỉnh tồn kho là một quyền có tác động nghiệp vụ
+## 1. Inventory adjustment is a business-impacting authority
 
-**Inventory adjustment authority** là tập quy tắc xác định ai được đề xuất, phê duyệt và thực thi việc thay đổi số lượng tồn kho, trong phạm vi nào và dựa trên bằng chứng nào.
+**Inventory adjustment authority** is the set of rules determining who may propose, approve, and execute changes to inventory quantities, within which scope, and based on what evidence.
 
-Điều chỉnh có thể cần thiết khi kiểm kê phát hiện chênh lệch, hàng hỏng, thất thoát hoặc sai sót ghi nhận. Tuy nhiên, một API cho phép sửa trực tiếp `on_hand` có thể tạo hoặc xóa lượng hàng mà không đi qua nhập kho, xuất kho hay quy trình xác nhận tương ứng.
+Adjustments may be needed when cycle counts uncover discrepancies, damaged goods, shrinkage, or recording errors. However, an API allowing direct edits to `on_hand` can create or erase stock without passing through receiving, shipping, or corresponding confirmation workflows.
 
-Một nhân viên có quyền kiểm kê không mặc nhiên được quyết định mọi chênh lệch. Người có quyền sửa mô tả SKU cũng không mặc nhiên được tăng số lượng hàng bán được. Một dịch vụ có quyền ghi cơ sở dữ liệu không mặc nhiên được thực hiện mọi điều chỉnh mà client yêu cầu.
+A staff member authorized to count stock is not automatically permitted to decide every discrepancy. Someone authorized to edit SKU descriptions is not automatically permitted to increase sellable quantities. A service with database write privileges is not automatically permitted to execute any adjustment requested by a client.
 
-Bất biến trung tâm của bài học:
+Core invariant of this lesson:
 
 ```text
-Mỗi điều chỉnh đã thực thi
-  => đúng actor được phép thực thi
-  AND đúng tenant, chủ hàng, kho và đối tượng tồn
-  AND đúng nội dung đã được phê duyệt theo chính sách
-  AND đủ cấp phê duyệt và còn hiệu lực tại điểm cam kết
-  AND không phá các cam kết tồn kho đang tồn tại
-  AND có bút toán và dấu vết đối soát tương ứng.
+Every executed adjustment
+  => right actor authorized to execute
+  AND matching tenant, inventory owner, warehouse, and inventory object
+  AND exact content approved under policy
+  AND sufficient approval tier and still valid at commit point
+  AND does not violate existing inventory commitments
+  AND has corresponding ledger entry and reconciliation trail.
 ```
 
-Kiểm tra vai trò trên một màn hình quản trị chưa đủ. Bất biến phải đúng khi gọi thẳng API, chạy batch, gửi lại request hoặc có nhiều giao dịch cùng cập nhật tồn kho.
+Role checks on an admin UI screen are insufficient. The invariant must hold under direct API calls, batch jobs, retried requests, or concurrent transactions updating inventory.
 
-## 2. Phân biệt ghi nhận thực tế với quyền sửa sổ tồn
+## 2. Distinguishing reality observation from ledger-editing authority
 
-| Hành động | Ý nghĩa | Quyền không được suy ra tự động |
+| Action | Meaning | Authority not automatically implied |
 | --- | --- | --- |
-| Xem tồn | Đọc số lượng trong phạm vi được cấp | Không cho phép sửa số lượng |
-| Ghi nhận kiểm kê | Lưu quan sát về hàng thực tế tại một mốc | Không tự biến quan sát thành điều chỉnh đã duyệt |
-| Đề xuất điều chỉnh | Nêu số lượng chênh lệch, lý do và bằng chứng | Không tự cho phép thực thi |
-| Phê duyệt | Chấp nhận một nội dung cụ thể trong hạn mức | Không cho phép sửa nội dung đó rồi giữ phê duyệt cũ |
-| Thực thi | Ghi thay đổi số dư và sổ nghiệp vụ | Không cho phép tạo quyết định tùy ý ngoài lệnh đã duyệt |
-| Đảo điều chỉnh | Tạo bút toán bù cho điều chỉnh trước | Không cho phép xóa lịch sử hoặc bỏ qua hạn mức |
-| Chuyển giao chủ hàng | Chuyển quyền phân bổ từ chủ này sang chủ khác | Không nên giả thành hai điều chỉnh độc lập |
+| View stock | Read quantities within granted scope | Does not permit editing quantities |
+| Record cycle count | Save observation of physical stock at a point in time | Does not turn observation into an approved adjustment |
+| Propose adjustment | State discrepancy quantity, reason, and evidence | Does not permit execution |
+| Approve | Accept specific content within quota/tier | Does not allow editing content afterward and keeping old approval |
+| Execute | Write balance changes and business ledger entries | Does not permit arbitrary decisions outside approved order |
+| Reverse adjustment | Create offsetting entry for a prior adjustment | Does not allow deleting history or bypassing limits |
+| Transfer ownership | Shift allocation authority from one owner to another | Should not be disguised as two independent adjustments |
 
-Nhập hàng, xuất hàng, trả hàng và giải phóng reservation có ngữ nghĩa riêng. Không gom tất cả vào một endpoint `adjustStock(delta)` rồi kỳ vọng một trường `reason` do caller gửi sẽ bảo vệ được chính sách.
+Receiving, shipping, returns, and reservation releases have distinct semantics. Do not lump everything into one `adjustStock(delta)` endpoint and expect a caller-sent `reason` field to enforce policy.
 
-Ví dụ, hủy đơn thường chỉ giảm phần đã giữ. Nếu dùng điều chỉnh tăng `on_hand` để hủy, hệ thống có thể tạo thêm hàng dù lúc giữ chưa từng giảm `on_hand`.
+For example, cancelling an order usually only reduces the held portion. Using an upward `on_hand` adjustment to cancel can invent extra stock even though reserving never reduced `on_hand`.
 
-Một lý do nghiệp vụ hợp lệ không thay thế quyền. Chuỗi `reason = "STOCK_COUNT"` không chứng minh actor đã kiểm kê, có quyền với kho hoặc được phép tự duyệt kết quả.
+A valid business reason does not replace permissions. The string `reason = "STOCK_COUNT"` does not prove the actor performed the count, has authority over the warehouse, or may self-approve the result.
 
-## 3. Chính sách minh họa và phạm vi quyền
+## 3. Illustrative policy and permission scope
 
-Xét một hệ thống có tenant `T1`, chủ hàng `OWNER-A` và kho `W1`. Một bucket tồn được xác định bằng tenant, chủ hàng, kho, SKU và trạng thái hàng; hệ thống có thể bổ sung lô hoặc serial nếu cần.
+Consider a system with tenant `T1`, inventory owner `OWNER-A`, and warehouse `W1`. An inventory bucket is identified by tenant, owner, warehouse, SKU, and stock status; the system may add lot or serial dimensions if needed.
 
-Chính sách dưới đây chỉ phục vụ minh họa:
+The policy below is strictly illustrative:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 | --- | --- |
-| Người kiểm kê | Được ghi nhận số đếm và nộp đề xuất trong đúng phạm vi |
-| Người phê duyệt | Có grant phê duyệt cho đúng chủ hàng và kho, với cấp phù hợp |
-| Tách trách nhiệm | Người phê duyệt không cùng định danh cá nhân với người đề xuất |
-| Cấp thông thường | Chênh lệch tuyệt đối không quá 10 đơn vị, giá trị rủi ro không quá 1.000.000 VND và tổng giá trị rủi ro 24 giờ sau điều chỉnh không quá 3.000.000 VND |
-| Cấp cao | Bắt buộc nếu vượt bất kỳ ngưỡng thông thường nào |
-| Giá trị rủi ro | Trị tuyệt đối số lượng chênh lệch nhân giá trị một đơn vị từ nguồn định giá nội bộ được chỉ định |
-| Phạm vi tổng hợp | Cùng tenant, chủ hàng, kho và tiền tệ; cộng xuyên SKU trong cửa sổ 24 giờ |
-| Hiệu lực phê duyệt | Tối đa 30 phút, gắn với đúng phiên bản nội dung và cơ sở tồn |
-| Điểm kiểm tra cuối | Ngay trong luồng thực thi trước khi commit số dư và bút toán |
-| Giới hạn sổ tồn | Không giảm `on_hand` xuống dưới phần đang giữ; không sửa `reserved` để né điều kiện |
+| Counter | Permitted to record counts and submit proposals within exact scope |
+| Approver | Holds approval grant for exact owner and warehouse, at appropriate tier |
+| Separation of duties | Approver does not share the same personal identity as the proposer |
+| Normal tier | Absolute variance at most 10 units, risk value at most 1,000,000 VND, and rolling 24-hour risk value after adjustment at most 3,000,000 VND |
+| High tier | Mandatory if any normal threshold is exceeded |
+| Risk value | Absolute discrepancy quantity multiplied by unit value from designated internal valuation source |
+| Aggregation scope | Same tenant, owner, warehouse, and currency; summed across SKUs in 24-hour window |
+| Approval validity | At most 30 minutes, bound to exact content revision and stock baseline |
+| Final check point | Inside execution flow right before committing balances and ledger entries |
+| Ledger guardrails | Never drop `on_hand` below reserved portion; never edit `reserved` to evade checks |
 
-Các ngưỡng là ví dụ chính sách, không phải giá trị khuyến nghị cho mọi doanh nghiệp. Cần dùng cùng đơn vị và tiền tệ khi so sánh. Không cộng trực tiếp VND với một tiền tệ khác.
+Thresholds are policy examples, not recommended values for every enterprise. Use matching units and currencies when comparing. Never add VND directly to another currency.
 
-### 3.1. Cả tăng và giảm đều cần quyền
+### 3.1. Both increases and decreases require authorization
 
-Giảm tồn có thể che việc xuất ngoài quy trình. Tăng tồn có thể cho phép nhận đơn hoặc xuất hàng không có thật. Vì vậy hạn mức của ví dụ dùng trị tuyệt đối, không chỉ xét chiều giảm.
+Decreasing stock can hide unauthorized off-process removals. Increasing stock can allow accepting orders or shipping non-existent goods. Hence the example's limits use absolute value, not only downward directions.
 
-Nếu tăng 800.000 VND rồi giảm 800.000 VND, mức phơi nhiễm điều chỉnh là 1.600.000 VND trong cửa sổ chính sách, không phải 0. Bù trừ số có dấu có thể che chuỗi thao tác đáng lẽ cần cấp duyệt cao hơn.
+If increasing by 800,000 VND and then decreasing by 800,000 VND, adjustment exposure within the policy window is 1,600,000 VND, not 0. Netting signed numbers can conceal action chains that should require a higher approval tier.
 
-Giá trị một đơn vị phải lấy từ nguồn đã được chính sách xác định, có phiên bản hoặc mốc hiệu lực. Không lấy giá bán do client gửi hoặc dùng giá trị 0 khi dịch vụ định giá timeout.
+Unit valuation must come from a policy-designated source with a version or effective timestamp. Never take client-sent selling prices or default to 0 when the valuation service times out.
 
-### 3.2. Quyền phải khớp toàn bộ đối tượng và action
+### 3.2. Permissions must match the full object and action
 
-Một grant có thể mang ngữ nghĩa:
+A grant may carry semantics:
 
 ```text
 (tenant, owner, warehouse, action, approvalTier)
 ```
 
-Không kiểm tra riêng tập chủ hàng và tập kho rồi ghép thành các quyền chưa từng được cấp. Có quyền phê duyệt A–W1 và B–W2 không mặc nhiên cho quyền phê duyệt A–W2.
+Do not check owner sets and warehouse sets separately and combine them into ungranted permissions. Holding approval rights for A–W1 and B–W2 does not automatically grant approval rights for A–W2.
 
-Quyền thực thi của service principal cũng cần phạm vi. Endpoint nội bộ không được nhận một `ownerId` tùy ý rồi ghi số dư chỉ vì caller có vai trò dịch vụ.
+Service principal execution rights also need scoping. Internal endpoints must not accept an arbitrary `ownerId` and write balances merely because the caller has a service role.
 
-### 3.3. Tách trách nhiệm theo đúng chủ thể
+### 3.3. Separation of duties by the right principal
 
-So sánh tài khoản người tạo với tài khoản người duyệt chỉ bảo vệ ở cấp tài khoản. Nếu một người có nhiều tài khoản, chính sách tách trách nhiệm theo người cần một định danh cá nhân được quản lý và nguồn liên kết đáng tin cậy.
+Comparing the creator's account against the approver's account protects only at the account level. If one person holds multiple accounts, person-level separation of duties requires a managed personal identifier and trusted linkage source.
 
-Không dùng email giống nhau hoặc tên hiển thị làm bằng chứng đầy đủ về cùng người. Nếu hệ thống chỉ có định danh tài khoản, cần hiểu rõ giới hạn của bảo đảm đó.
+Do not treat matching emails or display names as sufficient proof of the same person. If the system only has account identifiers, recognize the limits of that guarantee.
 
-## 4. State machine của đề xuất và phê duyệt
+## 4. Proposal and approval state machine
 
 ```mermaid
 stateDiagram-v2
-    [*] --> DRAFT: Tạo đề xuất
-    DRAFT --> SUBMITTED: Chốt nội dung gửi duyệt
-    SUBMITTED --> APPROVED: Đủ cấp duyệt và tách trách nhiệm
-    SUBMITTED --> REJECTED: Từ chối
-    SUBMITTED --> CANCELLED: Hủy đề xuất
-    APPROVED --> EXECUTED: Kiểm tra cuối và ghi nguyên tử
-    APPROVED --> EXPIRED: Hết hiệu lực
-    APPROVED --> CANCELLED: Hủy trước thực thi
+    [*] --> DRAFT: Create proposal
+    DRAFT --> SUBMITTED: Finalize content for approval
+    SUBMITTED --> APPROVED: Sufficient tier and separation of duties
+    SUBMITTED --> REJECTED: Reject
+    SUBMITTED --> CANCELLED: Cancel proposal
+    APPROVED --> EXECUTED: Final check and atomic write
+    APPROVED --> EXPIRED: Validity expired
+    APPROVED --> CANCELLED: Cancel before execution
 ```
 
-Mô hình này không cho sửa trực tiếp nội dung đã gửi. Nếu cần sửa, tạo revision mới ở trạng thái soạn và yêu cầu phê duyệt lại; revision cũ không tự chuyển quyền duyệt sang revision mới.
+This model disallows directly editing already-submitted content. If edits are needed, create a new revision in draft state and require re-approval; old revisions do not automatically transfer approval to new revisions.
 
-### 4.1. Nội dung nào phải được phê duyệt cùng nhau?
+### 4.1. What content must be approved together?
 
-Một bản nội dung đã chốt có thể gồm:
+A finalized content revision may include:
 
 ```text
 request_id, revision
-đối tượng: tenant, owner, warehouse, SKU, trạng thái hàng, lô nếu có
-chế độ: DELTA hoặc kết quả kiểm kê đã được chuyển thành delta
-delta và đơn vị
-số dư cơ sở, phiên bản bucket cơ sở
-lý do và tham chiếu bằng chứng
-nguồn định giá, phiên bản định giá, giá trị một đơn vị, tiền tệ
-người đề xuất và thời điểm gửi
+target: tenant, owner, warehouse, SKU, stock status, lot if any
+mode: DELTA or cycle-count result already converted to delta
+delta and unit
+baseline balance, baseline bucket version
+reason and evidence reference
+valuation source, valuation version, unit value, currency
+proposer and submission timestamp
 ```
 
-Phê duyệt cần tham chiếu đúng revision hoặc fingerprint của toàn bộ nội dung có ý nghĩa. Nếu dùng fingerprint, phải có cách mã hóa chuẩn với cấu trúc và kiểu dữ liệu rõ ràng, không nối chuỗi mơ hồ.
+Approvals must reference the exact revision or a fingerprint of all meaningful content. When using a fingerprint, use canonical encoding with explicit structure and data types, not ambiguous string concatenation.
 
-Fingerprint chỉ giúp phát hiện nội dung không còn khớp. Nó không tự chứng minh ai đã duyệt, người đó có thẩm quyền hay bằng chứng kiểm kê đúng. Bản ghi phê duyệt vẫn cần chủ thể duyệt, cấp duyệt, thời hạn và nguồn quyền tương ứng.
+A fingerprint only detects content mismatches. It does not by itself prove who approved, whether they held authority, or whether count evidence is valid. Approval records still need approver identity, tier, expiration, and authority source.
 
-Không coi `approved=true` trong request HTTP hoặc một trường có thể mass assignment là bằng chứng phê duyệt. Trạng thái chỉ được chuyển bởi hành động được máy chủ phân quyền.
+Never treat `approved=true` in an HTTP request or a mass-assignable field as proof of approval. State transitions must occur solely through server-authorized actions.
 
-### 4.2. Những thay đổi buộc đánh giá lại
+### 4.2. Changes forcing re-evaluation
 
-- Đổi bucket, owner, kho, SKU, trạng thái hàng hoặc lô.
-- Đổi dấu, độ lớn hoặc đơn vị của delta.
-- Đổi lý do hay bằng chứng có ảnh hưởng quyết định.
-- Thay cơ sở kiểm kê hoặc phiên bản số dư.
-- Thay nguồn định giá hoặc dữ liệu định giá theo chính sách.
-- Tổng điều chỉnh trong cửa sổ làm cấp phê duyệt cần thiết tăng lên.
-- Thu hồi quyền có liên quan hoặc hết hạn phê duyệt.
+- Changing bucket, owner, warehouse, SKU, stock status, or lot.
+- Changing sign, magnitude, or unit of delta.
+- Changing reason or evidence affecting the decision.
+- Changing count baseline or balance version.
+- Changing valuation source or valuation data per policy.
+- Cumulative adjustments in the window raising the required approval tier.
+- Revocation of relevant permissions or expiration of approval.
 
-Không tự sửa nội dung một đề xuất đã được duyệt để “khớp tình hình mới”. Phải xác định lại điều kiện và cấp duyệt cần thiết.
+Never silently edit an approved proposal's content to "fit the new situation". Re-evaluate conditions and required approval tiers.
 
-## 5. Kiểm kê tuyệt đối và delta không có cùng ngữ nghĩa
+## 5. Absolute cycle counts and deltas do not share the same semantics
 
-### 5.1. Ví dụ kiểm kê có cơ sở
+### 5.1. Example of a baselined cycle count
 
-Giả sử một bucket có:
+Suppose a bucket has:
 
 ```text
 on_hand = 10
 reserved = 4
 version = 41
-số kiểm kê được chấp nhận tại mốc kiểm kê = 7
+accepted count at count milestone = 7
 ```
 
-Đề xuất chênh lệch là `delta = 7 - 10 = -3`, gắn với cơ sở 10 và phiên bản 41. Với giá trị một đơn vị 250.000 VND, giá trị rủi ro là 750.000 VND.
+The proposed variance is `delta = 7 - 10 = -3`, bound to baseline 10 and version 41. With a unit valuation of 250,000 VND, risk value is 750,000 VND.
 
-Nếu chưa có thay đổi liên quan, sau điều chỉnh `on_hand = 7`, `reserved = 4`, phần khả dụng còn 3. Đây là thay đổi số dư, không phải thao tác hủy các reservation đã có.
+If no related changes occurred, after adjustment `on_hand = 7`, `reserved = 4`, leaving 3 available. This is a balance adjustment, not an operation cancelling existing reservations.
 
-### 5.2. Vì sao không thực hiện `SET on_hand = countedQuantity` tùy thời điểm?
+### 5.2. Why not execute `SET on_hand = countedQuantity` at arbitrary times?
 
-Nếu sau mốc kiểm kê có nhập thêm 2 sản phẩm, số dư thành 12 và version đổi. Ghi đè về 7 sẽ loại bỏ cả 2 đơn vị vừa nhập, trong khi đề xuất ban đầu chỉ giải thích chênh lệch 3.
+If 2 units are received after the count milestone, balance becomes 12 and version changes. Overwriting to 7 erases the 2 newly received units, even though the original proposal only explained a variance of 3.
 
-Áp dụng delta cũ thành 9 có thể phù hợp với một mô hình đối soát đã tính được toàn bộ chuyển động sau kiểm kê, nhưng không tự đúng trong mọi tình huống. Chính sách minh họa chọn cách chặt chẽ: phiên bản cơ sở đã đổi thì dừng thực thi, yêu cầu đối soát và revision phù hợp.
+Applying the old delta to reach 9 may fit a reconciliation model that accounts for all post-count movements, yet is not automatically right in all cases. The illustrative policy takes the strict route: if baseline version changed, halt execution and require reconciliation and an appropriate revision.
 
-Một hệ thống cho phép đối soát theo mốc cần xác định rõ thời điểm đếm, tập chuyển động được tính, cách tránh tính hai lần và bằng chứng phê duyệt kết quả. Không gọi đó là cùng đề xuất chỉ vì request ID không đổi.
+A system allowing milestone-based reconciliation must clearly define the count timestamp, included movement set, double-counting prevention, and evidence approving the result. Do not call it the same proposal merely because the request ID stayed unchanged.
 
-### 5.3. Không phá phần hàng đã cam kết
+### 5.3. Never break committed stock
 
-Nếu đề xuất làm `on_hand` còn 3 trong khi `reserved = 4`, điều kiện số dư bị vi phạm. Không dùng cấp duyệt cao để tự đặt `reserved = 3` hoặc xóa một reservation ngẫu nhiên.
+If a proposal leaves `on_hand` at 3 while `reserved = 4`, the balance invariant is violated. Do not use a high approval tier to arbitrarily set `reserved = 3` or delete a random reservation.
 
-Cần một quy trình thiếu hụt riêng: ghi nhận chênh lệch, xác định cam kết bị ảnh hưởng, phân bổ lại hoặc xử lý đơn theo quyền tương ứng. Việc ghi nhận quan sát rằng kho thiếu hàng không yêu cầu hệ thống nói dối số thực tế; nó yêu cầu phân biệt quan sát, số dư được cam kết và cách xử lý các nghĩa vụ đã có.
+A dedicated shortage workflow is needed: record the discrepancy, identify affected commitments, reallocate, or resolve orders under appropriate permissions. Recording an observation that the warehouse is short does not require the system to lie about physical reality; it requires distinguishing observations, committed balances, and resolution of existing obligations.
 
-## 6. Ví dụ Java: xác định cấp duyệt và kiểm tra người duyệt
+## 6. Java example: determining approval tier and checking approver
 
-Ví dụ dùng Java 17, chỉ xử lý quyết định trên dữ liệu đã chuẩn hóa phía máy chủ. Các record không phải DTO nhận trực tiếp từ client. Phiên bản tồn, thời hạn phê duyệt và transaction thực thi sẽ được kiểm tra ở các bước sau.
+The example uses Java 17, evaluating decisions solely on server-normalized data. Records are not DTOs accepted directly from clients. Stock version, approval expiration, and transaction execution are checked in later steps.
 
 ```java
 import java.math.BigDecimal;
@@ -282,56 +282,56 @@ public final class AdjustmentApprovalPolicy {
 }
 ```
 
-Ví dụ dùng `BigDecimal` để nhân và so sánh giá trị, tránh dựa vào `double` hoặc `Math.abs(long)` cho miền giá trị không được kiểm soát. Lớp nhập liệu vẫn cần giới hạn độ lớn số lượng, độ chính xác và thang số theo miền nghiệp vụ; được xếp cấp `HIGH` không có nghĩa mọi số lượng khổng lồ đều hợp lệ.
+The example uses `BigDecimal` for multiplication and comparisons, avoiding `double` or `Math.abs(long)` on uncontrolled numeric ranges. The input layer still must bound quantity magnitude, precision, and scale per business domain; being classified as `HIGH` tier does not make absurdly huge quantities valid.
 
-Đơn vị định giá bằng 0 bị từ chối trong chính sách minh họa. Nếu doanh nghiệp có hàng thực sự không có giá trị ghi nhận, cần quy tắc riêng; không để lỗi thiếu định giá trở thành đường né ngưỡng.
+Zero unit valuation is rejected in the illustrative policy. If a business has items genuinely carrying no recorded value, a dedicated rule is needed; never let missing-valuation errors become a threshold bypass.
 
-Hàm chưa chứng minh số tổng hợp 24 giờ được đọc nguyên tử, grant còn hiệu lực hay đề xuất có đúng evidence. Nó cũng không ghi phê duyệt. Caller phải tạo bản ghi duyệt gắn với revision cụ thể sau khi kiểm tra đầy đủ.
+This function does not prove the 24-hour aggregate was read atomically, grants are still active, or the proposal has valid evidence. It also does not record the approval. Callers must create an approval record bound to the exact revision after full verification.
 
-## 7. Ngăn chia nhỏ yêu cầu để né hạn mức
+## 7. Preventing request splitting to evade limits
 
-Xét một đề xuất giảm 3 sản phẩm, mỗi sản phẩm trị giá 250.000 VND. Giá trị riêng là 750.000 VND nên không vượt ngưỡng một đề xuất. Nhưng nếu trước đó cùng phạm vi đã thực thi 2.500.000 VND điều chỉnh trong 24 giờ, tổng sau đề xuất là 3.250.000 VND và cần cấp cao theo chính sách.
+Consider a proposal decreasing 3 items valued at 250,000 VND each. Individual value is 750,000 VND, below the single-proposal threshold. Yet if the same scope previously executed 2,500,000 VND of adjustments in 24 hours, the post-adjustment total is 3,250,000 VND and requires high-tier approval per policy.
 
-Nếu chỉ kiểm tra từng request, người dùng có thể chia một điều chỉnh lớn thành nhiều đề xuất nhỏ. Đổi SKU hoặc đảo chiều tăng/giảm cũng có thể né một bộ đếm quá hẹp.
+If only individual requests are checked, users can split a large adjustment into many small proposals. Switching SKUs or alternating increases/decreases can also bypass an overly narrow counter.
 
-### 7.1. Định nghĩa cửa sổ và phạm vi tổng hợp
+### 7.1. Defining the aggregation window and scope
 
-Chính sách ví dụ dùng tổng trị tuyệt đối giá trị các điều chỉnh đã thực thi trong 24 giờ, cùng tenant, owner, kho và tiền tệ. Phạm vi xuyên SKU giúp ngăn việc chia theo mặt hàng trong cùng kho đó.
+The example policy sums absolute values of adjustments executed within 24 hours across the same tenant, owner, warehouse, and currency. Spanning SKUs prevents splitting across items in that warehouse.
 
-Nếu rủi ro cần được giới hạn xuyên nhiều kho hoặc nhiều tài khoản thao tác, phạm vi tổng hợp phải được mở rộng tương ứng. Một hạn mức theo kho không tự ngăn chia sang kho khác mà actor cũng có quyền.
+If risk must be capped across multiple warehouses or multiple acting accounts, widen the aggregation scope accordingly. A per-warehouse quota does not stop splitting into another warehouse where the actor also holds permissions.
 
-Không dùng tổng có dấu hoặc chỉ nhóm theo người đề xuất nếu chính sách cần kiểm soát tổng tác động lên phần hàng của một owner. Nhiều tài khoản có thể cùng tạo ảnh hưởng lên cùng phần hàng.
+Do not use signed sums or group solely by proposer if policy needs to control total impact on an owner's stock. Multiple accounts can impact the same stock segment together.
 
-### 7.2. Kiểm tra lại tại điểm thực thi
+### 7.2. Re-checking at the execution point
 
-Hai đề xuất có thể đều được duyệt cấp thường khi tổng đang thấp. Sau đó, đề xuất thứ nhất thực thi làm đề xuất thứ hai cần cấp cao hơn. Phê duyệt cũ không phải vé bỏ qua hạn mức tại thời điểm cam kết.
+Two proposals may both be approved at normal tier while the cumulative sum is low. Then the first executes, pushing the second into requiring high tier. Old approval is not a ticket to bypass limits at commit time.
 
-Một cách điều phối là dùng bản ghi guard ổn định cho phạm vi tổng hợp. Mọi luồng thực thi điều chỉnh cần khóa guard, lấy mốc thời gian máy chủ theo quy ước, đọc tổng đã thực thi và tính thêm đề xuất hiện tại trước khi ghi.
+One coordination pattern uses a stable guard record for the aggregation scope. Every adjustment execution flow must lock the guard, sample server time per convention, read the executed sum, and add the current proposal before writing.
 
-Nếu cấp cần thiết tăng, dừng thay đổi số dư và yêu cầu phê duyệt phù hợp cho cùng nội dung hoặc revision cần thiết. Không tự đổi cấp trên bản ghi cũ và cũng không thực thi trước rồi gửi yêu cầu duyệt sau trong luồng thông thường.
+If the required tier increases, halt the balance mutation and require appropriate approval for the same content or needed revision. Never auto-upgrade the tier on an old record, and never execute first and request approval later in normal flows.
 
-Có thể chọn mô hình giữ hạn mức ngay khi duyệt, nhưng khi đó phải tính cả phần đã giữ, thời hạn, giải phóng và chống giữ trùng. Cần chọn một giao thức rõ ràng thay vì trộn bộ đếm ở hai thời điểm.
+Alternatively, quota can be reserved immediately upon approval, which requires accounting for held quota, expiration, release, and duplicate-hold prevention. Choose one clear protocol instead of mixing counters across two milestones.
 
-## 8. Thực thi điều chỉnh trong giao dịch có kiểm soát
+## 8. Executing adjustments in controlled transactions
 
-### 8.1. Dữ liệu cần kiểm tra ở điểm cuối
+### 8.1. Data to verify at the final point
 
-Một lệnh đã có phê duyệt vẫn cần kiểm tra:
+An already-approved command still needs checks:
 
-- Request và revision đang được phép thực thi, chưa hủy, chưa hết hạn và chưa thực thi.
-- Nội dung hiện tại khớp nội dung được duyệt, gồm đối tượng và cơ sở số dư.
-- Actor thực thi có quyền đúng phạm vi và action.
-- Các phê duyệt cần thiết hợp lệ, tách trách nhiệm và đủ cấp.
-- Theo chính sách minh họa, quyền tương ứng của người duyệt còn hiệu lực khi thực thi; việc thu hồi phải được phản ánh theo giao thức đã chọn.
-- Phiên bản chính sách còn tương thích với phê duyệt; thay đổi trọng yếu không được âm thầm dùng phê duyệt cũ.
-- Tổng giá trị điều chỉnh tại mốc cam kết chưa làm thiếu cấp duyệt.
-- Delta không làm vi phạm số dư, reservation, giới hạn dữ liệu hoặc đơn vị.
+- Request and revision are executable, not cancelled, not expired, and not yet executed.
+- Current content matches approved content, including target and balance baseline.
+- Executing actor holds permission for exact scope and action.
+- Required approvals are valid, obey separation of duties, and meet tier.
+- Under the illustrative policy, the approver's corresponding authority remains valid at execution; revocations must be reflected per the chosen protocol.
+- Policy version remains compatible with approval; material changes cannot silently reuse old approvals.
+- Cumulative adjustment value at commit time does not leave the approval tier insufficient.
+- Delta does not violate balances, reservations, data bounds, or units.
 
-Nguồn quyền, lịch sử điều chỉnh hoặc định giá không đọc được thì chưa có đủ bằng chứng để thực thi. Không gán thiếu dữ liệu thành 0 hoặc mặc định có quyền.
+If authority sources, adjustment history, or valuation cannot be read, there is insufficient evidence to execute. Never default missing data to 0 or assume permission.
 
-### 8.2. Khung giao dịch thực thi
+### 8.2. Execution transaction framework
 
-Pseudocode sau giả định request, approval, số dư, sổ điều chỉnh và guard có thể được điều phối trong cùng ranh giới giao dịch.
+The pseudocode below assumes request, approval, balance, adjustment ledger, and guard can be coordinated within one transaction boundary.
 
 ```text
 executeAdjustment(actor, requestId, revision, idempotencyKey):
@@ -369,15 +369,15 @@ executeAdjustment(actor, requestId, revision, idempotencyKey):
     return persisted result
 ```
 
-Mọi đường thực thi, kể cả batch và công cụ vận hành, phải tham gia cùng giao thức tổng hợp và quyền. Một guard không có tác dụng nếu một job khác sửa số dư và ghi ledger ngoài giao thức đó.
+Every execution path, including batches and operational tools, must participate in the same aggregation and authorization protocol. A guard does nothing if another job updates balances and writes ledger entries outside that protocol.
 
-Quyền bị thu hồi đồng thời cũng cần một điểm điều phối tương ứng nếu yêu cầu thu hồi có hiệu lực ngay cho cam kết mới. Chỉ đọc quyền một lần trước transaction hoặc chờ cache hết TTL không chứng minh yêu cầu đó.
+Concurrent permission revocation also needs a corresponding coordination point if immediate revocation effect is required for new commits. Reading permissions once before the transaction or waiting for cache TTL does not prove that requirement.
 
-Nếu số dư cơ sở thay đổi, không cập nhật đề xuất trong transaction rồi coi chữ ký phê duyệt cũ vẫn hợp lệ. Dừng thực thi và tạo luồng đối soát, revision hoặc phê duyệt lại theo chính sách.
+If the baseline balance changed, do not update the proposal inside the transaction and treat the old approval signature as still valid. Halt execution and trigger reconciliation, a new revision, or re-approval per policy.
 
-### 8.3. Ví dụ cập nhật có điều kiện với PostgreSQL 17
+### 8.3. Conditional update example with PostgreSQL 17
 
-Giả sử `inventory_balance` có các cột trong ví dụ và ràng buộc `on_hand >= 0`, `0 <= reserved <= on_hand`, các khóa phạm vi không null. Tham số được lấy từ revision đã duyệt và cấu hình máy chủ, không từ một DTO sửa số dư tùy ý.
+Assume `inventory_balance` has the example's columns and constraints `on_hand >= 0`, `0 <= reserved <= on_hand`, with non-null scope keys. Parameters come from the approved revision and server configuration, not from an arbitrary balance-editing DTO.
 
 ```sql
 UPDATE inventory_balance
@@ -399,210 +399,210 @@ WHERE bucket_id = :bucket_id
 RETURNING bucket_id, on_hand, reserved, version;
 ```
 
-Các dấu `:` biểu thị tham số binding minh họa. `delta` phải là số nguyên đã được kiểm tra. `max_on_hand` là giới hạn đáng tin cậy, không vượt miền `bigint` của cột. Phép cộng trung gian dùng `numeric` để không dựa vào một phép cộng số nguyên có thể tràn trước khi so sánh.
+`:-prefixed` identifiers illustrate parameter binding. `delta` must be a validated integer. `max_on_hand` is a trusted upper bound not exceeding the column's `bigint` domain. Intermediate addition uses `numeric` so it does not rely on an integer addition that could overflow before comparison.
 
-Có đúng một hàng trả về mới cho thấy số dư được cập nhật trong transaction hiện tại. Chưa commit thì chưa được công bố thành công. Không có hàng trả về không phải lý do để bỏ điều kiện owner, version hoặc `reserved` rồi thử lại.
+Only when exactly one row is returned did the balance update succeed in the current transaction. Never announce success before commit. Zero returned rows is never a reason to strip owner, version, or `reserved` conditions and retry.
 
-Câu lệnh không sửa chủ hàng, trạng thái hàng hay lượng reservation. Nó chỉ thực hiện delta đã duyệt trên đúng bucket. Nếu cần đổi các thuộc tính khác, đó là nội dung nghiệp vụ cần được phân quyền và xét duyệt tương ứng.
+The statement does not alter inventory owner, stock status, or reservation quantities. It only applies the approved delta on the right bucket. Changing other attributes is separate business content requiring corresponding authorization and approval.
 
-PostgreSQL 17 mô tả cách cập nhật tranh chấp đánh giá lại điều kiện trên phiên bản dòng mới ở mức `Read Committed` trong [tài liệu Transaction Isolation](https://www.postgresql.org/docs/17/transaction-iso.html). Điều kiện cập nhật số dư chỉ bảo vệ một phần luồng; lịch sử cộng dồn và hiệu lực quyền vẫn cần giao thức riêng.
+PostgreSQL 17 describes how contending updates re-evaluate conditions on the new row version under `Read Committed` in the [Transaction Isolation documentation](https://www.postgresql.org/docs/17/transaction-iso.html). Balance update conditions only guard part of the flow; cumulative history and authority validity still require separate protocols.
 
-### 8.4. Ràng buộc dữ liệu là lớp bảo vệ bổ sung
+### 8.4. Data constraints as an additional defense layer
 
-Các quan hệ request, approval, ledger và bucket nên được bảo vệ bằng khóa, khóa ngoại có phạm vi và tính duy nhất thích hợp. Ví dụ, một revision của đề xuất chỉ được tạo một tác động điều chỉnh thành công; có thể dùng khóa duy nhất trên định danh revision trong sổ điều chỉnh theo mô hình.
+Relationships across requests, approvals, ledgers, and buckets should be protected with keys, scoped foreign keys, and appropriate uniqueness. For instance, one proposal revision may create at most one successful adjustment effect; a unique key on the revision ID in the adjustment ledger can enforce this per the model.
 
-Không dùng `CHECK` để giả định đã kiểm tra tổng điều chỉnh của các dòng khác hoặc quyền actor. PostgreSQL phân biệt constraint trên dòng và các quan hệ được ràng buộc bằng khóa trong [tài liệu Constraints](https://www.postgresql.org/docs/17/ddl-constraints.html).
+Do not use `CHECK` to assume cross-row adjustment sums or actor permissions are enforced. PostgreSQL distinguishes row-level constraints from key-enforced relationships in the [Constraints documentation](https://www.postgresql.org/docs/17/ddl-constraints.html).
 
-Khi cần khóa nhiều đối tượng, mọi luồng phải dùng thứ tự nhất quán và có cách retry xung đột phù hợp. Nguyên tắc về khóa dòng và tránh deadlock bằng thứ tự lấy khóa được trình bày trong [tài liệu Explicit Locking](https://www.postgresql.org/docs/17/explicit-locking.html).
+When multiple objects must be locked, all flows must use a consistent order and appropriate conflict retries. Principles of row locking and deadlock avoidance via lock ordering are presented in the [Explicit Locking documentation](https://www.postgresql.org/docs/17/explicit-locking.html).
 
-## 9. Idempotency, đảo điều chỉnh và batch
+## 9. Idempotency, reversals, and batches
 
-### 9.1. Cùng ý định không tạo hai bút toán
+### 9.1. Same intent must not create two ledger entries
 
-Sau khi transaction commit, phản hồi có thể bị mất. Retry với cùng key và fingerprint cần trả kết quả cũ, không áp dụng delta lần nữa.
+After a transaction commits, the response may be lost. Retries with the same key and fingerprint must return the old result without applying the delta again.
 
-Ngoài key, trạng thái `EXECUTED` và ràng buộc trên revision phải ngăn việc dùng key mới để thực thi lại cùng đề xuất. Idempotency ở cấp request không thay thế state machine ở cấp nghiệp vụ.
+Beyond keys, the `EXECUTED` state and revision constraints must prevent using a new key to execute the same proposal again. Request-level idempotency does not replace business-level state machines.
 
-Khi timeout khiến chưa rõ commit thành công hay chưa, cần tìm kết quả bằng định danh ổn định. Không mặc định rollback rồi tạo một proposal khác có cùng delta để “thử lại nhanh”.
+When a timeout leaves commit status unknown, look up the result via a stable identifier. Never assume rollback and create another proposal with the same delta for a "quick retry".
 
-Các kiểm tra truy cập vẫn cần thực hiện khi trả kết quả đã lưu. Biết idempotency key không trao quyền đọc một điều chỉnh của owner khác.
+Access checks still must execute when returning stored results. Knowing an idempotency key does not grant permission to read another owner's adjustment.
 
-### 9.2. Đảo là một hành động mới có thẩm quyền
+### 9.2. Reversal is a new authorized action
 
-Nếu điều chỉnh `-3` đã thực thi sai, việc sửa thường cần một đề xuất bù `+3` tham chiếu bút toán gốc, lý do và bằng chứng. Không xóa dòng ledger hoặc sửa delta cũ thành 0 để làm lịch sử biến mất.
+If a `-3` adjustment executed in error, fixing it usually requires an offsetting `+3` proposal referencing the original entry, reason, and evidence. Do not delete ledger rows or edit old deltas to 0 to erase history.
 
-Đề xuất bù vẫn cần kiểm tra quyền, số dư hiện tại và hạn mức. Trong chính sách cộng trị tuyệt đối, cả điều chỉnh gốc và bút toán bù đều góp vào mức hoạt động điều chỉnh của cửa sổ. Không dùng nhãn `REVERSAL` để tự bỏ mọi kiểm tra.
+Offsetting proposals still require checks on permissions, current balances, and quotas. Under an absolute-sum policy, both the original adjustment and the offsetting entry count toward the window's adjustment activity. Never use a `REVERSAL` label to bypass all checks.
 
-Có thể có quy trình xử lý lỗi riêng với cấp duyệt khác, nhưng phải được mô hình hóa rõ. Việc bù một lỗi không mặc nhiên khôi phục được mọi cam kết đã phát sinh sau lỗi đó.
+A dedicated error-correction workflow with different approval tiers may exist, but must be modeled explicitly. Offsetting an error does not automatically restore commitments made after the error.
 
-### 9.3. Batch không được làm mất kiểm tra từng đối tượng
+### 9.3. Batches must not drop per-object checks
 
-Một file có thể chứa nhiều owner, kho và SKU. Kiểm tra quyền trên dòng đầu hoặc tổng tiền ròng của cả file không đủ.
+A file can contain multiple owners, warehouses, and SKUs. Checking permissions on the first row or the net value of the entire file is insufficient.
 
-Cần xác định:
+You must ensure:
 
-- Mỗi dòng tham chiếu đúng request, revision và phạm vi được duyệt.
-- Cấp duyệt áp dụng cho tác động thực tế, gồm tổng hợp theo phạm vi chống chia nhỏ.
-- Chọn rõ toàn bộ thành công hoặc thành công từng phần.
-- Kết quả từng dòng có định danh ổn định để retry không thực thi lại.
-- Không phát thông báo thành công cho các phần chưa commit.
+- Each row references the exact approved request, revision, and scope.
+- Approval tier applies to actual effects, including anti-splitting scope aggregation.
+- Explicitly choose all-or-nothing vs. partial success.
+- Each row's outcome has a stable identifier so retries do not re-execute.
+- Never publish success notices for uncommitted parts.
 
-Nếu cho phép từng phần, việc một dòng đã làm tăng mức tổng hợp có thể khiến dòng sau cần cấp duyệt cao hơn. Không lấy một tổng cũ cho toàn bộ batch rồi mặc định từng dòng đều đủ thẩm quyền.
+If partial execution is allowed, one row raising the cumulative total can push a subsequent row into requiring a higher approval tier. Do not evaluate one stale sum for the whole batch and assume every row is authorized.
 
-## 10. Ngoại lệ khẩn cấp và ranh giới không được bỏ qua
+## 10. Emergency exceptions and unbypassable boundaries
 
-Hệ thống có thể cần quyền khẩn cấp để xử lý một sự cố đã xác định. Quyền này nên là một capability riêng, có phạm vi tenant, owner, kho, action, thời hạn, giới hạn và tham chiếu sự cố.
+Systems may need emergency authority to resolve a specific incident. This authority should be a separate capability scoped by tenant, owner, warehouse, action, expiration, limits, and incident reference.
 
-Nếu chính sách cho phép đi theo tuyến phê duyệt đặc biệt, cần lưu rõ đã dùng tuyến đó và bằng chứng thẩm quyền. Việc hậu kiểm không thay thế một quyền khẩn cấp phải được cấp trước khi hành động.
+If policy allows taking a special approval route, explicitly record that route and authority evidence. Post-facto review does not substitute for emergency authority granted before acting.
 
-Không triển khai bằng cờ client `force=true`, `skipApproval=true` hoặc role chung có tác dụng tắt mọi invariant. Quyền khẩn cấp không tự cho phép:
+Never implement this via client flags like `force=true`, `skipApproval=true`, or a generic role that disables all invariants. Emergency authority never automatically permits:
 
-- Thay owner của bucket ngoài quy trình chuyển giao.
-- Làm mất reservation hoặc cam kết đơn mà không xử lý nghiệp vụ.
-- Xóa dấu vết hay sửa bút toán lịch sử.
-- Dùng phê duyệt của người khác cho nội dung mới.
-- Thực thi lại cùng revision nhiều lần.
+- Changing a bucket's owner outside transfer workflows.
+- Dropping reservations or order commitments without business handling.
+- Deleting audit trails or editing historical ledger entries.
+- Reusing someone else's approval for new content.
+- Executing the same revision multiple times.
 
-Với phát hiện hàng hỏng, cần phân biệt chuyển từ hàng bán được sang cách ly với tiêu hủy hoặc mất hàng thực tế. Hai nghiệp vụ có thể tác động khác nhau tới sổ vật lý. Một reason code không được che mất việc hàng vẫn tồn tại nhưng đổi trạng thái.
+When damaged stock is discovered, distinguish moving from sellable to quarantined versus actual destruction or shrinkage. The two operations can affect physical ledgers differently. A reason code must not obscure that stock still exists in a different condition.
 
-Nếu cần chuyển quyền sở hữu từ A sang B, dùng nghiệp vụ chuyển giao có hai phía và quyền tương ứng. Giảm A rồi tăng B bằng hai điều chỉnh không liên kết có thể là đường vòng né kiểm soát chuyển giao.
+If ownership must move from A to B, use a two-sided transfer operation with corresponding permissions. Decrementing A and incrementing B via two unlinked adjustments can bypass transfer controls.
 
-## 11. Khi có nhiều dịch vụ và công cụ quản trị
+## 11. Multi-service architectures and admin tools
 
-### 11.1. Lệnh thực thi phải trỏ đến quyết định đã được kiểm tra
+### 11.1. Execution commands must point to verified decisions
 
-Trong kiến trúc tách dịch vụ phê duyệt và tồn kho, một thông báo `approved=true` không đủ. Lệnh cần định danh đề xuất, revision, nội dung được duyệt hoặc fingerprint, đối tượng, cấp duyệt và thời hạn theo hợp đồng.
+In an architecture separating approval and inventory services, an `approved=true` message is insufficient. Commands need proposal ID, revision, approved content or fingerprint, target object, approval tier, and expiration per contract.
 
-Consumer phải xác thực nguồn gửi và kiểm tra lệnh chưa bị hủy, hết hiệu lực hoặc thực thi. Nếu trạng thái có thể thay đổi sau khi event được phát, cần cơ chế xác nhận hiệu lực hoặc một grant thực thi có ngữ nghĩa cam kết rõ ràng.
+Consumers must authenticate the sender and verify the command is not cancelled, expired, or already executed. If state can change after an event is emitted, a validity-check mechanism or execution grant with explicit commitment semantics is needed.
 
-Một event đến muộn không tự khôi phục một phê duyệt đã thu hồi. Event trùng không tạo bút toán mới. Event ID khác cũng không cho phép cùng revision tác động lần hai.
+A late event does not restore a revoked approval. Duplicate events do not create new ledger entries. Different event IDs also do not permit the same revision to take effect twice.
 
-### 11.2. Không giả định transaction xuyên dịch vụ
+### 11.2. Do not assume cross-service transactions
 
-Nếu approval, số dư và tổng hoạt động 24 giờ ở ba cơ sở dữ liệu khác nhau, một chuỗi lời gọi HTTP không tự bảo vệ chúng nguyên tử.
+If approvals, balances, and 24-hour activity totals live in three separate databases, a chain of HTTP calls does not protect them atomically.
 
-Cần xác định dịch vụ sở hữu điểm cam kết và bất biến. Có thể dùng grant có điều kiện, giữ hạn mức, xác nhận trạng thái hoặc một giao thức bù trừ phù hợp. Mỗi lựa chọn phải giải thích thứ tự giữa hủy phê duyệt, giữ quyền và cập nhật tồn.
+Identify the service owning the commit point and invariants. Conditional grants, quota holds, state confirmations, or compensation protocols can be used. Each option must define ordering between cancelling approval, holding quota, and updating stock.
 
-Dữ liệu đồng bộ chậm có thể phù hợp cho dashboard, nhưng không đủ để tuyên bố hạn mức tức thời được cưỡng chế tại mọi vùng ghi. Không để mỗi instance tự cộng một bộ đếm cục bộ cho cùng phạm vi chính sách.
+Eventually synchronized data may suit dashboards, yet cannot enforce real-time limits across all write regions. Never let each instance maintain an independent local counter for the same policy scope.
 
-Sự kiện kết quả nên được phát sau commit hoặc qua outbox tương ứng. Không giữ khóa cơ sở dữ liệu trong lúc chờ người duyệt, chờ người dùng hoặc gọi một dịch vụ ngoài kéo dài.
+Result events should publish after commit or via an outbox. Never hold database locks while waiting on approvers, users, or long external service calls.
 
-### 11.3. Màn hình và route quản trị không thay kiểm tra máy chủ
+### 11.3. Admin screens and routes do not replace server checks
 
-Ẩn nút phê duyệt giúp trải nghiệm phù hợp, nhưng API vẫn cần tự kiểm tra actor và đối tượng. Các route dùng nội bộ, import và công cụ hỗ trợ phải giữ cùng quy tắc.
+Hiding an approve button improves UX, yet APIs still must check actor and object permissions. Internal routes, imports, and support tools must uphold the same rules.
 
-Không bind request HTTP trực tiếp vào entity có các trường `approvedBy`, `approvalTier`, `executedAt` hoặc `state`. DTO cho từng action nên chỉ nhận ý định hợp lệ của action đó; các trường quyết định được máy chủ thiết lập.
+Never bind HTTP requests directly into entities containing `approvedBy`, `approvalTier`, `executedAt`, or `state`. DTOs for each action should accept only valid intents for that action; decision fields are set by the server.
 
-Quyền xem đề xuất, bằng chứng và lịch sử cũng cần đúng phạm vi. Một nhân viên của A không được đọc số dư, giá trị định giá hoặc hồ sơ kiểm kê của B chỉ vì đoán được adjustment ID.
+Viewing proposals, evidence, and history also requires proper scoping. A staff member of A must not read B's balances, valuation figures, or cycle-count records merely by guessing an adjustment ID.
 
-## 12. Các tình huống kiểm thử thẩm quyền
+## 12. Scenarios for testing authority
 
-Kiểm thử cần quan sát cả phản hồi lẫn số dư, trạng thái request, approval, ledger và sự kiện đã commit. Từ chối trên giao diện không đủ nếu một bút toán vẫn được ghi ở phía sau.
+Tests must observe responses alongside balances, request state, approvals, ledger entries, and committed events. UI rejection is insufficient if a ledger entry was still written behind the scenes.
 
-| Tình huống | Thiết lập hoặc hành động | Kết quả cần có |
+| Scenario | Setup or action | Expected result |
 | --- | --- | --- |
-| Gọi thẳng API | Người chỉ được kiểm kê gọi endpoint thực thi | Không đổi số dư hoặc ghi ledger |
-| Tự duyệt | Người đề xuất phê duyệt chính revision của mình | Từ chối theo định danh cá nhân được chính sách dùng |
-| Hai tài khoản cùng người | Hai tài khoản liên kết cùng person ID tạo và duyệt | Không vượt quy tắc tách trách nhiệm |
-| Sai tenant hoặc owner | Thay định danh bucket hoặc request | Không thao tác hoặc tiết lộ dữ liệu ngoài quyền |
-| Ghép quyền chéo | Có A–W1 và B–W2, duyệt A–W2 | Không tạo quyền từ hai tập độc lập |
-| Mass assignment | Gửi thêm `state=APPROVED`, `approvedBy` hoặc `force` | Không tạo thẩm quyền phía máy chủ |
-| Sửa sau duyệt | Đổi delta, bằng chứng hoặc owner đích | Phê duyệt cũ không còn đủ cho nội dung mới |
-| Ngưỡng số lượng | Chênh lệch tuyệt đối 10 và 11 đơn vị | 10 có thể cấp thường nếu điều kiện khác đạt; 11 cần cấp cao |
-| Ngưỡng giá trị | Giá trị 1.000.000 và 1.000.001 VND | Trường hợp sau cần cấp cao |
-| Tăng tồn lớn | Delta dương nhưng vượt ngưỡng | Không bỏ qua duyệt vì không phải giảm tồn |
-| Chia nhỏ | Nhiều đề xuất dưới ngưỡng riêng nhưng tổng vượt 24 giờ | Cấp duyệt tăng theo chính sách cộng dồn |
-| Đảo chiều liên tiếp | Tăng rồi giảm cùng giá trị | Không triệt tiêu tổng trị tuyệt đối |
-| Đổi SKU trong batch | Chia thao tác qua nhiều SKU cùng phạm vi | Tổng rủi ro xuyên SKU vẫn được tính |
-| Thiếu định giá | Timeout hoặc unit value không hợp lệ | Không gán 0 để cho qua |
-| Giả tiền tệ | Dùng tiền tệ khác để so với ngưỡng VND | Không so sánh trực tiếp hoặc tự quy đổi từ client |
-| Tràn trị tuyệt đối | Delta có độ lớn cực hạn của kiểu số | Không biến thành giá trị nhỏ hoặc âm để né ngưỡng |
-| Phê duyệt hết hạn | Thực thi đúng hoặc sau thời điểm hết hiệu lực | Không dùng approval hết hạn; biên thời gian theo hợp đồng |
-| Quyền người duyệt bị thu hồi | Thu hồi trước điểm cam kết | Dừng theo chính sách yêu cầu quyền còn hiệu lực |
-| Số dư cơ sở đổi | Có nhập/xuất/giữ hàng làm version thay đổi | Không ghi đè bằng số kiểm kê cũ |
-| Giảm dưới phần giữ | Kết quả `on_hand < reserved` | Không giảm hoặc xóa reservation để ép qua |
-| Hai đề xuất đồng thời | Hai cấp thường cùng tranh chấp tổng gần ngưỡng | Không dùng chung tổng cũ để vượt cấp duyệt |
-| Hai thực thi cùng revision | Dùng cùng hoặc khác idempotency key | Tối đa một tác động thành công |
-| Rollback sau cập nhật | Lỗi khi ghi ledger sau khi đổi số dư | Cùng transaction không để lại điều chỉnh thiếu bút toán |
-| Mất phản hồi sau commit | Retry cùng ý định | Trả kết quả cũ, không cộng delta lần hai |
-| Đảo điều chỉnh trái quyền | Actor dùng nhãn reversal để né duyệt | Bút toán bù vẫn cần thẩm quyền |
-| Batch lẫn phạm vi | Dòng đầu hợp lệ, dòng sau thuộc owner khác | Không lấy quyền dòng đầu cho toàn bộ file |
-| Event cũ sau hủy | Approval đã hủy nhưng lệnh thực thi đến muộn | Không phục hồi quyền đã mất hiệu lực |
+| Direct API call | Counter-only user calls execute endpoint | No balance change or ledger write |
+| Self-approval | Proposer approves their own revision | Rejected per policy's personal identity rule |
+| Two accounts, same person | Two accounts linked to same person ID propose and approve | Does not bypass separation of duties |
+| Wrong tenant or owner | Swap bucket or request ID | No unauthorized mutation or disclosure |
+| Cross-combined permissions | Holds A–W1 and B–W2, approves A–W2 | Does not synthesize permission from two independent sets |
+| Mass assignment | Send extra `state=APPROVED`, `approvedBy`, or `force` | Does not create server-side authority |
+| Edit after approval | Change delta, evidence, or target owner | Old approval no longer suffices for new content |
+| Quantity threshold | Absolute variance of 10 and 11 units | 10 qualifies for normal tier if other checks pass; 11 requires high tier |
+| Value threshold | Value of 1,000,000 and 1,000,001 VND | Latter requires high tier |
+| Large upward adjustment | Positive delta exceeding threshold | Does not skip approval simply because it is not a decrease |
+| Splitting | Multiple proposals each below threshold, 24h sum exceeds | Required tier rises per cumulative policy |
+| Consecutive reversals | Increase then decrease same value | Does not cancel out absolute-value sum |
+| Switch SKU in batch | Spread operations across SKUs in same scope | Cross-SKU risk sum still counted |
+| Missing valuation | Timeout or invalid unit value | Does not substitute 0 to pass |
+| Spoofed currency | Use another currency against VND thresholds | Does not compare directly or accept client conversion |
+| Absolute-value overflow | Delta at numeric type's extreme magnitude | Does not turn into small or negative value to evade thresholds |
+| Expired approval | Execute at or after validity timestamp | Does not use expired approval; boundary per contract |
+| Approver authority revoked | Revoke before commit point | Halts per active-authority policy |
+| Baseline balance changed | Receipt/shipment/hold changed version | Does not overwrite with stale count |
+| Drop below reserved | Result `on_hand < reserved` | Does not reduce or delete reservations to force through |
+| Two concurrent proposals | Two normal-tier proposals contend near cumulative threshold | Both do not reuse stale sum to evade higher tier |
+| Two executions of same revision | Same or different idempotency keys | At most one effect succeeds |
+| Rollback after balance update | Error writing ledger after changing balance | Transaction leaves no unlogged balance adjustment |
+| Lost response after commit | Retry same intent | Returns old result, does not apply delta twice |
+| Unauthorized reversal | Actor uses reversal label to skip approval | Offsetting entry still requires authority |
+| Mixed-scope batch | First row valid, later row belongs to another owner | Does not apply first row's permission to whole file |
+| Stale event after cancellation | Approval cancelled, execute command arrives late | Does not restore invalidated authority |
 
-### 12.1. Kiểm thử đồng thời phải tạo tranh chấp thật
+### 12.1. Concurrency tests must create real contention
 
-Có thể dùng điểm đồng bộ trong môi trường kiểm thử để hai transaction cùng tiến đến bước đọc mức tổng hợp rồi tranh chấp guard. Cần kiểm tra kết quả đã commit, không chỉ thứ tự log của các request.
+Use synchronization points in the test environment so two transactions reach the aggregation-read step together and then contend for the guard. Inspect committed outcomes, not merely request log order.
 
-Với hai đề xuất cấp thường gần ngưỡng cộng dồn, không được có hai lần thực thi cùng dựa trên một tổng cũ nếu lần thứ hai cần cấp cao. Trường hợp nó bị chặn không được để lại delta, ledger hoặc sự kiện thành công dở dang.
+For two normal-tier proposals near the cumulative threshold, both must not execute using the stale sum if the second now requires high tier. When blocked, it must leave no partial delta, ledger entry, or success event.
 
-Tương tự, cho thao tác nhập kho tranh chấp với đề xuất dựa trên version cũ. Kết quả phải giữ được chính sách snapshot: một version không còn khớp không được thực thi chỉ vì khóa đã được lấy sau đó.
+Similarly, pit a receiving operation against a proposal based on an old version. Results must uphold snapshot policy: a mismatched version must not execute simply because the lock was later acquired.
 
-Dùng cơ sở dữ liệu và mức cô lập tương ứng triển khai để kiểm tra ràng buộc, khóa và rollback. Mock repository trả về một approval cố định không chứng minh được các bảo đảm này.
+Use database engines and isolation levels matching deployment to test constraints, locks, and rollbacks. Mock repositories returning a fixed approval cannot prove these guarantees.
 
-### 12.2. Các bất biến để đối chiếu sau test
+### 12.2. Invariants to verify after tests
 
 ```text
-Mỗi revision EXECUTED có đúng một tác động ledger thành công.
-Mỗi ledger adjustment tham chiếu revision và approval phù hợp.
-Số dư sau = số dư trước + delta đã duyệt, trong giao dịch tương ứng.
-Owner, kho, SKU và trạng thái hàng không bị đổi ngầm.
-Reservation không bị xóa hoặc giảm bởi điều chỉnh số lượng thông thường.
-Cấp phê duyệt đáp ứng mức yêu cầu tại điểm cam kết.
-Request bị từ chối không làm thay đổi số dư.
-Retry không làm tăng số tác động của cùng revision.
+Each EXECUTED revision has exactly one successful ledger effect.
+Each ledger adjustment references the matching revision and approval.
+Balance after = balance before + approved delta, in the corresponding transaction.
+Owner, warehouse, SKU, and stock status are never silently altered.
+Reservations are not deleted or reduced by ordinary quantity adjustments.
+Approval tier meets the required level at the commit point.
+Rejected requests never alter balances.
+Retries do not increase effects for the same revision.
 ```
 
-Với các cập nhật nhập/xuất hợp lệ khác xen kẽ, đối soát số dư theo toàn bộ ledger và thứ tự cam kết thay vì lấy hai lần đọc tùy thời điểm để kết luận một delta sai.
+With concurrent valid receiving/shipping updates interleaved, reconcile balances using the full ledger and commit order rather than taking two arbitrary point-in-time reads to declare a delta wrong.
 
-## 13. Dấu vết và đối soát thẩm quyền
+## 13. Authority audit trail and reconciliation
 
-### 13.1. Lưu đủ để giải thích ai cho phép điều gì
+### 13.1. Store enough to explain who authorized what
 
-Một hồ sơ điều chỉnh cần cho phép lần theo:
+An adjustment record should allow tracing:
 
-- Người đề xuất, người duyệt và actor hoặc dịch vụ thực thi.
-- Tenant, owner, kho, bucket, SKU, trạng thái hàng và đơn vị.
-- Request, revision, fingerprint và phiên bản chính sách.
-- Số dư cơ sở, delta, số dư sau và phiên bản liên quan.
-- Bằng chứng, lý do, nguồn định giá và tiền tệ.
-- Cấp duyệt được cấp, cấp cần thiết, thời điểm quyết định và thời hạn.
-- Tham chiếu idempotency, ledger, sự kiện và bút toán bù nếu có.
+- Proposer, approver, and executing actor or service.
+- Tenant, owner, warehouse, bucket, SKU, stock status, and unit.
+- Request, revision, fingerprint, and policy version.
+- Baseline balance, delta, resulting balance, and related versions.
+- Evidence, reason, valuation source, and currency.
+- Granted tier, required tier, decision timestamp, and expiration.
+- Idempotency, ledger, event, and offsetting entry references if any.
 
-Dữ liệu audit giúp giải thích quyết định, nhưng chỉ có log không làm một điều chỉnh trái quyền trở thành hợp lệ. Kiểm soát phải xảy ra trước khi cấp tác dụng phụ.
+Audit data helps explain decisions, yet logs alone never make an unauthorized adjustment valid. Controls must execute before granting side effects.
 
-Ứng dụng thông thường không nên có đường sửa hoặc xóa ledger để che lịch sử. Nếu cần sửa một sai sót, dùng bút toán bổ sung có tham chiếu và quyền. Tính bất biến cần được hỗ trợ bằng quyền ghi và thiết kế lưu trữ; một cột hash đơn lẻ không tự ngăn người có toàn quyền sửa dữ liệu.
+Ordinary applications should expose no path to edit or delete ledger entries to conceal history. To fix a mistake, use a referenced, authorized supplementary entry. Immutability must be backed by write permissions and storage design; a lone hash column does not stop a user with full data-edit access.
 
-Không ghi token truy cập hay thông tin cá nhân không cần thiết vào hồ sơ kiểm kê. Bằng chứng hình ảnh, thông tin định giá và danh sách nhân sự cần quyền đọc phù hợp, không phát toàn bộ cho mọi người dùng kho.
+Do not log access tokens or unnecessary personal data in count records. Photo evidence, valuation data, and personnel lists need appropriate read permissions, not exposure to every warehouse user.
 
-### 13.2. Dấu hiệu cần theo dõi
+### 13.2. Signals to monitor
 
-Các chỉ số hữu ích gồm tỷ lệ từ chối tự duyệt, sửa nội dung sau duyệt, proposal stale, thực thi thiếu cấp và số điều chỉnh gần ngưỡng. Nhiều yêu cầu lặp lại sát dưới hạn mức có thể là dấu hiệu chia nhỏ hoặc chính sách chưa phù hợp với quy trình thực tế.
+Useful metrics include self-approval denial rate, post-approval content edits, stale proposals, insufficient-tier execution attempts, and adjustments clustering near thresholds. Repeated requests just under quotas can indicate splitting or a policy misaligned with actual operations.
 
-Đối soát cần phát hiện request `EXECUTED` thiếu ledger, ledger không có thẩm quyền tương ứng và bút toán không khớp bucket. Tổng tồn toàn hệ thống đúng không chứng minh từng owner hoặc kho đã được điều chỉnh đúng quyền.
+Reconciliation should detect `EXECUTED` requests lacking ledger entries, ledger entries lacking matching authority, and entries mismatching buckets. System-wide total stock being right does not prove each owner or warehouse was adjusted with proper authority.
 
-Nếu một bước thất bại sau khi đã gọi dịch vụ ngoài, cần nhận diện trạng thái chưa rõ và đối soát theo định danh ổn định. Không phát sinh một điều chỉnh bù tùy ý chỉ để làm màn hình trở lại con số mong muốn.
+If a step fails after calling an external service, mark the uncertain state and reconcile by stable identifier. Never issue an arbitrary compensating adjustment just to make a screen show the desired number.
 
-## 14. Những cách triển khai dễ tạo lỗ hổng
+## 14. Implementation patterns that easily create vulnerabilities
 
-| Cách triển khai | Vì sao thiếu bảo đảm | Hướng thiết kế |
+| Implementation pattern | Why guarantees are missing | Design direction |
 | --- | --- | --- |
-| Vai trò `STOCK_ADMIN` được sửa mọi số dư | Không giới hạn đối tượng, action hoặc giá trị | Grant theo phạm vi và mức thẩm quyền |
-| Ghi kiểm kê là lập tức sửa tồn | Quan sát trở thành quyết định không qua kiểm soát | Tách observation, proposal, approval và execution |
-| Chỉ cần `approved=true` | Có thể tái dùng cờ cho nội dung khác | Gắn approval với revision và nội dung đã chốt |
-| Chỉ kiểm tra ngưỡng từng request | Chia nhỏ né cấp duyệt | Tổng hợp theo cửa sổ và phạm vi rủi ro |
-| Cộng delta có dấu để tính hạn mức | Tăng/giảm bù nhau che hoạt động | Dùng trị tuyệt đối theo chính sách |
-| Lấy đơn giá client gửi | Giảm đơn giá để né ngưỡng | Dùng nguồn định giá nội bộ có phiên bản |
-| Ghi đè số kiểm kê cũ lên tồn hiện tại | Xóa tác động nhập/xuất sau mốc đếm | Ràng buộc cơ sở hoặc đối soát chuyển động rõ ràng |
-| Cấp duyệt cao được bỏ qua `reserved` | Làm mất cam kết đơn | Xử lý thiếu hụt và phân bổ trong quy trình riêng |
-| Chỉ idempotency key ngăn ghi lặp | Đổi key vẫn thực thi cùng revision lần nữa | Thêm state machine và ràng buộc revision |
-| Reversal không cần quyền | Bút toán bù thành đường sửa tồn tùy ý | Xem đảo là hành động mới được phân quyền |
-| Event nội bộ được tin mọi trường | Mở đường thực thi thiếu hoặc hết quyền | Xác thực nguồn, nội dung và hiệu lực lệnh |
-| Xóa ledger khi sửa sai | Không còn giải thích được số dư | Bút toán bù và lịch sử có kiểm soát |
+| `STOCK_ADMIN` role edits any balance | No object, action, or value bounds | Scope grants by object and authority tier |
+| Recording cycle count immediately edits stock | Observations become decisions without control | Separate observation, proposal, approval, and execution |
+| Relying solely on `approved=true` | Flag can be reused for different content | Bind approval to revision and finalized content |
+| Checking thresholds per request only | Splitting evades approval tiers | Aggregate by risk window and scope |
+| Summing signed deltas for limits | Increases/decreases cancel out, hiding activity | Use absolute values per policy |
+| Taking client-sent unit price | Lowering price evades thresholds | Use versioned internal valuation source |
+| Overwriting current stock with old count | Erases post-count receipts/shipments | Enforce baseline lock or explicit movement reconciliation |
+| High tier allowed to bypass `reserved` | Breaks order commitments | Handle shortages and allocations in separate workflows |
+| Idempotency key alone blocks duplicate writes | Rotating keys still re-executes same revision | Add state machine and revision uniqueness |
+| Reversals require no permissions | Offsetting entries become arbitrary stock-edit paths | Treat reversals as newly authorized actions |
+| All fields in internal events trusted | Opens insufficient or expired execution paths | Verify source, content, and command validity |
+| Deleting ledger entries on mistakes | Balances become unexplainable | Controlled offsetting entries and history |
 
-## 15. Áp dụng khi rà soát chức năng điều chỉnh tồn
+## 15. Applying this when reviewing stock adjustment features
 
-Bắt đầu bằng câu hỏi ai được quan sát, ai được đề xuất, ai được duyệt và ai được thực thi trên từng phần tồn. Sau đó xác định mức tác động cần cấp duyệt nào, cách tính giá trị và cách cộng dồn để ngăn chia nhỏ.
+Start by asking who can observe, who can propose, who can approve, and who can execute on each stock segment. Then identify which impact levels require which approval tiers, how values are calculated, and how totals aggregate to block splitting.
 
-Theo một đề xuất từ lúc tạo đến commit, cần thấy được nội dung đã chốt, quan hệ với bằng chứng kiểm kê, cơ sở số dư, hiệu lực phê duyệt và quyền hiện tại. Theo một lần retry hoặc bút toán bù, cần thấy được định danh ý định và quy tắc ngăn tác động lặp.
+Trace a proposal from creation to commit, verifying finalized content, links to count evidence, balance baselines, approval validity, and current permissions. Trace a retry or offsetting entry, verifying intent identifiers and duplicate-effect prevention.
 
-Một chức năng bảo vệ inventory adjustment authority tốt vẫn giữ đúng thẩm quyền khi client gọi thẳng API, đổi nội dung sau duyệt, gửi nhiều đề xuất nhỏ, phát lại event hoặc tạo tranh chấp với các chuyển động kho khác. Đó là cách đưa quyền theo đối tượng, phê duyệt, state machine, transaction và idempotency vào một bất biến nghiệp vụ có thể kiểm chứng.
+A well-protected inventory adjustment authority feature preserves proper authorization when clients call APIs directly, modify content after approval, submit many small proposals, replay events, or contend with other warehouse movements. That is how object-level permissions, approvals, state machines, transactions, and idempotency come together into one verifiable business invariant.

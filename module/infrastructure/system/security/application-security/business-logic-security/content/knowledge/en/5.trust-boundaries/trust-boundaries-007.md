@@ -1,53 +1,53 @@
-# Ranh giới kiểm soát của quản trị viên — Administrator control boundary
+# Administrator control boundary
 
-## 1. Quyền quản trị có thể làm thay đổi chính điều kiện ra quyết định
+## 1. Administrative privileges can alter the very conditions of decision-making
 
-Trong chương **Trust Boundaries** của học phần **Business Logic Security**, ranh giới quản trị là nơi công cụ, tài khoản hoặc tác vụ có đặc quyền tác động vào dữ liệu, cấu hình và quyết định nghiệp vụ.
+In the **Trust Boundaries** chapter of the **Business Logic Security** module, the administrator control boundary is where privileged tools, accounts, or tasks act upon data, configurations, and business decisions.
 
-Một hệ thống có thể kiểm tra rất chặt API của khách hàng nhưng vẫn cho phép:
+A system may tightly validate customer APIs while still allowing:
 
-- Nhân viên hỗ trợ đổi trạng thái đơn thành đã thanh toán.
-- Người sửa cấu hình tăng ngưỡng hoàn tiền để bỏ qua cấp phê duyệt.
-- Job sửa dữ liệu cộng trực tiếp số dư mà không ghi sổ.
-- Người vận hành phát lại tác vụ với một mã mới, tạo thêm tác động tài chính.
-- Một phiên giả lập khách hàng kế thừa toàn bộ quyền quản trị.
-- Công cụ xử lý hàng loạt ghi dữ liệu của tenant ngoài phạm vi được giao.
+- Support staff to mark an order's status as paid.
+- Someone editing configuration to raise the refund threshold and bypass an approval tier.
+- A data-fix job to directly credit a balance without a ledger entry.
+- An operator to replay a task under a new ID, creating an extra financial effect.
+- A customer impersonation session to inherit all administrative privileges.
+- A batch tool to write data for tenants outside its assigned scope.
 
-Các hành động này đi qua ranh giới có mức tin cậy cao hơn, nhưng vẫn cần điều kiện và bằng chứng. Quyền quản trị phải được hiểu là tập các quyền cụ thể, không phải một ngoại lệ cho mọi business invariant.
+These actions cross a higher-trust boundary, yet still require preconditions and evidence. Administrative privileges must be understood as sets of specific permissions, not an exemption from every business invariant.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Nhận diện các đường đi từ mặt phẳng quản trị vào trạng thái và quyền lợi nghiệp vụ.
-- Tách quyền vận hành kỹ thuật, quyền quyết định nghiệp vụ và quyền thay đổi chính sách.
-- Ràng buộc phê duyệt với đúng nội dung, tenant và phiên bản thay đổi.
-- Bảo vệ thao tác quản trị trước giả mạo ngữ cảnh, cạnh tranh, retry và xử lý bất đồng bộ.
-- Thiết kế kiểm thử chứng minh rằng đặc quyền không trở thành đường bỏ qua quy tắc.
+- Identify paths from the control plane into business state and entitlements.
+- Separate technical operations, business decision rights, and policy modification rights.
+- Bind approvals to exact content, tenant, and change version.
+- Protect administrative operations against context spoofing, concurrency, retries, and asynchronous processing.
+- Design tests proving that privilege does not become a way to bypass rules.
 
-## 2. Ranh giới này nằm ở đâu?
+## 2. Where does this boundary lie?
 
-**Mặt phẳng quản trị** gồm những thành phần điều khiển cách hệ thống hoạt động: cổng quản trị, API nội bộ, công cụ dòng lệnh, tác vụ sửa dữ liệu, cấu hình, feature flag và workflow vận hành.
+The **control plane** consists of components governing how the system operates: admin portals, internal APIs, CLI tools, data-repair jobs, configurations, feature flags, and operational workflows.
 
-**Mặt phẳng nghiệp vụ** là nơi các quyết định ảnh hưởng đến đơn hàng, tiền, tồn kho, quyền truy cập hoặc dữ liệu của chủ thể.
+The **business plane** is where decisions affect orders, money, inventory, access rights, or subject data.
 
-Hai mặt phẳng có thể dùng chung một ứng dụng hoặc cơ sở dữ liệu. Ranh giới vẫn tồn tại về mặt thẩm quyền, kể cả khi không có một kết nối mạng riêng.
+Both planes may share a single application or database. The boundary still exists in terms of authority, even without a separate network link.
 
 ~~~mermaid
 flowchart LR
-    subgraph CONTROL[Mặt phẳng quản trị]
-        ADMIN[Cổng quản trị và API]
-        OPS[CLI và job vận hành]
-        CONFIG[Chính sách và cấu hình]
+    subgraph CONTROL[Control plane]
+        ADMIN[Admin portal and APIs]
+        OPS[CLI and operational jobs]
+        CONFIG[Policies and configuration]
     end
-    subgraph GUARD[Ranh giới kiểm soát]
-        AUTH[Actor và phạm vi]
-        APPROVAL[Quyết định cùng nội dung được duyệt]
-        RULES[Invariant và điều kiện thực thi]
+    subgraph GUARD[Control boundary]
+        AUTH[Actor and scope]
+        APPROVAL[Decision with approved content]
+        RULES[Invariants and execution conditions]
         AUTH --> APPROVAL
         APPROVAL --> RULES
     end
-    subgraph BUSINESS[Mặt phẳng nghiệp vụ]
-        DATA[Trạng thái và sổ nghiệp vụ]
-        EFFECT[Tác động bên ngoài]
+    subgraph BUSINESS[Business plane]
+        DATA[State and business ledger]
+        EFFECT[External effects]
     end
     ADMIN --> AUTH
     OPS --> AUTH
@@ -56,143 +56,143 @@ flowchart LR
     DATA --> EFFECT
 ~~~
 
-Một feature flag như “bỏ yêu cầu duyệt hoàn tiền” có thể không trực tiếp chuyển tiền. Nó vẫn thay đổi quyền tạo tác động tài chính. Vì vậy, mức kiểm soát phải dựa trên **tác động có thể tạo ra**, không chỉ dựa trên việc thao tác đang sửa bảng cấu hình hay bảng giao dịch.
+A feature flag like "skip refund approval requirement" might not directly transfer money. It still alters authority to create financial effects. Therefore, control rigor must be based on **the impact it can produce**, not merely whether the operation updates a configuration table or a transaction table.
 
-### 2.1. Các đường vượt ranh giới thường bị bỏ sót
+### 2.1. Commonly overlooked boundary bypass paths
 
-| Đường vào | Tác động có thể xảy ra | Câu hỏi cần trả lời |
+| Entry path | Possible impact | Question to answer |
 | --- | --- | --- |
-| API quản trị | Duyệt, hủy, hoàn hoặc điều chỉnh | Ai có quyền trên đối tượng và giá trị cụ thể? |
-| Feature flag, bảng chính sách | Bỏ một bước hoặc tăng quyền lợi | Ai được thay đổi quy tắc cấp quyền và ai phải duyệt? |
-| Công cụ hỗ trợ | Hành động thay khách hàng | Ai thật sự khởi phát, đang đại diện cho ai, được làm gì? |
-| Script sửa dữ liệu | Bỏ qua lớp nghiệp vụ | Invariant, lịch sử và sổ liên quan có còn đúng không? |
-| Job replay hoặc backfill | Thực hiện lại tác động cũ | Đang sửa projection hay tạo thêm quyền lợi thật? |
-| Batch import | Tạo hoặc sửa nhiều đối tượng | Phạm vi tenant và quyền trên từng dòng được kiểm tra ở đâu? |
-| Kết nối cơ sở dữ liệu | Sửa trực tiếp dữ liệu có thẩm quyền | Quyền ghi được giới hạn thế nào và bằng chứng nằm ở đâu? |
+| Admin API | Approve, cancel, refund, or adjust | Who has authority over the specific object and value? |
+| Feature flags, policy tables | Skip a step or expand entitlements | Who may change entitlement rules and who must approve? |
+| Support tools | Act on behalf of customers | Who actually initiated, whom are they representing, and what may they do? |
+| Data-fix scripts | Bypass the business layer | Do invariants, history, and related ledgers remain valid? |
+| Replay or backfill jobs | Re-execute old effects | Rebuilding a projection or creating real extra entitlements? |
+| Batch imports | Create or edit many objects | Where are tenant scope and row-level permissions checked? |
+| Database connections | Directly edit authoritative data | How are write privileges bounded and where is the evidence? |
 
-Một API “chỉ nội bộ” vẫn phải xác thực caller và kiểm tra quyền. Mạng nội bộ hoặc một header có chữ “admin” không tự chứng minh thẩm quyền.
+An "internal-only" API still must authenticate callers and verify permissions. An internal network or a header containing "admin" does not prove authority.
 
-### 2.2. Phân biệt vận hành kỹ thuật và quyết định nghiệp vụ
+### 2.2. Distinguish technical operations from business decisions
 
-Người có quyền khởi động lại worker không mặc nhiên có quyền hoàn tiền. Người được xem trạng thái thanh toán không mặc nhiên được sửa kết quả thanh toán. Người được điều tra sai lệch không tự có quyền đặt lại số dư cho khớp một báo cáo.
+Someone authorized to restart a worker is not implicitly authorized to issue refunds. Someone allowed to view payment status is not implicitly allowed to alter payment outcomes. Someone investigating a discrepancy does not automatically have authority to reset a balance to match a report.
 
-Ví dụ phân quyền minh họa:
+Illustrative role separation:
 
-| Vai trò hoặc năng lực | Có thể được cho phép | Không tự kéo theo |
+| Role or capability | May be permitted | Does not automatically entail |
 | --- | --- | --- |
-| Hỗ trợ khách hàng | Xem hồ sơ được phân công, tạo đề nghị điều chỉnh | Tự duyệt đề nghị của mình |
-| Quản lý nghiệp vụ | Duyệt trong hạn mức và phạm vi được giao | Sửa hạn mức để mở rộng quyền của chính mình |
-| Quản trị chính sách | Soạn phiên bản chính sách mới | Tự bỏ bước phê duyệt phiên bản đó |
-| Vận hành hệ thống | Khởi động, dừng hoặc quan sát job | Tạo lệnh tài chính mới ngoài workflow |
-| Quản trị dữ liệu | Thực hiện sửa chữa đã được phê duyệt | Sửa xóa lịch sử để che tác động |
-| Kiểm toán hoặc đối soát | Đọc bằng chứng trong phạm vi cần thiết | Thay đổi quyết định hoặc chứng từ gốc |
+| Customer support | View assigned records, create adjustment proposals | Self-approving own proposals |
+| Business manager | Approve within assigned limit and scope | Editing limits to expand own authority |
+| Policy administrator | Author new policy versions | Skipping approval on that version themselves |
+| System operations | Start, stop, or observe jobs | Creating new financial commands outside workflow |
+| Data administrator | Perform approved repairs | Editing or deleting history to hide effects |
+| Audit or reconciliation | Read evidence within needed scope | Altering decisions or source vouchers |
 
-Tên vai trò có thể khác trong từng tổ chức. Điều quan trọng là quyền có thể mô tả theo hành động, đối tượng, giá trị và quan hệ.
+Role names may vary across organizations. What matters is that permissions can be expressed by action, object, value, and relationship.
 
-## 3. Xác định actor quản trị và phạm vi có hiệu lực
+## 3. Identifying the administrative actor and effective scope
 
-Một ngữ cảnh quản trị đáng tin cậy có thể cần:
-
-~~~text
-danh tính người thực sự thao tác
-tài khoản nội bộ
-phiên hoặc credential được xác minh
-tenant và phạm vi được phép
-năng lực hiện hành
-quan hệ đại diện nếu có
-tham chiếu cấp quyền tạm thời hoặc xác nhận bổ sung
-nguồn và mục đích thao tác
-~~~
-
-Dữ kiện phải được tạo hoặc xác minh tại ranh giới được kiểm soát. Không nhận nguyên trạng từ JSON các trường như `isAdmin`, `approvedBy`, `scope=ALL_TENANTS` hoặc `skipValidation=true`.
-
-Tenant trong request có thể là đối tượng người quản trị muốn tác động. Máy chủ phải đối chiếu nó với phạm vi hiện hành và phạm vi của quyết định đã được duyệt. Không tự coi việc chọn tenant trên giao diện là bằng chứng được phép.
-
-### 3.1. Quyền mạnh cần điều kiện sử dụng rõ ràng
-
-Một số thao tác có thể yêu cầu:
-
-- Quyền chỉ có hiệu lực trong một khoảng thời gian.
-- Xác thực mới hơn hoặc bước xác nhận bổ sung theo chính sách.
-- Tham chiếu hồ sơ công việc hoặc lý do có cấu trúc.
-- Hạn mức tiền, số lượng bản ghi hoặc số tenant.
-- Phê duyệt độc lập trước thực thi.
-
-Các điều kiện đó phải được máy chủ kiểm tra và ràng buộc với hành động. Một cờ `recentlyVerified=true` do frontend gửi không chứng minh đã xác nhận. Một mã hồ sơ công việc bất kỳ cũng không tự cấp quyền.
-
-Không dùng xác thực mạnh để thay thế phân quyền hoặc tách biệt nhiệm vụ. Một tài khoản được xác thực chắc chắn vẫn có thể cố ý tạo yêu cầu vượt thẩm quyền.
-
-### 3.2. Phiên cũ và cache quyền
-
-Quyền quản trị có thể bị thu hồi hoặc hết hạn trong khi phiên còn tồn tại. Chính sách phải xác định điều kiện nào cần kiểm tra lại tại lúc thực thi, đặc biệt với thao tác có tác động lớn.
-
-Cache quyền cần có phạm vi và cơ chế hiệu lực phù hợp. Nếu yêu cầu phải ngăn ngay thao tác mới sau khi thu hồi, một bản quyền cũ trong token hoặc cache không tự đáp ứng được điều kiện đó.
-
-Đồng thời, cần phân biệt một yêu cầu mới với quyết định đã được chấp nhận hợp lệ. Việc có tiếp tục thực hiện quyết định cũ sau khi quyền người khởi phát thay đổi hay không phải do chính sách quy định, không phụ thuộc ngẫu nhiên vào thời điểm worker chạy.
-
-### 3.3. Giả lập hoặc hành động thay khách hàng
-
-Công cụ hỗ trợ có thể cho nhân viên xem giao diện dưới góc nhìn khách hàng. Thiết kế cần giữ riêng:
+A trusted admin context may need:
 
 ~~~text
-initiatingActor: nhân viên hỗ trợ
-effectiveSubject: khách hàng được hỗ trợ
-delegationScope: các hành động được cho phép
+identity of the person actually acting
+internal account
+verified session or credential
+permitted tenant and scope
+current capabilities
+delegation relationship if any
+temporary grant reference or step-up confirmation
+operation source and purpose
 ~~~
 
-Không làm mất dấu người thực sự khởi phát. Không cho phiên giả lập kế thừa mọi quyền quản trị vào endpoint khách hàng hoặc mọi quyền khách hàng vào endpoint đặc quyền.
+Facts must be constructed or verified at a controlled boundary. Do not accept verbatim from JSON fields such as `isAdmin`, `approvedBy`, `scope=ALL_TENANTS`, or `skipValidation=true`.
 
-Có thể chỉ cho xem, hoặc chỉ cho một số hành động được ủy quyền. Quyền thay mặt phải có phạm vi và điều kiện riêng, không được suy ra từ việc mở được màn hình của khách hàng.
+A tenant in the request may be the target the admin wants to affect. The server must match it against current scope and the approved decision's scope. Do not treat selecting a tenant in the UI as proof of permission.
 
-## 4. Ví dụ xuyên suốt: thay đổi ngưỡng phê duyệt hoàn tiền
+### 3.1. Powerful privileges need explicit usage conditions
 
-Xét chính sách minh họa của tenant T1:
+Some operations may require:
 
-- Quản lý hỗ trợ được duyệt hồ sơ hoàn tiền đến 2.000.000 VND trong phạm vi được giao.
-- Khoản lớn hơn cần bộ phận tài chính phê duyệt.
-- Người đề nghị không được tự duyệt.
-- Thay đổi ngưỡng phân quyền phải có phê duyệt nghiệp vụ độc lập.
-- Phiên bản chính sách đã phát hành phải có nội dung bất biến.
+- Time-bounded authority.
+- Fresher authentication or step-up confirmation per policy.
+- Work-ticket reference or structured reason.
+- Caps on amount, record count, or tenant count.
+- Independent approval prior to execution.
 
-Người được sửa cấu hình đề nghị tăng ngưỡng từ 2.000.000 lên 20.000.000 VND. Đây là thay đổi thẩm quyền, dù giao diện chỉ có một ô số.
+Those conditions must be checked by the server and bound to the action. A frontend-sent `recentlyVerified=true` flag does not prove confirmation occurred. An arbitrary work-ticket ID also does not grant authority.
 
-Nếu endpoint cấu hình cho ghi trực tiếp giá trị mới, một hồ sơ hoàn 8.000.000 VND có thể đi qua luồng quản lý hỗ trợ mà không cần cấp phê duyệt tài chính như trước.
+Do not use strong authentication as a substitute for authorization or separation of duties. A strongly authenticated account can still intentionally submit out-of-scope requests.
 
-Điểm vượt ranh giới không nhất thiết nằm ở API hoàn tiền. Nó nằm ở chỗ **quyền thay dữ liệu cấu hình được chuyển thành quyền thay điều kiện cấp phép nghiệp vụ** mà thiếu kiểm soát.
+### 3.2. Stale sessions and permission caches
 
-### 4.1. Những câu hỏi cần được trả lời
+Admin privileges may be revoked or expire while a session remains active. Policy must define which conditions require re-checking at execution time, especially for high-impact actions.
 
-- Ai được soạn thay đổi và trên tenant nào?
-- Ai được duyệt thay đổi thuộc loại và mức tác động này?
-- Người soạn có được tự duyệt không?
-- Người duyệt đã nhìn thấy đúng nội dung cuối cùng chưa?
-- Thay đổi dựa trên phiên bản chính sách hiện hành nào?
-- Khi nào thay đổi có hiệu lực và ai có quyền phát hành?
-- Những quyết định đang chờ sẽ dùng phiên bản cũ hay cần đánh giá lại?
-- Có thể giải thích chính xác phiên bản nào đã cho phép một khoản hoàn không?
+Permission caches need appropriate scope and validity mechanisms. If policy requires immediately blocking new actions after revocation, stale entitlements in a token or cache do not meet that requirement on their own.
 
-Các câu trả lời phải được chuyển thành invariant và điều kiện tại máy chủ. Một dòng mô tả “chỉ quản trị viên mới được sửa” chưa đủ.
+At the same time, distinguish a new request from an already validly accepted decision. Whether to continue executing an older decision after the initiator's permissions change must be governed by policy rather than depending randomly on worker timing.
 
-## 5. Invariant cho thao tác quản trị có tác động nghiệp vụ
+### 3.3. Impersonating or acting on behalf of customers
 
-Một số invariant cho ví dụ thay ngưỡng:
+Support tools may let staff view the UI from the customer's perspective. Designs should keep separate:
 
 ~~~text
-Actor chỉ tác động trên phạm vi hiện hành được cấp.
-Quyết định duyệt phải bao phủ đúng nội dung và tenant cần phát hành.
-Người soạn không được tự duyệt nếu chính sách cấm.
-Sửa nội dung có ý nghĩa làm mất hiệu lực phê duyệt cũ.
-Phiên bản nền phải khớp phiên bản có thẩm quyền khi áp dụng.
-Một quyết định phát hành không tạo nhiều lần thay đổi ngoài dự kiến.
-Lịch sử phải cho biết ai đề nghị, ai duyệt và ai thực thi.
-Các giao dịch tài chính vẫn phải giữ ngân sách và tính duy nhất.
+initiatingActor: support staff
+effectiveSubject: supported customer
+delegationScope: permitted actions
 ~~~
 
-Việc tăng ngưỡng phê duyệt không có nghĩa được hoàn nhiều hơn tiền có thể hoàn. Thay đổi một chính sách phân quyền không được vô tình vô hiệu hóa các invariant tài chính độc lập.
+Do not lose track of who actually initiated. Do not let an impersonation session inherit all admin privileges into customer endpoints or all customer privileges into privileged endpoints.
 
-### 5.1. Phê duyệt phải có binding đủ cụ thể
+It may allow view-only access, or only specific delegated actions. Acting-on-behalf rights must have their own scope and conditions, never inferred from being able to open the customer's screen.
 
-Một thay đổi có thể được mô tả bằng:
+## 4. Running example: changing the refund approval threshold
+
+Consider an illustrative policy for tenant T1:
+
+- Support managers may approve refund requests up to 2,000,000 VND within their assigned scope.
+- Larger amounts require finance department approval.
+- The proposer must not self-approve.
+- Changing authorization thresholds requires independent business approval.
+- Published policy versions must have immutable content.
+
+Someone permitted to edit config proposes raising the threshold from 2,000,000 to 20,000,000 VND. This is an authority change, even though the UI shows only a single number box.
+
+If the config endpoint allows writing the new value directly, an 8,000,000 VND refund case can flow through the support manager path without needing finance approval as before.
+
+The boundary violation does not necessarily sit in the refund API. It lies in **turning permission to edit config data into permission to alter business authorization conditions** without control.
+
+### 4.1. Questions that must be answered
+
+- Who may draft changes and for which tenant?
+- Who may approve changes of this type and impact level?
+- Is the drafter allowed to self-approve?
+- Did the approver see the exact final content?
+- Which current policy version is the change based on?
+- When does the change take effect and who has permission to publish it?
+- Will pending decisions use the old version or require re-evaluation?
+- Can we trace exactly which version authorized a given refund?
+
+These answers must become server-side invariants and conditions. A comment saying "only admins may edit" is insufficient.
+
+## 5. Invariants for business-impacting administrative actions
+
+Some invariants for the threshold-change example:
+
+~~~text
+Actor acts only within currently granted scope.
+Approval decision covers the exact content and tenant to publish.
+Drafter must not self-approve if policy forbids.
+Meaningful content edits invalidate prior approvals.
+Base version matches the authoritative version upon application.
+One publish decision does not produce multiple unintended changes.
+History shows who proposed, who approved, and who executed.
+Financial transactions must still preserve budgets and uniqueness.
+~~~
+
+Raising an approval threshold does not mean more money can be refunded than is refundable. Altering an authorization policy must not accidentally disable independent financial invariants.
+
+### 5.1. Approvals must have sufficiently specific bindings
+
+A change may be described by:
 
 ~~~text
 changeRequestId
@@ -201,65 +201,65 @@ policyType
 basePolicyVersion
 candidatePolicySnapshot
 changeContentRevision
-effectiveTime hoặc điều kiện hiệu lực
+effectiveTime or validity conditions
 requestedBy
 approvalDecisionId
 ~~~
 
-Quyết định duyệt phải tham chiếu đúng nội dung này hoặc một snapshot bất biến tương đương. Nếu người soạn đổi tenant, ngưỡng tiền, thời điểm hiệu lực hoặc các điều kiện quan trọng sau khi được duyệt, phải đánh giá lại theo quy trình.
+The approval decision must reference this exact content or an equivalent immutable snapshot. If the drafter changes tenant, monetary threshold, effective time, or material conditions after approval, it must be re-evaluated per workflow.
 
-Một cờ `approved=true` gắn với ID yêu cầu nhưng không gắn nội dung dễ cho phép đổi đề bài sau phê duyệt.
+An `approved=true` flag attached to a request ID without binding content easily permits changing the terms after approval.
 
-Hash có thể hỗ trợ so khớp nội dung với giá trị tham chiếu đáng tin cậy. Hash không tự chứng minh người duyệt có thẩm quyền; người sửa được cả nội dung lẫn hash vẫn có thể tạo một cặp khớp nhau. Khi dùng hash, cần schema và cách chuẩn hóa nhất quán.
+Hashes can assist in matching content against a trusted reference value. A hash does not prove the approver had authority; someone able to edit both content and hash can construct a matching pair. When using hashes, consistent schemas and canonicalization are required.
 
-### 5.2. Không để đề xuất tự quyết định quy tắc phê duyệt chính nó
+### 5.2. Do not let proposals decide their own approval rules
 
-Nếu nội dung đề xuất chứa một trường “không cần phê duyệt”, hệ thống không được dùng chính trường đó để bỏ bước duyệt đề xuất.
+If proposed content contains a field meaning "no approval needed," the system must not use that very field to skip approving the proposal.
 
-Các quy tắc kiểm soát việc thay quyền, sửa chính sách và bỏ kiểm tra cần nằm trong một phạm vi quản trị được bảo vệ tương ứng. Thay đổi các quy tắc này cũng cần một quy trình riêng với thẩm quyền phù hợp.
+Rules governing privilege changes, policy edits, and check bypasses must reside in an appropriately protected governance scope. Modifying those rules also requires a separate workflow with suitable authority.
 
-Mục tiêu là tránh vòng lặp: “được phép sửa chính sách, nên có thể sửa chính sách để tự cho phép mọi thứ”. Không giải quyết bằng cách đặt tên vai trò lớn hơn nếu vai trò đó vẫn do chính caller tự cấp qua cùng một đường yếu.
+The goal is to avoid the loop: "permitted to edit policy, therefore can edit policy to grant oneself everything." Do not solve this by inventing a bigger role name if callers can still grant themselves that role via the same weak path.
 
-## 6. State machine cho thay đổi quản trị
+## 6. State machine for administrative changes
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_APPROVAL: Gửi đúng nội dung và phạm vi
-    PENDING_APPROVAL --> APPROVED: Đủ phê duyệt theo quy tắc kiểm soát
-    PENDING_APPROVAL --> REJECTED: Không được duyệt
-    PENDING_APPROVAL --> DRAFT: Sửa nội dung cần đánh giá lại
-    APPROVED --> DRAFT: Sửa nội dung và vô hiệu phê duyệt cũ
-    APPROVED --> PUBLISHED: Phát hành đúng binding và phiên bản nền
-    APPROVED --> REVOKED: Thu hồi theo thẩm quyền
+    DRAFT --> PENDING_APPROVAL: Submit exact content and scope
+    PENDING_APPROVAL --> APPROVED: Sufficient approvals per control rules
+    PENDING_APPROVAL --> REJECTED: Not approved
+    PENDING_APPROVAL --> DRAFT: Edit content requiring re-evaluation
+    APPROVED --> DRAFT: Edit content and invalidate old approval
+    APPROVED --> PUBLISHED: Publish matching binding and base version
+    APPROVED --> REVOKED: Revoke per authority
 ~~~
 
-Sơ đồ minh họa việc phát hành có hiệu lực tại nguồn chính sách có thẩm quyền. Nếu hỗ trợ lịch hẹn, rollout từng phần hoặc phê duyệt nhiều cấp, cần thêm trạng thái và điều kiện tương ứng.
+This diagram illustrates publishing effective at the authoritative policy store. If supporting scheduled activation, partial rollouts, or multi-tier approvals, add corresponding states and conditions.
 
-Mỗi mũi tên cần kiểm tra actor, phạm vi, phiên bản và điều kiện. Không nhận một trạng thái đích từ request rồi gán trực tiếp.
+Each arrow must verify actor, scope, version, and preconditions. Do not accept a target state from the request and assign it directly.
 
-### 6.1. Rủi ro dùng phiên bản nền cũ
+### 6.1. Risk of using a stale base version
 
-Giả sử hai đề xuất cùng dựa trên chính sách phiên bản 12:
+Suppose two proposals both start from policy version 12:
 
-- Đề xuất A thay ngưỡng.
-- Đề xuất B thay điều kiện phạm vi và được phát hành trước, tạo phiên bản 13.
+- Proposal A changes the threshold.
+- Proposal B changes scope conditions and is published first, creating version 13.
 
-Nếu A ghi đè toàn bộ chính sách từ bản cũ, nó có thể xóa thay đổi đã được duyệt của B. Vì vậy, khi phát hành A phải phát hiện phiên bản nền không còn phù hợp.
+If A overwrites the entire policy from the old base, it can erase B's approved change. Therefore, publishing A must detect that the base version no longer matches.
 
-Có thể yêu cầu cập nhật đề xuất và duyệt lại, hoặc dùng cơ chế hợp nhất có kiểm soát nếu chính sách cho phép. Không tự hợp nhất các trường quan trọng rồi coi phê duyệt cũ đã bao phủ nội dung mới.
+Require updating the proposal and re-approving, or use controlled merging if policy permits. Never auto-merge critical fields and treat old approvals as covering new content.
 
-### 6.2. Rollback cũng là một quyết định mới
+### 6.2. Rollbacks are also new decisions
 
-Phát hành lại nội dung cũ có thể khôi phục một ngưỡng nguy hiểm hoặc mở lại quyền đã thu hồi. Quyền rollback không nên là đường bỏ qua quy trình.
+Re-publishing old content can restore a dangerous threshold or reopen revoked privileges. Rollback rights should not be a way to bypass workflow.
 
-Nên tạo một phiên bản mới có tham chiếu nguồn và quyết định phù hợp. Không sửa ngược nội dung phiên bản 12 để làm lịch sử trông như chưa từng đổi.
+Create a new version referencing the source and appropriate decision. Never retroactively edit version 12's contents to make history look as if it never changed.
 
-Nếu thay đổi đã tạo tác động như hoàn tiền, rollback cấu hình không đảo ngược được tiền đã chuyển. Cần một quy trình điều chỉnh riêng cho tác động thực tế nếu có căn cứ.
+If a change already caused effects like refunds, rolling back configuration does not reverse transferred money. A separate adjustment workflow for actual effects is required if warranted.
 
-## 7. Minh họa Java: phát hành chính sách đã được duyệt
+## 7. Java illustration: publishing an approved policy
 
-Đoạn mã sau là **mã khung kiến trúc**, chưa phải ứng dụng chạy độc lập. Nó minh họa phát hành tại một kho chính sách có thẩm quyền trong transaction cục bộ; không khẳng định mọi dịch vụ đã cập nhật ngay sau khi hàm trả về.
+The following code is **architectural skeleton code**, not a standalone runnable application. It illustrates publishing at an authoritative policy store inside a local transaction; it does not claim every service updates instantaneously upon return.
 
 ~~~java
 record PublishPolicyCommand(
@@ -335,140 +335,140 @@ public PolicyPublicationReceipt publishPolicy(
 }
 ~~~
 
-Các hợp đồng bắt buộc của mã khung:
+Mandatory contracts of the skeleton code:
 
-1. `AdminActor` được tạo từ ranh giới xác thực và quyền quản trị đã kiểm chứng. Tenant đang chọn phải thuộc phạm vi được phép.
-2. `requireCurrentPublishCapability` kiểm tra quyền trên loại chính sách và tenant cụ thể. Nó không coi quyền soạn là quyền phát hành.
-3. Kiểm tra quyền trước replay bảo vệ dữ liệu kết quả. Các điều kiện chỉ áp dụng cho lần phát hành mới được kiểm tra sau replay, vì lần đầu đã chuyển trạng thái hợp lệ.
-4. `claimOrReplay` dùng lưu trữ có ràng buộc duy nhất, so khớp fingerprint và xử lý cạnh tranh theo hợp đồng. Nếu transaction bị hủy vì xung đột, phải kết thúc nó trước khi đọc lại hoặc retry.
-5. `approvalBinding` bao phủ nội dung, tenant, loại chính sách, phiên bản nền và điều kiện hiệu lực quan trọng. Bản ghi phê duyệt được tải từ nguồn đáng tin cậy, không nhận từ client.
-6. `separationRules` kiểm tra các quan hệ bắt buộc như người soạn khác người duyệt. Ai được phát hành sau phê duyệt là quy tắc riêng; không mặc nhiên yêu cầu hoặc bỏ yêu cầu một người thứ ba.
-7. `publicationGuardrails` áp dụng quy tắc kiểm soát có thẩm quyền, độc lập với các giá trị đề xuất có thể tự mở rộng quyền. Ví dụ chỉ áp dụng phát hành tức thời theo luồng này; lịch hẹn cần luồng tương ứng.
-8. Khóa head và kiểm tra phiên bản nền ngăn hai đề xuất ghi đè quyết định đã phát hành trước đó. Các đường ghi khác phải dùng cơ chế tương thích và thứ tự khóa nhất quán.
-9. Phiên bản mới bất biến, tham chiếu hiện hành, trạng thái yêu cầu, sự kiện kiểm toán và kết quả idempotency cùng commit hoặc rollback.
-10. Khóa request mới không cho phép phát hành lại cùng yêu cầu đã được sử dụng. State machine và ràng buộc duy nhất theo quyết định nghiệp vụ vẫn phải có.
+1. `AdminActor` is constructed from authentication boundaries and verified admin permissions. The selected tenant must fall within permitted scope.
+2. `requireCurrentPublishCapability` checks permissions on the specific policy type and tenant. It does not treat authoring rights as publishing rights.
+3. Checking permissions before replay protects result data. Conditions applicable only to a new publication are checked after replay, because the first attempt already transitioned state validly.
+4. `claimOrReplay` uses storage with a unique constraint, matches fingerprints, and handles concurrency per contract. If the transaction aborts due to conflict, terminate it before re-reading or retrying.
+5. `approvalBinding` covers content, tenant, policy type, base version, and key validity conditions. The approval record is loaded from a trusted source, not accepted from the client.
+6. `separationRules` enforces mandatory relationships such as drafter differing from approver. Who may publish after approval is a separate rule; neither automatically requires nor waives a third party.
+7. `publicationGuardrails` enforces authoritative guardrails independent of proposed values that could self-expand authority. For instance, this flow applies only to immediate publication; scheduled activation requires a corresponding flow.
+8. Locking the head and checking base version prevents two proposals from overwriting a previously published decision. Other write paths must use compatible mechanisms and consistent lock ordering.
+9. The new immutable version, active reference, request state, audit event, and idempotency result commit or roll back together.
+10. A new request key does not permit re-publishing an already-used request. The state machine and business-decision uniqueness constraints must still exist.
 
-Mã khung chưa triển khai cập nhật cache của mọi dịch vụ. `PUBLISHED_AT_AUTHORITY` phản ánh bước đã hoàn tất tại nguồn có thẩm quyền, không phải xác nhận triển khai đồng bộ toàn hệ thống.
+This skeleton does not implement cache updates across all services. `PUBLISHED_AT_AUTHORITY` reflects completion at the authoritative source, not confirmation of synchronous system-wide rollout.
 
-## 8. Phiên bản chính sách phải đi đến đúng nơi tạo tác động
+## 8. Policy versions must reach the exact place creating effects
 
-Một thay đổi được duyệt đúng nhưng dịch vụ tiếp tục dùng bản cũ ngoài chính sách có thể vẫn tạo quyết định sai.
+A properly approved change can still produce wrong decisions if services keep using an off-policy old version.
 
-Cần xác định:
+Define:
 
-- Nơi có thẩm quyền chọn phiên bản cho một quyết định mới.
-- Dữ liệu nào được chụp cùng quyết định.
-- Khi nào phải kiểm tra lại phiên bản hoặc trạng thái thu hồi.
-- Những quyết định đang chờ được giữ hiệu lực hay phải đánh giá lại.
-- Nếu consumer chưa nhận bản mới, có được tiếp tục xử lý hay phải chờ?
+- Where the authoritative version for a new decision is chosen.
+- Which data is snapshotted alongside the decision.
+- When version or revocation status must be re-checked.
+- Whether pending decisions keep validity or require re-evaluation.
+- If a consumer has not received the new version, may it proceed or must it wait?
 
-Trong một thiết kế, tác vụ nhạy cảm lấy hoặc xác nhận tham chiếu phiên bản từ nguồn có thẩm quyền trước khi tạo quyết định. Cache cung cấp nội dung bất biến của phiên bản đó, không tự chọn một bản cũ chỉ vì đọc nhanh hơn.
+In one design, sensitive tasks fetch or verify the version reference from the authoritative source before making a decision. Caches provide the immutable content of that version, never arbitrarily picking an older version merely because it reads faster.
 
-Thiết kế khác có thể có giai đoạn chuyển tiếp được định nghĩa rõ. Khi đó phải biết chính sách nào áp dụng tại mỗi mốc; không mô tả rollout bất đồng bộ như một thời điểm đổi nguyên tử trên mọi dịch vụ.
+Another design may have an explicitly defined transition period. In that case, know which policy applies at each milestone; never describe an asynchronous rollout as an atomic switch across all services.
 
-Message cập nhật chính sách cần chống áp dụng trùng và cũ. Phiên bản 14 đến sau 15 không được làm tham chiếu hiện hành quay về 14. Khôi phục backup cũng cần phục hồi các thay đổi có hiệu lực trước khi tiếp tục xử lý theo chính sách.
+Policy update messages must prevent duplicate and stale application. Version 14 arriving after 15 must not revert the active reference back to 14. Restoring backups must also restore effective changes before resuming policy-based processing.
 
-Nếu một điều kiện hiện hành bắt buộc không thể được kiểm chứng, không tự mặc định cho phép thao tác đặc quyền. Cách chờ, từ chối hoặc xử lý khẩn cấp phải có hợp đồng riêng.
+If a mandatory current condition cannot be verified, do not default to allowing privileged operations. How to wait, reject, or handle emergencies must have an explicit contract.
 
-## 9. Job sửa dữ liệu, replay và tác động bên ngoài
+## 9. Data-repair jobs, replays, and external effects
 
-### 9.1. Sửa dữ liệu không được phá sổ và quan hệ
+### 9.1. Data repairs must not break ledgers and relationships
 
-Công cụ quản trị không nên cung cấp một lệnh “đặt số dư mới” mà không biết giao dịch nào tạo thay đổi. Với tài sản tiền tệ, cần giao dịch điều chỉnh có căn cứ, quyền, mục đối ứng phù hợp và lịch sử.
+Admin tools should not provide a "set new balance" command without knowing which transaction caused the change. For monetary assets, adjusting transactions with grounds, permissions, matching contra-entries, and history are required.
 
-Tương tự, đổi `PAID` trong bảng đơn không chứng minh đã nhận tiền. Sửa `REFUNDED` không tự hoàn tiền ở nhà cung cấp. Công cụ phải phân biệt sửa projection, sửa trạng thái cần đối soát và tạo tác động thực sự.
+Similarly, changing `PAID` in an orders table does not prove money was received. Setting `REFUNDED` does not refund money at the provider. Tools must distinguish fixing projections, fixing states needing reconciliation, and creating real effects.
 
-Nếu cần sửa trực tiếp, phải xác định các invariant liên quan, phạm vi bản ghi, phiên bản kỳ vọng và bằng chứng trước–sau. Không chỉ dựa vào việc người chạy biết SQL.
+If direct repairs are needed, define affected invariants, record scope, expected versions, and before–after evidence. Do not rely merely on the operator knowing SQL.
 
-### 9.2. Replay phải giữ đúng ý nghĩa
+### 9.2. Replays must preserve exact semantics
 
-Có ít nhất hai việc khác nhau:
+At least two distinct operations exist:
 
-- Xây lại projection từ sự kiện đã có.
-- Thực hiện lại lệnh có thể tạo tác động bên ngoài.
+- Rebuilding a projection from existing events.
+- Re-executing commands capable of producing external effects.
 
-Xây lại một màn hình báo cáo không nên phát lại lệnh hoàn tiền. Tác vụ replay tác động thật cần dùng mã lệnh ổn định và tính duy nhất nghiệp vụ, thay vì tạo ID mới để tránh lỗi trùng.
+Rebuilding a reporting screen should not re-dispatch refund commands. Replay jobs for real effects must use stable command identifiers and business uniqueness, rather than generating new IDs to avoid duplicate errors.
 
-Một cờ `force` chỉ được có nghĩa trong một hợp đồng hẹp. Nó không được mặc nhiên bỏ kiểm tra quyền, ngân sách, phê duyệt, trạng thái và chống trùng cùng lúc.
+A `force` flag may only carry meaning within a narrow contract. It must not implicitly bypass permission, budget, approval, state, and deduplication checks simultaneously.
 
-### 9.3. Transaction cục bộ không bao trùm nhà cung cấp
+### 9.3. Local transactions do not span external providers
 
-Outbox giúp không bỏ mất ý định đã commit trước khi gọi dịch vụ ngoài. Nó không tự bảo đảm tác động bên ngoài xảy ra đúng một lần.
+An outbox prevents losing committed intent before calling external services. It does not guarantee external effects occur exactly once.
 
-Cần kết hợp mã lệnh ổn định, idempotency theo hợp đồng nhà cung cấp, điều kiện chuyển trạng thái và đối soát. Nếu timeout, không tạo lệnh nghiệp vụ mới hoặc giải phóng khoản giữ chỉ vì chưa nhận được kết quả.
+Combine stable command IDs, idempotency per provider contract, state-transition preconditions, and reconciliation. On timeout, do not create a new business command or release holds merely because no response arrived.
 
-Người vận hành xử lý một lệnh chưa rõ kết quả cần nhìn thấy bằng chứng tương ứng. Một nút “thử lại” không được biến tình trạng chưa rõ thành quyền thực hiện thêm lần nữa.
+Operators handling uncertain commands must see the corresponding evidence. A "retry" button must not turn an uncertain status into permission to execute again.
 
-## 10. Thao tác hàng loạt cần một phạm vi được duyệt có thể kiểm chứng
+## 10. Batch operations need a verifiable approved scope
 
-Một người được phép sửa một hồ sơ không tự có quyền sửa một triệu hồ sơ. Batch làm tăng phạm vi thiệt hại và tạo thêm khoảng cách giữa lúc xem trước với lúc thực thi.
+Being permitted to edit one record does not grant permission to edit one million records. Batches amplify blast radius and widen the gap between preview and execution.
 
-Một kế hoạch thay đổi có thể cần:
+A change plan may need:
 
 ~~~text
 batchId
-tenant và phạm vi đối tượng
-hành động cùng giá trị thay đổi
-danh sách hoặc snapshot tập mục tiêu
-phiên bản kỳ vọng của các đối tượng quan trọng
-giới hạn số lượng và tổng giá trị
-người đề nghị và quyết định phê duyệt
-điều kiện dừng, retry và xử lý từng phần
+tenant and object scope
+action along with changed values
+frozen list or snapshot of target set
+expected versions of critical objects
+caps on record count and aggregate value
+proposer and approval decision
+halt, retry, and partial-handling conditions
 ~~~
 
-### 10.1. Xem trước không tự bảo đảm tập dữ liệu lúc chạy
+### 10.1. Previews do not guarantee the dataset at runtime
 
-Nếu bản preview dùng một bộ lọc rồi nhiều giờ sau job chạy lại bộ lọc đó, tập kết quả có thể đã đổi. Người duyệt có thể đã duyệt 100 hồ sơ nhưng job tác động 150 hồ sơ.
+If a preview runs a filter and hours later the job re-runs that filter, the matching set may have changed. Approvers may have approved 100 records while the job affects 150 records.
 
-Có thể đóng băng danh sách và phiên bản cần thiết, hoặc định nghĩa rõ quyền áp dụng cho một tập động cùng giới hạn và điều kiện. Không tự coi preview cũ đã phê duyệt mọi bản ghi tương lai khớp bộ lọc.
+Freeze the target list and required versions, or explicitly define authority to apply to a dynamic set with clear caps and preconditions. Do not treat an old preview as approving every future record matching the filter.
 
-Mỗi đối tượng vẫn cần đúng tenant, quan hệ và trạng thái. Quyền trên dòng đầu tiên không bao phủ phần còn lại.
+Each object still needs exact tenant, relationships, and state. Authority on the first row does not cover the rest.
 
-### 10.2. Batch từng phần phải có trạng thái từng phần
+### 10.2. Partial batches must have partial state
 
-Nếu xử lý theo nhiều transaction, toàn bộ batch không còn nguyên tử. Cần biết mục nào đã hoàn tất, thất bại hoặc chưa rõ kết quả.
+If processed across multiple transactions, the entire batch is no longer atomic. Track which items succeeded, failed, or remain uncertain.
 
-Retry phải dùng định danh ổn định cho từng ý định con, không chạy lại toàn bộ bằng mã mới rồi tạo tác động trùng. Hủy job không tự rollback các tác động đã commit hoặc đã xảy ra bên ngoài.
+Retries must use stable identifiers for each child intent, never re-running everything under new IDs and creating duplicate effects. Cancelling a job does not roll back already committed or externally completed effects.
 
-Response và báo cáo phải phản ánh đúng trạng thái đó. Không báo thành công toàn bộ chỉ vì job đã được đưa vào queue.
+Responses and reports must reflect that state accurately. Do not report full success merely because the job was enqueued.
 
-## 11. Quyền khẩn cấp cần được thiết kế trước
+## 11. Emergency privileges must be designed in advance
 
-**Break-glass** là cơ chế dùng đặc quyền trong tình huống khẩn cấp theo một chính sách đã xác định. Nó không nên là một tham số bí mật cho phép bỏ mọi kiểm soát.
+**Break-glass** is a mechanism for using privileges in emergencies under a defined policy. It must not be a secret parameter disabling all controls.
 
-Một thiết kế có thể quy định:
+A design may specify:
 
-- Ai đủ điều kiện kích hoạt và phải xác thực như thế nào.
-- Hành động, tenant, đối tượng và hạn mức nào được bao phủ.
-- Thời gian hiệu lực và cơ chế tự hết hạn.
-- Điều kiện cần phê duyệt trước hoặc quy trình kiểm tra sau theo loại sự cố.
-- Dấu vết, cảnh báo và người có trách nhiệm xem xét.
-- Những invariant hoặc loại tác động nào vẫn không được bỏ qua.
+- Who is eligible to activate it and how they must authenticate.
+- Which actions, tenants, objects, and limits are covered.
+- Validity window and automatic expiration mechanism.
+- Conditions requiring pre-approval or post-incident review by incident type.
+- Audit trails, alerts, and accountable reviewers.
+- Which invariants or effect types still cannot be bypassed.
 
-Tùy tình huống, chính sách có thể cho phép quy trình khẩn cấp khác quy trình thông thường. Sự khác biệt phải được biểu diễn bằng một quyền và quyết định có phạm vi, không bằng việc tắt toàn bộ validation.
+Depending on the situation, policy may allow an emergency workflow differing from normal workflows. That difference must be expressed as a scoped privilege and decision, not by turning off all validation.
 
-Ví dụ, quyền khẩn cấp dừng một luồng hoàn tiền không tự cho phép ghi thêm tiền vào ví. Quyền giải phóng một số tác vụ không tự cho phép sửa lịch sử chứng minh tác vụ đã được duyệt.
+For instance, emergency permission to halt a refund flow does not grant permission to credit funds into wallets. Permission to release certain stuck tasks does not grant permission to alter history proving tasks were approved.
 
-Quyền hết hạn cần được thực thi tại nơi tạo tác động mới, không chỉ ẩn nút trong giao diện. Credential hoặc bản sao quyền được cấp trong sự cố cũng cần nằm trong cơ chế thu hồi phù hợp.
+Expired privileges must be enforced where new effects are created, not merely by hiding UI buttons. Credentials or permission copies issued during an incident must also fall under appropriate revocation mechanisms.
 
-Cổng quản trị chạy trong trình duyệt vẫn cần bảo vệ phiên và chống giả mạo yêu cầu theo kiến trúc. Việc yêu cầu đến từ một trang quản trị cùng origin không thay thế điều kiện đặc quyền nêu trên.
+Browser-based admin portals still require session protection and request-forgery defense per architecture. Requests arriving from a same-origin admin page do not replace the privilege preconditions above.
 
-## 12. Dấu vết kiểm toán và giới hạn của mô hình tin cậy
+## 12. Audit trails and trust model limits
 
-Đối với một thay đổi có tác động nghiệp vụ, cần trả lời được:
+For a business-impacting change, we must be able to answer:
 
 ~~~text
-Ai khởi phát?
-Ai soạn nội dung?
-Ai duyệt nội dung nào?
-Ai phát hành hoặc thực thi?
-Phạm vi tenant và đối tượng là gì?
-Phiên bản trước và sau là gì?
-Quyết định nào cho phép tác động?
-Kết quả thực tế và tác động bên ngoài là gì?
+Who initiated?
+Who drafted the content?
+Who approved which content?
+Who published or executed?
+What are the tenant and object scopes?
+What were the before and after versions?
+Which decision permitted the effect?
+What were the actual outcome and external effect?
 ~~~
 
-Một chuỗi tương quan cho ví dụ:
+A correlation chain for the example:
 
 ~~~text
 adminRequestId
@@ -480,113 +480,113 @@ adminRequestId
   -> externalTransactionId
 ~~~
 
-Không cần sao chép bí mật hoặc toàn bộ dữ liệu cá nhân vào log. Có thể lưu snapshot được bảo vệ, mã lý do và tham chiếu cần thiết. Quyền đọc bằng chứng cũng phải theo phạm vi.
+Do not copy secrets or full personal data into logs. Protected snapshots, reason codes, and necessary references can be stored. Read permissions for evidence must also be scoped.
 
-### 12.1. Ghi log trong cùng transaction chưa tạo bằng chứng chống mọi sửa đổi
+### 12.1. Logging in the same transaction does not make evidence tamper-proof against everyone
 
-Audit outbox bảo đảm ý định kiểm toán đi cùng thay đổi cục bộ khi cơ chế transaction hoạt động đúng. Nó không ngăn một tài khoản có quyền ghi trực tiếp toàn bộ cơ sở dữ liệu sửa cả dữ liệu lẫn outbox.
+An audit outbox ensures audit intent moves with local changes when transactions work properly. It does not stop an account with direct write access to the entire database from altering both data and outbox.
 
-Tùy mô hình đe dọa, có thể cần lưu bằng chứng ở miền quyền riêng, hạn chế quyền sửa xóa và theo dõi việc chuyển giao. Người thao tác nghiệp vụ không nên đồng thời có quyền xóa dấu vết của chính thao tác đó.
+Depending on the threat model, store evidence in a separate privilege domain, restrict modification/deletion rights, and monitor handoffs. Business operators should not simultaneously hold privileges to erase traces of their own actions.
 
-Nếu một chủ thể kiểm soát cả ứng dụng, cơ sở dữ liệu và toàn bộ nơi lưu bằng chứng, một kiểm tra nằm hoàn toàn trong các thành phần đó không thể tự chứng minh độc lập rằng mọi thứ chưa bị thay đổi. Cần xác định rõ những thành phần và người vận hành nào vẫn được tin, cùng ranh giới kiểm soát bên ngoài nếu mục tiêu yêu cầu.
+If one subject controls the application, database, and all evidence stores, checks wholly inside those components cannot independently prove nothing was altered. Clearly define which components and operators remain trusted, alongside external control boundaries if objectives require them.
 
-Đây là cách đặt mục tiêu bảo vệ có thể kiểm chứng. Không nên hứa rằng một cột chỉ ghi thêm hoặc một bảng audit thông thường tự chống được mọi cấp quản trị hạ tầng.
+This sets verifiable protection goals. Never promise that an append-only column or ordinary audit table defeats all infrastructure-admin levels on its own.
 
-### 12.2. Các tín hiệu đáng điều tra
+### 12.2. Signals worth investigating
 
-- Cấp quyền tạm thời rồi lập tức thay chính sách mở rộng cùng quyền đó.
-- Thay đổi ngưỡng hoặc feature flag gần thời điểm có tác động giá trị lớn.
-- Nhiều lần dùng cờ ép chạy hoặc replay trên cùng giao dịch.
-- Thao tác khác tenant so với phạm vi công việc được ghi nhận.
-- Phiên bản chính sách được dùng nhưng không có publication tương ứng.
-- Tác động tài chính không nối được tới quyết định có thẩm quyền.
-- Khoảng trống lịch sử hoặc thay đổi qua đường ghi không phát dấu vết.
+- Granting temporary privileges and immediately editing policies to widen those privileges.
+- Changing thresholds or feature flags close to high-value effects.
+- Repeatedly using force-run or replay flags on the same transaction.
+- Acting on tenants outside the recorded work scope.
+- Policy versions in use lacking a corresponding publication.
+- Financial effects untraceable to an authoritative decision.
+- History gaps or modifications via write paths emitting no trace.
 
-Các tín hiệu này hỗ trợ điều tra, không tự chứng minh gian lận. Giám sát cũng không thay thế việc chặn quyền và invariant trước khi tác động xảy ra.
+These signals aid investigation; they do not by themselves prove fraud. Monitoring also does not replace enforcing permissions and invariants before effects occur.
 
-## 13. Kiểm thử ranh giới quản trị
+## 13. Testing the administrator control boundary
 
-Thực hiện trên môi trường và dữ liệu được phép. Kiểm thử phải bao phủ API, công cụ vận hành, batch và worker, không chỉ thao tác trên màn hình quản trị.
+Perform testing in authorized environments and data. Tests must cover APIs, operational tools, batches, and workers, not just interactions on admin screens.
 
-| Tình huống | Thao tác kiểm thử | Điều cần chứng minh |
+| Scenario | Test action | What must be proven |
 | --- | --- | --- |
-| Giả đặc quyền | Gửi cờ admin, header vai trò hoặc tenant tự chọn | Không thay thế context và quyền có thẩm quyền |
-| Sai phạm vi | Actor quản trị T1 tác động dữ liệu T2 | Không tạo tác động hoặc tiết lộ dữ liệu trái quyền |
-| Vượt loại hành động | Người soạn gọi endpoint phát hành | Quyền soạn không tự thành quyền phát hành |
-| Tự duyệt | Người soạn dùng tài khoản hoặc vai trò khác của cùng danh tính khi chính sách cấm | Không thỏa điều kiện độc lập |
-| Sửa sau duyệt | Duyệt ngưỡng 2 lên 5 triệu rồi đổi nội dung thành 20 triệu | Phê duyệt cũ không áp dụng |
-| Đổi tenant hoặc thời điểm | Giữ decisionId nhưng thay phạm vi hoặc điều kiện hiệu lực | Binding bị phát hiện không khớp |
-| Tự bỏ bước kiểm soát | Đề xuất chứa cờ không cần duyệt rồi thử dùng cờ đó để phát hành | Quy tắc kiểm soát không bị đề xuất tự vô hiệu |
-| Quyền bị thu hồi | Giữ phiên cũ sau khi mất năng lực quản trị cần thiết | Thao tác mới tuân theo chính sách hiệu lực |
-| Phiên bản nền cũ | Hai đề xuất cùng nền, một bản được phát hành trước | Bản sau không ghi đè thay đổi mới ngoài quy trình |
-| Retry cùng request | Mất phản hồi rồi gửi lại cùng khóa và nội dung | Cùng publication, không thêm tác động |
-| Khóa mới | Gửi khóa khác cho thay đổi đã phát hành | Không nhân bản quyết định phát hành |
-| Lỗi trong transaction | Gây lỗi sau lưu phiên bản nhưng trước cập nhật head hoặc outbox | Không commit trạng thái cục bộ dở dang |
-| Consumer nhận bản cũ | Gửi thông báo phiên bản mới rồi cũ | Không quay lùi tham chiếu hiện hành |
-| Batch đổi tập mục tiêu | Thêm bản ghi khớp filter sau preview | Chỉ tác động đúng phạm vi và giới hạn được duyệt |
-| Job replay | Chạy lại projection và lệnh tài chính | Không phát tác động thật từ luồng chỉ xây lại dữ liệu đọc |
-| Kết quả ngoài chưa rõ | Tác động đã xảy ra nhưng worker nhận timeout | Không tạo lệnh mới hoặc giải phóng quyền lợi sai |
-| Quyền khẩn cấp hết hạn | Thực hiện sau thời hạn hoặc ngoài phạm vi đã cấp | Không tạo tác động đặc quyền mới |
-| Can thiệp lịch sử | Dùng quyền nghiệp vụ thử sửa hoặc xóa bằng chứng | Bị chặn trong mô hình quyền đã thiết kế |
+| Spoofed privileges | Send admin flags, role headers, or self-chosen tenant | Does not replace authoritative context and permissions |
+| Out-of-scope target | T1 admin actor acts on T2 data | No unauthorized effects or data exposure |
+| Action-type escalation | Drafter calls publish endpoint | Drafting permission does not become publishing permission |
+| Self-approval | Drafter uses another account or role of same identity when policy forbids | Does not satisfy independence requirement |
+| Edit after approval | Approve threshold 2 to 5 million then change content to 20 million | Old approval does not apply |
+| Swap tenant or effective time | Keep decisionId while altering scope or validity conditions | Mismatching binding is detected |
+| Self-bypass controls | Proposal includes no-approval flag then tries using it to publish | Control rules cannot be disabled by proposal itself |
+| Revoked privileges | Keep old session after losing required admin capability | New actions follow current validity policy |
+| Stale base version | Two proposals on same base, one published first | Later one does not overwrite new changes outside workflow |
+| Retry same request | Lose response then resend same key and content | Same publication, no extra effects |
+| New key | Send different key for already-published change | Does not duplicate publication decision |
+| Failure mid-transaction | Inject fault after saving version before updating head or outbox | Partial local state is not committed |
+| Consumer receives stale version | Deliver newer then older version notice | Active reference does not regress |
+| Batch target set shifts | Add records matching filter after preview | Acts only within exact approved scope and limits |
+| Replay job | Rerun projection and financial commands | Does not emit real effects from read-rebuilding flows |
+| Uncertain external outcome | Effect occurred externally yet worker timed out | Does not create new command or wrongly release entitlements |
+| Expired emergency privilege | Act after expiration or outside granted scope | No new privileged effects created |
+| Tampering with history | Use business privileges to try editing or deleting evidence | Blocked under designed permission model |
 
-Với cạnh tranh, cần cho các transaction thật sự tranh chấp trên cùng head, thay đổi hoặc ngân sách. Hai request tuần tự không chứng minh được tính nguyên tử. Mock repository không chứng minh khóa, uniqueness hoặc rollback.
+For concurrency, let transactions genuinely contend on the same head, change, or budget. Two sequential requests do not prove atomicity. Mock repositories do not prove locks, uniqueness, or rollback.
 
-Sau mỗi kịch bản, kiểm tra:
+After each scenario, inspect:
 
-- Nội dung và trạng thái của yêu cầu thay đổi.
-- Phê duyệt có đúng binding và người tham gia không.
-- Số publication, phiên bản bất biến và head hiện hành.
-- Bản ghi outbox, kết quả idempotency và lịch sử.
-- Quyết định nghiệp vụ phía sau đã dùng phiên bản nào.
-- Số tác động tài chính thực tế hoặc mô phỏng bên ngoài.
+- Content and state of the change request.
+- Whether approval has exact binding and valid participants.
+- Counts of publications, immutable versions, and active head.
+- Outbox records, idempotency results, and history.
+- Which version downstream business decisions actually used.
+- Actual or simulated external financial effect counts.
 
-Có thể bổ sung kiểm thử sinh chuỗi thao tác: soạn, sửa, gửi duyệt, duyệt, thu hồi, phát hành, retry và rollback. Sau mỗi bước commit, không được xuất hiện một phiên bản có hiệu lực mà thiếu quyết định phù hợp hoặc dùng phê duyệt cho nội dung khác.
+Sequence-generation tests can be added: draft, edit, submit, approve, revoke, publish, retry, and roll back. After every commit step, no active version may appear without a valid decision or using an approval for different content.
 
-## 14. Những cách triển khai dễ biến đặc quyền thành đường tắt
+## 14. Implementations that easily turn privileges into shortcuts
 
-| Cách triển khai | Điều còn thiếu | Hướng hoàn thiện |
+| Implementation pattern | What is missing | Path to completion |
 | --- | --- | --- |
-| Có vai trò admin thì bỏ mọi kiểm tra | Không giới hạn tác động theo hành động và đối tượng | Quyền cụ thể, phạm vi và invariant độc lập |
-| Feature flag không cần duyệt vì chỉ là cấu hình | Flag có thể thay quyền hoặc bỏ quy trình | Phân loại theo tác động và kiểm soát thay đổi tương ứng |
-| Cờ đã duyệt gắn với ID yêu cầu | Nội dung có thể đổi sau duyệt | Binding nội dung, phạm vi và phiên bản |
-| Người sửa được tự đổi quy tắc duyệt | Đề xuất có thể tự mở quyền | Quy tắc kiểm soát nằm trong phạm vi được bảo vệ riêng |
-| Direct SQL được coi là ngoại lệ mặc định | Bỏ qua sổ, quan hệ và trạng thái | Sửa chữa có kế hoạch, invariant và bằng chứng |
-| Replay bằng ID mới để tránh lỗi trùng | Có thể tạo thêm tác động thật | Giữ định danh ý định và tính duy nhất nghiệp vụ |
-| Log nằm cùng quyền sửa dữ liệu | Cùng chủ thể có thể sửa cả bằng chứng | Tách quyền và miền lưu theo mô hình đe dọa |
-| Rollback tự động không cần đánh giá | Có thể mở lại quyền nguy hiểm | Quyết định mới có tham chiếu và điều kiện |
-| Preview batch được coi là phê duyệt mọi kết quả tương lai | Tập đối tượng có thể thay đổi | Snapshot hoặc quyền tập động có giới hạn rõ |
-| Outbox phát xong thì báo mọi nơi đã đổi | Consumer có thể trễ hoặc lỗi | Theo dõi phiên bản và trạng thái lan truyền phù hợp |
+| Having admin role skips all checks | Does not bound impact by action and object | Explicit permissions, scope, and independent invariants |
+| Feature flags need no approval because they are just config | Flags can alter permissions or skip workflows | Classify by impact and apply matching change control |
+| Approved flag tied only to request ID | Content can change after approval | Bind content, scope, and version |
+| Editors can alter approval rules themselves | Proposals can grant themselves authority | Control rules live in separately protected scope |
+| Direct SQL treated as default exception | Bypasses ledgers, relationships, and state | Planned remediation, invariants, and evidence |
+| Replay with new IDs to avoid duplicate errors | Can create additional real effects | Keep intent identity and business uniqueness |
+| Logs sit under same edit privileges as data | Same subject can alter evidence too | Separate privileges and storage domains per threat model |
+| Automatic rollback without review | Can reopen dangerous privileges | New decision with references and preconditions |
+| Batch preview treated as approving all future matches | Target set can shift | Snapshots or dynamic-set authority with clear limits |
+| Outbox emitted means everywhere updated | Consumers may lag or fail | Track versions and propagation status properly |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-check exercises
 
-### Bài 1: người cấu hình không trực tiếp hoàn tiền
+### Exercise 1: configurator who does not directly issue refunds
 
-Một quản trị viên không có quyền hoàn tiền nhưng có thể tắt yêu cầu duyệt tài chính. Sau đó một luồng thông thường hoàn khoản vượt ngưỡng cũ.
+An administrator lacks refund permission yet can turn off finance-approval requirements. Afterward, a normal flow refunds an amount exceeding the old threshold.
 
-**Gợi ý trả lời:** khả năng thay điều kiện cấp phép là một quyền có tác động nghiệp vụ. Cần kiểm soát việc sửa chính sách, phê duyệt độc lập khi áp dụng và truy nguyên phiên bản đã cho phép tác động. Không chỉ bảo vệ endpoint trực tiếp chuyển tiền.
+**Answer hint:** the ability to alter entitlement conditions is a business-impacting privilege. Control policy edits, require independent approval where applicable, and trace which version permitted the effect. Do not protect only the endpoint that directly moves money.
 
-### Bài 2: yêu cầu đã duyệt nhưng nội dung được sửa
+### Exercise 2: approved request with edited content
 
-Người duyệt chấp thuận thay đổi cho T1. Trước phát hành, người soạn đổi tenant đích sang T2 nhưng giữ nguyên decisionId.
+An approver approves a change for T1. Before publishing, the drafter switches the target tenant to T2 while keeping the same `decisionId`.
 
-**Gợi ý trả lời:** phê duyệt phải ràng buộc tenant cùng toàn bộ nội dung có ảnh hưởng. Thay phạm vi làm binding không còn phù hợp và cần xử lý lại theo workflow. Quyền phát hành cũng phải được kiểm tra trên đúng tenant đích.
+**Answer hint:** approval must bind tenant together with all impactful content. Changing scope invalidates the binding and requires re-processing through the workflow. Publishing rights must also be checked on the exact target tenant.
 
-### Bài 3: lệnh hoàn treo và nút ép chạy
+### Exercise 3: stuck refund command and force-retry button
 
-Nhà cung cấp có thể đã hoàn tiền nhưng worker timeout. Người vận hành bấm “force retry”, công cụ tạo mã lệnh mới và gửi tiếp.
+The provider may have refunded the money yet the worker timed out. An operator clicks "force retry," and the tool generates a new command ID and sends it again.
 
-**Gợi ý trả lời:** chưa rõ kết quả không phải một quyết định cho hoàn thêm. Cần dùng mã lệnh ổn định, truy vấn hoặc retry theo hợp đồng, giữ ngân sách và đối soát. Cờ ép chạy không được bỏ tính duy nhất của tác động nghiệp vụ.
+**Answer hint:** an uncertain outcome is not a decision to refund again. Use a stable command ID, query or retry per contract, hold budget, and reconcile. A force-run flag must never bypass business-effect uniqueness.
 
-### Bài 4: một bảng audit có đủ không?
+### Exercise 4: is a single audit table sufficient?
 
-Người vận hành có thể sửa toàn bộ bảng nghiệp vụ và bảng audit trong cùng cơ sở dữ liệu. Thiết kế tuyên bố bảng audit bảo đảm mọi thay đổi đều không thể che giấu.
+An operator can edit all business tables and the audit table in the same database. The design claims the audit table ensures all changes are impossible to conceal.
 
-**Gợi ý trả lời:** tuyên bố vượt quá mô hình quyền. Nếu cùng chủ thể sửa được dữ liệu và bằng chứng, cần giới hạn quyền hoặc bằng chứng ở một ranh giới độc lập phù hợp. Cũng phải xác định rõ mức quản trị hạ tầng nào được tin; một kiểm tra nội bộ không tự bảo vệ trước mọi chủ thể kiểm soát toàn bộ môi trường.
+**Answer hint:** the claim exceeds the permission model. If the same subject can edit both data and evidence, restrict permissions or place evidence in an appropriate independent boundary. Also define clearly which infrastructure-admin level is trusted; an internal check cannot protect against a subject controlling the entire environment.
 
-## 16. Các điểm cần ghi nhớ
+## 16. Key takeaways
 
-Ranh giới quản trị bảo vệ nơi đặc quyền kỹ thuật và khả năng sửa cấu hình trở thành quyền thay đổi kết quả nghiệp vụ. Tên vai trò hoặc vị trí trong mạng không đủ xác định một thao tác có được phép hay không.
+The administrator control boundary protects where technical privileges and configuration editing capabilities become authority to alter business outcomes. Role names or network locations are insufficient to determine whether an operation is permitted.
 
-Một thiết kế có thể kiểm chứng cần quyền theo hành động và đối tượng, phạm vi tenant, tách biệt nhiệm vụ, phê duyệt gắn nội dung, phiên bản bất biến và ranh giới thực thi nhất quán. Job, batch, direct SQL, quyền khẩn cấp và tác vụ replay đều phải được đặt trong mô hình đó.
+A verifiable design requires permissions by action and object, tenant scoping, separation of duties, content-bound approvals, immutable versions, and consistent enforcement boundaries. Jobs, batches, direct SQL, emergency privileges, and replay tasks must all sit inside that model.
 
-Câu hỏi cốt lõi là: **Đặc quyền này cho phép tác động gì, trong phạm vi nào, dựa trên quyết định nào, và điều gì ngăn nó tự mở rộng thành quyền bỏ qua chính các quy tắc đang bảo vệ nghiệp vụ?**
+The core question is: **What effect does this privilege permit, within what scope, based on which decision, and what prevents it from expanding itself into permission to bypass the very rules protecting the business?**

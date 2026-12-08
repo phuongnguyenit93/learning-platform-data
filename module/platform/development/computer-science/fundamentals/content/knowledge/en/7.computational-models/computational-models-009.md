@@ -1,308 +1,308 @@
-# Phân biệt bài toán không thể giải tổng quát với bài toán quá tốn tài nguyên
+# Distinguishing Generally Unsolvable Problems from Resource-Intensive Problems
 
-## 1. Hai giới hạn rất khác nhau của tính toán
+## 1. Two Very Different Limits of Computation
 
-Hãy tưởng tượng hai yêu cầu:
+Imagine two requirements:
 
-1. “Cho một tập hàng nghìn điểm giao hàng, tìm hành trình ngắn nhất ghé qua tất cả các điểm rồi quay về nơi xuất phát.”
-2. “Cho mã nguồn của một chương trình bất kỳ và dữ liệu đầu vào bất kỳ, hãy luôn trả lời đúng chương trình đó có dừng hay sẽ chạy mãi.”
+1. "Given a set of thousands of delivery stops, find the shortest tour visiting every stop and returning to the origin."
+2. "Given the source code of any program and any input data, always answer accurately whether that program halts or runs forever."
 
-Cả hai đều có thể khiến người lập trình cảm thấy “máy tính không giải nổi”. Nhưng nguyên nhân khác nhau về bản chất.
+Both can make a programmer feel "the computer cannot solve this." Yet their root causes differ fundamentally.
 
-Với bài toán hành trình trên một tập điểm hữu hạn và các chi phí đã được xác định rõ, có thể **liệt kê mọi hành trình hợp lệ**, tính chi phí và chọn hành trình ngắn nhất. Thuật toán vét cạn có thể cần thời gian cực lớn, nhưng **về mặt lý thuyết nó kết thúc** và cho kết quả chính xác.
+For the tour problem on a finite set of stops with well-defined costs, we can **enumerate every valid tour**, compute its cost, and pick the shortest one. Brute-force search might take an enormous amount of time, yet **in theory it terminates** and gives the exact answer.
 
-Ngược lại, **bài toán dừng (Halting Problem)** ở yêu cầu thứ hai không có thuật toán tổng quát nào có thể luôn trả lời đúng “dừng/không dừng” và tự kết thúc trên **mọi** chương trình cùng **mọi** đầu vào, trong mô hình tính toán thông thường như máy Turing. Đây là một **giới hạn về khả năng tính toán**, không chỉ là thiếu phần cứng mạnh hoặc thuật toán tốt.
+By contrast, the **Halting Problem** in the second requirement has no general algorithm that can always answer "halts / does not halt" rightly and terminate on **all** programs and **all** inputs, in standard models of computation such as Turing machines. This is a **limit on computability**, not merely a lack of faster hardware or better algorithms.
 
-Hai câu hỏi nền tảng cần được tách riêng:
+Two foundational questions must be kept separate:
 
-- **Tính tính được và tính quyết định được (computability/decidability):** có tồn tại một thuật toán tổng quát giải đúng bài toán cho mọi đầu vào hợp lệ và kết thúc trong thời gian hữu hạn hay không?
-- **Độ phức tạp và tính khả thi (complexity/tractability):** nếu có thuật toán, lượng thời gian và bộ nhớ cần dùng tăng nhanh đến mức nào theo kích thước đầu vào?
+- **Computability and decidability:** does a general algorithm exist that solves the problem accurately for all valid inputs and halts in finite time?
+- **Complexity and tractability:** if an algorithm exists, how rapidly do required time and memory grow with input size?
 
-Bài học thuộc chương **Mô hình tính toán** của nền tảng khoa học máy tính. Nó kết nối logic, thuật toán, cấu trúc dữ liệu, độ phức tạp với cách phần mềm chạy trên CPU, hệ điều hành, mạng và cơ sở dữ liệu. Mục tiêu là hiểu đúng **ranh giới của giải thuật** trước khi lựa chọn cách triển khai.
+This lesson belongs to the **Models of Computation** chapter of computer science fundamentals. It connects logic, algorithms, data structures, and complexity to how software runs on CPUs, operating systems, networks, and databases. The goal is to understand the **boundaries of algorithms** before choosing an implementation approach.
 
-## 2. Để so sánh, cần phát biểu bài toán thật chính xác
+## 2. To Compare Properly, State the Problem Precisely
 
-Một **bài toán tính toán (computational problem)** là một yêu cầu xác định đầu ra cần tính từ những đầu vào hợp lệ. Ta phải nêu rõ **miền đầu vào**, **kiểu đầu ra** và **điều kiện để kết quả được coi là đúng**.
+A **computational problem** is a requirement specifying the output to compute from valid inputs. We must state the **input domain**, **output type**, and **conditions for an answer to be considered correct**.
 
-Ví dụ:
+Examples:
 
-| Yêu cầu | Miền đầu vào | Kết quả mong muốn |
+| Requirement | Input domain | Desired output |
 | --- | --- | --- |
-| Tìm số lớn nhất | Dãy hữu hạn không rỗng các số nguyên có biểu diễn xác định | Một phần tử lớn nhất |
-| Kiểm tra đường đi | Đồ thị hữu hạn, hai đỉnh `s`, `t` | Có/không có đường từ `s` đến `t` |
-| Quyết định SAT | Công thức Boolean hữu hạn | Có/không có phép gán làm công thức đúng |
-| Tìm chu trình du lịch ngắn nhất | Đồ thị hữu hạn với trọng số nguyên xác định | Một hành trình hợp lệ có tổng trọng số nhỏ nhất |
-| Bài toán dừng tổng quát | Mã chương trình bất kỳ và đầu vào của nó | Chương trình có dừng hay không |
+| Find maximum | Non-empty finite sequence of integers with defined representation | A maximum element |
+| Check path existence | Finite graph, two vertices `s`, `t` | Yes/no whether a path from `s` to `t` exists |
+| Decide SAT | Finite Boolean formula | Yes/no whether an assignment makes the formula true |
+| Find shortest traveling tour | Finite graph with defined integer weights | A valid tour of minimum total weight |
+| General halting problem | Any program code and its input | Whether the program halts or not |
 
-Nếu không nói rõ miền đầu vào, hai người có thể dùng cùng tên một bài toán nhưng thực ra giải **hai bài toán khác nhau**.
+Without specifying the input domain, two people might use the same problem name while actually solving **two different problems**.
 
-Ví dụ, “chương trình có dừng không?” có thể chỉ hỏi các chương trình **không có vòng lặp và không có đệ quy**, hoặc hỏi **mọi chương trình trong một ngôn ngữ đủ sức mô phỏng máy Turing**. Trường hợp đầu có thể phân tích được trong một mô hình hữu hạn phù hợp; trường hợp tổng quát là không quyết định được.
+For example, "does the program halt?" might ask only about programs **with no loops and no recursion**, or about **every program in a language expressive enough to simulate Turing machines**. The first case is analyzable in an appropriate finite model; the general case is undecidable.
 
-### 2.1. Bài toán quyết định và bài toán tìm kiếm
+### 2.1. Decision Problems vs. Search Problems
 
-**Bài toán quyết định (decision problem)** yêu cầu kết quả dạng **Có/Không**. Ví dụ: “Có một chu trình đi qua mọi thành phố với tổng chi phí không vượt `B` không?”
+A **decision problem** requires a **Yes/No** answer. Example: "Is there a tour visiting all cities with total cost at most `B`?"
 
-**Bài toán tìm kiếm (search problem)** yêu cầu tìm một đối tượng đáp ứng điều kiện. Ví dụ: “Hãy đưa ra một chu trình có chi phí không vượt `B`, nếu có.”
+A **search problem** asks to find an object meeting a condition. Example: "Produce a tour with cost at most `B`, if one exists."
 
-**Bài toán tối ưu (optimization problem)** yêu cầu tìm phương án tốt nhất, ví dụ “chu trình có chi phí thấp nhất”.
+An **optimization problem** asks for the best solution, e.g., "a tour with minimum cost."
 
-Phân biệt này hữu ích vì các lớp độ phức tạp **P, NP, NP-complete** được định nghĩa chuẩn cho **bài toán quyết định**. Để phân tích bài toán tối ưu, người ta thường xét phiên bản quyết định tương ứng hoặc dùng các khái niệm độ phức tạp dành cho bài toán tìm kiếm/tối ưu.
+This distinction helps because complexity classes **P, NP, NP-complete** are defined natively for **decision problems**. To analyze an optimization problem, one typically studies its corresponding decision version or uses complexity notions tailored for search/optimization.
 
-### 2.2. Mã hóa đầu vào thành chuỗi hữu hạn
+### 2.2. Encoding Inputs as Finite Strings
 
-Trong lý thuyết tính toán cổ điển, đầu vào thường được mã hóa thành **chuỗi hữu hạn trên một bảng chữ cái hữu hạn**, chẳng hạn dãy bit. Số `n` trong phân tích độ phức tạp thường là **độ dài bản mã đầu vào**, không mặc nhiên bằng giá trị số học lớn nhất xuất hiện trong dữ liệu.
+In classical computation theory, inputs are typically encoded as **finite strings over a finite alphabet**, such as bit strings. The `n` in complexity analysis usually refers to **the length of the encoded input**, not automatically the largest numeric value appearing in the data.
 
-Ví dụ, số nguyên `N` trong hệ nhị phân cần khoảng \(\lfloor\log_2 N\rfloor+1\) bit khi `N>0`. Vì vậy thuật toán chạy `O(N)` bước có thể thực chất là **thời gian hàm mũ theo số bit của N**.
+For instance, integer `N` in binary needs roughly \(\lfloor\log_2 N\rfloor+1\) bits for `N>0`. Thus an algorithm taking `O(N)` steps can actually be **exponential time in the number of bits of N**.
 
-Một đầu vào hữu hạn không nhất thiết làm việc tìm lời giải trở nên dễ: số đầu vào có thể dài tùy ý và chương trình có thể chạy với lượng thời gian không bị chặn trước.
+Finite inputs do not automatically make finding a solution easy: inputs can be arbitrarily long and programs can take unbounded amounts of time.
 
-## 3. Thuật toán tổng quát có nghĩa là gì?
+## 3. What Does a General Algorithm Mean?
 
-Một **thuật toán** theo nghĩa lý thuyết là một phương pháp tính toán có các bước xác định, có thể thực thi trong một mô hình tính toán đã chỉ rõ.
+An **algorithm** in the theoretical sense is a computational method with well-defined steps executable within a specified model of computation.
 
-Đối với **thuật toán quyết định**, yêu cầu mạnh nhất thường là:
+For a **decision algorithm**, the strongest requirement is typically:
 
-1. Nhận mọi đầu vào thuộc miền được định nghĩa.
-2. **Luôn kết thúc** sau hữu hạn bước với mọi đầu vào đó.
-3. Trả lời **đúng** Có hoặc Không theo đặc tả.
+1. Accept every input belonging to the defined domain.
+2. **Always terminate** after finitely many steps on every such input.
+3. Answer **accurately** Yes or No per specification.
 
-Một thuật toán đáp ứng cả ba điều kiện được gọi là một **bộ quyết định (decider)** cho bài toán.
+An algorithm meeting all three conditions is called a **decider** for the problem.
 
-Có những chương trình **đúng mỗi khi chúng trả lời** nhưng có thể không bao giờ kết thúc trên một số đầu vào. Những chương trình ấy không phải bộ quyết định cho bài toán tổng quát.
+Some programs are **right whenever they answer**, yet may never finish on some inputs. Such programs are not deciders for the general problem.
 
-### 3.1. “Chưa tìm thấy lời giải” không có nghĩa “không có lời giải”
+### 3.1. "Not Found Yet" Does Not Mean "Does Not Exist"
 
-Xét chương trình thử lần lượt các số tự nhiên để tìm `x` thỏa một vị từ `P(x)`:
+Consider a program testing natural numbers sequentially to find `x` satisfying predicate `P(x)`:
 
 ~~~text
 x := 0
-lặp:
-    nếu P(x) đúng:
-        trả về x
+loop:
+    if P(x) is true:
+        return x
     x := x + 1
 ~~~
 
-Nếu tồn tại nhân chứng và mỗi phép kiểm tra `P(x)` kết thúc, chương trình cuối cùng có thể tìm thấy. Nhưng nếu **không có nhân chứng**, vòng lặp có thể chạy mãi. Việc đã thử một tỷ giá trị mà chưa thấy nhân chứng không chứng minh rằng **không có** nhân chứng.
+If a witness exists and each check `P(x)` terminates, the program eventually finds it. Yet if **no witness exists**, the loop runs forever. Testing a billion values without finding a witness does not prove **no** witness exists.
 
-Trong các bài toán tổng quát, sự khác nhau giữa:
+In general problems, the difference between:
 
-- **Có cách xác nhận một trường hợp Có khi tìm thấy chứng cứ**, và
-- **Có cách luôn phân xử Có hoặc Không trong thời gian hữu hạn**
+- **Having a way to confirm Yes when evidence is found**, and
+- **Having a way to always adjudicate Yes or No in finite time**
 
-là một ranh giới quan trọng.
+is a crucial boundary.
 
-### 3.2. Không nên đồng nhất “vô hạn thời gian” với “không quyết định được”
+### 3.2. Do Not Equate "Astronomical Time" with "Undecidable"
 
-Một chương trình có thể chạy quá lâu, một phép tìm kiếm có thể duyệt số lượng trường hợp lớn hơn số hạt trong vũ trụ, nhưng nếu tồn tại một thuật toán dừng đúng trên mọi đầu vào thì bài toán ấy vẫn **quyết định được** về mặt lý thuyết.
+A program might run far too long, and a search might inspect more cases than atoms in the universe, yet if an algorithm exists that halts accurately on all inputs, the problem remains **theoretically decidable**.
 
-Ngược lại, nếu một bài toán **không quyết định được**, tăng ngân sách thời gian hoặc bộ nhớ mà vẫn yêu cầu một thuật toán tổng quát luôn đúng và luôn dừng sẽ **không** giải quyết được rào cản logic.
+Conversely, if a problem is **undecidable**, increasing time or memory budgets while still demanding a general always-correct, always-halting algorithm will **not** overcome the logical barrier.
 
-## 4. Mô hình tính toán và luận đề Church–Turing
+## 4. Models of Computation and the Church–Turing Thesis
 
-Để nói điều gì “tính được”, phải có mô hình chính thức cho khái niệm **phương pháp tính toán**.
+To speak rigorously about what is "computable," we need a formal model of a **computational method**.
 
-Một mô hình cổ điển là **máy Turing**: một bộ điều khiển hữu hạn trạng thái có thể đọc, ghi và di chuyển trên một băng ký hiệu trừu tượng. Máy này lý tưởng hóa việc tính toán thành các bước rời rạc với bộ nhớ có thể mở rộng khi cần.
+A classic model is the **Turing machine**: a finite-state control unit that can read, write, and move along an abstract symbol tape. This machine idealizes computation into discrete steps with memory expandable as needed.
 
-Các mô hình khác như **hàm đệ quy**, **lambda calculus** và nhiều hệ lập trình tổng quát có thể biểu diễn cùng lớp các hàm tính được trong cách hiểu chuẩn. **Luận đề Church–Turing** phát biểu rằng các hàm có thể tính bằng một phương pháp hiệu quả theo nghĩa trực giác đều thuộc lớp hàm tính được bởi máy Turing.
+Other models such as **recursive functions**, **lambda calculus**, and many general programming systems express the exact same class of computable functions under standard interpretations. The **Church–Turing thesis** states that functions computable by an intuitive effective method belong to the class computable by Turing machines.
 
-Hai lưu ý:
+Two reminders:
 
-- Đây là **luận đề liên hệ một khái niệm trực giác với mô hình hình thức**, không phải một định lý có thể chứng minh chỉ từ định nghĩa máy Turing.
-- Các kết quả “không quyết định được” được chứng minh **trong một mô hình**; chúng được áp dụng rộng rãi vì các mô hình tính toán thông dụng có năng lực tương đương đối với tính tính được, trong những giả định thích hợp.
+- This is a **thesis linking an intuitive concept to a formal model**, not a theorem provable solely from the Turing machine definition.
+- "Undecidable" results are proven **within a model**; they apply broadly because standard general models of computation have equivalent power for computability under suitable assumptions.
 
-Máy Turing không mô tả chính xác cache CPU, thời gian mạng hoặc hiệu năng ổ cứng. Nó là **mô hình để nghiên cứu khả năng tính toán và các giới hạn căn bản**, còn khi phân tích chi phí thực tế cần tính đến kiến trúc và môi trường chạy.
+A Turing machine does not accurately model CPU caches, network latency, or disk performance. It is a **model for studying computability and fundamental limits**, whereas real cost analysis requires accounting for architecture and runtime environment.
 
-### 4.1. Hệ thống hữu hạn khác với máy có đầu vào dài tùy ý
+### 4.1. Finite Systems vs. Arbitrary-Length Inputs
 
-Máy tính vật lý có RAM và thời gian hữu hạn. Lý thuyết xét các thuật toán có thể xử lý đầu vào **dài tùy ý**, dù mỗi đầu vào cụ thể là hữu hạn.
+Physical computers have finite RAM and finite time. Theory examines algorithms able to handle inputs of **arbitrary length**, even though each individual input is finite.
 
-Nếu ta cố định một tập **hữu hạn** những đầu vào và mỗi đầu vào đã có một đáp án Có/Không xác định, về mặt toán học có thể mã hóa tất cả đáp án trong một bảng tra hữu hạn. Nhưng bảng ấy có thể không xây dựng được trên thực tế và không đem lại một thuật toán cho **mọi kích thước đầu vào**. Giới hạn lý thuyết xuất hiện khi yêu cầu một phương pháp **đồng nhất, tổng quát** cho cả họ đầu vào không bị chặn kích thước.
+If we fix a **finite** set of inputs and each already has a fixed Yes/No answer, mathematically all answers can be encoded in a finite lookup table. Yet that table might be infeasible to construct and gives no algorithm for **all input sizes**. Theoretical limits appear when requiring a **uniform, general** method for an entire unbounded family of inputs.
 
-## 5. “Quyết định được”, “nhận biết được”, “không quyết định được”
+## 5. "Decidable," "Recognizable," "Undecidable"
 
-Trong các bài toán quyết định trên chuỗi hữu hạn, ta thường xem những đầu vào có đáp án Có như một **ngôn ngữ hình thức** `L`.
+In decision problems over finite strings, we often treat inputs with answer Yes as a **formal language** `L`.
 
-### 5.1. Bài toán quyết định được
+### 5.1. Decidable Problems
 
-Bài toán **quyết định được (decidable)** nếu có thuật toán kết thúc và trả lời đúng Có/Không với **mọi** đầu vào.
+A problem is **decidable** if an algorithm exists that terminates and returns accurate Yes/No for **all** inputs.
 
-Ví dụ, cho đồ thị hữu hạn và hai đỉnh, thuật toán BFS có thể quyết định có đường đi giữa chúng hay không. Với `V` đỉnh và `E` cạnh, BFS có thời gian `O(V+E)` theo cách biểu diễn danh sách kề thông dụng, bỏ qua chi phí mã hóa chi tiết.
+For instance, given a finite graph and two vertices, BFS decides whether a path exists between them. With `V` vertices and `E` edges, BFS takes `O(V+E)` time under the standard adjacency-list representation, ignoring detailed encoding costs.
 
-### 5.2. Bài toán nhận biết được
+### 5.2. Recognizable Problems
 
-Một ngôn ngữ `L` được gọi là **nhận biết được bởi máy Turing** (*Turing-recognizable*, còn gọi là **semi-decidable**, hoặc **đệ quy liệt kê được** trong thuật ngữ truyền thống) nếu có chương trình:
+A language `L` is called **Turing-recognizable** (also **semi-decidable**, or **recursively enumerable** in classical terminology) if a program exists such that:
 
-- Trên đầu vào thuộc `L`: **chắc chắn dừng và chấp nhận**.
-- Trên đầu vào không thuộc `L`: có thể dừng và từ chối, **hoặc chạy mãi**.
+- On inputs in `L`: **definitely halts and accepts**.
+- On inputs not in `L`: may halt and reject, **or run forever**.
 
-Điều kiện này yếu hơn quyết định được. Một chương trình chạy mô phỏng cho đến khi thấy dấu hiệu “Có” có thể nhận biết các trường hợp Có nhưng không thể kết luận Không sau một thời hạn bất kỳ.
+This condition is weaker than decidable. A program running a simulation until seeing a "Yes" signal can recognize Yes cases yet cannot conclude No after any arbitrary timeout.
 
-Mọi bài toán quyết định được đều nhận biết được, nhưng **không phải** bài toán nhận biết được nào cũng quyết định được.
+Every decidable problem is recognizable, yet **not** every recognizable problem is decidable.
 
-### 5.3. Khi cả Có lẫn Không đều có cách nhận biết
+### 5.3. When Both Yes and No Are Recognizable
 
-Một kết quả căn bản là:
+A fundamental result states:
 
-> Một ngôn ngữ `L` quyết định được **khi và chỉ khi** cả `L` lẫn phần bù của `L` đều nhận biết được.
+> A language `L` is decidable **if and only if** both `L` and its complement are recognizable.
 
-Chiều quan trọng: nếu có một chương trình nhận biết Có và một chương trình khác nhận biết Không, ta có thể **mô phỏng xen kẽ từng bước** của hai chương trình. Vì đầu vào thuộc chính xác một trong hai tập, cuối cùng sẽ có một bộ nhận biết chấp nhận; khi ấy ta trả lời tương ứng.
+The key direction: given a program recognizing Yes and another recognizing No, we can **interleave simulation step by step** between them. Because every input belongs to exactly one of the two sets, one recognizer will eventually accept; we then answer accordingly.
 
-Không được chạy bộ thứ nhất đến khi nó dừng rồi mới thử bộ thứ hai, vì bộ thứ nhất có thể chạy mãi. Chính kỹ thuật **xen kẽ (dovetailing)** bảo đảm tiến triển ở cả hai nhánh.
+We must not run the first recognizer to completion before starting the second, because the first might loop forever. **Dovetailing** ensures progress on both branches.
 
-### 5.4. Bảng so sánh năng lực
+### 5.4. Power Comparison Table
 
-| Kiểu bài toán | Với đầu vào Có | Với đầu vào Không | Bảo đảm thuật toán quyết định tổng quát? |
+| Problem type | On Yes inputs | On No inputs | Guarantees general decider? |
 | --- | --- | --- | --- |
-| Quyết định được | Dừng, trả lời Có | Dừng, trả lời Không | **Có** |
-| Nhận biết được nhưng không quyết định được | Có cách nhận biết dừng khi Có | Bộ nhận biết có thể chạy mãi khi Không | **Không** |
-| Không nhận biết được | Không tồn tại bộ nhận biết thỏa yêu cầu cho mọi trường hợp Có | Không có bảo đảm nhận biết tổng quát | **Không** |
+| Decidable | Halts, answers Yes | Halts, answers No | **Yes** |
+| Recognizable yet undecidable | Has a recognizer halting on Yes | Recognizer may loop forever on No | **No** |
+| Unrecognizable | No recognizer meets criteria across all Yes cases | No general recognition guarantee | **No** |
 
-“Không quyết định được” **không có nghĩa không có ví dụ nào giải được**; có những đầu vào cụ thể vẫn có thể xác định kết quả bằng lập luận hoặc chạy chương trình.
+"Undecidable" **does not mean no individual instance can be solved**; specific inputs can still have their outcomes determined by reasoning or execution.
 
-## 6. Bài toán dừng: ví dụ kinh điển của điều không thể quyết định tổng quát
+## 6. The Halting Problem: Classic Example of General Undecidability
 
-**Bài toán dừng (Halting Problem)** hỏi:
+The **Halting Problem** asks:
 
-> Cho mô tả một chương trình `P` đủ tổng quát và một đầu vào `x`, chương trình `P(x)` có cuối cùng kết thúc hay không?
+> Given a description of a sufficiently general program `P` and an input `x`, does `P(x)` eventually halt?
 
-Ta biểu diễn tập các cặp dừng là:
+We denote the set of halting pairs as:
 
 \[
-HALT=\{\langle P,x\rangle\mid P\text{ dừng trên đầu vào }x\}.
+HALT=\{\langle P,x\rangle\mid P\text{ halts on input }x\}.
 \]
 
-Ký hiệu \(\langle P,x\rangle\) là một cách mã hóa cặp **chương trình và dữ liệu đầu vào** thành chuỗi hữu hạn để máy có thể xử lý.
+The notation \(\langle P,x\rangle\) encodes a **program and input data** pair as a finite string so a machine can process it.
 
-### 6.1. Vì sao chỉ chạy thử không quyết định được?
+### 6.1. Why Testing Execution Alone Cannot Decide It
 
-Có thể mô phỏng `P(x)`:
+We can simulate `P(x)`:
 
-- Nếu nó dừng, ta quan sát được và kết luận **Có**.
-- Nếu chưa dừng sau 1 giây, 1 giờ hoặc 1 triệu tỷ bước, ta vẫn chưa biết liệu nó **sắp dừng** hay **không bao giờ dừng**.
+- If it halts, we observe it and conclude **Yes**.
+- If it has not halted after 1 second, 1 hour, or a quadrillion steps, we still do not know whether it **is about to halt** or **will never halt**.
 
-Do đó cách mô phỏng đơn thuần **nhận biết** được các cặp thuộc `HALT`, nhưng không trả lời Không một cách tổng quát.
+Thus simple simulation **recognizes** pairs in `HALT`, yet cannot answer No in general.
 
-### 6.2. Chứng minh không quyết định được bằng đường chéo
+### 6.2. Undecidability Proof via Diagonalization
 
-Giả sử để phản chứng rằng tồn tại thuật toán hoàn hảo `H(program, input)`:
+Suppose for contradiction that a perfect algorithm `H(program, input)` exists:
 
-- `H` **luôn dừng**.
-- `H` trả về `True` khi chương trình `program` dừng trên `input`.
-- `H` trả về `False` khi chương trình ấy chạy mãi.
+- `H` **always halts**.
+- `H` returns `True` when `program` halts on `input`.
+- `H` returns `False` when it runs forever.
 
-Dùng chính `H` để xây một chương trình `D` có hành vi “đi ngược lại dự đoán”:
+Use `H` to construct a program `D` behaving "contrary to prediction":
 
 ~~~python
-# MÃ GIẢ: H được giả định tồn tại, không phải hàm Python có thật.
+# PSEUDOCODE: H is assumed to exist, not a real Python function.
 def D(program_code):
     if H(program_code, program_code):
         while True:
             pass
     else:
-        return "da dung"
+        return "halted"
 ~~~
 
-Trong mô hình lý thuyết, `D` là một chương trình hợp lệ và có một mã mô tả hữu hạn, gọi là `d`. Hãy xét **chính chương trình D trên đầu vào d**, tức `D(d)`.
+In the theoretical model, `D` is a valid program with a finite description code, call it `d`. Consider **program D itself on input d**, i.e., `D(d)`.
 
-- **Trường hợp 1:** `H(d,d) = True`. `H` dự đoán `D(d)` dừng. Nhưng theo định nghĩa `D`, nó vào vòng lặp vô hạn, **không dừng**. Dự đoán sai.
-- **Trường hợp 2:** `H(d,d) = False`. `H` dự đoán `D(d)` không dừng. Nhưng `D` đi vào nhánh `else` và **dừng**. Dự đoán cũng sai.
+- **Case 1:** `H(d,d) = True`. `H` predicts `D(d)` halts. By `D`'s definition, it enters an infinite loop and **does not halt**. Prediction is wrong.
+- **Case 2:** `H(d,d) = False`. `H` predicts `D(d)` does not halt. By `D`'s definition, it enters the `else` branch and **halts**. Prediction is also wrong.
 
-Cả hai khả năng đều mâu thuẫn với giả thiết `H` luôn đúng. Vậy **không tồn tại bộ quyết định tổng quát** như `H` cho mọi chương trình và mọi đầu vào.
+Both possibilities contradict the assumption that `H` is always right. Hence **no general decider** like `H` exists for all programs and all inputs.
 
-Điều quan trọng của chứng minh là **tự tham chiếu thông qua mã chương trình** và mâu thuẫn với yêu cầu “luôn đúng, luôn dừng”. Nó không phụ thuộc vào CPU chậm hay tập dữ liệu quá lớn.
+The essence of the proof is **self-reference through program code** contradicting the "always right, always halts" requirement. It does not depend on slow CPUs or huge datasets.
 
-### 6.3. Các giới hạn của kết luận
+### 6.3. Scope Limits of the Conclusion
 
-Định lý **không** nói rằng:
+The theorem does **not** say:
 
-- Không thể biết một chương trình cụ thể có dừng.
-- Không thể chứng minh mọi vòng lặp đều dừng trong bất kỳ ngôn ngữ nào.
-- Không thể thiết kế công cụ phát hiện một số lỗi vòng lặp.
-- Mọi bài toán phân tích mã đều không giải được.
+- We cannot know whether a specific program halts.
+- We cannot prove every loop halts in any language.
+- We cannot design tools catching certain loop bugs.
+- Every code-analysis problem is unsolvable.
 
-Ví dụ, có thể xác định một vòng `for i in range(10)` thông thường kết thúc nếu thân vòng không có thao tác gây không kết thúc; hoặc chứng minh hàm đệ quy giảm trên một đại lượng không âm. Chỉ có yêu cầu **một bộ phân tích đúng và đầy đủ cho mọi chương trình tổng quát** mới bị định lý cấm.
+For example, we can determine a typical `for i in range(10)` loop finishes if its body causes no non-termination, or prove a recursive function decreases on a non-negative quantity. Only demanding **a sound and complete analyzer for all general programs** is ruled out by the theorem.
 
-## 7. Chạy trong giới hạn T bước là bài toán khác
+## 7. Running Within T Steps Is a Different Problem
 
-Thay vì hỏi “chương trình **có bao giờ** dừng không?”, hãy hỏi:
+Instead of asking "does the program **ever** halt?", ask:
 
-> “Chương trình `P(x)` có dừng trong **không quá T bước mô phỏng** hay không?”
+> "Does program `P(x)` halt within **at most T simulation steps**?"
 
-Gọi đây là bài toán `HALT_WITHIN(P,x,T)`. Khi `T` là số nguyên không âm hữu hạn và mô hình mô phỏng có thể thực hiện từng bước, ta có thuật toán:
+Call this problem `HALT_WITHIN(P,x,T)`. When `T` is a finite non-negative integer and the simulation model can execute step by step, we have an algorithm:
 
 ~~~text
-sim = trạng_thái_ban_đầu(P, x)
-nếu sim đã ở trạng_thái_dừng:
-    trả về Có
+sim = initial_state(P, x)
+if sim is already in halting state:
+    return Yes
 
-lặp T lần:
-    sim = thực_hiện_một_bước(sim)
-    nếu sim ở trạng_thái_dừng:
-        trả về Có
+repeat T times:
+    sim = execute_one_step(sim)
+    if sim is in halting state:
+        return Yes
 
-trả về Không
+return No
 ~~~
 
-Thuật toán này **luôn kết thúc**, nên bài toán có giới hạn bước **quyết định được**.
+This algorithm **always terminates**, so the step-bounded problem is **decidable**.
 
-Điều gì thay đổi?
+What changed?
 
-- Đầu ra Không chỉ có nghĩa **“chưa dừng trong T bước”**, không phải **“không bao giờ dừng”**.
-- Nếu `T` rất lớn, việc mô phỏng `T` bước vẫn có thể cực kỳ tốn tài nguyên.
-- Khi `T` được nhập bằng hệ nhị phân, giá trị `T` có thể lớn theo hàm mũ so với số bit dùng để viết nó.
+- Output No means only **"did not halt within T steps,"** not **"never halts."**
+- If `T` is very large, simulating `T` steps can still be extremely resource-intensive.
+- When `T` is entered in binary, its numerical value can be exponential in the number of bits used to write it.
 
-Bài toán dừng bị cấm tổng quát **không có nghĩa** mọi biến thể hữu hạn có giới hạn thời gian đều không thể giải.
+The general halting problem being forbidden **does not mean** finite time-bounded variants are unsolvable.
 
-## 8. Quy giảm: chuyển một bài toán sang một bài toán khác
+## 8. Reductions: Translating One Problem into Another
 
-**Quy giảm (reduction)** là kỹ thuật biến đầu vào của bài toán `A` thành đầu vào của bài toán `B` sao cho giải được `B` sẽ giúp giải được `A`.
+**Reduction** is a technique transforming an input of problem `A` into an input of problem `B` so that solving `B` helps solve `A`.
 
-Hình dung:
+Illustration:
 
 ~~~text
-Đầu vào A
+Input A
    |
    v
-Biến đổi theo một quy tắc tính được f
+Transform by computable rule f
    |
    v
-Đầu vào B ----> Bộ giải B ----> Câu trả lời B
-                                     |
-                                     v
-                           Suy ra câu trả lời A
+Input B ----> Solver B ----> Answer B
+                                |
+                                v
+                        Infer Answer A
 ~~~
 
-### 8.1. Quy giảm dùng để chứng minh không quyết định được
+### 8.1. Using Reductions to Prove Undecidability
 
-Đối với bài toán quyết định, một **quy giảm many-one tính được** từ `A` sang `B` có dạng:
+For decision problems, a **computable many-one reduction** from `A` to `B` has the form:
 
 \[
 x\in A \iff f(x)\in B,
 \]
 
-trong đó `f` có thể tính được và luôn kết thúc.
+where `f` is computable and always terminates.
 
-Viết `A \(\le_m\) B`. Nếu đã biết `A` **không quyết định được** mà `A≤ₘB`, thì `B` cũng **không quyết định được**: nếu có bộ quyết định cho `B`, ta tính `f(x)` rồi gọi bộ quyết định ấy để quyết định `A`, mâu thuẫn.
+Write `A ≤ₘ B`. If `A` is already known **undecidable** and `A ≤ₘ B`, then `B` is also **undecidable**: if a decider for `B` existed, we could compute `f(x)` and call that decider to decide `A`, a contradiction.
 
-**Hướng suy luận rất quan trọng:** muốn chứng minh `B` không quyết định được, phải biến một bài toán **đã biết khó/không quyết định được** thành `B`, chứ không phải chỉ chứng minh `B` biến thành một bài toán không quyết định được khác.
+**Direction of reasoning is vital:** to prove `B` is undecidable, you must reduce a problem **already known to be hard/undecidable** into `B`, not merely reduce `B` into another undecidable problem.
 
-### 8.2. Ví dụ quy giảm từ bài toán dừng
+### 8.2. Example Reduction from the Halting Problem
 
-Xét bài toán:
+Consider the problem:
 
-> Cho chương trình `P` và đầu vào `x`, có phải chương trình cuối cùng **in ra chuỗi “OK”** hay không?
+> Given program `P` and input `x`, does the program eventually **print the string "OK"**?
 
-Gọi bài toán ấy là `PRINT_OK`. Giả sử có bộ quyết định tổng quát cho `PRINT_OK`. Với bất kỳ `P,x`, hãy tạo chương trình `Q`:
+Call this problem `PRINT_OK`. Suppose a general decider exists for `PRINT_OK`. For any `P,x`, construct program `Q`:
 
 ~~~text
 Q():
-    chạy mô phỏng P(x)
-    nếu P(x) dừng:
-        in "OK"
-        dừng
+    simulate P(x)
+    if P(x) halts:
+        print "OK"
+        halt
 ~~~
 
-Nếu `P(x)` dừng, `Q` in “OK”. Nếu `P(x)` không dừng, `Q` không bao giờ in “OK”. Do đó:
+If `P(x)` halts, `Q` prints "OK." If `P(x)` does not halt, `Q` never prints "OK." Therefore:
 
 \[
 \langle P,x\rangle\in HALT
@@ -310,37 +310,37 @@ Nếu `P(x)` dừng, `Q` in “OK”. Nếu `P(x)` không dừng, `Q` không bao
 Q\in PRINT\_OK.
 \]
 
-Có bộ quyết định cho `PRINT_OK` sẽ quyết định được `HALT`, điều bất khả. Vậy `PRINT_OK` cũng không quyết định được trong mô hình chương trình tổng quát ấy.
+A decider for `PRINT_OK` would decide `HALT`, which is impossible. Thus `PRINT_OK` is also undecidable in that general programming model.
 
-Phép biến đổi từ mô tả `P,x` sang mã `Q` là một bước xây dựng hữu hạn và có thể tính được. Chứng minh không cần thực thi `P(x)` để tạo `Q`.
+Transforming the description `P,x` into code `Q` is a finite, computable construction step. The proof does not need to execute `P(x)` to construct `Q`.
 
-### 8.3. Định lý Rice ở mức định hướng
+### 8.3. Rice's Theorem as an Orientation
 
-Một kết quả sâu hơn, thường gọi là **định lý Rice**, nói rằng các **tính chất ngữ nghĩa không tầm thường** của hàm từng phần mà một chương trình tính được đều không quyết định được khi xét trên các mô tả chương trình tổng quát.
+A deeper result, **Rice's theorem**, states that **non-trivial semantic properties** of the partial function computed by a program are undecidable over general program descriptions.
 
-“Tính chất ngữ nghĩa” nói về **hành vi/hàm được tính**, thay vì chỉ hình thức cú pháp. “Không tầm thường” nghĩa là có ít nhất một chương trình thỏa và ít nhất một chương trình không thỏa. Chẳng hạn, các yêu cầu tổng quát về việc chương trình có tạo một đầu ra nào đó có thể thuộc dạng này; còn kiểm tra “mã nguồn có chứa ký tự `while` hay không” là câu hỏi **cú pháp**, có thể quyết định bằng quét văn bản hữu hạn.
+"Semantic property" refers to **behavior / the computed function**, rather than syntactic form. "Non-trivial" means at least one program satisfies it and at least one does not. For instance, general requirements about whether a program produces a certain output can fall under this; checking "does the source code contain the keyword `while`?" is a **syntactic** question decidable by finite text scanning.
 
-Không nên dùng định lý Rice để khẳng định mọi câu hỏi về chương trình đều bất khả, hoặc áp dụng máy móc cho ngôn ngữ hạn chế không có cùng năng lực tính toán.
+Do not use Rice's theorem to claim every question about programs is impossible, nor apply it mechanically to restricted languages lacking the same computational power.
 
-## 9. Bài toán quá tốn tài nguyên: vẫn có thuật toán dừng
+## 9. Resource-Intensive Problems Still Have Halting Algorithms
 
-Chuyển sang ví dụ **có thể giải tổng quát**, nhưng chi phí lớn.
+Turning to an example **solvable in general**, yet expensive.
 
-Cho một dãy hữu hạn các số nguyên không âm và mục tiêu `T`, bài toán **Subset Sum** phiên bản quyết định hỏi:
+Given a finite sequence of non-negative integers and a target `T`, the decision version of **Subset Sum** asks:
 
-> Có thể chọn một **tập con các vị trí** sao cho tổng những số được chọn đúng bằng `T` hay không?
+> Can we choose a **subset of positions** whose selected numbers sum to exactly `T`?
 
-Với `n` phần tử, mỗi phần tử có hai lựa chọn: chọn hoặc không. Có:
+With `n` elements, each has two choices: included or excluded. There are:
 
 \[
 2^n
 \]
 
-tập con theo **vị trí**.
+subsets by **position**.
 
-Một thuật toán vét cạn có thể duyệt mọi tập con, tính tổng và so với `T`. Bởi số tập con hữu hạn, thuật toán **luôn kết thúc** và quyết định đúng, dù `2^n` tăng rất nhanh.
+A brute-force algorithm can iterate over every subset, compute its sum, and compare with `T`. Because the number of subsets is finite, the algorithm **always terminates** and decides accurately, even though `2^n` grows rapidly.
 
-### 9.1. Mã Python minh họa vét cạn
+### 9.1. Python Code Illustrating Brute Force
 
 ~~~python
 from itertools import combinations
@@ -357,162 +357,162 @@ print(subset_sum_bruteforce([3, 7, 11], 10))  # True
 print(subset_sum_bruteforce([3, 7, 11], 12))  # False
 ~~~
 
-Chương trình xét mọi kích thước tập con, và mỗi tập con được biểu diễn bằng tập chỉ số duy nhất. Đúng đắn vì nếu có một tập con có tổng bằng mục tiêu, nó nằm trong quá trình duyệt; nếu đã duyệt hết mà không gặp, không có tập con nào.
+The program examines every subset size, with each subset uniquely represented by index combinations. Correct because if a subset summing to target exists, it is visited; if none is found after scanning all, none exists.
 
-Trong trường hợp xấu nhất, phép tính tổng từ đầu trên mỗi tập con cần tới `O(n2^n)` phép toán số học cơ bản. Có thể dùng cập nhật tổng tăng dần hoặc kỹ thuật khác để giảm chi phí trên từng tập con, nhưng số lượng tập con vẫn là `2^n`.
+In the worst case, summing from scratch per subset takes up to `O(n2^n)` basic arithmetic operations. Incremental sum updates or other techniques can reduce per-subset cost, yet the number of subsets remains `2^n`.
 
-### 9.2. Sự bùng nổ khi tăng n
+### 9.2. Explosion as n Increases
 
-| n | Số tập con `2^n` |
+| n | Number of subsets `2^n` |
 | ---: | ---: |
-| 10 | 1.024 |
-| 20 | 1.048.576 |
-| 30 | 1.073.741.824 |
-| 40 | 1.099.511.627.776 |
-| 50 | 1.125.899.906.842.624 |
-| 60 | 1.152.921.504.606.846.976 |
+| 10 | 1,024 |
+| 20 | 1,048,576 |
+| 30 | 1,073,741,824 |
+| 40 | 1,099,511,627,776 |
+| 50 | 1,125,899,906,842,624 |
+| 60 | 1,152,921,504,606,846,976 |
 
-Ngay cả nếu một hệ thống lý tưởng kiểm tra được `10^8` trường hợp mỗi giây, riêng việc duyệt `2^{60}` trường hợp cũng cần khoảng **365 năm**. Đây chỉ là minh họa lấy số phép kiểm tra chia tốc độ cố định, chưa tính chi phí thực tế mỗi phép kiểm tra, truyền dữ liệu hoặc lưu trữ.
+Even if an ideal system checked `10^8` cases per second, checking `2^{60}` cases alone would take roughly **365 years**. This merely divides check count by a fixed rate, excluding real per-check, data transfer, or storage costs.
 
-**Ý nghĩa:** một thuật toán quyết định được vẫn có thể **không khả thi trong thời gian và tài nguyên hiện có**.
+**Meaning:** a decidable algorithm can still be **infeasible within available time and resources**.
 
-## 10. Độ phức tạp: thời gian, bộ nhớ và kích thước đầu vào
+## 10. Complexity: Time, Space, and Input Size
 
-**Độ phức tạp thời gian** mô tả lượng bước tính toán cần thiết khi kích thước đầu vào tăng; **độ phức tạp không gian** mô tả lượng bộ nhớ bổ sung cần thiết.
+**Time complexity** describes how many computational steps are needed as input size grows; **space complexity** describes how much additional memory is needed.
 
-Ký hiệu Big-O cung cấp **cận trên tiệm cận**:
+Big-O notation gives an **asymptotic upper bound**:
 
 \[
 T(n)=O(f(n))
 \]
 
-nghĩa là tồn tại các hằng số dương `c` và `n₀` sao cho `T(n) ≤ c f(n)` với mọi `n≥n₀` trong mô hình đã chọn.
+meaning positive constants `c` and `n₀` exist such that `T(n) ≤ c f(n)` for all `n≥n₀` in the chosen model.
 
-Big-O **không đo trực tiếp số giây**, và không cho biết hằng số cụ thể, cấu trúc dữ liệu, độ trễ I/O, khả năng song song hay đặc tính đầu vào. Một thuật toán `O(n\log n)` có thể chậm hơn thuật toán `O(n^2)` trên một dải `n` nhỏ nhất định do hằng số và môi trường chạy.
+Big-O **does not directly measure seconds**, nor give exact constants, data structures, I/O latency, parallelism, or input characteristics. An `O(n\log n)` algorithm can be slower than an `O(n^2)` algorithm over a small range of `n` due to constants and execution environment.
 
-| Tăng trưởng | Ví dụ minh họa | Diễn giải sơ bộ |
+| Growth | Illustrative example | Rough interpretation |
 | --- | --- | --- |
-| `O(1)` | Truy cập một ô mảng theo chỉ số | Chi phí hằng số trong mô hình phù hợp |
-| `O(\log n)` | Tìm kiếm nhị phân trên mảng đã sắp xếp | Số bước tăng chậm |
-| `O(n)` | Duyệt mảng một lượt | Tăng tuyến tính |
-| `O(n\log n)` | Sắp xếp bằng mergesort | Thường khả thi trên dữ liệu lớn |
-| `O(n^2)` | So sánh từng cặp phần tử | Tăng nhanh hơn tuyến tính |
-| `O(2^n)` | Duyệt mọi tập con | Bùng nổ theo n |
-| `O(n!)` | Liệt kê mọi hoán vị | Bùng nổ mạnh hơn hàm mũ với n lớn |
+| `O(1)` | Array access by index | Constant cost in an appropriate model |
+| `O(\log n)` | Binary search on sorted array | Step count grows slowly |
+| `O(n)` | Single pass over array | Linear growth |
+| `O(n\log n)` | Merge sort | Typically feasible on large datasets |
+| `O(n^2)` | Pairwise comparison | Grows faster than linear |
+| `O(2^n)` | Enumerating all subsets | Exponential blowup in n |
+| `O(n!)` | Enumerating all permutations | Grows faster than exponential for large n |
 
-Một số điểm cần phân biệt:
+Points to separate:
 
-- **Quyết định được** là chuyện có thuật toán dừng cho mọi đầu vào; không đòi thuật toán có Big-O nhỏ.
-- **Có thuật toán hàm mũ** không chứng minh bài toán **không thể** có thuật toán đa thức tốt hơn.
-- **Độ phức tạp trường hợp xấu nhất** có thể khác trung bình hoặc thực nghiệm trên một kiểu dữ liệu.
-- **Cận trên `O(f(n))`** cho một thuật toán không phải bằng chứng rằng mọi thuật toán đều cần ít nhất `f(n)` bước.
+- **Decidable** is about having a halting algorithm for all inputs; it does not require a small Big-O.
+- **Having an exponential algorithm** does not prove a problem **cannot** have a better polynomial algorithm.
+- **Worst-case complexity** can differ from average-case or empirical runtime on specific data distributions.
+- **An `O(f(n))` upper bound** for one algorithm is not proof that every algorithm requires at least `f(n)` steps.
 
-### 10.1. Kích thước đầu vào phải tính theo cách mã hóa
+### 10.1. Input Size Must Follow Encoding
 
-Xét thuật toán dùng `O(T)` bước với `T` là một số nguyên nhập bằng hệ nhị phân. Nếu `T=2^{100}` thì độ dài biểu diễn của `T` chỉ khoảng 101 bit, nhưng thực hiện `T` bước là cực kỳ lớn.
+Consider an algorithm taking `O(T)` steps where `T` is an integer given in binary. If `T=2^{100}`, the representation of `T` is only about 101 bits, yet executing `T` steps is colossal.
 
-Vì vậy các thuật toán có thời gian đa thức theo **giá trị số học** của một tham số chưa chắc đa thức theo **độ dài bit của dữ liệu đầu vào**. Đây là nguồn gốc của thuật ngữ **giả đa thức (pseudo-polynomial)**.
+Hence algorithms polynomial in the **numeric value** of a parameter are not necessarily polynomial in the **bit length of the input**. This is the origin of the term **pseudo-polynomial**.
 
-### 10.2. Tính được và tính khả thi có liên hệ nhưng không đồng nhất
+### 10.2. Computability and Feasibility Are Related Yet Distinct
 
-Đối với bài toán quyết định được nhưng có thuật toán rất chậm, ta có thể tìm:
+For a decidable problem whose known algorithm is very slow, we can look for:
 
-- Thuật toán tốt hơn cho **mọi đầu vào**.
-- Thuật toán hiệu quả cho **trường hợp đặc biệt**.
-- Kết quả **xấp xỉ** hoặc **heuristic** nếu bài toán cho phép.
-- Cách xử lý song song và phân bổ tài nguyên.
-- Cách thay đổi mô hình dữ liệu, ràng buộc hoặc yêu cầu đầu ra.
+- Better algorithms for **all inputs**.
+- Efficient algorithms for **special cases**.
+- **Approximation** or **heuristic** results if allowed by the problem.
+- Parallel processing and resource allocation.
+- Changes to data models, constraints, or output requirements.
 
-Nhưng không cách nào trong số đó biến một bài toán **đã chứng minh không quyết định được** thành bài toán quyết định được **cho mọi đầu vào trong cùng mô hình**, nếu vẫn giữ nguyên đặc tả.
+Yet none of those turn a problem **proven undecidable** into a decidable one **for all inputs in the same model** while keeping the same specification.
 
-## 11. Lớp P: bài toán quyết định có thuật toán đa thức
+## 11. Class P: Decision Problems with Polynomial-Time Algorithms
 
-**P** là lớp các bài toán quyết định có thể giải bằng máy Turing xác định trong **thời gian đa thức** theo độ dài đầu vào.
+**P** is the class of decision problems solvable by a deterministic Turing machine in **polynomial time** in the input length.
 
-Một bài toán thuộc P nếu tồn tại thuật toán với thời gian bị chặn bởi một đa thức như `O(n)`, `O(n^2)` hoặc `O(n^5)` trong mô hình chuẩn. “Đa thức” là phân loại **tiệm cận**: thuật toán `O(n^{100})` vẫn thuộc loại đa thức nhưng rất có thể không dùng được trên dữ liệu thực.
+A problem is in P if an algorithm exists with time bounded by a polynomial like `O(n)`, `O(n^2)`, or `O(n^5)` in the standard model. "Polynomial" is an **asymptotic** classification: an `O(n^{100})` algorithm is technically polynomial yet likely unusable on real data.
 
-Ví dụ các bài toán quyết định thuộc P:
+Examples of decision problems in P:
 
-- **Kiểm tra tính liên thông/khả đạt** giữa hai đỉnh trong đồ thị hữu hạn.
-- **Kiểm tra có chu trình** trong đồ thị hữu hạn bằng những thuật toán phù hợp.
-- **Có đường từ s đến t với tổng trọng số không quá B?** Khi trọng số phù hợp với một bài toán đường đi ngắn nhất có thuật toán đa thức và không gặp vấn đề như chu trình âm gây vô hạn hóa chi phí, có thể dùng các thuật toán đường đi ngắn nhất thích hợp.
-- **Kiểm tra một chuỗi có khớp một biểu thức chính quy theo ngữ nghĩa automaton hữu hạn** bằng phương pháp mô phỏng automaton; điều này không đồng nhất với mọi tính năng mở rộng của mọi bộ máy regex trong thực tế.
+- **Connectivity / reachability** between two vertices in a finite graph.
+- **Cycle detection** in a finite graph using appropriate algorithms.
+- **Is there a path from s to t with total weight at most B?** When weights suit a polynomial-time shortest-path problem without issues like negative cycles making costs unbounded, appropriate shortest-path algorithms apply.
+- **Checking whether a string matches a regular expression under finite-automaton semantics** via automaton simulation; this is not identical to every extended feature of all real regex engines.
 
-Với các bài toán này, thuật toán có thể đi qua số lượng lớn trạng thái nhưng có thể khai thác cấu trúc để **không phải liệt kê tất cả đáp án ứng viên**.
+For these problems, algorithms may traverse many states yet exploit structure so they **do not have to enumerate every candidate answer**.
 
-### 11.1. Tính P không có nghĩa rẻ trong mọi tình huống
+### 11.1. Being in P Does Not Mean Cheap in Every Scenario
 
-Một bài toán thuộc P vẫn có thể gặp giới hạn thực tế:
+A problem in P can still face practical limits:
 
-- Dữ liệu lớn đến mức không nằm vừa RAM.
-- Dữ liệu nằm trên đĩa hoặc máy chủ khác, chậm vì I/O hay mạng.
-- Hằng số ẩn sau thuật toán lớn.
-- Triển khai dùng kiểu số nguyên tùy ý hoặc xử lý chuỗi dài.
-- Thuật toán tuy đa thức nhưng bậc cao.
+- Data too large to fit in RAM.
+- Data on disk or remote servers, slowed by I/O or network.
+- Large hidden constants in the algorithm.
+- Implementations using arbitrary-precision integers or long strings.
+- Algorithms that are polynomial yet high-degree.
 
-**P thường là chuẩn lý thuyết cho “khả thi”**, không phải lời hứa về hiệu năng của một chương trình cụ thể.
+**P is generally the theoretical benchmark for "tractable,"** not a performance promise for a specific program.
 
-## 12. Lớp NP: nghiệm Có có thể kiểm tra nhanh
+## 12. Class NP: Yes Solutions Verifiable Quickly
 
-**NP** là lớp các bài toán quyết định mà với mỗi đầu vào có đáp án **Có**, tồn tại một **chứng nhận/nhân chứng (certificate/witness)** có độ dài đa thức và có thể **kiểm tra tính hợp lệ trong thời gian đa thức**.
+**NP** is the class of decision problems where for every input with answer **Yes**, there exists a **certificate/witness** of polynomial length that can be **verified valid in polynomial time**.
 
-Cách định nghĩa tương đương chuẩn là có máy Turing **không xác định** giải bài toán trong thời gian đa thức. Với người mới học, cách nhìn qua **kiểm tra chứng nhận** thường dễ hiểu hơn.
+The standard equivalent definition is having a **nondeterministic** Turing machine solve the problem in polynomial time. For beginners, the **certificate-verification** view is usually easier to grasp.
 
-Ví dụ:
+Example:
 
-> Cho một đồ thị và số `B`, có tồn tại chu trình đi qua mỗi đỉnh đúng một lần, quay về đỉnh đầu và có tổng chi phí không vượt `B`?
+> Given a graph and number `B`, does a tour exist visiting every vertex once, returning to the start vertex, with total cost at most `B`?
 
-Một **chứng nhận** là danh sách các đỉnh theo thứ tự của một chu trình. Ta kiểm tra:
+A **certificate** is the ordered list of vertices of a tour. We check:
 
-1. Mỗi đỉnh xuất hiện đúng số lần yêu cầu.
-2. Các cạnh liên tiếp và cạnh quay về tồn tại.
-3. Tổng chi phí không vượt `B`.
+1. Each vertex appears the required number of times.
+2. Consecutive edges and the return edge exist.
+3. Total cost does not exceed `B`.
 
-Các bước kiểm tra có thể thực hiện trong thời gian đa thức theo kích thước đầu vào trong mô hình mã hóa trọng số hữu hạn phù hợp. Vì vậy bài toán quyết định này thuộc NP.
+Verification runs in polynomial time in input size under a suitable finite weight encoding. Thus this decision problem lies in NP.
 
-Nhưng có thể vẫn rất khó để **tìm** ra một chứng nhận hợp lệ cho những đầu vào lớn.
+Yet it may still be very hard to **find** a valid certificate for large inputs.
 
-### 12.1. NP không có nghĩa “không đa thức”
+### 12.1. NP Does Not Mean "Non-Polynomial"
 
-Tên **NP** là viết tắt của **Nondeterministic Polynomial time**, không phải “Non-Polynomial”.
+**NP** stands for **Nondeterministic Polynomial time**, not "Non-Polynomial."
 
-Mọi bài toán trong P cũng thuộc NP:
+Every problem in P is also in NP:
 
 \[
 P\subseteq NP.
 \]
 
-Câu hỏi **P có bằng NP không?** vẫn là bài toán mở nổi tiếng. Ta **chưa có chứng minh** rằng tất cả bài toán NP đều có thuật toán đa thức, và cũng **chưa có chứng minh** rằng có ít nhất một bài toán thuộc NP nằm ngoài P.
+The question **does P equal NP?** remains a famous open problem. We **have no proof** that all NP problems have polynomial-time algorithms, nor **have we proven** that at least one NP problem lies outside P.
 
-### 12.2. Vì sao phân loại NP không đồng nghĩa đã giải nhanh?
+### 12.2. Why Being in NP Does Not Mean Fast to Solve
 
-Kiểm tra một phương án đã được đưa ra có thể nhanh, trong khi không biết cách **tìm** phương án đó nhanh trong trường hợp tổng quát.
+Checking a proposed solution can be fast, whereas we do not know how to **find** one fast in general.
 
-Ví dụ, với bài toán xếp lịch có nhiều điều kiện, một lịch cụ thể có thể được kiểm tra nhanh: mỗi ca có đủ người, không trùng thời gian, đáp ứng giới hạn giờ làm. Nhưng việc **tìm một lịch hợp lệ** có thể đòi thử nhiều cấu hình và có cấu trúc phức tạp.
+For example, in scheduling with many constraints, a concrete schedule can be checked quickly: each shift has enough staff, no time conflicts, work-hour limits respected. Yet **finding a valid schedule** may require trying many configurations and involve complex structure.
 
-Cần tránh suy diễn rằng bất kỳ vấn đề “có thể kiểm tra nhanh” theo nghĩa đời thường đều thuộc NP. Điều kiện chính xác bao gồm **chứng nhận có độ dài đa thức**, **thuật toán xác minh đa thức** và **đặc tả bài toán quyết định**.
+Avoid inferring that anything "quickly checkable" in an informal sense belongs to NP. Exact conditions include **polynomial-length certificates**, **polynomial-time verification algorithms**, and a **decision-problem specification**.
 
-## 13. SAT: quyết định được nhưng khó trong trường hợp tổng quát
+## 13. SAT: Decidable Yet Hard in General
 
-**SAT (Boolean Satisfiability Problem)** hỏi:
+**SAT (Boolean Satisfiability Problem)** asks:
 
-> Cho một công thức logic mệnh đề hữu hạn, liệu có cách gán các biến giá trị Đúng/Sai để toàn bộ công thức đúng không?
+> Given a finite propositional logic formula, is there a True/False assignment to its variables making the entire formula true?
 
-Ví dụ:
+Example:
 
 \[
 F=(a\lor b)\land(\neg a\lor c)\land(\neg b\lor\neg c).
 \]
 
-Với ba biến Boolean `a,b,c`, có `2^3=8` phép gán. Ta có thể thử cả 8 trường hợp, tính giá trị của `F`, vì thế SAT **quyết định được**. Cụ thể, `a=True`, `b=False`, `c=True` làm cả ba mệnh đề thành phần đúng; `F` thỏa được. Trong khi đó `a∧¬a` không thể đúng với bất kỳ phép gán nào.
+With three Boolean variables `a,b,c`, there are `2^3=8` assignments. We can try all 8 cases and evaluate `F`, so SAT is **decidable**. Specifically, `a=True`, `b=False`, `c=True` makes all three clauses true; `F` is satisfiable. Meanwhile `a∧¬a` cannot be true under any assignment.
 
-### 13.1. Vét cạn là một bộ quyết định đúng
+### 13.1. Brute Force Is a Correct Decider
 
 ~~~python
 from itertools import product
 
 def sat_bruteforce(variable_count: int, evaluate_formula) -> bool:
-    """evaluate_formula nhận tuple Boolean và trả True/False."""
+    """evaluate_formula takes a Boolean tuple and returns True/False."""
     for bits in product([False, True], repeat=variable_count):
         if evaluate_formula(bits):
             return True
@@ -525,132 +525,132 @@ def example(bits):
 print(sat_bruteforce(3, example))  # True
 ~~~
 
-Với `n` biến, có `2^n` phép gán. Thuật toán luôn trả lời chính xác sau hữu hạn bước nếu công thức là hữu hạn và hàm đánh giá hoàn tất với mỗi phép gán. Do đó không thể gọi SAT là bài toán **không quyết định được**.
+With `n` variables, there are `2^n` assignments. The algorithm always answers accurately after finitely many steps if the formula is finite and evaluation terminates per assignment. Hence SAT cannot be called **undecidable**.
 
-SAT là bài toán **NP-complete**: vừa thuộc NP, vừa khó ít nhất như mọi bài toán trong NP theo quy giảm đa thức. Nếu SAT có thuật toán đa thức cho tất cả đầu vào thì `P=NP`. Hiện chưa biết điều đó có đúng hay không.
+SAT is **NP-complete**: both in NP and at least as hard as every problem in NP under polynomial-time reductions. If SAT had a polynomial-time algorithm for all inputs, then `P=NP`. Whether that holds is unknown.
 
-**Không nên suy ra “SAT chắc chắn cần thời gian hàm mũ” chỉ từ sự tồn tại của thuật toán vét cạn hàm mũ.** Để khẳng định không có thuật toán đa thức cần một kết quả sâu hơn, hiện chưa được chứng minh.
+**Do not infer "SAT definitely requires exponential time" solely from the existence of exponential brute force.** Proving no polynomial algorithm exists requires a far deeper result, still unproven.
 
-### 13.2. Trường hợp đặc biệt: 2-SAT và 3-SAT
+### 13.2. Special Cases: 2-SAT and 3-SAT
 
-Nếu công thức ở dạng chuẩn hội (CNF) và mỗi mệnh đề có **nhiều nhất hai literal**, ta được **2-SAT**, có thuật toán thời gian đa thức, chẳng hạn dùng đồ thị kéo theo và thành phần liên thông mạnh.
+If a formula is in conjunctive normal form (CNF) and each clause has **at most two literals**, we get **2-SAT**, which has polynomial-time algorithms, e.g., via implication graphs and strongly connected components.
 
-Bài toán **3-SAT** với tối đa ba literal mỗi mệnh đề là **NP-complete**. Khác biệt chỉ nằm ở ràng buộc cấu trúc nhưng có thể thay đổi đáng kể độ khó lý thuyết.
+**3-SAT**, with at most three literals per clause, is **NP-complete**. A difference purely in structural constraints can dramatically change theoretical hardness.
 
-Đây là nguyên tắc quan trọng: **thay đổi miền đầu vào được phép** có thể tạo ra một bài toán mới dễ hơn, ngay cả khi câu hỏi đầu ra vẫn là Có/Không.
+This is a key principle: **changing the allowed input domain** can yield a much easier problem even when the output question remains Yes/No.
 
-## 14. NP-hard và NP-complete: hai khái niệm không đồng nghĩa bất khả
+## 14. NP-hard and NP-complete: Neither Means Impossible
 
 ### 14.1. NP-hard
 
-Một bài toán `B` là **NP-hard** khi mọi bài toán trong NP có thể quy giảm về `B` bằng quy giảm đa thức phù hợp. Nói cách khác, nếu giải `B` trong thời gian đa thức thì có thể giải đa thức mọi bài toán trong NP.
+A problem `B` is **NP-hard** when every problem in NP reduces to `B` via an appropriate polynomial-time reduction. In other words, solving `B` in polynomial time would solve every problem in NP in polynomial time.
 
-**NP-hard không đòi `B` thuộc NP**. Các bài toán tối ưu, các nhiệm vụ tìm kiếm không có dạng quyết định, hay bài toán nằm ngoài NP có thể được phân tích theo ý niệm độ khó này với cách quy giảm được xác định rõ.
+**NP-hard does not require `B` to be in NP.** Optimization problems, non-decision search tasks, or problems outside NP can be analyzed under this hardness notion with well-defined reductions.
 
 ### 14.2. NP-complete
 
-Một bài toán quyết định `B` là **NP-complete** khi:
+A decision problem `B` is **NP-complete** when:
 
-1. `B∈NP`: một chứng nhận cho câu trả lời Có có thể kiểm tra trong thời gian đa thức.
-2. `B` là NP-hard.
+1. `B∈NP`: a certificate for a Yes answer can be verified in polynomial time.
+2. `B` is NP-hard.
 
-Ví dụ kinh điển: SAT, 3-SAT, CLIQUE (có tập `k` đỉnh mà mọi cặp đều nối nhau?), VERTEX COVER (có tập không quá `k` đỉnh phủ mọi cạnh?) và những phiên bản quyết định của nhiều bài toán tổ hợp.
+Classic examples: SAT, 3-SAT, CLIQUE (is there a set of `k` mutually adjacent vertices?), VERTEX COVER (is there a set of at most `k` vertices covering every edge?), and decision versions of many combinatorial problems.
 
-**Mỗi bài toán NP-complete đều quyết định được:** có thể duyệt hết các chứng nhận có kích thước giới hạn bởi một đa thức và kiểm tra từng chứng nhận. Cách giải có thể chậm nhưng luôn kết thúc.
+**Every NP-complete problem is decidable:** one can enumerate all polynomially bounded certificates and verify each one. The solution may be slow yet always terminates.
 
-### 14.3. Hướng quy giảm khi chứng minh độ khó
+### 14.3. Reduction Direction When Proving Hardness
 
-Để chứng minh một bài toán mới `B` NP-hard, ta thường chọn bài toán `A` đã biết NP-hard và xây:
+To prove a new problem `B` is NP-hard, we usually choose a known NP-hard problem `A` and construct:
 
 \[
 A\le_p B,
 \]
 
-nghĩa là chuyển **đầu vào A thành đầu vào B** trong thời gian đa thức, đồng thời bảo toàn câu trả lời Có/Không.
+meaning we transform **input A into input B** in polynomial time while preserving the Yes/No answer.
 
-**Ví dụ:** `CLIQUE(G,k)` hỏi có `k` đỉnh tạo thành clique trong đồ thị đơn vô hướng `G` không. `INDEPENDENT\_SET(G,k)` hỏi có `k` đỉnh mà không cặp nào nối nhau không.
+**Example:** `CLIQUE(G,k)` asks whether `k` vertices form a clique in simple undirected graph `G`. `INDEPENDENT_SET(G,k)` asks whether `k` vertices have no edges between any pair.
 
-Lấy đồ thị bù \(\overline G\): các cặp đỉnh phân biệt có cạnh trong \(\overline G\) khi và chỉ khi chúng không có cạnh trong `G`. Khi đó:
+Take the complement graph \(\overline G\): distinct vertices have an edge in \(\overline G\) if and only if they have no edge in `G`. Then:
 
 \[
 CLIQUE(G,k)\iff INDEPENDENT\_SET(\overline G,k).
 \]
 
-Dựng đồ thị bù thực hiện trong thời gian đa thức. Vì vậy có thể dùng bộ giải Independent Set để giải Clique sau một phép chuyển đổi.
+Building the complement graph takes polynomial time. Thus an Independent Set solver can solve Clique after one transformation.
 
-**Hướng suy luận:** muốn chứng minh `B` ít nhất khó bằng `A`, phải đưa `A` **về `B`**, không phải chỉ chứng minh có thể đưa `B` về `A`.
+**Direction of reasoning:** to prove `B` is at least as hard as `A`, reduce `A` **to `B`**, not merely `B` to `A`.
 
-### 14.4. P và NP-complete có tách nhau không?
+### 14.4. Are P and NP-complete Disjoint?
 
-Ta biết chắc:
+We know for sure:
 
 \[
 P\subseteq NP.
 \]
 
-Câu hỏi `P=NP` hay `P≠NP` vẫn chưa được giải. Nếu `P=NP`, mọi bài toán NP-complete cũng thuộc P; nếu `P≠NP`, không bài toán NP-complete nào thuộc P.
+Whether `P=NP` or `P≠NP` remains unsolved. If `P=NP`, every NP-complete problem is also in P; if `P≠NP`, no NP-complete problem is in P.
 
-“NP-complete” không có nghĩa đã **chứng minh** bài toán nằm ngoài P. Tên gọi thể hiện vị trí **khó nhất trong NP dưới quy giảm đa thức**, cùng sự phụ thuộc vào câu hỏi mở `P\stackrel{?}{=}NP`.
+"NP-complete" does not mean the problem has been **proven** outside P. The name denotes being **hardest within NP under polynomial reductions**, along with dependence on the open question `P?=NP`.
 
-## 15. Các lớp phức tạp lớn hơn và kết quả đã được chứng minh
+## 15. Larger Complexity Classes and Proven Separations
 
-Ngoài P và NP, còn có:
+Beyond P and NP, there are:
 
-- **PSPACE:** lớp bài toán quyết định được giải bằng máy Turing xác định với **không gian đa thức** theo độ dài đầu vào.
-- **EXPTIME:** lớp bài toán quyết định được giải bằng máy Turing xác định trong **thời gian `2^{p(n)}`** với một đa thức `p`.
+- **PSPACE:** decision problems solvable by a deterministic Turing machine using **polynomial space** in input length.
+- **EXPTIME:** decision problems solvable by a deterministic Turing machine in **time `2^{p(n)}`** for some polynomial `p`.
 
-Quan hệ chuẩn:
+Standard inclusions:
 
 \[
 P\subseteq NP\subseteq PSPACE\subseteq EXPTIME.
 \]
 
-Không phải mọi bao hàm trên đều đã được chứng minh là chặt. Tuy nhiên, **định lý phân cấp thời gian** cho biết:
+Not all inclusions above are proven strict. However, the **time hierarchy theorem** proves:
 
 \[
 P\subsetneq EXPTIME.
 \]
 
-Do đó, khác với câu hỏi P so với NP, ta **đã biết tồn tại** bài toán quyết định được nhưng **không nằm trong P**. Đây là một ví dụ chắc chắn của giới hạn hiệu năng trong mô hình lý thuyết, trong khi bản thân bài toán vẫn **có thuật toán kết thúc**.
+Thus, unlike P vs. NP, we **already know** decidable problems exist that are **not in P**. This is a concrete example of an intrinsic efficiency limit in the theoretical model while the problem still **has a halting algorithm**.
 
-### 15.1. TQBF: công thức Boolean có lượng từ
+### 15.1. TQBF: Quantified Boolean Formulas
 
-Bài toán **TQBF** hỏi một công thức Boolean có lượng từ kiểu “với mọi” và “tồn tại” có đúng hay không.
+The **TQBF** problem asks whether a Boolean formula with "for all" and "there exists" quantifiers is true.
 
-Ví dụ:
+Example:
 
 \[
 \forall x\ \exists y:\ (x\lor y)\land(\neg x\lor\neg y).
 \]
 
-Với mỗi `x`, chọn `y=¬x` thì công thức đúng.
+For each `x`, choosing `y=¬x` makes the formula true.
 
-Một công thức hữu hạn có hữu hạn biến Boolean, nên về nguyên tắc có thể thử các giá trị theo thứ tự lượng từ và quyết định câu trả lời. TQBF tổng quát là **PSPACE-complete**, tức một ví dụ quyết định được nhưng có cấu trúc phức tạp hơn SAT.
+A finite formula has finitely many Boolean variables, so in principle values can be tried according to quantifier order to decide the answer. General TQBF is **PSPACE-complete**, a decidable example with richer structure than SAT.
 
-### 15.2. Phân biệt điều đã chứng minh và điều còn mở
+### 15.2. Separating What Is Proven from What Is Open
 
-| Phát biểu | Trạng thái tri thức |
+| Statement | Status of knowledge |
 | --- | --- |
-| Bài toán dừng tổng quát không quyết định được | Đã chứng minh |
-| SAT quyết định được | Đã chứng minh |
-| SAT là NP-complete | Đã chứng minh |
-| P nằm trong NP | Đã chứng minh |
-| P khác NP | Chưa được chứng minh |
-| P khác EXPTIME | Đã chứng minh |
-| Tất cả bài toán NP-complete đều không có thuật toán đa thức | Chưa được chứng minh, tương đương giả thuyết `P≠NP` |
+| General halting problem is undecidable | Proven |
+| SAT is decidable | Proven |
+| SAT is NP-complete | Proven |
+| P is contained in NP | Proven |
+| P differs from NP | Unproven |
+| P differs from EXPTIME | Proven |
+| All NP-complete problems lack polynomial algorithms | Unproven, equivalent to conjecture `P≠NP` |
 
-Câu “không biết thuật toán nhanh” và câu “đã chứng minh không có thuật toán nhanh” không thể dùng thay thế nhau.
+The phrases "no fast algorithm is known" and "proven that no fast algorithm exists" cannot be used interchangeably.
 
-## 16. Quy hoạch động: một ví dụ về thuật toán giả đa thức
+## 16. Dynamic Programming: An Example of a Pseudo-Polynomial Algorithm
 
-Xét **Subset Sum** với dãy số nguyên **không âm** và mục tiêu `T≥0`. Thay vì thử `2^n` tập con, có thể dùng **quy hoạch động** theo giá trị tổng.
+Consider **Subset Sum** with non-negative integers and target `T≥0`. Instead of testing `2^n` subsets, we can use **dynamic programming** over sum values.
 
-Đặt `dp[s]` là “có tập con trong các phần tử đã xử lý có tổng bằng `s` hay không?”, với `0≤s≤T`. Ban đầu `dp[0]=True` vì tập rỗng có tổng 0. Với mỗi phần tử `x`, cập nhật chỉ số từ cao về thấp để không dùng lại chính phần tử đó:
+Let `dp[s]` mean "is there a subset of processed elements summing to `s`?", for `0≤s≤T`. Initially `dp[0]=True` since the empty subset sums to 0. For each element `x`, update indices from high to low to avoid reusing the same element:
 
 ~~~python
 def subset_sum_nonnegative(nums: list[int], target: int) -> bool:
     if target < 0 or any(x < 0 for x in nums):
-        raise ValueError("Can nums khong am va target khong am")
+        raise ValueError("Require non-negative nums and non-negative target")
 
     dp = [False] * (target + 1)
     dp[0] = True
@@ -665,279 +665,278 @@ print(subset_sum_nonnegative([3, 7, 11], 10))  # True
 print(subset_sum_nonnegative([3, 7, 11], 12))  # False
 ~~~
 
-Độ phức tạp về số thao tác Boolean gần `O(nT)` và không gian `O(T)`. Nếu `T` nhỏ, thuật toán rất hữu ích. Nhưng khi `T` được ghi bằng hệ nhị phân, độ dài biểu diễn chỉ xấp xỉ `log₂T` bit: `O(nT)` **không phải đa thức theo kích thước bit của đầu vào**.
+Complexity in Boolean operations is roughly `O(nT)` and space is `O(T)`. When `T` is small, this algorithm is very practical. Yet when `T` is encoded in binary, representation length is only about `log₂T` bits: `O(nT)` is **not polynomial in the bit size of the input**.
 
-Thuật toán này gọi là **giả đa thức (pseudo-polynomial)**. Nó cho thấy một bài toán NP-complete vẫn có thể có thuật toán hiệu quả trên những miền dữ liệu có ràng buộc số học cụ thể.
+This algorithm is called **pseudo-polynomial**. It shows an NP-complete problem can still have efficient algorithms on data domains with specific numeric bounds.
 
-Nếu `T=0`, hàm trên trả `True` nhờ tập con rỗng. Nếu yêu cầu chọn **ít nhất một phần tử**, phải thay đổi đặc tả hoặc bổ sung trạng thái.
+If `T=0`, the function above returns `True` via the empty subset. If selecting **at least one element** is required, the specification or state must be adjusted.
 
-## 17. Tối ưu trong thực tế: chính xác, xấp xỉ, heuristic
+## 17. Optimization in Practice: Exact, Approximation, Heuristic
 
-Nếu mục tiêu là tìm hành trình ngắn nhất qua 100 điểm, việc yêu cầu **tối ưu tuyệt đối** có thể rất tốn tài nguyên. Đổi yêu cầu sang “tìm hành trình đủ tốt trong thời hạn” tạo ra một vấn đề thực tiễn khác.
+If the goal is the shortest tour through 100 stops, demanding **absolute optimality** can be prohibitively expensive. Changing the goal to "find a good enough tour within a time limit" creates a different practical problem.
 
-| Hướng giải | Bảo đảm cần hiểu |
+| Approach | Guarantee to understand |
 | --- | --- |
-| Thuật toán chính xác | Trả đáp án tối ưu nếu hoàn tất; có thể đòi nhiều thời gian |
-| Thuật toán xấp xỉ | Có cận chất lượng trong những giả định bài toán cụ thể |
-| Heuristic | Tìm lời giải có vẻ tốt nhưng thường không có bảo đảm tối ưu tổng quát |
-| Tìm kiếm có cắt nhánh | Loại vùng không thể cải thiện kết quả dựa trên cận |
-| Quy hoạch động theo tham số | Hữu ích khi một tham số cấu trúc nhỏ |
-| SAT/SMT/ILP solver | Biểu diễn ràng buộc và khai thác nhiều kỹ thuật giải |
+| Exact algorithm | Returns optimal answer if completed; may take huge time |
+| Approximation algorithm | Has a quality bound under stated problem assumptions |
+| Heuristic | Finds seemingly good solutions without general optimality guarantees |
+| Branch and bound | Prunes regions unable to improve best known bound |
+| Parameterized DP | Effective when a structural parameter is small |
+| SAT/SMT/ILP solver | Encodes constraints and leverages diverse solving techniques |
 
-Với **metric TSP**, trong đó khoảng cách thỏa bất đẳng thức tam giác, có thuật toán xấp xỉ với bảo đảm chất lượng nhất định. Không được gán bảo đảm đó cho **mọi phiên bản TSP** có trọng số tùy ý.
+For **metric TSP**, where distances obey the triangle inequality, approximation algorithms with specific quality guarantees exist. One must not apply that guarantee to **all TSP variants** with arbitrary weights.
 
-### 17.1. Thời hạn không quyết định được vô nghiệm
+### 17.1. A Time Limit Cannot Decide Infeasibility
 
-Cho bộ giải chạy trong 30 giây:
+Let a solver run for 30 seconds:
 
-- **Tìm thấy một đáp án hợp lệ:** đã chứng minh **có nghiệm**.
-- **Tìm thấy phương án tối ưu kèm chứng nhận thích hợp:** có thể kết luận **tối ưu**.
-- **Chưa tìm thấy gì khi hết giờ:** thường chỉ được kết luận **chưa xác định**, trừ khi có chứng minh **vô nghiệm** độc lập.
-- **Có nghiệm tốt nhưng chưa chứng minh tối ưu:** nên báo **nghiệm hiện tại** và khoảng cách tối ưu nếu có cận đáng tin cậy.
+- **Found a valid solution:** proved **feasible**.
+- **Found an optimal solution with a suitable certificate:** can conclude **optimal**.
+- **Found nothing when time expires:** usually only conclude **undetermined**, unless an independent **infeasibility proof** exists.
+- **Found a good solution without proving optimality:** report **current solution** and optimality gap if a reliable bound exists.
 
-Cùng một giới hạn thời gian, việc **không tìm thấy phương án** khác hoàn toàn với **chứng minh không tồn tại phương án**.
+Within the same time budget, **failing to find a solution** differs completely from **proving no solution exists**.
 
-## 18. Công cụ phân tích mã: vì sao vẫn hữu ích dù có định lý bất khả
+## 18. Code Analysis Tools: Why Still Useful Despite Impossibility Theorems
 
-Những công cụ như trình kiểm tra kiểu, static analyzer, model checker, công cụ kiểm thử, trình chứng minh và bộ dò lỗi có thể đưa ra nhiều kết luận chính xác. Giới hạn của bài toán dừng không phủ nhận lợi ích này.
+Tools such as type checkers, static analyzers, model checkers, test frameworks, provers, and debuggers deliver many accurate conclusions. The halting problem's limits do not negate their usefulness.
 
-Công cụ có thể:
+Tools can:
 
-1. **Giới hạn lớp chương trình** đang kiểm tra, ví dụ hệ thống trạng thái hữu hạn.
-2. **Giới hạn số bước** hoặc số trạng thái được duyệt.
-3. **Dùng một trừu tượng an toàn** để phân tích tập hành vi lớn bằng mô hình đơn giản.
-4. **Đòi hỏi bất biến, điều kiện trước/sau và chứng minh phụ trợ** do người lập trình cung cấp.
-5. **Chấp nhận báo không chắc chắn** khi chưa đủ bằng chứng.
-6. **Dùng kiểm thử động** trên những dữ liệu có thể chạy thực tế.
+1. **Restrict the class of programs** checked, e.g., finite-state systems.
+2. **Bound the number of steps** or explored states.
+3. **Use sound abstractions** to analyze large behavior sets via simpler models.
+4. **Require invariants, pre/postconditions, and helper proofs** supplied by developers.
+5. **Allow reporting uncertain** when evidence is insufficient.
+6. **Use dynamic testing** on runnable inputs.
 
-### 18.1. Bộ phân tích sound nhưng có cảnh báo nhầm
+### 18.1. Sound Analyzers with False Alarms
 
-Nếu một bộ phân tích đặt mục tiêu “chỉ báo an toàn khi đã bảo đảm không xảy ra lỗi X trong mô hình”, nó có thể phải trả về “có thể có lỗi” với cả những chương trình thực tế an toàn, vì không đủ thông tin để chứng minh.
+If an analyzer aims to "report safe only when bug X is guaranteed absent in the model," it may have to report "possible bug" on actually safe programs because it lacks sufficient proof.
 
-Đó là đánh đổi giữa **tính đúng của kết luận được bảo đảm**, **khả năng kết luận đầy đủ** và **khả năng luôn hoàn thành phân tích**. Với tính chất tổng quát không quyết định được, không thể đòi một bộ quyết định vừa đúng, vừa luôn dừng và vừa cho câu trả lời Có/Không trọn vẹn trên tất cả chương trình.
+This is a trade-off among **soundness of guaranteed conclusions**, **completeness of conclusions**, and **always-finishing analysis**. For general undecidable properties, one cannot demand a decider that is simultaneously sound, always halting, and completely answers Yes/No on all programs.
 
-### 18.2. Hệ trạng thái hữu hạn
+### 18.2. Finite-State Systems
 
-Trong một hệ thống chuyển trạng thái **hữu hạn**, có thể duyệt các trạng thái có thể đạt để kiểm tra nhiều thuộc tính. Nếu chương trình hoàn toàn **xác định**, không có đầu vào ngoài tiếp tục thay đổi và số trạng thái hữu hạn, việc lặp lại đúng một trạng thái nội bộ có thể cho biết hệ thống sẽ lặp chu kỳ dưới cùng quy tắc chuyển.
+In a **finite** transition system, reachable states can be explored to check many properties. If the program is completely **deterministic**, has no changing external inputs, and has finitely many states, repeating an exact internal state reveals the system will cycle under the same transition rules.
 
-Đây là miền **đã giới hạn**, không mâu thuẫn với định lý về bài toán dừng của chương trình tổng quát.
+This is a **bounded domain**, posing no contradiction with the undecidability of the general halting problem.
 
-## 19. Hiệu năng ứng dụng: CPU, I/O và mạng là vấn đề khác
+## 19. Application Performance: CPU, I/O, and Network Are Separate Issues
 
-Một chương trình có thể không trả kết quả vì nhiều nguyên nhân. Phân tích mô hình tính toán giúp không gắn nhãn “bất khả” khi thật ra chỉ có lỗi triển khai hoặc thiếu tài nguyên.
+A program can fail to return results for many reasons. Analyzing computation models prevents labeling something "impossible" when it is actually an implementation bug or resource bottleneck.
 
-### 19.1. Truy vấn cơ sở dữ liệu chậm
+### 19.1. Slow Database Queries
 
-Một API quét hàng triệu bản ghi có thể chậm do thiết kế chỉ mục, kế hoạch truy vấn, số lần đọc đĩa hoặc tranh chấp khóa. Đây là vấn đề **thuật toán, cấu trúc dữ liệu và hệ thống**, có thể được cải thiện bằng phân tích thực nghiệm.
+An API scanning millions of rows may be slow due to index design, query plans, disk reads, or lock contention. This is an **algorithm, data structure, and systems** issue, improvable through empirical profiling.
 
-### 19.2. Bùng nổ cấu hình
+### 19.2. Configuration Explosion
 
-Một hệ thống có 30 cờ bật/tắt độc lập có:
+A system with 30 independent toggle flags has:
 
 \[
 2^{30}=1\,073\,741\,824
 \]
 
-cấu hình. Có thể kiểm thử hết về mặt lý thuyết, nhưng ngân sách chạy có thể không đủ. Các phương pháp SAT/SMT, kiểm thử theo cặp, khai thác ràng buộc và chọn mẫu có thể hữu ích tùy yêu cầu; chúng không làm biến mất số lượng cấu hình đầy đủ.
+configurations. Exhaustive testing is theoretically possible, yet runtime budget may fall short. SAT/SMT methods, pairwise testing, constraint exploitation, and sampling can help depending on requirements; they do not erase the full configuration count.
 
-### 19.3. Timeout không chứng minh chương trình chạy mãi
+### 19.3. Timeouts Do Not Prove Infinite Execution
 
-Một HTTP request không hoàn thành trong 5 giây có thể do mạng, ổ đĩa, khóa, quá tải CPU, thuật toán chậm hoặc vòng lặp sai. **Timeout chỉ chứng minh chưa kết thúc trong thời hạn**, không trả lời câu hỏi liệu có cuối cùng dừng hay không.
+An HTTP request not finishing within 5 seconds may stem from networking, disk, locks, CPU overload, a slow algorithm, or a buggy loop. **A timeout only proves non-completion within the deadline**, not whether it would eventually halt.
 
-Một công cụ có thể chuyển việc “chương trình có bao giờ dừng?” thành việc “chạy trong 10.000 bước có dừng không?” và luôn trả lời đúng câu hỏi mới. Nhưng đó là **thay đổi đặc tả**, giống bài toán `HALT_WITHIN`, chứ không phải giải được bài toán dừng tổng quát.
+A tool can replace "does the program ever halt?" with "does it halt within 10,000 steps?" and always answer the new question rightly. Yet that **changes the specification**, like `HALT_WITHIN`, rather than solving the general halting problem.
 
-## 20. Bảng phân loại nhanh các tình huống
+## 20. Quick Classification Table of Scenarios
 
-| Tình huống | Có bộ quyết định tổng quát? | Lưu ý |
+| Scenario | Has a general decider? | Notes |
 | --- | --- | --- |
-| Đường đi giữa hai đỉnh trong đồ thị hữu hạn | Có | BFS/DFS hiệu quả |
-| SAT trên công thức Boolean hữu hạn | Có | NP-complete; không biết có thuật toán đa thức tổng quát hay không |
-| TSP trên tập điểm hữu hạn, trọng số xác định | Có | Tối ưu chính xác có thể quá tốn tài nguyên |
-| Subset Sum trên các số nguyên hữu hạn | Có | Có vét cạn, các thuật toán đặc biệt và giả đa thức |
-| Mô phỏng chương trình tối đa T bước | Có | T có thể rất lớn; Không chỉ nghĩa là chưa dừng trong T bước |
-| Bài toán dừng cho mọi chương trình tổng quát | **Không** | Không quyết định được |
-| Chương trình bất kỳ có cuối cùng in “OK”? | **Không** | Có thể quy giảm từ bài toán dừng |
-| Kiểm tra tính chất an toàn trên một máy trạng thái hữu hạn | Có, với mô hình và tính chất xác định | Có thể bị bùng nổ không gian trạng thái |
-| Dịch vụ API bị timeout | Chưa phải bài toán được đặc tả đủ rõ | Cần log, trace, metrics và giả thuyết nguyên nhân |
+| Path between two vertices in a finite graph | Yes | Efficient via BFS/DFS |
+| SAT on finite Boolean formulas | Yes | NP-complete; unknown whether a general polynomial algorithm exists |
+| TSP on finite points with defined weights | Yes | Exact optimization may be resource-prohibitive |
+| Subset Sum on finite integers | Yes | Has brute force, special-case, and pseudo-polynomial algorithms |
+| Simulate a program for at most T steps | Yes | T may be huge; No only means did not halt within T steps |
+| Halting problem for all general programs | **No** | Undecidable |
+| Does an arbitrary program eventually print "OK"? | **No** | Reducible from the halting problem |
+| Safety property check on a finite-state machine | Yes, for defined model and property | Can suffer state-space explosion |
+| API service timed out | Not yet a clearly specified problem | Requires logs, traces, metrics, and root-cause hypotheses |
 
-## 21. Những ngộ nhận thường gặp
+## 21. Common Misconceptions
 
-**“Chưa có thuật toán nhanh nghĩa là không thể có.”** Sai. Đây là sự khác biệt giữa **chưa biết** và **đã chứng minh không tồn tại**. Với SAT/NP-complete, `P≠NP` vẫn chưa được chứng minh.
+**"No fast algorithm exists yet means none can exist."** False. This confuses **unknown** with **proven non-existent**. For SAT/NP-complete problems, `P≠NP` remains unproven.
 
-**“Chạy quá lâu nghĩa là bài toán không quyết định được.”** Sai. Thuật toán quyết định được vẫn có thể chạy rất lâu; còn timeout chỉ là giới hạn quan sát.
+**"Running too long means the problem is undecidable."** False. Decidable algorithms can still run very slowly; timeouts are merely observation bounds.
 
-**“Một nghiệm kiểm tra nhanh nên chắc chắn tìm nhanh.”** Không suy ra. Đây là ranh giới trung tâm của NP.
+**"A solution checks fast, so it must be fast to find."** Does not follow. This is the central boundary of NP.
 
-**“NP viết tắt của Non-Polynomial.”** Sai. NP là *Nondeterministic Polynomial time* và bao gồm P.
+**"NP stands for Non-Polynomial."** False. NP is *Nondeterministic Polynomial time* and includes P.
 
-**“NP-hard nghĩa là không quyết định được.”** Sai. Có nhiều bài toán NP-hard vẫn quyết định được nhờ thuật toán vét cạn hữu hạn.
+**"NP-hard means undecidable."** False. Many NP-hard problems are decidable via finite brute-force search.
 
-**“Vét cạn là hàm mũ nên không thuật toán nào đa thức.”** Không có căn cứ: một thuật toán chậm không là cận dưới cho mọi thuật toán.
+**"Brute force is exponential, so no polynomial algorithm exists."** Unfounded: one slow algorithm is not a lower bound for all algorithms.
 
-**“Đã chạy thử hàng nghìn đầu vào là chứng minh tính đúng tổng quát.”** Không đúng. Kiểm thử hữu hạn chỉ kiểm tra những trường hợp đã thử.
+**"Passing thousands of test inputs proves general correctness."** Wrong. Finite testing checks only the tested cases.
 
-**“Không quyết định được nghĩa là không giải được trường hợp riêng nào.”** Sai. Có thể chứng minh dừng cho một chương trình cụ thể hoặc một lớp chương trình hạn chế.
+**"Undecidable means no individual case can be solved."** False. Termination can be proven for a specific program or a restricted class of programs.
 
-**“Tăng tài nguyên thật nhiều sẽ giải được bài toán dừng.”** Sai đối với yêu cầu bộ quyết định tổng quát luôn đúng và luôn dừng trong mô hình thông thường.
+**"Adding massive resources solves the halting problem."** False for a general decider that is always right and always halts in standard models.
 
-**“Hết thời hạn có thể trả False như kết quả của bộ quyết định.”** Chỉ nếu câu hỏi thực sự là “đã dừng trong T bước chưa?”. Nếu câu hỏi là “có bao giờ dừng không?”, cần trả về trạng thái chưa biết thay vì một kết luận Không thiếu căn cứ.
+**"On timeout, we can return False as the decider's answer."** Only if the actual question is "did it halt within T steps?" If the question is "does it ever halt?", return unknown instead of an unfounded No.
 
-## 22. Bài tập tình huống: tự phân loại trước khi chọn thuật toán
+## 22. Case Study Exercises: Classify Before Choosing an Algorithm
 
-### Bài 1. Tìm kiếm trong danh sách hữu hạn
+### Exercise 1. Searching a Finite List
 
-**Đề:** Có một danh sách gồm một triệu số nguyên đã sắp xếp tăng dần. Cần trả lời có chứa số `x` hay không. Bài toán thuộc loại nào?
+**Prompt:** We have a list of one million integers sorted ascending. Need to answer whether it contains number `x`. Which kind of problem is this?
 
-**Phân tích:** Danh sách hữu hạn, đáp án là Có/Không. Có thể duyệt lần lượt hoặc dùng **tìm kiếm nhị phân**. Trong mô hình truy cập phần tử mảng theo chỉ số có chi phí hằng số, tìm kiếm nhị phân có thời gian `O(log n)`, nên bài toán quyết định được và có thuật toán hiệu quả.
+**Analysis:** Finite list, Yes/No answer. We can scan sequentially or use **binary search**. In a constant-time array-access model, binary search takes `O(log n)` time, so the problem is decidable with an efficient algorithm.
 
-**Bài học:** Dữ liệu lớn không đồng nghĩa bất khả; cấu trúc dữ liệu và tính chất sắp xếp quyết định thuật toán.
+**Lesson:** Large data does not mean impossible; data structures and sortedness determine the algorithm.
 
-### Bài 2. 50 công tắc bật/tắt
+### Exercise 2. 50 On/Off Switches
 
-**Đề:** Một hệ thống có 50 công tắc Boolean, mọi cấu hình đều có thể kiểm tra hợp lệ trong thời gian tuyến tính theo số công tắc. Nếu thử hết các cấu hình, có bao nhiêu trường hợp? Hệ thống có “không quyết định được” không?
+**Prompt:** A system has 50 Boolean switches; every configuration can be checked valid in linear time in switch count. If trying all configurations, how many cases exist? Is the system "undecidable"?
 
-**Lời giải:** Có:
+**Solution:** There are:
 
 \[
 2^{50}=1\,125\,899\,906\,842\,624
 \]
 
-cấu hình. Vì số cấu hình hữu hạn và phép kiểm tra mỗi cấu hình kết thúc, bài toán quyết định **có tồn tại cấu hình hợp lệ** vẫn quyết định được. Nhưng vét cạn có thể quá tốn tài nguyên.
+configurations. Because configurations are finite and checking each terminates, deciding **whether a valid configuration exists** remains decidable. Brute force, however, can be resource-prohibitive.
 
-### Bài 3. Xác định chương trình không bao giờ dừng
+### Exercise 3. Detecting Non-Terminating Programs
 
-**Đề:** Công cụ nhận chương trình tùy ý và phải trả lời “sẽ không bao giờ dừng” hay “cuối cùng dừng”, luôn đúng với mọi đầu vào. Có thể xây dựng không?
+**Prompt:** A tool takes arbitrary programs and must return "will never halt" or "eventually halts," always accurately on all inputs. Can it be built?
 
-**Lời giải:** Không, nếu ngôn ngữ/chương trình tổng quát đủ sức mô phỏng máy Turing. Đây là một cách phát biểu của **bài toán dừng không quyết định được**. Dùng công cụ thử chạy và timeout không đáp ứng yêu cầu “luôn đúng, luôn kết thúc”.
+**Solution:** No, if the language/programs are general enough to simulate Turing machines. This restates the **undecidable halting problem**. Test runners and timeouts do not satisfy "always right, always terminates."
 
-### Bài 4. Kiểm tra trong tối đa một triệu bước
+### Exercise 4. Checking Within One Million Steps
 
-**Đề:** Yêu cầu thay thành “chương trình có dừng trong tối đa một triệu bước mô phỏng không?”. Có thể giải tổng quát không?
+**Prompt:** Change the requirement to "does the program halt within at most one million simulation steps?" Can this be solved generally?
 
-**Lời giải:** Có. Mô phỏng tối đa một triệu bước theo mô hình đã xác định rồi trả lời. Chữ “Không” chỉ có nghĩa không dừng **trong ngưỡng này**, không chứng minh chạy mãi.
+**Solution:** Yes. Simulate up to one million steps under the specified model and answer. "No" only means it did not halt **within this threshold**, not that it runs forever.
 
-### Bài 5. SAT có phải bất khả không?
+### Exercise 5. Is SAT Impossible?
 
-**Đề:** Một công thức Boolean có 100 biến. Việc vét cạn `2^{100}` phép gán có thể không khả thi. Vậy SAT có không quyết định được không?
+**Prompt:** A Boolean formula has 100 variables. Brute-forcing `2^{100}` assignments may be infeasible. So is SAT undecidable?
 
-**Lời giải:** **Không.** SAT **quyết định được** vì mỗi đầu vào có số biến và số phép gán hữu hạn. SAT là **NP-complete**, không phải một bài toán đã chứng minh không quyết định được. Chưa biết có thuật toán đa thức cho SAT tổng quát hay không.
+**Solution:** **No.** SAT is **decidable** because every input has finitely many variables and assignments. SAT is **NP-complete**, not proven undecidable. Whether general SAT has a polynomial algorithm is unknown.
 
-### Bài 6. Chứng nhận nghiệm và NP
+### Exercise 6. Solution Certificates and NP
 
-**Đề:** Một nhóm lịch làm việc đã được tạo. Kiểm tra rằng nó có đủ người cho mỗi ca, không trùng giờ, không vượt giới hạn làm việc mất thời gian đa thức theo kích thước lịch. Điều đó chứng minh gì?
+**Prompt:** A work schedule has been generated. Checking that it staffs every shift, has no time overlaps, and respects work-hour caps takes polynomial time in schedule size. What does that show?
 
-**Lời giải:** Nếu tất cả điều kiện và chứng nhận được mã hóa với kích thước đa thức theo đầu vào, và có thể kiểm tra trong thời gian đa thức, điều đó hỗ trợ kết luận **phiên bản quyết định có tồn tại lịch thỏa điều kiện** nằm trong NP. Nó **không chứng minh** có thể tìm lịch trong thời gian đa thức, cũng không đủ để kết luận bài toán là NP-complete. Muốn chứng minh NP-complete còn cần chứng minh **NP-hard**.
+**Solution:** If all constraints and certificates encode in polynomial size in the input and verify in polynomial time, it supports placing the **decision version ("does a valid schedule exist?")** in NP. It **does not prove** schedules can be found in polynomial time, nor is it enough for NP-complete. Proving NP-complete also requires proving **NP-hard**.
 
-### Bài 7. Quy giảm theo chiều nào?
+### Exercise 7. Which Reduction Direction?
 
-**Đề:** Biết bài toán `A` không quyết định được và có quy giảm tính được `A≤ₘB`. Ta kết luận gì về `B`?
+**Prompt:** Given problem `A` is undecidable and a computable reduction `A≤ₘB` exists. What do we conclude about `B`?
 
-**Lời giải:** `B` **không quyết định được**. Nếu `B` có bộ quyết định, tính phép quy giảm rồi gọi bộ đó sẽ quyết định được `A`, mâu thuẫn. Không thể suy ra điều tương tự chỉ từ `B≤ₘA`.
+**Solution:** `B` is **undecidable**. If `B` had a decider, computing the reduction then calling that decider would decide `A`, a contradiction. The same cannot be concluded from `B≤ₘA` alone.
 
-### Bài 8. Bài toán được giải nhanh khi số mục tiêu nhỏ
+### Exercise 8. Fast When the Target Is Small
 
-**Đề:** Một thuật toán giải Subset Sum trong `O(nT)`, với `T` là số mục tiêu. Có thể nói đây là thuật toán đa thức theo kích thước đầu vào không?
+**Prompt:** An algorithm solves Subset Sum in `O(nT)`, where `T` is the target sum. Can we call this polynomial time in input size?
 
-**Lời giải:** **Không nhất thiết**. Nếu `T` mã hóa bằng hệ nhị phân thì cần khoảng `log₂T` bit để biểu diễn. Thuật toán `O(nT)` là **giả đa thức**, có thể rất tốt khi `T` nhỏ nhưng không đa thức theo số bit trong trường hợp tổng quát.
+**Solution:** **Not necessarily**. If `T` is encoded in binary, it takes roughly `log₂T` bits to represent. `O(nT)` is **pseudo-polynomial**, great when `T` is small yet not polynomial in bit length in general.
 
-### Bài 9. Chứng minh một bài toán không nằm trong P
+### Exercise 9. Proving a Problem Is Outside P
 
-**Đề:** Một người nói “Tôi chỉ tìm được thuật toán `O(2^n)` cho bài toán X, nên X không thuộc P”. Lập luận hợp lệ không?
+**Prompt:** Someone says "I only found an `O(2^n)` algorithm for problem X, so X is not in P." Is this argument valid?
 
-**Lời giải:** **Không.** Việc đã biết một thuật toán hàm mũ chỉ chứng minh bài toán có **một cách giải** với cận thời gian ấy. Có thể tồn tại một thuật toán đa thức chưa được tìm ra. Muốn chứng minh ngoài P cần một lập luận **cận dưới/độ phức tạp** phù hợp, không thể dựa vào sự thiếu vắng của giải pháp đã biết.
+**Solution:** **No.** Knowing one exponential algorithm only proves the problem has **a solution** with that time bound. An undiscovered polynomial algorithm might exist. Proving outside P requires an appropriate **lower-bound / complexity** argument, not the absence of a known fast solution.
 
-### Bài 10. Tính chất an toàn trên máy trạng thái hữu hạn
+### Exercise 10. Safety Properties on Finite-State Machines
 
-**Đề:** Một máy có đúng 50 trạng thái nội bộ, quy tắc chuyển xác định và không nhận thêm đầu vào sau khi khởi động. Có thể quyết định liệu máy có đến trạng thái lỗi không?
+**Prompt:** A machine has exactly 50 internal states, deterministic transitions, and receives no further input after startup. Can we decide whether it reaches an error state?
 
-**Lời giải:** Có. Mô phỏng tối đa đến khi gặp trạng thái lỗi, trạng thái dừng hoặc lặp lại trạng thái đã gặp. Nếu lặp trạng thái trong hệ kín và xác định, tương lai sẽ lặp theo cùng chu kỳ. Vì chỉ có 50 trạng thái, quá trình xác định tình trạng đạt được trạng thái lỗi kết thúc sau hữu hạn bước. Với hệ **không xác định**, vẫn có thể duyệt đồ thị trạng thái hữu hạn để quyết định tính khả đạt.
+**Solution:** Yes. Simulate until reaching an error state, halting state, or revisiting a previously seen state. Revisiting a state in a closed deterministic system means future steps cycle identically. With only 50 states, deciding error reachability finishes in finitely many steps. Even for **nondeterministic** systems, exploring the finite state graph decides reachability.
 
-**Bài học:** Giới hạn miền thành hệ thống hữu hạn có thể làm bài toán trở nên quyết định được, nhưng trạng thái có thể bùng nổ khi tăng số thành phần.
+**Lesson:** Restricting the domain to a finite system can make a problem decidable, yet states can explode as components increase.
 
-### Bài 11. Phát hiện lỗi bằng kiểm thử
+### Exercise 11. Catching Bugs via Testing
 
-**Đề:** Công cụ chạy một hàm trên 10.000 đầu vào, không thấy lỗi. Nó có thể khẳng định hàm đúng với mọi đầu vào không?
+**Prompt:** A tool runs a function on 10,000 inputs and sees no errors. Can it assert the function works on all inputs?
 
-**Lời giải:** Không, trừ khi 10.000 đầu vào thật sự bao trùm **toàn bộ miền đầu vào** trong một mô hình hữu hạn và mọi đường chạy liên quan đều được đánh giá đúng. Nếu miền vô hạn hoặc có thể có hành vi chưa thử, kết quả chỉ cho biết các ca đã chạy không phát hiện lỗi.
+**Solution:** No, unless those 10,000 inputs literally cover **the entire input domain** in a finite model and every relevant execution path was checked properly. If the domain is infinite or untested behaviors exist, results only show the tested cases exhibited no errors.
 
-### Bài 12. Có nghiệm tốt khác với nghiệm tối ưu
+### Exercise 12. Good Solution vs. Optimal Solution
 
-**Đề:** Một solver tối ưu tuyến đường tìm được hành trình dài 135 km trong 5 giây rồi hết hạn. Nó có thể tuyên bố đây là hành trình ngắn nhất không?
+**Prompt:** A route optimizer finds a 135 km tour in 5 seconds and hits its time limit. Can it declare this the shortest tour?
 
-**Lời giải:** Chưa thể, trừ khi có **chứng minh tối ưu** hoặc cận dưới chính xác trùng chi phí 135 km trong mô hình bài toán. Có phương án hợp lệ chỉ chứng minh tồn tại **ít nhất một** hành trình chi phí 135 km. Bộ giải nên báo trạng thái `FEASIBLE` hoặc tương đương nếu chưa hoàn tất chứng minh.
+**Solution:** Not yet, unless it has an **optimality proof** or an exact lower bound matching 135 km in the problem model. Having a valid tour only proves **at least one** tour of cost 135 km exists. The solver should report `FEASIBLE` or equivalent if the proof is incomplete.
 
-## 23. Quy trình ra quyết định khi gặp một bài toán mới
+## 23. Decision Workflow When Facing a New Problem
 
-Trước khi chọn thuật toán hoặc đầu tư thêm máy chủ, hãy phân tích theo thứ tự:
+Before picking an algorithm or buying more servers, analyze in order:
 
-1. **Đặc tả đầu vào và đầu ra.** Điều gì là kết quả đúng? Đó là bài toán quyết định, tìm kiếm, tối ưu hay mô phỏng?
-2. **Xác định mô hình.** Dữ liệu là một chuỗi hữu hạn, đồ thị hữu hạn hay chương trình tùy ý? Ngôn ngữ có đủ năng lực tính toán tổng quát không? Những giá trị số được mã hóa thế nào?
-3. **Tách “có tồn tại thuật toán?” khỏi “thuật toán mất bao lâu?”.** Đừng bắt đầu bằng Big-O khi chưa biết yêu cầu tổng quát có thể quyết định được hay không.
-4. **Tìm thuật toán kết thúc hoặc lập luận về giới hạn.** Với miền hữu hạn, thử vét cạn có thể chứng minh tính quyết định được. Với yêu cầu về hành vi chương trình tổng quát, xem có liên quan bài toán dừng hay một quy giảm từ bài toán không quyết định được không.
-5. **Nếu quyết định được, đánh giá độ phức tạp.** Kích thước `n` được đo bằng gì? Cận trên/cận dưới nào đã biết? Có cấu trúc đặc biệt giảm chi phí không?
-6. **Chọn mục tiêu thực tế.** Cần lời giải tối ưu chính xác, nghiệm hợp lệ, cận xấp xỉ, hay câu trả lời trong thời hạn?
-7. **Thiết kế kết quả có trạng thái rõ ràng.** Phân biệt `YES`, `NO`, `UNKNOWN`, `TIMEOUT`, `FEASIBLE` và `OPTIMAL` khi phù hợp. Đừng đánh đồng “chưa tìm ra” với “không tồn tại”.
-8. **Đo chi phí theo lớp thực thi.** CPU, RAM, I/O, mạng, giao dịch cơ sở dữ liệu và chi phí của thuật toán có thể khác nhau.
-9. **Kiểm tra lời giải và giới hạn.** Dùng chứng minh khi cần bảo đảm tổng quát; dùng kiểm thử và benchmark để xác nhận triển khai trên dữ liệu thực.
-10. **Ghi lại giả định và phạm vi kết luận.** Công cụ đúng với mọi chương trình, với một ngôn ngữ hạn chế, hay chỉ với dữ liệu đã thử? Kết quả có phụ thuộc tài nguyên hoặc thời gian không?
+1. **Specify inputs and outputs.** What is a right result? Is it a decision, search, optimization, or simulation problem?
+2. **Identify the model.** Is data a finite string, finite graph, or arbitrary program? Is the language generally computable? How are numbers encoded?
+3. **Separate "does an algorithm exist?" from "how long does it take?".** Do not start with Big-O before knowing whether the general requirement is decidable.
+4. **Find a halting algorithm or argue bounds.** On finite domains, brute force can prove decidability. On general program behavior, check for ties to the halting problem or reductions from undecidable problems.
+5. **If decidable, analyze complexity.** What measures input size `n`? What upper/lower bounds are known? Does special structure cut costs?
+6. **Pick a realistic target.** Need an exact optimal answer, feasible solution, approximation bound, or answer within a deadline?
+7. **Design outputs with clear statuses.** Distinguish `YES`, `NO`, `UNKNOWN`, `TIMEOUT`, `FEASIBLE`, and `OPTIMAL` where appropriate. Never conflate "not found" with "does not exist."
+8. **Measure costs by execution layer.** CPU, RAM, I/O, network, database transactions, and algorithmic cost can differ.
+9. **Check solutions and limits.** Use proofs when universal guarantees are needed; use tests and benchmarks to verify real-data implementations.
+10. **Document assumptions and conclusion scope.** Does the tool apply to all programs, a restricted language, or only tested data? Does the outcome depend on resources or timeouts?
 
-### Sơ đồ nhận diện nhanh
+### Quick Identification Diagram
 
 ~~~text
-                  Bài toán được đặc tả rõ
-                             |
-                             v
-              Có thuật toán luôn dừng và đúng?
-                        /           \
-                       /             \
-          Đã chứng minh Có       Đã chứng minh Không
-                    |                    |
-                    v                    v
-            Phân tích độ phức tạp     Không quyết định được
-                    |                 trong mô hình đã nêu
-             +------+------+
-             |             |
-        Có giải pháp     Giải pháp hiện có
-        khả thi          quá tốn tài nguyên
-             |             |
-             v             v
-        Triển khai      Tìm cấu trúc đặc biệt,
-        và đo đạc      thuật toán tốt hơn,
-                       xấp xỉ hoặc đổi yêu cầu
+                Clearly specified problem
+                            |
+                            v
+         Does an always-halting, right algorithm exist?
+                       /          \
+                      /            \
+              Proven Yes         Proven No
+                  |                  |
+                  v                  v
+         Analyze complexity     Undecidable
+                  |             in stated model
+           +------+------+
+           |             |
+       Feasible      Current solution
+       solution      too resource-heavy
+           |             |
+           v             v
+       Implement     Seek special structure,
+       and measure   better algorithms,
+                     approximations, or change specs
 
-          Nếu chưa đủ chứng cứ ở một nhánh:
-                   KẾT LUẬN CHƯA BIẾT
+       If evidence is insufficient on a branch:
+               CONCLUDE UNKNOWN
 ~~~
 
-Đặc biệt, trường hợp **“chưa biết có thuật toán đa thức không”** không được tùy tiện đặt vào nhánh “đã chứng minh không có”. Sự trung thực về mức độ tri thức là một phần của tư duy khoa học máy tính.
+In particular, **"unknown whether a polynomial algorithm exists"** must never be arbitrarily placed in the "proven none exists" branch. Intellectual honesty about our state of knowledge is part of computer science thinking.
 
-## 24. Thuật ngữ cần ghi nhớ
+## 24. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa ngắn gọn |
+| Term | Brief meaning |
 | --- | --- |
-| **Computability** | Nghiên cứu những gì có thể tính được bằng mô hình thuật toán |
-| **Decidable** | Có bộ quyết định luôn dừng và trả lời đúng Có/Không trên mọi đầu vào |
-| **Undecidable** | Không tồn tại bộ quyết định tổng quát như vậy trong mô hình đã chỉ rõ |
-| **Turing-recognizable** | Có thuật toán chấp nhận mọi trường hợp Có; trường hợp Không có thể chạy mãi |
-| **Halting Problem** | Hỏi chương trình bất kỳ có dừng trên đầu vào bất kỳ không; tổng quát không quyết định được |
-| **Reduction** | Phép biến đổi bài toán để chuyển khả năng giải hoặc độ khó từ bài này sang bài khác |
-| **Big-O** | Cận trên tiệm cận của lượng tài nguyên theo kích thước đầu vào |
-| **P** | Bài toán quyết định có thuật toán xác định thời gian đa thức |
-| **NP** | Bài toán quyết định mà chứng nhận Có có thể kiểm tra trong thời gian đa thức |
-| **NP-hard** | Khó ít nhất như mọi bài toán trong NP theo quy giảm đa thức phù hợp |
-| **NP-complete** | Vừa thuộc NP vừa NP-hard |
-| **PSPACE** | Giải được bằng không gian đa thức |
-| **EXPTIME** | Giải được trong thời gian hàm mũ `2^{poly(n)}` |
-| **Pseudo-polynomial** | Đa thức theo giá trị số của dữ liệu nhưng có thể không đa thức theo độ dài bit |
-| **Exact algorithm** | Thuật toán tìm nghiệm chính xác/tối ưu theo đặc tả khi hoàn tất |
-| **Approximation algorithm** | Thuật toán cho nghiệm có bảo đảm chất lượng trong giả định được nêu |
-| **Heuristic** | Cách tìm lời giải thực dụng, không mặc nhiên có bảo đảm tối ưu tổng quát |
+| **Computability** | Studying what can be computed by algorithmic models |
+| **Decidable** | Having a decider that always halts and answers Yes/No rightly on all inputs |
+| **Undecidable** | Lacking such a general decider in the specified model |
+| **Turing-recognizable** | Having an algorithm accepting all Yes cases; No cases may run forever |
+| **Halting Problem** | Asking whether an arbitrary program halts on an arbitrary input; undecidable in general |
+| **Reduction** | Problem transformation transferring solvability or hardness from one problem to another |
+| **Big-O** | Asymptotic upper bound on resource usage as a function of input size |
+| **P** | Decision problems having deterministic polynomial-time algorithms |
+| **NP** | Decision problems whose Yes certificates are verifiable in polynomial time |
+| **NP-hard** | At least as hard as every problem in NP under suitable polynomial reductions |
+| **NP-complete** | Both in NP and NP-hard |
+| **PSPACE** | Solvable in polynomial space |
+| **EXPTIME** | Solvable in exponential time `2^{poly(n)}` |
+| **Pseudo-polynomial** | Polynomial in numeric data values yet potentially non-polynomial in bit length |
+| **Exact algorithm** | Algorithm finding the exact/optimal solution per specification when finished |
+| **Approximation algorithm** | Algorithm yielding solutions with quality guarantees under stated assumptions |
+| **Heuristic** | Practical solution-finding approach without general optimality guarantees |
 
-## 25. Ba kết luận cần nhớ khi học mô hình tính toán
+## 25. Three Takeaways When Studying Models of Computation
 
-**Thứ nhất, “không thể giải tổng quát” là một mệnh đề toán học mạnh.** Nó cần đặc tả rõ và chứng minh, điển hình là chứng minh đường chéo cho bài toán dừng hoặc quy giảm từ một bài toán đã biết không quyết định được. Thiếu tài nguyên, timeout và chưa tìm ra thuật toán không phải những chứng minh như vậy.
+**First, "generally unsolvable" is a strong mathematical statement.** It requires a clear specification and a proof, typically diagonalization for the halting problem or a reduction from a known undecidable problem. Lacking resources, timeouts, and not yet finding an algorithm are not such proofs.
 
-**Thứ hai, “quá tốn tài nguyên” vẫn có thể thuộc miền quyết định được.** SAT, TSP hữu hạn và duyệt mọi tập con có thuật toán chính xác kết thúc; điều khó là tốc độ tăng của số bước, bộ nhớ và số trường hợp phải xét. Các lớp P, NP, NP-complete, PSPACE và EXPTIME giúp đánh giá giới hạn này trong mô hình lý thuyết.
+**Second, "too resource-intensive" still lies in the decidable realm.** SAT, finite TSP, and enumerating all subsets have exact halting algorithms; the challenge is the growth rate of steps, memory, and cases to check. Classes P, NP, NP-complete, PSPACE, and EXPTIME help evaluate these limits in theoretical models.
 
-**Thứ ba, giải pháp phần mềm phải gắn với hợp đồng kết quả.** Khi có lời giải chính xác, ta có thể chứng minh và kiểm tra. Khi chỉ có heuristic, timeout hoặc phân tích gần đúng, cần trình bày rõ **đã tìm được gì, chưa biết điều gì và bảo đảm đang áp dụng trong phạm vi nào**. Đó là nền tảng để thiết kế thuật toán, dịch vụ và hệ thống dữ liệu đáng tin cậy.
-
+**Third, software solutions must carry result contracts.** Where exact solutions exist, we can prove and test. Where only heuristics, timeouts, or approximate analyses apply, clearly communicate **what was found, what remains unknown, and within what scope guarantees hold**. That is the foundation for designing trustworthy algorithms, services, and data systems.

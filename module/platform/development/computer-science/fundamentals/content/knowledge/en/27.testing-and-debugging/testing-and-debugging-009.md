@@ -1,152 +1,152 @@
-# Tái hiện lỗi, thu hẹp tình huống và tạo ví dụ tối thiểu
+# Reproducing Bugs, Narrowing Scenarios, and Creating Minimal Reproducible Examples
 
-Trong phát triển phần mềm, một báo cáo như “chức năng lọc người dùng thỉnh thoảng cho kết quả sai” mới mô tả **triệu chứng**. Để tìm được nguyên nhân và sửa lỗi có cơ sở, ta cần biến triệu chứng thành một tình huống có thể chạy lại, xác định phần nào thực sự gây ra sai lệch, rồi tạo một ví dụ nhỏ nhất có thể giải thích và kiểm chứng vấn đề.
+In software development, a report like "user filtering sometimes gives wrong results" only describes a **symptom**. To find the cause and apply a grounded fix, we need to turn the symptom into a repeatable scenario, identify which part actually triggers the discrepancy, and create the smallest example that explains and verifies the issue.
 
-Bài học thuộc chủ đề **Kiểm thử và gỡ lỗi** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Các kỹ thuật dưới đây vận dụng tư duy tính toán, điều kiện logic, luồng điều khiển, trạng thái chương trình, kiểm thử và tìm kiếm có hệ thống. Chúng áp dụng được cho hàm nhỏ, ứng dụng web, cơ sở dữ liệu, dịch vụ mạng và hệ thống phân tán.
+This lesson belongs to the **Testing and Debugging** topic of **COMPUTER_SCIENCE_FUNDAMENTALS**. The techniques below apply computational thinking, logical conditions, control flow, program state, testing, and systematic search. They apply to small functions, web applications, databases, network services, and distributed systems.
 
-## 1. Phân biệt ba mục tiêu
+## 1. Distinguishing three goals
 
-| Công việc | Câu hỏi cần trả lời | Sản phẩm cần có |
+| Task | Question to answer | Required artifact |
 | --- | --- | --- |
-| **Tái hiện lỗi** (*reproduce*) | Làm những gì để quan sát lại cùng một sai lệch? | Các bước, đầu vào, môi trường, kết quả mong đợi và kết quả thực tế |
-| **Thu hẹp tình huống** (*isolate/narrow down*) | Thành phần, dữ liệu hoặc điều kiện nào cần thiết để lỗi xuất hiện? | Phạm vi nghi vấn nhỏ hơn, các giả thuyết đã được kiểm chứng |
-| **Tạo ví dụ tái hiện tối thiểu** (*minimal reproducible example*, MRE) | Có thể bỏ những gì mà vẫn giữ đúng lỗi? | Đoạn mã, dữ liệu và lệnh chạy ngắn gọn, độc lập ở mức hợp lý |
+| **Reproduce** | What steps reproduce the exact same discrepancy? | Steps, inputs, environment, expected result, and actual result |
+| **Isolate / narrow down** | Which component, data, or condition is needed for the bug to appear? | Smaller suspect scope, verified hypotheses |
+| **Create a minimal reproducible example (MRE)** | What can be removed while keeping the exact bug? | Concise, reasonably self-contained code, data, and run command |
 
-Ba mục tiêu liên quan với nhau nhưng không đồng nhất. Một lỗi có thể tái hiện được trong ứng dụng lớn mà chưa biết chỗ sai. Một MRE cho thấy vấn đề rất rõ nhưng chưa chắc chứng minh được *nguyên nhân gốc*. Ngược lại, việc đoán trúng một dòng mã khả nghi cũng chưa đủ nếu không chứng minh được lỗi xảy ra và bản sửa khắc phục đúng hành vi sai.
+The three goals are related yet distinct. A bug may be reproducible in a large app without knowing where the fault lies. An MRE shows the issue vividly without automatically proving the *root cause*. Conversely, guessing a suspicious line is not enough without demonstrating the failure and proving the fix corrects the wrong behavior.
 
-Phân biệt thêm ba khái niệm:
+Also distinguish three concepts:
 
-- **Triệu chứng:** điều quan sát được, chẳng hạn API trả HTTP 500 hoặc danh sách lọc có phần tử không hợp lệ.
-- **Điều kiện kích hoạt:** đầu vào, trạng thái hay thời điểm khiến triệu chứng xuất hiện, chẳng hạn giá trị chuỗi `"false"` được dùng như một cờ Boolean.
-- **Nguyên nhân gốc:** cơ chế làm hệ thống vi phạm yêu cầu, chẳng hạn chương trình dùng quy tắc truthiness của chuỗi thay vì chuyển đổi dữ liệu theo hợp đồng đầu vào.
+- **Symptom:** what is observed, e.g., an API returning HTTP 500 or a filtered list containing an invalid item.
+- **Trigger condition:** the input, state, or timing causing the symptom to appear, e.g., string `"false"` used as a Boolean flag.
+- **Root cause:** the mechanism violating requirements, e.g., the program relying on string truthiness instead of parsing inputs per contract.
 
-Một lỗi cũng cần có **tiêu chí xác định đúng/sai** (*test oracle*): đặc tả, bất biến, ví dụ được chấp nhận hoặc kết quả chuẩn để đối chiếu. Nếu chưa biết hành vi mong đợi, ta có thể đang xem một tính năng hợp lệ như lỗi.
+A bug also requires a **test oracle** (criterion for right/wrong): specification, invariant, approved example, or reference result. Without knowing expected behavior, you might mistake a valid feature for a bug.
 
-## 2. Ghi nhận đủ thông tin để tái hiện
+## 2. Capturing enough information to reproduce
 
-Trước khi thay đổi mã, hãy viết một “công thức tái hiện” mà người khác có thể làm theo. Một bản ghi hữu ích gồm:
+Before editing code, write a "reproduction recipe" another person can follow. A useful record includes:
 
-| Trường | Câu hỏi cụ thể |
+| Field | Specific question |
 | --- | --- |
-| Kết quả mong đợi | Theo yêu cầu, chương trình phải trả gì hoặc giữ bất biến nào? |
-| Kết quả thực tế | Kết quả sai, mã lỗi, thông báo ngoại lệ hoặc trạng thái bất thường là gì? |
-| Điểm bắt đầu | Dữ liệu ban đầu, trạng thái đăng nhập, cơ sở dữ liệu, cấu hình là gì? |
-| Các bước | Theo thứ tự nào, với lệnh, đường dẫn API hoặc hành động nào? |
-| Môi trường | Phiên bản mã, runtime, thư viện, hệ điều hành, múi giờ, feature flag liên quan? |
-| Tần suất | Xảy ra ở mọi lần chạy hay chỉ một số lần? Đã quan sát bao nhiêu lần? |
-| Bằng chứng | Assertion thất bại, log có mốc thời gian, stack trace, request ID hay ảnh chụp phù hợp? |
+| Expected result | Per requirements, what should the program return or preserve? |
+| Actual result | What is the wrong output, error code, exception message, or abnormal state? |
+| Starting state | What are initial data, login state, database state, and configuration? |
+| Steps | In what order, using which command, API route, or actions? |
+| Environment | Code version, runtime, libraries, OS, timezone, relevant feature flags? |
+| Frequency | Happens on every run or only intermittently? How many times observed? |
+| Evidence | Failing assertion, timestamped logs, stack trace, request ID, or relevant screenshot? |
 
-Ví dụ một báo cáo có thể kiểm chứng:
+Example of a verifiable report:
 
-> Khi trường `active` trong dữ liệu đầu vào có giá trị chuỗi `"false"`, hàm lấy tên người dùng đang hoạt động vẫn đưa người dùng đó vào kết quả. Mong đợi: không đưa vào. Thực tế: có đưa vào. Chạy cùng một đoạn mã với đầu vào này cho kết quả sai ở mọi lần thử đã thực hiện.
+> When the `active` field in input data is the string `"false"`, the function listing active user names still includes that user. Expected: excluded. Actual: included. Running the same code with this input fails on every attempt tested.
 
-Một báo cáo chỉ nói “lọc sai, sửa giúp” thiếu cả đầu vào lẫn tiêu chí xác định lỗi. Người nhận sẽ phải tự đoán nhiều điều, khiến quá trình tìm lỗi kéo dài và dễ đi sai hướng.
+A report saying only "filter is broken, please fix" lacks both inputs and pass/fail criteria. The recipient must guess repeatedly, prolonging debugging and risking wrong directions.
 
-### 2.1. Xác định trạng thái ban đầu
+### 2.1. Defining initial state
 
-Cùng một thao tác có thể cho kết quả khác nhau do trạng thái ẩn: cache, cookie, biến toàn cục, dữ liệu còn từ ca kiểm thử trước, transaction chưa kết thúc, hàng đợi sự kiện hoặc thứ tự khởi chạy dịch vụ.
+The same action can produce different outcomes due to hidden state: caches, cookies, global variables, leftover data from prior test cases, uncommitted transactions, event queues, or service startup order.
 
-Hãy mô tả cách đưa hệ thống về trạng thái biết trước, ví dụ dùng bộ dữ liệu kiểm thử cố định, khởi động lại tiến trình, tạo cơ sở dữ liệu tạm hoặc cô lập phiên làm việc. Chỉ làm sạch **môi trường kiểm thử được phép thay đổi**; không xóa dữ liệu thật chỉ để tái hiện.
+Describe how to reset the system to a known state—e.g., fixed test datasets, restarting processes, temporary databases, or isolated sessions. Only clean **test environments you are authorized to modify**; never delete real production data just to reproduce a bug.
 
-### 2.2. Cố định các biến có thể ảnh hưởng
+### 2.2. Pinning variables that can affect behavior
 
-Với lỗi phụ thuộc môi trường, cần ghi lại những yếu tố có khả năng làm thay đổi hành vi:
+For environment-dependent bugs, record factors capable of altering behavior:
 
-- Mã nguồn tại commit nào, phiên bản trình biên dịch/runtime và các phụ thuộc đã khóa phiên bản.
-- Hệ điều hành, kiến trúc CPU, cấu hình, cờ tính năng và biến môi trường có liên quan.
-- Ngày giờ, múi giờ, locale, định dạng số và thời gian giả lập nếu chương trình sử dụng chúng.
-- Bộ dữ liệu, thứ tự xử lý, random seed (nếu dùng ngẫu nhiên), tải hệ thống và số luồng xử lý.
-- Mạng và dịch vụ ngoài: độ trễ, timeout, dữ liệu phản hồi và quyền truy cập.
+- Exact source commit, compiler/runtime version, and locked dependencies.
+- OS, CPU architecture, configuration, feature flags, and relevant environment variables.
+- Date/time, timezone, locale, number formatting, and fake clock if used.
+- Dataset, processing order, random seed (if randomness is used), system load, and thread count.
+- Network and external services: latency, timeouts, response payloads, and permissions.
 
-Không cần sao chép mọi biến môi trường. Chỉ giữ thông tin giúp tái hiện và kiểm tra giả thuyết; ẩn token, mật khẩu, thông tin cá nhân và dữ liệu nhạy cảm trong log hoặc ví dụ chia sẻ.
+There is no need to dump every environment variable. Keep only information aiding reproduction and hypothesis testing; redact tokens, passwords, personal information, and sensitive data from shared logs or examples.
 
-## 3. Quy trình tái hiện có kiểm soát
+## 3. Controlled reproduction workflow
 
-1. **Định nghĩa sai lệch:** viết rõ “với đầu vào X, yêu cầu Y nhưng nhận Z”. Nếu có thể, diễn đạt bằng assertion.
-2. **Dựng trạng thái ban đầu:** chuẩn bị dữ liệu, phiên bản mã và cấu hình đã ghi nhận.
-3. **Chạy theo các bước xác định:** thực hiện đúng một chuỗi thao tác, lưu đầu ra, stack trace và thời điểm.
-4. **Chạy lại:** xác định lỗi có tái hiện ổn định hay không; nếu không ổn định, ghi số lần thất bại trên tổng lần chạy.
-5. **Chọn một thay đổi có chủ đích:** thay một yếu tố để kiểm chứng giả thuyết, sau đó chạy lại cùng phép đo.
+1. **Define the discrepancy:** state explicitly "for input X, expected Y but got Z." Express as an assertion when possible.
+2. **Set up initial state:** prepare recorded data, code version, and configuration.
+3. **Run exact steps:** execute a defined sequence, saving outputs, stack traces, and timestamps.
+4. **Repeat:** determine if the bug reproduces deterministically; if intermittent, record failures out of total runs.
+5. **Make one deliberate change:** vary a single factor to test a hypothesis, then rerun the exact same check.
 
-Kết quả kiểm thử có thể được biểu diễn bằng một hàm quan sát:
+Test outcomes can be viewed as an observation function:
 
 \[
-F(\text{mã},\ \text{đầu vào},\ \text{trạng thái},\ \text{môi trường})
-\longrightarrow \text{đầu ra hoặc lỗi}
+F(\text{code},\ \text{input},\ \text{state},\ \text{environment})
+\longrightarrow \text{output or error}
 \]
 
-Muốn khẳng định yếu tố nào có ảnh hưởng, cần giữ các yếu tố khác ổn định ở mức khả thi. Nếu cùng lúc đổi dữ liệu, phiên bản thư viện và cờ cấu hình, rất khó biết thay đổi nào đã làm lỗi biến mất.
+To determine which factor matters, hold other factors as constant as possible. Changing data, library versions, and config flags simultaneously makes it impossible to tell which change eliminated the bug.
 
-### 3.1. Lỗi ổn định và lỗi không ổn định
+### 3.1. Deterministic vs. intermittent bugs
 
-**Lỗi ổn định** xảy ra mỗi lần trong những điều kiện đã xác định. Đây là trường hợp thuận lợi cho kiểm thử hồi quy và thu nhỏ dữ liệu. **Lỗi không ổn định** (*intermittent/flaky*) chỉ xuất hiện ở một số lần: ví dụ do tranh chấp luồng, lịch thực thi, thời gian, thay đổi dữ liệu bên ngoài hoặc rò rỉ trạng thái giữa các ca chạy.
+A **deterministic bug** occurs every time under defined conditions. This is ideal for regression testing and input shrinking. An **intermittent/flaky bug** appears only on some runs—e.g., due to thread contention, scheduling, timing, external data mutations, or state leaking across tests.
 
-| Biểu hiện | Hướng kiểm tra đầu tiên |
+| Manifestation | First area to inspect |
 | --- | --- |
-| Chỉ hỏng khi chạy cả bộ test | Phụ thuộc thứ tự kiểm thử, trạng thái dùng chung, cache, tài nguyên chưa giải phóng |
-| Chỉ hỏng trên CI hoặc một máy | Khác phiên bản, hệ điều hành, biến môi trường, phân quyền, tải và tài nguyên |
-| Đôi khi timeout | Độ trễ mạng, truy vấn chậm, lock, retry, giới hạn thời gian quá ngắn |
-| Chỉ hỏng với xử lý song song | Race condition, dữ liệu chia sẻ, thứ tự sự kiện, giao dịch đồng thời |
-| Chỉ hỏng gần nửa đêm hoặc cuối tháng | Múi giờ, thời điểm lấy giờ, quy tắc lịch, ranh giới khoảng thời gian |
+| Fails only when running the full test suite | Test-order dependencies, shared state, caches, unreleased resources |
+| Fails only on CI or a specific machine | Version diffs, OS, env vars, permissions, load, resource limits |
+| Occasionally times out | Network latency, slow queries, locks, retries, overly short timeouts |
+| Fails only under concurrency | Race conditions, shared data, event ordering, concurrent transactions |
+| Fails only near midnight or month-end | Timezones, time-lookup timing, calendar rules, interval boundaries |
 
-Với lỗi không ổn định, ghi nhận chẳng hạn “7 lần lỗi trên 30 lần chạy” cùng điều kiện và bằng chứng tương ứng; không mô tả thành “luôn lỗi”. Một random seed cố định giúp kiểm soát nguồn ngẫu nhiên do chương trình sử dụng nhưng **không đảm bảo** loại bỏ khác biệt do đồng thời, mạng hoặc lịch hệ điều hành. Có thể dùng đồng hồ giả, mock dịch vụ ngoài, kiểm soát thứ tự sự kiện và ghi log theo request/trace ID để chuyển lỗi khó tái hiện thành tình huống có thể lặp lại.
+For intermittent bugs, record e.g. "7 failures in 30 runs" along with conditions and evidence; never describe it as "always fails." A fixed random seed controls programmatic randomness, yet **does not guarantee** eliminating differences from concurrency, networking, or OS scheduling. Use fake clocks, mocked external services, controlled event ordering, and request/trace ID logging to make hard-to-reproduce bugs repeatable.
 
-## 4. Thu hẹp tình huống bằng các thí nghiệm nhỏ
+## 4. Narrowing the scenario with small experiments
 
-Khi đã có kịch bản tái hiện, mục tiêu kế tiếp là giảm số yếu tố cần suy xét. Một cách tiếp cận có hệ thống:
+Once a reproducer exists, the next goal is reducing how many factors must be reasoned about. A systematic approach:
 
-| Chiều cần thu hẹp | Thử nghiệm tiêu biểu | Dấu hiệu hữu ích |
+| Dimension to narrow | Typical experiment | Helpful signal |
 | --- | --- | --- |
-| **Dữ liệu** | Bỏ bớt bản ghi, cột, trường hoặc ký tự | Dữ liệu nào vẫn cần để gây lỗi? |
-| **Bước thao tác** | Bỏ bước trước đó hoặc thay chuỗi 10 bước bằng 5 bước | Bước nào thực sự cần? |
-| **Thành phần** | Thay mạng/DB bằng dữ liệu cố định, gọi trực tiếp một hàm | Lỗi tồn tại ở tầng nào? |
-| **Cấu hình** | Đổi từng cờ tính năng, locale hoặc quyền truy cập | Điều kiện nào làm lỗi bật/tắt? |
-| **Thời gian** | Cố định đồng hồ, điều khiển lịch chạy, bỏ retry | Lỗi có cần phụ thuộc thời điểm? |
-| **Phiên bản** | So sánh bản tốt và bản xấu, tìm commit gây hồi quy | Thay đổi nào làm hành vi khác đi? |
+| **Data** | Remove records, columns, fields, or characters | Which data is still needed to trigger the bug? |
+| **Action steps** | Skip earlier steps or shorten a 10-step sequence to 5 | Which steps are actually required? |
+| **Components** | Replace network/DB with fixed data; call a function directly | Which layer contains the bug? |
+| **Configuration** | Toggle individual feature flags, locales, or permissions | Which condition turns the bug on/off? |
+| **Time** | Pin clock, control execution schedule, disable retries | Does the bug depend on timing? |
+| **Version** | Compare good and bad builds; find regression commit | Which change altered behavior? |
 
-### 4.1. Chia đôi phạm vi nghi vấn
+### 4.1. Halving the suspect scope
 
-Nếu có một tập hợp lớn các bước hay bản ghi và phép kiểm tra đủ ổn định, ta có thể thử giữ lại một nửa để xem lỗi còn xuất hiện không. Giữ phần gây lỗi và tiếp tục chia nhỏ. Ví dụ:
-
-```text
-16 bản ghi gây lỗi
-  ├─ Giữ 8 bản ghi đầu → không lỗi
-  └─ Giữ 8 bản ghi sau → vẫn lỗi
-       └─ Giữ 4 bản ghi → vẫn lỗi
-            └─ Giữ 2 bản ghi → vẫn lỗi
-                 └─ Giữ 1 bản ghi → vẫn lỗi
-```
-
-Thao tác này gần với **tìm kiếm nhị phân** nhưng có một khác biệt quan trọng: không phải lỗi nào cũng nằm trong đúng một nửa. Nếu lỗi cần *tương tác giữa hai bản ghi thuộc hai nửa khác nhau*, cả hai nửa riêng lẻ đều không gây lỗi. Khi đó phải thử cả phần còn lại, các tập bổ sung hoặc dùng kỹ thuật **delta debugging** để loại bỏ từng nhóm phần tử mà vẫn giữ điều kiện thất bại.
-
-Một cách diễn đạt gần với thuật toán `ddmin`:
+With a large set of steps or records and a stable check, test keeping one half to see if the bug persists. Keep the failing part and continue splitting. Example:
 
 ```text
-Đầu vào: tập thành phần C tạo ra đúng lỗi cần khảo sát
-Lặp cho đến khi không thể thu nhỏ thêm:
-    Chia C thành các nhóm có kích thước hợp lý
-    Thử một nhóm; nếu giữ nguyên lỗi, đặt C = nhóm đó
-    Nếu không, thử bỏ từng nhóm khỏi C
-    Nếu phép bỏ nào vẫn giữ nguyên lỗi, giữ phần còn lại
-    Nếu chưa giảm được, chia thành nhóm nhỏ hơn
-Kết quả: C không thể giảm thêm theo phép thử đã dùng
+16 failing records
+  ├─ Keep first 8 records → no failure
+  └─ Keep last 8 records → still fails
+       └─ Keep 4 records → still fails
+            └─ Keep 2 records → still fails
+                 └─ Keep 1 record → still fails
 ```
 
-Kết quả “tối thiểu” ở đây thường là **tối thiểu cục bộ** theo các thao tác loại bỏ đã thử, không phải chứng minh duy nhất hoặc nhỏ nhất tuyệt đối. Khi việc chạy kiểm tra tốn kém, ta nên ưu tiên những thao tác loại bỏ có khả năng giảm nhiều thành phần nhất và lưu các trường hợp đã thử.
+This resembles **binary search**, with one vital difference: not every bug lives inside a single half. If a failure requires *interaction between two records in opposite halves*, neither half alone reproduces it. In that case, test complements or apply **delta debugging** to remove subsets while preserving the failure condition.
 
-### 4.2. Giữ nguyên “chữ ký lỗi” khi thu nhỏ
+An expression close to the `ddmin` algorithm:
 
-Sau mỗi lần lược bớt, phải kiểm tra còn **cùng hiện tượng cần tìm**. Ví dụ ban đầu trả sai danh sách; nếu bản thu nhỏ ném `KeyError` chỉ vì đã xóa trường `name`, đó là một lỗi khác, không phải tiến bộ trong việc cô lập lỗi ban đầu.
+```text
+Input: component set C producing the target failure
+Repeat until no further reduction is possible:
+    Partition C into reasonably sized subsets
+    Test a subset; if failure persists, set C = that subset
+    Otherwise, try removing each subset from C
+    If any removal preserves failure, keep the complement
+    If not reduced, split into smaller subsets
+Output: C cannot be shrunk further under tested removals
+```
 
-Một *chữ ký lỗi* có thể gồm điều kiện assertion sai, loại ngoại lệ, thông điệp then chốt, vị trí stack trace hoặc bất biến bị vi phạm. Không cần ép các chi tiết dễ đổi (như số dòng hay timestamp) giống hoàn toàn; điều cốt yếu là vẫn giữ cùng hành vi sai theo đặc tả.
+"Minimal" here usually means **locally minimal** relative to tried removals, not a proof of uniqueness or absolute minimum size. When test runs are expensive, prioritize removals eliminating the largest chunks and cache tried cases.
 
-## 5. Ví dụ xuyên suốt: từ tập dữ liệu lớn đến MRE
+### 4.2. Preserving the "failure signature" while shrinking
 
-Giả sử một ứng dụng đọc danh sách tài khoản từ hai nguồn: dữ liệu nội bộ có `active` kiểu Boolean, còn tệp nhập ngoài có thể chứa `"true"` hoặc `"false"` dưới dạng chuỗi. Yêu cầu nghiệp vụ là **chỉ trả tên của tài khoản thực sự đang hoạt động**.
+After each reduction, verify that the **same phenomenon** remains. If the original bug returned a wrong list and the shrunk version throws `KeyError` simply because you deleted the `name` field, that is a different error—not progress isolating the original bug.
 
-### 5.1. Kịch bản ban đầu
+A *failure signature* can include the failed assertion condition, exception type, key message, stack trace location, or violated invariant. Volatile details (line numbers, timestamps) need not match identically; what matters is preserving the same specification violation.
 
-Chương trình Python dưới đây có một lỗi logic:
+## 5. Running example: from a larger dataset to an MRE
+
+Suppose an application reads accounts from two sources: internal data uses Boolean `active`, whereas an external import file can hold `"true"` or `"false"` as strings. Business requirements demand **returning only names of genuinely active accounts**.
+
+### 5.1. Initial scenario
+
+The Python program below contains a logic bug:
 
 ```python
 def get_active_names(users):
@@ -166,18 +166,18 @@ print(actual)  # ['An', 'Chi', 'Dung']
 assert actual == expected
 ```
 
-**Quan sát:** assertion thất bại vì `"Chi"` xuất hiện trong kết quả. Đây là kết quả có thể tự kiểm tra mà không cần giao diện, cơ sở dữ liệu hoặc dịch vụ mạng. Chưa cần kết luận nguyên nhân; trước hết hãy xác nhận đầu vào, đầu ra và sự khác biệt.
+**Observation:** the assertion fails because `"Chi"` appears in the result. This is self-verifiable without UI, database, or network services. Do not jump to conclusions yet; first confirm input, output, and discrepancy.
 
-### 5.2. Thu hẹp có kiểm chứng
+### 5.2. Verified narrowing
 
-Ta tiến hành loại bỏ các chi tiết không cần cho lỗi:
+Strip away details unnecessary for the bug:
 
-1. Bỏ bản ghi `An` và `Dung`: lỗi vẫn còn vì `Chi` vẫn được đưa vào kết quả dù không hoạt động.
-2. Bỏ bản ghi `Binh`: lỗi vẫn còn.
-3. Bỏ trường `source`: không ảnh hưởng đến hàm đang được kiểm tra.
-4. Giữ lại đúng một bản ghi với `active = "false"` và một assertion về đầu ra.
+1. Remove `An` and `Dung`: bug persists because `Chi` is still included despite being inactive.
+2. Remove `Binh`: bug persists.
+3. Remove `source` field: does not affect the function under test.
+4. Keep just one record with `active = "false"` and one output assertion.
 
-Ví dụ tái hiện tối thiểu thu được:
+Resulting minimal reproducible example:
 
 ```python
 def get_active_names(users):
@@ -187,13 +187,13 @@ def get_active_names(users):
 assert get_active_names([{"name": "Chi", "active": "false"}]) == []
 ```
 
-Lưu đoạn trên thành `reproduce.py`, chạy trong môi trường Python 3. Câu lệnh `python reproduce.py` sẽ thất bại với `AssertionError`. Ví dụ chỉ cần hàm liên quan, một dữ liệu đầu vào và một kiểm tra kết quả mong đợi. Nó đủ ngắn để đọc, sửa và gửi cho người khác mà không cần cài thêm thư viện.
+Save this as `reproduce.py` and run in Python 3. `python reproduce.py` fails with `AssertionError`. The example needs only the relevant function, one input, and one expected-outcome check. It is short enough to read, edit, and share without extra libraries.
 
-**Lưu ý:** nếu tiếp tục xóa `name`, chương trình sẽ gặp `KeyError` thay vì cho kết quả sai như ban đầu. Bản đó không còn tái hiện đúng lỗi đang nghiên cứu.
+**Note:** if you also delete `name`, the program hits `KeyError` instead of returning the wrong list. That version no longer reproduces the bug under investigation.
 
-### 5.3. Từ MRE đến nguyên nhân gốc
+### 5.3. From MRE to root cause
 
-Trong Python, một chuỗi **không rỗng** có giá trị chân lý là `True`, kể cả chuỗi `"false"`:
+In Python, any **non-empty** string is truthy (`True`), including `"false"`:
 
 ```python
 assert bool("false") is True
@@ -201,13 +201,13 @@ assert bool("") is False
 assert bool(False) is False
 ```
 
-Điều kiện `if user["active"]` kiểm tra *truthiness* của giá trị đầu vào, chứ không hiểu nội dung văn bản `"false"` có nghĩa là không hoạt động. Lỗi nằm tại **ranh giới biểu diễn dữ liệu**: hai nguồn dùng hai kiểu biểu diễn cùng một khái niệm nhưng chương trình không chuẩn hóa trước khi xử lý.
+The condition `if user["active"]` checks input *truthiness*, rather than interpreting the text `"false"` as inactive. The bug sits at the **data-representation boundary**: two sources represent the same concept differently, and the program fails to normalize before processing.
 
-Không nên vá nhanh bằng cách kiểm tra `user["active"] != "false"`: cách đó vẫn để lọt nhiều giá trị không hợp lệ, ví dụ `"FALSE"`, `" false "` hoặc số không rõ quy ước. Hãy định nghĩa hợp đồng đầu vào và chuyển đổi có kiểm soát.
+Do not slap on a quick patch like `user["active"] != "false"`: that still lets invalid values slip through, such as `"FALSE"`, `" false "`, or unclear numbers. Define an input contract and perform controlled conversion.
 
-### 5.4. Sửa theo hợp đồng dữ liệu và kiểm thử hồi quy
+### 5.4. Fixing by data contract and regression testing
 
-Giả sử hợp đồng cho phép Boolean thật hoặc chuỗi `"true"`/`"false"`, không phân biệt hoa thường và chấp nhận khoảng trắng bao quanh:
+Suppose the contract permits real Booleans or strings `"true"`/`"false"`, case-insensitive with surrounding whitespace allowed:
 
 ```python
 def parse_active(value):
@@ -239,137 +239,137 @@ assert get_active_names([{"name": "Binh", "active": " FALSE "}]) == []
 try:
     get_active_names([{"name": "X", "active": "unknown"}])
 except ValueError:
-    pass  # Giá trị không hợp lệ bị từ chối theo hợp đồng.
+    pass  # Invalid value rejected per contract.
 else:
-    raise AssertionError("Giá trị active không hợp lệ phải bị từ chối")
+    raise AssertionError("Invalid active value must be rejected")
 ```
 
-Ở đây MRE trở thành một **kiểm thử hồi quy**: nó phải thất bại với cách triển khai cũ và thành công sau khi sửa. Các ca bổ sung xác nhận hành vi đúng cho Boolean, chuỗi chuẩn hóa và dữ liệu sai định dạng. Trong ứng dụng thật, nên bổ sung một kiểm thử ở ranh giới nhập dữ liệu để phát hiện việc thay đổi kiểu dữ liệu từ nguồn ngoài.
+Here the MRE becomes a **regression test**: it fails on the old implementation and passes after the fix. Additional cases confirm Boolean, normalized string, and malformed inputs. In a real app, also add a test at the data-ingestion boundary to catch type shifts from external sources.
 
-Điều quan trọng: MRE giúp xác định sai lệch tại một hàm; kiểm thử tích hợp vẫn cần thiết để chắc chắn đường đi dữ liệu thực tế tạo ra đầu vào đó và bản sửa hoạt động trong toàn bộ hệ thống.
+Crucially, an MRE pinpoints the deviation in one function; integration tests remain necessary to verify the real data pipeline produces that input and the fix works end to end.
 
-## 6. Tạo MRE tốt cho những loại lỗi khác
+## 6. Creating good MREs for other bug categories
 
-MRE không nhất thiết chỉ gồm một hàm. Nó là **bộ phận nhỏ nhất đủ để độc giả tái hiện chính xác hành vi**, với các phụ thuộc và bước chạy được khai báo rõ ràng.
+An MRE is not always a single function. It is the **smallest setup sufficient for a reader to reproduce the exact behavior**, with dependencies and run steps clearly declared.
 
-### 6.1. Lỗi liên quan đến API hoặc mạng
+### 6.1. API or network bugs
 
-Giữ một request có method, URL tương đối, header cần thiết, payload đã ẩn dữ liệu nhạy cảm và phản hồi sai. Nếu lỗi nằm ở hàm xử lý JSON, ưu tiên tách payload ra và gọi trực tiếp hàm đó. Nếu lỗi chỉ có khi mạng chậm, cần mô tả rõ timeout, thứ tự request và cách giả lập độ trễ; bỏ mạng đi có thể đồng thời làm mất lỗi.
+Keep one request with method, relative URL, required headers, redacted payload, and faulty response. If the bug lives in JSON parsing, extract the payload and call that function directly. If the bug occurs only on slow networks, specify timeouts, request order, and latency simulation; removing the network entirely could hide the bug.
 
-### 6.2. Lỗi liên quan đến cơ sở dữ liệu
+### 6.2. Database bugs
 
-Giữ lại schema tối thiểu, vài bản ghi minh họa, câu SQL hoặc thao tác transaction và kết quả mong đợi. Lỗi khóa, isolation level hoặc thứ tự cập nhật thường cần hai giao dịch đồng thời; không nên đơn giản hóa thành một truy vấn đơn nếu làm vậy khiến hiện tượng biến mất.
+Keep minimal schema, a few sample rows, SQL statements or transaction operations, and expected outcomes. Lock contention, isolation levels, or update ordering bugs often require two concurrent transactions; do not collapse into a single query if doing so makes the phenomenon disappear.
 
-### 6.3. Lỗi liên quan đến giao diện
+### 6.3. UI bugs
 
-Giữ component, props, state và các thao tác tạo ra lỗi. Xóa bớt CSS, API và thành phần cha khi có thể, nhưng giữ event order và vòng đời component nếu chúng là điều kiện kích hoạt. “Chỉ lỗi sau khi nhấn Lưu hai lần” là thông tin quan trọng về trạng thái và thứ tự sự kiện.
+Keep the component, props, state, and triggering actions. Strip extra CSS, APIs, and parent components where possible, while keeping event order and component lifecycle if they trigger the bug. "Only fails after clicking Save twice" is vital information about state and event ordering.
 
-### 6.4. Lỗi liên quan đến đồng thời
+### 6.4. Concurrency bugs
 
-Đưa ra hai tác vụ, tài nguyên chia sẻ, thứ tự thao tác gây lỗi và bất biến bị vi phạm. Việc ghi log hoặc thêm breakpoint có thể vô tình thay đổi lịch chạy và làm race condition biến mất (*Heisenbug*). Khi đó cần công cụ đồng bộ kiểm thử, lịch chạy có kiểm soát hoặc trace sự kiện thay vì kết luận lỗi đã hết.
+Provide two tasks, the shared resource, the failing operation order, and the violated invariant. Adding logs or breakpoints can accidentally alter scheduling and make race conditions vanish (*Heisenbug*). Use test synchronization tools, controlled schedules, or event traces rather than concluding the bug is gone.
 
-## 7. Khi không thể tái hiện ngay
+## 7. When a bug cannot be reproduced immediately
 
-Không tái hiện được **không đồng nghĩa** với báo cáo ban đầu là sai. Xử lý theo thứ tự:
+Failing to reproduce **does not mean** the initial report is wrong. Proceed systematically:
 
-1. So sánh phiên bản mã, dữ liệu, cấu hình và trạng thái ban đầu giữa nơi xuất hiện lỗi với nơi thử lại.
-2. Lấy bằng chứng cùng lần lỗi: stack trace, request ID, bản ghi truy vấn, thông điệp và mốc thời gian có liên quan.
-3. Kiểm tra giả thuyết về đầu vào hiếm, ranh giới, thứ tự gọi hàm, đồng thời và thời gian.
-4. Bổ sung quan sát có giới hạn (log có cấu trúc, metric, trace); tránh ghi thông tin nhạy cảm hoặc log quá nhiều làm thay đổi đáng kể hiệu năng.
-5. Nếu lỗi xảy ra ngắt quãng, thử lặp trong môi trường cô lập và ghi tần suất; chọn cách kích hoạt có thể kiểm soát được.
+1. Compare code versions, data, configuration, and initial state between where the bug occurred and where you retried.
+2. Gather evidence from the exact failing run: stack traces, request IDs, query logs, messages, and relevant timestamps.
+3. Test hypotheses about rare inputs, boundaries, call ordering, concurrency, and timing.
+4. Add bounded observability (structured logs, metrics, traces); avoid logging sensitive data or adding excessive logging that materially degrades performance.
+5. For intermittent bugs, repeat in an isolated environment and record frequency; find a controllable trigger.
 
-Ví dụ: một lỗi chỉ xảy ra khi chạy toàn bộ test suite nhưng không xảy ra khi chạy riêng một test thường cho thấy **trạng thái dùng chung hoặc thứ tự chạy** là manh mối. Ta có thể thay đổi thứ tự và loại dần các test trước đó để tìm thành phần gây ô nhiễm trạng thái.
+For example, a bug failing only when running the full test suite—yet passing when run alone—points to **shared state or execution order**. Change test order and drop earlier tests incrementally to locate the state polluter.
 
-Khi chưa có cách tái hiện đáng tin cậy, báo cáo rõ mức độ bất định và điều kiện đã thử. Không nên tự gán nhãn “đã sửa” chỉ vì chạy một vài lần và chưa thấy lỗi tái xuất hiện.
+When no reliable reproducer exists yet, clearly report uncertainty and tested conditions. Never label a bug "fixed" just because a few reruns did not show it again.
 
-## 8. Một số kỹ thuật bổ trợ
+## 8. Supporting techniques
 
-### 8.1. Binary search trên lịch sử thay đổi
+### 8.1. Binary search over change history
 
-Nếu biết một phiên bản cũ **đạt** kiểm thử và phiên bản mới **thất bại**, có thể thử các commit ở giữa để thu hẹp khoảng thay đổi. `git bisect` là công cụ điển hình. Điều kiện quan trọng là bài kiểm tra đủ tin cậy và cùng điều kiện môi trường có thể áp dụng trên từng phiên bản; nếu một commit không biên dịch được, cần đánh dấu trường hợp đó để bỏ qua.
+If an older version **passes** a test and a newer version **fails**, inspect intermediate commits to narrow the change window. `git bisect` is the classic tool. Key requirements: the test must be reliable, and consistent build/env conditions must apply across commits; if a commit fails to compile, mark it skipped.
 
-Phương pháp này tìm ra *thay đổi đầu tiên làm phép kiểm tra thất bại trong phạm vi đã xét*, chưa mặc nhiên chứng minh dòng mã nào là nguyên nhân. Sau khi khoanh vùng commit, vẫn cần đọc thay đổi, kiểm chứng cơ chế và thêm test hồi quy.
+This method finds the *first change breaking the test within the inspected range*; it does not automatically prove which line caused it. After locating the commit, read the diff, verify the mechanism, and add a regression test.
 
-### 8.2. Kiểm tra giả thuyết bằng phép so sánh đối chứng
+### 8.2. Testing hypotheses with contrastive comparisons
 
-Với ví dụ ở trên, có thể so sánh ba đầu vào chỉ khác **kiểu hoặc giá trị** của `active`:
+In the example above, compare three inputs differing only in the **type or value** of `active`:
 
-| Đầu vào | Kết quả mong đợi | Hành vi của mã cũ |
+| Input | Expected result | Old code behavior |
 | --- | --- | --- |
-| `False` | Loại tài khoản | Loại tài khoản |
-| `"false"` | Loại tài khoản | Giữ tài khoản — lỗi |
-| `True` | Giữ tài khoản | Giữ tài khoản |
+| `False` | Exclude account | Exclude account |
+| `"false"` | Exclude account | Keep account — bug |
+| `True` | Keep account | Keep account |
 
-Phép đối chứng này hướng sự chú ý tới cách biểu diễn Boolean, thay vì tới tên người dùng, thứ tự bản ghi hoặc trường `source`.
+This contrast focuses attention directly on Boolean representation rather than user names, record order, or `source`.
 
-### 8.3. Kiểm thử ranh giới và bất biến
+### 8.3. Boundary and invariant testing
 
-Nhiều lỗi lộ ra ở các giá trị ranh giới: danh sách rỗng, một phần tử, số 0, giá trị cực đại, ký tự Unicode, ngày chuyển múi giờ hoặc một yêu cầu được gửi hai lần. Khi thu hẹp, đừng loại bỏ yếu tố ranh giới nếu chính nó là nguyên nhân kích hoạt.
+Many bugs surface at boundaries: empty lists, single elements, zero, maximum values, Unicode characters, timezone transitions, or duplicate requests. When narrowing, never remove a boundary element if it is the actual trigger.
 
-Một **bất biến** là điều phải đúng trong mọi trạng thái hợp lệ. Ví dụ: “mọi phần tử của danh sách kết quả phải có `active` chuẩn hóa bằng `True`”. Bất biến giúp viết assertion rõ ràng ngay cả khi không biết trước toàn bộ đầu ra.
+An **invariant** is something that must hold in every valid state. E.g., "every element in the returned list must have normalized `active` equal to `True`." Invariants support clear assertions even when full outputs are not known beforehand.
 
-## 9. Tiêu chí đánh giá một ví dụ tái hiện tối thiểu
+## 9. Criteria for evaluating a minimal reproducible example
 
-Trước khi gửi MRE cho đồng đội hoặc đưa vào bug report, hãy tự kiểm tra:
+Before sharing an MRE with teammates or attaching it to a bug report, verify:
 
-- **Tái hiện được:** người khác có thể làm theo hướng dẫn và thấy cùng sai lệch.
-- **Có kết quả đối chiếu:** expected và actual được chỉ rõ, tốt nhất bằng assertion.
-- **Tối giản có chủ đích:** chỉ giữ mã, dữ liệu, cấu hình, bước chạy cần cho cùng lỗi.
-- **Tự chứa:** có hướng dẫn môi trường và phụ thuộc; tránh cần quyền truy cập bí mật hoặc dịch vụ không mô tả.
-- **Giữ đúng lỗi:** việc lược bỏ không biến tình huống thành lỗi khác.
-- **An toàn để chia sẻ:** dùng dữ liệu giả hoặc đã ẩn danh, không kèm khóa truy cập hay dữ liệu khách hàng.
-- **Hữu ích để xác nhận bản sửa:** có thể chuyển thành kiểm thử hồi quy hoặc phép đo trước/sau.
+- **Reproducible:** others can follow instructions and observe the same discrepancy.
+- **Includes comparison:** expected and actual are stated explicitly, ideally via assertions.
+- **Deliberately minimal:** keeps only code, data, config, and steps needed for the same bug.
+- **Self-contained:** includes environment and dependency instructions; avoids secret credentials or undocumented services.
+- **Preserves the exact bug:** trimming did not turn the issue into a different error.
+- **Safe to share:** uses synthetic or anonymized data, with no access keys or customer records.
+- **Verifies fixes:** convertible into a regression test or before/after measurement.
 
-Không phải lúc nào cũng có thể đạt mọi tiêu chí tuyệt đối. Với lỗi phụ thuộc phần cứng, mạng hoặc race condition, một MRE có thể cần môi trường chuyên biệt và nhiều bước; điều quan trọng là nêu rõ điều kiện bắt buộc và chứng minh từng phần còn lại có vai trò gì.
+Meeting every criterion strictly is not always possible. For hardware-, network-, or race-dependent bugs, an MRE may require specialized environments and multiple steps; the key is stating mandatory conditions and showing each remaining part's role.
 
-### Các sai lầm thường gặp
+### Common mistakes
 
-| Sai lầm | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 | --- | --- | --- |
-| Sửa ngay khi chưa lưu tình huống gây lỗi | Mất bằng chứng, khó xác nhận bản sửa | Lưu đầu vào và kiểm thử thất bại trước |
-| Thay đổi nhiều biến cùng lúc | Không biết yếu tố nào tạo ra khác biệt | Thực hiện thử nghiệm một biến mỗi lượt |
-| Thu nhỏ tới khi xuất hiện một ngoại lệ khác | Điều tra nhầm lỗi | Giữ điều kiện kiểm tra đúng chữ ký lỗi |
-| Chỉ chạy một lần với lỗi chập chờn | Đánh giá sai độ ổn định | Ghi số lần lỗi trên tổng số lần chạy |
-| Dùng dữ liệu thật trong ví dụ công khai | Rò rỉ thông tin | Dùng dữ liệu giả vẫn giữ đặc tính gây lỗi |
-| Chỉ kiểm tra MRE sau khi sửa | Có thể bỏ sót lỗi trên đường tích hợp | Giữ cả test đơn vị lẫn test của luồng thực |
+| Fixing right away without saving failing case | Lost evidence, hard to verify fix | Save failing input and test first |
+| Changing multiple variables at once | Unknown which factor changed outcome | Run single-variable experiments |
+| Shrinking until a different exception fires | Investigating the wrong bug | Keep checking the exact failure signature |
+| Running only once for flaky bugs | Misjudging stability | Record failures out of total runs |
+| Using real data in public examples | Information leak | Use synthetic data preserving bug traits |
+| Checking only the MRE after fixing | Risks missing bugs on integrated paths | Keep both unit and real-flow tests |
 
-## 10. Mẫu báo cáo lỗi có thể áp dụng ngay
+## 10. Ready-to-use bug report template
 
 ```text
-Tiêu đề: [thành phần] + [hành vi sai quan sát được]
+Title: [component] + [observed wrong behavior]
 
-Yêu cầu / bất biến:
+Requirement / invariant:
   ...
-Kết quả mong đợi:
+Expected result:
   ...
-Kết quả thực tế:
+Actual result:
   ...
-Môi trường:
-  Commit / phiên bản runtime / cấu hình liên quan / dữ liệu ban đầu
-Các bước tái hiện:
+Environment:
+  Commit / runtime version / relevant config / initial data
+Steps to reproduce:
   1. ...
   2. ...
   3. ...
-Tần suất:
-  ... lần lỗi / ... lần chạy trong cùng điều kiện
-Ví dụ tối thiểu:
-  Mã nguồn hoặc đường dẫn tới test + lệnh chạy
-Bằng chứng:
-  Assertion, log đã lược dữ liệu nhạy cảm, stack trace
-Đã loại trừ:
-  Các yếu tố đã thay đổi nhưng không ảnh hưởng tới lỗi
-Giả thuyết / phạm vi còn nghi vấn:
-  ... (phân biệt với kết luận đã chứng minh)
-Kiểm thử hồi quy sau khi sửa:
+Frequency:
+  ... failures / ... runs under identical conditions
+Minimal example:
+  Source code or path to test + run command
+Evidence:
+  Assertion, sanitized logs, stack trace
+Ruled out:
+  Factors changed without affecting the bug
+Hypotheses / suspect scope:
+  ... (distinguish from proven conclusions)
+Regression test after fix:
   ...
 ```
 
-## 11. Tự luyện tập
+## 11. Self-practice
 
-**Bài tập 1.** Một phép kiểm thử chỉ thất bại khi chạy sau ba phép kiểm thử khác. Hãy nêu kế hoạch thu hẹp. Gợi ý: giữ nguyên phép kiểm thử thất bại, thay đổi tập và thứ tự các phép chạy trước, kiểm tra việc dùng chung biến toàn cục, tệp tạm và dữ liệu trong cơ sở dữ liệu; sau mỗi thay đổi, xác nhận cùng assertion thất bại.
+**Exercise 1.** A test fails only when run after three other tests. Outline a narrowing plan. Hint: keep the failing test intact, vary the subset and order of preceding tests, inspect shared globals, temp files, and database records; after each change, confirm the exact same assertion fails.
 
-**Bài tập 2.** Một API cộng tiền trả `0.30000000000000004` khi cộng `0.1` và `0.2`, trong khi kiểm thử yêu cầu chính xác bằng `0.3`. Hãy chỉ ra phần nào cần xác định trước khi sửa. Gợi ý: cần làm rõ hợp đồng về kiểu số, độ chính xác và phép so sánh; số dấu phẩy động nhị phân có sai số biểu diễn, nên đôi khi lỗi nằm ở cách đặt assertion hoặc lựa chọn kiểu dữ liệu, không hẳn ở phép cộng.
+**Exercise 2.** A money-adding API returns `0.30000000000000004` when adding `0.1` and `0.2`, while a test expects exact equality to `0.3`. Identify what must be clarified before editing code. Hint: clarify the contract for numeric types, precision, and comparison rules; binary floats have representation error, so the issue may lie in assertion design or type choice rather than addition itself.
 
-**Bài tập 3.** Một dịch vụ xử lý song song đôi khi tăng bộ đếm ít hơn số sự kiện nhận được. Giả thuyết là cập nhật không nguyên tử. Hãy đề xuất một MRE gồm hai tác vụ cùng sửa một bộ đếm, một cách điều khiển thời điểm đọc/ghi để tái hiện, và assertion kiểm tra tổng cuối cùng. Giải thích vì sao thêm `sleep` ngẫu nhiên không đủ chứng minh nguyên nhân.
+**Exercise 3.** A concurrent service sometimes increments a counter fewer times than events received. The hypothesis is non-atomic updates. Propose an MRE with two tasks updating one counter, a way to control read/write timing to reproduce it, and an assertion checking the final total. Explain why random `sleep` calls fail to prove the cause.
 
-Trong thực hành, **tái hiện** biến mô tả mơ hồ thành phép kiểm tra, **thu hẹp** loại dần yếu tố không cần thiết và **ví dụ tối thiểu** làm rõ cơ chế lỗi để người khác cùng kiểm chứng. Khi giữ được đúng điều kiện thất bại xuyên suốt các bước và biến nó thành kiểm thử hồi quy, việc gỡ lỗi trở thành quá trình thử giả thuyết có bằng chứng thay vì sửa theo cảm giác.
+In practice, **reproducing** turns vague descriptions into concrete checks, **narrowing** eliminates irrelevant factors, and a **minimal example** clarifies the failure mechanism for others to verify. Preserving the exact failure condition throughout and turning it into a regression test makes debugging an evidence-driven hypothesis workflow rather than guesswork.

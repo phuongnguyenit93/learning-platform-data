@@ -1,558 +1,558 @@
-# Lập lịch chạy thường xuyên và chạy đầy đủ định kỳ
+# Scheduling Frequent Runs and Periodic Full Runs
 
-Trong chiến lược kiểm thử xác thực (**VALIDATION_TESTING_STRATEGY**), kiểm thử hồi quy cần được thực hiện đủ thường xuyên để phát hiện sớm tác động ngoài ý muốn của thay đổi, đồng thời cần có những lần chạy đầy đủ để tìm lỗi ở các khu vực ít được chạm tới. Nếu chỉ chạy toàn bộ bộ test sau mỗi thay đổi, pipeline có thể quá chậm và tốn tài nguyên. Nếu chỉ chạy một nhóm nhỏ, các lỗi ở luồng ít phổ biến, tích hợp gián tiếp hoặc tổ hợp chức năng có thể bị bỏ sót.
+Within the validation testing strategy (**VALIDATION_TESTING_STRATEGY**), regression testing must run frequently enough to catch unintended impacts of changes early, while also having full runs to find bugs in less-touched areas. Always running the entire test suite after every change can make pipelines too slow and resource-intensive. Running only a small group can miss defects in uncommon flows, indirect integrations, or feature combinations.
 
-Vì vậy, nhóm cần thiết kế lịch chạy theo nhiều nhịp: kiểm tra nhanh khi thay đổi được tạo, kiểm tra rộng hơn khi tích hợp, chạy bộ hồi quy đầy đủ theo chu kỳ và thực hiện các đợt kiểm tra bổ sung trước hoặc sau những mốc phát hành quan trọng. Lịch chạy phải phản ánh mức độ rủi ro, tốc độ thay đổi, thời gian thực thi, độ ổn định của môi trường và khả năng xử lý kết quả.
+Therefore, teams must design a multi-cadence schedule: fast checks when changes are created, broader checks upon integration, periodic full regression runs, and additional checks before or after major release milestones. Schedules must reflect risk levels, change velocity, execution time, environment stability, and capacity to process results.
 
-Bài học này hướng dẫn cách phân tầng bộ hồi quy, xác định lịch và trigger, chọn phạm vi chạy thường xuyên, tổ chức các lần chạy đầy đủ định kỳ, xử lý thất bại và flaky test, quản lý dữ liệu cùng môi trường, đo hiệu quả và cải tiến lịch chạy theo bằng chứng.
+This lesson guides how to tier regression suites, define schedules and triggers, select frequent-run scope, organize periodic full runs, handle failures and flaky tests, manage data and environments, measure effectiveness, and improve schedules based on evidence.
 
-## 1. Vì sao cần nhiều nhịp chạy hồi quy?
+## 1. Why Are Multiple Regression Cadences Needed?
 
-### 1.1. Mục tiêu của chạy thường xuyên
+### 1.1. Goals of Frequent Runs
 
-Chạy thường xuyên giúp phát hiện sớm lỗi ngay sau khi thay đổi được đưa vào mã nguồn hoặc môi trường tích hợp. Khi khoảng cách giữa thời điểm thay đổi và thời điểm phát hiện ngắn, nhóm thường có ít thay đổi liên quan hơn để điều tra.
+Frequent runs catch bugs early right after changes enter source code or integration environments. When the gap between change introduction and detection is short, the team usually has fewer related changes to investigate.
 
-Các mục tiêu chính:
+Primary goals:
 
-- Phát hiện nhanh lỗi ở chức năng cốt lõi.
-- Cung cấp phản hồi cho người tạo thay đổi trước khi tích hợp rộng.
-- Ngăn lỗi nghiêm trọng đi qua các cổng CI/CD.
-- Xác minh các sửa lỗi quan trọng không tái diễn.
-- Giữ tín hiệu chất lượng liên tục trong quá trình phát triển.
+- Catch bugs quickly in core functionality.
+- Provide feedback to change authors before broad integration.
+- Prevent severe bugs from passing through CI/CD gates.
+- Verify critical bug fixes do not recur.
+- Maintain a continuous quality signal during development.
 
-Bộ test chạy thường xuyên cần ngắn, ổn định và có khả năng chẩn đoán tốt. Nó nên ưu tiên các ca có giá trị cao, thời gian chạy thấp và ít phụ thuộc vào môi trường phức tạp.
+The frequent-run suite must be short, stable, and easy to diagnose. It should prioritize high-value, low-runtime cases with minimal dependence on complex environments.
 
-### 1.2. Mục tiêu của chạy đầy đủ định kỳ
+### 1.2. Goals of Periodic Full Runs
 
-Chạy đầy đủ định kỳ mở rộng phạm vi đến những test không phù hợp để chạy trên mọi commit hoặc pull request. Nó giúp phát hiện:
+Periodic full runs expand scope to tests unsuitable for running on every commit or pull request. They help detect:
 
-- Lỗi ở chức năng ít được sử dụng nhưng vẫn quan trọng.
-- Tác động gián tiếp giữa các module hoặc service.
-- Tổ hợp trạng thái, quyền và dữ liệu chưa xuất hiện trong bộ nhanh.
-- Vấn đề phụ thuộc vào cấu hình, trình duyệt hoặc nền tảng khác.
-- Regression tích lũy qua nhiều thay đổi.
-- Lỗi do migration, dữ liệu, phiên bản dependency hoặc môi trường tích hợp.
+- Bugs in rarely used yet still important features.
+- Indirect impacts across modules or services.
+- State, permission, and data combinations absent from the fast suite.
+- Issues dependent on other configurations, browsers, or platforms.
+- Regressions accumulated across multiple changes.
+- Bugs caused by migrations, data, dependency versions, or integration environments.
 
-Một lần chạy đầy đủ không có nghĩa là kiểm tra mọi giá trị có thể. Nó có nghĩa là chạy toàn bộ phạm vi hồi quy đã được xác định cho một cấu hình hoặc ma trận môi trường cụ thể.
+A full run does not mean testing every possible value. It means running the entire defined regression scope for a specific configuration or environment matrix.
 
-### 1.3. Hai nhịp bổ sung cho nhau
+### 1.3. Two Complementary Cadences
 
-| Nhịp chạy | Mục tiêu | Phạm vi điển hình | Thời điểm |
+| Cadence | Goal | Typical scope | Timing |
 |---|---|---|---|
-| Nhanh và thường xuyên | Phản hồi sớm, chặn lỗi quan trọng. | Smoke, critical path, test liên quan thay đổi và một phần hồi quy ổn định. | Commit, pull request, trước merge. |
-| Tích hợp rộng hơn | Kiểm tra tương tác giữa thành phần. | Integration, API, contract và các luồng liên quan. | Sau merge, khi build tích hợp hoặc deploy vào test environment. |
-| Đầy đủ định kỳ | Tìm lỗi ngoài phạm vi chạy nhanh. | Bộ hồi quy đầy đủ theo phạm vi đã phê duyệt. | Nightly, hàng tuần hoặc theo chu kỳ phù hợp. |
-| Theo mốc phát hành | Xác minh trạng thái ứng viên phát hành. | Full regression, nền tảng được hỗ trợ và các kiểm tra rủi ro cao. | Trước release candidate hoặc trước production rollout. |
-| Sau triển khai | Xác nhận hệ thống thực tế hoạt động. | Smoke, health và các luồng đại diện an toàn. | Sau deploy, theo từng giai đoạn rollout. |
+| Fast and frequent | Early feedback, block critical errors. | Smoke, critical path, change-related tests, and a portion of stable regression. | Commit, pull request, pre-merge. |
+| Broader integration | Check interactions between components. | Integration, API, contract, and related flows. | Post-merge, integration builds, or deploys to test environments. |
+| Periodic full | Find bugs outside fast-run scope. | Full regression suite per approved scope. | Nightly, weekly, or on an appropriate cycle. |
+| Release milestone | Verify release candidate status. | Full regression, supported platforms, and high-risk checks. | Before release candidate or before production rollout. |
+| Post-deployment | Confirm the live system works. | Smoke, health, and safe representative flows. | After deploy, across rollout stages. |
 
-Không có một lịch cố định phù hợp với mọi sản phẩm. Tần suất cần dựa trên hậu quả nếu lỗi lọt, tốc độ thay đổi, thời gian chạy và khả năng phản hồi khi test thất bại.
+No single fixed schedule fits every product. Frequency must rely on the consequence of escaped bugs, change velocity, execution time, and capacity to respond when tests fail.
 
-## 2. Phân tầng bộ kiểm thử hồi quy
+## 2. Tiering the Regression Test Suite
 
-### 2.1. Bộ nhanh cho mỗi thay đổi
+### 2.1. Fast Suite for Every Change
 
-Bộ nhanh thường chạy trên mỗi commit hoặc pull request. Nên chọn:
+The fast suite typically runs on every commit or pull request. Select:
 
-- Unit test cho quy tắc quan trọng.
-- API test cho hợp đồng và hành vi backend cốt lõi.
-- Smoke test xác minh ứng dụng khởi động và các endpoint thiết yếu.
-- Các regression test cho lỗi nghiêm trọng đã từng xảy ra.
-- Một số integration test nhỏ có thời gian và độ ổn định phù hợp.
-- Kiểm tra bảo mật tự động nhanh nếu phù hợp với pipeline.
+- Unit tests for critical rules.
+- API tests for core backend contracts and behaviors.
+- Smoke tests verifying app startup and essential endpoints.
+- Regression tests for severe historical defects.
+- Selected small integration tests with suitable duration and stability.
+- Fast automated security checks if suited to the pipeline.
 
-Bộ nhanh nên có thời gian thực thi nằm trong giới hạn mà nhóm có thể chấp nhận để nhận phản hồi trước khi merge. Không nên đưa một E2E dài và flaky vào cổng bắt buộc nếu có thể xác minh cùng quy tắc ở tầng thấp hơn; tuy nhiên, luồng có rủi ro rất cao có thể cần một E2E đại diện.
+The fast suite's runtime should stay within a team-acceptable limit for pre-merge feedback. Do not place a long, flaky E2E test in a mandatory gate if the same rule can be verified at a lower layer; however, very high-risk flows may need one representative E2E.
 
-### 2.2. Bộ tích hợp sau merge
+### 2.2. Post-Merge Integration Suite
 
-Bộ tích hợp chạy khi thay đổi đã được hợp nhất hoặc khi build triển khai vào môi trường tích hợp. Nó có thể bao gồm:
+The integration suite runs once changes merge or when a build deploys to an integration environment. It may include:
 
-- Integration test với database, cache và broker thật.
-- Contract test giữa producer và consumer.
-- API regression cho các service bị ảnh hưởng.
-- E2E quan trọng chạy trên môi trường ổn định.
-- Kiểm tra migration và khả năng tương thích dữ liệu.
-- Kiểm tra cấu hình và quyền của các service liên quan.
+- Integration tests with real databases, caches, and brokers.
+- Contract tests between producers and consumers.
+- API regression for affected services.
+- Critical E2E tests running on a stable environment.
+- Migration and data compatibility checks.
+- Configuration and permission checks for related services.
 
-Bộ này cần kiểm tra các ranh giới mà bộ nhanh có thể mô phỏng. Nó cũng cần ghi rõ phiên bản các thành phần và trạng thái môi trường.
+This suite must verify boundaries that the fast suite may mock or simulate. It also needs to record component versions and environment states.
 
-### 2.3. Bộ hồi quy đầy đủ
+### 2.3. Full Regression Suite
 
-Bộ đầy đủ nên bao phủ toàn bộ danh mục regression test được duy trì và còn phù hợp với phiên bản sản phẩm. Phạm vi có thể gồm:
+The full suite should cover the entire maintained regression catalog still relevant to the product version. Scope may include:
 
-- Tất cả test unit, API, integration, contract và system được phân loại là regression.
-- Các luồng UI/E2E quan trọng.
-- Các vai trò, quyền và trạng thái nghiệp vụ chính.
-- Phân vùng dữ liệu và giá trị biên có rủi ro.
-- Các trình duyệt, thiết bị hoặc cấu hình được hỗ trợ.
-- Kiểm tra migration, nâng cấp và tương thích nếu có.
-- Các tình huống lỗi và phục hồi đã được đưa vào phạm vi.
+- All unit, API, integration, contract, and system tests classified as regression.
+- Critical UI/E2E flows.
+- Primary roles, permissions, and business states.
+- Risky data partitions and boundary values.
+- Supported browsers, devices, or configurations.
+- Migration, upgrade, and compatibility checks where applicable.
+- In-scope failure and recovery scenarios.
 
-Full suite có thể được chia thành nhiều job song song, nhưng báo cáo tổng thể phải cho biết toàn bộ test bắt buộc đã được thực thi hay chưa. Một job bị bỏ qua do thiếu môi trường không được tính như pass.
+The full suite can be split across parallel jobs, yet overall reports must show whether all mandatory tests executed. A job skipped due to a missing environment does not count as a pass.
 
-### 2.4. Phân loại theo thời gian và mức độ quan trọng
+### 2.4. Classifying by Duration and Criticality
 
-Có thể gắn nhãn test bằng các thuộc tính:
+Tests can be labeled with attributes:
 
-- **Critical:** bảo vệ luồng cốt lõi, dữ liệu, tiền hoặc quyền truy cập.
-- **High risk:** có hậu quả đáng kể hoặc từng gây lỗi nghiêm trọng.
-- **Standard:** kiểm tra hành vi quan trọng nhưng ít rủi ro hơn.
-- **Extended:** test dài, ma trận rộng hoặc phụ thuộc môi trường đặc biệt.
-- **Platform-specific:** chỉ áp dụng cho một browser, thiết bị, hệ điều hành hoặc cấu hình.
-- **Quarantined:** đang điều tra flaky hoặc lỗi môi trường; cần có chủ sở hữu và thời hạn xử lý.
+- **Critical:** protects core flows, data, money, or access permissions.
+- **High risk:** carries significant consequences or previously caused severe bugs.
+- **Standard:** tests important behaviors with lower risk.
+- **Extended:** long tests, broad matrices, or special environment dependencies.
+- **Platform-specific:** applies only to a specific browser, device, OS, or configuration.
+- **Quarantined:** under investigation for flakiness or environment errors; requires an owner and resolution deadline.
 
-Nhãn giúp lập lịch và lọc phạm vi, nhưng không nên dùng nhãn để âm thầm loại bỏ test quan trọng khỏi báo cáo.
+Labels help schedule and filter scope, but must never be used to silently drop critical tests from reports.
 
-## 3. Chọn trigger và tần suất chạy
+## 3. Selecting Triggers and Run Frequency
 
-### 3.1. Chạy theo sự kiện thay đổi
+### 3.1. Event-Driven Change Runs
 
-Một số trigger phù hợp:
+Suitable triggers include:
 
-- Commit mới trên nhánh làm việc.
-- Pull request được tạo hoặc cập nhật.
-- Thay đổi được merge vào nhánh tích hợp.
-- Build artifact mới.
-- Deploy vào môi trường test hoặc staging.
-- Thay đổi schema, dependency, cấu hình hoặc feature flag.
-- Thay đổi ở module dùng chung có nhiều consumer.
-- Sửa một lỗi đã từng gây regression.
+- New commits on working branches.
+- Pull request creation or update.
+- Changes merged into the integration branch.
+- New build artifacts.
+- Deploys to test or staging environments.
+- Schema, dependency, configuration, or feature flag changes.
+- Changes in shared modules with multiple consumers.
+- Fixing a defect that previously caused a regression.
 
-Trigger cần gắn với phạm vi thay đổi. Ví dụ, thay đổi schema dùng chung có thể yêu cầu thêm integration test của các consumer liên quan, dù mã nguồn consumer không đổi.
+Triggers must align with change scope. For instance, changing a shared schema may require adding integration tests for related consumers even if consumer source code did not change.
 
-### 3.2. Chạy theo lịch thời gian
+### 3.2. Time-Based Schedules
 
-Lịch thời gian giúp phát hiện vấn đề không gắn với một commit đơn lẻ, chẳng hạn dữ liệu tích lũy, certificate sắp hết hạn, dependency thay đổi, môi trường drift hoặc lỗi chỉ xuất hiện khi chạy lâu.
+Time-based schedules detect issues not tied to a single commit, such as accumulated data, expiring certificates, dependency drift, environment drift, or bugs appearing only in long runs.
 
-Một lịch tham khảo:
+A reference schedule:
 
-| Nhịp | Ví dụ lịch | Mục đích |
+| Cadence | Schedule example | Purpose |
 |---|---|---|
-| Mỗi commit/PR | Khi có push hoặc cập nhật PR | Bộ nhanh và các test liên quan thay đổi. |
-| Sau merge | Mỗi lần merge vào nhánh chính | Bộ tích hợp và smoke trong môi trường tích hợp. |
-| Hàng đêm | Một lần ngoài giờ cao điểm | Full regression trên cấu hình mặc định. |
-| Hàng tuần | Một hoặc nhiều phiên có kiểm soát | Ma trận rộng hơn: browser, cấu hình, dữ liệu và nền tảng. |
-| Trước release | Theo từng release candidate | Full regression và kiểm tra rủi ro phát hành. |
-| Sau deploy | Ngay sau mỗi giai đoạn rollout | Smoke và xác minh hành trình đại diện. |
+| Per commit/PR | On push or PR update | Fast suite and change-related tests. |
+| Post-merge | On every merge to main branch | Integration suite and smoke in integration environment. |
+| Nightly | Once during off-peak hours | Full regression on default configuration. |
+| Weekly | One or more controlled sessions | Broader matrix: browsers, configs, data, and platforms. |
+| Pre-release | Per release candidate | Full regression and release-risk checks. |
+| Post-deploy | Immediately after each rollout stage | Smoke and verification of representative journeys. |
 
-Đây là điểm khởi đầu. Một hệ thống có thay đổi liên tục hoặc rủi ro cao có thể cần full suite hằng đêm; một sản phẩm ít thay đổi nhưng có ma trận nền tảng rộng có thể chạy phần mở rộng hằng tuần.
+This is a starting point. A fast-changing or high-risk system may need a nightly full suite; a slow-changing product with a broad platform matrix might run extended checks weekly.
 
-### 3.3. Trigger theo rủi ro, không chỉ theo thời gian
+### 3.3. Risk-Driven Triggers, Not Only Time-Driven
 
-Một số thay đổi cần chạy kiểm tra bổ sung ngay cả khi lịch full suite chưa đến:
+Some changes require additional checks immediately even before the scheduled full suite:
 
-- Thay đổi authentication, authorization hoặc session.
-- Thay đổi thanh toán, tính giá, dữ liệu tài chính.
-- Thay đổi schema, migration hoặc cơ chế lưu trữ.
-- Thay đổi API contract hoặc event schema.
-- Thay đổi thư viện bảo mật hoặc dependency trọng yếu.
-- Thay đổi cấu hình mạng, secret, TLS hoặc quyền service.
-- Sửa lỗi production hoặc lỗi có mức độ nghiêm trọng cao.
+- Authentication, authorization, or session changes.
+- Payment, pricing, or financial data changes.
+- Schema, migration, or storage mechanism changes.
+- API contract or event schema changes.
+- Security library or critical dependency changes.
+- Network, secret, TLS, or service permission config changes.
+- Production or high-severity bug fixes.
 
-Có thể dùng phân tích dependency, tag test hoặc quy tắc trong pipeline để mở rộng phạm vi. Nếu không thể xác định chắc chắn tác động, hãy chạy phạm vi rộng hơn hoặc yêu cầu full suite cho thay đổi có rủi ro cao.
+Dependency analysis, test tags, or pipeline rules can expand scope. When impact cannot be bounded reliably, run a broader scope or mandate the full suite for high-risk changes.
 
-### 3.4. Chọn giờ chạy và quản lý cạnh tranh tài nguyên
+### 3.4. Choosing Run Times and Managing Resource Contention
 
-Lịch chạy cần xem xét:
+Schedules must account for:
 
-- Múi giờ của nhóm và thời điểm có người xử lý kết quả.
-- Giờ bảo trì hoặc cập nhật môi trường.
-- Quota CI runner, database, browser grid và sandbox.
-- Tải của các hệ thống dùng chung.
-- Thời gian hoàn thành để kết quả còn hữu ích cho quyết định tiếp theo.
+- Team time zones and when people are available to handle results.
+- Maintenance windows or environment updates.
+- CI runner, database, browser grid, and sandbox quotas.
+- Load on shared systems.
+- Completion times so results remain useful for subsequent decisions.
 
-Không nên lên lịch full suite vào thời điểm không có người nhận cảnh báo nếu lỗi cần xử lý ngay. Nếu chạy ngoài giờ, cần có cơ chế phân loại, thông báo và người trực hoặc quy trình xử lý vào đầu ngày làm việc.
+Avoid scheduling the full suite when no one is available to receive alerts if failures need immediate action. If running off-hours, establish triage mechanisms, notifications, and on-call or next-morning review workflows.
 
-## 4. Thiết kế chính sách chạy thường xuyên
+## 4. Designing the Frequent-Run Policy
 
-### 4.1. Đặt ngưỡng thời gian phản hồi
+### 4.1. Setting Feedback Time Thresholds
 
-Bộ chạy thường xuyên cần hoàn thành đủ nhanh để không làm tắc luồng phát triển. Hãy đo thời gian thực tế theo từng job và xác định ngân sách cho:
+Frequent runs must complete fast enough not to block development flow. Measure actual durations per job and budget for:
 
-- Setup môi trường.
-- Khởi động service.
-- Chuẩn bị dữ liệu.
-- Thực thi test.
-- Thu thập báo cáo.
-- Dọn dẹp.
+- Environment setup.
+- Service startup.
+- Data preparation.
+- Test execution.
+- Report collection.
+- Cleanup.
 
-Nếu pipeline quá dài, hãy tìm nguyên nhân trước khi loại test: setup lặp lại, phụ thuộc không cần thiết, test chạy tuần tự, truy vấn chậm hoặc môi trường không ổn định.
+If the pipeline is too long, diagnose causes before cutting tests: redundant setup, unnecessary dependencies, sequential test runs, slow queries, or unstable environments.
 
-### 4.2. Ưu tiên test theo rủi ro và tác động
+### 4.2. Prioritizing Tests by Risk and Impact
 
-Khi phải giới hạn bộ nhanh, hãy chọn test dựa trên:
+When the fast suite must be bounded, select tests based on:
 
-- Mức độ quan trọng với người dùng và kinh doanh.
-- Khả năng gây mất dữ liệu, tiền hoặc quyền.
-- Lịch sử lỗi và tần suất thay đổi.
-- Khả năng test phát hiện lỗi sớm.
-- Chi phí thực thi và độ ổn định.
-- Mức độ liên quan đến thay đổi hiện tại.
+- Importance to users and the business.
+- Potential for data, monetary, or permission loss.
+- Defect history and change frequency.
+- Ability of the test to catch defects early.
+- Execution cost and stability.
+- Relevance to the current change.
 
-Không nên chỉ chọn test vì chúng chạy nhanh. Một test rất nhanh nhưng ít giá trị không nhất thiết nên được ưu tiên hơn một test hơi dài bảo vệ giao dịch quan trọng.
+Do not choose tests simply because they run fast. A very fast, low-value test should not automatically take precedence over a slightly longer test protecting a critical transaction.
 
-### 4.3. Sử dụng test impact analysis có kiểm soát
+### 4.3. Using Controlled Test Impact Analysis
 
-Test impact analysis xác định những test có khả năng bị ảnh hưởng bởi thay đổi. Nguồn thông tin có thể gồm:
+Test impact analysis identifies tests likely affected by a change. Information sources may include:
 
-- Dependency giữa module và package.
-- Quan hệ service/API hoặc producer/consumer.
-- Tag test và liên kết test với yêu cầu.
-- Thay đổi schema, cấu hình hoặc feature flag.
-- Lịch sử lỗi và vùng mã thường xuyên thay đổi.
+- Module and package dependencies.
+- Service/API or producer/consumer relationships.
+- Test tags and links from tests to requirements.
+- Schema, config, or feature flag changes.
+- Defect history and high-churn code areas.
 
-Phân tích tác động có thể giảm thời gian chạy nhưng có nguy cơ bỏ sót dependency gián tiếp. Vì vậy:
+Impact analysis can cut runtime but risks missing indirect dependencies. Therefore:
 
-- Giữ một bộ smoke và critical test luôn chạy.
-- Chạy bộ rộng hơn sau merge hoặc theo lịch.
-- Chạy full suite khi thay đổi có phạm vi không rõ hoặc tác động rộng.
-- Định kỳ đánh giá độ chính xác của quy tắc chọn test.
+- Keep a smoke and critical test set that always runs.
+- Run a broader suite post-merge or on schedule.
+- Run the full suite when changes have unclear scope or wide impact.
+- Periodically evaluate the accuracy of test selection rules.
 
-### 4.4. Không để test bị loại bỏ âm thầm
+### 4.4. Preventing Silent Test Exclusions
 
-Nếu một test bị skip, quarantine hoặc không chạy do môi trường, báo cáo cần thể hiện rõ:
+If a test is skipped, quarantined, or unrun due to environment issues, reports must clearly show:
 
-- Test nào không chạy.
-- Lý do.
-- Người sở hữu.
-- Thời hạn xem xét.
-- Rủi ro do thiếu bằng chứng.
-- Điều kiện để đưa test trở lại.
+- Which test did not run.
+- Reason.
+- Owner.
+- Review deadline.
+- Risk from missing evidence.
+- Conditions for restoring the test.
 
-Không tính test skipped là passed. Một cổng chất lượng cần phân biệt pass, fail, skipped, blocked và not applicable.
+Do not count skipped tests as passed. Quality gates must distinguish pass, fail, skipped, blocked, and not applicable.
 
-## 5. Tổ chức các lần chạy đầy đủ định kỳ
+## 5. Organizing Periodic Full Runs
 
-### 5.1. Xác định ý nghĩa của “đầy đủ”
+### 5.1. Defining What "Full" Means
 
-Full regression cần có danh mục phạm vi được quản lý. Danh mục này có thể thay đổi theo phiên bản sản phẩm, nhưng mỗi lần chạy phải ghi rõ:
+Full regression requires a managed scope catalog. This catalog may evolve by product version, yet each run must record:
 
-- Bộ test và phiên bản danh mục.
-- Test bắt buộc và test có điều kiện.
-- Môi trường và cấu hình.
-- Browser, thiết bị hoặc nền tảng.
-- Dữ liệu và vai trò.
-- Các phần bị loại trừ.
-- Kết quả của test không thực thi được.
+- Test suite and catalog version.
+- Mandatory tests and conditional tests.
+- Environment and configuration.
+- Browsers, devices, or platforms.
+- Data and roles.
+- Excluded items.
+- Outcomes of tests unable to execute.
 
-Nếu một suite chỉ chạy trên một browser, không nên tuyên bố đã kiểm tra toàn bộ ma trận browser. Cần báo cáo chính xác cấu hình đã được chạy.
+If a suite runs on only one browser, do not claim the entire browser matrix was verified. Report accurately which configuration ran.
 
-### 5.2. Chọn chu kỳ full suite
+### 5.2. Selecting the Full Suite Cycle
 
-Tần suất full suite phụ thuộc vào tốc độ thay đổi và thời gian thực thi:
+Full suite frequency depends on change velocity and execution duration:
 
-- **Hằng đêm:** phù hợp khi thay đổi liên tục và full suite có thể hoàn thành trong cửa sổ thời gian hợp lý.
-- **Vài lần mỗi tuần:** phù hợp khi suite dài hoặc tài nguyên hạn chế, nhưng vẫn cần phản hồi thường xuyên.
-- **Hằng tuần:** có thể phù hợp với hệ thống ít thay đổi hoặc ma trận nền tảng rộng.
-- **Theo release candidate:** cần thiết trước mốc phát hành, kể cả khi full suite đã chạy định kỳ.
-- **Sau thay đổi rủi ro cao:** chạy bổ sung ngay, không đợi chu kỳ kế tiếp.
+- **Nightly:** suitable when changes are continuous and the full suite completes within a reasonable window.
+- **Several times per week:** suitable when suites are long or resources constrained, yet frequent feedback is still needed.
+- **Weekly:** may suit low-churn systems or wide platform matrices.
+- **Per release candidate:** necessary before release milestones even if full suites already run periodically.
+- **After high-risk changes:** run additionally right away without waiting for the next cycle.
 
-Không nên dựa vào lịch đơn thuần nếu có thay đổi có khả năng ảnh hưởng rộng vừa được tích hợp.
+Do not rely solely on a schedule if a broad-impact change was just integrated.
 
-### 5.3. Mở rộng ma trận theo chu kỳ
+### 5.3. Spreading the Matrix Across Cycles
 
-Không phải mỗi đêm đều cần chạy mọi tổ hợp môi trường. Có thể phân bổ ma trận:
+Not every environment combination must run every night. Distribute the matrix:
 
-- Mỗi đêm: cấu hình chuẩn và các luồng quan trọng.
-- Một ngày cố định trong tuần: browser hoặc hệ điều hành bổ sung.
-- Theo tuần hoặc theo release: locale, timezone, cấu hình nâng cấp và migration.
-- Theo quý hoặc mốc kỹ thuật: phiên bản runtime, database hoặc dependency mới.
-- Trước release lớn: toàn bộ ma trận được cam kết hỗ trợ.
+- Every night: standard configuration and critical flows.
+- A fixed day weekly: supplementary browsers or operating systems.
+- Weekly or per release: locales, time zones, upgrade configurations, and migrations.
+- Quarterly or per technical milestone: new runtime, database, or dependency versions.
+- Before major releases: the entire supported matrix committed to users.
 
-Ma trận phải được thiết kế dựa trên phạm vi hỗ trợ và rủi ro thực tế. Không chọn nền tảng ngẫu nhiên chỉ để tăng số lần chạy.
+Design the matrix around supported scope and real risk. Do not pick platforms randomly just to boost run counts.
 
-### 5.4. Chạy lại sau khi sửa lỗi
+### 5.4. Re-running After Bug Fixes
 
-Nếu full suite phát hiện lỗi, nhóm cần xác định test thất bại do regression, môi trường hay test không ổn định. Sau khi sửa:
+If the full suite catches a defect, determine whether failure came from a regression, environment, or flaky test. After fixing:
 
-- Chạy lại test tái hiện lỗi.
-- Chạy các test liên quan đến vùng bị ảnh hưởng.
-- Chạy smoke hoặc bộ tích hợp phù hợp.
-- Chạy lại full suite nếu thay đổi sửa lỗi có tác động rộng hoặc chính sách phát hành yêu cầu.
+- Re-run the test reproducing the defect.
+- Run tests related to the affected area.
+- Run appropriate smoke or integration suites.
+- Re-run the full suite if the fix change has broad impact or release policy requires it.
 
-Không cần chạy lại toàn bộ suite chỉ vì một test có lỗi môi trường đã được xác định, trừ khi lỗi môi trường làm mất độ tin cậy của phần lớn kết quả.
+You do not need to re-run the entire suite just because one test had a confirmed environment error, unless that environment error invalidated most results.
 
-## 6. Quản lý môi trường, dữ liệu và phụ thuộc cho lịch chạy
+## 6. Managing Environments, Data, and Dependencies for Schedules
 
-### 6.1. Giữ môi trường sẵn sàng và đại diện
+### 6.1. Keeping Environments Ready and Representative
 
-Full suite cần môi trường có phiên bản và cấu hình được ghi nhận. Trước khi chạy, xác minh:
+Full suites need environments with recorded versions and configurations. Before running, verify:
 
-- Artifact và dependency đúng phiên bản.
-- Database migration và schema đã hoàn tất.
-- Service và broker đã sẵn sàng.
-- Feature flag và quyền đúng với mục tiêu.
-- Sandbox bên ngoài có thể truy cập.
-- Quota và tài nguyên đủ cho mức song song.
-- Không có hoạt động bảo trì hoặc thay đổi gây nhiễu.
+- Artifacts and dependencies match target versions.
+- Database migrations and schemas have completed.
+- Services and brokers are ready.
+- Feature flags and permissions match targets.
+- External sandboxes are reachable.
+- Quotas and resources suffice for concurrency levels.
+- No maintenance or interfering activities are underway.
 
-Nếu readiness thất bại, dừng suite phụ thuộc và ghi environment failure. Không đánh dấu suite là pass hoặc fail chức năng khi nó chưa thực sự chạy.
+If readiness fails, halt dependent suites and log an environment failure. Do not mark a suite as passed or functionally failed when it never truly ran.
 
-### 6.2. Cô lập dữ liệu giữa các lần chạy
+### 6.2. Isolating Data Across Runs
 
-Lịch chạy thường xuyên và full suite có thể chạy đồng thời. Dữ liệu cần được quản lý để tránh xung đột:
+Frequent runs and full suites may execute concurrently. Manage data to avoid collisions:
 
-- Namespace theo run hoặc worker.
-- Tài khoản riêng cho vai trò cần kiểm tra.
-- Fixture có thể tạo lại và dọn sạch.
-- Database/schema riêng khi cần.
-- Queue/topic và object storage prefix riêng.
-- Dữ liệu chỉ đọc dùng chung nếu không có tác dụng phụ.
-- Khóa hoặc giới hạn song song cho tài nguyên không thể cô lập.
+- Namespace by run or worker.
+- Dedicated accounts for roles under test.
+- Recreateable and cleanable fixtures.
+- Dedicated databases/schemas where needed.
+- Dedicated queue/topic and object storage prefixes.
+- Shared read-only data if free of side effects.
+- Locks or concurrency limits for unisolatable resources.
 
-Một full suite không nên làm thay đổi dữ liệu mà bộ nhanh đang sử dụng. Nếu phải dùng môi trường chung, cần xác định vùng dữ liệu, thời gian khóa và quy tắc điều phối.
+A full suite must not mutate data used by the fast suite. If sharing an environment, define data zones, lock windows, and coordination rules.
 
-### 6.3. Kiểm soát phụ thuộc bên ngoài
+### 6.3. Controlling External Dependencies
 
-Sandbox nhà cung cấp có thể giới hạn tốc độ, reset dữ liệu hoặc không ổn định. Cần:
+Provider sandboxes may enforce rate limits, reset data, or be unstable. You need to:
 
-- Theo dõi quota và rate limit.
-- Dùng tài khoản hoặc namespace riêng khi có thể.
-- Không tạo giao dịch thật trong lịch test tự động.
-- Ghi nhận trạng thái sandbox và thời điểm kiểm tra.
-- Phân loại lỗi nhà cung cấp riêng với lỗi sản phẩm.
-- Có phương án thay thế hoặc chạy lại có kiểm soát.
+- Monitor quotas and rate limits.
+- Use dedicated accounts or namespaces where possible.
+- Never create real transactions in automated test schedules.
+- Record sandbox status and check timestamps.
+- Separate provider failures from product defects.
+- Maintain fallback options or controlled reruns.
 
-Nếu sandbox không sẵn sàng, không nên giả vờ rằng integration test đã được xác minh bằng cách thay thế hoàn toàn bằng mock mà không ghi giới hạn.
+If a sandbox is unavailable, do not pretend integration tests were verified by substituting mocks everywhere without recording the limitation.
 
-### 6.4. Dọn dẹp và tái lập trạng thái
+### 6.4. Cleanup and State Restoration
 
-Sau mỗi run, cleanup cần dọn dữ liệu và tài nguyên tạm. Full suite định kỳ có thể tạo nhiều dữ liệu hơn bộ nhanh, do đó cần TTL, owner và báo cáo cleanup. Nếu cleanup thất bại, môi trường cần được cách ly hoặc giao người xử lý.
+After each run, cleanup must clear temporary data and resources. Periodic full suites can generate more data than fast suites, requiring TTLs, owners, and cleanup reports. If cleanup fails, isolate the environment or assign someone to resolve it.
 
-Dữ liệu đầu vào nên được version hóa hoặc tạo từ fixture để cùng một test có thể chạy lại trên một trạng thái ban đầu tương đương.
+Input data should be versioned or built from fixtures so the same test can re-run from an equivalent initial state.
 
-## 7. Đảm bảo độ tin cậy của lịch chạy
+## 7. Ensuring Schedule Reliability
 
-### 7.1. Quản lý flaky test
+### 7.1. Managing Flaky Tests
 
-Flaky test cho kết quả khác nhau dù mã và điều kiện liên quan không thay đổi. Nó làm giảm niềm tin vào lịch chạy và có thể khiến nhóm bỏ qua cảnh báo.
+Flaky tests produce varying results even when relevant code and conditions do not change. They erode trust in schedules and can cause teams to ignore alerts.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Chia sẻ dữ liệu hoặc tài khoản.
-- Race condition và xử lý bất đồng bộ.
-- Chờ bằng thời gian cố định.
-- Phụ thuộc mạng hoặc dịch vụ bên ngoài.
-- Thứ tự chạy ảnh hưởng trạng thái.
-- Tài nguyên môi trường thiếu ổn định.
-- Selector UI phụ thuộc cấu trúc dễ thay đổi.
+- Shared data or accounts.
+- Race conditions and asynchronous handling.
+- Fixed-duration waits.
+- Network or external service dependencies.
+- Execution order affecting state.
+- Unstable environment resources.
+- UI selectors tied to brittle structure.
 
-Khi phát hiện flaky test:
+When a flaky test is detected:
 
-1. Ghi lại tỷ lệ và điều kiện thất bại.
-2. Tái hiện độc lập và kiểm tra log/trace.
-3. Xác định nguyên nhân test, sản phẩm hay môi trường.
-4. Giao owner và thời hạn khắc phục.
-5. Chỉ quarantine khi có lý do và cơ chế theo dõi.
-6. Đưa test trở lại sau khi sửa và xác minh độ ổn định.
+1. Record failure rate and failure conditions.
+2. Reproduce independently and inspect logs/traces.
+3. Determine test, product, or environment cause.
+4. Assign an owner and resolution deadline.
+5. Quarantine only with justification and tracking.
+6. Restore the test after fixing and verifying stability.
 
-Retry có thể giúp thu thập thêm thông tin nhưng không được biến một test flaky thành pass mà không ghi nhận lần thất bại đầu tiên.
+Retries can gather more diagnostic info, yet must never turn a flaky test into a pass without preserving the initial failure.
 
-### 7.2. Phân biệt lỗi sản phẩm và lỗi hạ tầng
+### 7.2. Distinguishing Product Bugs from Infrastructure Errors
 
-Báo cáo nên phân loại tối thiểu:
+Reports should categorize at a minimum:
 
-- Assertion failure: hành vi thực tế khác mong đợi.
-- Test infrastructure failure: runner, browser grid hoặc công cụ kiểm thử gặp lỗi.
-- Environment failure: service, database hoặc dependency không sẵn sàng.
-- External dependency failure: sandbox hoặc nhà cung cấp gặp sự cố.
-- Test data failure: dữ liệu setup không đúng hoặc bị xung đột.
-- Flaky/indeterminate: kết quả không ổn định, chưa xác định nguyên nhân.
+- Assertion failure: actual behavior differs from expected.
+- Test infrastructure failure: runner, browser grid, or test tooling error.
+- Environment failure: service, database, or dependency unavailable.
+- External dependency failure: sandbox or provider incident.
+- Test data failure: incorrect or conflicting setup data.
+- Flaky/indeterminate: unstable result with root cause not yet identified.
 
-Phân loại này giúp quyết định có cần chặn merge, chạy lại, cách ly môi trường hay tạo bug sản phẩm.
+This classification guides decisions on blocking merges, rerunning, isolating environments, or filing product bugs.
 
-### 7.3. Dùng retry có giới hạn và minh bạch
+### 7.3. Using Bounded, Transparent Retries
 
-Retry phù hợp cho lỗi tạm thời đã biết, chẳng hạn một lần mất kết nối ngắn trong setup. Nó không nên che giấu assertion failure hoặc lỗi lặp lại ổn định.
+Retries fit known transient issues, such as a brief connection drop during setup. They should not mask assertion failures or consistent failures.
 
-Chính sách retry cần quy định:
+Retry policies must specify:
 
-- Loại lỗi nào được retry.
-- Số lần tối đa.
-- Khoảng chờ hoặc backoff.
-- Có chạy lại toàn test hay chỉ bước setup.
-- Cách báo cáo kết quả ban đầu và kết quả retry.
-- Khi nào chuyển thành failure cuối cùng.
+- Which failure types qualify for retry.
+- Maximum retry count.
+- Wait interval or backoff.
+- Whether to retry the whole test or only setup steps.
+- How initial and retry results are reported.
+- When it becomes a final failure.
 
-Nếu test chỉ pass sau nhiều lần retry, cần theo dõi như một tín hiệu chất lượng thấp.
+If a test passes only after multiple retries, track it as a low-quality signal.
 
-### 7.4. Bảo vệ tính toàn vẹn của kết quả
+### 7.4. Protecting Result Integrity
 
-Mỗi lần chạy cần lưu:
+Each run must store:
 
-- Run ID và thời điểm.
+- Run ID and timestamp.
 - Commit/build/image digest.
-- Bộ test và phiên bản test.
-- Môi trường, cấu hình và feature flag.
-- Dữ liệu hoặc fixture version.
-- Kết quả từng test và số lần retry.
-- Test skipped/quarantined và lý do.
-- Log, trace và artifact cần thiết.
-- Kết quả cleanup.
+- Test suite and test version.
+- Environment, configuration, and feature flags.
+- Data or fixture version.
+- Per-test outcomes and retry counts.
+- Skipped/quarantined tests and reasons.
+- Required logs, traces, and artifacts.
+- Cleanup outcomes.
 
-Không chỉnh sửa kết quả để biến lỗi thành pass. Nếu một test được xác định là không áp dụng, ghi rõ lý do và người quyết định.
+Never edit results to turn failures into passes. If a test is determined not applicable, record the rationale and decision-maker.
 
-## 8. Song song hóa và tối ưu thời gian chạy
+## 8. Parallelization and Optimizing Execution Time
 
-### 8.1. Chia suite thành nhóm độc lập
+### 8.1. Splitting Suites into Independent Groups
 
-Có thể chia full suite theo module, service, loại test hoặc nền tảng. Mỗi nhóm cần:
+The full suite can be divided by module, service, test type, or platform. Each group needs:
 
-- Có phạm vi rõ.
-- Có thể chạy độc lập hoặc biết rõ dependency.
-- Có dữ liệu và tài nguyên được cô lập.
-- Có timeout riêng.
-- Có báo cáo kết quả được tổng hợp.
+- Clear scope.
+- Independent execution or explicit dependency declarations.
+- Isolated data and resources.
+- Dedicated timeouts.
+- Aggregated result reporting.
 
-Không chia theo số lượng test đơn thuần nếu thời gian chạy mỗi test chênh lệch lớn. Nên dùng dữ liệu thời gian thực tế để phân phối cân bằng.
+Do not split merely by test count if individual test runtimes vary widely. Use historical runtime data for balanced distribution.
 
-### 8.2. Xác định mức song song an toàn
+### 8.2. Determining Safe Parallelism Levels
 
-Mức song song bị giới hạn bởi:
+Parallelism is bounded by:
 
-- CPU và memory của runner.
-- Connection pool và tải database.
-- Quota sandbox hoặc API.
-- Số browser session.
-- Queue throughput và consumer.
-- Dữ liệu hoặc tài nguyên dùng chung.
-- Giới hạn rate và chi phí.
+- Runner CPU and memory.
+- Connection pools and database load.
+- Sandbox or API quotas.
+- Number of browser sessions.
+- Queue throughput and consumers.
+- Shared data or resources.
+- Rate limits and cost.
 
-Tăng song song có thể làm suite nhanh hơn nhưng cũng gây contention, timeout và flaky. Hãy đo hiệu quả và độ ổn định khi tăng worker; chọn mức tối ưu theo tổng thời gian và tỷ lệ lỗi môi trường.
+Increasing parallelism can speed up suites while causing contention, timeouts, and flakiness. Measure efficiency and stability as workers scale; pick the optimal level by total duration and environment error rate.
 
-### 8.3. Tách test dài khỏi bộ chặn merge
+### 8.3. Separating Long Tests from Merge-Blocking Suites
 
-Test hiệu năng, test tải lớn, kiểm tra nhiều browser hoặc kịch bản E2E dài có thể chạy ở job riêng. Nếu chúng không cần thiết cho quyết định merge tức thời, có thể đưa vào lịch sau merge hoặc nightly.
+Performance tests, heavy load tests, cross-browser checks, or long E2E scenarios can run in separate jobs. If not needed for immediate merge decisions, schedule them post-merge or nightly.
 
-Tuy nhiên, nếu thay đổi ảnh hưởng trực tiếp đến rủi ro mà test đó bảo vệ, cần trigger chạy sớm hơn. Không tách test khỏi cổng chỉ vì thời gian dài mà không đánh giá hậu quả.
+However, if a change directly impacts the risk such a test protects, trigger it earlier. Never remove a test from a gate solely due to duration without assessing consequences.
 
-### 8.4. Dùng cache và tái sử dụng môi trường có kiểm soát
+### 8.4. Controlled Caching and Environment Reuse
 
-Cache dependency hoặc tái sử dụng môi trường có thể giảm thời gian, nhưng cần tránh trạng thái cũ ảnh hưởng kết quả:
+Caching dependencies or reusing environments saves time, yet stale state must not taint results:
 
-- Cache phải gắn với phiên bản hoặc checksum.
-- Dữ liệu test cần reset hoặc namespace riêng.
-- Migration phải được xác minh.
-- Service không được mang trạng thái từ run trước.
-- Cấu hình phải khớp phiên bản hiện tại.
-- Có quy trình làm mới hoặc cấp phát lại khi phát hiện drift.
+- Caches must key on version or checksum.
+- Test data needs resets or dedicated namespaces.
+- Migrations must be verified.
+- Services must not carry state from prior runs.
+- Configurations must match the current version.
+- Procedures must exist to refresh or reprovision when drift is detected.
 
-Nếu không thể chứng minh môi trường tái sử dụng ở trạng thái mong đợi, nên tạo môi trường mới cho suite quan trọng.
+If a reused environment cannot be proven to be in the expected state, provision a fresh environment for critical suites.
 
-## 9. Quy trình xử lý một lần chạy định kỳ
+## 9. Workflow for Handling a Periodic Run
 
-Có thể tổ chức một lần chạy theo trình tự sau:
+A scheduled run can follow this sequence:
 
-### Bước 1: Chốt phạm vi
+### Step 1: Lock Scope
 
-Xác định bộ test, phiên bản danh mục, môi trường, ma trận nền tảng và các test có điều kiện. Ghi lý do nếu có phần bị loại trừ.
+Define the test suite, catalog version, environment, platform matrix, and conditional tests. Document rationale for any exclusions.
 
-### Bước 2: Xác nhận thay đổi và trigger
+### Step 2: Confirm Changes and Triggers
 
-Ghi commit hoặc release candidate, các thay đổi gần đây, trigger theo rủi ro và lý do chạy full suite ở thời điểm này.
+Record the commit or release candidate, recent changes, risk-driven triggers, and reason for running the full suite at this time.
 
-### Bước 3: Cấp phát hoặc xác minh môi trường
+### Step 3: Provision or Verify the Environment
 
-Kiểm tra artifact, cấu hình, dependency, dữ liệu, quota và readiness. Nếu không đạt, không chạy suite phụ thuộc.
+Check artifacts, configurations, dependencies, data, quotas, and readiness. If checks fail, do not run dependent suites.
 
-### Bước 4: Thực thi theo nhóm
+### Step 4: Execute by Group
 
-Chạy bộ nhanh, bộ tích hợp và các nhóm full regression theo kế hoạch. Dùng mức song song an toàn, lưu trạng thái từng job và không bỏ qua test thất bại.
+Run fast, integration, and full regression groups as planned. Use safe parallelism, save per-job statuses, and do not ignore failed tests.
 
-### Bước 5: Phân loại kết quả
+### Step 5: Triage Results
 
-Tách lỗi sản phẩm, lỗi môi trường, lỗi hạ tầng, test data và flaky. Tái hiện các failure quan trọng trước khi kết luận.
+Separate product bugs, environment failures, infrastructure errors, test data issues, and flakiness. Reproduce critical failures before concluding.
 
-### Bước 6: Đánh giá tiêu chí chất lượng
+### Step 6: Evaluate Quality Criteria
 
-Xác định có lỗi nghiêm trọng, test bắt buộc chưa chạy, môi trường không đáng tin hoặc rủi ro chưa được kiểm tra hay không. Quyết định tiếp theo cần dựa trên tiêu chí đã thống nhất.
+Determine whether there are severe bugs, unexecuted mandatory tests, unreliable environments, or unverified risks. Subsequent decisions must follow agreed criteria.
 
-### Bước 7: Báo cáo và giao việc
+### Step 7: Report and Assign Work
 
-Tạo bug hoặc task với bằng chứng, owner, mức độ ảnh hưởng và thời hạn. Ghi test cần thêm, sửa hoặc quarantine.
+Create bugs or tasks with evidence, owners, impact severity, and due dates. Note tests needing addition, repair, or quarantine.
 
-### Bước 8: Cleanup và cải tiến lịch
+### Step 8: Cleanup and Schedule Improvement
 
-Thu hồi tài nguyên, xác minh cleanup, xem thời gian chạy và độ ổn định. Điều chỉnh lịch nếu bộ nhanh quá dài, full suite quá thưa hoặc các test có giá trị cao chưa được trigger đúng lúc.
+Reclaim resources, verify cleanup, and review duration and stability. Adjust the schedule if the fast suite grows too long, the full suite runs too infrequently, or high-value tests fail to trigger on time.
 
-## 10. Ví dụ: lịch hồi quy cho một ứng dụng thương mại điện tử
+## 10. Example: Regression Schedule for an E-Commerce Application
 
-Giả sử hệ thống có đăng nhập, tìm kiếm, giỏ hàng, checkout, thanh toán, quản lý đơn và trang quản trị. Nhóm muốn nhận phản hồi nhanh nhưng vẫn kiểm tra đầy đủ trước phát hành.
+Suppose a system includes login, search, cart, checkout, payment, order management, and an admin portal. The team wants fast feedback while still verifying thoroughly before release.
 
-### 10.1. Lịch đề xuất
+### 10.1. Proposed Schedule
 
-| Thời điểm | Bộ test | Phạm vi chính | Quyết định |
+| Timing | Test suite | Primary scope | Decision |
 |---|---|---|---|
-| Mỗi commit/PR | Fast regression | Unit quan trọng, API checkout, quyền truy cập cốt lõi, smoke ngắn. | Chặn merge nếu test bắt buộc thất bại. |
-| Sau merge | Integration suite | Database, broker, payment sandbox, contract và migration liên quan. | Chặn promote nếu có lỗi nghiêm trọng. |
-| Hàng đêm | Full regression chuẩn | Toàn bộ test hồi quy trên browser và cấu hình chính. | Tạo báo cáo và ticket cho failure. |
-| Hàng tuần | Expanded matrix | Browser bổ sung, locale, timezone, vai trò và cấu hình hỗ trợ. | Đánh giá khoảng trống ma trận. |
-| Trước release candidate | Release regression | Full suite, migration, luồng quan trọng, bảo mật và smoke trên môi trường gần production. | Cung cấp bằng chứng cho quyết định phát hành. |
-| Sau deploy | Production smoke an toàn | Health, đăng nhập thử nghiệm, truy vấn và hành trình không tạo giao dịch thật. | Phát hiện vấn đề triển khai sớm. |
+| Every commit/PR | Fast regression | Critical unit tests, checkout APIs, core access permissions, short smoke. | Block merge if mandatory tests fail. |
+| Post-merge | Integration suite | Database, broker, payment sandbox, related contracts and migrations. | Block promotion if severe defects appear. |
+| Nightly | Standard full regression | Full regression suite on primary browser and configuration. | Generate reports and tickets for failures. |
+| Weekly | Expanded matrix | Additional browsers, locales, time zones, roles, and supported configs. | Assess matrix gaps. |
+| Pre-release candidate | Release regression | Full suite, migrations, critical flows, security, and smoke on production-like environment. | Provide evidence for release decision. |
+| Post-deploy | Safe production smoke | Health, test login, read queries, and journeys creating no real transactions. | Detect deployment issues early. |
 
-### 10.2. Trigger theo thay đổi
+### 10.2. Change-Based Triggers
 
-- Thay đổi CSS hoặc layout: chạy UI test liên quan và bộ smoke UI.
-- Thay đổi công thức tính giá: chạy unit, API và regression checkout; chạy full suite nếu ảnh hưởng nhiều module.
-- Thay đổi quyền hoặc token: chạy bộ security regression và các luồng liên quan đến danh tính.
-- Thay đổi schema đơn hàng: chạy migration, integration và consumer contract test.
-- Thay đổi payment callback: chạy payment integration và E2E đại diện.
-- Thay đổi dependency dùng chung: mở rộng test impact theo các service sử dụng dependency đó.
+- CSS or layout changes: run related UI tests and UI smoke suite.
+- Pricing formula changes: run unit, API, and checkout regression; run full suite if multiple modules are affected.
+- Permission or token changes: run security regression and identity-related flows.
+- Order schema changes: run migration, integration, and consumer contract tests.
+- Payment callback changes: run payment integration and representative E2E.
+- Shared dependency changes: expand impact tests across services using that dependency.
 
-### 10.3. Xử lý kết quả
+### 10.3. Handling Results
 
-Nếu nightly suite có một E2E thất bại do browser grid không sẵn sàng, nhóm ghi environment failure, giữ bằng chứng và chạy lại trên môi trường ổn định. Nếu API test xác nhận người dùng có thể đọc đơn của tài khoản khác, đây là lỗi bảo mật cần được xử lý theo quy trình ưu tiên, không được coi là flaky chỉ vì lần chạy sau pass.
+If the nightly suite sees an E2E failure because the browser grid was unavailable, record an environment failure, keep evidence, and re-run on a stable environment. If an API test confirms a user can read another account's orders, handle it as a priority security defect rather than dismissing it as flaky if a subsequent run passes.
 
-Nếu một test liên tục không ổn định, nhóm có thể quarantine tạm thời nhưng phải giữ owner, deadline và phần rủi ro bị giảm độ bao phủ. Các test quan trọng khác vẫn cần chạy để quyết định chất lượng không phụ thuộc vào một test duy nhất.
+If a test is repeatedly unstable, quarantine it temporarily while keeping an owner, deadline, and note of reduced risk coverage. Other critical tests must still run so quality decisions do not rely on a single test.
 
-## 11. Đo lường hiệu quả lịch chạy
+## 11. Measuring Schedule Effectiveness
 
-Một lịch chạy tốt cần cân bằng tốc độ phản hồi, độ bao phủ, độ tin cậy và chi phí.
+A good schedule balances feedback speed, coverage, reliability, and cost.
 
-| Chỉ số | Cách diễn giải |
+| Metric | Interpretation |
 |---|---|
-| Thời gian phản hồi bộ nhanh | Từ commit/PR đến kết quả đủ để ra quyết định. |
-| Thời gian full suite | Thời gian từ bắt đầu đến báo cáo hoàn chỉnh. |
-| Tỷ lệ test bắt buộc được thực thi | Cho biết phạm vi dự kiến có thực sự chạy hay không. |
-| Tỷ lệ flaky | Tỷ lệ test có kết quả không ổn định trong điều kiện tương đương. |
-| Tỷ lệ lỗi được phát hiện trước release | Đánh giá khả năng phát hiện sớm của lịch. |
-| Tỷ lệ regression lọt production | Gợi ý khoảng trống về phạm vi hoặc tần suất. |
-| Tỷ lệ môi trường thất bại | Phân biệt chất lượng sản phẩm với độ tin cậy của hạ tầng test. |
-| Chi phí CI trên mỗi lần chạy | Hỗ trợ lựa chọn mức song song và tần suất. |
-| Thời gian triage và khắc phục | Đo khả năng hành động dựa trên kết quả. |
-| Số test bị quarantine quá hạn | Cho biết nợ chất lượng của bộ test. |
+| Fast-suite feedback time | From commit/PR to results sufficient for decisions. |
+| Full-suite duration | Time from start to completed report. |
+| Mandatory test execution rate | Shows whether intended scope actually executed. |
+| Flaky rate | Proportion of tests with inconsistent outcomes under equivalent conditions. |
+| Pre-release defect detection rate | Evaluates the schedule's early detection capability. |
+| Production regression escape rate | Suggests gaps in scope or frequency. |
+| Environment failure rate | Distinguishes product quality from test infrastructure reliability. |
+| CI cost per run | Supports selecting parallelism levels and frequencies. |
+| Triage and remediation time | Measures actionability of results. |
+| Overdue quarantined tests | Indicates test suite quality debt. |
 
-Không nên tối ưu một chỉ số đơn lẻ. Giảm thời gian suite bằng cách bỏ test quan trọng có thể làm tăng regression lọt. Tăng số test chạy không có ích nếu phần lớn kết quả không đáng tin hoặc không được xử lý.
+Never optimize a single metric in isolation. Cutting suite runtime by dropping critical tests can raise escaped regressions. Running more tests helps little if most results are unreliable or unacted upon.
 
-### 11.1. Đánh giá giá trị phát hiện
+### 11.1. Evaluating Detection Value
 
-Hãy xem xét test nào thường phát hiện lỗi trước khi lỗi đến người dùng, test nào chỉ lặp lại bằng chứng đã có và test nào tốn nhiều thời gian nhưng hiếm khi cung cấp tín hiệu hữu ích.
+Review which tests regularly catch defects before reaching users, which merely duplicate existing evidence, and which take long durations while rarely giving useful signals.
 
-Nếu một test không phát hiện lỗi trong thời gian dài, không nên xóa chỉ dựa trên số liệu đó. Có thể nó bảo vệ rủi ro có xác suất thấp nhưng hậu quả rất cao. Cần đánh giá mục tiêu, lịch sử sự cố và mức độ thay thế trước khi thay đổi phạm vi.
+If a test has not caught a bug for a long time, do not delete it on that metric alone. It may protect a low-probability, very-high-consequence risk. Evaluate purpose, incident history, and substitutability before altering scope.
 
-### 11.2. Rà soát lịch định kỳ
+### 11.2. Periodic Schedule Reviews
 
-Khi hệ thống hoặc nhóm thay đổi, hãy rà soát:
+When the system or team changes, review:
 
-- Bộ nhanh có còn đáp ứng ngân sách phản hồi không?
-- Full suite có chạy đủ thường xuyên so với tốc độ thay đổi không?
-- Các test quan trọng có trigger đúng theo thay đổi không?
-- Ma trận môi trường có phản ánh nền tảng đang hỗ trợ không?
-- Có test bị quarantine hoặc skip quá lâu không?
-- Môi trường và dữ liệu có gây flaky không?
-- Kết quả có được xử lý bởi người sở hữu không?
+- Does the fast suite still meet feedback budgets?
+- Does the full suite run frequently enough relative to change velocity?
+- Do critical tests trigger properly on changes?
+- Does the environment matrix reflect supported platforms?
+- Are tests quarantined or skipped for too long?
+- Are environments and data causing flakiness?
+- Are results acted upon by owners?
 
-Điều chỉnh lịch dựa trên dữ liệu và thay đổi rủi ro, không chỉ theo thói quen.
+Adjust schedules based on data and changing risks, not mere habit.
 
-## 12. Mẫu chính sách lịch chạy hồi quy
+## 12. Regression Scheduling Policy Template
 
-Có thể dùng mẫu sau để thống nhất lịch giữa QA, phát triển, vận hành và quản lý phát hành.
+This template can align QA, development, operations, and release management.
 
 ~~~text
-Tên sản phẩm / module:
-Phiên bản hoặc nhánh áp dụng:
-Chủ sở hữu chính sách:
+Product / module name:
+Applicable version or branch:
+Policy owner:
 
-Bộ test:
+Test suites:
 - Fast regression:
 - Integration regression:
 - Full regression:
@@ -560,78 +560,78 @@ Bộ test:
 - Release regression:
 - Post-deploy smoke:
 
-Trigger:
+Triggers:
 - Commit / pull request:
 - Merge:
 - Build / deployment:
-- Thay đổi rủi ro cao:
-- Lịch thời gian:
+- High-risk changes:
+- Time schedule:
 
-Tần suất và cửa sổ chạy:
-Môi trường / phiên bản:
-Dữ liệu và tài khoản:
-Mức song song / quota:
-Timeout / retry:
-Tiêu chí pass / fail / blocked:
-Quy tắc quarantine:
-Người nhận cảnh báo:
+Frequency and run windows:
+Environments / versions:
+Data and accounts:
+Parallelism / quotas:
+Timeouts / retries:
+Pass / fail / blocked criteria:
+Quarantine rules:
+Alert recipients:
 
-Yêu cầu bằng chứng:
-Quy trình triage:
-Owner và SLA xử lý:
+Evidence requirements:
+Triage workflow:
+Owners and remediation SLAs:
 Cleanup:
-Chỉ số theo dõi:
-Ngày rà soát chính sách:
+Tracked metrics:
+Policy review date:
 ~~~
 
-### 12.1. Checklist trước khi công bố lịch
+### 12.1. Pre-Publication Schedule Checklist
 
-- [ ] Bộ nhanh bảo vệ luồng cốt lõi và có thời gian phản hồi phù hợp.
-- [ ] Bộ tích hợp xác minh các ranh giới quan trọng.
-- [ ] Full suite có danh mục và phiên bản phạm vi rõ ràng.
-- [ ] Tần suất phản ánh rủi ro và tốc độ thay đổi.
-- [ ] Thay đổi rủi ro cao có trigger bổ sung.
-- [ ] Ma trận nền tảng được phân bổ theo chu kỳ có chủ đích.
-- [ ] Môi trường, dữ liệu, credential và quota sẵn sàng.
-- [ ] Mức song song không gây contention hoặc flaky.
-- [ ] Test skipped, quarantined và blocked được báo cáo minh bạch.
-- [ ] Có người nhận và xử lý kết quả.
-- [ ] Cleanup và thu hồi tài nguyên được xác minh.
-- [ ] Lịch có ngày rà soát và tiêu chí điều chỉnh.
+- [ ] Fast suite protects core flows with an appropriate feedback duration.
+- [ ] Integration suite verifies critical boundaries.
+- [ ] Full suite has a clear catalog and scope version.
+- [ ] Frequency reflects risk and change velocity.
+- [ ] High-risk changes have supplementary triggers.
+- [ ] Platform matrix is deliberately distributed across cycles.
+- [ ] Environments, data, credentials, and quotas are ready.
+- [ ] Parallelism levels do not cause contention or flakiness.
+- [ ] Skipped, quarantined, and blocked tests are reported transparently.
+- [ ] Designated recipients review and act on results.
+- [ ] Cleanup and resource reclamation are verified.
+- [ ] Schedule includes a review date and adjustment criteria.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Chỉ chạy full suite trước release:** lỗi có thể tồn tại lâu và khó xác định thay đổi gây ra.
-- **Chạy full suite trên mọi commit dù quá chậm:** làm giảm tốc độ phản hồi và tăng chi phí không cần thiết.
-- **Chỉ chạy test nhanh mãi mãi:** bỏ sót tương tác, ma trận và chức năng ít được sử dụng.
-- **Lập lịch theo giờ mà không xét rủi ro:** thay đổi quan trọng có thể chờ đến lần chạy định kỳ tiếp theo.
-- **Coi test skipped là pass:** tạo báo cáo bao phủ sai.
-- **Retry để che flaky:** làm giảm khả năng nhận biết vấn đề thực.
-- **Quarantine không thời hạn:** biến khoảng trống bao phủ thành trạng thái bình thường.
-- **Không khóa phiên bản môi trường:** kết quả giữa các lần chạy không thể so sánh.
-- **Chạy song song quá mức:** tạo contention và lỗi môi trường.
-- **Không có người xử lý kết quả nightly:** lỗi được phát hiện nhưng không dẫn đến hành động.
-- **Đo chất lượng bằng số lượng test:** không phản ánh giá trị phát hiện hoặc rủi ro còn lại.
-- **Không điều chỉnh lịch khi sản phẩm thay đổi:** phạm vi và nhịp chạy dần mất phù hợp.
+- **Running full suite only before release:** bugs persist longer and attributing the causing change is harder.
+- **Running full suite on every commit despite slowness:** slows feedback and adds unnecessary cost.
+- **Running only fast tests forever:** misses interactions, matrices, and rarely used features.
+- **Scheduling strictly by clock without considering risk:** critical changes wait until the next scheduled run.
+- **Counting skipped tests as passed:** produces false coverage reports.
+- **Retrying to hide flakiness:** reduces visibility into real issues.
+- **Quarantining indefinitely:** turns coverage gaps into normal state.
+- **Not pinning environment versions:** results cannot be compared across runs.
+- **Excessive parallelism:** induces contention and environmental failures.
+- **No owner for nightly results:** bugs are found without triggering action.
+- **Measuring quality by test count:** fails to reflect detection value or residual risk.
+- **Failing to adjust schedules as the product evolves:** scope and cadences gradually lose relevance.
 
-## 14. Danh sách rà soát trước khi hoàn tất kế hoạch hồi quy
+## 14. Pre-Finalization Checklist for Regression Plans
 
-- [ ] Các test được phân tầng theo tốc độ, phạm vi và mức độ quan trọng.
-- [ ] Bộ nhanh chạy trên thay đổi và bảo vệ luồng có rủi ro cao.
-- [ ] Bộ tích hợp chạy sau merge hoặc khi có build tích hợp phù hợp.
-- [ ] Full regression chạy theo chu kỳ đã xác định.
-- [ ] Release regression và post-deploy smoke có tiêu chí riêng.
-- [ ] Trigger theo thay đổi rủi ro cao được cấu hình.
-- [ ] Tần suất và giờ chạy phù hợp với nguồn lực và người xử lý.
-- [ ] Phạm vi full suite, ma trận môi trường và phần loại trừ được ghi rõ.
-- [ ] Dữ liệu, tài khoản, phiên bản và môi trường có thể tái lập.
-- [ ] Retry, flaky và quarantine có chính sách minh bạch.
-- [ ] Kết quả pass, fail, skipped và blocked được phân biệt.
-- [ ] Báo cáo có bằng chứng và liên kết với commit/build.
-- [ ] Có owner, quy trình triage và thời hạn xử lý.
-- [ ] Cleanup được thực hiện và xác minh.
-- [ ] Lịch được rà soát dựa trên số liệu và rủi ro mới.
+- [ ] Tests are tiered by speed, scope, and criticality.
+- [ ] Fast suite runs on changes and protects high-risk flows.
+- [ ] Integration suite runs post-merge or on appropriate integration builds.
+- [ ] Full regression runs on a defined cadence.
+- [ ] Release regression and post-deploy smoke have dedicated criteria.
+- [ ] High-risk change triggers are configured.
+- [ ] Frequencies and run windows match resources and responders.
+- [ ] Full-suite scope, environment matrix, and exclusions are documented.
+- [ ] Data, accounts, versions, and environments are reproducible.
+- [ ] Retry, flaky, and quarantine policies are transparent.
+- [ ] Pass, fail, skipped, and blocked outcomes are distinguished.
+- [ ] Reports include evidence and links to commits/builds.
+- [ ] Owners, triage workflows, and remediation deadlines exist.
+- [ ] Cleanup is executed and verified.
+- [ ] Schedules are reviewed against metrics and emerging risks.
 
-## Kết luận
+## Conclusion
 
-Lịch hồi quy hiệu quả kết hợp phản hồi nhanh sau thay đổi với những lần chạy đầy đủ theo chu kỳ và theo mốc phát hành. Bộ nhanh bảo vệ luồng quan trọng; bộ tích hợp kiểm tra các ranh giới; full suite mở rộng phạm vi đến các chức năng, trạng thái và nền tảng ít được chạy thường xuyên. Khi trigger theo rủi ro, môi trường và dữ liệu được kiểm soát, kết quả được phân loại minh bạch và có người xử lý, nhóm có thể phát hiện regression sớm mà vẫn duy trì tốc độ phát triển và chi phí hợp lý.
+An effective regression schedule pairs fast post-change feedback with periodic and milestone-based full runs. The fast suite protects critical flows; the integration suite verifies boundaries; the full suite extends coverage to less frequently exercised features, states, and platforms. When risk-based triggers are active, environments and data are controlled, outcomes are categorized transparently, and owners act on results, teams catch regressions early while maintaining development velocity and reasonable costs.

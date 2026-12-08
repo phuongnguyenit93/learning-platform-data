@@ -1,63 +1,63 @@
-# Xác định ranh giới giao dịch
+# Defining Transaction Boundaries
 
-Trong ứng dụng MVC, một request thường đi qua Controller, dịch vụ ứng dụng, Model và repository để thực hiện một thao tác nghiệp vụ. Có thao tác chỉ cần đọc một bản ghi, nhưng cũng có thao tác gồm nhiều bước phải cùng thành công hoặc cùng thất bại. **Ranh giới giao dịch (transaction boundary)** xác định khoảng công việc mà hệ thống cam kết tính nhất quán dữ liệu: khi giao dịch commit, các thay đổi được chấp nhận; khi rollback, các thay đổi thuộc giao dịch bị hủy theo cơ chế của hệ thống lưu trữ.
+In an MVC application, a request typically flows through a Controller, application service, Model, and repository to perform a business operation. Some operations only read a single record, while others consist of multiple steps that must succeed together or fail together. A **transaction boundary** defines the span of work over which the system guarantees data consistency: when the transaction commits, changes are accepted; when it rolls back, changes belonging to the transaction are undone according to the storage system's mechanism.
 
-Ranh giới này nên được xác định theo **use case nghiệp vụ**, tức một thao tác có ý nghĩa đối với người dùng hoặc hệ thống, thay vì đặt tùy tiện quanh từng câu lệnh SQL hay toàn bộ vòng đời HTTP request. Controller chịu trách nhiệm tiếp nhận request và tạo response; application service thường điều phối use case và mở ranh giới giao dịch; Model bảo vệ bất biến; repository thực hiện truy cập dữ liệu.
+This boundary should be defined around a **business use case**—an operation meaningful to a user or system—rather than placed arbitrarily around individual SQL statements or the entire HTTP request lifecycle. The Controller receives requests and produces responses; the application service typically orchestrates the use case and opens the transaction boundary; the Model protects invariants; repositories perform data access.
 
-Nếu giao dịch quá nhỏ, một thao tác nghiệp vụ có thể chỉ hoàn thành một nửa. Nếu giao dịch quá rộng, hệ thống giữ khóa và kết nối lâu, tăng xung đột, giảm khả năng mở rộng và khó xử lý tác dụng phụ bên ngoài. Thiết kế tốt cần xác định dữ liệu nào phải thay đổi nguyên tử, khi nào commit, điều gì cần rollback và phần nào phải thực hiện sau commit.
+If a transaction is too small, a business operation may complete only halfway. If a transaction is too wide, the system holds locks and connections for too long, increasing contention, hurting scalability, and complicating external side effects. Good design determines which data must change atomically, when to commit, what must roll back, and what must execute after commit.
 
-## 1. Giao dịch là gì?
+## 1. What Is a Transaction?
 
-Giao dịch (transaction) là một đơn vị công việc trên dữ liệu mà hệ quản trị hoặc transaction manager điều phối theo các thuộc tính nhất quán đã cấu hình. Trong cơ sở dữ liệu quan hệ, giao dịch thường bao gồm một hoặc nhiều thao tác đọc/ghi. Các thay đổi chỉ được xác nhận khi commit; nếu giao dịch rollback, hệ quản trị hủy các thay đổi chưa commit thuộc giao dịch đó.
+A transaction is a unit of work on data coordinated by a database management system or transaction manager according to configured consistency properties. In a relational database, a transaction typically includes one or more read/write operations. Changes are confirmed only on commit; if the transaction rolls back, the database discards uncommitted changes belonging to that transaction.
 
-Ví dụ, thao tác chuyển tiền giữa hai tài khoản cần:
+For example, transferring money between two accounts requires:
 
-1. Đọc số dư tài khoản gửi và nhận.
-2. Kiểm tra tài khoản gửi đủ tiền và cả hai tài khoản hợp lệ.
-3. Trừ tiền tài khoản gửi.
-4. Cộng tiền tài khoản nhận.
-5. Ghi lịch sử chuyển tiền.
-6. Commit toàn bộ thay đổi.
+1. Reading balances of the source and destination accounts.
+2. Verifying the source account has sufficient funds and both accounts are valid.
+3. Debiting the source account.
+4. Crediting the destination account.
+5. Recording the transfer history.
+6. Committing all changes.
 
-Nếu bước trừ tiền đã lưu nhưng bước cộng tiền thất bại, hệ thống không được để tiền biến mất. Các thay đổi liên quan cần nằm trong cùng một giao dịch dữ liệu.
+If the debit is saved while the credit fails, the system must not lose money. Related modifications must reside within the same data transaction.
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu giao dịch"] --> B["Đọc và kiểm tra dữ liệu"]
-    B --> C["Cập nhật tài khoản gửi"]
-    C --> D["Cập nhật tài khoản nhận"]
-    D --> E["Ghi lịch sử"]
-    E --> F{"Tất cả bước thành công?"}
-    F -->|Có| G["COMMIT"]
-    F -->|Không| H["ROLLBACK"]
-    G --> I["Kết quả được xác nhận"]
-    H --> J["Không giữ các thay đổi chưa commit"]
+    A["Begin transaction"] --> B["Read and validate data"]
+    B --> C["Update source account"]
+    C --> D["Update destination account"]
+    D --> E["Record history"]
+    E --> F{"All steps succeeded?"}
+    F -->|Yes| G["COMMIT"]
+    F -->|No| H["ROLLBACK"]
+    G --> I["Outcome confirmed"]
+    H --> J["Uncommitted changes discarded"]
 ~~~
 
-Giao dịch không phải một cách gọi khác của phương thức service. Một phương thức có thể không mở giao dịch, tham gia giao dịch do bên gọi mở hoặc tạo giao dịch mới tùy cấu hình. Cần hiểu ranh giới thực tế do framework và transaction manager tạo ra.
+A transaction is not another name for a service method. A method may open no transaction, join a caller's transaction, or start a new transaction depending on configuration. You must understand the actual boundaries created by the framework and transaction manager.
 
-## 2. Bốn thuộc tính ACID
+## 2. The Four ACID Properties
 
-ACID là bốn thuộc tính thường dùng để mô tả giao dịch cơ sở dữ liệu:
+ACID refers to four properties commonly used to describe database transactions:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Property | Meaning | Example |
 |---|---|---|
-| **Atomicity – Tính nguyên tử** | Các thay đổi trong giao dịch được commit cùng nhau hoặc rollback theo cơ chế giao dịch | Trừ và cộng tiền phải cùng thành công |
-| **Consistency – Tính nhất quán** | Giao dịch đưa dữ liệu từ một trạng thái hợp lệ sang trạng thái hợp lệ theo ràng buộc đã định nghĩa | Số dư không âm nếu nghiệp vụ và constraint yêu cầu |
-| **Isolation – Tính cô lập** | Các giao dịch đồng thời được quan sát theo mức cô lập đã chọn | Hai thao tác cập nhật không đọc/ghi dữ liệu theo cách tạo kết quả không hợp lệ |
-| **Durability – Tính bền vững** | Sau khi commit thành công, dữ liệu được lưu bền vững theo cam kết của hệ quản trị | Bản ghi đơn hàng vẫn tồn tại sau khi ứng dụng khởi động lại |
+| **Atomicity** | Changes in the transaction commit together or roll back according to transaction mechanics | Debit and credit must succeed together |
+| **Consistency** | A transaction moves data from one valid state to another valid state according to defined constraints | Balance remains non-negative if business rules and constraints require it |
+| **Isolation** | Concurrent transactions are observed according to the chosen isolation level | Two updates do not read/write data in a way that yields invalid results |
+| **Durability** | Once committed successfully, data is stored durably per the DBMS guarantee | Order record persists after application restart |
 
-ACID không có nghĩa mọi quy tắc nghiệp vụ tự động được bảo vệ. Database chỉ bảo vệ các ràng buộc được mô hình hóa và thực thi, chẳng hạn NOT NULL, UNIQUE, FOREIGN KEY, CHECK, khóa và giao dịch. Quy tắc như “đơn đã giao không thể hủy” vẫn cần được kiểm tra trong Model hoặc use case.
+ACID does not mean every business rule is automatically protected. The database only enforces constraints that are modeled and executed, such as `NOT NULL`, `UNIQUE`, `FOREIGN KEY`, `CHECK`, locks, and transactions. Rules like "a shipped order cannot be cancelled" still need to be checked in the Model or use case.
 
-Tính cô lập cũng có nhiều mức. Mức cô lập thấp hơn có thể cho phép một số hiện tượng đọc đồng thời; mức cao hơn thường tốn tài nguyên hoặc làm tăng khả năng transaction phải retry. Cần chọn mức phù hợp với yêu cầu nghiệp vụ và hành vi thực tế của database.
+Isolation also comes in multiple levels. Lower isolation levels may allow certain concurrent read phenomena; higher levels often consume more resources or increase transaction retry rates. Choose a level suited to business requirements and actual database behavior.
 
-## 3. Đặt ranh giới giao dịch theo use case
+## 3. Placing Transaction Boundaries Around Use Cases
 
-Trong MVC, Controller không nên mở một giao dịch riêng cho từng repository rồi tự điều phối commit/rollback. Một thao tác nghiệp vụ thường có nhiều bước và cần một nơi hiểu toàn bộ ý nghĩa của thao tác. Application service hoặc use case là vị trí phù hợp để đặt ranh giới đó.
+In MVC, Controllers should not open a separate transaction for each repository and manually orchestrate commits/rollbacks. A business operation often involves multiple steps and needs one component that understands the full intent of the action. An application service or use case is the appropriate place for that boundary.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant C as Controller
     participant S as Application Service
     participant M as Model
@@ -66,16 +66,16 @@ sequenceDiagram
     C->>S: approve(command)
     S->>R: begin transaction / load order
     R-->>S: Order
-    S->>M: kiểm tra và chuyển trạng thái
-    S->>R: lưu thay đổi
+    S->>M: validate and transition state
+    S->>R: save changes
     S->>R: commit
-    S-->>C: kết quả use case
+    S-->>C: use case result
     C-->>User: HTTP response
 ~~~
 
-Một use case duyệt đơn có thể cần tải đơn, kiểm tra quyền, kiểm tra trạng thái, cập nhật người duyệt và ghi lịch sử. Những thao tác ghi dữ liệu phải cùng nằm trong ranh giới giao dịch nếu nghiệp vụ yêu cầu chúng cùng thành công.
+An order approval use case may need to load the order, check permissions, validate state, update the approver, and record history. Those writes must share a transaction boundary if business rules require them to succeed together.
 
-Ví dụ Spring:
+Spring example:
 
 ~~~java
 @Service
@@ -108,9 +108,9 @@ class ApproveOrderService {
 }
 ~~~
 
-Ở ví dụ này, transaction bao quanh thao tác nghiệp vụ duyệt đơn. Nếu lưu lịch sử thất bại và exception khiến giao dịch rollback, thay đổi trạng thái đơn cũng không được commit. Điều này phụ thuộc repository dùng cùng transaction manager và cùng cơ chế giao dịch.
+In this example, the transaction wraps the business operation of approving an order. If saving the history fails and an exception triggers rollback, the order status update is also not committed. This relies on repositories using the same transaction manager and transaction mechanism.
 
-Controller giữ phần HTTP:
+The Controller handles the HTTP layer:
 
 ~~~java
 @PostMapping("/{id}/approval")
@@ -128,45 +128,45 @@ ResponseEntity<ApprovalResponse> approve(
 }
 ~~~
 
-Controller không cần biết khi nào connection commit hoặc rollback. Nó chuyển request thành command và biểu diễn kết quả thành HTTP response.
+The Controller does not need to know when connections commit or roll back. It converts the request into a command and expresses the outcome as an HTTP response.
 
-### 3.1. Không phải mọi thao tác đọc đều cần giao dịch dài
+### 3.1. Not Every Read Operation Needs a Long Transaction
 
-Một truy vấn đọc đơn giản có thể chạy trong giao dịch chỉ đọc ngắn hoặc theo cơ chế mặc định của repository/framework. Việc đặt `@Transactional(readOnly = true)` ở dịch vụ truy vấn có thể thể hiện ý định và cho phép framework/ORM tối ưu trong một số trường hợp.
+A simple read query can run in a short read-only transaction or under the repository/framework default. Placing `@Transactional(readOnly = true)` on a query service expresses intent and enables framework/ORM optimizations in certain cases.
 
-Tuy nhiên, readOnly thường là một hint hoặc cấu hình tối ưu; không nên coi nó là cơ chế bảo mật bảo đảm mọi câu lệnh ghi đều bị cấm. Hành vi phụ thuộc transaction manager, ORM và database.
+However, `readOnly` is typically a hint or optimization configuration; do not treat it as a security mechanism guaranteeing all write statements are blocked. Actual behavior depends on the transaction manager, ORM, and database.
 
-Nếu một use case đọc nhiều dữ liệu cần cùng một snapshot nhất quán, cần cân nhắc ranh giới và isolation. Nếu mỗi truy vấn có thể quan sát thời điểm khác nhau, kết quả tổng hợp có thể không phản ánh một trạng thái thống nhất.
+If a use case reads multiple pieces of data that require a single consistent snapshot, consider boundaries and isolation levels carefully. If separate queries observe different points in time, aggregated results might not reflect a coherent state.
 
-### 3.2. Không kéo dài giao dịch qua thời gian người dùng suy nghĩ
+### 3.2. Do Not Span Transactions Across User Think Time
 
-Không nên mở transaction khi hiển thị form rồi giữ transaction cho đến khi người dùng gửi form vài phút sau. Người dùng có thể rời trang, mất kết nối hoặc mở nhiều tab. Giữ transaction lâu sẽ giữ connection và có thể giữ khóa, làm tăng contention.
+Never open a transaction when displaying a form and hold it open until the user submits the form minutes later. The user may leave the page, lose connectivity, or open multiple tabs. Long transactions hold connections and locks, increasing contention.
 
-Thay vào đó:
-- GET đọc dữ liệu và trả form trong một lần xử lý ngắn.
-- Người dùng chỉnh sửa ngoài transaction.
-- POST gửi dữ liệu mới trong request khác.
-- Use case cập nhật mở transaction ngắn, kiểm tra phiên bản và commit.
+Instead:
+- `GET` reads data and returns the form in one short execution.
+- The user edits outside any transaction.
+- `POST` submits new data in a separate request.
+- The update use case opens a short transaction, checks versions, and commits.
 
-Nếu cần phát hiện dữ liệu đã thay đổi giữa lúc hiển thị và lúc gửi form, dùng optimistic locking, version hoặc ETag thay vì giữ transaction xuyên suốt thời gian người dùng thao tác.
+If you need to detect whether data changed between form display and submission, use optimistic locking, version numbers, or ETags rather than keeping a transaction open throughout user interaction.
 
-## 4. Ranh giới giao dịch không nhất thiết trùng với ranh giới HTTP
+## 4. Transaction Boundaries Do Not Necessarily Match HTTP Boundaries
 
-Một request HTTP có thể gọi một use case duy nhất, nhiều use case hoặc chỉ đọc dữ liệu. Một use case cũng có thể được gọi từ HTTP, message consumer, lịch chạy nền hoặc một tác vụ nội bộ.
+One HTTP request might call a single use case, multiple use cases, or only read data. Conversely, a single use case might be invoked from HTTP, a message consumer, a scheduled job, or an internal task.
 
-Vì vậy, đặt giao dịch quanh use case giúp hành vi nhất quán dù nguồn gọi thay đổi. Nếu chỉ mở transaction ở Controller, các luồng gọi khác có thể bỏ qua giao dịch. Nếu mở giao dịch cho toàn bộ request, thời gian giao dịch có thể kéo dài qua binding, xử lý response hoặc các công việc không cần truy cập database.
+Therefore, wrapping the use case in a transaction keeps behavior consistent regardless of the entry point. If transactions are opened only in Controllers, other invocation channels may bypass transactions. If transactions wrap the entire HTTP request, duration expands across binding, response rendering, or work that does not touch the database.
 
-Ví dụ:
-- Một request GET có thể gọi một query service chạy read-only.
-- Một request POST tạo đơn gọi use case có transaction.
-- Một message consumer gọi cùng use case tạo đơn mà không đi qua Controller.
-- Một tác vụ nền gọi use case cập nhật trạng thái và dùng cùng quy tắc giao dịch.
+Examples:
+- A `GET` request calls a read-only query service.
+- A `POST` order-creation request calls a transactional use case.
+- A message consumer calls the same order-creation use case without going through a Controller.
+- A background job invokes a status-update use case using the exact same transaction rules.
 
-Ranh giới nên được xác định từ tính nguyên tử của thao tác nghiệp vụ, không phải chỉ từ annotation trên endpoint.
+Boundaries should follow the atomicity of the business operation, not merely annotations on an endpoint.
 
-## 5. Spring `@Transactional` hoạt động như thế nào?
+## 5. How Does Spring `@Transactional` Work?
 
-Trong Spring, `@Transactional` khai báo metadata cho transaction infrastructure. Với cấu hình proxy-based phổ biến, Spring tạo proxy bao quanh bean và mở hoặc tham gia giao dịch khi phương thức được gọi qua proxy. Khi phương thức kết thúc bình thường, transaction được commit; khi exception phù hợp thoát ra ngoài, transaction được rollback theo quy tắc.
+In Spring, `@Transactional` declares metadata for the transaction infrastructure. Under the common proxy-based configuration, Spring wraps the bean in a proxy and opens or joins a transaction when a method is invoked through the proxy. When the method completes normally, the transaction commits; when a matching exception escapes, the transaction rolls back according to rules.
 
 ~~~java
 @Service
@@ -187,13 +187,13 @@ class TaskService {
 }
 ~~~
 
-Với JPA, entity được quản lý trong persistence context. Khi thuộc tính thay đổi, ORM có thể phát hiện thay đổi và ghi SQL khi flush hoặc commit. Không nhất thiết phải gọi repository.save cho mọi thay đổi trên entity đang được quản lý, dù việc gọi save có thể là một phần của abstraction repository trong dự án.
+With JPA, entities are managed inside the persistence context. When properties change, the ORM can detect dirty state and emit SQL during flush or commit. Calling `repository.save` for every mutation on an already managed entity is not strictly required by JPA, though calling `save` may be part of the project's repository abstraction.
 
-### 5.1. Gọi nội bộ cùng lớp và proxy
+### 5.1. Self-Invocation and Proxies
 
-Một giới hạn quan trọng của proxy-based transaction là lời gọi phương thức nội bộ trong cùng object (self-invocation) thường không đi qua proxy. Do đó, annotation trên phương thức được gọi nội bộ có thể không được áp dụng như kỳ vọng.
+An important limitation of proxy-based transactions is that internal method calls within the same object (self-invocation) typically bypass the proxy. Consequently, annotations on internally called methods may not take effect as expected.
 
-Ví dụ:
+For example:
 
 ~~~java
 @Service
@@ -207,24 +207,24 @@ class ImportService {
 
     @Transactional
     public void importOne(Row row) {
-        // lưu một dòng
+        // save one row
     }
 }
 ~~~
 
-Nếu importAll được gọi qua proxy nhưng gọi this.importOne nội bộ, lời gọi importOne không đi qua proxy; transaction annotation ở importOne có thể không tạo transaction riêng. Cần thiết kế ranh giới rõ hơn, chẳng hạn đặt thao tác transactional trong bean khác và gọi qua dependency, hoặc đặt transaction ở importAll nếu toàn bộ import là một đơn vị nguyên tử.
+If `importAll` is invoked through the proxy and calls `this.importOne` internally, the call to `importOne` does not go through the proxy; the transaction annotation on `importOne` may fail to start its own transaction. Design clearer boundaries—for example, place the transactional operation in another bean and invoke it via a dependency, or place the transaction on `importAll` if the whole batch is one atomic unit.
 
-Không nên tách bean chỉ để né một quy tắc kỹ thuật mà không xét ý nghĩa giao dịch. Cần xác định mong muốn: cả lô phải cùng thành công, hay mỗi dòng là một giao dịch độc lập?
+Do not split beans purely to work around a technical quirk without considering transaction semantics. Clarify the intent: should the entire batch succeed together, or is each row an independent transaction?
 
-### 5.2. Visibility và phương thức transactional
+### 5.2. Visibility and Transactional Methods
 
-Khả năng áp dụng proxy phụ thuộc loại proxy và cấu hình Spring. Với proxy interface hoặc class-based, các giới hạn về visibility và phương thức final/private có thể khác nhau theo cơ chế. Trong ứng dụng thông thường, nên đặt `@Transactional` trên phương thức public của application service được gọi qua Spring bean proxy, trừ khi dự án chủ động dùng cơ chế khác.
+Proxy behavior depends on proxy type and Spring configuration. With interface or class-based proxies, limitations regarding visibility and `final`/`private` methods vary by mechanism. In standard applications, place `@Transactional` on `public` methods of application services invoked via Spring bean proxies unless the project intentionally uses another mechanism.
 
-### 5.3. Transaction gắn với thread trong mô hình imperative
+### 5.3. Thread-Bound Transactions in Imperative Models
 
-Trong mô hình Spring imperative/JDBC/JPA thông thường, transaction context được gắn với thread hiện tại. Nếu trong một phương thức transactional gọi executor hoặc `CompletableFuture` để chạy công việc trên thread khác, giao dịch hiện tại không tự truyền sang thread đó.
+In standard Spring imperative/JDBC/JPA stacks, the transaction context is bound to the current thread. If a transactional method uses an executor or `CompletableFuture` to run work on another thread, the active transaction does not automatically propagate to that thread.
 
-Không nên giả định:
+Do not assume:
 
 ~~~java
 @Transactional
@@ -237,76 +237,76 @@ public void updateAndRunAsync() {
 }
 ~~~
 
-Hai thao tác có thể chạy trong hai transaction hoặc không có transaction như mong đợi. Nếu công việc bất đồng bộ phải thực hiện sau khi giao dịch chính commit, hãy phát sự kiện sau commit hoặc dùng outbox. Nếu cần một giao dịch riêng cho tác vụ nền, hãy để worker gọi một use case transactional độc lập.
+The two operations may run in separate transactions or without a transaction at all. If async work must execute after the main transaction commits, emit an event after commit or use an outbox. If a background task needs its own transaction, have the worker invoke an independent transactional use case.
 
-Trong Spring reactive, transaction context có thể được quản lý qua Reactor Context thay vì thread-bound. Không áp dụng máy móc giả định của JDBC/JPA imperative cho reactive stack.
+In Spring reactive stacks, transaction context can be managed via Reactor Context rather than thread-local storage. Do not mechanically apply imperative JDBC/JPA assumptions to a reactive stack.
 
-## 6. Propagation: giao dịch mới hay tham gia giao dịch hiện tại?
+## 6. Propagation: New Transaction or Join the Current One?
 
-Propagation xác định hành vi khi một phương thức transactional được gọi trong lúc đã có hoặc chưa có giao dịch.
+Propagation defines what happens when a transactional method is invoked while a transaction already exists or does not yet exist.
 
-| Propagation | Hành vi phổ biến | Khi nào cân nhắc |
+| Propagation | Common Behavior | When to Consider |
 |---|---|---|
-| `REQUIRED` | Tham gia giao dịch hiện tại; nếu chưa có thì tạo mới | Mặc định phù hợp với phần lớn use case và dịch vụ con |
-| `REQUIRES_NEW` | Tạm ngưng giao dịch hiện tại và tạo giao dịch mới | Ghi nhận độc lập phải commit dù giao dịch ngoài rollback, sau khi đánh giá kỹ |
-| `SUPPORTS` | Tham gia nếu có; nếu không thì chạy không có giao dịch | Logic có thể hoạt động ở cả hai ngữ cảnh |
-| `MANDATORY` | Yêu cầu phải có giao dịch hiện tại, nếu không thì lỗi | Thành phần chỉ được gọi trong một use case transactional |
-| `NOT_SUPPORTED` | Tạm ngưng giao dịch hiện tại và chạy không có giao dịch | Công việc không nên nằm trong transaction đang mở |
-| `NEVER` | Yêu cầu không có giao dịch hiện tại | Bảo đảm một thao tác không chạy bên trong transaction |
-| `NESTED` | Giao dịch lồng nhau thường dựa trên savepoint nếu transaction manager hỗ trợ | Rollback một phần trong giao dịch ngoài khi có hỗ trợ phù hợp |
+| `REQUIRED` | Join current transaction; create a new one if none exists | Default suited for most use cases and sub-services |
+| `REQUIRES_NEW` | Suspend current transaction and start a new one | Independent record that must commit even if outer transaction rolls back, after careful evaluation |
+| `SUPPORTS` | Join if one exists; otherwise execute non-transactionally | Logic that works in either context |
+| `MANDATORY` | Require an active transaction, else throw an error | Component that must only run inside a transactional use case |
+| `NOT_SUPPORTED` | Suspend current transaction and execute non-transactionally | Work that should not run inside an open transaction |
+| `NEVER` | Require no active transaction | Ensure an operation never executes inside a transaction |
+| `NESTED` | Nested transaction typically based on savepoints if supported by transaction manager | Partial rollback within an outer transaction when properly supported |
 
-Mặc định `REQUIRED` thường là lựa chọn hợp lý. Nếu Controller gọi service A và service A gọi service B, cả hai thường tham gia cùng một transaction vật lý. Nếu B thất bại theo quy tắc rollback, transaction chung có thể bị đánh dấu rollback-only.
+The default `REQUIRED` is usually appropriate. If a Controller calls service A and service A calls service B, both typically participate in the same physical transaction. If B fails according to rollback rules, the shared transaction may be marked rollback-only.
 
-### 6.1. Cẩn trọng với REQUIRES_NEW
+### 6.1. Caution with `REQUIRES_NEW`
 
-`REQUIRES_NEW` tạo transaction độc lập. Nó có thể hữu ích khi cần ghi một bản ghi audit độc lập với thao tác chính, nhưng cần đánh giá hậu quả: audit có thể commit trong khi nghiệp vụ chính rollback. Điều này có thể đúng nếu audit ghi nhận “đã thử thao tác”, nhưng sai nếu audit khẳng định thao tác đã thành công.
+`REQUIRES_NEW` creates an independent transaction. It can be useful when recording an audit log independently of the main operation, but evaluate the consequences carefully: the audit may commit while the main business operation rolls back. This makes sense if the audit records "operation attempted," but is wrong if the audit claims the operation succeeded.
 
-Transaction mới cũng có thể cần thêm connection trong khi transaction ngoài đang bị tạm ngưng. Dùng quá nhiều `REQUIRES_NEW` có thể làm cạn connection pool hoặc tạo thời gian chờ khóa.
+A new transaction may also require an additional connection while the outer transaction remains suspended. Overusing `REQUIRES_NEW` can exhaust the connection pool or cause lock waits.
 
-### 6.2. NESTED không đồng nghĩa với transaction phân tán
+### 6.2. `NESTED` Is Not a Distributed Transaction
 
-Nested transaction thường dựa trên savepoint trong cùng transaction vật lý và chỉ được hỗ trợ bởi một số transaction manager/nguồn dữ liệu. Nó không biến hai database hoặc một database và một message broker thành một giao dịch nguyên tử chung.
+A nested transaction typically relies on savepoints within the same physical transaction and is only supported by certain transaction managers and data sources. It does not turn two databases, or a database and a message broker, into a single atomic transaction.
 
-Hãy kiểm tra transaction manager thực tế và khả năng hỗ trợ trước khi dựa vào `NESTED`.
+Verify the actual transaction manager and its capabilities before relying on `NESTED`.
 
-## 7. Isolation và các hiện tượng đọc đồng thời
+## 7. Isolation and Concurrent Read Phenomena
 
-Isolation xác định giao dịch này có thể quan sát thay đổi của giao dịch khác như thế nào. Các mức thường gặp trong JDBC/Spring:
+Isolation determines how one transaction can observe changes made by another. Common levels in JDBC/Spring:
 
-| Mức | Đặc điểm khái quát | Rủi ro/đánh đổi |
+| Level | General Characteristics | Risks/Trade-offs |
 |---|---|---|
-| READ_UNCOMMITTED | Có thể đọc dữ liệu chưa commit | Dirty read có thể xảy ra nếu database hỗ trợ mức này |
-| READ_COMMITTED | Chỉ đọc dữ liệu đã commit | Một truy vấn lặp lại có thể thấy giá trị mới sau commit của transaction khác |
-| REPEATABLE_READ | Dữ liệu đã đọc thường ổn định trong giao dịch theo định nghĩa database | Phantom và chi tiết triển khai khác nhau giữa hệ quản trị |
-| SERIALIZABLE | Mục tiêu tương đương thực thi tuần tự | Có thể giảm concurrency, phát sinh lỗi serialization/retry |
-| DEFAULT | Dùng mức mặc định của transaction manager/database | Cần hiểu cấu hình thực tế |
+| `READ_UNCOMMITTED` | Can read uncommitted data | Dirty reads may occur if supported by the database |
+| `READ_COMMITTED` | Reads only committed data | A repeated query may see new values after another transaction commits |
+| `REPEATABLE_READ` | Previously read data generally stays stable within the transaction per database definition | Phantom reads and implementation details vary across DBMSs |
+| `SERIALIZABLE` | Aims for equivalence to serial execution | May reduce concurrency and raise serialization/retry errors |
+| `DEFAULT` | Uses transaction manager/database default | Requires knowing the actual configuration |
 
-Các hiện tượng thường được nhắc đến:
+Common phenomena include:
 
-- **Dirty read:** đọc thay đổi chưa commit của giao dịch khác.
-- **Non-repeatable read:** cùng một hàng được đọc lại nhưng giá trị đã thay đổi do giao dịch khác commit.
-- **Phantom read:** truy vấn cùng điều kiện trả về tập hàng khác do giao dịch khác thêm/xóa hàng phù hợp.
-- **Lost update:** hai thao tác ghi dựa trên dữ liệu cũ làm mất một thay đổi; cách phát sinh và xử lý phụ thuộc câu lệnh, khóa và isolation.
+- **Dirty read:** reading uncommitted changes from another transaction.
+- **Non-repeatable read:** reading the same row twice and seeing different values because another transaction committed.
+- **Phantom read:** executing the same query condition twice and getting a different set of rows because another transaction inserted/deleted matching rows.
+- **Lost update:** two writes based on stale data overwrite one change; occurrence and handling depend on statements, locks, and isolation.
 
-Tên mức isolation không bảo đảm mọi database triển khai giống hệt nhau. Một số hệ quản trị dùng MVCC, một số dùng khóa khác nhau; READ_COMMITTED trên hai hệ thống có thể có đặc tính vận hành khác. Cần đọc tài liệu database đang sử dụng và kiểm thử các luồng cạnh tranh quan trọng.
+Isolation level names do not guarantee identical implementations across all databases. Some DBMSs use MVCC, others use different locking schemes; `READ_COMMITTED` on two engines may have different operational traits. Read your database documentation and test critical concurrent flows.
 
-### 7.1. Chọn isolation theo quy tắc nghiệp vụ
+### 7.1. Choosing Isolation Based on Business Rules
 
-Không nên tăng mọi giao dịch lên SERIALIZABLE chỉ để “an toàn hơn”. Mức cô lập cao có thể tạo contention hoặc lỗi serialization. Thay vào đó:
+Do not raise every transaction to `SERIALIZABLE` just to "be safer." High isolation can introduce contention or serialization failures. Instead:
 
-- Dùng constraint database để bảo vệ điều kiện đơn giản như unique.
-- Dùng optimistic locking khi xung đột không thường xuyên và có thể yêu cầu client thử lại.
-- Dùng pessimistic locking khi cần tuần tự hóa thao tác trên tài nguyên cụ thể.
-- Dùng isolation phù hợp với truy vấn cần snapshot nhất quán.
-- Thiết kế lại thao tác thành câu lệnh atomic khi có thể.
+- Use database constraints to protect simple rules like uniqueness.
+- Use optimistic locking when conflicts are infrequent and clients can retry.
+- Use pessimistic locking when operations on a specific resource must be serialized.
+- Choose isolation appropriate for queries needing a consistent snapshot.
+- Redesign operations into atomic statements where possible.
 
-Ví dụ, đặt chỗ một ghế cần bảo đảm chỉ một người có thể đặt. Một câu lệnh cập nhật có điều kiện hoặc unique constraint có thể bảo vệ tốt hơn việc chỉ đọc trạng thái rồi cập nhật mà không khóa.
+For example, reserving a seat must ensure only one person can claim it. A conditional update statement or unique constraint often protects better than reading status and updating without locks.
 
-## 8. Rollback: khi nào giao dịch bị hủy?
+## 8. Rollback: When Is a Transaction Cancelled?
 
-Khi lỗi xảy ra, ứng dụng cần xác định có nên rollback các thay đổi hay không. Trong Spring transaction management theo mặc định phổ biến, RuntimeException và Error làm rollback; checked exception thường không tự động rollback nếu không cấu hình thêm.
+When errors occur, the application must decide whether changes should roll back. Under Spring transaction management's common default, `RuntimeException` and `Error` trigger rollback; checked exceptions usually do not roll back automatically unless configured otherwise.
 
-Ví dụ:
+For example:
 
 ~~~java
 @Transactional
@@ -319,7 +319,7 @@ public void register(RegisterCommand command) throws DuplicateEmailException {
 }
 ~~~
 
-Nếu DuplicateEmailException là checked exception, giao dịch có thể không rollback theo mặc định. Có thể khai báo rõ:
+If `DuplicateEmailException` is a checked exception, the transaction may not roll back by default. You can declare it explicitly:
 
 ~~~java
 @Transactional(rollbackFor = DuplicateEmailException.class)
@@ -329,11 +329,11 @@ public void register(RegisterCommand command)
 }
 ~~~
 
-Hoặc thiết kế exception nghiệp vụ phù hợp với chính sách rollback của ứng dụng. Đừng thay mọi exception thành RuntimeException chỉ để buộc rollback; cần phân loại lỗi và quy định rõ lỗi nào làm giao dịch không thể tiếp tục.
+Alternatively, design business exceptions aligned with the application's rollback policy. Do not turn every exception into a `RuntimeException` solely to force rollback; categorize errors and specify clearly which failures prevent the transaction from continuing.
 
-### 8.1. Bắt exception rồi tiếp tục có thể gây commit ngoài ý muốn
+### 8.1. Catching Exceptions and Continuing Can Cause Unintended Commits
 
-Nếu một phương thức transactional bắt exception bên trong rồi không ném lại, transaction có thể kết thúc bình thường và commit, tùy transaction đã bị đánh dấu rollback-only hay chưa.
+If a transactional method catches an exception internally and does not rethrow it, the transaction may complete normally and commit, depending on whether the transaction was already marked rollback-only.
 
 ~~~java
 @Transactional
@@ -342,48 +342,48 @@ public void process() {
         repository.updateA();
         repository.updateB();
     } catch (DataAccessException exception) {
-        log.warn("Cập nhật thất bại", exception);
-        // Tiếp tục bình thường có thể khiến transaction commit nếu chưa rollback-only
+        log.warn("Update failed", exception);
+        // Continuing normally may allow the transaction to commit if not marked rollback-only
     }
 }
 ~~~
 
-Không nên nuốt lỗi rồi trả thành công. Nếu không thể tiếp tục, hãy ném lỗi phù hợp hoặc chủ động đánh dấu rollback theo API transaction. Nếu có thể xử lý từng phần, hãy thiết kế từng phần thành use case/transaction riêng với ngữ nghĩa rõ ràng.
+Do not swallow errors and return success. If execution cannot proceed, throw an appropriate exception or explicitly mark rollback via transaction APIs. If partial processing is acceptable, design each unit as a separate use case/transaction with clear semantics.
 
-### 8.2. Lỗi xuất hiện lúc flush hoặc commit
+### 8.2. Errors Surfacing at Flush or Commit Time
 
-Với ORM, một số lỗi không xuất hiện ngay tại lời gọi save. SQL có thể được gửi khi flush hoặc commit. Ví dụ unique constraint có thể chỉ bị phát hiện khi database thực thi câu lệnh. Vì vậy, việc phương thức service chạy hết mà chưa thấy exception không luôn có nghĩa giao dịch đã commit thành công; transaction interceptor còn phải hoàn tất commit.
+With an ORM, some failures do not appear at the `save` call. SQL may only be sent during flush or commit. For example, a unique constraint violation may only be detected when the database executes the statement. Therefore, reaching the end of a service method without an exception does not always mean the transaction committed successfully; the transaction interceptor still has to complete commit.
 
-## 9. Persistence context và ranh giới giao dịch
+## 9. Persistence Context and Transaction Boundaries
 
-Với JPA/Hibernate, persistence context theo dõi entity đang được quản lý. Trong một transaction, thay đổi trên entity có thể được ghi xuống database khi flush. Ranh giới giao dịch ảnh hưởng đến:
+With JPA/Hibernate, the persistence context tracks managed entities. Within a transaction, changes to entities can be written to the database upon flush. Transaction boundaries affect:
 
-- Khi nào entity được tải và trở thành managed.
-- Khi nào thay đổi được flush.
-- Khi nào lazy relationship còn có thể được truy cập.
-- Khi nào lock được giữ.
-- Khi nào lỗi constraint được phát hiện.
-- Khi nào dữ liệu được commit và trở nên nhìn thấy với transaction khác.
+- When entities are loaded and become managed.
+- When changes are flushed.
+- When lazy relationships remain accessible.
+- When locks are held.
+- When constraint violations are detected.
+- When data is committed and visible to other transactions.
 
-Không nên dựa vào việc View truy cập lazy relationship sau khi transaction đã đóng. Hãy truy vấn và chuẩn bị dữ liệu cần thiết trong use case, rồi chuyển thành DTO/ViewModel trước khi trả response.
+Do not rely on Views accessing lazy relationships after the transaction has closed. Query and prepare needed data inside the use case, then map it to a DTO/ViewModel before returning the response.
 
-### 9.1. Flush không phải commit
+### 9.1. Flush Is Not Commit
 
-Flush đồng bộ các thay đổi của persistence context xuống database trong transaction hiện tại. Các thay đổi vẫn chưa được xác nhận cuối cùng cho đến khi commit. Nếu sau flush giao dịch rollback, thay đổi vẫn có thể bị hủy.
+Flushing synchronizes persistence context changes to the database within the current transaction. Changes are not yet finalized until commit. If the transaction rolls back after flush, those changes can still be undone.
 
-Không nên gọi flush sau mọi thao tác một cách máy móc. Flush sớm có thể giúp phát hiện lỗi constraint trước một bước xử lý tiếp theo, nhưng cũng có thể tạo thêm SQL và ảnh hưởng hiệu năng.
+Do not call `flush` mechanically after every operation. Flushing early can surface constraint errors before subsequent steps, but can also emit extra SQL and hurt performance.
 
-### 9.2. Open Session in View không thay thế ranh giới giao dịch
+### 9.2. Open Session in View Does Not Replace Transaction Boundaries
 
-Một số ứng dụng bật Open Session in View để persistence context còn mở trong quá trình render View. Điều đó có thể cho phép lazy loading khi template được dựng, nhưng không có nghĩa giao dịch ghi dữ liệu nên kéo dài đến hết response, cũng không nên để View điều khiển truy vấn database.
+Some applications enable Open Session in View so the persistence context stays open during View rendering. While this allows lazy loading during template rendering, it does not mean write transactions should span the whole response, nor should the View drive database queries.
 
-Thiết kế rõ hơn là tải dữ liệu cần thiết trong application service/query service, tạo DTO cho View và đóng transaction ở ranh giới use case.
+A cleaner design loads needed data in the application service/query service, creates a DTO for the View, and closes the transaction at the use case boundary.
 
-## 10. Tác dụng phụ bên ngoài không tự rollback cùng database
+## 10. External Side Effects Do Not Automatically Roll Back with the Database
 
-Một giao dịch database không thể tự động hoàn tác email đã gửi, HTTP request đã gửi sang dịch vụ khác, file đã ghi vào object storage hoặc message đã được broker nhận. Đây là điểm quan trọng khi use case vừa thay đổi dữ liệu vừa tương tác hệ thống ngoài.
+A database transaction cannot automatically undo an email already sent, an HTTP request sent to another service, a file written to object storage, or a message already accepted by a broker. This is crucial whenever a use case both mutates data and interacts with external systems.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 @Transactional
@@ -391,18 +391,18 @@ public void approve(UUID orderId) {
     Order order = orderRepository.findById(orderId).orElseThrow();
     order.approve();
 
-    emailClient.sendApproval(order); // Gửi thành công ngay lập tức
-    // Sau đó database commit thất bại
+    emailClient.sendApproval(order); // Sent immediately
+    // Database commit subsequently fails
 }
 ~~~
 
-Nếu email đã được gửi nhưng commit thất bại, người nhận nhận thông báo đơn đã duyệt trong khi database vẫn ghi đơn ở trạng thái chờ duyệt. Rollback database không thu hồi email đã gửi.
+If the email is sent and the commit fails, the recipient receives an approval notice while the database still shows the order pending approval. Rolling back the database does not unsend the email.
 
-Cũng không nên giữ transaction và database connection mở trong khi chờ một dịch vụ mạng chậm nếu có thể tránh. Thời gian chờ ngoài database làm tăng thời gian giữ connection/lock và khiến hệ thống dễ cạn tài nguyên khi dịch vụ phụ thuộc chậm.
+Also avoid keeping a transaction and database connection open while waiting on a slow network service whenever possible. Waiting outside the database prolongs connection/lock hold times and risks resource exhaustion when dependencies slow down.
 
-### 10.1. Gửi tác dụng phụ sau commit
+### 10.1. Triggering Side Effects After Commit
 
-Với tác dụng phụ đơn giản, có thể đăng ký xử lý sau khi transaction commit. Trong Spring, `@TransactionalEventListener(phase = AFTER_COMMIT)` có thể lắng nghe sự kiện chỉ sau khi transaction thành công.
+For simple side effects, handlers can be registered to run after the transaction commits. In Spring, `@TransactionalEventListener(phase = AFTER_COMMIT)` listens to events only after the transaction succeeds.
 
 ~~~java
 public record OrderApprovedEvent(UUID orderId) {}
@@ -413,7 +413,7 @@ class ApproveOrderService {
 
     @Transactional
     public void approve(UUID orderId) {
-        // cập nhật đơn và lưu lịch sử
+        // update order and save history
         events.publishEvent(new OrderApprovedEvent(orderId));
     }
 }
@@ -423,48 +423,48 @@ class ApprovalNotificationListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void on(OrderApprovedEvent event) {
-        // gửi thông báo sau khi transaction đã commit
+        // send notification after transaction has committed
     }
 }
 ~~~
 
-Cách này tránh gửi thông báo trước khi commit. Tuy nhiên, listener chạy sau commit trong bộ nhớ không tự bảo đảm sự kiện được giao bền vững nếu tiến trình chết ngay sau commit và trước khi listener hoàn tất. Với tác dụng phụ quan trọng, cần cơ chế lưu sự kiện bền vững.
+This avoids sending notifications before commit. However, in-memory after-commit listeners do not guarantee durable delivery if the process crashes right after commit and before the listener finishes. For critical side effects, durable event persistence is needed.
 
 ### 10.2. Transactional Outbox
 
-Transactional Outbox ghi thay đổi nghiệp vụ và một bản ghi sự kiện vào cùng database transaction. Một worker đọc outbox sau đó gửi message hoặc gọi dịch vụ ngoài. Nhờ vậy, việc commit dữ liệu và ghi nhận ý định phát sự kiện là nguyên tử trong cùng database.
+The Transactional Outbox writes business changes and an event record into the same database transaction. A worker later reads the outbox and dispatches messages or calls external services. Thus, committing data and recording the intent to emit an event are atomic within the same database.
 
 ~~~mermaid
 flowchart TD
-    A["Use case bắt đầu transaction"] --> B["Cập nhật đơn hàng"]
-    B --> C["Ghi bản ghi Outbox"]
-    C --> D["COMMIT cùng transaction"]
-    D --> E["Worker đọc Outbox"]
-    E --> F["Gửi message / gọi dịch vụ"]
-    F --> G["Đánh dấu đã xử lý"]
+    A["Use case starts transaction"] --> B["Update order"]
+    B --> C["Insert Outbox record"]
+    C --> D["COMMIT in same transaction"]
+    D --> E["Worker reads Outbox"]
+    E --> F["Send message / call service"]
+    F --> G["Mark as processed"]
 ~~~
 
-Worker có thể gửi lại nếu không nhận được xác nhận, vì vậy consumer cần xử lý idempotent hoặc lưu trạng thái xử lý theo event ID. Outbox giúp tránh mất sự kiện giữa commit database và publish message, nhưng không biến việc gửi message thành exactly-once tuyệt đối trong mọi tình huống.
+The worker may retry if it does not receive an acknowledgment, so consumers must process idempotently or deduplicate by event ID. Outbox avoids losing events between database commit and message publishing, though it does not make message delivery strictly exactly-once in all scenarios.
 
-### 10.3. Saga cho quy trình qua nhiều hệ thống
+### 10.3. Saga for Multi-System Workflows
 
-Nếu một use case trải qua nhiều dịch vụ hoặc database độc lập, một transaction ACID cục bộ thường không bao trùm tất cả. Saga chia quy trình thành các giao dịch cục bộ, mỗi bước có thể có hành động bù trừ (compensation) nếu bước sau thất bại.
+If a use case spans multiple independent services or databases, a single local ACID transaction cannot cover all of them. A Saga breaks the workflow into local transactions, where each step can have a compensating action if a later step fails.
 
-Ví dụ đặt hàng có thể:
-1. Tạo đơn ở trạng thái chờ.
-2. Giữ tồn kho.
-3. Yêu cầu thanh toán.
-4. Xác nhận đơn.
+For example, placing an order might:
+1. Create the order in pending state.
+2. Reserve inventory.
+3. Request payment.
+4. Confirm the order.
 
-Nếu thanh toán thất bại sau khi đã giữ hàng, bước bù trừ có thể giải phóng tồn kho và đánh dấu đơn thất bại. Compensation là một thao tác nghiệp vụ mới, không phải rollback vật lý của transaction đã commit.
+If payment fails after inventory reservation, a compensating step can release inventory and mark the order failed. Compensation is a new business operation, not a physical rollback of an already committed transaction.
 
-## 11. Transaction và cập nhật đồng thời
+## 11. Transactions and Concurrent Updates
 
-Một ranh giới transaction đúng không tự giải quyết mọi xung đột giữa các request. Hai giao dịch vẫn có thể cùng đọc một trạng thái và cố gắng cập nhật. Cần chọn chiến lược concurrency control phù hợp.
+A proper transaction boundary alone does not resolve every conflict between requests. Two transactions can still read the same state and attempt updates. Choose an appropriate concurrency control strategy.
 
-### 11.1. Optimistic locking
+### 11.1. Optimistic Locking
 
-Optimistic locking giả định xung đột không thường xuyên. Entity có trường version; khi cập nhật, ORM kiểm tra version hiện tại. Nếu một giao dịch khác đã cập nhật trước, thao tác thất bại thay vì âm thầm ghi đè.
+Optimistic locking assumes conflicts are infrequent. The entity carries a version field; on update, the ORM verifies the current version. If another transaction updated first, the operation fails rather than silently overwriting.
 
 ~~~java
 @Entity
@@ -479,117 +479,117 @@ class InventoryItem {
 }
 ~~~
 
-Khi version không còn khớp, ứng dụng có thể trả lỗi xung đột và yêu cầu client tải lại hoặc thử lại theo quy tắc. Không retry mù quáng nếu thao tác có tác dụng phụ hoặc không idempotent.
+When the version no longer matches, the application can return a conflict error and ask the client to reload or retry per policy. Never retry blindly if the operation has side effects or is not idempotent.
 
-### 11.2. Pessimistic locking
+### 11.2. Pessimistic Locking
 
-Pessimistic locking đặt khóa ở database để ngăn giao dịch khác sửa tài nguyên trong thời gian khóa. Nó có thể phù hợp khi tranh chấp cao và cần tuần tự hóa thao tác.
+Pessimistic locking acquires database locks to prevent other transactions from modifying the resource while locked. It fits scenarios with high contention requiring serialized operations.
 
-Ví dụ repository có thể dùng lock mode PESSIMISTIC_WRITE để tải bản ghi cần cập nhật. Cần giữ transaction ngắn vì khóa có thể làm request khác phải chờ. Thứ tự lấy nhiều khóa cũng cần nhất quán để giảm deadlock.
+For instance, a repository may use lock mode `PESSIMISTIC_WRITE` when loading the record to update. Keep transactions short because locks block other requests. Keep multi-resource lock acquisition order consistent to reduce deadlocks.
 
-### 11.3. Constraint database là lớp bảo vệ cuối
+### 11.3. Database Constraints as the Last Line of Defense
 
-Một kiểm tra trong Java như “email chưa tồn tại” có thể bị hai request vượt qua cùng lúc:
+A check in Java such as "email does not exist yet" can be bypassed by two concurrent requests:
 
-1. Request A kiểm tra email chưa có.
-2. Request B kiểm tra email chưa có.
-3. A insert.
-4. B insert.
+1. Request A checks that email does not exist.
+2. Request B checks that email does not exist.
+3. A inserts.
+4. B inserts.
 
-Unique constraint ở database bảo vệ tính duy nhất ngay cả khi hai request chạy đồng thời. Ứng dụng cần bắt lỗi constraint và chuyển thành phản hồi phù hợp. Kiểm tra ở application service vẫn hữu ích cho trải nghiệm, nhưng không thay thế constraint.
+A database unique constraint enforces uniqueness even under concurrent requests. The application must catch constraint errors and translate them into appropriate responses. Pre-checks in the application service remain helpful for user experience, but do not replace constraints.
 
-## 12. Thời lượng giao dịch và hiệu năng
+## 12. Transaction Duration and Performance
 
-Giao dịch càng dài, hệ thống càng có thể giữ connection, khóa và snapshot lâu. Điều này làm tăng áp lực lên connection pool, giảm khả năng xử lý đồng thời và tăng xác suất deadlock hoặc timeout.
+The longer a transaction runs, the longer the system can hold connections, locks, and snapshots. This increases pressure on connection pools, lowers concurrency, and raises deadlock or timeout risks.
 
-Nên:
-- Tải dữ liệu cần thiết trong phạm vi use case.
-- Tránh gọi dịch vụ mạng chậm trong transaction database.
-- Không chờ người dùng nhập dữ liệu trong khi transaction đang mở.
-- Tránh xử lý tệp lớn hoặc tính toán lâu bên trong transaction nếu không cần.
-- Dùng batch hợp lý, chia lô khi nghiệp vụ cho phép.
-- Đo thời gian transaction và truy vấn chậm bằng log/metrics.
-- Giữ thứ tự truy cập tài nguyên nhất quán khi nhiều transaction cần cùng tập khóa.
+Do:
+- Load required data within the scope of the use case.
+- Avoid slow network calls inside database transactions.
+- Never wait for user input while a transaction is open.
+- Avoid heavy file processing or long computations inside transactions if unnecessary.
+- Use sensible batching when business rules permit.
+- Measure transaction durations and slow queries via logs/metrics.
+- Maintain a consistent lock acquisition order when transactions share lock sets.
 
-Không nên chia một use case thành nhiều transaction nhỏ chỉ để giảm thời gian nếu việc chia làm mất tính nguyên tử cần thiết. Nếu quy trình dài không thể nằm trong một transaction ngắn, hãy xem xét trạng thái trung gian và mô hình saga thay vì giả vờ rằng nhiều commit riêng là một giao dịch duy nhất.
+Do not split a use case into multiple tiny transactions solely to reduce duration if doing so breaks required atomicity. If a long workflow cannot fit inside a short transaction, consider intermediate states and a Saga model rather than pretending separate commits form a single transaction.
 
-## 13. Kiểm thử ranh giới giao dịch
+## 13. Testing Transaction Boundaries
 
-Kiểm thử cần xác minh cả kết quả thành công và hành vi rollback. Một test chỉ kiểm tra response HTTP 200 không chứng minh database đã lưu đúng hoặc các bước liên quan cùng rollback.
+Tests must verify both success outcomes and rollback behaviors. A test checking only HTTP 200 does not prove the database persisted accurately or that related steps roll back together.
 
-| Phạm vi | Điều cần xác minh |
+| Scope | What to Verify |
 |---|---|
-| Application service | Use case mở đúng transaction và điều phối các bước cần thiết |
-| Repository/persistence | Thay đổi được commit, constraint được thực thi, rollback hủy dữ liệu |
-| Rollback policy | Runtime và checked exception được xử lý theo cấu hình |
-| Propagation | REQUIRED/REQUIRES_NEW/NESTED có hành vi đúng với mục đích |
-| Concurrency | Optimistic/pessimistic lock và unique constraint xử lý xung đột |
-| External side effects | Email/message không được gửi trước commit; outbox có thể retry |
-| MVC Controller | HTTP response phản ánh kết quả use case và lỗi đã phân loại |
+| Application service | Use case opens the right transaction and coordinates required steps |
+| Repository/persistence | Changes commit, constraints are enforced, rollback reverts data |
+| Rollback policy | Runtime and checked exceptions are handled per configuration |
+| Propagation | `REQUIRED`/`REQUIRES_NEW`/`NESTED` behave as intended |
+| Concurrency | Optimistic/pessimistic locks and unique constraints handle conflicts |
+| External side effects | Emails/messages are not sent before commit; outbox can retry |
+| MVC Controller | HTTP responses reflect use case results and categorized errors |
 
-### 13.1. Kiểm thử rollback
+### 13.1. Testing Rollbacks
 
-Một kịch bản hữu ích là:
-1. Gọi use case thực hiện hai thay đổi dữ liệu.
-2. Cố ý làm bước thứ hai thất bại.
-3. Kết thúc transaction và kiểm tra database.
-4. Xác minh thay đổi thứ nhất cũng không còn nếu hai bước thuộc cùng transaction.
+A useful scenario:
+1. Invoke a use case that performs two data modifications.
+2. Intentionally cause the second step to fail.
+3. Finish the transaction and inspect the database.
+4. Verify the first modification is also absent if both steps share a transaction.
 
-Trong Spring Test, test method có thể tự chạy trong transaction và rollback khi kết thúc. Điều đó tiện cho test dữ liệu, nhưng có thể che giấu hành vi commit thật của use case. Với kiểm thử transaction boundary, cần kiểm soát transaction của test và có thể dùng TransactionTemplate hoặc kiểm tra từ transaction độc lập sau khi use case kết thúc.
+In Spring Test, test methods often run inside a transaction that rolls back at the end. While convenient for data tests, it can hide a use case's real commit behavior. When testing transaction boundaries, manage the test transaction explicitly and use `TransactionTemplate` or inspect from an independent transaction after the use case completes.
 
-### 13.2. Kiểm thử tác dụng phụ
+### 13.2. Testing Side Effects
 
-Dùng test double cho email client hoặc message publisher để xác minh:
-- Không phát thông báo nếu transaction rollback.
-- Sự kiện được phát sau commit nếu dùng after-commit listener.
-- Outbox được ghi cùng transaction với dữ liệu nghiệp vụ.
-- Worker có thể xử lý lại cùng event mà không tạo tác dụng phụ trùng lặp ngoài ý muốn.
+Use test doubles for email clients or message publishers to verify:
+- No notification is emitted if the transaction rolls back.
+- Events are emitted after commit when using after-commit listeners.
+- Outbox records are saved in the same transaction as business data.
+- Workers can reprocess the same event without creating unintended duplicate side effects.
 
-### 13.3. Kiểm thử concurrency
+### 13.3. Testing Concurrency
 
-Có thể tạo hai transaction cùng đọc một version rồi đồng thời cập nhật để xác minh optimistic locking. Với unique constraint, gửi hai request cạnh tranh tạo cùng một khóa duy nhất và xác minh chỉ một request thành công.
+Start two transactions reading the same version and updating concurrently to verify optimistic locking. For unique constraints, run two competing requests creating the same unique key and verify only one succeeds.
 
-Kiểm thử đồng thời cần đồng bộ điểm bắt đầu và xác minh trạng thái database cuối. Không nên dựa vào sleep tùy ý vì kết quả có thể thay đổi theo tốc độ máy và lịch lập lịch thread.
+Concurrency tests need synchronized starting points and assertions on final database state. Avoid arbitrary `sleep` calls because timing varies with machine speed and thread scheduling.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Mỗi repository tự mở transaction độc lập cho một use case nhiều bước | Một phần nghiệp vụ có thể commit trong khi phần khác thất bại | Đặt transaction quanh use case |
-| Mở transaction cho toàn bộ thời gian người dùng điền form | Giữ connection/lock quá lâu | Dùng request riêng và optimistic locking |
-| Gọi email hoặc HTTP service trước commit | Tác dụng phụ có thể xảy ra dù database rollback | Xử lý sau commit hoặc dùng outbox |
-| Dùng REQUIRES_NEW ở mọi service con | Tạo commit độc lập ngoài ý muốn, tốn connection | Dùng REQUIRED trừ khi có lý do rõ |
-| Bắt exception rồi trả thành công | Transaction có thể commit dữ liệu chưa hoàn chỉnh | Ném lỗi phù hợp hoặc đánh dấu rollback |
-| Nghĩ flush là commit | Hiểu sai thời điểm dữ liệu được xác nhận | Phân biệt flush với commit |
-| Dùng SERIALIZABLE cho mọi thao tác | Giảm concurrency và tăng retry/timeout | Chọn isolation theo yêu cầu |
-| Chỉ kiểm tra tồn tại trong Java, không có UNIQUE constraint | Hai request đồng thời vẫn tạo dữ liệu trùng | Bảo vệ ở database |
-| Dùng self-invocation với @Transactional | Annotation có thể không được áp dụng qua proxy | Gọi qua bean proxy hoặc đặt ranh giới ở phương thức ngoài |
-| Giữ transaction qua tác vụ async | Thread khác không tự tham gia transaction imperative hiện tại | Tạo use case/transaction riêng hoặc phát sự kiện sau commit |
+| Each repository opens an independent transaction for a multi-step use case | One part of business logic commits while another fails | Place transaction around the use case |
+| Opening a transaction for the entire duration of user form filling | Holds connections/locks too long | Use separate requests and optimistic locking |
+| Calling email or HTTP services before commit | Side effects occur even when database rolls back | Run after commit or use an outbox |
+| Using `REQUIRES_NEW` in every sub-service | Creates unintended independent commits, consumes connections | Use `REQUIRED` unless there is a clear reason |
+| Catching exceptions and returning success | Transaction may commit incomplete data | Throw appropriate errors or mark rollback |
+| Confusing flush with commit | Misunderstanding when data is finalized | Distinguish flush from commit |
+| Using `SERIALIZABLE` for every operation | Reduces concurrency and increases retries/timeouts | Choose isolation based on requirements |
+| Checking existence only in Java without a `UNIQUE` constraint | Concurrent requests still create duplicate data | Enforce at the database level |
+| Using self-invocation with `@Transactional` | Annotation may not be applied through proxy | Call via bean proxy or put boundary on outer method |
+| Keeping transactions across async tasks | Other threads do not join the active imperative transaction | Create a separate use case/transaction or publish events after commit |
 
-## 15. Quy trình xác định ranh giới giao dịch
+## 15. Workflow for Defining Transaction Boundaries
 
-Khi thiết kế một use case, hãy trả lời lần lượt:
+When designing a use case, answer these questions in order:
 
-1. Những thay đổi dữ liệu nào phải cùng thành công hoặc cùng thất bại?
-2. Những invariant hoặc constraint nào cần được bảo vệ?
-3. Use case được gọi từ những adapter nào ngoài HTTP?
-4. Ranh giới transaction nên nằm ở application service nào?
-5. Các repository có dùng cùng transaction manager và nguồn dữ liệu không?
-6. Cần propagation nào khi service gọi service khác?
-7. Isolation mặc định có đủ không; có cần version, lock hoặc constraint không?
-8. Exception nào phải rollback; exception nào có thể được xử lý và tiếp tục?
-9. Có tác dụng phụ bên ngoài database không; chúng chạy sau commit hay qua outbox?
-10. Transaction có giữ connection/lock trong thời gian quá lâu không?
-11. Có kiểm thử rollback, commit, concurrency và retry chưa?
+1. Which data modifications must succeed or fail together?
+2. Which invariants or constraints must be protected?
+3. From which adapters besides HTTP can this use case be invoked?
+4. Which application service should own the transaction boundary?
+5. Do all required repositories use the same transaction manager and data source?
+6. Which propagation is needed when services call other services?
+7. Is default isolation sufficient; are versions, locks, or constraints needed?
+8. Which exceptions must trigger rollback; which can be handled to proceed?
+9. Are there side effects outside the database that should run after commit or via an outbox?
+10. Does the transaction hold connections or locks for too long?
+11. Are rollback, commit, concurrency, and retries tested?
 
-Một use case đơn giản có thể chỉ cần một annotation `@Transactional` ở application service. Một quy trình phức tạp có thể cần outbox hoặc saga. Không nên thêm propagation, lock hoặc tầng điều phối khi chưa có yêu cầu cụ thể.
+A simple use case might need only a single `@Transactional` annotation on the application service. A complex workflow might need an outbox or Saga. Do not add propagation modes, locks, or coordination layers without a concrete requirement.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key Takeaways
 
-Ranh giới giao dịch xác định phần công việc dữ liệu cần được commit hoặc rollback như một đơn vị. Trong MVC, application service thường là nơi phù hợp để đặt ranh giới theo use case; Controller xử lý HTTP, Model bảo vệ quy tắc và repository thực hiện persistence.
+Transaction boundaries define the unit of data work that must commit or roll back together. In MVC, the application service is usually the right place to set boundaries per use case; Controllers handle HTTP, Models protect rules, and repositories perform persistence.
 
-Chọn ranh giới quá nhỏ có thể để lại dữ liệu nửa chừng; chọn quá rộng làm tăng thời gian giữ connection và khóa. ACID, propagation, isolation và rollback policy cần được hiểu theo transaction manager và database thực tế. Flush không phải commit; self-invocation có thể bỏ qua proxy; giao dịch imperative thường không tự truyền sang thread bất đồng bộ.
+Boundaries that are too narrow risk partial data; boundaries that are too wide prolong connection and lock hold times. ACID, propagation, isolation, and rollback policies must be understood in light of your actual transaction manager and database. Flush is not commit; self-invocation can bypass proxies; imperative transactions do not automatically propagate across asynchronous threads.
 
-Email, message và HTTP call bên ngoài không tự rollback cùng database. Hãy xử lý sau commit hoặc dùng transactional outbox; với quy trình nhiều hệ thống, cân nhắc saga và hành động bù trừ. Kết hợp transaction với optimistic locking, pessimistic locking hoặc constraint khi cần bảo vệ cập nhật đồng thời.
+Emails, messages, and external HTTP calls do not roll back with the database. Handle them after commit or use a transactional outbox; for multi-system workflows, consider Sagas and compensating actions. Combine transactions with optimistic locking, pessimistic locking, or constraints when protecting concurrent updates.
 
-Một ranh giới giao dịch tốt phản ánh đúng một use case nghiệp vụ, giữ các thay đổi liên quan nhất quán và có thể được kiểm thử rõ ràng khi thành công, thất bại hoặc cạnh tranh.
+A well-chosen transaction boundary mirrors a real business use case, keeps related changes consistent, and can be clearly tested under success, failure, and contention.

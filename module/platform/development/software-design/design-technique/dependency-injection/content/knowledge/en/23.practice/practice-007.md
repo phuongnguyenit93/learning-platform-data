@@ -1,82 +1,82 @@
-# Tạo factory kết hợp phụ thuộc cố định với dữ liệu lúc chạy
+# Building a Factory Combining Fixed Dependencies with Runtime Data
 
-Một application service thường được lắp ghép từ những dependency đã biết **khi ứng dụng khởi động**: repository, chính sách tính giá, đồng hồ, logger hoặc client kết nối hệ thống ngoài. Tuy nhiên, có những đối tượng chỉ tạo được **khi một yêu cầu thực sự đến** vì chúng cần thêm mã tenant, mã request, thông số công việc hoặc dữ liệu người dùng của chính lượt xử lý đó.
+An application service is usually wired from dependencies known **at application startup**: repositories, pricing policies, clocks, loggers, or external system clients. However, some objects can only be created **when an actual request arrives** because they also need a tenant ID, request ID, job parameters, or user data belonging to that specific execution.
 
-Nếu đưa tất cả những giá trị theo request vào constructor của một singleton, ta không biết chúng thuộc request nào. Nếu để lớp nghiệp vụ tự tìm dependency trong container và tự đọc cấu hình, ta làm mất lợi ích của **Dependency Injection (DI)**. Một giải pháp là **factory được inject các dependency cố định**, còn phương thức `create(...)` của factory nhận **dữ liệu lúc chạy** để tạo một đối tượng có vòng đời phù hợp.
+If you put all per-request values into a singleton's constructor, you will not know which request they belong to. If you let business classes look up dependencies from a container and read configuration themselves, you lose the benefits of **Dependency Injection (DI)**. One solution is a **factory injected with fixed dependencies**, whose `create(...)` method accepts **runtime data** to produce an object with the right lifecycle.
 
-Bài thực hành thuộc chương **Thực hành** của module **DEPENDENCY_INJECTION**. Ta sử dụng **Java thuần** để áp dụng constructor injection, composition root, quản lý scope/vòng đời và kiểm thử mà chưa cần DI container. Trọng tâm là xác định **cái gì được quyết định khi lắp graph**, **cái gì chỉ được biết khi có request**, và **ai quản lý đối tượng được tạo**.
+This practice exercise belongs to the **Practice** chapter of the **DEPENDENCY_INJECTION** module. We use **plain Java** to apply constructor injection, composition roots, scope/lifecycle management, and testing without needing a DI container yet. The focus is distinguishing **what is decided at graph assembly**, **what is known only per request**, and **who manages the created object**.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **dependency cố định của factory** với **tham số chỉ biết lúc chạy**.
-- Thiết kế interface factory có phương thức `create(...)` đủ hẹp, không biến factory thành một service locator.
-- Tạo object theo request/task từ các dependency dùng chung đã được constructor-inject và một đối tượng ngữ cảnh bất biến.
-- Giải thích tại sao tiêm thẳng request context vào singleton dễ tạo **captive dependency**, và vì sao factory có thể giúp tách lifetime.
-- Xác định ai sở hữu, sử dụng và gọi `close()` cho resource được tạo theo lượt xử lý.
-- Kiểm thử factory với hai request khác nhau, cùng dependency dùng chung, validate dữ liệu trước khi mở resource và ngăn dùng object sau khi đóng.
-- Quyết định lúc nào **không cần factory** mà chỉ nên truyền dữ liệu qua phương thức của service.
+- Distinguish **fixed dependencies of a factory** from **parameters known only at runtime**.
+- Design a narrow factory interface with a `create(...)` method without turning the factory into a service locator.
+- Construct per-request/per-task objects combining constructor-injected shared dependencies and an immutable context object.
+- Explain why injecting a request context directly into a singleton creates a **captive dependency**, and how a factory separates lifetimes.
+- Identify who owns, uses, and calls `close()` on resources created per execution.
+- Test the factory with two distinct requests, shared dependencies, validation before opening resources, and rejection of use-after-close.
+- Decide when **you do not need a factory** and should simply pass data via service method parameters.
 
-## 2. Hai loại thông tin cần gặp nhau khi tạo đối tượng
+## 2. Two Kinds of Information Meeting at Object Creation
 
-Giả sử hệ thống lập hóa đơn cho nhiều tenant. Một tiến trình Java có thể dùng chung các thành phần sau:
+Suppose a multi-tenant invoicing system shares the following components in one Java process:
 
-| Phụ thuộc cố định | Vì sao thường được lắp từ trước? | Ví dụ |
+| Fixed Dependency | Why Usually Wired Ahead of Time? | Example |
 | --- | --- | --- |
-| `PricePolicy` | Chính sách tính đơn giá cho phiên bản ứng dụng | `FixedPricePolicy` |
-| `InvoiceRepository` | Hợp đồng lưu hóa đơn, adapter được chọn theo môi trường | In-memory hoặc JDBC |
-| `ReceiptSink` | Cách yêu cầu gửi biên nhận | Adapter console, queue hoặc email |
-| `Clock` | Nguồn thời gian được kiểm soát và thay thế khi test | `Clock.systemUTC()` |
-| `RequestLeaseFactory` | Cách cấp và quản lý tài nguyên theo một lượt xử lý | Factory mở unit of work |
+| `PricePolicy` | Unit-pricing policy for this application instance | `FixedPricePolicy` |
+| `InvoiceRepository` | Invoice persistence contract, adapter chosen per environment | In-memory or JDBC |
+| `ReceiptSink` | How receipt requests are dispatched | Console, queue, or email adapter |
+| `Clock` | Controlled time source swappable in tests | `Clock.systemUTC()` |
+| `RequestLeaseFactory` | How per-request resources are leased and tracked | Factory opening a unit of work |
 
-Nhưng khi nhận request, ứng dụng mới biết:
+Yet only upon receiving a request does the application know:
 
-| Dữ liệu lúc chạy | Tại sao không được cố định ở root? |
+| Runtime Data | Why It Cannot Be Fixed at the Root? |
 | --- | --- |
-| `tenantId` | Mỗi request có thể thuộc tenant khác |
-| `requestId` | Dùng để phân biệt từng lần xử lý |
-| Mã hóa đơn, mã sản phẩm, số lượng | Đây là dữ liệu nghiệp vụ của lệnh hiện tại, không phải cấu hình startup |
+| `tenantId` | Each request can belong to a different tenant |
+| `requestId` | Distinguishes individual invocations |
+| Invoice ID, SKU, quantity | Business payload of the current command, not startup config |
 
-Một factory phù hợp kết hợp **hai nguồn**:
+A suitable factory brings **both sources** together:
 
 ```text
                         COMPOSITION ROOT
       PricePolicy / InvoiceRepository / ReceiptSink
                   Clock / LeaseFactory
                            |
-                     inject qua constructor
+                    constructor-injected
                            v
                      InvoiceJobFactory
                            ^
                            | create(tenantId, requestId)
-                     REQUEST ĐANG ĐẾN
+                    INCOMING REQUEST
                            |
                            v
-                    InvoiceJob mới
-       (dependency cố định + context riêng + lease riêng)
+                     New InvoiceJob
+       (fixed dependencies + own context + own lease)
                            |
-                      placeInvoice(...)
+                      place(...)
                            |
                          close()
 ```
 
-**Điểm mấu chốt:** composition root không cần biết request nào sẽ đến; factory không cần tự truy cập container toàn cục; và đối tượng theo request không phải tự tạo các adapter hạ tầng.
+**Key insight:** the composition root does not need to know which requests will arrive; the factory does not need to access a global container; and the per-request object does not instantiate infrastructure adapters itself.
 
-### 2.1. “Cố định” là trong phạm vi nào?
+### 2.1. "Fixed" Within What Scope?
 
-Trong bài này, **cố định** nghĩa là các dependency đã được chọn và đưa vào factory **khi lắp object graph**. Nó không nhất thiết có nghĩa một singleton toàn JVM:
+In this lesson, **fixed** means dependencies already chosen and passed into the factory **when the object graph is assembled**. It does not necessarily mean a JVM-wide singleton:
 
-- Root của một application có thể dùng một factory lâu dài.
-- Root của một batch job có thể dùng một factory riêng cho batch đó.
-- Một dependency trong factory có thể là proxy/provider, nếu hợp đồng quy định cách resolve theo scope.
-- Khi cấu hình thay đổi, ứng dụng có thể tạo **graph/factory mới** có kiểm soát thay vì sửa tham chiếu của factory cũ.
+- An application root can use one long-lived factory.
+- A batch job's root can create its own factory for that batch.
+- A dependency inside a factory can be a proxy/provider if the contract defines scoped resolution.
+- When configuration changes, the application can construct a **new graph/factory** cleanly instead of mutating references inside an existing factory.
 
-Không nên suy rằng cứ trường `final` thì dependency tự động thread-safe, hoặc “factory dùng chung” đồng nghĩa mọi object do nó tạo cũng dùng chung.
+Do not assume a `final` field automatically makes a dependency thread-safe, or that a "shared factory" means every object it creates is also shared.
 
-## 3. Mẫu factory kết hợp hai nguồn dữ liệu
+## 3. Factory Pattern Combining Two Data Sources
 
-Một chữ ký đơn giản:
+A simple signature:
 
 ```java
 interface InvoiceJobFactory {
@@ -84,10 +84,10 @@ interface InvoiceJobFactory {
 }
 ```
 
-Implementation có thể nhận các dependency cố định bằng constructor:
+The implementation receives fixed dependencies via its constructor:
 
 ```java
-// Mã cấu trúc minh họa; các lớp được khai báo đầy đủ ở mục 7.
+// Structural illustration; full classes are declared in Section 7.
 final class DefaultInvoiceJobFactory implements InvoiceJobFactory {
     private final PricePolicy pricing;
     private final InvoiceRepository repository;
@@ -110,24 +110,24 @@ final class DefaultInvoiceJobFactory implements InvoiceJobFactory {
 }
 ```
 
-Trong mô hình này, constructor của factory là **điểm nhận dependency đã được lắp ghép**. Phương thức `create` nhận **tham số biến đổi theo mỗi request**. Đối tượng `InvoiceJob` được tạo bằng cả hai nhóm dữ liệu.
+In this design, the factory's constructor is **where wired dependencies arrive**. The `create` method accepts **parameters that vary per request**. `InvoiceJob` is constructed using both groups.
 
-Đây thường được gọi là ý tưởng **assisted injection**: một phần dependency được giải quyết bởi DI/composition, còn một phần tham số phải do code gọi factory cung cấp lúc chạy. Không nhất thiết phải dùng annotation hoặc tiện ích tên “AssistedInject” để áp dụng ý tưởng này trong Java thuần.
+This is commonly called **assisted injection**: part of the dependencies are resolved by DI/composition, while part of the arguments must be supplied by the caller at runtime. You do not need annotations or a utility literally named "AssistedInject" to apply this idea in plain Java.
 
-### 3.1. Factory không phải nơi thực thi nghiệp vụ thay cho object mới
+### 3.1. A Factory Does Not Execute Business Logic on Behalf of the New Object
 
-Một factory đúng trọng tâm chủ yếu:
+A focused factory primarily:
 
-1. Nhận và kiểm tra tham số cần để tạo object.
-2. Lấy hoặc mở resource theo hợp đồng, nếu cần.
-3. Gắn dependency cố định với context lúc chạy.
-4. Trả lại đối tượng hợp lệ và làm rõ ai quản lý vòng đời của nó.
+1. Receives and validates parameters needed to build the object.
+2. Acquires or opens resources per contract, if required.
+3. Combines fixed dependencies with the runtime context.
+4. Returns the valid object and makes lifecycle ownership clear.
 
-Một factory chứa toàn bộ thuật toán tính tiền, phân quyền, gửi email, chạy retry và ghi transaction của từng đơn có thể đã **trộn trách nhiệm**. Việc dùng tên `Factory` không tự bảo đảm SRP hoặc DI tốt.
+A factory containing full pricing logic, authorization, email sending, retry loops, and transaction writes per order has likely **mixed responsibilities**. Naming a class `Factory` does not automatically guarantee good SRP or DI.
 
-### 3.2. Constructor của đối tượng được tạo nhận những gì?
+### 3.2. What Should the Created Object's Constructor Receive?
 
-Có thể chọn:
+You can write:
 
 ```java
 InvoiceJob(
@@ -137,19 +137,19 @@ InvoiceJob(
         ReceiptSink receipts)
 ```
 
-Trong đó:
+Where:
 
-- `RequestContext` mô tả **giá trị bất biến của lượt xử lý**.
-- `PricePolicy`, `InvoiceRepository`, `ReceiptSink` là **các khả năng dùng trong quá trình xử lý**.
+- `RequestContext` describes the **immutable values of this execution**.
+- `PricePolicy`, `InvoiceRepository`, and `ReceiptSink` are **capabilities used during processing**.
 
-Thay vì nhận nhiều chuỗi không rõ ý nghĩa, một `RequestContext` có tên và validation giúp code biết đâu là mã tenant, đâu là mã request. Nhưng đừng biến nó thành một **bag chứa toàn bộ thông tin người dùng và secret** rồi tiêm vào mọi nơi; chỉ giữ các dữ liệu thực sự cần.
+Instead of taking multiple ambiguous strings, a named and validated `RequestContext` distinguishes tenant ID from request ID. Still, do not turn it into a **grab-bag holding all user profiles and secrets** injected everywhere; keep only data genuinely needed.
 
-## 4. Phản ví dụ: các cách lắp ghép dễ sai
+## 4. Anti-Examples: Common Wiring Mistakes
 
-### 4.1. Gắn dữ liệu request đầu tiên vào service dùng chung
+### 4.1. Attaching the First Request's Data to a Shared Service
 
 ```java
-// Mã phác họa lỗi lifetime.
+// Sketch illustrating a lifetime bug.
 final class SharedInvoiceService {
     private final RequestContext firstRequest;
     private final InvoiceRepository repository;
@@ -162,17 +162,17 @@ final class SharedInvoiceService {
     }
 
     void handleNextInvoice(...) {
-        // Vẫn ghi dưới tenant/request của lần tạo ban đầu!
+        // Still writes under the initial creation tenant/request!
     }
 }
 ```
 
-Nếu service sống dài hơn request, đây là **captive dependency** khi context/resource chỉ hợp lệ theo request, hoặc ít nhất là lỗi **giữ dữ liệu sai lượt xử lý**. DI bằng constructor không tự khắc phục sai lệch lifetime này.
+If the service outlives the request, this is a **captive dependency** when the context/resource is only valid per request—or at minimum a bug **retaining stale request data**. Constructor DI alone does not fix this lifetime mismatch.
 
-### 4.2. Để object theo request tự tìm dependency qua container
+### 4.2. Letting the Per-Request Object Pull Dependencies From a Container
 
 ```java
-// Mã phác họa: Container là API giả định.
+// Sketch: Container is a hypothetical API.
 final class InvoiceJob {
     InvoiceJob(String tenantId, String requestId) {
         this.repository = GlobalContainer.get(InvoiceRepository.class);
@@ -181,12 +181,12 @@ final class InvoiceJob {
 }
 ```
 
-Đó là một dạng **service locator**: constructor không thể hiện đầy đủ những dependency bắt buộc, test phải kiểm soát registry toàn cục, và scope của repository/sender có thể khó nhìn. Factory nên được **cấp dependency tường minh** từ root.
+That is a form of **service locator**: the constructor hides required dependencies, tests must control a global registry, and repository/sender scopes become opaque. A factory should be **explicitly given its dependencies** by the root.
 
-### 4.3. Factory tự đọc cấu hình mỗi lần tạo
+### 4.3. Factory Re-Reading Configuration on Every Call
 
 ```java
-// Mã phác họa: lỗi phân tán quyết định wiring.
+// Sketch: scattered wiring decision bug.
 InvoiceJob create(String tenantId, String requestId) {
     String mode = System.getenv("REPOSITORY_MODE");
     InvoiceRepository repo = "jdbc".equals(mode)
@@ -196,14 +196,14 @@ InvoiceJob create(String tenantId, String requestId) {
 }
 ```
 
-Nếu mode là **cấu hình của bản chạy ứng dụng**, root nên đọc, validate và chọn adapter ở giai đoạn composition, sau đó truyền adapter/factory thích hợp vào `InvoiceJobFactory`. Không nên âm thầm rơi về in-memory nếu cấu hình production bị gõ sai.
+If `mode` is **deployment configuration for the application run**, the root should read, validate, and pick the adapter during composition, then pass the chosen adapter/factory into `InvoiceJobFactory`. Never silently fall back to in-memory if production config has a typo.
 
-**Ngoại lệ hợp lý:** factory có thể chủ động tạo một resource **mới theo task** nếu đó là trách nhiệm của nó, ví dụ mở unit of work từ một pool dùng chung. Điều cần phân biệt là **tạo resource per-request** với **tự quyết định công nghệ triển khai**.
+**Reasonable distinction:** a factory may intentionally create a **fresh per-task resource** if that is its responsibility, such as opening a unit of work from a shared pool. Distinguish **creating a per-request resource** from **choosing an infrastructure implementation**.
 
-### 4.4. Lưu context thay đổi được vào trường của singleton factory
+### 4.4. Storing Mutable Context in a Singleton Factory Field
 
 ```java
-// Mã phác họa lỗi đồng thời và rò dữ liệu request.
+// Sketch illustrating concurrency and request data leak bugs.
 final class UnsafeFactory {
     private String currentTenant;
 
@@ -217,66 +217,66 @@ final class UnsafeFactory {
 }
 ```
 
-Khi hai request xen kẽ `setTenant` và `create`, factory có thể sinh job của request A với tenant B. Thay vì giữ một **current tenant** mutable trong object dùng chung, truyền tenant vào chính lời gọi `create(tenantId, requestId)`.
+When two requests interleave `setTenant` and `create`, the factory can produce request A's job with tenant B. Rather than keeping a mutable `currentTenant` in a shared object, pass the tenant directly into `create(tenantId, requestId)`.
 
-## 5. Khi nào dùng factory, khi nào chỉ truyền tham số vào method?
+## 5. When to Use a Factory vs. Passing Parameters to a Method
 
-Không phải cứ có dữ liệu request là cần factory.
+Not all per-request data warrants a factory.
 
-| Tình huống | Thiết kế thường đủ | Lý do |
+| Situation | Usually Sufficient Design | Reason |
 | --- | --- | --- |
-| Service stateless xử lý một lệnh đồng bộ rồi trả kết quả | `service.handle(request)` | Không cần object mới có state/lifecycle riêng |
-| Mỗi tác vụ cần một đối tượng mang ngữ cảnh bất biến qua **nhiều bước** | `factory.create(context)` → object per-task | Mọi bước có chung danh tính, chính sách và trạng thái |
-| Mỗi tác vụ cần một transaction/session phải đóng | Factory mở resource, caller quản lý object `AutoCloseable` | Vòng đời và quyền sở hữu rõ |
-| Cần tạo nhiều biến thể theo một mode startup | Root chọn implementation, inject factory phù hợp | Tách lựa chọn công nghệ khỏi dữ liệu request |
-| Cần chọn chiến lược theo từng đơn hàng | Policy/selector nhận dữ liệu nghiệp vụ | Không chuyển luật domain thành điều kiện bootstrap |
-| Chỉ tạo value object nhỏ không có resource hay dependency | Constructor hoặc static factory đơn giản | Không cần DI container hoặc factory toàn ứng dụng |
+| Stateless service handles a synchronous command and returns a result | `service.handle(request)` | No new object with state/lifecycle is needed |
+| Each task needs an object carrying immutable context across **multiple steps** | `factory.create(context)` → per-task object | All steps share identity, policies, and state |
+| Each task needs a transaction/session that must be closed | Factory opens resource, caller manages `AutoCloseable` object | Clear lifecycle and ownership |
+| Multiple variants chosen by a startup mode | Root picks implementation, injects appropriate factory | Separates technology selection from request data |
+| Strategy selected per order | Policy/selector receives business data | Avoids turning domain rules into bootstrap conditionals |
+| Creating a small value object with no resources or dependencies | Constructor or simple static factory | No DI container or app-wide factory needed |
 
-**Quy tắc thực dụng:** nếu object mới chỉ là wrapper cho một lần gọi, không có trạng thái hay lifetime đáng quản lý, hãy xem liệu `process(command, context)` trên service stateless có đơn giản hơn không. Factory phát huy giá trị khi **quá trình tạo đối tượng thực sự kết hợp những dependency cố định với thông tin runtime hoặc tài nguyên có vòng đời riêng**.
+**Pragmatic rule:** if the new object is just a single-call wrapper with no meaningful state or lifetime, check whether `process(command, context)` on a stateless service is simpler. A factory earns its keep when **object creation genuinely combines fixed dependencies with runtime input or lifecycle-managed resources**.
 
-## 6. Thiết kế bài thực hành: lập hóa đơn theo tenant và request
+## 6. Practice Design: Multi-Tenant, Per-Request Invoicing
 
-Ta sẽ viết một chương trình Java thuần có các vai trò:
+We will write a plain-Java program with these roles:
 
-| Thành phần | Trách nhiệm | Lifetime trong ví dụ |
+| Component | Responsibility | Lifetime in Example |
 | --- | --- | --- |
-| `PricePolicy` | Cung cấp đơn giá theo SKU | Dùng chung trong graph |
-| `InvoiceRepository` | Lưu hóa đơn mới và tra cứu theo tenant | Dùng chung trong graph |
-| `ReceiptSink` | Nhận yêu cầu biên nhận | Dùng chung trong graph |
-| `Clock` | Cung cấp thời gian tạo hóa đơn | Dùng chung trong graph |
-| `RequestLeaseFactory` | Cấp lease cho mỗi lượt xử lý | Dùng chung trong graph |
-| `RequestContext` | Mã tenant và mã request | Một lượt xử lý |
-| `InvoiceJobFactory` | Kết hợp dependency dùng chung với context runtime | Dùng chung trong graph |
-| `InvoiceJob` | Xử lý **một** hóa đơn trong một lượt, sở hữu lease | Một lượt xử lý |
+| `PricePolicy` | Supplies unit price by SKU | Shared in graph |
+| `InvoiceRepository` | Saves new invoices and looks them up by tenant | Shared in graph |
+| `ReceiptSink` | Accepts receipt requests | Shared in graph |
+| `Clock` | Supplies invoice creation timestamp | Shared in graph |
+| `RequestLeaseFactory` | Issues a lease per execution | Shared in graph |
+| `RequestContext` | Tenant ID and request ID | Single execution |
+| `InvoiceJobFactory` | Combines shared dependencies with runtime context | Shared in graph |
+| `InvoiceJob` | Processes **one** invoice in one execution, owns lease | Single execution |
 
 ```mermaid
 flowchart TD
     Root["Composition root"]
-    Factory["InvoiceJobFactory<br/>sống cùng graph"]
-    Shared["PricePolicy / Repository / ReceiptSink / Clock<br/>dependency đã inject"]
+    Factory["InvoiceJobFactory<br/>lives with graph"]
+    Shared["PricePolicy / Repository / ReceiptSink / Clock<br/>injected dependencies"]
     LeaseFactory["RequestLeaseFactory"]
     ReqA["Request A: tenant-a / req-1"]
     ReqB["Request B: tenant-b / req-2"]
     JobA["InvoiceJob A<br/>context A + lease A"]
     JobB["InvoiceJob B<br/>context B + lease B"]
-    Root -->|"tạo và tiêm"| Factory
-    Root -->|"tạo"| Shared
-    Root -->|"tạo"| LeaseFactory
+    Root -->|"creates and injects"| Factory
+    Root -->|"creates"| Shared
+    Root -->|"creates"| LeaseFactory
     Shared --> Factory
     LeaseFactory --> Factory
     ReqA -->|"create(...)"| Factory
     ReqB -->|"create(...)"| Factory
-    Factory -->|"tạo"| JobA
-    Factory -->|"tạo"| JobB
+    Factory -->|"creates"| JobA
+    Factory -->|"creates"| JobB
 ```
 
-Sơ đồ cho thấy **một factory được tái sử dụng** nhưng **hai object per-request khác nhau**. Dữ liệu context không được lưu thành trường mutable trong factory; mỗi `create(...)` tạo một context mới và một lease mới.
+The diagram shows **one reused factory** producing **two distinct per-request objects**. Context data is not stored as mutable fields in the factory; each `create(...)` creates a fresh context and a fresh lease.
 
-**Giới hạn chủ đích của mô hình:** `InvoiceRepository` dùng `LinkedHashMap` trong bộ nhớ, không phải database hoặc transaction thật. `RequestLease` chỉ mô phỏng lifetime, không mở socket/connection thực. Chương trình chạy **tuần tự một thread**. Các điều kiện về concurrency, bảo mật tenant và độ bền dữ liệu phải được kiểm thử riêng khi thay adapter thực.
+**Intentional model limitations:** `InvoiceRepository` uses an in-memory `LinkedHashMap`, not a real database or transaction. `RequestLease` only simulates lifetime without opening real sockets/connections. The program runs **sequentially on a single thread**. Concurrency, tenant security, and durability must be verified separately when swapping in real adapters.
 
-## 7. Chương trình `Main.java` hoàn chỉnh
+## 7. Complete `Main.java` Program
 
-Toàn bộ mã dưới đây chạy với **JDK 11 trở lên**, chỉ dùng thư viện chuẩn Java. Lưu nguyên khối thành **`Main.java`**:
+Everything below runs on **JDK 11 or later**, using only the Java standard library. Save verbatim as **`Main.java`**:
 
 ```java
 import java.time.Clock;
@@ -290,7 +290,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 public class Main {
-    // DATA LÚC CHẠY: snapshot bất biến theo một request.
+    // RUNTIME DATA: immutable snapshot for one request.
     static final class RequestContext {
         final String tenantId;
         final String requestId;
@@ -308,7 +308,7 @@ public class Main {
         return value;
     }
 
-    // Dữ liệu kết quả của ca sử dụng.
+    // Use-case result data.
     static final class Invoice {
         final String tenantId;
         final String requestId;
@@ -334,7 +334,7 @@ public class Main {
         }
     }
 
-    // PHỤ THUỘC CỐ ĐỊNH: các hợp đồng dùng trong công việc.
+    // FIXED DEPENDENCIES: contracts used by the job.
     interface PricePolicy {
         long unitPriceCents(String sku);
     }
@@ -361,7 +361,7 @@ public class Main {
         Optional<Invoice> find(String tenantId, String invoiceId);
     }
 
-    // Fake: dữ liệu tách theo tenant; không có transaction thật.
+    // Fake: partitions data by tenant; no real transactions.
     static final class InMemoryInvoiceRepository
             implements InvoiceRepository {
         private final Map<String, Map<String, Invoice>> byTenant =
@@ -391,7 +391,7 @@ public class Main {
         void requestReceipt(Invoice invoice);
     }
 
-    // Spy: chỉ ghi nhận yêu cầu, KHÔNG gửi biên nhận thật.
+    // Spy: records requests only, does NOT send real receipts.
     static final class RecordingReceiptSink implements ReceiptSink {
         final List<String> requests = new ArrayList<>();
 
@@ -401,7 +401,7 @@ public class Main {
         }
     }
 
-    // Resource thuộc MỘT request: mô phỏng lease.
+    // Resource belonging to ONE request: simulated lease.
     interface RequestLease extends AutoCloseable {
         void ensureActive();
 
@@ -410,7 +410,7 @@ public class Main {
     }
 
     interface RequestLeaseFactory {
-        // Caller nhận ownership và phải close lease.
+        // Caller receives ownership and must close the lease.
         RequestLease open(RequestContext context);
     }
 
@@ -445,7 +445,7 @@ public class Main {
         }
     }
 
-    // ĐỐI TƯỢNG PER-REQUEST: giữ context + lease riêng.
+    // PER-REQUEST OBJECT: holds own context + own lease.
     static final class InvoiceJob implements AutoCloseable {
         private final RequestContext context;
         private final PricePolicy pricing;
@@ -498,7 +498,7 @@ public class Main {
             Invoice invoice = new Invoice(
                     context, invoiceId, total, clock.instant());
 
-            // Sau hiệu ứng ghi đầu tiên, không được gọi place lần nữa.
+            // After the first write side effect, place must not be called again.
             repository.saveNew(invoice);
             processed = true;
             receipts.requestReceipt(invoice);
@@ -514,7 +514,7 @@ public class Main {
         }
     }
 
-    // FACTORY: chỉ giữ dependency dùng chung, không giữ currentTenant.
+    // FACTORY: holds only shared dependencies, never currentTenant.
     static final class InvoiceJobFactory {
         private final PricePolicy pricing;
         private final InvoiceRepository repository;
@@ -537,19 +537,19 @@ public class Main {
         }
 
         InvoiceJob create(String tenantId, String requestId) {
-            // Xác thực dữ liệu runtime TRƯỚC khi mở resource.
+            // Validate runtime data BEFORE opening any resource.
             RequestContext context =
                     new RequestContext(tenantId, requestId);
 
             RequestLease lease = Objects.requireNonNull(
                     leases.open(context), "lease factory returned null");
             try {
-                // Chuyển ownership của lease cho InvoiceJob.
+                // Transfer lease ownership to InvoiceJob.
                 return new InvoiceJob(
                         context, pricing, repository,
                         receipts, clock, lease);
             } catch (RuntimeException | Error failure) {
-                // Nếu tạo job lỗi, chưa có caller để close lease.
+                // If job creation fails, no caller exists yet to close the lease.
                 try {
                     lease.close();
                 } catch (RuntimeException cleanupFailure) {
@@ -560,7 +560,7 @@ public class Main {
         }
     }
 
-    // Graph dùng chung, được lắp ghép tại một điểm.
+    // Shared graph, assembled at one place.
     static final class Application {
         final InvoiceJobFactory jobs;
         final InMemoryInvoiceRepository repository;
@@ -580,7 +580,7 @@ public class Main {
         }
     }
 
-    // COMPOSITION ROOT: chọn dependency cố định đúng một lần.
+    // COMPOSITION ROOT: select fixed dependencies once.
     static Application compose() {
         PricePolicy prices = new FixedPricePolicy(2_500);
         InMemoryInvoiceRepository repository =
@@ -615,7 +615,7 @@ public class Main {
     public static void main(String[] args) {
         Application app = compose();
 
-        // Hai request dùng CHUNG factory và dependency cố định.
+        // Two requests SHARE the factory and fixed dependencies.
         InvoiceJob first = app.jobs.create("tenant-a", "req-1");
         Invoice invoiceA;
         try (first) {
@@ -628,7 +628,7 @@ public class Main {
             invoiceB = second.place("INV-1", "BOOK", 3);
         }
 
-        // Cùng invoice ID nhưng ở hai tenant khác nhau.
+        // Same invoice ID but isolated under two different tenants.
         if (invoiceA.totalCents != 5_000
                 || invoiceB.totalCents != 7_500
                 || !invoiceA.requestId.equals("req-1")
@@ -644,7 +644,7 @@ public class Main {
             throw new AssertionError("Clock was not injected");
         }
 
-        // Dùng object sau khi đóng phải bị từ chối.
+        // Using the object after close must be rejected.
         boolean closedRejected = false;
         try {
             first.place("INV-2", "BOOK", 1);
@@ -671,14 +671,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Tenant A total: 5000 cents
@@ -687,25 +687,25 @@ Leases opened/closed: 2/2
 Plain Java verification: PASS
 ```
 
-### 7.1. Vì sao đây là một factory kết hợp hai loại thông tin?
+### 7.1. Why Is This a Factory Combining Two Types of Information?
 
-`compose()` tạo `FixedPricePolicy`, `InMemoryInvoiceRepository`, `RecordingReceiptSink`, `Clock` và `TrackingLeaseFactory` một lần cho object graph. Tất cả được truyền vào constructor của `InvoiceJobFactory`. Factory **không đọc biến môi trường khi có request** và **không tự chọn hạ tầng**.
+`compose()` constructs `FixedPricePolicy`, `InMemoryInvoiceRepository`, `RecordingReceiptSink`, `Clock`, and `TrackingLeaseFactory` once for the object graph. All of them are passed into `InvoiceJobFactory`'s constructor. The factory **does not read environment variables on incoming requests** and **does not pick infrastructure itself**.
 
-Khi gọi `jobs.create("tenant-a", "req-1")`, factory tạo `RequestContext` có dữ liệu của request A, mở lease A và tạo `InvoiceJob A`. Lời gọi với tenant B tạo một context, lease và job riêng. Cả hai job dùng chung các collaborator đã được xác định trong root.
+When calling `jobs.create("tenant-a", "req-1")`, the factory creates a `RequestContext` holding request A's data, opens lease A, and constructs `InvoiceJob A`. The call for tenant B creates a separate context, lease, and job. Both jobs share the collaborators chosen at the root.
 
-Vì `InvoiceJob` giữ context riêng, mỗi lần gọi `place(...)` không phải nhận lại `tenantId`, `requestId`, và job có thể kiểm soát số lần sử dụng lẫn thời điểm đóng resource.
+Because `InvoiceJob` holds its own context, each call to `place(...)` does not have to re-accept `tenantId` and `requestId`, and the job can control invocation count as well as resource close timing.
 
-### 7.2. Các trạng thái nào được chia sẻ?
+### 7.2. Which States Are Shared?
 
-- **Được chia sẻ:** `PricePolicy`, repository, receipt sink, clock và lease factory **theo thiết kế của graph**.
-- **Không được chia sẻ giữa hai lượt xử lý:** `RequestContext`, `RequestLease`, `InvoiceJob`, cờ `processed` và `isClosed` của job.
-- **Dữ liệu của nhiều tenant** có thể cùng nằm trong một repository hạ tầng nhưng được phân vùng theo tenant; trong ví dụ, `Map<String, Map<String, Invoice>>` giúp ta nhìn thấy sự phân vùng.
+- **Shared:** `PricePolicy`, repository, receipt sink, clock, and lease factory **by graph design**.
+- **Not shared between executions:** `RequestContext`, `RequestLease`, `InvoiceJob`, and the job's `processed` and `isClosed` flags.
+- **Multiple tenants' data** can live inside one infrastructure repository while being partitioned by tenant; in the example, `Map<String, Map<String, Invoice>>` makes that partitioning visible.
 
-Đây **không phải cơ chế phân quyền bảo mật**. Một caller có quyền truy cập repository trong bộ nhớ vẫn có thể truyền bất kỳ tenant ID nào để truy vấn; ứng dụng production cần **xác thực, phân quyền và cách ly tenant ở các ranh giới thích hợp**, chứ không chỉ dùng key là `tenantId`.
+This is **not a security authorization mechanism**. Any caller with access to the in-memory repository could still pass any tenant ID to query; a production application needs **authentication, authorization, and tenant isolation at appropriate boundaries**, not just a `tenantId` key.
 
-### 7.3. Ai chịu trách nhiệm đóng lease?
+### 7.3. Who Is Responsible for Closing the Lease?
 
-`RequestLeaseFactory.open(...)` **cấp resource và chuyển quyền quản lý kết quả** cho factory. Khi `InvoiceJob` được tạo thành công, quyền đóng lease được chuyển tiếp cho **job/caller sở hữu job**. Vì vậy caller dùng:
+`RequestLeaseFactory.open(...)` **issues the resource and transfers management responsibility** to the factory. Once `InvoiceJob` is constructed successfully, responsibility to close the lease transfers onward to the **job/caller owning the job**. Therefore the caller uses:
 
 ```java
 try (InvoiceJob job = jobs.create(tenantId, requestId)) {
@@ -713,46 +713,46 @@ try (InvoiceJob job = jobs.create(tenantId, requestId)) {
 }
 ```
 
-Ra khỏi khối `try-with-resources`, Java gọi `InvoiceJob.close()`, và job đóng lease của mình. Khi dữ liệu context không hợp lệ, factory **chưa mở lease**. Nếu constructor của job thất bại **sau khi lease được cấp**, factory cố gắng đóng lease trong nhánh `catch` để tránh resource không có owner.
+Upon exiting the `try-with-resources` block, Java invokes `InvoiceJob.close()`, and the job closes its lease. When context data is invalid, the factory **never opens a lease**. If the job constructor fails **after the lease has been issued**, the factory attempts to close the lease in its `catch` block so no unowned resource is leaked.
 
-**Giới hạn:** nếu `RequestLeaseFactory.open(...)` tự mở một phần resource rồi ném exception **trước khi trả handle**, chính implementation factory mở resource cần thu dọn phần dở dang ấy. Factory phía ngoài không thể đóng một handle nó chưa từng nhận.
+**Limitation:** if `RequestLeaseFactory.open(...)` partially opens a resource and throws **before returning a handle**, the factory implementation opening the resource must clean up that partial allocation itself. The outer factory cannot close a handle it never received.
 
-### 7.4. Vì sao cờ `processed` được đặt trước khi yêu cầu gửi biên nhận?
+### 7.4. Why Is `processed` Set Before Requesting a Receipt?
 
-`InvoiceJob.place(...)` lưu hóa đơn, đánh dấu job đã xử lý rồi mới yêu cầu biên nhận. Nếu `ReceiptSink` ném exception, hóa đơn có thể **đã được lưu**, nên không được giả định rằng gọi lại `place(...)` an toàn. `processed` ngăn retry mù quáng trên cùng job, nhưng **không giải quyết tính nhất quán xuyên hệ thống**.
+`InvoiceJob.place(...)` saves the invoice, marks the job processed, and then requests the receipt. If `ReceiptSink` throws an exception, the invoice may **already be saved**, so you must not assume retrying `place(...)` is safe. `processed` prevents blind retries on the same job, though it **does not solve cross-system consistency**.
 
-Trong production có thể cần transactional outbox, idempotency key, trạng thái chờ gửi hoặc cơ chế bù trừ. Bài này tập trung vào DI, factory và lifetime; **không** chứng minh transaction hoặc giao dịch phân tán đúng.
+Production may require a transactional outbox, idempotency keys, pending-send status, or compensation mechanisms. This exercise focuses on DI, factories, and lifetimes; it **does not** prove distributed transactions or cross-system atomicity.
 
-### 7.5. Vì sao không chạy đa luồng với các adapter demo?
+### 7.5. Why Not Run the Demo Adapters Multithreaded?
 
-`LinkedHashMap`, `ArrayList` và bộ đếm `int` trong các adapter minh họa **không thread-safe**. Factory được thiết kế không giữ context mutable, nhưng **các dependency dùng chung vẫn phải có tính an toàn đồng thời theo hợp đồng** nếu ứng dụng xử lý nhiều request song song.
+`LinkedHashMap`, `ArrayList`, and `int` counters in the illustrative adapters are **not thread-safe**. The factory is designed without mutable context, yet **shared dependencies must still satisfy concurrency safety per contract** if the application serves parallel requests.
 
-Thay repository bằng adapter an toàn hơn hoặc thay cấu trúc dữ liệu phù hợp khi cần; riêng việc dùng factory không bảo đảm khả năng xử lý đồng thời.
+Swap in safer repository adapters or appropriate concurrent data structures when needed; using a factory alone does not guarantee thread safety.
 
-## 8. Các bài kiểm thử nên bổ sung
+## 8. Tests That Should Be Added
 
-Chương trình đã có những kiểm tra bằng `AssertionError`. Khi xây dựng thành unit test với JUnit hoặc một framework khác, hãy phân loại như sau:
+The program already includes checks via `AssertionError`. When structuring them into unit tests with JUnit or another framework, organize them as follows:
 
-| Trường hợp | Điều cần xác minh | Vai trò double |
+| Case | What to Verify | Double's Role |
 | --- | --- | --- |
-| Tạo job với tenant A và B | Hai context khác nhau, không bị ghi đè | Fake repository |
-| Hai job cùng một invoice ID ở tenant khác nhau | Kết quả được phân vùng như contract yêu cầu | Fake repository |
-| Chỉ có một dependency fixed cho cả hai job | Factory tái sử dụng dependency đã inject | Fake/spy kiểm tra wiring |
-| `tenantId` rỗng | Báo lỗi **trước** khi mở lease | Tracking lease factory |
-| `create` hợp lệ | Mỗi job mở đúng một lease | Spy/tracking factory |
-| Ra khỏi `try-with-resources` | Lease tương ứng được close | Spy/tracking factory |
-| Gọi `place` sau `close` | Báo lỗi, không ghi thêm dữ liệu | Fake repository |
-| Giá âm từ policy | Consumer từ chối kết quả vi phạm contract | Stub trả giá âm |
-| Lỗi lưu hóa đơn | Không yêu cầu gửi biên nhận | Stub lỗi repository + spy sender |
-| Lỗi gửi sau khi lưu | Không giả định dữ liệu được rollback | Fake repository + stub lỗi sender |
-| Adapter database thật | Kiểm tra ràng buộc tenant, transaction, cleanup, concurrency | Integration/contract test |
+| Create jobs for tenants A and B | Two distinct contexts, no overwriting | Fake repository |
+| Two jobs with the same invoice ID in different tenants | Results partitioned as required by contract | Fake repository |
+| Only one fixed dependency instance across both jobs | Factory reuses injected dependencies | Fake/spy checking wiring |
+| Blank `tenantId` | Fails **before** opening a lease | Tracking lease factory |
+| Valid `create` | Each job opens exactly one lease | Spy/tracking factory |
+| Exiting `try-with-resources` | Corresponding lease is closed | Spy/tracking factory |
+| Calling `place` after `close` | Throws error, writes no extra data | Fake repository |
+| Negative price from policy | Consumer rejects contract-violating result | Stub returning negative price |
+| Invoice save failure | Does not request receipt | Failing repository stub + spy sender |
+| Send failure after save | Does not assume data was rolled back | Fake repository + failing sender stub |
+| Real database adapter | Tenant constraints, transactions, cleanup, concurrency | Integration/contract tests |
 
-### 8.1. Test factory bằng dependency giả
+### 8.1. Testing the Factory with Fake Dependencies
 
-Đặc điểm tốt của `InvoiceJobFactory` là constructor nhận các interface/giá trị; test có thể cung cấp:
+A nice property of `InvoiceJobFactory` is that its constructor accepts interfaces/values; tests can supply:
 
 ```java
-// Mã minh họa dùng các lớp lồng của Main.java ở mục 7.
+// Illustrative snippet using nested classes of Main.java from Section 7.
 Main.PricePolicy stubPrice = sku -> 100;
 Main.InMemoryInvoiceRepository fake =
         new Main.InMemoryInvoiceRepository();
@@ -781,28 +781,28 @@ if (leases.opened != 1 || leases.closed != 1) {
 }
 ```
 
-Đoạn kiểm tra này không cần tạo `Application` hoặc gọi composition root production. Nó xác minh **factory làm đúng việc kết hợp dependency và context**, nhưng không chứng minh adapter database hoặc notification thật hoạt động.
+This check does not construct `Application` or call the production composition root. It verifies that **the factory properly combines dependencies and context**, without proving that real database or notification adapters work.
 
-### 8.2. Kiểm tra thất bại sau khi mở resource
+### 8.2. Testing Failure After Opening a Resource
 
-Với factory phức tạp, hãy tạo một test double cho `RequestLeaseFactory` và một cách có chủ đích khiến bước tạo object sau đó thất bại (ví dụ constructor thực có thêm bước validation/initialization có thể ném lỗi). Test cần xác minh rằng factory thu dọn lease vừa mở, không để resource sống ngoài quyền quản lý.
+For complex factories, create a test double for `RequestLeaseFactory` and an intentional way for subsequent object creation to fail (for example, a real constructor with additional validation/initialization that can throw). The test must confirm the factory cleans up the newly opened lease and leaves no unmanaged resource behind.
 
-Trong chương trình chính, constructor `InvoiceJob` chỉ kiểm tra các dependency đã được validate ở constructor factory, nên nhánh cleanup lỗi sau `open` hiếm khi xảy ra. Nó vẫn thể hiện **quy tắc ownership** cần giữ khi đối tượng tạo có khởi tạo phức tạp hơn. Không nên cố gây lỗi production bằng cách cố tình làm hỏng null checking để “đạt coverage”.
+In the main program, `InvoiceJob`'s constructor only checks dependencies already validated in the factory constructor, so the post-`open` cleanup branch rarely runs. It still expresses the **ownership rule** to preserve when created objects have richer initialization. Do not break production null checks artificially just to "hit coverage."
 
-### 8.3. Phân biệt test factory và test use case
+### 8.3. Distinguishing Factory Tests From Use-Case Tests
 
-- **Test factory:** focus vào đúng dependency được ghép, context runtime được chuyển đầy đủ và resource được sở hữu/đóng đúng.
-- **Test use case:** focus vào quy tắc tính toán, validation, hành vi khi repository/sender thất bại.
-- **Wiring test:** root chọn implementation cho mode triển khai đúng chưa?
-- **Integration test:** adapter thật có giữ contract, quản lý transaction/concurrency và cleanup không?
+- **Factory tests:** focus on wiring the right dependencies, forwarding runtime context intact, and owning/closing resources properly.
+- **Use-case tests:** focus on calculation rules, validation, and behavior when repository/sender fails.
+- **Wiring tests:** did the root choose the right implementation for the deployment mode?
+- **Integration tests:** do real adapters uphold contracts, manage transactions/concurrency, and clean up?
 
-Không nên viết một test khởi động toàn hệ thống cho từng trường hợp tính tiền đơn giản, nhưng cũng không nên cho rằng tất cả bài kiểm thử với fake đều thay thế được integration test.
+Do not write a full-system boot test for every trivial pricing case, yet do not assume fake tests can replace integration tests.
 
-## 9. Những biến thể thiết kế thường gặp
+## 9. Common Design Variations
 
-### 9.1. Factory là interface khi có nhu cầu thay thế
+### 9.1. Making the Factory an Interface When Substitution Is Needed
 
-Khi caller cần phụ thuộc abstraction, có thể khai báo:
+When callers must depend on an abstraction, you can declare:
 
 ```java
 interface InvoiceJobs {
@@ -810,33 +810,33 @@ interface InvoiceJobs {
 }
 
 final class DefaultInvoiceJobs implements InvoiceJobs {
-    // Các collaborator được inject ở constructor.
-    // create(...) kết hợp chúng với dữ liệu runtime.
+    // Collaborators are constructor-injected.
+    // create(...) combines them with runtime data.
 }
 ```
 
-Nhưng nếu hiện tại chỉ có một factory đơn giản, không có nhu cầu thay đổi và code vẫn dễ kiểm thử, tiêm class factory cụ thể **không phải lỗi tự động**. Một interface có ích khi nó bảo vệ ranh giới ổn định, chứ không phải chỉ để mọi class đều có interface tên tương tự.
+However, if there is currently only one simple factory, no substitution need, and the code is already easy to test, injecting the concrete factory class **is not automatically wrong**. An interface helps when it protects a stable seam, not merely so every class has a matching interface.
 
-### 9.2. Factory tạo cả object graph ngắn hạn
+### 9.2. A Factory Creating an Entire Short-Lived Object Graph
 
-Đôi khi một request có nhiều đối tượng phối hợp:
+Sometimes a request requires multiple collaborating objects:
 
 ```text
 RequestGraphFactory
-  -> tạo UnitOfWork theo request
-  -> tạo RequestContext
-  -> tạo CommandHandler(context, unitOfWork, sharedPolicy)
-  -> tạo ResponseAssembler
-  -> trả RequestGraph (AutoCloseable)
+  -> creates per-request UnitOfWork
+  -> creates RequestContext
+  -> creates CommandHandler(context, unitOfWork, sharedPolicy)
+  -> creates ResponseAssembler
+  -> returns RequestGraph (AutoCloseable)
 ```
 
-Khi đó factory thực hiện **composition root cục bộ theo request**. Root toàn ứng dụng vẫn lắp các dependency sống lâu; request factory được root tiêm factory resource và những shared services cần thiết.
+Here the factory acts as a **local per-request composition root**. The app-wide root still wires long-lived dependencies; the request factory receives resource factories and shared services from the root.
 
-Không nên để request factory tự truy cập container toàn cục mỗi lần tạo. Nếu framework đã có request scope, cần hiểu cơ chế ấy trước khi tự xây thêm một tầng factory có thể trùng chức năng.
+Do not let a request factory reach into a global container on each creation. If a framework already provides request scope, understand its mechanism before building a redundant factory layer.
 
-### 9.3. Kết hợp factory với provider
+### 9.3. Combining a Factory with a Provider
 
-Một provider có thể là collaborator được inject:
+A provider can be an injected collaborator:
 
 ```java
 interface UnitOfWorkFactory {
@@ -844,43 +844,43 @@ interface UnitOfWorkFactory {
 }
 ```
 
-Factory tạo job có thể dùng provider này để mở resource đúng lúc, nhưng phải biết:
+A job factory can use this provider to open resources at the right moment, provided you clarify:
 
-- `open()` trả **instance mới** hay một instance trong scope hiện tại?
-- Ai có nghĩa vụ `close()`?
-- Nếu called ngoài request scope thì có hợp lệ không?
-- Provider có thread-safe không?
+- Does `open()` return a **fresh instance** or an instance bound to the current scope?
+- Who is obligated to call `close()`?
+- Is calling it outside a request scope valid?
+- Is the provider thread-safe?
 
-**Tiêm provider không tự sửa captive dependency** nếu code gọi provider một lần rồi giữ resource request-scoped trong field của một singleton.
+**Injecting a provider does not fix captive dependency** if code calls the provider once and caches the request-scoped resource in a singleton's field.
 
-### 9.4. Assisted injection với DI container
+### 9.4. Assisted Injection with a DI Container
 
-Một số DI framework có tính năng giúp tự tạo implementation từ **dependency đã đăng ký** cùng **tham số runtime**. Các annotation và API của cơ chế này khác nhau theo thư viện; không nên giả định một annotation tên chung có sẵn trong mọi container.
+Some DI frameworks offer features to auto-generate factory implementations from **registered dependencies** plus **runtime parameters**. Annotations and APIs vary by library; do not assume a universal annotation name across all containers.
 
-Hãy hiểu contract Java thuần trước:
+Understand the plain-Java contract first:
 
 ```text
-Root đăng ký PricePolicy, Repository, ReceiptSink, Clock
+Root registers PricePolicy, Repository, ReceiptSink, Clock
          |
          v
 Inject InvoiceJobFactory
          |
-Caller cung cấp tenantId, requestId
+Caller supplies tenantId, requestId
          |
          v
-Factory tạo InvoiceJob có đúng scope và ownership
+Factory builds InvoiceJob with right scope and ownership
 ```
 
-Container có thể giảm mã wiring, nhưng vẫn cần quyết định **context đến từ đâu**, **lifetime của job**, **ai close lease**, **cách xử lý lỗi** và **liệu chia sẻ collaborator có an toàn không**.
+A container can reduce wiring boilerplate, yet you still must decide **where context comes from**, **job lifetime**, **who closes leases**, **how errors are handled**, and **whether sharing collaborators is safe**.
 
-## 10. Factory không thay thế cấu hình lắp ghép
+## 10. Factories Do Not Replace Wiring Configuration
 
-Một factory có thể được inject một instance của `InvoiceRepository`, nhưng **ai chọn repository đó?**
+A factory can be injected with an `InvoiceRepository` instance, yet **who chose that repository?**
 
-Chính **composition root** (hoặc configuration module của DI container) chọn adapter theo cấu hình đã kiểm tra:
+The **composition root** (or DI container configuration module) picks the adapter based on validated configuration:
 
 ```java
-// Mã phác họa: chọn adapter cho MỘT bản chạy ứng dụng.
+// Sketch: pick adapter for ONE application run.
 InvoiceRepository repository;
 switch (settings.storageMode()) {
     case IN_MEMORY:
@@ -897,155 +897,155 @@ InvoiceJobFactory jobs = new InvoiceJobFactory(
         pricing, repository, receiptSink, clock, leaseFactory);
 ```
 
-Ví dụ phác họa trên không biên dịch độc lập; nó dùng các implementation/cấu hình giả định. Điểm quan trọng là **factory không phải tự quyết định theo biến môi trường mỗi lần có request**.
+This sketch does not compile standalone; it uses hypothetical implementations/config. The key point is that **the factory must not re-decide based on environment variables on every request**.
 
-Đừng trộn ba câu hỏi:
+Do not conflate three questions:
 
-1. **Chọn implementation nào?** Quyết định bởi cấu hình/điểm lắp ghép.
-2. **Khi nào tạo một instance mới?** Do scope/lifetime và factory quyết định.
-3. **Với dữ liệu của request nào?** Do caller cung cấp khi gọi `create(...)`.
+1. **Which implementation to choose?** Decided by configuration/composition site.
+2. **When to create a new instance?** Decided by scope/lifetime and factory.
+3. **With which request's data?** Supplied by the caller when invoking `create(...)`.
 
-Giải quyết ba câu hỏi ở ba ranh giới phù hợp giúp dễ giải thích và kiểm thử object graph.
+Answering these three questions at their proper boundaries keeps the object graph easy to explain and test.
 
-## 11. Scope, ownership và tác dụng phụ khi factory tạo resource
+## 11. Scope, Ownership, and Side Effects When a Factory Creates Resources
 
-Một đối tượng được factory trả về có thể chỉ là **value object** không cần đóng, hoặc là một **resource-owning object** cần `AutoCloseable`. Không có quy tắc rằng **mọi** factory đều phải trả `AutoCloseable`.
+An object returned by a factory can be just a **value object** needing no closing, or a **resource-owning object** needing `AutoCloseable`. There is no rule that **every** factory must return `AutoCloseable`.
 
-Khi đối tượng cần resource:
+When the object holds resources:
 
-| Bước | Trách nhiệm | Câu hỏi cần rõ |
+| Step | Responsibility | Questions to Clarify |
 | --- | --- | --- |
-| Trước `open` | Kiểm tra context | Dữ liệu sai có bị từ chối trước khi cấp phát không? |
-| `open` resource | Factory/resource provider | Nếu mở dở dang thất bại, ai cleanup? |
-| Tạo object | Factory kết hợp fixed + runtime | Nếu constructor lỗi, handle đã mở được đóng chưa? |
-| Trả object | Chuyển ownership | Ai phải gọi `close()` và trong phạm vi nào? |
-| Xử lý | Object per-request | Có giữ trạng thái sang request khác, hoặc retry không an toàn không? |
-| Kết thúc | Caller/handler | Có đóng cả khi exception hoặc cancellation không? |
-| Shutdown ứng dụng | Root/host | Có đợi các job kết thúc trước khi đóng shared dependency không? |
+| Before `open` | Validate context | Is invalid input rejected before allocation? |
+| `open` resource | Factory/resource provider | If partial open fails, who cleans up? |
+| Create object | Factory combines fixed + runtime | If constructor throws, is the opened handle closed? |
+| Return object | Transfer ownership | Who must call `close()`, and within what scope? |
+| Process | Per-request object | Does it leak state to another request or allow unsafe retry? |
+| Finish | Caller/handler | Is it closed even on exceptions or cancellation? |
+| App shutdown | Root/host | Does it wait for active jobs to finish before closing shared dependencies? |
 
-**Đóng lease khác với đóng shared resource.** Nếu factory nhận một connection pool dùng chung rồi mở một connection mượn cho request, caller có thể cần đóng **connection lease** để trả về pool. Root/host mới là chủ sở hữu pool và đóng pool khi application shutdown. Hành vi của `close()` phải theo contract của thư viện cụ thể.
+**Closing a lease differs from closing a shared resource.** If a factory receives a shared connection pool and borrows a connection per request, the caller may need to close the **connection lease** to return it to the pool. The root/host owns the pool and closes the pool at application shutdown. Exact `close()` semantics follow the specific library contract.
 
-### 11.1. Tránh tác dụng phụ trong constructor khi có thể
+### 11.1. Avoid Side Effects in Constructors When Possible
 
-Với một listener, scheduler hoặc server, tạo object và bắt đầu nhận việc nên thường là **hai ranh giới khác nhau**. Một factory tạo job có thể phải mở lease ngay, vì đó là một phần hợp đồng `create()`; nhưng nó cần làm việc ấy **có chủ đích**, có cleanup và không vô tình đăng ký consumer chạy nền khi graph chưa sẵn sàng.
+For a listener, scheduler, or server, constructing an object and starting to accept work should generally be **two separate boundaries**. A job-creating factory may have to open a lease immediately as part of `create()`'s contract; if so, it must do it **deliberately**, with cleanup, and without accidentally registering background consumers before the graph is ready.
 
-Nếu object trả về có phương thức `start()`, hãy quyết định:
+If the returned object has a `start()` method, decide:
 
-- Factory chỉ tạo và caller quyết định thời điểm start?
-- Hay `createStarted()` là API rõ ràng chuyển quyền sở hữu object đã kích hoạt?
-- Nếu start lỗi giữa chừng, ai thu dọn resource đã mở?
+- Does the factory only create while the caller decides when to start?
+- Or is `createStarted()` an explicit API transferring ownership of an already-activated object?
+- If starting fails partway through, who cleans up already-opened resources?
 
-Không có câu trả lời chung cho mọi loại resource; tính nhất quán của hợp đồng và cleanup mới là trọng tâm.
+There is no single answer for every resource type; contract consistency and cleanup are what matter.
 
-## 12. Các anti-pattern cần tránh
+## 12. Anti-Patterns to Avoid
 
-| Dấu hiệu | Hậu quả | Hướng sửa |
+| Symptom | Consequence | Fix |
 | --- | --- | --- |
-| Factory singleton có field `currentTenant` mutable | Request chồng nhau có thể dùng nhầm tenant | Truyền context vào `create(...)` |
-| Factory đọc env rồi tự chọn JDBC/console mỗi request | Quyết định cấu hình phân tán, khó kiểm thử | Root chọn adapter, inject vào factory |
-| Object mới gọi global container lấy dependency | Dependency ẩn, scope khó theo dõi | Factory nhận fixed deps ở constructor và tiêm tường minh |
-| Root cố tạo mọi object theo request ngay lúc startup | Chưa có requestId/tenantId, lifetime sai | Factory tạo khi có runtime input |
-| Service dùng chung giữ object per-request đã đóng | Captive dependency, use-after-close | Đúng scope, factory/provider hoặc method parameter |
-| `create()` mở lease nhưng caller không đóng | Rò connection/session, cạn pool | `AutoCloseable` + ownership rõ |
-| Factory đóng shared pool sau mỗi job | Các request khác mất resource dùng chung | Phân biệt owner của lease và pool |
-| Factory trả cùng một job mutable cho nhiều request | State/cờ processed lẫn nhau | Trả instance mới theo mỗi request |
-| Đổi implementation theo `instanceof` trong use case | Consumer biết chi tiết adapter | Hợp đồng chung, lựa chọn tại root |
-| Test factory nhưng bỏ qua adapter thật | Không phát hiện transaction, bảo mật, concurrency | Contract/integration test tương ứng |
-| Tạo factory dù chỉ cần truyền một số vào method | Thêm object/lifecycle không có giá trị | Ưu tiên service stateless đơn giản nếu đủ |
-| Catch mọi lỗi rồi chọn fake/no-op | Có thể mất dữ liệu hoặc tác dụng phụ quan trọng | Fail fast; fallback phải được phép rõ |
+| Singleton factory has mutable `currentTenant` field | Overlapping requests can use the wrong tenant | Pass context to `create(...)` |
+| Factory reads env vars and picks JDBC/console per request | Scattered config decisions, hard to test | Root chooses adapter, injects into factory |
+| New object queries global container for dependencies | Hidden dependencies, opaque scopes | Factory receives fixed deps via constructor and injects explicitly |
+| Root tries to create all per-request objects at startup | No `requestId`/`tenantId` yet, wrong lifetime | Factory creates when runtime input arrives |
+| Shared service holds a closed per-request object | Captive dependency, use-after-close | Proper scope, factory/provider, or method parameter |
+| `create()` opens lease, caller never closes it | Connection/session leak, pool exhaustion | `AutoCloseable` + clear ownership |
+| Factory closes shared pool after each job | Other requests lose shared resource | Distinguish lease owner from pool owner |
+| Factory returns the same mutable job for multiple requests | State/`processed` flags collide | Return a fresh instance per request |
+| Switching behavior via `instanceof` in use case | Consumer knows adapter details | Shared contract, selection at root |
+| Testing factory while ignoring real adapter | Misses transactions, security, concurrency | Corresponding contract/integration tests |
+| Adding a factory when only passing one number to a method | Extra object/lifecycle with zero value | Prefer a simple stateless service when sufficient |
+| Catching all errors and falling back to fake/no-op | Risks losing data or critical side effects | Fail fast; fallbacks must be explicitly authorized |
 
-## 13. Bài tập mở rộng
+## 13. Extension Exercises
 
-### Bài A — factory nhận thêm tham số runtime
+### Exercise A — Factory Accepting Additional Runtime Parameters
 
-Thêm `correlationId` vào `RequestContext`. Đảm bảo mã này được truyền qua `InvoiceJobFactory.create(...)` và có thể dùng để gắn log/trace mà **không lưu vào một field `currentCorrelationId` của factory**.
+Add `correlationId` to `RequestContext`. Ensure it is passed through `InvoiceJobFactory.create(...)` and can be used for logging/tracing **without storing it in a `currentCorrelationId` field on the factory**.
 
-**Gợi ý:** thêm một trường `final` vào context, validate đầu vào, rồi cập nhật chữ ký factory. Nếu yêu cầu nhiều tham số có liên quan, cân nhắc cho `create(RequestContext)` để caller truyền một value object đã hợp lệ.
+**Hint:** add a `final` field to the context, validate input, and update the factory signature. If many related parameters are needed, consider `create(RequestContext)` so callers pass an already-validated value object.
 
-### Bài B — một job gồm nhiều bước
+### Exercise B — A Multi-Step Job
 
-Giả sử sau khi tạo job, caller gọi `validateItems(...)`, `calculateTotals()` và `persist()` trong cùng một transaction. Hãy chọn nơi giữ state của ba bước và ranh giới `close()`.
+Suppose after creating a job, the caller invokes `validateItems(...)`, `calculateTotals()`, and `persist()` within the same transaction. Choose where to store state across the three steps and define the `close()` boundary.
 
-**Gợi ý:** state thuộc job có lifetime riêng, không thuộc factory dùng chung; cùng một lease/transaction được giữ trong job và đóng khi kết thúc. Quy định trạng thái để không gọi `persist` hai lần hoặc xử lý sau close.
+**Hint:** state belongs to the job with its own lifetime, not the shared factory; the same lease/transaction is held inside the job and closed at the end. Enforce state rules so `persist` cannot run twice or execute after close.
 
-### Bài C — adapter hạ tầng thật
+### Exercise C — Real Infrastructure Adapters
 
-Thay `InMemoryInvoiceRepository` bằng một adapter JDBC và `TrackingLeaseFactory` bằng provider mở unit of work thực. Ai đóng connection pool? Ai trả connection mượn? Factory có phải biết SQL không?
+Replace `InMemoryInvoiceRepository` with a JDBC adapter and `TrackingLeaseFactory` with a provider opening a real unit of work. Who closes the connection pool? Who returns the borrowed connection? Does the factory need to know SQL?
 
-**Gợi ý:** root/host quản lý pool; request/job quản lý lease/transaction. Repository adapter biết SQL; factory chỉ cần các interface và hợp đồng mở resource, không đưa câu SQL vào `create()`.
+**Hint:** root/host manages the pool; request/job manages the lease/transaction. The repository adapter knows SQL; the factory only needs interfaces and resource-opening contracts, never putting SQL in `create()`.
 
-### Bài D — lỗi tạo job sau khi mở lease
+### Exercise D — Job Creation Failure After Opening Lease
 
-Thiết kế một thành phần khởi tạo sau `open(...)` có thể thất bại. Hãy mô tả phép thử cần quan sát để khẳng định lease không bị rò khi `create(...)` ném lỗi.
+Design an initialization step after `open(...)` that can fail. Describe the test assertions needed to prove the lease does not leak when `create(...)` throws.
 
-**Gợi ý:** tạo test double theo dõi `open/close` và cấu hình bước khởi tạo ném exception; kiểm tra số lease đã đóng bằng số lease đã mở và lỗi gốc vẫn được bảo toàn.
+**Hint:** create a test double tracking `open`/`close` and configure the initialization step to throw; verify closed lease count equals opened lease count and the original error is preserved.
 
-### Bài E — nhiều request đồng thời
+### Exercise E — Concurrent Requests
 
-Đặt hai request chạy song song bằng executor. Những class nào trong ví dụ **chưa** an toàn đồng thời và phải thay đổi? Có thể dùng `currentTenant` trong factory không?
+Run two requests in parallel using an executor. Which classes in the example are **not yet** thread-safe and must change? Could `currentTenant` be stored on the factory?
 
-**Gợi ý:** `LinkedHashMap`, `ArrayList` và biến đếm `int` không thread-safe; cần thay bằng adapter/concurrency policy phù hợp. Factory không giữ tenant mutable. Cần cả quy tắc unique ID và transaction/isolation của database thật.
+**Hint:** `LinkedHashMap`, `ArrayList`, and `int` counters are not thread-safe; replace them with appropriate adapters/concurrency policies. The factory must not hold mutable tenant state. You also need real database uniqueness rules and transaction isolation.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-**Tình huống 1.** `InvoiceJobFactory` được tạo một lần trong application root với repository và clock. Mỗi request gọi `create(tenantId, requestId)`. Factory này có bắt buộc tạo mới repository cho từng request không?
+**Scenario 1.** `InvoiceJobFactory` is created once at the application root with a repository and clock. Each request calls `create(tenantId, requestId)`. Must this factory create a new repository per request?
 
-**Gợi ý:** Không. Factory có thể dùng chung repository nếu hợp đồng cho phép; mỗi job chỉ cần context/lease riêng. Scope của repository và job là hai quyết định khác nhau.
+**Hint:** No. The factory can share the repository if the contract permits; each job only needs its own context/lease. Repository scope and job scope are two separate decisions.
 
-**Tình huống 2.** Một singleton service nhận `RequestContext` trong constructor và giữ suốt quá trình chạy ứng dụng. Tại sao có rủi ro?
+**Scenario 2.** A singleton service accepts `RequestContext` in its constructor and retains it for the application's lifetime. Why is this risky?
 
-**Gợi ý:** Nó có thể giữ dữ liệu của request đầu tiên và dùng lại cho request sau, hoặc giữ resource hết hạn. Cần truyền context đúng lúc, tạo object per-request hoặc dùng phương thức nhận request.
+**Hint:** It can retain the first request's data and reuse it for subsequent requests, or hold an expired resource. Supply context at the right time via per-request objects or method parameters.
 
-**Tình huống 3.** Factory đã được inject nhưng mỗi lần `create` lại gọi `System.getenv("DB_MODE")` và chọn một repository khác nhau. Đã tách đúng nơi lựa chọn triển khai chưa?
+**Scenario 3.** A factory is injected, yet each `create` calls `System.getenv("DB_MODE")` and selects a different repository. Has implementation selection been separated properly?
 
-**Gợi ý:** Chưa nếu mode là cấu hình của application. Root nên parse/validate và chọn adapter, sau đó inject vào factory; factory chỉ kết hợp với tham số runtime.
+**Hint:** No, if mode is application-level config. The root should parse/validate and choose the adapter, then inject it into the factory; the factory only combines it with runtime parameters.
 
-**Tình huống 4.** Caller tạo job chứa connection lease, gọi xử lý rồi bỏ qua `close()` vì Java có garbage collector. Có đúng không?
+**Scenario 4.** A caller creates a job holding a connection lease, processes it, and skips `close()` relying on Java's garbage collector. Is that acceptable?
 
-**Gợi ý:** Không. Garbage collector không thay thế hợp đồng cleanup tài nguyên bên ngoài. Dùng `try-with-resources` hoặc lifecycle management có bảo đảm tương đương.
+**Hint:** No. Garbage collection does not substitute for external resource cleanup contracts. Use `try-with-resources` or equivalent guaranteed lifecycle management.
 
-**Tình huống 5.** Một application service chỉ cần tính `fee = unitPrice * quantity` cho mỗi lời gọi, không giữ state hay resource. Có nhất thiết phải tạo `FeeCalculationFactory` rồi `FeeCalculationJob` cho từng request?
+**Scenario 5.** An application service only computes `fee = unitPrice * quantity` per call, holding no state or resources. Must you create `FeeCalculationFactory` and `FeeCalculationJob` for every request?
 
-**Gợi ý:** Không. Một service stateless nhận policy qua constructor và nhận dữ liệu qua method có thể đơn giản hơn.
+**Hint:** No. A stateless service receiving the policy via constructor and data via method parameters is simpler.
 
-**Tình huống 6.** Factory mở lease sau đó constructor đối tượng mới ném lỗi. Ai phải đóng lease?
+**Scenario 6.** A factory opens a lease and then the new object's constructor throws. Who must close the lease?
 
-**Gợi ý:** Trước khi giao ownership thành công cho caller, factory vẫn chịu trách nhiệm cleanup lease đã nhận. Nếu chính `open()` thất bại trước khi trả handle, implementation mở resource phải cleanup phần khởi tạo dở dang.
+**Hint:** Before transferring ownership successfully to the caller, the factory remains responsible for cleaning up the lease it received. If `open()` itself fails before returning a handle, the resource-opening implementation must clean up partial initialization.
 
-**Tình huống 7.** Factory tạo được hai job cho hai tenant, nhưng repository chỉ dùng khóa invoice ID và không kiểm tra tenant. Factory đã giải quyết hoàn toàn cách ly dữ liệu chưa?
+**Scenario 7.** A factory creates two jobs for two tenants, yet the repository keys only by invoice ID without checking tenant. Has the factory completely solved data isolation?
 
-**Gợi ý:** Chưa. Context per-request không thay thế partition key, authorization và constraint ở adapter/database. Cần kiểm thử dữ liệu và bảo mật tenant.
+**Hint:** No. Per-request context does not replace partition keys, authorization, and adapter/database constraints. Test data isolation and tenant security explicitly.
 
-**Tình huống 8.** Root dùng chung một `ReceiptSink` có `ArrayList` mutable không đồng bộ cho nhiều request chạy song song. Factory không chứa state mutable. Hệ thống đã thread-safe chưa?
+**Scenario 8.** The root shares an unsynchronized mutable `ArrayList`-backed `ReceiptSink` across concurrent requests. The factory holds no mutable state. Is the system thread-safe?
 
-**Gợi ý:** Chưa. Các collaborator dùng chung phải an toàn đồng thời theo hợp đồng; chỉ có factory không giữ context mutable là chưa đủ.
+**Hint:** No. Shared collaborators must be thread-safe per contract; having a stateless factory alone is insufficient.
 
-**Tình huống 9.** Sau khi repository lưu hóa đơn thành công, `ReceiptSink` ném lỗi. Có thể gọi lại `place(...)` vô điều kiện để “thử lại” không?
+**Scenario 9.** After the repository saves an invoice successfully, `ReceiptSink` throws. Can you unconditionally call `place(...)` again to "retry"?
 
-**Gợi ý:** Không. Ghi hóa đơn đã là side effect; retry có thể gây trùng hoặc làm sai trạng thái. Cần idempotency/transactional outbox/chính sách lỗi phù hợp.
+**Hint:** No. Saving the invoice already produced a side effect; retrying could create duplicates or corrupt state. Use idempotency/transactional outbox/proper error policies.
 
-## 15. Quy trình áp dụng trong dự án
+## 15. Workflow for Applying This in a Project
 
-1. **Vẽ object graph hiện tại.** Ghi thành phần nào được root tạo, thành phần nào chỉ được tạo khi có request.
-2. **Phân loại dữ liệu.** Đánh dấu dependency cố định (client, port, policy, clock) và runtime data (tenant, request ID, transaction ID).
-3. **Xác định có thực sự cần object per-request.** Nếu chỉ là một lần gọi stateless, cân nhắc method parameter thay factory.
-4. **Định nghĩa factory hẹp.** `create(...)` chỉ yêu cầu dữ liệu runtime cần để tạo object; không nhận cả container hoặc global configuration bag.
-5. **Constructor-inject fixed dependencies vào factory.** Composition root chọn implementation và scope phù hợp.
-6. **Dùng context typed/immutable.** Validate trước khi mở resource, tránh lưu biến `currentRequest` mutable trong singleton.
-7. **Quy định ownership.** Ai mở/đóng lease, nếu `create` thất bại thì ai cleanup, khi shutdown root đóng những shared resource nào?
-8. **Kiểm thử tách biệt.** Test factory, test use case, test wiring, test adapter thật; bổ sung tình huống đồng thời và lỗi nếu rủi ro yêu cầu.
-9. **Đánh giá contract và trạng thái.** Một object per-request có thể được gọi mấy lần? Sau close còn hợp lệ không? Có side effect nào cần idempotency?
-10. **Chỉ sau đó mới đưa vào DI container nếu phù hợp.** Container có thể tự động hóa phần fixed dependency nhưng không thay được quyết định runtime input/lifecycle.
+1. **Draw the current object graph.** Mark which components are created by the root and which only when a request arrives.
+2. **Classify data.** Separate fixed dependencies (clients, ports, policies, clock) from runtime data (tenant, request ID, transaction ID).
+3. **Verify whether a per-request object is truly needed.** For a single stateless call, prefer method parameters over a factory.
+4. **Define a narrow factory.** `create(...)` takes only runtime data needed for construction; never pass a whole container or global configuration bag.
+5. **Constructor-inject fixed dependencies into the factory.** The composition root picks implementations and scopes.
+6. **Use typed/immutable contexts.** Validate before opening resources; avoid mutable `currentRequest` fields in singletons.
+7. **Specify ownership.** Who opens/closes leases, who cleans up if `create` fails, and which shared resources the root closes on shutdown?
+8. **Test separately.** Test the factory, use cases, wiring, and real adapters; add concurrency and failure scenarios where risk demands.
+9. **Review contracts and states.** How many times can a per-request object be called? Is it valid after close? Which side effects need idempotency?
+10. **Only then integrate a DI container if appropriate.** Containers automate fixed dependencies, not runtime input/lifecycle decisions.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- **Factory là điểm gặp nhau của dependency cố định và dữ liệu lúc chạy.** Dependency hạ tầng/chính sách được inject vào factory; tenant, request và tham số task đi vào `create(...)`.
-- **Composition root chọn implementation**, còn factory được inject những lựa chọn ấy để tạo object per-request; factory không cần tra cứu container toàn cục.
-- **Mỗi object được tạo có thể mang context và vòng đời riêng** ngay cả khi các dependency mà nó sử dụng được chia sẻ.
-- **Không giữ current request mutable trong singleton factory.** Đưa dữ liệu runtime qua tham số rõ ràng và dùng value object bất biến khi thích hợp.
-- **Factory có thể chuyển quyền sở hữu resource** cho đối tượng được tạo/caller; cần close đúng lúc, kể cả khi có exception.
-- **Factory không tự bảo đảm thread-safety, transaction, bảo mật tenant hay retry an toàn.** Những việc đó cần hợp đồng và kiểm thử riêng.
-- **Không phải mọi request đều cần một factory.** Nếu service stateless xử lý gọn trong một lời gọi, method parameter có thể là thiết kế đơn giản hơn.
-- **Java thuần đã đủ để thực hành ý tưởng assisted injection**, trước khi dùng API hỗ trợ của DI container.
+- **A factory is where fixed dependencies meet runtime data.** Infrastructure/policy dependencies are injected into the factory; tenant, request, and task arguments enter via `create(...)`.
+- **The composition root chooses implementations**, and the factory is injected with those choices to construct per-request objects without querying a global container.
+- **Each created object can carry its own context and lifecycle** even when the dependencies it uses are shared.
+- **Never store mutable current-request state in a singleton factory.** Pass runtime data via explicit parameters and immutable value objects where appropriate.
+- **A factory can transfer resource ownership** to the created object/caller; close promptly, including on exceptions.
+- **Factories do not automatically guarantee thread safety, transactions, tenant security, or safe retries.** Those require separate contracts and tests.
+- **Not every request needs a factory.** If a stateless service handles a call cleanly, method parameters can be simpler.
+- **Plain Java suffices to practice assisted injection** before using DI container features.
 
-Khi quyết định tạo một factory mới, hãy hỏi: **“Những dependency nào đã có từ lúc lắp graph, dữ liệu nào chỉ biết khi request đến, đối tượng mới cần sống bao lâu, và ai đóng tài nguyên của nó?”** Trả lời được bốn câu hỏi này giúp áp dụng DI đúng phạm vi mà không thêm factory chỉ vì hình thức.
+When deciding whether to introduce a new factory, ask: **"Which dependencies exist at graph wiring time, which data is known only when the request arrives, how long must the new object live, and who closes its resources?"** Answering those four questions keeps DI scoped cleanly without adding factories just for ceremony.

@@ -1,243 +1,243 @@
-# Giải quyết bất đồng ngôn ngữ giữa các nhóm
+# Resolving Language Disagreements Between Teams
 
-Trong một dự án phần mềm, mỗi nhóm thường có cách gọi riêng cho những khái niệm họ làm việc hằng ngày. Nhân viên bán hàng nói “khách”, bộ phận chăm sóc nói “người dùng”, kế toán nói “bên mua”; tất cả có thể đang nói về cùng một người, nhưng cũng có thể đang nói về những vai trò khác nhau. Tình huống khó hơn xuất hiện khi nhiều nhóm dùng cùng một từ nhưng hiểu nó theo những quy tắc khác nhau. Chẳng hạn, “đơn hàng đã xác nhận” có thể có nghĩa là khách đã gửi yêu cầu, hệ thống đã chấp nhận đơn, thanh toán đã được duyệt hoặc kho đã đồng ý chuẩn bị hàng.
+In a software project, each team often has its own way of naming concepts they work with every day. Sales staff say "client", support says "user", accounting says "buyer"; all of them might be talking about the same person, or they might be talking about different roles. A harder situation arises when multiple teams use the exact same word yet understand it under different rules. For example, "confirmed order" might mean the customer submitted a request, the system accepted the order, payment was approved, or the warehouse agreed to prepare the goods.
 
-Những bất đồng như vậy ảnh hưởng trực tiếp đến mô hình phần mềm. Nếu đội phát triển chọn một từ mà chưa làm rõ ý nghĩa, tên lớp, trạng thái, API và quy trình có thể cùng mang một tên nhưng diễn đạt những hành vi khác nhau. Domain-Driven Design (DDD) giải quyết vấn đề này bằng Ubiquitous Language — ngôn ngữ chung được chuyên gia nghiệp vụ và đội phát triển cùng xây dựng, sử dụng và điều chỉnh liên tục trong phạm vi một mô hình miền.
+Such disagreements directly affect the software model. If the development team picks a word without clarifying its meaning, class names, states, APIs, and workflows may share the same name while expressing different behaviors. Domain-Driven Design (DDD) addresses this through Ubiquitous Language — a shared language continuously built, used, and refined by domain experts and the development team within the scope of a domain model.
 
-Bài học này tập trung vào cách phát hiện bất đồng, tìm ra nguyên nhân nghiệp vụ phía sau từ ngữ, thống nhất cách diễn đạt trong từng bounded context và giữ cho ngôn ngữ đó nhất quán trong mã nguồn cùng các giao tiếp giữa nhóm.
+This lesson focuses on spotting disagreements, uncovering the business reasons behind the words, agreeing on phrasing within each bounded context, and keeping that language consistent across source code and inter-team communication.
 
-## 1. Vì sao bất đồng ngôn ngữ là vấn đề thiết kế?
+## 1. Why Are Language Disagreements a Design Problem?
 
-Ngôn ngữ là phương tiện để con người mô tả khái niệm, quy tắc và quyết định. Khi hai người dùng một từ nhưng gắn cho nó hai ý nghĩa khác nhau, họ có thể tưởng rằng đã thống nhất trong khi thực tế chưa thống nhất. Khi mỗi người dùng một từ khác nhau cho cùng một khái niệm, cuộc trao đổi lại dễ kéo dài vì phải liên tục xác nhận xem mọi người có đang nói về cùng một thứ hay không.
+Language is the medium people use to describe concepts, rules, and decisions. When two people use one word yet attach two different meanings to it, they may think they agree when in reality they do not. When each person uses a different word for the same concept, discussions drag on because people constantly have to verify whether they are talking about the same thing.
 
-Trong phần mềm, bất đồng ngôn ngữ thường để lại dấu vết ở nhiều nơi:
+In software, language disagreements often leave traces in many places:
 
-- Tài liệu nghiệp vụ mô tả một trạng thái, nhưng mã nguồn lại dùng một tên khác với ý nghĩa không rõ ràng.
-- Hai nhóm cùng dùng trường `status`, nhưng một nhóm coi `CONFIRMED` là đã nhận yêu cầu, nhóm khác hiểu là đã thu được tiền.
-- Một API dùng từ `customer`, trong khi hệ thống tiêu thụ coi mọi tài khoản đăng nhập đều là khách hàng.
-- Nhân viên vận hành nói “hủy đơn”, còn đội phát triển dùng cùng thao tác đó cho cả hủy trước thanh toán và hoàn tiền sau khi giao dịch đã hoàn tất.
-- Một thay đổi ở nhóm này làm hỏng quy trình nhóm khác vì hai bên không nhận ra rằng cùng một thuật ngữ đang đại diện cho các quy tắc khác nhau.
+- Business documents describe one state, while source code uses another name with unclear meaning.
+- Two teams both use a `status` field, yet one team considers `CONFIRMED` as request received while the other understands it as payment collected.
+- An API uses the term `customer`, while a consuming system treats every login account as a customer.
+- Operations staff say "cancel order", while the development team uses the same operation for both pre-payment cancellation and post-transaction refund.
+- A change in one team breaks another team's workflow because neither side realized the same term represented different rules.
 
-Hậu quả không chỉ là tên gọi khó hiểu. Đội ngũ có thể xây dựng sai quy tắc, kiểm thử sai điều kiện, tạo trạng thái không thể diễn giải hoặc tích hợp các hệ thống bằng một hợp đồng không phản ánh đúng nghiệp vụ. Vì vậy, giải quyết bất đồng ngôn ngữ là một phần của việc khám phá và thiết kế mô hình miền, không phải công việc chỉnh sửa từ ngữ ở giai đoạn cuối.
+The consequences go beyond confusing names. The team may build wrong rules, test wrong conditions, create uninterpretable states, or integrate systems with a contract that misrepresents the business. Therefore, resolving language disagreements is part of discovering and designing the domain model, not a late-stage wording cleanup task.
 
-## 2. Nhận diện các dạng bất đồng thường gặp
+## 2. Identifying Common Types of Disagreements
 
-Trước khi chọn thuật ngữ, cần xác định đội ngũ đang gặp loại bất đồng nào. Những dạng dưới đây có cách xử lý khác nhau.
+Before picking terms, determine which kind of disagreement the team is facing. The following types require different handling.
 
-### 2.1. Nhiều từ cho cùng một khái niệm
+### 2.1. Multiple Words for the Same Concept
 
-Các nhóm có thể dùng những từ khác nhau nhưng đang mô tả cùng một khái niệm trong cùng một phạm vi nghiệp vụ. Ví dụ, nhân viên hỗ trợ gọi một người là “khách hàng”, nhóm sản phẩm gọi là “người mua”, còn đội phát triển đặt tên lớp là `Account`.
+Teams may use different words while describing the same concept within the same business scope. For instance, support staff call a person "customer", the product team calls them "buyer", and developers name the class `Account`.
 
-Hãy hỏi xem các từ đó có cùng danh tính, cùng vòng đời và cùng quy tắc hay không. Nếu có, nhóm có thể thống nhất một thuật ngữ ưu tiên trong bounded context, đồng thời ghi lại các từ đồng nghĩa để nhận biết khi đọc tài liệu cũ. Nếu các từ chỉ những vai trò khác nhau, không nên gộp chúng chỉ để có một tên gọi duy nhất.
+Ask whether those words share the same identity, lifecycle, and rules. If they do, the team can agree on one preferred term in the bounded context while recording synonyms to recognize when reading legacy documents. If the words refer to different roles, do not merge them just to have a single name.
 
-### 2.2. Một từ có nhiều ý nghĩa
+### 2.2. One Word with Multiple Meanings
 
-Đây là trường hợp dễ gây hiểu nhầm nhất. Từ “sản phẩm” trong Catalog có thể là thông tin mô tả để khách lựa chọn; trong Fulfillment, điều cần quản lý có thể là đơn vị hàng hóa vật lý, mã SKU, lô hàng hoặc kiện hàng. Hai nhóm có thể cùng nói “sản phẩm” nhưng đang xử lý hai mô hình khác nhau.
+This is the easiest case to cause misunderstandings. The word "product" in Catalog may be descriptive information for customers to browse; in Fulfillment, what needs managing may be physical stock units, SKU codes, batches, or parcels. Two teams may both say "product" while working with two different models.
 
-Một từ có nhiều ý nghĩa không nhất thiết là sai. Các bounded context có thể có mô hình riêng, bởi mỗi context giải quyết một nhóm vấn đề và có quy tắc riêng. Điều cần làm là xác định rõ phạm vi mà từ đó có ý nghĩa, rồi thể hiện quan hệ giữa các mô hình ở ranh giới tích hợp.
+One word having multiple meanings is not necessarily wrong. Bounded contexts can have separate models because each context solves a distinct problem set and has its own rules. What must be done is clearly defining the scope where the word has meaning, then expressing relationships between models at integration boundaries.
 
-### 2.3. Tưởng đã thống nhất nhưng thực ra khác quy tắc
+### 2.3. Thinking You Agree When the Rules Differ
 
-Hai nhóm có thể cùng dùng từ “đã xác nhận” nhưng không cùng hiểu điều kiện chuyển sang trạng thái đó. Nhóm Ordering có thể xác nhận rằng yêu cầu đặt hàng hợp lệ; nhóm Payment chỉ coi giao dịch đã hoàn tất sau khi tiền được ghi nhận; nhóm Fulfillment chỉ bắt đầu chuẩn bị khi hàng đã được giữ chỗ.
+Two teams may both use the phrase "confirmed" without sharing the same conditions for transitioning to that state. The Ordering team may confirm that a purchase request is valid; Payment only considers the transaction done after money is recorded; Fulfillment only begins preparing after stock has been reserved.
 
-Đây là bất đồng về ý nghĩa và quy tắc, không thể giải quyết chỉ bằng cách chọn một tên gọi đẹp hơn. Nhóm cần làm rõ sự kiện nào đã xảy ra, ai chịu trách nhiệm quyết định, điều kiện nào phải đúng và hệ quả tiếp theo là gì.
+This is a disagreement about meaning and rules, which cannot be solved merely by picking a prettier name. The team needs to clarify which event happened, who makes the decision, what conditions must be true, and what the next consequences are.
 
-### 2.4. Thuật ngữ mơ hồ hoặc quá rộng
+### 2.4. Vague or Overly Broad Terms
 
-Những từ như “xử lý”, “hoàn tất”, “hợp lệ”, “hoạt động” hay “đã duyệt” thường không nói rõ hành động và điều kiện. Một yêu cầu “xử lý đơn hàng” có thể bao gồm kiểm tra tồn kho, thu tiền, đóng gói và giao hàng. Nếu mã nguồn chỉ có `processOrder()`, người đọc khó biết phương thức chịu trách nhiệm cho bước nào.
+Words like "process", "complete", "valid", "active", or "approved" rarely state exact actions and conditions. A request to "process order" may cover inventory checks, payment capture, packing, and shipping. If source code only has `processOrder()`, readers struggle to know which step the method is responsible for.
 
-Hãy thay từ chung chung bằng tên diễn tả hành động hoặc trạng thái cụ thể, nếu nghiệp vụ có sự phân biệt đó. Ví dụ: `reserveInventory`, `authorizePayment`, `capturePayment`, `prepareShipment`. Tên cụ thể giúp lộ ra ranh giới trách nhiệm và làm cho luồng nghiệp vụ dễ kiểm tra hơn.
+Replace generic words with names describing specific actions or states, if the business makes that distinction. For example: `reserveInventory`, `authorizePayment`, `capturePayment`, `prepareShipment`. Specific names expose responsibility boundaries and make business flows easier to verify.
 
-### 2.5. Khác biệt do vai trò, quy trình hoặc ngôn ngữ
+### 2.5. Differences Due to Roles, Workflows, or Languages
 
-Một thuật ngữ có thể được dùng khác nhau vì mỗi nhóm quan sát quy trình từ một vai trò khác nhau. Bộ phận bán hàng quan tâm đến người mua và cơ hội bán; kế toán quan tâm đến bên chịu trách nhiệm thanh toán; vận hành quan tâm đến người nhận hàng. Với nhóm làm việc đa ngôn ngữ, một từ tiếng Việt và một từ tiếng Anh có thể không bao phủ cùng một phạm vi nghĩa.
+A term can be used differently because each team observes the workflow from a different role. Sales cares about buyers and sales opportunities; accounting cares about the party responsible for payment; operations cares about the delivery recipient. In multilingual teams, a Vietnamese word and an English word may not cover the same semantic scope.
 
-Trong trường hợp này, đừng dịch từng từ một cách máy móc. Hãy yêu cầu các bên mô tả tình huống thực tế, trách nhiệm và quy tắc của họ. Chỉ sau khi hiểu khái niệm mới quyết định tên gọi trong ngôn ngữ chung.
+In such cases, do not translate word-for-word mechanically. Ask each side to describe real scenarios, their responsibilities, and their rules. Only after understanding the concept should you decide on names in the ubiquitous language.
 
-## 3. Nguyên tắc xây dựng ngôn ngữ chung
+## 3. Principles for Building a Ubiquitous Language
 
-DDD không yêu cầu toàn doanh nghiệp phải sử dụng một từ duy nhất cho mọi khái niệm. Ngôn ngữ chung được xác định trong phạm vi bounded context — nơi một mô hình có ý nghĩa nhất quán. Các nguyên tắc sau giúp đội ngũ duy trì sự rõ ràng.
+DDD does not require the entire enterprise to use a single word for every concept. Ubiquitous Language is defined within a bounded context — where a model has consistent meaning. The following principles help the team maintain clarity.
 
-### 3.1. Thống nhất ý nghĩa trước khi thống nhất tên
+### 3.1. Agree on Meaning Before Agreeing on Names
 
-Đừng bắt đầu cuộc thảo luận bằng câu hỏi “nên đặt tên là gì?”. Hãy bắt đầu bằng “đối tượng này là gì, tồn tại khi nào, ai sử dụng, ai thay đổi nó và quy tắc nào áp dụng?”. Khi các bên hiểu cùng một khái niệm, việc chọn từ thường trở nên dễ dàng hơn.
+Do not start a discussion with "what should we name this?". Start with "what is this object, when does it exist, who uses it, who modifies it, and what rules apply?". Once sides understand the same concept, picking a word usually becomes much easier.
 
-Một định nghĩa tốt cần có ví dụ cụ thể và ranh giới. Chẳng hạn, “đơn hàng được tạo” có thể nghĩa là hệ thống đã ghi nhận yêu cầu của khách; nó chưa khẳng định rằng thanh toán đã thành công hay kho đã giữ được hàng. Câu mô tả này hữu ích hơn một định nghĩa ngắn như “đơn đã được xử lý”.
+A good definition needs concrete examples and boundaries. For instance, "order created" may mean the system recorded the customer's request; it does not yet assert that payment succeeded or the warehouse reserved stock. That description is more useful than a short definition like "order has been processed".
 
-### 3.2. Một ý nghĩa rõ ràng trong một bounded context
+### 3.2. One Clear Meaning per Bounded Context
 
-Trong một bounded context, thuật ngữ nên có ý nghĩa nhất quán khi được dùng trong trao đổi, tài liệu và mã nguồn. Nếu cùng một từ được dùng cho hai khái niệm khác nhau trong cùng context, hãy xem xét đổi tên hoặc tách rõ khái niệm.
+Within a bounded context, a term should have consistent meaning when used in conversation, documentation, and source code. If the same word is used for two different concepts within the same context, consider renaming or separating concepts explicitly.
 
-Giữa các bounded context, cùng một từ có thể mang nghĩa khác nhau. Catalog và Fulfillment không bắt buộc phải dùng chung một mô hình `Product`. Điều quan trọng là mỗi bên hiểu mô hình của mình và biết cách chuyển đổi hoặc trao đổi thông tin với bên kia.
+Across bounded contexts, the same word can carry different meanings. Catalog and Fulfillment do not have to share one `Product` model. What matters is that each side understands its model and knows how to translate or exchange information with the other.
 
-### 3.3. Dùng ngôn ngữ nghiệp vụ trong mã nguồn
+### 3.3. Use Business Language in Source Code
 
-Ngôn ngữ chung chỉ có giá trị khi xuất hiện trong công việc phát triển hằng ngày. Tên class, method, biến, event và test nên phản ánh khái niệm mà chuyên gia nghiệp vụ nhận ra.
+Ubiquitous Language only has value when it appears in daily development work. Class, method, variable, event, and test names should reflect concepts that domain experts recognize.
 
-Ví dụ, nếu nghiệp vụ phân biệt việc “ủy quyền thanh toán” và “thu tiền”, mã nguồn nên thể hiện hai hành vi riêng:
+For example, if the business distinguishes "authorizing payment" from "capturing money", the source code should express two separate behaviors:
 
 ```java
 public final class Payment {
     public void authorize() {
-        // Kiểm tra và yêu cầu bên cung cấp thanh toán ủy quyền giao dịch.
+        // Validate and request the payment provider to authorize the transaction.
     }
 
     public void capture() {
-        // Yêu cầu ghi nhận khoản tiền đã được ủy quyền.
+        // Request capture of the previously authorized funds.
     }
 }
 ```
 
-Tên `process()` không cho người đọc biết hành vi nào đang diễn ra. Tên `authorize()` và `capture()` làm rõ sự khác biệt nghiệp vụ, đồng thời giúp test diễn đạt được các tình huống tương ứng. Ví dụ mã chỉ minh họa cách đặt tên; điều kiện và vòng đời thực tế phải theo quy tắc của context Payment.
+The name `process()` does not tell readers which behavior is taking place. The names `authorize()` and `capture()` clarify the business distinction while helping tests express corresponding scenarios. The code example only illustrates naming; actual conditions and lifecycle must follow the Payment context's rules.
 
-### 3.4. Dùng ví dụ và quy tắc để kiểm tra định nghĩa
+### 3.4. Use Examples and Rules to Test Definitions
 
-Một định nghĩa có vẻ rõ ràng khi đọc riêng lẻ nhưng có thể thất bại trước tình huống thực tế. Hãy kiểm tra thuật ngữ bằng các trường hợp bình thường, ngoại lệ, biên và tình huống gây tranh luận.
+A definition that looks clear in isolation may fail against real scenarios. Test terms with normal cases, exceptions, edge cases, and debated scenarios.
 
-Với trạng thái “đơn đã xác nhận”, hãy hỏi:
+For the state "order confirmed", ask:
 
-- Đơn có thể được xác nhận khi chưa có kết quả thanh toán không?
-- Nếu thanh toán bị từ chối thì trạng thái đơn là gì?
-- Nếu kho không giữ được hàng thì ai quyết định bước tiếp theo?
-- Khách có thể hủy đơn ở thời điểm nào?
-- Nhân viên có thể xác nhận thủ công không, và hành động đó được ghi nhận ra sao?
+- Can an order be confirmed without a payment result?
+- If payment is declined, what is the order state?
+- If the warehouse cannot reserve stock, who decides the next step?
+- At what points can a customer cancel an order?
+- Can staff confirm manually, and how is that action recorded?
 
-Những câu hỏi này buộc đội ngũ nói về quy tắc thay vì chỉ tranh luận từ ngữ.
+These questions force the team to talk about rules rather than just arguing over words.
 
-### 3.5. Xem ngôn ngữ là một phần của mô hình đang phát triển
+### 3.5. Treat Language as Part of an Evolving Model
 
-Ngôn ngữ chung không phải bộ từ điển bất biến. Khi nhóm khám phá thêm quy tắc, tên gọi cũ có thể không còn phù hợp. Khi đó, cần cập nhật mô hình, mã nguồn, tài liệu, test và hợp đồng tích hợp có liên quan. Việc thay đổi thuật ngữ phải đi cùng việc xác nhận xem ý nghĩa nghiệp vụ có thay đổi hay chỉ có tên gọi thay đổi.
+Ubiquitous Language is not an immutable dictionary. As the team discovers more rules, old names may no longer fit. When that happens, update related models, source code, docs, tests, and integration contracts. Changing a term must go hand-in-hand with verifying whether business meaning changed or only the name changed.
 
-## 4. Quy trình giải quyết bất đồng ngôn ngữ
+## 4. Process for Resolving Language Disagreements
 
-Một quy trình ngắn gọn nhưng có kỷ luật giúp cuộc thảo luận tập trung vào nghiệp vụ và tạo ra kết quả có thể kiểm chứng.
+A short yet disciplined process keeps discussions focused on the business and produces verifiable results.
 
-### Bước 1: Thu thập cách dùng thực tế
+### Step 1: Collect Real Usage
 
-Ghi lại từ đang gây tranh luận và các câu nói nguyên văn trong bối cảnh công việc. Tìm ví dụ từ cuộc trao đổi, biểu mẫu, báo cáo, màn hình, quy trình vận hành, API hoặc mã nguồn hiện tại.
+Record the contested word and verbatim sentences from actual work contexts. Gather examples from conversations, forms, reports, screens, operational procedures, APIs, or current source code.
 
-Không chỉ hỏi “anh/chị định nghĩa từ này thế nào?”. Hãy hỏi “lần gần nhất anh/chị thực hiện việc này là khi nào?”, “điều gì đã xảy ra trước đó?” và “sau bước này ai làm gì?”. Tình huống cụ thể thường bộc lộ ý nghĩa thật tốt hơn định nghĩa trừu tượng.
+Do not only ask "how do you define this word?". Ask "when was the last time you did this?", "what happened right before?", and "after this step, who does what?". Concrete scenarios usually expose true meaning better than abstract definitions.
 
-### Bước 2: Đặt các cách hiểu cạnh nhau
+### Step 2: Place Interpretations Side by Side
 
-Tạo một bảng nhỏ để so sánh người sử dụng thuật ngữ, đối tượng được nói đến, điều kiện, hành động và kết quả. Đánh dấu phần giống nhau và phần khác nhau.
+Create a small table comparing who uses the term, which object is referred to, conditions, actions, and outcomes. Highlight similarities and differences.
 
-| Câu hỏi | Nhóm Ordering | Nhóm Payment |
+| Question | Ordering Team | Payment Team |
 |---|---|---|
-| “Đã xác nhận” nghĩa là gì? | Yêu cầu đặt hàng đã qua kiểm tra và được chấp nhận | Giao dịch đã được bên thanh toán chấp thuận |
-| Điều kiện chính | Thông tin đơn hợp lệ, mặt hàng có thể đặt | Nhà cung cấp thanh toán trả kết quả ủy quyền thành công |
-| Kết quả | Đơn chuyển sang trạng thái được chấp nhận | Giao dịch chuyển sang trạng thái đã được ủy quyền |
-| Trách nhiệm | Quản lý vòng đời đơn hàng | Quản lý vòng đời thanh toán |
+| What does "confirmed" mean? | Purchase request passed checks and was accepted | Transaction was approved by the payment provider |
+| Main condition | Order info valid, items orderable | Payment provider returns successful authorization |
+| Outcome | Order transitions to accepted state | Transaction transitions to authorized state |
+| Responsibility | Manage order lifecycle | Manage payment lifecycle |
 
-Nếu các bên đang mô tả hai sự kiện khác nhau, không nên cố ép chúng vào cùng một trạng thái. Hãy dùng tên riêng cho mỗi sự kiện và làm rõ quan hệ giữa chúng.
+If the sides are describing two different events, do not force them into the same state. Use separate names for each event and clarify the relationship between them.
 
-### Bước 3: Phân biệt bất đồng từ ngữ và bất đồng nghiệp vụ
+### Step 3: Distinguish Wording Disagreements from Business Disagreements
 
-Có ít nhất ba khả năng:
+There are at least three possibilities:
 
-1. **Cùng khái niệm, khác cách gọi:** có thể thống nhất một thuật ngữ ưu tiên và ghi nhận từ đồng nghĩa.
-2. **Khác khái niệm, vô tình dùng cùng từ:** cần đặt tên riêng và xác định ranh giới mô hình.
-3. **Chưa thống nhất quy tắc hoặc chính sách:** cần người có thẩm quyền nghiệp vụ quyết định quy tắc; đội phát triển không nên tự giải quyết bằng cách đổi tên.
+1. **Same concept, different phrasing:** agree on one preferred term and record synonyms.
+2. **Different concepts, accidentally using the same word:** give separate names and establish model boundaries.
+3. **Unresolved rule or policy:** a business authority must decide the rule; the development team should not try to solve it by renaming alone.
 
-Đôi khi bất đồng còn bắt nguồn từ việc hai nhóm đang sở hữu các phần khác nhau của một quy trình. Khi đó, cần làm rõ trách nhiệm và cách bàn giao giữa các nhóm, không chỉ sửa glossary.
+Sometimes a disagreement stems from two teams owning different parts of a workflow. In that case, clarify responsibilities and handoffs between teams, not just the glossary.
 
-### Bước 4: Xác định phạm vi bounded context
+### Step 4: Identify Bounded Context Scope
 
-Hỏi xem các bên có đang làm việc trong cùng một mô hình hay không. Nếu một thuật ngữ có ý nghĩa khác nhau do mục tiêu và quy tắc khác nhau, đó có thể là dấu hiệu của hai bounded context.
+Ask whether both sides are working within the same model. If a term carries different meanings due to different goals and rules, that may indicate two bounded contexts.
 
-Ví dụ, `Product` trong Catalog có tên hiển thị, mô tả, danh mục và nội dung tiếp thị. Trong Fulfillment, đơn vị cần xử lý có thể là `StockItem` hoặc `SKU`, gắn với kích thước, vị trí lưu kho và khả năng đóng gói. Catalog quan tâm khách chọn gì; Fulfillment quan tâm kho cần lấy và giao vật phẩm nào.
+For example, `Product` in Catalog has display name, description, categories, and marketing content. In Fulfillment, the unit to handle may be `StockItem` or `SKU`, tied to dimensions, warehouse location, and packability. Catalog cares what customers choose; Fulfillment cares which physical item the warehouse must pick and ship.
 
-Không nên tách bounded context chỉ vì hai nhóm dùng hai từ khác nhau. Cần xem xét cả quy tắc, trách nhiệm, vòng đời, quyền sở hữu dữ liệu và cách thay đổi mô hình. Ngược lại, cũng không nên ép hai mô hình thành một chỉ để giảm số lượng thuật ngữ.
+Do not split a bounded context solely because two teams use two different words. Consider rules, responsibilities, lifecycles, data ownership, and how models change. Conversely, do not force two models into one just to reduce the number of terms.
 
-### Bước 5: Chọn thuật ngữ và định nghĩa có thể kiểm chứng
+### Step 5: Choose Verifiable Terms and Definitions
 
-Trong phạm vi context đã xác định, chọn tên dễ hiểu với chuyên gia và đội phát triển. Định nghĩa nên trả lời được:
+Within the identified context scope, pick names easily understood by both experts and developers. A definition should answer:
 
-- Khái niệm này đại diện cho điều gì?
-- Nó thuộc context nào và ai chịu trách nhiệm?
-- Nó bắt đầu và kết thúc vòng đời khi nào?
-- Những quy tắc hoặc điều kiện nào áp dụng?
-- Ví dụ nào thuộc khái niệm này, và trường hợp nào không thuộc?
-- Các thuật ngữ gần nghĩa hoặc tên cũ nào cần nhận biết?
+- What does this concept represent?
+- Which context does it belong to and who is responsible for it?
+- When does its lifecycle begin and end?
+- Which rules or conditions apply?
+- Which examples belong to this concept, and which cases do not?
+- Which similar terms or legacy names must be recognized?
 
-Nếu chưa thể trả lời một số câu hỏi, hãy ghi rõ điều chưa được quyết định và người chịu trách nhiệm xác nhận. Đừng biến giả định của đội phát triển thành định nghĩa nghiệp vụ chính thức.
+If some questions cannot be answered yet, explicitly note what remains undecided and who is responsible for confirming. Do not turn development-team assumptions into official business definitions.
 
-### Bước 6: Cập nhật mô hình, mã nguồn và tài liệu
+### Step 6: Update Model, Source Code, and Documentation
 
-Sau khi thống nhất, cập nhật những nơi dùng thuật ngữ đó: sơ đồ miền, class và method, tên event, test, tài liệu hướng dẫn, màn hình, API hoặc schema tích hợp. Nếu đổi tên làm ảnh hưởng hệ thống đang hoạt động, cần có kế hoạch tương thích và chuyển đổi phù hợp.
+Once agreed, update places using that term: domain diagrams, classes and methods, event names, tests, guides, screens, APIs, or integration schemas. If renaming affects live systems, plan compatibility and migration appropriately.
 
-Một định nghĩa chỉ nằm trong biên bản họp sẽ nhanh chóng bị quên. Ngôn ngữ chung cần được thể hiện trong những tạo phẩm mà nhóm sử dụng để xây dựng và vận hành hệ thống.
+A definition sitting only in meeting minutes is quickly forgotten. Ubiquitous Language needs to be expressed in the artifacts the team uses to build and operate the system.
 
-### Bước 7: Kiểm chứng bằng tình huống và phản hồi
+### Step 7: Verify with Scenarios and Feedback
 
-Đọc lại định nghĩa cùng chuyên gia nghiệp vụ bằng các tình huống đã thu thập. Kiểm tra xem tên gọi trong mã nguồn có giúp người đọc hiểu đúng hành vi không. Khi có tình huống mới làm lộ ra mâu thuẫn, cập nhật mô hình và ghi nhận quyết định mới.
+Review definitions with domain experts using the collected scenarios. Check whether names in source code help readers understand behavior accurately. When a new scenario reveals a contradiction, update the model and record the new decision.
 
 ```mermaid
 flowchart TD
-    A[Phát hiện thuật ngữ gây tranh luận] --> B[Thu thập ví dụ thực tế]
-    B --> C[So sánh cách hiểu và quy tắc]
-    C --> D{Cùng khái niệm?}
-    D -->|Có| E[Thống nhất tên và định nghĩa]
-    D -->|Không| F[Phân biệt mô hình và phạm vi context]
-    F --> G{Khác biệt do chính sách?}
-    G -->|Có| H[Chuyên gia nghiệp vụ quyết định]
-    G -->|Không| I[Định nghĩa thuật ngữ riêng cho từng context]
+    A[Detect contested term] --> B[Collect real examples]
+    B --> C[Compare interpretations and rules]
+    C --> D{Same concept?}
+    D -->|Yes| E[Agree on name and definition]
+    D -->|No| F[Separate models and context scopes]
+    F --> G{Difference due to policy?}
+    G -->|Yes| H[Domain expert decides]
+    G -->|No| I[Define separate terms per context]
     H --> E
-    I --> J[Thống nhất hợp đồng trao đổi]
-    E --> K[Cập nhật mô hình, code, test, tài liệu]
+    I --> J[Agree on exchange contract]
+    E --> K[Update model, code, tests, docs]
     J --> K
-    K --> L[Kiểm chứng bằng tình huống thực tế]
+    K --> L[Verify with real scenarios]
 ```
 
-## 5. Ví dụ xuyên suốt: “đơn hàng đã xác nhận” trong thương mại điện tử
+## 5. End-to-End Example: "Confirmed Order" in E-Commerce
 
-Giả sử một doanh nghiệp có ba nhóm: Ordering tiếp nhận đơn, Payment xử lý thanh toán và Fulfillment chuẩn bị giao hàng. Trong cuộc họp, cả ba nhóm đều nói “đơn hàng đã xác nhận”. Khi nhóm phát triển hỏi thời điểm nào được xem là xác nhận, các câu trả lời khác nhau:
+Suppose a company has three teams: Ordering receives orders, Payment processes payments, and Fulfillment prepares shipments. In a meeting, all three teams say "confirmed order". When developers ask which moment counts as confirmed, the answers differ:
 
-- Ordering: khách đã gửi đơn và hệ thống kiểm tra các thông tin bắt buộc thành công.
-- Payment: giao dịch đã được nhà cung cấp thanh toán ủy quyền.
-- Fulfillment: kho đã giữ được số lượng hàng cần thiết và có thể bắt đầu chuẩn bị.
+- Ordering: the customer submitted the order and mandatory fields passed validation.
+- Payment: the transaction has been authorized by the payment provider.
+- Fulfillment: the warehouse has reserved the required quantity and can start preparing.
 
-Nếu dùng một trạng thái `CONFIRMED` chung cho cả ba ý nghĩa, hệ thống sẽ không thể diễn đạt rõ trường hợp đơn đã được tiếp nhận nhưng thanh toán chưa hoàn tất, hoặc thanh toán thành công nhưng kho chưa giữ được hàng.
+If one shared `CONFIRMED` status is used for all three meanings, the system cannot clearly express cases where an order was received yet payment has not completed, or payment succeeded yet the warehouse could not reserve stock.
 
-### 5.1. Làm rõ các khái niệm
+### 5.1. Clarifying the Concepts
 
-Sau khi trao đổi bằng tình huống cụ thể, các nhóm có thể thống nhất cách diễn đạt trong phạm vi của mình:
+After discussing concrete scenarios, the teams can agree on expressions within their own scopes:
 
-| Bounded Context | Thuật ngữ | Ý nghĩa |
+| Bounded Context | Term | Meaning |
 |---|---|---|
-| Ordering | `OrderPlaced` | Khách đã gửi yêu cầu đặt hàng và Ordering đã ghi nhận đơn |
-| Ordering | `OrderAccepted` | Đơn đã vượt qua các kiểm tra thuộc trách nhiệm Ordering |
-| Payment | `PaymentAuthorized` | Khoản thanh toán đã được ủy quyền theo kết quả của nhà cung cấp |
-| Payment | `PaymentCaptured` | Khoản tiền đã được ghi nhận/thu theo quy trình thanh toán |
-| Fulfillment | `InventoryReserved` | Số lượng hàng cần thiết đã được giữ cho đơn |
-| Fulfillment | `ShipmentPrepared` | Hàng đã được chuẩn bị theo quy trình giao hàng |
+| Ordering | `OrderPlaced` | Customer submitted a purchase request and Ordering recorded the order |
+| Ordering | `OrderAccepted` | Order passed validation checks under Ordering's responsibility |
+| Payment | `PaymentAuthorized` | Payment amount was authorized according to provider results |
+| Payment | `PaymentCaptured` | Funds were recorded/collected according to the payment workflow |
+| Fulfillment | `InventoryReserved` | Required stock quantity has been reserved for the order |
+| Fulfillment | `ShipmentPrepared` | Goods have been prepared according to the shipping workflow |
 
-Các tên trên chỉ là một mô hình minh họa. Một doanh nghiệp có thể có quy trình khác, chẳng hạn không cần ủy quyền trước khi ghi nhận tiền, hoặc cho phép giữ hàng trước khi thanh toán. Thuật ngữ cuối cùng phải phản ánh đúng chính sách thực tế.
+These names are merely an illustrative model. A business may have a different workflow, such as not requiring authorization before capturing funds, or allowing stock reservation before payment. Final terms must accurately reflect actual policy.
 
-### 5.2. Mô tả quan hệ giữa các sự kiện
+### 5.2. Describing Relationships Between Events
 
-Sau khi phân biệt khái niệm, các nhóm có thể mô tả luồng phối hợp như sau:
+After distinguishing concepts, the teams can describe the coordination flow as follows:
 
 ```mermaid
 sequenceDiagram
-    participant C as Khách hàng
+    participant C as Customer
     participant O as Ordering
     participant P as Payment
     participant F as Fulfillment
-    C->>O: Gửi yêu cầu đặt hàng
-    O-->>O: Kiểm tra và ghi nhận đơn
+    C->>O: Submit order request
+    O-->>O: Validate and record order
     O-->>P: OrderAccepted
-    P-->>P: Yêu cầu ủy quyền thanh toán
+    P-->>P: Request payment authorization
     P-->>F: PaymentAuthorized
-    F-->>F: Giữ hàng và chuẩn bị giao
+    F-->>F: Reserve stock and prepare shipment
     F-->>O: InventoryReserved
 ```
 
-Sơ đồ giúp làm rõ tên và thứ tự của các sự kiện trong một phương án. Hệ thống thật cần xác định rõ điều gì xảy ra nếu thanh toán thất bại, kho hết hàng, event đến trễ hoặc được gửi lặp lại. Những trường hợp đó là một phần của quy tắc và hợp đồng giữa các context.
+The diagram helps clarify event names and order in one design option. A real system must explicitly define what happens if payment fails, stock runs out, events arrive late, or events are delivered repeatedly. Those cases are part of the rules and contracts between contexts.
 
-### 5.3. Đặt tên trong mã nguồn theo ngôn ngữ của context
+### 5.3. Naming in Source Code by Context Language
 
-Ordering có thể biểu diễn hành vi tiếp nhận đơn bằng tên phù hợp với mô hình của mình:
+Ordering can represent its order-acceptance behavior using names fitting its model:
 
 ```java
 import java.util.UUID;
@@ -253,14 +253,14 @@ public final class Order {
     }
 
     public OrderAccepted accept() {
-        // Kiểm tra các điều kiện thuộc trách nhiệm của Ordering.
-        // Chuyển trạng thái đơn và tạo sự kiện OrderAccepted.
+        // Check conditions under Ordering's responsibility.
+        // Transition order status and create OrderAccepted event.
         return new OrderAccepted(id);
     }
 }
 ```
 
-Payment dùng thuật ngữ riêng cho hành vi thanh toán:
+Payment uses its own terms for payment behaviors:
 
 ```java
 import java.util.UUID;
@@ -276,143 +276,143 @@ public final class Payment {
     }
 
     public PaymentAuthorized authorize() {
-        // Kiểm tra trạng thái Payment và điều phối yêu cầu ủy quyền.
+        // Check Payment status and coordinate authorization request.
         return new PaymentAuthorized(id);
     }
 }
 ```
 
-Không nên đổi tên hành vi của Payment thành `confirmOrder()` chỉ để giống cách gọi ở Ordering. Mã nguồn cần diễn đạt trách nhiệm của context sở hữu hành vi. Khi tích hợp, hai bên thống nhất hợp đồng sự kiện hoặc API và chuyển đổi dữ liệu cần thiết.
+Do not rename Payment's behavior to `confirmOrder()` just to match Ordering's phrasing. Source code must express the responsibility of the context owning the behavior. When integrating, both sides agree on event or API contracts and translate data as needed.
 
-## 6. Giữ ngôn ngữ rõ ràng giữa các bounded context
+## 6. Keeping Language Clear Between Bounded Contexts
 
-Ngôn ngữ chung được duy trì bên trong từng bounded context. Khi các context trao đổi, đội ngũ cần làm rõ ý nghĩa của dữ liệu đi qua ranh giới. Có một số cách thường dùng.
+Ubiquitous Language is maintained inside each bounded context. When contexts communicate, the team needs to clarify the meaning of data crossing boundaries. Several common approaches apply.
 
-### 6.1. Context Map và hợp đồng tích hợp
+### 6.1. Context Map and Integration Contracts
 
-Context Map mô tả quan hệ giữa các context và giúp các nhóm biết ai cung cấp, ai tiêu thụ thông tin, mức độ phụ thuộc ra sao. Hợp đồng tích hợp cần định nghĩa tên trường, trạng thái, sự kiện, phiên bản và ý nghĩa nghiệp vụ của dữ liệu.
+A Context Map describes relationships between contexts and helps teams know who supplies information, who consumes it, and how strong dependencies are. Integration contracts must define field names, states, events, versions, and the business meaning of data.
 
-Một trường `status` trong API không nên chỉ được mô tả bằng danh sách giá trị. Hợp đồng cần giải thích mỗi giá trị biểu thị điều gì, điều kiện chuyển trạng thái, ai có quyền phát sinh và người tiêu thụ được phép suy luận điều gì từ nó.
+A `status` field in an API should not be described solely by a list of values. The contract must explain what each value signifies, state transition conditions, who may emit it, and what consumers are allowed to infer from it.
 
 ### 6.2. Published Language
 
-Published Language là ngôn ngữ trao đổi được công bố để nhiều context có thể hiểu hợp đồng tích hợp. Nó thường xuất hiện trong schema event, API hoặc thông điệp. Published Language cần ổn định và có định nghĩa rõ, nhưng không có nghĩa là mọi context phải dùng cùng cấu trúc nội bộ.
+Published Language is a documented exchange language allowing multiple contexts to understand integration contracts. It often appears in event schemas, APIs, or messages. A Published Language needs to be stable and clearly defined, though that does not mean every context must use the same internal structure.
 
-Ví dụ, sự kiện tích hợp `OrderAccepted` có thể mang `orderId`, thời điểm chấp nhận và các thông tin tối thiểu mà bên tiêu thụ cần. Payment không cần sử dụng nguyên lớp `Order` của Ordering; nó chỉ cần hiểu hợp đồng đã công bố.
+For example, the integration event `OrderAccepted` can carry `orderId`, acceptance timestamp, and minimal info needed by consumers. Payment does not need to use Ordering's exact `Order` class; it only needs to understand the published contract.
 
 ### 6.3. Anti-Corruption Layer
 
-Anti-Corruption Layer (ACL) là lớp chuyển đổi giúp mô hình nội bộ không bị chi phối bởi cách đặt tên, cấu trúc hoặc quy tắc của hệ thống bên ngoài. ACL đặc biệt hữu ích khi tích hợp với hệ thống cũ hoặc nhà cung cấp có mô hình không phù hợp với ngôn ngữ của context hiện tại.
+An Anti-Corruption Layer (ACL) is a translation layer preventing the internal model from being dominated by naming, structures, or rules of external systems. ACLs are especially useful when integrating with legacy systems or vendors whose models do not fit the current context's language.
 
-Ví dụ, hệ thống cũ gửi `status = 3`, trong đó giá trị 3 có nghĩa là “đã thu tiền”. ACL có thể chuyển đổi giá trị đó thành một kiểu và thuật ngữ rõ ràng trong mô hình Payment, đồng thời xử lý các giá trị không nhận diện được. Nhờ vậy, logic miền không phải rải rác các điều kiện phụ thuộc vào mã trạng thái của hệ thống ngoài.
+For instance, a legacy system sends `status = 3`, where value 3 means "payment captured". The ACL can translate that value into a clear type and term in the Payment model while handling unrecognized values. Thus, domain logic does not get littered with conditionals depending on external system status codes.
 
-### 6.4. Tránh chia sẻ mô hình chỉ vì muốn dùng chung từ
+### 6.4. Avoid Sharing Models Just to Share Words
 
-Việc hai context có cùng một thuật ngữ không chứng minh rằng chúng nên dùng chung một class hoặc một database schema. Mỗi context có thể cần dữ liệu, vòng đời và quy tắc khác nhau. Hãy chia sẻ hợp đồng ở ranh giới khi cần, còn mô hình nội bộ nên phục vụ trách nhiệm của chính context đó.
+Two contexts sharing a term does not prove they should share one class or one database schema. Each context may require different data, lifecycles, and rules. Share contracts at boundaries when needed, while keeping internal models focused on their own context's responsibilities.
 
-## 7. Duy trì ngôn ngữ chung trong công việc hằng ngày
+## 7. Maintaining Ubiquitous Language in Daily Work
 
-Một buổi workshop có thể giải quyết bất đồng trước mắt, nhưng ngôn ngữ chung chỉ bền vững khi được dùng trong các hoạt động thường xuyên.
+A workshop can resolve immediate disagreements, but Ubiquitous Language endures only when used in regular activities.
 
-### 7.1. Gắn thuật ngữ với tạo phẩm phát triển
+### 7.1. Tie Terms to Development Artifacts
 
-Khi viết user story, acceptance criteria, test, code review và tài liệu API, hãy dùng các thuật ngữ đã thống nhất. Nếu một yêu cầu sử dụng từ mới hoặc từ cũ với ý nghĩa khác, hãy đặt câu hỏi trước khi triển khai.
+When writing user stories, acceptance criteria, tests, code reviews, and API docs, use agreed terms. If a requirement uses a new word or uses an old word with a different meaning, ask questions before implementing.
 
-Test có thể giúp bảo vệ ý nghĩa của thuật ngữ. Ví dụ, test `cannot_accept_order_without_items` mô tả một quy tắc cụ thể hơn test `invalid_order`. Tên test tốt giúp người đọc hiểu hành vi được mong đợi và phát hiện khi định nghĩa nghiệp vụ thay đổi.
+Tests can help protect term meanings. For instance, test `cannot_accept_order_without_items` describes a concrete rule better than `invalid_order`. Good test names help readers understand expected behavior and spot when a business definition changes.
 
-### 7.2. Dùng ví dụ cụ thể trong refinement và review
+### 7.2. Use Concrete Examples in Refinement and Review
 
-Khi thảo luận một thuật ngữ, yêu cầu ít nhất một ví dụ bình thường và một ví dụ ngoại lệ. Có thể dùng Example Mapping, Event Storming hoặc các kỹ thuật workshop khác để khám phá sự kiện, quy tắc và câu hỏi chưa được giải đáp.
+When discussing a term, ask for at least one normal example and one exception example. You can use Example Mapping, Event Storming, or other workshop techniques to discover events, rules, and unanswered questions.
 
-Mục tiêu của workshop không phải tạo ra một danh sách từ đẹp. Kết quả cần làm rõ các sự kiện, hành vi, điều kiện và trách nhiệm mà hệ thống phải thể hiện.
+The goal of a workshop is not producing a nice list of words. Results must clarify the events, behaviors, conditions, and responsibilities the system must embody.
 
-### 7.3. Ghi nhận quyết định và người chịu trách nhiệm
+### 7.3. Record Decisions and Owners
 
-Với thuật ngữ có ảnh hưởng đến nhiều nhóm, hãy ghi rõ context, định nghĩa, ví dụ, người xác nhận nghiệp vụ, nơi dùng trong mã nguồn hoặc hợp đồng tích hợp và ngày cập nhật. Không nhất thiết phải tạo một tài liệu lớn; glossary hoặc trang tài liệu ngắn có cấu trúc rõ là đủ nếu đội ngũ thực sự duy trì nó.
+For terms affecting multiple teams, note the context, definition, examples, business confirmer, places used in code or integration contracts, and update date. You do not necessarily need a massive document; a structured glossary or short doc page is enough if the team actually maintains it.
 
-Khi có tranh chấp về chính sách, cần chỉ rõ ai có thẩm quyền quyết định. Đội phát triển có thể đề xuất mô hình và chỉ ra hệ quả kỹ thuật, nhưng không nên tự chọn một chính sách nghiệp vụ chỉ để làm cho tên gọi nhất quán.
+When policy disputes occur, identify who has decision authority. The development team can propose models and point out technical consequences, but should not unilaterally pick a business policy just to make names consistent.
 
-### 7.4. Xử lý thay đổi thuật ngữ có kiểm soát
+### 7.4. Handle Terminology Changes in a Controlled Way
 
-Khi một thuật ngữ thay đổi, xác định phạm vi ảnh hưởng: mã nguồn, dữ liệu đã lưu, API, event, dashboard, báo cáo, hướng dẫn vận hành và hệ thống bên ngoài. Với hợp đồng đang được tiêu thụ, có thể cần phiên bản mới, giai đoạn tương thích hoặc chuyển đổi dữ liệu.
+When a term changes, identify the blast radius: source code, stored data, APIs, events, dashboards, reports, operational guides, and external systems. For contracts actively consumed, you may need a new version, compatibility phase, or data migration.
 
-Không phải mọi lần đổi tên đều là thay đổi mô hình. Có trường hợp chỉ cần đổi từ cho rõ hơn; cũng có trường hợp việc phát hiện ra ý nghĩa mới buộc phải thay đổi trạng thái, quy tắc hoặc ranh giới context. Hãy ghi rõ loại thay đổi để kiểm thử đúng phạm vi.
+Not every rename is a model change. Sometimes wording just needs clarifying; other times discovering a new meaning forces changes to states, rules, or context boundaries. Note the type of change so testing covers the right scope.
 
-## 8. Mẫu ghi nhận thuật ngữ
+## 8. Term Recording Template
 
-Một mục glossary có thể dùng cấu trúc sau:
+A glossary entry can use the following structure:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| Thuật ngữ | Tên được ưu tiên sử dụng trong context |
-| Bounded Context | Phạm vi mà định nghĩa có hiệu lực |
-| Định nghĩa | Ý nghĩa nghiệp vụ ngắn gọn, rõ ràng |
-| Ví dụ | Tình huống cụ thể thuộc khái niệm |
-| Không bao gồm | Những trường hợp dễ nhầm nhưng không thuộc khái niệm |
-| Quy tắc liên quan | Điều kiện, hành vi, vòng đời hoặc invariant |
-| Từ đồng nghĩa/tên cũ | Các cách gọi cần nhận biết khi đọc tài liệu cũ |
-| Người xác nhận | Chuyên gia hoặc vai trò chịu trách nhiệm nghiệp vụ |
-| Nơi sử dụng | Mô hình, code, test, API hoặc event liên quan |
-| Trạng thái | Đang đề xuất, đã thống nhất hoặc cần xem xét lại |
+| Term | Preferred name used in the context |
+| Bounded Context | Scope where the definition is valid |
+| Definition | Concise, clear business meaning |
+| Examples | Concrete scenarios belonging to the concept |
+| Exclusions | Easily confused cases not belonging to the concept |
+| Related rules | Conditions, behaviors, lifecycles, or invariants |
+| Synonyms / legacy names | Phrasings to recognize when reading old documents |
+| Confirmed by | Expert or role responsible for business confirmation |
+| Where used | Related model, code, tests, APIs, or events |
+| Status | Proposed, agreed, or under review |
 
-Ví dụ:
+Example:
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 |---|---|
-| Thuật ngữ | `PaymentAuthorized` |
+| Term | `PaymentAuthorized` |
 | Bounded Context | Payment |
-| Định nghĩa | Nhà cung cấp thanh toán đã chấp thuận yêu cầu ủy quyền cho giao dịch |
-| Ví dụ | Giao dịch thẻ được cấp quyền với mã tham chiếu từ nhà cung cấp |
-| Không bao gồm | Tiền đã được ghi nhận/thu thành công; hàng đã được giữ trong kho |
-| Quy tắc liên quan | Chỉ phát sinh sau khi nhận và xác thực kết quả ủy quyền |
-| Từ đồng nghĩa/tên cũ | “Thanh toán xác nhận” — cách gọi cũ, không còn được ưu tiên |
-| Người xác nhận | Đại diện nghiệp vụ Payment |
-| Nơi sử dụng | `Payment.authorize()`, event `PaymentAuthorized`, test của Payment |
-| Trạng thái | Đã thống nhất |
+| Definition | Payment provider has approved the authorization request for the transaction |
+| Examples | Card transaction authorized with a provider reference code |
+| Exclusions | Funds already collected/captured; inventory already reserved in warehouse |
+| Related rules | Emitted only after receiving and validating authorization result |
+| Synonyms / legacy names | "Payment confirmed" — legacy phrasing, no longer preferred |
+| Confirmed by | Payment business representative |
+| Where used | `Payment.authorize()`, event `PaymentAuthorized`, Payment tests |
+| Status | Agreed |
 
-Mục glossary là công cụ hỗ trợ trao đổi. Nó không thay thế mô hình, quy tắc thực thi hoặc hợp đồng tích hợp. Khi định nghĩa mâu thuẫn với hành vi thực tế, nhóm cần điều tra và cập nhật mô hình thay vì chỉ sửa câu chữ trong bảng.
+Glossary entries are communication tools. They do not replace models, executable rules, or integration contracts. When a definition contradicts actual behavior, the team must investigate and update the model rather than merely editing wording in the table.
 
-## 9. Những sai lầm cần tránh
+## 9. Mistakes to Avoid
 
-- **Bỏ phiếu chọn từ mà không phân tích ý nghĩa:** từ được nhiều người thích chưa chắc mô tả đúng nghiệp vụ.
-- **Ép toàn doanh nghiệp dùng một mô hình duy nhất:** các bounded context có thể cần cách diễn đạt riêng cho cùng một khái niệm rộng.
-- **Dùng glossary thay cho trao đổi:** tài liệu không thể tự giải quyết các chính sách chưa được chuyên gia thống nhất.
-- **Chỉ đổi tên class mà không đổi quy tắc:** mã nguồn có thể trông rõ hơn nhưng hành vi vẫn giữ sự mơ hồ ban đầu.
-- **Để thuật ngữ chỉ tồn tại trong tài liệu:** nếu code, test và API dùng tên khác, đội ngũ sẽ tiếp tục có nhiều nguồn diễn giải.
-- **Dùng từ kỹ thuật thay cho khái niệm nghiệp vụ:** tên như `Data`, `Info`, `Process` hoặc `Manager` thường không giúp người đọc hiểu trách nhiệm miền.
-- **Gộp các trạng thái khác nhau:** `OrderAccepted`, `PaymentAuthorized` và `InventoryReserved` không thể thay thế nhau chỉ vì đều được gọi nôm na là “đã xác nhận”.
-- **Bỏ qua hệ thống cũ và nhóm tích hợp:** thuật ngữ mới cần được ánh xạ rõ ràng khi dữ liệu đi qua ranh giới.
-- **Không xem lại quyết định:** mô hình và ngôn ngữ cần tiến hóa khi nghiệp vụ thay đổi hoặc khi ví dụ mới làm lộ ra mâu thuẫn.
+- **Voting on words without analyzing meaning:** a word liked by more people does not necessarily describe the business accurately.
+- **Forcing the whole enterprise to use one single model:** bounded contexts may need separate phrasings for the same broad concept.
+- **Using a glossary instead of conversation:** documents cannot resolve policies that experts have not agreed upon.
+- **Renaming classes without changing rules:** code may look cleaner while behavior retains the original ambiguity.
+- **Letting terms exist only in docs:** if code, tests, and APIs use different names, the team continues having multiple interpretations.
+- **Using technical words instead of business concepts:** names like `Data`, `Info`, `Process`, or `Manager` rarely help readers understand domain responsibilities.
+- **Merging distinct states:** `OrderAccepted`, `PaymentAuthorized`, and `InventoryReserved` cannot substitute for one another just because all are casually called "confirmed".
+- **Ignoring legacy systems and integration teams:** new terms must be explicitly mapped when data crosses boundaries.
+- **Failing to revisit decisions:** models and language must evolve when the business changes or new examples expose contradictions.
 
-## 10. Checklist cho một buổi giải quyết bất đồng
+## 10. Checklist for a Disagreement Resolution Session
 
-Trước khi kết thúc buổi trao đổi, hãy kiểm tra:
+Before wrapping up a discussion, check:
 
-- [ ] Đã xác định từ hoặc cụm từ gây tranh luận và bối cảnh sử dụng thực tế.
-- [ ] Các nhóm đã đưa ra ví dụ, tình huống ngoại lệ và quy tắc liên quan.
-- [ ] Đã phân biệt bất đồng từ ngữ với bất đồng chính sách hoặc trách nhiệm.
-- [ ] Đã xác định thuật ngữ thuộc bounded context nào.
-- [ ] Định nghĩa có ranh giới rõ: bao gồm điều gì và không bao gồm điều gì.
-- [ ] Có người chịu trách nhiệm xác nhận quyết định nghiệp vụ.
-- [ ] Đã xác định nơi cần cập nhật trong mô hình, code, test, tài liệu và hợp đồng tích hợp.
-- [ ] Các bên đã kiểm tra lại định nghĩa bằng tình huống thực tế.
-- [ ] Những điểm chưa thống nhất được ghi lại cùng người phụ trách và bước tiếp theo.
+- [ ] Contested word or phrase and actual usage context have been identified.
+- [ ] Teams have provided examples, exception scenarios, and related rules.
+- [ ] Wording disagreements have been separated from policy or responsibility disagreements.
+- [ ] Which bounded context the term belongs to has been identified.
+- [ ] Definition has clear boundaries: what is included and what is excluded.
+- [ ] Someone is responsible for confirming business decisions.
+- [ ] Places needing updates in model, code, tests, docs, and integration contracts are identified.
+- [ ] Sides have re-verified the definition against real scenarios.
+- [ ] Unresolved points are recorded along with owners and next steps.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao hai nhóm cùng dùng một từ vẫn có thể hiểu khác nhau về nghiệp vụ?
-2. Phân biệt trường hợp nhiều từ cùng chỉ một khái niệm với trường hợp một từ chỉ nhiều khái niệm như thế nào?
-3. Vì sao cần xác định bounded context trước khi quyết định một thuật ngữ có phải dùng chung hay không?
-4. Khi nào bất đồng ngôn ngữ thực chất là bất đồng về chính sách nghiệp vụ?
-5. Vì sao cần dùng ví dụ và tình huống ngoại lệ để kiểm tra định nghĩa?
-6. Ubiquitous Language cần xuất hiện ở những phần nào trong quá trình phát triển phần mềm?
-7. Published Language và Anti-Corruption Layer giúp các bounded context trao đổi mà vẫn giữ được mô hình riêng như thế nào?
-8. Khi đổi tên một thuật ngữ trong API hoặc domain event, cần xem xét những ảnh hưởng nào?
-9. Một glossary tốt cần những thông tin gì để giúp đội ngũ ra quyết định?
-10. Nếu Ordering và Payment cùng dùng từ “đã xác nhận” cho hai sự kiện khác nhau, bạn sẽ tổ chức lại mô hình và hợp đồng tích hợp ra sao?
+1. Why can two teams using the same word still understand the business differently?
+2. How do you distinguish multiple words referring to one concept from one word referring to multiple concepts?
+3. Why is it necessary to identify the bounded context before deciding whether a term must be shared?
+4. When is a language disagreement actually a disagreement about business policy?
+5. Why should examples and exception scenarios be used to test definitions?
+6. In which parts of software development should Ubiquitous Language appear?
+7. How do Published Language and Anti-Corruption Layers help bounded contexts communicate while preserving separate models?
+8. When renaming a term in an API or domain event, what impacts need to be evaluated?
+9. What information does a good glossary need to help the team make decisions?
+10. If Ordering and Payment both use the word "confirmed" for two different events, how would you reorganize the model and integration contracts?
 
-## Kết luận
+## Conclusion
 
-Giải quyết bất đồng ngôn ngữ bắt đầu bằng việc tìm hiểu cách các nhóm thực sự làm việc, sau đó làm rõ khái niệm, quy tắc và phạm vi của chúng. Nếu các bên chỉ khác cách gọi cho cùng một khái niệm, hãy thống nhất thuật ngữ trong bounded context. Nếu cùng một từ đang đại diện cho các khái niệm hoặc chính sách khác nhau, hãy làm rõ mô hình và trách nhiệm thay vì ép chúng vào một tên chung.
+Resolving language disagreements starts with understanding how teams actually work, then clarifying concepts, rules, and their scopes. If sides only differ in phrasing for the same concept, unify the term within the bounded context. If the same word represents different concepts or policies, clarify the models and responsibilities rather than forcing them into a shared name.
 
-Ngôn ngữ chung chỉ thực sự hữu ích khi chuyên gia nghiệp vụ và đội phát triển cùng sử dụng nó trong trao đổi, mô hình, mã nguồn, test và hợp đồng tích hợp. Khi thuật ngữ được kiểm chứng bằng tình huống thực tế và được cập nhật cùng mô hình, đội ngũ có thể giảm hiểu nhầm, phát hiện ranh giới nghiệp vụ sớm hơn và thay đổi phần mềm với sự tự tin cao hơn.
+Ubiquitous Language is only truly useful when domain experts and the development team use it together in communication, models, source code, tests, and integration contracts. When terms are verified with real scenarios and updated alongside the model, the team reduces misunderstandings, detects business boundaries earlier, and changes software with greater confidence.

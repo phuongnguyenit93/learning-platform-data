@@ -1,10 +1,10 @@
-# Sinh mã client và server từ DSL API
+# Client and Server Code Generation from API DSLs
 
-Một DSL (*Domain-Specific Language*) mô tả API có thể định nghĩa endpoint, operation, kiểu dữ liệu, tham số, request, response, lỗi và các quy tắc bảo mật. Từ một hợp đồng API như vậy, hệ thống có thể sinh mã cho cả phía client và server.
+A Domain-Specific Language (DSL) describing an API can define endpoints, operations, data types, parameters, requests, responses, errors, and security rules. From such an API contract, the system can generate code for both the client and server sides.
 
-**Sinh mã client và server** (*client/server code generation*) là quá trình chuyển định nghĩa API ở mức mô hình hoặc hợp đồng thành mã nguồn có thể sử dụng trong ứng dụng. Phía client thường nhận được SDK để gọi API bằng các hàm và kiểu dữ liệu thuận tiện. Phía server thường nhận được interface, route handler skeleton, DTO, validator, serializer hoặc adapter để triển khai nghiệp vụ.
+**Client and server code generation** is the process of transforming a model-level or contract-level API definition into source code usable directly in applications. The client side typically receives an SDK to call the API with convenient functions and data types. The server side typically receives interfaces, route handler skeletons, DTOs, validators, serializers, or adapters to implement business logic.
 
-Ví dụ, một DSL có thể mô tả operation lấy thông tin khách hàng:
+For example, a DSL can describe an operation to retrieve customer information:
 
 ```text
 api CustomerService version "v1" {
@@ -18,126 +18,126 @@ api CustomerService version "v1" {
 }
 ```
 
-Từ hợp đồng này, generator có thể tạo hàm client getCustomerById, kiểu Customer, request builder và interface server để triển khai thao tác lấy khách hàng. Cả hai phía dùng chung contract nên giảm nguy cơ client gửi sai kiểu hoặc server trả response không đúng cấu trúc đã công bố.
+From this contract, the generator can produce the client function `getCustomerById`, the `Customer` type, a request builder, and a server interface for implementing the customer lookup operation. Both sides share the same contract, reducing the risk of clients sending wrong types or servers returning responses that violate the published structure.
 
-Code generation không tự tạo ra toàn bộ nghiệp vụ. Nó tạo phần mã có thể suy ra từ hợp đồng, còn logic như truy vấn database, tính giá, kiểm tra chính sách hoặc gọi hệ thống khác thường do developer triển khai.
+Code generation does not automatically produce all business logic. It generates the code derivable from the contract, while logic such as database queries, pricing calculations, policy checks, or external service calls is typically implemented by developers.
 
-## 1. Vì sao cần sinh mã từ DSL API?
+## 1. Why Generate Code from an API DSL?
 
-Nếu mỗi đội tự viết client và server theo tài liệu thủ công, contract dễ bị lệch:
+If each team writes clients and servers manually from documentation, contracts easily drift:
 
-- Client dùng tên field khác server.
-- Kiểu dữ liệu hoặc nullability không thống nhất.
-- Path hoặc HTTP method bị sai.
-- Mã lỗi không được xử lý đồng nhất.
-- Một bên cập nhật API nhưng bên còn lại chưa cập nhật.
-- Tài liệu mô tả một behavior nhưng implementation làm khác.
+- Clients use different field names than the server.
+- Data types or nullability are inconsistent.
+- Paths or HTTP methods are wrong.
+- Error codes are not handled uniformly.
+- One side updates the API while the other has not yet updated.
+- Documentation describes one behavior while the implementation does another.
 
-Sinh mã từ một nguồn contract chung giúp giảm công việc lặp và tạo ra một quy ước nhất quán.
+Generating code from a single shared contract source reduces repetitive work and establishes consistent conventions.
 
-Các lợi ích chính:
+Key benefits:
 
-1. **Giảm sai khác giữa client và server:** hai phía được tạo từ cùng API model.
-2. **Tăng tốc phát triển:** không phải viết lặp DTO, request builder, route declarations và serializer.
-3. **Kiểm tra kiểu sớm:** lỗi kiểu hoặc thiếu field có thể được phát hiện lúc compile.
-4. **Chuẩn hóa giao tiếp:** path, method, header, status code và payload được tạo theo cùng quy tắc.
-5. **Hỗ trợ nhiều ngôn ngữ:** một contract có thể sinh SDK cho Java, Kotlin, TypeScript, Python hoặc các ngôn ngữ khác.
-6. **Dễ cập nhật:** thay đổi contract có thể sinh lại các artifact liên quan.
-7. **Tạo tài liệu nhất quán:** schema và operation descriptions có thể được tái sử dụng trong docs.
+1. **Reduced client-server mismatch:** both sides are generated from the same API model.
+2. **Faster development:** eliminates writing repetitive DTOs, request builders, route declarations, and serializers.
+3. **Early type checking:** type errors or missing fields can be caught at compile time.
+4. **Standardized communication:** paths, methods, headers, status codes, and payloads follow uniform rules.
+5. **Multi-language support:** one contract can generate SDKs for Java, Kotlin, TypeScript, Python, or other languages.
+6. **Easier updates:** contract changes can regenerate related artifacts.
+7. **Consistent documentation:** schemas and operation descriptions can be reused in docs.
 
-Code generation có giá trị nhất khi API contract là nguồn thông tin có thẩm quyền và được quản lý phiên bản. Nếu contract không phản ánh implementation thực tế, generator chỉ tạo ra nhiều mã nhất quán với một mô tả sai.
+Code generation is most valuable when the API contract is the authoritative source of truth and is properly versioned. If the contract does not reflect actual implementation behavior, the generator only produces lots of code consistent with a wrong description.
 
-## 2. Contract-first và code-first
+## 2. Contract-First vs. Code-First
 
-Có hai hướng thường gặp để xác định API.
+There are two common approaches to defining an API.
 
 ### Contract-first
 
-Nhóm thiết kế API contract trước. Contract mô tả operation, request, response, kiểu dữ liệu và các quy tắc giao tiếp. Sau đó generator tạo client SDK và server scaffolding.
+The team designs the API contract first. The contract describes operations, requests, responses, data types, and communication rules. Afterward, generators produce client SDKs and server scaffolding.
 
-Ưu điểm:
+Advantages:
 
-- Client và server có thể phát triển song song.
-- Contract có thể được review độc lập với implementation.
-- Có thể kiểm tra compatibility trước khi deploy.
-- Nhiều ngôn ngữ có thể dùng chung một định nghĩa.
+- Client and server can be developed in parallel.
+- Contracts can be reviewed independently of implementation.
+- Compatibility can be checked prior to deployment.
+- Multiple languages can share one definition.
 
 ### Code-first
 
-Nhóm viết server code trước, sau đó dùng reflection, annotation hoặc framework metadata để sinh contract và client.
+The team writes server code first, then uses reflection, annotations, or framework metadata to generate contracts and clients.
 
-Ưu điểm:
+Advantages:
 
-- Tận dụng type system và framework hiện có.
-- Có thể giảm việc khai báo trùng.
-- Phù hợp với dự án đã có implementation.
+- Leverages existing type systems and frameworks.
+- Can reduce duplicate declarations.
+- Fits projects with existing implementations.
 
-Rủi ro là contract công khai có thể vô tình phụ thuộc vào chi tiết nội bộ của server, hoặc thay đổi code implementation làm API thay đổi ngoài ý muốn.
+The risk is that public contracts may unintentionally depend on internal server details, or implementation changes may inadvertently alter the API.
 
-### DSL API như nguồn hợp đồng
+### API DSL as contract source
 
-Một DSL riêng có thể áp dụng contract-first nhưng bổ sung khái niệm nghiệp vụ, policy và constraint mà IDL tổng quát không biểu diễn trực tiếp.
+A dedicated DSL can follow contract-first while adding business concepts, policies, and constraints that general-purpose IDLs cannot express directly.
 
-Ví dụ, ngoài kiểu dữ liệu, DSL có thể mô tả:
+For example, beyond data types, a DSL can describe:
 
-- Field nào bắt buộc.
-- Operation nào cần role cụ thể.
-- Giá trị nào bị giới hạn.
-- Response nào có thể null.
-- Operation nào có tác dụng phụ.
-- API nào cần idempotency key.
-- Những version nào còn được hỗ trợ.
+- Which fields are required.
+- Which operations require specific roles.
+- Which values are bounded.
+- Which responses can be `null`.
+- Which operations have side effects.
+- Which APIs require an idempotency key.
+- Which versions remain supported.
 
-## 3. Kiến trúc tổng quát của code generator
+## 3. Overall Architecture of a Code Generator
 
-Một generator thường có nhiều giai đoạn. Nó không nên chuyển trực tiếp từng dòng DSL thành chuỗi code đích mà không có mô hình trung gian.
+A generator typically has multiple stages. It should not convert each DSL line directly into target code strings without an intermediate model.
 
 ```mermaid
 flowchart TD
-    A["DSL API contract"] --> B["Lexer và parser"]
+    A["DSL API contract"] --> B["Lexer and parser"]
     B --> C["AST"]
     C --> D["Semantic analysis"]
     D --> E["API intermediate representation"]
-    E --> F["Validation và normalization"]
+    E --> F["Validation and normalization"]
     F --> G["Client generator"]
     F --> H["Server generator"]
     G --> I["Client SDK source"]
-    H --> J["Server interfaces và stubs"]
+    H --> J["Server interfaces and stubs"]
     I --> K["Build / compile"]
     J --> K
     K --> L["Generated artifacts"]
 ```
 
-Các giai đoạn:
+Stages:
 
-1. Parse DSL thành AST.
-2. Kiểm tra tên, kiểu, tham chiếu và quy tắc API.
-3. Chuyển AST thành API IR (*intermediate representation*).
-4. Chuẩn hóa defaults và các metadata.
-5. Chạy generator cho từng target.
-6. Ghi source files và manifest.
-7. Compile hoặc kiểm tra output nếu pipeline yêu cầu.
+1. Parse the DSL into an AST.
+2. Check names, types, references, and API rules.
+3. Lower the AST into an API IR (*intermediate representation*).
+4. Normalize defaults and metadata.
+5. Run generators for each target.
+6. Write source files and manifests.
+7. Compile or verify outputs if required by the pipeline.
 
-API IR giúp tách semantics của DSL khỏi từng ngôn ngữ đích. Generator Java và TypeScript có thể dùng cùng một mô hình operation mà không cần tự phân tích lại grammar.
+An API IR decouples DSL semantics from individual target languages. Java and TypeScript generators can consume the same operation model without re-parsing the grammar.
 
-## 4. Định nghĩa API trong DSL
+## 4. Defining APIs in a DSL
 
-Một API contract có thể gồm các thành phần:
+An API contract may consist of:
 
-- Service hoặc API namespace.
+- Service or API namespace.
 - Version.
-- Operation.
-- Transport method.
-- Path hoặc topic.
-- Path, query, header và body parameters.
-- Request và response schema.
-- Error model.
-- Authentication và authorization metadata.
-- Pagination, filtering và sorting.
-- Timeout, retry và idempotency rules.
+- Operations.
+- Transport methods.
+- Paths or topics.
+- Path, query, header, and body parameters.
+- Request and response schemas.
+- Error models.
+- Authentication and authorization metadata.
+- Pagination, filtering, and sorting.
+- Timeout, retry, and idempotency rules.
 - Documentation metadata.
 
-Ví dụ:
+Example:
 
 ```text
 api Inventory version "v2" {
@@ -160,25 +160,25 @@ api Inventory version "v2" {
 }
 ```
 
-Cú pháp cụ thể phụ thuộc DSL. Điều quan trọng là contract phải mô tả đầy đủ thông tin cần cho cả client lẫn server.
+Exact syntax depends on the DSL. What matters is that the contract describes all information needed by both client and server.
 
 ### Operation identity
 
-Mỗi operation cần có định danh ổn định. Tên hàm client có thể được đổi theo naming convention của target language, nhưng operation identity trong contract nên giữ nguyên để hỗ trợ diff, telemetry và compatibility analysis.
+Each operation needs a stable identifier. Client function names may be adapted to the target language's naming convention, while the operation identity in the contract should stay stable to support diffs, telemetry, and compatibility analysis.
 
-## 5. AST và API intermediate representation
+## 5. AST and API Intermediate Representation
 
-AST phản ánh cấu trúc cú pháp mà người viết đã khai báo. API IR biểu diễn semantics đã được phân tích và chuẩn hóa.
+The AST reflects the syntactic structure declared by the author. The API IR represents the analyzed and normalized semantics.
 
-Ví dụ AST có thể chứa:
+For example, the AST may contain:
 
-- Node khai báo service.
-- Node operation.
-- Type reference.
-- Literal và expression.
-- Annotation hoặc metadata.
+- Service declaration nodes.
+- Operation nodes.
+- Type references.
+- Literals and expressions.
+- Annotations or metadata.
 
-API IR có thể chuyển thành mô hình đã giải quyết đầy đủ:
+The API IR can transform this into a fully resolved model:
 
 ```text
 ApiModel {
@@ -197,64 +197,64 @@ ApiModel {
 }
 ```
 
-IR nên độc lập với cú pháp nguồn và target language. Nhờ đó, generator có thể hỗ trợ nhiều syntax version hoặc nhiều backend từ cùng một contract model.
+The IR should be independent of both source syntax and target languages. Consequently, generators can support multiple syntax versions or multiple backends from a single contract model.
 
-### Vì sao cần semantic analysis?
+### Why is semantic analysis needed?
 
-Parser có thể xác nhận cú pháp hợp lệ nhưng chưa biết:
+A parser can verify syntax is valid, yet does not yet know:
 
-- Type Customer có được khai báo không.
-- UUID có phải type hợp lệ không.
-- Parameter customerId có khớp placeholder trong path không.
-- Operation có hai response status trùng nhau không.
-- Request body có được dùng với method theo policy không.
-- Type graph có vòng lặp không được hỗ trợ không.
+- Whether type `Customer` is declared.
+- Whether `UUID` is a valid type.
+- Whether parameter `customerId` matches a placeholder in the path.
+- Whether an operation has duplicate response statuses.
+- Whether a request body is allowed with the method per policy.
+- Whether a type graph has unsupported cycles.
 
-Semantic analysis giải quyết các tham chiếu và quy tắc này trước khi sinh code.
+Semantic analysis resolves these references and rules prior to code generation.
 
-## 6. Type system và ánh xạ kiểu sang ngôn ngữ đích
+## 6. Type Systems and Type Mapping to Target Languages
 
-Một API DSL thường có type system riêng. Generator cần ánh xạ từng kiểu sang kiểu tương ứng của target language.
+An API DSL typically has its own type system. The generator must map each type to the corresponding target language type.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Kiểu trong DSL | Java | TypeScript |
+| DSL type | Java | TypeScript |
 |---|---|---|
 | String | String | string |
 | Boolean | boolean | boolean |
-| Integer | long hoặc BigInteger theo range | number hoặc bigint |
-| Decimal | BigDecimal | number hoặc decimal library |
-| UUID | UUID | string hoặc UUID wrapper |
-| Date | LocalDate | string hoặc Date wrapper |
-| DateTime | Instant | string hoặc Date |
+| Integer | long or BigInteger by range | number or bigint |
+| Decimal | BigDecimal | number or decimal library |
+| UUID | UUID | string or UUID wrapper |
+| Date | LocalDate | string or Date wrapper |
+| DateTime | Instant | string or Date |
 | List<T> | List<T> | T[] |
-| Map<K,V> | Map<K,V> | Map<K,V> hoặc Record |
-| Optional<T> | Optional<T> | T hoặc undefined/null theo contract |
+| Map<K,V> | Map<K,V> | Map<K,V> or Record |
+| Optional<T> | Optional<T> | T or undefined/null per contract |
 
-Không phải ánh xạ nào cũng một-một. Ví dụ, JavaScript number không biểu diễn chính xác mọi số nguyên lớn. Nếu DSL hỗ trợ integer 64-bit, generator TypeScript cần quyết định dùng bigint, string hoặc một wrapper có serialization phù hợp.
+Not all mappings are one-to-one. For instance, JavaScript `number` cannot represent all large integers accurately. If the DSL supports 64-bit integers, the TypeScript generator must decide between `bigint`, `string`, or a wrapper with appropriate serialization.
 
-### Range và precision
+### Range and precision
 
-Type mapping cần giữ semantics của DSL:
+Type mapping must preserve DSL semantics:
 
-- Integer có giới hạn min/max.
-- Decimal có precision và scale.
-- DateTime có timezone semantics.
-- UUID có format cụ thể.
-- Binary có encoding quy định.
-- Enum có tập giá trị hợp lệ.
+- Integers have `min`/`max` bounds.
+- Decimals have precision and scale.
+- DateTime has timezone semantics.
+- UUID has a specific format.
+- Binary has defined encoding.
+- Enums have valid value sets.
 
-Không nên chỉ ánh xạ dựa trên tên kiểu. Generator cần xét cả constraint và cách serialize.
+Do not map purely based on type names. Generators must consider both constraints and serialization.
 
-## 7. Optional, nullable và default values
+## 7. Optional, Nullable, and Default Values
 
-Ba khái niệm này cần được phân biệt:
+These three concepts must be distinguished:
 
-- **Optional:** client có thể không gửi field hoặc parameter.
-- **Nullable:** field có thể được gửi với giá trị null.
-- **Default:** server hoặc contract cung cấp giá trị khi field không được chỉ định.
+- **Optional:** the client may omit sending the field or parameter.
+- **Nullable:** the field may be sent with a `null` value.
+- **Default:** the server or contract supplies a value when the field is unspecified.
 
-Ví dụ:
+Example:
 
 ```text
 type SearchRequest {
@@ -265,28 +265,28 @@ type SearchRequest {
 }
 ```
 
-Cú pháp minh họa trên cần có semantics rõ: cursor có thể bị bỏ qua, description có thể mang null, limit có default 20. Nếu target language không phân biệt được các trạng thái này bằng kiểu thông thường, generator có thể cần wrapper hoặc metadata bổ sung.
+The illustrative syntax above requires clear semantics: `cursor` can be omitted, `description` can hold `null`, and `limit` defaults to `20`. If a target language cannot distinguish these states with ordinary types, the generator may need wrappers or extra metadata.
 
-Việc bỏ field trong JSON không luôn tương đương với gửi null. Client generator cần giữ đúng contract để server phân biệt absent và explicit null khi điều đó có ý nghĩa.
+Omitting a field in JSON is not always equivalent to sending `null`. Client generators must preserve the contract so the server can distinguish absent from explicit `null` when meaningful.
 
-## 8. Sinh client SDK
+## 8. Generating Client SDKs
 
-Client SDK giúp ứng dụng gọi API bằng các method và type an toàn hơn so với tự tạo URL, JSON và HTTP request.
+Client SDKs enable applications to call APIs using type-safe methods and models rather than assembling URLs, JSON, and HTTP requests manually.
 
-Một client generator thường tạo:
+A client generator typically produces:
 
-- API client hoặc service class.
-- Method cho từng operation.
-- Request model.
-- Response model.
-- Enum và shared types.
+- API client or service classes.
+- Methods for each operation.
+- Request models.
+- Response models.
+- Enums and shared types.
 - HTTP transport abstraction.
 - Authentication hooks.
 - Error types.
 - Serialization/deserialization code.
-- Pagination helpers nếu contract hỗ trợ.
+- Pagination helpers if supported by the contract.
 
-Ví dụ, operation DSL:
+For example, DSL operation:
 
 ```text
 get Customer byId(customerId: UUID) {
@@ -295,7 +295,7 @@ get Customer byId(customerId: UUID) {
 }
 ```
 
-Có thể sinh API client Java:
+Can generate a Java API client:
 
 ```java
 public interface CustomerApi {
@@ -303,7 +303,7 @@ public interface CustomerApi {
 }
 ```
 
-Với HTTP implementation, generator có thể tạo method xây dựng request:
+With an HTTP implementation, the generator can produce a request-building method:
 
 ```java
 public final class CustomerApiClient implements CustomerApi {
@@ -321,36 +321,36 @@ public final class CustomerApiClient implements CustomerApi {
 }
 ```
 
-Đây là ví dụ rút gọn. SDK thực tế cần xử lý base URL, headers, query parameters, timeout, authentication, error mapping, cancellation và serialization.
+This is a simplified example. A real SDK must handle base URLs, headers, query parameters, timeouts, authentication, error mapping, cancellation, and serialization.
 
 ### Client ergonomics
 
-Generator nên tạo API dễ dùng và phù hợp idiom của ngôn ngữ. Ví dụ:
+Generators should produce APIs that are ergonomic and idiomatic for the target language. For example:
 
-- Java có thể dùng builder cho request phức tạp.
-- Kotlin có thể dùng nullable types và data classes.
-- TypeScript có thể dùng Promise và discriminated unions.
-- Python có thể dùng dataclasses hoặc Pydantic models.
+- Java can use builders for complex requests.
+- Kotlin can use nullable types and data classes.
+- TypeScript can use Promises and discriminated unions.
+- Python can use dataclasses or Pydantic models.
 
-Không nên sinh một API chỉ là bản sao máy móc của IR nếu nó làm SDK khó dùng.
+Do not generate an API that is merely a mechanical copy of the IR if doing so makes the SDK awkward to use.
 
-## 9. Sinh server stubs và interfaces
+## 9. Generating Server Stubs and Interfaces
 
-Server generator tạo cấu trúc để ứng dụng triển khai behavior của API.
+The server generator produces scaffolding for applications to implement API behavior.
 
-Các output có thể gồm:
+Outputs may include:
 
-- Interface hoặc abstract handler.
-- Route registration.
-- Request DTO và response DTO.
-- Deserializer và serializer.
+- Interfaces or abstract handlers.
+- Route registrations.
+- Request DTOs and response DTOs.
+- Deserializers and serializers.
 - Validation hooks.
 - Error mapping.
-- Authentication middleware contract.
-- OpenAPI hoặc API metadata.
-- Test skeleton hoặc mock server.
+- Authentication middleware contracts.
+- OpenAPI or API metadata.
+- Test skeletons or mock servers.
 
-Ví dụ, từ operation getCustomerById, generator có thể tạo interface:
+For instance, from `getCustomerById`, the generator can produce an interface:
 
 ```java
 public interface CustomerService {
@@ -358,7 +358,7 @@ public interface CustomerService {
 }
 ```
 
-Framework adapter có thể tạo route:
+A framework adapter can generate the route:
 
 ```java
 router.get("/customers/{customerId}", request -> {
@@ -368,17 +368,17 @@ router.get("/customers/{customerId}", request -> {
 });
 ```
 
-Generator tạo phần liên kết transport với interface. Developer triển khai CustomerService bằng cách truy vấn repository hoặc gọi hệ thống nghiệp vụ.
+The generator creates the glue binding transport to the interface. Developers implement `CustomerService` by querying repositories or invoking business services.
 
-### Stub không phải implementation nghiệp vụ
+### Stubs are not business implementations
 
-Không nên tạo một handler giả trả dữ liệu mặc định rồi vô tình được deploy như production behavior. Stub cần được đánh dấu rõ là chưa triển khai, hoặc tạo compile-time error cho operation chưa có implementation nếu framework hỗ trợ.
+Do not generate dummy handlers returning default data that might accidentally be deployed as production behavior. Stubs should be clearly marked unimplemented, or produce compile-time errors for unimplemented operations if the framework supports it.
 
-## 10. Request và response models
+## 10. Request and Response Models
 
-Schema trong DSL thường trở thành model class hoặc type definition ở cả hai phía.
+Schemas in a DSL typically become model classes or type definitions on both sides.
 
-Ví dụ:
+Example:
 
 ```text
 type CreateCustomerRequest {
@@ -395,7 +395,7 @@ type Customer {
 }
 ```
 
-Generator có thể tạo Java record:
+The generator can produce a Java record:
 
 ```java
 public record CreateCustomerRequest(
@@ -405,7 +405,7 @@ public record CreateCustomerRequest(
 ) {}
 ```
 
-Hoặc TypeScript interface:
+Or a TypeScript interface:
 
 ```typescript
 export interface CreateCustomerRequest {
@@ -415,51 +415,51 @@ export interface CreateCustomerRequest {
 }
 ```
 
-Ví dụ TypeScript cần phản ánh chính xác default semantics. Nếu server áp dụng false khi field vắng mặt, client có thể bỏ field; nếu contract yêu cầu explicit value, property cần bắt buộc.
+The TypeScript example must accurately reflect default semantics. If the server applies `false` when the field is absent, the client can omit the field; if the contract requires an explicit value, the property must be required.
 
 ### Model evolution
 
-Khi thêm field optional, client cũ thường có thể tiếp tục hoạt động nếu server xử lý đúng. Khi thêm field bắt buộc vào request, client cũ có thể không gửi field mới và request thất bại. Generator và compatibility checker nên phát hiện các thay đổi như vậy.
+When adding an optional field, older clients can generally keep working if the server handles it properly. When adding a required field to a request, older clients may omit the new field and fail. Generators and compatibility checkers should detect such changes.
 
-## 11. Serialization và deserialization
+## 11. Serialization and Deserialization
 
-Code generation cần xác định cách chuyển kiểu nội bộ thành wire format và ngược lại.
+Code generation must specify how internal types convert to wire formats and back.
 
-Với JSON API, cần quy định:
+For JSON APIs, define:
 
-- Tên property.
-- Casing convention.
-- Format ngày giờ.
-- Decimal representation.
-- Enum encoding.
-- Null và absent behavior.
-- Binary encoding.
+- Property names.
+- Casing conventions.
+- Date/time formats.
+- Decimal representations.
+- Enum encodings.
+- `null` and absent behavior.
+- Binary encodings.
 - Unknown field handling.
-- Polymorphic type discriminator.
+- Polymorphic type discriminators.
 
-Ví dụ, DSL có field createdAt kiểu DateTime. Contract cần nói giá trị được truyền theo ISO 8601 UTC hay một format khác. Client Java có thể chuyển thành Instant, nhưng serializer phải dùng cùng wire format với server.
+For example, suppose the DSL has a `createdAt` field of type `DateTime`. The contract must state whether values are transmitted in ISO 8601 UTC or another format. A Java client can parse it into `Instant`, provided the serializer uses the exact same wire format as the server.
 
 ### Unknown fields
 
-Khi server thêm field mới vào response, client cũ nên có khả năng bỏ qua field không biết nếu contract cho phép. Nếu serializer từ chối unknown fields, việc thêm field có thể gây lỗi tương thích.
+When a server adds a new field to a response, older clients should be able to ignore unknown fields if the contract allows it. If serializers reject unknown fields, adding fields can cause compatibility failures.
 
-Với request, server cũng cần quyết định có chấp nhận field không biết hay trả validation error. Quyết định này cần nhất quán và được ghi trong contract.
+For requests, the server must also decide whether to accept unknown fields or return validation errors. This decision must be consistent and documented in the contract.
 
-## 12. Parameter binding: path, query, header và body
+## 12. Parameter Binding: Path, Query, Header, and Body
 
-API operation có thể nhận dữ liệu từ nhiều vị trí trong HTTP request.
+An API operation can receive data from multiple locations in an HTTP request.
 
-| Vị trí | Vai trò | Ví dụ |
+| Location | Role | Example |
 |---|---|---|
-| Path | Định danh resource | /customers/{id} |
-| Query | Filter, paging, optional search | ?page=2&limit=20 |
-| Header | Metadata hoặc protocol controls | If-Match, X-Request-Id |
-| Body | Dữ liệu gửi để tạo hoặc cập nhật | JSON request |
-| Cookie | Session hoặc thông tin theo client nếu API dùng | session token |
+| Path | Resource identifier | `/customers/{id}` |
+| Query | Filters, paging, optional search | `?page=2&limit=20` |
+| Header | Metadata or protocol controls | `If-Match`, `X-Request-Id` |
+| Body | Data sent to create or update | JSON request |
+| Cookie | Session or per-client info if used | session token |
 
-DSL nên khai báo vị trí của parameter thay vì để generator tự đoán từ tên.
+The DSL should declare parameter locations explicitly rather than letting the generator guess from names.
 
-Ví dụ:
+Example:
 
 ```text
 get listCustomers(
@@ -469,29 +469,29 @@ get listCustomers(
 ) -> Page<Customer>
 ```
 
-Generator cần encode path segments và query values đúng quy tắc. Không nối chuỗi raw nếu giá trị có ký tự đặc biệt. Parameter names có thể khác nhau giữa DSL identifier và wire name, vì vậy cần metadata rõ.
+Generators must encode path segments and query values properly. Never concatenate raw strings when values may contain special characters. Parameter names can differ between DSL identifiers and wire names, so explicit metadata is required.
 
-## 13. HTTP methods và semantics của operation
+## 13. HTTP Methods and Operation Semantics
 
-Nếu DSL sinh REST client/server, operation thường ánh xạ tới HTTP methods như GET, POST, PUT, PATCH và DELETE.
+If the DSL generates REST clients/servers, operations typically map to HTTP methods such as GET, POST, PUT, PATCH, and DELETE.
 
-| Method | Ý nghĩa thường gặp | Idempotency |
+| Method | Common meaning | Idempotency |
 |---|---|---|
-| GET | Đọc resource | Safe và idempotent theo HTTP semantics |
-| POST | Tạo hoặc xử lý command | Thường không idempotent mặc định |
-| PUT | Thay thế trạng thái resource | Thường idempotent |
-| PATCH | Cập nhật một phần | Phụ thuộc semantics |
-| DELETE | Xóa resource | Thường idempotent theo hiệu ứng dự kiến |
+| GET | Read resource | Safe and idempotent per HTTP semantics |
+| POST | Create or process command | Typically non-idempotent by default |
+| PUT | Replace resource state | Typically idempotent |
+| PATCH | Partial update | Depends on semantics |
+| DELETE | Delete resource | Typically idempotent in intended effect |
 
-Generator không nên suy ra semantics chỉ từ tên operation. Contract cần khai báo method, path, request body và behavior rõ ràng.
+Generators should not infer semantics solely from operation names. Contracts must declare method, path, request body, and behavior explicitly.
 
-Nếu operation có side effect nhưng client retry có thể gửi lặp, API có thể cần idempotency key hoặc request identity. Client generator có thể cung cấp helper để truyền key; server stub có thể tạo hook để triển khai deduplication.
+If an operation has side effects and client retries may resend it, the API may need an idempotency key or request identity. Client generators can provide helpers to pass the key; server stubs can create hooks to implement deduplication.
 
-## 14. Error model và exception mapping
+## 14. Error Models and Exception Mapping
 
-API cần mô tả lỗi có thể xảy ra. Nếu không, client thường phải xử lý mọi lỗi như một chuỗi hoặc status code không có cấu trúc.
+APIs must describe possible errors. Otherwise, clients must treat every error as an unstructured string or status code.
 
-DSL có thể khai báo:
+A DSL can declare:
 
 ```text
 error NotFound {
@@ -507,9 +507,9 @@ error ValidationError {
 }
 ```
 
-Client generator có thể tạo typed exceptions hoặc result union. Server generator có thể tạo error response mapper.
+Client generators can create typed exceptions or result unions. Server generators can create error response mappers.
 
-Ví dụ Java:
+Java example:
 
 ```java
 public sealed interface ApiResult<T>
@@ -520,17 +520,17 @@ public record ApiSuccess<T>(T value) implements ApiResult<T> {}
 public record ApiFailure<T>(ApiError error) implements ApiResult<T> {}
 ```
 
-Một SDK khác có thể dùng exceptions. Dù chọn cách nào, cần giữ error code ổn định và tránh phụ thuộc vào message text để xác định logic.
+Another SDK might use exceptions. Either way, keep error codes stable and avoid relying on message text for branching logic.
 
-### Transport errors và business errors
+### Transport errors and business errors
 
-Transport error như timeout hoặc connection reset khác business error như insufficient balance hoặc customer not found. Client cần phân biệt để quyết định retry, hiển thị thông báo hoặc yêu cầu người dùng sửa input.
+Transport errors such as timeouts or connection resets differ from business errors like insufficient balance or customer not found. Clients need to distinguish them to decide whether to retry, show a message, or prompt the user to fix input.
 
-## 15. Validation ở client và server
+## 15. Client and Server Validation
 
-Generator có thể tạo validation code từ constraint trong DSL.
+Generators can produce validation code from constraints in the DSL.
 
-Ví dụ:
+Example:
 
 ```text
 type CreateCustomerRequest {
@@ -540,23 +540,23 @@ type CreateCustomerRequest {
 }
 ```
 
-Client SDK có thể kiểm tra input trước khi gửi request để phản hồi nhanh. Server phải kiểm tra lại vì client không đáng tin cậy và request có thể được gửi trực tiếp mà không dùng SDK.
+Client SDKs can validate input before sending requests for fast feedback. Servers must revalidate because clients are untrusted and requests may arrive directly without using the SDK.
 
-Các lớp validation:
+Validation layers:
 
-- Kiểu và format.
+- Types and formats.
 - Required/optional/nullability.
-- Min/max, length và pattern.
+- Min/max, length, and pattern.
 - Enum membership.
-- Quan hệ giữa các field.
+- Cross-field relationships.
 - Business rules.
-- Authorization và resource ownership.
+- Authorization and resource ownership.
 
-Không phải constraint nào cũng có thể sinh thành validation client. Ví dụ, kiểm tra email đã được đăng ký cần truy vấn server. Generator nên phân biệt schema validation thuần với validation phụ thuộc dữ liệu hoặc quyền.
+Not every constraint can be generated as client validation. For example, checking whether an email is already registered requires querying the server. Generators should separate pure schema validation from validation depending on data or permissions.
 
-## 16. Authentication và authorization hooks
+## 16. Authentication and Authorization Hooks
 
-API contract có thể khai báo cơ chế xác thực:
+An API contract can declare authentication schemes:
 
 ```text
 security bearerAuth {
@@ -569,24 +569,24 @@ operation getCustomer {
 }
 ```
 
-Client generator có thể tạo token provider interface hoặc middleware để thêm Authorization header. Không nên nhúng access token cố định vào generated source.
+Client generators can produce token provider interfaces or middleware to attach the `Authorization` header. Never embed hardcoded access tokens into generated source.
 
-Server generator có thể tạo middleware hook để xác thực token và đưa principal vào request context. Authorization nghiệp vụ vẫn cần được triển khai hoặc cấu hình theo policy.
+Server generators can produce middleware hooks to verify tokens and populate the principal in the request context. Business authorization must still be implemented or configured according to policy.
 
-Cần phân biệt:
+Distinguish:
 
-- **Authentication:** xác định caller là ai.
-- **Authorization:** xác định caller được phép làm gì.
-- **Tenant scoping:** xác định dữ liệu thuộc phạm vi nào.
-- **Field-level access:** xác định field nào được đọc hoặc sửa.
+- **Authentication:** identifying who the caller is.
+- **Authorization:** determining what the caller is permitted to do.
+- **Tenant scoping:** determining which scope the data belongs to.
+- **Field-level access:** determining which fields may be read or modified.
 
-Một route được sinh ra không có nghĩa mọi người dùng đã xác thực đều được phép gọi route đó.
+Generating a route does not mean every authenticated user is allowed to call that route.
 
-## 17. Pagination, filtering và sorting
+## 17. Pagination, Filtering, and Sorting
 
-Các API trả danh sách thường cần pagination để tránh response quá lớn.
+List-returning APIs typically need pagination to avoid oversized responses.
 
-DSL có thể mô tả:
+A DSL can describe:
 
 ```text
 get listCustomers(
@@ -597,41 +597,41 @@ get listCustomers(
 ) -> Page<Customer>
 ```
 
-Generator có thể tạo Page<T> model và helper duyệt qua các trang.
+Generators can produce `Page<T>` models and helpers for iterating through pages.
 
 ### Offset pagination
 
-Dùng page/limit hoặc offset/limit. Dễ hiểu nhưng có thể chậm với dữ liệu lớn và dễ thay đổi kết quả khi bản ghi được thêm hoặc xóa giữa các lần đọc.
+Uses `page`/`limit` or `offset`/`limit`. Simple to understand, but can be slow on large datasets and prone to shifting results when records are added or deleted between reads.
 
 ### Cursor pagination
 
-Dùng cursor đại diện vị trí tiếp tục. Phù hợp với dữ liệu lớn hoặc thay đổi liên tục, nhưng cần contract xác định cursor opaque và cách xử lý hết dữ liệu.
+Uses a cursor representing a continuation position. Well-suited for large or frequently changing datasets, though the contract must specify opaque cursors and end-of-data handling.
 
 ### Sorting
 
-Contract nên định nghĩa field nào được phép sort, chiều tăng/giảm và quy tắc ổn định. Không nên để client truyền một biểu thức sort tùy ý xuống database.
+Contracts should define which fields are sortable, ascending/descending directions, and deterministic tie-breaking rules. Do not let clients pass arbitrary sort expressions straight down to the database.
 
-## 18. Sinh mã cho nhiều ngôn ngữ và framework
+## 18. Generating Code for Multiple Languages and Frameworks
 
-Một contract có thể sinh nhiều SDK và server adapter. Generator cần tách phần semantics chung khỏi phần idiom của ngôn ngữ.
+One contract can generate multiple SDKs and server adapters. Generators must separate shared semantics from language-specific idioms.
 
-Ví dụ:
+Example:
 
 | Target | Client output | Server output |
 |---|---|---|
-| Java | Service interfaces, DTO, HTTP client | Controller interface, DTO, validation hooks |
+| Java | Service interfaces, DTOs, HTTP client | Controller interfaces, DTOs, validation hooks |
 | Kotlin | Suspend functions, data classes | Route/controller contracts |
 | TypeScript | Promise-based SDK, interfaces | Handler types, route definitions |
-| Python | Typed client, models | Protocols, schemas, router skeleton |
+| Python | Typed client, models | Protocols, schemas, router skeletons |
 | Go | Client struct, request/response structs | Handler interfaces, route adapters |
 
-Không nên cố dùng cùng một template cho mọi ngôn ngữ. Mỗi target có quy ước package, naming, error handling, async model và type system riêng.
+Avoid forcing one template across every language. Each target has its own package, naming, error-handling, async, and type-system conventions.
 
 ### Target configuration
 
-Generator có thể nhận options:
+Generators can accept options:
 
-- Package hoặc module name.
+- Package or module name.
 - Namespace.
 - HTTP library.
 - Serializer.
@@ -641,40 +641,40 @@ Generator có thể nhận options:
 - Documentation format.
 - Framework adapter.
 
-Các options ảnh hưởng output phải được ghi vào generation manifest và cache key.
+Options affecting output must be recorded in the generation manifest and cache key.
 
-## 19. Template engine và custom generator
+## 19. Template Engines and Custom Generators
 
-Một cách triển khai là dùng template để tạo file từ API IR. Template phù hợp với các cấu trúc lặp như DTO, method declaration và route registration.
+One implementation approach uses templates to generate files from the API IR. Templates fit repetitive structures like DTOs, method declarations, and route registrations.
 
-Tuy nhiên, template không nên chứa quá nhiều logic semantic. Nếu template phải tự quyết định type resolution, optionality hoặc path binding, logic sẽ bị phân tán và khó kiểm thử.
+However, templates should not contain excessive semantic logic. If a template has to decide type resolution, optionality, or path binding on its own, logic becomes scattered and hard to test.
 
-Một kiến trúc tốt thường gồm:
+A clean architecture typically includes:
 
-1. Semantic analysis tạo API IR đầy đủ.
-2. Target mapper chuyển IR sang mô hình phù hợp ngôn ngữ.
-3. Template hoặc code writer sinh source.
-4. Formatter chuẩn hóa output.
-5. Manifest ghi nhận file được tạo và nguồn contract.
+1. Semantic analysis producing a complete API IR.
+2. Target mapper transforming IR into a language-adapted model.
+3. Templates or code writers emitting source.
+4. Formatters normalizing output.
+5. Manifests recording generated files and contract sources.
 
-### Plugin generator
+### Plugin generators
 
-Có thể hỗ trợ plugin để thêm target language hoặc framework. Plugin cần có API ổn định, versioning và giới hạn quyền. Không nên tải hoặc thực thi generator plugin tùy ý từ nguồn không đáng tin cậy trong pipeline phát hành.
+Plugins can be supported to add target languages or frameworks. Plugins need stable APIs, versioning, and permission boundaries. Never load or execute arbitrary generator plugins from untrusted sources in release pipelines.
 
-## 20. Generated code và handwritten code
+## 20. Generated Code vs. Handwritten Code
 
-Generated code thường cần được phân biệt với mã do developer viết.
+Generated code typically needs separation from developer-written code.
 
-Một số cách tổ chức:
+Organizational approaches:
 
-- Đặt generated source trong thư mục riêng.
-- Gắn header cho biết file được sinh tự động.
-- Không chỉnh sửa trực tiếp generated file.
-- Cung cấp extension point hoặc partial class nếu ngôn ngữ hỗ trợ.
-- Giữ business logic trong file do developer quản lý.
-- Dùng manifest để biết file nào thuộc generator.
+- Place generated sources in a dedicated directory.
+- Add headers indicating files are auto-generated.
+- Do not edit generated files directly.
+- Provide extension points or partial classes where supported by the language.
+- Keep business logic in developer-managed files.
+- Use a manifest to track which files belong to the generator.
 
-Ví dụ cấu trúc:
+Example directory layout:
 
 ```text
 src/
@@ -688,211 +688,211 @@ src/
       CustomerRepository.java
 ```
 
-Nếu developer sửa generated file, lần sinh tiếp theo có thể ghi đè thay đổi. Generator nên cảnh báo hoặc quy định rõ cách mở rộng mà không sửa file generated.
+If developers edit generated files, the next generation pass may overwrite changes. Generators should warn or clearly specify how to extend without modifying generated files.
 
 ### Stable extension points
 
-Server stub có thể tạo interface CustomerService và developer triển khai CustomerServiceImpl. Khi contract thay đổi, interface được sinh lại và compiler chỉ ra method mới cần triển khai.
+Server stubs can generate a `CustomerService` interface implemented by `CustomerServiceImpl`. When the contract changes, the interface regenerates and the compiler flags new methods needing implementation.
 
-Đây là cách để code generation hỗ trợ tiến hóa API mà không ghi đè logic nghiệp vụ.
+This lets code generation support API evolution without overwriting business logic.
 
-## 21. Deterministic generation và reproducibility
+## 21. Deterministic Generation and Reproducibility
 
-Cùng contract, generator version và options nên tạo output giống nhau.
+The same contract, generator version, and options should produce identical output.
 
-Deterministic generation giúp:
+Deterministic generation enables:
 
-- Git diff dễ review.
-- CI phát hiện output stale.
-- Cache hoạt động đúng.
-- Build có thể tái lập.
-- Release artifact dễ truy vết.
+- Easy-to-review Git diffs.
+- CI detection of stale outputs.
+- Correct caching.
+- Reproducible builds.
+- Traceable release artifacts.
 
-Các nguyên nhân làm output không deterministic:
+Causes of non-deterministic output:
 
-- Thứ tự duyệt map hoặc set không ổn định.
-- Timestamp trong header.
-- Đường dẫn tuyệt đối của máy.
-- Random ID không cố định.
-- Locale hoặc line ending khác nhau.
-- Template hoặc plugin version không được khóa.
+- Unstable iteration order of maps or sets.
+- Timestamps in file headers.
+- Machine-specific absolute paths.
+- Unfixed random IDs.
+- Differing locales or line endings.
+- Unpinned template or plugin versions.
 
-Nên sắp xếp operation, type và import theo quy tắc ổn định; chuẩn hóa line ending và encoding; không đưa timestamp vào source nếu không cần.
+Sort operations, types, and imports deterministically; normalize line endings and encodings; omit timestamps from generated sources unless needed.
 
-## 22. Versioning và compatibility của API
+## 22. API Versioning and Compatibility
 
-API contract thay đổi theo thời gian. Một generator cần hỗ trợ versioning cho cả API và generated SDK.
+API contracts evolve over time. Generators must support versioning for both the API and generated SDKs.
 
-Các thay đổi có thể tương thích hoặc phá vỡ tương thích:
+Changes may be compatible or compatibility-breaking:
 
-| Thay đổi | Tác động thường gặp |
+| Change | Typical impact |
 |---|---|
-| Thêm operation mới | Thường tương thích |
-| Thêm field optional vào response | Thường tương thích nếu client bỏ qua field lạ |
-| Thêm field bắt buộc vào request | Có thể phá client cũ |
-| Xóa field response | Có thể phá client đang dùng field |
-| Đổi kiểu field | Thường breaking |
-| Đổi path hoặc method | Breaking |
-| Thu hẹp enum values | Có thể phá client |
-| Đổi error code | Có thể phá logic xử lý lỗi |
+| Adding a new operation | Usually compatible |
+| Adding an optional field to a response | Usually compatible if clients ignore unknown fields |
+| Adding a required field to a request | Can break older clients |
+| Removing a response field | Can break clients reading that field |
+| Changing a field's type | Usually breaking |
+| Changing path or method | Breaking |
+| Narrowing enum values | Can break clients |
+| Changing error codes | Can break error-handling logic |
 
-Đánh giá compatibility cần dựa trên semantics của contract, không chỉ dựa vào diff văn bản.
+Compatibility evaluation must rely on contract semantics, not just text diffs.
 
-### API version và SDK version
+### API version vs. SDK version
 
-API version xác định contract được server cung cấp. SDK version xác định phiên bản package client hoặc generated code.
+The API version identifies the contract served by the server. The SDK version identifies the client package or generated code release.
 
-Hai version này có quan hệ nhưng không nhất thiết giống nhau. Một SDK có thể phát hành bản patch mà vẫn gọi cùng API version.
+These two versions are related, but do not have to be identical. An SDK can issue a patch release while targeting the same API version.
 
 ### Deprecation
 
-Có thể đánh dấu operation hoặc field deprecated trước khi xóa. Generator có thể tạo annotation hoặc warning trong SDK và documentation.
+Operations or fields can be marked deprecated before removal. Generators can emit annotations or warnings in SDKs and documentation.
 
-## 23. Tương thích ngược và forward compatibility
+## 23. Backward Compatibility and Forward Compatibility
 
-**Backward compatibility** nghĩa là client hoặc consumer cũ vẫn hoạt động với server mới theo contract đã cam kết.
+**Backward compatibility** means older clients or consumers continue working with newer servers under the committed contract.
 
-**Forward compatibility** nghĩa là consumer có thể xử lý một số thay đổi từ producer trong tương lai, chẳng hạn bỏ qua field response không biết.
+**Forward compatibility** means consumers can handle certain future producer changes, such as ignoring unknown response fields.
 
-Các quy tắc hữu ích:
+Helpful guidelines:
 
-- Không tái sử dụng tên field đã xóa cho ý nghĩa khác.
-- Thêm field response theo cách client cũ có thể bỏ qua.
-- Tránh thêm request field bắt buộc vào API đang dùng.
-- Giữ error code ổn định.
-- Có chính sách cho unknown enum values.
-- Không thay đổi serialization format âm thầm.
-- Version hóa thay đổi semantics.
+- Do not reuse deleted field names for different meanings.
+- Add response fields in ways older clients can ignore.
+- Avoid adding required request fields to active APIs.
+- Keep error codes stable.
+- Define policies for unknown enum values.
+- Never silently change serialization formats.
+- Version semantic changes.
 
-Generator có thể tạo unknown enum fallback hoặc wrapper để SDK không crash khi server trả một giá trị enum mới, nếu contract yêu cầu forward compatibility.
+Generators can produce unknown enum fallbacks or wrappers so SDKs do not crash when servers return new enum values, if forward compatibility is required by the contract.
 
-## 24. Documentation và metadata được sinh
+## 24. Generated Documentation and Metadata
 
-API IR có thể sinh thêm tài liệu:
+The API IR can also generate documentation:
 
-- Reference cho operation.
-- Request/response schema.
-- Error catalog.
+- Operation references.
+- Request/response schemas.
+- Error catalogs.
 - Authentication requirements.
-- Example request và response.
+- Example requests and responses.
 - SDK usage snippets.
-- Changelog giữa các contract version.
+- Changelogs between contract versions.
 
-Documentation nên lấy từ cùng source contract để giảm sai lệch. Tuy nhiên, ví dụ có thể cần test để bảo đảm chúng compile hoặc chạy được.
+Documentation should come from the same contract source to minimize drift. However, examples may need testing to ensure they compile or run.
 
-Metadata như operation ID, description, deprecation, tags và source location cũng hữu ích cho IDE, API catalog và observability.
+Metadata such as operation IDs, descriptions, deprecation, tags, and source locations are also valuable for IDEs, API catalogs, and observability.
 
-## 25. Kiểm thử generated client và server
+## 25. Testing Generated Clients and Servers
 
-Không nên chỉ kiểm tra generator chạy mà không lỗi. Generated code cần được compile và kiểm tra behavior.
+Do not merely check that the generator runs without errors. Generated code must compile and have its behavior verified.
 
-Các lớp test:
+Test layers:
 
 ### Generator unit tests
 
-Kiểm tra type mapping, naming, path binding, serialization metadata và template output với API IR nhỏ.
+Verify type mapping, naming, path binding, serialization metadata, and template output against small API IRs.
 
 ### Golden tests
 
-So sánh source được sinh với output mong đợi. Khi output thay đổi, reviewer có thể xem diff để hiểu generator đã thay đổi gì.
+Compare generated source against expected output. When output changes, reviewers can inspect diffs to see what changed in the generator.
 
 ### Compile tests
 
-Compile SDK và server stubs cho từng target language/framework được hỗ trợ.
+Compile SDKs and server stubs for each supported target language/framework.
 
 ### Contract tests
 
-Kiểm tra request/response thực tế phù hợp với contract. Có thể dùng mock server hoặc consumer/provider contract testing.
+Verify real requests/responses conform to the contract. Mock servers or consumer/provider contract testing can be used.
 
 ### Serialization tests
 
-Round-trip các model và kiểm tra null, absent, enum, decimal, date/time và unknown fields.
+Round-trip models and verify `null`, absent, enums, decimals, date/time, and unknown fields.
 
 ### Integration tests
 
-Chạy generated client gọi generated server adapter hoặc một implementation thật trong môi trường test. Xác nhận path, headers, status code, payload và errors.
+Run the generated client against the generated server adapter or a real implementation in a test environment. Verify paths, headers, status codes, payloads, and errors.
 
-## 26. Kiểm tra drift giữa contract và implementation
+## 26. Detecting Drift Between Contract and Implementation
 
-Một rủi ro là server implementation thay đổi nhưng API contract không được cập nhật, hoặc generated code được commit nhưng đã cũ.
+A risk is that the server implementation changes without updating the API contract, or generated code is committed while stale.
 
-Có thể kiểm tra drift bằng cách:
+Drift can be detected by:
 
-1. Chạy generator trong CI.
-2. So sánh generated output với file đang có.
-3. Nếu có diff ngoài dự kiến, báo lỗi hoặc yêu cầu cập nhật generated files.
-4. Chạy compile và contract tests.
-5. So sánh API contract với implementation metadata nếu framework hỗ trợ.
+1. Running the generator in CI.
+2. Comparing generated output against existing committed files.
+3. Failing or requiring regeneration if unexpected diffs appear.
+4. Running compile and contract tests.
+5. Comparing API contracts against implementation metadata if supported by the framework.
 
-Một số repository không commit generated code mà sinh trong build. Cách nào cũng được, nhưng cần xác định source of truth và cách tái tạo output.
+Some repositories do not commit generated code and instead generate it during builds. Either approach works, provided the source of truth and regeneration process are clearly defined.
 
-## 27. Bảo mật trong code generation
+## 27. Security in Code Generation
 
-Generator xử lý contract và có thể tạo source được compile hoặc deploy. Vì vậy, đầu vào DSL và template cần được xem là dữ liệu có thể không đáng tin cậy.
+Generators process contracts and produce source code that gets compiled or deployed. Therefore, DSL inputs and templates must be treated as potentially untrusted data.
 
-Một số rủi ro:
+Risks include:
 
-- Tên package hoặc class chứa ký tự làm hỏng source.
-- Path trong output có thể thoát khỏi thư mục generation.
-- Template injection nếu dữ liệu được ghép trực tiếp vào template code.
-- Generated route thiếu authentication middleware.
-- Serializer cho phép deserialize kiểu không an toàn.
-- Secret bị ghi vào source hoặc documentation.
-- Generator plugin chạy code tùy ý.
-- Tên operation hoặc field gây collision sau khi chuyển sang naming convention của target.
+- Package or class names containing characters that break source syntax.
+- Output paths escaping the generation directory.
+- Template injection if data is interpolated directly into template code.
+- Generated routes lacking authentication middleware.
+- Serializers allowing unsafe type deserialization.
+- Secrets written into source or documentation.
+- Generator plugins executing arbitrary code.
+- Operation or field names colliding after conversion to target naming conventions.
 
-Biện pháp:
+Mitigations:
 
-- Validate identifier và escape string literal theo target language.
-- Chuẩn hóa output path và từ chối path traversal.
-- Dùng template engine an toàn, không evaluate input như code.
-- Tạo security metadata rõ và không mặc định bỏ qua authorization.
-- Không sinh secret vào artifact.
-- Pin và xác minh plugin/dependency.
-- Phát hiện name collision trước khi ghi file.
-- Giới hạn kích thước và độ phức tạp của contract.
+- Validate identifiers and escape string literals for the target language.
+- Normalize output paths and reject path traversal.
+- Use safe template engines that do not evaluate inputs as code.
+- Generate explicit security metadata and do not omit authorization by default.
+- Never emit secrets into artifacts.
+- Pin and verify plugins/dependencies.
+- Detect name collisions before writing files.
+- Bound contract size and complexity.
 
-### Authentication mặc định
+### Default authentication
 
-Nếu API contract yêu cầu bảo vệ nhưng server generator tạo route không có hook xác thực, generated scaffolding có thể tạo cảm giác an toàn giả. Generator cần fail hoặc đánh dấu rõ các policy chưa được nối vào implementation.
+If an API contract requires protection yet the server generator emits routes without authentication hooks, generated scaffolding can create a false sense of security. Generators should fail or clearly flag policies not yet wired into the implementation.
 
-## 28. Sinh mã cho API bất đồng bộ và streaming
+## 28. Generating Code for Asynchronous and Streaming APIs
 
-Không phải API nào cũng là request-response đơn giản. Contract có thể mô tả:
+Not every API is simple request-response. Contracts can describe:
 
-- WebSocket.
+- WebSockets.
 - Server-Sent Events.
 - Streaming HTTP.
-- Message broker.
-- Async operation với job ID.
-- Callback hoặc webhook.
+- Message brokers.
+- Async operations with job IDs.
+- Callbacks or webhooks.
 
-Client generator cần tạo API phù hợp với model async, cancellation và reconnect nếu được định nghĩa.
+Client generators must produce APIs suited to async models, cancellation, and reconnection if defined.
 
-Server generator có thể tạo handler interface hoặc registration hook cho event stream.
+Server generators can produce handler interfaces or registration hooks for event streams.
 
-Với async job, operation có thể trả job ID trước, sau đó client poll status hoặc subscribe event. Contract cần mô tả trạng thái, timeout, error và retention.
+For async jobs, an operation may return a job ID first, after which clients poll status or subscribe to events. Contracts must specify states, timeouts, errors, and retention.
 
-## 29. Sinh mã và hiệu năng runtime
+## 29. Code Generation and Runtime Performance
 
-Code generation có thể tạo wrapper tiện lợi nhưng không nên làm tăng chi phí không cần thiết.
+Code generation can produce convenient wrappers, but should not introduce unnecessary overhead.
 
-Các yếu tố:
+Factors:
 
-- Số object được tạo khi serialize.
-- Buffering toàn bộ response hay streaming.
-- Reuse connection và connection pool.
-- Retry và timeout defaults.
+- Number of objects allocated during serialization.
+- Buffering entire responses vs. streaming.
+- Connection reuse and connection pooling.
+- Retry and timeout defaults.
 - Async scheduling.
-- Pagination helper có tải toàn bộ dữ liệu không.
-- Validation có lặp lại ở nhiều lớp không.
-- Serializer có dùng reflection hay code chuyên biệt.
+- Whether pagination helpers load all data eagerly.
+- Whether validation repeats across multiple layers.
+- Whether serializers use reflection or specialized code.
 
-Generator nên cho phép cấu hình transport và serializer phù hợp với ứng dụng, nhưng giữ behavior nhất quán với contract.
+Generators should allow configuring transports and serializers to fit the application while keeping behavior consistent with the contract.
 
-## 30. Ví dụ end-to-end: API quản lý khách hàng
+## 30. End-to-End Example: Customer Management API
 
-Giả sử DSL contract:
+Suppose a DSL contract:
 
 ```text
 api CustomerApi version "v1" {
@@ -924,19 +924,19 @@ api CustomerApi version "v1" {
 }
 ```
 
-Từ contract, generator có thể tạo:
+From the contract, the generator can produce:
 
-- Customer và CreateCustomer models.
-- CustomerApiClient với create và byId.
+- `Customer` and `CreateCustomer` models.
+- `CustomerApiClient` with `create` and `byId`.
 - HTTP transport interface.
-- Error types và serializer.
-- Server interface CustomerService.
-- Route adapter cho POST và GET.
+- Error types and serializers.
+- Server interface `CustomerService`.
+- Route adapters for POST and GET.
 - Request validation hooks.
 - Authentication metadata.
 - API reference documentation.
 
-Developer triển khai:
+Developer implementation:
 
 ```java
 public final class CustomerServiceImpl implements CustomerService {
@@ -954,76 +954,75 @@ public final class CustomerServiceImpl implements CustomerService {
 }
 ```
 
-Generated route gọi implementation thông qua interface. Client SDK tạo request theo cùng path, schema và error contract. Nhờ đó, contract là điểm liên kết giữa hai phía.
+The generated route invokes the implementation through the interface. The client SDK builds requests using the exact same path, schema, and error contract. Thus, the contract serves as the binding link between both sides.
 
-## 31. Quy trình triển khai generator cho DSL API
+## 31. Workflow for Implementing an API DSL Generator
 
-Một quy trình triển khai có thể gồm:
+An implementation workflow can include:
 
-1. Định nghĩa grammar cho API, operation, type, parameter, response và error.
-2. Xây dựng AST và semantic analyzer.
-3. Thiết kế API IR độc lập với target language.
-4. Định nghĩa type mapping, optionality, nullability và wire format.
-5. Xây dựng client generator cho một target ưu tiên.
-6. Xây dựng server interface và adapter generator.
-7. Tạo serializer, validator và error mapping theo contract.
-8. Thiết kế extension point để developer thêm business logic.
-9. Thêm generator target hoặc framework qua plugin có version.
-10. Đảm bảo output deterministic và có manifest.
-11. Thêm compatibility analysis và deprecation metadata.
-12. Viết golden, compile, serialization và contract tests.
-13. Tích hợp generation vào build/CI.
-14. Kiểm tra drift giữa contract, generated output và implementation.
-15. Quản lý version và phát hành SDK/artifact có provenance.
+1. Define grammar for APIs, operations, types, parameters, responses, and errors.
+2. Build AST and semantic analyzer.
+3. Design a target-language-independent API IR.
+4. Define type mapping, optionality, nullability, and wire formats.
+5. Build a client generator for a primary target.
+6. Build server interface and adapter generators.
+7. Generate serializers, validators, and error mappings per contract.
+8. Design extension points for developers to add business logic.
+9. Add generator targets or frameworks via versioned plugins.
+10. Ensure deterministic output with manifests.
+11. Add compatibility analysis and deprecation metadata.
+12. Write golden, compile, serialization, and contract tests.
+13. Integrate generation into build/CI.
+14. Check for drift between contracts, generated outputs, and implementations.
+15. Version and publish SDKs/artifacts with provenance.
 
-## 32. Những lỗi thiết kế thường gặp
+## 32. Common Design Mistakes
 
-**Sinh code trực tiếp từ AST mà không có IR.** Logic target bị trộn với cú pháp DSL và khó hỗ trợ nhiều ngôn ngữ. Dùng API IR đã phân tích semantics.
+**Generating code directly from AST without an IR.** Target logic gets mixed with DSL syntax and supporting multiple languages becomes difficult. Use an API IR with analyzed semantics.
 
-**Type mapping không giữ precision.** Decimal hoặc integer lớn có thể bị mất chính xác. Quy định range, precision và serialization rõ ràng.
+**Type mappings losing precision.** Decimals or large integers can lose accuracy. Explicitly define ranges, precision, and serialization.
 
-**Không phân biệt optional và nullable.** Client có thể gửi null thay vì bỏ field hoặc ngược lại. Mô hình hóa riêng các trạng thái.
+**Not distinguishing optional and nullable.** Clients might send `null` instead of omitting fields or vice versa. Model these states separately.
 
-**Generated server stub chứa behavior giả.** Placeholder có thể bị deploy như logic thật. Đánh dấu rõ hoặc yêu cầu implementation bắt buộc.
+**Generated server stubs containing fake behavior.** Placeholders could be deployed as real logic. Mark them clearly or require explicit implementations.
 
-**Sửa trực tiếp generated files.** Thay đổi bị ghi đè khi sinh lại. Dùng extension point và source do developer quản lý.
+**Editing generated files directly.** Changes get overwritten on regeneration. Use extension points and developer-managed sources.
 
-**Không kiểm tra path và identifier.** Tên từ contract có thể tạo source không hợp lệ hoặc ghi file ngoài thư mục. Validate và escape theo target.
+**Not validating paths and identifiers.** Names from contracts could produce invalid source or write files outside directories. Validate and escape per target.
 
-**Bỏ qua error model.** Client phải xử lý status code và message không nhất quán. Sinh typed errors và error mapping.
+**Ignoring error models.** Clients end up handling inconsistent status codes and messages. Generate typed errors and error mappings.
 
-**Không kiểm tra authorization.** Route sinh ra có thể bị mở rộng quyền ngoài dự kiến. Tạo security hooks và yêu cầu policy được nối vào runtime.
+**Not checking authorization.** Generated routes could be exposed beyond intended permissions. Generate security hooks and require policies to be wired at runtime.
 
-**Không kiểm thử compile output.** Generator có thể tạo code sai cú pháp hoặc không tương thích library. Compile từng target trong CI.
+**Not compile-testing outputs.** Generators could emit syntactically invalid code or library incompatibilities. Compile every target in CI.
 
-**Không kiểm tra compatibility.** Một thay đổi nhỏ trong contract có thể phá client cũ. Dùng compatibility analysis và versioning.
+**Not checking compatibility.** Small contract changes can break older clients. Use compatibility analysis and versioning.
 
-**Output không deterministic.** Git diff liên tục thay đổi và cache không ổn định. Chuẩn hóa thứ tự, timestamp, path và encoding.
+**Non-deterministic outputs.** Git diffs churn constantly and caching breaks. Normalize ordering, timestamps, paths, and encodings.
 
-**Generator plugin không được kiểm soát.** Plugin có thể chạy code hoặc thay output ngoài ý muốn. Pin version và giới hạn trust boundary.
+**Uncontrolled generator plugins.** Plugins could execute arbitrary code or alter outputs unexpectedly. Pin versions and restrict trust boundaries.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-Review Questions
 
-1. Sinh mã client và server là gì và giải quyết vấn đề nào trong DSL API?
-2. Contract-first khác code-first ở quy trình và nguồn chân lý như thế nào?
-3. Vì sao generator nên có API intermediate representation?
-4. Semantic analysis cần kiểm tra những gì trước khi sinh code?
-5. Type mapping phải xử lý range, precision và wire format ra sao?
-6. Optional, nullable và default values khác nhau như thế nào?
-7. Client SDK thường gồm những thành phần nào?
-8. Server stubs và interfaces hỗ trợ developer triển khai nghiệp vụ ra sao?
-9. Parameter path, query, header và body cần được binding thế nào?
-10. Error model giúp client và server thống nhất cách xử lý lỗi ra sao?
-11. Vì sao validation ở client không thay thế validation ở server?
-12. Authentication và authorization khác nhau như thế nào trong generated API?
-13. Pagination, filtering và sorting cần được mô tả trong contract ra sao?
-14. Generated code nên được tách khỏi handwritten code như thế nào?
-15. Deterministic generation hỗ trợ review, cache và reproducibility ra sao?
-16. Những thay đổi API nào thường gây breaking compatibility?
-17. Contract tests và compile tests kiểm tra những khía cạnh nào?
-18. Làm thế nào để phát hiện drift giữa contract và server implementation?
-19. Generator cần bảo vệ khỏi path traversal, template injection và name collision như thế nào?
-20. Hãy thiết kế DSL contract cho một API quản lý sản phẩm, nêu output client SDK và server stubs cần sinh.
+1. What is client and server code generation, and what problems does it solve in API DSLs?
+2. How does contract-first differ from code-first in workflow and source of truth?
+3. Why should a generator have an API intermediate representation?
+4. What must semantic analysis check before generating code?
+5. How must type mapping handle range, precision, and wire formats?
+6. How do optional, nullable, and default values differ?
+7. What components does a client SDK typically include?
+8. How do server stubs and interfaces help developers implement business logic?
+9. How must path, query, header, and body parameters be bound?
+10. How do error models help clients and servers standardize error handling?
+11. Why does client validation not replace server validation?
+12. How do authentication and authorization differ in generated APIs?
+13. How should pagination, filtering, and sorting be described in contracts?
+14. How should generated code be separated from handwritten code?
+15. How does deterministic generation support reviews, caching, and reproducibility?
+16. Which API changes commonly break compatibility?
+17. What aspects do contract tests and compile tests verify?
+18. How can drift between contracts and server implementations be detected?
+19. How must generators defend against path traversal, template injection, and name collisions?
+20. Design a DSL contract for a product management API, specifying the client SDK and server stubs to generate.
 
-Sinh mã client và server biến API contract thành các thành phần có thể dùng trực tiếp trong ứng dụng, đồng thời giữ hai phía dựa trên cùng một mô hình dữ liệu và giao tiếp. Khi generator có IR rõ ràng, type mapping chính xác, serialization nhất quán, extension points an toàn, compatibility checks và test cho output, DSL API có thể hỗ trợ nhiều client và server implementation mà vẫn duy trì một hợp đồng thống nhất.
-
+Client and server code generation turns API contracts into components usable directly in applications while keeping both sides anchored to the same data and communication model. When a generator has a clean IR, accurate type mappings, consistent serialization, safe extension points, compatibility checks, and output tests, an API DSL can support multiple client and server implementations while preserving a unified contract.

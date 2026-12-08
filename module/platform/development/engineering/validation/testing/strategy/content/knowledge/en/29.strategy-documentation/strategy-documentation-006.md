@@ -1,636 +1,636 @@
-# Tài liệu chiến lược: Ghi lịch phản hồi, nguồn lực, tiêu chí và cách báo cáo
+# Strategy Documentation: Recording Feedback Schedules, Resources, Criteria, and Reporting
 
-## 1. Mục đích của tài liệu chiến lược kiểm thử
+## 1. Purpose of the Test Strategy Document
 
-Chiến lược kiểm thử cần mô tả cách nhóm tổ chức hoạt động kiểm thử để cung cấp bằng chứng chất lượng đúng lúc cho quyết định phát hành và vận hành. Một tài liệu chỉ liệt kê loại test hoặc công cụ sẽ chưa đủ để điều phối công việc nếu không cho biết ai thực hiện, khi nào cần phản hồi, nguồn lực nào phải sẵn sàng, điều kiện nào được xem là đạt và kết quả được báo cáo ra sao.
+A test strategy must describe how the team organizes testing activities to deliver timely quality evidence for release and operational decisions. A document that only lists test types or tools is insufficient to coordinate work if it fails to state who executes, when feedback is needed, what resources must be ready, what conditions count as passing, and how results are reported.
 
-Ghi rõ lịch phản hồi, nguồn lực, tiêu chí và cách báo cáo giúp các nhóm cùng hiểu:
+Explicitly documenting feedback schedules, resources, criteria, and reporting gives teams a shared understanding of:
 
-- Khi nào cần cung cấp thông tin và ai là người nhận.
-- Công việc cần những vai trò, kỹ năng, môi trường và công cụ nào.
-- Chất lượng được đánh giá theo tiêu chí và bằng chứng nào.
-- Khi nào một kết quả được xem là đạt, chưa đạt hoặc chưa đủ dữ liệu.
-- Ai có trách nhiệm xử lý rủi ro, chấp nhận ngoại lệ và đưa ra quyết định.
-- Báo cáo nào cần được tạo ở từng giai đoạn và cách truy vết kết luận.
+- When information must be provided and who receives it.
+- Which roles, skills, environments, and tools the work requires.
+- Which criteria and evidence are used to evaluate quality.
+- When a result is considered met, not met, or lacking sufficient data.
+- Who is responsible for handling risks, granting exceptions, and making decisions.
+- Which reports must be generated at each phase and how conclusions are traced.
 
-Trong **VALIDATION_TESTING_STRATEGY**, các nội dung này cần liên kết thành một cơ chế vận hành. Lịch phản hồi phải dựa trên mốc công việc và thời gian xử lý; kế hoạch nguồn lực phải đáp ứng lịch; tiêu chí phải có phương pháp và nguồn bằng chứng; báo cáo phải phản ánh đúng trạng thái và giới hạn của bằng chứng.
+Within **VALIDATION_TESTING_STRATEGY**, these elements must connect into an operational mechanism. Feedback schedules must align with milestones and turnaround times; resource plans must support the schedule; criteria must have measurement methods and evidence sources; reporting must accurately reflect status and evidence limitations.
 
-## 2. Bốn phần cần được ghi thống nhất
+## 2. Four Elements to Document Consistently
 
-### 2.1. Lịch phản hồi
+### 2.1. Feedback schedule
 
-Lịch phản hồi quy định thời điểm hoặc sự kiện kích hoạt việc cập nhật thông tin. Nó có thể gồm:
+The feedback schedule defines times or events that trigger status updates. It may include:
 
-- Nhịp cập nhật trạng thái hằng ngày hoặc theo ca.
-- Mốc hoàn thành test design, test execution, triage và retest.
-- Thời hạn phản hồi defect theo severity.
-- Thời điểm review rủi ro và quality gate.
-- Mốc báo cáo trước khi phát hành.
-- Cơ chế thông báo ngay khi xuất hiện sự cố nghiêm trọng.
+- Daily or shift-based status update cadence.
+- Completion milestones for test design, test execution, triage, and retesting.
+- Defect response deadlines by severity.
+- Risk review and quality gate timings.
+- Pre-release reporting milestones.
+- Immediate notification mechanisms when critical incidents arise.
 
-Lịch cần nêu rõ người cập nhật, người nhận, nội dung tối thiểu và kênh chính thức. Một cuộc họp định kỳ không thay thế việc thông báo khẩn khi một tiêu chí bắt buộc bị vi phạm.
+The schedule must specify the updater, recipients, minimum content, and official channel. A recurring meeting does not replace urgent alerts when a mandatory criterion is breached.
 
-### 2.2. Nguồn lực
+### 2.2. Resources
 
-Nguồn lực gồm:
+Resources include:
 
-- Nhân sự và kỹ năng theo vai trò.
-- Thời gian có thể phân bổ và mức ưu tiên.
-- Môi trường, thiết bị, license và công cụ.
-- Dữ liệu kiểm thử và quyền truy cập.
-- CI runner, hạ tầng, sandbox và dịch vụ phụ thuộc.
-- Hỗ trợ từ nhóm sản phẩm, vận hành, bảo mật hoặc nhà cung cấp.
+- Personnel and skills by role.
+- Allocatable time and priority levels.
+- Environments, devices, licenses, and tools.
+- Test data and access permissions.
+- CI runners, infrastructure, sandboxes, and dependent services.
+- Support from product, operations, security, or vendors.
 
-Kế hoạch cần ghi cả chủ sở hữu, thời điểm cần, capacity và phương án khi nguồn lực chưa sẵn sàng.
+Plans must record owners, needed timing, capacity, and fallback options if resources are unavailable.
 
-### 2.3. Tiêu chí
+### 2.3. Criteria
 
-Tiêu chí xác định điều kiện để đánh giá chất lượng hoặc hoàn tất một hoạt động:
+Criteria define conditions for evaluating quality or completing an activity:
 
-- Phạm vi được đánh giá.
-- Điều kiện đạt và ngưỡng định lượng nếu có.
-- Phương pháp kiểm tra hoặc đo lường.
-- Nguồn dữ liệu và yêu cầu về độ đầy đủ.
-- Người có thẩm quyền xác nhận.
-- Cách xử lý khi chưa đạt hoặc chưa đủ bằng chứng.
+- Evaluated scope.
+- Pass conditions and quantitative thresholds if any.
+- Verification or measurement methods.
+- Data sources and completeness requirements.
+- Authorized validator.
+- Handling when unmet or lacking evidence.
 
-Tiêu chí cần được thống nhất trước khi đánh giá. Không thay đổi ngưỡng sau khi xem kết quả chỉ để tạo trạng thái đạt.
+Criteria must be agreed upon before evaluation. Never alter thresholds after viewing results simply to achieve a passing status.
 
-### 2.4. Báo cáo
+### 2.4. Reporting
 
-Báo cáo biến dữ liệu kiểm thử thành thông tin phục vụ quyết định. Một báo cáo cần nêu:
+Reporting turns testing data into decision-ready information. A report must state:
 
-- Phạm vi, phiên bản và cửa sổ đánh giá.
-- Công việc đã hoàn thành và phần còn lại.
-- Kết quả so với tiêu chí.
-- Defect, incident và rủi ro quan trọng.
-- Nguồn lực hoặc phụ thuộc đang cản trở.
-- Bằng chứng, giới hạn và mức độ tin cậy.
-- Quyết định, người chịu trách nhiệm và thời hạn tiếp theo.
+- Scope, version, and evaluation window.
+- Completed work and remaining work.
+- Results relative to criteria.
+- Major defects, incidents, and risks.
+- Blocking resources or dependencies.
+- Evidence, limitations, and confidence level.
+- Decisions, responsible parties, and next deadlines.
 
-## 3. Thiết kế lịch phản hồi
+## 3. Designing the Feedback Schedule
 
-### 3.1. Chọn nhịp phản hồi theo tính chất công việc
+### 3.1. Choosing feedback cadence by work nature
 
-Không phải mọi thông tin đều cần cập nhật với cùng tần suất. Hãy chọn cadence theo tốc độ thay đổi, mức độ rủi ro và thời gian cần để hành động:
+Not all information requires updates at the same frequency. Choose cadence based on rate of change, risk level, and time needed to act:
 
-| Nhịp phản hồi | Nội dung phù hợp | Người nhận chính |
+| Feedback Cadence | Suitable Content | Primary Recipients |
 | --- | --- | --- |
-| Theo sự kiện/ngay lập tức | Incident nghiêm trọng, tiêu chí bắt buộc bị vi phạm, blocker ảnh hưởng mốc phát hành | Incident lead, owner kỹ thuật, release owner |
-| Hằng ngày | Tiến độ test, test fail mới, blocker, thay đổi kế hoạch và nhu cầu hỗ trợ | Test lead, delivery lead, nhóm phát triển |
-| Theo mốc | Test design review, hoàn tất integration, performance run, security assessment, UAT | Người phụ trách workstream và người phê duyệt |
-| Hằng tuần | Xu hướng defect, coverage, capacity, rủi ro và dự báo | Project/product lead và các trưởng nhóm |
-| Trước quality gate | Bằng chứng theo tiêu chí, ngoại lệ, rủi ro còn lại và đề xuất quyết định | Release authority và các owner liên quan |
-| Sau phát hành | Theo dõi chỉ số, incident, defect lọt và bài học | Vận hành, sản phẩm, kỹ thuật và QA |
+| Event-driven / Immediate | Critical incidents, mandatory criteria breached, blockers threatening release milestones | Incident lead, technical owner, release owner |
+| Daily | Test progress, new test failures, blockers, plan changes, and support needs | Test lead, delivery lead, development team |
+| Milestone-based | Test design review, integration completion, performance run, security assessment, UAT | Workstream leads and approvers |
+| Weekly | Defect trends, coverage, capacity, risks, and forecasts | Project/product lead and team leads |
+| Pre-quality gate | Criteria evidence, exceptions, residual risks, and recommended decision | Release authority and relevant owners |
+| Post-release | Metric tracking, incidents, escaped defects, and lessons learned | Operations, product, engineering, and QA |
 
-Nhịp cụ thể phụ thuộc quy mô dự án. Một nhóm nhỏ có thể dùng cập nhật bất đồng bộ; một release nhiều nhóm có thể cần các mốc đồng bộ và báo cáo theo workstream.
+Exact cadence depends on project scale. A small team may use asynchronous updates; a multi-team release may need synchronized milestones and workstream reports.
 
-### 3.2. Mỗi lịch phải có điều kiện kích hoạt
+### 3.2. Every schedule must have trigger conditions
 
-Một lịch rõ ràng trả lời:
+A clear schedule answers:
 
-1. Sự kiện hoặc thời điểm nào kích hoạt cập nhật?
-2. Ai chuẩn bị thông tin?
-3. Ai xác nhận tính chính xác?
-4. Ai cần nhận?
-5. Thông tin nào bắt buộc phải có?
-6. Thời hạn phản hồi là bao lâu?
-7. Nếu không có phản hồi hoặc có blocker thì escalation tới ai?
+1. Which event or time triggers an update?
+2. Who prepares the information?
+3. Who verifies its accuracy?
+4. Who needs to receive it?
+5. What information is mandatory?
+6. What is the response deadline?
+7. If there is no response or a blocker occurs, who receives the escalation?
 
-Ví dụ, khi test lead phát hiện một defect Critical có khả năng ảnh hưởng dữ liệu khách hàng, người phát hiện phải thông báo ngay theo kênh incident đã thống nhất. Không chờ tới cuộc họp trạng thái ngày hôm sau.
+For example, when a test lead discovers a Critical defect potentially impacting customer data, the discoverer must report immediately via the agreed incident channel. Do not wait until the next day's status meeting.
 
-### 3.3. Phân biệt lịch họp và thời hạn phản hồi
+### 3.3. Distinguishing meeting schedules and response deadlines
 
-Lịch họp là thời điểm các bên trao đổi. Thời hạn phản hồi là khoảng thời gian người nhận cần đưa ra hành động hoặc quyết định.
+A meeting schedule is when parties converse. A response deadline is the timeframe within which recipients must provide an action or decision.
 
-Ví dụ:
+For example:
 
-- Triage defect High được tổ chức lúc 10:00 mỗi ngày.
-- Owner của defect High cần xác nhận người xử lý và hướng khắc phục trong thời hạn đã thống nhất.
-- Nếu quá thời hạn mà chưa có owner, test lead chuyển blocker tới delivery lead.
+- High-severity defect triage runs daily at 10:00.
+- The owner of a High defect must confirm the assignee and remediation path within the agreed deadline.
+- If the deadline passes without an owner, the test lead escalates the blocker to the delivery lead.
 
-Ghi riêng hai loại thời gian giúp tránh tình trạng mọi người chờ tới cuộc họp tiếp theo dù công việc đang bị chặn.
+Documenting both timelines separately prevents teams from waiting until the next meeting even when work is blocked.
 
-### 3.4. Xác định SLA phản hồi theo mức độ
+### 3.4. Defining response SLAs by severity
 
-Có thể xây dựng mục tiêu phản hồi nội bộ theo severity:
+Internal response targets can be structured by severity:
 
-| Mức độ | Ví dụ mục tiêu phản hồi ban đầu | Nội dung cần xác nhận |
+| Severity | Example Initial Response Target | Content to Confirm |
 | --- | --- | --- |
-| Critical | Ngay khi xác minh sơ bộ | Người điều phối, containment, phạm vi và kênh cập nhật |
-| High | Trong cùng ngày làm việc hoặc theo SLA dự án | Owner, ảnh hưởng, kế hoạch xử lý và mốc retest |
-| Medium | Trong chu kỳ triage đã công bố | Ưu tiên, workaround và release target |
-| Low | Trong backlog review định kỳ | Owner hoặc quyết định theo dõi/hoãn |
+| Critical | Immediately upon preliminary verification | Coordinator, containment, scope, and update channel |
+| High | Same business day or per project SLA | Owner, impact, fix plan, and retest milestone |
+| Medium | Within published triage cycle | Priority, workaround, and release target |
+| Low | During periodic backlog review | Owner or monitor/defer decision |
 
-Đây là ví dụ để thiết kế quy ước. Nhóm cần thống nhất thời hạn theo giờ làm việc, múi giờ, lịch trực, yêu cầu hợp đồng và quy trình incident của tổ chức. Không áp dụng các thời hạn minh họa như cam kết mặc định.
+These are examples for designing conventions. Teams must agree on deadlines aligned with working hours, time zones, on-call schedules, contractual obligations, and organizational incident workflows. Do not adopt illustrative deadlines as default commitments.
 
-### 3.5. Lịch phản hồi mẫu theo một chu kỳ release
+### 3.5. Sample feedback schedule across a release cycle
 
-| Giai đoạn | Sự kiện/mốc | Cập nhật cần có | Người chịu trách nhiệm |
+| Phase | Event / Milestone | Required Update | Responsible Party |
 | --- | --- | --- | --- |
-| Lập kế hoạch | Scope và risk baseline được thống nhất | Phạm vi, lịch, capacity, tiêu chí và phụ thuộc | Test lead |
-| Chuẩn bị | Môi trường và dữ liệu sẵn sàng | Readiness, phiên bản, quyền, blocker | Environment/data owner |
-| Thiết kế | Test cases và coverage được review | Rủi ro được bao phủ, khoảng trống, approval | Test designer và reviewer |
-| Thực thi | Suite hoặc campaign hoàn tất từng phần | Pass/fail/blocked, evidence, defect mới | Test execution owner |
-| Triage | Defect được phân loại | Severity, priority, owner, ETA, retest condition | Triage lead |
-| Retest | Bản sửa sẵn sàng | Build, test result, regression impact | Test owner |
-| Quality gate | Đến mốc quyết định | Tiêu chí, bằng chứng, ngoại lệ và rủi ro còn lại | Release authority |
-| Sau phát hành | Hết cửa sổ theo dõi | Incident, escaped defect, metric và bài học | Operations/product/test lead |
+| Planning | Scope and risk baseline agreed | Scope, schedule, capacity, criteria, and dependencies | Test lead |
+| Preparation | Environments and data ready | Readiness, versions, permissions, blockers | Environment / data owner |
+| Design | Test cases and coverage reviewed | Covered risks, gaps, approvals | Test designer and reviewer |
+| Execution | Suite or campaign partially completed | Pass/fail/blocked, evidence, new defects | Test execution owner |
+| Triage | Defects categorized | Severity, priority, owner, ETA, retest condition | Triage lead |
+| Retest | Fix build ready | Build, test result, regression impact | Test owner |
+| Quality gate | Decision milestone reached | Criteria, evidence, exceptions, and residual risks | Release authority |
+| Post-release | Monitoring window closes | Incidents, escaped defects, metrics, and lessons | Operations / product / test lead |
 
-## 4. Lập kế hoạch và quản lý nguồn lực
+## 4. Planning and Managing Resources
 
-### 4.1. Bắt đầu từ phạm vi và năng lực cần thiết
+### 4.1. Starting from required scope and capacity
 
-Ước lượng nguồn lực sau khi đã xác định:
+Estimate resources after defining:
 
-- Hệ thống, tính năng và rủi ro trong phạm vi.
-- Các cấp độ và loại kiểm thử cần thực hiện.
-- Số lượng nền tảng, vai trò, luồng và biến thể dữ liệu.
-- Mức độ tự động hóa và công việc thủ công.
-- Mốc review, triage, retest và báo cáo.
-- Các phụ thuộc cần nhóm khác hoặc nhà cung cấp hỗ trợ.
+- Systems, features, and risks in scope.
+- Test levels and test types to run.
+- Number of platforms, roles, flows, and data variants.
+- Automation extent and manual work.
+- Review, triage, retest, and reporting milestones.
+- Dependencies requiring other teams or vendor support.
 
-Không phân bổ người chỉ theo tổng số test case. Một số hoạt động cần chuyên môn hiếm hoặc thời gian sử dụng môi trường riêng, nên số lượng test không phản ánh đầy đủ nhu cầu.
+Do not allocate staff solely by total test case count. Some activities require scarce expertise or dedicated environment windows, so test count does not fully reflect demand.
 
-### 4.2. Vai trò và trách nhiệm
+### 4.2. Roles and responsibilities
 
-| Vai trò | Trách nhiệm điển hình | Đầu ra |
+| Role | Typical Responsibilities | Outputs |
 | --- | --- | --- |
-| Test/QA lead | Chiến lược, lịch, capacity, rủi ro và báo cáo tổng | Test plan, status, quality assessment |
-| Test designer | Phân tích yêu cầu, thiết kế test và coverage | Test cases, traceability |
-| Test automation engineer | Framework, script, CI và độ ổn định suite | Automated tests, execution evidence |
-| Manual/exploratory tester | Khám phá hành vi, xác minh trải nghiệm và edge cases | Session notes, defect evidence |
-| Developer/component owner | Phân tích nguyên nhân, sửa lỗi và cung cấp build | Fix, technical analysis, change details |
-| Environment/data owner | Cấp phát môi trường, dataset, quyền và reset | Readiness confirmation |
-| Security/performance specialist | Đánh giá chuyên sâu theo rủi ro | Assessment results, findings |
-| Product/domain owner | Làm rõ nghiệp vụ và tiêu chí chấp nhận | Acceptance decision, priority |
-| Release authority | Đánh giá quality gate và quyết định phát hành | Go/no-go hoặc risk acceptance |
+| Test / QA lead | Strategy, schedule, capacity, risks, and overall reporting | Test plan, status, quality assessment |
+| Test designer | Analyzing requirements, designing tests, and coverage | Test cases, traceability |
+| Test automation engineer | Frameworks, scripts, CI, and suite stability | Automated tests, execution evidence |
+| Manual / exploratory tester | Exploring behaviors, verifying UX, and edge cases | Session notes, defect evidence |
+| Developer / component owner | Root-cause analysis, bug fixes, and providing builds | Fixes, technical analysis, change details |
+| Environment / data owner | Provisioning environments, datasets, permissions, and resets | Readiness confirmation |
+| Security / performance specialist | Deep risk-based assessments | Assessment results, findings |
+| Product / domain owner | Clarifying business rules and acceptance criteria | Acceptance decisions, priorities |
+| Release authority | Evaluating quality gates and making release decisions | Go/no-go or risk acceptance |
 
-Một người có thể đảm nhiệm nhiều vai trò trong nhóm nhỏ, nhưng trách nhiệm phê duyệt và người chịu trách nhiệm cuối cùng vẫn phải rõ.
+One person may cover multiple roles in small teams, yet approval responsibility and final accountability must remain clear.
 
-### 4.3. Phân biệt effort, duration và capacity
+### 4.3. Distinguishing effort, duration, and capacity
 
-- **Effort:** công sức cần để thực hiện, thường tính bằng giờ công hoặc ngày công.
-- **Duration:** thời gian lịch từ khi bắt đầu tới khi hoàn tất.
-- **Capacity:** khả năng cung cấp nguồn lực trong một khoảng thời gian.
+- **Effort:** labor required to perform work, typically measured in person-hours or person-days.
+- **Duration:** calendar time from start to finish.
+- **Capacity:** resource availability within a given period.
 
-Ví dụ, 10 ngày công có thể cần hai người làm trong khoảng một tuần nếu công việc chia tách được và cả hai có đủ capacity. Nếu công việc phụ thuộc một chuyên gia chỉ rảnh hai ngày mỗi tuần, duration có thể dài hơn đáng kể.
+For example, 10 person-days might take two people roughly one week if tasks are splittable and both have full capacity. If work relies on one specialist available only two days per week, duration can be much longer.
 
-Kế hoạch cần tính đến:
+Plans must account for:
 
-- Phần trăm thời gian thực tế dành cho dự án.
-- Họp, hỗ trợ vận hành, nghỉ phép và công việc khác.
-- Kỹ năng chuyên biệt và người thay thế.
-- Trình tự phụ thuộc giữa các công việc.
-- Thời gian chờ môi trường, dữ liệu hoặc phê duyệt.
-- Giới hạn chạy song song và tài nguyên dùng chung.
+- Actual percentage of time dedicated to the project.
+- Meetings, operational support, leave, and other work.
+- Specialized skills and backups.
+- Sequential dependencies among tasks.
+- Wait times for environments, data, or approvals.
+- Parallelism limits and shared resources.
 
-### 4.4. Lập ma trận nguồn lực theo thời điểm
+### 4.4. Building a time-phased resource matrix
 
-| Workstream | Vai trò chính | Thời điểm cần | Capacity/đầu vào | Phụ thuộc |
+| Workstream | Primary Roles | Needed Timing | Capacity / Inputs | Dependencies |
 | --- | --- | --- | --- | --- |
-| Test design | Test designer, domain reviewer | Trước test execution | Yêu cầu và acceptance criteria ổn định | Product owner |
-| Automation | Automation engineer | Trong development và regression | Framework, runner, test data | Developer, CI owner |
-| Environment | Environment owner | Trước integration/system test | Namespace, database, secrets | Platform/DevOps |
-| Performance | Performance specialist | Trước performance gate | Hạ tầng và workload | Platform, data owner |
-| Security | Security specialist | Theo risk plan và trước release gate | Scope, account, test environment | Security owner |
-| Triage/retest | Developer và tester | Khi có defect và build sửa lỗi | Defect evidence, fix build | Component owner |
+| Test design | Test designer, domain reviewer | Before test execution | Stable requirements and acceptance criteria | Product owner |
+| Automation | Automation engineer | During development and regression | Framework, runners, test data | Developer, CI owner |
+| Environment | Environment owner | Before integration/system tests | Namespaces, databases, secrets | Platform / DevOps |
+| Performance | Performance specialist | Before performance gate | Infrastructure and workload | Platform, data owner |
+| Security | Security specialist | Per risk plan and before release gate | Scope, accounts, test environment | Security owner |
+| Triage / retest | Developer and tester | When defects and fix builds arrive | Defect evidence, fix builds | Component owner |
 
-Ma trận nên thể hiện cả người thay thế hoặc phương án dự phòng cho vai trò có tính quyết định.
+The matrix should also show backups or contingency options for critical roles.
 
-### 4.5. Nguồn lực phi nhân sự
+### 4.5. Non-human resources
 
-Ngoài nhân lực, cần lập kế hoạch cho:
+Beyond staffing, plan for:
 
-- Môi trường local, CI, integration, staging và performance.
-- Thiết bị, browser, hệ điều hành và license.
-- CI runner, storage, database và message broker.
-- Sandbox provider, quota và credential.
-- Dataset, tài khoản, secret và thời gian làm mới.
-- Công cụ log, metric, trace, test management và defect tracking.
+- Local, CI, integration, staging, and performance environments.
+- Devices, browsers, operating systems, and licenses.
+- CI runners, storage, databases, and message brokers.
+- Provider sandboxes, quotas, and credentials.
+- Datasets, accounts, secrets, and refresh windows.
+- Logging, metrics, tracing, test management, and defect tracking tools.
 
-Với mỗi tài nguyên, ghi owner, thời điểm cần, capacity, thời hạn đặt chỗ và quy trình cleanup. Môi trường dùng chung cần có lịch điều phối để các test không làm nhiễm dữ liệu của nhau.
+For each resource, record owner, needed timing, capacity, reservation deadlines, and cleanup processes. Shared environments require coordination schedules so tests do not pollute each other's data.
 
-### 4.6. Xử lý thiếu nguồn lực
+### 4.6. Handling resource shortages
 
-Khi nguồn lực không đáp ứng lịch, cần đánh giá theo thứ tự:
+When resources fall short of schedule, evaluate in order:
 
-1. Xác định công việc và tiêu chí nào chịu ảnh hưởng.
-2. Đánh giá rủi ro nếu giảm phạm vi hoặc hoãn hoạt động.
-3. Xem khả năng chuyển lịch, chạy song song hoặc tự động hóa.
-4. Bổ sung người có đúng kỹ năng hoặc hỗ trợ từ nhóm khác.
-5. Điều chỉnh mốc và báo cáo tác động tới release.
-6. Ghi quyết định và người có thẩm quyền chấp thuận.
+1. Identify affected work and criteria.
+2. Assess risk of reducing scope or deferring activities.
+3. Check possibilities for rescheduling, parallelizing, or automating.
+4. Add people with right skills or get support from other teams.
+5. Adjust milestones and report release impact.
+6. Record decisions and authorized approvers.
 
-Không âm thầm bỏ test bảo mật, test dữ liệu hoặc tiêu chí bắt buộc chỉ vì thiếu capacity. Nếu cần chấp nhận rủi ro, phải ghi rõ ngoại lệ.
+Never silently skip security tests, data tests, or mandatory criteria due to capacity shortages. If risk must be accepted, explicitly record an exception.
 
-## 5. Xác định tiêu chí chất lượng và điều kiện hoàn tất
+## 5. Defining Quality Criteria and Completion Conditions
 
-### 5.1. Phân biệt tiêu chí kiểm thử và tiêu chí phát hành
+### 5.1. Distinguishing test criteria and release criteria
 
-**Tiêu chí kiểm thử** xác định một hoạt động hoặc test case có kết quả như mong đợi hay không. **Tiêu chí phát hành** xác định bằng chứng tổng thể có đủ để chấp nhận release hay không.
+**Test criteria** determine whether an activity or test case yields expected results. **Release criteria** determine whether overall evidence suffices to accept a release.
 
-Ví dụ:
+Examples:
 
-- Test case: API trả 403 khi user không có quyền.
-- Test suite: tất cả test bắt buộc trong suite phân quyền đã chạy và kết quả được phân loại.
-- Release gate: không còn defect Critical/High chưa được xử lý hoặc chấp nhận theo quy trình.
-- Performance gate: p95 latency đáp ứng ngưỡng dưới workload đã định.
+- Test case: API returns 403 when user lacks permission.
+- Test suite: all mandatory tests in the authorization suite ran and results were triaged.
+- Release gate: zero unresolved Critical/High defects without process-approved acceptance.
+- Performance gate: p95 latency meets threshold under the specified workload.
 
-Không nên suy ra release đạt chỉ vì một suite pass. Cần xét các tiêu chí liên quan, phạm vi, rủi ro và bằng chứng.
+Do not conclude a release passes simply because one suite passed. Evaluate related criteria, scope, risks, and evidence.
 
-### 5.2. Cấu trúc một tiêu chí có thể đánh giá
+### 5.2. Structure of an evaluable criterion
 
-Mỗi tiêu chí nên xác định:
+Each criterion should specify:
 
-- ID và mô tả.
-- Thuộc tính hoặc rủi ro cần kiểm soát.
-- Phạm vi và phiên bản.
-- Điều kiện đạt/không đạt.
-- Phương pháp kiểm tra hoặc đo.
-- Ngưỡng đủ bằng chứng.
-- Nguồn dữ liệu và cửa sổ đánh giá.
-- Người xác nhận và thẩm quyền ngoại lệ.
+- ID and description.
+- Attribute or risk to control.
+- Scope and version.
+- Pass/fail conditions.
+- Verification or measurement method.
+- Evidence sufficiency threshold.
+- Data source and evaluation window.
+- Validator and exception authority.
 
-Ví dụ:
+Example:
 
-> Với API tạo booking trong build phát hành, tỷ lệ request lỗi nghiệp vụ không vượt quá 0,5% trên workload 100 request/giây trong 15 phút sau warm-up. Bộ đo phải gắn build ID, ghi tổng request và giữ lại các timeout thuộc workload.
+> For the booking creation API in the release build, business error request rate does not exceed 0.5% under a 100 requests/second workload over 15 minutes post warm-up. Measurements must tag the build ID, record total requests, and retain timeouts occurring within the workload.
 
-### 5.3. Kết hợp tiêu chí định lượng và định tính
+### 5.3. Combining quantitative and qualitative criteria
 
-| Loại tiêu chí | Ví dụ | Cách đánh giá |
+| Criterion Type | Example | Evaluation Method |
 | --- | --- | --- |
-| Định lượng | p95 latency, error rate, defect count | Metric, ngưỡng, số mẫu và cửa sổ đo |
-| Định tính | Quy trình người dùng dễ hiểu, thông báo lỗi rõ | Checklist, review có tiêu chí và ghi nhận người đánh giá |
-| Tuân thủ/hợp đồng | API schema, quyền truy cập, yêu cầu audit | Contract test, security test, evidence review |
-| Hoàn tất quy trình | Tài liệu, sign-off, rollback plan | Kiểm tra artifact và phê duyệt |
+| Quantitative | p95 latency, error rate, defect count | Metrics, thresholds, sample sizes, and measurement windows |
+| Qualitative | Understandable user workflow, clear error messages | Checklists, rubric-based reviews, and recorded evaluators |
+| Compliance / contract | API schema, access permissions, audit requirements | Contract tests, security tests, evidence reviews |
+| Process completion | Documentation, sign-off, rollback plan | Artifact checks and approvals |
 
-Tiêu chí định tính cũng cần mô tả hành vi có thể quan sát. Tránh dùng các từ như “tốt”, “nhanh” hoặc “dễ dùng” mà không có rubric hoặc câu hỏi đánh giá cụ thể.
+Qualitative criteria also require observable behaviors. Avoid vague terms like "good", "fast", or "easy to use" without rubrics or concrete evaluation questions.
 
-### 5.4. Trạng thái kết quả
+### 5.4. Result statuses
 
-Sử dụng trạng thái phân biệt:
+Use distinct statuses:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Đạt (Met) | Bằng chứng hợp lệ cho thấy tiêu chí được đáp ứng |
-| Chưa đạt (Not met) | Bằng chứng hợp lệ cho thấy tiêu chí bị vi phạm |
-| Chưa đánh giá (Not assessed) | Chưa thực hiện hoặc chưa có dữ liệu |
-| Chưa đủ bằng chứng (Insufficient evidence) | Có dữ liệu nhưng thiếu mẫu hoặc phạm vi |
-| Bị chặn (Blocked) | Phụ thuộc, quyền hoặc môi trường ngăn việc đánh giá |
-| Không áp dụng (N/A) | Ngoài phạm vi với lý do được phê duyệt |
+| Met | Valid evidence shows the criterion is satisfied |
+| Not met | Valid evidence shows the criterion is breached |
+| Not assessed | Not yet executed or lacking data |
+| Insufficient evidence | Data exists but lacks sample size or scope |
+| Blocked | Dependencies, permissions, or environment prevent evaluation |
+| Not applicable (N/A) | Out of scope with approved rationale |
 
-Không chuyển trạng thái chưa đánh giá thành đạt. Một lần chạy test bị lỗi do môi trường cũng không tự động chứng minh sản phẩm vi phạm tiêu chí.
+Never mark an unassessed status as met. An environment-caused test failure also does not automatically prove the product violates a criterion.
 
-### 5.5. Quality gate
+### 5.5. Quality gates
 
-Quality gate là điểm kiểm tra để xác định có thể chuyển sang giai đoạn tiếp theo hoặc phát hành hay không. Một gate có thể gồm:
+A quality gate is a checkpoint determining whether to advance to the next phase or release. A gate may include:
 
-- Điều kiện bắt buộc phải đạt.
-- Bằng chứng tối thiểu phải có.
-- Defect và rủi ro được phép tồn tại theo chính sách.
-- Các ngoại lệ cần phê duyệt.
-- Người có thẩm quyền quyết định.
-- Hành động nếu gate không đạt.
+- Mandatory conditions to meet.
+- Minimum required evidence.
+- Defects and risks allowed to remain per policy.
+- Exceptions requiring approval.
+- Authorized decision maker.
+- Actions if the gate fails.
 
-Ví dụ:
+Example:
 
-| Điều kiện | Ngưỡng minh họa | Bằng chứng |
+| Condition | Illustrative Threshold | Evidence |
 | --- | --- | --- |
-| Test bắt buộc | Tất cả test critical pass | Execution report gắn build |
-| Defect | Không còn Critical chưa xử lý | Defect register và triage decision |
-| Phân quyền | Không có lỗi truy cập trái quyền trong scope | Security/API test evidence |
-| Hiệu năng | p95 dưới ngưỡng đã duyệt | Benchmark report với workload rõ |
-| Rollback | Có phương án và đã xác minh bước chính | Runbook và kết quả rehearsal |
+| Mandatory tests | All critical tests pass | Build-tagged execution report |
+| Defects | Zero unresolved Critical defects | Defect register and triage decisions |
+| Authorization | No unauthorized access bugs in scope | Security/API test evidence |
+| Performance | p95 below approved threshold | Benchmark report with clear workload |
+| Rollback | Plan exists and key steps verified | Runbook and rehearsal results |
 
-Ngưỡng thực tế phải do dự án hoặc tổ chức phê duyệt. Bảng trên chỉ minh họa cách ghi.
+Actual thresholds must be approved by the project or organization. This table only illustrates how to document them.
 
-## 6. Liên kết lịch, nguồn lực và tiêu chí
+## 6. Linking Schedules, Resources, and Criteria
 
-Ba phần này cần được lập cùng nhau:
+These three elements must be planned together:
 
-- Lịch xác định thời điểm cần bằng chứng.
-- Tiêu chí xác định bằng chứng nào phải có.
-- Nguồn lực xác định ai và tài nguyên nào tạo ra bằng chứng đúng hạn.
+- Schedule defines when evidence is needed.
+- Criteria define what evidence must exist.
+- Resources define who and what tools produce that evidence on time.
 
-Ví dụ, performance gate cần kết quả trước ngày release review. Điều đó kéo theo:
+For instance, a performance gate needing results before release review entails:
 
-1. Performance environment phải sẵn sàng trước cửa sổ đo.
-2. Dataset và workload phải được xác nhận.
-3. Performance specialist phải có capacity.
-4. Bộ đo và dashboard phải gắn build ID.
-5. Kết quả cần được review trước gate.
-6. Nếu môi trường trễ, release owner phải được thông báo về tác động.
+1. Performance environment must be ready before the measurement window.
+2. Dataset and workload must be confirmed.
+3. Performance specialist must have capacity.
+4. Instrumentation and dashboards must tag the build ID.
+5. Results must be reviewed before the gate.
+6. If the environment is delayed, the release owner must be notified of the impact.
 
-Nếu chỉ ghi ngày performance test mà không đặt lịch môi trường hoặc người phân tích, mốc đó không có cơ sở thực thi. Nếu chỉ cấp người mà không xác định tiêu chí, nhóm có thể hoàn thành hoạt động nhưng không tạo được bằng chứng phục vụ quyết định.
+Listing a performance test date without booking the environment or analyst lacks an execution basis. Assigning staff without defining criteria may finish activities without generating decision-grade evidence.
 
-### 6.1. Ma trận tích hợp
+### 6.1. Integration matrix
 
-| Mốc | Bằng chứng cần tạo | Nguồn lực cần | Tiêu chí hoàn tất | Báo cáo |
+| Milestone | Evidence to Produce | Resources Needed | Completion Criteria | Report |
 | --- | --- | --- | --- | --- |
-| Design review | Test design và risk coverage | Tester, domain reviewer | Scope và oracle được duyệt | Design review notes |
-| Environment ready | Readiness, version, access và dataset | Environment/data owner | Các dependency cần thiết sẵn sàng | Readiness report |
-| Test execution | Test result, log, trace và defect | Tester, automation, CI | Phạm vi đã chạy và trạng thái được phân loại | Execution report |
-| Defect triage | Severity, impact, owner và plan | Developer, tester, product | Mỗi defect có quyết định xử lý | Defect summary |
-| Retest | Kết quả trên build sửa lỗi | Developer, tester | Fix được xác minh và regression liên quan pass | Retest report |
-| Release gate | Tổng hợp tiêu chí và rủi ro | Test lead, release authority | Gate được đáp ứng hoặc ngoại lệ được duyệt | Quality assessment |
-| Post-release | Metric và incident | Operations, product, QA | Cửa sổ theo dõi hoàn tất | Post-release report |
+| Design review | Test design and risk coverage | Tester, domain reviewer | Scope and oracles approved | Design review notes |
+| Environment ready | Readiness, version, access, and dataset | Environment / data owner | Required dependencies ready | Readiness report |
+| Test execution | Test results, logs, traces, and defects | Tester, automation, CI | Scope executed and statuses triaged | Execution report |
+| Defect triage | Severity, impact, owner, and plan | Developer, tester, product | Every defect has a handling decision | Defect summary |
+| Retest | Results on fix build | Developer, tester | Fix verified and related regression passes | Retest report |
+| Release gate | Consolidated criteria and risks | Test lead, release authority | Gate met or exceptions approved | Quality assessment |
+| Post-release | Metrics and incidents | Operations, product, QA | Monitoring window completed | Post-release report |
 
-## 7. Xây dựng cách báo cáo
+## 7. Building the Reporting Approach
 
-### 7.1. Báo cáo theo đối tượng nhận
+### 7.1. Reporting by audience
 
-Không phải mọi người nhận đều cần cùng mức chi tiết:
+Not every recipient needs the same level of detail:
 
-| Đối tượng | Thông tin cần ưu tiên |
+| Audience | Priority Information |
 | --- | --- |
-| Nhóm phát triển | Test fail, log/trace, bước tái hiện, build và defect |
-| Test lead | Coverage, tiến độ, blocker, nguồn lực và rủi ro |
-| Product/domain owner | Ảnh hưởng người dùng, acceptance criteria và lựa chọn nghiệp vụ |
-| Delivery/project lead | Mốc, phụ thuộc, forecast và tác động tới kế hoạch |
-| Release authority | Quality gate, defect nghiêm trọng, ngoại lệ và rủi ro còn lại |
-| Operations/support | Thay đổi vận hành, cảnh báo, workaround và hướng dẫn xử lý |
+| Development team | Failing tests, logs/traces, reproduction steps, build, and defects |
+| Test lead | Coverage, progress, blockers, resources, and risks |
+| Product / domain owner | User impact, acceptance criteria, and business choices |
+| Delivery / project lead | Milestones, dependencies, forecasts, and plan impacts |
+| Release authority | Quality gates, severe defects, exceptions, and residual risks |
+| Operations / support | Operational changes, alerts, workarounds, and handling guides |
 
-Có thể duy trì một nguồn dữ liệu chi tiết rồi tạo các bản tóm tắt theo vai trò. Không nên để các báo cáo khác nhau chứa những trạng thái mâu thuẫn.
+You can maintain one detailed data source and generate role-tailored summaries. Avoid letting different reports display conflicting statuses.
 
-### 7.2. Báo cáo trạng thái hằng ngày
+### 7.2. Daily status report
 
-Một bản cập nhật ngắn nên trả lời:
+A brief update should answer:
 
-- Kế hoạch hôm nay và kết quả đã hoàn thành.
-- Test/suite nào đã chạy, trạng thái ra sao.
-- Defect mới, defect đã đóng và defect đang chờ.
-- Blocker hoặc phụ thuộc đang ảnh hưởng tiến độ.
-- Nguồn lực cần hỗ trợ.
-- Kế hoạch tiếp theo và thay đổi mốc nếu có.
+- Today's plan and completed results.
+- Which tests/suites ran and their statuses.
+- New defects, closed defects, and pending defects.
+- Blockers or dependencies affecting progress.
+- Needed resource support.
+- Next plan and milestone shifts if any.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ngày: 16/11
+Date: Nov 16
 Build: R42.3 / commit abc123
-Phạm vi: Booking API và payment callback
+Scope: Booking API and payment callback
 
-Đã hoàn thành:
-- 42/50 integration tests đã chạy
+Completed:
+- 42/50 integration tests executed
 - 39 pass, 2 fail, 1 blocked
-- Đã xác minh lại 3 defect đã sửa
+- Re-verified 3 fixed defects
 
-Vấn đề:
-- 1 defect High về callback lặp đang được điều tra
-- 1 test blocked do sandbox hết quota
+Issues:
+- 1 High defect on duplicate callbacks under investigation
+- 1 test blocked because sandbox hit quota limit
 
-Tác động:
-- Cần bổ sung quota trước 14:00 ngày mai để giữ mốc retest
+Impact:
+- Need additional quota before 14:00 tomorrow to hold retest milestone
 
-Hành động:
-- Payment owner kiểm tra idempotency
-- Environment owner xác nhận quota
-- Test lead cập nhật quality gate sau retest
+Actions:
+- Payment owner checking idempotency
+- Environment owner confirming quota
+- Test lead updating quality gate after retest
 ~~~
 
-### 7.3. Báo cáo chất lượng theo mốc
+### 7.3. Milestone quality report
 
-Báo cáo tại quality gate cần có:
+A report at a quality gate needs:
 
-1. Release, build và phạm vi được đánh giá.
-2. Tiêu chí, ngưỡng và trạng thái từng tiêu chí.
-3. Test execution summary và coverage.
-4. Defect/incident theo severity và trạng thái.
-5. Kết quả hiệu năng, bảo mật, tương thích hoặc các đánh giá liên quan.
-6. Dữ liệu thiếu, phần chưa đánh giá và giới hạn.
-7. Rủi ro còn lại, workaround và ngoại lệ.
-8. Khuyến nghị của test lead.
-9. Quyết định, người phê duyệt và thời điểm.
+1. Release, build, and evaluated scope.
+2. Criteria, thresholds, and status of each criterion.
+3. Test execution summary and coverage.
+4. Defects/incidents by severity and status.
+5. Performance, security, compatibility, or related assessment results.
+6. Missing data, unassessed areas, and limitations.
+7. Residual risks, workarounds, and exceptions.
+8. Test lead's recommendation.
+9. Decision, approver, and timestamp.
 
-Không chỉ đưa tỷ lệ pass tổng. Báo cáo phải cho biết mẫu số, test bị bỏ qua, phạm vi chưa chạy và tiêu chí bắt buộc chưa đạt.
+Do not report only an overall pass rate. State the denominator, skipped tests, unexecuted scope, and unmet mandatory criteria.
 
-### 7.4. Báo cáo incident hoặc defect nghiêm trọng
+### 7.4. Incident or critical defect report
 
-Thông báo ban đầu cần nhanh và đủ để điều phối:
+Initial notifications must be fast and sufficient for coordination:
 
-- Điều gì đã xảy ra hoặc đang nghi ngờ?
-- Thành phần, phiên bản và môi trường nào liên quan?
-- Tác động đã xác minh và phạm vi chưa biết.
-- Biện pháp containment đang áp dụng.
-- Người điều phối và owner kỹ thuật.
-- Thời điểm cập nhật tiếp theo.
+- What happened or is suspected?
+- Which components, versions, and environments are involved?
+- Verified impact and unknown scope.
+- Containment measures currently applied.
+- Coordinator and technical owner.
+- Time of next update.
 
-Báo cáo ban đầu có thể chưa có root cause. Ghi rõ điều đã biết, điều đang điều tra và không biến giả thuyết thành kết luận.
+The initial report may lack a root cause. Clearly distinguish known facts from active investigation, and do not turn hypotheses into conclusions.
 
-### 7.5. Chọn kênh và lưu nguồn chính thức
+### 7.5. Selecting channels and official sources
 
-Quy định:
+Specify:
 
-- Kênh thông báo khẩn.
-- Công cụ theo dõi defect/incident.
-- Nơi lưu test report và evidence.
-- Dashboard và nguồn metric.
-- Nơi lưu quyết định quality gate.
-- Quyền truy cập và thời hạn lưu.
+- Urgent notification channel.
+- Defect/incident tracking tool.
+- Storage location for test reports and evidence.
+- Dashboards and metric sources.
+- Storage location for quality gate decisions.
+- Access permissions and retention periods.
 
-Chat có thể dùng để điều phối nhanh, nhưng quyết định và bằng chứng quan trọng cần được ghi vào hệ thống nguồn chính thức để truy vết.
+Chat works for rapid coordination, but key decisions and evidence must be logged in official source systems for traceability.
 
-## 8. Trách nhiệm, phê duyệt và escalation
+## 8. Responsibilities, Approvals, and Escalation
 
-### 8.1. Làm rõ người thực hiện và người quyết định
+### 8.1. Clarifying executors and decision makers
 
-Có thể dùng mô hình RACI:
+The RACI model can be used:
 
-- **Responsible:** người trực tiếp thực hiện công việc.
-- **Accountable:** người chịu trách nhiệm cuối cùng và có quyền quyết định.
-- **Consulted:** người cần được tham vấn.
-- **Informed:** người cần được thông báo.
+- **Responsible:** person directly performing the work.
+- **Accountable:** person holding ultimate responsibility and decision authority.
+- **Consulted:** people whose input is sought.
+- **Informed:** people kept updated.
 
-Ví dụ:
+Example:
 
-| Hoạt động | Test lead | Developer lead | Product owner | Release authority |
+| Activity | Test lead | Developer lead | Product owner | Release authority |
 | --- | --- | --- | --- | --- |
-| Lập test plan | A/R | C | C | I |
-| Xác minh defect | R | A/R | C | I |
-| Chấp nhận nghiệp vụ | C | C | A/R | I |
-| Đề xuất quality status | A/R | C | C | I |
-| Quyết định release | C | C | C | A/R |
+| Create test plan | A/R | C | C | I |
+| Verify defects | R | A/R | C | I |
+| Business acceptance | C | C | A/R | I |
+| Propose quality status | A/R | C | C | I |
+| Release decision | C | C | C | A/R |
 
-Ma trận cần được điều chỉnh theo cơ cấu thực tế. Không để nhiều người cùng được ghi là Accountable cho một quyết định cuối cùng nếu không có cơ chế phân quyền rõ.
+The matrix must match the real organizational structure. Never list multiple people as Accountable for a single final decision without clear delegation rules.
 
-### 8.2. Điều kiện escalation
+### 8.2. Escalation conditions
 
-Escalation cần được kích hoạt khi:
+Trigger escalation when:
 
-- Defect Critical hoặc incident nghiêm trọng xuất hiện.
-- Tiêu chí bắt buộc chưa đạt hoặc không có bằng chứng.
-- Blocker đe dọa mốc release.
-- Nguồn lực then chốt không sẵn sàng.
-- Owner không phản hồi trong SLA đã thống nhất.
-- Có xung đột về severity, phạm vi hoặc kết luận chất lượng.
-- Có rủi ro bảo mật, dữ liệu hoặc tuân thủ cần xử lý theo quy trình chuyên biệt.
+- Critical defects or severe incidents appear.
+- Mandatory criteria fail or lack evidence.
+- Blockers threaten release milestones.
+- Key resources are unavailable.
+- Owners fail to respond within agreed SLAs.
+- Conflicts arise over severity, scope, or quality conclusions.
+- Security, data, or compliance risks require specialized handling.
 
-Thông tin escalation nên gồm vấn đề, tác động, thời hạn cần quyết định, phương án khả thi và người có thẩm quyền.
+Escalation details should state the issue, impact, decision deadline, viable options, and authorized decision maker.
 
-### 8.3. Quản lý ngoại lệ và chấp nhận rủi ro
+### 8.3. Managing exceptions and risk acceptance
 
-Nếu một tiêu chí không đạt hoặc chưa có đủ bằng chứng nhưng dự án muốn tiếp tục, cần một quyết định có kiểm soát:
+If a criterion fails or lacks sufficient evidence yet the project wishes to proceed, a controlled decision is needed:
 
-- Tiêu chí và phạm vi được ngoại lệ.
-- Bằng chứng và lý do.
-- Tác động/rủi ro còn lại.
-- Biện pháp giảm thiểu.
-- Thời hạn ngoại lệ.
-- Người phê duyệt có thẩm quyền.
-- Điều kiện đánh giá lại hoặc thu hồi ngoại lệ.
+- Excepted criterion and scope.
+- Evidence and rationale.
+- Impact / residual risk.
+- Mitigation controls.
+- Exception expiration date.
+- Authorized approver.
+- Conditions for re-evaluation or revoking the exception.
 
-Ngoại lệ không làm thay đổi kết quả đo ban đầu. Báo cáo cần giữ trạng thái thực tế và ghi riêng quyết định chấp nhận rủi ro.
+Exceptions do not alter original measurement results. Reports must preserve actual statuses and record risk acceptance decisions separately.
 
-## 9. Quản lý phiên bản và duy trì tài liệu chiến lược
+## 9. Versioning and Maintaining the Strategy Document
 
-### 9.1. Tài liệu cần có chủ sở hữu
+### 9.1. Document needs an owner
 
-Ghi rõ:
+Clearly state:
 
 - Document owner.
-- Người review và phê duyệt.
-- Phiên bản và ngày hiệu lực.
-- Phạm vi áp dụng.
-- Lịch review định kỳ.
-- Nơi lưu bản chính thức.
-- Lịch sử thay đổi.
+- Reviewers and approvers.
+- Version and effective date.
+- Applicable scope.
+- Periodic review schedule.
+- Official storage location.
+- Change history.
 
-Tài liệu chiến lược cần được xem xét khi có thay đổi về kiến trúc, rủi ro, quy trình release, tổ chức nhóm, công cụ hoặc yêu cầu tuân thủ.
+The strategy document needs review whenever architecture, risks, release processes, team structure, tools, or compliance requirements change.
 
-### 9.2. Thay đổi có kiểm soát
+### 9.2. Controlled changes
 
-Khi sửa lịch, nguồn lực, tiêu chí hoặc báo cáo:
+When modifying schedules, resources, criteria, or reporting:
 
-1. Nêu lý do thay đổi.
-2. Xác định phần quy trình và nhóm bị ảnh hưởng.
-3. Đánh giá tác động tới mốc, capacity và quality gate.
-4. Review với owner liên quan.
-5. Phê duyệt theo quy trình.
-6. Cập nhật version và change log.
-7. Thông báo cho người sử dụng tài liệu.
+1. State the reason for change.
+2. Identify affected workflow sections and teams.
+3. Assess impact on milestones, capacity, and quality gates.
+4. Review with relevant owners.
+5. Approve per process.
+6. Update version and change log.
+7. Notify document users.
 
-Không thay đổi ngưỡng hoặc SLA một cách âm thầm. Các thay đổi này có thể ảnh hưởng đến quyết định chất lượng và cam kết giữa nhóm.
+Never silently alter thresholds or SLAs. Such changes affect quality decisions and inter-team commitments.
 
-### 9.3. Giữ tài liệu thực tế và có thể sử dụng
+### 9.3. Keeping documentation practical and usable
 
-Tài liệu cần ngắn gọn ở phần quy định vận hành và liên kết tới các chi tiết thay đổi thường xuyên như lịch trực, dashboard, test report hoặc danh sách owner. Tránh sao chép dữ liệu biến động vào nhiều nơi khiến chúng nhanh chóng lệch nhau.
+Keep operational rules concise and link to frequently changing details like on-call schedules, dashboards, test reports, or owner lists. Avoid duplicating volatile data across multiple locations where it quickly drifts out of sync.
 
-Rà soát:
+Review:
 
-- Lịch phản hồi có còn khả thi?
-- Vai trò và owner có còn đúng?
-- Capacity và phụ thuộc có thay đổi?
-- Tiêu chí có còn phù hợp với rủi ro?
-- Báo cáo có được sử dụng để ra quyết định?
-- Các ngoại lệ cũ đã hết hạn hoặc cần gia hạn?
+- Is the feedback schedule still feasible?
+- Are roles and owners still accurate?
+- Have capacity and dependencies changed?
+- Do criteria still match current risks?
+- Are reports actually used for decision making?
+- Have old exceptions expired or do they need renewal?
 
-## 10. Ví dụ tích hợp: chiến lược kiểm thử cho một release
+## 10. Integrated Example: Test Strategy for a Release
 
-Giả sử release R42 bổ sung luồng thanh toán và xác nhận booking. Các rủi ro chính gồm callback lặp, truy cập sai tenant, timeout và tải tăng.
+Suppose release R42 adds payment and booking confirmation flows. Key risks include duplicate callbacks, cross-tenant access, timeouts, and increased traffic load.
 
-### 10.1. Lịch phản hồi
+### 10.1. Feedback schedule
 
-- Daily update lúc 16:00 cho tiến độ test và blocker.
-- Defect Critical được báo ngay theo incident channel.
-- Triage defect High mỗi ngày làm việc.
-- Performance result được review trước quality gate.
-- Release assessment được gửi trước cuộc họp quyết định.
-- Sau phát hành có cửa sổ theo dõi metric và incident.
+- Daily update at 16:00 for test progress and blockers.
+- Critical defects reported immediately on the incident channel.
+- High-defect triage every business day.
+- Performance results reviewed prior to quality gate.
+- Release assessment sent before the decision meeting.
+- Post-release monitoring window for metrics and incidents.
 
-### 10.2. Nguồn lực
+### 10.2. Resources
 
-- Một test lead điều phối scope và gate.
-- Hai tester phụ trách API/integration và exploratory.
-- Một automation engineer duy trì regression suite.
-- Một developer owner cho payment adapter và một owner cho booking service.
-- Environment owner cấp staging, broker và payment sandbox.
-- Performance specialist chuẩn bị workload và phân tích percentile.
-- Security reviewer xác nhận tenant isolation.
+- One test lead coordinating scope and gates.
+- Two testers handling API/integration and exploratory testing.
+- One automation engineer maintaining the regression suite.
+- One developer owner for payment adapter and one owner for booking service.
+- Environment owner provisioning staging, broker, and payment sandbox.
+- Performance specialist preparing workloads and analyzing percentiles.
+- Security reviewer confirming tenant isolation.
 
-### 10.3. Tiêu chí
+### 10.3. Criteria
 
-- Callback lặp không tạo ledger entry trùng.
-- Người dùng không đọc được booking thuộc tenant khác.
-- Các test critical của booking/payment pass.
-- p95 và error rate đáp ứng ngưỡng được phê duyệt dưới workload đã định.
-- Không còn defect Critical chưa được xử lý hoặc ngoại lệ được phê duyệt.
-- Bằng chứng gắn với build R42 và cấu hình đã ghi.
+- Duplicate callbacks create no duplicate ledger entries.
+- Users cannot read bookings belonging to other tenants.
+- Critical booking/payment tests pass.
+- p95 and error rate meet approved thresholds under defined workload.
+- Zero unresolved Critical defects without approved exceptions.
+- Evidence ties to build R42 and documented configurations.
 
-### 10.4. Báo cáo và quyết định
+### 10.4. Reporting and decision
 
-Test lead tổng hợp trạng thái theo từng tiêu chí, liên kết report và defect. Nếu payment sandbox bị gián đoạn khiến một phần integration test chưa chạy, báo cáo ghi Insufficient evidence hoặc Blocked cho phạm vi đó. Không ghi pass chỉ vì các test đã chạy đều thành công.
+The test lead summarizes status per criterion, linking reports and defects. If the payment sandbox experiences an outage leaving part of integration tests unexecuted, the report marks Insufficient evidence or Blocked for that scope. Do not report pass merely because all tests that happened to run succeeded.
 
-Release authority xem kết quả, rủi ro, ngoại lệ và phương án giảm thiểu để đưa ra quyết định. Sau phát hành, nhóm theo dõi callback duplicate, payment failure, booking confirmation và incident để kiểm tra giả định của chiến lược.
+The release authority reviews results, risks, exceptions, and mitigations to make a decision. Post-release, the team monitors duplicate callbacks, payment failures, booking confirmations, and incidents to validate strategy assumptions.
 
-## 11. Mẫu tài liệu vận hành chiến lược
+## 11. Operational Strategy Documentation Template
 
 ~~~text
-Tên tài liệu:
+Document Name:
 Document owner:
 Version / effective date:
-Phạm vi release/sản phẩm:
-Người review / phê duyệt:
+Release / product scope:
+Reviewers / approvers:
 
-1. Lịch phản hồi
+1. Feedback Schedule
 - Daily/weekly cadence:
-- Milestone:
-- Event-triggered notification:
-- Người gửi / người nhận:
-- SLA phản hồi:
+- Milestones:
+- Event-triggered notifications:
+- Sender / recipients:
+- Response SLAs:
 - Escalation path:
 
-2. Nguồn lực
-- Vai trò / owner:
+2. Resources
+- Roles / owners:
 - Effort / capacity:
-- Thời điểm cần:
-- Môi trường / thiết bị / license:
-- Dữ liệu / công cụ / dependency:
-- Phương án dự phòng:
+- Needed timing:
+- Environments / devices / licenses:
+- Data / tools / dependencies:
+- Contingency plan:
 
-3. Tiêu chí
+3. Criteria
 - Criterion ID:
-- Phạm vi:
-- Điều kiện đạt:
-- Ngưỡng / phương pháp:
-- Nguồn và mức đủ bằng chứng:
-- Người xác nhận:
-- Ngoại lệ được phép:
+- Scope:
+- Pass conditions:
+- Threshold / method:
+- Evidence source and sufficiency:
+- Validator:
+- Permitted exceptions:
 
-4. Báo cáo
-- Báo cáo theo nhịp:
-- Báo cáo theo milestone:
+4. Reporting
+- Cadence reports:
+- Milestone reports:
 - Quality gate report:
-- Incident/defect report:
-- Kênh và hệ thống nguồn:
-- Quyền truy cập / retention:
+- Incident / defect report:
+- Channels and source systems:
+- Access rights / retention:
 
-5. Quản trị
+5. Governance
 - RACI:
-- Quy trình quyết định:
+- Decision workflow:
 - Risk acceptance:
-- Lịch review tài liệu:
+- Document review schedule:
 - Change log:
 ~~~
 
-## 12. Checklist rà soát tài liệu chiến lược
+## 12. Strategy Document Review Checklist
 
-- [ ] Phạm vi và mục tiêu kiểm thử được mô tả rõ.
-- [ ] Lịch phản hồi có cadence, trigger, người gửi/nhận và thời hạn.
-- [ ] Có cơ chế thông báo ngay cho sự kiện nghiêm trọng.
-- [ ] Họp định kỳ được phân biệt với SLA phản hồi.
-- [ ] Nguồn lực được phân theo vai trò, kỹ năng và thời điểm.
-- [ ] Effort, duration và capacity được phân biệt.
-- [ ] Môi trường, dữ liệu, công cụ, thiết bị và phụ thuộc có owner.
-- [ ] Có phương án khi nguồn lực hoặc môi trường không sẵn sàng.
-- [ ] Tiêu chí có phạm vi, ngưỡng, phương pháp và nguồn bằng chứng.
-- [ ] Trạng thái đạt, chưa đạt, chưa đánh giá và blocked được phân biệt.
-- [ ] Quality gate nêu điều kiện, người quyết định và hành động khi không đạt.
-- [ ] Báo cáo phù hợp với từng đối tượng nhận và có nguồn chính thức.
-- [ ] Báo cáo nêu mẫu số, phạm vi, giới hạn và rủi ro còn lại.
-- [ ] RACI và escalation path rõ ràng.
-- [ ] Ngoại lệ có người phê duyệt, phạm vi, thời hạn và biện pháp giảm thiểu.
-- [ ] Tài liệu có owner, version, approval và lịch review.
-- [ ] Thay đổi lịch, nguồn lực hoặc tiêu chí được quản lý phiên bản và thông báo.
+- [ ] Scope and testing objectives are clearly described.
+- [ ] Feedback schedule specifies cadence, triggers, senders/recipients, and deadlines.
+- [ ] Immediate notification mechanism exists for critical events.
+- [ ] Recurring meetings are distinguished from response SLAs.
+- [ ] Resources are allocated by role, skill, and timing.
+- [ ] Effort, duration, and capacity are distinguished.
+- [ ] Environments, data, tools, devices, and dependencies have owners.
+- [ ] Contingency plans exist when resources or environments are unavailable.
+- [ ] Criteria specify scope, thresholds, methods, and evidence sources.
+- [ ] Met, not met, not assessed, and blocked statuses are distinguished.
+- [ ] Quality gates state conditions, decision makers, and failure actions.
+- [ ] Reports fit each audience and use authoritative sources.
+- [ ] Reports state denominators, scope, limitations, and residual risks.
+- [ ] RACI and escalation paths are explicit.
+- [ ] Exceptions list approver, scope, expiration, and mitigation controls.
+- [ ] Document has owner, version, approval, and review schedule.
+- [ ] Changes to schedules, resources, or criteria are versioned and communicated.
 
-Một tài liệu chiến lược hữu ích kết nối lịch phản hồi, nguồn lực, tiêu chí và báo cáo thành một quy trình có thể vận hành. Khi mỗi mốc có người chịu trách nhiệm, mỗi tiêu chí có bằng chứng, mỗi khoảng trống có hành động và mỗi quyết định có người phê duyệt, nhóm có thể điều phối kiểm thử minh bạch và đưa ra quyết định chất lượng đúng thời điểm.
+A useful strategy document connects feedback schedules, resources, criteria, and reporting into an actionable process. When every milestone has an accountable party, every criterion has evidence, every gap has an action, and every decision has an approver, the team can coordinate testing transparently and make quality decisions on time.

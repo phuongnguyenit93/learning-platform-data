@@ -1,38 +1,38 @@
-# Kiểm soát XML bên ngoài và sử dụng catalog khi cần trong Apache Ant
+# Controlling External XML and Using Catalogs When Needed in Apache Ant
 
-## 1. Vì sao XML bên ngoài ảnh hưởng đến an toàn build?
+## 1. Why Does External XML Affect Build Security?
 
-Một dự án dùng **Apache Ant** thường có nhiều tệp XML: `build.xml`, cấu hình kiểm thử, mô tả tài liệu, cấu hình công cụ và dữ liệu đầu vào. Một số tác vụ của Ant và thư viện Java xử lý XML bằng parser hỗ trợ **DOCTYPE, DTD, entity ngoài, XML Schema, XInclude hoặc XSLT**. Nếu không đặt giới hạn rõ ràng, parser có thể cố đọc một tài nguyên ngoài tài liệu chính:
+A project using **Apache Ant** often has many XML files: `build.xml`, test configurations, documentation sources, tool configs, and input data. Several Ant tasks and Java libraries process XML using parsers that support **DOCTYPE, DTDs, external entities, XML Schema, XInclude, or XSLT**. Without explicit limits, a parser may attempt to read a resource outside the main document:
 
-- Một URL trên Internet, khiến build phụ thuộc vào mạng hoặc nội dung của máy chủ bên ngoài.
-- Một địa chỉ nội bộ, khiến quá trình build phát sinh yêu cầu tới dịch vụ mà tài liệu XML bình thường không được quyền truy cập.
-- Một tệp trên máy chạy CI, dẫn tới nguy cơ làm lộ dữ liệu hoặc đọc nội dung ngoài phạm vi dự kiến.
-- Một DTD/schema được cập nhật âm thầm, làm hai lần build từ cùng commit có kết quả khác nhau.
-- Một chuỗi entity lồng nhau tiêu thụ nhiều CPU và bộ nhớ, gây từ chối dịch vụ với parser.
+- An Internet URL, making the build depend on network connectivity or an external server's contents.
+- An internal address, causing the build to send requests to services an ordinary XML document should not access.
+- A file on the CI machine, risking data exposure or reading contents outside the expected scope.
+- A silently updated DTD/schema, producing different outputs across two builds from the same commit.
+- Nested entity chains consuming excessive CPU and memory, causing denial of service on the parser.
 
-Rủi ro thường được nhắc đến dưới tên **XML External Entity (XXE)**, nhưng an toàn XML còn bao gồm tải schema từ xa, `xsl:include`/`xsl:import`, hàm `document()` trong XSLT và các giới hạn tài nguyên của parser. Không phải mọi cơ chế tham chiếu ngoài đều dùng chung một bộ resolver.
+The risk is commonly referred to as **XML External Entity (XXE)**, yet XML security also covers remote schema loading, `xsl:include`/`xsl:import`, the XSLT `document()` function, and parser resource limits. Not every external reference mechanism uses the same resolver.
 
-Bài này trình bày cách nhận diện nguồn XML, thiết lập chính sách truy cập phù hợp, dùng **XML Catalog** để ánh xạ một DTD đã được phê duyệt sang bản cục bộ, và kiểm tra rằng pipeline CI/CD không bất ngờ gọi mạng hoặc đọc tài nguyên bị cấm.
+This lesson explains how to classify XML sources, set appropriate access policies, use an **XML Catalog** to map an approved DTD to a local copy, and verify that CI/CD pipelines do not unexpectedly access the network or read prohibited resources.
 
-**Nguyên tắc xuyên suốt:** tài liệu XML và cấu hình build cần được xử lý theo **mức độ tin cậy của đầu vào**. Catalog giúp kiểm soát nơi lấy tài nguyên được phép sử dụng; catalog **không phải** cơ chế bảo mật thay thế việc vô hiệu hóa các khả năng nguy hiểm của parser và cô lập môi trường build.
+**Guiding principle:** XML documents and build configurations must be handled according to **the trust level of the input**. Catalogs control where permitted resources are fetched from; catalogs are **not** a security mechanism replacing disabling dangerous parser features and isolating the build environment.
 
-## 2. Phân biệt XML do dự án quản lý và XML không đáng tin cậy
+## 2. Distinguishing Project-Managed XML from Untrusted XML
 
-Không thể áp dụng một cấu hình duy nhất cho mọi tài liệu. Cần phân loại đầu vào trước khi chọn parser và chính sách tải tài nguyên.
+A single configuration cannot fit every document. Classify inputs before choosing a parser and resource-loading policy.
 
-| Loại XML | Ví dụ | Chính sách gợi ý |
+| XML Type | Example | Recommended Policy |
 | --- | --- | --- |
-| Cấu hình Ant do nhóm duy trì | `build.xml` trong repository đã review | Tránh DOCTYPE và tham chiếu ngoài không cần thiết; chỉ chạy build script từ nguồn tin cậy. |
-| XML tài liệu cần DTD cố định | DocBook hoặc tài liệu nội bộ có khai báo DTD | Cho phép đúng DTD phiên bản đã duyệt qua catalog cục bộ; chặn truy cập ngoài dự kiến. |
-| XML đầu vào từ người dùng, PR hoặc đối tác | File cấu hình import, dữ liệu XML do bên ngoài gửi | Mặc định **không cho phép DOCTYPE/entity ngoài**; parse bằng cấu hình an toàn và giới hạn tài nguyên. |
-| XML cần kiểm tra XSD | `schemaLocation` trỏ tới XSD | Cố định schema và các `include/import`; đặt giới hạn truy cập ngoài của schema validator. |
-| XSLT hoặc XML dùng để biến đổi | `style.xsl`, `input.xml` | Kiểm soát cả nguồn XML, stylesheet, `document()`, `xsl:import` và extension functions. |
+| Team-maintained Ant config | Reviewed `build.xml` in repository | Avoid unnecessary DOCTYPE and external references; run build scripts only from trusted sources. |
+| Documentation XML needing fixed DTD | DocBook or internal docs declaring a DTD | Allow only the approved DTD version via a local catalog; block unexpected external access. |
+| Input XML from users, PRs, or partners | Imported config files, externally submitted XML data | **Disallow DOCTYPE/external entities** by default; parse with safe settings and resource limits. |
+| XML requiring XSD validation | `schemaLocation` pointing to XSD | Pin schemas and `include/import`s; set external access limits on the schema validator. |
+| XSLT or XML for transformation | `style.xsl`, `input.xml` | Control XML source, stylesheet, `document()`, `xsl:import`, and extension functions. |
 
-**Điểm dễ nhầm:** nếu tệp `build.xml` do đối tượng không tin cậy chỉnh sửa được, họ có thể thêm task `<exec>`, `<delete>` hoặc các task khác. XML Catalog không làm một build script không tin cậy trở nên an toàn. Phải dùng kiểm soát quyền sửa repository, review và cô lập runner; chính sách XML parser chỉ giải quyết một phần bề mặt tấn công.
+**Common pitfall:** if `build.xml` can be edited by an untrusted party, they can add `<exec>`, `<delete>`, or other tasks. An XML Catalog does not make an untrusted build script safe. Repository write permissions, reviews, and runner isolation are required; XML parser policies address only part of the attack surface.
 
-### Ví dụ tham chiếu XML bên ngoài
+### Example of an External XML Reference
 
-Tài liệu sau yêu cầu parser tìm DTD ở một URL:
+The following document instructs a parser to look up a DTD at a URL:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -40,14 +40,14 @@ Tài liệu sau yêu cầu parser tìm DTD ở một URL:
     "-//EXAMPLE//DTD Manual 1.0//EN"
     "https://schemas.example.invalid/manual.dtd">
 <manual>
-    <title>Hướng dẫn build</title>
-    <paragraph>Không phụ thuộc mạng khi xác minh.</paragraph>
+    <title>Build Guide</title>
+    <paragraph>Do not rely on the network during verification.</paragraph>
 </manual>
 ```
 
-Trong ví dụ, `schemas.example.invalid` là địa chỉ minh họa; không có ý định truy cập một server thật. Khi được yêu cầu validate, parser có thể tìm DTD từ URL đó nếu không có resolver/catalog phù hợp hoặc không có biện pháp chặn. Đó là nguồn không xác định đối với CI.
+In this example, `schemas.example.invalid` is an illustrative address; no real server contact is intended. When asked to validate, a parser may try fetching the DTD from that URL if no proper resolver/catalog or blocking control is present. That is an unidentified source for CI.
 
-Một kiểu tài liệu khác có thể khai báo entity bên ngoài:
+Another document pattern can declare an external entity:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -57,13 +57,13 @@ Một kiểu tài liệu khác có thể khai báo entity bên ngoài:
 <note>&external;</note>
 ```
 
-Một parser cho phép external general entity có thể cố lấy nội dung tại đường dẫn đó. Nếu đầu vào không đáng tin, chính sách an toàn cần **từ chối khai báo DOCTYPE/entity ngoài** thay vì cố đoán danh sách URL cần chặn.
+A parser permitting external general entities may try reading the content at that path. If the input is untrusted, a safe policy must **reject DOCTYPE/external entity declarations** rather than trying to guess a URL blocklist.
 
-## 3. XML Catalog giải quyết vấn đề gì?
+## 3. What Problem Does XML Catalog Solve?
 
-**XML Catalog** là cơ chế ánh xạ **định danh của tài nguyên ngoài** sang vị trí đã kiểm soát, thường là tệp có sẵn trong repository hoặc một bộ dependency cố định. Thay vì truy cập DTD qua Internet, parser được cấu hình với catalog có thể tìm bản DTD cục bộ.
+An **XML Catalog** maps **external resource identifiers** to controlled locations, typically files stored inside the repository or a pinned dependency set. Instead of fetching a DTD over the Internet, a catalog-configured parser locates the local DTD copy.
 
-Ví dụ:
+Example:
 
 ```text
 XML: manual.xml
@@ -72,32 +72,32 @@ XML: manual.xml
   |          SYSTEM "https://schemas.example.invalid/manual.dtd"
   |
   v
-XML resolver + catalog cục bộ
+XML resolver + local catalog
   |
-  +-- PUBLIC ID khớp mục catalog?
+  +-- PUBLIC ID matches catalog entry?
              |
-             +-- Có --> schemas/manual.dtd (phiên bản đã duyệt)
+             +-- Yes --> schemas/manual.dtd (approved version)
              |
-             +-- Không --> phải áp dụng chính sách từ chối
-                          hoặc xử lý lỗi có kiểm soát
+             +-- No  --> must apply rejection policy
+                         or controlled error handling
 ```
 
-Với Apache Ant, cấu trúc dữ liệu **`<xmlcatalog>`** có thể được khai báo để hỗ trợ việc phân giải entity/DTD của các task XML tương thích. Một số task, chẳng hạn `<xmlvalidate>`, cho phép gắn catalog. Các task khác và các trình xử lý XML bên trong chương trình do Ant chạy có thể **không sử dụng catalog này**; cần xem khả năng hỗ trợ thực tế của từng task.
+In Apache Ant, the **`<xmlcatalog>`** data type can be declared to assist entity/DTD resolution in compatible XML tasks. Some tasks, such as `<xmlvalidate>`, accept a nested catalog. Other tasks and XML processors inside programs launched by Ant might **not use this catalog**; check each task's actual support.
 
-### Catalog không có nghĩa là “cấm Internet”
+### A Catalog Does Not Mean “Internet Is Blocked”
 
-Một catalog chỉ có mục ánh xạ cho định danh đã biết. Khi không có mục phù hợp, một resolver thông thường có thể chuyển cho cơ chế mặc định của parser, dẫn tới truy cập mạng hoặc filesystem. Do vậy:
+A catalog only contains mappings for known identifiers. When no matching entry exists, an ordinary resolver may fall back to the parser's default mechanism, causing network or filesystem access. Therefore:
 
-- Không xem việc đã khai báo `<xmlcatalog>` là bằng chứng tất cả entity ngoài đã bị vô hiệu hóa.
-- Không dùng catalog để “cho phép mọi URL rồi ánh xạ nếu thấy phù hợp”.
-- Không để fallback âm thầm tải DTD/schema mới từ nơi khác trong một build cần kiểm soát đầu vào.
-- Kiểm tra riêng các cơ chế tham chiếu khác như XSD import và XSLT import; mục ánh xạ DTD không tự chặn chúng.
+- Do not treat declaring `<xmlcatalog>` as proof that all external entities are disabled.
+- Do not use a catalog to “allow all URLs and map only when convenient.”
+- Do not allow silent fallbacks to fetch new DTDs/schemas from elsewhere in a build needing strict input control.
+- Check other reference mechanisms separately, such as XSD imports and XSLT imports; a DTD mapping entry does not automatically block them.
 
-Catalog hợp lý khi dự án **thật sự cần** DTD/schema đã được duyệt. Nếu XML không cần DOCTYPE, lựa chọn đơn giản và an toàn hơn là **không sử dụng DOCTYPE** và cấu hình parser từ chối nó.
+A catalog makes sense when the project **genuinely needs** approved DTDs/schemas. If the XML needs no DOCTYPE, the simpler and safer choice is **not using DOCTYPE** and configuring the parser to reject it.
 
-## 4. Dự án Ant mẫu: xác minh DTD bằng catalog cục bộ
+## 4. Sample Ant Project: Validating a DTD with a Local Catalog
 
-Giả sử tài liệu được quản lý trong repository và bắt buộc validate theo một DTD cụ thể:
+Suppose documentation is managed in the repository and must validate against a specific DTD:
 
 ```text
 ant-xml-safe/
@@ -108,9 +108,9 @@ ant-xml-safe/
     └── manual.dtd
 ```
 
-### 4.1. Tệp DTD đã được duyệt
+### 4.1. Approved DTD File
 
-Tạo `schemas/manual.dtd`:
+Create `schemas/manual.dtd`:
 
 ```dtd
 <!ELEMENT manual (title, paragraph+)>
@@ -118,11 +118,11 @@ Tạo `schemas/manual.dtd`:
 <!ELEMENT paragraph (#PCDATA)>
 ```
 
-Đây là DTD đơn giản, không tham chiếu tài nguyên khác. Trong thực tế, hãy đưa DTD đúng phiên bản được phê duyệt vào nguồn quản lý và ghi nhận checksum; không tải bản mới rồi thay thế âm thầm trong pipeline.
+This is a simple DTD referencing no other resources. In practice, commit the exact approved DTD version into managed source control and record its checksum; never fetch newer copies and substitute them silently in the pipeline.
 
-### 4.2. XML dùng định danh PUBLIC cố định
+### 4.2. XML Using a Fixed PUBLIC Identifier
 
-Tạo `docs/manual.xml`:
+Create `docs/manual.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -130,14 +130,14 @@ Tạo `docs/manual.xml`:
     "-//EXAMPLE//DTD Manual 1.0//EN"
     "https://schemas.example.invalid/manual.dtd">
 <manual>
-    <title>Tài liệu Ant</title>
-    <paragraph>Validate bằng DTD được lưu tại chỗ.</paragraph>
+    <title>Ant Documentation</title>
+    <paragraph>Validate using a locally stored DTD.</paragraph>
 </manual>
 ```
 
-Tên trong `PUBLIC` là **public identifier** được catalog nhận diện. URL trong `SYSTEM` chỉ còn là định danh tham chiếu trong ví dụ khi resolver thực sự áp dụng ánh xạ; tài liệu không cần dựa vào máy chủ từ xa để lấy DTD.
+The string in `PUBLIC` is the **public identifier** recognized by the catalog. The `SYSTEM` URL serves merely as a reference identifier in the example when the resolver applies the mapping; the document does not need to rely on a remote server to obtain the DTD.
 
-### 4.3. Khai báo catalog trong `build.xml`
+### 4.3. Declaring the Catalog in `build.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -162,55 +162,55 @@ Tên trong `PUBLIC` là **public identifier** được catalog nhận diện. UR
 </project>
 ```
 
-Chạy tại thư mục dự án:
+Run from the project directory:
 
 ```bash
 ant -f build.xml validate-docs
 ```
 
-Vai trò của từng phần:
+Role of each part:
 
-1. `location` của property định vị thư mục so với `basedir`, giúp catalog không phụ thuộc thư mục làm việc hiện tại của terminal.
-2. `<xmlcatalog id="...">` định nghĩa bộ ánh xạ có thể được tham chiếu lại.
-3. `<dtd publicId="..." location="..."/>` nối **đúng public identifier** sang file cục bộ do dự án quản lý.
-4. `<xmlvalidate lenient="false">` yêu cầu kiểm tra hợp lệ theo DTD. `failonerror="true"` làm build dừng khi validation báo lỗi.
-5. `<xmlcatalog refid="..."/>` truyền catalog cho task `xmlvalidate` thay vì để nó phải tìm DTD từ nguồn chưa được kiểm soát.
+1. `location` on properties resolves directories relative to `basedir`, keeping the catalog independent of the terminal's current working directory.
+2. `<xmlcatalog id="...">` defines a reusable mapping set.
+3. `<dtd publicId="..." location="..."/>` binds the **exact public identifier** to the project-managed local file.
+4. `<xmlvalidate lenient="false">` requires validation against the DTD. `failonerror="true"` stops the build on validation errors.
+5. `<xmlcatalog refid="..."/>` passes the catalog to `xmlvalidate` instead of letting it look up DTDs from uncontrolled sources.
 
-Với DTD ở ví dụ, `<manual>` có một `<title>` và ít nhất một `<paragraph>`. Nếu loại bỏ `<title>`, việc validate theo DTD sẽ thất bại. Đây là khác biệt giữa **well-formed XML** (cú pháp XML hợp lệ) và **valid XML** (thỏa mãn DTD/schema đã chọn).
+With the example DTD, `<manual>` requires one `<title>` and at least one `<paragraph>`. Removing `<title>` causes DTD validation to fail. This is the difference between **well-formed XML** (valid XML syntax) and **valid XML** (conforming to the selected DTD/schema).
 
-> **Giới hạn bảo mật của ví dụ:** đây là cấu hình sử dụng DTD nội bộ với XML đã được duyệt. Một `PUBLIC ID` lạ, entity ngoài khác hoặc parser không dùng catalog vẫn có thể đi tới cơ chế resolver mặc định. Muốn đảm bảo không có truy cập ngoài danh sách cho phép, cần bổ sung giới hạn parser và môi trường, đồng thời chứng minh tác dụng bằng thử nghiệm trong CI.
+> **Security limit of this example:** this setup uses an internal DTD with approved XML. An unfamiliar `PUBLIC ID`, another external entity, or a parser not using the catalog can still reach default resolver behavior. To guarantee no access outside the permitted list, add parser and environment restrictions and prove their effect with CI tests.
 
-### 4.4. Khi nào ánh xạ không hoạt động?
+### 4.4. When Does Mapping Fail to Apply?
 
-Có vài trường hợp thường gặp:
+Several common cases occur:
 
-- File XML không còn `PUBLIC`, chỉ khai báo `SYSTEM`: mục `<dtd publicId="...">` trong ví dụ không khớp.
-- Public identifier thay đổi cách viết: catalog không còn ánh xạ đúng resource cần tìm.
-- DTD có thêm entity parameter hoặc DTD con tham chiếu tài nguyên khác: ánh xạ một DTD cấp đầu chưa chắc bao phủ toàn bộ cây phụ thuộc.
-- Task dùng parser/resolver riêng và không nhận catalog mà ta đã định nghĩa.
-- File DTD bị thiếu trên runner CI hoặc đường dẫn dựa trên working directory sai.
-- Tên, phiên bản hoặc checksum của DTD cục bộ bị thay đổi nhưng chưa được review.
+- The XML file lacks `PUBLIC` and declares only `SYSTEM`: the `<dtd publicId="...">` entry in the example will not match.
+- The public identifier spelling changes: the catalog no longer maps to the requested resource.
+- The DTD contains parameter entities or sub-DTDs referencing further resources: mapping one top-level DTD may not cover the entire dependency tree.
+- A task uses its own parser/resolver and ignores the catalog we defined.
+- The DTD file is missing on the CI runner or working-directory-relative paths are wrong.
+- The local DTD's name, version, or checksum was altered without review.
 
-Với tài liệu có nhiều DTD hoặc định danh `SYSTEM`, hãy xây danh mục ánh xạ rõ ràng cho **mọi định danh cần thiết** bằng khả năng catalog mà công cụ thực tế hỗ trợ (chẳng hạn chuẩn OASIS XML Catalog khi có resolver phù hợp). Không suy đoán rằng một mục ánh xạ `PUBLIC` bao phủ mọi URL có tên gần giống.
+For documents with multiple DTDs or `SYSTEM` identifiers, construct explicit mappings for **every required identifier** using catalog features supported by the actual tooling (such as the OASIS XML Catalog standard when a suitable resolver is present). Never assume a single `PUBLIC` mapping covers similarly named URLs.
 
-## 5. Quyết định an toàn quan trọng: từ chối DOCTYPE cho XML không đáng tin cậy
+## 5. Key Safety Decision: Reject DOCTYPE for Untrusted XML
 
-Nếu một pipeline nhận XML do bên ngoài gửi và chỉ cần đọc dữ liệu, nó thường **không cần DTD**. Cấu hình phù hợp là từ chối hoàn toàn DOCTYPE và entity ngoài.
+If a pipeline receives externally submitted XML and only needs to read data, it typically **needs no DTD**. The right configuration rejects DOCTYPE and external entities completely.
 
-Một parser Java dùng JAXP có thể cấu hình theo hướng:
+A Java parser using JAXP can be configured to:
 
-- Từ chối khai báo `DOCTYPE` (ví dụ feature `http://apache.org/xml/features/disallow-doctype-decl` trên parser hỗ trợ Xerces).
-- Vô hiệu hóa external general entities và external parameter entities.
-- Ngăn tải external DTD khi không validate.
-- Tắt XInclude nếu không có nhu cầu.
-- Đặt giới hạn xử lý entity và kích thước/tài nguyên.
-- Xem việc parser **không hỗ trợ** cờ bảo mật bắt buộc là lỗi cấu hình, không âm thầm bỏ qua.
+- Reject `DOCTYPE` declarations (e.g., feature `http://apache.org/xml/features/disallow-doctype-decl` on Xerces-supporting parsers).
+- Disable external general entities and external parameter entities.
+- Prevent loading external DTDs when non-validating.
+- Disable XInclude if unneeded.
+- Set entity processing and size/resource limits.
+- Treat a parser **not supporting** required security flags as a configuration error, never silently ignoring it.
 
-Các tên feature ở trên phụ thuộc parser. Không có một tập tên feature riêng của Ant được đảm bảo hoạt động giống hệt trên mọi bộ phân tích XML. Những JAXP parser hoặc task Ant khác nhau có thể hỗ trợ cách cấu hình khác nhau.
+The feature names above are parser-dependent. There is no Ant-specific set of feature names guaranteed to work identically across every XML parser. Different JAXP parsers or Ant tasks may support different configuration mechanisms.
 
-### Ví dụ trình kiểm tra XML không đáng tin cậy bằng Java
+### Java Untrusted XML Checker Example
 
-Nếu task hiện có không cung cấp cách xác nhận parser đã bật đúng cờ, một helper Java chạy trong CI có thể thực hiện policy rõ ràng. Đặt tại `ci/src/SecureXmlCheck.java`:
+If existing tasks offer no way to assert that the parser enabled the right flags, a Java helper run in CI can enforce an explicit policy. Place at `ci/src/SecureXmlCheck.java`:
 
 ```java
 import java.io.File;
@@ -231,8 +231,8 @@ public final class SecureXmlCheck {
         factory.setValidating(false);
         factory.setXIncludeAware(false);
 
-        // Parser không hỗ trợ feature bắt buộc sẽ ném exception:
-        // build fail thay vì bỏ qua chính sách bảo vệ.
+        // A parser not supporting a required feature throws an exception:
+        // build fails rather than skipping protective policy.
         factory.setFeature(
             "http://apache.org/xml/features/disallow-doctype-decl",
             true);
@@ -254,7 +254,7 @@ public final class SecureXmlCheck {
 }
 ```
 
-Và tích hợp với Ant:
+And integrate with Ant:
 
 ```xml
 <property name="ci.classes.dir" location="build/ci-classes"/>
@@ -270,7 +270,7 @@ Và tích hợp với Ant:
 
 <target name="check-untrusted-xml" depends="compile-xml-check">
     <fail unless="xml.input"
-          message="Thiếu -Dxml.input=đường-dẫn-file-xml"/>
+          message="Missing -Dxml.input=path-to-xml-file"/>
 
     <java classname="SecureXmlCheck"
           fork="true"
@@ -283,50 +283,50 @@ Và tích hợp với Ant:
 </target>
 ```
 
-Ví dụ yêu cầu JDK 17+ và Ant có hỗ trợ `release` của `<javac>`. Gọi:
+The example requires JDK 17+ and Ant supporting `<javac>`'s `release` attribute. Invoke:
 
 ```bash
 ant check-untrusted-xml "-Dxml.input=docs/untrusted.xml"
 ```
 
-Nếu file có DOCTYPE, parser phù hợp với các feature trên sẽ từ chối. Nếu factory không hỗ trợ feature bắt buộc, chương trình dừng với exception, và `failonerror="true"` làm target Ant thất bại. Cách này mang tính **fail closed** đối với chính sách đã khai báo.
+If the file contains a DOCTYPE, a parser supporting the features above rejects it. If the factory does not support a required feature, the program halts with an exception and `failonerror="true"` fails the Ant target. This approach is **fail closed** for the declared policy.
 
-Trình kiểm tra chỉ đảm bảo chính lần parse do helper thực hiện. Nếu một target khác sau đó mở lại file XML bằng parser thiếu bảo vệ, rủi ro vẫn tồn tại. **Mọi nơi thực sự tiêu thụ dữ liệu không đáng tin cậy đều phải được cấu hình an toàn**; không thể dựa vào một lần “scan” rồi cho parser khác tự động tin file đó.
+The checker secures only the parse performed by the helper itself. If another target later re-opens the XML file using an unprotected parser, the risk remains. **Every consumer of untrusted data must be safely configured**; you cannot rely on a single “scan” and let another parser trust the file automatically.
 
-### Phân biệt parser không hỗ trợ feature với file XML sai
+### Distinguishing Unsupported Parser Features from Invalid XML Files
 
-- Parser không nhận feature bắt buộc: lỗi cấu hình/toolchain; cần chọn parser hoặc cách parse hỗ trợ.
-- XML có `DOCTYPE`: bị từ chối đúng theo policy của đầu vào không đáng tin.
-- XML malformed: lỗi cú pháp dữ liệu; build dừng theo yêu cầu.
-- XML well-formed không có DOCTYPE: được phép qua bước kiểm tra cú pháp; các quy tắc nội dung riêng vẫn phải validate theo schema/data contract khi cần.
+- Parser rejects a required feature: configuration/toolchain error; pick a supporting parser or parsing method.
+- XML contains `DOCTYPE`: rejected properly per untrusted-input policy.
+- Malformed XML: data syntax error; build stops as required.
+- Well-formed XML without DOCTYPE: allowed past syntax check; domain content rules still require validation against schemas/data contracts where needed.
 
-Việc từ chối DOCTYPE không tự bảo đảm dữ liệu XML là an toàn cho mọi bước xử lý sau đó (ví dụ nội dung văn bản có thể chứa dữ liệu nguy hiểm cho SQL, shell hoặc HTML nếu ứng dụng dùng sai cách). Đó là các lớp kiểm soát khác.
+Rejecting DOCTYPE does not automatically make XML data safe for every downstream step (for instance, text content could carry payloads dangerous for SQL, shells, or HTML if misused by an application). Those belong to separate control layers.
 
-## 6. Giới hạn truy cập ngoài ở cấp JAXP/JVM
+## 6. Limiting External Access at the JAXP/JVM Level
 
-JDK cung cấp các thuộc tính **JAXP External Access Properties** giúp giới hạn giao thức mà parser/transformer được phép dùng để lấy tài nguyên ngoài:
+The JDK provides **JAXP External Access Properties** that restrict which protocols parsers/transformers may use to fetch external resources:
 
-| Thuộc tính hệ thống | Phạm vi thường liên quan | Giá trị trống `""` |
+| System Property | Typical Scope Affected | Empty Value `""` |
 | --- | --- | --- |
-| `javax.xml.accessExternalDTD` | External DTD và external entity của parser tương thích | Không cho phép giao thức truy cập ngoài qua cơ chế bị ràng buộc |
-| `javax.xml.accessExternalSchema` | Tài nguyên schema mà schema validator lấy thêm | Không cho phép truy cập ngoài qua cơ chế bị ràng buộc |
-| `javax.xml.accessExternalStylesheet` | Stylesheet import/include và nguồn ngoài của transformer tương thích | Không cho phép truy cập ngoài qua cơ chế bị ràng buộc |
+| `javax.xml.accessExternalDTD` | External DTDs and external entities of compatible parsers | Disallows external access protocols via the constrained mechanism |
+| `javax.xml.accessExternalSchema` | Additional schema resources fetched by schema validators | Disallows external access via the constrained mechanism |
+| `javax.xml.accessExternalStylesheet` | Stylesheet imports/includes and external sources of compatible transformers | Disallows external access via the constrained mechanism |
 
-Trong một quy trình **không cần tài nguyên XML ngoài**, cấu hình JVM của tiến trình Ant có thể đưa các thuộc tính về chuỗi trống. Ví dụ Bash:
+In a workflow **requiring no external XML resources**, the Ant process JVM can set these properties to empty strings. Bash example:
 
 ```bash
 export ANT_OPTS="-Djavax.xml.accessExternalDTD= -Djavax.xml.accessExternalSchema= -Djavax.xml.accessExternalStylesheet="
 ant -f build.xml check-untrusted-xml "-Dxml.input=docs/untrusted.xml"
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 $env:ANT_OPTS = '-Djavax.xml.accessExternalDTD= -Djavax.xml.accessExternalSchema= -Djavax.xml.accessExternalStylesheet='
 ant -f build.xml check-untrusted-xml '-Dxml.input=docs/untrusted.xml'
 ```
 
-`ANT_OPTS` là biến Ant launcher thường truyền thành tùy chọn JVM; với bản Ant launcher hoặc runner tùy biến, cần xác nhận các thuộc tính thực sự tới đúng **JVM đang parse XML**. Nếu một task khởi chạy JVM con qua `<java fork="true">` hoặc chương trình ngoài qua `<exec>`, JVM con không đương nhiên nhận mọi system property của JVM cha. Cần truyền thuộc tính riêng, ví dụ:
+`ANT_OPTS` is a variable the standard Ant launcher passes as JVM options; with custom Ant launchers or runners, verify the properties actually reach **the JVM parsing XML**. If a task spawns a child JVM via `<java fork="true">` or an external program via `<exec>`, the child JVM does not automatically inherit all system properties from the parent JVM. Pass properties explicitly, for example:
 
 ```xml
 <java classname="SecureXmlCheck"
@@ -342,17 +342,17 @@ ant -f build.xml check-untrusted-xml '-Dxml.input=docs/untrusted.xml'
 </java>
 ```
 
-**Lưu ý về phạm vi bảo vệ:** các thuộc tính truy cập ngoài phụ thuộc vào JAXP parser/transformer và cách resolver được sử dụng. Khi ứng dụng tự cung cấp resolver trả về tài nguyên, một số ràng buộc mặc định của JAXP có thể không áp dụng theo cùng cách. Các thuộc tính này cũng không thay thế việc chặn DOCTYPE khi đầu vào không đáng tin, giới hạn entity expansion, kiểm soát XInclude hoặc sandbox của CI.
+**Scope note:** external access properties depend on the JAXP parser/transformer and how resolvers are used. When an application supplies its own resolver returning resources, some default JAXP restrictions may not apply identically. Nor do these properties replace blocking DOCTYPE on untrusted inputs, bounding entity expansion, controlling XInclude, or CI sandboxing.
 
-Nếu một workflow **thật sự cần** DTD cục bộ qua catalog, chính sách JAXP phải phù hợp với resolver và parser được chọn. Đặt mọi External Access Property về chuỗi trống có thể chặn tài nguyên cần thiết trong một số cấu hình. Không nới toàn bộ sang `all` để sửa lỗi; hãy xác định riêng tài nguyên cần thiết và thiết lập cơ chế cho phép có giới hạn, sau đó kiểm chứng không có truy cập ngoài dự kiến.
+If a workflow **genuinely needs** local DTDs via catalog, the JAXP policy must align with the chosen resolver and parser. Setting every External Access Property to an empty string may block needed resources in some setups. Do not widen everything to `all` to fix errors; identify the exact needed resource, configure a bounded allow rule, and verify no unexpected external access occurs.
 
-## 7. XSD, XSLT và các tham chiếu khác: catalog không bao phủ mặc định
+## 7. XSD, XSLT, and Other References: Catalogs Do Not Cover Them by Default
 
-Bên cạnh `<!DOCTYPE>`, XML có thể kéo thêm tài nguyên thông qua nhiều cơ chế.
+Beyond `<!DOCTYPE>`, XML can pull in additional resources through multiple mechanisms.
 
-### 7.1. XSD: `schemaLocation`, `xs:include` và `xs:import`
+### 7.1. XSD: `schemaLocation`, `xs:include`, and `xs:import`
 
-Ví dụ file XML chỉ định schema ở URL:
+Example XML file specifying a schema at a URL:
 
 ```xml
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -361,187 +361,187 @@ Ví dụ file XML chỉ định schema ở URL:
 </config>
 ```
 
-Một validator khi được cấu hình theo schema location có thể cố truy cập URL để lấy XSD. Bản thân việc có thuộc tính `schemaLocation` không đảm bảo mọi parser sẽ tự tìm XSD: cơ chế validate, resolver và cấu hình parser quyết định.
+A validator configured to follow schema locations may try contacting the URL to fetch the XSD. Having a `schemaLocation` attribute does not guarantee every parser automatically fetches the XSD: validation settings, resolvers, and parser configuration decide.
 
-Một XSD đã được tải còn có thể chứa `<xs:include>` hoặc `<xs:import>` trỏ tới XSD khác. Muốn build ổn định, cần kiểm soát **toàn bộ cây schema**, không chỉ file ban đầu. Với Java, có thể cung cấp schema local và sử dụng `LSResourceResolver` hoặc công cụ hỗ trợ catalog cho schema; đồng thời cấu hình chính sách truy cập ngoài cho validator. Không giả định mục `<dtd publicId=...>` trong ví dụ phần 4 tự giải quyết namespace/URI của XSD.
+A loaded XSD can also contain `<xs:include>` or `<xs:import>` pointing to further XSDs. For stable builds, control **the entire schema tree**, not just the initial file. In Java, provide local schemas and use `LSResourceResolver` or schema-capable catalog tools, while configuring external access policies on the validator. Do not assume the `<dtd publicId=...>` entry from section 4 resolves XSD namespaces/URIs automatically.
 
-### 7.2. XSLT: stylesheet cũng là đầu vào phải tin cậy
+### 7.2. XSLT: Stylesheets Are Also Inputs That Must Be Trusted
 
-Một stylesheet XSLT có thể dùng:
+An XSLT stylesheet can use:
 
 ```xml
 <xsl:include href="common.xsl"/>
 <xsl:import href="base.xsl"/>
 ```
 
-hoặc gọi `document()` để nạp XML khác. Những tài nguyên này có thể được resolver của XSLT engine hoặc URI resolver xử lý, không nhất thiết đi qua resolver DTD. Một số XSLT engine còn hỗ trợ extension functions; với stylesheet không đáng tin cậy, cần hạn chế khả năng thực thi code theo engine cụ thể.
+or call `document()` to load other XML files. These resources may be handled by the XSLT engine's resolver or URI resolver, not necessarily through a DTD resolver. Some XSLT engines also support extension functions; for untrusted stylesheets, restrict code execution capabilities according to the specific engine.
 
-Khi dùng task `<xslt>` của Ant:
+When using Ant's `<xslt>` task:
 
-- Chỉ dùng stylesheet đã review, phiên bản cố định.
-- Giữ file `include/import` trong vị trí do repository quản lý.
-- Dùng catalog/resolver nếu task và engine được lựa chọn hỗ trợ đúng loại tham chiếu.
-- Kiểm soát `javax.xml.accessExternalStylesheet` và những giới hạn tương ứng của transformer.
-- Không cho phép stylesheet do bên ngoài gửi chạy với quyền truy cập rộng tới filesystem/mạng của runner.
+- Use only reviewed stylesheets with pinned versions.
+- Keep `include/import` files in repository-managed locations.
+- Use catalogs/resolvers if the task and selected engine support the right reference types.
+- Control `javax.xml.accessExternalStylesheet` and corresponding transformer limits.
+- Never allow externally submitted stylesheets to run with broad access to the runner's filesystem/network.
 
-### 7.3. XInclude và URI trong dữ liệu ứng dụng
+### 7.3. XInclude and URIs in Application Data
 
-XInclude có thể thay thế một phần tài liệu bằng nội dung từ một URL/file khác nếu parser bật hỗ trợ. Chỉ tắt external DTD **không đồng nghĩa** XInclude đã tắt.
+XInclude can replace part of a document with content from another URL/file if parser support is enabled. Disabling external DTDs alone **does not mean** XInclude is disabled.
 
-Ngoài ra, một thuộc tính XML như `<download url="https://..."/>` chỉ là chuỗi dữ liệu cho đến khi **logic ứng dụng** quyết định tải nó. XML Catalog không can thiệp vào `<get>`, `<exec>`, HTTP client hoặc cơ chế tải riêng của chương trình. Cần kiểm soát ở đúng thành phần thực hiện I/O.
+Additionally, an XML attribute like `<download url="https://..."/>` is just a data string until **application logic** decides to fetch it. XML Catalog does not intercept `<get>`, `<exec>`, HTTP clients, or a program's custom download mechanisms. Enforce controls in the exact component performing I/O.
 
-## 8. Ranh giới tin cậy của Ant: build script, task và plugin
+## 8. Ant Trust Boundaries: Build Scripts, Tasks, and Plugins
 
-Apache Ant có thể được mở rộng bằng `<taskdef>`, `<typedef>`, Antlib và chương trình Java bên ngoài. Mỗi thành phần có thể tự chọn XML parser. Do đó:
+Apache Ant can be extended via `<taskdef>`, `<typedef>`, Antlib, and external Java programs. Each component can pick its own XML parser. Therefore:
 
-1. **Không chạy `build.xml` từ PR không tin cậy với credential triển khai hoặc quyền truy cập nhạy cảm.** Task Ant có thể thực thi chương trình, truy cập file và mạng ngoài việc parse XML.
-2. **Giữ phiên bản Ant/JDK/plugin cố định khi cần build tái lập.** Thay đổi parser/JAXP có thể đổi hành vi truy cập tài nguyên ngoài.
-3. **Kiểm tra cách task xử lý XML.** `<xmlvalidate>` có hỗ trợ `<xmlcatalog>`, nhưng một task bên thứ ba đọc XML trực tiếp có thể bỏ qua catalog của Ant.
-4. **Cấp quyền theo nhu cầu.** Runner cho validation tài liệu không cần secret production, quyền ghi ra ngoài workspace hay mạng nội bộ tùy ý.
-5. **Giới hạn thời gian và bộ nhớ** của các bước parse XML không đáng tin. Tắt external entity không giải quyết mọi dạng XML rất lớn hoặc xử lý phức tạp.
-6. **Coi catalog và DTD/schema là dependency của build.** Chúng nên có version, review, checksum và chính sách cập nhật giống những tệp build quan trọng khác.
+1. **Never run `build.xml` from an untrusted PR with deployment credentials or sensitive access.** Ant tasks can execute programs, access files, and reach the network beyond XML parsing.
+2. **Pin Ant/JDK/plugin versions when reproducible builds are required.** Parser/JAXP updates can alter external resource access behavior.
+3. **Inspect how each task handles XML.** `<xmlvalidate>` supports `<xmlcatalog>`, whereas a third-party task reading XML directly may ignore Ant's catalog.
+4. **Grant privileges by necessity.** A runner validating documentation needs no production secrets, write access outside the workspace, or unrestricted internal network access.
+5. **Bound time and memory** of untrusted XML parsing steps. Disabling external entities does not address oversized XML or expensive processing.
+6. **Treat catalogs and DTDs/schemas as build dependencies.** They deserve versioning, review, checksums, and update policies just like other critical build files.
 
-### Truy cập mạng: chính sách phù hợp từng job
+### Network Access: Per-Job Appropriate Policies
 
-Một job CI có thể cần Internet để tải JDK, Ant hoặc thư viện Java, nhưng **bước xác minh XML** có thể chạy trong giai đoạn không cần mạng nếu đã chuẩn bị đủ dependency. Đây là phép thử rõ ràng rằng quá trình validate không còn phụ thuộc tài nguyên ngoài bất ngờ.
+A CI job may need Internet access to fetch JDK, Ant, or Java libraries, yet the **XML verification step** can run in a networkless stage once dependencies are prepared. This provides a clear test that validation no longer depends on unexpected external resources.
 
-Nếu không thể tắt toàn bộ mạng cho job, cân nhắc chia phase: tải dependency đã pin ở giai đoạn có kiểm soát, rồi validate trong môi trường bị hạn chế egress. Không dựa duy nhất vào việc các URL tình cờ phản hồi nhanh trong quá trình phát triển.
+If network access cannot be disabled for the whole job, consider splitting phases: fetch pinned dependencies in a controlled stage, then validate inside an egress-restricted environment. Never rely merely on URLs happening to respond quickly during development.
 
-## 9. Thiết kế quy trình validate XML an toàn trong CI
+## 9. Designing a Safe XML Validation Flow in CI
 
-Một pipeline phù hợp chia rõ hai chính sách:
+A well-designed pipeline separates two policies clearly:
 
-- **Đầu vào tin cậy cần DTD:** dùng `<xmlcatalog>` ánh xạ DTD/version cục bộ; kiểm soát fallback của resolver và cấm truy cập mạng ngoài dự kiến.
-- **Đầu vào không tin cậy:** tắt DOCTYPE/entity ngoài/XInclude và giới hạn tài nguyên; không cần DTD/catalog trừ khi có yêu cầu chức năng đã được xác định.
+- **Trusted inputs needing a DTD:** use `<xmlcatalog>` mapping local DTDs/versions; control resolver fallbacks and forbid unexpected network access.
+- **Untrusted inputs:** disable DOCTYPE/external entities/XInclude and bound resources; no DTD/catalog needed unless a defined functional requirement exists.
 
-Sơ đồ:
+Diagram:
 
 ```text
-Checkout commit đã duyệt
+Checkout approved commit
           |
           v
-Kiểm tra bộ file XML/DTD/schema + phiên bản công cụ
+Check XML/DTD/schema file set + tool versions
           |
           v
-     Phân loại XML
+     Classify XML
       /           \
      /             \
-Tin cậy,         Không đáng tin,
-cần DTD          không cần DOCTYPE
+Trusted,         Untrusted,
+needs DTD        needs no DOCTYPE
    |                  |
    v                  v
-Catalog cục bộ      Parser an toàn:
-+ parser chính sách  reject DOCTYPE
-   |                disable external entity
-   |                disable XInclude
+Local catalog       Safe parser:
++ policy parser      reject DOCTYPE
+   |                 disable external entities
+   |                 disable XInclude
    |                  |
    +--------+---------+
             |
             v
-    Thử với mạng bị chặn
+    Test with network blocked
             |
       +-----+-----+
       |           |
     PASS        FAIL
       |           |
       v           v
-Build tiếp    Chẩn đoán tham chiếu,
-              fail hoặc sửa input
+Continue     Diagnose reference,
+build        fail or fix input
 ```
 
-### Ví dụ chuỗi target cho tài liệu có DTD
+### Example Target Chain for DTD-Validated Docs
 
-Trong dự án phần 4, có thể thêm một target bắt buộc:
+In the section 4 project, you can add a mandatory target:
 
 ```xml
 <target name="verify-documentation" depends="validate-docs">
-    <echo message="Tài liệu XML đã qua validation với DTD cục bộ."/>
+    <echo message="XML documentation passed validation with local DTD."/>
 </target>
 ```
 
-Rồi để CI gọi:
+Then have CI invoke:
 
 ```bash
 ant -noinput -f build.xml verify-documentation
 ```
 
-Cấu hình `-noinput` tránh task hỏi tương tác khi chạy trên CI. Tuy nhiên, việc target thành công **chỉ cho biết validation không báo lỗi**, chưa tự chứng minh không có truy cập mạng. Cần thử trong môi trường có giới hạn network và có tình huống định danh lạ để chắc rằng resolver không fallback không mong muốn.
+`-noinput` prevents tasks from prompting interactively in CI. However, target success **only shows validation reported no error**; it does not by itself prove zero network access. Test inside a network-restricted environment and with unknown identifiers to confirm the resolver does not fall back unexpectedly.
 
-### Ba phép thử nên có trong bộ kiểm chứng CI
+### Three Tests to Include in CI Verification
 
-**Trường hợp A — định danh được phép:** XML `manual.xml` khai báo đúng `PUBLIC ID`. File DTD cục bộ tồn tại, parser nhận catalog, validation thành công ngay cả khi không có mạng.
+**Case A — permitted identifier:** `manual.xml` declares the right `PUBLIC ID`. The local DTD file exists, the parser receives the catalog, and validation succeeds even without network access.
 
-**Trường hợp B — định danh không được phép:** thay bằng một `PUBLIC ID`/`SYSTEM ID` không có trong catalog ở một fixture riêng. Với chính sách **fail closed**, việc validate phải dừng có kiểm soát; nó không được tự động tải một DTD chưa duyệt. Đừng dùng các URL trỏ tới dịch vụ nội bộ thật để thử.
+**Case B — unpermitted identifier:** substitute a `PUBLIC ID`/`SYSTEM ID` absent from the catalog in a separate fixture. Under a **fail closed** policy, validation must stop cleanly; it must not automatically download an unapproved DTD. Never use URLs pointing to real internal services for testing.
 
-**Trường hợp C — entity ngoài trên XML không đáng tin:** dùng một fixture có `DOCTYPE`/`ENTITY` và kiểm tra helper an toàn từ phần 5 từ chối. Với parser không hỗ trợ feature bắt buộc, job cũng phải thất bại thay vì silently pass.
+**Case C — external entity on untrusted XML:** use a fixture with `DOCTYPE`/`ENTITY` and verify the safe helper from section 5 rejects it. For a parser lacking required features, the job must fail rather than silently pass.
 
-Ghi rõ kết quả mong đợi trong CI: **A được phép; B và C bị từ chối**. Các kiểm thử này là những hành vi cần có khi tích hợp giải pháp, không phải thứ mà một cấu hình catalog tự động đảm bảo.
+Document expected CI results clearly: **A passes; B and C are rejected**. These tests represent behaviors required when integrating the solution, not things a catalog configuration guarantees automatically.
 
-## 10. Chẩn đoán lỗi: phân biệt thiếu catalog và parser không an toàn
+## 10. Troubleshooting: Distinguishing Missing Catalogs from Unsafe Parsers
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | Inspection Steps |
 | --- | --- | --- |
-| Build bị treo khi validate XML | Parser đang truy cập URL không phản hồi; có thể xử lý entity lớn | Kiểm tra log resolver, timeout và network; tìm `DOCTYPE`/schema import. |
-| Cùng commit nhưng chỉ CI offline thất bại | DTD/schema chưa được lưu cục bộ hoặc catalog không được áp dụng | Kiểm tra ID trong XML, đường dẫn catalog, tập file ở runner. |
-| Validation báo không tìm được DTD dù catalog đã khai báo | `PUBLIC ID` không khớp, task không nhận catalog hoặc file local sai path | Đối chiếu định danh chính xác; dùng `location` dựa trên `basedir`. |
-| XML không đáng tin vẫn đọc entity ngoài | Parser hỗ trợ external entities hoặc helper chỉ kiểm tra một lượt parse khác | Cấu hình parser **thực sự tiêu thụ XML** và fail khi không hỗ trợ cờ. |
-| Parser báo không nhận feature `disallow-doctype-decl` | Provider XML không hỗ trợ Xerces feature | Chọn parser có hỗ trợ hoặc cơ chế bảo vệ tương đương; không bỏ cờ rồi mặc định pass. |
-| Mở DTD local được nhưng sau đó vẫn gọi URL khác | DTD có external parameter entity hoặc schema/XSLT tham chiếu tiếp | Xét toàn bộ cây dependency và chặn fallback. |
-| Build fail sau khi đặt `accessExternalDTD=""` | Parser đang cần DTD ngoài hoặc resolver không hoạt động như kỳ vọng | Xác định luồng phân giải; chỉ cho phép resource cần thiết, tránh bật `all`. |
-| File XML lạ làm job dùng nhiều CPU/RAM | Entity expansion, recursion hoặc tài liệu quá lớn | Từ chối DOCTYPE với đầu vào không tin, giới hạn bộ nhớ/thời gian và số lượng dữ liệu. |
-| Không có cảnh báo network nhưng kết quả không tái lập | DTD/schema địa phương bị thay thế, toolchain thay hoặc resource dynamic | Pin/checksum toàn bộ input và so sánh sản phẩm. |
-| Build script từ PR chạy lệnh tùy ý | Kẻ sửa `build.xml` đã có quyền điều khiển task Ant | Cô lập job PR; không cấp secret, quyền mạng nội bộ hoặc quyền deploy cho script chưa duyệt. |
+| Build hangs while validating XML | Parser reaching unresponsive URL; possibly expanding large entities | Check resolver logs, timeouts, and network; search for `DOCTYPE`/schema imports. |
+| Same commit fails only on offline CI | DTD/schema not stored locally or catalog not applied | Check IDs in XML, catalog paths, runner file set. |
+| Validation says DTD not found despite catalog declaration | `PUBLIC ID` mismatch, task ignores catalog, or wrong local path | Compare exact identifiers; use `location` anchored to `basedir`. |
+| Untrusted XML still reads external entities | Parser allows external entities or helper only checked a different parse pass | Configure the parser **actually consuming the XML** and fail when flags are unsupported. |
+| Parser reports `disallow-doctype-decl` unsupported | XML provider lacks Xerces feature support | Pick a supporting parser or equivalent safeguard; never drop the flag and pass by default. |
+| Opens local DTD yet still hits another URL afterward | DTD has external parameter entities or downstream schema/XSLT references | Audit entire dependency tree and block fallbacks. |
+| Build fails after setting `accessExternalDTD=""` | Parser needs an external DTD or resolver works unexpectedly | Trace resolution flow; permit only needed resources, avoid enabling `all`. |
+| Unusual XML causes high CPU/RAM usage | Entity expansion, recursion, or oversized document | Reject DOCTYPE on untrusted inputs; bound memory/time and input size. |
+| No network warning yet non-reproducible output | Local DTD/schema altered, toolchain changed, or dynamic resources | Pin/checksum all inputs and compare outputs. |
+| PR build script runs arbitrary commands | Editor of `build.xml` controls Ant tasks | Isolate PR jobs; withhold secrets, internal network, or deploy privileges from unapproved scripts. |
 
-### Đừng xử lý lỗi bằng cách nới quyền vô điều kiện
+### Do Not Fix Errors by Unconditionally Widening Permissions
 
-Các “bản sửa nhanh” kiểu bật lại mọi external entity, `accessExternalDTD=all`, tắt `failonerror` hoặc bỏ qua validation có thể làm job xanh nhưng vô hiệu hóa chính sách an toàn. Thay vào đó, xác định **tài nguyên nào thực sự cần**, lưu đúng phiên bản cục bộ, cấu hình resolver chính xác và giữ điều kiện fail khi phát hiện tham chiếu ngoài danh sách.
+“Quick fixes” such as re-enabling all external entities, setting `accessExternalDTD=all`, turning off `failonerror`, or skipping validation turn jobs green while neutralizing security policy. Instead, identify **exactly which resource is needed**, store the pinned version locally, configure the resolver accurately, and keep failing when unlisted references appear.
 
-## 11. Chính sách kiểm soát thay đổi catalog và DTD
+## 11. Change Control Policy for Catalogs and DTDs
 
-Catalog có thể che khuất một thay đổi nội dung DTD nếu tên file giữ nguyên. Một quy trình quản lý tốt nên ghi lại:
+A catalog can mask a DTD content change if the filename stays unchanged. Good governance records:
 
-| Thành phần | Thông tin nên quản lý |
+| Component | Information to Manage |
 | --- | --- |
-| `docs/manual.xml` | Định danh PUBLIC/SYSTEM được tham chiếu; phiên bản tài liệu |
-| `schemas/manual.dtd` | Nguồn lấy, phiên bản, SHA-256 và người review |
-| `build.xml` | Mục catalog ánh xạ, parser task và `failonerror` |
-| Toolchain | JDK/Ant và plugin/parser XML có liên quan |
-| CI policy | Có hay không network, giá trị JAXP EAP và quyền runner |
-| Kết quả validation | Commit, target, phiên bản công cụ, tập tài liệu và kết quả PASS/FAIL |
+| `docs/manual.xml` | Referenced PUBLIC/SYSTEM identifiers; document version |
+| `schemas/manual.dtd` | Origin, version, SHA-256, and reviewer |
+| `build.xml` | Catalog mapping entries, parser task, and `failonerror` |
+| Toolchain | Relevant JDK/Ant and XML plugins/parsers |
+| CI policy | Network status, JAXP EAP values, and runner privileges |
+| Validation result | Commit, target, tool versions, document set, and PASS/FAIL outcome |
 
-Ví dụ bản kê khai dưới dạng text:
+Example text manifest:
 
 ```text
 Catalog rule:
   publicId  = -//EXAMPLE//DTD Manual 1.0//EN
   localFile = schemas/manual.dtd
-  checksum  = <sha256-64-hex-da-duoc-duyet>
+  checksum  = <approved-64-hex-sha256>
 
 CI policy:
   trusted-xml-dtd-validation = offline, local catalog only
-  untrusted-xml             = reject DOCTYPE and external resources
-  failed-resolution         = fail build
+  untrusted-xml              = reject DOCTYPE and external resources
+  failed-resolution          = fail build
 ```
 
-Giá trị `<sha256-64-hex-da-duoc-duyet>` là placeholder, không phải checksum thật. Không tự tạo checksum “chuẩn” từ DTD vừa tải từ URL chưa đáng tin rồi coi là đã xác minh. Nên đối chiếu với bản đã được phê duyệt qua review/checksum/chữ ký theo quy định của dự án.
+`<approved-64-hex-sha256>` is a placeholder, not a real checksum. Never compute an “authoritative” checksum from a DTD newly downloaded from an untrusted URL and treat it as verified. Compare against an approved copy verified via review/checksum/signature per project rules.
 
-Khi nâng DTD hoặc schema:
+When upgrading a DTD or schema:
 
-1. Chọn đúng phiên bản và xác nhận nguồn cung cấp.
-2. Đưa file được kiểm soát vào repository hoặc artifact source nội bộ được khóa nội dung.
-3. Cập nhật catalog và checksum; tránh dùng URL `latest` làm nguồn thực thi.
-4. Chạy validation trên dữ liệu dự kiến và các fixture không được phép.
-5. Review cả tác động đến cách parse và sản phẩm build; ghi lại thay đổi.
+1. Select the exact version and verify its provider.
+2. Place the controlled file into the repository or content-locked internal artifact source.
+3. Update the catalog and checksum; avoid using `latest` URLs as execution sources.
+4. Run validation against expected data and disallowed fixtures.
+5. Review impacts on parsing and build artifacts; record the change.
 
-## 12. Bài thực hành: thiết lập catalog và thử chính sách từ chối
+## 12. Exercises: Setting Up a Catalog and Testing Rejection Policies
 
-### Bài A — Validate DTD cục bộ
+### Exercise A — Validate a Local DTD
 
-Tạo ba file `schemas/manual.dtd`, `docs/manual.xml` và `build.xml` ở phần 4. Chạy target `validate-docs`. Sau đó thực hiện lại trong môi trường tắt mạng hoặc chặn egress tới nguồn DTD minh họa. Mục tiêu là chứng minh **không cần tải DTD từ bên ngoài** trong cấu hình đã cho phép.
+Create the three files `schemas/manual.dtd`, `docs/manual.xml`, and `build.xml` from section 4. Run target `validate-docs`. Then re-run in an environment with networking disabled or egress to the illustrative DTD source blocked. The goal is proving **no external DTD download is needed** in the permitted setup.
 
-### Bài B — Kiểm tra file không hợp lệ
+### Exercise B — Test an Invalid File
 
-Giữ nguyên DTD nhưng sửa XML thành:
+Keep the DTD unchanged and modify the XML to:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -549,45 +549,45 @@ Giữ nguyên DTD nhưng sửa XML thành:
     "-//EXAMPLE//DTD Manual 1.0//EN"
     "https://schemas.example.invalid/manual.dtd">
 <manual>
-    <paragraph>Thiếu title nên không phù hợp DTD.</paragraph>
+    <paragraph>Missing title so it does not conform to DTD.</paragraph>
 </manual>
 ```
 
-Quan sát target `xmlvalidate` thất bại vì cấu trúc không đáp ứng yêu cầu `(title, paragraph+)`. Phép thử này kiểm tra **validation hoạt động**, không chỉ kiểm tra file XML đọc được.
+Observe the `xmlvalidate` target failing because the structure does not satisfy `(title, paragraph+)`. This test confirms **validation is active**, not merely that the XML file is readable.
 
-### Bài C — Tham chiếu không có trong catalog
+### Exercise C — Reference Absent from Catalog
 
-Tạo một fixture riêng thay `PUBLIC ID` thành `-//EXAMPLE//DTD Unknown 9.9//EN`. Chạy trong môi trường không cho phép egress. Ghi nhận lỗi phân giải; đảm bảo pipeline không thành công bằng cách tải một URL lạ hoặc bỏ qua kiểm tra.
+Create a separate fixture changing `PUBLIC ID` to `-//EXAMPLE//DTD Unknown 9.9//EN`. Run in an egress-disallowed environment. Observe the resolution error; ensure the pipeline does not succeed by fetching an unfamiliar URL or skipping the check.
 
-### Bài D — XML bên ngoài có DOCTYPE
+### Exercise D — External XML Containing DOCTYPE
 
-Tạo file `docs/untrusted.xml` với khai báo DOCTYPE đơn giản:
+Create `docs/untrusted.xml` with a simple DOCTYPE declaration:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE note [
     <!ELEMENT note (#PCDATA)>
 ]>
-<note>Đầu vào chưa đáng tin</note>
+<note>Untrusted input</note>
 ```
 
-Chạy `ant check-untrusted-xml -Dxml.input=docs/untrusted.xml` theo helper ở phần 5. Mặc dù DTD nội tuyến vô hại, policy của helper là **cấm toàn bộ DOCTYPE**, vì thế job phải dừng. Điều này giúp tránh chính sách chỉ chặn URL nhất định nhưng vẫn để lại khả năng khai báo entity ngoài.
+Run `ant check-untrusted-xml -Dxml.input=docs/untrusted.xml` using the helper from section 5. Although the inline DTD is benign, the helper's policy **forbids all DOCTYPEs**, so the job must halt. This avoids policies that block only certain URLs while leaving external entity declarations open.
 
-### Bài E — Hai policy trong cùng repository
+### Exercise E — Two Policies in the Same Repository
 
-Đặt `manual.xml` trong nhóm **trusted documentation** có catalog và `untrusted.xml` trong nhóm **external input** không dùng DTD. Tách target và quyền thực thi tương ứng. Đừng cho phép một file bên ngoài chọn target validation “tin cậy” để né chính sách từ chối DOCTYPE.
+Place `manual.xml` in the **trusted documentation** group with a catalog and `untrusted.xml` in the **external input** group without a DTD. Separate targets and execution permissions accordingly. Never allow an external file to choose the “trusted” validation target to bypass the DOCTYPE rejection policy.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Khác biệt giữa tham chiếu DTD bằng `PUBLIC ID` và việc parser thực sự đi tải `SYSTEM URL` là gì?
-2. Catalog có một mục ánh xạ hợp lệ thì vì sao một entity hoặc schema lạ vẫn có thể dẫn tới truy cập ngoài?
-3. Khi XML từ người dùng không cần DTD, nên bật catalog hay cấu hình parser từ chối DOCTYPE?
-4. Nếu `xmlvalidate` có `failonerror="true"`, điều đó có tự chứng minh build không truy cập Internet không?
-5. Tại sao `javax.xml.accessExternalDTD` không giải quyết được toàn bộ `xsl:include`, `document()` hoặc một lệnh HTTP do task tự thực hiện?
-6. Khi helper Java không hỗ trợ một SAX feature bảo mật quan trọng, nên tiếp tục parse hay fail build?
-7. Vì sao không thể coi một file `build.xml` do người ngoài kiểm soát là an toàn chỉ nhờ có XML Catalog?
-8. Những thông tin nào cần pin để cùng một commit không bất ngờ dùng DTD/schema khác nhau trên hai runner?
+1. What is the difference between referencing a DTD by `PUBLIC ID` and the parser actually fetching the `SYSTEM URL`?
+2. If a catalog has one valid mapping entry, why can an unknown entity or schema still trigger external access?
+3. When user-submitted XML needs no DTD, should you enable a catalog or configure the parser to reject DOCTYPE?
+4. If `xmlvalidate` sets `failonerror="true"`, does that by itself prove the build accesses no Internet resources?
+5. Why does `javax.xml.accessExternalDTD` not solve all `xsl:include`, `document()`, or task-issued HTTP calls?
+6. When a Java helper lacks support for an important security SAX feature, should it continue parsing or fail the build?
+7. Why can an externally controlled `build.xml` file not be considered safe solely because an XML Catalog is present?
+8. What items must be pinned so the same commit never unexpectedly uses different DTDs/schemas on two runners?
 
-## 14. Tổng kết
+## 14. Summary
 
-Trong Ant, kiểm soát XML bên ngoài là việc **quy định rõ parser được đọc tài nguyên nào** và thực thi quy định ở cả task, JVM lẫn runner CI. Với XML không đáng tin, ưu tiên từ chối DOCTYPE/entity ngoài và giới hạn tài nguyên. Với tài liệu thật sự cần DTD, dùng `<xmlcatalog>` để ánh xạ định danh đã biết sang bản cục bộ, quản lý phiên bản/checksum và **không cho phép fallback ngoài danh sách**. Mọi cấu hình đều cần được thử trong môi trường hạn chế mạng, vì một catalog được khai báo hoặc một lượt validation PASS chưa tự chứng minh rằng mọi truy cập ngoài đã bị kiểm soát.
+In Ant, controlling external XML means **explicitly specifying which resources parsers may read** and enforcing those rules across tasks, the JVM, and CI runners. For untrusted XML, prefer rejecting DOCTYPE/external entities and limiting resources. For documents genuinely requiring a DTD, use `<xmlcatalog>` to map known identifiers to local copies, manage versions/checksums, and **disallow unlisted fallbacks**. Every configuration should be tested in a network-restricted environment, because a declared catalog or a passing validation run does not automatically prove every external access path is controlled.

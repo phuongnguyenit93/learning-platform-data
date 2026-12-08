@@ -1,41 +1,41 @@
-# Kiểm soát `CLASSPATH`, `-noclasspath` và `-nouserlib`
+# Controlling `CLASSPATH`, `-noclasspath`, and `-nouserlib`
 
-Khi khởi động Apache Ant, bộ nạp lớp của Ant có thể nhận thư viện từ nhiều nguồn, trong đó có biến môi trường `CLASSPATH` và thư mục thư viện riêng của người dùng `~/.ant/lib`. Những thư viện này có thể cung cấp custom task, datatype hoặc thư viện bổ trợ cho build. Tuy nhiên, chúng cũng có thể làm build phụ thuộc vào cấu hình riêng của từng máy và gây ra lỗi khó tái hiện.
+When starting Apache Ant, Ant's class loader can receive libraries from several sources, including the `CLASSPATH` environment variable and the user's personal library directory `~/.ant/lib`. These libraries can provide custom tasks, datatypes, or helper libraries for the build. However, they can also make the build depend on machine-specific configurations and cause hard-to-reproduce errors.
 
-Ant cung cấp hai tùy chọn dòng lệnh để kiểm soát hai nguồn đó:
+Ant provides two command-line options to control those two sources:
 
-- `-noclasspath`: yêu cầu Ant launcher bỏ qua biến môi trường `CLASSPATH` khi thiết lập classpath của Ant.
-- `-nouserlib`: yêu cầu Ant không nạp các JAR trong thư mục thư viện riêng của người dùng, thường là `${user.home}/.ant/lib`.
+- `-noclasspath`: instructs the Ant launcher to ignore the `CLASSPATH` environment variable when setting up Ant's classpath.
+- `-nouserlib`: instructs Ant not to load JARs in the user's personal library directory, typically `${user.home}/.ant/lib`.
 
-Hai tùy chọn này hữu ích khi cần kiểm tra build trong môi trường sạch hơn, tìm dependency bị ẩn trên máy phát triển hoặc giảm ảnh hưởng từ thư viện cài đặt toàn cục. Chúng kiểm soát classpath dùng để khởi chạy Ant; chúng không xóa biến môi trường khỏi hệ điều hành và cũng không tự xóa classpath mà dự án khai báo riêng cho compiler hoặc ứng dụng.
+These two options are useful when testing builds in a cleaner environment, finding hidden dependencies on a developer machine, or reducing the impact of globally installed libraries. They control the classpath used to launch Ant; they do not delete the environment variable from the operating system, nor do they automatically remove classpaths that the project explicitly declares for the compiler or application.
 
-## 1. Phân biệt các nguồn classpath
+## 1. Distinguishing classpath sources
 
-Classpath là danh sách các thư mục và tệp JAR mà Java dùng để tìm lớp và tài nguyên. Trong một dự án Ant, có nhiều classpath với phạm vi khác nhau.
+A classpath is the list of directories and JAR files Java uses to locate classes and resources. In an Ant project, multiple classpaths exist with different scopes.
 
-| Nguồn | Mục đích | Ví dụ |
+| Source | Purpose | Example |
 |---|---|---|
-| `CLASSPATH` của môi trường | Cung cấp classpath qua môi trường cho tiến trình khởi chạy | `CLASSPATH=lib/tool.jar;lib/extra.jar` trên Windows |
-| Thư viện người dùng của Ant | Cung cấp JAR dùng chung cho Ant của một người dùng | `~/.ant/lib/custom-task.jar` |
-| Thư viện cài đặt Ant | Chứa thư viện lõi và thư viện bổ trợ được cài cùng Ant | `${ANT_HOME}/lib` |
-| `-lib` trên dòng lệnh | Thêm đường dẫn thư viện tường minh cho Ant launcher | `ant -lib lib/ant-tasks.jar ...` |
-| Classpath của task trong build file | Cung cấp lớp cho compiler, JVM ứng dụng hoặc custom task theo cấu hình task | `<javac><classpath>...</classpath></javac>` |
+| Environment `CLASSPATH` | Provides a classpath via the environment to the launching process | `CLASSPATH=lib/tool.jar;lib/extra.jar` on Windows |
+| Ant user library | Provides shared JARs for Ant for a single user | `~/.ant/lib/custom-task.jar` |
+| Ant installation library | Contains core libraries and supplementary libraries installed with Ant | `${ANT_HOME}/lib` |
+| `-lib` on the command line | Adds an explicit library path for the Ant launcher | `ant -lib lib/ant-tasks.jar ...` |
+| Task classpath in the build file | Provides classes to the compiler, application JVM, or custom task as configured on the task | `<javac><classpath>...</classpath></javac>` |
 
-`-noclasspath` và `-nouserlib` chỉ tác động đến hai nguồn đầu tiên trong bảng. Chúng không có nghĩa là Ant khởi động mà không có bất kỳ thư viện nào. Ant vẫn cần thư viện lõi của chính nó và có thể sử dụng các đường dẫn được cấu hình tường minh ở những nơi khác.
+`-noclasspath` and `-nouserlib` only affect the first two sources in the table. They do not mean Ant starts without any libraries at all. Ant still needs its own core libraries and can use paths explicitly configured elsewhere.
 
-### 1.1. Classpath của Ant launcher
+### 1.1. Ant launcher classpath
 
-Ant launcher cần tìm các lớp của Ant và những task hoặc thư viện được nạp ở cấp Ant. Các JAR trong thư viện cài đặt Ant, thư viện người dùng, biến `CLASSPATH` và các đường dẫn được thêm bằng `-lib` có thể tham gia vào quá trình này.
+The Ant launcher needs to find Ant classes and tasks or libraries loaded at the Ant level. JARs in the Ant installation library, user library, the `CLASSPATH` variable, and paths added via `-lib` can participate in this process.
 
-Nếu máy phát triển có cài một custom task trong thư viện dùng chung, build file có thể chạy thành công trên máy đó dù repository không khai báo dependency của task. Máy CI hoặc máy đồng nghiệp không có JAR ấy sẽ báo không tìm thấy task hoặc class.
+If a developer machine has a custom task installed in a shared library directory, the build file might succeed on that machine even if the repository does not declare the task's dependency. A CI machine or a teammate's machine lacking that JAR will report that the task or class was not found.
 
-Đây là dạng phụ thuộc môi trường ẩn. Chạy Ant với `-noclasspath` và `-nouserlib` giúp kiểm tra xem build có vô tình dựa vào hai nguồn cấu hình cá nhân này hay không.
+This is a form of hidden environment dependency. Running Ant with `-noclasspath` and `-nouserlib` helps verify whether the build accidentally relies on these two personal configuration sources.
 
-### 1.2. Classpath của compiler và ứng dụng
+### 1.2. Compiler and application classpaths
 
-Classpath của `<javac>` xác định thư viện mà compiler cần để biên dịch mã nguồn. Classpath của task `<java>` hoặc một chương trình Java được fork xác định lớp mà ứng dụng cần khi chạy.
+The `<javac>` classpath specifies the libraries the compiler needs to compile source code. The classpath on `<java>` or a forked Java program specifies the classes the application needs at runtime.
 
-Ví dụ classpath biên dịch được khai báo trực tiếp trong build file:
+Example of a compile classpath declared directly in the build file:
 
 ```xml
 <path id="compile.classpath">
@@ -54,171 +54,171 @@ Ví dụ classpath biên dịch được khai báo trực tiếp trong build fil
 </target>
 ```
 
-Đường dẫn `compile.classpath` là cấu hình của task compiler trong build file. Chạy `ant -noclasspath` không xóa `lib/*.jar` khỏi path này. Nếu compiler cần thư viện trong `lib`, task vẫn có thể sử dụng chúng khi Ant được khởi chạy với `-noclasspath`.
+The `compile.classpath` path is a configuration of the compiler task in the build file. Running `ant -noclasspath` does not remove `lib/*.jar` from this path. If the compiler needs libraries in `lib`, the task can still use them when Ant is launched with `-noclasspath`.
 
-Tương tự, các classpath được khai báo trong task `<java>`, `<junit>` hoặc task khác có phạm vi riêng không bị hai switch này tự động loại bỏ.
+Similarly, classpaths declared in `<java>`, `<junit>`, or other tasks have their own scope and are not automatically stripped by these two switches.
 
-## 2. Biến môi trường `CLASSPATH`
+## 2. The `CLASSPATH` environment variable
 
-`CLASSPATH` là biến môi trường có thể chứa một hoặc nhiều thư mục và JAR để Java tìm lớp. Ant launcher có thể sử dụng biến này khi khởi tạo classpath của Ant.
+`CLASSPATH` is an environment variable that can hold one or more directories and JARs for Java to locate classes. The Ant launcher may use this variable when initializing Ant's classpath.
 
-Ví dụ một biến môi trường có thể chứa:
+For example, an environment variable might contain:
 
 ```text
 CLASSPATH=lib/custom-ant-task.jar;lib/legacy-helper.jar
 ```
 
-Trên Windows, dấu phân cách các mục thường là dấu chấm phẩy (`;`). Trên Linux và macOS, dấu phân cách thường là dấu hai chấm (`:`):
+On Windows, the separator between entries is typically a semicolon (`;`). On Linux and macOS, the separator is typically a colon (`:`):
 
 ```bash
 CLASSPATH=lib/custom-ant-task.jar:lib/legacy-helper.jar
 ```
 
-Nếu `CLASSPATH` được đặt toàn cục, mọi tiến trình được khởi chạy từ môi trường đó có thể kế thừa giá trị. Điều này có thể làm các công cụ dùng những phiên bản thư viện khác nhau hoặc vô tình tải một lớp từ vị trí không được dự án quản lý.
+If `CLASSPATH` is set globally, every process launched from that environment may inherit its value. This can cause tools to pick up different library versions or accidentally load a class from a location not managed by the project.
 
-### 2.1. Kiểm tra giá trị `CLASSPATH`
+### 2.1. Checking the value of `CLASSPATH`
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 $env:CLASSPATH
 ```
 
-Trên Windows Command Prompt:
+On Windows Command Prompt:
 
 ```bat
 echo %CLASSPATH%
 ```
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 printf '%s\n' "$CLASSPATH"
 ```
 
-Nếu biến không được đặt, kết quả có thể rỗng. Điều đó không nhất thiết là lỗi: nhiều dự án Ant không cần biến môi trường `CLASSPATH` vì build file tự khai báo các thư viện cần thiết.
+If the variable is not set, the output may be empty. That is not necessarily an error: many Ant projects do not need the `CLASSPATH` environment variable because the build file declares the required libraries itself.
 
-### 2.2. Bỏ qua `CLASSPATH` khi khởi chạy Ant
+### 2.2. Ignoring `CLASSPATH` when launching Ant
 
-Dùng `-noclasspath` trước tên target:
+Use `-noclasspath` before the target name:
 
 ```bash
 ant -noclasspath compile
 ```
 
-Ant launcher bỏ qua biến môi trường `CLASSPATH` khi xây dựng classpath của Ant. Tùy chọn này giúp xác định xem một custom task hoặc thư viện có đang được cung cấp ngầm từ biến môi trường hay không.
+The Ant launcher ignores the `CLASSPATH` environment variable when constructing Ant's classpath. This option helps determine whether a custom task or library is being supplied implicitly from the environment variable.
 
-Có thể dùng với một build file cụ thể:
+It can be used with a specific build file:
 
 ```bash
 ant -noclasspath -f build.xml compile
 ```
 
-Tùy chọn này không xóa `CLASSPATH` khỏi môi trường của tiến trình Ant và không ngăn các tiến trình con được khởi chạy sau đó kế thừa biến môi trường ấy. Nó chỉ yêu cầu Ant launcher không dùng biến đó làm nguồn classpath của Ant.
+This option does not remove `CLASSPATH` from the Ant process's environment and does not prevent child processes launched later from inheriting that environment variable. It only tells the Ant launcher not to use that variable as a source for Ant's classpath.
 
-## 3. Thư viện người dùng của Ant và `-nouserlib`
+## 3. Ant user library and `-nouserlib`
 
-Ant có thư mục thư viện riêng cho từng người dùng, mặc định là `.ant/lib` bên dưới thư mục home của người dùng:
+Ant has a per-user library directory, defaulting to `.ant/lib` under the user's home directory:
 
-| Hệ điều hành | Vị trí thường gặp |
+| Operating system | Typical location |
 |---|---|
 | Windows | `%USERPROFILE%\.ant\lib` |
 | Linux | `$HOME/.ant/lib` |
 | macOS | `$HOME/.ant/lib` |
 
-JAR đặt trong thư mục này có thể được Ant nạp để cung cấp custom task hoặc thư viện dùng chung cho nhiều dự án. Cách cài đặt đó thuận tiện cho một máy cá nhân, nhưng build có thể phụ thuộc vào JAR mà những máy khác không có.
+JARs placed in this directory can be loaded by Ant to provide custom tasks or libraries shared across multiple projects. Such an installation is convenient for a personal machine, but builds may depend on JARs that other machines do not have.
 
-### 3.1. Bỏ qua thư viện người dùng
+### 3.1. Ignoring the user library
 
-Dùng tùy chọn `-nouserlib`:
+Use the `-nouserlib` option:
 
 ```bash
 ant -nouserlib compile
 ```
 
-Ant không nạp các JAR trong thư mục thư viện người dùng mặc định. Nếu build cần custom task chỉ được cài trong thư mục này, Ant có thể báo không tìm thấy task hoặc class.
+Ant does not load JARs in the default user library directory. If the build needs a custom task installed only in this directory, Ant may report that the task or class cannot be found.
 
-Tùy chọn này không xóa hoặc sửa các JAR trong `.ant/lib`. Nó chỉ thay đổi cách Ant khởi chạy trong lần gọi hiện tại. Các thư viện lõi trong `${ANT_HOME}/lib` vẫn thuộc bản cài đặt Ant và không bị `-nouserlib` loại bỏ.
+This option does not delete or modify JARs in `.ant/lib`. It only changes how Ant starts during the current invocation. Core libraries in `${ANT_HOME}/lib` still belong to the Ant installation and are not excluded by `-nouserlib`.
 
-### 3.2. Khi nào nên dùng thư viện người dùng?
+### 3.2. When should you use the user library?
 
-Thư mục `.ant/lib` có thể phù hợp cho công cụ phát triển cá nhân hoặc các task dùng chung trong một môi trường được quản lý. Tuy nhiên, với build cần chạy nhất quán trên máy của nhiều thành viên hoặc trên CI, dependency nên được khai báo và quản lý rõ trong dự án hoặc trong cấu hình môi trường build đã được chuẩn hóa.
+The `.ant/lib` directory can be suitable for personal development tools or shared tasks in a managed environment. However, for builds that need to run consistently on multiple team members' machines or on CI, dependencies should be explicitly declared and managed within the project or in a standardized build environment configuration.
 
-Nếu một custom task chỉ tồn tại trong `.ant/lib`, hãy xem đó là dependency cần được tài liệu hóa và cung cấp theo cách có thể tái lập. Không nên yêu cầu mọi thành viên tự cài một JAR không được quản lý mà không ghi lại phiên bản và nguồn tải.
+If a custom task only exists in `.ant/lib`, treat it as a dependency that needs to be documented and supplied reproducibly. Do not require every team member to manually install an unmanaged JAR without recording its version and download source.
 
-## 4. Dùng hai tùy chọn cùng nhau
+## 4. Using both options together
 
-`-noclasspath` và `-nouserlib` giải quyết hai nguồn classpath khác nhau. Có thể kết hợp chúng để kiểm tra build mà không dùng `CLASSPATH` của môi trường hoặc thư viện người dùng:
+`-noclasspath` and `-nouserlib` address two different classpath sources. You can combine them to test a build without using the environment `CLASSPATH` or user libraries:
 
 ```bash
 ant -noclasspath -nouserlib clean compile
 ```
 
-Hoặc chỉ định build file:
+Or specify a build file:
 
 ```bash
 ant -noclasspath -nouserlib -f build.xml compile
 ```
 
-Lệnh này hữu ích khi kiểm tra xem build có phụ thuộc vào thư viện cài đặt cá nhân hay không. Nếu lệnh thông thường chạy được nhưng lệnh có hai switch thất bại, hãy tìm custom task hoặc dependency đang được cung cấp từ `CLASSPATH` hoặc `${user.home}/.ant/lib`.
+This command is useful when checking whether a build depends on personally installed libraries. If the normal command succeeds but the command with both switches fails, look for a custom task or dependency being supplied from `CLASSPATH` or `${user.home}/.ant/lib`.
 
-### 4.1. Bảng hành vi của từng tùy chọn
+### 4.1. Behavior table for each option
 
-| Lệnh | `CLASSPATH` môi trường | `${user.home}/.ant/lib` | Thư viện Ant trong `${ANT_HOME}/lib` |
+| Command | Environment `CLASSPATH` | `${user.home}/.ant/lib` | Ant libraries in `${ANT_HOME}/lib` |
 |---|---|---|---|
-| `ant compile` | Có thể được launcher sử dụng | Được nạp theo cấu hình mặc định | Được nạp |
-| `ant -noclasspath compile` | Bị bỏ qua bởi launcher | Vẫn được nạp | Được nạp |
-| `ant -nouserlib compile` | Vẫn có thể được launcher sử dụng | Bị bỏ qua | Được nạp |
-| `ant -noclasspath -nouserlib compile` | Bị bỏ qua bởi launcher | Bị bỏ qua | Được nạp |
+| `ant compile` | May be used by launcher | Loaded by default configuration | Loaded |
+| `ant -noclasspath compile` | Ignored by launcher | Still loaded | Loaded |
+| `ant -nouserlib compile` | May still be used by launcher | Ignored | Loaded |
+| `ant -noclasspath -nouserlib compile` | Ignored by launcher | Ignored | Loaded |
 
-Các đường dẫn được thêm tường minh bằng `-lib` và classpath được khai báo riêng trong build file là các cơ chế khác. Không nên diễn giải hai switch này thành chế độ không có bất kỳ thư viện ngoài nào.
+Paths explicitly added via `-lib` and classpaths separately declared in the build file are different mechanisms. Do not interpret these two switches as a mode without any external libraries at all.
 
-## 5. Kiểm tra build có phụ thuộc thư viện cá nhân hay không
+## 5. Checking whether a build depends on personal libraries
 
-Một cách thực tế để tìm dependency ẩn là so sánh kết quả chạy thông thường với kết quả chạy trong chế độ bỏ qua hai nguồn cá nhân.
+A practical way to find hidden dependencies is to compare a normal run with a run that ignores both personal sources.
 
-Giả sử build thông thường chạy được:
+Suppose the normal build succeeds:
 
 ```bash
 ant clean compile
 ```
 
-Sau đó chạy:
+Then run:
 
 ```bash
 ant -noclasspath -nouserlib clean compile
 ```
 
-Nếu cả hai lệnh đều thành công, build không cần hai nguồn classpath đó cho các target vừa chạy. Đây là dấu hiệu tốt, nhưng không chứng minh build hoàn toàn độc lập với mọi cấu hình bên ngoài: Ant vẫn sử dụng thư viện trong bản cài đặt, các đường dẫn `-lib`, classpath khai báo trong task và những công cụ có sẵn trên máy.
+If both commands succeed, the build does not need those two classpath sources for the targets just run. This is a good sign, though it does not prove the build is completely independent of all external configuration: Ant still uses libraries in its installation, `-lib` paths, task-declared classpaths, and tools installed on the machine.
 
-Nếu lệnh thứ hai thất bại, hãy đọc lỗi đầu tiên và xác định loại lớp hoặc task không được tìm thấy. Ví dụ:
+If the second command fails, read the first error and identify what kind of class or task could not be found. For example:
 
-| Thông báo lỗi | Khả năng cần kiểm tra |
+| Error message | Possibility to check |
 |---|---|
-| Không tìm thấy task custom | Task có thể đang được nạp từ `CLASSPATH` hoặc `.ant/lib` |
-| `ClassNotFoundException` khi chạy task | Thư viện chứa class cần thiết có thể chỉ có trong một nguồn bị bỏ qua |
-| `NoClassDefFoundError` | Một class mà task hoặc custom task phụ thuộc không có trong classloader thích hợp |
-| Compiler không tìm thấy package của ứng dụng | Kiểm tra classpath riêng của `<javac>`, không kết luận ngay rằng `-noclasspath` đã xóa nó |
+| Custom task not found | The task may be getting loaded from `CLASSPATH` or `.ant/lib` |
+| `ClassNotFoundException` while running a task | The library containing the required class may exist only in an ignored source |
+| `NoClassDefFoundError` | A class that a task or custom task depends on is missing from the appropriate classloader |
+| Compiler cannot find an application package | Check `<javac>`'s own classpath; do not immediately conclude `-noclasspath` removed it |
 
-Để xác định nguồn, chạy Ant với thông tin chẩn đoán:
+To identify the source, run Ant with diagnostic information:
 
 ```bash
 ant -diagnostics
 ```
 
-Có thể dùng thêm `-verbose` hoặc `-debug` khi cần quan sát quá trình khởi động và nạp task:
+You can also use `-verbose` or `-debug` when you need to observe startup and task loading:
 
 ```bash
 ant -verbose -noclasspath -nouserlib compile
 ```
 
-Thông tin chẩn đoán có thể chứa đường dẫn máy cá nhân. Hãy xem lại trước khi chia sẻ log công khai.
+Diagnostic output may contain personal machine paths. Review it before sharing logs publicly.
 
-## 6. Khai báo dependency rõ ràng cho custom task
+## 6. Declaring dependencies explicitly for custom tasks
 
-Nếu build sử dụng custom Ant task, hãy cung cấp thư viện của task theo cách có thể tái lập thay vì chỉ dựa vào thư mục `.ant/lib` hoặc biến `CLASSPATH` của từng máy.
+If a build uses a custom Ant task, supply the task's library reproducibly rather than relying solely on `.ant/lib` or each machine's `CLASSPATH` variable.
 
-Ví dụ, đặt JAR custom task trong thư mục `lib/ant-tasks` của dự án:
+For example, place the custom task JAR in the project's `lib/ant-tasks` directory:
 
 ```text
 sample-project/
@@ -229,7 +229,7 @@ sample-project/
 └── src/
 ```
 
-Khai báo path và task definition trong build file:
+Declare the path and task definition in the build file:
 
 ```xml
 <path id="custom.tasks.classpath">
@@ -247,46 +247,46 @@ Khai báo path và task definition trong build file:
 </target>
 ```
 
-`taskdef` dùng classpath được khai báo tường minh để nạp lớp thực thi task. Tên class và JAR ở ví dụ là minh họa; thay bằng API và thư viện thực tế của dự án.
+`taskdef` uses the explicitly declared classpath to load the task implementation class. The class and JAR names in the example are illustrative; replace them with the actual API and libraries of your project.
 
-Với cách khai báo này, dependency của custom task được lưu cùng dự án và có thể được kiểm soát phiên bản. Khi chạy:
+With this declaration, the custom task dependency is stored alongside the project and can be version-controlled. When running:
 
 ```bash
 ant -noclasspath -nouserlib run-company-task
 ```
 
-Ant vẫn có thể nạp task qua classpath được khai báo trong build file, miễn là JAR và các dependency cần thiết được cung cấp đầy đủ, tương thích với phiên bản Ant và Java đang sử dụng.
+Ant can still load the task via the classpath declared in the build file, provided the JAR and required dependencies are fully supplied and compatible with the Ant and Java versions in use.
 
-Nếu chọn cung cấp thư viện qua `-lib`, hãy ghi rõ đường dẫn và phiên bản cần thiết trong tài liệu chạy build hoặc script CI. Không nên để một build chỉ hoạt động vì người dùng đã cài JAR thủ công mà không ai biết.
+If you choose to provide the library via `-lib`, document the required path and version in the build instructions or CI scripts. Do not leave a build working only because someone manually installed a JAR without anyone knowing.
 
-## 7. Phân biệt với `-lib` và classpath của task
+## 7. Distinguishing from `-lib` and task classpaths
 
-Ngoài hai switch đang học, Ant còn có tùy chọn `-lib` để thêm đường dẫn thư viện cho Ant launcher. Ví dụ:
+Besides the two switches covered here, Ant also has the `-lib` option to add library paths for the Ant launcher. Example:
 
 ```bash
 ant -lib lib/ant-tasks run-company-task
 ```
 
-`-lib` là cách cung cấp đường dẫn một cách tường minh ở lần gọi Ant. Nó khác với việc dựa vào biến môi trường `CLASSPATH` hoặc thư mục `.ant/lib`.
+`-lib` is a way to provide a path explicitly at Ant invocation time. It differs from relying on the `CLASSPATH` environment variable or the `.ant/lib` directory.
 
-| Cơ chế | Phạm vi ảnh hưởng |
+| Mechanism | Scope of effect |
 |---|---|
-| `-noclasspath` | Bỏ qua biến `CLASSPATH` khi launcher thiết lập classpath của Ant |
-| `-nouserlib` | Bỏ qua JAR trong thư viện người dùng `${user.home}/.ant/lib` |
-| `-lib` | Thêm đường dẫn thư viện cho Ant launcher |
-| `<javac><classpath>` | Cung cấp dependency cho compiler trong target |
-| `<java><classpath>` | Cung cấp lớp cho chương trình Java do task quản lý |
-| `<taskdef classpathref="...">` | Cung cấp lớp triển khai custom task |
+| `-noclasspath` | Ignores the `CLASSPATH` variable when the launcher sets up Ant's classpath |
+| `-nouserlib` | Ignores JARs in the user library `${user.home}/.ant/lib` |
+| `-lib` | Adds library paths for the Ant launcher |
+| `<javac><classpath>` | Supplies dependencies to the compiler in a target |
+| `<java><classpath>` | Supplies classes to a Java program managed by the task |
+| `<taskdef classpathref="...">` | Supplies the implementation class of a custom task |
 
-Không dùng `-noclasspath` để thay thế cấu hình `<javac><classpath>`, và không dùng `-nouserlib` để loại bỏ thư viện ứng dụng. Hai tùy chọn này chỉ kiểm soát nguồn thư viện khi Ant được khởi chạy.
+Do not use `-noclasspath` as a substitute for `<javac><classpath>` configuration, and do not use `-nouserlib` to exclude application libraries. These two options only control library sources when Ant is launched.
 
-## 8. Ảnh hưởng đến tiến trình con
+## 8. Impact on child processes
 
-`-noclasspath` yêu cầu Ant launcher không dùng biến `CLASSPATH` để tạo classpath của chính Ant. Nó không xóa biến `CLASSPATH` khỏi môi trường của tiến trình Ant.
+`-noclasspath` tells the Ant launcher not to use the `CLASSPATH` variable to build Ant's own classpath. It does not remove the `CLASSPATH` variable from the Ant process's environment.
 
-Do đó, nếu build chạy một chương trình bên ngoài bằng task `<exec>`, chương trình con vẫn có thể kế thừa biến môi trường `CLASSPATH` từ Ant, tùy cách task và hệ điều hành tạo tiến trình. Nếu muốn kiểm soát môi trường của tiến trình con, hãy cấu hình rõ ràng phần tử `<env>` của task tương ứng.
+Consequently, if the build runs an external program with the `<exec>` task, the child process may still inherit the `CLASSPATH` environment variable from Ant, depending on how the task and operating system spawn processes. If you want to control a child process's environment, explicitly configure the `<env>` element of the corresponding task.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="run-external-tool">
@@ -296,11 +296,11 @@ Ví dụ:
 </target>
 ```
 
-Đoạn cấu hình này đặt `CLASSPATH` cho tiến trình con được gọi bởi `<exec>`. Nó không thay đổi classpath dùng để tải Ant hoặc custom task trong tiến trình Ant hiện tại.
+This configuration sets `CLASSPATH` for the child process invoked by `<exec>`. It does not change the classpath used to load Ant or custom tasks in the current Ant process.
 
-## 9. Ví dụ thực hành: kiểm tra build trong môi trường sạch hơn
+## 9. Practical example: testing a build in a cleaner environment
 
-Giả sử dự án có cấu trúc:
+Suppose a project has the structure:
 
 ```text
 sample-project/
@@ -313,7 +313,7 @@ sample-project/
     └── main/java/
 ```
 
-Build file có thể khai báo classpath ứng dụng và custom task một cách rõ ràng:
+The build file can declare both the application classpath and custom task classpath explicitly:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -349,44 +349,44 @@ Build file có thể khai báo classpath ứng dụng và custom task một các
 </project>
 ```
 
-Chạy build thông thường:
+Run the normal build:
 
 ```bash
 ant run-company-task
 ```
 
-Sau đó thử bỏ qua hai nguồn thư viện cá nhân:
+Then try ignoring both personal library sources:
 
 ```bash
 ant -noclasspath -nouserlib run-company-task
 ```
 
-Nếu lệnh thứ hai thành công, Ant vẫn tìm thấy custom task qua `custom.tasks.classpath` và compiler vẫn tìm thấy API qua `compile.classpath`. Kết quả này cho thấy hai bước không cần dựa vào biến `CLASSPATH` hoặc JAR trong `.ant/lib`.
+If the second command succeeds, Ant still finds the custom task via `custom.tasks.classpath` and the compiler still finds the API via `compile.classpath`. This result shows that neither step depends on the `CLASSPATH` variable or JARs in `.ant/lib`.
 
-Ví dụ giả định JAR custom task chứa cả những dependency mà task cần, hoặc các dependency đó được khai báo bổ sung. Tên class `com.example.ant.CompanyTask` cũng phải khớp với lớp thật trong JAR. Build file thực tế cần cấu hình đủ mọi thư viện mà task và mã nguồn sử dụng.
+The example assumes the custom task JAR contains all dependencies needed by the task, or that those dependencies are declared additionally. The class name `com.example.ant.CompanyTask` must also match the actual class inside the JAR. A real build file must configure all libraries used by both the task and the source code.
 
-## 10. Các lỗi thường gặp
+## 10. Common errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 |---|---|---|
-| Build chạy bình thường nhưng thất bại với `-noclasspath` | Một task hoặc thư viện đang được cung cấp từ biến `CLASSPATH` | Xác định JAR cần thiết và khai báo rõ qua `taskdef`, path hoặc cấu hình Ant được quản lý |
-| Build thất bại với `-nouserlib` | Custom task chỉ có trong `${user.home}/.ant/lib` | Đưa dependency vào dự án hoặc cung cấp qua cấu hình `-lib` được quản lý |
-| Cả hai switch đều bật nhưng vẫn nạp thư viện lạ | Thư viện có thể đến từ `${ANT_HOME}/lib`, `-lib` hoặc classpath tường minh trong build | Kiểm tra nguồn nạp còn lại và chuẩn hóa bản cài đặt Ant |
-| `<javac>` không tìm thấy package | Classpath của compiler thiếu thư viện | Khai báo nested `<classpath>` hoặc `classpathref` cho `<javac>` |
-| Tiến trình ngoài vẫn nhìn thấy `CLASSPATH` | `-noclasspath` không xóa biến khỏi môi trường tiến trình | Kiểm soát môi trường con bằng cấu hình `<env>` hoặc cấu hình hệ điều hành phù hợp |
-| Máy cá nhân chạy được, CI không chạy được | Máy cá nhân có JAR toàn cục mà CI không có | Khai báo dependency và phiên bản rõ ràng, chạy kiểm tra với hai switch trên CI |
-| Không biết JAR đến từ đâu | Nhiều nguồn classpath cùng tham gia | Dùng `ant -diagnostics`, xem cấu hình launcher và kiểm tra từng nguồn thư viện |
+| Build runs normally but fails with `-noclasspath` | A task or library is being supplied from the `CLASSPATH` variable | Identify the required JAR and declare it explicitly via `taskdef`, a path, or a managed Ant configuration |
+| Build fails with `-nouserlib` | A custom task exists only in `${user.home}/.ant/lib` | Bring the dependency into the project or provide it through a managed `-lib` configuration |
+| Both switches enabled yet unknown library is still loaded | The library may come from `${ANT_HOME}/lib`, `-lib`, or an explicit classpath in the build | Check remaining loading sources and standardize the Ant installation |
+| `<javac>` cannot find a package | The compiler's classpath is missing a library | Declare a nested `<classpath>` or `classpathref` for `<javac>` |
+| External process still sees `CLASSPATH` | `-noclasspath` does not delete the variable from the process environment | Control the child environment with `<env>` configuration or appropriate OS settings |
+| Works on personal machine, fails on CI | Personal machine has global JARs that CI lacks | Declare dependencies and versions explicitly, and run checks with both switches on CI |
+| Unsure where a JAR comes from | Multiple classpath sources are active together | Use `ant -diagnostics`, check launcher configuration, and inspect each library source |
 
-## 11. Quy trình kiểm soát classpath đề xuất
+## 11. Recommended classpath control workflow
 
-Khi muốn build có thể tái lập trên nhiều máy, hãy thực hiện theo trình tự:
+When you want builds that are reproducible across multiple machines, follow this sequence:
 
-1. Xác định custom task và thư viện mà Ant cần để đọc build file hoặc thực thi task.
-2. Xác định thư viện mà mã nguồn Java cần khi biên dịch và khi chạy ứng dụng.
-3. Đưa dependency của dự án vào vị trí được quản lý hoặc khai báo đường dẫn rõ ràng bằng path và classpath của task.
-4. Không dựa vào `CLASSPATH` toàn cục nếu dependency có thể được mô tả ngay trong dự án.
-5. Chạy build với `-noclasspath -nouserlib` để phát hiện dependency cá nhân bị bỏ sót.
-6. Kiểm tra log và `ant -diagnostics` nếu build thất bại, sau đó bổ sung đúng dependency còn thiếu.
-7. Lặp lại lệnh kiểm tra trên môi trường CI hoặc máy sạch có cùng phiên bản Ant và JDK mục tiêu.
+1. Identify custom tasks and libraries Ant needs to read the build file or execute tasks.
+2. Identify libraries Java source code needs during compilation and application execution.
+3. Put project dependencies in a managed location or declare paths explicitly using paths and task classpaths.
+4. Do not rely on global `CLASSPATH` if dependencies can be described right inside the project.
+5. Run the build with `-noclasspath -nouserlib` to uncover overlooked personal dependencies.
+6. Inspect logs and `ant -diagnostics` if the build fails, then supply the exact missing dependency.
+7. Repeat the verification command in a CI environment or clean machine with the same target Ant and JDK versions.
 
-Hai switch này là công cụ chẩn đoán và kiểm soát nguồn classpath của Ant launcher. Chúng giúp làm rõ dependency nào đến từ môi trường cá nhân, còn dependency nào đã được dự án khai báo. Khi kết hợp với classpath tường minh cho compiler, ứng dụng và custom task, build file trở nên dễ chia sẻ và dễ tái lập hơn.
+These two switches are diagnostic and control tools for the Ant launcher's classpath sources. They clarify which dependencies come from a personal environment and which are declared by the project. When combined with explicit classpaths for the compiler, application, and custom tasks, the build file becomes easier to share and reproduce.

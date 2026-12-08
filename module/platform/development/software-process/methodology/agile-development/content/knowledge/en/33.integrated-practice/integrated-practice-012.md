@@ -1,104 +1,104 @@
-# Thiết kế một thử nghiệm cải tiến với cách kiểm chứng kết quả
+# Designing an Improvement Experiment with Evidence-Based Verification
 
-Một Scrum Team phát triển nền tảng học trực tuyến thường kết thúc Sprint với nhiều Product Backlog Items (PBIs) “đã viết code” nhưng chưa đủ điều kiện **Definition of Done (DoD)**. Review kéo dài, kiểm thử tích hợp dồn cuối Sprint, người học phải chờ tính năng **“Tiếp tục bài học đang dở”** lâu hơn dự kiến. Nhóm đề xuất giới hạn **Work in Progress (WIP)** để dành nhiều năng lực hơn cho việc hoàn tất PBI đã bắt đầu.
+A Scrum Team building an online learning platform frequently ends Sprints with multiple Product Backlog Items (PBIs) "coded" yet failing the **Definition of Done (DoD)**. Reviews stretch on, integration tests pile up late in the Sprint, and learners wait longer than expected for **"Continue In-Progress Lesson."** The team proposes limiting **Work in Progress (WIP)** to focus more capacity on finishing started PBIs.
 
-Tuy nhiên, một thành viên hỏi: “Nếu sau bốn tuần chúng ta thấy Cycle Time giảm, làm sao biết đó là do WIP limit? Nếu giảm vì ticket được chia nhỏ hơn, Sprint ít sự cố hơn hoặc team bỏ bớt test thì sao? Và nếu cycle time tốt hơn nhưng học viên vẫn không tìm lại đúng bài, có gọi là cải tiến thành công không?”
+One teammate asks: "Suppose after four weeks Cycle Time drops — how do we know the WIP limit caused it? What if it fell just because tickets were sliced smaller, Sprints had fewer outages, or people skipped tests? And if Cycle Time shrinks yet learners still fail to resume the right lesson, did the improvement really succeed?"
 
-Đó là vấn đề trung tâm của bài học này: **thiết kế một thử nghiệm cải tiến có thể kiểm chứng**, không chỉ “thử một phương pháp mới rồi cảm thấy mọi thứ tốt hơn”.
+That question sits at the center of this lesson: **designing a verifiable improvement experiment**, rather than trying a new practice and merely feeling things improved.
 
-Trong phát triển phần mềm thích ứng, nhóm liên tục có các giả thuyết: chia user story nhỏ sẽ giảm rework; tích hợp thường xuyên sẽ phát hiện lỗi sớm; giới hạn WIP sẽ giảm chờ; review Product Backlog cùng stakeholder sẽ giảm làm sai nhu cầu. Mỗi giả thuyết cần được biến thành **một can thiệp đủ cụ thể**, có **đường cơ sở**, **phép đo**, **tiêu chí thành công và rủi ro**, sau đó được kiểm tra bằng dữ liệu và phản hồi thực tế.
+In adaptive software development, teams constantly generate hypotheses: smaller stories cut rework; frequent integration surfaces bugs earlier; limiting WIP shrinks wait queues; stakeholder Product Backlog reviews prevent building the wrong things. Every hypothesis deserves conversion into **a concrete intervention**, anchored by **baselines, clear metrics, success/risk thresholds**, and empirical validation against real data and user feedback.
 
-Bài Knowledge thuộc chương **Thực hành tổng hợp**, mô-đun **AGILE_DEVELOPMENT**: hiểu giá trị và nguyên tắc Agile qua phản hồi sớm, giao phần mềm tăng dần và cải tiến liên tục; kết hợp user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc để lựa chọn cách phối hợp phù hợp.
+This lesson sits in the **Integrated Practice** chapter of **AGILE_DEVELOPMENT**: practicing Agile values and principles via early feedback, incremental delivery, and continuous improvement; weaving user stories, backlogs, Scrum, Kanban, XP, and workflow metrics into context-fit collaboration.
 
-> **Phạm vi:** Các số liệu, ngưỡng quyết định, tên item và bối cảnh trong ví dụ là **giả định phục vụ học tập**, không phải kết quả nghiên cứu hay khuyến nghị định mức chung. Bài hướng dẫn cách thiết kế và đọc một thử nghiệm thực tiễn, không thay thế phân tích thống kê chuyên nghiệp hoặc yêu cầu kiểm thử/an toàn/tuân thủ bắt buộc.
+> **Scope note:** Metrics, thresholds, item labels, and scenarios below are **fictional learning examples**, not empirical research findings or universal standards. This guide teaches practical experiment design and evaluation without substituting for formal statistical analysis or mandatory security, testing, and compliance gates.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **ý tưởng cải tiến**, **giả thuyết có thể bác bỏ**, **can thiệp** và **bằng chứng kết quả**.
-2. Chọn một vấn đề cải tiến cụ thể gắn **Product Goal, người dùng hoặc dòng giao giá trị**.
-3. Vẽ chuỗi tác động *can thiệp → thay đổi hành vi nhóm → tín hiệu flow/quality → outcome*.
-4. Xây **problem statement** dựa trên quan sát, tránh nhảy ngay từ triệu chứng tới tên phương pháp.
-5. Xác định **đơn vị thử nghiệm, phạm vi đối tượng, thời lượng, quyền quyết định, rủi ro và giới hạn**.
-6. So sánh thiết kế **before–after, đối chứng song song, triển khai tuần tự và chuỗi thời gian**, biết giới hạn nhân quả của từng cách.
-7. Xác định cách đo **Start, Finish, WIP, Work Item Age, Cycle Time, Throughput và thời gian chờ**, không đổi định nghĩa giữa các giai đoạn.
-8. Chọn một hoặc vài **chỉ số chính**, các chỉ số phụ, **guardrails chất lượng/an toàn** và outcome người dùng.
-9. Viết **tiêu chí giữ/sửa/dừng** trước khi xem kết quả, tránh “đổi mục tiêu sau khi thấy số”.
-10. Tính và diễn giải trung vị, trung bình, phân vị, tỷ lệ thay đổi và throughput từ dữ liệu mẫu.
-11. Nhận diện **bias, confounder, lựa chọn mẫu, seasonality, survivor bias và Goodhart's law**.
-12. Phân biệt **cải thiện chỉ số flow** với **giá trị sản phẩm**, **sự phù hợp người dùng** và tác động lâu dài.
-13. Lập kế hoạch thử nghiệm phù hợp **Scrum, Kanban, XP**, không làm mất DoD hoặc tuân thủ bắt buộc.
-14. Tổ chức các điểm kiểm tra trong thời gian thử, tránh ra quyết định từ một tuần tốt bất thường.
-15. Viết **báo cáo thí nghiệm và đề xuất bước tiếp theo** dựa trên bằng chứng, kể cả khi kết quả chưa rõ hoặc thất bại.
+1. Distinguish an **improvement idea**, a **falsifiable hypothesis**, an **intervention**, and **outcome evidence**.
+2. Target a concrete improvement problem tied to the **Product Goal, users, or value delivery stream**.
+3. Map causal chains: *intervention → team behavior change → flow/quality signals → product outcome*.
+4. Draft an observation-backed **problem statement** without leaping straight from symptoms to methodology buzzwords.
+5. Define the **unit of intervention, target population, duration, decision rights, risks, and boundaries**.
+6. Compare **before–after, parallel control, staggered rollout, and interrupted time series** designs along with their causal limits.
+7. Operationalize **Start, Finish, WIP, Work Item Age, Cycle Time, Throughput, and wait times** consistently without shifting definitions mid-trial.
+8. Select one or two **primary metrics**, supporting metrics, **quality/safety guardrails**, and user outcomes.
+9. Lock in **keep/adjust/stop thresholds** before peeking at outcomes to avoid moving goalposts afterward.
+10. Compute and interpret medians, means, percentiles, percent changes, and throughput on sample datasets.
+11. Spot **biases, confounders, sample selection effects, seasonality, survivor bias, and Goodhart's law**.
+12. Separate **improved flow metrics** from **product value**, **user fit**, and long-term sustainability.
+13. Embed trials cleanly inside **Scrum, Kanban, and XP** without compromising DoD or required compliance.
+14. Run mid-trial checkpoints so teams never declare victory from one unusually smooth week.
+15. Write an **evidence-based experiment report and next steps**, even when findings turn inconclusive or disprove expectations.
 
-## 2. Thế nào là một thử nghiệm cải tiến trong Agile?
+## 2. What Makes an Agile Process Experiment?
 
-### 2.1. Thay đổi quy trình chưa phải là thí nghiệm
+### 2.1. Changing Rules Alone Is Not an Experiment
 
-Các câu dưới đây mới là **ý định**:
+Statements like these express mere **intentions**:
 
-- “Tuần sau nhóm chuyển sang Kanban.”
-- “Chúng ta tăng số buổi refinement.”
-- “Mọi người phải pair programming nhiều hơn.”
-- “Hãy viết thêm unit tests.”
-- “Giảm số giờ họp để tăng năng suất.”
+- "Next week we switch to Kanban."
+- "Let's double our refinement meetings."
+- "Everyone needs to pair program more."
+- "Write more unit tests."
+- "Cut meeting hours to raise output."
 
-Chúng chưa nói:
+None clarify:
 
-- Vấn đề nào đang gây thiệt hại?
-- Vì sao thay đổi ấy có thể giúp?
-- Kết quả mong đợi là gì?
-- Đơn vị nào được thử?
-- Có rủi ro làm giảm chất lượng hoặc giá trị không?
-- Khi nào và bằng cách nào nhóm biết có nên tiếp tục?
+- Which concrete problem is causing harm?
+- Why might this shift actually help?
+- What observable outcome should shift?
+- Which exact unit enters the trial?
+- What risks could hurt quality or user value?
+- When and how will the team judge whether to continue?
 
-Một **thử nghiệm cải tiến có khả năng kiểm chứng** trả lời được các câu hỏi trên, ngay cả khi cách đánh giá chỉ là một thử nghiệm trước–sau có giới hạn, chưa phải nghiên cứu ngẫu nhiên.
+A **verifiable improvement experiment** answers all six — even when practical constraints limit evaluation to a bounded before–after pilot rather than a randomized clinical trial.
 
-### 2.2. Công thức tư duy
+### 2.2. Structured Reasoning Loop
 
 ```text
-Vấn đề quan sát được
-    -> Giả thuyết nguyên nhân
-    -> Can thiệp cụ thể, có phạm vi
-    -> Dự đoán về thay đổi có thể đo
-    -> Baseline và cách đo nhất quán
-    -> Thực hiện + ghi biến cố
-    -> Phân tích flow + chất lượng + outcome
-    -> Giữ / sửa / dừng / thử tiếp
+Observed problem
+    -> Causal mechanism hypothesis
+    -> Bounded concrete intervention
+    -> Measurable outcome prediction
+    -> Consistent baseline & instrumentation
+    -> Execution + event/context log
+    -> Analyze flow + quality + product outcome
+    -> Keep / adjust / stop / iterate
 ```
 
-**Một thử nghiệm tốt có thể cho kết quả “giả thuyết chưa được ủng hộ”.** Đó không nhất thiết là thất bại công việc: nó giúp tránh mở rộng một thay đổi không tạo tác dụng.
+**A well-designed experiment can yield "hypothesis not supported."** That is not wasted effort: it prevents scaling a useless or harmful habit organization-wide.
 
-### 2.3. Ba loại thử nghiệm thường giao nhau
+### 2.3. Three Intersecting Experiment Categories
 
-| Loại | Câu hỏi | Ví dụ |
+| Type | Core Question | Example |
 | --- | --- | --- |
-| **Cải tiến hệ thống làm việc** | Team có hoàn tất giá trị nhanh, chất lượng và bền vững hơn không? | Giới hạn WIP, điều chỉnh review, giảm batch size |
-| **Thử nghiệm kỹ thuật** | Cách làm mới có giảm lỗi/rework/rủi ro thay đổi mã không? | Thêm contract tests, CI pipeline, pairing, characterization tests |
-| **Khám phá/kiểm chứng sản phẩm** | Người dùng có thực sự nhận lợi ích từ giải pháp không? | Thử mẫu giao diện Tiếp tục bài học, kiểm tra task success |
+| **System-of-work trial** | Can the team finish quality value faster and more sustainably? | WIP limits, review policies, smaller batch sizes |
+| **Engineering trial** | Does a practice cut defects, rework, or change risk? | Contract tests, CI checks, pairing, characterization tests |
+| **Product discovery / validation** | Do real learners gain value from this capability? | Prototype Continue Lesson UI, task completion trials |
 
-Trong ví dụ xuyên suốt, **can thiệp chính là một chính sách WIP**, còn outcome người học là **tín hiệu giá trị ở cấp sản phẩm**. Nếu outcome không cải thiện, không thể tự kết luận WIP limit thất bại vì có thể còn các nút nghẽn khác; ngược lại, flow cải thiện **không đủ** để công bố thành công về sản phẩm.
+Throughout our main scenario, **the intervention is a WIP policy**, while learner outcomes track **product-level value**. Flat user outcomes alone don't disprove WIP limits if UX remains flawed; conversely, faster cycle times **never prove product success** by themselves.
 
-## 3. Bắt đầu từ vấn đề thay vì tên framework
+## 3. Start with an Observable Problem, Not Framework Labels
 
-### 3.1. Một problem statement có thể kiểm tra
+### 3.1. Writing a Testable Problem Statement
 
-Ví dụ:
+Example:
 
-> “Trong bốn tuần gần nhất, các PBI Standard về luồng học viên có trung vị Cycle Time khoảng 15,5 ngày lịch. Nhiều PBI đợi Review hoặc Verification trong khi Developers tiếp tục Start việc mới. Hậu quả là Increment hoàn tất muộn, phản hồi người dùng đến chậm. Đội muốn kiểm tra liệu kiểm soát WIP có giảm thời gian Start–Finish mà không làm tăng lỗi hồi quy hay không.”
+> "Over the past four weeks, Standard PBIs in the learner experience stream showed a median Cycle Time near 15.5 calendar days. Many PBIs queued in Review or Verification while Developers kept pulling new Starts. Consequently, Increments finished late and learner feedback dragged. The team wants to test whether capping WIP reduces Start-to-Finish elapsed time without raising regression defects."
 
-Điểm mạnh:
+Why this works:
 
-- **Phạm vi:** PBI Standard thuộc luồng học viên.
-- **Tín hiệu:** thời gian, hàng chờ và hành vi Start việc.
-- **Tác động:** Increment và phản hồi.
-- **Giả thuyết:** WIP control có thể giảm chờ.
-- **Guardrail:** lỗi hồi quy không được xấu đi.
+- **Scope:** Standard PBIs in the learner stream.
+- **Signals:** Elapsed times, wait queues, new-Start behavior.
+- **Impact:** Delayed Increments and late feedback.
+- **Hypothesis:** Controlling WIP shrinks queues.
+- **Guardrail:** Regression defects must not climb.
 
-Không vội khẳng định **WIP cao là nguyên nhân duy nhất**: có thể Review thiếu người, test không đáng tin hoặc cách cắt PBI quá lớn.
+Never jump straight to **"high WIP is the sole cause"**: scarce reviewers, flaky tests, or oversized PBIs could equally drive delays.
 
-### 3.2. Bản đồ dòng công việc trước khi can thiệp
+### 3.2. Map Real Workflow Before Intervening
 
 ```mermaid
 flowchart LR
@@ -106,516 +106,513 @@ flowchart LR
   R --> D["In Progress"]
   D --> C["Review"]
   C --> T["Verification / Integration"]
-  T --> F["Done theo DoD"]
-  F --> E["Release theo điều kiện"]
-  E --> V["Feedback từ người học"]
-  C -. "Chờ reviewer" .-> C
-  T -. "Chờ CI/môi trường" .-> T
+  T --> F["Done per DoD"]
+  F --> E["Conditional Release"]
+  E --> V["Learner feedback"]
+  C -. "Waiting for reviewer" .-> C
+  T -. "Waiting for CI / env" .-> T
 ```
 
-Nhóm cần kiểm tra đây có phải **workflow thực tế** không. Một cột `Review` có thể che hai bước: chờ kiểm tra tự động và chờ người có thẩm quyền bảo mật. Thí nghiệm không nên dựa vào sơ đồ lý tưởng mà bỏ sót hàng chờ thật.
+Verify whether this mirrors **actual flow**. A single `Review` column frequently masks two distinct waits: automated CI checks and authorized security review. Ground experiments in real queues rather than idealized board templates.
 
-### 3.3. Phân biệt triệu chứng và cơ chế
+### 3.3. Separate Symptoms from Underlying Mechanisms
 
-| Quan sát | Cơ chế khả dĩ | Bằng chứng cần thêm |
+| Observation | Candidate Mechanisms | Supporting Evidence Needed |
 | --- | --- | --- |
-| PBI lâu Done | Review/CI/batch test nghẽn | Thời gian ở từng trạng thái, age, lịch sử PR |
-| WIP cao | Start mới khi có blocker, push policy | Số item Start/ngày, lý do mở mới |
-| Lỗi hồi quy cuối Sprint | Tích hợp muộn, DoD không rõ | Kết quả CI, hợp đồng API, thời điểm phát hiện |
-| Sprint Goal thường thất bại | Quá nhiều việc, nhiều incident, PBI lớn | Sprint Backlog changes và loại work |
-| Stakeholder ít thấy giá trị | Increment chưa tích hợp hoặc release queue dài | DoD, deployment/release cadence, review feedback |
+| PBIs drag past Done expectations | Review/CI/batch testing bottleneck | Time-in-state, item age, PR queue logs |
+| High concurrent WIP | Starting fresh cards whenever blocked; push intake | Daily Starts, reasons new work opens |
+| End-of-Sprint regressions | Late integration, vague DoD | CI failures, API drift, discovery stage |
+| Frequent missed Sprint Goals | Overload, incidents, oversized PBIs | Sprint Backlog churn & demand mix |
+| Stakeholders rarely see shipped value | Unintegrated Increments or release bottlenecks | DoD fidelity, deployment cadence, Review feedback |
 
-**Không nên dùng một chỉ số duy nhất để đặt tên nguyên nhân**. Giảm hàng chờ có thể cần WIP limit, nhưng nếu một bước test bắt buộc mất nhiều ngày, phải xử lý năng lực kỹ thuật và chính sách tương ứng.
+**Never blame one single metric for complex bottlenecks.** Shrinking queues may require WIP caps, yet multi-day mandatory verification demands technical tooling and policy collaboration too.
 
-## 4. Mô hình tác động: vì sao can thiệp có thể tạo kết quả?
+## 4. Impact Model: Why Should the Change Produce Results?
 
-### 4.1. Viết chuỗi nhân quả *dự đoán*, không coi là sự thật đã chứng minh
+### 4.1. Sketch a *Predicted* Causal Chain, Not Proven Fact
 
 ```mermaid
 flowchart TD
-  A["Policy: WIP Standard tối đa 5"] --> B["Ít PBI đồng thời"]
-  B --> C["Tập trung hoàn tất item Review/Verification"]
-  C --> D["Giảm chờ và rework do context switching"]
-  D --> E["Cycle Time / Work Item Age có thể giảm"]
-  E --> F["Increment Done và phản hồi sớm hơn"]
-  F --> G["Cơ hội cải thiện task success người học"]
-  H["CI, DoD, quyền truy cập và test giữ nguyên"] --> Q["Guardrail chất lượng"]
+  A["Policy: Standard WIP max 5"] --> B["Fewer concurrent open PBIs"]
+  B --> C["Focus shifts to finishing Review/Verification cards"]
+  C --> D["Less queue waiting & context-switch rework"]
+  D --> E["Cycle Time / Work Item Age likely decline"]
+  E --> F["Done Increments & feedback arrive earlier"]
+  F --> G["Opportunity to lift learner task success"]
+  H["CI, DoD, access rules, & tests stay intact"] --> Q["Quality guardrails"]
   C --> Q
   Q --> G
 ```
 
-Mũi tên biểu thị **giả thuyết lý thuyết thay đổi**; thí nghiệm phải kiểm tra xem chúng có xảy ra không.
+Arrows map **predicted causal links (theory of change)** that data must test rather than assume true.
 
-### 4.2. Chọn mắt xích gần can thiệp nhất làm phép đo chính
+### 4.2. Pick Primary Metrics Close to the Mechanism
 
-Nếu thử WIP control, **Cycle Time, Work Item Age, số item bị chặn, WIP và throughput** là các tín hiệu gần cơ chế.
+Testing WIP limits naturally points first to **Cycle Time, Work Item Age, blocked counts, WIP, and throughput** — signals directly tied to flow mechanics.
 
-Nếu dùng **tỷ lệ học viên quay lại hoàn thành bài** làm chỉ số duy nhất, có thể mất nhiều tháng và chịu rất nhiều yếu tố ngoài WIP. Outcome ấy vẫn cần quan tâm, nhưng nên phân loại là **chỉ số giá trị ở cấp sản phẩm hoặc chỉ số thứ cấp**.
+Using **multi-month learner course completion** as the sole primary metric lags for months under massive external noise. Keep user outcomes in view as **product-level value metrics or secondary signals**.
 
-### 4.3. Kiểm tra giả thuyết đối lập
+### 4.3. Formulate Competing Hypotheses
 
-Ngoài giả thuyết “giảm WIP giúp nhanh hơn”, hãy viết:
+Alongside "tighter WIP speeds flow," list rival explanations upfront:
 
-- **H1:** Giảm WIP giảm context switching và chờ.
-- **H2:** Việc Review thiếu kỹ năng là nút thắt chính, limit chỉ làm WIP thấp trên bảng nhưng không cải thiện Done.
-- **H3:** PBI đã được cắt nhỏ hơn hoặc ít phức tạp hơn, nên Cycle Time giảm không do limit.
-- **H4:** Dữ liệu đẹp do nhóm chuyển item blocked ra ngoài ranh giới Start/Finish.
-- **H5:** Cycle Time giảm nhưng lỗi bị đẩy sang production do hạ chất lượng.
+- **H1:** Lower WIP genuinely cuts context switching and queue waits.
+- **H2:** Reviewer skill bottlenecks dominate, so caps lower visible WIP without speeding Done deliveries.
+- **H3:** Slicing smaller or easier PBIs shrunk Cycle Time independently of WIP policy.
+- **H4:** Numbers only look cleaner because blocked cards were moved outside Start/Finish bounds.
+- **H5:** Cycle Time fell solely by rushing quality and leaking bugs to production.
 
-Các giả thuyết cạnh tranh giúp nhóm **tìm bằng chứng có thể phản bác**, không chỉ tìm lý do ủng hộ quyết định sẵn có.
+Competing hypotheses push teams toward **disconfirming evidence**, countering confirmation bias.
 
-## 5. Viết giả thuyết có thể kiểm chứng
+## 5. Framing a Falsifiable Hypothesis
 
-### 5.1. Mẫu cơ bản
+### 5.1. Baseline Hypothesis Structure
 
-> **Nếu** [nhóm/đối tượng] áp dụng [can thiệp đo được] trong [thời gian], **thì** [chỉ số chính] sẽ [thay đổi mục tiêu so với baseline], **vì** [cơ chế dự đoán], **miễn là** [guardrails không bị phá]. **Chúng tôi sẽ** [cách thu thập và so sánh], **quyết định** [giữ/sửa/dừng] theo [điều kiện trước].
+> **If** [team/unit] applies [measurable intervention] for [duration], **then** [primary metric] will [expected shift vs. baseline], **because** [predicted mechanism], **provided** [guardrails remain intact]. **We will** [data collection & comparison method], and decide **[keep/adjust/stop]** per **[pre-set rules]**.
 
-Ví dụ cụ thể:
+Concrete instantiation:
 
-> “Trong bốn tuần, đối với PBI Standard của dịch vụ học tập, nếu giới hạn WIP toàn luồng Start–Finish ở mức 5 (item blocked vẫn tính), và khi đầy WIP thì ưu tiên hoàn tất item cũ, trung vị Cycle Time có thể giảm ít nhất 20% so với đường cơ sở bốn tuần trước. Việc giảm được kỳ vọng nhờ ít chuyển ngữ cảnh và chờ Review. Thử nghiệm chỉ được xem để mở rộng khi DoD giữ nguyên, không xuất hiện dấu hiệu tăng rủi ro nghiêm trọng và dữ liệu đủ so sánh.”
+> "Across four weeks on Standard PBIs in the learning service, capping active workflow WIP at 5 from Start to Finish (counting blocked cards) and prioritizing finishing older items when full will reduce median Cycle Time by at least 20% versus the four-week baseline. We expect gains from reduced context switching and shorter review waits. Expansion requires holding DoD intact, zero uptick in severe security/quality failures, and comparable data."
 
-**Mức 20% và WIP = 5 là ngưỡng thử giả định**, không phải quy tắc Kanban.
+**Both 20% and WIP = 5 are illustrative trial thresholds**, not universal Kanban rules.
 
-### 5.2. Giả thuyết phải có khả năng thất bại
+### 5.2. Hypotheses Must Risk Being Disproven
 
-Câu “chúng ta sẽ hợp tác tốt hơn” khó bác bỏ. Câu “số PBI Standard quá hạn SLE sẽ giảm, không tăng lỗi” rõ hơn.
+"We will collaborate better" resists falsification. "Standard PBIs exceeding SLE drop without raising defects" faces clear tests.
 
-Một giả thuyết có thể không được ủng hộ nếu:
+Ways our hypothesis can fail:
 
-- Sau thử nghiệm, Cycle Time hầu như không đổi.
-- WIP giảm nhưng throughput giảm mạnh vì thiếu reviewer.
-- Work Item Age của item khó tăng dù trung vị giảm.
-- Chất lượng giảm vì tiêu chuẩn Finish bị hạ.
-- Mọi thay đổi trùng với giai đoạn ít việc bất thường.
-- Nhóm không tuân thủ policy, nên không biết tác dụng can thiệp thực tế.
+- Cycle Time scarcely shifts post-trial.
+- WIP drops while throughput plunges from scarce reviewers.
+- Work Item Age climbs on complex PBIs even as medians dip.
+- Quality drops because Done standards eroded.
+- Observed weeks coincided with unusually light intake.
+- The team ignored pull caps, leaving intervention unexecuted.
 
-### 5.3. Kiểm chứng được không đồng nghĩa bảo đảm quan hệ nhân quả
+### 5.3. Verifiable Still Does Not Guarantee Isolated Causation
 
-Một phép so sánh trước–sau có thể cho thấy **sự khác biệt đáng chú ý**, nhưng hiếm khi cho biết chắc **toàn bộ khác biệt do một chính sách**. Muốn kết luận mạnh hơn cần thiết kế đối chứng phù hợp, dữ liệu đủ và xử lý nhiều nguồn sai lệch.
+Before–after pilots detect **meaningful operational shifts**, yet rarely prove **every ounce of difference stemmed solely from one policy**. Stronger causal attribution demands controlled designs, larger samples, and active confounder tracking.
 
-## 6. Xác định phạm vi và đơn vị thử nghiệm
+## 6. Defining Scope and Experimental Units
 
-### 6.1. Unit of intervention, unit of analysis và đối tượng có thể khác nhau
+### 6.1. Unit of Intervention vs. Unit of Analysis
 
-| Khái niệm | Ví dụ | Vì sao cần rõ |
+| Concept | Example | Why Keep Distinct |
 | --- | --- | --- |
-| **Đơn vị áp dụng can thiệp** | Một Scrum Team với WIP policy chung | Không thể giới hạn WIP thực của từng ticket độc lập nếu cùng chia sẻ queue |
-| **Đơn vị đo flow** | PBI Standard từ Start tới Done | Mỗi item có Cycle Time, Age và loại công việc |
-| **Đơn vị đo chất lượng** | Những thay đổi của sản phẩm trong kỳ | Không bỏ lọt incident do nhóm khác hoặc rework |
-| **Đơn vị đo outcome** | Một học viên/tác vụ trên luồng Tiếp tục bài học | Người dùng, không phải ticket, là đối tượng giá trị |
-| **Đơn vị quyết định rollout** | Nhóm, sản phẩm, dịch vụ hoặc luồng | Tránh suy từ một team sang mọi phòng ban |
+| **Unit of intervention** | One Scrum Team adopting shared WIP policy | Individual cards cannot hold independent WIP rules inside shared queues |
+| **Unit of flow measurement** | Standard PBI from Start to Done | Carries timestamps for Cycle Time, Age, and class |
+| **Unit of quality measurement** | Product changes shipped in period | Ensures incidents and rework from sibling components aren't missed |
+| **Unit of outcome measurement** | Learner session / Continue Lesson task | Learners, not tickets, realize product value |
+| **Unit of rollout decision** | Team, product, service, or value stream | Prevents overgeneralizing one team's result company-wide |
 
-Không được mặc định **12 PBI = 12 mẫu độc lập về mặt thống kê**: chúng cùng chia sẻ reviewer, Sprint, môi trường và các nguyên nhân. Khi đánh giá can thiệp ở cấp team, đơn vị tác động thực tế thường là **team qua thời gian**, khiến việc suy luận nhân quả từ ít tuần rất hạn chế.
+Never assume **12 PBIs equal 12 statistically independent observations**: they share reviewers, Sprints, staging environments, and incidents. Because interventions act at the **team-period** level, causal power across just a few weeks remains narrow.
 
-### 6.2. Tiêu chí chọn item tham gia
+### 6.2. Clear Inclusion Rules
 
-Một chính sách minh bạch:
+Transparent criteria:
 
-- Bao gồm: **PBI Standard** về luồng học viên, được Start và Finished theo DoD định nghĩa trước.
-- Không trộn: các incident bảo mật khẩn với thời gian xử lý và thẩm quyền khác.
-- Theo dõi riêng: expedite, fixed-date, hỗ trợ ngoài scope, cancelled/reopened.
-- Không loại: item đang WIP/blocked ở điểm chốt thời gian chỉ vì chưa Done.
-- Ghi: item đưa vào từ trước giai đoạn thí nghiệm, ranh giới Start/Finish, kích thước và độ phức tạp tương đối.
+- Include: **Standard PBIs** for the learner stream crossing defined Start and DoD Finish.
+- Exclude from main distribution: Urgent security incidents operating under separate triage and SLAs.
+- Track separately: Expedites, fixed-date commitments, out-of-scope support, canceled/reopened cards.
+- Never hide: Open WIP or blocked cards sitting incomplete at cutoff dates.
+- Document: Carry-in items started pre-pilot, Start/Finish rules, rough complexity mix.
 
-Khi loại một nhóm item khỏi phép tính chính, vẫn phải **ghi nhận nó ở dashboard tải/công việc chung**. Không được đẩy công việc khó ra khỏi thống kê để có kết quả đẹp.
+Whenever excluding a category from primary averages, keep it **visible in overall workload dashboards**. Never sweep tough items off stats to manufacture clean medians.
 
-### 6.3. Phạm vi nhỏ nhưng có ý nghĩa
+### 6.3. Small Pilots That Still Teach Real Lessons
 
-Một pilot hữu ích có thể là:
+A strong pilot spans:
 
-- Một team/dịch vụ ổn định.
-- Một loại work item tương đối nhất quán.
-- Một thay đổi chính sách có thể đảo ngược.
-- Khoảng thời gian đủ nhìn vài lần hoàn tất.
-- Một tập chỉ số đủ để quyết định tiếp.
+- One steady team/service.
+- Reasonably consistent work types.
+- A reversible policy shift.
+- Long enough to observe multiple end-to-end completions.
+- Lean metrics adequate to inform decisions.
 
-**Không chọn pilot chỉ gồm những ticket dễ nhất rồi tuyên bố áp dụng được cho toàn công ty**.
+**Never cherry-pick trivial tickets for a pilot and extrapolate to complex enterprise work.**
 
-## 7. Những kiểu thiết kế thử nghiệm
+## 7. Experimental Designs and Their Trade-Offs
 
-### 7.1. Trước–sau trong cùng nhóm
+### 7.1. Single-Team Before–After
 
-Cách thực hiện:
+Steps:
 
-1. Đo baseline trước can thiệp.
-2. Đặt và công bố chính sách mới.
-3. Đo các chỉ số cùng ranh giới sau can thiệp.
-4. So sánh, ghi những thay đổi đồng thời.
+1. Measure baseline cleanly pre-change.
+2. Publish and execute the new policy consistently.
+3. Measure identical bounds post-change.
+4. Compare alongside logged concurrent events.
 
-Ưu điểm: **dễ bắt đầu, ít tổn hại vận hành**. Giới hạn: thay đổi người, loại việc, mùa cao điểm hoặc chất lượng công cụ có thể gây sai lệch.
+Pros: **fast launch, low operational risk**. Cons: staffing changes, work-mix drift, seasonality, and tooling upgrades confound findings.
 
-Ví dụ WIP limit bốn tuần trước – bốn tuần sau là một **pilot trước–sau**, không được gọi là **randomized controlled trial**.
+Four weeks before vs. four weeks after constitutes a **bounded before–after pilot** — never label it a **randomized controlled trial**.
 
-### 7.2. Nhóm đối chứng song song
+### 7.2. Parallel Comparison Group
 
-Nếu có hai nhóm/dòng tương đồng và can thiệp không ảnh hưởng qua lại:
+When two comparable teams/streams operate with minimal overlap:
 
-- Nhóm A thử chính sách mới.
-- Nhóm B giữ chính sách cũ trong một giai đoạn phù hợp.
-- Cả hai cùng được quan sát.
-- So sánh biến động, tính đến khác biệt ban đầu.
+- Team A pilots the policy change.
+- Team B retains current workflow over the same window.
+- Measure both consistently.
+- Compare period shifts accounting for baseline differences.
 
-Ưu điểm: hỗ trợ phân biệt biến động chung của thời gian. Giới hạn: team **không thật sự tương đồng** về kỹ năng, hệ thống, workload; reviewer chung có thể gây **spillover**, nên kết quả không còn độc lập.
+Pros: helps separate calendar-wide shocks. Cons: teams **rarely match identically** across skill, architecture, and intake; shared reviewers create **spillover**, breaking independence.
 
-Không cố tình giữ một nhóm trong trạng thái **thiếu bảo vệ dữ liệu hoặc lỗi nghiêm trọng** chỉ để tạo đối chứng.
+Never deliberately withhold **security safeguards or critical fixes** from a "control team" for measurement purity.
 
-### 7.3. Triển khai tuần tự (*staggered rollout*)
+### 7.3. Staggered Rollout
 
-Một số team áp dụng ở các mốc khác nhau:
+Teams adopt sequentially over time:
 
-- Team A thử ở tuần 1.
-- Team B thử ở tuần 3 khi đạt điều kiện.
-- Team C áp dụng sau khi có thêm bằng chứng.
+- Team A starts Week 1.
+- Team B starts Week 3 upon readiness.
+- Team C adopts once early signals clear.
 
-Có thể quan sát trước/sau và dùng nhóm chưa áp dụng làm mốc so sánh có điều kiện. Giới hạn: thời điểm chọn có thể liên quan mức sẵn sàng, mùa cao điểm hoặc người quản lý, nên vẫn bị nhiễu.
+Allows within-team before–after checks plus staggered cross-team timing comparisons. Still faces confounds if adoption order aligns with readiness, peak seasons, or leadership shifts.
 
-### 7.4. Chuỗi thời gian có điểm can thiệp
+### 7.4. Interrupted Time Series (ITS)
 
-Thu dữ liệu **nhiều kỳ trước và nhiều kỳ sau**, xem cả mức và xu hướng khi chính sách thay đổi. Cách này hữu ích nếu flow biến động và có lịch sử đủ dài.
+Collects **multiple intervals pre- and post-change**, tracking both level shifts and trend slopes across the policy boundary. Valuable when rich multi-month baseline history already exists.
 
-Giới hạn: nếu đổi CI, thay người và vào mùa khai giảng đúng lúc áp dụng WIP limit, việc quy kết vẫn khó.
+Limits: upgrading CI, changing headcount, or hitting cohort enrollment peaks right at intervention still muddies attribution.
 
-### 7.5. A/B testing cho trải nghiệm người dùng
+### 7.5. User-Facing A/B Testing
 
-A/B testing có thể thích hợp với **thay đổi sản phẩm** khi:
+Fits **product UI/experience changes** when:
 
-- Có cơ sở phù hợp để phân nhóm người dùng.
-- Cả hai biến thể đáp ứng yêu cầu an toàn/chất lượng.
-- Không có rủi ro phân quyền, dữ liệu hoặc quyền lợi bị đánh đổi trái phép.
-- Có cách tránh một người thấy biến thể lẫn lộn và đo outcome nhất quán.
-- Có quyền, thông báo/đồng ý khi cần theo chính sách, và khả năng dừng.
+- Random assignment rests cleanly at learner/session boundaries.
+- Every variant meets full quality and safety gates.
+- Zero unauthorized privilege, data, or fairness inequities arise.
+- Assignment stays sticky so users don't bounce variants while tracking outcomes cleanly.
+- Proper permissions, disclosures/consent where needed, and kill switches exist.
 
-**Không dùng A/B để đưa người dùng thật vào một phiên bản có lỗi bảo mật nghiêm trọng**. Đối với chính sách WIP ở cấp một team, randomize từng user thường **không đo đúng đơn vị can thiệp**.
+**Never route real learners into insecure variants for an A/B test.** And note: for team WIP rules, user-level randomization measures the **wrong intervention unit**.
 
-### 7.6. Bảng lựa chọn thiết kế
+### 7.6. Design Comparison Summary
 
-| Thiết kế | Dễ thực hiện | Hỗ trợ nhân quả | Rủi ro cần xử lý |
+| Design | Ease of Setup | Causal Strength | Key Pitfalls to Guard |
 | --- | --- | --- | --- |
-| Before–after một team | Cao | Hạn chế | Seasonality, mix công việc, đổi định nghĩa |
-| Hai team có so sánh phù hợp | Trung bình | Có thể mạnh hơn | Chọn nhóm khác nhau, dùng chung constraint |
-| Staggered rollout | Trung bình | Có thể hữu ích | Thời điểm không ngẫu nhiên, spillover |
-| Interrupted time series | Cần lịch sử nhiều kỳ | Hữu ích khi giả định phù hợp | Xu hướng có sẵn, can thiệp khác cùng mốc |
-| A/B trải nghiệm | Phụ thuộc hạ tầng và đạo đức | Có thể cao với randomization đúng | Quyền riêng tư, sample, network effects |
-| Case-based qualitative study | Thường dễ khi mẫu nhỏ | Không chứng minh nhân quả định lượng | Interview bias, diễn giải chủ quan |
+| Single-team before–after | High | Limited | Seasonality, work mix, shifting definitions |
+| Two-team comparison | Moderate | Stronger if well-matched | Non-equivalent groups, shared bottlenecks |
+| Staggered rollout | Moderate | Informative across cohorts | Non-random rollout timing, spillover |
+| Interrupted time series | Needs long clean history | Good for level/slope checks | Existing trends, coinciding infra/staff shifts |
+| Product A/B test | Infra & ethics dependent | High under proper randomization | Privacy, sample size, interference effects |
+| Qualitative case study | Feasible on small teams | Non-causal explanatory insight | Interview bias, subjective interpretation |
 
-**Chọn thiết kế phù hợp mục tiêu và giới hạn thật**, không gắn nhãn “A/B” cho mọi phép so sánh.
+**Pick designs fitting context and ethics**, never slapping "A/B test" onto casual comparisons.
 
-## 8. Baseline: đo hiện trạng trước khi thay đổi
+## 8. Baselines: Operational Definitions Over Fuzzy Recollection
 
-### 8.1. Baseline là dữ liệu có định nghĩa, không phải số nhớ lại
+### 8.1. A Baseline Must Be Audited History, Not Memory
 
-Ví dụ:
+Example:
 
-> “Từ đầu D1 tới trước D29 của giai đoạn baseline giả định, có 12 PBI Standard đi qua điểm Finish theo DoD, các mốc Start/Finish được lấy từ lịch sử workflow không sửa lại. Cycle Time tính bằng ngày lịch theo hiệu hai mốc. Các item đang WIP tại ngày chốt vẫn được theo dõi Work Item Age, không tự đưa vào phân phối Cycle Time đã Done.”
+> "From start of D1 through prior to D29 in the assumed baseline window, 12 Standard PBIs reached DoD-verified Finish, with unedited Start/Finish workflow timestamps. Cycle Time equals calendar days between timestamps. Open WIP items at cutoff stay tracked via Work Item Age and never contaminate Done Cycle Time samples."
 
-Cần ghi:
+Log consistently:
 
-- Khoảng quan sát và múi giờ.
-- Các loại item được đưa vào/loại khỏi phép đo.
-- Phân biệt Start/Finish/Done/Released.
-- Mức tin cậy của timestamp.
-- Những thay đổi trạng thái bằng tay.
-- Các ngày nghỉ, incident hoặc migration lớn.
-- Quy tắc xử lý cancelled/reopened.
-- Số item còn mở và age của chúng tại điểm chốt.
+- Exact window and timezone.
+- Included and excluded demand classes.
+- Distinctions among Start, Finish, Done, and Released.
+- Timestamp accuracy and manual status edits.
+- Holidays, incidents, or large migrations.
+- Handling rules for canceled/reopened cards.
+- Open WIP counts and ages at window boundaries.
 
-### 8.2. Baseline có thể gồm định tính
+### 8.2. Qualitative Baseline Context
 
-Đừng chỉ lấy dashboard:
+Never inspect dashboards in isolation:
 
-- Quan sát một buổi review theo từng PBI.
-- Hỏi Developer vì sao mở item mới khi chờ.
-- Hỏi reviewer mất thời gian vì thiếu bối cảnh gì.
-- Xem bản ghi CI/test và lý do phải chạy lại.
-- Hỏi Product Owner bao nhiêu PBI hoàn tất tạo giá trị thật.
-- Xem phản hồi của học viên về khả năng quay lại bài.
+- Shadow one live PR/PBI review end-to-end.
+- Ask Developers why they pull fresh cards when blocked.
+- Ask reviewers what missing context slows reviews down.
+- Check CI logs and rerun triggers.
+- Ask the Product Owner how many finished PBIs delivered visible user impact.
+- Inspect learner feedback on finding and resuming lessons.
 
-Dữ liệu định tính giúp **giải thích cơ chế và phát hiện điều không được công cụ ghi nhận**.
+Qualitative context uncovers **mechanisms invisible in raw timestamps**.
 
-### 8.3. Định nghĩa nhất quán hơn độ chính xác giả
+### 8.3. Consistent Definitions Beat Fake Precision
 
-Nếu công cụ ghi `Done` khi merge code trước khi test, phải **sửa quy tắc Finish/DoD** cho tương lai. Nhưng đổi định nghĩa đồng thời với can thiệp sẽ làm **Cycle Time trước/sau không còn so sánh trực tiếp**. Cần:
+If boards previously marked `Done` on code merge ahead of testing, **fix Finish/DoD definitions** going forward. Yet switching definitions right as the pilot launches breaks **direct before–after comparability**. Instead:
 
-1. Thừa nhận dữ liệu cũ không tương thích.
-2. Có thể tái tính các timestamp quá khứ nếu có bằng chứng đáng tin.
-3. Hoặc đo một baseline mới theo định nghĩa chuẩn trước can thiệp.
-4. Ghi giai đoạn chuyển tiếp và không lấy so sánh giả làm bằng chứng.
+1. Acknowledge legacy data uses incompatible bounds.
+2. Backfill historical Done timestamps only where verifiable logs exist.
+3. Otherwise gather a fresh clean baseline under true DoD first.
+4. Flag any transition break cleanly without claiming invalid comparisons.
 
-## 9. Chọn chỉ số chính, phụ và điều kiện bảo vệ
+## 9. Selecting Primary Metrics, Supporting Signals, and Guardrails
 
-### 9.1. Một dashboard chưa phải thiết kế đánh giá
+### 9.1. A Dashboard Overflow Is Not an Evaluation Plan
 
-Thí nghiệm không nên đo 40 KPI rồi chọn chỉ số đẹp nhất sau cùng. Nên ưu tiên:
+Avoid tracking 40 KPIs just to cherry-pick winners afterward. Structure measures cleanly:
 
-- **Primary measure:** kết quả gần cơ chế nhất; ví dụ median Cycle Time PBI Standard.
-- **Supporting flow measures:** WIP bình quân, Work Item Age, throughput, Review wait.
-- **Quality guardrails:** DoD không đổi, lỗi hồi quy, incident, CI, bảo mật và privacy.
-- **Product outcomes:** task success, thời gian học viên quay lại bài, hành vi dùng tính năng.
-- **Human sustainability:** thời gian gián đoạn, làm thêm giờ, quyền hỗ trợ nhau; không dùng để xếp hạng cá nhân.
+- **Primary metric:** Closest to intervention mechanism — e.g., median Cycle Time of Finished Standard PBIs.
+- **Supporting flow metrics:** Average WIP, Work Item Age, throughput, Review wait.
+- **Quality guardrails:** Intact DoD, regression bugs, incidents, CI health, security & privacy.
+- **Product outcomes:** Task success, resume-lesson completion, real feature usage.
+- **Human sustainability:** Interruption rate, overtime trends, cross-team swarming — never individual grading.
 
-### 9.2. Định nghĩa để người khác tính lại được
+### 9.2. Reproducible Metric Definitions
 
-| Chỉ số | Định nghĩa | Lưu ý |
+| Metric | Explicit Definition | Watch-Out |
 | --- | --- | --- |
-| **Median Cycle Time (primary)** | Trung vị số ngày lịch từ Start tới Done của PBI Standard đủ điều kiện | Xem cả item chưa Done để tránh thiên lệch |
-| **P85 Cycle Time** | Phân vị 85 theo phương pháp đã chọn trên item Finished | Mẫu nhỏ dễ biến động; nêu nearest-rank khi dùng |
-| **Average WIP** | Trung bình snapshot số PBI Standard đã Start chưa Done mỗi ngày cùng mốc | Không bỏ blocked items |
-| **Work Item Age** | Thời gian từ Start tới thời điểm xem của item chưa Done | Theo dõi item già nhất hoặc phân phối age |
-| **Throughput** | Số item Standard Finished mỗi tuần | Chia item nhất quán, không đồng nhất giá trị |
-| **Review wait** | Thời gian thực item chờ review theo policy | Cần timestamp đủ tin cậy |
-| **DoD compliance** | Có đạt đầy đủ tiêu chí Done đã chốt hay không | Không hạ DoD khi triển khai |
-| **Defect escape** | Lỗi lọt qua kiểm chứng vào môi trường tiếp nhận theo định nghĩa | Phải xem mức nghiêm trọng và phạm vi quan sát |
-| **Task success** | Tỷ lệ người học hoàn thành tác vụ xác định trên mẫu hợp lệ | Không tự suy từ kết quả demo nhỏ ra mọi người |
+| **Median Cycle Time (primary)** | Median calendar days Start → Done for eligible Standard PBIs | Inspect open WIP alongside to curb survivor bias |
+| **P85 Cycle Time** | 85th percentile of Finished cards via declared method | Volatile in small sets; cite nearest-rank explicitly |
+| **Average WIP** | Daily snapshot average of Started, unfinished Standard PBIs | Keep blocked items counted |
+| **Work Item Age** | Elapsed Start-to-now duration for unfinished items | Track max age and full open distribution |
+| **Throughput** | Standard PBIs reaching Finish weekly | Maintain uniform slicing; counts ≠ equal value |
+| **Review wait** | Elapsed queue duration awaiting review per policy | Requires clean state-entry timestamps |
+| **DoD compliance** | Full adherence to shared Done standards | Zero silent waivers mid-trial |
+| **Defect escape** | Defects escaping verification into target environments | Account for severity and detection exposure |
+| **Task success** | Share of eligible learners completing defined task | Avoid projecting small cohort tests globally |
 
-### 9.3. Guardrail có thể yêu cầu dừng ngay
+### 9.3. Guardrails That Trigger Immediate Halts
 
-Ví dụ:
+Examples:
 
-- Phát hiện hành vi tiết lộ tiến độ học viên khác → **kích hoạt quy trình bảo vệ người dùng ngay**.
-- CI/test bắt buộc bị bỏ để ép item Done → **không coi kết quả đó hợp lệ**.
-- Workload khiến các thành viên phải tăng làm ngoài giờ liên tục → **xem lại năng lực và chính sách**.
-- Thay đổi bản chất quyền truy cập/dữ liệu ngoài thẩm quyền của pilot → **dừng phần thay đổi chưa được duyệt**.
+- Discovery of leaked learner progress across accounts → **trigger immediate privacy containment**.
+- Skipping required CI/security checks to rush Done → **invalidate affected data points**.
+- Rising sustained overtime to uphold low WIP optics → **halt and rebalance capacity/policy**.
+- Expanding access/data changes beyond pilot authorization → **freeze unauthorized paths instantly**.
 
-Không chờ đủ “mức ý nghĩa thống kê” để xử lý nguy cơ nghiêm trọng đã được xác nhận.
+Never wait for "statistical significance" while active harm occurs.
 
-## 10. Chọn một can thiệp có phạm vi và cơ chế rõ
+## 10. Designing a Scoped Intervention with Explicit Mechanisms
 
-### 10.1. Thiết kế chính sách thử nghiệm
+### 10.1. Trial Policy Design
 
-**Can thiệp đề xuất (giả định):**
+**Proposed intervention (fictional):**
 
-- **Đối tượng:** PBI Standard trong luồng công việc từ `In Progress` qua `Review` và `Verification` tới `Done`.
-- **WIP limit:** tối đa **5 PBI Standard** đã Start và chưa Done trong phạm vi thử.
-- **Blocked policy:** item bị chặn vẫn được tính WIP và có nguyên nhân/người gỡ blocker.
-- **Pull policy:** khi đạt limit, không kéo Standard item mới; ưu tiên hỗ trợ item đang mở.
-- **Flow review:** dùng cuộc trao đổi hằng ngày đang có để kiểm tra age, review và sự kiện mới, không bắt đầu thêm một cuộc họp lớn.
-- **Expedite:** incident/bảo mật nghiêm trọng đi theo runbook và thẩm quyền riêng, được ghi tác động lên Standard flow.
-- **Chất lượng:** DoD, kiểm tra phân quyền, CI và tiêu chuẩn release giữ nguyên.
-- **Thời lượng:** bốn tuần sau baseline bốn tuần, xem lại sau từng tuần.
-- **Quyền điều chỉnh:** Team thống nhất cách vận hành; PO tham gia về ưu tiên; người có thẩm quyền xử lý rủi ro điều phối khi khẩn.
+- **Target stream:** Standard PBIs crossing `In Progress → Review → Verification → Done`.
+- **WIP limit:** Cap at **5 concurrent Standard PBIs** Started and unfinished inside workflow bounds.
+- **Blocked rule:** Blocked cards stay counted in WIP with owner and unblock reason logged.
+- **Pull rule:** Once full, stop pulling Standard starts; swarm on finishing active items.
+- **Flow cadence:** Inspect aging cards, queues, and surprises inside existing daily syncs rather than adding extra meetings.
+- **Expedites:** Severe security/prod incidents follow authorized runbooks and log disruptions against standard flow.
+- **Quality:** DoD, auth checks, CI gates, and release criteria stay unchanged.
+- **Duration:** Four-week pilot following four-week baseline, reviewed weekly.
+- **Governance:** Team manages operational pull rules; PO guides priority; authorized risk leads steer emergencies.
 
-Đây là **một gói chính sách phối hợp**, không phải một “biến số độc lập duy nhất” theo chuẩn phòng thí nghiệm. Trong báo cáo phải nói rõ **WIP limit + quy tắc kéo/hoàn tất** được triển khai cùng nhau.
+Note this tests **a coordinated policy bundle** (WIP cap + swarming pull rules), not one isolated lab variable. Report the bundle accurately rather than crediting the number "5" alone.
 
-### 10.2. Điều gì không được âm thầm thay đổi?
+### 10.2. What Must Stay Stable During the Trial
 
-Nếu muốn biết tác động của chính sách WIP, trong giai đoạn chính nên cố giữ tương đối nhất quán:
+To interpret WIP policy signals cleanly, keep these reasonably steady during the main window:
 
 - Definition of Done.
-- Cách ghi Start/Finish.
-- Cách chia/định nghĩa PBI.
-- Bảng phân loại Standard/Expedite.
-- Review/security requirements.
-- Cách ghi sự cố và lỗi.
-- Mục tiêu ưu tiên và quy tắc release.
+- Start/Finish logging rules.
+- PBI slicing norms.
+- Standard vs. Expedite classification rules.
+- Security and review gates.
+- Incident/bug logging habits.
+- Release rules and overarching goals.
 
-Nếu cần thay đổi vì bảo mật, chất lượng hoặc sự kiện sản phẩm, **được và phải thay**; nhưng cần ghi sự kiện và hạn chế khả năng quy kết, không dùng “thí nghiệm” để từ chối sửa lỗi quan trọng.
+Whenever real security, quality, or product shifts demand changes, **adapt promptly while logging the shift** as a confounder — never let "experiment purity" block urgent fixes.
 
-## 11. Định nghĩa trước ngưỡng quyết định
+## 11. Lock Decision Thresholds Ahead of Results
 
-### 11.1. “Cải thiện” cần được đặt trước khi xem kết quả
+### 11.1. Define "Improvement" Before Viewing Pilot Outcomes
 
-Một chính sách minh họa:
+Illustrative policy targets:
 
-| Kết quả muốn có | Ngưỡng quan sát ban đầu | Lý do |
+| Desired Signal | Pre-Set Decision Threshold | Rationale |
 | --- | --- | --- |
-| Median Cycle Time | Giảm ít nhất **20%** so với baseline | Mức đổi đủ đáng quan tâm với nhóm |
-| P85 Cycle Time | Không tăng, ưu tiên giảm | Không hy sinh item đuôi dài |
-| Throughput Standard | Không giảm rõ rệt kéo dài sau khi ổn định | Tránh limit làm đình trệ dòng |
-| Average WIP Standard | Hướng về mức khoảng **5** theo policy | Kiểm tra can thiệp có thực thi |
-| DoD/CI | Không giảm tiêu chuẩn hoặc bỏ bước bắt buộc | Guardrail chất lượng |
-| Lỗi nghiêm trọng về quyền/dữ liệu | Có dấu hiệu → xử lý/dừng theo incident policy | Không chấp nhận rủi ro để đổi lấy flow |
-| Feedback người dùng | Ghi hướng thay đổi, không gán nhân quả ngay | Liên hệ giá trị thực |
+| Median Cycle Time | Drop at least **20%** vs. baseline | Operational shift large enough to matter |
+| P85 Cycle Time | Hold steady or decline | Prevents sacrificing complex tail items |
+| Standard Throughput | No sustained sharp drop once settled | Guards against starving genuine output |
+| Average Standard WIP | Converge near **5** per policy | Confirms real policy adherence |
+| DoD / CI | Zero relaxed bars or skipped checks | Non-negotiable quality guardrail |
+| Severe auth/data defects | Any signal triggers incident/stop response | Zero tolerance trading safety for speed |
+| Learner feedback | Track direction without claiming isolated causation | Anchors real user value |
 
-**Đây là tiêu chí ra quyết định cho pilot**, không phải một bài kiểm định có sẵn xác suất sai lầm thống kê.
+These serve as **practical pilot decision criteria**, not formal statistical alpha thresholds.
 
-### 11.2. Định nghĩa rõ “giữ, sửa, dừng”
+### 11.2. Explicit "Keep, Adjust, Stop" Rules
 
-- **Giữ để quan sát thêm / mở rộng có kiểm soát:** can thiệp thực sự được tuân thủ; nhiều tín hiệu cùng hướng; không vi phạm guardrail; bối cảnh đủ tương đồng.
-- **Sửa:** median tốt nhưng item già còn tăng; WIP thấp nhưng throughput giảm; reviewer vẫn là bottleneck; dữ liệu chưa đủ; hoặc policy quá cứng.
-- **Dừng/phục hồi chính sách:** chất lượng/rủi ro vượt điều kiện bảo vệ, chi phí phối hợp lớn hơn lợi ích, tác động ngược kéo dài, dữ liệu sai hoặc can thiệp không khả thi.
+- **Keep for wider evaluation / controlled expansion:** Policy faithfully practiced; aligned multi-metric gains; zero broken guardrails; comparable context.
+- **Adjust:** Median drops yet tail ages swell; WIP shrinks while throughput stalls; single-reviewer bottleneck persists; data noisy; rules too rigid.
+- **Stop / revert policy:** Guardrail/risk breach, coordination drag outweighs gains, sustained adverse output, corrupted data, or impractical compliance.
 
-Thí nghiệm **không cần ép một lựa chọn “thắng hay thua”** từ mẫu quá nhỏ. “Chưa đủ bằng chứng, kéo dài với cách đo tốt hơn” cũng là kết quả hợp lệ.
+Trials **need not force binary "win/loss" labels** on tiny datasets. Concluding "inconclusive — extend with tighter instrumentation" is completely sound.
 
-### 11.3. Phải chỉ rõ ai ra quyết định
+### 11.3. Name Explicit Decision Authorities
 
-- **Developers và những người tham gia flow:** thực hiện, làm lộ blockers, đánh giá khả năng kỹ thuật.
-- **Product Owner** (khi dùng Scrum): giữ góc nhìn giá trị, Product Backlog và tác động tới Product Goal.
-- **Scrum Master/flow facilitator:** giúp minh bạch, gỡ trở ngại tổ chức, không gán trách nhiệm cá nhân từ số liệu.
-- **Stakeholders/người sử dụng:** phản hồi giá trị và rủi ro thực.
-- **Vận hành/bảo mật/dữ liệu:** giữ quyền theo trách nhiệm chính thức khi có tác động cần kiểm soát.
+- **Developers & workflow contributors:** Execute pull rules, surface blockers, judge engineering feasibility.
+- **Product Owner** (in Scrum): Safeguards product value, Product Backlog order, and Product Goal impact.
+- **Scrum Master / flow facilitator:** Fosters transparency, clears systemic friction, protects psychological safety around metrics.
+- **Stakeholders / users:** Provide live outcome and risk feedback.
+- **Operations / Security / Privacy:** Exercise formal authority over safety and compliance controls.
 
-Không tạo một “người chủ thí nghiệm” có quyền bỏ DoD hoặc ghi đè chính sách sản phẩm.
+Never appoint an "experiment czar" empowered to bypass DoD or override product/security owners.
 
-## 12. Thiết kế thu thập dữ liệu và kiểm tra độ tin cậy
+## 12. Data Collection Design and Reliability Checks
 
-### 12.1. Một event log tối thiểu
+### 12.1. Minimal Event Log Schema
 
 ```text
 work_item_id
 type = Standard | Expedite | FixedDate | ...
 product_area
 started_at (ISO 8601 + timezone)
-finished_at (ISO 8601 + timezone; null nếu chưa Done)
+finished_at (ISO 8601 + timezone; null if open)
 current_state
-blocked_periods (nếu đo được)
-review_wait_start / review_wait_end (nếu đo được)
+blocked_periods (where measurable)
+review_wait_start / review_wait_end (where measurable)
 quality_evidence_link
-reopened_or_cancelled (status và nguyên nhân)
-notable_context (incident, holiday, version change)
+reopened_or_cancelled (status & reason)
+notable_context (incident, holiday, version shift)
 ```
 
-Thông tin phải được thu thập theo **quyền truy cập, bảo mật và lưu trữ được phép**. Không cần lưu tên người học hoặc dữ liệu cá nhân nhạy cảm trong bảng flow.
+Collect telemetry strictly under **authorized access, privacy, and retention rules**. Omit learner names and PII completely from flow tables.
 
-### 12.2. Quy tắc tính
+### 12.2. Calculation Conventions
 
-Giả sử timestamp đại diện **đầu ngày lịch tương đối Dn**, item Start ở D3 và Finish ở D8:
+Assuming timestamps mark **start of relative calendar day Dn**, an item Starting D3 and Finishing D8 gives:
 
 ```text
-Cycle Time = D8 - D3 = 5 ngày lịch.
+Cycle Time = D8 - D3 = 5 calendar days.
 
-Tại đầu D6:
-Nếu D3 <= D6 < D8, item còn WIP.
-Work Item Age = D6 - D3 = 3 ngày lịch.
+At start of D6:
+Since D3 <= D6 < D8, item sits in active WIP.
+Work Item Age = D6 - D3 = 3 calendar days.
 ```
 
-Với dữ liệu thật, nên tính từ timestamp đầy đủ, nêu rõ **giờ/múi giờ và cách quy đổi sang ngày**. Không tự thêm một ngày cho cả ngày bắt đầu lẫn ngày kết thúc nếu đơn vị là hiệu timestamp.
+In live systems, compute exact timestamp differences while declaring **timezone and day-conversion rules**. Never tack +1 day onto both endpoints casually when subtracting continuous timestamps.
 
-### 12.3. Tránh thiên lệch vì item chưa hoàn tất
+### 12.3. Prevent Right-Censoring and Survivor Bias
 
-Nếu chỉ nhìn PBI đã Done sau bốn tuần, những PBI khó bị chặn lâu vẫn chưa Finished sẽ **không có Cycle Time hoàn chỉnh** trong mẫu. Đây là vấn đề **right-censoring/survivor bias** ở điểm quan sát.
+Inspecting purely Done PBIs after four weeks misses complex blocked PBIs still open with **no `finished_at`**. That creates **right-censoring / survivor bias**.
 
-Cần báo thêm:
+Always report alongside Done sets:
 
-- Số item **đang WIP** ở cuối kỳ.
-- Work Item Age phân phối, đặc biệt item già nhất.
-- Số item blocked và thời gian chờ.
-- Item được mở trước giai đoạn thử nhưng Done trong giai đoạn.
-- Item bị hủy, tách, reopen hoặc thay đổi scope.
+- Open **WIP item count** at period close.
+- Open **Work Item Age** distribution, highlighting oldest cards.
+- Active blocked counts and elapsed waits.
+- Carry-in PBIs started pre-pilot that finished mid-pilot.
+- Canceled, split, reopened, or rescoped items.
 
-Không xóa item đang WIP chỉ vì nó làm dashboard xấu.
+Never scrub aging WIP items just to make charts look rosy.
 
-### 12.4. Kiểm chứng dữ liệu trước phân tích
+### 12.4. Pre-Analysis Data Hygiene Checklist
 
-Một checklist kỹ thuật:
+- Zero Finish timestamps earlier than Start (correct logging errors first).
+- Consistent timezones and unit conversions.
+- Never double-count reopened cards as fresh completions unless explicitly policy-defined.
+- Verify Done status against actual quality evidence links.
+- Segregate Expedites/Incidents out of Standard before–after comparisons.
+- Reconcile Finished log count against reported throughput.
+- Audit WIP snapshots against open-item Start/Finish timestamps.
+- Annotate every DoW policy change on timelines.
 
-- Không có Finish trước Start, trừ lỗi ghi cần sửa.
-- Timestamp có timezone hoặc quy tắc quy đổi.
-- Không đếm lại một item reopen như một hạng mục hoàn toàn mới nếu policy không cho phép.
-- Trạng thái Done khớp bằng chứng chất lượng.
-- Không trộn incident vào Standard khi so hai kỳ.
-- Số Finished trong event log khớp throughput.
-- Snapshot WIP tính đúng những item Start chưa Finish tại cùng thời điểm.
-- Giải thích được các thay đổi của Definition of Workflow.
+**Fix broken instrumentation before running fancy analytics.**
 
-**Không làm phép tính phức tạp trước khi dữ liệu tối thiểu đúng.**
+## 13. Never Substitute Mechanical Significance Tests for Engineering Judgment
 
-## 13. Không nên dùng kiểm định thống kê thay cho tư duy kỹ thuật
+### 13.1. Effect Size vs. p-Values
 
-### 13.1. Độ lớn tác động khác “p-value”
+Seeing median Cycle Time fall from 15.5 to 8.5 days looks operationally striking, yet broader claims must weigh:
 
-Một thay đổi median từ 15,5 xuống 8,5 ngày có thể đáng chú ý về vận hành, nhưng muốn suy luận rộng cần xem:
+- Independent team-periods vs. raw item counts.
+- Pre/post work complexity mix.
+- Variance and extreme tail outliers.
+- Open censored WIP cards.
+- Co-occurring incidents, seasonal shifts, and infra changes.
+- Data fidelity.
+- Which concrete behaviors actually drove shifts.
 
-- Số item và số khoảng thời gian độc lập.
-- Mix công việc trước–sau.
-- Variance và các item đuôi dài.
-- Item chưa Done.
-- Cointerventions, incident và mùa cao điểm.
-- Chất lượng dữ liệu.
-- Những thay đổi nào tạo ra khác biệt.
+A **tiny p-value** never proves practical usefulness or rules out confounders; conversely, a large p-value inside tiny samples **never proves zero real effect**.
 
-Một **p-value nhỏ** không tự chứng minh tác động hữu ích, cũng không bảo đảm không có confounder; một p-value lớn trong mẫu nhỏ **không chứng minh không có tác động**.
+### 13.2. Never Judge From One Good Day
 
-### 13.2. Tránh quyết định từ một ngày đẹp
+Right after enforcing WIP limits, four nearly-Done cards might all cross DoD on Day 1. One-day throughput surges **never prove sustained improvement**.
 
-Nếu ngay hôm đầu giảm WIP, có thể bốn PBI đang gần Done đồng loạt Finish. Throughput một ngày tăng nhưng **không chắc xu hướng bền vững**.
+Observe **multiple complete item cycles** spanning newly Started cards as well as carry-ins before drawing conditional calls.
 
-Cần xem **một giai đoạn đủ nhiều vòng xử lý**, cả những item Start sau can thiệp và item chuyển tiếp, rồi quyết định với mức bất định được nêu rõ.
+### 13.3. Reject Fake Mathematical Precision
 
-### 13.3. Không tạo “độ chính xác giả”
+Never claim:
 
-Không nên viết:
+> "WIP limits caused a true 42.81% improvement valid across all engineering teams."
 
-> “Tác động thật của WIP limit là 42,81% và chắc chắn áp dụng cho mọi nhóm.”
+Across 28 total Done cards on one team, speak accurately:
 
-Nếu chỉ có 28 item Done trong hai kỳ và một team, cách nói đúng hơn:
+> "In our illustrative pilot, median Cycle Time for finished Standard PBIs dropped ~45%, though sample size and concurrent changes prevent isolating full causality or generalizing automatically to other teams."
 
-> “Trong ví dụ giả định, median Cycle Time của các item đã Done giảm khoảng 45%; chưa thể quy toàn bộ khác biệt cho chính sách WIP hoặc suy rộng sang những nhóm khác.”
+## 14. End-to-End Measurement Plan for the LMS Case
 
-## 14. Kế hoạch đo end-to-end cho tình huống LMS
+### 14.1. Summary Plan Table
 
-### 14.1. Bản tóm tắt thiết kế
-
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 | --- | --- |
-| **Vấn đề** | PBI Standard của luồng học viên chờ Review/Verification lâu |
-| **Giả thuyết** | WIP Standard tối đa 5 và ưu tiên hoàn tất sẽ giảm cycle time |
-| **Đơn vị can thiệp** | Một team phát triển/hỗ trợ nền tảng học |
-| **Baseline** | 4 tuần, giữ dữ liệu Start/Finish theo DoD |
-| **Pilot** | 4 tuần áp dụng policy WIP |
-| **Primary metric** | Median Cycle Time của Standard PBI Finished |
-| **Supporting** | P85, Throughput, daily WIP average, aging WIP và review wait |
-| **Quality guardrails** | CI/DoD không giảm; lỗi hồi quy, phân quyền, incident |
-| **Product outcome** | Task success Tiếp tục bài học ở một cohort đủ điều kiện |
-| **Cointerventions** | Ghi nếu có thay đổi kỹ thuật, số người, workload, release |
-| **Review points** | Daily flow review + weekly inspect; cuối pilot quyết định |
-| **Kết quả có thể** | Giữ để thử thêm, sửa chính sách hoặc dừng |
+| **Problem** | Learner-stream Standard PBIs stall in Review/Verification |
+| **Hypothesis** | Capping Standard WIP ≤ 5 and swarming to finish cuts Cycle Time |
+| **Intervention unit** | One online-learning product & support team |
+| **Baseline** | 4 weeks tracking DoD-anchored Start/Finish bounds |
+| **Pilot** | 4 weeks operating under WIP cap policy |
+| **Primary metric** | Median Cycle Time of Finished Standard PBIs |
+| **Supporting** | P85, Throughput, daily avg WIP, aging WIP, review wait |
+| **Quality guardrails** | Unchanged CI/DoD; track regressions, auth flaws, incidents |
+| **Product outcome** | "Continue Lesson" task success in eligible learner cohort |
+| **Confounders tracked** | Engineering shifts, staffing changes, workload spikes, releases |
+| **Checkpoints** | Daily flow check + weekly hygiene audit; final pilot decision |
+| **Possible outcomes** | Keep to validate further, adjust limits/rules, or stop |
 
-### 14.2. Tiền đề cần đủ trước khi bắt đầu
+### 14.2. Pre-Flight Readiness Checklist
 
-- Product Owner và Developers hiểu tại sao đây là vấn đề ưu tiên.
-- Không có sự cố an toàn bắt buộc xử lý mà pilot làm chậm trễ.
-- DoD và tiêu chí Finish được xác nhận.
-- Một số dữ liệu baseline đủ tin cậy để có điểm xuất phát.
-- WIP policy và cách xử lý incident được viết rõ.
-- Có quyền phối hợp Review/Verification, không chỉ quyền đổi cột.
-- Có người theo dõi dữ liệu nhưng không dùng để đánh giá cá nhân.
-- Có kế hoạch để rollback **chính sách làm việc** nếu nó gây bất lợi; việc này khác rollback dữ liệu production.
+- Product Owner and Developers agree on why fixing this stream matters.
+- Zero active urgent security bugs being delayed by pilot prep.
+- DoD and Finish criteria formally aligned.
+- Clean baseline data exists as anchor.
+- WIP caps and incident exception rules written plainly.
+- Authority covers Review/Verification collaboration, not merely dragging cards.
+- Metrics steward enforces zero personal grading.
+- Rollback plan ready for **working-policy changes** (distinct from production code rollbacks).
 
-### 14.3. Dạng lưu thí nghiệm tối thiểu
+### 14.3. Minimal Experiment Spec Record
 
 ```yaml
 experiment_id: AGILE-FLOW-01
-title: "Giảm WIP Standard để rút ngắn thời gian hoàn tất PBI"
-problem: "Review/Verification có hàng chờ dài, Increment đến người dùng muộn"
-hypothesis: "WIP <= 5 và ưu tiên finish làm median cycle time giảm >= 20%"
-scope: "Một team; PBI Standard của luồng học viên"
+title: "Cap Standard WIP to shorten PBI completion time"
+problem: "Long Review/Verification queues delay usable Increments"
+hypothesis: "WIP <= 5 and finish-first pulling cuts median cycle time >= 20%"
+scope: "Single team; learner-experience Standard PBIs"
 unit_of_intervention: "Team"
-baseline: "4 tuần; số liệu Start/Finish/DoD cùng định nghĩa"
-pilot: "4 tuần; ghi nhận incident và các thay đổi đồng thời"
-primary_metric: "Median Cycle Time của PBI Standard Finished"
+baseline: "4 weeks; consistent Start/Finish/DoD definitions"
+pilot: "4 weeks; logging incidents and concurrent changes"
+primary_metric: "Median Cycle Time of Finished Standard PBIs"
 supporting_metrics:
   - "P85 Cycle Time"
   - "Average daily WIP"
-  - "Throughput Standard per week"
-  - "Aging WIP and blocked time"
+  - "Weekly Standard Throughput"
+  - "Aging WIP and blocked duration"
 quality_guardrails:
-  - "Không hạ Definition of Done"
-  - "CI/test bắt buộc vẫn đạt"
-  - "Dừng/escalate nếu có rủi ro an toàn dữ liệu nghiêm trọng"
-product_outcome: "Task success: học viên tiếp tục đúng bài"
-review: "Flow review hằng ngày, kiểm tra mỗi tuần, quyết định cuối pilot"
-decision_rule: "Giữ/sửa/dừng theo bằng chứng và guardrails, không chỉ một số"
+  - "Zero relaxation of Definition of Done"
+  - "Mandatory CI/security checks remain green"
+  - "Halt/escalate immediately on severe data-safety risks"
+product_outcome: "Task success: learners resume exact next lesson"
+review: "Daily flow sync, weekly data check, end-of-pilot call"
+decision_rule: "Keep/adjust/stop using multi-metric evidence & guardrails"
 ```
 
-Đây là **mẫu YAML viết bên trong bài học**, không phải metadata của lesson và không phải định dạng do Scrum Guide/Kanban Guide quy định. Giá trị `<=`, `>=` là mô tả ngưỡng minh họa; trong triển khai thật phải quy định người, thời điểm và cách tính rõ.
+This **in-text YAML example** illustrates structured documentation — neither lesson metadata nor a required Scrum/Kanban Guide format. Threshold symbols like `<=` and `>=` sketch criteria requiring explicit timestamps, stewards, and formulas in practice.
 
-## 15. Bộ dữ liệu trước–sau minh họa và cách tính
+## 15. Illustrative Before–After Dataset and Calculations
 
-Toàn bộ dữ liệu trong phần này **giả định**. Hai giai đoạn dài **bốn tuần**; cùng định nghĩa:
+All figures below are **fictional**. Both baseline and pilot run **four weeks** under uniform rules:
 
-- **Work item:** PBI Standard nhỏ của luồng học viên, được xác nhận phù hợp tiêu chí chọn mẫu.
-- **Start:** thời điểm PBI được kéo vào `In Progress`.
-- **Finish:** thời điểm PBI tích hợp và đạt DoD.
-- **Cycle Time:** số ngày lịch giữa hai timestamp.
-- **Throughput:** số PBI Standard Finished trong bốn tuần.
-- **WIP:** số PBI Standard đã Start và chưa Finish tại một thời điểm; item blocked vẫn tính.
-- **Phân vị P85:** phép nearest-rank; chỉ dùng để minh họa thống kê nhỏ.
+- **Work item:** Small Standard PBI in learner stream passing inclusion criteria.
+- **Start:** Timestamp pulled into `In Progress`.
+- **Finish:** Timestamp integrated and verified against DoD.
+- **Cycle Time:** Calendar days between timestamps.
+- **Throughput:** Standard PBIs Finished within four weeks.
+- **WIP:** Standard PBIs Started yet unfinished at snapshot time (blocked included).
+- **P85:** Nearest-rank percentile, purely illustrating small-sample math.
 
-Chọn dữ liệu độc lập với các outcome sử dụng production; đây là **dòng phát triển**, không phải chứng minh một release đã tạo giá trị.
+Notice delivery data stays distinct from production outcomes: this measures **development flow**, not proof of product value alone.
 
-### 15.1. Cycle Time của 12 PBI Finished trong baseline
+### 15.1. Cycle Times of 12 Finished Baseline PBIs
 
-| Item | Cycle Time (ngày lịch) | Item | Cycle Time (ngày lịch) |
+| Item | Cycle Time (calendar days) | Item | Cycle Time (calendar days) |
 | --- | ---: | --- | ---: |
 | B01 | 10 | B07 | 16 |
 | B02 | 11 | B08 | 17 |
@@ -624,31 +621,31 @@ Chọn dữ liệu độc lập với các outcome sử dụng production; đây
 | B05 | 14 | B11 | 21 |
 | B06 | 15 | B12 | 24 |
 
-Dãy đã sắp tăng:
+Sorted array:
 
 ```text
 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 24
 
-Tổng = 10 + 11 + 12 + 13 + 14 + 15
-     + 16 + 17 + 18 + 19 + 21 + 24
-     = 190 ngày-item
+Sum = 10 + 11 + 12 + 13 + 14 + 15
+    + 16 + 17 + 18 + 19 + 21 + 24
+    = 190 item-days
 
-Số Finished trong 4 tuần = 12 item
-Throughput trung bình = 12 / 4 = 3 item/tuần
+Finished in 4 weeks = 12 items
+Mean Throughput     = 12 / 4 = 3 items/week
 
-Mean Cycle Time = 190 / 12 = 15,833... ngày
+Mean Cycle Time     = 190 / 12 = 15.833... days
 
-Median (12 item, vị trí 6 và 7) = (15 + 16) / 2
-                              = 15,5 ngày
+Median (12 items, ranks 6 & 7) = (15 + 16) / 2
+                               = 15.5 days
 
-P85 nearest-rank:
-rank = ceil(0,85 × 12) = ceil(10,2) = 11
-Giá trị thứ 11 = 21 ngày
+Nearest-rank P85:
+rank = ceil(0.85 × 12) = ceil(10.2) = 11
+11th value = 21 days
 ```
 
-### 15.2. Cycle Time của 16 PBI Finished trong pilot
+### 15.2. Cycle Times of 16 Finished Pilot PBIs
 
-| Item | Cycle Time (ngày lịch) | Item | Cycle Time (ngày lịch) |
+| Item | Cycle Time (calendar days) | Item | Cycle Time (calendar days) |
 | --- | ---: | --- | ---: |
 | P01 | 5 | P09 | 9 |
 | P02 | 6 | P10 | 9 |
@@ -659,1235 +656,1224 @@ Giá trị thứ 11 = 21 ngày
 | P07 | 8 | P15 | 13 |
 | P08 | 8 | P16 | 15 |
 
-Dãy đã sắp tăng:
+Sorted array:
 
 ```text
 5, 6, 6, 7, 7, 8, 8, 8, 9, 9, 10, 10, 11, 12, 13, 15
 
-Tổng = 5 + 6 + 6 + 7 + 7 + 8 + 8 + 8
-     + 9 + 9 + 10 + 10 + 11 + 12 + 13 + 15
-     = 144 ngày-item
+Sum = 5 + 6 + 6 + 7 + 7 + 8 + 8 + 8
+    + 9 + 9 + 10 + 10 + 11 + 12 + 13 + 15
+    = 144 item-days
 
-Số Finished trong 4 tuần = 16 item
-Throughput trung bình = 16 / 4 = 4 item/tuần
+Finished in 4 weeks = 16 items
+Mean Throughput     = 16 / 4 = 4 items/week
 
-Mean Cycle Time = 144 / 16 = 9 ngày
+Mean Cycle Time     = 144 / 16 = 9 days
 
-Median (16 item, vị trí 8 và 9) = (8 + 9) / 2
-                              = 8,5 ngày
+Median (16 items, ranks 8 & 9) = (8 + 9) / 2
+                              = 8.5 days
 
-P85 nearest-rank:
-rank = ceil(0,85 × 16) = ceil(13,6) = 14
-Giá trị thứ 14 = 12 ngày
+Nearest-rank P85:
+rank = ceil(0.85 × 16) = ceil(13.6) = 14
+14th value = 12 days
 ```
 
-### 15.3. So sánh có đơn vị và cách làm tròn
+### 15.3. Side-by-Side Comparison with Units and Rounding
 
-| Chỉ số | Baseline | Pilot | Chênh lệch quan sát |
+| Metric | Baseline | Pilot | Observed Shift |
 | --- | ---: | ---: | --- |
-| Số item Finished trong bốn tuần | 12 | 16 | +4 item |
-| Throughput bình quân | 3 item/tuần | 4 item/tuần | +1 item/tuần, khoảng +33,3% |
-| Mean Cycle Time | 15,83 ngày | 9,00 ngày | −6,83 ngày, khoảng −43,2% |
-| Median Cycle Time (**primary**) | 15,5 ngày | 8,5 ngày | −7,0 ngày, khoảng **−45,2%** |
-| P85 nearest-rank | 21 ngày | 12 ngày | −9 ngày, khoảng −42,9% |
-| WIP bình quân từ snapshot chuẩn hóa | khoảng 7 item | khoảng 5 item | −2 item, khoảng −28,6% |
-| PBI Standard vẫn WIP cuối kỳ | Cần báo theo log | Cần báo theo log | **Không suy ra** từ bảng Completed items |
+| Finished items in 4 weeks | 12 | 16 | +4 items |
+| Mean weekly throughput | 3 items/wk | 4 items/wk | +1 item/wk (~+33.3%) |
+| Mean Cycle Time | 15.83 days | 9.00 days | −6.83 days (~−43.2%) |
+| Median Cycle Time (**primary**) | 15.5 days | 8.5 days | −7.0 days (~**−45.2%**) |
+| Nearest-rank P85 | 21 days | 12 days | −9 days (~−42.9%) |
+| Mean WIP from daily snapshots | ~7 items | ~5 items | −2 items (~−28.6%) |
+| Standard PBIs open at period end | Report from logs | Report from logs | **Cannot infer** from Finished table |
 
-Cách tính thay đổi median:
+Percent-change calculations:
 
 ```text
-Giảm tương đối = (15,5 - 8,5) / 15,5
-               = 7 / 15,5
-               = 0,451612...
-               ≈ 45,2%
+Relative median drop = (15.5 - 8.5) / 15.5
+                     = 7 / 15.5
+                     = 0.451612...
+                     ≈ 45.2%
 
-Tăng throughput tương đối = (4 - 3) / 3
-                           = 1/3
-                           ≈ 33,3%
+Relative throughput gain = (4 - 3) / 3
+                         = 1/3
+                         ≈ 33.3%
 ```
 
-Số WIP trung bình được **giả định đo bằng snapshot hằng ngày** riêng, **không tính bằng trung bình số item trong bảng Cycle Time**. Để xác minh Little’s Law, cần dữ liệu đầy đủ đủ dài với cùng ranh giới và điều kiện ổn định; **không nên thay WIP bình quân bằng WIP tại một ngày hoặc cố ép phương trình khớp chính xác trong mẫu bốn tuần**.
+Mean WIP comes from **separate standardized daily snapshots**, **never derived by averaging the Done array**. Confirming Little's Law requires consistent steady-state series over adequate horizons — **never replace time-averaged WIP with a one-day snapshot or force four-week windows into exact identity**.
 
-### 15.4. Đồ thị trước–sau: một hình ảnh dễ hiểu nhưng dễ gây hiểu nhầm
+### 15.4. Before–After Bar View: Intuitive Yet Easily Misread
 
 ```text
-Median Cycle Time (ngày lịch)
-Baseline  |###############.  15,5
-Pilot     |########.         8,5
+Median Cycle Time (calendar days)
+Baseline  |###############.  15.5
+Pilot     |########.         8.5
 
-P85 Cycle Time (ngày lịch)
+P85 Cycle Time (calendar days)
 Baseline  |#####################  21
 Pilot     |############           12
 
-Throughput (item/tuần)
+Throughput (items/week)
 Baseline  |###                     3
 Pilot     |####                    4
 ```
 
-Đồ thị này **chỉ là biểu diễn số giả định**. Nó không cho thấy phân phối đầy đủ, work item đang mở hoặc những thay đổi đồng thời.
+This visual shows **fictional summary highlights only** — hiding variance shapes, open WIP cards, and concurrent events.
 
-### 15.5. Một bài học quan trọng: số liệu không tự chứng minh cơ chế
+### 15.5. Key Lesson: Numbers Never Prove Isolated Mechanisms
 
-Quan sát median giảm 45,2% là **lớn hơn ngưỡng ra quyết định 20% được đặt trước**. Nhưng chưa thể tuyên bố:
+A 45.2% median drop clears our **pre-set 20% threshold**. Yet we still cannot claim:
 
-> “WIP limit khiến team nhanh hơn 45,2%”.
+> "WIP limits caused the team to speed up by 45.2%."
 
-Lý do:
+Why?
 
-- Baseline và pilot có **số item khác nhau**.
-- Có thể có item dễ/khó khác nhau.
-- Các item đang WIP cuối kỳ chưa được tính Cycle Time.
-- Reviewer có thể được hỗ trợ bởi kỹ năng/hệ thống mới.
-- Có thể có thay đổi về stakeholder, incident hoặc lịch nghỉ.
-- Thời gian quan sát bốn tuần mỗi kỳ rất ngắn.
-- Can thiệp gồm **WIP limit và thay đổi cách pull/flow review**, không tách từng hiệu ứng.
+- Baseline and pilot sample sizes differ (12 vs. 16).
+- Work difficulty and item mix may have shifted.
+- Open cards at window end lack Cycle Times.
+- Reviewers may have received extra tooling or help.
+- Stakeholder shifts, incidents, or holidays varied.
+- Four-week windows remain very brief.
+- The intervention bundled **WIP cap + swarming pull habits**, impossible to isolate separately.
 
-Cách kết luận phù hợp:
+Sound conclusion:
 
-> “Trong giai đoạn thử giả định, những item Standard đã Done có median Cycle Time thấp hơn khoảng 45%, P85 thấp hơn và throughput cao hơn. Đây là tín hiệu ủng hộ việc **tiếp tục kiểm tra chính sách hoàn tất trước khi mở thêm**, với guardrails và theo dõi item chưa Done. Chưa đủ bằng chứng quy kết chính xác mức thay đổi cho WIP policy hoặc suy rộng sang team khác.”
+> "Across this fictional pilot, Finished Standard PBIs showed ~45% lower median Cycle Time, lower P85, and higher throughput. Signals support **continuing the finish-first WIP policy** while enforcing guardrails and tracking open items, yet sparse single-team evidence neither proves sole WIP causality nor justifies blind rollout elsewhere."
 
-## 16. Đọc thêm dữ liệu chất lượng và giá trị sản phẩm
+## 16. Reading Quality and Product Value Alongside Flow
 
-### 16.1. Bảng tín hiệu bổ sung
+### 16.1. Supplemental Signals Table
 
-Giả sử cùng hai kỳ quan sát, nhóm còn ghi:
+Suppose over the same two windows, the team recorded:
 
-| Tín hiệu giả định | Baseline | Pilot | Lưu ý |
+| Illustrative Signal | Baseline | Pilot | Caveat |
 | --- | ---: | ---: | --- |
-| PR chờ review trung vị | 5 ngày | 3 ngày | Cần đảm bảo định nghĩa wait như nhau |
-| Lỗi hồi quy production ghi nhận trong kỳ | 1 | 1 | Mẫu nhỏ, có thể chưa đủ thời gian xuất hiện lỗi |
-| Lỗi nghiêm trọng về quyền truy cập phát hiện | 0 | 0 | Không chứng minh hệ thống không có lỗi tiềm ẩn |
-| Bước DoD/CI bắt buộc bị bỏ | 0 | 0 | Cần kiểm tra bằng chứng, không chỉ báo cáo |
-| Học viên hoàn thành tác vụ thử “tiếp tục đúng bài” | 38/50 | 41/50 | Hai cohort nhỏ có thể khác nhau |
-| Tỷ lệ task success trong mẫu | 76% | 82% | +6 điểm phần trăm, chưa thể gán cho WIP |
-| Mốc release sản phẩm | Theo chính sách được duyệt | Theo chính sách được duyệt | Tốc độ Done không đồng nghĩa tốc độ Released |
+| Median PR review wait | 5 days | 3 days | Verify identical wait timestamp definitions |
+| Post-release prod regressions logged | 1 | 1 | Tiny sample; lag may hide late bugs |
+| Severe access-control defects | 0 | 0 | Zero found never proves zero latent risk |
+| Skipped mandatory DoD / CI steps | 0 | 0 | Audit raw evidence, not just status fields |
+| Learners completing "resume exact lesson" | 38/50 | 41/50 | Two tiny cohorts may differ structurally |
+| Sampled task success rate | 76% | 82% | +6 percentage points; cannot attribute to WIP |
+| Product release milestones | Per approved policy | Per approved policy | Fast Done ≠ fast Released |
 
-**38/50 = 76%; 41/50 = 82%; chênh lệch tuyệt đối +6 điểm phần trăm**, không phải tăng “6% tương đối”. Mức tăng tương đối là `(82−76)/76 ≈ 7,9%`, nhưng **không cần dùng số này để phóng đại tín hiệu**.
+**38/50 = 76%; 41/50 = 82%; absolute lift is +6 percentage points**, not a "6% relative boost" (relative lift `(82−76)/76 ≈ 7.9%`, though avoid hyping tiny-sample lifts).
 
-### 16.2. Diễn giải guardrails
+### 16.2. Interpreting Guardrails Honestly
 
-- Không có lỗi nghiêm trọng được ghi nhận **không bảo đảm** không có nguy cơ.
-- Hai kỳ cùng một lỗi hồi quy **không chứng minh** chất lượng bằng nhau: lượng deployment hoặc thời gian quan sát khác nhau có thể làm tỷ lệ tiếp xúc khác.
-- Không bỏ DoD là điều kiện cần, nhưng chưa bảo đảm thiết kế DoD đủ tốt.
-- Task success tăng có thể do UX, dữ liệu, hành vi người học hoặc thay đổi cohort.
-- Nếu thử nghiệm làm nhóm phải tăng làm ngoài giờ để nhanh Done, cần đánh giá tính bền vững.
+- Zero logged incidents **never proves zero exposure**.
+- Equal 1-bug counts across periods **don't prove equal quality** when release counts or exposure times vary.
+- Preserving DoD is **necessary**, yet only holds if DoD itself covers real risks.
+- Higher task success may reflect cleaner copy, cohort habits, or timing.
+- If speed relies on rising overtime, sustainability guardrails fail.
 
-### 16.3. Khi tín hiệu trái chiều
+### 16.3. Handling Conflicting Signals
 
-Ví dụ:
-
-| Kết quả | Quyết định nên cân nhắc |
+| Outcome Pattern | Rational Decision Path |
 | --- | --- |
-| Cycle Time giảm, lỗi bảo mật nghiêm trọng xuất hiện | Ưu tiên incident và đánh giá dừng can thiệp liên quan, không lấy số flow bào chữa |
-| WIP giảm, throughput giảm mạnh và item già tăng | Xem limit quá cứng hoặc bottleneck không được giải quyết |
-| Throughput tăng nhưng DoD bị hạ | Kết quả không hợp lệ để kết luận cải tiến chất lượng |
-| Median giảm, P85 và age của item khó tăng | Điều tra việc bỏ đói item lớn/khó |
-| Flow tốt, task success không đổi | Cải thiện có thể là năng lực nội bộ; tiếp tục tìm rào cản sản phẩm |
-| Flow không đổi, quality tốt hơn | Có thể cải thiện giá trị chất lượng dù chưa đạt giả thuyết tốc độ |
-| Không đủ dữ liệu hoặc cấu trúc item đổi mạnh | Kết luận chưa rõ; thiết kế baseline/segment tốt hơn trước khi quyết định rộng |
+| Cycle Time drops, severe security flaw hits | Triage incident & evaluate halting intervention; never excuse with flow stats |
+| WIP drops, throughput collapses, open ages rise | Cap may be overly tight or bottleneck unaddressed |
+| Throughput jumps while DoD weakened | Invalidate improvement claims immediately |
+| Median shrinks while P85 & tough card ages swell | Investigate starvation of large/complex work |
+| Flow improves while learner task success stays flat | Delivery speed grew, yet product value blockers sit elsewhere |
+| Flow unchanged while product quality rises | Valuable quality win despite missing cycle-time prediction |
+| Sparse data or sharp work-mix shift | Inconclusive; improve segmentation & baseline before scaling |
 
-**Không có một phép cộng điểm đơn giản giữa sự an toàn dữ liệu và vài ngày Cycle Time.**
+**No spreadsheet formula balances lost user data privacy against a few saved Cycle Time days.**
 
-## 17. Phân tích biến động và độ tin cậy khi mẫu nhỏ
+## 17. Variability and Uncertainty in Small Samples
 
-### 17.1. Trung bình, trung vị và phân vị trả lời các câu khác nhau
+### 17.1. Mean, Median, and Percentiles Answer Different Questions
 
-- **Mean:** tổng Cycle Time chia số item; chịu ảnh hưởng từ item rất chậm.
-- **Median:** một điểm giữa phân phối Completed items; không nhạy bằng mean với vài giá trị cực trị.
-- **P85:** trong tập mẫu theo phương pháp tính công bố, gợi ý một vùng của đuôi phân phối.
-- **Work Item Age:** tín hiệu chưa hoàn tất, đặc biệt quan trọng khi median Completed items cải thiện nhưng một số item khác mắc kẹt.
+- **Mean:** Total Cycle Time divided by items; pulled upward heavily by long outliers.
+- **Median:** Midpoint of Finished items; resilient against extreme outliers.
+- **P85:** Upper tail boundary across sampled Done work via declared rule.
+- **Work Item Age:** Live signal for open items — crucial whenever Done medians improve while stalled cards rot silently.
 
-Trong dữ liệu nhỏ, **P85 thay đổi mạnh khi một item đổi**. Vì vậy, có thể trình bày cả dãy hoặc biểu đồ phân phối thay vì dựa duy nhất một ngưỡng.
+In small sets, **shifting one card swings P85 visibly**. Inspect full sorted arrays or histograms rather than idolizing a single threshold.
 
-### 17.2. Không áp dụng ý nghĩa thống kê một cách cơ học
+### 17.2. Avoid Mechanical Hypothesis Testing
 
-Một nghiên cứu về chính sách làm việc cấp team cần xem:
+Evaluating team workflow policies requires checking:
 
-- Có bao nhiêu **team hoặc giai đoạn tương đối độc lập**?
-- Tính tự tương quan giữa các item trong cùng team.
-- Có thay đổi phân phối mix work items không?
-- Dữ liệu bị right-censoring ở cuối kỳ ra sao?
-- Có hiệu ứng học tập/khởi động khi can thiệp không?
-- Có đủ quy mô để phát hiện tác động quan trọng không?
-- Có giả định nào vi phạm khi chọn phép kiểm định?
+- How many **independent teams or periods** exist?
+- Autocorrelation across shared team queues.
+- Work-mix stability.
+- Right-censoring at window boundaries.
+- Learning/ramp-up transients early in trials.
+- Statistical power for realistic effect sizes.
+- Violated independence assumptions in standard t-tests.
 
-Mười hai và mười sáu item trong hai cửa sổ bốn tuần thường **không đủ cơ sở cho tuyên bố thống kê tổng quát** về việc WIP policy làm Cycle Time giảm chính xác bao nhiêu.
+Samples of 12 and 16 PBIs across four-week windows **cannot sustain sweeping statistical laws** claiming exact percentage speedups.
 
-### 17.3. Báo cả mức bất định thay vì số quá chính xác
+### 17.3. Report Uncertainty Transparently
 
-Cách diễn đạt nên có:
+Strong reporting says:
 
-- “Median giảm từ 15,5 xuống 8,5 ngày trong mẫu minh họa.”
-- “Phương pháp so sánh là trước–sau một team, không có nhóm đối chứng.”
-- “Một số hạng mục chưa Done chưa có Cycle Time cuối.”
-- “Không đủ chứng cứ loại trừ mọi confounder.”
-- “Đội đề xuất thử thêm một giai đoạn và phân tích phân phối theo loại PBI.”
+- "Median shifted from 15.5 to 8.5 days in this sample."
+- "Comparison is single-team before–after lacking an independent control."
+- "Open WIP cards lack final Cycle Times."
+- "We cannot rule out concurrent confounders."
+- "We propose extending one more cycle while segmenting by PBI type."
 
-Đây là **trung thực phương pháp**, không làm giảm giá trị của một cải tiến vận hành đáng quan tâm.
+**Methodological honesty strengthens credibility**, rather than weakening genuine operational wins.
 
-## 18. Các nguồn sai lệch cần thiết kế phòng tránh
+## 18. Designing Against Common Measurement Biases
 
-### 18.1. Selection bias: chọn item khác loại
+### 18.1. Selection Bias: Shifting Work Mix
 
-Nếu baseline gồm những PBI phức tạp và pilot toàn bug nhỏ, Cycle Time pilot sẽ có xu hướng thấp dù policy không đổi.
+If baseline held complex PBIs while pilot held tiny bug fixes, Cycle Time plunges even under zero workflow improvement.
 
-Ví dụ giả định:
+Fictional illustration:
 
-| Giai đoạn | Item đơn giản | Item phức tạp | Thời gian của từng loại |
+| Period | Simple Items | Complex Items | Constant Type Duration |
 | --- | ---: | ---: | --- |
-| Baseline | 2 | 8 | Đơn giản 4 ngày, phức tạp 12 ngày |
-| Pilot | 8 | 2 | Đơn giản 4 ngày, phức tạp 12 ngày |
+| Baseline | 2 | 8 | Simple = 4d, Complex = 12d |
+| Pilot | 8 | 2 | Simple = 4d, Complex = 12d |
 
-Median toàn mẫu giảm **từ 12 xuống 4 ngày**, dù **trong từng loại không có cải thiện nào**.
+Combined median collapses **from 12 days to 4 days**, yet **zero improvement occurred inside either item type**.
 
-Đây là cảnh báo về **thay đổi mix/aggregation**. Cần:
+This **Simpson's-style mix/aggregation trap** requires:
 
-- Chia nhóm item theo loại/rủi ro/hạng mục hợp lý.
-- Công bố thay đổi tỷ trọng.
-- Không lựa chọn những item dễ nhất chỉ để làm đẹp pilot.
-- Cân nhắc so các đơn vị tương đồng hoặc dùng phương pháp điều chỉnh phù hợp.
+- Segmenting items cleanly by type/complexity/risk.
+- Publishing pre/post mix shares explicitly.
+- Never cherry-picking easy cards for pilot demos.
+- Comparing matched classes or adjusting analyses clearly.
 
-### 18.2. History/seasonality: có sự kiện ngoài can thiệp
+### 18.2. History / Seasonality Shocks
 
-- Baseline trùng mùa khai giảng, nhiều incident.
-- Pilot trùng kỳ nghỉ ít sử dụng.
-- Có một migration lớn hoặc đối tác thay API.
-- Reviewer chính nghỉ phép ở baseline rồi trở lại ở pilot.
-- Test environment ổn định hơn do nâng hạ tầng.
+- Baseline hit semester kickoff with heavy support traffic.
+- Pilot landed during quiet holidays.
+- Major DB migrations or partner API changes occurred mid-window.
+- Key reviewer went on leave in baseline and returned during pilot.
+- Infra upgrades stabilized staging mid-trial.
 
-Không thể loại tất cả biến cố, nhưng có thể **ghi ngày, tác động, nhóm item liên quan và độ lớn** để không suy luận sai.
+You cannot erase real-world history — **log dates, scope, and plausible magnitude** so teams interpret trends accurately.
 
-### 18.3. Regression to the mean
+### 18.3. Regression to the Mean
 
-Nếu nhóm bắt đầu thử nghiệm **ngay sau một Sprint tệ nhất năm**, giai đoạn sau có thể tự tốt lên dù không can thiệp do biến động thông thường. Cần xem **nhiều kỳ baseline và xu hướng lịch sử** khi có thể.
+Launching an intervention right after **your worst Sprint all year** guarantees natural bounce-back even from a placebo change. Examine **multi-period baselines and trends** whenever possible.
 
-### 18.4. Survivorship/right-censoring bias
+### 18.4. Survivorship / Right-Censoring Bias
 
-Chỉ đo item Completed làm mất dấu:
+Measuring only Done cards silently ignores:
 
-- PBI quá lớn chưa Done.
-- PBI chờ bảo mật hoặc data migration.
-- PBI bị reopen sau test.
-- PBI bị hủy nhưng vẫn tiêu tốn nhiều ngày.
-- Item bị reset trạng thái hoặc chuyển team.
+- Oversized PBIs still crawling forward.
+- PBIs stalled in security or migration waits.
+- Cards bounced back during QA.
+- Abandoned cards that burned weeks before cancellation.
+- Reset or reassigned cards.
 
-Khắc phục: công bố **cohort item đang mở**, age và lịch sử trạng thái; xem các Item đi qua Start trong thời gian pilot ngay cả khi chưa Finish.
+Remedy: publish **open WIP cohorts**, live ages, state histories, and cohort survival tracking for all cards Started inside the pilot window.
 
-### 18.5. Measurement/Gaming bias
+### 18.5. Measurement / Gaming Bias
 
-Nếu quản lý thưởng khi median giảm, nhóm có thể:
+Whenever bonuses tie to shrinking medians, people instinctively:
 
-- Đổi Start sang lúc bắt đầu code thay vì lúc nhận việc.
-- Đóng ticket trước khi test.
-- Tạo nhiều item nhỏ không độc lập.
-- Chuyển blocked item về Backlog.
-- Chỉ chọn việc dễ.
-- Tạo các hạng mục phụ để ghi throughput.
+- Redefine Start to "when coding starts" instead of intake pull.
+- Flip status Done ahead of full testing.
+- Split tightly coupled PBIs into artificial micro-cards.
+- Shove blocked cards back into Backlog.
+- Cherry-pick trivial tickets.
+- Log filler maintenance tickets to boost throughput.
 
-Cần **minh bạch chính sách, kiểm tra log, dữ liệu chất lượng và không dùng chỉ số để phạt cá nhân**. Đây là một rủi ro gần với **Goodhart's law**: khi một chỉ số trở thành mục tiêu bị thao túng, nó có thể ngừng đại diện điều cần đo.
+Counter this through **explicit definitions, log audits, quality guardrails, and zero personal metric punishments**. Guard against **Goodhart's Law**: once a metric turns into a high-stakes target, it stops measuring the underlying truth.
 
-### 18.6. Hawthorne/observation effects
+### 18.6. Hawthorne / Observation Effects
 
-Việc team biết đang được quan sát có thể làm họ chú ý Review và cập nhật board tốt hơn, bất kể WIP limit cụ thể. Đây vẫn có thể là lợi ích thực, nhưng phải **phân biệt cải tiến văn hóa minh bạch với tác động của con số limit**.
+Knowing an experiment is underway often nudges teammates to update boards cleanly and review PRs faster regardless of the exact WIP cap. That alertness still helps, yet **distinguish transparency habits from the specific limit parameter**.
 
-### 18.7. Contamination/spillover
+### 18.7. Contamination / Spillover
 
-Khi nhóm pilot và nhóm so sánh dùng chung reviewer, thay đổi WIP của nhóm A có thể **giải phóng reviewer cho nhóm B**. Nhóm B không còn là đối chứng hoàn toàn độc lập.
+If Pilot Team A shares a reviewer with Control Team B, Team A's WIP cuts may **free up reviewer time for Team B**, blurring Team B as a pure control.
 
-Cần vẽ **nguồn lực chia sẻ** trước khi chọn thiết kế đối chứng hoặc randomization.
+Map **shared dependencies and bottlenecks** before launching multi-team controls.
 
-### 18.8. Multiple comparisons / chọn kết quả đẹp nhất
+### 18.8. Multiple Comparisons / Cherry-Picking Winners
 
-Nếu đội đo 25 KPI rồi chỉ báo cáo ba KPI cải thiện nhiều nhất, kết luận sẽ thiên lệch. Nên **đặt primary metric và guardrails trước**, công bố cả những tín hiệu trái chiều, ghi những phân tích phát sinh sau khi xem dữ liệu là **exploratory**.
+Measuring 25 KPIs and spotlighting only the three that turned green biases conclusions badly. Lock in **primary metrics and guardrails upfront**, disclose contradictory signals, and tag post-hoc findings honestly as **exploratory**.
 
-## 19. Bảo vệ chất lượng và người dùng trong thí nghiệm
+## 19. Protecting Quality and Learners Throughout Every Trial
 
-### 19.1. Quyền lợi người dùng là giới hạn, không phải biến số đem đổi
+### 19.1. User Safety Is a Constraint, Never a Trade-Off Variable
 
-Một thí nghiệm nội bộ không được bỏ:
+Internal process trials must never relax:
 
-- Phân quyền theo tài khoản/khóa.
-- Kiểm soát dữ liệu cá nhân.
-- Kiểm thử và code review bắt buộc.
-- Yêu cầu an toàn, pháp lý hoặc hợp đồng.
-- Quy trình xử lý incident và phát hành.
-- Definition of Done của Scrum.
-- Quyền nghỉ/ngắt quãng hợp lý và chính sách nhân sự.
+- Account and course-level access controls.
+- Personal data privacy safeguards.
+- Required tests and code reviews.
+- Legal, security, or contractual mandates.
+- Incident response and release governance.
+- Scrum's Definition of Done.
+- Reasonable rest and fair staffing policies.
 
-Nếu quy trình review bảo mật gây chờ, có thể thử **đưa review lên sớm, tạo test tự động hoặc đào tạo người thay thế có thẩm quyền**, không đơn giản xóa review.
+If security reviews choke flow, experiment with **earlier shift-left reviews, automated checks, or cross-trained authorized backups** — never silently drop security gates.
 
-### 19.2. Ưu tiên rủi ro nghiêm trọng trước tính hợp lệ thí nghiệm
+### 19.2. Safety Overrides Experimental Cleanliness
 
-Giả sử đang thử giảm WIP, nhưng phát hiện API có thể trả tiến độ học viên A cho B. Không nên trì hoãn xử lý vì “sẽ làm thay đổi dữ liệu pilot”. Việc cần làm:
+If mid-pilot an API flaw leaks Learner A's progress to Learner B, never delay patching just "to keep pilot numbers clean." Instead:
 
-1. Kích hoạt quy trình ứng phó theo trách nhiệm.
-2. Ngăn hoặc giảm tác động theo thẩm quyền.
-3. Ghi biến cố trong log pilot.
-4. Xem giả thuyết còn kiểm tra được không.
-5. Điều chỉnh phạm vi hoặc dừng pilot nếu cần.
+1. Trigger authorized incident response immediately.
+2. Contain exposure within policy.
+3. Log the disruption transparently in pilot notes.
+4. Assess whether the workflow hypothesis stays testable.
+5. Adjust bounds or stop the pilot if warranted.
 
-**Đúng về đạo đức và bảo mật quan trọng hơn một phép so sánh trước–sau sạch đẹp.**
+**Ethics and user protection always outrank tidy before–after graphs.**
 
-### 19.3. Dữ liệu người dùng không cần phải sao chép vào bảng thử nghiệm
+### 19.3. Keep Learner PII Out of Experiment Spreadsheets
 
-Với task success, có thể lưu dữ liệu **tổng hợp hoặc định danh giả/ẩn theo chính sách** thay vì tên, email, nội dung cá nhân. Cần:
+Measure task success using **aggregated counts or authorized pseudonymous IDs** rather than raw names, emails, or personal study logs. Enforce:
 
-- Giới hạn quyền truy cập và thời gian lưu.
-- Không đưa thông tin nhận diện vào tài liệu học/bảng công khai.
-- Xác nhận quyền thu thập/nhận đồng ý khi phù hợp.
-- Không suy đoán đặc điểm nhạy cảm từ nhóm mẫu.
-- Có cơ chế phản hồi an toàn cho người thử.
+- Least-privilege access and retention limits.
+- Zero PII inside study guides or broad team boards.
+- Proper permissions and notices where required.
+- No speculative profiling on sampled cohorts.
+- Safe user feedback/opt-out channels.
 
-### 19.4. Một pilot UX không được xem lỗi nghiêm trọng là rủi ro chấp nhận được
+### 19.4. UX Pilots Never Excuse Unverified Security Risks
 
-Nếu một nhánh A/B chưa vượt kiểm thử quyền dữ liệu, **không cho nhóm người dùng thật vào chỉ vì mẫu ít**. Rollout theo phần trăm chỉ giúp kiểm soát mức phơi nhiễm sau khi đáp ứng rào chắn bắt buộc, không thay các biện pháp bảo vệ.
+If an A/B branch fails authorization verification, **never expose even 1% of live learners**. Gradual rollouts limit unknown risk *after* mandatory safety bars pass — never as substitutes for testing.
 
-## 20. Thực hiện thí nghiệm trong Scrum
+## 20. Running Experiments Inside Scrum
 
-### 20.1. Scrum có sẵn cơ chế kiểm tra–thích ứng
+### 20.1. Scrum Already Provides Inspect–Adapt Scaffolding
 
-Một Scrum Team có thể thử một thay đổi cải tiến qua những Sprint mà vẫn giữ:
+A Scrum Team can run structured improvements across Sprints while preserving:
 
-- Product Goal để định hướng giá trị.
-- Product Backlog được quản lý hiệu quả.
-- Sprint Goal tạo sự tập trung.
-- Developers tự quản cách làm.
-- Increment Done và DoD không đổi.
-- Sprint Review kiểm tra giá trị với stakeholder.
-- Sprint Retrospective cải thiện chất lượng/hiệu quả.
+- Product Goal guiding product value.
+- Effectively ordered Product Backlog.
+- Sprint Goal focusing each Sprint.
+- Self-managing Developers owning Sprint execution.
+- Uncompromised DoD and usable Increments.
+- Sprint Review inspecting Increment & value with stakeholders.
+- Sprint Retrospective improving quality and team effectiveness.
 
-**Không phải mọi Sprint đều cần một thí nghiệm hình thức phức tạp**. Nhưng với một thay đổi tổ chức đáng kể, ghi giả thuyết và cách đánh giá giúp team học tốt hơn.
+**Not every Sprint demands formal lab rituals.** Yet for meaningful policy changes, explicit hypotheses and checks dramatically boost learning.
 
-### 20.2. Retrospective tạo giả thuyết, không chỉ tạo danh sách việc
+### 20.2. Turning Retrospectives into Testable Hypotheses
 
-Một mẫu trao đổi:
+Sample Retrospective framing:
 
-> “Chúng ta thấy 60% PBI đang mở đợi Review vào ngày giữa Sprint. Giả thuyết là WIP Standard cao khiến chúng ta mở việc mới thay vì tập trung đưa item cũ qua Review. Trong hai Sprint tới, thử WIP limit 5; mỗi Daily Scrum xem aging WIP và giúp hoàn tất. Chúng ta theo dõi median Cycle Time, item già và lỗi hồi quy.”
+> "We noticed ~60% of active PBIs idling in Review mid-Sprint. Hypothesis: high Standard WIP pushes us to start new cards instead of finishing items stuck in Review. For the next two Sprints, let's test capping WIP at 5 and checking aging WIP daily to swarm finishes. We'll track median Cycle Time, aging outliers, and regression bugs."
 
-Con số 60% chỉ là **ví dụ mô tả**, cần đo thật trước khi dùng.
+Note 60% is merely **an illustrative trigger** — measure real snapshots before adopting.
 
-### 20.3. Daily Scrum xem tiến độ hướng Sprint Goal
+### 20.3. Daily Scrum Stays Focused on the Sprint Goal
 
-Developers có thể hỏi:
+During Daily Scrum, Developers ask:
 
-- Item nào cần review/test để hoàn tất Sprint Goal?
-- Có vi phạm WIP policy và vì sao?
-- Một PBI bị chặn cần pairing/swarming nào?
-- Điều kiện Done còn gì chưa đạt?
-- Có cần trao đổi với Product Owner để điều chỉnh Sprint Backlog?
-- Thí nghiệm có đang làm Sprint Goal gặp rủi ro không?
+- Which open items need review/testing to hit our Sprint Goal?
+- Did anything breach WIP limits, and why?
+- Which blocked PBI warrants pairing or swarming today?
+- What DoD evidence remains unverified?
+- Do we need PO scope adjustments in the Sprint Backlog?
+- Is our trial policy putting the Sprint Goal at risk?
 
-Daily Scrum **không thành cuộc báo cáo thí nghiệm cho lãnh đạo**, và không được dùng thí nghiệm làm lý do bỏ mục đích của event.
+Daily Scrum **must never turn into experiment reporting for managers**, nor replace its core purpose.
 
-### 20.4. Sprint Review và Product Backlog
+### 20.4. Sprint Review and the Product Backlog
 
-Stakeholder cần thấy **Increment đã Done và thông tin giá trị**, không chỉ đồ thị Cycle Time. Product Owner có thể quyết định điều chỉnh backlog nếu feedback từ người học cho thấy một hạng mục ít giá trị hơn kỳ vọng.
+Stakeholders want **working Increments and product value updates**, not just Cycle Time histograms. The PO adjusts the Product Backlog whenever learner feedback shifts value priorities.
 
-Một thử nghiệm WIP giúp phát triển nhanh hơn nhưng **không xác định thay Product Owner điều gì cần ưu tiên**.
+A WIP trial speeds execution yet **never decides product priorities for the PO**.
 
-### 20.5. Tránh ép thời lượng thử nghiệm trùng chính xác một Sprint
+### 20.5. Never Force Trials to Equal One Single Sprint Arbitrarily
 
-Nếu Sprint hai tuần và baseline/pilot cần bốn tuần mỗi kỳ, team có thể dùng **hai Sprint cho mỗi giai đoạn**. Không nhất thiết đánh giá thành công chỉ từ ngày cuối Sprint đầu tiên.
+If Sprints run two weeks while baselines/pilots require four weeks each, track **two Sprints per phase**. Avoid pronouncing final verdicts off the last afternoon of Sprint 1 alone.
 
-Sprint vẫn có Increment Done và feedback; **thí nghiệm vận hành có cửa sổ đo riêng**.
+Each Sprint continues shipping DoD Increments cleanly; **process evaluation spans its own appropriate measurement window**.
 
-## 21. Thực hiện thí nghiệm theo Kanban
+## 21. Running Experiments Inside Kanban
 
-### 21.1. Definition of Workflow là nền để kiểm chứng
+### 21.1. Definition of Workflow Grounds Comparability
 
-Đội cần một **Definition of Workflow (DoW)** cho phạm vi thử:
+Explicitly define your **Definition of Workflow (DoW)** across the pilot scope:
 
-- Loại Work Item.
-- Start/Finish.
-- Các trạng thái thực.
-- Cách kiểm soát WIP.
-- Các chính sách rõ khi pull/blocked/expedite.
-- Service Level Expectation (SLE).
+- Included work item classes.
+- Exact Start and Finish triggers.
+- Observable active and queue states.
+- WIP control rules.
+- Pull, blocked, and expedite rules.
+- Reference Service Level Expectation (SLE).
 
-Nếu không rõ Start/Finish, không thể diễn giải Cycle Time trước–sau.
+Without locked Start/Finish rules, before–after Cycle Time comparisons fall apart.
 
-### 21.2. WIP limit không chỉ là một nhãn trên bảng
+### 21.2. WIP Limits Mean Real Behavioral Change, Not Sticky Labels
 
-Can thiệp thật phải thay hành vi:
+Real execution requires:
 
-1. Nhóm công bố giới hạn phù hợp.
-2. Khi đầy WIP, ưu tiên **hoàn tất việc cũ**.
-3. Item blocked vẫn được tính WIP.
-4. Người có năng lực có thể hỗ trợ Review/Verification thay vì mở task mới.
-5. Có policy ngoại lệ incident rõ.
-6. Việc vượt limit được ghi và xem như tín hiệu học, không che.
-7. Sau vài kỳ, giới hạn được xem lại dựa trên dữ liệu.
+1. Publishing limits visibly.
+2. Swarming to **finish old cards** whenever full.
+3. Keeping blocked items counted inside WIP.
+4. Shifting build engineers to help Review/Verification rather than starting extras.
+5. Defining strict expedite emergency rules.
+6. Treating limit breaches transparently as learning prompts, not hidden shame.
+7. Tuning limits empirically after adequate windows.
 
-**Nếu nhóm vẫn mở thêm mọi ticket như trước**, thí nghiệm “WIP limit” chưa thực sự được triển khai.
+**If people keep pulling new tickets regardless**, the "WIP trial" never actually ran.
 
-### 21.3. SLE và quản lý thời gian chờ
+### 21.3. Using SLEs to Manage Aging Ahead of Finish
 
-Giả sử nhóm có SLE tạm “85% PBI Standard ≤ 12 ngày lịch” từ dữ liệu đủ phù hợp. Các item Work Item Age đạt 10–12 ngày nên được chú ý **trước khi Finish**, thay vì chờ tới báo cáo cuối tháng.
+Given a tentative reference SLE like "85% of Standard PBIs finish in ≤ 12 calendar days," inspect items hitting 10–12 days **while still open**, not post-mortem at month end.
 
-SLE là **kỳ vọng xác suất**, không phải deadline tuyệt đối. Pilot không nên hứa 100% item đúng 12 ngày khi không có cơ sở.
+SLEs state **probabilistic expectations**, never rigid guarantees. Avoid promising "100% finish under 12 days" off thin samples.
 
-### 21.4. Kết hợp quality guardrail với flow
+### 21.4. Combining Quality Guardrails with Board Signals
 
-Kanban board có thể thêm tín hiệu:
+Make quality queues visible directly on the board:
 
-- PBI đang chờ test quyền truy cập.
-- PBI bị blocked do contract LMS.
-- PR cần reviewer có thẩm quyền.
-- PBI Done nhưng đang chờ release window.
-- Lỗi regression phát hiện trước production.
+- PBIs awaiting authorization checks.
+- PBIs blocked on LMS API contracts.
+- PRs awaiting authorized reviewers.
+- Done PBIs queued awaiting release windows.
+- Pre-prod regressions caught during verification.
 
-**WIP phát triển và release queue** cần ranh giới đo minh bạch; giảm một loại chờ không có nghĩa time-to-value đã giảm nếu release queue tăng.
+Keep **development WIP separate from release queues**; shrinking coding waits helps learners little if Done code sits weeks awaiting deployment windows.
 
-## 22. Thực hiện thí nghiệm kỹ thuật với XP
+## 22. Running Engineering Experiments with XP
 
-### 22.1. TDD và contract tests
+### 22.1. TDD and Contract Tests
 
-Giả thuyết:
+Hypothesis:
 
-> “Nếu bổ sung contract tests cho điểm giao giữa API tiến độ và LMS, chúng ta có thể phát hiện sai lệch schema sớm hơn và giảm số lỗi tích hợp phải sửa cuối Sprint.”
+> "Adding automated contract tests across the Progress API–LMS boundary will expose schema drift earlier and cut end-of-Sprint integration rework."
 
-Cách thử:
+Trial setup:
 
-- Chọn một hợp đồng thay đổi thường xuyên.
-- Viết test cho những tình huống liên quan, gồm quyền và dữ liệu stale.
-- Chạy test trong CI.
-- Ghi thời điểm phát hiện lỗi và rework.
-- Xem defect escape và thời gian pipeline.
-- Tránh thay hết mọi hợp đồng cùng lúc nếu không có nhu cầu.
+- Target one high-churn endpoint contract.
+- Include positive, negative, auth, and stale-data scenarios.
+- Wire checks directly into CI.
+- Log detection stage and rework hours.
+- Track escaped bugs and CI runtime overhead.
+- Avoid refactoring every contract blindly at once.
 
-**Số test tăng không tự chứng minh chất lượng cao hơn**; cần xem loại lỗi được ngăn và ảnh hưởng tới khả năng thay đổi.
+**Higher test counts never automatically equal better quality**; measure caught failure modes and safe changeability.
 
-### 22.2. Pair programming / swarming
+### 22.2. Pair Programming / Swarming
 
-Giả thuyết:
+Hypothesis:
 
-> “Nếu một reviewer chuyên môn ghép đôi với một Developer khác khi xử lý PBI phức tạp, thời gian chờ review và phụ thuộc vào một người có thể giảm mà vẫn giữ kiểm soát chất lượng.”
+> "Pairing our domain expert with a teammate on tricky `ProgressPort` PBIs will shrink review waits and single-person bottlenecks while holding quality steady."
 
-Cần đo:
+Track:
 
-- Review wait theo loại item.
-- Cycle Time và Work Item Age.
-- Số thành viên có thể giải thích/sửa module an toàn.
-- Số lỗi hồi quy hoặc sự cố.
-- Chi phí phối hợp và phản hồi của team.
+- Review wait by item type.
+- Cycle Time and Work Item Age.
+- Number of teammates able to safely edit/debug the module.
+- Regression and incident rates.
+- Coordination drag and teammate feedback.
 
-Không đánh giá pairing theo “hai người cùng một ticket nên năng suất giảm 50%”. **Đơn vị là giá trị hoàn tất với chất lượng**.
+Never frame pairing as "two devs on one card cuts speed 50%." **The unit of value is finished, defect-free delivery.**
 
 ### 22.3. Refactoring
 
-Giả thuyết:
+Hypothesis:
 
-> “Nếu tạo seam và characterization tests cho module batch legacy trước khi thay đổi, số lần phải sửa lại hợp đồng và độ trễ review trên các yêu cầu sau sẽ giảm.”
+> "Adding seams and characterization tests around legacy batch modules before new features will cut contract rework and subsequent review waits."
 
-Đây là **đầu tư có tác động trễ**. Một tuần có thể chưa đủ thấy hiệu quả. Có thể theo dõi **vùng mã được chạm lặp lại, lỗi tích hợp, thời gian hiểu và test**, nhưng không biến **số dòng refactor** thành mục tiêu thành công.
+Refactoring carries **lagged payoffs**. One week rarely captures full ROI. Watch **churn hotspots, integration bugs, onboarding/review speed**, while avoiding "lines refactored" as a vanity target.
 
 ### 22.4. Continuous Integration
 
-Giả thuyết:
+Hypothesis:
 
-> “Nếu team tích hợp các thay đổi nhỏ trong ngày và chạy các kiểm tra phù hợp trên mỗi PR, lỗi tích hợp sẽ xuất hiện sớm hơn và ít bị dồn cuối Sprint.”
+> "Integrating small batches daily with automated boundary verification will surface integration defects earlier instead of bunching up late in Sprints."
 
-Đo:
+Track:
 
-- Thời gian từ thay đổi tới kết quả CI.
-- Tỷ lệ lần build/test thất bại và nguyên nhân.
-- Lỗi tích hợp phát hiện muộn.
-- Thời gian chờ merge/review.
-- Defect escape và chất lượng release.
+- Commit-to-CI feedback duration.
+- Build/test failure causes and rates.
+- Late-stage integration defects.
+- Review/merge wait times.
+- Escaped bugs and release stability.
 
-**CI không bắt buộc production deploy liên tục**. Một hệ thống bị giới hạn change window vẫn có thể thực nghiệm tăng nhịp tích hợp và test an toàn.
+**CI never mandates continuous unapproved production deploys.** Even environments tied to monthly release windows gain huge reliability from frequent automated integration testing.
 
-## 23. Thử nghiệm cải tiến backlog và việc tạo giá trị
+## 23. Experiments Around Backlog Clarity and Value Discovery
 
-### 23.1. Đổi cách chia PBI
+### 23.1. Vertical Slicing Shifts
 
-Giả thuyết:
+Hypothesis:
 
-> “Nếu refinement tạo các lát cắt dọc có hành vi người dùng và điều kiện Done rõ, đội sẽ giảm rework yêu cầu và thời gian Start–Done của PBI.”
+> "Refining PBIs into vertical user-behavior slices with crisp Done criteria will cut requirement rework and Start-to-Done durations."
 
-Các tín hiệu:
+Watch:
 
-- Thời gian chờ làm rõ acceptance criteria.
-- Số PBI bị reopen do hiểu sai.
-- Cycle Time và age.
-- Tỷ lệ PBI đạt DoD trong Sprint.
-- Tính sử dụng được của Increment.
-- Kết quả kiểm tra tác vụ người dùng.
+- Time spent awaiting AC clarification.
+- Reopens from misunderstood specs.
+- Cycle Time and open item age.
+- Share of Sprint PBIs reaching DoD.
+- Usable Increment readiness.
+- Learner usability checks.
 
-**Đừng chia PBI thành ticket frontend/backend/QA riêng rồi gọi mỗi ticket Done là một lát cắt giá trị.**
+**Never slice horizontally into separate UI/Backend/QA tickets and boast each cleared Done.**
 
-### 23.2. Thử một cải tiến Product Backlog Refinement
+### 23.2. Backlog Refinement Tweaks
 
-Ví dụ:
+Example:
 
-- Trước mỗi item quan trọng, mời Developer/tester có liên quan cùng làm rõ ví dụ Given–When–Then.
-- Xác định data/authorization cases sớm.
-- Ghi giả định nghiệp vụ chưa chắc chắn.
-- Chọn item đủ Ready thay vì Start rồi đợi.
+- Run 10–15 minute edge-case Gherkin chats with PO, Dev, and testing lens before pulling key PBIs.
+- Spot permission/data hazards upfront.
+- Tag uncertain assumptions openly.
+- Pull truly Ready slices instead of starting blindly and stalling.
 
-So sánh **rework từ yêu cầu sai, thời gian blocked vì câu hỏi nghiệp vụ, tuổi item và feedback người dùng**. Nếu thêm một buổi refinement khiến mọi PBI chờ lâu hơn, cần điều chỉnh cách chuẩn bị.
+Measure **requirement rework, spec-blocked hours, open age, and user feedback**. If extra prep meetings starve flow instead of helping, streamline prep quickly.
 
-### 23.3. Product discovery khác delivery improvement
+### 23.3. Product Discovery ≠ Delivery Optimization
 
-Một nhóm có thể có **cycle time thấp** nhưng xây chức năng học viên không cần. Khi đó giả thuyết cần thử ở **product discovery**, ví dụ:
+Teams can enjoy **blazing Cycle Times** building features learners ignore. Shift hypotheses into **product discovery**, e.g.:
 
-> “Nếu đưa nút Tiếp tục gần khu vực người học vào trang khóa học, người dùng sẽ hoàn thành tác vụ trở lại bài nhanh hơn.”
+> "Placing the Resume button directly inside the learner's active course header lifts successful lesson-resume task completion."
 
-Thử qua usability tests, mock, pilot hoặc A/B **khi có điều kiện đạo đức và kỹ thuật phù hợp**, chứ không chỉ đếm ticket Done.
+Validate via usability prototypes, pilot flags, or ethical A/B trials rather than counting Done tickets.
 
-## 24. Lộ trình thực thi minh họa theo tuần
+## 24. Illustrative Week-by-Week Execution Roadmap
 
-Tình huống sử dụng **baseline bốn tuần và pilot bốn tuần**, không phải yêu cầu mọi thử nghiệm phải dài tám tuần.
+This roadmap tracks a **four-week baseline plus four-week pilot** — adapt durations freely to your context rather than treating eight weeks as mandatory.
 
-### 24.1. Tuần baseline 1–4
+### 24.1. Baseline Weeks B1–B4
 
-| Tuần | Công việc | Bằng chứng |
+| Week | Key Focus | Evidence Produced |
 | --- | --- | --- |
-| **B1** | Xác định DoW/DoD, ranh giới sản phẩm, nguồn intake, các rủi ro | Data dictionary, product context |
-| **B2** | Ghi timestamp và lý do blocked, kiểm chứng log với vài PBI thực | WIP snapshot, mẫu Cycle Time đáng tin |
-| **B3** | Quan sát Review/Verification, phỏng vấn thành viên và stakeholder | Bản đồ hàng chờ, giả thuyết cạnh tranh |
-| **B4** | Chốt giả thuyết, intervention, guardrails, ngưỡng quyết định trước khi pilot | Experiment charter và baseline |
+| **B1** | Align DoW/DoD, product bounds, intake rules, key risks | Data dictionary, product scope brief |
+| **B2** | Audit timestamps & blocker reasons against real PBIs | Clean WIP snapshots, trustworthy Cycle Times |
+| **B3** | Shadow Review/Verification, interview devs & stakeholders | Queue maps, competing hypotheses |
+| **B4** | Lock hypothesis, policy spec, guardrails, decision rules | Signed experiment charter & clean baseline |
 
-Trong giai đoạn này, đội **vẫn giải quyết lỗi/bảo mật bắt buộc**. Không cố giữ hệ thống tệ thêm để có một baseline đẹp.
+Keep fixing **urgent bugs and security risks** throughout baseline — never leave users hurting just to look bad pre-trial.
 
-### 24.2. Tuần pilot 1–4
+### 24.2. Pilot Weeks P1–P4
 
-| Tuần | Hoạt động | Điều cần xem |
+| Week | Activity | Watch Closely |
 | --- | --- | --- |
-| **P1** | Công bố WIP limit 5, chính sách kéo việc, blocked/incident | Policy có được hiểu và thực thi thật không? |
-| **P2** | Review age và blocker; ưu tiên Finish; ghi các ngoại lệ | WIP và thời gian chờ thay đổi thế nào? |
-| **P3** | Kiểm tra rủi ro, xem item khó chưa Done và các biến cố ngoài | Có tín hiệu đảo chiều hoặc bias không? |
-| **P4** | Khóa dữ liệu theo quy tắc đã chốt; phân tích cùng nhóm | Giữ/sửa/dừng, tiếp tục học gì? |
+| **P1** | Launch WIP ≤ 5 policy, pull rules, incident logs | Is policy genuinely understood and followed? |
+| **P2** | Track aging & blockers daily; finish before starting; log exceptions | How do WIP and queue waits shift? |
+| **P3** | Audit risks, stalled tough items, external events | Any unintended side effects or gaming? |
+| **P4** | Freeze dataset under pre-set rules; inspect jointly | Keep / adjust / stop call & next hypothesis |
 
-**Không nên liên tục đổi WIP limit từ 5 → 4 → 6 rồi báo cáo toàn kỳ như một can thiệp ổn định**. Nếu phải thay, ghi mốc và phân tích các giai đoạn tương ứng.
+**Never shift WIP limits mid-trial (5 → 4 → 6) and report the messy stretch as one unified condition.** Whenever policies change mid-way, mark phase breaks explicitly.
 
-### 24.3. Nhịp xem giữa kỳ
+### 24.3. Check-In Cadence
 
-- **Daily:** WIP, age và blocker; xử lý rủi ro ngay, không chờ phân tích.
-- **Weekly:** chất lượng dữ liệu, throughput, item đang già, phát sinh incident và mức tuân thủ chính sách.
-- **Sprint Review/product review:** Increment Done, phản hồi người dùng và Product Goal.
-- **Retrospective:** thực hành làm việc và tác động ngoài dự kiến.
-- **Cuối pilot:** so sánh theo tiêu chí đã xác định trước và công bố giới hạn kết luận.
+- **Daily:** Open WIP, aging items, blockers; mitigate safety risks immediately.
+- **Weekly:** Data hygiene, throughput, aged tails, incidents, policy adherence.
+- **Sprint / Product Review:** Done Increments, learner outcomes, Product Goal progress.
+- **Retrospective:** Behavioral friction and unexpected side effects.
+- **Pilot Close:** Evaluate against pre-locked thresholds while stating limitations openly.
 
-## 25. Quyết định khi dữ liệu có tín hiệu tích cực nhưng chưa đủ chắc chắn
+## 25. Making Calls When Positive Signals Remain Uncertain
 
-### 25.1. Dùng bảng quyết định nhiều chiều
+### 25.1. Multi-Dimensional Decision Matrix
 
-| Điều kiện | Ý nghĩa | Quyết định ví dụ |
+| Signal Pattern | Interpretation | Example Decision |
 | --- | --- | --- |
-| Median giảm vượt ngưỡng 20% | Tín hiệu gần cơ chế tích cực | Xem thêm các yếu tố |
-| P85 và age không tăng | Không thấy đuôi công việc xấu đi trong mẫu | Tiếp tục theo dõi |
-| WIP giảm thật, không có giấu blocked items | Policy được thực hiện | Có cơ sở giữ thử |
-| Throughput không giảm và vẫn bảo vệ chất lượng | Không thấy đánh đổi rõ trong giai đoạn ngắn | Cân nhắc mở rộng thận trọng |
-| Không xuất hiện dấu hiệu bảo mật nghiêm trọng | Guardrail chưa bị phá trong phạm vi quan sát | Không đồng nghĩa đã an toàn tuyệt đối |
-| Data mix/seasonality khác nhiều | Quy kết nhân quả yếu | Tái thiết kế hoặc đo thêm |
-| Team mệt mỏi, làm ngoài giờ tăng | Tính bền vững xấu đi | Sửa chính sách và phân bổ năng lực |
-| Outcome người học không rõ | Chưa chứng minh giá trị cuối | Lập thử nghiệm sản phẩm bổ sung |
+| Median drops > 20% | Encouraging near-mechanism movement | Check guardrails & mix next |
+| P85 and open ages hold/drop | Complex tail cards aren't silently rotting | Safe to monitor further |
+| Real WIP falls without hiding blocks | True behavioral compliance | Grounds to keep trial running |
+| Throughput holds with quality intact | No immediate output drag visible | Consider cautious continuation |
+| Zero severe security defects logged | Guardrails held in tested window | Does not guarantee zero latent bugs |
+| Work mix / seasons shifted sharply | Weak causal attribution | Extend baseline/segment cleanly |
+| Fatigue & overtime climb | Unsustainable workload | Tune limits, review staffing & scope |
+| Learner outcomes stay ambiguous | Delivery improved; value unproven | Launch product discovery experiment |
 
-### 25.2. Cách kết luận trường hợp dữ liệu mẫu
+### 25.2. Concluding on Our Sample Dataset
 
-Một quyết định hợp lý:
+A balanced decision reads:
 
-> “Các tín hiệu Cycle Time, P85, WIP và throughput trong mẫu đang ủng hộ việc giữ thử chính sách WIP, trong khi guardrails chưa có vấn đề được ghi nhận. Vì chỉ có một team và hai kỳ ngắn, nhóm **không kết luận mức giảm 45% do policy duy nhất gây ra**. Chúng ta tiếp tục thêm một giai đoạn với cách phân loại item chặt hơn, ghi item chưa Done và review lại sau bốn tuần; không mở rộng toàn doanh nghiệp lúc này.”
+> "Cycle Time, P85, WIP, and throughput moved favorably in our sample with zero observed guardrail breaches. Given single-team scope and short windows, we **do not claim the 45% drop came solely from WIP limits**. We will extend the policy one more four-week cycle with stricter item-type segmentation and open-WIP tracking before considering broader rollout."
 
-### 25.3. Phân biệt cải tiến về kết quả và cải tiến về khả năng học
+### 25.3. Outcome Gains vs. Capability Learning Gains
 
-Đôi khi pilot không làm median giảm nhưng mang lại:
+Even when medians refuse to budge, trials frequently yield:
 
-- Timestamp flow đáng tin hơn.
-- Một bottleneck trước đây chưa được nhận ra.
-- Cơ chế xử lý incident rõ hơn.
-- Nguồn dữ liệu chất lượng để dự báo.
-- Sự hiểu biết chung về DoD và Release.
+- Cleaner workflow timestamps.
+- Exposed hidden bottlenecks.
+- Crisper incident triage channels.
+- Grounded forecasting baselines.
+- Unified understanding of DoD and Release gates.
 
-Đây có thể là **giá trị học tập thật**, nhưng **không dùng nó để tuyên bố giả thuyết hiệu quả đã đúng**. Kết quả và học hỏi phải được báo cáo riêng.
+Those represent **authentic learning wins** — just report them honestly as operational learning rather than falsely claiming your primary speed hypothesis passed.
 
-## 26. Một báo cáo thí nghiệm hoàn chỉnh nên có gì?
+## 26. Anatomy of a Complete One-Page Experiment Report
 
-### 26.1. Cấu trúc một trang
+### 26.1. Required Sections
 
-Một bản báo cáo thực hành gồm:
+A concise practical brief covers:
 
-1. **Vấn đề và lý do ưu tiên.**
-2. **Giả thuyết, cơ chế kỳ vọng.**
-3. **Can thiệp, phạm vi và thời gian.**
-4. **Thiết kế so sánh và ranh giới số liệu.**
-5. **Baseline, primary metric và guardrails đặt trước.**
-6. **Dữ liệu đã quan sát, gồm item chưa Finished.**
-7. **Biến cố ngoài can thiệp và chất lượng dữ liệu.**
-8. **Kết quả/diễn giải thận trọng.**
-9. **Quyết định giữ/sửa/dừng và lý do.**
-10. **Người theo dõi, thời hạn và thử nghiệm tiếp.**
+1. **Problem & strategic priority.**
+2. **Falsifiable hypothesis & predicted causal mechanism.**
+3. **Concrete intervention, scope, and timeline.**
+4. **Comparison design & measurement boundaries.**
+5. **Pre-locked baseline, primary metric, and guardrails.**
+6. **Full observed results including unfinished WIP.**
+7. **External confounders & data quality caveats.**
+8. **Careful interpretation & uncertainty limits.**
+9. **Keep/adjust/stop call with clear rationale.**
+10. **Named steward, next review date, and follow-up trial.**
 
-### 26.2. Ví dụ báo cáo tóm tắt
+### 26.2. Sample Concise Report
 
 ```text
-THÍ NGHIỆM: AGILE-FLOW-01
-Câu hỏi: Hạn chế WIP Standard có giảm thời gian hoàn tất PBI không?
-Đơn vị can thiệp: 1 team, 1 dòng luồng học viên
-Thiết kế: before–after, 4 tuần baseline + 4 tuần pilot
-Can thiệp: Standard WIP <= 5, ưu tiên gỡ việc đang mở; incident riêng
-Ranh giới: Start = In Progress, Finish = đáp ứng DoD
-Primary: median Cycle Time Standard giảm >= 20%
-Guardrails: DoD/CI giữ nguyên; bảo mật và lỗi nghiêm trọng
-Dữ liệu giả định:
-  Baseline: 12 Done, median 15,5d, P85 21d, throughput 3/wk
-  Pilot:    16 Done, median 8,5d, P85 12d, throughput 4/wk
-  WIP snapshot bình quân: khoảng 7 -> khoảng 5
-  Task success (mẫu nhỏ): 76% -> 82%
-  Lỗi hồi quy production: 1 -> 1; không ghi nhận sự cố
-Giới hạn: một team, ít kỳ; mix item, age item chưa Done và
-           thay đổi song song chưa loại trừ hoàn toàn
-Kết luận: tín hiệu flow tích cực, chưa chứng minh nhân quả tuyệt đối
-Quyết định: giữ thử thêm 4 tuần, audit cohort và theo dõi item chưa Done
-Trách nhiệm: team + Product Owner; kiểm tra bảo mật theo thẩm quyền
+EXPERIMENT: AGILE-FLOW-01
+Question: Does capping Standard WIP cut PBI completion time?
+Unit: 1 team, 1 learner-experience stream
+Design: Before–after, 4-week baseline + 4-week pilot
+Intervention: Standard WIP <= 5, finish-first pulling; separate urgent incident lane
+Boundaries: Start = In Progress, Finish = DoD verified
+Primary threshold: Median Standard Cycle Time drops >= 20%
+Guardrails: Unchanged DoD/CI; security & severe defects
+Fictional observations:
+  Baseline: 12 Done, median 15.5d, P85 21d, throughput 3/wk
+  Pilot:    16 Done, median 8.5d, P85 12d, throughput 4/wk
+  Avg daily WIP snapshot: ~7 -> ~5
+  Task success (small cohort): 76% -> 82%
+  Prod regressions: 1 -> 1; zero security incidents logged
+Limitations: Single team, short duration; work mix, open ages, &
+             parallel changes leave causality unisolated
+Interpretation: Positive flow signals without absolute causal proof
+Decision: Keep policy 4 more weeks; audit work mix & track open WIP
+Ownership: Team + Product Owner; security checks under policy authority
 ```
 
-Nếu dùng một biểu mẫu báo cáo có trường `decision`, nên ghi rõ **“tiếp tục kiểm chứng”** thay vì “success tuyệt đối” khi dữ liệu chưa đủ.
+Whenever forms include a `decision` tag, favor **"Continue validating"** over premature "Complete success" while sample uncertainty stays high.
 
-## 27. Mẫu Experiment Canvas để áp dụng lại
+## 27. Reusable Experiment Canvas
 
-### 27.1. Phiếu thiết kế
+### 27.1. Design Prompts
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Core Question |
 | --- | --- |
-| **Tên/ID** | Thử nghiệm này là gì, tránh trùng các thay đổi khác? |
-| **Vấn đề** | Người dùng/flow đang gặp thiệt hại gì, có bằng chứng nào? |
-| **Mục tiêu** | Product Goal, Sprint Goal hoặc service objective liên quan? |
-| **Giả thuyết** | Nếu thay X, kỳ vọng Y, vì cơ chế Z? |
-| **Giả thuyết đối lập** | Điều gì khác có thể tạo ra cùng kết quả? |
-| **Can thiệp** | Chính sách/kỹ thuật thay đổi cụ thể ra sao? |
-| **Đơn vị thử** | Team, luồng công việc, feature hoặc cohort người dùng? |
-| **Đối tượng/ngoại lệ** | Item/user nào được đưa vào hoặc loại ra và vì sao? |
-| **Thiết kế so sánh** | Before–after, đối chứng, staggered hoặc khác? |
-| **Baseline** | Đo khi nào, nguồn gì, Start/Finish thế nào? |
-| **Primary metric** | Chỉ số nào là tín hiệu quyết định chính? |
-| **Supporting metrics** | Những chỉ số nào giúp giải thích cơ chế? |
-| **Guardrails** | Điều gì không được đánh đổi? Cần dừng ngay khi nào? |
-| **Outcome** | Người dùng/stakeholder nhận giá trị gì? Đo ra sao? |
-| **Giới hạn/bias** | Seasonality, data mix, sample size, phụ thuộc và tác động lan tỏa? |
-| **Thời lượng** | Bắt đầu/kết thúc khi nào, đủ bao nhiêu vòng xử lý? |
-| **Nguồn lực/thẩm quyền** | Ai vận hành, ai có quyền phê duyệt rủi ro và release? |
-| **Quy tắc quyết định** | Giữ/sửa/dừng hay đo thêm theo điều kiện nào? |
-| **Truyền thông** | Ai nhận kết quả và mốc nào cập nhật kỳ vọng? |
-| **Bài học tiếp theo** | Nếu có hoặc không có tác dụng, điều gì cần thử tiếp? |
+| **Title / ID** | Unique identifier distinguishing this trial from parallel changes? |
+| **Problem** | Which user/flow harm occurs, backed by what proof? |
+| **Goal** | Linked Product Goal, Sprint Goal, or service target? |
+| **Hypothesis** | Changing X drives Y via mechanism Z? |
+| **Competing hypotheses** | What else could produce identical numbers? |
+| **Intervention** | Exact behavioral/technical rule shifts? |
+| **Experimental unit** | Team, workflow stream, feature, or user cohort? |
+| **Inclusion / exclusions** | Which cards/users enter or sit out, and why? |
+| **Comparison design** | Before–after, control, staggered, or other? |
+| **Baseline** | Measurement window, source, Start/Finish triggers? |
+| **Primary metric** | Single decisive mechanism-linked metric? |
+| **Supporting metrics** | Diagnostics explaining mechanism shifts? |
+| **Guardrails** | Non-negotiables & immediate stop triggers? |
+| **Outcome** | Concrete user/business value signal & denominator? |
+| **Limits / biases** | Seasonality, work mix, sample size, dependencies, spillover? |
+| **Duration** | Start/end dates spanning adequate completion cycles? |
+| **Governance / authority** | Who runs the change, who owns risk/release sign-off? |
+| **Decision rules** | Exact thresholds triggering keep/adjust/stop/extend? |
+| **Communication** | Who receives updates & when expectations refresh? |
+| **Next learning step** | Follow-up experiment whether supported or refuted? |
 
-### 27.2. Mẫu giả thuyết dạng điền
+### 27.2. Fill-in-the-Blank Hypothesis Card
 
 ```text
-ID: __________________________
-Vấn đề quan sát: ______________
-Nhóm/đối tượng: _______________
-Product Goal liên quan: ________
-Nguyên nhân giả định: __________
-Can thiệp cụ thể: _____________
-Cơ chế dự đoán: _______________
-Primary metric: ______________
-Baseline/range: ______________
-Tiêu chí cải thiện đặt trước: __
-Guardrails và điều kiện dừng: __
-Các thay đổi đồng thời: ________
-Nguồn dữ liệu/độ tin cậy: _____
-Mốc ra quyết định: ____________
-Quyết định + bằng chứng: ______
-Bước học tiếp: ________________
+ID: ___________________________
+Observed problem: _____________
+Team / scope: _________________
+Linked Product Goal: __________
+Assumed root cause: ___________
+Concrete intervention: ________
+Predicted mechanism: __________
+Primary metric: _______________
+Baseline / range: _____________
+Pre-set improvement target: ___
+Guardrails & stop triggers: ___
+Concurrent shifts: ____________
+Data sources / hygiene: _______
+Decision date: ________________
+Call + evidence: ______________
+Next learning cycle: __________
 ```
 
-### 27.3. Câu hỏi kiểm tra Canvas trước khi bắt đầu
+### 27.3. Pre-Launch Canvas Sanity Check
 
-- Can thiệp đã đủ cụ thể để hai người áp dụng **giống nhau** không?
-- Có thể quan sát việc can thiệp **thực sự được thực hiện** không?
-- Primary metric gần cơ chế hay quá xa?
-- Có guardrail ngăn đẩy lỗi/rủi ro ra người dùng không?
-- Baseline và pilot có cùng định nghĩa?
-- Những item chưa Done có bị quên không?
-- Có tiêu chí dừng và người có thẩm quyền?
-- Có thể kết luận “chưa rõ” mà không bị coi là thất bại cá nhân không?
+- Can two teammates execute the intervention **consistently**?
+- Can we audit whether the intervention **actually ran**?
+- Does the primary metric sit close enough to the causal mechanism?
+- Do guardrails block pushing risk onto users?
+- Do baseline and pilot enforce identical bounds?
+- Are open unfinished items explicitly tracked?
+- Are stop triggers and decision authorities clear?
+- Can the team safely conclude **"inconclusive"** without personal blame?
 
-## 28. Một số thử nghiệm khác và cách kiểm chứng
+## 28. Eight More Improvement Trial Blueprints
 
-### 28.1. Thử tăng chất lượng Product Backlog Refinement
+### 28.1. Upgrading Product Backlog Refinement
 
-**Giả thuyết:** Làm rõ acceptance criteria bằng ví dụ nghiệp vụ trước Start sẽ giảm PBI blocked vì câu hỏi yêu cầu và giảm rework.
+**Hypothesis:** Aligning business examples ahead of Start lowers requirement blockers and rework loops.
 
-**Can thiệp:** Mỗi PBI Standard có 10–15 phút thảo luận ví dụ khó với PO/Developer/tester phù hợp trước khi kéo việc; không bắt mọi item phải có một buổi họp dài.
+**Intervention:** Brief 10–15 min edge-case huddles (PO/Dev/test view) ahead of pulling complex Standard PBIs — never bloating every simple card into long meetings.
 
-**Tín hiệu:** thời gian blocked vì yêu cầu, reopen vì hiểu sai, Cycle Time, outcome tác vụ.
+**Signals:** Spec-blocked time, misunderstood reopens, Cycle Time, task outcomes.
 
-**Guardrail:** không tăng thời gian chuẩn bị quá mức, không đổi DoD.
+**Guardrails:** Prevent bloated prep overhead; keep DoD fixed.
 
-**Giới hạn:** PBI nhỏ/dễ hơn có thể làm rework giảm dù refinement không đổi.
+**Limit:** Easier PBIs alone can cut rework regardless of refinement habits.
 
-### 28.2. Thử contract tests giữa hai nhóm
+### 28.2. Cross-Team Contract Testing
 
-**Giả thuyết:** Test hợp đồng giữa API tiến độ và client làm lỗi sai schema xuất hiện sớm hơn.
+**Hypothesis:** Automated consumer–provider contract tests on Progress APIs catch schema drift pre-merge.
 
-**Can thiệp:** Bổ sung contract tests cho một endpoint, chạy trên CI.
+**Intervention:** Wire contract suite on one churn-heavy endpoint into CI.
 
-**Tín hiệu:** lỗi contract phát hiện trước merge, lỗi integration muộn, thời gian sửa, độ tin cậy pipeline.
+**Signals:** Pre-merge contract catches, late integration bugs, fix latency, pipeline health.
 
-**Guardrail:** kiểm tra phân quyền và dữ liệu vẫn đầy đủ; không bỏ E2E cần thiết.
+**Guardrails:** Maintain full auth/data suites; keep critical E2E intact.
 
-**Giới hạn:** Số lỗi phát hiện trước tăng có thể là **tín hiệu phát hiện tốt hơn**, không tự động chất lượng code kém.
+**Limit:** More pre-merge catches signal **stronger detection**, not deteriorating code quality.
 
-### 28.3. Thử giảm kích thước PR
+### 28.3. Shrinking PR Sizes
 
-**Giả thuyết:** PR nhỏ hơn và có bối cảnh rõ giúp Review ít chờ và ít rework hơn.
+**Hypothesis:** Smaller, context-rich PRs reduce review queues and revision loops.
 
-**Can thiệp:** Đưa hướng dẫn chia thay đổi có thể tích hợp, link acceptance tests và rủi ro; giữ quyền reviewer.
+**Intervention:** Coach vertical sliceability with PR context/test links; preserve reviewer permissions.
 
-**Tín hiệu:** Review wait, số vòng sửa, CI, Cycle Time, lỗi hồi quy.
+**Signals:** Review waits, bounce counts, CI health, Cycle Time, regressions.
 
-**Guardrail:** không chia PR thành nhiều thay đổi không thể chạy/tích hợp, không giấu thiếu test.
+**Guardrails:** Never break builds into non-integrable fragments or skip tests.
 
-**Giới hạn:** PR size không hoàn toàn phản ánh rủi ro; một thay đổi nhỏ ở bảo mật vẫn cần review sâu.
+**Limit:** Tiny PRs touching sensitive auth still merit thorough review.
 
-### 28.4. Thử pairing ở vùng kiến thức tập trung
+### 28.4. Targeted Pairing on Siloed Modules
 
-**Giả thuyết:** Pairing có mục tiêu giúp giảm phụ thuộc một reviewer và nâng khả năng xử lý lỗi LMS.
+**Hypothesis:** Deliberate pairing slashes single-reviewer waits and boosts LMS incident coverage.
 
-**Can thiệp:** Một số PBI liên quan `ProgressPort` được làm cùng người có kinh nghiệm và người đang học, có test và ghi chép.
+**Intervention:** Pair expert and learner on selected `ProgressPort` PBIs with documented tests/notes.
 
-**Tín hiệu:** item chờ một reviewer, khả năng giải thích module, lỗi regression, thời gian hoàn tất.
+**Signals:** Cards stalled on one reviewer, teammates able to explain/patch safely, regressions, completion duration.
 
-**Guardrail:** quyền production/bảo mật không bị cấp trái policy; hỗ trợ không biến thành thêm giờ vô hạn.
+**Guardrails:** Never bypass access controls; avoid overtime burnout.
 
-**Giới hạn:** hiệu quả chuyển giao tri thức có thể xuất hiện sau vài tuần, không chỉ ở item đầu.
+**Limit:** Knowledge transfer payoffs often take several weeks to surface.
 
-### 28.5. Thử giảm batch size release
+### 28.5. Reducing Release Batch Sizes
 
-**Giả thuyết:** Chuẩn bị các artifact/changes nhỏ và kiểm chứng độc lập làm giảm rework khi release window cố định.
+**Hypothesis:** Preparing smaller independently verified release candidates trims crunch near fixed release windows.
 
-**Can thiệp:** Tách những changes độc lập có hợp đồng tương thích, CI/artifact versioning và rehearsal.
+**Intervention:** Separate compatible independent changes with clean versioning and rehearsal checklists.
 
-**Tín hiệu:** lỗi phát hiện cuối kỳ, thời gian chuẩn bị release, rollback/recovery incidents và queue age.
+**Signals:** Late pre-release defects, release prep hours, rollbacks/incidents, release queue age.
 
-**Guardrail:** không bypass change windows, approval hoặc kiểm tra migration.
+**Guardrails:** Honor change windows, formal approvals, and migration safety.
 
-**Giới hạn:** release frequency có thể vẫn không đổi; vẫn có giá trị nếu chất lượng và độ tin cậy tăng.
+**Limit:** Release cadence itself may stay monthly while stability and trust jump.
 
-### 28.6. Thử làm rõ Definition of Done chung
+### 28.6. Unifying Shared Product DoD
 
-**Giả thuyết:** Một DoD chung cho cùng sản phẩm làm giảm trường hợp “team Done nhưng tích hợp chưa chạy”.
+**Hypothesis:** One shared DoD across multi-team Scrum eliminates "our team finished yet integration fails."
 
-**Can thiệp:** Các Scrum Teams thống nhất rõ điều kiện tích hợp/test; đưa bằng chứng sớm vào workflow.
+**Intervention:** Co-define integration/test thresholds across teams and surface evidence early.
 
-**Tín hiệu:** PBI reopen, late integration defects, age, tính sử dụng được của Increment.
+**Signals:** PBI reopens, late integration defects, item ages, usable Increment frequency.
 
-**Guardrail:** không giản lược DoD để đạt mục tiêu; giữ kiểm soát dữ liệu.
+**Guardrails:** Never dilute DoD for comfort; protect data controls.
 
-**Giới hạn:** Khi DoD nghiêm ngặt hơn, Cycle Time báo cáo **có thể tăng lúc đầu** vì Finish được định nghĩa đúng; không được so trực tiếp với “code complete” cũ.
+**Limit:** Tightening DoD initially **raises reported Cycle Times** cleanly because Finish reflects true completion — never compare directly against legacy "code-done" clocks.
 
-### 28.7. Thử chuyển từ component handoff sang feature collaboration
+### 28.7. Cross-Functional Feature Collaboration Over Layer Handoffs
 
-**Giả thuyết:** Team có kỹ năng đủ thực hiện lát cắt dọc sẽ giảm số lần chuyển giao và thời gian chờ của user story.
+**Hypothesis:** Cross-functional slicing eliminates sequential UI/API/QA handoff waits.
 
-**Can thiệp:** Chọn một nhóm PBI để các thành viên UI/backend/test cùng hoàn tất thay vì qua ba queue tuần tự.
+**Intervention:** Pilot a slice cohort where UI, backend, and test collaborate simultaneously through Done.
 
-**Tín hiệu:** số handoff, blocked time, Cycle Time end-to-end, DoD và task success.
+**Signals:** Handoff counts, blocked hours, end-to-end Cycle Time, DoD pass rate, task success.
 
-**Guardrail:** kỹ năng/bảo mật/operational ownership được hỗ trợ; không ép mọi người biết mọi thứ ngay.
+**Guardrails:** Support security and ops boundaries cleanly without expecting instant polymaths.
 
-**Giới hạn:** Đây là thay đổi tổ chức phức tạp, thường cần thời gian dài và đối chứng thận trọng hơn.
+**Limit:** Deep organizational shifts take longer horizons and disciplined comparisons.
 
-### 28.8. Thử cải thiện flow review của nhóm phân tán
+### 28.8. Distributed Async Code Reviews
 
-**Giả thuyết:** Ghi dependency, PR context và quyết định async giúp giảm vòng trao đổi chờ qua múi giờ.
+**Hypothesis:** Structured PR context, dependencies, and async handoffs trim timezone review ping-pong.
 
-**Can thiệp:** Mỗi PR có mẫu bối cảnh/contract/test, lịch overlap và người dự phòng theo quyền.
+**Intervention:** Standardize PR templates, overlap windows, and authorized backup reviewers.
 
-**Tín hiệu:** review wait, số vòng hỏi lại, age, phản hồi của thành viên.
+**Signals:** Review wait hours, clarification rounds, age, team sentiment.
 
-**Guardrail:** không ép người trả lời ngoài giờ hoặc tiết lộ dữ liệu/secret vào chat.
+**Guardrails:** Respect off-hours rest; never leak secrets/PII into public chats.
 
-**Giới hạn:** Lịch nghỉ và lệch múi giờ theo mùa có thể thay đổi kết quả.
+**Limit:** Holidays and seasonal clock shifts affect timing spreads.
 
-## 29. Khi kết quả trái với dự đoán
+## 29. Interpreting Unexpected or Adverse Results
 
-### 29.1. Can thiệp được triển khai nhưng Cycle Time không giảm
+### 29.1. Policy Executed Yet Cycle Time Refused to Drop
 
-Những nguyên nhân có thể:
+Likely explanations:
 
-- WIP limit chưa đủ thay đổi hành vi.
-- Một bottleneck bên ngoài không được xử lý.
-- Item lớn, khó chia thành lát cắt.
-- Người có quyền review/QA quá tải.
-- Pipeline flaky và test environment không đáng tin.
-- Work item đang mở từ trước pilot vẫn mất nhiều thời gian.
-- Khoảng quan sát quá ngắn để thấy tác động.
+- WIP limit didn't truly alter daily pull behavior.
+- An external team bottleneck stayed untouched.
+- PBIs remained oversized and poorly sliced.
+- Authorized reviewers/testers stayed swamped.
+- Flaky CI/environments stalled finishing.
+- Pre-pilot aged WIP skewed completions.
+- Trial window too short for steady flow.
 
-**Không kết luận ngay “Kanban/WIP limits vô ích”** từ một pilot; cần tìm cơ chế và xác định có nên sửa giả thuyết.
+**Never declare "Kanban/WIP limits don't work"** off one pilot; isolate the missing link and revise hypotheses.
 
-### 29.2. Cycle Time giảm nhưng throughput cũng giảm
+### 29.2. Cycle Time Dropped Yet Throughput Dropped Too
 
-Có thể:
+Possible causes:
 
-- Giảm WIP quá mạnh khiến những phụ thuộc chờ bên ngoài làm team không tận dụng năng lực hợp lý.
-- PBI cần nhiều test hơn và chất lượng đã được giữ.
-- Mix item khó hơn.
-- Đội mất người hoặc có incident.
-- Số Completed items ít nên throughput biến động.
+- Overly tight WIP caps idled teammates whenever external waits hit.
+- Higher quality verification required legitimate test depth.
+- Harder work types entered the stream.
+- Staffing dipped or major incidents pulled focus.
+- Small sample volatility swung weekly counts.
 
-Cần xem **WIP, age, quality và phân phối item**, không chỉ hai số tổng.
+Inspect **WIP, open ages, quality, and item mix** jointly rather than isolating two headline counts.
 
-### 29.3. Flow cải thiện nhưng outcome người dùng không đổi
+### 29.3. Flow Sped Up While User Outcomes Stayed Flat
 
-Đây là dấu hiệu cần hỏi:
+Critical diagnostic prompts:
 
-- Đội có đang làm **đúng nhu cầu** không?
-- Increment có được Released tới người dùng không?
-- Tính năng có dễ tìm và dễ hiểu không?
-- Số người dùng đủ để đo chưa?
-- Outcome cần thời gian dài hơn mới xuất hiện?
-- Có hạn chế dữ liệu LMS hoặc quyền truy cập khiến giá trị chưa đến?
-- Có thể sử dụng prototype/usability tests để học nhanh hơn không?
+- Are we solving **a real learner need**?
+- Did Finished Increments actually **release to learners**?
+- Is the UI discoverable and intuitive?
+- Is cohort traffic large enough to detect movement?
+- Do learner outcomes lag past trial duration?
+- Do LMS permissions or data gaps block impact?
+- Can rapid prototypes or usability tests accelerate product learning?
 
-**Delivery efficiency và product effectiveness khác nhau**. Không nên yêu cầu team tăng throughput vô hạn để bù cho việc chưa hiểu người dùng.
+**Delivery efficiency ≠ product effectiveness.** Never flog teams for higher throughput when the core need remains misunderstood.
 
-### 29.4. Guardrail xấu đi
+### 29.4. Guardrails Broke
 
-Nếu lỗi quyền truy cập tăng hoặc DoD bị bỏ:
+Whenever permission flaws rise or DoD cracks:
 
-1. Ưu tiên **bảo vệ người dùng/incident**.
-2. Dừng hoặc sửa phần can thiệp góp phần gây rủi ro theo thẩm quyền.
-3. Lưu sự kiện và dữ liệu cần thiết an toàn.
-4. Không đánh dấu PBI chưa Done thành Done.
-5. Xem lại nguyên nhân và cách xây chính sách.
-6. Chỉ tiếp tục khi có rào chắn phù hợp.
+1. Prioritize **user protection / incident response** immediately.
+2. Halt or roll back the contributing workflow change within authority.
+3. Log findings and artifacts securely.
+4. Refuse marking incomplete work Done.
+5. Diagnose systemic policy gaps.
+6. Resume only once verified protections hold.
 
-## 30. Những sai lầm trong thiết kế thí nghiệm cải tiến
+## 30. Experiment Design Anti-Patterns
 
-| Sai lầm | Vì sao làm kết luận yếu hoặc gây hại | Cách khắc phục |
+| Mistake | Why It Weakens Findings or Causes Harm | Remedy |
 | --- | --- | --- |
-| Chọn một framework rồi tìm bằng chứng nó đúng | Confirmation bias | Bắt đầu từ vấn đề và giả thuyết cạnh tranh |
-| Không có baseline | Không biết thay đổi bao nhiêu | Đo hiện trạng, công bố giới hạn dữ liệu |
-| Thay quá nhiều việc cùng lúc rồi quy cho một việc | Không phân biệt tác động | Giảm can thiệp hoặc ghi rõ gói thay đổi |
-| Không ghi Start/Finish | Cycle Time mơ hồ | Định nghĩa DoW/DoD và timestamp |
-| Xem chỉ Completed items | Bỏ sót PBI rất lâu chưa Done | Theo dõi Work Item Age và WIP cuối kỳ |
-| Bỏ item blocked khỏi WIP | WIP giả thấp | Giữ lịch sử, ghi blocker và age |
-| Đổi DoD giữa hai kỳ mà vẫn so như cũ | Không cùng ranh giới chất lượng | Tạo baseline mới hoặc chú thích |
-| Chọn item dễ cho pilot | Selection bias | Tiêu chí đối tượng rõ, công bố mix |
-| Lấy một Sprint bất thường làm baseline | Regression to the mean | Dùng nhiều kỳ và chú ý xu hướng |
-| Chỉ báo cáo KPI đẹp | Selective reporting | Primary/guardrails đặt trước, báo cả kết quả trái chiều |
-| Gọi trước–sau là A/B randomized | Nói quá thiết kế | Ghi đúng kiểu so sánh và giới hạn |
-| Kéo dài thí nghiệm dù có lỗi dữ liệu nghiêm trọng | Đặt phép đo trên an toàn | Dừng/xử lý incident ngay |
-| “P-value < 0,05 = có giá trị” | Nhầm ý nghĩa thống kê và sản phẩm | Xem effect size, outcome và guardrails |
-| Không xem size/mix work items | Mất tính so sánh | Phân loại PBI và giải thích thay đổi |
-| Dùng throughput cá nhân làm KPI thưởng | Khuyến khích gaming | Dùng flow metrics cấp hệ thống |
-| Tăng số test = tự động giảm bug | Đếm hoạt động thay vì chất lượng | Xem loại lỗi, phát hiện sớm và escaped defects |
-| Không nêu thời lượng/điểm dừng | Có thể diễn giải tùy tiện | Chốt window, review points và stop conditions |
-| Cố làm kết quả “đạt” để bảo vệ người đề xuất | Không học được | Cho phép giả thuyết bị bác bỏ và báo trung thực |
-| Áp dụng rộng từ một team | Khác sản phẩm, kỹ năng, rủi ro | Pilot thêm nơi phù hợp, đánh giá khả năng chuyển giao |
-| Bỏ Product Goal vì “chỉ đo flow” | Giao nhanh việc không giá trị | Kết hợp outcome và feedback người dùng |
-| Nhầm Done với Released | Người dùng chưa nhận thay đổi | Tách development và release flow |
-| Bỏ quality guardrails để đạt Cycle Time | Tạo rework và rủi ro | Giữ DoD, CI, bảo mật và test cần thiết |
-| Không ghi sự kiện mùa cao điểm/incident | Quy kết sai | Event log và chú thích time series |
-| Đổi metric sau khi xem kết quả mà không ghi | Hindsight bias | Đánh dấu phân tích mới là exploratory |
+| Pick a framework first, hunt justifying data | Confirmation bias | Start from problems & rival hypotheses |
+| Skip baselines altogether | Impossible to judge shift magnitude | Audit starting state with explicit caveats |
+| Bundle five shifts, credit just one | Confounds causal mechanisms | Isolate changes or report as package |
+| Leave Start/Finish fuzzy | Cycle Time loses meaning | Lock DoW/DoD bounds & timestamps |
+| Analyze Completed cards alone | Hides stalled aging work | Report open Work Item Age & end WIP |
+| Strip blocked cards from WIP | Fabricates low WIP | Retain WIP history with blocker logs |
+| Shift DoD mid-trial yet compare raw | Broken Finish boundaries | Re-baseline or break timeline cleanly |
+| Feed pilot trivial tasks | Selection bias | Set strict inclusion rules, disclose mix |
+| Baseline off one terrible Sprint | Regression to the mean | Inspect multi-period historical trends |
+| Spotlight only pretty KPIs | Selective reporting | Lock primary + guardrails upfront; share all |
+| Label before–after an "A/B RCT" | Overstates causal certainty | Declare exact design & limitations |
+| Ignore severe defects to finish pilot cleanly | Sacrifices users for metrics | Halt / mitigate safety immediately |
+| "p < 0.05 means business success" | Confuses stats with product value | Inspect effect size, outcomes, guardrails |
+| Ignore PBI sizing & work-type shifts | Breaks period comparability | Segment types & report mix openly |
+| Turn individual throughput into bonuses | Breeds metric gaming | Keep flow metrics strictly team/system-level |
+| Equate more unit tests with fewer bugs | Counts effort over detection | Track escaped bugs & risk coverage |
+| Omit trial length & stop rules | Encourages goalpost moving | Set duration, checkpoints, stop triggers |
+| Force "success" to protect sponsors | Kills organizational honesty | Welcome falsified trials cleanly |
+| Roll out globally from one team pilot | Ignores context/risk variance | Re-pilot selectively with transfer checks |
+| Drop Product Goals to obsess over flow | Ships useless work faster | Anchor trials to user value outcomes |
+| Confuse Done with live Released | Users wait unseen | Track dev flow and release gates distinctly |
+| Bypass safety bars for Cycle Time wins | Drives live defects & rework | Protect DoD, CI, security, verification |
+| Omit seasonal spikes or outages from logs | Distorts attributions | Keep annotated context logs |
+| Move success thresholds post-hoc silently | Hindsight bias | Label new ideas strictly exploratory |
 
-## 31. Bài tập thực hành tổng hợp
+## 31. Comprehensive Practice Exercises
 
-Các bài tập dưới đây dùng một phần dữ liệu minh họa đã trình bày; nếu không nói khác, mọi con số đều **giả định**. Mục đích là tập **thiết kế và diễn giải bằng chứng**, không chỉ tính đúng phép chia.
+Exercises below reuse our fictional dataset unless noted otherwise. Focus on **experimental reasoning and evidence literacy**, beyond pure arithmetic.
 
-### Bài tập 1 — Phân biệt ý tưởng và giả thuyết
+### Exercise 1 — Ideas vs. Falsifiable Hypotheses
 
-Có bốn đề xuất:
+Four raw proposals:
 
-1. “Tổ chức thêm một buổi họp refinement.”
-2. “Giới hạn WIP Standard bằng 5.”
-3. “Chuyển tất cả sang Kanban để nhanh hơn.”
-4. “Thêm contract tests cho API tiến độ.”
+1. "Add an extra weekly refinement meeting."
+2. "Cap Standard WIP at 5."
+3. "Switch everything to Kanban for speed."
+4. "Add contract tests on Progress APIs."
 
-Với từng đề xuất, hãy viết:
+For each, specify:
 
-- Vấn đề quan sát đã khiến đội chọn đề xuất.
-- Một giả thuyết có thể bác bỏ.
-- Cơ chế dự đoán.
-- Ít nhất một primary metric.
-- Guardrail không được đánh đổi.
-- Một tình huống dữ liệu cho thấy giả thuyết chưa được ủng hộ.
+- Observed problem prompting the proposal.
+- Falsifiable hypothesis.
+- Predicted causal mechanism.
+- One primary metric.
+- Non-negotiable guardrail.
+- Evidence pattern refuting the hypothesis.
 
-### Bài tập 2 — Problem statement chưa đủ bằng chứng
+### Exercise 2 — Fixing an Evidence-Free Problem Statement
 
-Một quản lý nói:
+A manager declares:
 
-> “Dạo này các Developers quá chậm. Chúng ta phải tăng throughput bằng cách yêu cầu ai cũng có hai ticket đang làm.”
+> "Developers are sluggish lately. Let's lift throughput by mandating everyone keep two active tickets at all times."
 
-Hãy viết lại thành problem statement trung tính:
+Rewrite into a neutral, testable problem statement including:
 
-- Bằng chứng tối thiểu cần thu thập.
-- Ranh giới Start/Finish.
-- Người dùng hoặc luồng giá trị bị ảnh hưởng.
-- Giả thuyết nguyên nhân chưa được xác minh.
-- Cách quyết định liệu WIP control có đáng thử không.
+- Minimal diagnostic evidence required first.
+- Start/Finish definitions.
+- Affected users or value stream.
+- Unverified causal hypotheses.
+- Criteria deciding whether tightening vs. raising WIP merits testing.
 
-### Bài tập 3 — Chọn thiết kế đánh giá
+### Exercise 3 — Picking the Right Evaluation Design
 
-Xét ba trường hợp:
+Evaluate three scenarios:
 
-- **A:** Một Scrum Team, không có nhóm đối chứng, log flow đã ổn định hai tháng.
-- **B:** Hai nhóm cùng loại dịch vụ, reviewer dùng chung và backlog khác nhau.
-- **C:** Một trang học viên có hai cách trình bày nút Tiếp tục, cả hai đều đạt kiểm thử quyền dữ liệu và policy cho phép thử với người dùng.
+- **A:** Single Scrum Team, no parallel team, two months of clean flow history.
+- **B:** Two similar-service teams sharing code reviewers yet separate backlogs.
+- **C:** One learner course screen testing two "Continue" button placements, both passing auth and policy review.
 
-Hãy đề xuất **before–after, time series, đối chứng có điều kiện hoặc A/B** cho từng tình huống. Giải thích nguồn thiên lệch có thể làm kết luận yếu đi, đặc biệt **spillover** của reviewer chung.
+Recommend **before–after, time series, conditional comparison, or A/B** for each, detailing key biases — especially shared-reviewer **spillover**.
 
-### Bài tập 4 — Mức thay đổi primary metric
+### Exercise 4 — Primary Metric Movement
 
-Dựa trên bảng Cycle Time ở mục 15:
+From Section 15's Cycle Time arrays:
 
-1. Tính tổng Cycle Time baseline và pilot.
-2. Tính mean của từng giai đoạn.
-3. Tính median của từng giai đoạn.
-4. Tính chênh lệch tuyệt đối median.
-5. Tính tỷ lệ giảm median.
-6. Ngưỡng giảm 20% được đặt trước có đạt không?
-7. Vì sao đạt ngưỡng **không có nghĩa đã chứng minh nhân quả**?
+1. Sum baseline and pilot Cycle Times.
+2. Compute pre/post means.
+3. Compute pre/post medians.
+4. Compute absolute median shift.
+5. Compute relative percentage reduction.
+6. Did results clear the pre-set 20% threshold?
+7. Why does clearing 20% **still fail to prove isolated causation**?
 
-### Bài tập 5 — Phân vị và item đuôi dài
+### Exercise 5 — Percentiles and Long Tails
 
-Với hai dãy số ở mục 15:
+Using Section 15's sorted arrays:
 
-1. Dùng nearest-rank tính P85 của 12 và 16 item.
-2. Nêu giá trị đứng ở rank nào.
-3. Nếu một item pilot chưa Done và đã age 27 ngày, vì sao P85 của Completed items vẫn có thể rất tốt?
-4. Đội nên bổ sung những phép đo nào để không bỏ sót item ấy?
-5. Nếu dùng phương pháp percentile nội suy khác, điều gì phải công bố?
+1. Compute nearest-rank P85 for 12 and 16 items.
+2. Cite exact item ranks used.
+3. If an open pilot item sits unfinished at age 27 days, why might Completed P85 still look sleek?
+4. Which metrics capture that stalled item cleanly?
+5. When tools use interpolated percentiles instead, what must reports declare?
 
-### Bài tập 6 — Throughput và WIP
+### Exercise 6 — Throughput and WIP Conservation
 
-Baseline có 12 item Finished trong bốn tuần, pilot có 16 item Finished trong bốn tuần; WIP snapshot bình quân lần lượt khoảng 7 và 5 item.
+Baseline logged 12 Finished items in 4 weeks; pilot logged 16 in 4 weeks; average daily WIP snapshots hovered near 7 and 5.
 
-Hãy:
+Tasks:
 
-- Tính throughput bình quân từng kỳ.
-- Tính tỷ lệ tăng throughput.
-- Tính tỷ lệ giảm WIP bình quân.
-- Giải thích vì sao WIP snapshot bình quân không thể thay bằng một snapshot cuối tuần.
-- Nêu **ít nhất ba cách** đội có thể làm WIP “thấp giả” mà không cải thiện flow.
+- Compute average weekly throughput pre/post.
+- Compute percentage throughput gain.
+- Compute percentage WIP drop.
+- Explain why single end-of-week snapshots cannot substitute for daily average WIP.
+- List **at least three gaming tricks** that shrink reported WIP without improving real flow.
 
-### Bài tập 7 — Little’s Law trong báo cáo thí nghiệm
+### Exercise 7 — Little's Law Claims in Trial Reports
 
-Một người đề xuất:
+Someone writes:
 
-> “WIP 7, throughput 3 item/tuần thì Cycle Time chắc chắn đúng 7/3 tuần; chúng ta có thể dùng công thức ấy bảo đảm ngày Done cho mọi PBI.”
+> "At WIP 7 and throughput 3/week, Cycle Time equals exactly 7/3 weeks — so we can guarantee every PBI finishes in that exact time."
 
-Hãy:
+Tasks:
 
-1. Tính `7/3` tuần và quy đổi ra ngày lịch theo tuần 7 ngày.
-2. So với mean Cycle Time baseline trong ví dụ.
-3. Giải thích vì sao không cần trùng chính xác trong một cửa sổ bốn tuần.
-4. Liệt kê các điều kiện dùng Little’s Law.
-5. Viết lại kết luận mà không hứa hạn hoàn thành từng item.
+1. Compute `7/3` weeks converted to 7-day calendar days.
+2. Compare against Section 15's baseline mean Cycle Time.
+3. Explain why exact matches aren't required inside four-week windows.
+4. State Little's Law's validity prerequisites.
+5. Rewrite the takeaway accurately without promising fixed card deadlines.
 
-### Bài tập 8 — Selection bias làm median giảm giả
+### Exercise 8 — How Selection Bias Manufactures Fake Median Gains
 
-Từ ví dụ mục 18.1:
+From Section 18.1:
 
-- Baseline có hai item dễ **4 ngày** và tám item khó **12 ngày**.
-- Pilot có tám item dễ **4 ngày** và hai item khó **12 ngày**.
+- Baseline: two easy **4-day** items + eight hard **12-day** items.
+- Pilot: eight easy **4-day** items + two hard **12-day** items.
 
-Hãy tính median của hai kỳ, giải thích vì sao cải thiện tổng thể có thể là ảo, rồi đề xuất **cách chia lớp dữ liệu và lựa chọn mẫu** có thể kiểm tra tác động đúng hơn.
+Compute both medians, explain why overall gains prove illusory, and propose **stratified analysis and sampling safeguards**.
 
-### Bài tập 9 — Bảng guardrail trái chiều
+### Exercise 9 — Contradictory Guardrail Signals
 
-Một pilot cho kết quả:
+Pilot metrics show:
 
-- Median Cycle Time: 15 ngày → 9 ngày.
-- Throughput: 3 → 4 item/tuần.
-- Có ba item phải reopen do thiếu test bắt buộc.
-- Một lỗi phân quyền nghiêm trọng được phát hiện ở production.
-- Công việc khẩn bị đẩy ra khỏi thống kê.
+- Median Cycle Time: 15d → 9d.
+- Throughput: 3 → 4 items/week.
+- Three PBIs reopened over skipped mandatory tests.
+- One severe production authorization flaw surfaced.
+- Expedites were scrubbed from flow datasets.
 
-Hãy quyết định có nên công bố “thành công” không, cần hành động bảo vệ người dùng nào và dữ liệu nào phải được phân tích lại.
+Decide whether to claim "success," list immediate user-protection actions, and specify required data re-audits.
 
-### Bài tập 10 — Thiết kế thử nghiệm trong Scrum
+### Exercise 10 — Running a Flow Trial Inside Scrum
 
-Scrum Team vẫn có Sprint hai tuần, Product Goal rõ và Increment Done. Họ muốn thử WIP limit để bớt dồn Review cuối Sprint.
+A two-week Scrum Team with clear Product Goal and Done Increments wants to test WIP limits to stop end-of-Sprint review pileups.
 
-Hãy lập kế hoạch:
+Plan out:
 
-- Các accountability và Sprint events phải giữ.
-- Cách dùng Sprint Goal cùng pilot.
-- Cách theo dõi aging WIP tại Daily Scrum.
-- Một cải tiến kỹ thuật có thể hỗ trợ mà không làm khó quy kết.
-- Cách giữ DoD.
-- Vai trò của Sprint Review và Retrospective.
-- Đơn vị ra quyết định cuối pilot.
+- Preserved Scrum accountabilities and events.
+- Aligning Sprint Goals with the trial.
+- Tracking aging WIP inside Daily Scrum.
+- Choosing at most one compatible engineering tweak without ruining attribution.
+- Protecting DoD.
+- Roles of Sprint Review and Retrospective.
+- Final post-pilot decision authority.
 
-### Bài tập 11 — Thử Kanban WIP và SLE
+### Exercise 11 — Kanban WIP and SLE Pilot
 
-Một nhóm hỗ trợ phần mềm nhận bug Standard, fixed-date requests và incident nghiêm trọng.
+A software maintenance group handles Standard bugs, fixed-date compliance tasks, and live critical incidents.
 
-Thiết kế một Definition of Workflow gồm:
+Draft a Definition of Workflow specifying:
 
-- Work item types, Start/Finish.
-- Cột/trạng thái thật.
-- WIP limit và blocked policy.
-- SLE có mức thời gian và phần trăm, nêu rõ nguồn.
-- Quy tắc expedite/incident.
-- Một báo cáo bảo vệ quyền người dùng.
-- Một cách kiểm tra liệu policy có thật sự được tuân thủ.
+- Work classes and Start/Finish bounds.
+- Real observable states.
+- WIP caps and blocked policy.
+- Grounded SLE phrasing with percentile, duration, units, and source.
+- Expedite/incident authority rules.
+- User-safety protection rule.
+- Compliance audit check confirming real policy adherence.
 
-### Bài tập 12 — Thử nghiệm kỹ thuật XP
+### Exercise 12 — Scoped XP Trial
 
-Có nhiều lỗi contract giữa API tiến độ và LMS. Đội muốn đồng thời áp dụng TDD, viết 200 integration tests mới, pairing và chuyển nhánh mã.
+Contract bugs repeatedly break between Progress APIs and the LMS. The team proposes simultaneously adopting full TDD, writing 200 new integration tests, mandatory pairing, and trunk-based branching.
 
-Hãy đề xuất **một thử nghiệm nhỏ hơn và dễ học hơn**, với primary metric, quality guardrails, thời gian quan sát và cách ghi nhận các thay đổi đồng thời nếu không thể tách.
+Design **a smaller, falsifiable starter experiment** specifying primary metric, quality guardrails, duration, and confound logging.
 
-### Bài tập 13 — Outcome người dùng và A/B
+### Exercise 13 — User-Facing A/B Outcome Trial
 
-Có hai phương án hiển thị nút Tiếp tục. Product Owner muốn chọn phương án giúp người học mở đúng bài nhanh hơn.
+The PO wants to test two placements for the Continue button to help learners resume lessons faster.
 
-Hãy thiết kế thí nghiệm:
+Design:
 
-1. Định nghĩa tác vụ thành công.
-2. Định nghĩa cohort và phân nhóm khi có thể.
-3. Đảm bảo cả hai biến thể đạt quyền truy cập và DoD.
-4. Chọn outcome chính và guardrails.
-5. Nêu tác động của learning effects, multi-device và người dùng quay lại.
-6. Xác định điều kiện dừng và cách công bố giới hạn mẫu.
+1. Clear task-success definition and denominator.
+2. Cohort scope and clean randomization mechanics.
+3. Ensuring both variants uphold permissions and DoD.
+4. Primary outcome plus safety guardrails.
+5. Learning effects, cross-device users, and return-visit caveats.
+6. Halt triggers and honest sample-limit disclosure.
 
-### Bài tập 14 — Kết quả âm nhưng vẫn học được
+### Exercise 14 — Valuable Learning From Negative Results
 
-Sau pilot, median Cycle Time không đổi, nhưng team phát hiện `Review` mất trung vị sáu ngày, nguyên nhân là chỉ một reviewer có quyền. Hãy viết:
+Post-pilot, median Cycle Time stayed flat, yet logs uncovered a 6-day median wait in `Review` driven by one sole authorized reviewer.
 
-- Giả thuyết nào chưa được ủng hộ?
-- Điều mới học được?
-- Thí nghiệm tiếp theo nên là gì?
-- Cần rủi ro/quyền nào được giữ?
-- Vì sao không nên gọi pilot ban đầu “thành công về tốc độ”?
+Specify:
 
-### Bài tập 15 — Thử nghiệm nhiều team
+- Which hypothesis lacked support?
+- What vital new insight emerged?
+- What logical next experiment follows?
+- Which security/approval boundaries must stay protected?
+- Why calling the initial pilot a "speed win" would mislead?
 
-Ba Scrum Teams cùng một sản phẩm có một Product Backlog và DoD chung. Một team thử giới hạn WIP nhưng cả ba dùng chung môi trường E2E và cùng reviewer bảo mật.
+### Exercise 15 — Multi-Team Shared Environment Trial
 
-Hãy đánh giá:
+Three Scrum Teams on one product share one Product Backlog and DoD. Team A pilots WIP limits while sharing one E2E staging env and one security reviewer with Teams B and C.
 
-- **Đơn vị can thiệp và đơn vị đo**.
-- Spillover/contamination.
-- Tại sao không nên kết luận kết quả team A đại diện mọi team.
-- Có thể thiết kế **staggered rollout** thế nào.
-- Những phụ thuộc nào cần giảm bằng kiến trúc hoặc kỹ năng.
-- Cách giữ Integrated Increment và chất lượng chung.
+Evaluate:
 
-### Bài tập 16 — Ràng buộc release theo tháng
+- **Units of intervention vs. measurement**.
+- Spillover / contamination risks.
+- Why Team A gains wouldn't directly generalize to B and C.
+- Designing a clean **staggered rollout**.
+- Architectural or cross-skilling investments cutting shared queues.
+- Keeping an Integrated Increment and shared DoD intact.
 
-Một hệ thống legacy có Increment Done thường xuyên nhưng production chỉ được deploy theo change window hàng tháng.
+### Exercise 16 — Monthly Production Release Gates
 
-Hãy thiết kế cách đo tách:
+A legacy platform reaches DoD regularly yet deploys strictly inside monthly production change windows.
+
+Separate instrumentation for:
 
 - Development Cycle Time.
 - Release queue age.
-- Lỗi tích hợp và migration.
-- Lead time tới người dùng.
-- Product outcome sau release.
+- Integration and migration defects.
+- Total lead time to users.
+- Post-release product outcomes.
 
-Vì sao **không được bỏ change approval hoặc dùng feature flags như lối đi vòng** chỉ vì mục tiêu thí nghiệm là nhanh hơn?
+Explain why **bypassing change approvals or misusing feature flags as workarounds** violates safety goals.
 
-### Bài tập 17 — Một báo cáo thí nghiệm một trang
+### Exercise 17 — Drafting a One-Page Brief
 
-Dựa trên dữ liệu mục 15–16, hãy viết bản báo cáo có đủ:
+Using Sections 15–16 data, write a complete brief covering problem, hypothesis, intervention, unit, baseline/pilot metrics, math, guardrails, outcomes, limitations, keep/adjust/stop call, next trial, owner, and review date — honoring methodological humility.
 
-- Vấn đề.
-- Giả thuyết và can thiệp.
-- Đơn vị thử, baseline/pilot.
-- Kết quả chính và phép tính.
-- Guardrails và outcome.
-- Những giới hạn có thể gây sai lệch.
-- Quyết định giữ/sửa/dừng.
-- Thử nghiệm tiếp theo, trách nhiệm và mốc xem lại.
+### Exercise 18 — Full Experiment Canvas Presentation
 
-Báo cáo cần **trung thực về mức độ chứng minh**, không dùng kết quả giả định để quảng bá một framework.
+Pick an authentic team pain point:
 
-### Bài tập 18 — Lập Experiment Canvas hoàn chỉnh
+- PBIs blocked over fuzzy acceptance criteria.
+- Chronic Review waits in one service.
+- Flaky CI inflating Verification queues.
+- Recurring post-release hotfixes.
+- Horizontal UI/backend/QA tickets missing user value.
 
-Chọn một vấn đề có thật hoặc một tình huống giả định khác, ví dụ:
+Populate Section 27's **Experiment Canvas** for a 5–10 minute walkthrough verifying: "If data contradicts our pet theory, will we honestly revise or drop it?"
 
-- PBI bị blocked vì acceptance criteria chưa rõ.
-- Review wait cao ở một module.
-- CI flaky làm queue Verification dài.
-- Nhiều bug được sửa lại sau release.
-- User story bị chia theo UI/backend/QA mà thiếu giá trị end-to-end.
+## 32. Reference Solutions and Self-Verification Guide
 
-Thiết kế **Experiment Canvas** theo mục 27 và thuyết minh trong khoảng 5–10 phút. Người đánh giá phải có thể trả lời: “Nếu dữ liệu cho thấy điều ngược dự đoán, chúng ta có thực sự dám điều chỉnh giả thuyết không?”
+### 32.1. Numerical Answers for Section 15
 
-## 32. Gợi ý đáp án và phương pháp tự kiểm
-
-### 32.1. Đáp án số học của ví dụ trước–sau
-
-| Phép đo | Baseline | Pilot |
+| Measure | Baseline | Pilot |
 | --- | ---: | ---: |
-| Số PBI Standard Finished | **12** | **16** |
-| Tổng Cycle Time | **190 ngày-item** | **144 ngày-item** |
-| Mean Cycle Time | **15,83 ngày** | **9,00 ngày** |
-| Median Cycle Time | **15,5 ngày** | **8,5 ngày** |
-| P85 nearest-rank | **21 ngày** | **12 ngày** |
-| Throughput (bốn tuần) | **12 item** | **16 item** |
-| Throughput bình quân | **3 item/tuần** | **4 item/tuần** |
-| WIP bình quân snapshot hằng ngày (giả định) | **7 item** | **5 item** |
-| Tỷ lệ tác vụ học viên hoàn tất trong mẫu | **38/50 = 76%** | **41/50 = 82%** |
+| Finished Standard PBIs | **12** | **16** |
+| Sum of Cycle Times | **190 item-days** | **144 item-days** |
+| Mean Cycle Time | **15.83 days** | **9.00 days** |
+| Median Cycle Time | **15.5 days** | **8.5 days** |
+| Nearest-rank P85 | **21 days** | **12 days** |
+| Four-week Throughput | **12 items** | **16 items** |
+| Mean Weekly Throughput | **3 items/wk** | **4 items/wk** |
+| Mean Daily WIP Snapshot (assumed) | **7 items** | **5 items** |
+| Sampled Learner Task Success | **38/50 = 76%** | **41/50 = 82%** |
 
-- Median giảm: `(15,5−8,5)/15,5 ≈ 45,2%`.
-- Throughput tăng: `(4−3)/3 ≈ 33,3%`.
-- WIP bình quân giảm: `(7−5)/7 ≈ 28,6%`.
-- Mean Cycle Time giảm: `(15,833−9)/15,833 ≈ 43,2%`.
-- P85 baseline: `ceil(0,85×12)=11` → item thứ 11 là **21 ngày**.
-- P85 pilot: `ceil(0,85×16)=14` → item thứ 14 là **12 ngày**.
-- Outcome task success tăng **6 điểm phần trăm**; khác biệt này **không thể gán chắc cho WIP limit**.
+- Median drop: `(15.5 − 8.5) / 15.5 ≈ 45.2%`.
+- Throughput lift: `(4 − 3) / 3 ≈ 33.3%`.
+- Mean WIP drop: `(7 − 5) / 7 ≈ 28.6%`.
+- Mean Cycle Time drop: `(15.833 − 9) / 15.833 ≈ 43.2%`.
+- Baseline P85: `ceil(0.85 × 12) = 11` → 11th item = **21 days**.
+- Pilot P85: `ceil(0.85 × 16) = 14` → 14th item = **12 days**.
+- Task success lifted **6 percentage points**; **cannot be attributed causally to WIP caps**.
 
-### 32.2. Đáp án Little’s Law
+### 32.2. Little's Law Check
 
 ```text
-Baseline giả định:
+Assumed Baseline:
 Average WIP ≈ 7
-Average throughput ≈ 3 item/tuần
+Average throughput ≈ 3 items/week
 
-Average Cycle Time theo Little's Law, nếu điều kiện phù hợp:
-7 / 3 = 2,333... tuần
-      ≈ 16,33 ngày lịch (quy ước tuần = 7 ngày)
+Implied Average Cycle Time under steady-state bounds:
+7 / 3 = 2.333... weeks
+      ≈ 16.33 calendar days (7-day weeks)
 
-Pilot giả định:
+Assumed Pilot:
 Average WIP ≈ 5
-Average throughput ≈ 4 item/tuần
+Average throughput ≈ 4 items/week
 
-5 / 4 = 1,25 tuần
-      = 8,75 ngày lịch
+5 / 4 = 1.25 weeks
+      = 8.75 calendar days
 ```
 
-Mean Cycle Time trong hai tập Completed items là khoảng **15,83** và **9,00 ngày**, không trùng tuyệt đối với 16,33 và 8,75. **Không phải lỗi cần “chỉnh số cho khớp”**: snapshot WIP được nêu xấp xỉ, cửa sổ ngắn, item có thể Start trước kỳ và Finish sau kỳ, hệ thống biến động. Muốn vận dụng Little’s Law nghiêm túc cần quan sát dữ liệu đầy đủ, nhất quán trên ranh giới và điều kiện phù hợp.
+Observed Finished sample means (**15.83** and **9.00 days**) land close yet never match 16.33 and 8.75 identically. **Do not "fudge numbers to match"**: daily WIP snapshots are rounded, periods are short, items cross boundary edges, and workflows fluctuate. Rigorous Little's Law validation demands long, clean, boundary-aligned stationary traces.
 
-### 32.3. Đáp án selection bias
+### 32.3. Selection Bias Solution
 
-- Baseline: 2 item 4 ngày + 8 item 12 ngày → median **12 ngày**.
-- Pilot: 8 item 4 ngày + 2 item 12 ngày → median **4 ngày**.
-- Từng loại vẫn giữ **4 ngày** hoặc **12 ngày**; không có cải thiện **bên trong loại**.
-- Median tổng giảm vì tỷ trọng item dễ tăng, không phải vì từng item được xử lý nhanh hơn.
+- Baseline: two 4-day items + eight 12-day items → median **12 days**.
+- Pilot: eight 4-day items + two 12-day items → median **4 days**.
+- Within-class durations stayed **4 days** and **12 days** — **zero intra-class improvement**.
+- Global median fell strictly from shifting easier ticket shares, not faster work.
 
-Cần báo cáo **mix công việc, loại item và phân phối theo nhóm**, đồng thời xem item đang WIP chưa Finish và các yếu tố biến động.
+Report **work mix, class shares, and stratified distributions**, alongside open WIP ages and operational shocks.
 
-### 32.4. Đáp án tình huống guardrail
+### 32.4. Broken Guardrail Decision
 
-Không công bố “thành công” khi có lỗi phân quyền nghiêm trọng. Cần **bảo vệ người dùng theo quy trình incident**, làm rõ test/DoD bị bỏ, rà lại dữ liệu có bị loại item khẩn không hợp lý và điều chỉnh/dừng can thiệp liên quan. **Tốc độ hoàn tất không được dùng để đánh đổi dữ liệu cá nhân**.
+Never claim "success" alongside an active production authorization breach. Contain **user exposure via incident response immediately**, audit bypassed DoD tests, reintegrate hidden expedites into workload visibility, and halt/fix any contributing workflow rule. **Never barter user data privacy for faster Cycle Times.**
 
-### 32.5. Khung đánh giá bài Experiment Canvas
+### 32.5. Experiment Canvas Self-Review Rubric
 
-Có thể tự chấm theo các tiêu chí, mỗi tiêu chí **0–2 điểm** để phản hồi học tập (không phải thang đánh giá chính thức của Agile):
+Rate each row **0–2 points** purely for design feedback (not an official Agile certification exam):
 
-| Tiêu chí | 0 điểm | 1 điểm | 2 điểm |
+| Criterion | 0 pts | 1 pt | 2 pts |
 | --- | --- | --- | --- |
-| **Vấn đề và giá trị** | Chỉ nêu tên framework | Có vấn đề nhưng thiếu người dùng/tác động | Có bằng chứng vấn đề và kết nối outcome |
-| **Giả thuyết** | Không thể bác bỏ | Có dự đoán nhưng mơ hồ | Có can thiệp, cơ chế, phép đo và điều kiện |
-| **Baseline và dữ liệu** | Không có | Có số nhưng định nghĩa thiếu | Ranh giới, cohort, nguồn và giới hạn rõ |
-| **Thiết kế so sánh** | Không nêu | Có before–after nhưng không xét bias | Nêu thiết kế đúng, bias và cách giảm thiểu |
-| **Guardrails** | Không có | Nêu chung chung | Chất lượng/an toàn và điều kiện dừng cụ thể |
-| **Quyết định** | Chỉ chốt “tốt/xấu” | Có ý định xem lại | Giữ/sửa/dừng, ai quyết định, mốc xem lại |
-| **Học và minh bạch** | Chỉ tìm chứng cứ ủng hộ | Có nêu hạn chế | Báo kết quả trái chiều, biến cố và bước tiếp |
+| **Problem & value** | Names framework only | Problem stated without user impact | Evidenced problem linked to user outcomes |
+| **Hypothesis** | Unfalsifiable slogan | Prediction remains vague | Clear intervention, mechanism, metrics, conditions |
+| **Baseline & hygiene** | Absent | Numbers lack clear definitions | Explicit bounds, cohorts, sources, limits |
+| **Comparison design** | Unspecified | Before–after ignoring bias | Well-matched design flagging biases & mitigations |
+| **Guardrails** | Absent | Generic safety talk | Concrete quality/security bars & stop triggers |
+| **Decision call** | Binary "good/bad" | Mentions checking later | Clear keep/adjust/stop rules, owners, review dates |
+| **Honesty & learning** | Hunts only confirming data | Mentions caveats lightly | Discloses adverse data, confounders, next experiments |
 
-Điểm tối đa trong thang minh họa là **14**. Mục đích chính là **phản hồi để cải thiện bản thiết kế**, không chạy theo điểm số.
+Max illustrative score: **14**. Focus solely on **sharpening experimental rigor**, never chasing points.
 
-## 33. Checklist trước, trong và sau thử nghiệm
+## 33. Pre-, Mid-, and Post-Trial Checklists
 
-### 33.1. Trước khi bắt đầu
+### 33.1. Before Launch
 
-- [ ] Vấn đề quan sát có bằng chứng và liên quan giá trị/người dùng.
-- [ ] Phân biệt triệu chứng với ít nhất một cơ chế giả định.
-- [ ] Có giả thuyết có thể bị bác bỏ.
-- [ ] Can thiệp được mô tả đủ cụ thể để team thực hiện giống nhau.
-- [ ] Đơn vị can thiệp và đơn vị đo không bị đánh đồng.
-- [ ] Có Product Goal, service objective hoặc rủi ro cần giảm rõ.
-- [ ] Biết những item/user nào thuộc phạm vi và ngoại lệ nào cần ghi.
-- [ ] Đã chọn thiết kế so sánh phù hợp năng lực và đạo đức.
-- [ ] Baseline có thời gian, ranh giới, nguồn dữ liệu và độ tin cậy.
-- [ ] Primary metric và supporting metrics được đặt trước.
-- [ ] DoD, bảo mật, quyền riêng tư, vận hành và rủi ro được bảo vệ.
-- [ ] Tiêu chí giữ/sửa/dừng và người có quyền ra quyết định rõ.
-- [ ] Có mốc review, người theo dõi và cơ chế báo cho stakeholder.
-- [ ] Không bắt người dùng chịu rủi ro vượt điều kiện cho phép để “thử”.
+- [ ] Problem grounded in evidence and tied to learner/system value.
+- [ ] Symptoms clearly separated from hypothesized mechanisms.
+- [ ] Falsifiable hypothesis documented upfront.
+- [ ] Intervention specified crisply enough for consistent execution.
+- [ ] Units of intervention and measurement kept distinct.
+- [ ] Linked Product Goal, service target, or risk clear.
+- [ ] Scope inclusion/exclusion rules explicit.
+- [ ] Ethical, feasible comparison design picked.
+- [ ] Baseline captures window, bounds, sources, and reliability notes.
+- [ ] Primary and supporting metrics locked upfront.
+- [ ] DoD, security, privacy, ops, and risk guardrails protected.
+- [ ] Keep/adjust/stop thresholds and decision owners named.
+- [ ] Checkpoints, metrics steward, and stakeholder brief cadence set.
+- [ ] Zero unapproved user risk introduced in the name of testing.
 
-### 33.2. Trong thời gian thử
+### 33.2. During Execution
 
-- [ ] Policy/can thiệp thực sự được thực hiện, không chỉ viết trên wiki.
-- [ ] Mọi work item đã Start chưa Finish vẫn được tính WIP.
-- [ ] Blocker và item già được thấy và có hành động.
-- [ ] Start/Finish, DoD và cách đếm item không đổi âm thầm.
-- [ ] Incident, thay đổi người/CI/release và biến cố quan trọng được ghi.
-- [ ] Những kiểm tra chất lượng bắt buộc vẫn đạt.
-- [ ] Người dùng/stakeholder có đường phản hồi phù hợp.
-- [ ] Không dùng số liệu để xếp hạng hoặc trừng phạt cá nhân.
-- [ ] Có cách xử lý khẩn khi guardrail bị phá.
-- [ ] Không điều chỉnh ngưỡng thành công sau khi thấy số mà không ghi rõ.
-- [ ] Những người liên quan có thể nêu giả thuyết trái chiều.
-- [ ] Có năng lực xử lý công việc thường và rủi ro khẩn mà không ép làm thêm giờ vô hạn.
+- [ ] Policy executed faithfully rather than sitting unread on wikis.
+- [ ] Every Started, unfinished work item stays counted in WIP.
+- [ ] Blockers and aging work remain visible and actively relieved.
+- [ ] Start/Finish bounds, DoD, and counting units stay steady.
+- [ ] Incidents, staffing/CI/release changes, and shocks logged cleanly.
+- [ ] Required quality/security gates keep passing green.
+- [ ] Learners and stakeholders maintain working feedback channels.
+- [ ] Zero metric-based personal grading or penalties.
+- [ ] Rapid halt path triggers immediately if guardrails break.
+- [ ] Success targets never shifted silently after viewing numbers.
+- [ ] Teammates feel safe surfacing rival hypotheses.
+- [ ] Sustainable pace preserved without chronic overtime.
 
-### 33.3. Khi phân tích
+### 33.3. During Analysis
 
-- [ ] Số item và khoảng thời gian của hai kỳ được nêu.
-- [ ] Mean/median/percentile có công thức/quy ước khi cần.
-- [ ] Có dữ liệu Work Item Age cho item chưa Finished.
-- [ ] Throughput và WIP dùng đúng ranh giới.
-- [ ] Có xem các loại công việc và kích thước/độ khó khác nhau.
-- [ ] Có ghi seasonality, staffing, CI changes và những cointerventions.
-- [ ] Có phân biệt hiệu quả flow với outcome người dùng.
-- [ ] Có dữ liệu quality guardrail, không chọn chỉ số đẹp.
-- [ ] Không tự diễn giải khác biệt trước–sau là nhân quả chắc chắn.
-- [ ] Không nhầm “không phát hiện lỗi” với “không có rủi ro”.
-- [ ] Đã nêu giới hạn, cỡ mẫu và tình huống khó khái quát hóa.
-- [ ] Những phân tích sau khi xem kết quả được đánh dấu exploratory.
+- [ ] Sample sizes and exact periods reported for both windows.
+- [ ] Means, medians, and percentiles note formulas cleanly.
+- [ ] Unfinished Work Item Age and end-of-period WIP disclosed.
+- [ ] Throughput and WIP respect consistent DoW bounds.
+- [ ] Work mix, sizing, and complexity shifts examined.
+- [ ] Seasonality, staffing, CI updates, and co-interventions logged.
+- [ ] Flow shifts clearly separated from user outcomes.
+- [ ] Full guardrail data published without cherry-picking.
+- [ ] Refuses declaring absolute isolated causation from simple before–after data.
+- [ ] Avoids equating "zero bugs logged" with "zero latent risk."
+- [ ] Sample limits and external validity boundaries stated openly.
+- [ ] Post-hoc slices marked clearly as exploratory.
 
-### 33.4. Sau khi ra quyết định
+### 33.4. After Decisions
 
-- [ ] Quyết định giữ/sửa/dừng/đo thêm có lý do và người chịu trách nhiệm.
-- [ ] Những policy mới được cập nhật vào working agreement/DoW khi phù hợp.
-- [ ] Những thí nghiệm không ủng hộ giả thuyết vẫn được ghi bài học.
-- [ ] Có giới hạn mở rộng pilot và điều kiện an toàn.
-- [ ] Cách tiếp tục đo không bị bỏ chỉ vì dashboard đẹp trong một tuần.
-- [ ] Có Product Backlog item hoặc hành động cụ thể cho phát hiện mới.
-- [ ] Dữ liệu nhạy cảm được xử lý theo chính sách.
-- [ ] Có kế hoạch xem lại nếu nhu cầu, kỹ năng hoặc sản phẩm thay đổi.
+- [ ] Keep/adjust/stop/extend decision carries rationale and owner.
+- [ ] Retained policies codified in team agreements / DoW cleanly.
+- [ ] Disproven hypotheses captured as valuable team lessons.
+- [ ] Pilot expansion bounded explicitly by safety conditions.
+- [ ] Ongoing tracking continues past a single rosy week.
+- [ ] Concrete backlog items or actions follow new discoveries.
+- [ ] Sensitive study records handled per data policy.
+- [ ] Re-evaluation trigger set for shifting skills, demand, or architecture.
 
-## 34. Các nguyên tắc ghi nhớ để thiết kế thử nghiệm đáng tin
+## 34. Twelve Principles for Credible Improvement Experiments
 
-1. **Bắt đầu từ người dùng hoặc vấn đề hệ thống**, không từ ý muốn triển khai một công cụ.
-2. **Nói rõ cơ chế**: vì sao thay đổi hành vi có thể tạo kết quả.
-3. **Giả thuyết phải có khả năng bị bác bỏ**; nếu mọi kết quả đều được gọi là thành công, đó chưa phải phép thử.
-4. **Baseline có định nghĩa và độ tin cậy** quan trọng hơn số liệu có nhiều chữ số thập phân.
-5. **Chọn chỉ số chính trước**; kết hợp flow, chất lượng, outcome và tính bền vững.
-6. **Giữ rào chắn an toàn**: không đánh đổi DoD, phân quyền, dữ liệu hay nghĩa vụ thực.
-7. **Đừng giấu hạng mục chưa Done**; chúng là bằng chứng về thời gian chờ hiện tại.
-8. **Phân biệt so sánh với nguyên nhân**; mô tả thiết kế và confounders rõ.
-9. **Báo kết quả trái chiều**; một pilot không đạt giả thuyết có thể giúp tiết kiệm nhiều công sức tương lai.
-10. **Ra quyết định theo ngữ cảnh**; giữ, điều chỉnh, dừng hoặc học thêm đều có thể đúng.
-11. **Ưu tiên thử nghiệm nhỏ, an toàn và có thể quan sát**, nhất là với hệ thống legacy hoặc release constraints.
-12. **Liên hệ Scrum, Kanban và XP theo nhu cầu thực**; không biến nghi thức thành mục tiêu.
+1. **Start from user pain or systemic flow problems**, never tool enthusiasm.
+2. **Trace the mechanism:** articulate *why* shifting habits yields results.
+3. **Ensure falsifiability:** if every outcome counts as victory, you aren't experimenting.
+4. **Cleanly defined baselines** beat precision to four decimal places.
+5. **Lock primary metrics upfront**; pair flow, quality, outcome, and sustainability signals.
+6. **Protect non-negotiable guardrails:** never trade DoD, authorization, data safety, or obligations.
+7. **Never hide unfinished WIP:** open aging cards prove current wait friction.
+8. **Separate correlation from causation:** disclose designs and confounders candidly.
+9. **Celebrate negative results honestly:** catching flawed policies early saves huge waste.
+10. **Decide contextually:** keeping, tuning, stopping, or gathering more data can all win.
+11. **Prefer small, reversible, observable trials**, especially around legacy and gated systems.
+12. **Blend Scrum, Kanban, and XP around real needs** without turning rituals into idols.
 
-## 35. Tổng kết
+## 35. Summary
 
-**Thiết kế một thử nghiệm cải tiến với cách kiểm chứng kết quả** là năng lực cốt lõi của một nhóm Agile trưởng thành. Nhóm không chỉ nêu ý tưởng “hãy làm khác đi”, mà còn biết **chỉ rõ vấn đề, viết giả thuyết, chọn can thiệp phù hợp, xác định đường cơ sở, đo lường có ranh giới, bảo vệ chất lượng và ra quyết định thận trọng**.
+**Designing verifiable improvement experiments** marks a hallmark of mature Agile engineering. Rather than tossing out vague wishes to "work differently," teams learn to **pinpoint real problems, craft falsifiable hypotheses, pick targeted interventions, lock baselines, measure within strict boundaries, uphold safety guardrails, and decide judiciously**.
 
-Trong tình huống xuyên suốt của nền tảng học trực tuyến, chính sách **giới hạn WIP Standard và ưu tiên hoàn tất** cho thấy những tín hiệu flow tích cực ở dữ liệu giả định: median Cycle Time từ **15,5 xuống 8,5 ngày**, throughput từ **3 lên 4 item/tuần** và WIP bình quân khoảng **7 xuống 5 item**. Nhưng một phép so sánh trước–sau ngắn **không chứng minh** chính sách ấy là nguyên nhân duy nhất. Phải xem mix công việc, item chưa Done, sự kiện đồng thời, phản hồi của nhóm và outcome người học.
+In our running LMS case, **capping Standard WIP and pulling finish-first** coincided with encouraging fictional flow signals: median Cycle Time falling from **15.5 to 8.5 days**, throughput rising from **3 to 4 items/week**, and average WIP dropping roughly **7 to 5 items**. Yet a brief before–after comparison **never proves isolated causation** — interpret alongside work mix, open unfinished WIP, parallel incidents, team feedback, and learner outcomes.
 
-**Scrum** cung cấp mục tiêu, Increment và nhịp kiểm tra–thích ứng; **Kanban** cung cấp ngôn ngữ quản lý dòng như WIP, Work Item Age, Cycle Time và SLE; **XP** giúp giảm rework bằng TDD, CI, pairing và refactoring. Thí nghiệm cải tiến có thể kết hợp những cách tiếp cận ấy khi phù hợp, nhưng không được bỏ **Definition of Done, an toàn dữ liệu hoặc quyền quyết định hợp lệ**.
+**Scrum** establishes goals, Increments, and inspect–adapt rhythm; **Kanban** equips flow visibility through WIP, Work Item Age, Cycle Time, and SLEs; **XP** cuts rework via TDD, CI, pairing, and refactoring. Improvement experiments blend these pragmatically while never eroding **Definition of Done, data protection, or legitimate decision authority**.
 
-Mục tiêu cuối không phải có một báo cáo trông thuyết phục. Mục tiêu là **học sớm, giảm lãng phí có bằng chứng, giữ chất lượng và tăng khả năng giao giá trị người dùng một cách bền vững**.
+The endgame is never producing slick executive slide decks — it is **learning early, eliminating evidenced waste, preserving rock-solid quality, and steadily lifting sustainable user value**.
 
-**Câu hỏi cần giữ sau mọi thử nghiệm:**
+**Carry these questions into every experiment:**
 
-> “Chúng ta đã dự đoán điều gì? Quan sát thấy điều gì? Điều gì có thể giải thích khác đi? Người dùng và chất lượng có tốt hơn không? Và nên thay đổi điều gì ở vòng tiếp theo?”
+> **"What did we predict? What did we actually observe? What else could explain the shift? Are users and quality truly better off? And what should we test next?"**
 
-## Tài liệu tham khảo
+## References
 
-1. [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — phản hồi sớm, giao phần mềm hoạt động và cải tiến liên tục.
-2. [The Scrum Guide](https://scrumguides.org/scrum-guide.html), bản tháng 11/2020 — empiricism, Scrum events, Product Goal, Sprint Goal, Increment và Definition of Done.
-3. [The Kanban Guide](https://kanbanguides.org/english/) — Definition of Workflow, Work in Progress, Work Item Age, Throughput, Cycle Time và Service Level Expectation.
-4. [Scrum.org — Kanban Guide for Scrum Teams](https://www.scrum.org/resources/kanban-guide-scrum-teams) — ứng dụng thực hành flow khi vẫn giữ cấu trúc Scrum.
-5. Kent Beck & Cynthia Andres, *Extreme Programming Explained: Embrace Change*, ấn bản 2 (2004) — TDD, pairing, CI, refactoring và phản hồi kỹ thuật nhanh.
-6. Daniel S. Vacanti, *Actionable Agile Metrics for Predictability: An Introduction* (2015) — đo lường, phân phối flow, aging WIP, CFD và khả năng dự báo.
-7. John D. C. Little, “A Proof for the Queuing Formula: L = λW”, *Operations Research* 9(3), 1961 — quan hệ trung bình giữa WIP, throughput và Cycle Time dưới điều kiện phù hợp.
-8. Donald G. Reinertsen, *The Principles of Product Development Flow: Second Generation Lean Product Development* (2009) — biến động, hàng chờ, WIP, batch size và kinh tế của dòng phát triển sản phẩm.
-9. Ron Kohavi, Diane Tang & Ya Xu, *Trustworthy Online Controlled Experiments: A Practical Guide to A/B Testing* (2020) — thiết kế, đo lường và các cạm bẫy của thử nghiệm online có đối chứng.
-10. William R. Shadish, Thomas D. Cook & Donald T. Campbell, *Experimental and Quasi-Experimental Designs for Generalized Causal Inference* (2002) — kiểm chứng nhân quả và các nguồn đe dọa tính hợp lệ.
-11. Eric Ries, *The Lean Startup* (2011) — vòng lặp build–measure–learn, giả thuyết và kiểm chứng giá trị.
-12. Alistair Croll & Benjamin Yoskovitz, *Lean Analytics* (2013) — lựa chọn chỉ số giúp ra quyết định dựa trên học hỏi sản phẩm.
-13. Nicole Forsgren, Jez Humble & Gene Kim, *Accelerate: The Science of Lean Software and DevOps* (2018) — đo hiệu quả giao phần mềm trong quan hệ với chất lượng và năng lực tổ chức.
-14. [DORA — DevOps Research and Assessment](https://dora.dev/) — những góc nhìn nghiên cứu về hiệu quả giao phần mềm, độ tin cậy và cải tiến tổ chức.
-15. [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — tích hợp thay đổi thường xuyên và phản hồi sớm từ tự động hóa.
-16. [NIST — Secure Software Development Framework](https://csrc.nist.gov/Projects/ssdf) — tham chiếu các thực hành phát triển an toàn để lựa chọn guardrails thích hợp theo trách nhiệm và rủi ro.
+1. [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — early feedback, working software, and continuous adaptation.
+2. [The Scrum Guide](https://scrumguides.org/scrum-guide.html), November 2020 edition — empiricism, Scrum events, Product Goal, Sprint Goal, Increment, and Definition of Done.
+3. [The Kanban Guide](https://kanbanguides.org/english/) — Definition of Workflow, Work in Progress, Work Item Age, Throughput, Cycle Time, and Service Level Expectation.
+4. [Scrum.org — Kanban Guide for Scrum Teams](https://www.scrum.org/resources/kanban-guide-scrum-teams) — layering flow practices seamlessly onto Scrum.
+5. Kent Beck & Cynthia Andres, *Extreme Programming Explained: Embrace Change*, 2nd ed. (2004) — TDD, pairing, CI, refactoring, and fast technical feedback.
+6. Daniel S. Vacanti, *Actionable Agile Metrics for Predictability: An Introduction* (2015) — flow measurement, distributions, aging WIP, CFDs, and forecasting.
+7. John D. C. Little, "A Proof for the Queuing Formula: L = λW", *Operations Research* 9(3), 1961 — Little's Law linking average WIP, throughput, and Cycle Time under stationary bounds.
+8. Donald G. Reinertsen, *The Principles of Product Development Flow: Second Generation Lean Product Development* (2009) — variability, queues, WIP, batch size, and flow economics.
+9. Ron Kohavi, Diane Tang & Ya Xu, *Trustworthy Online Controlled Experiments: A Practical Guide to A/B Testing* (2020) — rigorous design, telemetry, and pitfalls in online controlled experiments.
+10. William R. Shadish, Thomas D. Cook & Donald T. Campbell, *Experimental and Quasi-Experimental Designs for Generalized Causal Inference* (2002) — causal inference frameworks and validity threats.
+11. Eric Ries, *The Lean Startup* (2011) — build–measure–learn loops and validated product hypotheses.
+12. Alistair Croll & Benjamin Yoskovitz, *Lean Analytics* (2013) — actionable metric selection anchored in real learning.
+13. Nicole Forsgren, Jez Humble & Gene Kim, *Accelerate: The Science of Lean Software and DevOps* (2018) — software delivery performance alongside quality and organizational health.
+14. [DORA — DevOps Research and Assessment](https://dora.dev/) — empirical research on delivery reliability and continuous improvement.
+15. [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — frequent integration and rapid automated feedback.
+16. [NIST — Secure Software Development Framework](https://csrc.nist.gov/Projects/ssdf) — secure development practices guiding risk-appropriate guardrails.

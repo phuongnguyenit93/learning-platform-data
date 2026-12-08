@@ -1,73 +1,73 @@
-# Trình quản lý gói, phiên bản phụ thuộc và tệp khóa phiên bản
+# Package Managers, Dependency Versions, and Lockfiles
 
-Khi xây dựng phần mềm, lập trình viên hiếm khi viết mọi thứ từ đầu. Một ứng dụng có thể sử dụng thư viện xử lý ngày giờ, kiểm thử, kết nối cơ sở dữ liệu hoặc tạo giao diện. Việc tải các thư viện ấy về máy chỉ là bước đầu: dự án còn phải biết **cần gói nào, phiên bản nào, gói đó phụ thuộc vào những gói gì và làm sao để các máy cài đặt nhất quán**.
+When building software, programmers rarely write everything from scratch. An application may use libraries for date/time handling, testing, database connectivity, or user interfaces. Downloading those libraries to a machine is only the first step: the project must also know **which packages are needed, which versions, what those packages depend on, and how to ensure every machine installs consistently**.
 
-Ba khái niệm giúp giải quyết vấn đề này là **trình quản lý gói** (package manager), **ràng buộc phiên bản phụ thuộc** (dependency version constraint) và **tệp khóa phiên bản** (lockfile). Đây là kiến thức nền tảng khi thiết lập môi trường phát triển, làm việc nhóm, chạy kiểm thử và triển khai phần mềm.
+Three concepts solve this problem: **package managers**, **dependency version constraints**, and **lockfiles**. This is foundational knowledge when setting up development environments, working in teams, running tests, and deploying software.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Phân biệt gói, phụ thuộc trực tiếp, phụ thuộc gián tiếp và đồ thị phụ thuộc.
-- Đọc được khai báo phiên bản chính xác, khoảng phiên bản và cách dùng Semantic Versioning.
-- Giải thích vai trò khác nhau của tệp khai báo dự án và lockfile.
-- Thực hiện quy trình cài đặt, cập nhật và kiểm tra phụ thuộc phù hợp khi làm việc cá nhân, theo nhóm hoặc trên CI.
-- Nhận biết những giới hạn của lockfile đối với tính tái lập và bảo mật.
+- Distinguish packages, direct dependencies, transitive dependencies, and dependency graphs.
+- Read exact version declarations, version ranges, and how Semantic Versioning is used.
+- Explain the distinct roles of a project manifest file and a lockfile.
+- Follow an appropriate workflow for installing, updating, and auditing dependencies when working individually, in a team, or in CI.
+- Recognize the limitations of lockfiles with respect to reproducibility and security.
 
-## 1. Gói phần mềm và trình quản lý gói
+## 1. Software packages and package managers
 
-**Gói phần mềm** (package) là một đơn vị có thể phân phối để dự án khác sử dụng. Tùy hệ sinh thái, gói có thể chứa mã nguồn, mã đã biên dịch, thông tin phiên bản, danh sách phụ thuộc, công cụ dòng lệnh hoặc tài nguyên đi kèm.
+A **software package** is a distributable unit that other projects can consume. Depending on the ecosystem, a package can contain source code, compiled code, version metadata, a dependency list, command-line tools, or accompanying assets.
 
-**Trình quản lý gói** là công cụ giúp ứng dụng tìm, tải, cài đặt và quản lý các gói cần thiết. Thông thường, nó đảm nhiệm nhiều bước liên quan:
+A **package manager** is a tool that helps an application locate, download, install, and manage required packages. Typically, it handles several related steps:
 
-1. Đọc tệp khai báo để biết dự án yêu cầu những gói nào.
-2. Tìm các phiên bản thỏa mãn ràng buộc của dự án và các gói liên quan.
-3. Xây dựng đồ thị phụ thuộc, tải gói từ nguồn được cấu hình và kiểm tra siêu dữ liệu liên quan.
-4. Đưa gói vào môi trường cài đặt hoặc bộ nhớ đệm để chương trình có thể sử dụng.
-5. Ghi hoặc đọc thông tin phiên bản đã chọn trong lockfile nếu hệ sinh thái hỗ trợ.
+1. Read the manifest file to learn which packages the project requires.
+2. Find versions satisfying constraints of the project and related packages.
+3. Build the dependency graph, download packages from configured registries, and verify relevant metadata.
+4. Place packages into the installation environment or cache so the program can use them.
+5. Write or read selected version information in a lockfile if the ecosystem supports one.
 
-Một vài ví dụ phổ biến:
+A few common examples:
 
-| Hệ sinh thái | Công cụ | Tệp khai báo thường gặp | Cách khóa phiên bản thường gặp |
+| Ecosystem | Tool | Common manifest file | Common lockfile mechanism |
 | --- | --- | --- | --- |
 | JavaScript / Node.js | npm | `package.json` | `package-lock.json` |
 | JavaScript / Node.js | pnpm | `package.json` | `pnpm-lock.yaml` |
 | JavaScript / Node.js | Yarn | `package.json` | `yarn.lock` |
-| Python | uv, Poetry hoặc pip | `pyproject.toml` hoặc `requirements.txt` | `uv.lock`, `poetry.lock` hoặc danh sách phiên bản cố định |
+| Python | uv, Poetry, or pip | `pyproject.toml` or `requirements.txt` | `uv.lock`, `poetry.lock`, or pinned version lists |
 | Rust | Cargo | `Cargo.toml` | `Cargo.lock` |
-| Java | Maven, Gradle | `pom.xml` hoặc tệp cấu hình Gradle | Cơ chế cố định/khóa phụ thuộc tùy cấu hình công cụ |
+| Java | Maven, Gradle | `pom.xml` or Gradle build configs | Dependency pinning/locking mechanisms depending on tool config |
 
-Các công cụ trên cùng giải quyết bài toán quản lý phụ thuộc, nhưng **cú pháp phiên bản, thuật toán giải quyết phụ thuộc và định dạng lockfile không nhất thiết tương đương**. Khi chuyển hệ sinh thái, phải đọc quy ước của công cụ đang dùng.
+These tools solve the same dependency-management problem, yet **version syntax, dependency resolution algorithms, and lockfile formats are not necessarily equivalent**. When switching ecosystems, read the conventions of the specific tool in use.
 
-### 1.1. Phụ thuộc trực tiếp và gián tiếp
+### 1.1. Direct and transitive dependencies
 
-Giả sử ứng dụng `shop-app` sử dụng thư viện `web-framework`; thư viện này lại cần `http-parser` và `logger`:
+Suppose the application `shop-app` uses `web-framework`, which in turn requires `http-parser` and `logger`:
 
 ~~~text
 shop-app
-└── web-framework@2.3.1       (phụ thuộc trực tiếp của ứng dụng)
-    ├── http-parser@1.5.0     (phụ thuộc gián tiếp)
-    └── logger@3.2.4          (phụ thuộc gián tiếp)
+└── web-framework@2.3.1       (direct dependency of the application)
+    ├── http-parser@1.5.0     (transitive dependency)
+    └── logger@3.2.4          (transitive dependency)
 ~~~
 
-- **Phụ thuộc trực tiếp** (direct dependency): gói mà dự án khai báo mình sử dụng.
-- **Phụ thuộc gián tiếp / bắc cầu** (transitive dependency): gói được yêu cầu bởi một phụ thuộc khác.
-- **Đồ thị phụ thuộc** (dependency graph): tập hợp các gói và quan hệ “gói A cần gói B”.
+- **Direct dependency**: a package that the project explicitly declares it uses.
+- **Indirect / transitive dependency**: a package required by another dependency.
+- **Dependency graph**: the collection of packages and "package A needs package B" relationships.
 
-Ngay cả dự án chỉ khai báo vài thư viện cũng có thể cài đặt hàng chục hoặc hàng trăm gói gián tiếp. Vì thế, việc chỉ ghi nhớ các thư viện mà lập trình viên tự thêm vào không đủ để khôi phục toàn bộ môi trường.
+Even a project declaring only a handful of libraries can install dozens or hundreds of transitive packages. Therefore, merely remembering the libraries a developer personally added is not enough to restore the entire environment.
 
-### 1.2. Phụ thuộc chạy chương trình và phụ thuộc phát triển
+### 1.2. Runtime dependencies and development dependencies
 
-Trong một dự án Node.js:
+In a Node.js project:
 
-- `dependencies` thường chứa những gói cần để ứng dụng vận hành.
-- `devDependencies` thường chứa công cụ dùng khi phát triển, chẳng hạn trình kiểm thử, linter hoặc công cụ đóng gói.
+- `dependencies` typically holds packages needed for the application to run.
+- `devDependencies` typically holds tools used during development, such as test runners, linters, or bundlers.
 
-Một số hệ sinh thái còn có **peer dependency** (gói tích hợp mong đợi ứng dụng cung cấp phiên bản tương thích) và **optional dependency** (có thể bỏ qua trong những điều kiện nhất định). Cần phân loại đúng để giảm gói cài đặt không cần thiết và tránh lỗi về phiên bản.
+Some ecosystems also have **peer dependencies** (an integrating package expects the host application to provide a compatible version) and **optional dependencies** (which may be skipped under certain conditions). Categorizing properly reduces unnecessary package installs and prevents version errors.
 
-## 2. Tệp khai báo: dự án cần những gì?
+## 2. Manifest files: what does the project need?
 
-**Tệp khai báo phụ thuộc** (manifest) ghi những yêu cầu mà người phát triển chủ động đặt ra. Nó trả lời câu hỏi: “Dự án này chấp nhận dùng những gói nào và trong khoảng phiên bản nào?”
+A **dependency manifest** records the requirements developers intentionally specify. It answers the question: "Which packages and version ranges does this project accept?"
 
-Ví dụ một phần của `package.json`:
+Excerpt from a `package.json`:
 
 ~~~json
 {
@@ -86,112 +86,112 @@ Ví dụ một phần của `package.json`:
 }
 ~~~
 
-Ví dụ trên mô tả **yêu cầu**: ứng dụng dùng `lodash` ở nhánh phiên bản 4.x đáp ứng `^4.17.21`, còn `eslint` phục vụ phát triển. Nó chưa mô tả toàn bộ các gói gián tiếp cũng như phiên bản thực sự được chọn ở một lần cài đặt.
+This example describes **requirements**: the application uses `lodash` in the 4.x branch satisfying `^4.17.21`, and `eslint` for development. It does not yet list all transitive packages or the exact versions resolved during a specific install.
 
-Tệp khai báo và mã nguồn thường được lưu trong hệ thống quản lý phiên bản như Git, để những người cùng làm việc nhìn thấy và thảo luận mọi thay đổi phụ thuộc.
+Manifests and source code are normally stored in a version control system like Git so collaborators can view and discuss every dependency change.
 
-## 3. Phiên bản và quy tắc chọn phiên bản
+## 3. Versions and version selection rules
 
-Một cách biểu diễn thông dụng là **Semantic Versioning (SemVer)**:
+A widely used representation is **Semantic Versioning (SemVer)**:
 
 ~~~text
 MAJOR.MINOR.PATCH
   2  .  4  .  1
 ~~~
 
-Theo ý nghĩa mà SemVer quy định đối với một giao diện công khai:
+Under the semantics SemVer defines for a public API:
 
-- **MAJOR** tăng khi có thay đổi không tương thích ngược.
-- **MINOR** tăng khi thêm chức năng tương thích ngược.
-- **PATCH** tăng khi sửa lỗi tương thích ngược.
+- **MAJOR** increments for backward-incompatible changes.
+- **MINOR** increments when adding backward-compatible functionality.
+- **PATCH** increments for backward-compatible bug fixes.
 
-Ví dụ `2.4.1` có major = 2, minor = 4, patch = 1. Đây là **quy ước công bố của nhà phát hành**, không phải bằng chứng tuyệt đối rằng một bản nâng cấp sẽ không gây lỗi. Ngoài ra còn có phiên bản tiền phát hành như `2.5.0-beta.1`.
+For example, `2.4.1` has major = 2, minor = 4, patch = 1. This is a **publisher-declared convention**, not an absolute proof that an upgrade will never introduce bugs. Pre-release versions also exist, such as `2.5.0-beta.1`.
 
-### 3.1. Phiên bản chính xác và khoảng phiên bản
+### 3.1. Exact versions and version ranges
 
-Trong cú pháp ràng buộc thường dùng với npm, có thể gặp:
+In npm's common constraint syntax, you may encounter:
 
-| Khai báo | Ý nghĩa với phiên bản 1.x | Hệ quả |
+| Declaration | Meaning for 1.x versions | Consequence |
 | --- | --- | --- |
-| `1.4.2` | Chỉ chấp nhận `1.4.2` | Ít biến động hơn khi giải quyết lại phụ thuộc |
-| `^1.4.2` | `>=1.4.2` và `<2.0.0` | Cho phép nâng minor và patch |
-| `~1.4.2` | `>=1.4.2` và `<1.5.0` | Cho phép nâng patch trong nhánh 1.4 |
-| `>=1.4.2 <2.0.0` | Khoảng phiên bản được chỉ rõ | Linh hoạt, phải hiểu cả hai biên |
-| `*` | Không giới hạn cụ thể | Dễ nhận phiên bản mới ngoài dự kiến |
+| `1.4.2` | Accepts only `1.4.2` | Less churn when re-resolving dependencies |
+| `^1.4.2` | `>=1.4.2` and `<2.0.0` | Allows minor and patch upgrades |
+| `~1.4.2` | `>=1.4.2` and `<1.5.0` | Allows patch upgrades within 1.4 |
+| `>=1.4.2 <2.0.0` | Explicit version range | Flexible; requires understanding both bounds |
+| `*` | No specific restriction | Likely to pull unexpected new versions |
 
-**Lưu ý về phiên bản 0.x:** Với npm, `^0.2.3` cho phép từ `0.2.3` đến trước `0.3.0`, không có nghĩa là mọi phiên bản `0.x` đều được chấp nhận. Một số hệ sinh thái khác dùng cú pháp hoặc quy tắc khác.
+**Note on 0.x versions:** In npm, `^0.2.3` allows from `0.2.3` up to before `0.3.0`; it does not mean every `0.x` version is accepted. Some other ecosystems use different syntax or rules.
 
-Có hai quyết định riêng biệt:
+There are two separate decisions:
 
-1. **Ràng buộc** xác định những phiên bản *được phép* sử dụng.
-2. **Bộ giải quyết phụ thuộc** (dependency resolver) chọn một phiên bản cụ thể thỏa mãn các ràng buộc của toàn đồ thị tại thời điểm giải quyết.
+1. **Constraints** define which versions are *permitted*.
+2. The **dependency resolver** picks one concrete version satisfying all constraints across the graph at resolution time.
 
-Chẳng hạn, `^1.4.2` có thể cho phép cả `1.4.2` lẫn `1.7.0`. Nếu hai lần giải quyết xảy ra khi các phiên bản có sẵn khác nhau, chúng có thể chọn ra kết quả khác nhau. Đây là lý do dự án thường cần thêm lockfile.
+For example, `^1.4.2` may permit both `1.4.2` and `1.7.0`. If two resolutions occur when different versions are available, they can pick different results. That is why projects usually need a lockfile as well.
 
-### 3.2. Xung đột phiên bản
+### 3.2. Version conflicts
 
-Giả sử hai thư viện có yêu cầu:
+Suppose two libraries have conflicting requirements:
 
 ~~~text
-ứng-dụng
-├── thư-viện-A
-│   └── bộ-tiện-ích: ^1.0.0
-└── thư-viện-B
-    └── bộ-tiện-ích: ^2.0.0
+app
+├── library-A
+│   └── utility-lib: ^1.0.0
+└── library-B
+    └── utility-lib: ^2.0.0
 ~~~
 
-Hai khoảng `^1.0.0` và `^2.0.0` không giao nhau. Tùy trình quản lý gói và mô hình nạp thư viện, công cụ có thể cài song song hai phiên bản, yêu cầu người phát triển điều chỉnh phụ thuộc hoặc báo lỗi không giải được xung đột. **Lockfile chỉ ghi lại một kết quả hợp lệ đã được giải quyết; nó không biến hai yêu cầu mâu thuẫn thành tương thích.**
+The two ranges `^1.0.0` and `^2.0.0` do not overlap. Depending on the package manager and module-loading model, the tool may install both versions side by side, require the developer to adjust dependencies, or report an unresolvable conflict. **A lockfile only records one valid resolved outcome; it cannot make two contradictory requirements compatible.**
 
-## 4. Lockfile: môi trường đã chọn những gì?
+## 4. Lockfiles: what did the environment actually choose?
 
-Nếu manifest diễn tả “dự án chấp nhận những gì”, **lockfile** ghi “bộ giải quyết đã chọn những gì” cho một đồ thị phụ thuộc cụ thể.
+While the manifest expresses "what the project accepts," the **lockfile** records "what the resolver selected" for a concrete dependency graph.
 
-Trong npm, `package-lock.json` thường ghi:
+In npm, `package-lock.json` typically records:
 
-- Tên và phiên bản cụ thể của các gói trực tiếp và gián tiếp.
-- Quan hệ phụ thuộc giữa các gói.
-- Thông tin nguồn tải và dữ liệu kiểm tra tính toàn vẹn khi có.
-- Một số siêu dữ liệu phục vụ quá trình cài đặt.
+- Exact names and versions of direct and transitive packages.
+- Dependency relationships among packages.
+- Download source info and integrity verification hashes when available.
+- Installation metadata.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 Manifest:
   web-framework: ^2.3.0
 
-Lần giải quyết đã khóa:
+Locked resolution:
   web-framework: 2.4.1
   ├── http-parser: 1.5.0
   └── logger: 3.2.4
 ~~~
 
-Nếu sau đó `web-framework@2.5.0` được xuất bản, ràng buộc `^2.3.0` có thể chấp nhận bản mới. Tuy nhiên, khi dùng lockfile hiện có và cách cài đặt tôn trọng khóa phiên bản, môi trường vẫn lấy các phiên bản đã khóa thay vì tự ý chuyển sang `2.5.0`.
+If `web-framework@2.5.0` is published later, the `^2.3.0` constraint could accept the new release. However, when installing with the existing lockfile and a lock-respecting install command, the environment still uses the locked versions instead of jumping to `2.5.0` unannounced.
 
-### 4.1. Vì sao cần khóa cả phụ thuộc gián tiếp?
+### 4.1. Why lock transitive dependencies too?
 
-Giả sử nhóm chỉ cố định phiên bản `web-framework`, nhưng `web-framework` cho phép `logger@^3.0.0`. Người A cài hôm thứ Hai và nhận `logger@3.1.0`; người B cài hôm thứ Sáu và nhận `logger@3.2.0`. Họ có thể chạy khác nhau dù cùng một tệp khai báo.
+Suppose a team pins `web-framework`, yet `web-framework` allows `logger@^3.0.0`. Person A installs on Monday and gets `logger@3.1.0`; person B installs on Friday and gets `logger@3.2.0`. They can behave differently despite having the exact same manifest file.
 
-Lockfile lưu cả lựa chọn cho `logger`, giúp tránh sự khác biệt kiểu này khi những người trong nhóm hoặc hệ thống CI cài lại dự án từ cùng một trạng thái.
+The lockfile records the choice for `logger` as well, preventing this kind of drift when teammates or CI systems reinstall the project from the same state.
 
-### 4.2. Manifest và lockfile không thay thế nhau
+### 4.2. Manifests and lockfiles do not replace each other
 
-| Câu hỏi | Manifest | Lockfile |
+| Question | Manifest | Lockfile |
 | --- | --- | --- |
-| Dự án muốn dùng gói nào? | Khai báo trực tiếp | Phản ánh kết quả |
-| Cho phép nâng cấp trong khoảng nào? | Quy định ràng buộc | Ghi phiên bản hiện đã chọn |
-| Gói gián tiếp nào thực sự được chọn? | Thường không liệt kê hết | Thường lưu đầy đủ |
-| Ai thường chủ động chỉnh sửa? | Người phát triển hoặc lệnh quản lý gói | Công cụ quản lý gói |
-| Có nên quản lý trong Git? | Có | Thường có, tùy loại dự án và hệ sinh thái |
+| Which packages does the project want to use? | Directly declared | Reflects the outcome |
+| Within what range are upgrades allowed? | Specifies constraints | Records currently selected versions |
+| Which transitive packages were actually chosen? | Usually not fully listed | Usually stored in full |
+| Who usually edits it intentionally? | Developers or package manager commands | Package manager tool |
+| Should it be tracked in Git? | Yes | Usually yes, depending on project type and ecosystem |
 
-Một dự án ứng dụng thường đưa cả manifest và lockfile vào Git để mọi thành viên dùng cùng tập phiên bản đã chọn. Với một **thư viện được xuất bản để dự án khác cài đặt**, quy tắc có thể khác: lockfile của thư viện hữu ích cho kiểm thử và phát triển chính thư viện, nhưng không nhất thiết quyết định đồ thị phụ thuộc của ứng dụng tiêu thụ thư viện đó.
+An application project normally tracks both the manifest and lockfile in Git so all contributors use the same resolved versions. For a **library published for other projects to install**, conventions can differ: the library's lockfile helps test and develop the library itself, yet does not dictate the dependency graph of downstream applications consuming that library.
 
-**Không nên sửa lockfile bằng tay** chỉ để đổi chuỗi phiên bản. Làm vậy có thể khiến đồ thị phụ thuộc, siêu dữ liệu nguồn hoặc thông tin toàn vẹn không khớp. Hãy dùng công cụ quản lý gói để tạo lại kết quả giải quyết, rồi xem phần thay đổi trong Git.
+**Never edit a lockfile by hand** merely to change a version string. Doing so can cause dependency graphs, registry metadata, or integrity hashes to mismatch. Use the package manager to regenerate the resolution, then review the diff in Git.
 
-## 5. Quy trình minh họa bằng npm
+## 5. Illustrative workflow with npm
 
-Các lệnh sau là ví dụ dành cho một môi trường đã cài Node.js và npm. Không cần dùng đúng tên thư mục; điều quan trọng là hiểu mỗi thao tác thay đổi trạng thái phụ thuộc như thế nào.
+The following commands are examples for an environment with Node.js and npm installed. Exact directory names do not matter; what matters is understanding how each action changes dependency state.
 
-### 5.1. Tạo dự án và thêm gói
+### 5.1. Creating a project and adding packages
 
 ~~~bash
 mkdir dependency-demo
@@ -201,7 +201,7 @@ npm install lodash
 npm install --save-dev eslint
 ~~~
 
-Sau đó, thư mục thường có cấu trúc:
+Afterward, the directory typically has the layout:
 
 ~~~text
 dependency-demo/
@@ -210,45 +210,45 @@ dependency-demo/
 └── node_modules/
 ~~~
 
-- `package.json` là nơi khai báo phụ thuộc trực tiếp và thông tin dự án.
-- `package-lock.json` ghi lại kết quả giải quyết phiên bản.
-- `node_modules/` chứa các gói đã được cài vào môi trường cục bộ; thư mục này thường không được đưa vào Git.
+- `package.json` declares direct dependencies and project info.
+- `package-lock.json` records the resolved versions.
+- `node_modules/` holds installed packages in the local environment; this directory is normally excluded from Git.
 
-Lệnh `npm install <tên-gói>` thêm hoặc cập nhật phụ thuộc và có thể thay đổi cả manifest lẫn lockfile. Tham số `--save-dev` ghi gói vào nhóm phụ thuộc phát triển.
+Running `npm install <package-name>` adds or updates dependencies and can modify both the manifest and lockfile. The `--save-dev` flag records the package under development dependencies.
 
-### 5.2. Đồng bộ cài đặt trong nhóm và trên CI
+### 5.2. Synchronizing installs in a team and on CI
 
-Sau khi một người đã tạo và lưu `package.json` cùng `package-lock.json`, người khác nhận mã nguồn từ Git có thể chạy:
+Once one contributor has created and committed `package.json` and `package-lock.json`, another contributor pulling the code from Git can run:
 
 ~~~bash
 npm ci
 ~~~
 
-Với npm, `npm ci` yêu cầu lockfile phù hợp với manifest, thực hiện cài đặt sạch theo lockfile và không tự sửa các tệp khai báo/khóa để giải quyết lại phiên bản. Lệnh này phù hợp cho CI và các bước kiểm thử cần tính nhất quán.
+In npm, `npm ci` requires the lockfile to match the manifest, performs a clean install strictly from the lockfile, and does not modify manifest/lock files to re-resolve versions. This command suits CI and testing steps requiring consistency.
 
-Ngược lại, `npm install` phù hợp khi thêm, bỏ, thay đổi hoặc đồng bộ phụ thuộc trong quá trình phát triển; trong các tình huống cần thiết, nó có thể cập nhật lockfile.
+Conversely, `npm install` is appropriate when adding, removing, changing, or syncing dependencies during development; where needed, it can update the lockfile.
 
-Quy trình làm việc nhóm điển hình:
+Typical team workflow:
 
 ~~~text
-Lập trình viên thay đổi phụ thuộc
+Developer changes dependencies
         ↓
-Chạy công cụ để cập nhật manifest và lockfile
+Run tool to update manifest and lockfile
         ↓
-Xem Git diff + chạy kiểm thử
+Review Git diff + run tests
         ↓
-Commit cả các tệp khai báo/khóa có liên quan
+Commit relevant manifest and lockfiles
         ↓
-CI lấy mã nguồn và chạy npm ci
+CI checks out code and runs npm ci
         ↓
-CI chạy build, test và các bước kiểm tra của dự án
+CI runs build, tests, and project checks
 ~~~
 
-Nếu chỉ commit `package.json` mà bỏ quên lockfile đã thay đổi, máy khác hoặc CI có thể lỗi do hai tệp không đồng bộ, hoặc không nhận đúng tập phiên bản mà người phát triển vừa kiểm thử.
+If you commit `package.json` while forgetting the updated lockfile, other machines or CI may fail because the two files are out of sync, or fail to receive the exact package versions the developer tested.
 
-### 5.3. Cập nhật phụ thuộc có kiểm soát
+### 5.3. Updating dependencies in a controlled way
 
-Một số lệnh thường dùng:
+Commonly used commands:
 
 ~~~bash
 npm ls --depth=0
@@ -257,76 +257,76 @@ npm update
 npm audit
 ~~~
 
-- `npm ls --depth=0` hiển thị các gói cấp cao đang được cài đặt.
-- `npm outdated` giúp nhận biết gói có phiên bản mới hơn theo thông tin registry.
-- `npm update` cập nhật các gói phù hợp với ràng buộc đang khai báo; cần xem thay đổi thực tế trong manifest/lockfile.
-- `npm audit` kiểm tra cảnh báo lỗ hổng đã biết dựa trên dữ liệu mà npm có thể truy cập; kết quả cần được đánh giá, không phải mọi cảnh báo đều có cùng mức ảnh hưởng.
+- `npm ls --depth=0` displays top-level installed packages.
+- `npm outdated` helps spot packages with newer versions available in the registry.
+- `npm update` updates packages within declared constraints; inspect actual changes in manifest/lockfile.
+- `npm audit` checks known vulnerability advisories accessible to npm; results must be evaluated, as not every alert carries the same real-world impact.
 
-Một cách cập nhật thận trọng là chọn gói cần nâng, xem ghi chú phát hành, dùng trình quản lý gói cập nhật, đọc Git diff của lockfile, chạy kiểm thử và kiểm tra ứng dụng hoạt động đúng ở những luồng quan trọng. Đối với thay đổi major, thường phải xem xét sửa mã nguồn.
+A careful update workflow picks the target package, checks release notes, updates with the package manager, inspects the lockfile Git diff, runs tests, and verifies key application flows. Major upgrades often require reviewing and updating source code.
 
-## 6. Tại sao dùng cùng lockfile vẫn có thể cho kết quả khác?
+## 6. Why can using the same lockfile still produce different results?
 
-Lockfile **giúp cải thiện tính tái lập** (reproducibility) nhưng không một mình bảo đảm hai môi trường hoạt động giống hệt nhau. Kết quả còn phụ thuộc vào các yếu tố khác:
+A lockfile **improves reproducibility** but does not by itself guarantee two environments behave identically. Outcomes also depend on other factors:
 
-| Yếu tố khác biệt | Ví dụ ảnh hưởng | Cách giảm rủi ro |
+| Varying factor | Example impact | How to reduce risk |
 | --- | --- | --- |
-| Phiên bản runtime và công cụ | Hai phiên bản Node.js hoặc npm xử lý một tình huống khác nhau | Quy định và đồng bộ phiên bản công cụ |
-| Hệ điều hành và kiến trúc CPU | Gói có mã native hoặc phụ thuộc tùy nền tảng | Kiểm thử trên nền tảng đích, dùng image phù hợp |
-| Biến môi trường và cấu hình | Thiếu biến môi trường, khác cấu hình mạng hoặc registry | Quản lý cấu hình rõ ràng, kiểm tra trong CI |
-| Tập lệnh cài đặt và build | Script tải hoặc tạo thêm tệp khi cài | Kiểm soát script, công cụ build và nguồn tải |
-| Nguồn gói thay đổi hoặc không truy cập được | Registry, artifact hoặc mirror bị lỗi | Dùng nguồn đáng tin cậy, bộ nhớ đệm phù hợp |
+| Runtime and tool versions | Two versions of Node.js or npm handle an edge case differently | Specify and align tool versions |
+| Operating system and CPU architecture | Packages with native code or platform-specific dependencies | Test on target platforms, use matching images |
+| Environment variables and config | Missing env vars, different network or registry config | Manage config explicitly, verify in CI |
+| Install and build scripts | Scripts downloading or generating extra files during install | Control scripts, build tools, and download sources |
+| Package sources change or become unreachable | Broken registry, artifact, or mirror | Use trusted sources and appropriate caches |
 
-Ngoài ra, lockfile khác nhau về mức độ bảo đảm. Một số hệ sinh thái lưu thông tin kiểm tra toàn vẹn của artifact; một số cần cơ chế bổ sung để khóa hash, nguồn tải hoặc môi trường thực thi. Muốn đạt mức tái lập cao hơn, cần **khóa phiên bản runtime/công cụ, quy định môi trường build và kiểm soát đầu vào bên ngoài**.
+Furthermore, lockfiles vary in what they guarantee. Some ecosystems store artifact integrity checksums; others require extra mechanisms to pin hashes, download sources, or execution environments. To achieve higher reproducibility, **pin runtime/tool versions, define the build environment, and control external inputs**.
 
-Đặc biệt, **khóa phiên bản không đồng nghĩa với an toàn bảo mật**. Một phiên bản được khóa có thể chứa lỗ hổng chưa được phát hiện hoặc mới được công bố. Không nên “đóng băng mãi mãi”; phải có lịch đánh giá và cập nhật phụ thuộc.
+In particular, **locking versions does not mean security safety**. A locked version may contain undiscovered or newly disclosed vulnerabilities. Do not "freeze forever"; maintain a schedule for reviewing and updating dependencies.
 
-## 7. Liên hệ với Python, Rust và Java
+## 7. Connections to Python, Rust, and Java
 
-Cùng một nguyên tắc quản lý phụ thuộc có những biểu hiện khác nhau:
+The same dependency-management principles take different forms across ecosystems:
 
-**Python.** Dự án có thể khai báo các phụ thuộc trong `pyproject.toml`; công cụ như uv hoặc Poetry có lockfile riêng. Với pip, `requirements.txt` có thể chứa phiên bản được cố định, chẳng hạn `requests==2.32.3`. Tuy nhiên, một danh sách do `pip freeze` tạo ra chỉ ghi trạng thái gói đang cài trong môi trường hiện tại; nó không tự động thể hiện toàn bộ ý định khai báo, nguồn tải hay bảo đảm khóa hash. Không nên coi mọi tệp `requirements.txt` đều tương đương một lockfile đầy đủ.
+**Python.** Projects can declare dependencies in `pyproject.toml`; tools like uv or Poetry maintain their own lockfiles. With pip, `requirements.txt` can contain pinned versions such as `requests==2.32.3`. However, a list produced by `pip freeze` only snapshots packages currently installed in the active environment; it does not automatically express original declared intent, download sources, or full hash-locking guarantees. Do not assume every `requirements.txt` is equivalent to a full lockfile.
 
-**Rust.** `Cargo.toml` khai báo phụ thuộc và ràng buộc phiên bản; `Cargo.lock` lưu các phiên bản đã được Cargo giải quyết. Ứng dụng thường lưu `Cargo.lock` trong Git để tái lập quá trình build; cách quản lý lockfile của thư viện cần xét mục đích phát hành và hướng dẫn Cargo.
+**Rust.** `Cargo.toml` declares dependencies and version constraints; `Cargo.lock` stores versions resolved by Cargo. Applications typically check `Cargo.lock` into Git to reproduce builds; how libraries handle lockfiles depends on release goals and Cargo guidelines.
 
-**Java.** Maven dùng `pom.xml` để mô tả dự án và phụ thuộc; Gradle dùng các tệp cấu hình build và hỗ trợ cơ chế khóa phụ thuộc khi được bật. Không nên suy luận rằng mọi dự án Maven hoặc Gradle mặc định đều có một lockfile tương đương `package-lock.json`.
+**Java.** Maven uses `pom.xml` to describe projects and dependencies; Gradle uses build config files and supports dependency locking when enabled. Do not assume every Maven or Gradle project has a default lockfile equivalent to `package-lock.json`.
 
-Do đó, khi tiếp nhận dự án lạ, hãy tìm ba thông tin: **manifest nằm ở đâu, công cụ nào giải quyết phụ thuộc và dự án dùng cách gì để cố định phiên bản thực tế**.
+Therefore, when onboarding to an unfamiliar project, check three things: **where is the manifest, which tool resolves dependencies, and how does the project pin actual versions**.
 
-## 8. Những lỗi thường gặp và cách xử lý
+## 8. Common errors and how to handle them
 
-### 8.1. “Máy tôi chạy được, máy bạn lại lỗi”
+### 8.1. "Works on my machine, fails on yours"
 
-**Triệu chứng:** Hai người cùng lấy mã nguồn nhưng test hoặc build cho kết quả khác nhau.
+**Symptom:** Two people check out the same code, yet tests or builds yield different results.
 
-**Kiểm tra:** Cả hai có cùng commit? Có cùng manifest và lockfile? Có dùng cùng runtime, công cụ quản lý gói và hệ điều hành đích? Có ai dùng lệnh cập nhật phụ thuộc khác với quy trình nhóm?
+**Checks:** Are both on the same commit? Do they have the same manifest and lockfile? Are they using the same runtime, package manager, and target OS? Did someone run a dependency-updating command differently from team workflow?
 
-**Hướng xử lý:** Đồng bộ commit, dùng cách cài đặt theo lockfile, kiểm tra phiên bản công cụ và so sánh môi trường. Không vội kết luận lỗi nằm ở mã nguồn ứng dụng.
+**Resolution:** Sync commits, use lockfile-based installation, check tool versions, and compare environments. Do not jump to blaming application source code.
 
-### 8.2. “npm ci báo lockfile không khớp”
+### 8.2. "`npm ci` reports lockfile out of sync"
 
-**Nguyên nhân thường gặp:** Ai đó sửa `package.json` nhưng không cập nhật `package-lock.json` tương ứng, hoặc dùng cấu hình cài đặt khác với lúc tạo lockfile.
+**Common cause:** Someone edited `package.json` without updating `package-lock.json` to match, or used different install settings from when the lockfile was generated.
 
-**Hướng xử lý:** Trong môi trường phát triển phù hợp, chạy `npm install` với cấu hình đúng để đồng bộ, xem lại thay đổi lockfile, chạy kiểm thử rồi commit các tệp cần thiết. Không sửa số phiên bản trong lockfile thủ công để né thông báo.
+**Resolution:** In an appropriate development environment, run `npm install` with the right config to sync, review lockfile changes, run tests, and commit the necessary files. Never hand-edit version numbers in the lockfile to silence the error.
 
-### 8.3. “Tôi đã sửa manifest nhưng máy vẫn dùng bản cũ”
+### 8.3. "I updated the manifest but the machine still uses the old version"
 
-**Nguyên nhân có thể:** Thư mục cài đặt hoặc lockfile vẫn giữ phiên bản trước; lệnh cài đặt đã dùng không thực hiện giải quyết lại theo cách người phát triển kỳ vọng.
+**Possible cause:** The install directory or lockfile still pins the earlier version; the install command used did not re-resolve as the developer expected.
 
-**Hướng xử lý:** Kiểm tra phiên bản thực tế bằng `npm ls`, kiểm tra phiên bản được khóa và chủ động thực hiện thao tác cập nhật thích hợp. Nên phân biệt “được phép dùng bản mới” với “đã chuyển sang bản mới”.
+**Resolution:** Inspect installed versions with `npm ls`, check locked versions, and run the appropriate update operation explicitly. Distinguish "permitted to use a newer version" from "actually switched to the newer version."
 
-### 8.4. “Merge Git làm xung đột lockfile”
+### 8.4. "Git merge caused a lockfile conflict"
 
-**Nguyên nhân:** Hai nhánh thay đổi đồ thị phụ thuộc, nên các vùng trong lockfile cùng bị cập nhật.
+**Cause:** Two branches altered the dependency graph, causing overlapping regions of the lockfile to change.
 
-**Hướng xử lý:** Hợp nhất ý định khai báo trong manifest, dùng cùng phiên bản trình quản lý gói để tạo lại lockfile hợp lệ, kiểm tra thay đổi và chạy test. Chỉ chọn bừa một phía của xung đột có thể làm mất phụ thuộc mà nhánh còn lại cần.
+**Resolution:** Merge the declared intent in the manifest, regenerate a valid lockfile using the same package manager version, inspect changes, and run tests. Blindly picking one side of the conflict can drop a dependency the other branch requires.
 
-### 8.5. “Có lockfile rồi thì không cần cập nhật bảo mật”
+### 8.5. "We have a lockfile, so we don't need security updates"
 
-Đây là hiểu nhầm. Khóa phiên bản giúp **biết ứng dụng đang sử dụng những phiên bản nào**, nhờ đó dễ truy vết và đánh giá lỗ hổng. Nhóm vẫn phải kiểm tra thông báo bảo mật, cân nhắc tác động thực tế, cập nhật và kiểm thử theo chu kỳ.
+This is a misconception. Version locking helps **know exactly which versions the application runs**, making auditing and vulnerability triage easier. Teams must still monitor security advisories, assess real impact, update, and test periodically.
 
-## 9. Ví dụ suy luận từng bước
+## 9. Step-by-step reasoning example
 
-Giả sử manifest của ứng dụng có khai báo:
+Suppose an application's manifest declares:
 
 ~~~json
 {
@@ -336,41 +336,41 @@ Giả sử manifest của ứng dụng có khai báo:
 }
 ~~~
 
-Giả định đây là gói minh họa và registry lần lượt có các phiên bản `1.4.2`, `1.5.0`, rồi `2.0.0`.
+Assume this is an illustrative package and the registry sequentially publishes `1.4.2`, `1.5.0`, and then `2.0.0`.
 
-1. Ngày thứ nhất, bộ giải quyết chọn `1.4.2` và lockfile ghi nhận lựa chọn này.
-2. Ngày thứ hai, nhà phát hành thêm `1.5.0`. Khoảng `^1.4.2` cho phép `1.5.0`, nhưng một lượt cài đặt dùng lockfile hiện tại vẫn theo `1.4.2`.
-3. Ngày thứ ba, nhà phát hành thêm `2.0.0`. Phiên bản này **không** nằm trong khoảng `^1.4.2`.
-4. Khi nhóm muốn chuyển sang `1.5.0`, họ thực hiện thao tác cập nhật phù hợp, ghi nhận lockfile mới và chạy kiểm thử.
-5. Khi muốn chuyển sang `2.0.0`, họ cần đổi ràng buộc cho phép major 2 và đánh giá các thay đổi không tương thích.
+1. On day one, the resolver selects `1.4.2` and the lockfile records this choice.
+2. On day two, the publisher releases `1.5.0`. The range `^1.4.2` permits `1.5.0`, yet an install using the existing lockfile stays on `1.4.2`.
+3. On day three, the publisher releases `2.0.0`. This version is **outside** the `^1.4.2` range.
+4. When the team wants to move to `1.5.0`, they run the appropriate update operation, record the updated lockfile, and run tests.
+5. When they want to move to `2.0.0`, they must update the constraint to allow major version 2 and evaluate breaking changes.
 
-Bài toán cần nhớ: **manifest xác định miền phiên bản hợp lệ; resolver chọn một nghiệm; lockfile ghi lại nghiệm đã chọn; kiểm thử xác nhận nghiệm đó phù hợp với ứng dụng.**
+Mental model to remember: **the manifest defines the allowed version domain; the resolver picks a solution; the lockfile records the chosen solution; tests verify that solution works for the application.**
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-**Câu 1.** Nếu ứng dụng chỉ khai báo ba gói trực tiếp, tại sao khi cài có thể xuất hiện nhiều gói hơn?
+**Question 1.** If an application declares only three direct packages, why can many more packages appear when installing?
 
-*Gợi ý trả lời:* Mỗi gói trực tiếp có thể cần thêm các phụ thuộc gián tiếp; quá trình giải quyết phải xét toàn bộ đồ thị.
+*Suggested answer:* Each direct package may require transitive dependencies; resolution must cover the entire graph.
 
-**Câu 2.** Vì sao hai máy cùng `package.json` vẫn có thể nhận phiên bản thư viện khác nhau?
+**Question 2.** Why can two machines with the same `package.json` still receive different library versions?
 
-*Gợi ý trả lời:* Manifest có thể khai báo khoảng phiên bản; khi giải quyết tại thời điểm khác nhau, công cụ có thể chọn các phiên bản khác nhau nếu không dùng chung một trạng thái khóa phù hợp.
+*Suggested answer:* A manifest can declare version ranges; when resolved at different times, the tool can select different versions if a shared lock state is not used.
 
-**Câu 3.** Sau khi thay đổi phụ thuộc, vì sao cần đưa lockfile vào phần review?
+**Question 3.** After changing dependencies, why should the lockfile be included in code review?
 
-*Gợi ý trả lời:* Lockfile cho thấy toàn bộ lựa chọn phiên bản, kể cả các gói gián tiếp đã thay đổi; đây là đầu vào quan trọng của build và kiểm thử.
+*Suggested answer:* The lockfile reveals all version selections, including changed transitive packages; it is a critical input to builds and tests.
 
-**Câu 4.** Có `Cargo.lock` hoặc `package-lock.json` thì có bảo đảm chạy giống nhau trên mọi hệ điều hành không?
+**Question 4.** Does having `Cargo.lock` or `package-lock.json` guarantee identical behavior across all operating systems?
 
-*Gợi ý trả lời:* Không. Runtime, kiến trúc CPU, gói native, script cài đặt và cấu hình môi trường vẫn có thể tạo khác biệt.
+*Suggested answer:* No. Runtimes, CPU architectures, native packages, install scripts, and environment configurations can still introduce differences.
 
-**Câu 5.** Nếu một thư viện bị phát hiện có lỗ hổng, xóa lockfile có phải giải pháp tốt không?
+**Question 5.** If a library is found to have a vulnerability, is deleting the lockfile a good fix?
 
-*Gợi ý trả lời:* Không. Cần xác định gói/phiên bản bị ảnh hưởng, chọn bản sửa phù hợp, giải quyết lại phụ thuộc bằng công cụ, kiểm tra thay đổi và chạy thử. Xóa lockfile tùy tiện có thể khiến hàng loạt gói đổi phiên bản ngoài kế hoạch.
+*Suggested answer:* No. Identify the affected package/version, choose an appropriate fix version, re-resolve dependencies with the tool, review changes, and test. Deleting the lockfile arbitrarily can unexpectedly upgrade dozens of unrelated packages.
 
-## Ghi nhớ
+## Key takeaways
 
-- **Trình quản lý gói** giúp tìm, giải quyết và cài đặt đồ thị phụ thuộc.
-- **Manifest** thể hiện gói và khoảng phiên bản dự án chấp nhận; **lockfile** ghi kết quả phiên bản đã giải quyết, bao gồm phụ thuộc gián tiếp khi công cụ hỗ trợ.
-- **Cài đặt theo lockfile**, quản lý những thay đổi phụ thuộc bằng Git và chạy kiểm thử giúp nhóm giảm sai lệch giữa các môi trường.
-- **Lockfile là một phần của kiểm soát môi trường**, cần kết hợp quản lý runtime, nền tảng, nguồn gói và cập nhật bảo mật để phát triển phần mềm ổn định.
+- **Package managers** locate, resolve, and install the dependency graph.
+- **Manifests** express packages and version ranges a project accepts; **lockfiles** record resolved versions, including transitive dependencies when supported by the tool.
+- **Installing from the lockfile**, tracking dependency changes in Git, and running tests reduce drift across environments.
+- **Lockfiles are one piece of environment control**, working alongside runtime management, platform alignment, trusted registries, and security updates for stable software development.

@@ -1,35 +1,35 @@
-# Quan hệ extendsFrom và phạm vi kế thừa dependency trong Gradle
+# `extendsFrom` Relationships and Dependency Inheritance Scope in Gradle
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Goals
 
-Trong một dự án Gradle, dependency không nằm trong “một danh sách chung” được dùng cho mọi công việc. Gradle chia dependency theo **configuration**: tập dependency phục vụ biên dịch, chạy ứng dụng, kiểm thử, annotation processing, phát hành thư viện hoặc một công việc tùy chỉnh.
+In a Gradle project, dependencies do not sit in "one shared list" used for every task. Gradle divides dependencies by **configuration**: dependency sets for compilation, running the application, testing, annotation processing, publishing a library, or a custom job.
 
-Khi nhiều configuration cần dùng chung một tập khai báo dependency, Gradle cung cấp quan hệ **`extendsFrom`**. Ví dụ đơn giản:
+When multiple configurations need to share a common set of dependency declarations, Gradle provides the **`extendsFrom`** relationship. A simple example:
 
 ~~~text
-implementation  (dependency khai báo cho ứng dụng)
+implementation  (dependencies declared for the application)
       |
-      | được kế thừa bởi
+      | inherited by
       v
-testImplementation (dependency dùng khi biên dịch/chạy test)
+testImplementation (dependencies used when compiling/running tests)
 ~~~
 
-Trong Java plugin, `testImplementation` thường mở rộng `implementation`: mã test có thể sử dụng thư viện mà mã chính sử dụng, cộng với thư viện chỉ dành cho test. Nhưng quan hệ này **không có nghĩa** rằng mọi dependency dành cho test sẽ quay ngược vào classpath của mã chính.
+In the Java plugin, `testImplementation` typically extends `implementation`: test code can use libraries that main code uses, plus test-only libraries. However, this relationship **does not mean** that every test-only dependency flows backward into the main code's classpath.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt configuration với dependency, task, classpath và project.
-- Đọc đúng chiều `child.extendsFrom(parent)`, kể cả khi có nhiều cha và nhiều tầng.
-- Hiểu chính xác các thành phần được kế thừa: **dependencies, dependency constraints, exclude rules, artifacts và capabilities**.
-- Hiểu các thành phần **không** được kế thừa: **attributes và vai trò declarable/resolvable/consumable**.
-- Liên hệ `implementation`, `api`, `compileOnly`, `runtimeOnly`, `testImplementation` và các resolvable classpath của Java/Java Library plugin.
-- Tạo configuration tùy chỉnh đúng vai trò bằng Kotlin DSL và Groovy DSL, tránh vòng lặp hoặc trộn sai phạm vi.
-- Chạy một project Java 17 dùng một JAR nội bộ để thấy dependency thực sự đi qua chuỗi `extendsFrom` vào compile/runtime classpath.
-- Chẩn đoán trường hợp dependency “không xuất hiện”, “xuất hiện sai phạm vi” hoặc bị chọn phiên bản không mong muốn.
+- Distinguish a configuration from a dependency, task, classpath, and project.
+- Read the direction `child.extendsFrom(parent)` accurately, even with multiple parents and multiple levels.
+- Understand exactly what is inherited: **dependencies, dependency constraints, exclude rules, artifacts, and capabilities**.
+- Understand what is **not** inherited: **attributes and declarable/resolvable/consumable roles**.
+- Relate `implementation`, `api`, `compileOnly`, `runtimeOnly`, `testImplementation`, and the resolvable classpaths of the Java / Java Library plugins.
+- Create custom configurations with proper roles in Kotlin DSL and Groovy DSL, avoiding cycles or mixing inappropriate scopes.
+- Run a Java 17 project using an internal JAR to observe a dependency actually flowing through an `extendsFrom` chain into the compile/runtime classpaths.
+- Diagnose cases where a dependency "does not appear", "appears in the wrong scope", or resolves to an unexpected version.
 
-## 2. Configuration không phải task và cũng không phải một JAR
+## 2. A Configuration Is Neither a Task Nor a JAR
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 plugins {
@@ -42,39 +42,39 @@ dependencies {
 }
 ~~~
 
-`implementation` và `testImplementation` là **tên dependency configurations** do Java plugin tạo. Một dependency declaration như `org.apache.commons:commons-lang3:3.14.0` mô tả một module muốn sử dụng.
+`implementation` and `testImplementation` are **names of dependency configurations** created by the Java plugin. A dependency declaration such as `org.apache.commons:commons-lang3:3.14.0` describes a module to use.
 
-Cần tách ba lớp:
+Separate three layers:
 
-1. **Khai báo dependency:** muốn dùng module/project/file nào, cho mục đích gì.
-2. **Giải quyết dependency:** Gradle xác định phiên bản, biến thể (*variant*), các dependency bắc cầu và file thực tế; tạo classpath được dùng.
-3. **Thực thi task:** `compileJava`, `test`, `run` hoặc task khác tiêu thụ classpath đã được giải quyết.
+1. **Dependency declaration:** which module/project/file is wanted, and for what purpose.
+2. **Dependency resolution:** Gradle determines versions, variants, transitive dependencies, and actual files, producing the classpath to use.
+3. **Task execution:** `compileJava`, `test`, `run`, or other tasks consume the resolved classpath.
 
-Một configuration **không tự biên dịch** và không phải là task. Một task có thể dùng một hoặc nhiều configuration làm input. Một configuration declarable như `implementation` **không nên được resolve trực tiếp** chỉ để lấy JAR; plugin thường có configuration resolvable như `compileClasspath` hoặc `runtimeClasspath` cho việc đó.
+A configuration **does not compile anything by itself** and is not a task. A task can use one or more configurations as inputs. A declarable configuration such as `implementation` **should not be resolved directly** just to get JARs; plugins normally provide resolvable configurations such as `compileClasspath` or `runtimeClasspath` for that.
 
-### 2.1. Ba vai trò quan trọng của configuration
+### 2.1. Three Key Configuration Roles
 
-Gradle hiện đại phân biệt:
+Modern Gradle distinguishes:
 
-| Vai trò | Dùng để làm gì? | Ví dụ phổ biến |
+| Role | What is it for? | Common Examples |
 | --- | --- | --- |
-| **Declarable** / dependency scope | Chứa các khai báo dependency được nhóm theo mục đích | `implementation`, `runtimeOnly`, `testImplementation` |
-| **Resolvable** | Giải quyết graph để lấy file/artifact phục vụ công việc | `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath` |
-| **Consumable** | Công bố biến thể/artifact cho project khác sử dụng | `apiElements`, `runtimeElements` |
+| **Declarable** / dependency scope | Holds dependency declarations grouped by purpose | `implementation`, `runtimeOnly`, `testImplementation` |
+| **Resolvable** | Resolves the graph to obtain files/artifacts for execution | `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath` |
+| **Consumable** | Exposes variants/artifacts for other projects to consume | `apiElements`, `runtimeElements` |
 
-Các cờ API có liên quan:
+Relevant API flags:
 
-- `canBeDeclared` — configuration có thể nhận dependency declarations hay không.
-- `canBeResolved` — configuration có thể được resolve hay không.
-- `canBeConsumed` — configuration có thể được tiêu thụ như một variant hay không.
+- `canBeDeclared` — whether the configuration can receive dependency declarations.
+- `canBeResolved` — whether the configuration can be resolved.
+- `canBeConsumed` — whether the configuration can be consumed as a variant.
 
-Một configuration mới nên có **một vai trò rõ ràng**. Các API mới như `configurations.dependencyScope(...)`, `configurations.resolvable(...)` và `configurations.consumable(...)` thể hiện vai trò trực tiếp (một số API này ở các phiên bản Gradle vẫn mang trạng thái incubating). Nếu dùng `create(...)` hoặc `register(...)`, cần cấu hình cờ phù hợp.
+Each new configuration should have **one clear role**. Newer APIs such as `configurations.dependencyScope(...)`, `configurations.resolvable(...)`, and `configurations.consumable(...)` express roles directly (some of these APIs remain incubating in certain Gradle versions). If using `create(...)` or `register(...)`, configure the flags appropriately.
 
-**Điểm then chốt:** `extendsFrom` **không đổi vai trò** của configuration. Một `runtimeClasspath` vẫn là resolvable dù kế thừa `implementation` declarable. Ngược lại, `implementation` không trở thành resolvable chỉ vì một configuration resolvable kế thừa nó.
+**Key takeaway:** `extendsFrom` **does not change the role** of a configuration. `runtimeClasspath` remains resolvable even though it inherits from declarable `implementation`. Conversely, `implementation` does not become resolvable just because a resolvable configuration inherits from it.
 
-## 3. Cách đọc extendsFrom: luôn đọc từ configuration con
+## 3. How to Read `extendsFrom`: Always Read from the Child Configuration
 
-### 3.1. Cú pháp
+### 3.1. Syntax
 
 Kotlin DSL (`build.gradle.kts`):
 
@@ -84,13 +84,13 @@ configurations.named("child") {
 }
 ~~~
 
-Đây là **đoạn minh họa**, đòi hỏi đã có configuration tên `child` và `parent` trong **cùng Project**. Nó có nghĩa:
+This is an **illustrative snippet**, requiring configurations named `child` and `parent` to already exist in the **same Project**. It means:
 
-> Configuration **child kế thừa các khai báo dependency-related của parent**.
+> Configuration **`child` inherits the dependency-related declarations of `parent`**.
 
-Không phải ngược lại. Nếu thêm dependency vào `child`, `parent` không vì thế sở hữu dependency đó.
+Not the other way around. Adding a dependency to `child` does not give `parent` that dependency.
 
-Trong Groovy DSL (`build.gradle`):
+In Groovy DSL (`build.gradle`):
 
 ~~~groovy
 configurations {
@@ -98,32 +98,32 @@ configurations {
 }
 ~~~
 
-Đoạn Groovy cũng giả định `child` và `parent` đã được tạo. Tên `extendsFrom` thuộc API của **Configuration**, không phải inheritance của class Java/Kotlin.
+The Groovy snippet also assumes `child` and `parent` have already been created. The name `extendsFrom` belongs to the **Configuration** API, not Java/Kotlin class inheritance.
 
-### 3.2. Mô hình hai tầng
+### 3.2. Two-Level Model
 
 ~~~text
 baseDeps
-  ├── thư viện A
-  └── thư viện B
+  ├── library A
+  └── library B
        |
        v  child.extendsFrom(baseDeps)
 childDeps
-  └── thư viện C (khai báo trực tiếp)
+  └── library C (declared directly)
 ~~~
 
-Khi xem toàn bộ các dependency declarations mà `childDeps` thừa hưởng:
+Looking at all dependency declarations inherited by `childDeps`:
 
 ~~~text
-childDeps = baseDeps + declarations của childDeps
+childDeps = baseDeps + declarations of childDeps
           = A + B + C
 ~~~
 
-Nhưng `baseDeps` vẫn chỉ có A và B. Cách viết toán học trên minh họa **phạm vi khai báo có thể sử dụng**, không nói rằng Gradle nối ba file JAR theo đúng thứ tự này: trong quá trình resolve, Gradle còn xử lý conflicts, constraints, biến thể và dependency bắc cầu.
+Yet `baseDeps` still contains only A and B. That mathematical notation illustrates the **usable declaration scope**, not that Gradle concatenates three JAR files in that exact order: during resolution, Gradle also handles conflicts, constraints, variants, and transitive dependencies.
 
-### 3.3. Nhiều parent
+### 3.3. Multiple Parents
 
-Một configuration có thể kế thừa từ nhiều configuration:
+A configuration can inherit from multiple configurations:
 
 ~~~kotlin
 configurations.named("combined") {
@@ -134,13 +134,13 @@ configurations.named("combined") {
 }
 ~~~
 
-Nếu `common` khai báo A, `feature` khai báo B, `combined` khai báo C, thì khi được sử dụng, `combined` bao gồm declarations từ ba scope A/B/C. Nó **không** tạo quan hệ giữa `common` và `feature`, cũng không ngụ ý A phải “được tải trước” B.
+If `common` declares A, `feature` declares B, and `combined` declares C, then when used, `combined` includes declarations from all three scopes A/B/C. It **does not** create a relationship between `common` and `feature`, nor does it imply A must "load before" B.
 
-Nhiều parent có thể dẫn tới các yêu cầu phiên bản khác nhau cho cùng module. Gradle giải quyết chúng bằng cơ chế version/conflict resolution chứ không đơn giản chọn “parent được ghi trước”.
+Multiple parents can introduce different version requests for the same module. Gradle resolves them via version/conflict resolution rather than simply picking the "parent listed first."
 
-### 3.4. Kế thừa bắc cầu giữa các configuration
+### 3.4. Transitive Inheritance Between Configurations
 
-Nếu:
+If:
 
 ~~~text
 base
@@ -152,36 +152,36 @@ middle
 leaf
 ~~~
 
-và `middle.extendsFrom(base)`, `leaf.extendsFrom(middle)`, thì `leaf` cũng nhìn thấy dependency-related declarations từ `base` qua `middle`.
+and `middle.extendsFrom(base)`, `leaf.extendsFrom(middle)`, then `leaf` also sees dependency-related declarations from `base` through `middle`.
 
-Đây là **transitive configuration inheritance**, nhưng đừng nhầm với **transitive module dependencies** (một module A phụ thuộc module B). Hai cơ chế khác nhau được phân biệt kỹ ở mục 11.
+This is **transitive configuration inheritance**—do not confuse it with **transitive module dependencies** (module A depending on module B). The two mechanisms are carefully contrasted in section 11.
 
-### 3.5. Cấm một số quan hệ sai
+### 3.5. Disallowed Relationships
 
-- `extendsFrom` chỉ được phép giữa configurations của **cùng một project**; không trực tiếp kế thừa configuration từ project `:library` bằng cách lấy đối tượng của nó.
-- Một **detached configuration** không được kế thừa configuration khác.
-- Không tạo chu trình như `a.extendsFrom(b)` và `b.extendsFrom(a)`. Khi graph inheritance không còn có hướng hợp lệ, Gradle sẽ từ chối.
-- Tránh cố cho dependency scope kế thừa một configuration chuyên dùng để resolve, hoặc để variant consumable kế thừa scope không phù hợp một cách thiếu kiểm soát. Thiết kế theo đúng vai trò và hướng dùng của plugin.
+- `extendsFrom` is only allowed between configurations of the **same project**; do not directly inherit a configuration from `:library` by grabbing its Configuration object.
+- A **detached configuration** cannot extend another configuration.
+- Do not create cycles such as `a.extendsFrom(b)` and `b.extendsFrom(a)`. When the inheritance graph is no longer a valid DAG, Gradle rejects it.
+- Avoid letting a dependency scope extend a resolvable configuration, or letting a consumable variant extend an inappropriate scope without control. Design according to proper roles and plugin conventions.
 
-## 4. extendsFrom kế thừa chính xác những gì?
+## 4. What Exactly Does `extendsFrom` Inherit?
 
-Theo tài liệu chính thức về configuration inheritance của Gradle, configuration con kế thừa các thành phần liên quan dependency sau từ parent:
+According to official Gradle configuration inheritance documentation, a child configuration inherits the following dependency-related elements from its parent:
 
-| Thành phần | Có kế thừa? | Giải thích |
+| Element | Inherited? | Explanation |
 | --- | --- | --- |
-| **Dependency declarations** | **Có** | Module dependencies, project dependencies, file dependencies được khai báo trên parent |
-| **Dependency constraints** | **Có** | Các ràng buộc phiên bản/quy tắc constraint khai báo trong parent có thể ảnh hưởng resolution ở child |
-| **Exclude rules** | **Có** | Quy tắc exclude cấu hình ở parent được áp dụng trong phạm vi kế thừa |
-| **Artifacts** | **Có** | Các artifact declarations liên quan configuration có thể được thừa hưởng |
-| **Capabilities** | **Có** | Các capability declarations liên quan configuration được thừa hưởng |
-| **Attributes** | **Không** | Attribute chọn variant của child phải được cấu hình riêng khi cần |
-| **Vai trò/cờ** (`canBeResolved`, `canBeConsumed`, `canBeDeclared`) | **Không** | Các cờ riêng của từng configuration không thay đổi vì `extendsFrom` |
+| **Dependency declarations** | **Yes** | Module dependencies, project dependencies, and file dependencies declared on the parent |
+| **Dependency constraints** | **Yes** | Version constraints/rules declared in the parent can affect resolution in the child |
+| **Exclude rules** | **Yes** | Exclude rules configured on the parent apply within the inherited scope |
+| **Artifacts** | **Yes** | Artifact declarations associated with the configuration can be inherited |
+| **Capabilities** | **Yes** | Capability declarations associated with the configuration are inherited |
+| **Attributes** | **No** | Variant-selection attributes of the child must be configured separately when needed |
+| **Role/Flags** (`canBeResolved`, `canBeConsumed`, `canBeDeclared`) | **No** | Each configuration's own flags do not change because of `extendsFrom` |
 
-Điểm dễ bị bỏ qua nhất là **attributes không được kế thừa**. Gradle dùng attributes như `org.gradle.usage`, `org.gradle.category`, `org.gradle.libraryelements` và các attribute tùy biến để thực hiện variant-aware dependency resolution. Nếu tạo custom resolvable/consumable configuration, bạn có trách nhiệm thiết lập attributes thích hợp; không thể trông đợi `extendsFrom` tự chép attributes từ một parent.
+The most easily overlooked point is that **attributes are not inherited**. Gradle uses attributes such as `org.gradle.usage`, `org.gradle.category`, `org.gradle.libraryelements`, and custom attributes for variant-aware dependency resolution. If you create a custom resolvable/consumable configuration, you are responsible for setting appropriate attributes; you cannot expect `extendsFrom` to copy attributes from a parent automatically.
 
-Tương tự, một configuration có thể chứa các dependency declarations cần thiết nhưng vẫn không thể `resolve()`, nếu vai trò của nó chỉ là declarable.
+Similarly, a configuration may contain the needed dependency declarations and still not be able to `resolve()` if its role is only declarable.
 
-### 4.1. Dependency declarations được nhìn thấy nhưng có thể chưa được tải
+### 4.1. Dependency Declarations Are Visible, but May Not Be Downloaded Yet
 
 ~~~kotlin
 dependencies {
@@ -189,21 +189,21 @@ dependencies {
 }
 ~~~
 
-Sau khi cấu hình các scope kế thừa từ `implementation`, sự hiện diện của declaration **không đồng nghĩa Gradle đã tải được JAR**. Việc resolve còn cần repository, metadata module đúng, kết nối mạng/cache và một configuration resolvable hợp lệ.
+Once scopes are configured to inherit from `implementation`, the presence of the declaration **does not mean Gradle has downloaded the JAR**. Resolution still requires a repository, valid module metadata, network/cache availability, and a valid resolvable configuration.
 
-Ví dụ module `com.example:shared-api:1.0` ở trên chỉ để mô tả cú pháp, **không khẳng định artifact này tồn tại**. Dự án thật cần dùng tọa độ chính xác của thư viện và repository phù hợp.
+The example module `com.example:shared-api:1.0` above is purely for syntax illustration and **does not claim that this artifact exists**. Real projects must use accurate library coordinates and appropriate repositories.
 
-### 4.2. Constraints không phải dependency bổ sung
+### 4.2. Constraints Are Not Additional Dependencies
 
-Một **dependency constraint** ảnh hưởng cách chọn phiên bản của một module **nếu module đó nằm trong graph phù hợp**; khai báo constraint không tự thêm module vào graph.
+A **dependency constraint** influences how a module's version is selected **if that module participates in the matching graph**; declaring a constraint does not add the module to the graph by itself.
 
-Giả sử parent có constraint trên `com.example:core`, và child chứa dependency thực tế kéo `com.example:core` vào resolution. Khi resolve child, constraint kế thừa có thể ảnh hưởng phiên bản được chọn. Nếu không có dependency nào tham chiếu module đó, constraint riêng không bảo đảm JAR xuất hiện.
+Suppose a parent has a constraint on `com.example:core`, and the child has an actual dependency that pulls `com.example:core` into resolution. When resolving the child, the inherited constraint can affect the selected version. If no dependency references that module, the constraint alone will not cause the JAR to appear.
 
-Không hiểu `extendsFrom` là “ép chạy/cài đặt tất cả dependency trong parent”; Gradle là build tool khai báo, cơ chế resolution được thực hiện theo nhu cầu.
+Do not interpret `extendsFrom` as "forcing/installing all dependencies in the parent"; Gradle is a declarative build tool, and resolution occurs on demand.
 
-### 4.3. Exclude rule và phạm vi áp dụng
+### 4.3. Exclude Rules and Scope of Application
 
-Ví dụ Groovy DSL minh họa:
+Illustrative Groovy DSL example:
 
 ~~~groovy
 configurations {
@@ -214,24 +214,24 @@ configurations {
 }
 ~~~
 
-Đây là **đoạn minh họa** chỉ hợp lệ khi đã tạo `commonDeps` và `childDeps`. Configuration `childDeps` kế thừa rule loại module `org.unwanted:old-logger` từ `commonDeps`.
+This is an **illustrative snippet** valid only when `commonDeps` and `childDeps` already exist. Configuration `childDeps` inherits the rule excluding `org.unwanted:old-logger` from `commonDeps`.
 
-Lưu ý có **hai loại exclude thường gặp**:
+Note there are **two common kinds of excludes**:
 
-1. **Configuration-level exclude** (trên configuration) — áp dụng trong phạm vi resolution sử dụng configuration đó và có thể được kế thừa qua `extendsFrom`.
-2. **Dependency-level exclude** (trong một dependency declaration) — giới hạn một nhánh quan hệ phụ thuộc cụ thể.
+1. **Configuration-level exclude** (on a configuration) — applies during resolution using that configuration and can be inherited via `extendsFrom`.
+2. **Dependency-level exclude** (inside a dependency declaration) — scoped to one specific dependency edge.
 
-Không được đánh đồng hai loại. Khi một module vẫn xuất hiện sau exclude, kiểm tra nó có được kéo từ nhiều dependency paths hay không và xem graph resolve thực tế; tránh kết luận rằng Gradle “bỏ qua exclude” chỉ dựa vào một dòng cấu hình.
+Do not conflate the two. When a module still appears after an exclude, check whether it is pulled in from multiple dependency paths and inspect the actual resolved graph; avoid concluding that Gradle "ignored the exclude" based solely on one configuration line.
 
-### 4.4. Artifacts/capabilities được kế thừa không đồng nghĩa công bố tự động
+### 4.4. Inherited Artifacts/Capabilities Do Not Mean Automatic Publishing
 
-Tài liệu Gradle nêu rằng artifacts và capabilities nằm trong những thành phần có thể được thừa hưởng. Tuy nhiên, khả năng **công bố variant** vẫn phụ thuộc configuration có vai trò consumable, attributes, plugin publishing và thiết lập component. Kế thừa một dependency scope không tự biến child thành một variant xuất bản đúng chuẩn.
+Gradle documentation notes that artifacts and capabilities are among the elements that can be inherited. However, **variant exposure** still depends on a consumable configuration, attributes, publishing plugins, and component setup. Extending a dependency scope does not automatically turn a child into a properly published variant.
 
-Với Java Library plugin, hãy ưu tiên cấu hình `api`/`implementation`/`runtimeOnly` theo ý định sử dụng, để plugin quản lý các variant phổ biến thay vì tự nối `extendsFrom` vào `apiElements` hoặc `runtimeElements` không cần thiết.
+With the Java Library plugin, prefer configuring `api`/`implementation`/`runtimeOnly` according to usage intent so the plugin manages standard variants rather than unnecessarily wiring `extendsFrom` into `apiElements` or `runtimeElements`.
 
-## 5. Java plugin: phạm vi compile/runtime/test được nối thế nào?
+## 5. The Java Plugin: How Compile/Runtime/Test Scopes Are Connected
 
-Java plugin tạo nhiều configurations được phân vai rõ ràng. Mô hình đơn giản hóa (tên và quan hệ đúng cho Java plugin thông thường):
+The Java plugin creates multiple configurations with clear roles. Simplified model (names and relationships accurate for the standard Java plugin):
 
 ~~~text
 implementation ----------> compileClasspath
@@ -248,24 +248,24 @@ implementation ----------> compileClasspath
                             testRuntimeOnly
 ~~~
 
-**Lưu ý:** Sơ đồ trên chỉ nêu ý chính, dễ nhìn các nhánh; đọc bảng dưới để biết parent chính xác. Mỗi mũi tên nên hiểu là “configuration phía đích được xây dựng từ các dependency scopes được nêu”, không phải một task phụ thuộc task khác. Đặc biệt `testRuntimeOnly` trong Java plugin thường kế thừa `runtimeOnly`, nên runtime dependency của mã chính cũng có thể nằm trong runtime của test.
+**Note:** The diagram above highlights the main ideas so branches are easy to scan; read the table below for exact parents. Each arrow should be read as "the target configuration is built from the listed dependency scopes", not as one task depending on another task. In particular, `testRuntimeOnly` in the Java plugin typically extends `runtimeOnly`, so runtime dependencies of main code can also appear in test runtime.
 
-Bảng phân biệt:
+Comparison table:
 
-| Configuration | Vai trò | Quan hệ kế thừa chính hoặc ý nghĩa |
+| Configuration | Role | Main Inheritance / Meaning |
 | --- | --- | --- |
-| `implementation` | Declarable | Dependency cần cả compile và runtime cho mã chính |
-| `compileOnly` | Declarable | Dependency chỉ cần compile mã chính |
-| `runtimeOnly` | Declarable | Dependency chỉ cần runtime mã chính |
-| `compileClasspath` | Resolvable | Kế thừa `compileOnly` và `implementation` |
-| `runtimeClasspath` | Resolvable | Kế thừa `runtimeOnly` và `implementation` |
-| `testImplementation` | Declarable | Kế thừa `implementation`; thêm dependency riêng cho test |
-| `testCompileOnly` | Declarable | Chỉ phục vụ compile test |
-| `testRuntimeOnly` | Declarable | Kế thừa `runtimeOnly`; thêm dependency chỉ dùng lúc chạy test |
-| `testCompileClasspath` | Resolvable | Kế thừa `testCompileOnly` và `testImplementation` |
-| `testRuntimeClasspath` | Resolvable | Kế thừa `testRuntimeOnly` và `testImplementation` |
+| `implementation` | Declarable | Dependencies needed for both compile and runtime of main code |
+| `compileOnly` | Declarable | Dependencies needed only to compile main code |
+| `runtimeOnly` | Declarable | Dependencies needed only at runtime of main code |
+| `compileClasspath` | Resolvable | Extends `compileOnly` and `implementation` |
+| `runtimeClasspath` | Resolvable | Extends `runtimeOnly` and `implementation` |
+| `testImplementation` | Declarable | Extends `implementation`; adds test-specific dependencies |
+| `testCompileOnly` | Declarable | Only for compiling tests |
+| `testRuntimeOnly` | Declarable | Extends `runtimeOnly`; adds dependencies used only when running tests |
+| `testCompileClasspath` | Resolvable | Extends `testCompileOnly` and `testImplementation` |
+| `testRuntimeClasspath` | Resolvable | Extends `testRuntimeOnly` and `testImplementation` |
 
-### 5.1. Đọc bảng qua một ví dụ
+### 5.1. Reading the Table Through an Example
 
 ~~~kotlin
 plugins {
@@ -284,19 +284,19 @@ dependencies {
 }
 ~~~
 
-Các tọa độ là ví dụ về **phạm vi khai báo**; để chạy test JUnit 5 còn cần cấu hình `useJUnitPlatform()` và thành phần runtime cần thiết. Từ inheritance và roles:
+These coordinates illustrate **declaration scopes**; running JUnit 5 tests also requires configuring `useJUnitPlatform()` and required runtime components. From the inheritance and roles:
 
-- `compileJava` có thể resolve `compileClasspath`, gồm `implementation` + `compileOnly`; không tự lấy `runtimeOnly`.
-- Khi chạy ứng dụng, `runtimeClasspath` gom `implementation` + `runtimeOnly`; `compileOnly` không đương nhiên nằm ở đây.
-- Mã test thấy `implementation` nhờ `testImplementation` kế thừa, cộng các thư viện test trực tiếp.
-- Thư viện chỉ khai báo ở `testImplementation` không tự “chảy ngược” vào classpath biên dịch mã chính.
-- `runtimeOnly` của mã chính không biến thành `compileOnly` của test; nó được dùng ở test runtime qua đường kế thừa tương ứng.
+- `compileJava` resolves `compileClasspath`, containing `implementation` + `compileOnly`; it does not pull in `runtimeOnly` automatically.
+- When running the application, `runtimeClasspath` gathers `implementation` + `runtimeOnly`; `compileOnly` is not present by default.
+- Test code sees `implementation` via `testImplementation`'s inheritance, plus direct test libraries.
+- Libraries declared only in `testImplementation` do not "flow backward" into the main compile classpath.
+- Main's `runtimeOnly` does not turn into test's `compileOnly`; it is used at test runtime through the corresponding inheritance path.
 
-**Hiểu đúng:** “test thấy dependency của mã chính” không phải vì một tệp JAR được copy vào `src/test`, cũng không phải Gradle nối `testImplementation` với một task `compileJava`. Đó là mối quan hệ giữa các scopes và resolvable classpath.
+**Correct mental model:** "tests see main's dependencies" is not because a JAR file was copied into `src/test`, nor because Gradle wired `testImplementation` to `compileJava`. It comes from the relationships between scopes and resolvable classpaths.
 
-### 5.2. Đừng tự nối lại những quan hệ plugin đã tạo
+### 5.2. Do Not Re-Wire Relationships Already Created by the Plugin
 
-Với Java plugin, không cần tự viết:
+With the Java plugin, there is no need to write:
 
 ~~~kotlin
 configurations.named("testImplementation") {
@@ -304,13 +304,13 @@ configurations.named("testImplementation") {
 }
 ~~~
 
-để test “kế thừa” implementation — Java plugin thường đã thiết lập quan hệ này. Đoạn trên là cú pháp hợp lệ nhưng thường **dư thừa**. Tránh thiết lập thủ công lại cả cây configuration nếu plugin quản lý nó đúng sẵn.
+to make tests "inherit" `implementation` — the Java plugin already sets up this relationship. The snippet above is valid syntax but normally **redundant**. Avoid manually re-declaring the configuration tree when the plugin already manages it properly.
 
-Thêm một relation tùy ý vào các configuration built-in có thể làm thay đổi classpath nhiều task hoặc biến thể công bố. Hãy xác định yêu cầu thực tế trước khi can thiệp.
+Adding arbitrary relations to built-in configurations can alter classpaths for multiple tasks or published variants. Verify actual requirements before intervening.
 
-## 6. Java Library plugin: extendsFrom không đồng nghĩa API exposure
+## 6. Java Library Plugin: `extendsFrom` Does Not Equal API Exposure
 
-Khi build một thư viện Java sử dụng plugin `java-library`, người đọc thường gặp hai khai báo:
+When building a Java library with the `java-library` plugin, readers commonly encounter two declarations:
 
 ~~~kotlin
 plugins {
@@ -323,29 +323,29 @@ dependencies {
 }
 ~~~
 
-Hai tọa độ `com.example:...` chỉ minh họa; không giả định tồn tại để có thể tải. Ý nghĩa:
+The two `com.example:...` coordinates are illustrative only; do not assume they exist for download. Meaning:
 
-- `api`: dependency xuất hiện trong **API biên dịch** mà consumer cần; ví dụ public class/method trong library sử dụng một kiểu từ dependency này.
-- `implementation`: dependency dùng nội bộ library, không quảng bá như dependency API compile cho consumer; tuy nhiên dependency cần ở runtime vẫn có thể được xuất qua runtime variant.
+- `api`: dependency appearing in the **compile API** that consumers need; for example, a public class/method in the library uses a type from this dependency.
+- `implementation`: dependency used internally by the library, not advertised as a compile API dependency to consumers; however, dependencies needed at runtime can still be exposed via the runtime variant.
 
-Trong Java Library plugin, configuration `implementation` **kế thừa `api`**, để bản thân library compile/run với cả dependency API và implementation. Điều này **không có nghĩa** rằng dependencies chỉ nằm trong `implementation` tự động lộ ra compile classpath của consumer.
+In the Java Library plugin, `implementation` **extends `api`** so the library itself compiles and runs with both API and implementation dependencies. This **does not mean** that dependencies placed only in `implementation` are automatically exposed on the consumer's compile classpath.
 
-Các relation điển hình của Java Library plugin:
+Typical relations of the Java Library plugin:
 
-| Configuration | Kế thừa / mục đích |
+| Configuration | Inheritance / Purpose |
 | --- | --- |
-| `implementation` | Kế thừa `api` |
-| `compileOnly` | Kế thừa `compileOnlyApi` |
-| `apiElements` (consumable) | Kế thừa `api` và `compileOnlyApi`; phục vụ compile variant |
-| `runtimeElements` (consumable) | Kế thừa `runtimeOnly` và `implementation`; phục vụ runtime variant |
-| `compileClasspath` (resolvable) | Kế thừa `compileOnly` và `implementation` |
-| `runtimeClasspath` (resolvable) | Kế thừa `runtimeOnly` và `implementation` |
+| `implementation` | Extends `api` |
+| `compileOnly` | Extends `compileOnlyApi` |
+| `apiElements` (consumable) | Extends `api` and `compileOnlyApi`; serves the compile variant |
+| `runtimeElements` (consumable) | Extends `runtimeOnly` and `implementation`; serves the runtime variant |
+| `compileClasspath` (resolvable) | Extends `compileOnly` and `implementation` |
+| `runtimeClasspath` (resolvable) | Extends `runtimeOnly` and `implementation` |
 
-**Rất quan trọng:** `extendsFrom` là quan hệ cục bộ của configurations trong một Project. Việc thư viện được **xuất bản và project tiêu thụ chọn đúng variant** còn phụ thuộc plugin Java Library, attributes/capabilities và metadata. Không suy ra `apiElements`/`runtimeElements` tự xuất hiện chỉ vì bạn tạo configuration tùy chỉnh tên giống chúng.
+**Very important:** `extendsFrom` is a local relationship among configurations within a single Project. Whether a library is **exposed and the consuming project selects the right variant** also depends on the Java Library plugin, attributes/capabilities, and metadata. Do not infer that `apiElements`/`runtimeElements` appear automatically just because you create custom configurations with similar names.
 
-### 6.1. Ví dụ dễ kiểm chứng về ranh giới API
+### 6.1. Verifiable Example of the API Boundary
 
-Thư viện `:library` có:
+Library `:library` has:
 
 ~~~kotlin
 plugins {
@@ -358,7 +358,7 @@ dependencies {
 }
 ~~~
 
-Project `:app` khai báo:
+Project `:app` declares:
 
 ~~~kotlin
 dependencies {
@@ -366,16 +366,16 @@ dependencies {
 }
 ~~~
 
-**Đây là đoạn minh họa**, giả định `settings.gradle.kts` đã `include(":library", ":app")` và có repository để phân giải module. Mã của `:app` có thể sử dụng các kiểu thuộc API library và các dependency được công bố qua compile variant; dependency chỉ ở `implementation` của `:library` không mặc nhiên được công bố cho compiler của `:app`. Nhưng runtime variant có thể mang dependency implementation theo nhu cầu chạy library.
+**This is an illustrative snippet**, assuming `settings.gradle.kts` has `include(":library", ":app")` and repositories are configured to resolve modules. Code in `:app` can use types from the library's API and dependencies exposed through the compile variant; dependencies placed only in `:library`'s `implementation` are not exposed to `:app`'s compiler by default. Yet the runtime variant can still carry implementation dependencies required to run the library.
 
-Đây là khác biệt giữa **configuration inheritance trong một project** và **variant-aware project dependency qua các project**.
+This is the difference between **configuration inheritance within one project** and **variant-aware project dependencies across projects**.
 
-## 7. Kotlin DSL: tạo ba scope tùy chỉnh có extendsFrom
+## 7. Kotlin DSL: Creating Three Custom Scopes with `extendsFrom`
 
-Khi thực sự cần một tập dependency riêng cho một tác vụ như kiểm tra nội bộ, phân tích tài liệu hoặc smoke test, có thể tạo các configurations tùy chỉnh. Mẫu dưới đây dùng API `create(...)` với cờ vai trò tường minh (ổn định để hiểu ngữ nghĩa):
+When you genuinely need a separate dependency set for a task such as internal checks, documentation analysis, or smoke tests, you can create custom configurations. The pattern below uses `create(...)` with explicit role flags (stable for understanding semantics):
 
 ~~~kotlin
-// build.gradle.kts — ví dụ cấu hình, cần Gradle hỗ trợ canBeDeclared.
+// build.gradle.kts — configuration example; requires Gradle supporting canBeDeclared.
 val commonTools = configurations.create("commonTools") {
     isCanBeDeclared = true
     isCanBeResolved = false
@@ -399,7 +399,7 @@ val smokeClasspath = configurations.create("smokeClasspath") {
 }
 ~~~
 
-Mô hình:
+Model:
 
 ~~~text
 commonTools (declarable)
@@ -411,14 +411,14 @@ smokeTools (declarable)
 smokeClasspath (resolvable)
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Khai báo dependency chung trong `commonTools`.
-- Khai báo phần bổ sung cho smoke test trong `smokeTools`.
-- Resolve **`smokeClasspath`**, không resolve trực tiếp các bucket khai báo.
-- `smokeClasspath` có thể thấy declarations của cả `smokeTools` và `commonTools` do inheritance nhiều tầng.
+- Declare shared dependencies in `commonTools`.
+- Declare additional smoke-test dependencies in `smokeTools`.
+- Resolve **`smokeClasspath`**, not the declaration buckets directly.
+- `smokeClasspath` sees declarations from both `smokeTools` and `commonTools` through multi-level inheritance.
 
-Ví dụ thêm dependency declarations:
+Example adding dependency declarations:
 
 ~~~kotlin
 dependencies {
@@ -427,11 +427,11 @@ dependencies {
 }
 ~~~
 
-Đây là ví dụ **cấu hình**; nó cần repository phù hợp để resolve và một task thực sự sử dụng `smokeClasspath` nếu muốn chạy công việc. Việc có `smokeClasspath` **không tự tạo task `smokeTest`, không tự compile Java và không tự chạy test**.
+This is a **configuration** example; it needs an appropriate repository to resolve and an actual task using `smokeClasspath` to run work. Having `smokeClasspath` **does not automatically create a `smokeTest` task, compile Java, or run tests**.
 
-### 7.1. API khai báo vai trò mới
+### 7.1. New Role-Declaring APIs
 
-Ở Gradle hiện đại, có thể dùng API tiện lợi (một số vẫn được đánh dấu incubating trong tài liệu):
+In modern Gradle, convenient role-specific APIs can be used (some are still marked incubating in the docs):
 
 ~~~kotlin
 val commonTools = configurations.dependencyScope("commonTools")
@@ -445,12 +445,12 @@ val smokeClasspath = configurations.resolvable("smokeClasspath") {
 }
 ~~~
 
-`commonTools`/`smokeTools` là dependency scopes; `smokeClasspath` có vai trò resolve. Cách này ngắn và diễn đạt trực tiếp ý định. Vì là các API có thể thay đổi theo phiên bản Gradle, hãy dùng **Gradle Wrapper** và kiểm tra tài liệu đúng phiên bản bạn đang chạy. Không trộn ví dụ mới này với `configurations.create("commonTools")` ở phía trên trong cùng một build script vì sẽ tạo trùng tên configuration.
+`commonTools`/`smokeTools` are dependency scopes; `smokeClasspath` has the resolvable role. This is concise and states intent directly. Because these APIs can evolve across Gradle versions, use the **Gradle Wrapper** and consult the documentation for the exact version you run. Do not mix this new example with `configurations.create("commonTools")` above in the same build script, as that would create duplicate configuration names.
 
-### 7.2. Groovy DSL tương đương
+### 7.2. Groovy DSL Equivalent
 
 ~~~groovy
-// build.gradle — một ví dụ độc lập thay cho Kotlin ở trên.
+// build.gradle — standalone example replacing the Kotlin one above.
 def commonTools = configurations.create('commonTools') {
     canBeDeclared = true
     canBeResolved = false
@@ -478,31 +478,31 @@ dependencies {
 }
 ~~~
 
-Groovy cho phép cú pháp `extendsFrom commonTools` không ngoặc; Kotlin viết `extendsFrom(commonTools)`. Cả hai là một quan hệ configuration inheritance, không phải `class SmokeTools extends CommonTools` trong lập trình hướng đối tượng.
+Groovy allows `extendsFrom commonTools` without parentheses; Kotlin uses `extendsFrom(commonTools)`. Both express configuration inheritance, not `class SmokeTools extends CommonTools` in object-oriented programming.
 
-### 7.3. Tại sao không cứ tạo một configuration canBeResolved=true cho tất cả?
+### 7.3. Why Not Just Create One `canBeResolved = true` Configuration for Everything?
 
-Một configuration kiêm nhiều vai trò có thể gây mơ hồ: nó vừa là nơi khai báo dependency, vừa là thứ đi resolve, vừa có thể là variant công bố. Mô hình mới của Gradle khuyến nghị mỗi configuration có **một trách nhiệm chính**.
+A configuration combining multiple roles causes ambiguity: it is simultaneously where dependencies are declared, what gets resolved, and potentially an exposed variant. Gradle's modern model recommends each configuration have **one primary responsibility**.
 
-Vì thế:
+Therefore:
 
-- Bucket kiểu `commonTools`/`smokeTools` giúp người đọc biết dependency được thêm ở đâu.
-- `smokeClasspath` biết **được resolve khi nào** và có thể định nghĩa attributes riêng cho consumer.
-- Các variant consumable, nếu có, cần thiết lập riêng cho việc xuất bản.
-- `extendsFrom` cho phép tái sử dụng declarations mà không đánh đồng ba vai trò.
+- Buckets like `commonTools`/`smokeTools` tell readers where dependencies are added.
+- `smokeClasspath` defines **when resolution happens** and can set consumer-specific attributes.
+- Consumable variants, if any, should be configured separately for exposure/publishing.
+- `extendsFrom` lets declarations be reused without conflating the three roles.
 
-## 8. Dự án Java 17 chạy được: local JAR được kế thừa qua extendsFrom
+## 8. Runnable Java 17 Project: Local JAR Inherited Through `extendsFrom`
 
-Đây là ví dụ quan trọng nhất: **không cần tải thư viện bên ngoài**, vì ta tự biên dịch một local JAR bằng JDK 17 rồi để Gradle kế thừa file dependency đó vào `implementation`. Khi compile và chạy ứng dụng, Gradle sử dụng JAR nhờ chuỗi inheritance do Java plugin quản lý.
+This is the most important example: **no external library downloads are required**, because we compile a local JAR with JDK 17 and let Gradle inherit that file dependency into `implementation`. When compiling and running the application, Gradle picks up the JAR via the inheritance chain managed by the Java plugin.
 
-### 8.1. Cây thư mục
+### 8.1. Directory Tree
 
 ~~~text
 configuration-inheritance-lab/
 ├── settings.gradle.kts
 ├── build.gradle.kts
 ├── libs/
-│   └── shared.jar                 (được tạo ở bước 8.4)
+│   └── shared.jar                 (created in step 8.4)
 ├── shared-src/
 │   └── demo/
 │       └── shared/
@@ -515,15 +515,15 @@ configuration-inheritance-lab/
                     └── Main.java
 ~~~
 
-Cần có JDK 17 và Gradle tương thích với bản JDK đó. Thư mục `libs` ban đầu có thể rỗng. Project này không cần `repositories { mavenCentral() }` vì chỉ sử dụng file dependency tự tạo.
+JDK 17 and a Gradle version compatible with that JDK are required. The `libs` directory can be empty initially. This project does not need `repositories { mavenCentral() }` because it only uses a locally built file dependency.
 
-### 8.2. settings.gradle.kts
+### 8.2. `settings.gradle.kts`
 
 ~~~kotlin
 rootProject.name = "configuration-inheritance-lab"
 ~~~
 
-### 8.3. build.gradle.kts hoàn chỉnh
+### 8.3. Complete `build.gradle.kts`
 
 ~~~kotlin
 plugins {
@@ -540,8 +540,8 @@ application {
     mainClass.set("demo.app.Main")
 }
 
-// Scope tùy chỉnh: chỉ chứa các dependency dùng chung.
-// Không resolve/consume trực tiếp scope này.
+// Custom scope: holds shared dependencies only.
+// Do not resolve or consume this scope directly.
 val sharedLibs = configurations.create("sharedLibs") {
     isCanBeDeclared = true
     isCanBeResolved = false
@@ -549,31 +549,31 @@ val sharedLibs = configurations.create("sharedLibs") {
     description = "Local libraries shared by production code"
 }
 
-// Chiều quan hệ: implementation (con) kế thừa sharedLibs (cha).
+// Direction: implementation (child) inherits from sharedLibs (parent).
 configurations.named("implementation") {
     extendsFrom(sharedLibs)
 }
 
 dependencies {
-    // File dependency có thật, được tạo ở bước 8.4.
+    // Real file dependency, created in step 8.4.
     add(sharedLibs.name, files("libs/shared.jar"))
 }
 ~~~
 
-**Điều được chứng minh:**
+**What this proves:**
 
-1. `sharedLibs` là declarable configuration chứa declaration của file `shared.jar`.
-2. `implementation.extendsFrom(sharedLibs)` khiến `implementation` thừa hưởng declaration đó.
-3. Java/Application plugin đã tạo `compileClasspath` và `runtimeClasspath` lấy dependency declarations từ `implementation`.
-4. Vì vậy Java code trong `src/main/java` có thể import class từ local JAR khi **compile** và sử dụng class đó khi **run**.
-5. Không có dòng `implementation(files("libs/shared.jar"))` trực tiếp. Sự hiện diện của JAR trên compile/runtime classpath đến từ **quan hệ inheritance**.
-6. Vai trò `sharedLibs` vẫn là declarable; nó không tự trở thành resolvable vì `implementation` kế thừa nó.
+1. `sharedLibs` is a declarable configuration containing the `shared.jar` file declaration.
+2. `implementation.extendsFrom(sharedLibs)` causes `implementation` to inherit that declaration.
+3. The Java/Application plugin already created `compileClasspath` and `runtimeClasspath` pulling dependency declarations from `implementation`.
+4. Hence Java code in `src/main/java` can import classes from the local JAR during **compilation** and use them at **runtime**.
+5. There is no direct `implementation(files("libs/shared.jar"))` line. The JAR's presence on the compile/runtime classpaths comes from the **inheritance relationship**.
+6. `sharedLibs`'s role remains declarable; it does not automatically become resolvable just because `implementation` inherits from it.
 
-**Không nhầm hướng:** Nếu đổi thành `sharedLibs.extendsFrom(implementation)`, dependency đặt ở `sharedLibs` **không đi ngược vào implementation**; Java compile/run có thể không còn tìm thấy class cần thiết.
+**Do not flip the direction:** If changed to `sharedLibs.extendsFrom(implementation)`, dependencies placed in `sharedLibs` **do not flow back into `implementation`**; Java compile/run will fail to find the required class.
 
-### 8.4. Java nguồn của local JAR
+### 8.4. Java Source for the Local JAR
 
-Tạo `shared-src/demo/shared/Message.java`:
+Create `shared-src/demo/shared/Message.java`:
 
 ~~~java
 package demo.shared;
@@ -588,7 +588,7 @@ public final class Message {
 }
 ~~~
 
-Đây là Java 17 hợp lệ. Trước khi chạy Gradle, biên dịch và đóng gói JAR bằng JDK.
+This is valid Java 17. Before running Gradle, compile and package the JAR with the JDK.
 
 **macOS/Linux (shell):**
 
@@ -606,25 +606,25 @@ javac -d build-shared\classes shared-src\demo\shared\Message.java
 jar --create --file libs\shared.jar -C build-shared\classes .
 ~~~
 
-Lệnh `javac -d` tạo `build-shared/classes/demo/shared/Message.class`; `jar --create` đặt class đó vào `libs/shared.jar`. Không dùng thư viện Maven bên ngoài. Tên JAR và package bên trong phải khớp với file `Message.java` ở trên.
+`javac -d` creates `build-shared/classes/demo/shared/Message.class`; `jar --create` puts that class into `libs/shared.jar`. No external Maven libraries are used. The JAR name and internal package must match `Message.java` above.
 
-Có thể xem nội dung JAR bằng:
+You can inspect the JAR contents with:
 
 ~~~bash
 jar --list --file libs/shared.jar
 ~~~
 
-Output có thể chứa mục directory và metadata, nhưng bắt buộc phải chứa class entry:
+The output may include directory entries and metadata, but it must contain the class entry:
 
 ~~~text
 demo/shared/Message.class
 ~~~
 
-Không dùng một stdout cố định cho toàn bộ lệnh `jar --list` vì thứ tự và các directory entries có thể khác nhau. Chỉ kiểm tra đường dẫn class ở trên.
+Do not assert a fixed stdout for the entire `jar --list` command because ordering and directory entries may vary. Only verify the class path above.
 
-### 8.5. Ứng dụng Java 17 sử dụng class bên trong JAR
+### 8.5. Java 17 Application Using the Class Inside the JAR
 
-Tạo `src/main/java/demo/app/Main.java`:
+Create `src/main/java/demo/app/Main.java`:
 
 ~~~java
 package demo.app;
@@ -641,23 +641,23 @@ public final class Main {
 }
 ~~~
 
-Trong project đúng cấu trúc, chạy:
+Inside the properly structured project, run:
 
 ~~~bash
 gradle --quiet run
 ~~~
 
-Stdout của **ứng dụng Java** chính xác:
+Exact stdout of the **Java application**:
 
 ~~~text
 Hello from inherited JAR
 ~~~
 
-Vì sao `Main.java` có thể import `demo.shared.Message` mặc dù class này không nằm trong `src/main/java`? Java compiler nhìn thấy class qua `shared.jar` trên `compileClasspath`. Java application chạy được vì `shared.jar` cũng nằm trên `runtimeClasspath`. Cả hai classpath kế thừa gián tiếp declaration từ `sharedLibs` qua `implementation`.
+Why can `Main.java` import `demo.shared.Message` even though this class is not in `src/main/java`? The Java compiler sees the class via `shared.jar` on `compileClasspath`. The Java application runs because `shared.jar` is also on `runtimeClasspath`. Both classpaths indirectly inherit the declaration from `sharedLibs` through `implementation`.
 
-### 8.6. Thí nghiệm phá vỡ inheritance
+### 8.6. Experiment: Breaking Inheritance
 
-**Thí nghiệm có chủ đích gây lỗi, không phải trạng thái cuối của ví dụ thành công:** tạm bỏ/comment khối:
+**Experiment intentionally causing an error, not the final state of the working example:** temporarily remove/comment out the block:
 
 ~~~kotlin
 configurations.named("implementation") {
@@ -665,38 +665,38 @@ configurations.named("implementation") {
 }
 ~~~
 
-Sau đó chạy một lần build sạch:
+Then run a clean build:
 
 ~~~bash
 gradle clean compileJava
 ~~~
 
-Bây giờ `implementation` không còn nhận declaration của `libs/shared.jar`, nên compiler có thể báo lỗi tương đương:
+Now `implementation` no longer receives the `libs/shared.jar` declaration, so the compiler can report an error equivalent to:
 
 ~~~text
 package demo.shared does not exist
 cannot find symbol: Message
 ~~~
 
-Nội dung/đường dẫn dòng lỗi có thể khác theo phiên bản javac; đây là **dạng lỗi dự kiến**, không phải toàn bộ output cố định.
+Line numbers and exact formatting may vary by `javac` version; this is the **expected error pattern**, not fixed verbatim output.
 
-Khôi phục chính xác khối `implementation.extendsFrom(sharedLibs)`, rồi chạy:
+Restore the exact `implementation.extendsFrom(sharedLibs)` block, then run:
 
 ~~~bash
 gradle clean run
 ~~~
 
-Kết quả Java lại in:
+The Java output again prints:
 
 ~~~text
 Hello from inherited JAR
 ~~~
 
-Điều này cô lập tác dụng của `extendsFrom`: bạn không cần sửa mã Java hay thêm một dependency trực tiếp khác.
+This isolates the effect of `extendsFrom`: you did not need to change any Java code or add another direct dependency.
 
-### 8.7. Kiểm tra riêng bằng javac/java không dùng Gradle
+### 8.7. Independent Check Using `javac`/`java` Without Gradle
 
-Sau khi đã tạo `libs/shared.jar`, để xác minh class/package và tính runnable của Java 17:
+Once `libs/shared.jar` is built, to verify the class/package and Java 17 runnability:
 
 **macOS/Linux:**
 
@@ -713,19 +713,19 @@ javac -cp libs\shared.jar -d out src\main\java\demo\app\Main.java
 java -cp "out;libs\shared.jar" demo.app.Main
 ~~~
 
-Stdout của ứng dụng:
+Application stdout:
 
 ~~~text
 Hello from inherited JAR
 ~~~
 
-Dấu phân cách classpath giữa các entry là `:` trên Linux/macOS và `;` trên Windows. Lệnh `javac` trực tiếp **không chứng minh** cấu hình `extendsFrom` đúng; nó chỉ chứng minh code và JAR hợp lệ. Lệnh Gradle `run` ở mục 8.5 mới kiểm tra đường đi dependency thông qua configuration inheritance.
+The classpath separator between entries is `:` on Linux/macOS and `;` on Windows. Running `javac` directly **does not prove** the `extendsFrom` configuration is correct; it only proves the code and JAR are valid. The Gradle `run` command in section 8.5 is what tests the dependency path via configuration inheritance.
 
-### 8.8. Dùng Wrapper và kết quả test
+### 8.8. Using the Wrapper and Test Results
 
-Nếu repository đã có Gradle Wrapper, thay `gradle` bằng `./gradlew` trên macOS/Linux hoặc `gradlew.bat` trên Windows. Khi chưa có Wrapper, dùng bản Gradle được cài tương thích để chạy `gradle wrapper` và đưa file wrapper vào quản lý phiên bản của dự án.
+If the repository already has a Gradle Wrapper, replace `gradle` with `./gradlew` on macOS/Linux or `gradlew.bat` on Windows. When no Wrapper exists yet, use a compatible installed Gradle to run `gradle wrapper` and place the wrapper files under project version control.
 
-Ví dụ có thể chạy thêm:
+You can also run in the example:
 
 ~~~bash
 gradle compileJava
@@ -733,11 +733,11 @@ gradle classes
 gradle build
 ~~~
 
-Các lệnh Gradle có thể in log task, thông tin `UP-TO-DATE` hoặc kiểm tra JDK tùy môi trường. Không đoán stdout cố định cho những lệnh này. Task `build` chủ yếu ghép các task kiểm tra/đóng gói do plugin quản lý; điều này không thay thế kiểm tra thực nghiệm về classpath của `run`.
+Gradle commands may print task logs, `UP-TO-DATE` statuses, or JDK checks depending on the environment. Do not assume fixed stdout for those commands. The `build` task mainly aggregates verification/packaging tasks managed by the plugin; it does not replace empirically checking the runtime classpath of `run`.
 
-## 9. Quan hệ kế thừa khác việc công bố dependency sang project khác
+## 9. Inheritance Differs from Exposing Dependencies to Another Project
 
-Giả sử multi-project build:
+Suppose a multi-project build has:
 
 ~~~text
 workspace/
@@ -755,52 +755,52 @@ rootProject.name = "workspace"
 include(":app", ":library")
 ~~~
 
-Nếu `:app` muốn sử dụng class từ `:library`, hãy khai báo **project dependency**:
+If `:app` wants to use classes from `:library`, declare a **project dependency**:
 
 ~~~kotlin
-// app/build.gradle.kts, đã áp dụng java/application plugin
+// app/build.gradle.kts, with java/application plugin applied
 dependencies {
     implementation(project(":library"))
 }
 ~~~
 
-**Không được** làm tương đương:
+**Do not** attempt an equivalent like:
 
 ~~~kotlin
-// KHÔNG HỢP LỆ theo mục đích: không dùng extendsFrom xuyên Project.
+// INVALID for this purpose: do not use extendsFrom across Projects.
 configurations.named("implementation") {
     extendsFrom(project(":library").configurations.getByName("implementation"))
 }
 ~~~
 
-`extendsFrom` không cho phép liên kết giữa configuration thuộc hai project. Gradle dùng `project(":library")`, variant attributes và tiêu thụ artifact để xử lý dependency xuyên project. Dù tên `implementation` giống nhau trong hai project, chúng vẫn là **hai configuration riêng biệt**.
+`extendsFrom` does not allow linking configurations belonging to two different projects. Gradle uses `project(":library")`, variant attributes, and artifact consumption to handle cross-project dependencies. Even though `implementation` has the same name in both projects, they are **two separate configurations**.
 
-Không đồng nhất “kế thừa dependency declaration” với “kế thừa source code”, “tham chiếu project” hoặc “copy file”. Một project dependency có thể kéo các task build của producer vào graph khi consumer cần artifact, nhưng `extendsFrom` bản thân nó không phải một task dependency.
+Do not equate "inheriting dependency declarations" with "inheriting source code", "referencing a project", or "copying files." A project dependency can pull the producer's build tasks into the graph when the consumer needs artifacts, whereas `extendsFrom` itself is not a task dependency.
 
-## 10. Tại sao extendsFrom không tự sao chép attributes?
+## 10. Why Doesn't `extendsFrom` Copy Attributes Automatically?
 
-Gradle chọn module variant dựa vào những attributes như `Usage` (compile/runtime), `Category`, `LibraryElements`, JVM target version và attributes của plugin. Hai configurations có thể **kế thừa cùng dependency declarations** nhưng dùng attributes khác nhau để chọn **các artifacts khác nhau** từ một module.
+Gradle selects module variants based on attributes such as `Usage` (compile/runtime), `Category`, `LibraryElements`, JVM target version, and plugin-specific attributes. Two configurations can **inherit the same dependency declarations** yet use different attributes to select **different artifacts** from the same module.
 
-Ví dụ:
+Example:
 
 ~~~text
 implementation (declarable)
        |
-       +----> compileClasspath (resolvable, yêu cầu Java API)
+       +----> compileClasspath (resolvable, requests Java API)
        |
-       +----> runtimeClasspath (resolvable, yêu cầu Java runtime)
+       +----> runtimeClasspath (resolvable, requests Java runtime)
 ~~~
 
-`compileClasspath` và `runtimeClasspath` đều nhìn thấy `implementation`, nhưng không nhất thiết resolve ra **cùng một tập files**. Chúng có vai trò tiêu thụ khác nhau; resolution dựa vào attributes và metadata để chọn variant phù hợp.
+`compileClasspath` and `runtimeClasspath` both see `implementation`, yet they do not necessarily resolve to **the exact same set of files**. They have different consumption roles; resolution relies on attributes and metadata to pick the matching variant.
 
-Do đó:
+Therefore:
 
-- `extendsFrom` thừa hưởng dependencies/constraints/excludes/... chứ **không thừa hưởng attributes**.
-- Không tự đưa tất cả dependency scopes vào một configuration rồi hy vọng Gradle chọn đúng JAR/API/runtime nếu chưa thiết lập attributes phù hợp.
-- Với custom consumer của Java library/project dependency, cần dùng attributes theo nhu cầu tương thích; configuration không có attributes rõ ràng dễ dẫn đến lỗi variant selection.
-- Trong phần lớn Java application/library đơn giản, nên dùng `compileClasspath`/`runtimeClasspath` do plugin tạo thay vì tự tạo configuration resolvable mới mà không hiểu thuộc tính của nó.
+- `extendsFrom` inherits dependencies/constraints/excludes/... but **does not inherit attributes**.
+- Do not dump all dependency scopes into one configuration and hope Gradle picks the right JAR/API/runtime without setting appropriate attributes.
+- For custom consumers of a Java library or project dependency, configure attributes per compatibility needs; a configuration without clear attributes easily leads to variant selection errors.
+- In most straightforward Java applications/libraries, use `compileClasspath`/`runtimeClasspath` created by the plugin rather than creating a new resolvable configuration without understanding its attributes.
 
-### 10.1. Vai trò cũng không được kế thừa
+### 10.1. Roles Are Not Inherited Either
 
 ~~~text
 implementation: canBeDeclared=true
@@ -813,46 +813,46 @@ runtimeClasspath: canBeDeclared=false
                   canBeConsumed=false
 ~~~
 
-Lược đồ này minh họa chủ đích của những configuration do Java plugin quản lý trong các phiên bản Gradle hiện đại. Quan hệ `runtimeClasspath.extendsFrom(implementation)` **không biến `implementation` thành resolvable**, cũng không làm `runtimeClasspath` nhận cờ `canBeDeclared=true`.
+This diagram illustrates the intent of configurations managed by the Java plugin in modern Gradle versions. The relation `runtimeClasspath.extendsFrom(implementation)` **does not turn `implementation` into a resolvable configuration**, nor does it give `runtimeClasspath` `canBeDeclared=true`.
 
-Một lỗi thường gặp là gọi:
+A common mistake is calling:
 
 ~~~kotlin
-// KHÔNG NÊN: implementation thuộc role declarable.
+// DO NOT DO THIS: implementation has the declarable role.
 val jars = configurations.getByName("implementation").files
 ~~~
 
-Đây là thao tác **resolve** một configuration không dành cho việc resolve. Thay vào đó, nếu thực sự cần các artifact runtime (và đã hiểu tác động của việc resolve), dùng resolvable configuration như:
+This attempts to **resolve** a configuration not meant for resolution. Instead, if you genuinely need runtime artifacts (and understand the impact of resolving), use a resolvable configuration such as:
 
 ~~~kotlin
 val runtimeFiles = configurations.getByName("runtimeClasspath")
 ~~~
 
-Đây chỉ là tham chiếu một configuration trong configuration phase; **không** tự gọi `.files` ở top-level để eager resolve mọi dependency. Với task tùy chỉnh, nên nối provider/configuration vào task file input và để Gradle resolve vào thời điểm hợp lệ.
+This only references a configuration during the configuration phase; **do not** call `.files` at the top level to eagerly resolve all dependencies. For custom tasks, wire the provider/configuration to a task file input and let Gradle resolve at the proper time.
 
-## 11. Hai khái niệm “transitive” khác nhau
+## 11. Two Different "Transitive" Concepts
 
-### 11.1. Transitive configuration inheritance
+### 11.1. Transitive Configuration Inheritance
 
 ~~~text
 commonDeps -> testDeps -> testClasspath
 ~~~
 
-Nếu `testDeps.extendsFrom(commonDeps)` và `testClasspath.extendsFrom(testDeps)`, thì `testClasspath` nhìn thấy các dependency declarations khai báo ở `commonDeps` (cộng declarations từ các scope ở giữa).
+If `testDeps.extendsFrom(commonDeps)` and `testClasspath.extendsFrom(testDeps)`, then `testClasspath` sees dependency declarations declared in `commonDeps` (plus declarations from intermediate scopes).
 
-### 11.2. Transitive module dependencies
+### 11.2. Transitive Module Dependencies
 
 ~~~text
-Project của bạn -> module A -> module B -> module C
+Your project -> module A -> module B -> module C
 ~~~
 
-Khi module A khai báo B và B khai báo C trong metadata, Gradle có thể lấy cả B/C khi resolve một dependency trên A. Hành vi này được điều chỉnh bởi metadata, constraints, exclusions và thuộc tính transitivity của configuration/dependency.
+When module A declares B and B declares C in metadata, Gradle can fetch B and C when resolving a dependency on A. This behavior is governed by metadata, constraints, exclusions, and transitivity properties on the configuration/dependency.
 
-**Chúng không đồng nhất:** `extendsFrom` nói configuration này thừa hưởng declarations từ configuration khác; `transitive = false` (hoặc `isTransitive = false` trên configuration hỗ trợ API tương ứng) nói tới việc có lấy dependency bắc cầu từ module hay không. Tắt module transitivity **không tương đương xóa quan hệ `extendsFrom`** hoặc chỉ giữ dependencies được khai báo trực tiếp ở configuration con.
+**They are not identical:** `extendsFrom` means this configuration inherits declarations from another configuration; `transitive = false` (or `isTransitive = false` on a supporting configuration API) governs whether transitive dependencies are fetched from a module. Disabling module transitivity **is not equivalent to removing `extendsFrom` relationships** or keeping only dependencies declared directly on the child configuration.
 
-### 11.3. Ví dụ khác biệt bằng mô hình
+### 11.3. Model Example Showing the Difference
 
-Giả sử:
+Suppose:
 
 ~~~text
 sharedDeps:
@@ -865,15 +865,15 @@ smokeClasspath.extendsFrom(smokeDeps):
   (resolvable)
 ~~~
 
-Ở mức **declarations** mà `smokeClasspath` nhìn thấy: A và C. Ở mức **resolved graph**, có thể gồm A, B, C (và phụ thuộc khác của chúng). Nếu module B xung đột phiên bản với một dependency khác, Gradle còn phải chọn phiên bản cuối; không thể dự đoán chỉ từ thứ tự khai báo trong build script.
+At the **declarations** level seen by `smokeClasspath`: A and C. At the **resolved graph** level, it can contain A, B, C (and their other dependencies). If module B has a version conflict with another dependency, Gradle still has to select a final version; you cannot predict it solely from declaration order in the build script.
 
-Để kiểm tra, hãy xem `gradle dependencies --configuration smokeClasspath` hoặc `dependencyInsight`, không chỉ quan sát danh sách direct declarations.
+To inspect, run `gradle dependencies --configuration smokeClasspath` or `dependencyInsight`, rather than only reading the direct declaration list.
 
-## 12. Dependency constraints, excludes và phiên bản: ảnh hưởng tới child
+## 12. Dependency Constraints, Excludes, and Versions: Impact on the Child
 
-### 12.1. Constraint kế thừa có thể thay đổi lựa chọn phiên bản
+### 12.1. Inherited Constraints Can Change Version Selection
 
-Ví dụ minh họa với Gradle Kotlin DSL và scope có sẵn từ Java plugin:
+Illustrative example using Gradle Kotlin DSL and built-in scopes from the Java plugin:
 
 ~~~kotlin
 plugins {
@@ -883,7 +883,7 @@ plugins {
 dependencies {
     constraints {
         implementation("org.apache.commons:commons-lang3:3.14.0") {
-            because("Chọn phiên bản đã kiểm thử cho ứng dụng")
+            because("Select the version tested for the application")
         }
     }
 
@@ -891,15 +891,15 @@ dependencies {
 }
 ~~~
 
-Đây là **đoạn cấu hình**, giả định repository phù hợp. Vì `testImplementation` kế thừa `implementation`, constraint khai báo cho implementation cũng tham gia vào resolution liên quan test. Gradle có thể chọn phiên bản cuối theo toàn bộ dependency/constraint graph; **không** suy luận “lệnh testImplementation ghi sau sẽ thắng”. Với ràng buộc nghiêm ngặt `strictly`, metadata và các yêu cầu phiên bản khác, kết quả có thể là một conflict thay vì tự chọn phiên bản.
+This is a **configuration snippet**, assuming appropriate repositories. Because `testImplementation` inherits from `implementation`, the constraint declared for `implementation` also participates in test-related resolution. Gradle selects the final version across the whole dependency/constraint graph; **do not** infer that "the `testImplementation` line written later will win." With `strictly` constraints, metadata, and other version requirements, the result could even be a conflict rather than automatic version selection.
 
-Quan trọng: constraint **không** tự mang module vào graph. Trong ví dụ, module hiện diện vì có `testImplementation(...)` thực tế.
+Crucially: constraints **do not** pull modules into the graph on their own. In the example, the module is present because of the actual `testImplementation(...)` dependency.
 
-### 12.2. Exclude rule được thừa hưởng có thể tạo bất ngờ
+### 12.2. Inherited Exclude Rules Can Cause Surprises
 
-Nếu thêm một **configuration-level exclude** vào `implementation`, các child cấu hình có quan hệ kế thừa có thể nhận exclude rule đó. Điều này có thể ảnh hưởng classpath main/test và variant runtime. Vì vậy **không** đặt exclude toàn cục chỉ để sửa một test task cụ thể nếu nó còn ảnh hưởng các scope khác.
+If you add a **configuration-level exclude** to `implementation`, child configurations inheriting from it can receive that exclude rule. This can affect main/test classpaths and the runtime variant. Therefore, **do not** place a broad exclude just to fix one specific test task if it also affects other scopes.
 
-Một dependency-level exclude thường có phạm vi hẹp hơn:
+A dependency-level exclude usually has a narrower scope:
 
 ~~~kotlin
 dependencies {
@@ -909,26 +909,26 @@ dependencies {
 }
 ~~~
 
-Đây là cú pháp minh họa; không khẳng định `org.example:client` là module tồn tại. Lưu ý exclude trong một dependency declaration khác với exclude trên configuration. Khi nhiều nhánh graph cùng kéo dependency, các yêu cầu hợp lệ khác có thể khiến module tiếp tục hiện diện.
+This is illustrative syntax; it does not assert that `org.example:client` exists. Note that an exclude on a single dependency declaration differs from an exclude on a configuration. When multiple branches of the graph pull in a dependency, other valid requirements may keep the module present.
 
-### 12.3. Quan hệ inheritance không giải quyết mọi version conflict
+### 12.3. Inheritance Does Not Solve Every Version Conflict
 
-Các giải pháp thường có mục đích khác nhau:
+Different mechanisms serve different goals:
 
-- `extendsFrom`: tái sử dụng dependency declarations/constraints/excludes giữa configurations.
-- Dependency constraint: biểu đạt kỳ vọng/ràng buộc phiên bản.
-- Platforms/BOM: tập trung quản lý phiên bản tương thích của nhóm modules.
-- Component metadata rules và resolution strategy: điều chỉnh resolution trong tình huống đặc biệt.
-- Exclude: ngăn một module/nhánh không mong muốn theo cơ chế của Gradle.
-- Variant attributes: chọn dạng artifact/API/runtime phù hợp với consumer.
+- `extendsFrom`: reuses dependency declarations/constraints/excludes across configurations.
+- Dependency constraint: expresses version expectations/bounds.
+- Platforms/BOMs: centralize compatible version management across a group of modules.
+- Component metadata rules and resolution strategy: adjust resolution in special cases.
+- Exclude: prevents an unwanted module/branch using Gradle's exclusion rules.
+- Variant attributes: select the artifact/API/runtime form matching the consumer.
 
-Không lạm dụng `extendsFrom` để giải quyết xung đột phiên bản hoặc biến một dependency runtime-only thành compile-time chỉ vì “cho hết vào một chỗ”.
+Do not misuse `extendsFrom` to resolve version conflicts or turn a runtime-only dependency into a compile-time one just to "put everything in one place."
 
-## 13. Phạm vi kế thừa trong các source sets và test suites
+## 13. Inheritance Scope Across Source Sets and Test Suites
 
-Java plugin cung cấp scope mặc định cho `main` và `test`. Khi thêm source set mới, plugin có thể tạo các configurations mang tên theo source set, ví dụ `integrationTestImplementation`, `integrationTestRuntimeOnly`, `integrationTestRuntimeClasspath`, tùy cách bạn khai báo.
+The Java plugin provides default scopes for `main` and `test`. When adding a new source set, the plugin can create configurations named after the source set—for example `integrationTestImplementation`, `integrationTestRuntimeOnly`, `integrationTestRuntimeClasspath`—depending on how you declare it.
 
-Nếu muốn mã integration test dùng các dependency giống unit test, có thể **cấu hình kế thừa có chủ đích**. Ví dụ sau chỉ nêu phần **configuration** sau khi đã tạo source set tên `integrationTest`:
+If integration test code should share the same dependencies as unit tests, you can **intentionally configure inheritance**. The example below shows only the **configuration** part after an `integrationTest` source set has already been created:
 
 ~~~kotlin
 configurations.named("integrationTestImplementation") {
@@ -940,13 +940,13 @@ configurations.named("integrationTestRuntimeOnly") {
 }
 ~~~
 
-Đây không phải project chạy độc lập, vì chưa tạo source set `integrationTest`, task test tương ứng, Java files hoặc test runner. Khi triển khai thực tế, cần làm đủ các bước ấy hoặc dùng JVM Test Suite plugin phù hợp. `extendsFrom` chỉ dùng lại declarations; nó **không tự tạo hoặc chạy** một test suite.
+This is not a standalone runnable project because the `integrationTest` source set, corresponding test task, Java files, and test runner have not been created. In real implementations, set up all those pieces or use the JVM Test Suite plugin as appropriate. `extendsFrom` only reuses declarations; it **does not create or run** a test suite.
 
-**Cẩn thận phạm vi:** Nếu thêm một thư viện chỉ dành cho `integrationTestImplementation`, `testImplementation` **không bị ảnh hưởng ngược lại**. Nhưng nếu chọn để `testImplementation` kế thừa ngược từ `integrationTestImplementation`, unit test lại có thể mang những thư viện chỉ dành cho integration test.
+**Mind the scope:** If you add a library only to `integrationTestImplementation`, `testImplementation` is **not affected backward**. However, if you make `testImplementation` inherit backward from `integrationTestImplementation`, unit tests would pull in integration-test-only libraries.
 
-### 13.1. Vì sao không chỉ dùng testImplementation cho tất cả?
+### 13.1. Why Not Just Use `testImplementation` for Everything?
 
-Với dự án nhỏ, tái sử dụng `testImplementation` có thể hợp lý. Với dự án lớn, integration test có thể cần HTTP client, testcontainers, driver database hoặc các công cụ tốn tài nguyên mà unit test không cần. Nên giữ scope riêng:
+For small projects, reusing `testImplementation` may be reasonable. For larger projects, integration tests may need HTTP clients, Testcontainers, database drivers, or heavyweight tools that unit tests do not need. Keep scopes separate:
 
 ~~~text
 implementation --------------------+
@@ -958,55 +958,55 @@ testImplementation          integrationTestImplementation
 testRuntimeClasspath       integrationTestRuntimeClasspath
 ~~~
 
-Dựa vào mục tiêu mà cho integration scope kế thừa từ `testImplementation` hoặc chỉ từ `implementation`. Không có “một cây kế thừa bắt buộc” cho mọi tổ chức; điều đúng là **mỗi scope nhận đúng các dependency nó cần**.
+Depending on your goals, let the integration scope inherit from `testImplementation` or only from `implementation`. There is no "single mandatory inheritance tree" for every organization; the right principle is that **each scope receives exactly the dependencies it needs**.
 
-## 14. Các lệnh kiểm tra configuration và dependency graph
+## 14. Commands to Inspect Configurations and the Dependency Graph
 
-Gradle có các task báo cáo giúp phân biệt **configuration nào tồn tại** với **classpath nào resolve ra những module/artifact nào**.
+Gradle provides reporting tasks to distinguish **which configurations exist** from **which modules/artifacts each classpath resolves to**.
 
-### 14.1. Xem danh sách các configuration
+### 14.1. Listing Configurations
 
 ~~~bash
 gradle resolvableConfigurations
 gradle consumableConfigurations
 ~~~
 
-Các task báo cáo này được Gradle cung cấp trong nhiều phiên bản hiện đại. Tên, nội dung và độ chi tiết có thể phụ thuộc plugin/Gradle version. Nếu task không có trong bản đang dùng, xem `gradle tasks --all` hoặc dùng các báo cáo dependency được hỗ trợ.
+These reporting tasks are provided by Gradle in many modern versions. Names, contents, and detail levels may depend on plugins and Gradle version. If a task is missing in the version you use, check `gradle tasks --all` or use supported dependency reports.
 
-### 14.2. Xem dependencies của một resolvable configuration
+### 14.2. Viewing Dependencies of a Resolvable Configuration
 
 ~~~bash
 gradle dependencies --configuration runtimeClasspath
 gradle dependencies --configuration testRuntimeClasspath
 ~~~
 
-Báo cáo mô tả resolved dependency graph cho classpath tương ứng. Với dependency chỉ là file JAR trong ví dụ mục 8, báo cáo dependency theo **module coordinates** có thể không biểu diễn đầy đủ file dependency; hãy xác minh bằng khả năng compile/run và classpath file thực tế thay vì kết luận “không có JAR” chỉ từ một báo cáo module.
+The report describes the resolved dependency graph for the corresponding classpath. For a file-only JAR dependency as in section 8, reports organized by **module coordinates** may not fully represent file dependencies; verify via compilation/execution and actual classpath files rather than concluding "no JAR" from a module report alone.
 
-### 14.3. Truy vết một module và phiên bản
+### 14.3. Tracing a Module and Version
 
 ~~~bash
 gradle dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ~~~
 
-`dependencyInsight` giúp kiểm tra module xuất hiện qua nhánh nào, phiên bản nào được chọn và vì sao. Task này cần graph có dependency phù hợp; với dự án local JAR không có module `commons-lang3`, nó sẽ không tìm được module đó.
+`dependencyInsight` helps inspect which branch brings in a module, which version was selected, and why. This task requires a graph with the matching dependency; in the local JAR project without `commons-lang3`, it will not find that module.
 
-### 14.4. Đừng resolve declarable configuration để chẩn đoán
+### 14.4. Do Not Resolve Declarable Configurations to Diagnose
 
-Lệnh hoặc code cố lấy file trực tiếp từ `implementation` có thể báo lỗi vai trò configuration. Đúng hơn:
+Commands or code trying to read files directly from `implementation` can trigger configuration role errors. Instead:
 
-- **Muốn hiểu khai báo:** kiểm tra `implementation`, các parent trong `extendsFrom` và dependency declarations.
-- **Muốn hiểu classpath compile:** resolve/xem `compileClasspath`.
-- **Muốn hiểu classpath runtime:** resolve/xem `runtimeClasspath`.
-- **Muốn hiểu classpath test:** xem `testCompileClasspath`/`testRuntimeClasspath`.
-- **Muốn hiểu variant xuất bản:** xem consumable configurations và attributes/metadata của Java Library plugin.
+- **To understand declarations:** inspect `implementation`, parents in `extendsFrom`, and dependency declarations.
+- **To understand the compile classpath:** resolve/inspect `compileClasspath`.
+- **To understand the runtime classpath:** resolve/inspect `runtimeClasspath`.
+- **To understand test classpaths:** inspect `testCompileClasspath`/`testRuntimeClasspath`.
+- **To understand exposed variants:** inspect consumable configurations and attributes/metadata of the Java Library plugin.
 
-Đừng truy cập configuration của **project khác** và gọi `.files` từ task action. Việc resolve cấu hình xuyên project theo cách này có thể bị Gradle cảnh báo không an toàn; hãy khai báo project dependency đúng cách.
+Do not access a configuration of **another project** and call `.files` from a task action. Resolving configurations across projects that way can trigger Gradle safety warnings; declare a proper project dependency instead.
 
-## 15. Anti-patterns và lỗi thường gặp
+## 15. Anti-Patterns and Common Mistakes
 
-### Lỗi 1. Đảo chiều extendsFrom
+### Mistake 1. Reversing `extendsFrom` Direction
 
-Bạn muốn child nhận dependency của parent nhưng viết:
+You want `child` to receive `parent`'s dependencies, so you write:
 
 ~~~kotlin
 configurations.named("parent") {
@@ -1014,92 +1014,92 @@ configurations.named("parent") {
 }
 ~~~
 
-Sửa thành `child.extendsFrom(parent)`. Đọc tên bên trái của dấu chấm là **đối tượng được thêm cha**, không phải “gửi dependency cho child”.
+Fix to `child.extendsFrom(parent)`. Read the name on the left of the dot as **the object gaining a parent**, not "pushing dependencies to child."
 
-### Lỗi 2. Cho rằng inheritance hai chiều
+### Mistake 2. Assuming Bidirectional Inheritance
 
-`A.extendsFrom(B)` cho A thấy dependency B, **không** làm B thấy dependency A. Đây là khác biệt cơ bản của inheritance có hướng.
+`A.extendsFrom(B)` lets A see B's dependencies, **not** B see A's dependencies. That is the fundamental nature of directed inheritance.
 
-### Lỗi 3. Cho rằng extendsFrom sao chép thuộc tính variant
+### Mistake 3. Assuming `extendsFrom` Copies Variant Attributes
 
-Attributes **không được thừa hưởng**. Custom resolvable/consumable configuration vẫn cần attributes phù hợp để Gradle chọn variant của project/module. Không đoán “cùng dependency là cùng artifact”.
+Attributes are **not inherited**. Custom resolvable/consumable configurations still need appropriate attributes so Gradle can select project/module variants. Do not assume "same dependencies means same artifacts."
 
-### Lỗi 4. Cho rằng child nhận vai trò của parent
+### Mistake 4. Assuming Child Inherits Parent's Role
 
-`implementation` chỉ để declare, `runtimeClasspath` để resolve; dù runtimeClasspath kế thừa implementation, `implementation` vẫn không trở thành resolvable. Đặt vai trò đúng khi tạo custom configurations.
+`implementation` is declarable only, while `runtimeClasspath` is resolvable; even though `runtimeClasspath` extends `implementation`, `implementation` does not become resolvable. Set the proper roles when creating custom configurations.
 
-### Lỗi 5. Trộn compileOnly vào runtime hoặc runtimeOnly vào compile vô cớ
+### Mistake 5. Mixing `compileOnly` into Runtime or `runtimeOnly` into Compile Without Reason
 
-Nếu ép `runtimeClasspath` kế thừa `compileOnly`, một dependency chỉ cần lúc compile có thể xuất hiện ở runtime trái mục đích. Nếu ép `compileClasspath` kế thừa `runtimeOnly`, compile có thể vô tình dùng một API vốn không được dự kiến. Hãy hiểu scope trước khi thêm relation.
+Forcing `runtimeClasspath` to extend `compileOnly` can leak compile-only dependencies into runtime unexpectedly. Forcing `compileClasspath` to extend `runtimeOnly` can allow compilation to accidentally use an unintended API. Understand scopes before adding relations.
 
-### Lỗi 6. Tự sửa cấu hình Java plugin đã đúng
+### Mistake 6. Manually Overriding Properly Configured Java Plugin Relations
 
-Plugin Java/Java Library đã định nghĩa những quan hệ cơ bản. Tạo thêm relation “cho chắc” có thể gây duplicate declarations, version conflicts hoặc dependency leak. Trước khi sửa, dùng báo cáo và đối chiếu graph hiện tại theo đúng phiên bản Gradle.
+The Java / Java Library plugins already define the core relationships. Adding extra relations "just in case" can cause duplicate declarations, version conflicts, or dependency leaks. Before modifying them, inspect reports and compare the current graph for your exact Gradle version.
 
-### Lỗi 7. Dùng extendsFrom qua hai project
+### Mistake 7. Using `extendsFrom` Across Two Projects
 
-Không thể dùng `project(":lib").configurations.getByName("implementation")` làm parent của `:app:implementation`. Dùng `implementation(project(":lib"))` để Gradle xử lý variants/artifacts và quan hệ build task theo cách chuẩn.
+You cannot use `project(":lib").configurations.getByName("implementation")` as a parent of `:app:implementation`. Use `implementation(project(":lib"))` so Gradle handles variants/artifacts and build task relationships in the standard way.
 
-### Lỗi 8. Tạo chu trình parent/child
+### Mistake 8. Creating a Parent/Child Cycle
 
 ~~~text
 a extendsFrom b
 b extendsFrom c
-c extendsFrom a   <- vòng lặp
+c extendsFrom a   <- cycle
 ~~~
 
-Gradle phải có thứ tự inheritance hợp lệ. Sửa bằng cách tách một `commonDeps` đứng ở trên làm parent cho các configuration khác, thay vì nối vòng.
+Gradle requires a valid directed acyclic inheritance order. Fix by extracting a `commonDeps` configuration at the top as a shared parent for the others instead of creating a cycle.
 
-### Lỗi 9. Resolve configuration chỉ dùng để declare
+### Mistake 9. Resolving a Declaration-Only Configuration
 
-Nếu code gọi `configurations.getByName("implementation").files`, nó cố resolve dependency bucket. Dùng resolvable configuration, hoặc nối configuration vào task input của Gradle khi cần.
+If code calls `configurations.getByName("implementation").files`, it attempts to resolve a dependency bucket. Use a resolvable configuration, or wire the configuration as a Gradle task input when needed.
 
-### Lỗi 10. Tin rằng extendsFrom tự thêm thư viện vào compile của project khác
+### Mistake 10. Believing `extendsFrom` Automatically Exposes Libraries to Another Project's Compilation
 
-Với `java-library`, `implementation` và `api` có mục tiêu khác nhau. Dependency trong implementation của producer không tự lộ ra compile classpath của consumer; Gradle dựa vào variant-aware metadata.
+With `java-library`, `implementation` and `api` have distinct goals. Dependencies in the producer's `implementation` are not automatically exposed on the consumer's compile classpath; Gradle relies on variant-aware metadata.
 
-### Lỗi 11. Dùng dependency graph để suy thứ tự task action
+### Mistake 11. Using the Dependency Graph to Infer Task Action Ordering
 
-`extendsFrom` chỉ liên quan dependency configuration. `tasks.register`, `dependsOn` hay action `doLast` thuộc **task graph**, là tầng khác. Có thêm một module dependency không có nghĩa Gradle chạy một task tùy ý có tên giống module.
+`extendsFrom` only concerns dependency configurations. `tasks.register`, `dependsOn`, and `doLast` actions belong to the **task graph**, a different layer. Adding a module dependency does not mean Gradle runs an arbitrary task with a similar name.
 
-### Lỗi 12. Không thấy module rồi tưởng Gradle bỏ inheritance
+### Mistake 12. Not Seeing a Module and Assuming Gradle Ignored Inheritance
 
-Có thể classpath đang kiểm tra sai scope, repository không có module, constraint/conflict chọn phiên bản khác, dependency bị exclude, hoặc một file dependency không hiển thị như module coordinate trong báo cáo. Kiểm tra **resolvable classpath thật** và nguồn khai báo.
+You may be inspecting the wrong scope, the repository may lack the module, a constraint/conflict may select a different version, the dependency may be excluded, or a file dependency may not appear as module coordinates in the report. Check the **actual resolvable classpath** and declaration sources.
 
-### Lỗi 13. Cho mọi thứ kế thừa từ implementation
+### Mistake 13. Making Everything Extend `implementation`
 
-Không phải dependency nào cũng dành cho compile và runtime của mã chính. Annotation processor, test-only tool, compile-only API và runtime driver nên đặt ở scope đúng. Một “super configuration” dùng cho tất cả sẽ làm classpath lớn, tăng rủi ro conflict và làm sai hợp đồng API.
+Not every dependency is meant for main source compilation and runtime. Annotation processors, test-only tools, compile-only APIs, and runtime drivers belong in their proper scopes. A "super configuration" for everything bloats the classpath, increases conflict risk, and breaks API contracts.
 
-### Lỗi 14. Resolve trong configuration phase vì muốn debug
+### Mistake 14. Resolving During the Configuration Phase for Debugging
 
-Lấy `.files` hoặc `resolve()` sớm có thể tốn I/O, gây download và khóa mô hình trước khi plugin khác hoàn tất cấu hình, tương tác không tốt với Configuration Cache. Ưu tiên task báo cáo và cơ chế Provider/FileCollection khai báo thay vì resolve eager.
+Accessing `.files` or calling `resolve()` early can cause I/O, trigger downloads, lock down the model before other plugins finish configuring, and interact poorly with the Configuration Cache. Prefer reporting tasks and declarative `Provider`/`FileCollection` wiring instead of eager resolution.
 
-### Lỗi 15. Diễn giải sai nghĩa inherited constraint/exclude
+### Mistake 15. Misinterpreting Inherited Constraints/Excludes
 
-Constraint kế thừa có thể ảnh hưởng **version selection**, nhưng không tự thêm dependency. Exclude kế thừa có thể ảnh hưởng graph, nhưng cần xét các nhánh kéo module vào graph. Không coi inherited declarations là danh sách kết quả đã resolve chắc chắn.
+Inherited constraints can influence **version selection**, but do not add dependencies by themselves. Inherited excludes can affect the graph, but all branches pulling the module into the graph must be considered. Do not treat inherited declarations as the guaranteed final resolved list.
 
-## 16. Phương pháp thiết kế configuration inheritance an toàn
+## 16. How to Design Configuration Inheritance Safely
 
-Trước khi thêm `extendsFrom`, tự trả lời:
+Before adding `extendsFrom`, answer these questions:
 
-1. **Scope nào khai báo giá trị nguồn?** Ví dụ `commonTestLibs`.
-2. **Scope nào cần nhận giá trị?** Ví dụ `integrationTestImplementation`.
-3. **Hướng đúng chưa?** `integrationTestImplementation.extendsFrom(commonTestLibs)`.
-4. **Mục đích là tái sử dụng declarations hay cần một project dependency?** Hai việc khác nhau.
-5. **Configuration con được dùng để declare, resolve hay consume?** Thiết lập cờ vai trò tương ứng.
-6. **Nếu con được resolve/consume, attributes đã phù hợp chưa?** Không giả định thừa hưởng.
-7. **Có dependency constraints/excludes/artifacts/capabilities ở parent có thể gây tác động ngoài ý muốn không?** Nhìn toàn bộ graph.
-8. **Quan hệ có làm dependency test chỉ dùng cho môi trường đặc biệt lọt vào main/runtime không?** Không mở rộng scope quá mức.
-9. **Có chu trình hoặc kế thừa chéo Project không?** Phải tránh.
-10. **Kiểm chứng ở classpath thực tế:** dùng report và chạy task compile/test/run đúng mục đích.
+1. **Which scope declares the source values?** E.g., `commonTestLibs`.
+2. **Which scope should receive those values?** E.g., `integrationTestImplementation`.
+3. **Is the direction right?** `integrationTestImplementation.extendsFrom(commonTestLibs)`.
+4. **Is the goal reusing declarations, or do you need a project dependency?** Those are two different things.
+5. **Will the child configuration be used to declare, resolve, or consume?** Set the corresponding role flags.
+6. **If the child is resolved/consumed, are attributes properly set?** Do not assume inheritance.
+7. **Are there constraints/excludes/artifacts/capabilities on the parent that could have unintended effects?** Look at the entire graph.
+8. **Could the relation leak environment-specific test dependencies into main/runtime?** Do not over-broaden scope.
+9. **Are there any cycles or cross-project inheritance?** Both must be avoided.
+10. **Verify on the actual classpath:** run reports and execute the relevant compile/test/run tasks.
 
-Mục tiêu không phải tạo **ít configuration nhất**, mà tạo **những configuration có tên, vai trò và phạm vi chính xác**, dùng inheritance để tránh lặp declaration khi thật sự hợp lý.
+The goal is not creating the **fewest configurations**, but creating **configurations with accurate names, roles, and scopes**, using inheritance to avoid repeating declarations when genuinely appropriate.
 
-## 17. Bài tập tự kiểm tra có đáp án
+## 17. Self-Check Exercises with Answers
 
-### Bài 1. Đoán tập khai báo được kế thừa
+### Exercise 1. Predict the Inherited Declaration Set
 
-Có:
+Given:
 
 ~~~text
 baseDeps: A, B
@@ -1107,13 +1107,13 @@ featureDeps: C, extendsFrom(baseDeps)
 runtimeFiles: extendsFrom(featureDeps)
 ~~~
 
-Hỏi: những declaration nào `runtimeFiles` có thể nhìn thấy? `baseDeps` có tự nhận C không?
+Question: Which declarations can `runtimeFiles` see? Does `baseDeps` automatically receive C?
 
-**Đáp án:** `runtimeFiles` nhìn thấy A, B, C qua hai tầng inheritance. `baseDeps` vẫn chỉ có A, B; quan hệ không truyền dependency ngược.
+**Answer:** `runtimeFiles` sees A, B, and C across two levels of inheritance. `baseDeps` still has only A and B; the relationship does not propagate dependencies backward.
 
-### Bài 2. Đổi chiều cho đúng
+### Exercise 2. Pick the Right Direction
 
-Cần để `integrationTestImplementation` dùng thư viện từ `testImplementation`. Đoạn nào đúng?
+You want `integrationTestImplementation` to use libraries from `testImplementation`. Which snippet is right?
 
 ~~~kotlin
 // A
@@ -1127,87 +1127,87 @@ configurations.named("testImplementation") {
 }
 ~~~
 
-**Đáp án:** A, giả định hai configurations đã tồn tại. B làm unit test kế thừa dependency riêng của integration test, trái mục tiêu.
+**Answer:** A, assuming both configurations already exist. B makes unit tests inherit integration-test-specific dependencies, defeating the separation.
 
-### Bài 3. Vai trò có di chuyển theo extendsFrom không?
+### Exercise 3. Do Roles Move via `extendsFrom`?
 
-`runtimeClasspath` là resolvable và kế thừa `implementation` declarable. Có thể resolve `implementation` vì runtimeClasspath resolve được không?
+`runtimeClasspath` is resolvable and extends declarable `implementation`. Can you resolve `implementation` just because `runtimeClasspath` is resolvable?
 
-**Đáp án:** Không. `extendsFrom` không di chuyển `canBeResolved` từ child sang parent; các cờ thuộc riêng từng configuration.
+**Answer:** No. `extendsFrom` does not propagate `canBeResolved` from child to parent; flags belong to each configuration individually.
 
-### Bài 4. Attributes có được kế thừa không?
+### Exercise 4. Are Attributes Inherited?
 
-Custom `ciRuntime` kế thừa một parent có attribute JVM target và Usage. `ciRuntime` tự nhận attributes đó chứ?
+A custom `ciRuntime` configuration extends a parent that has JVM target and Usage attributes. Does `ciRuntime` automatically receive those attributes?
 
-**Đáp án:** Không. Gradle không kế thừa configuration attributes qua `extendsFrom`; resolvable configuration phải được cấu hình attributes cần thiết, nhất là khi chọn project/module variants.
+**Answer:** No. Gradle does not inherit configuration attributes through `extendsFrom`; resolvable configurations must be configured with needed attributes, especially when selecting project/module variants.
 
-### Bài 5. Constraints có kéo module vào graph không?
+### Exercise 5. Do Constraints Pull Modules into the Graph?
 
-`commonDeps` có constraint cho module A nhưng không chứa dependency A, child cũng không kéo A từ bất kỳ nơi nào. Chỉ vì constraint được kế thừa, A có xuất hiện như direct dependency không?
+`commonDeps` has a constraint on module A without declaring dependency A, and the child does not pull A from anywhere either. Simply because the constraint is inherited, will A appear as a direct dependency?
 
-**Đáp án:** Không. Constraint ràng buộc version của module khi module tham gia resolution, không tự tạo một dependency.
+**Answer:** No. A constraint bounds a module's version when the module participates in resolution; it does not create a dependency by itself.
 
-### Bài 6. Tách module transitivity và config inheritance
+### Exercise 6. Separating Module Transitivity and Configuration Inheritance
 
-`child.extendsFrom(parent)`; trong parent có dependency module X, X phụ thuộc module Y. Cơ chế nào làm child thấy X, cơ chế nào có thể làm Y được resolve?
+`child.extendsFrom(parent)`; `parent` has module dependency X, and X depends on module Y. Which mechanism lets `child` see X, and which mechanism can cause Y to be resolved?
 
-**Đáp án:** `extendsFrom` làm child thấy declaration X từ parent. Module dependency transitivity mới có thể làm Y xuất hiện trong resolved graph. Hai quan hệ không đồng nhất.
+**Answer:** `extendsFrom` lets `child` see declaration X from `parent`. Module dependency transitivity is what can cause Y to appear in the resolved graph. The two relationships are distinct.
 
-### Bài 7. Java Library API exposure
+### Exercise 7. Java Library API Exposure
 
-Một project thư viện dùng `implementation("group:internal:1.0")` và `api("group:public:1.0")`. Consumer project phụ thuộc thư viện. Thư viện `internal` có mặc nhiên được cung cấp cho **compile classpath của consumer** không?
+A library project uses `implementation("group:internal:1.0")` and `api("group:public:1.0")`. A consumer project depends on the library. Is `internal` exposed on the **consumer's compile classpath** by default?
 
-**Đáp án:** Không. `api` được dành cho API compile của consumer; `implementation` dùng nội bộ producer và có thể đi theo runtime variant. Kết quả cụ thể còn do metadata/attributes và variant selection.
+**Answer:** No. `api` is meant for the consumer's compile API; `implementation` is internal to the producer and can travel in the runtime variant. Exact results also depend on metadata/attributes and variant selection.
 
-### Bài 8. Thấy JAR trong app nhưng không khai báo trực tiếp
+### Exercise 8. Seeing a JAR in the App Without Direct Declaration
 
-Trong ví dụ mục 8, `implementation` không chứa dòng `implementation(files("libs/shared.jar"))`. Vì sao `demo.app.Main` vẫn biên dịch được?
+In the section 8 example, `implementation` contains no `implementation(files("libs/shared.jar"))` line. Why does `demo.app.Main` still compile?
 
-**Đáp án:** `sharedLibs` trực tiếp khai báo local file dependency; `implementation.extendsFrom(sharedLibs)` làm implementation nhìn thấy nó; `compileClasspath` và `runtimeClasspath` của Java plugin kế thừa implementation. Compiler và JavaExec nhận file JAR khi resolve classpath.
+**Answer:** `sharedLibs` directly declares the local file dependency; `implementation.extendsFrom(sharedLibs)` makes `implementation` see it; the Java plugin's `compileClasspath` and `runtimeClasspath` inherit from `implementation`. Both the compiler and `JavaExec` receive the JAR when resolving classpaths.
 
-### Bài 9. Chọn configuration đúng để xem kết quả
+### Exercise 9. Choosing the Right Configuration to Inspect Results
 
-Bạn muốn xem những module xuất hiện trên runtime classpath của Java application. Chạy báo cáo với `implementation` hay `runtimeClasspath`?
+You want to see which modules appear on the Java application's runtime classpath. Do you run the report on `implementation` or `runtimeClasspath`?
 
-**Đáp án:** `runtimeClasspath`. `implementation` là bucket khai báo, không phải configuration để resolve trực tiếp.
+**Answer:** `runtimeClasspath`. `implementation` is a declaration bucket, not a configuration to resolve directly.
 
-### Bài 10. Sửa lỗi cross-project inheritance
+### Exercise 10. Fixing Cross-Project Inheritance Errors
 
-Project `:app` đang cố cho `implementation` kế thừa `:library:implementation` bằng cách lấy đối tượng Configuration từ project khác. Sửa thế nào?
+Project `:app` is trying to make its `implementation` extend `:library:implementation` by grabbing the Configuration object from the other project. How do you fix it?
 
-**Đáp án:** Giữ mỗi project quản lý configurations của nó. Ở `:app`, khai báo `implementation(project(":library"))` sau khi settings đã khai báo `include(":app", ":library")`, và áp dụng plugin phù hợp cho `:library` để xuất variant/artifact tiêu thụ được.
+**Answer:** Let each project manage its own configurations. In `:app`, declare `implementation(project(":library"))` after `settings` declares `include(":app", ":library")`, and apply an appropriate plugin to `:library` so it exposes consumable variants/artifacts.
 
-## 18. Bảng ghi nhớ cuối bài
+## 18. End-of-Lesson Reference Table
 
-| Khái niệm | Cách hiểu ngắn |
+| Concept | Short Explanation |
 | --- | --- |
-| `child.extendsFrom(parent)` | Child kế thừa dependency-related declarations của parent |
-| Nhiều parents | Child hợp nhất declarations từ các parent trước khi resolve |
-| Nhiều tầng inheritance | Child ở cuối có thể nhìn thấy declarations của ancestor |
-| Dependencies | Kế thừa |
-| Dependency constraints | Kế thừa, ảnh hưởng version selection khi module tham gia graph |
-| Exclude rules | Kế thừa, có thể ảnh hưởng resolved graph |
-| Artifacts/capabilities | Kế thừa theo API configuration |
-| Attributes | **Không** kế thừa |
-| `canBeDeclared`/`canBeResolved`/`canBeConsumed` | **Không** kế thừa |
-| `implementation` | Dependency scope cho mã chính |
-| `testImplementation` | Dependency scope cho test, thường kế thừa implementation |
-| `compileClasspath` / `runtimeClasspath` | Resolvable classpaths do plugin tạo |
-| `api` vs `implementation` trong Java Library | Ranh giới API compile của consumer và dependency nội bộ |
-| `project(":lib")` | Khai báo project dependency xuyên project, không dùng `extendsFrom` |
-| Transitive config inheritance | Kế thừa declarations qua nhiều configurations |
-| Transitive module dependency | Resolve phụ thuộc bắc cầu giữa các module |
-| Configuration Cache | Tối ưu cấu hình build; khác dependency configurations |
-| `gradle dependencies --configuration ...` | Xem resolved dependency graph của configuration tương ứng |
-| `gradle dependencyInsight ...` | Truy vết nguyên nhân/version của module |
+| `child.extendsFrom(parent)` | Child inherits dependency-related declarations of parent |
+| Multiple parents | Child merges declarations from parents before resolution |
+| Multi-level inheritance | Leaf child can see declarations of ancestors |
+| Dependencies | Inherited |
+| Dependency constraints | Inherited; affect version selection when the module enters the graph |
+| Exclude rules | Inherited; can affect the resolved graph |
+| Artifacts/capabilities | Inherited per configuration API |
+| Attributes | **Not** inherited |
+| `canBeDeclared`/`canBeResolved`/`canBeConsumed` | **Not** inherited |
+| `implementation` | Dependency scope for main code |
+| `testImplementation` | Dependency scope for tests, typically extending `implementation` |
+| `compileClasspath` / `runtimeClasspath` | Resolvable classpaths created by plugins |
+| `api` vs. `implementation` in Java Library | Boundary between consumer compile API and internal implementation dependency |
+| `project(":lib")` | Declares a cross-project dependency; do not use `extendsFrom` |
+| Transitive config inheritance | Inheriting declarations across multiple configurations |
+| Transitive module dependency | Resolving transitive dependencies between modules |
+| Configuration Cache | Build configuration caching optimization; distinct from dependency configurations |
+| `gradle dependencies --configuration ...` | Inspects the resolved dependency graph of that configuration |
+| `gradle dependencyInsight ...` | Traces reasons and versions for a module |
 
-**Kết luận:** `extendsFrom` là cơ chế **tái sử dụng các khai báo liên quan dependency giữa các configurations trong cùng Project**. Nó không phải Java class inheritance, không phải task dependency, không tự tạo project dependency và không sao chép attributes/vai trò. Hãy cho child kế thừa đúng parent, giữ declarable/resolvable/consumable rõ ràng, và xác minh kết quả ở **classpath/variant được resolve** thay vì chỉ đếm các dòng `dependencies { ... }`.
+**Conclusion:** `extendsFrom` is a mechanism for **reusing dependency-related declarations among configurations within the same Project**. It is not Java class inheritance, not a task dependency, does not create a project dependency, and does not copy attributes or roles. Have each child extend the right parent, keep declarable/resolvable/consumable roles clear, and verify results in the **resolved classpath/variant** rather than just counting lines in `dependencies { ... }`.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Gradle — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html) — configuration roles, inheritance, những thành phần được/không được kế thừa.
-- [Gradle — Dependency Configurations](https://docs.gradle.org/current/userguide/dependency_configurations.html) — phạm vi dependency trong Java/JVM.
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — configuration hierarchy và các Java source sets.
+- [Gradle — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html) — configuration roles, inheritance, and what is/is not inherited.
+- [Gradle — Dependency Configurations](https://docs.gradle.org/current/userguide/dependency_configurations.html) — dependency scopes in Java/JVM.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — configuration hierarchy and Java source sets.
 - [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html) — `api`, `implementation`, publish/consumer variants.
-- [Gradle — Configuration API](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/Configuration.html) — `extendsFrom`, `getExtendsFrom` và các role flags.
-- [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html) — `dependencies`, `dependencyInsight` và phiên bản được chọn.
+- [Gradle — Configuration API](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/Configuration.html) — `extendsFrom`, `getExtendsFrom`, and role flags.
+- [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html) — `dependencies`, `dependencyInsight`, and selected versions.

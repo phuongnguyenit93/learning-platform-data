@@ -1,115 +1,115 @@
-# Untrusted cached state: không lấy cache phía client làm căn cứ nghiệp vụ
+# Untrusted cached state: do not use client-side cache as business basis
 
-## 1. Dữ liệu đã từng đúng có thể không còn dùng được
+## 1. Data that used to be valid may no longer be usable
 
-Một ứng dụng lưu giỏ hàng, giá, quyền người dùng và tiến trình checkout trong bộ nhớ cục bộ. Khi kết nối trở lại, client gửi toàn bộ object đã lưu để server tiếp tục xử lý.
+An application caches cart, prices, user permissions, and checkout progress in local storage. When connectivity returns, the client sends the entire cached object for the server to continue processing.
 
-Trong khoảng thời gian đó, giá có thể hết hiệu lực, ownership có thể đã đổi, quyền duyệt có thể bị thu hồi hoặc một thao tác thanh toán đã thành công dù client chưa nhận response. Người dùng cũng có thể chủ động sửa dữ liệu trong cache trước khi gửi.
+In the meantime, prices may have expired, ownership may have changed, approval permissions may have been revoked, or a payment operation may have succeeded even though the client never received the response. A user can also intentionally modify cached data before sending.
 
-Nếu server tin `cachedTotal`, `isApproved`, `isOwner` hoặc `lastCompletedStep` như trạng thái có thẩm quyền, người gọi có thể dùng một bản sao cũ hoặc bị sửa để vượt các quy tắc hiện tại.
+If the server trusts `cachedTotal`, `isApproved`, `isOwner`, or `lastCompletedStep` as authoritative state, a caller can use a stale or tampered copy to bypass current rules.
 
-**Untrusted cached state** là trạng thái được giữ ở môi trường client mà server không được mặc định tin về tính toàn vẹn, ngữ cảnh sử dụng hoặc hiệu lực hiện hành.
+**Untrusted cached state** is state kept in the client environment that the server must not trust by default regarding integrity, usage context, or current validity.
 
-Cache vẫn hữu ích cho hiển thị nhanh, giữ bản nháp và làm việc khi kết nối kém. Ranh giới cần giữ là:
+Caches remain useful for fast display, keeping drafts, and working under poor connectivity. The boundary to maintain is:
 
 ```text
-Cache phía client hỗ trợ trải nghiệm và biểu đạt ý định.
-Quyết định nghiệp vụ phải dựa trên căn cứ được server chấp nhận.
+Client-side cache supports UX and expresses intent.
+Business decisions must rely on server-accepted basis.
 ```
 
-Trong bảo vệ logic nghiệp vụ, điều này liên quan trực tiếp tới không tự duyệt, không sửa giá, không dùng quyền của tenant khác, không bỏ bước và không tạo tác động trùng khi đồng bộ lại.
+In business logic security, this relates directly to preventing self-approval, price tampering, using another tenant's permissions, skipping steps, and creating duplicate side effects upon resynchronization.
 
-## 2. Những loại trạng thái client thường lưu
+## 2. Types of state clients commonly cache
 
-Cache có thể nằm trong bộ nhớ ứng dụng, local storage, cơ sở dữ liệu cục bộ, file, bộ nhớ HTTP hoặc một lớp lưu phục vụ offline. Vị trí không tự làm dữ liệu trở nên có thẩm quyền.
+Caches can reside in application memory, local storage, local databases, files, HTTP cache, or an offline storage layer. Storage location does not automatically make data authoritative.
 
-| Loại dữ liệu | Giá trị sử dụng hợp lệ | Điều server không được tự tin |
+| Data type | Valid usage value | What the server must not blindly trust |
 |---|---|---|
-| Bản nháp người dùng nhập | Giữ nội dung để gửi lại | Nội dung đã được validation hoặc được phép ghi mọi field |
-| Snapshot đối tượng | Hiển thị trạng thái lần cuối biết | Owner, state hoặc version vẫn hiện hành |
-| Giá và ưu đãi | Hiển thị căn cứ đã thấy, tham chiếu quote | Giá đó còn áp dụng cho giao dịch mới |
-| Role và cờ quyền UI | Điều hướng hoặc ẩn/hiện chức năng | Người gọi vẫn có quyền hành động trên server |
-| Tiến trình workflow | Mở lại màn hình đang làm | Các bước đã hoàn tất thật và còn hiệu lực |
-| Trạng thái payment/job | Cho biết kết quả lần cuối nhận | Tác động hiện chưa xảy ra hoặc đã thành công |
-| Token/snapshot do server phát | Có thể mang bằng chứng trong phạm vi cơ chế | Chỉ cần giữ token là được bỏ qua mọi kiểm tra hiện tại |
+| User-entered draft | Preserves content for resending | That content is validated or allowed to write every field |
+| Object snapshot | Displays last known state | That owner, state, or version is still current |
+| Prices and promotions | Displays seen basis, references quote | That the price still applies to a new transaction |
+| Roles and UI permission flags | Navigation or showing/hiding features | That the caller still has permission to act on the server |
+| Workflow progress | Reopens in-progress screen | That steps truly completed and remain valid |
+| Payment/job status | Shows last received outcome | That side effect has not yet occurred or already succeeded |
+| Server-issued token/snapshot | May carry evidence within mechanism scope | That merely holding the token skips all current checks |
 
-### 2.1. Client kiểm soát môi trường của mình
+### 2.1. The client controls its own environment
 
-Không cần phá TLS để sửa dữ liệu mà chính client gửi. UI bị khóa, hidden field hoặc một biến `readOnly` trong JavaScript không phải điều kiện authorization.
+One does not need to break TLS to modify data sent by the client itself. Locked UI, hidden fields, or a `readOnly` variable in JavaScript are not authorization conditions.
 
-Cũng không cần có hành vi cố ý để cache trở nên sai. Hai tab, thiết bị khác, cập nhật nền và timeout đều có thể tạo trạng thái cũ hợp lệ về lịch sử nhưng không còn đủ để thực hiện lệnh mới.
+Nor is malicious intent required for a cache to become wrong. Two tabs, another device, background updates, and timeouts can all produce historically valid stale state that is no longer sufficient to execute a new command.
 
-### 2.2. Dữ liệu từng đến từ server vẫn là bản sao khi được gửi lại
+### 2.2. Data once returned by the server is still a copy when sent back
 
-Một response có `roles`, `ownerId`, `approvedBy` hoặc tổng tiền có thể cần cho hiển thị. Việc client gửi nguyên object đó trở lại không biến mọi field thành đầu vào được phép ghi.
+A response containing `roles`, `ownerId`, `approvedBy`, or totals may be needed for display. The client sending that entire object back does not turn every field into a writable input.
 
-Read model và write contract cần tách rõ. Không bind snapshot cache vào entity rồi lưu chỉ vì snapshot có nguồn ban đầu là API của chính hệ thống.
+Read models and write contracts must be cleanly separated. Do not bind a cached snapshot onto an entity and save it just because the snapshot originally came from the system's own API.
 
-## 3. Ba câu hỏi khác nhau: toàn vẹn, ràng buộc và hiệu lực
+## 3. Three distinct questions: integrity, binding, and validity
 
-Một bản cache chỉ có thể được sử dụng đúng khi hiểu nó trả lời được câu hỏi nào.
+A cached record can only be used properly when one understands which question it answers.
 
-| Câu hỏi | Ví dụ | Vì sao cần phân biệt? |
+| Question | Example | Why distinguish? |
 |---|---|---|
-| Nội dung có bị đổi ngoài cơ chế cho phép không? | Snapshot có chữ ký kiểm tra được | Nguyên vẹn chưa có nghĩa còn được phép dùng |
-| Nội dung dành cho ngữ cảnh nào? | Quote gắn với tenant, khách và giỏ cụ thể | Token đúng của giỏ khác vẫn không dùng được |
-| Điều kiện còn hiệu lực không? | Quote còn hạn, membership còn hoạt động | Dữ liệu đúng lúc phát hành có thể đã hết hiệu lực |
+| Was content altered outside allowed mechanisms? | Snapshot has verifiable signature | Integrity does not mean still allowed for use |
+| Which context is the content intended for? | Quote bound to specific tenant, customer, and cart | Valid token for another cart still cannot be used |
+| Are conditions still valid? | Quote unexpired, membership active | Data valid at issuance may have already expired |
 
-### 3.1. UUID, timestamp và version không phải bằng chứng quyền
+### 3.1. UUIDs, timestamps, and versions are not proof of permission
 
-Một ID khó đoán không chứng minh người gọi được dùng đối tượng. `lastSyncedAt` do client gửi không chứng minh đã đồng bộ thành công. Version khớp chỉ giúp đối chiếu dữ liệu, không tạo quyền sửa.
+An unguessable ID does not prove the caller is allowed to use the object. `lastSyncedAt` sent by the client does not prove successful synchronization. A matching version only helps reconcile data; it does not grant permission to edit.
 
-Người dùng có thể biết version mới nhất mà vẫn không phải owner hoặc không có role cần thiết. Authorization và kiểm tra đồng thời phải cùng tồn tại.
+A user may know the latest version yet still not be the owner or lack the required role. Authorization and concurrency checks must coexist.
 
-### 3.2. Dấu thời gian của thiết bị không kéo dài quyền
+### 3.2. Device timestamps do not extend permissions
 
-Không dùng đồng hồ client để quyết định coupon, delegation, quote hoặc bằng chứng xác thực còn hạn. Thiết bị có thể sai giờ hoặc dữ liệu thời gian bị sửa.
+Do not use the client clock to decide whether a coupon, delegation, quote, or authentication evidence is still valid. The device clock may be wrong or time data tampered with.
 
-Một lệnh được xếp hàng lúc client cho rằng còn hạn không tự được server chấp nhận sau hạn. Nếu nghiệp vụ bảo lưu quyền theo một thời điểm đã chốt, cần bằng chứng và chính sách phía server cho điều đó.
+A command queued when the client believed it was still within the deadline is not automatically accepted by the server after expiration. If the business preserves rights as of a locked point in time, server-side evidence and policy are required for that.
 
-### 3.3. Snapshot ký đúng không phải trạng thái hiện tại
+### 3.3. A validly signed snapshot is not current state
 
-Chữ ký có thể hỗ trợ tính toàn vẹn và nguồn phát theo cơ chế đó. Nó không tự chứng minh đối tượng chưa đổi owner, policy chưa thu hồi quyền hoặc snapshot chưa được dùng cho một nghĩa vụ khác.
+A signature can support integrity and origin per that mechanism. It does not prove by itself that the object did not change owner, that policy did not revoke permissions, or that the snapshot was not already used for another obligation.
 
-Ngược lại, snapshot có thể được thiết kế để giữ giá trong một khoảng thời gian. Khi đó dùng giá snapshot còn hợp lệ là đúng hợp đồng, không nhất thiết phải thay bằng catalog mới nhất. Phải phân biệt một cam kết có phạm vi với một bản sao tùy ý.
+Conversely, a snapshot may be designed to lock prices for a duration. In that case, using a still-valid snapshot price follows the contract, and does not necessarily require replacing it with the latest catalog price. A scoped commitment must be distinguished from an arbitrary copy.
 
-## 4. Các cách cache cũ hoặc bị sửa làm sai nghiệp vụ
+## 4. Ways stale or tampered caches break business logic
 
-### 4.1. Giá và cấu hình không còn đi cùng nhau
+### 4.1. Price and configuration no longer match
 
-Client cache giá cho sản phẩm A nhưng giỏ hiện tại đã đổi sang biến thể B. Nếu server lấy giá cũ và hàng hóa mới, người dùng có thể trả thiếu.
+The client cached a price for product A while the current cart has changed to variant B. If the server takes the old price and the new goods, the user may underpay.
 
-Căn cứ giá cần gắn với sản phẩm, số lượng, tiền tệ, điều kiện giao và revision liên quan. Không chỉ giữ một con số tổng rồi tái sử dụng cho mọi cấu hình.
+Price basis must bind to product, quantity, currency, delivery terms, and relevant revision. Do not just keep a total number and reuse it for any configuration.
 
-### 4.2. Quyền UI biến thành quyền server
+### 4.2. UI permissions turn into server permissions
 
-Client gửi `canApprove = true` hoặc một danh sách role lấy từ cache. Nếu backend dùng chúng để quyết định, một lần đổi local state có thể trở thành tự cấp quyền.
+The client sends `canApprove = true` or a role list taken from cache. If the backend uses them to make decisions, a single edit to local state can become self-granted authority.
 
-Server cần xác thực danh tính và đọc/kiểm tra nguồn quyền theo mức độ mới được yêu cầu. Token có claim đã xác minh vẫn cần được dùng đúng semantics về thu hồi và phạm vi, không phải một danh sách role client tự khai.
+The server needs to authenticate identity and read/check permission sources at the required freshness level. A token with verified claims must still be used with proper revocation and scope semantics, not a client-declared role list.
 
-### 4.3. Workflow được tiếp tục từ bước tự khai
+### 4.3. Workflow resumes from a self-declared step
 
-Các field như `step = payment`, `completedSteps`, `isVerified` hoặc `approvalComplete` có thể chỉ phản ánh UI lần cuối.
+Fields like `step = payment`, `completedSteps`, `isVerified`, or `approvalComplete` may merely reflect the last UI state.
 
-Server phải dùng lịch sử/trạng thái bền vững và bằng chứng tương ứng. Không cho đi tới bước đặc quyền chỉ vì client cache rằng bước trước đã xong.
+The server must use durable history/state and corresponding evidence. Do not allow advancing to privileged steps just because the client cached that previous steps finished.
 
-### 4.4. Owner hoặc tenant thay đổi trong khi thiết bị offline
+### 4.4. Owner or tenant changes while the device is offline
 
-Người từng là owner có thể không còn được sửa. Một người thuộc nhiều tenant có thể đã chuyển ngữ cảnh ở tab khác. Cache không được làm lẫn quyền của các phạm vi đó.
+Someone who used to be an owner may no longer be allowed to edit. Someone belonging to multiple tenants may have switched context in another tab. Caches must not mix permissions across those scopes.
 
-Mỗi lệnh cần tenant mục tiêu rõ, được xác minh lại với chủ thể và đối tượng. `currentTenant` được lưu ở client không tự tạo membership.
+Each command needs a clear target tenant, re-verified against the principal and object. `currentTenant` stored on the client does not create membership.
 
-### 4.5. Client cho rằng lỗi mạng nghĩa là chưa có tác động
+### 4.5. The client assumes a network error means no side effect occurred
 
-Timeout sau khi server commit hoặc sau khi cổng thanh toán xử lý không chứng minh thao tác thất bại. Nếu đồng bộ lại bằng một operation mới, hệ thống có thể tạo đơn hoặc thu tiền lần nữa.
+A timeout after the server committed or after the payment gateway processed does not prove the operation failed. If synced again as a new operation, the system may create a duplicate order or charge again.
 
-Client chỉ biết “chưa nhận được kết quả”. Server cần idempotency, operation và đối soát để biết điều gì đã thực sự xảy ra.
+The client only knows “no result received”. The server needs idempotency, operations, and reconciliation to know what actually happened.
 
-## 5. Hợp đồng command chỉ nhận ý định được phép
+## 5. Command contracts accept only permitted intent
 
-### 5.1. Không gửi entity cache như một lệnh tổng quát
+### 5.1. Do not send a cached entity as a generic command
 
-Một request nguy hiểm có thể là:
+A dangerous request might look like:
 
 ```json
 {
@@ -123,9 +123,9 @@ Một request nguy hiểm có thể là:
 }
 ```
 
-Mỗi giá trị có thể đọc được, nhưng payload không phải bằng chứng các bước và quyền tương ứng đã tồn tại.
+Each value is readable, but the payload is not proof that the corresponding steps and permissions existed.
 
-Thay vào đó, dùng lệnh cụ thể với đầu vào hẹp:
+Instead, use specific commands with narrow inputs:
 
 ```http
 POST /tenants/{tenantId}/expense-requests/{expenseId}/submit
@@ -137,25 +137,25 @@ Idempotency-Key: stable-client-command-key
 }
 ```
 
-Server nạp hồ sơ, kiểm tra người được phép gửi, trạng thái và dữ liệu đã lưu. Không nhận cờ valid hoặc trạng thái đích từ cache làm căn cứ.
+The server loads the record, verifies who is allowed to submit, state, and persisted data. Do not take valid flags or target states from cache as the basis.
 
-### 5.2. Field người dùng thực sự được sửa vẫn cần validation
+### 5.2. Fields the user genuinely edits still require validation
 
-Nếu người dùng chỉnh nội dung bản nháp khi offline, có thể gửi một lệnh cập nhật field được phép trước, rồi dùng version trả về để gửi lệnh submit.
+If the user edits draft content while offline, a command updating allowed fields can be sent first, and then the returned version used to send the submit command.
 
-Các field như mục đích, số lượng hoặc lựa chọn sản phẩm là ý định cần xét. Server kiểm tra miền giá trị, quan hệ, trạng thái và nguồn giá liên quan như với request online.
+Fields like purpose, quantity, or product selection are intents to examine. The server validates value domains, relationships, state, and relevant price sources just as with online requests.
 
-Không dùng `isOffline = true` để giảm yêu cầu validation hay authorization. Phương thức lưu tạm không làm thay đổi quyền của người gọi.
+Do not use `isOffline = true` to relax validation or authorization requirements. The temporary storage method does not change caller permissions.
 
-### 5.3. Expected version là điều kiện, không phải sự thật tự khai
+### 5.3. Expected version is a condition, not self-declared truth
 
-Server đối chiếu version với bản ghi đang xử lý. Với API dùng body, xung đột có thể trả `409`; với precondition HTTP như `If-Match`, xử lý theo hợp đồng precondition tương ứng, thường là `412` khi không thỏa mãn.
+The server checks the version against the record being processed. For APIs using body fields, conflicts can return `409`; for HTTP preconditions like `If-Match`, handle per the corresponding precondition contract, typically `412` when unsatisfied.
 
-ETag hay version không chứng minh quyền truy cập. Thực hiện kiểm tra quyền cần thiết trước khi tiết lộ trạng thái hoặc dữ liệu giúp người ngoài phạm vi suy đoán đối tượng.
+ETags or versions do not prove access rights. Perform necessary permission checks before revealing state or data that helps out-of-scope callers enumerate objects.
 
-## 6. Minh họa Java: submit từ trạng thái phía server
+## 6. Java illustration: submitting from server-side state
 
-Ví dụ tập trung vào bản nháp đã được lưu trên server. Nội dung chỉnh sửa offline phải đi qua lệnh cập nhật hợp lệ trước đó. Các dependency là hợp đồng do ứng dụng triển khai, không phải API thư viện có sẵn.
+The example focuses on a draft already saved on the server. Offline edits must pass through a valid update command beforehand. Dependencies are application-implemented contracts, not out-of-the-box library APIs.
 
 ```java
 record SubmitExpenseCommand(long expectedVersion) {}
@@ -197,217 +197,217 @@ SubmitReceipt submit(
 }
 ```
 
-Các hợp đồng cần giữ:
+Contracts to uphold:
 
-- Actor và tenant được xác minh; không lấy role, owner hoặc membership từ object cache.
-- Policy xét quan hệ hiện hành cần thiết, quyền trong tenant và hành động cụ thể.
-- `buildFromServerRecords` dùng dữ liệu có thẩm quyền, kiểm tra chứng từ/quan hệ/giá trị bắt buộc và tạo căn cứ có phiên bản. Nó không nhận `isValid` do client tự tính.
-- `markSubmitted` ràng buộc tenant, ID, trạng thái nguồn và version/căn cứ theo triển khai; kiểm tra số dòng cập nhật.
-- Mọi đường sửa dữ liệu ảnh hưởng basis phải tham gia cơ chế version/khóa phù hợp.
-- Audit thành công, outbox và thay đổi cần cùng transaction nếu muốn nguyên tử như ví dụ.
-- Lỗi phải rollback các ghi bắt buộc; không trả thành công rồi để background phát hiện trạng thái cache không hợp lệ.
+- Actor and tenant are verified; do not take role, owner, or membership from a cached object.
+- Policy evaluates necessary current relationships, permissions within the tenant, and the specific action.
+- `buildFromServerRecords` uses authoritative data, checks required receipts/relationships/values, and creates a versioned basis. It does not accept a client-computed `isValid`.
+- `markSubmitted` binds tenant, ID, source state, and version/basis per implementation; checks affected row count.
+- Every path modifying data that affects the basis must participate in the appropriate version/locking mechanism.
+- Success audit, outbox, and state changes must share the same transaction if atomicity like the example is desired.
+- Failures must roll back mandatory writes; do not return success and leave a background job to discover invalid cached state.
 
-Ví dụ không có tham số `cachedState`, `approvedBy` hoặc `lastCompletedStep`. Việc client từng hiển thị các giá trị đó không cấp khả năng gửi chúng như lệnh đặc quyền.
+The example has no `cachedState`, `approvedBy`, or `lastCompletedStep` parameters. The fact that the client previously displayed those values does not grant the ability to send them as privileged commands.
 
-### 6.1. Ngữ cảnh quyền vẫn có yêu cầu độ mới riêng
+### 6.1. Permission context still has its own freshness requirements
 
-Khóa hàng expense không tự khóa membership, policy hoặc kho danh tính bên ngoài. Nếu cần thu hồi quyền có hiệu lực với transaction đang chạy, cần giao thức đồng bộ đủ mạnh theo cam kết.
+Locking the expense row does not automatically lock membership, policy, or an external identity store. If permission revocation must take effect for in-flight transactions, a synchronization protocol strong enough to match the commitment is needed.
 
-Không khẳng định một transaction cục bộ biến mọi nguồn dữ liệu thành snapshot hiện hành. Phải xác định rõ những nguồn được bảo vệ và mức độ trễ được chấp nhận.
+Do not claim a local transaction turns every data source into a current snapshot. Clearly define which sources are protected and what latency is acceptable.
 
-### 6.2. Server phải trả căn cứ được chấp nhận
+### 6.2. The server must return the accepted basis
 
-Response nên cho biết version và trạng thái đã được ghi theo hợp đồng, để client thay snapshot hiển thị của mình. Không echo cờ cache như thể chúng là kết quả nghiệp vụ.
+Responses should indicate the written version and state per contract so the client can replace its display snapshot. Do not echo cache flags as if they were business outcomes.
 
-Sau lỗi xung đột, client cần tải lại dữ liệu mà nó còn được phép xem và xử lý khác biệt. Không tự thay version mới rồi gửi lại mọi thay đổi mà người dùng chưa xem xét.
+After a conflict error, the client should reload data it is still permitted to view and resolve differences. Do not automatically swap in the new version and resend all changes the user has not reviewed.
 
-## 7. Offline queue và đồng bộ lại
+## 7. Offline queues and resynchronization
 
-### 7.1. Tách các trạng thái trải nghiệm khỏi kết quả server
+### 7.1. Separate UX states from server outcomes
 
-Client có thể cần các nhãn:
-
-```text
-lưu trên thiết bị
-chờ gửi
-đang gửi
-server đã tiếp nhận
-nghiệp vụ đã hoàn tất
-cần xử lý xung đột
-```
-
-Không gộp “đã lưu offline” thành “đã duyệt” hoặc “đã thanh toán”. Một request được queue nhận cũng không nhất thiết đã tạo tác động cuối cùng.
-
-Nếu sản phẩm chủ ý cho phép một loại nghiệp vụ ngoại tuyến bằng capability/quota đã cấp, phải mô hình hóa phạm vi, thời hạn, gửi lặp và rủi ro đối soát riêng. Một cache tùy ý không trở thành cơ chế ủy nhiệm đó.
-
-### 7.2. Giữ định danh ý định ổn định khi retry
-
-Một lệnh trong queue cần định danh phù hợp để retry không trở thành ý định mới mỗi lần có mạng. Lưu idempotency key cùng nội dung cần gửi theo hợp đồng, thay vì sinh key mới sau mỗi timeout.
-
-Server ràng buộc key với tenant, chủ thể, hành động, đối tượng và fingerprint phù hợp. Nội dung queue vẫn có thể bị sửa, nên mỗi lệnh phải được kiểm tra như dữ liệu đầu vào không đáng tin.
-
-Cùng key nhưng đổi nội dung phải bị phát hiện. Đổi key cũng không được vượt điều kiện trạng thái hoặc tạo thêm tác động cho cùng một nghĩa vụ mà domain cấm lặp.
-
-### 7.3. Lệnh phụ thuộc nhau cần kết quả xác nhận
-
-Nếu cập nhật bản nháp rồi submit, không thể mặc định version sau cập nhật là `oldVersion + 1` theo trí nhớ client trong mọi tình huống. Request khác có thể đã chạy hoặc lệnh cập nhật có thể thất bại.
-
-Chỉ tiến bước phụ thuộc khi có căn cứ server phù hợp. Một chuỗi thao tác lưu cục bộ không chứng minh mọi bước đã commit.
-
-### 7.4. Không last-write-wins cho mọi field
-
-Gộp ghi chú có thể có quy tắc khác gộp số tiền, người nhận, owner hoặc trạng thái phê duyệt. Không dùng timestamp thiết bị làm quyền ghi đè chung.
-
-Nếu có merge tự động, giới hạn theo field và ý nghĩa đã thiết kế. Các thay đổi cần xác nhận lại hoặc duyệt lại phải tiếp tục đi qua workflow đó.
-
-### 7.5. Queue không được tự đổi chủ khi đổi account
-
-Một lệnh được tạo dưới account/tenant A không nên tự được gửi như ý định của B khi người dùng đăng nhập account khác. Giữ ngữ cảnh nguồn và yêu cầu xác thực/đối chiếu phù hợp trước đồng bộ.
-
-Server vẫn phải chặn lệnh sai quyền ngay cả khi client làm sai. Việc phân vùng queue là lớp hỗ trợ tránh gửi nhầm và lộ dữ liệu trên thiết bị.
-
-## 8. Snapshot có chữ ký và tham chiếu mờ
-
-### 8.1. Dữ liệu toàn vẹn vẫn cần đúng mục đích
-
-Nếu server phát một snapshot/token được bảo vệ toàn vẹn, cần kiểm tra những ràng buộc mà hợp đồng yêu cầu, chẳng hạn:
+Clients may need labels like:
 
 ```text
-issuer/mục đích + tenant + subject
-+ resource + action + revision/căn cứ
-+ thời hạn + điều kiện sử dụng lại
+saved on device
+queued to send
+sending
+accepted by server
+business action completed
+conflict resolution needed
 ```
 
-Một token để xem bản nháp không tự cho quyền sửa. Quote cho giỏ A không dùng cho giỏ B. Snapshot giá không tự chứng minh người dùng hiện còn quyền phát lệnh mua.
+Do not conflate “saved offline” with “approved” or “paid”. A request accepted into a queue has also not necessarily created its final side effects.
 
-### 8.2. Không đặt bí mật ký trong client rồi coi là bằng chứng server
+If the product intentionally allows a type of offline business operation via granted capabilities/quotas, it must model scope, expiration, duplicate submission, and reconciliation risks separately. An arbitrary cache does not become that delegation mechanism.
 
-Một khóa chung có sẵn cho mọi bản client không thể làm request tùy ý của client trở thành quyết định nghiệp vụ của server. Tương tự, ký hoặc mã hóa nguyên dữ liệu chưa kiểm tra không làm nội dung ban đầu đúng.
+### 7.2. Keep intent identifiers stable during retries
 
-Cơ chế phát hành cần lấy căn cứ có thẩm quyền và đóng đúng phạm vi. Chữ ký bảo vệ phần đã được ký theo cơ chế đó, không thay toàn bộ authorization và domain validation.
+A queued command needs an appropriate identifier so retries do not become new intents each time connectivity returns. Store the idempotency key alongside the payload to send per contract, rather than generating a new key after every timeout.
 
-### 8.3. Phiên bản trong token cần được so với nguồn phù hợp
+The server binds the key to tenant, principal, action, object, and appropriate fingerprint. Queue contents can still be modified, so each command must be validated as untrusted input.
 
-Token có `authzVersion = 10` không chứng minh nguồn chưa lên version 11. Nếu server chỉ dùng số 10 từ token để tìm permit cũ, cache vẫn có thể cho phép ngoài cam kết thu hồi.
+Same key with changed content must be detected. Changing the key must also not bypass state conditions or create extra side effects for the same obligation that the domain forbids repeating.
 
-Đường thực thi phải biết version hoặc độ mới nào hiện được chấp nhận. Nếu chính nguồn version cũng bị cache, cần quản lý giới hạn cũ của nó, không đẩy vấn đề sang một lớp khác rồi coi đã giải quyết.
+### 7.3. Dependent commands need confirmed results
 
-### 8.4. ID mờ vẫn chỉ là một tham chiếu
+If updating a draft and then submitting, one cannot assume the post-update version is `oldVersion + 1` in client memory under all scenarios. Another request might have run or the update command might have failed.
 
-Client có thể lưu quote ID, resume token hoặc operation ID thay vì toàn bộ dữ liệu. Điều này giúp giữ căn cứ phía server, nhưng không tự tạo quyền.
+Only advance dependent steps upon suitable server basis. A sequence of locally stored actions does not prove every step committed.
 
-Khi dùng ID, vẫn nạp đúng tenant, kiểm tra liên kết đối tượng và quyền nhận/thực hiện. Với capability có thể dùng chỉ bằng việc nắm giữ, phạm vi và khả năng thu hồi phải được thiết kế rõ, không giả định nó giống một ID thông thường.
+### 7.4. No last-write-wins for every field
 
-## 9. Cache hiển thị, HTTP revalidation và riêng tư giữa account
+Merging notes may have different rules from merging amounts, recipients, owners, or approval states. Do not use device timestamps as universal override authority.
 
-### 9.1. Namespace cache theo ngữ cảnh phù hợp
+If automatic merging exists, restrict it by designed fields and semantics. Changes requiring re-confirmation or re-approval must still pass through that workflow.
 
-Client không nên dùng một key chung như `currentOrder` hoặc chỉ một ID cục bộ nếu dữ liệu có thể thuộc nhiều tenant/account. Phân vùng theo ngữ cảnh đã biết và xóa/bỏ qua dữ liệu khi ngữ cảnh đổi theo chính sách.
+### 7.5. Queues must not automatically change owner upon account switch
 
-Đây là kiểm soát trải nghiệm và riêng tư ở client; server không được dùng key cache client như bằng chứng quyền.
+A command created under account/tenant A should not automatically be sent as B's intent when the user logs into another account. Retain source context and require appropriate authentication/reconciliation before syncing.
 
-### 9.2. Response đến muộn không được ghi vào ngữ cảnh mới
+The server must still block unauthorized commands even if the client misbehaves. Queue partitioning is a supporting layer to prevent accidental sends and local data leakage.
 
-Tab đang ở tenant A phát request, sau đó người dùng chuyển sang B. Response của A đến muộn có thể bị đưa vào màn hình hoặc cache của B nếu code chỉ ghi vào biến toàn cục.
+## 8. Signed snapshots and opaque references
 
-Giữ ngữ cảnh của request và kiểm tra nó còn phù hợp trước khi cập nhật UI/cache; hủy hoặc bỏ qua kết quả không còn đúng ngữ cảnh theo thiết kế. Server vẫn phải áp dụng quyền cho từng request độc lập.
+### 8.1. Integrity-protected data still needs the right purpose
 
-### 9.3. 304 và HEAD không phải đường bỏ qua quyền
+If the server issues an integrity-protected snapshot/token, constraints required by the contract must be verified, such as:
 
-Trước khi trả nội dung, `304 Not Modified`, thông tin `HEAD` hoặc redirect tải tệp riêng tư, server cần kiểm tra quyền tương ứng. ETag khớp không làm người gọi trở thành owner.
+```text
+issuer/purpose + tenant + subject
++ resource + action + revision/basis
++ expiration + reuse conditions
+```
 
-Một cache HTTP dùng chung không được trả response theo quyền A cho B. Chọn chính sách cache như `private`, `no-store` hoặc cơ chế khác theo loại dữ liệu; các chỉ thị đó không đồng nghĩa mã hóa hay khả năng thu hồi mọi bản sao đã tải.
+A token to view a draft does not automatically grant permission to edit. A quote for cart A cannot be used for cart B. A price snapshot does not by itself prove the user currently retains permission to place a purchase order.
 
-### 9.4. Lớp offline phải tuân thủ chính sách dữ liệu riêng tư
+### 8.2. Do not embed signing secrets in the client and treat them as server evidence
 
-Một lớp lưu tùy chỉnh có thể chủ động giữ response. Chỉ thêm header không thay việc kiểm tra logic cache của ứng dụng/offline layer.
+A shared key available to every client build cannot turn arbitrary client requests into server business decisions. Similarly, signing or encrypting unvalidated data does not make the original content valid.
 
-Khi logout, đổi account hoặc mất quyền, xử lý các bản sao theo chính sách và giới hạn thực tế của môi trường. Không hứa có thể xóa mọi byte mà một người đã tải hợp lệ hoặc chủ động sao chép.
+The issuance mechanism must draw from authoritative basis and enclose the right scope. Signatures protect the signed portion per that mechanism, rather than replacing all authorization and domain validation.
 
-Điều server phải bảo vệ là truy cập và tác động mới theo quyền hiện tại hoặc cam kết có phạm vi đã cấp.
+### 8.3. Versions inside tokens must be compared against the appropriate source
 
-## 10. Transaction, worker và trạng thái tác động bên ngoài
+A token with `authzVersion = 10` does not prove the source has not advanced to version 11. If the server only uses the number 10 from the token to look up old permits, a cache can still allow actions outside revocation commitments.
 
-### 10.1. Bản sao client không bảo vệ khoảng kiểm tra–cập nhật
+The execution path must know which version or freshness is currently accepted. If the version source itself is cached, manage its staleness bounds rather than pushing the problem to another layer and considering it solved.
 
-Người gọi có thể gửi đúng snapshot nhưng dữ liệu đổi ngay sau khi server đọc. Cần khóa hoặc cập nhật có điều kiện theo version/căn cứ của domain.
+### 8.4. Opaque IDs are still just references
 
-Ví dụ hai client cùng thấy coupon chưa dùng hoặc ngân sách còn đủ. Cả hai request hợp lệ về cú pháp vẫn có thể vi phạm bất biến nếu kiểm tra và tiêu thụ tách rời.
+The client can store a quote ID, resume token, or operation ID instead of the full data. This helps keep the basis server-side, but does not create permissions.
 
-Ràng buộc tenant, uniqueness và các ledger/reservation cần giữ đúng phạm vi. Không đẩy kiểm tra này sang một cờ trong cache client.
+When using the ID, still load within the right tenant, verify object linkage, and check permission to receive/execute. For bearer-style capabilities usable merely by possession, scope and revocation capabilities must be explicitly designed, not assumed to behave like an ordinary ID.
 
-### 10.2. Worker không tin trạng thái client chuyển tiếp
+## 9. Display caches, HTTP revalidation, and cross-account privacy
 
-Message có `clientSaysApproved = true` không chứng minh hồ sơ đã được duyệt. Worker cần nạp/đối chiếu căn cứ được server chấp nhận hoặc kiểm tra ủy nhiệm thực thi theo hợp đồng.
+### 9.1. Namespace caches by appropriate context
 
-Phải xác định quyền cần còn ở lúc nhận hay lúc thực thi. Credential service rộng không được tự bù cho việc người dùng không còn được phép.
+The client should not use a shared key like `currentOrder` or just a local ID if data can belong to multiple tenants/accounts. Partition by known context and clear/ignore data when context changes per policy.
 
-### 10.3. Payment status do client gửi không phải kết quả thanh toán
+This is a client-side UX and privacy control; the server must not use client cache keys as proof of permissions.
 
-Client hiển thị thành công, thất bại hoặc chờ xử lý chỉ là dữ liệu trải nghiệm. Server xác nhận theo operation, nguồn kết quả được xác thực và các thuộc tính như số tiền/loại tiền theo hợp đồng tích hợp.
+### 9.2. Late-arriving responses must not be written into a new context
 
-Timeout không có nghĩa thất bại. Nếu kết quả chưa rõ, tiếp tục đối soát operation cũ; không tạo khoản thu mới chỉ vì cache còn `paid = false`.
+A tab in tenant A issues a request, and then the user switches to B. A's late response could be placed into B's screen or cache if code only writes to global variables.
 
-### 10.4. Kết quả đã xảy ra cần được giữ như sự thật lịch sử
+Capture the request's context and verify it still matches before updating UI/cache; discard or ignore results that no longer match the context per design. The server must still apply permissions independently to each request.
 
-Quyền hoặc ownership đổi không xóa khoản tiền đã chuyển. Service được cấp quyền vẫn cần hoàn tất/đối soát nghĩa vụ đã phát sinh theo workflow.
+### 9.3. 304 and HEAD are not permission-bypass paths
 
-Việc người dùng còn được nhận biên nhận nào là một quyết định truy cập riêng. Không trả toàn bộ kết quả idempotency chỉ vì họ còn giữ key cũ.
+Before returning content, `304 Not Modified`, `HEAD` metadata, or private file download redirects, the server needs to verify corresponding permissions. A matching ETag does not make the caller the owner.
 
-## 11. Kiểm thử trạng thái cache bị sửa hoặc đã cũ
+A shared HTTP cache must not serve a response authorized for A to B. Choose cache directives such as `private`, `no-store`, or other mechanisms per data type; those directives do not equate to encryption or the ability to revoke already-downloaded copies.
 
-| Tình huống | Kỳ vọng |
+### 9.4. Offline layers must obey privacy policies
+
+A custom storage layer may proactively retain responses. Merely adding headers does not replace checking the application/offline layer's caching logic.
+
+Upon logout, account switch, or permission loss, handle local copies according to policy and practical environment limits. Do not promise to erase every byte someone legitimately downloaded or intentionally copied.
+
+What the server must protect is new accesses and actions per current permissions or granted scoped commitments.
+
+## 10. Transactions, workers, and external side-effect state
+
+### 10.1. Client copies do not protect the check-then-update window
+
+A caller may send a valid snapshot while the data changes immediately after the server reads it. Locking or conditional updates based on domain version/basis are required.
+
+For example, two clients both see an unused coupon or sufficient remaining budget. Both syntactically valid requests can still violate invariants if checking and consumption are separated.
+
+Tenant constraints, uniqueness, and ledgers/reservations must maintain proper scope. Do not offload these checks to a flag in client cache.
+
+### 10.2. Workers do not trust forwarded client state
+
+A message with `clientSaysApproved = true` does not prove the record was approved. The worker needs to load/reconcile server-accepted basis or verify execution delegation per contract.
+
+It must be defined whether permissions must remain valid at receipt time or at execution time. Broad service credentials must not silently compensate for a user no longer being permitted.
+
+### 10.3. Client-sent payment status is not payment outcome
+
+Client-displayed success, failure, or pending status is only UX data. The server confirms according to operation, authenticated result source, and attributes like amount/currency per the integration contract.
+
+A timeout does not mean failure. If the outcome is unknown, continue reconciling the old operation; do not create a new charge just because the cache still holds `paid = false`.
+
+### 10.4. Already-occurred outcomes must be preserved as historical truth
+
+Permission or ownership changes do not erase money already transferred. Authorized services still need to complete/reconcile incurred obligations per workflow.
+
+Which receipts a user is still permitted to receive is a separate access decision. Do not return full idempotency results just because they still hold the old key.
+
+## 11. Testing tampered or stale cached state
+
+| Scenario | Expectation |
 |---|---|
-| Sửa role, owner, tenant hoặc cờ duyệt trong local state rồi gửi | Không thay căn cứ authorization và workflow phía server |
-| Thay giá/tổng tiền hoặc currency của snapshot | Không tạo khoản thu theo dữ liệu không có thẩm quyền |
-| Dùng quote còn hạn đúng cam kết nhưng catalog đã đổi | Xử lý theo policy quote, không tự coi là tampering |
-| Quote hết hạn hoặc sai cart revision | Không dùng ngoài hợp đồng; yêu cầu làm mới/xác nhận khi cần |
-| Sửa `completedSteps` hoặc màn hình hiện tại | Không bỏ bước server chưa xác nhận |
-| Membership/ownership đổi khi thiết bị offline | Lệnh mới tuân thủ quyền hiện hành theo cam kết |
-| Thiết bị lùi/tiến giờ hoặc giả `lastSyncedAt` | Không kéo dài hiệu lực quyền lợi theo giờ client |
-| Hai tab sửa cùng version | Không ghi đè căn cứ mới trái hợp đồng |
-| Queue gửi lại cùng lệnh sau mất response | Không tạo quyết định/operation trùng |
-| Cùng key nhưng payload queue bị sửa | Phát hiện xung đột nội dung theo hợp đồng |
-| Đổi key để gửi lại nghĩa vụ domain chỉ cho một lần | Bất biến trạng thái/uniqueness vẫn chặn lặp |
-| Đổi account/tenant trước khi đồng bộ | Không gửi/hiển thị dữ liệu như thuộc ngữ cảnh mới |
-| ETag của A được B gửi hoặc cache response bị dùng chéo | Không trả dữ liệu/304 vượt quyền |
-| Response A đến sau khi UI đã chuyển sang B | Không ghi vào cache/hiển thị của B trái thiết kế |
-| Token/snapshot ký đúng nhưng sai mục đích hoặc đối tượng | Không được dùng ngoài binding |
-| Nguồn quyền hoặc baseline bắt buộc không khả dụng | Không fallback sang trạng thái client |
-| Cache client ghi payment thất bại nhưng operation đã thành công | Không thu lại; trả/đối soát kết quả đúng quyền |
-| Bản nháp hợp lệ và queue retry đúng hợp đồng | Luồng hợp lệ vẫn hoàn tất |
+| Edit role, owner, tenant, or approval flag in local state and send | Does not alter server authorization and workflow basis |
+| Change snapshot price/total or currency | Does not create charges from unauthoritative data |
+| Use validly committed unexpired quote while catalog changed | Handled per quote policy, not treated as tampering by default |
+| Expired quote or wrong cart revision | Not used outside contract; requests refresh/re-confirmation when needed |
+| Edit `completedSteps` or current screen | Does not skip server-unconfirmed steps |
+| Membership/ownership changes while device is offline | New commands obey current permissions per commitment |
+| Device shifts clock back/forward or fakes `lastSyncedAt` | Does not extend entitlement validity using client time |
+| Two tabs edit same version | Does not overwrite newer basis outside contract |
+| Queue resends same command after lost response | Does not create duplicate decisions/operations |
+| Same key with modified queue payload | Content conflict detected per contract |
+| Change key to resend a once-only domain obligation | State/uniqueness invariants still block repetition |
+| Switch account/tenant before syncing | Does not send/display data as belonging to new context |
+| A's ETag sent by B or cached response reused across contexts | Does not return out-of-scope data/304 |
+| Response for A arrives after UI switched to B | Does not write to B's cache/display against design |
+| Validly signed token/snapshot with wrong purpose or object | Not used outside binding |
+| Required permission source or baseline unavailable | Does not fall back to client state |
+| Client cache records failed payment while operation succeeded | Does not double-charge; returns/reconciles result per permissions |
+| Valid draft and queue retries following contract | Legitimate flow still completes |
 
-### 11.1. Tách kiểm thử client với kiểm thử server
+### 11.1. Separate client tests from server tests
 
-UI test có thể kiểm tra namespace, account switch, hiển thị trạng thái chờ và merge xung đột. API/integration test cần gửi trực tiếp payload bị sửa để chứng minh có thể bỏ qua toàn bộ UI mà vẫn không vượt quy tắc.
+UI tests can verify namespacing, account switching, pending state display, and conflict merging. API/integration tests must send modified payloads directly to prove the entire UI can be bypassed without breaking rules.
 
-Một mock client luôn gửi state đúng không chứng minh server an toàn. Một server trả lỗi cũng chưa đủ nếu mutation hoặc tác động đã xảy ra trước lỗi.
+A mock client that always sends valid state does not prove the server is safe. A server returning an error is also insufficient if mutations or side effects occurred before the error.
 
-### 11.2. Kiểm tra business projection và cổng tác động
+### 11.2. Check business projections and side-effect gateways
 
-Sau request bị chặn, kiểm tra state, owner, basis, approval, quyền lợi và operation không bị thay đổi trái hợp đồng. Audit hoặc bộ đếm kỹ thuật có thể được ghi hợp lệ.
+After a blocked request, verify state, owner, basis, approval, entitlements, and operations were not modified outside the contract. Audits or technical counters may change legitimately.
 
-Với thanh toán hoặc hệ thống ngoài, quan sát operation và số nghĩa vụ thực tế, không chỉ số lần HTTP được gửi nếu giao thức cho phép gửi lại cùng operation có chống trùng.
+For payments or external systems, observe actual operations and obligation counts, not just the number of HTTP calls sent if the protocol permits resending the same deduplicated operation.
 
-### 11.3. Kiểm thử có điều khiển về thời gian và cạnh tranh
+### 11.3. Controlled testing for time and concurrency
 
-Dùng đồng hồ kiểm thử cho hạn quote/delegation. Điều khiển thứ tự đọc–ghi để tái hiện thay owner, sửa basis hoặc tiêu thụ quyền lợi trong lúc lệnh đang xử lý.
+Use test clocks for quote/delegation expirations. Control read–write ordering to reproduce owner changes, basis edits, or entitlement consumption while a command is processing.
 
-Với transaction, khóa và constraint, integration test trên loại cơ sở dữ liệu triển khai có giá trị hơn chỉ dựng một boolean `isStale`. Với cache/account switch, chủ động cho response đến ngược thứ tự.
+For transactions, locks, and constraints, integration tests against the deployed database type are more valuable than merely mocking an `isStale` boolean. For cache/account switching, intentionally deliver responses out of order.
 
-## 12. Tự rà soát ranh giới tin cậy của cache client
+## 12. Self-reviewing client cache trust boundaries
 
-Trước khi dùng dữ liệu từ cache để thực hiện một hành động, hãy trả lời:
+Before using cached data to execute an action, answer:
 
-1. Dữ liệu này chỉ hỗ trợ hiển thị/ý định hay đang bị dùng làm quyết định có thẩm quyền?
-2. Server lấy owner, role, tenant, trạng thái và giá từ nguồn nào?
-3. Có field đặc quyền nào được gửi lại nguyên từ response rồi bind vào entity không?
-4. Version/ETag có được đối chiếu mà vẫn giữ authorization không?
-5. Snapshot/token có đúng nguồn, mục đích, đối tượng, thời hạn và quy tắc dùng lại không?
-6. Offline queue có phân biệt đã lưu cục bộ, server chấp nhận và tác động đã hoàn tất không?
-7. Retry, xung đột và merge có thể làm mất xác nhận hoặc tạo nghĩa vụ trùng không?
-8. Cache/UI có cách ly account/tenant và xử lý response đến muộn không?
-9. Worker và callback có đối chiếu căn cứ server thay vì tin cờ client không?
-10. Khi nguồn bắt buộc lỗi, có đường nào fallback sang cache không đáng tin để cho phép hành động không?
+1. Does this data only support display/intent, or is it being used as an authoritative decision?
+2. From which sources does the server obtain owner, role, tenant, state, and price?
+3. Are any privileged fields sent back directly from a response and bound onto an entity?
+4. Are Versions/ETags checked while still preserving authorization?
+5. Do snapshots/tokens have the right issuer, purpose, object, expiration, and reuse rules?
+6. Does the offline queue distinguish saved locally, accepted by server, and side effects completed?
+7. Can retries, conflicts, and merges lose confirmations or create duplicate obligations?
+8. Do caches/UIs isolate accounts/tenants and handle late-arriving responses?
+9. Do workers and callbacks reconcile server basis rather than trusting client flags?
+10. When a required source fails, is there any path falling back to untrusted cache to allow the action?
 
-Cache phía client là bản sao để hỗ trợ sử dụng, không phải quyền quyết định nghiệp vụ. Mỗi hành động cần được kiểm tra bằng danh tính, căn cứ và trạng thái mà server có thẩm quyền chấp nhận, kể cả khi client đang offline, dùng dữ liệu cũ hoặc gửi lại yêu cầu.
+Client-side cache is a copy to support usability, not business decision authority. Every action must be verified using identity, basis, and state accepted authoritatively by the server, even when the client is offline, using stale data, or retrying requests.

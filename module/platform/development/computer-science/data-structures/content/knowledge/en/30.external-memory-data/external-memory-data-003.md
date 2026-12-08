@@ -1,39 +1,39 @@
-# Vì sao số lần đọc trang có thể quan trọng hơn số phép so sánh
+# Why Page Read Counts Can Matter More Than Comparison Counts
 
-Khi dữ liệu nằm trọn trong RAM, ta thường đánh giá thuật toán bằng số phép so sánh, phép gán hoặc bước tính toán. Nhưng khi dữ liệu lớn hơn bộ nhớ chính và phải nằm trên SSD hoặc ổ đĩa, một thao tác đọc trang có thể tốn thời gian hơn rất nhiều phép so sánh trong CPU. Khi đó, câu hỏi quan trọng không chỉ là “cần bao nhiêu bước?” mà còn là “cần chuyển bao nhiêu trang dữ liệu giữa thiết bị lưu trữ và RAM, và các lần chuyển đó có tận dụng được tính tuần tự hay không?”.
+When data fits entirely in RAM, we usually evaluate algorithms by the number of comparisons, assignments, or computational steps. But when data is larger than main memory and must reside on an SSD or disk, a single page read can take far more time than many comparisons in the CPU. In that setting, the key question is not only "how many steps are needed?" but also "how many data pages must be transferred between storage and RAM, and do those transfers exploit sequentiality?"
 
-Đây là lý do các cấu trúc dữ liệu ngoài bộ nhớ như B-tree và các thuật toán sắp xếp ngoài bộ nhớ được thiết kế để giảm số lần đọc/ghi trang. Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, việc chọn cấu trúc phù hợp luôn gắn với bất biến dữ liệu, thao tác cần hỗ trợ và chi phí thời gian, bộ nhớ. Khi dữ liệu không vừa RAM, số lần truyền trang trở thành một phần quan trọng của chi phí đó.
+This is why external-memory data structures such as B-trees and external sorting algorithms are designed to minimize page reads and writes. In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, choosing an appropriate structure is always tied to data invariants, required operations, and time and memory costs. When data does not fit in RAM, page transfer count becomes a major part of that cost.
 
-## 1. Hai bối cảnh chi phí khác nhau
+## 1. Two Different Cost Contexts
 
-### 1.1. Mô hình RAM
+### 1.1. The RAM Model
 
-Trong mô hình RAM thông thường, ta giả định một phần tử có thể được truy cập trực tiếp trong bộ nhớ chính với chi phí gần như đồng nhất. Vì vậy, tìm kiếm nhị phân trên mảng đã sắp xếp có:
+In the standard RAM model, we assume an element can be accessed directly in main memory at nearly uniform cost. Thus, binary search on a sorted array has:
 
-- \(O(\log N)\) phép so sánh.
-- \(O(1)\) bộ nhớ phụ nếu cài đặt lặp.
+- \(O(\log N)\) comparisons.
+- \(O(1)\) auxiliary memory if implemented iteratively.
 
-Với dữ liệu nằm trong RAM, đây thường là một lựa chọn tốt cho truy vấn tìm một khóa.
+For data residing in RAM, this is often a good choice for single-key lookup queries.
 
-### 1.2. Mô hình I/O ngoài bộ nhớ
+### 1.2. The External-Memory I/O Model
 
-Khi dữ liệu quá lớn để nằm trong RAM, hệ thống phải trao đổi dữ liệu theo từng khối. Khối dữ liệu được truyền thường gọi là **trang** (page) hoặc **block**. Mô hình I/O cơ bản dùng ba tham số:
+When data is too large to fit in RAM, the system must exchange data in blocks. A transferred data block is commonly called a **page** or **block**. The basic I/O model uses three parameters:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 |---|---|
-| \(N\) | Số phần tử của tập dữ liệu |
-| \(M\) | Sức chứa của RAM hoặc bộ nhớ làm việc, đo bằng số phần tử |
-| \(B\) | Số phần tử có thể chứa trong một trang dữ liệu |
+| \(N\) | Number of elements in the dataset |
+| \(M\) | Capacity of RAM or working memory, measured in number of elements |
+| \(B\) | Number of elements that can fit in a single data page |
 
-Một lần chuyển một trang giữa bộ nhớ ngoài và RAM được tính là một **I/O**. Nếu dữ liệu có \(N\) phần tử được lưu liên tục, số trang cần đọc xấp xỉ:
+Transferring one page between external memory and RAM counts as one **I/O**. If \(N\) elements are stored contiguously, the number of pages to read is approximately:
 
 \[
 \left\lceil \frac{N}{B} \right\rceil.
 \]
 
-Mô hình này thường giả định \(N > M > B\), và các trang được căn chỉnh hợp lý. Thuật toán được đánh giá bằng số lần đọc/ghi trang, gọi là **độ phức tạp I/O** hoặc **I/O complexity**. Các phép tính trong RAM vẫn có chi phí, nhưng mô hình tập trung vào số lần chuyển khối vì đó thường là nút thắt của bài toán.
+This model usually assumes \(N > M > B\), and that pages are reasonably aligned. Algorithms are evaluated by the number of page reads/writes, called **I/O complexity**. Computations in RAM still have cost, but the model focuses on block transfers because they are typically the bottleneck.
 
-Thời gian thực tế có thể hình dung gần đúng bằng:
+Actual runtime can be pictured roughly as:
 
 \[
 T \approx I_{\text{random}}L_{\text{random}}
@@ -42,153 +42,153 @@ T \approx I_{\text{random}}L_{\text{random}}
  + T_{\text{CPU}},
 \]
 
-trong đó \(I\) là số lần truy cập trang, \(L\) là chi phí khởi đầu của mỗi lần truy cập, còn \(T_{\text{CPU}}\) là thời gian xử lý trong RAM. Đây là mô hình giải thích, không phải công thức dự đoán chính xác cho mọi thiết bị. Bộ điều khiển lưu trữ, hệ điều hành, bộ đệm và tải hệ thống đều ảnh hưởng đến thời gian đo được.
+where \(I\) is the number of page accesses, \(L\) is the startup cost per access, and \(T_{\text{CPU}}\) is processing time in RAM. This is an explanatory model, not a formula that predicts exact times for every device. Storage controllers, the OS, buffers, and system load all affect measured time.
 
-Điểm quan trọng là một lần đọc ngẫu nhiên thường có chi phí khởi đầu đáng kể. Một lần đọc tuần tự có thể tận dụng việc thiết bị truyền nhiều trang liền nhau và cơ chế đọc trước (read-ahead). Vì vậy, cùng một số byte dữ liệu nhưng cách truy cập khác nhau có thể có thời gian rất khác.
+The key takeaway is that a random read typically has significant startup overhead. A sequential read can benefit from the device transferring multiple adjacent pages and from read-ahead mechanisms. Therefore, the same number of bytes accessed under different access patterns can take vastly different times.
 
-## 2. Một trang chứa nhiều phần tử: vì sao điều đó thay đổi thuật toán?
+## 2. One Page Holds Many Elements: Why Does That Change the Algorithm?
 
-Giả sử mỗi trang chứa \(B=256\) bản ghi. Khi đọc một trang, hệ thống đưa cả 256 bản ghi vào RAM. Nếu thuật toán chỉ dùng một bản ghi trong trang rồi nhảy đến một trang xa, phần lớn dữ liệu vừa đọc có thể không được tận dụng.
+Suppose each page holds \(B=256\) records. When reading a page, the system brings all 256 records into RAM. If an algorithm uses only one record on the page and then jumps to a distant page, most of the data just read may go unused.
 
-Ngược lại, nếu thuật toán xử lý liên tiếp nhiều bản ghi trong cùng trang trước khi chuyển sang trang kế tiếp, một lần I/O phục vụ được nhiều thao tác. Ta gọi đó là **tính cục bộ** (locality):
+Conversely, if an algorithm processes many consecutive records on the same page before moving to the next page, a single I/O serves many operations. We call this **locality**:
 
-- **Cục bộ không gian:** các phần tử gần nhau được truy cập trong cùng một trang hoặc các trang liền kề.
-- **Cục bộ thời gian:** một trang đã đọc có khả năng được dùng lại khi vẫn còn trong bộ đệm.
+- **Spatial locality:** nearby elements are accessed within the same page or adjacent pages.
+- **Temporal locality:** a page already read is likely to be reused while still in buffer/cache.
 
-Một thuật toán tốt cho RAM chưa chắc tốt cho dữ liệu ngoài bộ nhớ. Thuật toán ngoài bộ nhớ thường tổ chức công việc thành các lượt đọc/ghi lớn, tuần tự, và cố gắng xử lý được nhiều dữ liệu mỗi lần trang được nạp.
+An algorithm that is good for RAM is not necessarily good for external-memory data. External-memory algorithms typically organize work into large sequential read/write passes and try to process as much data as possible each time a page is loaded.
 
-## 3. Ví dụ: tìm kiếm nhị phân và B-tree
+## 3. Example: Binary Search and B-tree
 
-Giả sử có \(N=16\,000\,000\) khóa đã sắp xếp, mỗi trang chứa \(B=256\) khóa. Tập dữ liệu chiếm:
+Suppose there are \(N=16\,000\,000\) sorted keys, with each page holding \(B=256\) keys. The dataset occupies:
 
 \[
-\frac{16\,000\,000}{256}=62\,500\text{ trang}.
+\frac{16\,000\,000}{256}=62\,500\text{ pages}.
 \]
 
-### 3.1. Tìm kiếm nhị phân trên tệp phẳng
+### 3.1. Binary Search on a Flat File
 
-Tìm kiếm nhị phân cần khoảng:
+Binary search needs approximately:
 
 \[
 \lceil \log_2 N \rceil \approx 24
 \]
 
-phép so sánh. Nếu mảng nằm trên đĩa và các lần truy cập ở giữa đoạn tìm kiếm rơi vào những trang khác nhau, một truy vấn có thể cần gần 24 lần đọc trang ngẫu nhiên. Trong RAM, 24 phép so sánh là rất ít; trên thiết bị lưu trữ, 24 lần chờ trang có thể chi phối thời gian.
+comparisons. If the array resides on disk and the midpoints of the search range fall on different pages, a query may require nearly 24 random page reads. In RAM, 24 comparisons are negligible; on a storage device, waiting for 24 pages can dominate runtime.
 
-Một trang chứa nhiều khóa, nhưng tìm kiếm nhị phân trên tệp phẳng thường chỉ kiểm tra một khóa ở mỗi bước. Các khóa khác trong trang có thể không được dùng trong truy vấn đó.
+A page contains many keys, yet binary search on a flat file typically inspects only one key per step. The other keys on the page may not be used during that query.
 
-### 3.2. B-tree gom nhiều khóa vào một nút
+### 3.2. B-trees Pack Many Keys into One Node
 
-B-tree tận dụng kích thước trang bằng cách lưu nhiều khóa phân cách và con trỏ con trong cùng một nút. Một lần đọc nút có thể loại bỏ một phần lớn miền khóa. Nếu hệ số phân nhánh hiệu dụng là \(F\), chiều cao cây có bậc xấp xỉ:
+A B-tree exploits page size by storing many separator keys and child pointers in a single node. Reading one node eliminates a large fraction of the key space. If the effective branching factor is \(F\), tree height is roughly on the order of:
 
 \[
 O(\log_F N).
 \]
 
-Ví dụ, nếu mỗi nút có thể dẫn đến khoảng 128 nhánh, ta có:
+For example, if each node can branch to about 128 children, we have:
 
 \[
 \log_{128}(16\,000\,000) \approx 3.4.
 \]
 
-Do chiều cao là số nguyên, đường đi tìm kiếm cần khoảng 4 nút trong mô hình đơn giản. Mỗi nút nằm trong một trang, nên truy vấn có thể cần khoảng 4 lần đọc trang. Nút gốc hoặc các nút cấp cao thường được giữ trong bộ đệm, khiến số lần đọc thiết bị thực tế còn thấp hơn.
+Because height is an integer, a search path requires about 4 nodes in this simple model. Each node sits on a page, so a query needs about 4 page reads. The root node or upper-level nodes are often kept in buffers, making actual device reads even lower.
 
-So sánh hai cách:
+Comparing the two approaches:
 
-| Cách tổ chức | Số phép so sánh | I/O cho một truy vấn điểm (xấp xỉ) |
+| Organization | Comparisons | I/O for a point query (approx.) |
 |---|---:|---:|
-| Tìm kiếm nhị phân trên tệp phẳng | \(O(\log_2 N)\) | \(O(\log_2 N)\) lần đọc trang ngẫu nhiên |
-| Tìm kiếm trong B-tree | \(O(\log N)\) tổng thể | \(O(\log_F N)\) lần đọc nút/trang |
+| Binary search on a flat file | \(O(\log_2 N)\) | \(O(\log_2 N)\) random page reads |
+| Search in a B-tree | \(O(\log N)\) overall | \(O(\log_F N)\) node/page reads |
 
-B-tree không làm mất các phép so sánh; nó tổ chức chúng sao cho mỗi trang được đọc cung cấp nhiều thông tin hơn. Trong mỗi nút, CPU có thể dùng tìm kiếm nhị phân hoặc tìm kiếm tuyến tính trên các khóa đã nằm sẵn trong RAM. Số phép so sánh tổng thể vẫn có thể là \(O(\log N)\), nhưng số trang phải lấy từ bộ nhớ ngoài giảm nhờ hệ số phân nhánh lớn.
+A B-tree does not eliminate comparisons; it organizes them so each page read provides more information. Within each node, the CPU can use binary or linear search over keys already in RAM. Overall comparisons can still be \(O(\log N)\), while the number of pages fetched from external memory drops thanks to the large branching factor.
 
-### 3.3. Khi nào quét tuần tự lại tốt hơn?
+### 3.3. When Is a Sequential Scan Better?
 
-Nếu cần đọc và xử lý tất cả \(N\) bản ghi, quét tuần tự cần:
+If we need to read and process all \(N\) records, a sequential scan takes:
 
 \[
 \Theta(N/B)
 \]
 
-lần đọc trang, đồng thời thực hiện \(O(N)\) phép kiểm tra trong RAM. Với ví dụ trên, đó là 62.500 trang. Đây là nhiều trang hơn một truy vấn điểm bằng B-tree, nhưng quét tuần tự là cách hợp lý để xử lý toàn bộ dữ liệu: mọi bản ghi đều phải được xem xét ít nhất một lần.
+page reads, while performing \(O(N)\) checks in RAM. In the example above, that is 62,500 pages. That is more pages than a single point query via a B-tree, yet a sequential scan is the sensible way to process the whole dataset: every record must be examined at least once.
 
-Nếu cần trả về một đoạn liên tiếp gồm \(K\) bản ghi bắt đầu từ một khóa, B+ tree thường có chi phí:
+If we need to return a contiguous range of \(K\) records starting from a key, a B+-tree typically costs:
 
 \[
 O(\log_F N + K/B)
 \]
 
-I/O: đi đến trang lá đầu tiên, rồi đọc các trang lá kế tiếp theo thứ tự. Ước lượng này giả định bản ghi nằm trong các trang lá hoặc được lưu gần nhau theo thứ tự khóa. Nếu lá chỉ chứa con trỏ đến các bản ghi phân tán ở nhiều trang dữ liệu, việc lấy bản ghi thật có thể phát sinh thêm I/O ngẫu nhiên. Vì thế B+ tree phù hợp với truy vấn theo khoảng, báo cáo theo thứ tự và duyệt dữ liệu có thứ tự, đặc biệt khi dữ liệu được tổ chức theo cùng thứ tự khóa.
+I/Os: navigate to the first leaf page, then read subsequent leaf pages in order. This estimate assumes records reside in leaf pages or are stored close together in key order. If leaves only hold pointers to records scattered across many data pages, fetching actual records can incur extra random I/Os. That is why B+-trees suit range queries, ordered reporting, and ordered scans, especially when data is clustered in key order.
 
-Không nên so sánh trực tiếp “24 trang” với “62.500 trang” mà bỏ qua mục tiêu truy vấn. Một truy vấn điểm chỉ cần một kết quả; một lượt quét toàn bộ cần xem tất cả bản ghi. Thuật toán tốt là thuật toán phù hợp với lượng dữ liệu cần trả về và kiểu truy cập.
+One should not directly compare "24 pages" against "62,500 pages" while ignoring the query goal. A point query needs one result; a full scan needs to inspect every record. A good algorithm matches the amount of data to be returned and the access pattern.
 
-## 4. Quét tuần tự, truy cập ngẫu nhiên và bộ đệm
+## 4. Sequential Scans, Random Access, and Buffering
 
-Hai thuật toán có thể đọc cùng một lượng dữ liệu nhưng có thời gian khác nhau:
+Two algorithms can read the same amount of data yet have different runtimes:
 
-- Quét tuần tự đọc trang 0, 1, 2, 3, ... theo thứ tự. Thiết bị và hệ điều hành thường có thể đọc trước nhiều trang.
-- Truy cập ngẫu nhiên có thể nhảy từ trang 10 sang 50.000 rồi sang 700. Mỗi lần nhảy có thể cần một yêu cầu đọc riêng và làm giảm hiệu quả đọc trước.
+- A sequential scan reads pages 0, 1, 2, 3, ... in order. The device and OS can often read ahead many pages.
+- Random access may jump from page 10 to 50,000 and then to 700. Each jump may need a separate read request and reduces read-ahead effectiveness.
 
-Ví dụ, giả sử chương trình cần kiểm tra 1 triệu bản ghi. Nếu dữ liệu được lưu liên tục và chương trình xử lý lần lượt, nó có thể đọc từng trang một lần. Nếu danh sách liên kết lưu mỗi nút ở một vị trí rời rạc, việc đi theo con trỏ có thể gây một lần nạp trang cho mỗi nút hoặc mỗi nhóm nhỏ nút. Cả hai cách đều có thể thăm 1 triệu bản ghi, nhưng số trang được sử dụng hiệu quả và khả năng đọc trước rất khác nhau.
+For example, suppose a program needs to inspect 1 million records. If the data is stored contiguously and processed in order, it can read each page once. If a linked list stores each node at a scattered location, following pointers can cause a page load per node or small group of nodes. Both approaches visit 1 million records, yet the number of effectively utilized pages and read-ahead efficiency are very different.
 
-Trong hệ thống thực tế, không phải mọi thao tác đọc logic đều tạo ra I/O vật lý:
+In real systems, not every logical read causes a physical I/O:
 
-- Nếu trang đã có trong page cache của hệ điều hành hoặc buffer pool của cơ sở dữ liệu, thao tác đọc có thể được phục vụ từ RAM.
-- Nếu chương trình vừa đọc một trang và tiếp tục dùng dữ liệu trong trang đó, không cần đọc lại thiết bị.
-- Nếu hệ thống dự đoán đúng các trang tiếp theo, đọc trước có thể gộp nhiều truy cập tuần tự.
-- Nếu bộ nhớ đệm quá nhỏ hoặc dữ liệu bị truy cập theo mẫu không có tính cục bộ, trang có thể bị đẩy ra trước khi được dùng lại.
+- If a page is already in the OS page cache or database buffer pool, the read can be served from RAM.
+- If the program just read a page and continues using data on that page, no second device read is needed.
+- If the system accurately predicts upcoming pages, read-ahead can coalesce many sequential accesses.
+- If caches are too small or data is accessed without locality, pages can be evicted before reuse.
 
-Vì vậy, cần phân biệt số lần gọi thao tác đọc trong mã, số lần cache miss và số lần thiết bị thực sự phải đọc. Mô hình I/O trừu tượng thường đếm số lần chuyển khối giữa bộ nhớ ngoài và bộ nhớ làm việc; khi phân tích hệ thống thật, phải xác định tầng bộ đệm đang được đo.
+Therefore, distinguish logical read calls in code, cache misses, and actual device reads. The abstract I/O model typically counts block transfers between external memory and working memory; when analyzing real systems, specify which buffer layer is being measured.
 
-## 5. Hệ quả khi lựa chọn cấu trúc dữ liệu
+## 5. Implications for Choosing Data Structures
 
-Khi dữ liệu lớn hơn RAM, cách bố trí dữ liệu có thể quan trọng ngang với thuật toán tìm kiếm.
+When data is larger than RAM, data layout can matter as much as the search algorithm.
 
-### 5.1. Mảng đã sắp xếp
+### 5.1. Sorted Arrays
 
-Mảng đã sắp xếp có ưu điểm lưu liên tục, tiết kiệm không gian và hỗ trợ quét tuần tự tốt. Tìm kiếm nhị phân có ít phép so sánh, nhưng truy cập các vị trí cách xa nhau có thể gây nhiều lần đọc trang ngẫu nhiên. Nếu cần truy vấn theo khoảng hoặc xử lý toàn bộ dữ liệu, việc đọc tuần tự các trang thường hiệu quả.
+Sorted arrays have the advantages of contiguous storage, space efficiency, and good sequential scans. Binary search uses few comparisons, but accessing distant positions can cause many random page reads. If range queries or full data processing are needed, reading pages sequentially is often efficient.
 
-### 5.2. B-tree và B+ tree
+### 5.2. B-trees and B+-trees
 
-B-tree lưu khóa và nhánh trong các nút có kích thước phù hợp với trang. B+ tree thường lưu bản ghi hoặc con trỏ bản ghi ở các nút lá, còn các nút trong lưu khóa phân cách; các lá có thể liên kết theo thứ tự. Thiết kế này giúp:
+B-trees store keys and branches in page-sized nodes. B+-trees typically store records or record pointers in leaf nodes, while internal nodes store separator keys; leaves can be linked in order. This design helps:
 
-- Giảm chiều cao nhờ hệ số phân nhánh lớn.
-- Giảm số trang phải đọc khi tìm kiếm một khóa.
-- Duyệt các khóa liên tiếp bằng cách đọc các trang lá tuần tự.
-- Hỗ trợ chèn và xóa bằng cách chia hoặc gộp nút, giữ các bất biến về thứ tự và mức cân bằng.
+- Reduce height through a large branching factor.
+- Reduce the number of pages read when searching for a key.
+- Traverse consecutive keys by reading leaf pages sequentially.
+- Support insertions and deletions via node splits or merges, maintaining ordering and balance invariants.
 
-Đổi lại, cập nhật có thể phải ghi lại một số trang và duy trì cấu trúc cây. Kích thước khóa, con trỏ, bản ghi và mức lấp đầy nút ảnh hưởng đến hệ số phân nhánh thực tế.
+In return, updates may have to rewrite several pages and maintain tree structure. Key size, pointer size, record size, and node fill factor affect the actual branching factor.
 
-### 5.3. Bảng băm ngoài bộ nhớ
+### 5.3. External-Memory Hash Tables
 
-Bảng băm có thể hỗ trợ tra cứu khóa trung bình nhanh, nhưng nếu mỗi lần tra cứu dẫn đến một bucket ở trang khác nhau thì nhiều truy vấn có thể tạo ra nhiều I/O ngẫu nhiên. Bảng băm mở rộng hoặc băm tuyến tính có thể chia dữ liệu thành các bucket và điều chỉnh cấu trúc khi bucket đầy. Các thiết kế này phù hợp với truy vấn bằng khóa bằng nhau; chúng thường không hỗ trợ truy vấn theo khoảng có thứ tự tốt như B+ tree.
+Hash tables can support fast average key lookup, but if each lookup lands on a bucket on a different page, many queries can generate many random I/Os. Extendible hashing or linear hashing can divide data into buckets and adjust structure as buckets fill. These designs suit equality queries; they typically do not support ordered range queries as well as B+-trees.
 
-### 5.4. Danh sách liên kết và bố trí tuần tự
+### 5.4. Linked Lists and Sequential Layouts
 
-Danh sách liên kết thuận tiện khi chèn/xóa nút đã biết vị trí, nhưng nếu các nút nằm rải rác trên thiết bị lưu trữ, duyệt danh sách có thể gây truy cập ngẫu nhiên liên tục. Với dữ liệu lớn, một mảng hoặc tệp tuần tự có thể tận dụng mỗi trang tốt hơn. Nếu cần cấu trúc liên kết, có thể gom nhiều bản ghi trong một trang và dùng chỉ số hoặc con trỏ theo trang để giảm số lần chuyển dữ liệu.
+Linked lists are convenient when inserting/deleting at known nodes, yet if nodes are scattered across storage, list traversal can cause continuous random access. For large datasets, an array or sequential file can utilize each page better. If a linked structure is needed, packing multiple records per page and using page-level indexes or pointers can reduce data transfers.
 
-| Cấu trúc | Truy vấn phù hợp | Đặc điểm I/O cần lưu ý |
+| Structure | Suitable queries | I/O characteristics to note |
 |---|---|---|
-| Tệp/mảng tuần tự | Quét toàn bộ, xử lý theo lô | Ít I/O hơn nhờ đọc tuần tự, khoảng \(O(N/B)\) |
-| Mảng đã sắp xếp | Tìm kiếm điểm, truy vấn khoảng | Binary search có thể tạo \(O(\log N)\) lần đọc trang ngẫu nhiên |
-| B-tree/B+ tree | Tìm kiếm điểm và truy vấn khoảng | Khoảng \(O(\log_F N)\) I/O để đến khóa hoặc trang lá |
-| Bảng băm ngoài bộ nhớ | Tra cứu bằng khóa bằng nhau | Có thể nhanh nếu bucket ít tràn trang; truy cập bucket thường ngẫu nhiên |
-| Danh sách liên kết rời rạc | Chèn/xóa theo nút đã biết | Duyệt có thể kém vì phải nạp nhiều trang rời rạc |
+| Sequential file/array | Full scans, batch processing | Fewer I/Os via sequential reads, roughly \(O(N/B)\) |
+| Sorted array | Point search, range queries | Binary search can generate \(O(\log N)\) random page reads |
+| B-tree / B+-tree | Point search and range queries | Roughly \(O(\log_F N)\) I/Os to reach a key or leaf page |
+| External-memory hash table | Equality key lookup | Can be fast if buckets rarely overflow; bucket accesses are often random |
+| Scattered linked list | Insert/delete at known nodes | Traversal can perform poorly due to loading many scattered pages |
 
-Không có cấu trúc tốt nhất cho mọi loại truy vấn. Hãy bắt đầu từ mẫu truy cập: tìm một khóa, lấy một đoạn, quét toàn bộ, chèn/xóa thường xuyên hay kết hợp các thao tác.
+There is no single best structure for all query types. Start from the access pattern: finding a key, fetching a range, full scans, frequent inserts/deletes, or a mix of operations.
 
-## 6. Sắp xếp ngoài bộ nhớ: giảm số lượt đọc và ghi
+## 6. External Sorting: Reducing Read and Write Passes
 
-Nếu \(N\) phần tử lớn hơn sức chứa RAM \(M\), không thể giữ toàn bộ dữ liệu trong bộ nhớ để dùng một thuật toán sắp xếp trong RAM. **External merge sort** giải quyết bằng cách chia công việc thành các lượt:
+If \(N\) elements exceed RAM capacity \(M\), the whole dataset cannot fit in memory to use an in-RAM sorting algorithm. **External merge sort** solves this by dividing the work into passes:
 
-1. Đọc từng đoạn dữ liệu vừa RAM, sắp xếp đoạn đó trong RAM và ghi thành một run đã sắp xếp.
-2. Đọc nhiều run cùng lúc, mỗi run có một bộ đệm đầu vào; dùng một hàng đợi ưu tiên trong RAM để chọn phần tử nhỏ nhất tiếp theo.
-3. Ghi kết quả vào bộ đệm đầu ra và tuần tự ghi các trang đã đầy.
-4. Lặp lại quá trình trộn cho đến khi chỉ còn một run đã sắp xếp.
+1. Read chunks of data that fit in RAM, sort each chunk in RAM, and write it out as a sorted run.
+2. Read multiple runs concurrently, with an input buffer per run; use an in-RAM priority queue to pick the next smallest element.
+3. Write results into an output buffer and sequentially write full pages out.
+4. Repeat merging until only one sorted run remains.
 
-Nếu RAM chứa \(M\) phần tử và mỗi trang chứa \(B\) phần tử, số run có thể tạo ban đầu xấp xỉ \(\lceil N/M \rceil\). Một lượt trộn có thể đọc khoảng \(M/B\) run cùng lúc, trừ chỗ cần dành cho bộ đệm đầu ra và cấu trúc điều khiển. Vì vậy, mỗi lượt trộn có thể giảm số run theo một hệ số lớn thay vì chỉ trộn hai run như merge sort đơn giản trong RAM.
+If RAM holds \(M\) elements and each page holds \(B\) elements, the initial number of runs is roughly \(\lceil N/M \rceil\). A single merge pass can read about \(M/B\) runs at once, minus space reserved for the output buffer and control structures. Thus, each merge pass reduces the number of runs by a large factor instead of merging only two runs like a simple in-RAM merge sort.
 
-Trong mô hình I/O chuẩn, chi phí sắp xếp ngoài bộ nhớ có dạng:
+In the standard I/O model, external sorting cost takes the form:
 
 \[
 \operatorname{Sort}(N)
@@ -197,7 +197,7 @@ Trong mô hình I/O chuẩn, chi phí sắp xếp ngoài bộ nhớ có dạng:
 \right)
 \]
 
-I/O, thường được viết gọn là:
+I/Os, often written concisely as:
 
 \[
 \operatorname{Sort}(N)
@@ -206,37 +206,37 @@ I/O, thường được viết gọn là:
 \right).
 \]
 
-Biểu thức này mô tả số lần chuyển trang trong mô hình lý tưởng với bộ đệm và cách trộn phù hợp. Nó cho thấy sức chứa RAM \(M\) có ảnh hưởng đến số lượt trộn: RAM càng lớn so với trang, càng nhiều run có thể được trộn cùng lúc, và số lượt đọc/ghi toàn bộ dữ liệu càng giảm.
+This expression describes page transfers in an ideal model with suitable buffering and merging. It shows how RAM capacity \(M\) affects merge passes: the larger RAM is relative to page size, the more runs can be merged together, and the fewer full read/write passes over the data are required.
 
-Mỗi lượt trộn thường đọc và ghi gần như toàn bộ dữ liệu theo thứ tự. Điều này có thể nhanh hơn nhiều lần thực hiện các thao tác tìm kiếm ngẫu nhiên, dù tổng số phép so sánh trong RAM vẫn lớn. Thuật toán tối ưu I/O tổ chức công việc để mỗi trang được dùng hiệu quả trước khi bị thay thế.
+Each merge pass typically reads and writes nearly the entire dataset sequentially. This can be much faster than performing many random search operations, even though total in-RAM comparisons remain large. I/O-efficient algorithms organize work so each page is used thoroughly before being replaced.
 
-## 7. Cách phân tích một thuật toán ngoài bộ nhớ
+## 7. How to Analyze an External-Memory Algorithm
 
-Khi đánh giá một giải pháp, có thể đi theo trình tự sau:
+When evaluating a solution, you can follow this sequence:
 
-1. **Xác định dữ liệu:** có bao nhiêu bản ghi \(N\), kích thước mỗi bản ghi bao nhiêu byte, và một trang chứa được bao nhiêu bản ghi \(B\)?
-2. **Xác định RAM dành cho tác vụ:** bộ nhớ làm việc \(M\) chứa được bao nhiêu trang hoặc bản ghi? Có phải chia sẻ với tiến trình khác hay không?
-3. **Mô tả mẫu truy cập:** tuần tự, ngẫu nhiên, theo khoảng, theo khóa, hay lặp lại trên cùng một vùng?
-4. **Đếm trang:** thuật toán đọc một trang bao nhiêu lần, ghi bao nhiêu lần, và có đọc lại trang đã dùng không?
-5. **Đánh giá bộ đệm:** trang có thể được giữ lại trong RAM không? Có thể đọc trước hoặc gom nhiều yêu cầu thành một lượt không?
-6. **Tính cả lượng dữ liệu kết quả:** nếu truy vấn trả về \(K\) bản ghi, ít nhất cũng phải chuyển lượng dữ liệu tương ứng với kết quả. Không thể kỳ vọng chi phí I/O nhỏ hơn lượng dữ liệu bắt buộc phải xuất ra.
-7. **Đo trên hệ thống thật:** ghi nhận cache hit/miss, số byte đọc/ghi, độ trễ, thông lượng và thời gian CPU. Không suy ra thời gian thực tế chỉ từ số phép so sánh.
+1. **Characterize the data:** how many records \(N\), how many bytes per record, and how many records \(B\) fit on a page?
+2. **Identify RAM available to the task:** how many pages or records can working memory \(M\) hold? Must it be shared with other processes?
+3. **Describe the access pattern:** sequential, random, range-based, key-based, or repeated over the same region?
+4. **Count pages:** how many times does the algorithm read a page, write a page, and re-read previously used pages?
+5. **Evaluate buffering:** can pages be retained in RAM? Can read-ahead or batching combine multiple requests into one pass?
+6. **Account for output volume:** if a query returns \(K\) records, at least the data corresponding to the result must be transferred. One cannot expect I/O cost below the mandatory output size.
+7. **Measure on a real system:** capture cache hits/misses, bytes read/written, latency, throughput, and CPU time. Do not infer actual runtime solely from comparison counts.
 
-Ví dụ, nếu cần lọc mọi bản ghi trong tệp, một lượt quét tuần tự có chi phí khoảng \(N/B\) lần đọc trang. Dùng B-tree để tìm từng bản ghi riêng lẻ có thể tạo ra nhiều đường đi trên cây và nhiều lần đọc trang ngẫu nhiên. Dù B-tree tốt cho truy vấn chọn lọc, nó có thể không phải cách tốt nhất để xử lý toàn bộ dữ liệu.
+For example, if all records in a file must be filtered, a sequential scan costs roughly \(N/B\) page reads. Using a B-tree to look up each record individually can generate many tree traversals and random page reads. Even though B-trees excel at selective queries, they may not be best for processing an entire dataset.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-- **“Ít phép so sánh hơn luôn nhanh hơn.”** Không đúng khi số phép so sánh ít hơn nhưng mỗi phép lại yêu cầu đọc một trang mới. Cần tính cả I/O và mẫu truy cập.
-- **“Một lần đọc một bản ghi chỉ tốn một bản ghi.”** Thiết bị thường truyền cả trang. Nếu thuật toán chỉ dùng một phần tử trong trang, phần dữ liệu còn lại có thể bị lãng phí.
-- **“Số lần đọc logic bằng số lần đọc đĩa.”** Trang có thể đã nằm trong cache, hoặc nhiều yêu cầu có thể được đọc trước/gộp lại. Cần nói rõ tầng nào đang được đếm.
-- **“B-tree luôn nhanh hơn quét tuần tự.”** B-tree thường tốt cho tìm kiếm chọn lọc; quét tuần tự phù hợp khi phải đọc hầu hết hoặc toàn bộ bản ghi.
-- **“Độ phức tạp I/O thay thế hoàn toàn độ phức tạp CPU.”** Mô hình I/O làm nổi bật chi phí truyền trang. Khi dữ liệu đã ở RAM, CPU, thuật toán nén, đồng bộ hóa và xử lý song song vẫn có thể là nút thắt.
-- **“B là kích thước trang cố định cho mọi hệ thống.”** Kích thước trang và kích thước bản ghi phụ thuộc hệ thống lưu trữ, cơ sở dữ liệu và định dạng tệp. Phải dùng giá trị thực tế khi tính toán.
+- **"Fewer comparisons is always faster."** False when fewer comparisons still require reading a new page per step. Both I/O and access patterns must be considered.
+- **"Reading one record only costs one record."** Devices typically transfer an entire page. If the algorithm uses only one element on the page, the rest of the loaded data can be wasted.
+- **"Logical read count equals disk read count."** Pages may already be in cache, or requests may be prefetched/coalesced. Clarify which layer is being counted.
+- **"B-trees are always faster than sequential scans."** B-trees are typically good for selective searches; sequential scans fit when most or all records must be read.
+- **"I/O complexity completely replaces CPU complexity."** The I/O model highlights page transfer costs. Once data is in RAM, CPU work, compression algorithms, synchronization, and parallelism can still become bottlenecks.
+- **"B is a fixed page size across all systems."** Page size and record size depend on the storage system, database, and file format. Use actual values when calculating.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-Với dữ liệu nằm ngoài RAM, mỗi lần đọc hoặc ghi trang có thể đắt hơn nhiều phép so sánh trong CPU. Vì vậy, số phép so sánh không đủ để đánh giá thuật toán. Cần xem xét số lần chuyển trang, mức độ tuần tự hay ngẫu nhiên của truy cập, lượng dữ liệu được tận dụng trong mỗi trang và khả năng giữ trang trong bộ đệm.
+For data outside RAM, each page read or write can be far more expensive than many CPU comparisons. Therefore, comparison counts alone are insufficient to evaluate an algorithm. You must consider the number of page transfers, how sequential or random accesses are, how much data on each page is utilized, and whether pages can be kept in buffers.
 
-Tìm kiếm nhị phân trên tệp phẳng có ít phép so sánh nhưng có thể tạo nhiều lần đọc trang ngẫu nhiên. B-tree giảm số trang phải đọc bằng cách đặt nhiều khóa và nhánh trong một nút phù hợp với trang. Quét tuần tự và external merge sort tận dụng truyền dữ liệu theo khối lớn, đặc biệt hiệu quả khi cần xử lý phần lớn hoặc toàn bộ tập dữ liệu.
+Binary search on a flat file uses few comparisons yet can cause many random page reads. B-trees reduce page reads by placing many keys and branches in a single page-sized node. Sequential scans and external merge sort leverage large block transfers, proving especially effective when most or all of a dataset must be processed.
 
-Khi lựa chọn cấu trúc dữ liệu, hãy bắt đầu từ thao tác và mẫu truy cập thực tế. Với dữ liệu lớn, một cấu trúc có nhiều phép so sánh hơn nhưng tận dụng trang tốt hơn có thể hoàn thành công việc nhanh hơn vì nó giảm được chi phí truyền dữ liệu giữa bộ nhớ ngoài và RAM.
+When choosing a data structure, start from actual operations and access patterns. For large datasets, a structure with more comparisons but better page utilization can finish sooner because it reduces data transfer costs between external memory and RAM.

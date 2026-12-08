@@ -1,44 +1,44 @@
-# Truyền giá trị, truyền tham chiếu và chia sẻ đối tượng
+# Pass-by-Value, Pass-by-Reference, and Call-by-Sharing
 
-Khi gọi một hàm, chương trình cần quyết định **tham số của hàm liên hệ thế nào với dữ liệu ở nơi gọi**. Một người mới học có thể thấy hai đoạn mã đều “truyền danh sách vào hàm”, nhưng một đoạn làm thay đổi danh sách bên ngoài, đoạn kia thì không:
+When calling a function, a program must decide **how the function's parameters relate to the caller's data**. A beginner may see two snippets that both "pass a list into a function," yet one changes the list outside while the other does not:
 
 ~~~python
 def add_item(items):
-    items.append("mới")
+    items.append("new")
 
 def replace_items(items):
-    items = ["mới"]
+    items = ["new"]
 
-a = ["cũ"]
+a = ["old"]
 add_item(a)
-print(a)                 # ['cũ', 'mới']
+print(a)                 # ['old', 'new']
 
 replace_items(a)
-print(a)                 # ['cũ', 'mới'] — không bị thay bằng ['mới']
+print(a)                 # ['old', 'new'] — not replaced with ['new']
 ~~~
 
-Để hiểu kết quả, cần phân biệt **giá trị được truyền**, **biến/địa chỉ mà người gọi sở hữu**, **đối tượng trong bộ nhớ**, **tham chiếu tới đối tượng**, và hai hành động khác nhau là **thay đổi đối tượng** (*mutation*) với **gán lại biến** (*rebinding*). Trong các ngôn ngữ khác nhau, thuật ngữ “truyền giá trị”, “truyền tham chiếu”, “con trỏ” và “chia sẻ đối tượng” có định nghĩa cụ thể; không thể lấy một cách giải thích duy nhất áp dụng máy móc cho mọi ngôn ngữ.
+To understand the output, we must distinguish **the value passed**, **the variable/location owned by the caller**, **the object in memory**, **a reference to an object**, and two different actions: **mutating an object** versus **rebinding a variable**. Across different languages, terms like "pass-by-value," "pass-by-reference," "pointer," and "call-by-sharing" have specific definitions; no single simplified rule applies mechanically to every language.
 
-Bài học **“Truyền giá trị, truyền tham chiếu và chia sẻ đối tượng”** thuộc chương **Hàm và mô-đun** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung nối tư duy tính toán, biểu diễn dữ liệu, logic và độ đúng chương trình với thiết kế API, cấu trúc dữ liệu, bộ nhớ, hiệu năng và các tình huống trong hệ điều hành, mạng, cơ sở dữ liệu.
+The lesson **"Pass-by-Value, Pass-by-Reference, and Call-by-Sharing"** belongs to the **Functions and Modules** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. It connects computational thinking, data representation, logic, and program correctness with API design, data structures, memory, performance, and scenarios across operating systems, networks, and databases.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **đối số** (*argument*) tại nơi gọi với **tham số** (*parameter*) trong hàm.
-2. Giải thích **truyền theo giá trị** (*pass-by-value*), **truyền theo tham chiếu** (*pass-by-reference*) và **truyền theo chia sẻ đối tượng** (*call-by-sharing/pass-by-object-sharing*) theo ngữ nghĩa cụ thể.
-3. Phân biệt **gán lại tham số** với **thay đổi nội dung đối tượng mà tham số trỏ tới**.
-4. Vẽ sơ đồ hai biến cùng tham chiếu một đối tượng; theo dõi danh tính, alias và sự thay đổi.
-5. Dự đoán kết quả mã Python, JavaScript, Java và C/C++ khi hàm nhận scalar, container hoặc tham chiếu/con trỏ.
-6. Hiểu tại sao **mutable** và **immutable** không đồng nghĩa với “tham trị” và “tham chiếu”.
-7. Viết hợp đồng hàm nêu rõ có được **sửa đối số**, **giữ tham chiếu**, **trả bản sao** hay **có tác dụng phụ** không.
-8. Nhận ra rủi ro từ sao chép nông, sao chép sâu, đối số mặc định mutable, aliasing và thay đổi đồng thời.
-9. Phân tích chi phí truyền dữ liệu, tạo bản sao, giữ tham chiếu và tuần tự hóa khi đi qua mạng.
-10. Thiết kế và kiểm thử các hàm, mô-đun ít gây bất ngờ, dễ bảo trì và đúng với đặc tả.
+1. Distinguish an **argument** at a call site from a **parameter** in a function definition.
+2. Explain **pass-by-value**, **pass-by-reference**, and **call-by-sharing** (*pass-by-object-sharing*) with exact semantics.
+3. Distinguish **rebinding a parameter** from **mutating the object the parameter points to**.
+4. Draw diagrams of two variables referencing one object; trace identity, aliases, and changes.
+5. Predict outputs of Python, JavaScript, Java, and C/C++ code when functions accept scalars, containers, or references/pointers.
+6. Understand why **mutable** and **immutable** do not mean "pass-by-value" and "pass-by-reference."
+7. Write function contracts stating clearly whether the function may **mutate arguments**, **retain references**, **return copies**, or **have side effects**.
+8. Recognize risks of shallow copies, deep copies, mutable default arguments, aliasing, and concurrent modification.
+9. Analyze the costs of passing data, copying, holding references, and serializing across a network.
+10. Design and test functions and modules that are predictable, maintainable, and faithful to their specifications.
 
-## 2. Đối số, tham số, biến và đối tượng là gì?
+## 2. What Are Arguments, Parameters, Variables, and Objects?
 
-Xét lời gọi:
+Consider the call:
 
 ~~~python
 def calculate_total(price, quantity):
@@ -49,59 +49,59 @@ amount = 3
 result = calculate_total(unit_price, amount)
 ~~~
 
-- `price` và `quantity` là **tham số hình thức** trong định nghĩa hàm.
-- `unit_price` và `amount` là những biểu thức đối số được đánh giá tại lời gọi.
-- Kết quả của việc đánh giá đối số được ràng buộc với tham số theo **ngữ nghĩa gọi hàm của ngôn ngữ**.
-- `result` là một biến ở phạm vi người gọi được gán giá trị trả về.
+- `price` and `quantity` are **formal parameters** in the function definition.
+- `unit_price` and `amount` are argument expressions evaluated at the call site.
+- The results of evaluating arguments bind to parameters according to the **language's call semantics**.
+- `result` is a variable in the caller's scope assigned the return value.
 
-Với Python, biến là **tên được ràng buộc tới đối tượng**; không nên hình dung mọi biến đều là một “hộp chứa trực tiếp các bit của giá trị” theo cùng cách. Với C, một biến đối tượng thường chỉ một vùng lưu trữ kiểu cụ thể. Với C++ tham chiếu, một tên tham chiếu còn có quy tắc ràng buộc đặc biệt. Những mô hình này có điểm chung ở cấp tư duy, nhưng không có cùng ngữ nghĩa bộ nhớ.
+In Python, a variable is a **name bound to an object**; do not picture every variable as a "box directly storing raw bits of a value" in the same way. In C, an object variable typically designates a typed region of storage. In C++ references, a reference name has distinct binding rules. These models share conceptual parallels, yet do not share identical memory semantics.
 
-### 2.1. Ba câu hỏi khi gọi hàm
+### 2.1. Three Questions on Any Function Call
 
-Khi đọc mã, hãy hỏi riêng:
+When reading code, ask separately:
 
-1. **Giá trị nào được chuyển qua ranh giới lời gọi?** Một số nguyên, một bản sao cấu trúc, một con trỏ, một tham chiếu đến đối tượng, hay một cơ chế khác?
-2. **Tham số của hàm có thể đổi ràng buộc của biến người gọi không?** Ví dụ gán `parameter = ...` có làm `caller_variable` trỏ sang đối tượng khác không?
-3. **Hàm có thể sửa cùng đối tượng mà người gọi đang dùng không?** Ví dụ `parameter.append(...)` hoặc `parameter.field = ...` có quan sát được bên ngoài không?
+1. **What value crosses the call boundary?** An integer, a copy of a struct, a pointer, an object reference, or another mechanism?
+2. **Can the function parameter change the caller variable's binding?** For instance, does `parameter = ...` make `caller_variable` point to a different object?
+3. **Can the function mutate the same object the caller is using?** For instance, is `parameter.append(...)` or `parameter.field = ...` observable outside?
 
-Các câu trả lời này không luôn giống nhau. Một hàm có thể **không thể gán lại biến người gọi** nhưng vẫn **sửa một đối tượng mà cả hai bên tham chiếu**.
+These answers are not always identical. A function may be **unable to rebind the caller's variable** yet still **mutate an object referenced by both sides**.
 
-### 2.2. Biểu đồ ràng buộc tên và đối tượng
+### 2.2. Name-to-Object Binding Diagrams
 
-Trước lời gọi `add_item(a)`:
+Before calling `add_item(a)`:
 
 ~~~text
-Phạm vi người gọi:
+Caller scope:
   a ─────────────┐
                  v
-          LIST #1 ["cũ"]
+          LIST #1 ["old"]
 ~~~
 
-Trong lúc chạy hàm:
+During function execution:
 
 ~~~text
-Phạm vi người gọi:    Phạm vi hàm:
+Caller scope:         Function scope:
   a ─────────────┐      items ──────┐
                  v                   │
-          LIST #1 ["cũ"] <───────────┘
+          LIST #1 ["old"] <──────────┘
 ~~~
 
-Hai tên cùng tham chiếu tới **LIST #1**. Khi gọi `items.append("mới")`, đối tượng LIST #1 được thay đổi; cả `a` và `items` quan sát cùng dữ liệu đã thay đổi.
+Both names reference **LIST #1**. Calling `items.append("new")` mutates LIST #1; both `a` and `items` observe the updated contents.
 
-Nếu trong hàm dùng `items = ["mới"]`:
+If inside the function we execute `items = ["new"]`:
 
 ~~~text
-Phạm vi người gọi:              Phạm vi hàm:
-  a ──> LIST #1 ["cũ","mới"]       items ──> LIST #2 ["mới"]
+Caller scope:                   Function scope:
+  a ──> LIST #1 ["old","new"]      items ──> LIST #2 ["new"]
 ~~~
 
-Chỉ ràng buộc của tên `items` trong hàm đổi sang LIST #2. Tên `a` của người gọi **không bị gán lại**. Đó là điểm cốt lõi để hiểu cơ chế gọi hàm của Python.
+Only the binding of `items` inside the function switches to LIST #2. The caller's `a` **is not rebound**. That is the core point for understanding Python's call mechanism.
 
-## 3. Truyền theo giá trị (*pass-by-value*)
+## 3. Pass-by-Value
 
-Trong ngữ nghĩa truyền theo giá trị, kết quả của biểu thức đối số được **dùng để khởi tạo một tham số riêng** ở phía hàm. Thay đổi biến tham số (một lvalue cục bộ) không tự thay đổi biến của người gọi.
+Under pass-by-value semantics, the result of evaluating the argument expression is **used to initialize a separate parameter** on the callee side. Modifying the parameter variable (a local lvalue) does not directly change the caller's variable.
 
-### 3.1. Số nguyên trong C: bản sao giá trị
+### 3.1. Integers in C: Copying a Value
 
 ~~~c
 #include <stdio.h>
@@ -118,25 +118,25 @@ int main(void) {
 }
 ~~~
 
-`n` được đánh giá thành một giá trị nguyên rồi truyền vào tham số `number`. Bên trong hàm, `number` là tham số riêng. Gán `number = number + 1` **không đổi** `n`.
+`n` evaluates to an integer value and is passed to parameter `number`. Inside the function, `number` is its own parameter variable. Assigning `number = number + 1` **does not alter** `n`.
 
-Có thể hình dung:
+Picture it as:
 
 ~~~text
-Người gọi:   n      = 10
+Caller:      n      = 10
                     |
-                    | sao chép giá trị
+                    | copy value
                     v
-Hàm:         number = 10 -> 11
+Function:    number = 10 -> 11
 
-Trả về:      n vẫn = 10
+Return:      n is still 10
 ~~~
 
-Lập luận này đúng theo ngữ nghĩa của tham số `int` trong C. Trình biên dịch có thể truyền giá trị qua thanh ghi hoặc ngăn xếp theo quy ước gọi hàm; **vị trí vật lý không định nghĩa cơ chế ngôn ngữ**.
+This reasoning matches the semantics of an `int` parameter in C. The compiler may pass the value in a register or on the stack per calling conventions; **physical location does not define the language mechanism**.
 
-### 3.2. Truyền giá trị có thể là sao chép một cấu trúc
+### 3.2. Passing by Value Can Mean Copying a Struct
 
-Trong C, một `struct` được truyền như tham số không phải con trỏ sẽ có **giá trị cấu trúc được sao chép** theo ngữ nghĩa ngôn ngữ:
+In C, passing a non-pointer `struct` parameter has its **struct value copied** per language semantics:
 
 ~~~c
 #include <stdio.h>
@@ -158,21 +158,21 @@ int main(void) {
 }
 ~~~
 
-Ở ví dụ, bản sao của hai trường nằm trong tham số `p`; thay đổi `p.x` không đổi `original.x`.
+Here copies of both fields reside in parameter `p`; modifying `p.x` leaves `original.x` unchanged.
 
-**Cẩn thận với thành phần là con trỏ:** nếu một cấu trúc chứa con trỏ, sao chép cấu trúc sẽ sao chép **giá trị con trỏ**, không tự sao chép đối tượng mà con trỏ chỉ tới. Khi ấy hàm vẫn có thể sửa dữ liệu dùng chung thông qua con trỏ được sao chép.
+**Watch out for pointer fields:** if a struct contains a pointer, copying the struct copies the **pointer value**, not the pointee object. The function can then still mutate shared data through that copied pointer.
 
-### 3.3. Tham trị không nhất thiết sao chép toàn bộ dữ liệu được trỏ tới
+### 3.3. Pass-by-Value Does Not Necessarily Copy Referenced Data Graphs
 
-Đây là bẫy quan trọng khi diễn giải câu “ngôn ngữ X truyền tham trị”. Nếu giá trị của biến là **một con trỏ hoặc một tham chiếu đến đối tượng**, việc sao chép giá trị đó cho tham số chỉ sao chép **đầu mối truy cập**, không phải toàn bộ đồ thị đối tượng phía sau.
+This is a critical pitfall when interpreting "language X is pass-by-value." If a variable's value is a **pointer or an object reference**, copying that value into the parameter copies only the **access handle**, not the entire object graph behind it.
 
-Trong C, con trỏ là một giá trị. Trong Java, giá trị biến kiểu tham chiếu là một **tham chiếu đối tượng** và được truyền theo giá trị. Trong JavaScript, các đối tượng được truy cập qua giá trị tham chiếu; tham số được khởi tạo bằng giá trị đối số. Trong Python, ràng buộc tham số với đối tượng còn được mô tả thuận tiện là **chia sẻ đối tượng**. Tên gọi khác nhau nhưng cách dự đoán gán lại và mutation có những điểm gần nhau.
+In C, a pointer is a value. In Java, the value of a reference-typed variable is an **object reference**, which is passed by value. In JavaScript, objects are accessed via reference values; parameters are initialized with argument values. In Python, binding parameters to objects is also conveniently described as **call-by-sharing**. Names differ, yet predictions for rebinding and mutation are closely aligned.
 
-## 4. Truyền theo tham chiếu (*pass-by-reference*) đúng nghĩa
+## 4. True Pass-by-Reference
 
-Với truyền tham chiếu theo một mô hình ngôn ngữ có tham số **tham chiếu tới biến/lvalue** của người gọi, việc gán thông qua tham số có thể thay đổi đối tượng hoặc biến đích được tham chiếu, thay vì chỉ đổi một bản sao giá trị cục bộ.
+In true pass-by-reference under a language model where a parameter **aliases the caller's variable/lvalue**, assigning through the parameter can alter the target variable or object being referenced, rather than modifying a local copy.
 
-C++ cung cấp ví dụ rõ với **tham số tham chiếu**:
+C++ provides a clear example with **reference parameters**:
 
 ~~~cpp
 #include <iostream>
@@ -188,26 +188,26 @@ int main() {
 }
 ~~~
 
-Ở đây, `int& number` là một tham chiếu C++ được ràng buộc tới `n`. Phép cập nhật `number += 1` tác động tới chính đối tượng nguyên mà `n` chỉ định.
+Here `int& number` is a C++ reference bound directly to `n`. Updating `number += 1` affects the very integer object designated by `n`.
 
-### 4.1. Sơ đồ tham chiếu
+### 4.1. Reference Diagram
 
 ~~~text
-Người gọi:   n = 10
+Caller:      n = 10
                  ^
                  |
-Hàm:       int& number
+Function:  int& number
                  |
             number += 1
 
-Sau hàm:     n = 11
+After call:  n = 11
 ~~~
 
-Trong C++, **tham số bằng tham chiếu** có ngữ nghĩa khác tham số bằng giá trị. Tuy nhiên không phải mọi sử dụng dấu `&` trong mã C/C++ đều là cùng cơ chế: `&n` trong biểu thức C tạo **địa chỉ của n**, còn `int& number` trong C++ khai báo kiểu **tham chiếu**.
+In C++, **reference parameters** have different semantics from value parameters. However, not every `&` in C/C++ means the same mechanism: `&n` in a C expression produces the **address of n**, whereas `int& number` in C++ declares a **reference** type.
 
-### 4.2. Truyền tham chiếu chỉ-đọc và khả năng tối ưu
+### 4.2. Read-Only Reference Passing and Optimization
 
-Trong C++, `const T&` thường dùng để cho hàm **đọc một đối tượng T** mà không tạo bản sao đối tượng T chỉ vì truyền tham số:
+In C++, `const T&` is often used to let a function **read an object of type T** without copying T just for parameter passing:
 
 ~~~cpp
 #include <string>
@@ -217,11 +217,11 @@ std::size_t name_length(const std::string& name) {
 }
 ~~~
 
-Theo kiểu tham số, hàm không được sửa đối tượng thông qua `name`. Nhưng `const` ở đây **không tự biến một đối tượng do nơi khác sở hữu thành bất biến toàn cục**: còn phải xét các alias khác, thời gian sống và khả năng có đồng thời. Ngoài ra chi phí truyền hay tối ưu thực tế phụ thuộc trình biên dịch và kiểu đối tượng; với giá trị nhỏ như `int`, truyền theo giá trị thường rất đơn giản và hiệu quả.
+By parameter type, the function cannot modify the object through `name`. Yet `const` here **does not make an externally owned object globally immutable**: other aliases, lifetimes, and concurrency still matter. Moreover, actual call cost and optimizations depend on the compiler and object type; for small values like `int`, pass-by-value is typically simple and fast.
 
-### 4.3. Phân biệt tham chiếu và con trỏ trong C/C++
+### 4.3. Distinguishing References from Pointers in C/C++
 
-Một hàm C nhận con trỏ:
+A C function taking a pointer:
 
 ~~~c
 #include <stdio.h>
@@ -240,31 +240,31 @@ int main(void) {
 }
 ~~~
 
-C vẫn **truyền theo giá trị**: nó sao chép **giá trị con trỏ** vào tham số `number`. Hàm dùng `*number` để truy cập và sửa đối tượng gốc. Cách này có tác dụng giống “sửa qua tham chiếu” đối với người gọi, nhưng về ngữ nghĩa tham số C thì **không biến C thành ngôn ngữ truyền tham chiếu**.
+C is still **pass-by-value**: it copies the **pointer value** into parameter `number`. The function uses `*number` to access and modify the original object. This achieves an effect similar to "modifying by reference" for the caller, yet in C parameter semantics it **does not make C a pass-by-reference language**.
 
-Phân biệt này đặc biệt quan trọng khi đọc chữ ký hàm API hoặc phân tích việc một hàm có thể thay đổi cái gì.
+This distinction is vital when reading API signatures or analyzing what a function can mutate.
 
-## 5. Chia sẻ đối tượng (*call-by-sharing*) trong Python
+## 5. Call-by-Sharing in Python
 
-Python thường được giải thích theo **pass-by-object-reference**, **call-by-sharing**, hoặc **pass-by-assignment**. Cách diễn đạt chính xác ở cấp người học là:
+Python is commonly explained as **pass-by-object-reference**, **call-by-sharing**, or **pass-by-assignment**. An accurate learner-level formulation is:
 
-> Khi gọi một hàm, mỗi tham số trở thành tên cục bộ được **ràng buộc tới đối tượng** là kết quả đánh giá đối số. Gán lại tên tham số không gán lại tên của người gọi; nhưng nếu đối tượng có thể thay đổi, các alias có thể cùng quan sát mutation.
+> When a function is called, each parameter becomes a local name **bound to the object** resulting from evaluating the argument. Rebinding the parameter name does not rebind the caller's name; however, if the object is mutable, aliases can observe mutations.
 
-### 5.1. Gán lại tham số: không đổi tên người gọi
+### 5.1. Rebinding a Parameter: Does Not Change the Caller's Name
 
 ~~~python
 def rebind_number(number: int) -> None:
     number = number + 10
-    print("Trong hàm:", number)
+    print("Inside:", number)
 
 x = 5
-rebind_number(x)       # Trong hàm: 15
-print("Ngoài hàm:", x) # Ngoài hàm: 5
+rebind_number(x)       # Inside: 15
+print("Outside:", x)   # Outside: 5
 ~~~
 
-Đối tượng nguyên 5 không bị “đổi thành 15”; biểu thức `number + 10` tạo một giá trị nguyên mới, và tên `number` được **gán lại**. Tên `x` vẫn ràng buộc với giá trị nguyên 5.
+The integer object 5 is not "changed into 15"; `number + 10` creates a new integer value, and `number` is **rebound**. The name `x` stays bound to 5.
 
-### 5.2. Mutation: thay đổi đối tượng đang chia sẻ
+### 5.2. Mutation: Changing a Shared Object
 
 ~~~python
 def append_tag(tags: list[str]) -> None:
@@ -275,11 +275,11 @@ append_tag(labels)
 print(labels)  # ['hot', 'new']
 ~~~
 
-`append` sửa đối tượng list. Người gọi và hàm cùng có tham chiếu tới list ấy, nên sau lời gọi người gọi thấy phần tử mới.
+`append` mutates the list object. Caller and function both hold references to that list, so after the call the caller sees the new element.
 
-**Đây không phải bằng chứng Python có thể gán lại trực tiếp biến của người gọi bằng cách `tags = other_list`.** Để kiểm tra khác biệt, xem ví dụ tiếp theo.
+**This is not evidence that Python can directly rebind the caller's variable via `tags = other_list`.** Check the next example to verify the difference.
 
-### 5.3. Cùng kiểu tham số list, nhưng gán lại không sửa list gốc
+### 5.3. Same List Parameter Type, Yet Rebinding Leaves the Original List Unchanged
 
 ~~~python
 def replace_local(items: list[str]) -> None:
@@ -292,11 +292,11 @@ replace_local(values)
 print(values)  # ['old']
 ~~~
 
-Trong hàm, tên `items` được gán lại sang list mới trước khi thực hiện `append`. Mutation tác động tới **list mới**, không phải list cũ của người gọi.
+Inside the function, `items` is rebound to a new list before `append` runs. Mutation affects the **new list**, not the caller's old list.
 
-### 5.4. Gán theo lát cắt: sửa nội dung list gốc
+### 5.4. Slice Assignment: Mutating the Original List's Contents
 
-Nếu muốn thay thế **nội dung list hiện có**:
+If you want to replace the **contents of the existing list**:
 
 ~~~python
 def replace_contents(items: list[str]) -> None:
@@ -312,44 +312,44 @@ print(alias)            # ['fresh', 'added']
 print(alias is values)  # True
 ~~~
 
-`items[:] = ...` là một phép **gán vào lát cắt của list**, làm thay đổi đối tượng list hiện có. Vì `alias` cũng trỏ tới chính list đó, nó thấy nội dung mới. Ngược lại `items = [...]` chỉ gán lại một tên cục bộ.
+`items[:] = ...` is a **list slice assignment**, mutating the existing list object. Because `alias` points to that exact list, it sees the new contents. By contrast, `items = [...]` only rebinds a local name.
 
-### 5.5. Quy tắc đọc mã quan trọng
+### 5.5. Essential Code-Reading Rules
 
-Trong Python, cần xác định **đích của phép gán**:
+In Python, identify the **target of the operation**:
 
-| Câu lệnh trong hàm | Bản chất | Có thể thay đổi dữ liệu người gọi đang quan sát? |
+| Statement inside function | Nature | Can it alter data the caller observes? |
 |---|---|---|
-| `x = other` | Gán lại tên cục bộ | Không, chỉ do gán lại tên |
-| `x += 1` với `int` | Tạo giá trị nguyên mới rồi gán tên | Không đổi biến người gọi |
-| `items.append(v)` | Mutation list | Có, nếu cùng list được chia sẻ |
-| `items[0] = v` | Mutation list | Có, nếu cùng list |
-| `items[:] = new_items` | Mutation list bằng slice assignment | Có, nếu cùng list |
-| `items = list(items)` | Tạo list mới và gán lại tên | Không đổi list cũ qua riêng phép gán |
-| `record["status"] = v` | Mutation dictionary | Có, nếu dictionary chia sẻ |
-| `record = {"status": v}` | Gán lại tên | Không đổi dictionary trước đó |
+| `x = other` | Local name rebinding | No, from rebinding alone |
+| `x += 1` on `int` | Creates new int and rebinds name | Does not change caller's variable |
+| `items.append(v)` | List mutation | Yes, if the same list is shared |
+| `items[0] = v` | List mutation | Yes, if same list |
+| `items[:] = new_items` | List mutation via slice assignment | Yes, if same list |
+| `items = list(items)` | Creates new list and rebinds name | Does not alter old list from assignment alone |
+| `record["status"] = v` | Dictionary mutation | Yes, if dictionary is shared |
+| `record = {"status": v}` | Name rebinding | Does not change previous dictionary |
 
-**Lưu ý:** Không thể kết luận mọi biểu thức `+=` đều chỉ gán lại hay đều mutate: hành vi **augmented assignment** còn phụ thuộc loại đối tượng và phương thức in-place của nó. Với list, `items += [...]` thường sửa list tại chỗ; với tuple, phép nối tạo tuple mới.
+**Note:** Do not assume every `+=` always only rebinds or always mutates: **augmented assignment** behavior depends on the object type and its in-place method. For lists, `items += [...]` usually mutates in place; for tuples, concatenation produces a new tuple.
 
-## 6. Mutable và immutable: khả năng sửa đối tượng không phải cách truyền tham số
+## 6. Mutable vs. Immutable: Object Mutability Is Not Parameter Passing Mode
 
-**Mutable** nghĩa là đối tượng cho phép thay đổi trạng thái/nội dung qua một số thao tác. **Immutable** nghĩa là giá trị của đối tượng không bị thay đổi sau khi tạo theo giao diện và ngữ nghĩa của kiểu.
+**Mutable** means an object permits modifying its state/contents through certain operations. **Immutable** means an object's value cannot be altered after creation under the type's interface and semantics.
 
-Trong Python, các ví dụ thường gặp:
+Common examples in Python:
 
-| Kiểu | Thông thường mutable? | Thao tác điển hình |
+| Type | Typically mutable? | Typical operations |
 |---|---|---|
-| `int`, `float`, `bool` | Không | Phép số học tạo giá trị mới |
-| `str`, `bytes` | Không | Nối chuỗi tạo chuỗi/bytes mới |
-| `tuple` | Không thay đổi cấu trúc tuple | Có thể chứa đối tượng con mutable |
-| `list` | Có | `append`, `extend`, gán phần tử |
-| `dict` | Có | Thêm, xóa, cập nhật cặp khóa–giá trị |
-| `set` | Có | `add`, `remove` |
-| `frozenset` | Không | Các phép tạo tập khác trả giá trị mới |
+| `int`, `float`, `bool` | No | Arithmetic creates new values |
+| `str`, `bytes` | No | Concatenation creates new strings/bytes |
+| `tuple` | Tuple structure cannot change | May contain mutable child objects |
+| `list` | Yes | `append`, `extend`, item assignment |
+| `dict` | Yes | Add, delete, update key–value pairs |
+| `set` | Yes | `add`, `remove` |
+| `frozenset` | No | Set operations return new values |
 
-**Đừng suy:** “Python truyền tham trị khi dùng `int` nhưng truyền tham chiếu khi dùng `list`.” Cơ chế ràng buộc tham số của Python là **nhất quán** giữa các kiểu. Khác biệt quan sát được thường xuất phát từ tính mutable của đối tượng và thao tác đang thực hiện.
+**Do not conclude:** "Python passes `int` by value and `list` by reference." Python's parameter-binding mechanism is **consistent** across types. Observable differences stem from object mutability and which operation is performed.
 
-### 6.1. Cùng toán tử `+=` nhưng kết quả khác
+### 6.1. Same `+=` Operator, Different Results
 
 ~~~python
 def update_number(number: int) -> None:
@@ -368,9 +368,9 @@ print(n)  # 5
 print(a)  # [1, 2, 3]
 ~~~
 
-Ở kiểu nguyên, `number += 1` tạo/nhận giá trị nguyên mới rồi gán lại tham số. Ở list, `items += [3]` dùng hành vi nối tại chỗ của list, nên list được chia sẻ được mở rộng.
+For integers, `number += 1` produces/obtains a new integer and rebinds the parameter. For lists, `items += [3]` uses in-place list extension, expanding the shared list.
 
-Một so sánh khác:
+Another comparison:
 
 ~~~python
 def update_tuple(values: tuple[int, ...]) -> None:
@@ -381,11 +381,11 @@ update_tuple(t)
 print(t)  # (1, 2)
 ~~~
 
-Tuple không cho thay đổi vị trí/độ dài; phép `+=` tạo tuple mới để gán lại tên cục bộ.
+Tuples disallow altering slots or length; `+=` creates a new tuple and rebinds the local name.
 
-**Cách đọc đúng:** hỏi phương thức/toán tử đó tạo đối tượng mới hay thay đổi đối tượng hiện có, rồi hỏi đối tượng nào được chia sẻ.
+**Proper reading habit:** ask whether the method/operator creates a new object or mutates an existing one, then ask which objects are shared.
 
-### 6.2. Tuple không đồng nghĩa bất biến sâu
+### 6.2. Tuple Does Not Mean Deep Immutability
 
 ~~~python
 def change_inner(values: tuple[list[int], str]) -> None:
@@ -396,11 +396,11 @@ change_inner(data)
 print(data)  # ([1, 99], 'tag')
 ~~~
 
-Bản thân tuple không được thay đổi để trỏ sang list khác tại vị trí 0, nhưng list mà nó chứa vẫn mutable. Vì vậy một đối tượng có thể **bất biến ở vỏ ngoài** nhưng còn **trạng thái con** bị chia sẻ và thay đổi.
+The tuple itself cannot be changed to point to a different list at index 0, yet the list it holds remains mutable. Thus an object can be **immutable in its outer shell** while retaining **shared mutable child state**.
 
-### 6.3. Tính mutable là thuộc tính thiết kế API
+### 6.3. Mutability Is an API Design Choice
 
-Giả sử có hàm chuẩn hóa tên:
+Suppose we have a name-normalizing function:
 
 ~~~python
 def normalize_name(name: str) -> str:
@@ -413,9 +413,9 @@ print(raw)         # "  Lan  "
 print(normalized)  # "lan"
 ~~~
 
-Vì `str` immutable, hàm trả chuỗi mới. Người gọi được quyết định có gán lại biến `raw = normalize_name(raw)` hay giữ cả hai giá trị.
+Because `str` is immutable, the function returns a new string. Callers decide whether to rebind `raw = normalize_name(raw)` or keep both values.
 
-Ngược lại, với list:
+By contrast, with lists:
 
 ~~~python
 def remove_empty_in_place(values: list[str]) -> None:
@@ -426,38 +426,38 @@ remove_empty_in_place(tags)
 print(tags)  # ['A', 'B']
 ~~~
 
-Ở đây hậu điều kiện được định nghĩa rõ là **thay đổi đối tượng list nhận vào**. Tên `_in_place` và chú thích kiểu giúp người dùng dự đoán, nhưng hợp đồng và kiểm thử mới là cơ sở xác nhận.
+Here the postcondition explicitly states **mutating the received list object**. The `_in_place` suffix and type hints help users anticipate behavior, while contracts and tests confirm it.
 
-## 7. Aliasing: nhiều đường dẫn tới cùng một đối tượng
+## 7. Aliasing: Multiple Paths to the Same Object
 
-**Aliasing** xảy ra khi có nhiều biến, trường hoặc phần tử cấu trúc dữ liệu tham chiếu tới cùng một đối tượng. Đây không chỉ là chuyện hàm nhận tham số: hai thuộc tính trong cùng một record cũng có thể chia sẻ đối tượng.
+**Aliasing** occurs when multiple variables, fields, or data-structure slots reference the same object. This happens beyond function parameters: two fields inside one record can also share an object.
 
-### 7.1. Phân biệt alias với hai bản sao cùng nội dung
+### 7.1. Distinguishing an Alias from Two Equal-Content Copies
 
 ~~~python
 a = [1, 2]
 b = a
 c = list(a)
 
-print(a == b)  # True: nội dung bằng nhau
-print(a is b)  # True: cùng đối tượng
+print(a == b)  # True: equal contents
+print(a is b)  # True: same object
 
-print(a == c)  # True: nội dung bằng nhau
-print(a is c)  # False: hai list khác đối tượng
+print(a == c)  # True: equal contents
+print(a is c)  # False: two distinct list objects
 
 a.append(3)
 print(b)       # [1, 2, 3]
 print(c)       # [1, 2]
 ~~~
 
-- `==` thường kiểm tra **bằng nhau về giá trị** theo định nghĩa của kiểu.
-- `is` kiểm tra **đồng nhất danh tính** trong Python.
-- Cùng giá trị không có nghĩa cùng đối tượng.
-- Cùng đối tượng có thể được quan sát qua nhiều tên.
+- `==` generally checks **value equality** as defined by the type.
+- `is` checks **object identity** in Python.
+- Equal values do not imply identical objects.
+- One object can be observed through multiple names.
 
-**Đừng dùng `is` để thay `==`** khi mục tiêu là so sánh giá trị thông thường. Với các số nguyên hoặc chuỗi, runtime có thể tối ưu chia sẻ một số đối tượng; không nên dựa vào tối ưu ấy làm quy tắc nghiệp vụ.
+**Do not use `is` in place of `==`** when comparing ordinary values. For small integers or strings, runtimes may intern/share certain objects; never rely on runtime optimizations as business rules.
 
-### 7.2. Sao chép nông (*shallow copy*) và dữ liệu lồng nhau
+### 7.2. Shallow Copy and Nested Data
 
 ~~~python
 order = {
@@ -473,9 +473,9 @@ print(order["status"])               # draft
 print(order["items"][0]["quantity"]) # 9
 ~~~
 
-`dict.copy()` tạo một dictionary bên ngoài mới. Các giá trị con (như list `items`) vẫn là những tham chiếu tới cùng đối tượng con. Sửa `status` trên bản sao không đổi trường bên ngoài của bản gốc, nhưng sửa dictionary trong list lồng nhau có thể ảnh hưởng cả hai.
+`dict.copy()` creates a new outer dictionary. Child values (such as the `items` list) remain references to the same child objects. Updating `status` on the copy leaves the original's outer field untouched, while mutating a dict inside the nested list affects both.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 order  ──> DICT #1 ──"items"──┐
@@ -487,7 +487,7 @@ order  ──> DICT #1 ──"items"──┐
 copy_1 ──> DICT #2 ─"items"───┘
 ~~~
 
-### 7.3. Sao chép sâu (*deep copy*) và giới hạn
+### 7.3. Deep Copy and Its Limits
 
 ~~~python
 from copy import deepcopy
@@ -501,11 +501,11 @@ print(original["items"][0]["quantity"])  # 1
 print(copied["items"][0]["quantity"])    # 5
 ~~~
 
-Với cấu trúc đơn giản gồm dictionary và list, `deepcopy` tạo lại các thành phần con đủ để hai nhánh không còn chia sẻ dictionary dòng hàng. Tuy nhiên đây **không** phải lời bảo đảm “mọi đối tượng đều có thể sao chép an toàn”: đối tượng chứa tệp, khóa đồng bộ, socket, kết nối cơ sở dữ liệu hoặc tài nguyên hệ điều hành có thể cần quy tắc riêng.
+For simple structures of dicts and lists, `deepcopy` recreates child components so the two branches no longer share line-item dicts. However, this is **not** a guarantee that "every object can be safely deep-copied": objects wrapping files, locks, sockets, database connections, or OS resources may require custom rules.
 
-Sao chép sâu có thể tốn thời gian/bộ nhớ tỷ lệ với lượng cấu trúc phải duyệt và sao chép; không được coi như phép toán \(O(1)\) chỉ vì có một lời gọi hàm.
+Deep copying can cost time and memory proportional to the traversed structure; never treat it as an \(O(1)\) operation just because it looks like a single function call.
 
-### 7.4. Alias có thể tồn tại qua việc trả về
+### 7.4. Aliasing Can Escape via Return Values
 
 ~~~python
 def get_items(order: dict) -> list:
@@ -518,18 +518,18 @@ received.append("P02")
 print(order["items"])  # ['P01', 'P02']
 ~~~
 
-Hàm không trực tiếp gọi `append` nhưng **trả một tham chiếu tới list nội bộ**. Người gọi có thể sửa trạng thái của `order` thông qua danh sách nhận được. Nếu API không muốn cho phép điều này, có thể trả bản sao:
+The function never calls `append` itself, yet it **returns a reference to the internal list**. The caller can mutate `order`'s state through the returned list. If the API should disallow that, return a copy:
 
 ~~~python
 def get_items_snapshot(order: dict) -> list:
     return list(order["items"])
 ~~~
 
-Đây chỉ là **bản sao nông**. Nếu từng item là dictionary mutable, người gọi vẫn có thể sửa item con được chia sẻ. Một API cần quyết định mức độ độc lập thật sự của dữ liệu trả về.
+This is only a **shallow copy**. If each item is a mutable dict, callers can still mutate shared child items. An API must decide the actual degree of isolation for returned data.
 
-## 8. Tham số mặc định mutable: chia sẻ ngoài ý muốn giữa nhiều lời gọi
+## 8. Mutable Default Parameters: Unintended Sharing Across Calls
 
-Một lỗi Python điển hình:
+A classic Python pitfall:
 
 ~~~python
 def collect(item, result=[]):
@@ -537,12 +537,12 @@ def collect(item, result=[]):
     return result
 
 print(collect("A"))  # ['A']
-print(collect("B"))  # ['A', 'B'] — có thể gây bất ngờ
+print(collect("B"))  # ['A', 'B'] — may surprise callers
 ~~~
 
-Biểu thức mặc định `[]` được đánh giá khi hàm được **định nghĩa**, và đối tượng list mặc định ấy được tái sử dụng cho các lần gọi **không truyền đối số `result`**. Đây không phải mỗi lần gọi tạo list rỗng mới.
+The default expression `[]` is evaluated when the function is **defined**, and that default list object is reused across calls **omitting the `result` argument**. It does not create a fresh empty list per call.
 
-### 8.1. Cách sửa thông dụng
+### 8.1. The Usual Fix
 
 ~~~python
 def collect(item, result=None):
@@ -555,7 +555,7 @@ print(collect("A"))  # ['A']
 print(collect("B"))  # ['B']
 ~~~
 
-Mỗi lời gọi không đưa `result` sẽ tạo một list mới. Tuy nhiên, khi người gọi **có truyền một list**, hàm vẫn sửa list đó theo hợp đồng:
+Every call omitting `result` gets a fresh list. However, when a caller **does pass a list**, the function still mutates that list per contract:
 
 ~~~python
 shared = []
@@ -563,7 +563,7 @@ collect("X", shared)
 print(shared)  # ['X']
 ~~~
 
-Nếu yêu cầu là **không bao giờ sửa list của người gọi**, cần tạo bản sao dù đối số được truyền:
+If the requirement is **never mutate the caller's list**, copy even when an argument is supplied:
 
 ~~~python
 def collected_copy(item, values=None):
@@ -572,11 +572,11 @@ def collected_copy(item, values=None):
     return result
 ~~~
 
-Hai API khác nhau ở tác dụng phụ; không có một cách nào mặc nhiên “đúng” cho mọi bài toán. Quan trọng là **chọn và công bố hợp đồng**.
+The two APIs differ in side effects; neither is universally "right" for every problem. What matters is **choosing and publishing the contract**.
 
-### 8.2. Dataclass và default factory
+### 8.2. Dataclasses and `default_factory`
 
-Với một record có trường mutable, Python `dataclasses` thường dùng `default_factory`:
+For records with mutable fields, Python `dataclasses` commonly use `default_factory`:
 
 ~~~python
 from dataclasses import dataclass, field
@@ -593,18 +593,18 @@ print(x.items)  # ['P01']
 print(y.items)  # []
 ~~~
 
-Factory tạo list mới cho mỗi instance. Điều đó không ngăn một người gọi sau này cố ý gán hai instance cùng một list; aliasing vẫn cần được quản lý theo hợp đồng.
+The factory creates a new list for each instance. That does not stop a caller from later assigning the same list to two instances; aliasing still must be governed by contract.
 
-## 9. Thay đổi giá trị của người gọi: lựa chọn trả về hay mutation
+## 9. Changing Caller Values: Returning New Values vs. Mutating
 
-Một số bài toán yêu cầu hàm **biến đổi giá trị**; một số bài toán yêu cầu **sửa trạng thái hiện có**. Chọn cách nào ảnh hưởng tính dễ hiểu và khả năng kiểm chứng.
+Some problems call for functions **transforming values**; others call for **updating existing state**. That choice affects understandability and testability.
 
-### 9.1. Trả một giá trị mới
+### 9.1. Returning a New Value
 
 ~~~python
 def add_tax(price_vnd: int, tax_percent: int) -> int:
     if price_vnd < 0 or not 0 <= tax_percent <= 100:
-        raise ValueError("Giá trị đầu vào không hợp lệ")
+        raise ValueError("Invalid input values")
     return price_vnd + price_vnd * tax_percent // 100
 
 price = 100_000
@@ -614,58 +614,58 @@ print(price)      # 100000
 print(with_tax)   # 110000
 ~~~
 
-Hàm trả giá trị mới, không sửa bản ghi hay biến `price`. Mô hình này thường dễ kiểm thử, phù hợp xử lý dữ liệu bất biến và giảm tác dụng phụ.
+The function returns a new value without modifying any record or variable `price`. This pattern is generally easy to test, fits immutable data, and reduces side effects.
 
-### 9.2. Trả nhiều kết quả bằng tuple hoặc record
+### 9.2. Returning Multiple Results via Tuples or Records
 
-Trong Python:
+In Python:
 
 ~~~python
 def divide_with_remainder(a: int, b: int) -> tuple[int, int]:
     if b == 0:
-        raise ZeroDivisionError("b phải khác 0")
+        raise ZeroDivisionError("b must be non-zero")
     return divmod(a, b)
 
 quotient, remainder = divide_with_remainder(17, 5)
 print(quotient, remainder)  # 3 2
 ~~~
 
-Không cần truyền “hai biến đầu ra” để hàm sửa trực tiếp các biến người gọi. Giá trị trả có thể là tuple, `NamedTuple`, dataclass hoặc dictionary tùy yêu cầu đặt tên và mở rộng API.
+There is no need to pass "two output variables" for the function to mutate directly. Return values can be tuples, `NamedTuple`, dataclasses, or dicts depending on naming and API extensibility needs.
 
-### 9.3. Mutation chủ đích khi xử lý lượng dữ liệu lớn
+### 9.3. Intentional Mutation for Large Datasets
 
-Nếu có một list chứa hàng triệu phần tử, một hàm sửa tại chỗ có thể tránh tạo một bản sao lớn:
+If a list holds millions of items, mutating in place can avoid allocating a huge copy:
 
 ~~~python
 def clamp_in_place(values: list[int], low: int, high: int) -> None:
     if low > high:
-        raise ValueError("low không được lớn hơn high")
+        raise ValueError("low cannot exceed high")
 
     for i, value in enumerate(values):
         values[i] = min(high, max(low, value))
 ~~~
 
-Hàm này làm thay đổi đối tượng list và mọi alias của list ấy có thể quan sát kết quả. **Hợp đồng phải nói rõ mutation**, thay vì làm người dùng tưởng hàm trả giá trị mới.
+This function mutates the list object and every alias sees the result. **The contract must clearly state mutation**, rather than misleading users into thinking it returns a new value.
 
-Nếu muốn hàm thuần biến đổi và trả list mới:
+If a pure transformation returning a new list is desired:
 
 ~~~python
 def clamped_copy(values: list[int], low: int, high: int) -> list[int]:
     if low > high:
-        raise ValueError("low không được lớn hơn high")
+        raise ValueError("low cannot exceed high")
 
     return [min(high, max(low, value)) for value in values]
 ~~~
 
-Trong mô hình truy cập/phép toán số nguyên máy chi phí hằng số, cả hai đều thực hiện \(\Theta(n)\) công việc trên \(n\) phần tử. Nhưng bản trả list mới cần \(O(n)\) không gian cho list kết quả, còn bản sửa tại chỗ dùng \(O(1)\) bộ nhớ phụ ngoài đầu vào theo cách triển khai đơn giản.
+Under a constant-cost machine-integer access/arithmetic model, both perform \(\Theta(n)\) work across \(n\) items. However, the copying version needs \(O(n)\) space for the output list, whereas the in-place version uses \(O(1)\) auxiliary space beyond the input in a straightforward implementation.
 
-**Đánh đổi:** phiên bản sửa tại chỗ tiết kiệm bản sao nhưng tạo tác dụng phụ và rủi ro aliasing; phiên bản trả mới dễ suy luận hơn nhưng có chi phí cấp phát.
+**Trade-off:** in-place mutation saves copies yet introduces side effects and aliasing risks; returning new copies is easier to reason about yet incurs allocation cost.
 
-## 10. Phạm vi tên, biến toàn cục, closure và nonlocal
+## 10. Scope, Globals, Closures, and `nonlocal`
 
-Không phải mọi thay đổi quan sát được sau lời gọi đều do tham số. Một hàm có thể truy cập **biến ngoài phạm vi cục bộ** theo quy tắc của ngôn ngữ.
+Not every post-call observable change comes through parameters. A function can access **variables outside its local scope** per language rules.
 
-### 10.1. Gán vào tên cục bộ và `global`
+### 10.1. Assigning Local Names vs. `global`
 
 ~~~python
 count = 0
@@ -678,9 +678,9 @@ increment_global()
 print(count)  # 1
 ~~~
 
-Trong ví dụ này, `global count` cho phép thao tác gán sử dụng tên `count` ở phạm vi module. Sự thay đổi biến module không xảy ra vì “truyền tham chiếu” mà vì hàm truy cập **trạng thái chung ngoài tham số**.
+Here `global count` directs assignments to the module-level `count`. The module variable changes not because of "pass-by-reference," but because the function accesses **shared state outside parameters**.
 
-Một hàm sửa đối tượng global mutable có thể không cần gán lại tên:
+A function mutating a mutable global object might not even rebind the name:
 
 ~~~python
 events: list[str] = []
@@ -692,9 +692,9 @@ record_event("started")
 print(events)  # ['started']
 ~~~
 
-`events.append` sửa list được tham chiếu từ tên module, chứ không gán lại tên `events`. Điều này là tác dụng phụ dù hàm chỉ nhận một đối số chuỗi.
+`events.append` mutates the list referenced by the module name without rebinding `events`. That is still a side effect even though the function takes only a string argument.
 
-### 10.2. Closure và `nonlocal`
+### 10.2. Closures and `nonlocal`
 
 ~~~python
 def make_counter():
@@ -713,11 +713,11 @@ print(counter())  # 1
 print(counter())  # 2
 ~~~
 
-`next_value` giữ liên hệ với biến `count` trong phạm vi bao ngoài của `make_counter`. Từ khóa `nonlocal` làm rõ rằng phép gán ở hàm lồng trong cần đổi **ràng buộc ngoài cục bộ**, không tạo một tên cục bộ mới. Đây là quy tắc **phạm vi biến và closure**, không phải một kiểu truyền đối số theo tham chiếu.
+`next_value` retains access to `count` in `make_counter`'s enclosing scope. `nonlocal` specifies that assignments in the nested function update the **enclosing non-global binding** instead of creating a new local name. This is a **scoping and closure** rule, not pass-by-reference parameter passing.
 
-### 10.3. Tác dụng phụ làm phụ thuộc giữa các lời gọi
+### 10.3. Side Effects Create Inter-Call Dependencies
 
-Nếu một hàm dùng biến toàn cục hoặc closure mutable, hai lần gọi có cùng đối số có thể cho kết quả khác nhau do **trạng thái tích lũy**. Khi cần suy luận độ đúng, phải đưa trạng thái đó vào đặc tả:
+If a function uses globals or mutable closures, two calls with identical arguments can return different results due to **accumulated state**. For correctness reasoning, include that state in the specification:
 
 \[
 (state_{\text{before}},input)
@@ -725,27 +725,27 @@ Nếu một hàm dùng biến toàn cục hoặc closure mutable, hai lần gọ
 (state_{\text{after}},output).
 \]
 
-Việc hàm nhận tham số theo cơ chế nào chỉ là **một phần** của phân tích tác dụng phụ; trạng thái có thể được chia sẻ qua biến module, đối tượng singleton, cache, tệp, cơ sở dữ liệu hoặc kết nối mạng.
+Parameter-passing mechanics are only **one piece** of side-effect analysis; state can also be shared via module variables, singletons, caches, files, databases, or network connections.
 
-## 11. So sánh cơ chế tham số giữa các ngôn ngữ
+## 11. Comparing Parameter Mechanics Across Languages
 
-Cụm từ “truyền tham chiếu” thường bị sử dụng mơ hồ trong cộng đồng lập trình. Cách hiểu chính xác đòi hỏi phân biệt **giá trị mà biến chứa**, **kiểu tham số** và **tác dụng của thao tác trong hàm**.
+The phrase "pass-by-reference" is frequently used loosely in developer communities. Accurate understanding requires distinguishing **what value a variable holds**, **the parameter type**, and **what operations in the function do**.
 
-| Ngôn ngữ/cơ chế | Điều được truyền ở cấp ngữ nghĩa | Gán lại tham số ảnh hưởng biến người gọi? | Có thể sửa đối tượng chia sẻ? |
-|---|---|---|---|
-| C — tham số `int` | Giá trị nguyên được sao chép | Không | Không qua riêng tham số nguyên |
-| C — tham số `T*` | Giá trị con trỏ được sao chép | Không đổi biến con trỏ người gọi | Có, qua dereference nếu hợp lệ |
-| C++ — tham số `T` | Giá trị T được khởi tạo riêng (sao chép/chuyển) | Không | Có thể với trường tham chiếu/con trỏ bên trong T |
-| C++ — tham số `T&` | Tham chiếu tới đối tượng/lvalue được ràng buộc | Có thể sửa đối tượng đích qua tham chiếu | Có nếu cho phép |
-| Java — kiểu nguyên thủy | Giá trị primitive được sao chép | Không | Không qua riêng primitive |
-| Java — kiểu tham chiếu đối tượng | Giá trị tham chiếu được sao chép | Không đổi biến tham chiếu người gọi | Có nếu đối tượng và API cho phép |
-| JavaScript — primitive | Giá trị primitive truyền vào tham số | Không | Không sửa primitive bất biến |
-| JavaScript — object | Giá trị tham chiếu đến object truyền vào | Không đổi biến người gọi | Có nếu object mutable |
-| Python | Tham số được ràng buộc tới cùng đối tượng sau khi đánh giá đối số | Không qua phép gán tên tham số | Có nếu đối tượng mutable |
+| Language/mechanism | What is passed semantically | Does parameter rebinding affect caller variable? | Can shared objects be mutated? |
+| --- | --- | --- | --- |
+| C — `int` parameter | Integer value is copied | No | Not via the integer parameter alone |
+| C — `T*` parameter | Pointer value is copied | Does not change caller's pointer variable | Yes, via dereference if valid |
+| C++ — `T` parameter | Separate T value initialized (copy/move) | No | Possibly via pointer/reference fields inside T |
+| C++ — `T&` parameter | Reference bound to target object/lvalue | Can modify target object through reference | Yes if permitted |
+| Java — primitive types | Primitive value is copied | No | Not via primitive alone |
+| Java — object reference types | Reference value is copied | Does not rebind caller's reference variable | Yes if object and API allow |
+| JavaScript — primitives | Primitive value passed to parameter | No | Cannot mutate immutable primitives |
+| JavaScript — objects | Reference value to object passed in | Does not rebind caller's variable | Yes if object is mutable |
+| Python | Parameter bound to evaluated argument object | No via parameter name rebinding | Yes if object is mutable |
 
-Bảng mô tả các trường hợp thông dụng. Các ngôn ngữ còn có những chi tiết khác như **move semantics**, **copy-on-write**, **ownership/borrowing**, **in/out parameters** hoặc **value types với cấu trúc nội bộ**, phải xem theo hợp đồng ngôn ngữ cụ thể.
+This table covers common cases. Languages also feature nuances like **move semantics**, **copy-on-write**, **ownership/borrowing**, **in/out parameters**, or **value types with internal references**, which must be read under each language's exact contract.
 
-### 11.1. Java: đối tượng có thể thay đổi, biến người gọi không thể bị gán lại qua tham số
+### 11.1. Java: Objects Can Mutate, Caller Variables Cannot Be Rebound via Parameters
 
 ~~~java
 import java.util.ArrayList;
@@ -774,26 +774,26 @@ public class Example {
 }
 ~~~
 
-Java **truyền theo giá trị**, kể cả khi giá trị là một tham chiếu tới đối tượng. `items.add` sửa list chia sẻ; `items = new ArrayList<>()` chỉ thay giá trị tham chiếu trong biến tham số cục bộ.
+Java is **pass-by-value**, even when the value is an object reference. `items.add` mutates the shared list; `items = new ArrayList<>()` only changes the reference held in the local parameter variable.
 
-Một câu nói phổ biến “Java truyền object bằng tham chiếu” có thể hữu ích như mô tả rằng **không sao chép toàn bộ đối tượng**, nhưng **không** phải là *pass-by-reference* theo nghĩa hàm có thể gán lại biến tham chiếu của người gọi.
+The common saying "Java passes objects by reference" can be helpful shorthand for "**it does not copy the whole object**," yet it is **not** *pass-by-reference* in the sense of rebinding the caller's reference variable.
 
-### 11.2. Java: mảng cũng chịu quy tắc tương tự
+### 11.2. Java: Arrays Follow the Same Rule
 
 ~~~java
 static void modify(int[] values) {
-    values[0] = 99;         // Sửa mảng gốc.
-    values = new int[]{5};  // Chỉ gán lại biến tham số.
+    values[0] = 99;         // Mutates original array.
+    values = new int[]{5};  // Only rebinds parameter variable.
 }
 
 int[] data = {1, 2};
 modify(data);
-// data vẫn tham chiếu mảng cũ, có nội dung {99, 2}.
+// data still references the old array, now holding {99, 2}.
 ~~~
 
-Mảng là đối tượng trong Java. Tham số `values` nhận bản sao giá trị tham chiếu tới mảng; phép gán phần tử tác động lên mảng chung, phép gán `values = ...` không thay biến `data`.
+Arrays are objects in Java. Parameter `values` receives a copy of the array reference; element assignment mutates the shared array, while `values = ...` does not alter `data`.
 
-### 11.3. JavaScript: primitive và object
+### 11.3. JavaScript: Primitives and Objects
 
 ~~~javascript
 function changeNumber(n) {
@@ -819,22 +819,22 @@ console.log(score);      // 5
 console.log(user.name);  // "New"
 ~~~
 
-JavaScript khởi tạo tham số với **giá trị của biểu thức đối số**. Với primitive như number, phép gán lại tham số không đổi biến người gọi. Với object, giá trị tham chiếu cho phép hàm sửa object đó. Gán tham số sang object mới không gán lại biến phía người gọi.
+JavaScript initializes parameters with **values of argument expressions**. For primitives like numbers, rebinding the parameter leaves the caller's variable unchanged. For objects, the reference value lets the function mutate that object. Rebinding the parameter to a new object does not rebind the caller's variable.
 
-Dùng `const user = {...}` chỉ cấm **gán lại biến `user`**, không làm object bất biến. Câu lệnh `user.name = "New"` vẫn hợp lệ trừ khi có cơ chế khác hạn chế mutation (ví dụ freeze phù hợp với phạm vi được quy định).
+Using `const user = {...}` only forbids **rebinding variable `user`**, not mutating the object. `user.name = "New"` remains valid unless another mechanism restricts mutation (such as freezing within defined limits).
 
-### 11.4. C: con trỏ có thể sửa đối tượng nhưng không tự gán lại con trỏ người gọi
+### 11.4. C: Pointers Can Mutate Pointees, Not Caller Pointer Variables
 
 ~~~c
 #include <stdio.h>
 
 void reset_pointer_locally(int *p) {
-    p = NULL;  // Chỉ sửa bản sao con trỏ p trong hàm.
+    p = NULL;  // Modifies only local copy of pointer p.
 }
 
 void set_value(int *p) {
     if (p != NULL) {
-        *p = 42;  // Sửa đối tượng nguyên mà p trỏ tới.
+        *p = 42;  // Mutates integer object pointed to by p.
     }
 }
 
@@ -851,7 +851,7 @@ int main(void) {
 }
 ~~~
 
-Nếu muốn một hàm C sửa **chính biến con trỏ của người gọi**, một cơ chế thường dùng là **con trỏ tới con trỏ**:
+If a C function must modify **the caller's pointer variable itself**, a common mechanism is a **pointer to a pointer**:
 
 ~~~c
 void reset_pointer(int **p) {
@@ -861,15 +861,15 @@ void reset_pointer(int **p) {
 }
 
 int *ptr = NULL;
-// Sau khi ptr có thể trỏ vào một đối tượng hợp lệ:
-// reset_pointer(&ptr);  // Gán lại biến ptr qua địa chỉ của ptr.
+// Once ptr points to a valid object:
+// reset_pointer(&ptr);  // Reassigns ptr through its address.
 ~~~
 
-Đây vẫn là **truyền giá trị con trỏ** `&ptr` cho tham số `p`. Nhưng vì `p` chỉ tới **biến con trỏ `ptr`**, phép gán `*p = NULL` tác động tới chính biến của người gọi.
+This is still **passing a pointer value** `&ptr` to parameter `p`. Because `p` points to **pointer variable `ptr`**, `*p = NULL` updates the caller's variable.
 
-**Vấn đề sở hữu tài nguyên:** đặt một con trỏ thành `NULL` không tự giải phóng vùng nhớ động mà nó đang trỏ tới. Nếu con trỏ là đầu mối sở hữu duy nhất, thao tác như vậy có thể gây rò rỉ bộ nhớ; ví dụ chỉ minh họa ngữ nghĩa ràng buộc, không phải hướng dẫn quản lý cấp phát.
+**Resource ownership note:** setting a pointer to `NULL` does not free dynamically allocated memory it pointed to. If that pointer was the sole owner, doing so leaks memory; this example illustrates binding semantics only, not allocation management.
 
-### 11.5. C++: truyền bằng giá trị, tham chiếu và con trỏ
+### 11.5. C++: Passing by Value, Reference, and Pointer
 
 ~~~cpp
 #include <iostream>
@@ -895,40 +895,40 @@ int main() {
 }
 ~~~
 
-- `by_value` sửa bản sao giá trị.
-- `by_reference` dùng tham chiếu C++ tới đối tượng gốc.
-- `by_pointer` nhận bản sao con trỏ nhưng thay đổi đối tượng thông qua dereference.
+- `by_value` modifies a value copy.
+- `by_reference` uses a C++ reference to the original object.
+- `by_pointer` receives a copied pointer yet modifies the object via dereferencing.
 
-C++ còn hỗ trợ **move semantics** và tham chiếu rvalue `T&&`, có thể chuyển giao tài nguyên trong những kiểu phù hợp. Không nên đồng nhất “move” với “sao chép toàn bộ dữ liệu”, “không có chi phí” hoặc “biến nguồn luôn rỗng”: trạng thái sau move phụ thuộc quy tắc của kiểu và phải được đọc theo hợp đồng.
+C++ also supports **move semantics** and rvalue references `T&&`, transferring resources in compatible types. Do not equate "move" with "copying all data," "zero cost," or "source variable always empty": post-move state depends on the type's rules and contract.
 
-### 11.6. Vì sao cần tránh bảng khẩu quyết “ngôn ngữ X luôn…”
+### 11.6. Why You Should Avoid Blanket Slogans Like "Language X Always..."
 
-Mỗi ngôn ngữ có khái niệm khác nhau về **lvalue**, **reference value**, **reference parameter**, **object identity** và **assignment**. Với Swift, Rust, Go, Kotlin, C#, v.v., các quy tắc về value/reference type, copy-on-write, con trỏ, ownership hoặc tham số `ref/out/in` cũng không nên suy trực tiếp từ Python.
+Each language defines **lvalue**, **reference value**, **reference parameter**, **object identity**, and **assignment** differently. For Swift, Rust, Go, Kotlin, C#, etc., rules around value/reference types, copy-on-write, pointers, ownership, or `ref/out/in` parameters should not be guessed directly from Python.
 
-Khi đổi ngôn ngữ, hãy đọc **chữ ký hàm và ngữ nghĩa thực tế** của ngôn ngữ đó, rồi kiểm tra một thao tác cụ thể có thể thay đổi cái gì. Tên gọi là công cụ giao tiếp; ngữ nghĩa mới là cơ sở dự đoán chương trình.
+When switching languages, inspect the **function signature and actual semantics** of that language, then trace what a specific operation can mutate. Terminology helps communication; actual semantics governs program behavior.
 
-## 12. Hợp đồng hàm và mô-đun: tránh tác dụng phụ không được công bố
+## 12. Function and Module Contracts: Avoiding Unannounced Side Effects
 
-Một hợp đồng hàm hữu ích gồm:
+A useful function contract covers:
 
-- **Đầu vào/tiền điều kiện:** loại dữ liệu, miền hợp lệ, điều kiện không rỗng, tính bất biến cần thiết.
-- **Đầu ra/hậu điều kiện:** giá trị trả, trường hợp không tìm thấy, ngoại lệ hoặc lỗi.
-- **Tác dụng phụ:** có được sửa đối tượng đầu vào, trạng thái module, tệp, mạng hay DB không?
-- **Sở hữu và chia sẻ:** hàm có lưu giữ tham chiếu tới đối tượng đầu vào sau khi trả về không?
-- **Tính thay đổi:** hàm trả tham chiếu nội bộ, bản sao nông, bản sao sâu hay giá trị bất biến?
-- **Đồng thời và thời gian sống:** người gọi có thể sửa object trong lúc hàm xử lý không? Có giữ tài nguyên sau khi kết thúc không?
-- **Chi phí:** sao chép dữ liệu hay sửa tại chỗ, tính bằng số phần tử, byte, I/O hoặc độ trễ?
+- **Inputs/preconditions:** data types, valid domains, non-empty requirements, needed invariants.
+- **Outputs/postconditions:** return values, not-found cases, exceptions or errors.
+- **Side effects:** may it mutate input objects, module state, files, network, or DB?
+- **Ownership and sharing:** does the function retain references to input objects after returning?
+- **Mutability:** does it return an internal reference, shallow copy, deep copy, or immutable value?
+- **Concurrency and lifetime:** can callers mutate objects while the function runs? Are resources held after completion?
+- **Cost:** copying vs. in-place mutation, measured in elements, bytes, I/O, or latency?
 
-### 12.1. Tách hai API: trả mới và sửa tại chỗ
+### 12.1. Separating Two APIs: Returning New vs. In-Place Mutation
 
 ~~~python
 def sorted_copy(numbers: list[int]) -> list[int]:
-    """Trả danh sách mới được sắp xếp; không sửa list đầu vào."""
+    """Return a new sorted list; do not mutate input list."""
     return sorted(numbers)
 
 
 def sort_in_place(numbers: list[int]) -> None:
-    """Sắp xếp chính list đầu vào và không trả list mới."""
+    """Sort the input list itself and return nothing."""
     numbers.sort()
 
 
@@ -942,11 +942,11 @@ sort_in_place(values)
 print(values)      # [1, 2, 3]
 ~~~
 
-Đây là hai hợp đồng hợp lệ nhưng **không thể hoán đổi** nếu người gọi cần giữ bản gốc. Tên API nên gợi ý hành vi; kiểm thử cần xác nhận không có mutation ngoài dự kiến.
+Both contracts are valid, yet **cannot be swapped** if callers rely on keeping the original intact. API names should hint at behavior; tests should confirm no unexpected mutation occurs.
 
-### 12.2. Bất biến về trạng thái đầu vào
+### 12.2. Input-State Invariants
 
-Nếu hợp đồng là “hàm không sửa danh sách”, một kiểm thử đơn giản:
+If the contract says "does not mutate the list," a simple check is:
 
 ~~~python
 before = [3, 1, 2]
@@ -961,14 +961,14 @@ assert result == [1, 2, 3]
 assert result is not before
 ~~~
 
-Kiểm thử này phù hợp với danh sách số nguyên một cấp. Với cấu trúc lồng nhau, so sánh nội dung và kiểm tra danh tính có thể cần thêm kiểm thử cho **các nhánh con**; bản sao nông không chứng minh toàn bộ dữ liệu độc lập.
+This works for a one-level list of integers. For nested structures, checking contents and identity must extend to **child branches**; a shallow copy does not prove full data independence.
 
-### 12.3. Module có thể che giấu trạng thái dùng chung
+### 12.3. Modules Can Hide Shared State
 
-Giả sử hai mô-đun cùng import một singleton cache:
+Suppose two modules both import a singleton cache:
 
 ~~~python
-# Ý tưởng ở mức mô tả:
+# Conceptual illustration:
 shared_cache = {}
 
 def read(key):
@@ -978,20 +978,20 @@ def write(key, value):
     shared_cache[key] = value
 ~~~
 
-Một hàm đọc không nhận tham số cache vẫn phụ thuộc trạng thái toàn cục. Trong kiểm thử, thứ tự chạy có thể ảnh hưởng kết quả do dữ liệu cache của ca trước còn tồn tại. Để giảm sự phụ thuộc ẩn, có thể **truyền rõ dependency**:
+A read function taking no cache parameter still depends on global state. In tests, execution order can affect results due to leftover cache entries from earlier tests. To reduce hidden dependencies, **pass dependencies explicitly**:
 
 ~~~python
 def read_from(cache: dict, key):
     return cache.get(key)
 ~~~
 
-Cơ chế truyền tham số Python không đổi, nhưng **đường đi của trạng thái chia sẻ** trở nên rõ và dễ kiểm thử hơn. Việc dùng dependency injection, giá trị bất biến hoặc dựng lại fixture riêng cho mỗi ca kiểm thử thường giúp kiểm soát tác dụng phụ.
+Python's parameter-passing mechanism stays identical, yet **shared-state dataflow** becomes explicit and easier to test. Using dependency injection, immutable values, or isolated fixtures per test keeps side effects under control.
 
-## 13. Chi phí và bộ nhớ: truyền tham chiếu có thật sự rẻ hơn?
+## 13. Cost and Memory: Is Pass-by-Reference Truly Cheaper?
 
-Tham số chứa một tham chiếu/con trỏ thường có kích thước cố định theo mô hình từ máy, còn sao chép một cấu trúc gồm \(n\) phần tử có thể cần \(\Theta(n)\) công việc. Tuy nhiên cần phân biệt **chi phí ranh giới lời gọi** với **chi phí hàm thực hiện phía sau**.
+A parameter holding a reference/pointer usually has fixed machine-word size, whereas copying an \(n\)-element structure can take \(\Theta(n)\) work. Still, distinguish **call-boundary cost** from **work performed inside the function**.
 
-### 13.1. Bản sao list và list dùng chung
+### 13.1. List Copies vs. Shared Lists
 
 ~~~python
 def count_positive(values: list[int]) -> int:
@@ -1003,15 +1003,15 @@ def count_positive_after_copy(values: list[int]) -> int:
     return sum(1 for x in copied if x > 0)
 ~~~
 
-Với \(n\) số nguyên máy:
+For \(n\) machine integers:
 
-- Bản đầu duyệt \(n\) phần tử: \(\Theta(n)\) công việc, không cần list bản sao.
-- Bản thứ hai sao chép \(n\) tham chiếu rồi duyệt \(n\) phần tử: vẫn \(\Theta(n)\) thời gian tổng, nhưng thêm \(\Theta(n)\) bộ nhớ phụ cho list.
-- Việc ràng buộc tham số `values` khi gọi hai hàm **không tự tạo bản sao list đầu vào**.
+- The first scans \(n\) items: \(\Theta(n)\) work, no copied list needed.
+- The second copies \(n\) references and scans \(n\) items: still \(\Theta(n)\) total time, plus \(\Theta(n)\) extra memory for the copied list.
+- Binding parameter `values` when calling either function **does not copy the input list**.
 
-Nếu từng phần tử là đối tượng phức tạp, `list(values)` chỉ tạo **bản sao nông**: không clone toàn bộ đối tượng con.
+If elements are complex objects, `list(values)` creates only a **shallow copy**, not cloning nested objects.
 
-### 13.2. Truyền một đối tượng lớn qua tham chiếu không bảo đảm thao tác là \(O(1)\)
+### 13.2. Passing a Large Object by Reference Does Not Guarantee \(O(1)\) Operations
 
 ~~~python
 def count_rows(table: list[dict]) -> int:
@@ -1021,43 +1021,43 @@ def sum_amounts(table: list[dict]) -> int:
     return sum(row["amount"] for row in table)
 ~~~
 
-Theo mô hình list Python:
+Under Python's list model:
 
-- Lấy `len(table)` có chi phí \(O(1)\).
-- Tính tổng qua mọi hàng thường \(\Theta(n)\) phép đọc/cộng cho \(n\) hàng (với chi phí từng phép bị chặn).
+- `len(table)` costs \(O(1)\).
+- Summing across all rows takes \(\Theta(n)\) reads/additions for \(n\) rows (assuming bounded per-operation cost).
 
-Cả hai nhận **tham chiếu tới cùng đối tượng list** theo cơ chế ràng buộc Python. Tốc độ khác nhau do **công việc bên trong hàm**, không phải do cách truyền.
+Both receive a **reference to the same list object** under Python binding rules. Speed differs because of **work inside the function**, not how the argument is passed.
 
-### 13.3. Tham trị với struct lớn và tối ưu hóa
+### 13.3. Value Passing of Large Structs and Compiler Optimizations
 
-Trong C/C++, truyền một cấu trúc lớn bằng giá trị có ngữ nghĩa tạo đối tượng tham số riêng. Điều này **có thể** liên quan đến sao chép dữ liệu đáng kể, nhưng trình biên dịch có thể áp dụng tối ưu, chuyển động dữ liệu hoặc tối ưu bỏ bản sao khi luật ngôn ngữ cho phép.
+In C/C++, passing a large struct by value semantically initializes a separate parameter object. This **can** entail significant copying, though compilers may apply optimizations, moves, or copy elision when language rules permit.
 
-Ngược lại, truyền bằng tham chiếu có thể tránh sao chép nhưng mang rủi ro aliasing, lifetime và truy cập bộ nhớ gián tiếp. Không nên tuyên bố “truyền tham chiếu luôn nhanh hơn” khi chưa xét kích thước kiểu, khả năng tối ưu và cách sử dụng.
+Conversely, passing by reference avoids copying yet introduces aliasing, lifetime, and indirection concerns. Do not claim "pass-by-reference is always faster" without considering type size, compiler optimizations, and usage patterns.
 
-### 13.4. Hiệu năng và ownership là hai câu hỏi khác nhau
+### 13.4. Performance and Ownership Are Separate Questions
 
-Một tham chiếu rẻ để truyền nhưng **không nhất thiết an toàn để giữ** sau lời gọi. Với C/C++, tham chiếu/con trỏ có thể trỏ tới đối tượng đã hết thời gian sống nếu code quản lý sai. Với Python/Java, runtime thường giữ đối tượng sống khi còn tham chiếu mạnh, nhưng việc giữ lại cấu trúc lớn trong cache/closure có thể tăng tiêu thụ bộ nhớ và gây rò rỉ logic (không giải phóng khi không còn cần).
+A reference is cheap to pass, yet **not necessarily safe to retain** past the call. In C/C++, dangling pointers/references occur if code outlives the target's lifetime. In Python/Java, runtimes keep objects alive while strong references exist, yet retaining large structures in caches/closures increases memory usage and causes logical leaks (failing to release when no longer needed).
 
-API nên xác định **ai sở hữu**, **ai có quyền sửa**, **đến bao giờ dữ liệu còn hợp lệ**, và **ai chịu trách nhiệm giải phóng tài nguyên** nếu ngôn ngữ yêu cầu.
+APIs should define **who owns data**, **who may mutate it**, **how long it remains valid**, and **who releases resources** where the language requires.
 
-## 14. Chia sẻ đối tượng trong hệ thống: đa luồng, tiến trình, mạng và cơ sở dữ liệu
+## 14. Object Sharing in Systems: Multithreading, Processes, Networks, and Databases
 
-Ý tưởng “có nhiều đường dẫn tới cùng trạng thái” còn xuất hiện ở hệ điều hành và hệ phân tán. Nhưng không phải mọi tình huống cùng thấy dữ liệu thay đổi đều là **tham chiếu đối tượng trong cùng không gian nhớ**.
+The idea of "multiple paths to the same state" also appears in operating systems and distributed systems. Yet not every situation where two components see state changes involves **an object reference in shared memory**.
 
-### 14.1. Nhiều luồng và dữ liệu mutable
+### 14.1. Multiple Threads and Mutable Data
 
-Hai luồng trong cùng một tiến trình thường có thể truy cập những đối tượng hoặc vùng nhớ được chia sẻ. Nếu cả hai cùng sửa trạng thái không có phối hợp, kết quả có thể phụ thuộc thứ tự xen kẽ của thao tác.
+Two threads in the same process can access shared objects or memory regions. If both modify state without coordination, results depend on operation interleaving.
 
-Một phép cập nhật dạng:
+An update of the form:
 
 ~~~text
 current = counter
 counter = current + 1
 ~~~
 
-về mặt thuật toán gồm đọc, tính và ghi. Nếu hai luồng cùng đọc giá trị cũ 0 rồi cả hai ghi 1, kết quả có thể là 1 thay vì 2. Đây là **lost update** trong mô hình không đồng bộ phù hợp.
+algorithmically consists of read, compute, and write. If two threads both read 0 and both write 1, the result can be 1 instead of 2—a **lost update** without proper synchronization.
 
-Trong Python, không nên dựa vào giả định “có GIL nên mọi cập nhật cấu trúc dữ liệu đều an toàn theo nghiệp vụ”. Cơ chế thực thi và bản Python có thể khác, một phép tính cấp ứng dụng có thể gồm nhiều bước, và sự bảo đảm cần dựa vào hợp đồng đồng bộ rõ ràng. Có thể dùng `threading.Lock` trong trường hợp cần bảo vệ bất biến:
+In Python, never rely on "there is a GIL, so business updates to data structures are safe." Execution engines and Python versions vary, application updates span multiple steps, and safety must rest on explicit synchronization contracts. Use `threading.Lock` when protecting invariants:
 
 ~~~python
 from threading import Lock
@@ -1077,39 +1077,39 @@ counter.increment()
 print(counter.value)  # 1
 ~~~
 
-Khóa giúp các lời gọi dùng **cùng khóa** bảo vệ phần cập nhật theo hợp đồng. Nếu nơi khác vẫn sửa `counter.value` mà không tuân thủ cùng quy tắc, bất biến có thể bị phá.
+Locks protect critical sections among callers using **the same lock** per contract. If other code mutates `counter.value` without acquiring that lock, the invariant can still break.
 
-**Bài học:** chia sẻ đối tượng giữa các luồng không chỉ là vấn đề gán lại hay mutation; nó còn là vấn đề **tính nguyên tử, đồng bộ, khả năng quan sát và thời điểm cập nhật**.
+**Lesson:** sharing objects across threads is not just rebinding vs. mutation; it is also **atomicity, synchronization, visibility, and update timing**.
 
-### 14.2. Tiến trình khác nhau thường không chia sẻ trực tiếp object Python
+### 14.2. Separate Processes Do Not Directly Share Python Objects
 
-Giả sử tiến trình A có list:
+Suppose process A holds a list:
 
 ~~~python
 data = [1, 2, 3]
 ~~~
 
-Một tiến trình B không thể thông thường lấy biến `data` của A như một tham chiếu Python để gọi `append` trực tiếp lên chính list trong không gian nhớ A. Các tiến trình thường có **không gian địa chỉ tách biệt**; để trao đổi, chúng cần một cơ chế như pipe, queue, socket, shared memory hoặc một dịch vụ trung gian.
+Process B normally cannot take A's `data` variable as a Python reference and call `append` directly on the list in A's memory space. Processes generally have **isolated address spaces**; communicating requires pipes, queues, sockets, shared memory, or an intermediary service.
 
-Ví dụ khi gửi dữ liệu qua queue dùng cơ chế tuần tự hóa, bên nhận thường tái dựng **giá trị tương ứng** ở không gian của mình. Nếu bên nhận sửa bản sao, list gốc phía gửi không tự đổi. Nếu dùng shared memory hoặc cơ chế proxy tới đối tượng từ xa, lại có ngữ nghĩa riêng cần mô tả cụ thể.
+When sending data through a serialized queue, the receiver reconstructs a **corresponding value** in its own space. Mutating the receiver's copy does not change the sender's list. Even with shared memory or remote object proxies, custom semantics apply and must be documented.
 
-### 14.3. Qua mạng: truyền dữ liệu không đồng nghĩa truyền tham chiếu bộ nhớ
+### 14.3. Over a Network: Sending Data Is Not Passing a Memory Reference
 
-Giả sử API HTTP nhận JSON:
+Suppose an HTTP API receives JSON:
 
 ~~~json
 {"items": [1, 2, 3]}
 ~~~
 
-Máy chủ giải mã nội dung thành một object/list trong **không gian nhớ của máy chủ**. Đây không phải chính object list của chương trình khách. Nếu máy chủ làm:
+The server parses it into an object/list in **the server's memory space**. This is not the client's original list object. If the server runs:
 
 ~~~python
 request_data["items"].append(4)
 ~~~
 
-thì không có quy tắc chung nào khiến list gốc đang nằm trong bộ nhớ của trình duyệt tự cập nhật. Chỉ khi server **gửi phản hồi** và client **xử lý phản hồi** theo hợp đồng, client mới cập nhật trạng thái của nó.
+no general mechanism causes the list in the browser's memory to update automatically. Only when the server **sends a response** and the client **processes that response** per contract does the client update its state.
 
-Có thể hình dung:
+Picture it as:
 
 ~~~text
 Client memory               Network bytes               Server memory
@@ -1118,28 +1118,28 @@ LIST #A [1,2,3]  --serialize-->  "[1,2,3]" --parse--> LIST #B [1,2,3]
      |                                                        +-- append(4)
      |                                                            [1,2,3,4]
      v
-Vẫn [1,2,3], trừ khi phía client tự xử lý kết quả và thay đổi.
+Still [1,2,3], unless the client explicitly processes the result and updates.
 ~~~
 
-Dữ liệu gửi qua mạng còn có vấn đề **kiểu dữ liệu, độ chính xác số, mã hóa, phiên bản schema, quyền truy cập và độ trễ**. Khái niệm tham chiếu đối tượng trong cùng một runtime không được áp dụng trực tiếp cho JSON và HTTP.
+Networked data also brings **data types, numeric precision, encoding, schema versions, authorization, and latency**. Same-runtime object-reference semantics do not apply directly across JSON and HTTP.
 
-### 14.4. Cơ sở dữ liệu: khóa định danh, không phải con trỏ bộ nhớ
+### 14.4. Databases: Identifying Keys, Not Memory Pointers
 
-Trong cơ sở dữ liệu, nhiều dịch vụ có thể cùng truy cập hàng có `customer_id="C05"`. Đó là **định danh logic của bản ghi**, không phải một địa chỉ con trỏ trỏ tới cùng Python dictionary.
+In a database, multiple services can access the row with `customer_id="C05"`. That is a **logical record identifier**, not a pointer to one shared Python dictionary.
 
-Khi ứng dụng A đọc bản ghi vào một dictionary cục bộ:
+When app A loads the row into a local dict:
 
 ~~~python
 customer = {"id": "C05", "status": "ACTIVE"}
 ~~~
 
-ứng dụng B sửa hàng nguồn trong cơ sở dữ liệu sẽ không tự biến dictionary `customer` thành dữ liệu mới. Muốn quan sát trạng thái hiện hành, ứng dụng A cần truy vấn lại, nhận sự kiện cập nhật hoặc dùng cơ chế đồng bộ theo thiết kế.
+app B updating the source row in the DB does not automatically update `customer`. To observe current state, app A must re-query, subscribe to update events, or use an application sync mechanism.
 
-Đặc biệt, quy trình “đọc một bản ghi, sửa bản sao cục bộ, sau đó ghi lại toàn bộ record” có thể gây **mất cập nhật** nếu nhiều yêu cầu hoạt động đồng thời. Cần hợp đồng giao dịch, khóa, kiểm tra phiên bản (*optimistic concurrency control*) hoặc cập nhật có điều kiện khi phù hợp.
+Specifically, "read record, edit local copy, overwrite entire record" can cause **lost updates** under concurrent requests. Use transactions, locks, version checks (*optimistic concurrency control*), or conditional updates as needed.
 
-### 14.5. Cache tạo thêm một tầng chia sẻ
+### 14.5. Caches Add Another Sharing Layer
 
-Một module có thể giữ cache các object mutable và trả thẳng object từ cache:
+A module might cache mutable objects and return cached objects directly:
 
 ~~~python
 cache: dict[str, dict] = {
@@ -1155,23 +1155,23 @@ profile["tags"].append("vip")
 print(cache["C05"]["tags"])  # ['new', 'vip']
 ~~~
 
-Một người gọi tưởng đang sửa bản copy của hồ sơ, nhưng thực ra đã sửa cấu trúc bên trong cache. Khi cache phục vụ nhiều luồng/yêu cầu, tác dụng phụ này có thể làm dữ liệu “rò” từ yêu cầu này sang yêu cầu khác.
+A caller thinking it edited a copy actually mutated the cached structure. When a cache serves multiple threads/requests, this side effect can leak data from one request to another.
 
-Một giải pháp có thể trả **snapshot** hoặc giá trị bất biến; giải pháp khác là cho phép cập nhật nhưng phải có API `update_profile` kiểm tra và đồng bộ rõ ràng. Thiết kế phụ thuộc kích thước dữ liệu và yêu cầu nhất quán.
+One solution returns **snapshots** or immutable values; another allows updates only via an explicit, synchronized `update_profile` API. Design choices depend on data size and consistency requirements.
 
-## 15. Tư duy theo ownership, lifetime và quyền sửa
+## 15. Thinking in Terms of Ownership, Lifetime, and Mutation Rights
 
-Bên cạnh “giá trị hay tham chiếu”, nhiều thiết kế nhấn mạnh **quyền sở hữu** (*ownership*) và **thời gian sống** (*lifetime*).
+Alongside "by value or by reference," many designs emphasize **ownership** and **lifetime**.
 
-### 15.1. Ba câu hỏi quan trọng
+### 15.1. Three Crucial Questions
 
-1. **Ai tạo và chịu trách nhiệm giữ tài nguyên?** Ví dụ bộ nhớ, file descriptor, kết nối, buffer.
-2. **Ai được phép sửa trạng thái?** Có nhiều bên cùng sửa hay phải thông qua một điểm kiểm soát?
-3. **Tham chiếu còn hợp lệ đến bao giờ?** Đối tượng có thể bị giải phóng, đóng hoặc chuyển quyền sở hữu khi nào?
+1. **Who creates and owns the resource?** Such as memory, file descriptors, connections, buffers.
+2. **Who is allowed to mutate state?** Can multiple parties mutate it, or must edits go through one controller?
+3. **How long is a reference valid?** When might the object be freed, closed, or have ownership transferred?
 
-Với Python, bộ nhớ đối tượng thường được quản lý bởi runtime, nhưng **tài nguyên hệ điều hành** như tệp và socket vẫn có vòng đời cần đóng. Với C/C++, dùng con trỏ/tham chiếu tới đối tượng đã hết thời gian sống có thể dẫn tới hành vi không xác định. Việc “truyền tham chiếu cho nhanh” mà bỏ qua thời gian sống không phải tối ưu an toàn.
+In Python, object memory is usually runtime-managed, yet **OS resources** like files and sockets still have lifecycles requiring closure. In C/C++, dereferencing pointers/references past an object's lifetime causes undefined behavior. "Passing by reference for speed" while ignoring lifetimes is an unsafe optimization.
 
-### 15.2. Ví dụ tệp: tham chiếu có thể sống lâu hơn tài nguyên
+### 15.2. File Example: References Can Outlive Underlying Resources
 
 ~~~python
 def read_first_line(path: str) -> str:
@@ -1179,51 +1179,51 @@ def read_first_line(path: str) -> str:
         return stream.readline()
 ~~~
 
-Hàm trả về **chuỗi giá trị** đã đọc. Khối `with` giúp đóng luồng khi thoát phạm vi theo cơ chế context manager của Python. Nếu thay vào đó trả đối tượng `stream` rồi người gọi đọc sau, đối tượng tệp đã đóng nên thao tác đọc có thể báo lỗi.
+The function returns the **string value** read. The `with` block closes the stream on scope exit via Python's context-manager protocol. Returning the `stream` object instead for the caller to read later after closure would fail.
 
-Đây là vấn đề **hợp đồng thời gian sống của tài nguyên**, không đơn giản là truyền giá trị hay truyền tham chiếu.
+This is a **resource lifetime contract** issue, not simply pass-by-value vs. pass-by-reference.
 
-### 15.3. Shared ownership và giá trị bất biến
+### 15.3. Shared Ownership and Immutable Values
 
-Một cách giảm lỗi aliasing là chia sẻ **đối tượng bất biến**: nhiều nơi đọc cùng một giá trị nhưng không nơi nào sửa tại chỗ. Khi cần cập nhật, tạo giá trị mới và trao đổi nó theo cơ chế kiểm soát.
+One way to minimize aliasing bugs is sharing **immutable objects**: many places read the same value while none mutate it in place. Updates construct a new value and swap it through a controlled boundary.
 
-Thiết kế này có thể thuận tiện cho cache, lập trình hàm, xử lý đồng thời và kiểm thử. Đổi lại, tạo bản mới có thể tốn bộ nhớ/công việc; một số cấu trúc persistent dùng **chia sẻ cấu trúc bất biến** để tránh sao chép toàn bộ.
+This pattern works well with caches, functional programming, concurrency, and testing. In exchange, creating new versions uses memory/work; persistent data structures use **structural sharing of immutable nodes** to avoid full copies.
 
-**Chia sẻ cấu trúc bất biến** khác với chia sẻ đối tượng mutable. Cùng chia sẻ tham chiếu, nhưng nguy cơ một bên đổi trạng thái mà bên khác bất ngờ quan sát khác đi được hạn chế.
+**Sharing immutable structures** differs from sharing mutable objects. References are still shared, yet the risk of one party unexpectedly observing another's mutation is curtailed.
 
-### 15.4. Không thể suy quyền sửa từ kiểu container bên ngoài
+### 15.4. You Cannot Infer Mutation Rights from Outer Container Types Alone
 
-Một object có thể bị đóng băng ở lớp ngoài nhưng có một trường tham chiếu tới danh sách mutable; một tuple chứa dictionary vẫn cho phép thay đổi dictionary con; một object với getter trả trực tiếp list nội bộ cho phép người gọi sửa qua đường khác.
+An object frozen at its top level may hold a field referencing a mutable list; a tuple containing a dict still permits mutating that inner dict; a getter returning an internal list directly lets callers mutate it externally.
 
-Để thực sự cung cấp API chỉ đọc, có thể cần một hoặc nhiều cách:
+To offer a truly read-only API, combine one or more techniques:
 
-- Không cung cấp đường sửa trực tiếp tới trạng thái nội bộ.
-- Trả giá trị/bản sao với hợp đồng phù hợp.
-- Dùng kiểu/collection bất biến đủ sâu cho miền dữ liệu.
-- Dùng một **view chỉ đọc** được hỗ trợ bởi runtime/thư viện với các điều kiện rõ ràng.
-- Kiểm soát toàn bộ các đường cập nhật để bảo toàn bất biến.
+- Expose no direct mutation path to internal state.
+- Return values/copies under an explicit isolation contract.
+- Use collections/types immutable to sufficient depth for the domain.
+- Use a runtime/library **read-only view** under documented conditions.
+- Gate all update paths to preserve invariants.
 
-View chỉ đọc có thể **phản ánh thay đổi** do chủ sở hữu gốc thực hiện; vì vậy nó không luôn là snapshot bất biến tại một thời điểm. Cần phân biệt **read-only view** và **snapshot copy** trong hợp đồng.
+A read-only view can still **reflect updates** made by the original owner; thus it is not always a point-in-time immutable snapshot. Distinguish **read-only view** from **snapshot copy** in contracts.
 
-## 16. Quy trình phân tích tác dụng của một lời gọi hàm
+## 16. Step-by-Step Analysis of a Function Call's Effects
 
-Khi gặp đoạn mã khó, áp dụng quy trình sau:
+When reading tricky code, follow these steps:
 
-1. **Xác định đối số được đánh giá thành gì**: số, chuỗi, object, con trỏ, tuple, record, đối tượng mutable?
-2. **Xác định cơ chế tham số của ngôn ngữ và chữ ký hàm**: giá trị, tham chiếu C++, pointer C, object-sharing Python…
-3. **Vẽ trạng thái trước lời gọi**: mỗi biến đang trỏ tới đối tượng nào, có alias không?
-4. **Đọc từng lệnh theo đích tác động**:
-   - Gán tên cục bộ?
-   - Sửa trường/phần tử của object?
-   - Gọi phương thức thay đổi tại chỗ?
-   - Trả một đối tượng đã có hay tạo bản mới?
-5. **Theo dõi quyền sở hữu và bản sao**: copy nông, copy sâu, tạo giá trị mới, move, view?
-6. **Xác định tác dụng phụ ngoài tham số**: module state, closure, cache, file, DB, request?
-7. **Xét thời gian sống và đồng thời**: alias còn hợp lệ không, có thread/process khác sửa không?
-8. **Kiểm tra hậu điều kiện**: người gọi quan sát thay đổi nào sau hàm và điều đó có được đặc tả không?
-9. **Đánh giá chi phí**: có sao chép dữ liệu hay tuần tự hóa không, phần xử lý bên trong đắt thế nào?
+1. **Identify what arguments evaluate to**: numbers, strings, objects, pointers, tuples, records, mutable containers?
+2. **Identify the language's parameter mechanism and signature**: value, C++ reference, C pointer, Python call-by-sharing…
+3. **Sketch pre-call state**: what object does each variable point to; are there aliases?
+4. **Trace each statement by effect target**:
+   - Local name rebinding?
+   - Mutating a field/element of an object?
+   - Calling an in-place mutating method?
+   - Returning an existing object or constructing a new one?
+5. **Track ownership and copies**: shallow copy, deep copy, fresh value, move, view?
+6. **Identify side effects outside parameters**: module state, closures, caches, files, DB, requests?
+7. **Check lifetime and concurrency**: is the alias still valid; can another thread/process mutate it?
+8. **Verify postconditions**: what changes does the caller observe afterward, and are they specified?
+9. **Evaluate cost**: is data copied or serialized; how expensive is internal work?
 
-### 16.1. Truy vết ví dụ tổng hợp
+### 16.1. Tracing a Synthesis Example
 
 ~~~python
 def transform(values: list[list[int]]) -> list[list[int]]:
@@ -1242,59 +1242,59 @@ print(result is original)       # False
 print(result[0] is original[0]) # True
 ~~~
 
-**Giải thích từng bước:**
+**Step-by-step explanation:**
 
-1. `values` và `original` cùng trỏ tới list ngoài ban đầu.
-2. `values.copy()` tạo list ngoài mới và gán tên `local`, nhưng hai list ngoài cùng trỏ tới những list con `[1]` và `[2]`.
-3. `local[0].append(7)` sửa list con thứ nhất, nên `original[0]` cũng thấy số 7.
-4. `local.append([8])` thêm một list con mới **chỉ vào list ngoài `local`**, không thêm vào `original`.
-5. Hàm trả `local`; do đó `result is original` là `False`, nhưng `result[0] is original[0]` là `True`.
+1. `values` and `original` both point to the original outer list.
+2. `values.copy()` allocates a new outer list bound to `local`, yet both outer lists point to the same inner lists `[1]` and `[2]`.
+3. `local[0].append(7)` mutates the first inner list, so `original[0]` also sees `7`.
+4. `local.append([8])` appends a new inner list **only to outer list `local`**, not `original`.
+5. The function returns `local`; hence `result is original` is `False`, while `result[0] is original[0]` is `True`.
 
-Ví dụ này đặc biệt hữu ích để nhận ra “hàm trả bản sao” **không đồng nghĩa** “hàm không thay đổi dữ liệu của người gọi” khi bản sao chỉ là sao chép nông và còn chia sẻ đối tượng con.
+This example shows why "the function returns a copy" **does not mean** "the function cannot mutate the caller's data" when the copy is shallow and shares child objects.
 
-### 16.2. Bảng chẩn đoán nhanh
+### 16.2. Quick Diagnostic Table
 
-| Khi thấy lệnh | Hãy hỏi |
+| When you see | Ask |
 |---|---|
-| `parameter = new_value` | Ngôn ngữ có cho gán lại biến người gọi qua tham số không? |
-| `parameter.field = value` | Đang sửa đối tượng nào, có alias không? |
-| `container.append(value)` | Đây có phải cùng container của người gọi? |
-| `container = container + [x]` | Phép cộng tạo container mới hay có cơ chế in-place? |
-| `container += [x]` | Kiểu có hỗ trợ in-place mutation không? |
-| `copy.copy(x)` | Cấu trúc con nào vẫn được chia sẻ? |
-| `copy.deepcopy(x)` | Có tài nguyên hoặc đối tượng tùy biến khó sao chép không? |
-| `return internal_list` | Người gọi có thể sửa trạng thái nội bộ qua list trả về không? |
-| `return tuple(data)` | Đã loại bỏ mutation ở lớp ngoài, nhưng phần tử con có còn mutable không? |
-| `cache[key] = object` | Cache đang lưu bản sao hay cùng object được truyền? |
-| `send_json(data)` | Có đang tạo byte và tái dựng bản mới ở bên nhận không? |
-| `const T&` / `T*` / `T&` | Hợp đồng của ngôn ngữ về quyền sửa, lifetime và aliasing là gì? |
+| `parameter = new_value` | Does the language allow rebinding caller variables via parameters? |
+| `parameter.field = value` | Which object is being mutated, and does it have aliases? |
+| `container.append(value)` | Is this the caller's container? |
+| `container = container + [x]` | Does `+` create a new container or act in place? |
+| `container += [x]` | Does the type support in-place mutation? |
+| `copy.copy(x)` | Which child structures remain shared? |
+| `copy.deepcopy(x)` | Are there resources or custom objects unsafe to copy? |
+| `return internal_list` | Can callers mutate internal state via the returned list? |
+| `return tuple(data)` | Outer mutation is prevented, yet are child elements still mutable? |
+| `cache[key] = object` | Is the cache storing a copy or the caller's exact object? |
+| `send_json(data)` | Is it serializing bytes and reconstructing a distinct object at the receiver? |
+| `const T&` / `T*` / `T&` | What are the language's contract rules for mutation, lifetime, and aliasing? |
 
-## 17. Một số ngộ nhận phổ biến
+## 17. Common Misconceptions
 
-| Ngộ nhận | Giải thích đúng |
+| Misconception | Accurate explanation |
 |---|---|
-| “Python truyền tham trị với int, tham chiếu với list” | Python có cùng cơ chế ràng buộc đối tượng cho cả hai; khác biệt đến từ mutation và rebinding |
-| “Đổi tên tham số trong hàm sẽ đổi biến người gọi” | Trong Python/Java/JavaScript, gán lại tham số không đổi biến phía người gọi |
-| “Java truyền object theo tham chiếu đúng nghĩa” | Java truyền **giá trị tham chiếu** theo giá trị; không gán lại biến người gọi qua tham số |
-| “C nhận con trỏ là truyền tham chiếu” | C vẫn truyền **giá trị con trỏ**; dereference cho phép sửa đối tượng được trỏ tới |
-| “Mọi C++ reference đều cho phép sửa” | `const T&` giới hạn thao tác sửa qua tham chiếu đó |
-| “Truyền tham trị luôn sao chép cả object graph” | Nếu giá trị được truyền là một tham chiếu/con trỏ, đối tượng đích không tự được clone |
-| “Tuple luôn bất biến toàn bộ” | Tuple có thể chứa list/dict mutable |
-| “Gán `a = b` tạo bản sao” | Với object Python, đó là gán thêm một tên tới đối tượng, không tạo bản sao |
-| “Sao chép nông là đủ để tách dữ liệu lồng nhau” | Cấu trúc con có thể vẫn được chia sẻ |
-| “`const`/`frozen` biến mọi thứ thành bất biến sâu” | Cần xem các đối tượng con và các alias khác |
-| “Trả object từ cache chỉ là đọc” | Người gọi có thể sửa object được cache nếu trả trực tiếp tham chiếu mutable |
-| “Dữ liệu gửi qua HTTP là cùng object của client” | Qua serialization/parse thông thường, server có một object khác trong không gian nhớ của nó |
-| “Truyền tham chiếu luôn nhanh hơn” | Còn phụ thuộc kiểu dữ liệu, tối ưu hóa, cache, aliasing và công việc bên trong hàm |
-| “Tham số mặc định `[]` được tạo mỗi lần gọi” | Trong Python, object mặc định được tạo khi định nghĩa hàm và dùng lại |
-| “Một hàm không nhận tham số mutable thì không có tác dụng phụ” | Hàm vẫn có thể sửa global state, closure, file, DB hoặc cache |
-| “Hai lần gọi cùng đối số phải luôn cho cùng kết quả” | Chỉ đúng khi đã kiểm soát trạng thái ngoài/ngẫu nhiên và có hợp đồng tương ứng |
+| "Python uses pass-by-value for int, pass-by-reference for list" | Python binds objects identically for both; observed differences come from mutation and rebinding |
+| "Reassigning a parameter changes the caller's variable" | In Python/Java/JavaScript, rebinding a parameter does not change the caller's variable |
+| "Java passes objects by true pass-by-reference" | Java passes **reference values** by value; it cannot rebind caller variables via parameters |
+| "Taking a pointer in C is pass-by-reference" | C still passes the **pointer value**; dereferencing lets you mutate the pointee |
+| "Every C++ reference allows mutation" | `const T&` restricts mutation through that reference |
+| "Pass-by-value always clones the entire object graph" | If the passed value is a reference/pointer, the target object is not cloned |
+| "Tuples are always completely immutable" | Tuples can hold mutable lists/dicts |
+| "Assigning `a = b` creates a copy" | For Python objects, it binds another name to the same object, not a copy |
+| "Shallow copy is enough to isolate nested data" | Nested child structures may remain shared |
+| "`const`/`frozen` makes everything deeply immutable" | Check child objects and other aliases |
+| "Returning an object from cache is read-only" | Callers can mutate cached objects if mutable references are returned directly |
+| "Data sent over HTTP is the client's object" | Through standard serialization/parsing, the server gets a distinct object in its own memory |
+| "Pass-by-reference is always faster" | Depends on data types, optimizations, caching, aliasing, and internal work |
+| "Default `[]` parameters are created per call" | In Python, default objects are created once at function definition and reused |
+| "A function without mutable parameters has no side effects" | It can still mutate global state, closures, files, DBs, or caches |
+| "Two calls with the same arguments always return the same result" | Only when external state/randomness is controlled under matching contracts |
 
-## 18. Bài luyện tập có lời giải định hướng
+## 18. Practice Exercises with Guided Solutions
 
-Hãy tự vẽ sơ đồ biến–đối tượng trước khi đọc lời giải. Khi có một dòng mã làm thay đổi dữ liệu, hãy xác định đó là **gán lại tên/biến** hay **mutation của một đối tượng được chia sẻ**.
+Sketch variable–object diagrams before reading the solutions. Whenever a line alters data, decide whether it is **rebinding a name/variable** or **mutating a shared object**.
 
-### Bài 1 — Gán lại tham số số nguyên
+### Exercise 1 — Rebinding an Integer Parameter
 
 ~~~python
 def increase(n):
@@ -1306,11 +1306,11 @@ y = increase(x)
 print(x, y)
 ~~~
 
-**Yêu cầu:** Đoán kết quả và giải thích sự liên hệ giữa `x` với `n`.
+**Task:** Predict the output and explain the relationship between `x` and `n`.
 
-**Hướng giải:** In `10 15`. Ban đầu `x` và `n` được ràng buộc tới đối tượng số nguyên 10; `n += 5` tạo/nhận giá trị 15 rồi gán lại tên `n`. Tên `x` ở người gọi vẫn chỉ giá trị 10; `return` đưa giá trị 15 ra ngoài và gán cho `y`.
+**Solution guide:** Prints `10 15`. Initially `x` and `n` both bind to integer object `10`; `n += 5` obtains `15` and rebinds `n`. The caller's `x` still points to `10`; `return` hands `15` out to bind `y`.
 
-### Bài 2 — Một list, hai alias
+### Exercise 2 — One List, Two Aliases
 
 ~~~python
 def add(items):
@@ -1322,9 +1322,9 @@ add(b)
 print(a, b, a is b)
 ~~~
 
-**Hướng giải:** In `['A','B'] ['A','B'] True` theo cách hiển thị list của Python, vì cả hai tên cùng tham chiếu một list được `append` tại chỗ. Hàm không gán lại tên bên ngoài nào.
+**Solution guide:** Prints `['A', 'B'] ['A', 'B'] True` (in Python's list display format), because both names reference the same list mutated in place via `append`. No external variable is rebound.
 
-### Bài 3 — Gán lại list trong hàm
+### Exercise 3 — Rebinding a List Inside a Function
 
 ~~~python
 def change(items):
@@ -1336,9 +1336,9 @@ change(a)
 print(a)
 ~~~
 
-**Hướng giải:** In `['A']`. `items = ["X"]` tạo một list khác và gán lại tham số cục bộ, sau đó `append` chỉ sửa list mới ấy. List `a` không bị sửa.
+**Solution guide:** Prints `['A']`. `items = ["X"]` creates a different list and rebinds the local parameter, so `append` only mutates that new list. List `a` is untouched.
 
-### Bài 4 — Slice assignment
+### Exercise 4 — Slice Assignment
 
 ~~~python
 def change(items):
@@ -1350,9 +1350,9 @@ change(a)
 print(a, b, a is b)
 ~~~
 
-**Hướng giải:** In nội dung `['X','Y']` cho cả `a` và `b`, và `a is b` là `True`. Slice assignment sửa nội dung list hiện có nên các alias cùng thấy thay đổi.
+**Solution guide:** Prints `['X', 'Y']` for both `a` and `b`, and `a is b` is `True`. Slice assignment mutates the existing list's contents, so all aliases observe the update.
 
-### Bài 5 — `+=` với list và tuple
+### Exercise 5 — `+=` on Lists and Tuples
 
 ~~~python
 def f_list(x):
@@ -1368,9 +1368,9 @@ f_tuple(b)
 print(a, b)
 ~~~
 
-**Hướng giải:** `a` trở thành `[1,2,3]` vì phép `+=` của list sửa tại chỗ. `b` vẫn `(1,2)` vì phép `+=` trên tuple tạo một tuple mới và gán tên tham số cục bộ. Cả hai dùng cùng cơ chế gọi hàm của Python.
+**Solution guide:** `a` becomes `[1, 2, 3]` because list `+=` mutates in place. `b` remains `(1, 2)` because tuple `+=` creates a new tuple and rebinds the local parameter name. Both use Python's identical call mechanism.
 
-### Bài 6 — Tuple chứa list
+### Exercise 6 — Tuple Containing a List
 
 ~~~python
 def mutate(values):
@@ -1381,9 +1381,9 @@ mutate(t)
 print(t)
 ~~~
 
-**Hướng giải:** In `([1, 5], 'ok')`. Tuple không thể bị thay đổi số phần tử hay gán lại vị trí, nhưng list trong vị trí 0 vẫn mutable và được chia sẻ.
+**Solution guide:** Prints `([1, 5], 'ok')`. The tuple cannot change length or reassign slots, yet the list at index 0 remains mutable and shared.
 
-### Bài 7 — Sao chép nông
+### Exercise 7 — Shallow Copy
 
 ~~~python
 def change(data):
@@ -1398,9 +1398,9 @@ print(original)
 print(result)
 ~~~
 
-**Hướng giải:** `original["items"][0]["qty"]` trở thành `9` vì bản sao nông vẫn chia sẻ list và dictionary con. `original["status"]` vẫn là `"old"` vì phép gán `local["status"] = "new"` chỉ sửa dictionary ngoài mới. `result["status"]` là `"new"`. Cần bản sao sâu hoặc tạo lại các thành phần con nếu muốn độc lập thực sự.
+**Solution guide:** `original["items"][0]["qty"]` becomes `9` because shallow copy still shares the child list and dict. `original["status"]` stays `"old"` because `local["status"] = "new"` modifies only the new outer dict. `result["status"]` is `"new"`. Deep copying or recreating child structures is needed for full independence.
 
-### Bài 8 — Hàm trả tham chiếu nội bộ
+### Exercise 8 — Function Returning an Internal Reference
 
 ~~~python
 def get_all(state):
@@ -1412,11 +1412,11 @@ result.append(3)
 print(state["values"])
 ~~~
 
-**Hướng giải:** In `[1,2,3]`. Hàm không trả bản sao, chỉ trả chính list trong `state`. Người gọi có khả năng sửa trạng thái nội bộ qua tham chiếu trả về.
+**Solution guide:** Prints `[1, 2, 3]`. Instead of returning a copy, the function returns the list inside `state` directly. The caller can mutate internal state through the returned reference.
 
-**Câu hỏi mở rộng:** Nếu đổi thành `return list(state["values"])` thì việc `append(3)` của người gọi không sửa list ban đầu; nhưng nếu list chứa record mutable, phần tử con vẫn có thể chia sẻ.
+**Follow-up question:** Changing it to `return list(state["values"])` prevents the caller's `append(3)` from mutating the original list; however, if the list holds mutable records, child items can still be shared.
 
-### Bài 9 — Mặc định mutable
+### Exercise 9 — Mutable Default
 
 ~~~python
 def remember(x, store=[]):
@@ -1428,9 +1428,9 @@ b = remember(2)
 print(a, b, a is b)
 ~~~
 
-**Hướng giải:** Cả `a` và `b` đều là **cùng một list mặc định**, đã chứa `[1,2]` sau lời gọi thứ hai. Do đó hai lần in nội dung đều là `[1,2]`, và `a is b` là `True`. Sửa bằng tham số mặc định `None` rồi tạo list mới khi giá trị là `None`.
+**Solution guide:** Both `a` and `b` refer to **the exact same default list**, holding `[1, 2]` after the second call. Thus both print `[1, 2]` and `a is b` is `True`. Fix by defaulting to `None` and creating a fresh list when `None`.
 
-### Bài 10 — Hai bản sao của đối tượng gốc
+### Exercise 10 — Alias vs. Copy of the Original Object
 
 ~~~python
 a = [1, 2]
@@ -1442,9 +1442,9 @@ print(a, b, c)
 print(a == c, a is b)
 ~~~
 
-**Hướng giải:** `a` và `b` đều là `[8,2]`, còn `c` là `[1,2]`. Do vậy `a == c` là `False` và `a is b` là `True`. Bản sao nông đủ để độc lập ở lớp ngoài khi các phần tử là số nguyên immutable.
+**Solution guide:** `a` and `b` are both `[8, 2]`, while `c` is `[1, 2]`. Hence `a == c` is `False` and `a is b` is `True`. Shallow copy suffices for outer independence when elements are immutable integers.
 
-### Bài 11 — C truyền theo giá trị
+### Exercise 11 — C Pass-by-Value
 
 ~~~c
 void make_zero(int x) {
@@ -1453,12 +1453,12 @@ void make_zero(int x) {
 
 int n = 5;
 make_zero(n);
-// n bằng bao nhiêu?
+// What is n?
 ~~~
 
-**Hướng giải:** `n` vẫn bằng 5 vì tham số `x` nhận bản sao giá trị nguyên. Muốn sửa `n` qua hàm C, có thể truyền địa chỉ `&n` cho tham số con trỏ `int*` rồi gán `*p=0`, với điều kiện con trỏ hợp lệ.
+**Solution guide:** `n` remains 5 because parameter `x` receives a copy of the integer value. To modify `n` via a C function, pass `&n` to a pointer parameter `int*` and assign `*p = 0` when the pointer is valid.
 
-### Bài 12 — C++ tham chiếu
+### Exercise 12 — C++ Pass-by-Reference
 
 ~~~cpp
 void make_zero(int& x) {
@@ -1467,12 +1467,12 @@ void make_zero(int& x) {
 
 int n = 5;
 make_zero(n);
-// n bằng bao nhiêu?
+// What is n?
 ~~~
 
-**Hướng giải:** `n` bằng 0 vì tham số `int&` là tham chiếu tới chính đối tượng nguyên của người gọi. Điều này khác C truyền bản sao giá trị `int`.
+**Solution guide:** `n` becomes 0 because `int&` is a reference to the caller's integer object itself. This differs from C passing a copy of the `int` value.
 
-### Bài 13 — Con trỏ C được truyền theo giá trị
+### Exercise 13 — C Pointer Passed by Value
 
 ~~~c
 void redirect(int *p) {
@@ -1490,12 +1490,12 @@ int *ptr = &n;
 
 redirect(ptr);
 write_value(ptr);
-// n bằng bao nhiêu? ptr có còn trỏ tới n?
+// What is n? Does ptr still point to n?
 ~~~
 
-**Hướng giải:** `ptr` ở người gọi vẫn trỏ tới `n` vì `redirect` chỉ gán lại bản sao con trỏ trong hàm. Lời gọi `write_value` sửa đối tượng `n` qua dereference, nên `n=7`. C không chuyển thành truyền tham chiếu chỉ vì một hàm nhận `int*`.
+**Solution guide:** The caller's `ptr` still points to `n` because `redirect` only reassigns the local pointer copy inside the function. `write_value` modifies `n` via dereferencing, so `n = 7`. C does not become pass-by-reference simply because a function accepts `int*`.
 
-### Bài 14 — Java truyền giá trị tham chiếu
+### Exercise 14 — Java Passing Reference Values
 
 ~~~java
 static void change(int[] arr) {
@@ -1505,12 +1505,12 @@ static void change(int[] arr) {
 
 int[] data = {1, 2};
 change(data);
-// data[0] bằng bao nhiêu? data.length bằng bao nhiêu?
+// What is data[0]? What is data.length?
 ~~~
 
-**Hướng giải:** `data[0]` bằng 8 và `data.length` vẫn bằng 2. Phép gán phần tử sửa mảng đang chia sẻ; việc gán lại `arr` sang mảng mới không đổi biến `data` của người gọi.
+**Solution guide:** `data[0]` is 8 and `data.length` stays 2. Element assignment mutates the shared array; reassigning `arr` to a new array does not alter the caller's `data` variable.
 
-### Bài 15 — JavaScript và `const`
+### Exercise 15 — JavaScript and `const`
 
 ~~~javascript
 function update(profile) {
@@ -1523,9 +1523,9 @@ update(p);
 console.log(p.status);
 ~~~
 
-**Hướng giải:** In `"ACTIVE"`. Dù biến `p` được khai báo `const`, object vẫn mutable; hàm sửa thuộc tính `status` của object cũ rồi gán lại tham số cục bộ sang object mới. Người gọi vẫn trỏ tới object cũ đã sửa.
+**Solution guide:** Logs `"ACTIVE"`. Even though `p` is declared `const`, the object remains mutable; the function updates `status` on the old object and then rebinds the local parameter to a new object. The caller still references the mutated old object.
 
-### Bài 16 — Biến module thay đổi không cần nhận tham số mutable
+### Exercise 16 — Module Variable Changed Without Mutable Parameters
 
 ~~~python
 count = 0
@@ -1538,9 +1538,9 @@ def next_number():
 print(next_number(), next_number())
 ~~~
 
-**Hướng giải:** In `1 2`. Hàm thao tác với tên toàn cục qua `global`. Hai lời gọi không có đối số nhưng vẫn quan sát trạng thái thay đổi; đây không phải ví dụ cho truyền tham chiếu qua tham số.
+**Solution guide:** Prints `1 2`. The function modifies the global binding via `global`. Two calls with zero arguments observe changing state; this is not an example of pass-by-reference through parameters.
 
-### Bài 17 — Đọc từ cache rồi sửa nội dung
+### Exercise 17 — Reading from Cache and Mutating
 
 ~~~python
 cache = {"u1": {"roles": ["reader"]}}
@@ -1553,62 +1553,62 @@ user["roles"].append("admin")
 print(cache["u1"]["roles"])
 ~~~
 
-**Hướng giải:** In `['reader','admin']`. API trả trực tiếp đối tượng mutable nằm trong cache. Nếu hệ thống không muốn người gọi tự sửa quyền, cần thiết kế lại quyền cập nhật và đường truy cập; một bản sao nông của dictionary ngoài **chưa đủ** vì list `roles` vẫn chia sẻ.
+**Solution guide:** Prints `['reader', 'admin']`. The API directly returns a mutable object stored in the cache. If callers must not alter permissions directly, redesign update rights and access paths; a shallow copy of the outer dict **is not enough** because the `roles` list remains shared.
 
-### Bài 18 — Qua mạng có phải cùng tham chiếu?
+### Exercise 18 — Same Reference Over a Network?
 
-Máy khách gửi JSON `{"items":[1,2]}` đến máy chủ. Máy chủ giải mã và thêm `3` vào list của nó.
+A client sends JSON `{"items":[1,2]}` to a server. The server parses it and appends `3` to its list.
 
-**Yêu cầu:** List trong bộ nhớ máy khách có tự đổi thành `[1,2,3]` không? Tại sao?
+**Task:** Does the list in client memory automatically become `[1,2,3]`? Why?
 
-**Hướng giải:** Thông thường **không**. JSON được tuần tự hóa thành dữ liệu truyền và giải mã thành đối tượng ở không gian nhớ máy chủ. Muốn phía khách thay đổi, cần phản hồi/sự kiện và logic cập nhật client. Không nhầm “cùng giá trị ban đầu” với “cùng object runtime”.
+**Solution guide:** Normally **no**. JSON is serialized into wire data and parsed into a separate object in the server's memory space. To change client state, the server must send a response/event and the client must apply an update. Do not confuse "same initial value" with "same runtime object."
 
-### Bài 19 — Snapshot hay view?
+### Exercise 19 — Snapshot vs. View
 
-Một API lấy danh sách giao dịch hiện tại rồi trả cho người gọi. Có hai thiết kế:
+An API fetches the current transaction list and returns it to a caller. Two designs exist:
 
-1. Trả trực tiếp list trong cache.
-2. Trả một bản chụp độc lập của các record tại thời điểm đọc.
+1. Return the cached list directly.
+2. Return an independent snapshot of the records at read time.
 
-**Yêu cầu:** Thiết kế nào giúp người gọi không sửa nội dung cache qua kết quả trả? Chi phí và giới hạn gì cần chú ý?
+**Task:** Which design stops callers from mutating cache contents via the return value? What costs and limits apply?
 
-**Hướng giải:** Trả **snapshot độc lập đủ sâu** giúp tránh mutation ngược qua alias. Nhưng sao chép có chi phí theo kích thước dữ liệu, và cần quy định mức snapshot/đồng bộ khi dữ liệu thay đổi. Nếu chỉ dùng `list(cache_items)` thì list ngoài độc lập nhưng record con vẫn chia sẻ. Một view chỉ đọc có thể vẫn phản ánh cập nhật từ bên giữ quyền sửa, khác một bản chụp tại thời điểm cố định.
+**Solution guide:** Returning a **sufficiently deep independent snapshot** prevents reverse mutation via aliases. However, copying costs time/memory proportional to data size, and snapshot/synchronization rules are needed when source data changes. A mere `list(cache_items)` isolates the outer list while leaving child records shared. A read-only view can still reflect updates from the owner, unlike a fixed point-in-time snapshot.
 
-### Bài 20 — Thiết kế hợp đồng hàm
+### Exercise 20 — Designing a Function Contract
 
-Một hàm `apply_discount(order, percent)` được dùng trong mô-đun bán hàng. Nhóm A muốn hàm sửa `order` tại chỗ; nhóm B muốn hàm trả đơn hàng mới.
+`apply_discount(order, percent)` is used in a sales module. Team A wants it to mutate `order` in place; Team B wants it to return a new order.
 
-**Yêu cầu:** Nêu những điểm cần thống nhất để tránh lỗi.
+**Task:** List the points that must be agreed upon to prevent bugs.
 
-**Hướng giải:** Hợp đồng phải nêu: kiểu và miền của `percent`, trường số tiền nào được cập nhật, có sửa `order` hay không, có sửa record lồng nhau không, có chia sẻ item con không, dữ liệu tiền được làm tròn theo quy tắc nào, xử lý lỗi ra sao và có bảo đảm transaction khi ghi DB không. Có thể tách thành hai API có tên rõ như `discounted_copy(order,p)` và `apply_discount_in_place(order,p)`, kèm kiểm thử rằng bản “copy” không làm thay đổi đầu vào và bản “in_place” giữ đúng bất biến.
+**Solution guide:** The contract must specify: type and domain of `percent`, which monetary fields are updated, whether `order` is mutated, whether nested records are mutated, whether child items are shared, monetary rounding rules, error handling, and DB transaction guarantees when persisting. You can separate into two clearly named APIs like `discounted_copy(order, p)` and `apply_discount_in_place(order, p)`, with tests verifying that the copy leaves input untouched and in-place preserves invariants.
 
-## 19. Tổng kết và checklist
+## 19. Summary and Checklist
 
-Hãy nhớ sáu nguyên tắc:
+Remember six principles:
 
-1. **Truyền giá trị và truyền tham chiếu là ngữ nghĩa của cơ chế gọi hàm**, không chỉ là đặc tính đối tượng có thể sửa hay không.
-2. **Trong Python, tham số được ràng buộc tới đối tượng được truyền**: gán lại tên không thay tên người gọi, nhưng mutation trên đối tượng dùng chung có thể quan sát được bên ngoài.
-3. **Trong C, tham số luôn nhận giá trị**, kể cả khi đó là giá trị con trỏ; trong C++, tham số `T&` cho phép dùng tham chiếu thật; trong Java, giá trị tham chiếu đối tượng được truyền theo giá trị.
-4. **Mutable và immutable khác aliasing**: container ngoài bất biến vẫn có thể chứa dữ liệu con mutable; bản sao nông vẫn có thể chia sẻ cấu trúc con.
-5. **Hợp đồng hàm phải công bố tác dụng phụ, quyền sở hữu và phạm vi kết quả trả về**: đây là điều kiện để mô-đun kết hợp an toàn.
-6. **Không gian nhớ và ranh giới hệ thống quan trọng**: trong cùng tiến trình có thể chia sẻ object; qua JSON và mạng thông thường là truyền dữ liệu rồi tái dựng, không truyền cùng đối tượng bộ nhớ.
+1. **Pass-by-value and pass-by-reference describe function-call binding semantics**, not merely whether an object can be mutated.
+2. **In Python, parameters bind to the passed objects**: rebinding a name leaves the caller's name intact, yet mutating a shared object is observable outside.
+3. **In C, parameters always receive values**, even pointer values; in C++, `T&` enables true references; in Java, object reference values are passed by value.
+4. **Mutable/immutable differs from aliasing**: an immutable outer container can still hold mutable child data; shallow copies can still share substructures.
+5. **Function contracts must declare side effects, ownership, and return scope**: this enables safe module composition.
+6. **Memory spaces and system boundaries matter**: within one process objects can be shared; over JSON and networks data is transmitted and reconstructed, not shared as memory objects.
 
-Checklist khi đọc và viết hàm:
+Checklist when reading and writing functions:
 
-- [ ] Đã phân biệt **đối số** và **tham số**?
-- [ ] Ngôn ngữ và chữ ký hàm đang dùng cơ chế **pass-by-value, pass-by-reference hay object-sharing** nào?
-- [ ] Có biết lệnh nào **gán lại biến**, lệnh nào **thay đổi object**?
-- [ ] Đối tượng có **mutable** không? Có phần tử con mutable dù lớp ngoài immutable?
-- [ ] Có nhiều **alias** tới cùng object không? Ai giữ quyền sửa?
-- [ ] Nếu sao chép dữ liệu, đã xác định rõ **shallow copy**, **deep copy**, view hay snapshot?
-- [ ] Tham số mặc định có tạo **đối tượng mutable được dùng lại** ngoài ý muốn không?
-- [ ] Hàm có trả **dữ liệu nội bộ** khiến người gọi sửa trạng thái không được phép?
-- [ ] Có trạng thái ngoài tham số như **global**, closure, cache, tệp hoặc DB?
-- [ ] Các kết quả được truyền qua mạng có bị **serialize/deserialize** thành đối tượng khác không?
-- [ ] Khi có **đa luồng**, mutation có cần khóa/giao dịch hoặc bất biến mạnh hơn không?
-- [ ] Đã nêu **đầu vào hợp lệ, giá trị trả, lỗi, tác dụng phụ và thời gian sống**?
-- [ ] Nếu tránh copy để tối ưu, đã phân tích chi phí, aliasing và tính an toàn của lựa chọn đó?
-- [ ] Kiểm thử có so sánh cả **nội dung, danh tính đối tượng và trạng thái sau lời gọi** khi cần?
-- [ ] Các mô-đun có thống nhất **ai sở hữu dữ liệu và ai được sửa** trước khi tích hợp?
+- [ ] Have **arguments** and **parameters** been distinguished?
+- [ ] Which mechanism does this language and signature use: **pass-by-value, pass-by-reference, or object-sharing**?
+- [ ] Is it clear which lines **rebind variables** and which **mutate objects**?
+- [ ] Is the object **mutable**? Are there mutable children inside an immutable outer shell?
+- [ ] Are there multiple **aliases** to the same object? Who holds mutation rights?
+- [ ] When copying data, is it clearly a **shallow copy**, **deep copy**, view, or snapshot?
+- [ ] Do default arguments accidentally create **reused mutable objects**?
+- [ ] Does the function return **internal data** letting callers perform unauthorized mutations?
+- [ ] Is there state outside parameters like **globals**, closures, caches, files, or DBs?
+- [ ] Are network-transmitted payloads **serialized/deserialized** into distinct objects?
+- [ ] Under **multithreading**, do mutations require locks/transactions or stronger immutability?
+- [ ] Are **valid inputs, return values, errors, side effects, and lifetimes** documented?
+- [ ] If skipping copies to optimize, have cost, aliasing, and safety been analyzed?
+- [ ] Do tests verify **contents, object identity, and post-call state** where needed?
+- [ ] Do modules agree on **who owns data and who may mutate it** before integration?
 
-**Kết luận:** Muốn hiểu một lời gọi hàm, không chỉ hỏi “tham trị hay tham chiếu?” mà còn cần hỏi **giá trị được truyền là gì, tham số được ràng buộc ra sao, đối tượng có mutable không, có bao nhiêu alias và thao tác nào thực sự được thực hiện**. Phân biệt những lớp ngữ nghĩa này giúp thiết kế hàm ít tác dụng phụ ngoài ý muốn, dự đoán kết quả chính xác, kiểm soát bộ nhớ và độ phức tạp, đồng thời xây dựng các mô-đun phối hợp đáng tin cậy trong chương trình và hệ thống thực tế.
+**Conclusion:** To understand a function call, do not ask only "by value or by reference?"—ask **what value is passed, how the parameter is bound, whether the object is mutable, how many aliases exist, and which operation actually runs**. Distinguishing those semantic layers lets you design functions with fewer unintended side effects, predict outcomes accurately, control memory and complexity, and build modules that cooperate reliably across real programs and systems.

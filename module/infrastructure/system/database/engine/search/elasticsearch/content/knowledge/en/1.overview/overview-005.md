@@ -1,68 +1,68 @@
-# Mối liên hệ giữa Elasticsearch, Apache Lucene và chỉ mục đảo
+# Relationship Between Elasticsearch, Apache Lucene, and the Inverted Index
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò của **Elasticsearch**, **Apache Lucene** và **chỉ mục đảo (inverted index)**.
-- Giải thích vì sao tìm kiếm toàn văn thường nhanh hơn việc quét từng document.
-- Mô tả một document đi qua analyzer, Lucene segment, shard và truy vấn tìm kiếm như thế nào.
-- Hiểu sự khác nhau giữa tìm theo từ khóa, tìm chính xác, sắp xếp, aggregation, truy vấn khoảng và vector search.
-- Thử lập chỉ mục, xem token được phân tích và chạy một số truy vấn bằng Elasticsearch REST API.
+- Distinguish the roles of **Elasticsearch**, **Apache Lucene**, and the **inverted index**.
+- Explain why full-text search is usually faster than scanning every document.
+- Describe how a document moves through an analyzer, Lucene segments, shards, and search queries.
+- Understand the differences among keyword search, exact matching, sorting, aggregations, range queries, and vector search.
+- Index documents, inspect analyzed tokens, and run several queries using the Elasticsearch REST API.
 
-Phạm vi của bài nằm trong module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`: học lập chỉ mục và tìm kiếm document, làm nền tảng cho mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard và tích hợp Java/Spring Data Elasticsearch ở các bài tiếp theo.
+The scope of this lesson lies in the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module: learning document indexing and search, laying the groundwork for mapping, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, and Java/Spring Data Elasticsearch integration in upcoming lessons.
 
-## 1. Ba khái niệm nằm ở ba tầng khác nhau
+## 1. Three Concepts at Three Different Layers
 
-| Thành phần | Bản chất | Trách nhiệm chính | Ví dụ |
+| Component | Nature | Primary Responsibility | Example |
 |---|---|---|---|
-| **Elasticsearch** | Hệ thống tìm kiếm và phân tích dữ liệu phân tán, cung cấp REST API | Tiếp nhận document, quản lý mapping/index/shard/replica, điều phối truy vấn, bảo mật và vận hành cụm | `PUT /books`, `GET /books/_search` |
-| **Apache Lucene** | Thư viện Java phục vụ lập chỉ mục và tìm kiếm | Phân tích nội dung, tổ chức dữ liệu trên đĩa, duyệt chỉ mục, chấm điểm và lấy kết quả trong từng shard | `IndexWriter`, `IndexSearcher`, segment, posting list |
-| **Chỉ mục đảo (inverted index)** | Cấu trúc dữ liệu bên trong công cụ tìm kiếm | Ánh xạ từ **term** sang danh sách document có chứa term đó | `lucene → {doc 1, doc 2}` |
+| **Elasticsearch** | Distributed search and analytics system providing a REST API | Receives documents, manages mappings/indexes/shards/replicas, coordinates queries, security, and cluster operations | `PUT /books`, `GET /books/_search` |
+| **Apache Lucene** | Java library for indexing and searching | Analyzes content, organizes data on disk, traverses indexes, scores, and retrieves hits within each shard | `IndexWriter`, `IndexSearcher`, segments, posting lists |
+| **Inverted index** | Data structure inside a search engine | Maps from a **term** to the list of documents containing that term | `lucene → {doc 1, doc 2}` |
 
-**Quan hệ cốt lõi:** Elasticsearch sử dụng Lucene làm nền tảng tìm kiếm trong từng shard; Lucene dùng chỉ mục đảo làm một trong các cấu trúc chủ lực để tìm kiếm theo term. Lucene còn sử dụng các cấu trúc khác cho các kiểu dữ liệu và thao tác khác, nên không thể đồng nhất Lucene với chỉ mục đảo.
+**Core relationship:** Elasticsearch uses Lucene as the search engine inside each shard; Lucene uses the inverted index as one of its primary structures for term-based search. Lucene also uses other structures for other data types and operations, so Lucene cannot be equated solely with an inverted index.
 
-Có thể hình dung bằng các lớp:
+This can be visualized in layers:
 
 ```mermaid
 flowchart TD
-    App["Ứng dụng / Java / Spring Data Elasticsearch"] --> ES["Elasticsearch: REST API, mapping, điều phối truy vấn"]
+    App["Application / Java / Spring Data Elasticsearch"] --> ES["Elasticsearch: REST API, mapping, query coordination"]
     ES --> S1["Primary shard 0"]
     ES --> S2["Primary shard 1"]
-    S1 --> L1["Một Lucene index"]
-    S2 --> L2["Một Lucene index"]
-    L1 --> SG1["Các Lucene segment"]
-    L2 --> SG2["Các Lucene segment"]
-    SG1 --> INV1["Term dictionary và postings"]
+    S1 --> L1["One Lucene index"]
+    S2 --> L2["One Lucene index"]
+    L1 --> SG1["Lucene segments"]
+    L2 --> SG2["Lucene segments"]
+    SG1 --> INV1["Term dictionary and postings"]
     SG1 --> OTH1["Doc values, points, stored fields, ..."]
-    SG2 --> INV2["Term dictionary và postings"]
+    SG2 --> INV2["Term dictionary and postings"]
 ```
 
-Sơ đồ giản lược cho hai primary shard; khi cấu hình replica, Elasticsearch còn duy trì bản sao của từng primary shard trên những shard copy riêng. Số primary shard được quyết định lúc tạo index, tùy phiên bản và cấu hình. Không nên mặc định mọi Elasticsearch index đều có hai shard.
+The diagram is simplified for two primary shards; when replicas are configured, Elasticsearch also maintains copies of each primary shard in separate shard copies. The number of primary shards is determined when creating an index, depending on version and configuration. Do not assume every Elasticsearch index has two shards.
 
-### Elasticsearch bổ sung điều gì ngoài Lucene?
+### What Does Elasticsearch Add on Top of Lucene?
 
-Lucene là **thư viện**: lập trình viên có thể nhúng trực tiếp vào ứng dụng Java để tạo, đọc và tìm kiếm một Lucene index. Thư viện này không tự cung cấp toàn bộ trải nghiệm cụm Elasticsearch gồm REST API, phân bổ shard, replica, cơ chế điều phối truy vấn trên nhiều node, quản trị cluster và các tính năng bảo mật.
+Lucene is a **library**: developers can embed it directly in a Java application to create, read, and search a Lucene index. On its own, the library does not provide the full Elasticsearch cluster experience—REST APIs, shard allocation, replicas, multi-node query coordination, cluster management, and security features.
 
-Elasticsearch cung cấp những khả năng đó bên trên Lucene. Vì vậy, phần lớn ứng dụng nghiệp vụ thao tác với Elasticsearch API thay vì trực tiếp quản lý `IndexWriter`, `DirectoryReader` hay `IndexSearcher`.
+Elasticsearch provides those capabilities on top of Lucene. Consequently, most business applications interact with the Elasticsearch API rather than managing `IndexWriter`, `DirectoryReader`, or `IndexSearcher` directly.
 
-> **Lưu ý thuật ngữ:** `index` trong Elasticsearch là tập hợp document logic được chia thành shard. Một **Lucene index** là cấu trúc tìm kiếm nằm trong *một* shard. Hai cách dùng từ “index” liên quan nhưng không cùng cấp độ.
+> **Terminology note:** An `index` in Elasticsearch is a logical collection of documents split into shards. A **Lucene index** is the search structure residing inside *one* shard. Both uses of the word “index” are related but operate at different levels.
 
-## 2. Vì sao cần chỉ mục đảo?
+## 2. Why Do We Need an Inverted Index?
 
-Giả sử hệ thống lưu ba tài liệu sau:
+Suppose a system stores the following three documents:
 
-| Document minh họa | Tiêu đề |
+| Sample Document | Title |
 |---|---|
 | D1 | Elasticsearch dùng Lucene |
 | D2 | Lucene tạo chỉ mục đảo |
 | D3 | Elasticsearch hỗ trợ tìm kiếm |
 
-Cách đơn giản nhất để tìm document chứa “Lucene” là đọc mọi document và kiểm tra chuỗi. Khi dữ liệu lớn, thao tác quét toàn bộ này thường tốn thời gian và I/O.
+The simplest way to find documents containing “Lucene” is to read every document and check the string. When data grows large, this full scan is typically expensive in time and I/O.
 
-Với chỉ mục đảo, công cụ lập chỉ mục phân tích nội dung thành những **term** có thể tra cứu. Giả sử analyzer trong ví dụ chỉ tách các từ và chuẩn hóa chữ thường, ta có bảng khái niệm:
+With an inverted index, the indexing engine analyzes content into searchable **terms**. Assuming the analyzer in this example only splits words and lowercases them, we get the conceptual table:
 
-| Term | Danh sách document chứa term (posting list) |
+| Term | Documents Containing Term (Posting List) |
 |---|---|
 | `elasticsearch` | D1, D3 |
 | `lucene` | D1, D2 |
@@ -71,144 +71,144 @@ Với chỉ mục đảo, công cụ lập chỉ mục phân tích nội dung th
 | `tìm` | D3 |
 | `kiếm` | D3 |
 
-Khi tìm term `lucene`, Lucene tra term dictionary, sau đó chỉ truy cập posting list tương ứng để tìm các document ứng viên. Khi truy vấn có nhiều term, Lucene có thể kết hợp các posting list theo toán tử và cấu trúc truy vấn. Khả năng này giảm rất nhiều công việc so với quét nội dung tất cả document trong các trường hợp tìm kiếm toàn văn điển hình.
+When searching for the term `lucene`, Lucene looks up the term dictionary and then accesses only the corresponding posting list to find candidate documents. When a query has multiple terms, Lucene can combine posting lists according to operators and query structure. This dramatically reduces work compared to scanning the contents of all documents in typical full-text search cases.
 
 ```mermaid
 flowchart LR
-    A["Document D1, D2, D3"] --> B["Analyzer: chuẩn hóa, tách token"]
-    B --> C["Các term theo field"]
+    A["Documents D1, D2, D3"] --> B["Analyzer: normalize, tokenize"]
+    B --> C["Terms per field"]
     C --> D["Term dictionary"]
     D --> P["Posting lists: term → document"]
-    Q["Truy vấn Lucene"] --> D
-    P --> R["Document ứng viên"]
-    R --> S["Chấm điểm / lọc / trả kết quả"]
+    Q["Lucene query"] --> D
+    P --> R["Candidate documents"]
+    R --> S["Score / filter / return results"]
 ```
 
-Bảng trên chỉ dùng ID dễ đọc để giải thích. **Document ID nội bộ của Lucene không phải trường `_id` của Elasticsearch.** ID nội bộ mang tính cục bộ trong segment, có thể thay đổi sau khi merge và không nên dùng làm khóa nghiệp vụ.
+The table above uses human-readable IDs for explanation. **Lucene's internal document ID is not Elasticsearch's `_id` field.** The internal ID is local to a segment, can change after merges, and must not be used as a business key.
 
-### Posting list thực tế lưu những gì?
+### What Does a Posting List Actually Store?
 
-Tùy cấu hình field và cách lập chỉ mục, mỗi posting có thể chứa:
+Depending on field configuration and indexing options, each posting can contain:
 
-- ID nội bộ của document đang có term.
-- **Term frequency**: số lần term xuất hiện trong field của document.
-- **Positions**: vị trí token, hữu ích cho phrase query và các truy vấn gần nhau.
-- **Offsets**: khoảng ký tự gốc, có thể hỗ trợ một số cách đánh dấu kết quả tìm kiếm.
+- The internal ID of the document containing the term.
+- **Term frequency:** how many times the term appears in that document's field.
+- **Positions:** token positions, useful for phrase queries and proximity queries.
+- **Offsets:** original character spans, which can support certain ways of highlighting search results.
 
-Các metadata này có chi phí lưu trữ. Không phải mọi field đều ghi đủ frequency, position hay offset; chính sách `index_options` và kiểu field ảnh hưởng dữ liệu được lưu.
+This metadata incurs storage overhead. Not every field records frequency, positions, and offsets; the `index_options` setting and field type govern what gets stored.
 
-Ví dụ, truy vấn “`lucene` và `elasticsearch`” có thể tìm giao của hai posting list để lấy D1. Truy vấn cụm từ “`dùng Lucene`” cần thêm thông tin vị trí, vì chỉ biết hai term cùng xuất hiện chưa đủ để khẳng định chúng đứng cạnh nhau.
+For example, the query “`lucene` and `elasticsearch`” can intersect two posting lists to retrieve D1. The phrase query “`dùng Lucene`” also needs position information, because knowing two terms co-occur is not enough to confirm they stand next to each other.
 
-## 3. Analyzer quyết định nội dung được lập chỉ mục
+## 3. Analyzers Determine What Gets Indexed
 
-Chỉ mục đảo chứa **term sau phân tích**, không nhất thiết chứa nguyên văn câu người dùng nhập. Trong Elasticsearch, field kiểu `text` thường đi qua analyzer; một analyzer có thể gồm:
+The inverted index stores **analyzed terms**, not necessarily the exact sentence a user typed. In Elasticsearch, `text` fields typically pass through an analyzer; an analyzer may consist of:
 
-1. **Character filter**: xử lý văn bản đầu vào trước khi tách token (nếu được cấu hình).
-2. **Tokenizer**: chia văn bản thành token.
-3. **Token filter**: chuẩn hóa hoặc biến đổi token, ví dụ lowercase, stopword hoặc stemming (tùy cấu hình).
+1. **Character filter:** preprocesses input text before tokenization (if configured).
+2. **Tokenizer:** splits text into tokens.
+3. **Token filter:** normalizes or transforms tokens, such as lowercasing, stopword removal, or stemming (depending on configuration).
 
-Ví dụ với analyzer đơn giản:
+Example with a simple analyzer:
 
 ```text
 Input:  "Searching with LUCENE"
 Tokens: ["searching", "with", "lucene"]
 ```
 
-Nếu có stemming filter phù hợp, `searching` có thể được biến đổi thành một dạng gốc khác. Kết quả cụ thể tùy analyzer đã dùng, nên không suy luận rằng mọi analyzer đều loại stopword hay stem từ.
+If an appropriate stemming filter is enabled, `searching` may be transformed into a different root form. Exact output depends on the analyzer used, so do not assume every analyzer strips stopwords or stems words.
 
-Với tiếng Việt, việc phân đoạn từ ghép, dấu thanh, đồng nghĩa và lỗi gõ cần thiết kế analyzer riêng theo nhu cầu. Không nên mặc định `standard` analyzer tự hiểu chính xác mọi từ ghép tiếng Việt.
+For Vietnamese, compound word segmentation, tone diacritics, synonyms, and typos require designing a custom analyzer tailored to requirements. Do not assume the `standard` analyzer accurately understands all Vietnamese compound words on its own.
 
-| Kiểu field | Cách dùng điển hình | Điểm cần chú ý |
+| Field Type | Typical Use | Key Points |
 |---|---|---|
-| `text` | Tên sản phẩm, mô tả, nội dung bài viết | Thường phân tích thành nhiều term; thích hợp cho `match` / `match_phrase` |
-| `keyword` | Mã hàng, trạng thái, loại hàng | Lập chỉ mục giá trị như một term chính xác (trừ khi có normalizer); hợp với `term`, lọc và aggregation |
-| `date` / `long` / `float` | Thời gian, số lượng, giá tiền | Dùng cách lập chỉ mục chuyên biệt phục vụ truy vấn số/khoảng |
-| `dense_vector` | Embedding phục vụ truy vấn tương đồng | Dựa vào cấu trúc tìm kiếm vector; không thể mô tả chỉ bằng posting list của văn bản |
+| `text` | Product names, descriptions, article bodies | Usually analyzed into multiple terms; suited for `match` / `match_phrase` |
+| `keyword` | Item codes, statuses, categories | Indexed as a single exact term (unless a normalizer is configured); suited for `term`, filtering, and aggregations |
+| `date` / `long` / `float` | Timestamps, quantities, prices | Uses specialized indexing structures for numeric/range queries |
+| `dense_vector` | Embeddings for similarity queries | Relies on vector search structures; cannot be represented solely by text posting lists |
 
-Một field có thể được định nghĩa thành **multi-field**: ví dụ `title` là `text` để tìm toàn văn và `title.keyword` là `keyword` để khớp nguyên chuỗi hoặc sắp xếp.
+A field can be defined as a **multi-field**: e.g., `title` as `text` for full-text search and `title.keyword` as `keyword` for whole-string matching or sorting.
 
-### Index-time analysis và search-time analysis
+### Index-Time Analysis and Search-Time Analysis
 
-Khi lập chỉ mục, analyzer biến giá trị field thành các term được lưu trong cấu trúc tìm kiếm. Khi chạy truy vấn `match`, Elasticsearch cũng phân tích chuỗi truy vấn theo analyzer được chọn cho search. Nếu hai phía không tương thích (ví dụ một phía bỏ dấu, một phía giữ dấu), kết quả có thể thiếu hoặc không như mong đợi.
+At index time, the analyzer turns field values into terms stored in search structures. When running a `match` query, Elasticsearch also analyzes the query string using the analyzer selected for search. If the two sides are incompatible (for example, one strips diacritics while the other preserves them), results may be missing or unexpected.
 
-Truy vấn `term` **không phân tích** giá trị truy vấn như `match`. Vì vậy, `term` thường phù hợp hơn với `keyword` hoặc với một term đã biết chính xác trong `text`; không dùng `term` để thay thế tùy tiện cho truy vấn toàn văn.
+A `term` query **does not analyze** the query value the way `match` does. Therefore, `term` is usually better suited for `keyword` fields or an already-known exact term inside `text`; do not use `term` arbitrarily as a substitute for full-text queries.
 
-## 4. Elasticsearch index → shard → Lucene index → segment
+## 4. Elasticsearch Index → Shard → Lucene Index → Segment
 
-Dữ liệu được Elasticsearch tổ chức theo nhiều tầng:
+Elasticsearch organizes data across multiple layers:
 
-1. **Elasticsearch index**: namespace logic cho document, mapping và các thiết lập liên quan.
-2. **Primary shard**: phân vùng dữ liệu của index, mỗi primary shard có một Lucene index bên dưới.
-3. **Replica shard**: bản sao của primary shard, giúp tăng khả năng sẵn sàng và có thể tham gia phục vụ truy vấn tìm kiếm.
-4. **Lucene segment**: đơn vị lưu trữ và tìm kiếm chủ yếu bên trong Lucene index. Mỗi segment có các cấu trúc riêng như term dictionary và postings.
+1. **Elasticsearch index:** logical namespace for documents, mappings, and related settings.
+2. **Primary shard:** data partition of the index; each primary shard has an underlying Lucene index.
+3. **Replica shard:** copy of a primary shard, improving availability and capable of serving search queries.
+4. **Lucene segment:** primary storage and search unit inside a Lucene index. Each segment has its own structures such as term dictionary and postings.
 
-Ví dụ, một index có 2 primary shard và 1 replica cho mỗi primary sẽ có **4 shard copy** (2 primary + 2 replica) khi tất cả bản sao đã được phân bổ. Mỗi copy có Lucene index của riêng nó. Replica giữ cùng dữ liệu logic nhưng chi tiết file/segment nội bộ không nhất thiết luôn giống tuyệt đối primary.
+For example, an index with 2 primary shards and 1 replica per primary will have **4 shard copies** (2 primaries + 2 replicas) when all copies are allocated. Each copy has its own Lucene index. Replicas hold the same logical data, though internal segment/file layouts do not necessarily remain identical to the primary at every instant.
 
-Elasticsearch thường dùng giá trị định tuyến (`routing`) để xác định primary shard của document. Trong tình huống mặc định, routing gắn với `_id`; nếu ứng dụng sử dụng custom routing, đường đi sẽ phụ thuộc giá trị đó. Một document không được “rải đều” vào mọi primary shard trong cùng index.
+Elasticsearch typically uses a `routing` value to determine a document's primary shard. By default, routing is tied to `_id`; if the application supplies custom routing, the path depends on that value. A single document is not “spread across” all primary shards in the same index.
 
-### Segment và tính chất gần thời gian thực
+### Segments and Near Real-Time Behavior
 
-Lucene tổ chức dữ liệu thành nhiều segment; segment đã được ghi thường có tính **bất biến** về nội dung chỉ mục. Document mới và các bản cập nhật tạo ra dữ liệu mới, còn bản cũ có thể được đánh dấu đã xóa rồi dọn trong quá trình merge.
+Lucene organizes data into multiple segments; once written, a segment is generally **immutable** in its indexed content. New documents and updates create new data, while old versions may be marked deleted and later reclaimed during merges.
 
-Với Elasticsearch, cần tách ba khái niệm:
+In Elasticsearch, three concepts must be kept distinct:
 
-| Hoạt động | Tác dụng | Điều không nên hiểu nhầm |
+| Operation | Effect | Common Misconception to Avoid |
 |---|---|---|
-| **Index request** | Ghi nhận thay đổi document theo cơ chế lưu trữ/nhật ký giao dịch của Elasticsearch | Thành công không luôn có nghĩa document đã xuất hiện ngay trong search |
-| **Refresh** | Mở khả năng tìm kiếm đối với các thay đổi mới, thường bằng cách công bố segment mới cho search | Không đồng nghĩa với một Lucene commit bền vững trên đĩa |
-| **Flush** | Liên quan tới việc commit Lucene và quản lý translog cho khả năng khôi phục | Không phải API cần gọi sau mỗi document để “bật” search |
-| **Merge** | Hợp nhất những segment phù hợp, dọn một phần dữ liệu đã xóa và giảm chi phí truy vấn | Không làm thay đổi ý nghĩa logic của kết quả tìm kiếm |
+| **Index request** | Records document changes according to Elasticsearch's storage/transaction log mechanism | Success does not always mean the document is immediately searchable |
+| **Refresh** | Opens search visibility for recent changes, typically by exposing new segments to search | Not equivalent to a durable Lucene commit on disk |
+| **Flush** | Involves Lucene commits and managing the translog for crash recovery | Not an API you call after every document to “enable” search |
+| **Merge** | Combines eligible segments, cleans up deleted data, and reduces query overhead | Does not alter the logical meaning of search results |
 
-Đây là lý do Elasticsearch được gọi là hệ thống **near real-time search**: có khoảng trễ giữa ghi nhận cập nhật và nhìn thấy cập nhật qua search. Chu kỳ refresh mặc định hoặc tự động có thể phụ thuộc tình trạng hoạt động và thiết lập của index; hãy kiểm tra `index.refresh_interval` trong môi trường thực tế thay vì giả định mọi index đều refresh liên tục theo một nhịp cố định.
+This is why Elasticsearch is called a **near real-time search** system: there is a delay between acknowledging an update and seeing that update in search. The default or automatic refresh cadence can depend on activity state and index settings; check `index.refresh_interval` in your actual environment rather than assuming every index refreshes continuously on a fixed beat.
 
-Khi bài thực hành cần thấy document ngay, có thể gọi refresh thủ công hoặc dùng lựa chọn phù hợp như `refresh=wait_for`. Trong hệ thống ghi nhiều, refresh ép buộc sau mỗi request thường làm tăng chi phí tạo segment và làm chậm indexing.
+When an exercise needs a document visible immediately, you can trigger a manual refresh or use an option such as `refresh=wait_for`. In write-heavy systems, forcing a refresh on every request typically increases segment creation overhead and slows indexing.
 
-## 5. Một truy vấn tìm kiếm đi qua các tầng như thế nào?
+## 5. How Does a Search Query Traverse the Layers?
 
-Giả sử ứng dụng gửi một `match` query tìm “Lucene index” ở trường `title`.
+Suppose an application sends a `match` query searching for “Lucene index” on the `title` field.
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng
+    participant A as Application
     participant E as Elasticsearch coordinating node
-    participant S as Các shard copy được chọn
-    participant L as Lucene trong từng shard
+    participant S as Selected shard copies
+    participant L as Lucene in each shard
 
     A->>E: GET /books/_search
-    E->>S: Phân phối truy vấn tới các shard liên quan
-    S->>L: Phân tích query và thực thi tìm kiếm
-    L-->>S: Top hits, score, metadata
-    S-->>E: Kết quả từng shard
-    E->>E: Kết hợp và sắp xếp kết quả
-    E-->>A: Hits và dữ liệu được yêu cầu
+    E->>S: Distribute query to relevant shards
+    S->>L: Analyze query and execute search
+    L-->>S: Top hits, scores, metadata
+    S-->>E: Per-shard results
+    E->>E: Merge and sort results
+    E-->>A: Hits and requested data
 ```
 
-Diễn biến chính:
+Main sequence:
 
-1. **Nhận truy vấn**: Elasticsearch đọc Query DSL, mapping và xác định các shard cần tham gia.
-2. **Thực thi trên shard**: Lucene phân tích chuỗi tìm kiếm khi loại truy vấn yêu cầu, tra cấu trúc chỉ mục của từng segment để tìm các document phù hợp, rồi áp dụng điều kiện và chấm điểm.
-3. **Tổng hợp kết quả**: Elasticsearch kết hợp top hits từ các shard, xử lý sắp xếp và các phần như aggregation nếu được yêu cầu.
-4. **Trả document**: hệ thống lấy dữ liệu cần trả về, thường từ `_source` nếu được lưu/bật và truy vấn yêu cầu nó.
+1. **Receive query:** Elasticsearch parses the Query DSL, mapping, and determines which shards must participate.
+2. **Execute on shards:** Lucene analyzes the search string when required by the query type, inspects each segment's index structures to find matching documents, and applies filters and scoring.
+3. **Aggregate results:** Elasticsearch merges top hits from the shards, handles sorting, and merges aggregations if requested.
+4. **Return documents:** the system retrieves requested payload fields, typically from `_source` if stored/enabled and requested by the query.
 
-Một truy vấn có thể chạy trên primary hoặc replica shard copy thích hợp. Không cần tìm đồng thời trên cả primary và mọi replica của cùng phân vùng dữ liệu vì những bản sao đó biểu diễn cùng tập document logic.
+A query can run on an appropriate primary or replica shard copy. It does not need to search both the primary and all replicas of the same data partition simultaneously because those copies represent the same logical document set.
 
-### Chấm điểm liên quan nằm ở đâu?
+### Where Does Relevance Scoring Happen?
 
-Lucene cung cấp các cơ chế tính điểm, trong đó **BM25** thường là thuật toán similarity mặc định của field `text` trong Elasticsearch nếu không cấu hình khác. Trực giác của BM25 gồm:
+Lucene provides scoring mechanisms, among which **BM25** is typically the default similarity algorithm for `text` fields in Elasticsearch unless configured otherwise. The intuition behind BM25 includes:
 
-- Term xuất hiện trong document có giúp document phù hợp với truy vấn.
-- Term xuất hiện trong ít document hơn có thể mang tính phân biệt cao hơn.
-- Tần suất term trong field và độ dài field ảnh hưởng điểm, nhưng không tuyến tính đơn giản.
+- Terms present in a document contribute to matching the query.
+- Terms appearing in fewer documents carry stronger distinguishing weight.
+- Term frequency within the field and field length affect the score, though not in a simple linear way.
 
-`_score` phản ánh cách truy vấn và similarity tính độ liên quan, không phải “số lần từ khóa xuất hiện”. Cấu trúc `bool.filter` dùng để giới hạn tập document nhưng thông thường không đóng góp vào relevance score; các clause thuộc `must` hoặc `should` có thể đóng góp tùy loại truy vấn.
+`_score` reflects how the query and similarity function evaluate relevance, not simply “how many times the keyword appeared”. `bool.filter` narrows the document set and normally does not contribute to relevance score; `must` or `should` clauses may contribute depending on the query type.
 
-Trong truy vấn phân tán, thống kê term thường được tính trong phạm vi shard ở pha tìm kiếm thông thường; vì vậy điểm số đôi khi khác với một chỉ mục hợp nhất toàn cục, nhất là khi dữ liệu giữa shard lệch nhiều. Đây là chi tiết hữu ích khi nghiên cứu relevance ở mức sâu.
+In distributed queries, term statistics are usually computed per shard during a normal search phase; thus scores can sometimes differ from a globally unified index, especially when data distribution across shards is skewed. This is a useful detail when studying relevance deeply.
 
-## 6. Thực hành nhỏ với Elasticsearch REST API
+## 6. Mini Practice with the Elasticsearch REST API
 
-Giả sử bạn đã có một Elasticsearch cluster chạy được và có quyền tạo index. Dùng Kibana Dev Tools hoặc HTTP client tương đương để thực hiện từng lệnh sau. Với hệ thống có xác thực, client cần cấu hình thông tin đăng nhập tương ứng.
+Assume you have a running Elasticsearch cluster and permissions to create indexes. Use Kibana Dev Tools or an equivalent HTTP client to run each command below. On clusters with authentication enabled, configure credentials accordingly.
 
-### Bước 1 — Tạo mapping phù hợp hai nhu cầu tìm kiếm
+### Step 1 — Create a Mapping Suited to Two Search Needs
 
 ```http
 PUT /books
@@ -234,13 +234,13 @@ PUT /books
 }
 ```
 
-- `title` được phân tích cho tìm kiếm toàn văn.
-- `title.keyword` giữ nguyên giá trị tiêu đề cho thao tác cần khớp hoặc sắp xếp nguyên chuỗi.
-- `category` là nhãn chính xác; `price` là số nguyên để lọc khoảng hoặc tổng hợp.
+- `title` is analyzed for full-text search.
+- `title.keyword` preserves the original title string for exact matching or sorting.
+- `category` is an exact label; `price` is an integer for range filtering or aggregation.
 
-Nếu index `books` đã tồn tại, lệnh `PUT /books` có thể báo lỗi vì không thể tạo lại index cùng tên; hãy dùng một tên thử nghiệm mới thay vì xóa dữ liệu đang dùng.
+If the `books` index already exists, `PUT /books` will return an error because an index with the same name cannot be recreated; use a new test name instead of deleting existing data.
 
-### Bước 2 — Ghi document
+### Step 2 — Write Documents
 
 ```http
 PUT /books/_doc/1
@@ -265,15 +265,15 @@ PUT /books/_doc/3
 }
 ```
 
-Nếu chạy lệnh nhiều lần với cùng `_id`, Elasticsearch sẽ ghi phiên bản document mới theo thao tác index; đây không phải thao tác thêm vô hạn các document có cùng ID.
+Running the command multiple times with the same `_id` writes a new version of the document via the index operation; it does not append an unlimited number of duplicate documents with the same ID.
 
-Để nhìn thấy kết quả ngay trong bài thực hành:
+To see the results immediately in this exercise:
 
 ```http
 POST /books/_refresh
 ```
 
-### Bước 3 — Quan sát analyzer tạo token nào
+### Step 3 — Observe Which Tokens the Analyzer Generates
 
 ```http
 GET /books/_analyze
@@ -283,9 +283,9 @@ GET /books/_analyze
 }
 ```
 
-Phản hồi có danh sách `tokens` với `token`, `start_offset`, `end_offset`, `position`, ... Kết quả phụ thuộc analyzer thực tế của `title`; đây là cách kiểm chứng thay vì tự dự đoán việc tách từ tiếng Việt.
+The response contains a `tokens` list with `token`, `start_offset`, `end_offset`, `position`, etc. The output depends on `title`'s actual analyzer; this is how you verify behavior rather than guessing Vietnamese tokenization.
 
-### Bước 4 — Tìm toàn văn bằng `match`
+### Step 4 — Full-Text Search Using `match`
 
 ```http
 GET /books/_search
@@ -299,9 +299,9 @@ GET /books/_search
 }
 ```
 
-Document `1` là ứng viên phù hợp nếu analyzer tạo term tương ứng. Kết quả trả về bao gồm `hits`, `_id`, `_score` và phần dữ liệu được yêu cầu. Thứ tự phụ thuộc truy vấn, dữ liệu và cách chấm điểm; không nên coi một số `_score` cụ thể là kết quả cố định.
+Document `1` is a matching candidate if the analyzer produces the corresponding term. The response includes `hits`, `_id`, `_score`, and the requested fields. Ordering depends on the query, data, and scoring; do not treat a specific `_score` value as a fixed result.
 
-### Bước 5 — Lọc chính xác bằng `term`
+### Step 5 — Exact Filtering Using `term`
 
 ```http
 GET /books/_search
@@ -317,9 +317,9 @@ GET /books/_search
 }
 ```
 
-Điều kiện `category = search` khớp trên field `keyword`, còn điều kiện giá dùng khả năng truy vấn số. Cả document `1` và `2` thỏa các điều kiện của dữ liệu ví dụ. Query này chủ yếu lọc, không cần chấm điểm mức độ phù hợp từ khóa.
+The `category = search` condition matches on the `keyword` field, while the price condition uses numeric query capabilities. Both documents `1` and `2` satisfy the conditions in the sample data. This query primarily filters and does not need keyword relevance scoring.
 
-### Bước 6 — Tìm toàn văn kết hợp lọc
+### Step 6 — Combining Full-Text Search with Filtering
 
 ```http
 GET /books/_search
@@ -337,84 +337,84 @@ GET /books/_search
 }
 ```
 
-Với dữ liệu trên, document `2` phù hợp vì tiêu đề chứa term cần tìm sau khi được phân tích và category khớp. `must` tham gia xác định document và có thể đóng góp `_score`; `filter` giới hạn kết quả mà không chấm điểm theo term.
+With the data above, document `2` matches because the title contains the target term after analysis and the category matches. `must` participates in matching documents and can contribute to `_score`; `filter` narrows results without term-based scoring.
 
-### Bước 7 — Quan sát shard
+### Step 7 — Inspect Shards
 
 ```http
 GET /_cat/shards/books?v=true
 ```
 
-Bảng kết quả cho biết các shard copy, vai trò primary/replica và node phân bổ. Số hàng phụ thuộc cấu hình và trạng thái cluster của bạn. Đây là cách nối khái niệm “Elasticsearch index” với những đơn vị Lucene thực thi truy vấn.
+The output table lists shard copies, primary/replica roles, and assigned nodes. The number of rows depends on your cluster configuration and state. This connects the logical concept of an “Elasticsearch index” to the Lucene units executing queries.
 
-> **Gợi ý thực hành:** Đối chiếu `match` trên `title` với `term` trên `title.keyword` và thử thay đổi chữ hoa/thường trong truy vấn. Hãy giải thích khác biệt bằng analyzer/normalizer thay vì coi đó là lỗi tìm kiếm.
+> **Practice tip:** Compare `match` on `title` with `term` on `title.keyword` and try varying uppercase/lowercase in the query. Explain the difference using analyzers/normalizers rather than treating it as a search bug.
 
-## 7. Không phải mọi thao tác đều dựa vào chỉ mục đảo
+## 7. Not Every Operation Relies on the Inverted Index
 
-Gọi Elasticsearch là “cơ sở dữ liệu dùng inverted index” chỉ đúng như một mô tả sơ bộ. Các cấu trúc hỗ trợ những nhu cầu khác nhau:
+Calling Elasticsearch “a database that uses an inverted index” is only accurate as a rough summary. Different structures support different needs:
 
-| Nhu cầu | Cấu trúc hoặc cơ chế liên quan | Ý nghĩa |
+| Need | Related Structure or Mechanism | Meaning |
 |---|---|---|
-| Tìm từ và cụm từ trong `text` | Term dictionary, posting lists, positions của Lucene | Tìm các document có term phù hợp và tính relevance |
-| Lọc chính xác `keyword` | Chỉ mục các term của field | Tìm theo giá trị định danh, loại hoặc trạng thái |
-| Truy vấn khoảng trên số, ngày tháng, tọa độ | Cấu trúc dạng point/BKD tree cùng cơ chế liên quan | Hỗ trợ tìm kiếm theo khoảng và không gian hiệu quả |
-| Sắp xếp, tính toán aggregation | `doc_values` và các cơ chế aggregation | Đọc giá trị theo document/column, thuận lợi cho thống kê |
-| Trả lại nội dung document | `_source` hoặc các trường được lưu và cơ chế truy xuất thích hợp | Cung cấp nội dung phục vụ hiển thị hoặc xử lý tiếp |
-| Tìm kiếm vector gần đúng | Vector index/đồ thị lân cận, tùy phiên bản, cấu hình và kiểu truy vấn | Tìm embedding tương đồng theo metric đã chọn |
+| Word and phrase search in `text` | Lucene term dictionary, posting lists, positions | Finds documents with matching terms and computes relevance |
+| Exact filtering on `keyword` | Field term index | Searches by identifier, category, or status values |
+| Range queries on numbers, dates, coordinates | Point/BKD tree structures and related mechanisms | Enables efficient range and spatial search |
+| Sorting and aggregation computation | `doc_values` and aggregation engines | Reads values per document/column, suited for statistics |
+| Returning document content | `_source` or stored fields and retrieval mechanisms | Supplies content for display or downstream processing |
+| Approximate vector search | Vector indexes/neighborhood graphs, depending on version, config, and query type | Finds similar embeddings under a chosen distance metric |
 
-**Doc values** thường là cấu trúc theo cột, thích hợp cho sort và aggregation; chúng có mục đích khác với posting list dạng “term → document”. Một field có thể dùng nhiều cấu trúc song song, tùy mapping và tính năng.
+**Doc values** are generally column-oriented structures suited for sorting and aggregations; they serve a different purpose than posting lists mapping “term → document”. A single field can use multiple structures in parallel depending on mapping and features.
 
-Tương tự, **vector search** trong Elasticsearch vẫn được thực thi dựa trên Lucene và những thành phần Elasticsearch liên quan, nhưng cơ chế tìm hàng xóm gần trong không gian vector khác với việc tìm posting list chứa một từ khóa.
+Similarly, **vector search** in Elasticsearch still executes atop Lucene and related Elasticsearch components, but nearest-neighbor search in vector space differs from looking up a posting list containing a keyword.
 
-## 8. Quyết định thiết kế nào ảnh hưởng hiệu quả tìm kiếm?
+## 8. Which Design Decisions Affect Search Effectiveness?
 
-### Chọn mapping trước khi nạp dữ liệu
+### Choose Mappings Before Ingesting Data
 
-Hãy xác định field nào để tìm toàn văn (`text`), field nào để lọc/nhóm (`keyword`), field nào là số/ngày tháng và có cần vector hay không. Nếu đổi loại dữ liệu hoặc analyzer lúc index đã có document, bạn có thể cần tạo index mới và **reindex** để xây dựng lại cấu trúc phù hợp; thay mapping không tự động viết lại toàn bộ dữ liệu đã được phân tích trước đó.
+Decide which fields are for full-text search (`text`), which are for filtering/grouping (`keyword`), which are numbers/dates, and whether vectors are needed. If you change a data type or analyzer after documents already exist in an index, you may need to create a new index and **reindex** to rebuild the appropriate structures; updating a mapping does not automatically rewrite previously analyzed data.
 
-### Chọn analyzer từ hành vi tìm kiếm mong muốn
+### Choose Analyzers from Desired Search Behavior
 
-Đối với dữ liệu tiếng Việt, cần thử các truy vấn thực tế: có dấu/không dấu, tên riêng, từ ghép, viết tắt, ký hiệu kỹ thuật. Dùng `_analyze` và test chất lượng tìm kiếm trên bộ dữ liệu đại diện trước khi chốt analyzer. Analyzer mạnh hơn không mặc nhiên có chất lượng cao hơn; mỗi quy tắc có thể làm tăng recall nhưng giảm precision.
+For Vietnamese data, test real queries: with/without diacritics, proper nouns, compound words, abbreviations, and technical symbols. Use `_analyze` and evaluate search quality on a representative dataset before finalizing an analyzer. A more aggressive analyzer does not automatically yield higher quality; each rule can increase recall while lowering precision.
 
-### Hiểu giá của shard và segment
+### Understand the Cost of Shards and Segments
 
-- Nhiều primary shard cho phép phân tán dữ liệu và tính toán, nhưng tăng chi phí quản lý và phối hợp.
-- Quá nhiều shard nhỏ hoặc segment nhỏ có thể tăng chi phí tài nguyên và độ trễ tìm kiếm.
-- Replica cải thiện tính sẵn sàng và có thể tăng năng lực phục vụ truy vấn; đồng thời tiêu tốn lưu trữ và tài nguyên để duy trì dữ liệu.
-- Refresh quá thường xuyên có thể làm tăng chi phí indexing và số segment cần xử lý.
+- More primary shards allow distributing data and computation, but increase management and coordination overhead.
+- Too many small shards or small segments can raise resource consumption and search latency.
+- Replicas improve availability and can add query capacity; at the same time they consume storage and resources to maintain data.
+- Refreshing too frequently can increase indexing overhead and the number of segments to search.
 
-Không có một số shard “chuẩn” cho mọi index. Quyết định nên dựa vào dung lượng, tốc độ ghi/đọc, số node, mục tiêu độ trễ và kết quả đo tải.
+There is no single “standard” shard count for every index. Decisions should be based on storage size, read/write rates, node count, latency targets, and load measurements.
 
-### Đo thay vì phỏng đoán
+### Measure Rather Than Guess
 
-Khi kết quả chậm hoặc thiếu chính xác, bắt đầu bằng việc xem mapping, analyzer, Query DSL và số shard. Sau đó có thể dùng `profile` API để khảo sát chi phí thực thi truy vấn, cùng metrics về shard, segment, heap và I/O. Chỉ mục đảo thường giúp giảm công việc tìm term, nhưng query vẫn có thể chậm vì kết hợp nhiều điều kiện, lấy `_source`, sort/aggregation nặng hoặc phân tán trên quá nhiều shard.
+When results are slow or inaccurate, start by inspecting mappings, analyzers, Query DSL, and shard counts. You can then use the `profile` API to inspect query execution cost, alongside metrics for shards, segments, heap, and I/O. The inverted index typically reduces term lookup work, yet queries can still be slow due to combining many clauses, fetching large `_source`, heavy sorting/aggregations, or fanning out across too many shards.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Statement | Accurate Understanding |
 |---|---|
-| “Elasticsearch và Lucene là hai sản phẩm tìm kiếm độc lập, cạnh tranh trực tiếp ở cùng một tầng.” | Elasticsearch sử dụng Lucene bên trong; Elasticsearch thêm API, phân tán và vận hành cluster. |
-| “Một Elasticsearch index tương ứng một Lucene index.” | Một **shard copy** có Lucene index; một Elasticsearch index có thể gồm nhiều primary và replica shard copy. |
-| “Chỉ mục đảo lưu nguyên cả câu để tìm chuỗi.” | Nó tổ chức term đã lập chỉ mục và posting lists; analyzer quyết định term nào được tạo. |
-| “`_id` là ID được ghi trong posting list của Lucene.” | Lucene dùng document ID nội bộ theo segment; `_id` là định danh logic ở tầng Elasticsearch. |
-| “Ghi thành công thì luôn search thấy ngay.” | Có độ trễ refresh; cần phân biệt khả năng tìm thấy qua search với xác nhận ghi. |
-| “Mọi kiểu tìm kiếm đều dùng posting list.” | Truy vấn số/khoảng, aggregation và vector sử dụng thêm các cấu trúc chuyên biệt. |
-| “`match` và `term` tương đương.” | `match` phân tích text theo cơ chế truy vấn; `term` tìm đúng giá trị term được cung cấp. |
-| “BM25 chỉ đếm từ xuất hiện bao nhiêu lần.” | Điểm liên quan còn phụ thuộc mức phổ biến term, độ dài field và thiết lập similarity. |
+| “Elasticsearch and Lucene are two independent search products competing at the same layer.” | Elasticsearch uses Lucene internally; Elasticsearch adds APIs, distribution, and cluster operations. |
+| “One Elasticsearch index equals one Lucene index.” | One **shard copy** has one Lucene index; an Elasticsearch index can consist of multiple primary and replica shard copies. |
+| “The inverted index stores whole sentences for string matching.” | It organizes indexed terms and posting lists; the analyzer decides which terms are produced. |
+| “`_id` is the ID stored in Lucene's posting lists.” | Lucene uses segment-local internal document IDs; `_id` is a logical identifier at the Elasticsearch layer. |
+| “A successful write is always immediately searchable.” | There is refresh lag; distinguish search visibility from write acknowledgment. |
+| “All search types use posting lists.” | Numeric/range queries, aggregations, and vector search use additional specialized structures. |
+| “`match` and `term` are equivalent.” | `match` analyzes text according to query analysis; `term` searches for the exact term value provided. |
+| “BM25 only counts how many times a word appears.” | Relevance scores also depend on term rarity, field length, and similarity settings. |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Vì sao không thể nói Lucene và inverted index là cùng một khái niệm?
-2. Nếu index có 3 primary shard, 1 replica cho mỗi primary và đủ node phân bổ, sẽ có bao nhiêu shard copy? Có bao nhiêu Lucene index trong các shard copy này?
-3. Khi query `match` không tìm thấy một tên sản phẩm tiếng Việt, bạn sẽ kiểm tra analyzer ở thời điểm nào và bằng công cụ nào?
-4. Vì sao `term` trên `category: keyword` phù hợp để lọc, còn `match` trên `title: text` phù hợp hơn để tìm kiếm toàn văn?
-5. Refresh khác flush ở điểm nào? Vì sao gọi refresh sau mọi lần ghi thường không có lợi?
-6. Khi cần sort theo giá, dữ liệu từ posting list của `title` có đủ không? Cấu trúc nào có thể hỗ trợ việc sort?
+1. Why can we not say Lucene and the inverted index are the same concept?
+2. If an index has 3 primary shards, 1 replica per primary, and enough nodes for allocation, how many shard copies will exist? How many Lucene indexes are in those shard copies?
+3. When a `match` query fails to find a Vietnamese product name, at what stages should you inspect the analyzer and with what tool?
+4. Why is `term` on `category: keyword` suitable for filtering, whereas `match` on `title: text` is more suitable for full-text search?
+5. How does refresh differ from flush? Why is calling refresh after every write usually disadvantageous?
+6. When sorting by price, is the data in `title`'s posting list sufficient? Which structure can support sorting?
 
-**Đáp án gợi ý:** (1) Lucene là thư viện tìm kiếm, inverted index chỉ là một cấu trúc dữ liệu; (2) 6 shard copy, tương ứng 6 Lucene index nếu tất cả copy đều được phân bổ; (3) kiểm tra cả index-time và search-time analyzer bằng `_analyze`; (4) do cách phân tích term và mục đích của từng kiểu field; (5) refresh giúp dữ liệu nhìn thấy qua search, flush liên quan commit/translog; (6) không, có thể cần `doc_values` trên field số `price`.
+**Suggested answers:** (1) Lucene is a search library, while the inverted index is just one data structure; (2) 6 shard copies, corresponding to 6 Lucene indexes if all copies are allocated; (3) inspect both index-time and search-time analyzers using `_analyze`; (4) because of term analysis and the purpose of each field type; (5) refresh makes data visible to search, while flush relates to commits/translog; (6) no, `doc_values` on the numeric `price` field may be needed.
 
-## 11. Ghi nhớ để học phần tiếp theo
+## 11. Takeaways for Upcoming Lessons
 
-Đường đi cốt lõi của tìm kiếm toàn văn là **document → mapping/analyzer → term → chỉ mục đảo trong Lucene segment → truy vấn tại shard → Elasticsearch hợp nhất kết quả**. Nắm đường đi này giúp bạn lý giải được vì sao thay analyzer phải cân nhắc reindex, vì sao shard và refresh ảnh hưởng hiệu năng, và vì sao relevance khác với lọc chính xác.
+The core pipeline of full-text search is **document → mapping/analyzer → terms → inverted index in Lucene segments → per-shard query → Elasticsearch result merge**. Grasping this pipeline lets you explain why changing an analyzer calls for reindexing, why shards and refreshes affect performance, and why relevance differs from exact filtering.
 
-Ở các bài tiếp theo, hãy dùng mô hình này khi học **mapping và analyzer**, **Query DSL và BM25**, **aggregation/doc values**, **vector search** và **quản trị shard/replica**. Khi tích hợp Java hoặc Spring Data Elasticsearch, ứng dụng sẽ gọi các API ở tầng Elasticsearch; những cơ chế Lucene ở bên dưới vẫn quyết định phần lớn khả năng tìm kiếm và chi phí thực thi.
+In upcoming lessons, apply this model when learning **mappings and analyzers**, **Query DSL and BM25**, **aggregations/doc values**, **vector search**, and **shard/replica management**. When integrating with Java or Spring Data Elasticsearch, your application calls APIs at the Elasticsearch layer; the underlying Lucene mechanics still govern most search capabilities and execution costs.

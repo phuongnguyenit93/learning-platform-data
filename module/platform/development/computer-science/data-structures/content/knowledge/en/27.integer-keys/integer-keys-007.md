@@ -1,118 +1,118 @@
-# Cây van Emde Boas và phân rã miền khóa đệ quy
+# van Emde Boas Trees and Recursive Universe Decomposition
 
-**Cây van Emde Boas** (*vEB tree*) là cấu trúc dữ liệu có thứ tự dành cho khóa số nguyên trong một miền hữu hạn. Với miền khóa \(U=\{0,\ldots,2^w-1\}\), vEB tree hỗ trợ membership, predecessor, successor, insert và delete trong \(O(\log\log U)=O(\log w)\) thời gian. Cấu trúc đạt tốc độ này bằng cách chia biểu diễn bit của khóa thành hai phần, rồi đệ quy trên các miền có kích thước gần căn bậc hai.
+A **van Emde Boas tree** (*vEB tree*) is an ordered data structure for integer keys in a finite universe. For a key universe \(U=\{0,\ldots,2^w-1\}\), a vEB tree supports membership, predecessor, successor, insert, and delete in \(O(\log\log U)=O(\log w)\) time. It achieves this speed by splitting the key's bit representation into two halves and recursing on universes of roughly square-root size.
 
-Ở mỗi node vEB, miền khóa được chia thành nhiều **cluster**. Phần bit cao xác định cluster nào chứa khóa; phần bit thấp xác định vị trí bên trong cluster. Một cấu trúc **summary** lại lưu những cluster nào đang không rỗng. Khi tìm predecessor hoặc successor, cây kiểm tra phần còn lại trong cluster hiện tại; nếu không có, nó hỏi summary để tìm cluster lân cận tiếp theo.
+At each vEB node, the key universe is partitioned into **clusters**. The high bits determine which cluster holds a key; the low bits determine the position within that cluster. A **summary** structure tracks which clusters are currently non-empty. When searching for a predecessor or successor, the tree checks the remainder of the current cluster; if none is found, it queries `summary` to locate the next adjacent non-empty cluster.
 
-Đánh đổi quan trọng là vEB tree có không gian \(O(U)\), phụ thuộc vào toàn bộ miền khóa chứ không chỉ số phần tử đang lưu. Vì vậy, nó rất nhanh khi miền số nguyên đủ nhỏ, nhưng có thể lãng phí bộ nhớ nếu miền rộng và dữ liệu thưa. X-fast trie và y-fast trie là các hướng tiếp cận khác cho miền số nguyên rộng, đặc biệt y-fast trie giảm bộ nhớ xuống \(O(n)\) kỳ vọng.
+An important trade-off is that a vEB tree uses \(O(U)\) space, depending on the entire key universe rather than only the number of stored elements. Hence, it is very fast when the integer universe is small enough, yet can waste memory if the universe is wide and data is sparse. X-fast tries and y-fast tries are alternative approaches for wide integer universes, with y-fast tries reducing space to \(O(n)\) expected.
 
-Bài thuộc chương **Khóa số nguyên** của học phần cấu trúc dữ liệu. Ta sẽ phân rã miền khóa bằng bit cao/thấp, hiểu cluster và summary, lần theo truy vấn predecessor/successor, xây dựng insert/delete, phân tích thời gian và bộ nhớ, rồi so sánh với các cấu trúc khóa số nguyên khác.
+This lesson belongs to the **Integer Keys** chapter of the data structures course. We will decompose the key universe into high/low bits, understand clusters and summary, trace predecessor/successor queries, construct insert/delete, analyze time and space, and compare against other integer-key structures.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định miền khóa \(U=2^w\) và vai trò của độ rộng bit w.
-- Giải thích cách phân rã khóa thành phần cao và phần thấp.
-- Tính high(x), low(x) và index(high, low).
-- Mô tả cluster và summary trong một node vEB.
-- Giải thích vì sao đệ quy trên căn bậc hai tạo ra \(O(\log\log U)\) mức.
-- Mô tả cách tìm minimum, maximum, membership, predecessor và successor.
-- Trình bày ý tưởng insert/delete và lý do cần lưu min/max ở mỗi node.
-- Phân tích không gian \(O(U)\) và đánh đổi khi dữ liệu thưa.
-- Nhận biết cách xử lý miền không phải lũy thừa hai và khóa có dấu.
-- So sánh vEB tree với balanced BST, x-fast trie và y-fast trie.
+- Define the key universe \(U=2^w\) and the role of bit width w.
+- Explain how keys are decomposed into high and low parts.
+- Compute `high(x)`, `low(x)`, and `index(high, low)`.
+- Describe clusters and summary inside a vEB node.
+- Explain why square-root recursion produces \(O(\log\log U)\) levels.
+- Describe how to find minimum, maximum, membership, predecessor, and successor.
+- Present the insert/delete logic and why `min`/`max` are stored at each node.
+- Analyze \(O(U)\) space and trade-offs on sparse data.
+- Recognize how to handle non-power-of-two universes and signed keys.
+- Compare vEB trees with balanced BSTs, x-fast tries, and y-fast tries.
 
-## 1. Bài toán predecessor và successor trên khóa số nguyên
+## 1. The Predecessor and Successor Problem on Integer Keys
 
-Cho một tập khóa nguyên phân biệt S nằm trong miền hữu hạn. Các truy vấn có thứ tự thường gặp là:
+Given a set S of distinct integer keys from a finite universe, common ordered queries include:
 
-- **Membership:** x có nằm trong S không?
-- **Minimum/maximum:** khóa nhỏ nhất/lớn nhất hiện có.
-- **Successor(x):** khóa nhỏ nhất trong S lớn hơn x.
-- **Predecessor(x):** khóa lớn nhất trong S nhỏ hơn x.
-- **Insert/Delete:** thêm hoặc xóa một khóa.
+- **Membership:** Is x in S?
+- **Minimum/maximum:** The smallest/largest key currently present.
+- **Successor(x):** The smallest key in S greater than x.
+- **Predecessor(x):** The largest key in S less than x.
+- **Insert/Delete:** Add or remove a key.
 
-Balanced BST hỗ trợ các thao tác này trong \(O(\log n)\), với n là số khóa đang lưu. Nhưng khi khóa thuộc miền hữu hạn có độ rộng bit w, ta có thể khai thác trực tiếp cấu trúc nhị phân của khóa để đạt \(O(\log w)\), tương đương \(O(\log\log U)\).
+Balanced BSTs support these operations in \(O(\log n)\), where n is the number of stored keys. However, when keys belong to a finite universe of bit width w, we can exploit the binary structure of keys directly to reach \(O(\log w)\), equivalent to \(O(\log\log U)\).
 
-Vì \(w=\log_2 U\), khi U rất lớn, \(\log w\) có thể nhỏ hơn đáng kể so với \(\log n\). Ví dụ với miền 32-bit, w=32 nên số mức đệ quy chỉ khoảng \(\log_2 32=5\). Tuy nhiên, tốc độ này đi kèm chi phí bộ nhớ phụ thuộc U.
+Since \(w=\log_2 U\), when U is very large, \(\log w\) can be substantially smaller than \(\log n\). For example, with a 32-bit universe, w=32 so the recursion depth is only about \(\log_2 32=5\). However, this speed comes with space overhead tied to U.
 
-### Quy ước truy vấn
+### Query Conventions
 
-Trong bài này:
+In this lesson:
 
-- successor(x) là phần tử **lớn hơn nghiêm ngặt** x.
-- predecessor(x) là phần tử **nhỏ hơn nghiêm ngặt** x.
-- Nếu không tồn tại phần tử phù hợp, kết quả là `None`.
-- Tập S không chứa khóa trùng.
+- `successor(x)` is **strictly greater than** x.
+- `predecessor(x)` is **strictly less than** x.
+- If no matching element exists, the result is `None`.
+- Set S contains no duplicate keys.
 
-Một số thư viện định nghĩa successor/predecessor theo kiểu inclusive (có thể trả lại chính x nếu x tồn tại). Khi triển khai, cần ghi rõ quy ước và xử lý bằng membership trước khi gọi truy vấn strict.
+Some libraries define inclusive successor/predecessor (which may return x itself if x exists). When implementing, state the convention clearly and handle it with a membership check before calling strict queries.
 
-## 2. Miền khóa và độ rộng bit
+## 2. Key Universe and Bit Width
 
-vEB tree cổ điển thường giả định miền khóa là:
+Classical vEB trees usually assume a key universe of:
 
 \[
 U=\{0,1,\ldots,2^w-1\}.
 \]
 
-Có \(2^w\) khóa có thể có và mỗi khóa được biểu diễn bằng đúng w bit. Ví dụ w=4 thì U={0,...,15}; w=8 thì U={0,...,255}.
+There are \(2^w\) possible keys, each represented in exactly w bits. For instance, w=4 gives U={0,...,15}; w=8 gives U={0,...,255}.
 
-Nếu khóa nằm trong đoạn [L,H], ta ánh xạ bằng offset:
+If keys lie in the interval [L,H], map them using an offset:
 
 \[
 x'=x-L,\qquad U'=H-L+1.
 \]
 
-Chọn w sao cho:
+Choose w such that:
 
 \[
 w=\lceil\log_2 U'\rceil.
 \]
 
-Miền vEB được đệm thành \(0,\ldots,2^w-1\); các giá trị offset từ U' đến \(2^w-1\) không hợp lệ đối với ứng dụng và phải bị từ chối. Cần tính offset và U' bằng kiểu đủ rộng để tránh tràn số.
+The vEB universe is padded to \(0,\ldots,2^w-1\); offset values from U' to \(2^w-1\) are invalid for the application and must be rejected. Compute offset and U' in a sufficiently wide type to avoid overflow.
 
-### Ví dụ
+### Example
 
-Miền khóa [100, 129] có U'=30 giá trị. Ta cần w=5 vì \(2^4<30\le2^5\). Ánh xạ khóa 117 thành:
+The key universe [100, 129] has U'=30 values. We need w=5 because \(2^4<30\le2^5\). Key 117 maps to:
 
 \[
 x'=117-100=17=10001_2.
 \]
 
-vEB tree xử lý giá trị 17 trong miền 5-bit; lớp bao ngoài vẫn phải đảm bảo chỉ nhận các khóa từ 100 đến 129.
+The vEB tree processes value 17 in a 5-bit universe; the outer wrapper must still ensure only keys from 100 to 129 are accepted.
 
-### Khóa có dấu
+### Signed Keys
 
-Nếu khóa là số nguyên có dấu trong một miền cố định, có thể chuyển thứ tự khóa sang một miền không dấu bằng offset hoặc phép biến đổi bit dấu phù hợp. Không được đơn giản ép số âm sang unsigned mà bỏ qua quy tắc chuyển đổi, vì thứ tự số học có thể không còn tương ứng với thứ tự unsigned. Một cách dễ kiểm soát là trừ L bằng kiểu rộng, kiểm tra miền, rồi mới chuyển thành số không dấu w-bit.
+If keys are signed integers in a fixed range, shift or transform key ordering into an unsigned universe via a suitable offset or sign-bit transformation. Do not blindly cast negative numbers to unsigned while ignoring transformation rules, because arithmetic order may no longer match unsigned order. A straightforward, controllable approach is subtracting L in a wide type, checking bounds, and then converting to a w-bit unsigned integer.
 
-## 3. Phân rã khóa thành phần cao và phần thấp
+## 3. Decomposing Keys into High and Low Parts
 
-Giả sử miền có \(U=2^w\) giá trị. Chia w bit thành hai nhóm:
+Suppose the universe has \(U=2^w\) values. Split w bits into two groups:
 
-- Phần cao (high): xác định cluster.
-- Phần thấp (low): xác định vị trí trong cluster.
+- High part (high): identifies the cluster.
+- Low part (low): identifies the position within the cluster.
 
-Khi w chẵn, mỗi phần có w/2 bit. Khi w lẻ, chia thành hai độ rộng gần nhau. Đặt:
+When w is even, each part has w/2 bits. When w is odd, split into two nearly equal widths. Let:
 
 \[
 lowerBits=\lfloor w/2\rfloor,\qquad
 upperBits=\lceil w/2\rceil.
 \]
 
-Kích thước cluster:
+Cluster size:
 
 \[
 lowerSize=2^{lowerBits},
 \]
 
-số cluster:
+number of clusters:
 
 \[
 upperSize=2^{upperBits}.
 \]
 
-Với khóa x:
+For key x:
 
 \[
 high(x)=\left\lfloor\frac{x}{lowerSize}\right\rfloor,
@@ -120,32 +120,32 @@ high(x)=\left\lfloor\frac{x}{lowerSize}\right\rfloor,
 low(x)=x\bmod lowerSize.
 \]
 
-Ghép ngược:
+Reconstructing the key:
 
 \[
 index(h,l)=h\cdot lowerSize+l.
 \]
 
-Như vậy, x được biểu diễn duy nhất bởi cặp (high(x), low(x)).
+Thus, x is uniquely represented by the pair `(high(x), low(x))`.
 
-### Ví dụ U=16
+### Example U=16
 
-Với w=4, ta chia 2 bit cao và 2 bit thấp. Có 4 cluster, mỗi cluster chứa 4 giá trị:
+With w=4, split into 2 high bits and 2 low bits. There are 4 clusters, each holding 4 values:
 
-| x | Nhị phân | high(x) | low(x) |
+| x | Binary | high(x) | low(x) |
 |---:|---|---:|---:|
 | 2 | 0010 | 0 | 2 |
 | 5 | 0101 | 1 | 1 |
 | 9 | 1001 | 2 | 1 |
 | 14 | 1110 | 3 | 2 |
 
-Ví dụ x=11 có nhị phân 1011:
+For example, x=11 has binary `1011`:
 
 \[
-high(11)=11_2=2,\qquad low(11)=11_2=3.
+high(11)=10_2=2,\qquad low(11)=11_2=3.
 \]
 
-Do đó x=11 nằm ở cluster 2, vị trí 3; \(index(2,3)=2\cdot4+3=11\).
+Therefore, x=11 lies in cluster 2, position 3; \(index(2,3)=2\cdot4+3=11\).
 
 ~~~text
 U = 16, lowerSize = 4, upperSize = 4
@@ -158,7 +158,7 @@ Cluster 3: 12 13 14 15
 x = 11 -> high = 2, low = 3
 ~~~
 
-Hàm Python nhỏ sau minh họa phép phân rã và ghép khóa. Nó chỉ thực hiện ánh xạ số học; cấu trúc cluster và summary được xây dựng ở các phần tiếp theo.
+The small Python functions below illustrate key splitting and joining. They perform only arithmetic mapping; cluster and summary structures are built in subsequent sections.
 
 ~~~python
 def split_key(key, width):
@@ -187,27 +187,27 @@ assert (high, low) == (2, 3)
 assert join_key(high, low, upper_size, lower_size) == 11
 ~~~
 
-## 4. Cấu trúc của một node vEB
+## 4. Structure of a vEB Node
 
-Một node vEB quản lý một miền có kích thước u là lũy thừa hai. Nó lưu:
+A vEB node manages a universe of power-of-two size u. It stores:
 
-- `min`: khóa nhỏ nhất trong node.
-- `max`: khóa lớn nhất trong node.
-- `summary`: một vEB tree có miền `upperSize`, lưu chỉ số các cluster đang không rỗng.
-- `clusters`: các vEB tree con, mỗi cây quản lý miền `lowerSize`.
+- `min`: the smallest key in the node.
+- `max`: the largest key in the node.
+- `summary`: a vEB tree with universe `upperSize`, storing indices of currently non-empty clusters.
+- `clusters`: child vEB trees, each managing universe `lowerSize`.
 
-`min` được lưu trực tiếp ở node thay vì nằm trong cluster. Đây là tối ưu quan trọng: mọi khóa khác `min` được phân rã và lưu đệ quy trong cluster tương ứng. `max` cũng được lưu trực tiếp để truy vấn maximum trong O(1), nhưng khóa max (nếu khác min) vẫn nằm trong một cluster.
+`min` is stored directly at the node instead of inside a cluster. This is a crucial optimization: every key other than `min` is decomposed and stored recursively in its corresponding cluster. `max` is also stored directly to answer maximum queries in O(1), yet the `max` key (if distinct from `min`) still resides inside a cluster.
 
-### Ví dụ với tập {1, 4, 7, 11, 14}
+### Example with Set {1, 4, 7, 11, 14}
 
-Trong miền U=16:
+In universe U=16:
 
-- Cluster 0 rỗng vì khóa 1 được giữ riêng trong trường min của node gốc.
-- Cluster 1 chứa khóa 4 và 7.
-- Cluster 2 chứa khóa 11.
-- Cluster 3 chứa khóa 14.
-- Summary chứa các chỉ số cluster {1,2,3}, tức các cluster thực sự không rỗng.
-- Node gốc lưu min=1 và max=14.
+- Cluster 0 is empty because key 1 is kept separately in the root's `min` field.
+- Cluster 1 holds keys 4 and 7.
+- Cluster 2 holds key 11.
+- Cluster 3 holds key 14.
+- Summary contains cluster indices {1,2,3}, the genuinely non-empty clusters.
+- The root node stores `min=1` and `max=14`.
 
 ~~~text
                  vEB(U=16)
@@ -217,46 +217,46 @@ Trong miền U=16:
              /       |       |       \
         cluster0 cluster1 cluster2 cluster3
           { }      {4,7}    {11}     {14}
-       (min=1 được giữ tại node gốc)
+       (min=1 is kept at the root node)
 ~~~
 
-Khóa 1 không nằm trong cluster 0 vì nó đã được giữ riêng ở node gốc. Vì vậy cluster 0 không xuất hiện trong summary; các khóa còn lại được lưu đệ quy.
+Key 1 is absent from cluster 0 because it is stored directly at the root node. Hence cluster 0 does not appear in `summary`; the remaining keys are stored recursively.
 
-### Vì sao cần summary?
+### Why Do We Need `summary`?
 
-Nếu muốn tìm successor của x mà cluster hiện tại không còn khóa lớn hơn low(x), ta cần biết cluster không rỗng tiếp theo. Summary giải quyết chính truy vấn này trên miền chỉ số cluster. Tìm successor trong summary lại là cùng một bài toán vEB nhưng với miền nhỏ hơn.
+If we want `successor(x)` and the current cluster has no key larger than `low(x)`, we need to know the next non-empty cluster. `summary` solves this exact query over the universe of cluster indices. Finding a successor in `summary` is the same vEB problem on a smaller universe.
 
-Đây là đệ quy hai tầng: cluster tìm khóa trong một phần miền; summary tìm phần miền tiếp theo.
+This is a two-level recursion: `clusters` search for a key within a slice of the universe; `summary` searches for the next slice.
 
-## 5. Vì sao thời gian là O(log log U)?
+## 5. Why Is Time O(log log U)?
 
-Mỗi lần đi từ node vEB sang summary hoặc một cluster, kích thước miền giảm từ u xuống xấp xỉ \(\sqrt{u}\).
+Every step from a vEB node into `summary` or a `cluster` reduces the universe size from u to roughly \(\sqrt{u}\).
 
-Sau một mức:
+After one level:
 
 \[
 u_1\approx u^{1/2}.
 \]
 
-Sau hai mức:
+After two levels:
 
 \[
 u_2\approx u^{1/4}.
 \]
 
-Sau t mức:
+After t levels:
 
 \[
 u_t\approx u^{1/2^t}.
 \]
 
-Dừng khi miền còn kích thước 2. Ta cần:
+Recursion stops when the universe reaches size 2. We require:
 
 \[
 u^{1/2^t}\le2.
 \]
 
-Lấy log cơ số 2:
+Taking base-2 logarithms:
 
 \[
 \frac{\log_2 u}{2^t}\le1
@@ -264,44 +264,44 @@ Lấy log cơ số 2:
 t\ge\log_2\log_2 u.
 \]
 
-Vì vậy độ sâu đệ quy là \(O(\log\log U)\). Nếu U=\(2^w\), ta có:
+Thus the recursion depth is \(O(\log\log U)\). Since U=\(2^w\), we have:
 
 \[
 O(\log\log U)=O(\log w).
 \]
 
-Các thao tác predecessor, successor, insert và delete chỉ đi qua một số nhánh đệ quy có độ sâu này, nên đạt \(O(\log\log U)\).
+Predecessor, successor, insert, and delete follow only a single recursive branch of this depth, achieving \(O(\log\log U)\).
 
-### Base case
+### Base Case
 
-Khi u=2, miền chỉ có hai khóa 0 và 1. Không cần tạo summary hay cluster con; chỉ cần min và max để biểu diễn trạng thái rỗng, một phần tử hoặc hai phần tử. Nếu ứng dụng có U=1, xử lý riêng bằng một trạng thái đơn giản.
+When u=2, the universe contains only two keys 0 and 1. Neither `summary` nor child `clusters` are needed; `min` and `max` alone represent empty, single-element, or two-element states. If an application has U=1, handle it separately with a simple state.
 
-## 6. Membership, minimum và maximum
+## 6. Membership, Minimum, and Maximum
 
-### Minimum và maximum
+### Minimum and Maximum
 
-Node lưu trực tiếp min và max, nên:
+The node stores `min` and `max` directly, so:
 
-- minimum(): trả `min`.
-- maximum(): trả `max`.
+- `minimum()`: returns `min`.
+- `maximum()`: returns `max`.
 
-Cả hai thao tác O(1), không cần đi xuống cluster.
+Both operations are O(1), without descending into clusters.
 
-Nếu node rỗng, min và max đều là `None`.
+If the node is empty, both `min` and `max` are `None`.
 
 ### Membership
 
-Trước khi gọi các thao tác đệ quy ở node gốc, API cần kiểm tra khóa nằm trong miền [0,u). Các lời gọi đệ quy nhận low(x), vốn luôn thuộc miền cluster tương ứng.
+Before invoking recursive operations at the root node, the API must verify that the key lies in [0,u). Recursive calls receive `low(x)`, which always belongs to the respective cluster's universe.
 
-Để kiểm tra x:
+To test x:
 
-1. Nếu node rỗng, trả false.
-2. Nếu x bằng min hoặc max, trả true.
-3. Nếu x nằm ngoài [0,u), trả false.
-4. Nếu u=2, các trường hợp còn lại không tồn tại.
-5. Tính h=high(x), l=low(x).
-6. Nếu cluster h chưa được tạo hoặc rỗng, trả false.
-7. Đệ quy kiểm tra l trong cluster h.
+1. If the node is empty, return false.
+2. If x equals `min` or `max`, return true.
+3. If x is outside [0,u), return false.
+4. If u=2, no other cases exist.
+5. Compute h=high(x), l=low(x).
+6. If cluster h is uncreated or empty, return false.
+7. Recursively test l in cluster h.
 
 Pseudocode:
 
@@ -324,24 +324,24 @@ member(V, x):
     return member(V.cluster[h], l)
 ~~~
 
-Mỗi lời gọi giảm miền xuống khoảng căn bậc hai, nên membership O(log log U). Nếu cài đặt hash table thay vì mảng cluster, cần tính thêm chi phí tra cứu tương ứng; vEB cổ điển thường dùng mảng chỉ số cluster.
+Each call shrinks the universe roughly by square root, so membership is O(log log U). If clusters are stored in a hash table instead of an array, include the corresponding lookup cost; classical vEB trees use an indexed cluster array.
 
-## 7. Successor: tìm khóa kế tiếp
+## 7. Successor: Finding the Next Key
 
-Successor(x) là khóa nhỏ nhất lớn hơn x.
+`Successor(x)` is the smallest key strictly greater than x.
 
-Ý tưởng: trước tiên kiểm tra xem có thể tìm khóa lớn hơn x ngay trong cluster chứa x hay không. Nếu không, hỏi summary để tìm cluster không rỗng tiếp theo, rồi lấy min của cluster đó.
+Idea: first check whether a key greater than x can be found inside x's own cluster. If not, query `summary` for the next non-empty cluster, then take that cluster's `min`.
 
-Các bước:
+Steps:
 
-1. Nếu node rỗng hoặc x≥max, không có successor.
-2. Nếu x<min, successor chính là min.
-3. Với u=2, nếu x=0 và max=1 thì successor là 1; nếu không thì không có.
-4. Tính h=high(x), l=low(x).
-5. Nếu cluster h không rỗng và l nhỏ hơn max của cluster đó, successor nằm ngay trong cluster h. Gọi successor đệ quy và ghép lại bằng index(h, lowResult).
-6. Nếu không, tìm cluster kế tiếp bằng successor(summary, h).
-7. Nếu summary không có cluster tiếp theo, trả max của node hiện tại.
-8. Nếu tìm được cluster j, successor là index(j, cluster[j].min).
+1. If the node is empty or x≥max, there is no successor.
+2. If x<min, the successor is `min`.
+3. For u=2, if x=0 and `max=1`, the successor is 1; otherwise none.
+4. Compute h=high(x), l=low(x).
+5. If cluster h is non-empty and l is less than that cluster's `max`, the successor lies in cluster h. Call `successor` recursively and reconstruct with `index(h, lowResult)`.
+6. Otherwise, find the next cluster via `successor(summary, h)`.
+7. If `summary` has no next cluster, return the current node's `max`.
+8. If cluster j is found, the successor is `index(j, cluster[j].min)`.
 
 Pseudocode:
 
@@ -367,31 +367,31 @@ successor(V, x):
     return index(j, cluster[j].min)
 ~~~
 
-### Ví dụ
+### Example
 
-Với S={1,4,7,11,14}, U=16 và truy vấn x=9:
+With S={1,4,7,11,14}, U=16, and query x=9:
 
 - high(9)=2, low(9)=1.
-- Cluster 2 có khóa 11, tức low=3.
-- Vì 1<3, successor nằm ngay trong cluster 2.
-- Kết quả ghép lại là index(2,3)=11.
+- Cluster 2 holds key 11, which has low=3.
+- Since 1<3, the successor lies inside cluster 2.
+- Reconstructing gives `index(2,3)=11`.
 
-Do đó successor(9)=11.
+Thus `successor(9)=11`.
 
-Nếu cluster hiện tại không có khóa lớn hơn low(x), summary tìm cluster không rỗng kế tiếp; min của cluster đó là successor gần nhất vì mọi khóa trong cluster trước đều nhỏ hơn mọi khóa trong cluster sau.
+If the current cluster contains no key larger than `low(x)`, `summary` finds the next non-empty cluster; that cluster's `min` is the closest successor because every key in an earlier cluster is smaller than every key in a later cluster.
 
-## 8. Predecessor: tìm khóa đứng trước
+## 8. Predecessor: Finding the Previous Key
 
-Predecessor(x) là khóa lớn nhất nhỏ hơn x. Logic đối xứng với successor:
+`Predecessor(x)` is the largest key strictly less than x. The logic is symmetric to successor:
 
-1. Nếu node rỗng hoặc x≤min, không có predecessor.
-2. Nếu x>max, predecessor là max.
-3. Với u=2, nếu còn hai khóa thì predecessor của 1 là 0.
-4. Tính h=high(x), l=low(x).
-5. Nếu cluster h không rỗng và l lớn hơn min của cluster đó, predecessor nằm trong cluster h. Gọi đệ quy rồi ghép bằng index(h, lowResult).
-6. Nếu không, tìm cluster không rỗng trước đó bằng predecessor(summary, h).
-7. Nếu không có cluster trước, trả min của node hiện tại.
-8. Nếu có cluster j, predecessor là index(j, cluster[j].max).
+1. If the node is empty or x≤min, there is no predecessor.
+2. If x>max, the predecessor is `max`.
+3. For u=2, if both keys exist, the predecessor of 1 is 0.
+4. Compute h=high(x), l=low(x).
+5. If cluster h is non-empty and l is greater than that cluster's `min`, the predecessor lies in cluster h. Recurse and reconstruct with `index(h, lowResult)`.
+6. Otherwise, find the previous non-empty cluster via `predecessor(summary, h)`.
+7. If there is no previous cluster, return the current node's `min`.
+8. If cluster j exists, the predecessor is `index(j, cluster[j].max)`.
 
 Pseudocode:
 
@@ -417,31 +417,31 @@ predecessor(V, x):
     return index(j, cluster[j].max)
 ~~~
 
-Với S={1,4,7,11,14}, truy vấn x=9:
+With S={1,4,7,11,14} and query x=9:
 
 - high(9)=2, low(9)=1.
-- Cluster 2 có min=3, nên không có khóa nào trong cluster 2 nhỏ hơn low=1.
-- Summary tìm cluster không rỗng trước cluster 2, đó là cluster 1.
-- max của cluster 1 là 7.
+- Cluster 2 has min=3, so no key in cluster 2 is smaller than low=1.
+- `summary` finds the non-empty cluster before cluster 2, which is cluster 1.
+- The `max` of cluster 1 is 7.
 
-Do đó predecessor(9)=7.
+Thus `predecessor(9)=7`.
 
-Cả successor và predecessor đều chỉ đi qua O(log log U) mức đệ quy.
+Both successor and predecessor traverse only O(log log U) recursion levels.
 
-## 9. Insert: thêm một khóa
+## 9. Insert: Adding a Key
 
-Khi thêm x vào vEB tree, ta cần giữ bất biến: `min` nằm trực tiếp ở node; mọi khóa khác `min` nằm trong đúng cluster; summary chứa chính xác chỉ số của các cluster không rỗng.
+When adding x to a vEB tree, we must preserve the invariants: `min` sits directly at the node; all keys other than `min` sit in their clusters; `summary` contains the exact indices of non-empty clusters.
 
-Các trường hợp:
+Cases:
 
-1. Nếu node rỗng, đặt `min=max=x` và dừng.
-2. Nếu x đã tồn tại, không thay đổi tập.
-3. Nếu x nhỏ hơn `min`, hoán đổi x với `min`. Khóa nhỏ nhất mới được giữ ở node; giá trị x lúc này là min cũ và phải được đưa xuống cluster.
-4. Nếu u=2, cập nhật `max` và dừng.
-5. Tính h=high(x), l=low(x).
-6. Nếu cluster h đang rỗng, thêm h vào summary rồi tạo cluster h.
-7. Đệ quy insert l vào cluster h.
-8. Cập nhật `max` nếu x lớn hơn max hiện tại.
+1. If the node is empty, set `min=max=x` and stop.
+2. If x already exists, leave the set unchanged.
+3. If x is smaller than `min`, swap x with `min`. The new smallest key stays at the node; x is now the old `min` and must be inserted into a cluster.
+4. If u=2, update `max` and stop.
+5. Compute h=high(x), l=low(x).
+6. If cluster h is empty, insert h into `summary` and create cluster h.
+7. Recursively insert l into cluster h.
+8. Update `max` if x exceeds the current `max`.
 
 Pseudocode:
 
@@ -474,25 +474,25 @@ insert(V, x):
         V.max = x
 ~~~
 
-Việc đưa cluster mới vào summary là cần thiết: nếu cluster không được đánh dấu, truy vấn predecessor/successor ở node cha sẽ bỏ qua nó. Ngược lại, khi cluster trở thành rỗng sau xóa, phải xóa chỉ số của nó khỏi summary.
+Adding the new cluster to `summary` is essential: if a cluster is not marked, predecessor/successor queries in the parent node will skip it. Conversely, when a cluster becomes empty after deletion, its index must be removed from `summary`.
 
-Ở mỗi mức chỉ có một lời gọi đệ quy không tầm thường: nếu cluster đã có dữ liệu thì insert đi xuống cluster; nếu cluster đang rỗng thì thao tác insert vào summary là đệ quy, còn cluster mới chỉ được khởi tạo với phần tử đầu tiên trong O(1). Nhờ vậy chi phí không trở thành hai nhánh đệ quy ở mỗi mức.
+At each level there is only one non-trivial recursive call: if the cluster already has data, insert recurses into the cluster; if the cluster is empty, inserting into `summary` recurses while initializing the new cluster with its first element takes O(1). Thus the cost never branches into two recursive calls per level.
 
-Mỗi lần insert chỉ đi theo một đường cluster và có thể cập nhật summary trên đường đó. Độ sâu đệ quy là O(log log U), nên insert có O(log log U) thời gian.
+Each insert follows only one cluster path and optionally updates `summary` along that path. The recursion depth is O(log log U), so insert takes O(log log U) time.
 
-## 10. Delete: xóa một khóa
+## 10. Delete: Removing a Key
 
-Xóa phức tạp hơn vì `min` được lưu riêng. Nếu xóa đúng min, cần lấy khóa nhỏ nhất trong cluster không rỗng đầu tiên để thay thế min.
+Deletion is more involved because `min` is stored separately. If `min` itself is deleted, we must take the smallest key from the first non-empty cluster to replace `min`.
 
-Các bước:
+Steps:
 
-1. Nếu x không tồn tại, không thay đổi.
-2. Nếu node chỉ có một khóa (`min == max`), đặt node về trạng thái rỗng.
-3. Nếu u=2 và node có hai khóa, xóa một khóa và giữ khóa còn lại làm cả min lẫn max.
-4. Nếu x bằng min, tìm cluster đầu tiên có dữ liệu qua `summary.min`; lấy `cluster[first].min`, ghép thành khóa đầy đủ và đưa lên làm min mới. Khóa vừa được đưa lên cần xóa khỏi cluster.
-5. Xóa phần low của x khỏi cluster tương ứng.
-6. Nếu cluster trở thành rỗng, xóa chỉ số cluster đó khỏi summary và giải phóng cluster.
-7. Nếu x là max cũ, cập nhật max bằng max của cluster có chỉ số lớn nhất trong summary; nếu summary rỗng thì max mới chính là min.
+1. If x does not exist, make no change.
+2. If the node has only one key (`min == max`), set the node to empty.
+3. If u=2 and the node has two keys, delete one key and set the remaining key as both `min` and `max`.
+4. If x equals `min`, find the first populated cluster via `summary.min`; retrieve `cluster[first].min`, reconstruct the full key, and promote it as the new `min`. The promoted key must then be deleted from that cluster.
+5. Delete the `low` part of x from the corresponding cluster.
+6. If the cluster becomes empty, remove its index from `summary` and release the cluster.
+7. If x was the old `max`, update `max` to the `max` of the highest-indexed cluster in `summary`; if `summary` is empty, the new `max` is `min`.
 
 Pseudocode:
 
@@ -531,44 +531,44 @@ delete(V, x):
             V.max = index(last, V.cluster[last].max)
 ~~~
 
-Trong pseudocode, `x` được thay bằng khóa nhỏ nhất lấy từ cluster khi cần xóa min. Sau đó thuật toán xóa khóa thay thế này khỏi cluster vì nó đã được chuyển lên trường min của node hiện tại.
+In the pseudocode, `x` is replaced by the smallest key fetched from the cluster when deleting `min`. The algorithm then deletes this replacement key from the cluster because it has been promoted to the current node's `min` field.
 
-Giống insert, delete chỉ đi qua một đường đệ quy ở cluster và một đường ở summary tại mỗi mức. Do đó thời gian là O(log log U).
+Like insert, delete follows only one recursive path in `cluster` or `summary` at each level. Therefore, time is O(log log U).
 
-Tương tự, nếu cluster còn phần tử sau khi xóa thì chỉ lời gọi delete trong cluster tiếp tục đệ quy. Nếu cluster vừa trở thành rỗng, lời gọi trong cluster kết thúc ở trạng thái rỗng và việc xóa chỉ số khỏi summary là lời gọi đệ quy duy nhất còn lại ở mức đó.
+Specifically, if the cluster still has elements after deletion, only the cluster delete recurses further. If the cluster just became empty, the cluster call terminates at the single-key base case and removing the index from `summary` is the sole remaining recursive call at that level.
 
-## 11. Vì sao phải giữ min và max riêng?
+## 11. Why Store `min` and `max` Separately?
 
-Việc giữ min riêng có hai vai trò:
+Keeping `min` separate serves two roles:
 
-- Trả minimum trong O(1), không cần tìm cluster đầu tiên.
-- Khi successor/predecessor đi ra ngoài miền cluster, có thể dùng min hoặc max của node làm kết quả biên.
+- Returning minimum in O(1), without searching for the first cluster.
+- When successor/predecessor steps outside a cluster's range, the node's `min` or `max` provides the boundary answer.
 
-Nó cũng giúp base case u=2 rất gọn. Một node có thể biểu diễn rỗng, một phần tử hoặc cả hai phần tử chỉ bằng hai trường min/max.
+It also makes the u=2 base case very concise. A node can represent zero, one, or both elements using just `min`/`max`.
 
-`max` được cache để trả maximum trong O(1) và xử lý trường hợp không còn cluster tiếp theo. Trong cách cài đặt cổ điển, `min` được loại khỏi cluster; `max` thường vẫn được lưu trong cluster trừ khi nó đồng thời là min. Khi xóa max, ta có thể lấy max của cluster cuối trong summary.
+`max` is cached to return maximum in O(1) and handle cases where no subsequent cluster exists. In the classical implementation, `min` is excluded from clusters; `max` typically remains stored in a cluster unless it equals `min`. When `max` is deleted, we can look up the `max` of the last cluster in `summary`.
 
-Nếu không giữ các trường này, thuật toán vẫn có thể tìm min/max bằng cách đi xuống summary và cluster, nhưng truy vấn biên và các thao tác cập nhật sẽ phức tạp hơn.
+Without caching these fields, the algorithm could still find min/max by descending through `summary` and `clusters`, but boundary queries and update steps would become more complex.
 
-## 12. Phân tích độ phức tạp thời gian
+## 12. Time Complexity Analysis
 
-Mỗi lời gọi vEB xử lý một miền u. Nó thực hiện số phép toán O(1) ở node hiện tại rồi gọi đệ quy tối đa một lần xuống một cluster hoặc summary có miền kích thước xấp xỉ \(\sqrt{u}\).
+Each vEB call operates on a universe u. It performs O(1) work at the current node and makes at most one recursive call into a cluster or summary of universe size roughly \(\sqrt{u}\).
 
-Do đó:
+Hence:
 
 \[
 T(u)=T(\sqrt{u})+O(1).
 \]
 
-Sau t lần:
+After t steps:
 
 \[
 u_t=u^{1/2^t}.
 \]
 
-Dừng khi \(u_t\le2\), nên số mức là \(O(\log\log u)\). Vì vậy:
+Stopping when \(u_t\le2\) gives \(O(\log\log u)\) levels. Therefore:
 
-| Thao tác | Thời gian |
+| Operation | Time |
 |---|---:|
 | Minimum | O(1) |
 | Maximum | O(1) |
@@ -578,149 +578,149 @@ Dừng khi \(u_t\le2\), nên số mức là \(O(\log\log u)\). Vì vậy:
 | Insert | O(log log U) |
 | Delete | O(log log U) |
 
-Các cận trên áp dụng cho vEB tree chuẩn trên miền lũy thừa hai, với thao tác truy cập cluster theo chỉ số O(1). Nếu dùng cấu trúc lưu cluster thưa bằng hash map, cần cộng chi phí kỳ vọng của hash map.
+These bounds apply to a standard vEB tree over a power-of-two universe with O(1) indexed cluster access. If sparse clusters are stored in a hash map, add the expected hash map lookup cost.
 
-### So sánh theo w
+### Comparing in Terms of w
 
-Vì U=\(2^w\), ta có \(\log\log U=\log w\). Với w=32, cây chỉ có khoảng 5 mức đệ quy; với w=64, khoảng 6 mức. Số mức nhỏ không đồng nghĩa bộ nhớ nhỏ: số cluster và node tiềm năng vẫn phụ thuộc U.
+Since U=\(2^w\), \(\log\log U=\log w\). For w=32, the tree has only about 5 recursion levels; for w=64, about 6 levels. Few levels do not imply small memory: the number of potential clusters and nodes still scales with U.
 
-## 13. Phân tích bộ nhớ
+## 13. Memory Analysis
 
-Trong cách triển khai cổ điển, mỗi node có một summary và tối đa \(\sqrt{u}\) cluster con, mỗi cluster quản lý miền \(\sqrt{u}\). Gọi S(u) là số ô nhớ cần cho toàn bộ cấu trúc khi khai triển đầy đủ:
+In the classical implementation, each node has one `summary` and up to \(\sqrt{u}\) child clusters, each managing universe \(\sqrt{u}\). Let S(u) be the memory slots required for the full structure:
 
 \[
 S(u)\le \sqrt{u}\,S(\sqrt{u})+S(\sqrt{u})+O(\sqrt{u}).
 \]
 
-Với U là lũy thừa hai, nghiệm của recurrence này là O(U). Vì vậy vEB tree chuẩn có:
+For power-of-two U, the solution to this recurrence is O(U). Thus a standard vEB tree has:
 
 \[
 Space=O(U).
 \]
 
-Đây là điểm hạn chế lớn nhất. Nếu miền có \(2^{32}\) khóa nhưng chỉ lưu vài nghìn phần tử, một cấu trúc cấp phát theo toàn bộ miền có thể quá tốn bộ nhớ. Một số biến thể cấp phát cluster lười hoặc dùng bảng thưa giảm phần bộ nhớ thực tế cho dữ liệu ít, nhưng cần phân tích riêng overhead và cận của biến thể đó.
+This is its biggest limitation. If a universe has \(2^{32}\) keys yet stores only a few thousand elements, allocating across the entire universe can consume far too much memory. Variants that lazily allocate clusters or use sparse tables reduce practical memory on small datasets, though their overhead and bounds require separate analysis.
 
-### So sánh theo số phần tử n
+### Comparing by Element Count n
 
-- vEB tree: O(U) bộ nhớ.
-- x-fast trie: O(nw) bộ nhớ vì mỗi khóa có tối đa w tiền tố.
-- y-fast trie: O(n) bộ nhớ kỳ vọng nhờ chỉ lưu khoảng n/w đại diện trong x-fast trie và giữ khóa còn lại trong bucket.
+- vEB tree: O(U) space.
+- x-fast trie: O(nw) space because each key has at most w prefixes.
+- y-fast trie: O(n) expected space by storing only roughly n/w representatives in an x-fast trie and keeping the rest in buckets.
 
-Vì vậy, vEB tree hợp khi U vừa phải hoặc miền đủ dày; y-fast trie thường hấp dẫn hơn khi miền rất lớn nhưng n nhỏ so với U.
+Therefore, a vEB tree suits moderate U or sufficiently dense universes; a y-fast trie is often more attractive when the universe is huge yet n is small relative to U.
 
-## 14. Ví dụ tổng hợp: tìm predecessor và successor
+## 14. Worked Example: Finding Predecessor and Successor
 
-Cho miền U=16 và tập:
+Given universe U=16 and set:
 
 \[
 S=\{1,4,7,11,14\}.
 \]
 
-Ta có w=4, lowerSize=4 và upperSize=4. Phân cụm:
+We have w=4, `lowerSize=4`, and `upperSize=4`. Cluster partition:
 
-| Cluster | Miền khóa | Các khóa đang có |
+| Cluster | Key Range | Present Keys |
 |---:|---|---|
-| 0 | 0..3 | rỗng (1 được giữ ở min gốc) |
+| 0 | 0..3 | empty (1 is held at root `min`) |
 | 1 | 4..7 | 4, 7 |
 | 2 | 8..11 | 11 |
 | 3 | 12..15 | 14 |
 
-Summary chứa {1,2,3}; node gốc có min=1 và max=14.
+`summary` contains {1,2,3}; the root node has `min=1` and `max=14`.
 
-Truy vấn x=9:
+Query x=9:
 
 \[
 high(9)=\lfloor9/4\rfloor=2,\qquad low(9)=9\bmod4=1.
 \]
 
-- Trong cluster 2, khóa 11 có low=3, lớn hơn low(x)=1. Vì vậy successor nằm trong cluster hiện tại và bằng 11.
-- Cluster 2 không có khóa nhỏ hơn low(x)=1. Summary tìm cluster không rỗng trước cluster 2, đó là cluster 1. Khóa lớn nhất ở cluster 1 là 7, nên predecessor bằng 7.
+- In cluster 2, key 11 has low=3, greater than low(x)=1. Thus successor lies in the current cluster and equals 11.
+- Cluster 2 has no key smaller than low(x)=1. `summary` finds the non-empty cluster before cluster 2, which is cluster 1. The largest key in cluster 1 is 7, so predecessor equals 7.
 
-Kết quả:
+Results:
 
 - predecessor(9)=7.
 - successor(9)=11.
 
-Truy vấn không phải duyệt tuần tự các khóa 1,4,7,11,14. Nó chỉ kiểm tra cluster hiện tại và dùng summary để nhảy sang cluster lân cận khi cần.
+The query does not sequentially scan 1, 4, 7, 11, 14. It checks only the current cluster and uses `summary` to jump to an adjacent cluster when necessary.
 
-## 15. So sánh vEB tree với các cấu trúc khác
+## 15. Comparing vEB Trees with Other Structures
 
-| Cấu trúc | Membership | Predecessor/successor | Insert/delete | Bộ nhớ |
+| Structure | Membership | Predecessor/Successor | Insert/Delete | Space |
 |---|---:|---:|---:|---:|
-| Hash table | O(1) kỳ vọng | Không hỗ trợ trực tiếp | O(1) kỳ vọng | O(n) |
+| Hash table | O(1) expected | Not directly supported | O(1) expected | O(n) |
 | Balanced BST | O(log n) | O(log n) | O(log n) | O(n) |
-| Binary trie | O(w) | O(w) | O(w) | O(nw) tối đa |
-| X-fast trie | O(log w) kỳ vọng | O(log w) kỳ vọng | O(w) kỳ vọng | O(nw) |
-| Y-fast trie | O(log w) kỳ vọng | O(log w) kỳ vọng | O(log w) kỳ vọng/amortized | O(n) kỳ vọng |
+| Binary trie | O(w) | O(w) | O(w) | O(nw) max |
+| X-fast trie | O(log w) expected | O(log w) expected | O(w) expected | O(nw) |
+| Y-fast trie | O(log w) expected | O(log w) expected | O(log w) expected/amortized | O(n) expected |
 | vEB tree | O(log w) | O(log w) | O(log w) | O(U) |
 
-vEB tree cho thời gian phụ thuộc độ rộng khóa thay vì số phần tử, nhưng chi phí bộ nhớ phụ thuộc toàn miền. X-fast trie đạt thời gian tương tự bằng hash table tiền tố nhưng dùng O(nw) bộ nhớ. Y-fast trie kết hợp x-fast trie với bucket cân bằng để đạt O(n) bộ nhớ kỳ vọng.
+A vEB tree gives time bounds in terms of key width rather than element count, at the cost of memory scaling with the entire universe. An x-fast trie achieves similar query times using prefix hash tables while using O(nw) space. A y-fast trie combines an x-fast trie with balanced buckets to achieve O(n) expected space.
 
-Balanced BST thường là lựa chọn đơn giản và thực tế khi miền khóa không nhỏ, hoặc khi cần lưu khóa tùy ý không bị giới hạn trong một universe cố định.
+Balanced BSTs are generally the simple, practical choice when the key universe is not small, or when storing arbitrary keys not restricted to a fixed universe.
 
-## 16. Các lỗi thường gặp
+## 16. Common Pitfalls
 
-1. **Nhầm U với n:** vEB tree phân rã miền khóa U, không phân rã số phần tử đang lưu.
-2. **Quên ánh xạ khóa ngoài miền về offset:** khóa âm hoặc miền bắt đầu khác 0 phải được chuyển đổi an toàn.
-3. **Dùng high/low sai kích thước:** high chia cho lowerSize; low lấy modulo lowerSize.
-4. **Ghép khóa sai thứ tự:** index(h,l)=h·lowerSize+l.
-5. **Không xử lý w lẻ:** số bit cao và thấp có thể khác nhau một bit.
-6. **Quên cập nhật summary:** cluster rỗng nhưng vẫn được đánh dấu không rỗng sẽ làm predecessor/successor đi sai.
-7. **Quên thêm cluster mới vào summary:** truy vấn ở node cha có thể bỏ qua khóa mới.
-8. **Lưu min trong cluster như một khóa bình thường mà không điều chỉnh thuật toán:** nhiều bước successor/delete dựa trên bất biến min được giữ riêng.
-9. **Xóa min mà không thay bằng min của cluster đầu tiên:** node có thể mất khóa nhỏ nhất hoặc làm hỏng cấu trúc.
-10. **Xóa cluster cuối nhưng không cập nhật max:** maximum có thể trỏ đến khóa đã bị xóa.
-11. **Không xử lý node rỗng và base case u=2:** các phép chia cluster không áp dụng ở miền nhỏ nhất.
-12. **Cho rằng thời gian O(log log U) đồng nghĩa bộ nhớ O(log log U):** vEB tree chuẩn dùng O(U) bộ nhớ.
-13. **Dùng vEB cho miền 64-bit thưa mà không cân nhắc bộ nhớ:** universe \(2^{64}\) không thể khai triển trực tiếp.
-14. **Không kiểm tra offset trước khi chuyển kiểu:** phép trừ hoặc chuyển đổi có thể tràn.
-15. **Dùng successor inclusive trong khi thuật toán cần strict:** phải thống nhất quy ước biên truy vấn.
+1. **Confusing U with n:** a vEB tree decomposes key universe U, not the stored element count.
+2. **Forgetting to map keys via offset:** negative keys or non-zero-based universes must be safely shifted.
+3. **Using wrong sizes for high/low:** `high` divides by `lowerSize`; `low` takes modulo `lowerSize`.
+4. **Reconstructing keys in the wrong order:** `index(h,l)=h·lowerSize+l`.
+5. **Failing to handle odd w:** high and low bit counts can differ by one bit.
+6. **Forgetting to update summary:** an empty cluster still marked non-empty breaks predecessor/successor.
+7. **Forgetting to add a new cluster to summary:** parent queries will skip the newly inserted key.
+8. **Storing `min` inside a cluster like a regular key without adjusting algorithms:** many successor/delete steps rely on `min` being kept separate.
+9. **Deleting `min` without promoting the first cluster's `min`:** the node can lose its smallest key or corrupt structure.
+10. **Deleting the last cluster without updating `max`:** `maximum` can point to a deleted key.
+11. **Failing to handle empty nodes and the u=2 base case:** cluster splitting does not apply at the smallest universe.
+12. **Assuming O(log log U) time implies O(log log U) space:** standard vEB trees use O(U) space.
+13. **Using vEB for a sparse 64-bit universe without considering memory:** a \(2^{64}\) universe cannot be eagerly expanded.
+14. **Skipping offset validation before type conversion:** subtraction or casting may overflow.
+15. **Using inclusive successor when strict semantics are required:** query boundary conventions must be consistent.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Câu 1.** Với miền U=256, độ rộng khóa w bằng bao nhiêu?
+**Question 1.** For universe U=256, what is the key width w?
 
-**Câu 2.** Với w=6, lowerBits và upperBits bằng bao nhiêu? Có bao nhiêu cluster và mỗi cluster có bao nhiêu khóa?
+**Question 2.** For w=6, what are `lowerBits` and `upperBits`? How many clusters are there and how many keys does each cluster hold?
 
-**Câu 3.** Với U=16 và x=11, tính high(x), low(x) và index(high, low).
+**Question 3.** For U=16 and x=11, compute `high(x)`, `low(x)`, and `index(high, low)`.
 
-**Câu 4.** Vì sao summary cần lưu chỉ số của các cluster không rỗng?
+**Question 4.** Why must `summary` store the indices of non-empty clusters?
 
-**Câu 5.** Nếu cluster hiện tại không có successor lớn hơn low(x), summary giúp tìm kết quả như thế nào?
+**Question 5.** If the current cluster has no successor larger than `low(x)`, how does `summary` help find the answer?
 
-**Câu 6.** Vì sao predecessor(9)=7 và successor(9)=11 với S={1,4,7,11,14}?
+**Question 6.** Why is `predecessor(9)=7` and `successor(9)=11` for S={1,4,7,11,14}?
 
-**Câu 7.** Vì sao vEB tree lưu min riêng ở mỗi node?
+**Question 7.** Why does a vEB tree store `min` separately at each node?
 
-**Câu 8.** Nếu xóa min của node, khóa nào sẽ được đưa lên thay thế?
+**Question 8.** When deleting a node's `min`, which key is promoted to replace it?
 
-**Câu 9.** Giải thích vì sao mỗi mức đệ quy làm universe giảm từ u xuống xấp xỉ căn bậc hai.
+**Question 9.** Explain why each recursion level shrinks the universe from u to roughly its square root.
 
-**Câu 10.** Từ recurrence \(T(u)=T(\sqrt u)+O(1)\), suy ra thời gian nào?
+**Question 10.** From the recurrence \(T(u)=T(\sqrt u)+O(1)\), what time bound follows?
 
-**Câu 11.** Vì sao vEB tree có O(U) bộ nhớ dù mỗi truy vấn chỉ đi qua O(log log U) mức?
+**Question 11.** Why does a vEB tree take O(U) space even though each query traverses only O(log log U) levels?
 
-**Câu 12.** Khi nào y-fast trie có thể phù hợp hơn vEB tree?
+**Question 12.** When might a y-fast trie be more suitable than a vEB tree?
 
-### Gợi ý đáp án
+### Answer Key
 
-1. w=8 vì \(2^8=256\).
-2. lowerBits=3, upperBits=3; có 8 cluster, mỗi cluster có 8 khóa.
-3. lowerSize=4; high=2, low=3; index=2·4+3=11.
-4. Để tìm nhanh cluster tiếp theo hoặc trước đó có dữ liệu mà không quét qua các cluster rỗng.
-5. Gọi successor(summary, high(x)) để tìm cluster không rỗng kế tiếp, rồi lấy min của cluster đó.
-6. Cluster 2 chứa 11; cluster 1 chứa 4 và 7. 11 là khóa nhỏ nhất lớn hơn 9, còn 7 là khóa lớn nhất nhỏ hơn 9.
-7. Để trả minimum O(1), đơn giản hóa base case và làm cho việc tìm successor/predecessor ở biên dễ hơn.
-8. Min của cluster không rỗng đầu tiên, ghép chỉ số cluster với min nội bộ bằng index.
-9. w bit được chia gần một nửa cho high và low; mỗi miền con có khoảng \(2^{w/2}=\sqrt U\) giá trị.
-10. O(log log U), tương đương O(log w).
-11. Số node/cluster tiềm năng được cấp phát theo toàn universe; số mức đệ quy chỉ mô tả đường đi của một thao tác, không mô tả tổng số vị trí lưu trữ.
-12. Khi universe rất lớn nhưng chỉ có n khóa thưa; y-fast trie dùng O(n) bộ nhớ kỳ vọng thay vì O(U).
+1. w=8 because \(2^8=256\).
+2. `lowerBits=3`, `upperBits=3`; there are 8 clusters, each holding 8 keys.
+3. `lowerSize=4`; `high=2`, `low=3`; `index=2·4+3=11`.
+4. To quickly locate the next or previous populated cluster without scanning empty clusters.
+5. Call `successor(summary, high(x))` to find the next non-empty cluster, then take that cluster's `min`.
+6. Cluster 2 contains 11; cluster 1 contains 4 and 7. 11 is the smallest key greater than 9, while 7 is the largest key less than 9.
+7. To return minimum in O(1), simplify base cases, and make boundary successor/predecessor lookup easier.
+8. The `min` of the first non-empty cluster, combining the cluster index with its internal `min` via `index`.
+9. The w bits are split roughly in half between `high` and `low`; each sub-universe has roughly \(2^{w/2}=\sqrt U\) values.
+10. O(log log U), equivalent to O(log w).
+11. Potential nodes/clusters are allocated across the entire universe; recursion depth describes the path of one operation, not total storage slots.
+12. When the universe is huge yet only n sparse keys exist; a y-fast trie uses O(n) expected space instead of O(U).
 
-## Ghi nhớ
+## Key Takeaways
 
-vEB tree xử lý khóa trong miền hữu hạn \(U=2^w\). Mỗi khóa được chia thành high và low: high chọn cluster, low chọn vị trí trong cluster. Summary lưu các cluster không rỗng; min và max được cache ở mỗi node.
+A vEB tree handles keys in a finite universe \(U=2^w\). Each key splits into `high` and `low`: `high` selects a cluster, `low` selects a position within that cluster. `summary` tracks non-empty clusters; `min` and `max` are cached at every node.
 
-Successor tìm phần tử lớn hơn x trong cluster hiện tại, hoặc dùng summary để nhảy đến cluster tiếp theo rồi lấy min. Predecessor làm tương tự theo chiều ngược lại. Insert/delete duy trì cluster, summary, min và max. Vì mỗi bước đệ quy giảm universe xuống gần căn bậc hai, thời gian membership, predecessor, successor, insert và delete là \(O(\log\log U)=O(\log w)\); minimum/maximum là O(1).
+`Successor` searches for a larger element in the current cluster, or uses `summary` to jump to the next cluster and take its `min`. `Predecessor` works symmetrically in reverse. Insert and delete maintain `clusters`, `summary`, `min`, and `max`. Because each recursive step shrinks the universe to roughly its square root, membership, predecessor, successor, insert, and delete take \(O(\log\log U)=O(\log w)\) time; minimum/maximum take O(1).
 
-Đổi lại, vEB tree chuẩn dùng O(U) bộ nhớ. Khi miền khóa rất rộng nhưng dữ liệu thưa, x-fast trie dùng O(nw) bộ nhớ và y-fast trie dùng O(n) bộ nhớ kỳ vọng là các lựa chọn đáng cân nhắc.
+In return, a standard vEB tree uses O(U) space. When the key universe is very wide yet data is sparse, x-fast tries using O(nw) space and y-fast tries using O(n) expected space are alternatives worth considering.

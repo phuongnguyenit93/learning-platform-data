@@ -1,241 +1,241 @@
-# Máy Turing và ý tưởng về một mô hình tính toán tổng quát
+# Turing Machines and the Idea of a General Model of Computation
 
-> **Chương:** Mô hình tính toán  
-> **Phạm vi:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối nguyên lý với chương trình chạy trên hệ điều hành, mạng, cơ sở dữ liệu và những bài toán thực tế.
+> **Chapter:** Models of Computation  
+> **Scope:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting principles to programs running on operating systems, networks, databases, and real-world problems.
 
-Một chương trình có thể được viết bằng Python, C++, Java hoặc nhiều ngôn ngữ khác. Các máy thật có CPU, thanh ghi, bộ nhớ RAM và thiết bị lưu trữ rất khác nhau. Vậy ta dựa vào đâu để nói rằng **một bài toán có thuật toán giải được**, thay vì chỉ nói rằng một máy cụ thể hiện chạy được một chương trình?
+A program can be written in Python, C++, Java, or many other languages. Real machines have vastly different CPUs, registers, RAM, and storage devices. So what basis do we have for saying **a problem has an algorithm that solves it**, rather than merely saying a specific machine currently runs a program?
 
-**Máy Turing (Turing machine)** là một mô hình toán học cực kỳ đơn giản nhưng đủ mạnh để diễn tả khái niệm **tính toán theo thuật toán**. Nó chỉ có một dải ô nhớ, một đầu đọc/ghi và một số hữu hạn trạng thái điều khiển. Từ mô hình này có thể giải thích cách xử lý thông tin, mô phỏng chương trình khác, phân biệt bài toán giải được với bài toán không thể có thuật toán tổng quát, đồng thời phân tích thời gian và bộ nhớ. Tầm quan trọng của nó nằm ở **sức biểu đạt và khả năng lập luận**, không phải ở tốc độ hay hình dáng của một chiếc máy vật lý.
+A **Turing machine** is an extraordinarily simple mathematical model that is nonetheless powerful enough to express the notion of **algorithmic computation**. It has only a strip of memory cells, one read/write head, and finitely many control states. From this model we can explain how information is processed, simulate other programs, distinguish solvable problems from problems with no general algorithm, and analyze time and space. Its significance lies in **expressive power and reasoning capability**, not in the speed or physical shape of a machine.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, the learner can:
 
-1. Giải thích vì sao khoa học máy tính dùng **mô hình tính toán trừu tượng** để nghiên cứu thuật toán độc lập với phần cứng và ngôn ngữ lập trình.
-2. Mô tả chính xác vai trò của **băng nhớ**, **bảng chữ cái**, **đầu đọc/ghi**, **tập trạng thái** và **hàm chuyển** trong máy Turing xác định.
-3. Theo dõi một phép tính từng bước bằng cấu hình của máy; đọc/viết được các quy tắc chuyển trạng thái đơn giản.
-4. Phân biệt máy Turing thông thường với **máy Turing phổ quát** mô phỏng một máy khác được mã hóa thành dữ liệu.
-5. Giải thích ý nghĩa và giới hạn của **luận đề Church–Turing**, tính **Turing-complete**, khái niệm *bài toán quyết định được* và *nhận biết được*.
-6. Trình bày trực giác của **bài toán dừng** và lý do không tồn tại thuật toán tổng quát luôn quyết định đúng mọi chương trình có dừng hay không.
-7. Phân biệt **có thể tính được** với **có thể tính hiệu quả**, và nối mô hình với trình thông dịch, hệ điều hành, mạng và cơ sở dữ liệu.
+1. Explain why computer science uses an **abstract model of computation** to study algorithms independently of hardware and programming languages.
+2. Accurately describe the roles of the **tape**, **alphabet**, **read/write head**, **state set**, and **transition function** in a deterministic Turing machine.
+3. Trace a computation step by step using machine configurations; read and write simple state transition rules.
+4. Distinguish an ordinary Turing machine from a **universal Turing machine** that simulates another machine encoded as data.
+5. Explain the meaning and limits of the **Church–Turing thesis**, **Turing-completeness**, and the concepts of *decidable* and *recognizable* problems.
+6. Present the intuition behind the **halting problem** and why no general algorithm always decides whether every program halts.
+7. Distinguish **computable** from **efficiently computable**, and connect the model to interpreters, operating systems, networks, and databases.
 
-## 2. Vì sao cần một mô hình tính toán trừu tượng?
+## 2. Why Do We Need an Abstract Model of Computation?
 
-Một CPU thực thi lệnh máy; Python có trình thông dịch; cơ sở dữ liệu có bộ máy truy vấn; trình duyệt có bộ thực thi JavaScript. Nếu muốn chứng minh một nguyên lý cho **mọi thuật toán**, ta không thể chỉ dựa trên tập lệnh của một bộ xử lý hoặc cú pháp của một ngôn ngữ.
+A CPU executes machine instructions; Python has an interpreter; a database has a query engine; a browser has a JavaScript runtime. If we want to prove a principle for **all algorithms**, we cannot rely solely on the instruction set of one processor or the syntax of one language.
 
-Mô hình trừu tượng cố ý bỏ qua những chi tiết không quyết định bản chất tính toán: tốc độ xung nhịp, số thanh ghi, kích thước cache, hệ điều hành và cách thiết bị lưu byte. Nó giữ những thành phần đủ để mô tả **dữ liệu**, **trạng thái**, **quy tắc thực hiện một bước** và **điều kiện dừng**.
+An abstract model intentionally omits details that do not determine the essence of computation: clock speed, register count, cache size, operating system, and how devices store bytes. It keeps components sufficient to describe **data**, **state**, **single-step rules**, and **halting conditions**.
 
-Ba câu hỏi cần phân biệt:
+Three questions to distinguish:
 
-| Câu hỏi | Lĩnh vực quan tâm | Ví dụ |
+| Question | Area of study | Example |
 | --- | --- | --- |
-| **Có thuật toán giải được không?** | Lý thuyết tính được (computability) | Có thuật toán tổng quát xác định mọi chương trình có dừng không? |
-| **Nếu giải được, cần bao nhiêu tài nguyên?** | Độ phức tạp tính toán (complexity) | Thời gian tăng theo n hay theo 2^n? |
-| **Làm thế nào chạy hiệu quả, tin cậy trên máy thật?** | Hệ thống và kỹ nghệ phần mềm | CPU, RAM, I/O, mạng, giao dịch và lỗi ảnh hưởng ra sao? |
+| **Does an algorithm solve it?** | Computability theory | Is there a general algorithm determining whether any program halts? |
+| **If solvable, how many resources are needed?** | Computational complexity | Does time grow as n or as 2^n? |
+| **How to run efficiently and reliably on real machines?** | Systems and software engineering | How do CPU, RAM, I/O, networking, transactions, and faults affect behavior? |
 
-Một bài toán có thể **tính được về nguyên lý** nhưng chưa có cách giải đủ nhanh với dữ liệu thực tế. Ngược lại, **không tính được trong mô hình tổng quát** không có nghĩa “máy hiện nay hơi chậm”; nó có nghĩa không có thuật toán đáp ứng đặc tả đó trên **mọi đầu vào hợp lệ**, dưới mô hình đã xác định.
+A problem can be **computable in principle** yet lack a fast enough solution for practical data. Conversely, **uncomputable in a general model** does not mean "today's computers are a bit slow"; it means no algorithm satisfies that specification across **all valid inputs** under the defined model.
 
-## 3. Máy Turing được cấu tạo từ những gì?
+## 3. What Is a Turing Machine Made Of?
 
-Hãy hình dung một dải băng gồm các ô, mỗi ô chứa một ký hiệu; một **đầu đọc/ghi** đang đứng tại một ô. **Bộ điều khiển hữu hạn trạng thái** xem ký hiệu ở ô hiện tại, quyết định viết gì, chuyển sang trạng thái nào và dịch đầu đọc/ghi sang trái hoặc phải một ô.
+Picture a tape divided into cells, each holding a symbol, with a **read/write head** positioned over one cell. A **finite-state control unit** inspects the symbol at the current cell, decides what to write, which state to transition to, and whether to move the head left or right by one cell.
 
 ~~~mermaid
 flowchart TD
-    A["Trạng thái hiện tại q"] --> C["Tra quy tắc chuyển δ(q, ký hiệu đang đọc)"]
-    B["Ký hiệu trên ô dưới đầu đọc/ghi"] --> C
-    C --> D["Ghi ký hiệu mới vào ô"]
-    D --> E["Đổi sang trạng thái kế tiếp"]
-    E --> F["Di chuyển đầu đọc/ghi một ô trái/phải"]
-    F --> G{"Đã vào trạng thái dừng?"}
-    G -->|"Chưa"| A
-    G -->|"Rồi"| H["Chấp nhận hoặc từ chối"]
+    A["Current state q"] --> C["Look up transition rule δ(q, symbol being read)"]
+    B["Symbol on cell under read/write head"] --> C
+    C --> D["Write new symbol into cell"]
+    D --> E["Transition to next state"]
+    E --> F["Move read/write head one cell left/right"]
+    F --> G{"Entered halting state?"}
+    G -->|"No"| A
+    G -->|"Yes"| H["Accept or reject"]
 ~~~
 
-### 3.1. Các bộ phận của mô hình
+### 3.1. Parts of the Model
 
-| Bộ phận | Ký hiệu | Vai trò |
+| Part | Symbol | Role |
 | --- | --- | --- |
-| Tập trạng thái hữu hạn | \(Q\) | Ghi nhớ chế độ điều khiển hiện tại, không phải toàn bộ dữ liệu |
-| Bảng chữ cái đầu vào | \(\Sigma\) | Những ký hiệu được phép xuất hiện trong đầu vào |
-| Bảng chữ cái trên băng | \(\Gamma\) | Những ký hiệu máy có thể đọc/ghi, gồm ký hiệu đầu vào và ký hiệu phụ |
-| Ô trống | \(\square\) | Ký hiệu của ô chưa chứa dữ liệu |
-| Hàm chuyển | \(\delta\) | Quy tắc quyết định bước kế tiếp từ trạng thái và ký hiệu đọc |
-| Trạng thái bắt đầu | \(q_0\) | Điểm bắt đầu tính toán |
-| Trạng thái chấp nhận, từ chối | \(q_{\mathrm{accept}},q_{\mathrm{reject}}\) | Hai kiểu kết thúc có ý nghĩa với bài toán quyết định |
-| Đầu đọc/ghi | — | Chỉ đọc/ghi một ô tại một thời điểm và di chuyển giữa các ô |
+| Finite set of states | \(Q\) | Remembers current control mode, not all data |
+| Input alphabet | \(\Sigma\) | Symbols permitted to appear in the input |
+| Tape alphabet | \(\Gamma\) | Symbols the machine can read/write, including input symbols and auxiliary symbols |
+| Blank symbol | \(\square\) | Symbol of an empty cell containing no data |
+| Transition function | \(\delta\) | Rule determining the next step from current state and read symbol |
+| Start state | \(q_0\) | Starting point of computation |
+| Accept, reject states | \(q_{\mathrm{accept}},q_{\mathrm{reject}}\) | Two meaningful halting outcomes for decision problems |
+| Read/write head | — | Reads/writes one cell at a time and moves between cells |
 
-Ở phiên bản thường dùng trong bài này, **băng trải vô hạn về hai phía** và chỉ chứa hữu hạn ký hiệu khác trống tại thời điểm bắt đầu. Đây là một **lý tưởng hóa toán học**: máy thật có bộ nhớ hữu hạn; tính “không bị chặn sẵn” của băng chỉ nhằm tránh đặt một giới hạn bộ nhớ cố định vào định nghĩa thuật toán. Mỗi bước chỉ truy cập một ô, và nếu một phép tính dừng sau hữu hạn bước thì nó chỉ có thể thăm hữu hạn ô.
+In the version commonly used in this lesson, **the tape extends infinitely in both directions** and initially contains finitely many non-blank symbols. This is a **mathematical idealization**: real machines have finite memory; having an "unbounded" tape avoids baking a fixed memory limit into the definition of an algorithm. Each step accesses only one cell, and any computation that halts in finitely many steps visits only finitely many cells.
 
-Những biến thể dùng băng vô hạn về một phía, nhiều băng hoặc cho phép đầu đọc/ghi không di chuyển có thể được thiết kế tương đương về **khả năng tính được**. Tuy nhiên số bước và sự thuận tiện khi cài đặt có thể khác nhau.
+Variants with a one-way infinite tape, multiple tapes, or stationary head moves can all be designed with equivalent **computability power**. However, step counts and implementation convenience can differ.
 
-### 3.2. Định nghĩa hình thức của máy xác định
+### 3.2. Formal Definition of a Deterministic Machine
 
-Một cách định nghĩa máy Turing xác định là bộ bảy:
+One definition of a deterministic Turing machine is a 7-tuple:
 
 \[
 M=(Q,\Sigma,\Gamma,\delta,q_0,q_{\mathrm{accept}},q_{\mathrm{reject}}).
 \]
 
-Với các giả định:
+Under the assumptions:
 
-- \(Q,\Sigma,\Gamma\) là những tập hữu hạn; \(\Sigma\subseteq\Gamma\setminus\{\square\}\).
-- \(q_0,q_{\mathrm{accept}},q_{\mathrm{reject}}\in Q\); hai trạng thái dừng là khác nhau.
-- Hàm chuyển trên các trạng thái chưa dừng có dạng:
+- \(Q,\Sigma,\Gamma\) are finite sets; \(\Sigma\subseteq\Gamma\setminus\{\square\}\).
+- \(q_0,q_{\mathrm{accept}},q_{\mathrm{reject}}\in Q\); the two halting states are distinct.
+- The transition function on non-halting states has the form:
 
 \[
 \delta:\bigl(Q\setminus\{q_{\mathrm{accept}},q_{\mathrm{reject}}\}\bigr)
 \times\Gamma\longrightarrow Q\times\Gamma\times\{L,R\}.
 \]
 
-Một quy tắc \(\delta(q,a)=(q',b,R)\) nghĩa là: **đang ở trạng thái q và đọc ký hiệu a**, máy **viết b** vào ô đó, chuyển sang **q'** và dịch đầu **sang phải một ô**. \(\;L\) nghĩa là dịch sang trái. Trạng thái chấp nhận/từ chối không có bước chuyển tiếp.
+A rule \(\delta(q,a)=(q',b,R)\) means: **when in state q and reading symbol a**, the machine **writes b** to that cell, transitions to **q'**, and moves the head **one cell right**. \(\;L\) means move left. Accept/reject states have no outgoing transitions.
 
-Đây là biến thể hàm chuyển **toàn phần trên các trạng thái chưa dừng**; một số tài liệu cho phép hàm chuyển từng phần hoặc có động tác đứng yên. Những lựa chọn đó không thay đổi lớp bài toán tính được khi dùng quy ước nhất quán.
+This is the variant with a **total transition function on non-halting states**; some texts allow partial transition functions or a stay-put action. Those choices do not change the class of computable problems under consistent conventions.
 
-### 3.3. Trạng thái, cấu hình và phép tính
+### 3.3. State, Configuration, and Computation
 
-**Trạng thái** \(q\) chỉ là một thành phần của máy. **Cấu hình (configuration)** mới mô tả toàn bộ tình huống tại một thời điểm:
+The **state** \(q\) is only one component of the machine. A **configuration** describes the full situation at an instant:
 
-1. Tập nội dung các ô băng (mặc định là trống ngoài phần hữu hạn đã ghi).
-2. Vị trí đầu đọc/ghi.
-3. Trạng thái điều khiển hiện tại.
+1. Contents of the tape cells (defaulting to blank outside the finitely written portion).
+2. Position of the read/write head.
+3. Current control state.
 
-Một **bước tính toán** biến một cấu hình thành cấu hình khác theo \(\delta\). Một **phép tính (computation)** là chuỗi các cấu hình như vậy.
+A **computation step** transforms one configuration into another according to \(\delta\). A **computation** is a sequence of such configurations.
 
-Với bài toán quyết định, máy **chấp nhận** đầu vào khi đến \(q_{\mathrm{accept}}\), **từ chối** khi đến \(q_{\mathrm{reject}}\). Nếu máy không bao giờ vào trạng thái dừng, nó **chạy mãi**; không thể suy từ việc chạy lâu rằng cuối cùng nó sẽ từ chối.
+For decision problems, the machine **accepts** input upon reaching \(q_{\mathrm{accept}}\) and **rejects** upon reaching \(q_{\mathrm{reject}}\). If the machine never enters a halting state, it **loops forever**; one cannot infer from running a long time that it will eventually reject.
 
-## 4. Ví dụ cụ thể: cộng một vào một số viết bằng vạch
+## 4. Concrete Example: Adding One to a Tally-Encoded Number
 
-### 4.1. Biểu diễn unary
+### 4.1. Unary Representation
 
-Để tách ý tưởng tính toán khỏi phép toán nhị phân, ta biểu diễn số tự nhiên n bằng **n ký hiệu `1` liên tiếp**, gọi là **unary**:
+To separate the idea of computation from binary arithmetic, we represent a natural number n using **n consecutive `1` symbols**, called **unary**:
 
-| Số | Biểu diễn unary |
+| Number | Unary representation |
 | --- | --- |
-| 0 | Chuỗi rỗng \(\varepsilon\) |
+| 0 | Empty string \(\varepsilon\) |
 | 1 | `1` |
 | 2 | `11` |
 | 3 | `111` |
 
-Bài toán: với đầu vào `1^n`, ghi ra `1^(n+1)`. Chiến lược là đi sang phải qua mọi `1`, gặp ô trống đầu tiên thì ghi thêm một `1` và chấp nhận.
+Problem: given input `1^n`, write out `1^(n+1)`. Strategy: scan right across all `1`s, and upon hitting the first blank cell, write one more `1` and accept.
 
-### 4.2. Bảng quy tắc chuyển
+### 4.2. Transition Rule Table
 
-Chọn các trạng thái `scan` và `accept`; `accept` là trạng thái dừng chấp nhận. Bảng chữ cái đầu vào \(\Sigma=\{1\}\); bảng chữ cái băng \(\Gamma=\{1,\square\}\).
+Choose states `scan` and `accept`; `accept` is the accepting halt state. Input alphabet \(\Sigma=\{1\}\); tape alphabet \(\Gamma=\{1,\square\}\).
 
-| Trạng thái hiện tại | Ký hiệu đọc | Ký hiệu ghi | Trạng thái tiếp theo | Dịch đầu |
+| Current state | Symbol read | Symbol written | Next state | Head move |
 | --- | --- | --- | --- | --- |
 | `scan` | `1` | `1` | `scan` | R |
 | `scan` | \(\square\) | `1` | `accept` | R |
 
-**Chỉ hai quy tắc đã mô tả trọn vẹn tính toán** trên mọi đầu vào đúng dạng unary. Máy không cần phép cộng cài sẵn: “cộng một” xuất hiện nhờ **quy tắc chuyển và cách biểu diễn số**.
+**Just two rules fully describe the computation** on every valid unary input. The machine needs no built-in addition operation: "add one" emerges from the **transition rules and number representation**.
 
-### 4.3. Theo dõi chuỗi `111` từng bước
+### 4.3. Tracing the String `111` Step by Step
 
-Trong bảng sau, ký hiệu trong ngoặc vuông là ô đang được đọc; \(\square\) là ô trống.
+In the table below, brackets indicate the cell currently being read; \(\square\) is a blank cell.
 
-| Bước | Trạng thái | Băng gần đầu đọc/ghi | Hành động |
+| Step | State | Tape near read/write head | Action |
 | --- | --- | --- | --- |
-| 0 | `scan` | `[1]11□` | Đọc `1`, giữ `1`, sang phải |
-| 1 | `scan` | `1[1]1□` | Đọc `1`, giữ `1`, sang phải |
-| 2 | `scan` | `11[1]□` | Đọc `1`, giữ `1`, sang phải |
-| 3 | `scan` | `111[□]` | Ghi `1`, sang phải, chấp nhận |
-| 4 | `accept` | `1111[□]` | Đã dừng, kết quả là `1111` |
+| 0 | `scan` | `[1]11□` | Read `1`, keep `1`, move right |
+| 1 | `scan` | `1[1]1□` | Read `1`, keep `1`, move right |
+| 2 | `scan` | `11[1]□` | Read `1`, keep `1`, move right |
+| 3 | `scan` | `111[□]` | Write `1`, move right, accept |
+| 4 | `accept` | `1111[□]` | Halted, result is `1111` |
 
-Đầu vào n = 0 (băng trống) cũng hợp lệ: ngay bước đầu máy đọc \(\square\), ghi `1`, chấp nhận; kết quả biểu diễn số 1.
+Input n = 0 (blank tape) is also valid: on the very first step the machine reads \(\square\), writes `1`, and accepts; the result represents 1.
 
-### 4.4. Tại sao phép tính đúng?
+### 4.4. Why Is the Computation Correct?
 
-**Bất biến trong trạng thái `scan`:** sau khi đầu đã đi qua k ký hiệu `1`, k ký hiệu đầu vẫn không đổi; đầu đứng ở ô thứ k tính từ vị trí bắt đầu. Nếu đầu vào là `1^n`, tại k = n máy gặp ô trống ngay sau n ký hiệu, ghi thêm một `1` và dừng. Không ký hiệu `1` nào trước đó bị xóa hay di chuyển; đầu ra có đúng n + 1 ký hiệu.
+**Invariant in state `scan`:** after the head has passed k `1` symbols, the first k symbols remain unchanged; the head stands at the k-th cell from the start. If the input is `1^n`, at k = n the machine meets the blank cell right after the n symbols, appends one `1`, and halts. No earlier `1` is erased or shifted; the output has exactly n + 1 symbols.
 
-Với n ký hiệu đầu vào, máy thực hiện **n + 1 bước chuyển**; thời gian \(\Theta(n+1)\), số ô mang dữ liệu trên băng sau khi dừng là n + 1, và số ô được thăm là \(O(n+1)\). Đây là phân tích trên **mô hình một băng** và **biểu diễn unary**; không được suy ngay sang chi phí cộng một số nhị phân trên máy thật. Một thay đổi cách biểu diễn dữ liệu có thể làm kích thước đầu vào và chi phí thao tác thay đổi rất lớn.
+With n input symbols, the machine performs **n + 1 transition steps**; time is \(\Theta(n+1)\), the number of data cells on the tape after halting is n + 1, and cells visited is \(O(n+1)\). This analyzes the **single-tape model** and **unary representation**; it must not be transferred directly to adding binary numbers on a real machine. Changing data representation can drastically alter input size and operation costs.
 
-## 5. Ví dụ: nhận biết chuỗi nhị phân có số lượng `1` chẵn
+## 5. Example: Recognizing Binary Strings with an Even Count of `1`s
 
-Xét bài toán quyết định:
+Consider the decision problem:
 
-> Đầu vào là một chuỗi thuộc \(\{0,1\}^*\). Chấp nhận nếu số ký hiệu `1` trong chuỗi là **số chẵn**, ngược lại từ chối.
+> Input is a string in \(\{0,1\}^*\). Accept if the number of `1` symbols in the string is **even**, otherwise reject.
 
-Dùng các trạng thái `even` (đã đọc số `1` chẵn) và `odd` (đã đọc số `1` lẻ). Ban đầu số lượng `1` bằng 0 nên ở `even`.
+Use states `even` (even number of `1`s read) and `odd` (odd number of `1`s read). Initially the count of `1`s is 0, so start in `even`.
 
-| Trạng thái | Đọc `0` | Đọc `1` | Đọc ô trống \(\square\) |
+| State | Read `0` | Read `1` | Read blank \(\square\) |
 | --- | --- | --- | --- |
-| `even` | Giữ `0`, ở `even`, R | Giữ `1`, sang `odd`, R | Sang `accept` |
-| `odd` | Giữ `0`, ở `odd`, R | Giữ `1`, sang `even`, R | Sang `reject` |
+| `even` | Keep `0`, stay `even`, R | Keep `1`, go `odd`, R | Go `accept` |
+| `odd` | Keep `0`, stay `odd`, R | Keep `1`, go `even`, R | Go `reject` |
 
-Máy không cần ghi lại số lượng chính xác: **một bit trạng thái chẵn/lẻ** là đủ. Ví dụ:
+The machine does not need to record the exact count: **one bit of parity state** suffices. Example:
 
-| Tiền tố đã đọc | Số `1` trong tiền tố | Trạng thái |
+| Prefix read | Count of `1`s in prefix | State |
 | --- | --- | --- |
 | \(\varepsilon\) | 0 | `even` |
 | `1` | 1 | `odd` |
 | `10` | 1 | `odd` |
 | `101` | 2 | `even` |
-| `1011` | 3 | `odd` → gặp ô trống thì từ chối |
+| `1011` | 3 | `odd` → hits blank and rejects |
 
-**Bất biến:** sau khi đọc k ký hiệu, trạng thái `even` khi và chỉ khi số `1` trong k ký hiệu đầu là chẵn. Khi gặp ô trống cuối chuỗi, máy chấp nhận đúng các chuỗi thỏa yêu cầu. Với n ký hiệu, thời gian \(O(n)\); bộ nhớ làm việc bổ sung của bộ điều khiển là hữu hạn, không tăng theo n.
+**Invariant:** after reading k symbols, the state is `even` if and only if the number of `1`s in the first k symbols is even. Upon hitting the trailing blank cell, the machine accepts precisely the strings meeting the requirement. For n symbols, time is \(O(n)\); additional control working memory is finite, independent of n.
 
-Ví dụ này cố ý đơn giản: nó cũng có thể thực hiện bằng **ôtômát hữu hạn (finite automaton)**, không cần khả năng viết lên băng. Máy Turing **bao hàm được** một mô hình yếu hơn, nhưng sức mạnh vượt trội của nó nằm ở khả năng đọc/ghi bộ nhớ làm việc **không bị chặn sẵn**.
+This example is intentionally simple: it can also be performed by a **finite automaton**, without needing to write onto a tape. A Turing machine **subsumes** weaker models, while its superior power stems from **unbounded read/write working memory**.
 
-## 6. Vì sao băng đọc/ghi khiến mô hình mạnh hơn?
+## 6. Why Does a Read/Write Tape Make the Model Stronger?
 
-Nếu bộ điều khiển chỉ có hữu hạn trạng thái, nó không thể ghi nhớ một số đếm lớn tùy ý **trong trạng thái điều khiển**. Nhưng máy Turing có thể ghi dấu lên băng, dịch chuyển trở lại dữ liệu cũ, rồi dùng những dấu ấy để theo dõi tiến độ. Cùng một bộ quy tắc hữu hạn có thể xử lý đầu vào dài tùy ý, miễn có đủ ô băng và thời gian theo nghĩa lý thuyết.
+If a control unit has only finitely many states, it cannot remember an arbitrarily large count **inside its control states**. A Turing machine, however, can write markers onto the tape, move back to earlier data, and use those marks to track progress. The same finite rule set can handle arbitrarily long inputs, provided enough tape cells and time exist theoretically.
 
-### 6.1. Ví dụ ngôn ngữ \(\{0^n1^n2^n\mid n\ge0\}\)
+### 6.1. Example Language \(\{0^n1^n2^n\mid n\ge0\}\)
 
-Bài toán: chấp nhận các chuỗi gồm **n số 0, tiếp đến n số 1, rồi n số 2**, chẳng hạn chuỗi rỗng, `012`, `001122`; từ chối `00112`, `0102`, `00011122`.
+Problem: accept strings consisting of **n zeros, followed by n ones, followed by n twos**, such as the empty string, `012`, `001122`; reject `00112`, `0102`, `00011122`.
 
-Một chiến lược máy Turing **một băng**:
+A **single-tape** Turing machine strategy:
 
-1. Quét đầu vào để xác minh chuỗi có dạng `0*1*2*` (các nhóm đúng thứ tự); quay đầu đọc về đầu chuỗi.
-2. Tìm ký hiệu `0` chưa xử lý đầu tiên, thay bằng `X`.
-3. Đi sang phải tìm ký hiệu `1` chưa xử lý đầu tiên, thay bằng `Y`. Nếu không có, từ chối.
-4. Đi tiếp sang phải tìm ký hiệu `2` chưa xử lý đầu tiên, thay bằng `Z`. Nếu không có, từ chối.
-5. Quay về đầu dữ liệu và lặp từ bước 2.
-6. Khi không còn `0` chưa xử lý, **chấp nhận chỉ nếu** cũng không còn `1` hoặc `2` chưa xử lý; ngược lại từ chối.
+1. Scan input to verify the string has the form `0*1*2*` (groups in proper order); return head to the start.
+2. Find the first unmarked `0` and replace it with `X`.
+3. Scan right to find the first unmarked `1` and replace it with `Y`. If none exists, reject.
+4. Continue right to find the first unmarked `2` and replace it with `Z`. If none exists, reject.
+5. Return to the start of the data and repeat from step 2.
+6. When no unmarked `0` remains, **accept only if** no unmarked `1` or `2` remains either; otherwise reject.
 
 ~~~text
-Đầu vào hợp lệ:       0 0 1 1 2 2
-Sau một lượt ghép:    X 0 Y 1 Z 2
-Sau hai lượt ghép:    X X Y Y Z Z
-Kiểm tra còn lại:     không còn 0, 1, 2 chưa ghép → chấp nhận
+Valid input:          0 0 1 1 2 2
+After one pass:       X 0 Y 1 Z 2
+After two passes:     X X Y Y Z Z
+Remaining check:      no unmarked 0, 1, 2 left → accept
 ~~~
 
-**Vai trò của băng:** `X`, `Y`, `Z` là các dấu vết “đã ghép cặp”, cho phép máy nhớ kết quả nhiều lượt xử lý mà **không cần thêm vô hạn trạng thái**. Một cài đặt cụ thể có thể dùng các trạng thái như `check_order`, `find_zero`, `find_one`, `find_two`, `return_left`, `verify_done`, `accept`, `reject`, với các quy tắc cho từng ký hiệu.
+**Role of the tape:** `X`, `Y`, `Z` are "matched" markers, allowing the machine to remember multi-pass progress **without adding infinitely many states**. A concrete rule table might use states such as `check_order`, `find_zero`, `find_one`, `find_two`, `return_left`, `verify_done`, `accept`, `reject`, with transitions for each symbol.
 
-Với cách quét đi quét lại sơ đẳng, độ dài n nhóm tăng sẽ khiến thời gian có thể là **O(N²)** với N là tổng độ dài chuỗi; số ô băng dữ liệu được sử dụng là **O(N)**. Đây là nhận xét cho **chiến lược minh họa**, không phải khẳng định đây là cận tối ưu của ngôn ngữ.
+With naive back-and-forth scanning, increasing group size n makes time **O(N²)** where N is total string length; tape cells used is **O(N)**. This analyzes the **illustrative strategy**, not a claim of optimality for this language.
 
-Ngôn ngữ \(\{0^n1^n2^n\mid n\ge0\}\) **không phải ngôn ngữ phi ngữ cảnh (context-free)**, nên không thể nhận biết bằng một pushdown automaton một ngăn xếp theo mô hình chuẩn; tuy vậy máy Turing vẫn **quyết định được** nó. Đó là một dấu mốc minh họa sức mạnh biểu đạt của băng đọc/ghi.
+The language \(\{0^n1^n2^n\mid n\ge0\}\) is **not context-free**, so it cannot be recognized by a standard single-stack pushdown automaton; yet a Turing machine **decides** it. That is a milestone illustrating the expressive power of a read/write tape.
 
-### 6.2. Dữ liệu, bộ nhớ làm việc và điều khiển
+### 6.2. Data, Working Memory, and Control
 
-Một máy Turing có **tập lệnh hữu hạn** và **bộ nhớ làm việc có thể phát triển**. Đây là sự tách biệt quan trọng:
+A Turing machine has a **finite instruction set** and **working memory that can grow**. This is an important separation:
 
-- Bộ điều khiển quyết định bước kế tiếp dựa trên trạng thái hữu hạn và ký hiệu hiện tại.
-- Băng lưu dữ liệu đầu vào, ký hiệu đánh dấu, kết quả trung gian và đầu ra.
-- Đầu đọc/ghi giúp truy cập tuần tự và sửa dữ liệu, tạo thành một dạng bộ nhớ tổng quát.
+- The control unit decides the next step from finite state and current symbol.
+- The tape holds input data, marker symbols, intermediate results, and output.
+- The read/write head provides sequential access and modification, forming a general-purpose memory.
 
-Trong chương trình thật, biến, mảng, ngăn xếp lời gọi và heap đều phục vụ vai trò lưu trạng thái tính toán. Chúng không có cấu trúc vật lý giống băng của máy Turing; điểm tương đồng là **có thể mã hóa trạng thái và thực hiện một chuỗi bước hữu hạn theo quy tắc**.
+In real programs, variables, arrays, the call stack, and the heap all serve to store computation state. They do not physically resemble a Turing tape; the commonality is **being able to encode state and execute a finite sequence of rule-governed steps**.
 
-## 7. Mô phỏng một máy Turing bằng chương trình
+## 7. Simulating a Turing Machine in Code
 
-Không nhất thiết chế tạo một thiết bị có băng thật để học máy Turing. Ta có thể viết **bộ mô phỏng (simulator)**: dùng một cấu trúc dữ liệu để lưu những ô đã ghi, một biến giữ vị trí đầu đọc và một bảng ánh xạ từ `(trạng thái, ký hiệu)` đến quy tắc.
+One does not need to build a physical tape device to study Turing machines. We can write a **simulator**: using a data structure for written cells, a variable for head position, and a lookup table mapping `(state, symbol)` to a rule.
 
-### 7.1. Bộ mô phỏng tối giản trong Python
+### 7.1. Minimal Simulator in Python
 
-Chương trình dưới đây dùng **dictionary** để lưu ô khác trống; những vị trí không có trong dictionary được hiểu là `□`. Vị trí có thể là số nguyên âm hoặc dương, nên nó mô phỏng băng hai phía mà không cần cấp phát vô hạn ô từ đầu.
+The program below uses a **dictionary** to store non-blank cells; positions absent from the dictionary are interpreted as `□`. Positions can be negative or positive integers, simulating a two-way tape without pre-allocating infinitely many cells.
 
 ~~~python
 BLANK = "□"
 
 
 def simulate_tm(word: str, rules: dict, start: str, limit: int = 1000):
-    """Mô phỏng một máy Turing xác định theo bảng quy tắc đã cho.
+    """Simulate a deterministic Turing machine using the given rule table.
 
     rules[(state, symbol)] = (next_state, written_symbol, step)
-    step = -1 (sang trái) hoặc +1 (sang phải).
+    step = -1 (left) or +1 (right).
     """
     if limit < 1:
-        raise ValueError("limit phải dương")
+        raise ValueError("limit must be positive")
 
     tape = {index: symbol for index, symbol in enumerate(word)}
     head = 0
@@ -250,11 +250,11 @@ def simulate_tm(word: str, rules: dict, start: str, limit: int = 1000):
         symbol = tape.get(head, BLANK)
         rule = rules.get((state, symbol))
         if rule is None:
-            raise ValueError(f"Thiếu quy tắc cho {(state, symbol)!r}")
+            raise ValueError(f"Missing rule for {(state, symbol)!r}")
 
         new_state, new_symbol, direction = rule
         if direction not in (-1, 1):
-            raise ValueError("Bước dịch đầu đọc phải là -1 hoặc 1")
+            raise ValueError("Head step must be -1 or 1")
 
         if new_symbol == BLANK:
             tape.pop(head, None)
@@ -264,7 +264,7 @@ def simulate_tm(word: str, rules: dict, start: str, limit: int = 1000):
         state = new_state
         head += direction
 
-    raise TimeoutError("Đã hết giới hạn bước mô phỏng")
+    raise TimeoutError("Exceeded simulation step limit")
 
 
 increment_rules = {
@@ -283,337 +283,337 @@ assert output_word == "1111"
 assert steps == 4
 ~~~
 
-Phần mã này là **bộ thông dịch quy tắc minh họa**, không phải một triển khai đầy đủ của mọi dạng máy Turing hoặc một **máy Turing phổ quát hình thức**. Nó dùng tên `accept`/`reject` cố định, giả định bảng quy tắc và ký hiệu nhất quán, chưa kiểm tra toàn bộ định nghĩa hình thức. Dù vậy, nó thể hiện ý tưởng cốt lõi: **quy tắc máy trở thành dữ liệu**, còn cùng một vòng lặp thực thi chúng.
+This code is an **illustrative rule interpreter**, not a full implementation of all Turing machine variants or a **formal universal Turing machine**. It hardcodes `accept`/`reject` names, assumes consistent rule tables and symbols, and does not validate all formal definitions. Even so, it captures the core idea: **machine rules become data**, while a single loop executes them.
 
-### 7.2. Tại sao cần giới hạn bước khi mô phỏng?
+### 7.2. Why Is a Step Limit Needed When Simulating?
 
-Một máy Turing có thể **không dừng**. Nếu mô phỏng không có giới hạn tài nguyên, chương trình có thể chạy mãi hoặc dùng hết bộ nhớ. Vì thế bộ mô phỏng dùng `limit` như một **giới hạn vận hành**.
+A Turing machine may **fail to halt**. Without resource bounds, a simulation could run forever or exhaust memory. Thus the simulator uses `limit` as an **operational bound**.
 
-Quan trọng: **vượt giới hạn không chứng minh máy không bao giờ dừng**. Nó chỉ chứng minh máy **chưa dừng trong số bước được cấp**. Một máy có thể dừng ở bước kế tiếp. Phân biệt “timeout” với “câu trả lời toán học rằng chương trình không dừng” là trọng tâm khi nghiên cứu bài toán dừng ở phần sau.
+Crucially: **exceeding the limit does not prove the machine never halts**. It only proves the machine **did not halt within the allotted steps**. A machine might halt on the very next step. Distinguishing a "timeout" from the "mathematical answer that a program does not halt" is central to studying the halting problem later.
 
-### 7.3. Phân biệt băng lý tưởng và cấu trúc dữ liệu máy thật
+### 7.3. Ideal Tape vs. Real Machine Data Structures
 
-Dictionary Python dùng RAM hữu hạn; khi số ô đã ghi tăng vượt dung lượng, trình mô phỏng có thể báo lỗi hoặc bị hệ thống dừng. Máy Turing hình thức không giả định có giới hạn cố định như vậy. **Mô phỏng được một số lượng bước hữu hạn cụ thể** khác với **bảo đảm có tài nguyên cho mọi đầu vào và mọi thời điểm**.
+A Python dictionary uses finite RAM; if written cells exceed capacity, the simulator may fail or be killed by the OS. A formal Turing machine does not assume such a fixed limit. **Simulating a specific finite number of steps** differs from **guaranteeing resources for all inputs and all times**.
 
-Trong phân tích độ phức tạp, thao tác đọc/ghi một ô trên máy Turing là một **bước sơ cấp**. Trên Python, đọc dictionary có chi phí phụ thuộc cài đặt và phần cứng. Không nên lấy phép đo thời gian chương trình mô phỏng làm kết luận trực tiếp về số bước của mô hình toán học.
+In complexity analysis, reading/writing one tape cell is an **elementary step**. In Python, dictionary lookup cost depends on implementation and hardware. One should not equate wall-clock measurements of a simulator directly with step counts of the mathematical model.
 
-## 8. Máy Turing phổ quát: chương trình có thể là dữ liệu
+## 8. Universal Turing Machine: A Program Can Be Data
 
-### 8.1. Bước ý tưởng quan trọng
+### 8.1. A Pivotal Leap of Insight
 
-Máy Turing trong những ví dụ trước có bảng quy tắc **cố định**. Nếu muốn mô phỏng một máy khác, có vẻ ta phải viết một bộ điều khiển khác. Nhưng bảng quy tắc của một máy Turing có **mô tả hữu hạn**, nên có thể **mã hóa mô tả ấy thành một chuỗi hữu hạn**.
+The Turing machines in earlier examples had **fixed** rule tables. To simulate another machine, it might seem we would have to build a different control unit. Yet the rule table of a Turing machine has a **finite description**, so that description can be **encoded as a finite string**.
 
-Gọi \(\langle M\rangle\) là cách mã hóa một máy Turing \(M\), và \(w\) là đầu vào dành cho \(M\). Một **máy Turing phổ quát (universal Turing machine)**, ký hiệu \(U\), nhận:
+Let \(\langle M\rangle\) be an encoding of a Turing machine \(M\), and \(w\) be an input for \(M\). A **universal Turing machine**, denoted \(U\), takes:
 
 \[
 U(\langle M\rangle,w)
 \]
 
-rồi diễn giải mô tả của \(M\) và **mô phỏng hành vi của \(M\) trên \(w\)**.
+and interprets the description of \(M\) to **simulate the behavior of \(M\) on \(w\)**.
 
 ~~~mermaid
 flowchart LR
-    A["Mô tả hữu hạn của máy M"] --> C["Máy Turing phổ quát U"]
-    B["Dữ liệu đầu vào w"] --> C
-    C --> D["Mô phỏng từng bước M trên w"]
-    D --> E{"M dừng?"}
-    E -->|"Chấp nhận"| F["U chấp nhận"]
-    E -->|"Từ chối"| G["U từ chối"]
-    E -->|"Chưa dừng"| H["U tiếp tục mô phỏng"]
+    A["Finite description of machine M"] --> C["Universal Turing machine U"]
+    B["Input data w"] --> C
+    C --> D["Simulate M step by step on w"]
+    D --> E{"Does M halt?"}
+    E -->|"Accept"| F["U accepts"]
+    E -->|"Reject"| G["U rejects"]
+    E -->|"Not yet halted"| H["U continues simulating"]
     H --> D
 ~~~
 
-Nếu \(M(w)\) chấp nhận thì \(U(\langle M\rangle,w)\) chấp nhận; nếu \(M(w)\) từ chối thì U từ chối; nếu \(M(w)\) chạy mãi thì U cũng mô phỏng mãi. Mục tiêu của U là **giữ đúng hành vi**, chứ không phải biết trước M có dừng hay không.
+If \(M(w)\) accepts, \(U(\langle M\rangle,w)\) accepts; if \(M(w)\) rejects, U rejects; if \(M(w)\) runs forever, U also simulates forever. U's goal is **preserving exact behavior**, not knowing in advance whether M halts.
 
-### 8.2. Mã hóa máy và đầu vào
+### 8.2. Encoding Machine and Input
 
-Để U hiểu một máy bất kỳ, cần một quy tắc mã hóa hiệu quả và không mơ hồ:
+For U to understand an arbitrary machine, an effective, unambiguous encoding rule is needed:
 
-1. Đánh số trạng thái và ký hiệu của M bằng các số tự nhiên.
-2. Mã hóa từng quy tắc chuyển thành một chuỗi trên bảng chữ cái cố định, có dấu phân cách hoặc cách tự phân định độ dài.
-3. Mã hóa trạng thái bắt đầu, trạng thái dừng, bảng chữ cái và đầu vào w.
-4. Cho U đọc chuỗi mã hóa, tạo biểu diễn cấu hình của M và lần lượt cập nhật theo quy tắc.
+1. Number the states and symbols of M with natural numbers.
+2. Encode each transition rule into a string over a fixed alphabet using delimiters or self-delimiting lengths.
+3. Encode the start state, halting states, alphabets, and input w.
+4. Have U read the encoded string, construct a representation of M's configuration, and update it step by step per the rules.
 
-Không có một định dạng chuỗi duy nhất bắt buộc. Điều kiện quan trọng là **quy tắc biểu diễn hữu hạn, giải mã được một cách có thuật toán và phân biệt chính xác những máy/đầu vào hợp lệ**.
+There is no single mandatory string format. What matters is that **the representation is finite, algorithmically decodable, and accurately distinguishes valid machines/inputs**.
 
-Về mặt khái niệm, U có thể giữ trên băng mã của M, băng được mô phỏng của M, vị trí đầu đọc/ghi ảo và trạng thái ảo. Khi muốn mô phỏng một bước, U tìm quy tắc tương ứng, ghi ký hiệu mới vào mô hình băng và cập nhật vị trí/trạng thái. Quá trình này chậm hơn việc chạy trực tiếp một bước của M nhưng không thay đổi **đáp án cuối cùng khi M dừng**.
+Conceptually, U can hold on its tape the code of M, M's simulated tape, the virtual head position, and the virtual state. To simulate one step, U looks up the matching rule, writes the new symbol on the simulated tape, and updates position/state. This process is slower than running one step of M directly, yet does not change **the final answer when M halts**.
 
-### 8.3. Vì sao ý tưởng phổ quát quan trọng?
+### 8.3. Why Is Universality Important?
 
-Máy Turing phổ quát đưa ra mô hình về **thiết bị lập trình được**: thay vì chế tạo phần cứng khác nhau cho mỗi bài toán, ta có một bộ máy chung và thay đổi **mô tả chương trình**.
+The universal Turing machine provides a model of a **programmable device**: instead of building different hardware for each problem, we have one general machine and change the **program description**.
 
-Có liên hệ ý tưởng với:
+Conceptually related ideas include:
 
-- **Trình thông dịch:** chương trình thông dịch đọc cú pháp/bytecode và thực hiện hành vi mô tả bởi đầu vào.
-- **Máy ảo:** mô phỏng một tập lệnh và trạng thái thực thi khác trên phần cứng nền.
-- **Trình biên dịch:** chuyển mô tả chương trình sang biểu diễn khác giữ nguyên hành vi mong muốn trong phạm vi ngữ nghĩa.
-- **Máy tính lưu trữ chương trình:** lệnh có thể được biểu diễn thành dữ liệu trong bộ nhớ, cho phép cùng phần cứng chạy nhiều chương trình.
+- **Interpreters:** an interpreter reads source syntax/bytecode and executes behavior described by input.
+- **Virtual machines:** simulate another instruction set and execution state atop underlying hardware.
+- **Compilers:** translate a program description into another representation preserving intended behavior within semantics.
+- **Stored-program computers:** instructions can be represented as data in memory, letting the same hardware run many programs.
 
-Các hệ thống thực tế có bộ nhớ hữu hạn, ngoại lệ, quyền truy cập và nhiều chi tiết kiến trúc; chúng **không phải bản sao vật lý của U**. Điểm cốt lõi chung là **cùng một bộ máy thực thi có thể xử lý những mô tả chương trình khác nhau**.
+Real systems have finite memory, exceptions, permissions, and many architectural details; they are **not physical copies of U**. The shared essence is that **a single execution engine can process different program descriptions**.
 
-### 8.4. Phổ quát không có nghĩa là giải được mọi câu hỏi
+### 8.4. Universal Does Not Mean Every Question Is Solvable
 
-Máy U có thể **mô phỏng mọi máy Turing** nếu được cấp mô tả hợp lệ và tài nguyên lý tưởng, nhưng không phải vì thế nó **quyết định được mọi tính chất của mọi chương trình**. Nếu một chương trình mô phỏng không dừng, U cũng không có quyền năng mặc định để xác định thời điểm vô hạn ấy từ trước. Đây chính là cầu nối sang giới hạn tính toán.
+Machine U can **simulate any Turing machine** given a valid description and ideal resources, yet that does not enable it to **decide every property of every program**. If a simulated program does not halt, U has no built-in oracle to detect infinity in advance. This bridges directly to the limits of computation.
 
-## 9. Luận đề Church–Turing và khái niệm Turing-complete
+## 9. The Church–Turing Thesis and Turing-Completeness
 
-### 9.1. Luận đề Church–Turing phát biểu gì?
+### 9.1. What Does the Church–Turing Thesis State?
 
-**Luận đề Church–Turing** phát biểu, ở cách hiểu thông dụng: mọi hàm tính được bằng một **phương pháp cơ học/thuật toán hiệu quả theo nghĩa hình thức hóa trực giác** đều có thể tính được bằng máy Turing.
+The **Church–Turing thesis** states, as commonly understood: every function computable by an **intuitive effective mechanical/algorithmic method** is computable by a Turing machine.
 
-Thuật ngữ *hiệu quả* ở đây có nghĩa là quy trình gồm các bước cơ học hữu hạn, xác định, chứ **không** có nghĩa là chạy nhanh với tài nguyên thực tế. Vì vậy không nên diễn dịch luận đề thành “mọi phép tính đều làm được trong một giây”.
+The term *effective* here means a finite, deterministic mechanical procedure, **not** fast execution with real-world resources. Therefore, one must not interpret the thesis as "every computation can be done in one second."
 
-Đây là một **luận đề nối khái niệm trực giác “thuật toán” với một mô hình toán học**, không phải định lý được chứng minh từ các tiên đề hình thức về chính khái niệm trực giác đó. Lý do luận đề được chấp nhận rộng rãi là nhiều mô hình hình thức độc lập — như **lambda calculus**, **hàm đệ quy** và **máy Turing** — đều mô tả cùng lớp hàm tính được khi được định nghĩa phù hợp.
+This is a **thesis linking the intuitive notion of "algorithm" to a mathematical model**, not a theorem proved from formal axioms about that intuitive notion itself. The reason the thesis is widely accepted is that several independent formalisms—such as **lambda calculus**, **recursive functions**, and **Turing machines**—all define the exact same class of computable functions when properly formulated.
 
-### 9.2. Điều gì là định lý, điều gì là luận đề?
+### 9.2. What Is a Theorem vs. What Is a Thesis?
 
-- Có thể **chứng minh bằng toán học** rằng những mô hình đã được xác định hình thức, ví dụ máy Turing và một hệ lambda calculus phù hợp, có cùng khả năng biểu diễn các hàm tính được.
-- Không thể coi sự tương đương hình thức ấy tự động là chứng minh toán học rằng mọi ý tưởng “phép tính cơ học” trong trực giác đều đã được bao trùm; đó là phần nội dung của luận đề.
-- Không nên nhầm luận đề về **khả năng tính được** với những phát biểu mạnh hơn về **hiệu quả đa thức** của mô phỏng. Các phát biểu về hiệu quả phụ thuộc mô hình chi phí và có thể bị thách thức bởi những mô hình tính toán như lượng tử.
+- One can **prove mathematically** that formally defined models, such as Turing machines and an appropriate lambda calculus system, have identical expressive power for computable functions.
+- That formal equivalence cannot by itself count as a mathematical proof that every intuitive notion of "mechanical calculation" is covered; that bridging claim is the content of the thesis.
+- Do not confuse the thesis about **computability** with stronger claims about **polynomial-time simulation efficiency**. Efficiency claims depend on cost models and may be challenged by models such as quantum computation.
 
-**Máy tính lượng tử theo mô hình chuẩn** có thể khác máy cổ điển về **chi phí tính toán** đối với một số bài toán, nhưng không vì thế mà tự động cho khả năng giải chính xác những bài toán không tính được theo mô hình Turing thông thường. Cần phân biệt tranh luận về **tốc độ** và về **khả năng quyết định**.
+**Standard quantum computers** can differ from classical machines in **computational cost** for certain problems, yet do not thereby automatically solve problems uncomputable in the standard Turing model. Debates about **speed** must be separated from debates about **decidability**.
 
-### 9.3. Turing-complete nghĩa là gì?
+### 9.3. What Does Turing-Complete Mean?
 
-Một ngôn ngữ hoặc mô hình được gọi là **Turing-complete** nếu, dưới các giả định lý tưởng phù hợp như **bộ nhớ không bị giới hạn cố định**, nó có thể mô phỏng mọi phép tính của máy Turing. Ví dụ, một ngôn ngữ lập trình tổng quát có điều kiện, vòng lặp và cơ chế lưu trữ đủ linh hoạt thường có thể diễn đạt mô hình Turing.
+A language or model is called **Turing-complete** if, under suitable ideal assumptions such as **no fixed memory cap**, it can simulate any Turing machine computation. For example, a general-purpose programming language with conditionals, loops, and sufficiently flexible storage can typically express the Turing model.
 
-Không nên suy từ nhãn này ra các khẳng định khác:
+Do not infer other claims from this label:
 
-- **Turing-complete không có nghĩa mọi chương trình trong ngôn ngữ đều dừng.**
-- **Không có nghĩa mọi bài toán đều quyết định được.**
-- **Không có nghĩa mọi chương trình chạy nhanh hoặc luôn có đủ RAM.**
-- **Không có nghĩa không thể có ngôn ngữ hạn chế ít biểu đạt hơn nhưng an toàn hơn cho một mục tiêu cụ thể.**
+- **Turing-complete does not mean every program in the language halts.**
+- **It does not mean every problem is decidable.**
+- **It does not mean every program runs fast or always fits in RAM.**
+- **It does not mean a restricted, less expressive language cannot be safer for a specific purpose.**
 
-Một **máy Turing phổ quát** là đối tượng cụ thể thực hiện mô phỏng chương trình; **Turing-complete** là tính chất về khả năng biểu đạt/mô phỏng của một hệ hình thức. Hai khái niệm gần nhau nhưng không đồng nghĩa từng chữ.
+A **universal Turing machine** is a specific machine performing program simulation; **Turing-completeness** is a property of the expressive/simulative power of a formal system. The two concepts are closely related, not literal synonyms.
 
-## 10. Tính được, nhận biết được và quyết định được
+## 10. Computable, Recognizable, and Decidable
 
-### 10.1. Ngôn ngữ và bài toán quyết định
+### 10.1. Languages and Decision Problems
 
-Trong lý thuyết tính toán, một **ngôn ngữ hình thức** là một tập các chuỗi trên bảng chữ cái hữu hạn. Nhiều bài toán *có/không* có thể chuyển thành:
+In computation theory, a **formal language** is a set of strings over a finite alphabet. Many *yes/no* problems reduce to:
 
-> Với chuỗi đầu vào w, hãy quyết định \(w\in L\) hay \(w\notin L\).
+> Given input string w, decide whether \(w\in L\) or \(w\notin L\).
 
-Ví dụ, \(L_{\text{even}}\) là tập chuỗi nhị phân chứa số lượng `1` chẵn. Máy ở mục 5 luôn đọc hết chuỗi rồi chấp nhận hoặc từ chối, nên nó **quyết định** ngôn ngữ ấy.
+For instance, \(L_{\text{even}}\) is the set of binary strings with an even count of `1`s. The machine in Section 5 always reads the entire string and accepts or rejects, so it **decides** that language.
 
-Trong mô hình chuẩn:
+In the standard model:
 
-- **Máy nhận biết (recognizer)** ngôn ngữ L: chấp nhận mọi \(w\in L\); với \(w\notin L\), có thể **từ chối** hoặc **chạy mãi**.
-- **Máy quyết định (decider)** ngôn ngữ L: **dừng trên mọi đầu vào** và chấp nhận chính xác khi \(w\in L\), từ chối khi \(w\notin L\).
+- **Recognizer** for language L: accepts every \(w\in L\); for \(w\notin L\), it may **reject** or **run forever**.
+- **Decider** for language L: **halts on every input** and accepts precisely when \(w\in L\), rejecting when \(w\notin L\).
 
-Một ngôn ngữ có recognizer được gọi là **Turing-nhận biết được (Turing-recognizable)**, còn có tên *recursively enumerable* trong văn liệu cổ điển. Một ngôn ngữ có decider được gọi là **quyết định được (decidable)**, hay *recursive* theo thuật ngữ lịch sử.
+A language with a recognizer is called **Turing-recognizable** (also *recursively enumerable* in classical literature). A language with a decider is called **decidable** (or *recursive* historically).
 
-| Tình huống | Recognizer | Decider |
+| Case | Recognizer | Decider |
 | --- | --- | --- |
-| Đầu vào **thuộc** L | Phải có lúc chấp nhận | Phải dừng và chấp nhận |
-| Đầu vào **không thuộc** L | Có thể từ chối hoặc chạy mãi | Phải dừng và từ chối |
-| Có bảo đảm dừng cho **mọi** đầu vào? | Không | Có |
-| Có thể dùng làm dịch vụ trả lời yes/no trong mọi trường hợp? | Không tự bảo đảm | Về nguyên lý có, dù có thể rất chậm |
+| Input **in** L | Must eventually accept | Must halt and accept |
+| Input **not in** L | May reject or loop forever | Must halt and reject |
+| Guaranteed to halt on **all** inputs? | No | Yes |
+| Can serve as a yes/no service in all cases? | Not guaranteed | In principle yes, though possibly very slow |
 
-Mọi ngôn ngữ quyết định được cũng nhận biết được, nhưng **không phải ngôn ngữ nhận biết được nào cũng quyết định được**. Sự khác biệt nằm ở việc xử lý **đầu vào không thuộc tập**: một recognizer có thể không bao giờ trả câu trả lời âm.
+Every decidable language is also recognizable, yet **not every recognizable language is decidable**. The difference lies in handling **inputs outside the set**: a recognizer may never return a negative answer.
 
-### 10.2. Hàm tính được và trường hợp không dừng
+### 10.2. Computable Functions and Non-Termination
 
-Với bài toán tính hàm, không chỉ hỏi chấp nhận hay từ chối. Ta có thể dùng vùng băng quy ước làm đầu ra, và gọi hàm **tính được** nếu có máy Turing tạo đúng đầu ra theo đặc tả.
+For function-computation problems, we do not only ask accept or reject. A designated tape region can represent output, and a function is called **computable** if a Turing machine produces the specified output.
 
-Hai khái niệm cần tách:
+Two concepts to separate:
 
-- **Hàm toàn phần (total function):** được xác định trên mọi đầu vào trong miền; máy tính hàm phải dừng với đúng kết quả ở mọi đầu vào ấy.
-- **Hàm từng phần (partial function):** có thể không được xác định trên một số đầu vào; máy biểu diễn hàm có thể chạy mãi ở những đầu vào đó.
+- **Total function:** defined on every input in the domain; the computing machine must halt with the right output on all such inputs.
+- **Partial function:** may be undefined on some inputs; the machine representing the function may run forever on those inputs.
 
-Trong lập trình thực tế, hàm có kiểu trả về `int` vẫn có thể gặp vòng lặp vô hạn, lỗi hệ thống hoặc bị hủy bởi giới hạn tài nguyên. **Khai báo kiểu không tự chứng minh tính kết thúc**. Với một chương trình lý tưởng hóa, câu hỏi “có dừng với đầu vào này không?” dẫn tới bài toán dừng.
+In real programming, a function declared to return `int` can still hit an infinite loop, system error, or resource kill. **Type declarations do not prove termination.** For an idealized program, asking "does it halt on this input?" leads to the halting problem.
 
-### 10.3. Ví dụ một bài toán nhận biết được nhưng không quyết định được
+### 10.3. Example of a Recognizable Yet Undecidable Problem
 
-Định nghĩa:
+Define:
 
 \[
 \operatorname{HALT}=
 \{\langle M,w\rangle\mid
-M\text{ dừng khi chạy với đầu vào }w\}.
+M\text{ halts when run on input }w\}.
 \]
 
-Có thể xây recognizer cho HALT: nhận mô tả M và w, **mô phỏng M trên w**. Nếu M chấp nhận hoặc từ chối (cả hai đều là dừng), recognizer chấp nhận rằng cặp đó thuộc HALT. Nếu M không dừng, recognizer cũng chạy mãi.
+We can build a recognizer for HALT: take descriptions of M and w, and **simulate M on w**. If M accepts or rejects (both are halting), the recognizer accepts that the pair belongs to HALT. If M does not halt, the recognizer also runs forever.
 
-Vì vậy **HALT nhận biết được**. Nhưng không tồn tại thuật toán tổng quát **luôn dừng và quyết định đúng** mọi cặp máy–đầu vào có thuộc HALT không. Ta sẽ thấy trực giác chứng minh dưới đây.
+Hence **HALT is recognizable**. Yet no general algorithm exists that **always halts and correctly decides** whether any machine–input pair belongs to HALT. We examine the proof intuition next.
 
-## 11. Bài toán dừng (Halting Problem): giới hạn của tính toán tổng quát
+## 11. The Halting Problem: Limit of General Computation
 
-### 11.1. Câu hỏi tưởng như đơn giản
+### 11.1. A Deceptively Simple Question
 
-Giả sử muốn xây một chương trình `halts(program, input)` có bảo đảm:
+Suppose we want to build a program `halts(program, input)` guaranteed to:
 
-1. Nhận mô tả của **bất kỳ chương trình hợp lệ** và dữ liệu đầu vào.
-2. **Luôn kết thúc** sau hữu hạn bước.
-3. Trả `True` nếu chương trình đó cuối cùng dừng trên đầu vào đã cho; trả `False` nếu nó chạy mãi.
-4. **Không bao giờ trả sai**.
+1. Take the description of **any valid program** and input data.
+2. **Always finish** after finitely many steps.
+3. Return `True` if that program eventually halts on the given input; return `False` if it runs forever.
+4. **Never answer wrongly**.
 
-Nếu có công cụ như vậy, ta có thể biết trước mọi vòng lặp vô hạn. Nhưng chính các yêu cầu “mọi chương trình”, “mọi đầu vào”, “luôn dừng” và “luôn đúng” khiến nhiệm vụ bất khả thi trong mô hình Turing.
+If such a tool existed, we could detect every infinite loop in advance. Yet the very requirements "all programs," "all inputs," "always halt," and "always right" make the task impossible in the Turing model.
 
-### 11.2. Chứng minh phản chứng bằng tự tham chiếu
+### 11.2. Proof by Contradiction Using Self-Reference
 
-Giả sử tồn tại bộ quyết định \(H(P,x)\) đáp ứng các điều kiện trên. Ta dùng H để xây một chương trình mới **D**, nhận một mã chương trình `p`:
+Suppose a decider \(H(P,x)\) exists meeting the conditions above. Use H to construct a new program **D** taking a program code `p`:
 
 ~~~text
 D(p):
-    nếu H(p, p) trả True:
-        lặp mãi, không dừng
-    ngược lại:
-        dừng ngay
+    if H(p, p) returns True:
+        loop forever, never halt
+    else:
+        halt immediately
 ~~~
 
-Vì H được giả định áp dụng cho **mọi** chương trình và đầu vào hợp lệ, có thể hỏi điều gì xảy ra khi chạy **D với chính mã của D**:
+Since H is assumed to apply to **all** valid programs and inputs, we can ask what happens when running **D on D's own code**:
 
 \[
 D(\langle D\rangle).
 \]
 
-Phân tích hai trường hợp:
+Analyze both cases:
 
-| H dự đoán về D với đầu vào là mã D | Theo định nghĩa D sẽ làm gì? | Mâu thuẫn |
+| What H predicts for D on D's code | What D does by definition | Contradiction |
 | --- | --- | --- |
-| H nói **D sẽ dừng** | D chọn nhánh **lặp mãi** | H đã dự đoán sai |
-| H nói **D sẽ không dừng** | D chọn nhánh **dừng ngay** | H đã dự đoán sai |
+| H says **D will halt** | D chooses the **loop forever** branch | H predicted wrongly |
+| H says **D will not halt** | D chooses the **halt immediately** branch | H predicted wrongly |
 
-Cả hai trường hợp đều trái giả định H luôn trả lời đúng. Vì vậy **không tồn tại H tổng quát như đã giả sử**. Đây là cách trình bày trực giác của phép **đường chéo hóa (diagonalization)**; nó dựa trên khả năng biểu diễn chương trình như dữ liệu và cho một chương trình nhận mã chương trình khác làm đầu vào.
+Both cases contradict the assumption that H always answers correctly. Therefore, **no general H exists as assumed**. This is the intuition behind **diagonalization**; it relies on representing programs as data and passing a program's own description as input.
 
-### 11.3. Những điều chứng minh *không* nói
+### 11.3. What the Proof Does *Not* Say
 
-Kết quả bất khả quyết của bài toán dừng **không** có nghĩa:
+The undecidability of the halting problem does **not** mean:
 
-- Không thể chứng minh bất kỳ chương trình cụ thể nào sẽ dừng. Ví dụ một vòng lặp có biến đếm giảm về 0 với cận hữu hạn có thể được chứng minh kết thúc.
-- Trình biên dịch hoặc công cụ phân tích tĩnh đều vô ích. Chúng có thể phát hiện nhiều lỗi, chứng minh tính chất cho **một lớp chương trình hạn chế**, hoặc trả “chưa biết”.
-- Không thể chạy thử và xem chương trình có dừng trong 1.000 bước. Có thể làm được; nhưng **quá 1.000 bước mà chưa dừng không chứng minh nó chạy mãi**.
-- Máy mạnh hơn, nhiều RAM hơn hoặc chạy lâu hơn có thể tạo bộ quyết định tổng quát đúng cho mọi chương trình trong mô hình chuẩn.
+- We cannot prove any concrete program halts. For instance, a loop with a counter decreasing to 0 from a finite bound can be proven to terminate.
+- Compilers or static analysis tools are useless. They can detect many bugs, prove properties for **restricted classes of programs**, or return "unknown."
+- We cannot test-run a program to see if it halts within 1,000 steps. We can; however, **not halting within 1,000 steps does not prove it loops forever**.
+- Faster CPUs, more RAM, or longer runs could build a universal decider right for all programs in the standard model.
 
-Thực tế, công cụ phân tích cần đưa ra lựa chọn: giới hạn lớp đầu vào, dùng bảo đảm một phía, trả trạng thái **unknown**, hoặc chấp nhận có thể có cảnh báo sai/bỏ sót tùy mục đích. Những lựa chọn này thuộc **đặc tả công cụ**, không phải “bản sửa lỗi” cho định lý.
+In practice, analysis tools make trade-offs: restricting the input class, giving one-sided guarantees, returning **unknown**, or accepting false positives/negatives depending on purpose. Those choices belong to **tool specification**, not "workarounds" around the theorem.
 
-### 11.4. Liên hệ với việc xác minh phần mềm
+### 11.4. Connection to Software Verification
 
-Những công cụ như **static analyzer**, **model checker**, bộ kiểm tra termination, prover hoặc trình tối ưu mã đều thực hiện công việc quan trọng bằng cách tận dụng cấu trúc, giả định và phạm vi cụ thể:
+Tools like **static analyzers**, **model checkers**, termination checkers, provers, or code optimizers do vital work by leveraging specific structure, assumptions, and scope:
 
-- Nếu chương trình chỉ gồm vòng lặp có biến đếm với miền hữu hạn và không có tác động bên ngoài, có thể phân tích được tính kết thúc theo quy tắc phù hợp.
-- Nếu trạng thái hệ thống hữu hạn và có thể duyệt đầy đủ, model checking có thể xác minh những tính chất đã được đặc tả trong mô hình.
-- Nếu không thể kết luận, công cụ nghiêm túc có thể báo **không đủ thông tin**, dùng timeout hoặc yêu cầu giả định bổ sung.
+- If a program consists solely of loops with bounded counters and no external side effects, termination can be analyzed via suitable rules.
+- If a system's state space is finite and exhaustively traversable, model checking can verify specified model properties.
+- When unable to conclude, a sound tool can report **insufficient information**, use a timeout, or request additional assumptions.
 
-Điều quan trọng là phân biệt **một chứng minh áp dụng dưới tiền điều kiện rõ ràng** với lời khẳng định không thể có một bộ kiểm tra tuyệt đối cho mọi phần mềm.
+It is important to distinguish **a proof valid under clear preconditions** from claiming an absolute checker can exist for all software.
 
-## 12. Khả năng tính được khác với độ phức tạp
+## 12. Computability Differs from Complexity
 
-### 12.1. Đếm bước và số ô băng
+### 12.1. Counting Steps and Tape Cells
 
-Với đầu vào có độ dài n, ta thường xét:
+For an input of length n, we often examine:
 
-- **Thời gian \(T(n)\):** số bước chuyển mà máy thực hiện, có thể xét trường hợp xấu nhất, trung bình hoặc kỳ vọng theo mô hình rõ ràng.
-- **Không gian \(S(n)\):** số ô băng được dùng/thăm theo quy ước phân tích, có thể tách bộ nhớ đầu vào và bộ nhớ làm việc.
+- **Time \(T(n)\):** number of transition steps the machine takes, analyzed in worst-case, average-case, or expected sense under a clear model.
+- **Space \(S(n)\):** number of tape cells used/visited per analysis convention, possibly separating input memory from working memory.
 
-Trong mô hình chuẩn, một lần đọc ký hiệu, viết ký hiệu và dịch đầu một ô được tính như một **bước**. Không nên đồng nhất một bước máy Turing với một lệnh máy CPU hoặc một thao tác Python có cùng thời gian vật lý.
+In the standard model, reading a symbol, writing a symbol, and moving the head one cell counts as one **step**. One must not equate one Turing machine step with one CPU instruction or one Python operation taking equal physical time.
 
-Ví dụ máy cộng một unary ở mục 4 có \(T(n)=\Theta(n+1)\), vì phải đi qua n ô rồi ghi thêm một ô. Nếu **giá trị số** là N, biểu diễn unary dài N ký hiệu, nhưng biểu diễn nhị phân của cùng số dương thường chỉ dài \(\Theta(\log N)\) bit. Vì thế một thuật toán tuyến tính theo **độ dài chuỗi unary** có thể cần thời gian rất khác so với thao tác trên biểu diễn nhị phân. Muốn so sánh công bằng phải nói rõ n là **số ký hiệu đầu vào**, không chỉ là giá trị toán học.
+For example, the unary incrementer in Section 4 takes \(T(n)=\Theta(n+1)\) because it scans n cells and writes one cell. If the **numeric value** is N, unary uses N symbols, whereas binary representation of the same positive integer takes only \(\Theta(\log N)\) bits. Hence an algorithm linear in **unary string length** can take drastically different time compared to operations on binary representation. Fair comparison requires stating that n is **input symbol length**, not just mathematical value.
 
-### 12.2. Một bài toán có thuật toán nhưng chi phí quá lớn
+### 12.2. A Problem with an Algorithm Yet Prohibitive Cost
 
-Giả sử một bài toán có thuật toán tổng quát chạy trong \(O(2^n)\) bước. Với n = 10, giá trị \(2^{10}=1024\) còn dễ hình dung; với n = 100, giá trị \(2^{100}\) đã khổng lồ. Đây chỉ là so sánh **tốc độ tăng**, không phải dự báo chính xác số giây. Hằng số ẩn và máy thật còn tác động đến thời gian, nhưng tốc độ tăng theo hàm mũ là trở ngại căn bản khi kích thước n lớn.
+Suppose a problem has a general algorithm taking \(O(2^n)\) steps. At n = 10, \(2^{10}=1024\) is easy to grasp; at n = 100, \(2^{100}\) is astronomical. This compares **growth rate**, not exact seconds. Hidden constants and real hardware affect runtime, yet exponential growth is a fundamental barrier at large n.
 
-**Quyết định được** không bảo đảm **giải được trong ngân sách thực tế**. Một bài toán không quyết định được thì ngay cả mục tiêu luôn trả lời đúng cho mọi đầu vào cũng không có thuật toán, bất kể hiệu năng. Hai kiểu giới hạn phải được đặt ở hai lớp khác nhau:
+**Decidable** does not guarantee **solvable within a practical budget**. An undecidable problem lacks even an always-correct algorithm for all inputs regardless of performance. The two limits belong in separate categories:
 
-| Loại giới hạn | Câu hỏi | Khi gặp khó khăn |
+| Limit type | Question | What to do when facing it |
 | --- | --- | --- |
-| **Tính được / quyết định được** | Có thuật toán đúng cho mọi đầu vào hợp lệ không? | Phân tích lý thuyết, chứng minh bất khả quyết hoặc thu hẹp phạm vi |
-| **Độ phức tạp** | Thuật toán cần tăng bao nhiêu bước/bộ nhớ? | Tối ưu thuật toán, dữ liệu, xấp xỉ, tham số hóa, cải tiến mô hình |
-| **Tài nguyên vận hành** | Có chạy đủ nhanh và an toàn trên hệ thống thật không? | Đo CPU, RAM, I/O, mạng, đặt quota và kiểm soát lỗi |
+| **Computable / decidable** | Does a correct algorithm exist for all valid inputs? | Theoretical analysis, prove undecidability, or narrow the scope |
+| **Complexity** | How fast do steps/memory grow? | Optimize algorithms, data structures, approximations, parameterization, refine model |
+| **Operational resources** | Does it run fast and safely enough on real systems? | Measure CPU, RAM, I/O, network, set quotas, handle errors |
 
-### 12.3. Một băng, nhiều băng và các mô hình chi phí
+### 12.3. Single Tape, Multiple Tapes, and Cost Models
 
-Máy Turing **nhiều băng** có nhiều đầu đọc/ghi trên những băng khác nhau; điều đó giúp mô tả thuật toán thuận tiện và có thể làm giảm số bước. Nhưng với một số hữu hạn băng, mô hình nhiều băng **không tính được hàm mới** so với máy Turing một băng: có thể mã hóa và mô phỏng dữ liệu của các băng trên một băng.
+A **multi-tape** Turing machine has multiple read/write heads across separate tapes; this makes describing algorithms more convenient and can reduce step counts. Yet with finitely many tapes, a multi-tape model **computes no new functions** compared to a single-tape Turing machine: data from multiple tapes can be encoded and simulated on one tape.
 
-Về độ phức tạp, phép mô phỏng có thể làm tăng thời gian. Một kết quả tiêu chuẩn cho máy nhiều băng xác định chạy t bước là có thể mô phỏng bằng một máy một băng với mức thời gian **O(t²)** theo cách xây dựng thông thường (với những điều kiện biểu diễn thích hợp). Như vậy:
+In complexity, simulation can increase step counts. A standard result shows that a deterministic multi-tape machine running t steps can be simulated by a single-tape machine in **O(t²)** time under standard constructions (with suitable representation conditions). Thus:
 
-> **Tương đương về khả năng tính được** không có nghĩa **số bước hoặc hằng số hiệu năng bằng nhau**.
+> **Equivalence in computability** does not mean **equal step counts or performance constants**.
 
-Mô hình **RAM (Random Access Machine)** giống cách lập trình trên máy thật hơn ở khả năng truy cập ô nhớ theo địa chỉ. Với mô hình thao tác cơ bản và giả định chi phí hợp lý, RAM và máy Turing biểu diễn cùng lớp hàm tính được; tuy vậy cách đếm thời gian có thể khác nhiều. Nếu cho phép một phép toán “một bước” xử lý số nguyên lớn tùy ý mà không tính độ dài bit, mô hình chi phí có thể tạo những so sánh hiệu năng thiếu thực tế.
+The **RAM (Random Access Machine)** model resembles real machine programming more closely via addressable memory cells. With reasonable basic operations and cost assumptions, RAM and Turing machines express the same class of computable functions; however, time counts can differ significantly. Allowing a "single-step" operation on arbitrarily large integers without counting bit length can yield unrealistic performance comparisons.
 
-### 12.4. Tính phổ quát và vấn đề \(P\) so với \(NP\)
+### 12.4. Universality and \(P\) vs. \(NP\)
 
-Máy Turing còn là nền tảng hình thức cho các lớp độ phức tạp, ví dụ **P** (bài toán quyết định giải được trong thời gian đa thức bằng máy Turing xác định) và **NP** (có chứng nhận có thể kiểm tra trong thời gian đa thức, theo định nghĩa thích hợp). Câu hỏi \(P=NP?\) là vấn đề **hiệu quả tính toán**, không phải câu hỏi máy Turing có thể biểu diễn phép tính hay không.
+Turing machines also form the formal foundation for complexity classes, such as **P** (decision problems solvable in polynomial time by a deterministic Turing machine) and **NP** (having certificates verifiable in polynomial time, under the appropriate definition). The question \(P=NP?\) concerns **computational efficiency**, not whether Turing machines can express the computation.
 
-Trong phạm vi nhập môn, điều cần nhớ là: **một bài toán có thể quyết định được nhưng không biết có thuật toán thời gian đa thức hay không**, và việc đặt tên một lớp độ phức tạp không tự chứng minh thuật toán cụ thể đã tối ưu.
+At an introductory level, remember: **a problem can be decidable yet not known to have a polynomial-time algorithm**, and naming a complexity class does not prove a specific algorithm is optimal.
 
-## 13. Máy Turing đặt cạnh những mô hình tính toán khác
+## 13. Placing Turing Machines Alongside Other Models of Computation
 
-### 13.1. So sánh sức mạnh biểu đạt
+### 13.1. Comparing Expressive Power
 
-| Mô hình | Bộ nhớ trừu tượng | Loại bài toán/ngôn ngữ điển hình | Hạn chế/đặc trưng |
+| Model | Abstract memory | Typical problems / languages | Limits / traits |
 | --- | --- | --- | --- |
-| **Ôtômát hữu hạn xác định (DFA)** | Hữu hạn trạng thái, không có bộ nhớ làm việc tăng theo đầu vào | Ngôn ngữ **chính quy (regular)**, ví dụ số lượng `1` chẵn | Không đếm chính xác tùy ý số lượng 0 phải bằng số lượng 1 |
-| **Ôtômát ngăn xếp (PDA)** | Hữu hạn trạng thái + một ngăn xếp không bị chặn | PDA **không xác định** nhận biết ngôn ngữ **phi ngữ cảnh**, ví dụ ngoặc cân bằng | Một ngăn xếp chuẩn không đủ nhận mọi ngôn ngữ Turing-quyết định được |
-| **Máy Turing** | Băng đọc/ghi không bị chặn sẵn | Có thể quyết định nhiều ngôn ngữ hơn, ví dụ \(\{0^n1^n2^n\}\) | Không giải được mọi bài toán: có những tập không quyết định được |
-| **Lambda calculus** | Biểu thức và phép rút gọn có cấu trúc đệ quy | Diễn tả phép tính và hàm | Cách biểu diễn và bước tính khác máy băng |
-| **Mô hình RAM** | Bộ nhớ địa chỉ hóa và thao tác cơ bản | Gần với phân tích chương trình tổng quát | Chi phí phụ thuộc quy ước kích thước từ, phép toán và truy cập |
+| **Deterministic finite automaton (DFA)** | Finite states, no working memory growing with input | **Regular** languages, e.g., even count of `1`s | Cannot count arbitrary matching quantities of `0`s and `1`s |
+| **Pushdown automaton (PDA)** | Finite states + one unbounded stack | **Nondeterministic** PDAs recognize **context-free** languages, e.g., balanced brackets | One standard stack is insufficient for all Turing-decidable languages |
+| **Turing machine** | Read/write tape without preset bound | Can decide broader languages, e.g., \(\{0^n1^n2^n\}\) | Cannot solve all problems: some sets are undecidable |
+| **Lambda calculus** | Expressions and recursive reduction rules | Expressing computation and functions | Representation and evaluation steps differ from tape machines |
+| **RAM model** | Addressable memory and basic operations | Close to general program analysis | Cost depends on word size, operation set, and access conventions |
 
-Nói “PDA nhận biết ngôn ngữ phi ngữ cảnh” ở đây chỉ đúng cho **PDA không xác định** theo định nghĩa chuẩn. PDA xác định nhận một lớp hẹp hơn. Điều này minh họa vì sao từ “xác định/không xác định” và các giả định của mô hình không nên bỏ qua.
+Saying "PDAs recognize context-free languages" applies strictly to **nondeterministic PDAs** under standard definitions. Deterministic PDAs recognize a narrower class. This illustrates why qualifiers like "deterministic/nondeterministic" and model assumptions must not be dropped.
 
-### 13.2. Không xác định (nondeterministic) không có nghĩa là máy gieo xúc xắc
+### 13.2. Nondeterministic Does Not Mean Rolling Dice
 
-Một **máy Turing không xác định (nondeterministic Turing machine)** có thể có nhiều bước chuyển khả dĩ từ cùng một cấu hình. Phép tính tạo thành cây nhánh, và trong cách định nghĩa nhận biết phổ biến, một đầu vào được **chấp nhận nếu có ít nhất một nhánh chấp nhận**.
+A **nondeterministic Turing machine** can have multiple possible transitions from the same configuration. Computation forms a branching tree, and under the standard recognition definition, an input is **accepted if at least one branch accepts**.
 
-Đây là **mô hình toán học về các lựa chọn khả dĩ**, không phải khẳng định máy thật có thể tùy ý đoán đúng đường đi hoặc thuật toán chọn ngẫu nhiên tự động đạt cùng bảo đảm. Máy Turing xác định có thể duyệt các nhánh của máy không xác định theo chiến lược phù hợp để mô phỏng khả năng nhận biết/quyết định, tuy chi phí có thể tăng đáng kể.
+This is a **mathematical model of possible choices**, not a claim that a real machine can magically guess the right path or that randomized algorithms automatically achieve the same guarantee. A deterministic Turing machine can systematically explore the branches of a nondeterministic machine to simulate recognition/decision capability, though step cost may rise drastically.
 
-Máy Turing xác định và không xác định **tương đương về lớp ngôn ngữ quyết định được**, nhưng quan hệ về **độ phức tạp thời gian** dẫn đến những câu hỏi chưa giải quyết như \(P\) so với \(NP\).
+Deterministic and nondeterministic Turing machines are **equivalent in the class of decidable languages**, while their **time complexity** relationship leads to open questions like \(P\) vs. \(NP\).
 
-### 13.3. Chọn mô hình phù hợp thay vì luôn dùng mô hình mạnh nhất
+### 13.3. Choosing a Fitting Model Rather Than Always the Strongest
 
-Nếu chỉ cần kiểm tra chuỗi có kết thúc bằng `.csv`, một mô hình máy trạng thái hữu hạn thường đã đủ. Nếu cần kiểm tra một cấu trúc ngoặc lồng nhau không bị giới hạn sẵn, ngăn xếp là mô hình tự nhiên. Nếu cần thao tác trên cấu trúc dữ liệu tùy ý, mô phỏng các phép tính tổng quát hoặc nghiên cứu giới hạn thuật toán, mô hình Turing phù hợp hơn.
+If you only need to check whether a string ends in `.csv`, a finite-state machine model suffices. If you need to check unbounded nested brackets, a stack is natural. If you need to manipulate arbitrary data structures, simulate general computation, or study algorithmic limits, the Turing model fits better.
 
-Trong thiết kế phần mềm, **giới hạn khả năng biểu đạt** cũng có thể là lợi thế: một ngôn ngữ truy vấn, cấu hình hoặc biểu thức chính sách bị hạn chế có thể dễ phân tích, dễ kiểm soát tài nguyên và dễ kiểm chứng hơn một ngôn ngữ cho phép vòng lặp tùy ý.
+In software design, **limiting expressive power** can also be an advantage: a restricted query, configuration, or policy expression language can be far easier to analyze, bound resources for, and verify than a language permitting arbitrary loops.
 
-## 14. Liên hệ với chương trình và hệ thống hiện đại
+## 14. Connections to Modern Programs and Systems
 
-### 14.1. Từ mô tả chương trình đến thực thi
+### 14.1. From Program Description to Execution
 
-Ở mức trừu tượng, một máy Turing phổ quát nhận **mã chương trình + dữ liệu**, rồi diễn giải từng bước. Một môi trường thực thi hiện đại có thể làm điều tương tự theo kiến trúc khác:
+Abstractly, a universal Turing machine takes **program code + data** and interprets step by step. A modern execution environment does something analogous with a different architecture:
 
 ~~~mermaid
 flowchart TD
-    A["Mã nguồn của ứng dụng"] --> B["Biên dịch / dịch ra bytecode"]
-    B --> C["Runtime, máy ảo hoặc CPU"]
-    D["Dữ liệu đầu vào"] --> C
-    C --> E["Các bước cập nhật trạng thái"]
-    E --> F["Kết quả, I/O hoặc trạng thái lỗi"]
-    E --> G{"Đã kết thúc?"}
-    G -->|"Chưa"| E
-    G -->|"Rồi"| F
+    A["Application source code"] --> B["Compile / translate to bytecode"]
+    B --> C["Runtime, virtual machine, or CPU"]
+    D["Input data"] --> C
+    C --> E["State update steps"]
+    E --> F["Result, I/O, or error state"]
+    E --> G{"Finished?"}
+    G -->|"No"| E
+    G -->|"Yes"| F
 ~~~
 
-Sơ đồ chỉ nhằm làm nổi bật **chương trình như dữ liệu** và **chuỗi bước xử lý trạng thái**. Trình biên dịch không nhất thiết thực hiện giống máy Turing phổ quát; CPU và hệ điều hành cũng có nhiều cơ chế song song, ngắt, quyền truy cập và ngoại lệ mà mô hình băng một đầu đọc không diễn tả trực tiếp. Các chi tiết ấy có thể được **mã hóa và mô phỏng** khi cần nghiên cứu khả năng tính được, nhưng mô phỏng có thể không phản ánh hiệu năng thực tế.
+The diagram highlights **programs as data** and **sequences of state-processing steps**. Compilers do not necessarily act like universal Turing machines; CPUs and operating systems also feature parallelism, interrupts, permissions, and exceptions that a single-head tape model does not express directly. Those details can be **encoded and simulated** when studying computability, though simulation may not reflect real performance.
 
-### 14.2. Hệ điều hành không thể “tiên tri” mọi vòng lặp vô hạn
+### 14.2. Operating Systems Cannot "Prophesy" All Infinite Loops
 
-Hệ điều hành có thể cấp CPU theo lượt, giới hạn bộ nhớ, dừng tiến trình, theo dõi file và socket hoặc đặt **timeout**. Nó không phải một bộ quyết định tổng quát cho bài toán dừng. Nếu tiến trình đã dùng hết ngân sách CPU mà chưa kết thúc, hệ điều hành có thể **dừng nó theo chính sách**, không thể suy từ đó rằng tiến trình ấy **không thể kết thúc với thêm thời gian**.
+An operating system can time-slice CPU, cap memory, kill processes, monitor files and sockets, or enforce **timeouts**. It is not a general halting decider. If a process exhausts its CPU budget without finishing, the OS can **terminate it by policy**, without being able to conclude that the process **could never finish given more time**.
 
-Đây là lý do các môi trường chạy mã không đáng tin thường phải kết hợp:
+This is why environments running untrusted code must combine:
 
-- **Giới hạn thời gian/CPU** và bộ nhớ.
-- **Cô lập tiến trình, sandbox hoặc cơ chế tương ứng** để hạn chế tài nguyên và quyền.
-- **Giới hạn I/O, truy cập tệp và mạng** theo mô hình an toàn.
-- **Phát hiện và xử lý lỗi** thay vì tin chương trình bất kỳ sẽ tự dừng hợp lệ.
+- **Time/CPU** and memory limits.
+- **Process isolation, sandboxes, or equivalent mechanisms** to restrict resources and permissions.
+- **I/O, file, and network restrictions** under a security model.
+- **Fault detection and handling** instead of trusting any arbitrary program to halt cleanly.
 
-Các cơ chế đó quản lý **rủi ro vận hành**, không phủ định kết quả lý thuyết về tính không quyết định được.
+These mechanisms manage **operational risk**; they do not negate theoretical undecidability.
 
-### 14.3. Mạng và hệ thống phân tán: thêm nguồn bất định
+### 14.3. Networks and Distributed Systems: Additional Sources of Uncertainty
 
-Máy Turing xác định trừu tượng chỉ có một quy tắc chuyển cho mỗi cấu hình; hệ thống phân tán gồm nhiều tiến trình và thông điệp có thể đến trễ, mất hoặc được xử lý theo những lịch xen kẽ khác nhau. Khi thiết kế một dịch vụ, ngoài bài toán tính được còn có vấn đề:
+An abstract deterministic Turing machine has a single transition rule per configuration; a distributed system consists of multiple processes and messages that may arrive late, be dropped, or be processed in varying interleavings. When designing a service, beyond computability there are issues such as:
 
-- Trạng thái của từng nút có nhất quán không?
-- Có thể xác định yêu cầu đã được thực hiện dù phản hồi thất lạc không?
-- Khi mạng đứt, nên thử lại, chờ hay trả lỗi?
-- Một vòng lặp chờ phản hồi đang **thực sự không dừng** hay chỉ gặp độ trễ dài?
+- Is state consistent across nodes?
+- Can we determine whether a request executed even if the reply was lost?
+- When the network drops, should we retry, wait, or return an error?
+- Is a loop waiting for a response **truly non-terminating** or just experiencing high latency?
 
-Không thể thay toàn bộ phân tích phân tán bằng một mô hình máy Turing một băng, nhưng mô hình tính toán giúp ta phân biệt **thuật toán xử lý dữ liệu**, **đặc tả tính đúng** và **giả định về môi trường thực thi**.
+Distributed analysis cannot be replaced entirely by a single-tape Turing machine model, yet models of computation help distinguish **data-processing algorithms**, **correctness specifications**, and **execution-environment assumptions**.
 
-### 14.4. Cơ sở dữ liệu và chương trình giới hạn
+### 14.4. Databases and Restricted Programs
 
-Một câu SQL đơn giản như:
+A simple SQL statement like:
 
 ~~~sql
 SELECT id, title
@@ -621,137 +621,137 @@ FROM books
 WHERE available = TRUE;
 ~~~
 
-diễn tả một yêu cầu truy vấn dữ liệu, chứ không trực tiếp đưa ra một bảng chuyển trạng thái kiểu máy Turing. Hệ quản trị cơ sở dữ liệu có thể dùng thuật toán chỉ mục, sắp xếp, tối ưu kế hoạch và thực thi giao dịch để trả kết quả.
+expresses a data query requirement rather than directly providing a Turing-style state transition table. A DBMS may use index algorithms, sorting, query plan optimization, and transaction execution to return results.
 
-Một số hệ ngôn ngữ cơ sở dữ liệu hoặc phần mở rộng thủ tục cho phép lập trình tổng quát với vòng lặp và cập nhật trạng thái; những hệ khác cố ý **hạn chế khả năng biểu đạt** để dễ phân tích và tối ưu. Không nên nói “mọi câu SQL đều Turing-complete”, cũng không nên suy rằng cứ là câu truy vấn thì **chắc chắn chạy nhanh**. Tính đúng kết quả, khả năng dừng, tài nguyên và thời gian thực thi phải được xét theo ngữ nghĩa và giới hạn cụ thể.
+Some database languages or procedural extensions permit general programming with loops and state updates; others intentionally **restrict expressive power** to ease analysis and optimization. One should neither say "all SQL is Turing-complete" nor assume "every query is guaranteed fast." Result correctness, termination, resources, and runtime depend on concrete semantics and bounds.
 
-### 14.5. Trình biên dịch và phân tích tĩnh
+### 14.5. Compilers and Static Analysis
 
-Trình biên dịch có thể chứng minh những tính chất **cục bộ** như biến đã được khai báo, kiểu dữ liệu phù hợp, hoặc một phép truy cập nằm trong giới hạn trong những tình huống nhất định. Nhưng nếu cho phép chương trình tùy ý, không thể có một bộ kiểm tra luôn dừng và phán đoán chính xác **mọi tính chất ngữ nghĩa không tầm thường** của chương trình, trong những điều kiện hình thức tương ứng.
+Compilers can prove **local** properties such as variables being declared, compatible types, or bounds-checked accesses in specific situations. Yet when arbitrary programs are allowed, no checker can always halt and judge accurately **every non-trivial semantic property** of programs under the corresponding formal conditions.
 
-Đó là lý do phân tích phần mềm thực tế dựa trên **giả định, xấp xỉ, giới hạn phạm vi** và bằng chứng cụ thể. Một bộ phân tích có thể ưu tiên không bỏ sót nguy cơ nhưng tạo cảnh báo giả; một bộ khác ưu tiên ít cảnh báo nhưng không bao phủ mọi tình huống. Cần đọc rõ bảo đảm của công cụ thay vì coi “không thấy cảnh báo” là chứng minh chương trình đúng trên mọi đầu vào.
+That is why practical software analysis relies on **assumptions, approximations, scope limits**, and concrete evidence. One analyzer may prioritize zero missed risks at the cost of false alarms; another prioritizes low noise without covering every case. Read a tool's exact guarantees rather than treating "zero warnings" as proof a program is bug-free on all inputs.
 
-## 15. Những nhầm lẫn thường gặp về máy Turing
+## 15. Common Misconceptions About Turing Machines
 
-| Ngộ nhận | Cách hiểu đúng hơn |
+| Misconception | More accurate understanding |
 | --- | --- |
-| “Máy Turing là một chiếc máy có băng từ đang được bán.” | Đây là **mô hình toán học**, không phải thiết bị thương mại cụ thể. |
-| “Tập trạng thái hữu hạn khiến máy chỉ xử lý được đầu vào ngắn.” | Máy có **băng làm việc không bị chặn sẵn**; trạng thái chỉ là bộ điều khiển. |
-| “Có băng vô hạn nghĩa là máy thực sự dùng vô hạn ô trong mỗi phép tính.” | Một phép tính dừng sau hữu hạn bước chỉ truy cập hữu hạn ô. |
-| “Máy Turing chỉ làm việc với chữ `0` và `1`.” | Có thể dùng bảng chữ cái hữu hạn khác; thông tin có thể mã hóa về một bảng chữ cái cố định. |
-| “Universal nghĩa là giải được mọi bài toán.” | Nó **mô phỏng được mọi máy Turing**, không giải được mọi bài toán quyết định. |
-| “Turing-complete thì mọi chương trình đều kết thúc.” | Mô hình đủ mạnh để diễn đạt cả chương trình không dừng. |
-| “Nếu công cụ timeout thì đã chứng minh chương trình lặp vô hạn.” | Chỉ biết **chưa dừng trong ngân sách** đã cấp. |
-| “Có thể chạy thử đủ lâu để quyết định bài toán dừng.” | Không tồn tại một mốc hữu hạn tổng quát đúng cho mọi cặp chương trình–đầu vào. |
-| “Luận đề Church–Turing là một định lý toán học đã chứng minh đầy đủ.” | Luận đề kết nối khái niệm trực giác với mô hình hình thức; sự tương đương giữa mô hình hình thức có thể chứng minh. |
-| “Tương đương khả năng tính được nghĩa là nhanh như nhau.” | Các mô hình có thể khác rất nhiều về **số bước và chi phí**. |
-| “Thêm băng hoặc cho chọn ngẫu nhiên tạo khả năng quyết định mọi tập.” | Những biến thể chuẩn không vượt lớp bài toán quyết định được theo nghĩa Turing. |
-| “Không quyết định được nghĩa là mọi trường hợp cụ thể đều bó tay.” | Có thể giải nhiều trường hợp riêng, lớp đầu vào hạn chế hoặc chứng minh kết thúc khi có giả định phù hợp. |
-| “Cứ là mô hình lý thuyết thì không liên quan phần mềm.” | Mô hình giúp nhận ra giới hạn của kiểm tra tự động, ý nghĩa của trình thông dịch và cách đánh giá tài nguyên. |
+| "A Turing machine is a commercial magnetic-tape device." | It is a **mathematical model**, not a concrete commercial device. |
+| "Having finitely many states means the machine only handles short inputs." | The machine has an **unbounded working tape**; states are just the control unit. |
+| "Having an infinite tape means the machine uses infinitely many cells in every computation." | Any computation halting in finitely many steps accesses only finitely many cells. |
+| "Turing machines only work with `0` and `1`." | Other finite alphabets can be used; information can be encoded onto a fixed alphabet. |
+| "Universal means it solves every problem." | It **simulates every Turing machine**, not every decision problem. |
+| "In a Turing-complete language, every program terminates." | The model is expressive enough to write non-halting programs too. |
+| "If a tool times out, it has proved the program loops forever." | It only shows the program **has not halted within the granted budget**. |
+| "Running tests long enough decides the halting problem." | There is no universal finite threshold valid for all program–input pairs. |
+| "The Church–Turing thesis is a fully proved mathematical theorem." | The thesis links an intuitive concept to a formal model; equivalence among formal models is provable. |
+| "Equivalent computability means equal speed." | Models can differ hugely in **step counts and costs**. |
+| "Adding tapes or random choice lets a machine decide every set." | Standard variants do not exceed the Turing-decidable class. |
+| "Undecidable means every specific case is hopeless." | Many individual cases, restricted input classes, or proofs under assumptions remain solvable. |
+| "Because it is a theoretical model, it is irrelevant to software." | The model clarifies limits of automated checking, meaning of interpreters, and resource analysis. |
 
-## 16. Bài tập thực hành với lời giải định hướng
+## 16. Practice Exercises with Guided Solutions
 
-### Bài 1. Tự chạy bảng quy tắc unary
+### Exercise 1. Trace the Unary Rule Table Yourself
 
-**Đề:** Với máy ở mục 4, hãy ghi trạng thái và vị trí đầu đọc/ghi cho ba đầu vào:
+**Prompt:** Using the machine in Section 4, write out the state and head position for three inputs:
 
-- Chuỗi rỗng \(\varepsilon\).
-- Chuỗi `11`.
-- Chuỗi `11111`.
+- Empty string \(\varepsilon\).
+- String `11`.
+- String `11111`.
 
-**Gợi ý đáp án:** máy đọc lần lượt n ký hiệu `1`, gặp ô trống và ghi thêm một ký hiệu `1`. Kết quả tương ứng là `1`, `111`, `111111`; số bước chuyển lần lượt là 1, 3 và 6. Hãy giải thích vì sao **đầu vào rỗng là số 0 trong unary**, không phải dữ liệu lỗi.
+**Solution hint:** the machine scans across n `1` symbols, encounters the blank cell, and writes one more `1`. Outputs are `1`, `111`, and `111111`, taking 1, 3, and 6 transition steps respectively. Explain why **empty input represents 0 in unary**, not invalid data.
 
-### Bài 2. Mở rộng bảng chuyển cho bài toán chẵn/lẻ
+### Exercise 2. Complete the Transition Table for Parity
 
-**Đề:** Đặt `even` và `odd` là hai trạng thái điều khiển. Hãy viết đầy đủ \(\delta\) cho các ký hiệu `0`, `1`, \(\square\), sao cho máy chấp nhận chuỗi có số lượng `1` chẵn.
+**Prompt:** Let `even` and `odd` be the two control states. Write out full \(\delta\) transitions for symbols `0`, `1`, \(\square\) so the machine accepts strings with an even count of `1`s.
 
-**Gợi ý đáp án:** đọc `0` giữ trạng thái; đọc `1` đổi `even` ↔ `odd`; đọc ô trống thì `even` chuyển `accept`, `odd` chuyển `reject`. Mọi phép chuyển đọc ký hiệu đầu vào có thể ghi lại chính ký hiệu ấy và dịch sang phải. Bất biến: trạng thái phản ánh tính chẵn/lẻ của số `1` trong tiền tố đã đọc.
+**Solution hint:** reading `0` keeps the state; reading `1` toggles `even` ↔ `odd`; reading blank sends `even` to `accept` and `odd` to `reject`. Transitions on input symbols rewrite the same symbol and move right. Invariant: state reflects the parity of `1`s in the prefix read.
 
-**Câu hỏi sâu hơn:** tại sao máy này không cần ghi băng? Nó chỉ cần nhớ tính chẵn/lẻ, nên **ôtômát hữu hạn** đủ mạnh cho yêu cầu.
+**Deeper question:** why does this machine not need to write to the tape? It only needs to remember parity, so a **finite automaton** is already strong enough.
 
-### Bài 3. Chỉ ra lỗi của một máy tính \(\{0^n1^n2^n\}\)
+### Exercise 3. Spot the Bug in a \(\{0^n1^n2^n\}\) Machine
 
-**Đề:** Một học viên dùng thuật toán “mỗi lần đánh dấu một `0`, một `1`, một `2`”, nhưng **không kiểm tra thứ tự các nhóm**. Hãy đưa phản ví dụ.
+**Prompt:** A student writes an algorithm that "marks one `0`, one `1`, one `2` each round," **without checking group order**. Give a counterexample.
 
-**Gợi ý:** một chuỗi có cùng số lượng `0`, `1`, `2` nhưng **không** có dạng `0*1*2*`, ví dụ `021` hoặc `010212`, không thuộc ngôn ngữ. Nếu thuật toán chỉ so số lượng, nó có thể chấp nhận sai. Tính đúng cần cả **cân bằng số lượng** và **đúng thứ tự**.
+**Hint:** a string with equal counts of `0`, `1`, `2` that does **not** match `0*1*2*`, such as `021` or `010212`, is not in the language. If the algorithm only compares counts, it may falsely accept. Correctness requires both **balanced counts** and **correct order**.
 
-### Bài 4. Tập trạng thái và băng có vai trò gì?
+### Exercise 4. Roles of States vs. Tape
 
-**Đề:** Vì sao một máy có hữu hạn trạng thái vẫn có thể xử lý đầu vào dài tùy ý? Nó có thể đếm n ký hiệu mà không có n trạng thái không?
+**Prompt:** Why can a machine with finitely many states process arbitrarily long inputs? Can it count n symbols without having n states?
 
-**Gợi ý:** thông tin có thể được **ghi lại trên băng** dưới dạng dấu và ký hiệu, sau đó truy cập bằng nhiều bước. Bộ điều khiển giữ chiến lược hữu hạn; băng lưu dữ liệu có thể mở rộng theo đầu vào. Không được nhầm “máy có số trạng thái hữu hạn” với “toàn bộ cấu hình của máy là hữu hạn”.
+**Hint:** information can be **written onto the tape** as marks and symbols, then revisited over multiple steps. The control unit holds a finite strategy; the tape holds data that scales with input. Do not confuse "machine has finitely many control states" with "total configuration space is finite."
 
-### Bài 5. Máy Turing phổ quát làm gì với chương trình không dừng?
+### Exercise 5. What Does a Universal Turing Machine Do on Non-Halting Programs?
 
-**Đề:** Một máy M có đầu vào w và không bao giờ vào trạng thái dừng. Máy phổ quát U mô phỏng M trên w cần trả về gì?
+**Prompt:** Machine M on input w never enters a halting state. What must universal machine U simulating M on w return?
 
-**Gợi ý:** U **tiếp tục mô phỏng**; nó không bắt buộc phải có lời đáp “không dừng” sau hữu hạn bước. Nếu áp dụng timeout trong trình mô phỏng máy thật, trả về **hết ngân sách** chứ không phải kết luận toán học.
+**Hint:** U **continues simulating**; it is not required to answer "does not halt" in finitely many steps. If a real-machine simulator enforces a timeout, it reports **budget exhausted**, not a mathematical proof.
 
-### Bài 6. Nhận biết được có giống quyết định được?
+### Exercise 6. Is Recognizable the Same as Decidable?
 
-**Đề:** Giải thích tại sao tập HALT nhận biết được nhưng không quyết định được.
+**Prompt:** Explain why HALT is recognizable yet not decidable.
 
-**Gợi ý:** có thể mô phỏng M(w); nếu M dừng thì sẽ phát hiện sau hữu hạn bước. Nhưng với trường hợp M chạy mãi, việc chờ mô phỏng không thể đưa ra câu trả lời âm sau một thời gian hữu hạn được bảo đảm. Chứng minh đường chéo hóa ở mục 11 bác bỏ mọi bộ quyết định tổng quát được giả sử.
+**Hint:** we can simulate M(w); if M halts, we detect it in finitely many steps. When M runs forever, waiting on simulation cannot guarantee a negative answer in bounded time. The diagonalization proof in Section 11 refutes any assumed general decider.
 
-### Bài 7. Tại sao biểu diễn đầu vào quan trọng khi phân tích chi phí?
+### Exercise 7. Why Input Representation Matters in Cost Analysis
 
-**Đề:** So sánh việc đọc số N dưới dạng unary và nhị phân; lấy N = 1024.
+**Prompt:** Compare reading number N in unary vs. binary; take N = 1024.
 
-**Gợi ý:** unary cần 1024 ký hiệu `1`; nhị phân của 1024 là `10000000000`, dài 11 bit. Một thuật toán quét toàn bộ đầu vào có độ phức tạp tuyến tính theo **độ dài biểu diễn**, nhưng lượng dữ liệu phải quét khác nhau. Khi phát biểu Big-O, cần nêu n là **độ dài đầu vào trong mô hình đã chọn**.
+**Hint:** unary needs 1024 `1` symbols; binary for 1024 is `10000000000`, 11 bits long. An algorithm scanning the whole input is linear in **representation length**, yet the amount of data scanned differs drastically. When stating Big-O, specify n as **input length in the chosen model**.
 
-### Bài 8. Thiết kế bộ mô phỏng an toàn hơn
+### Exercise 8. Designing a Safer Simulator
 
-**Đề:** Từ bộ mô phỏng mục 7, đề xuất cách xử lý:
+**Prompt:** Starting from the simulator in Section 7, propose how to handle:
 
-1. Trạng thái hoặc ký hiệu không thuộc bảng chữ cái đã khai báo.
-2. Quy tắc chuyển bị thiếu.
-3. Máy chạy vượt quá `limit` bước.
-4. Chương trình dùng nhiều ô băng hơn giới hạn bộ nhớ của máy thật.
+1. States or symbols outside the declared alphabets.
+2. Missing transition rules.
+3. Machines exceeding `limit` steps.
+4. Programs using more tape cells than physical machine memory allows.
 
-**Gợi ý:** xác minh định nghĩa máy trước khi mô phỏng; dùng lỗi đầu vào/định dạng cho quy tắc thiếu; phân biệt trạng thái `accept`, `reject`, `timeout`, `resource_limit`; công bố giới hạn tài nguyên và không diễn dịch timeout thành chứng minh không dừng.
+**Hint:** validate the machine definition before simulating; raise an input/format error for missing rules; distinguish statuses `accept`, `reject`, `timeout`, `resource_limit`; disclose resource limits and never interpret timeouts as non-halting proofs.
 
-### Bài 9. Lý giải thuật ngữ Turing-complete
+### Exercise 9. Understanding "Turing-Complete"
 
-**Đề:** Một ngôn ngữ cấu hình chỉ cho phép khai báo các trường tĩnh và không có cơ chế lặp/đệ quy hay lưu trữ làm việc tùy ý. Ngôn ngữ này có bắt buộc Turing-complete để hữu ích không?
+**Prompt:** A configuration language only allows declaring static fields and has no loops, recursion, or arbitrary working storage. Must this language be Turing-complete to be useful?
 
-**Gợi ý:** không. Hạn chế khả năng biểu đạt có thể giúp dễ kiểm tra, dễ đảm bảo kết thúc và dễ tối ưu. Muốn kết luận một hệ **không** Turing-complete phải phân tích chính xác ngữ nghĩa; việc “không thấy từ khóa `while`” không tự chứng minh không có cách mã hóa phép lặp bằng cơ chế khác.
+**Hint:** no. Restricting expressive power makes it easier to validate, guarantee termination, and optimize. To conclude a system is **not** Turing-complete requires analyzing its exact semantics; "not seeing a `while` keyword" alone does not prove iteration cannot be encoded through another mechanism.
 
-## 17. Câu hỏi tự kiểm tra và đáp án ngắn
+## 17. Self-Check Questions and Short Answers
 
-**1. Một máy Turing có thể có vô hạn trạng thái không?**  
-Theo định nghĩa chuẩn đang dùng, **không**: tập trạng thái Q hữu hạn. Chính **băng** cho khả năng lưu dữ liệu làm việc không bị chặn sẵn.
+**1. Can a Turing machine have infinitely many control states?**  
+Under the standard definition used here, **no**: the state set Q is finite. It is the **tape** that provides working storage without a preset bound.
 
-**2. Nếu máy đi vào `q_reject`, có nghĩa nó đã chạy mãi không?**  
-Không. `q_reject` là trạng thái **dừng** với câu trả lời âm; chạy mãi nghĩa là **không bao giờ** đạt trạng thái dừng.
+**2. If a machine enters `q_reject`, does that mean it ran forever?**  
+No. `q_reject` is a **halting** state with a negative answer; running forever means **never** reaching a halting state.
 
-**3. Trạng thái có đủ xác định cấu hình không?**  
-Không. Còn cần nội dung băng và vị trí đầu đọc/ghi.
+**3. Is the state alone enough to determine a configuration?**  
+No. Tape contents and read/write head position are also needed.
 
-**4. Máy Turing phổ quát nhận dữ liệu gì?**  
-Một **mã mô tả máy M** và **đầu vào w** dành cho M; sau đó U mô phỏng M(w).
+**4. What inputs does a universal Turing machine take?**  
+An **encoded description of machine M** and **input w** for M; U then simulates M(w).
 
-**5. Tại sao máy U không quyết định được bài toán dừng?**  
-U có thể mô phỏng, nhưng không thể luôn xác định sau hữu hạn bước rằng một phép tính đang chạy sẽ không bao giờ dừng; giả định có bộ quyết định hoàn hảo dẫn tới mâu thuẫn đường chéo hóa.
+**5. Why can U not decide the halting problem?**  
+U can simulate, yet cannot always determine in finitely many steps that an ongoing computation will never halt; assuming a perfect decider leads to a diagonalization contradiction.
 
-**6. Có thể chứng minh một chương trình cụ thể luôn dừng không?**  
-Có, với lập luận và giả định thích hợp (ví dụ biến đếm giảm hữu hạn). Bất khả quyết chỉ bác bỏ **thuật toán tổng quát** đúng cho mọi chương trình và đầu vào.
+**6. Can we prove a specific program always halts?**  
+Yes, with suitable reasoning and assumptions (such as a bounded decreasing counter). Undecidability only rules out a **general algorithm** accurate for all programs and inputs.
 
-**7. Luận đề Church–Turing có nói rằng mọi bài toán thực tế đều chạy nhanh không?**  
-Không. Luận đề bàn về **khả năng tính được theo phương pháp cơ học**, không bảo đảm thời gian hay bộ nhớ khả thi.
+**7. Does the Church–Turing thesis say every practical problem runs fast?**  
+No. The thesis concerns **computability by mechanical methods**, offering no guarantees on feasible time or memory.
 
-**8. DFA và máy Turing khác biệt quan trọng nhất ở đâu?**  
-DFA chỉ có trạng thái hữu hạn; máy Turing có băng đọc/ghi không bị chặn sẵn, nên có thể lưu trạng thái làm việc phát triển theo đầu vào.
+**8. Where is the most important difference between a DFA and a Turing machine?**  
+A DFA has only finite states; a Turing machine has an unbounded read/write tape, enabling working state that grows with the input.
 
-**9. Máy nhiều băng có tính được những hàm mà máy một băng không thể tính không?**  
-Trong mô hình chuẩn với hữu hạn băng, **không**. Chúng tương đương về tính được, nhưng có thể khác chi phí thời gian mô phỏng.
+**9. Can a multi-tape machine compute functions a single-tape machine cannot?**  
+In the standard model with finitely many tapes, **no**. They are equivalent in computability, though simulation time costs can differ.
 
-**10. Timeout của một dịch vụ chạy mã nguồn chứng minh điều gì?**  
-Chỉ chứng minh rằng chương trình chưa kết thúc **trong ngân sách thời gian/tài nguyên đã cấp**; không chứng minh chương trình không bao giờ dừng.
+**10. What does a code-execution service timeout prove?**  
+It only proves the program has not finished **within the allotted time/resource budget**; it does not prove the program never halts.
 
-## 18. Kết luận: ý nghĩa của một mô hình tính toán tổng quát
+## 18. Conclusion: Significance of a General Model of Computation
 
-Máy Turing cho thấy **một cơ chế có quy tắc hữu hạn**, sử dụng bộ nhớ làm việc có khả năng mở rộng theo mô hình lý tưởng, có thể biểu diễn những phép tính phức tạp. **Máy Turing phổ quát** bổ sung bước quan trọng: **mô tả chương trình cũng là dữ liệu**, để một bộ máy chung mô phỏng nhiều chương trình khác nhau. Đó là nền tảng khái niệm của tính toán lập trình được và là cách suy nghĩ hữu ích khi tìm hiểu trình thông dịch, máy ảo và kiến trúc máy tính.
+The Turing machine shows how **a mechanism with finite rules**, using working memory capable of expanding in an idealized model, can express complex computations. The **universal Turing machine** adds a crucial step: **program descriptions are also data**, letting one general machine simulate many different programs. That is the conceptual foundation of programmable computing and a helpful lens when studying interpreters, virtual machines, and computer architecture.
 
-Mô hình cũng giúp xác định **giới hạn**. Có bài toán quyết định được, có bài toán nhận biết được nhưng không quyết định được, và có những chương trình không dừng. Bài toán dừng cho thấy không thể có bộ phân tích tổng quát luôn dừng và luôn dự đoán chính xác hành vi kết thúc của mọi chương trình. Giới hạn về **tính được** khác với những khó khăn về **độ phức tạp**, và cả hai lại khác với giới hạn **CPU, RAM, mạng, lưu trữ** của phần mềm thực tế.
+The model also establishes **limits**. Some problems are decidable, some are recognizable yet undecidable, and some programs never halt. The halting problem demonstrates that no general analyzer can always halt and accurately predict termination for all programs. Limits on **computability** differ from difficulties in **complexity**, and both differ from **CPU, RAM, network, and storage** limits of real software.
 
-Khi học thuật toán, cấu trúc dữ liệu hoặc xây hệ thống, hãy hỏi theo thứ tự: **bài toán được đặc tả ra sao**, **có thuật toán tổng quát đáp ứng hay không**, **thuật toán cần bao nhiêu thời gian/bộ nhớ theo mô hình nào**, và **điều gì xảy ra khi chạy trên môi trường hữu hạn, có lỗi và có đồng thời**. Tư duy ấy kết nối máy Turing với toàn bộ nền tảng khoa học máy tính, từ logic và biểu diễn thông tin đến chương trình thực thi, hệ điều hành, mạng và cơ sở dữ liệu.
+When studying algorithms, data structures, or building systems, ask in order: **how is the problem specified**, **does a general algorithm satisfy it**, **how much time/memory does the algorithm need under which model**, and **what happens when running in a finite, fault-prone, concurrent environment**. That mindset connects Turing machines to all of computer science fundamentals, from logic and information representation to executing programs, operating systems, networks, and databases.

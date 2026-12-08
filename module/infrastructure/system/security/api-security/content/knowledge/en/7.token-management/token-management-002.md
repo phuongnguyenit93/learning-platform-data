@@ -1,25 +1,25 @@
-# Refresh token rotation và reuse detection
+# Refresh token rotation and reuse detection
 
-Refresh token cho phép client xin access token mới khi access token hiện tại hết hạn mà không yêu cầu người dùng đăng nhập lại ở mỗi lần. Vì refresh token thường có thời gian sống dài và có thể cấp ra nhiều access token, nó là thông tin xác thực có giá trị cao. Nếu bị đánh cắp, refresh token có thể giúp attacker duy trì quyền truy cập lâu hơn thời hạn của một access token.
+Refresh tokens allow a client to request a new access token when the current access token expires without requiring the user to log in again each time. Because refresh tokens typically have longer lifetimes and can mint multiple access tokens, they are high-value credentials. If stolen, a refresh token can allow an attacker to maintain access beyond the lifetime of a single access token.
 
-**Refresh token rotation** giới hạn rủi ro bằng cách cấp một refresh token mới sau mỗi lần sử dụng thành công và vô hiệu hóa token cũ. **Reuse detection** phát hiện trường hợp token cũ đã được sử dụng lại, một dấu hiệu cho thấy token có thể đã bị sao chép hoặc có hai bên đang sử dụng cùng một phiên. Khi phát hiện reuse, authorization server có thể thu hồi toàn bộ nhóm token (*token family*) liên quan và yêu cầu xác thực lại.
+**Refresh token rotation** limits this risk by issuing a new refresh token after each successful use and invalidating the old token. **Reuse detection** detects cases where an old token is used again, an indicator that the token may have been copied or that two parties are using the same session. When reuse is detected, the authorization server can revoke the entire related group of tokens (*token family*) and require re-authentication.
 
-Đây là một phần trong thiết kế API Security theo từng luồng xác thực: cần xác minh client, kiểm tra trạng thái phiên, xử lý cạnh tranh đồng thời, bảo vệ token khi lưu trữ và truyền tải, đồng thời giám sát các lần refresh bất thường. Chỉ thay chuỗi token sau mỗi lần gọi mà không quản lý vòng đời và quan hệ giữa các token sẽ không tạo ra cơ chế phát hiện replay đáng tin cậy.
+This is part of designing API Security per authentication flow: verifying the client, checking session status, handling concurrency races, protecting tokens during storage and transmission, and monitoring anomalous refresh attempts. Merely swapping the token string after each call without managing lifecycle and relationships between tokens will not produce reliable replay detection.
 
-## 1. Access token và refresh token có vai trò khác nhau
+## 1. Access tokens and refresh tokens have different roles
 
-| Loại token | Mục đích | Đặc điểm thường gặp |
+| Token type | Purpose | Common characteristics |
 |---|---|---|
-| Access token | Gửi tới resource server để truy cập API | Thời gian sống ngắn; mang scope/claim hoặc tham chiếu quyền; có thể là JWT hoặc opaque token |
-| Refresh token | Gửi tới authorization server để xin access token mới | Thời gian sống dài hơn; không dùng để gọi resource API; cần được bảo vệ như credential dài hạn |
+| Access token | Sent to resource servers to access APIs | Short-lived; carries scopes/claims or permission references; may be a JWT or opaque token |
+| Refresh token | Sent to the authorization server to request a new access token | Longer-lived; not used to call resource APIs; must be protected like a long-lived credential |
 
-Client chỉ gửi refresh token tới token endpoint của authorization server qua TLS. Resource server không nên chấp nhận refresh token thay cho access token. Refresh token cũng không nên chứa dữ liệu nghiệp vụ mà client có thể tự diễn giải thành quyền truy cập.
+Clients must send refresh tokens only to the authorization server's token endpoint over TLS. Resource servers should not accept refresh tokens in place of access tokens. Refresh tokens should also not carry business data that the client can interpret on its own as access permissions.
 
-Ví dụ, access token có thể có thời hạn 5 đến 15 phút, trong khi refresh token có thời hạn theo chính sách phiên dài hơn. Đây chỉ là ví dụ cấu hình; thời hạn thực tế cần dựa trên mức nhạy cảm của dữ liệu, khả năng phát hiện gian lận, trải nghiệm người dùng và khả năng thu hồi phiên.
+For example, an access token might have a 5 to 15 minute lifetime, while a refresh token has a longer session-policy lifetime. These are only configuration examples; actual lifetimes must be based on data sensitivity, fraud detection capability, user experience, and session revocation capability.
 
-## 2. Rotation hoạt động như thế nào?
+## 2. How does rotation work?
 
-Mỗi refresh token chỉ được sử dụng thành công một lần. Khi client gửi token hiện tại, authorization server xác minh token, đánh dấu nó đã tiêu thụ và phát hành một token kế tiếp. Token mới thuộc cùng một token family và trở thành token duy nhất còn hiệu lực để tiếp tục refresh trong phiên đó.
+Each refresh token may only be used successfully once. When the client presents the current token, the authorization server verifies it, marks it as consumed, and issues a successor token. The new token belongs to the same token family and becomes the only valid token for continuing refreshes in that session.
 
 ```mermaid
 sequenceDiagram
@@ -27,59 +27,59 @@ sequenceDiagram
     participant AS as Authorization Server
     participant DB as Token Store
     C->>AS: Refresh token R1
-    AS->>DB: Kiểm tra R1 và khóa bản ghi
-    DB-->>AS: R1 còn hiệu lực, chưa dùng
-    AS->>DB: Đánh dấu R1 đã dùng, tạo R2
-    DB-->>AS: Commit giao dịch
-    AS-->>C: Access token mới + refresh token R2
-    Note over C,DB: R1 không còn được sử dụng thành công
-    C->>AS: Refresh token R2 ở lần tiếp theo
-    AS->>DB: Xác minh và xoay vòng R2 thành R3
-    AS-->>C: Access token mới + refresh token R3
+    AS->>DB: Check R1 and lock record
+    DB-->>AS: R1 valid, unused
+    AS->>DB: Mark R1 used, create R2
+    DB-->>AS: Commit transaction
+    AS-->>C: New access token + refresh token R2
+    Note over C,DB: R1 can no longer be used successfully
+    C->>AS: Refresh token R2 on next request
+    AS->>DB: Verify and rotate R2 to R3
+    AS-->>C: New access token + refresh token R3
 ```
 
-Một chuỗi token được liên kết thành family:
+A chain of tokens is linked into a family:
 
 ```text
 Family F
   R1 (consumed) -> R2 (consumed) -> R3 (active)
 ```
 
-Mỗi lần rotation phải thực hiện như một giao dịch nguyên tử: vô hiệu hóa token cũ và tạo token mới cùng thành công hoặc cùng rollback. Nếu server vô hiệu hóa token cũ rồi gặp lỗi trước khi lưu token mới, client có thể mất phiên. Nếu tạo token mới nhưng không vô hiệu hóa token cũ, hai token có thể cùng sử dụng được và rotation mất ý nghĩa.
+Each rotation must execute as an atomic transaction: invalidating the old token and creating the new token must either both succeed or both roll back. If the server invalidates the old token and fails before saving the new token, the client may lose its session. If it creates the new token without invalidating the old one, both tokens remain usable and rotation loses its purpose.
 
-## 3. Token family và reuse detection
+## 3. Token family and reuse detection
 
-Token family là tập các refresh token được cấp nối tiếp trong cùng một phiên hoặc grant. Server cần giữ mối quan hệ này để biết token cũ thuộc phiên nào và có thể thu hồi toàn bộ phiên khi phát hiện replay.
+A token family is the set of refresh tokens issued sequentially within the same session or grant. The server must retain this relationship to know which session an old token belongs to and to revoke the entire session when replay is detected.
 
-Giả sử người dùng đăng nhập trên một thiết bị và nhận `R1`. Sau đó:
+Suppose a user logs in on a device and receives `R1`. Then:
 
-1. Client hợp lệ dùng `R1`; server đánh dấu `R1` đã dùng và cấp `R2`.
-2. Attacker có bản sao của `R1` và gửi nó sau đó.
-3. Server thấy `R1` đã được tiêu thụ. Vì `R1` thuộc family đang hoạt động, đây là reuse.
-4. Server thu hồi family chứa `R1`, `R2` và token kế tiếp nếu có, rồi từ chối refresh.
-5. Client phải thực hiện lại quy trình xác thực hoặc cấp quyền theo chính sách.
+1. The legitimate client uses `R1`; the server marks `R1` as used and issues `R2`.
+2. An attacker possesses a copy of `R1` and submits it later.
+3. The server sees that `R1` has already been consumed. Because `R1` belongs to an active family, this is reuse.
+4. The server revokes the family containing `R1`, `R2`, and any subsequent tokens, then rejects the refresh.
+5. The client must repeat the authentication or authorization flow per policy.
 
 ```mermaid
 flowchart TD
-    A[Nhận refresh token] --> B{Token có tồn tại và thuộc client hợp lệ?}
-    B -->|Không| X[Từ chối grant]
-    B -->|Có| C{Family còn hoạt động?}
-    C -->|Không| X
-    C -->|Có| D{Token đã dùng hoặc đã bị thu hồi?}
-    D -->|Đã dùng| E[Đánh dấu family bị compromise/revoked]
-    E --> F[Thu hồi mọi refresh token trong family]
-    F --> G[Ghi audit event và yêu cầu xác thực lại]
-    D -->|Chưa dùng| H{Token còn hạn và binding hợp lệ?}
-    H -->|Không| X
-    H -->|Có| I[Consume token cũ và tạo token kế tiếp]
-    I --> J[Commit rồi trả token mới]
+    A[Receive refresh token] --> B{Token exists and belongs to valid client?}
+    B -->|No| X[Reject grant]
+    B -->|Yes| C{Family still active?}
+    C -->|No| X
+    C -->|Yes| D{Token already used or revoked?}
+    D -->|Already used| E[Mark family compromised/revoked]
+    E --> F[Revoke all refresh tokens in family]
+    F --> G[Record audit event and require re-authentication]
+    D -->|Unused| H{Token valid in time and binding?}
+    H -->|No| X
+    H -->|Yes| I[Consume old token and create next token]
+    I --> J[Commit then return new tokens]
 ```
 
-Reuse detection là tín hiệu về khả năng credential bị sao chép hoặc phiên bị sử dụng đồng thời. Nó không chứng minh bên nào là chủ sở hữu hợp lệ. Nếu attacker sử dụng token bị đánh cắp trước client thật, attacker có thể nhận token kế tiếp; lần sử dụng sau của client thật mới làm lộ reuse. Vì vậy rotation cần kết hợp với bảo vệ thiết bị, xác thực client, sender-constrained token khi phù hợp, thời hạn phiên hợp lý và giám sát.
+Reuse detection is a signal of possible credential cloning or concurrent session use. It does not prove which party is the legitimate owner. If the attacker uses the stolen token before the real client does, the attacker may receive the next token; the real client's subsequent use then exposes the reuse. Therefore, rotation must be combined with device protection, client authentication, sender-constrained tokens where appropriate, reasonable session lifetimes, and monitoring.
 
-## 4. Thiết kế dữ liệu để quản lý token family
+## 4. Data design for managing token families
 
-Có thể lưu trạng thái family và từng token ở hai bảng. Ví dụ giản lược:
+Family and individual token states can be stored in two tables. Simplified example:
 
 ```sql
 CREATE TABLE refresh_token_family (
@@ -108,63 +108,63 @@ CREATE TABLE refresh_token (
 );
 ```
 
-Đây là mô hình minh họa; kiểu thời gian, index, khóa ngoại và chiến lược partition cần điều chỉnh theo database. Các trạng thái nên có quy ước rõ ràng, chẳng hạn family `ACTIVE`, `REVOKED`, `EXPIRED`; token được nhận biết qua `consumed_at`, `revoked_at` và `expires_at`.
+This is an illustrative model; timestamp types, indexes, foreign keys, and partitioning strategies must be adapted to the database. Statuses should follow clear conventions, such as family `ACTIVE`, `REVOKED`, `EXPIRED`; individual tokens are tracked via `consumed_at`, `revoked_at`, and `expires_at`.
 
-Các trường có ý nghĩa:
+Meaning of the fields:
 
-- `subject_id` và `client_id` xác định phiên được cấp cho ai và client nào.
-- `family_id` liên kết mọi token kế tiếp trong cùng phiên.
-- `token_hash` là giá trị băm của secret; database không lưu refresh token dạng rõ.
-- `consumed_at` cho biết token đã được dùng để rotation.
-- `replaced_by` giúp truy vết chuỗi token và hỗ trợ điều tra.
-- `idle_expires_at` giới hạn thời gian không hoạt động; `absolute_expires_at` giới hạn tổng tuổi thọ phiên.
-- `sender_key_thumbprint` có thể lưu dấu vân tay khóa nếu token được ràng buộc với khóa của client.
+- `subject_id` and `client_id` identify whom the session was issued to and for which client.
+- `family_id` links all successive tokens in the same session.
+- `token_hash` is the hash of the secret; the database does not store plaintext refresh tokens.
+- `consumed_at` indicates the token was used for rotation.
+- `replaced_by` traces the token chain and supports investigation.
+- `idle_expires_at` limits inactivity duration; `absolute_expires_at` limits total session lifespan.
+- `sender_key_thumbprint` can store the key thumbprint if the token is bound to a client key.
 
-Không nhất thiết phải lưu mọi token cũ vô thời hạn. Có thể lưu dấu vết tối thiểu trong khoảng thời gian cần phát hiện reuse và đáp ứng yêu cầu audit, sau đó dọn dẹp theo retention policy. Tuy nhiên, xóa token cũ quá sớm sẽ làm mất khả năng nhận diện việc sử dụng lại token đã bị tiêu thụ.
+It is not strictly necessary to store all old tokens indefinitely. Minimal records can be kept for the period required to detect reuse and satisfy audit requirements, then purged according to retention policy. However, deleting old tokens too early eliminates the ability to detect reuse of consumed tokens.
 
-## 5. Tạo và lưu refresh token an toàn
+## 5. Generating and storing refresh tokens securely
 
-Refresh token cần có entropy cao, khó đoán và không mang ý nghĩa có thể suy ra. Một cách phổ biến là tạo secret ngẫu nhiên mật mã có ít nhất 256 bit, mã hóa Base64 URL-safe và gắn với một selector hoặc ID ngẫu nhiên để tra cứu bản ghi.
+Refresh tokens must have high entropy, be unpredictable, and carry no inferable meaning. A common approach is generating a cryptographically random secret of at least 256 bits, Base64 URL-safe encoding it, and pairing it with a random selector or ID to look up the record.
 
-Ví dụ định dạng:
+Example format:
 
 ```text
 <token-id>.<random-secret>
 ```
 
-`token-id` giúp tìm bản ghi; `random-secret` là phần bí mật. Server chỉ lưu hash của secret, chẳng hạn SHA-256 hoặc HMAC-SHA-256 với khóa server-side riêng. Vì secret có entropy ngẫu nhiên rất cao, hash mật mã phù hợp để xác minh; không dùng hash mật khẩu chậm như BCrypt để xử lý token ngẫu nhiên có entropy cao. Nếu dùng HMAC, khóa pepper phải được quản lý và xoay vòng an toàn.
+`token-id` locates the record; `random-secret` is the secret portion. The server stores only a hash of the secret, such as SHA-256 or HMAC-SHA-256 with a dedicated server-side key. Because the secret has very high random entropy, a cryptographic hash is appropriate for verification; do not use slow password hashes like BCrypt for high-entropy random tokens. If using HMAC, the pepper key must be managed and rotated securely.
 
-Khi nhận token, server tra cứu bằng selector, tính lại hash của secret và so sánh an toàn theo thời gian không phụ thuộc vị trí byte đầu tiên khác nhau (*constant-time comparison*) khi so sánh trong ứng dụng. Không ghi token rõ vào database, log, trace, analytics hoặc thông báo lỗi.
+When receiving a token, the server looks up the record by selector, recomputes the secret hash, and compares safely without depending on the position of the first differing byte (*constant-time comparison*) when comparing in application code. Never write raw tokens into databases, logs, traces, analytics, or error messages.
 
-Các nguyên tắc bổ sung:
+Additional principles:
 
-- Sinh token bằng cryptographically secure random number generator, không dùng timestamp, UUID tuần tự hoặc `Random` thông thường làm secret.
-- Chỉ truyền token qua TLS và chỉ gửi tới authorization server đúng địa chỉ.
-- Không đưa refresh token vào URL, query string hoặc referrer.
-- Hạn chế quyền đọc token store; mã hóa ổ đĩa/backup theo chính sách dữ liệu và bảo vệ khóa mã hóa.
-- Không trả refresh token trong response cache; đặt header cache phù hợp như `Cache-Control: no-store` và `Pragma: no-cache` cho token response.
-- Xử lý token trong bộ nhớ trong thời gian ngắn và tránh đưa nó vào exception message.
+- Generate tokens using a cryptographically secure random number generator; never use timestamps, sequential UUIDs, or standard `Random` as secrets.
+- Transmit tokens only over TLS and send only to the exact authorization server address.
+- Never place refresh tokens in URLs, query strings, or referrers.
+- Restrict read permissions on the token store; encrypt disks/backups per data policy and protect encryption keys.
+- Never return refresh tokens in cached responses; set appropriate cache headers such as `Cache-Control: no-store` and `Pragma: no-cache` on token responses.
+- Keep tokens in memory for minimal duration and avoid including them in exception messages.
 
-## 6. Luồng xử lý refresh ở phía authorization server
+## 6. Refresh processing flow at the authorization server
 
-Một request refresh cần kiểm tra nhiều điều kiện trước khi cấp token mới:
+A refresh request must pass multiple checks before issuing new tokens:
 
-1. **Xác định client:** với confidential client, xác thực client theo cơ chế đã đăng ký. Với public client, kiểm tra `client_id` và ràng buộc token với client/grant theo chính sách; không giả định `client_id` tự nó là bí mật.
-2. **Xác minh token:** parse selector, tra cứu bản ghi, so sánh secret hash và xác minh family liên quan.
-3. **Kiểm tra family:** family phải còn active, chưa bị thu hồi và chưa vượt thời hạn tuyệt đối.
-4. **Kiểm tra trạng thái token:** token không được hết hạn, bị thu hồi hoặc đã tiêu thụ.
-5. **Kiểm tra binding:** nếu token gắn với client, thiết bị hoặc khóa sender-constrained, request phải chứng minh đúng binding.
-6. **Kiểm tra quyền cấp lại:** scope/resource không được mở rộng vượt quá grant ban đầu; các điều kiện về consent và account status vẫn phải hợp lệ.
-7. **Rotation nguyên tử:** đánh dấu token hiện tại đã dùng, tạo token mới trong cùng family và cập nhật thời gian hoạt động trong một transaction.
-8. **Trả response:** chỉ sau khi commit thành công mới trả access token và refresh token kế tiếp.
+1. **Identify the client:** for confidential clients, authenticate the client via its registered mechanism. For public clients, verify `client_id` and client/grant binding per policy; never assume `client_id` itself is a secret.
+2. **Verify the token:** parse the selector, look up the record, compare the secret hash, and verify the associated family.
+3. **Check the family:** the family must still be active, not revoked, and within its absolute lifetime.
+4. **Check token status:** the token must not be expired, revoked, or already consumed.
+5. **Check binding:** if the token is bound to a client, device, or sender-constrained key, the request must prove the corresponding binding.
+6. **Check re-issuance permissions:** scopes/resources must not expand beyond the original grant; consent and account status conditions must still be valid.
+7. **Atomic rotation:** mark the current token as used, create the new token in the same family, and update activity timestamps within a single transaction.
+8. **Return response:** return the next access token and refresh token only after the commit succeeds.
 
-Với OAuth 2.0, refresh token được gửi tới token endpoint bằng `grant_type=refresh_token`; server trả lỗi `invalid_grant` khi grant/token không còn hợp lệ. Không nên trả chi tiết cho attacker biết token thất bại do không tồn tại, đã bị dùng hay family đã bị thu hồi. Chi tiết điều tra được ghi trong audit log nội bộ.
+In OAuth 2.0, refresh tokens are sent to the token endpoint using `grant_type=refresh_token`; the server returns `invalid_grant` when the grant or token is no longer valid. Do not reveal details to an attacker about whether the token failed because it does not exist, was already used, or the family was revoked. Investigation details are recorded in internal audit logs.
 
-## 7. Rotation phải an toàn khi có request đồng thời
+## 7. Rotation must be safe under concurrent requests
 
-Một tình huống phổ biến là hai request refresh cùng gửi `R1` gần như đồng thời. Nếu server chỉ đọc trạng thái rồi cập nhật mà không có khóa hoặc điều kiện nguyên tử, cả hai request có thể cùng thấy `R1` chưa dùng và cấp ra `R2a`, `R2b`. Khi đó có hai nhánh token cùng hoạt động và reuse detection trở nên không rõ ràng.
+A common scenario is two refresh requests submitting `R1` nearly simultaneously. If the server simply reads status and then updates without locking or an atomic condition, both requests may observe `R1` as unused and issue `R2a` and `R2b`. That results in two active token branches and ambiguous reuse detection.
 
-Server cần bảo đảm chỉ một request thắng. Có thể dùng row-level lock (`SELECT ... FOR UPDATE`), optimistic locking hoặc một câu lệnh compare-and-swap có điều kiện. Ví dụ về transaction ở mức khái niệm:
+The server must ensure only one request wins. This can use row-level locking (`SELECT ... FOR UPDATE`), optimistic locking, or a conditional compare-and-swap statement. Conceptual transaction example:
 
 ```sql
 BEGIN;
@@ -174,8 +174,8 @@ FROM refresh_token
 WHERE token_id = :token_id
 FOR UPDATE;
 
--- Ứng dụng kiểm tra family, hash, expiry, consumed_at và revoked_at.
--- Nếu token còn hợp lệ:
+-- Application verifies family, hash, expiry, consumed_at, and revoked_at.
+-- If the token is still valid:
 
 UPDATE refresh_token
 SET consumed_at = CURRENT_TIMESTAMP,
@@ -184,7 +184,7 @@ WHERE token_id = :token_id
   AND consumed_at IS NULL
   AND revoked_at IS NULL;
 
--- Chỉ tiếp tục nếu đúng một hàng được cập nhật.
+-- Proceed only if exactly one row was updated.
 INSERT INTO refresh_token (...)
 VALUES (... :new_token_id, :family_id, :new_token_hash, ...);
 
@@ -197,85 +197,85 @@ WHERE family_id = :family_id
 COMMIT;
 ```
 
-Đây là pseudocode SQL: cần kiểm tra số hàng cập nhật, family vẫn active và thời hạn không vượt `absolute_expires_at` trước khi commit. Nếu bất kỳ bước nào không đạt, rollback toàn bộ transaction. Unique constraint và khóa ngoại hỗ trợ ngăn token trùng hoặc quan hệ không hợp lệ, nhưng không thay thế logic kiểm tra trạng thái.
+This is SQL pseudocode: verify the updated row count, that the family remains active, and that timestamps do not exceed `absolute_expires_at` before committing. If any step fails, roll back the entire transaction. Unique constraints and foreign keys help prevent duplicate tokens or invalid relationships, but they do not replace status validation logic.
 
-Khi hai request cạnh tranh, request đầu tiên tiêu thụ token. Request thứ hai sau khi lấy được lock sẽ thấy token đã dùng và có thể kích hoạt reuse detection. Điều này có thể xảy ra do hai tab hoặc hai component của cùng một client refresh cùng lúc, không nhất thiết là attacker.
+When two requests race, the first request consumes the token. The second request, after acquiring the lock, sees the token is already used and may trigger reuse detection. This can happen when two tabs or two components of the same client refresh simultaneously, not necessarily because of an attacker.
 
-Vì vậy client nên triển khai *single-flight refresh*: tại một thời điểm chỉ một luồng refresh cho mỗi phiên, các request API khác chờ kết quả đó rồi dùng access token mới. Với ứng dụng có nhiều tiến trình hoặc nhiều tab, cần cơ chế phối hợp phù hợp như shared worker, lock liên tiến trình hoặc đồng bộ trạng thái phiên.
+Therefore, clients should implement *single-flight refresh*: at any moment only one refresh flow runs per session, and other API requests wait for that result and then use the new access token. For multi-process or multi-tab applications, use appropriate coordination mechanisms such as shared workers, cross-process locks, or session state synchronization.
 
-Không thêm một khoảng grace period rộng để mọi request dùng lại token cũ đều được chấp nhận. Cách đó làm suy yếu tính một lần của token và có thể che giấu replay. Nếu hệ thống thật sự cần xử lý retry do response bị mất sau khi server đã commit, phải thiết kế giao thức retry có ràng buộc rõ ràng, ví dụ khóa sender-constrained, request identifier được quản lý an toàn và kết quả idempotent được lưu có thời hạn. Không trả lại token kế tiếp chỉ vì caller đưa lại một refresh token đã dùng mà không chứng minh được đó là cùng một thao tác hợp lệ.
+Do not add a broad grace period where every request reusing an old token is accepted. That weakens single-use semantics and can mask replay attacks. If a system genuinely must handle retries when a response is lost after server commit, design an explicitly bound retry protocol—for example using sender-constrained keys, securely managed request identifiers, and time-limited stored idempotent results. Never return the next token simply because a caller resubmits an already-used refresh token without proving it is the same legitimate operation.
 
-## 8. Xử lý reuse và thu hồi family
+## 8. Handling reuse and revoking the family
 
-Khi server nhận token đã được tiêu thụ trong một family còn hoạt động, nó nên:
+When the server receives an already-consumed token within an active family, it should:
 
-1. Đánh dấu family là `REVOKED` hoặc trạng thái tương đương với lý do `REFRESH_TOKEN_REUSE`.
-2. Thu hồi mọi refresh token còn hiệu lực trong family.
-3. Ghi audit event gồm subject/client, family ID, token ID, thời điểm, IP/device signal và correlation ID theo chính sách riêng tư.
-4. Từ chối request với lỗi OAuth phù hợp, thường là `invalid_grant`.
-5. Yêu cầu client xóa credential cục bộ và thực hiện xác thực lại; thông báo cho người dùng nếu rủi ro và sản phẩm yêu cầu.
-6. Đưa sự kiện vào luồng cảnh báo hoặc điều tra khi reuse xuất hiện bất thường.
+1. Mark the family as `REVOKED` or an equivalent state with reason `REFRESH_TOKEN_REUSE`.
+2. Revoke all remaining active refresh tokens in the family.
+3. Record an audit event containing subject/client, family ID, token ID, timestamp, IP/device signals, and correlation ID per privacy policy.
+4. Reject the request with the appropriate OAuth error, typically `invalid_grant`.
+5. Require the client to clear local credentials and re-authenticate; notify the user if risk and product requirements call for it.
+6. Route the event into alerting or investigation workflows when anomalous reuse occurs.
 
-Việc thu hồi family cần được commit ngay cả khi request bị từ chối. Trong code, không ném exception làm rollback transaction sau khi vừa đánh dấu family revoked. Có thể để transaction trả về kết quả `REUSE_DETECTED`, commit việc thu hồi, rồi tầng HTTP mới chuyển kết quả thành lỗi `invalid_grant`.
+Family revocation must be committed even though the request is rejected. In code, do not throw an exception that rolls back the transaction immediately after marking the family revoked. The transaction can return a `REUSE_DETECTED` outcome, commit the revocation, and let the HTTP layer translate the result into an `invalid_grant` error.
 
-Thu hồi family không tự động làm mọi access token đã cấp trước đó mất hiệu lực. Nếu access token là JWT tự chứa, resource server có thể tiếp tục chấp nhận token cho đến khi `exp` hết hạn, trừ khi có cơ chế kiểm tra trạng thái bổ sung. Các lựa chọn giảm khoảng thời gian này gồm:
+Revoking a family does not automatically invalidate previously issued access tokens. If access tokens are self-contained JWTs, resource servers may continue accepting them until `exp` unless an additional state check exists. Options to narrow this window include:
 
-- Access token có thời hạn ngắn.
-- Introspection hoặc session/family status check cho API có rủi ro cao.
-- Denylist theo `jti` hoặc session identifier khi cần thu hồi tức thời, có cân nhắc chi phí lưu trữ và độ trễ đồng bộ.
-- Xác minh trạng thái tài khoản/phiên tại những thao tác đặc biệt nhạy cảm.
+- Short-lived access tokens.
+- Introspection or session/family status checks for high-risk APIs.
+- Denylist by `jti` or session identifier when immediate revocation is needed, weighing storage cost and sync latency.
+- Verifying account/session status on especially sensitive operations.
 
-Chọn cơ chế theo yêu cầu độ trễ, tính sẵn sàng và mức độ rủi ro. Không tuyên bố “đã revoke toàn bộ phiên” nếu resource server vẫn chấp nhận access token cũ mà không kiểm tra trạng thái.
+Choose mechanisms based on latency requirements, availability targets, and risk level. Never claim "the entire session has been revoked" if resource servers still accept old access tokens without checking state.
 
-## 9. Thời hạn, logout và các sự kiện thu hồi khác
+## 9. Lifetimes, logout, and other revocation events
 
-Refresh token nên chịu ít nhất hai giới hạn thời gian:
+Refresh tokens should be subject to at least two time limits:
 
-- **Idle timeout:** phiên bị hết hạn nếu không có hoạt động refresh trong một khoảng thời gian.
-- **Absolute lifetime:** phiên hết hạn sau tổng thời gian tối đa kể từ lúc được cấp, kể cả khi người dùng hoạt động liên tục.
+- **Idle timeout:** the session expires if there is no refresh activity within a specified period.
+- **Absolute lifetime:** the session expires after a maximum total time since issuance, even when the user is continuously active.
 
-Rotation có thể cập nhật `idle_expires_at`, nhưng không được kéo dài `absolute_expires_at` vô hạn. Token kế tiếp cũng không được có hạn dùng vượt quá thời hạn family. Thời hạn cần ngắn hơn với quyền truy cập dữ liệu nhạy cảm hoặc thiết bị có mức bảo vệ thấp.
+Rotation may update `idle_expires_at`, but it must never extend `absolute_expires_at` indefinitely. A successor token must also not have an expiration exceeding the family's lifetime. Lifetimes should be shorter for sensitive data access or devices with weaker protections.
 
-Thu hồi family cũng cần được thực hiện trong các trường hợp phù hợp:
+Family revocation should also be triggered in appropriate cases:
 
-- Người dùng logout khỏi thiết bị hiện tại.
-- Người dùng chọn logout khỏi tất cả thiết bị.
-- Tài khoản bị khóa, xóa hoặc nghi ngờ bị xâm nhập.
-- Mật khẩu hoặc yếu tố xác thực được thay đổi theo chính sách bảo mật.
-- Consent hoặc grant bị thu hồi.
-- Client bị thu hồi, khóa ký hoặc credential của client bị lộ.
-- Phát hiện reuse hoặc sự kiện rủi ro khác.
+- The user logs out of the current device.
+- The user chooses to log out of all devices.
+- The account is locked, deleted, or suspected of compromise.
+- Password or authentication factors are changed per security policy.
+- Consent or grant is revoked.
+- The client is revoked, or signing keys or client credentials are leaked.
+- Reuse or another risk event is detected.
 
-Logout một thiết bị nên thu hồi family tương ứng. Logout mọi thiết bị có thể thu hồi tất cả family của subject. Cần xác định rõ phạm vi và thông báo trạng thái cho người dùng; xóa cookie hoặc token ở client không thay thế thu hồi phía server.
+Single-device logout should revoke the corresponding family. All-device logout can revoke all families for the subject. Scope must be clearly defined and communicated to the user; deleting cookies or tokens on the client does not replace server-side revocation.
 
-## 10. Ràng buộc refresh token với client hoặc thiết bị
+## 10. Binding refresh tokens to clients or devices
 
-Rotation phát hiện reuse sau khi token cũ được dùng lần đầu. Sender-constrained token bổ sung một lớp bảo vệ bằng cách yêu cầu client chứng minh quyền sở hữu khóa gắn với token. Khi token bị sao chép mà attacker không có khóa tương ứng, token khó bị sử dụng từ thiết bị khác.
+Rotation detects reuse after an old token is used the first time. Sender-constrained tokens add another layer of protection by requiring the client to prove possession of a key bound to the token. If the token is copied without the attacker having the corresponding key, it is much harder to use from another device.
 
-Các cơ chế có thể dùng tùy loại client và hạ tầng gồm:
+Available mechanisms depending on client type and infrastructure include:
 
-- **mTLS:** ràng buộc credential với chứng thư client trong môi trường service-to-service hoặc client có khả năng quản lý chứng thư.
-- **DPoP:** client ký proof bằng khóa riêng để chứng minh đang sở hữu khóa gắn với token; server xác minh proof, thời điểm, HTTP method/URI và chống replay theo quy định.
-- **Client authentication:** confidential client xác thực tại token endpoint bằng credential được quản lý an toàn.
+- **mTLS:** binds credentials to client certificates in service-to-service environments or clients capable of managing certificates.
+- **DPoP:** the client signs a proof with its private key to prove possession of the key bound to the token; the server verifies the proof, timestamp, HTTP method/URI, and replay protection per specification.
+- **Client authentication:** confidential clients authenticate at the token endpoint using securely managed credentials.
 
-`client_id` trong request không phải bằng chứng rằng caller sở hữu client. Public client không giữ được client secret một cách đáng tin cậy. Với public client, cần dùng rotation có reuse detection hoặc sender-constrained refresh token theo chính sách OAuth hiện hành; với confidential client, vẫn cần xác thực client và bảo vệ token.
+`client_id` in a request is not proof that the caller owns the client. Public clients cannot reliably keep a client secret. For public clients, use rotation with reuse detection or sender-constrained refresh tokens per current OAuth policy; for confidential clients, continue authenticating clients and protecting tokens.
 
-Không dùng fingerprint thiết bị như một bí mật duy nhất. IP, user-agent và thông tin thiết bị có thể thay đổi hoặc bị giả mạo; chúng hữu ích như tín hiệu rủi ro nhưng không thay thế cryptographic binding.
+Do not rely on device fingerprinting as a sole secret. IP addresses, user-agents, and device attributes can change or be spoofed; they are useful as risk signals, not substitutes for cryptographic binding.
 
-## 11. Lưu trữ refresh token ở phía client
+## 11. Client-side refresh token storage
 
-Server có thể triển khai rotation đúng nhưng phiên vẫn bị đánh cắp nếu client lưu token không an toàn. Cách lưu phụ thuộc loại ứng dụng:
+A server may implement rotation properly yet sessions can still be stolen if the client stores tokens insecurely. Storage approaches depend on the application type:
 
-- **Ứng dụng native:** ưu tiên kho lưu trữ bảo mật của hệ điều hành như Keychain hoặc Keystore; hạn chế backup hoặc đồng bộ token ra ngoài thiết bị nếu không có thiết kế bảo vệ tương ứng.
-- **Ứng dụng web có backend-for-frontend (BFF):** giữ refresh token ở backend; trình duyệt dùng cookie `HttpOnly`, `Secure`, `SameSite` phù hợp và có CSRF protection cho request thay đổi trạng thái.
-- **SPA thuần:** giảm tối đa thời gian token tồn tại trong JavaScript-accessible storage; cân nhắc BFF hoặc sender-constrained token. Không xem `localStorage` là kho bí mật vì JavaScript chạy cùng origin có thể đọc token khi xảy ra XSS.
-- **Service-to-service:** lưu secret trong secret manager hoặc cơ chế workload identity; giới hạn quyền đọc, audit và xoay vòng credential.
+- **Native apps:** prefer OS secure storage such as Keychain or Keystore; restrict backing up or syncing tokens off the device unless corresponding protection is designed.
+- **Web apps with a backend-for-frontend (BFF):** keep refresh tokens on the backend; the browser uses `HttpOnly`, `Secure`, `SameSite` cookies as appropriate with CSRF protection for state-changing requests.
+- **Pure SPAs:** minimize how long tokens exist in JavaScript-accessible storage; consider BFF or sender-constrained tokens. Do not treat `localStorage` as a secret vault because any same-origin JavaScript can read tokens if XSS occurs.
+- **Service-to-service:** store secrets in a secret manager or use workload identity mechanisms; restrict read permissions, audit access, and rotate credentials.
 
-Nếu dùng cookie tự động gửi kèm request, cần đánh giá CSRF và cấu hình SameSite theo luồng đăng nhập. `HttpOnly` ngăn JavaScript đọc cookie nhưng không tự ngăn XSS thực hiện hành động thay người dùng. CSP, output encoding, dependency hygiene và các biện pháp chống XSS vẫn cần thiết.
+When using cookies automatically attached to requests, evaluate CSRF and configure `SameSite` according to login flows. `HttpOnly` prevents JavaScript from reading cookies, but it does not by itself prevent XSS from performing actions on behalf of the user. CSP, output encoding, dependency hygiene, and XSS defenses remain essential.
 
-## 12. Ví dụ logic xử lý ở Spring
+## 12. Example processing logic in Spring
 
-Đoạn code sau là pseudocode Java để thể hiện thứ tự quyết định; nó không phải implementation có thể copy nguyên trạng. Các phương thức repository cần dùng transaction và row lock hoặc cơ chế compare-and-swap tương đương.
+The following code is Java pseudocode illustrating the decision order; it is not a copy-paste-ready implementation. Repository methods must use transactions and row locks or an equivalent compare-and-swap mechanism.
 
 ```java
 enum RefreshOutcome {
@@ -337,64 +337,64 @@ class RefreshTokenService {
 }
 ```
 
-Ở đây `RefreshResult.reuseDetected()` là kết quả bình thường của transaction để việc revoke được commit; tầng controller chỉ trả lỗi sau khi transaction kết thúc. Cần bảo đảm `findByIdForUpdate` khóa đúng bản ghi, family cũng được khóa theo thứ tự nhất quán để giảm deadlock, và cập nhật trạng thái chỉ thành công khi điều kiện vẫn đúng. Nếu có nhiều đường code cập nhật family, hãy thống nhất thứ tự khóa.
+Here `RefreshResult.reuseDetected()` is a normal transaction return value so that the revocation commits; the controller layer only returns the error after the transaction completes. Ensure `findByIdForUpdate` locks the right record, the family is also locked in a consistent order to reduce deadlocks, and status updates succeed only while conditions still hold. If multiple code paths update a family, unify lock ordering.
 
-Ví dụ cũng cần được mở rộng trong ứng dụng thật để kiểm tra issuer/client authentication, sender binding, scope/resource, account status, idle timeout, absolute expiry, rate limit và audit event. Không phát hành access token trước khi transaction rotation commit thành công.
+In a real application, the example also needs extensions to verify issuer/client authentication, sender binding, scopes/resources, account status, idle timeout, absolute expiry, rate limiting, and audit events. Never issue an access token before the rotation transaction commits successfully.
 
-## 13. Kiểm thử rotation và reuse detection
+## 13. Testing rotation and reuse detection
 
-Kiểm thử không chỉ xác minh token mới được trả về. Cần xác minh trạng thái token store và tác động tới phiên:
+Testing must not only check that a new token is returned. Verify token store state and session effects:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Refresh token hiện tại hợp lệ | Cấp access token mới và refresh token kế tiếp; token cũ được đánh dấu consumed |
-| Dùng lại token cũ sau rotation | Phát hiện reuse, revoke family và trả `invalid_grant` |
-| Dùng token thuộc client khác | Từ chối; không cấp token hoặc mở rộng grant |
-| Secret sai hoặc selector không tồn tại | Từ chối với phản hồi không tiết lộ token có tồn tại hay không |
-| Token hết hạn hoặc family hết absolute lifetime | Từ chối và không tạo token kế tiếp |
-| Family đã bị logout/revoke | Từ chối mọi token thuộc family |
-| Hai request cùng refresh một token | Chỉ một request có thể rotate; request còn lại thấy trạng thái đã dùng và xử lý theo reuse policy |
-| Lỗi giữa lúc consume và tạo token mới | Transaction rollback; không để token cũ mất hiệu lực mà không có token kế tiếp |
-| Lỗi sau commit nhưng response bị mất | Retry được xử lý theo chính sách đã thiết kế; không âm thầm chấp nhận replay |
-| Token family bị revoke | Các refresh token kế tiếp đều không thể sử dụng |
-| Access token JWT cũ sau family revoke | Hành vi được xác định rõ theo TTL, introspection hoặc cơ chế thu hồi bổ sung |
-| Refresh token không có sender proof hợp lệ | Từ chối nếu grant yêu cầu sender constraint |
+| Valid current refresh token | Issues new access token and successor refresh token; old token is marked consumed |
+| Reusing an old token after rotation | Detects reuse, revokes family, and returns `invalid_grant` |
+| Using a token belonging to a different client | Rejects; does not issue tokens or expand grant |
+| Wrong secret or nonexistent selector | Rejects with a response that does not reveal whether the token exists |
+| Expired token or family past absolute lifetime | Rejects and does not create a successor token |
+| Family already logged out/revoked | Rejects every token in the family |
+| Two requests refreshing the same token simultaneously | Only one request can rotate; the other observes consumed state and follows reuse policy |
+| Failure between consuming and creating new token | Transaction rolls back; never leaves old token invalidated without a successor |
+| Failure after commit when response is lost | Retry is handled per designed policy; never silently accepts replay |
+| Token family revoked | Subsequent refresh tokens cannot be used |
+| Old JWT access tokens after family revocation | Behavior explicitly matches TTL, introspection, or supplemental revocation mechanism |
+| Refresh token without valid sender proof | Rejects if grant requires sender constraint |
 
-Nên có integration test chạy song song để xác minh khóa và transaction thực sự hoạt động trên loại database production sử dụng. Mock repository không chứng minh được tính nguyên tử hoặc hành vi row lock.
+Include parallel integration tests to verify that locks and transactions actually work on the production database engine. Mock repositories do not prove atomicity or row-locking behavior.
 
-## 14. Giám sát và điều tra reuse
+## 14. Monitoring and investigating reuse
 
-Authorization server nên ghi nhận các sự kiện quan trọng:
+The authorization server should log key events:
 
-- Refresh thành công và family/token được xoay vòng.
-- Refresh bị từ chối vì token sai, hết hạn, revoked hoặc client không hợp lệ.
-- Reuse detection và family bị thu hồi.
-- Client/device binding thất bại hoặc DPoP/mTLS proof không hợp lệ.
-- Tỷ lệ refresh bất thường, nhiều family bị revoke từ cùng một nguồn hoặc cùng subject.
-- Lỗi token store, transaction conflict và độ trễ refresh tăng cao.
+- Successful refreshes and rotated families/tokens.
+- Rejected refreshes due to invalid, expired, or revoked tokens or invalid clients.
+- Reuse detections and revoked families.
+- Client/device binding failures or invalid DPoP/mTLS proofs.
+- Anomalous refresh rates or multiple families revoked from the same source or subject.
+- Token store errors, transaction conflicts, and rising refresh latency.
 
-Audit event nên có subject/client/family/token ID dạng tham chiếu, thời điểm, correlation ID và tín hiệu rủi ro phù hợp. Không ghi raw refresh token, secret, authorization header hoặc proof đầy đủ. Hạn chế quyền truy cập log và thiết lập retention phù hợp.
+Audit events should contain reference IDs for subject/client/family/token, timestamps, correlation IDs, and relevant risk signals. Never log raw refresh tokens, secrets, authorization headers, or full proofs. Restrict log access and set appropriate retention.
 
-Khi reuse được phát hiện, đội vận hành cần có quy trình xác định phạm vi ảnh hưởng, kiểm tra sự kiện đăng nhập và refresh gần đó, đánh giá access token còn hiệu lực, thông báo người dùng khi cần và yêu cầu đăng nhập lại. Nếu có dấu hiệu compromise ở cấp tài khoản hoặc client, có thể cần thu hồi nhiều family hơn hoặc xoay vòng credential liên quan.
+When reuse is detected, operations teams need a runbook to determine impact scope, review recent login and refresh events, assess still-valid access tokens, notify the user when needed, and require re-authentication. If signs point to account-level or client-level compromise, broader family revocation or credential rotation may be required.
 
-Không đặt cảnh báo chỉ dựa trên một IP hoặc user-agent thay đổi. Người dùng di chuyển mạng, cập nhật ứng dụng hoặc dùng nhiều thiết bị có thể tạo biến động bình thường. Kết hợp nhiều tín hiệu và phân biệt lỗi cạnh tranh do client với dấu hiệu replay thực tế.
+Do not trigger alerts solely on a single IP or user-agent change. Users switching networks, updating apps, or using multiple devices generate normal variations. Combine multiple signals and distinguish client race errors from true replay indicators.
 
-## 15. Checklist triển khai
+## 15. Implementation checklist
 
-- [ ] Refresh token chỉ dùng tại authorization server/token endpoint và được truyền qua TLS.
-- [ ] Token có entropy cao, không thể đoán và chỉ lưu hash ở server.
-- [ ] Mỗi token chỉ được dùng một lần; rotation tạo token kế tiếp trong cùng family.
-- [ ] Consume token cũ và tạo token mới nằm trong một transaction nguyên tử.
-- [ ] Database có khóa hoặc compare-and-swap để xử lý request đồng thời.
-- [ ] Token đã dùng được nhận diện; reuse trong family active dẫn đến thu hồi family theo policy.
-- [ ] Family có idle timeout và absolute lifetime; rotation không kéo dài phiên vô hạn.
-- [ ] Logout, đổi trạng thái tài khoản và sự kiện bảo mật có thể thu hồi đúng phạm vi phiên.
-- [ ] Client xác thực/binding được kiểm tra; public client có rotation với reuse detection hoặc sender constraint theo chính sách.
-- [ ] Client phối hợp refresh để tránh nhiều request đồng thời dùng cùng token.
-- [ ] Revoke family và hiệu lực access token đã cấp được xử lý rõ ràng.
-- [ ] Không ghi token hoặc secret vào log; có audit event và cảnh báo reuse.
-- [ ] Có integration test cho rotation, reuse, concurrency, rollback, expiry và logout.
+- [ ] Refresh tokens are used only at the authorization server/token endpoint and transmitted over TLS.
+- [ ] Tokens have high entropy, are unpredictable, and only hashes are stored server-side.
+- [ ] Each token is single-use; rotation creates the next token in the same family.
+- [ ] Consuming the old token and creating the new token occur within an atomic transaction.
+- [ ] Database uses locking or compare-and-swap to handle concurrent requests.
+- [ ] Already-used tokens are detected; reuse within an active family revokes the family per policy.
+- [ ] Families enforce idle timeout and absolute lifetime; rotation never extends sessions indefinitely.
+- [ ] Logout, account state changes, and security events revoke the appropriate session scope.
+- [ ] Client authentication/binding is verified; public clients use rotation with reuse detection or sender constraints per policy.
+- [ ] Clients coordinate refreshes to avoid multiple concurrent requests using the same token.
+- [ ] Family revocation and validity of previously issued access tokens are handled explicitly.
+- [ ] Tokens and secrets are never logged; audit events and reuse alerts exist.
+- [ ] Integration tests cover rotation, reuse, concurrency, rollback, expiry, and logout.
 
-## Kết luận
+## Conclusion
 
-Refresh token rotation biến refresh token thành credential dùng một lần: mỗi lần refresh hợp lệ tạo token kế tiếp và vô hiệu hóa token trước. Token family cho phép authorization server nhận diện token cũ bị dùng lại và thu hồi phiên liên quan. Để cơ chế này đáng tin cậy, việc xoay vòng phải nguyên tử, xử lý cạnh tranh đồng thời, lưu token an toàn, giới hạn thời gian phiên và có quy trình ứng phó reuse. Rotation giúp phát hiện một số tình huống token bị sao chép, nhưng cần kết hợp xác thực client hoặc sender constraint, access token TTL hợp lý và giám sát để giảm tác động khi credential bị lộ.
+Refresh token rotation turns refresh tokens into single-use credentials: each valid refresh creates a successor token and invalidates the previous one. Token families allow the authorization server to detect reuse of old tokens and revoke the associated session. For this mechanism to be reliable, rotation must be atomic, handle concurrency safely, store tokens securely, bound session lifetimes, and have a reuse response process. Rotation helps detect certain token-cloning scenarios, but it must be combined with client authentication or sender constraints, reasonable access token TTLs, and monitoring to reduce impact when credentials are compromised.

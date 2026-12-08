@@ -1,89 +1,89 @@
-# Quota allocation — Phân bổ hạn mức an toàn
+# Quota allocation — Safe limit allocation
 
-## 1. Quota allocation là gì?
+## 1. What is quota allocation?
 
-**Quota allocation** là quá trình phân bổ một phần hạn mức từ nguồn có thẩm quyền cho đối tượng được phép sử dụng: tenant, nhóm, dự án, người dùng hoặc workload. Nó quyết định ai được dùng tối đa bao nhiêu tài nguyên, trong phạm vi và khoảng thời gian nào.
+**Quota allocation** is the process of allocating a portion of a limit from an authoritative source to an authorized subject: a tenant, group, project, user, or workload. It determines who may use up to how much of a resource, within what scope, and over what period.
 
-Ví dụ, một tổ chức được dùng tối đa 1.000 lượt tạo báo cáo trong tháng. Quản trị viên phân bổ 300 lượt cho dự án A, 400 lượt cho dự án B và giữ 300 lượt chưa phân bổ. Việc một người có quyền tạo báo cáo không đồng nghĩa họ có quyền tăng phần của dự án mình hoặc cấp thêm 1.000 lượt cho dự án mới.
+For example, an organization is allowed up to 1,000 report generations per month. An administrator allocates 300 to project A, 400 to project B, and leaves 300 unallocated. Having permission to generate reports does not mean a user has permission to increase their project's share or grant another 1,000 runs to a new project.
 
-Trong chương **Quota Management** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, bài học tập trung bảo vệ quy tắc phân bổ khỏi lạm dụng logic: sửa hạn mức, tự nhận nguồn quota, vượt quyền theo đối tượng, bỏ qua phê duyệt, gửi yêu cầu trùng và khai thác xử lý đồng thời để cấp vượt ngân sách.
+In the **Quota Management** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, this lesson focuses on protecting allocation rules against business logic abuse: tampering with limits, claiming unauthorized quota sources, crossing object-level authorization boundaries, bypassing approvals, submitting duplicate requests, and exploiting concurrency to allocate beyond the budget.
 
-Phân bổ quota khác với tiêu thụ quota. Phân bổ dành ngân sách cho một đối tượng; tiêu thụ ghi nhận việc sử dụng trong ngân sách đó. Hai quá trình liên quan chặt chẽ nhưng cần có bất biến riêng, đặc biệt khi giảm hoặc thu hồi phần đã phân bổ.
+Quota allocation differs from quota consumption. Allocation earmarks a budget for a subject; consumption records usage against that budget. The two processes are closely linked but require separate invariants, especially when reducing or reclaiming an allocated share.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn mô hình phân bổ phù hợp với loại tài nguyên và chính sách sản phẩm.
-- Diễn đạt bất biến giữa quota nguồn, quota đã phân bổ và lượng đã dùng hoặc giữ chỗ.
-- Thiết kế quyền, transaction và idempotency cho thao tác cấp hoặc thay đổi hạn mức.
-- Xử lý chuyển quota, thay kỳ và phân bổ qua nhiều dịch vụ.
-- Kiểm thử các tình huống cấp trùng, cấp vượt hoặc thu hồi sai phần đang được sử dụng.
+- Choose an allocation model matching the resource type and product policy.
+- Express invariants between the source quota, allocated shares, and used or reserved amounts.
+- Design authorization, transactions, and idempotency for granting or modifying limits.
+- Handle quota transfers, period changes, and allocation across multiple services.
+- Test scenarios involving duplicate grants, over-allocation, or improperly reclaiming actively used capacity.
 
-## 2. Chốt loại quota và đơn vị trước khi phân bổ
+## 2. Lock down quota type and unit before allocating
 
-### 2.1. Không phải quota nào cũng hoạt động giống nhau
+### 2.1. Not all quotas behave the same way
 
-| Loại quota | Đại lượng được giới hạn | Ý nghĩa khi công việc kết thúc |
-|---|---|---|
-| Quota tích lũy theo kỳ | Tổng lượt hoặc tổng lượng được dùng trong kỳ | Phần đã dùng thường không tự quay lại |
-| Quota đồng thời | Số tác vụ hoặc tài nguyên đang hoạt động | Slot có thể được trả khi xác nhận tài nguyên đã dừng |
-| Quota dung lượng | Tổng dung lượng đang chiếm dụng | Có thể giải phóng theo kết quả xóa hoặc giảm dung lượng thực tế |
-| Quota tốc độ | Lượng yêu cầu trong một cửa sổ hoặc theo tốc độ cấp phép | Phụ thuộc mô hình cửa sổ hoặc cơ chế điều tiết đã chọn |
+| Quota type | Quantity limited | Meaning when work ends |
+| --- | --- | --- |
+| Periodic cumulative quota | Total runs or volume allowed in a period | Consumed portion does not normally return |
+| Concurrency quota | Number of active tasks or resources | Slots may be returned once the resource is confirmed stopped |
+| Capacity quota | Total occupied storage/capacity | May be freed upon actual deletion or capacity reduction |
+| Rate quota | Request volume in a window or admission rate | Depends on the chosen window model or throttling mechanism |
 
-Ví dụ, hoàn tất một báo cáo đã tính vào quota tháng không làm số lượt đã dùng trở về 0. Ngược lại, kết thúc một tác vụ có thể trả lại slot đồng thời nếu hệ thống xác nhận nó không còn chạy.
+For instance, completing a report charged against monthly quota does not reset the used count to 0. Conversely, finishing a task can return a concurrency slot once the system confirms it is no longer running.
 
-Không lấy cơ chế “hết hạn thì trả lại” của slot đồng thời áp dụng trực tiếp cho lượt sử dụng tích lũy. Làm vậy có thể cho phép tái dùng phần quota đã tiêu thụ.
+Do not take a concurrency slot's "return on expiration" mechanism and apply it directly to cumulative usage. Doing so can allow already consumed quota to be reused.
 
-### 2.2. Khóa định danh đầy đủ của ngân sách
+### 2.2. Full identifying key of a budget
 
-Một nguồn quota thường được xác định bởi các chiều như:
+A quota source is typically identified by dimensions such as:
 
 ```text
 tenant_id + pool_id + quota_unit + period_id
 ```
 
-Đối tượng nhận quota còn có loại và định danh, ví dụ `PROJECT / project-A`. Các chiều cụ thể phụ thuộc sản phẩm, nhưng không được bỏ qua thông tin có ảnh hưởng đến quyền dùng ngân sách.
+The receiving subject also has a type and identifier, such as `PROJECT / project-A`. Exact dimensions depend on the product, but you must not omit attributes that affect entitlement to spend the budget.
 
-Không cộng 100 lượt báo cáo với 100 GB lưu trữ thành 200 đơn vị tài nguyên chung. Cũng không lấy quota chưa dùng của tenant khác hoặc kỳ trước làm ngân sách khả dụng nếu chính sách không cho phép chuyển.
+Do not add 100 report runs and 100 GB of storage into 200 generic resource units. Nor should you treat unused quota from another tenant or a previous period as available budget if policy does not permit rollover.
 
-Client có thể yêu cầu một đối tượng đích, nhưng máy chủ phải xác minh đối tượng thuộc đúng tenant và đủ điều kiện nhận phần quota đó. `period_id` hoặc tên gói trong JSON không phải bằng chứng nguồn quota có tồn tại.
+A client may request a target subject, but the server must verify that the subject belongs to the right tenant and is eligible to receive that quota share. A `period_id` or plan name in JSON is not proof that the quota source exists.
 
-## 3. Hai mô hình thường bị nhầm lẫn
+## 3. Two commonly confused models
 
-### 3.1. Phân bổ cứng: ngân sách được dành riêng
+### 3.1. Hard allocation: budget is exclusively earmarked
 
-Với **phân bổ cứng**, mỗi phần được cấp sẽ chiếm một phần ngân sách nguồn. Nếu chưa thu hồi hoặc giảm hợp lệ, phần đó không thể cấp tiếp cho đối tượng khác.
+With **hard allocation**, each granted share occupies part of the source budget. Until validly reclaimed or reduced, that share cannot be granted to another subject.
 
-Ví dụ:
+Example:
 
 ```text
-Nguồn: 1.000 lượt / kỳ
-Dự án A: 300
-Dự án B: 400
-Chưa phân bổ: 300
+Source: 1,000 runs / period
+Project A: 300
+Project B: 400
+Unallocated: 300
 ```
 
-Các phần A và B được bảo đảm theo ngân sách đã dành riêng, trong các điều kiện còn lại của sản phẩm. Việc A chưa dùng lượt nào không tự cho phép B dùng phần của A.
+Shares A and B are guaranteed by their earmarked budgets, subject to remaining product conditions. A having used zero runs does not automatically allow B to consume A's share.
 
-### 3.2. Trần dùng chung: giới hạn con không phải phần được giữ riêng
+### 3.2. Shared cap: child limits are not earmarked shares
 
-Một mô hình khác cho phép A có trần 700, B có trần 700 nhưng cả tổ chức chỉ được dùng tổng cộng 1.000. Tổng trần con là 1.400 không tự chứng minh cấp vượt, vì các trần không phải hai khoản ngân sách đã dành riêng.
+Another model lets A have a cap of 700 and B have a cap of 700 while the entire organization may only spend 1,000 in total. A sum of child caps equal to 1,400 does not by itself prove over-allocation, because the caps are not two exclusively reserved budgets.
 
-Trong mô hình này, mỗi lần chấp nhận sử dụng phải bảo vệ cả trần con và tổng của nguồn dùng chung. Hai request không được cùng vượt tổng 1.000 chỉ vì mỗi dự án vẫn dưới 700.
+In this model, every consumption admission must protect both the child cap and the shared source total. Two requests must not together exceed the total of 1,000 just because each project remains below 700.
 
-| Câu hỏi | Phân bổ cứng | Trần dùng chung |
-|---|---|---|
-| Phần con có chiếm ngân sách nguồn ngay khi cấp? | Có | Không nhất thiết |
-| Tổng phần con có được vượt nguồn? | Không, theo bất biến cứng | Có thể, nếu chính sách cho phép |
-| Đối tượng con có được bảo đảm toàn bộ phần đã cấp? | Theo ngân sách đã dành | Không mặc nhiên |
-| Khi sử dụng cần bảo vệ gì? | Ngân sách con và điều kiện liên quan | Cả tổng nguồn dùng chung và trần con |
+| Question | Hard allocation | Shared cap |
+| --- | --- | --- |
+| Does a child share occupy source budget upon grant? | Yes | Not necessarily |
+| May sum of child shares exceed source? | No, by hard invariant | Yes, if policy allows |
+| Is the child guaranteed its full granted share? | By earmarked budget | Not by default |
+| What must be protected during usage? | Child budget and related conditions | Both shared source total and child cap |
 
-Không dùng phép kiểm tra của mô hình này rồi quảng bá bảo đảm của mô hình kia. Các ví dụ tiếp theo dùng phân bổ cứng cho quota lượt tích lũy theo kỳ, trừ khi có ghi rõ khác.
+Do not run checks for one model while advertising guarantees of the other. Subsequent examples use hard allocation for periodic cumulative count quotas, unless noted otherwise.
 
-## 4. Bất biến của mô hình phân bổ cứng
+## 4. Invariants of the hard allocation model
 
-### 4.1. Quan hệ giữa nguồn và các phần con
+### 4.1. Relationship between source and child shares
 
-Giả sử nguồn không cho sử dụng trực tiếp mà chỉ cấp cho các phần con:
+Assume the source is not spent directly and only grants to child shares:
 
 ```text
 pool_limit = unallocated + SUM(committed_allocation_amount)
@@ -91,13 +91,13 @@ unallocated >= 0
 committed_allocation_amount >= 0
 ```
 
-`committed_allocation_amount` bao gồm các phần đã cam kết chiếm ngân sách, kể cả đang chờ kích hoạt hoặc đang thu hồi nhưng chưa đủ điều kiện trả lại. Không chỉ cộng các phần có nhãn `ACTIVE` rồi quên ngân sách đang được giữ cho công việc điều phối.
+`committed_allocation_amount` includes shares committed against the budget, including those pending activation or draining and not yet eligible to be returned. Do not sum only rows labeled `ACTIVE` and forget budget still held for orchestration.
 
-Nếu nguồn cho sử dụng trực tiếp hoặc có khoản giữ riêng khác, phải đưa những khoản đó vào phương trình. Bỏ qua một đường sử dụng làm tổng số nhìn có vẻ hợp lệ trong khi tài nguyên thực tế đã được hứa nhiều lần.
+If the source allows direct consumption or other earmarked holds, include those terms in the equation. Omitting one usage path makes totals look valid while actual resources have been promised multiple times.
 
-### 4.2. Quan hệ bên trong một phần con ở cấp lá
+### 4.2. Relationship inside a leaf child share
 
-Với quota tích lũy theo kỳ:
+For periodic cumulative quota:
 
 ```text
 allocated = used + reserved + available_to_use
@@ -106,62 +106,62 @@ reserved >= 0
 available_to_use >= 0
 ```
 
-- `allocated`: tổng ngân sách đã dành cho đối tượng trong kỳ.
-- `used`: lượng đã tiêu thụ theo quy tắc sản phẩm.
-- `reserved`: lượng đã dành cho công việc được chấp nhận nhưng chưa quyết toán.
-- `available_to_use`: lượng còn có thể nhận công việc mới.
+- `allocated`: total budget earmarked for the subject in the period.
+- `used`: amount consumed per product rules.
+- `reserved`: amount held for accepted work not yet settled.
+- `available_to_use`: amount still available to admit new work.
 
-Ví dụ A được cấp 300, đã dùng 120 và đang giữ chỗ 30 thì còn 150 có thể dùng. Nếu muốn giảm phần A, hạn mức mới không được nhỏ hơn 150 trong mô hình không cho vượt hoặc nợ quota.
+For example, if A is allocated 300, has used 120, and is reserving 30, then 150 remains available to use. To reduce A's share, the new limit must not be less than 150 in a model that disallows overdraft or quota debt.
 
-Phần có thể thu hồi ngay tối đa là:
+The maximum immediately reclaimable amount is:
 
 ```text
 maximum_reclaim = allocated - used - reserved
 ```
 
-Chỉ “chưa dùng” không đủ làm căn cứ thu hồi, vì phần `reserved` cũng đã được cam kết cho công việc khác.
+Merely being "unused" is not sufficient basis for reclamation, because `reserved` is also committed to ongoing work.
 
-### 4.3. Không đếm cùng một nghĩa vụ hai lần
+### 4.3. Do not double-count the same obligation
 
-Nếu nguồn 1.000 đã dành 300 cho A và 400 cho B, phần chưa phân bổ vẫn là 300 dù A đã dùng 120. Không tính:
-
-```text
-unallocated = 1.000 - 300 - 400 - 120
-```
-
-Lượng đã dùng 120 đã nằm trong phần 300 của A. Trừ thêm sẽ đếm trùng và làm sai ngân sách.
-
-Ngược lại, cũng không cộng lại 120 vào nguồn chỉ vì công việc đã hoàn tất. Với quota tích lũy, phần đã dùng tiếp tục thuộc nghĩa vụ của kỳ, không phải lượng rảnh để tái phân bổ.
-
-### 4.4. Phân bổ nhiều cấp
-
-Với cây tổ chức → nhóm → dự án, mỗi cấp phải bảo vệ ngân sách với các con trực tiếp. Không cộng mọi hàng ở mọi độ sâu vào một tổng, vì phần của dự án có thể đã nằm trong phần của nhóm.
-
-Nếu một nút trung gian chỉ phân bổ xuống dưới, điều kiện giảm ngân sách của nó còn phải xét các cam kết dành cho con. Không chỉ nhìn lượng sử dụng tổng hợp, vì con có thể chưa dùng nhưng vẫn đang có quyền nhận công việc trong phần được cấp.
-
-Quy tắc cho phần con ở cấp lá và quy tắc cho nút trung gian cần được định nghĩa riêng khi schema hỗ trợ nhiều cấp.
-
-## 5. Quyền cấp quota và ranh giới phê duyệt
-
-### 5.1. Quyền sử dụng không đồng nghĩa với quyền phân bổ
-
-Một thành viên có thể được dùng quota của dự án nhưng không được tăng hạn mức dự án. Một quản trị viên dự án có thể phân bổ trong dự án của mình nhưng không được lấy ngân sách từ nhóm khác.
-
-Kiểm tra quyền cần xác định:
+If a 1,000 source has earmarked 300 for A and 400 for B, the unallocated portion remains 300 even if A has used 120. Do not compute:
 
 ```text
-Ai đang yêu cầu?
-Nguồn quota nào nằm trong phạm vi được quản lý?
-Đối tượng nhận có thuộc nguồn và tenant hợp lệ không?
-Người gọi có được cấp loại quota và lượng này không?
-Thay đổi có vượt ngưỡng cần phê duyệt không?
+unallocated = 1,000 - 300 - 400 - 120
 ```
 
-Các đường quản trị, import, API nội bộ, tác vụ định kỳ và công cụ hỗ trợ đều phải tuân thủ các bất biến. Một nhãn “internal” không thay thế xác thực dịch vụ hoặc quyền trên đối tượng.
+The 120 used units are already inside A's 300 share. Subtracting them again double-counts and corrupts the budget.
 
-### 5.2. Không tin hạn mức và phê duyệt từ client
+Conversely, do not add 120 back to the source just because work completed. With cumulative quota, the consumed portion remains part of the period's obligation, not free capacity for reallocation.
 
-Các trường nguy hiểm nếu backend nhận trực tiếp làm quyết định:
+### 4.4. Multi-level allocation
+
+In an organization → group → project tree, each level must protect its budget against its direct children. Do not sum every row across all depths into one total, because a project's share is already contained within its group's share.
+
+If an intermediate node only delegates downward, reducing its budget must also account for commitments made to its children. Do not inspect only aggregated usage, because a child might have zero usage yet still hold the right to admit work against its granted share.
+
+Rules for leaf shares and rules for intermediate nodes must be defined separately when the schema supports multiple levels.
+
+## 5. Quota grant permissions and approval boundaries
+
+### 5.1. Permission to use does not equal permission to allocate
+
+A member may be allowed to consume project quota without being allowed to raise the project limit. A project admin may allocate within their project without drawing budget from another group.
+
+Authorization checks must determine:
+
+```text
+Who is making the request?
+Which quota source is within their managed scope?
+Does the recipient belong to the valid source and tenant?
+Is the caller allowed to grant this quota type and amount?
+Does the change exceed thresholds requiring approval?
+```
+
+Admin paths, imports, internal APIs, scheduled jobs, and support tools must all enforce these invariants. An "internal" label does not replace service authentication or object-level authorization.
+
+### 5.2. Do not trust client-supplied limits and approvals
+
+Dangerous fields if the backend accepts them directly in decisions:
 
 ```json
 {
@@ -173,21 +173,21 @@ Các trường nguy hiểm nếu backend nhận trực tiếp làm quyết đị
 }
 ```
 
-Máy chủ lấy nguồn, đơn vị, kỳ, hạn mức gói và quyền từ dữ liệu có thẩm quyền. Đối tượng đích trong request phải được kiểm tra quan hệ, không chỉ kiểm tra mã có tồn tại.
+The server retrieves the source, unit, period, plan limits, and permissions from authoritative data. Target subjects in the request must have their relationships verified, not merely their ID existence checked.
 
-Nếu chính sách yêu cầu phê duyệt tăng quota, bằng chứng phê duyệt phải gắn với đúng nguồn, đối tượng, đơn vị, kỳ và mức thay đổi. Không cho phép dùng phê duyệt cấp 300 để cấp 3.000 hoặc dùng lại cho một dự án khác.
+If policy requires approval for quota increases, the approval evidence must bind to the exact source, subject, unit, period, and delta. Do not allow reusing an approval for 300 to grant 3,000 or applying it to a different project.
 
-Khi dữ liệu thay đổi sau phê duyệt, cần kiểm tra phạm vi phê duyệt còn phù hợp. Chỉ lưu `approved = true` trên một entity có thể bị sửa nhiều trường là chưa đủ bảo vệ ý nghĩa quyết định.
+When data changes after approval, verify that the approval scope still matches. Simply storing `approved = true` on a multi-field mutable entity is not enough to protect the meaning of the decision.
 
-### 5.3. Giới hạn ủy quyền
+### 5.3. Delegation limits
 
-Người quản lý cấp dưới không được tự nâng nguồn mà họ dùng để phân bổ. Hệ thống cần phân biệt quyền thay đổi `pool_limit` với quyền chia phần trong giới hạn có sẵn.
+Subordinate managers must not raise the source they allocate from. The system must distinguish permission to modify `pool_limit` from permission to split shares within an existing limit.
 
-Tăng nguồn thường phải có căn cứ như đổi gói, hợp đồng hoặc điều chỉnh được phép. Yêu cầu cấp quota cho dự án không được trở thành đường gián tiếp tự sửa hạn mức tổ chức.
+Increasing the source generally requires a basis such as a plan upgrade, contract, or authorized adjustment. A request to allocate quota to a project must not become an indirect way to raise the organization's own limit.
 
-## 6. Dữ liệu và vòng đời allocation
+## 6. Data and allocation lifecycle
 
-### 6.1. Mô hình tham khảo
+### 6.1. Reference model
 
 ```text
 quota_pool
@@ -211,47 +211,47 @@ quota_allocation_operation
   reason_code, policy_version, recorded_at
 ```
 
-Mô hình trên minh họa phần con ở cấp lá; cây nhiều cấp cần thêm quan hệ và cơ chế kiểm tra cam kết ở từng nút. Không mặc định mọi cột tổng hợp đều đủ mới để ra quyết định phân bổ.
+This model illustrates leaf child shares; multi-level trees require additional parent–child relationships and commitment checks at each node. Do not assume all aggregate columns are fresh enough to make allocation decisions without coordination.
 
-Ràng buộc tham khảo gồm quan hệ cùng tenant, đúng pool, đúng đơn vị và kỳ; khóa duy nhất cho đối tượng nhận trong cùng vai trò phân bổ; cùng các điều kiện số lượng không âm. Khóa nghiệp vụ cụ thể phải phù hợp việc một đối tượng có thể nhận bao nhiêu phần độc lập.
+Reference constraints include same-tenant, matching-pool, matching-unit, and matching-period relationships; unique keys for the recipient within the same allocation role; and non-negative quantity constraints. The exact business key must reflect how many independent shares a subject may hold.
 
-### 6.2. Cam kết ngân sách khi chờ kích hoạt
+### 6.2. Committing budget while pending activation
 
 ```mermaid
 stateDiagram-v2
-    [*] --> DRAFT: Soạn yêu cầu chưa cam kết
-    DRAFT --> PENDING_ACTIVATION: Chấp nhận và giữ ngân sách nguồn
-    PENDING_ACTIVATION --> ACTIVE: Kích hoạt thành công
-    PENDING_ACTIVATION --> RELEASED: Xác nhận có thể hủy cam kết
-    ACTIVE --> DRAINING: Ngừng nhận việc mới để giảm hoặc thu hồi
-    DRAINING --> ACTIVE: Hoàn tất điều chỉnh phần còn hợp lệ
-    DRAINING --> RELEASED: Đủ điều kiện giải phóng toàn bộ
+    [*] --> DRAFT: Draft request not yet committed
+    DRAFT --> PENDING_ACTIVATION: Accept and reserve source budget
+    PENDING_ACTIVATION --> ACTIVE: Activation succeeded
+    PENDING_ACTIVATION --> RELEASED: Confirmed safe to cancel commitment
+    ACTIVE --> DRAINING: Stop accepting new work to reduce or reclaim
+    DRAINING --> ACTIVE: Adjustment of remaining valid share completed
+    DRAINING --> RELEASED: Eligible for full release
     RELEASED --> [*]
 ```
 
-`DRAFT` không cho phép dùng tài nguyên và chưa chiếm ngân sách. `PENDING_ACTIVATION`, `ACTIVE` và `DRAINING` vẫn có thể chiếm ngân sách theo số cam kết hiện hành.
+`DRAFT` does not permit resource usage and occupies no budget yet. `PENDING_ACTIVATION`, `ACTIVE`, and `DRAINING` may still occupy budget according to their currently committed amounts.
 
-Với quota tích lũy, phần đã dùng có thể khiến việc giải phóng toàn bộ trong kỳ không hợp lệ. Trạng thái `DRAINING` không tự xóa `used`. Có thể chỉ giảm về mức còn phải bảo toàn hoặc chờ kết thúc kỳ theo chính sách.
+For cumulative quotas, consumed portions may render full release within the period invalid. The `DRAINING` state does not automatically erase `used`. Reductions may be limited to what remains above obligations, or wait for period end per policy.
 
-Nếu bổ sung trạng thái `SUSPENDED`, việc chặn sử dụng không mặc nhiên trả ngân sách về nguồn. Cần một quyết định giảm hoặc giải phóng được kiểm tra riêng.
+If a `SUSPENDED` state is added, blocking consumption does not automatically return budget to the source. A separately checked reduction or release decision is required.
 
-### 6.3. Lịch sử không bị xóa khi giải phóng
+### 6.3. History is not deleted upon release
 
-Một allocation đã kết thúc vẫn cần truy vết được lượng từng cấp, lượng đã sử dụng, các lần thay đổi và căn cứ thu hồi. Không xóa hàng để làm như ngân sách chưa từng được phân bổ.
+A closed allocation must still remain traceable for what was granted, what was consumed, prior modifications, and the basis for reclamation. Do not delete rows to make it appear as though budget was never allocated.
 
-Thế hệ hoặc định danh allocation mới giúp phân biệt lần cấp mới với lần cũ. Message thu hồi cũ không được giảm nhầm phần vừa được cấp lại.
+Generations or new allocation identifiers distinguish a fresh grant from a previous one. Stale reclamation messages must not accidentally reduce a newly re-granted share.
 
-## 7. Transaction cho cấp và tăng quota
+## 7. Transactions for granting and increasing quota
 
-### 7.1. Race condition khi kiểm tra rồi cấp riêng rẽ
+### 7.1. Race condition when checking then granting separately
 
-Nguồn còn 300. Hai request đồng thời cùng muốn cấp 200 cho hai dự án. Nếu mỗi request đọc thấy 300 rồi tự cập nhật, cả hai có thể được chấp nhận dù tổng yêu cầu là 400.
+The source has 300 remaining. Two concurrent requests both try to grant 200 to two projects. If each reads 300 and updates independently, both may be accepted even though the total requested is 400.
 
-Bọc các câu lệnh trong transaction nhưng không bảo vệ điều kiện nguồn vẫn có thể chưa đủ, tùy cách đọc và cập nhật. Cần cơ chế nguyên tử cho quyết định “nguồn còn đủ để cam kết phần này”.
+Wrapping statements in a transaction without protecting the source condition can still allow over-allocation, depending on read and update semantics. An atomic mechanism is required for the decision "the source has enough remaining to commit this share."
 
-### 7.2. Cập nhật có điều kiện
+### 7.2. Conditional update
 
-SQL sau minh họa tạo một allocation mới bằng cách giữ ngân sách tại nguồn:
+The following SQL illustrates creating a new allocation by reserving budget at the source:
 
 ```sql
 BEGIN;
@@ -266,8 +266,8 @@ WHERE tenant_id = :tenant_id
   AND status = 'ACTIVE'
   AND unallocated >= :amount;
 
--- Bắt buộc kiểm tra đúng một hàng bị tác động.
--- Nếu không: ROLLBACK, không tạo allocation được chấp nhận.
+-- Must check that exactly one row was affected.
+-- Otherwise: ROLLBACK; do not create an accepted allocation.
 
 INSERT INTO quota_allocation (
     tenant_id, allocation_id, pool_id,
@@ -279,48 +279,48 @@ INSERT INTO quota_allocation (
     :amount, 0, 0, 'PENDING_ACTIVATION', 1, 1
 );
 
--- Ghi operation, kết quả idempotency và outbox nếu cần,
--- cũng trong transaction này.
+-- Record operation, idempotency result, and outbox if needed,
+-- also within this transaction.
 
 COMMIT;
 ```
 
-Mã minh họa giả định lượng cấp là số dương đã kiểm tra giới hạn, quyền và phê duyệt hợp lệ, nguồn có định danh duy nhất, và hệ quản trị hỗ trợ transaction cùng cập nhật có điều kiện phù hợp. Cần kiểm chứng cơ chế khóa, mức cô lập và lỗi retry trên cơ sở dữ liệu thực tế.
+The illustrative code assumes the grant amount is positive with range, permission, and approval validated, the source has a unique identifier, and the DBMS supports transactions and appropriate conditional updates. Locking semantics, isolation levels, and retry errors must be verified against the actual database.
 
-Nếu insert allocation thất bại do trùng khóa nghiệp vụ, thay đổi nguồn phải rollback cùng transaction. Không giữ một phần nguồn đã bị trừ mà không có allocation tương ứng.
+If inserting the allocation fails due to a business key conflict, the source change must roll back in the same transaction. Never leave part of the source deducted without a corresponding allocation.
 
-Nếu kích hoạt hoàn toàn cục bộ trong cùng transaction, có thể chuyển trực tiếp sang `ACTIVE` theo thiết kế. Không bắt buộc dùng trạng thái chờ khi không có bước cần điều phối.
+If activation is entirely local within the same transaction, it may transition directly to `ACTIVE` by design. A pending state is not mandatory when no external coordination step is required.
 
-### 7.3. Tăng phần đã cấp theo delta
+### 7.3. Increasing an allocated share by delta
 
-Nếu allocation đang có 300 và yêu cầu mức mới 450:
+If an allocation currently has 300 and a request sets the new target to 450:
 
 ```text
 delta = 450 - 300 = 150
 ```
 
-Nguồn chỉ cần trừ thêm 150. Không trừ lại cả 450 hoặc coi đây là một allocation độc lập khi mô hình chỉ cho một phần của đối tượng trong kỳ.
+The source only needs to deduct an additional 150. Do not deduct the entire 450 again or treat this as an independent allocation when the model allows only one share per subject in a period.
 
-Mức hiện tại phải được đọc trong vùng xử lý được bảo vệ. Hai request cùng đặt mức 450 không được mỗi request trừ thêm 150 dựa trên snapshot cũ. Allocation và pool cần được cập nhật nguyên tử, với khóa hoặc kiểm tra phiên bản cùng ràng buộc thích hợp.
+The current level must be read inside the protected critical section. Two requests both setting the limit to 450 must not each deduct 150 based on a stale snapshot. Allocation and pool must be updated atomically with appropriate locks or version checks and constraints.
 
-Đầu vào số học phải giới hạn kiểu, đơn vị và miền giá trị. Số âm, số quá lớn hoặc phép cộng tràn không được biến thành đường tăng ngân sách. Nếu quota hỗ trợ số lẻ, cần kiểu thập phân chính xác và quy tắc làm tròn thống nhất.
+Arithmetic inputs must restrict types, units, and value ranges. Negative numbers, huge numbers, or integer addition overflows must not turn into budget inflation paths. If the quota supports fractional values, exact decimal types and consistent rounding rules are required.
 
-## 8. Giảm, thu hồi và chuyển quota
+## 8. Reducing, reclaiming, and transferring quota
 
-### 8.1. Không giảm xuống dưới nghĩa vụ đã có
+### 8.1. Never reduce below existing obligations
 
-Với phần con ở cấp lá, thao tác giảm cần bảo vệ nguyên tử điều kiện:
+For a leaf share, reduction must atomically enforce:
 
 ```text
 new_amount >= used + reserved
 reclaimed = old_amount - new_amount
 ```
 
-Sau khi giảm hợp lệ, `reclaimed` mới được cộng lại vào `unallocated` của đúng nguồn và kỳ. Nếu có phân bổ xuống các con, phải bảo vệ thêm cam kết của những con đó theo mô hình nhiều cấp.
+Only after a valid reduction may `reclaimed` be added back to `unallocated` on the right source and period. If there are allocations to children, commitments to those children must also be protected under the multi-level model.
 
-Không chỉ kiểm tra trước rồi cập nhật sau. Một request tiêu thụ có thể tăng `reserved` trong khoảng giữa hai bước. Luồng giảm và luồng nhận công việc phải tham gia cùng cơ chế bảo vệ trạng thái allocation, chẳng hạn khóa hàng hoặc cập nhật có điều kiện phù hợp.
+Do not check first and update later. A consumption request can increase `reserved` between the two steps. Reduction and job-admission paths must participate in the same allocation state protection mechanism, such as row locking or appropriate conditional updates.
 
-Ví dụ Java chỉ minh họa tính phần có thể thu hồi của một allocation ở cấp lá:
+Java example illustrating only the reclaimable calculation of a leaf allocation:
 
 ```java
 long maximumReclaim(long allocated, long used, long reserved) {
@@ -336,23 +336,23 @@ long maximumReclaim(long allocated, long used, long reserved) {
 }
 ```
 
-Hàm giả định quota nguyên và không cho vượt ngân sách. Nó chưa kiểm tra quyền, trạng thái, kỳ hoặc xử lý đồng thời, nên không thể tự dùng làm một luồng thu hồi hoàn chỉnh.
+The function assumes integer quota and no overdraft. It does not check permissions, state, period, or concurrency, so it cannot serve as a complete reclamation flow on its own.
 
-### 8.2. Chuyển quota phải là một nghiệp vụ nguyên tử
+### 8.2. Transferring quota must be an atomic business operation
 
-Nguồn có 1.000 lượt; A được 600, B được 200, còn 200 chưa phân bổ. A đã dùng 350 và giữ chỗ 100, nên chỉ có thể nhường ngay tối đa 150.
+Source has 1,000 runs; A has 600, B has 200, and 200 are unallocated. A has used 350 and reserved 100, so it can immediately yield at most 150.
 
-Chuyển 200 từ A sang B phải bị từ chối trong mô hình cứng, vì A còn 400 trong khi đã cam kết 450. Chuyển 100 là hợp lệ:
+Transferring 200 from A to B must be rejected in a hard model, because A would drop to 400 while 450 are already committed. Transferring 100 is valid:
 
-| Đại lượng | Trước chuyển | Sau chuyển 100 |
-|---|---:|---:|
+| Quantity | Before transfer | After transferring 100 |
+| --- | ---: | ---: |
 | Allocation A | 600 | 500 |
 | Allocation B | 200 | 300 |
-| Nguồn chưa phân bổ | 200 | 200 |
-| A đã dùng và giữ chỗ | 450 | 450 |
-| A còn có thể nhận việc | 150 | 50 |
+| Unallocated source | 200 | 200 |
+| A used and reserved | 450 | 450 |
+| A remaining to admit work | 150 | 50 |
 
-Mã giả:
+Pseudocode:
 
 ```text
 BEGIN
@@ -368,32 +368,32 @@ BEGIN
 COMMIT
 ```
 
-Không commit giảm A rồi mới gọi một transaction độc lập tăng B. Lỗi hoặc retry ở khoảng giữa có thể làm mất quota, cấp hai lần hoặc khiến một request khác chiếm phần vừa trả về.
+Do not commit reducing A and then invoke a separate transaction to increase B. An error or retry in between can lose quota, double-grant, or let another request claim the returned capacity.
 
-Nếu chuyển giữa các pool khác nhau được hỗ trợ, cần kiểm tra quyền và chính sách cho cả hai nguồn, đồng thời bảo vệ các bất biến tương ứng. Không tự đổi đơn vị hoặc vượt ranh giới tenant dưới tên gọi “chuyển quota”.
+If transfers across different pools are supported, permissions and policies for both sources must be checked while protecting their respective invariants. Do not implicitly convert units or cross tenant boundaries under the guise of "quota transfer."
 
-### 8.3. Dừng sử dụng không làm mất lịch sử đã dùng
+### 8.3. Stopping usage does not erase consumption history
 
-Với quota tháng, khóa dự án A không biến 350 lượt đã dùng thành 350 lượt mới cho B. Có thể ngừng nhận việc mới, xử lý reservation còn tồn tại rồi thu hồi phần còn rảnh theo chính sách; lượng đã dùng vẫn được giữ trong kế toán của kỳ.
+For monthly quota, suspending project A does not turn 350 consumed runs into 350 fresh runs for B. You can stop accepting new work, resolve outstanding reservations, and reclaim remaining free capacity per policy; consumed units remain in the period's accounting.
 
-Nếu hệ thống hỗ trợ chuyển quyền sở hữu dự án hoặc lưu trữ allocation đã kết thúc, phải bảo toàn nghĩa vụ với nguồn. Không xóa allocation có `used > 0` rồi cộng lại toàn bộ `amount` vào ngân sách khả dụng.
+If the system supports transferring project ownership or archiving closed allocations, obligations against the source must be preserved. Do not delete an allocation with `used > 0` and add its entire `amount` back to available budget.
 
-Với quota đồng thời, slot chỉ được trả khi có căn cứ việc sử dụng đã dừng hoặc đã bị cơ chế thực thi ngăn tiếp tục. Timeout nhận phản hồi không chứng minh tài nguyên ngoài đã được giải phóng.
+For concurrency quota, slots may be returned only when there is evidence that usage has stopped or been blocked from continuing by the enforcement mechanism. A response timeout does not prove the external resource has been freed.
 
-## 9. Idempotency và nhận diện ý định phân bổ
+## 9. Idempotency and recognizing allocation intent
 
-### 9.1. API nên phân biệt đặt mức với cộng thêm
+### 9.1. APIs should distinguish setting a level from adding delta
 
-Hai request sau có ý nghĩa khác nhau:
+The following two requests have different semantics:
 
 ```text
-Đặt allocation A thành 450.
-Cộng thêm 150 vào allocation A.
+Set allocation A to 450.
+Add 150 to allocation A.
 ```
 
-Đặt mức có thể giúp diễn đạt trạng thái mong muốn, nhưng vẫn cần bảo vệ phiên bản và nguồn. Cộng thêm rất dễ tạo hiệu lực lặp khi request bị retry, nên cần mã thao tác ổn định và chống trùng.
+Setting a target level helps express desired state, but still requires version and source protection. Adding delta easily produces repeated effects when retried, so it needs stable operation IDs and duplicate protection.
 
-Ví dụ API đặt mức:
+Example target-setting API:
 
 ```http
 PUT /quota-allocations/allocation-A/limit
@@ -408,215 +408,215 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ lấy nguồn và hạn mức hiện hành từ allocation đã xác minh. Không nhận `targetAmount` rồi ghi trực tiếp mà bỏ qua phần chênh lệch phải lấy từ hoặc trả về nguồn.
+The server retrieves the source and current limit from the verified allocation. Do not accept `targetAmount` and overwrite directly while ignoring the delta that must be drawn from or returned to the source.
 
-### 9.2. Phạm vi và fingerprint
+### 9.2. Scope and fingerprint
 
-Một phạm vi key tham khảo:
+A reference key scope:
 
 ```text
 (tenant_id, authenticated_subject_id, operation_type, idempotency_key)
 ```
 
-Fingerprint cần bao gồm mục tiêu, kỳ, đơn vị và các lựa chọn nghiệp vụ liên quan. Cùng key nhưng đổi từ 450 sang 900 hoặc đổi đối tượng nhận phải bị từ chối xung đột.
+The fingerprint must include target, period, unit, and relevant business options. Using the same key while changing 450 to 900 or changing the recipient must be rejected as a conflict.
 
-Key và kết quả nên được lưu cùng transaction thay đổi ngân sách khi cùng cơ sở dữ liệu. Request trùng phải trả operation đã có sau kiểm tra quyền, không chạy lại phép cộng hoặc chuyển.
+Keys and results should be stored in the same transaction that mutates the budget when in the same database. Duplicate requests must return the existing operation after authorization checks, without re-executing the addition or transfer.
 
-Nếu retry đến sau khi allocation đã đổi kỳ hoặc có lần điều chỉnh mới, kết quả cũ vẫn gắn với operation gốc. Không dùng key cũ để sửa allocation hiện tại thành mức mà request cũ từng yêu cầu.
+If a retry arrives after the allocation changed periods or received a newer adjustment, the old result still binds to the original operation. Do not use an old key to revert a current allocation back to what an old request once asked for.
 
-### 9.3. Khác key vẫn không được tạo phần trùng trái mô hình
+### 9.3. Different keys must still not create duplicate shares violating the model
 
-Hai request tạo allocation cho cùng dự án có thể dùng hai key khác nhau. Nếu mô hình chỉ cho một allocation của dự án trong pool và kỳ, ràng buộc khóa nghiệp vụ phải ngăn hai phần độc lập được tạo nhầm.
+Two requests creating an allocation for the same project might use two different keys. If the model allows only one allocation per project in a pool and period, business key constraints must prevent creating two independent shares by mistake.
 
-Nếu sản phẩm cho phép nhiều phần từ nhiều nguồn, khóa phải phân biệt đúng nguồn và vai trò. Không cấm mọi allocation thứ hai một cách máy móc, cũng không để việc tạo thêm một đối tượng con tự nhân ngân sách gốc.
+If the product allows multiple shares from multiple sources, the key must distinguish the source and role accurately. Neither blindly forbid every second allocation nor let creating an extra child object multiply the root budget.
 
-Tăng nguồn dựa trên sự kiện đổi gói cũng cần chống trùng theo sự kiện nghiệp vụ. Mã request do client tùy ý đặt không đủ để chứng minh cùng một lần nâng gói được phép cộng nguồn nhiều lần.
+Increasing a source based on a plan-upgrade event also requires deduplication by business event. An arbitrary client-supplied request ID is not enough to prevent the same plan upgrade from crediting the source multiple times.
 
-## 10. Kỳ quota và thay đổi nguồn
+## 10. Quota periods and source changes
 
-### 10.1. Kỳ là dữ liệu có thẩm quyền
+### 10.1. Periods are authoritative data
 
-Với quota theo kỳ, phải xác định rõ khoảng hiệu lực, chẳng hạn:
+For periodic quotas, effective intervals must be clearly defined, such as:
 
 ```text
 [period_start, period_end)
 ```
 
-Không suy ra kỳ tháng luôn dài 30 ngày. Dùng lịch và múi giờ theo chính sách, lưu các mốc rõ ràng để mọi dịch vụ hiểu cùng một ranh giới.
+Do not assume a monthly period is always 30 days long. Use the policy's calendar and time zone, storing explicit boundaries so all services agree on the same cutoff.
 
-Người dùng không được tự chọn một `period_id` mới để nhận lại ngân sách. Tạo dự án, đổi tên tài khoản hoặc chuyển nhóm cũng không mặc nhiên mở một kỳ mới nếu nguồn quota vẫn thuộc cùng tổ chức và kỳ.
+Users must not pick a new `period_id` to get a fresh budget. Creating a project, renaming an account, or moving a group also must not implicitly open a new period if the quota source still belongs to the same organization and period.
 
-### 10.2. Không reset nhầm nghĩa vụ của kỳ cũ
+### 10.2. Do not accidentally reset obligations from the old period
 
-Một job được nhận cuối kỳ có thể gửi usage sau khi kỳ mới bắt đầu. Reservation, usage và allocation liên quan cần giữ tham chiếu kỳ gốc hoặc tuân theo quy tắc chuyển kỳ đã định nghĩa.
+A job accepted at the end of a period may report usage after the new period begins. Related reservations, usage, and allocations must retain their original period reference or follow defined cross-period transition rules.
 
-Không đặt `used = 0` trên cùng một hàng rồi để callback cũ trừ hoặc trả vào ngân sách mới. Cách tổ chức dễ truy vết là tạo định danh kỳ mới, giữ dữ liệu kỳ cũ và xác định rõ công việc nào được phép tiếp tục sau ranh giới.
+Do not set `used = 0` on the same row and let stale callbacks deduct from or refund into the new budget. A traceable structure creates a new period identifier, preserves old period data, and explicitly specifies which work may continue across the boundary.
 
-Một reservation hết hạn không đồng nghĩa phần đã dùng được hoàn lại. Khi cần chuyển phần chưa dùng sang kỳ sau, phải có chính sách rollover, giới hạn và operation chống trùng; không coi đó là hệ quả tự động của việc tạo kỳ mới.
+An expired reservation does not mean consumed portions are refunded. When unused portions carry over to the next period, there must be a rollover policy, cap, and deduplicated operation; do not treat it as an automatic side effect of opening a new period.
 
-### 10.3. Tăng hoặc giảm nguồn do thay đổi gói
+### 10.3. Increasing or decreasing the source due to plan changes
 
-Tăng `effective_limit` cần căn cứ và đồng thời cập nhật ngân sách chưa phân bổ theo đúng delta. Không tăng nguồn nhưng quên phần khả dụng, hoặc tăng cả hai bằng toàn bộ hạn mức mới.
+Increasing `effective_limit` requires authorization and concurrently updating unallocated budget by the exact delta. Do not raise the source while forgetting available capacity, or raise both by the full new limit.
 
-Nếu nguồn đang có 750 đã cam kết nhưng gói mới chỉ cho 700, không được chỉ ghi `effective_limit = 700` rồi vẫn coi bất biến phân bổ cứng được giữ.
+If a source currently has 750 committed while the new plan only allows 700, do not simply write `effective_limit = 700` and claim the hard allocation invariant still holds.
 
-Các hướng chính sách có thể gồm lên lịch giảm cho kỳ sau, giảm các phần đủ điều kiện trước khi áp dụng nguồn mới, hoặc một cơ chế chuyển tiếp được quy định rõ. Lượng đã dùng trong kỳ không thể được làm như chưa tồn tại chỉ để vừa hạn mức mới.
+Policy options include scheduling the reduction for the next period, reducing eligible shares before applying the new source limit, or following an explicitly defined transition mechanism. Usage already incurred in the period cannot be treated as non-existent merely to fit the new limit.
 
-Một yêu cầu giảm đang chờ xử lý có thể khiến hệ thống ngừng nhận phân bổ mới theo chính sách. Nếu sản phẩm cho phép ngoại lệ chuyển tiếp, phải lưu được phạm vi và căn cứ ngoại lệ, không âm thầm dùng số dư âm làm mô hình bình thường.
+A pending reduction request may pause new allocations under policy. If the product allows transition exceptions, the exception's scope and basis must be recorded rather than silently treating negative balances as normal.
 
-## 11. Phân bổ qua nhiều dịch vụ
+## 11. Allocation across multiple services
 
-### 11.1. Ghi cam kết trước khi cho sử dụng
+### 11.1. Record commitment before enabling usage
 
-Nếu phải cấu hình quota tại dịch vụ tài nguyên bên ngoài, nguồn cục bộ cần giữ ngân sách trước khi bên nhận được phép sử dụng phần đó. Nếu hai bên cùng dùng cấu hình mới mà nguồn chưa cam kết, nhiều allocation có thể tranh cùng một phần khả dụng.
+If quota must be provisioned in an external resource service, the local source must reserve the budget before the recipient is allowed to spend it. If two parties rely on new configs before the source commits, multiple allocations can contend for the same available capacity.
 
-Luồng tham khảo:
+Reference flow:
 
 ```text
-Transaction cục bộ:
-  giữ ngân sách nguồn
-  tạo allocation PENDING_ACTIVATION
-  ghi operation, idempotency và outbox
+Local transaction:
+  reserve source budget
+  create PENDING_ACTIVATION allocation
+  write operation, idempotency, and outbox
   commit
 
 Worker:
-  gửi lệnh cấu hình có mã thao tác ổn định
-  xác minh kết quả
-  đánh dấu ACTIVE theo phiên bản hiện hành
+  send provisioning command with stable operation ID
+  verify result
+  mark ACTIVE against current version
 ```
 
-Outbox không làm việc giao nhận thành đúng một lần. Lệnh cấu hình và consumer phải xử lý retry an toàn. Nếu nhà cung cấp không có khả năng chống trùng phù hợp, cần thiết kế đối soát thay vì giả định request chỉ chạy một lần.
+An outbox does not make delivery exactly-once. Provisioning commands and consumers must handle retries safely. If the provider lacks appropriate deduplication, design reconciliation instead of assuming requests run only once.
 
-Khi timeout sau lệnh cấu hình, không tự trả toàn bộ ngân sách về nguồn ngay. Bên ngoài có thể đã kích hoạt allocation nhưng response bị mất; trả về sớm sẽ cho phép cấp lại phần đang được dùng.
+On timeout after a provisioning command, do not immediately return the full budget to the source. The external system may have activated the allocation while the response was lost; returning early would let capacity already in use be re-granted.
 
-### 11.2. Giảm hạn mức bên ngoài cần quản lý trạng thái trung gian
+### 11.2. External limit reductions require intermediate state management
 
-Nếu giảm allocation cục bộ và trả ngân sách trước khi dịch vụ ngoài áp dụng mức giảm, bên nhận cũ và bên nhận mới có thể cùng dùng phần vừa tái phân bổ.
+If an allocation is reduced locally and budget is returned before the external service enforces the reduction, the old recipient and a new recipient can both consume the reallocated capacity.
 
-Cần xác định thời điểm mức giảm thực sự được thực thi. Trong khi chưa đủ bằng chứng, giữ phần còn có thể bị dùng trong trạng thái cam kết hoặc đang thu hồi. Khi xác nhận an toàn, mới trả lượng được phép về nguồn.
+Identify when the reduction is actually enforced. While evidence is lacking, keep potentially spendable capacity in a committed or draining state. Only return the permitted amount to the source once confirmed safe.
 
-Lệnh cũ đến muộn không được ghi đè cấu hình mới. Message cần định danh allocation, kỳ, thế hệ và phiên bản; nơi thực thi phải có cơ chế từ chối hoặc hòa giải lệnh lỗi thời theo giao thức thực tế.
+Late stale commands must not overwrite newer configurations. Messages should identify the allocation, period, generation, and version; the enforcer needs mechanisms to reject or reconcile outdated commands under the real protocol.
 
-### 11.3. Phân vùng ngân sách để cấp phép cục bộ
+### 11.3. Partitioning budgets for local admission
 
-Một dịch vụ trung tâm có thể dành trước những phần ngân sách cho các vùng hoặc worker để giảm nhu cầu truy cập nguồn mỗi lần sử dụng. Đây vẫn là phân bổ cứng: ngân sách đã ủy quyền tiếp tục chiếm nguồn cho đến khi đủ điều kiện thu hồi.
+A central service may pre-allocate budget chunks to regions or workers to avoid calling the source on every use. This remains hard allocation: delegated budget continues occupying the source until eligible for reclamation.
 
-Không để mỗi vùng tự dùng toàn bộ hạn mức gốc rồi cộng thống kê sau nếu sản phẩm cam kết không vượt. Dữ liệu đồng bộ sau có thể phát hiện vượt nhưng không ngăn được quyết định đã cấp.
+Do not let every region spend up to the full root limit and aggregate stats later if the product promises a hard cap. Asynchronous syncing later may detect an overrun, but cannot prevent admissions already granted.
 
-Khi dùng lease có hạn, hết lease chỉ đủ để tái cấp phần đó nếu cơ chế thực thi bảo đảm bên cũ không thể tiếp tục cấp hoặc dùng phần đã mất hiệu lực. Có thể cần phiên bản fencing được nơi sử dụng kiểm tra, giới hạn thời gian và quy trình đối soát phù hợp.
+When using finite leases, lease expiration is sufficient to re-grant capacity only if the enforcement mechanism ensures the stale holder cannot continue admitting or using expired portions. This may require checked fencing versions, time limits, and proper reconciliation workflows.
 
-Với quota tích lũy, usage đã phát sinh không tự biến mất khi lease hết. Phải bảo toàn phần đã dùng và xử lý lượng chưa xác định; không trả toàn bộ phần ủy quyền chỉ dựa vào đồng hồ.
+With cumulative quotas, usage already incurred does not disappear when a lease expires. Consumed portions must be preserved and uncertain amounts resolved; never return the entire delegated chunk based solely on a clock.
 
-## 12. Kiểm toán và đối soát phân bổ
+## 12. Auditing and reconciling allocations
 
-### 12.1. Kiểm tra số học và cấu trúc
+### 12.1. Arithmetic and structural checks
 
-Đối với mô hình cứng trong bài, kiểm tra trên cùng lát cắt dữ liệu:
+For the hard model in this lesson, verify on a consistent data slice:
 
 ```text
 pool.effective_limit
   = pool.unallocated
-  + tổng ngân sách con còn cam kết theo đúng vòng đời
+  + sum of child budgets still committed according to lifecycle
 
-với mỗi allocation ở cấp lá:
+for each leaf allocation:
   used + reserved <= amount
 ```
 
-Đối chiếu theo đúng tenant, pool, đơn vị và kỳ. Với cây nhiều cấp, kiểm tra quan hệ ở từng cấp; không cộng lặp một phần đã nằm trong ngân sách cha.
+Reconcile by exact tenant, pool, unit, and period. In multi-level trees, verify parent–child relationships at each level; do not double-count shares already contained in a parent budget.
 
-Một tác vụ đọc pool trước thay đổi nhưng đọc allocations sau commit có thể báo sai lệch giả. Cần snapshot nhất quán theo khả năng hệ quản trị hoặc cơ chế điểm cắt phù hợp nếu dữ liệu nằm ở nhiều nguồn.
+A job that reads the pool before a change and allocations after commit can raise false discrepancy alerts. A consistent snapshot per DBMS capabilities or an appropriate watermark mechanism is needed when data spans multiple sources.
 
-### 12.2. Số dư khớp chưa chứng minh phân bổ hợp lệ
+### 12.2. Matching balances do not yet prove valid allocation
 
-Các sai phạm vẫn có thể tồn tại dù tổng ngân sách không vượt nguồn:
+Violations can still exist even when total allocated budget does not exceed the source:
 
-- Người dùng cấp quota cho dự án không thuộc quyền quản lý.
-- Ngân sách được lấy từ pool không đúng loại hoặc kỳ.
-- Một thao tác vượt ngưỡng nhưng thiếu phê duyệt.
-- Lệnh cấu hình bên ngoài cho phép dùng nhiều hơn phần đang cam kết cục bộ.
-- Một lần thay đổi làm mất allocation của đối tượng khác hoặc tự tăng nguồn.
+- A user granted quota to a project outside their managed scope.
+- Budget was drawn from the wrong pool type or period.
+- An operation exceeded a threshold without approval.
+- An external provisioning command allowed more usage than locally committed.
+- A modification wiped out another subject's allocation or inflated the source.
 
-Lịch sử cần nối được người yêu cầu, quyền, phê duyệt, nguồn, đích, mức trước và sau, delta, kỳ, phiên bản và kết quả điều phối. Các endpoint đọc báo cáo quota cũng phải bảo vệ phạm vi dữ liệu giữa tenant.
+History must connect the requester, permission, approval, source, target, before/after amounts, delta, period, version, and orchestration outcome. Quota report read endpoints must also enforce tenant-scoped access control.
 
-### 12.3. Tín hiệu vận hành hữu ích
+### 12.3. Useful operational signals
 
-Nên theo dõi số lần từ chối do nguồn không đủ, xung đột phiên bản, trùng khóa nghiệp vụ, allocation chờ kích hoạt lâu, thu hồi chưa xác nhận và sai lệch giữa cấu hình ngoài với ngân sách nội bộ.
+Monitor rejections due to insufficient source budget, version conflicts, business key collisions, allocations stuck in pending activation, unconfirmed reclaims, and drift between external configurations and internal budgets.
 
-Nhiều dự án mới liên tục nhận quota mặc định có thể là dấu hiệu lách hạn mức nếu tổng nguồn không được kiểm tra. Việc giới hạn tần suất tạo dự án chỉ giảm tốc độ lạm dụng; không thay thế bất biến tổng ngân sách.
+Many new projects repeatedly receiving default quota can indicate limit-evasion if the total source is not checked. Rate-limiting project creation only slows abuse; it does not replace total-budget invariants.
 
-Khi sửa sai, phân biệt projection sai với operation phân bổ sai. Projection có thể cần dựng lại từ nguồn đã xác minh; operation sai cần thao tác bù hoặc điều chỉnh được cấp quyền. Không tự cấp thêm quota để che một phép lệch chưa xác định nguyên nhân.
+When remediating errors, distinguish corrupted projections from invalid allocation operations. Projections may need rebuilding from verified sources; invalid operations require authorized compensating or adjustment commands. Never grant extra quota to mask an unexplained discrepancy.
 
-## 13. Các tình huống kiểm thử tấn công logic
+## 13. Logic attack test cases
 
-Các tình huống dưới đây là thiết kế kiểm thử cho bài học, chưa phải kết quả chạy trên một hệ thống cụ thể. Quan sát cả response, nguồn, allocation, operation, reservation và cấu hình bên ngoài nếu có.
+The cases below are test designs for this lesson, not execution results against a specific system. Observe responses, sources, allocations, operations, reservations, and external configs if applicable.
 
-| Tình huống | Cách tạo điều kiện | Kết quả cần bảo đảm |
-|---|---|---|
-| Đổi tenant hoặc pool | Gửi mã nguồn không thuộc quyền quản lý | Từ chối, không thay đổi ngân sách bên đích |
-| Sửa hạn mức nguồn | Gửi `poolLimit` hoặc tên gói cao hơn | Không dùng dữ liệu client làm quyền tăng nguồn |
-| Dùng sai phê duyệt | Dùng phê duyệt mức nhỏ cho mức lớn hoặc đích khác | Từ chối vượt phạm vi phê duyệt |
-| Số âm hoặc tràn | Gửi lượng âm, cực lớn hoặc sai độ chính xác | Không làm tăng nguồn hay tạo allocation sai |
-| Hai lần cấp cạnh tranh | Nguồn còn 300, hai request cùng cấp 200 | Chỉ một thành công; nguồn không âm |
-| Hai lần đặt cùng mức | Hai luồng cùng đổi 300 thành 450 | Không cùng trừ delta 150 hai lần |
-| Retry mất response | Commit xong rồi làm mất kết quả trả về | Cùng key trả operation cũ, không cấp thêm |
-| Cùng key khác nội dung | Đổi đích hoặc lượng với key đã dùng | Xung đột, không tạo hiệu lực mới |
-| Khác key, trùng đối tượng | Tạo cùng allocation trái khóa nghiệp vụ | Không sinh hai phần độc lập ngoài mô hình |
-| Giảm chạy đua nhận việc | Tăng `reserved` đồng thời giảm `amount` | Luôn giữ `used + reserved <= amount` |
-| Chuyển quá phần rảnh | Đòi chuyển cả phần đã dùng hoặc giữ chỗ | Từ chối theo nghĩa vụ của bên cho |
-| Lỗi giữa chuyển | Gây lỗi sau giảm A, trước tăng B | Rollback toàn bộ transfer |
-| Xóa dự án đã dùng quota | Lưu trữ hoặc xóa dự án có `used > 0` | Không hoàn toàn bộ lượng đã tiêu thụ về nguồn |
-| Tự tạo kỳ mới | Gửi `period_id` mới hoặc tạo nhiều dự án | Không tái nhận nguồn ngoài chính sách |
-| Callback kỳ cũ | Usage đến sau khi kỳ mới mở | Áp dụng đúng kỳ hoặc quy tắc chuyển kỳ đã định |
-| Timeout kích hoạt | Bên ngoài áp dụng nhưng mất response | Không trả ngân sách và cấp lại phần chưa rõ kết quả |
-| Lệnh giảm cũ đến muộn | Giao message phiên bản cũ sau lần tăng mới | Không ghi đè cấu hình hiện hành sai thế hệ |
-| Vùng cũ giữ lease | Cho vùng cũ tiếp tục hoạt động sau tái phân bổ | Cơ chế thực thi chặn dùng ngân sách đã mất hiệu lực |
+| Scenario | How to set up | Required guarantee |
+| --- | --- | --- |
+| Swap tenant or pool | Send source ID outside managed scope | Reject; target budget unchanged |
+| Tamper with source limit | Send higher `poolLimit` or plan name | Client data never confers authority to raise source |
+| Misuse approval | Use small approval for larger amount or different target | Reject out-of-scope approval |
+| Negative or overflow | Send negative, huge, or wrong-precision amount | Never inflates source or creates invalid allocation |
+| Concurrent grants | Source has 300 left; two requests grant 200 each | Only one succeeds; source never negative |
+| Concurrent target sets | Two threads both set 300 to 450 | Do not both deduct delta 150 twice |
+| Retry after lost response | Commit then drop response | Same key returns old operation; no extra grant |
+| Same key, different payload | Change target or amount with used key | Conflict; no new effect |
+| Different keys, duplicate target | Create duplicate allocation violating business key | Does not produce two independent shares outside model |
+| Reduction racing consumption | Increment `reserved` concurrently with lowering `amount` | Always maintains `used + reserved <= amount` |
+| Transfer exceeding free | Attempt to transfer used or reserved capacity | Reject according to donor obligations |
+| Failure mid-transfer | Fail after reducing A, before increasing B | Roll back entire transfer |
+| Delete project with used quota | Archive or delete project with `used > 0` | Does not refund consumed units back to source |
+| Forge new period | Send new `period_id` or spawn many projects | Does not re-claim source outside policy |
+| Stale period callback | Usage arrives after new period opens | Applied to right period or defined rollover rule |
+| Activation timeout | External system applies change but response drops | Does not return budget and re-grant uncertain share |
+| Late stale reduction | Deliver stale-version message after new increase | Does not overwrite current config out of generation |
+| Stale region lease | Let old region continue operating after reallocation | Enforcement blocks using expired budget |
 
-Kiểm thử cạnh tranh cần điểm đồng bộ để request thực sự chồng lấn tại bước kiểm tra nguồn hoặc cập nhật allocation. Gọi hai request nối tiếp không chứng minh được khả năng chống cấp vượt.
+Concurrency tests require synchronization points so requests actually overlap at source checks or allocation updates. Sequential calls do not prove resistance to over-allocation.
 
-Với transaction và ràng buộc, cần kiểm thử tích hợp trên hệ quản trị thực tế. Với kỳ và lease, dùng nguồn thời gian có thể điều khiển; với hệ thống ngoài, mô phỏng kết quả chưa rõ, message trùng và sai thứ tự.
+Transactions and constraints require integration tests on a real DBMS. Periods and leases require controllable clocks; external systems require simulating uncertain outcomes, duplicate messages, and out-of-order delivery.
 
-Có thể tạo chuỗi cấp, tăng, giảm, chuyển, giữ chỗ, quyết toán và retry ngẫu nhiên. Sau mỗi bước, kiểm tra các bất biến đã chọn, đồng thời bảo đảm phép kiểm tra không đếm trùng ngân sách qua nhiều cấp.
+You can generate random sequences of grants, increases, reductions, transfers, reservations, settlements, and retries. After each step, verify chosen invariants while ensuring the check does not double-count across tree levels.
 
-## 14. Bài tập áp dụng và tiêu chí thiết kế
+## 14. Practice exercise and design criteria
 
-Một tổ chức có quota cứng 1.000 lượt báo cáo trong kỳ:
-
-```text
-A được cấp 400, đã dùng 250, đang giữ chỗ 100.
-B được cấp 350, chưa dùng và chưa giữ chỗ.
-Nguồn chưa phân bổ: 250.
-```
-
-Xét độc lập từng tình huống từ trạng thái ban đầu:
-
-1. Cấp 300 cho dự án C.
-2. Chuyển 100 từ A sang B.
-3. Chuyển 50 từ A sang B.
-4. Hai request đồng thời cấp 200 cho C và 200 cho D.
-5. Một request cấp 200 cho C đã commit nhưng mất response, sau đó retry cùng key.
-6. Đổi gói khiến hạn mức mong muốn của nguồn giảm còn 700.
-
-Tình huống 1 phải bị từ chối vì nguồn chỉ còn 250. Tình huống 2 phải bị từ chối vì A chỉ có thể nhường `400 - 250 - 100 = 50`.
-
-Tình huống 3 hợp lệ nếu đủ quyền và không có thay đổi cạnh tranh: A còn 350, B thành 400, nguồn chưa phân bổ vẫn là 250. A không còn phần rảnh để nhận việc mới, nhưng các nghĩa vụ đã có vẫn được bảo toàn.
-
-Ở tình huống 4, chỉ một request được cam kết thành công; sau đó tổng phần đã cấp là 950 và nguồn còn 50. Không được cùng chấp nhận rồi chờ một tác vụ đối soát thu hồi phần vượt.
-
-Ở tình huống 5, retry trả operation gốc và không trừ nguồn lần hai. Nếu retry đến sau khi có allocation kỳ mới, nó cũng không được cấp thêm vào kỳ mới.
-
-Ở tình huống 6, tổng ngân sách đang cam kết là 750, lớn hơn 700. Phải áp dụng chính sách giảm nguồn đã định, chẳng hạn điều chỉnh đủ các phần hợp lệ trước khi mức giảm có hiệu lực hoặc lên lịch cho kỳ sau. Không tự xóa `used` hay ghi nguồn âm để coi như đã hoàn thành.
-
-Một thiết kế phân bổ có thể được đánh giá qua chuỗi câu hỏi:
+An organization has a hard quota of 1,000 report runs in a period:
 
 ```text
-Nguồn quota nào có thẩm quyền, theo đơn vị và kỳ nào?
-    -> Đang dành ngân sách cứng hay chỉ đặt trần dùng chung?
-    -> Ai được phân bổ cho đối tượng nào và đến mức nào?
-    -> Cam kết nào đã tồn tại trước khi tăng, giảm hoặc chuyển?
-    -> Transaction nào bảo vệ nguồn cùng các phần liên quan?
-    -> Retry và yêu cầu trùng được nhận diện bằng gì?
-    -> Cấu hình bên ngoài hoặc ngân sách ủy quyền được thu hồi ra sao?
-    -> Bằng chứng nào cho phép đối soát và phục hồi?
+A is allocated 400, has used 250, and is reserving 100.
+B is allocated 350, with 0 used and 0 reserved.
+Unallocated source: 250.
 ```
 
-Quota allocation an toàn cần giữ được quan hệ giữa ngân sách có thật và những quyền sử dụng đã hứa. Kiểm tra quyền, phép tính delta, điều phối đồng thời, vòng đời allocation và kỳ dữ liệu phải cùng thực thi quan hệ đó trên mọi đường phân bổ.
+Evaluate each scenario independently from the initial state:
+
+1. Grant 300 to project C.
+2. Transfer 100 from A to B.
+3. Transfer 50 from A to B.
+4. Two concurrent requests grant 200 to C and 200 to D.
+5. A request granting 200 to C commits but loses its response, then retries with the same key.
+6. A plan downgrade lowers the desired source limit to 700.
+
+Scenario 1 must be rejected because the source only has 250 left. Scenario 2 must be rejected because A can only yield `400 - 250 - 100 = 50`.
+
+Scenario 3 is valid given sufficient permissions and no concurrent changes: A drops to 350, B rises to 400, and unallocated source remains 250. A has no free capacity left for new work, while existing obligations remain intact.
+
+In Scenario 4, only one request may commit successfully; afterward, total allocated is 950 and the source has 50 remaining. Do not accept both and rely on a reconciliation job to reclaim the overrun.
+
+In Scenario 5, the retry returns the original operation and does not deduct from the source a second time. If the retry arrives after a new period's allocation exists, it also must not grant extra budget into the new period.
+
+In Scenario 6, total committed budget is 750, exceeding 700. Apply the defined limit-reduction policy, such as adjusting eligible shares before the lower limit takes effect or scheduling for the next period. Never erase `used` or record a negative source balance as if complete.
+
+An allocation design can be evaluated through this chain of questions:
+
+```text
+Which quota source is authoritative, in what unit and period?
+    -> Are we earmarking hard budget or only setting shared caps?
+    -> Who may allocate to which subject and up to what level?
+    -> What commitments already exist before increasing, reducing, or transferring?
+    -> Which transaction protects the source together with related shares?
+    -> How are retries and duplicate requests identified?
+    -> How are external configurations or delegated budgets revoked?
+    -> What evidence enables reconciliation and recovery?
+```
+
+Safe quota allocation preserves the relationship between real budget and promised usage rights. Authorization checks, delta math, concurrency control, allocation lifecycles, and period data must enforce that relationship uniformly across every allocation path.

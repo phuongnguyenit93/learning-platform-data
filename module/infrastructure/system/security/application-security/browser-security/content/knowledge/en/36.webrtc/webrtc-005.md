@@ -1,94 +1,94 @@
-# Media permission: quyền truy cập camera, microphone và thiết bị media
+# Media permission: access permissions for camera, microphone, and media devices
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích quy trình browser cấp quyền truy cập camera và microphone.
-2. Sử dụng MediaDevices.getUserMedia() với constraints phù hợp và xử lý Promise an toàn.
-3. Phân biệt secure context, quyền người dùng, Permissions Policy và authorization của ứng dụng.
-4. Cấu hình Permissions-Policy và thuộc tính allow cho iframe cần truy cập media.
-5. Hiểu phạm vi origin, quyền của iframe và các giới hạn khi nhúng nội dung bên thứ ba.
-6. Kiểm tra trạng thái quyền bằng Permissions API khi browser hỗ trợ.
-7. Liệt kê thiết bị, xử lý device change và quản lý vòng đời MediaStreamTrack.
-8. Phân biệt quyền camera/microphone với quyền chia sẻ màn hình.
-9. Giảm rủi ro riêng tư, XSS, ghi âm/ghi hình ngoài ý muốn và rò rỉ stream.
-10. Kiểm thử media permission bằng DevTools và cài đặt quyền của browser.
+1. Explain the browser's process for granting camera and microphone permissions.
+2. Use MediaDevices.getUserMedia() with appropriate constraints and handle Promises safely.
+3. Distinguish secure context, user permission, Permissions Policy, and application authorization.
+4. Configure Permissions-Policy and the allow attribute for iframes requiring media access.
+5. Understand origin scope, iframe permissions, and limitations when embedding third-party content.
+6. Check permission states using the Permissions API where supported by browsers.
+7. Enumerate devices, handle device changes, and manage the MediaStreamTrack lifecycle.
+8. Distinguish camera/microphone permissions from screen sharing permissions.
+9. Mitigate risks of privacy invasion, XSS, unintended recording, and stream leakage.
+10. Test media permissions using DevTools and browser permission settings.
 
-> **Bối cảnh:** Module Browser Security phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; đồng thời thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types và security headers. Trong WebRTC, quyền media là ranh giới quan trọng giữa website và thiết bị vật lý của người dùng. Ứng dụng cần xin đúng quyền, giải thích mục đích, kiểm soát iframe và dừng capture khi không còn cần thiết.
+> **Context:** The Browser Security module analyzes security boundaries between the browser, origin, cookies, and web applications to understand Same-Origin Policy, CORS, and isolation mechanisms, while practicing defenses against XSS, CSRF, and clickjacking using CSP, Trusted Types, and security headers. In WebRTC, media permission is a critical boundary between websites and the user's physical hardware. Applications must request only needed permissions, explain the purpose, control iframes, and stop capturing when no longer needed.
 
-## 1. Media permission là gì?
+## 1. What is media permission?
 
-Browser không cho mọi trang tự do bật camera hoặc microphone. Khi ứng dụng muốn lấy media từ thiết bị, nó gọi API Media Capture, thường là MediaDevices.getUserMedia(). Browser kiểm tra môi trường, policy và quyền người dùng rồi quyết định có cho phép hay không.
+Browsers do not allow arbitrary pages to turn on the camera or microphone freely. When an application wants to capture media from a device, it calls the Media Capture API, typically MediaDevices.getUserMedia(). The browser checks the environment, policies, and user permissions before deciding whether to allow it.
 
-Các nguồn media phổ biến:
+Common media sources:
 
-- Camera tích hợp trên laptop hoặc webcam USB.
-- Microphone tích hợp, headset hoặc microphone USB.
-- Nhiều camera hoặc microphone trên cùng thiết bị.
-- Thiết bị audio/video được browser và hệ điều hành nhận diện.
+- Built-in laptop cameras or USB webcams.
+- Built-in microphones, headsets, or USB microphones.
+- Multiple cameras or microphones on the same device.
+- Audio/video devices recognized by the browser and operating system.
 
-Ứng dụng thường xin quyền để:
+Applications typically request permissions for:
 
-- Gọi video hoặc hội nghị trực tuyến.
-- Ghi âm, ghi hình theo yêu cầu rõ ràng của người dùng.
-- Nhận dạng giọng nói hoặc xử lý media tại thiết bị.
-- Chia sẻ luồng camera với RTCPeerConnection trong WebRTC.
+- Video calls or online conferencing.
+- Audio/video recording upon explicit user request.
+- Speech recognition or on-device media processing.
+- Sharing a camera stream with RTCPeerConnection in WebRTC.
 
-### Quyền media không phải quyền đăng nhập
+### Media permission is not login authorization
 
-Browser permission trả lời câu hỏi: document có được phép lấy media từ thiết bị hay không?
+Browser permission answers the question: is this document allowed to capture media from a device?
 
-Nó không xác định người dùng đã đăng nhập, có quyền tham gia phòng họp, có quyền ghi lại cuộc gọi hay có quyền gửi stream cho người khác. Những quyết định nghiệp vụ đó thuộc backend và ứng dụng.
+It does not determine whether the user is logged in, permitted to join a meeting room, permitted to record the call, or permitted to send the stream to others. Those business decisions belong to the backend and application.
 
-Ví dụ, browser có thể cho phép camera nhưng server vẫn phải từ chối user không có quyền vào phòng họp. Ngược lại, user có tài khoản hợp lệ vẫn không thể sử dụng camera nếu người dùng hoặc browser từ chối permission.
+For example, the browser may allow the camera, yet the server must still reject a user unauthorized to enter the meeting room. Conversely, a valid account user still cannot use the camera if the user or browser denies permission.
 
-### Ba lớp cần đồng thời cho phép
+### Three layers must all allow
 
-    Document gọi getUserMedia()
+    Document calls getUserMedia()
               |
               v
-    Browser có hỗ trợ và secure context hợp lệ?
+    Browser supported & valid secure context?
               |
               v
-    Permissions Policy cho phép feature?
+    Permissions Policy allows feature?
               |
               v
-    Browser/user permission cho phép?
+    Browser/user permission allows?
               |
               v
-    Thiết bị khả dụng và constraints đáp ứng?
+    Device available & constraints satisfied?
               |
               v
-    MediaStream được trả về
+    MediaStream is returned
 
-Các bước có thể được kiểm tra theo thứ tự khác nhau tùy browser, nhưng kết quả cuối cùng phải đáp ứng mọi điều kiện liên quan. Không có một lớp nào tự thay thế các lớp còn lại.
+Steps may be checked in varying order depending on the browser, but the final outcome must satisfy every relevant condition. No single layer replaces the others.
 
-## 2. Secure context: vì sao cần HTTPS?
+## 2. Secure context: why is HTTPS required?
 
-MediaDevices.getUserMedia() chỉ khả dụng trong secure context theo quy tắc của browser. Production nên chạy qua HTTPS.
+MediaDevices.getUserMedia() is only available in a secure context per browser rules. Production must run over HTTPS.
 
-Các trường hợp thường gặp:
+Common cases:
 
-- HTTPS hợp lệ: secure context nếu certificate và môi trường được browser tin cậy.
-- localhost: được browser coi là trustworthy origin cho phát triển trong nhiều trường hợp.
-- HTTP trên hostname hoặc IP thông thường: không phải secure context và API có thể không khả dụng.
-- Trang HTTPS nhúng tài nguyên hoặc frame không an toàn: có thể gặp mixed content hoặc giới hạn khác.
+- Valid HTTPS: secure context if the certificate and environment are trusted by the browser.
+- localhost: treated as a trustworthy origin for development in many browsers.
+- Plain HTTP on a hostname or IP address: not a secure context, and the API may be unavailable.
+- HTTPS page embedding insecure resources or frames: may encounter mixed content or other restrictions.
 
-Kiểm tra:
+Check:
 
     console.log(window.isSecureContext);
     console.log(navigator.mediaDevices);
 
-Nếu isSecureContext là false hoặc navigator.mediaDevices không có, hãy kiểm tra URL, certificate, iframe và browser trước khi điều tra lỗi camera.
+If isSecureContext is false or navigator.mediaDevices is missing, check the URL, certificate, iframe, and browser before investigating camera errors.
 
-HTTPS chỉ bảo vệ kênh truyền và đáp ứng một điều kiện môi trường. HTTPS không tự cấp quyền camera, microphone hoặc chứng minh ứng dụng đáng tin cậy.
+HTTPS only protects the transport channel and fulfills one environmental requirement. HTTPS does not grant camera or microphone permissions on its own or prove an application is trustworthy.
 
-## 3. Xin quyền bằng getUserMedia()
+## 3. Requesting permission with getUserMedia()
 
-getUserMedia() trả về Promise. Promise resolve với MediaStream khi browser cho phép và lấy được thiết bị phù hợp; Promise reject nếu request không thể hoàn tất.
+getUserMedia() returns a Promise. The Promise resolves with a MediaStream when the browser grants access and acquires a matching device; the Promise rejects if the request cannot complete.
 
-Ví dụ xin cả camera và microphone:
+Example requesting both camera and microphone:
 
     async function startCallPreview(videoElement) {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -101,48 +101,48 @@ Ví dụ xin cả camera và microphone:
       return stream;
     }
 
-Trong HTML:
+In HTML:
 
     <video id="local-preview" autoplay playsinline muted></video>
 
-muted giúp preview local không phát lại âm thanh microphone vào loa, tránh feedback. playsinline hữu ích trên thiết bị di động để video hiển thị trong trang theo hành vi phù hợp.
+muted prevents the local preview from playing microphone audio back into the speakers, avoiding feedback. playsinline is helpful on mobile devices so video displays inline in the page as expected.
 
-### Chỉ xin đúng thiết bị cần dùng
+### Request only the devices needed
 
-Nếu chức năng chỉ cần microphone, đừng yêu cầu camera:
+If a feature only needs the microphone, do not request the camera:
 
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: true,
       video: false
     });
 
-Nếu chức năng chỉ cần camera:
+If a feature only needs the camera:
 
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: true
     });
 
-Xin quyền tối thiểu giúp người dùng hiểu mục đích và giảm dữ liệu nhạy cảm mà ứng dụng có thể thu thập.
+Requesting minimal permissions helps users understand the purpose and reduces the sensitive data the application can collect.
 
-### Browser có thể hiển thị prompt
+### Browser may display a prompt
 
-Khi chưa có quyết định quyền phù hợp, browser thường hiển thị prompt để người dùng cho phép hoặc từ chối. Cách lưu quyết định khác nhau theo browser, hệ điều hành, chế độ riêng tư và cài đặt site.
+When no prior permission decision applies, the browser typically displays a prompt for the user to allow or deny. How decisions are persisted varies by browser, operating system, private browsing mode, and site settings.
 
-Không giả định:
+Do not assume:
 
-- Permission luôn được lưu vĩnh viễn.
-- Mọi browser đều có cùng giao diện prompt.
-- Người dùng từ chối một lần thì trạng thái luôn là denied ở mọi browser.
-- HTTPS đồng nghĩa prompt sẽ tự động được chấp nhận.
+- Permissions are always stored permanently.
+- Every browser shares the exact same prompt UI.
+- Denying once always locks the state to denied across all browsers.
+- HTTPS means prompts are automatically accepted.
 
-Người dùng có thể thay đổi quyền trong site settings hoặc cài đặt hệ điều hành. Ứng dụng phải xử lý trường hợp quyền bị thu hồi sau khi đã hoạt động.
+Users can change permissions in site settings or OS settings. Applications must handle cases where permissions are revoked mid-session.
 
-## 4. Constraints: yêu cầu media phù hợp
+## 4. Constraints: requesting appropriate media
 
-Tham số constraints mô tả loại track và đặc điểm media mà ứng dụng mong muốn.
+The constraints parameter describes the track types and media properties the application desires.
 
-Ví dụ:
+Example:
 
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -158,40 +158,40 @@ Ví dụ:
 
 ### Boolean constraints
 
-- audio: true yêu cầu một audio track phù hợp.
-- video: true yêu cầu một video track phù hợp.
-- audio: false hoặc video: false nghĩa là không yêu cầu loại track đó.
+- audio: true requests an audio track.
+- video: true requests a video track.
+- audio: false or video: false means that track type is not requested.
 
-### ideal, min, max và exact
+### ideal, min, max, and exact
 
-| Constraint | Ý nghĩa |
+| Constraint | Meaning |
 | --- | --- |
-| ideal | Giá trị ưu tiên; browser có thể chọn giá trị gần nhất |
-| min | Giá trị thấp nhất được chấp nhận |
-| max | Giá trị cao nhất được chấp nhận |
-| exact | Giá trị bắt buộc; không đáp ứng thì request thất bại |
+| ideal | Preferred value; the browser may pick the closest supported value |
+| min | Minimum acceptable value |
+| max | Maximum acceptable value |
+| exact | Mandatory value; request fails if not satisfied |
 
-Ví dụ:
+Example:
 
     video: {
       width: { ideal: 1280 },
       height: { ideal: 720 }
     }
 
-Đây là gợi ý. Browser có thể chọn độ phân giải thấp hơn theo khả năng thiết bị.
+This is a hint. The browser may pick a lower resolution depending on device capabilities.
 
-Ví dụ yêu cầu bắt buộc:
+Example mandatory requirement:
 
     video: {
       width: { exact: 1920 },
       height: { exact: 1080 }
     }
 
-Nếu không có thiết bị đáp ứng, request có thể reject với OverconstrainedError. Chỉ dùng exact khi nghiệp vụ thực sự cần giá trị đó.
+If no device satisfies it, the request may reject with OverconstrainedError. Use exact only when business logic strictly requires that value.
 
-### Chọn camera trước/sau
+### Choosing front/rear camera
 
-Trên thiết bị có camera trước/sau:
+On devices with front/rear cameras:
 
     const stream = await navigator.mediaDevices.getUserMedia({
       video: {
@@ -200,16 +200,16 @@ Trên thiết bị có camera trước/sau:
       audio: false
     });
 
-Giá trị thường gặp:
+Common values:
 
-- user: camera hướng về người dùng.
-- environment: camera hướng ra môi trường.
+- user: camera facing the user.
+- environment: camera facing the surroundings.
 
-Browser và thiết bị có thể hỗ trợ khác nhau. Dùng ideal nếu có thể fallback.
+Browser and hardware support may vary. Use ideal if fallback is acceptable.
 
-### Chọn thiết bị bằng deviceId
+### Selecting a device with deviceId
 
-Sau khi có quyền hoặc khi browser cho phép hiển thị thông tin thiết bị, ứng dụng có thể dùng deviceId để chọn nguồn cụ thể:
+Once permission is granted or when the browser permits exposing device info, the app can use deviceId to select a specific source:
 
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -218,23 +218,23 @@ Sau khi có quyền hoặc khi browser cho phép hiển thị thông tin thiết
       video: false
     });
 
-Không coi deviceId là định danh thiết bị bền vững hoặc bí mật. Browser có thể thay đổi hoặc làm mờ định danh theo origin, profile, quyền và chính sách privacy. Không dùng deviceId làm fingerprint người dùng.
+Do not treat deviceId as a persistent or secret device identifier. Browsers may rotate or obfuscate identifiers per origin, profile, permission state, and privacy policy. Do not use deviceId for user fingerprinting.
 
-## 5. Các lỗi thường gặp khi xin quyền
+## 5. Common errors when requesting permissions
 
-Promise của getUserMedia() có thể reject với nhiều loại lỗi. Không hiển thị mọi lỗi thành một thông báo chung “camera không hoạt động”.
+The Promise from getUserMedia() can reject with several error types. Do not collapse all errors into a generic "camera not working" message.
 
-| Error name | Nguyên nhân thường gặp | Cách xử lý |
+| Error name | Common cause | Handling |
 | --- | --- | --- |
-| NotAllowedError | Người dùng từ chối, browser/site policy chặn, Permissions Policy không cho phép hoặc môi trường không đáp ứng điều kiện | Kiểm tra permission, secure context, iframe và policy |
-| NotFoundError | Không có thiết bị phù hợp với loại track được yêu cầu | Cho người dùng chọn thiết bị khác hoặc thông báo thiết bị chưa kết nối |
-| NotReadableError | Thiết bị có nhưng OS, driver hoặc browser không thể đọc; có thể đang bị ứng dụng khác giữ | Đóng ứng dụng đang dùng thiết bị, kiểm tra OS và thử lại |
-| OverconstrainedError | Không có thiết bị đáp ứng constraint bắt buộc | Nới exact/min/max, dùng ideal hoặc fallback |
-| AbortError | Thiết bị hoặc browser không thể hoàn tất capture vì lỗi khác | Cho phép thử lại sau khi kiểm tra thiết bị |
-| InvalidStateError | Document chưa ở trạng thái active phù hợp | Gọi từ document đang hoạt động |
-| TypeError | Constraints không hợp lệ hoặc API không khả dụng trong môi trường hiện tại | Kiểm tra tham số và secure context |
+| NotAllowedError | User denied, browser/site policy blocked, Permissions Policy disallows, or environment conditions unmet | Check permissions, secure context, iframe, and policies |
+| NotFoundError | No device matches the requested track type | Let user pick another device or report missing hardware |
+| NotReadableError | Hardware exists, but OS, driver, or browser cannot read it; may be locked by another app | Close apps using the device, check OS, and retry |
+| OverconstrainedError | No device satisfies mandatory constraints | Relax exact/min/max, use ideal, or fall back |
+| AbortError | Hardware or browser could not complete capture due to another error | Allow retry after checking the device |
+| InvalidStateError | Document is not in an active state suitable for requests | Call from an active document |
+| TypeError | Invalid constraints or API unavailable in current environment | Check parameters and secure context |
 
-### Xử lý lỗi có ngữ cảnh
+### Contextual error handling
 
     async function requestCameraAndMic() {
       try {
@@ -245,19 +245,19 @@ Promise của getUserMedia() có thể reject với nhiều loại lỗi. Không
       } catch (error) {
         switch (error.name) {
           case "NotAllowedError":
-            showMessage("Quyền camera hoặc microphone chưa được cấp. Hãy kiểm tra quyền của trang.");
+            showMessage("Camera or microphone permission was not granted. Please check site permissions.");
             break;
           case "NotFoundError":
-            showMessage("Không tìm thấy camera hoặc microphone phù hợp.");
+            showMessage("No matching camera or microphone was found.");
             break;
           case "NotReadableError":
-            showMessage("Không thể mở thiết bị. Hãy kiểm tra ứng dụng khác hoặc cài đặt thiết bị.");
+            showMessage("Unable to open the device. Check other applications or device settings.");
             break;
           case "OverconstrainedError":
-            showMessage("Thiết bị không đáp ứng cấu hình media. Hãy thử cấu hình thấp hơn.");
+            showMessage("Device does not meet the media configuration. Try a lower setting.");
             break;
           default:
-            showMessage("Không thể khởi động media. Hãy thử lại sau.");
+            showMessage("Unable to start media. Please try again later.");
         }
 
         reportMediaError(error.name);
@@ -265,17 +265,17 @@ Promise của getUserMedia() có thể reject với nhiều loại lỗi. Không
       }
     }
 
-Không gửi stack trace, thông tin thiết bị hoặc nội dung nhạy cảm lên telemetry. Chỉ ghi mã lỗi và ngữ cảnh tối thiểu cần thiết để hỗ trợ.
+Do not send stack traces, device details, or sensitive content to telemetry. Log only the error name and minimal context needed for support.
 
-### Prompt không được trả lời ngay
+### Unanswered prompts
 
-Người dùng có thể để prompt ở trạng thái chờ. Promise getUserMedia() có thể vẫn pending trong thời gian dài; không phải lúc nào cũng reject khi người dùng chưa chọn.
+Users may leave a prompt pending. The getUserMedia() Promise can remain pending for a long time; it does not always reject while awaiting user choice.
 
-Giao diện cần có trạng thái “Đang chờ quyền truy cập” và hướng dẫn người dùng quay lại prompt. Nếu người dùng bấm hủy ở ứng dụng, có thể bỏ qua kết quả về mặt UI, nhưng browser prompt không nhất thiết bị đóng bằng cách đó.
+The UI should display a "Waiting for permission access" state and guide the user back to the prompt. If the user clicks cancel in the app UI, the UI can ignore the eventual result, though the browser prompt itself does not necessarily close that way.
 
-## 6. Permissions API và trạng thái quyền
+## 6. Permissions API and permission state
 
-Permissions API cho phép hỏi trạng thái một số quyền mà browser hỗ trợ:
+The Permissions API allows querying the state of certain browser-supported permissions:
 
     async function readCameraPermission() {
       try {
@@ -288,23 +288,23 @@ Permissions API cho phép hỏi trạng thái một số quyền mà browser h�
       }
     }
 
-Các trạng thái phổ biến:
+Common states:
 
-| State | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| granted | Browser báo quyền đã được cấp trong ngữ cảnh hiện tại |
-| prompt | Browser có thể cần hỏi người dùng khi ứng dụng yêu cầu |
-| denied | Quyền bị từ chối hoặc bị policy/cài đặt chặn |
+| granted | Browser reports permission is granted in the current context |
+| prompt | Browser may ask the user when the app makes a request |
+| denied | Permission is denied or blocked by policy/settings |
 
-### Permissions API không tự xin quyền
+### Permissions API does not request permission
 
-query() chỉ đọc trạng thái mà browser cung cấp. Nó không hiển thị prompt và không cấp quyền.
+query() only reads the state reported by the browser. It does not display a prompt and does not grant permission.
 
-Hỗ trợ query camera/microphone và cách browser báo trạng thái có thể khác nhau. Một số browser có thể reject với TypeError hoặc không hỗ trợ descriptor tương ứng. Luôn có fallback và xử lý lỗi.
+Support for querying camera/microphone and how browsers report state can differ. Some browsers may reject with TypeError or not support those descriptors. Always provide fallbacks and error handling.
 
-### Theo dõi thay đổi trạng thái
+### Listening for state changes
 
-Nếu browser trả về PermissionStatus có hỗ trợ change event:
+If the browser returns a PermissionStatus supporting the change event:
 
     const status = await navigator.permissions.query({
       name: "camera"
@@ -314,100 +314,100 @@ Nếu browser trả về PermissionStatus có hỗ trợ change event:
       console.log("Camera permission:", status.state);
     });
 
-Không dựa duy nhất vào event này để quản lý stream. Việc người dùng thu hồi quyền, rút thiết bị hoặc OS thay đổi trạng thái có thể được phản ánh qua track event và lỗi thiết bị khác nhau. Hãy xử lý đồng thời vòng đời track và permission.
+Do not rely solely on this event to manage streams. User revocation, device unplugging, or OS state changes may surface through track events and device errors differently. Handle track lifecycles and permissions together.
 
-## 7. Origin và quyền media
+## 7. Origin and media permissions
 
-Quyền media được gắn với ngữ cảnh website theo cách browser quản lý. Origin là bộ ba scheme, host và port.
+Media permissions are scoped to the website context as managed by the browser. An origin is the tuple of scheme, host, and port.
 
-Ví dụ:
+For example:
 
     https://app.example.test
     https://admin.example.test
     http://app.example.test
 
-Ba URL này khác origin do host hoặc scheme khác nhau. Không suy luận rằng subdomain cùng domain gốc tự chia sẻ quyền camera/microphone.
+These three URLs have different origins due to different hosts or schemes. Do not assume subdomains under the same root domain automatically share camera/microphone permissions.
 
-Browser có thể cung cấp giao diện quản lý quyền theo site hoặc origin; chi tiết lưu trữ permission và việc gộp theo site khác nhau giữa browser. Ứng dụng không nên dựa vào quyền đã cấp cho một origin khác.
+Browsers may offer site-based or origin-based permission UI; storage details and site grouping vary across browsers. Applications should not rely on permissions granted to another origin.
 
-### Quyền media không phải CORS
+### Media permissions are not CORS
 
-getUserMedia() không phải request Fetch/XHR đọc response từ server khác. CORS không cấp hoặc từ chối quyền camera/microphone.
+getUserMedia() is not a Fetch/XHR request reading a response from another server. CORS does not grant or deny camera/microphone access.
 
-Một trang có thể được phép truy cập camera nhưng không được phép đọc API cross-origin. Ngược lại, API có CORS hợp lệ không có nghĩa trang được phép truy cập camera.
+A page may be allowed to access the camera while disallowed from reading a cross-origin API. Conversely, valid CORS on an API does not mean the page is allowed to access the camera.
 
-### Quyền media không phải cookie/session
+### Media permissions are not cookies/sessions
 
-Cookie xác định session với server. Media permission do browser quản lý cho document. Logout khỏi backend không nhất thiết tự dừng MediaStream; ứng dụng phải chủ động dừng track và cập nhật UI.
+Cookies identify a session with the server. Media permissions are managed by the browser for the document. Logging out of the backend does not automatically stop a MediaStream; the application must actively stop tracks and update the UI.
 
-## 8. Permissions Policy: giới hạn camera và microphone
+## 8. Permissions Policy: restricting camera and microphone
 
-Permissions Policy cho phép website kiểm soát feature browser mà document và iframe có thể sử dụng.
+Permissions Policy enables websites to control which browser features documents and iframes may use.
 
-Ví dụ website không cần camera/microphone:
+Example for a website that does not need camera/microphone:
 
     Permissions-Policy: camera=(), microphone=()
 
-Nếu website có một dịch vụ họp ở origin riêng:
+If a website embeds a meeting service on a separate origin:
 
     Permissions-Policy: camera=(self "https://meet.example.test"), microphone=(self "https://meet.example.test")
 
-Trang host nhúng:
+Host page embedding:
 
     <iframe
       src="https://meet.example.test/room"
-      title="Phòng họp"
+      title="Meeting room"
       allow="camera; microphone">
     </iframe>
 
-### Hai lớp phải cùng cho phép
+### Both layers must allow
 
-- Header Permissions-Policy của ancestor phải cho phép origin được delegate.
-- Thuộc tính allow trên iframe phải cấp feature cần thiết cho frame.
-- Mọi ancestor liên quan trong cây iframe không được chặn feature.
-- Browser vẫn áp dụng permission prompt, secure context và điều kiện thiết bị.
+- The ancestor's Permissions-Policy header must allow the delegated origin.
+- The allow attribute on the iframe must grant the needed features to that frame.
+- All relevant ancestors in the iframe tree must not block the feature.
+- The browser still enforces permission prompts, secure context, and hardware conditions.
 
-Nếu parent chặn camera bằng camera=(), iframe con không thể mở lại bằng allow="camera".
+If the parent blocks the camera with camera=(), a child iframe cannot re-enable it using allow="camera".
 
 ### Default allowlist
 
-Camera và microphone có default allowlist riêng theo đặc tả và browser; thường là self. Không dựa vào mặc định cho hệ thống production. Khai báo rõ feature và origin cần dùng, rồi kiểm tra browser mục tiêu.
+Camera and microphone have their own default allowlists per specification and browser, typically self. Do not rely on defaults in production systems. Explicitly declare required features and origins, then verify across target browsers.
 
-### Không mở quyền rộng cho mọi frame
+### Do not open broad permissions to all frames
 
-Tránh:
+Avoid:
 
     Permissions-Policy: camera=*, microphone=*
 
-Wildcard có thể mở rộng khả năng sử dụng thiết bị cho nhiều browsing context không cần thiết. Chỉ delegate cho origin đã xác minh và iframe có chức năng thực sự cần capture.
+Wildcards expand device access to unnecessary browsing contexts. Delegate only to verified origins and iframes whose functionality truly requires capture.
 
-## 9. iframe, sandbox và media permission
+## 9. iframe, sandbox, and media permissions
 
-Một ứng dụng có thể nhúng widget họp hoặc nội dung bên thứ ba trong iframe. Việc nhúng làm tăng số origin có thể yêu cầu quyền thiết bị.
+An application may embed a meeting widget or third-party content in an iframe. Embedding increases the number of origins that can request device access.
 
-Ví dụ:
+Example:
 
     <iframe
       src="https://meet.example.test/embed"
-      title="Cuộc họp"
+      title="Meeting"
       allow="camera; microphone">
     </iframe>
 
-Khi dùng nested iframe, mỗi tầng cần delegate feature theo policy hiệu lực. Một ancestor chặn feature sẽ giới hạn các descendant.
+With nested iframes, each level must delegate the feature per effective policy. Any ancestor blocking the feature restricts all descendants.
 
-### sandbox không tự cấp media permission
+### sandbox does not grant media permissions
 
-Thuộc tính sandbox giới hạn hành vi của iframe. Nó không tự cấp camera hoặc microphone. Cần đánh giá các token sandbox thực sự cần thiết và tương tác với origin của frame.
+The sandbox attribute restricts iframe capabilities. It does not grant camera or microphone access. Evaluate which sandbox tokens are genuinely needed and how they interact with the frame's origin.
 
-Không thêm allow-same-origin hoặc allow-scripts một cách máy móc chỉ để “sửa” lỗi media. Các token đó thay đổi ranh giới bảo mật của iframe và cần được đánh giá theo nội dung được nhúng.
+Do not mechanically add allow-same-origin or allow-scripts just to "fix" media errors. Those tokens alter the iframe's security boundary and must be evaluated against the embedded content.
 
-### Ưu tiên top-level flow cho thao tác nhạy cảm
+### Prefer top-level flows for sensitive operations
 
-Nếu browser hoặc nền tảng có giới hạn đối với nested browsing context, hãy thiết kế luồng để người dùng mở trải nghiệm capture trong top-level app hoặc một frame được kiểm soát rõ ràng. Không tìm cách lách prompt hoặc policy bằng cách đổi iframe liên tục.
+If browsers or platforms impose restrictions on nested browsing contexts, design the flow so users open the capture experience in a top-level app or a clearly controlled frame. Do not attempt to bypass prompts or policies by swapping iframes repeatedly.
 
-## 10. enumerateDevices(): liệt kê thiết bị
+## 10. enumerateDevices(): listing devices
 
-MediaDevices.enumerateDevices() trả danh sách thiết bị media browser cho phép trang nhìn thấy:
+MediaDevices.enumerateDevices() returns the list of media devices the browser allows the page to see:
 
     const devices = await navigator.mediaDevices.enumerateDevices();
 
@@ -415,49 +415,49 @@ MediaDevices.enumerateDevices() trả danh sách thiết bị media browser cho 
       console.log(device.kind, device.label);
     }
 
-Các kind thường gặp:
+Common kinds:
 
 - audioinput: microphone.
-- audiooutput: thiết bị phát âm thanh.
+- audiooutput: audio output device.
 - videoinput: camera.
 
-### Label có thể bị ẩn trước khi cấp quyền
+### Labels may be hidden before permission is granted
 
-Để hạn chế fingerprinting, browser có thể trả label rỗng hoặc chỉ hiển thị một phần thông tin thiết bị trước khi user cấp quyền. Danh sách thiết bị cũng có thể bị giới hạn bởi Permissions Policy.
+To curb fingerprinting, browsers may return empty labels or expose only partial device info before the user grants permission. The device list may also be restricted by Permissions Policy.
 
-Sau khi người dùng cấp quyền, browser có thể cung cấp thêm label và deviceId. Tuy vậy, không nên thu thập hoặc gửi danh sách thiết bị về server nếu không cần cho chức năng.
+After the user grants permission, browsers may expose labels and deviceIds. Even then, do not collect or transmit device lists to the server unless required for functionality.
 
 ### devicechange
 
-Thiết bị có thể được cắm/rút trong lúc ứng dụng đang chạy:
+Devices can be plugged or unplugged while the application is running:
 
     navigator.mediaDevices.addEventListener("devicechange", async () => {
       const devices = await navigator.mediaDevices.enumerateDevices();
       refreshDevicePicker(devices);
     });
 
-Hỗ trợ devicechange khác nhau giữa browser và thiết bị. Ứng dụng nên có fallback để người dùng bấm làm mới danh sách thiết bị.
+devicechange support varies across browsers and hardware. Applications should provide a manual refresh button for the device list as a fallback.
 
-Không tự động mở camera mới chỉ vì thiết bị xuất hiện. Hãy để người dùng chọn hoặc xác nhận khi thay đổi nguồn capture.
+Do not automatically open a new camera simply because a device appears. Let the user choose or confirm before switching capture sources.
 
-## 11. Vòng đời MediaStream và MediaStreamTrack
+## 11. MediaStream and MediaStreamTrack lifecycle
 
-getUserMedia() trả về MediaStream chứa một hoặc nhiều track:
+getUserMedia() returns a MediaStream containing one or more tracks:
 
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: true,
       video: true
     });
 
-Lấy track:
+Retrieving tracks:
 
     const audioTracks = stream.getAudioTracks();
     const videoTracks = stream.getVideoTracks();
     const allTracks = stream.getTracks();
 
-### Dừng track khi không còn cần
+### Stop tracks when no longer needed
 
-Khi kết thúc preview hoặc cuộc gọi, dừng toàn bộ track:
+When ending a preview or call, stop all tracks:
 
     function stopStream(stream) {
       for (const track of stream.getTracks()) {
@@ -465,18 +465,18 @@ Khi kết thúc preview hoặc cuộc gọi, dừng toàn bộ track:
       }
     }
 
-Dừng track là cách rõ ràng để kết thúc việc capture do ứng dụng khởi tạo. Chỉ gỡ stream khỏi video.srcObject không bảo đảm thiết bị đã ngừng capture.
+Stopping tracks is the explicit way to terminate application-initiated capture. Simply detaching the stream from video.srcObject does not guarantee the device stopped capturing.
 
-### enabled=false khác stop()
+### enabled=false differs from stop()
 
-- track.enabled = false tạm thời tắt dữ liệu track ở mức ứng dụng; track vẫn tồn tại và có thể tiếp tục giữ tài nguyên capture.
-- track.stop() kết thúc track và giải phóng việc sử dụng nguồn capture khi không còn track khác dùng chung nguồn.
+- track.enabled = false temporarily mutes track output at the application level; the track remains live and may keep holding capture hardware.
+- track.stop() ends the track and releases the capture source when no other tracks share it.
 
-Nếu người dùng bấm “Tắt camera”, UI có thể đặt enabled=false để tạm dừng gửi hình. Nếu kết thúc cuộc gọi hoặc không còn cần thiết bị, hãy stop track.
+If the user clicks "Turn off camera", the UI can set enabled=false to pause sending video. When ending the call or no longer needing the device, stop the track.
 
 ### ended event
 
-Track có thể kết thúc khi thiết bị bị rút, browser thu hồi quyền hoặc nguồn capture không còn khả dụng:
+A track can end when a device is unplugged, the browser revokes permission, or the capture source becomes unavailable:
 
     for (const track of stream.getTracks()) {
       track.addEventListener("ended", () => {
@@ -484,20 +484,20 @@ Track có thể kết thúc khi thiết bị bị rút, browser thu hồi quyề
       });
     }
 
-Lưu ý: gọi track.stop() trực tiếp không phát ended event theo cách giống việc nguồn kết thúc từ bên ngoài. Nếu code tự stop, hãy cập nhật state/UI ngay trong luồng code đó.
+Note: calling track.stop() directly does not fire the ended event in the same way external termination does. When code calls stop() itself, update state/UI immediately in that code path.
 
-### Logout và rời phòng
+### Logout and leaving a room
 
-Khi user logout hoặc rời phòng:
+When a user logs out or leaves a room:
 
-1. Ngừng gửi track qua RTCPeerConnection.
-2. Gỡ sender/track khỏi peer connection theo logic cuộc gọi.
-3. Dừng local MediaStreamTrack.
-4. Xóa stream khỏi preview element.
-5. Đóng peer connection nếu cuộc gọi kết thúc.
-6. Xóa trạng thái UI và dữ liệu tạm liên quan.
+1. Stop sending tracks over RTCPeerConnection.
+2. Remove senders/tracks from the peer connection per call logic.
+3. Stop local MediaStreamTracks.
+4. Clear the stream from preview elements.
+5. Close the peer connection if the call ends.
+6. Clear UI state and related temporary data.
 
-Ví dụ:
+Example:
 
     function leaveCall(stream, videoElement, peerConnection) {
       if (peerConnection) {
@@ -513,11 +513,11 @@ Ví dụ:
       }
     }
 
-Backend cũng cần kết thúc session/phòng họp. Dừng track ở browser không tự xóa bản ghi hoặc dữ liệu đã gửi lên server.
+The backend must also close the session/meeting room. Stopping tracks in the browser does not delete recordings or data already transmitted to the server.
 
-## 12. Camera/microphone khác screen capture
+## 12. Camera/microphone differs from screen capture
 
-Chia sẻ màn hình dùng API riêng:
+Screen sharing uses a separate API:
 
     const displayStream =
       await navigator.mediaDevices.getDisplayMedia({
@@ -525,18 +525,18 @@ Chia sẻ màn hình dùng API riêng:
         audio: false
       });
 
-getDisplayMedia() không dùng chung permission camera/microphone. Browser yêu cầu người dùng chọn cửa sổ, tab hoặc màn hình theo giao diện riêng. Người dùng cần chủ động lựa chọn nguồn chia sẻ.
+getDisplayMedia() does not share camera/microphone permissions. The browser asks the user to choose a window, tab, or screen through a dedicated picker UI. The user must actively choose the share source.
 
-### Đặc điểm quan trọng của getDisplayMedia()
+### Key characteristics of getDisplayMedia()
 
-- Chỉ chạy trong secure context.
-- Thường cần transient user activation, ví dụ click nút “Chia sẻ màn hình”.
-- Browser hiển thị UI chọn nguồn; ứng dụng không được tự chọn màn hình của người dùng thay họ.
-- Không nên lưu một quyết định cho phép rồi tự động capture màn hình ở lần sau.
-- User có thể dừng chia sẻ qua browser UI; track có thể phát ended.
-- Constraint không được dùng để ép browser bỏ qua lựa chọn của người dùng.
+- Runs only in a secure context.
+- Typically requires transient user activation, such as clicking a "Share screen" button.
+- The browser displays a source picker; the application cannot pick the user's screen on their behalf.
+- Should not persist an allow decision to silently capture the screen later.
+- Users can stop sharing via browser UI; the track can emit ended.
+- Constraints cannot be used to force the browser to bypass user choice.
 
-### Ví dụ bắt đầu screen share từ thao tác click
+### Example starting screen share from a click event
 
     shareButton.addEventListener("click", async () => {
       try {
@@ -558,99 +558,99 @@ getDisplayMedia() không dùng chung permission camera/microphone. Browser yêu 
       }
     });
 
-### Không nhầm quyền camera với quyền màn hình
+### Do not confuse camera permission with screen permission
 
-Người dùng cho phép camera không có nghĩa ứng dụng được chia sẻ desktop. Người dùng cho phép microphone không có nghĩa ứng dụng được thu âm thanh hệ thống. Mỗi luồng capture phải được giải thích, xin quyền và dừng riêng.
+Granting camera permission does not mean the application may share the desktop. Granting microphone permission does not mean the application may capture system audio. Each capture flow must be explained, requested, and stopped separately.
 
-## 13. Rủi ro XSS và script bên thứ ba
+## 13. XSS risks and third-party scripts
 
-Nếu attacker thực thi JavaScript trong origin của ứng dụng, script đó có thể gọi getUserMedia() trong phạm vi policy và permission hiện có. Nếu người dùng đã cấp quyền cho origin, XSS có thể lợi dụng quyền đó để lấy stream hoặc thao tác media.
+If an attacker executes JavaScript in the application's origin, that script can call getUserMedia() within existing policies and permissions. If the user already granted permission to the origin, XSS can exploit that permission to obtain streams or manipulate media.
 
-Ví dụ rủi ro:
+Risk example:
 
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: true,
       video: true
     });
 
-Đoạn code này hợp lệ với trang được phép và có quyền. Nếu cùng code được chạy bởi XSS, browser không tự hiểu rằng mục đích của script là độc hại chỉ vì nó được chèn vào trang.
+This code is valid on an authorized page with permissions. If injected via XSS, the browser cannot inherently distinguish malicious intent from legitimate page code.
 
-### Phòng vệ nhiều lớp
+### Defense in depth
 
-- Ngăn XSS bằng output encoding theo context.
-- Tránh innerHTML với dữ liệu không tin cậy; ưu tiên textContent.
-- Dùng CSP nonce/hash và hạn chế script bên thứ ba.
-- Dùng Trusted Types cho DOM sink phù hợp.
-- Kiểm soát dependency và quyền thực thi script.
-- Giới hạn camera/microphone qua Permissions Policy ở trang không cần.
-- Không delegate media permission cho iframe không tin cậy.
-- Hiển thị trạng thái camera/microphone đang bật rõ ràng.
-- Dừng track khi rời luồng nghiệp vụ.
+- Prevent XSS with context-aware output encoding.
+- Avoid innerHTML with untrusted data; prefer textContent.
+- Use CSP nonces/hashes and restrict third-party scripts.
+- Use Trusted Types for applicable DOM sinks.
+- Audit dependencies and script execution privileges.
+- Restrict camera/microphone via Permissions Policy on pages that do not need them.
+- Do not delegate media permissions to untrusted iframes.
+- Clearly display active camera/microphone status.
+- Stop tracks when exiting business flows.
 
-### CSP không thay media permission
+### CSP does not replace media permission
 
-CSP connect-src kiểm soát kết nối mạng như Fetch, XHR và WebSocket. Nó không phải directive cấp hoặc thu hồi camera/microphone.
+CSP connect-src controls network connections such as Fetch, XHR, and WebSockets. It is not a directive that grants or revokes camera/microphone access.
 
-Permissions Policy có thể chặn feature ở document/iframe, còn CSP giúp hạn chế script và kết nối. Cả hai bổ sung cho nhau.
+Permissions Policy can block features on documents/iframes, while CSP restricts scripts and network connections. Both complement each other.
 
-### Không tin iframe chỉ vì cùng công ty
+### Do not trust iframes just because they belong to the same company
 
-Subdomain hoặc ứng dụng đối tác có thể có mã nguồn, dependency và đội vận hành khác nhau. Chỉ delegate camera/microphone cho origin thực sự cần, đã được xác minh và có hợp đồng quyền riêng tư phù hợp.
+Subdomains or partner applications may have separate codebases, dependencies, and operations teams. Delegate camera/microphone only to origins that strictly require it, have been verified, and carry appropriate privacy agreements.
 
-## 14. Quyền riêng tư và trải nghiệm người dùng
+## 14. Privacy and user experience
 
-Camera và microphone có thể thu dữ liệu nhạy cảm. Giao diện cần giúp người dùng hiểu rõ điều gì đang diễn ra.
+Cameras and microphones can capture sensitive data. The interface should help users clearly understand what is happening.
 
-Nên:
+Recommended:
 
-- Giải thích vì sao cần camera/microphone trước khi gọi API.
-- Chỉ xin quyền khi người dùng bắt đầu chức năng liên quan.
-- Hiển thị trạng thái đang dùng camera/microphone.
-- Có nút tắt camera, tắt microphone và kết thúc capture.
-- Hiển thị nguồn thiết bị đang dùng nếu có thể.
-- Cho phép đổi thiết bị một cách rõ ràng.
-- Dừng track khi rời phòng hoặc logout.
-- Thông báo khi browser/OS thu hồi quyền hoặc thiết bị bị ngắt.
-- Không ghi âm/ghi hình ngầm hoặc tiếp tục capture ngoài mục đích đã thông báo.
+- Explain why camera/microphone is needed before calling the API.
+- Request permission only when the user initiates the relevant feature.
+- Display active camera/microphone indicators.
+- Provide controls to mute camera, mute microphone, and end capture.
+- Show the active device source where possible.
+- Allow users to switch devices explicitly.
+- Stop tracks upon leaving a room or logging out.
+- Notify the user when browser/OS revokes permission or hardware disconnects.
+- Never record audio/video covertly or continue capturing outside the stated purpose.
 
-Không dùng prompt liên tục để gây áp lực khi người dùng từ chối. Hướng dẫn người dùng mở site settings nếu họ muốn thay đổi lựa chọn.
+Do not spam prompts repeatedly to pressure users after denial. Guide users to site settings if they wish to change their choice.
 
-### Browser indicator và OS indicator
+### Browser indicators and OS indicators
 
-Browser thường hiển thị chỉ báo khi camera/microphone đang được sử dụng; hệ điều hành hiện đại cũng có thể có indicator riêng. Đây là tín hiệu quan trọng nhưng không thay thế UI trung thực của ứng dụng.
+Browsers typically show an indicator when the camera/microphone is active; modern operating systems may display their own indicator as well. These are important signals, but do not replace an honest application UI.
 
-Ứng dụng không nên che, giả mạo hoặc gây nhầm lẫn với indicator của browser/OS.
+Applications must never obscure, spoof, or confuse users about browser/OS indicators.
 
-### Dữ liệu media đi đâu?
+### Where does media data go?
 
-Quyền capture chỉ cho phép trang nhận stream. Sau đó ứng dụng có thể:
+Capture permission only gives the page access to the stream. Afterward, the application might:
 
-- Hiển thị preview local.
-- Gửi track qua RTCPeerConnection tới peer.
-- Ghi lại bằng MediaRecorder.
-- Upload dữ liệu lên server.
+- Display a local preview.
+- Send tracks over RTCPeerConnection to a peer.
+- Record using MediaRecorder.
+- Upload data to a server.
 
-Đây là các hành động khác nhau. Cần thông báo và có cơ sở phù hợp cho việc ghi, truyền hoặc lưu trữ. Không suy luận rằng người dùng cho phép camera đồng nghĩa họ đã đồng ý ghi lại cuộc họp.
+These are distinct actions. Clear notice and appropriate legal/user basis are required for recording, transmitting, or storing media. Never assume that granting camera access implies consent to record the meeting.
 
-## 15. Xây dựng luồng xin quyền an toàn
+## 15. Building a safe permission flow
 
-Một luồng giao diện tốt nên có trạng thái rõ ràng:
+A sound UI flow should maintain clear states:
 
-1. Idle: chưa xin quyền.
-2. Requesting: đang chờ browser/user.
-3. Ready: đã có stream và preview.
-4. Denied: người dùng/browser từ chối.
-5. Unavailable: không có thiết bị hoặc thiết bị không hoạt động.
-6. Stopped: capture đã dừng.
+1. Idle: permission not yet requested.
+2. Requesting: awaiting browser/user.
+3. Ready: stream acquired and preview active.
+4. Denied: denied by user/browser.
+5. Unavailable: no device or device unusable.
+6. Stopped: capture stopped.
 
-Ví dụ:
+Example:
 
     let localStream = null;
 
     async function startPreview(videoElement) {
       if (!window.isSecureContext ||
           !navigator.mediaDevices?.getUserMedia) {
-        showMediaError("Trình duyệt hoặc môi trường không hỗ trợ media capture.");
+        showMediaError("Browser or environment does not support media capture.");
         return;
       }
 
@@ -689,157 +689,157 @@ Ví dụ:
       setMediaState("stopped");
     }
 
-Ví dụ chỉ minh họa cấu trúc. Trong ứng dụng thực, quản lý nhiều lần start/stop, component unmount, request đang pending, track ended và lỗi play() để không rò rỉ stream.
+This example only illustrates the structure. Real applications must handle repeated start/stop clicks, component unmounts, pending requests, track ended events, and play() errors to prevent stream leaks.
 
-### Tránh race khi người dùng bấm nhiều lần
+### Avoiding races when users click repeatedly
 
-Nếu người dùng bấm Start liên tục, có thể tạo nhiều request capture. Vô hiệu hóa nút trong trạng thái requesting hoặc quản lý request generation để chỉ giữ stream mới nhất. Nếu một Promise resolve sau khi UI đã rời trang, phải stop stream vừa nhận thay vì để camera tiếp tục chạy ngoài ý muốn.
+If a user clicks Start repeatedly, multiple capture requests may be triggered. Disable the button during the requesting state or track request generations so only the latest stream is kept. If a Promise resolves after the UI has already left the page, immediately stop the newly acquired stream instead of leaving the camera running unintentionally.
 
-## 16. Kiểm thử Media permission bằng DevTools
+## 16. Testing Media permission with DevTools
 
-Thực hiện trên HTTPS local/staging với thiết bị test. Không ghi hoặc upload media thật trong lab.
+Test on local/staging HTTPS using test devices. Do not record or upload real media in the lab.
 
-### Bước 1 — Kiểm tra secure context
+### Step 1 — Check secure context
 
-1. Mở trang qua HTTPS hoặc localhost.
-2. Mở Console.
-3. Kiểm tra window.isSecureContext.
-4. Kiểm tra navigator.mediaDevices và getUserMedia.
-5. Nếu API không có, kiểm tra HTTP, iframe và browser support.
+1. Open the page over HTTPS or localhost.
+2. Open Console.
+3. Check window.isSecureContext.
+4. Check navigator.mediaDevices and getUserMedia.
+5. If APIs are missing, verify HTTP, iframe, and browser support.
 
-### Bước 2 — Thử cấp và từ chối quyền
+### Step 2 — Test granting and denying permission
 
-1. Mở chức năng preview.
-2. Khi browser hiện prompt, thử Allow.
-3. Dừng preview và xác nhận indicator camera/microphone tắt.
-4. Reset quyền site trong cài đặt browser.
-5. Thử lại và chọn Block.
-6. Quan sát error name và UI fallback.
+1. Open the preview feature.
+2. When the browser shows the prompt, choose Allow.
+3. Stop the preview and verify the camera/microphone indicator turns off.
+4. Reset site permissions in browser settings.
+5. Try again and choose Block.
+6. Observe the error name and fallback UI.
 
-### Bước 3 — Kiểm tra Permissions Policy
+### Step 3 — Check Permissions Policy
 
-Trong staging, phát:
+In staging, serve:
 
     Permissions-Policy: camera=(), microphone=()
 
-Thử gọi getUserMedia() và xác nhận feature bị chặn.
+Try calling getUserMedia() and confirm the feature is blocked.
 
-Sau đó thử policy chỉ cho phép origin họp và iframe allow tương ứng. Kiểm tra cả parent, child và nested iframe.
+Then test a policy allowing only the meeting origin and matching iframe allow attribute. Check parent, child, and nested iframes.
 
-### Bước 4 — Kiểm tra thiết bị
+### Step 4 — Check devices
 
-1. Gọi enumerateDevices().
-2. Quan sát label trước và sau khi cấp quyền.
-3. Cắm/rút camera hoặc microphone test.
-4. Quan sát devicechange nếu browser hỗ trợ.
-5. Thử chọn deviceId không còn tồn tại và xử lý lỗi.
+1. Call enumerateDevices().
+2. Observe labels before and after granting permission.
+3. Plug/unplug a test camera or microphone.
+4. Observe devicechange if supported by the browser.
+5. Test selecting a non-existent deviceId and handle the error.
 
-### Bước 5 — Kiểm tra vòng đời track
+### Step 5 — Check track lifecycle
 
-1. Xin camera/microphone.
-2. Xác nhận track state và video preview.
-3. Đặt enabled=false và quan sát trạng thái mute.
-4. Gọi stop() và xác nhận capture kết thúc.
-5. Thử rút thiết bị để quan sát ended.
-6. Rời trang/logout và xác nhận ứng dụng dừng mọi track.
+1. Request camera/microphone.
+2. Verify track state and video preview.
+3. Set enabled=false and observe mute behavior.
+4. Call stop() and confirm capture terminates.
+5. Unplug the device to observe ended.
+6. Navigate away/logout and confirm the app stops all tracks.
 
-### Bước 6 — Kiểm tra screen capture riêng
+### Step 6 — Check screen capture separately
 
-1. Bấm nút Share screen trong staging.
-2. Chọn một cửa sổ hoặc tab test.
-3. Dừng chia sẻ từ browser UI.
-4. Xác nhận track ended và ứng dụng cập nhật trạng thái.
-5. Xác nhận quyền camera trước đó không tự động cấp screen capture.
+1. Click Share screen in staging.
+2. Choose a test window or tab.
+3. Stop sharing from browser UI.
+4. Verify track ended fires and the app updates state.
+5. Confirm prior camera permission does not auto-grant screen capture.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Ca kiểm thử | Điều kiện | Kết quả mong đợi |
+| Test case | Condition | Expected result |
 | --- | --- | --- |
-| HTTPS | Secure context hợp lệ | getUserMedia có thể được gọi |
-| HTTP thông thường | Không phải secure context | API không khả dụng hoặc request bị từ chối |
-| User cho phép | Camera/mic khả dụng | Promise resolve với MediaStream |
-| User từ chối | Site permission bị Block | Promise reject, UI hướng dẫn rõ |
-| Policy chặn | camera=() hoặc microphone=() | Feature tương ứng bị browser chặn |
-| Iframe được delegate | Header và allow phù hợp | Frame có thể xin quyền nếu user/browser cho phép |
-| Ancestor chặn | Parent policy deny | Child không thể mở lại feature |
-| Không có thiết bị | Không có camera/mic phù hợp | NotFoundError hoặc lỗi tương ứng |
-| Constraint exact không đáp ứng | Thiết bị không có độ phân giải yêu cầu | OverconstrainedError |
-| Thiết bị bận | OS/browser không mở được thiết bị | NotReadableError hoặc lỗi phù hợp |
-| Permission API không hỗ trợ | query descriptor bị từ chối | Fallback, không làm hỏng luồng capture |
-| Device unplug | Rút thiết bị khi đang capture | Track có thể ended; UI xử lý |
-| Stop track | Gọi track.stop() | Capture của track kết thúc |
-| Logout | User rời ứng dụng | Track dừng, preview bị xóa |
-| Screen capture | User click và chọn nguồn | getDisplayMedia trả stream theo lựa chọn |
-| User dừng share | Dừng từ browser UI | Track ended và UI cập nhật |
+| HTTPS | Valid secure context | getUserMedia can be called |
+| Plain HTTP | Not a secure context | API unavailable or request rejected |
+| User allows | Camera/mic available | Promise resolves with MediaStream |
+| User denies | Site permission set to Block | Promise rejects, UI provides clear guidance |
+| Policy blocks | camera=() or microphone=() | Corresponding feature is blocked by browser |
+| Delegated iframe | Matching header and allow | Frame can request permission if user/browser allows |
+| Ancestor blocks | Parent policy denies | Child cannot re-enable feature |
+| No device | No matching camera/mic | NotFoundError or equivalent error |
+| Exact constraint unmet | Device lacks requested resolution | OverconstrainedError |
+| Device busy | OS/browser cannot open device | NotReadableError or equivalent error |
+| Permissions API unsupported | query descriptor rejected | Fallback gracefully without breaking capture |
+| Device unplug | Unplug device mid-capture | Track may emit ended; UI handles |
+| Stop track | Call track.stop() | Track capture terminates |
+| Logout | User leaves application | Tracks stop, preview cleared |
+| Screen capture | User clicks and picks source | getDisplayMedia returns chosen stream |
+| User stops share | Stopped from browser UI | Track ended fires and UI updates |
 
-## 17. Sai lầm thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ HTTPS tự cấp camera permission | Request vẫn cần browser/user cho phép | Xem secure context là điều kiện, không phải consent |
-| Xin cả audio và video dù chỉ cần một loại | Thu thập dữ liệu vượt mục đích | Chỉ xin track cần thiết |
-| Nghĩ CORS quyết định camera permission | Nhầm hai cơ chế độc lập | Dùng Permissions Policy và browser permission |
-| Chỉ kiểm tra permission lúc mở app | Quyền có thể bị thu hồi trong khi stream chạy | Theo dõi track và xử lý lỗi thiết bị |
-| Dùng Permissions API để tự cấp quyền | query() không hiển thị prompt | Gọi getUserMedia sau hành động phù hợp của người dùng |
-| Nghĩ iframe allow ghi đè policy parent | Ancestor deny vẫn có hiệu lực | Kiểm tra toàn bộ cây iframe |
-| Mở camera cho mọi origin bằng wildcard | Mở rộng bề mặt truy cập thiết bị | Exact allowlist và delegate tối thiểu |
-| Dùng deviceId làm định danh người dùng | Tăng rủi ro fingerprinting | Không dùng deviceId cho nhận dạng |
-| Gỡ srcObject rồi cho rằng camera đã tắt | Track vẫn có thể capture | Gọi stop() trên mọi track |
-| Chỉ đặt track.enabled=false khi kết thúc cuộc gọi | Thiết bị có thể vẫn bị giữ | Stop track khi không còn cần |
-| Không xử lý Promise pending | UI có thể mắc ở trạng thái chờ | Hiển thị trạng thái và xử lý kết quả muộn |
-| Nghĩ quyền camera bao gồm screen share | Mở nhầm phạm vi consent | Dùng getDisplayMedia và prompt riêng |
-| Cho rằng logout tự dừng stream | Capture có thể tiếp tục sau logout | Dừng track và đóng peer connection |
-| Tin XSS không thể gọi media vì cookie HttpOnly | XSS vẫn có thể gọi API trong origin được cấp quyền | Phòng XSS và giới hạn Permissions Policy |
-| Ghi lại cuộc gọi chỉ vì user đã cho camera | Consent capture không đồng nghĩa consent recording | Thông báo và xin đồng ý riêng cho recording |
+| Thinking HTTPS auto-grants camera permission | Requests still require browser/user allowance | Treat secure context as a prerequisite, not consent |
+| Requesting both audio and video when only one is needed | Over-collection beyond purpose | Request only needed tracks |
+| Thinking CORS governs camera permission | Confuses two independent mechanisms | Use Permissions Policy and browser permissions |
+| Checking permission only on app startup | Permission can be revoked while streaming | Monitor tracks and handle device errors |
+| Using Permissions API to request permission | query() does not show a prompt | Call getUserMedia after appropriate user action |
+| Thinking iframe allow overrides parent policy | Ancestor deny still takes precedence | Inspect the full iframe hierarchy |
+| Opening camera to all origins via wildcard | Expands device access attack surface | Exact allowlist and minimal delegation |
+| Using deviceId as user identifier | Increases fingerprinting risk | Never use deviceId for tracking/identification |
+| Clearing srcObject and assuming camera is off | Tracks may still be capturing | Call stop() on all tracks |
+| Setting only track.enabled=false at call end | Hardware may stay locked | Stop tracks when no longer needed |
+| Ignoring pending Promises | UI may get stuck in waiting state | Show waiting UI and clean up late resolutions |
+| Assuming camera permission covers screen share | Overreaches consent scope | Use getDisplayMedia and its separate prompt |
+| Thinking logout automatically stops streams | Capture can continue after logout | Stop tracks and close peer connections |
+| Believing XSS cannot access media due to HttpOnly cookies | XSS can still call APIs in a granted origin | Prevent XSS and restrict Permissions Policy |
+| Recording calls just because user allowed camera | Capture consent does not equal recording consent | Notify and obtain separate consent for recording |
 
-## 18. Câu hỏi củng cố
+## 18. Review questions
 
-**Câu 1.** getUserMedia() dùng để làm gì?
+**Question 1.** What is getUserMedia() used for?
 
-**Giải đáp:** Yêu cầu browser cung cấp MediaStream từ camera và/hoặc microphone theo constraints, sau khi các điều kiện bảo mật và quyền người dùng được đáp ứng.
+**Answer:** Requesting a MediaStream from the browser's camera and/or microphone per constraints after security prerequisites and user permissions are met.
 
-**Câu 2.** HTTPS có nghĩa người dùng đã cho phép camera không?
+**Question 2.** Does HTTPS mean the user has granted camera access?
 
-**Giải đáp:** Không. HTTPS tạo secure context và bảo vệ transport; browser vẫn áp dụng permission và policy.
+**Answer:** No. HTTPS provides a secure context and protects transport; the browser still enforces permissions and policies.
 
-**Câu 3.** Permissions API query camera có hiển thị prompt không?
+**Question 3.** Does Permissions API querying camera display a prompt?
 
-**Giải đáp:** Không. query() chỉ đọc trạng thái browser hỗ trợ; getUserMedia() mới thực hiện yêu cầu capture và có thể kích hoạt prompt.
+**Answer:** No. query() only reads browser-supported permission state; getUserMedia() initiates the capture request and may trigger a prompt.
 
-**Câu 4.** CORS có quyết định trang được dùng microphone không?
+**Question 4.** Does CORS decide whether a page can use the microphone?
 
-**Giải đáp:** Không. CORS kiểm soát việc đọc response mạng cross-origin; media permission do browser, Permissions Policy và user consent quyết định.
+**Answer:** No. CORS governs reading cross-origin network responses; media permission is decided by the browser, Permissions Policy, and user consent.
 
-**Câu 5.** track.enabled=false khác track.stop() thế nào?
+**Question 5.** How does track.enabled=false differ from track.stop()?
 
-**Giải đáp:** enabled=false tạm tắt dữ liệu track nhưng track có thể vẫn giữ nguồn capture. stop() kết thúc track.
+**Answer:** enabled=false temporarily mutes track data while the track may retain the capture source. stop() ends the track.
 
-**Câu 6.** iframe có thể tự mở camera nếu parent đã chặn camera không?
+**Question 6.** Can an iframe enable the camera if its parent blocked it?
 
-**Giải đáp:** Không. Policy của ancestor là giới hạn; allow ở child không thể nới rộng quyền đã bị chặn.
+**Answer:** No. Ancestor policies act as an upper bound; allow on a child cannot widen blocked features.
 
-**Câu 7.** getDisplayMedia() có dùng quyền camera đã cấp không?
+**Question 7.** Does getDisplayMedia() reuse granted camera permissions?
 
-**Giải đáp:** Không. Screen capture có API và luồng chọn nguồn riêng, thường yêu cầu user activation và prompt chọn nguồn.
+**Answer:** No. Screen capture has its own API and source-selection flow, typically requiring user activation and a source picker prompt.
 
-**Câu 8.** Vì sao XSS nguy hiểm với media permission?
+**Question 8.** Why is XSS dangerous for media permissions?
 
-**Giải đáp:** Script chạy cùng origin có thể gọi API trong phạm vi quyền hiện có, đọc stream và gửi dữ liệu đi. HttpOnly cookie không ngăn hành vi đó.
+**Answer:** Same-origin scripts can call APIs within existing permissions, read streams, and exfiltrate data. HttpOnly cookies do not prevent this behavior.
 
-## 19. Tổng kết
+## 19. Summary
 
-Media permission là cơ chế browser kiểm soát việc website truy cập camera và microphone. getUserMedia() chỉ hoạt động trong secure context và phải đáp ứng Permissions Policy, quyền người dùng cùng điều kiện thiết bị. Permissions API có thể cung cấp trạng thái khi được hỗ trợ nhưng không tự xin hoặc cấp quyền.
+Media permission is the browser mechanism controlling website access to the camera and microphone. getUserMedia() works only in a secure context and must satisfy Permissions Policy, user permissions, and hardware readiness. The Permissions API can report state where supported, but does not request or grant permissions.
 
-Hãy chỉ xin đúng loại media cần thiết, giải thích mục đích trước khi gọi API, xử lý các lỗi theo ngữ cảnh và quản lý MediaStreamTrack rõ ràng. Khi kết thúc preview, cuộc gọi hoặc logout, dừng mọi track và đóng kết nối liên quan. Với iframe, dùng Permissions-Policy và allow theo exact origin; frame con không thể mở lại feature mà ancestor đã chặn.
+Request only needed media types, explain the purpose before calling APIs, handle errors contextually, and manage the MediaStreamTrack lifecycle explicitly. When ending a preview, call, or logout, stop all tracks and close related connections. For iframes, use Permissions-Policy and allow with exact origins; child frames cannot re-enable features blocked by an ancestor.
 
-Screen capture qua getDisplayMedia() là luồng riêng, cần thao tác và lựa chọn của người dùng. Quyền capture không đồng nghĩa với quyền ghi lại hoặc chia sẻ dữ liệu. XSS vẫn có thể lợi dụng media permission đã cấp, vì vậy cần bảo vệ script, giảm third-party code, giới hạn iframe và hiển thị trạng thái capture minh bạch.
+Screen capture via getDisplayMedia() is a separate flow requiring user interaction and source selection. Capture permission does not imply consent to record or share data. XSS can still exploit granted media permissions, so protect scripts, limit third-party code, restrict iframes, and display capture state transparently.
 
-## Tài liệu tham khảo
+## References
 
-1. [W3C — Media Capture and Streams](https://www.w3.org/TR/mediacapture-streams/): getUserMedia, MediaStream, MediaStreamTrack và constraints.
-2. [MDN — MediaDevices.getUserMedia()](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia): secure context, permission và lỗi thường gặp.
-3. [MDN — MediaDevices.enumerateDevices()](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/enumerateDevices): liệt kê thiết bị và giới hạn privacy.
-4. [MDN — MediaStreamTrack](https://developer.mozilla.org/en-US/docs/Web/API/MediaStreamTrack): trạng thái, enabled, stop và ended.
-5. [MDN — Permissions API](https://developer.mozilla.org/en-US/docs/Web/API/Permissions_API): query và theo dõi trạng thái quyền.
-6. [MDN — MediaDevices.getDisplayMedia()](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia): screen capture và lựa chọn của người dùng.
-7. [MDN — Permissions Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy): giới hạn camera/microphone và iframe delegation.
+1. [W3C — Media Capture and Streams](https://www.w3.org/TR/mediacapture-streams/): getUserMedia, MediaStream, MediaStreamTrack, and constraints.
+2. [MDN — MediaDevices.getUserMedia()](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia): secure context, permissions, and common errors.
+3. [MDN — MediaDevices.enumerateDevices()](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/enumerateDevices): enumerating devices and privacy limits.
+4. [MDN — MediaStreamTrack](https://developer.mozilla.org/en-US/docs/Web/API/MediaStreamTrack): state, enabled, stop, and ended.
+5. [MDN — Permissions API](https://developer.mozilla.org/en-US/docs/Web/API/Permissions_API): querying and monitoring permission states.
+6. [MDN — MediaDevices.getDisplayMedia()](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia): screen capture and user selection.
+7. [MDN — Permissions Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy): restricting camera/microphone and iframe delegation.

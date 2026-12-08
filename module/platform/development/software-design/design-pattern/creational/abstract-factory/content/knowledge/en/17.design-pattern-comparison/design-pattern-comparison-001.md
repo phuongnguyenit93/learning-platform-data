@@ -1,69 +1,69 @@
-# Abstract Factory và Factory Method: mục tiêu, cấu trúc và phạm vi tạo đối tượng
+# Abstract Factory vs. Factory Method: Goals, Structure, and Object Creation Scope
 
-> **Chương:** So sánh mẫu thiết kế  
-> **Học phần:** Học về Abstract Factory trong Design Pattern (mã module: `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY`).  
-> **Trọng tâm:** Phân biệt hai mẫu thiết kế khởi tạo (*creational patterns*) của GoF theo **vấn đề cần giải quyết**, **cách các thành phần cộng tác** và **phạm vi quyết định tạo đối tượng**.
+> **Chapter:** Design Pattern Comparison  
+> **Module:** Learning Abstract Factory in Design Patterns (module code: `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY`).  
+> **Focus:** Distinguish these two GoF *creational patterns* by **the problem to solve**, **how participants collaborate**, and **the scope of object-creation decisions**.
 
-## 1. Vì sao hai mẫu này thường bị nhầm?
+## 1. Why Are These Two Patterns Often Confused?
 
-Cả **Factory Method** và **Abstract Factory** đều giúp mã sử dụng đối tượng giảm phụ thuộc vào các lớp cụ thể. Trong cả hai mẫu, mã sử dụng có thể gọi một phương thức tên `createButton()` mà không trực tiếp gọi `new WindowsButton()` hoặc `new MacButton()`.
+Both **Factory Method** and **Abstract Factory** help client code reduce its dependency on concrete classes. In both patterns, calling code may invoke a method named `createButton()` without directly calling `new WindowsButton()` or `new MacButton()`.
 
-Tuy nhiên, **chỉ nhìn tên phương thức không đủ để xác định mẫu thiết kế**. Cần trả lời:
+However, **merely looking at a method name is not enough to identify the design pattern**. You need to answer:
 
-- **Factory Method:** *Một quy trình có bước cần tạo đối tượng; lớp con được quyền quyết định biến thể sản phẩm nào sẽ được tạo ở bước đó.* Quy trình dùng đối tượng vẫn do lớp cơ sở tổ chức.
-- **Abstract Factory:** *Một hệ thống cần một bộ sản phẩm có liên quan hoặc tương thích với nhau; mã sử dụng chọn một factory đại diện cho cả họ, rồi yêu cầu factory đó tạo các loại sản phẩm cần thiết.*
+- **Factory Method:** *A workflow has a step that needs to create an object; subclasses are given the authority to decide which product variant is created at that step.* The workflow that uses the object is still organized by the base class.
+- **Abstract Factory:** *A system needs a suite of related or mutually compatible products; calling code selects a factory representing an entire family and asks that factory to create the required product types.*
 
-Chẳng hạn, màn hình của ứng dụng desktop cần một `Button`. Nếu một lớp `Dialog` có quy trình `show()` cố định nhưng cho phép các lớp con lựa chọn Button để hiển thị, đó là tình huống điển hình của **Factory Method**. Nếu màn hình cần cả `Button`, `Checkbox` và sau này là `TextField` cùng phong cách Windows hoặc macOS, đó là tình huống điển hình của **Abstract Factory**.
+For example, a desktop application screen needs a `Button`. If a `Dialog` class has a fixed `show()` workflow while allowing subclasses to choose the Button to display, that is a classic **Factory Method** scenario. If a screen needs a `Button`, a `Checkbox`, and later a `TextField` all in the Windows or macOS style, that is a classic **Abstract Factory** scenario.
 
-## 2. Bảng so sánh theo ba khía cạnh trọng tâm
+## 2. Comparison Table Across Three Core Dimensions
 
-| Tiêu chí | Factory Method | Abstract Factory |
+| Criterion | Factory Method | Abstract Factory |
 | --- | --- | --- |
-| **Mục tiêu chính** | Để lớp con quyết định lớp sản phẩm cụ thể được khởi tạo tại một bước của quy trình | Tạo **cả họ** đối tượng liên quan/tương thích mà không buộc client phụ thuộc vào lớp cụ thể |
-| **Đơn vị biến thiên** | Cách tạo một sản phẩm tại một *điểm mở rộng* của `Creator` | Một **họ sản phẩm** gồm nhiều loại sản phẩm |
-| **Cấu trúc chủ đạo** | `Creator` khai báo factory method; `ConcreteCreator` ghi đè; `Product` là hợp đồng chung | `AbstractFactory` khai báo nhiều thao tác tạo; mỗi `ConcreteFactory` cung cấp các biến thể cùng họ của những `AbstractProduct` |
-| **Cách mở rộng thường gặp** | Kế thừa và ghi đè phương thức | Truyền/thay thế một đối tượng factory qua composition (cấu thành) |
-| **Mã sử dụng phụ thuộc vào** | Giao diện/lớp cơ sở `Creator` và `Product` | `AbstractFactory` và các giao diện `AbstractProduct` |
-| **Phạm vi điều phối** | Quy trình của một creator cần tạo sản phẩm phù hợp ở một thời điểm | Một client hoặc phân hệ cần phối hợp nhiều loại sản phẩm thuộc cùng họ |
-| **Điểm mạnh nổi bật** | Giữ ổn định quy trình dùng sản phẩm, cho phép thay cách tạo qua subclass | Giữ các sản phẩm cùng họ nhất quán và đổi cả họ ở một điểm cấu hình |
-| **Đánh đổi chính** | Tăng số lớp creator khi có thêm nhiều biến thể; gắn mở rộng với kế thừa | Thêm một *loại sản phẩm* thường phải sửa giao diện factory và mọi concrete factory |
+| **Primary goal** | Let subclasses decide which concrete product class is instantiated at one step of a workflow | Create **an entire family** of related/compatible objects without forcing clients to depend on concrete classes |
+| **Unit of variation** | How one product is created at an *extension point* of `Creator` | A **product family** consisting of multiple product types |
+| **Dominant structure** | `Creator` declares a factory method; `ConcreteCreator` overrides it; `Product` is the shared contract | `AbstractFactory` declares multiple creation operations; each `ConcreteFactory` provides same-family variants of the `AbstractProduct`s |
+| **Common extension mechanism** | Inheritance and method overriding | Passing/swapping a factory object via composition |
+| **Calling code depends on** | Base `Creator` interface/class and `Product` | `AbstractFactory` and `AbstractProduct` interfaces |
+| **Coordination scope** | A single creator's workflow that needs a suitable product at a given point | A client or subsystem that needs to coordinate multiple product types belonging to the same family |
+| **Key strength** | Keeps the product-using workflow stable while allowing creation to vary via subclasses | Keeps same-family products consistent and swaps the entire family at a single configuration point |
+| **Key trade-off** | Increases the number of creator classes as more variants are added; ties extension to inheritance | Adding a new *product type* typically requires updating the factory interface and every concrete factory |
 
-Đây là hai mẫu có **trọng tâm khác nhau**, chứ không phải hai cách đặt tên cho cùng một phương thức. Một hệ thống có thể sử dụng cả hai.
+These are two patterns with **different focuses**, rather than two names for the same method. A single system can use both.
 
-## 3. Factory Method: lớp con chọn sản phẩm cho một quy trình
+## 3. Factory Method: Subclasses Choose a Product for a Workflow
 
-### 3.1. Vấn đề và mục tiêu
+### 3.1. Problem and Goal
 
-Giả sử ứng dụng có lớp `Dialog` với quy trình hiển thị chung: tạo Button, đặt Button lên giao diện, rồi xử lý tương tác. Quy trình này áp dụng cho nhiều hệ điều hành, nhưng Button cụ thể khác nhau theo nền tảng.
+Suppose an application has a `Dialog` class with a shared display workflow: create a Button, place the Button on the UI, and handle interaction. This workflow applies across operating systems, but the concrete Button differs by platform.
 
-Nếu `Dialog.show()` tự viết `new WindowsButton()` thì quy trình bị gắn với Windows. Nếu viết `if` cho mọi nền tảng ngay trong `show()`, lớp cơ sở cần sửa mỗi khi có biến thể mới.
+If `Dialog.show()` hardcodes `new WindowsButton()`, the workflow becomes tied to Windows. If `show()` contains `if` branches for every platform, the base class must be modified whenever a new variant is introduced.
 
-Factory Method giải quyết bằng cách chuyển **quyết định tạo Button** sang một phương thức mà các lớp con có thể ghi đè. `Dialog` điều khiển *khi nào và vì sao* cần Button; `WindowsDialog` và `MacDialog` quyết định *Button nào* được tạo.
+Factory Method solves this by moving the **Button-creation decision** into a method that subclasses can override. `Dialog` controls *when and why* a Button is needed; `WindowsDialog` and `MacDialog` decide *which Button* is created.
 
-### 3.2. Các vai trò trong cấu trúc
+### 3.2. Structural Roles
 
-| Vai trò | Ví dụ |
+| Role | Example |
 | --- | --- |
-| `Product` | Giao diện `Button` |
+| `Product` | `Button` interface |
 | `ConcreteProduct` | `WindowsButton`, `MacButton` |
-| `Creator` | Lớp cơ sở `Dialog` khai báo `createButton()` và chứa `show()` |
-| `ConcreteCreator` | `WindowsDialog`, `MacDialog` ghi đè `createButton()` |
+| `Creator` | Base class `Dialog` declaring `createButton()` and containing `show()` |
+| `ConcreteCreator` | `WindowsDialog`, `MacDialog` overriding `createButton()` |
 
 ~~~mermaid
 flowchart TB
-    Caller["Mã gọi"] --> Creator["Dialog: show()"]
+    Caller["Calling code"] --> Creator["Dialog: show()"]
     Creator --> Method["createButton(): Button"]
-    WinCreator["WindowsDialog"] -. "ghi đè" .-> Method
-    MacCreator["MacDialog"] -. "ghi đè" .-> Method
+    WinCreator["WindowsDialog"] -. "overrides" .-> Method
+    MacCreator["MacDialog"] -. "overrides" .-> Method
     WinCreator --> WinButton["WindowsButton"]
     MacCreator --> MacButton["MacButton"]
 ~~~
 
-Mũi tên đứt nét biểu diễn việc lớp con cung cấp cách triển khai cho factory method. Khi `show()` gọi `createButton()` trên đối tượng `WindowsDialog`, cơ chế đa hình sẽ dùng phương thức được ghi đè của `WindowsDialog`.
+Dashed arrows represent subclasses providing implementations for the factory method. When `show()` calls `createButton()` on a `WindowsDialog` instance, polymorphism invokes the overridden method on `WindowsDialog`.
 
-### 3.3. Ví dụ Java có thể chạy độc lập
+### 3.3. Standalone Runnable Java Example
 
-Lưu đoạn sau thành `FactoryMethodDemo.java`:
+Save the following as `FactoryMethodDemo.java`:
 
 ~~~java
 public class FactoryMethodDemo {
@@ -85,7 +85,7 @@ public class FactoryMethodDemo {
         }
     }
 
-    // Creator: tổ chức quy trình; không biết lớp Button cụ thể.
+    // Creator: organizes the workflow; unaware of the concrete Button class.
     static abstract class Dialog {
         public final void show() {
             Button button = createButton();  // Factory Method
@@ -95,7 +95,7 @@ public class FactoryMethodDemo {
         protected abstract Button createButton();
     }
 
-    // ConcreteCreator của Windows.
+    // Windows ConcreteCreator.
     static final class WindowsDialog extends Dialog {
         @Override
         protected Button createButton() {
@@ -103,7 +103,7 @@ public class FactoryMethodDemo {
         }
     }
 
-    // ConcreteCreator của macOS.
+    // macOS ConcreteCreator.
     static final class MacDialog extends Dialog {
         @Override
         protected Button createButton() {
@@ -122,7 +122,7 @@ public class FactoryMethodDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac FactoryMethodDemo.java
@@ -133,53 +133,53 @@ java FactoryMethodDemo mac
 # Dialog shows macOS Button
 ~~~
 
-**Điểm cần quan sát:** `Dialog.show()` là quy trình chung; `createButton()` là điểm có thể thay đổi. Lớp con quyết định loại Button mà quy trình sẽ sử dụng. Việc `main()` lựa chọn một `ConcreteCreator` không làm mất ý nghĩa của Factory Method: quyết định lớp sản phẩm cụ thể vẫn được ủy quyền cho phương thức ghi đè trong creator.
+**Key observation:** `Dialog.show()` is the shared workflow; `createButton()` is the point of variation. Subclasses decide which Button type the workflow will use. The fact that `main()` picks a `ConcreteCreator` does not diminish Factory Method: the decision of the concrete product class is still delegated to the overridden method in the creator.
 
-Đoạn mã dùng `render()` trả về chuỗi để minh họa; một thư viện UI thực tế có thể vẽ nút lên màn hình hoặc trả về một đối tượng widget.
+The snippet uses `render()` returning a string for illustration; a real UI library would draw the button on screen or return a widget object.
 
-## 4. Abstract Factory: chọn một họ sản phẩm tương thích
+## 4. Abstract Factory: Selecting a Compatible Product Family
 
-### 4.1. Vấn đề và mục tiêu
+### 4.1. Problem and Goal
 
-Giờ giả sử `LoginScreen` luôn cần **hai loại sản phẩm**: Button để đăng nhập và Checkbox để ghi nhớ tài khoản. Nếu đang dùng giao diện Windows, cả hai phải là bản Windows; nếu đang dùng giao diện macOS, cả hai phải là bản macOS.
+Now suppose `LoginScreen` always needs **two product types**: a Button for signing in and a Checkbox for remembering the account. Under the Windows look and feel, both must be Windows variants; under macOS, both must be macOS variants.
 
-Các tổ hợp kỳ vọng:
+Expected combinations:
 
-| Họ được chọn | Button | Checkbox |
+| Selected family | Button | Checkbox |
 | --- | --- | --- |
 | Windows | `WindowsButton` | `WindowsCheckbox` |
 | macOS | `MacButton` | `MacCheckbox` |
 
-Mục tiêu không còn giới hạn ở điểm tạo Button trong một quy trình. Ta cần một **hợp đồng cung cấp đồng bộ các sản phẩm** của một họ, để client không tự quyết định lớp cụ thể cho từng thành phần.
+The goal is no longer limited to a Button-creation step inside a workflow. We need a **contract that supplies products of a family consistently together**, so the client does not decide the concrete class for each component individually.
 
-### 4.2. Các vai trò trong cấu trúc
+### 4.2. Structural Roles
 
-| Vai trò | Ví dụ |
+| Role | Example |
 | --- | --- |
 | `AbstractProductA`, `AbstractProductB` | `Button`, `Checkbox` |
 | `ConcreteProduct` | `WindowsButton`, `WindowsCheckbox`, `MacButton`, `MacCheckbox` |
-| `AbstractFactory` | `WidgetFactory` khai báo `createButton()` và `createCheckbox()` |
+| `AbstractFactory` | `WidgetFactory` declaring `createButton()` and `createCheckbox()` |
 | `ConcreteFactory` | `WindowsWidgetFactory`, `MacWidgetFactory` |
-| Client | `LoginScreen` được cấp một `WidgetFactory` |
+| Client | `LoginScreen` supplied with a `WidgetFactory` |
 
 ~~~mermaid
 flowchart TB
     Client["LoginScreen"] --> AF["WidgetFactory"]
     AF --> TypeA["createButton(): Button"]
     AF --> TypeB["createCheckbox(): Checkbox"]
-    W["WindowsWidgetFactory"] -. "triển khai" .-> AF
-    M["MacWidgetFactory"] -. "triển khai" .-> AF
+    W["WindowsWidgetFactory"] -. "implements" .-> AF
+    M["MacWidgetFactory"] -. "implements" .-> AF
     W --> WB["WindowsButton"]
     W --> WC["WindowsCheckbox"]
     M --> MB["MacButton"]
     M --> MC["MacCheckbox"]
 ~~~
 
-**Mỗi concrete factory đại diện cho một hàng trong ma trận họ sản phẩm.** Client chỉ nhận một đối tượng `WidgetFactory`. Hai thao tác `createButton()` và `createCheckbox()` trên factory đó trả về các biến thể thuộc cùng họ.
+**Each concrete factory represents one row in the product-family matrix.** The client receives only a `WidgetFactory` object. Calling `createButton()` and `createCheckbox()` on that factory returns variants from the same family.
 
-### 4.3. Ví dụ Java có thể chạy độc lập
+### 4.3. Standalone Runnable Java Example
 
-Lưu đoạn sau thành `AbstractFactoryDemo.java`:
+Save the following as `AbstractFactoryDemo.java`:
 
 ~~~java
 public class AbstractFactoryDemo {
@@ -219,7 +219,7 @@ public class AbstractFactoryDemo {
         }
     }
 
-    // AbstractFactory: mô tả các loại sản phẩm trong một họ.
+    // AbstractFactory: describes the product types in a family.
     interface WidgetFactory {
         Button createButton();
         Checkbox createCheckbox();
@@ -249,7 +249,7 @@ public class AbstractFactoryDemo {
         }
     }
 
-    // Client biết các giao diện chung, không biết lớp widget cụ thể.
+    // Client knows shared interfaces, not concrete widget classes.
     static final class LoginScreen {
         private final Button loginButton;
         private final Checkbox rememberMe;
@@ -276,7 +276,7 @@ public class AbstractFactoryDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac AbstractFactoryDemo.java
@@ -289,29 +289,29 @@ java AbstractFactoryDemo mac
 # macOS Checkbox
 ~~~
 
-**Điểm cần quan sát:** `LoginScreen` được truyền **một factory** rồi yêu cầu cả Button và Checkbox từ factory đó. Khi đổi từ `WindowsWidgetFactory` sang `MacWidgetFactory`, toàn bộ họ thành phần thay đổi cùng nhau mà không cần sửa code `LoginScreen`.
+**Key observation:** `LoginScreen` is passed **one factory** and requests both Button and Checkbox from that factory. Switching from `WindowsWidgetFactory` to `MacWidgetFactory` changes the entire component family together without modifying `LoginScreen` code.
 
-Abstract Factory **giúp duy trì** tính tương thích theo họ nhưng không tự động ngăn mọi cách dùng sai. Nếu client cố tình lấy Button từ factory Windows và Checkbox từ factory macOS, nó vẫn có thể trộn họ. Cách thiết kế thông thường là chọn một factory ở điểm khởi tạo ứng dụng (*composition root*) rồi cấp chính factory ấy cho toàn bộ màn hình hoặc phân hệ tương ứng.
+Abstract Factory **helps maintain** family compatibility, though it does not automatically prevent all misuse. If a client deliberately takes a Button from the Windows factory and a Checkbox from the macOS factory, it can still mix families. The standard design approach is to select one factory at application startup (*composition root*) and supply that same factory to the corresponding screen or subsystem.
 
-## 5. So sánh cấu trúc: kế thừa creator và cấu thành với factory
+## 5. Structural Comparison: Creator Inheritance vs. Factory Composition
 
-### Factory Method: thuật toán của creator chứa điểm mở rộng
+### Factory Method: Creator's Algorithm Contains an Extension Point
 
 ~~~text
-WindowsDialog ──kế thừa──> Dialog
-                            ├─ show()                 [quy trình dùng Button]
-                            └─ createButton(): Button [điểm mở rộng]
+WindowsDialog ──inherits──> Dialog
+                            ├─ show()                 [workflow using Button]
+                            └─ createButton(): Button [extension point]
 
 WindowsDialog.createButton() ──> WindowsButton
 MacDialog.createButton()     ──> MacButton
 ~~~
 
-Quan hệ kế thừa quan trọng vì **creator có thể gọi một factory method được lớp con ghi đè**. Quy trình ở lớp cơ sở không phải biết chi tiết cách khởi tạo sản phẩm.
+Inheritance matters because **the creator can call a factory method overridden by subclasses**. The workflow in the base class does not need to know instantiation details.
 
-### Abstract Factory: client nhận đối tượng factory
+### Abstract Factory: Client Receives a Factory Object
 
 ~~~text
-LoginScreen ──được cấp──> WidgetFactory
+LoginScreen ──receives──> WidgetFactory
                             ├─ createButton(): Button
                             └─ createCheckbox(): Checkbox
 
@@ -319,45 +319,45 @@ WindowsWidgetFactory ──> WindowsButton  + WindowsCheckbox
 MacWidgetFactory     ──> MacButton      + MacCheckbox
 ~~~
 
-Quan hệ quan trọng ở phía client là **cấu thành/cộng tác với một factory trừu tượng**. Bản thân các factory cụ thể có thể triển khai một interface, kế thừa lớp trừu tượng hoặc được cấu hình bằng cơ chế khác. Bởi vậy, không nên kết luận rằng Abstract Factory “không dùng kế thừa”; điểm phân biệt là **nhiệm vụ cung cấp một họ sản phẩm**.
+The important relationship on the client side is **composition/collaboration with an abstract factory**. Concrete factories themselves may implement an interface, inherit from an abstract class, or be configured through another mechanism. Therefore, you should not conclude that Abstract Factory "does not use inheritance"; the distinguishing trait is the **responsibility for supplying a product family**.
 
-### Cùng tên phương thức nhưng vai trò khác nhau
+### Same Method Name, Different Roles
 
-Trong cả hai ví dụ đều có `createButton()`:
+Both examples include `createButton()`:
 
-- Ở **Factory Method**, đó là bước có thể ghi đè nằm trong cấu trúc `Dialog`; `show()` của creator gọi phương thức để hoàn thành quy trình.
-- Ở **Abstract Factory**, đó là **một trong nhiều thao tác tạo sản phẩm** được gom trong `WidgetFactory`; client gọi những thao tác trên cùng factory để lấy các sản phẩm tương thích.
+- In **Factory Method**, it is an overridable step within the `Dialog` hierarchy; the creator's `show()` calls the method to complete its workflow.
+- In **Abstract Factory**, it is **one of several product-creation operations** grouped inside `WidgetFactory`; the client calls those operations on the same factory to obtain compatible products.
 
-Vì vậy, **một phương thức tên `create...` không mặc nhiên là mẫu Factory Method**. Mẫu thiết kế được nhận diện bằng các vai trò và quan hệ trong toàn bộ giải pháp, không phải bằng tên API.
+Thus, **a method named `create...` is not automatically the Factory Method pattern**. A design pattern is identified by the roles and relationships across the whole solution, not by API naming alone.
 
-## 6. So sánh phạm vi tạo đối tượng và khả năng mở rộng
+## 6. Comparing Creation Scope and Extensibility
 
-Hãy xem ma trận biến thể của UI:
+Consider the UI variant matrix:
 
-| Họ / loại sản phẩm | Button | Checkbox | TextField (nếu bổ sung) |
+| Family / product type | Button | Checkbox | TextField (if added) |
 | --- | --- | --- | --- |
 | Windows | WindowsButton | WindowsCheckbox | WindowsTextField |
 | macOS | MacButton | MacCheckbox | MacTextField |
-| Linux (nếu bổ sung) | LinuxButton | LinuxCheckbox | LinuxTextField |
+| Linux (if added) | LinuxButton | LinuxCheckbox | LinuxTextField |
 
-Trong **Abstract Factory**, mỗi factory thường đại diện cho **một hàng** (họ Windows/macOS/Linux); các phương thức của factory đại diện cho **các cột** (loại Button/Checkbox/TextField). Trong ví dụ **Factory Method**, điểm mở rộng `Dialog.createButton()` chỉ quyết định một ô trong cột Button của quy trình `Dialog`. Đây là phép hình dung hữu ích, không phải giới hạn bắt buộc rằng một creator tuyệt đối chỉ được khai báo một factory method.
+In **Abstract Factory**, each factory typically represents **one row** (Windows/macOS/Linux family); factory methods represent **columns** (Button/Checkbox/TextField types). In the **Factory Method** example, the extension point `Dialog.createButton()` only determines one cell in the Button column for the `Dialog` workflow. This is a helpful mental model, not a strict rule saying a creator can only ever declare one factory method.
 
-| Tác động của yêu cầu thay đổi | Factory Method | Abstract Factory |
+| Impact of a change request | Factory Method | Abstract Factory |
 | --- | --- | --- |
-| Thêm một biến thể Button cho `Dialog` | Có thể thêm `ConcreteProduct` và `ConcreteCreator` tương ứng; quy trình `Dialog.show()` không đổi | Nếu có họ UI mới, thêm factory cụ thể và các sản phẩm tương ứng trong họ |
-| Thêm cả họ Linux (Button + Checkbox) | Nếu nhiều creator độc lập, phải tổ chức các quy tắc lựa chọn của chúng để bảo đảm cùng Linux | Thêm `LinuxWidgetFactory` với các phương thức trả về sản phẩm Linux; cấu hình chọn factory cần hỗ trợ Linux |
-| Thêm loại sản phẩm mới `TextField` | Nếu cần một quy trình tạo TextField, có thể phải bổ sung factory method hoặc một hệ creator riêng; không có sẵn hợp đồng cho cả họ | Thêm `createTextField()` vào `WidgetFactory` và triển khai trong **mọi** concrete factory |
-| Thay cách dựng một sản phẩm | Ghi đè/cập nhật factory method tại creator tương ứng | Cập nhật thao tác tạo sản phẩm của concrete factory liên quan |
-| Thay toàn bộ phong cách UI trong một phân hệ | Cần cơ chế chọn các creator phù hợp nếu có nhiều loại sản phẩm | Cấp factory của họ mới cho client hoặc phân hệ |
+| Add a Button variant for `Dialog` | Can add a `ConcreteProduct` and corresponding `ConcreteCreator`; `Dialog.show()` workflow stays unchanged | If there is a new UI family, add a concrete factory and the corresponding products in that family |
+| Add the entire Linux family (Button + Checkbox) | If multiple creators are independent, their selection rules must be coordinated to guarantee Linux consistently | Add `LinuxWidgetFactory` with methods returning Linux products; factory-selection configuration must support Linux |
+| Add a new product type `TextField` | If a TextField-creation workflow is needed, may need another factory method or a separate creator hierarchy; no built-in whole-family contract | Add `createTextField()` to `WidgetFactory` and implement it in **every** concrete factory |
+| Change how a single product is built | Override/update the factory method in the corresponding creator | Update the product-creation operation on the relevant concrete factory |
+| Change the entire UI style in a subsystem | Requires a mechanism to choose matching creators if multiple product types exist | Supply the new family's factory to the client or subsystem |
 
-Hai nhận xét quan trọng:
+Two important observations:
 
-1. **Factory Method không bị giới hạn cứng ở “một lớp sản phẩm duy nhất”.** Một creator có thể khai báo nhiều factory methods, và nhiều creator có thể phối hợp. Điểm cốt lõi vẫn là lớp con quyết định việc tạo sản phẩm tại những điểm mở rộng của creator.
-2. **Abstract Factory không khiến việc mở rộng mọi chiều đều dễ.** Nó thuận tiện khi thêm *họ sản phẩm* mới tuân theo hợp đồng đã có, nhưng có chi phí cao hơn khi thêm một *loại sản phẩm* mới vào hợp đồng chung vì mọi concrete factory đều phải cập nhật.
+1. **Factory Method is not rigidly limited to "a single product class".** A creator may declare multiple factory methods, and multiple creators may collaborate. The core point remains that subclasses decide product creation at extension points of the creator.
+2. **Abstract Factory does not make extension easy in every direction.** It is convenient when adding a new *product family* that follows the existing contract, but carries higher cost when adding a new *product type* to the shared contract because every concrete factory must be updated.
 
-## 7. Hai mẫu có thể kết hợp như thế nào?
+## 7. How Can the Two Patterns Work Together?
 
-Trong thiết kế kinh điển, **Abstract Factory thường có thể được triển khai bằng Factory Methods**: một lớp factory trừu tượng khai báo các thao tác tạo sản phẩm và các factory con ghi đè chúng.
+In classic design, **Abstract Factory can often be implemented using Factory Methods**: an abstract factory class declares product-creation operations and concrete subclass factories override them.
 
 ~~~java
 abstract class WidgetFactory {
@@ -378,75 +378,75 @@ final class WindowsWidgetFactory extends WidgetFactory {
 }
 ~~~
 
-*Giả sử* các giao diện `Button`, `Checkbox` và các lớp sản phẩm cụ thể đã được khai báo như ở ví dụ trước. Ở đây, các phương thức tạo được triển khai bằng cách ghi đè trong lớp con; đồng thời, toàn bộ lớp `WidgetFactory` đại diện cho **hợp đồng tạo một họ sản phẩm**.
+*Assume* the `Button` and `Checkbox` interfaces and concrete product classes have already been declared as in the previous example. Here, the creation methods are implemented via subclass overriding; at the same time, the overall `WidgetFactory` class represents **the contract for creating a product family**.
 
-Điều này không có nghĩa hai mẫu là một:
+This does not mean the two patterns are the same:
 
-- **Abstract Factory** mô tả *bộ khả năng tạo nhiều sản phẩm liên quan* mà client cần.
-- **Factory Method** mô tả *một kỹ thuật phân quyền quyết định khởi tạo cho lớp con*.
+- **Abstract Factory** describes the *set of capabilities to create multiple related products* needed by a client.
+- **Factory Method** describes *a technique for delegating instantiation decisions to subclasses*.
 
-Một Abstract Factory khác cũng có thể dùng **composition**, registry, prototype hoặc các constructor được ủy quyền để tạo sản phẩm. Kế thừa và ghi đè factory method là một cách triển khai phổ biến, nhưng không phải là điều kiện duy nhất để có Abstract Factory.
+Another Abstract Factory can also use **composition**, a registry, prototypes, or delegated constructors to create products. Inheritance and overriding factory methods is a common implementation technique, not the sole requirement for having an Abstract Factory.
 
-## 8. Hướng dẫn lựa chọn mẫu theo tình huống
+## 8. Situational Pattern Selection Guide
 
-### Chọn Factory Method khi
+### Choose Factory Method When
 
-- Có **một quy trình hoặc hành vi chung** cần tạo đối tượng ở một bước nhất định.
-- Cần cho phép các lớp con lựa chọn biến thể sản phẩm được tạo tại bước đó.
-- Việc thay đổi sản phẩm không nhất thiết đòi hỏi đồng bộ nhiều loại sản phẩm thuộc cùng một họ.
+- There is **a shared workflow or behavior** that needs to create an object at a specific step.
+- Subclasses need to choose which product variant is created at that step.
+- Changing the product does not necessarily require synchronizing multiple product types belonging to the same family.
 
-**Ví dụ:** `Dialog.show()` luôn thực hiện cùng một quy trình, còn `WindowsDialog` và `MacDialog` quyết định Button cụ thể.
+**Example:** `Dialog.show()` always executes the same workflow, while `WindowsDialog` and `MacDialog` decide the concrete Button.
 
-### Chọn Abstract Factory khi
+### Choose Abstract Factory When
 
-- Có **từ hai loại sản phẩm trở lên** cần cung cấp theo **những họ nhất quán**.
-- Mã client cần đổi cả họ sản phẩm khi cấu hình môi trường, nền tảng hoặc chủ đề thay đổi.
-- Việc trộn các sản phẩm từ các họ khác nhau gây lỗi thiết kế, hành vi hoặc trải nghiệm.
+- There are **two or more product types** that must be provided in **consistent families**.
+- Client code needs to swap the whole product family when environment, platform, or theme configuration changes.
+- Mixing products from different families causes design, behavioral, or UX bugs.
 
-**Ví dụ:** `LoginScreen` cần đồng thời `WindowsButton` + `WindowsCheckbox` hoặc `MacButton` + `MacCheckbox`, và trong tương lai thêm TextField.
+**Example:** `LoginScreen` needs `WindowsButton` + `WindowsCheckbox` or `MacButton` + `MacCheckbox` together, and a TextField in the future.
 
-### Khi chưa cần cả hai
+### When Neither Is Needed Yet
 
-Nếu ứng dụng chỉ tạo một đối tượng đơn giản và không có điểm mở rộng theo kế thừa hay ràng buộc họ sản phẩm, gọi constructor trực tiếp có thể rõ ràng hơn. Nếu chỉ muốn tập trung một câu lệnh `switch` hoặc `if` để chọn một lớp cụ thể, một **simple factory** (hàm/lớp tạo đơn giản) có thể đủ; simple factory tự nó không đồng nghĩa với Factory Method theo cấu trúc GoF.
+If an application only creates a simple object and has neither inheritance extension points nor product-family constraints, calling a constructor directly can be clearer. If you only want to centralize a `switch` or `if` statement to pick a concrete class, a **simple factory** (a simple creation function or class) may suffice; a simple factory by itself is not synonymous with the GoF Factory Method structure.
 
-Nếu Button và Checkbox chỉ khác màu sắc/kiểu chữ và có thể thay bằng một theme hoặc stylesheet, cần đánh giá giải pháp theme trước khi tạo các lớp sản phẩm theo họ.
+If Button and Checkbox only differ in colors or typography and can be swapped via a theme or stylesheet, evaluate a theme-based solution before creating product classes per family.
 
-## 9. Những ngộ nhận dễ gặp khi học và thiết kế
+## 9. Common Misconceptions When Learning and Designing
 
-| Ngộ nhận | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Có phương thức `createButton()` thì chắc chắn là Factory Method.” | Tên phương thức không xác định mẫu; Factory Method có quan hệ creator–subclass và một bước khởi tạo có thể ghi đè |
-| “Abstract Factory chỉ là Factory Method với nhiều hàm `create`.” | Abstract Factory đặt trọng tâm vào **một họ sản phẩm liên quan**, cách chọn họ và tính nhất quán của client |
-| “Factory Method luôn chỉ tạo đúng một đối tượng.” | Một factory method có thể được gọi nhiều lần; một creator cũng có thể khai báo nhiều factory methods |
-| “Abstract Factory tự động cấm trộn họ ở thời điểm biên dịch.” | Thường không. Client cần được cấp đúng factory và sử dụng nhất quán; kiểu thông thường chưa tự mã hóa mọi ràng buộc họ |
-| “Thêm TextField vào Abstract Factory không ảnh hưởng code cũ.” | Nếu mở rộng interface factory, các concrete factory hiện hữu đều cần hỗ trợ `createTextField()` |
-| “Hai mẫu loại trừ nhau.” | Chúng có thể cộng tác: Abstract Factory cung cấp hợp đồng họ, Factory Methods có thể là cơ chế triển khai các thao tác tạo |
-| “Một factory có `switch(platform)` luôn là Abstract Factory.” | Cần xét liệu nó cung cấp **các loại sản phẩm có quan hệ theo họ** hay chỉ là một hàm tạo sản phẩm đơn lẻ |
+| "Having a `createButton()` method definitely means Factory Method." | A method name does not determine the pattern; Factory Method involves a creator–subclass relationship and an overridable instantiation step |
+| "Abstract Factory is just Factory Method with multiple `create` functions." | Abstract Factory focuses on **a family of related products**, family selection, and client consistency |
+| "Factory Method always creates only one object." | A factory method can be called multiple times; a creator can also declare multiple factory methods |
+| "Abstract Factory automatically forbids mixing families at compile time." | Usually not. Clients must be given the right factory and use it consistently; standard types do not automatically encode all family constraints |
+| "Adding TextField to Abstract Factory does not affect old code." | Extending the factory interface requires existing concrete factories to support `createTextField()` |
+| "The two patterns are mutually exclusive." | They can collaborate: Abstract Factory provides the family contract, and Factory Methods can implement the creation operations |
+| "A factory with `switch(platform)` is always Abstract Factory." | You must examine whether it supplies **product types related as a family** or just creates a single product |
 
-## 10. Bài tập nhận diện và đáp án giải thích
+## 10. Identification Exercises and Answer Explanations
 
-**Tình huống 1 — Xuất báo cáo.** Lớp cơ sở `ReportGenerator` có quy trình `generate()` bất biến, nhưng lớp con `PdfReportGenerator` tạo một `PdfDocument`, còn `HtmlReportGenerator` tạo một `HtmlDocument` tại bước khởi tạo tài liệu.
+**Scenario 1 — Report export.** Base class `ReportGenerator` has an invariant `generate()` workflow, while subclass `PdfReportGenerator` creates a `PdfDocument` and `HtmlReportGenerator` creates an `HtmlDocument` at the document-creation step.
 
-**Nhận định:** Phù hợp **Factory Method**, vì `generate()` là quy trình của creator và lớp con quyết định sản phẩm được tạo tại một bước trong quy trình.
+**Assessment:** Fits **Factory Method**, because `generate()` is the creator's workflow and subclasses decide which product is created at a step in that workflow.
 
-**Tình huống 2 — Bộ giao diện chủ đề.** Ứng dụng bán hàng hỗ trợ giao diện “Classic” và “Modern”. Mỗi màn hình phải nhận đồng bộ `Button`, `Checkbox` và `TextField` của cùng một chủ đề.
+**Scenario 2 — Themed UI kit.** A retail application supports "Classic" and "Modern" themes. Each screen must consistently receive `Button`, `Checkbox`, and `TextField` from the same theme.
 
-**Nhận định:** Phù hợp **Abstract Factory**, vì cần chọn một họ rồi cung cấp nhiều loại đối tượng cùng thuộc họ đó.
+**Assessment:** Fits **Abstract Factory**, because a family must be selected and multiple object types belonging to that family must be provided together.
 
-**Tình huống 3 — Tạo một kết nối.** Hàm `openConnection(config)` kiểm tra giá trị cấu hình và trả về một `Connection` thích hợp. Không có phân cấp creator và không có họ sản phẩm liên quan.
+**Scenario 3 — Creating a connection.** Function `openConnection(config)` inspects configuration values and returns an appropriate `Connection`. There is no creator hierarchy and no related product family.
 
-**Nhận định:** Chỉ riêng mô tả này phù hợp với một **simple factory** hơn; chưa đủ chứng cứ để nhận diện Factory Method hoặc Abstract Factory theo cấu trúc GoF.
+**Assessment:** From this description alone, it fits a **simple factory** better; there is not enough evidence to identify GoF Factory Method or Abstract Factory.
 
-**Tình huống 4 — Giao diện nhiều nền tảng kết hợp quy trình.** `LoginScreen` dùng một factory được cấp từ đầu để tạo Button/Checkbox cùng nền tảng. Sau đó, một lớp cơ sở `Dialog` dùng `createButton()` được lớp con ghi đè trong quy trình `show()`.
+**Scenario 4 — Cross-platform UI combined with workflows.** `LoginScreen` uses a factory supplied at startup to create same-platform Button/Checkbox controls. Later, a `Dialog` base class uses `createButton()` overridden by subclasses inside its `show()` workflow.
 
-**Nhận định:** Cùng ứng dụng có thể có **Abstract Factory** (cấp họ widget cho `LoginScreen`) và **Factory Method** (điểm mở rộng trong quy trình của `Dialog`); không cần ép mọi công đoạn về một mẫu.
+**Assessment:** The same application can have **Abstract Factory** (providing the widget family for `LoginScreen`) and **Factory Method** (an extension point in `Dialog`'s workflow); there is no need to force every part into a single pattern.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Trong ví dụ `Dialog`, phương thức nào là điểm mở rộng và phương thức nào chứa quy trình chung?
-2. Vì sao cấp **cùng một** `WidgetFactory` cho `LoginScreen` giúp giảm nguy cơ trộn WindowsButton với MacCheckbox?
-3. Nếu thêm Linux nhưng không thêm loại widget mới, thay đổi thường tập trung ở đâu trong Abstract Factory?
-4. Nếu thêm `Slider` vào mọi họ, interface factory và các concrete factory chịu ảnh hưởng như thế nào?
-5. Việc có hai phương thức `create...` đã đủ chứng minh một thiết kế là Abstract Factory chưa? Hãy giải thích theo quan hệ giữa các sản phẩm.
+1. In the `Dialog` example, which method is the extension point and which method holds the shared workflow?
+2. Why does supplying **the same** `WidgetFactory` to `LoginScreen` reduce the risk of mixing a `WindowsButton` with a `MacCheckbox`?
+3. If Linux is added without adding new widget types, where are changes typically concentrated in Abstract Factory?
+4. If `Slider` is added to every family, how are the factory interface and concrete factories affected?
+5. Is having two `create...` methods enough to prove a design is Abstract Factory? Explain in terms of relationships between products.
 
-Khi phân biệt hai mẫu, hãy bắt đầu từ **ranh giới trách nhiệm tạo đối tượng**. Nếu câu hỏi là “*Lớp con nào quyết định sản phẩm cho bước này của quy trình?*”, nghĩ tới **Factory Method**. Nếu câu hỏi là “*Factory nào cung cấp toàn bộ các sản phẩm tương thích của họ đã chọn?*”, nghĩ tới **Abstract Factory**.
+When distinguishing the two patterns, start from the **boundary of object-creation responsibility**. If the question is "*Which subclass decides the product for this step of the workflow?*", think **Factory Method**. If the question is "*Which factory supplies the entire set of compatible products for the chosen family?*", think **Abstract Factory**.

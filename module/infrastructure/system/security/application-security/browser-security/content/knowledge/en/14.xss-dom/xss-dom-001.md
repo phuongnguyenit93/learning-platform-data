@@ -1,42 +1,42 @@
-# XSS trong browser: hiểu nguồn dữ liệu, điểm thực thi và cách phòng vệ
+# XSS in the browser: understanding data sources, execution sinks, and defenses
 
-## 1. XSS là gì và vì sao browser là ranh giới quan trọng?
+## 1. What is XSS and why is the browser a critical boundary?
 
-**Cross-Site Scripting (XSS)** là lỗ hổng cho phép dữ liệu không đáng tin được trình duyệt diễn giải thành nội dung có thể thực thi hoặc tương tác theo cách ngoài ý muốn, thường là JavaScript chạy trong origin của ứng dụng bị ảnh hưởng. Khi mã độc chạy trong origin tin cậy, browser xử lý nó như mã của chính ứng dụng đó. Nó có thể đọc DOM, truy cập dữ liệu mà trang được phép đọc, thay đổi giao diện, gửi request bằng quyền phiên hiện tại và thực hiện hành động dưới danh nghĩa người dùng.
+**Cross-Site Scripting (XSS)** is a vulnerability that allows untrusted data to be interpreted by the browser as executable or interactive content in an unintended way, typically JavaScript running within the origin of the affected application. When malicious code runs inside a trusted origin, the browser treats it like the application's own code. It can read the DOM, access data the page is permitted to read, modify the UI, send requests using the current session's privileges, and perform actions on behalf of the user.
 
-Ví dụ, người dùng đăng nhập tại `https://app.example.com`. Ứng dụng hiển thị tên hoặc nội dung giới thiệu do người dùng nhập. Nếu dữ liệu đó được chèn vào DOM như HTML mà không được xử lý đúng, browser có thể tạo phần tử hoặc thực thi event handler do kẻ tấn công kiểm soát. Khi đó, script chạy trong origin `app.example.com`, có cùng quyền phía browser như các script hợp lệ của ứng dụng.
+For example, a user logs in at `https://app.example.com`. The application displays a name or bio entered by the user. If that data is inserted into the DOM as HTML without proper handling, the browser can create elements or execute event handlers controlled by an attacker. At that point, the script runs inside the `app.example.com` origin, with the same browser-side privileges as the application's legitimate scripts.
 
-XSS không chỉ là “một hộp thoại alert xuất hiện”. Hậu quả thực tế có thể gồm:
+XSS is not just "an alert dialog popping up." Real-world consequences can include:
 
-- Đọc nội dung trang, thông tin cá nhân và dữ liệu trong Web Storage mà JavaScript của origin được phép truy cập.
-- Gửi request tới API trong phiên đăng nhập và thay đổi dữ liệu nếu server cho phép.
-- Đánh cắp token lưu trong vùng JavaScript có thể đọc.
-- Thao túng giao diện để lừa người dùng nhập thông tin hoặc xác nhận thao tác.
-- Gửi thông điệp giả qua các kênh mà ứng dụng tin cậy.
-- Tạo điều kiện cho các bước tấn công tiếp theo trong ứng dụng.
+- Reading page content, personal information, and data in Web Storage that the origin's JavaScript is allowed to access.
+- Sending requests to APIs under the logged-in session and modifying data if the server permits it.
+- Stealing tokens stored in locations readable by JavaScript.
+- Manipulating the UI to trick users into entering information or confirming actions.
+- Sending spoofed messages over channels trusted by the application.
+- Enabling follow-on attack steps within the application.
 
-Cookie có `HttpOnly` không thể được đọc trực tiếp qua `document.cookie`, nhưng browser vẫn có thể tự gửi cookie đó khi script XSS tạo request phù hợp. Vì vậy `HttpOnly` giảm một kiểu đánh cắp credential, nhưng không loại bỏ khả năng thao tác phiên.
+An `HttpOnly` cookie cannot be read directly via `document.cookie`, but the browser can still automatically attach that cookie when an XSS script sends an eligible request. Therefore, `HttpOnly` reduces one type of credential theft, but does not eliminate the ability to manipulate the session.
 
-Trong module `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`, XSS cần được hiểu cùng ranh giới origin, SOP, cookie, CSP, Trusted Types và các security headers. Bài này tập trung vào cách dữ liệu đi từ nguồn không tin cậy tới DOM hoặc API có thể thực thi; cách chọn phương pháp xử lý phù hợp; và cách kiểm chứng phòng vệ trong browser.
+In module `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`, XSS must be understood alongside origin boundaries, SOP, cookies, CSP, Trusted Types, and security headers. This lesson focuses on how data flows from an untrusted source to a DOM or executable API; how to choose the appropriate handling approach; and how to verify defenses in the browser.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt reflected XSS, stored XSS và DOM-based XSS.
-2. Nhận diện source, transformation và sink trong một luồng dữ liệu phía client.
-3. Giải thích vì sao cùng một chuỗi có thể an toàn ở text context nhưng nguy hiểm ở HTML, attribute, URL, CSS hoặc JavaScript context.
-4. Dùng DOM API an toàn, contextual output encoding và HTML sanitizer phù hợp.
-5. Đánh giá vai trò và giới hạn của CSP, Trusted Types, HttpOnly và SOP.
-6. Kiểm thử một luồng XSS bằng DevTools, test case và bằng chứng browser.
+1. Distinguish reflected XSS, stored XSS, and DOM-based XSS.
+2. Identify sources, transformations, and sinks in a client-side data flow.
+3. Explain why the same string can be safe in a text context yet dangerous in an HTML, attribute, URL, CSS, or JavaScript context.
+4. Use safe DOM APIs, contextual output encoding, and an appropriate HTML sanitizer.
+5. Evaluate the roles and limitations of CSP, Trusted Types, HttpOnly, and SOP.
+6. Test an XSS flow using DevTools, test cases, and browser evidence.
 
-## 2. Mô hình nguồn dữ liệu → xử lý → sink
+## 2. The data source → processing → sink model
 
-Để phân tích XSS, hãy theo dõi ba phần:
+To analyze XSS, trace three parts:
 
-- **Source (nguồn):** nơi dữ liệu không tin cậy đi vào ứng dụng, ví dụ query string, fragment, form, API response, dữ liệu lưu trong database hoặc `postMessage`.
-- **Transformation (xử lý):** thao tác biến đổi, validate, encode hoặc sanitize dữ liệu. Việc xử lý phải phù hợp với ngữ cảnh đích.
-- **Sink (điểm nhận):** API hoặc vị trí browser diễn giải dữ liệu thành HTML, script, URL, CSS hay hành vi điều hướng.
+- **Source:** where untrusted data enters the application, such as a query string, fragment, form, API response, database-stored data, or `postMessage`.
+- **Transformation:** operations that transform, validate, encode, or sanitize data. Processing must match the target context.
+- **Sink:** an API or location where the browser interprets data as HTML, script, URL, CSS, or navigation behavior.
 
 ```mermaid
 flowchart LR
@@ -46,46 +46,46 @@ flowchart LR
     D -->|HTML parsing sink| B["innerHTML / insertAdjacentHTML"]
     D -->|Script execution sink| C["eval / Function / string timer"]
     D -->|URL sink| E["href / src / navigation"]
-    B --> R["Browser parse và tạo DOM"]
+    B --> R["Browser parses and builds DOM"]
     C --> R
     E --> R
 ```
 
-Không phải mọi source đều nguy hiểm, và không phải mọi sink đều luôn nguy hiểm. Rủi ro xuất hiện khi dữ liệu có thể bị người dùng hoặc bên ngoài kiểm soát được đưa vào sink với ngữ cảnh xử lý không phù hợp.
+Not every source is dangerous, and not every sink is always dangerous. Risk arises when data controllable by a user or external party reaches a sink with context-inappropriate handling.
 
-### 2.1. Các source thường gặp
+### 2.1. Common sources
 
-| Source | Ví dụ | Lưu ý |
+| Source | Examples | Notes |
 | --- | --- | --- |
-| Query string | `location.search`, `URLSearchParams` | Có thể do người dùng gửi qua link |
-| Fragment | `location.hash` | Không gửi lên server trong HTTP request nhưng JavaScript đọc được |
-| Form/input | `input.value`, nội dung rich text | Dữ liệu do người dùng nhập |
-| API response | JSON, HTML từ backend hoặc dịch vụ ngoài | Response vẫn có thể chứa dữ liệu do người dùng khác kiểm soát |
-| Web Storage | `localStorage`, `sessionStorage` | Dữ liệu có thể tồn tại qua nhiều lần tải trang |
-| `postMessage` | `event.data` | Phải xác minh origin, source và schema của thông điệp |
-| URL/referrer | `document.referrer`, URL điều hướng | Có thể chứa dữ liệu từ bên ngoài |
-| Database | Bình luận, tên hiển thị, mô tả | Dữ liệu đã lưu không tự trở nên đáng tin |
+| Query string | `location.search`, `URLSearchParams` | Can be sent by a user via a link |
+| Fragment | `location.hash` | Not sent to the server in an HTTP request, but readable by JavaScript |
+| Form/input | `input.value`, rich text content | Data entered by users |
+| API response | JSON, HTML from a backend or external service | Responses may still contain data controlled by another user |
+| Web Storage | `localStorage`, `sessionStorage` | Data can persist across multiple page loads |
+| `postMessage` | `event.data` | Must verify the origin, source, and schema of the message |
+| URL/referrer | `document.referrer`, navigation URLs | May contain data from external sources |
+| Database | Comments, display names, descriptions | Stored data does not automatically become trustworthy |
 
-### 2.2. Các sink cần kiểm tra
+### 2.2. Sinks to inspect
 
-| Nhóm sink | Ví dụ | Rủi ro |
+| Sink group | Examples | Risk |
 | --- | --- | --- |
-| HTML parser | `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write` | Chuỗi được parse thành DOM; event handler và markup có thể tạo hành vi ngoài ý muốn |
-| Script execution | `eval`, `Function`, `setTimeout("...")`, `setInterval("...")` | Chuỗi có thể được diễn giải thành mã JavaScript |
-| URL/navigation | `location`, `href`, `src`, `action`, `formAction` | Có thể điều hướng tới host không tin cậy hoặc protocol nguy hiểm |
-| DOM attributes | `setAttribute` với tên thuộc tính nguy hiểm | Một số thuộc tính như `onerror` có ngữ nghĩa thực thi |
-| CSS | `style` hoặc stylesheet được tạo động | Có thể làm thay đổi giao diện, tải tài nguyên ngoài ý muốn; các browser hiện đại hạn chế nhiều kiểu thực thi CSS cũ |
-| Framework escape bypass | `dangerouslySetInnerHTML`, `[innerHTML]`, `v-html` | Bỏ qua cơ chế escape mặc định của framework |
+| HTML parser | `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write` | Strings are parsed into DOM; event handlers and markup can cause unintended behavior |
+| Script execution | `eval`, `Function`, `setTimeout("...")`, `setInterval("...")` | Strings can be interpreted as JavaScript code |
+| URL/navigation | `location`, `href`, `src`, `action`, `formAction` | Can navigate to untrusted hosts or dangerous protocols |
+| DOM attributes | `setAttribute` with dangerous attribute names | Certain attributes such as `onerror` have execution semantics |
+| CSS | `style` or dynamically generated stylesheets | Can alter the UI or load unintended resources; modern browsers restrict many older CSS execution techniques |
+| Framework escape bypass | `dangerouslySetInnerHTML`, `[innerHTML]`, `v-html` | Bypasses the framework's default escaping mechanism |
 
-Tìm kiếm các tên API là cách rà soát ban đầu, nhưng chưa đủ kết luận có lỗ hổng. Cần lần theo dữ liệu đến sink và xác định dữ liệu có được kiểm soát, xử lý đúng ngữ cảnh hay không.
+Searching for API names is an initial screening step, but not enough to conclude a vulnerability exists. You must trace the data to the sink and determine whether the data is controlled and handled properly for the context.
 
-## 3. Ba nhóm XSS thường gặp
+## 3. Three common categories of XSS
 
 ### 3.1. Reflected XSS
 
-Reflected XSS xảy ra khi dữ liệu trong request được phản ánh ngay vào response hoặc DOM mà không được encode/validate đúng ngữ cảnh. Kẻ tấn công thường tạo một URL chứa dữ liệu độc hại và lừa nạn nhân mở URL đó.
+Reflected XSS occurs when data in a request is immediately reflected into the response or DOM without context-appropriate encoding or validation. An attacker typically crafts a URL containing malicious data and tricks a victim into opening that URL.
 
-Ví dụ logic không an toàn:
+Example of unsafe logic:
 
 ```js
 const params = new URLSearchParams(location.search);
@@ -93,92 +93,92 @@ const message = params.get("message") || "";
 document.querySelector("#result").innerHTML = message;
 ```
 
-Nếu người dùng mở một URL có query `message` chứa markup hoặc event handler, `innerHTML` sẽ parse chuỗi đó thành DOM. Bản thân `URLSearchParams` chỉ giúp đọc query đúng cấu trúc; nó **không sanitize HTML**.
+If a user opens a URL with a `message` query containing markup or an event handler, `innerHTML` parses that string into the DOM. `URLSearchParams` itself only helps read query parameters in a structured way; it **does not sanitize HTML**.
 
-Phòng vệ:
+Defense:
 
-- Nếu chỉ hiển thị văn bản, dùng `textContent`.
-- Nếu cần HTML, dùng sanitizer đáng tin cậy với cấu hình phù hợp.
-- Ở server-rendered page, encode output theo đúng HTML context.
-- Không tin dữ liệu chỉ vì nó đến từ query string hoặc đã đi qua backend.
+- If only displaying text, use `textContent`.
+- If HTML is required, use a trusted sanitizer with an appropriate configuration.
+- On server-rendered pages, encode output according to the exact HTML context.
+- Do not trust data just because it came from a query string or passed through the backend.
 
 ### 3.2. Stored XSS
 
-Stored XSS xảy ra khi dữ liệu độc hại được lưu trong database, CMS, log, hồ sơ người dùng hoặc nội dung do người dùng tạo, rồi được hiển thị cho người khác bằng cách không an toàn.
+Stored XSS occurs when malicious data is saved in a database, CMS, logs, user profile, or user-generated content, and is then displayed to others in an unsafe manner.
 
-Ví dụ: một người dùng nhập phần giới thiệu cá nhân; server lưu nội dung; trang hồ sơ của mọi người dùng render nội dung đó qua `innerHTML`. Chỉ cần một lần lưu, nhiều người xem có thể bị ảnh hưởng.
+Example: a user enters a bio; the server saves the content; every user's profile page renders that content via `innerHTML`. With a single save, many viewers can be affected.
 
-Phòng vệ:
+Defense:
 
-- Lưu dữ liệu theo đúng ý nghĩa nghiệp vụ, không cố “sanitize HTML bằng regex” khi nhận input.
-- Encode tại thời điểm render theo ngữ cảnh đích.
-- Nếu cho phép rich text, sanitize bằng thư viện chuyên dụng và allowlist phần tử/attribute cần thiết.
-- Kiểm tra mọi nơi hiển thị cùng dữ liệu: trang hồ sơ, trang quản trị, email HTML, preview, export.
-- Khi thay đổi sanitizer hoặc policy, cân nhắc rà soát và làm sạch dữ liệu cũ theo quy trình.
+- Store data according to its business meaning; do not try to "sanitize HTML with regex" upon receiving input.
+- Encode at render time according to the target context.
+- If rich text is allowed, sanitize using a dedicated library and allowlist required elements and attributes.
+- Check every place where the same data is displayed: profile pages, admin pages, HTML emails, previews, exports.
+- When changing a sanitizer or policy, consider reviewing and re-cleaning legacy data through a defined process.
 
 ### 3.3. DOM-based XSS
 
-DOM-based XSS xảy ra khi JavaScript phía client lấy dữ liệu từ một source và đưa nó vào sink nguy hiểm. Server có thể chỉ trả một file HTML/JavaScript tĩnh; lỗ hổng nằm trong cách code client xử lý URL hoặc dữ liệu runtime.
+DOM-based XSS occurs when client-side JavaScript reads data from a source and passes it into a dangerous sink. The server might only return a static HTML/JavaScript file; the vulnerability lies in how client code processes URLs or runtime data.
 
-Ví dụ:
-
-```js
-const value = new URLSearchParams(location.search).get("name") || "";
-document.querySelector("#welcome").innerHTML = "Xin chào " + value;
-```
-
-Luồng này có source là query parameter và sink là `innerHTML`. Sửa an toàn:
+Example:
 
 ```js
 const value = new URLSearchParams(location.search).get("name") || "";
-document.querySelector("#welcome").textContent = "Xin chào " + value;
+document.querySelector("#welcome").innerHTML = "Hello " + value;
 ```
 
-DOM-based XSS không phải một loại sink riêng; nó mô tả đường đi dữ liệu trong DOM. Một ứng dụng có thể đồng thời có stored/reflected XSS và luồng DOM-based.
+This flow has a query parameter as its source and `innerHTML` as its sink. Safe fix:
 
-### 3.4. So sánh
+```js
+const value = new URLSearchParams(location.search).get("name") || "";
+document.querySelector("#welcome").textContent = "Hello " + value;
+```
 
-| Nhóm | Dữ liệu thường đến từ | Điểm phản ánh/thực thi | Cách phát hiện |
+DOM-based XSS is not a separate sink type; it describes a data path inside the DOM. An application can simultaneously have stored/reflected XSS and DOM-based flows.
+
+### 3.4. Comparison
+
+| Category | Typical data origin | Reflection/execution point | Detection approach |
 | --- | --- | --- | --- |
-| Reflected | Request hiện tại, thường là query/path/form | Server response hoặc DOM của trang trả về | Kiểm tra URL/request và response |
-| Stored | Database, CMS, nội dung do người dùng lưu | Trang hiển thị dữ liệu đã lưu | Kiểm tra luồng ghi và tất cả nơi render |
-| DOM-based | URL, storage, message, API response | JavaScript client đưa dữ liệu vào DOM/sink | Theo dõi source-to-sink trong mã và DevTools |
+| Reflected | Current request, typically query/path/form | Server response or DOM of the returned page | Inspect URL/request and response |
+| Stored | Database, CMS, user-saved content | Pages displaying saved data | Inspect write flow and all render locations |
+| DOM-based | URL, storage, message, API response | Client JavaScript passes data into a DOM/sink | Trace source-to-sink in code and DevTools |
 
-## 4. Ngữ cảnh đầu ra: lý do một kiểu encode không đủ
+## 4. Output context: why one encoding method is not enough
 
-Không có một hàm “escape mọi thứ” an toàn cho tất cả vị trí. Browser có nhiều bộ phân tích: HTML parser, JavaScript parser, URL parser, CSS parser và các ngữ cảnh lồng nhau.
+There is no single "escape everything" function safe for every location. A browser has multiple parsers: an HTML parser, a JavaScript parser, a URL parser, a CSS parser, and nested contexts.
 
-| Ngữ cảnh | Ví dụ đích | Cách xử lý ưu tiên |
+| Context | Target example | Preferred handling |
 | --- | --- | --- |
-| HTML text | Nội dung giữa hai thẻ | Template auto-escape hoặc text node/`textContent` |
-| HTML attribute thông thường | `title="..."`, `value="..."` | Contextual attribute encoding; dùng DOM property an toàn khi có thể |
-| URL attribute | `href`, `src`, `action` | Parse URL, allowlist scheme/host, sau đó đặt thuộc tính |
-| JavaScript | Giá trị trong script inline | Tránh nhúng dữ liệu không tin cậy vào script; truyền qua JSON endpoint hoặc DOM data |
-| CSS | Giá trị trong style | Không ghép chuỗi CSS từ input; dùng property cụ thể và validate giá trị |
-| HTML rich text | Nội dung cần cho phép một tập markup | HTML sanitizer chuyên dụng theo allowlist |
-| SVG/MathML | Markup vector hoặc XML-like | Tránh nhận markup không tin cậy; nếu cần, dùng sanitizer hiểu đúng namespace và cấu trúc |
+| HTML text | Content between two tags | Template auto-escaping or text node/`textContent` |
+| Standard HTML attribute | `title="..."`, `value="..."` | Contextual attribute encoding; use safe DOM properties when possible |
+| URL attribute | `href`, `src`, `action` | Parse URL, allowlist scheme/host, then set the attribute |
+| JavaScript | Values inside inline scripts | Avoid embedding untrusted data into scripts; pass via JSON endpoint or DOM data |
+| CSS | Values inside style | Do not concatenate CSS strings from input; use specific properties and validate values |
+| HTML rich text | Content needing a subset of markup | Dedicated allowlist-based HTML sanitizer |
+| SVG/MathML | Vector or XML-like markup | Avoid accepting untrusted markup; if needed, use a sanitizer that understands namespaces and structure |
 
 ### 4.1. HTML text context
 
-Nếu chỉ muốn hiển thị nội dung:
+If you only want to display text content:
 
 ```js
 const comment = userInput;
 document.querySelector("#comment").textContent = comment;
 ```
 
-`textContent` tạo text node. Các ký tự như `<` và `>` được hiển thị như văn bản, không được parse thành phần tử HTML.
+`textContent` creates a text node. Characters like `<` and `>` are displayed as text rather than parsed as HTML elements.
 
 ### 4.2. Attribute context
 
-Tránh tạo HTML bằng nối chuỗi:
+Avoid building HTML via string concatenation:
 
 ```js
-// Không an toàn
+// Unsafe
 container.innerHTML = '<input value="' + userInput + '">';
 ```
 
-Tạo phần tử và đặt property:
+Create an element and set the property:
 
 ```js
 const input = document.createElement("input");
@@ -186,11 +186,11 @@ input.value = userInput;
 container.replaceChildren(input);
 ```
 
-Không phải mọi attribute đều là dữ liệu thuần. Các thuộc tính sự kiện như `onclick`, `onerror`, `onload`, thuộc tính URL như `href`/`src` và thuộc tính style có ngữ nghĩa riêng. Không dùng `setAttribute` với tên attribute do người dùng kiểm soát, và không đưa dữ liệu vào event-handler attribute.
+Not every attribute is pure data. Event attributes like `onclick`, `onerror`, `onload`, URL attributes like `href`/`src`, and the style attribute have distinct semantics. Do not call `setAttribute` with a user-controlled attribute name, and do not place data into event-handler attributes.
 
 ### 4.3. URL context
 
-Một URL có thể parse thành công nhưng vẫn nguy hiểm cho tính năng. Ví dụ, `javascript:` không phù hợp cho liên kết ngoài. Hãy kiểm tra protocol và host sau khi parse:
+A URL can parse successfully yet still be dangerous for the feature. For example, `javascript:` is inappropriate for external links. Check the protocol and host after parsing:
 
 ```js
 function safeExternalUrl(raw) {
@@ -210,18 +210,18 @@ const target = safeExternalUrl(userProvidedUrl);
 if (target) {
   const link = document.createElement("a");
   link.href = target.href;
-  link.textContent = "Mở liên kết";
+  link.textContent = "Open link";
   link.rel = "noopener noreferrer";
   link.target = "_blank";
   container.append(link);
 }
 ```
 
-Nếu ứng dụng chỉ cần HTTPS, bỏ `http:` khỏi allowlist. Nếu chỉ cho phép một số host, kiểm tra `url.origin` hoặc `url.hostname` với allowlist chính xác. Không dùng `includes("example.com")` để xác minh hostname.
+If the application only needs HTTPS, remove `http:` from the allowlist. If only specific hosts are permitted, check `url.origin` or `url.hostname` against an exact allowlist. Do not use `includes("example.com")` to verify a hostname.
 
 ### 4.4. JavaScript context
 
-Không nối dữ liệu không tin cậy vào script inline:
+Do not concatenate untrusted data into inline scripts:
 
 ```html
 <script>
@@ -229,46 +229,46 @@ Không nối dữ liệu không tin cậy vào script inline:
 </script>
 ```
 
-Ngay cả khi gọi `JSON.stringify`, việc nhúng JSON vào HTML script vẫn cần xử lý đúng các ký tự có thể kết thúc script element hoặc làm thay đổi ngữ cảnh. Cách đơn giản hơn là:
+Even when calling `JSON.stringify`, embedding JSON into an HTML script still requires properly handling characters that can terminate the script element or alter the context. Simpler approaches are:
 
-- Trả dữ liệu qua endpoint JSON và đọc bằng `fetch`.
-- Gắn dữ liệu vào DOM bằng API an toàn.
-- Dùng template engine/framework có cơ chế serialize và escape được thiết kế cho ngữ cảnh đó.
-- Tránh `eval`, `Function` và timer nhận chuỗi.
+- Return data through a JSON endpoint and read it with `fetch`.
+- Insert data into the DOM using safe APIs.
+- Use a template engine or framework with serialization and escaping designed for that context.
+- Avoid `eval`, `Function`, and string-based timers.
 
 ### 4.5. CSS context
 
-Không xây dựng style bằng cách nối CSS tùy ý từ input:
+Do not build styles by concatenating arbitrary CSS from input:
 
 ```js
-// Tránh đưa chuỗi CSS không tin cậy vào style.
+// Avoid putting untrusted CSS strings into style.
 element.setAttribute("style", userInput);
 
-// Với thuộc tính màu, kiểm tra giá trị theo allowlist đơn giản.
+// For color properties, check the value against a simple allowlist.
 const allowedColors = new Set(["red", "blue", "green"]);
 if (allowedColors.has(userColor)) {
   element.style.color = userColor;
 }
 ```
 
-Nếu tính năng cho phép nhiều kiểu CSS, hãy thiết kế schema dữ liệu và validate từng property/value; không cho người dùng gửi một đoạn stylesheet tùy ý trừ khi có yêu cầu sản phẩm và cơ chế cách ly phù hợp.
+If a feature allows multiple CSS styles, design a data schema and validate each property/value; do not let users submit an arbitrary stylesheet snippet unless there is a clear product requirement and an appropriate isolation mechanism.
 
-## 5. DOM API an toàn và những sink cần tránh
+## 5. Safe DOM APIs and sinks to avoid
 
-### 5.1. Safe sinks nên ưu tiên
+### 5.1. Safe sinks to prefer
 
-| Nhu cầu | API nên dùng |
+| Need | API to use |
 | --- | --- |
-| Hiển thị text | `textContent`, `createTextNode` |
-| Tạo phần tử | `document.createElement` |
-| Gắn phần tử | `append`, `appendChild`, `replaceChildren` |
-| Đặt giá trị input | `.value` |
-| Đặt nhãn | `.textContent` |
-| Thay đổi class | `classList.add/remove/toggle` với token cố định |
-| Điều hướng | `URL` parser + allowlist + `location.assign`/`href` |
-| Dữ liệu JSON | `response.json()` rồi validate schema và render bằng safe sinks |
+| Display text | `textContent`, `createTextNode` |
+| Create elements | `document.createElement` |
+| Attach elements | `append`, `appendChild`, `replaceChildren` |
+| Set input value | `.value` |
+| Set label | `.textContent` |
+| Change classes | `classList.add/remove/toggle` with fixed tokens |
+| Navigation | `URL` parser + allowlist + `location.assign`/`href` |
+| JSON data | `response.json()` then validate schema and render via safe sinks |
 
-Ví dụ tạo thẻ bình luận:
+Example of creating a comment card:
 
 ```js
 function renderComment(container, author, message) {
@@ -284,34 +284,34 @@ function renderComment(container, author, message) {
 }
 ```
 
-### 5.2. Các API cần rà soát kỹ
+### 5.2. APIs that require careful review
 
 - `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`.
-- `eval`, `new Function`, `setTimeout`/`setInterval` với đối số chuỗi.
-- `javascript:` trong URL có thể điều hướng hoặc kích hoạt từ một số URL sink.
-- `srcdoc` của iframe nếu nhận HTML không tin cậy.
-- Các framework escape bypass như `dangerouslySetInnerHTML`, `v-html`, `bypassSecurityTrustHtml`.
-- Các thư viện template hoặc sanitizer cũ, cấu hình allowlist quá rộng.
+- `eval`, `new Function`, `setTimeout`/`setInterval` with string arguments.
+- `javascript:` in URLs that can navigate or trigger from certain URL sinks.
+- `iframe` `srcdoc` if receiving untrusted HTML.
+- Framework escape bypasses such as `dangerouslySetInnerHTML`, `v-html`, `bypassSecurityTrustHtml`.
+- Outdated template or sanitizer libraries, or overly broad allowlist configurations.
 
-Không phải mọi lần dùng `innerHTML` đều là lỗ hổng; nếu đầu vào là hằng số tin cậy hoặc `TrustedHTML` đã được tạo qua policy an toàn, rủi ro khác đi. Tuy nhiên, mọi sink HTML phải có lý do rõ ràng và đường xử lý dữ liệu có thể kiểm chứng.
+Not every use of `innerHTML` is a vulnerability; if the input is a trusted constant or a `TrustedHTML` created through a safe policy, the risk profile changes. However, every HTML sink must have a clear justification and a verifiable data-processing path.
 
-## 6. Khi nào cần HTML sanitizer?
+## 6. When is an HTML sanitizer needed?
 
-Nếu sản phẩm cần hiển thị rich text do người dùng tạo, chỉ dùng `textContent` sẽ làm mất định dạng. Khi đó, cần sanitizer HTML chuyên dụng để giữ lại một tập phần tử và thuộc tính được cho phép, đồng thời loại bỏ nội dung có khả năng thực thi.
+If a product needs to display user-generated rich text, using `textContent` alone strips formatting. In that case, a dedicated HTML sanitizer is needed to preserve an allowed set of elements and attributes while removing potentially executable content.
 
-Một sanitizer tốt cần:
+A good sanitizer must:
 
-- Hiểu cấu trúc HTML và namespace, không dùng regex thay thế chuỗi.
-- Có allowlist phần tử/attribute rõ ràng.
-- Xử lý URL trong `href`/`src` bằng chính sách protocol/host.
-- Loại bỏ event-handler attributes và nội dung không được phép.
-- Được cập nhật thường xuyên khi browser và các dạng markup thay đổi.
-- Được cấu hình theo yêu cầu thực tế; không bật toàn bộ SVG/MathML hoặc CSS tùy ý nếu không cần.
+- Understand HTML structure and namespaces rather than using regex string replacement.
+- Have a clear element/attribute allowlist.
+- Handle URLs in `href`/`src` using a protocol/host policy.
+- Strip event-handler attributes and disallowed content.
+- Be updated regularly as browsers and markup variants evolve.
+- Be configured for actual requirements; do not enable all of SVG/MathML or arbitrary CSS if unnecessary.
 
-Ví dụ minh họa với DOMPurify:
+Illustrative example with DOMPurify:
 
 ```js
-// Cần cài và cập nhật DOMPurify từ nguồn đáng tin cậy.
+// DOMPurify must be installed and kept updated from a trusted source.
 const clean = DOMPurify.sanitize(untrustedRichText, {
   USE_PROFILES: { html: true }
 });
@@ -319,66 +319,66 @@ const clean = DOMPurify.sanitize(untrustedRichText, {
 container.innerHTML = clean;
 ```
 
-Đây chỉ là ví dụ khởi đầu. Nếu nội dung rich text cần liên kết, hình ảnh hoặc style, hãy xem xét policy URL và allowlist tương ứng. Không chỉnh sanitizer theo hướng cho phép thêm nhiều loại markup chỉ để làm một nội dung hiển thị được mà chưa đánh giá rủi ro.
+This is only a starting example. If rich text requires links, images, or styles, review the corresponding URL policy and allowlists. Do not loosen a sanitizer just to make content render without assessing the risk.
 
-**Sanitize ở đâu?** Có thể sanitize khi lưu hoặc khi render, tùy kiến trúc. Điều quan trọng là mọi đường hiển thị phải được bảo vệ và dữ liệu đã lưu không được mặc định coi là HTML an toàn. Nếu lưu bản đã sanitize, cần biết policy/version đã dùng và có khả năng xử lý lại khi policy thay đổi.
+**Where to sanitize?** You can sanitize on save or on render, depending on architecture. What matters is that every display path is protected and stored data is not assumed to be safe HTML by default. If storing the sanitized version, you must know which policy/version produced it and be able to reprocess it when the policy changes.
 
-## 7. Content Security Policy (CSP) như lớp giảm thiểu XSS
+## 7. Content Security Policy (CSP) as an XSS mitigation layer
 
-CSP là chính sách do server gửi cho browser qua response header `Content-Security-Policy`. CSP có thể giới hạn nguồn script, style, ảnh, kết nối, frame và một số hành vi của document. CSP giúp giảm khả năng payload XSS chạy thành công, nhưng **không thay thế sửa source-to-sink không an toàn**.
+CSP is a policy sent by the server to the browser via the `Content-Security-Policy` response header. CSP can restrict sources of scripts, styles, images, connections, frames, and certain document behaviors. CSP reduces the likelihood that an XSS payload executes successfully, but **does not replace fixing an unsafe source-to-sink flow**.
 
-### 7.1. Một chính sách nền tảng
+### 7.1. A baseline policy
 
-Ví dụ chính sách theo hướng hạn chế:
+Example restrictive policy:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-RANDOM_PER_RESPONSE'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
 ```
 
-Giải thích:
+Explanation:
 
-- `default-src 'self'`: mặc định chỉ cho tải tài nguyên từ cùng origin nếu directive cụ thể không ghi đè.
-- `script-src 'self' 'nonce-...'`: cho phép script cùng origin và script có nonce đúng.
-- `object-src 'none'`: chặn plugin/object không cần thiết.
-- `base-uri 'none'`: không cho tài liệu bị thay đổi base URL bằng thẻ `<base>`.
-- `frame-ancestors 'none'`: không cho origin khác nhúng tài liệu này.
+- `default-src 'self'`: by default, only allows loading resources from the same origin unless overridden by a specific directive.
+- `script-src 'self' 'nonce-...'`: allows same-origin scripts and scripts carrying the matching nonce.
+- `object-src 'none'`: blocks unnecessary plugins/objects.
+- `base-uri 'none'`: prevents the document's base URL from being altered via a `<base>` tag.
+- `frame-ancestors 'none'`: prevents other origins from embedding this document.
 
-Nonce phải được tạo ngẫu nhiên bằng CSPRNG **mới cho từng response**, gắn cùng giá trị vào header và các script được phép. Không hardcode nonce, không tái sử dụng nonce cố định giữa các response. Nếu ứng dụng dùng script inline, phải kiểm kê và chuyển sang nonce/hash phù hợp; tránh thêm `'unsafe-inline'` chỉ để làm ứng dụng chạy.
+Nonces must be generated using a CSPRNG **freshly for every response**, with the same value attached to the header and allowed scripts. Do not hardcode nonces or reuse a fixed nonce across responses. If the application uses inline scripts, inventory them and migrate them to an appropriate nonce/hash; avoid adding `'unsafe-inline'` just to make the app work.
 
 ### 7.2. CSP Report-Only
 
-Khi triển khai CSP cho ứng dụng hiện có, có thể bắt đầu bằng:
+When rolling out CSP on an existing application, you can start with:
 
 ```http
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'nonce-RANDOM_PER_RESPONSE'; object-src 'none'; base-uri 'none'; report-to csp-endpoint
 ```
 
-Chế độ Report-Only ghi nhận vi phạm nhưng không chặn hành vi. Hãy thu thập báo cáo, xác định script/tài nguyên hợp lệ, sửa ứng dụng và sau đó chuyển sang enforcement. Không đưa dữ liệu nhạy cảm vào report endpoint và phải kiểm soát spam/abuse của endpoint nhận báo cáo.
+Report-Only mode records violations without blocking behavior. Collect reports, identify legitimate scripts/resources, fix the application, and then switch to enforcement. Do not include sensitive data in the report endpoint and control spam/abuse against the report-receiving endpoint.
 
-Với directive `report-to`, cần cấu hình nhóm endpoint tương ứng bằng response header `Reporting-Endpoints` (ví dụ `Reporting-Endpoints: csp-endpoint="https://reports.example.com/csp"`). Nếu cần hỗ trợ browser/cấu hình cũ, đánh giá thêm `report-uri` theo ma trận tương thích của ứng dụng.
+With the `report-to` directive, you must configure the corresponding endpoint group using the `Reporting-Endpoints` response header (for example `Reporting-Endpoints: csp-endpoint="https://reports.example.com/csp"`). If older browsers or configurations need support, also evaluate `report-uri` according to your application's compatibility matrix.
 
-### 7.3. CSP không phải bộ lọc HTML
+### 7.3. CSP is not an HTML filter
 
-CSP không làm dữ liệu trong DOM trở nên an toàn. Nếu ứng dụng render dữ liệu bằng `innerHTML`, payload vẫn có thể tạo markup và hành vi khác nhau; CSP chỉ có thể chặn một số script hoặc request dựa trên policy. CSP có thể bị cấu hình quá rộng hoặc có ngoại lệ không an toàn. Hãy dùng CSP như lớp phòng thủ bổ sung sau khi đã sửa output handling.
+CSP does not make data in the DOM safe. If the application renders data with `innerHTML`, a payload can still create markup and different behaviors; CSP can only block certain scripts or requests based on policy. CSP can also be overly broad or contain unsafe exceptions. Use CSP as a supplemental defense layer after fixing output handling.
 
-Các điểm cần tránh:
+Things to avoid:
 
-- `'unsafe-inline'` trong `script-src` nếu có thể dùng nonce/hash.
-- `'unsafe-eval'` nếu không có nhu cầu được đánh giá.
-- Cho phép script từ host bên ngoài quá rộng mà không kiểm soát.
-- Tin rằng CSP một mình có thể chặn mọi dạng XSS.
+- `'unsafe-inline'` in `script-src` when nonces/hashes can be used.
+- `'unsafe-eval'` without an evaluated need.
+- Allowing scripts from broad external hosts without control.
+- Believing CSP alone can block every form of XSS.
 
-## 8. Trusted Types: kiểm soát đường đi vào DOM sink
+## 8. Trusted Types: controlling paths into DOM sinks
 
-**Trusted Types** là cơ chế của browser (trên các trình duyệt hỗ trợ) giúp kiểm soát các DOM sink nhạy cảm bằng cách yêu cầu giá trị được tạo thông qua một policy được khai báo. Thay vì nhận một chuỗi tùy ý cho một số sink như HTML parsing, ứng dụng có thể yêu cầu một kiểu dữ liệu tin cậy như `TrustedHTML`.
+**Trusted Types** is a browser mechanism (in supporting browsers) that controls sensitive DOM sinks by requiring values to be created through a declared policy. Instead of accepting an arbitrary string for certain sinks like HTML parsing, the application can require a trusted type such as `TrustedHTML`.
 
-Header CSP có thể bật enforcement:
+A CSP header can enable enforcement:
 
 ```http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-html
 ```
 
-Ví dụ minh họa tạo policy dùng sanitizer:
+Illustrative example creating a policy using a sanitizer:
 
 ```js
 const htmlPolicy = trustedTypes.createPolicy("app-html", {
@@ -393,10 +393,10 @@ const safeHtml = htmlPolicy.createHTML(untrustedRichText);
 container.innerHTML = safeHtml;
 ```
 
-Policy chỉ an toàn khi hàm `createHTML` thực sự làm sạch dữ liệu theo chính sách phù hợp. **Không tạo policy trả lại nguyên input**:
+A policy is only safe if `createHTML` actually cleans the data according to an appropriate policy. **Do not create a policy that returns the raw input unchanged**:
 
 ```js
-// Sai: policy này chỉ đổi nhãn kiểu dữ liệu, không làm sạch.
+// Wrong: this policy only relabels the data type without cleaning it.
 const unsafePolicy = trustedTypes.createPolicy("unsafe", {
   createHTML(input) {
     return input;
@@ -404,49 +404,49 @@ const unsafePolicy = trustedTypes.createPolicy("unsafe", {
 });
 ```
 
-Trusted Types không tự sanitize; nó giúp buộc ứng dụng đi qua một điểm kiểm soát. Cần kiểm kê sink, kiểm thử thư viện bên thứ ba và đánh giá mức hỗ trợ của browser mục tiêu. Với browser không hỗ trợ, ứng dụng vẫn phải an toàn nhờ safe sinks, sanitizer và CSP.
+Trusted Types does not sanitize on its own; it forces the application to route through a control point. You must inventory sinks, test third-party libraries, and evaluate target browser support. For browsers without support, the application must still remain safe through safe sinks, sanitizers, and CSP.
 
-## 9. Cookie, SOP và các giới hạn của XSS
+## 9. Cookies, SOP, and the limits of XSS
 
-Khi script XSS chạy trong origin của ứng dụng, SOP không ngăn script truy cập tài nguyên cùng origin. Đây là lý do XSS có thể nguy hiểm dù SOP đang hoạt động đúng.
+When an XSS script runs in the application's origin, SOP does not prevent the script from accessing same-origin resources. This is why XSS can be dangerous even when SOP is working properly.
 
-| Cơ chế | Tác động trong tình huống XSS |
+| Mechanism | Effect in an XSS scenario |
 | --- | --- |
-| SOP | Ngăn script từ origin khác đọc trực tiếp DOM/dữ liệu; script XSS đã chạy trong origin ứng dụng có quyền theo origin đó |
-| Cookie `HttpOnly` | Ngăn đọc cookie qua JavaScript; browser vẫn gửi cookie trong request phù hợp |
-| Cookie `Secure` | Bảo vệ việc gửi cookie qua kết nối không an toàn; không ngăn script XSS trên HTTPS |
-| Cookie `SameSite` | Hạn chế một số request cross-site; không chặn script chạy same-origin |
-| CORS | Kiểm soát quyền đọc response cross-origin; không bảo vệ dữ liệu same-origin khỏi XSS |
-| CSRF token | Phòng request giả mạo từ ngữ cảnh khác; XSS trong origin có thể truy cập nhiều dữ liệu/luồng mà trang hợp lệ dùng |
-| CSP | Giảm khả năng script ngoài ý muốn tải hoặc thực thi; cần cấu hình chặt |
-| Trusted Types | Giảm đường đưa chuỗi tùy ý vào một số DOM sink |
+| SOP | Prevents scripts from other origins from directly reading DOM/data; an XSS script already running in the app's origin holds that origin's privileges |
+| `HttpOnly` cookie | Prevents reading the cookie via JavaScript; the browser still sends the cookie on eligible requests |
+| `Secure` cookie | Protects cookie transmission over insecure connections; does not stop XSS scripts on HTTPS |
+| `SameSite` cookie | Restricts certain cross-site requests; does not block scripts running same-origin |
+| CORS | Controls cross-origin response reading permissions; does not protect same-origin data from XSS |
+| CSRF token | Prevents forged requests from other contexts; XSS inside the origin can access many data items/flows used by legitimate pages |
+| CSP | Reduces the ability of unintended scripts to load or execute; requires tight configuration |
+| Trusted Types | Reduces paths for passing arbitrary strings into certain DOM sinks |
 
-Không xem `HttpOnly` là biện pháp chống XSS. Nó hữu ích để bảo vệ bí mật cookie khỏi việc đọc trực tiếp, nhưng mã độc vẫn có thể gọi API và đọc response được phép.
+Do not treat `HttpOnly` as an XSS prevention measure. It is useful for protecting cookie secrets from direct reading, but malicious code can still call APIs and read permitted responses.
 
-## 10. Framework và template engine
+## 10. Frameworks and template engines
 
-Framework hiện đại thường tự động escape dữ liệu nội suy trong template text/attribute context. Cơ chế này hữu ích, nhưng chỉ an toàn khi sử dụng đúng API và không vượt qua escape mặc định.
+Modern frameworks typically auto-escape interpolated data in template text/attribute contexts. This mechanism is useful, but is only safe when using the right APIs and not bypassing default escaping.
 
-| Framework/kiểu template | Cơ chế cần lưu ý |
+| Framework/template type | Mechanism to watch |
 | --- | --- |
-| React | JSX text interpolation được escape; `dangerouslySetInnerHTML` bỏ qua cơ chế đó |
-| Angular | Template binding có sanitizer theo ngữ cảnh; `bypassSecurityTrust...` có thể bỏ qua kiểm tra |
-| Vue | Interpolation dạng `{{ }}` escape text; `v-html` chèn HTML |
-| Template server-side | Kiểm tra auto-escaping có bật và đúng context; tránh đánh dấu dữ liệu tùy ý là safe |
+| React | JSX text interpolation is escaped; `dangerouslySetInnerHTML` bypasses that mechanism |
+| Angular | Template binding has contextual sanitization; `bypassSecurityTrust...` can skip checks |
+| Vue | `{{ }}` interpolation escapes text; `v-html` inserts HTML |
+| Server-side templates | Verify auto-escaping is enabled and matches the context; avoid marking arbitrary data as safe |
 
-Nguyên tắc:
+Principles:
 
-- Không tắt auto-escaping toàn cục.
-- Không dùng API bypass cho dữ liệu người dùng.
-- Nếu cần HTML, sanitize theo policy và giữ đường sử dụng rõ ràng.
-- Không nối chuỗi để tạo HTML/JS/URL.
-- Kiểm thử cả trang quản trị, preview, email HTML và export; một sink ở giao diện nội bộ vẫn có thể gây ảnh hưởng nghiêm trọng.
+- Do not disable auto-escaping globally.
+- Do not use bypass APIs for user data.
+- If HTML is required, sanitize per policy and keep usage paths explicit.
+- Do not concatenate strings to build HTML/JS/URLs.
+- Test admin pages, previews, HTML emails, and exports as well; a sink in an internal interface can still have severe impact.
 
-## 11. Kiểm thử XSS trong browser
+## 11. Testing XSS in the browser
 
-### 11.1. Lab DOM XSS an toàn
+### 11.1. Safe DOM XSS lab
 
-Tạo trang thử nghiệm cục bộ với nội dung:
+Create a local test page with the following content:
 
 ```html
 <!doctype html>
@@ -460,114 +460,114 @@ Tạo trang thử nghiệm cục bộ với nội dung:
 </script>
 ```
 
-Mở trang với query chứa markup hiển thị vô hại, ví dụ:
+Open the page with a query containing harmless formatting markup, for example:
 
 ```text
 ?message=%3Cstrong%3EHello%20browser%3C%2Fstrong%3E
 ```
 
-Quan sát phần tử `<strong>` được tạo trong tab Elements. Đây là bằng chứng chuỗi đã được parse thành HTML. Đổi `innerHTML` thành `textContent`, tải lại và quan sát chuỗi được hiển thị như văn bản. Bài thử này minh họa HTML injection; để đánh giá XSS thực thi, chỉ dùng payload kiểm chứng vô hại trong một trang lab riêng, không thử trên tài khoản hoặc website của người khác.
+Observe the `<strong>` element created in the Elements tab. This is evidence that the string was parsed as HTML. Change `innerHTML` to `textContent`, reload, and observe the string displayed as text. This test demonstrates HTML injection; to assess executable XSS, use only harmless verification payloads on an isolated lab page, never on someone else's account or website.
 
-Trong chính trang localhost cô lập, có thể xác nhận việc thực thi event handler bằng một payload kiểm thử chỉ hiển thị hộp thoại:
+On the same isolated localhost page, you can verify event-handler execution using a test payload that only displays an alert dialog:
 
 ```text
 ?message=%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E
 ```
 
-Nếu ảnh thử không tải được, event handler có thể chạy và hiển thị hộp thoại. Sau khi đổi sink sang `textContent`, cùng giá trị chỉ hiện như văn bản. Không dùng phép thử này trên website đang hoạt động hoặc tài khoản không thuộc quyền kiểm soát của bạn.
+If the test image fails to load, the event handler can run and show a dialog. After switching the sink to `textContent`, the same value displays solely as text. Do not use this test on a live website or an account outside your control.
 
-### 11.2. Ma trận kiểm thử
+### 11.2. Testing matrix
 
-| Mã | Source | Sink/đích | Kiểm tra | Kết quả mong muốn |
+| ID | Source | Sink/target | Check | Expected result |
 | --- | --- | --- | --- | --- |
-| XSS-01 | Query string | `textContent` | Giá trị chứa ký tự markup | Hiển thị như text |
-| XSS-02 | Query string | `innerHTML` trong lab | Giá trị chứa markup vô hại | Xác nhận browser parse thành DOM; sau đó sửa sink |
-| XSS-03 | API response | Trang hồ sơ | Nội dung đã lưu có ký tự HTML | Không thực thi khi hiển thị |
-| XSS-04 | `postMessage` | DOM | Origin sai hoặc payload sai schema | Bị từ chối |
-| XSS-05 | URL người dùng nhập | `href` | Protocol không nằm trong allowlist | Bị từ chối |
-| XSS-06 | Rich text | Sanitizer + HTML sink | Thử phần tử/attribute ngoài allowlist | Bị loại bỏ |
-| XSS-07 | Script injection path | CSP | Script không có nonce/hash hoặc nguồn không được phép | Browser chặn theo policy |
-| XSS-08 | DOM sink | Trusted Types | Gán chuỗi tùy ý vào sink được bảo vệ | Browser hỗ trợ enforcement từ chối |
+| XSS-01 | Query string | `textContent` | Value containing markup characters | Displayed as text |
+| XSS-02 | Query string | `innerHTML` in lab | Value containing harmless markup | Confirm browser parses into DOM; then fix the sink |
+| XSS-03 | API response | Profile page | Stored content containing HTML characters | Does not execute when displayed |
+| XSS-04 | `postMessage` | DOM | Wrong origin or invalid payload schema | Rejected |
+| XSS-05 | User-entered URL | `href` | Protocol not on allowlist | Rejected |
+| XSS-06 | Rich text | Sanitizer + HTML sink | Test elements/attributes outside allowlist | Stripped |
+| XSS-07 | Script injection path | CSP | Script without nonce/hash or from disallowed source | Browser blocks per policy |
+| XSS-08 | DOM sink | Trusted Types | Assign arbitrary string to protected sink | Supporting browser rejects enforcement |
 
-### 11.3. Dùng DevTools
+### 11.3. Using DevTools
 
-1. **Elements:** kiểm tra dữ liệu xuất hiện dưới dạng text node hay phần tử HTML.
-2. **Console:** xem lỗi CSP, Trusted Types và lỗi JavaScript.
-3. **Network:** kiểm tra response HTML, CSP headers và nguồn script được tải.
-4. **Sources:** đặt breakpoint tại source và sink; xem giá trị trước/sau xử lý.
-5. **Application/Storage:** kiểm tra dữ liệu lưu ở localStorage/sessionStorage; không sao chép token thật vào báo cáo.
-6. **Security/Issues:** kiểm tra cảnh báo liên quan đến nội dung hỗn hợp hoặc chính sách browser nếu có.
+1. **Elements:** check whether data appears as a text node or an HTML element.
+2. **Console:** check for CSP errors, Trusted Types errors, and JavaScript errors.
+3. **Network:** inspect the HTML response, CSP headers, and loaded script sources.
+4. **Sources:** set breakpoints at the source and sink; inspect values before and after processing.
+5. **Application/Storage:** inspect data stored in localStorage/sessionStorage; do not copy real tokens into reports.
+6. **Security/Issues:** check warnings related to mixed content or browser policies if present.
 
-Khi tìm một sink, lần ngược dữ liệu về source. Khi tìm một source, theo dõi mọi đường dữ liệu đến sink. Một chuỗi đã validate theo schema không đồng nghĩa nó an toàn để dùng trong HTML context.
+When you find a sink, trace the data back to its source. When you find a source, follow every data path to its sinks. A string validated against a schema is not automatically safe for use in an HTML context.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Chỉ cần lọc `<script>` là hết XSS.” | XSS có nhiều dạng markup, event handler, URL và parser context; cần xử lý đúng ngữ cảnh |
-| “Dữ liệu từ API/database là đáng tin.” | Dữ liệu có thể do người dùng khác tạo và lưu; vẫn phải xử lý khi render |
-| “`encodeURIComponent` làm HTML an toàn.” | Hàm này encode URL component, không phải HTML sanitizer |
-| “`textContent` và `innerHTML` tương đương.” | `textContent` tạo text; `innerHTML` parse HTML |
-| “CSP thay thế output encoding.” | CSP là lớp giảm thiểu; phải sửa luồng dữ liệu tới sink |
-| “Trusted Types tự làm sạch HTML.” | Trusted Types buộc đi qua policy; policy phải sanitize đúng |
-| “HttpOnly ngăn mọi tác động của XSS.” | Script vẫn có thể gửi request bằng phiên hiện tại và đọc response được phép |
-| “CORS ngăn script XSS trong ứng dụng.” | CORS điều khiển đọc response cross-origin; XSS chạy cùng origin có quyền same-origin |
-| “Framework tự động escape nên không cần kiểm tra.” | API bypass hoặc HTML sink vẫn có thể tạo XSS |
-| “Chỉ cần test trang người dùng.” | Trang quản trị, preview, email và export cũng có thể render dữ liệu không tin cậy |
+| "Just filtering `<script>` stops all XSS." | XSS takes many forms across markup, event handlers, URLs, and parser contexts; contextual handling is required |
+| "Data from the API/database is trustworthy." | Data may have been created and saved by another user; it must still be handled on render |
+| "`encodeURIComponent` makes HTML safe." | This function encodes URL components, not HTML |
+| "`textContent` and `innerHTML` are equivalent." | `textContent` creates text; `innerHTML` parses HTML |
+| "CSP replaces output encoding." | CSP is a mitigation layer; data flows to sinks must still be fixed |
+| "Trusted Types automatically cleans HTML." | Trusted Types enforces routing through a policy; the policy must sanitize properly |
+| "HttpOnly stops all impact of XSS." | Scripts can still send requests using the current session and read permitted responses |
+| "CORS prevents XSS scripts in the application." | CORS controls cross-origin response reading; XSS running same-origin has same-origin privileges |
+| "The framework auto-escapes so no checks are needed." | Bypass APIs or HTML sinks can still introduce XSS |
+| "Only user-facing pages need testing." | Admin pages, previews, emails, and exports can also render untrusted data |
 
-## 13. Tình huống tổng hợp: phần giới thiệu cá nhân
+## 13. Synthesis scenario: personal bio
 
-**Bối cảnh:** ứng dụng có trang hồ sơ, cho phép người dùng nhập phần giới thiệu. Nội dung được lưu trong database và hiển thị trên trang hồ sơ công khai. Sản phẩm muốn hỗ trợ định dạng cơ bản như đoạn văn, danh sách và liên kết.
+**Scenario:** An application has a profile page that lets users enter a bio. Content is saved in the database and displayed on the public profile page. The product wants to support basic formatting such as paragraphs, lists, and links.
 
-Hãy thiết kế:
+Design the solution:
 
-1. Xác định source: form nhập liệu, API response và database.
-2. Liệt kê tất cả sink: trang hồ sơ, trang quản trị, preview, thông báo/email và export.
-3. Chọn chính sách rich text: allowlist phần tử như `p`, `strong`, `em`, `ul`, `ol`, `li`, `a`; quyết định rõ attribute và protocol cho link.
-4. Dùng sanitizer HTML được duy trì, cấu hình theo allowlist; từ chối event handler và protocol không hợp lệ.
-5. Render bằng sanitizer output; không trộn với `innerHTML` của dữ liệu chưa xử lý.
-6. Thêm CSP với nonce/hash và không bật `'unsafe-inline'` chỉ để hỗ trợ nội dung người dùng.
-7. Cân nhắc Trusted Types để kiểm soát sink; policy phải gọi sanitizer.
-8. Kiểm thử nội dung cũ, dữ liệu từ API và trang quản trị; đảm bảo nội dung hợp lệ vẫn hiển thị.
+1. Identify sources: input form, API response, and database.
+2. List all sinks: profile page, admin page, preview, notifications/email, and export.
+3. Choose the rich text policy: allowlist elements such as `p`, `strong`, `em`, `ul`, `ol`, `li`, `a`; explicitly decide allowed attributes and protocols for links.
+4. Use a maintained HTML sanitizer configured with the allowlist; reject event handlers and invalid protocols.
+5. Render using the sanitizer output; do not mix with `innerHTML` of unprocessed data.
+6. Add CSP with nonces/hashes and do not enable `'unsafe-inline'` just to support user content.
+7. Consider Trusted Types to control sinks; the policy must call the sanitizer.
+8. Test legacy content, API data, and admin pages; verify valid content still renders.
 
-### Mẫu báo cáo
+### Sample report
 
-| Luồng | Rủi ro | Biện pháp | Bằng chứng |
+| Flow | Risk | Mitigation | Evidence |
 | --- | --- | --- | --- |
-| Form → database | Nội dung độc hại được lưu | Validate schema; lưu theo ý nghĩa dữ liệu | Request và bản ghi thử |
-| Database → hồ sơ | Stored XSS | Sanitizer + HTML sink được kiểm soát | DOM sau render |
-| Query → thông báo | Reflected/DOM XSS | `textContent` | Hiển thị như text |
-| URL → link | Protocol/host nguy hiểm | URL parser + allowlist | Test các protocol/host |
-| Script ngoài ý muốn | Thực thi payload | CSP nonce/hash | Console và CSP report |
-| DOM sink tùy ý | Chuỗi không qua policy | Trusted Types | Browser từ chối gán chuỗi |
+| Form → database | Malicious content gets stored | Schema validation; store according to data meaning | Test request and saved record |
+| Database → profile | Stored XSS | Sanitizer + controlled HTML sink | Post-render DOM |
+| Query → notice | Reflected/DOM XSS | `textContent` | Displayed as text |
+| URL → link | Dangerous protocol/host | URL parser + allowlist | Protocol/host test cases |
+| Unintended script | Payload execution | CSP nonce/hash | Console and CSP reports |
+| Arbitrary DOM sink | String bypassing policy | Trusted Types | Browser rejects string assignment |
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-Thiết kế đạt khi:
+The design meets expectations when:
 
-- Dữ liệu plain text được render bằng safe sink.
-- Rich text chỉ cho phép markup/attribute đã được duyệt.
-- URL được parse và kiểm tra scheme/host theo nhu cầu.
-- Không có đường dữ liệu không tin cậy trực tiếp vào script execution sink.
-- CSP có hiệu lực và không cần ngoại lệ rộng không được đánh giá.
-- Trusted Types (nếu dùng) có policy sanitize thực sự.
-- Các trang dùng chung dữ liệu đều được kiểm thử.
+- Plain text data is rendered via safe sinks.
+- Rich text only allows approved markup and attributes.
+- URLs are parsed and verified for scheme/host as required.
+- No untrusted data path leads directly into a script execution sink.
+- CSP is enforced without unreviewed broad exceptions.
+- Trusted Types (if used) has a policy that actually sanitizes.
+- All pages sharing the same data are tested.
 
-## 14. Checklist phòng chống XSS
+## 14. XSS prevention checklist
 
-- [ ] Theo dõi source → transformation → sink cho dữ liệu không tin cậy.
-- [ ] Dùng `textContent`/DOM API cho nội dung text.
-- [ ] Encode theo đúng HTML, attribute, URL, JavaScript hoặc CSS context.
-- [ ] Tránh `innerHTML`, `document.write`, `eval`, `Function` và string timer với dữ liệu không tin cậy.
-- [ ] Nếu cần rich text, dùng sanitizer HTML chuyên dụng với allowlist.
-- [ ] Parse và allowlist URL protocol/host trước khi đặt vào URL sink.
-- [ ] Kiểm tra `postMessage` origin, source và schema.
-- [ ] Không tắt auto-escaping của framework hoặc dùng bypass tùy tiện.
-- [ ] Triển khai CSP chặt, ưu tiên nonce/hash và thử Report-Only trước.
-- [ ] Cân nhắc Trusted Types để kiểm soát DOM sinks.
-- [ ] Cấu hình cookie `HttpOnly`, `Secure`, `SameSite` phù hợp nhưng không xem chúng là cách sửa XSS.
-- [ ] Kiểm thử dữ liệu lưu cũ, trang quản trị, preview và mọi nơi render lại.
+- [ ] Trace source → transformation → sink for untrusted data.
+- [ ] Use `textContent`/DOM APIs for text content.
+- [ ] Encode appropriately for HTML, attribute, URL, JavaScript, or CSS context.
+- [ ] Avoid `innerHTML`, `document.write`, `eval`, `Function`, and string timers with untrusted data.
+- [ ] If rich text is needed, use a dedicated HTML sanitizer with an allowlist.
+- [ ] Parse and allowlist URL protocols/hosts before placing into URL sinks.
+- [ ] Verify `postMessage` origin, source, and schema.
+- [ ] Do not disable framework auto-escaping or use bypasses arbitrarily.
+- [ ] Deploy tight CSP, preferring nonces/hashes and testing Report-Only first.
+- [ ] Consider Trusted Types to govern DOM sinks.
+- [ ] Configure `HttpOnly`, `Secure`, and `SameSite` cookies appropriately, but do not treat them as an XSS fix.
+- [ ] Test legacy stored data, admin pages, previews, and all re-render locations.
 
-### Ghi nhớ
+### Key takeaways
 
-**XSS xảy ra khi dữ liệu không tin cậy đi vào ngữ cảnh browser có thể diễn giải thành markup hoặc mã thực thi.** Cách phòng vệ chính là giữ rõ ranh giới source-to-sink: dùng safe DOM APIs cho text, contextual encoding cho template, sanitizer cho rich HTML và URL allowlist cho navigation. CSP và Trusted Types là lớp giảm thiểu bổ sung; cookie flags không loại bỏ quyền của script XSS đã chạy trong origin ứng dụng. Mọi luồng dữ liệu hiển thị đều cần được kiểm chứng trong browser.
+**XSS occurs when untrusted data enters a context the browser can interpret as markup or executable code.** The primary defense is keeping source-to-sink boundaries clear: use safe DOM APIs for text, contextual encoding for templates, sanitizers for rich HTML, and URL allowlists for navigation. CSP and Trusted Types serve as supplemental mitigation layers; cookie flags do not remove the privileges of an XSS script already running inside the application's origin. Every display data flow must be verified in the browser.

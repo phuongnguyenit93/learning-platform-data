@@ -1,88 +1,88 @@
-# Threshold aggregation: Cộng gộp giá trị để áp dụng hạn mức phê duyệt
+# Threshold aggregation: Aggregating values to enforce approval limits
 
-## 1. Vì sao kiểm tra từng yêu cầu là chưa đủ?
+## 1. Why checking each request individually is not enough
 
-Một hệ thống quy định người quản lý cấp một được phê duyệt tối đa 100 triệu đồng. Nếu API chỉ so sánh giá trị của từng yêu cầu với 100 triệu, người dùng có thể chia một giao dịch 120 triệu thành ba yêu cầu 40 triệu để đi qua luồng phê duyệt thấp hơn.
+A system specifies that a level-1 manager can approve up to 100 million VND. If the API only compares each individual request's value against 100 million, a user can split a 120 million transaction into three 40 million requests to pass through the lower approval flow.
 
-Mỗi yêu cầu đều hợp lệ về định dạng, quyền gọi API và giá trị riêng lẻ. Tuy nhiên, chuỗi hành động đã vi phạm ý định của chính sách.
+Each request is valid in format, API call permission, and individual value. However, the sequence of actions violates the intent of the policy.
 
-**Threshold aggregation** là việc cộng gộp các giao dịch thuộc một phạm vi nghiệp vụ xác định, rồi dùng tổng đó để lựa chọn thẩm quyền hoặc quy trình phê duyệt.
+**Threshold aggregation** is the summation of transactions within a defined business scope, then using that total to select the required approval authority or workflow.
 
-Cơ chế này cần bảo vệ đồng thời:
+This mechanism must simultaneously protect:
 
-- Tổng được tính trên đúng đối tượng và đúng khoảng thời gian.
-- Không thể chia nhỏ, đổi tài khoản hoặc đổi cách định danh để tránh cộng gộp.
-- Các yêu cầu đồng thời không cùng sử dụng một phần hạn mức còn lại.
-- Sửa giá trị, hủy, hoàn tiền hoặc retry không làm sai tổng.
-- Phê duyệt gắn với đúng nội dung và không tiếp tục hợp lệ sau thay đổi quan trọng.
+- The total is calculated over the right subjects and the right time window.
+- Splitting, switching accounts, or changing identifiers cannot evade aggregation.
+- Concurrent requests cannot all consume the remaining portion of the limit.
+- Value edits, cancellations, refunds, or retries do not corrupt the total.
+- Approvals bind to exact content and do not remain valid after significant changes.
 
-Trong bài này, hạn mức là chính sách nội bộ của ứng dụng. Các con số minh họa không phải quy định pháp lý hay khuyến nghị tài chính.
+In this lesson, limits are internal application policies. Illustrative figures are neither legal regulations nor financial advice.
 
-## 2. Phải định nghĩa “tổng” trước khi viết phép SUM
+## 2. Define "total" before writing a SUM query
 
-Câu “cộng các yêu cầu trong ngày” còn thiếu nhiều quyết định:
+"Sum requests in the day" leaves many decisions unspecified:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to answer |
 | --- | --- |
-| Chủ thể | Cộng theo người khởi tạo, pháp nhân, đơn vị, dự án hay đối tác? |
-| Mục đích | Những yêu cầu nào thuộc cùng nhu cầu hoặc hợp đồng? |
-| Thời gian | Ngày nghiệp vụ, tháng, cửa sổ trượt hay toàn vòng đời? |
-| Trạng thái | Có tính yêu cầu chờ duyệt, đã duyệt, đang thực hiện không? |
-| Giá trị | Trước thuế, sau thuế, phí vận chuyển hoặc giá trị quy đổi? |
-| Dấu | Hoàn tiền có được trừ tổng không? |
-| Biên | Tổng bằng ngưỡng có cần cấp cao hơn không? |
-| Mức phê duyệt | Xét từng giao dịch, tổng lũy kế hay đồng thời nhiều điều kiện? |
-| Điểm quyết định | Tính khi gửi, khi duyệt hay ngay trước thực hiện? |
-| Thay đổi | Sửa người nhận, số tiền hoặc kỳ có làm mất hiệu lực duyệt không? |
+| Subject | Aggregate by initiator, legal entity, unit, project, or counterparty? |
+| Purpose | Which requests belong to the same need or contract? |
+| Time | Business day, month, sliding window, or full lifecycle? |
+| State | Include pending approval, approved, or in-execution requests? |
+| Value | Before tax, after tax, shipping fees, or converted value? |
+| Sign | Are refunds subtracted from the total? |
+| Boundary | Does equaling the threshold require the higher tier? |
+| Approval level | Check per transaction, cumulative total, or both simultaneously? |
+| Decision point | Evaluate on submit, on approve, or right before execution? |
+| Changes | Does changing recipient, amount, or period invalidate approval? |
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
 ~~~text
-Phạm vi:
+Scope:
   tenant + legal_entity + requester_group + business_day + currency
 
-Giá trị:
-  tổng giá trị dương đã thực hiện trong kỳ
-  + giá trị đang chờ duyệt hoặc đã duyệt nhưng chưa thực hiện
+Value:
+  sum of positive values executed in the period
+  + values pending approval or approved but not yet executed
 
-Biên:
-  tổng <= 100.000.000 VND: cấp L1 có thể duyệt
-  tổng > 100.000.000 VND: cần ít nhất cấp L2
+Boundary:
+  total <= 100.000.000 VND: L1 tier can approve
+  total > 100.000.000 VND: requires at least L2 tier
 
-Điều kiện bổ sung:
-  vẫn phải đáp ứng hạn mức riêng từng giao dịch
-  và quyền trên đơn vị, dự án, người thụ hưởng
+Additional conditions:
+  must still satisfy per-transaction limit
+  and permissions on unit, project, and beneficiary
 ~~~
 
-Đây là một hợp đồng cụ thể. Một hệ thống khác có thể yêu cầu cấp cao hơn ngay khi bằng ngưỡng hoặc cộng theo hợp đồng thay vì theo ngày. Cần thể hiện khác biệt đó trong dữ liệu chính sách và kiểm thử.
+This is one specific contract. Another system might require the higher tier at exact equality or aggregate by contract rather than by day. Reflect those differences in policy data and tests.
 
-Không để request tự gửi khóa cộng gộp đã tính sẵn. Server phải xác định phạm vi từ dữ liệu có thẩm quyền.
+Never let the request supply a precomputed aggregation key. The server must resolve the scope from authoritative data.
 
-## 3. Phân biệt cộng gộp theo luồng tiền và theo mức đang cam kết
+## 3. Distinguishing flow-based aggregation from committed-exposure aggregation
 
-Hai phép cộng có thể cùng dùng số tiền nhưng phục vụ mục tiêu khác nhau:
+Two sums can use the same monetary amounts yet serve different goals:
 
-| Loại tổng | Ý nghĩa | Tác động của hủy hoặc hoàn |
+| Total type | Meaning | Effect of cancellation or refund |
 | --- | --- | --- |
-| Tổng giá trị dương trong kỳ | Đo mức hoạt động đã hoặc đang yêu cầu trong kỳ | Hoàn tiền không mặc nhiên xóa hoạt động đã thực hiện |
-| Mức đang cam kết | Đo nghĩa vụ đang tồn tại | Có thể giảm khi nghĩa vụ thực sự được giải phóng |
-| Tổng theo nhu cầu/hợp đồng | Đo toàn bộ phần việc thuộc cùng mục đích | Chia thành nhiều ngày hoặc nhiều chứng từ chưa chắc làm giảm tổng |
-| Tổng giá trị tuyệt đối | Đo tổng hoạt động hai chiều | Không bù trừ dương và âm với nhau |
+| Gross positive total in period | Measures executed or requested activity in the period | Refunds do not automatically erase executed activity |
+| Committed exposure | Measures currently active obligations | May decrease when an obligation is genuinely released |
+| Need/contract total | Measures all work for the same purpose | Splitting across days or documents does not reduce the total |
+| Absolute-value total | Measures two-way activity volume | Positive and negative amounts do not offset each other |
 
-Nếu mục tiêu là chống chia nhỏ, dùng tổng ròng có thể tạo lỗ hổng:
+If the goal is anti-splitting, using a net total can create a loophole:
 
 ~~~text
-Giao dịch dương: 90 triệu
-Yêu cầu hoàn:   -80 triệu
-Giao dịch dương tiếp: 90 triệu
+Positive transaction: 90 million
+Refund request:      -80 million
+Next positive tx:    90 million
 
-Tổng ròng = 100 triệu
-Tổng giao dịch dương = 180 triệu
+Net total = 100 million
+Gross positive total = 180 million
 ~~~
 
-Yêu cầu hoàn còn có thể chưa hoàn tất hoặc không liên quan đến giao dịch ban đầu. Không cho phép một số âm do client khai báo tự mở thêm quyền phê duyệt.
+The refund request might not even be completed or might be unrelated to the original transaction. Never let a client-declared negative number unlock additional approval authority.
 
-Bài này dùng mô hình tổng gồm:
+This lesson uses an aggregate model consisting of:
 
 ~~~text
 aggregate =
@@ -90,51 +90,51 @@ aggregate =
   + reserved_pending
 ~~~
 
-Trong đó:
+Where:
 
-- `gross_executed` giữ giá trị dương đã thực hiện trong phạm vi kỳ.
-- `reserved_pending` giữ giá trị của yêu cầu đã gửi và còn chiếm cam kết.
-- Khi thực hiện thành công, chuyển giá trị từ pending sang executed; tổng không tăng thêm lần nữa.
-- Khi từ chối hoặc hủy hợp lệ trước thực hiện, giải phóng pending đúng một lần.
-- Sau thực hiện, hoàn tiền đi qua quy trình riêng; không tự giảm gross của chính sách này.
+- `gross_executed` holds positive values already executed within the period scope.
+- `reserved_pending` holds values of submitted requests still occupying commitment.
+- Upon successful execution, transfer the value from pending to executed; the total does not increase again.
+- Upon valid rejection or cancellation before execution, release pending exactly once.
+- After execution, refunds go through a separate workflow; they do not automatically decrement this policy's gross figure.
 
-Nếu nghiệp vụ chọn định nghĩa khác, phải thay đổi cả bất biến, state machine và cách đối soát.
+If business rules choose another definition, invariants, state machine, and reconciliation must all change accordingly.
 
-## 4. Chống chia nhỏ bằng phạm vi nghiệp vụ phù hợp
+## 4. Preventing splitting with appropriate business scopes
 
-### 4.1. Theo người dùng có thể chưa đủ
+### 4.1. Per-user may not be enough
 
-Một người có thể có nhiều tài khoản; một phòng ban có thể gửi qua nhiều nhân viên. Nếu chính sách thực sự giới hạn theo đơn vị, cộng theo `user_id` sẽ bỏ lọt.
+One person can have multiple accounts; a department can submit through multiple employees. If policy truly limits per unit, aggregating by `user_id` will miss splitting.
 
-Tương tự, một đối tác có thể có nhiều mã hồ sơ hoặc tên hiển thị khác nhau. Cần định danh nghiệp vụ chuẩn hóa, có kiểm soát thay đổi và quyền quản lý.
+Similarly, a partner might have multiple profile IDs or display names. Standardized business identifiers with change control and governance are needed.
 
-Tuy nhiên, không tự coi hai chủ thể là một chỉ vì tên gần giống. Có thể dùng tín hiệu liên quan để đưa vào xem xét, còn ràng buộc bắt buộc cần dựa trên danh tính hoặc quan hệ có thẩm quyền.
+However, do not treat two entities as identical solely because their names look similar. Relatedness signals can be used to flag for review, while hard constraints must rely on authoritative identities or relationships.
 
-### 4.2. Theo thời gian có thể chưa đủ
+### 4.2. Time-based scope alone may not be enough
 
-Ba yêu cầu cho cùng hợp đồng được gửi vào ba ngày khác nhau có thể tránh một ngưỡng theo ngày. Nếu chính sách cấm chia nhỏ toàn bộ hợp đồng, cần thêm phạm vi theo hợp đồng hoặc mục đích.
+Three requests for the same contract submitted on three different days can evade a daily threshold. If policy forbids splitting the whole contract, add a contract or purpose scope.
 
-Một thiết kế có thể xét nhiều chiều:
+A design can evaluate multiple dimensions:
 
 ~~~text
-required_level = mức cao nhất trong:
-  mức theo giá trị riêng từng yêu cầu
-  mức theo tổng của đơn vị trong ngày
-  mức theo tổng của hợp đồng
-  mức theo tổng đang cam kết trên dự án
+required_level = highest requirement among:
+  tier from individual request value
+  tier from unit daily total
+  tier from contract total
+  tier from committed project total
 ~~~
 
-Trong hệ thống có nhóm quyền phức tạp, kết quả không nhất thiết chỉ là một con số cấp bậc. Có thể phải thỏa mãn đồng thời chữ ký của bộ phận tài chính và chủ ngân sách.
+In systems with complex permission groups, the result is not necessarily just a single tier number. It may require simultaneous signatures from finance and the budget owner.
 
-### 4.3. Không để người gửi chọn chiều có lợi
+### 4.3. Do not let the sender choose a favorable dimension
 
-Các trường như dự án, pháp nhân, đối tác hoặc loại chi phí cần được kiểm tra quan hệ và quyền. Nếu chỉ đổi `project_id` là tạo bucket mới, người dùng có thể làm sạch tổng bằng cách thay mã dự án.
+Fields such as project, legal entity, partner, or expense type must have their relationships and permissions verified. If merely changing `project_id` creates a fresh bucket, a user can zero out the total by swapping project codes.
 
-Việc sửa phạm vi sau gửi phải là một nghiệp vụ được kiểm soát, cập nhật cả phạm vi cũ và mới trong cùng transaction và đánh giá lại yêu cầu phê duyệt.
+Changing scope after submission must be a controlled operation that updates both old and new scopes in the same transaction and re-evaluates approval requirements.
 
-## 5. Các bất biến cần giữ
+## 5. Invariants to preserve
 
-Với mỗi phạm vi cộng gộp:
+For each aggregation scope:
 
 ~~~text
 reserved_pending >= 0
@@ -143,30 +143,30 @@ gross_executed >= 0
 aggregate = reserved_pending + gross_executed
 
 reserved_pending =
-  tổng contribution đang ACTIVE trong phạm vi
+  sum of ACTIVE contributions in scope
 
 gross_executed =
-  tổng contribution đã EXECUTED theo chính sách của kỳ
+  sum of EXECUTED contributions per period policy
 ~~~
 
-Các bất biến về quyền:
+Authorization invariants:
 
-1. Yêu cầu được thực hiện phải có đủ phê duyệt theo chính sách áp dụng.
-2. Phê duyệt phải khớp phiên bản nội dung của yêu cầu.
-3. Người duyệt có quyền trên đúng pháp nhân, dự án và đối tượng.
-4. Không tự duyệt nếu chính sách yêu cầu tách người tạo và người duyệt.
-5. Việc cấp quyền không chỉ dựa trên trường `required_level` do client hoặc cache cung cấp.
-6. Một yêu cầu chỉ đóng góp một lần cho mỗi chiều cộng gộp.
-7. Retry không đặt thêm cam kết và không giải phóng thêm cam kết.
-8. Mọi thao tác thay đổi tổng phải cùng tuân thủ giao thức đồng thời.
+1. An executed request must have sufficient approvals under the applicable policy.
+2. Approvals must match the request's content version.
+3. Approvers have permission on the exact legal entity, project, and target object.
+4. No self-approval if policy requires separating maker and approver.
+5. Authorization does not rely solely on a `required_level` field from client or cache.
+6. A request contributes at most once per aggregation dimension.
+7. Retries neither add commitments nor release commitments extra times.
+8. Every operation altering the total follows the same concurrency protocol.
 
-Một ngưỡng chọn cấp phê duyệt không luôn là trần cứng. Tổng 120 triệu có thể được phép tồn tại ở trạng thái chờ L2. Điều cần cấm là thực hiện tổng đó chỉ bằng thẩm quyền L1.
+A threshold selecting an approval tier is not always a hard cap. A total of 120 million may be allowed to exist while waiting for L2. What must be forbidden is executing that total with only L1 authority.
 
-Nếu ứng dụng còn có trần ngân sách tuyệt đối, phải kiểm tra nó riêng. Không nhầm “cần người duyệt cao hơn” với “không được phép vượt trong mọi trường hợp”.
+If the application also enforces an absolute budget ceiling, check it separately. Do not confuse "needs a higher approver" with "never allowed to exceed under any circumstances."
 
-## 6. Mô hình dữ liệu và vòng đời đóng góp
+## 6. Data model and contribution lifecycle
 
-Một mô hình tối thiểu:
+A minimal model:
 
 ~~~text
 approval_request
@@ -201,96 +201,96 @@ idempotency_record
   request_fingerprint, result_reference
 ~~~
 
-Cần khóa duy nhất cho danh tính bucket và cho `(request_id, bucket_id)` trong mô hình mỗi yêu cầu có một contribution trên mỗi bucket.
+Unique constraints are needed for bucket identity and for `(request_id, bucket_id)` in a model where each request has one contribution per bucket.
 
-Quan hệ tenant phải được bảo vệ ở truy vấn và ràng buộc phù hợp. ID bucket hoặc request khó đoán không thay thế kiểm tra quyền.
+Tenant isolation must be enforced in queries and constraints. Hard-to-guess bucket or request IDs do not replace authorization checks.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING: Gửi và ghi contribution ACTIVE
-    PENDING --> APPROVED: Đủ phê duyệt cho phiên bản hiện tại
-    PENDING --> REJECTED: Giải phóng ACTIVE
-    PENDING --> CANCELLED: Hủy hợp lệ và giải phóng ACTIVE
-    APPROVED --> PENDING: Thay đổi quan trọng hoặc cần duyệt lại
-    APPROVED --> EXECUTED: Chuyển ACTIVE sang EXECUTED
-    APPROVED --> CANCELLED: Hủy trước thực hiện nếu được phép
+    DRAFT --> PENDING: Submit and record ACTIVE contribution
+    PENDING --> APPROVED: Sufficient approvals for current version
+    PENDING --> REJECTED: Release ACTIVE
+    PENDING --> CANCELLED: Valid cancellation and release ACTIVE
+    APPROVED --> PENDING: Significant change or re-approval needed
+    APPROVED --> EXECUTED: Transition ACTIVE to EXECUTED
+    APPROVED --> CANCELLED: Cancel before execution if permitted
     REJECTED --> [*]
     CANCELLED --> [*]
     EXECUTED --> [*]
 ~~~
 
-Việc chuyển `APPROVED -> PENDING` trong mô hình này không tạo thêm contribution. Cam kết vẫn được giữ, trừ khi nghiệp vụ có một bước thay đổi hoặc giải phóng được định nghĩa rõ.
+The `APPROVED -> PENDING` transition in this model does not create an extra contribution. The commitment remains held unless business rules define an explicit modification or release step.
 
-Gửi lại một yêu cầu đã đóng có thể cần tạo phiên bản hoặc yêu cầu mới. Không tái sử dụng trạng thái cuối để vô tình cộng hai lần.
+Resubmitting a closed request may require creating a new version or a new request. Never reuse a terminal state to accidentally count twice.
 
-## 7. Tính tiền và chuẩn hóa đơn vị
+## 7. Money calculation and unit normalization
 
-Không dùng số thực nhị phân để cộng tiền và so sánh ngưỡng. Có thể dùng số nguyên theo đơn vị nhỏ nhất được quy định hoặc kiểu thập phân chính xác với scale và quy tắc làm tròn rõ ràng.
+Do not use binary floating-point numbers to sum money or compare thresholds. Use integers in defined minor units or exact decimals with explicit scale and rounding rules.
 
-Ví dụ:
+Example:
 
 ~~~text
-amount_minor = giá trị đã chuẩn hóa theo currency
-threshold_minor = ngưỡng theo cùng currency và cùng đơn vị
+amount_minor = normalized value in currency
+threshold_minor = threshold in same currency and unit
 
 projected_total = aggregate_before + new_contribution
 requires_L2 = projected_total > threshold_minor
 ~~~
 
-Cần kiểm soát:
+Controls needed:
 
-- Số âm, số không và giá trị vượt miền cho phép.
-- Tràn số khi cộng.
-- Thuế, phí và chiết khấu có thuộc giá trị hạn mức không.
-- Làm tròn theo từng dòng hay sau khi cộng.
-- Giá trị client gửi khác tổng chứng từ server tính.
+- Negative numbers, zero, and out-of-range values.
+- Integer overflow on addition.
+- Whether taxes, fees, and discounts belong in the limit value.
+- Per-line rounding versus post-summation rounding.
+- Client-submitted value differing from server-computed document total.
 
-Nếu dùng `long` trong Java, `Math.addExact` giúp phát hiện tràn số; bắt lỗi không có nghĩa được tự cắt hoặc quay vòng giá trị để tiếp tục duyệt.
+If using `long` in Java, `Math.addExact` detects overflow; catching the error must not mean silently truncating or wrapping around and proceeding with approval.
 
-Không cộng trực tiếp 50 triệu VND với 2.000 USD. Có thể tách bucket theo tiền tệ hoặc dùng một đồng tiền chính sách với tỷ giá do nguồn có thẩm quyền cung cấp.
+Never directly add 50 million VND to 2,000 USD. Separate buckets by currency or use a policy currency with exchange rates from an authoritative source.
 
-Nếu quy đổi, lưu số tiền gốc, tiền tệ gốc, tỷ giá/phiên bản, thời điểm và giá trị chuẩn hóa. Phải quy định giá trị được cố định lúc gửi hay đánh giá lại sau đó. Đổi tỷ giá sau khi duyệt có thể làm thay đổi mức cần duyệt; không được âm thầm thay cơ sở phê duyệt.
+When converting, store the original amount, original currency, rate/version, timestamp, and normalized value. Specify whether values are locked at submission or re-evaluated later. Rate changes after approval can alter the required approval tier; never silently change the approval basis.
 
-Bài toán ở đây là thực thi chính sách phê duyệt, không phải chỉ trình bày một tổng tiền trên giao diện.
+The goal here is enforcing approval policy, not merely displaying a sum on the UI.
 
-## 8. Transaction cho ghi nhận và đánh giá tổng
+## 8. Transactions for recording and evaluating totals
 
-### 8.1. Lỗi đọc tổng rồi ghi độc lập
+### 8.1. The read-total then write-independently bug
 
-Giả sử tổng hiện tại là 80 triệu và L1 được duyệt đến 100 triệu:
+Suppose the current total is 80 million and L1 can approve up to 100 million:
 
 ~~~text
-Request A đọc 80, thêm 15 => dự kiến 95, chọn L1
-Request B đọc 80, thêm 15 => dự kiến 95, chọn L1
+Request A reads 80, adds 15 => projected 95, picks L1
+Request B reads 80, adds 15 => projected 95, picks L1
 
-Sau khi cả hai được ghi:
-tổng = 110 triệu
+After both are written:
+total = 110 million
 ~~~
 
-Nếu chỉ có một câu `SUM` rồi insert ở bước khác, hai quyết định có thể cùng dùng một ảnh chụp cũ. Việc SQL tự cộng đúng 110 sau đó không sửa được thẩm quyền đã cấp sai.
+With a `SUM` query followed by an insert in another step, two decisions can rely on the same stale snapshot. SQL accurately summing 110 afterward does not fix the wrongly granted authority.
 
-### 8.2. Một giao thức khóa dễ kiểm chứng
+### 8.2. An easily verifiable locking protocol
 
-Trong mô hình một yêu cầu mỗi thao tác, chọn thứ tự chung:
+In a single-request-per-operation model, adopt a common ordering:
 
-1. Khóa hàng request.
-2. Xác định bucket từ nội dung đã khóa và dữ liệu có thẩm quyền.
-3. Tạo nếu chưa có và khóa các bucket theo thứ tự khóa ổn định.
-4. Kiểm tra contribution hiện tại.
-5. Tính tổng và mức phê duyệt.
-6. Ghi request, contribution, bộ đếm, idempotency và outbox.
+1. Lock the request row.
+2. Determine buckets from locked content and authoritative data.
+3. Create if missing and lock buckets in a deterministic lock order.
+4. Check existing contributions.
+5. Compute total and approval tier.
+6. Write request, contributions, counters, idempotency, and outbox.
 7. Commit.
 
-Mọi đường sửa, hủy, từ chối và thực hiện đều theo cùng thứ tự. Worker quét ứng viên không được khóa bucket trước rồi mới khóa request nếu API làm ngược lại.
+All edit, cancel, reject, and execute paths must follow the same ordering. A background worker scanning candidates must not lock buckets first and then lock the request if the API does the reverse.
 
-Với thao tác theo lô, phải mở rộng quy tắc thứ tự cho tất cả request và bucket; không giả định quy tắc cho một request tự đúng cho mọi batch.
+For batch operations, extend the ordering rules across all requests and buckets; do not assume single-request rules automatically hold for arbitrary batches.
 
-Hàng bucket cần khóa duy nhất trên danh tính phạm vi. Nếu bucket chưa tồn tại, hai transaction không được tạo hai hàng đại diện cùng phạm vi. Có thể dùng insert chống trùng rồi khóa hàng thực sự tồn tại; xử lý xung đột theo cơ chế của hệ quản trị.
+Bucket rows need a unique constraint on scope identity. If a bucket does not yet exist, two transactions must not create two rows representing the same scope. Use conflict-safe insertion followed by locking the existing row, handling conflicts via the database's mechanisms.
 
-Khóa một tập contribution hiện có chưa chắc ngăn contribution mới xuất hiện. Một hàng bucket ổn định giúp tạo điểm phối hợp cho mọi writer.
+Locking existing contribution rows does not prevent new contributions from being inserted. A stable bucket row provides a coordination point for all writers.
 
-### 8.3. Giả mã gửi yêu cầu
+### 8.3. Submission pseudocode
 
 ~~~java
 return transaction.execute(() -> {
@@ -339,171 +339,171 @@ return transaction.execute(() -> {
 });
 ~~~
 
-Các kiểu và hàm trên là giả mã. Tổng trong `buckets` đã bao gồm contribution mới, vì vậy `policy.evaluate` không được cộng số tiền request thêm lần nữa.
+The types and functions above are pseudocode. The totals in `buckets` already include the new contribution, so `policy.evaluate` must not add the request amount a second time.
 
-Nếu ngưỡng chỉ chọn tuyến duyệt, request vượt ngưỡng có thể commit ở trạng thái chờ người có thẩm quyền cao hơn. Nếu có trần cứng khác bị vi phạm, toàn bộ phần reserve phải rollback hoặc đi vào trạng thái không chiếm cam kết theo hợp đồng rõ ràng.
+If the threshold only selects the approval route, an over-threshold request can commit in a pending state awaiting higher authority. If another hard cap is violated, the entire reservation must roll back or enter a non-committed state per an explicit contract.
 
-Bản ghi idempotency cần ràng buộc duy nhất theo phạm vi thao tác. Khi gặp trùng do hai request đồng thời, phải rollback toàn bộ lần ghi mới trước khi trả kết quả đã tồn tại. Không giữ lại bộ đếm tăng thêm chỉ vì đã tìm thấy một key cũ.
+Idempotency records need a unique constraint scoped by operation. On duplicate from two concurrent requests, roll back the new write completely before returning the existing result. Never retain incremented counters merely because an old key was found.
 
-## 9. Đánh giá tại lúc duyệt và trước thực hiện
+## 9. Evaluation at approval time and before execution
 
-Một tuyến duyệt được tính lúc gửi có thể lỗi thời. Trong mô hình minh họa, hệ thống kiểm tra lại yêu cầu phê duyệt tại lúc duyệt và tại thời điểm cho phép thực hiện.
+An approval route computed at submission can become stale. In the illustrative model, the system re-checks approval requirements at approval time and at the moment execution is authorized.
 
-Ví dụ:
+Example:
 
-| Bước | Tổng sau bước | Hệ quả |
+| Step | Total after step | Consequence |
 | --- | --- | --- |
-| A gửi 40 triệu | 40 triệu | L1 có thể đáp ứng |
-| B gửi 40 triệu | 80 triệu | L1 có thể đáp ứng |
-| C gửi 40 triệu | 120 triệu | Tổng cần L2 |
-| A vẫn chờ thực hiện | Tổng hiện tại 120 triệu | Không được dựa riêng vào nhãn L1 đã tính lúc gửi |
+| A submits 40 million | 40 million | L1 can satisfy |
+| B submits 40 million | 80 million | L1 can satisfy |
+| C submits 40 million | 120 million | Total requires L2 |
+| A still awaits execution | Current total 120 million | Cannot rely solely on the L1 label computed at submission |
 
-Trong hợp đồng này, một phê duyệt L1 trước đó chưa đủ để thực hiện nếu tại điểm quyết định hiện tại tổng đã yêu cầu L2. Hệ thống có thể chủ động đưa yêu cầu về chờ duyệt, nhưng đường thực hiện vẫn phải kiểm tra ngay cả khi tác vụ cập nhật tuyến duyệt chưa chạy.
+Under this contract, an earlier L1 approval is insufficient to execute if the current total at the decision point requires L2. The system can proactively return the request to pending approval, yet the execution path must still check even if a route-refresh job has not run yet.
 
-Các giao dịch đã thực hiện hợp lệ trước đó không tự bị đảo ngược. Khi C làm tổng vượt ngưỡng, C và các yêu cầu chưa thực hiện được đánh giá theo quy tắc hiện tại.
+Earlier validly executed transactions are not automatically reversed. When C pushes the total over the threshold, C and unexecuted requests are evaluated under current rules.
 
-Đây là lựa chọn chính sách có tác động vận hành. Một thiết kế khác có thể cấp một quyền sử dụng hạn mức đã được giữ và phê duyệt cho từng phiên bản, bảo vệ nó trước yêu cầu gửi sau. Khi chọn cách đó, phải mô hình hóa quyền đã cấp, dung lượng đã giữ và điều kiện hết hiệu lực; không chỉ lưu một cờ `approved = true`.
+This is a policy choice with operational implications. Another design might grant a per-version reservation-and-approval entitlement, shielding it from later submissions. When choosing that approach, model the granted entitlement, reserved capacity, and expiration conditions; never store just a `approved = true` flag.
 
-Tại điểm duyệt:
+At approval time:
 
-- Contribution của chính request đã nằm trong tổng; không cộng lại.
-- Người duyệt phải có đủ thẩm quyền theo tổng và các chiều liên quan.
-- Chữ ký hoặc quyết định gắn với `content_version` và phạm vi chính sách.
-- Việc ủy quyền, hết hạn quyền hoặc tách người tạo/người duyệt được kiểm tra theo hợp đồng.
-- Phản hồi thành công chỉ được trả khi quyết định đã được lưu nguyên tử.
+- The request's own contribution is already in the total; do not add it again.
+- The approver must hold sufficient authority for the total and relevant dimensions.
+- The signature or decision binds to `content_version` and policy scope.
+- Delegation, authority expiration, and maker/approver separation are checked per contract.
+- Return success only after the decision is atomically persisted.
 
-Trước thực hiện, kiểm tra lại phiên bản nội dung, trạng thái, quyền phê duyệt và điều kiện cần thiết trong transaction bảo vệ dữ liệu.
+Before execution, re-check content version, state, approval authority, and required conditions inside the data-protecting transaction.
 
-Nếu thực hiện nằm hoàn toàn trong cơ sở dữ liệu, có thể chuyển pending sang executed cùng transaction. Nếu gọi hệ thống ngoài, cần trạng thái trung gian và giao thức outbox/idempotency phù hợp. Không giảm cam kết ngay khi vừa gửi lệnh ra ngoài; kết quả chưa rõ phải tiếp tục được theo dõi để tránh sử dụng lại cùng hạn mức.
+If execution happens entirely within the database, pending can transition to executed in the same transaction. If calling an external system, an intermediate state and appropriate outbox/idempotency protocol are required. Never release the commitment as soon as an external command is sent; unknown outcomes must keep tracking to avoid reusing the same limit.
 
-## 10. Sửa, hủy, từ chối và retry
+## 10. Edits, cancellations, rejections, and retries
 
-### 10.1. Sửa số tiền
+### 10.1. Editing the amount
 
-Với contribution đang active:
+For an active contribution:
 
 ~~~text
 delta = new_amount - old_amount
 reserved_pending_new = reserved_pending_old + delta
 ~~~
 
-Cập nhật phải nằm trong transaction khóa request và mọi bucket liên quan. Số tiền mới được server xác minh, không lấy `delta` do client gửi làm căn cứ.
+The update must execute inside a transaction locking the request and all relevant buckets. The new amount is server-verified; never use a client-supplied `delta`.
 
-Thay đổi quan trọng làm tăng `content_version`, đánh giá lại yêu cầu duyệt và vô hiệu hóa phê duyệt không còn khớp nội dung. Việc tăng từ 40 lên 140 triệu không được giữ nguyên phê duyệt cho 40 triệu.
+Significant changes increment `content_version`, re-evaluate approval requirements, and invalidate approvals no longer matching the content. Increasing from 40 to 140 million must never retain an approval for 40 million.
 
-Giảm số tiền cũng cần chính sách: nó có thể cho phép tuyến thấp hơn, nhưng không được âm thầm thay đổi nội dung mà người duyệt đã ký.
+Decreasing the amount also needs policy: it might permit a lower route, yet must not silently alter content the approver signed.
 
-### 10.2. Sửa phạm vi
+### 10.2. Changing scope
 
-Chuyển dự án hoặc pháp nhân có thể cần giải phóng contribution cũ và ghi contribution mới. Khóa các bucket cũ và mới theo thứ tự ổn định, thực hiện toàn bộ trong một transaction.
+Moving projects or legal entities may require releasing the old contribution and recording a new one. Lock both old and new buckets in a deterministic order and perform everything in one transaction.
 
-Kiểm tra quyền ở cả nơi chuyển đi và nơi chuyển đến. Không cho phép thay mã mục đích tùy ý để né tổng theo hợp đồng.
+Check permissions at both source and destination. Do not allow changing purpose codes arbitrarily to evade contract totals.
 
-### 10.3. Hủy hoặc từ chối
+### 10.3. Cancelling or rejecting
 
-Chỉ contribution `ACTIVE` mới được giải phóng. Chuyển `ACTIVE -> RELEASED` và giảm pending đúng một lần.
+Only `ACTIVE` contributions can be released. Transition `ACTIVE -> RELEASED` and decrement pending once.
 
-Retry hủy, hai người cùng từ chối hoặc worker cùng xử lý không được giảm thêm. Nếu request đã được thực hiện, không dùng đường hủy trước thực hiện để xóa gross.
+Cancel retries, two concurrent rejections, or concurrent worker runs must not decrement further. If the request was already executed, never use a pre-execution cancel path to erase gross.
 
-### 10.4. Retry thực hiện
+### 10.4. Retrying execution
 
-Chuyển contribution từ active sang executed không được cộng giá trị vào cả hai phần:
+Transitioning a contribution from active to executed must not add the value to both parts:
 
 ~~~text
 reserved_pending -= amount
 gross_executed += amount
-aggregate không đổi
+aggregate unchanged
 ~~~
 
-Retry sau commit trả kết quả cũ. Nếu lần đầu rollback, lần mới đọc lại dữ liệu và điều kiện hiện hành. Không suy luận rằng mất response đồng nghĩa giao dịch chưa xảy ra.
+Retries after commit return the old result. If the first attempt rolled back, the next attempt re-reads current data and conditions. Never infer from a lost response that the transaction did not occur.
 
-## 11. Kỳ cộng gộp, chính sách và hệ thống phân tán
+## 11. Aggregation periods, policies, and distributed systems
 
-### Kỳ phải do server xác định
+### Periods must be server-determined
 
-Ngày nghiệp vụ phải được tính bằng nguồn thời gian và múi giờ đã quy định. Trường `business_day` tùy ý trong request không được tạo một bucket mới.
+Business days must be computed using a defined clock source and timezone. An arbitrary `business_day` field in the request must not create a new bucket.
 
-Chọn rõ ngày được gán khi gửi, khi duyệt hay khi thực hiện. Nếu gán khi gửi, lưu kỳ và không cho client tự chuyển sang kỳ khác.
+Explicitly decide whether the day is assigned at submission, approval, or execution. If assigned at submission, store the period and prevent clients from shifting to another period.
 
-Một ngưỡng theo ngày có thể hợp lệ khi reset qua ngày mới. Nhưng nếu ý định là chống chia nhỏ cùng hợp đồng, chỉ đổi ngày không được xóa chiều cộng gộp theo hợp đồng.
+A daily threshold may validly reset on a new day. Yet if the intent is preventing splitting across the same contract, merely changing days must not erase the contract aggregation dimension.
 
-### Cam kết chưa hoàn tất không tự biến mất lúc nửa đêm
+### Unfinished commitments do not vanish at midnight
 
-Nếu pending phải tiếp tục chiếm mức đang cam kết, cần bucket hoặc chiều cộng gộp cho các nghĩa vụ còn mở. Không reset một biến tổng về zero rồi bỏ quên request cũ.
+If pending items must continue occupying committed exposure, buckets or dimensions for open obligations are required. Never reset a total variable to zero and forget old requests.
 
-Đối với chính sách theo ngày gửi, phải quy định yêu cầu còn chờ qua kỳ có được duyệt không, có hết hiệu lực hoặc cần đánh giá lại không. Không để một phê duyệt cũ trở thành đường thực hiện không còn bị kiểm tra.
+For submission-day policies, specify whether requests waiting across a period boundary can still be approved, expire, or require re-evaluation. Never let an old approval become an unchecked execution path.
 
-### Thay đổi chính sách
+### Policy changes
 
-Lưu phiên bản chính sách hoặc bằng chứng bất biến đủ tái hiện quyết định. Khi đổi ngưỡng, xác định yêu cầu đang chờ dùng phiên bản cũ hay phải đánh giá lại.
+Store the policy version or immutable evidence sufficient to reproduce the decision. When thresholds change, specify whether pending requests keep the old version or must be re-evaluated.
 
-Không dùng `policy_version` làm một phần khóa bucket theo cách tự chia đôi tổng mỗi lần cập nhật cấu hình. Hai phiên bản chính sách chưa chắc đại diện hai phạm vi kinh tế độc lập.
+Do not include `policy_version` in the bucket key in a way that automatically splits totals in half on every config update. Two policy versions do not represent two independent economic scopes.
 
-### Nhiều service hoặc nhiều vùng
+### Multiple services or regions
 
-Nếu một service chỉ có bản sao tổng trễ, nó không nên tự cấp quyền dựa trên tổng đó khi yêu cầu cần nhất quán chặt.
+If a service only holds a lagged replica of totals, it must not grant authority based on that total when strong consistency is required.
 
-Các lựa chọn gồm đưa quyết định về một nơi có thẩm quyền, phối hợp cập nhật có tính nguyên tử phù hợp hoặc phân bổ phần hạn mức rõ ràng cho từng nơi. Mỗi cách cần chứng minh không cấp vượt theo chính sách.
+Options include centralizing decisions in one authoritative place, coordinating atomic updates appropriately, or explicitly allocating quota slices per region. Each approach must prove it cannot over-commit under policy.
 
-Cache phục vụ hiển thị và gợi ý tuyến duyệt; quyền thực hiện phải dựa trên dữ liệu được bảo vệ. Tổng trên dashboard chưa phải bằng chứng đủ cho một quyết định mới.
+Caches serve display and route hints; execution authority must rely on protected data. Totals on a dashboard are not sufficient evidence for a new decision.
 
-## 12. Kiểm thử tình huống lạm dụng
+## 12. Testing abuse scenarios
 
-| Kịch bản | Kết quả cần chứng minh |
+| Scenario | Required proof |
 | --- | --- |
-| Một yêu cầu ngay dưới, đúng bằng và ngay trên ngưỡng | Đúng toán tử biên theo chính sách |
-| Ba yêu cầu 40 triệu với ngưỡng 100 triệu | Tổng 120 triệu được nhận diện và yêu cầu đủ thẩm quyền |
-| Hai request cùng đọc phần còn lại 20 triệu, mỗi request thêm 15 triệu | Quyết định được tuần tự hóa; không cùng nhận thẩm quyền dựa trên tổng 95 triệu |
-| Chia qua nhiều tài khoản thuộc cùng đơn vị | Vẫn cộng theo chủ thể chính sách quy định |
-| Đổi tên đối tác hoặc bí danh | Không tạo phạm vi mới khi cùng danh tính nghiệp vụ |
-| Gửi cùng hợp đồng qua nhiều ngày | Chiều theo hợp đồng vẫn hoạt động nếu chính sách yêu cầu |
-| Nhiều request pending | Pending không bị bỏ khỏi tổng rồi cùng được duyệt |
-| Retry gửi cùng key | Một contribution trên mỗi bucket |
-| Cùng key nhưng đổi số tiền hoặc request | Bị từ chối |
-| Sửa tiền sau khi duyệt | Phiên bản duyệt cũ không đủ cho nội dung mới |
-| Chuyển phạm vi đồng thời với duyệt | Không mất contribution và không dùng thẩm quyền sai phạm vi |
-| Hai lần hủy hoặc từ chối cùng request | Chỉ giải phóng một lần |
-| Hoàn tiền chưa hoàn tất hoặc giá trị âm giả | Không tự mở thêm quyền phê duyệt |
-| Thực hiện và hủy chạy đồng thời | Chỉ một kết quả cuối hợp lệ, bộ đếm nhất quán |
-| Tỷ giá hoặc phiên bản chính sách thay đổi | Theo đúng hợp đồng cố định/đánh giá lại, có audit |
-| Trùng lúc tạo bucket đầu tiên | Chỉ một bucket cho một danh tính phạm vi |
-| Lỗi sau ghi contribution nhưng trước commit | Bộ đếm, request, idempotency và outbox cùng rollback |
-| Cache cũ hoặc service đọc replica | Không dùng tổng lỗi thời để cấp quyền |
-| Client đổi tenant, bucket, ngày hoặc người duyệt | Không vượt quyền hoặc thay cơ sở tổng |
+| Request just below, equal to, and just above threshold | Boundary operator matches policy |
+| Three 40M requests against a 100M threshold | 120M total is recognized and requires sufficient authority |
+| Two requests concurrently read 20M remaining, each adds 15M | Decisions are serialized; both do not obtain authority from a 95M total |
+| Splitting across multiple accounts in the same unit | Still aggregates by the policy-defined subject |
+| Renaming partner or using alias | Does not create a new scope for the same business identity |
+| Submitting same contract across multiple days | Contract dimension remains active if policy requires |
+| Multiple pending requests | Pending items are not omitted from total and jointly approved |
+| Retrying submission with same key | One contribution per bucket |
+| Same key but changed amount or request | Rejected |
+| Editing amount after approval | Old approval version does not suffice for new content |
+| Changing scope concurrently with approval | No lost contribution and no out-of-scope authority |
+| Two cancellations or rejections on same request | Released only once |
+| Unfinished refund or fake negative value | Does not unlock extra approval authority |
+| Concurrent execution and cancellation | Only one valid final outcome; counters consistent |
+| FX rate or policy version changes | Follows lock/re-evaluation contract with audit |
+| Concurrent creation of first bucket | Only one bucket per scope identity |
+| Error after writing contribution before commit | Counters, request, idempotency, and outbox all roll back |
+| Stale cache or service reading replica | Stale totals are not used to grant authority |
+| Client changes tenant, bucket, date, or approver | Does not bypass permissions or alter total basis |
 
-Kiểm thử đồng thời phải dùng transaction độc lập và điều phối thứ tự bằng latch/barrier hoặc cơ chế tương đương. Sau khi các transaction kết thúc, kiểm tra cả contribution và bộ đếm, không chỉ response.
+Concurrency tests must use independent transactions and coordinate ordering via latches/barriers or equivalent mechanisms. After transactions complete, verify both contributions and counters, not just responses.
 
-Với chuỗi thao tác ngẫu nhiên tạo, sửa, hủy, duyệt và thực hiện, đối chiếu tổng ledger với bucket sau mỗi chuỗi đã commit. Mô hình kỳ vọng phải dựa trên chính sách, không gọi lại cùng implementation để tự tính expected.
+With randomized sequences of create, edit, cancel, approve, and execute, reconcile ledger sums against buckets after every committed sequence. The expected-value oracle must be derived from policy, not by calling the same implementation to compute expected results.
 
-## 13. Audit, đối soát và khả năng giải thích
+## 13. Audit, reconciliation, and explainability
 
-Một quyết định nên giải thích được:
+A decision should be able to explain:
 
 ~~~text
 request_id, content_version
 actor_id, approver_id, authority_reference
 policy_version
-các scope_key và period_key đã dùng
-giá trị contribution theo từng chiều
-tổng trước và sau hoặc tham chiếu ledger tương ứng
-mức hoặc tập phê duyệt bắt buộc
+used scope_keys and period_keys
+contribution value per dimension
+before and after totals or corresponding ledger reference
+required approval tier or set
 decision_at, outcome, reason_code
 correlation_id, idempotency_reference
 ~~~
 
-Không cần ghi mọi dữ liệu cá nhân vào log. Cần đủ tham chiếu đến chứng cứ bền vững và quyền truy cập phù hợp.
+Do not write unnecessary personal data to logs. Provide sufficient references to durable evidence and appropriate access controls.
 
-Theo dõi các tín hiệu:
+Monitor signals:
 
-- Tần suất yêu cầu nằm sát dưới ngưỡng.
-- Nhiều yêu cầu liên quan trong thời gian ngắn.
-- Đổi phạm vi, hủy rồi tạo lại hoặc chuyển người khởi tạo.
-- Độ trễ cập nhật tuyến duyệt và số lần bị yêu cầu duyệt lại.
-- Chênh lệch giữa bucket và tổng contribution.
-- Xung đột, deadlock hoặc retry tại bucket nóng.
+- Frequency of requests clustering just below thresholds.
+- Multiple related requests within short timeframes.
+- Scope changes, cancel-and-recreate patterns, or switching initiators.
+- Route-refresh lag and frequency of re-approval triggers.
+- Discrepancies between buckets and contribution sums.
+- Contention, deadlocks, or retries on hot buckets.
 
-Tín hiệu bất thường hỗ trợ rà soát; không thay thế ràng buộc nguyên tử tại đường ghi.
+Anomaly signals aid review; they do not replace atomic constraints on the write path.
 
-Đối soát cần ảnh chụp dữ liệu nhất quán hoặc giao thức khóa phù hợp. Nếu đọc ledger và bucket tại hai thời điểm khác nhau trong lúc có ghi, có thể tạo cảnh báo sai. Sửa sai phải có lịch sử và không được cộng trừ bù tùy ý trong khi các transaction khác vẫn thay đổi cùng phạm vi.
+Reconciliation requires a consistent snapshot or proper locking protocol. Reading ledger and buckets at different times during active writes can raise false alarms. Corrections require audit history and must not arbitrarily add or subtract while other transactions mutate the same scope.
 
-Threshold aggregation an toàn kết hợp đúng định nghĩa phạm vi, số tiền chuẩn hóa, ghi nhận cả cam kết liên quan, điều phối cập nhật đồng thời và kiểm tra thẩm quyền trên phiên bản nội dung. Phép cộng là phần dễ; phần quyết định bảo mật là bảo đảm không đường nghiệp vụ nào được đứng ngoài tổng và quy trình duyệt đã quy định.
+Safe threshold aggregation combines exact scope definition, normalized amounts, tracking relevant commitments, concurrency coordination, and version-bound authority checks. Summation is the easy part; the security-critical part is ensuring no business path stands outside the defined totals and approval workflow.

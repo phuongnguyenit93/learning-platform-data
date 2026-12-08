@@ -1,19 +1,19 @@
-# Truyền phần tử lồng, phần tử implicit và nội dung text
+# Passing Nested Elements, Implicit Elements, and Text Content
 
-Trong Apache Ant, `macrodef` cho phép định nghĩa một nhóm task có thể gọi lại như một task mới. Một macro có thể nhận giá trị thuộc tính, nhận các phần tử XML lồng từ nơi gọi và nhận cả đoạn văn bản nằm trực tiếp bên trong phần tử macro. Ba cách truyền dữ liệu này giúp macro vừa tái sử dụng được logic build, vừa để target gọi macro quyết định những chi tiết thay đổi theo từng trường hợp.
+In Apache Ant, `macrodef` lets you define a group of tasks that can be invoked repeatedly as a new task. A macro can accept attribute values, nested XML elements from the caller, and text placed directly inside the macro element. These three ways of passing data allow a macro to reuse build logic while letting the calling target decide case-specific details.
 
-Khi thiết kế macro, cần phân biệt rõ:
+When designing macros, clearly distinguish between:
 
-- **Attribute** truyền một giá trị đơn như tên thư mục, chế độ hoặc tên module.
-- **Nested element** truyền một cấu trúc XML có thể chứa task hoặc cấu hình con.
-- **Implicit element** cho phép người gọi đặt trực tiếp các phần tử con mà không phải bọc chúng trong một thẻ có tên đã khai báo.
-- **Text content** truyền nội dung văn bản nằm giữa thẻ mở và thẻ đóng của macro.
+- **Attribute**: passes a single value such as a directory name, mode, or module name.
+- **Nested element**: passes an XML structure that can contain tasks or sub-configurations.
+- **Implicit element**: allows the caller to place child elements directly without wrapping them in a declared tag name.
+- **Text content**: passes textual content placed between the opening and closing tags of the macro.
 
-Các thành phần này được khai báo trong `macrodef` rồi được sử dụng trong phần `<sequential>` của macro.
+These components are declared inside `macrodef` and then used within the macro's `<sequential>` section.
 
-## 1. Cấu trúc cơ bản của macrodef
+## 1. Basic structure of macrodef
 
-Một macro được định nghĩa bằng task `<macrodef>`. Thuộc tính `name` đặt tên task mới; `<attribute>` khai báo tham số dạng giá trị; `<element>` khai báo tham số dạng phần tử lồng; `<text>` khai báo vùng văn bản; `<sequential>` chứa các task sẽ chạy mỗi lần macro được gọi.
+A macro is defined using the `<macrodef>` task. The `name` attribute sets the new task's name; `<attribute>` declares value parameters; `<element>` declares nested element parameters; `<text>` declares a text region; `<sequential>` holds the tasks that run each time the macro is invoked.
 
 ```xml
 <macrodef name="say-hello">
@@ -28,9 +28,9 @@ Một macro được định nghĩa bằng task `<macrodef>`. Thuộc tính `nam
 </target>
 ```
 
-Khi target `demo` chạy, Ant mở rộng macro và thực thi task `echo` với giá trị `who` được truyền vào. Cú pháp `@{who}` là phép thay thế tham số của macro. Nó khác `${property}`: `${...}` tham chiếu property của Ant, còn `@{...}` tham chiếu attribute hoặc text được khai báo trong macrodef.
+When target `demo` runs, Ant expands the macro and executes the `echo` task with the passed `who` value. The `@{who}` syntax is macro parameter substitution. It differs from `${property}`: `${...}` references an Ant property, whereas `@{...}` references an attribute or text declared in `macrodef`.
 
-Một macro có thể kết hợp cả hai loại giá trị:
+A macro can combine both kinds of values:
 
 ```xml
 <property name="build.dir" value="build" />
@@ -48,13 +48,13 @@ Một macro có thể kết hợp cả hai loại giá trị:
 </target>
 ```
 
-Property `${build.dir}` lấy giá trị từ cấu hình project; `@{module}` lấy giá trị của lần gọi macro hiện tại. Vì vậy cùng một macro có thể tạo thư mục cho nhiều module.
+The `${build.dir}` property takes its value from project configuration; `@{module}` takes the value of the current macro call. Thus the same macro can create directories for multiple modules.
 
-## 2. Truyền một nested element có tên rõ ràng
+## 2. Passing an explicitly named nested element
 
-Khi macro cần nhận một cấu trúc XML, hãy khai báo `<element name="..." />`. Trong phần `<sequential>`, đặt một phần tử cùng tên để chỉ vị trí Ant chèn nội dung do nơi gọi truyền vào.
+When a macro needs to accept an XML structure, declare `<element name="..." />`. Inside `<sequential>`, place an element with the same name to mark where Ant inserts the content provided by the caller.
 
-Ví dụ macro sao chép một nhóm tệp:
+Example of a macro copying a group of files:
 
 ```xml
 <macrodef name="copy-selected-files">
@@ -72,7 +72,7 @@ Ví dụ macro sao chép một nhóm tệp:
 </macrodef>
 ```
 
-Nơi gọi truyền nội dung cho `selection`:
+The caller supplies the content for `selection`:
 
 ```xml
 <target name="copy-config">
@@ -86,13 +86,13 @@ Nơi gọi truyền nội dung cho `selection`:
 </target>
 ```
 
-Khi macro được mở rộng, nội dung của `<selection>` tại nơi gọi được đưa vào vị trí `<selection />` trong phần `<fileset>`. Nhờ vậy, macro chịu trách nhiệm cấu trúc chung của task `copy`, còn target gọi macro quyết định mẫu include/exclude.
+When the macro is expanded, the content of `<selection>` at the call site is placed at the `<selection />` position inside `<fileset>`. As a result, the macro owns the overall `copy` task structure while the calling target determines the include/exclude patterns.
 
-Phần tử lồng có thể chứa nhiều phần tử con, chẳng hạn `<include>`, `<exclude>`, `<pathelement>`, `<fileset>` hoặc cấu hình mà task bên trong macro chấp nhận. Macro không cần biết chi tiết của mọi phần tử con; nó chỉ chuyển nguyên cấu trúc được cung cấp tới vị trí placeholder.
+A nested element can hold multiple child elements, such as `<include>`, `<exclude>`, `<pathelement>`, `<fileset>`, or any configuration accepted by the task inside the macro. The macro does not need to know the details of every child element; it simply forwards the provided structure to the placeholder position.
 
-## 3. Phần tử lồng tùy chọn
+## 3. Optional nested elements
 
-Nếu một nested element không bắt buộc, khai báo `optional="true"`:
+If a nested element is not required, declare `optional="true"`:
 
 ```xml
 <macrodef name="copy-tree">
@@ -110,21 +110,21 @@ Nếu một nested element không bắt buộc, khai báo `optional="true"`:
 </macrodef>
 ```
 
-Có thể gọi macro mà không truyền `selection`:
+The macro can be invoked without passing `selection`:
 
 ```xml
 <copy-tree from="src/assets" to="build/assets" />
 ```
 
-Khi đó, placeholder tùy chọn không đóng góp nội dung bổ sung. Trong ví dụ, `fileset` không có include/exclude do người gọi truyền nên dùng phạm vi mặc định của nó.
+In that case, the optional placeholder contributes no extra content. In this example, `fileset` receives no caller-supplied includes or excludes and therefore uses its default scope.
 
-Nếu element không được đánh dấu optional, người gọi phải cung cấp phần tử đó. Hãy chọn trạng thái bắt buộc hay tùy chọn theo ý nghĩa của macro: nếu thiếu cấu hình làm thao tác không xác định hoặc không an toàn, nên để element bắt buộc để Ant báo lỗi ngay tại nơi gọi.
+If an element is not marked optional, the caller must supply it. Choose required vs. optional based on the macro's semantics: if missing configuration makes the operation undefined or unsafe, keep the element required so Ant fails immediately at the call site.
 
-## 4. Truyền nhiều loại nested element
+## 4. Passing multiple types of nested elements
 
-Một macro có thể khai báo nhiều phần tử lồng với tên khác nhau. Mỗi phần tử được đặt tại vị trí riêng trong phần `<sequential>`. Khi placeholder cần chèn các phần tử con vào bên trong một nested element hiện có, hãy đặt nó ở đúng cấp để sau khi mở rộng, cấu trúc cuối cùng vẫn phù hợp với task Ant.
+A macro can declare multiple nested elements with different names. Each element is placed at its own position inside `<sequential>`. When a placeholder needs to insert child elements inside an existing nested element, place it at the exact level so that after expansion the resulting structure remains valid for the Ant task.
 
-Ví dụ macro biên dịch Java nhận classpath và các tùy chọn compiler riêng:
+Example of a Java compilation macro accepting a custom classpath and compiler options:
 
 ```xml
 <macrodef name="compile-java">
@@ -160,15 +160,15 @@ Ví dụ macro biên dịch Java nhận classpath và các tùy chọn compiler 
 </target>
 ```
 
-Nội dung của `<classpath>` được chèn bên trong nested `<classpath>` của `javac`; các phần tử `<compilerarg>` được chèn trực tiếp vào `javac` tại vị trí `<compiler-options />`. Wrapper `compiler-options` chỉ là tên đầu vào của macro; sau khi mở rộng, nó không còn là một phần tử mà task `javac` phải hiểu.
+The content of `<classpath>` is inserted inside `javac`'s nested `<classpath>`; the `<compilerarg>` elements are inserted directly into `javac` at the `<compiler-options />` position. The `compiler-options` wrapper is only an input name for the macro; after expansion, it is no longer an element that `javac` has to understand.
 
-Ở ví dụ này, người gọi có thể thay đổi thư viện và compiler options theo module mà không phải viết lại cấu trúc `javac`. Cách tổ chức tương tự có thể dùng để nhận `fileset`, `patternset`, formatter hoặc các cấu hình nested khác, miễn là placeholder được đặt ở đúng vị trí mà task cha chấp nhận.
+In this example, callers can vary libraries and compiler options per module without rewriting the `javac` structure. The same pattern works for accepting `fileset`, `patternset`, formatters, or other nested configurations, provided the placeholder sits where the parent task accepts them.
 
-## 5. Phần tử implicit là gì?
+## 5. What is an implicit element?
 
-Thông thường, một nested element phải được bọc trong thẻ có tên đã khai báo. Ví dụ macro khai báo `<element name="steps" />` thì người gọi phải viết `<steps>...</steps>`.
+Normally, a nested element must be wrapped in a tag with the declared name. For example, if a macro declares `<element name="steps" />`, the caller must write `<steps>...</steps>`.
 
-Với `implicit="true"`, macro cho phép người gọi bỏ thẻ bao đó và đặt trực tiếp các task con bên trong lời gọi macro. Điều này hữu ích khi macro được thiết kế như một khối bao quanh một chuỗi task do caller quyết định.
+With `implicit="true"`, the macro lets callers omit that wrapper tag and place child tasks directly inside the macro invocation. This is useful when the macro is designed as a wrapper block around a caller-defined sequence of tasks.
 
 ```xml
 <macrodef name="with-report-directory">
@@ -183,7 +183,7 @@ Với `implicit="true"`, macro cho phép người gọi bỏ thẻ bao đó và 
 </macrodef>
 ```
 
-Nơi gọi không cần viết `<actions>`:
+The caller does not need to write `<actions>`:
 
 ```xml
 <target name="generate-report">
@@ -198,25 +198,25 @@ Nơi gọi không cần viết `<actions>`:
 </target>
 ```
 
-Các task `echo` và `xslt` được caller đặt trực tiếp trở thành nội dung của element implicit. Trong macro body, placeholder `<actions />` là vị trí Ant chèn chuỗi task đó. Vì thế, macro kiểm soát những bước chung trước và sau, còn người gọi cung cấp công việc cụ thể ở giữa.
+The `echo` and `xslt` tasks placed directly by the caller become the content of the implicit element. Inside the macro body, the `<actions />` placeholder marks where Ant inserts that task sequence. Thus, the macro controls the common setup and teardown steps, while the caller supplies the specific work in between.
 
-Một macro chỉ nên có một element được đánh dấu implicit. Nếu cần nhiều vùng nội dung có tên riêng, hãy dùng các element tường minh như `<before>`, `<actions>` và `<after>` để tránh nhập nhằng nội dung nào thuộc vị trí nào.
+A macro should have only one element marked implicit. If you need multiple content areas with distinct names, use explicit elements such as `<before>`, `<actions>`, and `<after>` to avoid ambiguity about which content belongs where.
 
-## 6. So sánh nested element tường minh và implicit element
+## 6. Comparing explicit nested elements and implicit elements
 
-Hai cách truyền element giải quyết các nhu cầu khác nhau:
+These two ways of passing elements address different needs:
 
-| Cách khai báo | Cách gọi macro | Khi phù hợp |
+| Declaration | Macro invocation | When appropriate |
 |---|---|---|
-| `<element name="files" />` | `<files>...</files>` | Caller truyền một cấu trúc có ý nghĩa cụ thể, ví dụ fileset hoặc classpath |
-| `<element name="actions" implicit="true" />` | Đặt trực tiếp task con bên trong macro call | Macro đóng vai trò wrapper quanh một chuỗi task do caller quyết định |
-| `<element name="options" optional="true" />` | Có thể bỏ `<options>` | Cấu hình bổ sung không bắt buộc |
+| `<element name="files" />` | `<files>...</files>` | Caller passes a structure with a specific meaning, such as a fileset or classpath |
+| `<element name="actions" implicit="true" />` | Place child tasks directly inside the macro call | Macro acts as a wrapper around a caller-defined task sequence |
+| `<element name="options" optional="true" />` | `<options>` may be omitted | Optional supplementary configuration |
 
-Element tường minh giúp buildfile dễ đọc khi macro nhận nhiều nhóm cấu hình. Implicit element làm lời gọi ngắn và tự nhiên hơn, nhưng cũng làm tên của nhóm task do macro bao bọc ít hiển thị hơn. Nếu macro có nhiều mục đích hoặc nhiều vùng chèn nội dung, ưu tiên element có tên riêng.
+Explicit elements make build files easier to read when a macro accepts multiple configuration groups. Implicit elements make invocations shorter and more natural, but also make the name of the wrapped task group less visible. If a macro has multiple purposes or multiple insertion points, prefer named elements.
 
-## 7. Truyền nội dung text bằng thẻ text
+## 7. Passing text content with the text tag
 
-Khi macro cần nhận một đoạn văn bản thay vì một phần tử XML, khai báo `<text name="..." />`. Nội dung nằm trực tiếp giữa thẻ mở và thẻ đóng của macro sẽ được gán cho tên text đó.
+When a macro needs to receive a piece of text rather than an XML element, declare `<text name="..." />`. Content placed directly between the opening and closing tags of the macro is assigned to that text name.
 
 ```xml
 <macrodef name="log-message">
@@ -233,17 +233,17 @@ Khi macro cần nhận một đoạn văn bản thay vì một phần tử XML, 
 </target>
 ```
 
-Macro nhận:
+The macro receives:
 
-- `level` từ attribute của lời gọi, hoặc dùng giá trị mặc định `INFO` nếu caller bỏ qua.
-- `message` từ nội dung text giữa hai thẻ.
-- `trim="true"` yêu cầu loại bỏ khoảng trắng ở đầu và cuối đoạn text trước khi thay thế.
+- `level` from the invocation attribute, or uses the default `INFO` if omitted by the caller.
+- `message` from the text content between the tags.
+- `trim="true"` requests stripping leading and trailing whitespace before substitution.
 
-Trong macro body, `@{message}` được thay bằng văn bản caller truyền vào. Text phù hợp cho thông báo, nhãn, mô tả hoặc một đoạn giá trị đơn giản. Nếu cần truyền một cấu trúc gồm nhiều task hay cấu hình con, hãy dùng nested element.
+Inside the macro body, `@{message}` is replaced with the text passed by the caller. Text is suitable for messages, labels, descriptions, or simple value snippets. If you need to pass a structure of multiple tasks or nested configuration, use a nested element.
 
-## 8. Text nhiều dòng và khoảng trắng
+## 8. Multiline text and whitespace
 
-Nội dung text có thể chứa nhiều dòng:
+Text content can span multiple lines:
 
 ```xml
 <macrodef name="write-notice">
@@ -263,21 +263,21 @@ Nội dung text có thể chứa nhiều dòng:
 </target>
 ```
 
-Khi text nhiều dòng, xuống dòng và khoảng trắng có thể trở thành một phần của giá trị truyền vào. Nếu định dạng đầu ra cần giữ chính xác khoảng trắng, không bật trim một cách tùy tiện; hãy thử với nội dung có dòng trống, thụt lề và dấu cách ở cuối dòng.
+With multiline text, line breaks and whitespace can become part of the passed value. If the output format needs exact whitespace preservation, do not enable `trim` carelessly; test with content containing blank lines, indentation, and trailing spaces.
 
-`trim` điều khiển việc loại bỏ khoảng trắng ở hai đầu vùng text, không phải một công cụ định dạng nội dung nhiều dòng. Nó không thay thế các thao tác chuẩn hóa newline hoặc chuyển đổi encoding.
+`trim` controls stripping whitespace at both ends of the text region, not formatting multiline content. It does not replace newline normalization or encoding conversion.
 
-Nếu nội dung text có ký tự XML đặc biệt như `<`, `>` hoặc `&`, phải escape theo cú pháp XML:
+If the text content contains XML special characters such as `<`, `>`, or `&`, they must be escaped according to XML syntax:
 
 ```xml
 <log-message level="INFO">Use &lt;target&gt; to declare a target.</log-message>
 ```
 
-Không thể đặt một thẻ XML tùy ý trong vùng text rồi mong macro coi nó là chuỗi thuần. Nếu cần truyền markup/task, khai báo nested element tương ứng.
+You cannot place an arbitrary XML tag inside a text region and expect the macro to treat it as a plain string. If you need to pass markup or tasks, declare an appropriate nested element.
 
-## 9. Kết hợp attribute, nested element và text
+## 9. Combining attributes, nested elements, and text
 
-Một macro có thể nhận đồng thời nhiều loại đầu vào. Ví dụ, macro tạo một báo cáo nhận tên báo cáo qua attribute, nhận classpath qua nested element, nhận một nhóm test qua element khác và nhận mô tả qua text:
+A macro can accept multiple input types simultaneously. For example, a report-generating macro receives the report name via an attribute, classpath via a nested element, test group via another element, and description via text:
 
 ```xml
 <macrodef name="run-test-suite">
@@ -305,7 +305,7 @@ Một macro có thể nhận đồng thời nhiều loại đầu vào. Ví dụ
 </macrodef>
 ```
 
-Caller cung cấp từng phần:
+The caller provides each part:
 
 ```xml
 <target name="unit-tests">
@@ -326,28 +326,28 @@ Caller cung cấp từng phần:
 </target>
 ```
 
-Ở đây:
+Here:
 
-- `suite` và `reportdir` là attribute.
-- `classpath` là nested element có tên rõ ràng.
-- `test-files` là nested element chứa fileset.
-- Nội dung văn bản ở cuối lời gọi là `description`.
-- `sequential` xác định cách ghép các giá trị đó vào task `junit`.
+- `suite` and `reportdir` are attributes.
+- `classpath` is an explicitly named nested element.
+- `test-files` is a nested element containing a fileset.
+- The text at the end of the invocation is `description`.
+- `sequential` defines how those values are assembled into the `junit` task.
 
-Ví dụ minh họa cách truyền dữ liệu cho macro; cấu hình JUnit thực tế cần tương thích với phiên bản JUnit/Ant được dùng và quy tắc chọn test class của dự án.
+This example demonstrates how to pass data into a macro; actual JUnit configuration must be compatible with the JUnit/Ant versions in use and the project's test class selection rules.
 
-## 10. Phân biệt macro text với property expansion
+## 10. Distinguishing macro text from property expansion
 
-Ant có nhiều lớp thay thế giá trị, và dễ nhầm lẫn khi dùng macro:
+Ant has multiple value substitution layers, which can be easy to confuse when using macros:
 
-| Cú pháp | Ý nghĩa | Ví dụ |
+| Syntax | Meaning | Example |
 |---|---|---|
-| `${name}` | Property của Ant | `${build.dir}` |
-| `@{name}` | Attribute hoặc text parameter của macro | `@{module}` |
-| `<element-name />` trong macro body | Vị trí chèn nội dung nested element | `<classpath />` |
-| XML text giữa thẻ macro | Nội dung được nhận bởi khai báo `<text>` | `<log>Build started</log>` |
+| `${name}` | Ant property | `${build.dir}` |
+| `@{name}` | Macro attribute or text parameter | `@{module}` |
+| `<element-name />` inside macro body | Insertion point for nested element content | `<classpath />` |
+| XML text between macro tags | Content captured by a `<text>` declaration | `<log>Build started</log>` |
 
-Ví dụ kết hợp property và macro attribute:
+Example combining a property and a macro attribute:
 
 ```xml
 <property name="output.root" value="build/output" />
@@ -360,13 +360,13 @@ Ví dụ kết hợp property và macro attribute:
 </macrodef>
 ```
 
-Property expansion và macro expansion diễn ra trong quá trình Ant cấu hình và mở rộng macro. Khi giá trị truyền vào chứa chuỗi có dạng `${...}` hoặc `@{...}`, cần hiểu cơ chế mở rộng của phiên bản Ant và thuộc tính `doubleexpanding` nếu macro có dùng giá trị qua nhiều tầng. Không nên truyền chuỗi có cú pháp expansion lồng nhau mà không xác định rõ nó cần được mở rộng ở tầng nào.
+Property expansion and macro expansion occur while Ant configures and expands macros. When passed values contain strings shaped like `${...}` or `@{...}`, understand the expansion rules of your Ant version and the `doubleexpanding` attribute if the macro passes values through multiple layers. Avoid passing strings with nested expansion syntax without clearly knowing which layer is meant to expand them.
 
-## 11. Element implicit và phạm vi nội dung
+## 11. Implicit elements and content scope
 
-Implicit element gom các phần tử con trực tiếp của lời gọi macro vào một vùng nội dung đã khai báo. Điều đó không có nghĩa mọi phần tử XML ở bất kỳ cấp nào trong lời gọi đều được chuyển thành implicit content; chỉ các phần tử con ở vị trí lời gọi macro mới thuộc vùng này.
+An implicit element collects the direct child elements of a macro invocation into a declared content area. This does not mean every XML element at any nesting depth inside the call becomes implicit content; only direct child elements of the macro call belong to this area.
 
-Ví dụ:
+Example:
 
 ```xml
 <macrodef name="around-task">
@@ -387,51 +387,51 @@ Ví dụ:
 </target>
 ```
 
-Các task `mkdir` và `javac` là nội dung implicit. Chúng được chèn vào đúng vị trí `<body />`, giữa hai task `echo`. Macro không tự chuyển các phần tử con bên trong một nested element tường minh khác thành nội dung implicit của nó.
+The `mkdir` and `javac` tasks are implicit content. They are inserted right at `<body />`, between the two `echo` tasks. The macro does not turn child elements inside another explicit nested element into its own implicit content.
 
-Vì implicit element nhận trực tiếp các task caller cung cấp, hãy đặt nó ở vị trí trong macro body phù hợp với loại nội dung mà caller được phép truyền. Ví dụ, nếu macro đặt `<body />` bên trong `<sequential>`, caller có thể truyền một chuỗi task. Nếu đặt placeholder trong `<fileset>`, nội dung caller phải phù hợp với nested elements mà `fileset` chấp nhận.
+Because an implicit element directly receives tasks supplied by the caller, place it in the macro body at a location compatible with the type of content callers are allowed to pass. For instance, if the macro places `<body />` inside `<sequential>`, the caller can pass a task sequence. If the placeholder is placed inside `<fileset>`, the caller's content must match the nested elements accepted by `fileset`.
 
-## 12. Khi nào nên dùng từng cách truyền dữ liệu?
+## 12. When to use each data-passing approach?
 
-Chọn cách truyền dựa trên bản chất dữ liệu:
+Choose the approach based on the nature of the data:
 
-| Nhu cầu | Cách dùng | Ví dụ |
+| Need | Approach | Example |
 |---|---|---|
-| Một giá trị đơn | `<attribute>` | Tên module, đường dẫn, chế độ |
-| Một cấu hình XML có kiểu rõ ràng | `<element>` | Classpath, fileset, formatter |
-| Một chuỗi task tùy biến do caller quyết định | `<element implicit="true">` | Các bước trước/sau trong wrapper macro |
-| Một đoạn văn bản | `<text>` | Thông báo, mô tả, nội dung notice |
-| Cấu hình có thể bỏ qua | `optional="true"` trên element/text hoặc `default` trên attribute | Classpath bổ sung hoặc mô tả tùy chọn |
+| A single value | `<attribute>` | Module name, path, mode |
+| A strongly typed XML configuration | `<element>` | Classpath, fileset, formatter |
+| A custom task sequence decided by the caller | `<element implicit="true">` | Before/after steps in a wrapper macro |
+| A piece of text | `<text>` | Message, description, notice content |
+| Configuration that may be omitted | `optional="true"` on element/text or `default` on attribute | Additional classpath or optional description |
 
-Tránh dùng text để truyền một cấu trúc XML cần Ant thực thi. Tránh dùng implicit element khi macro có nhiều vùng chèn nội dung độc lập. Dùng element có tên riêng khi người đọc cần thấy rõ caller đang cung cấp loại cấu hình nào.
+Avoid using `text` to pass an XML structure meant for Ant to execute. Avoid using an implicit element when a macro has multiple independent insertion areas. Use explicitly named elements when readers need to see clearly what kind of configuration the caller is providing.
 
-## 13. Lỗi thường gặp
+## 13. Common errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Ant báo thiếu nested element | Element không optional nhưng lời gọi macro không truyền nó | Thêm element bắt buộc hoặc khai báo `optional="true"` nếu thực sự có thể bỏ qua |
-| Nội dung nested không xuất hiện trong task | Tên placeholder trong `sequential` không khớp tên khai báo | Dùng cùng tên trong `<element name>` và placeholder |
-| Caller phải viết wrapper dù muốn truyền task trực tiếp | Element chưa được đánh dấu `implicit="true"` | Đánh dấu một element là implicit nếu thiết kế macro chỉ cần một vùng nội dung không bọc |
-| Các task caller truyền được đặt sai vị trí | Placeholder nằm ở sai cấp trong macro body | Đặt placeholder tại vị trí mà task cha thực sự chấp nhận các nested element đó |
-| Text bị mất khoảng trắng đầu/cuối | Đã bật `trim="true"` | Bỏ trim nếu nội dung cần giữ khoảng trắng biên |
-| Text có ký tự `<` hoặc `&` làm XML lỗi | Chưa escape ký tự đặc biệt | Dùng `&lt;`, `&gt;`, `&amp;` hoặc CDATA khi thích hợp |
-| `${...}` bị thay bằng giá trị property ngoài ý muốn | Nhầm property expansion với macro parameter | Dùng `@{...}` cho attribute/text của macro và kiểm soát expansion lồng nhau |
-| Macro khó gọi vì có quá nhiều phần tử lồng | Macro đang nhận nhiều vùng cấu hình khác nhau nhưng tên hoặc trách nhiệm chưa rõ | Chia macro theo trách nhiệm hoặc dùng element có tên mô tả rõ |
-| Implicit content nhận task không phù hợp | Macro cho phép caller truyền nội dung quá tự do | Dùng nested element tường minh để giới hạn cấu trúc và làm rõ hợp đồng |
+| Ant reports missing nested element | Element is not optional and macro call omitted it | Add the required element or declare `optional="true"` if truly optional |
+| Nested content does not appear in task | Placeholder name in `sequential` does not match declared name | Use the same name in `<element name>` and the placeholder |
+| Caller has to write a wrapper even when wanting to pass tasks directly | Element is not marked `implicit="true"` | Mark one element as implicit if the macro design only needs one unwrapped content area |
+| Caller-supplied tasks are placed in the wrong position | Placeholder is at the wrong nesting level in macro body | Place the placeholder where the parent task actually accepts those nested elements |
+| Text loses leading/trailing whitespace | `trim="true"` is enabled | Remove `trim` if the content needs to preserve boundary whitespace |
+| Text containing `<` or `&` breaks XML | Special characters are not escaped | Use `&lt;`, `&gt;`, `&amp;`, or CDATA as appropriate |
+| `${...}` is replaced with an unintended property value | Confused property expansion with macro parameters | Use `@{...}` for macro attributes/text and control nested expansion |
+| Macro is hard to invoke due to too many nested elements | Macro accepts multiple configuration areas without clear names or responsibilities | Split the macro by responsibility or use clearly named elements |
+| Implicit content receives unsuitable tasks | Macro allows overly unrestricted caller content | Use explicit nested elements to constrain structure and clarify the contract |
 
-Khi một macro không mở rộng như mong muốn, hãy kiểm tra khai báo đầu vào trước: attribute, element và text đã được định nghĩa chưa; tên placeholder có khớp không; element có optional/implicit đúng mục đích không; và nội dung sau khi chèn có hợp lệ ở vị trí task nhận nó không.
+When a macro does not expand as expected, check the input declarations first: are the attributes, elements, and text defined; do placeholder names match; are `optional` and `implicit` set appropriately; and is the inserted content valid at the receiving task's position?
 
-## 14. Quy trình thiết kế macro có nested element và text
+## 14. Process for designing macros with nested elements and text
 
-Khi tạo macro để tái sử dụng trong buildfile, có thể tiến hành theo trình tự sau:
+When creating a macro for reuse in a build file, you can proceed as follows:
 
-1. Xác định phần logic build cố định và phần dữ liệu thay đổi giữa các lần gọi.
-2. Dùng `<attribute>` cho các giá trị đơn như tên, thư mục, cờ hoặc chế độ; đặt `default` nếu có giá trị mặc định hợp lý.
-3. Dùng `<element>` cho cấu hình XML có cấu trúc và đặt placeholder cùng tên trong `<sequential>`.
-4. Đặt `optional="true"` chỉ khi macro có hành vi hợp lệ khi thiếu element.
-5. Dùng `implicit="true"` khi caller cần truyền trực tiếp một chuỗi task vào một vùng duy nhất của macro.
-6. Dùng `<text>` cho nội dung văn bản và quyết định rõ có cần `trim` hay không.
-7. Đặt placeholder ở đúng vị trí nested element mà task bên trong chấp nhận.
-8. Gọi macro với một trường hợp tối thiểu, một trường hợp có đủ phần tử tùy chọn và một trường hợp có text nhiều dòng.
+1. Identify the fixed build logic and the data that varies across invocations.
+2. Use `<attribute>` for single values such as names, directories, flags, or modes; set `default` when a reasonable default exists.
+3. Use `<element>` for structured XML configuration and place a matching placeholder inside `<sequential>`.
+4. Set `optional="true"` only when the macro has valid behavior when the element is absent.
+5. Use `implicit="true"` when the caller needs to pass a task sequence directly into a single region of the macro.
+6. Use `<text>` for textual content and explicitly decide whether `trim` is needed.
+7. Place placeholders at the exact nested element positions accepted by the inner tasks.
+8. Test calling the macro with a minimal case, a case with all optional elements, and a case with multiline text.
 
-`macrodef` cho phép đóng gói quy trình build mà vẫn giữ quyền cấu hình cho nơi gọi. Attribute truyền giá trị đơn, nested element truyền cấu trúc XML, implicit element nhận chuỗi task trực tiếp và text nhận nội dung văn bản. Chọn đúng loại đầu vào giúp macro dễ đọc, dễ gọi lại và thể hiện rõ hợp đồng giữa phần logic dùng chung với target sử dụng nó.
+`macrodef` lets you encapsulate build workflows while keeping configuration control with the caller. Attributes pass single values, nested elements pass XML structures, implicit elements accept task sequences directly, and `text` receives textual content. Choosing the right input mechanism keeps macros readable, reusable, and explicit about the contract between shared logic and the target using it.

@@ -1,66 +1,66 @@
-# Kiểm thử theo hành vi thay vì cấu trúc triển khai
+# Testing Behavior Instead of Implementation Structure
 
-Một nhóm thay phương thức `calculateFee()` dài bằng vài hàm nhỏ dễ đọc hơn. Mã trả kết quả y hệt trước đó, nhưng hàng chục kiểm thử thất bại vì chúng kiểm tra tên các hàm nội bộ và số lần từng helper được gọi. Nhóm phải sửa kiểm thử dù không có thay đổi nào về nghiệp vụ. Đây là dấu hiệu **bộ kiểm thử đang phụ thuộc quá nhiều vào cấu trúc triển khai**.
+A team replaced a long `calculateFee()` method with several smaller, readable functions. The code returned the exact same results as before, yet dozens of tests failed because they checked the names of internal functions and how many times each helper was called. The team had to rewrite tests despite zero business change. That is a sign of **tests depending too heavily on implementation structure**.
 
-Trong chương **Khả năng kiểm thử** của module **CODE_QUALITY_FUNDAMENTALS**, mục tiêu là học cách viết kiểm thử xác nhận **điều hệ thống hứa với bên sử dụng**, giúp mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi. Kiểm thử nên phát hiện khi hành vi quan trọng bị phá vỡ, đồng thời tiếp tục có giá trị khi mã được tái cấu trúc mà vẫn giữ nguyên hợp đồng.
+In the **Testability** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, the goal is learning to write tests that verify **what the system promises its callers**, making code reliable, understandable, and easy to change. Tests should catch broken critical behaviors while remaining valuable when code is refactored without altering its contract.
 
-## 1. “Hành vi” trong một kiểm thử nghĩa là gì?
+## 1. What Does "Behavior" Mean in a Test?
 
-**Hành vi quan sát được** (*observable behavior*) là kết quả hoặc tác dụng phụ mà bên sử dụng một thành phần được phép dựa vào theo hợp đồng. Nó có thể gồm:
+**Observable behavior** is an outcome or side effect that callers of a component are entitled to rely on under its contract. It may include:
 
-- Giá trị trả về, định dạng dữ liệu và quy tắc tính toán.
-- Ngoại lệ hoặc kết quả lỗi được đặc tả khi đầu vào không hợp lệ.
-- Trạng thái được lưu hoặc được công bố sau thao tác.
-- Tác dụng phụ có ý nghĩa: tạo một đơn hàng, giữ hàng, phát một thông báo được yêu cầu.
-- Bất biến và thứ tự có ý nghĩa nghiệp vụ: không thanh toán trước khi xác nhận giữ hàng, không tạo hai đăng ký trùng.
+- Return values, data formats, and calculation rules.
+- Exceptions or error results specified when inputs are invalid.
+- State persisted or published after an operation.
+- Meaningful side effects: creating an order, reserving inventory, emitting a required notification.
+- Business-meaningful invariants and ordering: never charging before confirming inventory reservation, never creating duplicate registrations.
 
-**Chi tiết triển khai** là cách mã đạt kết quả: tên helper `private`, số lượng vòng lặp, việc dùng `for` hay Stream, cách chia lớp nội bộ, gọi cache một hay nhiều lần, hoặc thứ tự gọi hai phép tính độc lập mà hợp đồng không quy định.
+**Implementation details** are how code achieves the result: `private` helper names, loop counts, `for` vs. Stream usage, internal class decomposition, calling a cache once vs. multiple times, or call ordering of two independent computations unspecified by the contract.
 
-| Câu hỏi | Kiểm thử theo hành vi | Kiểm thử bám cấu trúc triển khai |
+| Question | Behavior-Based Testing | Implementation-Coupled Testing |
 | --- | --- | --- |
-| Đang bảo vệ điều gì? | Kết quả và tác dụng phụ mà người gọi cần | Một cách tổ chức mã hiện tại |
-| Khi refactor nhưng giữ nguyên hợp đồng | Thường tiếp tục đạt | Dễ thất bại chỉ vì helper hoặc lời gọi thay đổi |
-| Khi mã cho kết quả nghiệp vụ sai | Có cơ sở để phát hiện | Có thể vẫn xanh nếu đúng các lời gọi đã mock |
-| Ví dụ | “Đơn đúng ngưỡng 500.000 VND được miễn phí giao thường” | “Hàm `checkThreshold()` được gọi đúng một lần” |
-| Độ ổn định mong muốn | Ổn định theo **hợp đồng** | Ổn định theo **cấu trúc mã** |
+| What does it protect? | Outcomes and side effects callers need | One current way the code is structured |
+| On behavior-preserving refactor | Usually keeps passing | Easily fails simply because helpers or calls changed |
+| When code returns wrong business results | Has grounds to catch it | May stay green if mocked calls matched |
+| Example | "Orders at the 500,000 VND threshold get free standard shipping" | "`checkThreshold()` was called exactly once" |
+| Desired stability | Stable with respect to the **contract** | Stable with respect to **code layout** |
 
-**Kiểm thử theo hành vi không đồng nghĩa phải đi qua giao diện người dùng hoặc mạng HTTP.** Một unit test gọi phương thức công khai của một lớp tính toán cũng có thể là kiểm thử hành vi, miễn nó kiểm tra kết quả theo quy tắc đã xác nhận. Ngược lại, một end-to-end test vẫn có thể bám quá sát chi tiết HTML hoặc thứ tự request không thuộc hợp đồng.
+**Behavior testing does not require going through a UI or HTTP network.** A unit test calling a public method of a calculation class can still be behavior-focused, provided it checks results against confirmed rules. Conversely, an end-to-end test can still bind too tightly to HTML structure or uncontracted request sequences.
 
-## 2. Xác định hợp đồng trước khi viết assertion
+## 2. Defining the Contract Before Writing Assertions
 
-Trước khi kiểm thử, hãy viết rõ:
+Before testing, spell out:
 
-1. **Đầu vào hợp lệ:** kiểu, miền giá trị, trạng thái được phép.
-2. **Hậu điều kiện thành công:** kết quả nào, thay đổi trạng thái nào phải xảy ra.
-3. **Hành vi khi thất bại:** lỗi gì, trạng thái có phải được giữ nguyên không.
-4. **Các trường hợp biên:** giá trị ngay dưới, đúng và ngay trên ngưỡng.
-5. **Ranh giới quan sát:** người gọi thấy được điều gì và không cần biết điều gì.
+1. **Valid inputs:** types, value domains, allowed states.
+2. **Success postconditions:** which result and which state changes must happen.
+3. **Failure behavior:** which error occurs and whether state must remain intact.
+4. **Boundary cases:** values right below, equal to, and right above thresholds.
+5. **Observation boundaries:** what callers see versus what they need not know.
 
-**Nguồn của kết quả kỳ vọng** thường là đặc tả nghiệp vụ, hợp đồng API, tiêu chí chấp nhận hoặc ví dụ đã được người phụ trách xác nhận. Nguồn đó được gọi là **test oracle**: căn cứ để kết luận một kết quả là đúng hoặc sai.
+**The source of expected outcomes** is usually the business specification, API contract, acceptance criteria, or stakeholder-confirmed examples. That source is called the **test oracle**: the basis for concluding whether a result is right or wrong.
 
-Nếu chỉ chạy mã hiện tại để lấy kết quả rồi viết `assertEquals(actual, actual)` hoặc chép kết quả ấy vào `expected`, kiểm thử có thể chỉ ghi lại **một lỗi đang tồn tại**. Kết quả kỳ vọng cần có căn cứ độc lập với phần triển khai được kiểm tra.
+If you merely run current code to grab its output and write `assertEquals(actual, actual)` or paste that output into `expected`, tests may just lock in **an existing bug**. Expected outcomes need a basis independent of the implementation under test.
 
-Ví dụ, yêu cầu “đơn từ 500.000 đồng được miễn phí vận chuyển” cần được làm rõ: tính trước hay sau giảm giá, áp dụng cho loại giao hàng nào, mốc 500.000 có được tính không. Khi chưa chốt các điểm đó, kiểm thử không thể tự chọn một chính sách rồi gọi mọi cách tính khác là sai.
+For example, "orders from 500,000 VND qualify for free shipping" must be clarified: calculated before or after discounts, applicable to which delivery types, does exact 500,000 qualify? Until those points are settled, tests cannot invent a policy and declare every other calculation wrong.
 
-## 3. Tình huống xuyên suốt: báo giá vận chuyển
+## 3. Walkthrough Scenario: Shipping Quote
 
-Giả sử **chính sách minh họa** đã được xác nhận như sau:
+Suppose the **illustrative policy** is confirmed as follows:
 
-| Mã quy tắc | Điều kiện | Kết quả hoặc bảo đảm |
+| Rule ID | Condition | Outcome or Guarantee |
 | --- | --- | --- |
-| R1 | Tiền hàng và voucher đều không âm; voucher không vượt tiền hàng | Nếu vi phạm, từ chối yêu cầu |
-| R2 | Tiền hàng sau voucher = tiền hàng trước voucher trừ số tiền giảm | Kết quả `payableVnd` phải đúng |
-| R3 | Giao **nhanh** | Phí vận chuyển 30.000 VND, không áp dụng miễn phí |
-| R4 | Giao **tiêu chuẩn**, khách **thành viên**, `payableVnd >= 500_000` | Phí vận chuyển bằng 0 |
-| R5 | Những trường hợp giao tiêu chuẩn còn lại | Phí vận chuyển 15.000 VND |
-| R6 | Báo giá thành công | Tổng phải trả bằng tiền hàng sau voucher cộng phí giao hàng |
-| R7 | Phép cộng tổng vượt giới hạn `long` | Báo lỗi số học, không xuất ra báo giá sai |
+| R1 | Merchandise subtotal and voucher are both non-negative; voucher does not exceed subtotal | If violated, reject request |
+| R2 | Payable subtotal = merchandise subtotal minus voucher discount | `payableVnd` must match |
+| R3 | **Express** delivery | Shipping fee 30,000 VND, no free shipping |
+| R4 | **Standard** delivery, **member** customer, `payableVnd >= 500_000` | Shipping fee is 0 |
+| R5 | All other standard delivery cases | Shipping fee is 15,000 VND |
+| R6 | Quote succeeds | Total charge equals payable subtotal plus shipping fee |
+| R7 | Total sum exceeds `long` range | Report arithmetic error, never emit a wrong quote |
 
-Đây là ví dụ dạy học, chưa xét thuế, hoàn tiền, vùng xa hoặc nhiều loại tiền tệ. Hợp đồng cũng quy định phép tính **không thay đổi dữ liệu đơn hàng hoặc phát sự kiện**.
+This is a teaching example, omitting taxes, refunds, remote regions, or multiple currencies. The contract also states the calculation **neither mutates order data nor emits events**.
 
-### 3.1. Cài đặt Java 17 để kiểm thử
+### 3.1. Java 17 Implementation Under Test
 
-Tệp `ShippingQuotes.java`:
+File `ShippingQuotes.java`:
 
 ```java
 package com.example.shipping;
@@ -115,11 +115,11 @@ public final class ShippingQuotes {
 }
 ```
 
-Cấu trúc chương trình có ba nhánh quyết định phí. Nhưng bên gọi `quote(request)` chỉ cần biết **đầu vào**, **giá trị trong `Quote`** và **hành vi lỗi**. Bên gọi không được hứa rằng mã sẽ có đúng ba câu `if` hoặc một phương thức cụ thể mang tên `calculateStandardFee`.
+The program structure has three fee-decision branches. Yet callers of `quote(request)` only need to know **inputs**, **fields in `Quote`**, and **error behavior**. Callers are not promised three exact `if` statements or a specific method named `calculateStandardFee`.
 
-### 3.2. Kiểm thử theo hành vi bằng JUnit 5
+### 3.2. Behavior-Based Testing with JUnit 5
 
-Tệp `ShippingQuotesTest.java` ở cùng package. JUnit Jupiter cung cấp `@Test`, `@ParameterizedTest` và `@CsvSource`:
+File `ShippingQuotesTest.java` in the same package. JUnit Jupiter provides `@Test`, `@ParameterizedTest`, and `@CsvSource`:
 
 ```java
 package com.example.shipping;
@@ -196,20 +196,20 @@ class ShippingQuotesTest {
 }
 ```
 
-Tập kiểm thử này bảo vệ các quy tắc từ R1 đến R7 trong những trường hợp đã chọn: miễn phí đúng ngưỡng, kết quả hai bên ngưỡng, sự khác biệt thành viên, loại vận chuyển, tác động của voucher, đầu vào sai và tràn số. Những ca này **không chứng minh mọi đầu vào đúng**, nhưng cho thấy cách chuyển yêu cầu thành các ví dụ kiểm chứng có ý nghĩa.
+This test suite guards rules R1 through R7 across the selected cases: free shipping right at threshold, outcomes on both sides of the threshold, membership effect, delivery speed, voucher impact, invalid inputs, and overflow. These cases **do not prove every possible input is right**, yet illustrate turning requirements into meaningful verification examples.
 
-Ở các dòng `assertEquals` về `payableVnd` và `totalChargeVnd`, phép tính giá trị mong đợi được tính đơn giản từ **đặc tả**. Trong những trường hợp CSV được chọn, tổng không tràn `long`. Với logic phức tạp, nên lấy kỳ vọng từ ví dụ độc lập hoặc một mô hình tham chiếu có thể kiểm tra, tránh sao chép toàn bộ thuật toán của mã đang được kiểm thử vào test.
+In the `assertEquals` lines for `payableVnd` and `totalChargeVnd`, expected values are computed simply from the **specification**. In the selected CSV cases, totals never overflow `long`. For complex logic, obtain expectations from independent examples or a verifiable reference model, avoiding copying the entire production algorithm into tests.
 
-### 3.3. Refactor mà kiểm thử hành vi vẫn có giá trị
+### 3.3. Refactoring While Behavior Tests Remain Valuable
 
-Giả sử muốn làm rõ cách tính phí bằng một phương thức riêng và biểu thức `switch`. Có thể thay phần chọn `shippingFeeVnd` trong `quote(...)` bằng:
+Suppose we want to clarify fee calculation with a dedicated method and a `switch` expression. We can replace the `shippingFeeVnd` selection in `quote(...)` with:
 
 ```java
 long shippingFeeVnd = shippingFeeFor(
         request.speed(), request.member(), payableVnd);
 ```
 
-Và thêm phương thức `private` vào `ShippingQuotes`:
+And add a `private` method to `ShippingQuotes`:
 
 ```java
 private static long shippingFeeFor(
@@ -223,18 +223,18 @@ private static long shippingFeeFor(
 }
 ```
 
-Đoạn refactor này dùng `switch expression` của Java 17, giữ nguyên giá trị đầu ra theo các quy tắc đã nêu. **Bộ kiểm thử ở phần 3.2 không cần biết helper mới tồn tại**, nên tiếp tục dùng được. Nếu refactor lỡ đổi dấu `>=` thành `>`, kiểm thử đúng ngưỡng 500.000 VND có cơ sở để phát hiện hồi quy.
+This refactor uses Java 17's `switch` expression and preserves output values per the stated rules. **The test suite in section 3.2 does not need to know the new helper exists**, so it continues working. If the refactor accidentally changes `>=` to `>`, the exact 500,000 VND boundary test catches the regression.
 
-Điều quan trọng không phải đảm bảo mọi refactor sẽ làm test xanh. Khi refactor vô ý thay đổi hành vi, test **nên thất bại**. Khả năng kiểm thử tốt thể hiện ở việc test thất bại vì **hợp đồng bị phá**, không chỉ vì số lượng helper thay đổi.
+The goal is not guaranteeing every refactor keeps tests green. When a refactor accidentally alters behavior, tests **should fail**. Good testability shows when tests fail because **the contract broke**, not merely because helper counts changed.
 
-## 4. Những kiểm thử bám cấu trúc dễ gây báo động giả
+## 4. Structure-Coupled Tests That Cause False Alarms
 
-Các ví dụ sau là **mẫu tư duy cần tránh**, không phải đề xuất viết kiểm thử như vậy:
+The following examples are **anti-patterns to avoid**, not recommendations:
 
-### 4.1. Kiểm tra sự tồn tại của helper nội bộ
+### 4.1. Checking Existence of Internal Helpers
 
 ```java
-// Anti-pattern: chỉ kiểm tra tên một helper private.
+// Anti-pattern: checking only for a private helper's name.
 assertNotNull(ShippingQuotes.class.getDeclaredMethod(
         "shippingFeeFor",
         ShippingQuotes.DeliverySpeed.class,
@@ -242,40 +242,40 @@ assertNotNull(ShippingQuotes.class.getDeclaredMethod(
         long.class));
 ```
 
-Lệnh phản chiếu (*reflection*) có thể báo lỗi khi `shippingFeeFor` được đổi tên hoặc tính trực tiếp trong `quote(...)`, dù kết quả báo giá không đổi. Nếu `shippingFeeFor` không phải API công khai được hứa với người gọi, tên của nó không nên là điều kiện nghiệm thu nghiệp vụ.
+Reflection fails if `shippingFeeFor` is renamed or inlined inside `quote(...)`, even when quote outcomes stay unchanged. If `shippingFeeFor` is not a public API promised to callers, its name should not be a business acceptance condition.
 
-### 4.2. Chỉ xác nhận lời gọi đến mock
+### 4.2. Only Verifying Mock Calls
 
 ```java
-// Ví dụ ý tưởng với Mockito, không phải một test hoàn chỉnh:
+// Conceptual Mockito example, not a complete test:
 verify(calculator).calculateBaseFee(any());
 verify(discountPolicy).checkMembership(any());
 ```
 
-Hai lời gọi trên có thể diễn ra đúng như kỳ vọng mà tổng tiền vẫn sai. Ngược lại, refactor gộp các phép tính có thể làm cả hai verification thất bại dù kết quả đúng. Nếu **hợp đồng không yêu cầu** gọi đúng các phương thức nội bộ ấy, nên kiểm tra giá trị báo giá thay vì tương tác chi tiết.
+Both calls can run as expected while the total amount is still wrong. Conversely, a refactor merging computations fails both verifications even when totals are right. If **the contract does not require** calling those internal methods, verify the quote values instead of detailed interactions.
 
-### 4.3. Đóng băng toàn bộ cấu trúc biểu diễn
+### 4.3. Freezing the Entire Representation Structure
 
-Kiểm thử so sánh snapshot của toàn bộ JSON, HTML, đối tượng nội bộ hoặc log có thể thất bại khi một thuộc tính trình bày không liên quan thay đổi. Snapshot **không tự xấu**: nếu cấu trúc JSON công khai chính là hợp đồng của API, kiểm tra tên field và kiểu dữ liệu là hợp lý. Vấn đề là snapshot quá rộng khiến mỗi thay đổi vô hại đều trở thành điều kiện phải duyệt lại mà không có giải thích nghiệp vụ.
+Tests comparing snapshots of full JSON, HTML, internal objects, or logs can fail when an unrelated presentation attribute changes. Snapshots **are not inherently bad**: if a public JSON schema is the API contract, checking field names and types makes sense. The problem is overly broad snapshots turning harmless tweaks into unmotivated review failures.
 
-### 4.4. Mock từng bước đến mức test lặp lại chính mã sản xuất
+### 4.4. Mocking Every Step Until Tests Mirror Production Code
 
-Một test tạo mock cho từng helper, chỉ định thứ tự gọi và trả lại chính kết quả đã được lập trình sẵn thường ít kiểm tra được phép tính thật. Nó có thể chứng minh “các mock hoạt động theo kịch bản”, thay vì “hệ thống thỏa yêu cầu”. Khi có thể, hãy cho **đoạn logic thuộc phạm vi kiểm thử chạy thật** và chỉ thay các phụ thuộc bên ngoài khó kiểm soát như mạng, thời gian hoặc cơ sở dữ liệu.
+A test mocking every helper, pinning call order, and returning scripted outputs checks little real computation. It proves "mocks follow the script" rather than "the system satisfies requirements." Where feasible, let **the logic under test execute for real** and substitute only hard-to-control external dependencies such as network, time, or databases.
 
-## 5. Phân biệt hành vi cục bộ và hành vi có tác dụng phụ
+## 5. Distinguishing Local Behavior from Side-Effecting Behavior
 
-Với **phép tính thuần**, đầu vào và đầu ra là ranh giới thuận tiện để kiểm thử. Với **thao tác cập nhật trạng thái**, hành vi có thể bao gồm trạng thái sau lời gọi, yêu cầu từ chối và khả năng gọi lại.
+For **pure calculations**, inputs and outputs form convenient boundaries. For **state-mutating operations**, behavior can include post-call state, rejection rules, and idempotency on repeat calls.
 
-Xét dịch vụ đăng ký học viên cho một khóa học. Hợp đồng minh họa:
+Consider a student course-enrollment service. Illustrative contract:
 
-- `studentId` và `courseId` phải dương.
-- Nếu chưa có đăng ký của cặp học viên/khóa học, tạo một đăng ký và trả `CREATED`.
-- Nếu đã có, giữ nguyên tập đăng ký và trả `ALREADY_ENROLLED`.
-- Không được tạo hai bản ghi cho cùng một cặp.
+- `studentId` and `courseId` must be positive.
+- If no enrollment exists for the student/course pair, create one and return `CREATED`.
+- If one already exists, leave enrollments unchanged and return `ALREADY_ENROLLED`.
+- Two records must never be created for the same pair.
 
-### 5.1. Use case diễn đạt hợp đồng ở ranh giới
+### 5.1. Use Case Expressing the Contract at the Boundary
 
-Tệp `EnrollmentService.java`, Java 17:
+File `EnrollmentService.java`, Java 17:
 
 ```java
 package com.example.enrollment;
@@ -288,7 +288,7 @@ public final class EnrollmentService {
     public enum Result { CREATED, ALREADY_ENROLLED }
 
     public interface EnrollmentStore {
-        // Trả true khi cặp này lần đầu được ghi nhận.
+        // Returns true the first time this pair is recorded.
         boolean addIfAbsent(Key key);
     }
 
@@ -310,11 +310,11 @@ public final class EnrollmentService {
 }
 ```
 
-Ở đây hành vi nghiệp vụ gồm **kết quả trả về** và **trạng thái đăng ký được ghi nhận**. Giao diện `addIfAbsent` diễn đạt tính duy nhất ở hợp đồng lưu trữ, thay vì để use case tự kiểm tra tồn tại rồi thêm trong hai bước không nguyên tử.
+Here business behavior comprises the **return outcome** and **persisted enrollment state**. `addIfAbsent` expresses uniqueness in the storage contract rather than having the use case check existence and then insert in two non-atomic steps.
 
-### 5.2. Kiểm thử trạng thái bằng một fake in-memory
+### 5.2. Testing State with an In-Memory Fake
 
-Tệp `EnrollmentServiceTest.java`:
+File `EnrollmentServiceTest.java`:
 
 ```java
 package com.example.enrollment;
@@ -364,58 +364,58 @@ class EnrollmentServiceTest {
 }
 ```
 
-Kiểm thử xác nhận **đăng ký được tạo đúng một lần và không tạo dữ liệu khi đầu vào sai**. Nó không nhất thiết quan tâm `EnrollmentService` có gọi một helper `validate()`, dùng một hay hai câu `if`.
+These tests verify **the enrollment is created exactly once and nothing is created on invalid input**. They do not care whether `EnrollmentService` called a `validate()` helper or used one vs. two `if` statements.
 
-**Giới hạn rất quan trọng:** `HashSet` ở fake không phải bộ lưu trữ an toàn khi nhiều luồng cùng cập nhật. Hai kiểm thử trên xác nhận hành vi **đơn luồng** của use case với fake. Muốn bảo đảm không có bản ghi trùng ở môi trường nhiều request, triển khai `EnrollmentStore` thật cần ràng buộc duy nhất, thao tác ghi nguyên tử/giao dịch phù hợp và kiểm thử tích hợp có tranh chấp. Một fake đúng trong unit test không tự chứng minh adapter thật giữ hợp đồng.
+**Crucial limitation:** `HashSet` in the fake is not thread-safe under concurrent updates. These two tests verify **single-threaded** behavior of the use case against a fake. To prevent duplicate rows under concurrent requests, the real `EnrollmentStore` needs unique constraints, atomic writes/transactions, and integration tests under contention. A passing fake in unit tests does not prove the real adapter obeys the contract.
 
-## 6. Khi nào kiểm tra tương tác với phụ thuộc là hợp lý?
+## 6. When Is Verifying Collaborator Interactions Reasonable?
 
-Không có quy tắc “mọi `verify(...)` đều sai”. Với một use case điều phối, việc yêu cầu **gửi đúng một thông báo xác nhận**, **không yêu cầu thanh toán khi giữ hàng thất bại** hoặc **không gọi API thanh toán lần hai cho cùng một giao dịch** có thể là hành vi công khai của hệ thống. Trong unit test, cách duy nhất quan sát hành vi đó có thể là ghi lại thao tác gửi ra một **port** rồi kiểm tra.
+There is no rule that "every `verify(...)` is wrong." In an orchestration use case, requiring **one confirmation notification sent**, **not charging payment if reservation fails**, or **never calling a payment API twice for one transaction** can be public system behavior. In unit tests, the only way to observe that behavior may be recording commands sent to a **port** and asserting on them.
 
-Phân biệt:
+Distinguish:
 
-| Tương tác được kiểm tra | Có phải hợp đồng? | Cách đánh giá |
+| Verified Interaction | Part of Contract? | How to Evaluate |
 | --- | --- | --- |
-| Gọi `private calculateFee()` đúng một lần | Thường không | Kiểm tra kết quả tính phí |
-| Gọi phương thức cache nội bộ đúng một lần | Chỉ khi có yêu cầu định lượng về cache/hiệu năng | Dùng phép đo hoặc thử nghiệm phù hợp với yêu cầu |
-| Không gửi lệnh thu tiền nếu đơn không hợp lệ | Có thể là hành vi quan trọng | Kiểm tra port thanh toán không nhận lệnh |
-| Phát một thông báo cho đơn đã xác nhận | Có thể là cam kết nghiệp vụ | Dùng recording fake và kiểm tra nội dung thông báo |
-| Sử dụng đúng một lần retry đến dịch vụ ngoài | Chỉ khi chính sách retry là hợp đồng cần bảo đảm | Kiểm tra retry, idempotency và tình huống lỗi trong test thích hợp |
+| Calling `private calculateFee()` once | Usually no | Assert computed fee result |
+| Calling an internal cache method once | Only if a quantitative caching/perf requirement exists | Use appropriate measurement or requirement-driven testing |
+| Not sending a charge command on invalid order | Can be critical behavior | Verify payment port receives no command |
+| Emitting a notification for a confirmed order | Can be a business commitment | Use a recording fake and inspect message content |
+| Retrying an external service once | Only if retry policy is a contracted guarantee | Test retries, idempotency, and error cases at suitable test levels |
 
-Khi dùng mock, ưu tiên mock **ranh giới giữa phần đang kiểm thử và hệ thống ngoài** (gateway, clock, publisher, repository) hơn là từng phương thức nội bộ. Dữ liệu do mock trả cần thể hiện một tình huống có ý nghĩa: thanh toán bị từ chối, hết hàng, timeout, v.v. Sau đó kiểm tra quyết định cuối cùng mà use case đưa ra.
+When using mocks, prefer mocking **boundaries between the code under test and external systems** (gateways, clocks, publishers, repositories) rather than internal methods. Mock data should model meaningful scenarios: payment declined, out of stock, timeout, etc., then assert the use case's final decision.
 
-Ví dụ một yêu cầu hợp lý: “khi xác nhận đơn thất bại trước khi thu tiền, không có yêu cầu thanh toán nào được gửi đi”. Một recording fake có thể lưu `paymentRequests` để kiểm tra danh sách này rỗng. Điều cần bảo vệ là **không phát sinh tác dụng phụ thanh toán**, chứ không phải tên phương thức nội bộ dùng để chuyển trạng thái đơn.
+For example, a reasonable requirement is: "when order validation fails before charging, no payment request is sent." A recording fake can track `paymentRequests` and assert it is empty. What is protected is **avoiding payment side effects**, not the name of an internal state-transition method.
 
-## 7. Chọn cấp kiểm thử phù hợp với ranh giới hành vi
+## 7. Picking the Right Test Level for Behavior Boundaries
 
-Không có một loại kiểm thử nào đủ để bảo vệ toàn bộ hệ thống:
+No single test type can protect an entire system:
 
-| Cấp kiểm thử | Ranh giới có thể quan sát | Dùng để xác nhận | Giới hạn |
+| Test Level | Observable Boundary | Used to Verify | Limitations |
 | --- | --- | --- | --- |
-| **Unit test tính toán** | Phương thức hoặc đối tượng công khai | Quy tắc, giá trị biên, đầu vào sai | Không xác nhận adapter, DB hoặc mạng |
-| **Unit test use case** | Lời gọi nghiệp vụ và port giả | Quyết định, trạng thái logic, lời gọi ra biên theo hợp đồng | Fake có thể không giống đặc tính thực của adapter |
-| **Contract test** | Giao diện giữa các thành phần | Schema, mã lỗi, ý nghĩa phản hồi, tương thích | Không chứng minh toàn luồng hoạt động trên hạ tầng |
-| **Integration test** | Tương tác thật với DB, hàng đợi, gateway thử nghiệm | Giao dịch, truy vấn, mapping, cấu hình và lỗi tích hợp | Chậm hơn và cần môi trường kiểm soát |
-| **End-to-end test** | Kết quả của luồng nghiệp vụ | Các bước kết nối đúng, hành vi người dùng quan sát được | Khó khoanh vùng lỗi, dễ bất ổn nếu phụ thuộc môi trường ngoài |
+| **Calculation unit test** | Public method or object | Rules, boundary values, bad inputs | Does not verify adapters, DB, or network |
+| **Use-case unit test** | Business calls and fake ports | Decisions, logical state, boundary calls per contract | Fakes may miss real adapter traits |
+| **Contract test** | Interface between components | Schemas, error codes, response semantics, compatibility | Does not prove the full flow on live infrastructure |
+| **Integration test** | Real interaction with DB, queue, test gateway | Transactions, queries, mappings, config, integration failures | Slower and requires controlled environments |
+| **End-to-end test** | Business workflow outcomes | Steps wired together, observable user behavior | Hard to pinpoint faults, flaky if external systems vary |
 
-Một tổ chức thường dùng nhiều unit test cho quy tắc, ít integration test hơn cho biên hạ tầng, và một số end-to-end test cho luồng quan trọng. Đó là **nguyên tắc cân bằng chi phí và độ tin cậy**, không phải một tỷ lệ số lượng bắt buộc.
+Organizations often write many unit tests for rules, fewer integration tests for infrastructure boundaries, and selected end-to-end tests for critical journeys. That is a **cost–reliability balance**, not a rigid numeric ratio.
 
-**Ranh giới hành vi phụ thuộc người sử dụng:** tên field JSON là chi tiết quan trọng đối với client API, dù nó chỉ là cách biểu diễn trong bộ nhớ của server. Thay đổi tên một private helper là refactor nội bộ; thay tên field công khai có thể là thay đổi hợp đồng và test đúng là phải báo lỗi.
+**Behavior boundaries depend on the consumer:** JSON field names matter to API clients even though they reflect server memory layout. Renaming a private helper is an internal refactor; renaming a public field can be a breaking contract change that proper tests should catch.
 
-## 8. Thiết kế dữ liệu kiểm thử từ quy tắc
+## 8. Designing Test Data from Rules
 
-Thay vì viết một test cho từng dòng mã, hãy bắt đầu từ **phân hoạch đầu vào và bảng quyết định**:
+Instead of writing one test per line of code, start from **input partitioning and decision tables**:
 
-| Kỹ thuật | Cách dùng | Ví dụ |
+| Technique | How to Use | Example |
 | --- | --- | --- |
-| Phân lớp tương đương | Chọn đại diện cho các nhóm kết quả tương đương | Thành viên và không thành viên; giao nhanh/tiêu chuẩn |
-| Giá trị biên | Thử ngay dưới, đúng và ngay trên mốc | 499.999, 500.000, 500.001 VND |
-| Bảng quyết định | Liệt kê điều kiện kết hợp ảnh hưởng kết quả | Thành viên × loại giao × mức thanh toán |
-| Chuyển trạng thái | Thử thứ tự hành động và trạng thái hợp lệ | `CREATED → PAID → REFUNDED` |
-| Kiểm thử thuộc tính (*property-based*) | Kiểm tra một bất biến trên nhiều đầu vào sinh tự động | Phí giao hàng không âm; tổng bằng tiền hàng sau giảm cộng phí |
-| Kiểm thử biến đổi (*metamorphic*) | So kết quả giữa hai đầu vào có quan hệ đã biết | Với đơn đủ điều kiện miễn giao tiêu chuẩn, tăng tiền hàng hợp lệ không làm mất điều kiện miễn |
+| Equivalence partitioning | Pick representatives for groups with equivalent behavior | Member vs. non-member; express vs. standard |
+| Boundary value analysis | Test just below, right at, and just above thresholds | 499,999, 500,000, 500,001 VND |
+| Decision tables | Enumerate condition combinations affecting outcome | Membership × delivery speed × payable subtotal |
+| State transitions | Exercise valid action sequences and states | `CREATED → PAID → REFUNDED` |
+| Property-based testing | Verify an invariant across many generated inputs | Shipping fee non-negative; total equals payable plus fee |
+| Metamorphic testing | Compare outputs across two inputs with a known relation | For qualifying member standard delivery, raising valid subtotal preserves free shipping |
 
-Ví dụ về một **bất biến hành vi** cho báo giá hợp lệ:
+Example of a **behavioral invariant** for valid quotes:
 
 ```text
 quote.payableVnd >= 0
@@ -423,13 +423,13 @@ quote.shippingFeeVnd ∈ {0, 15000, 30000}
 quote.totalChargeVnd = quote.payableVnd + quote.shippingFeeVnd
 ```
 
-Bất biến chỉ áp dụng khi đầu vào hợp lệ và phép cộng biểu diễn được bằng `long`. Với kiểm thử sinh dữ liệu, phải ràng buộc miền này hoặc kiểm tra đúng hành vi `ArithmeticException` khi vượt miền.
+The invariant applies only when inputs are valid and the sum fits in `long`. With generated tests, constrain that domain or explicitly assert `ArithmeticException` when overflowing.
 
-Một quan hệ biến đổi cần có phạm vi: tăng số tiền hàng của **khách thành viên, giao tiêu chuẩn**, không thay voucher, sau khi đã vượt ngưỡng 500.000 VND sẽ giữ phí vận chuyển bằng 0, miễn tổng còn biểu diễn được. Không nên phát biểu “tăng tiền hàng không bao giờ đổi phí” cho mọi chính sách hoặc mọi hình thức giao hàng khi chưa có đặc tả tương ứng.
+A metamorphic relation needs scope: increasing merchandise subtotal for **members on standard delivery**, keeping voucher fixed, once past the 500,000 VND threshold keeps shipping fee at 0 as long as totals fit. Never claim "increasing subtotal never changes shipping fee" across every policy or delivery mode without matching specs.
 
-### 8.1. Đặt tên kiểm thử theo tình huống và kết quả
+### 8.1. Naming Tests by Scenario and Outcome
 
-Tên như `calculatesCorrectly()` hoặc `testMethod1()` không giải thích được quy tắc. Nên dùng tên thể hiện **điều kiện → kết quả**:
+Names like `calculatesCorrectly()` or `testMethod1()` do not explain the rule. Use names expressing **condition → outcome**:
 
 ```text
 memberWithExactlyThresholdGetsFreeStandardShipping
@@ -439,103 +439,103 @@ repeatedEnrollmentDoesNotCreateDuplicate
 paymentRejectionDoesNotChangeOrderToPaid
 ```
 
-Một test có tên rõ giúp người review hiểu ngay *vì sao* test cần tồn tại, và khi thất bại có thể liên hệ về quy tắc nào.
+A clear test name lets reviewers immediately see *why* the test exists and which rule broke if it fails.
 
-### 8.2. Arrange–Act–Assert giúp tách mục tiêu kiểm thử
+### 8.2. Arrange–Act–Assert Separates Test Intent
 
 ```text
-Arrange: chuẩn bị dữ liệu và trạng thái đủ để tạo tình huống.
-Act:     gọi một thao tác chính qua ranh giới được kiểm thử.
-Assert:  kiểm tra kết quả, lỗi và tác dụng phụ thuộc hợp đồng.
+Arrange: prepare enough data and state to create the scenario.
+Act:     invoke one primary operation across the boundary under test.
+Assert:  check outcomes, errors, and side effects per contract.
 ```
 
-Không nhất thiết ép đúng ba khối mã hoặc chỉ một assertion. Một thao tác trả `Quote` có ba thuộc tính liên quan nhau; kiểm tra cả ba là hợp lý nếu chúng cùng mô tả **một hành vi báo giá**. Vấn đề là tập trung vào một kịch bản dễ hiểu, không ghép nhiều luồng không liên quan khiến nguyên nhân thất bại khó nhận biết.
+You do not need to force exactly three blocks or a single assertion. Returning a `Quote` exposes three related properties; checking all three is sensible if they describe **one quote behavior**. The key is focusing on one understandable scenario rather than chaining unrelated flows that obscure failure causes.
 
-## 9. Khả năng kiểm thử phụ thuộc vào thiết kế, nhưng không cần thiết kế chỉ vì mock
+## 9. Testability Depends on Design, Not Designing Just for Mocks
 
-Một thiết kế dễ kiểm thử thường có:
+A testable design typically exhibits:
 
-- **Đầu vào và kết quả rõ:** không phải tìm cấu hình ngầm hoặc biến toàn cục để hiểu kết quả.
-- **Tác dụng phụ được khoanh vùng:** quy tắc tính tiền tách khỏi nơi ghi DB hoặc gọi mạng khi trách nhiệm cho phép.
-- **Phụ thuộc kiểm soát được:** `Clock`, dịch vụ gửi thông báo hoặc kho lưu trữ có thể được cung cấp vào thành phần cần chúng.
-- **Trạng thái và thời gian quan sát được:** có thể xác nhận hệ thống đã đạt trạng thái đúng, không phải đoán bằng `Thread.sleep(...)`.
-- **Hợp đồng đường lỗi:** biết khi ngoại lệ xuất hiện, thay đổi nào đã xảy ra.
+- **Explicit inputs and outputs:** no hunting through hidden config or globals to understand outcomes.
+- **Scoped side effects:** pricing rules separated from DB writes or network calls where responsibilities allow.
+- **Controllable dependencies:** `Clock`, notification services, or stores can be supplied to components that need them.
+- **Observable state and timing:** able to confirm desired state without guessing via `Thread.sleep(...)`.
+- **Error-path contracts:** clear which state changes occurred when an exception is thrown.
 
-Ví dụ với thời gian: thay vì gọi `LocalDate.now()` trong nhiều nhánh nghiệp vụ, có thể truyền `Clock` vào thành phần cần xác định “hôm nay”. Kiểm thử cung cấp `Clock.fixed(...)` để kiểm tra ngày cuối hạn ổn định. **Thời gian vẫn là đầu vào nghiệp vụ**, nhưng không cần phụ thuộc đồng hồ thực tại thời điểm chạy test.
+For time: instead of calling `LocalDate.now()` inside multiple business branches, inject `Clock` into components determining "today." Tests pass `Clock.fixed(...)` to verify expiry dates deterministically. **Time remains a business input**, without depending on the real clock when tests run.
 
-Tương tự, tách chức năng tính giá thành một phép tính thuần có thể làm việc kiểm thử các trường hợp biên dễ dàng. Tuy nhiên, tạo interface và mock cho mọi lớp, kể cả các phép tính thuần không có phụ thuộc, lại khiến mã và kiểm thử khó đọc hơn. Hãy đưa vào điểm thay thế khi nó **bảo vệ ranh giới có ý nghĩa**.
+Likewise, separating pricing into a pure computation makes boundary testing easy. Yet creating interfaces and mocks for every class, including dependency-free pure functions, harms readability of both code and tests. Introduce substitution points when they **protect meaningful boundaries**.
 
-## 10. Những ngộ nhận thường gặp
+## 10. Common Misconceptions
 
-| Ngộ nhận | Hệ quả | Cách nhìn phù hợp |
+| Misconception | Consequence | Sound Perspective |
 | --- | --- | --- |
-| “Kiểm thử hành vi phải chạy từ UI.” | Test chậm và khó xác định lỗi cho mọi quy tắc nhỏ | Gọi ranh giới phù hợp: public method, use case, API hoặc UI |
-| “Không được kiểm tra tương tác với mock.” | Bỏ sót side effect thuộc hợp đồng như không thu tiền khi lỗi | Kiểm tra tác dụng phụ qua port khi nó là nghĩa vụ rõ ràng |
-| “Mọi helper private đều cần test riêng.” | Khóa cứng cấu trúc và tăng chi phí refactor | Kiểm tra thông qua hành vi của đơn vị sở hữu helper |
-| “Chỉ cần test xanh là mã đúng.” | Test oracle có thể sai hoặc thiếu ca biên | Truy vết kỳ vọng về đặc tả độc lập |
-| “Coverage cao chứng minh chất lượng.” | Phủ dòng nhưng bỏ sót quyết định nghiệp vụ | Xem chất lượng assertion, phân hoạch dữ liệu và đường lỗi |
-| “Snapshot càng lớn càng tốt.” | Báo động giả khi chi tiết không thuộc hợp đồng đổi | Snapshot có chọn lọc và xác nhận trường công khai quan trọng |
-| “Mock DB chứng minh transaction thật.” | Fake không phản ánh isolation, constraint, commit | Thêm integration test tại ranh giới lưu trữ |
-| “Refactor thì tất cả test luôn phải xanh.” | Bỏ qua thay đổi hành vi vô ý | Test phải thất bại khi hợp đồng bị vi phạm |
-| “Test có `Thread.sleep` là kiểm thử thực tế.” | Phụ thuộc timing gây flaky test | Dùng đồng hồ điều khiển được, đồng bộ sự kiện và điều kiện quan sát được |
+| "Behavior tests must run through the UI." | Slow tests, hard fault localization for small rules | Call the right boundary: public method, use case, API, or UI |
+| "Never verify mock interactions." | Misses contracted side effects like not charging on error | Verify port side effects when they are explicit obligations |
+| "Every private helper needs its own test." | Locks structure and increases refactoring cost | Verify through the behavior of the unit owning the helper |
+| "Green tests mean code is correct." | Test oracle might be wrong or missing boundaries | Trace expectations back to an independent specification |
+| "High coverage proves quality." | Covers lines while missing business decisions | Inspect assertion quality, data partitioning, and error paths |
+| "Bigger snapshots are always better." | False alarms when uncontracted details shift | Snapshot selectively and assert key public fields |
+| "Mocking DB proves real transactions." | Fakes miss isolation, constraints, commits | Add integration tests at persistence boundaries |
+| "During refactor all tests must always pass." | Unintentional behavior changes slip through | Tests must fail when the contract is violated |
+| "Tests with `Thread.sleep` are realistic." | Timing dependence causes flaky tests | Use controllable clocks, event sync, and observable conditions |
 
-## 11. Quy trình chuyển một bộ test bám triển khai sang kiểm thử hành vi
+## 11. Process for Moving Implementation-Coupled Tests to Behavior Tests
 
-Giả sử một pull request đổi các helper nội bộ khiến hàng chục unit test thất bại, nhưng chưa có bằng chứng hành vi thay đổi. Không nên xóa test hàng loạt. Có thể làm theo quy trình:
+Suppose a pull request refactors internal helpers and breaks dozens of unit tests with no evidence behavior changed. Do not delete tests blindly. Follow this process:
 
-1. **Liệt kê các test thất bại và quy tắc mỗi test muốn bảo vệ.** Nếu không giải thích được quy tắc, xem lại mục đích tồn tại của test.
-2. **Phân loại assertion.** Nó đang xác nhận output/trạng thái/side effect theo hợp đồng hay tên lớp, thứ tự helper, số lần gọi nội bộ?
-3. **Tìm oracle độc lập.** Đối chiếu yêu cầu, ví dụ biên và hợp đồng đã được xác nhận; sửa test nếu kỳ vọng cũ dựa vào một nhầm lẫn.
-4. **Chọn ranh giới quan sát thích hợp.** Với tính toán dùng public method; với nghiệp vụ có I/O dùng trạng thái hoặc recording fake ở port; với schema dùng contract test.
-5. **Bảo toàn những kiểm thử quan trọng.** Giữ ca biên, từ chối đầu vào, trạng thái sau lỗi và tác dụng phụ quan trọng trước khi sửa cách viết assertion.
-6. **Thực hiện refactor nhỏ và chạy kiểm thử liên quan.** Nếu test thất bại, xác định hợp đồng bị phá hay test đang lệ thuộc cấu trúc; bổ sung integration test khi phụ thuộc thật là nơi có rủi ro.
-7. **Review tính dễ hiểu của test.** Người khác có thể đọc tên, đầu vào, kết quả mong đợi và biết nó bảo vệ quy tắc nào mà không đọc mã sản xuất không?
+1. **List failing tests and the rule each protects.** If you cannot explain the rule, reconsider why the test exists.
+2. **Classify assertions.** Are they checking contracted outputs/state/side effects or class names, helper orders, and internal call counts?
+3. **Find an independent oracle.** Cross-check requirements, boundary examples, and confirmed contracts; fix tests if old expectations came from a mistake.
+4. **Pick the right observation boundary.** Public methods for calculations; state or recording fakes at ports for I/O workflows; contract tests for schemas.
+5. **Preserve critical coverage.** Retain boundary cases, input rejections, post-error state, and crucial side effects before rewriting assertions.
+6. **Refactor in small steps and rerun tests.** When a test fails, distinguish a broken contract from structural coupling; add integration tests where real dependencies carry risk.
+7. **Review test readability.** Can someone read the name, inputs, and expected outcome and know which rule is protected without reading production code?
 
-### Mẫu ghi nhận một kiểm thử hữu ích
+### Template for Documenting a Useful Test
 
 ```text
-Hành vi: Thành viên giao tiêu chuẩn được miễn phí khi
-         tiền hàng sau voucher đạt đúng 500.000 VND.
+Behavior: Standard-delivery member gets free shipping when
+          post-voucher subtotal reaches exactly 500,000 VND.
 
-Nguồn kỳ vọng: Quy tắc R4 đã được chốt.
-Arrange: subtotal=600.000, voucher=100.000,
+Oracle source: Confirmed rule R4.
+Arrange: subtotal=600,000, voucher=100,000,
          member=true, speed=STANDARD.
 Act:     ShippingQuotes.quote(request).
-Assert:  payable=500.000, shippingFee=0, total=500.000.
+Assert:  payable=500,000, shippingFee=0, total=500,000.
 
-Không phụ thuộc: số helper, số if, tên biến nội bộ.
+Independent of: helper count, if count, internal variable names.
 ```
 
-Bản ghi này giúp người viết và người review thấy vì sao test cần tồn tại. Nếu sau này đổi cấu trúc tính phí, test vẫn là tài liệu sống cho **hành vi đã cam kết**.
+This record helps authors and reviewers see why the test exists. If fee-calculation structure changes later, the test remains living documentation of **promised behavior**.
 
-## 12. Bài tập vận dụng
+## 12. Applied Exercise
 
-**Tình huống:** một hệ thống hoàn tiền có quy tắc được xác nhận:
+**Scenario:** a refund system has confirmed rules:
 
-- Khách chỉ có thể hoàn tiền cho đơn đã thanh toán.
-- Giá trị hoàn là số dương và không vượt số tiền còn được phép hoàn của đơn.
-- Khi thành công, số tiền đã hoàn cộng dồn tăng đúng mức yêu cầu; trạng thái đơn được cập nhật theo chính sách.
-- Yêu cầu trùng `refundRequestId` không tạo khoản hoàn thứ hai.
-- Nếu cổng thanh toán trả kết quả chưa rõ, hệ thống ghi trạng thái chờ đối soát, không tự khẳng định thất bại.
+- Customers can refund only paid orders.
+- Refund amount is positive and must not exceed the order's remaining refundable amount.
+- On success, cumulative refunded amount increases by the requested amount; order status updates per policy.
+- Duplicate `refundRequestId` requests must not create a second refund.
+- If the payment gateway returns an indeterminate response, record a pending-reconciliation state rather than assuming failure.
 
-Bộ test cũ kiểm tra rằng `RefundService` gọi `validateAmount()`, `calculateRefundable()`, `saveRefund()` theo đúng thứ tự. Khi refactor, ba helper được thay bằng một đối tượng chính sách mới và test đồng loạt thất bại.
+Legacy tests verify that `RefundService` calls `validateAmount()`, `calculateRefundable()`, and `saveRefund()` in exact order. During refactoring, the three helpers are replaced by a new policy object and all tests fail.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết ít nhất **sáu ca kiểm thử hành vi**, gồm hoàn thành công, số tiền bằng 0, vượt hạn mức, đơn chưa thanh toán, request ID trùng và phản hồi cổng thanh toán chưa rõ.
-2. Với từng ca, xác định **đầu vào, trạng thái ban đầu, kết quả mong đợi và trạng thái sau thao tác**.
-3. Chỉ ra những kiểm thử có thể chạy bằng fake và những kiểm thử cần tích hợp với DB/cổng thanh toán giả lập để xác nhận tính nguyên tử hoặc idempotency.
-4. Phân biệt hai loại tương tác: “gọi helper `calculateRefundable()` đúng một lần” và “không gửi thêm lệnh hoàn tiền lần hai”. Loại nào là hành vi cần bảo vệ, vì sao?
-5. Nếu sửa cách lưu hoàn tiền từ một bảng sang hai bảng nhưng API và trạng thái nghiệp vụ giữ nguyên, hãy nêu test nào nên giữ nguyên, test nào phải cập nhật và test mới nào cần bổ sung.
+1. Write at least **six behavior-based test cases**, covering successful refund, zero amount, exceeding limit, unpaid order, duplicate request ID, and indeterminate gateway response.
+2. For each case, specify **inputs, initial state, expected outcome, and post-operation state**.
+3. Indicate which tests can run with fakes and which require integration against a DB / simulated payment gateway to verify atomicity or idempotency.
+4. Distinguish two interactions: "calling helper `calculateRefundable()` once" versus "not sending a second refund command." Which is behavior to protect and why?
+5. If refund persistence moves from one table to two tables while API and business state stay identical, state which tests stay unchanged, which must update, and which new tests should be added.
 
-**Gợi ý tự đối chiếu:** các test hành vi phải chứng minh số tiền hoàn và trạng thái không bị thay đổi trái quy tắc. Yêu cầu cùng `refundRequestId` không được phát sinh lần hoàn thứ hai là hợp đồng, cần kiểm tra bằng trạng thái hoặc dấu vết ở cổng thanh toán. Số lần gọi helper nội bộ không phải điều kiện nghiệm thu. Test tích hợp vẫn cần để bảo đảm transaction, unique constraint và cạnh tranh đồng thời; một fake trả kết quả như mong muốn không tự chứng minh cơ sở dữ liệu làm được điều đó.
+**Self-check hint:** behavior tests must prove refund amounts and statuses cannot mutate illegally. Ensuring identical `refundRequestId` never triggers a second refund is a contract, verifiable via state or gateway traces. Internal helper call counts are not acceptance criteria. Integration tests remain required to guarantee transactions, unique constraints, and concurrent contention; a fake returning desired values does not prove a database enforces them.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-- **Kiểm thử điều hệ thống hứa**, gồm đầu ra, lỗi, trạng thái và tác dụng phụ quan trọng; không khóa cứng cách chia helper nội bộ.
-- **Lấy kỳ vọng từ hợp đồng**, tránh sao chép kết quả của mã hiện tại để tự xác nhận chính nó.
-- **Dùng ca biên và bảng quyết định** để kiểm tra quy tắc nghiệp vụ, thêm kiểm thử bất biến khi phù hợp.
-- **Mock hoặc fake tại ranh giới có ý nghĩa**, và kiểm chứng adapter thật ở cấp tích hợp khi cần.
-- **Phân biệt refactor với thay đổi hành vi**: giữ nguyên hợp đồng thì kiểm thử nên ổn định; vi phạm hợp đồng thì kiểm thử phải phát hiện.
+- **Test what the system promises**, including outputs, errors, state, and critical side effects; do not lock down internal helper decomposition.
+- **Derive expectations from contracts**, avoiding copying current code outputs to self-validate.
+- **Use boundary cases and decision tables** to test business rules, adding invariant checks where suitable.
+- **Mock or fake at meaningful boundaries**, and verify real adapters at integration level when needed.
+- **Distinguish refactoring from behavior changes:** preserving contracts should keep tests stable; violating contracts should make tests fail.
 
-Một bộ kiểm thử tốt cho phép người phát triển thay cấu trúc mã với sự tự tin có căn cứ. Giá trị của nó nằm ở khả năng trả lời rõ ràng: **khi nào phần mềm làm đúng điều đã hứa, và thay đổi nào sẽ phá vỡ lời hứa ấy?**
+A strong test suite lets developers restructure code with grounded confidence. Its value lies in answering clearly: **when does software do what it promised, and which change would break that promise?**

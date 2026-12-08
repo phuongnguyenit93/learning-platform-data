@@ -1,76 +1,76 @@
-# Phân biệt đặc tả nghiệp vụ với tiêu chí truy vấn cơ sở dữ liệu
+# Distinguishing Business Specifications from Database Query Criteria
 
-## Vì sao cần phân biệt hai loại đặc tả?
+## Why Distinguish the Two Types of Specifications?
 
-Trong một hệ thống nghiệp vụ, nhóm phát triển thường gặp những câu hỏi có vẻ giống nhau:
+In a business system, development teams often encounter questions that look similar:
 
-- Khách hàng có đủ điều kiện nhận miễn phí vận chuyển không?
-- Tìm các đơn hàng của khách hàng A trong tháng trước.
-- Đơn hàng này có được phép hủy ở trạng thái hiện tại không?
-- Liệt kê các đơn đã thanh toán nhưng chưa giao, sắp xếp theo ngày đặt.
+- Is the customer eligible for free shipping?
+- Find all orders placed by customer A last month.
+- Is this order allowed to be cancelled in its current state?
+- List paid orders that have not shipped yet, sorted by order date.
 
-Tất cả đều có thể được diễn đạt bằng điều kiện đúng/sai hoặc bộ lọc dữ liệu. Tuy nhiên, mục đích của chúng khác nhau. Câu hỏi thứ nhất và thứ ba liên quan đến **quy tắc nghiệp vụ**: chúng quyết định điều gì được phép hoặc điều kiện nào được xem là thỏa mãn. Câu hỏi thứ hai và thứ tư chủ yếu phục vụ **truy vấn dữ liệu**: chúng xác định bản ghi nào cần tìm, sắp xếp và hiển thị.
+All of these can be expressed as true/false conditions or data filters. However, their purposes differ. The first and third questions involve **business rules**: they decide what is permitted or which conditions are considered satisfied. The second and fourth questions primarily serve **data querying**: they determine which records to retrieve, sort, and display.
 
-Trong Domain-Driven Design (DDD), **Specification (đặc tả)** có thể được dùng để đóng gói một điều kiện nghiệp vụ có ý nghĩa, có thể kiểm tra và kết hợp với điều kiện khác. Trong khi đó, tiêu chí truy vấn cơ sở dữ liệu (query criteria) mô tả cách tìm tập dữ liệu phục vụ một màn hình, báo cáo hoặc use case đọc.
+In Domain-Driven Design (DDD), a **Specification** can encapsulate a meaningful business condition that can be evaluated and combined with other conditions. By contrast, database query criteria describe how to fetch a dataset for a screen, report, or read use case.
 
-Hai khái niệm có thể cùng sử dụng các điều kiện như trạng thái, ngày tháng hoặc mã khách hàng, nhưng chúng không có cùng trách nhiệm. Nếu trộn lẫn, quy tắc nghiệp vụ có thể bị phụ thuộc vào SQL/ORM, hoặc truy vấn dữ liệu bị biến thành một mô hình miền phức tạp không cần thiết.
+Both concepts may reference conditions like status, dates, or customer ID, yet they do not share the same responsibility. Mixing them can couple business rules to SQL/ORM, or turn data querying into an unnecessarily complex domain model.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt Domain Specification với Query Criteria và database query specification.
-- Nhận diện điều kiện nào thể hiện chính sách nghiệp vụ và điều kiện nào chỉ phục vụ việc tìm dữ liệu.
-- Đóng gói quy tắc nghiệp vụ bằng Specification khi điều đó làm mô hình rõ ràng hơn.
-- Thiết kế query criteria cho lọc, sắp xếp, phân trang và projection.
-- Hiểu vì sao `Specification` của Spring Data JPA không tự động đồng nghĩa với Specification Pattern trong DDD.
-- Kết hợp truy vấn ứng viên với việc kiểm tra quy tắc cuối cùng trong mô hình miền.
+- Distinguish a Domain Specification from Query Criteria and database query specifications.
+- Identify which conditions express business policies and which merely serve data retrieval.
+- Encapsulate business rules using Specifications when doing so clarifies the model.
+- Design query criteria for filtering, sorting, pagination, and projections.
+- Understand why Spring Data JPA's `Specification` is not automatically synonymous with DDD's Specification Pattern.
+- Combine candidate querying with final rule verification inside the domain model.
 
-## Hai câu hỏi khác nhau: “Có hợp lệ không?” và “Tìm cái nào?”
+## Two Different Questions: "Is It Valid?" vs. "Which Ones to Find?"
 
-### Đặc tả nghiệp vụ trả lời một câu hỏi về ý nghĩa
+### Business Specifications Answer a Question of Meaning
 
-Đặc tả nghiệp vụ mô tả một điều kiện có ý nghĩa trong miền. Nó giúp trả lời các câu hỏi như:
+A business specification describes a meaningful condition within the domain. It helps answer questions like:
 
-- Khách hàng có đủ điều kiện tham gia chương trình ưu đãi không?
-- Đơn hàng có thể được hủy theo chính sách hiện tại không?
-- Một giao dịch có đáp ứng điều kiện để được quyết toán không?
-- Sản phẩm có thể được bán trong kênh này không?
+- Is the customer eligible to join the promotional campaign?
+- Can the order be cancelled under current policy?
+- Does a transaction meet settlement conditions?
+- Can the product be sold through this channel?
 
-Kết quả của việc kiểm tra có thể ảnh hưởng đến quyết định nghiệp vụ. Điều kiện cần được diễn đạt bằng ngôn ngữ của chuyên gia nghiệp vụ và phải được kiểm chứng bằng ví dụ thực tế.
+The result of the check can influence business decisions. The condition must be expressed in the language of domain experts and verified with concrete examples.
 
-Ví dụ, “đơn hàng đủ điều kiện miễn phí vận chuyển” có thể phụ thuộc vào tổng tiền hàng, khu vực giao, loại sản phẩm và chương trình đang có hiệu lực. Đây là chính sách. Nếu chính sách thay đổi, kết quả nghiệp vụ có thể thay đổi dù cấu trúc bảng và màn hình không đổi.
+For example, "order qualifies for free shipping" may depend on order subtotal, delivery region, product category, and active campaigns. This is a policy. If the policy changes, business outcomes change even if database tables and UI screens remain unchanged.
 
-### Tiêu chí truy vấn trả lời câu hỏi về tập dữ liệu
+### Query Criteria Answer a Question About a Dataset
 
-Query Criteria mô tả dữ liệu mà một use case muốn đọc. Nó thường chứa:
+Query Criteria describe the data a read use case wants to retrieve. They typically contain:
 
-- Bộ lọc theo khách hàng, trạng thái, khoảng thời gian hoặc mã tham chiếu.
-- Từ khóa tìm kiếm.
-- Cách sắp xếp và thứ tự tăng/giảm.
-- Trang hiện tại, kích thước trang hoặc cursor.
-- Các trường cần trả về (projection) cho màn hình hoặc báo cáo.
+- Filters by customer, status, date range, or reference code.
+- Search keywords.
+- Sorting fields and ascending/descending direction.
+- Current page, page size, or cursor.
+- Fields to return (projection) for a screen or report.
 
-Ví dụ, “tìm đơn hàng có trạng thái `PAID`, được tạo trong tháng trước, sắp xếp mới nhất trước, lấy 20 dòng” là yêu cầu đọc. Nó không quyết định đơn hàng có được phép hủy hay khách hàng có được nhận ưu đãi hay không.
+For example, "find orders with status `PAID`, created last month, sorted newest first, return 20 rows" is a read requirement. It does not decide whether an order can be cancelled or whether a customer qualifies for a discount.
 
-### Bảng phân biệt nhanh
+### Quick Comparison Table
 
-| Tiêu chí | Đặc tả nghiệp vụ (Domain Specification) | Tiêu chí truy vấn (Query Criteria) |
+| Criterion | Domain Specification | Query Criteria |
 |---|---|---|
-| Câu hỏi chính | Điều kiện nghiệp vụ có được thỏa mãn không? | Cần tìm hoặc hiển thị bản ghi nào? |
-| Mục đích | Hỗ trợ quyết định hoặc bảo vệ chính sách | Lấy tập dữ liệu phục vụ use case đọc |
-| Ngôn ngữ | Thuật ngữ và quy tắc của miền | Trường lọc, khoảng thời gian, sort, page, projection |
-| Nơi sở hữu | Domain model hoặc domain policy phù hợp | Application/query layer và persistence adapter |
-| Cách thực thi | Thường kiểm tra trên đối tượng hoặc dữ kiện miền | Thường được dịch thành SQL, Criteria API, search query |
-| Kết quả | Thỏa mãn/không thỏa mãn, đôi khi kèm lý do | Danh sách, trang dữ liệu, số lượng hoặc projection |
-| Thay đổi khi nào? | Khi chính sách hoặc quy tắc nghiệp vụ thay đổi | Khi nhu cầu tìm kiếm, màn hình hoặc hiệu năng thay đổi |
-| Ví dụ | `OrderCanBeCancelled` | `OrderSearchCriteria` |
+| Primary question | Is the business condition satisfied? | Which records should be retrieved or displayed? |
+| Purpose | Support decisions or enforce policy | Fetch a dataset for a read use case |
+| Language | Domain terminology and rules | Filter fields, date ranges, sort, page, projection |
+| Ownership | Domain model or appropriate domain policy | Application/query layer and persistence adapter |
+| Execution | Typically evaluated on domain objects or facts | Typically translated into SQL, Criteria API, search queries |
+| Output | Satisfied/not satisfied, sometimes with reasons | List, page of data, count, or projection |
+| When it changes | When business policy or rules change | When search needs, UI screens, or performance change |
+| Example | `OrderCanBeCancelled` | `OrderSearchCriteria` |
 
-Một tiêu chí truy vấn có thể dùng điều kiện trông giống quy tắc nghiệp vụ, nhưng mục tiêu của nó vẫn là tìm dữ liệu. Ngược lại, một đặc tả nghiệp vụ có thể được tối ưu để thực thi ở cơ sở dữ liệu, nhưng điều đó không làm thay đổi quyền sở hữu ngữ nghĩa của nó.
+A query criterion can contain conditions that resemble business rules, yet its goal remains retrieving data. Conversely, a business specification may be optimized to run against a database, yet that does not alter who owns its semantics.
 
-## Domain Specification trong DDD
+## Domain Specifications in DDD
 
-### Specification đóng gói một điều kiện có tên
+### Specifications Encapsulate a Named Condition
 
-Specification Pattern biểu diễn một điều kiện bằng một đối tượng có thể kiểm tra một candidate. Một interface đơn giản có thể như sau:
+The Specification Pattern represents a condition as an object capable of testing a candidate. A simple interface can look like this:
 
 ```java
 public interface Specification<T> {
@@ -78,7 +78,7 @@ public interface Specification<T> {
 }
 ```
 
-Ví dụ, một chính sách xác định đơn hàng có đủ điều kiện miễn phí vận chuyển:
+Example: a policy determining whether an order qualifies for free shipping:
 
 ```java
 import java.util.Objects;
@@ -104,27 +104,27 @@ public final class FreeShippingSpecification
 }
 ```
 
-Ví dụ giả định `Order` cung cấp các thông tin miền và `Money.compareTo()` chỉ so sánh các giá trị cùng tiền tệ. Các điều kiện như khu vực giao hàng, ngưỡng tiền tối thiểu và loại hàng bị hạn chế phải đến từ chính sách thực tế của doanh nghiệp. Specification này không cần biết dữ liệu được tải từ PostgreSQL, một API hay một bộ nhớ trong.
+This example assumes `Order` exposes the domain information and `Money.compareTo()` only compares values with matching currencies. Conditions such as shipping region, minimum monetary threshold, and restricted item types must come from actual business policy. This Specification does not need to know whether data came from PostgreSQL, an API, or memory.
 
-Tên `FreeShippingSpecification` làm cho điều kiện có thể trao đổi và kiểm thử. Application service có thể dùng nó khi quyết định áp dụng ưu đãi; aggregate hoặc domain policy có thể gọi nó tại thời điểm cần bảo vệ quy tắc.
+The name `FreeShippingSpecification` makes the condition discussable and testable. The application service can use it when deciding whether to apply the benefit; an aggregate or domain policy can invoke it when the rule must be enforced.
 
-### Khi nào nên tạo Specification riêng?
+### When Should You Create a Dedicated Specification?
 
-Một điều kiện đơn giản chỉ dùng một lần có thể nằm trực tiếp trong hành vi của entity hoặc aggregate. Không cần tạo class cho mọi câu `if`.
+A simple condition used only once can live directly inside an entity or aggregate behavior. There is no need to create a class for every `if` statement.
 
-Specification riêng hữu ích khi:
+A dedicated Specification is useful when:
 
-- Điều kiện có tên nghiệp vụ và cần được trao đổi như một khái niệm.
-- Điều kiện được tái sử dụng ở nhiều use case hoặc nhiều quyết định.
-- Điều kiện có thể được kết hợp với các điều kiện khác.
-- Quy tắc có đủ độ phức tạp để cần kiểm thử và thay đổi độc lập.
-- Muốn tách chính sách khỏi entity mà không đẩy chính sách sang tầng persistence.
+- The condition has a business name and needs to be discussed as a concept.
+- The condition is reused across multiple use cases or decisions.
+- The condition can be combined with other conditions.
+- The rule is complex enough to require independent testing and evolution.
+- You want to separate policy from an entity without pushing policy into persistence.
 
-Không nên tạo Specification chỉ để bọc một biểu thức đơn giản như `status == ACTIVE` nếu tên và trách nhiệm mới không giúp mô hình dễ hiểu hơn. Một lớp quá nhỏ, quá nhiều hoặc trùng lặp có thể làm người đọc phải đi qua nhiều tầng chỉ để hiểu một điều kiện.
+Do not create a Specification solely to wrap a trivial expression such as `status == ACTIVE` if the new class adds no clarity to the model. Too many tiny or redundant classes force readers through extra layers just to understand a simple condition.
 
-### Kết hợp các Specification
+### Combining Specifications
 
-Các đặc tả thường có thể kết hợp bằng AND, OR và NOT. Ví dụ, một khách hàng được nhận ưu đãi nếu vừa là thành viên đang hoạt động, vừa đạt mức chi tiêu tối thiểu, và không nằm trong danh sách bị loại trừ.
+Specifications can often be combined using AND, OR, and NOT. For instance, a customer receives an offer if they are an active member, meet minimum lifetime spend, and are not on an exclusion list.
 
 ```java
 import java.util.Objects;
@@ -150,9 +150,9 @@ public interface Specification<T> {
 }
 ```
 
-Đây là phiên bản mở rộng của interface `Specification<T>` ở ví dụ trước; trong dự án, chỉ khai báo một interface với đầy đủ các phương thức cần dùng.
+This is an extended version of the `Specification<T>` interface from the earlier example; in a real project, declare a single interface containing all required methods.
 
-Ví dụ ghép:
+Composition example:
 
 ```java
 Specification<Customer> activeMember = new ActiveMemberSpecification();
@@ -162,19 +162,19 @@ Specification<Customer> eligible = activeMember.and(highValue);
 boolean canReceiveOffer = eligible.isSatisfiedBy(customer);
 ```
 
-Phép kết hợp chỉ có ý nghĩa khi các đặc tả cùng diễn đạt một loại điều kiện và có cùng cách hiểu về dữ liệu đầu vào. Không nên ghép một query filter như “được tạo trong 30 ngày gần nhất” vào một chính sách thành viên nếu thời gian chỉ phục vụ màn hình tìm kiếm.
+Composition is meaningful only when the specifications express the same kind of condition and share consistent input assumptions. Do not combine a query filter like "created in the last 30 days" into a membership policy if that timeframe only serves a search screen.
 
-### Specification không thay thế Aggregate Root
+### Specifications Do Not Replace the Aggregate Root
 
-Specification trả lời một câu hỏi về điều kiện. Nó không tự cấp quyền thay đổi trạng thái. Ví dụ, `OrderCanBeCancelled` có thể kiểm tra đơn còn ở trạng thái cho phép hủy hay không. Hành vi `order.cancel(reason)` vẫn phải bảo vệ bất biến khi thực hiện chuyển trạng thái.
+A Specification answers a question about a condition. It does not grant authority to mutate state. For example, `OrderCanBeCancelled` can check whether the order's state permits cancellation. The behavior `order.cancel(reason)` must still enforce invariants when executing the state transition.
 
-Nếu chỉ gọi Specification ở application layer rồi để một nơi khác cập nhật trạng thái tùy ý, quy tắc vẫn có thể bị bỏ qua hoặc gặp race condition. Kiểm tra điều kiện và thay đổi trạng thái phải được đặt trong ranh giới có trách nhiệm bảo vệ bất biến. Specification có thể được dùng bên trong hành vi đó nếu nó làm quy tắc rõ hơn.
+If you only check a Specification in the application layer and let another path update state arbitrarily, the rule can still be bypassed or hit race conditions. Condition checking and state mutation must reside inside the boundary responsible for protecting invariants. A Specification can be called inside that behavior if it makes the rule clearer.
 
-### Specification có thể trả về lý do
+### Specifications Can Return Reasons
 
-Interface boolean đơn giản phù hợp với điều kiện độc lập. Nhưng khi người dùng cần biết vì sao không đủ điều kiện, chỉ trả `false` có thể không đủ.
+A simple boolean interface suits standalone checks. Yet when users need to know why they are ineligible, returning `false` alone may not suffice.
 
-Có thể dùng một kết quả đánh giá:
+An evaluation result can be used:
 
 ```java
 import java.util.List;
@@ -189,15 +189,15 @@ public record SpecificationResult(
 }
 ```
 
-Trong mô hình miền, lý do nên dùng mã hoặc kiểu kết quả có ý nghĩa ổn định thay vì phụ thuộc chuỗi hiển thị theo ngôn ngữ. Ví dụ `INSUFFICIENT_ORDER_TOTAL`, `OUTSIDE_SERVICE_AREA` hoặc `RESTRICTED_ITEM`. Application layer có thể chuyển các mã đó thành thông báo phù hợp cho người dùng.
+In the domain model, reasons should use stable codes or types rather than locale-dependent display strings—for example, `INSUFFICIENT_ORDER_TOTAL`, `OUTSIDE_SERVICE_AREA`, or `RESTRICTED_ITEM`. The application layer can map those codes to user-appropriate messages.
 
-Không phải mọi Specification đều cần thu thập mọi lỗi. Nếu chỉ cần quyết định nhanh, boolean là đủ. Nếu cần giải thích nhiều điều kiện cùng lúc, hãy thiết kế evaluation result có chủ đích và xác định thứ tự hoặc mức độ ưu tiên của lý do.
+Not every Specification needs to collect every failure. When a fast decision is sufficient, a boolean works fine. When multiple conditions need simultaneous explanation, design an intentional evaluation result and define reason ordering or priority.
 
-## Query Criteria và truy vấn cơ sở dữ liệu
+## Query Criteria and Database Querying
 
-### Query Criteria mô tả nhu cầu đọc
+### Query Criteria Describe Read Needs
 
-Một query criteria thường là một DTO hoặc value object mô tả bộ lọc và cách lấy dữ liệu. Nó không nhất thiết thuộc domain model vì nó thường phục vụ một màn hình hoặc báo cáo cụ thể.
+A query criterion is typically a DTO or value object describing filters and retrieval options. It does not necessarily belong to the domain model because it usually serves a specific screen or report.
 
 ```java
 import java.time.Instant;
@@ -231,9 +231,9 @@ public record OrderSearchCriteria(
 }
 ```
 
-Criteria này mô tả các điều kiện đọc đơn hàng. `statuses`, khoảng thời gian, từ khóa, phân trang và sắp xếp không tự nói rằng đơn hàng hợp lệ hay không. Chúng chỉ giới hạn tập kết quả cần trả về. Trong ứng dụng thực tế, `sortBy` nên được ánh xạ qua danh sách trường được cho phép thay vì nối trực tiếp chuỗi người dùng vào SQL.
+This criteria object describes conditions for reading orders. `statuses`, date range, keyword, pagination, and sorting do not establish whether an order is valid. They merely constrain the returned result set. In production, `sortBy` should be mapped against an allowlist of fields rather than concatenating user strings into SQL.
 
-Query port có thể trả về projection thay vì aggregate đầy đủ:
+A query port can return projections instead of full aggregates:
 
 ```java
 public interface OrderQueries {
@@ -241,11 +241,11 @@ public interface OrderQueries {
 }
 ```
 
-`OrderSummary` có thể chỉ chứa mã đơn, tên khách, trạng thái, tổng tiền và thời điểm đặt. Việc đọc danh sách không cần tải toàn bộ aggregate cùng các quan hệ lồng nhau.
+`OrderSummary` may hold only order ID, customer name, status, total amount, and order timestamp. Listing orders does not require loading entire aggregates with nested relationships.
 
-### Persistence adapter chuyển criteria thành SQL
+### Persistence Adapters Translate Criteria to SQL
 
-Adapter ở tầng hạ tầng chịu trách nhiệm dịch criteria thành truy vấn phù hợp với cơ sở dữ liệu. Ví dụ SQL minh họa:
+An infrastructure adapter translates criteria into a database-specific query. Illustrative SQL example:
 
 ```sql
 SELECT id, customer_id, status, total_amount, currency, created_at
@@ -258,31 +258,31 @@ ORDER BY created_at DESC
 LIMIT :limit OFFSET :offset;
 ```
 
-Đây là SQL minh họa theo kiểu tham số hóa; cú pháp bind danh sách và cách xử lý tham số null khác nhau giữa các driver/ORM. Trong hệ thống thực tế, nên xây câu truy vấn động hoặc dùng query builder để tránh các nhánh điều kiện không cần thiết và giúp planner sử dụng index hiệu quả. Luôn dùng bind parameter cho dữ liệu đầu vào; không nối chuỗi từ người dùng trực tiếp vào câu SQL.
+This is illustrative parameterized SQL; list binding syntax and null parameter handling differ across drivers and ORMs. In production systems, build queries dynamically or use a query builder to avoid unnecessary conditional branches and help the query planner use indexes effectively. Always use bind parameters for user inputs; never concatenate user strings directly into SQL.
 
-Query adapter có thể tối ưu bằng index, partition, full-text search, projection hoặc read replica. Các lựa chọn đó không làm thay đổi ý nghĩa nghiệp vụ vì chúng thuộc cách thực hiện nhu cầu đọc.
+A query adapter can optimize via indexes, partitioning, full-text search, projections, or read replicas. Those choices do not alter business semantics because they belong to how read requirements are fulfilled.
 
-### Query Criteria có thể chứa điều kiện giống nghiệp vụ
+### Query Criteria Can Contain Business-Like Conditions
 
-Ví dụ, màn hình quản trị muốn tìm các đơn “đủ điều kiện hoàn tiền”. Nếu điều kiện đó là một chính sách nghiệp vụ quyết định việc hoàn tiền, không nên chỉ viết một filter SQL rồi xem mọi bản ghi trả về là được phép hoàn. Query có thể tìm **ứng viên** dựa trên các trường lưu trữ, nhưng use case cần kiểm tra lại chính sách bằng mô hình miền trước khi thực hiện hành động.
+For example, an admin screen wants to list orders "eligible for refund." If that eligibility is a business policy governing refunds, do not merely write a SQL filter and treat every returned row as authorized for refund. The query can find **candidates** based on stored columns, while the use case re-verifies the policy via the domain model before performing the action.
 
-Ngược lại, nếu màn hình chỉ cần lọc đơn theo `status = COMPLETED` để hiển thị, đó là query criteria. Không cần tạo `CompletedOrderSpecification` trong domain chỉ để thay thế một bộ lọc đọc đơn giản.
+Conversely, if a screen only needs to filter orders by `status = COMPLETED` for display, that is query criteria. There is no need to create `CompletedOrderSpecification` in the domain just to replace a simple read filter.
 
-## Đừng nhầm Specification Pattern của DDD với Spring Data JPA Specification
+## Do Not Confuse DDD's Specification Pattern with Spring Data JPA Specification
 
-Tên `Specification` được dùng trong nhiều thư viện. Một điểm dễ nhầm là `org.springframework.data.jpa.domain.Specification<T>` của Spring Data JPA.
+The name `Specification` appears across libraries. A frequent source of confusion is Spring Data JPA's `org.springframework.data.jpa.domain.Specification<T>`.
 
-Spring Data JPA Specification mô tả một predicate trên mô hình persistence và thường được dịch thành điều kiện của Criteria API/SQL. Nó là công cụ truy vấn. Việc nó có tên `Specification` không tự động biến nó thành Domain Specification.
+A Spring Data JPA Specification describes a predicate over the persistence model and usually translates into Criteria API/SQL conditions. It is a querying tool. Having the name `Specification` does not automatically make it a Domain Specification.
 
-| Khía cạnh | Domain Specification | Spring Data JPA Specification |
+| Aspect | Domain Specification | Spring Data JPA Specification |
 |---|---|---|
-| Đầu vào | Đối tượng hoặc dữ kiện miền | JPA `Root`, `CriteriaQuery`, `CriteriaBuilder` |
-| Ý nghĩa | Chính sách/điều kiện nghiệp vụ | Predicate để truy vấn entity persistence |
-| Phụ thuộc ORM | Không nên phụ thuộc | Có phụ thuộc JPA |
-| Có thể kiểm tra độc lập với DB | Thường có | Thường cần context JPA hoặc kiểm thử adapter |
-| Ví dụ | `CustomerEligibleForOffer` | `OrderEntity` có `status = PAID` |
+| Input | Domain objects or domain facts | JPA `Root`, `CriteriaQuery`, `CriteriaBuilder` |
+| Meaning | Business policy / condition | Predicate for querying persistence entities |
+| ORM dependency | Should have none | Depends on JPA |
+| Testable without DB | Usually yes | Usually requires JPA context or adapter tests |
+| Example | `CustomerEligibleForOffer` | `OrderEntity` with `status = PAID` |
 
-Ví dụ Spring Data JPA:
+Spring Data JPA example:
 
 ```java
 import org.springframework.data.jpa.domain.Specification;
@@ -296,89 +296,89 @@ public final class OrderEntitySpecifications {
 }
 ```
 
-Đây là query specification dành cho `OrderEntity`. Nó giúp xây truy vấn có thể kết hợp và không cần tải tất cả entity vào bộ nhớ. Nó không nên trở thành nơi quyết định chính sách như “đơn có đủ điều kiện hủy hay không” nếu chính sách đó cần được bảo vệ bởi domain model.
+This is a query specification for `OrderEntity`. It helps build composable queries without loading all entities into memory. It should not become the place deciding policies such as "can this order be cancelled?" if that policy must be protected by the domain model.
 
-Nếu dự án sử dụng Spring Data JPA, có thể dùng cả hai loại:
+If a project uses Spring Data JPA, both types can coexist:
 
-- Domain Specification ở module/domain để diễn đạt quy tắc nghiệp vụ.
-- JPA Specification ở module/infrastructure để dịch query criteria thành SQL.
+- Domain Specifications in `domain` to express business rules.
+- JPA Specifications in `infrastructure` to translate query criteria into SQL.
 
-Đặt tên package và class rõ ràng như `domain.specification` và `persistence.query` để tránh nhầm lẫn. Không đưa kiểu JPA `Specification` vào aggregate hoặc domain service.
+Use clear package and class names such as `domain.specification` and `persistence.query` to avoid confusion. Never bring JPA `Specification` types into aggregates or domain services.
 
-## Một yêu cầu có thể liên quan đến cả hai loại đặc tả
+## A Single Requirement May Involve Both Kinds of Specifications
 
-Hãy xem use case “nhân viên tìm các đơn có thể hủy và thực hiện hủy theo chính sách”.
+Consider the use case: "staff searches for cancellable orders and cancels one according to policy."
 
-### Phần truy vấn: tìm ứng viên
+### Query Side: Finding Candidates
 
-Màn hình cho phép lọc đơn theo khách hàng, trạng thái và ngày đặt. `OrderSearchCriteria` được chuyển thành SQL để lấy một trang `OrderSummary`. Có thể chỉ tìm các đơn đang ở trạng thái `PLACED` nhằm giảm số ứng viên.
+The screen filters orders by customer, status, and order date. `OrderSearchCriteria` is translated into SQL to fetch a page of `OrderSummary`. It may filter only `PLACED` orders to narrow down candidates.
 
-### Phần nghiệp vụ: quyết định có thể hủy
+### Domain Side: Deciding Whether Cancellation Is Allowed
 
-Khi nhân viên chọn một đơn, application service tải aggregate `Order` theo ID. Hành vi `order.cancel(reason, actor)` kiểm tra trạng thái hiện tại, thời điểm, quyền hoặc chính sách liên quan và thực hiện chuyển đổi nếu hợp lệ. Nếu cần, `OrderCanBeCancelledSpecification` đóng gói điều kiện có tên và được gọi bên trong hành vi.
+When staff selects an order, the application service loads the `Order` aggregate by ID. The behavior `order.cancel(reason, actor)` checks current state, timing, permissions, or applicable policies and executes the transition if valid. If helpful, `OrderCanBeCancelledSpecification` encapsulates the named condition and is invoked inside that behavior.
 
-Một đơn có trạng thái `PLACED` vẫn có thể không hủy được nếu đã qua mốc xử lý, có yêu cầu giao hàng không thể thu hồi hoặc thuộc loại đơn có chính sách riêng. Vì vậy, query filter `status = PLACED` chỉ giúp tìm ứng viên; nó không thay thế quyết định nghiệp vụ.
+An order in `PLACED` status might still be non-cancellable if a processing cutoff has passed, an irrevocable shipment request exists, or the order type follows a separate policy. Thus, the query filter `status = PLACED` only finds candidates; it does not replace the business decision.
 
 ```mermaid
 sequenceDiagram
-    actor Staff as Nhân viên
-    participant UI as Màn hình quản trị
+    actor Staff as Staff
+    participant UI as Admin Screen
     participant Query as OrderQueries
     participant DB as Database
     participant App as CancelOrderHandler
     participant Repo as OrderRepository
-    Staff->>UI: Tìm đơn có thể xem xét
+    Staff->>UI: Search orders for review
     UI->>Query: search(OrderSearchCriteria)
-    Query->>DB: SELECT theo filter/sort/page
+    Query->>DB: SELECT with filter/sort/page
     DB-->>Query: OrderSummary page
-    Query-->>UI: Danh sách ứng viên
-    Staff->>UI: Chọn đơn và yêu cầu hủy
+    Query-->>UI: Candidate list
+    Staff->>UI: Select order and request cancellation
     UI->>App: CancelOrder(orderId, reason)
     App->>Repo: get(orderId)
     Repo-->>App: Order aggregate
     App->>App: order.cancel(reason, actor)
-    App-->>UI: Kết quả nghiệp vụ
+    App-->>UI: Business outcome
 ```
 
-Sơ đồ tách thao tác tìm kiếm khỏi quyết định hủy. Nếu trạng thái thay đổi giữa lúc tìm và lúc hủy, aggregate phải kiểm tra lại điều kiện trên trạng thái mới; có thể cần optimistic locking để xử lý cập nhật đồng thời.
+The diagram separates searching from the cancellation decision. If state changes between search time and cancellation time, the aggregate must re-check conditions against the latest state; optimistic locking may be needed to handle concurrent updates.
 
-## Khi nào có thể chuyển một Domain Specification thành truy vấn?
+## When Can a Domain Specification Be Translated into a Query?
 
-Một số đặc tả có biểu thức đơn giản, thuần dữ liệu và có thể được thực thi trên cả object trong bộ nhớ lẫn database. Ví dụ, “đơn có tổng tiền từ 1 triệu trở lên” có thể được viết bằng Java hoặc SQL.
+Some specifications have simple, purely data-based expressions that can run both on in-memory objects and in the database. For example, "orders with total >= 1,000,000" can be written in either Java or SQL.
 
-Tuy nhiên, việc dịch một Domain Specification thành truy vấn chỉ an toàn khi ngữ nghĩa của hai cách thực thi tương đương. Cần xem xét:
+However, translating a Domain Specification into a query is safe only when both execution modes share identical semantics. Consider:
 
-- `NULL` trong SQL có logic ba giá trị (`TRUE`, `FALSE`, `UNKNOWN`), khác với boolean trong Java.
-- So sánh chuỗi có thể khác do collation, chữ hoa/thường, dấu và chuẩn hóa.
-- Múi giờ và độ chính xác timestamp có thể làm khác kết quả ở biên thời gian.
-- Tiền tệ, scale và rounding có thể khiến phép so sánh tiền không tương đương.
-- Quan hệ nhiều-nhiều và join có thể tạo bản ghi trùng hoặc làm thay đổi pagination.
-- Dữ liệu có thể thay đổi giữa lúc query và lúc thực hiện hành động.
+- `NULL` in SQL uses three-valued logic (`TRUE`, `FALSE`, `UNKNOWN`), unlike Java booleans.
+- String comparisons can differ due to collation, case sensitivity, accents, and normalization.
+- Timezones and timestamp precision can cause differences at time boundaries.
+- Currencies, scale, and rounding can make monetary comparisons diverge.
+- Many-to-many relationships and joins can duplicate rows or skew pagination.
+- Data can change between query time and action execution time.
 
-Nếu cần cùng một quy tắc chạy được trên nhiều nguồn dữ liệu, hãy cân nhắc biểu diễn quy tắc bằng một cây biểu thức hoặc mô hình trung gian có thể dịch sang các backend khác nhau. Đây là lựa chọn kiến trúc có chi phí; chỉ nên làm khi có nhu cầu thực tế và có kiểm thử chứng minh hai cách thực thi tương đương.
+If the same rule must run across multiple data sources, consider representing the rule as an expression tree or intermediate model translatable to different backends. This architectural choice carries complexity cost; adopt it only when genuinely needed and backed by tests proving equivalence across execution modes.
 
-Đối với quyết định quan trọng, truy vấn có thể thu hẹp tập ứng viên, nhưng aggregate vẫn cần bảo vệ bất biến tại thời điểm ghi. Không nên dựa vào một kết quả query đã cũ để cho phép chuyển trạng thái.
+For critical decisions, a query can narrow candidates while the aggregate still enforces invariants at write time. Never rely on a stale query result to authorize state transitions.
 
-## Nơi đặt từng loại đặc tả trong kiến trúc
+## Where Each Type Belongs in Architecture
 
-Một cách phân chia trách nhiệm thường gặp:
+A common separation of responsibilities:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| Entity/Aggregate | Bảo vệ bất biến và hành vi của đối tượng | `order.cancel()` |
-| Domain Specification/Policy | Diễn đạt điều kiện nghiệp vụ có tên, có thể tái sử dụng | `FreeShippingSpecification` |
-| Application Service | Điều phối use case và tải dữ liệu cần thiết | `CancelOrderHandler` |
-| Query Criteria | Mô tả bộ lọc và cách lấy dữ liệu | `OrderSearchCriteria` |
-| Query Service/Port | Cung cấp dữ liệu đọc hoặc projection | `OrderQueries.search()` |
-| Persistence Adapter | Dịch criteria thành SQL/Criteria API/search query | `JpaOrderQueries` |
+| Entity/Aggregate | Protect invariants and object behavior | `order.cancel()` |
+| Domain Specification/Policy | Express named, reusable business conditions | `FreeShippingSpecification` |
+| Application Service | Orchestrate use cases and load required data | `CancelOrderHandler` |
+| Query Criteria | Describe filters and retrieval options | `OrderSearchCriteria` |
+| Query Service/Port | Provide read data or projections | `OrderQueries.search()` |
+| Persistence Adapter | Translate criteria into SQL/Criteria API/search query | `JpaOrderQueries` |
 
-Không phải dự án nào cũng cần đủ các lớp này. Với use case nhỏ, query handler có thể tự xây criteria và gọi repository đọc. Với quy tắc đơn giản, aggregate có thể kiểm tra trực tiếp mà không cần Specification riêng. Cấu trúc nên phản ánh mức độ phức tạp thực tế.
+Not every project needs all of these classes. For small use cases, a query handler can construct criteria and call a read repository directly. For simple rules, the aggregate can check directly without a separate Specification. Structure should match actual complexity.
 
-## Kiểm thử đặc tả nghiệp vụ và tiêu chí truy vấn
+## Testing Business Specifications and Query Criteria
 
-### Kiểm thử Domain Specification
+### Testing Domain Specifications
 
-Domain Specification nên được kiểm thử bằng đối tượng miền hoặc dữ kiện miền, không cần database nếu quy tắc không phụ thuộc nguồn ngoài.
+Domain Specifications should be tested with domain objects or domain facts, without a database when rules do not depend on external sources.
 
 ```java
 class FreeShippingSpecificationTest {
@@ -410,61 +410,61 @@ class FreeShippingSpecificationTest {
 }
 ```
 
-Builder và hàm `money()` là helper minh họa. Các test nên bao phủ biên như đúng ngưỡng tối thiểu, khác tiền tệ, địa chỉ ngoài khu vực và sản phẩm bị hạn chế. Nếu Specification trả về lý do, hãy kiểm tra mã lý do thay vì phụ thuộc vào chuỗi thông báo đã dịch.
+The builder and `money()` function are illustrative helpers. Tests should cover boundaries like exact minimum threshold, currency mismatches, out-of-region addresses, and restricted items. If the Specification returns reasons, assert reason codes rather than translated message strings.
 
-### Kiểm thử Query Criteria và adapter
+### Testing Query Criteria and Adapters
 
-Query criteria có thể được kiểm tra về validation của page, size và khoảng ngày. Persistence adapter cần integration test với hệ quản trị thực tế hoặc môi trường tương thích để kiểm tra:
+Query criteria can be unit tested for validation of page, size, and date ranges. Persistence adapters need integration tests against a real or compatible database engine to verify:
 
-- Kết quả khi một hoặc nhiều filter bị bỏ trống.
-- Xử lý danh sách trạng thái rỗng.
-- Ranh giới thời gian đầu/cuối và múi giờ.
-- Thứ tự sắp xếp ổn định khi nhiều bản ghi có cùng timestamp.
-- Pagination không trùng hoặc bỏ sót dữ liệu ngoài dự kiến.
-- Projection trả đúng trường và không tải graph không cần thiết.
+- Results when one or more filters are omitted.
+- Handling empty status sets.
+- Start/end time boundaries and timezones.
+- Deterministic sorting when multiple records share the same timestamp.
+- Pagination without unexpected duplicates or skipped rows.
+- Projections returning the right fields without loading unnecessary object graphs.
 
-Đừng chỉ kiểm tra query bằng mock repository rồi kết luận SQL đúng. Các khác biệt về null, collation, join và pagination thường chỉ xuất hiện khi chạy trên database.
+Never test a query solely by mocking a repository and assuming the SQL is correct. Differences around nulls, collations, joins, and pagination typically surface only against a real database.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Dùng query filter để quyết định nghiệp vụ | Bản ghi lọt qua bộ lọc bị xem nhầm là hợp lệ | Kiểm tra quy tắc trong domain model tại thời điểm hành động |
-| Đưa SQL hoặc JPA Criteria vào Domain Specification | Domain phụ thuộc persistence và khó kiểm thử | Giữ domain rule độc lập, dịch truy vấn ở adapter |
-| Tạo Specification cho mọi biểu thức nhỏ | Tăng lớp và làm luồng đọc khó theo dõi | Chỉ tách khi có tên nghiệp vụ, tái sử dụng hoặc độ phức tạp đáng kể |
-| Coi Spring Data JPA Specification là Domain Specification | Trộn predicate truy vấn với chính sách miền | Đặt tên và package phân biệt rõ hai loại |
-| Đưa pagination và sort vào Domain Specification | Mô hình miền phụ thuộc nhu cầu màn hình | Đặt chúng trong Query Criteria |
-| Query một tập ứng viên rồi tin dữ liệu vẫn đúng khi ghi | Có thể xảy ra race condition | Tải aggregate và kiểm tra lại bất biến trong hành vi ghi |
-| Dịch rule sang SQL mà không kiểm tra semantics | Java và DB có thể cho kết quả khác nhau | Kiểm thử tương đương về null, thời gian, tiền và chuỗi |
-| Dùng repository aggregate cho mọi báo cáo | Tải quá nhiều entity và quan hệ | Dùng query service/projection phù hợp |
-| Để query criteria quyết định quyền truy cập | Có thể lộ dữ liệu khi thiếu filter hoặc filter bị sửa | Kiểm tra authorization ở application/security boundary |
+| Using query filters to make business decisions | Filtered records are mistakenly treated as valid | Verify rules in the domain model at action time |
+| Putting SQL or JPA Criteria inside Domain Specifications | Domain couples to persistence and becomes hard to test | Keep domain rules independent; translate queries in adapters |
+| Creating Specifications for every tiny expression | Class explosion and harder-to-follow code | Extract only when named, reused, or notably complex |
+| Treating Spring Data JPA Specification as Domain Specification | Mixes query predicates with domain policies | Separate naming and packages clearly |
+| Putting pagination and sorting in Domain Specifications | Domain model depends on UI screen needs | Place them in Query Criteria |
+| Querying candidates and trusting data stays valid at write time | Risk of race conditions | Load the aggregate and re-check invariants during write behavior |
+| Translating rules to SQL without checking semantics | Java and DB can produce different answers | Test equivalence for nulls, timestamps, money, and strings |
+| Using aggregate repositories for all reports | Loads excessive entities and associations | Use dedicated query services and projections |
+| Letting query criteria enforce access permissions | Risk of leaking data when filters are omitted or tampered | Enforce authorization at the application/security boundary |
 
-## Quy trình phân loại một điều kiện mới
+## Process for Classifying a New Condition
 
-Khi nhận một yêu cầu chứa điều kiện, hãy đi theo các bước sau:
+When receiving a requirement containing a condition, follow these steps:
 
-1. **Viết lại thành câu hỏi:** Điều kiện đang quyết định một việc có được phép/đủ điều kiện không, hay chỉ chọn dữ liệu cần hiển thị?
-2. **Xác định người sở hữu:** Chuyên gia nghiệp vụ có thể giải thích và thay đổi điều kiện này không? Hay nó xuất phát từ nhu cầu tìm kiếm của một màn hình?
-3. **Xác định thời điểm kiểm tra:** Điều kiện được kiểm tra khi đọc danh sách, khi người dùng chọn hành động hay ngay trong giao dịch thay đổi trạng thái?
-4. **Xác định dữ liệu cần thiết:** Có cần aggregate, value object, dữ kiện từ context khác hoặc chỉ các cột trong một bảng?
-5. **Chọn nơi đặt:** Domain Specification/Policy cho quy tắc nghiệp vụ; Query Criteria cho bộ lọc đọc; aggregate method cho bất biến nội tại đơn giản.
-6. **Kiểm tra đường ghi:** Nếu điều kiện ảnh hưởng đến quyết định ghi, bảo đảm nó được kiểm tra lại trong ranh giới bảo vệ bất biến và có concurrency control phù hợp.
-7. **Viết test:** Kiểm thử quy tắc miền bằng ví dụ nghiệp vụ và kiểm thử query adapter trên database.
+1. **Rephrase as a question:** Is the condition deciding whether something is permitted/eligible, or simply selecting records to display?
+2. **Identify the owner:** Can a domain expert explain and modify this condition, or does it stem from a screen's search requirement?
+3. **Identify evaluation timing:** Is it checked when listing items, when the user triggers an action, or inside the state-changing transaction?
+4. **Identify required data:** Does it require aggregates, value objects, cross-context facts, or merely columns in a table?
+5. **Choose placement:** Domain Specification/Policy for business rules; Query Criteria for read filters; aggregate methods for simple internal invariants.
+6. **Protect the write path:** If the condition affects a write decision, ensure it is re-evaluated inside the invariant-protecting boundary with proper concurrency control.
+7. **Write tests:** Test domain rules with business examples and query adapters against the database.
 
-## Checklist rà soát
+## Review Checklist
 
-- [ ] Đã xác định điều kiện là quy tắc nghiệp vụ hay tiêu chí truy vấn.
-- [ ] Domain Specification có tên thể hiện ý nghĩa trong ngôn ngữ miền.
-- [ ] Domain Specification không phụ thuộc SQL, ORM hoặc repository nếu không có lý do kiến trúc rõ ràng.
-- [ ] Quy tắc đơn giản không bị tách thành class không cần thiết.
-- [ ] Query Criteria chỉ chứa bộ lọc, sort, pagination và projection cần cho use case đọc.
-- [ ] Query adapter dùng bind parameter và kiểm soát trường sort được phép.
-- [ ] Đã phân biệt `Specification` của DDD với `Specification` của Spring Data JPA.
-- [ ] Query kết quả ứng viên không được xem là bằng chứng cuối cùng cho quyết định ghi.
-- [ ] Aggregate bảo vệ bất biến ở thời điểm thay đổi trạng thái.
-- [ ] Các khác biệt giữa Java và SQL về null, thời gian, chuỗi, tiền và join đã được xem xét.
-- [ ] Domain rule và query adapter có loại kiểm thử phù hợp.
+- [ ] Determined whether the condition is a business rule or a query criterion.
+- [ ] Domain Specifications have names expressing meaning in domain language.
+- [ ] Domain Specifications do not depend on SQL, ORMs, or repositories without explicit architectural justification.
+- [ ] Simple rules are not over-abstracted into unnecessary classes.
+- [ ] Query Criteria contain only filters, sorting, pagination, and projections needed for read use cases.
+- [ ] Query adapters use bind parameters and validate allowed sort fields.
+- [ ] DDD `Specification` is kept distinct from Spring Data JPA `Specification`.
+- [ ] Candidate query results are not treated as final proof for write decisions.
+- [ ] Aggregates protect invariants at state-transition time.
+- [ ] Semantic differences between Java and SQL (nulls, time, strings, money, joins) are accounted for.
+- [ ] Domain rules and query adapters each have appropriate tests.
 
-## Kết luận
+## Conclusion
 
-Đặc tả nghiệp vụ và tiêu chí truy vấn có thể cùng sử dụng các biểu thức điều kiện, nhưng chúng trả lời hai câu hỏi khác nhau. Domain Specification diễn đạt một chính sách hoặc điều kiện có ý nghĩa trong miền; Query Criteria mô tả tập dữ liệu cần tìm, sắp xếp và phân trang. Giữ hai trách nhiệm riêng giúp domain model không phụ thuộc cơ sở dữ liệu, truy vấn dễ tối ưu và các quyết định quan trọng vẫn được bảo vệ tại aggregate. Khi một query tìm ra các ứng viên, hãy để mô hình miền kiểm tra lại quy tắc tại thời điểm thực hiện hành động.
+Business specifications and query criteria may use similar conditional expressions, yet they answer two fundamentally different questions. A Domain Specification expresses a meaningful domain policy or condition; Query Criteria describe which dataset to retrieve, sort, and paginate. Keeping these two responsibilities separate keeps the domain model independent of databases, makes queries easier to optimize, and ensures critical decisions remain protected inside aggregates. Even when a query identifies candidates, let the domain model re-verify the rules when executing the action.

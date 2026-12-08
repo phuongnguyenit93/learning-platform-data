@@ -1,42 +1,42 @@
-# Gộp thông tin cây con và kỹ thuật giữ dữ liệu nhánh lớn
+# Merging Subtree Information and Keeping the Heavy Child's Data
 
-Trong bài toán **thuật toán trên cây**, rất nhiều truy vấn không hỏi một đường đi mà hỏi **toàn bộ các đỉnh nằm trong cây con** của một đỉnh. Ví dụ: “Cây con của u có bao nhiêu màu khác nhau?”, “Màu nào xuất hiện nhiều nhất trong cây con u?”, “Tổng các nhãn màu có tần suất lớn nhất là bao nhiêu?”. Nếu cứ duyệt lại toàn bộ cây con cho **mỗi** u, trường hợp cây là một đường dây có thể tốn **O(n²)**.
+In **tree algorithm** problems, many queries do not ask about a path but about **all vertices inside the subtree** of a vertex. Examples include: “How many distinct colors are in the subtree of u?”, “Which color appears most often in the subtree of u?”, or “What is the sum of color labels with the highest frequency?”. Re-traversing the entire subtree for **each** u can cost **O(n²)** on a path tree.
 
-Kỹ thuật **DSU on tree**, còn gọi là **sack** hoặc **giữ dữ liệu nhánh lớn** (*keep the heavy child's data*), giúp giải đồng thời nhiều truy vấn dạng **thống kê trên mọi cây con** mà không phải xây lại cấu trúc đếm từ đầu tại mỗi đỉnh. Ý tưởng chính là:
+The **DSU on tree** technique, also known as **sack** or **keeping the heavy child's data**, solves many **statistics-over-all-subtrees** queries simultaneously without rebuilding the counting structure from scratch at every vertex. The core idea is:
 
-> Với mỗi đỉnh u, xử lý các **cây con nhỏ** trước rồi bỏ dữ liệu tạm; xử lý **cây con lớn nhất** cuối cùng và **giữ lại dữ liệu** của nó; sau đó thêm toàn bộ các nhánh nhỏ vào dữ liệu đang giữ, thêm u và ghi đáp án. Khi cần trả về cho cha mà u là nhánh nhỏ, xóa dữ liệu của cả cây con u.
+> For each vertex u, process all **small subtrees** first and discard their temporary data; process the **largest subtree** last and **keep its data**; then add all small branches into the kept data, add u itself, and record the answer. When returning to a parent where u is a small branch, clear the data for u's entire subtree.
 
-Bài học giải thích kỹ thuật này từ nguyên lý, cấu trúc triển khai và chứng minh **O(n log n)**, cùng mã **Java 17+ chạy được**, bao gồm **nén tọa độ màu, DFS preorder, xác định heavy child, stack mô phỏng đệ quy**, một cấu trúc tần suất hỗ trợ **số màu phân biệt / tần suất lớn nhất / tổng màu đồng hạng cao nhất**, kiểm thử các trường hợp có màu âm và 0, phép thay gốc và đối chiếu kết quả với cách đếm trực tiếp.
+This lesson explains the technique from first principles, implementation structure, and the **O(n log n)** proof, accompanied by runnable **Java 17+** code including **color coordinate compression, DFS preorder, heavy-child identification, an explicit stack simulating recursion**, a frequency structure supporting **distinct color count / maximum frequency / sum of tied mode colors**, tests with negative and zero colors, rerooting, and cross-checks against direct counting.
 
-**Phạm vi chính xác:** Một cây vô hướng được chọn gốc, mỗi đỉnh mang một **nhãn màu nguyên**. Ta trả lời **một lần cho tất cả cây con** của gốc đã chọn, không có cập nhật màu trực tuyến. DSU-on-tree không phải lời giải mặc định cho truy vấn đường đi u–v hoặc thay gốc liên tục; các trường hợp đó có kỹ thuật khác.
+**Exact scope:** An undirected tree is rooted, with each vertex carrying an **integer color label**. We answer **once for all subtrees** under the chosen root, with no online color updates. DSU-on-tree is not the default solution for path queries `u–v` or repeated rerooting; those problems use different techniques.
 
-## 1. Bài toán mẫu: thống kê tần suất màu trên mọi cây con
+## 1. Sample Problem: Color Frequency Statistics on Every Subtree
 
-Cho một cây có n đỉnh, đánh số 0..n−1, chọn gốc r. Mỗi đỉnh v có màu `color[v]`, có thể là số nguyên âm, bằng 0 hoặc dương. Với cây con `subtree(u)`, định nghĩa:
+Given an n-vertex tree numbered `0..n−1`, rooted at r. Each vertex v has `color[v]`, which may be negative, zero, or positive. For `subtree(u)`, define:
 
 ```text
 freq_u(c) =
-    số đỉnh v thuộc subtree(u) có color[v] = c
+    number of vertices v in subtree(u) with color[v] = c
 
 distinct[u] =
-    số màu c có freq_u(c) > 0
+    number of colors c with freq_u(c) > 0
 
 maxFrequency[u] =
     max_c freq_u(c)
 
 modeSum[u] =
-    tổng giá trị c trên mọi màu PHÂN BIỆT c
-    thỏa freq_u(c) = maxFrequency[u]
+    sum of c over all DISTINCT colors c
+    satisfying freq_u(c) = maxFrequency[u]
 ```
 
-Một màu được tính vào `modeSum` **một lần**, không nhân với số lần xuất hiện. Nếu màu 2 và màu 5 cùng xuất hiện ba lần nhiều nhất, `modeSum=2+5=7`, không phải `3×2+3×5`.
+Each color is added to `modeSum` **once**, not multiplied by its occurrence count. If color 2 and color 5 both appear three times (the maximum), `modeSum=2+5=7`, not `3×2+3×5`.
 
-Với mọi cây con không rỗng, `maxFrequency>=1`. Theo quy ước, cây rỗng n=0 trả các mảng rỗng; không có một cây con có đỉnh nào để tính mode.
+For every non-empty subtree, `maxFrequency>=1`. By convention, an empty tree `n=0` returns empty arrays; there is no non-empty subtree on which to compute a mode.
 
-### Ví dụ cây chín đỉnh
+### Nine-Vertex Tree Example
 
 ```text
-                 0 (màu 2)
+                 0 (color 2)
                /   \
         1 (1)         2 (2)
         /   \         /    \
@@ -45,22 +45,22 @@ Với mọi cây con không rỗng, `maxFrequency>=1`. Theo quy ước, cây r�
                   7 (3) 8 (2)
 ```
 
-Danh sách cạnh:
+Edge list:
 
 ```text
 (0,1), (0,2), (1,3), (1,4),
 (2,5), (2,6), (5,7), (5,8)
 ```
 
-Mảng màu theo thứ tự đỉnh 0..8:
+Color array by vertex order `0..8`:
 
 ```text
 color = [2,1,2,1,3,2,3,3,2]
 ```
 
-Bảng kết quả chính xác:
+Exact result table:
 
-| u | Các màu trong cây con (kể cả lặp) | distinct[u] | maxFrequency[u] | modeSum[u] |
+| u | Colors in subtree (with multiplicity) | distinct[u] | maxFrequency[u] | modeSum[u] |
 | ---: | --- | ---: | ---: | ---: |
 | 0 | 2,1,2,1,3,2,3,3,2 | 3 | 4 | 2 |
 | 1 | 1,1,3 | 2 | 2 | 1 |
@@ -72,184 +72,184 @@ Bảng kết quả chính xác:
 | 7 | 3 | 1 | 1 | 3 |
 | 8 | 2 | 1 | 1 | 2 |
 
-Đặc biệt:
+Highlights:
 
-- Cây con 0 có **ba màu**. Màu 2 xuất hiện **bốn lần**, nhiều hơn màu 3 ba lần và màu 1 hai lần; modeSum[0]=2.
-- Cây con 1 có [1,1,3], nên màu 1 đứng đầu với tần suất 2.
-- Cây con 5 có [2,3,2], nên modeSum[5]=2.
-- Nếu hai màu cùng có tần suất cao nhất, **phải cộng cả hai nhãn**, không tùy tiện lấy màu nhỏ hơn.
+- Subtree 0 has **three colors**. Color 2 appears **four times**, beating color 3 (three times) and color 1 (twice); `modeSum[0]=2`.
+- Subtree 1 has `[1,1,3]`, so color 1 leads with frequency 2.
+- Subtree 5 has `[2,3,2]`, so `modeSum[5]=2`.
+- If two colors tie for highest frequency, **add both labels**, rather than arbitrarily picking the smaller color.
 
-### Vì sao duyệt cây con riêng cho mỗi đỉnh có thể chậm?
+### Why Can Traversing Each Subtree Separately Be Slow?
 
-Cách đơn giản nhất: với mỗi u, khởi tạo một map tần suất rỗng, duyệt mọi đỉnh trong cây con u, rồi tính distinct, maxFrequency và modeSum. Chi phí tổng là:
+The simplest method: for each u, initialize an empty frequency map, traverse every vertex in u's subtree, and compute `distinct`, `maxFrequency`, and `modeSum`. Total cost is:
 
 ```text
-SUM_{u thuộc V} size[u]
+SUM_{u in V} size[u]
 ```
 
-Với cây đường dây gốc ở một đầu:
+On a path tree rooted at one endpoint:
 
 ```text
 size = [n, n−1, n−2, ..., 1]
-tổng = n + (n−1) + ... + 1
+sum  = n + (n−1) + ... + 1
      = n(n+1)/2
      = Θ(n²)
 ```
 
-Với n lớn và nhiều cây con lồng nhau, việc **đếm lại cùng một màu** ở rất nhiều mức tổ tiên là phần cần tối ưu.
+For large n and deeply nested subtrees, **re-counting the same colors** across many ancestor levels is the bottleneck we want to eliminate.
 
-## 2. Cấu trúc gốc, cây con và heavy child
+## 2. Rooted Structure, Subtrees, and Heavy Child
 
-Chọn một gốc r. Với mỗi đỉnh u, xác định:
+Choose a root r. For each vertex u, define:
 
-- `parent[u]`: cha của u, riêng gốc có parent=−1.
-- `children[u]`: các con trực tiếp của u trong cây có gốc.
-- `size[u]`: tổng số đỉnh thuộc cây con u **kể cả u**.
-- `heavy[u]`: đứa con có cây con **lớn nhất** theo size; nếu u là lá thì heavy[u]=−1.
-- Các con còn lại gọi là **light children** (*nhánh nhỏ*).
+- `parent[u]`: parent of u, with `parent=-1` for the root.
+- `children[u]`: direct children of u in the rooted tree.
+- `size[u]`: total number of vertices in u's subtree **including u**.
+- `heavy[u]`: a child with the **largest** subtree by `size`; if u is a leaf, `heavy[u]=-1`.
+- Remaining children are called **light children**.
 
-Công thức kích thước:
+Size formula:
 
 ```text
 size[u] = 1 + SUM(size[v])
-                với v là con của u
+                over children v of u
 ```
 
-Chọn nhánh lớn:
+Choosing the heavy child:
 
 ```text
 heavy[u] =
-    argmax(size[v]) trên mọi con v của u
+    argmax(size[v]) over all children v of u
 ```
 
-Nếu có nhiều con cùng kích thước lớn nhất, chọn **một** con tùy ý làm heavy; trong mã, chọn **chỉ số đỉnh nhỏ nhất** để kết quả có thể tái lập. Các nhánh còn lại vẫn là light, kể cả nhánh có kích thước bằng nhánh heavy.
+If multiple children tie for largest size, pick **one** arbitrarily as heavy; the code picks the **smallest vertex index** for reproducibility. All remaining branches are light, even if they tie in size with the heavy child.
 
-**Không nhầm heavy child với con có giá trị màu lớn nhất, chiều sâu lớn nhất hoặc trọng số cạnh lớn nhất.** Tiêu chí của kỹ thuật này là **số đỉnh trong cây con**.
+**Do not confuse `heavy` child with the child having the largest color value, deepest depth, or heaviest edge weight.** This technique's criterion is **the number of vertices in the subtree**.
 
-### Ví dụ cây chín đỉnh
+### Nine-Vertex Example
 
-Với gốc 0:
+With root 0:
 
 ```text
 size = [9,3,5,1,1,3,1,1,1]
 
-heavy[0] = 2    vì size[2]=5 > size[1]=3
-heavy[1] = 3    vì size[3]=size[4]=1; chọn id nhỏ
-heavy[2] = 5    vì size[5]=3 > size[6]=1
-heavy[5] = 7    vì size[7]=size[8]=1; chọn id nhỏ
-heavy[các lá] = -1
+heavy[0] = 2    since size[2]=5 > size[1]=3
+heavy[1] = 3    since size[3]=size[4]=1; pick smaller id
+heavy[2] = 5    since size[5]=3 > size[6]=1
+heavy[5] = 7    since size[7]=size[8]=1; pick smaller id
+heavy[leaves] = -1
 ```
 
-Mảng heavy:
+Heavy array:
 
 ```text
 heavy = [2,3,5,-1,-1,7,-1,-1,-1]
 ```
 
-Một cạnh cha→con gọi là **heavy edge** nếu con đó là heavy[cha], còn lại là **light edge**. Đây là phân loại tương đối theo **gốc và kích thước cây con**, không phải thuật ngữ “cạnh có trọng số nặng” trong đồ thị có trọng số.
+A parent→child edge is called a **heavy edge** if that child is `heavy[parent]`, and a **light edge** otherwise. This classification is relative to the **root and subtree sizes**, not “heavy-weight edge” in a weighted graph.
 
-## 3. Cốt lõi “giữ nhánh lớn” hoạt động như thế nào?
+## 3. How Does “Keeping the Heavy Branch” Core Logic Work?
 
-Tại một đỉnh u, ta muốn kết quả thống kê của toàn bộ cây con u. Có thể chia nó thành:
+At vertex u, we want statistics for all of u's subtree. It partitions as:
 
 ```text
 subtree(u) =
-    {u} cộng các subtree(v) của từng con v
+    {u} plus subtree(v) for each child v
 ```
 
-Các cây con của những con khác nhau **không giao nhau**. Vì vậy có thể cập nhật cấu trúc đếm lần lượt bằng cách thêm màu của các đỉnh trong từng cây con.
+The subtrees of distinct children are **disjoint**. Therefore we can update one counting structure incrementally by adding the colors of vertices in each subtree.
 
-Kỹ thuật DSU-on-tree đặt ra một quy tắc giữ/xóa:
+DSU-on-tree establishes a keep/clear rule:
 
-1. **Xử lý mọi con nhẹ v với keep=false.** Mỗi con tự tính đáp án trong cây con v, sau đó xóa dữ liệu đếm đã dùng để không làm lẫn dữ liệu giữa các nhánh.
-2. **Xử lý con nặng h với keep=true.** Sau khi giải xong h, **giữ nguyên cấu trúc đếm tần suất** của toàn bộ subtree(h).
-3. **Thêm lại các cây con nhẹ** bằng cách duyệt các đỉnh của chúng và cập nhật tần suất vào cấu trúc đang chứa nhánh nặng.
-4. **Thêm màu của chính u.** Lúc này cấu trúc đếm chứa **đúng tất cả đỉnh của subtree(u)**; ghi các đáp án cho u.
-5. Nếu lời gọi cho u có `keep=false`, **xóa toàn bộ dữ liệu của subtree(u)** trước khi trả về; nếu keep=true, **giữ lại** để cha có thể tái sử dụng.
+1. **Solve every light child v with `keep=false`.** Each computes answers within `subtree(v)` and then clears its temporary count data so branches do not pollute one another.
+2. **Solve the heavy child h with `keep=true`.** After solving h, **keep the frequency-counting structure** containing all of `subtree(h)`.
+3. **Add back the light subtrees** by iterating over their vertices and adding frequencies into the structure holding the heavy branch.
+4. **Add u's own color.** Now the counting structure holds **all and only the vertices of `subtree(u)`**; record answers for u.
+5. If the call for u has `keep=false`, **clear all data of `subtree(u)`** before returning; if `keep=true`, **keep it** so the parent can reuse it.
 
-Tại sao xử lý nhánh lớn **cuối cùng**? Vì nếu đã giữ dữ liệu lớn rồi lại gọi một nhánh nhỏ có thao tác xóa toàn bộ cấu trúc dùng chung, dữ liệu cần giữ sẽ bị phá. Xử lý các nhánh nhỏ với keep=false trước, sau đó xử lý nhánh lớn keep=true, giúp cấu trúc chung mang **đúng dữ liệu nhánh lớn** trước lúc nhập thêm phần còn lại.
+Why process the heavy branch **last**? Because if you kept the heavy data first and then called a light branch that clears the shared structure, the kept data would be wiped out. Processing light branches with `keep=false` first and then the heavy branch with `keep=true` leaves the shared structure holding **exactly the heavy branch's data** right before merging the rest.
 
-### Quy tắc keep rất quan trọng
+### Crucial `keep` Rules
 
-- `keep=false` **không** có nghĩa “bỏ qua đáp án của cây con này”. Nó vẫn tính và lưu đầy đủ đáp án cho mọi đỉnh bên trong, chỉ **xóa cấu trúc tần suất làm việc** trước khi cha tiếp tục.
-- `keep=true` **không** có nghĩa bỏ qua nhánh nhỏ. Mọi nhánh nhẹ được thêm vào lại trước khi ghi đáp án của u.
-- Ở lời gọi gốc, thường dùng keep=false để dọn trạng thái sau cùng; các đáp án đã lưu trong mảng không bị mất.
+- `keep=false` does **not** mean “skip computing answers for this subtree.” It still computes and records answers for every vertex inside, only **clearing the working frequency structure** before returning to the parent.
+- `keep=true` does **not** mean skipping light branches. Every light branch is added back before recording u's answer.
+- At the root call, `keep=false` is normally passed to clean up at the end; answers already saved in output arrays remain intact.
 
-## 4. Giả mã DSU-on-tree / sack
+## 4. DSU-on-Tree / Sack Pseudocode
 
-Giả sử đã có `children[u]`, `size[u]`, `heavy[u]`, các đoạn DFS preorder và cấu trúc tần suất `freq[color]`.
+Assume `children[u]`, `size[u]`, `heavy[u]`, DFS preorder intervals, and frequency structure `freq[color]` are ready.
 
 ```text
 SOLVE(u, keep):
     h = heavy[u]
 
-    // 1. Nhánh nhẹ: tính kết quả, rồi xóa dữ liệu.
+    // 1. Light branches: compute answers, then clear data.
     for each child v of u:
         if v != h:
             SOLVE(v, false)
 
-    // 2. Nhánh lớn: giữ toàn bộ dữ liệu của nó.
+    // 2. Heavy branch: retain all of its data.
     if h != -1:
         SOLVE(h, true)
 
-    // 3. Gộp lại các nhánh nhẹ vào dữ liệu nhánh lớn.
+    // 3. Merge light branches back into the heavy data.
     for each child v of u:
         if v != h:
             for each vertex x in subtree(v):
                 ADD(color[x])
 
-    // 4. Thêm u và lưu đáp án.
+    // 4. Add u and save answers.
     ADD(color[u])
 
     distinct[u] = currentDistinct
     maxFrequency[u] = currentMaxFrequency
     modeSum[u] = currentModeSum
 
-    // 5. Chỉ xóa khi cha không muốn giữ cây con u.
+    // 5. Clear only if the parent does not want to keep subtree(u).
     if not keep:
         CLEAR_ALL_COLORS_IN_SUBTREE(u)
 ```
 
-Thứ tự các nhánh nhẹ trong bước 1 không ảnh hưởng đáp án, miễn chúng đều được xử lý với keep=false trước heavy. Kỹ thuật này **không** tự chọn một đường đi duy nhất và không bỏ các đỉnh ở nhánh nhẹ khỏi kết quả: việc “giữ nhánh lớn” chỉ tối ưu **tái sử dụng bộ đếm**.
+The order among light branches in step 1 does not affect answers, as long as all run with `keep=false` before the heavy child. This technique does **not** pick a single path or drop light vertices from answers: “keeping the heavy branch” only optimizes **counter reuse**.
 
-### Vì sao không gộp bằng cách cộng ba số đáp án của các con?
+### Why Can't We Merge by Adding the Three Answer Numbers of Children?
 
-Với bài đếm **màu phân biệt**, không thể tính:
+For counting **distinct colors**, you cannot write:
 
 ```text
 distinct[u] =
     1 + SUM(distinct[child])
 ```
 
-vì **cùng một màu có thể xuất hiện ở nhiều cây con khác nhau**. Ví dụ con A có màu {1,2}, con B có {2,3}: tổng số màu của hai con là 2+2=4 nhưng hợp chỉ có {1,2,3}, tức 3 màu. Để gộp chính xác, cần giữ **thông tin màu/tần suất**, không chỉ vài số tổng hợp.
+because **the same color can appear in multiple child subtrees**. For instance, child A has colors `{1,2}` and child B has `{2,3}`: the sum of their distinct counts is `2+2=4`, while their union is `{1,2,3}`, only 3 colors. Merging accurately requires **color/frequency state**, not just summary integers.
 
-Tương tự, không thể cộng đơn giản `maxFrequency[child]` hay `modeSum[child]` để ra kết quả ở cha: các tần suất của cùng màu ở nhiều nhánh phải được cộng dồn rồi mới tìm mode.
+Likewise, you cannot simply add `maxFrequency[child]` or `modeSum[child]` at the parent: frequencies of the same color across multiple branches must be summed before finding the mode.
 
-## 5. Dữ liệu lưu trong “sack”: tần suất và các thống kê
+## 5. Data Stored in the “Sack”: Frequencies and Statistics
 
-Với nhãn màu sau khi nén tọa độ thành id 0..K−1:
+With color labels coordinate-compressed to IDs `0..K−1`:
 
 ```text
-freq[id] = số đỉnh đang được giữ có màu id
+freq[id] = number of currently held vertices with color id
 
 currentDistinct =
-    số id có freq[id] > 0
+    number of ids with freq[id] > 0
 
 currentMaxFrequency =
     max(freq[id])
 
 currentModeSum =
-    tổng NHÃN MÀU GỐC của mọi id
-    có freq[id] = currentMaxFrequency
+    sum of ORIGINAL COLOR LABELS of all ids
+    with freq[id] = currentMaxFrequency
 ```
 
-**Nén tọa độ** (*coordinate compression*) chỉ thay màu thành id liên tiếp để truy cập `freq[]` nhanh. Đáp án `modeSum` vẫn cộng **giá trị màu gốc**, không cộng id nén.
+**Coordinate compression** only maps colors to contiguous IDs for fast `freq[]` array access. `modeSum` still sums the **original color values**, not compressed IDs.
 
-Ví dụ màu gốc `[-5, 1000000000, 42]` được ánh xạ thành id 0,2,1 theo thứ tự tăng. Nếu màu −5 và 42 cùng có tần suất lớn nhất, modeSum phải là **37**, không phải 0+1=1.
+For instance, original colors `[-5, 1000000000, 42]` map to IDs `0,2,1` in ascending order. If colors `−5` and `42` tie for highest frequency, `modeSum` must be **37**, not `0+1=1`.
 
-### 5.1. Thêm một đỉnh x
+### 5.1. Adding a Vertex x
 
-Gọi c là id màu của x:
+Let `c` be the compressed color ID of x:
 
 ```text
 old = freq[c]
@@ -267,64 +267,64 @@ else if now == currentMaxFrequency:
     currentModeSum += originalColor[c]
 ```
 
-Tại sao cập nhật modeSum như vậy?
+Why update `modeSum` like this?
 
-- Nếu tần suất mới **lớn hơn** max cũ, màu c là màu **duy nhất** đạt max mới ngay tại thời điểm ấy, nên modeSum trở thành giá trị màu c.
-- Nếu tần suất mới **bằng** max hiện tại, màu c **vừa gia nhập nhóm đồng hạng cao nhất**, nên cộng giá trị c.
-- Nếu tần suất mới **nhỏ hơn** max, nhóm mode không đổi.
-- Nếu màu c đã ở max trước khi tăng, nó chuyển sang mức max+1 và rơi vào nhánh **lớn hơn**, thay thế nhóm mode cũ; không phải cộng một lần nữa vào nhóm cũ.
+- If the new frequency **exceeds** the old max, color `c` is **uniquely** achieving the new max at that instant, so `modeSum` becomes color `c`'s original value.
+- If the new frequency **equals** the current max, color `c` **just joined the top-tied group**, so add `c`'s value.
+- If the new frequency is **less than** max, the mode set does not change.
+- If color `c` was already at max before incrementing, it moves to `max+1` and enters the **strictly greater** branch, replacing the old mode group rather than adding itself a second time.
 
-**Ví dụ tần suất hòa:**
+**Frequency tie example:**
 
 ```text
-Đang có:
+Currently:
 freq[2]=2
 freq[3]=1
 max=2, modeSum=2
 
-Thêm màu 3:
+Add color 3:
 freq[3]=2
 max=2, modeSum=2+3=5
 
-Thêm màu 2:
+Add color 2:
 freq[2]=3
 max=3, modeSum=2
 ```
 
-Đây là cập nhật O(1) cho mỗi lần thêm đỉnh. Mọi màu được tính theo **giá trị gốc**, kể cả âm và 0.
+This is an O(1) update per vertex addition. All colors use their **original values**, including negative and zero labels.
 
-### 5.2. Vì sao xóa dữ liệu cần cẩn thận?
+### 5.2. Why Does Deletion Require Care?
 
-Khi **giảm tần suất một màu**, `currentMaxFrequency` có thể giảm và tập mode có thể thay đổi. Ví dụ đang có màu 2 xuất hiện ba lần, màu 3 xuất hiện hai lần. Xóa một đỉnh màu 2 làm hai màu cùng tần suất 2, modeSum đổi từ 2 sang 5. Chỉ trừ 1 trong freq mà không cập nhật mode sẽ sai.
+When **decrementing a color's frequency**, `currentMaxFrequency` can drop and the mode set can change. Suppose color 2 appears three times and color 3 appears twice. Removing one vertex of color 2 makes both colors tie at frequency 2, changing `modeSum` from 2 to 5. Merely decrementing `freq` without updating the mode would be wrong.
 
-Kỹ thuật DSU-on-tree kiểu sack cho phép tránh bài toán xóa từng màu phức tạp bằng một quy tắc quan trọng:
+Sack-style DSU-on-tree avoids single-color deletion complexity via one crucial rule:
 
-> Khi keep=false, **xóa TOÀN BỘ dữ liệu của cây con hiện có** để đưa cấu trúc tần suất về trạng thái rỗng.
+> When `keep=false`, **clear the ENTIRE data of the current subtree** to reset the frequency structure to empty.
 
-Do đó ta có thể đặt `freq[color[x]]=0` cho từng đỉnh x của cây con u; sau khi đã quét hết, đặt `currentDistinct=0, currentMaxFrequency=0, currentModeSum=0`. Không cần bảo trì mode chính xác **trong lúc đang xóa từng phần**, bởi không ai đọc đáp án giữa quá trình xóa.
+Thus we simply set `freq[color[x]]=0` for every vertex x in `subtree(u)`; once all are cleared, reset `currentDistinct=0, currentMaxFrequency=0, currentModeSum=0`. There is no need to maintain exact modes **while partially clearing**, because nobody reads answers mid-clear.
 
-**Điều kiện an toàn của phép clear nhanh:** Tại thời điểm clear, cấu trúc chung phải đang chứa **đúng tất cả các đỉnh thuộc subtree(u)**, không chứa dữ liệu của anh em hay tổ tiên. Đây là bất biến được bảo đảm bởi thứ tự xử lý nhánh nhẹ trước, nhánh lớn sau và quy tắc keep.
+**Safety condition for fast clearing:** At the moment of clearing, the shared structure must contain **all and only the vertices of `subtree(u)`**, with no data from siblings or ancestors. This invariant is guaranteed by processing light branches first, the heavy branch last, and respecting `keep`.
 
-Nếu thay đổi luồng xử lý và để cấu trúc vẫn chứa dữ liệu bên ngoài subtree(u), câu lệnh đặt freq về 0 theo màu có thể xóa **cả những lần xuất hiện cùng màu ở ngoài cây con**, làm hỏng tất cả các đáp án phía trên.
+If you alter the traversal flow so the structure still contains vertices outside `subtree(u)`, setting `freq` to 0 by color could wipe **occurrences of those colors outside the subtree**, corrupting every answer above.
 
-## 6. Duyệt cây con nhanh bằng DFS preorder
+## 6. Fast Subtree Traversal Using DFS Preorder
 
-Trong bước thêm các nhánh nhẹ, cần liệt kê toàn bộ đỉnh trong subtree(v). Nếu mỗi lần lại DFS từ v, vẫn có thể đạt cận O(n log n) theo lập luận light-edge khi cài đặt phù hợp, nhưng việc dùng **DFS preorder** khiến truy cập liên tiếp và code rõ ràng hơn.
+When adding light branches back, we need to list all vertices in `subtree(v)`. Re-running DFS from v each time still achieves O(n log n) under the light-edge bound when coded properly, yet **DFS preorder** makes access sequential and the code cleaner.
 
-Định nghĩa:
+Definitions:
 
-- `preorder[]`: mảng đỉnh theo thứ tự DFS vào đỉnh, **cha trước con**, hoàn thành nhánh trước khi chuyển nhánh anh em.
-- `tin[u]`: vị trí của u trong preorder.
-- `size[u]`: số đỉnh trong cây con u.
-- `tout[u] = tin[u] + size[u]`: **cận phải loại trừ**.
+- `preorder[]`: vertices in DFS entry order, **parent before child**, finishing one branch completely before moving to siblings.
+- `tin[u]`: position of u in `preorder`.
+- `size[u]`: number of vertices in u's subtree.
+- `tout[u] = tin[u] + size[u]`: **exclusive right bound**.
 
-Cây con u tương ứng đoạn nửa mở:
+Subtree u corresponds to the half-open interval:
 
 ```text
 preorder[tin[u] .. tout[u] - 1]
 ```
 
-Với ví dụ chín đỉnh, nếu thăm hàng xóm theo chỉ số tăng:
+In the nine-vertex example, visiting neighbors in increasing index order:
 
 ```text
 preorder = [0,1,3,4,2,5,7,8,6]
@@ -335,7 +335,7 @@ tin[2]=4, size[2]=5  => [4,9): [2,5,7,8,6]
 tin[5]=5, size[5]=3  => [5,8): [5,7,8]
 ```
 
-Thêm cả cây con u:
+Add an entire subtree u:
 
 ```text
 ADD_SUBTREE(u):
@@ -344,7 +344,7 @@ ADD_SUBTREE(u):
         ADD(color[x])
 ```
 
-Xóa cả cây con u về trạng thái rỗng:
+Reset an entire subtree u to empty:
 
 ```text
 CLEAR_SUBTREE(u):
@@ -357,11 +357,11 @@ CLEAR_SUBTREE(u):
     currentModeSum = 0
 ```
 
-**Lưu ý:** Đoạn trên đúng với **DFS preorder**, không phải với BFS order theo độ sâu. Cũng không phải Euler tour kiểu ghi đỉnh ở cả lần vào và lần ra; ở đây **mỗi đỉnh xuất hiện đúng một lần**.
+**Note:** This interval holds for **DFS preorder**, not depth-first-level BFS order. Nor is it an Euler tour recording both entry and exit events; here **each vertex appears exactly once**.
 
-### 6.1. Tính size và heavy từ một lần duyệt ngược
+### 6.1. Computing `size` and `heavy` in One Reverse Pass
 
-Có thể duyệt cây bằng DFS lặp để thu `preorder` và `parent`; cha luôn có vị trí trước con. Khởi tạo `size[u]=1`, sau đó duyệt `preorder` ngược, cộng kích thước từng u vào cha:
+Traverse the tree with iterative DFS to produce `preorder` and `parent`; parents always precede children. Initialize `size[u]=1`, then iterate `preorder` backward, adding each u's size to its parent:
 
 ```text
 for i = n-1 down to 1:
@@ -374,13 +374,13 @@ for i = n-1 down to 1:
         heavy[p] = u
 ```
 
-Khi xét một con u, tất cả các hậu duệ của u đã được xử lý vì thứ tự ngược, nên size[u] đã hoàn chỉnh. Nếu muốn tie-break theo id nhỏ, thêm điều kiện bằng size nhưng `u < heavy[p]`.
+When inspecting child u, all of u's descendants have already been processed thanks to the reverse order, so `size[u]` is complete. To break ties by smaller ID, add the condition when sizes are equal and `u < heavy[p]`.
 
-**Dùng stack LIFO và duyệt hàng xóm theo thứ tự giảm** giúp pop theo thứ tự tăng, tạo preorder xác định. Cẩn thận đánh dấu đã phát hiện khi push, không để cùng một đỉnh được push nhiều lần nếu input không phải cây.
+**Using a LIFO stack and pushing neighbors in decreasing order** pops them in increasing order, making `preorder` deterministic. Be sure to mark vertices discovered upon pushing so the same vertex cannot be pushed multiple times on non-tree inputs.
 
-## 7. Mô phỏng một phần quá trình giữ nhánh lớn
+## 7. Partial Trace of Keeping the Heavy Branch
 
-Dùng cây chín đỉnh, gốc 0:
+Using the nine-vertex tree rooted at 0:
 
 ```text
 size[0]=9
@@ -392,35 +392,35 @@ size[2]=5
   light child 6: size=1
 
 size[5]=3
-  heavy child 7: size=1  (hòa với 8, chọn id nhỏ)
+  heavy child 7: size=1  (ties with 8, pick smaller id)
   light child 8: size=1
 ```
 
-### 7.1. Xử lý đỉnh 5
+### 7.1. Processing Vertex 5
 
-- Xử lý lá 8 như light child: ghi đáp án riêng cho 8, rồi clear, cấu trúc chung trở về rỗng.
-- Xử lý lá 7 như heavy child và **giữ** dữ liệu màu 3 một lần.
-- Thêm toàn bộ light subtree(8): thêm màu 2. Lúc này hai màu 2 và 3 cùng tần suất 1, modeSum=2+3=5.
-- Thêm chính đỉnh 5 có màu 2: tần suất màu 2 lên 2, thắng màu 3, modeSum=2.
-- Ghi kết quả cho 5: distinct=2, maxFrequency=2, modeSum=2.
-- Nếu cha 2 xử lý 5 với keep=true, dữ liệu của {5,7,8} được **giữ nguyên**.
+- Process leaf 8 as a light child: record its answer, then clear; shared structure returns to empty.
+- Process leaf 7 as the heavy child and **keep** color 3 once.
+- Add light `subtree(8)`: add color 2. Now colors 2 and 3 tie at frequency 1, `modeSum=2+3=5`.
+- Add vertex 5 itself with color 2: color 2 rises to frequency 2, beating color 3, `modeSum=2`.
+- Record results for 5: `distinct=2`, `maxFrequency=2`, `modeSum=2`.
+- Since parent 2 processes 5 with `keep=true`, the data of `{5,7,8}` is **retained**.
 
-### 7.2. Xử lý đỉnh 2
+### 7.2. Processing Vertex 2
 
-- Light child 6 (màu 3) đã được tính và clear.
-- Heavy child 5 được giữ, trong bộ đếm đang có màu 2 hai lần, màu 3 một lần.
-- Thêm light subtree(6): màu 3 tăng lên hai lần, tạo hòa giữa màu 2 và 3, modeSum=5.
-- Thêm chính đỉnh 2 màu 2: tần suất màu 2 lên ba lần, modeSum chuyển về 2.
-- Ghi cho 2: distinct=2, maxFrequency=3, modeSum=2.
+- Light child 6 (color 3) has already been computed and cleared.
+- Heavy child 5 is kept; the counter currently holds color 2 twice and color 3 once.
+- Add light `subtree(6)`: color 3 rises to twice, tying colors 2 and 3, `modeSum=5`.
+- Add vertex 2 itself (color 2): color 2 rises to three times, `modeSum` becomes 2.
+- Record for 2: `distinct=2`, `maxFrequency=3`, `modeSum=2`.
 
-### 7.3. Xử lý gốc 0
+### 7.3. Processing Root 0
 
-- Light child 1 (màu [1,1,3]) được xử lý trước, ghi đáp án của các đỉnh 1,3,4 rồi clear.
-- Heavy child 2 (các màu [2,2,3,3,2]) được giữ: màu 2 ba lần, màu 3 hai lần.
-- Thêm lại subtree(1) bằng đoạn preorder [1,3,4]: màu 1 hai lần, màu 3 thêm một lần.
-- Thêm màu của chính 0 là 2, làm màu 2 xuất hiện bốn lần.
+- Light child 1 (colors `[1,1,3]`) is processed first, recording answers for 1,3,4 and clearing.
+- Heavy child 2 (colors `[2,2,3,3,2]`) is kept: color 2 three times, color 3 twice.
+- Re-add `subtree(1)` via preorder `[1,3,4]`: color 1 twice, color 3 one more time.
+- Add root 0's own color 2, bringing color 2 to four occurrences.
 
-Cuối cùng trong subtree(0):
+Finally in `subtree(0)`:
 
 ```text
 freq[1]=2
@@ -432,187 +432,187 @@ maxFrequency[0]=4
 modeSum[0]=2
 ```
 
-Đáp án **không phụ thuộc** con nào được chọn làm heavy nếu cùng kích thước; chỉ lượng thao tác tái sử dụng và thứ tự duyệt thay đổi. Tie-break theo id chỉ giúp kiểm tra và tái lập thứ tự.
+Answers **do not depend** on which tied child is chosen as heavy; only the reuse work and traversal order change. Tie-breaking by ID simply ensures reproducible testing.
 
-## 8. Tại sao độ phức tạp giảm xuống O(n log n)?
+## 8. Why Does Complexity Drop to O(n log n)?
 
-Đây là phần quan trọng nhất của kỹ thuật. Hãy chứng minh, không chỉ ghi nhớ công thức.
+This is the heart of the technique. Let us prove it rather than just memorizing the bound.
 
-### 8.1. Nhánh nhẹ có kích thước không quá một nửa
+### 8.1. Every Light Branch Has at Most Half the Size
 
-Với đỉnh cha u, chọn con nặng h có cây con lớn nhất. Xét một con nhẹ v khác h.
+At parent u, pick heavy child h with maximum subtree size. Consider any light child `v ≠ h`.
 
-Vì h lớn nhất:
+Because h is largest:
 
 ```text
 size[h] >= size[v]
 ```
 
-Mặt khác, cây con u gồm chính u và các cây con con rời nhau:
+Meanwhile, u's subtree consists of u itself plus the disjoint child subtrees:
 
 ```text
 size[u] >= 1 + size[h] + size[v]
         >= 1 + 2 * size[v]
 ```
 
-Suy ra:
+Therefore:
 
 ```text
 size[v] < size[u] / 2
 ```
 
-Hệ quả: **Mỗi khi đi xuống một light edge trên một đường gốc→đỉnh, kích thước cây con giảm ít nhất khoảng một nửa.** Sau k light edges, kích thước còn không quá n/2ᵏ; vì không thể dưới 1, nên k=O(log n).
+Corollary: **Every time you step downward along a light edge on any root→vertex path, the subtree size shrinks by more than half.** After k light edges, size is at most `n/2ᵏ`; since size is at least 1, `k=O(log n)`.
 
-**Chú ý:** Kết luận này đúng kể cả khi có nhiều con cùng kích thước max; chỉ **một** con được chọn heavy, các con khác là light và vẫn thỏa size[v]≤size[h].
+**Note:** This holds even when multiple children tie for maximum size; only **one** is chosen heavy, and every other child is light and still satisfies `size[v]≤size[h]`.
 
-### 8.2. Đếm số lần một đỉnh bị thêm lại
+### 8.2. Counting How Many Times Each Vertex Is Re-Added
 
-Mỗi đỉnh x được thêm một lần khi xử lý chính nó. Sau đó màu của x có thể bị **thêm lại** khi một tổ tiên u thực hiện bước `ADD_SUBTREE(v)` cho một light child v chứa x.
+Each vertex x is added once when processing itself. Afterward, x's color can be **re-added** whenever an ancestor u executes `ADD_SUBTREE(v)` for a light child v containing x.
 
-Những tổ tiên gây thêm lại chính là những tổ tiên mà đường từ u xuống x đi qua **light edge** ở bước đầu liên quan. Vì mỗi đường từ gốc tới x có tối đa O(log n) light edges, một đỉnh x chỉ bị thêm lại **O(log n)** lần.
+Those ancestors causing re-additions are precisely the ancestors whose edge toward x is a **light edge**. Since every root-to-x path has at most O(log n) light edges, any vertex x is re-added at most **O(log n)** times.
 
-Do đó tổng số thao tác `ADD_VERTEX(x)` trên toàn bộ thuật toán là:
+Thus total `ADD_VERTEX(x)` operations across the entire algorithm are:
 
 ```text
 SUM_x O(log n) = O(n log n)
 ```
 
-Nếu dùng mảng `freq[]` sau khi nén màu, mỗi lần thêm O(1). Vì vậy phần cập nhật thống kê mất O(n log n).
+Using `freq[]` after color compression, each addition takes O(1). Hence statistic updates take O(n log n).
 
-### 8.3. Chi phí xóa dữ liệu
+### 8.3. Cost of Clearing Data
 
-Khi một subtree(u) được xử lý với keep=false, ta quét toàn bộ đoạn preorder của nó để clear. Một đỉnh x bị clear ở những light-subtree chứa nó trên các mức tổ tiên (và có thể ở chính root). Số lần tương ứng cũng O(log n), nên tổng số đỉnh được quét khi clear là **O(n log n)**.
+When `subtree(u)` is processed with `keep=false`, we scan its preorder interval to clear it. Vertex x is cleared in the light subtrees containing it along its ancestors (and possibly at the root). The number of such occurrences is also O(log n), so total vertices scanned during clearing is **O(n log n)**.
 
-Vì chỉ **xóa nguyên một sack** rồi đưa tất cả thống kê về 0, clear không phải thực hiện các thao tác tìm lại max phức tạp.
+Because we **wipe an entire sack** and reset all statistics to 0, clearing avoids complex max-recomputation steps.
 
-### 8.4. Tiền xử lý và tổng chi phí
+### 8.4. Preprocessing and Total Cost
 
-- Xây adjacency, DFS preorder, size, heavy: **O(n)** trên cây nếu không cần sort danh sách kề.
-- Nén tọa độ nhãn màu bằng Arrays.sort + binarySearch: **O(n log n)**.
-- Trong mã mẫu, sắp danh sách kề để output xác định: nhiều nhất **O(n log n)** trên cây.
+- Build adjacency lists, DFS preorder, `size`, `heavy`: **O(n)** on a tree if adjacency sorting is unnecessary.
+- Coordinate-compress color labels via `Arrays.sort` + `binarySearch`: **O(n log n)**.
+- In the sample code, sorting adjacency lists for deterministic output: at most **O(n log n)** on a tree.
 - DSU-on-tree add/clear: **O(n log n)**.
-- Ghi một kết quả cho mỗi đỉnh: **O(n)**.
+- Recording one result per vertex: **O(n)**.
 
-Tổng thời gian **O(n log n)**, bộ nhớ **O(n+K)=O(n)** với K≤n màu phân biệt. Không cần lưu một HashMap riêng cho mỗi cây con.
+Total time is **O(n log n)**, and space is **O(n+K)=O(n)** for `K≤n` distinct colors. There is no need to store a separate `HashMap` for every subtree.
 
-### 8.5. Một số dạng cây điển hình
+### 8.5. Typical Tree Shapes
 
-| Cấu trúc | Trực giác |
+| Shape | Intuition |
 | --- | --- |
-| **Cây dây** | Mỗi đỉnh có tối đa một con, con ấy đều heavy; hầu như không có bước nhập lại nhánh light; gần O(n) thao tác add |
-| **Cây sao** | Các lá có size=1; chọn một lá heavy, những lá còn lại light; root thêm các lá một lần; vẫn O(n) thao tác add/clear ở mô hình này |
-| **Cây cân bằng** | Một đường có thể có Θ(log n) light edges, nên giới hạn O(n log n) phản ánh việc một số đỉnh được thêm lại nhiều mức |
-| **Cây rất lệch, nhiều nhánh** | Bound vẫn O(n log n) vì mỗi lần đi vào light subtree kích thước giảm ít nhất một nửa |
+| **Path tree** | Every vertex has at most one child, which is heavy; virtually no light-branch re-additions; near O(n) add work |
+| **Star tree** | Leaves have `size=1`; one leaf is heavy and the rest are light; root re-adds leaves once; still O(n) add/clear in this model |
+| **Balanced tree** | A path can have `Θ(log n)` light edges, so O(n log n) reflects vertices being re-added across levels |
+| **Highly skewed, multi-branch tree** | Bound stays O(n log n) since every light subtree shrinks size by more than half |
 
-**Không nên tuyên bố mọi test đều đúng n log n thao tác.** Đây là **cận trên**; trên đường dây thuật toán gần tuyến tính. Tốc độ thực tế còn phụ thuộc nén màu, cache và chi phí cấu trúc cập nhật.
+**Do not claim every test performs literally `n log n` operations.** It is an **upper bound**; on path trees the algorithm is nearly linear. Actual speed also depends on color compression, cache locality, and update structure cost.
 
-## 9. Điều kiện để DSU-on-tree có thể dùng hiệu quả
+## 9. When Can DSU-on-Tree Be Used Effectively?
 
-Kỹ thuật có lợi khi:
+The technique pays off when:
 
-1. **Các truy vấn đều trên cây con** của một cây có gốc cố định.
-2. Có một cấu trúc dữ liệu tạm hỗ trợ **thêm thông tin của một đỉnh** tương đối nhanh.
-3. Có thể **ghi đáp án tại một đỉnh** trực tiếp từ cấu trúc đang giữ.
-4. Có thể **xóa sạch dữ liệu tạm** của một subtree sau khi hoàn thành nhánh nhẹ, rồi tái sử dụng bộ nhớ.
-5. Các thống kê được yêu cầu cho tất cả hoặc rất nhiều đỉnh; xây mới từng map tốn O(n²).
+1. **All queries are over subtrees** of a tree with a fixed root.
+2. There is a temporary data structure supporting fast **single-vertex insertion**.
+3. **Answers at a vertex** can be read directly from the active structure.
+4. Temporary data of a subtree can be **cleared cleanly** after finishing a light branch, reusing memory.
+5. Statistics are needed for all or many vertices, where building per-node maps would cost O(n²).
 
-Các thống kê thường phù hợp:
+Well-suited statistics:
 
-- Số màu/giá trị phân biệt trong cây con.
-- Tần suất lớn nhất của một giá trị trong cây con.
-- Tổng các nhãn có tần suất lớn nhất.
-- Số màu xuất hiện đúng k lần, nếu có cấu trúc đếm **tần suất của các tần suất** phù hợp.
-- Số lần xuất hiện của một màu truy vấn trong mỗi cây con, khi có thể đọc `freq[colorId]` tại thời điểm trả lời.
-- Các truy vấn offline mang theo mỗi đỉnh và chỉ cần cấu trúc dữ liệu đang chứa subtree của đỉnh ấy.
+- Number of distinct colors/values in a subtree.
+- Maximum frequency of a value in a subtree.
+- Sum of labels attaining the maximum frequency.
+- Number of colors appearing **exactly k times**, using an appropriate **frequency-of-frequencies** counter.
+- Count of a queried color in each subtree, by reading `freq[colorId]` at answer time.
+- Offline queries attached to each vertex that only need the structure currently holding that vertex's subtree.
 
-### Khi phải dùng cấu trúc cập nhật khác
+### When Another Update Structure Is Needed
 
-Nếu cần tìm **median**, k-th smallest, mex, số cặp thỏa điều kiện hoặc giá trị có thứ tự, có thể kết hợp sack với Fenwick/segment tree, ordered set hoặc cấu trúc khác. Khi ấy `ADD` có thể tốn O(log n), đẩy tổng thời gian lên **O(n log² n)** hoặc một mức khác. Không được lấy nguyên O(n log n) nếu thao tác bổ sung không còn O(1).
+If you need **median**, k-th smallest, mex, qualifying pairs, or order statistics, pair sack with a Fenwick/segment tree, ordered set, or another structure. Then `ADD` may cost O(log n), raising total time to **O(n log² n)** or similar. Never claim O(n log n) when the per-add step is no longer O(1).
 
-Nếu cần cập nhật màu online rồi hỏi nhiều lần trên các cây con, bản DSU-on-tree tĩnh **không tự hỗ trợ cập nhật**. Có thể dùng Euler tour + BIT/segment tree cho các loại thống kê ghép được, Mo's algorithm with modifications, heavy-light decomposition hoặc cấu trúc chuyên biệt tùy yêu cầu.
+If you need online color updates interleaved with subtree queries, static DSU-on-tree **does not handle updates directly**. Consider Euler tour + BIT/segment tree for composable aggregates, Mo's algorithm with modifications, heavy-light decomposition, or specialized structures as needed.
 
-Nếu truy vấn về **đường đi giữa hai đỉnh u,v** thay vì một subtree, DSU-on-tree kiểu sack ở đây không giải quyết trực tiếp. Thường xem xét LCA, heavy-light decomposition, Mo on tree hoặc tree DP phù hợp.
+If queries ask about **paths between two vertices u,v** instead of subtrees, sack-style DSU-on-tree does not solve them directly. Consider LCA, heavy-light decomposition, Mo on tree, or appropriate tree DP.
 
-## 10. Phân biệt với small-to-large merging của map
+## 10. Distinguishing from Small-to-Large Map Merging
 
-Có một ý tưởng gần gũi: **gộp cấu trúc dữ liệu nhỏ vào cấu trúc lớn** (*small-to-large merging*).
+There is a closely related idea: **merging smaller data structures into larger ones** (*small-to-large merging*).
 
-Giả sử mỗi cây con trả về một map `color→count`:
+Suppose each subtree returns a `color→count` map:
 
 ```text
-map[u] = map của con có map lớn nhất
+map[u] = map of child with largest map
 
-for mỗi con v khác:
-    for mỗi (color, count) trong map[v]:
+for each other child v:
+    for each (color, count) in map[v]:
         map[u][color] += count
 
 map[u][color[u]]++
 ```
 
-Nếu luôn gộp **map có ít khóa** vào **map có nhiều khóa**, số lần một khóa di chuyển có thể được khống chế theo lập luận tăng gấp đôi, thường cho cận gần **O(n log n)** thao tác map trong các thiết kế small-to-large đúng; nếu mỗi thao tác map dùng cây cân bằng O(log n), cận thường thành O(n log² n).
+Always merging the **map with fewer keys** into the **map with more keys** bounds the number of times a key moves via a doubling argument, typically yielding near **O(n log n)** map operations in properly designed small-to-large solutions; if each map operation uses an O(log n) balanced tree, the bound becomes O(n log² n).
 
-**Nhưng đừng đồng nhất hai kỹ thuật:**
+**Do not equate the two techniques:**
 
-| Điểm | DSU-on-tree / sack giữ heavy child | Small-to-large map merging |
+| Aspect | DSU-on-tree / sack keeping heavy child | Small-to-large map merging |
 | --- | --- | --- |
-| Dữ liệu giữ lại | **Một** cấu trúc tần suất dùng chung toàn cục | Map tạm của các cây con, gộp map nhỏ vào map lớn |
-| Quyết định “lớn” | Thường theo **size cây con** | Thường theo **số khóa trong map** hoặc kích thước cấu trúc |
-| Xử lý nhánh nhẹ | Tính xong, clear; về sau **thêm lại** bằng Euler | Giữ map con, di chuyển/gộp từng entry |
-| Cần duyệt lại cây con không? | Có, nhưng chỉ O(log n) lần/đỉnh theo light-edge | Không nhất thiết; thường lặp trên entry của map nhỏ |
-| Nên dùng khi | Có ADD/CLEAR toàn bộ và thống kê online trong một sack | Dễ kết hợp trạng thái từng cây con, thao tác merge có tính kết hợp |
-| Rủi ro | Sai thứ tự keep/clear làm ô nhiễm bộ đếm | Merge nhầm chiều hoặc copy toàn bộ map khiến tốn O(n²) |
+| Retained data | **One** globally shared frequency structure | Temporary per-subtree maps, merging smaller into larger |
+| “Large” decision | Usually by **subtree size** | Usually by **map key count** or structure size |
+| Light-branch handling | Compute, clear; later **re-add** via Euler range | Keep child map, iterate/merge its entries |
+| Re-traverse subtree? | Yes, at most O(log n) times/vertex via light edges | Not necessarily; usually iterates small map's entries |
+| Best when | Clean global ADD/CLEAR and online stats in one sack | Easy to combine child states, associative merge |
+| Risk | Wrong keep/clear order pollutes counts | Merging in wrong direction or copying whole maps degrades to O(n²) |
 
-DSU-on-tree trong bài này **không phải cấu trúc Union-Find** (*disjoint-set union*) thường dùng để quản lý các thành phần liên thông. Tên gọi có liên hệ tư tưởng “gộp nhỏ vào lớn”, nhưng kỹ thuật sack dùng **traversal và heavy child trên cây gốc**, không dùng `find/union` để sắp xếp các đỉnh theo thành phần.
+DSU-on-tree here is **not the Union-Find data structure** (*disjoint-set union*) used for connected components. The name shares the “small-into-large” intuition, yet sack uses **rooted-tree traversal and heavy children**, not `find/union` over partition sets.
 
-### Khác gì heavy-light decomposition (HLD)?
+### How Does It Differ from Heavy-Light Decomposition (HLD)?
 
-HLD cũng đánh dấu mỗi đỉnh có **heavy child** là con có cây con lớn nhất. Nhưng HLD tách một **đường đi u→v** thành O(log n) đoạn heavy-chain để xử lý truy vấn **trên đường đi** bằng segment tree, còn sack xử lý **một tập đỉnh thuộc subtree** bằng cách **giữ dữ liệu tần suất của nhánh nặng** và thêm lại nhánh nhẹ.
+HLD also marks a **heavy child** as the child with largest subtree size. However, HLD decomposes a **path `u→v`** into O(log n) heavy-chain segments for **path queries** with a segment tree, whereas sack answers **subtree vertex sets** by **retaining the heavy branch's frequency data** and re-adding light branches.
 
-Chúng có chung bổ đề “mỗi đường từ gốc có O(log n) light edges” nhưng **mục tiêu và thao tác triển khai khác nhau**.
+They share the lemma “every root path has O(log n) light edges,” yet their **objectives and implementations differ**.
 
-## 11. Thiết kế dữ liệu và quy ước đầu vào trong chương trình Java
+## 11. Data Design and Input Conventions in the Java Program
 
-Chương trình cuối bài nhận:
+The program at the end accepts:
 
 ```text
-n       số đỉnh
-edges   danh sách n−1 cạnh vô hướng (u,v)
-colors  mảng n nhãn màu kiểu int
-root    gốc của cây
+n       number of vertices
+edges   list of n−1 undirected edges (u,v)
+colors  array of n int color labels
+root    root of the tree
 ```
 
-Quy ước:
+Conventions:
 
-- Với n≥1, root thuộc [0,n−1]; cạnh vô hướng được thêm **cả hai chiều** vào danh sách kề.
-- Cây là **đồ thị vô hướng đơn**: không self-loop, không cạnh song song, liên thông và không chu trình.
-- Mọi đỉnh mang **một** màu nguyên; nhãn có thể âm, 0, dương, rất lớn; nén tọa độ trước khi đếm.
-- `size[u]` tính **cả u**; `heavy[u]=-1` nếu là lá; nếu nhiều con size lớn nhất bằng nhau, chọn **con id nhỏ nhất**.
-- `tin[u]` là index 0-based trong DFS preorder, `tout[u]=tin[u]+size[u]`, cận phải loại trừ.
-- Với n=0, API yêu cầu `edges=[]`, `colors=[]` và `root=-1`; trả mảng rỗng theo quy ước.
-- Với n≥1, root có parent=−1. Đồ thị chỉ có n−1 cạnh **chưa đủ** để tin là cây; chương trình còn kiểm tra chu trình và liên thông.
-- Màu âm, kể cả −1, là **nhãn hợp lệ**, không phải ký hiệu “không có màu”.
-- Mode sum dùng long để cộng nhiều nhãn int khác nhau, và `Math.addExact` để phát hiện lỗi miền số nếu mô hình sau này thay đổi.
+- For `n≥1`, `root` lies in `[0,n−1]`; undirected edges are added **in both directions** to adjacency lists.
+- A tree is a **simple undirected graph**: no self-loops, no parallel edges, connected and acyclic.
+- Each vertex has **one** integer color; labels can be negative, 0, positive, or huge; coordinate-compressed before counting.
+- `size[u]` includes **u itself**; `heavy[u]=-1` for leaves; if children tie for largest size, choose the **smallest-ID child**.
+- `tin[u]` is the 0-based index in DFS preorder, `tout[u]=tin[u]+size[u]`, exclusive right bound.
+- For `n=0`, the API requires `edges=[]`, `colors=[]`, and `root=-1`, returning empty arrays by convention.
+- For `n≥1`, `root` has `parent=−1`. Having `n−1` edges alone is **not enough** to trust the input is a tree; the program also verifies acyclicity and connectivity.
+- Negative colors, including `−1`, are **valid labels**, not “no color” sentinels.
+- Mode sum uses `long` to add distinct `int` labels, plus `Math.addExact` to catch numeric-range bugs if the model changes later.
 
-### Tại sao không dùng đệ quy trong mã mẫu?
+### Why Avoid Recursion in the Sample Code?
 
-Mã minh họa DSU-on-tree thường có hai DFS đệ quy:
+Standard DSU-on-tree tutorials often write two recursive DFS functions:
 
 ```text
 dfsSize(u,parent)
 dfsSack(u,parent,keep)
 ```
 
-Nhưng cây dây n rất lớn có chiều sâu O(n); Java có thể ném `StackOverflowError`. Bản hoàn chỉnh dưới đây dùng:
+On very large path trees of depth O(n), Java can throw `StackOverflowError`. The complete implementation below uses:
 
-1. **Stack LIFO** để tạo DFS preorder, parent và mảng tin.
-2. **Duyệt ngược preorder** để tính size và heavy.
-3. **Stack các frame có trạng thái** để mô phỏng chính xác thứ tự: *light children → heavy child → add light subtrees → add u → record → optional clear*.
+1. A **LIFO stack** to build DFS preorder, `parent`, and `tin`.
+2. **Reverse preorder traversal** to compute `size` and `heavy`.
+3. A **state-machine stack of frames** to simulate the exact sequence: *light children → heavy child → add light subtrees → add u → record → optional clear*.
 
-Cách này tránh phụ thuộc vào độ sâu đệ quy của JVM, đồng thời giữ nguyên lập luận thuật toán O(n log n).
+This eliminates dependence on JVM recursion depth while preserving the O(n log n) algorithmic argument.
 
-## 12. Chương trình Java 17+ đầy đủ
+## 12. Complete Java 17+ Program
 
-Lưu thành tệp **`SackOnTreeDemo.java`**. Mã sử dụng màu kiểu int và các mảng kết quả kiểu int/long; không cần HashMap để lưu tần suất vì đã nén tọa độ.
+Save as **`SackOnTreeDemo.java`**. The code uses `int` colors and `int`/`long` result arrays; no `HashMap` is needed for frequencies thanks to coordinate compression.
 
 ```java
 import java.util.ArrayDeque;
@@ -731,7 +731,7 @@ public class SackOnTreeDemo {
                 adj.get(v).add(u);
             }
 
-            // Co dinh thu tu preorder de stdout tai lap.
+            // Fix preorder for reproducible stdout.
             for (List<Integer> neighbors : adj) {
                 neighbors.sort(Comparator.naturalOrder());
             }
@@ -748,7 +748,7 @@ public class SackOnTreeDemo {
                 preorder[count++] = u;
 
                 List<Integer> neighbors = adj.get(u);
-                // Push nguoc de khi pop thi con id nho truoc.
+                // Reverse push so popping visits smaller-id children first.
                 for (int i = neighbors.size() - 1; i >= 0; i--) {
                     int v = neighbors.get(i);
                     if (v == parent[u]) {
@@ -769,16 +769,16 @@ public class SackOnTreeDemo {
                         "graph is disconnected");
             }
 
-            // Them moi con vao danh sach cua cha;
-            // duyet v tang dan giu tie-break nhat quan.
+            // Append each child to its parent's list;
+            // iterating v ascending keeps tie-breaking consistent.
             for (int v = 0; v < n; v++) {
                 if (parent[v] != -1) {
                     children.get(parent[v]).add(v);
                 }
             }
 
-            // Reverse preorder: size cua con da hoan chinh
-            // truoc khi size cua cha duoc tong hop.
+            // Reverse preorder: child sizes are final
+            // before parent size is accumulated.
             for (int i = n - 1; i > 0; i--) {
                 int u = preorder[i];
                 int p = parent[u];
@@ -798,7 +798,7 @@ public class SackOnTreeDemo {
                 tout[u] = tin[u] + subtreeSize[u];
             }
 
-            // Nen mau theo thu tu gia tri tang dan.
+            // Compress colors in ascending value order.
             int[] sorted = colors.clone();
             Arrays.sort(sorted);
             int countUnique = 0;
@@ -841,9 +841,9 @@ public class SackOnTreeDemo {
             }
         }
 
-        // Chi goi khi sack CHINH XAC la subtree(u).
-        // Khong can bao tri max khi xoa tung phan,
-        // vi sau cung toan bo trang thai thanh rong.
+        // Only call when sack holds EXACTLY subtree(u).
+        // No need to maintain max during partial clearing,
+        // because afterward the entire state becomes empty.
         private void clearSubtree(int u) {
             for (int i = tin[u]; i < tout[u]; i++) {
                 int v = preorder[i];
@@ -864,8 +864,8 @@ public class SackOnTreeDemo {
                 List<Integer> child = children.get(u);
 
                 if (f.phase == 0) {
-                    // Giai doan 0: giai tat ca light
-                    // children voi keep=false.
+                    // Phase 0: solve all light
+                    // children with keep=false.
                     while (f.nextChild < child.size()
                             && child.get(f.nextChild)
                                     == heavy[u]) {
@@ -879,7 +879,7 @@ public class SackOnTreeDemo {
                     }
 
                 } else if (f.phase == 1) {
-                    // Giai doan 1: chi heavy child duoc keep.
+                    // Phase 1: only the heavy child has keep=true.
                     f.phase = 2;
                     if (heavy[u] != -1) {
                         stack.push(new Frame(
@@ -887,8 +887,8 @@ public class SackOnTreeDemo {
                     }
 
                 } else {
-                    // Giai doan 2: sack dang chua
-                    // CHINH XAC subtree(heavy[u]).
+                    // Phase 2: sack currently holds
+                    // EXACTLY subtree(heavy[u]).
                     for (int v : child) {
                         if (v != heavy[u]) {
                             addSubtree(v);
@@ -974,7 +974,7 @@ public class SackOnTreeDemo {
                 + ", preorder=" + Arrays.toString(r.preorder()));
     }
 
-    // Oracle doc lap, chi dung trong kiem thu cay nho.
+    // Independent oracle, used only for small-tree testing.
     private static void checkWithBrute(
             int n, int[][] edges,
             int[] colors, int root) {
@@ -992,8 +992,8 @@ public class SackOnTreeDemo {
                 counts.merge(
                         colors[x], 1, Integer::sum);
 
-                // Oracle co y quet tat ca dinh:
-                // cham nhung de doc va doc lap khoi sack.
+                // Oracle intentionally scans all vertices:
+                // slow but easy to read and independent of sack.
                 for (int v = 0; v < n; v++) {
                     if (result.parent()[v] == x) {
                         stack.push(v);
@@ -1170,14 +1170,14 @@ public class SackOnTreeDemo {
 }
 ```
 
-Chạy bằng JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ```bash
 javac SackOnTreeDemo.java
 java SackOnTreeDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Basic nine: root=0, size=[9, 3, 5, 1, 1, 3, 1, 1, 1], heavy=[2, 3, 5, -1, -1, 7, -1, -1, -1], distinct=[3, 2, 2, 1, 1, 2, 1, 1, 1], maxFreq=[4, 2, 3, 1, 1, 2, 1, 1, 1], modeSum=[2, 1, 2, 1, 3, 2, 3, 3, 2], preorder=[0, 1, 3, 4, 2, 5, 7, 8, 6]
@@ -1199,75 +1199,75 @@ Duplicate edge: cycle detected
 Random cross-check: PASS (300 trees)
 ```
 
-### Giải thích các test quan trọng
+### Explanation of Key Tests
 
-**Basic nine:** Có ba màu 1,2,3 trong cây con gốc 0. Màu 2 đạt tần suất cao nhất là 4, nên modeSum[0]=2. Nhánh lớn của 0 là 2; nhánh lớn của 2 là 5.
+**Basic nine:** There are three colors 1,2,3 in the tree rooted at 0. Color 2 reaches the highest frequency 4, so `modeSum[0]=2`. The heavy child of 0 is 2; the heavy child of 2 is 5.
 
-**Subtree 2 in preorder:** Đoạn `[tin[2],tout[2])=[4,9)` trong preorder là `[2,5,7,8,6]`. Nó chứa đúng năm đỉnh của cây con 2 dù thứ tự của chúng không tăng theo id.
+**Subtree 2 in preorder:** The slice `[tin[2],tout[2])=[4,9)` in `preorder` is `[2,5,7,8,6]`. It contains the exact five vertices of subtree 2 even though they are not in ascending ID order.
 
-**Reroot at 2:** Chọn gốc mới 2 trên cùng cây và cùng nhãn màu. Cây con của đỉnh 0 trở thành {0,1,3,4}; nó có ba màu, trong đó màu 1 xuất hiện hai lần nên modeSum[0]=1. Toàn bộ cây con của gốc 2 vẫn gồm cả chín đỉnh, có modeSum[2]=2.
+**Reroot at 2:** Choosing new root 2 on the same tree and color labels. Vertex 0's subtree becomes `{0,1,3,4}`; it has three colors with color 1 appearing twice, so `modeSum[0]=1`. The entire tree rooted at 2 still contains all nine vertices, giving `modeSum[2]=2`.
 
-**Alternating negative:** Trên cây đường dây, toàn bộ gốc 0 có hai nhãn −1 và 5, mỗi nhãn hai lần. Chúng **hòa tần suất**, nên modeSum[0]=−1+5=4. Giá trị −1 là một nhãn màu bình thường, không phải sentinel.
+**Alternating negative:** On a path tree, root 0 has two labels `−1` and `5`, each appearing twice. They **tie in frequency**, so `modeSum[0]=−1+5=4`. The value `−1` is a normal color label, not a sentinel.
 
-**Star tie:** Cây sao gốc 0 có nhãn 20 và 30 cùng xuất hiện hai lần nhiều nhất; modeSum[0]=20+30=50. Không được chỉ chọn một trong hai.
+**Star tie:** Star tree rooted at 0 has labels `20` and `30` tying at two occurrences each; `modeSum[0]=20+30=50`. Do not pick only one of them.
 
-**All equal:** Tất cả đỉnh màu 7. Root có distinct=1, maxFreq=4, modeSum=7. Mỗi lá có maxFreq=1.
+**All equal:** All vertices have color 7. Root has `distinct=1`, `maxFreq=4`, `modeSum=7`. Each leaf has `maxFreq=1`.
 
-**Single zero:** Một đỉnh màu 0 có distinct=1 và maxFreq=1 nhưng modeSum=0. **Tổng mode bằng 0 không có nghĩa cây con rỗng**.
+**Single zero:** One vertex of color 0 has `distinct=1` and `maxFreq=1` yet `modeSum=0`. **A mode sum of 0 does not mean the subtree is empty**.
 
-**Empty:** Quy ước API cho phép n=0 nếu root=−1; không có đỉnh hoặc cây con hợp lệ để truy vấn.
+**Empty:** API convention allows `n=0` when `root=−1`; there are no valid vertices or subtrees to query.
 
-**Các lỗi đầu vào:** Mã từ chối thiếu cạnh, chu trình dù có n−1 cạnh, self-loop, đầu cạnh ngoài miền, chiều dài colors sai, root ngoài miền và cạnh song song. Không lẳng lặng sửa đồ thị không phải cây thành một input khác.
+**Invalid inputs:** Code rejects missing edges, cycles even with `n−1` edges, self-loops, out-of-range endpoints, mismatched `colors` length, out-of-range root, and parallel edges. It never silently alters a non-tree graph into another input.
 
-**Random cross-check:** Dùng seed cố định để sinh 300 cây nhỏ, màu gồm cả số âm/0, gốc ngẫu nhiên. So sánh từng đáp án của sack với **cách duyệt đếm trực tiếp của từng cây con**; nếu có sai khác, chương trình ném AssertionError thay vì in PASS. Kiểm thử này là lớp xác minh thực hành, bổ sung cho chứng minh toán học.
+**Random cross-check:** Uses a fixed seed to generate 300 small trees with negative/zero/positive colors and random roots. Compares every sack answer against **direct per-subtree counting**; any discrepancy throws `AssertionError` instead of printing `PASS`. This empirical verification complements the mathematical proof.
 
-## 13. Chứng minh tính đúng của DSU-on-tree
+## 13. Proof of Correctness of DSU-on-Tree
 
-### 13.1. Bất biến trạng thái ở mỗi lời gọi
+### 13.1. State Invariant at Each Call
 
-Xét thủ tục khái niệm `SOLVE(u,keep)`. Các đáp án của những đỉnh đã xử lý được lưu riêng trong mảng, còn bộ đếm làm việc có trạng thái:
+Consider the conceptual procedure `SOLVE(u,keep)`. Answers for already-solved vertices are saved in dedicated output arrays, while the working counter satisfies:
 
-- Trước khi bắt đầu xử lý u trong thứ tự sack, dữ liệu làm việc **rỗng**.
-- Sau khi xử lý một con nhẹ v với keep=false, các đáp án bên trong subtree(v) đã ghi chính xác và dữ liệu làm việc **rỗng trở lại**.
-- Sau khi xử lý con nặng h với keep=true, dữ liệu làm việc chứa **đúng những đỉnh của subtree(h)**.
-- Sau bước thêm các con nhẹ và u, dữ liệu làm việc chứa **đúng những đỉnh của subtree(u)**, mỗi đỉnh đúng một lần.
-- Nếu keep=false, clear đưa dữ liệu làm việc về **rỗng**; nếu keep=true, giữ nguyên đúng subtree(u).
+- Before starting `u` in sack order, the working data is **empty**.
+- After solving a light child `v` with `keep=false`, answers inside `subtree(v)` are recorded accurately and the working data is **empty again**.
+- After solving the heavy child `h` with `keep=true`, the working data holds **exactly the vertices of `subtree(h)`**.
+- After adding light children and `u`, the working data holds **exactly the vertices of `subtree(u)`**, each vertex once.
+- If `keep=false`, clearing resets working data to **empty**; if `keep=true`, it retains `subtree(u)` intact.
 
-Cơ sở: Một lá không có con. Thêm màu của nó tạo sack gồm đúng một đỉnh; ghi đáp án đúng. Nếu keep=false, clear nó trở về rỗng.
+Base case: A leaf has no children. Adding its color forms a sack of one vertex; answers are recorded accurately. If `keep=false`, clearing resets to empty.
 
-Bước quy nạp: Giả sử bất biến đúng cho mọi con v của u. Các con nhẹ đều làm việc trên dữ liệu rỗng và xóa sạch sau khi xong. Nhánh nặng giữ đúng dữ liệu của nó. Vì các cây con con **rời nhau**, thêm từng đỉnh của mọi cây con nhẹ vào sack nặng không gây trùng đỉnh. Thêm u tạo đúng toàn bộ subtree(u). Phép add duy trì tần suất đúng, nên distinct/maxFrequency/modeSum của u đều chính xác. Cuối cùng keep quyết định giữ hoặc clear như bất biến yêu cầu.
+Inductive step: Assume the invariant holds for every child v of u. Light children execute on empty data and wipe cleanly when done. The heavy child keeps exactly its data. Because child subtrees are **disjoint**, adding every vertex of all light subtrees into the heavy sack causes zero duplicates. Adding u forms all of `subtree(u)`. Addition maintains exact frequencies, so `distinct`/`maxFrequency`/`modeSum` for u are all exact. Finally `keep` preserves or clears as required by the invariant.
 
-### 13.2. Vì sao các thống kê cộng được khi thêm màu?
+### 13.2. Why Do Statistics Accumulate Properly When Adding Colors?
 
-Với mỗi màu c, `freq[c]` là số đỉnh đã thêm có màu c. Mỗi đỉnh được thêm **một lần trong trạng thái sack hiện tại**, nên sau khi gộp đủ subtree(u), `freq[c]=freq_u(c)`.
+For each color c, `freq[c]` is the number of added vertices with color c. Each vertex is added **once in the current sack state**, so after assembling `subtree(u)`, `freq[c]=freq_u(c)`.
 
-- `distinct` tăng đúng khi màu c chuyển từ 0 sang 1.
-- `maxFrequency` cập nhật đúng nếu tần suất vừa tăng vượt max cũ.
-- `modeSum` được thay bằng màu c khi max mới xuất hiện, hoặc cộng c khi màu c vừa hòa max; những màu thấp hơn max không đóng góp.
+- `distinct` increments precisely when color c goes from 0 to 1.
+- `maxFrequency` updates accurately when the incremented frequency exceeds the old max.
+- `modeSum` resets to color c when a new max is reached, or adds c when color c ties the max; colors below max contribute nothing.
 
-Quy nạp trên số lần add chứng minh các biến tóm tắt luôn đúng sau mỗi lần thêm. Vì không có thao tác xóa lẻ trong giai đoạn quan sát đáp án, không xảy ra tình huống phải tính lại max khi giảm tần suất.
+Induction over the number of additions proves the summary variables stay exact after every add. Since there are no single-element deletions while reading answers, we never need to recompute max upon decreasing frequencies.
 
-### 13.3. Vì sao clear trực tiếp freq=0 không gây mất dữ liệu ngoài cây con?
+### 13.3. Why Doesn't Direct `freq=0` Clearing Lose Data Outside the Subtree?
 
-Trong bất biến, khi phải clear subtree(u) với keep=false, sack chứa đúng **tập đỉnh subtree(u)**. Mọi tần suất khác 0 đều đến từ các đỉnh trong đoạn preorder ấy. Đặt freq của từng màu xuất hiện trong đoạn về 0, rồi reset các biến tóm tắt, sẽ đưa cả cấu trúc về rỗng.
+By the invariant, whenever `subtree(u)` must be cleared with `keep=false`, the sack holds **exactly `subtree(u)`**. Every non-zero frequency comes from vertices in that preorder interval. Setting `freq` of each color in that interval to 0 and resetting the summary variables restores the entire structure to empty.
 
-Nếu cùng màu xuất hiện nhiều lần, việc gán 0 nhiều lần không ảnh hưởng kết quả cuối; không cần biết giá trị tần suất giảm qua những bước trung gian vì không có truy vấn đọc giữa quá trình clear.
+If the same color appears multiple times, setting it to 0 multiple times does not affect the final state; intermediate frequencies during clearing do not matter since no query reads mid-clear.
 
-### 13.4. Vì sao mọi đỉnh được giải đúng đúng một lần?
+### 13.4. Why Is Every Vertex Solved Exactly Once?
 
-Mỗi đỉnh thuộc chính một vị trí trong cây có gốc. Trình tự các frame xử lý gọi giải **mỗi con đúng một lần**, và u được ghi đáp án ở phase cuối đúng một lần. Các bước `ADD_SUBTREE` chỉ cập nhật tần suất, **không tái giải** các đỉnh đã tính. Vì cây có n đỉnh hữu hạn, thuật toán đi hết và có đáp án cho cả n đỉnh.
+Each vertex occupies one position in the rooted tree. The frame state machine invokes solving **each child once**, and u records its answers in its final phase once. `ADD_SUBTREE` steps only update frequencies and **do not re-solve** already-computed vertices. Because the tree has finite n vertices, the algorithm finishes with answers for all n vertices.
 
-### 13.5. Tính đúng của nén màu
+### 13.5. Correctness of Color Compression
 
-Nén màu ánh xạ một-một từ mỗi **giá trị màu phân biệt** sang một id liên tiếp. Hai đỉnh có cùng màu gốc nhận cùng id, hai màu khác nhau nhận id khác nhau; do đó **mọi tần suất và số màu phân biệt được giữ nguyên**.
+Color compression establishes a bijection from each **distinct color value** to a contiguous ID. Two vertices with the same original color get the same ID, and distinct colors get distinct IDs; hence **all frequencies and distinct counts are preserved**.
 
-Với modeSum, chương trình cộng `uniqueColors[id]` là nhãn gốc của id đó, nên tổng màu đồng hạng vẫn chính xác dù nén màu thay đổi giá trị id.
+For `modeSum`, the program adds `uniqueColors[id]`, the original label for that ID, keeping tied-mode sums exact even though compression changed the IDs.
 
-## 14. Trường hợp biên và những giả thiết quan trọng
+## 14. Edge Cases and Crucial Assumptions
 
-### 14.1. Nhiều màu trùng nhau
+### 14.1. Many Identical Colors
 
-Nếu mọi đỉnh đều mang màu c, trong cây con u:
+If all vertices share color c, inside `subtree(u)`:
 
 ```text
 distinct[u] = 1
@@ -1275,47 +1275,47 @@ maxFrequency[u] = size[u]
 modeSum[u] = c
 ```
 
-Không phải `modeSum[u]=size[u]×c`; mỗi nhãn màu đồng hạng được cộng **một lần**.
+Never `modeSum[u]=size[u]×c`; each tied mode label is added **once**.
 
-### 14.2. Mọi màu đều khác nhau
+### 14.2. All Colors Distinct
 
-Nếu mỗi đỉnh có một màu riêng, trong cây con u:
+If every vertex has a unique color, inside `subtree(u)`:
 
 ```text
 distinct[u] = size[u]
 maxFrequency[u] = 1
-modeSum[u] = tổng các NHÃN MÀU của các đỉnh trong cây con u
+modeSum[u] = sum of COLOR LABELS of vertices in subtree(u)
 ```
 
-Do mọi màu đều xuất hiện đúng một lần, tất cả hòa max=1.
+Since every color appears once, all tie at `max=1`.
 
-### 14.3. Màu âm và màu 0
+### 14.3. Negative and Zero Colors
 
-Nhãn −1 hay 0 là giá trị bình thường. Không được dùng `color==-1` để đánh dấu thiếu màu hoặc `modeSum==0` để kết luận dữ liệu rỗng. Ví dụ hai màu −1 và 1 mỗi màu hai lần có modeSum=0 nhưng distinct=2, maxFrequency=2.
+Labels `−1` or `0` are ordinary values. Never use `color==-1` as a “missing color” sentinel or `modeSum==0` to conclude data is empty. For example, two colors `−1` and `1` appearing twice each yield `modeSum=0` yet `distinct=2`, `maxFrequency=2`.
 
-Nén tọa độ giúp xử lý cả nhãn cỡ `Integer.MIN_VALUE`, `Integer.MAX_VALUE` mà không cần tạo mảng freq theo giá trị màu gốc.
+Coordinate compression handles labels as extreme as `Integer.MIN_VALUE` and `Integer.MAX_VALUE` without allocating a `freq` array indexed by raw color values.
 
-### 14.4. Gốc và hướng cạnh
+### 14.4. Root and Edge Orientation
 
-Input là **cây vô hướng**. Để trả cây con, phải chọn gốc rõ ràng và xác định parent/children. Không dùng hướng xuất hiện của cặp (u,v) trong input để suy ra u là cha.
+The input is an **undirected tree**. To define subtrees, pick an explicit root and determine `parent`/`children`. Never infer from input pair `(u,v)` that u is the parent.
 
-Nếu đổi root, subtree của một đỉnh có thể đổi, nên toàn bộ mảng size, heavy, tin/tout và các đáp án **phải tính lại** hoặc dùng một cấu trúc chuyên biệt phục vụ reroot queries. Ví dụ code chạy lại từ gốc 2 để minh họa.
+If the root changes, a vertex's subtree can change, so `size`, `heavy`, `tin/tout`, and all answers **must be recomputed** or handled via specialized rerooting structures. The demo re-runs from root 2 to illustrate this.
 
-### 14.5. Cây không hợp lệ
+### 14.5. Invalid Trees
 
-Thuật toán sack dựa vào việc các cây con con của u **không giao nhau**. Trên đồ thị có chu trình, không tồn tại quan hệ cha–con kiểu cây một cách tự nhiên cho mọi cạnh; việc đếm có thể lặp hoặc bỏ đỉnh. Code yêu cầu n−1 cạnh, kiểm tra chỉ số/self-loop, rồi phát hiện chu trình và yêu cầu duyệt đủ n đỉnh.
+The sack algorithm relies on u's child subtrees being **disjoint**. In a cyclic graph, there is no natural tree parent–child structure for all edges; counts could repeat or skip vertices. The code requires `n−1` edges, checks indices/self-loops, detects cycles, and verifies all n vertices are visited.
 
-**n−1 cạnh không đủ để kết luận là cây**: có thể một thành phần chứa chu trình và một đỉnh khác cô lập. Phải kiểm tra thêm.
+**`n−1` edges alone do not prove a graph is a tree**: one component can have a cycle while another vertex is isolated. Additional checks are mandatory.
 
-### 14.6. Cây rất sâu và giới hạn bộ nhớ
+### 14.6. Very Deep Trees and Memory Limits
 
-DFS đệ quy độ sâu n có thể tràn call stack của Java ở cây dây. Mã dùng `ArrayDeque` để mô phỏng cả DFS tạo preorder lẫn lời gọi sack, nên độ sâu được lưu trong cấu trúc dữ liệu heap thay vì JVM call stack.
+Recursive DFS of depth n can overflow the Java call stack on path trees. The code uses `ArrayDeque` for both preorder DFS and sack frames, keeping depth in heap structures instead of the JVM call stack.
 
-Bộ nhớ vẫn là O(n) trên cây, gồm adjacency, children, preorder, tin/tout, size/heavy, bảng nén màu, freq, mảng đáp án và stack frame. Không cần giữ một bản sao map khổng lồ ở mọi đỉnh.
+Memory remains O(n) on a tree, covering adjacency lists, `children`, `preorder`, `tin/tout`, `size/heavy`, compression tables, `freq`, output arrays, and stack frames. There is no need to keep giant map copies at every vertex.
 
-### 14.7. Khi sửa bài thành truy vấn đếm theo giá trị k
+### 14.7. Adapting to Queries Counting Colors Appearing Exactly k Times
 
-Nếu tại mỗi u cần biết “có bao nhiêu màu xuất hiện **đúng k lần**”, một mảng `countOfFrequency[f]` có thể cập nhật khi thêm màu c:
+If at each u you need “how many colors appear **exactly k times**,” maintain an array `countOfFrequency[f]` updated when adding color c:
 
 ```text
 old = freq[c]
@@ -1327,200 +1327,200 @@ freq[c] = old + 1
 countOfFrequency[old+1]++
 ```
 
-Khi sack chứa subtree(u), trả `countOfFrequency[k]`. Khi clear toàn bộ subtree, phải reset cả `freq` và những ô countOfFrequency đã dùng, hoặc có cơ chế timestamp để đặt lại trạng thái hiệu quả; không được chỉ reset freq rồi quên mảng phụ.
+When the sack holds `subtree(u)`, read `countOfFrequency[k]`. When clearing a subtree, reset both `freq` and the touched `countOfFrequency` entries, or use a timestamp/version trick to reset efficiently; never reset `freq` while forgetting the auxiliary array.
 
-### 14.8. Khi bài yêu cầu tổng màu có tần suất lớn nhất nhưng nhãn rất lớn
+### 14.8. When Mode Sums Have Huge Labels
 
-Mã dùng nhãn gốc kiểu int và modeSum kiểu long. Số màu phân biệt tối đa n, và tổng của các giá trị int khác nhau nằm trong miền long trong những giới hạn kích thước mảng Java thực tế; dùng `Math.addExact` còn cho khả năng phát hiện lỗi nếu thay đổi mô hình dữ liệu.
+The code uses `int` original labels and `long` `modeSum`. There are at most n distinct colors, and the sum of distinct `int` values fits in `long` for practical Java array sizes; `Math.addExact` also catches overflows if the data model changes.
 
-Nếu nhãn màu được lưu trực tiếp bằng long cực lớn, tổng của nhiều mode có thể vượt long; khi đó chuyển modeSum sang BigInteger hoặc một cách cộng có kiểm tra đúng phạm vi.
+If color labels themselves are huge `long`s, the sum of multiple modes could overflow `long`; switch `modeSum` to `BigInteger` or validate ranges appropriately.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Không chọn gốc trước khi định nghĩa cây con.** Cây vô hướng không có khái niệm con/cha cố định cho tới khi chọn root.
-2. **Chọn heavy child bằng depth hoặc giá trị màu.** Heavy được chọn theo **size cây con**.
-3. **Cho size của lá bằng 0** trong khi size phải tính cả chính đỉnh, khiến chọn heavy sai.
-4. **Chỉ tính size một lần ở cha trước khi có size các con.** Phải dùng postorder hoặc reverse preorder.
-5. **Xử lý heavy child trước rồi xử lý light child có clear.** Clear của light có thể xóa dữ liệu heavy đã giữ.
-6. **Dùng keep=false ở heavy child.** Không tái sử dụng được sack lớn và có thể tăng độ phức tạp.
-7. **Dùng keep=true ở mọi light child.** Nhiều nhánh tồn tại cùng lúc trong sack trước khi gộp, gây đếm lẫn và phá bất biến.
-8. **Quên thêm lại các light subtrees sau khi giữ heavy.** Đáp án của cha sẽ thiếu màu từ nhánh nhỏ.
-9. **Quên thêm màu của chính u.** Thiếu một đỉnh trong mọi subtree answer.
-10. **Quên clear khi keep=false.** Dữ liệu nhánh trước tràn sang nhánh kế tiếp.
-11. **Xóa từng màu nhưng không cập nhật maxFrequency/modeSum.** Nếu cần xóa lẻ, phải duy trì thống kê đầy đủ; mã này chỉ clear nguyên sack.
-12. **Clear bằng cách đặt freq về 0 trong khi sack chứa đỉnh ngoài subtree(u).** Có thể xóa luôn số lần xuất hiện màu đó ở nhánh khác.
-13. **Clear tất cả K màu ở mỗi light subtree mà không tính chi phí.** Có thể làm mất cận O(n log n) khi K lớn; quét đúng đoạn Euler subtree.
-14. **Dùng BFS order thay DFS preorder để lấy đoạn [tin,tin+size).** Các đỉnh cây con có thể bị xen kẽ, dẫn tới thêm/xóa nhầm.
-15. **Quên cận phải là loại trừ.** Đoạn đúng là [tin,tout), với tout=tin+size; truy cập đến tout sẽ lấn sang nhánh khác.
-16. **Thêm lại cả heavy subtree ở phase gộp.** Đếm màu trong nhánh lớn **hai lần**.
-17. **Cộng số distinct của từng con thay vì gộp tần suất.** Một màu xuất hiện ở nhiều nhánh sẽ bị đếm trùng.
-18. **Cộng maxFrequency của các con.** Các mode có thể khác màu nên không thể cộng trực tiếp.
-19. **Cộng modeSum của các con.** Tần suất ở cha cần được cộng giữa nhánh trước khi xác định màu đứng đầu.
-20. **Nhầm modeSum là tổng màu của tất cả đỉnh có màu thắng.** ModeSum cộng **mỗi nhãn mode đúng một lần**.
-21. **Quên trường hợp nhiều màu hòa tần suất cao nhất.** Phải cộng toàn bộ nhãn cùng max.
-22. **Dùng id màu nén thay cho giá trị gốc trong modeSum.** Trả kết quả sai khi nhãn gốc không phải [0..K−1].
-23. **Dùng màu 0 hoặc −1 làm sentinel “không có màu”.** Đây có thể là giá trị input hoàn toàn hợp lệ.
-24. **Cho rằng modeSum=0 nghĩa là không có màu.** Các màu âm/dương có thể triệt tiêu nhau; màu 0 đơn lẻ cũng tạo tổng 0.
-25. **Không kiểm tra cạnh trùng, self-loop, chu trình và liên thông.** DSU-on-tree yêu cầu cấu trúc là cây.
-26. **Coi n−1 cạnh là chứng minh đủ để gọi input là cây.** Có thể có chu trình ở một thành phần và đỉnh cô lập.
-27. **Quên đếm root trong preorder/size.** Mọi cây con, nhất là cây con gốc, phải tính chính u.
-28. **Sắp adjacency mà không đảo chiều khi push stack LIFO.** Có thể ra preorder khác mong đợi; đáp án thống kê vẫn đúng nhưng test output không khớp.
-29. **Tưởng đổi heavy tie-break làm đổi đáp án.** Chỉ thứ tự/thao tác đổi; đáp án phụ thuộc tập đỉnh chứ không phụ thuộc con heavy được chọn.
-30. **Đồng nhất DSU-on-tree với Union-Find DSU.** Sack không quản lý các thành phần kết nối bằng find/union.
-31. **Đồng nhất sack với heavy-light decomposition.** Hai kỹ thuật dùng light-edge bound nhưng truy vấn mục tiêu và cách dùng khác nhau.
-32. **Tuyên bố O(n log n) khi ADD dùng một cấu trúc O(log n) mà không nhân chi phí.** Khi ấy thường thành O(n log² n).
-33. **Dùng đệ quy trên cây dây lớn và bỏ qua StackOverflowError.** Có thể dùng stack frame tường minh.
-34. **Tạo một HashMap mới rồi duyệt toàn bộ subtree cho mọi u.** Trường hợp dây sẽ bị O(n²).
-35. **Dùng nén màu mà không bảo toàn ánh xạ nhãn gốc.** Không thể khôi phục modeSum chính xác.
-36. **Chỉ kiểm thử trên cây cân bằng, bỏ qua cây dây và cây sao.** Đây là những input phát hiện rõ lỗi hiệu năng và thứ tự clear.
-37. **Không đối chiếu với oracle trên cây nhỏ.** Lỗi giữ/xóa thường chỉ lộ ở nhánh có nhiều màu trùng giữa các con.
-38. **Giả định sack tĩnh hỗ trợ cập nhật màu trực tuyến.** Với các cập nhật xen kẽ truy vấn cần giải pháp khác.
-39. **Dùng thuật toán cho truy vấn đường đi bất kỳ mà không biến đổi bài toán.** Sack ở đây trả kết quả trên subtree, không trực tiếp trên path u–v.
-40. **Không phân biệt tiền xử lý với thời gian mỗi truy vấn.** Bài này tính trước mọi đáp án trong O(n log n), sau đó lấy kết quả của từng u bằng O(1) từ mảng.
+1. **Not picking a root before defining subtrees.** Undirected trees have no fixed parent/child notion until rooted.
+2. **Picking heavy child by depth or color value.** Heavy is selected by **subtree size**.
+3. **Setting leaf `size=0`** when size must include the vertex itself, corrupting heavy selection.
+4. **Computing `size` at a parent before children's sizes are ready.** Must use postorder or reverse preorder.
+5. **Processing the heavy child first and then a light child that clears.** The light child's clear wipes the kept heavy data.
+6. **Passing `keep=false` to the heavy child.** Fails to reuse the large sack and can degrade complexity.
+7. **Passing `keep=true` to all light children.** Multiple branches coexist in the sack before merging, polluting counts and breaking the invariant.
+8. **Forgetting to re-add light subtrees after keeping the heavy child.** Parent answers miss colors from small branches.
+9. **Forgetting to add u's own color.** Leaves every subtree answer missing one vertex.
+10. **Forgetting to clear when `keep=false`.** Previous branch data leaks into the next branch.
+11. **Deleting colors individually without updating `maxFrequency/modeSum`.** Individual deletions require full maintenance; this algorithm only wipes whole sacks.
+12. **Clearing by setting `freq` to 0 while the sack still contains vertices outside `subtree(u)`.** Wipes occurrences of that color in other branches.
+13. **Clearing all K colors on every light subtree without accounting for cost.** Destroys O(n log n) when K is large; scan only the subtree's Euler interval.
+14. **Using BFS order instead of DFS preorder for `[tin,tin+size)`.** Subtree vertices can be interleaved, adding/clearing wrong nodes.
+15. **Forgetting the right bound is exclusive.** The interval is `[tin,tout)` with `tout=tin+size`; reaching `tout` bleeds into another branch.
+16. **Re-adding the heavy subtree during the merge phase.** Double-counts every vertex in the heavy branch.
+17. **Summing `distinct` counts of children instead of merging frequencies.** Colors appearing in multiple branches are counted multiple times.
+18. **Summing `maxFrequency` of children.** Modes in different branches can be different colors and cannot be summed directly.
+19. **Summing `modeSum` of children.** Frequencies at the parent must be summed across branches before picking winners.
+20. **Confusing `modeSum` with the color sum of all vertices having a winning color.** `modeSum` adds **each mode label once**.
+21. **Forgetting ties for highest frequency.** Must sum all labels achieving max.
+22. **Summing compressed color IDs instead of original values in `modeSum`.** Wrong whenever original labels are not `0..K−1`.
+23. **Using color 0 or `−1` as a “no color” sentinel.** Those can be valid input labels.
+24. **Assuming `modeSum=0` means no colors.** Negative and positive colors can cancel; a single color 0 also sums to 0.
+25. **Not checking duplicate edges, self-loops, cycles, and connectivity.** DSU-on-tree requires a tree.
+26. **Treating `n−1` edges as sufficient proof of a tree.** A graph can have a cycle in one component and an isolated vertex.
+27. **Forgetting to count the root in `preorder/size`.** Every subtree, especially the root's, must include u itself.
+28. **Sorting adjacency lists without reversing when pushing to a LIFO stack.** Produces a different preorder; statistics stay valid, yet test output mismatches.
+29. **Thinking changing heavy tie-breaking alters answers.** Only traversal order and work change; answers depend on vertex sets, not which tied child is heavy.
+30. **Equating DSU-on-tree with Union-Find DSU.** Sack does not maintain partition components via `find/union`.
+31. **Equating sack with heavy-light decomposition.** Both use the light-edge bound, yet target different queries and operations.
+32. **Claiming O(n log n) when `ADD` uses an O(log n) structure without multiplying.** Total typically becomes O(n log² n).
+33. **Using recursion on large path trees and ignoring `StackOverflowError`.** Use explicit stack frames.
+34. **Allocating a new `HashMap` and scanning the whole subtree for every u.** Path trees degrade to O(n²).
+35. **Compressing colors without keeping the reverse mapping to original labels.** Cannot recover exact `modeSum`.
+36. **Testing only balanced trees, skipping path trees and star trees.** Those expose performance and clear-order bugs immediately.
+37. **Not cross-checking against an oracle on small trees.** Keep/clear bugs often show up only when colors repeat across branches.
+38. **Assuming static sack handles online color updates.** Interleaved updates and queries need a different approach.
+39. **Using this algorithm for arbitrary path queries without reformulating.** Sack here answers subtrees, not `path(u,v)` directly.
+40. **Confusing preprocessing time with per-query time.** This algorithm precomputes all answers in O(n log n), after which reading any u's answer from the array takes O(1).
 
-## 16. Bài tập tự luyện có đáp án
+## 16. Practice Exercises with Answers
 
-**Bài 1.** Cho định nghĩa của subtree(u) trong một cây vô hướng đã chọn gốc.
+**Exercise 1.** Give the definition of `subtree(u)` in a rooted undirected tree.
 
-**Đáp án:** Gồm u và tất cả hậu duệ của u khi các cạnh được định hướng từ gốc ra ngoài. Một đỉnh khác gốc có thể thuộc subtree(u) dưới gốc này nhưng không thuộc dưới gốc khác.
+**Answer:** `u` and all descendants of `u` when edges are oriented outward from the root. A non-root vertex may lie in `subtree(u)` under one root and not under another.
 
-**Bài 2.** Tại sao `size[u]=1+Σsize[child]`?
+**Exercise 2.** Why does `size[u]=1+Σsize[child]`?
 
-**Đáp án:** Cây con của u gồm chính u và các cây con của những con trực tiếp, chúng không giao nhau. Số đỉnh bằng 1 cộng kích thước từng con.
+**Answer:** The subtree of u consists of u itself plus the subtrees of its direct children, which are disjoint. Vertex count equals 1 plus the sum of child sizes.
 
-**Bài 3.** Với cây chín đỉnh ở phần 1, size[0], size[1], size[2], size[5] là bao nhiêu?
+**Exercise 3.** For the nine-vertex tree in Section 1, what are `size[0]`, `size[1]`, `size[2]`, and `size[5]`?
 
-**Đáp án:** 9,3,5,3.
+**Answer:** `9,3,5,3`.
 
-**Bài 4.** Với cùng cây, heavy[0] và heavy[2] là đỉnh nào?
+**Exercise 4.** On the same tree, which vertices are `heavy[0]` and `heavy[2]`?
 
-**Đáp án:** heavy[0]=2 (size=5 lớn hơn size[1]=3); heavy[2]=5 (size=3 lớn hơn size[6]=1).
+**Answer:** `heavy[0]=2` (`size=5` beats `size[1]=3`); `heavy[2]=5` (`size=3` beats `size[6]=1`).
 
-**Bài 5.** Nếu hai con có size bằng nhau, chọn con nào làm heavy?
+**Exercise 5.** If two children tie in size, which one should be heavy?
 
-**Đáp án:** Có thể chọn một trong hai; mã mẫu chọn id nhỏ hơn để kết quả xác định. **Chỉ một** con được heavy tại mỗi đỉnh, con còn lại vẫn là light.
+**Answer:** Either can be chosen; the sample code picks the smaller ID for determinism. **Only one** child is heavy at each vertex; the other remains light.
 
-**Bài 6.** Với màu [2,1,2,1,3,2,3,3,2], distinct của toàn bộ cây là bao nhiêu?
+**Exercise 6.** With colors `[2,1,2,1,3,2,3,3,2]`, what is `distinct` for the entire tree?
 
-**Đáp án:** **3** màu phân biệt {1,2,3}.
+**Answer:** **3** distinct colors `{1,2,3}`.
 
-**Bài 7.** Tần suất lớn nhất của một màu trên toàn cây chín đỉnh là bao nhiêu, và modeSum bằng bao nhiêu?
+**Exercise 7.** What is the maximum color frequency in the nine-vertex tree, and what is `modeSum`?
 
-**Đáp án:** Màu 2 xuất hiện 4 lần, nên maxFrequency=4, modeSum=2.
+**Answer:** Color 2 appears 4 times, so `maxFrequency=4`, `modeSum=2`.
 
-**Bài 8.** Vì sao không thể tính distinct[u] bằng 1+Σdistinct[child]?
+**Exercise 8.** Why can't `distinct[u]` be computed as `1+Σdistinct[child]`?
 
-**Đáp án:** Cùng một màu có thể xuất hiện ở nhiều cây con, nên tổng các distinct đếm trùng màu. Phải hợp nhất **tập/tần suất màu**.
+**Answer:** The same color can appear in multiple subtrees, so summing distinct counts double-counts shared colors. You must merge **color sets/frequencies**.
 
-**Bài 9.** Nếu hiện có màu 2 hai lần và màu 3 một lần, thêm màu 3 rồi thêm màu 2 thì modeSum thay đổi ra sao?
+**Exercise 9.** If color 2 currently appears twice and color 3 once, how does `modeSum` change after adding color 3 and then color 2?
 
-**Đáp án:** Ban đầu 2; thêm màu 3 tạo hòa hai màu, modeSum=2+3=5; thêm màu 2 tạo max=3 riêng màu 2, modeSum=2.
+**Answer:** Initially 2; adding color 3 creates a tie, `modeSum=2+3=5`; adding color 2 makes color 2 uniquely max at 3, `modeSum=2`.
 
-**Bài 10.** Khi solve một light child với keep=false, có được bỏ qua việc ghi đáp án của các đỉnh trong nhánh không?
+**Exercise 10.** When solving a light child with `keep=false`, can we skip recording answers for vertices inside that branch?
 
-**Đáp án:** Không. Vẫn ghi mọi đáp án trước khi clear; keep=false chỉ quyết định **cấu trúc dữ liệu tạm có được giữ lại hay không**.
+**Answer:** No. Always record all answers before clearing; `keep=false` only controls **whether temporary data is retained afterward**.
 
-**Bài 11.** Tại sao phải xử lý light children trước heavy child?
+**Exercise 11.** Why must light children be processed before the heavy child?
 
-**Đáp án:** Vì các light children sẽ clear dữ liệu. Nếu đã giữ heavy trước, một light child chạy và clear cấu trúc chung có thể xóa dữ liệu heavy; xử lý light trước bảo đảm cấu trúc rỗng khi gọi heavy.
+**Answer:** Because light children clear the working data. Running a clearing light child after keeping the heavy child would erase the heavy data; running light children first guarantees the structure is empty when calling the heavy child.
 
-**Bài 12.** Với preorder=[0,1,3,4,2,5,7,8,6], tin[2]=4 và size[2]=5, các đỉnh subtree(2) theo preorder?
+**Exercise 12.** Given `preorder=[0,1,3,4,2,5,7,8,6]`, `tin[2]=4`, and `size[2]=5`, what are the vertices of `subtree(2)` in preorder?
 
-**Đáp án:** Đoạn [4,9) là **[2,5,7,8,6]**.
+**Answer:** Slice `[4,9)`, which is **`[2,5,7,8,6]`**.
 
-**Bài 13.** Tại sao không được dùng BFS order để lấy đoạn subtree tương ứng [tin,tin+size)?
+**Exercise 13.** Why can't BFS order be used for `[tin,tin+size)` subtree intervals?
 
-**Đáp án:** BFS theo tầng có thể xen các đỉnh thuộc nhánh khác vào giữa hậu duệ của một đỉnh, nên subtree không nhất thiết là đoạn liên tiếp trong BFS order.
+**Answer:** Level-order BFS can interleave vertices from other branches between descendants of a vertex, so a subtree need not form a contiguous range in BFS order.
 
-**Bài 14.** Chứng minh mỗi cạnh nhẹ v của u có `size[v] < size[u]/2`.
+**Exercise 14.** Prove every light child v of u satisfies `size[v] < size[u]/2`.
 
-**Đáp án:** Gọi h là con heavy. Vì size[h]≥size[v] và size[u]≥1+size[h]+size[v], suy ra size[u]≥1+2size[v], nên size[v]<(size[u])/2.
+**Answer:** Let h be the heavy child. Since `size[h]≥size[v]` and `size[u]≥1+size[h]+size[v]`, we get `size[u]≥1+2size[v]`, hence `size[v]<(size[u])/2`.
 
-**Bài 15.** Vì sao một đường gốc→đỉnh có tối đa O(log n) light edges?
+**Exercise 15.** Why does any root→vertex path contain at most O(log n) light edges?
 
-**Đáp án:** Mỗi lần đi qua light edge, size cây con giảm hơn một nửa; sau k lần còn dưới n/2ᵏ nhưng phải ít nhất 1, nên k=O(log n).
+**Answer:** Each light edge shrinks subtree size by more than half; after k light edges, size is under `n/2ᵏ` yet at least 1, so `k=O(log n)`.
 
-**Bài 16.** Tại sao tổng số lần thêm lại màu của một đỉnh bất kỳ chỉ O(log n)?
+**Exercise 16.** Why is each vertex's color re-added at most O(log n) times in total?
 
-**Đáp án:** Đỉnh ấy chỉ bị thêm lại khi thuộc light subtree của một tổ tiên; số light edges trên đường gốc→đỉnh chỉ O(log n).
+**Answer:** A vertex is only re-added when it lies inside a light subtree of an ancestor; there are only O(log n) light edges along the root→vertex path.
 
-**Bài 17.** Nếu mọi lần thêm màu O(1) và clear nguyên subtree theo Euler, độ phức tạp DSU-on-tree bao nhiêu?
+**Exercise 17.** If each color addition is O(1) and whole subtrees clear along Euler ranges, what is DSU-on-tree complexity?
 
-**Đáp án:** O(n log n) thao tác add/clear và O(n) bộ nhớ sau tiền xử lý. Nén màu/sắp adjacency cũng không vượt O(n log n) thời gian.
+**Answer:** O(n log n) add/clear work and O(n) space after preprocessing. Color compression and adjacency sorting also stay within O(n log n) time.
 
-**Bài 18.** Nếu mỗi lần add cần một cập nhật segment tree O(log n), thời gian thường tăng đến mức nào?
+**Exercise 18.** If each addition requires an O(log n) segment tree update, what does total time typically become?
 
-**Đáp án:** O(n log² n) trong cận trên điển hình vì mỗi đỉnh được thêm O(log n) lần và mỗi add tốn O(log n).
+**Answer:** O(n log² n) typical upper bound, because each vertex is added O(log n) times at O(log n) per add.
 
-**Bài 19.** Nếu mọi đỉnh cùng màu 7 và subtree(u) có 10 đỉnh, ba đáp án là gì?
+**Exercise 19.** If all vertices share color 7 and `subtree(u)` has 10 vertices, what are the three answers?
 
-**Đáp án:** distinct=1, maxFrequency=10, modeSum=7; không phải 70.
+**Answer:** `distinct=1`, `maxFrequency=10`, `modeSum=7`; not 70.
 
-**Bài 20.** Nếu các màu trong subtree là −1,5,−1,5, modeSum bằng bao nhiêu?
+**Exercise 20.** If the colors in a subtree are `−1,5,−1,5`, what is `modeSum`?
 
-**Đáp án:** Cả −1 và 5 đều đạt maxFrequency=2, nên modeSum=−1+5=**4**.
+**Answer:** Both `−1` and `5` reach `maxFrequency=2`, so `modeSum=−1+5=4`.
 
-**Bài 21.** Nếu một cây con chỉ có một đỉnh màu 0, modeSum=0 có nghĩa dữ liệu rỗng không?
+**Exercise 21.** If a subtree contains a single vertex of color 0, does `modeSum=0` mean empty data?
 
-**Đáp án:** Không. distinct=1, maxFrequency=1 và modeSum=0 vì giá trị màu là 0.
+**Answer:** No. `distinct=1`, `maxFrequency=1`, and `modeSum=0` because the color value is 0.
 
-**Bài 22.** Đổi gốc từ 0 sang 2 trên cây chín đỉnh, subtree(0) có còn chứa toàn bộ cây không?
+**Exercise 22.** Reroot the nine-vertex tree from 0 to 2; does `subtree(0)` still contain the entire tree?
 
-**Đáp án:** Không. Dưới gốc 2, subtree(0) gồm {0,1,3,4}, có 4 đỉnh. Phải tính lại size, heavy và đáp án theo gốc mới.
+**Answer:** No. Under root 2, `subtree(0)` is `{0,1,3,4}`, size 4. You must recompute `size`, `heavy`, and answers for the new root.
 
-**Bài 23.** DSU-on-tree có giống Union-Find DSU không?
+**Exercise 23.** Is DSU-on-tree the same as Union-Find DSU?
 
-**Đáp án:** Không. Sack dùng việc giữ bộ đếm của nhánh lớn và thêm lại nhánh nhỏ trên cây đã có gốc; Union-Find dùng find/union để quản lý các thành phần của một phân hoạch.
+**Answer:** No. Sack retains the heavy branch's counters and re-adds light branches on a rooted tree; Union-Find manages partition components with `find/union`.
 
-**Bài 24.** Đề yêu cầu truy vấn tổng các giá trị nút trong subtree và cập nhật một giá trị nút nhiều lần. Có nhất thiết dùng sack không?
+**Exercise 24.** A problem asks for the sum of node values in subtrees alongside point updates to node values. Must you use sack?
 
-**Đáp án:** Không. Nếu chỉ là tổng, dùng DFS preorder để flatten subtree thành đoạn, rồi Fenwick tree hoặc segment tree để cập nhật điểm và lấy tổng đoạn, thường phù hợp hơn.
+**Answer:** No. For simple sums, flattening subtrees with DFS preorder and using a Fenwick or segment tree for point updates and range sums is generally better suited.
 
-**Bài 25.** Với cây sao n=5 gốc ở tâm, các lá đều có size=1. Nên chọn heavy nào?
+**Exercise 25.** In an `n=5` star rooted at its center, all leaves have `size=1`. Which leaf should be chosen heavy?
 
-**Đáp án:** Bất kỳ một lá; mã chọn lá có id nhỏ nhất. Các lá còn lại light, tổng chi phí thêm/xóa vẫn tuyến tính trong ví dụ này.
+**Answer:** Any leaf; the code picks the smallest-ID leaf. The rest are light, and total add/clear cost remains linear in this example.
 
-**Bài 26.** Vì sao clear bằng cách gán freq của các màu trong subtree về 0 là an toàn trong mã mẫu?
+**Exercise 26.** Why is clearing by zeroing `freq` for colors in the subtree safe in the sample code?
 
-**Đáp án:** Vì ngay trước clear, bất biến bảo đảm sack chứa **chính xác** subtree ấy và không chứa đỉnh ngoài. Sau khi gán tất cả các màu có trong subtree về 0 và reset thống kê, sack rỗng; không có truy vấn giữa chừng.
+**Answer:** Because right before clearing, the invariant guarantees the sack holds **exactly** that subtree and no outside vertices. Zeroing all colors in that subtree and resetting stats leaves the sack empty, with no mid-clear queries.
 
-**Bài 27.** Nếu muốn đếm số màu xuất hiện đúng k lần trên mỗi subtree, cần bổ sung gì?
+**Exercise 27.** To count colors appearing **exactly k times** per subtree, what must be added?
 
-**Đáp án:** Dùng cấu trúc countOfFrequency hoặc tương đương, cập nhật khi freq màu thay đổi; khi clear phải reset các trạng thái phụ. Không thể chỉ đọc maxFrequency để suy ra số màu có tần suất k.
+**Answer:** Maintain `countOfFrequency` (or equivalent), updating as `freq` changes; when clearing, also reset touched auxiliary entries. You cannot deduce the count for frequency k from `maxFrequency` alone.
 
-**Bài 28.** Nếu n=0, chương trình yêu cầu root bằng bao nhiêu?
+**Exercise 28.** For `n=0`, what root does the program require?
 
-**Đáp án:** Theo quy ước của API minh họa, root=−1, edges và colors rỗng, trả toàn bộ mảng kết quả rỗng.
+**Answer:** By the demo API convention, `root=−1`, empty `edges` and `colors`, returning empty arrays.
 
-## 17. Ghi nhớ nhanh
+## 17. Quick Reference
 
-| Nội dung | Công thức / Quy tắc |
+| Topic | Formula / Rule |
 | --- | --- |
-| Kích thước cây con | `size[u] = 1 + Σsize[child]` |
-| Heavy child | Con có size lớn nhất, hòa thì chọn một con |
-| Light child | Mọi con khác heavy |
-| Tiền xử lý preorder | Cha trước con, duyệt trọn một nhánh trước nhánh khác |
-| Đoạn cây con u | `[tin[u], tin[u]+size[u])` |
-| Light children | `SOLVE(v,false)` trước |
-| Heavy child | `SOLVE(heavy[u],true)` sau |
-| Gộp tại u | Thêm lại **chỉ các light subtrees**, rồi thêm u |
-| Ghi đáp án | Khi sack chứa chính xác subtree(u) |
-| keep=false | Clear toàn bộ sack sau khi ghi đáp án |
-| Đếm distinct | Tăng khi freq màu chuyển 0→1 |
-| Tăng max | Nếu freq mới lớn hơn max cũ, đặt modeSum=màu đó |
-| Hòa max | Nếu freq mới bằng max cũ, cộng màu gốc vào modeSum |
-| Giữ dữ liệu an toàn | Không clear dữ liệu heavy sau khi đã giữ |
-| Số light edges trên đường gốc→đỉnh | O(log n) |
-| Tổng số lần thêm/xóa đỉnh | O(n log n) |
-| Thời gian với freq[] O(1) | **O(n log n)** |
-| Bộ nhớ | **O(n)** |
-| Hỗ trợ cập nhật màu online? | Không trực tiếp với bản sack tĩnh này |
-| Có giải trực tiếp path(u,v) không? | Không; đây là thuật toán subtree |
+| Subtree size | `size[u] = 1 + Σsize[child]` |
+| Heavy child | Child with maximum `size`, break ties consistently |
+| Light child | Any child other than heavy |
+| Preorder preprocessing | Parent before child, finish each branch before siblings |
+| Subtree interval of u | `[tin[u], tin[u]+size[u])` |
+| Light children | `SOLVE(v,false)` first |
+| Heavy child | `SOLVE(heavy[u],true)` afterward |
+| Merge at u | Re-add **only light subtrees**, then add u |
+| Record answers | When sack holds exactly `subtree(u)` |
+| `keep=false` | Clear entire sack after recording answers |
+| Counting `distinct` | Increment when color `freq` goes `0→1` |
+| New `max` | If new `freq` exceeds old `max`, set `modeSum` = that color |
+| Tied `max` | If new `freq` equals old `max`, add original color to `modeSum` |
+| Keeping data safely | Never clear heavy data after keeping it |
+| Light edges on root→vertex path | O(log n) |
+| Total vertex additions/clears | O(n log n) |
+| Time with O(1) `freq[]` | **O(n log n)** |
+| Space | **O(n)** |
+| Online color updates supported? | Not directly in this static sack version |
+| Solves `path(u,v)` directly? | No; this is a subtree algorithm |
 
-## Kết luận
+## Conclusion
 
-**Gộp thông tin cây con và kỹ thuật giữ dữ liệu nhánh lớn** tận dụng một tính chất hình học rất mạnh của cây: mỗi đỉnh có thể chọn một **heavy child**, và mỗi lần đi qua **light edge** trên một đường gốc→đỉnh, kích thước cây con giảm hơn một nửa.
+**Merging subtree information and keeping the heavy child's data** exploits a strong structural property of trees: every vertex can select one **heavy child**, and every **light edge** crossed along a root-to-vertex path halves the subtree size.
 
-Nhờ đó, khi ta **giữ lại dữ liệu của nhánh lớn**, giải các nhánh nhỏ với keep=false rồi **thêm lại** các nhánh nhỏ, mỗi đỉnh chỉ được thêm/xóa O(log n) lần. Với thao tác thêm màu O(1), giải được thống kê tần suất cho **mọi cây con** trong tổng thời gian **O(n log n)** và bộ nhớ **O(n)**.
+Consequently, by **retaining the heavy branch's data**, solving light branches with `keep=false`, and then **re-adding** light branches, each vertex is added and cleared only O(log n) times. With O(1) color updates, frequency statistics for **all subtrees** are computed in **O(n log n)** total time and **O(n)** space.
 
-Hai điểm dễ sai nhất là **thứ tự light trước heavy** và **điều kiện clear chỉ khi sack đang chứa đúng cây con cần xóa**. Đoạn DFS preorder [tin,tout) giúp thêm/xóa toàn bộ cây con không cần duyệt lại adjacency phức tạp. Khi hiểu rõ bất biến giữ/xóa, có thể mở rộng cấu trúc sack để giải nhiều bài toán tần suất, số màu phân biệt hoặc mode trên cây một cách hiệu quả và có chứng minh.
+The two easiest mistakes are **breaking the light-before-heavy order** and **clearing when the sack does not hold solely the target subtree**. DFS preorder intervals `[tin,tout)` make adding and clearing whole subtrees clean without messy adjacency re-traversals. Once the keep/clear invariant is clear, the sack pattern extends naturally to many frequency, distinct-count, and mode problems on trees.

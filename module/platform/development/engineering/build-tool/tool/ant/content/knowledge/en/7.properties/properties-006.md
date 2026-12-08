@@ -1,19 +1,19 @@
-﻿# Phân biệt value và location khi khai báo đường dẫn
+﻿# Distinguishing `value` and `location` When Declaring Paths
 
-## Mục tiêu
+## Goal
 
-Trong Apache Ant, task `property` dùng để khai báo các property có thể tái sử dụng trong buildfile. Khi property chứa đường dẫn đến thư mục hoặc tệp, ta thường gặp hai thuộc tính là `value` và `location`.
+In Apache Ant, the `property` task is used to declare reusable properties in a buildfile. When a property holds a path to a directory or file, you commonly encounter two attributes: `value` and `location`.
 
-Cả hai đều có thể gán một chuỗi cho property, nhưng Ant diễn giải chúng theo cách khác nhau:
+Both can assign a string to a property, yet Ant interprets them differently:
 
-- **`value`** gán giá trị văn bản được cung cấp. Nếu chuỗi trông giống một đường dẫn tương đối, Ant vẫn giữ nó dưới dạng chuỗi tương đối.
-- **`location`** coi giá trị được cung cấp là một đường dẫn tệp. Đường dẫn tương đối được giải quyết dựa trên `basedir` của project, sau đó được chuẩn hóa thành đường dẫn tuyệt đối.
+- **`value`** assigns the provided text value literally. If the string looks like a relative path, Ant keeps it as a relative string.
+- **`location`** treats the provided value as a file path. Relative paths are resolved based on the project's `basedir`, then normalized into an absolute path.
 
-Chọn đúng thuộc tính giúp buildfile hoạt động ổn định khi chạy từ các thư mục làm việc khác nhau, đồng thời giúp người đọc biết property đang lưu một đoạn đường dẫn hay một vị trí cụ thể trên hệ thống tệp.
+Choosing the right attribute keeps the buildfile stable when run from different working directories, while also telling readers whether a property stores a path fragment or a specific filesystem location.
 
-## 1. Property trong Ant là gì?
+## 1. What is a property in Ant?
 
-Property là một cặp tên và giá trị. Sau khi khai báo, ta tham chiếu property bằng cú pháp `${property.name}`.
+A property is a name-and-value pair. Once declared, you reference a property using the `${property.name}` syntax.
 
 ~~~xml
 <project name="property-demo" default="show">
@@ -27,20 +27,20 @@ Property là một cặp tên và giá trị. Sau khi khai báo, ta tham chiếu
 </project>
 ~~~
 
-Trong ví dụ trên, `app.name` và `build.dir` là hai property. Task echo sử dụng các giá trị đó khi chạy target `show`.
+In the example above, `app.name` and `build.dir` are two properties. The `echo` task uses those values when running the `show` target.
 
-Property trong Ant thường có tính chất bất biến: sau khi một property đã được thiết lập, khai báo tiếp theo cùng tên không ghi đè giá trị ban đầu. Quy tắc này áp dụng cho cả property được khai báo bằng `value` và `location`.
+Properties in Ant are generally immutable: once a property has been set, a subsequent declaration with the same name does not overwrite the initial value. This rule applies to properties declared with both `value` and `location`.
 
 ~~~xml
 <property name="output.dir" value="out"/>
 <property name="output.dir" location="build/out"/>
 ~~~
 
-Sau hai khai báo trên, `output.dir` vẫn giữ giá trị từ khai báo đầu tiên là `out`. Khai báo thứ hai không chuyển property thành đường dẫn tuyệt đối. Vì vậy, khi thử nghiệm `value` và `location`, hãy dùng tên property khác nhau hoặc bảo đảm property chưa được thiết lập trước đó.
+After the two declarations above, `output.dir` keeps the value from the first declaration, `out`. The second declaration does not convert the property into an absolute path. Therefore, when experimenting with `value` and `location`, use different property names or ensure the property has not been set earlier.
 
-## 2. Thuộc tính value: gán chuỗi như đã cung cấp
+## 2. The `value` attribute: assigning a string as provided
 
-Thuộc tính `value` đặt giá trị văn bản cho property. Ant vẫn thực hiện property expansion đối với các tham chiếu `${...}` trong giá trị, nhưng không tự coi chuỗi đó là đường dẫn để chuyển thành tuyệt đối hoặc chuẩn hóa.
+The `value` attribute sets a text value for the property. Ant still performs property expansion on `${...}` references within the value, but it does not automatically treat the string as a path to absolutize or normalize.
 
 ~~~xml
 <project name="value-demo" default="show" basedir=".">
@@ -54,31 +54,31 @@ Thuộc tính `value` đặt giá trị văn bản cho property. Ant vẫn thự
 </project>
 ~~~
 
-Hai property trên lưu các chuỗi tương đối `src/main/java` và `build`. Chúng chưa được chuyển thành đường dẫn tuyệt đối ngay tại thời điểm khai báo property.
+The two properties above store the relative strings `src/main/java` and `build`. They are not converted into absolute paths at property declaration time.
 
-Điều đó hữu ích khi muốn giữ đường dẫn tương đối để tái sử dụng trong nhiều vị trí, hoặc khi task nhận giá trị và tự diễn giải đường dẫn theo ngữ cảnh của nó.
+This is useful when you want to keep relative paths to reuse in multiple places, or when a task receives the value and interprets the path in its own context.
 
-### 2.1. value không tự giải quyết dấu chấm và dấu chấm đôi
+### 2.1. `value` does not resolve dots and double dots
 
-Xét khai báo:
+Consider the declaration:
 
 ~~~xml
 <property name="source.path" value="src/../src/main/java"/>
 ~~~
 
-Property `source.path` giữ chuỗi `src/../src/main/java`. Ant không dùng thuộc tính `value` để tự loại bỏ phần `../` trong chuỗi này.
+The `source.path` property keeps the string `src/../src/main/java`. Ant does not use the `value` attribute to automatically strip out the `../` segment in this string.
 
-Nếu in property ra log, ta sẽ thấy giá trị văn bản đã khai báo, có thể kèm kết quả thay thế các property được tham chiếu:
+If you print the property to the log, you will see the declared text value, possibly with referenced properties substituted:
 
 ~~~xml
 <echo message="Source path: ${source.path}"/>
 ~~~
 
-Việc đường dẫn tương đối đó cuối cùng trỏ đến đâu còn phụ thuộc vào task sử dụng nó và quy tắc phân giải đường dẫn của task.
+Where that relative path ultimately points also depends on the task using it and that task's path resolution rules.
 
-### 2.2. value vẫn hỗ trợ property expansion
+### 2.2. `value` still supports property expansion
 
-Dùng `value` không có nghĩa là Ant giữ nguyên mọi ký tự trong thuộc tính. Các biểu thức property hợp lệ vẫn được thay thế.
+Using `value` does not mean Ant leaves every character in the attribute untouched. Valid property expressions are still substituted.
 
 ~~~xml
 <project name="value-expansion-demo" default="show" basedir=".">
@@ -92,13 +92,13 @@ Dùng `value` không có nghĩa là Ant giữ nguyên mọi ký tự trong thu�
 </project>
 ~~~
 
-Property `source.dir` nhận chuỗi `modules/sample/src` sau khi Ant thay `${module.dir}`. Kết quả vẫn là một chuỗi đường dẫn tương đối; việc ghép property không tự biến nó thành đường dẫn tuyệt đối.
+The `source.dir` property receives the string `modules/sample/src` after Ant substitutes `${module.dir}`. The result is still a relative path string; concatenating properties does not automatically turn it into an absolute path.
 
-Có thể dùng cách này khi cấu trúc build được thiết kế xoay quanh các đường dẫn tương đối, chẳng hạn thư mục nguồn, thư mục tài nguyên hoặc tên thư mục đầu ra được dùng bên trong project.
+You can use this approach when the build structure is designed around relative paths, such as source directories, resource directories, or output directory names used within the project.
 
-## 3. Thuộc tính location: khai báo vị trí tệp hoặc thư mục
+## 3. The `location` attribute: declaring a file or directory location
 
-Thuộc tính `location` cho Ant biết giá trị property biểu diễn một vị trí trên hệ thống tệp. Ant xử lý đường dẫn theo `basedir` của project và chuẩn hóa kết quả.
+The `location` attribute tells Ant that the property value represents a location on the filesystem. Ant resolves the path relative to the project's `basedir` and normalizes the result.
 
 ~~~xml
 <project name="location-demo" default="show" basedir=".">
@@ -113,13 +113,13 @@ Thuộc tính `location` cho Ant biết giá trị property biểu diễn một 
 </project>
 ~~~
 
-Nếu buildfile nằm trong thư mục `/work/sample` và project dùng thư mục đó làm `basedir`, property `source.dir` sẽ được chuyển thành đường dẫn tuyệt đối tương ứng với `/work/sample/src/main/java`. Trên Windows, kết quả sẽ theo dạng đường dẫn của hệ điều hành, ví dụ `C:\work\sample\src\main\java`.
+If the buildfile resides in `/work/sample` and the project uses that directory as `basedir`, the `source.dir` property is converted to the absolute path corresponding to `/work/sample/src/main/java`. On Windows, the result follows the operating system's path format, such as `C:\work\sample\src\main\java`.
 
-Ví dụ đường dẫn chỉ nhằm minh họa. Giá trị thực tế phụ thuộc vào vị trí project và hệ điều hành đang chạy Ant.
+Path examples are for illustration only. Actual values depend on the project location and the operating system running Ant.
 
-### 3.1. Đường dẫn tương đối được tính từ basedir
+### 3.1. Relative paths are resolved from `basedir`
 
-Khi `location` nhận một đường dẫn tương đối, Ant giải quyết nó dựa trên thư mục cơ sở của project.
+When `location` receives a relative path, Ant resolves it relative to the project's base directory.
 
 ~~~xml
 <project name="basedir-demo" default="show" basedir="project-root">
@@ -132,49 +132,49 @@ Khi `location` nhận một đường dẫn tương đối, Ant giải quyết n
 </project>
 ~~~
 
-Trong ví dụ này, `basedir="project-root"` là thư mục cơ sở được chỉ định tương đối với vị trí buildfile. Property `config.file` sau đó được giải quyết từ thư mục cơ sở của project, không phải đơn giản từ thư mục hiện tại của terminal tại thời điểm gọi Ant.
+In this example, `basedir="project-root"` is the base directory specified relative to the buildfile's location. The `config.file` property is then resolved from the project's base directory, not simply from the terminal's current directory at the time Ant was invoked.
 
-Nếu không chỉ định `basedir` trong phần tử project, Ant thông thường dùng thư mục chứa buildfile làm thư mục cơ sở. Thuộc tính `basedir` cũng có thể được đặt rõ ràng để buildfile có một gốc phân giải đường dẫn dễ dự đoán.
+If `basedir` is not specified on the `project` element, Ant normally uses the directory containing the buildfile as the base directory. The `basedir` attribute can also be set explicitly so the buildfile has a predictable path-resolution root.
 
-Điểm này rất quan trọng khi chạy buildfile từ một thư mục khác. Ví dụ, nếu gọi:
+This point is very important when running the buildfile from another directory. For example, if you invoke:
 
 ~~~text
 ant -f /work/sample/build.xml show
 ~~~
 
-thì đường dẫn tương đối trong `location` vẫn được tính theo `basedir` của project trong buildfile, thay vì mặc nhiên lấy thư mục hiện tại của terminal làm gốc.
+then relative paths in `location` are still resolved against the project's `basedir` in the buildfile, rather than implicitly using the terminal's current directory as the root.
 
-### 3.2. Đường dẫn có dấu chấm và dấu chấm đôi được chuẩn hóa
+### 3.2. Paths with dots and double dots are normalized
 
-Giả sử project có `basedir` là `/work/sample` và khai báo:
+Suppose a project has `basedir` as `/work/sample` and declares:
 
 ~~~xml
 <property name="source.dir" location="src/../src/main/./java"/>
 ~~~
 
-Ant giải quyết đường dẫn tương đối từ `basedir`, sau đó chuẩn hóa các thành phần như `.` và `..`. Kết quả minh họa là:
+Ant resolves the relative path from `basedir`, then normalizes segments such as `.` and `..`. The illustrative result is:
 
 ~~~text
 /work/sample/src/main/java
 ~~~
 
-Như vậy, `location` cung cấp một biểu diễn đường dẫn tuyệt đối đã chuẩn hóa, thuận tiện khi nhiều task cần dùng chung một vị trí.
+Thus, `location` provides a normalized absolute path representation, which is convenient when multiple tasks need to share the same location.
 
-Chuẩn hóa đường dẫn không đồng nghĩa với việc Ant tạo thư mục, tạo tệp hoặc xác nhận tệp chắc chắn tồn tại. `location` chỉ tính giá trị đường dẫn cho property. Nếu cần kiểm tra sự tồn tại, hãy dùng task hoặc điều kiện phù hợp như `available`.
+Normalizing a path does not mean Ant creates the directory, creates the file, or confirms the file actually exists. `location` only computes the path value for the property. If you need to check existence, use an appropriate task or condition such as `available`.
 
-### 3.3. Đường dẫn tuyệt đối được cung cấp trực tiếp
+### 3.3. Directly supplied absolute paths
 
-Nếu giá trị của `location` đã là đường dẫn tuyệt đối, Ant sử dụng vị trí đó và chuẩn hóa đường dẫn.
+If the value of `location` is already an absolute path, Ant uses that location and normalizes the path.
 
 ~~~xml
 <property name="external.config" location="/opt/app/config/app.properties"/>
 ~~~
 
-Đường dẫn này không được ghép thêm vào `basedir` như một đường dẫn tương đối. Trên Windows, có thể dùng đường dẫn tuyệt đối theo định dạng của hệ thống, chẳng hạn `C:/tools/app/config.properties`.
+This path is not appended to `basedir` like a relative path. On Windows, you can use an absolute path in the system's format, such as `C:/tools/app/config.properties`.
 
-### 3.4. location cũng hỗ trợ property expansion
+### 3.4. `location` also supports property expansion
 
-Có thể tham chiếu property đã khai báo trước trong thuộc tính `location`.
+You can reference previously declared properties inside the `location` attribute.
 
 ~~~xml
 <project name="nested-location-demo" default="show" basedir=".">
@@ -190,39 +190,39 @@ Có thể tham chiếu property đã khai báo trước trong thuộc tính `loc
 </project>
 ~~~
 
-Ant thay các tham chiếu property trước khi xử lý đường dẫn. Vì vậy, khai báo `generated.dir` sử dụng giá trị của `workspace.dir`, rồi `report.file` sử dụng giá trị của `generated.dir`.
+Ant substitutes property references before processing the path. Therefore, the `generated.dir` declaration uses the value of `workspace.dir`, and then `report.file` uses the value of `generated.dir`.
 
-Các property được tham chiếu cần được khai báo trước khi sử dụng. Nếu một property đã được thiết lập từ nơi khác, quy tắc bất biến của property vẫn áp dụng.
+Referenced properties must be declared before use. If a property was already set elsewhere, the property immutability rule still applies.
 
-## 4. So sánh trực tiếp value và location
+## 4. Direct comparison of `value` and `location`
 
-Bảng sau cho thấy sự khác nhau khi cùng một chuỗi đường dẫn được đưa vào hai thuộc tính.
+The following table shows the difference when the same path string is passed to the two attributes.
 
-Giả sử project có `basedir` là `/work/sample`:
+Suppose the project has `basedir` as `/work/sample`:
 
-| Khai báo | Giá trị property minh họa | Cách Ant diễn giải |
+| Declaration | Illustrative property value | How Ant interprets it |
 |---|---|---|
-| `value="src/main/java"` | `src/main/java` | Giữ chuỗi tương đối |
-| `location="src/main/java"` | `/work/sample/src/main/java` | Giải quyết từ basedir và chuẩn hóa |
-| `value="src/../lib"` | `src/../lib` | Giữ chuỗi như đã cung cấp |
-| `location="src/../lib"` | `/work/sample/lib` | Giải quyết và chuẩn hóa |
-| `value="/opt/app/config"` | `/opt/app/config` | Giữ chuỗi tuyệt đối như văn bản |
-| `location="/opt/app/config"` | `/opt/app/config` | Nhận diện vị trí tuyệt đối và chuẩn hóa |
+| `value="src/main/java"` | `src/main/java` | Keeps the relative string |
+| `location="src/main/java"` | `/work/sample/src/main/java` | Resolves from `basedir` and normalizes |
+| `value="src/../lib"` | `src/../lib` | Keeps the string as provided |
+| `location="src/../lib"` | `/work/sample/lib` | Resolves and normalizes |
+| `value="/opt/app/config"` | `/opt/app/config` | Keeps the absolute string as text |
+| `location="/opt/app/config"` | `/opt/app/config` | Recognizes an absolute location and normalizes |
 
-Điểm cần ghi nhớ:
+Key points to remember:
 
-- `value` tập trung vào **giá trị chuỗi**.
-- `location` tập trung vào **vị trí trên hệ thống tệp**.
-- Cả hai đều có thể thay thế tham chiếu property.
-- Chỉ `location` tự giải quyết đường dẫn tương đối theo `basedir` và chuẩn hóa nó.
+- `value` focuses on **string values**.
+- `location` focuses on **filesystem locations**.
+- Both can substitute property references.
+- Only `location` automatically resolves relative paths against `basedir` and normalizes them.
 
-## 5. Chọn thuộc tính nào khi khai báo đường dẫn?
+## 5. Which attribute should you choose when declaring a path?
 
-Hãy dựa vào ý nghĩa của property trong buildfile.
+Base your choice on the property's meaning in the buildfile.
 
-### 5.1. Dùng value khi cần giữ đường dẫn tương đối
+### 5.1. Use `value` when you need to keep a relative path
 
-Ví dụ, project muốn lưu tên các thư mục con và kết hợp chúng với nhau:
+For example, a project wants to store subdirectory names and combine them together:
 
 ~~~xml
 <project name="relative-paths" default="show" basedir=".">
@@ -240,18 +240,18 @@ Ví dụ, project muốn lưu tên các thư mục con và kết hợp chúng v�
 </project>
 ~~~
 
-Cách viết này giữ các property ở dạng tương đối, dễ đọc và dễ ghép thành các đường dẫn con. Task sử dụng property sẽ nhận chuỗi tương đối và diễn giải nó theo quy tắc của task đó.
+This style keeps properties in relative form, easy to read and easy to combine into subpath strings. The task using the property receives the relative string and interprets it according to that task's rules.
 
-Dùng `value` phù hợp khi:
+Using `value` is appropriate when:
 
-- Muốn lưu đường dẫn tương đối.
-- Muốn lưu một đoạn đường dẫn để ghép với thư mục khác.
-- Muốn giữ nguyên cách viết của chuỗi, kể cả các thành phần `.` hoặc `..`.
-- Property không thực sự đại diện cho một vị trí tệp, dù tên của nó có thể chứa hậu tố `.dir` hoặc `.file`.
+- You want to store a relative path.
+- You want to store a path segment to combine with another directory.
+- You want to preserve the exact spelling of the string, including `.` or `..` segments.
+- The property does not actually represent a file location, even if its name might have a `.dir` or `.file` suffix.
 
-### 5.2. Dùng location khi cần một đường dẫn tuyệt đối ổn định theo project
+### 5.2. Use `location` when you need a stable project-based absolute path
 
-Ví dụ, các task cần dùng chung thư mục đầu ra:
+For example, tasks need to share output directories:
 
 ~~~xml
 <project name="absolute-paths" default="show" basedir=".">
@@ -269,40 +269,40 @@ Ví dụ, các task cần dùng chung thư mục đầu ra:
 </project>
 ~~~
 
-Các property này biểu diễn vị trí cụ thể trong cây thư mục của project. Vì chúng được chuyển thành đường dẫn tuyệt đối, các task có thể nhận cùng một vị trí ngay cả khi build được gọi từ thư mục làm việc khác, miễn là cấu hình `basedir` của project không thay đổi.
+These properties represent specific locations within the project's directory tree. Because they are converted to absolute paths, tasks receive the same location even when the build is invoked from a different working directory, as long as the project's `basedir` configuration does not change.
 
-Dùng `location` phù hợp khi:
+Using `location` is appropriate when:
 
-- Property đại diện cho một tệp hoặc thư mục cụ thể.
-- Muốn đường dẫn tương đối được tính theo `basedir` của project.
-- Muốn loại bỏ các thành phần đường dẫn dư thừa như `.` và `..`.
-- Muốn truyền một đường dẫn tuyệt đối đã chuẩn hóa cho nhiều task.
+- The property represents a specific file or directory.
+- You want relative paths resolved against the project's `basedir`.
+- You want to eliminate redundant path segments such as `.` and `..`.
+- You want to pass a normalized absolute path to multiple tasks.
 
-## 6. Những nhầm lẫn thường gặp
+## 6. Common misconceptions
 
-### 6.1. Nghĩ rằng value tự biến đường dẫn tương đối thành tuyệt đối
+### 6.1. Thinking `value` automatically turns a relative path into an absolute one
 
 ~~~xml
 <property name="output.dir" value="build/output"/>
 ~~~
 
-Khai báo này chỉ lưu chuỗi `build/output`. Tên property có hậu tố `.dir` không làm Ant tự chuyển nó thành đường dẫn tuyệt đối.
+This declaration only stores the string `build/output`. Having a `.dir` suffix on the property name does not make Ant automatically convert it into an absolute path.
 
-Nếu cần một vị trí tuyệt đối theo project, hãy dùng:
+If you need an absolute project-based location, use:
 
 ~~~xml
 <property name="output.dir" location="build/output"/>
 ~~~
 
-### 6.2. Nghĩ rằng location kiểm tra tệp có tồn tại
+### 6.2. Thinking `location` checks whether the file exists
 
 ~~~xml
 <property name="report.file" location="build/reports/index.html"/>
 ~~~
 
-Property được gán đường dẫn đã giải quyết và chuẩn hóa. Việc khai báo không tự tạo thư mục `build/reports`, cũng không bảo đảm `index.html` đã tồn tại.
+The property is assigned the resolved and normalized path. The declaration neither creates the `build/reports` directory nor guarantees that `index.html` already exists.
 
-Nếu muốn kiểm tra sự tồn tại của tệp, có thể dùng task `available`:
+If you want to check whether a file exists, you can use the `available` task:
 
 ~~~xml
 <available file="${report.file}" property="report.exists"/>
@@ -312,61 +312,61 @@ Nếu muốn kiểm tra sự tồn tại của tệp, có thể dùng task `avai
 </target>
 ~~~
 
-Nếu tệp chưa tồn tại, property kiểm tra sẽ không được thiết lập. Cần xử lý trường hợp property đó chưa có trong logic build.
+If the file does not exist yet, the check property will not be set. You need to handle the case where that property is unset in your build logic.
 
-### 6.3. Nhầm basedir với thư mục hiện tại của terminal
+### 6.3. Confusing `basedir` with the terminal's current directory
 
-`basedir` là thư mục cơ sở của project Ant. Thư mục hiện tại của terminal là nơi lệnh Ant được gọi. Hai thư mục có thể trùng nhau, nhưng không bắt buộc.
+`basedir` is the base directory of the Ant project. The terminal's current directory is where the Ant command is invoked. The two directories may coincide, but they do not have to.
 
-Ví dụ, buildfile có thể nằm trong `/work/sample`, trong khi terminal đang ở `/tmp`:
+For example, a buildfile might live in `/work/sample`, while the terminal is in `/tmp`:
 
 ~~~text
 cd /tmp
 ant -f /work/sample/build.xml show
 ~~~
 
-Nếu project sử dụng thư mục chứa buildfile làm `basedir`, thì:
+If the project uses the directory containing the buildfile as `basedir`, then:
 
 ~~~xml
 <property name="config.dir" location="config"/>
 ~~~
 
-sẽ được giải quyết từ thư mục cơ sở của project, không phải từ `/tmp`.
+will be resolved from the project's base directory, not from `/tmp`.
 
-Đây là một lý do quan trọng để dùng `location` khi muốn diễn tả vị trí gắn với project.
+This is a major reason to use `location` when you want to express a location tied to the project.
 
-### 6.4. Nghĩ rằng ghép property bằng value sẽ tự chuẩn hóa
+### 6.4. Thinking concatenating properties with `value` auto-normalizes them
 
 ~~~xml
 <property name="root.dir" value="project/.."/>
 <property name="output.dir" value="${root.dir}/build"/>
 ~~~
 
-Property `output.dir` giữ chuỗi được ghép từ hai giá trị. Phần `..` vẫn còn trong chuỗi.
+The `output.dir` property holds the concatenated string from both values. The `..` segment remains in the string.
 
-Nếu muốn Ant xử lý chuỗi ghép đó như một vị trí tệp, có thể khai báo:
+If you want Ant to handle that combined string as a file location, you can declare:
 
 ~~~xml
 <property name="root.dir" location="project/.."/>
 <property name="output.dir" location="${root.dir}/build"/>
 ~~~
 
-Khi đó, mỗi property được xử lý theo ngữ nghĩa đường dẫn của `location`.
+Then each property is processed with `location` path semantics.
 
-### 6.5. Khai báo lại property với location để mong ghi đè value
+### 6.5. Redeclaring a property with `location` hoping to overwrite `value`
 
 ~~~xml
 <property name="logs.dir" value="logs"/>
 <property name="logs.dir" location="build/logs"/>
 ~~~
 
-Khai báo thứ hai không ghi đè khai báo đầu tiên. Ant property thông thường chỉ nhận giá trị lần đầu. Nếu muốn thử một cách khai báo khác, hãy đổi tên property hoặc loại bỏ nguyên nhân khiến property đã được thiết lập trước đó.
+The second declaration does not overwrite the first declaration. Standard Ant properties only accept the first value set. If you want to test a different declaration style, rename the property or remove whatever caused the property to be set earlier.
 
-### 6.6. Dùng location để ghép danh sách classpath
+### 6.6. Using `location` to assemble a classpath list
 
-`location` của task `property` dành cho một vị trí tệp hoặc thư mục. Nó không phải công cụ để ghép danh sách nhiều thư viện thành classpath.
+The `location` attribute of the `property` task is meant for a single file or directory location. It is not a tool for combining a list of multiple libraries into a classpath.
 
-Nếu cần quản lý classpath, hãy dùng kiểu dữ liệu `path` của Ant:
+If you need to manage a classpath, use Ant's `path` data type:
 
 ~~~xml
 <path id="compile.classpath">
@@ -376,20 +376,20 @@ Nếu cần quản lý classpath, hãy dùng kiểu dữ liệu `path` của Ant
 </path>
 ~~~
 
-Ở đây, `path` biểu diễn một tập hợp các phần tử đường dẫn. Mỗi `pathelement` có thể dùng thuộc tính `location` để chỉ một vị trí cụ thể. Đây là cơ chế phù hợp hơn khi cần thêm, ghép hoặc tái sử dụng nhiều mục classpath.
+Here, `path` represents a collection of path elements. Each `pathelement` can use the `location` attribute to point to a specific location. This is a more suitable mechanism when you need to add, combine, or reuse multiple classpath entries.
 
-## 7. Ví dụ tổng hợp: buildfile dùng cả value và location
+## 7. Combined example: a buildfile using both `value` and `location`
 
-Ví dụ sau cho thấy hai cách khai báo có thể cùng tồn tại trong một project. Property dạng tương đối được giữ bằng `value`, còn các vị trí đầu ra được chuẩn hóa bằng `location`.
+The following example shows how both declaration styles can coexist in one project. Relative-style properties are kept with `value`, while output locations are normalized with `location`.
 
 ~~~xml
 <project name="path-properties" default="show" basedir=".">
-    <!-- Các thành phần đường dẫn tương đối -->
+    <!-- Relative path components -->
     <property name="source.root" value="src"/>
     <property name="source.main" value="${source.root}/main/java"/>
     <property name="source.test" value="${source.root}/test/java"/>
 
-    <!-- Các vị trí cụ thể trong hệ thống tệp -->
+    <!-- Specific filesystem locations -->
     <property name="build.dir" location="build"/>
     <property name="classes.dir" location="${build.dir}/classes"/>
     <property name="test.classes.dir" location="${build.dir}/test-classes"/>
@@ -413,36 +413,36 @@ Ví dụ sau cho thấy hai cách khai báo có thể cùng tồn tại trong m�
 </project>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. `source.root`, `source.main` và `source.test` giữ các đoạn đường dẫn tương đối. Chúng hữu ích khi muốn mô tả cấu trúc nguồn theo dạng ngắn gọn.
-2. `build.dir` được khai báo bằng `location`, vì vậy Ant giải quyết nó theo `basedir` và chuẩn hóa thành đường dẫn tuyệt đối.
-3. `classes.dir`, `test.classes.dir` và `report.file` tiếp tục dựa trên property đã có. Mỗi giá trị được xử lý như một vị trí tệp.
-4. Target `prepare` dùng các vị trí đó để tạo thư mục. Việc tạo thư mục diễn ra bởi task `mkdir`, không phải bởi khai báo property.
+1. `source.root`, `source.main`, and `source.test` hold relative path segments. They are useful when you want to describe the source layout concisely.
+2. `build.dir` is declared with `location`, so Ant resolves it against `basedir` and normalizes it into an absolute path.
+3. `classes.dir`, `test.classes.dir`, and `report.file` build on the existing property. Each value is treated as a file location.
+4. The `prepare` target uses those locations to create directories. Directory creation is performed by the `mkdir` task, not by property declaration.
 
-Có thể gọi target từ một thư mục terminal khác mà các vị trí được tạo bởi `location` vẫn gắn với `basedir` của project.
+You can invoke the target from another terminal directory and the locations created by `location` remain anchored to the project's `basedir`.
 
-## 8. Bảng chọn nhanh
+## 8. Quick selection table
 
-| Nhu cầu | Nên dùng | Ví dụ |
+| Need | Should use | Example |
 |---|---|---|
-| Lưu đường dẫn tương đối | `value` | `value="src/main/java"` |
-| Lưu tên hoặc đoạn đường dẫn để ghép tiếp | `value` | `value="${source.root}/main"` |
-| Tạo vị trí tuyệt đối từ đường dẫn tương đối | `location` | `location="build/classes"` |
-| Chuẩn hóa đường dẫn có `.` hoặc `..` | `location` | `location="src/../build"` |
-| Dùng đường dẫn tuyệt đối đã có | `location` nếu muốn xử lý như vị trí tệp | `location="/opt/app/config"` |
-| Quản lý nhiều thư viện trong classpath | Kiểu dữ liệu `path` | `<path id="...">...</path>` |
+| Store a relative path | `value` | `value="src/main/java"` |
+| Store a name or path segment for further joining | `value` | `value="${source.root}/main"` |
+| Create an absolute location from a relative path | `location` | `location="build/classes"` |
+| Normalize a path containing `.` or `..` | `location` | `location="src/../build"` |
+| Use an already absolute path | `location` if you want it treated as a file location | `location="/opt/app/config"` |
+| Manage multiple libraries in a classpath | `path` data type | `<path id="...">...</path>` |
 
-## 9. Tự kiểm tra khi khai báo property chứa đường dẫn
+## 9. Self-check when declaring path properties
 
-Trước khi chọn `value` hoặc `location`, hãy tự hỏi:
+Before choosing `value` or `location`, ask yourself:
 
-1. Property này cần giữ một chuỗi tương đối hay đại diện cho một vị trí cụ thể trên hệ thống tệp?
-2. Nếu đường dẫn tương đối, nó cần được giải quyết từ `basedir` của project hay do task sử dụng tự xử lý?
-3. Có cần loại bỏ các thành phần `.` và `..` để tạo đường dẫn chuẩn hóa không?
-4. Property có tham chiếu property khác chưa được khai báo không?
-5. Tên property có thể đã được thiết lập ở một file hoặc target khác không?
-6. Có đang nhầm một vị trí đơn lẻ với danh sách nhiều phần tử classpath không?
-7. Có đang kỳ vọng việc khai báo property sẽ tự tạo hoặc kiểm tra tệp, thư mục không?
+1. Does this property need to keep a relative string or represent a specific filesystem location?
+2. If it is a relative path, should it be resolved from the project's `basedir` or handled by the task that uses it?
+3. Do `.` and `..` segments need to be eliminated to produce a normalized path?
+4. Does the property reference another property that has not yet been declared?
+5. Could the property name have already been set in another file or target?
+6. Are you confusing a single location with a list of multiple classpath elements?
+7. Are you expecting the property declaration to automatically create or verify the existence of files or directories?
 
-Nếu cần giữ nguyên đường dẫn tương đối, dùng `value`. Nếu cần một vị trí tệp được giải quyết theo `basedir` và chuẩn hóa, dùng `location`. Việc lựa chọn theo mục đích này làm cho property dễ hiểu và giúp buildfile ít phụ thuộc vào thư mục mà người dùng đang đứng khi gọi Ant.
+If you need to keep the relative path as-is, use `value`. If you need a file location resolved against `basedir` and normalized, use `location`. Choosing by intent makes properties easier to understand and makes the buildfile less dependent on the directory from which the user invokes Ant.

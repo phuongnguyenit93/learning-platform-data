@@ -1,177 +1,177 @@
-# Đo lường: Đọc xu hướng theo phiên bản và ghi rõ điều kiện so sánh
+# Measurement: Reading Trends Across Versions and Specifying Comparison Conditions
 
-## 1. Vì sao phải ghi điều kiện khi so sánh phiên bản?
+## 1. Why record conditions when comparing versions?
 
-Đo lường chất lượng qua nhiều phiên bản giúp nhóm nhận biết sản phẩm đang cải thiện, suy giảm hay giữ ổn định. Tuy nhiên, hai con số chỉ có ý nghĩa so sánh khi chúng được tạo ra trong những điều kiện đủ tương đồng hoặc khi khác biệt đã được ghi nhận và xử lý trong phân tích.
+Measuring quality across multiple versions helps teams recognize whether a product is improving, degrading, or holding steady. However, two numbers are only meaningfully comparable when they are produced under sufficiently similar conditions or when differences are recorded and accounted for in analysis.
 
-Ví dụ, tỷ lệ test pass tăng từ 94% lên 98% có thể trông như một cải thiện rõ rệt. Nhưng nếu phiên bản mới chạy ít test hơn, bỏ qua nhóm test chậm hoặc dùng môi trường ổn định hơn, mức tăng đó chưa chứng minh chất lượng sản phẩm tốt lên. Tương tự, p95 latency giảm từ 700 ms xuống 500 ms có thể do workload nhẹ hơn, cache đã warm-up hoặc cấu hình tài nguyên được tăng.
+For example, a test pass rate rising from 94% to 98% may look like a clear improvement. Yet if the new version runs fewer tests, skips slow test groups, or runs in a more stable environment, that increase does not prove product quality improved. Similarly, p95 latency dropping from 700 ms to 500 ms might stem from a lighter workload, warmed-up caches, or increased resource allocations.
 
-Trong **VALIDATION_TESTING_STRATEGY**, đọc xu hướng theo phiên bản cần kết hợp ba việc:
+Within **VALIDATION_TESTING_STRATEGY**, reading trends across versions requires combining three practices:
 
-- Xác định metric và cách tính nhất quán giữa các lần đo.
-- Ghi rõ điều kiện thực hiện để biết kết quả nào có thể so sánh trực tiếp.
-- Diễn giải xu hướng cùng cỡ mẫu, độ biến động, thay đổi phạm vi và giới hạn bằng chứng.
+- Defining metrics and calculation methods consistently across measurements.
+- Documenting execution conditions to know which results are directly comparable.
+- Interpreting trends alongside sample size, variance, scope changes, and evidence limits.
 
-Mục tiêu là tạo ra kết luận có thể kiểm chứng: phiên bản nào được so sánh, trong điều kiện nào, chỉ số thay đổi bao nhiêu, thay đổi đó có ý nghĩa gì và còn yếu tố nào có thể giải thích kết quả.
+The goal is producing verifiable conclusions: which versions are compared, under what conditions, how much the metric changed, what the change means, and what other factors could explain the result.
 
-## 2. Xác định đối tượng và đơn vị so sánh
+## 2. Identify targets and units of comparison
 
-### 2.1. Phiên bản cần được nhận diện chính xác
+### 2.1. Versions must be identified precisely
 
-Không nên chỉ ghi tên nhánh hoặc nhãn như *latest*, staging hay release candidate. Một kết quả đo nên liên kết với:
+Do not record only branch names or labels like *latest*, staging, or release candidate. A measurement result should link to:
 
-- Version hoặc release identifier.
-- Build number và commit SHA.
-- Artifact/image/package digest nếu có.
-- Thời điểm build và triển khai.
-- Phiên bản schema hoặc database migration.
-- Feature flag và cấu hình quan trọng.
-- Tập phiên bản của các dịch vụ phụ thuộc.
+- Version or release identifier.
+- Build number and commit SHA.
+- Artifact/image/package digest if available.
+- Build and deployment timestamps.
+- Schema or database migration version.
+- Feature flags and key configurations.
+- Version set of dependent services.
 
-Trong hệ thống triển khai từng phần, một release có thể gồm nhiều phiên bản service cùng tồn tại. Cần ghi lại tổ hợp phiên bản thực sự xử lý traffic trong cửa sổ đo.
+In partially deployed systems, a release may involve multiple service versions coexisting simultaneously. Record the exact combination of versions actually serving traffic during the measurement window.
 
-### 2.2. Chọn đơn vị so sánh phù hợp
+### 2.2. Select an appropriate comparison unit
 
-Tùy mục tiêu, đơn vị so sánh có thể là:
+Depending on goals, the comparison unit can be:
 
-- Một build với build trước đó.
-- Một release candidate với release đã phát hành.
-- Các bản phát hành theo tuần hoặc tháng.
-- Các cohort người dùng được chuyển sang phiên bản khác nhau.
-- Các lần chạy cùng một bộ test trên nhiều commit.
-- Các khoảng thời gian trước và sau một thay đổi cấu hình.
+- One build against the preceding build.
+- A release candidate against a shipped release.
+- Weekly or monthly releases.
+- User cohorts shifted onto different versions.
+- Runs of the same test suite across multiple commits.
+- Time windows before and after a configuration change.
 
-Không trộn các đơn vị này trong cùng biểu đồ nếu ý nghĩa khác nhau. Ví dụ, so sánh số liệu theo tuần phản ánh cả thay đổi phiên bản và thay đổi lượng người dùng; so sánh hai build trên cùng workload có kiểm soát tập trung hơn vào khác biệt giữa build.
+Do not mix these units in the same chart if their meanings differ. For instance, weekly comparisons reflect both version changes and user traffic shifts; comparing two builds under controlled workloads isolates differences between builds more cleanly.
 
-### 2.3. Ghi rõ phạm vi sản phẩm
+### 2.3. Specify product scope
 
-Một metric toàn hệ thống có thể che giấu thay đổi ở từng thành phần. Khi cần, tách theo:
+A system-wide metric can hide shifts in individual components. When needed, split by:
 
-- Service, module hoặc component.
-- API, endpoint hoặc workflow.
-- Nhóm tính năng.
-- Nền tảng, browser hoặc thiết bị.
-- Tenant, khu vực hoặc nhóm người dùng.
-- Suite, loại test hoặc mức độ rủi ro.
+- Service, module, or component.
+- API, endpoint, or workflow.
+- Feature group.
+- Platform, browser, or device.
+- Tenant, region, or user segment.
+- Suite, test type, or risk level.
 
-Phạm vi cần được giữ ổn định qua các phiên bản hoặc ghi rõ khi thay đổi. Nếu một module được thêm vào phiên bản mới, tổng số defect hoặc test có thể tăng đơn giản vì phạm vi rộng hơn.
+Keep scope stable across versions or document whenever it changes. If a new module is added in a new version, total defects or tests may grow simply because scope widened.
 
-## 3. Định nghĩa metric trước khi đọc xu hướng
+## 3. Define metrics before reading trends
 
-### 3.1. Một metric cần có hợp đồng đo lường
+### 3.1. Every metric needs a measurement contract
 
-Với mỗi chỉ số, ghi:
+For each metric, record:
 
-- Tên và mục đích.
-- Định nghĩa chính xác.
-- Công thức và đơn vị.
-- Tử số, mẫu số hoặc cách tổng hợp.
-- Nguồn dữ liệu.
-- Bộ lọc và quy tắc loại trừ.
-- Cửa sổ thời gian.
-- Phạm vi thành phần và phiên bản.
-- Tần suất thu thập.
-- Chủ sở hữu và giới hạn diễn giải.
+- Name and purpose.
+- Exact definition.
+- Formula and unit.
+- Numerator, denominator, or aggregation method.
+- Data source.
+- Filters and exclusion rules.
+- Time window.
+- Component and version scope.
+- Collection frequency.
+- Owner and interpretation limits.
 
-Ví dụ, “tỷ lệ pass” có thể được tính trên tổng test đã thực thi, trên tổng test được lên kế hoạch hoặc trên tổng test không bị skip. Các cách tính này cho kết quả khác nhau. Báo cáo cần chọn một định nghĩa và duy trì nhất quán.
+For example, “pass rate” can be computed over executed tests, scheduled tests, or non-skipped tests. Each yields different numbers. Reports must pick one definition and keep it consistent.
 
-### 3.2. Không trộn các metric có ý nghĩa khác nhau
+### 3.2. Do not mix metrics with different meanings
 
-| Nhóm | Metric ví dụ | Câu hỏi trả lời |
+| Group | Example metrics | Question answered |
 | --- | --- | --- |
-| Kết quả kiểm thử | Pass rate, fail rate, skipped rate | Bộ kiểm thử có đạt kết quả mong đợi không? |
-| Độ ổn định test | Flaky rate, rerun rate | Tín hiệu test có đáng tin cậy không? |
-| Bao phủ | Requirement coverage, risk coverage, code coverage | Những yêu cầu/rủi ro/phần mã nào đã được kiểm tra? |
-| Defect | Defect density, escaped defects, reopen rate | Lỗi được phát hiện ở đâu và có tái diễn không? |
-| Hiệu năng | p50/p95/p99 latency, throughput, error rate | Hệ thống đáp ứng tải như thế nào? |
-| Độ tin cậy | Availability, recovery time, failure frequency | Hệ thống duy trì và phục hồi dịch vụ ra sao? |
-| Hiệu quả quy trình | Test duration, feedback time, time to triage | Nhóm nhận và xử lý tín hiệu nhanh đến đâu? |
+| Test outcomes | Pass rate, fail rate, skipped rate | Did the test suite achieve expected outcomes? |
+| Test stability | Flaky rate, rerun rate | Is the test signal trustworthy? |
+| Coverage | Requirement coverage, risk coverage, code coverage | Which requirements/risks/code paths were checked? |
+| Defects | Defect density, escaped defects, reopen rate | Where are bugs found and do they recur? |
+| Performance | p50/p95/p99 latency, throughput, error rate | How does the system handle load? |
+| Reliability | Availability, recovery time, failure frequency | How well does the system sustain and restore service? |
+| Process efficiency | Test duration, feedback time, time to triage | How fast does the team receive and handle signals? |
 
-Không nên tạo một điểm chất lượng duy nhất bằng cách cộng các metric khác đơn vị nếu chưa có mô hình trọng số và mục đích rõ ràng. Một điểm tổng hợp có thể che giấu một tiêu chí bắt buộc đang suy giảm.
+Do not create a single quality score by summing metrics with different units without a clear weighting model and purpose. A composite score can mask degradation in a mandatory criterion.
 
-### 3.3. Giữ định nghĩa ổn định qua thời gian
+### 3.3. Keep definitions stable over time
 
-Nếu thay đổi cách đếm hoặc nguồn dữ liệu, hãy:
+If counting rules or data sources change:
 
-1. Ghi phiên bản định nghĩa metric.
-2. Xác định thời điểm thay đổi.
-3. Tính lại dữ liệu lịch sử nếu có thể và hợp lệ.
-4. Nếu không thể tính lại, đánh dấu điểm đứt gãy trong chuỗi thời gian.
-5. Tránh nối hai chuỗi như thể chúng có cùng cách đo.
+1. Version the metric definition.
+2. Identify the effective timestamp of the change.
+3. Recalculate historical data if possible and valid.
+4. If recalculation is impossible, mark the discontinuity in the time series.
+5. Avoid stitching two series together as if measured identically.
 
-Ví dụ, nếu phiên bản mới bổ sung test vào suite nhưng dashboard vẫn dùng tổng test cũ làm mẫu số, pass rate sẽ không phản ánh phạm vi mới.
+For instance, if a new version adds tests to a suite while the dashboard still uses the old test total as denominator, pass rate will misrepresent the new scope.
 
-## 4. Thiết lập baseline và điểm tham chiếu
+## 4. Establish baselines and reference points
 
-### 4.1. Baseline là gì?
+### 4.1. What is a baseline?
 
-Baseline là tập kết quả hoặc điều kiện tham chiếu dùng để so sánh. Baseline có thể là:
+A baseline is a reference set of results or conditions used for comparison. A baseline can be:
 
-- Phiên bản đã được chấp nhận gần nhất.
-- Một build ổn định trước khi thay đổi.
-- Giá trị trung vị của một số lần chạy có điều kiện tương đương.
-- Mục tiêu chất lượng đã được phê duyệt.
-- Cohort hoặc môi trường đối chứng.
+- The most recent accepted version.
+- A stable build before a change.
+- Median values across several runs under equivalent conditions.
+- An approved quality target.
+- A control cohort or reference environment.
 
-Baseline cần được gắn với phiên bản, cấu hình, dữ liệu và phương pháp đo. Không chọn một lần chạy bất thường làm baseline chỉ vì nó tạo ra kết quả thuận lợi.
+Baselines must tie to version, configuration, data, and measurement method. Never pick an anomalous run as a baseline simply because it yielded favorable numbers.
 
-### 4.2. Chọn baseline phù hợp với câu hỏi
+### 4.2. Choose a baseline suited to the question
 
-| Câu hỏi | Baseline phù hợp |
+| Question | Suitable baseline |
 | --- | --- |
-| Thay đổi code có làm tăng lỗi test không? | Build ngay trước thay đổi, chạy cùng suite và môi trường |
-| Release mới có cải thiện hiệu năng không? | Phiên bản ổn định trước đó, cùng workload và cấu hình đo |
-| Chất lượng có đáp ứng mục tiêu không? | Ngưỡng hoặc SLO đã được phê duyệt |
-| Tỷ lệ defect có giảm qua các quý không? | Chuỗi dữ liệu lịch sử với định nghĩa và phạm vi nhất quán |
-| Tính năng mới ảnh hưởng nhóm người dùng nào? | Cohort tương đương hoặc nhóm đối chứng thích hợp |
+| Did the code change increase test failures? | Build immediately preceding the change, same suite and environment |
+| Did the new release improve performance? | Preceding stable version, same workload and measurement config |
+| Does quality meet goals? | Approved threshold or SLO |
+| Did defect rates drop over quarters? | Historical series with consistent definitions and scope |
+| Which user group is impacted by the new feature? | Equivalent cohort or appropriate control group |
 
-### 4.3. Baseline không phải lúc nào cũng là một con số
+### 4.3. Baselines are not always single numbers
 
-Với metric biến động, baseline có thể là phân phối hoặc dải tham chiếu:
+For fluctuating metrics, a baseline can be a distribution or reference band:
 
-- Trung vị và percentile của nhiều lần chạy.
-- Khoảng biến thiên thông thường.
-- Control limits từ dữ liệu quá trình ổn định.
-- Phân phối theo nhóm người dùng hoặc workload.
+- Median and percentiles across multiple runs.
+- Typical variance range.
+- Control limits from stable process data.
+- Distributions by user segment or workload.
 
-Một giá trị đơn lẻ không thể hiện độ biến động. Ví dụ, p95 500 ms trong một lần chạy không cho biết hệ thống thường ổn định quanh mức đó hay dao động từ 300 đến 900 ms.
+A single value fails to show variance. For example, p95 of 500 ms in one run does not show whether the system hovers steadily there or swings between 300 and 900 ms.
 
-## 5. Ghi điều kiện so sánh
+## 5. Record comparison conditions
 
-### 5.1. Các yếu tố cần ghi nhận
+### 5.1. Factors to capture
 
-Một bản ghi đo lường theo phiên bản nên có tối thiểu:
+A versioned measurement record should capture at minimum:
 
-| Nhóm điều kiện | Thông tin cần ghi |
+| Condition group | Information to record |
 | --- | --- |
 | Build | Version, commit, artifact digest, build ID |
-| Triển khai | Thời điểm, rollout percentage, instance/region và tập phiên bản service |
-| Môi trường | Test/staging/performance, hạ tầng, OS, runtime, database và network |
-| Cấu hình | Feature flags, timeout, retry, cache, pool, limits và resource allocation |
-| Dữ liệu | Dataset ID/version, quy mô, phân phối và trạng thái ban đầu |
-| Workload | Request rate, concurrency, mix endpoint, thời lượng và warm-up |
-| Bộ test | Suite/version, số test dự kiến, test thêm/bỏ, tag và filter |
-| Công cụ | Runner, browser/device, agent version, collector và cách tính |
-| Thời gian | Cửa sổ đo, timezone, lịch chạy và sự kiện bảo trì |
-| Phụ thuộc | Provider, sandbox, broker, service ngoài và trạng thái |
+| Deployment | Timestamp, rollout percentage, instances/regions, and service version set |
+| Environment | Test/staging/performance, infra, OS, runtime, database, and network |
+| Configuration | Feature flags, timeouts, retries, caches, pools, limits, and resource allocation |
+| Data | Dataset ID/version, size, distribution, and initial state |
+| Workload | Request rate, concurrency, endpoint mix, duration, and warm-up |
+| Test suite | Suite/version, planned test count, added/removed tests, tags, and filters |
+| Tooling | Runner, browser/device, agent version, collector, and calculation method |
+| Timing | Measurement window, time zone, run schedule, and maintenance events |
+| Dependencies | Providers, sandboxes, brokers, external services, and health status |
 
-Không phải metric nào cũng cần tất cả trường. Hãy xác định các yếu tố có thể ảnh hưởng đến kết quả và ghi chúng một cách nhất quán.
+Not every metric needs every field. Identify factors likely to affect results and record them consistently.
 
-### 5.2. Điều kiện tương đương và điều kiện khác biệt
+### 5.2. Equivalent conditions vs. differing conditions
 
-Phân loại mỗi yếu tố:
+Classify each factor:
 
-- **Tương đương:** giữ cùng giá trị hoặc cùng quy trình giữa các phiên bản.
-- **Khác biệt có chủ đích:** thay đổi để kiểm tra tác động của một yếu tố.
-- **Khác biệt ngoài ý muốn:** drift môi trường, tải nền hoặc cấu hình không được kiểm soát.
-- **Không biết:** thiếu dữ liệu để xác nhận.
+- **Equivalent:** same value or process maintained across versions.
+- **Intentional difference:** changed deliberately to test a factor's impact.
+- **Unintended difference:** environment drift, background load, or uncontrolled config differences.
+- **Unknown:** lacking data to confirm.
 
-Nếu khác biệt là một phần của thử nghiệm, ghi nó như biến độc lập. Nếu khác biệt ngoài ý muốn có thể ảnh hưởng kết quả, cần chạy lại, phân tích riêng hoặc giảm mức độ chắc chắn của kết luận.
+If a difference is part of the experiment, log it as an independent variable. If an unintended difference could skew results, rerun, analyze separately, or lower conclusion certainty.
 
-### 5.3. Ma trận điều kiện so sánh
+### 5.3. Comparison condition matrix
 
 ~~~text
-Phiên bản A:
+Version A:
   Build / commit:
   Environment:
   Configuration:
@@ -180,7 +180,7 @@ Phiên bản A:
   Tools / runner:
   Measurement window:
 
-Phiên bản B:
+Version B:
   Build / commit:
   Environment:
   Configuration:
@@ -189,387 +189,387 @@ Phiên bản B:
   Tools / runner:
   Measurement window:
 
-Điều kiện tương đương:
-Khác biệt có chủ đích:
-Khác biệt ngoài ý muốn:
-Thông tin chưa có:
-Ảnh hưởng dự kiến tới kết quả:
+Equivalent conditions:
+Intentional differences:
+Unintended differences:
+Missing information:
+Expected impact on results:
 ~~~
 
-## 6. Chuẩn hóa để so sánh công bằng
+## 6. Normalize for fair comparisons
 
-### 6.1. Dùng tỷ lệ thay cho số đếm khi quy mô khác nhau
+### 6.1. Use rates instead of raw counts when scale differs
 
-Số defect tăng từ 20 lên 30 không nhất thiết có nghĩa chất lượng giảm nếu số lượng giao dịch hoặc phạm vi kiểm thử tăng gấp đôi. Khi phù hợp, chuẩn hóa theo mẫu số:
+Defects rising from 20 to 30 do not necessarily mean quality dropped if transaction volume or test scope doubled. When appropriate, normalize by denominator:
 
-- Defect trên 1.000 user journey.
-- Lỗi request trên tổng request hợp lệ.
-- Test fail trên tổng test thực thi.
-- Defect theo module hoặc theo đơn vị thay đổi.
-- Incident trên một khoảng thời gian vận hành.
+- Defects per 1,000 user journeys.
+- Failed requests over total valid requests.
+- Failed tests over total executed tests.
+- Defects per module or unit of change.
+- Incidents per operational time span.
 
-Ví dụ:
+Example:
 
 \[
-\text{Error rate} = \frac{\text{Số request lỗi}}{\text{Tổng request hợp lệ}} \times 100\%
+\text{Error rate} = \frac{\text{Failed requests}}{\text{Total valid requests}} \times 100\%
 \]
 
-Nếu phiên bản A có 200 lỗi trên 100.000 request, error rate là 0,2%. Phiên bản B có 300 lỗi trên 300.000 request, error rate là 0,1%. Số lỗi tuyệt đối tăng nhưng tỷ lệ giảm. Cần vẫn xem xét loại lỗi và mức độ nghiêm trọng, vì tỷ lệ tổng có thể che một nhóm lỗi nghiêm trọng.
+If Version A has 200 errors over 100,000 requests, error rate is 0.2%. Version B has 300 errors over 300,000 requests, so error rate is 0.1%. Absolute errors rose, yet the rate fell. Still inspect error types and severity, because an aggregate rate can hide a cluster of severe errors.
 
-### 6.2. Giữ cùng mẫu số và quy tắc loại trừ
+### 6.2. Keep denominators and exclusion rules identical
 
-Mẫu số cần có cùng ý nghĩa. Ví dụ:
+Denominators must carry identical meaning. Examples:
 
-- Không tính skipped test như pass.
-- Không loại timeout hoặc request lỗi khỏi mẫu số latency nếu chúng thuộc workload cần đánh giá.
-- Không trộn request health check với request nghiệp vụ nếu mục tiêu là đo user journey.
-- Không thay đổi định nghĩa defect hoặc cách gộp duplicate mà không ghi nhận.
+- Do not count skipped tests as passes.
+- Do not strip timeouts or failed requests from latency denominators if they belong to the evaluated workload.
+- Do not mix health-check requests with business requests when measuring user journeys.
+- Do not change defect definitions or deduplication rules unrecorded.
 
-Nếu mẫu số thay đổi, công bố cả số tuyệt đối và tỷ lệ cùng cách tính.
+If denominators change, publish both absolute counts and rates with calculation rules.
 
-### 6.3. Chuẩn hóa theo quy mô và cơ cấu
+### 6.3. Normalize by scale and composition
 
-Khi workload hoặc nhóm người dùng khác nhau, có thể cần phân tầng hoặc chuẩn hóa theo cơ cấu:
+When workloads or user groups shift, stratify or normalize by mix:
 
-- Tỷ lệ theo endpoint hoặc loại giao dịch.
-- Latency theo payload size hoặc request class.
-- Defect theo module hoặc mức độ thay đổi.
-- Pass rate theo suite và mức rủi ro.
-- Lỗi theo region, device hoặc browser.
+- Rates by endpoint or transaction type.
+- Latency by payload size or request class.
+- Defects by module or change magnitude.
+- Pass rate by suite and risk level.
+- Errors by region, device, or browser.
 
-Một tỷ lệ tổng hợp có thể thay đổi chỉ vì cơ cấu nhóm thay đổi. Vì vậy, cần xem cả số tổng và số theo từng nhóm.
+An aggregate rate can shift purely because group mix shifted. Inspect both totals and per-group breakdowns.
 
-## 7. Phân tầng dữ liệu và tránh kết luận sai
+## 7. Stratify data to avoid false conclusions
 
-### 7.1. So sánh theo cohort
+### 7.1. Compare by cohort
 
-Cohort là nhóm đối tượng có đặc điểm hoặc điều kiện chung. Có thể phân nhóm theo:
+A cohort is a group sharing common traits or conditions. Group by:
 
-- Phiên bản ứng dụng.
-- Nhóm người dùng hoặc tenant.
-- Region hoặc môi trường.
-- Loại thiết bị/browser.
-- Endpoint hoặc workflow.
-- Mức độ tải.
-- Nhóm test hoặc risk category.
+- Application version.
+- User segment or tenant.
+- Region or environment.
+- Device/browser type.
+- Endpoint or workflow.
+- Load tier.
+- Test group or risk category.
 
-So sánh trong cùng cohort giúp hạn chế việc kết quả tổng bị chi phối bởi thay đổi cơ cấu.
+Comparing within the same cohort prevents aggregate metrics from being dominated by mix shifts.
 
-### 7.2. Ví dụ về thay đổi cơ cấu
+### 7.2. Example of mix shift
 
-Giả sử phiên bản B có tỷ lệ lỗi tổng cao hơn A. Khi tách theo loại request:
+Suppose Version B shows a higher overall error rate than A. Breaking down by request type:
 
-| Loại request | A: tổng số | A: lỗi | A: tỷ lệ lỗi | B: tổng số | B: lỗi | B: tỷ lệ lỗi |
+| Request type | A: total | A: errors | A: error rate | B: total | B: errors | B: error rate |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Đọc dữ liệu (ít lỗi) | 9.000 | 90 | 1,0% | 2.000 | 30 | 1,5% |
-| Giao dịch (nhiều lỗi hơn) | 1.000 | 50 | 5,0% | 8.000 | 440 | 5,5% |
-| **Tổng** | **10.000** | **140** | **1,4%** | **10.000** | **470** | **4,7%** |
+| Data reads (fewer errors) | 9,000 | 90 | 1.0% | 2,000 | 30 | 1.5% |
+| Transactions (more errors) | 1,000 | 50 | 5.0% | 8,000 | 440 | 5.5% |
+| **Total** | **10,000** | **140** | **1.4%** | **10,000** | **470** | **4.7%** |
 
-Trong ví dụ này, tỷ lệ lỗi tăng ở cả hai nhóm và cơ cấu workload cũng thay đổi đáng kể. Phân tầng cho thấy cả hai yếu tố đều cần điều tra. Nếu chỉ nhìn tổng, nhóm có thể không biết thay đổi đến từ workload hay từ lỗi trong từng nhóm.
+In this example, error rates increased in both groups, and workload mix shifted sharply as well. Stratification reveals both factors require investigation. Looking only at totals leaves the team unsure whether the jump came from workload shift or per-group failures.
 
-Trong những trường hợp khác, tỷ lệ tổng có thể đi ngược xu hướng của từng nhóm do thay đổi trọng số cohort. Đây là một dạng nghịch lý Simpson. Cách phòng tránh là công bố cơ cấu nhóm, phân tích từng cohort và chỉ tổng hợp theo trọng số được xác định rõ.
+In other cases, the aggregate rate can move opposite to every individual group's trend due to shifting cohort weights—a form of Simpson's paradox. Prevent this by publishing group composition, analyzing each cohort, and aggregating only with explicitly defined weights.
 
-### 7.3. Không gộp các nhóm có hành vi khác nhau
+### 7.3. Do not merge groups with distinct behaviors
 
-Ví dụ, latency desktop và mobile có thể khác do network và thiết bị. Nếu tỷ lệ mobile tăng ở phiên bản B, p95 tổng có thể tăng dù latency của từng nhóm không đổi. Hãy báo cáo theo nhóm hoặc chuẩn hóa theo cơ cấu thiết bị khi mục tiêu là so sánh bản thân ứng dụng.
+For example, desktop and mobile latencies differ due to network and hardware. If mobile share rises in Version B, overall p95 may climb even if neither group's latency changed. Report by group or normalize by device mix when comparing the application itself.
 
-## 8. Đọc xu hướng theo loại metric
+## 8. Read trends by metric type
 
-### 8.1. Pass rate và fail rate
+### 8.1. Pass rate and fail rate
 
 Pass rate:
 
 \[
-\text{Pass rate} = \frac{\text{Số test pass}}{\text{Số test đã thực thi hợp lệ}} \times 100\%
+\text{Pass rate} = \frac{\text{Passed tests}}{\text{Validly executed tests}} \times 100\%
 \]
 
-Khi so sánh phiên bản, cần ghi:
+When comparing versions, record:
 
-- Suite và phiên bản test code.
-- Tổng test dự kiến, thực thi, pass, fail, skipped và blocked.
-- Test mới, test bị xóa hoặc được quarantine.
-- Thay đổi về môi trường và dữ liệu.
-- Test flaky và số lần retry.
+- Suite and test code version.
+- Planned, executed, passed, failed, skipped, and blocked counts.
+- Added, removed, or quarantined tests.
+- Environment and data changes.
+- Flaky tests and retry counts.
 
-Pass rate tăng do bỏ test fail hoặc chuyển test sang skipped không phải cải thiện chất lượng. Báo cáo cần giữ riêng số lượng và trạng thái test.
+Pass rates rising because failing tests were deleted or marked skipped do not signal quality improvement. Keep counts and statuses visible separately in reports.
 
 ### 8.2. Flaky rate
 
-Flaky rate phản ánh tỷ lệ test có kết quả không ổn định trong điều kiện được lặp lại:
+Flaky rate reflects the proportion of tests with unstable outcomes under repeated conditions:
 
 \[
-\text{Flaky rate} = \frac{\text{Số test được xác định flaky}}{\text{Số test được đánh giá}} \times 100\%
+\text{Flaky rate} = \frac{\text{Confirmed flaky tests}}{\text{Evaluated tests}} \times 100\%
 \]
 
-Phải định nghĩa rõ “flaky” được xác định qua bao nhiêu lần chạy, trong cửa sổ nào và cách xử lý retry. Một test fail rồi pass khi rerun không tự động là flaky; có thể là lỗi thật phụ thuộc trạng thái hoặc lỗi hạ tầng.
+Clearly define how many runs determine “flaky,” over what window, and how retries are treated. A test failing then passing on rerun is not automatically flaky; it could be a real state-dependent bug or infrastructure failure.
 
-### 8.3. Defect và escaped defect
+### 8.3. Defects and escaped defects
 
-Khi so sánh defect:
+When comparing defects:
 
-- Ghi phạm vi tìm defect và giai đoạn phát hiện.
-- Phân loại severity và module.
-- Nêu cách gộp defect trùng.
-- Chuẩn hóa theo quy mô release hoặc lượng sử dụng nếu phù hợp.
-- Theo dõi defect reopen và defect tái xuất hiện riêng.
+- Record defect discovery scope and detection phase.
+- Classify by severity and module.
+- State duplicate-merging rules.
+- Normalize by release size or usage volume when appropriate.
+- Track reopened and recurring defects separately.
 
-Defect được phát hiện nhiều hơn có thể phản ánh kiểm thử tốt hơn hoặc chất lượng sản phẩm thấp hơn. Cần xem cả phạm vi kiểm thử, mức độ bao phủ và defect lọt tới người dùng.
+More defects found can signal better testing or lower product quality. Examine test scope, coverage depth, and user-facing escapes together.
 
 ### 8.4. Coverage
 
-Code coverage, requirement coverage và risk coverage trả lời các câu hỏi khác nhau. Khi thay đổi test suite hoặc công cụ đo, số coverage có thể tăng/giảm do cách tính thay đổi.
+Code coverage, requirement coverage, and risk coverage answer different questions. Changing test suites or measurement tools can shift coverage numbers due to calculation changes.
 
-Ghi rõ:
+Specify:
 
-- Loại coverage.
-- Phạm vi và mẫu số.
-- Công cụ và phiên bản.
-- Generated code hoặc code bị loại trừ.
-- Test mới/xóa và mapping yêu cầu/rủi ro.
+- Coverage type.
+- Scope and denominator.
+- Tool and version.
+- Generated or excluded code.
+- Added/removed tests and requirement/risk mappings.
 
-Coverage cao không tự chứng minh test có oracle tốt hoặc phát hiện được lỗi.
+High coverage does not guarantee strong test oracles or defect detection.
 
-### 8.5. Hiệu năng và độ tin cậy
+### 8.5. Performance and reliability
 
-Với latency, throughput, error rate và availability, ghi:
+For latency, throughput, error rate, and availability, record:
 
-- Workload, request mix và concurrency.
-- Warm-up và thời lượng đo.
-- Tài nguyên, autoscaling và cache state.
-- Percentile, số mẫu và khoảng biến động.
-- Lỗi timeout và request bị loại.
-- Tải nền và sự kiện hạ tầng.
+- Workload, request mix, and concurrency.
+- Warm-up and measurement duration.
+- Resources, autoscaling, and cache state.
+- Percentiles, sample counts, and dispersion.
+- Timeouts and excluded requests.
+- Background load and infrastructure events.
 
-Không so sánh p95 từ một lần chạy ngắn với p95 từ một cửa sổ dài mà không nêu khác biệt.
+Do not compare p95 from a short run against p95 from a long window without noting the difference.
 
-## 9. Cỡ mẫu, độ biến động và ý nghĩa của thay đổi
+## 9. Sample size, variance, and significance of changes
 
-### 9.1. Một lần chạy không đại diện cho xu hướng
+### 9.1. A single run does not represent a trend
 
-Nhiều metric có biến động ngẫu nhiên. Với test suite, biến động có thể đến từ concurrency, lịch chạy, network hoặc phụ thuộc. Với production, biến động đến từ traffic, người dùng và tải nền.
+Many metrics have random variance. In test suites, variance stems from concurrency, scheduling, networks, or dependencies. In production, variance stems from traffic, user behavior, and background load.
 
-Khi có thể:
+Where feasible:
 
-- Chạy lặp nhiều lần trong điều kiện tương đương.
-- Báo số lần chạy và số quan sát.
-- Dùng median/percentile hoặc khoảng biến động phù hợp.
-- Giữ dữ liệu thô để điều tra.
-- So sánh cùng thời điểm hoặc cùng loại workload nếu có tính mùa vụ.
+- Repeat runs under equivalent conditions.
+- Report run counts and observation counts.
+- Use medians/percentiles or appropriate dispersion intervals.
+- Retain raw data for investigation.
+- Compare identical times of day or workload profiles if seasonality exists.
 
-### 9.2. Cỡ mẫu và khoảng bất định
+### 9.2. Sample size and uncertainty
 
-Một tỷ lệ 0% lỗi trên 20 request có ý nghĩa khác 0% lỗi trên 2 triệu request. Khi số mẫu nhỏ, khoảng bất định rộng hơn. Với tỷ lệ, có thể dùng khoảng tin cậy nhị thức hoặc phương pháp phù hợp với cách lấy mẫu; không nên chỉ báo một phần trăm đơn lẻ.
+A 0% error rate across 20 requests means something very different from 0% across 2 million requests. Small samples carry wider uncertainty. For rates, use binomial confidence intervals or methods suited to sampling design rather than reporting a bare percentage.
 
-Với latency, percentile ở mẫu nhỏ có thể rất không ổn định, đặc biệt p99. Cần số quan sát đủ lớn theo mục tiêu và ghi rõ cách tính percentile.
+For latency, percentiles on small samples can be highly volatile, especially p99. Require sample counts sufficient for the goal and document percentile calculation methods.
 
-### 9.3. Ý nghĩa thống kê và ý nghĩa thực tiễn
+### 9.3. Statistical significance vs. practical significance
 
-Một khác biệt có thể có ý nghĩa thống kê nhưng quá nhỏ để ảnh hưởng người dùng. Ngược lại, một thay đổi có tác động lớn nhưng chưa đủ mẫu để đạt ý nghĩa thống kê vẫn cần được điều tra.
+A difference may be statistically significant yet too small to impact users. Conversely, a high-impact shift lacking enough samples for statistical significance still warrants investigation.
 
-Hãy xem:
+Examine:
 
-- Độ lớn thay đổi tuyệt đối và tương đối.
-- Khoảng bất định.
-- Ngưỡng chất lượng/SLO.
-- Mức độ nghiêm trọng của nhóm lỗi.
-- Chi phí hoặc ảnh hưởng thực tế.
+- Absolute and relative magnitude of change.
+- Uncertainty intervals.
+- Quality/SLO thresholds.
+- Severity of affected failure classes.
+- Real-world cost or impact.
 
-Không dùng p-value hoặc một ngưỡng thống kê duy nhất làm quyết định chất lượng. Kết luận cần kết hợp dữ liệu, rủi ro và tiêu chí đã thống nhất.
+Do not rely on p-values or a single statistical threshold alone for quality decisions. Conclusions must blend data, risk, and agreed criteria.
 
-### 9.4. Control chart cho quá trình ổn định
+### 9.4. Control charts for stable processes
 
-Với metric được thu thập đều đặn, control chart có thể giúp phân biệt biến động thông thường với tín hiệu bất thường. Cần:
+For regularly collected metrics, control charts help separate normal variation from abnormal signals. Ensure you:
 
-- Chọn loại chart phù hợp với dữ liệu.
-- Dùng baseline từ quá trình tương đối ổn định.
-- Tính control limits theo phương pháp phù hợp.
-- Đánh dấu thay đổi phiên bản, cấu hình hoặc môi trường.
-- Không diễn giải control limit như ngưỡng chấp nhận nghiệp vụ.
+- Pick a chart type matching the data.
+- Build baselines from a relatively stable process.
+- Compute control limits via appropriate methods.
+- Annotate version, configuration, or environment changes.
+- Never interpret control limits as business acceptance thresholds.
 
-Control limit mô tả biến động của quá trình; specification limit hoặc SLO mô tả mức chất lượng cần đạt. Hai khái niệm này không thay thế nhau.
+Control limits describe process variation; specification limits or SLOs describe required quality levels. The two concepts are not interchangeable.
 
-## 10. Nhận diện yếu tố gây nhiễu
+## 10. Identify confounding factors
 
-### 10.1. Những thay đổi có thể làm sai lệch so sánh
+### 10.1. Changes that can skew comparisons
 
-Các yếu tố thường gặp:
+Common factors include:
 
-- Hạ tầng, số instance hoặc loại máy khác nhau.
-- Dataset hoặc phân phối traffic thay đổi.
-- Feature flag hoặc cấu hình khác.
-- Browser, OS, runtime hoặc database version đổi.
-- Test suite, test data hoặc test harness thay đổi.
-- Cache warm/cold, connection pool hoặc autoscaling khác.
-- Thời điểm đo trùng giờ cao điểm, bảo trì hoặc sự cố provider.
-- Sampling, filter hoặc pipeline tính metric thay đổi.
-- Nhiều thay đổi code cùng được triển khai.
+- Different infrastructure, instance counts, or machine types.
+- Shifted datasets or traffic distributions.
+- Different feature flags or configurations.
+- Changed browser, OS, runtime, or database versions.
+- Changed test suites, test data, or test harnesses.
+- Differing warm/cold caches, connection pools, or autoscaling.
+- Measurements overlapping peak hours, maintenance, or provider outages.
+- Changed sampling, filters, or metric calculation pipelines.
+- Multiple code changes deployed simultaneously.
 
-### 10.2. Phân biệt tương quan và nguyên nhân
+### 10.2. Distinguish correlation from causation
 
-Nếu metric xấu đi ngay sau một release, điều đó tạo giả thuyết về tác động của release nhưng chưa chứng minh release là nguyên nhân. Cần kiểm tra:
+If a metric worsens right after a release, that raises a hypothesis about release impact, not proof of causation. Check:
 
-- Có thay đổi cấu hình hoặc hạ tầng đồng thời không?
-- Có thay đổi workload hoặc nhóm người dùng không?
-- Có sự cố dependency bên ngoài không?
-- Có đủ dữ liệu trước và sau không?
-- Có thể chạy lại trên cùng điều kiện hoặc so sánh cohort đối chứng không?
+- Did config or infrastructure change simultaneously?
+- Did workload or user segments shift?
+- Were external dependencies disrupted?
+- Is there sufficient before-and-after data?
+- Can runs be repeated under identical conditions or compared against a control cohort?
 
-Khi cần xác định quan hệ nhân quả, có thể dùng canary, A/B test, rollout theo cohort hoặc benchmark có kiểm soát. Phải nêu giới hạn thiết kế và rủi ro khi nhóm không được phân bổ ngẫu nhiên.
+When establishing causality is necessary, use canaries, A/B tests, cohort rollouts, or controlled benchmarks. State design limitations and risks whenever groups are not randomly assigned.
 
-### 10.3. Thay đổi nhiều yếu tố cùng lúc
+### 10.3. Changing multiple factors at once
 
-Nếu một release thay đổi code, database, cache và hạ tầng cùng lúc, xu hướng tổng không cho biết yếu tố nào tạo ra khác biệt. Khi điều tra, có thể:
+If one release modifies code, database, cache, and infrastructure together, overall trends cannot isolate which factor drove the change. During investigation, you can:
 
-- Tách từng thay đổi trong benchmark.
-- Dùng rollout từng bước.
-- So sánh component metric.
-- Chạy ablation hoặc thử nghiệm có kiểm soát.
-- Ghi lại các yếu tố không thể tách riêng.
+- Isolate individual changes in benchmarks.
+- Use staged rollouts.
+- Compare component-level metrics.
+- Run ablations or controlled experiments.
+- Document factors that cannot be separated.
 
-Không nên tuyên bố một commit cụ thể gây ra thay đổi khi nhiều biến cùng thay đổi và không có bằng chứng phân biệt.
+Never claim a specific commit caused a change when multiple variables shifted without isolating evidence.
 
-## 11. Đọc xu hướng theo thời gian và theo release
+## 11. Read trends over time and across releases
 
-### 11.1. Chuỗi thời gian cần có điểm đánh dấu
+### 11.1. Time series require annotations
 
-Biểu đồ xu hướng nên đánh dấu:
+Trend charts should mark:
 
-- Release/build được triển khai.
-- Feature flag thay đổi.
-- Migration hoặc thay đổi cấu hình.
-- Incident hoặc thời gian bảo trì.
-- Thay đổi cách đo hoặc nguồn dữ liệu.
-- Thay đổi traffic/workload lớn.
+- Deployed releases/builds.
+- Feature flag toggles.
+- Migrations or config changes.
+- Incidents or maintenance windows.
+- Changes in measurement methods or data sources.
+- Major traffic/workload shifts.
 
-Điểm đánh dấu giúp người đọc tránh diễn giải một bước nhảy trên biểu đồ như tác động của phiên bản khi thực tế có thể là một sự kiện khác.
+Annotations prevent readers from mistaking an unrelated event for a version's impact.
 
-### 11.2. So sánh trước/sau
+### 11.2. Before/after comparisons
 
-Khi dùng phép so sánh trước/sau:
+When using before/after comparisons:
 
-- Chọn cửa sổ đủ dài để phản ánh hoạt động bình thường.
-- Tránh gộp thời gian rollout và thời gian ổn định nếu mục tiêu là đo steady state.
-- So sánh cùng ngày trong tuần hoặc khung giờ nếu traffic có tính mùa vụ.
-- Nêu thay đổi cấu hình, tải và dữ liệu.
-- Xem cả metric tổng và theo cohort.
+- Pick windows long enough to reflect normal operation.
+- Avoid mixing rollout periods and steady-state windows if measuring steady state.
+- Compare matching days of the week or hours if traffic is seasonal.
+- Note config, load, and data changes.
+- Inspect both overall and per-cohort metrics.
 
-Nếu phiên bản được rollout dần, cửa sổ “sau release” có thể chứa nhiều version cùng lúc. Ghi tỷ lệ traffic theo version hoặc chờ rollout hoàn tất trước khi kết luận.
+If a version rolls out gradually, the “post-release” window may span multiple live versions. Log traffic split by version or wait until rollout finishes before concluding.
 
-### 11.3. Theo dõi cohort phiên bản
+### 11.3. Track version cohorts
 
-Trong hệ thống có nhiều phiên bản chạy đồng thời, gắn metric với version thực tế xử lý request thay vì chỉ gắn với thời điểm triển khai. Điều này cho phép so sánh cohort đang chạy phiên bản A và B trong cùng một khoảng thời gian, nếu các cohort đủ tương đồng.
+When multiple versions run concurrently, tag metrics with the version actually serving each request rather than merely deployment timestamps. This allows comparing cohorts running Versions A and B within the same timeframe, provided cohorts are sufficiently comparable.
 
-Nếu nhóm người dùng tự chọn phiên bản hoặc được rollout theo tiêu chí khác nhau, cohort có thể không tương đương. Cần xem cách phân bổ và các khác biệt ban đầu.
+If users opt into versions themselves or rollouts target specific criteria, cohorts may not be comparable. Inspect assignment rules and baseline differences.
 
-## 12. Ví dụ tổng hợp: so sánh hiệu năng giữa hai phiên bản
+## 12. Comprehensive example: comparing performance between two versions
 
-### 12.1. Mục tiêu
+### 12.1. Objective
 
-Đánh giá xem build B có cải thiện p95 latency của API tìm kiếm so với build A hay không.
+Evaluate whether Build B improves p95 latency of the search API compared to Build A.
 
-### 12.2. Điều kiện được giữ tương đương
+### 12.2. Conditions held equivalent
 
-- Cùng loại máy và số instance.
-- Cùng database engine, schema và cấu hình connection pool.
-- Cùng dataset snapshot và index.
-- Cùng request mix và concurrency.
-- Cùng warm-up, thời lượng đo và công cụ.
-- Cùng cách lọc request và tính percentile.
+- Identical machine types and instance counts.
+- Identical database engine, schema, and connection pool config.
+- Identical dataset snapshot and indexes.
+- Identical request mix and concurrency.
+- Identical warm-up, measurement duration, and tooling.
+- Identical request filtering and percentile calculation.
 
-### 12.3. Kết quả minh họa
+### 12.3. Illustrative results
 
-| Chỉ số | Build A | Build B |
+| Metric | Build A | Build B |
 | --- | ---: | ---: |
-| Request hợp lệ | 50.000 | 50.000 |
+| Valid requests | 50,000 | 50,000 |
 | p50 latency | 180 ms | 160 ms |
 | p95 latency | 620 ms | 510 ms |
-| p99 latency | 1.100 ms | 980 ms |
-| Error rate | 0,30% | 0,28% |
-| CPU trung bình | 62% | 64% |
+| p99 latency | 1,100 ms | 980 ms |
+| Error rate | 0.30% | 0.28% |
+| Average CPU | 62% | 64% |
 
-Trong điều kiện được giữ tương đương, các percentile latency và error rate đều cải thiện trong lần đo này. CPU trung bình tăng nhẹ, vì vậy cần kiểm tra thêm mức saturation và số lần chạy lặp trước khi kết luận cải thiện ổn định.
+Under equivalent conditions, latency percentiles and error rate improved in this run. Average CPU nudged up slightly, so check saturation limits and repeat runs before concluding the improvement is stable.
 
-### 12.4. Cách diễn giải
+### 12.4. Interpretation
 
-Một kết luận có trách nhiệm có thể viết:
+A responsible conclusion can state:
 
-> Trong ba lần chạy với cùng dataset, request mix và cấu hình hạ tầng, build B có p95 thấp hơn build A ở cả ba lần. Kết quả quan sát được cho thấy cải thiện latency trong phạm vi benchmark này. Cần tiếp tục theo dõi CPU và xác nhận trên workload production-like trước khi suy rộng sang môi trường vận hành.
+> Across three runs using identical datasets, request mixes, and infrastructure configs, Build B achieved lower p95 than Build A in every run. Observed results indicate latency improvement within this benchmark scope. Continue monitoring CPU and confirm on production-like workloads before generalizing to production operations.
 
-Không nên viết “build B nhanh hơn 18% trong production” nếu chỉ có một benchmark staging và chưa có dữ liệu production tương đương.
+Do not write “Build B is 18% faster in production” based solely on one staging benchmark without comparable production data.
 
-## 13. Mẫu báo cáo xu hướng theo phiên bản
+## 13. Version trend report template
 
 ~~~text
-Mục tiêu so sánh:
-Metric và định nghĩa:
-Ngưỡng/SLO liên quan:
+Comparison objective:
+Metric and definition:
+Related threshold/SLO:
 
-Phiên bản A:
+Version A:
 - Version / build / commit:
 - Artifact:
 - Environment / configuration:
 - Dataset / workload / test suite:
 - Measurement window:
 
-Phiên bản B:
+Version B:
 - Version / build / commit:
 - Artifact:
 - Environment / configuration:
 - Dataset / workload / test suite:
 - Measurement window:
 
-Điều kiện tương đương:
-Khác biệt có chủ đích:
-Khác biệt ngoài ý muốn / chưa biết:
+Equivalent conditions:
+Intentional differences:
+Unintended / unknown differences:
 
-Kết quả A:
-- Giá trị / mẫu số / số quan sát:
-- Phân phối hoặc khoảng biến động:
+Results A:
+- Value / denominator / observation count:
+- Distribution or dispersion range:
 
-Kết quả B:
-- Giá trị / mẫu số / số quan sát:
-- Phân phối hoặc khoảng biến động:
+Results B:
+- Value / denominator / observation count:
+- Distribution or dispersion range:
 
-Thay đổi tuyệt đối:
-Thay đổi tương đối:
-Phân tích theo cohort:
-Yếu tố gây nhiễu:
-Mức độ tin cậy:
-Kết luận trong phạm vi:
-Giới hạn không thể suy rộng:
-Hành động tiếp theo / owner:
+Absolute change:
+Relative change:
+Cohort analysis:
+Confounding factors:
+Confidence level:
+In-scope conclusion:
+Generalization limits:
+Next action / owner:
 ~~~
 
-## 14. Các sai lầm thường gặp khi đọc xu hướng
+## 14. Common mistakes when reading trends
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| So sánh version không rõ build | Không biết artifact nào tạo ra số liệu | Gắn build, commit và artifact digest |
-| Chỉ nhìn phần trăm tổng | Che giấu thay đổi mẫu số hoặc cơ cấu | Báo cả số tuyệt đối, mẫu số và cohort |
-| Thay đổi suite nhưng không ghi | Pass rate không còn cùng ý nghĩa | Version hóa suite và định nghĩa metric |
-| So sánh workload khác nhau | Gán sai thay đổi cho phiên bản | Giữ workload hoặc phân tầng/chuẩn hóa |
-| Chỉ dùng một lần chạy | Bị chi phối bởi biến động ngẫu nhiên | Chạy lặp và báo độ phân tán |
-| Bỏ request lỗi khỏi latency | Làm kết quả có vẻ tốt hơn | Công bố quy tắc loại trừ và error rate |
-| Không đánh dấu incident/deploy | Đọc sai điểm thay đổi trên chuỗi thời gian | Gắn sự kiện vào biểu đồ |
-| Gọi tương quan là nguyên nhân | Kết luận quá mức | Dùng thử nghiệm có kiểm soát hoặc nêu giới hạn |
-| Dùng control limit như SLO | Nhầm biến động quá trình với ngưỡng chất lượng | Báo riêng control limits và specification limits |
-| Gộp mọi metric thành một score | Che giấu tiêu chí bắt buộc suy giảm | Giữ metric riêng và giải thích trọng số nếu tổng hợp |
+| Comparing versions without build IDs | Unknown which artifact generated data | Attach build, commit, and artifact digest |
+| Looking only at overall percentages | Hides denominator or mix shifts | Report absolute counts, denominators, and cohorts |
+| Changing suites without noting it | Pass rate loses consistent meaning | Version suites and metric definitions |
+| Comparing differing workloads | Misattributes shifts to versions | Match workloads or stratify/normalize |
+| Relying on a single run | Dominated by random variance | Repeat runs and report dispersion |
+| Excluding failed requests from latency | Makes results look artificially better | Publish exclusion rules and error rates |
+| Omitting incident/deploy annotations | Misreads shifts on time series | Annotate events on charts |
+| Calling correlation causation | Overreaches conclusions | Use controlled experiments or state limits |
+| Treating control limits as SLOs | Confuses process variance with quality targets | Report control limits and spec limits separately |
+| Merging all metrics into one score | Masks degrading mandatory criteria | Keep metrics distinct and explain weights if combined |
 
-## 15. Checklist đọc xu hướng theo phiên bản
+## 15. Checklist for reading trends across versions
 
-- [ ] Phiên bản, build, commit và artifact được nhận diện chính xác.
-- [ ] Phạm vi sản phẩm và đơn vị so sánh được xác định.
-- [ ] Metric có định nghĩa, công thức, nguồn và mẫu số rõ ràng.
-- [ ] Baseline phù hợp với câu hỏi và có nhiều quan sát khi cần.
-- [ ] Điều kiện môi trường, cấu hình, dữ liệu, workload và công cụ được ghi lại.
-- [ ] Khác biệt tương đương, có chủ đích, ngoài ý muốn và chưa biết được phân loại.
-- [ ] Mẫu số và quy tắc loại trừ được giữ nhất quán hoặc công bố rõ.
-- [ ] Kết quả được phân tầng theo cohort khi cơ cấu có thể ảnh hưởng.
-- [ ] Cỡ mẫu, độ biến động và khoảng bất định được xem xét.
-- [ ] Thay đổi metric hoặc pipeline được đánh dấu trong chuỗi thời gian.
-- [ ] Incident, rollout, migration và thay đổi cấu hình được chú thích.
-- [ ] Tương quan không bị diễn giải thành nguyên nhân nếu thiếu thiết kế phù hợp.
-- [ ] Kết luận nêu rõ phạm vi, mức tin cậy và giới hạn suy rộng.
-- [ ] Hành động tiếp theo có owner và cách xác nhận.
+- [ ] Versions, builds, commits, and artifacts are precisely identified.
+- [ ] Product scope and comparison units are defined.
+- [ ] Metrics have clear definitions, formulas, sources, and denominators.
+- [ ] Baselines match the question and use multiple observations when needed.
+- [ ] Environment, config, data, workload, and tooling conditions are logged.
+- [ ] Equivalent, intentional, unintended, and unknown differences are classified.
+- [ ] Denominators and exclusion rules remain consistent or are clearly published.
+- [ ] Results are stratified by cohort when mix shifts can affect numbers.
+- [ ] Sample size, variance, and uncertainty intervals are considered.
+- [ ] Metric or pipeline changes are annotated on time series.
+- [ ] Incidents, rollouts, migrations, and config changes are noted.
+- [ ] Correlation is not interpreted as causation without proper design.
+- [ ] Conclusions state scope, confidence, and generalization limits.
+- [ ] Follow-up actions have owners and verification plans.
 
-Đọc xu hướng theo phiên bản có ý nghĩa khi nhóm biết rõ mỗi con số được tạo ra trong điều kiện nào. Giữ định nghĩa metric, baseline, mẫu số và điều kiện đo nhất quán; phân tầng khi cơ cấu thay đổi; đồng thời công bố cỡ mẫu và giới hạn giúp nhóm phân biệt cải thiện thực sự với khác biệt do môi trường hoặc cách đo. Một báo cáo tốt không chỉ cho biết chỉ số tăng hay giảm mà còn giải thích mức độ tin cậy và phạm vi mà kết luận có thể áp dụng.
+Reading trends across versions is meaningful when the team knows the exact conditions producing every number. Keeping metric definitions, baselines, denominators, and measurement conditions consistent—stratifying when composition shifts, and publishing sample sizes and limits—helps teams separate true improvements from environmental or measurement artifacts. A strong report does not merely say whether a metric went up or down, but explains confidence levels and the exact scope where conclusions apply.

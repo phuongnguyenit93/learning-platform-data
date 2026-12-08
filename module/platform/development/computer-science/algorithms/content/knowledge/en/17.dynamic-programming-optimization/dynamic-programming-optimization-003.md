@@ -1,22 +1,22 @@
-# Hàng đợi đơn điệu để tối ưu cửa sổ chuyển trong quy hoạch động
+# Monotonic Queue for Optimizing Transition Windows in Dynamic Programming
 
-## 1. Bài toán: chuyển trạng thái chỉ nhìn lại một cửa sổ
+## 1. Problem: state transitions looking back over a window
 
-Trong nhiều bài toán **quy hoạch động (Dynamic Programming, DP)**, khi tính trạng thái `dp[i]`, ta không cần xét tất cả trạng thái `j<i` mà chỉ được phép chuyển từ một số trạng thái gần nhất, ví dụ **`k` trạng thái ngay trước**.
+In many **Dynamic Programming (DP)** problems, when computing state `dp[i]`, we do not need to consider all states `j<i` and are only allowed to transition from a few closest states, such as the **immediately preceding `k` states**.
 
-Xét một bài toán cụ thể: có `n` vị trí đánh số `0,1,\ldots,n-1`, vị trí `i` có chi phí `cost[i]` (có thể âm). Bắt đầu ở vị trí `0`, mỗi bước nhảy **tiến về phía trước** từ vị trí `j` đến `i` khi:
+Consider a concrete problem: there are `n` positions numbered `0,1,\ldots,n-1`, where position `i` has cost `cost[i]` (which can be negative). Starting at position `0`, each jump moves **forward** from position `j` to `i` when:
 
 \[
 1\le i-j\le k.
 \]
 
-Mỗi vị trí được đặt chân tới phải trả chi phí của vị trí đó, **bao gồm vị trí bắt đầu `0`**. Cần tìm **tổng chi phí nhỏ nhất** để đến vị trí `n-1`; có thể cần khôi phục **một đường đi tối ưu**.
+Every position stepped onto incurs its cost, **including the starting position `0`**. We want to find the **minimum total cost** to reach position `n-1`; we may also need to reconstruct **an optimal path**.
 
-Định nghĩa:
+Definition:
 
-> `dp[i]` là tổng chi phí nhỏ nhất của một đường đi hợp lệ từ `0` tới đúng vị trí `i`, có tính `cost[i]`.
+> `dp[i]` is the minimum total cost of a valid path from `0` to exact position `i`, including `cost[i]`.
 
-Với `n>=1`, `k>=1`:
+For `n>=1`, `k>=1`:
 
 \[
 dp[0]=cost[0],
@@ -27,27 +27,27 @@ dp[i]=cost[i]+\min_{\max(0,i-k)\le j<i}dp[j]
 \quad (1\le i<n).
 \]
 
-Công thức này là trọng tâm bài học. Để đến `i`, bước cuối phải đi từ một trong các vị trí `i-k,\ldots,i-1` (giới hạn dưới bằng `0`). Vì chi phí trả ở `i` là cố định, ta chỉ cần tìm **giá trị `dp[j]` nhỏ nhất trong cửa sổ trượt**.
+This recurrence is the core of the lesson. To reach `i`, the last step must come from one of the positions `i-k,\ldots,i-1` (lower-bounded by `0`). Since the cost paid at `i` is fixed, we only need to find the **smallest `dp[j]` value in the sliding window**.
 
-Nếu mỗi `i` duyệt toàn bộ `k` trạng thái trước để tìm min thì thời gian lên tới **`O(nk)`**. Khi `n` lớn và `k` gần `n`, cách này có thể gần `O(n²)`. Bằng **hàng đợi hai đầu đơn điệu (monotonic deque)**, ta duy trì đúng giá trị min của cửa sổ trong **tổng `O(n)` thời gian**.
+If each `i` scans all `k` prior states for the min, runtime reaches **`O(nk)`**. When `n` is large and `k` is close to `n`, this approaches `O(n²)`. Using a **monotonic double-ended queue (monotonic deque)**, we maintain the exact window minimum in **`O(n)` total time**.
 
-**Phân biệt:** deque không làm “tham lam chọn chi phí vị trí nhỏ nhất”. Nó chọn **trạng thái DP có chi phí tích lũy tối ưu nhất**, và tính đúng vẫn đến từ công thức DP. Deque chỉ là cấu trúc dữ liệu trả lời nhanh phép min/max theo cửa sổ.
+**Distinction:** the deque does not "greedily pick the smallest local position cost." It chooses the **DP state with the most optimal accumulated cost**, and correctness still comes from the DP recurrence. The deque is merely a data structure answering sliding-window min/max queries quickly.
 
-## 2. Ví dụ và so sánh với quét trực tiếp
+## 2. Example and comparison with direct scanning
 
-Cho:
+Given:
 
 ```text
-Chỉ số:    0  1  2  3  4  5  6
+Index:     0  1  2  3  4  5  6
 cost:     [6, 4, 7, 2, 3, 5, 1]
 k = 3
 ```
 
-Ta được phép nhảy tiến tối đa ba vị trí. Theo công thức:
+We are allowed to jump forward at most three positions. According to the recurrence:
 
-| i | Các chỉ số tiền nhiệm được phép | Min `dp[j]` | `cost[i]` | `dp[i]` | Chọn cha |
+| i | Allowed predecessor indices | Min `dp[j]` | `cost[i]` | `dp[i]` | Chosen parent |
 |---:|---|---:|---:|---:|---:|
-| 0 | Bắt đầu | — | 6 | 6 | -1 |
+| 0 | Start | — | 6 | 6 | -1 |
 | 1 | `[0]` | 6 | 4 | 10 | 0 |
 | 2 | `[0,1]` | 6 | 7 | 13 | 0 |
 | 3 | `[0,1,2]` | 6 | 2 | 8 | 0 |
@@ -55,19 +55,19 @@ Ta được phép nhảy tiến tối đa ba vị trí. Theo công thức:
 | 5 | `[2,3,4]` | 8 | 5 | 13 | 3 |
 | 6 | `[3,4,5]` | 8 | 1 | 9 | 3 |
 
-Kết quả là **`dp[6]=9`**, với một đường đi tối ưu:
+The result is **`dp[6]=9`**, with an optimal path:
 
 ```text
-Vị trí:   0 ─────→ 3 ─────→ 6
-Chi phí:  6        2        1
+Position: 0 ─────→ 3 ─────→ 6
+Cost:     6        2        1
 
-Tổng = 6 + 2 + 1 = 9.
-Mỗi bước nhảy dài 3, hợp lệ vì k=3.
+Total = 6 + 2 + 1 = 9.
+Each jump has length 3, valid since k=3.
 ```
 
-Dãy DP là `[6,10,13,8,11,13,9]`. Để tính `dp[6]`, ta lấy min của `dp[3]=8`, `dp[4]=11` và `dp[5]=13`; **không** được xét `dp[0]=6` vì vị trí `0` đã nằm ngoài cửa sổ chuyển cho `i=6`.
+The DP sequence is `[6,10,13,8,11,13,9]`. To compute `dp[6]`, we take the min of `dp[3]=8`, `dp[4]=11`, and `dp[5]=13`; we **must not** consider `dp[0]=6` because position `0` has already left the transition window for `i=6`.
 
-Cách chậm luôn thực hiện vòng lặp:
+The slow approach always runs the loop:
 
 ```text
 for i = 1..n-1:
@@ -77,50 +77,50 @@ for i = 1..n-1:
     dp[i] = cost[i] + best
 ```
 
-Vòng trong lặp tới `k` lần trên mỗi `i`. Ta muốn thay nó bằng thao tác lấy min từ **đầu một deque**, nhưng phải bảo đảm các phần tử trong deque vẫn **hợp lệ về chỉ số** và **có thứ tự về giá trị DP**.
+The inner loop repeats up to `k` times for each `i`. We want to replace it by reading the min from the **front of a deque**, while ensuring elements in the deque remain **valid in index** and **ordered in DP value**.
 
-## 3. Hàng đợi đơn điệu là gì?
+## 3. What is a monotonic queue?
 
-Một **deque** (*double-ended queue*) hỗ trợ thêm/xóa ở cả đầu và cuối với chi phí hằng số bình quân theo cấu trúc triển khai. Trong Java, `ArrayDeque<Integer>` là lựa chọn thường dùng để lưu **chỉ số** của các trạng thái DP ứng viên.
+A **deque** (*double-ended queue*) supports insertion and deletion at both the front and back in amortized constant time depending on the implementation. In Java, `ArrayDeque<Integer>` is a common choice to store **indices** of candidate DP states.
 
-Với bài **tìm min**, ta duy trì deque chứa các chỉ số `j` thỏa các bất biến:
+For a **min** problem, we maintain a deque holding indices `j` satisfying these invariants:
 
-1. **Chỉ số tăng dần từ đầu đến cuối deque.** Các trạng thái được thêm theo thứ tự thời gian/chỉ số.
-2. **Giá trị `dp[j]` tăng nghiêm ngặt từ đầu đến cuối deque** nếu ta loại phần tử cuối có `dp[back]>=dp[new]`. Vị trí ở đầu có `dp` nhỏ nhất.
-3. **Các chỉ số quá hạn đã được loại khỏi đầu trước khi truy vấn:** tại thời điểm tính `dp[i]`, mọi chỉ số còn lại đều thuộc `[max(0,i-k),i-1]`.
-4. **Những ứng viên đã bị loại vì kém hơn không thể trở thành lựa chọn tốt hơn về sau**, nhờ cửa sổ di chuyển từ trái sang phải.
+1. **Indices increase from front to back.** States are appended in chronological/index order.
+2. **`dp[j]` values increase strictly from front to back** if we pop back elements having `dp[back]>=dp[new]`. The front holds the smallest `dp`.
+3. **Expired indices have been removed from the front before querying:** when computing `dp[i]`, all remaining indices lie in `[max(0,i-k),i-1]`.
+4. **Candidates discarded as worse can never become a better choice later**, because the window moves strictly left to right.
 
-Điều thứ tư là lý do ta không cần giữ mọi trạng thái. Một chỉ số cũ `j` có thể bị loại khi có chỉ số mới hơn `p>j` mà `dp[p]<=dp[j]`: về sau, bất cứ lúc nào `j` còn nằm trong cửa sổ, `p` cũng còn nằm trong cửa sổ và có giá trị không lớn hơn. Vậy `j` không bao giờ cần làm ứng viên tốt nhất nữa.
+The fourth point explains why we do not need to keep all states. An old index `j` can be discarded when a newer index `p>j` has `dp[p]<=dp[j]`: later on, whenever `j` is still inside the window, `p` is also inside the window and has a value no larger. Thus `j` never needs to serve as the best candidate again.
 
-### Trực giác về hai đầu deque
+### Intuition about the two ends of the deque
 
-- **Đầu deque (front):** nơi đọc ứng viên min hiện tại, cũng là nơi bỏ các chỉ số **quá hạn**.
-- **Cuối deque (back):** nơi loại những ứng viên cũ có `dp` **không tốt hơn** ứng viên mới, sau đó thêm chỉ số mới.
+- **Front:** where the current min candidate is read, and where **expired** indices are removed.
+- **Back:** where old candidates whose `dp` is **no better** than the new candidate are removed, before appending the new index.
 
-Với bài tìm **max**, ta đảo chiều điều kiện đơn điệu: giữ giá trị `dp` **giảm** từ đầu đến cuối, loại cuối khi `dp[back]<=dp[new]`; đầu deque khi đó là max.
+For a **max** problem, we reverse the monotonicity condition: keep `dp` values **decreasing** from front to back, popping from the back when `dp[back]<=dp[new]`; the front of the deque is then the max.
 
-Bảng so sánh:
+Comparison table:
 
-| Mục tiêu cửa sổ | Thứ tự giá trị từ đầu đến cuối | Bỏ cuối khi thêm `i` | Truy vấn |
+| Window objective | Value order from front to back | Pop back when adding `i` | Query |
 |---|---|---|---|
-| **Min** | Tăng nghiêm ngặt | `dp[back] >= dp[i]` | `dp[front]` |
-| **Max** | Giảm nghiêm ngặt | `dp[back] <= dp[i]` | `dp[front]` |
+| **Min** | Strictly increasing | `dp[back] >= dp[i]` | `dp[front]` |
+| **Max** | Strictly decreasing | `dp[back] <= dp[i]` | `dp[front]` |
 
-Ở cả hai trường hợp, điều kiện hết hạn **theo chỉ số** là giống nhau; chỉ điều kiện **theo giá trị** ở đuôi thay đổi.
+In both cases, the **index expiration** condition is the same; only the **value** condition at the back changes.
 
-## 4. Quy trình cập nhật deque cho mỗi trạng thái
+## 4. Deque update procedure for each state
 
-Giả sử đã tính `dp[0],\ldots,dp[i-1]` và chuẩn bị tính `dp[i]`. Deque đang chứa những ứng viên được giữ từ các bước trước.
+Suppose `dp[0],\ldots,dp[i-1]` are computed and we are about to compute `dp[i]`. The deque currently holds candidates kept from earlier steps.
 
-**Bước A — Loại tiền nhiệm hết hạn ở đầu.**
+**Step A — Remove expired predecessors from the front.**
 
-Cửa sổ của `i` là:
+The window for `i` is:
 
 \[
 L_i=\max(0,i-k),\qquad R_i=i-1.
 \]
 
-Chỉ số nào **`<i-k`** thì không được phép chuyển tới `i`, nên phải xóa khỏi đầu:
+Any index **`<i-k`** is not allowed to transition to `i`, so it must be removed from the front:
 
 ```java
 while (!deque.isEmpty() && deque.peekFirst() < i - k) {
@@ -128,11 +128,11 @@ while (!deque.isEmpty() && deque.peekFirst() < i - k) {
 }
 ```
 
-Chú ý dấu **`<`**, không phải `<=`. Nếu `j=i-k` thì `i-j=k`, bước nhảy dài đúng `k` vẫn hợp lệ; không được xóa.
+Note the **`<`** sign, not `<=`. If `j=i-k`, then `i-j=k`, a jump of exact length `k` is still valid and must not be deleted.
 
-**Bước B — Đọc trạng thái tốt nhất và tính `dp[i]`.**
+**Step B — Read the best state and compute `dp[i]`.**
 
-Sau khi loại hết hạn, đầu deque là chỉ số có `dp` nhỏ nhất trong cửa sổ:
+After removing expired elements, the front of the deque is the index with the smallest `dp` in the window:
 
 ```java
 int bestPrevious = deque.peekFirst();
@@ -140,11 +140,11 @@ dp[i] = Math.addExact(dp[bestPrevious], cost[i]);
 parent[i] = bestPrevious;
 ```
 
-`Math.addExact` phát hiện tràn số `long` và ném ngoại lệ thay vì âm thầm cho đáp án sai. Nếu bài toán bảo đảm mọi tổng đều nằm trong `long`, có thể cộng trực tiếp, nhưng phải dựa trên giới hạn đầu vào có thật.
+`Math.addExact` detects `long` overflow and throws an exception instead of silently returning a wrong answer. If the problem guarantees all sums fit in `long`, direct addition can be used, provided it relies on real input bounds.
 
-**Bước C — Loại phần tử cuối bị ứng viên mới thống trị.**
+**Step C — Remove back elements dominated by the new candidate.**
 
-Trạng thái `i` vừa tính sẽ trở thành một ứng viên cho các trạng thái **tương lai**. Ta xóa khỏi cuối các chỉ số có DP lớn hơn hoặc bằng `dp[i]`:
+The newly computed state `i` will become a candidate for **future** states. We remove from the back any indices with DP greater than or equal to `dp[i]`:
 
 ```java
 while (!deque.isEmpty()
@@ -154,61 +154,61 @@ while (!deque.isEmpty()
 deque.addLast(i);
 ```
 
-Tại thời điểm này `i` **chưa được** làm tiền nhiệm cho chính nó; chỉ thêm `i` **sau khi tính xong `dp[i]`**. Nếu thêm trước khi truy vấn, chương trình có thể tạo phép chuyển tự thân không hợp lệ `i→i`.
+At this point `i` **has not yet** served as a predecessor for itself; append `i` **only after `dp[i]` is computed**. Adding before querying could create an invalid self-transition `i→i`.
 
-**Thứ tự chuẩn của một lượt:**
+**Standard order for one iteration:**
 
-1. Loại hết hạn ở đầu.
-2. Đọc min ở đầu, tính `dp[i]` và `parent[i]`.
-3. Loại các giá trị kém hơn ở cuối.
-4. Thêm `i` vào cuối cho các lượt sau.
+1. Remove expired indices at the front.
+2. Read min at the front, compute `dp[i]` and `parent[i]`.
+3. Remove worse values at the back.
+4. Append `i` to the back for subsequent iterations.
 
-Với `n>=1` và `k>=1`, deque không rỗng lúc đọc: ít nhất vị trí `i-1` là một tiền nhiệm hợp lệ. Các thao tác bỏ ở đuôi luôn để lại một ứng viên mới hơn không kém ứng viên bị bỏ; không thể mất toàn bộ những ứng viên hợp lệ mà chưa có phần thay thế.
+With `n>=1` and `k>=1`, the deque is non-empty when read: at least position `i-1` is a valid predecessor. Popping at the back always leaves a newer candidate no worse than the removed one; we can never lose all valid candidates without a replacement.
 
-## 5. Mô phỏng deque trên ví dụ
+## 5. Tracing the deque on an example
 
-Ta dùng ký hiệu `j:v` nghĩa là chỉ số `j` có giá trị `dp[j]=v`. Deque liệt kê từ **đầu sang cuối**.
+We use the notation `j:v` meaning index `j` has value `dp[j]=v`. The deque is listed from **front to back**.
 
-Dữ liệu: `cost=[6,4,7,2,3,5,1]`, `k=3`.
+Data: `cost=[6,4,7,2,3,5,1]`, `k=3`.
 
-| Lượt | Việc làm | Deque sau khi thêm `i` | `dp[i]` |
+| Step | Action | Deque after adding `i` | `dp[i]` |
 |---:|---|---|---:|
-| Khởi tạo 0 | `dp[0]=6` | `[0:6]` | 6 |
-| 1 | Đầu là `0:6`, tính `10`, thêm `1` | `[0:6, 1:10]` | 10 |
-| 2 | Đầu vẫn `0:6`, tính `13` | `[0:6, 1:10, 2:13]` | 13 |
-| 3 | Đầu `0:6`, tính `8`; xóa đuôi `2:13`, `1:10` | `[0:6, 3:8]` | 8 |
-| 4 | Xóa đầu `0:6` vì `0<4-3`, lấy `3:8`, tính `11` | `[3:8, 4:11]` | 11 |
-| 5 | Lấy `3:8`, tính `13` | `[3:8, 4:11, 5:13]` | 13 |
-| 6 | Lấy `3:8`, tính `9`; bỏ đuôi `5:13`, `4:11` | `[3:8, 6:9]` | 9 |
+| Init 0 | `dp[0]=6` | `[0:6]` | 6 |
+| 1 | Front is `0:6`, compute `10`, add `1` | `[0:6, 1:10]` | 10 |
+| 2 | Front still `0:6`, compute `13` | `[0:6, 1:10, 2:13]` | 13 |
+| 3 | Front `0:6`, compute `8`; pop back `2:13`, `1:10` | `[0:6, 3:8]` | 8 |
+| 4 | Pop front `0:6` since `0<4-3`, take `3:8`, compute `11` | `[3:8, 4:11]` | 11 |
+| 5 | Take `3:8`, compute `13` | `[3:8, 4:11, 5:13]` | 13 |
+| 6 | Take `3:8`, compute `9`; pop back `5:13`, `4:11` | `[3:8, 6:9]` | 9 |
 
-Điểm đáng chú ý tại `i=3`: hai chỉ số `1` và `2` bị loại vì chỉ số mới `3` vừa **mới hơn** vừa có `dp[3]=8` **nhỏ hơn** `dp[1]=10` và `dp[2]=13`. Tương lai không cần chúng nữa.
+Notable point at `i=3`: indices `1` and `2` are removed because the new index `3` is both **newer** and has `dp[3]=8` **smaller** than `dp[1]=10` and `dp[2]=13`. They will never be needed in the future.
 
-Tại `i=4`, chỉ số `0` có `dp[0]=6` nhỏ nhất về mặt số học, nhưng đã **quá hạn** vì bước nhảy `0→4` có độ dài `4>k`. Không thể giữ `0` rồi lấy min sai.
+At `i=4`, index `0` has the numerically smallest `dp[0]=6`, but has **expired** because the jump `0→4` has length `4>k`. Keeping `0` would produce an invalid minimum.
 
-Tại `i=6`, phần tử `3` vẫn hợp lệ vì `6-3=3=k`. Do đó phải dùng điều kiện xóa **`index < i-k`**, không phải `index <= i-k`.
+At `i=6`, element `3` is still valid because `6-3=3=k`. Hence we must use the removal condition **`index < i-k`**, not `index <= i-k`.
 
-### Vì sao không cần sắp lại deque?
+### Why is re-sorting the deque unnecessary?
 
-Ứng viên mới luôn có chỉ số lớn hơn mọi ứng viên trước. Sau khi xóa phần cuối có `dp` không nhỏ hơn giá trị mới, chỉ cần thêm vào đuôi là giá trị DP trong deque lại tăng nghiêm ngặt. Các thao tác chỉ thêm/xóa ở **hai đầu**, không cần tìm kiếm nhị phân hay sắp xếp.
+The new candidate always has an index larger than every previous candidate. After popping back elements with `dp` no smaller than the new value, simply appending to the back keeps DP values in the deque strictly increasing. Operations only insert/delete at the **two ends**, requiring no binary search or sorting.
 
-## 6. Java 17+ hoàn chỉnh, có truy vết đường đi
+## 6. Complete Java 17+, with path traceback
 
-Chương trình sau giải đúng bài nhảy tiến tối đa `k` với chi phí tại mỗi vị trí (cho phép âm):
+The following program accurately solves jumping forward by at most `k` with per-position costs (negatives allowed):
 
-- `solve`: sử dụng **`ArrayDeque<Integer>`**, trả chi phí tối thiểu và một dãy chỉ số của đường đi.
-- `solveQuadratic`: thực hiện công thức DP bằng cách duyệt tất cả tiền nhiệm trong cửa sổ, dùng làm lời giải **đối chứng** cho đầu vào nhỏ.
-- Mỗi bước thêm đúng **một** chỉ số vào deque và xóa các chỉ số cũ chỉ khi cần.
-- Khi nhiều ứng viên có giá trị DP bằng nhau, điều kiện `>=` ở đuôi **giữ ứng viên mới hơn**. Nhờ vậy kết quả đường đi có tính xác định theo quy tắc này, nhưng **không hứa** tối thiểu số bước nhảy trong những đường đi có cùng chi phí.
+- `solve`: uses **`ArrayDeque<Integer>`**, returning minimum cost and a list of path indices.
+- `solveQuadratic`: implements the DP formula by scanning all predecessors in the window, serving as an **oracle** for small inputs.
+- Each step adds exactly **one** index to the deque and deletes old indices only when necessary.
+- When multiple candidates tie in DP value, the `>=` condition at the back **keeps the newer candidate**. Thus the returned path is deterministic under this rule, though it does **not promise** minimizing the number of jumps among equal-cost paths.
 
-Quy ước API:
+API contract:
 
-- Mảng `cost` khác `null` và **không rỗng**.
-- `maxJump>=1`, không cần nhỏ hơn chiều dài mảng. Nếu `maxJump` lớn hơn số vị trí còn lại thì cửa sổ tự được giới hạn bởi `0`.
-- Chi phí là `long`, có thể âm, bằng `0` hoặc dương; tổng phải nằm trong miền `long`. Dùng `Math.addExact` để phát hiện tràn.
-- Với một vị trí duy nhất, đường đi chỉ gồm `[0]` và đáp án là `cost[0]`.
-- Dùng danh sách chỉ số **0-based**. Đường đi phải bắt đầu `0`, kết thúc `n-1` và mỗi bước nhảy không vượt `maxJump`.
+- Array `cost` is non-`null` and **non-empty**.
+- `maxJump>=1`, not required to be smaller than array length. If `maxJump` exceeds remaining positions, the window is naturally bounded by `0`.
+- Costs are `long`, which can be negative, `0`, or positive; sums must fit in `long`. `Math.addExact` is used to detect overflow.
+- With a single position, the path is just `[0]` and the answer is `cost[0]`.
+- Uses **0-based** index lists. The path must start at `0`, end at `n-1`, with each jump at most `maxJump`.
 
-Đặt tên tệp **`MonotonicQueueDpDemo.java`**:
+Name the file **`MonotonicQueueDpDemo.java`**:
 
 ```java
 import java.util.ArrayDeque;
@@ -238,7 +238,7 @@ public final class MonotonicQueueDpDemo {
         }
     }
 
-    // Thời gian O(n); dp và parent lưu O(n) phần tử.
+    // O(n) time; dp and parent store O(n) elements.
     public static Answer solve(long[] cost, int maxJump) {
         checkInput(cost, maxJump);
         int n = cost.length;
@@ -252,18 +252,18 @@ public final class MonotonicQueueDpDemo {
         deque.addLast(0);
 
         for (int i = 1; i < n; i++) {
-            // Chỉ những chỉ số j >= i - maxJump được phép.
+            // Only indices j >= i - maxJump are allowed.
             while (!deque.isEmpty()
                     && deque.peekFirst() < i - maxJump) {
                 deque.removeFirst();
             }
 
-            // Luôn tồn tại tiền nhiệm vì maxJump >= 1.
+            // A predecessor always exists since maxJump >= 1.
             int bestPrevious = deque.peekFirst();
             dp[i] = Math.addExact(dp[bestPrevious], cost[i]);
             parent[i] = bestPrevious;
 
-            // Deque min: loại ứng viên cũ lớn hơn hoặc bằng.
+            // Min deque: drop old candidates that are >= new value.
             while (!deque.isEmpty()
                     && dp[deque.peekLast()] >= dp[i]) {
                 deque.removeLast();
@@ -279,7 +279,7 @@ public final class MonotonicQueueDpDemo {
         return new Answer(dp[n - 1], reversed);
     }
 
-    // DP O(n*k) để đối chiếu tính đúng trên dữ liệu nhỏ.
+    // O(n*k) DP for verifying correctness on small data.
     public static long solveQuadratic(long[] cost, int maxJump) {
         checkInput(cost, maxJump);
         long[] dp = new long[cost.length];
@@ -343,14 +343,14 @@ public final class MonotonicQueueDpDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17 hoặc mới hơn**:
+Compile and run with **JDK 17 or newer**:
 
 ```bash
 javac -encoding UTF-8 MonotonicQueueDpDemo.java
 java MonotonicQueueDpDemo
 ```
 
-**Đầu ra chuẩn:**
+**Expected output:**
 
 ```text
 Example min: 9
@@ -369,117 +369,117 @@ Single path: [0]
 Zero jump rejected: true
 ```
 
-### Đọc các kết quả đặc biệt
+### Interpreting special results
 
-- `k=3`: đường đi `0→3→6` có tổng `6+2+1=9`, tối ưu.
-- `k=1`: chỉ nhảy sang vị trí kế tiếp, buộc đi qua **mọi vị trí**, tổng `28`.
-- `k=100` lớn hơn chiều dài mảng: có thể nhảy `0→6` và trả `7`; số lượng vị trí trong cửa sổ tự bị giới hạn bởi các chỉ số đã tồn tại.
-- Với mảng `[5,-2,8,-4,3,1]`, chi phí **âm** vẫn hợp lệ; đường đi `0→1→3→5` có tổng `5-2-4+1=0`. Deque so sánh **giá trị DP tích lũy** nên không cần chi phí của từng vị trí phải không âm.
-- Với mọi chi phí bằng `0`, có nhiều đường đi cùng đạt `0`. Quy tắc loại `>=` ở đuôi giữ các chỉ số mới hơn, cho đường đi `[0,1,2,3]` trong ví dụ. Một đường đi khác cùng chi phí cũng hợp lệ.
-- `n=1` không có bước nhảy nào; trả đúng chi phí vị trí bắt đầu. `maxJump=0` bị từ chối theo hợp đồng.
-- `Math.addExact` được dùng để tránh tràn `long` âm thầm. Nếu dữ liệu lớn tới mức tổng thật vượt `long`, chương trình ném `ArithmeticException` thay vì trả giá trị sai.
+- `k=3`: path `0→3→6` has sum `6+2+1=9`, optimal.
+- `k=1`: can only jump to the next position, forced to visit **every position**, total `28`.
+- `k=100` larger than array length: can jump `0→6` and return `7`; the number of positions in the window is naturally bounded by existing indices.
+- With `[5,-2,8,-4,3,1]`, **negative** costs are still valid; path `0→1→3→5` has sum `5-2-4+1=0`. The deque compares **accumulated DP values**, so individual position costs need not be nonnegative.
+- When all costs are `0`, multiple paths achieve `0`. The `>=` removal rule at the back keeps newer indices, giving path `[0,1,2,3]` in the example. Other paths with the same cost are also valid.
+- `n=1` makes no jumps; returns the starting position's cost. `maxJump=0` is rejected per contract.
+- `Math.addExact` prevents silent `long` overflow. If data is so large that the true sum exceeds `long`, the program throws `ArithmeticException` instead of returning a wrong value.
 
-### Vì sao lưu `parent[]` vẫn đúng dù ứng viên bị xóa khỏi deque?
+### Why saving `parent[]` stays correct even when candidates are popped from the deque?
 
-Khi tính `dp[i]`, `parent[i]` được gán **trước** khi đẩy `i` vào deque. Xóa một chỉ số khỏi deque chỉ có nghĩa nó không còn cần làm ứng viên **cho các trạng thái tương lai**; nó **không xóa** giá trị `dp` hay chỉ số cha đã lưu của các trạng thái cũ. Vì vậy có thể truy vết từ `n-1` theo `parent[]` về `0` mà không phụ thuộc những ứng viên còn lại trong deque ở cuối vòng lặp.
+When computing `dp[i]`, `parent[i]` is assigned **before** pushing `i` onto the deque. Deleting an index from the deque only means it is no longer needed as a candidate **for future states**; it **does not erase** the stored `dp` value or parent index of older states. Thus we can trace back from `n-1` via `parent[]` to `0` independently of which candidates remain in the deque at the end of the loop.
 
-## 7. Chứng minh tính đúng của deque đơn điệu
+## 7. Proof of correctness of the monotonic deque
 
-Ta tách thành hai phần: công thức DP đúng, và deque trả đúng min của cửa sổ.
+We split into two parts: the DP formula is correct, and the deque returns the exact window minimum.
 
-### 7.1. Chứng minh công thức DP bằng quy nạp
+### 7.1. Proof of the DP formula by induction
 
-**Cơ sở `i=0`:** chỉ có đường đi bắt đầu và kết thúc tại `0`, trả chi phí `cost[0]`. Do đó `dp[0]=cost[0]`.
+**Base case `i=0`:** there is only the path starting and ending at `0`, paying cost `cost[0]`. Thus `dp[0]=cost[0]`.
 
-**Bước quy nạp:** giả sử `dp[j]` đúng cho mọi `j<i`. Mọi đường đi hợp lệ tới `i>0` phải có một bước cuối từ `j` với `1<=i-j<=k`. Tổng chi phí đường đi đó bằng tổng chi phí tới `j` cộng `cost[i]`. Đường đi tốt nhất tới `j` có chi phí `dp[j]` theo giả thiết, nên lựa chọn tối ưu tới `i` đúng bằng:
+**Inductive step:** assume `dp[j]` is correct for all `j<i`. Every valid path to `i>0` must have a last step from some `j` with `1<=i-j<=k`. The total cost of such a path equals the total cost to `j` plus `cost[i]`. The best path to `j` has cost `dp[j]` by hypothesis, so the optimal choice to `i` equals:
 
 \[
 cost[i]+\min_{\max(0,i-k)\le j<i}dp[j].
 \]
 
-Vì `k>=1`, tập tiền nhiệm không rỗng. Công thức đúng với mọi `i`.
+Since `k>=1`, the predecessor set is non-empty. The formula holds for all `i`.
 
-### 7.2. Khi nào được xóa một ứng viên ở cuối?
+### 7.2. When is it safe to pop a candidate from the back?
 
-Giả sử `j<p` và `dp[j]>=dp[p]`. Khi xét một trạng thái tương lai `t>p`:
+Suppose `j<p` and `dp[j]>=dp[p]`. Consider a future state `t>p`:
 
-- Nếu `j` còn hợp lệ trong cửa sổ, tức `j>=t-k`, thì vì `p>j`, ta cũng có `p>=t-k`.
-- Vì `p<t`, `p` là một tiền nhiệm hợp lệ.
-- `dp[p]<=dp[j]` nên chọn `p` không tệ hơn chọn `j` về giá trị min.
+- If `j` is still valid in the window, i.e., `j>=t-k`, then since `p>j`, we also have `p>=t-k`.
+- Since `p<t`, `p` is a valid predecessor.
+- `dp[p]<=dp[j]`, so choosing `p` is no worse than choosing `j` for the minimum value.
 
-Vậy `j` bị **thống trị (dominated)** bởi `p`: sau khi có `p`, `j` không cần được giữ làm ứng viên tốt nhất trong bất kỳ cửa sổ tương lai nào.
+Thus `j` is **dominated** by `p`: once `p` exists, `j` never needs to be kept as the best candidate in any future window.
 
-Đây là lý do xóa đuôi khi `dp[back]>=dp[i]` là an toàn. Khi hai giá trị bằng nhau, ứng viên mới hơn được giữ: nó **hết hạn muộn hơn**, nên ít nhất không kém về mặt tìm giá trị tối ưu. Nếu bài còn yêu cầu phá hòa theo **chỉ số sớm nhất** hoặc theo đường đi từ điển nhỏ nhất, phải xem lại chính sách xóa dấu bằng.
+This is why popping from the back when `dp[back]>=dp[i]` is safe. When two values are equal, the newer candidate is retained: it **expires later**, so it is at least as good for finding the optimal value. If the problem additionally requires tie-breaking by **earliest index** or lexicographically smallest path, the equality-popping policy must be re-examined.
 
-### 7.3. Vì sao đầu deque luôn là min hợp lệ?
+### 7.3. Why is the front of the deque always the valid minimum?
 
-Các chỉ số được thêm theo thứ tự tăng dần. Những chỉ số nhỏ hơn `i-k` chỉ có thể nằm ở **phía đầu**, nên việc xóa từ đầu loại hết phần tử hết hạn.
+Indices are added in strictly increasing order. Any indices smaller than `i-k` can only sit at the **front**, so removing from the front evicts all expired elements.
 
-Các phần tử còn lại có `dp` tăng từ đầu tới cuối. Mọi ứng viên đã bị loại ở đuôi từng có một ứng viên **mới hơn và không lớn hơn** thay thế. Khi ứng viên thay thế lại bị loại, quan hệ thống trị được duy trì qua chuỗi thay thế. Vì thế việc bỏ ứng viên kém không làm mất khả năng tìm min của cửa sổ.
+Remaining elements have `dp` increasing from front to back. Every candidate popped at the back was replaced by a **newer and no-larger** candidate. If that replacement was later popped, the dominance relation carries through the chain of replacements. Hence dropping worse candidates never loses the ability to find the window minimum.
 
-Đầu deque là ứng viên có giá trị nhỏ nhất trong tất cả ứng viên còn hợp lệ. Thay min của phép chuyển DP bằng `dp[deque.peekFirst()]` là chính xác. Ghép với chứng minh công thức DP, `solve` trả đúng chi phí tối ưu.
+The front of the deque is the candidate with the smallest value among all still-valid candidates. Replacing the min in the DP transition with `dp[deque.peekFirst()]` is exact. Combined with the proof of the DP formula, `solve` returns the exact optimal cost.
 
-### Bất biến cần nhớ
+### Invariants to remember
 
-Ngay trước khi tính `dp[i]`:
+Immediately before computing `dp[i]`:
 
-1. Deque chứa các chỉ số tăng dần và nhỏ hơn `i`.
-2. Sau khi bỏ hết hạn, mọi chỉ số trong deque nằm trong `[max(0,i-k),i-1]`.
-3. Các giá trị `dp[j]` của các chỉ số trong deque tăng nghiêm ngặt.
-4. Mỗi chỉ số tiền nhiệm hợp lệ không còn trong deque đã bị một chỉ số mới hơn, không tệ hơn, thống trị.
+1. The deque holds indices in increasing order, all smaller than `i`.
+2. After removing expired ones, every index in the deque lies in `[max(0,i-k),i-1]`.
+3. The `dp[j]` values of indices in the deque are strictly increasing.
+4. Every valid predecessor index no longer in the deque has been dominated by a newer, no-worse index.
 
-Bốn điều đó đủ để khẳng định **đầu deque chính là min trong cửa sổ**.
+These four conditions suffice to guarantee that **the front of the deque is the window minimum**.
 
-## 8. Vì sao tổng thời gian là `O(n)`?
+## 8. Why is the total time `O(n)`?
 
-Nhìn riêng một lượt, vòng `while` bỏ đuôi có thể chạy nhiều lần. Nếu chỉ nhân số vòng lặp, ta có thể lầm tưởng tổng thời gian vẫn `O(n²)`. Phân tích đúng là **phân tích khấu hao (amortized analysis)**:
+Looking at a single iteration, the `while` loop popping from the back may execute many times. If one merely multiplies loop counts, one might mistakenly think the total time is still `O(n²)`. The correct analysis is **amortized analysis**:
 
-- Mỗi chỉ số `i` được **thêm vào deque đúng một lần**.
-- Mỗi chỉ số có thể bị xóa **nhiều nhất một lần**, ở đầu do hết hạn **hoặc** ở đuôi do bị thống trị. Một khi đã bị xóa, chỉ số đó không bao giờ được thêm lại.
-- Vì thế có tối đa `n` lần thêm và `n` lần xóa trên toàn bộ quá trình.
-- Đọc đầu/đuôi, kiểm tra điều kiện và cập nhật `dp[i]` có chi phí `O(1)` mỗi lần.
+- Each index `i` is **pushed onto the deque exactly once**.
+- Each index can be removed **at most once**, either from the front due to expiration **or** from the back due to dominance. Once removed, that index is never added back.
+- Therefore there are at most `n` insertions and `n` deletions across the entire execution.
+- Peeking front/back, checking conditions, and updating `dp[i]` take `O(1)` time each.
 
-Tổng chi phí các thao tác trên deque là **`O(n)`**, cộng với việc tính và truy vết `O(n)`, nên:
+The total cost of deque operations is **`O(n)`**, plus `O(n)` for computation and traceback, giving:
 
 \[
-\boxed{\text{Thời gian }O(n)}.
+\boxed{\text{Time }O(n)}.
 \]
 
-Trong code có mảng `dp[]` và `parent[]` dài `n` để truy vết: bộ nhớ tổng là **`O(n)`**. Riêng deque chứa các chỉ số còn liên quan tới cửa sổ, cùng với chỉ số mới được thêm, nên có tối đa **`O(\min(n,k+1))`** phần tử.
+In the code, arrays `dp[]` and `parent[]` of length `n` are used for traceback: total space is **`O(n)`**. The deque itself holds indices still relevant to the window, plus the newly added index, so it holds at most **`O(\min(n,k+1))`** elements.
 
-Nếu **chỉ cần giá trị cuối** và các ứng viên có thể lưu dưới dạng cặp `(index,value)`, ta có thể không giữ toàn bộ `dp[]` hay `parent[]`, dùng **`O(\min(n,k+1))` bộ nhớ** cho deque và vài biến. Tuy nhiên, khi cần **truy vết đường đi**, phải lưu đủ thông tin cha `O(n)` hoặc một cấu trúc tương đương.
+If **only the final value is needed** and candidates can be stored as `(index,value)` pairs, we can avoid storing full `dp[]` or `parent[]`, using **`O(\min(n,k+1))` space** for the deque and a few variables. However, when **path reconstruction** is required, `O(n)` parent information or an equivalent structure must be stored.
 
-| Cách tính | Thời gian | Bộ nhớ phụ | Ghi chú |
+| Method | Time | Auxiliary space | Notes |
 |---|---|---|---|
-| Quét mọi tiền nhiệm hợp lệ | `O(nk)`, chặn trên bởi `O(n²)` | `O(n)` nếu lưu toàn bộ `dp` | Dễ hiểu, tốt làm oracle |
-| Deque đơn điệu, chỉ cần min cuối | `O(n)` | `O(\min(n,k+1))` | Lưu cặp chỉ số–giá trị trong deque |
-| Deque đơn điệu có truy vết như mã | **`O(n)`** | **`O(n)`** | Lưu `dp[]` và `parent[]` |
-| Dùng cây đoạn (segment tree) | `O(n\log n)` thường gặp | `O(n)` | Linh hoạt hơn với một số loại cập nhật/truy vấn |
-| Heap min có xóa lười | `O(n\log n)` thường gặp | Có thể `O(n)` | Phải loại phần tử hết hạn khi truy vấn |
+| Scan all valid predecessors | `O(nk)`, upper-bounded by `O(n²)` | `O(n)` if storing full `dp` | Easy to understand, good as an oracle |
+| Monotonic deque, final min only | `O(n)` | `O(\min(n,k+1))` | Store index–value pairs in deque |
+| Monotonic deque with traceback as coded | **`O(n)`** | **`O(n)`** | Stores `dp[]` and `parent[]` |
+| Segment tree | `O(n\log n)` typical | `O(n)` | More flexible for certain update/query patterns |
+| Min-heap with lazy deletion | `O(n\log n)` typical | Can be `O(n)` | Must discard expired elements on query |
 
-Deque có lợi thế khi **cửa sổ trượt theo chỉ số tăng**, **ứng viên được đưa vào một lần theo thứ tự**, và ta chỉ cần **min hoặc max của một khóa cố định**.
+The deque excels when **the window slides by increasing index**, **candidates enter once in order**, and we only need the **min or max of a fixed key**.
 
-## 9. Điều kiện áp dụng và giới hạn
+## 9. Applicability conditions and limitations
 
-Không phải mọi công thức DP có cửa sổ đều dùng deque đơn điệu được.
+Not every windowed DP recurrence can use a monotonic deque.
 
-### 9.1. Trường hợp áp dụng trực tiếp
+### 9.1. Direct applicability
 
-Dạng chuẩn:
+Standard form:
 
 \[
 dp[i]=g(i)+\min_{j\in[L_i,R_i]}key(j),
 \]
 
-trong đó:
+where:
 
-- `key(j)` **cố định sau khi trạng thái `j` được tạo**, không thay đổi khi `i` tăng.
-- Các ứng viên đến theo chỉ số tăng dần.
-- Biên trái `L_i` chỉ đi **sang phải hoặc đứng yên**, nên ứng viên đã hết hạn không quay lại.
-- Biên phải `R_i` cũng được xử lý theo thứ tự tiến, không đột ngột quay lùi để đưa lại ứng viên cũ.
-- `g(i)` không phụ thuộc vào `j`, nên có thể đưa ra ngoài phép min.
+- `key(j)` is **fixed once state `j` is created**, not changing as `i` increases.
+- Candidates arrive in increasing index order.
+- Left boundary `L_i` only moves **right or stays still**, so expired candidates never return.
+- Right boundary `R_i` also advances in forward order, never suddenly jumping backward to reintroduce old candidates.
+- `g(i)` does not depend on `j`, so it can be factored out of the min.
 
-Trong bài nhảy của chúng ta:
+In our jumping problem:
 
 ```text
 g(i) = cost[i]
@@ -488,53 +488,53 @@ L_i = max(0, i-k)
 R_i = i-1
 ```
 
-Cửa sổ dịch sang phải đúng một vị trí mỗi lượt, nên thuật toán đơn giản nhất.
+The window shifts right by exact 1 position per iteration, making the algorithm simplest.
 
-### 9.2. Phép biến đổi trước khi dùng deque
+### 9.2. Algebraic transformation before using a deque
 
-Một công thức có thể trông phức tạp nhưng tách được phần phụ thuộc `i` và `j`. Ví dụ:
+A formula may look complicated yet separate the `i`-dependent and `j`-dependent parts. For example:
 
 \[
 dp[i]=base[i]+
 \min_{j\in[i-k,i-1]}\bigl(dp[j]+P[i]-P[j]\bigr).
 \]
 
-Vì `P[i]` không phụ thuộc `j`:
+Because `P[i]` does not depend on `j`:
 
 \[
 dp[i]=base[i]+P[i]+
 \min_{j\in[i-k,i-1]}\bigl(dp[j]-P[j]\bigr).
 \]
 
-Khi đó dùng deque theo **`key(j)=dp[j]-P[j]`**, không phải theo `dp[j]`. Đây là một kỹ năng quan trọng trong **tối ưu chuyển DP**: tìm cách viết mỗi ứng viên thành một **khóa cố định khi được thêm vào**.
+Then use a deque keyed by **`key(j)=dp[j]-P[j]`**, not by `dp[j]`. This is a vital skill in **DP transition optimization**: rewriting each candidate as a **fixed key upon insertion**.
 
-Tương tự, nếu có một phụ phí cố định `fee[j]` của tiền nhiệm:
+Similarly, if there is a fixed predecessor surcharge `fee[j]`:
 
 \[
 dp[i]=base[i]+\min_j(dp[j]+fee[j]),
 \]
 
-ta duy trì deque theo `dp[j]+fee[j]`. Đừng lấy deque min theo `dp[j]` rồi cộng `fee[j]` của một ứng viên bất kỳ: thứ tự giữa các ứng viên có thể thay đổi.
+maintain the deque by `dp[j]+fee[j]`. Do not take a min deque over `dp[j]` and add `fee[j]` afterward: the relative ordering between candidates can change.
 
-### 9.3. Khi deque đơn điệu không đủ
+### 9.3. When a monotonic deque is not enough
 
-Nếu giá trị ứng viên phụ thuộc vào trạng thái hiện tại theo một cách **không tách được**:
+If a candidate's value depends on the current state in an **inseparable** way:
 
 \[
 dp[i]=\min_j\bigl(dp[j]+(i-j)^2\bigr),
 \]
 
-thứ tự tốt–xấu giữa hai ứng viên có thể thay đổi khi `i` tăng. Một ứng viên bị đánh giá kém tại thời điểm này có thể trở thành tốt hơn sau đó. Khi ấy, việc xóa đuôi chỉ dựa trên `dp[j]` có thể sai. Có thể cần biến đổi đại số và công cụ khác như **Convex Hull Trick**, **Li Chao Tree** hoặc phương pháp phù hợp với tính chất bài toán.
+the better–worse ordering between two candidates can flip as `i` increases. A candidate judged worse right now might become better later. In that case, popping from the back based solely on `dp[j]` would be wrong. Algebraic transformation and other tools such as **Convex Hull Trick**, **Li Chao Tree**, or methods suited to the problem structure may be needed.
 
-Nếu cửa sổ chuyển có thể **dịch ngược lại** và một chỉ số bị loại do hết hạn có thể lại hợp lệ, deque trượt một chiều cũng không xử lý trực tiếp được. Với các truy vấn min/max trên đoạn tùy ý và cập nhật động, cây đoạn hoặc cấu trúc khác thường phù hợp hơn.
+If the transition window can **shift backward** so an expired index becomes valid again, a one-way sliding deque also cannot handle it directly. For min/max queries over arbitrary segments with dynamic updates, a segment tree or another structure is usually more appropriate.
 
-Nếu bài yêu cầu **tổng** của cửa sổ, deque min/max không phải công cụ tự nhiên; **prefix sum** hoặc cửa sổ cộng dồn thường đơn giản hơn. Với **median**, **k-th smallest**, hay các thống kê thứ tự khác, cần cấu trúc dữ liệu khác.
+If the problem asks for the **sum** of the window, a min/max deque is not the natural tool; **prefix sums** or an additive sliding window is simpler. For **median**, **k-th smallest**, or other order statistics, different data structures are needed.
 
-## 10. Xử lý hòa, dấu âm và trạng thái không thể đạt
+## 10. Handling ties, negative values, and unreachable states
 
-### 10.1. Hai ứng viên có giá trị DP bằng nhau
+### 10.1. Two candidates with equal DP values
 
-Trong code:
+In the code:
 
 ```java
 while (!deque.isEmpty()
@@ -543,168 +543,168 @@ while (!deque.isEmpty()
 }
 ```
 
-Dấu `>=` khiến **ứng viên mới hơn** giữ lại khi hai giá trị bằng nhau. Điều này đúng cho mục tiêu **chỉ tối ưu tổng chi phí**, vì ứng viên mới vừa không đắt hơn, vừa tồn tại lâu hơn trong những cửa sổ tương lai.
+Using `>=` keeps the **newer candidate** on ties. This is valid for the objective of **optimizing total cost alone**, because the newer candidate is no more expensive and survives longer in future windows.
 
-Nếu mục tiêu thứ cấp là **ít bước nhảy nhất**, **chỉ số tiền nhiệm nhỏ nhất**, hoặc **đường đi từ điển nhỏ nhất**, chính sách hòa phải được xét lại. Có thể cần so sánh cặp khóa `(cost, secondaryCriterion)` hoặc lưu thêm thông tin. **Không** mặc nhiên khẳng định cách xóa `>=` sẽ tối ưu mọi tiêu chí phụ.
+If a secondary objective is **fewest jumps**, **smallest predecessor index**, or **lexicographically smallest path**, the tie-breaking policy must be reconsidered. One may need to compare key pairs `(cost, secondaryCriterion)` or store extra information. Do **not** assume `>=` deletion optimizes every secondary criterion.
 
-Nếu đổi điều kiện thành `>` (chỉ bỏ ứng viên thật sự lớn hơn), deque có thể giữ nhiều ứng viên bằng giá trị; đầu deque thường là ứng viên cũ hơn. Giá trị **min** vẫn đúng, nhưng đường đi trả về và số lượng ứng viên được giữ có thể khác.
+If the condition is changed to `>` (popping only strictly larger candidates), the deque can hold multiple tied candidates; the front of the deque is typically the older candidate. The **min** value remains correct, but the returned path and the number of retained candidates may differ.
 
-### 10.2. Chi phí vị trí có thể âm
+### 10.2. Position costs can be negative
 
-Một điểm dễ nhầm: thuật toán này **không cần `cost[i]>=0`**. Các giá trị `dp[i]` cũng có thể âm hoặc không đơn điệu khi `i` tăng. Ta chỉ yêu cầu:
+An easy misconception: this algorithm **does not require `cost[i]>=0`**. Values `dp[i]` can also be negative or non-monotonic as `i` increases. We only require:
 
-- Mọi phép chuyển tiến từ chỉ số nhỏ sang chỉ số lớn, nên các tiền nhiệm đã được tính.
-- Khóa `dp[j]` của một ứng viên **không thay đổi sau khi được thêm**.
-- Cửa sổ trượt về bên phải.
+- All transitions go forward from smaller index to larger index, so predecessors are already computed.
+- A candidate's key `dp[j]` **does not change after being added**.
+- The window slides to the right.
 
-Ví dụ `cost=[5,-2,8,-4,3,1]`, `k=2` có đường đi `0→1→3→5` và tổng `0`. Không được dùng **Dijkstra** hay suy luận về độ dài đường đi không âm ở đây. Đây là một DP trên thứ tự chỉ số, **không có chu trình**.
+For example, `cost=[5,-2,8,-4,3,1]`, `k=2` has path `0→1→3→5` with total `0`. Do not invoke **Dijkstra** or arguments about nonnegative edge lengths here. This is a DP over index order, **with no cycles**.
 
-### 10.3. Trạng thái bị chặn và không thể đạt
+### 10.3. Blocked and unreachable states
 
-Ví dụ chính bảo đảm mỗi vị trí có thể đạt khi `k>=1` vì ta luôn có thể tiến một vị trí. Nhưng trong biến thể có **vị trí cấm**, tập ứng viên hợp lệ có thể rỗng. Khi đó:
+The main example guarantees every position is reachable when `k>=1` because we can always step forward by one. But in variants with **forbidden positions**, the set of valid candidates can be empty. In that case:
 
-- Không thêm các trạng thái `j` **không thể đạt** vào deque.
-- Sau khi bỏ hết hạn, nếu deque rỗng, đánh dấu `dp[i]` là **không thể đạt**, không được gọi `peekFirst()` như thể có ứng viên.
-- Không cộng một sentinel `INF` vào `cost[i]` mà không kiểm tra; có thể tạo giá trị giả hoặc tràn.
-- Nếu vị trí hiện tại bị cấm, không tạo trạng thái tại đó.
-- Khi muốn khôi phục đường đi, chỉ truy vết nếu đích thật sự có thể đạt.
+- Do not push **unreachable** states `j` onto the deque.
+- After removing expired elements, if the deque is empty, mark `dp[i]` as **unreachable**; never call `peekFirst()` as if a candidate exists.
+- Do not add a sentinel `INF` to `cost[i]` without checking; it can produce bogus values or overflow.
+- If the current position itself is forbidden, do not create a state there.
+- When reconstructing a path, trace back only if the destination is actually reachable.
 
-Đừng dùng `dp[i]=0` để báo không thể đạt trong bài tối thiểu hóa nếu chi phí đường đi hợp lệ có thể bằng `0`. Có thể dùng `boolean[] reachable` riêng hoặc một sentinel có chứng minh miền giá trị.
+Do not use `dp[i]=0` to indicate unreachability in minimization if valid path costs can equal `0`. One can use a separate `boolean[] reachable` array or a sentinel with a proven value range.
 
-### 10.4. Chỉ số và thời điểm hết hạn
+### 10.4. Indices and expiration timing
 
-Tại `i`, tiền nhiệm có chỉ số `j` hợp lệ đúng khi:
+At `i`, predecessor index `j` is valid if and only if:
 
 \[
 i-k\le j\le i-1.
 \]
 
-Đoạn này **bao gồm hai đầu** trong chỉ số. Vì vậy:
+This interval is **inclusive at both ends** in indices. Therefore:
 
-- Bỏ chỉ số `j<i-k`.
-- Giữ `j=i-k`.
-- Chỉ thêm `i` **sau** khi đã tính `dp[i]`.
-- `k=1` khiến cửa sổ chỉ gồm `i-1`.
-- `k>=n` khiến có thể xét mọi trạng thái trước, nhưng deque vẫn đúng.
+- Remove indices `j<i-k`.
+- Keep `j=i-k`.
+- Add `i` **only after** `dp[i]` is computed.
+- `k=1` makes the window contain only `i-1`.
+- `k>=n` allows considering all earlier states, and the deque remains correct.
 
-Nếu thay bài toán bằng cửa sổ `[i-k,i)` trong ký hiệu nửa mở, nó tương đương các tiền nhiệm `i-k,\ldots,i-1`. Không lẫn dấu `<`, `<=` giữa hai cách viết.
+If phrasing the problem with a half-open window `[i-k,i)`, it corresponds to predecessors `i-k,\ldots,i-1`. Do not mix `<` and `<=` between the two notations.
 
-## 11. Các lỗi triển khai thường gặp
+## 11. Common implementation bugs
 
-| Lỗi | Hậu quả | Cách sửa |
+| Bug | Consequence | Fix |
 |---|---|---|
-| Không xóa chỉ số hết hạn | Lấy min từ trạng thái nhảy xa hơn `k` | Bỏ đầu khi `front < i-k` |
-| Bỏ khi `front <= i-k` | Xóa nhầm bước nhảy dài **đúng `k`** | Dùng dấu `<` |
-| Thêm `i` trước khi tính `dp[i]` | Có thể tự dùng trạng thái `i` làm tiền nhiệm | Tính trước, thêm sau |
-| Lưu chỉ giá trị `dp` mà không lưu chỉ số | Không biết khi nào ứng viên hết hạn | Lưu chỉ số hoặc cặp `(index,value)` |
-| Với min lại loại đuôi khi `dp[back] <= dp[i]` | Giữ ứng viên tệ và bỏ ứng viên tốt | Min: bỏ khi **`dp[back]>=dp[i]`** |
-| Với max vẫn dùng điều kiện của min | Đầu deque không còn là giá trị max | Max: bỏ khi **`dp[back]<=dp[i]`** |
-| Quên xử lý hòa | Đường đi có thể khác mong muốn | Chốt rõ chính sách `>=` hay `>` |
-| Dùng `cost[j]` thay vì `dp[j]` làm khóa | Quên chi phí đã tích lũy trước vị trí `j` | Duy trì khóa **đúng trong công thức chuyển** |
-| Khi giá trị ứng viên phụ thuộc `i` vẫn dùng deque cố định | Có thể xóa ứng viên sẽ tốt lên sau này | Biến đổi khóa hoặc chọn cấu trúc khác |
-| Cứ thấy vòng `while` lồng `for` là kết luận `O(n²)` | Bỏ qua việc mỗi chỉ số chỉ bị xóa một lần | Phân tích khấu hao `O(n)` |
-| Khởi tạo deque rỗng khi bắt đầu `i=1` | Không có tiền nhiệm cho trạng thái đầu tiên | Thêm chỉ số `0` trước vòng lặp |
-| Dùng `int` cho chi phí tích lũy lớn | Có thể tràn số | Dùng `long`, kiểm tra giới hạn/`Math.addExact` |
-| Quên `parent[]` khi cần đường đi | Có giá trị tối ưu nhưng không dựng được lời giải | Lưu cha ngay khi tính `dp[i]` |
-| Bị chặn/hết tiền nhiệm mà vẫn gọi `peekFirst()` | `NullPointerException` hoặc tính sai | Kiểm tra deque rỗng trong biến thể có trạng thái không đạt |
-| Bảo rằng bản code có bộ nhớ `O(k)` | Sai vì còn lưu `dp[]` và `parent[]` | Bản có truy vết là **`O(n)`** |
-| Dùng `LinkedList` chỉ vì tên “queue” | Có thể tốn overhead nút không cần thiết | Ưu tiên `ArrayDeque` cho hai đầu |
-| Trộn quy tắc khoảng đóng/nửa mở | Lỗi lệch một ở biên cửa sổ | Định nghĩa rõ `[max(0,i-k),i-1]` |
+| Not removing expired indices | Takes min from states jumping farther than `k` | Pop front while `front < i-k` |
+| Popping while `front <= i-k` | Mistakenly deletes jumps of exact length **`k`** | Use strict `<` |
+| Pushing `i` before computing `dp[i]` | State `i` can use itself as predecessor | Compute first, push after |
+| Storing only `dp` values without indices | Cannot tell when a candidate expires | Store indices or `(index,value)` pairs |
+| For min, popping back on `dp[back] <= dp[i]` | Keeps worse candidates and drops better ones | Min: pop while **`dp[back]>=dp[i]`** |
+| For max, still using min's condition | Front is no longer the max | Max: pop while **`dp[back]<=dp[i]`** |
+| Neglecting tie handling | Returned path may differ from expectation | Decide clearly between `>=` and `>` |
+| Using `cost[j]` instead of `dp[j]` as key | Forgets accumulated cost before position `j` | Maintain the **exact key in the transition formula** |
+| Using a fixed deque when candidate value depends on `i` | May delete a candidate that becomes better later | Transform the key or pick another structure |
+| Seeing `while` inside `for` and concluding `O(n²)` | Overlooks that each index is removed at most once | Amortized `O(n)` analysis |
+| Starting with an empty deque at `i=1` | No predecessor for the first state | Push index `0` before the loop |
+| Using `int` for large accumulated costs | Can overflow | Use `long`, check bounds/`Math.addExact` |
+| Forgetting `parent[]` when path is needed | Have optimal value but cannot reconstruct solution | Record parent when computing `dp[i]` |
+| Calling `peekFirst()` when blocked/no predecessors | `NullPointerException` or wrong value | Check empty deque in variants with unreachable states |
+| Claiming the code uses `O(k)` space | Wrong because `dp[]` and `parent[]` are stored | Traceback version is **`O(n)`** |
+| Using `LinkedList` just for the name "queue" | Unnecessary node allocation overhead | Prefer `ArrayDeque` for double-ended access |
+| Mixing closed and half-open interval rules | Off-by-one bug at window boundaries | Explicitly define `[max(0,i-k),i-1]` |
 
-## 12. Kiểm thử và đối chứng
+## 12. Testing and verification
 
-Cách kiểm tra đáng tin cậy là giữ một phiên bản **`O(nk)`** đơn giản, rồi so với deque trên nhiều dữ liệu nhỏ. Hàm `solveQuadratic` trong chương trình chính là oracle cho cùng công thức chuyển.
+A reliable check is keeping a simple **`O(nk)`** version and comparing it against the deque across many small inputs. The `solveQuadratic` method in the main program serves as an oracle for the same transition formula.
 
-### Các trường hợp cần có
+### Essential test cases
 
-1. **Một vị trí:** `n=1`, trả `cost[0]`, đường đi `[0]`.
-2. **`k=1`:** phải đi qua mọi vị trí; tổng là tổng toàn bộ mảng.
-3. **`k>=n`:** có thể nhảy xa, cửa sổ mở rộng mà không truy cập âm.
-4. **Nhiều chi phí bằng nhau:** kiểm tra giá trị tối ưu và chính sách hòa.
-5. **Chi phí âm:** phép min trên `dp` vẫn đúng, không giả định các giá trị không âm.
-6. **Cửa sổ hết hạn đúng tại `i-k`:** bắt lỗi `<`/`<=`.
-7. **Một giá trị DP mới nhỏ hơn nhiều ứng viên:** vòng xóa đuôi có thể xóa nhiều phần tử trong một lượt nhưng tổng chi phí vẫn tuyến tính.
-8. **Chi phí rất lớn:** dùng `long` và bảo đảm dữ liệu thật sự nằm trong miền số. Thử riêng tình huống tràn để thấy `Math.addExact` báo lỗi.
-9. **Đầu vào rỗng, `null` hoặc `k=0`:** ngoại lệ theo hợp đồng, không trả kết quả vô nghĩa.
-10. **Tính hợp lệ của đường đi:** bắt đầu `0`, kết thúc `n-1`, chỉ số tăng nghiêm ngặt, mọi bước nhảy trong `1..k`, tổng chi phí các vị trí được chọn bằng `Answer.minCost`.
+1. **Single position:** `n=1`, returns `cost[0]`, path `[0]`.
+2. **`k=1`:** must visit every position; sum equals sum of the whole array.
+3. **`k>=n`:** can jump far, window expands without negative indexing.
+4. **Many equal costs:** check optimal value and tie-breaking policy.
+5. **Negative costs:** min over `dp` stays valid; never assume nonnegative values.
+6. **Window expiring exactly at `i-k`:** catches `<`/`<=` bugs.
+7. **A new DP value smaller than many candidates:** the back-popping loop deletes multiple elements in one step while total cost stays linear.
+8. **Very large costs:** use `long` and ensure real inputs stay in range. Separately test overflow to see `Math.addExact` throw.
+9. **Empty, `null`, or `k=0` input:** exceptions per contract, never meaningless results.
+10. **Path validity:** starts at `0`, ends at `n-1`, strictly increasing indices, every jump in `1..k`, sum of chosen position costs equals `Answer.minCost`.
 
-### Sinh dữ liệu nhỏ
+### Small-input generation
 
-Có thể sinh hàng nghìn mảng chi phí với cả số âm/dương, `k` ngẫu nhiên từ `1` tới `n+3`. Trên mỗi mảng:
+We can generate thousands of cost arrays with both negative/positive numbers and random `k` from `1` to `n+3`. On each array:
 
-- Tính `fast=solve(cost,k).minCost()`.
-- Tính `slow=solveQuadratic(cost,k)`.
-- Khẳng định `fast==slow`.
-- Duyệt đường đi từ kết quả nhanh, kiểm tra khoảng nhảy và tổng chi phí.
-- Thử cả mảng mà tất cả giá trị bằng nhau để phát hiện lỗi phá hòa.
+- Compute `fast=solve(cost,k).minCost()`.
+- Compute `slow=solveQuadratic(cost,k)`.
+- Assert `fast==slow`.
+- Walk the path from the fast result, checking jump bounds and total cost.
+- Also test arrays with all equal values to catch tie-breaking bugs.
 
-Khi kết quả khác nhau, in lại toàn bộ `cost`, `k`, đường đi và bảng `dp` để xác định lỗi. Bản kiểm thử tham chiếu `O(nk)` đủ nhanh cho `n` nhỏ và độc lập với cấu trúc deque, nên phát hiện tốt những lỗi biên.
+When results differ, print the full `cost`, `k`, path, and `dp` table to diagnose the bug. The `O(nk)` reference test is fast enough for small `n` and independent of the deque structure, making it effective at catching boundary bugs.
 
-### Kiểm thử bằng vét cạn với n rất nhỏ
+### Brute-force testing for very small n
 
-Nếu `n<=15`, còn có thể liệt kê mọi đường đi tăng chỉ số từ `0` tới `n-1` mà mỗi bước không vượt `k`, tính tổng chi phí rồi lấy min. So sánh ba kết quả **vét cạn, DP quét và DP deque** giúp kiểm tra cả công thức lẫn cấu trúc dữ liệu.
+If `n<=15`, one can also enumerate all increasing index paths from `0` to `n-1` where each step does not exceed `k`, sum the costs, and take the min. Comparing all three results (**brute force, scanning DP, and deque DP**) verifies both the recurrence and the data structure.
 
-Tuy nhiên, **kiểm thử không thay thế chứng minh**: điều đảm bảo tính đúng tổng quát vẫn là công thức DP, quy tắc thống trị ứng viên và bất biến chỉ số/giá trị của deque.
+However, **testing does not replace proof**: general correctness still rests on the DP recurrence, the candidate-dominance rule, and the deque's index/value invariants.
 
-## 13. Bài tập tự luyện
+## 13. Practice exercises
 
-**Bài 1 — Tự lập bảng.** Với `cost=[6,4,7,2,3,5,1]`, `k=3`, tính toàn bộ `dp[]` và một đường đi tối ưu.
+**Exercise 1 — Build the table yourself.** With `cost=[6,4,7,2,3,5,1]`, `k=3`, compute the full `dp[]` and an optimal path.
 
-*Đáp án:* `dp=[6,10,13,8,11,13,9]`; đường đi `[0,3,6]`, tổng `9`.
+*Answer:* `dp=[6,10,13,8,11,13,9]`; path `[0,3,6]`, total `9`.
 
-**Bài 2 — Vì sao cần xóa đầu?** Ở `i=4` của ví dụ trên, vì sao không được dùng `dp[0]=6` dù đây là giá trị nhỏ nhất của `dp[0..3]`?
+**Exercise 2 — Why pop the front?** At `i=4` in the example above, why cannot we use `dp[0]=6` even though it is the smallest value in `dp[0..3]`?
 
-*Đáp án:* bước `0→4` dài `4` vượt `k=3`. Cửa sổ tại `i=4` chỉ gồm `j=1,2,3`.
+*Answer:* step `0→4` has length `4` exceeding `k=3`. The window at `i=4` only contains `j=1,2,3`.
 
-**Bài 3 — Dấu so sánh.** Với `k=3` và `i=6`, `j=3` có hợp lệ không? Nếu điều kiện xóa là `j<=i-k`, lỗi gì xảy ra?
+**Exercise 3 — Comparison operator.** With `k=3` and `i=6`, is `j=3` valid? If the removal condition were `j<=i-k`, what bug occurs?
 
-*Đáp án:* `6-3=3` nên hợp lệ. Dùng `<=` sẽ xóa nhầm tiền nhiệm `3`, có thể làm mất đường đi tối ưu.
+*Answer:* `6-3=3` so it is valid. Using `<=` mistakenly deletes predecessor `3`, potentially losing the optimal path.
 
-**Bài 4 — Ứng viên bị thống trị.** Giả sử `j=2,p=5` và `dp[2]=11`, `dp[5]=7`. Vì sao có thể loại `2` khi `5` được thêm trong bài min cửa sổ trượt?
+**Exercise 4 — Dominated candidate.** Suppose `j=2,p=5` and `dp[2]=11`, `dp[5]=7`. Why can `2` be removed when `5` is added in a sliding-window min problem?
 
-*Đáp án:* `5` mới hơn, có giá trị thấp hơn, và bất kỳ cửa sổ tương lai nào còn chứa `2` đều chứa `5` nếu thời điểm truy vấn lớn hơn `5`. `2` không thể tốt hơn `5` nữa.
+*Answer:* `5` is newer, has a lower value, and any future window still containing `2` also contains `5` when the query time is greater than `5`. `2` can never beat `5` again.
 
-**Bài 5 — Dữ liệu âm.** Với `cost=[5,-2,8,-4,3,1]`, `k=2`, tìm một đường đi chi phí tối thiểu.
+**Exercise 5 — Negative data.** With `cost=[5,-2,8,-4,3,1]`, `k=2`, find a minimum-cost path.
 
-*Đáp án:* `0→1→3→5`, tổng `5-2-4+1=0`. Deque vẫn đúng dù chi phí âm.
+*Answer:* `0→1→3→5`, total `5-2-4+1=0`. The deque remains valid despite negative costs.
 
-**Bài 6 — Chuyển sang max.** Nếu bài yêu cầu **tổng thưởng lớn nhất** thay vì chi phí nhỏ nhất, cần đổi điều kiện loại ứng viên ở đuôi thế nào?
+**Exercise 6 — Switching to max.** If the problem asks for **maximum total reward** instead of minimum cost, how should the back-popping condition change?
 
-*Đáp án:* giữ giá trị ứng viên theo thứ tự **giảm**; loại đuôi khi `dp[back]<=dp[i]`, đầu deque cho max.
+*Answer:* keep candidate values in **decreasing** order; pop back while `dp[back]<=dp[i]`, so the front gives the max.
 
-**Bài 7 — Biến đổi khóa.** Cho:
+**Exercise 7 — Key transformation.** Given:
 
 \[
 dp[i]=base[i]+
 \min_{j\in[i-k,i-1]}\bigl(dp[j]+P[i]-P[j]\bigr).
 \]
 
-Hãy tách phần phụ thuộc `i` và xác định khóa để đưa vào deque.
+Factor out the `i`-dependent part and identify the key to store in the deque.
 
-*Đáp án:* `dp[i]=base[i]+P[i]+\min_j(dp[j]-P[j])`; duy trì **`key(j)=dp[j]-P[j]`**.
+*Answer:* `dp[i]=base[i]+P[i]+\min_j(dp[j]-P[j])`; maintain **`key(j)=dp[j]-P[j]`**.
 
-**Bài 8 — Hòa giá trị.** Nếu `dp[old]=dp[new]` với `old<new`, vì sao giữ ứng viên mới là an toàn cho **giá trị min**, nhưng có thể làm thay đổi đường đi được khôi phục?
+**Exercise 8 — Tied values.** If `dp[old]=dp[new]` with `old<new`, why is keeping the new candidate safe for the **min value**, yet may alter the reconstructed path?
 
-*Đáp án:* ứng viên mới hết hạn không sớm hơn và có giá trị không lớn hơn; tuy vậy hai chỉ số có thể dẫn tới chuỗi `parent[]` khác nhau, dù tổng chi phí tối ưu như nhau.
+*Answer:* the new candidate expires no earlier and has a value no larger; however, the two indices may lead to different `parent[]` chains even though total optimal cost is identical.
 
-**Bài 9 — Phân tích khấu hao.** Tại sao vòng `while` có thể xóa nhiều phần tử trong một lượt mà toàn thuật toán vẫn `O(n)`?
+**Exercise 9 — Amortized analysis.** Why can a `while` loop pop many elements in one step while the whole algorithm stays `O(n)`?
 
-*Đáp án:* mỗi chỉ số được thêm một lần và chỉ có thể bị xóa một lần. Tổng số thao tác thêm/xóa trên toàn bộ chương trình là `O(n)`.
+*Answer:* each index is added once and can be removed at most once. The total number of additions/removals across the whole program is `O(n)`.
 
-**Bài 10 — Nhận diện bài không phù hợp.** Nếu công thức chuyển là `dp[i]=min_j(dp[j]+(i-j)^2)`, tại sao không thể mặc định dùng deque min theo `dp[j]`?
+**Exercise 10 — Recognizing unsuitable recurrences.** If the transition is `dp[i]=min_j(dp[j]+(i-j)^2)`, why cannot we by default use a min deque on `dp[j]`?
 
-*Đáp án:* độ tốt của `j` còn phụ thuộc `i` qua hạng `(i-j)^2`; thứ tự ứng viên có thể thay đổi khi `i` tăng. Cần biến đổi và chứng minh riêng hoặc dùng cấu trúc phù hợp.
+*Answer:* the quality of `j` also depends on `i` through the `(i-j)^2` term; candidate ordering can change as `i` grows. Separate transformation and proof or a suitable structure is required.
 
-## Ghi nhớ
+## Summary
 
-**Hàng đợi đơn điệu tối ưu các phép chuyển DP mà mỗi trạng thái cần lấy min hoặc max của một cửa sổ ứng viên trượt theo thứ tự chỉ số.** Với:
+**A monotonic queue optimizes DP transitions where each state needs the min or max over a sliding window of candidates in index order.** With:
 
 \[
 dp[i]=cost[i]+\min_{\max(0,i-k)\le j<i}dp[j],
 \]
 
-ta lưu **chỉ số** của các ứng viên trong một deque. Ở mỗi `i`: **bỏ chỉ số quá hạn ở đầu**, **đọc min**, **tính `dp[i]` và lưu cha**, **loại ứng viên kém hơn ở cuối**, rồi **thêm `i`**.
+we store candidate **indices** in a deque. At each `i`: **evict expired indices at the front**, **read the min**, **compute `dp[i]` and record parent**, **pop worse candidates at the back**, and **append `i`**.
 
-Cửa sổ min giữ `dp` tăng từ đầu tới cuối; cửa sổ max giữ `dp` giảm. Mỗi chỉ số thêm đúng một lần và bị xóa nhiều nhất một lần nên tổng thời gian là **`O(n)`**, thay cho `O(nk)` của cách quét. Khi cần dựng đường đi, lưu `parent[]`; khi chỉ cần giá trị có thể giảm bộ nhớ xuống theo kích thước cửa sổ.
+A min window keeps `dp` increasing from front to back; a max window keeps `dp` decreasing. Each index enters once and is removed at most once, so total time is **`O(n)`** instead of `O(nk)` for scanning. When path reconstruction is needed, store `parent[]`; when only the final value is needed, space can be reduced to the window size.
 
-Muốn áp dụng đúng, hãy kiểm tra **biên hết hạn `j<i-k`, khóa ứng viên cố định theo `j`, hướng min/max, chính sách hòa, trạng thái không thể đạt và tràn số**. Deque là công cụ tối ưu phép truy vấn; **định nghĩa DP và chứng minh ứng viên bị thống trị mới quyết định tính đúng**.
+To apply it correctly, check **expiration bound `j<i-k`, candidate key fixed in `j`, min/max direction, tie-breaking policy, unreachable states, and integer overflow**. The deque is the tool optimizing the query; **the DP definition and proof of candidate dominance determine correctness**.

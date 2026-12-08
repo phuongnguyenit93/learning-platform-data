@@ -1,79 +1,79 @@
-# Mô hình hóa khoảng thời gian và quy tắc biên đóng hoặc mở
+# Modeling Time Intervals and Closed or Open Boundary Rules
 
-Trong mô hình miền, thời gian thường không chỉ là một timestamp đơn lẻ. Nhiều khái niệm nghiệp vụ tồn tại trong một khoảng: thời hạn giữ hàng, thời gian hiệu lực của hợp đồng, kỳ tính phí, khung giờ đặt lịch, thời gian bảo hành hoặc giai đoạn một chính sách được áp dụng. Để biểu diễn đúng các khái niệm này, cần xác định rõ điểm bắt đầu, điểm kết thúc và việc hai đầu mút có thuộc khoảng hay không.
+In domain modeling, time is often not just a single timestamp. Many business concepts exist over an interval: item hold durations, contract validity periods, billing cycles, booking time slots, warranty periods, or the period during which a policy applies. To represent these concepts accurately, you must clearly define the start point, the end point, and whether those two endpoints belong to the interval.
 
-Một khoảng thời gian có thể đóng ở đầu mút, mở ở đầu mút hoặc kết hợp cả hai. Ví dụ `[09:00, 10:00)` bao gồm 09:00 nhưng không bao gồm 10:00. Quy ước nửa mở này thường thuận tiện cho các khoảng liên tiếp: khoảng đầu kết thúc đúng lúc khoảng sau bắt đầu mà không bị tính trùng thời điểm.
+A time interval can be closed at an endpoint, open at an endpoint, or a combination of both. For example, `[09:00, 10:00)` includes 09:00 but excludes 10:00. This half-open convention is often convenient for consecutive intervals: the first interval ends right as the next interval begins without double-counting any instant.
 
-Trong Domain-Driven Design (DDD), cách biểu diễn khoảng thời gian nên được đóng gói thành Value Object có ngữ nghĩa rõ, bảo vệ invariant và cung cấp các phép toán như kiểm tra chứa, giao nhau, liền kề và tính thời lượng. Bài học này trình bày các loại biên, cách chọn quy ước, cách dùng Java Time, cách lưu trữ và truy vấn, cùng các tình huống dễ gây lỗi khi xử lý lịch, múi giờ và dữ liệu lịch sử.
+In Domain-Driven Design (DDD), the representation of a time interval should be encapsulated in a Value Object with clear semantics, invariant protection, and operations such as containment, intersection, adjacency, and duration calculation. This lesson covers boundary types, choosing conventions, using Java Time, storing and querying intervals, and common pitfalls when dealing with calendars, time zones, and historical data.
 
-## 1. Khoảng thời gian là một khái niệm miền
+## 1. A Time Interval Is a Domain Concept
 
-Một khoảng thời gian mô tả tập hợp các thời điểm hoặc ngày nằm giữa hai đầu mút theo một quy tắc xác định. Nó thường có:
+A time interval describes a set of instants or dates lying between two endpoints according to a defined rule. It typically has:
 
-- **Start (đầu bắt đầu):** thời điểm hoặc ngày bắt đầu.
-- **End (đầu kết thúc):** thời điểm hoặc ngày kết thúc.
-- **Boundary semantics:** mỗi đầu mút được bao gồm hay loại trừ.
-- **Temporal domain:** giá trị đang được xét là ngày lịch, thời điểm tuyệt đối hay giờ địa phương.
-- **Business meaning:** khoảng đó đại diện cho hiệu lực, thời hạn, lịch hẹn hay một giai đoạn khác.
+- **Start:** the starting instant or date.
+- **End:** the ending instant or date.
+- **Boundary semantics:** whether each endpoint is included or excluded.
+- **Temporal domain:** whether the values are calendar dates, absolute instants, or local times.
+- **Business meaning:** whether the interval represents validity, a duration limit, an appointment slot, or another period.
 
-Ví dụ:
+Examples:
 
-- Hợp đồng có hiệu lực từ ngày 01/01 đến hết ngày 31/12.
-- Một phòng được đặt từ 14:00 đến 15:00.
-- Reservation có hiệu lực trong 15 phút kể từ thời điểm tạo.
-- Giá khuyến mãi được áp dụng trong một kỳ xác định.
-- Một nhân viên thuộc một phòng ban trong giai đoạn từ ngày A đến ngày B.
+- A contract is effective from 01/01 through the end of 31/12.
+- A room is booked from 14:00 to 15:00.
+- A reservation is valid for 15 minutes from the time of creation.
+- A promotional price applies during a defined period.
+- An employee belongs to a department during the period from date A to date B.
 
-Không nên chỉ lưu hai timestamp rồi để mỗi nơi tự suy đoán cách hiểu. Cùng một cặp giá trị `start` và `end` có thể biểu diễn các tập thời gian khác nhau tùy biên đóng/mở.
+Do not simply store two timestamps and leave each place to guess how to interpret them. The exact same pair of `start` and `end` values can represent different sets of time depending on open/closed boundaries.
 
-## 2. Biên đóng và biên mở
+## 2. Closed and Open Boundaries
 
-Ký hiệu toán học giúp diễn đạt rõ đầu mút có được bao gồm hay không.
+Mathematical notation helps express clearly whether endpoints are included or excluded.
 
-| Loại khoảng | Ký hiệu | Ý nghĩa |
+| Interval Type | Notation | Meaning |
 |---|---|---|
-| Đóng cả hai đầu | `[a, b]` | Bao gồm cả `a` và `b` |
-| Mở cả hai đầu | `(a, b)` | Không bao gồm `a` và `b` |
-| Đóng trái, mở phải | `[a, b)` | Bao gồm `a`, loại trừ `b` |
-| Mở trái, đóng phải | `(a, b]` | Loại trừ `a`, bao gồm `b` |
+| Closed on both ends | `[a, b]` | Includes both `a` and `b` |
+| Open on both ends | `(a, b)` | Excludes both `a` and `b` |
+| Left-closed, right-open | `[a, b)` | Includes `a`, excludes `b` |
+| Left-open, right-closed | `(a, b]` | Excludes `a`, includes `b` |
 
-Ví dụ với khoảng `[09:00, 10:00)`:
+Example with the interval `[09:00, 10:00)`:
 
-- 09:00 thuộc khoảng.
-- 09:30 thuộc khoảng.
-- 10:00 không thuộc khoảng.
-- 10:00 có thể thuộc khoảng kế tiếp `[10:00, 11:00)`.
+- 09:00 is in the interval.
+- 09:30 is in the interval.
+- 10:00 is not in the interval.
+- 10:00 can belong to the next interval `[10:00, 11:00)`.
 
-Đầu mút đóng thường được gọi là inclusive; đầu mút mở là exclusive. Khi đặt tên thuộc tính hoặc method trong code/API, nên thể hiện rõ ngữ nghĩa như `startInclusive`, `endExclusive`, `contains`, thay vì dùng tên mơ hồ `from` và `to` nếu người đọc không biết quy ước.
+A closed endpoint is commonly called inclusive; an open endpoint is called exclusive. When naming properties or methods in code/APIs, make the semantics explicit such as `startInclusive`, `endExclusive`, `contains`, instead of using ambiguous names like `from` and `to` when readers do not know the convention.
 
-### 2.1. Vì sao biên phải được xác định rõ?
+### 2.1. Why must boundaries be clearly defined?
 
-Nếu một hợp đồng kết thúc lúc 00:00 ngày 01/07, câu “có hiệu lực đến ngày 30/06” có thể tương ứng với thời điểm kết thúc loại trừ 00:00 ngày 01/07. Nếu hiểu end là inclusive, cùng giá trị timestamp có thể được diễn giải khác.
+If a contract ends at 00:00 on 01/07, the phrase "effective until 30/06" can correspond to an exclusive end instant of 00:00 on 01/07. If the end is interpreted as inclusive, the exact same timestamp value may be interpreted differently.
 
-Sai lệch ở biên có thể gây:
+Boundary mismatches can cause:
 
-- Tính phí thêm hoặc thiếu một ngày.
-- Hai lịch hẹn cùng chiếm một thời điểm.
-- Một reservation hết hạn sớm hoặc muộn hơn chính sách.
-- Hai phiên bản chính sách cùng có hiệu lực tại một thời điểm.
-- Bỏ sót hoặc tính trùng giao dịch đúng tại mốc chuyển kỳ.
+- Overcharging or undercharging by one day.
+- Two appointments occupying the same instant.
+- A reservation expiring earlier or later than policy dictates.
+- Two policy versions being simultaneously effective at a given instant.
+- Missing or double-counting transactions right at a period transition.
 
-Vì vậy, quy tắc biên là một phần của ngôn ngữ nghiệp vụ và hợp đồng dữ liệu, không chỉ là chi tiết code.
+Therefore, boundary rules are part of the business language and data contract, not merely a code detail.
 
-## 3. Quy ước nửa mở `[start, end)`
+## 3. The Half-Open Convention `[start, end)`
 
-Khoảng đóng trái, mở phải thường là lựa chọn mặc định hữu ích cho dữ liệu thời gian liên tục và các kỳ liên tiếp.
+Left-closed, right-open intervals are usually a helpful default for continuous time data and consecutive periods.
 
-Một khoảng `[start, end)` có các đặc điểm:
+An interval `[start, end)` has the following properties:
 
-- `start` được bao gồm.
-- `end` không được bao gồm.
-- Độ dài thời gian là `end - start`.
-- Hai khoảng `[a, b)` và `[b, c)` không giao nhau.
-- Hợp của hai khoảng liền kề là `[a, c)`.
-- Một thời điểm đúng tại `b` thuộc khoảng thứ hai, không thuộc khoảng thứ nhất.
+- `start` is included.
+- `end` is excluded.
+- The duration is `end - start`.
+- Two intervals `[a, b)` and `[b, c)` do not intersect.
+- The union of two adjacent intervals is `[a, c)`.
+- An instant right at `b` belongs to the second interval, not the first.
 
-Ví dụ:
+Example:
 
 ```text
 [09:00, 10:00)  [10:00, 11:00)
@@ -81,65 +81,65 @@ Ví dụ:
 09:00          10:00          11:00
 ```
 
-Không có khoảng trống giữa hai đoạn và cũng không có thời điểm bị tính hai lần. Đây là lý do quy ước nửa mở thường được dùng cho time slot, kỳ báo cáo và khoảng hiệu lực.
+There is no gap between the two segments and no instant counted twice. This is why the half-open convention is widely used for time slots, reporting periods, and effective periods.
 
-### 3.1. Kiểm tra thuộc khoảng
+### 3.1. Checking containment
 
-Với `[start, end)`, một thời điểm `t` thuộc khoảng khi:
+With `[start, end)`, an instant `t` belongs to the interval when:
 
 \[
 start \leq t < end
 \]
 
-Nếu dùng khoảng đóng cả hai đầu, điều kiện sẽ là `start <= t && t <= end`. Nếu dùng khoảng mở cả hai đầu, điều kiện là `start < t && t < end`. Không nên dùng cùng một method `contains` cho nhiều quy ước mà không lưu hoặc biết rõ loại biên.
+If both ends are closed, the condition is `start <= t && t <= end`. If both ends are open, the condition is `start < t && t < end`. Do not use the same `contains` method across multiple conventions without storing or knowing the boundary type explicitly.
 
-### 3.2. Không dùng “trừ một đơn vị nhỏ nhất” để tạo biên đóng
+### 3.2. Do not "subtract the smallest unit" to create a closed boundary
 
-Một cách làm dễ sai là biến `[start, end]` thành `[start, end + 1 millisecond)` hoặc trừ một nano giây khỏi end. Cách này phụ thuộc độ chính xác của hệ thống, kiểu dữ liệu và database. Có thể thất bại khi độ chính xác timestamp khác nhau hoặc khi miền thời gian không có đơn vị nhỏ nhất chung.
+An error-prone approach is turning `[start, end]` into `[start, end + 1 millisecond)` or subtracting one nanosecond from the end. This depends on system, data type, and database precision. It can fail when timestamp precisions differ or when the time domain has no shared smallest unit.
 
-Hãy biểu diễn trực tiếp quy tắc biên. Nếu nghiệp vụ nói “đến hết ngày 30/06”, với ngày lịch có thể chuyển thành khoảng từ đầu ngày 30/06 đến đầu ngày 01/07 theo múi giờ nghiệp vụ, dùng end-exclusive.
+Represent boundary rules directly. If the business says "through the end of 30/06", for calendar dates this can be converted to an interval from the start of 30/06 to the start of 01/07 in the business timezone, using an exclusive end.
 
-## 4. Chọn temporal type đúng với ý nghĩa
+## 4. Choosing the Temporal Type Matching the Meaning
 
-Java cung cấp nhiều kiểu thời gian. Không nên dùng `java.util.Date`, `LocalDateTime` hoặc epoch milliseconds cho mọi tình huống.
+Java provides several temporal types. Do not use `java.util.Date`, `LocalDateTime`, or epoch milliseconds for every situation.
 
-| Kiểu Java | Biểu diễn | Dùng khi |
+| Java Type | Representation | When to Use |
 |---|---|---|
-| `Instant` | Một thời điểm trên timeline UTC | Timestamp sự kiện, thời điểm commit, deadline tuyệt đối |
-| `LocalDate` | Ngày lịch không kèm giờ/múi giờ | Ngày sinh, ngày hiệu lực theo lịch, kỳ theo ngày |
-| `LocalTime` | Giờ trong ngày không có ngày/múi giờ | Giờ mở cửa, giờ bắt đầu ca lặp hằng ngày |
-| `LocalDateTime` | Ngày và giờ địa phương, không có zone | Giá trị lịch địa phương cần được diễn giải cùng một ZoneId ở nơi khác |
-| `ZonedDateTime` | Ngày giờ cùng múi giờ | Quy tắc lịch địa phương gắn với vùng địa lý |
-| `OffsetDateTime` | Ngày giờ cùng UTC offset | Trao đổi timestamp có offset trong API |
-| `Duration` | Độ dài thời gian theo giây/nanosecond | Timeout, thời gian giữ 15 phút, thời lượng chính xác |
-| `Period` | Khoảng thời gian theo năm/tháng/ngày lịch | Một tháng hợp đồng, một năm bảo hành theo lịch |
+| `Instant` | A point on the UTC timeline | Event timestamps, commit times, absolute deadlines |
+| `LocalDate` | Calendar date without time/timezone | Birth dates, calendar effective dates, daily periods |
+| `LocalTime` | Time of day without date/timezone | Opening hours, recurring daily shift start times |
+| `LocalDateTime` | Local date and time without a zone | Local calendar values that must be interpreted alongside a `ZoneId` elsewhere |
+| `ZonedDateTime` | Date and time with a timezone | Local calendar rules tied to a geographic region |
+| `OffsetDateTime` | Date and time with a UTC offset | Exchanging timestamps with an offset in APIs |
+| `Duration` | Length of time in seconds/nanoseconds | Timeouts, 15-minute holds, exact durations |
+| `Period` | Time span in calendar years/months/days | One-month contract, one-year calendar warranty |
 
-`Instant` phù hợp với một thời điểm tuyệt đối. `LocalDate` phù hợp với ngày lịch. `LocalDateTime` không tự xác định được một thời điểm duy nhất nếu thiếu múi giờ hoặc offset.
+`Instant` fits an absolute point in time. `LocalDate` fits a calendar date. `LocalDateTime` cannot identify a unique instant by itself without a timezone or offset.
 
-### 4.1. Ngày lịch khác với 24 giờ
+### 4.1. A calendar day differs from 24 hours
 
-“Một ngày” theo lịch không phải lúc nào cũng bằng 24 giờ. Khi chuyển sang hoặc ra khỏi giờ mùa hè (DST), một ngày địa phương có thể dài 23 hoặc 25 giờ. Vì vậy:
+"One day" on a calendar does not always equal 24 hours. When transitioning into or out of Daylight Saving Time (DST), a local day can be 23 or 25 hours long. Thus:
 
-- “Giữ hàng trong 24 giờ” thường là `Duration.ofHours(24)` trên timeline.
-- “Giữ đến cùng giờ ngày mai theo giờ địa phương” là phép tính lịch theo `ZonedDateTime` và `ZoneId`.
-- “Có hiệu lực đến hết ngày 30/06” là quy tắc ngày lịch, cần chuyển ranh giới theo múi giờ xác định.
+- "Hold item for 24 hours" is typically `Duration.ofHours(24)` on the timeline.
+- "Hold until the same time tomorrow in local time" is a calendar calculation using `ZonedDateTime` and `ZoneId`.
+- "Effective through the end of 30/06" is a calendar date rule, requiring boundary conversion using a specific timezone.
 
-Không thay thế `Period.ofDays(1)` và `Duration.ofHours(24)` một cách tùy tiện; chúng thể hiện ý nghĩa khác nhau.
+Do not arbitrarily substitute `Period.ofDays(1)` for `Duration.ofHours(24)`; they express different meanings.
 
-## 5. Thiết kế Value Object cho khoảng thời gian
+## 5. Designing Value Objects for Time Intervals
 
-Trong DDD, khoảng thời gian thường phù hợp với Value Object vì nó được xác định bởi các đầu mút và quy tắc biên, không cần identity riêng. Có thể đặt tên theo ngữ nghĩa miền như `ValidityPeriod`, `ReservationWindow`, `BookingInterval` hoặc `EmploymentPeriod` thay vì luôn dùng tên kỹ thuật chung `DateRange`.
+In DDD, a time interval is usually well suited as a Value Object because it is defined by its endpoints and boundary rules, without needing its own identity. You can name it by domain meaning such as `ValidityPeriod`, `ReservationWindow`, `BookingInterval`, or `EmploymentPeriod` rather than always using the generic technical name `DateRange`.
 
-Một Value Object tốt nên:
+A good Value Object should:
 
-- Bất biến sau khi tạo.
-- Kiểm tra invariant của hai đầu mút.
-- Nêu rõ loại biên.
-- Cung cấp các phép toán có ngữ nghĩa thống nhất.
-- Dùng đúng temporal type.
-- Không tự suy đoán múi giờ hoặc độ chính xác.
+- Be immutable after creation.
+- Enforce ordering invariants on both endpoints.
+- State the boundary types clearly.
+- Provide operations with consistent semantics.
+- Use the proper temporal type.
+- Never guess timezones or precision on its own.
 
-### 5.1. Ví dụ `InstantRange` nửa mở trong Java
+### 5.1. Example of a half-open `InstantRange` in Java
 
 ```java
 import java.time.Duration;
@@ -178,47 +178,47 @@ public record InstantRange(Instant startInclusive, Instant endExclusive) {
 }
 ```
 
-Ví dụ cho phép khoảng rỗng khi `startInclusive == endExclusive`, nhưng không cho phép end trước start. Một khoảng rỗng không chứa thời điểm nào và có duration bằng zero. Nếu nghiệp vụ như reservation hoặc booking bắt buộc khoảng phải có độ dài dương, hãy siết invariant thành `endExclusive.isAfter(startInclusive)` hoặc dùng factory/Value Object chuyên biệt.
+This example allows an empty interval when `startInclusive == endExclusive`, while disallowing `end` before `start`. An empty interval contains no instant and has zero duration. If a business domain such as reservations or bookings requires intervals to have positive length, tighten the invariant to `endExclusive.isAfter(startInclusive)` or use a dedicated factory/Value Object.
 
-### 5.2. Vì sao không cho phép sửa start/end?
+### 5.2. Why disallow mutating start/end?
 
-Value Object bất biến giúp hai đầu mút luôn được kiểm tra cùng nhau. Nếu thay start mà quên thay end, có thể tạo khoảng có thứ tự sai hoặc thời lượng không hợp lệ. Khi thay đổi, tạo một `InstantRange` mới và thay giá trị tại Entity/Aggregate sở hữu nó.
+An immutable Value Object ensures both endpoints are always validated together. If `start` is changed without updating `end`, an out-of-order interval or invalid duration can be created. When a change is needed, construct a new `InstantRange` and replace the value on the owning Entity/Aggregate.
 
-## 6. Giao nhau, liền kề và giao của hai khoảng
+## 6. Overlap, Adjacency, and Intersection of Two Intervals
 
-Với hai khoảng nửa mở:
+Given two half-open intervals:
 
 \[
 A = [a_s, a_e), \quad B = [b_s, b_e)
 \]
 
-Chúng giao nhau khi:
+They overlap when:
 
 \[
 a_s < b_e \quad \land \quad b_s < a_e
 \]
 
-Điều kiện dùng so sánh nghiêm ngặt (`<`) vì đầu kết thúc bị loại trừ. Nếu `a_e == b_s`, hai khoảng liền kề nhưng không giao nhau.
+The condition uses strict inequality (`<`) because the end boundary is excluded. If `a_e == b_s`, the two intervals are adjacent but do not overlap.
 
-### 6.1. Ví dụ
+### 6.1. Examples
 
-| Khoảng A | Khoảng B | Kết quả |
+| Interval A | Interval B | Result |
 |---|---|---|
-| `[09:00, 10:00)` | `[09:30, 10:30)` | Giao nhau |
-| `[09:00, 10:00)` | `[10:00, 11:00)` | Liền kề, không giao nhau |
-| `[09:00, 10:00)` | `[10:01, 11:00)` | Tách rời, có khoảng trống |
-| `[09:00, 10:00)` | `[08:00, 09:00)` | Liền kề ở đầu trái, không giao nhau |
-| `[09:00, 10:00)` | `[09:00, 10:00)` | Trùng hoàn toàn, có giao nhau |
+| `[09:00, 10:00)` | `[09:30, 10:30)` | Overlapping |
+| `[09:00, 10:00)` | `[10:00, 11:00)` | Adjacent, non-overlapping |
+| `[09:00, 10:00)` | `[10:01, 11:00)` | Disjoint, with a gap |
+| `[09:00, 10:00)` | `[08:00, 09:00)` | Adjacent on the left, non-overlapping |
+| `[09:00, 10:00)` | `[09:00, 10:00)` | Identical, overlapping |
 
-### 6.2. Tính khoảng giao
+### 6.2. Computing the intersection
 
-Khoảng giao của hai khoảng nửa mở có:
+The intersection of two half-open intervals has:
 
 \[
 start = \max(a_s, b_s), \quad end = \min(a_e, b_e)
 \]
 
-Nếu `start < end`, giao là `[start, end)`. Nếu `start == end`, giao rỗng. Nếu `start > end`, hai khoảng không giao nhau.
+If `start < end`, the intersection is `[start, end)`. If `start == end`, the intersection is empty. If `start > end`, the two intervals do not intersect.
 
 ```java
 public java.util.Optional<InstantRange> intersection(InstantRange other) {
@@ -234,29 +234,29 @@ public java.util.Optional<InstantRange> intersection(InstantRange other) {
 }
 ```
 
-Với khoảng nửa mở, hai đoạn chỉ chạm ở một đầu mút không có thời điểm chung. Vì vậy, method trả `Optional.empty()` khi `start >= end`; khoảng giao chỉ được tạo khi có độ dài dương.
+With half-open intervals, two segments touching at a single endpoint share no common instant. Therefore, the method returns `Optional.empty()` when `start >= end`; an intersection interval is only created when it has positive length.
 
-### 6.3. Kiểm tra liền kề
+### 6.3. Checking adjacency
 
-Hai khoảng nửa mở liền kề nếu:
+Two half-open intervals are adjacent if:
 
 \[
 a_e = b_s \quad \lor \quad b_e = a_s
 \]
 
-Liền kề không có nghĩa giao nhau. Điều này quan trọng khi ghép các ca làm việc hoặc các phiên bản chính sách liên tục.
+Adjacency does not mean overlapping. This matters when merging consecutive work shifts or continuous policy versions.
 
-## 7. Quy tắc biên cho ngày lịch
+## 7. Boundary Rules for Calendar Dates
 
-Với kỳ theo ngày, quy ước nửa mở cũng thường hữu ích. Một kỳ “từ ngày 01/01 đến hết ngày 31/01” có thể biểu diễn bằng:
+For daily periods, the half-open convention is also very useful. A period "from 01/01 through the end of 31/01" can be represented by:
 
 \[
 [2026\text{-}01\text{-}01,\ 2026\text{-}02\text{-}01)
 \]
 
-trên miền `LocalDate`.
+on the `LocalDate` domain.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.time.LocalDate;
@@ -277,23 +277,23 @@ public record DateRange(LocalDate startInclusive, LocalDate endExclusive) {
 }
 ```
 
-Nếu API nhận ngày kết thúc theo nghĩa “bao gồm ngày cuối”, application boundary có thể chuyển thành `endDate.plusDays(1)` để tạo `endExclusive`, nhưng phải làm rõ đây là ngày lịch và kiểm tra giới hạn kiểu dữ liệu. Không áp dụng cách cộng một ngày cho timestamp hoặc cho một deadline tính bằng giờ.
+If an API accepts an end date meaning "inclusive of the last day", the application boundary can convert it via `endDate.plusDays(1)` to produce `endExclusive`, provided it is made clear that these are calendar dates and data type bounds are checked. Do not apply adding-one-day logic to timestamps or deadlines measured in hours.
 
-### 7.1. Ví dụ tính ngày cuối
+### 7.1. Example of computing the final date
 
-Người dùng chọn từ ngày 01/06 đến hết ngày 30/06. Date range nội bộ có thể là `[2026-06-01, 2026-07-01)`. Điều kiện chọn ngày là:
+A user selects from June 1 through the end of June 30. Internally, the date range can be `[2026-06-01, 2026-07-01)`. The date matching condition is:
 
 \[
 2026\text{-}06\text{-}01 \leq date < 2026\text{-}07\text{-}01
 \]
 
-Không cần giả lập thời điểm cuối ngày là `23:59:59.999999999`. Cách đó phụ thuộc độ chính xác timestamp và dễ bỏ sót dữ liệu có độ chính xác cao hơn.
+There is no need to simulate the end of the day as `23:59:59.999999999`. That approach depends on timestamp precision and easily misses higher-precision data.
 
-## 8. Ngày giờ địa phương và múi giờ
+## 8. Local Date-Times and Time Zones
 
-Một khung giờ như “từ 09:00 đến 17:00 tại TP. Hồ Chí Minh” cần gắn với ngày và múi giờ nếu muốn chuyển thành thời điểm tuyệt đối. `LocalTime` đơn lẻ không đủ để xác định một interval trên timeline.
+A time slot like "from 09:00 to 17:00 in Ho Chi Minh City" must be paired with a date and timezone if you want to convert it into absolute instants. `LocalTime` alone is not enough to identify an interval on the timeline.
 
-Ví dụ chuyển ngày giờ địa phương sang `Instant`:
+Example converting local date-times to `Instant`:
 
 ```java
 import java.time.LocalDate;
@@ -313,27 +313,27 @@ InstantRange range = new InstantRange(
 );
 ```
 
-Ở đây `ZoneId` làm rõ cách diễn giải giờ địa phương. Khi dùng vùng có DST, một `LocalDateTime` có thể rơi vào khoảng giờ không tồn tại hoặc giờ xuất hiện hai lần. API phải định nghĩa cách xử lý gap/overlap: từ chối, chọn offset sớm/muộn hay áp dụng chính sách lịch cụ thể.
+Here `ZoneId` clarifies how the local time is interpreted. When using a region with DST, a `LocalDateTime` can fall into a nonexistent hour or an hour that appears twice. The API must define how to handle gaps/overlaps: reject, pick the earlier/later offset, or apply a specific calendar policy.
 
-### 8.1. Không hard-code offset thay cho ZoneId
+### 8.1. Do not hard-code offsets instead of ZoneId
 
-`+07:00` chỉ là một offset cố định. `Asia/Ho_Chi_Minh` là một vùng múi giờ có quy tắc lịch sử và có thể thay đổi theo luật. Với lịch gắn với địa điểm, nên lưu ZoneId khi cần tái diễn giải quy tắc địa phương trong tương lai.
+`+07:00` is only a fixed offset. `Asia/Ho_Chi_Minh` is a timezone region with historical rules that can change by law. For location-bound schedules, store `ZoneId` whenever local rules may need to be re-evaluated in the future.
 
-### 8.2. Lưu cả ý định lịch và thời điểm đã xác định khi cần
+### 8.2. Store both calendar intent and resolved instant when needed
 
-Một cuộc hẹn tương lai “09:00 giờ địa phương vào ngày X” có thể cần lưu `LocalDate`, `LocalTime` và `ZoneId`, vì luật múi giờ có thể thay đổi trước ngày hẹn. Một giao dịch đã xảy ra cần lưu `Instant` để giữ thời điểm tuyệt đối. Hai loại thông tin phục vụ mục đích khác nhau.
+A future appointment "09:00 local time on day X" may need to store `LocalDate`, `LocalTime`, and `ZoneId`, because timezone laws could change before the appointment date. A transaction that has already occurred needs to store `Instant` to preserve the absolute point in time. These two kinds of information serve different purposes.
 
-## 9. Khoảng thời gian không giới hạn một đầu
+## 9. Unbounded Intervals on One Side
 
-Một số khái niệm có thể không có điểm kết thúc xác định:
+Some concepts may not have a defined end point:
 
-- Một mức giá có hiệu lực từ ngày bắt đầu cho đến khi bị thay thế.
-- Một quan hệ lao động có hiệu lực từ ngày vào làm và chưa có ngày kết thúc.
-- Một chính sách hiện hành chưa có ngày hết hiệu lực.
+- A price rate effective from a start date until superseded.
+- An employment relationship effective from the hire date with no end date yet.
+- An active policy with no expiration date yet.
 
-Có thể biểu diễn đầu mút mở vô hạn bằng `Optional<Instant>` hoặc một kiểu rõ nghĩa như `Bound`/`Unbounded`. Không nên dùng một timestamp giả như `9999-12-31` nếu nó không có ý nghĩa nghiệp vụ và có thể gây lỗi khi tính toán.
+An unbounded endpoint can be represented using `Optional<Instant>` or an explicit type like `Bound`/`Unbounded`. Do not use a fake timestamp like `9999-12-31` if it has no business meaning and can cause errors during calculations.
 
-Ví dụ:
+Example:
 
 ```java
 public record EffectivePeriod(
@@ -357,43 +357,43 @@ public record EffectivePeriod(
 }
 ```
 
-Nếu nghiệp vụ cũng cho phép không có đầu bắt đầu (vô hiệu lực từ quá khứ), cần mô hình hóa riêng. Tránh dùng `null` tùy tiện vì nó không cho biết đầu mút nào là unbounded và cách so sánh ra sao.
+If the business also allows an unbounded start (effective indefinitely into the past), model it explicitly. Avoid arbitrary `null` values because they do not show which endpoint is unbounded or how comparisons should behave.
 
-## 10. Khoảng rỗng và khoảng không hợp lệ
+## 10. Empty Intervals and Invalid Intervals
 
-Hai khái niệm này cần được phân biệt:
+These two concepts must be distinguished:
 
-- **Khoảng rỗng:** hai đầu mút bằng nhau trong quy ước nửa mở `[a, a)`, không chứa thời điểm nào và có độ dài zero.
-- **Khoảng không hợp lệ:** end nằm trước start, trái với invariant thứ tự.
+- **Empty interval:** equal endpoints under the half-open convention `[a, a)`, containing no instant and having zero length.
+- **Invalid interval:** `end` precedes `start`, violating the ordering invariant.
 
-Một số domain cho phép khoảng rỗng để biểu diễn kết quả giao hoặc truy vấn không có dữ liệu. Domain khác yêu cầu một reservation, ca làm việc hoặc kỳ hợp đồng phải có độ dài dương. Không có quy tắc chung cho mọi loại interval.
+Some domains allow empty intervals to represent intersection results or empty query ranges. Other domains require a reservation, work shift, or contract term to have positive duration. There is no single rule for every kind of interval.
 
-Nên chọn theo ngữ nghĩa:
+Choose based on semantics:
 
-- `SearchWindow` có thể cho phép rỗng.
-- `BookingPeriod` thường yêu cầu độ dài dương.
-- `ValidityPeriod` có thể cho phép end bằng start nếu nghiệp vụ định nghĩa đó là một phiên bản không có hiệu lực, hoặc có thể từ chối.
+- `SearchWindow` may allow empty intervals.
+- `BookingPeriod` typically requires positive duration.
+- `ValidityPeriod` may allow `end` equal to `start` if the business defines that as a non-effective version, or may reject it.
 
-Không nên dùng cùng một Value Object chung nếu các loại khoảng có invariant khác nhau đáng kể. Có thể dùng một primitive interval bên dưới nhưng expose các kiểu miền có tên riêng.
+Do not share one generic Value Object if different interval types have significantly different invariants. You can use an underlying primitive interval while exposing specifically named domain types.
 
-## 11. Tính thời lượng: Duration và Period
+## 11. Calculating Duration: Duration vs. Period
 
-Với hai `Instant`, `Duration.between(start, end)` tính thời lượng chính xác trên timeline. Với hai `LocalDate`, `Period.between(start, end)` diễn đạt chênh lệch theo năm/tháng/ngày lịch.
+For two `Instant` values, `Duration.between(start, end)` computes the exact elapsed time on the timeline. For two `LocalDate` values, `Period.between(start, end)` expresses the difference in calendar years/months/days.
 
-Ví dụ:
+Example:
 
 ```java
 Duration elapsed = Duration.between(startInstant, endInstant);
 Period calendarDifference = Period.between(startDate, endDate);
 ```
 
-Không nên dùng `Duration.ofDays(30)` để đại diện cho “một tháng” nếu chính sách nói theo tháng lịch. Một tháng có thể có 28, 29, 30 hoặc 31 ngày. Tương tự, “một năm” theo lịch không luôn bằng 365 ngày.
+Do not use `Duration.ofDays(30)` to represent "one month" if the policy refers to calendar months. A calendar month can have 28, 29, 30, or 31 days. Likewise, one calendar year is not always 365 days.
 
-Khi tính thời lượng của interval, hãy xác định có tính đầu cuối hay không. Với `[start, end)`, độ dài là `end - start`, không cộng thêm một đơn vị. Với ngày lịch bao gồm cả ngày cuối, chuyển về end-exclusive trước khi tính số ngày để tránh sai lệch.
+When computing an interval's duration, clarify whether endpoints are included. For `[start, end)`, the length is `end - start`, without adding one unit. For inclusive calendar dates, convert to an exclusive end before counting days to avoid off-by-one errors.
 
-## 12. Truy vấn khoảng thời gian trong database
+## 12. Querying Time Intervals in Databases
 
-Nếu cột thời gian lưu `start_at` và `end_at` theo quy ước `[start, end)`, truy vấn hai khoảng có giao nhau thường dùng:
+If time columns store `start_at` and `end_at` using the `[start, end)` convention, querying whether two intervals intersect typically uses:
 
 ```sql
 SELECT *
@@ -402,15 +402,15 @@ WHERE start_at < :query_end_exclusive
   AND end_at > :query_start_inclusive;
 ```
 
-Điều kiện tương ứng với:
+This condition corresponds to:
 
 \[
 booking.start < query.end \quad \land \quad query.start < booking.end
 \]
 
-Vì end-exclusive, hai booking chạm nhau đúng tại đầu mút không được xem là overlap.
+Because the end is exclusive, two bookings touching exactly at an endpoint are not considered overlapping.
 
-### 12.1. Truy vấn các khoảng chứa một thời điểm
+### 12.1. Querying intervals containing an instant
 
 ```sql
 SELECT *
@@ -419,33 +419,33 @@ WHERE valid_from <= :instant
   AND :instant < valid_until;
 ```
 
-Nếu `valid_until` có thể không giới hạn, cần diễn đạt rõ:
+If `valid_until` can be unbounded, express it explicitly:
 
 ```sql
 WHERE valid_from <= :instant
   AND (valid_until IS NULL OR :instant < valid_until)
 ```
 
-Không nên dùng `BETWEEN` một cách máy móc vì SQL `BETWEEN` thường bao gồm cả hai đầu, khác với khoảng `[start, end)`.
+Do not blindly use `BETWEEN` because SQL `BETWEEN` is typically inclusive on both ends, differing from the `[start, end)` interval.
 
-### 12.2. Ràng buộc không cho phép khoảng sai
+### 12.2. Constraints disallowing invalid intervals
 
-Có thể thêm constraint ở database:
+Database constraints can be added:
 
 ```sql
 CHECK (end_at >= start_at)
 ```
 
-Nếu domain không cho phép khoảng rỗng, dùng `end_at > start_at`. Constraint bảo vệ dữ liệu ở storage, còn Value Object vẫn cần kiểm tra và cung cấp lỗi có ý nghĩa nghiệp vụ.
+If the domain forbids empty intervals, use `end_at > start_at`. Constraints protect data in storage, while Value Objects still need to validate and provide meaningful domain errors.
 
-### 12.3. Ngăn các khoảng đặt lịch bị chồng lấn
+### 12.3. Preventing overlapping booking intervals
 
-Một quy tắc đặt lịch có thể yêu cầu không có hai booking active của cùng một tài nguyên bị overlap. Chỉ kiểm tra trong application rồi insert có thể bị race khi hai request đồng thời.
+A booking rule may require that no two active bookings for the same resource overlap. Checking in application code before inserting can suffer from race conditions under concurrent requests.
 
-Cần cơ chế bảo vệ ở database hoặc transaction phù hợp, chẳng hạn exclusion constraint trên range type trong PostgreSQL, locking theo tài nguyên, hoặc một thiết kế cập nhật nguyên tử có kiểm soát. Ví dụ PostgreSQL với range type:
+An appropriate database or transaction mechanism is needed, such as an exclusion constraint on range types in PostgreSQL, resource-level locking, or a controlled atomic update design. PostgreSQL example with range types:
 
 ```sql
--- Ý tưởng minh họa: tên bảng, trạng thái và kiểu range tùy schema.
+-- Illustrative idea: table name, status, and range type depend on schema.
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 ALTER TABLE booking
@@ -457,31 +457,31 @@ EXCLUDE USING gist (
 WHERE (status = 'ACTIVE');
 ```
 
-`[)` thể hiện biên đóng trái, mở phải; toán tử `&&` kiểm tra overlap. Đây là cú pháp PostgreSQL-specific, cần kiểm tra kiểu dữ liệu, index và điều kiện thực tế của hệ thống. Không phải database nào cũng có range type hoặc exclusion constraint tương đương.
+`[)` specifies left-closed, right-open boundaries; the `&&` operator checks for overlap. This is PostgreSQL-specific syntax; verify data types, indexes, and actual system conditions. Not every database offers range types or equivalent exclusion constraints.
 
-## 13. Mô hình hóa hiệu lực và lịch sử
+## 13. Modeling Validity and History
 
-Khoảng thời gian thường được dùng để mô hình hóa khi nào một sự thật nghiệp vụ có hiệu lực. Ví dụ một mức giá có hiệu lực trong một giai đoạn, hoặc một nhân viên thuộc phòng ban trong một khoảng.
+Time intervals are often used to model when a business fact is effective. For example, a price rate is effective during a period, or an employee belongs to a department during an interval.
 
-### 13.1. Valid Time và Transaction Time
+### 13.1. Valid Time and Transaction Time
 
-Trong mô hình lịch sử, cần phân biệt:
+In historical modeling, distinguish:
 
-- **Valid time:** khoảng thời gian sự thật có hiệu lực trong thế giới nghiệp vụ.
-- **Transaction time:** khoảng thời gian thông tin đó được lưu/biết trong hệ thống.
+- **Valid time:** the period during which a fact is effective in the business world.
+- **Transaction time:** the period during which that information is stored/known in the system.
 
-Ví dụ: ngày 10/06 hệ thống nhận được thông tin rằng mức giá mới thực tế có hiệu lực từ 01/06. Valid time bắt đầu 01/06; transaction time bắt đầu khi thông tin được ghi nhận ngày 10/06.
+Example: on 10/06 the system receives information that a new price actually took effect on 01/06. Valid time starts on 01/06; transaction time starts when the information is recorded on 10/06.
 
-Hai trục thời gian trả lời hai câu hỏi khác nhau:
+Two time axes answer two different questions:
 
-- “Giá nào có hiệu lực vào ngày 05/06?” — valid time.
-- “Vào ngày 07/06, hệ thống đang biết giá nào?” — transaction time.
+- "Which price was effective on 05/06?" — valid time.
+- "On 07/06, which price did the system know?" — transaction time.
 
-Nếu nghiệp vụ cần audit hoặc tái dựng quyết định lịch sử, có thể cần lưu cả hai. Không nên dùng một `createdAt` để thay thế valid time.
+If the business requires auditing or reconstructing historical decisions, both may need to be stored. Do not use a `createdAt` column in place of valid time.
 
-### 13.2. Phiên bản hiệu lực liền kề
+### 13.2. Adjacent effective versions
 
-Giả sử một chính sách có các phiên bản:
+Suppose a policy has versions:
 
 ```text
 Version 1: [2026-01-01, 2026-04-01)
@@ -489,23 +489,23 @@ Version 2: [2026-04-01, 2026-07-01)
 Version 3: [2026-07-01, infinity)
 ```
 
-Tại đúng 01/04, Version 1 không còn hiệu lực và Version 2 bắt đầu. Quy ước nửa mở giúp tránh thời điểm một chính sách vừa thuộc hai phiên bản.
+At exactly 01/04, Version 1 is no longer effective and Version 2 begins. The half-open convention avoids an instant where a policy belongs to two versions at once.
 
-Nếu cần giữ lịch sử thông tin mà người dùng đã biết tại từng thời điểm, hãy thêm transaction-time hoặc audit history thay vì ghi đè phiên bản cũ.
+If you need to retain the history of what users knew at each point in time, add transaction-time or audit history instead of overwriting older versions.
 
-## 14. Khoảng thời gian trong API và hợp đồng tích hợp
+## 14. Time Intervals in APIs and Integration Contracts
 
-API cần mô tả rõ:
+APIs should specify clearly:
 
-- Định dạng timestamp, ví dụ ISO-8601.
-- Có yêu cầu `Z` hoặc offset không.
-- Múi giờ nào được dùng khi nhận ngày giờ địa phương.
-- Đầu mút có inclusive hay exclusive.
-- `end` có thể null/unbounded không.
-- Khoảng rỗng có được chấp nhận không.
-- Độ chính xác được hỗ trợ (seconds, milliseconds, microseconds...).
+- Timestamp format, such as ISO-8601.
+- Whether `Z` or an offset is required.
+- Which timezone is used when receiving local date-times.
+- Whether endpoints are inclusive or exclusive.
+- Whether `end` can be null/unbounded.
+- Whether empty intervals are accepted.
+- Supported precision (seconds, milliseconds, microseconds, etc.).
 
-Ví dụ payload rõ nghĩa:
+Example of a clear payload:
 
 ```json
 {
@@ -515,9 +515,9 @@ Ví dụ payload rõ nghĩa:
 }
 ```
 
-Nếu API chỉ truyền `from` và `to`, tài liệu cần nói rõ biên. Không nên để mỗi consumer tự chọn inclusive/exclusive.
+If an API only passes `from` and `to`, the documentation must state the boundary convention. Do not leave consumers to pick inclusive/exclusive on their own.
 
-Đối với ngày lịch, có thể dùng:
+For calendar dates, you can use:
 
 ```json
 {
@@ -526,43 +526,43 @@ Nếu API chỉ truyền `from` và `to`, tài liệu cần nói rõ biên. Khô
 }
 ```
 
-Nếu giao diện cho phép người dùng chọn ngày cuối inclusive, adapter chuyển đổi theo quy tắc ngày lịch trước khi gọi domain. Không nên bắt consumer gửi `23:59:59.999` để biểu diễn hết ngày.
+If a UI allows users to select an inclusive end date, the adapter converts it according to calendar date rules before calling the domain. Do not force consumers to send `23:59:59.999` to express the end of a day.
 
-## 15. Độ chính xác và chuẩn hóa thời gian
+## 15. Precision and Time Normalization
 
-Các hệ thống có thể hỗ trợ độ chính xác khác nhau: giây, milliseconds, microseconds hoặc nanoseconds. Nếu application dùng nanoseconds nhưng database chỉ lưu microseconds, hai timestamp khác nhau trong Java có thể trở thành cùng một giá trị khi persist.
+Systems may support different precisions: seconds, milliseconds, microseconds, or nanoseconds. If the application uses nanoseconds while the database only stores microseconds, two distinct timestamps in Java can become the exact same value upon persistence.
 
-Cần xác định:
+Clarify:
 
-- Độ chính xác chuẩn của domain/API.
-- Cách làm tròn hoặc truncate khi lưu.
-- Việc chuẩn hóa UTC có được áp dụng không.
-- Equality có so sánh chính xác từng nano giây hay theo độ chính xác nghiệp vụ.
-- Mọi adapter có cùng quy tắc chuyển đổi không.
+- Standard precision of the domain/API.
+- How rounding or truncation works when persisting.
+- Whether UTC normalization is applied.
+- Whether equality compares down to nanoseconds or business precision.
+- Whether all adapters follow the same conversion rules.
 
-Không nên tự ý làm tròn thời gian trong domain nếu nó có thể làm thay đổi quyết định tại biên. Nếu hệ thống chỉ hỗ trợ milliseconds, hãy chuẩn hóa ở boundary và dùng cùng độ chính xác cho so sánh, lưu trữ và kiểm thử.
+Do not arbitrarily round time inside the domain if it could change boundary decisions. If the system only supports milliseconds, normalize at the boundary and use the same precision across comparisons, persistence, and tests.
 
-## 16. Các lỗi thường gặp khi mô hình hóa khoảng
+## 16. Common Pitfalls When Modeling Intervals
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Không ghi rõ biên inclusive/exclusive | Hai module hiểu khác nhau tại đầu mút | Dùng tên rõ như `startInclusive`/`endExclusive` |
-| Dùng khoảng đóng cả hai đầu cho các kỳ liền kề | Dễ tính trùng thời điểm/ngày | Cân nhắc `[start, end)` |
-| Trừ một millisecond/nanosecond để tạo cuối khoảng | Phụ thuộc precision và storage | Dùng end-exclusive trực tiếp |
-| Dùng `LocalDateTime` như thời điểm tuyệt đối | Không xác định được instant nếu thiếu zone | Dùng `Instant` hoặc kèm `ZoneId` rõ ràng |
-| Xem một ngày luôn là 24 giờ | Sai khi có DST hoặc quy tắc lịch | Phân biệt `Duration` và `Period` |
-| Dùng `BETWEEN` cho interval nửa mở | SQL bao gồm cả hai đầu | Viết điều kiện `< end` và `>= start` rõ |
-| Chỉ kiểm tra overlap trong Java | Race condition khi đặt lịch đồng thời | Constraint/locking/transaction phù hợp |
-| Dùng null không có ngữ nghĩa | Không rõ end vô hạn hay dữ liệu thiếu | Dùng Optional/kiểu bound và contract rõ |
-| Cho phép khoảng rỗng ngoài ý muốn | Reservation hoặc booking có thời lượng zero | Đặt invariant theo từng loại khoảng |
-| Dùng một kiểu range cho mọi nghiệp vụ | Ngữ nghĩa hiệu lực, booking và kỳ tính phí bị trộn | Tạo Value Object có tên miền phù hợp |
-| Bỏ qua valid time và transaction time | Không tái dựng được lịch sử đã biết | Lưu hai trục khi nghiệp vụ cần audit |
+| Failing to specify inclusive/exclusive bounds | Modules interpret endpoints differently | Use explicit names like `startInclusive`/`endExclusive` |
+| Using closed-both-ends for consecutive periods | Easy to double-count instants/days | Consider `[start, end)` |
+| Subtracting one millisecond/nanosecond to form end | Depends on precision and storage | Use an exclusive end directly |
+| Using `LocalDateTime` as an absolute instant | Cannot resolve instant without a zone | Use `Instant` or pair explicitly with `ZoneId` |
+| Assuming a day is always 24 hours | Incorrect across DST or calendar rules | Distinguish `Duration` and `Period` |
+| Using `BETWEEN` for half-open intervals | SQL includes both endpoints | Write `< end` and `>= start` explicitly |
+| Checking overlap only in Java | Race condition under concurrent bookings | Use proper constraints/locking/transactions |
+| Using meaningless `null` | Unclear whether end is infinite or missing | Use `Optional`/bound types and explicit contracts |
+| Allowing unintended empty intervals | Zero-duration reservations or bookings | Enforce invariants per interval type |
+| Using one range type for every business rule | Validity, booking, and billing semantics get mixed | Create appropriately named domain Value Objects |
+| Ignoring valid time vs. transaction time | Cannot reconstruct what was previously known | Store both axes when auditing is required |
 
-## 17. Kiểm thử Value Object khoảng thời gian
+## 17. Testing Interval Value Objects
 
-Kiểm thử nên tập trung vào các trường hợp biên vì lỗi interval thường xuất hiện đúng tại start hoặc end.
+Tests should focus on boundary cases because interval bugs usually appear right at `start` or `end`.
 
-### 17.1. Kiểm tra contains
+### 17.1. Testing contains
 
 ```java
 @Test
@@ -577,7 +577,7 @@ void containsUsesInclusiveStartAndExclusiveEnd() {
 }
 ```
 
-### 17.2. Kiểm tra overlap và adjacency
+### 17.2. Testing overlap and adjacency
 
 ```java
 @Test
@@ -593,39 +593,39 @@ void adjacentHalfOpenRangesDoNotOverlap() {
 }
 ```
 
-### 17.3. Kiểm tra invariant
+### 17.3. Testing invariants
 
-- End trước start phải bị từ chối.
-- Khoảng rỗng được chấp nhận hay không theo contract.
-- Null đầu mút phải bị từ chối hoặc được biểu diễn bằng kiểu unbounded rõ ràng.
-- Các phép giao, hợp và liền kề phải tuân theo cùng quy ước biên.
-- Date range chuyển từ inclusive end sang exclusive end phải đúng qua tháng 2 và năm nhuận.
-- Chuyển ngày giờ địa phương qua DST phải theo chính sách đã chọn.
+- An `end` before `start` must be rejected.
+- Empty intervals must be accepted or rejected per the contract.
+- `null` endpoints must be rejected or represented by an explicit unbounded type.
+- Intersection, union, and adjacency operations must obey the same boundary convention.
+- Date ranges converting from inclusive end to exclusive end must work accurately across February and leap years.
+- Converting local date-times across DST must follow the chosen policy.
 
-### 17.4. Kiểm thử truy vấn database
+### 17.4. Testing database queries
 
-Không chỉ test Value Object trong bộ nhớ. Cần integration test để xác minh SQL overlap, constraint chống booking trùng và độ chính xác timestamp trên database thực tế. Đặc biệt kiểm tra hai transaction đồng thời cùng đặt một tài nguyên trong các khoảng giao nhau.
+Do not only test Value Objects in memory. Integration tests are needed to verify SQL overlap queries, constraints preventing double-booking, and timestamp precision on the actual database. Specifically test two concurrent transactions booking the same resource in overlapping intervals.
 
-## 18. Checklist thiết kế khoảng thời gian
+## 18. Time Interval Design Checklist
 
-- [ ] Đã xác định temporal domain: ngày lịch, giờ địa phương hay instant.
-- [ ] Ý nghĩa nghiệp vụ của start và end được định nghĩa.
-- [ ] Biên inclusive/exclusive được ghi rõ trong tên và contract.
-- [ ] Đã cân nhắc quy ước `[start, end)` cho các kỳ liên tiếp.
-- [ ] Invariant thứ tự và quy tắc khoảng rỗng đã được xác định.
-- [ ] Unbounded endpoint được mô hình hóa rõ, không dùng timestamp giả.
-- [ ] Múi giờ được chỉ định khi chuyển giờ địa phương thành instant.
-- [ ] Phân biệt thời lượng tuyệt đối với khoảng lịch (`Duration`/`Period`).
-- [ ] Độ chính xác timestamp thống nhất giữa application và database.
-- [ ] Query overlap và containment dùng đúng toán tử cho biên.
-- [ ] Quy tắc không chồng lấn được bảo vệ khi có giao dịch đồng thời.
-- [ ] Valid time và transaction time được tách nếu cần lịch sử/audit.
-- [ ] Có test cho start, end, adjacency, empty, overlap và timezone.
+- [ ] Temporal domain identified: calendar date, local time, or instant.
+- [ ] Business meaning of `start` and `end` defined.
+- [ ] Inclusive/exclusive boundaries stated clearly in names and contracts.
+- [ ] `[start, end)` convention considered for consecutive periods.
+- [ ] Ordering invariant and empty-interval rule defined.
+- [ ] Unbounded endpoints explicitly modeled without fake timestamps.
+- [ ] Timezone specified when converting local times to instants.
+- [ ] Absolute durations distinguished from calendar periods (`Duration`/`Period`).
+- [ ] Timestamp precision aligned between application and database.
+- [ ] Overlap and containment queries use the correct operators for boundaries.
+- [ ] Non-overlapping rules protected under concurrent transactions.
+- [ ] Valid time and transaction time separated if history/auditing is needed.
+- [ ] Tests cover `start`, `end`, adjacency, empty, overlap, and timezones.
 
-## 19. Kết nối với các khái niệm DDD khác
+## 19. Connecting with Other DDD Concepts
 
-Khoảng thời gian thường là Value Object vì nó được xác định bởi các đầu mút và quy tắc biên. Entity hoặc Aggregate có thể sở hữu một hoặc nhiều khoảng như thời hạn hợp đồng, reservation hoặc giai đoạn hiệu lực. Aggregate Root bảo vệ invariant như không cho hai booking active của cùng tài nguyên bị chồng lấn; Repository truy vấn theo khoảng; Domain Event có thể ghi nhận một hiệu lực bắt đầu, kết thúc hoặc thay đổi.
+A time interval is usually a Value Object because it is defined by its endpoints and boundary rules. Entities or Aggregates can own one or more intervals such as a contract term, reservation, or validity period. An Aggregate Root protects invariants such as preventing two active bookings for the same resource from overlapping; a Repository queries by intervals; Domain Events can record when a validity period starts, ends, or changes.
 
-Khi mô hình hóa lịch sử, cần phân biệt thời điểm sự kiện được ghi nhận với khoảng thời gian sự thật có hiệu lực. Khi tích hợp giữa bounded context, Published Language phải truyền rõ kiểu thời gian, múi giờ và quy tắc biên để các bên không diễn giải khác nhau.
+When modeling history, distinguish when an event was recorded from the period during which a fact is effective. When integrating across bounded contexts, the Published Language must clearly convey time types, timezones, and boundary rules so parties do not interpret them differently.
 
-Mô hình hóa khoảng thời gian đúng không chỉ là chọn hai field `start` và `end`. Nó là quyết định ngữ nghĩa về tập thời điểm được bao gồm, cách tính thời lượng, múi giờ, precision và cách xử lý giao dịch đồng thời. Một Value Object có tên rõ và quy tắc biên nhất quán giúp các quyết định nghiệp vụ về hiệu lực, đặt lịch và lịch sử trở nên chính xác, dễ kiểm thử và dễ trao đổi giữa các context.
+Modeling time intervals correctly is not merely picking two fields `start` and `end`. It is a semantic decision about which instants are included, how durations are calculated, timezones, precision, and how concurrent transactions are handled. A clearly named Value Object with consistent boundary rules makes business decisions about validity, scheduling, and history accurate, testable, and easy to communicate across contexts.

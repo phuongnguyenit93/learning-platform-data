@@ -1,44 +1,44 @@
-# Field collapsing và gom các kết quả cùng nhóm
+# Field collapsing and grouping matching results
 
-## 1. Vì sao cần gom kết quả theo nhóm?
+## 1. Why group results together?
 
-Trong chương **Kết quả và phân trang** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, chúng ta đã tìm hiểu cách truy vấn, sắp xếp và phân trang document. Một trang kết quả thực tế đôi khi có nhiều document đại diện cho cùng một đối tượng nghiệp vụ.
+In the **Search Results and Pagination** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, we explored how to query, sort, and paginate documents. A real result page sometimes contains multiple documents representing the same business entity.
 
-Ví dụ, một cửa hàng bán cùng một mẫu tai nghe với nhiều biến thể:
+For example, a store sells the same headphone model in multiple variants:
 
-- Màu đen, màu trắng và màu xanh.
-- Kích thước hoặc phiên bản khác nhau.
-- Nhiều nhà cung cấp cùng chào bán một sản phẩm.
-- Một sản phẩm có nhiều bản ghi tồn kho theo kho hàng.
+- Black, white, and blue colors.
+- Different sizes or editions.
+- Multiple sellers offering the same product.
+- One product having multiple inventory records across warehouses.
 
-Nếu mỗi biến thể là một document riêng, truy vấn tìm kiếm có thể trả về 10 biến thể của cùng một sản phẩm trong top 20 kết quả. Người dùng sẽ thấy danh sách lặp lại và khó khám phá các sản phẩm khác.
+If each variant is a separate document, a search query can return 10 variants of the exact same product in the top 20 results. Users see a repetitive list and struggle to discover other products.
 
-Tương tự, một hệ thống tin tức có thể lưu nhiều phiên bản bài viết, nhiều bản dịch hoặc nhiều bản sao được thu thập từ các nguồn khác nhau. Giao diện có thể chỉ muốn hiển thị một kết quả đại diện cho mỗi bài viết gốc.
+Similarly, a news system may store multiple article versions, translations, or duplicates ingested from different sources. The UI may want to display only one representative result per original article.
 
-Elasticsearch cung cấp **field collapsing** để gom các hit có cùng giá trị của một field. Với mỗi giá trị nhóm, Elasticsearch chọn một document đại diện theo thứ tự sort và trả về một hit cho nhóm đó.
+Elasticsearch provides **field collapsing** to group hits sharing the same value of a field. For each group value, Elasticsearch picks one representative document based on sort order and returns a single hit for that group.
 
-Ta có thể dùng thêm `inner_hits` để lấy các document khác trong cùng nhóm, ví dụ hiển thị các màu sắc hoặc phiên bản còn lại khi người dùng mở một sản phẩm.
+You can additionally use `inner_hits` to fetch the remaining documents in the same group—for instance, displaying the other colors or editions when a user expands a product.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích field collapsing và cách chọn document đại diện cho mỗi nhóm.
-2. Phân biệt collapse với terms aggregation, composite aggregation và top_hits.
-3. Thiết kế field nhóm có kiểu keyword hoặc numeric và bật doc values.
-4. Dùng `collapse` trong Search API để gom các biến thể sản phẩm.
-5. Chọn sort phù hợp để xác định document đại diện.
-6. Dùng `inner_hits` để mở rộng các document trong một nhóm.
-7. Hiểu ảnh hưởng của collapse đến total hits, aggregations và pagination.
-8. Nhận biết giới hạn khi dùng `search_after` với collapse.
-9. Kiểm soát chi phí khi có nhiều nhóm và inner hits.
-10. Tích hợp field collapsing trong Java hoặc Spring Data Elasticsearch.
+1. Explain field collapsing and how a representative document is chosen for each group.
+2. Distinguish `collapse` from `terms` aggregations, `composite` aggregations, and `top_hits`.
+3. Design grouping fields with `keyword` or numeric types and doc values enabled.
+4. Use `collapse` in the Search API to group product variants.
+5. Choose an appropriate sort to determine the representative document.
+6. Use `inner_hits` to expand documents within a group.
+7. Understand the impact of `collapse` on total hits, aggregations, and pagination.
+8. Recognize the limitations when combining `search_after` with `collapse`.
+9. Control costs when there are many groups and inner hits.
+10. Integrate field collapsing in Java or Spring Data Elasticsearch.
 
-## 2. Field collapsing hoạt động như thế nào?
+## 2. How does field collapsing work?
 
-Field collapsing là cơ chế gom các search hit theo giá trị của một field. Trong mỗi nhóm, Elasticsearch chỉ trả về document đứng đầu theo thứ tự sort của request.
+Field collapsing is a mechanism that groups search hits by the value of a field. Within each group, Elasticsearch returns only the top document according to the request's sort order.
 
-Giả sử index có các document:
+Suppose an index has the documents:
 
 | Document | product_id | variant_id | color | price |
 | --- | --- | --- | --- | ---: |
@@ -48,56 +48,56 @@ Giả sử index có các document:
 | p-102-blue | P-102 | V-102-U | blue | 1.250.000 |
 | p-103-white | P-103 | V-103-W | white | 1.890.000 |
 
-Nếu collapse theo `product_id`, các document được chia thành ba nhóm:
+If collapsing by `product_id`, documents are divided into three groups:
 
-- Nhóm P-101: hai biến thể black và white.
-- Nhóm P-102: hai biến thể black và blue.
-- Nhóm P-103: một biến thể white.
+- Group P-101: two variants, black and white.
+- Group P-102: two variants, black and blue.
+- Group P-103: one variant, white.
 
-Kết quả Search API chỉ có tối đa ba hit đại diện, mỗi nhóm một hit. Document nào được chọn phụ thuộc vào sort.
+The Search API result contains at most three representative hits, one per group. Which document is selected depends on sorting.
 
 ```mermaid
 flowchart TD
-    Q["Search query"] --> D["Các document phù hợp"]
-    D --> G["Gom theo product_id"]
-    G --> A["Nhóm P-101"]
-    G --> B["Nhóm P-102"]
-    G --> C["Nhóm P-103"]
-    A --> A1["Chọn hit đại diện theo sort"]
-    B --> B1["Chọn hit đại diện theo sort"]
-    C --> C1["Chọn hit đại diện theo sort"]
-    A1 --> R["Danh sách hit đã collapse"]
+    Q["Search query"] --> D["Matching documents"]
+    D --> G["Group by product_id"]
+    G --> A["Group P-101"]
+    G --> B["Group P-102"]
+    G --> C["Group P-103"]
+    A --> A1["Pick representative hit by sort"]
+    B --> B1["Pick representative hit by sort"]
+    C --> C1["Pick representative hit by sort"]
+    A1 --> R["Collapsed hit list"]
     B1 --> R
     C1 --> R
 ```
 
-### 2.1. Collapse không gộp dữ liệu thành một document mới
+### 2.1. Collapse does not merge data into a new document
 
-Field collapsing không tạo document tổng hợp và không hợp nhất các field của nhiều document. Nó chọn một hit đại diện từ mỗi nhóm.
+Field collapsing does not create an aggregated document and does not merge fields from multiple documents. It selects one representative hit from each group.
 
-Nếu document đại diện có `color = black`, response không tự thêm màu white từ document còn lại. Muốn lấy các biến thể khác, hãy dùng `inner_hits`.
+If the representative document has `color = black`, the response does not automatically add the white color from the remaining document. To retrieve other variants, use `inner_hits`.
 
-### 2.2. Giá trị nhóm phải được xác định rõ
+### 2.2. Group values must be clearly defined
 
-Field dùng để collapse nên là khóa đại diện cho thực thể nghiệp vụ:
+The field used for collapsing should be a key representing the business entity:
 
-- `product_id` để gom các biến thể của một sản phẩm.
-- `article_id` để gom các phiên bản của một bài viết.
-- `canonical_url` để gom các bản sao nội dung.
-- `customer_id` để gom các đơn hàng theo khách hàng.
-- `manufacturer_id` để gom sản phẩm theo nhà sản xuất.
+- `product_id` to group variants of a product.
+- `article_id` to group versions of an article.
+- `canonical_url` to group duplicate content.
+- `customer_id` to group orders by customer.
+- `manufacturer_id` to group products by manufacturer.
 
-Không chọn field chỉ vì nó có nhiều giá trị trùng nhau. Hãy xác định rõ giao diện muốn hiển thị một kết quả cho thực thể nào.
+Do not pick a field merely because it has many duplicate values. Clearly identify which entity the UI wants one result per item for.
 
-### 2.3. Mỗi document chỉ thuộc một giá trị collapse
+### 2.3. Each document belongs to only one collapse value
 
-Collapse được thiết kế quanh một field đơn trị. Nếu document có nhiều giá trị trong field nhóm, không thể dùng collapse như một cơ chế phân bổ document vào nhiều nhóm độc lập. Hãy chuẩn hóa mô hình dữ liệu hoặc tạo field nhóm phù hợp trước khi index.
+Collapse is designed around a single-valued field. If a document has multiple values in the grouping field, you cannot use collapse as a mechanism to distribute the document across multiple independent groups. Normalize the data model or create an appropriate grouping field before indexing.
 
-## 3. Điều kiện mapping của field dùng để collapse
+## 3. Mapping requirements for the collapse field
 
-Field collapsing yêu cầu field có kiểu **keyword hoặc numeric** và có **doc values**. Field phải là single-valued.
+Field collapsing requires a field of type **keyword or numeric** with **doc values**. The field must be single-valued.
 
-Mapping phù hợp:
+Suitable mapping:
 
 ```http
 PUT /products-collapse-lab
@@ -130,13 +130,13 @@ PUT /products-collapse-lab
 }
 ```
 
-`product_id` là keyword và mặc định có doc values. Đây là field phù hợp để gom biến thể theo sản phẩm.
+`product_id` is a `keyword` and has doc values enabled by default. This field is suitable for grouping variants by product.
 
-### 3.1. Không collapse trực tiếp trên text field
+### 3.1. Do not collapse directly on a text field
 
-Field `name` ở trên có kiểu `text`, được phân tích thành token và không có doc values theo mặc định. Vì vậy, không dùng trực tiếp `name` làm collapse field.
+The `name` field above has type `text`, is tokenized, and lacks doc values by default. Therefore, do not use `name` directly as a collapse field.
 
-Nếu nghiệp vụ thực sự muốn gom theo một chuỗi nguyên vẹn, khai báo một subfield keyword:
+If business logic genuinely needs to group by an intact string, declare a `keyword` subfield:
 
 ```json
 {
@@ -151,17 +151,17 @@ Nếu nghiệp vụ thực sự muốn gom theo một chuỗi nguyên vẹn, kha
 }
 ```
 
-Khi đó có thể collapse theo `name.keyword` nếu giá trị này đơn trị và mapping phù hợp. Tuy nhiên, với thực thể nghiệp vụ, một ID ổn định như `product_id` thường rõ nghĩa hơn tên hiển thị.
+You can then collapse by `name.keyword` if that value is single-valued and properly mapped. However, for business entities, a stable ID such as `product_id` is usually clearer than a display name.
 
-### 3.2. Doc values có vai trò gì?
+### 3.2. What role do doc values play?
 
-Doc values là cấu trúc dữ liệu theo document được Elasticsearch/Lucene dùng cho các thao tác như sort, aggregation và một số truy vấn dựa trên giá trị field. Collapse sử dụng giá trị field đã được lập chỉ mục qua doc values để xác định nhóm.
+Doc values are a per-document data structure used by Elasticsearch/Lucene for operations such as sorting, aggregations, and certain field-value queries. Collapse uses field values indexed via doc values to determine groups.
 
-Không tắt doc values trên field dự định dùng cho collapse. Với keyword và numeric, doc values thường được bật mặc định; hãy kiểm tra mapping nếu field được tùy chỉnh.
+Do not disable doc values on fields intended for collapsing. For `keyword` and numeric fields, doc values are usually enabled by default; check mappings if fields are customized.
 
-### 3.3. Field nhóm phải đơn trị
+### 3.3. Grouping fields must be single-valued
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ```json
 {
@@ -169,17 +169,17 @@ Ví dụ không phù hợp:
 }
 ```
 
-Một document có nhiều product ID không có semantics một nhóm duy nhất. Nếu cần một document xuất hiện trong nhiều nhóm, hãy thiết kế lại dữ liệu hoặc tạo document liên kết riêng cho từng quan hệ.
+A document with multiple product IDs does not have single-group semantics. If a document needs to appear in multiple groups, redesign the data model or create separate join documents for each relationship.
 
-### 3.4. Giá trị chuẩn hóa và phân biệt hoa thường
+### 3.4. Normalized values and case sensitivity
 
-Với keyword có normalizer, giá trị dùng để collapse là giá trị được index theo cấu hình chuẩn hóa. Ví dụ `Acme` và `ACME` có thể cùng nhóm nếu normalizer chuyển về lowercase.
+For a `keyword` field with a normalizer, the value used for collapsing is the value indexed per normalization rules. For example, `Acme` and `ACME` may collapse into the same group if the normalizer lowercases text.
 
-Với ID nghiệp vụ, nên dùng một quy tắc canonical nhất quán lúc ghi. Không để cùng một thực thể có nhiều biến thể chữ hoa/thường hoặc khoảng trắng nếu chúng phải thuộc một nhóm.
+For business IDs, enforce a consistent canonical rule at write time. Do not let the same entity carry varying letter casing or whitespace if they must belong to one group.
 
-## 4. Chuẩn bị dữ liệu lab: sản phẩm và biến thể
+## 4. Preparing lab data: products and variants
 
-Ta tạo index `products-collapse-lab` ở mục trước. Nạp dữ liệu đại diện cho sản phẩm có nhiều màu và mức giá khác nhau.
+We created the `products-collapse-lab` index in the previous section. Load data representing products with different colors and prices.
 
 ```http
 PUT /products-collapse-lab/_doc/p-101-black?refresh=wait_for
@@ -249,20 +249,20 @@ PUT /products-collapse-lab/_doc/p-104-black?refresh=wait_for
 }
 ```
 
-Xác minh dữ liệu:
+Verify data:
 
 ```http
 GET /products-collapse-lab/_count
 GET /products-collapse-lab/_mapping
 ```
 
-Nếu index chỉ có sáu document mẫu và mọi thao tác ghi thành công, count dự kiến là 6.
+If the index holds only the six sample documents and all writes succeeded, the expected count is 6.
 
-Dữ liệu có một trường hợp đáng chú ý: biến thể blue của P-102 mới hơn và rẻ hơn nhưng đang không có hàng. Ta sẽ dùng filter để quyết định liệu biến thể này có được tham gia kết quả hay không.
+The dataset includes one notable case: the blue variant of `P-102` is newer and cheaper, yet currently out of stock. We will use a filter to decide whether this variant participates in results.
 
-## 5. Collapse cơ bản theo product_id
+## 5. Basic collapse by product_id
 
-Truy vấn tìm sản phẩm tai nghe và chỉ trả một biến thể cho mỗi sản phẩm:
+Query searching for headphone products and returning only one variant per product:
 
 ```http
 POST /products-collapse-lab/_search
@@ -279,30 +279,30 @@ POST /products-collapse-lab/_search
 }
 ```
 
-Trong tập dữ liệu lab:
+In the lab dataset:
 
-- P-101 có hai biến thể nhưng chỉ một hit đại diện.
-- P-102 có hai biến thể nhưng chỉ một hit đại diện.
-- P-103 có một biến thể và xuất hiện một lần.
-- P-104 không khớp query tai nghe nên không xuất hiện.
+- `P-101` has two variants but only one representative hit.
+- `P-102` has two variants but only one representative hit.
+- `P-103` has one variant and appears once.
+- `P-104` does not match the headphone query so it does not appear.
 
-Kết quả có tối đa ba hit, tương ứng ba product ID. Document đại diện mặc định được chọn theo thứ tự sort của search request; nếu không khai báo sort, relevance score là tiêu chí xếp hạng chính.
+The result contains at most three hits, corresponding to three product IDs. The representative document is chosen by default according to the search request's sort order; if no sort is declared, relevance score is the primary ranking criterion.
 
-### 5.1. Collapse không thay đổi query
+### 5.1. Collapse does not alter the query
 
-`collapse` được áp dụng sau khi xác định tập document phù hợp với query. Nó không thay `match`, `filter` hoặc analyzer.
+`collapse` is applied after determining the set of documents matching the query. It does not change `match`, `filter`, or analyzers.
 
-Nếu query không match biến thể nào của P-102, cả nhóm P-102 không xuất hiện. Nếu một biến thể match, nhóm có thể xuất hiện với document đại diện được chọn trong số các document phù hợp của nhóm.
+If a query matches no variants of `P-102`, the entire `P-102` group is absent. If one variant matches, the group can appear with its representative document chosen from the matching documents of that group.
 
-### 5.2. Một nhóm có thể có nhiều document khớp
+### 5.2. A group can have multiple matching documents
 
-Collapse không có nghĩa chỉ index một document cho mỗi sản phẩm. Tất cả biến thể vẫn là document riêng, có thể được tìm kiếm và lọc độc lập. Collapse chỉ điều chỉnh cách Search API trình bày hits.
+Collapse does not mean indexing only one document per product. All variants remain separate documents that can be searched and filtered independently. Collapse only adjusts how the Search API presents hits.
 
-## 6. Chọn document đại diện bằng sort
+## 6. Choosing the representative document via sort
 
-Sort quyết định document nào được chọn làm đại diện trong mỗi nhóm và thứ tự giữa các nhóm.
+Sorting determines which document is selected as representative within each group as well as the ordering between groups.
 
-Ví dụ, ưu tiên biến thể được cập nhật gần đây nhất:
+For example, favoring the most recently updated variant:
 
 ```http
 POST /products-collapse-lab/_search
@@ -331,11 +331,11 @@ POST /products-collapse-lab/_search
 }
 ```
 
-Với P-101, biến thể white có ngày cập nhật mới hơn nên được chọn. Với P-102, biến thể blue mới hơn nhưng đang không có hàng; vì query chưa filter availability, nó vẫn có thể được chọn làm đại diện.
+For `P-101`, the white variant has a newer update date so it is chosen. For `P-102`, the blue variant is newer yet out of stock; because the query has not filtered availability yet, it can still be chosen as representative.
 
-### 6.1. Sort theo relevance
+### 6.1. Sorting by relevance
 
-Nếu mục tiêu là chọn biến thể khớp truy vấn tốt nhất, có thể sort theo `_score`:
+If the goal is picking the variant best matching the query, sort by `_score`:
 
 ```http
 POST /products-collapse-lab/_search
@@ -362,11 +362,11 @@ POST /products-collapse-lab/_search
 }
 ```
 
-Score là tiêu chí chính; ngày cập nhật và variant ID phân định các trường hợp điểm bằng nhau.
+Score is the primary criterion; update date and variant ID break ties on equal scores.
 
-### 6.2. Sort theo giá thấp nhất
+### 6.2. Sorting by lowest price
 
-Nếu muốn mỗi nhóm đại diện bằng biến thể rẻ nhất:
+If you want each group represented by its cheapest variant:
 
 ```http
 POST /products-collapse-lab/_search
@@ -394,17 +394,17 @@ POST /products-collapse-lab/_search
 }
 ```
 
-Đây là lựa chọn theo mục tiêu hiển thị giá thấp nhất. Nó có thể chọn biến thể hết hàng nếu không có filter availability.
+This choice targets displaying the lowest price. It can pick out-of-stock variants unless an availability filter is present.
 
-### 6.3. Tie-breaker sort giúp thứ tự ổn định hơn
+### 6.3. Tie-breaker sorting makes ordering more stable
 
-Nếu nhiều document trong một nhóm có cùng score, giá hoặc timestamp, thêm field phụ có thứ tự xác định như `variant_id`. Field phụ nên có giá trị ổn định và mapping phù hợp với sort.
+If multiple documents in a group share the same score, price, or timestamp, add a secondary field with deterministic ordering such as `variant_id`. The secondary field should have stable values and a mapping suitable for sorting.
 
-Tie-breaker trong sort giúp chọn đại diện có tính xác định hơn. Nó không thay thế field collapse; nó chỉ phân định thứ tự giữa các document có giá trị sort trước đó bằng nhau.
+A sort tie-breaker makes representative selection more deterministic. It does not replace the collapse field; it only breaks ties among documents whose preceding sort values are equal.
 
-## 7. Kết hợp collapse với filter nghiệp vụ
+## 7. Combining collapse with business filters
 
-Nếu chỉ muốn hiển thị biến thể còn hàng, đặt availability trong filter:
+If you only want to display in-stock variants, put availability in `filter`:
 
 ```http
 POST /products-collapse-lab/_search
@@ -440,28 +440,28 @@ POST /products-collapse-lab/_search
 }
 ```
 
-Với P-102, biến thể blue không còn tham gia tập document vì `available=false`. Biến thể black là đại diện duy nhất còn lại.
+For `P-102`, the blue variant is excluded from the document set because `available=false`. The black variant is the sole remaining representative.
 
-### 7.1. Filter trước khi collapse có ý nghĩa gì?
+### 7.1. What does filtering before collapse mean?
 
-Collapse chọn đại diện trong các document **đã match query và filter**. Vì vậy, filter ảnh hưởng trực tiếp đến những biến thể có thể đại diện cho nhóm.
+Collapse selects representatives from documents **already matching the query and filters**. Thus, filters directly affect which variants can represent a group.
 
-Ví dụ:
+For example:
 
-- Không filter: P-102 có thể được đại diện bởi biến thể blue.
-- Filter `available=true`: blue bị loại, black trở thành đại diện.
-- Filter theo màu black: chỉ biến thể black được xét.
-- Filter theo mức giá: chỉ các biến thể nằm trong khoảng mới tham gia nhóm.
+- No filter: `P-102` may be represented by the blue variant.
+- Filter `available=true`: blue is excluded, black becomes representative.
+- Filter by color black: only black variants are considered.
+- Filter by price range: only variants within the range participate in the group.
 
-### 7.2. Không dùng collapse để loại document không hợp lệ
+### 7.2. Do not use collapse to exclude ineligible documents
 
-Collapse không phải một cơ chế eligibility. Nếu một nhóm có cả biến thể hợp lệ và không hợp lệ, sort có thể chọn nhầm biến thể không hợp lệ nếu query không filter đúng.
+Collapse is not an eligibility mechanism. If a group has both valid and invalid variants, sorting might mistakenly pick an invalid variant if the query fails to filter properly.
 
-Hãy đưa điều kiện bắt buộc như trạng thái bán, tenant, quyền truy cập và khoảng giá vào query/filter trước khi collapse.
+Place mandatory conditions such as active status, tenant, access rights, and price ranges inside the query/filter before collapsing.
 
-## 8. Đọc response và hiểu total hits
+## 8. Reading the response and understanding total hits
 
-Một response rút gọn có thể như sau:
+An abbreviated response might look like:
 
 ```json
 {
@@ -498,30 +498,30 @@ Một response rút gọn có thể như sau:
 }
 ```
 
-Đây là response minh họa, không phải score cố định của lab.
+This is an illustrative response, not fixed lab scores.
 
-Điểm cần chú ý: `hits.total.value` là số document match query trước khi collapse, không phải số nhóm duy nhất. `hits.hits` mới là danh sách đã collapse.
+Key point: `hits.total.value` is the number of documents matching the query before collapsing, not the number of unique groups. `hits.hits` is the collapsed list.
 
-Ví dụ năm document match nhưng chỉ có ba product ID khác nhau:
+For example, if five documents match across only three distinct product IDs:
 
-- `hits.total.value` có thể là 5.
-- `hits.hits` có thể chỉ chứa 3 hit đại diện nếu `size` đủ lớn.
+- `hits.total.value` can be 5.
+- `hits.hits` may contain only 3 representative hits if `size` is large enough.
 
-### 8.1. Không suy ra tổng số nhóm từ total hits
+### 8.1. Do not infer total group count from total hits
 
-Collapse không trả về tổng số group duy nhất. Nếu giao diện cần hiển thị “có 120 sản phẩm”, không thể lấy `hits.total.value` làm số đó khi mỗi sản phẩm có nhiều biến thể.
+Collapse does not return the total number of unique groups. If the UI needs to display "120 products", you cannot use `hits.total.value` for that figure when each product has multiple variants.
 
-Có thể dùng aggregation phù hợp để đếm nhóm, nhưng phải hiểu chi phí và độ chính xác của aggregation đó.
+You can use an appropriate aggregation to count groups, while understanding the cost and accuracy of that aggregation.
 
-### 8.2. track_total_hits vẫn đếm document
+### 8.2. track_total_hits still counts documents
 
-`track_total_hits` kiểm soát việc đếm số document match. Nó không biến total hits thành số group sau collapse.
+`track_total_hits` controls counting matching documents. It does not convert total hits into the post-collapse group count.
 
-Nếu giao diện chỉ cần nút “Xem thêm”, có thể cân nhắc `track_total_hits: false` để giảm chi phí đếm chính xác. Nếu cần số document match, bật tracking phù hợp; nếu cần số nhóm, dùng aggregation riêng.
+If the UI only needs a "Show more" button, consider `track_total_hits: false` to reduce exact counting overhead. If matching document counts are needed, enable suitable tracking; if group counts are needed, use a dedicated aggregation.
 
-## 9. Dùng inner_hits để lấy các document trong nhóm
+## 9. Using inner_hits to retrieve documents within a group
 
-Collapse chỉ trả document đại diện. Nếu giao diện cần hiển thị các biến thể còn lại, khai báo `inner_hits`:
+Collapse returns only the representative document. If the UI needs to display remaining variants, declare `inner_hits`:
 
 ```http
 POST /products-collapse-lab/_search
@@ -549,11 +549,11 @@ POST /products-collapse-lab/_search
 }
 ```
 
-Trong mỗi hit đại diện, response có thêm phần `inner_hits.variants` chứa các document khác thuộc cùng product ID và thỏa query.
+Inside each representative hit, the response includes an `inner_hits.variants` section containing the other documents sharing the same product ID and matching the query.
 
-### 9.1. Hình dạng response
+### 9.1. Response shape
 
-Một hit có thể có cấu trúc rút gọn:
+A hit may have the abbreviated structure:
 
 ```json
 {
@@ -594,23 +594,23 @@ Một hit có thể có cấu trúc rút gọn:
 }
 ```
 
-Cấu trúc response thực tế còn có metadata như `_index`, `_score` và sort values tùy request. Mảng inner hits được giới hạn bởi `size` trong cấu hình.
+Actual response structures also contain metadata like `_index`, `_score`, and sort values depending on the request. The inner hits array is capped by `size` in the configuration.
 
-### 9.2. Inner hits không phải toàn bộ document trong index
+### 9.2. Inner hits are not all documents in the index
 
-Inner hits trả các document trong nhóm thỏa phạm vi query của search request. Nếu một biến thể bị loại bởi query hoặc filter, nó không xuất hiện trong inner hits.
+Inner hits return documents within the group that satisfy the search request's query scope. If a variant is excluded by the query or filter, it will not appear in `inner_hits`.
 
-Nếu giao diện cần hiển thị mọi biến thể kể cả biến thể không match câu tìm kiếm, hãy cân nhắc truy vấn riêng theo product ID hoặc thiết kế query/filter phù hợp. Không giả định inner hits tự bỏ qua điều kiện query cha.
+If the UI needs to show every variant including ones that did not match the search query, consider querying separately by product ID or designing the query/filter accordingly. Do not assume inner hits automatically bypass the parent query conditions.
 
-### 9.3. Đặt tên inner_hits
+### 9.3. Naming inner_hits
 
-Tên `variants` giúp client phân biệt các tập inner hits nếu response có nhiều loại mở rộng. Đặt tên có ý nghĩa nghiệp vụ như `offers`, `versions` hoặc `variants` thay vì phụ thuộc tên mặc định.
+The name `variants` helps clients distinguish inner hit sets when a response has multiple expansion types. Pick meaningful business names like `offers`, `versions`, or `variants` rather than relying on default names.
 
-## 10. Kiểm soát chi phí inner_hits
+## 10. Controlling inner_hits cost
 
-`inner_hits` có thể tạo thêm công việc tìm kiếm cho từng nhóm được trả về. Nếu một trang có 50 nhóm và mỗi nhóm cần mở rộng nhiều biến thể, số truy vấn phụ có thể đáng kể.
+`inner_hits` can generate extra search work for each returned group. If a page returns 50 groups and each group expands many variants, the number of sub-queries can be substantial.
 
-Ví dụ:
+Example:
 
 ```http
 POST /products-collapse-lab/_search
@@ -639,33 +639,33 @@ POST /products-collapse-lab/_search
 }
 ```
 
-`max_concurrent_group_searches` giới hạn số truy vấn inner-hit theo nhóm được chạy đồng thời. Điều chỉnh giá trị này để cân bằng throughput, latency và tải cluster.
+`max_concurrent_group_searches` caps the number of concurrent per-group inner-hit searches executed simultaneously. Tune this value to balance throughput, latency, and cluster load.
 
-### 10.1. Giới hạn size của inner hits
+### 10.1. Limit inner hits size
 
-Không đặt `size` inner hits quá lớn nếu UI chỉ hiển thị vài biến thể. Nếu mỗi nhóm có hàng trăm document, tải toàn bộ sẽ làm response lớn và tăng công việc fetch.
+Do not set inner hits `size` too high if the UI only shows a few variants. If each group has hundreds of documents, loading all of them bloats the response and increases fetch work.
 
-Một mẫu hợp lý:
+A reasonable pattern:
 
-- Trang kết quả: một đại diện cho mỗi nhóm.
-- Thẻ sản phẩm: tối đa 2-3 biến thể nổi bật.
-- Trang chi tiết sản phẩm: truy vấn riêng toàn bộ biến thể nếu cần.
+- Result list page: one representative per group.
+- Product card: at most 2–3 featured variants.
+- Product detail page: separate query for all variants if needed.
 
-### 10.2. Nhiều nhóm nhân với nhiều inner hits
+### 10.2. Many groups multiplied by many inner hits
 
-Chi phí tăng theo số nhóm được trả và số inner hits cần mở rộng. Ví dụ 30 nhóm × 10 biến thể có thể tạo ra nhiều dữ liệu và công việc hơn rất nhiều so với 10 nhóm × 2 biến thể.
+Cost scales with the number of groups returned and the number of inner hits expanded. For example, 30 groups × 10 variants can generate far more data and work than 10 groups × 2 variants.
 
-Đo latency khi thay đổi `size` ngoài và `size` inner_hits. Theo dõi CPU, search thread pool, response bytes và thời gian fetch.
+Measure latency when varying outer `size` and `inner_hits` `size`. Monitor CPU, search thread pool, response bytes, and fetch duration.
 
-### 10.3. Inner hits không phải cách thay thế mọi truy vấn chi tiết
+### 10.3. Inner hits do not replace every detail query
 
-Nếu người dùng bấm vào một sản phẩm để xem tất cả biến thể, một endpoint riêng theo `product_id` thường dễ kiểm soát cache, quyền truy cập và phân trang hơn. Dùng inner hits cho phần mở rộng nhỏ ngay trên trang tìm kiếm.
+If a user clicks a product to view all variants, a dedicated endpoint by `product_id` is usually easier to cache, authorize, and paginate. Use inner hits for small inline expansions on the search page itself.
 
-## 11. Collapse kết hợp aggregation
+## 11. Collapse combined with aggregations
 
-Collapse chỉ thay đổi danh sách hits; aggregation trong cùng Search API vẫn được tính trên tập document match theo query, trước khi kết quả hits được collapse.
+Collapse only alters the hits list; aggregations in the same Search API request are still computed over the set of documents matching the query, before hits are collapsed.
 
-Ví dụ:
+Example:
 
 ```http
 POST /products-collapse-lab/_search
@@ -695,15 +695,15 @@ POST /products-collapse-lab/_search
 }
 ```
 
-`hits.hits` chỉ có một đại diện cho mỗi product ID, nhưng `aggregations.by_color` và `average_price` vẫn tính trên toàn bộ document phù hợp với query.
+`hits.hits` has only one representative per product ID, yet `aggregations.by_color` and `average_price` still compute over every document matching the query.
 
-Điều này rất quan trọng: nếu một sản phẩm có ba biến thể màu sắc, aggregation có thể đếm cả ba document dù hits chỉ hiển thị một sản phẩm.
+This is critical: if a product has three color variants, aggregations may count all three documents even though hits display only one product.
 
-### 11.1. Khi nào aggregation cần tính trên nhóm?
+### 11.1. When do aggregations need to compute at the group level?
 
-Nếu nghiệp vụ cần thống kê theo sản phẩm thay vì theo biến thể, collapse không tự chuyển aggregation sang group-level. Hãy dùng aggregation theo field nhóm, có thể kết hợp metric hoặc `top_hits` để lấy đại diện trong từng bucket.
+If business logic needs statistics per product rather than per variant, collapse does not automatically convert aggregations to group-level. Use an aggregation on the grouping field, optionally paired with metrics or `top_hits` to fetch a representative per bucket.
 
-Ví dụ:
+Example:
 
 ```http
 POST /products-collapse-lab/_search
@@ -744,28 +744,28 @@ POST /products-collapse-lab/_search
 }
 ```
 
-Ở đây mỗi bucket đại diện cho một product ID. Sub-aggregation `top_hits` lấy biến thể rẻ nhất và `min` tính giá thấp nhất.
+Here, each bucket represents one product ID. The `top_hits` sub-aggregation fetches the cheapest variant and `min` calculates the lowest price.
 
-### 11.2. Collapse hay terms + top_hits?
+### 11.2. Collapse or terms + top_hits?
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 | --- | --- |
-| Trang search cần một hit đại diện cho mỗi nhóm | Collapse |
-| Cần bucket metrics theo từng nhóm | Terms aggregation |
-| Cần document đại diện và metrics trong từng nhóm | Terms + top_hits |
-| Cần duyệt tất cả nhóm với phân trang bucket | Composite aggregation |
-| Cần đếm số nhóm gần đúng trên tập lớn | Cardinality aggregation |
-| Cần danh sách nhóm xếp theo relevance của document đại diện | Collapse thường phù hợp hơn |
+| Search page needing one representative hit per group | Collapse |
+| Need bucket metrics per group | Terms aggregation |
+| Need representative document and metrics within each group | Terms + `top_hits` |
+| Need to traverse all groups with bucket pagination | Composite aggregation |
+| Need approximate unique group count on large sets | Cardinality aggregation |
+| Need a list of groups ranked by representative document relevance | Collapse is usually more suitable |
 
-Collapse là tính năng hướng tới hits. Aggregation là công cụ phân tích/bucket. Chọn theo dạng response mà ứng dụng cần.
+Collapse is a hits-oriented feature. Aggregations are analysis/bucketing tools. Choose based on the response shape the application needs.
 
-## 12. Đếm số nhóm duy nhất
+## 12. Counting unique groups
 
-Collapse không trả tổng số nhóm. Nếu giao diện cần số nhóm duy nhất, có một số lựa chọn.
+Collapse does not return the total number of groups. If the UI needs the unique group count, there are a few options.
 
 ### 12.1. Cardinality aggregation
 
-`cardinality` ước lượng số giá trị khác nhau:
+`cardinality` estimates the number of distinct values:
 
 ```http
 POST /products-collapse-lab/_search
@@ -786,7 +786,7 @@ POST /products-collapse-lab/_search
 }
 ```
 
-Cardinality aggregation dùng thuật toán ước lượng và có thể có sai số. `precision_threshold` cho phép điều chỉnh trade-off giữa độ chính xác và bộ nhớ trong phạm vi hỗ trợ:
+Cardinality aggregation uses an approximate algorithm and can have error margins. `precision_threshold` lets you tune the accuracy-vs-memory trade-off within supported limits:
 
 ```json
 {
@@ -797,17 +797,17 @@ Cardinality aggregation dùng thuật toán ước lượng và có thể có sa
 }
 ```
 
-Không xem kết quả cardinality là count chính xác tuyệt đối nếu nghiệp vụ yêu cầu số lượng chính xác.
+Do not treat cardinality results as strictly exact counts when business logic requires exact numbers.
 
 ### 12.2. Terms aggregation
 
-`terms` trả các bucket có giá trị phổ biến nhất, giới hạn bởi `size`. Với dữ liệu phân tán nhiều shard, số bucket và document count có thể chịu ảnh hưởng của shard candidate selection và các tham số như `shard_size`.
+`terms` returns buckets for the most common values, capped by `size`. With data spread across multiple shards, bucket counts and document counts can be affected by shard candidate selection and parameters such as `shard_size`.
 
-Terms phù hợp cho top categories/brands/products theo bucket, nhưng không phải cách phân trang toàn bộ bucket một cách tuần tự.
+Terms suits top categories/brands/products by bucket, not sequential pagination through every bucket.
 
 ### 12.3. Composite aggregation
 
-Nếu cần duyệt các nhóm duy nhất theo từng batch, composite aggregation hỗ trợ bucket pagination bằng `after_key`:
+If you need to traverse unique groups batch by batch, `composite` aggregation supports bucket pagination via `after_key`:
 
 ```http
 POST /products-collapse-lab/_search
@@ -832,11 +832,11 @@ POST /products-collapse-lab/_search
 }
 ```
 
-Lấy `after_key` trong response rồi gửi lại ở request tiếp theo. Composite aggregation phục vụ pagination bucket; nó khác `search_after` của hits và khác PIT + Search After.
+Take `after_key` from the response and pass it back in the next request. Composite aggregation serves bucket pagination; it differs from hits `search_after` and differs from PIT + Search After.
 
-## 13. Collapse với phân trang from/size
+## 13. Collapse with from/size pagination
 
-Có thể dùng `from` và `size` cùng collapse để phân trang nông:
+You can use `from` and `size` alongside `collapse` for shallow pagination:
 
 ```http
 POST /products-collapse-lab/_search
@@ -859,29 +859,29 @@ POST /products-collapse-lab/_search
 }
 ```
 
-Trang tiếp theo có thể dùng `from: 2` và cùng query/sort. `from` và `size` áp dụng lên danh sách kết quả đã collapse.
+The next page can use `from: 2` with the same query and sort. `from` and `size` apply to the collapsed result list.
 
-### 13.1. Giới hạn phân trang sâu vẫn còn
+### 13.1. Deep pagination limits still apply
 
-Collapse không loại bỏ giới hạn result window. Phân trang sâu bằng from/size vẫn phải xử lý các kết quả trước vị trí cần lấy và có thể bị giới hạn bởi `index.max_result_window`.
+Collapse does not eliminate result window limits. Deep pagination with `from/size` still has to process results preceding the target position and remains constrained by `index.max_result_window`.
 
-Với danh sách rất lớn, cần xem xét các ràng buộc của `search_after` với collapse trước khi chọn cursor pagination.
+For very large lists, review the constraints of `search_after` with `collapse` before selecting cursor pagination.
 
-### 13.2. Dữ liệu thay đổi giữa các trang
+### 13.2. Data changing between pages
 
-Nếu dùng from/size mà không có snapshot view, document được thêm hoặc cập nhật có thể làm thứ tự nhóm dịch chuyển giữa hai request. Người dùng có thể thấy trùng hoặc bỏ sót nhóm.
+If using `from/size` without a snapshot view, added or updated documents can shift group order between two requests. Users may encounter duplicate or skipped groups.
 
-Nếu cần tính nhất quán, hãy thiết kế snapshot/pagination phù hợp và kiểm tra khả năng tương thích của collapse với search_after theo phiên bản. Không giả định collapse hỗ trợ mọi tổ hợp PIT, sort và cursor như search thông thường.
+If consistency is required, design appropriate snapshot/pagination and check `collapse` compatibility with `search_after` for your version. Do not assume `collapse` supports every combination of PIT, sort, and cursor like a regular search.
 
-## 14. search_after với collapse có giới hạn quan trọng
+## 14. search_after with collapse has important restrictions
 
-Elasticsearch có ràng buộc cụ thể khi dùng collapse cùng `search_after`:
+Elasticsearch imposes specific constraints when combining `collapse` with `search_after`:
 
-- Field collapse phải giống field sort.
-- Field đó phải là sort field chính.
-- Không được thêm secondary sort field.
+- The collapse field must match the sort field.
+- That field must be the primary sort field.
+- No secondary sort fields may be added.
 
-Ví dụ cấu trúc được hỗ trợ:
+Supported structure example:
 
 ```http
 POST /products-collapse-lab/_search
@@ -906,29 +906,29 @@ POST /products-collapse-lab/_search
 }
 ```
 
-Request tiếp theo dùng giá trị product ID sort của hit cuối trang trước.
+The next request uses the `product_id` sort value from the previous page's last hit.
 
-### 14.1. Hệ quả đối với relevance ranking
+### 14.1. Implications for relevance ranking
 
-Nếu collapse theo `product_id` và sort cũng theo `product_id`, kết quả được phân trang theo product ID, không phải theo score relevance.
+If collapsing by `product_id` and sorting also by `product_id`, results are paginated by product ID rather than by relevance score.
 
-Điều này có thể không phù hợp với trang tìm kiếm cần nhóm được xếp hạng theo độ liên quan. Không thể tùy ý sort theo `_score` rồi thêm `product_id` làm tie-breaker trong cấu hình search_after + collapse này.
+This may not suit search pages requiring groups ranked by relevance. You cannot arbitrarily sort by `_score` and append `product_id` as a tie-breaker in this `search_after` + `collapse` configuration.
 
-### 14.2. Chọn phương án nếu cần deep pagination theo relevance
+### 14.2. Alternatives when deep pagination by relevance is needed
 
-Nếu yêu cầu vừa cần:
+If requirements simultaneously demand:
 
-- Một hit đại diện cho mỗi product ID.
-- Xếp hạng nhóm theo score hoặc ngày cập nhật.
-- Cursor pagination sâu và nhất quán.
+- One representative hit per product ID.
+- Ranking groups by score or update date.
+- Deep, consistent cursor pagination.
 
-thì cần cân nhắc mô hình khác, chẳng hạn tạo index ở cấp sản phẩm với một document cho mỗi product ID, hoặc dùng aggregation/composite và chiến lược ranking phù hợp.
+then consider a different model—such as indexing at the product level with one document per product ID, or using aggregations/composite with an appropriate ranking strategy.
 
-Một lựa chọn khác là phân trang nông bằng collapse nếu quy mô và result window cho phép. Hãy xác định trade-off trước khi thiết kế API.
+Another option is shallow pagination with collapse if scale and result window allow. Evaluate trade-offs before designing the API.
 
-## 15. Collapse với nhiều index và alias
+## 15. Collapse across multiple indices and aliases
 
-Có thể tìm qua alias hoặc nhiều index và collapse theo một field:
+You can search across an alias or multiple indices and collapse on a field:
 
 ```http
 POST /products-read/_search
@@ -944,32 +944,32 @@ POST /products-read/_search
 }
 ```
 
-Khi alias trỏ đến nhiều index, field collapse cần có mapping tương thích trên tất cả index tham gia:
+When an alias points to multiple indices, the collapse field must have compatible mappings across every participating index:
 
-- Cùng kiểu keyword hoặc numeric.
-- Có doc values.
-- Cùng semantics về ID.
-- Cùng quy tắc chuẩn hóa giá trị nếu có.
+- Same `keyword` or numeric type.
+- Doc values enabled.
+- Same ID semantics.
+- Same value normalization rules if applicable.
 
-Nếu một index dùng `product_id` là keyword còn index khác dùng kiểu số hoặc text, request có thể lỗi hoặc tạo semantics không mong muốn.
+If one index uses `product_id` as `keyword` while another uses numeric or `text`, requests may error or produce unexpected semantics.
 
-### 15.1. ID phải duy nhất trong phạm vi nhóm cần gom
+### 15.1. IDs must be unique within the grouping scope
 
-Nếu `product_id` chỉ duy nhất trong từng tenant, hai tenant có thể có cùng ID và bị collapse chung khi tìm toàn hệ thống.
+If `product_id` is only unique per tenant, two tenants could share the same ID and get collapsed together during a system-wide search.
 
-Khi đó, tạo khóa nhóm tổng hợp như `tenant_product_key`, hoặc giới hạn query bằng tenant filter trước khi collapse. Không dựa vào giả định ID duy nhất nếu schema không bảo đảm điều đó.
+In that case, create a composite group key such as `tenant_product_key`, or restrict the query with a tenant filter before collapsing. Do not rely on ID uniqueness assumptions if the schema does not guarantee them.
 
-### 15.2. Routing không thay thế group key
+### 15.2. Routing does not replace a group key
 
-Routing xác định shard nhận document; collapse field xác định nhóm logic trong kết quả. Hai khái niệm khác nhau.
+Routing determines which shard receives a document; the collapse field determines logical grouping in results. These are two distinct concepts.
 
-Nhiều document cùng product ID có thể được ghi bằng routing khác nhau nếu thiết kế cho phép, nhưng collapse vẫn gom theo giá trị field khi search qua phạm vi shard tương ứng. Để tránh fan-out hoặc dữ liệu lệch, cần thiết kế routing và group key nhất quán.
+Multiple documents sharing a product ID could be written with different routing if the design permits, yet collapse still groups by field value when searching across the corresponding shard scope. To avoid fan-out or skewed data, design routing and group keys consistently.
 
-## 16. Field thiếu giá trị và dữ liệu không chuẩn
+## 16. Missing field values and non-standard data
 
-Một field nhóm cần có giá trị rõ ràng. Nếu document thiếu `product_id`, không nên để dữ liệu thiếu khóa nhóm lọt vào kết quả mà không có chính sách.
+A grouping field should have clear values. If documents lack `product_id`, do not let missing-key documents slip into results without a policy.
 
-Có thể loại document thiếu group key:
+You can exclude documents lacking a group key:
 
 ```http
 POST /products-collapse-lab/_search
@@ -998,97 +998,97 @@ POST /products-collapse-lab/_search
 }
 ```
 
-Nếu nghiệp vụ muốn giữ document chưa có ID, hãy chuẩn hóa chúng bằng một khóa riêng có semantics rõ ràng. Không gán một giá trị mặc định chung cho mọi document thiếu ID nếu điều đó khiến nhiều thực thể không liên quan bị gom thành một nhóm.
+If business logic wants to keep documents lacking an ID, normalize them with a distinct key carrying explicit semantics. Do not assign a single generic default value to every document missing an ID if doing so lumps unrelated entities into one group.
 
-### 16.1. Kiểm tra chất lượng group key lúc ingest
+### 16.1. Validating group key quality at ingest time
 
-Tại tầng ứng dụng hoặc ingest pipeline:
+At the application layer or ingest pipeline:
 
-- Bảo đảm product ID không rỗng.
-- Chuẩn hóa khoảng trắng và chữ hoa/thường theo quy ước.
-- Bảo đảm tất cả biến thể cùng một sản phẩm có cùng ID.
-- Không tái sử dụng ID cho sản phẩm khác.
-- Giữ field đơn trị.
-- Có kiểm thử dữ liệu trùng hoặc thiếu.
+- Ensure product ID is non-empty.
+- Normalize whitespace and letter casing per convention.
+- Ensure all variants of the same product share the exact same ID.
+- Do not reuse IDs for different products.
+- Keep the field single-valued.
+- Test for duplicate or missing data.
 
-Collapse sẽ phản ánh dữ liệu đã index; nó không sửa khóa nhóm sai.
+Collapse reflects indexed data; it does not repair bad group keys.
 
-## 17. Những giới hạn và tương tác cần biết
+## 17. Key limitations and interactions to know
 
-Trước khi chọn collapse, hãy nhớ các điểm sau:
+Before choosing collapse, keep these points in mind:
 
-| Tính năng | Hành vi/lưu ý |
+| Feature | Behavior / note |
 | --- | --- |
-| Field type | Keyword hoặc numeric có doc values |
-| Cardinality | Field nhóm nên là single-valued |
-| Kết quả hits | Một document đại diện cho mỗi giá trị nhóm |
-| Sort | Quyết định document đại diện và thứ tự nhóm |
-| total hits | Đếm document match trước collapse, không phải số nhóm |
-| Aggregations | Tính trên tập document match, không tự collapse |
-| inner_hits | Mở rộng document trong nhóm, có thêm chi phí |
-| from/size | Có thể dùng cho phân trang nông |
-| search_after | Có ràng buộc collapse field phải là sort field duy nhất/chính |
-| scroll | Không hỗ trợ kết hợp collapse |
-| Nhiều index | Mapping collapse field phải tương thích |
-| Missing key | Cần chính sách dữ liệu rõ ràng |
+| Field type | `keyword` or numeric with doc values |
+| Cardinality | Grouping field should be single-valued |
+| Hit results | One representative document per group value |
+| Sort | Determines representative document and group ordering |
+| Total hits | Counts matching documents before collapse, not group count |
+| Aggregations | Run on matching document set, not collapsed hits |
+| `inner_hits` | Expands documents within groups, carries extra cost |
+| `from/size` | Can be used for shallow pagination |
+| `search_after` | Constrained so collapse field must be the sole/primary sort field |
+| `scroll` | Not supported in combination with collapse |
+| Multiple indices | Collapse field mappings must be compatible |
+| Missing key | Needs an explicit data policy |
 
-### 17.1. Collapse không phải group-by tổng quát
+### 17.1. Collapse is not a general-purpose group-by
 
-Nếu cần tính tổng doanh thu theo sản phẩm, đếm biến thể hoặc lấy giá thấp nhất, dùng aggregation. Collapse chỉ chọn hit đại diện cho mỗi nhóm.
+If you need to sum revenue per product, count variants, or compute minimum prices, use aggregations. Collapse only selects a representative hit per group.
 
-### 17.2. Collapse không làm giảm số document được index
+### 17.2. Collapse does not reduce indexed document counts
 
-Tất cả biến thể vẫn được lưu trong index. Collapse không giảm dung lượng, không loại bản sao và không thay đổi dữ liệu.
+All variants remain stored in the index. Collapse does not reduce storage, deduplicate data, or modify stored records.
 
-### 17.3. Scroll không phù hợp với collapse
+### 17.3. Scroll does not work with collapse
 
-Nếu cần duyệt hàng triệu document theo batch, hãy chọn scroll hoặc PIT + search_after theo use case và giới hạn API. Collapse không được hỗ trợ cùng scroll. Nếu muốn xuất một dòng cho mỗi nhóm, có thể cân nhắc composite aggregation hoặc tạo index cấp thực thể.
+If you need to scan millions of documents in batches, choose scroll or PIT + `search_after` based on the use case and API constraints. Collapse is not supported with scroll. To export one row per group, consider `composite` aggregation or building an entity-level index.
 
-## 18. Hiệu năng và cách thiết kế workload
+## 18. Performance and workload design
 
-Collapse thường phù hợp khi UI cần một hit đại diện cho mỗi group. Tuy nhiên, chi phí còn phụ thuộc cardinality, sort và inner hits.
+Collapse is usually appropriate when the UI needs one representative hit per group. However, cost still depends on cardinality, sorting, and inner hits.
 
-### 18.1. Cardinality của field nhóm
+### 18.1. Cardinality of the grouping field
 
-Nếu một triệu document chỉ có 10.000 product ID, collapse gom nhiều document vào các nhóm tương đối lớn. Nếu gần như mỗi document có một ID riêng, số nhóm gần bằng số document và lợi ích giảm số hit có thể nhỏ.
+If one million documents have only 10,000 product IDs, collapse consolidates many documents into relatively large groups. If nearly every document has a unique ID, group count approaches document count and hit reduction benefits may be small.
 
-### 18.2. Sort field và doc values
+### 18.2. Sort fields and doc values
 
-Sort trên field keyword, numeric hoặc date có doc values phù hợp thường là lựa chọn tốt. Tránh thiết kế sort cần fielddata trên text field hoặc phải script tính toán phức tạp cho mọi hit.
+Sorting on `keyword`, numeric, or `date` fields with proper doc values is usually a good choice. Avoid designs requiring fielddata on `text` fields or complex per-hit scripts.
 
-### 18.3. Giảm số document trước khi collapse
+### 18.3. Reduce documents before collapsing
 
-Filter theo category, tenant, availability hoặc khoảng giá để thu hẹp tập document đủ điều kiện trước khi collapse. Điều này vừa đúng nghiệp vụ vừa có thể giảm công việc.
+Filter by category, tenant, availability, or price range to narrow eligible documents before collapsing. This both aligns with business logic and reduces work.
 
-Không bỏ filter bảo mật chỉ để tăng tốc. Authorization phải được thực hiện ở tầng server và Elasticsearch security.
+Never omit security filters to gain speed. Authorization must be enforced at the server layer and via Elasticsearch security.
 
-### 18.4. Giữ inner_hits nhỏ
+### 18.4. Keep inner_hits small
 
-Chỉ mở rộng số lượng biến thể giao diện thực sự cần. Tách truy vấn chi tiết sản phẩm khỏi search endpoint nếu phải trả nhiều biến thể.
+Expand only the number of variants the UI genuinely needs. Separate product detail queries from the search endpoint if many variants must be returned.
 
-### 18.5. Đo với dữ liệu đại diện
+### 18.5. Benchmark on representative data
 
-Benchmark cần phản ánh:
+Benchmarks should reflect:
 
-- Tổng số document.
-- Số giá trị nhóm duy nhất.
-- Phân bố kích thước nhóm.
-- Sort field và tần suất giá trị trùng.
-- Số nhóm mỗi trang.
-- Số inner hits mỗi nhóm.
-- Số shard và tải đồng thời.
-- Kích thước response.
+- Total document count.
+- Number of unique group values.
+- Group size distribution.
+- Sort fields and frequency of tied values.
+- Groups per page.
+- Inner hits per group.
+- Shard count and concurrent load.
+- Response size.
 
-Đo latency p50/p95/p99, CPU, heap, search thread pool và response bytes. Một index lab sáu document chỉ xác minh semantics, không đủ để kết luận hiệu năng production.
+Measure latency p50/p95/p99, CPU, heap, search thread pool, and response bytes. A six-document lab index verifies semantics only and is insufficient for production performance conclusions.
 
-## 19. Tích hợp Java và Spring Data Elasticsearch
+## 19. Java and Spring Data Elasticsearch integration
 
-Trong Java, Search API có thể biểu diễn collapse bằng query builder hoặc native search request tùy phiên bản Elasticsearch Java API Client và Spring Data Elasticsearch.
+In Java, the Search API can express collapse via query builders or native search requests depending on the Elasticsearch Java API Client and Spring Data Elasticsearch versions.
 
-Mã giả mô tả cấu trúc:
+Pseudocode illustrating structure:
 
 ```java
-// Pseudocode: tên builder/API phụ thuộc phiên bản thư viện.
+// Pseudocode: builder/API names depend on library version.
 SearchRequest request = SearchRequest.of(s -> s
     .index("products-collapse-lab")
     .query(q -> q
@@ -1107,35 +1107,35 @@ SearchRequest request = SearchRequest.of(s -> s
     .size(20)
 );
 
-// Gửi request qua Elasticsearch Java API Client.
+// Send request via Elasticsearch Java API Client.
 ```
 
-Đây là pseudocode, không bảo đảm biên dịch nguyên trạng ở mọi phiên bản. Một số phiên bản builder biểu diễn inner hits và sort với kiểu dữ liệu khác nhau.
+This is pseudocode and is not guaranteed to compile verbatim across all versions. Some builder versions represent inner hits and sorts with different types.
 
-### 19.1. Tầng service nên chịu trách nhiệm gì?
+### 19.1. What should the service layer own?
 
-- Chọn field collapse từ cấu hình server-side.
-- Xác minh query và filter theo tenant.
-- Giữ sort nhất quán với semantics đại diện.
-- Giới hạn size và inner_hits size.
-- Kiểm tra mapping field có doc values.
-- Đọc total hits như số document, không phải số nhóm.
-- Xử lý response inner hits khi có.
-- Không để frontend gửi tên field tùy ý để collapse.
+- Choose the collapse field from server-side configuration.
+- Validate queries and filters by tenant.
+- Keep sort aligned with representative semantics.
+- Cap `size` and `inner_hits` `size`.
+- Verify the field mapping has doc values.
+- Interpret total hits as document counts, not group counts.
+- Process `inner_hits` responses when present.
+- Do not let the frontend supply arbitrary field names to collapse on.
 
 ### 19.2. Spring Data Elasticsearch
 
-Spring Data Elasticsearch hỗ trợ xây Search Query qua các abstraction như NativeQuery/ElasticsearchOperations tùy phiên bản. Khả năng biểu diễn collapse và inner hits phụ thuộc phiên bản Spring Data và client nền.
+Spring Data Elasticsearch supports building Search Queries via abstractions like `NativeQuery`/`ElasticsearchOperations` depending on version. Support for expressing `collapse` and `inner_hits` depends on the Spring Data version and underlying client.
 
-Nếu abstraction hiện tại không cung cấp đầy đủ collapse options, dùng native request/builder tương ứng hoặc client API chuyên biệt. Hãy kiểm tra dependency thực tế và response mapping trước khi viết adapter.
+If your current abstraction does not expose full collapse options, use the corresponding native request/builder or specialized client API. Verify actual dependencies and response mapping before writing an adapter.
 
-Không nối JSON Query DSL từ input người dùng. Dùng builder hoặc serializer có kiểm soát.
+Never concatenate Query DSL JSON from user input. Use builders or controlled serializers.
 
-## 20. Bài lab tổng hợp
+## 20. Comprehensive lab
 
-Lab dùng index `products-collapse-lab` đã tạo ở mục 4.
+The lab uses the `products-collapse-lab` index created in section 4.
 
-### Bài A — Tìm một hit cho mỗi sản phẩm
+### Exercise A — Fetch one hit per product
 
 ```http
 POST /products-collapse-lab/_search
@@ -1152,23 +1152,23 @@ POST /products-collapse-lab/_search
 }
 ```
 
-Ghi lại số hit sau collapse và số document trong `hits.total`. Giải thích vì sao hai số có thể khác nhau.
+Record the hit count after collapse and the document count in `hits.total`. Explain why the two numbers can differ.
 
-### Bài B — Thay đổi sort
+### Exercise B — Changing sort
 
-Chạy ba lần:
+Run three times:
 
-1. Sort theo `_score desc`.
-2. Sort theo `updated_at desc`.
-3. Sort theo `price asc`.
+1. Sort by `_score desc`.
+2. Sort by `updated_at desc`.
+3. Sort by `price asc`.
 
-Với từng product ID, ghi lại biến thể được chọn làm đại diện và giải thích theo sort.
+For each product ID, record which variant was picked as representative and explain based on sort.
 
-### Bài C — Filter availability
+### Exercise C — Filtering availability
 
-Thêm `available=true` vào filter. Xác minh biến thể blue của P-102 không còn được chọn. So sánh đại diện P-102 trước và sau filter.
+Add `available=true` to the filter. Verify the blue variant of `P-102` is no longer picked. Compare the representative of `P-102` before and after filtering.
 
-### Bài D — Mở rộng inner hits
+### Exercise D — Expanding inner hits
 
 ```http
 POST /products-collapse-lab/_search
@@ -1194,9 +1194,9 @@ POST /products-collapse-lab/_search
 }
 ```
 
-Quan sát document đại diện và các biến thể trong `inner_hits.variants`. Thử giảm size xuống 1 và tăng lên 5.
+Observe the representative document and the variants inside `inner_hits.variants`. Try reducing `size` to 1 and raising it to 5.
 
-### Bài E — So sánh với terms + top_hits
+### Exercise E — Comparing with terms + top_hits
 
 ```http
 POST /products-collapse-lab/_search
@@ -1230,68 +1230,68 @@ POST /products-collapse-lab/_search
 }
 ```
 
-So sánh dạng response và mục tiêu sử dụng với collapse. Giải thích vì sao aggregation thuận tiện hơn khi cần bucket metrics.
+Compare the response shape and usage goals with `collapse`. Explain why aggregations are more convenient when bucket metrics are needed.
 
-### Bài F — Đếm nhóm duy nhất
+### Exercise F — Counting unique groups
 
-Chạy cardinality aggregation trên `product_id`. So sánh số ước lượng với số nhóm thực trong dataset lab. Ghi chú rằng cardinality có thể sai số trên dữ liệu lớn.
+Run a `cardinality` aggregation on `product_id`. Compare the estimated number against the real number of groups in the lab dataset. Note that cardinality can have approximation errors on large datasets.
 
-### Bài G — Kiểm tra phân trang
+### Exercise G — Checking pagination
 
-Thử `from/size` với collapse. Sau đó đọc điều kiện dùng `search_after`: collapse field phải trùng sort field và không có secondary sort. Giải thích vì sao ràng buộc này không phù hợp với mọi trang search xếp hạng theo relevance.
+Try `from/size` with `collapse`. Then review the constraint for using `search_after`: the collapse field must match the sort field with no secondary sort. Explain why this constraint does not fit every relevance-ranked search page.
 
-### Bài H — Ghi kết quả
+### Exercise H — Recording results
 
-| Query | Document total | Hit đại diện | Số nhóm quan sát | Ghi chú |
+| Query | Document total | Representative hits | Observed groups | Notes |
 | --- | ---: | ---: | ---: | --- |
-| Collapse theo product_id | … | … | … | … |
+| Collapse by `product_id` | … | … | … | … |
 | Collapse + availability | … | … | … | … |
-| Collapse + inner_hits | … | … | … | … |
-| Terms + top_hits | … | … | … | … |
+| Collapse + `inner_hits` | … | … | … | … |
+| Terms + `top_hits` | … | … | … | … |
 | Cardinality | … | … | … | … |
 
-Điền response thực tế từ cluster. Không dùng score hoặc số nhóm dự đoán.
+Fill in actual cluster responses. Do not use predicted scores or group counts.
 
-## 21. Checklist trước khi đưa field collapsing vào production
+## 21. Pre-production checklist for field collapsing
 
-- [ ] Xác định đúng thực thể cần gom.
-- [ ] Chọn field keyword hoặc numeric có doc values.
-- [ ] Bảo đảm field nhóm là single-valued.
-- [ ] Chuẩn hóa group key khi ingest.
-- [ ] Xử lý document thiếu group key.
-- [ ] Đặt hard filters trước collapse.
-- [ ] Chọn sort để xác định đại diện đúng nghiệp vụ.
-- [ ] Thêm tie-breaker sort ổn định nếu cần.
-- [ ] Hiểu hits.total là số document match.
-- [ ] Dùng aggregation riêng nếu cần số nhóm hoặc metrics theo nhóm.
-- [ ] Giới hạn inner_hits size và concurrent group searches.
-- [ ] Kiểm tra mapping tương thích khi tìm qua alias/nhiều index.
-- [ ] Xác minh ràng buộc search_after nếu cần phân trang sâu.
-- [ ] Không kết hợp collapse với scroll.
-- [ ] Benchmark trên phân bố group và tải thực tế.
-- [ ] Giới hạn field/query options ở backend và áp dụng authorization.
+- [ ] Correctly identified the entity to group.
+- [ ] Selected a `keyword` or numeric field with doc values.
+- [ ] Ensured the grouping field is single-valued.
+- [ ] Normalized group keys during ingest.
+- [ ] Handled documents missing the group key.
+- [ ] Placed hard filters before collapse.
+- [ ] Chosen a sort defining the business-correct representative.
+- [ ] Added a stable tie-breaker sort if needed.
+- [ ] Understood `hits.total` is matching document count.
+- [ ] Used separate aggregations if group counts or per-group metrics are required.
+- [ ] Bounded `inner_hits` `size` and concurrent group searches.
+- [ ] Verified compatible mappings when searching across aliases/multiple indices.
+- [ ] Verified `search_after` constraints if deep pagination is required.
+- [ ] Avoided combining collapse with scroll.
+- [ ] Benchmarked under realistic group distributions and load.
+- [ ] Restricted field/query options on the backend and enforced authorization.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. Field collapsing giải quyết vấn đề nào trong trang kết quả?
-2. Collapse chọn document đại diện trong mỗi nhóm theo yếu tố nào?
-3. Vì sao field collapse cần là keyword hoặc numeric có doc values?
-4. Có thể collapse trực tiếp trên text field không?
-5. Vì sao group key nên là single-valued?
-6. Collapse có tạo document mới chứa dữ liệu tổng hợp không?
-7. Sort ảnh hưởng việc chọn đại diện thế nào?
-8. Filter availability nên đặt ở đâu?
-9. `inner_hits` dùng để làm gì?
-10. Vì sao inner hits có thể làm query tốn kém?
-11. `max_concurrent_group_searches` kiểm soát điều gì?
-12. `hits.total.value` sau collapse đếm document hay group?
-13. Aggregations có chạy trên hits đã collapse không?
-14. Khi nào nên dùng terms + top_hits thay collapse?
-15. Cardinality aggregation có trả số nhóm chính xác tuyệt đối không?
-16. Composite aggregation dùng `after_key` để làm gì?
-17. Ràng buộc search_after với collapse là gì?
-18. Vì sao collapse không hỗ trợ scroll?
-19. Điều gì xảy ra nếu product ID không duy nhất giữa tenant?
-20. Cần kiểm tra những metric nào khi benchmark inner hits?
+1. What problem does field collapsing solve in result pages?
+2. Based on what factor does collapse select the representative document within each group?
+3. Why must the collapse field be `keyword` or numeric with doc values?
+4. Can you collapse directly on a `text` field?
+5. Why should the group key be single-valued?
+6. Does collapse create a new document containing merged data?
+7. How does sorting affect representative selection?
+8. Where should availability filters be placed?
+9. What is `inner_hits` used for?
+10. Why can `inner_hits` make queries expensive?
+11. What does `max_concurrent_group_searches` control?
+12. Does `hits.total.value` after collapse count documents or groups?
+13. Do aggregations run on the collapsed hits?
+14. When should you use `terms` + `top_hits` instead of `collapse`?
+15. Does `cardinality` aggregation return a strictly exact group count?
+16. What does `composite` aggregation use `after_key` for?
+17. What is the constraint on `search_after` with `collapse`?
+18. Why does `collapse` not support `scroll`?
+19. What happens if product IDs are not unique across tenants?
+20. Which metrics should be checked when benchmarking `inner_hits`?
 
-**Ghi nhớ:** Field collapsing gom các document match theo một field keyword hoặc numeric có doc values và trả một document đại diện cho mỗi nhóm theo sort. Dùng `inner_hits` khi cần mở rộng các biến thể; dùng aggregation khi cần bucket, metrics hoặc đếm nhóm. `hits.total` vẫn phản ánh số document match, không phải số nhóm. Hãy chuẩn hóa group key, filter điều kiện bắt buộc trước collapse, giới hạn inner hits và kiểm tra ràng buộc phân trang trước khi đưa vào production.
+**Takeaway:** Field collapsing groups matching documents by a `keyword` or numeric field with doc values and returns one representative document per group according to sort order. Use `inner_hits` when variants need expanding; use aggregations when buckets, metrics, or group counts are needed. `hits.total` still reflects matching document count, not group count. Normalize group keys, filter mandatory conditions before collapsing, limit inner hits, and check pagination constraints before deploying to production.

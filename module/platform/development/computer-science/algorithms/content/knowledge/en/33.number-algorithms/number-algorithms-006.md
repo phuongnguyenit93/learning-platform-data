@@ -1,50 +1,50 @@
-# Phân rã ma trận để giải nhiều hệ liên quan
+# Matrix Factorization for Solving Multiple Related Linear Systems
 
-**Phân rã ma trận** (*matrix factorization*) là kỹ thuật biểu diễn một ma trận \(A\) thành tích của những ma trận có cấu trúc đặc biệt, để các phép toán về sau dễ thực hiện hơn. Một ứng dụng cốt lõi của **thuật toán số** là giải **nhiều hệ phương trình tuyến tính dùng chung ma trận hệ số**:
+**Matrix factorization** (*matrix decomposition*) is the technique of expressing a matrix \(A\) as a product of matrices with special structure so that subsequent operations are easier to perform. A core application in **numerical algorithms** is solving **multiple linear systems sharing the same coefficient matrix**:
 
 \[
 \boxed{A x^{(1)}=b^{(1)},\quad A x^{(2)}=b^{(2)},\ \ldots,\ A x^{(k)}=b^{(k)}.}
 \]
 
-Khi \(A\) không thay đổi mà chỉ có vế phải \(b\) thay đổi, việc khử Gauss toàn bộ từ đầu cho từng hệ sẽ lặp lại phần công việc tốn kém nhất. Thay vào đó, ta **phân rã A một lần**, rồi giải các hệ tam giác cho từng vế phải.
+When \(A\) remains unchanged while only the right-hand side \(b\) varies, running full Gaussian elimination from scratch for each system repeats the most expensive work. Instead, we **factor A once**, then solve triangular systems for each right-hand side.
 
-Phương pháp chính của bài là **LU với pivot một phần** (*LU factorization with partial pivoting*):
+The primary method in this lesson is **LU factorization with partial pivoting**:
 
 \[
 \boxed{P A=L U.}
 \]
 
-Trong đó:
+Where:
 
-- \(P\): ma trận hoán vị hàng, mô tả những lần đổi hàng để chọn phần tử trụ;
-- \(L\): ma trận **tam giác dưới** có các phần tử đường chéo bằng 1;
-- \(U\): ma trận **tam giác trên**.
+- \(P\): row permutation matrix, recording row swaps made to select pivots;
+- \(L\): **lower triangular** matrix with 1s on the diagonal;
+- \(U\): **upper triangular** matrix.
 
-Sau khi đã có \(P,L,U\), muốn giải \(Ax=b\) chỉ cần:
+Once \(P,L,U\) are computed, solving \(Ax=b\) requires only:
 
 \[
 \boxed{L y=P b,\qquad U x=y.}
 \]
 
-Hai phép thế tam giác này tốn **O(n²)** cho một vế phải, trong khi phân rã một ma trận đặc \(n\times n\) tốn **O(n³)**. Với k vế phải, chi phí tổng quát là:
+These two triangular substitutions cost **O(n²)** per right-hand side, whereas factoring an \(n\times n\) dense matrix costs **O(n³)**. For k right-hand sides, the general cost is:
 
 \[
 \boxed{O(n^3+k n^2)}
 \]
 
-thay vì khoảng \(O(k n^3)\) nếu cứ khử lại từ đầu. Bài học cũng phân biệt khi nào dùng **Cholesky**, **QR**, hoặc **SVD**; cách kiểm tra nghiệm bằng **residual**, xử lý ma trận suy biến/gần suy biến, giới hạn của phép kiểm ngưỡng và cách dùng **Java 17+** để giải nhiều vế phải một cách có thể kiểm chứng.
+instead of roughly \(O(k n^3)\) if eliminating from scratch each time. This lesson also distinguishes when to use **Cholesky**, **QR**, or **SVD**; how to check solutions via **residual**, handle singular/near-singular matrices, understand threshold limitations, and use **Java 17+** to solve multiple right-hand sides in a verifiable way.
 
-## 1. Bài toán: một A, nhiều b
+## 1. Problem: One A, Many b
 
-Một hệ tuyến tính có dạng:
+A linear system has the form:
 
 \[
 Ax=b,
 \]
 
-với \(A\in\mathbb R^{n\times n}\), \(x\in\mathbb R^n\), \(b\in\mathbb R^n\).
+with \(A\in\mathbb R^{n\times n}\), \(x\in\mathbb R^n\), \(b\in\mathbb R^n\).
 
-Cho ví dụ:
+Given an example:
 
 \[
 A=
@@ -55,7 +55,7 @@ A=
 \end{bmatrix}.
 \]
 
-Ta muốn giải lần lượt ba hệ:
+We want to solve three systems in turn:
 
 \[
 Ax^{(1)}=
@@ -66,7 +66,7 @@ Ax^{(3)}=
 \begin{bmatrix}5\\24\\-18\end{bmatrix}.
 \]
 
-Các nghiệm chính xác là:
+The exact solutions are:
 
 \[
 x^{(1)}=\begin{bmatrix}1\\1\\2\end{bmatrix},\quad
@@ -74,7 +74,7 @@ x^{(2)}=\begin{bmatrix}2\\-1\\3\end{bmatrix},\quad
 x^{(3)}=\begin{bmatrix}3\\-2\\1\end{bmatrix}.
 \]
 
-Ta có thể kiểm bằng phép nhân trực tiếp, chẳng hạn:
+We can verify by direct multiplication, for instance:
 
 \[
 A\begin{bmatrix}1\\1\\2\end{bmatrix}
@@ -84,11 +84,11 @@ A\begin{bmatrix}1\\1\\2\end{bmatrix}
 =\begin{bmatrix}5\\-2\\9\end{bmatrix}.
 \]
 
-Điểm quan trọng: **A giống nhau ở cả ba hệ**. Những phép biến đổi chỉ phụ thuộc A có thể được lưu lại và dùng chung.
+Key observation: **A is identical across all three systems**. Transformations depending solely on A can be saved and reused.
 
-### Dạng ma trận nhiều vế phải
+### Multi-RHS Matrix Form
 
-Ghép các vế phải thành **các cột** của một ma trận:
+Stack the right-hand sides as **columns** of a matrix:
 
 \[
 B=[b^{(1)}\ b^{(2)}\ b^{(3)}]
@@ -99,13 +99,13 @@ B=[b^{(1)}\ b^{(2)}\ b^{(3)}]
 \end{bmatrix}.
 \]
 
-Ghép nghiệm tương ứng thành \(X=[x^{(1)}\ x^{(2)}\ x^{(3)}]\). Toàn bộ yêu cầu trở thành:
+Stack the corresponding solutions into \(X=[x^{(1)}\ x^{(2)}\ x^{(3)}]\). The entire requirement becomes:
 
 \[
 \boxed{A X=B.}
 \]
 
-Kết quả:
+Result:
 
 \[
 X=
@@ -116,45 +116,45 @@ X=
 \end{bmatrix}.
 \]
 
-**Quy ước chiều dữ liệu:** với ma trận B kích thước \(n\times k\), **cột j là một vế phải**. Nếu lưu trong Java bằng `double[][] b`, phần tử `b[i][j]` là tọa độ i của vế phải j. Rất dễ vô tình coi mỗi **hàng** là một vế phải và giải sai.
+**Data dimension convention:** for an \(n\times k\) matrix B, **column j is one right-hand side**. If stored in Java as `double[][] b`, entry `b[i][j]` is coordinate i of right-hand side j. It is very easy to accidentally treat each **row** as a right-hand side and solve the wrong problem.
 
-## 2. Vì sao không khử Gauss lại từ đầu?
+## 2. Why Not Run Gaussian Elimination from Scratch Each Time?
 
-Phương pháp **khử Gauss** thông thường đưa ma trận mở rộng \([A|b]\) về dạng tam giác rồi thế ngược. Với một hệ đặc n×n, số phép toán trong khử tiến là bậc O(n³), còn thế ngược O(n²).
+Standard **Gaussian elimination** reduces the augmented matrix \([A|b]\) to triangular form and back-substitutes. For a dense n×n system, forward elimination takes O(n³) operations, while back substitution takes O(n²).
 
-Nếu có k vế phải mà mỗi lần đều tạo lại \([A|b^{(j)}]\) và khử lại các phần tử của A, ta lặp lại phần O(n³) tới k lần:
-
-\[
-\boxed{T_{\text{khử lại}}=O(k n^3).}
-\]
-
-Nhưng khi A cố định, các hệ số khử và các lần đổi hàng **chỉ phụ thuộc A**, không phụ thuộc b. Phân rã LU lưu lại những thông tin ấy. Chi phí:
-
-- Phân rã một lần: O(n³).
-- Mỗi vế phải: hoán vị b, thế tiến và thế ngược, tổng O(n²).
-- k vế phải: O(kn²).
-
-Vì vậy:
+If there are k right-hand sides and each time we rebuild \([A|b^{(j)}]\) and re-eliminate A's entries, we repeat the O(n³) work k times:
 
 \[
-\boxed{T_{\text{tái sử dụng LU}}=O(n^3+k n^2).}
+\boxed{T_{\text{re-eliminate}}=O(k n^3).}
 \]
 
-### Khi k lớn thì tiết kiệm ở đâu?
+When A is fixed, however, the elimination multipliers and row swaps **depend only on A**, not on b. LU factorization saves that information. Cost:
 
-Nếu n=1000 và k=100, khử lại từ đầu về mặt bậc có khoảng 100 lượt O(n³). Phân rã LU làm **một** lượt O(n³) rồi 100 lần O(n²).
+- Factor once: O(n³).
+- Per right-hand side: permute b, forward substitution, and back substitution, totaling O(n²).
+- k right-hand sides: O(kn²).
 
-Đây là so sánh về **bậc chi phí**, không phải cam kết một con số thời gian cố định: hiệu năng thật phụ thuộc bộ nhớ đệm, tính toán đa luồng, thư viện BLAS/LAPACK, mô hình ma trận đặc/thưa và cách giải nhiều RHS theo khối.
+Therefore:
 
-Khi chỉ có **một** vế phải, LU vẫn là một phương pháp giải hệ phù hợp, nhưng lợi thế **tái sử dụng** không còn là lý do chính. Khi A thay đổi, thường **không thể dùng lại nguyên phân rã LU cũ**.
+\[
+\boxed{T_{\text{reuse LU}}=O(n^3+k n^2).}
+\]
 
-## 3. Ma trận tam giác và phép thế
+### Where Are the Savings When k Is Large?
 
-Trước khi học LU, cần biết vì sao hệ tam giác dễ giải.
+If n=1000 and k=100, re-eliminating from scratch takes on the order of 100 passes of O(n³). LU factorization performs **one** O(n³) pass followed by 100 passes of O(n²).
 
-### Ma trận tam giác dưới
+This is an **asymptotic cost** comparison, not a fixed wall-clock guarantee: actual performance depends on caches, multithreading, BLAS/LAPACK libraries, dense/sparse matrix structure, and blocked multi-RHS solves.
 
-Ví dụ:
+When there is only **one** right-hand side, LU is still a sound solver, though **reuse** is no longer the primary motivation. When A changes, generally **you cannot reuse the old LU factorization as-is**.
+
+## 3. Triangular Matrices and Substitution
+
+Before studying LU, it helps to see why triangular systems are easy to solve.
+
+### Lower Triangular Matrix
+
+Example:
 
 \[
 L=
@@ -165,7 +165,7 @@ L=
 \end{bmatrix}.
 \]
 
-Muốn giải \(Ly=c\), ta tính y từ trên xuống dưới (**forward substitution**):
+To solve \(Ly=c\), compute y from top to bottom (**forward substitution**):
 
 \[
 \boxed{
@@ -173,17 +173,17 @@ y_i=\frac{c_i-\sum_{j=0}^{i-1}L_{ij}y_j}{L_{ii}}.
 }
 \]
 
-Nếu L có đường chéo 1 như trong LU chuẩn, mẫu số \(L_{ii}=1\), chỉ cần:
+When L has 1s on the diagonal as in standard LU, the denominator \(L_{ii}=1\), requiring only:
 
 \[
 \boxed{y_i=c_i-\sum_{j<i}L_{ij}y_j.}
 \]
 
-Ở mỗi hàng i tính tổng qua i phần tử trước; tổng số phép cộng/nhân trên n hàng là bậc **O(n²)**.
+Each row i sums over i previous elements; total additions/multiplications over n rows is **O(n²)**.
 
-### Ma trận tam giác trên
+### Upper Triangular Matrix
 
-Ví dụ:
+Example:
 
 \[
 U=
@@ -194,7 +194,7 @@ u_{11}&u_{12}&u_{13}\\
 \end{bmatrix}.
 \]
 
-Giải \(Ux=y\) từ dưới lên (**back substitution**):
+Solve \(Ux=y\) from bottom to top (**back substitution**):
 
 \[
 \boxed{
@@ -202,71 +202,71 @@ x_i=\frac{y_i-\sum_{j=i+1}^{n-1}U_{ij}x_j}{U_{ii}}.
 }
 \]
 
-Tổng thời gian cũng là **O(n²)**. Các \(U_{ii}\) phải đủ khác 0 theo tiêu chí số học của phương pháp, nếu không phép chia không an toàn.
+Total time is also **O(n²)**. Each \(U_{ii}\) must be sufficiently nonzero under the method's numerical criteria, or division is unsafe.
 
-### Ý nghĩa trong LU
+### Role in LU
 
-LU chuyển một bài giải hệ tổng quát thành **hai bài giải hệ tam giác**. Chi phí lớn nằm ở việc xây dựng L và U; các hệ về sau được giải bằng những thao tác rẻ hơn.
+LU converts one general linear solve into **two triangular solves**. The heavy work lies in constructing L and U; subsequent systems are solved with cheaper operations.
 
-## 4. LU cơ bản khi không cần đổi hàng
+## 4. Basic LU Without Row Swaps
 
-Trong khử Gauss, muốn loại \(A_{ik}\) nằm dưới phần tử trụ \(A_{kk}\), ta tính **hệ số nhân**:
+In Gaussian elimination, to eliminate \(A_{ik}\) below pivot \(A_{kk}\), we compute the **multiplier**:
 
 \[
 m_{ik}=\frac{A_{ik}}{A_{kk}}
 \]
 
-rồi cập nhật các phần tử phía sau của hàng i:
+and update trailing entries of row i:
 
 \[
 A_{ij}\leftarrow A_{ij}-m_{ik}A_{kj},\qquad j>k.
 \]
 
-Đến cuối, phần còn lại phía trên đường chéo là **U**. Những hệ số nhân \(m_{ik}\) được lưu trong phần dưới đường chéo tạo thành **L** có đường chéo 1.
+At the end, what remains on and above the diagonal is **U**. The multipliers \(m_{ik}\) stored below the diagonal form **L** with unit diagonal.
 
-Về lý thuyết, ta có:
+In theory, we have:
 
 \[
 A=LU
 \]
 
-khi các phần tử trụ của quá trình không cần đổi hàng đều hợp lệ.
+when all pivots without row swaps are valid.
 
-Tuy nhiên, ví dụ:
+However, for example:
 
 \[
 A=\begin{bmatrix}0&2\\1&3\end{bmatrix}
 \]
 
-là ma trận **khả nghịch** vì định thức bằng -2, nhưng phần tử trụ đầu \(A_{00}=0\). Không thể chia cho 0 chỉ vì không cho phép đổi hàng.
+is **invertible** since its determinant is -2, yet the first pivot \(A_{00}=0\). We cannot divide by 0 merely because row swaps are disallowed.
 
-Ngay cả khi pivot không bằng 0 nhưng cực nhỏ, chia cho nó có thể tạo hệ số nhân rất lớn, khuếch đại sai số dấu phẩy động. Do đó trong thực tế cần **pivoting**.
+Even when a pivot is nonzero but tiny, dividing by it creates huge multipliers, amplifying floating-point error. Hence **pivoting** is needed in practice.
 
-## 5. Pivot một phần: vì sao có P A = L U?
+## 5. Partial Pivoting: Why P A = L U?
 
-**Pivot một phần** (*partial pivoting*) ở cột k chọn trong các hàng i≥k một hàng có:
+**Partial pivoting** in column k picks among rows i≥k a row with:
 
 \[
 \boxed{
-r=\operatorname*{arg\,max}_{i=k,\ldots,n-1}|A_{ik}^{\text{hiện tại}}|.
+r=\operatorname*{arg\,max}_{i=k,\ldots,n-1}|A_{ik}^{\text{current}}|.
 }
 \]
 
-Nếu r≠k, đổi hàng r với hàng k. Các lần đổi hàng được biểu diễn bằng **ma trận hoán vị P**.
+If r≠k, swap row r with row k. Row swaps are represented by a **permutation matrix P**.
 
-Sau khử, quan hệ chính xác là:
+After elimination, the exact identity is:
 
 \[
 \boxed{PA=LU}
 \]
 
-chứ **không phải** lúc nào cũng là A=LU.
+and **not** always A=LU.
 
-### Ý nghĩa của ma trận P
+### Meaning of Matrix P
 
-P là ma trận nhận được bằng cách hoán vị các hàng của ma trận đơn vị. Nó chỉ thay thứ tự hàng, không thay ý nghĩa hệ phương trình nếu vế phải cũng được hoán vị **giống hệt**.
+P is a matrix obtained by permuting the rows of the identity matrix. It only changes row order, preserving the meaning of the linear system provided the right-hand side is permuted **identically**.
 
-Nếu:
+If:
 
 \[
 P=\begin{bmatrix}
@@ -276,37 +276,37 @@ P=\begin{bmatrix}
 \end{bmatrix},
 \]
 
-thì \(PA\) đặt hàng cũ số 1 lên hàng mới số 0, hàng cũ số 0 xuống hàng mới số 1, hàng cũ số 2 giữ nguyên.
+then \(PA\) places old row 1 into new row 0, old row 0 into new row 1, and leaves old row 2 unchanged.
 
-Khi giải hệ:
+To solve:
 
 \[
 Ax=b,
 \]
 
-nhân cả hai vế với P:
+multiply both sides by P:
 
 \[
 PAx=Pb.
 \]
 
-Vì \(PA=LU\):
+Since \(PA=LU\):
 
 \[
 LUx=Pb.
 \]
 
-Đặt \(Ux=y\), thu được **hai bước giải**:
+Setting \(Ux=y\), we obtain **two solve steps**:
 
 \[
 \boxed{Ly=Pb,\qquad Ux=y.}
 \]
 
-**Sai lầm phổ biến:** áp dụng hoán vị lên A khi phân rã nhưng lại không hoán vị b lúc solve. Khi đó nghiệm nhận được là nghiệm của **một hệ khác**.
+**Common mistake:** applying the permutation to A during factorization while forgetting to permute b during solve. Then the returned vector solves a **different system**.
 
-## 6. Ví dụ phân rã LU với pivot cụ thể
+## 6. Concrete LU Example with Pivoting
 
-Lấy lại:
+Revisit:
 
 \[
 A=
@@ -317,9 +317,9 @@ A=
 \end{bmatrix}.
 \]
 
-Ở cột 0, các trị tuyệt đối là 2,4,2. Pivot lớn nhất nằm ở **hàng số 1** (đánh chỉ số từ 0), nên đổi hai hàng 0 và 1.
+In column 0, magnitudes are 2,4,2. The largest pivot is in **row 1** (0-indexed), so swap rows 0 and 1.
 
-Sau đổi hàng:
+After swapping:
 
 \[
 PA=
@@ -330,14 +330,14 @@ PA=
 \end{bmatrix}.
 \]
 
-Khử dưới phần tử trụ 4:
+Eliminate below pivot 4:
 
 \[
 m_{10}=2/4=0.5,\qquad
 m_{20}=-2/4=-0.5.
 \]
 
-Các hàng còn lại ở phần U:
+Remaining rows in U:
 
 ~~~text
 [4, -6, 0]
@@ -345,13 +345,13 @@ Các hàng còn lại ở phần U:
 [0,  4, 2]
 ~~~
 
-Ở cột 1, hai phần tử ứng viên đều có trị tuyệt đối 4; chính sách bài chọn **hàng đầu tiên** khi hòa. Không cần đổi hàng. Ta có:
+In column 1, both candidate entries have magnitude 4; the lesson's policy picks the **first row** on a tie. No row swap needed. We have:
 
 \[
 m_{21}=4/4=1.
 \]
 
-Trừ một lần hàng trụ, hàng cuối còn \([0,0,1]\). Kết quả:
+Subtracting once from the pivot row leaves \([0,0,1]\) in the last row. Result:
 
 \[
 \boxed{
@@ -371,7 +371,7 @@ U=
 }
 \]
 
-Ma trận P đổi chỗ hai hàng đầu:
+Matrix P swaps the first two rows:
 
 \[
 P=
@@ -382,7 +382,7 @@ P=
 \end{bmatrix}.
 \]
 
-Kiểm tra:
+Verification:
 
 \[
 LU=
@@ -394,40 +394,40 @@ LU=
 =PA.
 \]
 
-Đây là một phép kiểm độc lập rất quan trọng của **pha phân rã**, trước khi xét nghiệm x.
+This is a very important independent check of the **factorization phase**, before even considering solution x.
 
-### Hoán vị dưới dạng mảng
+### Permutation as an Array
 
-Không cần lưu một ma trận P có \(n^2\) phần tử, vì P chỉ hoán vị hàng. Ta lưu:
+We do not need to store an \(n^2\)-entry matrix P, since P only permutes rows. We store:
 
 ~~~text
 pivot = [1,0,2]
 ~~~
 
-nghĩa là **hàng i trong PA lấy từ hàng pivot[i] của A ban đầu**. Khi giải:
+meaning **row i in PA comes from original row pivot[i] of A**. When solving:
 
 ~~~text
 c[i] = b[pivot[i]]
 ~~~
 
-ta có \(c=Pb\).
+we get \(c=Pb\).
 
-## 7. Giải tay hệ đầu tiên bằng hai phép thế
+## 7. Solving the First System by Hand via Two Substitutions
 
-Với vế phải:
+Given right-hand side:
 
 \[
 b^{(1)}=\begin{bmatrix}5\\-2\\9\end{bmatrix},
 \]
 
-mảng hoán vị `pivot=[1,0,2]` cho:
+permutation array `pivot=[1,0,2]` gives:
 
 \[
 Pb^{(1)}
 =\begin{bmatrix}-2\\5\\9\end{bmatrix}.
 \]
 
-Giải \(Ly=Pb\):
+Solve \(Ly=Pb\):
 
 \[
 y_0=-2.
@@ -441,13 +441,13 @@ y_1=5-0.5(-2)=6.
 y_2=9-(-0.5)(-2)-1(6)=9-1-6=2.
 \]
 
-Vậy:
+Thus:
 
 \[
 \boxed{y=(-2,6,2)^T.}
 \]
 
-Giải \(Ux=y\) từ dưới lên:
+Solve \(Ux=y\) bottom-up:
 
 \[
 x_2=2/1=2,
@@ -461,17 +461,17 @@ x_1=(6-1\cdot2)/4=1,
 x_0=(-2-(-6)\cdot1)/4=1.
 \]
 
-Nghiệm:
+Solution:
 
 \[
 \boxed{x^{(1)}=(1,1,2)^T.}
 \]
 
-**L và U không đổi** khi ta thay \(b^{(1)}\) bằng \(b^{(2)}\) hoặc \(b^{(3)}\). Chỉ tính lại \(Pb\), phép thế tiến và phép thế ngược.
+**L and U do not change** when replacing \(b^{(1)}\) with \(b^{(2)}\) or \(b^{(3)}\). Only \(Pb\), forward substitution, and back substitution are recomputed.
 
-## 8. Nhiều vế phải dưới dạng A X = B
+## 8. Multiple Right-Hand Sides as A X = B
 
-Giả sử B có k cột:
+Suppose B has k columns:
 
 \[
 B=
@@ -482,21 +482,21 @@ b^{(1)}&b^{(2)}&\cdots&b^{(k)}\\
 \end{bmatrix}.
 \]
 
-Cùng một phân rã \(PA=LU\), ta giải:
+Using the same \(PA=LU\) factorization, solve:
 
 \[
 \boxed{LY=PB,\qquad UX=Y.}
 \]
 
-Mỗi cột của Y và X là một bài thế tam giác. Có hai cách triển khai:
+Each column of Y and X is one triangular solve. Two implementation approaches:
 
-**Cách dễ hiểu:** dùng một hàm `solve(double[] b)` cho từng cột của B, sau đó ghép các nghiệm thành cột của X. Chi phí O(kn²), dễ kiểm thử và tránh lẫn chỉ số.
+**Simple approach:** call `solve(double[] b)` for each column of B, then assemble solutions into columns of X. Costs O(kn²), easy to test and avoids index confusion.
 
-**Cách tối ưu theo khối:** dùng các phép toán BLAS level-3 cho nhiều cột B đồng thời, giảm overhead và tận dụng cache tốt hơn trên ma trận lớn. Về bậc, pha giải vẫn là O(kn²), nhưng hằng số thời gian có thể tốt hơn đáng kể.
+**Blocked optimized approach:** use BLAS level-3 operations across multiple columns of B simultaneously, reducing overhead and utilizing cache better on large matrices. Asymptotically still O(kn²), though wall-clock constants can be substantially faster.
 
-Trong mã Java minh họa, `solveColumns` dùng cách **gọi solve cho từng cột** để giải thích rõ hoạt động. Ta không phân rã lại A khi chuyển từ cột này sang cột khác.
+In the Java demo code, `solveColumns` uses **calling solve per column** to illustrate behavior clearly. We do not refactor A when moving from one column to the next.
 
-### Kết quả của ví dụ ba vế phải
+### Result for the Three-RHS Example
 
 \[
 B=
@@ -514,15 +514,15 @@ X=
 \end{bmatrix}.
 \]
 
-Cột 0 của X chính là nghiệm x^(1); cột 1 là x^(2); cột 2 là x^(3).
+Column 0 of X is solution x^(1); column 1 is x^(2); column 2 is x^(3).
 
-## 9. Mã giả: phân rã LU có pivot một phần
+## 9. Pseudocode: LU Factorization with Partial Pivoting
 
-Mã giả sau mô tả phân rã trên **bản sao A**, không thay A đầu vào. Các hệ số của L và U được lưu chung trong một mảng `lu`:
+The pseudocode below factors a **copy of A**, leaving input A intact. Entries of L and U are stored together in one array `lu`:
 
-- `lu[i][j]` với i>j lưu phần tử dưới đường chéo của L.
-- `lu[i][i]` và i<j lưu các phần tử của U.
-- Đường chéo 1 của L là **ngầm định**, không lưu riêng.
+- `lu[i][j]` for i>j stores subdiagonal entries of L.
+- `lu[i][i]` and i<j store entries of U.
+- The unit diagonal of L is **implicit**, not stored explicitly.
 
 ~~~text
 factor(A):
@@ -549,21 +549,21 @@ factor(A):
     return lu, pivot
 ~~~
 
-### Phải đổi **cả hàng**, kể cả phần đã lưu hệ số L
+### Must Swap **Entire Rows**, Including Stored L Multipliers
 
-Khi k>0, các cột trước k của `lu` đã chứa các hệ số khử của L. Nếu pivot làm đổi hai hàng, phải đổi **toàn bộ hàng** trong mảng `lu`, không chỉ phần từ cột k trở đi.
+When k>0, columns prior to k in `lu` already hold L multipliers. When pivoting swaps two rows, you must swap **entire rows** in `lu`, not just columns from k onward.
 
-Vì sao? Khi hoán vị hàng hiện tại, những hệ số L đã ghi cần đi theo hàng tương ứng; nếu chỉ đổi phần U mà giữ phần L ở hàng cũ, hệ thức \(PA=LU\) có thể bị phá.
+Why? When permuting the current row, previously recorded L multipliers belong to that row and must move with it; swapping only the U part while leaving L in old rows breaks \(PA=LU\).
 
-Một mã dùng hai ma trận L và U riêng cũng làm được, nhưng phải hoán vị đúng phần L đã được xây ở các cột trước. Lưu chung là lựa chọn ngắn và thường gặp.
+Separate L and U arrays can also work, provided previously built columns of L are permuted properly. In-place packed storage is compact and standard.
 
-### Chính sách khi có pivot bằng nhau
+### Tie-Breaking Policy for Equal Pivots
 
-Để mã xác định, ví dụ chọn **vị trí đầu tiên** đạt trị tuyệt đối lớn nhất: trong vòng tìm max chỉ đổi `r` khi gặp giá trị **lớn hơn nghiêm ngặt**, không đổi khi bằng. Các cách tie-break khác vẫn có thể cho phân rã hợp lệ nhưng mảng pivot và các số trong L/U có thể khác.
+To stay deterministic, the example picks the **first index** achieving maximum magnitude: the max-finding loop updates `r` only on **strictly greater** magnitude, not on ties. Other tie-breaking policies still yield valid factorizations, though the pivot array and entries in L/U may differ.
 
-## 10. Mã giả: giải một vế phải từ LU đã có
+## 10. Pseudocode: Solving One RHS from Existing LU
 
-Với `lu` và `pivot` đã được xây:
+Given `lu` and `pivot`:
 
 ~~~text
 solve(b):
@@ -586,24 +586,24 @@ solve(b):
     return x
 ~~~
 
-L không cần chia cho phần tử đường chéo, vì mọi \(L_{ii}=1\). U phải chia cho \(U_{ii}\).
+L needs no diagonal division because all \(L_{ii}=1\). U must divide by \(U_{ii}\).
 
-Nếu một ma trận có n=1000, chỉ riêng việc lưu L/U đặc cần O(n²) số. Từng vế phải chỉ tạo thêm hai vector y,x độ dài n và chạy O(n²), thay vì khử lại toàn ma trận.
+If a matrix has n=1000, storing dense L/U alone takes O(n²) numbers. Each RHS allocates only two length-n vectors y,x and runs in O(n²), instead of re-eliminating the entire matrix.
 
-## 11. Java 17+: triển khai LU có pivot và nhiều vế phải
+## 11. Java 17+: Implementing LU with Pivoting and Multiple RHS
 
-Chương trình **MultipleRightHandSidesLU.java** sau:
+The program **MultipleRightHandSidesLU.java** below:
 
-1. Kiểm tra A là ma trận vuông không rỗng, mọi hệ số hữu hạn.
-2. Tính norm vô cùng của A và một **ngưỡng pivot tương đối** có thể cấu hình.
-3. Phân rã `P*A=L*U` với **partial pivoting**; lưu `lu[][]`, `pivot[]` và số lần đổi hàng.
-4. Giải riêng `solve(b)` và giải cả ma trận vế phải `solveColumns(B)`, **không tái phân rã A**.
-5. Xuất L/U để minh họa, tính định thức từ pivot và đường chéo U, và tính residual \(\|Ax-b\|_\infty\).
-6. Từ chối các ma trận suy biến hoặc pivot nhỏ dưới ngưỡng đã chọn, thay vì chia cho 0 hay silently tạo NaN.
-7. Kiểm chứng bằng các nghiệm được dựng trước, so với một bộ giải **Gauss–Jordan độc lập** trên hệ nhỏ, và kiểm tra \(PA\approx LU\).
-8. Dùng `Locale.US` để in dấu thập phân nhất quán.
+1. Validates A is a nonempty square matrix with all finite entries.
+2. Computes the infinity norm of A and a configurable **relative pivot threshold**.
+3. Factors `P*A=L*U` with **partial pivoting**; stores `lu[][]`, `pivot[]`, and swap count.
+4. Solves individually via `solve(b)` and batch-solves an RHS matrix via `solveColumns(B)`, **without refactoring A**.
+5. Prints L/U for illustration, computes determinant from pivots and U's diagonal, and computes residual \(\|Ax-b\|_\infty\).
+6. Rejects singular matrices or pivots below the chosen threshold, instead of dividing by 0 or silently producing NaN.
+7. Verifies against planted solutions, cross-checks against an **independent Gauss–Jordan solver** on small systems, and checks \(PA\approx LU\).
+8. Uses `Locale.US` for consistent decimal-point printing.
 
-**Lưu ý:** mã dưới dùng `double` và là ví dụ thuật toán số, không phải thư viện tối ưu tốc độ hoặc có chứng nhận sai số cho mọi ma trận. Ngưỡng pivot là **chính sách thực dụng**, không phải phép xác định hạng số học tuyệt đối.
+**Note:** the code below uses `double` and serves as a numerical-algorithm example, not a speed-tuned library or certified error solver for arbitrary matrices. The pivot threshold is a **practical policy**, not an absolute algebraic rank test.
 
 ~~~java
 import java.util.Arrays;
@@ -1099,14 +1099,14 @@ public class MultipleRightHandSidesLU {
 }
 ~~~
 
-**Biên dịch và chạy** với JDK 17 trở lên, lưu thành tệp `MultipleRightHandSidesLU.java`:
+**Compile and run** with JDK 17 or later, saved as `MultipleRightHandSidesLU.java`:
 
 ~~~bash
 javac -encoding UTF-8 MultipleRightHandSidesLU.java
 java MultipleRightHandSidesLU
 ~~~
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ~~~text
 row permutation: [1, 0, 2]
@@ -1124,100 +1124,100 @@ Singular matrix rejected: matrix is singular or near-singular for chosen toleran
 Random known-solution and Gauss-Jordan checks: PASS (240 matrices)
 ~~~
 
-### Phân tích thiết kế của chương trình
+### Program Design Analysis
 
-**Giữ A gốc:** phương thức `LU.factor` **sao chép sâu** các hàng của A vào `lu`, không sửa A đầu vào. Điều này cho phép kiểm \(Ax-b\) với ma trận thật, tránh nhầm A sau phân rã với A ban đầu.
+**Preserving original A:** `LU.factor` **deep-copies** rows of A into `lu`, never mutating the input A. This allows checking \(Ax-b\) against the real matrix, avoiding confusing factored A with original A.
 
-**Dùng một mảng lu:** phần dưới đường chéo lưu hệ số L, phần từ đường chéo trở lên lưu U. Hai ma trận L/U được khôi phục riêng chỉ để minh họa và kiểm thử; giải nhiều hệ không cần tạo lại chúng.
+**Single lu array:** subdiagonal entries store L multipliers, diagonal and superdiagonal store U. Separate L/U matrices are reconstructed only for printing and verification; solving multiple systems does not recreate them.
 
-**Hoán vị hàng:** `pivot[i]` là chỉ số hàng gốc đang ở vị trí i sau các lần swap. Trong solve, lấy `rhs[pivot[i]]` để tạo \(Pb\).
+**Row permutation:** `pivot[i]` is the original row index sitting at position i after swaps. In solve, `rhs[pivot[i]]` forms \(Pb\).
 
-**Tái sử dụng:** một đối tượng `LU` được tạo bằng `factor(a,1e-12)` và dùng liên tiếp cho b1,b2,b3, cũng như giải cả B bằng `solveColumns`.
+**Reuse:** one `LU` object is created via `factor(a,1e-12)` and reused successively for b1,b2,b3, as well as solving all of B via `solveColumns`.
 
-**Hệ nhiều vế phải:** `solveColumns` nhận B dạng n hàng × k cột, lấy từng **cột** làm một vector b. Kết quả X cũng có n hàng × k cột. Đầu vào B không bị ghi đè.
+**Multiple RHS:** `solveColumns` accepts an n-row × k-column B, treating each **column** as a b vector. Result X is also n rows × k columns. Input B is not overwritten.
 
-**Chuẩn kiểm tra số học:** trước phân rã, mã từ chối NaN, Infinity và kích thước không vuông. Trong quá trình, nếu một phép loại trừ hoặc thế tạo số không hữu hạn, mã báo lỗi thay vì âm thầm in kết quả không đáng tin.
+**Arithmetic validation:** before factoring, code rejects NaN, Infinity, and non-square sizes. During elimination or substitution, if any step produces a non-finite number, it throws rather than silently printing unreliable numbers.
 
-**Ngưỡng pivot:** mã tính `threshold = relTolerance * ||A||∞`; nếu pivot tối đa còn lại không lớn hơn ngưỡng, nó từ chối. Đây là **chính sách** để phát hiện trường hợp kỳ dị/gần kỳ dị; ma trận vẫn có thể khả nghịch trong toán học nhưng bị từ chối nếu rất kém điều kiện hoặc thang đo bất lợi.
+**Pivot threshold:** code computes `threshold = relTolerance * ||A||∞`; if the largest remaining pivot does not exceed threshold, it rejects. This is a **policy** to catch singular/near-singular cases; a matrix can still be mathematically invertible yet rejected if severely ill-conditioned or badly scaled.
 
-**Residual:** `maxResidual(a,x1,b1)` lấy chuẩn vô cùng của \(Ax-b\) đối với A gốc. Ví dụ số nguyên ở trên có residual 0 trong số học double của trường hợp cụ thể; điều này **không có nghĩa mọi nghiệm của mọi ma trận đều chính xác tuyệt đối**.
+**Residual:** `maxResidual(a,x1,b1)` takes the infinity norm of \(Ax-b\) against original A. The integer example above happens to have 0 residual in double arithmetic; this **does not mean every solution of every matrix is exact**.
 
-**Oracle độc lập:** 240 ma trận ngẫu nhiên được xây **chéo trội nghiêm ngặt** để bảo đảm có nghiệm duy nhất. Chương trình chọn các vector nghiệm đã biết, tính b=A·x, giải LU rồi so nghiệm, đối chiếu thêm với **Gauss–Jordan** và kiểm \(PA\approx LU\).
+**Independent oracle:** 240 random matrices are built **strictly diagonally dominant** to ensure unique solutions. The program picks known solution vectors, computes b=A·x, solves via LU, compares solutions, cross-checks against **Gauss–Jordan**, and verifies \(PA\approx LU\).
 
-## 12. Độ phức tạp chi tiết
+## 12. Detailed Complexity
 
-Cho A là ma trận đặc n×n và k cột của B.
+Let A be dense n×n and B have k columns.
 
-**Phân rã LU có pivot một phần:**
+**LU factorization with partial pivoting:**
 
-- Ở bước k, tìm pivot tối đa trong O(n−k).
-- Cập nhật phần ma trận còn lại kích thước xấp xỉ (n−k−1)².
-- Tổng số phép toán theo bậc là O(n³).
+- At step k, find max pivot in O(n−k).
+- Update trailing submatrix of size roughly (n−k−1)².
+- Total operation count is O(n³).
 
-**Giải một vế phải:**
+**Solving one RHS:**
 
-- Hoán vị b: O(n).
-- Thế tiến qua L: O(n²).
-- Thế ngược qua U: O(n²).
+- Permute b: O(n).
+- Forward substitution through L: O(n²).
+- Back substitution through U: O(n²).
 
-Tổng một RHS:
+Total per RHS:
 
 \[
 \boxed{O(n^2)}.
 \]
 
-**Giải k vế phải:**
+**Solving k RHS:**
 
 \[
 \boxed{O(n^3+k n^2)}.
 \]
 
-**Bộ nhớ:**
+**Space:**
 
-- Lưu ma trận lu đặc: O(n²).
-- Lưu pivot: O(n).
-- Lưu một b,y,x: O(n).
-- Nếu giữ toàn bộ B và X kích thước n×k: thêm O(nk).
+- Storing dense lu matrix: O(n²).
+- Storing pivot: O(n).
+- Storing one b,y,x: O(n).
+- If holding all of B and X of size n×k: extra O(nk).
 
-Trong mã ví dụ:
+In the example code:
 
 \[
-\boxed{\text{Bộ nhớ chứa kết quả hàng loạt }O(n^2+nk).}
+\boxed{\text{Batch output storage }O(n^2+nk).}
 \]
 
-Nếu vế phải đến lần lượt và không cần giữ mọi nghiệm, có thể đọc từng b, giải rồi xuất kết quả, chỉ cần O(n²+n) bộ nhớ ngoài dữ liệu input đang xử lý.
+If RHS vectors arrive sequentially and do not all need to be kept in memory, one can read each b, solve, and emit output, using only O(n²+n) memory beyond the active input.
 
-### Thời gian thực tế của thư viện tối ưu
+### Practical Runtime of Optimized Libraries
 
-Dù `solveColumns` gọi `solve` k lần là đúng và dễ học, thư viện số học lớn thường giải cả ma trận RHS bằng phép nhân theo khối, tận dụng **BLAS** và kiến trúc CPU/GPU. Bậc vẫn O(kn²), nhưng số lần truy cập bộ nhớ và tốc độ tính toán có thể khác rất nhiều.
+Although `solveColumns` calling `solve` k times is clean and instructive, large numerical libraries typically solve the entire RHS matrix via blocked operations, leveraging **BLAS** and CPU/GPU architecture. Asymptotic order remains O(kn²), yet memory traffic and execution speed can differ dramatically.
 
-## 13. Pivoting giúp gì, và không giúp gì?
+## 13. What Does Pivoting Help With, and What Does It Not?
 
-Một ma trận khả nghịch có thể có pivot bằng 0 nếu không đổi hàng. Partial pivoting giúp chọn pivot có trị tuyệt đối lớn nhất trong cột còn lại, tránh chia cho 0 khi có thể và thường giảm nguy cơ hệ số nhân quá lớn.
+An invertible matrix can have a zero pivot if rows are not swapped. Partial pivoting picks the largest-magnitude pivot in the remaining column, avoiding division by 0 whenever possible and typically curbing excessively large multipliers.
 
-Với pivot lớn nhất trong cột, các hệ số nhân dưới pivot tại bước đó thường có:
+With the largest pivot in the column, multipliers below the pivot at that step satisfy:
 
 \[
 |m_{ik}|\le1
 \]
 
-trong số học chính xác. Đây là một lợi ích quan trọng cho tính ổn định của khử Gauss.
+in exact arithmetic. This is an important aid for Gaussian elimination stability.
 
-Nhưng:
+However:
 
-- Partial pivoting **không biến mọi ma trận thành bài toán điều kiện tốt**.
-- Không có bảo đảm nghiệm có nhiều chữ số chính xác nếu A **gần suy biến**.
-- Một số ma trận đặc biệt có **pivot growth** lớn dù đã pivot một phần.
-- Phép tính double vẫn có sai số.
-- Chọn pivot theo giá trị lớn nhất trong cột không giống **complete pivoting** (chọn tối đa trên cả phần ma trận còn lại và có thể đổi cả cột).
+- Partial pivoting **does not turn every matrix into a well-conditioned problem**.
+- There is no guarantee of many accurate digits if A is **near-singular**.
+- Special matrices can experience large **pivot growth** even with partial pivoting.
+- Double arithmetic still incurs rounding errors.
+- Picking the max in one column differs from **complete pivoting** (picking max over the entire remaining submatrix and swapping columns too).
 
-### Không trộn khái niệm kỳ dị và kém điều kiện
+### Do Not Mix Up Singular and Ill-Conditioned
 
-**Suy biến** (*singular*): A không có nghịch đảo, có thể không có nghiệm hoặc vô số nghiệm tùy b.
+**Singular:** A has no inverse; there may be no solution or infinitely many solutions depending on b.
 
-**Gần suy biến/kém điều kiện** (*ill-conditioned*): A có thể vẫn khả nghịch, nhưng nghiệm **rất nhạy** với những nhiễu rất nhỏ trong A hoặc b.
+**Near-singular / ill-conditioned:** A may still be invertible, yet the solution is **very sensitive** to tiny perturbations in A or b.
 
-Ví dụ:
+Example:
 
 \[
 A_\varepsilon=
@@ -1227,67 +1227,67 @@ A_\varepsilon=
 \end{bmatrix}
 \]
 
-có định thức \(\varepsilon\). Khi \(\varepsilon\ne0\), A khả nghịch trong toán học; nhưng với \(\varepsilon\) rất nhỏ, hệ có thể rất kém điều kiện và một ngưỡng pivot thực dụng có thể từ chối.
+has determinant \(\varepsilon\). When \(\varepsilon\ne0\), A is mathematically invertible; yet for tiny \(\varepsilon\), the system can be severely ill-conditioned and a practical pivot threshold may reject it.
 
-Đừng ghi trong báo cáo “ma trận chắc chắn suy biến” chỉ vì một pivot nhỏ hơn ngưỡng tương đối. Phải nói chính xác: **“suy biến hoặc gần suy biến theo ngưỡng đã chọn.”**
+Do not report “matrix is definitely singular” merely because a pivot falls below a relative threshold. State accurately: **“singular or near-singular under the chosen tolerance.”**
 
-## 14. Ngưỡng pivot và các lựa chọn chuẩn hóa
+## 14. Pivot Thresholds and Scaling Options
 
-Mã dùng:
+The code uses:
 
 \[
 \boxed{\tau=\text{relTolerance}\cdot\|A\|_\infty}
 \]
 
-với:
+with:
 
 \[
 \|A\|_\infty
 =\max_i\sum_j|A_{ij}|.
 \]
 
-Nếu pivot tốt nhất ở một bước không lớn hơn τ, mã từ chối.
+If the best pivot at some step does not exceed τ, the code rejects.
 
-Với `relTolerance=1e-12`, đây là một quy tắc **minh họa dễ hiểu**. Không có một giá trị tolerance duy nhất tối ưu cho mọi bài toán.
+With `relTolerance=1e-12`, this is an **easy-to-follow illustrative rule**. No single tolerance is optimal for all problems.
 
-### Vì sao scale của A quan trọng?
+### Why Does the Scale of A Matter?
 
-Xét hai ma trận có hàng/cột có thang số rất khác nhau. Một pivot nhỏ so với \(\|A\|_\infty\) không nhất thiết đồng nghĩa **toàn hệ** không thể giải; ngược lại, pivot nhìn có vẻ lớn cũng không bảo đảm bài toán điều kiện tốt.
+Consider matrices whose rows/columns span vastly different scales. A pivot small relative to \(\|A\|_\infty\) does not necessarily mean **the whole system** is unsolvable; conversely, a seemingly large pivot does not guarantee good conditioning.
 
-Vì vậy những thư viện chuyên dụng có thể dùng:
+Thus specialized libraries may use:
 
-- **Scaled partial pivoting**: cân nhắc trị tuyệt đối pivot so với scale của hàng.
-- **Equilibration**: chuẩn hóa hàng/cột trước khi giải.
-- Kiểm tra **rank** hay **condition estimation**.
-- **QR/SVD** nếu cần xử lý các hệ gần suy biến hoặc thiếu hạng một cách đáng tin hơn.
+- **Scaled partial pivoting**: compares pivot magnitude against row scale.
+- **Equilibration**: balances row/column scales prior to solving.
+- **Rank** or **condition estimation** checks.
+- **QR/SVD** when near-singular or rank-deficient systems require more reliable handling.
 
-Bài học dùng pivot tối đa theo cột để giải thích LU chuẩn, không khẳng định ngưỡng τ là công thức phân loại chính xác cho mọi ma trận.
+This lesson uses column-max pivoting to explain standard LU, without claiming threshold τ is an exact rank classifier for every matrix.
 
-### Khi nào tolerance=0?
+### When Is tolerance=0 Used?
 
-Ngưỡng 0 chỉ từ chối pivot bằng đúng 0 hoặc không hữu hạn. Nó **không bảo đảm ổn định số**: một pivot cực nhỏ có thể gây kết quả rất nhiễu. Mặt khác, một tolerance dương quá lớn có thể từ chối những ma trận vẫn khả nghịch và giải được.
+A threshold of 0 rejects only exact 0 or non-finite pivots. It **does not guarantee numerical stability**: a tiny nonzero pivot can yield very noisy results. Conversely, too large a positive tolerance can reject matrices that are invertible and solvable.
 
-Khi triển khai sản phẩm, cần lựa chọn chính sách theo thang dữ liệu, độ chính xác cần thiết và bài toán cụ thể.
+In production systems, choose the policy according to data scale, required accuracy, and problem specifics.
 
-## 15. Residual và sai số nghiệm là hai điều khác nhau
+## 15. Residual and Solution Error Are Two Different Things
 
-Sau khi tìm nghiệm gần đúng \(\hat x\), ta kiểm tra **residual**:
+After obtaining approximate solution \(\hat x\), we check the **residual**:
 
 \[
 \boxed{r=A\hat x-b}.
 \]
 
-Chuẩn vô cùng:
+Infinity norm:
 
 \[
 \boxed{\|r\|_\infty=\max_i|r_i|}.
 \]
 
-Nếu residual nhỏ, \(\hat x\) gần như thỏa phương trình đầu vào. Nhưng **không suy ra \(\hat x\) nhất thiết gần nghiệm thật theo mọi chuẩn**, đặc biệt khi A kém điều kiện.
+If the residual is small, \(\hat x\) nearly satisfies the input equations. However, **this does not imply \(\hat x\) is close to the true solution in every norm**, especially when A is ill-conditioned.
 
-### Backward error tương đối
+### Relative Backward Error
 
-Một thước đo phù hợp hơn khi scale dữ liệu thay đổi là:
+A better metric when data scale varies is:
 
 \[
 \boxed{
@@ -1297,340 +1297,340 @@ Một thước đo phù hợp hơn khi scale dữ liệu thay đổi là:
 }
 \]
 
-Khi mẫu số bằng 0, cần định nghĩa xử lý riêng, chẳng hạn nếu tử cũng 0 thì đặt η=0 theo quy ước.
+When the denominator is 0, define a special rule, e.g., if the numerator is also 0 set η=0 by convention.
 
-Đại lượng η cho biết nghiệm gần đúng cần một nhiễu dữ liệu **tương đối nhỏ đến đâu** để thỏa đúng một hệ lân cận.
+Quantity η indicates **how small a relative perturbation** to the data suffices for \(\hat x\) to be the exact solution of a nearby system.
 
-### Điều kiện ma trận
+### Matrix Condition Number
 
-Số điều kiện trong một chuẩn tương thích:
+Condition number in a compatible norm:
 
 \[
 \kappa(A)=\|A\|\cdot\|A^{-1}\|.
 \]
 
-Khi \(\kappa(A)\) rất lớn, một backward error nhỏ vẫn có thể đi kèm **forward error** đáng kể trong nghiệm. Đó là lý do một residual gần 0 **không đủ** để khẳng định nghiệm có độ chính xác cao.
+When \(\kappa(A)\) is huge, a small backward error can still accompany a large **forward error** in the solution. That is why a near-zero residual **is not enough** to claim high solution accuracy.
 
-### Kiểm nhiều nghiệm
+### Checking Multiple Solutions
 
-Với \(AX=B\), có thể kiểm:
+For \(AX=B\), one can check:
 
 \[
 R=AX-B
 \]
 
-và chuẩn lớn nhất của R, hoặc kiểm từng cột \(A x^{(j)}-b^{(j)}\). Đặc biệt, phải dùng **ma trận A gốc**, không phải mảng lu đã bị khử; hai ma trận chứa thông tin khác nhau.
+and the max norm of R, or check each column \(A x^{(j)}-b^{(j)}\). In particular, always use the **original matrix A**, not the factored lu array; the two matrices hold different contents.
 
-## 16. Vì sao thường không nên tính A⁻¹ rồi nhân b?
+## 16. Why Should You Usually Not Compute A⁻¹ and Multiply by b?
 
-Theo lý thuyết:
+In theory:
 
 \[
 x=A^{-1}b
 \]
 
-khi A khả nghịch. Nhưng để **giải hệ số học**, việc tạo tường minh ma trận nghịch đảo thường **không cần thiết**.
+when A is invertible. Yet to **solve linear systems numerically**, explicitly forming the inverse matrix is usually **unnecessary**.
 
-Nhược điểm của cách lấy nghịch đảo trước:
+Drawbacks of inverting first:
 
-- Vẫn phải dùng một phương pháp số học để tính nghịch đảo, thường không rẻ hơn phân rã.
-- Phải lưu toàn bộ \(A^{-1}\) nếu không cần nó cho mục đích khác.
-- Nhân nghịch đảo đã tính xấp xỉ với b có thể thêm sai số và không nhất thiết là cách ổn định nhất để solve.
-- Dễ dẫn tới hiểu nhầm rằng có thể giải hệ suy biến bằng cách “nghịch đảo gần đúng” mà không phân tích tính điều kiện.
+- Still requires a numerical method to compute the inverse, usually no cheaper than factorization.
+- Must store all of \(A^{-1}\) when it is not needed for anything else.
+- Multiplying an approximate inverse by b can add rounding error and is not generally the most stable solve method.
+- Encourages the misconception that singular systems can be solved via an “approximate inverse” without conditioning analysis.
 
-**Quy tắc thực hành:** khi cần nghiệm của Ax=b, ưu tiên gọi **solver dựa trên factorization**, không tạo \(A^{-1}\) chỉ để nhân b. Nếu thật sự cần nghịch đảo cho một ứng dụng đã được phân tích, đó là một đầu ra khác và phải đánh giá chi phí/độ chính xác riêng.
+**Rule of thumb:** when needing the solution to Ax=b, prefer calling a **factorization-based solver**, rather than forming \(A^{-1}\) just to multiply by b. If the inverse is genuinely needed for an analyzed application, it is a separate output requiring its own cost/accuracy evaluation.
 
-## 17. Những phân rã khác cần biết
+## 17. Other Factorizations Worth Knowing
 
-LU với pivot một phần hợp lý cho nhiều ma trận vuông **đặc, khả nghịch**. Nhưng không phải mọi hệ đều nên dùng LU.
+LU with partial pivoting suits many **dense, invertible** square matrices. However, not every system should use LU.
 
-### A. Cholesky cho A đối xứng xác định dương
+### A. Cholesky for Symmetric Positive Definite A
 
-Nếu A thỏa:
+If A satisfies:
 
 \[
 A=A^T,\qquad x^T A x>0\ \forall x\ne0,
 \]
 
-thì A **đối xứng xác định dương** (*symmetric positive definite, SPD*) và có phân rã Cholesky:
+then A is **symmetric positive definite (SPD)** and has a Cholesky factorization:
 
 \[
 \boxed{A=LL^T}.
 \]
 
-Ta giải:
+We solve:
 
 \[
 Ly=b,\qquad L^T x=y.
 \]
 
-Ưu điểm: khai thác tính đối xứng, thường cần ít phép toán/bộ nhớ hơn LU tổng quát, với điều kiện dữ liệu thực sự SPD.
+Advantages: exploits symmetry, typically needing fewer operations and less memory than general LU, provided data is genuinely SPD.
 
-Ví dụ:
+Example:
 
 \[
 A=\begin{bmatrix}4&1\\1&3\end{bmatrix},\quad
 b=\begin{bmatrix}1\\2\end{bmatrix}.
 \]
 
-Nghiệm:
+Solution:
 
 \[
 x=\begin{bmatrix}1/11\\7/11\end{bmatrix}
 \approx\begin{bmatrix}0.090909\\0.636364\end{bmatrix}.
 \]
 
-Mã Java vẫn giải ví dụ này bằng LU để tái sử dụng một API; nếu biết trước A là SPD, **Cholesky** thường thích hợp hơn.
+The Java code still solves this example with LU to reuse one API; if A is known to be SPD, **Cholesky** is usually preferable.
 
-### B. QR cho bình phương tối thiểu và ma trận chữ nhật
+### B. QR for Least Squares and Rectangular Matrices
 
-Với A hình chữ nhật \(m\times n\), thường có bài toán:
+For rectangular \(m\times n\) A, a common problem is:
 
 \[
 \min_x\|Ax-b\|_2.
 \]
 
-Phân rã QR:
+QR factorization:
 
 \[
 \boxed{A=QR}
 \]
 
-với Q có các cột trực chuẩn và R tam giác trên, thường được dùng để giải **least squares**. QR (đặc biệt dạng Householder) có ưu điểm ổn định hơn so với tự lập **normal equations** \(A^TAx=A^Tb\), vốn có thể làm số điều kiện bị bình phương.
+with Q having orthonormal columns and R upper triangular, is commonly used for **least squares**. QR (especially Householder) is more stable than forming **normal equations** \(A^TAx=A^Tb\), which can square the condition number.
 
-Nếu nhiều vector b cùng chia sẻ A, có thể **tái sử dụng Q/R** tương tự LU, nhưng bài toán và công thức giải khác.
+If multiple vectors b share A, **Q/R can be reused** similarly to LU, though the problem and solve formulas differ.
 
-### C. SVD cho hạng thiếu và bài toán rất kém điều kiện
+### C. SVD for Rank Deficiency and Severely Ill-Conditioned Problems
 
-Phân rã giá trị kỳ dị:
+Singular value decomposition:
 
 \[
 \boxed{A=U\Sigma V^T}
 \]
 
-giúp phân tích các giá trị kỳ dị, hạng và độ nhạy. SVD hữu ích cho **hệ thiếu hạng**, nghiệm chuẩn nhỏ nhất, pseudoinverse và các bài toán cần regularization.
+exposes singular values, rank, and sensitivity. SVD is valuable for **rank-deficient systems**, minimum-norm solutions, pseudoinverses, and problems requiring regularization.
 
-SVD thường tốn chi phí hơn LU/Cholesky/QR, nhưng có nhiều thông tin hơn về cấu trúc hạng và tính điều kiện.
+SVD is generally costlier than LU/Cholesky/QR, yet yields deeper insight into rank structure and conditioning.
 
-### D. Ma trận thưa: sparse LU/Cholesky
+### D. Sparse Matrices: Sparse LU/Cholesky
 
-Nếu A rất lớn nhưng phần lớn phần tử bằng 0, lưu `double[n][n]` sẽ lãng phí O(n²) bộ nhớ. Các thư viện **sparse direct solvers** dùng lưu trữ thưa, sắp thứ tự để giảm fill-in, và tách **symbolic factorization** khỏi **numeric factorization**.
+If A is huge and mostly zeros, storing `double[n][n]` wastes O(n²) memory. **Sparse direct solvers** use sparse storage, fill-reducing orderings, and separate **symbolic factorization** from **numeric factorization**.
 
-Với nhiều hệ có **cùng mẫu cấu trúc thưa** nhưng hệ số số học thay đổi, có thể tái sử dụng một phần kết quả symbolic; tuy nhiên thường **không thể tái sử dụng nguyên các hệ số L/U số học** khi giá trị của A đổi.
+For multiple systems with the **same sparsity pattern** but changing numerical entries, part of the symbolic work can be reused; however, **numerical L/U entries generally cannot be reused** when values of A change.
 
-## 18. Khi nào có thể tái sử dụng factorization?
+## 18. When Can a Factorization Be Reused?
 
-### Trường hợp được
+### Valid Cases
 
-- **A không đổi**, các RHS b khác nhau.
-- Một RHS được cập nhật qua nhiều bước, nhưng **hệ số A vẫn giữ nguyên**.
-- Cần giải nhiều cột trong \(AX=B\) với cùng A.
-- Một số tác vụ cần dùng các tính chất của LU như định thức hoặc solve bổ sung mà không phân rã lại.
+- **A is unchanged**, different RHS b need solving.
+- One RHS is updated over many steps while **matrix A remains fixed**.
+- Multiple columns in \(AX=B\) must be solved for the same A.
+- Tasks needing LU properties like determinant or extra solves without refactoring.
 
-### Trường hợp cần xem lại
+### Cases Requiring Reconsideration
 
-- **A đổi dù chỉ một phần tử:** LU cũ nói chung không còn là factorization của A mới.
-- **A bị hoán vị hàng/cột theo cách mới:** phải quản lý những phép biến đổi và vế phải tương ứng.
-- **A^T x=b:** có thể tận dụng các yếu tố L/U với thuật toán giải hệ chuyển vị riêng, nhưng **không** được gọi `solve(b)` thông thường rồi coi là solve của A^T.
-- **A thay đổi hạng thấp:** có kỹ thuật cập nhật hệ và công thức Sherman–Morrison/Woodbury dưới điều kiện thích hợp, nhưng không tự động đúng, có thể kém ổn định và cần kiểm tra tính khả nghịch.
-- **A đổi cấu trúc sparsity:** thậm chí symbolic factorization cũng có thể không còn dùng được.
+- **A changes by even one entry:** old LU is generally no longer the factorization of the new A.
+- **Rows/columns of A are permuted differently:** corresponding transformations and RHS must be managed.
+- **A^T x=b:** L/U factors can be leveraged with a dedicated transpose-solve algorithm, but you must **not** call ordinary `solve(b)` and treat it as solving A^T.
+- **Low-rank updates to A:** Sherman–Morrison/Woodbury update techniques exist under suitable conditions, though they are not unconditionally stable and require invertibility checks.
+- **Sparsity pattern of A changes:** even symbolic factorization may no longer apply.
 
-**Nguyên tắc:** factorization là kết quả gắn với **ma trận hệ số tại thời điểm phân rã**. Chỉ những phép solve dùng đúng ma trận ấy mới được hưởng lợi ích tái sử dụng trực tiếp.
+**Principle:** a factorization belongs to the **coefficient matrix at factorization time**. Only solves using that exact matrix benefit directly from reuse.
 
-## 19. Trường hợp suy biến, không duy nhất và least squares
+## 19. Singular, Non-Unique, and Least-Squares Cases
 
-Với A vuông **suy biến**:
+For **singular** square A:
 
-- Có thể không tồn tại x nào thỏa Ax=b.
-- Hoặc có vô số nghiệm nếu b thuộc không gian cột phù hợp.
-- Không thể nói “nghiệm duy nhất” chỉ vì số hàng bằng số cột.
+- No x satisfying Ax=b may exist.
+- Or infinitely many solutions exist if b lies in the column space.
+- Do not assume “unique solution” just because row count equals column count.
 
-LU với pivot **không được phép chia cho pivot bằng 0**. Mã minh họa sẽ từ chối khi pivot không vượt ngưỡng, rồi để phía gọi lựa chọn cách xử lý thích hợp.
+Pivoted LU **must never divide by a zero pivot**. The demo code rejects when a pivot fails the threshold, leaving the caller to choose appropriate handling.
 
-Nếu muốn tìm nghiệm theo nghĩa **bình phương tối thiểu** hoặc nghiệm có chuẩn nhỏ nhất, có thể dùng QR/SVD và xác định rõ tiêu chí tối ưu. Không nên tùy tiện thay pivot 0 bằng epsilon rồi tuyên bố giải đúng hệ gốc.
+To seek a **least squares** or minimum-norm solution, use QR/SVD and state the optimality criterion clearly. Never arbitrarily replace a 0 pivot with epsilon and claim to have solved the original system exactly.
 
-### Một ví dụ suy biến
+### A Singular Example
 
 \[
 A=\begin{bmatrix}1&2\\2&4\end{bmatrix}.
 \]
 
-Hàng thứ hai gấp đôi hàng đầu, nên hạng chỉ là 1; định thức bằng 0. Với b=[3,6], có vô số nghiệm; với b=[3,7], không có nghiệm đúng.
+The second row is twice the first, so rank is 1; determinant is 0. With b=[3,6], infinitely many solutions exist; with b=[3,7], no exact solution exists.
 
-Mã LU từ chối cả hai khi phân rã A, vì mục tiêu API là **giải duy nhất cho A vuông khả nghịch**, không phải xử lý các bài toán thiếu hạng.
+The LU code rejects both when factoring A, because the API's goal is **unique solves for invertible square A**, not rank-deficient handling.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-1. **Khử Gauss lại từ đầu cho mỗi b** dù A không đổi, lãng phí O(kn³).
-2. **Phân rã không pivot cho ma trận có pivot bằng 0**, chia cho 0 mặc dù A khả nghịch.
-3. **Nhầm PA=LU thành A=LU**, không kiểm P.
-4. **Quên hoán vị b**, giải \(LUx=b\) thay vì \(LUx=Pb\).
-5. **Nhầm pivot[i] là vị trí mới của hàng gốc i**, thay vì hàng gốc nằm ở hàng mới i trong API.
-6. **Chỉ đổi phần U của hai hàng khi pivot ở bước sau**, không đổi phần L đã lưu trước đó.
-7. **Để đường chéo L không phải 1 nhưng vẫn bỏ phép chia khi forward substitution**.
-8. **Thế tiến từ dưới lên**, trái thứ tự phụ thuộc của L.
-9. **Thế ngược từ trên xuống**, trái thứ tự phụ thuộc của U.
-10. **Chia cho hệ số sai \(U_{ii}\)** hoặc nhầm chỗ lưu L/U trong mảng lu.
-11. **Coi mỗi hàng B là một RHS trong khi API yêu cầu mỗi cột**, trả X sai chiều.
-12. **Thay đổi A sau factor nhưng vẫn dùng LU cũ**, giải sai hệ mới.
-13. **Thay đổi phân rã trong mỗi lần solve** mà không cần, khiến lần solve sau dùng dữ liệu đã hỏng.
-14. **Dùng phép toán số thực mà không kiểm NaN/Infinity**, sai lan sang mọi nghiệm.
-15. **Xem pivot nhỏ là bằng 0 tuyệt đối**, từ chối thiếu giải thích một ma trận vẫn khả nghịch.
-16. **Xem pivot khác 0 là bảo đảm nghiệm chính xác**, bỏ qua tính điều kiện.
-17. **Chọn tolerance cố định theo đơn vị tuyệt đối** cho mọi thang đo mà không phân tích dữ liệu.
-18. **Chỉ in nghiệm mà không kiểm \(Ax-b\)**, khó phát hiện hoán vị sai.
-19. **Kiểm residual dựa trên lu thay vì A gốc**, so sai hệ phương trình.
-20. **Tin residual nhỏ chứng minh forward error nhỏ**, bỏ qua \(\kappa(A)\).
-21. **Tính nghịch đảo A chỉ để nhân b**, dù solver LU cho nghiệm trực tiếp.
-22. **Dùng LU đặc cho một ma trận thưa cực lớn** mà không phân tích bộ nhớ.
-23. **Dùng Cholesky cho ma trận không SPD**, có thể gặp căn của giá trị không dương.
-24. **Dùng normal equations cho bài least squares kém điều kiện mà không hiểu rủi ro**, có thể làm trầm trọng sai số.
-25. **Coi LU là cách giải duy nhất cho ma trận hạng thiếu**, thay vì xác định nghiệm tối ưu/khả thi.
-26. **Coi định thức rất nhỏ là một bộ kiểm điều kiện đầy đủ**, trong khi scale và condition number phức tạp hơn.
-27. **Không thử ma trận cần đổi hàng**, code pivot giả đúng trên ma trận chéo trội nhưng sai ở zero pivot.
-28. **Không thử RHS với nghiệm âm**, dễ che lỗi dấu trong thế tam giác.
-29. **Không thử nhiều RHS cùng lúc**, lỗi chuyển hàng/cột không được phát hiện.
-30. **Không kiểm \(PA=LU\)**, một lỗi hoán vị có thể tồn tại dù vài nghiệm tình cờ đúng.
-31. **Dùng float/double cho dữ liệu số nguyên lớn mà không xem xét độ chính xác**, phần tử có thể mất chữ số có nghĩa.
-32. **Quên rằng O(n³) là cận cho ma trận đặc**, không phải cho mọi ma trận thưa/đặc biệt.
-33. **Tái sử dụng LU cho A^T mà không đổi công thức solve**, giải sai hệ chuyển vị.
-34. **Không phân biệt hệ có nghiệm duy nhất với hệ vô số nghiệm/không nghiệm**, gọi sai kết quả gần đúng là nghiệm chính xác.
-35. **Không lưu và áp dụng cùng một thứ tự pivot cho mọi vế phải**, làm các kết quả không nhất quán.
+1. **Running Gaussian elimination from scratch for each b** despite fixed A, wasting O(kn³).
+2. **Factoring without pivoting on matrices with zero pivots**, dividing by 0 even when A is invertible.
+3. **Confusing PA=LU with A=LU**, ignoring P.
+4. **Forgetting to permute b**, solving \(LUx=b\) instead of \(LUx=Pb\).
+5. **Confusing pivot[i] as the new position of original row i**, instead of which original row sits at new row i in the API.
+6. **Swapping only the U portion of two rows during a later pivot**, failing to swap stored L multipliers.
+7. **Having non-unit diagonal in L while still skipping division in forward substitution**.
+8. **Running forward substitution bottom-up**, violating L's dependency order.
+9. **Running back substitution top-down**, violating U's dependency order.
+10. **Dividing by the wrong \(U_{ii}\)** or mixing up L/U storage in the lu array.
+11. **Treating each row of B as an RHS when the API expects columns**, returning transposed X.
+12. **Mutating A after factoring while continuing to use old LU**, solving the wrong system.
+13. **Modifying the factorization during solve** unnecessarily, corrupting subsequent solves.
+14. **Performing floating-point ops without checking NaN/Infinity**, propagating errors into every solution.
+15. **Treating a small pivot as exact zero**, rejecting an invertible matrix without explanation.
+16. **Treating a nonzero pivot as a guarantee of accurate solution**, ignoring conditioning.
+17. **Picking a fixed absolute tolerance** across all scales without analyzing data.
+18. **Only printing the solution without checking \(Ax-b\)**, missing permutation bugs.
+19. **Checking residual against lu instead of original A**, checking the wrong system.
+20. **Believing small residual proves small forward error**, ignoring \(\kappa(A)\).
+21. **Computing A⁻¹ just to multiply by b**, when an LU solver solves directly.
+22. **Using dense LU on a huge sparse matrix** without memory analysis.
+23. **Using Cholesky on non-SPD matrices**, risking square roots of non-positive numbers.
+24. **Using normal equations on ill-conditioned least squares without understanding the risk**, squaring condition errors.
+25. **Treating LU as the only solver for rank-deficient matrices**, rather than defining optimal/feasible solutions.
+26. **Treating tiny determinant as a complete conditioning test**, whereas scale and condition number are subtler.
+27. **Failing to test matrices needing row swaps**, so buggy pivot code passes on diagonally dominant cases but fails on zero pivots.
+28. **Failing to test RHS with negative solutions**, hiding sign bugs in triangular solves.
+29. **Failing to test multiple RHS together**, letting row/column transpositions go undetected.
+30. **Failing to verify \(PA=LU\)**, leaving permutation bugs hidden when a few solutions coincidentally match.
+31. **Using float/double for large integer entries without precision checks**, losing significant digits.
+32. **Forgetting O(n³) is a dense-matrix bound**, not valid for all sparse/special matrices.
+33. **Reusing LU for A^T without changing solve formulas**, solving the transpose system wrongly.
+34. **Failing to distinguish unique solutions from infinite/no-solution cases**, mislabeling approximations as exact.
+35. **Failing to store and apply the same pivot order to all RHS**, causing inconsistent results.
 
-## 21. Chiến lược kiểm thử độc lập
+## 21. Independent Testing Strategy
 
-**Kiểm thử đúng công thức PA=LU.** Sau phân rã, dựng lại L/U và mảng hoán vị, kiểm:
+**Verify exact identity PA=LU.** After factoring, reconstruct L/U and the permutation array, check:
 
 \[
 \|PA-LU\|_\infty
 \]
 
-nhỏ so với thang ma trận. Đối với test số nhỏ, kiểm từng phần tử trong một ngưỡng sai số thích hợp.
+is small relative to matrix scale. For small numeric tests, check elementwise within an appropriate error threshold.
 
-**Kiểm với nghiệm đã biết.** Sinh trước một vector \(x^\star\), tính \(b=Ax^\star\), rồi gọi solver. Nếu A điều kiện tốt, kết quả phải gần \(x^\star\).
+**Test with planted solutions.** Generate a vector \(x^\star\) first, compute \(b=Ax^\star\), then call the solver. If A is well-conditioned, the result must be close to \(x^\star\).
 
-**Kiểm nhiều cột.** Sinh k nghiệm \(x^{(1)},...,x^{(k)}\), ghép B từ \(A x^{(j)}\), rồi giải hàng loạt. Kiểm từng cột X thu được bằng nghiệm đã sinh.
+**Test multiple columns.** Generate k solutions \(x^{(1)},...,x^{(k)}\), assemble B from \(A x^{(j)}\), and batch-solve. Verify every column of X matches the planted solutions.
 
-**Kiểm độc lập bằng Gauss–Jordan.** Trên hệ nhỏ khả nghịch, dựng ma trận mở rộng \([A|b]\), chuẩn hóa hàng trụ và khử cả phía trên lẫn phía dưới để được nghiệm. Cách này có luồng thao tác khác với LU+thế tam giác, giúp phát hiện lỗi triển khai.
+**Independent cross-check via Gauss–Jordan.** On small invertible systems, form augmented matrix \([A|b]\), normalize pivot rows, and eliminate both above and below to get the solution. This uses a different operation flow from LU+triangular substitution, catching implementation bugs.
 
-**Kiểm residual.** Tính \(A\hat x-b\) bằng A đầu vào. Khi có thang dữ liệu khác nhau, cân nhắc cả residual tương đối.
+**Check residuals.** Compute \(A\hat x-b\) using input A. When data scales vary, consider relative residuals as well.
 
-**Kiểm trường hợp xấu:**
+**Test edge and bad cases:**
 
-- Ma trận 1×1.
-- Ma trận đơn vị.
-- Ma trận đường chéo có hệ số khác nhau.
-- Ma trận phải đổi hàng ở pivot đầu hoặc pivot sau.
-- Ma trận có hàng trùng hoặc hàng tỉ lệ.
-- Ma trận gần suy biến nhưng vẫn khả nghịch trong toán học.
-- Ma trận có giá trị âm, 0 và RHS chứa giá trị âm.
-- B có k=1, k>1 hoặc k=0 theo hợp đồng API.
-- RHS sai chiều hoặc chứa NaN/Infinity.
-- Ma trận có hàng bị thiếu phần tử.
-- Scale số liệu lớn/nhỏ, quan sát tolerance và residual.
+- 1×1 matrix.
+- Identity matrix.
+- Diagonal matrix with varying coefficients.
+- Matrices requiring row swaps at the first or later pivots.
+- Matrices with duplicate or proportional rows.
+- Near-singular yet mathematically invertible matrices.
+- Matrices with negative/zero values and RHS with negative entries.
+- B with k=1, k>1, or k=0 per API contract.
+- Mismatched RHS dimensions or NaN/Infinity entries.
+- Ragged matrices missing elements in a row.
+- Large/small data scales, observing tolerance and residual.
 
-**Lưu ý về kiểm sai số:** ngưỡng tuyệt đối \(10^{-8}\) có thể dùng cho những bộ test nhỏ, scale vừa phải như trong Java. Với dữ liệu rất lớn hoặc rất nhỏ, cần điều chỉnh theo thang và độ chính xác của bài toán, không giữ epsilon cố định một cách máy móc.
+**Error threshold note:** an absolute threshold of \(10^{-8}\) works for small, moderately scaled test suites like in Java. For very large or very small data, adjust relative to problem scale and precision rather than keeping a hardcoded epsilon mechanically.
 
-## 22. Câu hỏi tự luyện
+## 22. Self-Study Questions
 
-**Bài 1.** Khi nào tái sử dụng LU mang lại lợi ích rõ ràng?
+**Q1.** When does reusing LU provide clear benefits?
 
-*Đáp án:* Khi **A giữ nguyên**, nhiều vế phải b khác nhau cần giải.
+*Answer:* When **A stays fixed** and many different right-hand sides b must be solved.
 
-**Bài 2.** Viết phân rã LU có pivot một phần.
+**Q2.** Write the LU factorization with partial pivoting.
 
-*Đáp án:* \(\boxed{PA=LU}\).
+*Answer:* \(\boxed{PA=LU}\).
 
-**Bài 3.** Trong phân rã trên, L và U là ma trận gì?
+**Q3.** In that factorization, what types of matrices are L and U?
 
-*Đáp án:* L **tam giác dưới** với đường chéo 1, U **tam giác trên**.
+*Answer:* L is **lower triangular** with 1s on the diagonal; U is **upper triangular**.
 
-**Bài 4.** Muốn giải Ax=b từ PA=LU, giải hai hệ nào?
+**Q4.** To solve Ax=b from PA=LU, which two systems are solved?
 
-*Đáp án:* \(Ly=Pb\), sau đó \(Ux=y\).
+*Answer:* \(Ly=Pb\), then \(Ux=y\).
 
-**Bài 5.** Vì sao phải hoán vị b?
+**Q5.** Why must b be permuted?
 
-*Đáp án:* Vì phép đổi hàng đã tạo PA; phương trình tương đương là \(PAx=Pb\).
+*Answer:* Because row swaps produced PA; the equivalent system is \(PAx=Pb\).
 
-**Bài 6.** Mỗi lần solve dùng lại LU tốn bao nhiêu?
+**Q6.** What does each solve reusing LU cost?
 
-*Đáp án:* **O(n²)** cho một RHS ma trận đặc.
+*Answer:* **O(n²)** per RHS for a dense matrix.
 
-**Bài 7.** Với k RHS, tổng thời gian gồm phân rã và giải là bao nhiêu?
+**Q7.** For k RHS, what is the total time including factorization and solves?
 
-*Đáp án:* **O(n³+kn²)**.
+*Answer:* **O(n³+kn²)**.
 
-**Bài 8.** Trong ví dụ A của bài, hàng nào được chọn làm pivot đầu?
+**Q8.** In the lesson's example A, which row is chosen as the first pivot?
 
-*Đáp án:* **Hàng chỉ số 1**, vì trị tuyệt đối đầu cột bằng 4 lớn nhất.
+*Answer:* **Row index 1**, because magnitude 4 at the top of the column is largest.
 
-**Bài 9.** Mảng hoán vị của ví dụ là gì?
+**Q9.** What is the example's permutation array?
 
-*Đáp án:* **[1,0,2]**.
+*Answer:* **[1,0,2]**.
 
-**Bài 10.** Với b1=[5,-2,9], giá trị Pb1 là gì?
+**Q10.** With b1=[5,-2,9], what is Pb1?
 
-*Đáp án:* **[-2,5,9]**.
+*Answer:* **[-2,5,9]**.
 
-**Bài 11.** Giải Ly=Pb1 cho ví dụ cho y bằng bao nhiêu?
+**Q11.** Solving Ly=Pb1 for the example yields what y?
 
-*Đáp án:* **[-2,6,2]**.
+*Answer:* **[-2,6,2]**.
 
-**Bài 12.** Nghiệm cuối của hệ thứ nhất là gì?
+**Q12.** What is the final solution of the first system?
 
-*Đáp án:* **x=[1,1,2]**.
+*Answer:* **x=[1,1,2]**.
 
-**Bài 13.** Vì sao phải lưu các hệ số khử m_ik?
+**Q13.** Why store multipliers m_ik?
 
-*Đáp án:* Chúng tạo phần dưới đường chéo L, dùng lại trong forward substitution.
+*Answer:* They form the subdiagonal part of L, reused in forward substitution.
 
-**Bài 14.** Khi đổi hai hàng ở bước k>0, có thể chỉ đổi các cột ≥k không?
+**Q14.** When swapping two rows at step k>0, can we swap only columns ≥k?
 
-*Đáp án:* Không với biểu diễn lu gộp trong bài; phải đổi cả những hệ số L đã ghi trước đó để giữ \(PA=LU\).
+*Answer:* Not with the packed lu representation in this lesson; previously recorded L multipliers must also swap to preserve \(PA=LU\).
 
-**Bài 15.** Nếu A là đối xứng xác định dương, có phân rã thường phù hợp hơn LU nào?
+**Q15.** If A is symmetric positive definite, which factorization is often better suited than LU?
 
-*Đáp án:* **Cholesky**, \(A=LL^T\).
+*Answer:* **Cholesky**, \(A=LL^T\).
 
-**Bài 16.** Nếu A là ma trận chữ nhật trong bài least squares, nên cân nhắc gì?
+**Q16.** If A is rectangular in a least-squares problem, what should be considered?
 
-*Đáp án:* **QR**, hoặc SVD khi cần xử lý hạng/điều kiện phức tạp.
+*Answer:* **QR**, or SVD when complex rank/conditioning handling is needed.
 
-**Bài 17.** A=[[1,2],[2,4]] có nghiệm duy nhất cho mọi b không?
+**Q17.** Does A=[[1,2],[2,4]] have a unique solution for every b?
 
-*Đáp án:* Không. A suy biến nên có b vô nghiệm và b vô số nghiệm.
+*Answer:* No. A is singular, so some b have no solution and some have infinitely many.
 
-**Bài 18.** Pivot nhỏ hơn ngưỡng có chứng minh A đúng bằng singular không?
+**Q18.** Does a pivot below threshold prove A is strictly singular?
 
-*Đáp án:* Không. A có thể **gần suy biến** hoặc scale không thuận lợi; đó là quyết định theo ngưỡng số học.
+*Answer:* No. A could be **near-singular** or unfavorably scaled; it is a numerical threshold decision.
 
-**Bài 19.** Nếu residual nhỏ, nghiệm có chắc gần nghiệm thật không?
+**Q19.** If the residual is small, is the solution guaranteed close to the true solution?
 
-*Đáp án:* Không nhất thiết; cần xét **condition number** của A.
+*Answer:* Not necessarily; one must examine the **condition number** of A.
 
-**Bài 20.** Có nên tính nghịch đảo A rồi nhân từng b cho bài này không?
+**Q20.** Should we invert A and multiply by each b here?
 
-*Đáp án:* Thường **không cần**; giải từ LU ổn định và hiệu quả thực dụng hơn.
+*Answer:* Usually **no**; solving from LU is more stable and practically efficient.
 
-**Bài 21.** Trong B kích thước n×k, mỗi vế phải nằm ở đâu?
+**Q21.** In an n×k matrix B, where does each right-hand side sit?
 
-*Đáp án:* **Một cột** của B, theo API của bài.
+*Answer:* **One column** of B, per this lesson's API.
 
-**Bài 22.** Sau khi A đổi một phần tử, có thể tự động dùng lại LU cũ không?
+**Q22.** After one entry of A changes, can old LU be reused automatically?
 
-*Đáp án:* **Không**; cần factor mới hoặc phương pháp cập nhật được chứng minh phù hợp.
+*Answer:* **No**; a new factorization or a suitably justified update method is needed.
 
-**Bài 23.** Vì sao không nên so kết quả double bằng `==` trong kiểm thử số học?
+**Q23.** Why should double results not be compared with `==` in numerical tests?
 
-*Đáp án:* Sai số làm tròn có thể tạo độ lệch nhỏ; nên kiểm theo ngưỡng có thang phù hợp.
+*Answer:* Rounding error can create tiny discrepancies; check using a properly scaled threshold.
 
-**Bài 24.** Với nghiệm đã biết x*, xây b thế nào để test solver?
+**Q24.** Given a known solution x*, how do you build b to test a solver?
 
-*Đáp án:* Tính **b=A·x***, giải rồi so nghiệm nhận được với x*.
+*Answer:* Compute **b=A·x***, solve, and compare the returned solution with x*.
 
-**Bài 25.** Nếu muốn giải A^T x=b từ LU của A, có dùng nguyên `solve` hiện tại không?
+**Q25.** To solve A^T x=b from LU of A, can the current `solve` be used unchanged?
 
-*Đáp án:* **Không**. Cần quy trình giải hệ chuyển vị tương ứng với U^T, L^T và hoán vị.
+*Answer:* **No**. A transpose-solve procedure corresponding to U^T, L^T, and the permutation is required.
 
-**Tổng kết:** Khi nhiều hệ tuyến tính dùng chung một ma trận hệ số **A**, ta nên **phân rã A một lần** rồi tái sử dụng các yếu tố để giải nhanh mỗi vế phải. Với **LU có pivot một phần**, phân rã là \(PA=LU\), từng nghiệm được tính bằng **\(Ly=Pb\)** rồi **\(Ux=y\)**. Chi phí cho ma trận đặc là **O(n³)** để factor và **O(n²)** mỗi RHS, tức **O(n³+kn²)** cho k hệ. Mã Java 17 minh họa hoán vị hàng, lưu L/U trong một mảng, giải nhiều cột của B, kiểm \(PA=LU\) và residual, kiểm chéo bằng Gauss–Jordan. Khi A gần suy biến, dư lượng nhỏ chưa đủ bảo đảm nghiệm chính xác; cần xem **tính điều kiện**, chọn ngưỡng/chuẩn hóa phù hợp hoặc dùng **Cholesky, QR, SVD** tùy cấu trúc hệ.
+**Summary:** When multiple linear systems share the same coefficient matrix **A**, **factor A once** and reuse the factors to solve each right-hand side quickly. With **LU and partial pivoting**, the factorization is \(PA=LU\), and each solution is computed via **\(Ly=Pb\)** then **\(Ux=y\)**. Dense-matrix cost is **O(n³)** to factor and **O(n²)** per RHS, or **O(n³+kn²)** for k systems. The Java 17 code demonstrates row permutations, packed L/U storage, solving multiple columns of B, verifying \(PA=LU\) and residuals, and cross-checking via Gauss–Jordan. When A is near-singular, a small residual does not guarantee an accurate solution; check **conditioning**, pick appropriate thresholds/scaling, or use **Cholesky, QR, SVD** according to system structure.

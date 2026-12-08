@@ -1,12 +1,12 @@
-# Chạy lớp có `main` bằng task `java`
+# Running a Class with `main` Using the `java` Task
 
-Sau khi biên dịch mã nguồn Java, dự án cần một bước để khởi chạy ứng dụng. Apache Ant cung cấp task `<java>` để gọi phương thức `main` của một lớp Java, truyền đối số, thiết lập classpath và cấu hình môi trường chạy. Nhờ đó, việc chạy ứng dụng có thể được mô tả ngay trong `build.xml` và trở thành một phần của quy trình build.
+After compiling Java source code, a project needs a step to launch the application. Apache Ant provides the `<java>` task to invoke the `main` method of a Java class, pass arguments, configure the classpath, and set up the runtime environment. As a result, running the application can be described directly in `build.xml` and become part of the build process.
 
-Task `<java>` có thể chạy lớp trong JVM đang thực thi Ant hoặc khởi chạy một JVM riêng. Lựa chọn này ảnh hưởng tới cách ứng dụng nhận classpath, tham số JVM, thư mục làm việc và cách Ant xử lý mã thoát của chương trình.
+The `<java>` task can run the class inside the JVM executing Ant or launch a separate JVM. This choice affects how the application receives the classpath, JVM arguments, working directory, and how Ant handles the program's exit code.
 
-## 1. Cấu trúc cơ bản của task `<java>`
+## 1. Basic Structure of the `<java>` Task
 
-Giả sử dự án có lớp sau:
+Suppose the project has the following class:
 
 ```java
 package com.example;
@@ -18,15 +18,15 @@ public class Main {
 }
 ```
 
-Sau khi biên dịch lớp vào `build/classes`, có thể chạy bằng Ant:
+After compiling the class into `build/classes`, it can be run with Ant:
 
 ```xml
 <java classname="com.example.Main" fork="true"/>
 ```
 
-Thuộc tính `classname` nhận tên đầy đủ của lớp (fully qualified class name), bao gồm package. Không thêm phần mở rộng `.java` hoặc `.class` vào giá trị này.
+The `classname` attribute accepts the fully qualified class name, including the package. Do not append the `.java` or `.class` extension to this value.
 
-Một target tối thiểu có thể viết như sau:
+A minimal target can be written as follows:
 
 ```xml
 <project name="java-run-demo" default="run" basedir=".">
@@ -44,11 +44,11 @@ Một target tối thiểu có thể viết như sau:
 </project>
 ```
 
-Phần tử `<classpath>` cho JVM biết nơi tìm lớp đã biên dịch. Nếu không có classpath phù hợp, Ant có thể không tìm thấy lớp `com.example.Main` hoặc các thư viện mà lớp đó sử dụng.
+The `<classpath>` element tells the JVM where to find compiled classes. Without an appropriate classpath, Ant may fail to find `com.example.Main` or the libraries that the class uses.
 
-## 2. Kết hợp biên dịch và chạy ứng dụng
+## 2. Combining Compilation and Application Execution
 
-Thông thường, target chạy ứng dụng phụ thuộc vào target biên dịch để bảo đảm bytecode đã tồn tại trước khi khởi chạy.
+Typically, the application run target depends on the compile target to ensure bytecode exists before launching.
 
 ```xml
 <project name="inventory-app" default="run" basedir=".">
@@ -77,24 +77,24 @@ Thông thường, target chạy ứng dụng phụ thuộc vào target biên d�
 </project>
 ```
 
-Khi chạy:
+When running:
 
 ```sh
 ant run
 ```
 
-Ant thực hiện target `compile` trước, sau đó gọi lớp `com.example.Main`. Nếu biên dịch thất bại, target `run` không được thực hiện vì prerequisite chưa hoàn thành.
+Ant executes the `compile` target first, then invokes the `com.example.Main` class. If compilation fails, the `run` target is not executed because its prerequisite has not completed.
 
-## 3. Chọn chạy trong JVM của Ant hay JVM riêng
+## 3. Choosing Between Ant's JVM and a Separate JVM
 
-Thuộc tính `fork` quyết định cách task khởi chạy chương trình:
+The `fork` attribute determines how the task launches the program:
 
-| Cấu hình | Hành vi |
+| Configuration | Behavior |
 |---|---|
-| `fork="false"` (mặc định) | Chạy lớp trong JVM đang thực thi Ant thông qua cơ chế class loader của Ant |
-| `fork="true"` | Khởi chạy một tiến trình JVM riêng cho ứng dụng |
+| `fork="false"` (default) | Runs the class inside the JVM executing Ant via Ant's class loader mechanism |
+| `fork="true"` | Launches a separate JVM process for the application |
 
-### Chạy không fork
+### Running Without Forking
 
 ```xml
 <java classname="com.example.Main" fork="false">
@@ -104,9 +104,9 @@ Thuộc tính `fork` quyết định cách task khởi chạy chương trình:
 </java>
 ```
 
-Chế độ không fork có thể tiện cho tác vụ Java ngắn, đơn giản và không cần tùy chỉnh JVM. Vì chương trình chạy trong cùng JVM với Ant, nó dùng chung tiến trình và một phần môi trường runtime với build tool. Những tùy chọn chỉ dành cho tiến trình JVM con như tham số khởi chạy JVM, giới hạn bộ nhớ hoặc thư mục làm việc riêng không có tác dụng theo cách giống chế độ fork.
+Non-forked mode can be convenient for short, simple Java tasks that do not require JVM customization. Because the program runs in the same JVM as Ant, it shares the process and part of the runtime environment with the build tool. Options intended only for a child JVM process—such as JVM startup flags, memory limits, or a separate working directory—do not take effect in the same way as in forked mode.
 
-### Chạy fork
+### Running Forked
 
 ```xml
 <java classname="com.example.Main"
@@ -118,11 +118,11 @@ Chế độ không fork có thể tiện cho tác vụ Java ngắn, đơn giản
 </java>
 ```
 
-Chế độ fork phù hợp khi ứng dụng cần JVM riêng, cần truyền tùy chọn JVM, cần tách biệt vòng đời tiến trình hoặc cần kiểm soát thư mục làm việc và đầu vào/đầu ra. Nó cũng giúp tránh để trạng thái runtime của ứng dụng ảnh hưởng trực tiếp tới JVM chạy Ant.
+Forked mode is suitable when the application needs its own JVM, requires passing JVM options, needs process lifecycle isolation, or requires control over the working directory and input/output. It also prevents the application's runtime state from directly affecting the JVM running Ant.
 
-## 4. Cấu hình classpath
+## 4. Configuring the Classpath
 
-Ứng dụng thường phụ thuộc vào nhiều JAR ngoài các lớp của chính dự án. Có thể khai báo classpath ngay trong task:
+Applications often depend on multiple JARs in addition to the project's own classes. You can declare the classpath directly inside the task:
 
 ```xml
 <java classname="com.example.Main" fork="true">
@@ -133,7 +133,7 @@ Chế độ fork phù hợp khi ứng dụng cần JVM riêng, cần truyền t�
 </java>
 ```
 
-Nếu nhiều target cùng dùng classpath, nên khai báo một `Path` có `id` và tham chiếu lại:
+If multiple targets share the same classpath, you should declare a `Path` with an `id` and reference it:
 
 ```xml
 <path id="application.classpath">
@@ -148,13 +148,13 @@ Nếu nhiều target cùng dùng classpath, nên khai báo một `Path` có `id`
 </target>
 ```
 
-`id` đặt tên cho path; `refid` yêu cầu task dùng lại danh sách vị trí đã khai báo. Cách này giảm lặp cấu hình và giúp classpath biên dịch/chạy được quản lý tập trung.
+`id` names the path; `refid` instructs the task to reuse the declared list of locations. This approach reduces configuration duplication and helps manage compile/runtime classpaths centrally.
 
-Hãy phân biệt classpath dùng để biên dịch và classpath dùng để chạy. Một thư viện có thể cần ở cả hai giai đoạn, nhưng một số dependency chỉ cần trong runtime hoặc chỉ cần cho compiler. Task `<java>` phải nhận đủ lớp ứng dụng và các dependency thực sự cần khi chương trình chạy.
+Distinguish between the compile classpath and the runtime classpath. A library may be needed in both phases, while some dependencies are only needed at runtime or only by the compiler. The `<java>` task must receive all application classes and the dependencies actually required when the program runs.
 
-## 5. Truyền đối số cho `main(String[] args)`
+## 5. Passing Arguments to `main(String[] args)`
 
-Đối số dòng lệnh được truyền bằng các phần tử lồng `<arg>`. Mỗi phần tử `<arg value="..."/>` tạo một đối số riêng trong mảng `args` của phương thức `main`.
+Command-line arguments are passed using nested `<arg>` elements. Each `<arg value="..."/>` element creates a separate argument in the `args` array of the `main` method.
 
 ```xml
 <java classname="com.example.Main" fork="true">
@@ -168,7 +168,7 @@ Hãy phân biệt classpath dùng để biên dịch và classpath dùng để c
 </java>
 ```
 
-Ứng dụng nhận được mảng đối số tương đương:
+The application receives the equivalent argument array:
 
 ```java
 args[0] = "--profile";
@@ -177,25 +177,25 @@ args[2] = "--port";
 args[3] = "8080";
 ```
 
-Nếu một đối số chứa khoảng trắng, vẫn đặt toàn bộ giá trị trong cùng một phần tử `<arg>`:
+If an argument contains spaces, still place the entire value in the same `<arg>` element:
 
 ```xml
 <arg value="Inventory Service"/>
 ```
 
-Khi đó `args` nhận một phần tử duy nhất là `Inventory Service`, không phải hai đối số riêng. Cách này giúp tránh vấn đề dấu nháy và phân tách chuỗi khi Ant gọi tiến trình.
+Then `args` receives a single element `Inventory Service`, rather than two separate arguments. This avoids quoting and string-splitting issues when Ant invokes the process.
 
-Có thể dùng `line` để cung cấp một chuỗi đối số theo cú pháp dòng lệnh:
+You can use `line` to provide a space-separated string of arguments using command-line syntax:
 
 ```xml
 <arg line="--profile test --port 8080"/>
 ```
 
-Với buildfile cần xử lý giá trị có khoảng trắng hoặc ký tự đặc biệt, các phần tử `<arg value="..."/>` riêng thường rõ ràng và ít gây nhầm lẫn hơn.
+For buildfiles that need to handle values with spaces or special characters, separate `<arg value="..."/>` elements are generally clearer and less error-prone.
 
-## 6. Thiết lập system property cho ứng dụng
+## 6. Setting System Properties for the Application
 
-Nếu ứng dụng đọc cấu hình qua `System.getProperty`, có thể truyền system property bằng phần tử `<sysproperty>`:
+If the application reads configuration via `System.getProperty`, you can pass system properties using the `<sysproperty>` element:
 
 ```xml
 <java classname="com.example.Main" fork="true">
@@ -207,7 +207,7 @@ Nếu ứng dụng đọc cấu hình qua `System.getProperty`, có thể truy�
 </java>
 ```
 
-Trong mã Java:
+In Java code:
 
 ```java
 String profile = System.getProperty("app.profile");
@@ -216,9 +216,9 @@ System.out.println("Profile: " + profile);
 System.out.println("Config: " + config);
 ```
 
-`<sysproperty>` đặt thuộc tính hệ thống cho tiến trình Java được khởi chạy. Nó khác với `<arg>`: đối số xuất hiện trong `String[] args`, còn system property được đọc qua `System.getProperty`.
+`<sysproperty>` sets a system property for the launched Java process. It differs from `<arg>`: arguments appear in `String[] args`, whereas system properties are read via `System.getProperty`.
 
-Nếu giá trị được khai báo bằng property Ant, có thể tham chiếu bằng `${...}`:
+If a value is declared as an Ant property, it can be referenced with `${...}`:
 
 ```xml
 <property name="run.profile" value="test"/>
@@ -229,13 +229,13 @@ Nếu giá trị được khai báo bằng property Ant, có thể tham chiếu 
 </java>
 ```
 
-Không đặt thông tin bí mật như mật khẩu production trực tiếp trong `build.xml` hoặc dòng lệnh nếu chúng có thể bị lưu trong repository hoặc log. Hãy sử dụng cơ chế quản lý bí mật phù hợp với môi trường triển khai.
+Do not place secrets such as production passwords directly in `build.xml` or on the command line if they could be stored in a repository or logs. Use a secret management mechanism appropriate for the deployment environment.
 
-## 7. Truyền tham số cho chính JVM bằng `<jvmarg>`
+## 7. Passing Parameters to the JVM Itself with `<jvmarg>`
 
-Đối số ứng dụng và đối số JVM có mục đích khác nhau. Dùng `<arg>` để truyền dữ liệu cho `main`; dùng `<jvmarg>` để truyền tùy chọn lúc khởi chạy JVM.
+Application arguments and JVM arguments serve different purposes. Use `<arg>` to pass data to `main`; use `<jvmarg>` to pass options at JVM startup.
 
-Ví dụ:
+Example:
 
 ```xml
 <java classname="com.example.Main" fork="true">
@@ -248,16 +248,16 @@ Ví dụ:
 </java>
 ```
 
-Ở đây:
+Here:
 
-- `-Xms128m` đặt kích thước heap ban đầu.
-- `-Xmx512m` giới hạn heap tối đa.
-- `-Dfile.encoding=UTF-8` đặt system property cho JVM.
-- `--profile` và `test` là đối số của ứng dụng.
+- `-Xms128m` sets the initial heap size.
+- `-Xmx512m` sets the maximum heap limit.
+- `-Dfile.encoding=UTF-8` sets a system property for the JVM.
+- `--profile` and `test` are application arguments.
 
-Các phần tử `<jvmarg>` có ý nghĩa khi `fork="true"`, vì Ant cần truyền chúng cho tiến trình JVM con. Khi không fork, không có JVM mới để nhận các tùy chọn khởi chạy đó.
+`<jvmarg>` elements are meaningful when `fork="true"`, because Ant needs to pass them to the child JVM process. When not forked, there is no new JVM to receive those startup options.
 
-Ngoài `<jvmarg>`, task có thuộc tính `maxmemory` để cấu hình giới hạn bộ nhớ cho JVM được fork:
+In addition to `<jvmarg>`, the task has a `maxmemory` attribute to configure the memory limit for the forked JVM:
 
 ```xml
 <java classname="com.example.Main" fork="true" maxmemory="512m">
@@ -265,11 +265,11 @@ Ngoài `<jvmarg>`, task có thuộc tính `maxmemory` để cấu hình giới h
 </java>
 ```
 
-Nếu đã dùng `maxmemory`, tránh khai báo một giới hạn heap khác mâu thuẫn trong `jvmarg -Xmx...`. Nên chọn một cách cấu hình rõ ràng để người đọc biết giới hạn thực tế.
+If `maxmemory` is already used, avoid declaring a conflicting heap limit via `jvmarg -Xmx...`. Choose one clear configuration method so readers know the actual limit.
 
-## 8. Chọn JVM thực thi
+## 8. Selecting the Executing JVM
 
-Khi chạy fork, Ant thường dùng Java executable của môi trường đang chạy Ant. Có thể chỉ định executable khác bằng thuộc tính `jvm`:
+When running forked, Ant normally uses the Java executable of the environment running Ant. You can specify a different executable using the `jvm` attribute:
 
 ```xml
 <java classname="com.example.Main"
@@ -279,20 +279,20 @@ Khi chạy fork, Ant thường dùng Java executable của môi trường đang 
 </java>
 ```
 
-Đường dẫn ví dụ cần được thay bằng vị trí Java thực tế. Nếu muốn build di động giữa nhiều máy, nên quản lý đường dẫn JDK qua property hoặc cấu hình môi trường thay vì cố định đường dẫn cá nhân trong buildfile.
+The example path must be replaced with the actual Java location. If you want builds to be portable across machines, manage the JDK path via a property or environment configuration rather than hardcoding personal paths in the buildfile.
 
-Có thể xác định Java mà môi trường hiện tại đang dùng bằng các lệnh:
+You can determine which Java the current environment uses with the commands:
 
 ```sh
 java -version
 where java
 ```
 
-Trên Linux/macOS, dùng `command -v java` để xem executable được tìm thấy qua `PATH`. Nếu Ant được khởi chạy bằng một JDK khác với JVM mà task `<java>` cần dùng, hãy cấu hình rõ executable và kiểm tra tương thích phiên bản.
+On Linux/macOS, use `command -v java` to see the executable found via `PATH`. If Ant is launched with a different JDK than the JVM required by the `<java>` task, explicitly configure the executable and verify version compatibility.
 
-## 9. Thư mục làm việc và biến môi trường
+## 9. Working Directory and Environment Variables
 
-Khi ứng dụng đọc tệp bằng đường dẫn tương đối, thư mục làm việc ảnh hưởng tới vị trí tệp được tìm thấy. Với JVM được fork, có thể đặt thư mục làm việc bằng thuộc tính `dir`:
+When an application reads files using relative paths, the working directory affects where files are located. With a forked JVM, you can set the working directory using the `dir` attribute:
 
 ```xml
 <java classname="com.example.Main"
@@ -304,9 +304,9 @@ Khi ứng dụng đọc tệp bằng đường dẫn tương đối, thư mục 
 </java>
 ```
 
-Trong ví dụ, ứng dụng nhận đường dẫn tương đối `config/test.properties`; tiến trình được khởi chạy với thư mục làm việc là thư mục cơ sở của project. Nếu không đặt `dir`, tiến trình thường kế thừa thư mục làm việc hiện tại của Ant.
+In this example, the application receives the relative path `config/test.properties`; the process is launched with the project's base directory as its working directory. If `dir` is not set, the process typically inherits Ant's current working directory.
 
-Task cũng hỗ trợ truyền biến môi trường qua nested `<env>` khi chạy fork:
+The task also supports passing environment variables via nested `<env>` when running forked:
 
 ```xml
 <java classname="com.example.Main" fork="true">
@@ -315,11 +315,11 @@ Task cũng hỗ trợ truyền biến môi trường qua nested `<env>` khi ch�
 </java>
 ```
 
-Ứng dụng có thể đọc biến này qua `System.getenv("APP_PROFILE")`. Biến môi trường và system property là hai cơ chế khác nhau: biến môi trường đến từ tiến trình hệ điều hành, còn system property được thiết lập trong JVM.
+The application can read this variable via `System.getenv("APP_PROFILE")`. Environment variables and system properties are two different mechanisms: environment variables come from the operating system process, whereas system properties are set within the JVM.
 
-## 10. Kiểm soát lỗi và mã thoát
+## 10. Error Handling and Exit Codes
 
-Khi ứng dụng chạy trong JVM riêng, tiến trình có thể kết thúc với mã thoát khác 0 để báo lỗi. Task `<java>` có thuộc tính `failonerror` và `resultproperty` để điều khiển cách Ant phản ứng.
+When an application runs in a separate JVM, the process may terminate with a non-zero exit code to signal an error. The `<java>` task provides the `failonerror` and `resultproperty` attributes to control how Ant reacts.
 
 ```xml
 <java classname="com.example.Main"
@@ -329,9 +329,9 @@ Khi ứng dụng chạy trong JVM riêng, tiến trình có thể kết thúc v�
 </java>
 ```
 
-Với `failonerror="true"`, Ant đánh dấu task thất bại nếu tiến trình trả về mã thoát khác 0. Đây thường là lựa chọn phù hợp khi target chạy ứng dụng là một bước bắt buộc của build.
+With `failonerror="true"`, Ant marks the task as failed if the process returns a non-zero exit code. This is usually the right choice when the application run target is a mandatory build step.
 
-Nếu muốn ghi nhận mã thoát và để các bước tiếp theo tự quyết định, có thể dùng `resultproperty` cùng `failonerror="false"`:
+If you want to capture the exit code and let subsequent steps decide what to do, you can use `resultproperty` together with `failonerror="false"`:
 
 ```xml
 <java classname="com.example.Main"
@@ -344,13 +344,13 @@ Nếu muốn ghi nhận mã thoát và để các bước tiếp theo tự quy�
 <echo message="Application exit code: ${application.exit.code}"/>
 ```
 
-`resultproperty` nhận mã thoát của tiến trình fork. Ant property có tính bất biến: nếu property cùng tên đã được đặt trước đó, lần chạy sau không thể thay đổi giá trị đã có. Vì vậy, hãy chọn tên property phù hợp hoặc thiết kế target để không dựa vào việc cùng một property được cập nhật qua nhiều lần chạy trong cùng một build.
+`resultproperty` receives the exit code of the forked process. Ant properties are immutable: if a property with the same name was set earlier, a subsequent run cannot overwrite the existing value. Therefore, choose an appropriate property name or design targets so they do not rely on updating the same property across multiple runs within the same build.
 
-`failonerror="false"` không biến lỗi của ứng dụng thành thành công về mặt nghiệp vụ; nó chỉ cho phép task không làm build dừng ngay vì mã thoát khác 0. Buildfile cần kiểm tra kết quả và xử lý tiếp theo một cách có chủ đích.
+`failonerror="false"` does not turn an application error into a business success; it only prevents the task from stopping the build immediately due to a non-zero exit code. The buildfile must inspect the result and handle the next steps intentionally.
 
-## 11. Giới hạn thời gian và chuyển hướng đầu ra
+## 11. Timeouts and Output Redirection
 
-Với tiến trình fork, có thể đặt timeout để Ant không chờ ứng dụng vô thời hạn:
+For a forked process, you can set a timeout so Ant does not wait for the application indefinitely:
 
 ```xml
 <java classname="com.example.BatchJob"
@@ -361,9 +361,9 @@ Với tiến trình fork, có thể đặt timeout để Ant không chờ ứng 
 </java>
 ```
 
-`timeout` tính bằng mili giây; ví dụ `60000` là 60 giây. Nếu chương trình chạy lâu hơn giới hạn, Ant dừng tiến trình theo cơ chế timeout và đánh dấu lần thực thi thất bại.
+`timeout` is measured in milliseconds; for example, `60000` is 60 seconds. If the program runs longer than the limit, Ant terminates the process according to its timeout mechanism and marks the execution as failed.
 
-Có thể chuyển hướng stdout và stderr của tiến trình sang tệp:
+You can redirect the process's stdout and stderr to files:
 
 ```xml
 <java classname="com.example.Main"
@@ -375,15 +375,15 @@ Có thể chuyển hướng stdout và stderr của tiến trình sang tệp:
 </java>
 ```
 
-Trước khi chạy, hãy tạo thư mục log:
+Before running, create the log directory:
 
 ```xml
 <mkdir dir="build/logs"/>
 ```
 
-`output` chỉ định tệp nhận đầu ra chuẩn; `error` chỉ định tệp nhận đầu ra lỗi. `append` điều khiển việc nối vào tệp đã tồn tại hay ghi mới theo cấu hình task. Việc lưu log giúp phân tích lỗi sau khi target kết thúc.
+`output` specifies the file receiving standard output; `error` specifies the file receiving standard error. `append` controls whether to append to an existing file or overwrite it according to the task configuration. Saving logs helps analyze errors after the target finishes.
 
-Task còn hỗ trợ `input` hoặc `inputstring` để cung cấp dữ liệu chuẩn đầu vào cho chương trình trong các trường hợp cần thiết. Ví dụ:
+The task also supports `input` or `inputstring` to supply standard input data to the program when needed. For example:
 
 ```xml
 <java classname="com.example.ConfirmJob" fork="true">
@@ -392,11 +392,11 @@ Task còn hỗ trợ `input` hoặc `inputstring` để cung cấp dữ liệu c
 </java>
 ```
 
-Chỉ dùng đầu vào dạng này khi chương trình thực sự đọc stdin. Một chương trình chờ tương tác phức tạp có thể phù hợp hơn với một quy trình chạy riêng hoặc công cụ điều phối khác.
+Only use this form of input when the program actually reads stdin. A program waiting for complex interaction may be better suited to a separate execution workflow or another orchestration tool.
 
-## 12. Chạy một JAR có manifest Main-Class
+## 12. Running a JAR with a `Main-Class` Manifest
 
-Nếu ứng dụng được đóng gói thành executable JAR và manifest khai báo `Main-Class`, task `<java>` có thể chạy JAR bằng thuộc tính `jar`:
+If the application is packaged as an executable JAR and the manifest declares `Main-Class`, the `<java>` task can run the JAR using the `jar` attribute:
 
 ```xml
 <java jar="dist/inventory-app.jar" fork="true" failonerror="true">
@@ -405,13 +405,13 @@ Nếu ứng dụng được đóng gói thành executable JAR và manifest khai 
 </java>
 ```
 
-Đây là cách chạy JAR tương đương với lệnh `java -jar` ở mức ý tưởng. Với chế độ chạy JAR, JVM dùng cấu hình classpath theo quy tắc executable JAR và manifest; không nên giả định nested classpath hoạt động giống khi gọi trực tiếp `classname`. Nếu JAR cần thư viện ngoài, phải đóng gói hoặc khai báo chúng theo cơ chế manifest/deployment phù hợp.
+Conceptually, this is equivalent to running `java -jar`. In JAR execution mode, the JVM uses the classpath configuration according to executable JAR and manifest rules; do not assume a nested classpath behaves the same as when invoking `classname` directly. If the JAR requires external libraries, they must be packaged or declared using the appropriate manifest/deployment mechanism.
 
-Nếu mục tiêu là gọi một lớp cụ thể trên classpath của dự án, dùng `classname`. Nếu mục tiêu là chạy gói JAR đã phát hành, dùng `jar` khi manifest được cấu hình đúng.
+If the goal is to invoke a specific class on the project's classpath, use `classname`. If the goal is to run a released JAR package, use `jar` when the manifest is properly configured.
 
-## 13. Một ví dụ hoàn chỉnh với tham số và log
+## 13. A Complete Example with Parameters and Logs
 
-Ví dụ sau biên dịch ứng dụng, chuẩn bị thư mục log, truyền đối số và system property, sau đó ghi stdout/stderr ra tệp:
+The following example compiles the application, prepares the log directory, passes arguments and a system property, and then writes stdout/stderr to files:
 
 ```xml
 <project name="inventory-runner" default="run" basedir=".">
@@ -455,46 +455,46 @@ Ví dụ sau biên dịch ứng dụng, chuẩn bị thư mục log, truyền đ
 </project>
 ```
 
-Chạy:
+Run:
 
 ```sh
 ant run
 ```
 
-Target `run` chỉ bắt đầu sau khi `compile` hoàn tất. JVM con nhận classpath gồm lớp ứng dụng và các JAR trong `lib`; ứng dụng nhận system property `app.profile=test` và hai đối số `--mode`, `batch`. stdout và stderr được ghi vào hai tệp log. Nếu chương trình trả mã thoát khác 0 hoặc vượt timeout, task thất bại và target `run` được đánh dấu lỗi.
+The `run` target starts only after `compile` finishes. The child JVM receives a classpath consisting of the application classes and JARs in `lib`; the application receives the system property `app.profile=test` and two arguments `--mode` and `batch`. stdout and stderr are written to two log files. If the program returns a non-zero exit code or exceeds the timeout, the task fails and the `run` target is marked as failed.
 
-Có thể thay profile mặc định bằng property dòng lệnh:
+You can override the default profile using a command-line property:
 
 ```sh
 ant -Dprofile=production run
 ```
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Ant báo không tìm thấy lớp main | Sai `classname` hoặc classpath thiếu thư mục chứa `.class` | Kiểm tra package, tên lớp và thêm đúng thư mục đầu ra vào classpath |
-| Lớp main chạy nhưng không tìm thấy dependency | Runtime classpath thiếu JAR cần thiết | Bổ sung JAR vào path của task `<java>` |
-| Ứng dụng không nhận đúng đối số | Dùng `arg line` không phù hợp hoặc ghép nhiều giá trị thành một arg | Dùng từng `<arg value="..."/>` và kiểm tra mảng `args` |
-| `System.getProperty` trả về `null` | Chưa khai báo `<sysproperty>` hoặc dùng nhầm `<arg>` | Dùng `<sysproperty key="..." value="..."/>` cho system property |
-| Tùy chọn `-Xmx` không có tác dụng | Chương trình chạy không fork | Đặt `fork="true"` để truyền tùy chọn khởi chạy JVM |
-| Build vẫn thành công dù ứng dụng trả mã lỗi | `failonerror` đang là `false` hoặc chưa xử lý result property | Đặt `failonerror="true"` hoặc kiểm tra `resultproperty` một cách tường minh |
-| Ứng dụng không tìm thấy tệp cấu hình tương đối | Thư mục làm việc không như dự kiến | Đặt `dir` khi fork và dùng đường dẫn tương đối với thư mục đó |
-| Log không xuất hiện | Chưa tạo thư mục log hoặc chuyển hướng sai thuộc tính | Tạo thư mục trước bằng `<mkdir>` và kiểm tra `output`/`error` |
-| Tiến trình chạy quá lâu | Ứng dụng bị treo hoặc đang chờ I/O | Xác định thời gian chạy hợp lệ và đặt `timeout` khi phù hợp |
-| Chạy executable JAR nhưng thiếu thư viện | JAR chưa khai báo dependency runtime trong manifest hoặc gói phát hành | Kiểm tra manifest và cách đóng gói thư viện; không giả định classpath lồng sẽ bổ sung cho `java -jar` |
+| Ant reports main class not found | Incorrect `classname` or classpath missing the directory containing `.class` files | Check the package and class name, and add the correct output directory to the classpath |
+| Main class runs but cannot find dependencies | Runtime classpath missing required JARs | Add the JARs to the path of the `<java>` task |
+| Application does not receive arguments properly | Improper use of `arg line` or combining multiple values into one arg | Use individual `<arg value="..."/>` elements and inspect the `args` array |
+| `System.getProperty` returns `null` | `<sysproperty>` not declared or `<arg>` used by mistake | Use `<sysproperty key="..." value="..."/>` for system properties |
+| `-Xmx` option has no effect | Program is running without fork | Set `fork="true"` to pass JVM startup options |
+| Build still succeeds even though application returned an error code | `failonerror` is `false` or result property is not handled | Set `failonerror="true"` or explicitly check `resultproperty` |
+| Application cannot find relative configuration files | Working directory is not as expected | Set `dir` when forking and use paths relative to that directory |
+| Logs do not appear | Log directory not created or wrong redirection attribute | Create the directory beforehand with `<mkdir>` and check `output`/`error` |
+| Process runs too long | Application is hung or waiting on I/O | Determine a reasonable execution time and set `timeout` as appropriate |
+| Running executable JAR fails due to missing libraries | JAR does not declare runtime dependencies in the manifest or release package | Check the manifest and library packaging; do not assume a nested classpath supplements `java -jar` |
 
-## 15. Checklist khi dùng task `<java>`
+## 15. Checklist When Using the `<java>` Task
 
-- [ ] `classname` là tên đầy đủ của lớp có `public static void main(String[] args)`.
-- [ ] Target chạy phụ thuộc target biên dịch khi cần bytecode mới.
-- [ ] Classpath chứa thư mục lớp và dependency runtime cần thiết.
-- [ ] Đã chọn `fork` dựa trên nhu cầu về JVM riêng, JVM arguments và vòng đời tiến trình.
-- [ ] Đối số ứng dụng được truyền bằng `<arg>`; system property bằng `<sysproperty>`; tùy chọn JVM bằng `<jvmarg>`.
-- [ ] Thư mục làm việc được xác định nếu ứng dụng đọc đường dẫn tương đối.
-- [ ] `failonerror` và `resultproperty` được cấu hình phù hợp với chính sách build.
-- [ ] Có timeout và chuyển hướng log khi ứng dụng chạy lâu hoặc cần lưu kết quả chẩn đoán.
-- [ ] Nếu chạy JAR, manifest có `Main-Class` và dependency runtime được cấu hình đúng.
-- [ ] Đã kiểm tra lệnh chạy trong target Ant trên môi trường mục tiêu.
+- [ ] `classname` is the fully qualified name of a class containing `public static void main(String[] args)`.
+- [ ] The run target depends on the compile target when fresh bytecode is needed.
+- [ ] The classpath includes the classes directory and required runtime dependencies.
+- [ ] `fork` is chosen based on the need for a separate JVM, JVM arguments, and process lifecycle.
+- [ ] Application arguments are passed with `<arg>`; system properties with `<sysproperty>`; JVM options with `<jvmarg>`.
+- [ ] The working directory is specified if the application reads relative paths.
+- [ ] `failonerror` and `resultproperty` are configured according to the build policy.
+- [ ] Timeout and log redirection are configured when the application runs long or diagnostic output must be saved.
+- [ ] If running a JAR, the manifest has `Main-Class` and runtime dependencies are properly configured.
+- [ ] The run command in the Ant target has been verified on the target environment.
 
-Task `<java>` giúp đưa việc khởi chạy chương trình Java vào buildfile. Dùng `classname` để chạy lớp có `main`, cung cấp classpath đúng, truyền từng loại tham số qua đúng phần tử và quyết định rõ cách xử lý tiến trình sẽ giúp target chạy ứng dụng dễ tái lập và dễ chẩn đoán khi có lỗi.
+The `<java>` task integrates launching Java programs into the buildfile. Using `classname` to run a class with `main`, providing the proper classpath, passing each parameter type via the appropriate element, and clearly deciding how to handle the process make the run target reproducible and easy to diagnose when errors occur.

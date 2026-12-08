@@ -1,149 +1,149 @@
-# Separate Ways: chủ động không tích hợp khi không đem lại giá trị
+# Separate Ways: Intentionally Not Integrating When It Brings No Value
 
-Khi lập bản đồ các bounded context trong Domain-Driven Design (DDD), đội dự án thường tập trung vào những đường kết nối: context nào cung cấp dữ liệu, context nào tiêu thụ, API hoặc sự kiện nào cần được thiết kế. Nhưng không phải hai context có liên quan trong cùng một tổ chức đều cần tích hợp. Đôi khi, cách thiết kế tốt nhất là để chúng hoạt động độc lập và **chủ động không xây dựng quan hệ tích hợp**.
+When mapping bounded contexts in Domain-Driven Design (DDD), project teams often focus on connection lines: which context provides data, which consumes it, and which APIs or events must be designed. Yet not every pair of related contexts within the same organization needs to integrate. Sometimes, the best design is to let them operate independently and **intentionally build no integration relationship**.
 
-Trong DDD, lựa chọn này được gọi là **Separate Ways**. Đây là một mẫu quan hệ trong context mapping: hai bounded context không thiết lập tích hợp trực tiếp vì lợi ích của việc kết nối không đủ bù đắp chi phí xây dựng, vận hành và duy trì sự phụ thuộc. Mỗi context tiếp tục phát triển mô hình, ngôn ngữ và quy trình của mình.
+In DDD, this choice is called **Separate Ways**. It is a relationship pattern in context mapping: two bounded contexts establish no direct integration because the benefits of connecting do not justify the costs of building, operating, and maintaining the dependency. Each context continues evolving its own model, language, and workflows.
 
-Separate Ways không phải là bỏ qua một phụ thuộc nghiệp vụ quan trọng hoặc trì hoãn một tích hợp bắt buộc. Đó là một quyết định kiến trúc có chủ đích, dựa trên việc hiểu rõ hai bên cần gì ở nhau, giá trị nào sẽ xuất hiện nếu tích hợp và rủi ro nào được tạo ra khi giữ độc lập. Bài này giải thích ý nghĩa của Separate Ways, cách đánh giá, cách ghi nhận trên context map và các dấu hiệu cho biết quyết định cần được xem xét lại.
+Separate Ways is not ignoring an important business dependency or postponing a mandatory integration. It is an intentional architectural decision grounded in understanding what both sides need from each other, what value integration would unlock, and what risks arise from staying independent. This lesson explains the meaning of Separate Ways, how to evaluate it, how to document it on a context map, and signs indicating the decision should be revisited.
 
-Trong `DOMAIN_DRIVEN_DESIGN`, strategic design giúp nhận diện subdomain, bounded context và quan hệ giữa các mô hình; tactical design giúp xây dựng entity, value object, aggregate, repository và domain event bên trong từng context. Separate Ways thuộc góc nhìn strategic design: nó giúp nhóm quyết định ranh giới nào cần giao tiếp và ranh giới nào có thể duy trì độc lập.
+In `DOMAIN_DRIVEN_DESIGN`, strategic design helps identify subdomains, bounded contexts, and relationships between models; tactical design helps build entities, value objects, aggregates, repositories, and domain events inside each context. Separate Ways belongs to the strategic design perspective: it helps teams decide which boundaries need communication and which can remain independent.
 
-## 1. Separate Ways là gì?
+## 1. What Is Separate Ways?
 
-### 1.1. Định nghĩa
+### 1.1. Definition
 
-**Separate Ways** là lựa chọn để hai bounded context không tích hợp trực tiếp với nhau khi không có đủ giá trị nghiệp vụ để biện minh cho chi phí và sự phụ thuộc do tích hợp tạo ra. Mỗi context tự quản lý mô hình, dữ liệu, quy tắc, vòng đời và cách phát triển trong phạm vi của mình.
+**Separate Ways** is the choice to keep two bounded contexts from integrating directly when there is insufficient business value to justify the costs and dependencies created by integration. Each context independently manages its model, data, rules, lifecycle, and evolution within its own scope.
 
-Ví dụ, một doanh nghiệp bán lẻ có context `Store Training` quản lý chương trình đào tạo nhân viên cửa hàng và context `Warehouse Maintenance` quản lý lịch bảo trì thiết bị kho. Nếu hai năng lực này không cần trao đổi dữ liệu để thực hiện quyết định nghiệp vụ, doanh nghiệp có thể giữ chúng độc lập. Việc cả hai cùng thuộc một công ty hoặc cùng dùng thông tin về địa điểm không tự tạo ra lý do để tích hợp.
+For example, a retail enterprise has a `Store Training` context managing store employee training programs and a `Warehouse Maintenance` context managing warehouse equipment maintenance schedules. If these two capabilities do not need to exchange data to make business decisions, the enterprise can keep them independent. Belonging to the same company or sharing location information does not automatically create a reason to integrate.
 
-Separate Ways không có nghĩa hai context không bao giờ được con người nhắc đến cùng nhau. Nó nói rằng nhóm quyết định không cần duy trì một hợp đồng tích hợp giữa các mô hình đó. Nếu một báo cáo quản trị tổng hợp dữ liệu từ cả hai, báo cáo có thể được tạo bằng một quy trình riêng mà không biến hai context thành một mô hình miền dùng chung. Cần đánh giá riêng liệu quy trình báo cáo đó có trở thành một nhu cầu tích hợp có giá trị hay không.
+Separate Ways does not mean two contexts are never mentioned together by people. It means the team decides not to maintain an integration contract between those models. If an executive report aggregates data from both, that report can be generated via a separate process without turning both contexts into a shared domain model. Evaluate separately whether that reporting workflow becomes a valuable integration need.
 
-### 1.2. Separate Ways nằm ở đâu trong context map?
+### 1.2. Where Does Separate Ways Sit in a Context Map?
 
-Context map mô tả các bounded context và quan hệ giữa chúng. Với Separate Ways, nhóm ghi nhận rằng hai context đã được xem xét nhưng không thiết lập quan hệ tích hợp trực tiếp trong phạm vi hiện tại.
+A context map describes bounded contexts and relationships between them. With Separate Ways, the team records that two contexts were evaluated and no direct integration relationship was established within the current scope.
 
 ```mermaid
 flowchart LR
     A[Store Training Context]
     B[Warehouse Maintenance Context]
-    A -.->|Separate Ways: không có hợp đồng tích hợp| B
+    A -.->|Separate Ways: no integration contract| B
 ```
 
-Đường nét đứt trong hình chỉ biểu thị rằng hai context đã được đánh giá và quyết định không tích hợp; nó không biểu diễn luồng dữ liệu, API hay sự kiện. Nếu không có quan hệ nghiệp vụ nào đáng kể, context map cũng có thể trình bày chúng như các context độc lập kèm ghi chú quyết định Separate Ways.
+The dashed line in the diagram simply indicates that both contexts were evaluated and a decision was made not to integrate; it does not represent data flows, APIs, or events. If there is no significant business relationship, the context map can also present them as standalone contexts accompanied by a Separate Ways decision note.
 
-### 1.3. Separate Ways khác với những lựa chọn nào?
+### 1.3. How Does Separate Ways Differ from Other Choices?
 
-| Lựa chọn | Bản chất | Khi nào phù hợp |
+| Choice | Nature | When Suitable |
 |---|---|---|
-| Separate Ways | Không thiết lập tích hợp giữa hai context | Không có nhu cầu trao đổi có giá trị đủ lớn hoặc chi phí phụ thuộc vượt lợi ích |
-| Conformist | Downstream chấp nhận mô hình của upstream | Có phụ thuộc cần thiết nhưng downstream không thể ảnh hưởng đáng kể đến mô hình upstream |
-| Anti-Corruption Layer (ACL) | Chuyển đổi mô hình ở biên để bảo vệ mô hình nội bộ | Có phụ thuộc nhưng ngôn ngữ hoặc cấu trúc bên ngoài không phù hợp |
-| Customer-Supplier | Upstream cung cấp, downstream có tiếng nói về nhu cầu và ưu tiên | Hai bên cần hợp tác để đáp ứng use case của downstream |
-| Partnership | Hai bên cùng điều phối thay đổi và kế hoạch | Hai context phụ thuộc chặt chẽ, cần phối hợp thường xuyên |
-| Shared Kernel | Hai bên cùng quản lý một phần mô hình nhỏ | Có phần mô hình thực sự chung và có thể đồng quản trị |
+| Separate Ways | Establish no integration between two contexts | No sufficiently valuable exchange need or dependency cost exceeds benefit |
+| Conformist | Downstream accepts upstream's model | Dependency is needed yet downstream cannot significantly influence upstream's model |
+| Anti-Corruption Layer (ACL) | Translate models at the boundary to protect internal model | Dependency exists yet external language or structure is unsuitable |
+| Customer-Supplier | Upstream supplies, downstream has a voice on needs and priorities | Both sides must collaborate to meet downstream use cases |
+| Partnership | Both sides co-coordinate changes and plans | Two contexts depend tightly and require frequent coordination |
+| Shared Kernel | Both sides jointly manage a small model portion | Genuinely shared model portion that can be co-governed |
 
-Điểm phân biệt quan trọng là: Separate Ways được chọn khi **không cần quan hệ tích hợp**. Conformist, ACL, Customer-Supplier hay Partnership đều giả định có một dạng phụ thuộc hoặc trao đổi cần quản lý.
+The key distinction is: Separate Ways is chosen when **no integration relationship is needed**. Conformist, ACL, Customer-Supplier, and Partnership all assume some form of dependency or exchange must be managed.
 
-## 2. Vì sao chủ động không tích hợp có thể là lựa chọn đúng?
+## 2. Why Can Intentionally Not Integrating Be the Right Choice?
 
-Tích hợp tạo ra giá trị khi nó giúp các bên đưa ra quyết định tốt hơn, giảm thao tác, nâng chất lượng dịch vụ hoặc đáp ứng một nghĩa vụ nghiệp vụ. Nhưng tích hợp cũng tạo ra chi phí và ràng buộc lâu dài. Một đường kết nối mới cần được thiết kế, bảo mật, kiểm thử, giám sát, hỗ trợ, nâng cấp và phối hợp khi có lỗi.
+Integration creates value when it enables better decisions, reduces manual effort, raises service quality, or fulfills a business obligation. Yet integration also creates long-term costs and constraints. A new connection must be designed, secured, tested, monitored, supported, upgraded, and coordinated when errors happen.
 
-Nếu hai context ít trao đổi, hoặc thông tin trao đổi không làm thay đổi quyết định của bên nhận, tích hợp có thể chỉ tạo thêm điểm phụ thuộc.
+If two contexts rarely exchange data, or exchanged info does not alter decisions on the receiving side, integration may merely add another dependency point.
 
-### 2.1. Giá trị của tích hợp cần được chỉ ra cụ thể
+### 2.1. Integration Value Must Be Concretely Demonstrated
 
-Trước khi đề xuất tích hợp, hãy xác định kết quả nghiệp vụ nào sẽ tốt hơn:
+Before proposing an integration, identify which business outcome will improve:
 
-- Một quyết định có thể được đưa ra nhanh hơn hoặc chính xác hơn không?
-- Khách hàng có nhận được trải nghiệm liền mạch hơn không?
-- Có giảm được nhập liệu lặp lại, sai lệch hoặc chi phí vận hành đáng kể không?
-- Có đáp ứng yêu cầu pháp lý, kiểm soát, kiểm toán hoặc cam kết dịch vụ nào không?
-- Có dữ liệu nào cần đồng bộ để tránh hai bên đưa ra quyết định mâu thuẫn không?
-- Có quy trình nào thực sự không thể hoàn thành nếu thiếu thông tin từ context kia không?
+- Can a decision be made faster or more accurately?
+- Will customers receive a more seamless experience?
+- Does it eliminate significant duplicate data entry, discrepancies, or operational cost?
+- Does it satisfy legal, control, audit, or service-level requirements?
+- Must specific data synchronize to prevent conflicting decisions across both sides?
+- Is there a workflow that genuinely cannot complete without information from the other context?
 
-Nếu không thể nêu rõ ai cần thông tin gì, vào thời điểm nào và sẽ quyết định điều gì dựa trên thông tin đó, nhu cầu tích hợp có thể chưa đủ rõ.
+If you cannot clearly state who needs what information, at what moment, and what decision will be made from it, the integration need may not be clear enough yet.
 
-### 2.2. Chi phí tích hợp không chỉ là chi phí lập trình
+### 2.2. Integration Costs Are More Than Coding Costs
 
-Hãy tính đến toàn bộ vòng đời của một quan hệ tích hợp:
+Account for the full lifecycle of an integration relationship:
 
-| Nhóm chi phí | Ví dụ |
+| Cost Category | Examples |
 |---|---|
-| Phát triển ban đầu | Thiết kế API hoặc event, mapping dữ liệu, xử lý lỗi, bảo mật, triển khai |
-| Vận hành | Hạ tầng, giám sát, cảnh báo, trực hỗ trợ, xử lý sự cố và phục hồi |
-| Phối hợp | Họp thống nhất ngữ nghĩa, lập kế hoạch phát hành, điều tra lỗi liên nhóm |
-| Thay đổi | Versioning, tương thích ngược, migration, deprecation và cập nhật consumer |
-| Phụ thuộc | Chậm trễ khi upstream lỗi, thay đổi lịch phát hành, giới hạn năng lực của bên cung cấp |
-| Chất lượng dữ liệu | Đồng bộ trễ, bản ghi trùng, dữ liệu thiếu, sai đơn vị hoặc khác cách hiểu |
-| Bảo mật và tuân thủ | Phân quyền, chia sẻ dữ liệu cá nhân, lưu vết truy cập, thời hạn lưu trữ |
+| Initial development | API or event design, data mapping, error handling, security, deployment |
+| Operations | Infrastructure, monitoring, alerting, on-call support, incident handling and recovery |
+| Coordination | Semantic alignment meetings, release planning, cross-team bug investigation |
+| Change management | Versioning, backward compatibility, migration, deprecation, consumer updates |
+| Dependency | Delays when upstream fails, release schedule shifts, provider capacity limits |
+| Data quality | Sync lag, duplicate records, missing data, wrong units, or differing interpretations |
+| Security and compliance | Access control, sharing personal data, access auditing, retention periods |
 
-Một tích hợp có vẻ nhỏ ở thời điểm đầu có thể trở thành cam kết phải duy trì trong nhiều năm. Vì vậy, hãy so sánh giá trị dự kiến với tổng chi phí sở hữu và rủi ro phụ thuộc, thay vì chỉ so sánh số ngày lập trình.
+An integration that looks tiny at first can become a commitment maintained for many years. Therefore, compare projected value against total cost of ownership and dependency risks, rather than just days of coding.
 
-### 2.3. Độc lập có thể bảo vệ khả năng thay đổi
+### 2.3. Independence Protects Ability to Change
 
-Khi hai context không phụ thuộc vào hợp đồng của nhau, mỗi nhóm có thể:
+When two contexts do not depend on each other's contracts, each team can:
 
-- Thay đổi mô hình và quy tắc trong phạm vi riêng với ít phối hợp hơn.
-- Lựa chọn công nghệ và nhịp phát hành phù hợp với nhu cầu của mình.
-- Tránh đưa thuật ngữ của context khác vào mô hình nội bộ.
-- Hạn chế sự cố lan truyền qua chuỗi tích hợp.
-- Giữ quyền sở hữu dữ liệu và trách nhiệm rõ ràng.
+- Change models and rules within its own scope with less coordination.
+- Choose technology and release cadences matching its own needs.
+- Avoid introducing terms from other contexts into its internal model.
+- Contain failures from cascading across integration chains.
+- Keep data ownership and accountability clear.
 
-Độc lập không tự động làm hệ thống đơn giản. Mỗi context vẫn phải vận hành tốt và có thể phát sinh chi phí trùng lặp. Nhưng nếu các bên không cần chia sẻ quyết định hoặc dữ liệu ở thời gian thực, việc tránh tích hợp có thể giảm đáng kể độ phức tạp tổng thể.
+Independence does not automatically make a system simple. Each context still must operate well and may incur some duplication cost. Yet if parties do not need to share decisions or real-time data, avoiding integration can substantially reduce overall complexity.
 
-## 3. Khi nào nên cân nhắc Separate Ways?
+## 3. When Should Separate Ways Be Considered?
 
-Separate Ways thường phù hợp khi phần lớn các điều kiện sau được đáp ứng:
+Separate Ways typically fits when most of the following conditions hold:
 
-### 3.1. Không có phụ thuộc nghiệp vụ trực tiếp
+### 3.1. No Direct Business Dependency
 
-Hai context có mục tiêu và quy trình độc lập. Kết quả của context này không phải đầu vào cần thiết cho quyết định của context kia. Một context có thể tiếp tục hoạt động ngay cả khi context còn lại ngừng hoạt động.
+Both contexts have independent goals and workflows. One context's output is not a necessary input for the other context's decisions. One context can keep operating even if the other shuts down.
 
-Ví dụ, lịch đào tạo nhân viên cửa hàng không cần biết trạng thái bảo trì từng máy đóng gói trong kho trung tâm để quyết định nhân viên nào cần học khóa an toàn bán hàng. Hai quy trình có thể cùng dùng danh sách địa điểm, nhưng nếu không cần cập nhật hoặc kiểm soát chéo, chưa có lý do để tạo tích hợp.
+For instance, store staff training schedules do not need maintenance status of every packing machine in the central warehouse to decide which employees need a retail safety course. Two workflows might both use location lists, yet without cross-updates or cross-controls, there is no reason yet to build integration.
 
-### 3.2. Thông tin trao đổi ít thay đổi quyết định
+### 3.2. Exchanged Information Rarely Alters Decisions
 
-Một context có thể quan tâm đến dữ liệu của context khác, nhưng sự quan tâm đó chưa chắc tạo thành nhu cầu tích hợp. Nếu thông tin chỉ hữu ích cho một báo cáo tham khảo không thường xuyên, một quy trình tổng hợp định kỳ có thể đủ. Cần xác định liệu báo cáo đó là một nhu cầu riêng hay đang che giấu một phụ thuộc vận hành thực sự.
+One context may take interest in another context's data, yet interest alone does not create an integration need. If info only serves an occasional reference report, a periodic aggregation workflow may suffice. Check whether that report is a standalone need or masks a real operational dependency.
 
-### 3.3. Lợi ích thấp hơn tổng chi phí
+### 3.3. Benefits Are Lower Than Total Costs
 
-Tích hợp có thể giảm một vài thao tác thủ công nhưng lại cần duy trì schema, mapping, giám sát và lịch phát hành giữa hai nhóm. Nếu số lần sử dụng ít, tác động nhỏ và có cách xử lý độc lập chấp nhận được, không tích hợp có thể là lựa chọn hợp lý.
+Integration might save a few manual steps yet require maintaining schemas, mappings, monitoring, and release schedules across two teams. If usage is rare, impact is small, and acceptable independent handling exists, not integrating can be rational.
 
-### 3.4. Hai bên cần mô hình và nhịp thay đổi khác nhau
+### 3.4. Both Sides Need Different Models and Change Cadences
 
-Một context có thể thay đổi thuật ngữ, cấu trúc hoặc quy trình thường xuyên; context còn lại có thể cần ổn định lâu dài. Nếu việc kết nối buộc hai bên phải đồng bộ thay đổi mà không tạo giá trị tương xứng, giữ độc lập giúp bảo vệ quyền tự chủ.
+One context may alter terms, structures, or workflows frequently; the other may need long-term stability. If connecting forces both sides to synchronize changes without commensurate value, staying independent protects autonomy.
 
-### 3.5. Có thể chấp nhận sự độc lập về dữ liệu và quy trình
+### 3.5. Data and Process Independence Is Acceptable
 
-Separate Ways phù hợp khi mỗi context có thể duy trì nguồn dữ liệu có thẩm quyền của mình mà không phải đồng bộ trạng thái nghiệp vụ liên tục với bên kia. Nếu hai bên cùng chịu trách nhiệm cho một cam kết với khách hàng hoặc một nghĩa vụ pháp lý, cần kiểm tra rất kỹ trước khi quyết định không tích hợp.
+Separate Ways fits when each context can maintain its authoritative data source without continuously syncing business state with the other side. If both share responsibility for a customer commitment or legal obligation, verify carefully before deciding not to integrate.
 
-### 3.6. Không có yêu cầu bắt buộc phải kết nối
+### 3.6. No Mandatory Requirement to Connect
 
-Một số yêu cầu pháp lý, kiểm soát nội bộ, bảo mật, kiểm toán hoặc hợp đồng dịch vụ có thể bắt buộc dữ liệu phải được trao đổi. Nếu có nghĩa vụ như vậy, không thể chỉ dựa trên chi phí để bỏ qua. Cần xác minh yêu cầu và tìm cách đáp ứng với mức tích hợp tối thiểu cần thiết.
+Legal, internal control, security, audit, or service-contract obligations may mandate data exchange. If such obligations exist, cost alone cannot justify skipping it. Verify requirements and fulfill them with minimal necessary integration.
 
-## 4. Ví dụ: hai năng lực độc lập trong doanh nghiệp bán lẻ
+## 4. Example: Two Independent Capabilities in a Retail Business
 
-Giả sử một doanh nghiệp bán lẻ có hai bounded context:
+Suppose a retail enterprise has two bounded contexts:
 
-- `Store Training` quản lý khóa học, lịch học, tài liệu, đăng ký và kết quả đào tạo nhân viên cửa hàng.
-- `Warehouse Maintenance` quản lý thiết bị kho, kế hoạch bảo trì, lịch kỹ thuật viên, vật tư thay thế và biên bản hoàn thành.
+- `Store Training` manages courses, schedules, materials, enrollments, and store employee training results.
+- `Warehouse Maintenance` manages warehouse equipment, maintenance plans, technician schedules, spare parts, and completion records.
 
-Hai context cùng thuộc doanh nghiệp và đều có thể lưu mã địa điểm. Tuy nhiên, quy trình đào tạo không cần đọc lịch bảo trì thiết bị để quyết định nhân viên nào tham gia khóa học. Quy trình bảo trì cũng không cần đọc điểm học tập để lên lịch bảo dưỡng máy móc.
+Both contexts belong to the same enterprise and may store location codes. However, training workflows do not need to read equipment maintenance schedules to assign employee courses. Maintenance workflows do not need training scores to schedule machine servicing.
 
-### 4.1. Mô hình và dữ liệu riêng
+### 4.1. Separate Models and Data
 
-| Góc nhìn | Store Training | Warehouse Maintenance |
+| Perspective | Store Training | Warehouse Maintenance |
 |---|---|---|
-| Mục tiêu | Bảo đảm nhân viên có kiến thức và kỹ năng cần thiết | Bảo đảm thiết bị kho được bảo trì và sẵn sàng vận hành |
-| Đối tượng trung tâm | Nhân viên, khóa học, lần đăng ký, kết quả học | Thiết bị, kế hoạch bảo trì, lệnh công việc, lần thực hiện |
-| Quy tắc tiêu biểu | Điều kiện tham gia, thời hạn hoàn thành, điều kiện đạt | Chu kỳ bảo trì, mức độ ưu tiên, điều kiện nghiệm thu |
-| Nguồn dữ liệu có thẩm quyền | Hồ sơ đào tạo | Hồ sơ thiết bị và bảo trì |
-| Nhịp thay đổi | Theo chương trình đào tạo và chính sách nhân sự | Theo tình trạng thiết bị và kế hoạch vận hành kho |
-| Quyết định từ context kia cần dùng | Không có trong phạm vi hiện tại | Không có trong phạm vi hiện tại |
+| Goal | Ensure employees have needed knowledge and skills | Ensure warehouse equipment stays maintained and operational |
+| Central concepts | Employee, course, enrollment, learning outcome | Equipment, maintenance plan, work order, execution record |
+| Typical rules | Eligibility, completion deadlines, passing criteria | Maintenance intervals, priority levels, acceptance criteria |
+| Authoritative data source | Training records | Equipment and maintenance records |
+| Change cadence | Follows training curriculum and HR policies | Follows equipment condition and warehouse operations |
+| Decisions needed from other context | None in current scope | None in current scope |
 
-Hai mô hình có thể cùng chứa `LocationId`, nhưng điều đó không đòi hỏi phải chia sẻ một entity `Location` hoặc tích hợp trực tiếp. Nếu cần, mỗi context có thể lưu mã địa điểm theo hợp đồng hoặc quy ước tổ chức đã thống nhất, với định nghĩa và quyền sở hữu được ghi nhận ở nơi phù hợp.
+Both models may contain `LocationId`, yet that does not require sharing a `Location` entity or integrating directly. If needed, each context can store location codes under agreed enterprise conventions, with definitions and ownership documented appropriately.
 
-### 4.2. Context map với Separate Ways
+### 4.2. Context Map with Separate Ways
 
 ```mermaid
 flowchart TB
@@ -156,154 +156,154 @@ flowchart TB
     T -.->|Separate Ways| M
 ```
 
-Không có API để đồng bộ khóa học sang lịch bảo trì, không có sự kiện đào tạo làm thay đổi lệnh bảo trì, và không có quy trình ghi trực tiếp dữ liệu từ context này vào context kia. Mỗi context có thể triển khai, kiểm thử và phát hành theo lịch riêng.
+There is no API syncing courses into maintenance schedules, no training event altering maintenance work orders, and no process writing directly from one context into the other. Each context can deploy, test, and release on its own schedule.
 
-### 4.3. Nếu quản lý muốn xem báo cáo tổng hợp thì sao?
+### 4.3. What If Management Wants a Combined Report?
 
-Nhu cầu báo cáo tổng hợp cần được đánh giá riêng. Có thể có một hệ thống phân tích nhận các tập dữ liệu được phê duyệt theo lịch để tổng hợp chỉ số nhân sự và vận hành. Hệ thống báo cáo đó là một nhu cầu dữ liệu riêng, với mục tiêu, quyền truy cập, độ trễ và trách nhiệm khác.
+Consolidated reporting needs must be evaluated separately. An analytics system can receive approved datasets on a schedule to summarize HR and operational metrics. That reporting system represents a distinct data need with different goals, access permissions, latency, and responsibilities.
 
-Việc tạo một luồng dữ liệu phục vụ báo cáo không nhất thiết có nghĩa hai bounded context phải phụ thuộc trực tiếp vào nhau. Tuy nhiên, nếu báo cáo bắt đầu điều khiển quyết định vận hành theo thời gian thực hoặc yêu cầu đồng bộ trạng thái, quan hệ đã thay đổi và cần xem xét lại context map.
+Creating a reporting data pipeline does not automatically mean the two bounded contexts must depend directly on one another. However, if reports start driving real-time operational decisions or require synchronized states, the relationship has changed and the context map must be revisited.
 
-## 5. Phân tích một quyết định Separate Ways
+## 5. Analyzing a Separate Ways Decision
 
-Để tránh biến Separate Ways thành cảm tính, hãy ghi nhận cả giá trị của tích hợp và chi phí của việc duy trì nó.
+To avoid making Separate Ways an arbitrary gut call, document both integration value and maintenance costs.
 
-### 5.1. Xác định nhu cầu trước khi chọn giải pháp
+### 5.1. Identify the Need Before Choosing a Solution
 
-Hãy mô tả nhu cầu theo mẫu:
+Describe the need using this template:
 
-> Vai trò nào cần thông tin gì từ context nào, vào thời điểm nào, để đưa ra quyết định hoặc hoàn thành công việc gì?
+> Which role needs what information from which context, at what moment, to make what decision or complete what task?
 
-Nếu không thể hoàn thành câu này bằng một tình huống thực tế, chưa nên thiết kế API hoặc sự kiện. Có thể yêu cầu tích hợp chỉ xuất phát từ mong muốn “mọi hệ thống đều phải kết nối” mà chưa có use case cụ thể.
+If this sentence cannot be completed with a real scenario, do not design APIs or events yet. Integration requests sometimes stem from a desire that "every system should connect" without a concrete use case.
 
-### 5.2. So sánh giá trị và chi phí
+### 5.2. Comparing Value and Cost
 
-Một bảng đánh giá có thể dùng các tiêu chí sau:
+An evaluation table can use these criteria:
 
-| Tiêu chí | Câu hỏi đánh giá | Dấu hiệu nghiêng về Separate Ways |
+| Criterion | Evaluation Question | Signal Leaning Toward Separate Ways |
 |---|---|---|
-| Giá trị nghiệp vụ | Tích hợp cải thiện kết quả nào? | Không xác định được quyết định hoặc kết quả sẽ tốt hơn |
-| Tần suất | Nhu cầu trao đổi xảy ra bao lâu một lần? | Hiếm khi cần hoặc chỉ phục vụ tham khảo |
-| Độ kịp thời | Thông tin cần mới đến mức nào? | Không cần đồng bộ tức thời hoặc gần thời gian thực |
-| Tính nhất quán | Hai bên có phải cùng giữ một trạng thái không? | Không có bất biến hoặc cam kết xuyên hai context |
-| Chi phí vòng đời | Phát triển, vận hành, bảo mật và nâng cấp tốn bao nhiêu? | Chi phí duy trì lớn hơn lợi ích dự kiến |
-| Quyền tự chủ | Tích hợp có làm chậm thay đổi của một bên không? | Hai bên cần phát triển độc lập |
-| Rủi ro | Không tích hợp có gây vi phạm, sai lệch hoặc ảnh hưởng khách hàng không? | Rủi ro có thể kiểm soát và được chấp nhận |
-| Phương án khác | Có cách xử lý đơn giản hơn không? | Có thể dùng quy trình độc lập hoặc báo cáo riêng |
+| Business value | What outcome does integration improve? | Cannot identify a better decision or outcome |
+| Frequency | How often does the exchange need arise? | Rarely needed or strictly informational |
+| Timeliness | How fresh must the information be? | Does not need immediate or near-real-time sync |
+| Consistency | Must both sides uphold a single shared state? | No invariants or commitments spanning both contexts |
+| Lifecycle cost | How much do dev, ops, security, and upgrades cost? | Maintenance costs exceed expected benefits |
+| Autonomy | Does integration slow changes on one side? | Both sides need independent evolution |
+| Risk | Does not integrating cause violations, drift, or customer impact? | Risks are controllable and acceptable |
+| Alternatives | Is there a simpler handling approach? | Independent workflows or separate reports suffice |
 
-Có thể dùng một phép so sánh định tính:
+A qualitative comparison can be used:
 
 ```text
-Giá trị ròng của tích hợp
-  = Lợi ích nghiệp vụ dự kiến
-    - Chi phí phát triển và vận hành
-    - Chi phí phối hợp và thay đổi
-    - Rủi ro do phụ thuộc và chia sẻ dữ liệu
+Net value of integration
+  = Expected business benefit
+    - Development and operational costs
+    - Coordination and change costs
+    - Risks from dependency and data sharing
 ```
 
-Đây là khung suy nghĩ, không phải công thức tài chính chính xác. Với quyết định có tác động lớn, nên lượng hóa lợi ích, xác suất sự cố, chi phí vận hành và nghĩa vụ tuân thủ theo dữ liệu thực tế.
+This is a thinking framework, not an exact financial formula. For high-impact decisions, quantify benefits, incident probabilities, operational costs, and compliance obligations using real data.
 
-### 5.3. Ghi rõ phạm vi của quyết định
+### 5.3. Specify Scope of the Decision
 
-Separate Ways nên có phạm vi và giả định cụ thể:
+Separate Ways should state concrete scope and assumptions:
 
-- Hai context nào được giữ độc lập?
-- Những use case nào đã được xem xét?
-- Dữ liệu hoặc năng lực nào hiện không cần trao đổi?
-- Có ngoại lệ hoặc nghĩa vụ nào cần một kênh phối hợp khác không?
-- Ai sở hữu quyết định và khi nào cần xem xét lại?
+- Which two contexts are kept independent?
+- Which use cases were reviewed?
+- Which data or capabilities currently do not need exchange?
+- Are there exceptions or obligations needing another coordination channel?
+- Who owns the decision and when must it be reviewed?
 
-Điều này giúp người khác không hiểu nhầm rằng hai context bị cấm tích hợp trong mọi tình huống tương lai.
+This prevents others from misunderstanding that two contexts are permanently banned from integrating under future scenarios.
 
-## 6. Điều gì cần làm rõ trước khi quyết định không tích hợp?
+## 6. What Must Be Clarified Before Deciding Not to Integrate?
 
-### 6.1. Phụ thuộc ẩn qua con người
+### 6.1. Hidden Dependencies via Humans
 
-Hai hệ thống có thể không gọi API của nhau nhưng nhân viên thường xuyên xuất dữ liệu từ bên này rồi nhập vào bên kia. Đây vẫn là một dạng phối hợp và có chi phí, rủi ro sai sót, độ trễ và trách nhiệm dữ liệu.
+Two systems might not call each other's APIs while employees regularly export data from one and import it into the other. That is still coordination and carries costs, error risks, latency, and data accountability.
 
-Hãy quan sát quy trình thực tế:
+Observe actual workflows:
 
-- Ai xuất dữ liệu, ai nhận và ai xác minh?
-- Có sửa hoặc chuyển đổi dữ liệu trước khi nhập không?
-- Nếu file thiếu hoặc sai, ai phát hiện và xử lý?
-- Công việc có dừng lại khi người phụ trách vắng mặt không?
-- Có cam kết thời gian hoặc kiểm soát pháp lý nào gắn với việc chuyển dữ liệu không?
+- Who exports, who receives, and who verifies data?
+- Is data edited or transformed prior to import?
+- If a file is missing or wrong, who detects and fixes it?
+- Does work halt when the responsible person is absent?
+- Are there timing commitments or legal controls tied to data transfers?
 
-Nếu thao tác thủ công diễn ra thường xuyên và ảnh hưởng đến quyết định quan trọng, nhóm cần đánh giá lại giá trị tích hợp. Không nên gọi đó là Separate Ways mà bỏ qua một đường phụ thuộc đang tồn tại.
+If manual operations happen frequently and affect key decisions, the team must re-evaluate integration value. Do not call it Separate Ways while ignoring an existing dependency path.
 
-### 6.2. Dữ liệu trùng lặp và nguồn có thẩm quyền
+### 6.2. Duplicated Data and Authoritative Sources
 
-Hai context độc lập có thể lưu những dữ kiện giống nhau, nhưng cần phân biệt:
+Two independent contexts may store similar facts, yet must distinguish:
 
-- **Dữ liệu cục bộ:** dữ liệu được context quản lý để phục vụ mô hình và quy tắc riêng.
-- **Dữ liệu tham chiếu:** mã hoặc giá trị được dùng để nhận diện đối tượng bên ngoài, có thể được cung cấp qua một quy ước hoặc nguồn chung.
-- **Bản sao dữ liệu:** thông tin được sao chép để phục vụ một mục tiêu cụ thể; cần biết ai sở hữu nguồn gốc và bản sao có cần cập nhật hay không.
+- **Local data:** data managed by a context to serve its own model and rules.
+- **Reference data:** codes or values identifying external objects, potentially supplied via shared conventions or common sources.
+- **Data copy:** information copied for a specific purpose; must clarify who owns the origin and whether copies need updates.
 
-Nếu hai context cùng tự nhận sở hữu một thuộc tính có ý nghĩa toàn tổ chức, chẳng hạn trạng thái pháp lý của một nhân viên, có thể phát sinh mâu thuẫn. Cần xác định nguồn có thẩm quyền hoặc xem xét một quan hệ tích hợp tối thiểu. Separate Ways không phải lý do để tạo hai nguồn sự thật cạnh tranh cho cùng một cam kết nghiệp vụ.
+If two contexts both claim ownership of an organization-wide attribute, such as an employee's legal status, conflicts can emerge. Identify the authoritative source or consider minimal integration. Separate Ways is not an excuse to create two competing sources of truth for the same business commitment.
 
-### 6.3. Nghĩa vụ pháp lý, kiểm soát và bảo mật
+### 6.3. Legal, Control, and Security Obligations
 
-Không tích hợp có thể giảm phạm vi chia sẻ dữ liệu, nhưng không tự động giải quyết mọi nghĩa vụ quản trị. Hãy xác minh yêu cầu lưu trữ, kiểm toán, phân quyền, thời hạn lưu giữ và báo cáo. Nếu cần trao đổi dữ liệu, chỉ chia sẻ phần tối thiểu cần thiết với mục đích và trách nhiệm rõ ràng.
+Not integrating can reduce data-sharing scope, yet does not automatically resolve governance duties. Verify storage, audit, access control, retention period, and reporting rules. If data must be exchanged, share only the minimum needed with clear purpose and accountability.
 
-### 6.4. Cam kết xuyên context
+### 6.4. Cross-Context Commitments
 
-Nếu hai context cùng tham gia vào một hành trình khách hàng hoặc một cam kết kinh doanh, cần xác định xem chúng có phải phối hợp để bảo đảm kết quả hay không. Ví dụ, nếu trạng thái bảo trì thiết bị kho quyết định liệu đơn hàng có thể được giao đúng hạn, hai năng lực có thể đã có phụ thuộc vận hành. Khi đó, cần đánh giá một hợp đồng trạng thái hoặc quy trình điều phối phù hợp thay vì giả định chúng hoàn toàn độc lập.
+If two contexts participate in the same customer journey or business commitment, check whether they must coordinate to ensure outcomes. For example, if warehouse equipment maintenance status determines whether orders can ship on time, the two capabilities may already share an operational dependency. Evaluate an appropriate status contract or coordination workflow rather than assuming complete independence.
 
-### 6.5. Không nhầm Separate Ways với việc thiếu khả năng tích hợp
+### 6.5. Do Not Confuse Separate Ways with Lack of Integration Capability
 
-Đôi khi nhóm chọn không tích hợp chỉ vì thiếu ngân sách, quyền truy cập hoặc công nghệ. Đó có thể là một quyết định tạm thời hoặc một ràng buộc, không phải kết luận rằng tích hợp không đem lại giá trị.
+Sometimes teams choose not to integrate merely due to lacking budget, access rights, or technology. That may be a temporary decision or constraint, not a conclusion that integration brings no value.
 
-Hãy ghi rõ lý do:
+Clearly record the reason:
 
-- Không có nhu cầu nghiệp vụ đủ lớn: Separate Ways có thể là lựa chọn chiến lược.
-- Có nhu cầu nhưng chi phí hiện tại quá cao: ghi nhận trade-off và điều kiện xem xét lại.
-- Có nhu cầu bắt buộc nhưng chưa thể thực hiện: ghi nhận rủi ro, biện pháp tạm thời và người chịu trách nhiệm.
+- Insufficient business need: Separate Ways may be a strategic choice.
+- Need exists but current cost is too high: record the trade-off and review triggers.
+- Mandatory need exists but cannot yet execute: record risks, interim measures, and accountable owner.
 
-## 7. Cách duy trì các context độc lập
+## 7. Maintaining Independent Contexts
 
-Chọn Separate Ways không kết thúc trách nhiệm kiến trúc. Mỗi context vẫn cần ranh giới, quyền sở hữu và vận hành rõ ràng.
+Choosing Separate Ways does not end architectural accountability. Each context still needs clear boundaries, ownership, and operations.
 
-### 7.1. Duy trì ngôn ngữ và mô hình riêng
+### 7.1. Maintain Distinct Language and Models
 
-Mỗi context duy trì Ubiquitous Language, quy tắc và mô hình nội bộ của mình. Không tạo một lớp domain chung chỉ để chia sẻ tên gọi khi ý nghĩa nghiệp vụ khác nhau. Nếu cùng dùng một mã tham chiếu, hãy thống nhất cách nhận diện mà không kéo theo việc chia sẻ toàn bộ mô hình.
+Each context preserves its own Ubiquitous Language, rules, and internal model. Do not create a shared domain layer merely to share names when business meanings differ. If using a common reference code, align on identification conventions without pulling in entire shared models.
 
-### 7.2. Giữ quyền sở hữu dữ liệu
+### 7.2. Preserve Data Ownership
 
-Mỗi context chịu trách nhiệm về dữ liệu có thẩm quyền trong phạm vi của mình. Các nhóm không ghi trực tiếp vào cơ sở dữ liệu của nhau. Nếu có nhu cầu sử dụng dữ liệu tham khảo, xác định rõ nguồn, mục đích và giới hạn sử dụng.
+Each context is accountable for authoritative data within its scope. Teams do not write directly into each other's databases. If reference data is needed, clarify the source, purpose, and usage boundaries.
 
-### 7.3. Quản lý quy trình thủ công nếu có
+### 7.3. Manage Manual Workflows If Any Exist
 
-Nếu hai bên vẫn cần trao đổi thông tin qua con người, hãy ghi rõ ai thực hiện, tần suất, định dạng, kiểm tra lỗi và cách lưu vết. Một quy trình thủ công không nên trở thành đường tích hợp không được ai sở hữu.
+If parties still exchange information through people, document who performs it, frequency, format, error checks, and audit trails. A manual workflow should not become an unowned integration path.
 
-### 7.4. Theo dõi dấu hiệu phụ thuộc mới
+### 7.4. Monitor Signs of Emerging Dependencies
 
-Khi nghiệp vụ phát triển, hai context có thể bắt đầu cần thông tin của nhau. Theo dõi các dấu hiệu như:
+As business evolves, two contexts may begin needing each other's information. Watch for signs such as:
 
-- Nhân viên thường xuyên nhập cùng một dữ liệu vào hai nơi.
-- Một quyết định bị trì hoãn vì phải hỏi nhóm khác.
-- Các báo cáo thủ công trở thành đầu vào cho vận hành hằng ngày.
-- Sai lệch giữa hai nguồn dữ liệu gây ảnh hưởng khách hàng hoặc tài chính.
-- Một thay đổi ở context này liên tục buộc context kia phải điều chỉnh quy trình.
+- Staff routinely enter identical data into two places.
+- Decisions stall waiting to ask another team.
+- Manual reports become daily operational inputs.
+- Discrepancies between two data sources impact customers or finances.
+- Changes in one context repeatedly force workflow adjustments in the other.
 
-Những dấu hiệu này là lý do để đánh giá lại quan hệ, không phải chỉ thị tự động phải xây API.
+These signs are prompts to re-evaluate the relationship, not automatic mandates to build APIs.
 
-## 8. Khi nào nên xem xét lại Separate Ways?
+## 8. When Should Separate Ways Be Revisited?
 
-Quyết định Separate Ways có thể đúng ở thời điểm hiện tại nhưng không nhất thiết đúng mãi mãi. Hãy xem xét lại khi:
+A Separate Ways decision may be right today yet not forever. Revisit it when:
 
-1. Hai context bắt đầu tham gia cùng một hành trình hoặc cam kết nghiệp vụ.
-2. Một context cần dữ liệu từ context kia để ra quyết định có tác động lớn.
-3. Thao tác thủ công giữa hai bên trở nên thường xuyên, tốn kém hoặc dễ sai.
-4. Sai lệch dữ liệu gây thiệt hại, khiếu nại hoặc vi phạm kiểm soát.
-5. Có yêu cầu pháp lý hoặc hợp đồng mới về chia sẻ dữ liệu.
-6. Chi phí tích hợp giảm đáng kể nhờ nền tảng hoặc năng lực dùng chung.
-7. Một thay đổi chiến lược khiến hai năng lực cần phối hợp chặt chẽ hơn.
+1. Two contexts start participating in the same journey or business commitment.
+2. One context needs data from the other to make high-impact decisions.
+3. Manual operations between both sides become frequent, costly, or error-prone.
+4. Data discrepancies cause losses, complaints, or control violations.
+5. New legal or contractual obligations mandate data sharing.
+6. Integration costs drop markedly thanks to shared platforms or capabilities.
+7. A strategic shift requires tighter coordination between both capabilities.
 
-Khi xem xét lại, không nhất thiết phải chuyển ngay sang tích hợp trực tiếp. Có thể so sánh các lựa chọn: giữ độc lập, quy trình trao đổi có kiểm soát, báo cáo định kỳ, Published Language, Open Host Service, Customer-Supplier hoặc ACL. Chọn phương án nhỏ nhất đáp ứng được nhu cầu và giữ được quyền sở hữu mô hình.
+When revisiting, you do not have to jump straight to direct integration. Compare options: stay independent, controlled exchange workflows, periodic reporting, Published Language, Open Host Service, Customer-Supplier, or ACL. Choose the smallest option that meets needs while preserving model ownership.
 
-## 9. Mẫu ghi nhận quyết định Separate Ways
+## 9. Template for Recording a Separate Ways Decision
 
-Một quyết định không tích hợp nên được ghi lại như một quyết định kiến trúc có căn cứ. Mẫu sau giúp nhóm sau này hiểu vì sao hai context được giữ độc lập:
+A decision not to integrate should be documented like a reasoned architectural decision. The template below helps future teams understand why two contexts were kept independent:
 
 ```yaml
 decision_id: STORE_TRAINING_AND_WAREHOUSE_MAINTENANCE
@@ -312,67 +312,67 @@ contexts:
   - StoreTraining
   - WarehouseMaintenance
 business_scope:
-  - "Quản lý đào tạo nhân viên cửa hàng"
-  - "Quản lý bảo trì thiết bị kho"
+  - "Manage store employee training"
+  - "Manage warehouse equipment maintenance"
 integration_need:
-  statement: "Không có quyết định nghiệp vụ cần dữ liệu trực tiếp từ context còn lại trong phạm vi hiện tại"
+  statement: "No business decision requires direct data from the other context within current scope"
   use_cases_reviewed:
-    - "Lập lịch đào tạo và ghi nhận kết quả học"
-    - "Lập kế hoạch và nghiệm thu bảo trì thiết bị"
-decision: "Không xây dựng hợp đồng tích hợp trực tiếp"
+    - "Schedule training and record learning outcomes"
+    - "Plan and sign off equipment maintenance"
+decision: "Do not build a direct integration contract"
 rationale:
-  - "Hai context có mục tiêu, vòng đời và quy tắc độc lập"
-  - "Trao đổi dữ liệu không cải thiện đáng kể quyết định nghiệp vụ hiện tại"
-  - "Tích hợp tạo thêm chi phí vận hành và phối hợp"
+  - "Both contexts have independent goals, lifecycles, and rules"
+  - "Data exchange does not significantly improve current business decisions"
+  - "Integration adds operational and coordination costs"
 data_ownership:
-  StoreTraining: "Hồ sơ đào tạo và kết quả học"
-  WarehouseMaintenance: "Hồ sơ thiết bị và lệnh bảo trì"
+  StoreTraining: "Training records and learning outcomes"
+  WarehouseMaintenance: "Equipment records and maintenance work orders"
 constraints:
-  - "Không ghi trực tiếp dữ liệu vào context còn lại"
-  - "Nếu phát sinh báo cáo tổng hợp, đánh giá nhu cầu dữ liệu riêng"
+  - "Do not write data directly into the other context"
+  - "If consolidated reporting arises, evaluate data needs separately"
 review_triggers:
-  - "Xuất hiện quy trình cần trạng thái bảo trì để quyết định lịch đào tạo"
-  - "Có nghĩa vụ pháp lý hoặc kiểm soát yêu cầu trao đổi dữ liệu"
-owner: "Kiến trúc sư miền và đại diện nghiệp vụ của hai context"
-review_date: "Chưa xác định"
+  - "A workflow emerges needing maintenance status to determine training schedules"
+  - "Legal or control obligations require data exchange"
+owner: "Domain architects and business representatives of both contexts"
+review_date: "Undetermined"
 open_questions: []
 ```
 
-Mẫu này chỉ là tài liệu quyết định minh họa, không phải schema bắt buộc. Cần điều chỉnh theo cách tổ chức quản lý quyết định kiến trúc và ghi rõ người chịu trách nhiệm thực tế.
+This template is an illustrative decision record, not a mandatory schema. Adapt it to how your organization manages architectural decisions and record actual accountable owners.
 
-## 10. Checklist và câu hỏi tự kiểm tra
+## 10. Checklist and Self-Check Questions
 
-Trước khi chốt Separate Ways, hãy kiểm tra:
+Before finalizing Separate Ways, verify:
 
-- [ ] Đã xác định rõ hai bounded context và mục tiêu của mỗi context.
-- [ ] Đã tìm hiểu các use case có thể cần trao đổi dữ liệu hoặc hành vi.
-- [ ] Đã xác minh không có cam kết nghiệp vụ quan trọng bị phụ thuộc ẩn.
-- [ ] Đã đánh giá giá trị của tích hợp và tổng chi phí vòng đời.
-- [ ] Đã xác định nguồn dữ liệu có thẩm quyền và trách nhiệm của từng context.
-- [ ] Đã kiểm tra quy trình thủ công, file trao đổi và báo cáo đang tồn tại.
-- [ ] Đã xem xét yêu cầu pháp lý, bảo mật, kiểm toán và lưu trữ.
-- [ ] Đã ghi rõ lý do chọn Separate Ways và phạm vi áp dụng.
-- [ ] Đã xác định dấu hiệu hoặc sự kiện khiến quyết định cần được xem xét lại.
-- [ ] Đã có người chịu trách nhiệm cho việc rà soát quyết định.
+- [ ] Clearly identified both bounded contexts and each context's goal.
+- [ ] Explored use cases that might require exchanging data or behavior.
+- [ ] Verified no key business commitments suffer from hidden dependencies.
+- [ ] Assessed integration value against total lifecycle cost.
+- [ ] Identified authoritative data sources and each context's responsibilities.
+- [ ] Checked existing manual workflows, file exchanges, and reports.
+- [ ] Reviewed legal, security, audit, and retention requirements.
+- [ ] Documented rationale for Separate Ways and applicable scope.
+- [ ] Defined signs or triggers requiring the decision to be revisited.
+- [ ] Assigned an owner accountable for reviewing the decision.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. Hai bounded context cùng thuộc một công ty. Vì sao điều đó chưa đủ để kết luận chúng cần tích hợp?
-2. Một nhóm thường xuyên xuất CSV từ context A rồi nhập vào context B. Có thể coi hai context là Separate Ways không? Cần tìm hiểu điều gì?
-3. Khi nào một bản báo cáo định kỳ không làm mất đi quyết định Separate Ways giữa hai context nguồn?
-4. Nếu hai context cùng lưu `LocationId`, có bắt buộc phải dùng chung entity `Location` không?
-5. Một yêu cầu pháp lý mới bắt buộc trao đổi dữ liệu giữa hai context. Đội cần làm gì với quyết định Separate Ways cũ?
-6. Tại sao thiếu ngân sách tích hợp không tự động chứng minh rằng Separate Ways là lựa chọn chiến lược tốt nhất?
+1. Two bounded contexts belong to the same company. Why is that insufficient to conclude they must integrate?
+2. A team routinely exports CSVs from context A and imports them into context B. Can the two contexts be considered Separate Ways? What needs investigation?
+3. When does a periodic report not invalidate a Separate Ways decision between two source contexts?
+4. If two contexts both store `LocationId`, must they share a `Location` entity?
+5. A new legal requirement mandates data exchange between two contexts. What should the team do with the old Separate Ways decision?
+6. Why does lacking integration budget not automatically prove Separate Ways is the best strategic choice?
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-- Câu 1: Quan hệ tổ chức không chứng minh có phụ thuộc mô hình hoặc use case. Cần tìm xem dữ liệu hay hành vi của bên kia có cần thiết cho quyết định nghiệp vụ nào không.
-- Câu 2: CSV là một kênh trao đổi thủ công và có thể là phụ thuộc ẩn. Cần xem tần suất, người chịu trách nhiệm, tác động khi sai hoặc trễ và quyết định nào dùng dữ liệu đó.
-- Câu 3: Khi báo cáo phục vụ phân tích, có độ trễ được chấp nhận và không điều khiển quyết định vận hành tức thời; cần quản lý mục tiêu, quyền truy cập và nguồn dữ liệu riêng.
-- Câu 4: Không. Có thể dùng cùng mã tham chiếu theo quy ước mà mỗi context vẫn giữ mô hình cục bộ. Chỉ chia sẻ mô hình khi có lý do và cơ chế đồng quản trị phù hợp.
-- Câu 5: Xác minh phạm vi nghĩa vụ, đánh giá dữ liệu tối thiểu cần trao đổi, cập nhật context map và thay quyết định cũ bằng phương án tích hợp phù hợp.
-- Câu 6: Đó có thể chỉ là ràng buộc tạm thời. Cần ghi nhận nhu cầu, rủi ro, phương án tạm thời và điều kiện xem xét lại để không nhầm giới hạn nguồn lực với kết luận về giá trị nghiệp vụ.
+- Question 1: Organizational ties do not prove model or use-case dependencies. Check whether data or behavior from the other side is needed for any business decision.
+- Question 2: CSVs are a manual exchange channel and potentially a hidden dependency. Check frequency, owner, impact of errors or delays, and which decisions consume that data.
+- Question 3: When the report serves analytics, tolerates latency, and does not drive immediate operational decisions; manage its goals, access controls, and separate data feeds.
+- Question 4: No. Both can follow a shared reference code convention while keeping local models. Only share models when justified with proper co-governance.
+- Question 5: Verify obligation scope, evaluate minimal data needed, update the context map, and replace the old decision with an appropriate integration approach.
+- Question 6: That may merely be a temporary constraint. Record the need, risks, interim workarounds, and review triggers so resource limits are not mistaken for business-value conclusions.
 
-## Kết luận
+## Conclusion
 
-Separate Ways là lựa chọn có chủ đích để giữ hai bounded context độc lập khi không có đủ giá trị nghiệp vụ để biện minh cho việc tích hợp. Quyết định này cần dựa trên use case, giá trị, chi phí vòng đời, quyền sở hữu dữ liệu, phụ thuộc ẩn và nghĩa vụ của tổ chức. Ghi rõ lý do cùng điều kiện xem xét lại giúp context map phản ánh đúng lựa chọn chiến lược và tránh tạo ra những kết nối không cần thiết. Khi nhu cầu nghiệp vụ thay đổi, nhóm có thể đánh giá lại và chọn một quan hệ tích hợp phù hợp với mô hình mới.
+Separate Ways is an intentional choice to keep two bounded contexts independent when there is insufficient business value to justify integration. This decision must rest on use cases, value, lifecycle costs, data ownership, hidden dependencies, and organizational obligations. Documenting rationale alongside review triggers keeps the context map reflective of real strategic choices and avoids unnecessary connections. When business needs evolve, teams can reassess and select an integration relationship suited to the new model.

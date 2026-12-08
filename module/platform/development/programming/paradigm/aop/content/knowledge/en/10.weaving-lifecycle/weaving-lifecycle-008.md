@@ -1,10 +1,10 @@
-# So sánh độ bao phủ, chi phí và độ phức tạp vận hành theo thời điểm dệt AOP
+# Comparing Coverage, Cost, and Operational Complexity Across AOP Weaving Times
 
-## 1. Vì sao thời điểm dệt ảnh hưởng đến thiết kế?
+## 1. Why Does Weaving Timing Affect Design?
 
-Trong **Aspect-Oriented Programming (AOP)**, việc dùng **pointcut** để chọn **join point** và dùng **advice** để bổ sung hành vi mới chỉ là phần mô tả logic. Một phần quan trọng không kém là **cách và thời điểm** hệ thống gắn hành vi đó vào chương trình: lúc biên dịch, sau biên dịch, lúc class được nạp, hay khi một lời gọi đi qua proxy/interceptor ở runtime.
+In **Aspect-Oriented Programming (AOP)**, using **pointcuts** to select **join points** and **advice** to add new behavior describes only the logic. Equally important is **how and when** the system attaches that behavior to the program: at compile time, post-compile, when classes load, or when calls pass through a proxy/interceptor at runtime.
 
-Các chiến lược này có thể tạo ra cùng một trace đơn giản:
+These strategies can produce the same simple trace:
 
 ~~~text
 before
@@ -12,515 +12,515 @@ core: execute
 after
 ~~~
 
-Nhưng chúng **không tương đương** về các đặc tính quan trọng:
+Yet they are **not equivalent** on critical properties:
 
-- **Độ bao phủ:** có chặn được những lời gọi nào, method body nào, code thư viện nào, class loader nào; có theo được gọi nội bộ, constructor và field access không?
-- **Chi phí:** phải trả bao nhiêu cho việc dệt lúc build, biến đổi class khi load, tạo proxy, kiểm tra điều kiện động, dispatch lời gọi, lưu bytecode mới và ghi log?
-- **Độ phức tạp vận hành:** cần build/deploy gì, có dễ tìm lỗi thiếu advice không, có kiểm soát class loader hoặc agent không, cập nhật/rollback có an toàn không?
-- **Tính đúng đắn:** có bảo toàn return value, exception, locking, thứ tự advice và số lần target chạy không?
+- **Coverage:** which calls, method bodies, library code, and class loaders can be intercepted; are internal calls, constructors, and field accesses covered?
+- **Cost:** how much is paid for build-time weaving, class transformation on load, proxy creation, dynamic condition checks, call dispatch, storing new bytecode, and logging?
+- **Operational complexity:** what build/deploy steps are needed, how easy is debugging missing advice, can class loaders or agents be controlled, and are updates/rollbacks safe?
+- **Correctness:** are return values, exceptions, locking, advice ordering, and target execution counts preserved?
 
-**Đề bài ở đây không phải tìm ra một kỹ thuật “nhanh nhất” hay “mạnh nhất” tuyệt đối.** Mục tiêu là biết đo và cân nhắc các đánh đổi theo nhu cầu cụ thể. Độ bao phủ phụ thuộc **join point model** và phạm vi instrument của **công cụ AOP được chọn**, không chỉ nhãn “compile-time” hay “runtime”.
+**The goal here is not finding an absolute "fastest" or "most powerful" technique.** The goal is knowing how to measure and weigh trade-offs against concrete requirements. Coverage depends on the **join point model** and instrumentation scope of the **chosen AOP tool**, not merely the label "compile-time" or "runtime."
 
-## 2. Phân loại cho đúng trước khi so sánh
+## 2. Classify Properly Before Comparing
 
-Có hai trục phân loại khác nhau:
+There are two distinct classification axes:
 
-**Trục A — Thời điểm liên kết hành vi**
+**Axis A — Timing of Behavior Binding**
 
-1. **Compile-time weaving (CTW):** gắn logic AOP trong hoặc trước quá trình biên dịch chương trình.
-2. **Post-compile/binary weaving (PCW):** nhận artifact đã biên dịch, biến đổi thành artifact có hành vi AOP trước khi chạy.
-3. **Load-time weaving (LTW):** biến đổi bytecode khi class được định nghĩa trong runtime, dựa trên bộ dệt hoặc transformer đã đăng ký.
-4. **Runtime interception/wiring:** tạo proxy/decorator hoặc dispatcher/interceptor chain để lời gọi đi qua nó lúc runtime.
+1. **Compile-time weaving (CTW):** embeds AOP logic during or before program compilation.
+2. **Post-compile/binary weaving (PCW):** takes an already-compiled artifact and transforms it into an artifact with AOP behavior before running.
+3. **Load-time weaving (LTW):** transforms bytecode when classes are defined at runtime, based on a registered weaver or transformer.
+4. **Runtime interception/wiring:** creates proxies/decorators or dispatchers/interceptor chains so calls flow through them at runtime.
 
-**Trục B — Lớp biểu diễn chịu tác động**
+**Axis B — Representation Layer Affected**
 
-- Source code hoặc abstract syntax tree (AST).
-- Intermediate representation (IR) của compiler.
-- Bytecode/class file hoặc artifact biên dịch tương đương.
-- Object graph, proxy reference, call route hoặc invocation chain.
+- Source code or abstract syntax tree (AST).
+- Compiler intermediate representation (IR).
+- Bytecode/class files or equivalent compiled artifacts.
+- Object graph, proxy references, call routes, or invocation chains.
 
-**Quan trọng:** load-time weaving thường vẫn biến đổi **bytecode**, còn runtime proxy có thể **không sửa bytecode của target**. Vì thế không nên định nghĩa hai thuật ngữ ấy như hai nơi chèn mã hoàn toàn ngang hàng.
+**Important:** load-time weaving typically still transforms **bytecode**, whereas runtime proxies may **leave target bytecode untouched**. Therefore, the two terms should not be treated as equivalent code-injection points.
 
-Một ngôn ngữ AOP cụ thể có thể hỗ trợ nhiều thời điểm. Hơn nữa, một dự án có thể cùng lúc dùng binary weaving cho một concern và proxy cho concern khác. Sự kết hợp đó là hợp lệ nhưng gây rủi ro advice bị áp dụng chồng nhau.
+A concrete AOP language may support multiple timings. Moreover, one project might combine binary weaving for one concern and proxies for another. That combination is valid yet risks overlapping advice applications.
 
-## 3. Cùng một yêu cầu, bốn con đường áp dụng
+## 3. One Requirement, Four Implementation Paths
 
-Giả sử cần ghi nhận trước/sau mọi lần thực thi của một thao tác nghiệp vụ.
+Suppose we need to record before/after every execution of a business operation.
 
 ~~~text
                         ASPECT
               pointcut + before/after advice
-                          │
-             ┌────────────┼─────────────┬─────────────┐
-             ▼            ▼             ▼             ▼
+                          |
+             +------------+-------------+-------------+
+             v            v             v             v
         COMPILE TIME   POST COMPILE   LOAD TIME    RUNTIME ROUTE
-             │            │             │             │
-        Compiler tạo   Weaver sửa    Transformer   Proxy / decorator
-        mã đã dệt      class/JAR     sửa class khi intercept lời gọi
-             │            │          define         │
-             └────────────┴─────────────┴─────────────┘
-                          │
-                          ▼
-                  Chạy chương trình thật
-                          │
-                     Join point khớp?
-                          │
-                  ┌───────┴───────┐
-                 Không            Có
-                  │                │
-                  ▼                ▼
-             Không chạy         Advice chạy
-             advice            ở lượt đó
+             |            |             |             |
+        Compiler emits Weaver edits  Transformer   Proxy / decorator
+        woven code     class/JAR     edits class   intercepts calls
+             |            |          at define        |
+             +------------+-------------+-------------+
+                          |
+                          v
+                   Run real program
+                          |
+                     Join point matches?
+                          |
+                  +-------+-------+
+                 No              Yes
+                  |               |
+                  v               v
+              Advice does     Advice runs
+              not run         on that turn
 ~~~
 
-**Weave xong không có nghĩa advice đã chạy.** Compile có thể kết thúc hôm nay, class được nạp ngày mai, và join point chỉ được thực thi khi một request xuất hiện. Tương tự, proxy có thể được tạo mà không hề có một cuộc gọi nào đi qua nó.
+**Finishing weaving does not mean advice has run.** Compilation can finish today, classes load tomorrow, and join points execute only when requests arrive. Similarly, a proxy can exist without a single call ever traversing it.
 
-Khi đối chiếu các thời điểm dệt, phải đánh giá riêng **thời điểm tạo khả năng can thiệp** và **thời điểm trả chi phí của mỗi invocation**.
+When comparing weaving times, evaluate separately **when interception capability is established** and **when per-invocation costs are paid**.
 
-## 4. Định nghĩa “độ bao phủ” một cách có thể kiểm thử
+## 4. Defining "Coverage" in a Testable Way
 
-Độ bao phủ AOP không chỉ là tỷ lệ method có log. Nên tách ít nhất năm chiều:
+AOP coverage is not merely the percentage of methods that log. Separate at least five dimensions:
 
-| Chiều | Câu hỏi |
+| Dimension | Question |
 |---|---|
-| **Loại join point** | Method call, method execution, constructor, field get/set, static initialization có được hỗ trợ không? |
-| **Phạm vi code** | Chỉ module mình build, cả thư viện binary, code từ nhiều loader, code sinh động? |
-| **Đường lời gọi** | Caller gọi qua proxy hay trực tiếp target? Self-invocation có được nhận diện? |
-| **Quan hệ kiểu/đa hình** | Interface, superclass, subclass override, method kế thừa và bridge method có được chọn đúng? |
-| **Điều kiện runtime** | Target subtype, arguments, annotation, control-flow có khiến lần này khớp nhưng lần khác không? |
+| **Join point kind** | Are method call, method execution, constructor, field get/set, and static initialization supported? |
+| **Code scope** | Only modules we build, or binary libraries, multi-loader code, dynamically generated code? |
+| **Call path** | Do callers go via proxy or directly to target? Is self-invocation recognized? |
+| **Type/polymorphism** | Are interfaces, superclasses, subclass overrides, inherited methods, and bridge methods matched properly? |
+| **Runtime conditions** | Do target subtypes, arguments, annotations, or control flow match one call and skip another? |
 
-Một cách đo hữu ích:
+A useful measure:
 
 ~~~text
-Coverage theo yêu cầu =
-    số tình huống bắt buộc áp dụng advice đã được xác nhận
-    -----------------------------------------------------
-    tổng số tình huống bắt buộc theo đặc tả
+Required coverage =
+    number of mandatory advice scenarios verified
+    -------------------------------------------
+    total mandatory scenarios per specification
 ~~~
 
-Đây là **chỉ số kiểm thử do dự án định nghĩa**, không phải một tỷ lệ có sẵn mà engine AOP tự cung cấp. Mẫu số phải nêu rõ các **trường hợp cần được bảo vệ/quan sát**. Đừng gộp test case vào một phép đếm method rồi tuyên bố đạt đủ mọi đường gọi.
+This is a **project-defined testing metric**, not a built-in ratio reported by an AOP engine. The denominator must list **cases requiring protection/observation**. Do not collapse test cases into a raw method count and claim every call path is covered.
 
-### 4.1. Độ bao phủ “phải chạy” và “không được chạy”
+### 4.1. "Must Run" and "Must Not Run" Coverage
 
-Một pointcut quá rộng cũng là lỗi. Có thể dùng hai phép kiểm:
+An overly broad pointcut is also a bug. Two checks apply:
 
-- **Recall có ý nghĩa nghiệp vụ:** mọi đường bắt buộc đều được advice áp dụng.
-- **Precision có ý nghĩa nghiệp vụ:** các đường ngoài phạm vi không bị advice áp dụng.
+- **Business-meaningful recall:** all mandatory paths have advice applied.
+- **Business-meaningful precision:** out-of-scope paths do not have advice applied.
 
-Ví dụ một policy chỉ dành cho public API nhưng vô tình log mọi helper nội bộ có thể làm tăng chi phí, lộ dữ liệu hoặc tạo advice recursion. Vì vậy nên có cả **positive tests** và **negative tests**.
+For instance, a policy intended only for public APIs that accidentally logs every internal helper increases cost, leaks data, or triggers advice recursion. Hence write both **positive tests** and **negative tests**.
 
-### 4.2. Bản đồ bao phủ mới có giá trị
+### 4.2. Only a Coverage Map Has Value
 
-Một danh sách “100% methods woven” không đủ nếu caller đang chạy các class được nạp bởi loader khác, hoặc một proxy chỉ được dùng ở một nhánh. Cần mô tả **những join point thực tế** và **đường code đi đến chúng**.
+A list saying "100% methods woven" is insufficient if callers run classes loaded by another loader or if a proxy is used on only one branch. Map out **actual join points** and **code paths reaching them**.
 
-## 5. Bảng so sánh tổng quan bốn chiến lược
+## 5. High-Level Comparison Table of Four Strategies
 
-Bảng dưới thể hiện **xu hướng thường gặp, có điều kiện**, không phải xếp hạng tuyệt đối theo một sản phẩm.
+The table below expresses **common conditional tendencies**, not absolute rankings of specific products.
 
-| Tiêu chí | Compile-time | Post-compile binary | Load-time | Runtime proxy/interceptor |
+| Criterion | Compile-Time | Post-Compile Binary | Load-Time | Runtime Proxy/Interceptor |
 |---|---|---|---|---|
-| **Đầu vào chính** | Source/AST/IR + aspect | Class/JAR + aspect | Class bytes + transformer | Target/interface + handler |
-| **Đầu ra chính** | Binary sinh từ mã đã dệt | Binary woven | Class definition đã biến đổi | Proxy/reference/route |
-| **Chi phí setup** | Lúc build | Lúc build/release | Lúc class loading | Khi tạo proxy/chain |
-| **Chi phí runtime** | Code advice và điều kiện động nếu có | Tương tự binary đã dệt | Code advice sau biến đổi | Handler/delegation và code advice |
-| **Sửa target body được không?** | Tùy compiler/weaver | Có nếu engine hỗ trợ | Có nếu transform hợp lệ | Thường không cần sửa body |
-| **Self-invocation** | Có thể thấy nếu weave execution liên quan | Có thể nếu weave execution | Có thể nếu weave execution | Có thể bypass proxy |
-| **Thư viện chỉ có binary** | Không tự có source; tùy pipeline | Có thể weave binary | Có thể transform khi load | Có thể bọc public boundary |
-| **Constructor/field/static** | Tùy join point model | Tùy engine | Tùy engine | Proxy interface không tự hỗ trợ |
-| **Artifact dễ kiểm tra trước deploy** | Thường có | Có woven binary cụ thể | Không nhất thiết có file woven trên đĩa | Cần kiểm tra object wiring |
-| **Vận hành phức tạp nổi bật** | Compiler integration, rebuild | Artifact provenance/reweave | Agent, loader, startup, module | Reference routing, bypass, chain order |
-| **Rollback điển hình** | Redeploy bản build trước | Redeploy woven artifact trước | Thay config/agent rồi restart hoặc cơ chế hợp lệ | Cấp lại reference/chain theo lifecycle |
+| **Primary input** | Source/AST/IR + aspect | Class/JAR + aspect | Class bytes + transformer | Target/interface + handler |
+| **Primary output** | Binary emitted from woven code | Woven binary | Transformed class definition | Proxy/reference/route |
+| **Setup cost** | At build time | At build/release time | At class-loading time | When creating proxy/chain |
+| **Runtime cost** | Advice code + dynamic predicates if any | Similar to woven binary | Advice code after transformation | Handler/delegation + advice code |
+| **Can alter target body?** | Depends on compiler/weaver | Yes if engine supports | Yes if transformation is valid | Usually no need to alter body |
+| **Self-invocation** | Visible if relevant execution woven | Visible if execution woven | Visible if execution woven | Can bypass proxy |
+| **Binary-only libraries** | No source automatically; depends on pipeline | Can weave binaries | Can transform on load | Can wrap public boundary |
+| **Constructor/field/static** | Depends on join point model | Depends on engine | Depends on engine | Interface proxy does not auto-support |
+| **Inspectable artifact pre-deploy** | Often yes | Specific woven binary exists | Not necessarily a woven file on disk | Must inspect object wiring |
+| **Notable operational complexity** | Compiler integration, rebuilds | Artifact provenance/re-weaving | Agent, loader, startup, modules | Reference routing, bypasses, chain order |
+| **Typical rollback** | Redeploy prior build | Redeploy prior woven artifact | Update config/agent then restart or valid mechanism | Reissue references/chains per lifecycle |
 
-Thứ tự nào “tốt hơn” phụ thuộc loại join point cần chọn, ràng buộc triển khai và mức rủi ro chấp nhận được. Không chọn chỉ theo số cột “Có”.
+Which option is "better" depends on required join point kinds, deployment constraints, and acceptable risk. Do not choose by counting "Yes" columns.
 
-## 6. Compile-time weaving: độ bao phủ, chi phí và vận hành
+## 6. Compile-Time Weaving: Coverage, Cost, and Operations
 
-### 6.1. Độ bao phủ
+### 6.1. Coverage
 
-Một compiler-integrated weaver có thể dùng source/AST/IR và type information để nhận diện join point trong **tập code đi qua compiler pipeline đó**. Nếu compiler và ngôn ngữ AOP hỗ trợ method execution hoặc call-site instrumentation, điểm trong tập compile có thể được dệt trước khi deploy.
+A compiler-integrated weaver can use source/AST/IR and type information to identify join points within **code passing through that compiler pipeline**. If the compiler and AOP language support method execution or call-site instrumentation, points in the compiled set can be woven before deployment.
 
-Thế mạnh:
+Strengths:
 
-- Rõ **đầu vào được build** và artifact đầu ra; phù hợp với dự án có quản lý nguồn.
-- Có thể tận dụng semantic information mà compiler cung cấp.
-- Có thể tạo artifact đã có hành vi, ít phụ thuộc vào agent runtime.
+- Clear **build inputs** and output artifacts; fits source-managed projects.
+- Can leverage semantic information provided by the compiler.
+- Produces behavior-bearing artifacts with less reliance on runtime agents.
 
-Giới hạn:
+Limits:
 
-- Code trong thư viện **chỉ có binary** thường không tự nằm trong source transform; một compiler có hỗ trợ binary weaving riêng mới có thể xử lý kiểu đó.
-- Class sinh ra hoặc được nạp theo đường nằm ngoài pipeline có thể không được bao phủ.
-- Chữ ký thay đổi, class chuyển package hoặc thêm override có thể làm pointcut match khác sau rebuild.
-- Khả năng chặn private/final/static/constructor tùy compiler-weaver; **không thể suy từ thời điểm compile**.
+- Code in **binary-only** libraries does not automatically participate in source transforms; a compiler must explicitly support binary weaving to handle them.
+- Classes generated or loaded outside the pipeline may miss coverage.
+- Signature changes, package moves, or added overrides can alter pointcut matches after rebuilds.
+- Interception of `private`/`final`/`static`/constructors depends on the compiler-weaver; **cannot be inferred from compile timing**.
 
-### 6.2. Chi phí
+### 6.2. Cost
 
-Một phần chi phí dịch chuyển sang build:
+Part of the cost shifts to the build:
 
-- Phân tích type hierarchy, matching pointcuts.
-- Biến đổi source/IR và sinh helper code.
-- Chạy compile, tạo artifact và verify.
-- Build cache/rebuild khi code hoặc aspect thay đổi.
+- Analyzing type hierarchies and matching pointcuts.
+- Transforming source/IR and generating helper code.
+- Running compilation, artifact emission, and verification.
+- Build caching/rebuilding when code or aspects change.
 
-Ở runtime **vẫn có chi phí advice và điều kiện runtime**. Nếu advice làm I/O hoặc một pointcut có dynamic predicate, code đã dệt không làm tác vụ ấy trở nên miễn phí.
+At runtime, **advice and dynamic condition costs still exist**. If advice performs I/O or a pointcut has dynamic predicates, woven code does not make those operations free.
 
-### 6.3. Độ phức tạp vận hành
+### 6.3. Operational Complexity
 
-- Cần toolchain compiler/weaver version tương thích.
-- Quy trình kiểm tra generated source, warnings, build cache và source mapping.
-- Artifact phải được tạo lại khi aspect rule đổi.
-- Deploy/rollback có thể rõ ràng thông qua các bản build bất biến.
-- Nếu dùng compiler extension đặc thù, nâng phiên bản compiler có thể làm build fail.
+- Requires compatible compiler/weaver toolchains.
+- Workflows to inspect generated sources, warnings, build caches, and source maps.
+- Artifacts must be rebuilt when aspect rules change.
+- Deploy/rollback can be clean via immutable build artifacts.
+- Specialized compiler extensions can break builds when upgrading compiler versions.
 
-**Phù hợp khi:** kiểm soát được nguồn và pipeline, muốn artifact có thể tái lập và có thể chấp nhận rebuild/redeploy cho thay đổi aspect.
+**Fits well when:** source and pipeline are controlled, reproducible artifacts are desired, and rebuilding/redeploying on aspect edits is acceptable.
 
-## 7. Post-compile weaving: độ bao phủ, chi phí và vận hành
+## 7. Post-Compile Weaving: Coverage, Cost, and Operations
 
-Post-compile weaving nhận **artifact đã biên dịch** rồi tạo một **artifact woven**:
+Post-compile weaving takes an **already-compiled artifact** and emits a **woven artifact**:
 
 ~~~text
-Source → compiler → Original.class/JAR
-                               │
-                               ▼
+Source -> compiler -> Original.class/JAR
+                               |
+                               v
                    Binary weaver + aspect
-                               │
-                               ▼
+                               |
+                               v
                      Woven.class/JAR
-                               │
-                               ▼
-                              Runtime
+                               |
+                               v
+                            Runtime
 ~~~
 
-### 7.1. Độ bao phủ
+### 7.1. Coverage
 
-Thường hữu ích khi **không có source của thư viện** nhưng có binary hợp lệ mà weaver được phép instrument. Có thể lựa chọn method execution hoặc call sites trong những class/JAR được đưa vào weave, tùy ngôn ngữ AOP.
+Useful when **library source is unavailable**, yet valid binaries exist that the weaver is permitted to instrument. Can select method executions or call sites inside classes/JARs fed to the weave step, depending on the AOP language.
 
-Tuy nhiên:
+However:
 
-- Không phải mọi binary đều được phép hoặc có thể được biến đổi tùy chữ ký số, license, deployment policy và engine.
-- Nếu chỉ weave target nhưng pointcut muốn chọn **call sites trong các caller ngoài tập binary**, những vị trí đó vẫn có thể không được chạm tới.
-- Nếu một subclass binary mới không được đưa vào pipeline, execution override của nó có thể bị bỏ sót.
-- Class file phiên bản không tương thích hoặc có những instruction engine không hiểu có thể gây lỗi.
+- Not every binary may or can be transformed depending on digital signatures, licenses, deployment policies, and engine support.
+- If only the target is woven while a pointcut targets **call sites in callers outside the binary set**, those sites may remain untouched.
+- If a new binary subclass is omitted from the pipeline, its overridden execution may be missed.
+- Incompatible class file versions or unsupported instructions can trigger failures.
 
-### 7.2. Chi phí
+### 7.2. Cost
 
-Trả thêm bước build/release:
+Adds a build/release step:
 
-- Đọc/giải mã class/JAR.
-- Match điểm, sinh instruction hoặc helper.
-- Cập nhật class metadata, stack map frames, exception handlers nếu cần.
-- Kiểm tra class-file correctness, test artifact sau dệt.
-- Lưu cả artifact trước và sau weaving nếu cần đối chiếu.
+- Reading/decoding classes/JARs.
+- Matching points and emitting instructions or helpers.
+- Updating class metadata, stack map frames, and exception handlers as needed.
+- Checking class-file correctness and testing the post-weave artifact.
+- Storing both pre- and post-weaving artifacts when comparisons are needed.
 
-Runtime đã nhận một artifact có code AOP, nhưng vẫn phải chạy advice, object allocation và runtime tests nếu pointcut đòi hỏi.
+Runtime receives an artifact already carrying AOP code, yet still executes advice, object allocations, and runtime checks if required by pointcuts.
 
-### 7.3. Độ phức tạp vận hành
+### 7.3. Operational Complexity
 
-Điểm khó quan trọng nhất là **provenance**:
+The hardest issue is **provenance**:
 
-- Binary nào đã được weave, version và checksum ra sao?
-- Pipeline đóng gói **bản woven** hay vô tình lấy bản chưa weave?
-- Weaver được chạy một lần hay bị chạy lặp lên output trước?
-- Có thể tái tạo cùng một output từ cùng input/config không?
-- Khi rollback, có khôi phục cả artifact và version aspect tương thích không?
+- Which binary was woven, at what version and checksum?
+- Does the pipeline package the **woven version** or accidentally ship the unwoven one?
+- Does the weaver run once or accidentally re-run on previous output?
+- Can identical output be reproduced from identical inputs/config?
+- On rollback, are compatible artifacts and aspect versions both restored?
 
-Một build báo weave thành công nhưng deploy classpath vẫn trỏ đến binary cũ là lỗi vận hành, không phải lỗi của advice.
+A build reporting weave success while deploy classpath still points to the old binary is an operational failure, not an advice bug.
 
-**Phù hợp khi:** cần tác động vào binary, muốn phát hành artifact woven cụ thể và có kiểm soát build/deploy chặt.
+**Fits well when:** binaries must be altered, concrete woven artifacts are desired for release, and build/deploy controls are tight.
 
-## 8. Load-time weaving: độ bao phủ, chi phí và vận hành
+## 8. Load-Time Weaving: Coverage, Cost, and Operations
 
-Một runtime có thể đăng ký **class-file transformer** để xử lý bytecode trước khi JVM **define class**.
+A runtime can register a **class-file transformer** to process bytecode before the JVM **defines the class**.
 
 ~~~text
-Original JAR trên đĩa
-        │
-        ▼
-Class loader chuẩn bị define
-        │
-        ▼
-Transformer nhận class bytes
-        │
-        ▼
-Woven class definition trong JVM
-        │
-        ▼
-Method/điểm đã weave được thực thi sau đó
+Original JAR on disk
+        |
+        v
+Class loader prepares to define
+        |
+        v
+Transformer receives class bytes
+        |
+        v
+Woven class definition in JVM
+        |
+        v
+Woven methods/points execute later
 ~~~
 
-### 8.1. Độ bao phủ
+### 8.1. Coverage
 
-Điểm mạnh tiềm năng: có thể instrument các class **được nạp sau khi cấu hình weaving có hiệu lực**, kể cả một số thư viện mà ứng dụng chỉ có binary, nếu engine/agent/class loader cho phép.
+Potential strength: can instrument classes **loaded after weaving config takes effect**, including binary-only libraries if permitted by the engine/agent/class loader.
 
-Nhưng coverage cần kiểm tra từng đường:
+Yet coverage must be checked path by path:
 
-- Transformer có chạy với **class loader** đó không?
-- Có class nào đã được define **trước lúc agent/transformer đăng ký** không?
-- Module và quyền truy cập có cho phép code helper hoạt động không?
-- Một class được nạp lại qua loader khác có nhận cùng aspect không?
-- Class được exclude vì package/loader hoặc không match pointcut không?
+- Does the transformer run for that **class loader**?
+- Were any classes defined **before the agent/transformer registered**?
+- Do modules and access permissions allow helper code to work?
+- Does a class loaded again through another loader receive the same aspect?
+- Was the class excluded by package/loader filters or missed by pointcuts?
 
-Một engine có hỗ trợ **retransform/redefine** không mặc định được sửa mọi thành phần cấu trúc của class đã nạp; giới hạn của JVM/API phải được kiểm tra.
+An engine supporting **retransform/redefine** cannot automatically alter every structural part of loaded classes; JVM/API limits must be verified.
 
-### 8.2. Chi phí
+### 8.2. Cost
 
-Chi phí có thể chuyển từ build sang **startup/class loading**:
+Cost shifts from build time to **startup/class loading**:
 
-- Đăng ký, khởi tạo agent và transformer.
-- Phân tích/biến đổi mỗi class được chọn.
-- Verify, link và load những helper liên quan.
-- Thời gian và bộ nhớ tạm cho byte arrays/class metadata.
-- Khả năng ảnh hưởng cold-start và thời điểm một module được sử dụng lần đầu.
+- Registering and initializing the agent and transformer.
+- Analyzing/transforming each selected class.
+- Verifying, linking, and loading related helpers.
+- Time and temporary memory for byte arrays and class metadata.
+- Possible cold-start impact and latency when a module is first used.
 
-**Lưu ý:** class loading thường diễn ra trước một số lời gọi, không phải transformer chạy lại cho mỗi invocation. Sau khi class được định nghĩa với code đã weave, lời gọi method thông thường thực thi code đó; không tự trả lại “chi phí biến đổi bytecode” ở mọi lần gọi.
+**Note:** class loading happens prior to calls, rather than the transformer re-running on every invocation. Once a class is defined with woven code, normal method calls run that code without paying "bytecode transformation cost" per call.
 
-### 8.3. Độ phức tạp vận hành
+### 8.3. Operational Complexity
 
-- Cấu hình agent/transformer phải được cài đúng trước class load cần thiết.
-- Độ khó quan sát cao hơn vì binary trên đĩa **có thể không phải bytes mà JVM đã dùng**.
-- Nhiều class loader và nhiều transformer có thể có thứ tự ảnh hưởng kết quả.
-- Log trong chính quá trình nạp class có thể gây reentrancy nếu helper lại kích hoạt class loading.
-- Thay cấu hình có thể yêu cầu restart hoặc cơ chế retransform hợp lệ; không có bảo đảm mọi class đang sống lập tức đổi.
+- Agent/transformer configuration must be installed before needed class loads.
+- Lower observability because bytes on disk **may differ from bytes used by the JVM**.
+- Multiple class loaders and transformers can have ordering effects on results.
+- Logging inside class loading itself can cause reentrancy if helpers trigger more class loads.
+- Config updates may require restarts or valid retransformation mechanisms; live classes are not guaranteed to update immediately.
 
-**Phù hợp khi:** cần tác động lên class lúc runtime nạp mà không muốn phát hành một bản JAR woven riêng, đồng thời đội ngũ đủ khả năng quan sát và vận hành class loading/agent.
+**Fits well when:** classes must be instrumented at runtime load without publishing separate woven JARs, and the team can observe and operate class loading/agents reliably.
 
-## 9. Runtime proxy/interception: độ bao phủ, chi phí và vận hành
+## 9. Runtime Proxy/Interception: Coverage, Cost, and Operations
 
-Proxy, decorator và interceptor chain tạo một **đường gọi được bao ngoài**:
+Proxies, decorators, and interceptor chains create an **outer wrapped call path**:
 
 ~~~text
-Caller → Proxy/interceptor → Target
-            │                 │
-            ├─ before         │
-            ├─ invoke ───────►│
-            └─ after ◄────────┘
+Caller -> Proxy/interceptor -> Target
+            |                    |
+            +- before            |
+            +- invoke ---------> |
+            +- after <---------- +
 ~~~
 
-### 9.1. Độ bao phủ
+### 9.1. Coverage
 
-Độ bao phủ phụ thuộc **caller có sử dụng đúng reference proxy** và **method có được proxy expose/intercept**.
+Coverage depends on **callers using the exact proxy reference** and **methods being exposed/intercepted by the proxy**.
 
-Điểm mạnh:
+Strengths:
 
-- Dễ giới hạn chính sách tại boundary/API đã định nghĩa.
-- Có thể bọc implementation mà không sửa class gốc.
-- Có thể chọn interceptor chain khác nhau cho các object hoặc request theo thiết kế.
+- Easy to confine policies to well-defined boundaries/APIs.
+- Can wrap implementations without modifying original classes.
+- Can select differing interceptor chains per object or request by design.
 
-Giới hạn:
+Limits:
 
-- **Bypass:** caller cầm target gốc có thể gọi thẳng.
-- **Self-invocation:** target tự gọi method khác trên chính nó thường không đi lại qua proxy.
-- **Interface proxy:** chỉ những method thuộc interface được proxy implement mới có đường dispatch handler tương ứng.
-- **Static/private/final/constructor/field:** cần xem loại proxy hoặc engine cụ thể, không coi mọi khả năng đều tồn tại.
-- **Call-site context:** một proxy nhận method call nhưng không tự biết chính xác source location của mọi caller như một call-site weaver có thể biết.
+- **Bypass:** callers holding the raw target can invoke directly.
+- **Self-invocation:** the target calling another method on itself usually does not re-enter the proxy.
+- **Interface proxies:** only methods belonging to implemented interfaces get handler dispatch.
+- **Static/private/final/constructor/field:** check the concrete proxy type or engine; do not assume all are supported.
+- **Call-site context:** a proxy receives method calls without automatically knowing exact source locations of callers like a call-site weaver might.
 
-### 9.2. Chi phí
+### 9.2. Cost
 
-Chi phí phân bố vào:
+Costs distribute across:
 
-- Tạo proxy/decorator và lắp interceptor chain.
-- Dispatch mỗi invocation qua tầng bao.
-- Reflection hoặc method-handle call nếu engine dùng; boxing/array allocation ở một số API.
-- Runtime pointcut checks nếu có.
-- Chi phí code advice thực sự chạy.
+- Creating proxies/decorators and assembling interceptor chains.
+- Dispatching each invocation through wrapper layers.
+- Reflection or method-handle calls if used by the engine; boxing/array allocation in some APIs.
+- Runtime pointcut checks if present.
+- Cost of the advice body actually running.
 
-Một proxy chỉ có một interceptor không có cùng overhead với một chain nhiều tầng, nhiều dynamic predicate và logging network. JIT có thể tối ưu nhiều đường gọi; không đo thì không có cơ sở kết luận chênh lệch bao nhiêu.
+A single-interceptor proxy does not have the same overhead as a deep chain with dynamic predicates and network logging. The JIT can optimize many paths; without measuring, there is no basis for exact performance gaps.
 
-### 9.3. Độ phức tạp vận hành
+### 9.3. Operational Complexity
 
-- Phải kiểm soát **object creation/wiring** để caller nhận đúng proxy.
-- Cần biết vòng đời proxy so với target.
-- Nếu policy quan trọng, phải tìm đường giữ target gốc hoặc self-call ngoài ý muốn.
-- Thứ tự nhiều interceptor phải được đặc tả và test.
-- Thay config có thể cần dựng chain/proxy mới hoặc một cơ chế dynamic refresh được engine hỗ trợ.
-- Dễ debug một số boundary, nhưng lỗi coverage có thể ẩn vì code target vẫn chạy đúng, chỉ **thiếu advice**.
+- **Object creation/wiring** must be controlled so callers receive proxies.
+- Proxy lifecycle relative to target lifecycle must be understood.
+- For critical policies, hunt down unintended raw-target references or self-calls.
+- Ordering across multiple interceptors must be specified and tested.
+- Config updates may require rebuilding chains/proxies or engine-supported dynamic refresh.
+- Easy to debug at clear boundaries, yet coverage gaps can hide silently because target code runs normally, only **missing advice**.
 
-**Phù hợp khi:** concern ở public/service boundary rõ, object graph được quản lý và không yêu cầu quan sát mọi điểm bên trong implementation.
+**Fits well when:** concerns sit at clean public/service boundaries, object graphs are managed, and deep internal interception is not required.
 
-## 10. So sánh riêng từng chiều bao phủ
+## 10. Comparing Each Coverage Dimension Individually
 
-### 10.1. Khi cần chặn method execution ở mọi caller
+### 10.1. Intercepting Method Execution Across All Callers
 
-Một execution weaver instrument trực tiếp thân method có khả năng bắt lời gọi đến thân ấy từ các caller khác nhau, kể cả caller không biết aspect, **nếu** method thực thi đúng thân đã weave.
+An execution weaver instrumenting the method body directly can capture calls to that body from varied callers, even callers unaware of the aspect, **provided** execution hits the woven body.
 
-Proxy không có bảo đảm tương ứng nếu một caller giữ target gốc. Vì vậy, trong yêu cầu “mọi đường vào implementation phải qua kiểm tra”, nên xem xét trực tiếp độ bao phủ mà execution weaving thực sự đạt được hoặc ràng buộc kiến trúc khiến mọi caller chỉ dùng proxy.
+Proxies offer no matching guarantee if a caller holds the raw target. Thus, for "every path into the implementation must pass checks," evaluate the actual coverage achieved by execution weaving or enforce architectural constraints ensuring every caller uses proxies.
 
-### 10.2. Khi cần chặn đúng call site
+### 10.2. Intercepting Exact Call Sites
 
-Một call join point chọn **vị trí phát lời gọi**, có thể phân biệt một caller trong module A với caller trong module B. Để có bao phủ, **caller code** liên quan phải được instrument. Weave chỉ mỗi target body không đương nhiên biết call site nào đã phát lệnh.
+A call join point selects **the location issuing the call**, distinguishing a caller in module A from one in module B. For coverage, the relevant **caller code** must be instrumented. Weaving only the target body does not automatically reveal which call site invoked it.
 
-Proxy thường biết invocation đến qua object đại diện nhưng không tự sở hữu toàn bộ thông tin lexical source location. Nếu chính sách phụ thuộc caller/source code, cần đánh giá khả năng hỗ trợ call join point của engine cụ thể.
+Proxies know calls arrived via the proxy object without automatically holding callers' lexical source locations. If policy depends on caller/source location, check the engine's call join point support.
 
-### 10.3. Khi có lời gọi nội bộ
+### 10.3. Internal Calls
 
 ~~~java
 class Task {
     void outer() { inner(); }
-    void inner() { /* công việc */ }
+    void inner() { /* work */ }
 }
 ~~~
 
-Đoạn này chỉ minh họa. Nếu caller bên ngoài gọi proxy.outer, proxy có thể chặn outer; nhưng bên trong target, **inner()** không tự đi qua proxy.
+This snippet is illustrative only. If an external caller invokes `proxy.outer()`, the proxy can intercept `outer`; inside the target, however, **`inner()` does not automatically route back through the proxy**.
 
-Một weaver tại **execution của inner** có thể quan sát inner nếu method được instrument và pointcut khớp. Không nên áp giới hạn self-invocation của proxy thành định luật chung của AOP.
+A weaver at **`inner` execution** can observe `inner` if the method is instrumented and the pointcut matches. Do not turn a proxy's self-invocation limit into a universal law of AOP.
 
-### 10.4. Với override và subtype
+### 10.4. Overrides and Subtypes
 
 ~~~java
 BaseService service = new FastService();
 service.execute();
 ~~~
 
-Đây là minh họa cần định nghĩa hai class. Compiler có thể nhìn chữ ký BaseService tại call site; runtime dispatch tới override FastService.execute. Vì thế:
+This illustrates two classes that would need definitions. The compiler sees `BaseService`'s signature at the call site; runtime dispatches to the `FastService.execute` override. Therefore:
 
-- Call pointcut có thể xét chữ ký ở caller.
-- Execution pointcut có thể xét thân FastService.
-- Dynamic target condition có thể xét kiểu thực của object.
-- Weaving chỉ ở Base nhưng không ở override FastService có thể không đáp ứng yêu cầu.
+- Call pointcuts may inspect the caller-visible signature.
+- Execution pointcuts may inspect `FastService`'s body.
+- Dynamic target conditions may inspect the object's runtime type.
+- Weaving only `Base` without `FastService`'s override may fail requirements.
 
-Cần test cả subclass **kế thừa không override**, subclass **có override**, interface implementation và những method compiler sinh như bridge nếu công cụ ở mức bytecode liên quan.
+Test both **non-overriding** subclasses, **overriding** subclasses, interface implementations, and compiler-generated methods like bridges when bytecode tooling is involved.
 
-### 10.5. Static, private, final và constructor
+### 10.5. Static, Private, Final, and Constructors
 
-Không thể xếp hạng “CTW luôn chặn được” hoặc “LTW luôn chặn được”. Khả năng phụ thuộc ngôn ngữ AOP và join point model.
+One cannot rank "CTW always intercepts" or "LTW always intercepts." Capability depends on the AOP language and join point model.
 
-- **Static:** không có receiver instance theo nghĩa method instance.
-- **Private:** không lộ qua interface proxy thông thường; một bytecode weaver có thể hỗ trợ execution tùy engine.
-- **Final:** không thể override bằng subclass proxy; một bytecode weaver can thiệp trực tiếp có ràng buộc khác.
-- **Constructor:** một số weaver có constructor call/execution join points; interface proxy không tự chặn quá trình khởi tạo target.
-- **Field get/set:** có thể là join point ở mô hình weaving phong phú; method-only proxy không tự quan sát trực tiếp field access.
+- **Static:** no receiver instance in the instance-method sense.
+- **Private:** not exposed via ordinary interface proxies; a bytecode weaver may support execution depending on the engine.
+- **Final:** cannot be overridden by subclass proxies; a direct bytecode weaver faces different constraints.
+- **Constructor:** some weavers offer constructor call/execution join points; interface proxies do not automatically intercept target initialization.
+- **Field get/set:** can be join points in rich weaving models; method-only proxies do not directly observe field access.
 
-### 10.6. Class loader và code thư viện
+### 10.6. Class Loaders and Library Code
 
-Thời điểm dệt càng muộn **không tự khiến độ bao phủ rộng hơn**. Load-time engine có thể nhìn nhiều class runtime nhưng cũng có thể bị giới hạn ở loader, module và registration timing. Một post-compile binary weaver được cấu hình đầy đủ có thể có phạm vi thư viện rõ hơn, nhưng sẽ bỏ qua code sinh mới sau build nếu không có bước phù hợp.
+Later weaving time **does not automatically mean broader coverage**. Load-time engines can see many runtime classes yet still be constrained by loaders, modules, and registration timing. A properly configured post-compile binary weaver may have clearer library coverage, yet misses runtime-generated code unless addressed separately.
 
-Độ bao phủ phải chứng minh bằng **tập class/call sites được instrument** cộng **runtime invocation tests**, không phải tên pha.
+Coverage must be proven via **instrumented classes/call sites** plus **runtime invocation tests**, not by phase labels.
 
-## 11. Mô hình chi phí ba pha
+## 11. Three-Phase Cost Model
 
-Để so sánh công bằng, hãy tách chi phí thành:
+For fair comparison, split cost into:
 
-**A. Chi phí tạo artifact/configuration**
+**A. Artifact/Configuration Creation Cost**
 
-- Build/compile, parse pointcut, match type hierarchy.
-- Binary transformation và validation.
-- Tạo proxy và interceptor chain.
+- Build/compile, parsing pointcuts, matching type hierarchies.
+- Binary transformation and validation.
+- Constructing proxies and interceptor chains.
 
-**B. Chi phí khởi động / nạp class**
+**B. Startup / Class-Load Cost**
 
-- Agent initialization và transformer work.
-- Class loading/verification/linking và helper initialization.
-- Khởi tạo proxy/graph nếu thực hiện ở startup.
+- Agent initialization and transformer work.
+- Class loading/verification/linking and helper initialization.
+- Proxy/graph creation if performed at startup.
 
-**C. Chi phí ở mỗi lời gọi**
+**C. Per-Invocation Cost**
 
 - Dynamic type/args/control-flow checks.
-- Interceptor dispatch/delegation hoặc woven advice call.
+- Interceptor dispatch/delegation or woven advice call.
 - Advice body (logging, trace export, security checks, metrics).
-- Side effects và synchronization.
+- Side effects and synchronization.
 
-Một mô hình tổng chi phí hữu ích:
+A useful total cost model:
 
 ~~~text
-TotalCost ≈ BuildCost
-          + NumberOfStarts × StartupCost
-          + NumberOfInvocations × AverageInvocationCost
-          + OperationalCost
+TotalCost ~= BuildCost
+           + NumberOfStarts * StartupCost
+           + NumberOfInvocations * AverageInvocationCost
+           + OperationalCost
 ~~~
 
-Đây là **mô hình định tính**, không phải công thức đo chính xác mọi chi phí tài nguyên bằng cùng một đơn vị. Build time, latency, CPU, memory, dung lượng artifact và chi phí vận hành không thể tự cộng thành một số tiền nếu chưa có cách quy đổi.
+This is a **qualitative model**, not an exact formula putting every resource cost in the same unit. Build time, latency, CPU, memory, artifact size, and operational effort cannot be summed directly without a conversion basis.
 
-### 11.1. Dịch chuyển chi phí không có nghĩa xóa chi phí
+### 11.1. Shifting Cost Does Not Mean Eliminating Cost
 
-- CTW/PCW có thể dồn chi phí transformation vào build, nhưng advice runtime vẫn chạy.
-- LTW có thể tăng startup/class-load time, nhưng **không phải một lượt transform cho mỗi method call**.
-- Proxy có thể có chi phí tạo object khi dựng graph, và chi phí invocation routing sau đó.
-- Logging I/O nhiều khi áp đảo chi phí dispatch; khi đó tranh luận “proxy hay bytecode nhanh hơn vài nano giây” có thể không liên quan đến nút thắt thật.
+- CTW/PCW shifts transformation cost to build time, yet runtime advice still executes.
+- LTW can raise startup/class-load time, yet **does not re-transform on every method call**.
+- Proxies incur object creation costs during graph wiring and invocation routing costs afterward.
+- Logging I/O often dwarfs dispatch costs; debating "proxies vs. bytecode by a few nanoseconds" may be irrelevant to the real bottleneck.
 
-### 11.2. Chi phí cold-start và steady-state khác nhau
+### 11.2. Cold-Start vs. Steady-State Costs Differ
 
-Một dịch vụ sống nhiều ngày có thể chấp nhận thêm thời gian khởi động để đổi lấy behavior cần thiết. Một workload serverless/chạy ngắn và khởi tạo nhiều lần có thể nhạy cảm với load-time instrumentation hoặc xây dựng object graph.
+A long-lived service running for days can accept extra startup time in exchange for required behavior. A short-lived/frequently-restarted serverless workload may be sensitive to load-time instrumentation or object-graph startup.
 
-Ngược lại, một method được gọi hàng triệu lượt có thể đáng đo chi phí dispatch tại steady-state. Không có một phép đo startup nào đại diện cho steady-state, và ngược lại.
+Conversely, a method called millions of times may warrant measuring steady-state dispatch overhead. Neither startup metrics nor steady-state metrics represent the other.
 
-## 12. Benchmark như thế nào để không tự đánh lừa?
+## 12. How to Benchmark Without Fooling Yourself
 
-Đừng đưa ra bảng nano giây hay phần trăm “độ chậm” khi chưa có cùng môi trường kiểm chứng. Khi đo thực tế:
+Never cite nanosecond tables or "slowdown percentages" without a shared, verified benchmark setup. When actually measuring:
 
-1. Giữ **cùng chức năng target**, cùng input và cùng hành vi advice ở các kịch bản.
-2. Dùng **baseline không advice**, rồi đo từng cơ chế với policy tương đương.
-3. Tách **thời gian build**, **startup**, **class-load**, **steady-state throughput**, **latency p50/p95/p99**, **allocation** và **memory footprint**.
-4. Với Java, dùng công cụ microbenchmark phù hợp như **JMH** khi cần đo overhead nhỏ, có warmup, fork, công cụ tránh dead-code elimination và kiểm soát JIT.
-5. Tránh dùng vòng lặp tự đo một lần trong main rồi kết luận hiệu năng tương đối của engine.
-6. Lặp trên các cấu hình có **ít/nhiều join point**, **ít/nhiều advice**, có/không dynamic predicate.
-7. Tách thí nghiệm advice rỗng/nhẹ và advice có I/O thật.
-8. Kiểm tra cả GC, object allocation, logging queue/backpressure và contention.
-9. Đo trên **đúng JDK, phần cứng, toolchain và workload** của hệ thống mục tiêu.
-10. Báo cáo sai số, độ biến động và trade-off thay vì chọn một giá trị nhanh nhất.
+1. Keep **identical target functionality**, inputs, and advice behavior across scenarios.
+2. Establish an **advice-free baseline**, then measure each mechanism with equivalent policies.
+3. Separate **build time**, **startup**, **class-load**, **steady-state throughput**, **p50/p95/p99 latency**, **allocations**, and **memory footprint**.
+4. In Java, use a proper microbenchmark harness like **JMH** for small overhead measurements, including warmup, forks, dead-code elimination prevention, and JIT control.
+5. Avoid timing a manual loop once inside `main` to judge relative engine speed.
+6. Vary configurations across **few/many join points**, **few/many advice**, with/without dynamic predicates.
+7. Separate empty/lightweight advice experiments from advice doing real I/O.
+8. Inspect GC, allocations, logging queue/backpressure, and contention.
+9. Measure on the **exact JDK, hardware, toolchain, and workload** of the target system.
+10. Report variance, error bounds, and trade-offs instead of cherry-picking one fastest run.
 
-**Không được dùng JDK proxy demo phần sau để chứng minh một kỹ thuật nhanh hơn kỹ thuật khác.** Demo chỉ xác minh phạm vi interception và số lần gọi; so sánh performance cần benchmark riêng.
+**Never use the JDK proxy demo below to claim one technique is faster than another.** The demo verifies interception scope and call counts only; performance comparisons require dedicated benchmarks.
 
-## 13. Độ phức tạp vận hành: phải quản lý những gì?
+## 13. Operational Complexity: What Must Be Managed?
 
-### 13.1. Build và phát hành
+### 13.1. Build and Release
 
-- CTW cần compiler integration, generated code consistency, cache invalidation và rebuild khi thay aspect.
-- PCW cần lưu original/woven artifact, kiểm tra binary provenance, ngăn double weaving.
-- LTW cần agent/transformer có mặt đúng lúc, class loader/module compatibility.
-- Proxy cần factory, wiring và lifecycle kiểm soát reference.
+- CTW requires compiler integration, generated-code consistency, cache invalidation, and rebuilds when aspects change.
+- PCW requires storing original/woven artifacts, verifying binary provenance, and preventing double weaving.
+- LTW requires agents/transformers ready in time and class loader/module compatibility.
+- Proxies require factories, wiring, and reference lifecycle control.
 
-### 13.2. Chẩn đoán sự cố
+### 13.2. Incident Diagnosis
 
-“Không có log advice” có thể do:
+"Missing advice log" can stem from:
 
-- Pointcut không match.
-- Join point chưa thực thi.
-- Class chưa được weave.
-- Binary chưa weave được đóng gói nhầm.
-- Class được định nghĩa trước transformer.
-- Class loader ngoài scope.
-- Caller bypass proxy.
-- Dynamic predicate false.
-- Around advice ở tầng ngoài không gọi proceed.
-- Log bị drop hoặc exporter lỗi.
+- Pointcut did not match.
+- Join point never executed.
+- Class was not woven.
+- Unwoven binary was accidentally packaged.
+- Class was defined before the transformer.
+- Class loader was out of scope.
+- Caller bypassed the proxy.
+- Dynamic predicate evaluated to false.
+- Outer around advice skipped calling `proceed`.
+- Logs were dropped or the exporter failed.
 
-Mỗi cơ chế có **bằng chứng chẩn đoán khác nhau**. Nếu dùng proxy, kiểm tra reference; nếu dùng LTW, kiểm tra loader/agent; nếu dùng binary weaving, kiểm tra artifact chạy thật.
+Each mechanism yields **different diagnostic evidence**. With proxies, inspect references; with LTW, inspect loaders/agents; with binary weaving, inspect the running artifact.
 
-### 13.3. Rollback và incident response
+### 13.3. Rollback and Incident Response
 
-- Với artifact woven: rollback bằng **artifact version đã xác minh**.
-- Với LTW: có thể cần đổi agent/config và restart, hoặc cơ chế retransform được hỗ trợ.
-- Với proxy: có thể thay interceptor chain/wiring theo lifecycle, nhưng caller giữ proxy cũ có thể chưa cập nhật.
-- Với source generation: cần build/deploy lại khi rule đã đi vào binary.
+- Woven artifacts: roll back to a **verified artifact version**.
+- LTW: may require updating agent/config and restarting, or supported retransformation.
+- Proxies: can swap interceptor chains/wiring per lifecycle, though callers holding old proxies may not update immediately.
+- Source generation: requires rebuilding/redeploying once rules are baked into binaries.
 
-Một hệ thống cần yêu cầu rollback nhanh có thể ưu tiên cách có **versioning và khả năng chứng minh trạng thái runtime** tốt nhất cho môi trường đó.
+Systems demanding rapid rollback may favor the approach offering the clearest **versioning and runtime state verifiability** for that environment.
 
-### 13.4. Quan sát và giám sát
+### 13.4. Observability and Monitoring
 
-Nên thu các tín hiệu:
+Collect signals such as:
 
-- Số join point thực sự được chọn và số advice invocations.
-- Số target invocations so với advice, đặc biệt khi retry/short-circuit.
-- Build/weave warnings hoặc runtime transformer errors.
-- Class loader/class-definition diagnostic khi cần.
-- Proxy routing anomalies hoặc invocation bypass trong test.
-- Startup time, class-loading latency, allocation và CPU overhead.
-- Số log/trace dropped nếu dùng exporter bất đồng bộ.
+- Count of matched join points and advice invocations.
+- Target invocations vs. advice counts, especially with retries/short-circuits.
+- Build/weave warnings or runtime transformer errors.
+- Class loader/class-definition diagnostics when needed.
+- Proxy routing anomalies or bypass detection in tests.
+- Startup time, class-loading latency, allocations, and CPU overhead.
+- Dropped log/trace counts if using async exporters.
 
-**Số advice invocation không tự bằng số nghiệp vụ.** Một request có thể tạo nhiều join point hoặc nhiều retries.
+**Advice invocation count does not automatically equal business operation count.** One request can hit multiple join points or multiple retries.
 
-## 14. Java 17 runnable: chứng minh giới hạn coverage của runtime proxy
+## 14. Runnable Java 17 Demo: Proving Runtime Proxy Coverage Limits
 
-Chương trình độc lập sau dùng **JDK dynamic proxy**. Mục tiêu là phân biệt:
+The standalone program below uses **JDK dynamic proxies**. Its goal is distinguishing:
 
-- Lời gọi trực tiếp target.
-- Lời gọi qua proxy.
-- Lời gọi nội bộ từ target method đến method khác trên chính target.
-- Lời gọi riêng đến method đó qua proxy.
-- Số lượt interceptor so với số lượt method body thực chạy.
+- Direct calls to the target.
+- Calls through the proxy.
+- Internal calls from one target method to another on the same target.
+- Separate calls to that method through the proxy.
+- Interceptor count vs. actual method body execution counts.
 
-Nó **không triển khai bytecode weaving**. Vì vậy không dùng ví dụ để suy số liệu overhead hoặc khả năng constructor/field join points của các engine khác.
+It **does not implement bytecode weaving**. Therefore, do not use this example to infer overhead numbers or constructor/field join point capabilities of other engines.
 
-Tạo file **CoverageBoundaryDemo.java**:
+Create **`CoverageBoundaryDemo.java`**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -590,14 +590,14 @@ public class CoverageBoundaryDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ~~~bash
 javac --release 17 CoverageBoundaryDemo.java
 java CoverageBoundaryDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 direct:
@@ -619,332 +619,332 @@ core processes=2
 core steps=3
 ~~~
 
-### 14.1. Phân tích coverage
+### 14.1. Coverage Analysis
 
-- **core.process(2)** gọi target trực tiếp: method body chạy, nhưng interceptor không thấy lời gọi.
-- **observed.process(3)** đi qua proxy: handler ghi **before process** rồi target chạy.
-- Trong Core.process, lời gọi **internalStep()** vẫn chạy như một method Java bình thường và được tính vào **stepCalls**, nhưng không quay lại proxy để tạo thêm một sự kiện interceptor.
-- **observed.internalStep()** gọi riêng qua proxy, nên có **before internalStep** và **exit internalStep**.
-- **interceptions=2** nhưng **core steps=3**: đếm method body và đếm interception không giống nhau.
+- **`core.process(2)`** calls the target directly: the method body runs, yet the interceptor never sees the call.
+- **`observed.process(3)`** traverses the proxy: the handler prints **before process**, then the target runs.
+- Inside `Core.process`, calling **`internalStep()`** still runs as a normal Java method and increments **`stepCalls`**, yet does not re-enter the proxy to emit another interceptor event.
+- **`observed.internalStep()`** is called separately via the proxy, producing **before internalStep** and **exit internalStep**.
+- **`interceptions=2`** while **`core steps=3`**: counting method body runs differs from counting interceptions.
 
-**Ý nghĩa so sánh:** một bytecode weaver instrument trực tiếp execution của internalStep có thể quan sát những lượt self-call này nếu đúng class/method được weave; proxy trong ví dụ không làm như vậy. Không được kết luận bytecode weaving luôn bao phủ mọi method: nó cũng phụ thuộc pointcut, scope và join point model.
+**Comparison takeaway:** a bytecode weaver directly instrumenting `internalStep` execution can observe these self-calls if the right class/method is woven; the proxy in this example does not. Do not conclude bytecode weaving always covers every method: it too depends on pointcuts, scope, and the join point model.
 
-### 14.2. Ví dụ không đo hiệu năng
+### 14.2. The Example Does Not Measure Performance
 
-System.out.println là I/O có chi phí lớn và không ổn định. AtomicInteger cũng có synchronization semantics riêng. Vì vậy không được đo tổng thời gian chạy chương trình này rồi tuyên bố overhead proxy bằng một tỷ lệ cố định.
+`System.out.println` is expensive and unstable I/O. `AtomicInteger` also has synchronization semantics. Therefore, never measure total runtime of this program and claim proxy overhead equals some fixed ratio.
 
-### 14.3. Vì sao unwrap InvocationTargetException?
+### 14.3. Why Unwrap `InvocationTargetException`?
 
-Khi Method.invoke gọi target và target ném ngoại lệ, Java reflection có thể bọc lỗi trong **InvocationTargetException**. Handler lấy **getCause()** để tiếp tục truyền lỗi gốc. Đây là một phần **chi phí đúng đắn** của interception: một cơ chế chỉ thêm tracing cũng có thể vô ý đổi exception nếu wrapper xử lý sai.
+When `Method.invoke` calls the target and the target throws an exception, Java reflection wraps the error in **`InvocationTargetException`**. The handler calls **`getCause()`** to rethrow the original error. This is part of the **correctness cost** of interception: even tracing-only logic can accidentally alter exceptions if wrappers mishandle them.
 
-## 15. Tình huống 1: policy bắt buộc tại mọi đường thực thi một method
+## 15. Scenario 1: Mandatory Policy on Every Execution Path of a Method
 
-Giả sử một hệ thống có nhiều caller; một số caller giữ reference đến target gốc. Yêu cầu là “mọi execution của một method quan trọng phải được ghi nhận”.
+Suppose a system has multiple callers; some hold direct references to the raw target. The requirement is "every execution of a critical method must be recorded."
 
-**Phương án proxy:** có thể chưa đủ vì một số caller bypass. Có thể giải quyết bằng cách sửa kiến trúc để mọi caller chỉ được cấp proxy và không truy cập trực tiếp target, nhưng đó là một điều kiện cần bảo đảm bằng code review và integration test.
+**Proxy approach:** may be insufficient because some callers bypass. It can be solved by refactoring architecture so callers receive only proxies and cannot access targets directly, yet that invariant must be enforced via code review and integration tests.
 
-**Phương án execution weaving:** có thể phù hợp hơn nếu instrument được chính method thực thi, kể cả subclass override quan trọng và class loader liên quan. Tuy nhiên vẫn phải xác minh vùng weave, dynamic pointcut, lỗi sau refactor và việc advice có thể throw.
+**Execution weaving approach:** may fit better if the execution method itself is instrumented, including important subclass overrides and relevant class loaders. Still verify weave scope, dynamic pointcuts, refactor breakage, and whether advice can throw.
 
-Đánh đổi: coverage mạnh hơn trong phạm vi method đã weave có thể đi kèm **toolchain, class loading và vận hành phức tạp hơn**. Không nên chọn weaving sâu nếu một boundary proxy được kiểm soát chặt đã đáp ứng đầy đủ yêu cầu.
+Trade-off: stronger coverage within woven methods can come with **greater toolchain, class loading, and operational complexity**. Do not pick deep weaving if a tightly controlled boundary proxy already satisfies requirements.
 
-## 16. Tình huống 2: thư viện chỉ có binary, không kiểm soát source
+## 16. Scenario 2: Binary-Only Library Without Source Control
 
-Đầu vào có thể là JAR của một thư viện.
+Input may be a library JAR.
 
-- **Source-level weave:** không có source để transform theo pipeline thông thường.
-- **Post-compile binary weave:** có thể áp dụng nếu engine hiểu class version, phạm vi pháp lý/kỹ thuật cho phép và output vẫn hợp lệ.
-- **Load-time weave:** có thể instrument class khi runtime load, nhưng cần agent, loader, module và tính tương thích.
-- **Proxy:** có thể bọc API công khai nếu caller sử dụng proxy, nhưng không quan sát mọi method/field nội bộ.
+- **Source-level weaving:** no source to transform in a standard pipeline.
+- **Post-compile binary weaving:** applicable if the engine supports the class version, legal/technical bounds allow, and output remains valid.
+- **Load-time weaving:** can instrument classes at runtime load, requiring agent, loader, module, and compatibility management.
+- **Proxy:** can wrap public APIs if callers use proxies, yet misses internal methods/fields.
 
-Câu hỏi quyết định không chỉ là “có binary không”, mà còn là **join point muốn quan sát nằm ở API hay sâu bên trong implementation**, và có quản lý được runtime/classloader không.
+The decision question is not just "do we have binaries?", but **whether target join points lie on the API or deep inside the implementation**, and whether runtime/classloaders are controllable.
 
-## 17. Tình huống 3: yêu cầu khởi động nhanh và deploy thường xuyên
+## 17. Scenario 3: Fast Startup and Frequent Deployments
 
-Một hệ thống nhiều instance được tạo/hủy thường xuyên có thể nhạy cảm với startup:
+A system frequently spinning instances up and down may be startup-sensitive:
 
-- CTW/PCW đã trả phần lớn chi phí transform tại build/release.
-- LTW có thể thêm chi phí khi class nạp/define, đáng chú ý ở cold-start.
-- Proxy có thể trả chi phí tạo chain khi dựng object graph và thêm dispatch mỗi call.
-- Advice I/O vẫn có thể chiếm phần lớn trong tất cả chiến lược.
+- CTW/PCW pays most transformation cost at build/release time.
+- LTW can add cost during class loading/definition, noticeable on cold starts.
+- Proxies pay chain creation costs during object-graph wiring plus per-call dispatch.
+- Advice I/O can still dominate across all strategies.
 
-Tuy nhiên không được kết luận “LTW luôn startup chậm hơn” nếu chưa đo: số class được instrument, agent, lazy loading, JIT, class sharing và tool implementation đều có ảnh hưởng.
+However, do not conclude "LTW always starts slower" without measuring: count of instrumented classes, agent implementation, lazy loading, JIT, class sharing, and tool details all play a part.
 
-Một quyết định có cơ sở cần ít nhất **cold-start p95, tổng thời gian boot, CPU/memory peak**, bên cạnh steady-state latency. Nếu build dài ra nhưng deploy nhanh hơn, team phải cân nhắc thời gian CI/CD và yêu cầu availability.
+An informed decision needs at least **p95 cold-start, total boot time, peak CPU/memory**, alongside steady-state latency. If builds lengthen while deploys speed up, weigh CI/CD times against availability needs.
 
-## 18. Tình huống 4: muốn bật/tắt hoặc đổi concern mà không build lại
+## 18. Scenario 4: Toggling or Changing Concerns Without Rebuilding
 
-Runtime interceptor chain thường thuận tiện cho cấu hình linh hoạt **nếu** kiến trúc có cách cấp lại proxy hoặc thay handler trong phạm vi hợp lệ. Nhưng không phải mọi proxy hiện tại tự cập nhật theo config mới.
+Runtime interceptor chains are often convenient for flexible config **if** the architecture supports reissuing proxies or swapping handlers validly. Yet not every existing proxy auto-updates on config changes.
 
-LTW có thể nhận config mới cho các class **được define sau**, trong khi class đã define có thể cần restart hoặc retransform/redefine được hỗ trợ. CTW/PCW thường cần artifact mới khi aspect đã được nhúng vào binary.
+LTW can pick up new config for **subsequently defined** classes, whereas already-defined classes may require restarts or supported retransformation/redefinition. CTW/PCW typically require a new artifact once aspects are embedded in binaries.
 
-Nếu yêu cầu đổi policy nhanh, hãy viết rõ:
+If fast policy changes are required, specify clearly:
 
-- Những class/objects đang sống có cần cập nhật không?
-- Có chấp nhận restart không?
-- Thời gian rollout và rollback mong muốn là gì?
-- Có cần consistency giữa các instance tại cùng thời điểm không?
-- Làm sao biết chính xác version policy đang áp dụng cho một invocation?
+- Must live classes/objects update?
+- Are restarts acceptable?
+- What rollout and rollback speeds are required?
+- Must all instances enforce the same policy simultaneously?
+- How do we verify the exact policy version applied to an invocation?
 
-Một giải pháp “dynamic” nhưng thiếu quan sát version runtime có thể khó kiểm soát hơn deploy một artifact bất biến.
+A "dynamic" solution lacking runtime version observability can be harder to control than deploying immutable artifacts.
 
-## 19. Tình huống 5: nhiều class loader và extension/plugin
+## 19. Scenario 5: Multiple Class Loaders and Extensions/Plugins
 
-Trong JVM, class identity gắn với **binary name** và **defining class loader**. Một class tên giống nhau có thể được định nghĩa riêng ở hai loader khác nhau.
+In the JVM, class identity binds to **binary name** and **defining class loader**. Identically named classes can be defined separately across two loaders.
 
-- Compile-time/post-compile cần biết **artifact nào** chứa class thực sự sẽ được runtime dùng.
-- LTW phải có transformer áp dụng trên **loader** liên quan, có dependency và visibility phù hợp.
-- Proxy phải được tạo cho **interface/Class có identity tương thích** với caller và target.
-- Aspect helper cần hiện diện trong đúng loading context để không gây LinkageError hoặc class cast ngoài ý định.
+- Compile-time/post-compile needs to know **which artifact** contains the class runtime will actually use.
+- LTW must have the transformer apply to the relevant **loaders**, with proper dependencies and visibility.
+- Proxies must be generated for **interfaces/classes with identity compatible** with both callers and targets.
+- Aspect helpers must be present in the right loading context to prevent unintended `LinkageError` or class-cast issues.
 
-Khi module/plugin sinh code và load động, phải kiểm tra đúng đường, không chỉ tên class trong log. “Class A đã được weave” không tự nghĩa tất cả class có cùng tên trong mọi loader đều đã được weave.
+When modules/plugins generate and dynamically load code, verify the exact loading path rather than trusting class names in logs. "Class A was woven" does not automatically mean every class with that name across all loaders was woven.
 
-## 20. Rủi ro chồng nhiều cơ chế
+## 20. Risk of Layering Multiple Mechanisms
 
-Một ứng dụng có thể vừa có proxy tại service boundary vừa có một bytecode weaver instrument execution:
+An application might have both proxies at service boundaries and a bytecode weaver instrumenting execution:
 
 ~~~text
 Caller
-   └─► Proxy trace
-           └─► Woven target execution
-                   └─► Business core
+   +-> Proxy trace
+           +-> Woven target execution
+                   +-> Business core
 ~~~
 
-Kết quả có thể là **hai event** cho một invocation nghiệp vụ. Nếu proxy retry, woven execution có thể chạy nhiều lần trong khi proxy chỉ tạo một event ngoài retry.
+The result can be **two events** for a single business invocation. If the proxy retries, woven execution can run multiple times while the proxy emits only one outer event around retries.
 
-Để tránh đo sai:
+To avoid mismeasurement:
 
-1. Chỉ định **owner** cho từng concern và biên đo.
-2. Ghi **join point kind, signature, correlation ID** trong test.
-3. Kiểm tra thứ tự advice giữa các tầng.
-4. Phân biệt số lần target chạy với số lần interceptor được gọi.
-5. Không dùng cùng nhãn metric “request completed” cho cả biên call và execution khi chúng có thể lồng nhau.
-6. Đảm bảo quanh thao tác có side effect, retry phải an toàn/idempotent.
+1. Assign an **owner** to each concern and measurement boundary.
+2. Record **join point kind, signature, correlation ID** in tests.
+3. Verify advice ordering across layers.
+4. Distinguish target execution counts from interceptor invocation counts.
+5. Never reuse the same metric label `"request completed"` on both call and execution boundaries when they can nest.
+6. Ensure around side-effecting operations, retries are safe/idempotent.
 
-Kết hợp nhiều chiến lược không nhất thiết sai, nhưng làm tăng chi phí cấu hình, gỡ lỗi và hiểu semantics của chương trình.
+Combining strategies is not inherently wrong, yet increases config, debugging, and semantic comprehension costs.
 
-## 21. Bảng so sánh mức độ phức tạp vận hành theo tác vụ
+## 21. Operational Complexity Comparison Table by Task
 
-| Tác vụ vận hành | Compile-time | Post-compile | Load-time | Proxy |
+| Operational Task | Compile-Time | Post-Compile | Load-Time | Proxy |
 |---|---|---|---|---|
-| Thay aspect | Rebuild | Reweave + redeploy | Đổi config/agent, xem lifecycle class | Đổi chain/reference, xem lifecycle object |
-| Đối chiếu đầu ra | Source/compiled artifact | Binary woven | Bytes/class runtime, diagnostics | Object graph/handler order |
-| Debug không match | Compiler/pointcut diagnostics | Binary match report | Loader/transform logs | Routing và dynamic match |
-| Xử lý version JVM mới | Compiler/plugin compatibility | Bytecode parser/verification | Agent/transformer compatibility | Proxy API/handler compatibility |
-| Rollback | Bản build cũ | Woven artifact cũ | Config/agent/restart hợp lệ | Wiring/handler version cũ |
-| Class mới sinh runtime | Ngoài build có thể bỏ sót | Ngoài release có thể bỏ sót | Có thể instrument khi define | Có thể bọc khi object được tạo |
-| Chặn self-invocation | Phụ thuộc join point đã dệt | Phụ thuộc execution woven | Phụ thuộc execution woven | Thường bypass |
-| Kiểm soát đường trực tiếp | Body được weave có thể vẫn chặn | Body woven có thể vẫn chặn | Body woven có thể vẫn chặn | Cần ngăn bypass |
+| Changing aspect | Rebuild | Reweave + redeploy | Update config/agent, inspect class lifecycle | Update chain/references, inspect object lifecycle |
+| Inspecting output | Source/compiled artifact | Woven binary | Runtime bytes/classes, diagnostics | Object graph/handler order |
+| Debugging non-match | Compiler/pointcut diagnostics | Binary match report | Loader/transform logs | Routing and dynamic match |
+| Supporting new JVM version | Compiler/plugin compatibility | Bytecode parser/verification | Agent/transformer compatibility | Proxy API/handler compatibility |
+| Rollback | Prior build | Prior woven artifact | Valid config/agent/restart | Prior wiring/handler version |
+| Runtime-generated classes | Outside build, may be missed | Outside release, may be missed | Can instrument at define | Can wrap on object creation |
+| Intercepting self-invocation | Depends on woven join points | Depends on woven execution | Depends on woven execution | Typically bypassed |
+| Controlling direct paths | Woven body can still intercept | Woven body can still intercept | Woven body can still intercept | Must prevent bypasses |
 
-Các cụm “có thể” trong bảng là điều kiện cố ý: **khả năng phụ thuộc công cụ và cấu hình**, không chỉ thời điểm.
+The occurrences of "may/can/depends" in the table are deliberate qualifiers: **capabilities depend on the tool and configuration**, not timing alone.
 
-## 22. Kiểm thử coverage theo ma trận thay vì một happy path
+## 22. Matrix-Based Coverage Testing Instead of One Happy Path
 
-Tạo fixture:
+Create a test fixture:
 
 ~~~text
 Interface Operation
-       ▲
-       │
+       ^
+       |
 BaseOperation
-       ▲
-       ├── InheritingOperation  (không override)
-       └── OverridingOperation (override)
+       ^
+       +-- InheritingOperation  (no override)
+       +-- OverridingOperation (overrides)
 
-Caller A qua interface
-Caller B qua target gốc
-Target gọi method nội bộ
-Một class từ loader khác nếu kiến trúc có
+Caller A via interface
+Caller B via raw target
+Target calls internal method
+A class from another loader if architecture uses multiple
 ~~~
 
-Các test cần hỏi:
+Questions tests must ask:
 
-| Tình huống | Điều bắt buộc kiểm tra |
+| Scenario | Mandatory Verification |
 |---|---|
-| Caller qua proxy | Advice có chạy đúng một lần tại boundary? |
-| Caller trực tiếp target | Có bypass proxy không, policy có chấp nhận không? |
-| Target self-call | Có execution advice khi được weave, hay không có proxy event? |
-| Override ở subclass | Execution thực nằm đâu, class subclass có được weave? |
-| Method kế thừa | Thân khai báo ở superclass có được instrument? |
-| Hai caller khác nhau | Call pointcut đã bao đủ những caller cần thiết? |
-| Static/private/final | Join point model và interception hỗ trợ ra sao? |
-| Target ném exception | Advice thứ tự/exception contract có đúng? |
-| Before/after advice ném exception | Có vô ý chặn/che lỗi nghiệp vụ? |
-| Retry/nested method | Số lần target và advice có chính xác? |
-| Dynamic condition false | Không chạy advice ở ca bị loại? |
-| Nhiều class loader | Đúng định nghĩa runtime được bao phủ? |
-| Aspect/config đổi | Output cũ/mới có được áp dụng nhất quán? |
+| Caller via proxy | Does advice run once at the boundary? |
+| Caller direct to target | Does it bypass proxy; does policy allow it? |
+| Target self-call | Execution advice runs if woven, or no proxy event? |
+| Subclass override | Where is actual execution; was subclass woven? |
+| Inherited method | Was the superclass body instrumented? |
+| Two distinct callers | Did call pointcut include all required callers? |
+| Static/private/final | How do the join point model and interception support them? |
+| Target throws exception | Are advice ordering/exception contracts preserved? |
+| Before/after advice throws | Does it accidentally block/mask business errors? |
+| Retry/nested method | Are target and advice counts accurate? |
+| Dynamic condition false | Does advice skip excluded cases? |
+| Multiple class loaders | Are exact runtime definitions covered? |
+| Aspect/config changes | Are old/new outputs applied consistently? |
 
-Những test “không được chạy” giúp phát hiện pointcut quá rộng; test “phải chạy” giúp phát hiện thiếu đường. Chỉ xem log ở một happy path không chứng minh coverage.
+"Must not run" tests catch overly broad pointcuts; "must run" tests catch missing paths. Checking logs on a single happy path does not prove coverage.
 
-## 23. Quy trình ra quyết định có thể lặp lại
+## 23. Repeatable Decision Process
 
-### Bước 1 — Viết policy
+### Step 1 — Write the Policy
 
-Ví dụ “mỗi execution của method nhận tiền trên mọi implementation phải qua policy” hoặc “chỉ đo số request qua API boundary”. Hai yêu cầu này không tương đương.
+For example, "every execution of the payment method across all implementations must pass policy" vs. "only count requests crossing the API boundary." These two requirements are not equivalent.
 
-### Bước 2 — Liệt kê join points và đường gọi
+### Step 2 — Enumerate Join Points and Call Paths
 
-Đánh dấu call/execution, caller, receiver, override, self-call, constructor/field/static nếu liên quan. Xác định lớp nào cần được instrument và caller nào có thể bypass.
+Note call/execution, caller, receiver, overrides, self-calls, and constructors/fields/statics if relevant. Identify which classes require instrumentation and which callers might bypass.
 
-### Bước 3 — Đặt trọng số cho mục tiêu
+### Step 3 — Weight Objectives
 
-Xếp hạng **bắt buộc** và **mong muốn**:
+Separate **mandatory** from **desirable**:
 
 - Coverage correctness.
 - Startup latency.
 - Steady-state overhead.
-- Build time và thời gian release.
+- Build time and release cadence.
 - Operability/debuggability.
 - Policy update/rollback speed.
-- Quyền truy cập source/binary và bảo mật.
+- Source/binary access rights and security.
 
-Không nên cộng điểm cơ học khi một tiêu chí **bắt buộc** không được đáp ứng. Ví dụ bảo mật cần bao phủ mọi đường nhưng proxy không được quản lý toàn bộ reference: “proxy dễ vận hành” không bù được lỗ hổng coverage.
+Do not mechanically add scores when a **mandatory** criterion fails. For instance, if security requires full path coverage while proxy references are unmanaged: "easy proxy operations" cannot compensate for a coverage hole.
 
-### Bước 4 — Chọn hai phương án có khả năng đáp ứng
+### Step 4 — Pick Two Viable Candidates
 
-Loại ngay giải pháp không có join point model hoặc không kiểm soát được đường gọi. Chỉ benchmark những phương án đủ yêu cầu chức năng.
+Immediately rule out solutions lacking the join point model or call-path control. Benchmark only options meeting functional requirements.
 
-### Bước 5 — Tạo PoC thực tế
+### Step 5 — Build a Realistic PoC
 
-Thử một method chính, một self-call, một subclass override, một đường lỗi và một đường bypass. Với LTW, thử class nạp muộn; với PCW, kiểm chứng đúng woven artifact; với proxy, xác định caller nhận proxy.
+Exercise one primary method, one self-call, one subclass override, one error path, and one bypass path. For LTW, test late-loaded classes; for PCW, verify the exact woven artifact; for proxies, verify callers receive proxies.
 
-### Bước 6 — Đo chi phí cùng workload
+### Step 6 — Measure Costs Under Identical Workloads
 
-Tách build/startup/per invocation và advice I/O. Dùng cùng JDK và môi trường, báo throughput, latency p95/p99, allocation, memory và khả năng ổn định.
+Separate build/startup/per-invocation and advice I/O. Use identical JDK and environment; report throughput, p95/p99 latency, allocations, memory, and stability.
 
-### Bước 7 — Kiểm tra sự cố và rollback
+### Step 7 — Test Incidents and Rollback
 
-Đưa ra một kịch bản “pointcut không match sau refactor”, một kịch bản “transformer lỗi khi startup”, hoặc “proxy wiring bị bỏ qua”, rồi đánh giá thời gian chẩn đoán và phục hồi.
+Simulate "pointcut stops matching after refactor," "transformer fails at startup," or "proxy wiring bypassed," and measure time to diagnose and recover.
 
-### Bước 8 — Chốt cùng bằng chứng
+### Step 8 — Finalize with Evidence
 
-Lưu decision record gồm yêu cầu, các phương án bị loại, rủi ro còn lại, test coverage, benchmark thực và phương án rollback. Không ghi con số hiệu năng nếu chưa đo.
+Record a decision log containing requirements, rejected options, residual risks, test coverage, real benchmarks, and rollback plans. Never record performance numbers you did not measure.
 
-## 24. Các sai lầm thường gặp
+## 24. Common Mistakes
 
-**Sai lầm 1 — “Compile-time luôn ít chi phí runtime hơn”.** Advice và dynamic checks vẫn chạy mỗi lần cần thiết; chỉ có một phần chi phí transform chuyển về build.
+**Mistake 1 — "Compile-time always has lower runtime cost."** Advice and dynamic predicates still execute whenever needed; only part of transformation cost moves to build time.
 
-**Sai lầm 2 — “Load-time transformer chạy ở mọi lời gọi method”.** Nó có thể chạy khi class được define, còn method chạy nhiều lần sau đó.
+**Mistake 2 — "Load-time transformers run on every method call."** They typically run when classes are defined, while methods run many times afterward.
 
-**Sai lầm 3 — “Proxy luôn chậm hơn bytecode một tỷ lệ cố định”.** Hiệu năng phụ thuộc implementation, JIT, số interceptor, advice body và workload; cần benchmark.
+**Mistake 3 — "Proxies are always slower than bytecode by a fixed ratio."** Performance depends on implementation, JIT, interceptor count, advice body, and workload; benchmark it.
 
-**Sai lầm 4 — “Dệt ở compile đảm bảo bao phủ thư viện ngoài”.** Chỉ những nguồn/artifact được đưa vào pipeline và được engine hỗ trợ mới có cơ hội weave.
+**Mistake 4 — "Compile-time weaving guarantees external library coverage."** Only sources/artifacts passed into the pipeline and supported by the engine can be woven.
 
-**Sai lầm 5 — “Đã có proxy thì self-invocation cũng bị chặn”.** Lời gọi nội bộ trên target có thể bỏ qua proxy.
+**Mistake 5 — "With a proxy, self-invocation is also intercepted."** Internal calls on the target can bypass the proxy.
 
-**Sai lầm 6 — “LTW bao phủ mọi class sau khi agent đăng ký”.** Cần xem loader, include/exclude, module, pointcut, định nghĩa trước đó và khả năng tương thích.
+**Mistake 6 — "LTW covers every class after the agent registers."** Check loaders, includes/excludes, modules, pointcuts, prior definitions, and compatibility.
 
-**Sai lầm 7 — “Một log before nghĩa code gốc bị biến đổi”.** Runtime proxy/decorator cũng có thể tạo log mà target binary vẫn nguyên.
+**Mistake 7 — "A before log means original code was transformed."** Runtime proxies/decorators can also produce logs while target binaries remain intact.
 
-**Sai lầm 8 — “Có woven binary trên đĩa nghĩa JVM đang chạy đúng nó”.** Có thể classpath hoặc loader đưa binary khác vào runtime.
+**Mistake 8 — "A woven binary on disk means the JVM is running it."** Classpath or loaders may pull another binary at runtime.
 
-**Sai lầm 9 — “Advice đếm 2 nghĩa target xử lý hai request”.** Call/execution, retry, nested method và multiple aspects có thể sinh nhiều advice events hơn số nghiệp vụ.
+**Mistake 9 — "Advice count 2 means target processed two requests."** Call/execution, retries, nested methods, and multiple aspects can emit more advice events than business operations.
 
-**Sai lầm 10 — “Chi phí chỉ là CPU per invocation”.** Build time, cold-start, memory, artifact size, debugger và incident recovery đều có tác động vận hành.
+**Mistake 10 — "Cost is only per-invocation CPU."** Build time, cold-start, memory, artifact size, debugging, and incident recovery all carry operational cost.
 
-**Sai lầm 11 — “Có thể đổi aspect ở runtime mà mọi class/instance lập tức cập nhật”.** Tùy pha composition, lifecycle và khả năng hỗ trợ cập nhật.
+**Mistake 11 — "Aspects can change at runtime and every class/instance updates instantly."** Depends on composition phase, lifecycle, and update support.
 
-**Sai lầm 12 — “Pointcut rộng là chắc chắn hơn”.** Nó có thể chặn nhầm helper, gây recursion, log dữ liệu nhạy cảm hoặc thay hành vi ngoài ý định.
+**Mistake 12 — "Broad pointcuts are safer."** They can hit helpers, trigger recursion, log sensitive data, or alter unintended behavior.
 
-**Sai lầm 13 — “Final/private/static đều không thể áp dụng AOP”.** Đây là kết luận quá rộng; cần phân biệt subclass proxy, interface proxy và bytecode execution weaving.
+**Mistake 13 — "Final/private/static can never use AOP."** Overly broad conclusion; distinguish subclass proxies, interface proxies, and bytecode execution weaving.
 
-**Sai lầm 14 — “Một công cụ mạnh về join point chắc chắn dễ vận hành hơn”.** Coverage nhiều hơn có thể đi cùng độ khó debugging, startup và compatibility cao hơn.
+**Mistake 14 — "A tool with richer join points is always easier to operate."** Greater coverage often brings higher debugging, startup, and compatibility complexity.
 
-## 25. Tự kiểm tra và trả lời
+## 25. Self-Check Questions and Answers
 
-**Câu 1.** Một class đã được weave lúc build nhưng method chưa chạy. Có advice invocation chưa?
+**Question 1.** A class was woven at build time, yet the method has not run. Has an advice invocation occurred?
 
-**Đáp:** Chưa chỉ vì weaving đã hoàn tất. Advice chạy khi join point phù hợp thật sự xuất hiện.
+**Answer:** Not just from weaving completing. Advice runs when matching join points actually occur.
 
-**Câu 2.** Nếu một yêu cầu bảo mật phải áp dụng cho mọi execution của method nhưng caller có thể gọi trực tiếp target, proxy có đáp ứng mặc nhiên không?
+**Question 2.** If a security requirement must apply to every method execution while callers can invoke the target directly, do proxies meet it by default?
 
-**Đáp:** Không. Cần kiểm soát mọi đường reference hoặc dùng cơ chế khác có coverage đã được kiểm chứng.
+**Answer:** No. Every reference path must be controlled, or use another mechanism with verified coverage.
 
-**Câu 3.** Vì sao load-time weaving có thể làm startup nặng hơn nhưng không nhất thiết làm transform lặp lại trên mỗi invocation?
+**Question 3.** Why can load-time weaving increase startup cost without necessarily re-transforming on every invocation?
 
-**Đáp:** Transformer làm việc khi class được định nghĩa; code đã instrument sau đó chạy như class được JVM định nghĩa.
+**Answer:** Transformers do their work when classes are defined; instrumented code then executes as the JVM-defined class.
 
-**Câu 4.** Tại sao post-compile weaving cần quản trị provenance chặt?
+**Question 4.** Why does post-compile weaving require strict provenance management?
 
-**Đáp:** Phải chắc chắn runtime dùng đúng woven binary và có thể tái tạo/rollback artifact, không nhầm với bản gốc.
+**Answer:** To ensure runtime loads the exact woven binary and artifacts can be reproduced/rolled back without confusing them with originals.
 
-**Câu 5.** Nếu bytecode weaver chặn được execution của inner, lời gọi outer tự gọi inner có thể được advice quan sát không?
+**Question 5.** If a bytecode weaver intercepts execution of `inner`, can an internal call from `outer` to `inner` be observed by advice?
 
-**Đáp:** Có nếu class/method execution ấy thực sự được weave và pointcut khớp, khác với self-call có thể bypass proxy.
+**Answer:** Yes, if that class/method execution was genuinely woven and the pointcut matches—unlike self-calls bypassing proxies.
 
-**Câu 6.** Có nên kết luận proxy chậm hơn khi demo print nhiều dòng log hơn?
+**Question 6.** Should we conclude proxies are slower if a demo prints more log lines?
 
-**Đáp:** Không. Logging I/O làm méo phép đo; cần benchmark kiểm soát tương đương advice và warmup/JIT.
+**Answer:** No. Logging I/O distorts measurements; run controlled benchmarks with equivalent advice and warmup/JIT.
 
-**Câu 7.** Một class có tên giống nhau được loader A và B định nghĩa. Weave ở A bảo đảm B cũng weave không?
+**Question 7.** A class with the same name is defined by loader A and loader B. Does weaving in A guarantee B is woven?
 
-**Đáp:** Không. Runtime class identity và transformer scope cần xét từng defining loader.
+**Answer:** No. Runtime class identity and transformer scope must consider each defining loader.
 
-**Câu 8.** Một pointcut có điều kiện target subtype. Compile-time weaving có thể tự biết mọi object runtime sẽ thỏa không?
+**Question 8.** A pointcut has a target subtype condition. Can compile-time weaving automatically know every runtime object will satisfy it?
 
-**Đáp:** Không nhất thiết. Engine có thể phải chèn runtime type check ở các join point ứng viên.
+**Answer:** Not necessarily. The engine may need to inject runtime type checks at candidate join points.
 
-**Câu 9.** Khi vừa có proxy, vừa có execution advice trong class target, một request có thể tạo hai trace không?
+**Question 9.** When both a proxy and execution advice on the target exist, can one request produce two traces?
 
-**Đáp:** Có; cần phân biệt join point và ownership của metric để tránh đếm đôi.
+**Answer:** Yes; distinguish join points and metric ownership to avoid double counting.
 
-**Câu 10.** Hai phương án có chức năng giống nhau, một giảm runtime overhead nhưng làm build chậm hơn. Chọn như thế nào?
+**Question 10.** Two options have identical functionality; one lowers runtime overhead while slowing builds. How do you choose?
 
-**Đáp:** Dựa vào tần suất build, số lượt invocation, startup, SLO, chi phí CI/CD, benchmark thực và độ phức tạp rollback. Không có lựa chọn phổ quát.
+**Answer:** Weigh build frequency, invocation volume, startup, SLOs, CI/CD cost, actual benchmarks, and rollback complexity. No single universal winner exists.
 
-**Câu 11.** Chỉ thấy tool báo “weaving complete” có đủ chứng minh coverage không?
+**Question 11.** Is seeing the tool report "weaving complete" enough to prove coverage?
 
-**Đáp:** Không. Phải kiểm chứng artifact/class/route đã sử dụng và test cả join point phải khớp/không được khớp ở runtime.
+**Answer:** No. Verify used artifacts/classes/routes and test both matching and non-matching join points at runtime.
 
-**Câu 12.** Khi nào runtime proxy có lợi thế vận hành?
+**Question 12.** When do runtime proxies hold an operational advantage?
 
-**Đáp:** Khi boundary rõ, reference được kiểm soát, không cần chặn sâu trong implementation và chain dễ cấu hình/quan sát theo vòng đời ứng dụng.
+**Answer:** When boundaries are clear, references are controlled, deep internal interception is unneeded, and chains are easy to configure/observe within the app lifecycle.
 
-## 26. Sơ đồ ra quyết định ngắn
+## 26. Short Decision Flowchart
 
 ~~~text
-          Policy cần quan sát những join point nào?
-                            │
-                 ┌──────────┴──────────┐
-                 ▼                     ▼
-       API boundary có thể        Phải chặn execution
-       kiểm soát reference?       bên trong / call sites?
-                 │                     │
-                 ▼                     ▼
+          Which join points must the policy observe?
+                            |
+                 +----------+----------+
+                 v                     v
+       API boundary with           Must intercept internal
+       controlled references?      execution / call sites?
+                 |                     |
+                 v                     v
           Proxy/decorator         Source/IR/bytecode weave
-          là ứng viên             là ứng viên
-                 │                     │
-                 └──────────┬──────────┘
-                            ▼
-                 Có source/binary và
-                 kiểm soát build không?
-                      ┌─────┴──────┐
-                      ▼            ▼
-                     Có           Không/khó
-                      │            │
-                      ▼            ▼
-              Compile/post-     Xem load-time
-              compile weave     nếu engine hỗ trợ
-                      │            │
-                      └─────┬──────┘
-                            ▼
-                 Test coverage bắt buộc
-                 và trường hợp không match
-                            │
-                            ▼
-                 Đo build/startup/runtime
-                 + chi phí vận hành/rollback
-                            │
-                            ▼
-                  Chọn theo yêu cầu thật
+          is a candidate          is a candidate
+                 |                     |
+                 +----------+----------+
+                            v
+                 Do we have source/binary and
+                 control the build?
+                      +-----+------+
+                      v            v
+                     Yes          No/Hard
+                      |            |
+                      v            v
+              Compile/post-     Consider load-time
+              compile weave     if engine supports
+                      |            |
+                      +-----+------+
+                            v
+                 Test mandatory coverage
+                 and non-matching cases
+                            |
+                            v
+                 Measure build/startup/runtime
+                 + operational/rollback cost
+                            |
+                            v
+                  Choose per real requirements
 ~~~
 
-**Kết luận:** không có một thời điểm dệt AOP nào đồng thời tối ưu mọi trục. Compile-time/post-compile thường giúp đóng gói kết quả vào artifact trước deploy; load-time tạo khả năng instrument khi class được nạp nhưng làm tăng độ khó quản lý agent/classloader; proxy thuận tiện cho boundary rõ nhưng phụ thuộc đường gọi. Việc chọn đúng đòi hỏi **ma trận coverage có thể kiểm chứng**, **phân bổ chi phí theo pha**, **quy trình debugging/rollback** và benchmark trên hệ thống thực.
+**Conclusion:** no single AOP weaving time optimizes every axis simultaneously. Compile-time/post-compile helps package outcomes into artifacts before deployment; load-time enables instrumenting at class load while raising agent/classloader management difficulty; proxies fit clear boundaries yet depend on call paths. Choosing well requires a **verifiable coverage matrix**, **per-phase cost breakdown**, **debugging/rollback procedures**, and benchmarks on the real system.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Virtual Machine Specification, Java SE 17 – The Class File Format](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html): cấu trúc class file và ràng buộc bytecode verification.
-- [Java Virtual Machine Specification, Java SE 17 – Loading, Linking, and Initializing](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-5.html): vòng đời class, class loading và initialization.
-- [Java SE 17 – Instrumentation API](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): transformer, retransform/redefine cùng những giới hạn runtime.
-- [Java SE 17 – InvocationHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationHandler.html): JDK dynamic proxy dùng trong ví dụ Java runnable.
-- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): mô hình join point, pointcut, advice và các chiến lược weaving trong một ngôn ngữ AOP cụ thể.
+- [Java Virtual Machine Specification, Java SE 17 – The Class File Format](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html): class file structure and bytecode verification constraints.
+- [Java Virtual Machine Specification, Java SE 17 – Loading, Linking, and Initializing](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-5.html): class lifecycle, loading, and initialization.
+- [Java SE 17 – Instrumentation API](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): transformers, retransform/redefine, and runtime limits.
+- [Java SE 17 – InvocationHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationHandler.html): JDK dynamic proxy used in the runnable Java example.
+- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): join point models, pointcuts, advice, and weaving strategies in a concrete AOP language.

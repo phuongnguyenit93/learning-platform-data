@@ -1,210 +1,210 @@
-# Giới hạn sử dụng Redis và những trường hợp nên chọn công nghệ khác
+# Redis Limitations and When to Choose Other Technologies
 
-Redis là hệ thống dữ liệu khóa–giá trị hoạt động chủ yếu trong bộ nhớ, nổi bật với độ trễ thấp và các cấu trúc String, Hash, Set, Sorted Set, List và Streams. Redis còn cung cấp TTL, giao dịch, cơ chế lưu bền, replication, clustering và các thư viện client cho Java cùng nhiều ngôn ngữ khác. Nhờ đó, Redis phù hợp với cache, session, bộ đếm, rate limiting, leaderboard và một số luồng xử lý sự kiện.
+Redis is a key–value data system operating primarily in memory, known for low latency and its String, Hash, Set, Sorted Set, List, and Streams structures. Redis also offers TTL, transactions, persistence mechanisms, replication, clustering, and client libraries for Java and many other languages. Thanks to this, Redis excels at caching, sessions, counters, rate limiting, leaderboards, and certain event-processing flows.
 
-Tuy vậy, **tốc độ cao không đồng nghĩa với việc Redis phù hợp để giữ mọi loại dữ liệu**. Những yêu cầu như lưu trữ lâu dài với giá thấp, giao dịch nhiều bảng có ràng buộc phức tạp, truy vấn phân tích trên tập dữ liệu lớn, tìm kiếm toàn văn hoặc nhật ký sự kiện cần phát lại nhiều ngày thường dẫn đến lựa chọn công nghệ khác.
+However, **high speed does not mean Redis is suitable for holding every kind of data**. Requirements such as low-cost long-term storage, multi-table transactions with complex constraints, analytical queries over large datasets, full-text search, or event logs requiring multi-day replay often lead to choosing different technologies.
 
-Bài này thuộc phần **Tổng quan Redis** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`. Mục tiêu là nhận ra giới hạn thực tế của Redis, biết khi nào nên bổ sung công nghệ khác và biết cách sử dụng Redis **cùng** cơ sở dữ liệu hoặc hệ thống xử lý khác trong một kiến trúc.
+This lesson belongs to the **Redis Overview** section of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. Its goal is to recognize Redis's practical boundaries, know when to introduce complementary technologies, and understand how to use Redis **alongside** other databases or processing systems in an architecture.
 
-## 1. Xác định Redis đang giữ vai trò gì
+## 1. Identify Which Role Redis Holds
 
-Trước khi chọn công nghệ, cần phân biệt ba vai trò:
+Before choosing technologies, distinguish three roles:
 
-| Vai trò của Redis | Dữ liệu có thể lấy lại từ đâu? | Điều cần ưu tiên |
+| Redis Role | Where Can Data Be Retrieved From? | What to Prioritize |
 | --- | --- | --- |
-| **Cache** | Cơ sở dữ liệu gốc, dịch vụ khác hoặc phép tính có thể chạy lại | Độ trễ thấp, thời hạn sống, chính sách loại bỏ khóa, cache miss |
-| **Trạng thái vận hành** | Có thể tái tạo một phần nhưng vẫn ảnh hưởng trải nghiệm, ví dụ session hoặc bộ đếm đang hoạt động | Tính sẵn sàng, TTL, mức mất dữ liệu chấp nhận được, hành vi khi restart |
-| **Kho dữ liệu chính** (*system of record*) | Không có nguồn khác giữ bản chính đầy đủ | Tính đúng đắn, độ bền sau sự cố, backup, khôi phục, giới hạn giao dịch và nhất quán |
+| **Cache** | Origin database, another service, or recomputable logic | Low latency, TTL, eviction policy, cache misses |
+| **Operational state** | Partially regenerable yet impacts user experience, e.g., active sessions or counters | Availability, TTL, acceptable data loss, restart behavior |
+| **Primary data store** (*system of record*) | No other source holds the complete authoritative copy | Correctness, post-crash durability, backups, recovery, transaction and consistency limits |
 
-Redis **có thể** là nơi lưu dữ liệu chính trong một số sản phẩm có mô hình dữ liệu, mức nhất quán và rủi ro phù hợp. Không nên kết luận rằng mọi dữ liệu quan trọng đều bị cấm lưu trong Redis. Nhưng nếu dùng Redis làm nguồn dữ liệu duy nhất, cần chứng minh được rằng thiết kế đáp ứng yêu cầu phục hồi, tính đúng đắn và vận hành; không thể dựa vào tốc độ truy cập để thay cho đánh giá đó.
+Redis **can** serve as the primary data store in some products whose data model, consistency level, and risk profile fit. One should not conclude that all important data is forbidden from being stored in Redis. However, if Redis is used as the sole data source, you must verify that the design satisfies recovery, correctness, and operational requirements; access speed alone cannot substitute for that evaluation.
 
-Ví dụ: số lượt thích đang hiển thị có thể được đếm trong Redis và đối soát định kỳ, trong khi **lịch sử thanh toán đã hoàn tất** thường cần ghi vào hệ thống có giao dịch và kiểm toán đáp ứng yêu cầu nghiệp vụ.
+For example: displayed like counts can be incremented in Redis and reconciled periodically, whereas **completed payment history** normally needs to be recorded in a system with transactional and auditing guarantees meeting business requirements.
 
-## 2. Giới hạn bộ nhớ, kích thước dữ liệu và chi phí
+## 2. Memory, Data Size, and Cost Limits
 
-### 2.1. Bộ dữ liệu chủ yếu nằm trong RAM
+### 2.1. Working Dataset Primarily Resides in RAM
 
-Trong cách triển khai Redis thông thường, keyspace và các cấu trúc dữ liệu được giữ trong RAM để xử lý yêu cầu. Việc bật RDB hoặc AOF giúp **khôi phục** trạng thái, nhưng không biến Redis thành một hệ thống tự động chuyển toàn bộ dữ liệu ít dùng sang SSD rồi đọc từng phần khi cần.
+In typical Redis deployments, the keyspace and data structures reside in RAM to serve requests. Enabling RDB or AOF enables state **recovery**, but does not turn Redis into a system that automatically pages cold data out to SSD and reads pieces back on demand.
 
-Chi phí bộ nhớ không chỉ là tổng kích thước value:
+Memory cost goes beyond the sum of value sizes:
 
-- Tên khóa, kiểu dữ liệu, con trỏ và metadata TTL tiêu tốn thêm bộ nhớ.
-- Các cấu trúc có số lượng phần tử lớn có overhead tùy cách mã hóa nội bộ.
-- Bộ đệm kết nối client, replication và bộ cấp phát bộ nhớ dùng chung tài nguyên.
-- Snapshot và AOF rewrite có thể làm tăng áp lực RAM, CPU và I/O; trên hệ thống dùng `fork`, thay đổi dữ liệu trong khi tác vụ nền chạy còn có chi phí *copy-on-write*.
-- `used_memory` không phải lúc nào cũng bằng dung lượng RAM cư trú thực tế (`used_memory_rss`).
+- Key names, data types, pointers, and TTL metadata consume extra memory.
+- Structures with large element counts incur overhead depending on internal encoding.
+- Client connection buffers, replication buffers, and memory allocator overhead share resources.
+- Snapshots and AOF rewrites can spike RAM, CPU, and I/O pressure; on systems using `fork`, modifying data while background tasks run also incurs *copy-on-write* memory cost.
+- `used_memory` does not always equal actual resident RAM usage (`used_memory_rss`).
 
-Ví dụ, nếu một hệ thống có hàng trăm triệu bản ghi và yêu cầu lưu lịch sử nhiều năm, tổng RAM và chi phí vận hành có thể trở thành rào cản dù từng truy vấn Redis rất nhanh. Một cơ sở dữ liệu lưu trên đĩa hoặc object storage thường phù hợp hơn để giữ lịch sử lớn, ít được truy cập.
+For example, if a system has hundreds of millions of records requiring multi-year history retention, total RAM and operational cost can become prohibitive even though individual Redis queries are fast. A disk-based database or object storage is usually better suited for large, infrequently accessed histories.
 
-### 2.2. `maxmemory` không giải quyết mọi vấn đề
+### 2.2. `maxmemory` Does Not Solve Everything
 
-Redis hỗ trợ giới hạn bộ nhớ và các chính sách:
+Redis supports memory limits and policies:
 
-| Chính sách minh họa | Hành vi khi đạt giới hạn | Điểm cần cân nhắc |
+| Illustrative Policy | Behavior When Limit Reached | Points to Consider |
 | --- | --- | --- |
-| `noeviction` | Từ chối một số thao tác ghi cần thêm bộ nhớ | Phù hợp khi tự xóa dữ liệu là không chấp nhận được, nhưng ứng dụng phải xử lý lỗi |
-| `allkeys-lru` / `allkeys-lfu` | Có thể loại bỏ khóa dựa trên ước lượng mức sử dụng gần đây hoặc tần suất truy cập | Thường hữu ích cho cache tái tạo được |
-| `volatile-ttl` | Chỉ xét các khóa có TTL để loại bỏ, ưu tiên TTL gần hết | Có thể không giải phóng đủ bộ nhớ nếu ít khóa có thời hạn |
+| `noeviction` | Rejects certain write operations requiring extra memory | Suitable when silent data deletion is unacceptable, though apps must handle errors |
+| `allkeys-lru` / `allkeys-lfu` | May evict keys based on approximated recency or access frequency | Often useful for regenerable caches |
+| `volatile-ttl` | Considers only keys with TTL for eviction, prioritizing soonest-to-expire | May fail to free enough memory if few keys have expirations |
 
-Eviction là hành vi xóa khóa khỏi bộ dữ liệu hiện tại, **không phải** chuyển khóa xuống đĩa để đọc lại sau này. Nếu dữ liệu bị eviction mà không có nguồn khác, ứng dụng có thể mất dữ liệu đó.
+Eviction removes keys from the active dataset; it is **not** spilling keys to disk to read back later. If data is evicted without an alternate source, the application can lose that data.
 
-Clustering giúp phân phối dữ liệu trên nhiều node, nhưng phải xử lý thêm phân mảnh dữ liệu (*sharding*), mất cân bằng khóa lớn, khóa nóng, lỗi mạng và chi phí nhiều máy. Redis Cluster không làm cho từng key hoặc từng node có RAM vô hạn.
+Clustering distributes data across multiple nodes, but introduces data sharding, large-key imbalances, hot keys, network faults, and multi-machine overhead. Redis Cluster does not give any single key or node unlimited RAM.
 
-**Nên cân nhắc công nghệ khác khi:** dữ liệu rất lớn, tăng dài hạn, phần lớn truy cập hiếm, ưu tiên chi phí/GB hơn độ trễ cực thấp. Những lựa chọn thường gặp gồm PostgreSQL/MySQL, Cassandra/DynamoDB theo yêu cầu phân phối, RocksDB/LevelDB cho lưu trữ key–value nhúng cục bộ, hoặc object storage cho tệp và lịch sử dạng đối tượng.
+**Consider another technology when:** datasets are very large, grow long-term, are mostly rarely accessed, and cost/GB matters more than ultra-low latency. Common alternatives include PostgreSQL/MySQL, Cassandra/DynamoDB depending on distribution needs, RocksDB/LevelDB for local embedded key–value storage, or object storage for files and object histories.
 
-## 3. Giới hạn lưu bền và tính nhất quán sau lỗi
+## 3. Persistence and Post-Failure Consistency Limits
 
-Redis có hai cơ chế persistence chính:
+Redis has two primary persistence mechanisms:
 
-- **RDB:** lưu snapshot theo mốc thời gian; cập nhật sau snapshot gần nhất có thể mất khi xảy ra sự cố.
-- **AOF:** lưu thông tin các thay đổi và hỗ trợ đồng bộ xuống đĩa theo chính sách `appendfsync` như `everysec` hoặc `always`. Mức bảo vệ tăng khi đồng bộ thường xuyên hơn, đổi lại có chi phí I/O.
+- **RDB:** saves point-in-time snapshots; updates after the latest snapshot can be lost in a crash.
+- **AOF:** logs modifying operations and supports disk syncing under `appendfsync` policies like `everysec` or `always`. Protection increases with more frequent syncing at the cost of higher I/O.
 
-Điều quan trọng là phải phân biệt:
+It is vital to distinguish:
 
-| Thuật ngữ | Câu hỏi |
+| Term | Question |
 | --- | --- |
-| **Ghi thành công** (*acknowledgement*) | Client đã nhận phản hồi thành công từ Redis? |
-| **Lưu bền** (*durability*) | Bản ghi còn có thể phục hồi sau khi mất nguồn hoặc lỗi tiến trình? |
-| **Nhân bản** (*replication*) | Replica đã nhận được cập nhật từ node chính? |
-| **Nhất quán** (*consistency*) | Các node/client quan sát trạng thái đúng theo mức bảo đảm ứng dụng cần? |
+| **Acknowledgement** | Did the client receive a success reply from Redis? |
+| **Durability** | Can the write still be recovered after power loss or a process crash? |
+| **Replication** | Has a replica received the update from the primary node? |
+| **Consistency** | Do nodes/clients observe state meeting the guarantee level the application needs? |
 
-Replication Redis thông thường là **bất đồng bộ**. Khi primary gặp lỗi, replica được chọn tiếp quản có thể chưa nhận đủ các ghi vừa được xác nhận; việc failover vì vậy có thể làm mất một số thay đổi. Lệnh `WAIT` có thể đợi số replica báo đã nhận dữ liệu, nhưng **không tự biến Redis thành hệ thống đồng thuận giao dịch có cam kết không mất dữ liệu**. Độ bền trên thiết bị lưu trữ của replica cũng là câu chuyện riêng.
+Standard Redis replication is **asynchronous**. When a primary fails, the replica elected to take over may not have received all recently acknowledged writes; failover can therefore lose some changes. The `WAIT` command can wait for a number of replicas to acknowledge receipt, yet **does not by itself turn Redis into a transactional consensus system guaranteeing zero data loss**. Durability on replica storage devices is also a separate concern.
 
-Ví dụ: một API trả “thanh toán thành công” sau khi chỉ ghi trạng thái vào Redis. Ngay sau đó primary mất điện hoặc failover đến replica chưa có ghi mới nhất. Nếu hệ thống không có nguồn dữ liệu bền vững độc lập và cơ chế đối soát, trạng thái thanh toán có thể không phản ánh giao dịch đã xảy ra.
+Example: an API returns "payment succeeded" after writing status only to Redis. Immediately afterward, the primary loses power or fails over to a replica lacking the latest write. Without an independent durable data store and reconciliation, the payment state may fail to reflect the occurred transaction.
 
-Đối với dữ liệu tài chính, tồn kho phải tuyệt đối chính xác theo giao dịch, lịch sử kiểm toán hoặc thông tin pháp lý, cần đánh giá một cơ sở dữ liệu có giao dịch và chính sách lưu bền đáp ứng mức RPO/RTO. Redis có thể tăng tốc đọc hoặc hỗ trợ khóa/tạm giữ, nhưng phải định nghĩa rõ **ai là nguồn sự thật cuối cùng**.
+For financial data, inventory requiring strict transactional accuracy, audit logs, or legal records, evaluate a database with transactions and persistence policies meeting target RPO/RTO. Redis can accelerate reads or assist with locks/holds, provided **who is the final source of truth** is clearly defined.
 
-## 4. Giới hạn truy vấn, quan hệ và ràng buộc dữ liệu
+## 4. Query, Relationship, and Data Constraint Limits
 
-Redis core tổ chức dữ liệu chủ yếu theo key và cấu trúc mà ứng dụng tự thiết kế. Truy xuất tốt nhất là khi đã biết khóa hoặc biết cấu trúc nào cần thao tác. Nó không cung cấp cùng trải nghiệm với một RDBMS về:
+Redis core organizes data primarily by application-designed keys and structures. Retrieval works best when keys or target structures are already known. It does not deliver the same capabilities as an RDBMS for:
 
-- Truy vấn SQL linh hoạt với `JOIN` trên nhiều bảng quan hệ.
-- Khóa ngoại, ràng buộc kiểm tra dữ liệu (*CHECK*), schema quan hệ và tính toàn vẹn được cưỡng chế tập trung.
-- Giao dịch nhiều bảng, chỉ mục thứ cấp và tối ưu hóa truy vấn phức tạp theo nhu cầu nghiệp vụ.
-- Báo cáo nhóm/lọc trên những thuộc tính phát sinh mà trước đó chưa được thiết kế thành key hoặc cấu trúc tra cứu.
+- Flexible SQL queries with `JOIN` across multiple relational tables.
+- Foreign keys, `CHECK` constraints, relational schemas, and centrally enforced integrity.
+- Multi-table transactions, secondary indexes, and complex query optimization driven by changing business needs.
+- Grouping/filtering reports on ad hoc attributes not pre-structured as keys or lookup indexes.
 
-Ví dụ, một ứng dụng cần truy vấn: “Tổng doanh thu từng tỉnh trong ba tháng, chỉ tính đơn hàng đã hoàn tiền một phần, nhóm theo loại sản phẩm và loại khách hàng.” Trong RDBMS có schema và chỉ mục phù hợp, bài toán có thể được diễn đạt bằng SQL; trong Redis core, thường phải chuẩn bị trước nhiều khóa hoặc tính toán riêng ở ứng dụng.
+For example, suppose an application needs to query: "Total revenue by province over three months, counting only partially refunded orders, grouped by product category and customer tier." In an RDBMS with an appropriate schema and indexes, this is expressed in SQL; in Redis core, it usually requires pre-maintaining many keys or computing separately in the application.
 
-Redis cung cấp `MULTI`/`EXEC`, `WATCH`, Lua script và Redis Functions để thực hiện các thao tác có tính nguyên tử phù hợp. Nhưng giao dịch Redis **không tương đương đầy đủ** với transaction SQL: một lệnh thất bại trong lúc `EXEC` không làm Redis tự động rollback những lệnh đã thực thi thành công trước đó. Việc thao tác xuyên nhiều khóa trong Redis Cluster cũng chịu ràng buộc hash slot.
+Redis provides `MULTI`/`EXEC`, `WATCH`, Lua scripts, and Redis Functions for appropriate atomic operations. However, Redis transactions are **not fully equivalent** to SQL transactions: a command failing during `EXEC` does not cause Redis to automatically roll back preceding commands that already executed. Multi-key operations in Redis Cluster are also subject to hash-slot constraints.
 
-**Lưu ý về phần mở rộng:** những hệ sinh thái và module như Redis Query Engine/RediSearch hoặc RedisJSON có thể bổ sung tìm kiếm, chỉ mục và thao tác tài liệu JSON. Vì vậy nhận định “Redis không thể tìm kiếm văn bản” là quá tuyệt đối. Cần phân biệt **Redis core** với tính năng mở rộng, phiên bản, giấy phép, chi phí bộ nhớ và giới hạn triển khai thực tế. Nếu trọng tâm là truy vấn quan hệ đa dạng, một RDBMS vẫn thường là lựa chọn dễ quản lý hơn.
+**Note on extensions:** ecosystems and modules such as Redis Query Engine/RediSearch or RedisJSON can add search, indexing, and JSON document operations. Thus, claiming "Redis cannot do text search" is overly absolute. Distinguish **Redis core** from extension capabilities, versions, licensing, memory costs, and practical deployment limits. When diverse relational queries are the focus, an RDBMS remains easier to manage.
 
-## 5. Giới hạn độ trễ khi lệnh lớn và dữ liệu mất cân bằng
+## 5. Latency Limits with Large Commands and Skewed Data
 
-Redis rất nhanh với nhiều thao tác nhỏ, nhưng không có nghĩa *mọi* lệnh đều luôn mất một khoảng thời gian hằng số. Các lệnh xử lý nhiều phần tử, key quá lớn hoặc script chạy lâu có thể gây nghẽn.
+Redis is very fast for many small operations, yet *not every* command always runs in constant time. Commands processing large element counts, oversized keys, or long-running scripts can cause blocking.
 
-| Ví dụ | Rủi ro | Cách cân nhắc |
+| Example | Risk | Consideration |
 | --- | --- | --- |
-| `KEYS *` trên dữ liệu lớn | Quét toàn bộ keyspace và có thể làm chậm Redis | Dùng `SCAN` theo lô khi cần duyệt; vẫn phải tính tổng chi phí quét |
-| `HGETALL` trên Hash quá lớn | Trả nhiều dữ liệu, tăng mạng, CPU và độ trễ | Chỉ đọc trường cần dùng hoặc chia nhỏ dữ liệu |
-| `SMEMBERS` trên Set khổng lồ | Lấy toàn bộ phần tử và tạo phản hồi lớn | Dùng `SSCAN` khi cần duyệt từng phần |
-| `LRANGE` lấy cả List rất dài | Sao chép/truyền lượng lớn dữ liệu | Giới hạn phạm vi và phân trang phù hợp |
-| Lua script / function xử lý quá lâu | Có thể chặn việc xử lý các yêu cầu khác | Giữ thao tác nguyên tử ngắn và có giới hạn |
-| Một key “nóng” | Dù đã sharding, một node vẫn chịu phần lớn tải | Đánh giá phân tán tải, mô hình đếm/tổng hợp hoặc thiết kế khóa lại |
+| `KEYS *` on large datasets | Scans the entire keyspace and can stall Redis | Use batched `SCAN` when iterating; still account for total scan cost |
+| `HGETALL` on oversized Hashes | Returns large payloads, increasing network, CPU, and latency | Read only needed fields or split data |
+| `SMEMBERS` on huge Sets | Fetches every member and builds a large response | Use `SSCAN` to iterate incrementally |
+| `LRANGE` fetching a very long List | Copies/transfers large data volumes | Limit ranges and paginate appropriately |
+| Long-running Lua scripts / functions | Can block processing of other requests | Keep atomic operations short and bounded |
+| A "hot" key | Even with sharding, one node bears most of the load | Evaluate load distribution, sharded counters/aggregations, or key redesign |
 
-`SCAN` có tính chất duyệt tăng dần nhưng không tạo snapshot nhất quán trong lúc keyspace đang thay đổi; phần tử có thể xuất hiện lặp hoặc kết quả thay đổi, nên ứng dụng cần thiết kế xử lý tương ứng.
+`SCAN` iterates incrementally without creating a consistent snapshot while the keyspace mutates; items can appear more than once or change mid-scan, so applications must handle that behavior.
 
-Khi yêu cầu báo cáo hoặc scan hàng tỷ bản ghi, nên dùng hệ thống được tối ưu cho quét và phân tích cột như ClickHouse, data warehouse hoặc cơ sở dữ liệu lưu trên đĩa, thay vì ép Redis phục vụ những phép quét lớn ngoài mục tiêu thiết kế.
+When requirements demand reporting or scanning billions of records, use a system optimized for scans and columnar analytics such as ClickHouse, a data warehouse, or disk-based storage instead of forcing Redis into heavy scans outside its design goals.
 
-## 6. Redis Streams, Pub/Sub và giới hạn của hệ thống thông điệp
+## 6. Redis Streams, Pub/Sub, and Messaging System Limits
 
-Redis có hai cơ chế khác nhau:
+Redis has two distinct mechanisms:
 
-**Pub/Sub** đẩy thông điệp tới subscriber đang kết nối. Khi subscriber mất kết nối, thông điệp đã phát thường không được lưu để subscriber quay lại đọc; không có cơ chế tự động phát lại lịch sử như một log bền vững.
+**Pub/Sub** pushes messages to currently connected subscribers. When a subscriber disconnects, messages published in the interim are normally not retained for later retrieval; there is no built-in historical replay like a durable log.
 
-**Streams** lưu bản ghi theo ID và hỗ trợ consumer group, pending entries cùng `XACK`. Điều này hữu ích cho các tác vụ bất đồng bộ, hàng đợi công việc và một số pipeline sự kiện. Tuy nhiên, việc xử lý một bản ghi rồi gọi `XACK` không tự bảo đảm *exactly once* cho tác động bên ngoài như ghi database hoặc gửi email. Worker có thể thực thi xong rồi lỗi trước khi ack, khiến công việc được giao lại; cần idempotency và cơ chế chống xử lý trùng.
+**Streams** store records with IDs and support consumer groups, pending entries, and `XACK`. This is helpful for asynchronous tasks, work queues, and certain event pipelines. However, processing an entry and calling `XACK` does not automatically guarantee *exactly once* external side effects like database writes or sending emails. A worker can finish executing and fail before acking, causing redelivery; idempotency and deduplication mechanisms are needed.
 
-| Nhu cầu | Redis có thể đáp ứng khi | Cân nhắc công nghệ khác khi |
+| Need | Redis Can Suffice When | Consider Another Tool When |
 | --- | --- | --- |
-| Gửi tín hiệu realtime | Subscriber chỉ cần nhận sự kiện khi đang online | Thông điệp bắt buộc phải lưu, phát lại và kiểm toán |
-| Hàng đợi tác vụ vừa và nhỏ | Khối lượng, thời gian giữ và mô hình retry đơn giản, có kiểm soát | Routing/ack/dead-letter/retry phức tạp là chức năng lõi của hệ thống |
-| Event streaming | Stream và retention tương đối gọn, lượng dữ liệu phù hợp RAM | Cần log lớn, replay dài hạn, nhiều nhóm đọc độc lập và throughput phân vùng quy mô lớn |
+| Real-time signals | Subscribers only need events while online | Messages must be stored, replayed, and audited |
+| Small-to-medium task queues | Volume, retention, and retry model are simple and bounded | Complex routing/ack/dead-letter/retries are core system needs |
+| Event streaming | Streams and retention are relatively compact and fit in RAM | Need huge logs, long-term replay, many independent reader groups, and large partitioned throughput |
 
-Ví dụ lựa chọn:
+Tool selection examples:
 
-- **RabbitMQ** thường được cân nhắc khi trọng tâm là message broker với routing, acknowledgment, retry và dead-letter theo mô hình hàng đợi.
-- **Apache Kafka / Apache Pulsar** thường được cân nhắc khi trọng tâm là event log lưu bền, phân vùng, nhiều consumer group và khả năng phát lại sự kiện trong khoảng lưu giữ dài.
-- **Redis Streams** vẫn rất hữu ích khi hệ thống đã dùng Redis, quy mô phù hợp và các yêu cầu giữ liệu, xử lý trùng cùng phục hồi đều đã được thiết kế.
+- **RabbitMQ** is commonly evaluated when the focus is a message broker with queue-oriented routing, acknowledgments, retries, and dead-lettering.
+- **Apache Kafka / Apache Pulsar** are commonly evaluated when the focus is a durable partitioned event log with multiple consumer groups and long-retention event replay.
+- **Redis Streams** remains very effective when Redis is already in use, scale fits, and retention, deduplication, and recovery requirements are explicitly designed.
 
-Không có lựa chọn nào tự đảm bảo mọi hiệu ứng ngoại vi chỉ xảy ra đúng một lần. Với các workflow quan trọng, cần xác định rõ ranh giới transaction, idempotency key, retry và xử lý sự kiện lỗi.
+No tool automatically guarantees external side effects occur exactly once. For critical workflows, clearly define transaction boundaries, idempotency keys, retries, and failed-event handling.
 
-## 7. Giới hạn của Redis Cluster và vận hành phân tán
+## 7. Redis Cluster and Distributed Operations Limits
 
-Redis Cluster phân phối khóa theo **hash slot** giữa các node. Nó giải quyết một phần bài toán mở rộng dung lượng và tính sẵn sàng, nhưng giới thiệu thêm những ràng buộc:
+Redis Cluster distributes keys by **hash slot** across nodes. It addresses part of capacity scaling and availability, while introducing additional constraints:
 
-1. **Lệnh nhiều khóa:** trong Cluster, nhiều thao tác nhiều key chỉ thực hiện được khi các khóa nằm cùng hash slot. Có thể dùng *hash tag* như `order:{501}:status` và `order:{501}:items` để cố ý đưa các khóa liên quan vào cùng slot, nhưng tập trung quá nhiều dữ liệu một slot sẽ tạo điểm nóng.
-2. **Failover:** replica có thể trễ primary; khi mất kết nối hoặc chuyển vai, một phần ghi gần nhất có thể không được giữ.
-3. **Resharding:** khi phân phối lại slot, client cần xử lý redirect (`MOVED`/`ASK`); kết nối và retry phải được client hỗ trợ đúng.
-4. **Khóa và phần tử lớn:** một key không tự được chia nội dung ra nhiều node. Một tập hợp hoặc Stream quá lớn vẫn gây áp lực lên node sở hữu slot đó.
-5. **Chi phí vận hành:** nhiều node làm tăng nhu cầu giám sát bộ nhớ, mạng, persistence, backup, cấu hình bảo mật và kiểm tra phục hồi.
+1. **Multi-key commands:** in Cluster, many multi-key operations only work when keys share the same hash slot. *Hash tags* like `order:{501}:status` and `order:{501}:items` can co-locate related keys in one slot, though concentrating too much data in one slot creates hotspots.
+2. **Failover:** replicas can lag behind primaries; on disconnects or role switches, some recent writes may be lost.
+3. **Resharding:** when slots rebalance, clients must handle redirects (`MOVED`/`ASK`); connections and retries must be properly supported by the client.
+4. **Large keys and collections:** a single key's contents are not automatically split across multiple nodes. An oversized collection or Stream still pressures the node owning its slot.
+5. **Operational overhead:** multiple nodes raise monitoring demands for memory, networking, persistence, backups, security config, and recovery testing.
 
-Vì vậy câu “chỉ cần thêm node là Redis giải quyết mọi vấn đề quy mô” không đúng. Nếu bài toán đòi hỏi dữ liệu bền vững phân tán cực lớn, giao dịch đa thực thể hoặc truy vấn linh hoạt xuyên shard, cần so sánh kỹ với các hệ thống được thiết kế chuyên biệt cho những yêu cầu đó.
+Thus, claiming "just add nodes and Redis solves every scale problem" is inaccurate. If the workload demands massive distributed durable data, cross-entity transactions, or flexible cross-shard queries, compare carefully against systems engineered specifically for those needs.
 
-## 8. Cache nhanh nhưng vẫn có thể trả dữ liệu sai thời điểm
+## 8. Cache Is Fast Yet Can Serve Data at the Wrong Time
 
-Khi Redis được dùng làm cache, những vấn đề chính không nằm ở tốc độ `GET` mà nằm ở **đồng bộ cache với nguồn dữ liệu gốc**:
+When Redis serves as a cache, the primary challenges lie not in `GET` speed but in **keeping the cache aligned with the origin data source**:
 
-- **Stale data:** dữ liệu nguồn đã thay đổi nhưng key cache còn giá trị cũ.
-- **Cache stampede:** nhiều request cùng gặp cache miss và đồng thời gọi đến database.
-- **Hot key:** một key được truy cập quá nhiều, gây quá tải một node.
-- **Cache penetration:** yêu cầu liên tục đến các khóa không tồn tại, khiến database nhận nhiều truy vấn không hữu ích.
-- **Eviction bất ngờ:** key mất trước TTL khi bộ nhớ đầy và chính sách cho phép loại bỏ.
+- **Stale data:** origin data changed while the cache key still holds an old value.
+- **Cache stampede:** many requests miss concurrently and hit the database together.
+- **Hot key:** one key gets excessive traffic, overloading a single node.
+- **Cache penetration:** repeated requests for nonexistent keys send useless queries straight to the database.
+- **Unexpected eviction:** keys vanish before TTL when memory fills up and policy permits eviction.
 
-Một mẫu phổ biến là **cache-aside**:
+A common pattern is **cache-aside**:
 
 ```mermaid
 flowchart TD
-    U["Client yêu cầu sản phẩm"] --> A["Ứng dụng"]
+    U["Client requests product"] --> A["Application"]
     A --> R{"GET cache:product:42"}
-    R -->|Cache hit| OK["Trả dữ liệu đã cache"]
-    R -->|Cache miss| DB[("Cơ sở dữ liệu nguồn")]
-    DB --> A2["Ứng dụng đọc, chuyển đổi dữ liệu"]
+    R -->|Cache hit| OK["Return cached data"]
+    R -->|Cache miss| DB[("Origin Database")]
+    DB --> A2["App reads and transforms data"]
     A2 --> C["SET cache:product:42 EX 60"]
     C --> OK
-    W["Cập nhật sản phẩm"] --> Tx["Ghi vào DB và COMMIT"]
-    Tx --> Del["Vô hiệu hóa cache sau commit"]
+    W["Update product"] --> Tx["Write DB and COMMIT"]
+    Tx --> Del["Invalidate cache after commit"]
 ```
 
-Ví dụ lệnh Redis ở bước lưu cache:
+Example Redis commands at the caching step:
 
 ```redis
-SET cache:product:42 '{"id":42,"name":"Bàn làm việc","price":850000}' EX 60
+SET cache:product:42 '{"id":42,"name":"Desk","price":850000}' EX 60
 GET cache:product:42
 TTL cache:product:42
 ```
 
-TTL 60 giây chỉ giới hạn thời gian tồn tại; nó **không bảo đảm dữ liệu luôn mới** trong 60 giây đó. Khi thay đổi giá sản phẩm ở database, ứng dụng có thể xóa key cache sau khi transaction commit hoặc triển khai cơ chế invalidation đáng tin cậy hơn. Một lệnh xóa cache có thể thất bại; hệ thống cần chấp nhận cửa sổ dữ liệu cũ hoặc có cơ chế retry/outbox/versioning khi yêu cầu tính nhất quán cao.
+A 60-second TTL only bounds lifetime; it **does not guarantee fresh data** throughout those 60 seconds. When product prices change in the database, the application can delete the cache key after transaction commit or implement a more reliable invalidation mechanism. Cache deletion can fail; systems must either tolerate a staleness window or implement retries/outbox/versioning when high consistency is required.
 
-Trong thực tế, nếu một kết quả sai cũ có thể làm sai quyết định thanh toán hoặc kiểm soát tồn kho, không nên tin vào cache làm nơi quyết định cuối cùng. Có thể dùng cache để **hiển thị** giá trị dự kiến, nhưng thao tác chốt giao dịch phải xác nhận lại ở nguồn dữ liệu có thẩm quyền.
+In practice, if a stale result could corrupt payment decisions or inventory checks, never trust the cache as the final authority. Cache can be used to **display** expected values, while final transaction execution must re-verify against the authoritative data source.
 
-## 9. Những trường hợp thường nên chọn công nghệ khác
+## 9. Scenarios Usually Favoring Other Technologies
 
-| Bài toán ưu tiên | Lựa chọn nên đánh giá | Vì sao Redis không nên là mặc định duy nhất |
+| Priority Workload | Alternatives to Evaluate | Why Redis Should Not Be the Sole Default |
 | --- | --- | --- |
-| Đơn hàng, thanh toán, tồn kho có quan hệ và ràng buộc | **PostgreSQL, MySQL** hoặc RDBMS phù hợp | Cần transaction, ràng buộc dữ liệu, truy vấn SQL và cơ chế phục hồi nghiệp vụ |
-| Tìm kiếm toàn văn với phân tích ngôn ngữ, xếp hạng kết quả, nhiều bộ lọc | **OpenSearch, Elasticsearch** hoặc công cụ search chuyên dụng | Cần pipeline đánh chỉ mục, tìm kiếm và ranking theo tài liệu; Redis core không tập trung vào việc này |
-| Báo cáo phân tích lớn, quét lịch sử, tổng hợp nhiều chiều | **ClickHouse**, data warehouse, hệ thống OLAP | Bộ máy phân tích cột và lưu trữ đĩa phù hợp scan/aggregation hơn |
-| Hàng đợi có routing/phân phối và vòng đời retry phức tạp | **RabbitMQ** hoặc message broker theo yêu cầu | Cần cơ chế chuyên dụng cho delivery, acknowledgment và xử lý thông điệp lỗi |
-| Event log cần lưu nhiều ngày/tháng và replay nhiều lần | **Kafka, Pulsar** | Thiết kế xoay quanh log lưu bền, phân vùng và retention |
-| Key–value khối lượng rất lớn, lưu bền theo API dịch vụ | **DynamoDB, Cassandra** hoặc hệ KV phân tán | Có mô hình lưu trữ/phân vùng khác với keyspace in-memory; phải đối chiếu consistency và chi phí |
-| KV nhúng trong một tiến trình, dữ liệu ở SSD | **RocksDB, LevelDB** | Là storage engine nhúng dựa trên đĩa, có đánh đổi riêng về chia sẻ và vận hành |
-| Tệp, ảnh, bản ghi lưu trữ lâu dài | **Object storage** như S3 hoặc hệ tương đương | Tối ưu cho đối tượng lớn, dung lượng và lưu giữ lâu dài |
-| Cache thuần key–value đơn giản | **Redis hoặc Memcached** | Nếu chỉ cần cache không lưu bền và không dùng cấu trúc nâng cao, Memcached đáng để so sánh về độ đơn giản và mô hình phân phối |
+| Orders, payments, relational inventory with constraints | **PostgreSQL, MySQL**, or suitable RDBMS | Needs transactions, data constraints, SQL queries, and business recovery |
+| Full-text search with language analysis, relevance ranking, multi-facets | **OpenSearch, Elasticsearch**, or dedicated search engine | Requires document indexing, search, and ranking pipelines; Redis core does not target this |
+| Large analytical reports, historical scans, multi-dimensional aggregation | **ClickHouse**, data warehouse, OLAP system | Columnar analytics engines and disk storage suit large scans/aggregations better |
+| Queues with complex routing/delivery and retry lifecycles | **RabbitMQ** or matching message broker | Needs specialized delivery, acknowledgment, and dead-letter handling |
+| Event logs retained for days/months with repeated replay | **Kafka, Pulsar** | Designed around durable partitioned logs and retention |
+| Very large-scale durable key–value via service APIs | **DynamoDB, Cassandra**, or distributed KV store | Different storage/partitioning model from in-memory keyspace; compare consistency and cost |
+| Embedded single-process KV stored on SSD | **RocksDB, LevelDB** | Disk-based embedded storage engine with distinct sharing and operational trade-offs |
+| Files, images, long-term archived blobs | **Object storage** like S3 or equivalent | Optimized for large objects, capacity, and long retention |
+| Pure simple key–value caching | **Redis or Memcached** | If only non-persistent caching without advanced structures is needed, Memcached is worth comparing for simplicity and distribution model |
 
-Đây là **gợi ý theo đặc tính bài toán**, không phải bảng xếp hạng tốc độ hay khẳng định một sản phẩm luôn tốt hơn sản phẩm khác. Ví dụ Redis có thể hỗ trợ tìm kiếm với phần mở rộng; PostgreSQL cũng có full-text search; một hệ thống có thể đồng thời dùng PostgreSQL làm nguồn dữ liệu, Redis làm cache và OpenSearch làm chỉ mục tìm kiếm.
+These are **guidelines by workload traits**, not speed rankings or claims that one product is universally superior. For instance, Redis can support search via extensions, and PostgreSQL also offers full-text search; a single system can simultaneously use PostgreSQL as its data source, Redis as cache, and OpenSearch as search index.
 
-### Ví dụ A — Hệ thống thương mại điện tử
+### Example A — E-Commerce System
 
-**Nhu cầu:** hiển thị sản phẩm nhanh, đặt hàng đúng tồn kho, tìm kiếm sản phẩm và theo dõi hành vi.
+**Needs:** fast product display, accurate inventory checkout, product search, and behavior tracking.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| PostgreSQL/MySQL | Lưu sản phẩm, đơn hàng, thanh toán và tồn kho có ràng buộc |
-| Redis | Cache sản phẩm phổ biến, session, rate limit, thống kê tạm thời |
-| Search engine (khi cần) | Tìm kiếm tên sản phẩm, từ khóa, bộ lọc và relevance |
-| Kafka/RabbitMQ (khi cần) | Phân phối sự kiện đơn hàng, gửi email, cập nhật hệ thống ngoài |
+| PostgreSQL/MySQL | Stores products, orders, payments, and constrained inventory |
+| Redis | Caches popular products, sessions, rate limits, temporary stats |
+| Search engine (when needed) | Searches product titles, keywords, filters, and relevance |
+| Kafka/RabbitMQ (when needed) | Distributes order events, sends emails, updates external systems |
 
-Ví dụ thao tác giảm tồn kho nên được bảo vệ ở nguồn có transaction:
+For example, inventory decrement should be guarded inside a transactional source:
 
 ```sql
 BEGIN;
@@ -213,20 +213,20 @@ UPDATE inventory
 SET available = available - 1
 WHERE sku = 'SKU-42' AND available >= 1;
 
--- Ứng dụng phải kiểm tra có đúng 1 hàng được cập nhật.
--- Nếu không, ROLLBACK và báo hết hàng.
--- Nếu có, ghi đơn hàng và các dữ liệu liên quan trong cùng transaction.
+-- The application must verify that exactly 1 row was updated.
+-- If not, ROLLBACK and report out of stock.
+-- If updated, insert the order and related records within the same transaction.
 
 COMMIT;
 ```
 
-Sau commit, ứng dụng có thể cập nhật hoặc vô hiệu hóa key cache về tồn kho. Lệnh Redis như `DECR stock:SKU-42` có thể hữu ích để làm bộ đếm hoặc kiểm soát tạm thời, nhưng nếu PostgreSQL là nguồn dữ liệu cuối cùng thì quyết định bán hàng phải tuân theo transaction của PostgreSQL.
+After commit, the application can update or invalidate the inventory cache key. A Redis command like `DECR stock:SKU-42` can be useful as a counter or temporary guard, but if PostgreSQL is the final source of truth, purchase decisions must obey PostgreSQL transactions.
 
-### Ví dụ B — Bảng xếp hạng trò chơi
+### Example B — Game Leaderboard
 
-**Nhu cầu:** cập nhật điểm liên tục, đọc top 100 rất nhanh, chấp nhận tính lại bảng từ kết quả trận đấu đã lưu.
+**Needs:** continuous score updates, very fast top-100 reads, acceptable to recompute leaderboard from saved match results.
 
-Redis với **Sorted Set** là lựa chọn hợp lý:
+Redis with **Sorted Set** is a sensible choice:
 
 ```redis
 ZADD leaderboard:season:7 1520 player:10
@@ -234,87 +234,87 @@ ZADD leaderboard:season:7 1830 player:11
 ZREVRANGE leaderboard:season:7 0 9 WITHSCORES
 ```
 
-Nếu toàn bộ điểm chỉ nằm trong Redis mà không có nguồn khôi phục, phải đánh giá persistence/backup nghiêm túc. Nếu lịch sử trận đấu đã được lưu ở database, có thể dựng lại leaderboard khi Redis mất dữ liệu và chấp nhận thời gian phục hồi.
+If all scores live solely in Redis with no recovery source, rigorously evaluate persistence and backups. If match history is saved in a database, the leaderboard can be rebuilt if Redis loses data, accepting recovery time.
 
-### Ví dụ C — Phân tích nhật ký truy cập hai năm
+### Example C — Two-Year Access Log Analytics
 
-**Nhu cầu:** truy vấn hàng tỷ sự kiện theo thời gian, nhóm theo vùng, dịch vụ, loại lỗi và xuất báo cáo.
+**Needs:** query billions of time-series events, group by region, service, error type, and export reports.
 
-Việc giữ toàn bộ bản ghi trong Redis RAM thường tốn kém và không phù hợp với các phép quét lịch sử. Có thể dùng Redis để hiển thị bộ đếm lỗi theo phút gần nhất, nhưng lưu sự kiện dài hạn trong object storage/search/OLAP theo nhu cầu truy vấn và retention.
+Holding all records in Redis RAM is usually expensive and unsuited for historical scans. Redis can display error counters over recent minutes, while storing long-term events in object storage/search/OLAP per query and retention requirements.
 
-## 10. Ra quyết định bằng tiêu chí đo được
+## 10. Deciding with Measurable Criteria
 
-Trước khi chọn Redis hoặc một công nghệ thay thế, điền các tiêu chí sau cho **dữ liệu cụ thể**, thay vì đánh giá cả hệ thống bằng một nhãn “nhanh” hoặc “quan trọng”:
+Before picking Redis or an alternative, fill out these criteria for the **specific dataset** instead of labeling an entire system merely "fast" or "critical":
 
-| Tiêu chí | Câu hỏi thực tế | Dấu hiệu cần thêm công nghệ khác |
+| Criterion | Practical Question | Signal That Another Technology Is Needed |
 | --- | --- | --- |
-| **Nguồn dữ liệu** | Nếu mất Redis, có thể tái tạo toàn bộ giá trị không? | Không thể tái tạo và dữ liệu mang tính pháp lý/tài chính |
-| **RPO** | Mất tối đa bao nhiêu giây/phút dữ liệu là chấp nhận được? | Không thể chấp nhận mất một cập nhật đã xác nhận |
-| **RTO** | Sau crash cần phục vụ lại sau bao lâu? | Tập dữ liệu lớn khiến nạp RDB/AOF vào RAM quá lâu |
-| **Dung lượng và tăng trưởng** | Tập dữ liệu sau 6–24 tháng tốn bao nhiêu RAM và overhead? | Tăng nhanh, phần lớn dữ liệu chỉ được đọc hiếm |
-| **Độ trễ và throughput** | P95/P99 yêu cầu bao nhiêu? Có hot key, big key, thao tác O(N)? | Lệnh quét/biến đổi lớn chiếm tài nguyên đường phục vụ |
-| **Kiểu truy vấn** | Chủ yếu biết khóa trước hay cần join/lọc/tổng hợp ad hoc? | Phụ thuộc truy vấn phức tạp và ràng buộc quan hệ |
-| **Phân phối** | Cần thao tác nhiều key trên nhiều shard không? | Cần transaction phân tán hoặc truy vấn xuyên shard phức tạp |
-| **Thông điệp** | Có cần replay nhiều ngày, routing và retry nhiều giai đoạn? | Sự kiện dài hạn hoặc workflow message broker phức tạp |
-| **Chi phí vận hành** | Ai theo dõi RAM, persistence, failover, backup và kiểm thử restore? | Không có khả năng vận hành cấu hình phù hợp với rủi ro |
+| **Data source** | If Redis is lost, can every value be regenerated? | Unregenerable and data is legal/financial |
+| **RPO** | How many seconds/minutes of data loss are tolerable at most? | Cannot tolerate losing any acknowledged update |
+| **RTO** | How quickly must service resume after a crash? | Large dataset makes loading RDB/AOF into RAM too slow |
+| **Capacity and growth** | How much RAM and overhead will the dataset take in 6–24 months? | Rapid growth where most data is rarely read |
+| **Latency and throughput** | What are p95/p99 targets? Are there hot keys, big keys, or O(N) ops? | Large scans/mutations hog serving resources |
+| **Query patterns** | Keys mostly known upfront or ad hoc joins/filters/aggregations? | Depends on complex queries and relational constraints |
+| **Distribution** | Need multi-key operations across multiple shards? | Needs distributed transactions or complex cross-shard queries |
+| **Messaging** | Need multi-day replay, complex routing, multi-stage retries? | Long-lived events or complex broker workflows |
+| **Operational cost** | Who monitors RAM, persistence, failover, backups, and restore drills? | Lack of operational capability for risk-matched configs |
 
-Các chỉ số nên kiểm tra trên Redis đang chạy:
+Metrics to check on a running Redis instance:
 
 ```bash
-# Dung lượng và mức tiêu thụ bộ nhớ
+# Capacity and memory consumption
 redis-cli INFO memory
 redis-cli CONFIG GET maxmemory
 redis-cli CONFIG GET maxmemory-policy
 
-# Đánh giá tình trạng lưu bền và nhân bản
+# Assess persistence and replication health
 redis-cli INFO persistence
 redis-cli INFO replication
 
-# Theo dõi việc xử lý lệnh, độ trễ và hot key
+# Monitor command handling, latency, and hot keys
 redis-cli INFO commandstats
 redis-cli SLOWLOG GET 10
 ```
 
-Không nên chạy lệnh quét toàn bộ dữ liệu như `KEYS *` trên môi trường lớn chỉ để “đo thử”. Cần đánh giá theo tải, kích thước value, cấu trúc key và cách ứng dụng thật sự truy cập, không dựa vào một kết quả benchmark lệnh `PING` hay `GET` đơn lẻ.
+Never run full-dataset scan commands like `KEYS *` in large environments just to "test". Evaluate based on realistic load, value sizes, key structures, and actual application access patterns—not an isolated `PING` or `GET` benchmark.
 
-### Một cây quyết định định hướng
+### A Guiding Decision Tree
 
 ```mermaid
 flowchart TD
-    Start["Bắt đầu với một nhóm dữ liệu / workload"] --> Q1{"Truy vấn chủ yếu theo key, cần truy cập rất nhanh?"}
-    Q1 -->|Không| Alt["Xem RDBMS, Search, OLAP hoặc broker theo kiểu truy vấn"]
-    Q1 -->|Có| Q2{"Tập dữ liệu và overhead có phù hợp ngân sách RAM?"}
-    Q2 -->|Không| Disk["Đánh giá hệ lưu trữ trên đĩa hoặc kiến trúc phân tầng"]
-    Q2 -->|Có| Q3{"Có thể tái tạo hoặc chấp nhận cửa sổ mất dữ liệu?"}
-    Q3 -->|Có| Redis["Redis là ứng viên tốt: TTL, eviction, persistence tùy nhu cầu"]
-    Q3 -->|Không| Need["Thiết kế nguồn dữ liệu bền vững và giao dịch trước"]
-    Need --> Pair["Cân nhắc Redis làm lớp tăng tốc bên cạnh nguồn dữ liệu chính"]
+    Start["Start with a data group / workload"] --> Q1{"Queries mostly by key, needing very fast access?"}
+    Q1 -->|No| Alt["Evaluate RDBMS, Search, OLAP, or broker per query pattern"]
+    Q1 -->|Yes| Q2{"Do dataset and overhead fit within RAM budget?"}
+    Q2 -->|No| Disk["Evaluate disk-based storage or tiered architecture"]
+    Q2 -->|Yes| Q3{"Regenerable or tolerant of a data-loss window?"}
+    Q3 -->|Yes| Redis["Redis is a strong candidate: TTL, eviction, persistence as needed"]
+    Q3 -->|No| Need["Design durable transactional primary source first"]
+    Need --> Pair["Consider Redis as an acceleration layer alongside primary source"]
 ```
 
-Cây quyết định chỉ là công cụ gợi ý; bước cuối vẫn phải thử tải, diễn tập khôi phục và kiểm tra các điều kiện nghiệp vụ. Với những trường hợp cần vừa có Redis vừa có nguồn dữ liệu chính, cần quy định rõ luồng ghi, nguyên tắc invalidation và hành vi khi Redis không sẵn sàng.
+A decision tree is only a guide; final steps still require load testing, recovery drills, and verifying business conditions. When pairing Redis with a primary data source, clearly specify write flows, invalidation rules, and behavior when Redis is unavailable.
 
-## 11. Những ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu chính xác hơn |
+| Misconception | More Accurate Understanding |
 | --- | --- |
-| “Redis chạy trong RAM nên không thể lưu bền.” | Redis có RDB/AOF và có thể khôi phục, nhưng độ bền phụ thuộc cấu hình và sự cố |
-| “Bật AOF là mọi phản hồi `OK` đều được bảo đảm sống sót sau mọi lỗi.” | Chính sách `fsync`, lỗi hệ thống và quy trình khôi phục vẫn ảnh hưởng durability |
-| “Có replica là không mất dữ liệu.” | Replication thường bất đồng bộ; failover có thể bỏ sót ghi mới |
-| “Có Redis Cluster là mọi giao dịch nhiều key đều như trên một node.” | Multi-key trong Cluster có giới hạn hash slot; phân tán tạo thêm tình huống lỗi |
-| “TTL giúp cache luôn đúng với database.” | TTL giới hạn tuổi dữ liệu, không tự xử lý tất cả thay đổi của nguồn |
-| “Mọi lệnh Redis đều O(1).” | Độ phức tạp khác nhau theo lệnh, cấu trúc dữ liệu và số phần tử |
-| “Redis Stream nghĩa là xử lý nghiệp vụ exactly once.” | Thường cần idempotency và quản lý ack/retry cho hiệu ứng ngoài Redis |
-| “Redis không hỗ trợ bất kỳ tìm kiếm nào.” | Redis core tập trung key–value; extension và phiên bản có thể bổ sung tìm kiếm |
-| “Redis phải thay thế database để làm hệ thống nhanh hơn.” | Redis thường có hiệu quả nhất khi bổ trợ database ở các điểm nghẽn đã xác định |
+| "Redis runs in RAM so it cannot persist data." | Redis has RDB/AOF and can recover, though durability depends on configuration and failure modes |
+| "Enabling AOF guarantees every `OK` survives any failure." | `fsync` policy, system failures, and recovery processes still affect durability |
+| "Having replicas means zero data loss." | Replication is typically asynchronous; failover can drop recent writes |
+| "With Redis Cluster, every multi-key transaction works like a single node." | Multi-key ops in Cluster have hash-slot constraints; distribution adds failure modes |
+| "TTL keeps cache always consistent with the database." | TTL bounds data age; it does not handle all origin updates automatically |
+| "Every Redis command is O(1)." | Complexity varies by command, data structure, and element count |
+| "Redis Stream means business processing is exactly once." | Typically requires idempotency and ack/retry management for external side effects |
+| "Redis does not support any search." | Redis core focuses on key–value; extensions and versions can add search |
+| "Redis should replace the database to make the system faster." | Redis works best complementing the database at identified bottlenecks |
 
-## 12. Bài tập vận dụng
+## 12. Applied Exercises
 
-**Bài tập 1 — Chọn công nghệ.** Một ứng dụng bán vé có các thành phần: danh sách sự kiện hay xem, vé đã bán, vị trí ghế, danh sách người dùng đang online và lịch sử truy cập một năm. Hãy chỉ ra nguồn dữ liệu chính, thành phần có thể cache bằng Redis, mức rủi ro nếu mất key và nơi cần transaction.
+**Exercise 1 — Technology selection.** A ticketing application has these components: frequently viewed events list, sold tickets, seat positions, online users list, and one-year access logs. Identify the primary data source, components suitable for Redis caching, risk levels if keys are lost, and where transactions are required.
 
-**Bài tập 2 — Đánh giá tình huống sự cố.** Một đội dùng Redis với `appendfsync everysec` và một replica. Ngay sau khi API trả kết quả thành công, node chính gặp sự cố. Trình bày vì sao không thể mặc định rằng một cập nhật cuối cùng đã bền vững, và nêu hai biện pháp giảm rủi ro phù hợp với yêu cầu nghiệp vụ.
+**Exercise 2 — Incident evaluation.** A team runs Redis with `appendfsync everysec` and one replica. Immediately after the API returns success, the primary node crashes. Explain why the final update cannot be assumed durable, and state two measures to reduce risk matching business requirements.
 
-**Bài tập 3 — Rà soát cache.** API sản phẩm đọc Redis trước, đọc PostgreSQL sau cache miss và lưu kết quả 10 phút. Khi sản phẩm đổi giá, điều gì có thể khiến khách hàng còn thấy giá cũ? Đề xuất chính sách vô hiệu hóa, TTL, retry và nơi kiểm tra giá cuối cùng trước khi thanh toán.
+**Exercise 3 — Cache review.** A product API reads Redis first, queries PostgreSQL on a cache miss, and caches results for 10 minutes. When a product changes price, what could cause customers to still see the old price? Propose invalidation policies, TTL, retries, and where the final price should be verified before checkout.
 
-**Bài tập 4 — Tìm điểm nghẽn.** Redis có `used_memory` tăng đều, `SLOWLOG` ghi nhận các lệnh `HGETALL` trả về nhiều dữ liệu và một leaderboard được đọc rất nhiều. Phân tích cách xác định big key, hot key, ảnh hưởng của dữ liệu lớn và phương án thay đổi key hoặc giới hạn phần dữ liệu trả về.
+**Exercise 4 — Bottleneck diagnosis.** Redis shows steadily climbing `used_memory`, `SLOWLOG` records `HGETALL` commands returning large payloads, and one leaderboard receives heavy reads. Analyze how to identify big keys and hot keys, the impact of large payloads, and options for changing key structure or limiting returned data.
 
-Khi đưa ra giải pháp, hãy giải thích **dữ liệu nào phải đúng và bền vững**, **dữ liệu nào được phép tái tạo** và **điều gì xảy ra nếu Redis tạm thời không hoạt động**. Đây là ba câu hỏi giúp Redis được dùng đúng vai trò: làm tốt những tác vụ truy cập nhanh theo khóa, đồng thời nhường phần giao dịch, lưu trữ, tìm kiếm hoặc phân tích chuyên sâu cho hệ thống phù hợp.
+When presenting solutions, explain **which data must be accurate and durable**, **which data may be regenerated**, and **what happens if Redis is temporarily unavailable**. These three questions keep Redis in its proper role: excelling at fast key-based access while delegating deep transactions, archival storage, search, or analytics to specialized systems.

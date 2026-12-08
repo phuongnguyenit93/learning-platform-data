@@ -1,14 +1,14 @@
-# Chọn triển khai cụ thể tại điểm khởi động ứng dụng
+# Choosing Concrete Implementations at Application Startup
 
-Khi học **Dependency Injection (DI)** bằng Java thuần, có một câu hỏi quan trọng: **ai quyết định dùng triển khai cụ thể nào cho mỗi phụ thuộc?** Giả sử `BookingService` cần lưu booking qua hợp đồng `BookingRepository`. Ở bản chạy thử, ta muốn lưu trong bộ nhớ; ở một bản chạy khác, ta muốn ghi ra tệp. Nếu `BookingService` tự chọn `InMemoryBookingRepository` hoặc `FileBookingRepository`, mỗi lần thay môi trường chạy sẽ phải sửa logic nghiệp vụ.
+When learning **Dependency Injection (DI)** in plain Java, an important question arises: **who decides which concrete implementation to use for each dependency?** Suppose `BookingService` needs to save a booking through the `BookingRepository` contract. In a test run, we want to store data in memory; in another run, we want to write it to a file. If `BookingService` chooses `InMemoryBookingRepository` or `FileBookingRepository` itself, every runtime environment change will require editing business logic.
 
-Cách làm với **DI thủ công (manual dependency injection)** là **chọn implementation ở điểm khởi động ứng dụng**, tạo các đối tượng rồi truyền chúng qua constructor. Điểm tập trung tạo và lắp ghép đối tượng này thường được gọi là **composition root**. Nó có thể là `main(...)` của ứng dụng console, bộ mã khởi tạo của ứng dụng web, hoặc một điểm vào tương đương.
+The approach in **manual dependency injection (manual DI)** is to **select the implementation at application startup**, create the objects, and pass them via constructors. This central place where objects are created and wired together is commonly called the **composition root**. It can be `main(...)` in a console application, the initialization code of a web application, or an equivalent entry point.
 
-Bài học tập trung vào việc **chọn triển khai cụ thể tại composition root**, tách lựa chọn triển khai khỏi lớp nghiệp vụ, kiểm soát cấu hình và vòng đời, rồi kiểm thử bằng Java thuần. Đây là nền tảng cho **Inversion of Control (IoC)**: thành phần sử dụng phụ thuộc không tự quyết định cách tạo cộng tác viên của mình. Sau khi hiểu cách lắp ghép bằng tay, ta mới cần cân nhắc DI container để tự động hóa công việc tương tự.
+This lesson focuses on **selecting concrete implementations at the composition root**, separating implementation selection from business classes, controlling configuration and lifecycle, and testing with plain Java. This lays the groundwork for **Inversion of Control (IoC)**: the component using a dependency does not decide how to create its collaborators. Only after understanding manual assembly should you evaluate a DI container to automate similar work.
 
-## 1. “Chọn implementation” là quyết định của lớp nào?
+## 1. Which layer owns the “choose implementation” decision?
 
-Giả sử có ba kiểu:
+Suppose we have three types:
 
 ```java
 interface BookingRepository {
@@ -16,15 +16,15 @@ interface BookingRepository {
 }
 
 final class InMemoryBookingRepository implements BookingRepository {
-    // Cài đặt lưu trong bộ nhớ.
+    // In-memory storage implementation.
 }
 
 final class FileBookingRepository implements BookingRepository {
-    // Cài đặt ghi ra tệp.
+    // File-writing storage implementation.
 }
 ```
 
-`BookingService` chỉ cần biết **điều nó yêu cầu**: một đối tượng có thể lưu booking. Service không cần biết dữ liệu đang ở bộ nhớ, tệp hay cơ sở dữ liệu:
+`BookingService` only needs to know **what it requires**: an object capable of saving a booking. The service does not need to know whether the data lives in memory, a file, or a database:
 
 ```java
 final class BookingService {
@@ -40,61 +40,61 @@ final class BookingService {
 }
 ```
 
-Phía khởi động ứng dụng quyết định **dùng triển khai nào**:
+The application startup layer decides **which implementation to use**:
 
 ```java
 BookingRepository repository = new InMemoryBookingRepository();
 BookingService service = new BookingService(repository);
 ```
 
-Hoặc, khi thay nơi lưu:
+Or, when switching the storage location:
 
 ```java
 BookingRepository repository =
-    new FileBookingRepository(/* đường dẫn tệp */);
+    new FileBookingRepository(/* file path */);
 BookingService service = new BookingService(repository);
 ```
 
-Ở hai đoạn mã minh họa này, class `BookingService` giữ nguyên. Cách lắp ghép đối tượng thay đổi tại điểm khởi động; đây là lợi ích trực tiếp của constructor injection và Dependency Inversion: **mã nghiệp vụ dựa vào hợp đồng cần dùng, còn lựa chọn chi tiết thực thi được đưa ra ở rìa ứng dụng**.
+In both illustrative snippets, the `BookingService` class stays unchanged. How objects are assembled changes at the startup point; this is a direct benefit of constructor injection and Dependency Inversion: **business code relies on the contracts it needs, while execution-detail choices are pushed to the edge of the application**.
 
-Để phân biệt các góc nhìn:
+To distinguish the perspectives:
 
-| Câu hỏi | Nơi chịu trách nhiệm | Ví dụ |
+| Question | Responsible place | Example |
 | --- | --- | --- |
-| Service cần làm gì? | Mã nghiệp vụ và hợp đồng phụ thuộc | `BookingRepository.save(...)` |
-| Service nhận phụ thuộc bằng cách nào? | Constructor của service | `new BookingService(repository)` |
-| Sử dụng triển khai cụ thể nào? | Composition root và cấu hình khởi động | Chọn `InMemoryBookingRepository` hoặc `FileBookingRepository` |
-| Tạo bao nhiêu instance và sống bao lâu? | Nơi lắp ghép hoặc cơ chế quản lý scope | Một repository dùng chung hay một repository cho mỗi phiên |
-| Đóng tài nguyên do ai quản lý? | Nơi sở hữu vòng đời/tài nguyên | Composition root đóng resource khi ứng dụng dừng |
+| What must the service do? | Business code and dependency contract | `BookingRepository.save(...)` |
+| How does the service receive its dependency? | Service constructor | `new BookingService(repository)` |
+| Which concrete implementation is used? | Composition root and startup configuration | Choosing `InMemoryBookingRepository` or `FileBookingRepository` |
+| How many instances are created and how long do they live? | Wiring point or scope management mechanism | One shared repository or one repository per session |
+| Who manages closing resources? | Lifecycle/resource owner | Composition root closes resources when the application stops |
 
-Không phải mọi class đều cần interface. Một class cụ thể có thể được truyền qua constructor khi phù hợp. Nhưng khi *một vai trò có nhiều implementation được lựa chọn theo cấu hình*, hợp đồng như `BookingRepository` giúp phần nghiệp vụ không bị phụ thuộc vào từng lựa chọn triển khai.
+Not every class needs an interface. A concrete class can be passed through a constructor when appropriate. However, when *a role has multiple implementations chosen by configuration*, a contract like `BookingRepository` keeps business logic independent of individual implementation choices.
 
-## 2. Mô hình composition root
+## 2. The composition root model
 
-**Composition root** là nơi ứng dụng biết đầy đủ cả **những hợp đồng cần nối** và **những implementation cụ thể được phép dùng**. Nó thường nằm gần điểm vào chương trình, nơi có quyền đọc cấu hình khởi động và tạo đối tượng hạ tầng.
+The **composition root** is where the application knows both **the contracts to wire** and **the concrete implementations allowed**. It usually sits near the program entry point, where it has access to read startup configuration and create infrastructure objects.
 
 ```mermaid
 flowchart TD
-    C["Cấu hình khởi động"] --> Root["Composition root: main()"]
-    Root --> Choice{"Chế độ lưu trữ"}
+    C["Startup configuration"] --> Root["Composition root: main()"]
+    Root --> Choice{"Storage mode"}
     Choice -->|"memory"| Mem["new InMemoryBookingRepository()"]
     Choice -->|"file"| File["new FileBookingRepository(path)"]
     Mem --> S["new BookingService(repository, notifier)"]
     File --> S
     Root --> N["new ConsoleBookingNotifier()"]
     N --> S
-    S --> Run["Gọi nghiệp vụ book(...)"]
+    S --> Run["Invoke business operation book(...)"]
 ```
 
-Mũi tên trên sơ đồ biểu diễn **luồng chọn và lắp ghép lúc khởi động**. Ở mức phụ thuộc mã nguồn, chiều phụ thuộc lại bắt đầu từ `BookingService` đến **hợp đồng** `BookingRepository` và `BookingNotifier` mà nó sử dụng.
+The arrows in the diagram depict the **selection and wiring flow at startup**. At the source-code dependency level, the dependency direction goes from `BookingService` to the `BookingRepository` and `BookingNotifier` **contracts** it uses.
 
-Một nguyên tắc thực hành: **quyết định chọn công nghệ nên tập trung**, không rải rác những câu lệnh dạng `if (storageMode.equals("file"))` trong nhiều service. Các phương thức nghiệp vụ không cần nhận thông tin “đang chạy chế độ file hay memory” nếu cả hai implementation đều đáp ứng cùng hợp đồng.
+A practical guideline: **technology selection decisions should be centralized**, not scattered as `if (storageMode.equals("file"))` across multiple services. Business methods do not need to be told “whether we are running in file or memory mode” if both implementations satisfy the same contract.
 
-Composition root cũng có thể tách mã khởi tạo thành các hàm nhỏ, ví dụ `selectRepository(...)` hoặc `buildApplication(...)`. Điều đó không biến mỗi hàm factory thành một composition root độc lập; **điểm điều phối cuối cùng** vẫn chịu trách nhiệm lắp toàn bộ đồ thị đối tượng.
+The composition root can also split initialization code into small helper functions, such as `selectRepository(...)` or `buildApplication(...)`. That does not turn every factory function into an independent composition root; **the final coordinating point** remains responsible for assembling the entire object graph.
 
-## 3. Vì sao không để service tự chọn theo cấu hình?
+## 3. Why not let the service choose based on configuration?
 
-Hãy xem ví dụ thiết kế không thuận lợi:
+Consider an unfavorable design example:
 
 ```java
 final class CoupledBookingService {
@@ -111,30 +111,30 @@ final class CoupledBookingService {
 }
 ```
 
-Mặc dù service đã có trường kiểu `BookingRepository`, nó **vẫn phụ thuộc mã nguồn vào hai lớp triển khai cụ thể**, biết tên chế độ lưu trữ và tự khởi tạo hạ tầng. Chuyện cấu hình đã lọt vào lớp nghiệp vụ.
+Even though the service has a field of type `BookingRepository`, it **still has a source-code dependency on two concrete implementation classes**, knows storage mode names, and instantiates infrastructure itself. Configuration concerns have leaked into the business class.
 
-Hệ quả:
+Consequences:
 
-- Muốn đổi cách lưu hoặc thêm implementation thứ ba phải sửa và kiểm thử lại mã service.
-- Trong unit test, rất khó truyền một repository ghi nhận hành vi vì constructor không cho nhận đối tượng từ ngoài.
-- Service phải biết đường dẫn tệp và chính sách khởi tạo tài nguyên, dù trách nhiệm thật của nó chỉ là lưu booking.
-- Việc chọn cấu hình có thể lặp lại ở nhiều service, dẫn đến ứng dụng chọn các triển khai không nhất quán.
+- Changing the storage mechanism or adding a third implementation requires modifying and retesting the service code.
+- In unit tests, it is hard to pass a recording repository because the constructor does not accept an object from outside.
+- The service must know file paths and resource initialization policies, even though its real responsibility is only saving bookings.
+- Configuration selection logic may be duplicated across multiple services, leading the application to choose inconsistent implementations.
 
-Chuyển lựa chọn về composition root không có nghĩa ứng dụng **không còn phụ thuộc vào lớp triển khai cụ thể**. Phụ thuộc đó vẫn tồn tại, nhưng được giới hạn ở nơi cần biết chi tiết để xây dựng hệ thống. Đây là cách kiểm soát biên kiến trúc, không phải làm biến mất mọi phụ thuộc.
+Moving the choice to the composition root does not mean the application **no longer depends on concrete implementation classes**. That dependency still exists, but is confined to the place that needs to know the details to build the system. This is how architectural boundaries are controlled, rather than making all dependencies disappear.
 
-## 4. Ví dụ Java thuần hoàn chỉnh: chọn lưu bộ nhớ hoặc tệp
+## 4. Complete plain Java example: choosing memory or file storage
 
-Chúng ta viết một chương trình console với các thành phần:
+We will write a console program with the following components:
 
-1. `BookingService` tạo booking, yêu cầu repository lưu và notifier thông báo.
-2. `BookingRepository` là hợp đồng lưu booking.
-3. `InMemoryBookingRepository` giữ booking trong bộ nhớ của tiến trình.
-4. `FileBookingRepository` ghi mỗi booking thành một dòng vào tệp.
-5. `ManualDiApp.main(...)` đọc chế độ lưu trữ, chọn implementation và nối các đối tượng.
+1. `BookingService` creates a booking, asks the repository to save it, and asks the notifier to send a notification.
+2. `BookingRepository` is the contract for saving bookings.
+3. `InMemoryBookingRepository` keeps bookings in the process's memory.
+4. `FileBookingRepository` writes each booking as a line into a file.
+5. `ManualDiApp.main(...)` reads the storage mode, picks an implementation, and wires the objects together.
 
-Ví dụ cố ý đơn giản để làm rõ **điểm chọn triển khai**; file repository chưa phải giải pháp lưu trữ đủ cho hệ thống nhiều tiến trình hoặc cần transaction.
+The example is intentionally simple to highlight the **implementation selection point**; a file repository is not a sufficient storage solution for multi-process systems or systems needing transactions.
 
-Tạo file `ManualDiApp.java`:
+Create `ManualDiApp.java`:
 
 ```java
 import java.io.IOException;
@@ -154,10 +154,10 @@ final class Booking {
 
     Booking(String id, int amount) {
         if (id == null || !id.matches("[A-Za-z0-9-]+")) {
-            throw new IllegalArgumentException("id khong hop le");
+            throw new IllegalArgumentException("invalid id");
         }
         if (amount < 0) {
-            throw new IllegalArgumentException("amount phai >= 0");
+            throw new IllegalArgumentException("amount must be >= 0");
         }
         this.id = id;
         this.amount = amount;
@@ -235,7 +235,7 @@ final class FileBookingRepository implements BookingRepository {
                 StandardOpenOption.APPEND
             );
         } catch (IOException exception) {
-            throw new UncheckedIOException("Khong the luu booking vao tep", exception);
+            throw new UncheckedIOException("Cannot save booking to file", exception);
         }
     }
 }
@@ -249,10 +249,10 @@ final class ConsoleBookingNotifier implements BookingNotifier {
 
 public class ManualDiApp {
     public static void main(String[] args) {
-        // Composition root: doc cau hinh chi mot lan luc khoi dong.
+        // Composition root: read configuration only once at startup.
         String mode = System.getenv("BOOKING_STORAGE");
         if (mode == null || mode.trim().isEmpty()) {
-            mode = "memory"; // Gia tri mac dinh chi de tien chay bai hoc.
+            mode = "memory"; // Default value only for convenience when running the lesson.
         }
 
         Path filePath = Paths.get("data", "bookings.txt");
@@ -260,12 +260,12 @@ public class ManualDiApp {
         BookingNotifier notifier = new ConsoleBookingNotifier();
         BookingService service = new BookingService(repository, notifier);
 
-        // Phan su dung khong can biet repository dang la implementation nao.
+        // The usage layer does not need to know which repository implementation is active.
         Booking booking = service.book("BK-001", 240);
         System.out.println("CREATED " + booking.id() + " total=" + booking.amount());
     }
 
-    // Factory duoc composition root goi khi lap ghep.
+    // Factory called by the composition root during wiring.
     static BookingRepository selectRepository(String mode, Path filePath) {
         Objects.requireNonNull(mode, "mode");
         if ("memory".equalsIgnoreCase(mode)) {
@@ -275,77 +275,77 @@ public class ManualDiApp {
             return new FileBookingRepository(filePath);
         }
         throw new IllegalArgumentException(
-            "BOOKING_STORAGE chi nhan 'memory' hoac 'file': " + mode);
+            "BOOKING_STORAGE only accepts 'memory' or 'file': " + mode);
     }
 }
 ```
 
-Biên dịch bằng JDK 8 trở lên:
+Compile with JDK 8 or later:
 
 ```bash
 javac ManualDiApp.java
 java ManualDiApp
 ```
 
-Không đặt biến môi trường, ứng dụng sử dụng `memory`. Kết quả:
+Without setting the environment variable, the application uses `memory`. Output:
 
 ```text
 NOTIFY BK-001
 CREATED BK-001 total=240
 ```
 
-Chạy bằng chế độ ghi tệp trên PowerShell:
+Run in file-writing mode on PowerShell:
 
 ```powershell
 $env:BOOKING_STORAGE = "file"
 java ManualDiApp
 ```
 
-Hoặc trên môi trường shell Unix:
+Or on a Unix shell environment:
 
 ```bash
 BOOKING_STORAGE=file java ManualDiApp
 ```
 
-Ở chế độ `file`, chương trình tạo hoặc ghi nối vào `data/bookings.txt`, có thêm dòng:
+In `file` mode, the program creates or appends to `data/bookings.txt`, adding the line:
 
 ```text
 BK-001,240
 ```
 
-Chạy thêm lần nữa sẽ ghi thêm một dòng vì ví dụ sử dụng `APPEND`. Đường dẫn tương đối được tính từ **thư mục làm việc tại lúc chạy**. Trong ứng dụng thực tế, đường dẫn tệp nên là một cấu hình được xác định rõ và xử lý quyền ghi, đồng thời phải xét việc ghi trùng, tính nhất quán và truy cập đồng thời.
+Running it again will append another line because the example uses `APPEND`. Relative paths are resolved from the **working directory at runtime**. In a real application, the file path should be an explicitly specified configuration with write permissions handled, while also considering duplicate writes, consistency, and concurrent access.
 
-Điểm quan trọng của ví dụ là **cùng một `BookingService`** chạy được với hai repository mà không có lệnh `if` hoặc `switch` nào bên trong `book(...)`. Việc lựa chọn diễn ra ở `main(...)`, còn nghiệp vụ chỉ làm việc với hợp đồng `BookingRepository`.
+The key point of the example is that **the exact same `BookingService`** works with both repositories without any `if` or `switch` inside `book(...)`. The selection happens in `main(...)`, while business logic works solely against the `BookingRepository` contract.
 
-## 5. Đọc cấu hình ở rìa ứng dụng và thất bại sớm
+## 5. Reading configuration at the application edge and failing fast
 
-Trong ví dụ, `BOOKING_STORAGE` là biến môi trường để chọn implementation. Đây là **tham số cấu hình triển khai**, không phải dữ liệu booking. Có thể thay nó bằng tham số dòng lệnh, tệp cấu hình hoặc cấu hình triển khai mà vẫn giữ nguyên `BookingService`.
+In the example, `BOOKING_STORAGE` is an environment variable used to select an implementation. This is a **deployment configuration parameter**, not booking data. You can replace it with command-line arguments, a configuration file, or deployment config while keeping `BookingService` unchanged.
 
-**Cần chọn chính sách khi thiếu cấu hình.** Ví dụ học tập cho phép mặc định `memory` để dễ chạy. Nhưng trong ứng dụng cần lưu dữ liệu bền vững, mặc định chuyển sang bộ nhớ có thể làm mất dữ liệu khi tiến trình dừng. Khi đó nên **yêu cầu cấu hình rõ ràng và từ chối khởi động** nếu thiếu hoặc sai:
+**You must choose a policy when configuration is missing.** The learning example allows a `memory` default for easy execution. However, in an application that needs persistent storage, falling back to memory by default can lose data when the process stops. In such cases, **require explicit configuration and refuse to start** if it is missing or invalid:
 
 ```java
 String mode = System.getenv("BOOKING_STORAGE");
 if (mode == null || mode.trim().isEmpty()) {
-    throw new IllegalStateException("Thieu bien BOOKING_STORAGE");
+    throw new IllegalStateException("Missing BOOKING_STORAGE variable");
 }
 BookingRepository repository = selectRepository(mode, filePath);
 ```
 
-Phương thức `selectRepository(...)` trong ví dụ chỉ chấp nhận hai giá trị được khai báo. Nếu cấu hình ghi `memoryy`, ứng dụng báo lỗi tại khởi động thay vì ngầm chọn implementation khác. **Không nên sử dụng tên lớp từ biến môi trường rồi tùy tiện nạp bằng reflection** chỉ để tránh viết lựa chọn có kiểm soát: như vậy khó kiểm toán danh sách implementation và dễ làm bề mặt cấu hình phình to không cần thiết.
+The `selectRepository(...)` method in the example accepts only the two declared values. If the configuration specifies `memoryy`, the application fails at startup rather than silently picking another implementation. **Do not take a class name from an environment variable and load it arbitrarily via reflection** just to avoid writing controlled selection: that makes auditing allowed implementations hard and unnecessarily bloats the configuration surface.
 
-Nên phân biệt ba thời điểm:
+Distinguish three moments:
 
-| Thời điểm | Việc phù hợp | Không nên đặt ở đây |
+| Moment | Appropriate work | What does not belong here |
 | --- | --- | --- |
-| Khởi động | Đọc cấu hình, chọn adapter, tạo và kết nối đối tượng, kiểm tra bất biến cấu hình | Quy tắc nghiệp vụ của từng booking |
-| Xử lý yêu cầu | Gọi `service.book(...)` với dữ liệu của yêu cầu | Tạo repository chỉ vì cần lựa chọn theo cấu hình cố định |
-| Dừng ứng dụng | Đóng các tài nguyên thuộc quyền sở hữu của composition root, nếu có | Bỏ qua việc giải phóng kết nối/file/socket còn mở |
+| Startup | Read configuration, choose adapters, create and wire objects, validate configuration invariants | Business rules for individual bookings |
+| Request handling | Call `service.book(...)` with request data | Creating a repository just to select based on fixed configuration |
+| Shutdown | Close resources owned by the composition root, if any | Neglecting to release open connections/files/sockets |
 
-Nếu quyết định thực sự phải thay đổi theo **từng request** (ví dụ mỗi tenant dùng nguồn lưu khác nhau), việc chọn một adapter cố định ở startup có thể không phù hợp. Khi đó hãy mô hình hóa một **bộ định tuyến có hợp đồng rõ ràng** hoặc factory được inject, xác định người sở hữu scope và kiểm thử chính sách định tuyến. Không nên để service rải rác lệnh tạo adapter hoặc đọc biến môi trường trong từng request.
+If a decision genuinely needs to change **per request** (for example, each tenant uses a different storage backend), picking a single fixed adapter at startup may not fit. In that case, model an **explicitly contracted router** or an injected factory, define who owns the scope, and test the routing policy. Do not let services scatter adapter creation or environment variable reads inside every request.
 
-## 6. Khi đồ thị phụ thuộc có nhiều lớp
+## 6. When the dependency graph has multiple layers
 
-Ứng dụng thật có thể có các đường phụ thuộc dài hơn:
+Real applications can have longer dependency paths:
 
 ```mermaid
 flowchart TD
@@ -357,27 +357,27 @@ flowchart TD
     Service --> Controller["BookingController"]
 ```
 
-Chẳng hạn, composition root có thể tạo `DatabaseClient`, đưa nó vào `DatabaseBookingRepository`, đưa repository và `Clock` vào `BookingService`, cuối cùng đưa service vào controller. Các class ở giữa chỉ cần biết **phụ thuộc trực tiếp** qua constructor, không cần biết mình đang nằm ở đường dài bao nhiêu lớp.
+For instance, the composition root might create `DatabaseClient`, pass it to `DatabaseBookingRepository`, pass the repository and `Clock` to `BookingService`, and finally pass the service to the controller. Intermediate classes only need to know their **direct dependencies** via constructors, without knowing how many layers deep the path is.
 
-Khi một implementation cần thêm cấu hình cụ thể như URL của database, tên bảng hay xác thực, cấu hình đó được cấp cho implementation tại composition root. Nó **không nên lan qua constructor của controller hoặc service** nếu chúng không sử dụng trực tiếp các thông tin đó.
+When an implementation needs additional specific configuration such as a database URL, table name, or credentials, that configuration is supplied to the implementation at the composition root. It **should not leak through the constructors of controllers or services** if they do not use that information directly.
 
-Một dạng mã khởi tạo minh họa:
+An illustrative startup code snippet:
 
 ```java
-// Pseudocode, các lớp Database* chưa được định nghĩa trong ví dụ chạy được.
+// Pseudocode; Database* classes are not defined in the runnable example.
 DatabaseClient client = new DatabaseClient(databaseConfig);
 BookingRepository repository = new DatabaseBookingRepository(client);
 BookingService service = new BookingService(repository, notifier);
 BookingController controller = new BookingController(service);
 ```
 
-Chú ý thứ tự tạo từ các **nút lá** lên đối tượng sử dụng. Với manual DI, người viết composition root phải tự nhìn toàn bộ đồ thị để đảm bảo mọi constructor được cấp đủ cộng tác viên, không có vòng phụ thuộc và không vô tình chia sẻ một object sai vòng đời.
+Pay attention to the creation order from the **leaf nodes** up to the consuming objects. With manual DI, the author of the composition root must keep sight of the whole graph to ensure every constructor receives all required collaborators, there are no dependency cycles, and an object is not accidentally shared with the wrong lifecycle.
 
-## 7. Scope, chia sẻ instance và trách nhiệm giải phóng tài nguyên
+## 7. Scope, instance sharing, and resource release responsibility
 
-Constructor injection chỉ nói cách một service **nhận** đối tượng. Nó không quy định repository là singleton, được tạo theo request hay được tái sử dụng. Ở manual DI, **composition root quyết định** bằng cách tạo instance ở đâu và truyền nó cho ai.
+Constructor injection only states how a service **receives** an object. It does not dictate whether a repository is a singleton, created per request, or reused. In manual DI, **the composition root decides** by where it creates an instance and who it passes it to.
 
-Ví dụ nếu hai service dùng cùng repository:
+For example, if two services use the same repository:
 
 ```java
 BookingRepository sharedRepository = new InMemoryBookingRepository();
@@ -385,36 +385,36 @@ BookingService bookingService = new BookingService(sharedRepository, notifier);
 // ReportingService reportingService = new ReportingService(sharedRepository);
 ```
 
-Hai service có thể cùng quan sát trạng thái repository nếu cùng nhận một instance và API của repository cho phép. Nếu mỗi service nhận `new InMemoryBookingRepository()` riêng, chúng giữ hai vùng dữ liệu độc lập. Lựa chọn này phải là chủ ý, không phải tác dụng phụ của việc viết `new` rải rác.
+Both services can observe the same repository state if both receive the same instance and the repository API allows it. If each service receives its own `new InMemoryBookingRepository()`, they hold two independent data stores. This choice must be intentional, not a side effect of scattering `new`.
 
-Với adapter sở hữu tài nguyên như kết nối hoặc thread pool, cần xác định rõ:
+For adapters that own resources such as connections or thread pools, clearly establish:
 
-- **Scope:** một instance dùng suốt ứng dụng, theo request hay theo thao tác?
-- **Concurrency:** instance được chia sẻ có an toàn khi nhiều luồng sử dụng không? `HashMap` trong ví dụ chỉ phù hợp với minh họa tuần tự; không được mặc định coi là an toàn cho nhiều luồng.
-- **Ownership:** ai tạo và ai đóng tài nguyên? Nếu composition root tạo một client dùng chung, service thường **không tự đóng client** sau mỗi lần gọi nghiệp vụ.
-- **Thứ tự dừng:** thành phần sử dụng tài nguyên cần ngừng hoạt động trước khi tài nguyên bị giải phóng.
+- **Scope:** one instance for the whole application, per request, or per operation?
+- **Concurrency:** is a shared instance safe when used by multiple threads simultaneously? `HashMap` in the example is only suitable for sequential demonstrations; never assume it is thread-safe.
+- **Ownership:** who creates and who closes the resource? If the composition root creates a shared client, services normally **do not close the client themselves** after each business call.
+- **Shutdown order:** components using a resource must stop working before the resource is released.
 
-Một cách quản lý tài nguyên thuộc quyền sở hữu của composition root trong Java thuần là `try-with-resources`:
+One way to manage composition-root-owned resources in plain Java is `try-with-resources`:
 
 ```java
-// Mẫu minh họa: giả sử client implement AutoCloseable.
+// Illustrative pattern: assume client implements AutoCloseable.
 try (DatabaseClient client = new DatabaseClient(config)) {
     BookingRepository repository = new DatabaseBookingRepository(client);
     BookingService service = new BookingService(repository, notifier);
     runApplication(service);
-} // client.close() duoc goi khi thoat khoi khoi try.
+} // client.close() is called when exiting the try block.
 ```
 
-Đoạn trên là **mẫu thiết kế**, không nằm trong chương trình biên dịch ở phần 4. Với ứng dụng chạy dài hạn, vòng đời có thể do hạ tầng khởi động và shutdown hook hoặc framework quản lý. Trong mọi trường hợp, người viết cần làm rõ ai chịu trách nhiệm đóng tài nguyên, thay vì đặt `close()` ở mỗi service chỉ vì service đang giữ tham chiếu tới nó.
+The snippet above is a **design pattern**, not part of the compilable program in section 4. For long-running applications, lifecycle may be managed by startup infrastructure and shutdown hooks or a framework. In every case, the author must clarify who is responsible for closing resources, rather than putting `close()` in every service simply because the service holds a reference to it.
 
-## 8. Kiểm thử: thay implementation mà không sửa nghiệp vụ
+## 8. Testing: swapping implementations without editing business logic
 
-Chọn implementation ở composition root tạo hai lớp kiểm thử riêng:
+Selecting implementations at the composition root creates two separate test layers:
 
-1. **Kiểm thử nghiệp vụ** bằng fake repository và fake notifier: chứng minh `BookingService` phối hợp đúng.
-2. **Kiểm thử lắp ghép/cấu hình**: chứng minh chế độ cấu hình chọn đúng implementation và từ chối chế độ không hợp lệ.
+1. **Business tests** using a fake repository and fake notifier: prove that `BookingService` coordinates properly.
+2. **Wiring/configuration tests**: prove that configuration modes select the right implementation and reject invalid modes.
 
-Tạo file `ManualDiAppTest.java` cùng thư mục với `ManualDiApp.java`:
+Create `ManualDiAppTest.java` in the same directory as `ManualDiApp.java`:
 
 ```java
 import java.nio.file.Paths;
@@ -449,21 +449,21 @@ public class ManualDiAppTest {
         BookingService service = new BookingService(repository, notifier);
         Booking booking = service.book("BK-TEST", 200);
 
-        check(repository.saved == booking, "Sai booking duoc luu");
-        check(repository.saves == 1, "Phai luu mot lan");
-        check(notifier.notified == booking, "Sai booking duoc thong bao");
-        check(notifier.notifications == 1, "Phai thong bao mot lan");
+        check(repository.saved == booking, "Wrong booking saved");
+        check(repository.saves == 1, "Must save once");
+        check(notifier.notified == booking, "Wrong booking notified");
+        check(notifier.notifications == 1, "Must notify once");
 
-        // Test lua chon o composition root: khong can ghi tep.
+        // Test selection at the composition root: no file writing needed.
         BookingRepository selectedMemory = ManualDiApp.selectRepository(
             "memory", Paths.get("unused.txt"));
         check(selectedMemory instanceof InMemoryBookingRepository,
-            "Memory mode phai chon InMemoryBookingRepository");
+            "Memory mode must choose InMemoryBookingRepository");
 
         BookingRepository selectedFile = ManualDiApp.selectRepository(
             "file", Paths.get("data", "test-bookings.txt"));
         check(selectedFile instanceof FileBookingRepository,
-            "File mode phai chon FileBookingRepository");
+            "File mode must choose FileBookingRepository");
 
         boolean rejected = false;
         try {
@@ -471,7 +471,7 @@ public class ManualDiAppTest {
         } catch (IllegalArgumentException expected) {
             rejected = true;
         }
-        check(rejected, "Phai tu choi mode khong hop le");
+        check(rejected, "Must reject invalid mode");
 
         System.out.println("ManualDiAppTest PASSED");
     }
@@ -484,29 +484,29 @@ public class ManualDiAppTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ManualDiApp.java ManualDiAppTest.java
 java ManualDiAppTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 ManualDiAppTest PASSED
 ```
 
-Kiểm thử ở trên không đụng tới hệ thống tệp vì mới **tạo** `FileBookingRepository`, chưa gọi `save(...)`. Để xác minh việc ghi ra tệp thật, hãy viết **integration test** dùng đường dẫn tạm, gọi `save(...)`, đọc lại nội dung rồi dọn tệp thử nghiệm. Đừng xem kết quả unit test chọn class là bằng chứng rằng adapter lưu tệp vận hành chính xác.
+The test above does not touch the filesystem because it only **creates** `FileBookingRepository` without calling `save(...)`. To verify actual file writing, write an **integration test** using a temporary path, call `save(...)`, read the contents back, and clean up the test file. Do not treat a unit test checking class selection as proof that the file storage adapter operates correctly.
 
-Đối với service, điều cần quan sát là hành vi qua **hợp đồng phụ thuộc**. Unit test không cần xác minh service đang dùng tên class nào; đó là trách nhiệm của kiểm thử lắp ghép ở rìa ứng dụng.
+For the service, what to observe is behavior through **dependency contracts**. Unit tests do not need to verify which concrete class name the service is using; that is the responsibility of wiring tests at the application edge.
 
-## 9. Khi nào nên tạo factory thay vì viết hết trong `main`?
+## 9. When to create a factory instead of writing everything in `main`?
 
-Ứng dụng nhỏ chỉ có một số ít thành phần có thể khởi tạo trực tiếp trong `main`. Khi đồ thị lớn hơn, việc tách mã hỗ trợ là hợp lý:
+Small applications with only a few components can instantiate directly in `main`. When the graph grows larger, extracting helper code makes sense:
 
 ```java
-// Ví dụ ý tưởng, không phải thêm API bắt buộc cho chương trình ở trên.
+// Conceptual example, not a required API addition to the program above.
 static BookingRepository createRepository(AppConfig config) {
     if (config.useFileStorage()) {
         return new FileBookingRepository(config.bookingFile());
@@ -515,52 +515,52 @@ static BookingRepository createRepository(AppConfig config) {
 }
 ```
 
-Factory nằm **gần composition root** và nhận cấu hình cần thiết. Service không nhận `AppConfig` rồi tự đi tìm implementation; cấu hình vẫn nằm ở rìa ứng dụng. Chú ý rằng `AppConfig` là kiểu minh họa chưa định nghĩa trong mã chạy được ở phần 4.
+The factory sits **near the composition root** and receives the required configuration. The service does not accept `AppConfig` and search for an implementation itself; configuration remains at the edge of the application. Note that `AppConfig` is an illustrative type not defined in the runnable code in section 4.
 
-Không nên nhầm một factory tạo adapter với **service locator toàn cục**:
+Do not confuse an adapter-creating factory with a **global service locator**:
 
 ```java
-// Anti-pattern minh họa: service giấu nhu cầu trong tra cứu toàn cục.
+// Illustrative anti-pattern: service hides its requirement in a global lookup.
 BookingRepository repository =
     GlobalRegistry.get(BookingRepository.class);
 ```
 
-Tra cứu toàn cục khiến constructor không nói rõ service cần gì và làm kiểm thử phụ thuộc vào trạng thái cấu hình bên ngoài. Truyền repository qua constructor là cách công khai phụ thuộc rõ ràng hơn.
+Global lookup prevents the constructor from explicitly stating what the service needs and makes testing depend on external configuration state. Passing the repository via the constructor is a clearer way to expose dependencies.
 
-Factory cũng không tự động thay thế DI container. Manual DI giúp kiểm soát cụ thể việc lắp ghép nhưng người viết phải quản lý số lượng đối tượng, thứ tự tạo, scope và dọn dẹp. Khi quy mô lớn, container có thể tự động hóa một phần mà vẫn giữ nguyên nguyên tắc: **hợp đồng ở lớp sử dụng, lựa chọn implementation ở nơi cấu hình ứng dụng**.
+A factory also does not automatically replace a DI container. Manual DI gives fine-grained control over wiring, but the author must manage object counts, creation order, scope, and cleanup. At larger scale, a container can automate part of this while keeping the same principle: **contracts in the consuming class, implementation choice where the application is configured**.
 
-## 10. Những lỗi phổ biến khi chọn implementation ở startup
+## 10. Common mistakes when choosing implementations at startup
 
-| Lỗi | Hệ quả | Hướng khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đọc biến môi trường bên trong mỗi service | Mã nghiệp vụ biết cấu hình triển khai, dễ chọn không nhất quán | Đọc và xác thực cấu hình tập trung tại điểm khởi động |
-| Chế độ cấu hình không hợp lệ nhưng âm thầm chọn mặc định | Hệ thống có thể lưu nhầm vào bộ nhớ, mất dữ liệu sau khi dừng | Từ chối cấu hình sai; chỉ dùng mặc định khi được chủ ý cho phép |
-| Constructor service tự `new` implementation | Khó thay adapter khi kiểm thử và triển khai | Inject hợp đồng qua constructor, tạo tại composition root |
-| Đặt mọi cấu hình vào đối tượng `GlobalConfig` mà service phải tra cứu | Phụ thuộc bị che giấu và lan rộng | Chỉ truyền cộng tác viên hoặc tham số thực sự cần |
-| Tạo mỗi lần gọi một repository có trạng thái khi cần chia sẻ | Trạng thái bị tách, không thống nhất | Quyết định scope và chia sẻ instance tại nơi lắp ghép |
-| Chia sẻ adapter không an toàn cho nhiều luồng | Race condition, dữ liệu sai | Chọn implementation hoặc cơ chế quản lý trạng thái phù hợp |
-| Không đóng tài nguyên sau vòng đời | Rò rỉ socket, kết nối, thread | Xác định ownership và cơ chế shutdown rõ ràng |
-| Chỉ unit test service, bỏ kiểm thử lựa chọn và adapter | Lỗi cấu hình hoặc lưu thật bị bỏ sót | Bổ sung test cấu hình và integration test cho adapter |
+| Reading environment variables inside each service | Business code knows deployment configuration and easily makes inconsistent choices | Read and validate configuration centrally at startup |
+| Invalid configuration mode silently falls back to default | System might accidentally write to memory and lose data upon shutdown | Reject invalid configuration; use defaults only when intentionally allowed |
+| Service constructor calls `new` on an implementation | Hard to swap adapters during testing and deployment | Inject contracts via constructor, instantiate at the composition root |
+| Putting all config in a `GlobalConfig` object that services query | Dependencies become hidden and spread | Pass only the collaborators or parameters truly needed |
+| Creating a stateful repository per call when sharing is required | State is fragmented and inconsistent | Decide scope and share the instance at the wiring point |
+| Sharing a non-thread-safe adapter | Race conditions, corrupted data | Pick an appropriate implementation or state-management mechanism |
+| Not closing resources at the end of their lifecycle | Socket, connection, or thread leaks | Define explicit ownership and shutdown mechanisms |
+| Unit testing only the service while skipping selection and adapter tests | Configuration errors or real persistence bugs go unnoticed | Add configuration tests and integration tests for adapters |
 
-## 11. Quy trình thực hành cho một ứng dụng mới
+## 11. Practical workflow for a new application
 
-1. **Định nghĩa hợp đồng cần dùng** trong nghiệp vụ, ví dụ `BookingRepository.save(...)`, và chỉ thêm interface khi có ranh giới rõ.
-2. **Viết lớp nghiệp vụ nhận phụ thuộc trực tiếp** qua constructor. Không đọc chế độ môi trường hay tạo adapter trong nghiệp vụ.
-3. **Cài đặt các adapter cụ thể** cho môi trường cần hỗ trợ, đảm bảo chúng tuân theo cùng hợp đồng.
-4. **Viết composition root** nhận cấu hình, kiểm tra hợp lệ, chọn triển khai cụ thể, tạo các nút lá rồi lắp ghép lên tầng sử dụng.
-5. **Quyết định scope và ownership**, nhất là với adapter có trạng thái, kết nối và cơ chế đóng tài nguyên.
-6. **Kiểm thử từng ranh giới**: service với fake; hàm chọn adapter với cấu hình; adapter thật với integration test.
+1. **Define the contracts needed** in business logic, such as `BookingRepository.save(...)`, adding interfaces only where boundaries are clear.
+2. **Write business classes that receive dependencies directly** through constructors. Do not read environment modes or create adapters in business logic.
+3. **Implement concrete adapters** for the environments to support, ensuring they obey the same contract.
+4. **Write the composition root** to read configuration, validate it, pick concrete implementations, create leaf nodes, and wire up to the consuming layer.
+5. **Decide scope and ownership**, especially for stateful adapters, connections, and resource closing.
+6. **Test each boundary**: the service with fakes; the adapter selection function with configurations; real adapters with integration tests.
 
-## 12. Câu hỏi tự luyện
+## 12. Practice questions
 
-**Tình huống A.** `EmailService` có constructor `EmailService(String environment)`. Bên trong nó dùng `if` để tạo `SmtpSender` hoặc `ConsoleSender`. Hãy chuyển điều kiện chọn implementation đến `main(...)` và để `EmailService` nhận `MessageSender`. *Gợi ý:* thay đổi chữ ký constructor, tạo các sender ở composition root và kiểm thử service bằng fake sender.
+**Scenario A.** `EmailService` has constructor `EmailService(String environment)`. Inside, it uses an `if` to create `SmtpSender` or `ConsoleSender`. Move the implementation-selection condition to `main(...)` and make `EmailService` accept `MessageSender`. *Hint:* change the constructor signature, create senders at the composition root, and test the service with a fake sender.
 
-**Tình huống B.** Ứng dụng được kỳ vọng lưu bền vững nhưng biến `BOOKING_STORAGE` bị thiếu. Có nên ngầm dùng bộ nhớ như ví dụ học tập? *Trả lời:* không nên nếu làm vậy trái yêu cầu bền vững; cần thất bại khi khởi động hoặc dùng một mặc định đã được xác định rõ và an toàn cho nghiệp vụ.
+**Scenario B.** An application is expected to persist data durably, yet the `BOOKING_STORAGE` variable is missing. Should it silently fall back to memory like the learning example? *Answer:* no, if doing so violates the durability requirement; it should fail at startup or use a well-defined default that is safe for the business domain.
 
-**Tình huống C.** Hai service cùng truy cập repository trong bộ nhớ, nhưng `main(...)` tạo hai instance `InMemoryBookingRepository` khác nhau. Kết quả sẽ ra sao? *Trả lời:* mỗi service thấy bộ dữ liệu riêng vì mỗi repository có `Map` riêng. Chỉ tạo một instance chung nếu yêu cầu là chia sẻ dữ liệu và cách truy cập hỗ trợ điều đó.
+**Scenario C.** Two services access the in-memory repository, but `main(...)` creates two separate `InMemoryBookingRepository` instances. What happens? *Answer:* each service sees its own dataset because each repository has its own `Map`. Create a single shared instance only if the requirement is to share data and access patterns support it.
 
-**Tình huống D.** Cần chọn repository khác nhau theo mỗi tenant. Có nên sử dụng biến môi trường toàn cục để tạo repository mới trong từng `book(...)`? *Gợi ý:* cần mô hình hóa chính sách định tuyến theo tenant, nơi quản lý các adapter và vòng đời của chúng; inject một thành phần định tuyến có hợp đồng rõ ràng vào service khi phù hợp.
+**Scenario D.** A different repository needs to be selected per tenant. Should a global environment variable be used to create a new repository inside every `book(...)` call? *Hint:* model a per-tenant routing policy that manages the adapters and their lifecycles; inject an explicitly contracted routing component into the service where appropriate.
 
-**Tình huống E.** Đã kiểm tra `selectRepository("file", path)` trả về `FileBookingRepository`. Có đủ để kết luận file được ghi đúng chưa? *Trả lời:* chưa; phải thực thi `save(...)` với một tệp thử nghiệm và kiểm tra dữ liệu ghi ra, xử lý lỗi và dọn tài nguyên.
+**Scenario E.** You verified that `selectRepository("file", path)` returns `FileBookingRepository`. Is that enough to conclude that files are written properly? *Answer:* no; you must execute `save(...)` with a test file and verify the written data, error handling, and resource cleanup.
 
-**Điểm cần ghi nhớ:** trong manual DI, mã nghiệp vụ **khai báo phụ thuộc** và sử dụng hợp đồng; điểm khởi động ứng dụng **chọn implementation, tạo và nối đối tượng**. Sự phân chia này làm thay đổi môi trường chạy dễ hơn, giúp unit test tập trung vào hành vi và chuẩn bị cho việc dùng DI container khi số lượng phụ thuộc tăng lên.
+**Key takeaway:** in manual DI, business code **declares dependencies** and uses contracts; application startup **chooses implementations, creates, and wires objects**. This separation makes changing runtime environments easier, keeps unit tests focused on behavior, and prepares you for using a DI container when the number of dependencies grows.

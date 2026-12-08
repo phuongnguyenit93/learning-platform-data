@@ -1,69 +1,69 @@
-# Component metadata rules để sửa metadata thiếu hoặc sai trong Gradle
+# Component Metadata Rules to Fix Missing or Incorrect Metadata in Gradle
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi dùng một dependency bên ngoài, Gradle không chỉ tải file JAR. Gradle còn đọc **metadata** để biết module ấy là gì, phụ thuộc module nào, cung cấp những **variant** nào và có thuộc tính hay **capability** gì. Nếu thư viện được publish với POM/Ivy/Gradle Module Metadata thiếu hoặc sai, graph có thể thiếu thư viện cần ở runtime, kéo theo thư viện thừa, chọn variant không đúng JDK hoặc cho phép hai implementation xung đột.
+When using an external dependency, Gradle does not only download a JAR file. Gradle also reads **metadata** to learn what the module is, which modules it depends on, which **variants** it provides, and what attributes or **capabilities** it has. If a library was published with missing or incorrect POM/Ivy/Gradle Module Metadata, the graph may omit a library needed at runtime, pull in unnecessary libraries, select a variant for the wrong JDK, or allow two implementations to conflict.
 
-**Component metadata rules** là cơ chế sửa hay bổ sung thông tin của **module được lấy từ repository**, trước khi Gradle sử dụng thông tin ấy để phân giải dependencies. Cơ chế này cho phép khắc phục những publication chưa chính xác **trong phạm vi build đang sử dụng chúng**, mà không phải chỉnh sửa file POM trên Maven Central hay thay JAR đã phát hành.
+**Component metadata rules** are a mechanism to fix or supplement information for **modules retrieved from a repository**, before Gradle uses that information to resolve dependencies. This mechanism lets you work around inaccurate publications **within the scope of the consuming build**, without editing POM files on Maven Central or replacing published JARs.
 
-Sau bài này bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện vấn đề nào xuất phát từ **metadata sai/thiếu**, vấn đề nào không.
-2. Hiểu thời điểm áp dụng và phạm vi **ComponentMetadataRule**, **ComponentMetadataContext**, **ComponentMetadataDetails**.
-3. Phân biệt **components.withModule(group:name, rule)** với **components.all(rule)** và hai cách viết rule **inline** / **class riêng**.
-4. Sửa dependency bắc cầu bị thiếu, thừa hoặc yêu cầu version không đúng bằng **withDependencies**, **add**, **removeAll** và **version**.
-5. Đặt rule đúng **variant** bằng **withVariant(name)** hoặc **allVariants**, tránh làm sai API/runtime classpath.
-6. Hiểu mức nâng cao: **withCapabilities**, **withDependencyConstraints**, **attributes**, **addVariant**, **withFiles**, **belongsTo**, **status/statusScheme**.
-7. Tạo một ví dụ **Java 17 + Maven repository cục bộ** để thấy lỗi runtime khi POM thiếu dependency và cách rule sửa nó.
-8. Đánh giá tính **đúng đắn, cô lập, cacheability**, khả năng test và cách chia sẻ rule cho nhiều module.
-9. Biết khi nào nên sửa upstream publication, dùng **dependency constraints**, **dependency substitution** hoặc **artifact transform** thay cho metadata rule.
+1. Identify which issues originate from **incorrect/missing metadata** and which do not.
+2. Understand when and where **ComponentMetadataRule**, **ComponentMetadataContext**, and **ComponentMetadataDetails** apply.
+3. Distinguish **components.withModule(group:name, rule)** from **components.all(rule)** and the two styles of writing rules: **inline** vs. **separate class**.
+4. Fix missing, redundant, or incorrectly versioned transitive dependencies using **withDependencies**, **add**, **removeAll**, and **version**.
+5. Target rules to the right **variant** via **withVariant(name)** or **allVariants**, avoiding corrupting API/runtime classpaths.
+6. Understand advanced features: **withCapabilities**, **withDependencyConstraints**, **attributes**, **addVariant**, **withFiles**, **belongsTo**, and **status/statusScheme**.
+7. Build a **Java 17 + local Maven repository** example demonstrating a runtime error when a POM omits a dependency and how a rule fixes it.
+8. Evaluate **correctness, isolation, cacheability**, testability, and how to share rules across multiple modules.
+9. Know when to fix upstream publications or use **dependency constraints**, **dependency substitution**, or **artifact transforms** instead of metadata rules.
 
-Bài dùng chủ yếu **Groovy DSL (build.gradle)**, có phần đối chiếu **Kotlin DSL**. Những tọa độ **demo:** và **org.example:** là dữ liệu minh họa, không phải thư viện cần tải từ Internet.
+This lesson primarily uses **Groovy DSL (build.gradle)**, with **Kotlin DSL** comparisons. Coordinates like **demo:** and **org.example:** are illustrative data, not libraries to download from the Internet.
 
-## 1. Metadata của một component là gì?
+## 1. What Is Component Metadata?
 
-Một dependency Maven có dạng:
+A Maven dependency looks like:
 
 ~~~text
 group:name:version
 demo:legacy-client:1.0
 ~~~
 
-Thông tin Gradle cần khi resolution có thể gồm:
+Information Gradle may need during resolution includes:
 
-| Thành phần | Ví dụ | Tác động |
+| Component Part | Example | Impact |
 | --- | --- | --- |
-| Định danh component | **demo:legacy-client:1.0** | Biết module đang nói tới |
-| Dependency edges | **demo:helper:1.0** | Kéo các dependencies bắc cầu vào graph |
-| Variants | **compile**, **runtime**, **apiElements**, **runtimeElements** | Chọn artifact/dependencies phù hợp cho consumer |
-| Attributes | **org.gradle.usage**, **org.gradle.jvm.version** | Chọn variant theo nhu cầu API/runtime, JDK |
-| Capabilities | **demo:logging-implementation** | Phát hiện hai module cung cấp cùng chức năng |
-| Dependency constraints | Version range/strict constraint | Hạn chế version của module khác |
-| Artifacts | **legacy-client-1.0.jar**, JAR có classifier | Biết file nào thuộc variant được chọn |
-| Component status | **integration**, **milestone**, **release** | Tham gia lựa chọn theo trạng thái, đặc biệt dynamic/latest selector |
+| Component identity | **demo:legacy-client:1.0** | Identifies the module in question |
+| Dependency edges | **demo:helper:1.0** | Pulls transitive dependencies into the graph |
+| Variants | **compile**, **runtime**, **apiElements**, **runtimeElements** | Selects suitable artifacts/dependencies for the consumer |
+| Attributes | **org.gradle.usage**, **org.gradle.jvm.version** | Selects variants by API/runtime needs and JDK |
+| Capabilities | **demo:logging-implementation** | Detects when two modules provide the same functionality |
+| Dependency constraints | Version range/strict constraint | Restricts versions of other modules |
+| Artifacts | **legacy-client-1.0.jar**, JAR with classifier | Identifies which files belong to the selected variant |
+| Component status | **integration**, **milestone**, **release** | Participates in status-based selection, especially dynamic/latest selectors |
 
-Maven POM thường có **groupId, artifactId, version, dependencies, packaging**. Nó không diễn đạt phong phú variants/capabilities như Gradle Module Metadata. Ivy descriptor lại có **configurations** và những quy tắc mapping riêng. Gradle phải chuyển đổi các format ấy thành mô hình có variants trước khi giải graph.
+A Maven POM usually contains **groupId, artifactId, version, dependencies, packaging**. It cannot express variants/capabilities as richly as Gradle Module Metadata. An Ivy descriptor has **configurations** and its own mapping rules. Gradle must translate those formats into a variant-based model before solving the graph.
 
-### 1.1. Ba format thường gặp
+### 1.1. Three Common Formats
 
-- **Gradle Module Metadata (.module)**: biểu diễn variants, attributes, dependencies và constraints chi tiết; thường đầy đủ hơn.
-- **Maven POM (.pom)**: mô tả module/dependencies theo mô hình Maven; Gradle tự **suy diễn variants** khi đọc POM.
-- **Ivy descriptor (ivy.xml)**: cung cấp configurations và dependencies theo Ivy; các đặc điểm mapping khác Maven POM.
+- **Gradle Module Metadata (.module)**: expresses variants, attributes, dependencies, and constraints in detail; usually more complete.
+- **Maven POM (.pom)**: describes modules/dependencies under the Maven model; Gradle **derives variants** when reading a POM.
+- **Ivy descriptor (ivy.xml)**: supplies configurations and dependencies under Ivy; mapping characteristics differ from Maven POMs.
 
-**Không đoán tên variant từ tên task hoặc file JAR.** Với một module chỉ có POM, Gradle có những variant dẫn xuất tên **compile** và **runtime** (cùng các dạng liên quan); với module publish Gradle Module Metadata, tên có thể là **apiElements**, **runtimeElements** hay custom names. Rule cần chọn variant **thật sự có trong metadata đang được dùng**.
+**Do not guess variant names from task names or JAR filenames.** For a POM-only module, Gradle creates derived variants named **compile** and **runtime** (and related variants); for a module publishing Gradle Module Metadata, names may be **apiElements**, **runtimeElements**, or custom names. A rule must target a variant **that actually exists in the metadata being read**.
 
-### 1.2. Ví dụ metadata sai gây hậu quả
+### 1.2. Example of Bad Metadata Causing Consequences
 
-Giả sử class **demo.LegacyClient** gọi **demo.Helper** ở runtime. Nhưng POM của **demo:legacy-client:1.0** không khai báo phụ thuộc **demo:helper:1.0**.
+Suppose class **demo.LegacyClient** calls **demo.Helper** at runtime. However, the POM of **demo:legacy-client:1.0** fails to declare a dependency on **demo:helper:1.0**.
 
-Graph Gradle nhìn thấy:
+Graph Gradle sees:
 
 ~~~text
 :app
 └── demo:legacy-client:1.0
 ~~~
 
-Graph đúng mà thư viện cần:
+Correct graph the library needs:
 
 ~~~text
 :app
@@ -71,55 +71,55 @@ Graph đúng mà thư viện cần:
     └── demo:helper:1.0
 ~~~
 
-Nếu chỉ dựa vào POM sai, chương trình có thể biên dịch nhưng lỗi:
+Relying solely on the broken POM, the program may compile yet fail with:
 
 ~~~text
 java.lang.NoClassDefFoundError: demo/Helper
 ~~~
 
-**Metadata rule** có thể bổ sung dependency edge còn thiếu vào runtime variant. Nó **không** tự tạo class **demo.Helper**, không biên dịch lại JAR, và không sửa POM gốc trong repository.
+A **metadata rule** can add the missing dependency edge to the runtime variant. It **does not** generate **demo.Helper**, recompile the JAR, or edit the original POM in the repository.
 
-## 2. Vị trí của ComponentMetadataRule trong quá trình resolution
+## 2. Where ComponentMetadataRule Fits in Resolution
 
-Mô hình:
+Model:
 
 ~~~text
-Project yêu cầu module (group:name:version)
+Project requests module (group:name:version)
                 |
                 v
-Gradle tra cứu repository, lấy metadata
+Gradle looks up repository, fetches metadata
                 |
                 v
-Gradle parse .module / .pom / ivy.xml
+Gradle parses .module / .pom / ivy.xml
                 |
                 v
-Áp dụng Component Metadata Rules phù hợp
+Apply matching Component Metadata Rules
                 |
                 v
-Xây dựng graph: dependencies, constraints
+Build graph: dependencies, constraints
                 |
                 v
-Chọn phiên bản / variant / capability hợp lệ
+Select valid version / variant / capability
                 |
                 v
-Tải artifacts được chọn và dùng cho task
+Download selected artifacts and pass to tasks
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- Rule được áp dụng **sau khi metadata component được tải/đọc**, nhưng **trước khi thông tin đó được dùng** để giải dependencies.
-- Rule không trực tiếp ghi đè nội dung POM/Ivy trên server. Nó tạo một **góc nhìn metadata đã được điều chỉnh** trong build đang resolve module.
-- Rule phải được đăng ký **trước khi configuration liên quan bị phân giải**. Đăng ký rule sau khi classpath đã được resolve là quá muộn.
-- Rule được Gradle áp dụng trên **component metadata**, khác với một **task action** chạy khi build thực thi.
-- Mỗi configuration có graph và nhu cầu variant khác nhau; sửa **runtime** không mặc nhiên đồng nghĩa sửa **compile**.
-- Rules không tự áp dụng cho **mọi project/build trên máy**. Muốn chia sẻ, cần cấu hình rule trong các project phù hợp, convention plugin, hoặc settings theo hỗ trợ/version cụ thể.
-- Gradle có thể **cache kết quả rule** và không gọi lại rule trong mỗi invocation. Không dùng side effects của rule làm một bước build.
+- The rule runs **after component metadata is downloaded/read**, but **before that information is used** to resolve dependencies.
+- The rule does not directly overwrite the POM/Ivy file on the server. It produces an **adjusted view of metadata** inside the build resolving the module.
+- The rule must be registered **before the relevant configuration is resolved**. Registering a rule after the classpath has already been resolved is too late.
+- Gradle applies the rule to **component metadata**, unlike a **task action** running during build execution.
+- Each configuration has its own graph and variant needs; modifying **runtime** does not automatically modify **compile**.
+- Rules do not automatically apply to **every project/build on the machine**. To share them, configure rules in the relevant projects, convention plugins, or settings per supported Gradle version.
+- Gradle can **cache rule results** and skip re-invoking the rule on every invocation. Do not rely on rule side effects as a build step.
 
-## 3. Hai cách đăng ký rule: inline và class
+## 3. Two Ways to Register Rules: Inline and Class
 
-### 3.1. Dùng inline action để thử một chỉnh sửa nhỏ
+### 3.1. Using an Inline Action for a Quick Experiment
 
-Trong một project có Gradle Groovy DSL:
+In a project using Gradle Groovy DSL:
 
 ~~~groovy
 dependencies {
@@ -139,17 +139,17 @@ dependencies {
 }
 ~~~
 
-Nhận xét:
+Observations:
 
-1. **components { ... }** là block cấu hình component metadata rules nằm trong **dependencies**.
-2. **withModule('demo:legacy-client')** chỉ chọn group **demo**, name **legacy-client**, bất kể version; vì vậy code tự kiểm tra **id.version == '1.0'** nếu chỉ muốn vá bản lỗi 1.0.
-3. **withVariant('runtime')** tác động tới variant runtime của metadata dạng Maven POM được Gradle suy diễn.
-4. **withDependencies { add('demo:helper:1.0') }** bổ sung dependency bị thiếu vào metadata của variant đó.
-5. **implementation 'demo:legacy-client:1.0'** là dòng khai báo dependency thật của project; metadata rule **không thay thế** declaration này.
+1. **components { ... }** is the block configuring component metadata rules inside **dependencies**.
+2. **withModule('demo:legacy-client')** matches group **demo** and name **legacy-client** regardless of version; therefore the code checks **id.version == '1.0'** if only patching the buggy 1.0 release.
+3. **withVariant('runtime')** affects the runtime variant derived by Gradle from Maven POM metadata.
+4. **withDependencies { add('demo:helper:1.0') }** inserts the missing dependency into that variant's metadata.
+5. **implementation 'demo:legacy-client:1.0'** is the project's real dependency declaration; the metadata rule **does not replace** this declaration.
 
-Ưu điểm inline: dễ thử, không cần thêm class. Nhược điểm: khó quản lý khi nhiều rule, có thể kém cache-friendly và khó reuse/test. Với một workaround tồn tại lâu, nên dùng class rule tách biệt và **@CacheableRule**.
+Pros of inline: easy to test, no extra class needed. Cons: hard to manage with many rules, less cache-friendly, and harder to reuse/test. For long-lived workarounds, use a separate rule class with **@CacheableRule**.
 
-### 3.2. ComponentMetadataRule dạng class riêng
+### 3.2. ComponentMetadataRule as a Separate Class
 
 ~~~groovy
 import org.gradle.api.artifacts.CacheableRule
@@ -172,9 +172,9 @@ abstract class FixLegacyClientMetadata implements ComponentMetadataRule {
 }
 ~~~
 
-Đây là **định nghĩa class Groovy** có thể đặt trong **build.gradle** (ở vị trí hợp lệ sau **plugins** nếu script có plugins DSL), hoặc tổ chức trong plugin code. **ComponentMetadataRule** yêu cầu implement phương thức **execute(ComponentMetadataContext)**. Từ context truy cập **details** để điều chỉnh metadata.
+This is a **Groovy class definition** that can live in **build.gradle** (in a valid position after **plugins** if the script uses the plugins DSL), or be organized in plugin code. **ComponentMetadataRule** requires implementing **execute(ComponentMetadataContext)**. From context, access **details** to adjust metadata.
 
-Đăng ký class:
+Register the class:
 
 ~~~groovy
 dependencies {
@@ -185,22 +185,22 @@ dependencies {
 }
 ~~~
 
-**@CacheableRule** là **org.gradle.api.artifacts.CacheableRule**, không phải **@CacheableTask**. Nó thông báo rule đủ điều kiện để Gradle cache **kết quả biến đổi metadata**, không phải cache đầu ra một task JavaCompile.
+**@CacheableRule** is **org.gradle.api.artifacts.CacheableRule**, not **@CacheableTask**. It tells Gradle the rule is eligible to cache **metadata transformation results**, not to cache outputs of a JavaCompile task.
 
-### 3.3. withModule và all
+### 3.3. withModule vs. all
 
-| API | Phạm vi | Nên dùng |
+| API | Scope | When to Use |
 | --- | --- | --- |
-| **withModule('group:name', RuleClass)** | Một module group/name, các versions phù hợp | Mặc định khi biết publication nào sai |
-| **withModule('group:name') { ... }** | Một module, inline action | Khảo sát hoặc workaround nhỏ |
-| **all(RuleClass)** | Nhiều modules được resolution xét | Chỉ khi policy thực sự phổ quát |
-| **all { ... }** | Rule inline chung | Cân nhắc hiệu suất và phạm vi |
+| **withModule('group:name', RuleClass)** | One group/name module, matching versions | Default when you know which publication is broken |
+| **withModule('group:name') { ... }** | One module, inline action | Exploration or tiny workarounds |
+| **all(RuleClass)** | Many modules evaluated during resolution | Only when a policy is truly universal |
+| **all { ... }** | General inline rule | Consider performance and scope carefully |
 
-Thông thường **withModule** an toàn hơn **all** vì metadata sai thường thuộc một module hoặc dải version nhỏ. Nếu đăng ký class cho toàn bộ modules, cần kiểm tra **context.details.id.group**, **name**, **version** cẩn thận và không làm biến đổi những publication lành mạnh.
+Usually **withModule** is safer than **all** because broken metadata typically belongs to one module or a narrow version range. If registering a class for all modules, check **context.details.id.group**, **name**, and **version** carefully so you do not alter healthy publications.
 
-## 4. API quan trọng trong metadata rule
+## 4. Key APIs in a Metadata Rule
 
-**context.details** là **ComponentMetadataDetails**. Những điểm truy cập thường gặp:
+**context.details** is a **ComponentMetadataDetails**. Common entry points:
 
 ~~~groovy
 void execute(ComponentMetadataContext context) {
@@ -211,36 +211,36 @@ void execute(ComponentMetadataContext context) {
     def version = details.id.version
 
     details.withVariant('runtime') {
-        // Đổi thông tin của một variant cụ thể
+        // Modify information of a specific variant
     }
 }
 ~~~
 
-**id.group/name/version** là thông tin nhận dạng của component đang được xử lý. Không nên cố sửa group/name/version tùy ý để “chuyển” module sang module khác; muốn thay dependency selector hãy xem **dependency substitution** hoặc sửa declaration.
+**id.group/name/version** identifies the component currently being processed. Do not arbitrarily try to mutate group/name/version to “switch” one module to another; to replace a dependency selector, look at **dependency substitution** or edit the declaration.
 
-| API | Tác dụng | Lưu ý |
+| API | Effect | Note |
 | --- | --- | --- |
-| **withVariant(name) { ... }** | Chỉnh một variant cụ thể | Chỉ hiệu quả nếu variant tồn tại |
-| **allVariants { ... }** | Chỉnh mọi variant hiện có | Có thể ảnh hưởng cả compile/runtime và variant khác |
-| **addVariant(name, base) { ... }** | Tạo variant từ một variant/configuration hiện có | Cần mô tả attributes, capabilities, files phù hợp |
-| **withDependencies { ... }** | Thêm/xóa/sửa dependency edges của variant | Dependency graph thay đổi |
-| **withDependencyConstraints { ... }** | Thêm/xóa/sửa constraints của variant | Constraint không tự thêm module |
-| **withCapabilities { ... }** | Thêm/bớt capability của variant | Có thể kích hoạt capability conflict |
-| **attributes { ... }** | Sửa đặc tính chọn variant | Dùng attribute type đúng |
-| **withFiles { ... }** | Mô tả artifact files của variant | Không tự tạo file trên repository |
-| **belongsTo(...)** | Liên kết component với platform, thường virtual platform | Dùng cho alignment khi metadata thiếu |
-| **status/statusScheme** | Điều chỉnh trạng thái version | Ảnh hưởng lựa chọn latest/status |
-| **changing** | Điều chỉnh tính chất module thay đổi theo thời gian | Ảnh hưởng chính sách cache |
+| **withVariant(name) { ... }** | Edits a specific variant | Only takes effect if the variant exists |
+| **allVariants { ... }** | Edits all existing variants | Can affect compile, runtime, and other variants alike |
+| **addVariant(name, base) { ... }** | Creates a variant based on an existing variant/configuration | Must configure appropriate attributes, capabilities, and files |
+| **withDependencies { ... }** | Adds/removes/edits dependency edges of a variant | Changes the dependency graph |
+| **withDependencyConstraints { ... }** | Adds/removes/edits constraints of a variant | Constraints do not add modules by themselves |
+| **withCapabilities { ... }** | Adds/removes capabilities of a variant | Can trigger capability conflicts |
+| **attributes { ... }** | Edits variant selection attributes | Use the right attribute types |
+| **withFiles { ... }** | Describes artifact files of a variant | Does not create missing files in the repository |
+| **belongsTo(...)** | Associates component with a platform, typically a virtual platform | Used for alignment when metadata lacks it |
+| **status/statusScheme** | Adjusts version maturity status | Affects latest/status selection |
+| **changing** | Adjusts whether module content can change over time | Affects caching policy |
 
-Phân biệt **metadata rule** với **resolutionStrategy.eachDependency**: cái đầu làm giàu/sửa mô tả module được tải, cái sau can thiệp vào cách chọn dependency từ yêu cầu. Sửa POM sai thường hợp với **metadata rule**, còn thay module yêu cầu theo policy build có thể hợp với constraint/substitution/rule khác.
+Distinguish a **metadata rule** from **resolutionStrategy.eachDependency**: the former enriches/fixes the description of a downloaded module, whereas the latter intercepts dependency selection from requests. Fixing a broken POM fits a **metadata rule**, while swapping requested modules by build policy fits constraints/substitution/other rules.
 
-## 5. Lab chạy được: POM thiếu dependency runtime
+## 5. Runnable Lab: POM Missing a Runtime Dependency
 
-Mục tiêu: chứng minh thật rằng khi POM **legacy-client:1.0** bỏ sót **helper:1.0**, ứng dụng có thể **NoClassDefFoundError**, còn metadata rule đúng sẽ thêm helper vào **runtimeClasspath**.
+Goal: prove in practice that when the **legacy-client:1.0** POM omits **helper:1.0**, the application hits **NoClassDefFoundError**, and the right metadata rule adds helper to **runtimeClasspath**.
 
-Lab này sử dụng **Java 17+** và một **Maven repository trên ổ đĩa**. Không cần tải dependencies từ Maven Central. Bạn cần Gradle Wrapper hợp lệ và JDK 17; việc tải distribution/toolchain khi môi trường chưa chuẩn bị vẫn là vấn đề riêng.
+This lab uses **Java 17+** and an **on-disk Maven repository**. No dependencies need downloading from Maven Central. You need a valid Gradle Wrapper and JDK 17; downloading distributions/toolchains if your environment is unconfigured remains a separate prerequisite.
 
-### 5.1. Cây dự án
+### 5.1. Project Tree
 
 ~~~text
 component-metadata-lab/
@@ -253,17 +253,17 @@ component-metadata-lab/
 │   ├── gradle-wrapper.jar
 │   └── gradle-wrapper.properties
 ├── src/main/java/demo/App.java
-└── lab-repo/                          # tạo bởi FixtureGenerator
+└── lab-repo/                          # generated by FixtureGenerator
     └── demo/
         ├── helper/1.0/
         │   ├── helper-1.0.pom
         │   └── helper-1.0.jar
         └── legacy-client/1.0/
-            ├── legacy-client-1.0.pom  # cố tình thiếu dependency
+            ├── legacy-client-1.0.pom  # intentionally missing dependency
             └── legacy-client-1.0.jar
 ~~~
 
-**gradlew** và thư mục **gradle/wrapper** phải lấy từ project đã setup Wrapper hoặc được Gradle tạo, không tự tạo JAR Wrapper bằng tay.
+**gradlew** and the **gradle/wrapper** directory must come from a project with the Wrapper set up or be generated by Gradle—do not craft the Wrapper JAR manually.
 
 ### 5.2. settings.gradle
 
@@ -271,9 +271,9 @@ component-metadata-lab/
 rootProject.name = 'component-metadata-lab'
 ~~~
 
-### 5.3. Chương trình Java tạo hai artifact Maven cục bộ
+### 5.3. Java Program Generating Two Local Maven Artifacts
 
-Tạo file **FixtureGenerator.java** tại root. Chương trình dùng **JavaCompiler** thuộc JDK để biên dịch class, **JarOutputStream** để đóng gói và **Files.writeString** để tạo hai POM. POM của legacy-client cố tình không có phần **dependencies**.
+Create **FixtureGenerator.java** at the root. The program uses the JDK's **JavaCompiler** to compile classes, **JarOutputStream** to package JARs, and **Files.writeString** to write two POMs. The legacy-client POM intentionally omits the **dependencies** section.
 
 ~~~java
 import java.io.IOException;
@@ -396,32 +396,32 @@ public final class FixtureGenerator {
 }
 ~~~
 
-**Kiểm tra logic của generator:**
+**Verify generator logic:**
 
-- Compile Helper trước nên **Helper.class** tồn tại.
-- Compile LegacyClient với classpath là helperClasses nên lời gọi **Helper.value()** hợp lệ.
-- JAR **legacy-client** chỉ chứa **LegacyClient.class**, **không có Helper.class** bên trong.
-- POM legacy-client vẫn chỉ có groupId/artifactId/version/packaging. Nó **cố tình không khai báo dependency helper**, chính là lỗi metadata ta muốn sửa.
-- Source Java dùng **text block** và **String.formatted(...)**, hợp lệ với Java 17.
+- Helper is compiled first so **Helper.class** exists.
+- LegacyClient is compiled with helperClasses on its classpath so calling **Helper.value()** is valid.
+- The **legacy-client** JAR contains only **LegacyClient.class**, with **no Helper.class** inside.
+- The legacy-client POM still has only groupId/artifactId/version/packaging. It **intentionally omits the helper dependency**, which is the exact metadata bug we want to fix.
+- Java source uses **text blocks** and **String.formatted(...)**, valid in Java 17.
 
-Chạy ở root:
+Run at root:
 
 ~~~bash
 javac FixtureGenerator.java
 java FixtureGenerator
 ~~~
 
-Dòng stdout khi thành công:
+Stdout on success:
 
 ~~~text
 Created two Maven fixtures.
 ~~~
 
-Hãy kiểm tra **lab-repo/demo/helper/1.0** và **lab-repo/demo/legacy-client/1.0** trước khi chạy Gradle. Không thay đổi POM trong nửa đầu bài, vì cần quan sát hành vi khi metadata sai.
+Check **lab-repo/demo/helper/1.0** and **lab-repo/demo/legacy-client/1.0** before running Gradle. Do not edit the POM during the first half of the lesson, since we need to observe the failure when metadata is wrong.
 
-### 5.4. App.java gọi LegacyClient
+### 5.4. App.java Calls LegacyClient
 
-Tạo **src/main/java/demo/App.java**:
+Create **src/main/java/demo/App.java**:
 
 ~~~java
 package demo;
@@ -433,9 +433,9 @@ public final class App {
 }
 ~~~
 
-App tham chiếu **LegacyClient** từ dependency trực tiếp. **LegacyClient.message()** có signature trả **String**; lúc chạy phương thức mới thực hiện code truy cập Helper.
+App references **LegacyClient** from its direct dependency. **LegacyClient.message()** has a signature returning **String**; only at runtime does the method execute code accessing Helper.
 
-### 5.5. build.gradle trước khi sửa metadata
+### 5.5. build.gradle Before Fixing Metadata
 
 ~~~groovy
 plugins {
@@ -464,9 +464,9 @@ java {
 }
 ~~~
 
-Gradle chỉ biết dependency **demo:legacy-client:1.0** vì POM không nói rằng module này cần **demo:helper:1.0**.
+Gradle knows only about **demo:legacy-client:1.0** because the POM does not state that this module needs **demo:helper:1.0**.
 
-Lệnh Linux/macOS:
+Linux/macOS commands:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -480,19 +480,19 @@ Windows PowerShell:
 .\gradlew.bat run
 ~~~
 
-Trong report dependencies, graph thường chỉ có **legacy-client:1.0** ở phần external modules. Ở runtime, phần lỗi chính dự kiến:
+In the dependencies report, the graph will normally list only **legacy-client:1.0** among external modules. At runtime, the expected core error is:
 
 ~~~text
 Exception in thread "main" java.lang.NoClassDefFoundError: demo/Helper
 ~~~
 
-Gradle có thể báo thêm **Execution failed for task ':run'**, exit code và stack trace. Vì thế đoạn trên là **dòng lỗi cốt lõi**, không phải transcript đầy đủ cho mọi hệ điều hành/Gradle version.
+Gradle may also report **Execution failed for task ':run'**, an exit code, and a stack trace. Thus the line above is the **core error line**, not a complete transcript across every OS/Gradle version.
 
-**Tại sao App có thể biên dịch?** App chỉ gọi method **LegacyClient.message()** có signature trả String; compile không yêu cầu class **Helper** được đặt trực tiếp trên compile classpath của App. Nhưng khi code của LegacyClient chạy và nạp Helper, helper JAR thiếu gây **NoClassDefFoundError**.
+**Why did App compile?** App only calls **LegacyClient.message()**, whose signature returns String; compilation does not require **Helper** to be directly on App's compile classpath. Yet when LegacyClient's code executes and loads Helper, the missing helper JAR causes **NoClassDefFoundError**.
 
-### 5.6. build.gradle sau khi bổ sung ComponentMetadataRule
+### 5.6. build.gradle After Adding ComponentMetadataRule
 
-**Thay toàn bộ build.gradle ở mục 5.5** bằng nội dung sau. Không cần chỉnh file JAR hoặc POM trong **lab-repo**.
+**Replace all of build.gradle from Section 5.5** with the following content. No JAR or POM inside **lab-repo** needs editing.
 
 ~~~groovy
 import org.gradle.api.artifacts.CacheableRule
@@ -542,17 +542,17 @@ java {
 }
 ~~~
 
-Ý nghĩa từng phần:
+Meaning of each part:
 
-1. **FixLegacyClientRuntime** là một lớp rule, không phải một task, không có method **@TaskAction**.
-2. **execute** chỉ xử lý version **1.0**; những versions khác của cùng module không bị thêm dependency giả.
-3. **withVariant('runtime')** chọn variant runtime được Gradle suy diễn từ Maven POM.
-4. **withDependencies { add(...) }** chèn dependency **demo:helper:1.0** vào metadata của variant ấy.
-5. **components.withModule('demo:legacy-client', FixLegacyClientRuntime)** đăng ký rule trước khi runtimeClasspath resolve.
-6. **@CacheableRule** cho phép Gradle cache kết quả rule nếu đáp ứng các yêu cầu về sự cô lập/đầu vào.
-7. **implementation 'demo:legacy-client:1.0'** vẫn là dependency của App; rule chỉ sửa metadata module đó.
+1. **FixLegacyClientRuntime** is a rule class, not a task, and has no **@TaskAction** method.
+2. **execute** only handles version **1.0**; other versions of the same module do not receive a spurious dependency.
+3. **withVariant('runtime')** selects the runtime variant derived by Gradle from the Maven POM.
+4. **withDependencies { add(...) }** inserts **demo:helper:1.0** into that variant's metadata.
+5. **components.withModule('demo:legacy-client', FixLegacyClientRuntime)** registers the rule before runtimeClasspath resolves.
+6. **@CacheableRule** allows Gradle to cache rule outputs when isolation/input rules are met.
+7. **implementation 'demo:legacy-client:1.0'** remains App's dependency; the rule only patches that module's metadata.
 
-### 5.7. Chạy lại và xác minh
+### 5.7. Re-Run and Verify
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -568,7 +568,7 @@ PowerShell:
 .\gradlew.bat run
 ~~~
 
-Graph có ý nghĩa:
+Logical graph:
 
 ~~~text
 runtimeClasspath
@@ -576,39 +576,39 @@ runtimeClasspath
      \--- demo:helper:1.0
 ~~~
 
-Phần stdout do App in:
+Stdout printed by App:
 
 ~~~text
 Client: helper ready
 ~~~
 
-Đây là kết quả mong đợi khi hai fixtures được tạo đúng bằng generator, Gradle đọc đúng local repo và không có rule khác can thiệp. Trạng thái task/log của Gradle có thể khác, nhưng **helper đã được đưa vào runtimeClasspath** là tín hiệu quan trọng nhất.
+This is the expected result when both fixtures are generated properly by the generator, Gradle reads the local repo cleanly, and no other rules interfere. Gradle's task/status logs may differ, yet **helper appearing on runtimeClasspath** is the primary signal.
 
-### 5.8. Vì sao chỉ sửa runtime variant?
+### 5.8. Why Patch Only the Runtime Variant?
 
-Lỗi trong lab là **thiếu helper lúc thực thi**. App không gọi trực tiếp Helper nên compileClasspath không nhất thiết cần nó. Với module công bố qua Maven POM, Gradle suy diễn compile/runtime variants. Vì thế chỉ sửa **runtime** diễn đạt đúng nhu cầu.
+The bug in the lab is **missing helper at execution time**. App does not call Helper directly, so compileClasspath does not necessarily need it. For modules published via Maven POM, Gradle derives compile/runtime variants. Therefore patching only **runtime** expresses the exact requirement.
 
-Nếu API public của **LegacyClient** có method:
+If **LegacyClient**'s public API exposed a method:
 
 ~~~java
 public static Helper createHelper() { ... }
 ~~~
 
-thì App muốn biên dịch dựa vào chữ ký **Helper** cũng phải có Helper trên **compileClasspath**. Khi đó cần kiểm tra metadata và sửa những variants phù hợp, có thể dùng **allVariants** hoặc **withVariant('compile')** cùng **withVariant('runtime')** cho POM metadata. **Không tự động add helper vào mọi variant nếu đó chỉ là runtime-only dependency.**
+then App compiling against the **Helper** signature would also need Helper on **compileClasspath**. In that case, inspect the metadata and patch the appropriate variants—potentially using **allVariants** or both **withVariant('compile')** and **withVariant('runtime')** for POM metadata. **Do not automatically add helper to every variant if it is strictly a runtime-only dependency.**
 
-### 5.9. Cách nhận diện rule đã sửa metadata chứ không “giấu lỗi”
+### 5.9. How to Confirm the Rule Fixed Metadata Rather Than “Hiding the Error”
 
-- **POM trên ổ đĩa không đổi**: legacy-client POM vẫn không có dependencies.
-- **Gradle graph đổi**: runtimeClasspath có helper khi rule được đăng ký.
-- **Chương trình chạy được**: class được đặt đúng vào runtime classpath.
-- **Rule có scope giới hạn**: chỉ module **demo:legacy-client** và version **1.0**.
-- **Không thêm direct helper dependency vào App**: App chỉ phụ thuộc client; vì vậy lab minh họa đúng giá trị của metadata rule.
+- **POM on disk is unchanged**: legacy-client's POM still has no dependencies.
+- **Gradle graph changed**: runtimeClasspath includes helper once the rule is registered.
+- **Program runs**: the class is placed properly onto the runtime classpath.
+- **Rule has narrow scope**: only module **demo:legacy-client** and version **1.0**.
+- **No direct helper dependency added to App**: App depends only on client; thus the lab demonstrates the real value of metadata rules.
 
-## 6. Sửa dependencies thiếu, thừa và sai version
+## 6. Fixing Missing, Extra, and Wrong-Version Dependencies
 
-### 6.1. Thêm dependency bị bỏ sót
+### 6.1. Adding an Omitted Dependency
 
-Đây là công thức từ lab:
+Here is the recipe from the lab:
 
 ~~~groovy
 context.details.withVariant('runtime') {
@@ -618,11 +618,11 @@ context.details.withVariant('runtime') {
 }
 ~~~
 
-**add('group:name:version')** sửa metadata của **variant cụ thể**. Trong đời thực, cần xác minh tọa độ và version helper từ upstream release notes, mã nguồn hoặc publication chuẩn. Một dependency thêm sai có thể tạo conflict hoặc kéo mã không tin cậy vào graph.
+**add('group:name:version')** edits the metadata of a **specific variant**. In real life, verify the helper coordinates and version from upstream release notes, source code, or official publications. Adding the wrong dependency can introduce conflicts or pull untrusted code into the graph.
 
-### 6.2. Xóa dependency thừa do POM lỗi
+### 6.2. Removing an Unneeded Dependency from a Broken POM
 
-Ví dụ module **org.example:parser:1.4** có metadata khai báo **org.example:old-xml:1.0** dù chức năng đó đã bị loại. Rule minh họa:
+Suppose module **org.example:parser:1.4** has metadata declaring **org.example:old-xml:1.0** even though that feature was removed. Illustrative rule:
 
 ~~~groovy
 import org.gradle.api.artifacts.CacheableRule
@@ -646,7 +646,7 @@ abstract class RemoveStaleDependency implements ComponentMetadataRule {
 }
 ~~~
 
-Đăng ký:
+Registration:
 
 ~~~groovy
 dependencies {
@@ -657,13 +657,13 @@ dependencies {
 }
 ~~~
 
-Đây là đoạn **minh họa rule**; tọa độ giả định, không phải bản vá cho một artifact có thật.
+This is a **rule illustration**; coordinates are hypothetical and not a patch for any real artifact.
 
-**removeAll** làm thay đổi metadata dependencies của tất cả variants mà rule đi qua. Đừng xóa vì “POM nhìn dài” hoặc vì dependency có CVE mà chưa biết liệu thư viện có cần nó không. Cần kiểm chứng cả compile/runtime/tests.
+**removeAll** alters dependency metadata across all variants visited by the rule. Do not remove a dependency just because “the POM looks long” or because a dependency has a CVE without verifying whether the library actually needs it. Verify across compile, runtime, and tests.
 
-### 6.3. Thay dependency sai tọa độ
+### 6.3. Replacing a Dependency with Wrong Coordinates
 
-Nếu POM thực sự phụ thuộc module cũ nhưng phải dùng module mới, có thể loại edge sai và thêm edge đúng:
+If a POM actually depends on an old module yet must use a new one, you can remove the wrong edge and add the right one:
 
 ~~~groovy
 context.details.withVariant('runtime') {
@@ -675,11 +675,11 @@ context.details.withVariant('runtime') {
 }
 ~~~
 
-Đây là **đoạn code nằm trong execute(context)**, không phải một build.gradle độc lập. Chỉ dùng khi đã xác minh **new-adapter** thay thế tương thích cho **old-adapter**. Nếu thư viện thực sự nhúng tên class của old-adapter, thay module theo suy đoán có thể gây lỗi runtime.
+This is a **snippet inside execute(context)**, not a standalone build.gradle. Only use this after verifying that **new-adapter** is a compatible replacement for **old-adapter**. If the library genuinely embeds class names from old-adapter, swapping modules by guesswork can trigger runtime errors.
 
-### 6.4. Sửa version yêu cầu sai nhưng giữ dependency edge
+### 6.4. Fixing a Wrong Requested Version While Keeping the Edge
 
-API dependency metadata cho phép thay **version constraint** mà không phải xóa rồi thêm edge. Ví dụ code trong **withDependencies**:
+The dependency metadata API lets you modify a **version constraint** without removing and re-adding the edge. Example inside **withDependencies**:
 
 ~~~groovy
 context.details.withVariant('runtime') {
@@ -697,11 +697,11 @@ context.details.withVariant('runtime') {
 }
 ~~~
 
-**require('2.1')** là yêu cầu version có thể bị nâng trong conflict resolution, **không phải pin tuyệt đối**. Nếu publication thật sự chỉ tương thích 2.1 và không chấp nhận 3.x, xem **strictly(...)** hoặc version range với test tương thích, không mặc định require chặn version cao hơn.
+**require('2.1')** is a version requirement that can still be upgraded during conflict resolution—**not an absolute pin**. If the publication is truly only compatible with 2.1 and rejects 3.x, consider **strictly(...)** or a version range with compatibility testing, rather than assuming require blocks higher versions.
 
-### 6.5. Thêm dependency constraint thay vì dependency bắt buộc
+### 6.5. Adding a Dependency Constraint Instead of a Mandatory Dependency
 
-Trong một variant, bạn có thể dùng **withDependencyConstraints**:
+Inside a variant, you can use **withDependencyConstraints**:
 
 ~~~groovy
 context.details.withVariant('runtime') {
@@ -711,27 +711,27 @@ context.details.withVariant('runtime') {
 }
 ~~~
 
-Dependency constraint **không tự đưa transport vào graph**. Nó chỉ góp phần điều chỉnh version **nếu transport đã có trong graph** thông qua một dependency edge. Nếu module thực sự cần transport JAR để chạy, phải thêm nó bằng **withDependencies**, không chỉ bằng constraint.
+A dependency constraint **does not pull transport into the graph by itself**. It only helps adjust the version **if transport is already in the graph** via a dependency edge. If the module truly needs the transport JAR to run, add it via **withDependencies**, not just a constraint.
 
-### 6.6. Lựa chọn allVariants hay withVariant
+### 6.6. Choosing Between allVariants and withVariant
 
-| Triệu chứng | Vị trí nên cân nhắc |
+| Symptom | Where to Target |
 | --- | --- |
-| Thiếu JAR chỉ khi ứng dụng chạy | **withVariant('runtime')** cho POM-derived runtime |
-| API public tham chiếu class từ dependency thiếu | **compile** và **runtime** nếu metadata nguồn/usage yêu cầu |
-| POM kéo dependency sai trong mọi cấu hình | **allVariants**, nếu đã chứng minh |
-| Module xuất bản Gradle Module Metadata | Chọn đúng **apiElements**, **runtimeElements** hoặc tên variant thực |
-| Library có custom feature variant | Rule phải tôn trọng feature-specific dependencies, không áp tràn |
+| Missing JAR only when running the app | **withVariant('runtime')** for POM-derived runtime |
+| Public API references a class from a missing dependency | **compile** and **runtime** if source/usage metadata requires it |
+| POM pulls a wrong dependency in every context | **allVariants**, once verified |
+| Module publishes Gradle Module Metadata | Pick exact **apiElements**, **runtimeElements**, or real variant name |
+| Library has custom feature variants | Rule must respect feature-specific dependencies without over-applying |
 
-**allVariants không phải nút “sửa mọi thứ”**. Với artifact có nhiều feature variants, xóa hoặc thêm dependencies toàn cục có thể đưa dependency không cần thiết vào feature khác hoặc phá mô hình variants của producer.
+**allVariants is not a “fix everything” button.** For artifacts with multiple feature variants, adding or removing dependencies globally can inject unwanted dependencies into other features or break the producer's variant model.
 
-## 7. Thêm capability để nhận diện hai implementation xung đột
+## 7. Adding Capabilities to Detect Conflicting Implementations
 
-Một metadata lỗi khác: hai JAR độc lập cung cấp **cùng một chức năng**, nhưng không khai báo capability chung. Ví dụ hai logging adapters, cả hai đều có thể được đưa vào graph gây lỗi chọn implementation.
+Another metadata bug: two independent JARs provide the **same functionality**, yet neither declares a shared capability. For instance, two logging adapters could both end up in the graph, causing ambiguity in choosing an implementation.
 
-Gradle hỗ trợ **capabilities** ở mức variant. Nếu hai modules có cùng capability, Gradle nhận diện **capability conflict** và có thể yêu cầu bạn chọn một implementation.
+Gradle supports **capabilities** at the variant level. If two modules share a capability, Gradle detects a **capability conflict** and can require you to pick one implementation.
 
-Ví dụ class rule:
+Rule class example:
 
 ~~~groovy
 import org.gradle.api.artifacts.CacheableRule
@@ -754,7 +754,7 @@ abstract class AddLoggingCapability implements ComponentMetadataRule {
 }
 ~~~
 
-Đăng ký cho hai module **giả định**:
+Register for two **hypothetical** modules:
 
 ~~~groovy
 dependencies {
@@ -765,24 +765,24 @@ dependencies {
 }
 ~~~
 
-Khi cùng xuất hiện trong graph và variants được chọn cùng cung cấp capability **org.example:logging-implementation**, Gradle có thể báo conflict thay vì âm thầm giữ hai implementations.
+When both appear in the graph and their selected variants both declare capability **org.example:logging-implementation**, Gradle can report a conflict instead of silently keeping two implementations.
 
-**Quan trọng:**
+**Important:**
 
-- Capability không phải dependency. **addCapability** không tự tải thư viện khác.
-- Một variant có thể cung cấp **nhiều capabilities**; rule thêm capability thứ hai, không mặc nhiên bỏ default capability.
-- Nếu có conflict, cần chọn implementation đúng bằng dependency design hoặc capability resolution strategy hợp lệ, không nghĩ “version cao nhất luôn tốt nhất”.
-- Chỉ tạo capability chung khi hai modules thật sự là **alternatives**; nếu chúng cần tồn tại đồng thời, gán cùng capability sẽ làm mô hình sai.
+- A capability is not a dependency. **addCapability** does not download another library by itself.
+- A variant can provide **multiple capabilities**; the rule adds a second capability without removing the default capability by default.
+- On conflict, pick the right implementation through dependency design or a valid capability resolution strategy—never assume “the highest version is always best.”
+- Only assign a shared capability when two modules are genuine **alternatives**; if both need to coexist, assigning the same capability makes the model wrong.
 
-## 8. Sửa attributes và thêm variants khi publication chưa đủ
+## 8. Fixing Attributes and Adding Variants When Publication Is Incomplete
 
-### 8.1. Vì sao attributes quan trọng?
+### 8.1. Why Attributes Matter
 
-Gradle có **variant-aware dependency resolution**. Một module có thể cung cấp API variant, runtime variant, artifact cho Java 8, Java 17, native OS/CPU khác nhau. Consumer có attributes của configuration, Gradle so khớp để chọn variant.
+Gradle uses **variant-aware dependency resolution**. A module can provide an API variant, a runtime variant, artifacts for Java 8, Java 17, or different native OS/CPUs. The consumer configuration carries attributes, and Gradle matches them to pick a variant.
 
-Nếu publication không mô tả đúng **TargetJvmVersion**, Gradle có thể coi artifact không tương thích hoặc chọn artifact sai, dù cùng tọa độ module.
+If a publication fails to describe **TargetJvmVersion** accurately, Gradle may deem an artifact incompatible or pick the wrong artifact, even for the same module coordinates.
 
-Ví dụ khái niệm chỉnh thuộc tính cho một POM-derived variant:
+Conceptual example setting an attribute on a POM-derived variant:
 
 ~~~groovy
 import org.gradle.api.attributes.java.TargetJvmVersion
@@ -794,11 +794,11 @@ context.details.withVariant('runtime') {
 }
 ~~~
 
-Đoạn này chỉ là **phần nội dung trong execute(context)**; bạn cần import đúng trong file rule. Nó nói runtime variant này nhắm tới JVM 17. **Không tự đặt 17** chỉ vì project consumer dùng JDK 17: phải dựa trên bytecode/requirements thật của artifact.
+This snippet is **only part of the body inside execute(context)**; you need the proper imports in the rule file. It states that this runtime variant targets JVM 17. **Do not arbitrarily set 17** just because the consumer project uses JDK 17: base it on the artifact's actual bytecode/requirements.
 
-### 8.2. addVariant tạo variant bổ sung
+### 8.2. addVariant Creates Additional Variants
 
-Một thư viện có thể publish JAR chính và JAR với classifier **jdk17**, nhưng POM không biểu đạt sự khác nhau như các variants. Bạn có thể dựa trên variant gốc để mô hình hóa JAR chuyên biệt:
+A library might publish a main JAR and a JAR with classifier **jdk17**, yet a POM cannot express that distinction as separate variants. You can build on an existing variant to model the specialized JAR:
 
 ~~~groovy
 import org.gradle.api.attributes.java.TargetJvmVersion
@@ -814,37 +814,37 @@ context.details.addVariant('jdk17Runtime', 'runtime') {
 }
 ~~~
 
-Đây là **mẫu minh họa không độc lập**: nó cần module thực sự publish artifact **legacy-client-1.0-jdk17.jar** và một rule class/registration phù hợp. Đối với variant mới, tài liệu API yêu cầu **cấu hình artifact files tường minh**; đừng chỉ sao chép tên variant rồi kỳ vọng Gradle tự tìm đúng classifier JAR.
+This is a **non-standalone illustrative snippet**: it requires the module to actually publish **legacy-client-1.0-jdk17.jar** and a proper rule class/registration. For new variants, the API documentation requires **configuring artifact files explicitly**; do not just copy a variant name and expect Gradle to guess the classifier JAR automatically.
 
-Nếu file được publish tại đường dẫn tương đối đặc biệt so với POM, **withFiles { addFile(name, uri) }** cho phép trỏ tới đường dẫn thích hợp. Hãy kiểm tra đường dẫn thực và version, vì metadata rule **không tạo file chưa tồn tại**.
+If the file is published at a special relative path compared to the POM, **withFiles { addFile(name, uri) }** lets you point to the appropriate path. Verify real paths and versions, because metadata rules **cannot create files that do not exist**.
 
-### 8.3. Giới hạn của addVariant
+### 8.3. Limitations of addVariant
 
-- Variant phải có **attributes/capabilities/dependencies/files** nhất quán với thứ nó đại diện.
-- Consumer chỉ chọn variant đúng nếu **attributes matching** có đủ thông tin.
-- Với **Gradle Module Metadata**, tên variants là những tên xuất bản thực; với POM, thường bắt đầu từ các variants dẫn xuất.
-- Với Ivy, base là **Ivy configuration**, không nhất thiết có attributes như một Gradle variant.
-- Rule cần xác định Java target và classifier thực tế; việc đoán từ tên JAR có thể sai.
-- Nếu module đã publish .module đầy đủ, chỉ thêm variant khi có lỗi thực sự, tránh biến graph thành mô hình khó hiểu.
+- The variant must have **consistent attributes/capabilities/dependencies/files** for what it represents.
+- Consumers only pick the right variant if **attribute matching** has enough information.
+- With **Gradle Module Metadata**, variant names are the actual published names; with POMs, you usually derive from synthetic base variants.
+- With Ivy, the base is an **Ivy configuration**, which does not necessarily carry attributes like a Gradle variant.
+- The rule must determine the real Java target and classifier; guessing from JAR filenames can be wrong.
+- If a module already publishes a complete `.module` file, only add variants for real bugs so you do not turn the graph into a confusing model.
 
-### 8.4. Khi nào với POM nên tạo feature variant?
+### 8.4. When Should a POM Create a Feature Variant?
 
-Một dependency Maven optional thường biểu đạt “có tính năng phụ nếu consumer chọn”, nhưng POM không mô tả các **feature variants** theo cách Gradle variant-aware hỗ trợ. Thay vì luôn thêm optional dependency vào runtime chính, có thể mô hình hóa variant có **capability** riêng và dependency riêng để consumer chỉ chọn khi dùng tính năng đó.
+A Maven optional dependency often expresses “extra capability if the consumer chooses it,” yet POMs do not model **feature variants** the way Gradle variant-aware resolution supports. Instead of unconditionally adding an optional dependency to main runtime, you can model a variant with its own **capability** and dependencies so consumers only select it when using that feature.
 
-Đây là trường hợp nâng cao. Chỉ thực hiện khi xác định rõ:
-1. Artifact nào của feature thực sự tồn tại.
-2. Feature yêu cầu dependencies nào.
-3. Capability nào phải được consumer yêu cầu.
-4. Những variants gốc có được giữ nguyên không.
-5. Kiểm thử cả consumer chọn feature và consumer không chọn.
+This is an advanced case. Proceed only when you clearly know:
+1. Which artifact actually exists for the feature.
+2. Which dependencies the feature requires.
+3. Which capability the consumer must request.
+4. Whether original variants remain intact.
+5. Testing of both consumers that select the feature and consumers that do not.
 
-Không nên vô điều kiện chuyển mọi dependency Maven optional thành bắt buộc chỉ để “đủ graph”.
+Do not unconditionally convert every Maven optional dependency into a mandatory one just to “complete the graph.”
 
-## 9. belongsTo để alignment phiên bản khi metadata không có platform
+## 9. belongsTo for Version Alignment When Metadata Lacks a Platform
 
-Một nhóm modules như **org.example:core**, **org.example:transport**, **org.example:codec** có thể cần đồng bộ version. Nếu chúng không publish platform/BOM phù hợp, **ComponentMetadataDetails.belongsTo(...)** cho phép Gradle nhận diện cùng một **virtual platform**.
+A family of modules such as **org.example:core**, **org.example:transport**, and **org.example:codec** may need synchronized versions. If they do not publish a suitable platform/BOM, **ComponentMetadataDetails.belongsTo(...)** lets Gradle recognize a shared **virtual platform**.
 
-Ví dụ **mẫu rule minh họa**:
+**Illustrative rule snippet**:
 
 ~~~groovy
 @CacheableRule
@@ -856,23 +856,23 @@ abstract class ExampleAlignmentRule implements ComponentMetadataRule {
 }
 ~~~
 
-Khi áp rule phù hợp cho **các module thuộc cùng hệ sinh thái**, virtual platform giúp Gradle alignment version theo các semantics platform resolution.
+When applied appropriately to **modules in the same ecosystem**, a virtual platform helps Gradle align versions according to platform resolution semantics.
 
-**Không coi belongsTo là ép mọi module tồn tại ở tất cả versions**. Nếu core có 2.0 nhưng transport chỉ có 1.0, việc alignment có thể tạo lỗi thiếu version hoặc conflict. Nếu publisher có BOM/platform thật, cân nhắc dùng nó trước; virtual alignment rule là phương án bổ sung cho metadata thiếu.
+**Do not assume belongsTo forces every module to exist at every version.** If core has 2.0 while transport only has 1.0, alignment can cause missing-version errors or conflicts. If the publisher provides a real BOM/platform, prefer using it first; virtual alignment rules supplement missing metadata.
 
-## 10. status, statusScheme và changing: sửa thông tin của component
+## 10. status, statusScheme, and changing: Fixing Component Properties
 
-Không phải tất cả lỗi metadata đều là thiếu dependency edge. Component còn có **status** và trạng thái **changing**.
+Not every metadata issue is a missing dependency edge. Components also have a **status** and a **changing** flag.
 
-### 10.1. Status cho dynamic latest selectors
+### 10.1. Status for Dynamic Latest Selectors
 
-Các trạng thái mặc định thường xếp theo độ trưởng thành:
+Default statuses are ordered by maturity:
 
 ~~~text
 integration < milestone < release
 ~~~
 
-Nếu một module bị đánh dấu **release** trong khi thực tế còn là snapshot/integration, các yêu cầu kiểu **latest.release** có thể chọn nó sai. Rule có thể điều chỉnh:
+If a module was marked **release** while actually being a snapshot/integration build, requests like **latest.release** could pick it erroneously. A rule can adjust it:
 
 ~~~groovy
 if (context.details.id.version == '2.0-preview') {
@@ -880,7 +880,7 @@ if (context.details.id.version == '2.0-preview') {
 }
 ~~~
 
-Có thể dùng **statusScheme** khi producer dùng dải trạng thái riêng:
+You can use **statusScheme** when a producer uses a custom status progression:
 
 ~~~groovy
 context.details.statusScheme = [
@@ -888,13 +888,13 @@ context.details.statusScheme = [
 ]
 ~~~
 
-Đây là ví dụ đúng cú pháp Groovy cho list. Đừng tự thay status của những modules khác nhau chỉ theo thói quen; policy metadata phải phù hợp cách thư viện thực sự publish version. Nếu không yêu cầu dynamic/latest selection, sửa status có thể không giúp triệu chứng hiện tại.
+This is valid Groovy list syntax. Do not alter statuses of unrelated modules out of habit; metadata policy must match how the library actually publishes versions. If dynamic/latest selection is not used, changing status may not address your symptom.
 
-### 10.2. Changing module không đồng nghĩa dynamic version
+### 10.2. Changing Module Is Not Dynamic Version
 
-**changing** cho biết cùng tọa độ version có thể thay metadata/artifact theo thời gian. **Dynamic** như **1.+** có nghĩa Gradle phải chọn một version từ nhiều version ứng viên. Hai khái niệm khác nhau.
+**changing** indicates the same version coordinate can change metadata/artifacts over time. **Dynamic** like **1.+** means Gradle chooses one version from multiple candidate versions. These are two distinct concepts.
 
-Rule có thể đánh dấu một module đã biết bị republish cùng version:
+A rule can mark a module known to be republished under the same version:
 
 ~~~groovy
 if (context.details.id.version == '1.0-SNAPSHOT') {
@@ -902,23 +902,23 @@ if (context.details.id.version == '1.0-SNAPSHOT') {
 }
 ~~~
 
-Nhưng khi làm thế, cần hiểu **dependency cache TTL**, khả năng repository phục vụ bytes cũ và rủi ro không tái lập. Tránh coi việc republish cùng version là thiết kế phát hành production an toàn. Khi có thể, publish **immutable versions** mới.
+When doing so, understand **dependency cache TTL**, the chance of repositories serving stale bytes, and non-reproducibility risks. Avoid treating republishing under the same version as a safe production release workflow. Whenever possible, publish new **immutable versions**.
 
-### 10.3. Chỉnh metadata không thay version đã chọn bằng phép thần kỳ
+### 10.3. Fixing Metadata Does Not Magically Fix Incompatible Selected Versions
 
-Nếu graph có constraints xung đột hoặc module version không tồn tại, bạn cần kiểm tra **dependency resolution policy**. Metadata rule chỉ làm rõ hoặc thay metadata của **những components được xử lý**; không tự cung cấp artifact mới hay đảm bảo version mới phù hợp.
+If the graph has conflicting constraints or a module version does not exist, check your **dependency resolution policy**. Metadata rules only clarify or modify metadata of **processed components**; they do not supply missing artifacts or guarantee a newer version is compatible.
 
-## 11. Rules theo source format: POM, Ivy, Gradle Module Metadata
+## 11. Rules by Source Format: POM, Ivy, Gradle Module Metadata
 
-| Format | Đặc điểm | Khi sửa nên chú ý |
+| Format | Characteristics | What to Watch When Editing |
 | --- | --- | --- |
-| **Maven POM** | Compile/runtime dependencies và optional mang semantics Maven; Gradle suy diễn variants | Với POM thường dùng **withVariant('compile')**, **withVariant('runtime')** phù hợp |
-| **Ivy** | Configurations do publisher định nghĩa; metadata có branch, status | **withVariant(configName)** xử lý cấu hình Ivy; attributes/capabilities trên plain Ivy config có giới hạn |
-| **Gradle Module Metadata** | Variants, attributes, capabilities và constraints có thể đã đầy đủ | Chọn đúng variant name; tránh sửa quá rộng |
+| **Maven POM** | Compile/runtime dependencies and optional carry Maven semantics; Gradle derives variants | For POMs, commonly target **withVariant('compile')**, **withVariant('runtime')** |
+| **Ivy** | Configurations defined by publisher; metadata includes branch, status | **withVariant(configName)** targets Ivy configurations; attributes/capabilities on plain Ivy configs have limits |
+| **Gradle Module Metadata** | Variants, attributes, capabilities, and constraints may already be complete | Use exact variant names; avoid overly broad edits |
 
-### 11.1. Đọc descriptor riêng của Maven hoặc Ivy nếu cần
+### 11.1. Reading Maven or Ivy Descriptors When Needed
 
-Trong rule bạn có thể truy vấn descriptor nguồn:
+Inside a rule, you can inspect the source descriptor:
 
 ~~~groovy
 import org.gradle.api.artifacts.maven.PomModuleDescriptor
@@ -926,42 +926,42 @@ import org.gradle.api.artifacts.maven.PomModuleDescriptor
 void execute(ComponentMetadataContext context) {
     def pom = context.getDescriptor(PomModuleDescriptor)
     if (pom != null && pom.packaging == 'war') {
-        // Ở đây có thể áp chỉnh sửa phù hợp cho WAR metadata.
+        // Apply adjustments appropriate for WAR metadata here.
     }
 }
 ~~~
 
-**Đây là fragment minh họa**, không chạy độc lập nếu không có class rule. Cần biết rule có đang xử lý Maven POM thật hay không; **getDescriptor** có thể trả null khi metadata không thuộc format được yêu cầu.
+**This is an illustrative fragment**, not runnable standalone without a rule class. Check whether the rule is truly processing a Maven POM; **getDescriptor** can return null when metadata does not match the requested format.
 
-Ivy có **IvyModuleDescriptor**, chứa thông tin riêng như branch; không nên giả định những trường này tồn tại với .module hay POM. Với thành phần có Gradle Module Metadata, ưu tiên sử dụng variant metadata đúng nguồn.
+Ivy has **IvyModuleDescriptor**, containing fields like branch; do not assume those fields exist on `.module` or POM files. For components with Gradle Module Metadata, prefer working with the source variant metadata directly.
 
-### 11.2. Một artifact có thể có cả POM và .module
+### 11.2. An Artifact Can Have Both a POM and a .module
 
-Trên Maven repository, một module có thể publish cả **POM** và **Gradle Module Metadata**. Gradle có thể dùng .module khi metadata nguồn và repository policy cho phép. Khi đó rule viết cho **variant name 'runtime'** của POM-derived metadata có thể không tác động đúng **runtimeElements** từ .module.
+In a Maven repository, a module can publish both a **POM** and **Gradle Module Metadata**. Gradle uses `.module` when source metadata and repository policy permit. In that case, a rule targeting **variant name 'runtime'** from POM-derived metadata may fail to affect **runtimeElements** from `.module`.
 
-**Cách xác minh:** kiểm tra file metadata đã publish, báo cáo variants/attributes và resolution logs trước khi đặt **withVariant**. Nếu không chắc module dùng variant nào, không viết rule dựa vào suy đoán tên.
+**How to verify:** inspect published metadata files, variant/attribute reports, and resolution logs before calling **withVariant**. If unsure which variants a module uses, do not write rules based on guessed names.
 
-## 12. Tính cô lập, @CacheableRule và hiệu năng
+## 12. Isolation, @CacheableRule, and Performance
 
-### 12.1. Vì sao rule nên cacheable?
+### 12.1. Why Should Rules Be Cacheable?
 
-Metadata của một module có thể được truy vấn bởi nhiều configurations hoặc nhiều builds. Nếu rule đọc file môi trường, truy cập Project hay làm I/O tùy tiện, kết quả phụ thuộc trạng thái ngoài và khó cache/reproduce.
+A module's metadata may be queried by multiple configurations or builds. If a rule reads environment files, accesses Project, or performs arbitrary I/O, results depend on external state and are hard to cache/reproduce.
 
-**@CacheableRule** cho phép Gradle cache kết quả biến đổi metadata nếu rule tuân thủ isolation và đầu vào khai báo phù hợp. Đây là đặc tính của **component metadata rule**, không phải build cache của task action.
+**@CacheableRule** lets Gradle cache metadata transformation results provided the rule follows isolation rules and declares valid inputs. This is a property of **component metadata rules**, distinct from task action build caching.
 
-Ưu tiên:
+Prefer:
 
-- Rule là **class riêng** triển khai ComponentMetadataRule.
-- Đầu vào rule chỉ đến từ **context.details**, các tham số hợp lệ và Gradle-injected services được hỗ trợ.
-- Hàm execute được thiết kế **deterministic**: cùng metadata/parameters → cùng kết quả.
-- Không gọi network, không ghi file, không in thông báo như một cách tạo output.
-- Chỉ tác động tới module/version/variant cần thiết.
-- Dùng **withModule** thay cho **all** trừ khi policy phổ quát thật.
-- Version/GAV vá lỗi được lưu rõ cùng lý do và kiểm thử.
+- Rules as **dedicated classes** implementing ComponentMetadataRule.
+- Rule inputs coming strictly from **context.details**, valid parameters, and supported Gradle-injected services.
+- A **deterministic** execute method: same metadata/parameters → same output.
+- No network calls, file writes, or printing messages as an output mechanism.
+- Targeting only the necessary modules/versions/variants.
+- Using **withModule** instead of **all** unless truly universal.
+- Documenting patched versions/GAVs along with rationale and tests.
 
-### 12.2. Tham số hóa rule
+### 12.2. Parameterizing Rules
 
-Một class rule có thể nhận cấu hình, chẳng hạn target JVM version, thông qua **constructor @Inject** và **params(...)** khi đăng ký:
+A rule class can accept configuration, such as a target JVM version, via an **@Inject constructor** and **params(...)** at registration:
 
 ~~~groovy
 import javax.inject.Inject
@@ -989,7 +989,7 @@ abstract class TargetJvmRule implements ComponentMetadataRule {
 }
 ~~~
 
-Đăng ký:
+Registration:
 
 ~~~groovy
 dependencies {
@@ -1001,30 +1001,30 @@ dependencies {
 }
 ~~~
 
-Đây là **ví dụ cấu trúc rule và tham số**, chỉ có ý nghĩa khi module thật mang JVM target 17 và tên variant phù hợp. Gradle yêu cầu các tham số được cô lập, là Serializable hoặc những kiểu Gradle hỗ trợ. Không truyền object Project, open file handle hay service tùy ý vào constructor.
+This is an **example of rule structure and parameters**, meaningful only when the module truly targets JVM 17 and has the matching variant name. Gradle requires parameters to be isolated, Serializable, or Gradle-supported types. Never pass a Project object, open file handle, or arbitrary service into the constructor.
 
-### 12.3. Không đọc Project trong execute
+### 12.3. Do Not Read Project Inside execute
 
-**Ví dụ xấu (không nên dùng):**
+**Bad example (do not use):**
 
 ~~~groovy
 void execute(ComponentMetadataContext context) {
     def selected = project.findProperty('requiredHelperVersion')
-    // Project không phải đầu vào hợp lệ tự do cho rule cô lập.
+    // Project is not a valid free-form input for an isolated rule.
 }
 ~~~
 
-Đừng dựa vào **project** trong rule như trong task configuration closure. Nếu cần khác biệt giữa hai environments, hãy truyền **tham số được khai báo rõ** và đảm bảo code tuân thủ cacheability/isolation; nếu không cần metadata được vá khác nhau, giữ rule không tham số sẽ dễ tái lập hơn.
+Do not rely on **project** inside a rule as you would in a task configuration closure. If you need behavior to differ across environments, pass **explicitly declared parameters** and preserve cacheability/isolation; if metadata patches do not vary, keeping rules parameterless is more reproducible.
 
-### 12.4. Rule có thể được cache, đừng dựa vào số lần gọi
+### 12.4. Rules Can Be Cached—Do Not Rely on Call Counts
 
-Một số cách debug bằng **println** trong execute khiến bạn tưởng rule “không chạy” khi lần sau không thấy log. Gradle có thể dùng kết quả rule đã cache. Hãy đánh giá **graph cuối cùng** qua dependencies/dependencyInsight và integration test, không coi số lần chạy execute là bằng chứng duy nhất.
+Debugging with **println** inside execute can trick you into thinking the rule “did not run” when subsequent runs emit no log. Gradle may reuse cached rule outputs. Evaluate the **final graph** via dependencies/dependencyInsight and integration tests rather than treating execution count as the only proof.
 
-## 13. Scope trong multi-project build
+## 13. Scope in Multi-Project Builds
 
-### 13.1. Đăng ký ở project tiêu thụ
+### 13.1. Registering in the Consuming Project
 
-Khi viết:
+When you write:
 
 ~~~groovy
 dependencies {
@@ -1034,62 +1034,62 @@ dependencies {
 }
 ~~~
 
-rule có hiệu lực trong **phạm vi dependency management của project nơi nó được đăng ký**. Với multi-project, một module con khác không nhất thiết tự nhận rule này nếu không có convention/central registration phù hợp.
+the rule takes effect within the **dependency management scope of the project where it was registered**. In multi-project builds, another subproject does not automatically inherit this rule without a shared convention or central registration.
 
-### 13.2. Chia sẻ qua convention plugin
+### 13.2. Sharing via a Convention Plugin
 
-Khi nhiều subprojects đều dùng cùng legacy dependency:
+When multiple subprojects consume the same legacy dependency:
 
-1. Đưa class rule vào **build-logic** hoặc **buildSrc** với package rõ.
-2. Đưa registration vào một **convention plugin**.
-3. Áp dụng plugin đó cho đúng những subprojects cần nó.
-4. Dùng functional tests để đảm bảo rule hoạt động trên cả compile/runtime configurations.
+1. Place the rule class in **build-logic** or **buildSrc** under a clear package.
+2. Put registration inside a **convention plugin**.
+3. Apply that plugin to only the subprojects that need it.
+4. Write functional tests ensuring the rule works across both compile and runtime configurations.
 
-Ưu điểm: một bản vá được review, test và cập nhật tập trung; không phải sao chép closure vào nhiều **build.gradle**.
+Benefits: one patch reviewed, tested, and maintained centrally without copy-pasting closures across many **build.gradle** files.
 
-### 13.3. Rule từ settings.gradle
+### 13.3. Rules in settings.gradle
 
-Gradle hiện đại hỗ trợ đăng ký component metadata rules ở **settings.gradle(.kts)** để áp dụng rộng cho build, nhưng tính năng **centralized component metadata rules** trong settings còn được tài liệu Gradle đánh dấu là **incubating**. Khi dùng, kiểm tra version Wrapper và policy của project. Không nhầm với **dependencyResolutionManagement.repositories**, vốn là cơ chế khác để tập trung danh sách kho.
+Modern Gradle supports registering component metadata rules in **settings.gradle(.kts)** to apply build-wide, though **centralized component metadata rules** in settings are marked **incubating** in Gradle documentation. When using them, verify your Wrapper version and project policies. Do not confuse this with **dependencyResolutionManagement.repositories**, which is a separate mechanism for centralizing repository lists.
 
-**Không sửa file settings hoặc những subproject ngoài assignment của bài này** chỉ để thử một ví dụ; các đoạn trên mô tả kiến trúc áp dụng sau khi hiểu rule.
+**Do not edit settings files or subprojects outside this lesson's assignment** just to test an example; the notes above describe architecture for once you understand rules.
 
-## 14. Metadata rule có thể và không thể sửa gì?
+## 14. What Can and Cannot a Metadata Rule Fix?
 
-| Tình huống | Metadata rule có phù hợp? | Lý do |
+| Situation | Is a Metadata Rule Suitable? | Reason |
 | --- | --- | --- |
-| POM quên một dependency runtime có thật | **Có** | Bổ sung edge trong variant runtime |
-| POM khai báo dependency không cần | **Có, sau xác minh** | Xóa edge bằng removeAll |
-| Dependency transitive version khai báo sai | **Có, thận trọng** | Điều chỉnh version constraint trong metadata |
-| POM thiếu capability giữa hai implementations | **Có** | Thêm capability để Gradle phát hiện conflict |
-| Classifier JAR tồn tại nhưng không có variant metadata | **Có, nâng cao** | addVariant + attributes + withFiles |
-| Nhiều modules cần version alignment | **Có, tùy tình huống** | belongsTo với virtual platform |
-| Module/version hoàn toàn không tồn tại trong repository | **Không** | Rule cần metadata component để thực thi |
-| File JAR bị corrupt hoặc thiếu class thật | **Không** | Rule không sửa bytes của JAR |
-| Repository không truy cập được/credentials sai | **Không** | Lỗi transport/auth, xảy ra trước rule |
-| Muốn đổi module **old:lib** sang **new:lib** trong toàn project | **Thường không** | Xem dependency substitution/declaration |
-| Muốn ép version cho một graph tiêu thụ | **Thường dùng constraint/platform/rich versions trước** | Policy version của consumer không nhất thiết là publication bug |
-| Muốn biến đổi bytes của JAR | **Không** | Dùng artifact transform hoặc sửa producer |
-| Muốn làm module publish metadata đúng cho mọi consumers | **Sửa upstream** | Rule chỉ áp dụng tại build khai báo/nhận nó |
+| POM omitted a real runtime dependency | **Yes** | Adds the edge to the runtime variant |
+| POM declared an unnecessary dependency | **Yes, after verification** | Removes edge via removeAll |
+| Transitive dependency version declared wrong | **Yes, carefully** | Adjusts version constraint in metadata |
+| POM lacks capability between two implementations | **Yes** | Adds capability so Gradle detects conflicts |
+| Classifier JAR exists without variant metadata | **Yes, advanced** | addVariant + attributes + withFiles |
+| Multiple modules need version alignment | **Yes, situationally** | belongsTo with a virtual platform |
+| Module/version does not exist at all in repositories | **No** | Rules need component metadata to execute |
+| JAR file is corrupt or lacks an actual class | **No** | Rules do not rewrite JAR bytes |
+| Repository unreachable / wrong credentials | **No** | Transport/auth failure happens before rules |
+| Want to swap **old:lib** for **new:lib** project-wide | **Usually no** | Use dependency substitution or declarations |
+| Want to force a version for a consuming graph | **Usually use constraints/platform/rich versions first** | Consumer version policy is not necessarily a publication bug |
+| Want to transform JAR bytes | **No** | Use artifact transforms or fix the producer |
+| Want the module to publish correct metadata for all consumers | **Fix upstream** | Rules only apply inside builds that declare/receive them |
 
-**Một module có metadata nhưng thiếu artifact** không được “cứu” bằng cách viết withDependencies: Gradle vẫn cần tải artifact thật từ repository đúng. Tương tự, nếu module chỉ có POM sai nhưng POM không thể tải, rule không tự tạo được metadata.
+**A module with metadata but missing its artifact** cannot be “rescued” with withDependencies: Gradle still must download the real artifact from the right repository. Likewise, if a module's POM cannot be downloaded, a rule cannot synthesize metadata out of nothing.
 
-## 15. Khi nào ưu tiên cách khác?
+## 15. When to Prefer Other Approaches
 
-### 15.1. Sửa upstream publication là giải pháp lâu dài
+### 15.1. Fixing Upstream Publication Is the Long-Term Solution
 
-Nếu bạn sở hữu thư viện:
+If you own the library:
 
-1. Sửa dependency declarations trong source project.
-2. Publish POM/Gradle Module Metadata đúng, với variants/capabilities nếu có.
-3. Publish **version mới bất biến** thay vì thay JAR/POM dưới cùng GAV đã phát hành.
-4. Kiểm thử consumer với publication mới.
-5. Gỡ metadata workaround sau khi mọi consumers chuyển sang version đã sửa.
+1. Fix dependency declarations in the source project.
+2. Publish proper POM/Gradle Module Metadata, including variants/capabilities if applicable.
+3. Publish a **new immutable version** rather than replacing JARs/POMs under an already released GAV.
+4. Test consumers against the new publication.
+5. Remove the metadata workaround once all consumers move to the fixed version.
 
-Rule là **bridge** cho metadata đã publish sai hoặc thư viện bên thứ ba chưa sửa; không nên trở thành lý do không bao giờ sửa producer.
+Rules are a **bridge** for already mispublished metadata or unpatched third-party libraries; they should never be an excuse to leave producers broken.
 
-### 15.2. Dependency constraint cho policy version của consumer
+### 15.2. Dependency Constraints for Consumer Version Policy
 
-Nếu POM hoàn toàn đúng, nhưng ứng dụng cần tránh version lỗi và chọn bản vá:
+If the POM is completely accurate, yet the app must avoid a buggy version and select a patched one:
 
 ~~~groovy
 dependencies {
@@ -1104,11 +1104,11 @@ dependencies {
 }
 ~~~
 
-Đây là **policy của consumer**, không phải chứng cứ POM của json-core sai. Constraint thích hợp hơn metadata rule nếu vấn đề chỉ là version mà app cho phép.
+This is **consumer policy**, not evidence that json-core's POM is wrong. Constraints fit better than metadata rules when the issue is simply which versions the app permits.
 
-### 15.3. Dependency substitution để thay module
+### 15.3. Dependency Substitution to Replace Modules
 
-Khi cần chuyển từ một module sang module khác hoặc dùng project dependency thay binary, xem:
+When switching from one module to another or replacing a binary with a project dependency:
 
 ~~~groovy
 configurations.configureEach {
@@ -1118,15 +1118,15 @@ configurations.configureEach {
 }
 ~~~
 
-Đây là **ví dụ policy substitution** cần kiểm thử compatibility, không phải một rule thay POM. Substitution thay **dependency selector**; metadata rule điều chỉnh **metadata của component đã chọn**.
+This is a **substitution policy example** needing compatibility testing, not a POM-fixing rule. Substitution replaces the **dependency selector**; metadata rules adjust **metadata of the selected component**.
 
-### 15.4. Artifact transform cho bytes, không phải dependency graph
+### 15.4. Artifact Transforms for Bytes, Not Dependency Graphs
 
-Nếu bạn cần **giải nén, instrument, convert hoặc transform artifact** theo attributes, xem **artifact transforms**. Component metadata rule mô tả những files/variants tồn tại, không mở JAR, sửa class file hay ghi bản JAR mới.
+If you need to **unpack, instrument, convert, or transform artifacts** by attributes, check **artifact transforms**. Component metadata rules describe which files/variants exist; they do not open JARs, modify class files, or write new JARs.
 
-### 15.5. Exclude transitive dependency cũng khác metadata rule
+### 15.5. Excluding Transitive Dependencies Also Differs from Metadata Rules
 
-Consumer có thể dùng:
+A consumer can use:
 
 ~~~groovy
 dependencies {
@@ -1136,13 +1136,13 @@ dependencies {
 }
 ~~~
 
-**exclude** tác động tại dependency edge mà consumer khai báo; nó không sửa metadata của library trên toàn graph. Nếu dependency xuất hiện từ nhánh khác, có thể vẫn nằm trong graph. Nếu POM của **client** thực sự publish dependency thừa, metadata rule có thể chính xác hơn vì sửa metadata tại source component.
+**exclude** operates on the specific dependency edge declared by the consumer; it does not fix the library's metadata graph-wide. If the dependency arrives via another branch, it can stay in the graph. If **client**'s POM genuinely published an extraneous dependency, a metadata rule can be cleaner because it fixes metadata at the source component.
 
-## 16. Cách kiểm thử rule theo trường hợp và các lệnh debug
+## 16. Testing Rules Case by Case and Debugging Commands
 
-### 16.1. Trước khi thêm rule: thu thập bằng chứng
+### 16.1. Before Adding a Rule: Gather Evidence
 
-Chạy ở đúng project/configuration:
+Run in the right project/configuration:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -1151,187 +1151,187 @@ Chạy ở đúng project/configuration:
     --dependency legacy-client
 ~~~
 
-PowerShell viết một dòng:
+PowerShell on one line:
 
 ~~~powershell
 .\gradlew.bat dependencyInsight --configuration runtimeClasspath --dependency legacy-client
 ~~~
 
-**dependencies** hiển thị graph, **dependencyInsight** tập trung vào một module và lý do chọn version/variant theo thông tin có sẵn. Không có lệnh nào tự hiểu code trong JAR để biết những dependencies bạn đã quên.
+**dependencies** shows the graph, while **dependencyInsight** focuses on a single module and version/variant selection reasons given available metadata. No command inspects bytecode inside JARs to guess which dependencies were forgotten.
 
-### 16.2. Kiểm tra compileClasspath và runtimeClasspath riêng
+### 16.2. Inspect compileClasspath and runtimeClasspath Separately
 
 ~~~bash
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Với lab chỉ sửa runtime variant:
+In our lab patching only the runtime variant:
 
-- **compileClasspath** có thể chỉ chứa **legacy-client**.
-- **runtimeClasspath** có **legacy-client** cùng **helper**.
-- **run** thành công vì runtime classpath đủ class.
+- **compileClasspath** may contain only **legacy-client**.
+- **runtimeClasspath** contains **legacy-client** together with **helper**.
+- **run** succeeds because the runtime classpath has all required classes.
 
-Nếu bạn sửa compile variant khi lỗi chỉ ở runtime, compiler có thể vẫn không có gì thay đổi ở môi trường thực thi. Ngược lại, nếu API cần helper khi compile, chỉ sửa runtime không đủ.
+If you patch the compile variant when the bug is only at runtime, nothing changes in the execution environment. Conversely, if the API needs helper at compile time, patching only runtime is insufficient.
 
-### 16.3. Dùng --info/--debug có mục đích
+### 16.3. Use --info/--debug Deliberately
 
 ~~~bash
 ./gradlew run --info
 ~~~
 
-Nếu cần xem resolution sâu hơn:
+To inspect resolution even deeper:
 
 ~~~bash
 ./gradlew run --debug
 ~~~
 
-Logs có thể chứa đường dẫn repository, URL nội bộ và thông tin cấu hình. Không chia sẻ log nguyên bản nếu có secret/credentials. **--debug** nhiều output và không phải kiểm thử correctness thay cho graph/functional tests.
+Logs can contain repository paths, internal URLs, and configuration info. Do not share raw logs if they expose secrets/credentials. **--debug** produces massive output and is not a correctness substitute for graph/functional tests.
 
-### 16.4. Cache và --refresh-dependencies
+### 16.4. Caching and --refresh-dependencies
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath --refresh-dependencies
 ~~~
 
-Flag này yêu cầu tái kiểm tra dependency metadata/artifacts ở repository; nó **không luôn tải lại toàn bộ JAR**. Nếu class rule đã thay đổi, Gradle có thể cập nhật cache kết quả theo implementation/inputs. Trong lab local, thường chỉ cần build script mới và phân giải graph lại; không nên xóa bừa **~/.gradle/caches**.
+This flag asks Gradle to recheck dependency metadata/artifacts against repositories; it **does not always re-download every JAR**. When a rule class changes, Gradle can update cached results based on implementation/inputs. In the local lab, updating the build script and re-resolving is usually enough; avoid wiping **~/.gradle/caches** indiscriminately.
 
-Khi rule đã được cache, **không nhìn thấy println trong execute** không phải bằng chứng rule không có hiệu lực. Kiểm tra bằng **runtimeClasspath** và stdout cuối cùng.
+When a rule is cached, **not seeing println inside execute** is not proof the rule is inactive. Verify via **runtimeClasspath** and final stdout.
 
-### 16.5. Checklist thử nghiệm tự động
+### 16.5. Automated Testing Checklist
 
-Một functional test đáng tin cho metadata rule nên:
+A reliable functional test for a metadata rule should:
 
-1. Tạo fixture repository với POM thật sự sai.
-2. Giữ riêng source/binary của helper và client.
-3. Chạy resolver trước rule, xác nhận helper **vắng mặt**.
-4. Chạy app trước rule, xác nhận lỗi **NoClassDefFoundError**.
-5. Bật rule, kiểm tra graph có helper đúng version.
-6. Chạy app sau rule, xác nhận **Client: helper ready**.
-7. Thêm test rằng module version **1.1** không bị vá nếu rule chỉ nhắm 1.0.
-8. Chạy với cache độc lập nếu cần xác định tác động cache hoặc rule registration.
-9. Kiểm tra configuration cache/parallel execution theo yêu cầu môi trường nếu rule đóng vai trò trong build logic lớn.
-10. Kiểm tra rule không tự phát network call hoặc sửa file source.
+1. Create a fixture repository with an authentically broken POM.
+2. Keep helper and client sources/binaries separate.
+3. Run resolution before the rule, confirming helper is **absent**.
+4. Run the app before the rule, confirming **NoClassDefFoundError**.
+5. Enable the rule, confirming the graph includes helper at the right version.
+6. Run the app after the rule, confirming **Client: helper ready**.
+7. Test that version **1.1** is untouched if the rule only targets 1.0.
+8. Run with an isolated cache if verifying cache impact or rule registration.
+9. Verify configuration cache/parallel execution per environment requirements if the rule lives in larger build logic.
+10. Verify the rule makes no network calls and edits no source files.
 
-Gradle **TestKit** có thể chạy những functional tests này khi đóng gói rule trong plugin riêng. Đối với bài học, các lệnh Wrapper và fixture Java đã cung cấp là đủ để quan sát cơ chế.
+Gradle **TestKit** can execute these functional tests when packaging rules in a dedicated plugin. For this lesson, the Wrapper commands and provided Java fixture are sufficient to observe the mechanism.
 
-## 17. Troubleshooting: lỗi hay gặp
+## 17. Troubleshooting: Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| **NoClassDefFoundError** khi run | Metadata không kéo dependency runtime | Kiểm tra POM/variant/runtimeClasspath; thêm edge đúng nếu đã xác minh |
-| Rule không thấy tác dụng | Không đăng ký đúng project/configuration, sai group:name, sai variant name | Kiểm tra **withModule**, version guard, metadata format và graph |
-| **withVariant('runtime')** không tác động module | Module dùng .module với **runtimeElements** | Xác định variant name thật, đổi rule theo publication |
-| Compile thành công nhưng runtime vẫn lỗi | Chỉ sửa compile variant, không sửa runtime | Sửa đúng variant cần dependency |
-| Build có dependency lạ sau khi dùng allVariants | Rule phạm vi quá rộng | Dùng withVariant hoặc giới hạn group/version |
-| **No matching variant** | Attributes sai hoặc feature variant bị khai báo thiếu | Kiểm tra attributes, capability, files và consumer requirements |
-| **Two modules provide same capability** | Rule thêm capability chung và cả hai implementations xuất hiện | Chọn implementation đúng hoặc điều chỉnh metadata |
-| **Cannot find module** | Repository không có module/metadata | Sửa repository/coordinates; rule không tạo module |
-| Artifact bị thiếu sau addVariant | File classifier không được publish, withFiles sai path | Xem archive publication và đường dẫn tương đối |
-| Version vẫn không đổi dù rule thêm constraint | Constraint không tự thêm dependency, hoặc version requirement khác mạnh hơn | Dùng dependencyInsight, hiểu rich versions |
-| Rule chỉ hoạt động ở root project | Subproject không đăng ký cùng rule | Đưa vào convention plugin hoặc central registration phù hợp |
-| Rule chạy chậm mỗi lần | Inline/không cacheable hoặc logic có side effects | Class cô lập + @CacheableRule, tránh I/O |
-| **@CacheableRule** vẫn có vấn đề cache | Params không serializable hoặc capture Project state | Dùng tham số hợp lệ và service injection đúng |
-| App vẫn lỗi sau khi helper được thêm | Helper version sai hoặc class thực sự không có trong artifact | Mở JAR/kiểm tra bytecode/compatibility; rule không sửa bytes |
-| Version khác giữa dev và CI | Repositories/cache/metadata formats/Gradle khác nhau | Giữ Wrapper và policy nhất quán, test cache sạch |
-| Rule xóa dependency khiến plugin khác hỏng | Metadata thực ra đúng cho feature variant | Khôi phục dependency, giới hạn rule vào variant/version đúng |
-| Build mới vẫn dùng workaround lỗi cũ | Upstream đã sửa ở version mới, rule vẫn áp toàn bộ versions | Thêm version guard và kế hoạch gỡ rule |
+| **NoClassDefFoundError** on run | Metadata fails to pull runtime dependency | Check POM/variant/runtimeClasspath; add the right edge once verified |
+| Rule appears to have no effect | Registered in wrong project/configuration, wrong group:name, wrong variant name | Check **withModule**, version guard, metadata format, and graph |
+| **withVariant('runtime')** does not affect module | Module uses `.module` with **runtimeElements** | Identify real variant name and align rule to publication |
+| Compiles successfully yet runtime still fails | Patched only compile variant, not runtime | Patch the exact variant needing the dependency |
+| Build gets odd dependencies after allVariants | Rule scope too broad | Use withVariant or restrict group/version |
+| **No matching variant** | Wrong attributes or misconfigured feature variant | Inspect attributes, capabilities, files, and consumer requirements |
+| **Two modules provide same capability** | Rule added shared capability and both implementations appear | Select one implementation or adjust metadata |
+| **Cannot find module** | Repository lacks module/metadata | Fix repository/coordinates; rules do not create modules |
+| Missing artifact after addVariant | Classifier file unpublished, wrong path in withFiles | Inspect archive publication and relative paths |
+| Version unchanged despite rule adding constraint | Constraints do not add dependencies, or stronger version request wins | Use dependencyInsight and understand rich versions |
+| Rule works only in root project | Subprojects did not register the same rule | Move into a convention plugin or suitable central registration |
+| Rule runs slowly every time | Inline/non-cacheable or logic has side effects | Separate isolated class + @CacheableRule, avoid I/O |
+| **@CacheableRule** still has caching issues | Non-serializable params or captured Project state | Use valid params and proper service injection |
+| App still fails after helper is added | Wrong helper version or class genuinely absent from artifact | Inspect JAR/bytecode/compatibility; rules do not edit bytes |
+| Versions differ between dev and CI | Different repositories/caches/metadata formats/Gradle versions | Keep Wrapper and policies consistent; test with clean cache |
+| Rule removing dependency breaks another plugin | Metadata was actually valid for a feature variant | Restore dependency and scope rule to exact variant/version |
+| Newer build still runs old bug workaround | Upstream fixed it in a new release, rule applies to all versions | Add a version guard and a rule removal plan |
 
-## 18. Bài tập tự kiểm tra và đáp án
+## 18. Self-Check Exercises and Answers
 
-### Bài 1 — Có nên dùng metadata rule?
+### Exercise 1 — Should You Use a Metadata Rule?
 
-Ứng dụng chọn **org.example:net-client:2.0**, POM quên **org.example:net-core:2.0**, class trong net-client gọi net-core khi chạy.
+The application selects **org.example:net-client:2.0**, its POM forgot **org.example:net-core:2.0**, and a class in net-client calls net-core at runtime.
 
-**Đáp án:** có thể dùng metadata rule thêm **net-core** vào runtime variant của net-client, sau khi xác minh dependency thật và version chính xác. Phải ưu tiên upstream sửa POM nếu có quyền.
+**Answer:** you can use a metadata rule to add **net-core** to net-client's runtime variant after verifying the real dependency and exact version. Prioritize fixing the POM upstream if you have access.
 
-### Bài 2 — Bị thiếu artifact chứ không thiếu dependency
+### Exercise 2 — Missing Artifact vs. Missing Dependency
 
-Repository chứa **legacy-client-1.0.pom**, nhưng file **legacy-client-1.0.jar** không tồn tại. Có thể dùng **withDependencies { add(...) }** để tạo JAR thiếu không?
+The repository has **legacy-client-1.0.pom**, yet **legacy-client-1.0.jar** does not exist. Can **withDependencies { add(...) }** create the missing JAR?
 
-**Đáp án:** không. Rule không tạo artifact. Sửa publication hoặc route repository sao cho artifact thật được cung cấp.
+**Answer:** no. Rules do not create artifacts. Fix the publication or repository routing so the real artifact is served.
 
-### Bài 3 — Compile hay runtime?
+### Exercise 3 — Compile or Runtime?
 
-API public của thư viện không nhắc tới Helper, nhưng code nội bộ gọi Helper khi chạy.
+A library's public API never mentions Helper, yet internal code calls Helper at runtime.
 
-**Đáp án:** với Maven POM được Gradle map thành variants, **runtime** là nơi phù hợp để thêm Helper vào graph tiêu thụ khi runtime. Nếu API public dùng kiểu Helper, compile variant cũng có thể cần dependency.
+**Answer:** for a Maven POM mapped to Gradle variants, **runtime** is the right place to add Helper for runtime consumption. If the public API uses the Helper type, the compile variant may also need the dependency.
 
-### Bài 4 — allVariants có luôn đúng?
+### Exercise 4 — Is allVariants Always Right?
 
-Một module có **apiElements**, **runtimeElements**, **nativeWindows**, **nativeLinux**. Bạn muốn thêm thư viện hỗ trợ chỉ cho runtime Linux.
+A module has **apiElements**, **runtimeElements**, **nativeWindows**, and **nativeLinux**. You want to add a support library only for Linux runtime.
 
-**Đáp án:** không dùng **allVariants** vô điều kiện. Tìm đúng variant runtime/Linux, chỉnh dependencies và attributes của variant đó; kiểm thử consumer trên OS phù hợp.
+**Answer:** do not use **allVariants** unconditionally. Find the exact runtime/Linux variant, adjust its dependencies and attributes, and test a consumer on the matching OS.
 
-### Bài 5 — Constraint hay dependency?
+### Exercise 5 — Constraint or Dependency?
 
-Module được publish thiếu JAR bắt buộc ở runtime; bạn thêm **withDependencyConstraints { add('g:h:1.0') }**.
+A published module is missing a mandatory runtime JAR; you add **withDependencyConstraints { add('g:h:1.0') }**.
 
-**Đáp án:** constraint **không tự thêm g:h** vào graph. Phải thêm dependency trong **withDependencies**, không phải chỉ constraint.
+**Answer:** a constraint **does not add g:h** to the graph by itself. Add the dependency inside **withDependencies**, not just a constraint.
 
-### Bài 6 — Inline hay cacheable class?
+### Exercise 6 — Inline or Cacheable Class?
 
-Một workaround xuất hiện trong 30 subprojects và được dùng trên CI mỗi ngày.
+A workaround appears across 30 subprojects and runs on CI daily.
 
-**Đáp án:** nên viết **class triển khai ComponentMetadataRule có @CacheableRule**, đưa vào convention plugin hoặc nơi quản lý build logic chung; giới hạn phạm vi. Inline phù hợp thử nhanh hơn.
+**Answer:** write a **ComponentMetadataRule class annotated with @CacheableRule**, put it in a convention plugin or shared build logic, and limit its scope. Inline is better suited for quick experiments.
 
-### Bài 7 — withModule khóa version nào?
+### Exercise 7 — Which Version Does withModule Lock?
 
 ~~~groovy
 withModule('demo:legacy-client', FixLegacyClientRuntime)
 ~~~
 
-Rule có nhắm riêng version 1.0 không?
+Does this rule target only version 1.0?
 
-**Đáp án:** không. **withModule** match group/name, và rule sẽ được xét cho các versions của module. Muốn chỉ sửa **1.0**, đặt guard **context.details.id.version == '1.0'**.
+**Answer:** no. **withModule** matches group/name, so the rule is evaluated across versions of that module. To patch only **1.0**, add the guard **context.details.id.version == '1.0'**.
 
-### Bài 8 — Capability hay version conflict?
+### Exercise 8 — Capability Conflict or Version Conflict?
 
-Hai modules khác group:name cùng cung cấp logging implementation, nhưng graph đang có cả hai.
+Two modules with different group:name both provide logging implementations, and the graph currently includes both.
 
-**Đáp án:** có thể bổ sung **cùng capability** cho variants tương ứng bằng metadata rule để Gradle phát hiện capability conflict. Sau đó chọn một implementation đúng; không áp “chọn version cao nhất của cùng module” lên hai module khác GAV.
+**Answer:** you can add **the same capability** to their corresponding variants via a metadata rule so Gradle detects a capability conflict. Then pick the right implementation; do not apply “pick highest version of the same module” across two different GAVs.
 
-### Bài 9 — Sửa version sai
+### Exercise 9 — Fixing a Wrong Version
 
-POM đòi **support-api:1.0** nhưng upstream xác nhận phải dùng tối thiểu 2.1.
+A POM requests **support-api:1.0**, yet upstream confirms at least 2.1 must be used.
 
-**Đáp án:** sửa version constraint của dependency edge bằng **dep.version { require('2.1') }**, hoặc biện pháp tương đương nếu semantics đã xác nhận. **require** vẫn có thể cho version cao hơn; nếu không tương thích trên 2.x thì phải xét strict range.
+**Answer:** adjust the dependency edge's version constraint via **dep.version { require('2.1') }** or an equivalent measure once semantics are confirmed. **require** still permits higher versions; if incompatible above 2.x, consider a strict range.
 
-### Bài 10 — Vì sao phải kiểm tra version guard?
+### Exercise 10 — Why Check Version Guards?
 
-Một thư viện version **1.0** có POM sai, version **1.1** đã sửa. Rule tiếp tục add helper với version cố định cho 1.1.
+Version **1.0** of a library has a broken POM, while version **1.1** fixed it. A rule keeps adding helper at a fixed version even for 1.1.
 
-**Đáp án:** metadata mới có thể đã chứa helper đúng, rule có thể tạo dependency trùng hoặc yêu cầu version cũ không phù hợp. Guard version và gỡ workaround khi nâng producer là thực hành an toàn.
+**Answer:** the newer metadata may already include the right helper, so the rule can create duplicate dependencies or force an outdated version. Guard versions and remove workarounds when upgrading producers.
 
-## 19. Checklist đưa rule vào dự án thật
+## 19. Production Adoption Checklist
 
-- Đã xác minh **publication thật sự sai/thiếu**, không phải chỉ policy consumer chưa đúng chưa?
-- Có bằng chứng cụ thể (POM/.module/Ivy descriptor, lỗi runtime, graph trước/sau) chưa?
-- Đã phân biệt **module/version**, **variant**, **dependency edge**, **constraint** và **artifact file** chưa?
-- Rule có dùng **withModule** nhắm đúng group:name chưa?
-- Có **version guard** để không sửa versions đã được producer sửa metadata chưa?
-- Chỉnh **compile/runtime** đúng nhu cầu chưa?
-- Nếu thêm dependency, tọa độ/version có được xác minh chưa? Có đưa thư viện không tin cậy vào graph không?
-- Nếu xóa dependency, consumer vẫn biên dịch/chạy đúng chưa?
-- Nếu sửa capabilities/attributes, có kiểm thử variant selection thật chưa?
-- Nếu addVariant, artifact có tồn tại đúng path và attributes/capabilities đầy đủ chưa?
-- Rule có deterministic, isolation-friendly, cacheable và không đọc Project/file/network tùy ý chưa?
-- Có test với **dependencies**, **dependencyInsight**, Java 17 compile/runtime chưa?
-- Nếu multi-project, registration có áp đúng scope chưa?
-- Có ghi lý do rule, nguồn bằng chứng và điều kiện gỡ bỏ khi upstream publish fix chưa?
-- Có kế hoạch nâng thư viện/sửa producer dài hạn chưa?
+- Verified that the **publication is genuinely wrong/incomplete**, rather than merely an incorrect consumer policy?
+- Collected concrete evidence (POM/.module/Ivy descriptor, runtime error, before/after graphs)?
+- Distinguished **module/version**, **variant**, **dependency edge**, **constraint**, and **artifact file**?
+- Used **withModule** targeting the exact group:name?
+- Added a **version guard** so versions already fixed by the producer are untouched?
+- Patched **compile/runtime** according to actual need?
+- If adding a dependency, verified coordinates/version and ensured no untrusted library enters the graph?
+- If removing a dependency, verified consumers still compile and run correctly?
+- If editing capabilities/attributes, tested real variant selection?
+- If using addVariant, confirmed the artifact exists at the right path with complete attributes/capabilities?
+- Ensured the rule is deterministic, isolation-friendly, cacheable, and avoids reading Project/files/network arbitrarily?
+- Tested with **dependencies**, **dependencyInsight**, and Java 17 compile/runtime?
+- In multi-project builds, ensured registration covers the right scope?
+- Documented rule rationale, evidence source, and removal condition once upstream publishes a fix?
+- Established a long-term plan to upgrade the library or fix the producer?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Gradle — Modifying Dependency Metadata](https://docs.gradle.org/current/userguide/component_metadata_rules.html): hướng dẫn ComponentMetadataRule, withDependencies, capabilities, variants, belongsTo và status.
-- [Gradle — ComponentMetadataRule API](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/ComponentMetadataRule.html): interface và execute(ComponentMetadataContext).
+- [Gradle — Modifying Dependency Metadata](https://docs.gradle.org/current/userguide/component_metadata_rules.html): guide to ComponentMetadataRule, withDependencies, capabilities, variants, belongsTo, and status.
+- [Gradle — ComponentMetadataRule API](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/ComponentMetadataRule.html): interface and execute(ComponentMetadataContext).
 - [Gradle — ComponentMetadataDetails API](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/ComponentMetadataDetails.html): allVariants, withVariant, addVariant, belongsTo, changing, status.
-- [Gradle — ComponentMetadataHandler API](https://docs.gradle.org/current/dsl/org.gradle.api.artifacts.dsl.ComponentMetadataHandler.html): withModule/all và cách đăng ký rules.
-- [Gradle — Variant Attributes](https://docs.gradle.org/current/userguide/variant_attributes.html): mapping POM/Ivy sang variants và cơ chế chọn variant.
+- [Gradle — ComponentMetadataHandler API](https://docs.gradle.org/current/dsl/org.gradle.api.artifacts.dsl.ComponentMetadataHandler.html): withModule/all and rule registration.
+- [Gradle — Variant Attributes](https://docs.gradle.org/current/userguide/variant_attributes.html): mapping POM/Ivy to variants and variant selection.
 - [Gradle — Metadata Formats](https://docs.gradle.org/current/userguide/supported_metadata_formats.html): POM, Ivy, Gradle Module Metadata.
-- [Gradle — Dependency Graph Resolution](https://docs.gradle.org/current/userguide/dependency_graph_resolution.html): pipeline resolve version/metadata/variants.
-- [Gradle — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): cache metadata, --refresh-dependencies, changing modules.
+- [Gradle — Dependency Graph Resolution](https://docs.gradle.org/current/userguide/dependency_graph_resolution.html): version/metadata/variant resolution pipeline.
+- [Gradle — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): metadata caching, --refresh-dependencies, changing modules.
 - [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): dependencies/dependencyInsight.
-- [Gradle — Rich Dependency Versions](https://docs.gradle.org/current/userguide/dependency_versions.html): require, strictly, prefer, reject và constraints.
+- [Gradle — Rich Dependency Versions](https://docs.gradle.org/current/userguide/dependency_versions.html): require, strictly, prefer, reject, and constraints.
 
-**Kết luận:** Component metadata rule **sửa cách Gradle hiểu một module đã publish**, không sửa file JAR, không tự tạo artifact và không thay thế việc publish đúng ở nguồn. Cách dùng vững chắc nhất là **nhắm đúng group:name/version/variant**, chỉnh **dependency/constraint/capability/attribute** có bằng chứng, đóng gói thành **rule cô lập có cache**, và xác minh bằng **graph trước/sau cùng bài test runtime**. Với lỗi POM thiếu dependency, thêm dependency vào variant đúng thường giải quyết tận gốc triệu chứng hơn việc tùy tiện ép version hoặc exclude module ở consumer.
+**Conclusion:** A component metadata rule **fixes how Gradle interprets a published module**; it does not edit JARs, create artifacts, or replace publishing properly at the source. The solid approach is **targeting exact group:name/version/variant**, making evidenced edits to **dependencies/constraints/capabilities/attributes**, packaging as an **isolated cacheable rule**, and verifying with **before/after graphs plus runtime tests**. For POMs missing a dependency, adding the dependency to the right variant solves the root symptom far better than forcing versions or excluding modules in consumers.

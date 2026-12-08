@@ -1,275 +1,275 @@
-# Di chuyển lược đồ, chuyển đổi dữ liệu và kiểm tra đối soát
+# Schema Migration, Data Transformation, and Reconciliation Verification
 
-Di chuyển hệ thống thường không chỉ là đổi database hoặc sao chép các dòng dữ liệu từ bảng cũ sang bảng mới. Khi một tổ chức chuyển từ hệ thống legacy sang mô hình được thiết kế theo Domain-Driven Design (DDD), cấu trúc dữ liệu, ngôn ngữ nghiệp vụ, quyền sở hữu và các quy tắc bảo vệ dữ liệu có thể đều thay đổi.
+System migration is usually more than swapping databases or copying rows from old tables to new tables. When an organization moves from a legacy system to a model designed with Domain-Driven Design (DDD), data structures, business language, ownership, and data protection rules may all change.
 
-Một bảng cũ có thể đang chứa nhiều khái niệm thuộc các Bounded Context khác nhau. Một cột trạng thái có thể mang nhiều ý nghĩa lịch sử. Một khóa ngoại có thể chỉ là quan hệ kỹ thuật, không phải quan hệ domain. Vì vậy, migration cần bảo toàn ý nghĩa nghiệp vụ, không chỉ bảo toàn số lượng bản ghi.
+A legacy table may contain concepts belonging to several different Bounded Contexts. A status column may carry multiple historical meanings. A foreign key may be purely a technical link rather than a domain relationship. Therefore, migration must preserve business meaning, not just record counts.
 
-Bài học này trình bày cách lập kế hoạch di chuyển lược đồ, ánh xạ và chuyển đổi dữ liệu sang mô hình mới, nạp dữ liệu theo từng giai đoạn, kiểm tra đối soát, chuyển quyền ghi và xử lý sự cố khi cutover. Mục tiêu là giúp hệ thống chuyển đổi có kiểm soát, giữ được lịch sử cần thiết và chứng minh dữ liệu sau migration vẫn đáp ứng các invariant của domain.
+This lesson covers planning schema migrations, mapping and transforming data into the new model, loading data in phases, running reconciliation checks, switching write authority, and handling incidents during cutover. The goal is enabling controlled migration, preserving necessary history, and proving post-migration data still satisfies domain invariants.
 
-## 1. Migration hệ thống gồm những gì?
+## 1. What Does System Migration Include?
 
-Một đợt migration thường có ít nhất ba phạm vi liên quan nhưng khác nhau:
+A migration typically encompasses at least three related yet distinct scopes:
 
-- **Schema migration:** thay đổi cấu trúc lưu trữ, chẳng hạn tạo bảng, đổi kiểu cột, thêm index, tách bảng hoặc thay đổi quan hệ.
-- **Data migration:** chuyển dữ liệu hiện có sang cấu trúc mới, bao gồm làm sạch, chuẩn hóa, chuyển đổi mã và tái cấu trúc dữ liệu.
-- **Application/domain migration:** thay đổi cách ứng dụng diễn giải và sở hữu dữ liệu, bao gồm Aggregate, Value Object, Bounded Context, use case và integration contract.
+- **Schema migration:** changing storage structure, such as creating tables, altering column types, adding indexes, splitting tables, or changing relationships.
+- **Data migration:** moving existing data into the new structure, including cleansing, normalization, code conversion, and restructuring.
+- **Application/domain migration:** changing how applications interpret and own data, including Aggregates, Value Objects, Bounded Contexts, use cases, and integration contracts.
 
-Ví dụ, hệ thống bán hàng cũ có bảng CUSTOMER_ORDER chứa thông tin khách hàng, địa chỉ, giá, trạng thái thanh toán và vận chuyển. Mô hình mới có thể tách trách nhiệm thành Order, Customer, Billing và Shipping. Khi đó migration phải quyết định dữ liệu nào thuộc context nào, giá trị nào là snapshot lịch sử, identity nào được giữ và invariant nào cần được kiểm tra lại.
+For instance, a legacy sales system has a `CUSTOMER_ORDER` table containing customer info, addresses, prices, payment status, and shipping. The new model may split responsibilities across Order, Customer, Billing, and Shipping. Migration must then decide which data belongs to which context, which values are historical snapshots, which identities are preserved, and which invariants must be re-verified.
 
-### Migration không phải là copy database
+### Migration Is Not Copying a Database
 
-Một thao tác copy có thể chuyển đủ số dòng nhưng vẫn làm sai nghĩa dữ liệu:
+A copy operation might move the exact row count while still corrupting data meaning:
 
-- Trạng thái PAID có thể bị ánh xạ nhầm thành payment đã settlement dù hệ thống cũ chỉ ghi nhận authorize.
-- Giá tiền được lưu bằng số nguyên nhưng không rõ là đồng, xu hay đơn vị nhỏ nhất của currency.
-- Ngày giao dịch được hiểu thành UTC trong khi nguồn lưu giờ địa phương.
-- Một cột customer_name bị dùng như identity thay cho CustomerId.
-- Những dòng mồ côi bị bỏ qua mà không có quyết định nghiệp vụ.
-- Các đơn đã hoàn tất bị chuyển sang trạng thái hiện hành mà không giữ snapshot và lịch sử.
+- Status `PAID` might be mistakenly mapped to settled payment even though the legacy system only recorded authorization.
+- Monetary prices stored as integers might be ambiguous between major units, cents, or the currency's minor unit.
+- Transaction dates might be interpreted as UTC when the source stored local time.
+- A `customer_name` column might be used as an identity instead of `CustomerId`.
+- Orphaned rows might be skipped without a business decision.
+- Completed orders might be migrated into active states without preserving snapshots and history.
 
-Migration thành công phải bảo toàn hoặc chuyển đổi có chủ đích cả dữ liệu lẫn semantics.
+Successful migration must preserve or intentionally transform both data and semantics.
 
-## 2. Vì sao migration cần tư duy DDD?
+## 2. Why Does Migration Need DDD Thinking?
 
-Trong hệ thống legacy, schema thường phản ánh lịch sử phát triển của ứng dụng, framework hoặc quyết định tối ưu database. Nó không nhất thiết phản ánh ranh giới domain hiện tại.
+In legacy systems, schemas often reflect the history of application growth, frameworks, or database optimization choices. They do not necessarily reflect current domain boundaries.
 
-DDD giúp đặt các câu hỏi:
+DDD prompts critical questions:
 
-- Khái niệm nghiệp vụ nào đang được lưu?
-- Context nào sở hữu dữ liệu và invariant?
-- Một từ hoặc trạng thái trong hệ thống cũ có cùng nghĩa ở hệ thống mới không?
-- Dữ liệu nào là reference hiện tại, dữ liệu nào là snapshot của giao dịch?
-- Một bảng cũ cần được tách thành nhiều Aggregate hay nhiều Bounded Context không?
-- Có cần giữ nguyên identity để đối chiếu với hệ thống ngoài không?
+- Which business concepts are being stored?
+- Which context owns the data and invariants?
+- Does a word or status in the old system mean the same thing in the new system?
+- Which data is a live reference and which is a transaction snapshot?
+- Should one legacy table be split across multiple Aggregates or Bounded Contexts?
+- Must original identities be preserved to reconcile with external systems?
 
-### Không ánh xạ một bảng thành một Aggregate theo mặc định
+### Do Not Map One Table to One Aggregate by Default
 
-Một bảng legacy có thể chứa dữ liệu của nhiều Aggregate. Ngược lại, một Aggregate mới có thể được dựng từ nhiều bảng nguồn.
+One legacy table may hold data for multiple Aggregates. Conversely, one new Aggregate may be built from multiple source tables.
 
-Ví dụ:
+Example:
 
-| Dữ liệu legacy | Khái niệm mới có thể thuộc |
+| Legacy data | Possible target concept |
 |---|---|
-| Order header | Order Aggregate |
-| Order lines | Các entity con của Order |
-| Customer name/address tại thời điểm mua | Historical snapshot trong Order |
-| Customer profile hiện tại | Customer Management |
-| Payment status và provider reference | Payment context |
+| Order header | `Order` Aggregate |
+| Order lines | Child entities of `Order` |
+| Customer name/address at purchase time | Historical snapshot inside `Order` |
+| Current customer profile | Customer Management |
+| Payment status and provider reference | Payment context |
 | Shipment tracking | Shipping context |
-| Product display name | Product Catalog hoặc snapshot của Order |
+| Product display name | Product Catalog or `Order` snapshot |
 
-Bảng ánh xạ chỉ là điểm khởi đầu. Domain expert phải xác nhận semantics trước khi triển khai transform.
+A mapping table is only a starting point. Domain experts must confirm semantics before implementing transformations.
 
-## 3. Xác định phạm vi và nguồn có thẩm quyền
+## 3. Define Scope and Authoritative Sources
 
-Trước khi viết script, cần xác định rõ:
+Before writing scripts, clearly establish:
 
-- Hệ thống nguồn và phiên bản schema nguồn.
-- Hệ thống đích và phiên bản schema đích.
-- Những bảng, file, stream hoặc API nằm trong phạm vi.
-- Dữ liệu nào sẽ chuyển, lưu trữ lạnh, loại bỏ hoặc giữ lại ở hệ thống cũ.
-- Bounded Context nào nhận ownership sau migration.
-- Ai phê duyệt mapping và ngoại lệ dữ liệu.
-- Mốc cutover, thời gian downtime được chấp nhận và tiêu chí rollback.
-- Quy định retention, privacy và audit áp dụng.
+- Source system and source schema version.
+- Target system and target schema version.
+- Which tables, files, streams, or APIs are in scope.
+- Which data will be migrated, archived cold, discarded, or kept in the legacy system.
+- Which Bounded Context receives ownership after migration.
+- Who approves mappings and data exceptions.
+- Cutover point, acceptable downtime, and rollback criteria.
+- Applicable retention, privacy, and audit regulations.
 
-### Xác định source of truth trong từng giai đoạn
+### Define the Source of Truth per Phase
 
-Trong quá trình chuyển đổi, có thể có lúc cả hệ thống cũ và mới cùng tồn tại. Phải xác định hệ thống nào có quyền ghi chính thức tại từng giai đoạn.
+During transition, both old and new systems may coexist. You must define which system has official write authority in each phase.
 
-Ví dụ:
+Example:
 
-| Giai đoạn | Nơi ghi chính thức | Nơi đọc phụ |
+| Phase | Official write target | Secondary read location |
 |---|---|---|
-| Trước migration | Legacy | Không có |
-| Backfill ban đầu | Legacy | New system đang nạp |
-| Đồng bộ thay đổi | Legacy | New system nhận CDC/event |
-| Sau cutover | New system | Legacy chỉ đọc hoặc lưu trữ |
-| Sau khi kết thúc chuyển đổi | New system | Legacy được ngừng theo kế hoạch |
+| Pre-migration | Legacy | None |
+| Initial backfill | Legacy | New system loading |
+| Change synchronization | Legacy | New system receiving CDC/events |
+| Post-cutover | New system | Legacy read-only or archived |
+| Post-migration completion | New system | Legacy retired as planned |
 
-Không để hai hệ thống cùng ghi một business fact mà không có cơ chế phân xử. Nếu có dual-write tạm thời, phải xác định rõ mục đích, thời hạn và cách đối soát.
+Do not let two systems write the same business fact without an arbitration mechanism. If temporary dual writes exist, explicitly define their purpose, duration, and reconciliation method.
 
-## 4. Khảo sát và profiling dữ liệu nguồn
+## 4. Survey and Profile Source Data
 
-Data profiling giúp biết dữ liệu thực tế khác schema hoặc tài liệu đến mức nào.
+Data profiling reveals how much actual data differs from schemas or documentation.
 
-Một số phép khảo sát hữu ích:
+Useful profiling checks:
 
-- Tổng số bản ghi theo bảng và theo khoảng thời gian.
-- Số lượng null, empty và giá trị mặc định.
-- Phân bố trạng thái và enum.
-- Giá trị nhỏ nhất, lớn nhất và outlier.
-- Duplicate theo khóa nghiệp vụ.
-- Foreign key không có bản ghi đích.
-- Chuỗi sai format hoặc không chuẩn hóa.
-- Ngày nằm ngoài khoảng hợp lệ.
-- Tổng tiền, số lượng và số dư theo nhóm.
-- Các bản ghi không thể ánh xạ sang mô hình mới.
+- Total record counts by table and time period.
+- Counts of null, empty, and default values.
+- Distributions of statuses and enums.
+- Minimum, maximum, and outlier values.
+- Duplicates by business key.
+- Foreign keys without matching target records.
+- Malformed or unnormalized strings.
+- Dates outside valid ranges.
+- Sums of monetary amounts, quantities, and balances by group.
+- Records that cannot map into the new model.
 
-Ví dụ, cột order_status có thể có các giá trị:
+For example, the `order_status` column might contain:
 
-| Giá trị nguồn | Số lượng | Câu hỏi cần xác minh |
+| Source value | Count | Question to verify |
 |---|---:|---|
-| NEW | 18.200 | Có tương ứng Draft không? |
-| CONFIRMED | 42.100 | Đã giữ hàng và chốt giá chưa? |
-| PAID | 37.500 | Authorized, captured hay settled? |
-| CLOSED | 11.300 | Đã giao, đã hủy hay chỉ đóng hồ sơ? |
-| NULL | 420 | Thiếu dữ liệu hay mang nghĩa mặc định? |
-| UNKNOWN | 17 | Có mã legacy chưa được tài liệu hóa? |
+| NEW | 18,200 | Does this correspond to Draft? |
+| CONFIRMED | 42,100 | Has stock been reserved and price locked? |
+| PAID | 37,500 | Authorized, captured, or settled? |
+| CLOSED | 11,300 | Delivered, cancelled, or merely archived? |
+| NULL | 420 | Missing data or implicit default meaning? |
+| UNKNOWN | 17 | Undocumented legacy code? |
 
-Không nên tự động ánh xạ CLOSED thành Delivered hoặc PAID thành Captured chỉ dựa trên tên. Cần tra cứu logic nguồn, lịch sử event, chứng từ và xác nhận từ chuyên gia nghiệp vụ.
+Do not automatically map `CLOSED` to `Delivered` or `PAID` to `Captured` based on names alone. Inspect source logic, event history, accounting records, and confirm with domain experts.
 
-### Lưu kết quả profiling
+### Store Profiling Results
 
-Kết quả khảo sát nên có thể chạy lại và so sánh giữa các lần. Ghi nhận thời điểm snapshot, bộ lọc, số lượng, nhóm ngoại lệ và phiên bản truy vấn. Điều này giúp biết dữ liệu nguồn đã thay đổi trong quá trình chuẩn bị migration hay chưa.
+Profiling queries should be re-runnable and comparable across runs. Record snapshot timestamps, filters, counts, exception groups, and query versions. This shows whether source data changed while preparing migration.
 
-## 5. Xây dựng mapping từ schema cũ sang mô hình mới
+## 5. Build Mapping from Legacy Schema to the New Model
 
-Mapping cần mô tả ý nghĩa của từng field, quy tắc chuyển đổi và cách xử lý trường hợp không hợp lệ.
+Mappings must describe each field's meaning, transformation rules, and invalid-case handling.
 
-Một bảng mapping có thể gồm:
+A mapping table may include:
 
-| Nguồn | Đích | Quy tắc | Xử lý ngoại lệ |
+| Source | Target | Rule | Exception handling |
 |---|---|---|---|
-| order_id | OrderId | Giữ nguyên hoặc map qua ID registry | Từ chối nếu duplicate |
-| customer_id | CustomerId | Giữ identity nguồn trong legacy reference | Đưa vào quarantine nếu không resolve |
-| total_amount | Money.amount | Chuyển đơn vị tiền đã xác minh | Không đoán currency |
-| currency_code | Money.currency | Ánh xạ mã currency chuẩn | Quarantine mã không hỗ trợ |
-| order_status | OrderStatus | Bảng chuyển trạng thái theo semantics | Manual review trạng thái không rõ |
-| created_time | placedAt/recordedAt | Chuyển timezone và ngữ nghĩa timestamp | Lưu raw value để truy vết |
-| shipping_address | AddressSnapshot | Chuẩn hóa và giữ snapshot | Ghi nhận field thiếu |
+| `order_id` | `OrderId` | Preserve or map via ID registry | Reject if duplicate |
+| `customer_id` | `CustomerId` | Keep source identity in legacy reference | Quarantine if unresolvable |
+| `total_amount` | `Money.amount` | Convert verified monetary unit | Never guess currency |
+| `currency_code` | `Money.currency` | Map standard currency codes | Quarantine unsupported codes |
+| `order_status` | `OrderStatus` | Semantic state transition table | Manual review for unclear statuses |
+| `created_time` | `placedAt`/`recordedAt` | Convert timezone and timestamp semantics | Keep raw value for traceability |
+| `shipping_address` | `AddressSnapshot` | Normalize and retain snapshot | Log missing fields |
 
-### Mapping phải thể hiện cả semantics
+### Mapping Must Capture Semantics
 
-Không chỉ ghi source column và target column. Cần ghi:
+Do not list only source column and target column. Record:
 
-- Đơn vị đo và currency.
-- Timezone và độ chính xác timestamp.
-- Null, empty, unknown và not applicable.
-- Quy tắc làm tròn.
-- Enum mapping.
-- Identity và quan hệ.
-- Valid time và recorded time nếu cần.
-- Nguồn chứng minh hoặc người phê duyệt mapping.
-- Version của quy tắc chuyển đổi.
+- Units of measure and currency.
+- Timezone and timestamp precision.
+- Null, empty, unknown, and not applicable.
+- Rounding rules.
+- Enum mappings.
+- Identity and relationships.
+- Valid time and recorded time if needed.
+- Evidence source or person approving the mapping.
+- Version of the transformation rules.
 
-Mapping này là contract giữa domain expert, data engineer và đội phát triển.
+This mapping serves as the contract among domain experts, data engineers, and developers.
 
-## 6. Expand-Migrate-Contract cho schema evolution
+## 6. Expand-Migrate-Contract for Schema Evolution
 
-Một cách an toàn để thay đổi schema khi hệ thống vẫn đang hoạt động là chia thành ba pha.
+A safe way to evolve schemas while the system keeps running is splitting into three phases.
 
 ### Expand
 
-Mở rộng schema để code cũ và code mới có thể cùng hoạt động:
+Extend the schema so old code and new code can operate together:
 
-- Thêm bảng hoặc cột mới.
-- Thêm index hoặc constraint theo cách tương thích.
-- Để cột mới nullable hoặc có default an toàn nếu cần.
-- Triển khai code có thể đọc schema mới nhưng vẫn tương thích với dữ liệu cũ.
-- Không xóa hoặc đổi nghĩa cột cũ ngay lập tức.
+- Add new tables or columns.
+- Add indexes or constraints in a compatible way.
+- Make new columns nullable or give safe defaults if required.
+- Deploy code able to read the new schema while remaining compatible with old data.
+- Do not delete or change meanings of old columns immediately.
 
 ### Migrate
 
-Chuyển dữ liệu và traffic từng bước:
+Move data and traffic step by step:
 
-- Backfill dữ liệu lịch sử.
-- Đồng bộ thay đổi phát sinh trong lúc backfill.
-- Chuyển đổi các consumer sang schema/API mới.
-- Chạy reconciliation và kiểm tra invariant.
-- Chuyển read path hoặc write ownership theo kế hoạch.
+- Backfill historical data.
+- Synchronize changes occurring during backfill.
+- Migrate consumers to the new schema/API.
+- Run reconciliation and verify invariants.
+- Switch read paths or write ownership according to plan.
 
 ### Contract
 
-Sau khi xác nhận không còn consumer phụ thuộc schema cũ:
+Once confirmed that no consumers depend on the old schema:
 
-- Ngừng ghi cột cũ.
-- Xóa code tương thích tạm thời.
-- Gỡ cột, bảng, index hoặc endpoint cũ.
-- Xóa các adapter chỉ dùng trong giai đoạn migration.
-- Cập nhật tài liệu vận hành và ownership.
+- Stop writing old columns.
+- Remove temporary compatibility code.
+- Drop old columns, tables, indexes, or endpoints.
+- Remove adapters used solely during migration.
+- Update operational documentation and ownership.
 
-Không nên contract quá sớm. Cần có khoảng quan sát và một quyết định rõ rằng rollback path không còn cần schema cũ.
+Do not contract too early. Maintain an observation window and an explicit decision that rollback paths no longer need the old schema.
 
-### Ví dụ tiến hóa một cột
+### Column Evolution Example
 
-Giả sử legacy lưu full_name, mô hình mới cần first_name và last_name.
+Suppose legacy stores `full_name`, while the new model needs `first_name` and `last_name`.
 
-1. Thêm hai cột mới.
-2. Triển khai code có thể đọc dữ liệu cũ và mới.
-3. Backfill first_name/last_name từ full_name theo quy tắc đã thống nhất.
-4. Đồng bộ các thay đổi mới trong thời gian backfill.
-5. Chuyển read/write sang hai field mới.
-6. Đối soát và quan sát.
-7. Sau khi mọi consumer chuyển đổi, loại bỏ full_name nếu không còn nghĩa vụ giữ.
+1. Add both new columns.
+2. Deploy code capable of reading old and new data.
+3. Backfill `first_name`/`last_name` from `full_name` using an agreed rule.
+4. Synchronize new changes during backfill.
+5. Switch reads/writes to the two new fields.
+6. Reconcile and monitor.
+7. Once all consumers migrate, drop `full_name` if no retention obligation remains.
 
-Việc tách tên có thể không xác định chính xác với mọi văn hóa hoặc dữ liệu legacy. Cần có chính sách cho tên một phần, tên nhiều thành phần và trường hợp không thể tự động tách.
+Name splitting may be ambiguous across cultures or legacy data. Establish policies for single-part names, multi-part names, and cases that cannot be split automatically.
 
-## 7. Chọn chiến lược migration
+## 7. Choose a Migration Strategy
 
-Không có một chiến lược phù hợp cho mọi hệ thống. Quyết định phụ thuộc quy mô dữ liệu, downtime, khả năng đồng bộ, rủi ro nghiệp vụ và năng lực vận hành.
+No single strategy fits every system. Decisions depend on data volume, downtime tolerance, sync capability, business risk, and operational readiness.
 
-| Chiến lược | Cách làm | Phù hợp khi | Đánh đổi |
+| Strategy | How it works | Suitable when | Trade-offs |
 |---|---|---|---|
-| Big bang | Dừng ghi, chuyển toàn bộ, xác minh rồi mở hệ thống mới | Dữ liệu nhỏ hoặc downtime chấp nhận được | Cutover có rủi ro tập trung |
-| Phased migration | Chuyển theo nhóm dữ liệu hoặc capability | Có thể chia phạm vi độc lập | Cần quản lý trạng thái lai |
-| Strangler migration | Từng use case chuyển sang hệ thống mới | Thay hệ thống legacy dài hạn | Cần routing và ownership rõ |
-| Snapshot + CDC | Nạp snapshot rồi phát lại thay đổi | Cần downtime ngắn | Cần offset, ordering và idempotency |
-| Parallel run | Hai hệ thống cùng xử lý để so sánh kết quả | Cần tăng độ tin cậy trước cutover | Tăng chi phí và phải tránh side effect trùng |
+| Big bang | Stop writes, migrate all, verify, open new system | Small data or acceptable downtime | Concentrated cutover risk |
+| Phased migration | Migrate by data cohort or capability | Independent scopes can be separated | Must manage hybrid state |
+| Strangler migration | Route use cases one by one to new system | Long-term legacy replacement | Needs clear routing and ownership |
+| Snapshot + CDC | Load snapshot then replay changes | Short downtime required | Needs offsets, ordering, and idempotency |
+| Parallel run | Both systems process to compare outputs | Need higher confidence before cutover | Higher cost and must block duplicate side effects |
 
-### Big bang
+### Big Bang
 
-Big bang có thể đơn giản nếu hệ thống nhỏ, ít tích hợp và có cửa sổ downtime rõ. Tuy nhiên, cần có rehearsal, backup, tiêu chí dừng và thời gian kiểm tra đủ lớn. Không nên chọn big bang chỉ vì script migration ngắn.
+Big bang can be simple if the system is small, has few integrations, and has a clear downtime window. Still, it requires rehearsals, backups, stop criteria, and sufficient verification time. Do not pick big bang merely because the migration script looks short.
 
-### Phased migration
+### Phased Migration
 
-Có thể chuyển từng tenant, khu vực, nhóm khách hàng hoặc capability. Cần đảm bảo mỗi nhóm có identity, ownership và routing nhất quán. Không để cùng một Aggregate bị ghi ở hai hệ thống tùy theo endpoint.
+You can migrate by tenant, region, customer group, or capability. Ensure each group has consistent identity, ownership, and routing. Never let the same Aggregate be written to both systems depending on which endpoint is called.
 
-### Strangler migration
+### Strangler Migration
 
-Từng use case được định tuyến sang mô hình mới. Legacy tiếp tục xử lý phần chưa chuyển. Đây là cách phù hợp khi không thể dừng toàn bộ hệ thống.
+Individual use cases are routed to the new model. Legacy keeps handling unmigrated parts. This suits systems that cannot stop completely.
 
-Cần tránh để hai implementation cùng quyết định một invariant. Gateway/adapter chỉ định tuyến; ownership dữ liệu phải có quy tắc rõ.
+Avoid letting two implementations decide the same invariant. Gateways/adapters only route; data ownership must follow clear rules.
 
-## 8. Snapshot và initial backfill
+## 8. Snapshot and Initial Backfill
 
-Backfill là quá trình nạp dữ liệu lịch sử vào hệ thống đích.
+Backfill is the process of loading historical data into the target system.
 
-Một quy trình thường gồm:
+A standard workflow includes:
 
-1. Xác định snapshot nhất quán của nguồn.
-2. Ghi nhận checkpoint hoặc log position.
-3. Đọc dữ liệu theo batch có giới hạn.
-4. Transform qua mapping version đã phê duyệt.
-5. Ghi vào staging hoặc schema đích.
-6. Ghi nhận số bản ghi thành công, bị bỏ qua và lỗi.
-7. Commit checkpoint sau khi batch được lưu an toàn.
-8. Có thể chạy lại mà không tạo duplicate.
+1. Obtain a consistent snapshot of the source.
+2. Record the checkpoint or log position.
+3. Read data in bounded batches.
+4. Transform using an approved mapping version.
+5. Write to staging or target schema.
+6. Record counts of succeeded, skipped, and failed records.
+7. Commit checkpoint after the batch is safely stored.
+8. Ensure re-runnability without creating duplicates.
 
-### Snapshot cần có mốc nhất quán
+### Snapshots Require a Consistent Point
 
-Nếu source vẫn nhận ghi trong lúc export, snapshot có thể chứa dữ liệu ở các thời điểm khác nhau. Cần dùng cơ chế snapshot nhất quán của database hoặc ghi nhận watermark/log sequence phù hợp.
+If the source continues accepting writes during export, a naive snapshot may contain data from different points in time. Use database consistent snapshot mechanisms or record appropriate watermarks/log sequences.
 
-Khi kết hợp snapshot với CDC, phải xác định rõ snapshot tương ứng với offset nào. Consumer sẽ phát lại các thay đổi sau offset đó. Nếu không, có thể bỏ sót hoặc áp dụng lặp thay đổi.
+When combining snapshots with CDC, clearly establish which offset corresponds to the snapshot. Consumers will replay changes after that offset. Otherwise, changes may be missed or applied twice.
 
-Chi tiết snapshot và log position phụ thuộc database hoặc CDC platform, nhưng nguyên tắc chung là phải có mốc nối giữa dữ liệu ban đầu và các thay đổi phát sinh sau đó.
+Snapshot and log-position mechanics depend on the database or CDC platform, yet the general principle remains: establish an exact seam between initial data and subsequent changes.
 
-## 9. Chuyển đổi dữ liệu theo batch
+## 9. Transform Data in Batches
 
-Không nên nạp hàng triệu bản ghi trong một transaction không giới hạn. Batch nhỏ giúp kiểm soát memory, lock, retry và tiến độ.
+Do not load millions of records in a single unbounded transaction. Small batches help control memory, locks, retries, and progress.
 
-Một batch processor thường có:
+A batch processor typically has:
 
-- Batch size được cấu hình theo tải.
-- Cursor hoặc keyset pagination ổn định.
-- Checkpoint theo source ID hoặc offset.
-- Transaction cho từng chunk phù hợp.
-- Idempotent upsert.
-- Metrics và log cho mỗi batch.
-- Retry có giới hạn.
-- Quarantine cho record không xử lý được.
+- Batch size tuned to system load.
+- Stable cursor or keyset pagination.
+- Checkpoints by source ID or offset.
+- Transactions scoped to appropriate chunks.
+- Idempotent upserts.
+- Metrics and logs per batch.
+- Bounded retries.
+- Quarantine for unprocessable records.
 
-Ví dụ pseudocode:
+Example pseudocode:
 
 ~~~java
 for (SourceRecord record : source.readAfter(checkpoint, batchSize)) {
@@ -285,409 +285,409 @@ for (SourceRecord record : source.readAfter(checkpoint, batchSize)) {
 checkpointStore.advanceAfterCommittedBatch();
 ~~~
 
-Đây là pseudocode minh họa. Trong implementation thật, migration log, target write và checkpoint cần có transaction hoặc cơ chế resume đủ an toàn. Không được tiến checkpoint trước khi dữ liệu tương ứng đã được commit.
+This is illustrative pseudocode. In a real implementation, migration logs, target writes, and checkpoints need transactions or sufficiently safe resume semantics. Never advance a checkpoint before corresponding data has committed.
 
 ### Idempotency
 
-Một batch có thể được chạy lại sau timeout hoặc process crash. Cùng một source record và cùng mapping version phải tạo ra kết quả ổn định.
+A batch may be re-run after timeouts or process crashes. The same source record with the same mapping version must produce a deterministic result.
 
-Có thể dùng khóa duy nhất gồm source system, source ID và migration version. Upsert phải có semantics rõ, không ghi đè một phiên bản mới hơn bằng kết quả cũ.
+You can use a unique key combining source system, source ID, and migration version. Upserts must have clear semantics so stale results never overwrite newer versions.
 
-Nếu transform phụ thuộc dữ liệu tham chiếu, cần version hóa cả reference snapshot hoặc lưu lại dữ liệu tham chiếu đã dùng để kết quả có thể tái lập.
+If transformations depend on reference data, version the reference snapshot or store the reference data used so results remain reproducible.
 
-## 10. Đồng bộ thay đổi phát sinh trong khi backfill
+## 10. Sync Changes Occurring During Backfill
 
-Nếu nguồn tiếp tục nhận ghi sau snapshot, hệ thống đích phải nhận các thay đổi đó.
+If the source keeps receiving writes after the snapshot, the target must receive those changes.
 
-Các cách thường dùng:
+Common approaches:
 
-- Change Data Capture từ transaction log.
-- Transactional outbox ở ứng dụng nguồn.
-- Integration event đã được phát hành.
-- Delta export theo watermark.
-- Tạm dừng ghi trong một cửa sổ ngắn.
+- Change Data Capture (CDC) from transaction logs.
+- Transactional outbox in the source application.
+- Published integration events.
+- Watermark-based delta exports.
+- Briefly pausing writes during a short window.
 
-CDC có thể bắt thay đổi ở database level, nhưng cần tránh để schema database trở thành contract domain lâu dài. Adapter nên chuyển thay đổi thành model hoặc contract ổn định trước khi đưa vào context đích.
+CDC captures changes at the database level, though you should avoid turning the database schema into a long-term domain contract. Adapters should translate changes into stable models or contracts before entering the target context.
 
-### Ordering và version
+### Ordering and Versions
 
-Với mỗi Aggregate hoặc entity nguồn, cần xác định cách phát hiện thay đổi cũ:
+For each source Aggregate or entity, determine how to detect stale updates:
 
-- Source version tăng theo từng entity.
-- Sequence hoặc log offset.
-- Event ID để nhận diện duplicate.
-- Timestamp chỉ dùng khi semantics và độ chính xác đủ rõ.
+- Monotonically increasing source version per entity.
+- Sequence number or log offset.
+- Event ID for duplicate detection.
+- Timestamp only when semantics and precision are sufficiently clear.
 
-Không nên chỉ dựa vào timestamp nếu hai thay đổi có thể cùng timestamp hoặc clock giữa hệ thống không đồng bộ.
+Do not rely solely on timestamps if two changes can share the same timestamp or clocks across systems are unsynchronized.
 
-Với snapshot event, consumer có thể áp dụng version mới hơn và bỏ qua version cũ. Với delta event, cần phát hiện gap vì bỏ qua một delta có thể làm state sai.
+With snapshot events, consumers can apply newer versions and ignore older ones. With delta events, detect gaps because skipping a delta can corrupt state.
 
-## 11. Cẩn trọng với dual-write
+## 11. Be Careful with Dual Writes
 
-Dual-write là việc ứng dụng ghi cùng một thay đổi vào hai hệ thống hoặc hai schema.
+Dual write means the application writes the same change to two systems or two schemas.
 
-Ví dụ:
+Example:
 
-1. Ghi Order vào legacy database.
-2. Ghi Order vào new database.
-3. Nếu bước thứ hai thất bại sau khi bước đầu thành công, hai hệ thống lệch nhau.
+1. Write `Order` to the legacy database.
+2. Write `Order` to the new database.
+3. If step two fails after step one succeeds, the two systems diverge.
 
-Nếu không có transaction phân tán hoặc cơ chế phối hợp đáng tin cậy, dual-write dễ tạo partial success.
+Without distributed transactions or reliable coordination, dual writes easily cause partial success.
 
-### Các lựa chọn an toàn hơn
+### Safer Alternatives
 
-- Một hệ thống giữ quyền ghi chính thức; hệ thống kia nhận CDC/event.
-- Dùng transactional outbox để ghi business change và message trong cùng local transaction.
-- Consumer dùng inbox/idempotency và version để áp dụng event.
-- Tạm thời serialize hoặc freeze writes trong cutover nếu cần.
-- Reconciliation phát hiện chênh lệch và có quy trình sửa.
+- One system holds official write authority; the other consumes CDC/events.
+- Use a transactional outbox to record business changes and messages in the same local transaction.
+- Consumers use inbox/idempotency and versions to apply events.
+- Temporarily serialize or freeze writes during cutover if needed.
+- Reconciliation detects discrepancies with an explicit repair workflow.
 
-Nếu bắt buộc dual-write trong một giai đoạn, phải có record trạng thái cho từng lần ghi, retry có kiểm soát, reconciliation và ngày kết thúc. Không nên để dual-write trở thành trạng thái vĩnh viễn.
+If dual write is mandatory for a phase, record status for every write, implement controlled retries, run reconciliation, and set an end date. Do not let dual writes become permanent.
 
-## 12. Transform dữ liệu theo semantics
+## 12. Transform Data by Semantics
 
-Data transformation thường bao gồm nhiều loại chuyển đổi.
+Data transformation typically covers multiple types of conversions.
 
-### Enum và trạng thái
+### Enums and States
 
-Không ánh xạ enum chỉ bằng tên gần giống. Cần bảng mapping được domain expert phê duyệt.
+Never map enums by name similarity alone. Require a mapping table approved by domain experts.
 
-Ví dụ:
+Example:
 
-| Legacy code | New concept | Điều kiện |
+| Legacy code | New concept | Condition |
 |---|---|---|
-| NEW | Draft | Chưa xác nhận |
-| CONFIRMED | Confirmed | Đã thỏa điều kiện xác nhận |
-| PAID | PaymentRecorded | Phải xác minh đã capture hay settlement |
-| CANCEL | Cancelled | Cần giữ reason và thời điểm |
-| CLOSED | ReviewRequired | Nếu không xác định được trạng thái thực |
+| `NEW` | `Draft` | Not yet confirmed |
+| `CONFIRMED` | `Confirmed` | Confirmation conditions satisfied |
+| `PAID` | `PaymentRecorded` | Must verify whether captured or settled |
+| `CANCEL` | `Cancelled` | Preserve reason and timestamp |
+| `CLOSED` | `ReviewRequired` | If true state cannot be determined |
 
-Giá trị unknown không nên bị map âm thầm thành trạng thái mặc định. Hãy quarantine hoặc yêu cầu manual review.
+Unknown values must never be silently mapped to a default state. Quarantine them or require manual review.
 
-### Tiền tệ và độ chính xác
+### Currency and Precision
 
-Cần xác minh:
+Verify:
 
 - Currency code.
-- Đơn vị nguồn là major unit hay minor unit.
-- Precision và scale.
-- Quy tắc rounding.
-- Giá đã gồm thuế hay chưa.
-- Tỷ giá và thời điểm quy đổi nếu có.
+- Whether source unit is major or minor unit.
+- Precision and scale.
+- Rounding rules.
+- Whether prices are tax-inclusive or exclusive.
+- Exchange rates and conversion timestamps if applicable.
 
-Ví dụ 1250 có thể là 1.250 VND, 12,50 USD nếu lưu cent, hoặc 1.250,00 nếu lưu major unit theo convention khác. Không thể suy luận từ con số.
+For example, `1250` could be 1,250 VND, 12.50 USD if stored in cents, or 1,250.00 if stored in major units under another convention. Never guess from the raw number.
 
-### Ngày giờ và timezone
+### Dates, Times, and Timezones
 
-Cần phân biệt:
+Distinguish:
 
-- LocalDate: ngày lịch không có giờ.
-- LocalDateTime: ngày giờ địa phương chưa xác định timezone.
-- Instant: một thời điểm tuyệt đối.
-- OffsetDateTime/ZonedDateTime: có offset hoặc zone.
+- `LocalDate`: calendar date without time.
+- `LocalDateTime`: local date and time without timezone.
+- `Instant`: absolute point in time.
+- `OffsetDateTime`/`ZonedDateTime`: includes offset or zone.
 
-Không tự gắn UTC cho mọi timestamp. Hãy xác định timezone nguồn, timezone nghiệp vụ và cách xử lý DST nếu liên quan.
+Do not blindly attach UTC to every timestamp. Determine the source timezone, business timezone, and DST handling if applicable.
 
-### Đơn vị đo và mã tham chiếu
+### Units of Measure and Reference Codes
 
-Nếu hệ thống cũ lưu trọng lượng bằng gram và hệ thống mới dùng kilogram, phải chuyển đổi chính xác và quy định rounding. Với mã quốc gia, đơn vị đo hoặc mã sản phẩm, cần dùng danh mục có version thay vì hard-code mapping không được quản lý.
+If the old system stores weight in grams and the new system uses kilograms, convert accurately and define rounding. For country codes, units of measure, or product codes, use versioned reference catalogs rather than unmanaged hard-coded mappings.
 
-### Null, default và unknown
+### Null, Default, and Unknown
 
-Null trong legacy có thể có nhiều nghĩa: chưa nhập, không áp dụng, không biết hoặc lỗi migration. Không nên thay mọi null bằng chuỗi rỗng, 0 hoặc một enum mặc định.
+Null in legacy can mean several things: not entered, not applicable, unknown, or migration defect. Do not replace every null with an empty string, 0, or a default enum.
 
-Hãy phân loại semantics và ghi lại quy tắc cho từng field.
+Classify semantics and document rules for every field.
 
-## 13. Giữ identity và ánh xạ quan hệ
+## 13. Preserve Identity and Map Relationships
 
-Identity thường là điểm khó khi chuyển từ hệ thống legacy sang mô hình mới.
+Identity is often tricky when moving from legacy to a new model.
 
-Có thể:
+Options:
 
-- Giữ nguyên ID nguồn nếu format và semantics phù hợp.
-- Tạo ID mới và duy trì bảng mapping source ID → target ID.
-- Giữ cả legacy ID như external reference để đối soát và hỗ trợ tích hợp.
-- Dùng composite key nếu identity nguồn chỉ duy nhất trong một tenant hoặc hệ thống.
+- Keep source IDs if format and semantics fit.
+- Generate new IDs and maintain a `source ID → target ID` mapping table.
+- Retain the legacy ID as an external reference for reconciliation and integration support.
+- Use composite keys if source identity is only unique per tenant or system.
 
-Không dùng tên, email hoặc các field có thể thay đổi làm identity thay thế cho khóa nghiệp vụ.
+Never use names, emails, or mutable fields as identity substitutes for business keys.
 
-### ID mapping registry
+### ID Mapping Registry
 
-Một registry có thể lưu:
+A registry can store:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| sourceSystem | Hệ thống nguồn |
-| sourceType | Loại entity nguồn |
-| sourceId | Identity nguồn |
-| targetContext | Context đích |
-| targetType | Loại entity đích |
-| targetId | Identity đích |
-| migrationVersion | Phiên bản migration |
-| migratedAt | Thời điểm chuyển đổi |
+| `sourceSystem` | Source system |
+| `sourceType` | Source entity type |
+| `sourceId` | Source identity |
+| `targetContext` | Target context |
+| `targetType` | Target entity type |
+| `targetId` | Target identity |
+| `migrationVersion` | Migration version |
+| `migratedAt` | Migration timestamp |
 
-Unique constraint nên bảo vệ cặp sourceSystem/sourceType/sourceId trong phạm vi phù hợp.
+A unique constraint should protect `(sourceSystem, sourceType, sourceId)` within the appropriate scope.
 
-### Quan hệ không resolve được
+### Unresolvable Relationships
 
-Nếu Order tham chiếu CustomerId không tồn tại ở Customer context, không nên tự tạo một Customer giả chỉ để thỏa foreign key. Cần quyết định nghiệp vụ: giữ external reference, tạo placeholder có semantics rõ, quarantine Order hay sửa dữ liệu nguồn trước cutover.
+If an `Order` references a `CustomerId` that does not exist in the Customer context, do not invent a dummy Customer just to satisfy a foreign key. Make a business decision: preserve an external reference, create a placeholder with clear semantics, quarantine the `Order`, or fix source data before cutover.
 
-## 14. Dựng lại Aggregate từ dữ liệu legacy
+## 14. Reconstitute Aggregates from Legacy Data
 
-Schema mới nên phản ánh Aggregate boundary và invariant, không nhất thiết phản ánh bảng nguồn.
+The new schema should reflect Aggregate boundaries and invariants, not necessarily source tables.
 
-Ví dụ, Order Aggregate có thể gồm:
+For example, the `Order` Aggregate may contain:
 
-- OrderId.
-- CustomerId.
-- OrderLines.
-- ShippingAddressSnapshot.
-- PricingSnapshot.
-- OrderStatus.
-- PlacedAt.
+- `OrderId`.
+- `CustomerId`.
+- `OrderLines`.
+- `ShippingAddressSnapshot`.
+- `PricingSnapshot`.
+- `OrderStatus`.
+- `PlacedAt`.
 
-Migration cần dựng Aggregate theo đúng quy tắc:
+Migration must reconstitute the Aggregate following strict rules:
 
-1. Gom header và line theo identity.
-2. Chuyển các field thành Value Object.
-3. Xác định snapshot lịch sử.
-4. Ánh xạ trạng thái và lifecycle.
-5. Kiểm tra invariant của Aggregate.
-6. Ghi Aggregate hoặc cấu trúc persistence tương ứng.
-7. Ghi nguồn và mapping version để truy vết.
+1. Group headers and lines by identity.
+2. Convert fields into Value Objects.
+3. Construct historical snapshots.
+4. Map statuses and lifecycles.
+5. Verify Aggregate invariants.
+6. Persist the Aggregate or corresponding persistence structure.
+7. Record provenance and mapping version for traceability.
 
-Không nên gọi các behavior tạo ra side effect nghiệp vụ như gửi email, giữ hàng hoặc capture payment chỉ vì đang dựng lại Aggregate lịch sử. Data migration phải phân biệt việc khôi phục trạng thái đã xảy ra với việc thực hiện một hành động mới.
+Do not invoke behaviors that produce business side effects like sending emails, reserving stock, or capturing payments merely because you are reconstituting a historical Aggregate. Data migration must distinguish restoring past state from executing a new action.
 
-### Migration factory hoặc reconstitution
+### Migration Factories or Reconstitution
 
-Có thể có factory chuyên biệt để tái tạo state đã tồn tại, với validation phù hợp. Factory này không nên là đường vòng cho application bình thường để bỏ qua invariant. Nếu dữ liệu legacy không thỏa invariant mới, phải có policy xử lý rõ: sửa, quarantine, giữ trạng thái legacy có đánh dấu hoặc tạo case review.
+You may provide a dedicated factory for reconstituting existing state with appropriate validation. This factory must not become a backdoor for normal application flows to bypass invariants. If legacy data violates new invariants, establish an explicit policy: clean up, quarantine, keep a marked legacy status, or open a review case.
 
-## 15. Dữ liệu không hợp lệ và quarantine
+## 15. Invalid Data and Quarantine
 
-Không phải mọi record đều có thể chuyển tự động. Cần phân loại lỗi:
+Not every record can migrate automatically. Classify errors:
 
-- **Fatal:** không thể tiếp tục migration an toàn, ví dụ identity duplicate trong phạm vi phải duy nhất.
-- **Record-level:** một bản ghi lỗi nhưng các bản ghi khác có thể tiếp tục.
-- **Recoverable:** lỗi có thể sửa bằng rule xác định hoặc dữ liệu tham chiếu.
-- **Manual review:** cần domain expert quyết định.
-- **Out of scope:** dữ liệu không còn thuộc phạm vi chuyển đổi nhưng phải có quyết định lưu trữ.
+- **Fatal:** cannot safely continue migration, e.g., duplicate identities where uniqueness is mandatory.
+- **Record-level:** one record fails while other records can proceed.
+- **Recoverable:** error fixable via deterministic rules or reference data.
+- **Manual review:** requires a domain expert decision.
+- **Out of scope:** data no longer in migration scope, requiring an explicit archival decision.
 
-Quarantine nên lưu:
+Quarantine records should store:
 
 - Source identity.
-- Migration run và mapping version.
+- Migration run and mapping version.
 - Error code.
-- Field hoặc rule vi phạm.
+- Violated field or rule.
 - Timestamp.
-- Cách xử lý đề xuất.
-- Trạng thái review và người quyết định.
+- Proposed resolution.
+- Review status and decision maker.
 
-Không nên chỉ ghi log text rồi bỏ qua record. Khi cutover, cần biết rõ số lượng và giá trị nghiệp vụ của record chưa xử lý.
+Do not merely write text logs and skip records. At cutover, you need exact counts and business values of unhandled records.
 
-### Không tự sửa dữ liệu một cách âm thầm
+### Do Not Silently Auto-Fix Data
 
-Ví dụ, nếu postal code thiếu, không tự điền mã phổ biến nhất. Nếu currency không rõ, không gán currency mặc định. Nếu trạng thái CLOSED mơ hồ, không đoán thành Delivered.
+For example, if a postal code is missing, do not fill in the most common code. If currency is unclear, do not assign a default currency. If status `CLOSED` is ambiguous, do not guess `Delivered`.
 
-Một default chỉ hợp lệ khi policy nghiệp vụ quy định rõ, có thể truy vết và được phê duyệt.
+A default is only valid when business policy explicitly specifies it, it is traceable, and it is approved.
 
-## 16. Bảo toàn lịch sử và thời gian
+## 16. Preserve History and Time
 
-Migration có thể phải giữ nhiều loại thời gian:
+Migration may need to preserve multiple timestamps:
 
-- occurredAt: thời điểm sự kiện thực sự xảy ra.
-- effectiveAt: thời điểm dữ kiện có hiệu lực.
-- recordedAt: thời điểm hệ thống nguồn ghi nhận.
-- migratedAt: thời điểm bản ghi được chuyển sang hệ thống mới.
+- `occurredAt`: when the event actually happened.
+- `effectiveAt`: when the fact took effect.
+- `recordedAt`: when the source system recorded it.
+- `migratedAt`: when the record was moved to the new system.
 
-Không nên thay recordedAt của nguồn bằng migratedAt. Hai thời điểm trả lời hai câu hỏi khác nhau.
+Do not replace source `recordedAt` with `migratedAt`. The two timestamps answer different questions.
 
-Với giao dịch đã hoàn tất, cần giữ snapshot và chứng từ lịch sử. Ví dụ Order đã đặt có thể cần giữ tên sản phẩm, giá, currency và địa chỉ tại thời điểm đặt, dù các dữ liệu hiện tại đã thay đổi.
+For completed transactions, preserve snapshots and historical records. For example, a placed `Order` may need product names, prices, currencies, and addresses as of order placement, even if current master data has changed.
 
-Nếu hệ thống mới hỗ trợ bitemporal data, cần xác định cách nạp valid time và transaction time. Không nên tạo lịch sử giả bằng cách gán migratedAt thành effectiveAt.
+If the new system supports bitemporal data, define how valid time and transaction time are populated. Do not fabricate history by setting `migratedAt` as `effectiveAt`.
 
-### Event history và audit
+### Event History and Audit
 
-Nếu legacy có audit log hoặc event history, cần quyết định:
+If legacy has audit logs or event history, decide:
 
-- Chuyển toàn bộ event hay chỉ snapshot hiện tại?
-- Event có đủ identity và thứ tự không?
-- Có thể replay an toàn không?
-- Có event nào chỉ là technical log, không phải domain event?
-- Dữ liệu nhạy cảm trong lịch sử có retention riêng không?
+- Migrate all events or only the current snapshot?
+- Do events have sufficient identity and ordering?
+- Can they be replayed safely?
+- Are some events purely technical logs rather than domain events?
+- Does sensitive historical data have distinct retention rules?
 
-Không nên biến mọi row change trong database thành Domain Event. Chỉ những fact có ý nghĩa nghiệp vụ mới nên đi vào event model.
+Do not convert every database row change into a Domain Event. Only facts with business meaning belong in the event model.
 
-## 17. Reconciliation là gì và vì sao cần thiết?
+## 17. What Is Reconciliation and Why Is It Needed?
 
-Reconciliation là quá trình đối chiếu dữ liệu nguồn và dữ liệu đích để xác nhận migration đã bảo toàn đúng thông tin và ý nghĩa.
+Reconciliation is the process of cross-checking source and target data to confirm migration preserved information and meaning accurately.
 
-Chỉ kiểm tra số dòng là chưa đủ. Hai hệ thống có thể có cùng số bản ghi nhưng khác identity, amount, trạng thái hoặc quan hệ.
+Checking row counts alone is insufficient. Two systems can have identical record counts while differing in identities, amounts, statuses, or relationships.
 
-Một bộ reconciliation tốt kiểm tra nhiều lớp:
+A thorough reconciliation suite checks multiple layers:
 
-1. **Completeness:** bản ghi cần chuyển có đầy đủ ở đích không?
-2. **Uniqueness:** có duplicate hoặc identity collision không?
-3. **Referential integrity:** các reference có resolve đúng không?
-4. **Semantic correctness:** giá trị sau transform có đúng nghĩa không?
-5. **Aggregate invariants:** state mới có hợp lệ không?
-6. **Financial/business totals:** tổng tiền, số lượng, số dư có khớp theo quy tắc không?
-7. **Temporal correctness:** timestamp và khoảng hiệu lực có được giữ đúng không?
-8. **Operational readiness:** dữ liệu mới có được consumer đọc và xử lý đúng không?
+1. **Completeness:** are all in-scope records present in the target?
+2. **Uniqueness:** are there duplicates or identity collisions?
+3. **Referential integrity:** do all references resolve properly?
+4. **Semantic correctness:** do transformed values preserve meaning?
+5. **Aggregate invariants:** are new states valid?
+6. **Financial/business totals:** do monetary totals, quantities, and balances match according to rules?
+7. **Temporal correctness:** are timestamps and effective periods preserved accurately?
+8. **Operational readiness:** can consumers read and process the new data properly?
 
-### Reconciliation theo nhiều cấp
+### Multi-Level Reconciliation
 
-| Cấp | Ví dụ kiểm tra |
+| Level | Example check |
 |---|---|
-| Dataset | Tổng số record nguồn/đích |
-| Partition | Số record theo ngày, tenant hoặc trạng thái |
-| Aggregate | Tổng tiền và số line của từng Order |
-| Field | So sánh từng giá trị sau normalization |
-| Relationship | CustomerId, ProductId và các reference |
-| Business invariant | Không có payment refund vượt số tiền capture |
-| Event stream | Không mất sequence hoặc version cần thiết |
+| Dataset | Total source/target record counts |
+| Partition | Record counts by date, tenant, or status |
+| Aggregate | Total amount and line count of each `Order` |
+| Field | Value-by-value comparison after normalization |
+| Relationship | `CustomerId`, `ProductId`, and other references |
+| Business invariant | No refunded payment exceeds captured amount |
+| Event stream | No missing sequences or required versions |
 
-## 18. Reconciliation bằng count, sum và checksum
+## 18. Reconciliation Using Counts, Sums, and Checksums
 
-Các phép đối soát tổng hợp giúp phát hiện sai lệch nhanh:
+Aggregate reconciliation checks catch discrepancies quickly:
 
-- COUNT(*) theo nhóm.
-- SUM(amount) theo currency và kỳ.
-- SUM(quantity) theo warehouse/product.
-- MIN/MAX timestamp.
-- Số lượng null hoặc unknown status.
-- Số lượng duplicate key.
-- Checksum/hash trên dữ liệu canonicalized.
+- `COUNT(*)` by group.
+- `SUM(amount)` by currency and period.
+- `SUM(quantity)` by warehouse/product.
+- `MIN`/`MAX` timestamps.
+- Counts of null or unknown statuses.
+- Counts of duplicate keys.
+- Checksums/hashes over canonicalized data.
 
-Ví dụ, tổng tiền phải nhóm theo currency. Cộng 100 USD và 100 EUR thành 200 mà không quy đổi là sai về nghiệp vụ.
+For example, monetary totals must be grouped by currency. Adding 100 USD and 100 EUR into 200 without conversion is wrong in business terms.
 
-Checksum chỉ hữu ích khi hai phía dùng cùng canonicalization, cùng thứ tự và cùng field set. Hash giống nhau không chứng minh mọi invariant domain đều đúng; hash khác nhau cũng cần drill down để tìm record gây lệch.
+Checksums are only useful when both sides apply identical canonicalization, ordering, and field sets. Matching hashes do not prove every domain invariant holds; mismatched hashes still require drilling down to locate offending records.
 
-### So sánh theo key
+### Key-Based Comparison
 
-Khi phát hiện chênh lệch, so sánh theo business identity hoặc mapping registry:
+When discrepancies appear, compare by business identity or mapping registry:
 
-- Record chỉ có ở nguồn.
-- Record chỉ có ở đích.
-- Record có ở cả hai nhưng field khác.
-- Record có reference không resolve.
-- Record được quarantine.
+- Records only in source.
+- Records only in target.
+- Records in both with differing fields.
+- Records with unresolved references.
+- Quarantined records.
 
-Một báo cáo reconciliation cần cung cấp số lượng và danh sách identity để có thể điều tra.
+A reconciliation report must provide counts and identity lists so investigations can proceed.
 
-## 19. Reconciliation theo invariant nghiệp vụ
+## 19. Reconciliation by Business Invariants
 
-Các kiểm tra domain thường quan trọng hơn kiểm tra cấu trúc.
+Domain checks are often more important than structural checks.
 
-Ví dụ:
+Examples:
 
-- Mỗi Order Confirmed phải có ít nhất một OrderLine.
-- Tổng line amount cộng discount/tax phải khớp total theo rounding policy.
-- Payment đã refund không vượt captured amount.
-- Reservation không vượt on-hand inventory.
-- Một Invoice chỉ thuộc một Order theo quy tắc domain.
-- Mọi shipment phải tham chiếu một Order hợp lệ.
-- Một Aggregate không có hai child cùng identity nếu quy tắc cấm.
+- Every Confirmed `Order` must have at least one `OrderLine`.
+- Sum of line amounts plus discounts/taxes must match total under the rounding policy.
+- Refunded payment must not exceed captured amount.
+- Reservations must not exceed on-hand inventory.
+- An `Invoice` belongs to only one `Order` per domain rules.
+- Every shipment must reference a valid `Order`.
+- An Aggregate cannot contain two children with the same identity if prohibited by rules.
 
-Các invariant phải được diễn đạt bằng ngôn ngữ của context sở hữu. Không gom mọi kiểm tra vào một query SQL tổng quát nếu nó không thể thể hiện semantics.
+Invariants must be expressed in the language of the owning context. Do not cram every check into a single generic SQL query if it cannot express semantics.
 
-Nếu invariant bị vi phạm trong dữ liệu lịch sử, cần quyết định record được sửa, quarantine, giữ dưới dạng legacy exception hay cần một adjustment nghiệp vụ. Không nên bỏ qua chỉ vì dữ liệu đã tồn tại lâu.
+If historical data violates invariants, decide whether records are repaired, quarantined, kept as legacy exceptions, or require a business adjustment. Never ignore violations simply because the data is old.
 
-## 20. Đối soát thay đổi trong lúc migration
+## 20. Reconciling Changes During Migration
 
-Snapshot ban đầu không bao gồm những thay đổi xảy ra sau mốc snapshot. Vì vậy cần đối soát cả phần delta.
+The initial snapshot excludes changes occurring after the snapshot point. Therefore, deltas must also be reconciled.
 
-Một cách làm:
+One approach:
 
-1. Chọn consistent snapshot và ghi source offset/watermark.
-2. Backfill snapshot vào đích.
-3. Consume CDC/event bắt đầu từ offset tương ứng.
-4. Áp dụng thay đổi theo version hoặc sequence.
-5. Đo consumer lag.
-6. Chờ đích bắt kịp nguồn.
-7. So sánh delta count và trạng thái theo partition.
-8. Chốt watermark cuối trước cutover.
+1. Take a consistent snapshot and record source offset/watermark.
+2. Backfill the snapshot to target.
+3. Consume CDC/events starting from the matching offset.
+4. Apply changes by version or sequence.
+5. Measure consumer lag.
+6. Wait for target to catch up with source.
+7. Compare delta counts and states by partition.
+8. Lock the final watermark before cutover.
 
-Cần xử lý duplicate và out-of-order. Nếu consumer nhận version 12 rồi version 11, snapshot projection có thể bỏ qua version 11. Với delta event, phải phát hiện gap và replay hoặc lấy snapshot mới.
+Handle duplicates and out-of-order delivery. If a consumer receives version 12 and then version 11, a snapshot projection can discard version 11. For delta events, gaps must be detected and replayed or refreshed from a snapshot.
 
-### Watermark không chỉ là timestamp
+### Watermarks Are More Than Timestamps
 
-Watermark nên dùng một mốc có semantics rõ như log sequence number, offset hoặc version. Timestamp có thể trùng hoặc bị ảnh hưởng bởi clock skew, nên không phải lúc nào cũng đủ để xác định chính xác ranh giới thay đổi.
+Watermarks should use a marker with clear semantics such as a log sequence number, offset, or version. Timestamps can collide or suffer clock skew, making them insufficient on their own to pinpoint exact change boundaries.
 
-## 21. Cutover: chuyển quyền ghi sang hệ thống mới
+## 21. Cutover: Shifting Write Authority to the New System
 
-Cutover là thời điểm chuyển traffic hoặc ownership từ hệ thống cũ sang hệ thống mới.
+Cutover is the point when traffic or ownership transitions from the old system to the new system.
 
-Một checklist cutover thường gồm:
+A cutover checklist typically includes:
 
-1. Xác nhận backup và restore đã được thử.
-2. Xác nhận mapping version và migration artifact đã được khóa.
-3. Xác nhận backfill hoàn tất.
-4. Xác nhận CDC/event lag nằm trong ngưỡng cho phép.
-5. Thông báo và mở maintenance/read-only window nếu cần.
-6. Ngừng nhận hoặc tạm giữ write command ở nguồn theo kế hoạch.
-7. Drain queue và ghi final watermark.
-8. Áp dụng delta cuối cùng.
-9. Chạy reconciliation cuối.
-10. Kiểm tra invariant và smoke test trên hệ thống mới.
-11. Chuyển routing và quyền ghi sang owner mới.
-12. Theo dõi metric và lỗi trong giai đoạn hypercare.
-13. Chỉ contract schema cũ sau khi đủ điều kiện.
+1. Verify backups and restores have been tested.
+2. Confirm mapping versions and migration artifacts are locked.
+3. Confirm backfill is complete.
+4. Confirm CDC/event lag is within tolerance.
+5. Announce and open maintenance/read-only windows if needed.
+6. Pause or hold write commands at the source as planned.
+7. Drain queues and record the final watermark.
+8. Apply final deltas.
+9. Run final reconciliation.
+10. Verify invariants and smoke tests on the new system.
+11. Switch routing and write authority to the new owner.
+12. Monitor metrics and errors during hypercare.
+13. Contract the old schema only when exit conditions are met.
 
-### Cutover theo tenant hoặc cohort
+### Cutover by Tenant or Cohort
 
-Nếu migration theo từng nhóm, cần có routing rõ theo tenant/customer/order partition. Một identity phải luôn được định tuyến đến đúng nơi có quyền ghi.
+If migrating in groups, ensure clear routing by tenant/customer/order partition. Each identity must consistently route to the system holding write authority.
 
-Tránh trường hợp cùng một customer có một số request ghi vào legacy, số khác vào hệ thống mới vì cache hoặc routing không đồng nhất.
+Avoid scenarios where some requests for the same customer write to legacy and others write to the new system due to caching or inconsistent routing.
 
-### Tiêu chí Go/No-Go
+### Go/No-Go Criteria
 
-Trước cutover cần có ngưỡng định lượng đã thống nhất:
+Before cutover, establish agreed quantitative thresholds:
 
-- Tỷ lệ record được migrate.
-- Số lượng và giá trị record quarantine.
-- Reconciliation mismatch còn lại.
+- Percentage of migrated records.
+- Count and business value of quarantined records.
+- Remaining reconciliation mismatches.
 - CDC lag.
-- Error rate và latency.
-- Kết quả smoke test.
-- Khả năng restore/forward recovery.
-- Người có quyền quyết định Go/No-Go.
+- Error rates and latency.
+- Smoke test results.
+- Restore/forward-recovery readiness.
+- Who holds Go/No-Go decision authority.
 
-Không quyết định chỉ dựa trên cảm giác rằng migration gần xong.
+Never decide based solely on a gut feeling that migration is nearly done.
 
-## 22. Rollback và forward recovery
+## 22. Rollback and Forward Recovery
 
-Rollback ứng dụng và rollback dữ liệu là hai việc khác nhau.
+Application rollback and data rollback are two different things.
 
-Nếu hệ thống mới chưa nhận write và chưa tạo side effect, có thể chuyển routing về legacy tương đối đơn giản. Nhưng sau khi hệ thống mới đã nhận giao dịch, quay lại legacy có thể làm mất dữ liệu mới hoặc tạo hai nguồn sự thật.
+If the new system has not accepted writes or produced side effects, switching routing back to legacy is relatively simple. Once the new system accepts transactions, reverting to legacy can lose new data or create two sources of truth.
 
-### Trước cutover
+### Before Cutover
 
-Có thể hủy migration run, sửa mapping và chạy lại từ checkpoint hoặc snapshot mới nếu dữ liệu đích chưa được công bố.
+You can cancel the migration run, fix mappings, and re-run from a checkpoint or fresh snapshot if target data has not been exposed.
 
-### Sau cutover nhưng trước write mới
+### After Cutover but Before New Writes
 
-Có thể quay routing về nguồn nếu schema và dữ liệu vẫn đồng bộ, đồng thời xác nhận không có request đang xử lý.
+You can revert routing to the source if schemas and data remain synced and you verify no requests are in flight.
 
-### Sau khi hệ thống mới đã nhận write
+### After the New System Has Accepted Writes
 
-Cần có chiến lược rõ:
+A clear strategy is needed:
 
-- Reverse replication có kiểm soát nếu mô hình cho phép.
-- Export các thay đổi mới về legacy qua mapping ngược đã kiểm thử.
-- Giữ write freeze trong lúc xác định chênh lệch.
-- Forward recovery bằng cách sửa lỗi ở hệ thống mới.
-- Compensation cho side effect đã xảy ra.
-- Manual reconciliation nếu không thể tự động đảo.
+- Controlled reverse replication if the models allow it.
+- Export new changes back to legacy via tested reverse mappings.
+- Maintain a write freeze while resolving discrepancies.
+- Forward recovery by fixing bugs in the new system.
+- Compensation for external side effects already executed.
+- Manual reconciliation if automatic reversal is impossible.
 
-Mapping ngược không phải lúc nào cũng tồn tại. Nếu mô hình mới giàu semantics hơn legacy, có thể không thể biểu diễn đầy đủ thay đổi trong schema cũ.
+Reverse mappings do not always exist. If the new model is semantically richer than legacy, changes may not be fully representable in the old schema.
 
-### Ưu tiên forward recovery khi rollback không an toàn
+### Prefer Forward Recovery When Rollback Is Unsafe
 
-Một khi hệ thống mới đã là nơi phát sinh giao dịch chính thức, sửa lỗi tiến về phía trước có thể an toàn hơn đưa dữ liệu quay lại mô hình cũ. Quyết định phải được chuẩn bị trước cutover, không chờ sự cố mới nghĩ đến.
+Once the new system has become the official source of live transactions, fixing issues forward can be safer than pushing data back into the old model. This decision must be prepared before cutover, not improvised during an incident.
 
-## 23. Ví dụ: chuyển Order từ schema legacy sang Aggregate mới
+## 23. Example: Migrating Orders from Legacy Schema to a New Aggregate
 
-Giả sử legacy có hai bảng:
+Suppose legacy has two tables:
 
 ~~~sql
 CREATE TABLE legacy_order (
@@ -709,23 +709,23 @@ CREATE TABLE legacy_order_line (
 );
 ~~~
 
-Mô hình mới có thể gồm Order Aggregate, OrderLine và các Value Object. Bảng legacy không quyết định trực tiếp cấu trúc Aggregate.
+The new model may consist of an `Order` Aggregate, `OrderLine`, and Value Objects. Legacy tables do not directly dictate Aggregate structure.
 
-Mapping cần làm rõ:
+Mappings to clarify:
 
-| Field legacy | Khái niệm mới | Cần xác minh |
+| Legacy field | New concept | What to verify |
 |---|---|---|
-| order_no | OrderId hoặc legacy reference | Identity có duy nhất toàn hệ thống không? |
-| customer_no | CustomerId | Có mapping sang Customer context không? |
-| status | OrderStatus | Semantics từng trạng thái là gì? |
-| total_amount | Money | Đơn vị minor/major unit nào? |
-| currency_code | Currency | Có mã nào chưa hỗ trợ không? |
-| created_at | placedAt hoặc recordedAt | Timestamp có timezone nào? |
-| ship_to | AddressSnapshot | Có thể parse và giữ raw value không? |
-| quantity | Quantity | Có giá trị 0/âm không? |
-| unit_price | Money snapshot | Precision và currency có nhất quán không? |
+| `order_no` | `OrderId` or legacy reference | Is identity globally unique? |
+| `customer_no` | `CustomerId` | Does it map to the Customer context? |
+| `status` | `OrderStatus` | What are the semantics of each status? |
+| `total_amount` | `Money` | Minor or major unit? |
+| `currency_code` | `Currency` | Are there unsupported codes? |
+| `created_at` | `placedAt` or `recordedAt` | Which timezone applies to timestamps? |
+| `ship_to` | `AddressSnapshot` | Can it be parsed while keeping raw value? |
+| `quantity` | `Quantity` | Are there zero/negative values? |
+| `unit_price` | `Money` snapshot | Are precision and currency consistent? |
 
-Một transform có thể diễn đạt như sau:
+A transformation can be expressed as:
 
 ~~~java
 Order migrate(LegacyOrder source, List<LegacyOrderLine> lines) {
@@ -758,154 +758,154 @@ Order migrate(LegacyOrder source, List<LegacyOrderLine> lines) {
 }
 ~~~
 
-Đây là ví dụ khái niệm. Implementation cần xử lý lỗi mapping, null, duplicate, version, snapshot và invariant. Reconstitute là factory tái tạo dữ liệu đã tồn tại, không tự động phát các side effect như confirm order hoặc reserve stock.
+This is a conceptual example. A real implementation must handle mapping errors, nulls, duplicates, versions, snapshots, and invariants. `reconstitute` is a factory rebuilding existing data, not automatically emitting side effects like confirming orders or reserving stock.
 
-### Kiểm tra sau khi chuyển
+### Post-Migration Checks
 
-Với mỗi Order:
+For each `Order`:
 
-- Tổng số line khớp nguồn.
-- Mỗi line có product reference hợp lệ hoặc trạng thái ngoại lệ được ghi nhận.
-- Quantity dương.
-- Currency nhất quán theo policy.
-- Tổng tiền khớp phép tính theo rounding rule.
-- Status mapping hợp lệ.
-- Timestamp giữ đúng semantics.
-- Customer reference có thể truy vết về source ID.
+- Line count matches source.
+- Each line has a valid product reference or recorded exception state.
+- Quantities are positive.
+- Currencies are consistent per policy.
+- Total amount matches line sums under rounding rules.
+- Status mapping is valid.
+- Timestamps preserve accurate semantics.
+- Customer reference traces back to source ID.
 
-## 24. Kiểm thử migration trước khi chạy production
+## 24. Testing Migration Before Running in Production
 
-Migration cần được kiểm thử như một phần mềm có input, transform, state và failure mode.
+Migration must be tested like software with inputs, transforms, states, and failure modes.
 
-Các loại test:
+Test categories:
 
-| Loại test | Mục tiêu |
+| Test type | Goal |
 |---|---|
-| Mapping unit test | Field được chuyển đúng semantics |
-| Boundary test | Null, empty, max, negative, timestamp biên |
-| Golden dataset test | Bộ dữ liệu mẫu có kết quả đích đã xác nhận |
-| Property test | Tính chất tổng quát của transform |
-| Idempotency test | Chạy lại không tạo duplicate hoặc làm sai state |
-| Resume test | Process restart từ checkpoint không bỏ sót |
-| Reconciliation test | Báo cáo mismatch chính xác |
-| Volume/performance test | Batch xử lý đạt throughput và lock budget |
-| CDC ordering test | Duplicate, out-of-order và gap được xử lý |
-| Cutover rehearsal | Thực hiện đầy đủ runbook trong môi trường tương đương |
-| Recovery test | Restore, rollback hoặc forward recovery hoạt động |
+| Mapping unit tests | Fields transform with accurate semantics |
+| Boundary tests | Null, empty, max, negative, boundary timestamps |
+| Golden dataset tests | Sample dataset with verified target outcomes |
+| Property tests | General transformation invariants |
+| Idempotency tests | Re-running creates no duplicates or state corruption |
+| Resume tests | Restarting from checkpoint drops nothing |
+| Reconciliation tests | Mismatch reporting works accurately |
+| Volume/performance tests | Batch processing meets throughput and lock budgets |
+| CDC ordering tests | Duplicates, out-of-order events, and gaps are handled |
+| Cutover rehearsal | Full runbook executed in an equivalent environment |
+| Recovery tests | Restore, rollback, or forward recovery works |
 
-### Golden dataset
+### Golden Dataset
 
-Tạo một tập record đại diện gồm cả trường hợp bình thường và khó:
+Create a representative set of records covering both normal and difficult cases:
 
-- Đơn có nhiều line.
-- Đơn không có customer reference.
-- Currency khác nhau.
-- Timestamp ở timezone khác nhau.
-- Status legacy đã ngừng dùng.
-- Duplicate identity.
-- Record thiếu field bắt buộc.
-- Giao dịch đã hoàn tất có snapshot lịch sử.
-- Bản ghi có audit/correction.
+- Multi-line orders.
+- Orders missing customer references.
+- Different currencies.
+- Timestamps across different timezones.
+- Deprecated legacy statuses.
+- Duplicate identities.
+- Records missing required fields.
+- Completed transactions with historical snapshots.
+- Records with audits/corrections.
 
-Domain expert xác nhận kết quả mong đợi của golden dataset. Khi mapping thay đổi, chạy lại để phát hiện regression.
+Domain experts confirm expected target outputs of the golden dataset. Whenever mappings change, re-run to detect regressions.
 
-## 25. Bảo mật, privacy và audit trong migration
+## 25. Security, Privacy, and Audit in Migration
 
-Dữ liệu migration có thể chứa thông tin cá nhân, payment reference hoặc dữ liệu nhạy cảm. Cần áp dụng nguyên tắc tối thiểu hóa:
+Migration data may contain personal information, payment references, or sensitive records. Apply minimization principles:
 
-- Chỉ đọc và chuyển dữ liệu nằm trong phạm vi.
-- Mã hóa dữ liệu khi truyền và khi lưu staging.
-- Giới hạn quyền truy cập theo vai trò.
-- Không ghi payload nhạy cảm vào log.
-- Có retention cho staging, file export và quarantine.
-- Audit ai chạy migration, khi nào, với mapping version nào.
-- Có kiểm soát xóa hoặc ẩn dữ liệu theo policy.
-- Kiểm tra backup và restore theo yêu cầu bảo vệ dữ liệu.
+- Read and migrate only in-scope data.
+- Encrypt data in transit and in staging storage.
+- Restrict access by role.
+- Never write sensitive payloads to logs.
+- Enforce retention limits on staging, export files, and quarantine stores.
+- Audit who ran migration, when, and with which mapping version.
+- Enforce deletion or masking policies.
+- Verify backups and restores against data protection requirements.
 
-Không nên để file CSV chứa dữ liệu khách hàng nằm lại vô thời hạn trên máy chạy migration.
+Never leave CSV files containing customer data sitting indefinitely on a migration runner machine.
 
-## 26. Observability và runbook cho migration
+## 26. Observability and Runbooks for Migration
 
-Một migration cần có dashboard hoặc báo cáo vận hành:
+A migration needs an operational dashboard or report:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Source records scanned | Số record nguồn đã đọc |
-| Target records written | Số record đích đã ghi |
-| Transform success/failure | Kết quả transform |
-| Quarantine count | Số record cần review |
-| Batch throughput | Số record xử lý mỗi giây/phút |
-| Checkpoint position | Tiến độ có thể resume |
-| CDC lag | Khoảng trễ đồng bộ thay đổi |
-| Duplicate/old event count | Event lặp hoặc cũ |
-| Reconciliation mismatch | Sai lệch giữa nguồn và đích |
-| Cutover readiness | Mức đáp ứng tiêu chí Go/No-Go |
+| Source records scanned | Number of source records read |
+| Target records written | Number of target records persisted |
+| Transform success/failure | Transformation outcomes |
+| Quarantine count | Records needing review |
+| Batch throughput | Records processed per second/minute |
+| Checkpoint position | Resumable progress |
+| CDC lag | Change synchronization delay |
+| Duplicate/old event count | Duplicate or stale events |
+| Reconciliation mismatch | Drift between source and target |
+| Cutover readiness | Status against Go/No-Go criteria |
 
-Runbook nên chỉ rõ:
+Runbooks should specify:
 
-- Ai có quyền bắt đầu/dừng migration.
-- Cách xác định migration run và checkpoint.
-- Khi nào retry một batch.
-- Khi nào quarantine hoặc dừng toàn bộ.
-- Cách chạy reconciliation.
-- Cách xử lý record ngoại lệ.
-- Ai quyết định cutover.
-- Điều kiện rollback hoặc forward recovery.
-- Cách liên hệ owner của từng Bounded Context.
+- Who has authority to start/stop migration.
+- How to identify a migration run and checkpoint.
+- When to retry a batch.
+- When to quarantine or halt completely.
+- How to run reconciliation.
+- How to resolve exception records.
+- Who decides cutover.
+- Conditions for rollback or forward recovery.
+- How to contact owners of each Bounded Context.
 
-Không chạy lại toàn bộ job chỉ vì một batch thất bại nếu checkpoint và idempotency cho phép resume an toàn.
+Do not re-run the entire job just because one batch failed if checkpoints and idempotency support safe resume.
 
-## 27. Quy trình migration theo từng giai đoạn
+## 27. Phased Migration Workflow
 
-Một quy trình có thể được tổ chức như sau:
+A workflow can be organized as follows:
 
-1. **Discovery:** xác định hệ thống nguồn, đích, data owner và phạm vi.
-2. **Profiling:** khảo sát chất lượng, phân bố và ngoại lệ dữ liệu.
-3. **Domain mapping:** thống nhất semantics, identity, invariant và lịch sử.
-4. **Schema expand:** tạo cấu trúc mới tương thích với hệ thống đang chạy.
-5. **Migration tooling:** xây transform, checkpoint, quarantine và audit.
-6. **Dry run:** chạy trên snapshot đại diện và đo throughput.
-7. **Initial backfill:** nạp dữ liệu lịch sử.
-8. **Change capture:** đồng bộ delta sau snapshot.
-9. **Reconciliation:** kiểm tra completeness, semantics và invariant.
-10. **Cutover rehearsal:** diễn tập routing, write freeze và recovery.
-11. **Cutover:** chuyển quyền ghi và traffic theo cohort hoặc toàn hệ thống.
-12. **Hypercare:** theo dõi lỗi, latency, mismatch và workflow.
-13. **Contract:** loại bỏ schema và adapter cũ khi đã an toàn.
-14. **Closure:** lưu báo cáo, mapping version, audit và quyết định ngoại lệ.
+1. **Discovery:** identify source systems, target systems, data owners, and scope.
+2. **Profiling:** examine data quality, distributions, and exceptions.
+3. **Domain mapping:** agree on semantics, identities, invariants, and history.
+4. **Schema expand:** create new structures compatible with the running system.
+5. **Migration tooling:** build transforms, checkpoints, quarantine, and audits.
+6. **Dry run:** run against a representative snapshot and measure throughput.
+7. **Initial backfill:** load historical data.
+8. **Change capture:** sync post-snapshot deltas.
+9. **Reconciliation:** verify completeness, semantics, and invariants.
+10. **Cutover rehearsal:** rehearse routing, write freezes, and recovery.
+11. **Cutover:** switch write authority and traffic by cohort or whole system.
+12. **Hypercare:** monitor errors, latency, mismatches, and workflows.
+13. **Contract:** remove legacy schemas and adapters once safe.
+14. **Closure:** archive reports, mapping versions, audits, and exception decisions.
 
-Mỗi giai đoạn cần có exit criteria rõ. Không chuyển sang giai đoạn tiếp theo chỉ vì script đã chạy hết.
+Each phase needs clear exit criteria. Do not advance to the next phase merely because a script finished running.
 
-## 28. Checklist di chuyển lược đồ và dữ liệu
+## 28. Schema and Data Migration Checklist
 
-Trước khi cutover, hãy kiểm tra:
+Before cutover, verify:
 
-- Source và target schema đã được version hóa chưa?
-- Ownership của từng business fact đã rõ chưa?
-- Mapping có mô tả semantics chứ không chỉ tên cột không?
-- Identity và mapping registry có unique constraint chưa?
-- Currency, unit, timezone và precision đã xác minh chưa?
-- Null, empty, unknown và default có policy rõ chưa?
-- Enum mapping có được domain expert phê duyệt chưa?
-- Aggregate được dựng lại theo invariant mới chưa?
-- Historical snapshot và audit có được giữ đúng không?
-- Backfill có consistent snapshot và checkpoint không?
-- CDC/delta có offset, ordering, version và idempotency không?
-- Dual-write có tránh được hoặc có thời hạn và reconciliation không?
-- Quarantine có lưu source identity và reason code không?
-- Reconciliation có kiểm tra count, sum, reference và invariant không?
-- Cutover có final watermark và write ownership rõ không?
-- Rollback/forward recovery đã được diễn tập chưa?
-- Backup/restore đã được thử trong môi trường tương đương chưa?
-- Privacy, encryption và retention được áp dụng chưa?
-- Dashboard và runbook đã sẵn sàng chưa?
-- Go/No-Go criteria và người phê duyệt đã xác định chưa?
-- Legacy schema chỉ bị contract sau khi consumer đã chuyển hết chưa?
+- Are source and target schemas versioned?
+- Is ownership of each business fact clear?
+- Do mappings describe semantics rather than just column names?
+- Do identities and the mapping registry have unique constraints?
+- Are currency, units, timezones, and precision verified?
+- Are policies clear for null, empty, unknown, and defaults?
+- Are enum mappings approved by domain experts?
+- Are Aggregates reconstituted according to new invariants?
+- Are historical snapshots and audits preserved properly?
+- Does backfill have consistent snapshots and checkpoints?
+- Does CDC/delta handling support offsets, ordering, versions, and idempotency?
+- Are dual writes avoided, or bounded with timelines and reconciliation?
+- Does quarantine record source identities and reason codes?
+- Does reconciliation verify counts, sums, references, and invariants?
+- Does cutover have a clear final watermark and write ownership?
+- Have rollback/forward recovery procedures been rehearsed?
+- Have backup/restore been tested in an equivalent environment?
+- Are privacy, encryption, and retention enforced?
+- Are dashboards and runbooks ready?
+- Are Go/No-Go criteria and approvers defined?
+- Is legacy schema contracted only after all consumers have migrated?
 
-## 29. Kết luận
+## 29. Conclusion
 
-Di chuyển lược đồ và dữ liệu trong một hệ thống DDD là quá trình chuyển đổi cả cấu trúc lẫn ý nghĩa nghiệp vụ. Một migration chỉ copy đủ record chưa chứng minh hệ thống mới đúng. Cần xác định ownership, mapping semantics, identity, thời gian, snapshot và invariant; sau đó backfill và đồng bộ thay đổi bằng quy trình có checkpoint, idempotency và khả năng resume.
+Schema and data migration in a DDD system is a process of transforming both structure and business meaning. A migration that merely copies matching record counts does not prove the new system is correct. Establish ownership, mapping semantics, identities, timestamps, snapshots, and invariants; then backfill and synchronize changes through checkpointed, idempotent, resumable workflows.
 
-Reconciliation phải kiểm tra nhiều cấp: completeness, uniqueness, relationship, business totals, temporal correctness và invariant của Aggregate. Cutover cần có watermark, tiêu chí Go/No-Go, quyền ghi rõ ràng và kế hoạch recovery. Sau khi hệ thống mới ổn định, mới loại bỏ schema và đường tích hợp cũ.
+Reconciliation must verify multiple layers: completeness, uniqueness, relationships, business totals, temporal correctness, and Aggregate invariants. Cutover requires watermarks, Go/No-Go criteria, clear write authority, and recovery plans. Only once the new system stabilizes should legacy schemas and integration paths be removed.
 
-Khi migration được thiết kế như một quy trình nghiệp vụ có thể quan sát, kiểm chứng và truy vết, đội ngũ có thể chuyển đổi từng phần mà vẫn giữ được tính đúng đắn của dữ liệu và quyền sở hữu rõ ràng giữa các Bounded Context.
+When migration is designed as an observable, verifiable, and traceable business process, teams can transition piece by piece while preserving data correctness and clear ownership across Bounded Contexts.

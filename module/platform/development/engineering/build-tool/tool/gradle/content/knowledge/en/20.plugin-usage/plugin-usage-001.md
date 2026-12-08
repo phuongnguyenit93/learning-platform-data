@@ -1,41 +1,41 @@
-# Plugin cung cấp task, extension, configuration và quy ước trong Gradle
+# Plugins Provide Tasks, Extensions, Configurations, and Conventions in Gradle
 
-## 1. Mục tiêu học tập và tình huống thực tế
+## 1. Learning Objectives and Real-World Scenario
 
-Khi đọc một file **build.gradle** có các dòng như **plugins { id 'java-library' }**, **tasks.named('test')**, **java { toolchain { ... } }** hoặc **dependencies { implementation(...) }**, người mới dễ nghĩ mọi tên và block đó đều là cú pháp có sẵn của ngôn ngữ Groovy. Thực tế, phần lớn chúng tồn tại vì **một plugin Gradle đã được áp dụng vào project**.
+When reading a **build.gradle** file containing lines like **plugins { id 'java-library' }**, **tasks.named('test')**, **java { toolchain { ... } }**, or **dependencies { implementation(...) }**, newcomers easily think all those names and blocks are built-in syntax of the Groovy language. In reality, most of them exist because **a Gradle plugin has been applied to the project**.
 
-Plugin là cách đóng gói và tái sử dụng build logic. Một plugin có thể:
+A plugin is a way to package and reuse build logic. A plugin can:
 
-- **Đăng ký task** mới và cấu hình những task đã có.
-- **Cung cấp extension**: đối tượng cấu hình có kiểu, thường tạo ra một block DSL mới trong build script.
-- **Tạo dependency configurations**: các phạm vi dùng để khai báo, phân giải hoặc công bố dependencies.
-- **Đặt conventions (giá trị mặc định/quy ước)** cho property, task, toolchain, đầu ra hoặc cách cấu hình các plugin khác.
-- Áp dụng plugin khác, đăng ký callbacks, thêm components/artifacts và tích hợp vào lifecycle task hiện có.
+- **Register new tasks** and configure existing ones.
+- **Provide extensions**: typed configuration objects, typically creating a new DSL block in the build script.
+- **Create dependency configurations**: scopes used to declare, resolve, or publish dependencies.
+- **Set conventions (default values/conventions)** for properties, tasks, toolchains, outputs, or how other plugins are configured.
+- Apply other plugins, register callbacks, add components/artifacts, and integrate into existing lifecycle tasks.
 
-Bài học thuộc chủ đề **Sử dụng plugin**, tập trung trực tiếp vào câu hỏi: **Plugin cung cấp task, extension, configuration và quy ước như thế nào, và người viết build.gradle dùng chúng ra sao?**
+This lesson belongs to the topic **Plugin Usage**, focusing directly on the question: **How do plugins provide tasks, extensions, configurations, and conventions, and how do build.gradle authors use them?**
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **Plugin**, **Project**, **Task**, **Extension**, **Configuration**, **Property/Provider** và **Convention**.
-2. Nhận ra tác dụng của **java**, **java-library**, **application** cùng tác dụng của một plugin tự viết.
-3. Áp dụng plugin đúng scope, hiểu giai đoạn **apply** so với giai đoạn task action thực thi.
-4. Sử dụng **tasks.register**, **tasks.named**, **configureEach**, **extensions.create** và **Property.convention**.
-5. Phân biệt **declarable**, **resolvable**, **consumable configuration**, không resolve nhầm **implementation**.
-6. Viết một plugin bằng Java 17 cung cấp đủ **task**, **extension**, **configuration** và **default conventions**.
-7. Chạy ví dụ multi-project bằng Gradle Wrapper; tự kiểm chứng Java source bằng **javac --release 17** và **java**.
-8. Chẩn đoán lỗi **task not found**, **unknown property**, **configuration not found**, plugin ID không resolve và output/cache sai.
+1. Explain the difference between **Plugin**, **Project**, **Task**, **Extension**, **Configuration**, **Property/Provider**, and **Convention**.
+2. Recognize the effects of **java**, **java-library**, **application**, as well as the effects of a custom-written plugin.
+3. Apply plugins at the right scope, and understand the **apply** phase versus when task actions execute.
+4. Use **tasks.register**, **tasks.named**, **configureEach**, **extensions.create**, and **Property.convention**.
+5. Distinguish between **declarable**, **resolvable**, and **consumable configurations**, without mistakenly resolving **implementation**.
+6. Write a plugin in Java 17 that provides all four: **task**, **extension**, **configuration**, and **default conventions**.
+7. Run a multi-project example using the Gradle Wrapper; independently verify Java sources with **javac --release 17** and **java**.
+8. Diagnose **task not found**, **unknown property**, **configuration not found**, unresolved plugin ID, and incorrect output/cache errors.
 
-## 2. Mô hình tư duy: plugin bổ sung năng lực vào một Project
+## 2. Mental Model: Plugins Add Capabilities to a Project
 
-Một **Project** trong Gradle là mô hình của một thành phần build, chẳng hạn module **:core** hoặc **:app**. Project có sẵn những collection/API như **plugins**, **tasks**, **extensions**, **configurations** và **dependencies**. Plugin dùng những API này để thêm hoặc điều chỉnh phần tử.
+A **Project** in Gradle is the model of a build component, such as module **:core** or **:app**. A Project has built-in collections/APIs such as **plugins**, **tasks**, **extensions**, **configurations**, and **dependencies**. Plugins use these APIs to add or modify elements.
 
 ~~~text
-                         build.gradle của :app
+                         :app's build.gradle
                                 |
                    plugins { id 'application' }
                                 |
                                 v
-                        Gradle áp dụng Plugin
+                       Gradle applies Plugin
                                 |
               +-----------------+------------------+
               |                 |                  |
@@ -48,15 +48,15 @@ Một **Project** trong Gradle là mô hình của một thành phần build, ch
               +-----------------+------------------+
                                 |
                                 v
-                  Plugin thiết lập conventions:
-                 toolchain, output, task wiring...
+                   Plugin sets conventions:
+                  toolchain, output, task wiring...
                                 |
                                 v
-                  Gradle lập graph và thực thi
-                   những task được yêu cầu
+                   Gradle builds graph and executes
+                       the requested tasks
 ~~~
 
-Ví dụ khi áp dụng **application** plugin:
+For example, when applying the **application** plugin:
 
 ~~~groovy
 plugins {
@@ -72,39 +72,39 @@ tasks.named('run', JavaExec) {
 }
 ~~~
 
-- **application** là plugin tích hợp Gradle, mang lại task **run**, extension **application** và áp dụng các khả năng của Java plugin.
-- **application { ... }** cấu hình extension chứ **không phải** lệnh Groovy tùy ý được công nhận ở mọi project.
-- **tasks.named('run', JavaExec)** cấu hình task **run** đã được plugin đăng ký; nếu chưa áp dụng application plugin thì task này thường không tồn tại.
-- Khi chạy **./gradlew run**, Gradle mới thực thi task **run** cùng các task dependency cần thiết. Đoạn **plugins { ... }** là cấu hình build, không phải một câu lệnh trực tiếp chạy ứng dụng.
+- **application** is a built-in Gradle plugin that brings the **run** task, the **application** extension, and applies the capabilities of the Java plugin.
+- **application { ... }** configures an extension, and is **not** an arbitrary Groovy command recognized in every project.
+- **tasks.named('run', JavaExec)** configures the **run** task already registered by the plugin; if the application plugin has not been applied, this task usually does not exist.
+- Only when running **./gradlew run** does Gradle execute the **run** task along with its required task dependencies. The **plugins { ... }** snippet is build configuration, not a command that directly runs the application.
 
-### 2.1. Bảng phân biệt nhanh
+### 2.1. Quick Comparison Table
 
-| Khái niệm | Trả lời câu hỏi nào? | Ví dụ |
+| Concept | Which question does it answer? | Examples |
 | --- | --- | --- |
-| **Plugin** | Ai thêm khả năng vào build? | **java-library**, **application**, **demo.greeting** |
-| **Task** | Build cần làm công việc gì? | **compileJava**, **test**, **generateGreeting** |
-| **Extension** | Người dùng cấu hình tính năng bằng cách nào? | **java { ... }**, **application { ... }**, **greeting { ... }** |
-| **Configuration** | Dependencies được khai báo, giải quyết hoặc công bố ở scope nào? | **implementation**, **runtimeClasspath**, **greetingTools** |
-| **Property/Provider** | Dữ liệu được cấu hình và cung cấp khi nào? | **Property<String>**, **RegularFileProperty** |
-| **Convention** | Giá trị mặc định hợp lý là gì nếu người dùng không ghi đè? | target Java 17, recipient mặc định **Gradle**, output dưới **build/** |
+| **Plugin** | Who adds capabilities to the build? | **java-library**, **application**, **demo.greeting** |
+| **Task** | What work does the build need to do? | **compileJava**, **test**, **generateGreeting** |
+| **Extension** | How do users configure the feature? | **java { ... }**, **application { ... }**, **greeting { ... }** |
+| **Configuration** | In which scope are dependencies declared, resolved, or published? | **implementation**, **runtimeClasspath**, **greetingTools** |
+| **Property/Provider** | When is data configured and supplied? | **Property<String>**, **RegularFileProperty** |
+| **Convention** | What is a sensible default value if the user does not override it? | Java 17 target, default recipient **Gradle**, output under **build/** |
 
-**Một plugin có thể cung cấp cả bốn loại; không phải mọi plugin bắt buộc phải cung cấp đủ bốn.** Ví dụ một plugin checkstyle tập trung vào task, configuration và extension chất lượng mã; một convention plugin có thể chỉ cấu hình plugin Java đã có.
+**A plugin can provide all four types; not every plugin is required to provide all four.** For example, a checkstyle plugin focuses on code quality tasks, configurations, and extensions; a convention plugin might only configure an already-existing Java plugin.
 
-### 2.2. Plugin được áp dụng vào phạm vi nào?
+### 2.2. What Scope Is a Plugin Applied To?
 
-Gradle hỗ trợ các plugin target khác nhau:
+Gradle supports different plugin targets:
 
-- **Plugin<Project>**: áp dụng cho từng project, thường là plugin bạn viết ở **build.gradle**.
-- **Plugin<Settings>**: xử lý settings, plugin resolution, project inclusion hoặc chính sách ở initialization.
-- **Plugin<Gradle>**: tác động ở cấp đối tượng Gradle/invocation, thường dùng trong init plugin hoặc hạ tầng tổ chức.
+- **Plugin<Project>**: applies to an individual project, typically plugins you apply in **build.gradle**.
+- **Plugin<Settings>**: handles settings, plugin resolution, project inclusion, or policies during initialization.
+- **Plugin<Gradle>**: operates at the Gradle object/invocation level, typically used in init plugins or organizational infrastructure.
 
-Ví dụ trong bài dùng **Plugin<Project>**. Áp dụng vào **:core** không tự làm extension của plugin xuất hiện ở **:app**, trừ khi bạn cũng áp dụng plugin vào :app. Mỗi project có **task container**, **extension container** và **configuration container** riêng.
+The examples in this lesson use **Plugin<Project>**. Applying a plugin to **:core** does not automatically make its extensions appear in **:app**, unless you also apply the plugin to :app. Each project has its own **task container**, **extension container**, and **configuration container**.
 
-## 3. Áp dụng plugin: core, external và custom
+## 3. Applying Plugins: Core, External, and Custom
 
-### 3.1. Core plugins
+### 3.1. Core Plugins
 
-Các plugin phổ biến đi kèm bản phân phối Gradle:
+Common plugins bundled with the Gradle distribution:
 
 ~~~groovy
 plugins {
@@ -112,7 +112,7 @@ plugins {
 }
 ~~~
 
-hoặc:
+or:
 
 ~~~groovy
 plugins {
@@ -120,7 +120,7 @@ plugins {
 }
 ~~~
 
-hoặc:
+or:
 
 ~~~groovy
 plugins {
@@ -128,17 +128,17 @@ plugins {
 }
 ~~~
 
-Dùng plugin phù hợp với vai trò của module:
+Use the plugin that matches the module's role:
 
-- **java**: mô hình nguồn Java, biên dịch, kiểm thử, đóng JAR.
-- **java-library**: ngoài Java còn thêm tách biệt **api** và **implementation** cho thư viện.
-- **application**: cung cấp application extension và task **run**, distribution/install tasks.
+- **java**: Java source model, compilation, testing, JAR packaging.
+- **java-library**: in addition to Java, adds separation between **api** and **implementation** for libraries.
+- **application**: provides the application extension and **run** task, as well as distribution/install tasks.
 
-Đây là các ví dụ tách biệt; không phải chỉ có thể áp dụng một plugin. **application** áp dụng Java plugin dưới lớp, vì vậy không nhất thiết khai báo thêm **id 'java'**.
+These are separate examples; it is not the case that only one plugin can be applied. **application** applies the Java plugin under the hood, so it is not strictly necessary to also declare **id 'java'**.
 
-### 3.2. External plugins
+### 3.2. External Plugins
 
-Plugin bên ngoài có ID, phiên bản và nguồn plugin resolution:
+External plugins have an ID, version, and plugin resolution source:
 
 ~~~groovy
 plugins {
@@ -146,9 +146,9 @@ plugins {
 }
 ~~~
 
-Đoạn này **minh họa cú pháp plugin version**, không phải phần bắt buộc của demo chạy bên dưới. Khi dùng thật, kiểm tra phiên bản tương thích với Gradle/JDK và plugin được phát hành trên kho được tổ chức cho phép. Một plugin có thể thêm task formatter, extension và các cấu hình riêng.
+This snippet **illustrates plugin version syntax** and is not a required part of the runnable demo below. In real usage, check compatibility with Gradle/JDK and verify that the plugin is published on a repository allowed by your organization. A plugin can add formatter tasks, extensions, and its own configurations.
 
-**External plugin repositories** thường được cấu hình ở **settings.gradle**:
+**External plugin repositories** are typically configured in **settings.gradle**:
 
 ~~~groovy
 pluginManagement {
@@ -159,7 +159,7 @@ pluginManagement {
 }
 ~~~
 
-Trong khi external **library dependencies** của project được cấu hình riêng:
+Whereas external **library dependencies** of the project are configured separately:
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -169,11 +169,11 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Không tự suy rằng **mavenCentral()** trong dependencyResolutionManagement đủ để resolve mọi plugin ID; đây là hai cơ chế resolution khác nhau.
+Do not assume **mavenCentral()** in dependencyResolutionManagement is enough to resolve every plugin ID; these are two separate resolution mechanisms.
 
-### 3.3. Custom plugin trong build logic
+### 3.3. Custom Plugins in Build Logic
 
-Khi nhóm muốn chuẩn hóa task hoặc DSL, có thể tạo plugin trong **buildSrc** hoặc included build **build-logic**:
+When a team wants to standardize tasks or DSL, they can create a plugin in **buildSrc** or an included build **build-logic**:
 
 ~~~groovy
 plugins {
@@ -181,13 +181,13 @@ plugins {
 }
 ~~~
 
-**demo.greeting** trong bài là plugin **tự viết** và chỉ tồn tại sau khi bạn tạo đầy đủ file build logic ở mục 9. Nó **không** phải core plugin hoặc plugin có thể lấy từ Gradle Plugin Portal theo ID đó.
+**demo.greeting** in this lesson is a **custom-written** plugin and only exists after you create all the build logic files in Section 9. It is **not** a core plugin or a plugin that can be fetched from the Gradle Plugin Portal by that ID.
 
-**buildSrc** phù hợp cho bài thực hành và project nhỏ. Với repo lớn, convention plugin trong included build **build-logic** thường có lợi thế về modularity và phạm vi rebuild rõ hơn.
+**buildSrc** is suitable for hands-on exercises and small projects. For large repositories, convention plugins in an included build **build-logic** often have advantages in modularity and clearer rebuild scope.
 
-### 3.4. plugins block và apply plugin
+### 3.4. plugins Block vs. apply plugin
 
-Dạng hiện đại thường được ưu tiên:
+The modern form is generally preferred:
 
 ~~~groovy
 plugins {
@@ -195,17 +195,17 @@ plugins {
 }
 ~~~
 
-Dạng legacy/dynamic:
+Legacy/dynamic form:
 
 ~~~groovy
 apply plugin: 'java-library'
 ~~~
 
-Cả hai có thể áp dụng plugin, nhưng **plugins { ... }** thường rõ ràng hơn về plugin request, version và khả năng giải quyết plugin trước khi phần còn lại của script được đánh giá. Không thay **apply plugin** cho **plugins block** tùy tiện khi bạn chưa hiểu plugin resolution hoặc plugin đã ở classpath nào.
+Both can apply a plugin, but **plugins { ... }** is typically clearer about plugin requests, versions, and the ability to resolve plugins before the rest of the script is evaluated. Do not casually replace the **plugins block** with **apply plugin** when you do not yet understand plugin resolution or which classpath the plugin is already on.
 
-### 3.5. apply false ở root
+### 3.5. apply false at Root
 
-Trong multi-project build:
+In a multi-project build:
 
 ~~~groovy
 plugins {
@@ -213,43 +213,43 @@ plugins {
 }
 ~~~
 
-**apply false** không áp dụng plugin vào root, vì thế root không tự có các task/extension của plugin đó. Subproject có thể áp dụng plugin theo cơ chế phù hợp. Đây là snippet giải thích scope, không phải file root dùng trong lab bên dưới.
+**apply false** does not apply the plugin to root, so root does not automatically gain that plugin's tasks/extensions. Subprojects can apply the plugin using an appropriate mechanism. This is a snippet explaining scope, not the root file used in the lab below.
 
-## 4. Khi nào các phần tử được tạo: apply, configuration và execution
+## 4. When Elements Are Created: apply, Configuration, and Execution
 
-Plugin thường có method **apply(Project project)**. Gradle gọi method này khi plugin được áp dụng vào project. Trong **apply**, plugin có thể:
+A plugin typically has an **apply(Project project)** method. Gradle calls this method when the plugin is applied to a project. Inside **apply**, a plugin can:
 
-1. Tạo extension.
-2. Đặt conventions cho các property.
-3. Đăng ký configurations.
-4. Đăng ký tasks.
-5. Tạo quan hệ giữa task inputs/outputs và dependency configurations.
-6. Đăng ký callback cấu hình khi plugin khác được áp dụng.
+1. Create extensions.
+2. Set conventions for properties.
+3. Register configurations.
+4. Register tasks.
+5. Wire relationships between task inputs/outputs and dependency configurations.
+6. Register configuration callbacks for when other plugins are applied.
 
-**apply() không phải task action.** Nếu một plugin mở kết nối mạng, đọc toàn bộ filesystem hoặc tính toán nặng ngay trong apply, công việc đó sẽ xảy ra ở lúc cấu hình, dù người dùng chỉ chạy **help**. Thiết kế tốt mô tả tasks và providers trước, chỉ làm công việc nghiệp vụ trong **@TaskAction** hoặc task action.
+**apply() is not a task action.** If a plugin opens network connections, reads the entire filesystem, or performs heavy computation directly in apply, that work will happen at configuration time, even if the user only runs **help**. Good design describes tasks and providers first, and only performs business work inside **@TaskAction** or a task action.
 
 ~~~text
 INITIALIZATION
-  - settings.gradle xác định projects, plugin repositories
+  - settings.gradle determines projects, plugin repositories
            |
            v
 CONFIGURATION
-  - Gradle áp dụng plugins vào từng Project cần cấu hình
+  - Gradle applies plugins to each Project that needs configuration
   - plugin.apply(project)
-  - thêm extensions / configurations / task registrations
-  - đọc build.gradle và giá trị cấu hình của người dùng
-  - lập task graph
+  - adds extensions / configurations / task registrations
+  - reads build.gradle and user configuration values
+  - builds the task graph
            |
            v
 EXECUTION
-  - Gradle xử lý task graph cần thiết
-  - đọc inputs, chạy @TaskAction của tasks được chọn
-  - tạo outputs, kiểm tra UP-TO-DATE/cache nếu đủ điều kiện
+  - Gradle processes the required task graph
+  - reads inputs, runs @TaskAction of selected tasks
+  - produces outputs, checks UP-TO-DATE/cache if eligible
 ~~~
 
-Gradle có configuration cache và các tối ưu khác, nên không giả định mỗi lần gọi Gradle đều thực hiện lại toàn bộ configuration. Sơ đồ diễn giải thứ tự logic của một build khi configuration không được tái sử dụng.
+Gradle has a configuration cache and other optimizations, so do not assume every Gradle invocation re-runs the entire configuration phase. The diagram illustrates the logical order of a build when configuration is not reused.
 
-### 4.1. Plugin có thể đăng ký task mà không thực thi task
+### 4.1. A Plugin Can Register a Task Without Executing It
 
 ~~~groovy
 tasks.register('hello') {
@@ -260,18 +260,18 @@ tasks.register('hello') {
 }
 ~~~
 
-Chỉ sau khi task được chọn (trực tiếp hoặc qua dependency) thì **doLast** mới có khả năng chạy. Lệnh **./gradlew help** không có lý do thực thi hello chỉ vì nó đã được đăng ký.
+Only after the task is selected (directly or via a dependency) does **doLast** have a chance to run. Running **./gradlew help** has no reason to execute hello just because it has been registered.
 
-Phân biệt:
+Distinguish between:
 
-- **tasks.register(...)**: đăng ký task theo hướng tránh hiện thực/cấu hình sớm.
-- **tasks.named(...)**: tham chiếu/cấu hình task theo tên đã đăng ký.
-- **tasks.withType(SomeType).configureEach { ... }**: áp dụng cấu hình cho từng task phù hợp khi được cấu hình.
-- **tasks.create(...)**, **tasks.getByName(...)**, **tasks.all { ... }**: có thể gây eager task realization, nên hạn chế trong plugin cần mở rộng tốt.
+- **tasks.register(...)**: registers a task in a way that avoids eager realization/configuration.
+- **tasks.named(...)**: references/configures an already-registered task by name.
+- **tasks.withType(SomeType).configureEach { ... }**: applies configuration to each matching task when it is configured.
+- **tasks.create(...)**, **tasks.getByName(...)**, **tasks.all { ... }**: can cause eager task realization, so limit their use in plugins that need to scale well.
 
-### 4.2. Callback khi plugin khác được áp dụng
+### 4.2. Callbacks When Other Plugins Are Applied
 
-Một plugin có thể chỉ cấu hình task của Java plugin khi Java plugin thật sự xuất hiện:
+A plugin can configure Java plugin tasks only when the Java plugin actually appears:
 
 ~~~groovy
 pluginManager.withPlugin('java') {
@@ -281,13 +281,13 @@ pluginManager.withPlugin('java') {
 }
 ~~~
 
-Đây là **snippet Groovy DSL minh họa**, thích hợp khi build có Java Test tasks và JUnit Platform dependencies. **withPlugin('java')** tránh phụ thuộc cứng vào thứ tự plugin: callback được dùng khi plugin Java đã có hoặc vừa được áp dụng. Không dùng **afterEvaluate** như công cụ mặc định chỉ để chờ một task hay extension xuất hiện.
+This is an **illustrative Groovy DSL snippet**, suitable when a build has Java Test tasks and JUnit Platform dependencies. **withPlugin('java')** avoids hard dependence on plugin ordering: the callback is invoked when the Java plugin is already present or has just been applied. Do not use **afterEvaluate** as a default tool just to wait for a task or extension to appear.
 
-## 5. Plugin cung cấp task: từ đăng ký tới việc thực thi
+## 5. Plugins Providing Tasks: From Registration to Execution
 
-### 5.1. Tạo task một cách lazy
+### 5.1. Creating Tasks Lazily
 
-Một plugin nên ưu tiên:
+A plugin should prefer:
 
 ~~~java
 project.getTasks().register(
@@ -300,19 +300,19 @@ project.getTasks().register(
 );
 ~~~
 
-**GenerateGreetingTask** là lớp tùy chỉnh sẽ được định nghĩa ở mục 9, không phải class Gradle có sẵn. API **register** trả **TaskProvider<GenerateGreetingTask>**, cho phép cấu hình hoặc khai báo dependency mà không phải lấy đối tượng Task ngay.
+**GenerateGreetingTask** is a custom class that will be defined in Section 9, not a built-in Gradle class. The **register** API returns a **TaskProvider<GenerateGreetingTask>**, allowing configuration or dependency declaration without having to retrieve the Task object immediately.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 project.getTasks().create("generateGreeting", GenerateGreetingTask.class);
 ~~~
 
-sẽ hiện thực task sớm hơn. Với project lớn, khác biệt này có thể ảnh hưởng thời gian cấu hình, đặc biệt nếu plugin tạo nhiều task tùy chọn.
+realizes the task eagerly. In large projects, this difference can impact configuration time, especially if the plugin creates many optional tasks.
 
-### 5.2. Task cần input/output rõ ràng
+### 5.2. Tasks Need Explicit Inputs/Outputs
 
-Một custom task đáng tin nên mô tả những gì ảnh hưởng kết quả:
+A reliable custom task should describe what affects its result:
 
 ~~~java
 @Input
@@ -322,16 +322,16 @@ public abstract Property<String> getRecipient();
 public abstract RegularFileProperty getOutputFile();
 ~~~
 
-- **@Input** nói Gradle biết chuỗi recipient là input nghiệp vụ.
-- **@OutputFile** khai báo file task tạo ra.
-- **Property** và **RegularFileProperty** hỗ trợ giá trị lazy, convention và nối từ extension.
-- **@TaskAction** đánh dấu method làm việc khi task được thực thi.
+- **@Input** tells Gradle that the recipient string is a business input.
+- **@OutputFile** declares the file produced by the task.
+- **Property** and **RegularFileProperty** support lazy values, conventions, and wiring from extensions.
+- **@TaskAction** marks the method that does the work when the task is executed.
 
-Nhờ các khai báo đó, Gradle có thể xác định input/output của task để hỗ trợ up-to-date checks; build cache còn phụ thuộc task/cache policy và các điều kiện tương ứng, không tự đảm bảo mọi custom task đều được cache.
+Thanks to these declarations, Gradle can determine the task's inputs/outputs to support up-to-date checks; build caching also depends on the task/cache policy and corresponding conditions, and does not automatically guarantee every custom task is cached.
 
-### 5.3. Group, description và plugin task discoverability
+### 5.3. Group, Description, and Plugin Task Discoverability
 
-Khi plugin thêm task, nên đặt **group** và **description**:
+When a plugin adds a task, it should set **group** and **description**:
 
 ~~~groovy
 tasks.register('generateGreeting') {
@@ -340,7 +340,7 @@ tasks.register('generateGreeting') {
 }
 ~~~
 
-Người dùng có thể khám phá qua:
+Users can discover it via:
 
 ~~~bash
 ./gradlew tasks
@@ -348,33 +348,33 @@ Người dùng có thể khám phá qua:
 ./gradlew help --task generateGreeting
 ~~~
 
-Không xem nhóm task là dependency hoặc phase: **group** chỉ giúp hiển thị trong task report.
+Do not treat a task group as a dependency or phase: **group** only helps organize display in the task report.
 
-### 5.4. Plugin được áp dụng nhưng task chưa chắc có thể dùng ngay
+### 5.4. A Plugin Is Applied, Yet Its Task May Not Be Directly Usable Everywhere
 
-Nếu task được tạo **có điều kiện** sau khi plugin khác xuất hiện, hoặc chỉ có trong một project được áp dụng plugin, việc gọi task từ root có thể gây nhầm.
+If a task is created **conditionally** after another plugin appears, or only exists in a project where the plugin is applied, invoking the task from root can cause confusion.
 
-Với multi-project:
+In a multi-project build:
 
 ~~~bash
 ./gradlew :app:generateGreeting
 ./gradlew :core:generateGreeting
 ~~~
 
-đường dẫn đầy đủ **:app:** và **:core:** loại bỏ ambiguity. Plugin chỉ tạo task ở những project đã áp dụng nó.
+full paths **:app:** and **:core:** eliminate ambiguity. A plugin only creates tasks in the projects where it has been applied.
 
-## 6. Plugin cung cấp extension: DSL có kiểu cho người dùng
+## 6. Plugins Providing Extensions: Typed DSL for Users
 
-### 6.1. Extension tạo ra một block mới
+### 6.1. Extensions Create a New Block
 
-Plugin có thể gọi:
+A plugin can call:
 
 ~~~java
 GreetingExtension extension = project.getExtensions()
         .create("greeting", GreetingExtension.class);
 ~~~
 
-Khi đó build script có thể cấu hình:
+Then the build script can configure:
 
 ~~~groovy
 greeting {
@@ -383,9 +383,9 @@ greeting {
 }
 ~~~
 
-Block **greeting { ... }** không phải một keyword của Java, Groovy hoặc Gradle core; đó là tên extension do plugin tự thêm vào project.
+The **greeting { ... }** block is not a keyword of Java, Groovy, or Gradle core; it is the extension name added to the project by the plugin itself.
 
-Extension nên dùng **managed properties**:
+Extensions should use **managed properties**:
 
 ~~~java
 public abstract class GreetingExtension {
@@ -394,11 +394,11 @@ public abstract class GreetingExtension {
 }
 ~~~
 
-Gradle tạo implementation cho những getter trừu tượng theo JavaBeans convention. Không cần tự viết field, constructor setter và getter thông thường nếu không có lý do đặc biệt.
+Gradle generates the implementation for those abstract getters following JavaBeans conventions. You do not need to manually write fields, constructor setters, and regular getters unless there is a special reason.
 
-### 6.2. Extension không tự thực thi công việc
+### 6.2. Extensions Do Not Execute Work on Their Own
 
-Việc gọi:
+Calling:
 
 ~~~groovy
 greeting {
@@ -406,50 +406,50 @@ greeting {
 }
 ~~~
 
-chỉ cấu hình property. Nó không tạo file, không chạy task và không in lời chào. Muốn thực thi, vẫn cần chạy task mà plugin cung cấp:
+only configures a property. It does not create files, run tasks, or print greetings. To execute work, you still need to run the task provided by the plugin:
 
 ~~~bash
 ./gradlew :app:generateGreeting
 ~~~
 
-Plugin chịu trách nhiệm **nối extension property vào task property**, thường qua Provider:
+The plugin is responsible for **wiring extension properties to task properties**, usually via Provider:
 
 ~~~java
 task.getRecipient().set(extension.getRecipient());
 task.getOutputFile().set(extension.getOutputFile());
 ~~~
 
-Không cần gọi **extension.getRecipient().get()** trong **apply**: đọc sớm có thể lấy giá trị default trước khi build script ghi đè hoặc gây lỗi khi giá trị chưa có. **set(provider)** giữ quan hệ lazy giữa extension và task.
+There is no need to call **extension.getRecipient().get()** inside **apply**: reading eagerly could fetch the default value before the build script overrides it, or cause an error if no value exists yet. **set(provider)** preserves the lazy relationship between extension and task.
 
-### 6.3. Type-safe hơn map động
+### 6.3. More Type-Safe Than Dynamic Maps
 
-Một extension có **Property<String>**, **RegularFileProperty**, **DirectoryProperty**, **ListProperty<T>** hoặc **MapProperty<K,V>** cho phép:
+An extension with **Property<String>**, **RegularFileProperty**, **DirectoryProperty**, **ListProperty<T>**, or **MapProperty<K,V>** enables:
 
-- IDE gợi ý cấu hình phù hợp.
-- Validation kiểu dữ liệu sớm hơn.
-- Nguồn giá trị Provider có thể nối tới task mà không cần đọc ngay.
-- Gradle theo dõi input/output khi task type khai báo đúng annotations.
-- Tài liệu hóa DSL rõ ràng.
+- Accurate IDE configuration suggestions.
+- Earlier data type validation.
+- Provider value sources that can be wired to tasks without needing to be read immediately.
+- Gradle tracking inputs/outputs when the task type declares the proper annotations.
+- Clear DSL documentation.
 
-Tránh lạm dụng **ext.someValue = '...'** làm API của plugin khi một extension có kiểu sẽ dễ bảo trì hơn. Extra properties vẫn tồn tại trong Gradle nhưng không tự mang đầy đủ đặc tính của typed managed properties.
+Avoid overusing **ext.someValue = '...'** as a plugin API when a typed extension is easier to maintain. Extra properties still exist in Gradle, but they do not automatically carry all the traits of typed managed properties.
 
-### 6.4. Một project có thể có nhiều extensions
+### 6.4. A Project Can Have Multiple Extensions
 
-Java plugin cung cấp **java** extension, Application plugin cung cấp **application** extension, custom plugin cung cấp **greeting**. Chúng có tên và type riêng. Không dùng hai plugins cố tạo extension cùng tên không tương thích; Gradle có thể báo name conflict hoặc hành vi DSL không rõ ràng.
+The Java plugin provides the **java** extension, the Application plugin provides the **application** extension, and our custom plugin provides **greeting**. They have separate names and types. Do not use two plugins that attempt to create incompatible extensions with the same name; Gradle may report a name conflict or produce unclear DSL behavior.
 
-## 7. Plugin cung cấp configuration: ba vai trò khác nhau
+## 7. Plugins Providing Configurations: Three Different Roles
 
-**Configuration** trong Gradle là mô hình dependency management, không phải một plugin setting object. Java plugin cung cấp nhiều configurations để người dùng khai báo và giải quyết dependencies.
+A **Configuration** in Gradle is part of the dependency management model, not a plugin settings object. The Java plugin provides multiple configurations for users to declare and resolve dependencies.
 
-| Vai trò | Dùng để làm gì? | Ví dụ |
+| Role | What is it used for? | Examples |
 | --- | --- | --- |
-| **Declarable / dependency scope** | Khai báo dependencies, không tự resolve hoặc publish | **implementation**, **api**, **testImplementation** |
-| **Resolvable** | Tính dependency graph và lấy artifact files | **compileClasspath**, **runtimeClasspath** |
-| **Consumable** | Công bố variants/artifacts cho project khác sử dụng | **apiElements**, **runtimeElements** |
+| **Declarable / dependency scope** | Declaring dependencies; not directly resolved or published | **implementation**, **api**, **testImplementation** |
+| **Resolvable** | Computing the dependency graph and retrieving artifact files | **compileClasspath**, **runtimeClasspath** |
+| **Consumable** | Publishing variants/artifacts for other projects to consume | **apiElements**, **runtimeElements** |
 
-Một plugin có thể tạo cả ba loại. Không phải cứ tên **configuration** thì nó dùng để tải JAR ngay; API và vai trò quyết định điều đó.
+A plugin can create all three types. Just because something is named **configuration** does not mean it is immediately used to download JARs; its API and role determine that.
 
-### 7.1. Configuration do Java plugin cung cấp
+### 7.1. Configurations Provided by the Java Plugin
 
 ~~~groovy
 plugins {
@@ -463,18 +463,18 @@ dependencies {
 }
 ~~~
 
-Các tọa độ **org.example** chỉ minh họa, không phải artifact thực. **api/implementation/testImplementation** là scopes khai báo dependency. Khi compile hoặc run, Gradle resolve **compileClasspath/runtimeClasspath** tương ứng; producer có **apiElements/runtimeElements** cho consumer khác.
+The **org.example** coordinates are illustrative only, not real artifacts. **api/implementation/testImplementation** are dependency declaration scopes. When compiling or running, Gradle resolves **compileClasspath/runtimeClasspath** accordingly; the producer has **apiElements/runtimeElements** for other consumers.
 
-Plugin tạo configurations **không có nghĩa** mọi dependency sẽ được tải ngay khi plugin apply. Gradle thường trì hoãn resolution cho đến khi cần configuration.
+The fact that a plugin creates configurations **does not mean** every dependency is downloaded immediately when the plugin is applied. Gradle typically defers resolution until the configuration is needed.
 
-### 7.2. Custom configurations cho công cụ phụ trợ
+### 7.2. Custom Configurations for Auxiliary Tools
 
-Giả sử plugin Greeting cần **một tập JAR của công cụ tùy chọn** nhưng không muốn đưa chúng vào classpath của Java application. Plugin có thể tạo:
+Suppose the Greeting plugin needs **a set of optional tool JARs** without putting them on the Java application's classpath. The plugin can create:
 
-- **greetingTools**: dependency scope để người dùng khai báo thư viện phục vụ tác vụ hỗ trợ.
-- **greetingToolClasspath**: resolvable configuration kế thừa dependency scope, dùng làm input của task **showGreetingTools**.
+- **greetingTools**: a dependency scope for users to declare libraries used by the helper task.
+- **greetingToolClasspath**: a resolvable configuration extending the dependency scope, used as an input to the **showGreetingTools** task.
 
-Người dùng viết:
+The user writes:
 
 ~~~groovy
 dependencies {
@@ -482,7 +482,7 @@ dependencies {
 }
 ~~~
 
-Lệnh này **không** giống:
+This statement is **not** the same as:
 
 ~~~groovy
 dependencies {
@@ -490,11 +490,11 @@ dependencies {
 }
 ~~~
 
-Đầu tiên khai báo thư viện cho configuration chuyên biệt của plugin; thứ hai đưa thư viện vào dependency scope của Java application. Chỉ cần tool path không đồng nghĩa cần thư viện trên production runtimeClasspath.
+The first declares the library for the plugin's dedicated configuration; the second puts the library into the Java application's dependency scope. Needing a tool classpath does not mean the library belongs on the production runtimeClasspath.
 
-### 7.3. API tạo configurations theo vai trò
+### 7.3. APIs for Creating Role-Based Configurations
 
-Gradle hiện đại cung cấp các factory methods hỗ trợ đặt đúng roles:
+Modern Gradle provides factory methods to help set proper roles:
 
 ~~~java
 var toolScope = project.getConfigurations()
@@ -507,43 +507,43 @@ toolClasspath.configure(configuration ->
         configuration.extendsFrom(toolScope.get()));
 ~~~
 
-Đây là **đoạn trong class Plugin<Project>**, đầy đủ trong lab ở mục 9. Những methods **dependencyScope/resolvable/consumable** hiện còn được Gradle mô tả là **incubating** trên một số bản Gradle; bài thực hành dùng **Gradle 9.x** hỗ trợ APIs này. Nếu dự án dùng Gradle cũ không có factory, cần dùng **configurations.register** và đặt đúng các cờ **canBeDeclared**, **canBeResolved**, **canBeConsumed** theo API của bản đó.
+This is a **snippet inside the Plugin<Project> class**, shown in full in the lab in Section 9. The **dependencyScope/resolvable/consumable** methods are still described by Gradle as **incubating** in some Gradle versions; this hands-on lesson uses **Gradle 9.x**, which supports these APIs. If a project uses an older Gradle version without these factories, use **configurations.register** and explicitly set the **canBeDeclared**, **canBeResolved**, and **canBeConsumed** flags according to that version's API.
 
-Một configuration chỉ nên có **một vai trò chính**. Không tạo một custom configuration rồi để nó vừa declarable, vừa resolvable, vừa consumable chỉ vì API legacy mặc định bật nhiều cờ.
+A configuration should only have **one primary role**. Do not create a custom configuration and leave it declarable, resolvable, and consumable at the same time just because a legacy API enables multiple flags by default.
 
-### 7.4. Configuration inheritance không làm tất cả scopes giống nhau
+### 7.4. Configuration Inheritance Does Not Make All Scopes Identical
 
-**greetingToolClasspath** kế thừa dependencies từ **greetingTools**, nhưng đó là quan hệ có chủ đích do plugin thiết kế. Nó không đồng nghĩa **greetingTools** tự trở thành implementation hoặc runtime dependency của ứng dụng.
+**greetingToolClasspath** inherits dependencies from **greetingTools**, but that is an intentional relationship designed by the plugin. It does not mean **greetingTools** automatically becomes an implementation or runtime dependency of the application.
 
-Nếu gọi:
+If you call:
 
 ~~~groovy
 configurations.implementation.resolve()
 ~~~
 
-Gradle hiện đại có thể báo lỗi vì **implementation** là dependency scope, không phải resolvable configuration. Để xem JAR trên classpath ứng dụng, dùng:
+modern Gradle can report an error because **implementation** is a dependency scope, not a resolvable configuration. To inspect JARs on the application classpath, use:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Còn để xem công cụ của plugin, dùng:
+And to inspect the plugin's tools, use:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration greetingToolClasspath
 ~~~
 
-### 7.5. Consumable configurations và variants
+### 7.5. Consumable Configurations and Variants
 
-Plugin tạo library hoặc code generator có thể công bố **consumable configuration** cùng artifact/attributes để project khác chọn variant phù hợp. Java Library Plugin đã có **apiElements** và **runtimeElements**; một plugin đơn giản không nhất thiết phải tạo thêm consumable variant.
+Plugins that create libraries or code generators may expose a **consumable configuration** with artifacts/attributes so other projects can select the appropriate variant. The Java Library Plugin already provides **apiElements** and **runtimeElements**; a simple plugin does not necessarily need to create an additional consumable variant.
 
-Bài thực hành Greeting chỉ cần declarable và resolvable custom configurations. Không tự thêm một consumable configuration không có artifact hoặc usage rõ ràng chỉ để đủ ba vai trò.
+The Greeting lab only needs custom declarable and resolvable configurations. Do not add an extra consumable configuration without a clear artifact or usage just to have all three roles.
 
-## 8. Plugin cung cấp quy ước: hai nghĩa của chữ convention
+## 8. Plugins Providing Conventions: Two Meanings of the Word "Convention"
 
-### 8.1. Convention của một Property
+### 8.1. Convention of a Property
 
-Trong custom plugin:
+In a custom plugin:
 
 ~~~java
 extension.getRecipient().convention("Gradle");
@@ -553,7 +553,7 @@ extension.getOutputFile().convention(
                 .file("generated/greeting.txt"));
 ~~~
 
-**convention(...)** cung cấp giá trị mặc định, chỉ được sử dụng khi chưa có giá trị khác ghi đè theo mô hình Property. Người dùng có thể viết:
+**convention(...)** provides a default value, used only when no other value has overridden it under the Property model. A user can write:
 
 ~~~groovy
 greeting {
@@ -561,21 +561,21 @@ greeting {
 }
 ~~~
 
-Với module không ghi đè, recipient vẫn là **Gradle**. Với module ghi đè, recipient là **Java 17**. Đây là **convention mặc định**, không phải một ràng buộc cứng.
+For a module that does not override it, recipient remains **Gradle**. For a module that overrides it, recipient is **Java 17**. This is a **default convention**, not a hard constraint.
 
-**set(...)** thiết lập giá trị nguồn; **convention(...)** đặt default có thể bị thay. Nếu viết trong plugin:
+**set(...)** sets an explicit source value; **convention(...)** sets an overridable default. If you write inside the plugin:
 
 ~~~java
 extension.getRecipient().set("Gradle");
 ~~~
 
-thì property được thiết lập như một giá trị thực ban đầu thay vì chỉ một convention. Nó vẫn có thể được người dùng thay đổi trong nhiều tình huống, nhưng ý nghĩa khác; không dùng **set** thay **convention** khi muốn truyền đạt chính sách mặc định rõ ràng.
+then the property is set as an initial explicit value rather than just a convention. Users can still change it in many situations, but the intent differs; do not use **set** instead of **convention** when you want to express a clear default policy.
 
-### 8.2. Convention plugin như một loại build logic
+### 8.2. Convention Plugin as a Type of Build Logic
 
-**Convention plugin** là plugin chuyên áp dụng hoặc cấu hình các plugins khác theo chuẩn của nhóm: Java toolchain, JUnit, code style, compiler flags, publishing policy, task groups. Nó là một **plugin**, không phải cùng thứ với method **Property.convention**.
+A **convention plugin** is a plugin dedicated to applying or configuring other plugins according to a team's standards: Java toolchain, JUnit, code style, compiler flags, publishing policy, task groups. It is a **plugin**, not the same thing as the **Property.convention** method.
 
-Ví dụ code trong một convention plugin Java:
+Example code in a Java convention plugin:
 
 ~~~groovy
 plugins {
@@ -593,31 +593,31 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Đây là **đoạn Groovy DSL minh họa nội dung convention**, không phải một precompiled plugin được đăng ký đầy đủ. Nếu được đóng gói đúng, nó có thể chuẩn hóa cách biên dịch Java của nhiều module.
+This is a **Groovy DSL snippet illustrating convention content**, not a fully registered precompiled plugin. When packaged properly, it can standardize Java compilation across multiple modules.
 
-### 8.3. Quy ước tốt phải ghi đè được khi cần
+### 8.3. Good Conventions Must Be Overridable When Needed
 
-- Đặt **toolchain Java 17** theo chuẩn nhóm nếu các module cùng target.
-- Đặt **buildDirectory** cho generated outputs thay vì ghi vào source tree.
-- Đặt mặc định **recipient** thay vì bắt tất cả module cung cấp một chuỗi mới.
-- Dùng **Provider** để cho phép giá trị đến từ Gradle properties, môi trường hoặc task outputs khi phù hợp.
-- Chỉ cưỡng chế thật sự khi đó là policy kỹ thuật rõ ràng (ví dụ bảo mật); phân biệt **default** với **rule không cho ghi đè**.
+- Set the **Java 17 toolchain** as the team standard if modules share the same target.
+- Set **buildDirectory** for generated outputs instead of writing into the source tree.
+- Set a default **recipient** instead of forcing every module to supply a new string.
+- Use **Provider** to allow values to come from Gradle properties, the environment, or task outputs when appropriate.
+- Only enforce strictly when it is a clear technical policy (e.g., security); distinguish a **default** from a **non-overridable rule**.
 
-Nếu plugin cố khóa tất cả property bằng finalize/disallowChanges quá sớm, người dùng khó cấu hình extension trong project build script; đừng làm vậy nếu không có yêu cầu rõ.
+If a plugin tries to lock every property with finalize/disallowChanges too early, users will struggle to configure the extension in their project build scripts; do not do that unless there is an explicit requirement.
 
-## 9. Ví dụ chạy được: plugin Java 17 cung cấp đủ bốn thành phần
+## 9. Runnable Example: A Java 17 Plugin Providing All Four Components
 
-Ta tạo một plugin **demo.greeting** trong **buildSrc**, dùng Java 17. Plugin sẽ:
+Let's create a **demo.greeting** plugin in **buildSrc** using Java 17. The plugin will:
 
-1. Tạo **greeting** extension với **recipient** và **outputFile**.
-2. Đặt convention **recipient = Gradle**, output **build/generated/greeting.txt**.
-3. Tạo custom configurations **greetingTools** và **greetingToolClasspath**.
-4. Đăng ký task **generateGreeting** có input/output được Gradle theo dõi.
-5. Đăng ký task **showGreetingTools** để xem các JAR trong classpath công cụ.
-6. Được áp dụng vào cả **:core** và **:app**, với :app ghi đè extension, còn :core giữ default.
-7. Cho phép chạy ứng dụng Java thuần ở :app để phân biệt **Gradle build logic** với **Java application logic**.
+1. Create a **greeting** extension with **recipient** and **outputFile**.
+2. Set conventions **recipient = Gradle** and output **build/generated/greeting.txt**.
+3. Create custom configurations **greetingTools** and **greetingToolClasspath**.
+4. Register the **generateGreeting** task with inputs/outputs tracked by Gradle.
+5. Register the **showGreetingTools** task to inspect JARs on the tool classpath.
+6. Be applied to both **:core** and **:app**, with :app overriding the extension while :core keeps the defaults.
+7. Allow running a plain Java application in :app to distinguish **Gradle build logic** from **Java application logic**.
 
-### 9.1. Cấu trúc thư mục
+### 9.1. Directory Structure
 
 ~~~text
 plugin-contract-lab/
@@ -641,9 +641,9 @@ plugin-contract-lab/
     └── src/main/java/demo/app/Main.java
 ~~~
 
-**Gradle Wrapper:** Nếu bắt đầu project mới, tạo wrapper một lần bằng bản Gradle CLI phù hợp (**gradle wrapper**) rồi dùng **./gradlew** hoặc **.\gradlew.bat**. Demo sử dụng API factory configurations được hỗ trợ trong **Gradle 9.x**, **Java toolchain 17** và **Java source 17**. Cần JDK phù hợp để chạy Gradle và JDK 17 toolchain có sẵn hoặc được cung cấp bằng cấu hình provisioning.
+**Gradle Wrapper:** If starting a new project, generate the wrapper once using a suitable Gradle CLI (**gradle wrapper**), then use **./gradlew** or **.\gradlew.bat**. The demo uses configuration factory APIs supported in **Gradle 9.x**, **Java toolchain 17**, and **Java 17 source**. You need a compatible JDK to run Gradle and a JDK 17 toolchain either installed locally or supplied via toolchain provisioning configuration.
 
-**buildSrc** là build logic đặc biệt, được Gradle biên dịch để class/plugin descriptor của nó xuất hiện trên classpath của main build. Không phải include **':buildSrc'** như một subproject của ứng dụng.
+**buildSrc** is special build logic compiled by Gradle so its classes and plugin descriptors appear on the main build's classpath. You do not include **':buildSrc'** as an application subproject.
 
 ### 9.2. settings.gradle
 
@@ -660,11 +660,11 @@ rootProject.name = 'plugin-contract-lab'
 include ':core', ':app'
 ~~~
 
-Maven Central phục vụ dependency **org.apache.commons:commons-lang3:3.17.0** mà task tùy chọn của demo dùng. Plugin **demo.greeting** lấy trực tiếp từ **buildSrc**, không cần thêm plugin repository để resolve ID demo.greeting.
+Maven Central serves the **org.apache.commons:commons-lang3:3.17.0** dependency used by the demo's optional task. The **demo.greeting** plugin comes directly from **buildSrc**, so no extra plugin repository is needed to resolve the demo.greeting ID.
 
-**FAIL_ON_PROJECT_REPOS** làm việc đặt repository trong subproject trái chính sách bị báo lỗi. Vì vậy các build.gradle bên dưới không khai báo repositories.
+**FAIL_ON_PROJECT_REPOS** causes an error if a subproject declares repositories contrary to policy. Therefore, the build.gradle files below do not declare repositories.
 
-### 9.3. build.gradle ở root
+### 9.3. Root build.gradle
 
 ~~~groovy
 plugins {
@@ -678,7 +678,7 @@ tasks.register('greetAll') {
 }
 ~~~
 
-Task tổng hợp chỉ khai báo dependency. Plugin **demo.greeting** không được áp dụng ở root, do đó root không tự có extension **greeting** hoặc task **generateGreeting**. **greetAll** lại có thể chạy task của các subproject bằng task paths.
+The aggregate task only declares dependencies. The **demo.greeting** plugin is not applied at root, so root does not automatically have the **greeting** extension or **generateGreeting** task. However, **greetAll** can still run subproject tasks via task paths.
 
 ### 9.4. buildSrc/build.gradle
 
@@ -703,7 +703,7 @@ gradlePlugin {
 }
 ~~~
 
-**java-gradle-plugin** giúp biên dịch plugin Java, thêm Gradle API theo cấu hình phù hợp, sinh plugin descriptor và thực hiện một số validations. Block **gradlePlugin.plugins** ánh xạ ID **demo.greeting** tới **GreetingPlugin**. Không cần tự ghi file **META-INF/gradle-plugins/demo.greeting.properties** trong mô hình này.
+**java-gradle-plugin** compiles the Java plugin, adds the Gradle API on the appropriate configuration, generates the plugin descriptor, and performs validations. The **gradlePlugin.plugins** block maps the **demo.greeting** ID to **GreetingPlugin**. You do not need to manually write **META-INF/gradle-plugins/demo.greeting.properties** in this setup.
 
 ### 9.5. buildSrc/src/main/java/demo/build/GreetingExtension.java
 
@@ -719,7 +719,7 @@ public abstract class GreetingExtension {
 }
 ~~~
 
-Class là **abstract** với hai managed properties. Gradle tạo implementation phù hợp khi **extensions.create(...)** được gọi. Tên getter phải theo JavaBeans convention **getRecipient**, **getOutputFile** để Gradle biết cách quản lý chúng.
+The class is **abstract** with two managed properties. Gradle generates an appropriate implementation when **extensions.create(...)** is called. Getter names must follow JavaBeans conventions **getRecipient** and **getOutputFile** so Gradle knows how to manage them.
 
 ### 9.6. buildSrc/src/main/java/demo/build/GenerateGreetingTask.java
 
@@ -766,15 +766,15 @@ public abstract class GenerateGreetingTask extends DefaultTask {
 }
 ~~~
 
-Mục tiêu code:
+Purpose of the code:
 
-- **@Input** theo dõi thay đổi recipient.
-- **@OutputFile** theo dõi file kết quả.
-- **@TaskAction** chạy khi task thật sự được thực thi.
-- **Files.createDirectories** đảm bảo output directory tồn tại.
-- **Files.writeString** với UTF-8 tạo file Unicode tiếng Việt có newline cuối.
-- Task action không gọi **getProject()**, không sửa Project model và không resolve configuration khác; thuận lợi hơn cho configuration cache.
-- Nếu input/output không đổi và Gradle xác định task up-to-date, task action có thể không chạy lần thứ hai. Đó là đúng, không phải plugin bị hỏng.
+- **@Input** tracks changes to recipient.
+- **@OutputFile** tracks the resulting file.
+- **@TaskAction** runs when the task is actually executed.
+- **Files.createDirectories** ensures the output directory exists.
+- **Files.writeString** with UTF-8 creates a Vietnamese Unicode file with a trailing newline.
+- The task action does not call **getProject()**, mutate the Project model, or resolve other configurations; this is friendlier for the configuration cache.
+- If inputs/outputs have not changed and Gradle determines the task is up-to-date, the task action may not run a second time. That is expected behavior, not a broken plugin.
 
 ### 9.7. buildSrc/src/main/java/demo/build/ShowGreetingToolsTask.java
 
@@ -811,9 +811,9 @@ public abstract class ShowGreetingToolsTask extends DefaultTask {
 }
 ~~~
 
-**@Classpath** thể hiện input là tập file thuộc classpath, để Gradle có thể theo dõi thay đổi phù hợp. Task này không đóng gói JAR, không tải dependency để chạy Java source ứng dụng; nó chỉ xem tên các file được resolve trong **greetingToolClasspath**.
+**@Classpath** marks the input as a collection of classpath files so Gradle can track changes appropriately. This task does not package a JAR or download dependencies to run application Java source; it only inspects the names of resolved files in **greetingToolClasspath**.
 
-**Stream.toList()** được Java 17 hỗ trợ. Nếu configuration không có dependency, task in **TOOLS=(none)**. Nếu chứa Apache Commons Lang 3.17.0, output thường chứa tên JAR **commons-lang3-3.17.0.jar**; số lượng tên sẽ thay đổi khi bạn bổ sung các dependencies transitive khác.
+**Stream.toList()** is supported in Java 17. If the configuration has no dependencies, the task prints **TOOLS=(none)**. If it contains Apache Commons Lang 3.17.0, the output normally includes the JAR name **commons-lang3-3.17.0.jar**; the number of names will change if you add additional transitive dependencies.
 
 ### 9.8. buildSrc/src/main/java/demo/build/GreetingPlugin.java
 
@@ -867,18 +867,18 @@ public final class GreetingPlugin implements Plugin<Project> {
 }
 ~~~
 
-Bốn trách nhiệm của plugin hiện rõ:
+The four responsibilities of the plugin are clearly visible:
 
 1. **Extension:** **extensions.create("greeting", GreetingExtension.class)**.
-2. **Conventions:** **recipient.convention("Gradle")** và outputFile mặc định dưới build directory.
-3. **Configurations:** **dependencyScope("greetingTools")**, **resolvable("greetingToolClasspath")**, nối bằng **extendsFrom(...)**.
-4. **Tasks:** đăng ký **generateGreeting** và **showGreetingTools** bằng **tasks.register**.
+2. **Conventions:** **recipient.convention("Gradle")** and default outputFile under the build directory.
+3. **Configurations:** **dependencyScope("greetingTools")**, **resolvable("greetingToolClasspath")**, connected via **extendsFrom(...)**.
+4. **Tasks:** registers **generateGreeting** and **showGreetingTools** using **tasks.register**.
 
-**Tại sao dùng toolClasspath.get() trong action cấu hình task thay vì ngay trong apply?** Closure của **tasks.register** chỉ chạy khi task được cấu hình, tránh cưỡng bức lấy configuration cho mọi lời gọi Gradle. **get()** trong vùng cấu hình task lấy đối tượng Configuration, không resolve artifact ngay; việc đọc **getFiles()** trong TaskAction **showTools** mới yêu cầu các file thực.
+**Why use toolClasspath.get() inside the task configuration action instead of directly in apply?** The **tasks.register** closure only runs when the task is configured, avoiding forcing configuration retrieval on every Gradle invocation. **get()** inside the task configuration block retrieves the Configuration object without resolving artifacts immediately; reading **getFiles()** inside the **showTools** TaskAction is what requests the actual files.
 
-**Tại sao không gọi extension.getRecipient().get() trong apply?** Người dùng có thể ghi đè extension ở build.gradle sau lúc plugin apply. Bằng cách **task.getRecipient().set(extension.getRecipient())**, task giữ một Provider kết nối với giá trị extension được cấu hình.
+**Why not call extension.getRecipient().get() in apply?** Users may override the extension in build.gradle after the plugin is applied. By calling **task.getRecipient().set(extension.getRecipient())**, the task holds a Provider connected to the configured extension value.
 
-**Không giữ Project trong TaskAction**: class task chỉ dùng managed properties đã được Gradle truyền vào nó, giúp tránh những lỗi phổ biến của configuration cache.
+**Do not keep Project inside TaskAction**: the task class only uses managed properties injected by Gradle, avoiding common configuration cache errors.
 
 ### 9.9. core/build.gradle
 
@@ -895,13 +895,13 @@ java {
 }
 ~~~
 
-Module **:core** áp dụng plugin nhưng **không** ghi đè block **greeting**. Vì vậy:
+Module **:core** applies the plugin but **does not** override the **greeting** block. Therefore:
 
-- **:core:generateGreeting** dùng recipient default là **Gradle**.
-- Output mặc định là **core/build/generated/greeting.txt**.
-- **:core:showGreetingTools** không có dependency khai báo, nếu chạy sẽ in **TOOLS=(none)**.
+- **:core:generateGreeting** uses the default recipient **Gradle**.
+- The default output is **core/build/generated/greeting.txt**.
+- **:core:showGreetingTools** has no declared dependencies, so running it prints **TOOLS=(none)**.
 
-Java Library Plugin còn tạo **compileJava**, **jar**, **test**, extension **java** và các configurations **implementation**, **api**, **runtimeClasspath**... Đây là những đóng góp **của java-library**, không phải của demo.greeting.
+The Java Library Plugin also creates **compileJava**, **jar**, **test**, the **java** extension, and configurations **implementation**, **api**, **runtimeClasspath**, etc. Those are contributions **of java-library**, not of demo.greeting.
 
 ### 9.10. core/src/main/java/demo/core/Message.java
 
@@ -918,7 +918,7 @@ public final class Message {
 }
 ~~~
 
-Đây là logic ứng dụng Java độc lập. Plugin Greeting không sửa class Message và không cần load class này trong apply().
+This is independent Java application logic. The Greeting plugin does not modify the Message class and does not need to load this class inside apply().
 
 ### 9.11. app/build.gradle
 
@@ -951,15 +951,15 @@ greeting {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- **application** cung cấp extension application, task run và các khả năng Java.
-- **demo.greeting** cung cấp **greeting** extension và hai task.
-- **implementation project(':core')** là dependency cho Java application, cho phép Main dùng Message.
-- **greetingTools 'org.apache.commons:commons-lang3:3.17.0'** là dependency nằm trong custom configuration của plugin; nó **không** tự trở thành Java application implementation.
-- **greeting { ... }** ghi đè hai conventions của plugin riêng cho :app.
-- **app/build/generated/app-hello.txt** thuộc output của :app, không đụng output của :core.
-- Plugin không tự thêm **generateGreeting** vào task **run**; task làm việc độc lập trừ khi ta khai báo dependency rõ.
+- **application** provides the application extension, the run task, and Java capabilities.
+- **demo.greeting** provides the **greeting** extension and two tasks.
+- **implementation project(':core')** is a dependency for the Java application, allowing Main to use Message.
+- **greetingTools 'org.apache.commons:commons-lang3:3.17.0'** is a dependency in the plugin's custom configuration; it **does not** automatically become a Java application implementation dependency.
+- **greeting { ... }** overrides both plugin conventions specifically for :app.
+- **app/build/generated/app-hello.txt** belongs to :app's output and does not touch :core's output.
+- The plugin does not automatically attach **generateGreeting** to the **run** task; tasks run independently unless we declare an explicit dependency.
 
 ### 9.12. app/src/main/java/demo/app/Main.java
 
@@ -978,11 +978,11 @@ public final class Main {
 }
 ~~~
 
-Java source chỉ phụ thuộc **Message** qua **project(':core')**, không phụ thuộc custom Gradle plugin API lúc runtime.
+The Java source only depends on **Message** via **project(':core')**, and does not depend on any custom Gradle plugin API at runtime.
 
-## 10. Chạy ví dụ và kiểm tra đầu ra
+## 10. Running the Example and Checking Output
 
-### 10.1. Lệnh Gradle trên Linux/macOS
+### 10.1. Gradle Commands on Linux/macOS
 
 ~~~bash
 ./gradlew --version
@@ -997,48 +997,48 @@ Java source chỉ phụ thuộc **Message** qua **project(':core')**, không ph�
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Lệnh **greetAll** yêu cầu hai task **:core:generateGreeting** và **:app:generateGreeting**. Với **--rerun-tasks**, task actions được yêu cầu chạy lại thay vì được coi là UP-TO-DATE. Các dòng do task actions của ví dụ in, thứ tự giữa hai project có thể khác:
+The **greetAll** command requests both **:core:generateGreeting** and **:app:generateGreeting**. With **--rerun-tasks**, task actions are forced to run again instead of being considered UP-TO-DATE. The lines printed by the example task actions (the order between the two projects may vary):
 
 ~~~text
 GENERATED=greeting.txt
 GENERATED=app-hello.txt
 ~~~
 
-Đọc nội dung hai file:
+Read the contents of both files:
 
 ~~~bash
 cat core/build/generated/greeting.txt
 cat app/build/generated/app-hello.txt
 ~~~
 
-Stdout từ hai lệnh đọc file lần lượt là:
+The stdout from reading the two files is respectively:
 
 ~~~text
 Xin chào, Gradle!
 Xin chào, Java 17!
 ~~~
 
-**:core:showGreetingTools** với configuration chưa khai báo dependency sẽ in:
+**:core:showGreetingTools** with no declared dependency in its configuration will print:
 
 ~~~text
 TOOLS=(none)
 ~~~
 
-**:app:showGreetingTools** sẽ in danh sách JAR chứa tên **commons-lang3-3.17.0.jar** khi Maven Central hoặc cache/mirror đã cung cấp artifact. Với dependency này và metadata thông thường, dòng dự kiến là:
+**:app:showGreetingTools** will print the JAR list containing **commons-lang3-3.17.0.jar** once Maven Central or a cache/mirror has supplied the artifact. With this dependency and typical metadata, the expected line is:
 
 ~~~text
 TOOLS=commons-lang3-3.17.0.jar
 ~~~
 
-Nếu kho/metadata hoặc dependency graph thay đổi, danh sách có thể khác; đừng gắn logic sản phẩm với chuỗi tên JAR in ra chỉ để demo.
+If the repository/metadata or dependency graph changes, the list may differ; do not tie production logic to a JAR filename string printed purely for demo purposes.
 
-**:app:run** chạy chương trình Java 17 và stdout chính xác của main method là:
+**:app:run** executes the Java 17 program and the exact stdout of the main method is:
 
 ~~~text
 Java 17: Xin chào, Gradle!
 ~~~
 
-Gradle có thể in thêm thông tin daemon, tasks, logs hoặc **BUILD SUCCESSFUL**. Các block stdout trên chỉ mô tả những dòng do code ví dụ chủ động in, không phải toàn bộ console output.
+Gradle may print additional daemon, task, log, or **BUILD SUCCESSFUL** lines. The stdout blocks above describe only the lines intentionally printed by the example code, not the entire console output.
 
 ### 10.2. Windows PowerShell
 
@@ -1058,11 +1058,11 @@ Get-Content core\build\generated\greeting.txt
 Get-Content app\build\generated\app-hello.txt
 ~~~
 
-Nếu PowerShell hiển thị tiếng Việt sai, kiểm tra encoding console/font; file do **Files.writeString(..., UTF_8)** tạo ra có UTF-8. Không tự thay đổi source string/encoding chỉ để phù hợp một console cấu hình sai.
+If PowerShell displays Vietnamese characters incorrectly, check the console encoding/font; the file created by **Files.writeString(..., UTF_8)** is UTF-8 encoded. Do not alter the source string/encoding just to match a misconfigured console.
 
-### 10.3. Kiểm chứng Java 17 độc lập với Gradle
+### 10.3. Verifying Java 17 Independently of Gradle
 
-Lớp **Message** và **Main** không dùng Gradle API; có thể biên dịch trực tiếp:
+The **Message** and **Main** classes do not use the Gradle API; they can be compiled directly:
 
 ~~~bash
 mkdir -p out
@@ -1080,7 +1080,7 @@ Stdout:
 Java 17: Xin chào, Gradle!
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force out | Out-Null
@@ -1088,30 +1088,30 @@ javac --release 17 -d out core\src\main\java\demo\core\Message.java app\src\main
 java -cp out demo.app.Main
 ~~~
 
-Lệnh **javac/java** chỉ xác minh source code ứng dụng; **không chứng minh plugin cung cấp đúng tasks/extensions/configurations/conventions**. Để kiểm chứng bốn phần đó, dùng **Gradle Wrapper** và các lệnh ở mục 10.1–10.2.
+The **javac/java** commands only verify the application source code; **they do not prove the plugin provides the right tasks/extensions/configurations/conventions**. To verify those four components, use the **Gradle Wrapper** and the commands in Sections 10.1–10.2.
 
-### 10.4. Phân biệt lời chào do task tạo với stdout của app
+### 10.4. Distinguishing Task-Generated Greetings from App Stdout
 
-Lời chào do plugin tạo:
+Greetings generated by the plugin:
 
 ~~~text
 core/build/generated/greeting.txt = Xin chào, Gradle!
 app/build/generated/app-hello.txt = Xin chào, Java 17!
 ~~~
 
-Lời chào do chương trình Java khi chạy ứng dụng:
+Greeting printed by the Java program when running the application:
 
 ~~~text
 Java 17: Xin chào, Gradle!
 ~~~
 
-Hai phần này có chủ đích tách biệt. Plugin Greeting **không** tự làm ứng dụng Java đọc output task. Muốn app cần file đó, phải mô hình hóa file input và dependency task producer–consumer một cách rõ ràng.
+These two parts are intentionally separate. The Greeting plugin **does not** automatically make the Java application read the task output. If the app needs to read that file, you must explicitly model the file input and producer–consumer task dependency.
 
-## 11. Plugin application, task discovery và dependency graph
+## 11. Plugin Application, Task Discovery, and Dependency Graph
 
-### 11.1. Tìm tác vụ đến từ plugin nào
+### 11.1. Finding Which Plugin a Task Comes From
 
-Các lệnh:
+The commands:
 
 ~~~bash
 ./gradlew :core:tasks --all
@@ -1119,15 +1119,15 @@ Các lệnh:
 ./gradlew help --task :app:generateGreeting
 ~~~
 
-giúp xem tasks được đăng ký. **generateGreeting** và **showGreetingTools** do demo.greeting cung cấp; **compileJava**, **jar**, **test** do Java plugin/application plugin cung cấp; **run** do Application plugin cung cấp.
+help inspect registered tasks. **generateGreeting** and **showGreetingTools** are provided by demo.greeting; **compileJava**, **jar**, and **test** are provided by the Java plugin/application plugin; **run** is provided by the Application plugin.
 
-Không suy rằng tất cả tasks hiển thị trong **tasks --all** đều được thực thi. Task registration và task execution là hai việc khác nhau.
+Do not assume every task shown in **tasks --all** gets executed. Task registration and task execution are two different things.
 
-### 11.2. Plugin không mặc định tự móc task vào build
+### 11.2. Plugins Do Not Hook Tasks Into build by Default
 
-Plugin có thể tạo **generateGreeting** mà không nối nó vào **build**, **assemble** hay **run**. Đó là lựa chọn kiến trúc có chủ đích: task có thể tùy chọn.
+A plugin can create **generateGreeting** without wiring it into **build**, **assemble**, or **run**. That is an intentional architectural choice: the task can be optional.
 
-Nếu nghiệp vụ muốn một task phụ thuộc vào generateGreeting, hãy đặt quan hệ:
+If business requirements dictate that a task depends on generateGreeting, declare the relationship:
 
 ~~~groovy
 tasks.named('run') {
@@ -1135,25 +1135,25 @@ tasks.named('run') {
 }
 ~~~
 
-Đây là **đoạn minh họa bổ sung**, áp dụng trong module đã có cả task **run** và **generateGreeting**. Nhưng chỉ nên thêm nếu chạy app thực sự cần file generated. Nếu ứng dụng không đọc file ấy, thêm dependsOn chỉ làm tăng công việc không cần.
+This is an **additional illustrative snippet**, applicable in a module that already has both **run** and **generateGreeting** tasks. However, only add it if running the app actually needs the generated file. If the application does not read that file, adding dependsOn only adds unnecessary work.
 
-### 11.3. Plugin tự áp dụng plugin khác
+### 11.3. Plugins Applying Other Plugins
 
-Một custom plugin có thể chọn:
+A custom plugin can choose to:
 
 ~~~java
 project.getPluginManager().apply("java");
 ~~~
 
-để bảo đảm Java plugin có mặt, hoặc chỉ hỗ trợ những project đã có Java plugin. Đây là một **đoạn minh họa trong method apply**; không cần cho plugin Greeting vì nó không đòi Java plugin để tạo file lời chào. Trong demo, chính các subproject tự áp dụng java-library/application.
+to ensure the Java plugin is present, or only support projects that already have the Java plugin. This is an **illustrative snippet inside the apply method**; it is not needed for the Greeting plugin because it does not require the Java plugin to generate a greeting file. In the demo, the subprojects themselves apply java-library/application.
 
-Không tự áp dụng plugin nặng vào tất cả modules nếu task của plugin không cần nó.
+Do not automatically apply heavy plugins to all modules if the plugin's tasks do not require them.
 
-### 11.4. Đúng thứ tự nhưng không phụ thuộc thứ tự ngầm
+### 11.4. Order Matters, Without Relying on Implicit Ordering
 
-Nếu một plugin cần chỉnh sửa Java extension hoặc Java tasks, dùng **pluginManager.withPlugin('java') { ... }** để đợi plugin Java, thay vì gọi thẳng **tasks.getByName('compileJava')** trong apply() và hy vọng người dùng luôn liệt kê plugin Java trước.
+If a plugin needs to modify the Java extension or Java tasks, use **pluginManager.withPlugin('java') { ... }** to wait for the Java plugin, rather than directly calling **tasks.getByName('compileJava')** inside apply() and hoping users always list the Java plugin first.
 
-Với Groovy DSL:
+In Groovy DSL:
 
 ~~~groovy
 pluginManager.withPlugin('java') {
@@ -1163,11 +1163,11 @@ pluginManager.withPlugin('java') {
 }
 ~~~
 
-Đoạn này minh họa cấu hình có điều kiện; JavaCompile tasks chỉ tồn tại khi plugin Java ecosystem phù hợp.
+This snippet illustrates conditional configuration; JavaCompile tasks only exist when an appropriate Java ecosystem plugin is applied.
 
-## 12. Configuration roles và lý do tách công cụ khỏi app runtime
+## 12. Configuration Roles and Separating Tools from App Runtime
 
-Trong lab, **:app** có hai dependency paths độc lập:
+In the lab, **:app** has two independent dependency paths:
 
 ~~~text
                                 :app
@@ -1187,13 +1187,13 @@ Trong lab, **:app** có hai dependency paths độc lập:
              :core code/library          Commons Lang JAR
 ~~~
 
-**Điều không nên làm:** đặt mọi JAR phục vụ plugin build-time vào **implementation**. Khi đó ứng dụng production có thể mang theo công cụ không cần thiết, tăng runtime classpath và khiến API của module có thể phụ thuộc nhầm vào công cụ build.
+**What NOT to do:** put all JARs meant for build-time plugins into **implementation**. Doing so can cause the production application to carry unnecessary tools, bloat the runtime classpath, and allow the module's API to accidentally depend on build tools.
 
-**Điều nên làm:** khai báo custom dependency scope cho công cụ, resolvable classpath cho task cần nó, và gắn file collection đó làm input của task qua **@Classpath**. Đây là mẫu thiết kế phổ biến ở plugin code generator, static analysis, doc generator, compiler helper hoặc artifact transform.
+**What to do:** declare a custom dependency scope for tools, a resolvable classpath for the task that needs them, and attach that file collection as a task input via **@Classpath**. This is a common design pattern in code generator, static analysis, doc generator, compiler helper, or artifact transform plugins.
 
-### 12.1. Không resolve configuration trong apply
+### 12.1. Do Not Resolve Configurations Inside apply
 
-Một antipattern:
+An antipattern:
 
 ~~~java
 public void apply(Project project) {
@@ -1203,23 +1203,23 @@ public void apply(Project project) {
 }
 ~~~
 
-Đây là **đoạn cố ý sai về thời điểm**. Trong apply(), build script chưa chắc đã khai báo toàn bộ dependencies; resolve quá sớm có thể khóa metadata, chậm initialization/configuration và gây lỗi nếu plugin khác còn cấu hình classpath.
+This is an **intentionally wrong timing snippet**. Inside apply(), the build script may not have finished declaring all dependencies; resolving too early can lock metadata, slow down initialization/configuration, and cause errors if other plugins still need to configure the classpath.
 
-Thay vào đó, task nhận **Provider/Configuration/FileCollection** như input, và Gradle resolve khi task cần. Lab đặt file collection trong task property **getToolFiles()**, tránh resolve tất cả công cụ chỉ vì plugin được áp dụng.
+Instead, the task receives a **Provider/Configuration/FileCollection** as input, and Gradle resolves it when the task needs it. The lab puts the file collection in the task property **getToolFiles()**, avoiding resolving all tools just because the plugin was applied.
 
-### 12.2. Không gọi project.repositories nếu policy cấm
+### 12.2. Do Not Call project.repositories If Policy Forbids It
 
-Một plugin tự thêm repository:
+A plugin that adds a repository on its own:
 
 ~~~java
 project.getRepositories().mavenCentral();
 ~~~
 
-có thể gây lỗi với **RepositoriesMode.FAIL_ON_PROJECT_REPOS**. Đây là snippet minh họa hành vi cần cân nhắc, **không** xuất hiện trong plugin Greeting. Plugin tác giả thường nên để người dùng/tổ chức kiểm soát dependency repositories trong settings thay vì âm thầm thêm nguồn tải.
+can fail under **RepositoriesMode.FAIL_ON_PROJECT_REPOS**. This snippet illustrates behavior to be careful about and **does not** appear in the Greeting plugin. Plugin authors should generally let users/organizations control dependency repositories in settings rather than silently adding download sources.
 
-## 13. Conventions, override và giá trị cuối
+## 13. Conventions, Overrides, and Final Values
 
-### 13.1. Hai project dùng cùng plugin nhưng cấu hình khác
+### 13.1. Two Projects Using the Same Plugin with Different Configurations
 
 **:core**:
 
@@ -1229,7 +1229,7 @@ plugins {
 }
 ~~~
 
-không ghi đè extension, nên dùng:
+does not override the extension, so it uses:
 
 ~~~text
 recipient = Gradle
@@ -1249,36 +1249,36 @@ greeting {
 }
 ~~~
 
-nên dùng:
+so it uses:
 
 ~~~text
 recipient = Java 17
 outputFile = app/build/generated/app-hello.txt
 ~~~
 
-Đây là giá trị theo project-specific extensions. Plugin không dùng một static variable dùng chung giữa :core và :app.
+These are values from project-specific extensions. The plugin does not use a static variable shared between :core and :app.
 
-### 13.2. get() quá sớm có thể gây lỗi
+### 13.2. Calling get() Too Early Can Cause Bugs
 
-Đoạn không nên dùng trong apply():
+Snippet to avoid inside apply():
 
 ~~~java
 String recipient = extension.getRecipient().get();
 ~~~
 
-Ngay cả khi plugin đã đặt default, việc lấy recipient sớm làm mất tính lazy của wiring và có thể khiến task không theo đúng giá trị người dùng set sau này nếu bạn chụp giá trị vào biến cứng.
+Even if the plugin has already set a default, reading recipient early breaks lazy wiring and can prevent the task from picking up values the user sets later if you capture the value into a fixed variable.
 
-Mẫu trong lab:
+The pattern in the lab:
 
 ~~~java
 task.getRecipient().set(extension.getRecipient());
 ~~~
 
-giữ Provider, để Gradle lấy giá trị khi task thực sự cần.
+retains the Provider so Gradle retrieves the value when the task actually needs it.
 
-### 13.3. Override task property và extension property
+### 13.3. Overriding Task Properties vs. Extension Properties
 
-Nếu người dùng muốn một task cụ thể khác default:
+If a user wants a specific task to differ from the default:
 
 ~~~groovy
 tasks.named('generateGreeting', GenerateGreetingTask) {
@@ -1286,21 +1286,21 @@ tasks.named('generateGreeting', GenerateGreetingTask) {
 }
 ~~~
 
-đây là snippet minh họa, cần type **GenerateGreetingTask** có trên buildscript classpath. Nó thay cấu hình input của task đó mà không nhất thiết thay extension **greeting.recipient**. Trong tài liệu API plugin, cần làm rõ đâu là nguồn cấu hình chính và đâu là task-level override để tránh bất đồng giữa các task.
+this is an illustrative snippet that requires the **GenerateGreetingTask** type to be on the buildscript classpath. It changes that specific task's input configuration without necessarily altering the **greeting.recipient** extension. In plugin API documentation, clarify which is the primary configuration source and which is a task-level override to avoid discrepancies across tasks.
 
-### 13.4. Khi nào cần validation?
+### 13.4. When Is Validation Needed?
 
-Nếu recipient rỗng thì thông báo tạo ra có thể không có nghĩa. Plugin có thể:
+If recipient is empty, the generated message may be meaningless. A plugin can:
 
-- Validate trong task action và ném **GradleException** với lỗi rõ ràng.
-- Dùng type có ràng buộc thích hợp, thay vì String tự do nếu domain cần.
-- Không im lặng biến input sai thành một output trông hợp lệ.
+- Validate inside the task action and throw a **GradleException** with a clear error message.
+- Use a constrained type instead of a free-form String if the domain requires it.
+- Avoid silently turning invalid input into an output that merely looks valid.
 
-**Không tự đọc environment variables, secrets hoặc filesystem tùy tiện trong apply()** chỉ để validate; ưu tiên Provider API và input properties có kiểm soát.
+**Do not arbitrarily read environment variables, secrets, or the filesystem inside apply()** just to validate; prefer the Provider API and controlled input properties.
 
-## 14. Cấu hình plugin qua Kotlin DSL
+## 14. Configuring the Plugin via Kotlin DSL
 
-Định nghĩa plugin trong Java không bắt buộc consumer phải dùng Groovy DSL. Nếu người dùng viết **app/build.gradle.kts**, các phần ứng dụng tương đương về ý nghĩa:
+Defining a plugin in Java does not force consumers to use Groovy DSL. If a user writes **app/build.gradle.kts**, the semantically equivalent configuration is:
 
 ~~~kotlin
 plugins {
@@ -1329,153 +1329,153 @@ configure<demo.build.GreetingExtension> {
 }
 ~~~
 
-Đây là snippet Kotlin DSL **minh họa cấu hình tương đương**, không thể ghép đồng thời với **app/build.gradle** cùng project vì hai files là hai lựa chọn. Với plugin ở buildSrc, Gradle có class **demo.build.GreetingExtension** trên classpath project scripts.
+This is a Kotlin DSL snippet **illustrating equivalent configuration** and cannot be combined simultaneously with **app/build.gradle** in the same project because the two files are alternatives. With the plugin in buildSrc, Gradle makes the **demo.build.GreetingExtension** class available on project script classpaths.
 
-Trong Kotlin DSL, nếu extension có name **greeting**, người dùng cũng có thể cấu hình qua typed extension function khi accessor được tạo; việc dùng **configure<...>** trực tiếp cho thấy extension type mà không dựa vào giả định IDE đã sinh đúng accessor. Với custom configuration, **add("greetingTools", "...")** là cú pháp an toàn nếu chưa có Kotlin accessor convenience.
+In Kotlin DSL, if an extension is named **greeting**, users can also configure it via a typed extension function when an accessor is generated; using **configure<...>** directly explicitly names the extension type without assuming the IDE has generated the accessor. For custom configurations, **add("greetingTools", "...")** is a safe syntax if no Kotlin convenience accessor exists yet.
 
-Không lấy cú pháp Groovy **greeting { recipient = '...' }** rồi dán nguyên vào file .gradle.kts.
+Do not take Groovy syntax **greeting { recipient = '...' }** and paste it verbatim into a .gradle.kts file.
 
-## 15. Plugin binary, convention plugin, script plugin và nguồn phân phối
+## 15. Binary Plugins, Convention Plugins, Script Plugins, and Distribution Sources
 
-| Kiểu | Cách dùng | Ưu điểm | Lưu ý |
+| Type | Usage | Advantages | Notes |
 | --- | --- | --- | --- |
-| **Core plugin** | **id 'java'**, **id 'application'** | Có sẵn trong Gradle, API/tooling ổn định theo bản Gradle | Vẫn cần chọn plugin đúng loại module |
-| **External binary plugin** | **id 'vendor.plugin' version 'x.y'** | Được xuất bản, chia sẻ giữa repositories | Cần plugin repository, version và trust policy |
-| **Custom binary plugin** | **id 'demo.greeting'** từ buildSrc/build-logic/plugin artifact | API có kiểu, test/validation, cấu trúc tốt | Cần build logic và Gradle API tương thích |
-| **Precompiled script/convention plugin** | **id 'my.java-conventions'** | Dễ gom chuẩn Gradle DSL dùng chung | Cần đặt file/build logic đúng cách |
-| **Legacy script plugin** | **apply from: 'common.gradle'** | Nhanh cho code cũ | Ít được khuyến nghị cho logic lớn, dễ phụ thuộc thứ tự và thiếu API ổn định |
+| **Core plugin** | **id 'java'**, **id 'application'** | Bundled with Gradle, API/tooling stable per Gradle version | Still need to choose the right plugin for the module type |
+| **External binary plugin** | **id 'vendor.plugin' version 'x.y'** | Published, shared across repositories | Requires plugin repository, version, and trust policy |
+| **Custom binary plugin** | **id 'demo.greeting'** from buildSrc/build-logic/plugin artifact | Typed API, testable/validatable, well-structured | Requires build logic and compatible Gradle API |
+| **Precompiled script/convention plugin** | **id 'my.java-conventions'** | Easy to bundle shared Gradle DSL standards | Requires proper file placement/build logic setup |
+| **Legacy script plugin** | **apply from: 'common.gradle'** | Quick for legacy code | Less recommended for large logic; order-dependent and lacks a stable API |
 
-Gradle tài liệu hiện đại khuyến nghị plugin build logic có cấu trúc, convention plugins và lazy APIs thay vì nhân bản **allprojects { ... }** hoặc sử dụng legacy script plugin cho hệ thống lớn.
+Modern Gradle documentation recommends structured build logic plugins, convention plugins, and lazy APIs instead of duplicating **allprojects { ... }** or using legacy script plugins for large systems.
 
-### 15.1. Không nhầm plugin API và project API
+### 15.1. Do Not Confuse Plugin API with Project API
 
-Một plugin không tự sở hữu một Project global. **apply(Project project)** được gọi với project cụ thể. Nếu plugin có mutable static state và dùng giữa nhiều projects, có thể gây concurrency/caching bugs. Dùng Task properties hoặc Build Service khi cần tài nguyên chia sẻ hợp lệ.
+A plugin does not own a global Project. **apply(Project project)** is invoked for a specific project. If a plugin keeps mutable static state shared across multiple projects, it can cause concurrency/caching bugs. Use Task properties or a Build Service when shared resources are legitimately needed.
 
-### 15.2. Khi nào đưa buildSrc sang build-logic?
+### 15.2. When to Move from buildSrc to build-logic?
 
-**buildSrc** đơn giản và tự có trên build classpath, phù hợp demo. Ở monorepo, build logic trong included build **build-logic** thường giúp xây dựng ranh giới và caching rõ hơn, hỗ trợ convention plugins chuyên biệt, tránh buildSrc phình to.
+**buildSrc** is simple and automatically on the build classpath, making it great for demos. In a monorepo, build logic in an included build **build-logic** often provides clearer boundaries and caching, supports specialized convention plugins, and keeps buildSrc from bloating.
 
-Việc di chuyển cần tạo **settings.gradle** riêng cho build-logic, đăng ký plugin đúng ID, thêm **pluginManagement { includeBuild('build-logic') }** khi phù hợp và giữ repositories/classpaths nhất quán. Không chỉ di chuyển thư mục rồi mong Gradle tự tìm ra plugin ID.
+Moving requires creating a separate **settings.gradle** for build-logic, registering plugin IDs properly, adding **pluginManagement { includeBuild('build-logic') }** as appropriate, and keeping repositories/classpaths consistent. Do not just move the folder and expect Gradle to automatically find the plugin ID.
 
-## 16. Plugin, configuration cache và tính đúng đắn
+## 16. Plugins, Configuration Cache, and Correctness
 
-### 16.1. Hạn chế side effects trong apply()
+### 16.1. Limit Side Effects Inside apply()
 
-Không thực hiện những việc này ở configuration chỉ vì plugin được áp dụng:
+Do not do any of these at configuration time simply because a plugin was applied:
 
-- Gọi HTTP request để kiểm tra thông tin build.
-- Mở server, database hoặc socket dùng cho nhiều tasks.
-- Resolve toàn bộ runtimeClasspath khi dependencies chưa được khai báo xong.
-- Sinh file output business ngay khi người dùng chỉ chạy **help**.
-- Duyệt mọi task và gọi **get()** để ép hiện thực.
-- Đọc biến môi trường bí mật rồi in vào log.
+- Make HTTP requests to check build info.
+- Open servers, databases, or sockets used across multiple tasks.
+- Resolve the entire runtimeClasspath before dependencies finish being declared.
+- Generate business output files when the user only runs **help**.
+- Iterate over all tasks and call **get()** to force realization.
+- Read secret environment variables and print them to logs.
 
-Những hành vi đó chậm, khó tái lập và có thể xung đột với configuration cache.
+Such behaviors are slow, hard to reproduce, and can conflict with the configuration cache.
 
-Mô hình của lab đặt công việc viết file vào **GenerateGreetingTask.@TaskAction** và đặt các giá trị qua **Property**. Task **showGreetingTools** chỉ lấy classpath khi thực thi; plugin **apply** chủ yếu tạo model.
+The lab's model puts file writing inside **GenerateGreetingTask.@TaskAction** and passes values via **Property**. Task **showGreetingTools** only retrieves the classpath at execution time; plugin **apply** mainly constructs the model.
 
-### 16.2. UP-TO-DATE khác plugin không áp dụng
+### 16.2. UP-TO-DATE Does Not Mean the Plugin Was Not Applied
 
-Khi chạy:
+When running:
 
 ~~~bash
 ./gradlew :app:generateGreeting
 ./gradlew :app:generateGreeting
 ~~~
 
-lần thứ hai task có thể **UP-TO-DATE** và không in **GENERATED=...**, vì input/output không thay đổi. Điều đó không có nghĩa extension mất đi hoặc plugin chưa apply.
+the second run may show **UP-TO-DATE** and not print **GENERATED=...**, because inputs/outputs have not changed. That does not mean the extension disappeared or the plugin was not applied.
 
-Có thể quan sát trong log thường:
+You can observe in normal logs:
 
 ~~~text
 > Task :app:generateGreeting UP-TO-DATE
 ~~~
 
-Nếu xóa file output hoặc đổi **recipient**, task sẽ phải được xét chạy lại. Dùng **--rerun-tasks** để thử action nhưng không dùng liên tục trong CI bình thường.
+If you delete the output file or change **recipient**, the task will be considered for re-execution. Use **--rerun-tasks** to test the action, but do not use it continuously in normal CI.
 
-### 16.3. Configuration cache khác build cache
+### 16.3. Configuration Cache vs. Build Cache
 
-- **Configuration cache** lưu/tái sử dụng kết quả configuration khi đủ điều kiện.
-- **Up-to-date checks** bỏ qua action khi input/output phù hợp trạng thái trước.
-- **Build cache** có thể tái sử dụng outputs của task cacheable đủ điều kiện.
-- **Task configuration avoidance** giảm việc hiện thực/cấu hình tasks không cần.
+- **Configuration cache** saves/reuses configuration results when eligible.
+- **Up-to-date checks** skip task actions when inputs/outputs match the previous state.
+- **Build cache** can reuse outputs of eligible cacheable tasks.
+- **Task configuration avoidance** reduces realizing/configuring unnecessary tasks.
 
-Những cơ chế khác nhau. Việc dùng **tasks.register** không tự đảm bảo configuration cache compatibility; việc khai báo **@OutputFile** không tự làm mọi task cacheable.
+These are different mechanisms. Using **tasks.register** does not automatically guarantee configuration cache compatibility; declaring **@OutputFile** does not automatically make every task cacheable.
 
-Thử:
+Try:
 
 ~~~bash
 ./gradlew --configuration-cache :app:generateGreeting
 ./gradlew --configuration-cache :app:generateGreeting
 ~~~
 
-Đọc warning/báo cáo lỗi nếu plugin custom truy cập state không được hỗ trợ. Trong lab, task action được thiết kế chỉ dùng managed inputs/outputs, thuận lợi cho configuration cache.
+Read the warnings/error reports if a custom plugin accesses unsupported state. In the lab, the task action is designed to use only managed inputs/outputs, making it configuration-cache friendly.
 
-### 16.4. Xác thực plugin bằng validatePlugins
+### 16.4. Validating Plugins with validatePlugins
 
-Gradle Plugin Development Plugin cung cấp task validation cho các type của plugin:
+The Gradle Plugin Development Plugin provides a validation task for plugin types:
 
 ~~~bash
 ./gradlew -p buildSrc validatePlugins
 ~~~
 
-Đối với một số cấu trúc buildSrc, task này giúp phát hiện getter task chưa có annotation, vấn đề task properties hoặc API build logic. Không tuyên bố **validatePlugins** đảm bảo mọi hành vi business, caching và concurrency đều đúng. Cần cả functional tests/Gradle TestKit khi plugin trở thành phần quan trọng trong CI.
+For some buildSrc layouts, this task helps detect unannotated task getters, task property issues, or build logic API problems. Do not claim **validatePlugins** guarantees all business behavior, caching, and concurrency are bug-free. Functional tests/Gradle TestKit are also needed when a plugin becomes a critical part of CI.
 
-## 17. Chẩn đoán lỗi thường gặp
+## 17. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| **Plugin with id 'demo.greeting' not found** | Chưa có descriptor/class trong buildSrc, sai id hoặc build logic compile lỗi | Kiểm tra buildSrc/build.gradle, gradlePlugin registration, class name và lỗi buildSrc |
-| **Could not find method greeting()** | Plugin chưa áp dụng trong project hoặc extension tên khác | Kiểm tra **plugins { id 'demo.greeting' }** và **extensions.create("greeting", ...)** |
-| **Could not get unknown property recipient** | Tên managed getter sai hoặc dùng cú pháp sai DSL | Kiểm tra **getRecipient()** và Groovy/Kotlin syntax |
-| **Task 'generateGreeting' not found** | Plugin áp dụng ở project khác, task được đăng ký có điều kiện hoặc sai task path | Dùng **:app:tasks --all** và đúng project |
-| **Configuration with name 'greetingTools' not found** | Plugin chưa apply, tên scope sai hoặc registration lỗi | Kiểm tra **dependencyScope("greetingTools")** và nơi viết dependencies |
-| **Cannot resolve configuration implementation** | **implementation** là dependency scope, không phải resolvable | Dùng **runtimeClasspath/compileClasspath** hoặc custom resolvable config |
-| Không resolve **greetingToolClasspath** | Repository, DNS, TLS, version hoặc credentials có vấn đề | Kiểm tra Maven Central/mirror, báo lỗi resolution chính xác |
-| Lỗi **No value available** | Task property thiếu convention hoặc chưa set | Thêm **convention** hoặc cấu hình extension input bắt buộc |
-| File được tạo ở đường dẫn lạ | buildDirectory thay đổi hoặc extension outputFile bị override | In/kiểm tra property, không hardcode **projectDir/build** |
-| Task luôn chạy dù input không đổi | Không khai báo đúng input/output hoặc tác động side effect | Dùng @Input/@OutputFile, tránh ghi file ngoài mô hình |
-| Task không in log ở lần chạy hai | UP-TO-DATE hoặc cache, không phải plugin mất | Dùng task report, kiểm tra file output; --rerun-tasks nếu muốn quan sát action |
-| Plugin làm **help** chậm | Resolve dependency/IO/get task trong apply | Chuyển sang Provider, register, task actions |
-| **A task's properties are not valid** | Getter custom task thiếu annotation hoặc annotation sai | Chạy **validatePlugins**, sửa managed properties |
-| **Configuration cache problems found** | Task action truy cập Project hoặc state không hỗ trợ | Chuyển dữ liệu qua Property, tách config khỏi execution |
-| Plugin tự thêm Maven repo gây FAIL mode | Vi phạm centralized repositories | Đưa repository hợp lệ vào settings, không che policy |
-| **No matching variant** khi lấy JAR | Sai attributes/capability của producer/consumer | Kiểm tra outgoing/resolvable configurations và metadata |
-| **Java 17 toolchain not found** | JDK 17 chưa có/provisioning chưa cấu hình | Cài/cấu hình Java toolchain đúng, không giả version |
-| Dependency task chạy nhưng không có output | Task chưa tạo file, bị SKIPPED hoặc consumer thiếu dependency | Mô tả @OutputFile/@InputFile và wiring task |
-| Hai modules dùng chung một recipient ngoài ý muốn | Plugin dùng mutable static/global thay vì per-Project extension | Dùng Project-scoped extension và Properties |
+| **Plugin with id 'demo.greeting' not found** | Missing descriptor/class in buildSrc, wrong ID, or build logic compile error | Check buildSrc/build.gradle, gradlePlugin registration, class name, and buildSrc errors |
+| **Could not find method greeting()** | Plugin not applied to the project or extension has a different name | Check **plugins { id 'demo.greeting' }** and **extensions.create("greeting", ...)** |
+| **Could not get unknown property recipient** | Wrong managed getter name or wrong DSL syntax | Check **getRecipient()** and Groovy/Kotlin syntax |
+| **Task 'generateGreeting' not found** | Plugin applied in a different project, task registered conditionally, or wrong task path | Use **:app:tasks --all** and target the right project |
+| **Configuration with name 'greetingTools' not found** | Plugin not applied, wrong scope name, or registration error | Check **dependencyScope("greetingTools")** and where dependencies are declared |
+| **Cannot resolve configuration implementation** | **implementation** is a dependency scope, not resolvable | Use **runtimeClasspath/compileClasspath** or a custom resolvable config |
+| Cannot resolve **greetingToolClasspath** | Repository, DNS, TLS, version, or credentials issue | Check Maven Central/mirror and exact resolution error |
+| **No value available** error | Task property lacks a convention or was not set | Add a **convention** or configure the required extension input |
+| File created at unexpected path | buildDirectory changed or extension outputFile overridden | Print/inspect the property; do not hardcode **projectDir/build** |
+| Task always runs even when inputs do not change | Inputs/outputs not properly declared or external side effects | Use @Input/@OutputFile; avoid writing files outside the model |
+| Task prints no log on second run | UP-TO-DATE or cached, not a missing plugin | Check task report and output file; use --rerun-tasks to observe the action |
+| Plugin makes **help** slow | Resolving dependencies/IO/realizing tasks in apply | Switch to Provider, register, and task actions |
+| **A task's properties are not valid** | Custom task getter missing annotation or using wrong annotation | Run **validatePlugins** and fix managed properties |
+| **Configuration cache problems found** | Task action accesses Project or unsupported state | Pass data via Property; separate config from execution |
+| Plugin adds Maven repo causing FAIL mode | Violates centralized repositories policy | Put approved repositories in settings; do not bypass policy |
+| **No matching variant** when fetching JAR | Mismatched producer/consumer attributes/capabilities | Check outgoing/resolvable configurations and metadata |
+| **Java 17 toolchain not found** | JDK 17 missing/provisioning not configured | Install/configure Java toolchain properly; do not fake versions |
+| Dependent task runs with no output | Task did not create the file, was SKIPPED, or consumer lacks dependency | Model @OutputFile/@InputFile and task wiring |
+| Two modules unexpectedly share one recipient | Plugin uses mutable static/global state instead of per-Project extension | Use Project-scoped extensions and Properties |
 
-### 17.1. Quy trình kiểm tra từ ngoài vào trong
+### 17.1. Outside-In Diagnostic Process
 
 ~~~text
-Task, extension hoặc configuration không tồn tại?
+Task, extension, or configuration does not exist?
              |
              v
-1. Đúng Project path và đúng Gradle Wrapper?
+1. Correct Project path and Gradle Wrapper?
              |
              v
-2. Plugin ID có được resolve và apply vào project đó?
+2. Was the Plugin ID resolved and applied to that project?
              |
              v
-3. Nếu plugin tự viết: buildSrc/build-logic đã build được?
+3. If custom plugin: did buildSrc/build-logic build cleanly?
              |
              v
-4. Plugin.apply tạo extension, configuration, task name nào?
+4. Which extension, configuration, and task names does Plugin.apply create?
              |
              v
-5. Project build.gradle có cấu hình extension hợp lệ?
+5. Does the project build.gradle configure the extension validly?
              |
              v
-6. Dependency scope có tồn tại, đang resolve đúng configuration?
+6. Does the dependency scope exist, and is the right configuration being resolved?
              |
              v
-7. Task được chọn trong graph, inputs/outputs đầy đủ?
+7. Is the task selected in the graph, with complete inputs/outputs?
              |
              v
-8. Xem stdout, log, task outcome và configuration cache warnings
+8. Inspect stdout, logs, task outcome, and configuration cache warnings
 ~~~
 
-Lệnh chẩn đoán:
+Diagnostic commands:
 
 ~~~bash
 ./gradlew --version
@@ -1488,28 +1488,28 @@ Lệnh chẩn đoán:
 ./gradlew -p buildSrc validatePlugins
 ~~~
 
-Khi có lỗi thực, đọc **exception đầu tiên cùng nguyên nhân gốc**, không xóa **~/.gradle** hoặc thêm repository tùy tiện trước khi xác định vì sao plugin/module không resolve được.
+When an actual error occurs, read **the first exception along with its root cause**; do not delete **~/.gradle** or add arbitrary repositories before determining why the plugin/module failed to resolve.
 
-## 18. Thực hành mở rộng
+## 18. Extended Exercises
 
-### Bài 1 — Nhận diện đóng góp của plugin
+### Exercise 1 — Identify Plugin Contributions
 
-Trong lab, ghi lại:
+In the lab, record:
 
-- Task nào đến từ **java-library** và **application**?
-- Task nào đến từ **demo.greeting**?
-- Extension **java**, **application** và **greeting** do ai tạo?
-- Configuration **implementation** do ai tạo? **greetingTools** do ai tạo?
+- Which tasks come from **java-library** and **application**?
+- Which tasks come from **demo.greeting**?
+- Who creates the **java**, **application**, and **greeting** extensions?
+- Who creates the **implementation** configuration? Who creates **greetingTools**?
 
-Đáp án phải có scope theo project, không được gộp :core và :app thành một task container.
+Answers must be scoped per project; do not merge :core and :app into a single task container.
 
-### Bài 2 — Đổi convention, giữ override
+### Exercise 2 — Change the Convention, Keep the Override
 
-Đổi default recipient trong **GreetingPlugin** từ **Gradle** thành **Team**. Chạy lại **:core:generateGreeting** và **:app:generateGreeting**. Vì sao :core đổi nội dung còn :app vẫn in **Java 17**? Xác minh bằng file output, không chỉ log của task.
+Change the default recipient in **GreetingPlugin** from **Gradle** to **Team**. Re-run **:core:generateGreeting** and **:app:generateGreeting**. Why does :core's content change while :app still prints **Java 17**? Verify using the output files, not just task logs.
 
-### Bài 3 — Đổi output file bằng extension
+### Exercise 3 — Change Output File via Extension
 
-Trong app:
+In app:
 
 ~~~groovy
 greeting {
@@ -1517,15 +1517,15 @@ greeting {
 }
 ~~~
 
-Chạy **:app:generateGreeting**, xác minh file mới. Không sửa Java task class vì extension đã cung cấp API cấu hình output.
+Run **:app:generateGreeting** and verify the new file. Do not edit the Java task class since the extension already provides an API to configure output.
 
-### Bài 4 — Thêm dependency công cụ
+### Exercise 4 — Add a Tool Dependency
 
-Thêm một artifact hợp lệ khác vào **greetingTools** rồi chạy **:app:showGreetingTools**. Kiểm tra số/tên JAR thay đổi nhưng **:app:run** vẫn chỉ cần dependencies Java application. Nếu công cụ có transitive dependencies, số lượng JAR có thể lớn hơn số dependency declarations.
+Add another valid artifact to **greetingTools** and run **:app:showGreetingTools**. Verify that the count/names of JARs change while **:app:run** still only needs Java application dependencies. If the tool has transitive dependencies, the JAR count can exceed the number of dependency declarations.
 
-### Bài 5 — Bỏ plugin và xem lỗi
+### Exercise 5 — Remove the Plugin and Observe Errors
 
-Tạm xóa **id 'demo.greeting'** khỏi app nhưng giữ:
+Temporarily remove **id 'demo.greeting'** from app while keeping:
 
 ~~~groovy
 greeting {
@@ -1533,7 +1533,7 @@ greeting {
 }
 ~~~
 
-hoặc giữ:
+or keeping:
 
 ~~~groovy
 dependencies {
@@ -1541,11 +1541,11 @@ dependencies {
 }
 ~~~
 
-Chạy Gradle; phân loại lỗi extension/configuration chưa tồn tại. Hoàn tác để khôi phục.
+Run Gradle; classify the missing extension/configuration errors. Revert to restore.
 
-### Bài 6 — Chuyển đổi task eager sang lazy
+### Exercise 6 — Convert an Eager Task to Lazy
 
-Một plugin cũ viết:
+An old plugin wrote:
 
 ~~~groovy
 tasks.create('oldReport') {
@@ -1553,60 +1553,60 @@ tasks.create('oldReport') {
 }
 ~~~
 
-Thử đổi sang **tasks.register('oldReport')**, nối dependency qua TaskProvider và dùng **tasks.named** để cấu hình từ module. Kiểm tra **help** không cần làm công việc task.
+Try converting it to **tasks.register('oldReport')**, wiring dependencies via TaskProvider, and using **tasks.named** to configure from a module. Verify **help** does not need to perform task work.
 
-### Bài 7 — Xây convention plugin Java
+### Exercise 7 — Build a Java Convention Plugin
 
-Viết plugin riêng dùng **java-library**, đặt Java 17 toolchain và encoding UTF-8, rồi áp dụng cho hai module. Phân biệt **convention plugin** (chuẩn hóa build) với **Property.convention** (default cho một property).
+Write a custom plugin using **java-library**, setting a Java 17 toolchain and UTF-8 encoding, then apply it to two modules. Distinguish a **convention plugin** (standardizing builds) from **Property.convention** (default for a property).
 
-### Bài 8 — Bài toán output producer–consumer
+### Exercise 8 — Output Producer–Consumer Problem
 
-Tạo task consumer đọc file **greeting.outputFile** bằng **@InputFile RegularFileProperty**, nối provider của **GenerateGreetingTask.outputFile** vào task consumer. Khi đó Gradle có thông tin output producer và input consumer để lập dependency phù hợp. Không lấy file trong configuration rồi tự đọc ngay.
+Create a consumer task that reads **greeting.outputFile** using **@InputFile RegularFileProperty**, wiring the provider from **GenerateGreetingTask.outputFile** to the consumer task. That gives Gradle producer output and consumer input information to build the proper dependency. Do not retrieve the file at configuration time and read it directly.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao **application { ... }** không phải block có sẵn ở mọi Project?
-2. Task **run** thường do plugin nào cung cấp?
-3. **Plugin.apply(Project)** khác **@TaskAction** ra sao?
-4. Vì sao plugin nên dùng **tasks.register** hơn **tasks.create** cho task tùy chọn?
-5. **Extension** là gì và vì sao Property có kiểu giúp DSL dễ bảo trì?
-6. **Property.convention(value)** khác **Property.set(value)** ở ý nghĩa mặc định thế nào?
-7. Configuration **implementation** là declarable, resolvable hay consumable?
-8. Vì sao **greetingToolClasspath** được tách khỏi **greetingTools**?
-9. Một plugin được áp dụng vào :core có tự thêm task vào :app không?
-10. **apply false** có đồng nghĩa task của plugin đã xuất hiện ở root không?
-11. Nếu task action dùng Project để resolve configuration, có thể gặp vấn đề gì với configuration cache?
-12. Thêm **greetingTools** dependency có tự làm Java app nhìn thấy JAR đó khi compile không?
-13. Java toolchain là extension, task hay configuration?
-14. Khi task báo **UP-TO-DATE**, có nghĩa plugin apply không thành công không?
-15. Vì sao custom plugin không nên tự thêm repositories trái policy?
-16. **Convention plugin** khác **Property.convention** thế nào?
-17. Nếu muốn chạy file output của task khác, nên dùng **Provider/Property** hay biến static?
-18. Plugin **demo.greeting** được resolve từ đâu trong lab?
+1. Why is **application { ... }** not a built-in block available in every Project?
+2. Which plugin typically provides the **run** task?
+3. How does **Plugin.apply(Project)** differ from **@TaskAction**?
+4. Why should a plugin prefer **tasks.register** over **tasks.create** for optional tasks?
+5. What is an **Extension** and why do typed Properties make a DSL easier to maintain?
+6. How does **Property.convention(value)** differ from **Property.set(value)** in terms of default semantics?
+7. Is the **implementation** configuration declarable, resolvable, or consumable?
+8. Why is **greetingToolClasspath** separated from **greetingTools**?
+9. Does applying a plugin to :core automatically add tasks to :app?
+10. Does **apply false** mean the plugin's tasks are already present at root?
+11. If a task action uses Project to resolve a configuration, what problem can occur with the configuration cache?
+12. Does adding a **greetingTools** dependency automatically make the Java app see that JAR at compile time?
+13. Is the Java toolchain an extension, a task, or a configuration?
+14. When a task reports **UP-TO-DATE**, does that mean plugin application failed?
+15. Why shouldn't custom plugins add repositories on their own against policy?
+16. How does a **convention plugin** differ from **Property.convention**?
+17. If you want to process the output file of another task, should you use **Provider/Property** or a static variable?
+18. Where is the **demo.greeting** plugin resolved from in the lab?
 
-**Gợi ý đáp án:** (1) plugin application tạo extension; (2) Application plugin; (3) apply cấu hình model, TaskAction làm việc khi task chạy; (4) tránh task realization sớm; (5) đối tượng DSL có kiểu; (6) convention là default có thể ghi đè; (7) declarable; (8) scope khai báo so với resolvable path; (9) không; (10) không; (11) không an toàn cho configuration cache và có thể resolve quá sớm; (12) không; (13) extension **java** chứa toolchain settings; (14) không, task có thể không cần chạy lại; (15) centralized repository policy và bảo mật; (16) một cái là plugin thiết lập chuẩn, cái kia là default của property; (17) Provider/Property và input/output wiring; (18) buildSrc của main build.
+**Answer Key:** (1) the application plugin creates the extension; (2) Application plugin; (3) apply configures the model, TaskAction does work when the task runs; (4) avoids eager task realization; (5) a typed DSL object; (6) convention is an overridable default; (7) declarable; (8) declaration scope vs. resolvable classpath; (9) no; (10) no; (11) not configuration-cache safe and may resolve too early; (12) no; (13) the **java** extension contains toolchain settings; (14) no, the task simply did not need to re-run; (15) centralized repository policy and security; (16) one is a plugin establishing standards, the other is a property default; (17) Provider/Property and input/output wiring; (18) buildSrc of the main build.
 
-## 20. Checklist áp dụng và tài liệu tham khảo
+## 20. Application Checklist and References
 
-Trước khi dùng hoặc viết Gradle plugin trong repository thật:
+Before using or writing a Gradle plugin in a real repository:
 
-- [ ] Plugin ID tồn tại và được áp dụng ở **đúng project**.
-- [ ] Plugin/Gradle/JDK versions tương thích; external plugin repository được cấu hình an toàn.
-- [ ] Task names, group, description và task paths rõ ràng.
-- [ ] Đăng ký task bằng **register**, cấu hình bằng **named/configureEach** khi có thể.
-- [ ] Task inputs/outputs được khai báo bằng **Property** và annotations chính xác.
-- [ ] Extension có managed getters và tên không xung đột với plugin khác.
-- [ ] Giá trị mặc định dùng **convention** nếu người dùng cần quyền ghi đè.
-- [ ] Custom configuration chỉ mang một role phù hợp; không resolve nhầm dependency scope.
-- [ ] Phân biệt **dependencyResolutionManagement** và **pluginManagement**.
-- [ ] Không resolve dependency hoặc làm IO nặng trong **apply()**.
-- [ ] Không truy cập Project state không an toàn từ task action.
-- [ ] Task graph, dependencies và producer/consumer wiring được kiểm chứng.
-- [ ] Chạy thử trên Gradle Wrapper với các lệnh **tasks**, **dependencies**, **build**, **validatePlugins**.
-- [ ] Test cả default conventions lẫn user overrides ở ít nhất hai projects.
-- [ ] Xem xét configuration cache, UP-TO-DATE, security và build performance khi đưa plugin vào CI.
+- [ ] Plugin ID exists and is applied to the **right project**.
+- [ ] Plugin/Gradle/JDK versions are compatible; external plugin repositories are configured securely.
+- [ ] Task names, group, description, and task paths are clear.
+- [ ] Tasks are registered with **register**, configured with **named/configureEach** where possible.
+- [ ] Task inputs/outputs are declared using **Property** and accurate annotations.
+- [ ] Extensions have managed getters and names that do not conflict with other plugins.
+- [ ] Default values use **convention** if users need override rights.
+- [ ] Custom configurations each serve only one appropriate role; never mistakenly resolve a dependency scope.
+- [ ] Distinguish **dependencyResolutionManagement** from **pluginManagement**.
+- [ ] Do not resolve dependencies or perform heavy I/O inside **apply()**.
+- [ ] Do not access Project state unsafely from task actions.
+- [ ] Task graph, dependencies, and producer/consumer wiring are verified.
+- [ ] Tested on the Gradle Wrapper with **tasks**, **dependencies**, **build**, and **validatePlugins**.
+- [ ] Tested both default conventions and user overrides across at least two projects.
+- [ ] Reviewed configuration cache, UP-TO-DATE behavior, security, and build performance before adopting the plugin in CI.
 
-### Tài liệu Gradle chính thức
+### Official Gradle Documentation
 
 - [Introduction to Plugins](https://docs.gradle.org/current/userguide/plugins.html)
 - [Implementing Gradle Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html)
@@ -1620,4 +1620,4 @@ Trước khi dùng hoặc viết Gradle plugin trong repository thật:
 - [Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html)
 - [Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html)
 
-**Kết luận:** **Plugin là đơn vị mở rộng mô hình Gradle Project.** Khi được áp dụng, nó có thể cung cấp **task để làm việc**, **extension để người dùng cấu hình**, **configuration để quản lý dependencies** và **convention để có giá trị mặc định hợp lý**. Người viết build.gradle cần hiểu phần tử nào do plugin nào tạo, ở scope nào và được dùng vào giai đoạn nào. Plugin tốt đăng ký task lười, nối dữ liệu bằng managed properties, giữ vai trò configuration rõ ràng và không làm side effect trong apply. Nhờ đó build Java 17 đa module có thể chia sẻ logic mà vẫn dễ kiểm chứng, tối ưu và bảo trì.
+**Conclusion:** **A plugin is the unit that extends the Gradle Project model.** When applied, it can provide **tasks to do work**, **extensions for users to configure**, **configurations to manage dependencies**, and **conventions for sensible default values**. build.gradle authors need to understand which element comes from which plugin, at which scope, and in which phase it is used. Good plugins register tasks lazily, wire data with managed properties, keep configuration roles clear, and avoid side effects inside apply. As a result, multi-module Java 17 builds can share logic while remaining easy to verify, optimize, and maintain.

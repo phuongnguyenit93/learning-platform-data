@@ -1,106 +1,106 @@
-# Ghi nhận số liệu, tracing và đóng tài nguyên đúng cách
+# Recording Metrics, Tracing, and Closing Resources Properly
 
-## 1. Quan sát đủ để hiểu lỗi và kết thúc đủ để giữ trách nhiệm
+## 1. Observe Enough to Understand Failures and Close Cleanly to Keep Accountability
 
-Một request Java mất 500 mili giây ở đường đọc cache nhưng Redis báo thời gian xử lý lệnh rất nhỏ. Một dịch vụ đã nhận tín hiệu dừng nhưng JVM vẫn còn luồng Netty. Một worker biến mất trong khi thông điệp đã được ACK trước khi ghi kết quả. Những tình huống này không thể giải thích chỉ bằng câu “Redis còn kết nối”.
+A Java request takes 500 milliseconds on a cache read path, yet Redis reports tiny command execution times. A service received a shutdown signal, yet Netty threads remain alive in the JVM. A worker disappears after a message was already ACKed before writing its result. These situations cannot be explained simply by saying "Redis is still connected."
 
-Bài này kết nối ba vấn đề:
+This lesson connects three concerns:
 
-- **Metrics:** hệ thống đang làm bao nhiêu việc, mất bao lâu và lỗi theo xu hướng nào?
-- **Tracing:** một yêu cầu cụ thể đã đi qua những thao tác Redis nào và thời gian nằm ở đâu?
-- **Vòng đời tài nguyên:** ai sở hữu client, connection, pool, subscription và executor; khi dừng thì chúng được đóng theo thứ tự nào?
+- **Metrics:** how much work is the system doing, how long does it take, and how are errors trending?
+- **Tracing:** which Redis operations did a specific request pass through, and where did the time go?
+- **Resource lifecycle:** who owns clients, connections, pools, subscriptions, and executors; when stopping, in what order are they closed?
 
-Quan sát tốt giúp phân biệt lỗi ở ứng dụng, client, mạng và Redis. Đóng tài nguyên đúng giúp kết quả quan sát phản ánh một lần dừng có kiểm soát, thay vì một tập command bị cắt ngang mà không biết trách nhiệm còn ở đâu.
+Good observability separates issues in the application, client, network, and Redis. Proper resource closing ensures observations reflect a controlled shutdown rather than an interrupted pile of commands with unclear ownership.
 
-## 2. Đo ở nhiều ranh giới thời gian
+## 2. Measuring Across Multiple Time Boundaries
 
-Một thao tác nghiệp vụ có Redis có thể bao gồm:
+A business operation involving Redis can include:
 
 ```text
-nhận yêu cầu
-  → chờ executor hoặc giới hạn in-flight
-  → chờ mượn/tạo kết nối nếu có pool
+receive request
+  → wait for executor or in-flight limit
+  → wait to borrow/create connection if pooled
   → encode/serialize
-  → gửi lệnh, chờ Redis và nhận response
+  → send command, wait on Redis, and receive response
   → decode/deserialize
-  → áp dụng kết quả, fallback hoặc retry
-  → trả kết quả nghiệp vụ
+  → apply result, fallback, or retry
+  → return business result
 ```
 
-Không phải thư viện nào cũng đo toàn bộ chuỗi này trong một timer command. Trước khi so sánh hai số liệu, cần biết chúng bắt đầu và kết thúc ở đâu.
+Not every library measures this entire chain in a single command timer. Before comparing two metrics, know where each starts and stops.
 
-| Ranh giới | Câu hỏi được trả lời |
+| Boundary | Question Answered |
 | --- | --- |
-| Thời gian nghiệp vụ dùng Redis | Người gọi phải chờ bao lâu để có kết quả usable? |
-| Pool wait | Có thiếu kết nối hoặc giữ kết nối quá lâu không? |
-| Command latency của driver | Một lệnh nhìn từ driver mất bao lâu theo semantics của recorder? |
-| Encode/decode | CPU và allocation cho định dạng dữ liệu có đáng kể không? |
-| Thời gian thực thi phía Redis | Server có đang bận với lệnh tốn tài nguyên không? |
-| Retry/fallback | Độ trễ có đến từ nhiều lần gọi hoặc nguồn dự phòng không? |
+| Business time using Redis | How long must the caller wait for a usable result? |
+| Pool wait | Are connections scarce or held too long? |
+| Driver command latency | How long does a command take from the driver's perspective per recorder semantics? |
+| Encode/decode | Are CPU and allocations for data formatting significant? |
+| Redis-side execution time | Is the server busy with resource-heavy commands? |
+| Retry/fallback | Does latency come from multiple attempts or fallback sources? |
 
-Ví dụ minh họa cho một request:
+Illustrative breakdown for one request:
 
 ```text
-chờ pool               180 ms
-đường command            8 ms
+pool wait               180 ms
+command path              8 ms
 decode                    2 ms
-fallback tới database   260 ms
-phần xử lý còn lại       10 ms
+fallback to database    260 ms
+remaining processing     10 ms
 ```
 
-Một command timer khoảng 8 ms không phủ nhận request đã mất khoảng 460 ms. Không cộng các timer một cách máy móc nếu các công việc chạy song song hoặc timer lồng nhau; dùng trace và định nghĩa ranh giới để giải thích.
+A ~8 ms command timer does not contradict that the request took ~460 ms. Do not add timers mechanically when tasks run in parallel or timers nest; use traces and boundary definitions to explain.
 
-Để đo khoảng thời gian trong JVM, dùng đồng hồ đơn điệu như `System.nanoTime()` hoặc timer của thư viện. Không dùng chênh lệch thời gian lịch vốn có thể bị điều chỉnh đồng hồ như một phép đo duration chính xác.
+To measure intervals inside the JVM, use a monotonic clock such as `System.nanoTime()` or library timers. Do not use wall-clock differences, which are subject to clock adjustments, as accurate duration measurements.
 
-## 3. Bộ số liệu nền tảng cho Redis client
+## 3. Baseline Metric Set for a Redis Client
 
-| Nhóm | Số đo nên cân nhắc | Điều cần diễn giải |
+| Group | Measurements to Consider | What to Interpret |
 | --- | --- | --- |
-| Lưu lượng | Lượt thao tác và lượt command mỗi giây | Một nghiệp vụ có thể có nhiều command/retry |
-| Kết quả | Thành công, lỗi, timeout, từ chối, hủy | Cache miss không tự là lỗi hạ tầng |
-| Độ trễ | p50, p95, p99, histogram theo thao tác | Không chỉ nhìn trung bình |
-| Tài nguyên | Kết nối active/idle, pool wait, in-flight, queue | Nơi tạo hàng chờ trước Redis |
-| Phục hồi | Reconnect, redirect, topology refresh | Phân biệt một sự kiện với lỗi kéo dài |
-| Dữ liệu | Cache hit/miss, kích thước request/response | Hit rate phải đo ở đúng lớp cache |
-| Vòng đời | Thời gian drain, close, số việc còn lại | Shutdown có hoàn tất trong ngân sách không? |
+| Traffic | Operations and commands per second | One business action can involve multiple commands/retries |
+| Outcomes | Success, error, timeout, rejection, cancellation | A cache miss is not itself an infrastructure error |
+| Latency | p50, p95, p99, histograms by operation | Never look only at averages |
+| Resources | Active/idle connections, pool wait, in-flight, queues | Where queues form before Redis |
+| Recovery | Reconnects, redirects, topology refreshes | Distinguish a single event from sustained errors |
+| Data | Cache hits/misses, request/response sizes | Hit rate must be measured at the right cache layer |
+| Lifecycle | Drain duration, close duration, remaining work count | Did shutdown finish within budget? |
 
-Tên metric của driver, framework và agent có thể khác nhau theo phiên bản. Các tên do bài này dùng với tiền tố `app.*` là ví dụ metric ứng dụng tự định nghĩa, không phải tên được mọi Redis client cung cấp sẵn.
+Driver, framework, and agent metric names vary by version. Names in this lesson prefixed with `app.*` are examples of application-defined metrics, not names built into every Redis client.
 
-Đếm riêng lỗi theo nhóm hữu hạn như `timeout`, `connection`, `permission`, `data`, `capacity` và `other`. Không dùng toàn bộ exception message làm nhãn vì message thường chứa chi tiết thay đổi theo từng request.
+Count errors separately across bounded categories such as `timeout`, `connection`, `permission`, `data`, `capacity`, and `other`. Do not put full exception messages in labels, as messages often contain per-request details.
 
-Một phép đọc không thấy khóa là cache miss nếu ứng dụng định nghĩa đó là cache. `GET` timeout là không có kết quả đọc đáng tin, không phải bằng chứng khóa không tồn tại. Nếu gộp hai trường hợp, dashboard có thể trông như hit rate giảm trong khi thực tế là Redis đang mất kết nối.
+A read finding no key is a cache miss if the application defines that path as a cache. A `GET` timeout is lack of a reliable read result, not proof the key does not exist. Merging both cases can make dashboards look like hit rate dropped when Redis is actually disconnected.
 
-## 4. Cardinality quyết định chi phí quan sát
+## 4. Cardinality Determines Observability Cost
 
-Mỗi tổ hợp tên metric và nhãn có thể tạo một chuỗi thời gian. Nếu dùng key thật hoặc `userId` làm nhãn, số chuỗi sẽ tăng theo dữ liệu người dùng.
+Every combination of metric name and labels can create a time series. Using raw keys or `userId` as a label causes series count to grow with user data.
 
-| Nhãn có phạm vi thường kiểm soát được | Nhãn cần tránh trong metric thông thường |
+| Usually Bounded Labels | Labels to Avoid in Regular Metrics |
 | --- | --- |
-| Loại command: GET, SET, HGET | Toàn bộ key Redis |
-| Nhóm dữ liệu: profile, session | userId, orderId, sessionId |
-| Kết quả: hit, miss, error | Trace ID hoặc request ID |
-| Môi trường, service, vai trò client | Nội dung payload, URI có credentials |
-| Endpoint theo chính sách có giới hạn | Local port thay đổi liên tục nếu không cần phân biệt |
+| Command type: `GET`, `SET`, `HGET` | Full Redis keys |
+| Data group: `profile`, `session` | `userId`, `orderId`, `sessionId` |
+| Outcome: `hit`, `miss`, `error` | Trace ID or request ID |
+| Environment, service, client role | Payload contents, URIs with credentials |
+| Endpoints under bounded policy | Constantly changing local ports unless needed |
 
-Băm key thành một chuỗi khác không làm cardinality giảm: một triệu key vẫn có thể thành một triệu giá trị hash. Muốn phân nhóm, dùng loại key/namespace đã chuẩn hóa, chẳng hạn `profile`, thay vì định danh từng bản ghi.
+Hashing a key into another string does not reduce cardinality: a million keys can still yield a million hashes. To group, use normalized key types/namespaces such as `profile`, instead of per-record identifiers.
 
-Endpoint theo node có ích khi chẩn đoán Cluster, nhưng cần tính tới node được tạo/xóa, địa chỉ tạm và retention của meter. Không bật phân biệt từng connection chỉ vì có tùy chọn đó nếu không có nhu cầu và ngân sách dữ liệu tương ứng.
+Per-node endpoints help diagnose Cluster, yet must account for created/removed nodes, ephemeral addresses, and meter retention. Do not enable per-connection breakdowns just because an option exists without a matching need and data budget.
 
-Trace/log có thể chứa định danh tương quan theo chính sách riêng; đó không phải lý do đưa chúng thành nhãn của mọi timer. Khi cần nối metric sang trace, dùng cơ chế liên kết như exemplar nếu hệ thống hỗ trợ, thay vì tạo time series theo trace ID.
+Traces/logs can hold correlation IDs under their own policies; that is not a reason to attach them as tags on every timer. To link metrics to traces, use mechanisms like exemplars if supported, instead of creating time series per trace ID.
 
-## 5. Histogram và percentile phải được tổng hợp đúng
+## 5. Histograms and Percentiles Must Be Aggregated Properly
 
-p99 của một instance không thể lấy trung bình cùng p99 của instance khác để thành p99 toàn dịch vụ. Percentile tính sẵn theo từng nhóm không có tính cộng gộp như tổng số lượt hoặc tổng thời gian.
+You cannot average one instance's p99 with another instance's p99 to obtain service-wide p99. Pre-computed per-group percentiles are not additive like total counts or total durations.
 
-Nếu backend hỗ trợ, dùng histogram với bucket phù hợp để tổng hợp theo service/command rồi tính percentile. Phân bố bucket cần tập trung quanh SLO và khoảng latency có ý nghĩa; bật quá nhiều bucket trên quá nhiều nhãn cũng tăng chi phí. Micrometer giải thích hai cách histogram và client-side percentile tại [Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html).
+If the backend supports it, use histograms with suitable buckets to aggregate by service/command and then compute percentiles. Place buckets around SLOs and meaningful latency ranges; enabling too many buckets across too many labels also raises costs. Micrometer explains histograms versus client-side percentiles at [Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html).
 
-Đặt cảnh báo dựa trên khoảng thời gian có đủ mẫu. Một p99 từ vài request có thể dao động mạnh. Đồng thời xem tỷ lệ lỗi và in-flight: lúc server treo, chỉ đo các command đã hoàn tất có thể chưa phản ánh đầy đủ những command vẫn đang chờ.
+Set alerts over windows with enough samples. A p99 from a handful of requests fluctuates wildly. Also monitor error rates and in-flight counts: when the server hangs, measuring only completed commands can miss commands still stuck waiting.
 
-## 6. Ví dụ Lettuce ghi command latency vào Micrometer
+## 6. Lettuce Example Recording Command Latency to Micrometer
 
-Lettuce có tích hợp Micrometer để ghi latency. Hai timer được tài liệu nêu là `lettuce.command.firstresponse` và `lettuce.command.completion`, với các chiều như command và remote endpoint. Chúng đo ở lớp driver, không phải toàn bộ nghiệp vụ cache. Xem [Lettuce Observability](https://redis.github.io/lettuce/advanced-usage/observability/).
+Lettuce integrates with Micrometer to record latency. Two timers noted in documentation are `lettuce.command.firstresponse` and `lettuce.command.completion`, with dimensions such as command and remote endpoint. They measure at the driver layer, not the whole cache business flow. See [Lettuce Observability](https://redis.github.io/lettuce/advanced-usage/observability/).
 
-Ví dụ Java 17 dưới đây dùng `SimpleMeterRegistry` để minh họa trong bộ nhớ. Nó chưa tự xuất số liệu tới Prometheus hoặc một collector bên ngoài. Cần dependency Lettuce và Micrometer tương thích với bộ phiên bản dự án.
+The Java 17 example below uses `SimpleMeterRegistry` for in-memory illustration. It does not export metrics to Prometheus or an external collector yet. Use Lettuce and Micrometer dependencies compatible with your project's version set.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -159,15 +159,15 @@ public final class LettuceMetricsDemo {
 }
 ```
 
-Điểm chính là cấp recorder qua `ClientResources` trước khi tạo kết nối, và đóng resources do chương trình tự cấp sau client. Các con số timeout là tham số demo, chưa phải ngân sách shutdown chuẩn cho mọi dịch vụ.
+The main points are supplying the recorder via `ClientResources` before opening connections, and shutting down program-created resources after the client. Timeout numbers are demo parameters, not standard shutdown budgets for every service.
 
-Trong ứng dụng thật, registry thường do framework quản lý. Khi đó không đóng registry trong một DAO hoặc một Redis adapter. Cũng không dùng đoạn demo mở/đóng client cho từng request; client và resources thường có vòng đời dài.
+In real applications, the registry is usually managed by the framework. In that case, do not close the registry inside a DAO or Redis adapter. Likewise, do not use the demo's per-call client open/close pattern; clients and resources typically live long.
 
-Nếu bật histogram hoặc tracing ở một cấu hình khác, kiểm tra các meter/span thực sự xuất hiện và quy tắc tổng hợp. Tránh cộng hai timer ở hai lớp khác nhau như thể chúng là hai nhóm request độc lập.
+If enabling histograms or tracing in another configuration, verify which meters/spans actually appear and their aggregation rules. Avoid adding two timers at two different layers as if they were two independent request populations.
 
-## 7. Đo thao tác nghiệp vụ ở ngoài driver
+## 7. Measuring Business Operations Outside the Driver
 
-Một lớp adapter có thể ghi riêng timer cho việc đọc profile. Với Jedis hoặc một lời gọi đồng bộ tương đương:
+An adapter layer can record its own timer for profile lookups. With Jedis or an equivalent synchronous call:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -209,17 +209,17 @@ final class ProfileLookup {
 }
 ```
 
-Đây là ví dụ cho API Jedis có `RedisClient` mới từ 7.2 trở lên. Client được truyền vào, nên adapter **mượn quyền dùng**, không sở hữu quyền đóng client.
+This example targets the Jedis API with the new `RedisClient` from 7.2 onward. The client is passed in, so the adapter **borrows usage rights** and does not own closing the client.
 
-Timer bao phủ lời gọi `client.get()` ở adapter, có thể gồm chờ tài nguyên bên trong client theo cách client thực hiện. Nó chưa bao gồm deserialize hoặc database fallback nếu các phần đó nằm ngoài phương thức. Muốn đo thao tác đầy đủ, đặt ranh giới bao quanh đúng các phần cần tính.
+The timer wraps the `client.get()` call in the adapter, which may include internal client resource wait depending on client mechanics. It does not yet include deserialization or database fallback if those sit outside this method. To measure the full operation, place boundaries around the exact parts you intend to include.
 
-Nhãn chỉ có ba giá trị cố định. Ví dụ để exception đi tiếp và giữ outcome `error`; không biến lỗi thành `null`. Trong sản phẩm có thể tách nhóm lỗi hữu hạn, đồng thời giữ trace/log để biết nguyên nhân cụ thể.
+The tag has only three fixed values. The example lets exceptions propagate while recording outcome `error`; it does not turn errors into `null`. In production, you can split errors into bounded groups while keeping traces/logs for specific root causes.
 
-Metric thành công ở đây là có kết quả đọc, không chứng minh profile còn mới hoặc đúng mọi điều kiện nghiệp vụ. Nếu cần kiểm tra schema/revision, thêm bước đó và định nghĩa kết quả theo đúng ranh giới.
+A success metric here means a read result was returned, not that the profile is fresh or passes all business constraints. If schema/revision validation is needed, add that step and define outcomes according to the exact boundary.
 
-## 8. Với async, kết thúc timer khi công việc kết thúc
+## 8. With Async, Stop the Timer When Work Completes
 
-Đo như sau sẽ chỉ đo thời gian tạo future:
+Measuring like this only measures future creation time:
 
 ```java
 long started = System.nanoTime();
@@ -227,7 +227,7 @@ var future = connection.async().get(key);
 long elapsed = System.nanoTime() - started;
 ```
 
-`elapsed` có thể rất nhỏ trong khi command còn chờ response. Với `CompletionStage`, gắn việc ghi số liệu vào completion:
+`elapsed` can be tiny while the command is still awaiting a response. With `CompletionStage`, attach recording to completion:
 
 ```java
 import java.util.concurrent.CompletionStage;
@@ -252,67 +252,67 @@ CompletionStage<String> getMeasured(String key) {
 }
 ```
 
-`connection` và `timers` là các thành phần đã được cấp, với tập outcome hữu hạn như ví dụ trước. Nhánh catch ghi lỗi xảy ra trước khi tạo được stage; callback ghi kết quả của stage đã được tạo. Không ghi một lần nữa ở `finally` của phương thức này.
+`connection` and `timers` are injected components, with a bounded outcome set like the previous example. The catch branch records errors occurring before a stage is created; the callback records the outcome of the created stage. Do not record a second time in a `finally` block of this method.
 
-Với reactive, bắt đầu đo ở lúc subscription, không phải lúc tạo publisher; kết thúc theo complete/error/cancel của subscription. Một publisher được subscribe hai lần có thể thực hiện hai lượt command, nên thống kê phải phản ánh đúng semantics đó.
+With reactive, start measuring at subscription time, not publisher creation time; stop on subscription complete/error/cancel. A publisher subscribed to twice can run two commands, so measurements must reflect those semantics.
 
-Cần tách thời gian nhìn từ caller và thời gian command của driver. Caller có thể hết deadline hoặc hủy chờ trong khi một command đã gửi vẫn còn có thể được Redis thực hiện. Cancellation không phải một lệnh rollback tại Redis và không đủ chứng minh một lệnh ghi chưa chạy.
+Separate caller-observed time from driver command time. A caller may exceed its deadline or cancel waiting while an already-sent command can still be executed by Redis. Cancellation is not a rollback command on Redis and does not prove a write did not run.
 
-Callback quan sát cần nhẹ. Không gửi log mạng đồng bộ, parse payload lớn hoặc chặn chờ một command Redis khác trong callback/event loop chỉ để ghi metric. Hệ thống quan sát cũng phải có hàng đợi và ngân sách riêng khi backend telemetry chậm.
+Observability callbacks must be lightweight. Do not send synchronous network logs, parse large payloads, or block waiting on another Redis command inside callbacks/event loops just to record metrics. Telemetry systems also need their own bounded queues and budgets when the telemetry backend is slow.
 
-## 9. Tracing nối thao tác Redis với request cụ thể
+## 9. Tracing Links Redis Operations to Specific Requests
 
-Một trace có thể thể hiện:
+A trace can show:
 
 ```text
 HTTP GET /profiles/{id}
   └── loadProfile
       ├── Redis GET profile
-      ├── DB SELECT nếu cache miss
-      └── Redis SET cache nếu tái tạo
+      ├── DB SELECT on cache miss
+      └── Redis SET cache on rebuild
 ```
 
-Metrics cho biết p99 tăng; trace giúp thấy request đại diện tăng ở pool wait, nhiều command liên tiếp, fallback hay serialization. Không cần gắn key thật vào tên span để đạt mục đích đó.
+Metrics show p99 rising; traces help reveal whether representative requests spend time in pool wait, sequential commands, fallback, or serialization. You do not need to put raw keys in span names to achieve that.
 
-Có thể chọn một đường instrumentation phù hợp:
+Choose a suitable instrumentation path:
 
-| Đường tích hợp | Khi phù hợp | Điều cần kiểm tra |
+| Integration Path | When Suitable | What to Check |
 | --- | --- | --- |
-| Native Lettuce tracing/Micrometer | Tự quản lý client resources | Observation registry, bridge và exporter |
-| Framework auto-configuration | Spring Boot/Spring Data theo version hỗ trợ | Bean thực sự dùng cấu hình và tài nguyên của framework |
-| OpenTelemetry Java agent | Muốn instrument thư viện được agent hỗ trợ | Ma trận version, cấu hình, context propagation và trùng instrumentation |
-| Span nghiệp vụ thủ công | Cần ranh giới cache/fallback rõ | Span cha/con và thời điểm kết thúc đúng |
+| Native Lettuce tracing/Micrometer | Managing client resources yourself | Observation registry, bridges, and exporters |
+| Framework auto-configuration | Spring Boot/Spring Data per supported versions | Beans actually use framework configuration and resources |
+| OpenTelemetry Java agent | Wanting instrumentation for agent-supported libraries | Version matrix, config, context propagation, and duplicate instrumentation |
+| Manual business spans | Needing clear cache/fallback boundaries | Parent/child spans and accurate end times |
 
-OpenTelemetry Java agent liệt kê hỗ trợ Jedis và Lettuce trong bảng thư viện được instrument. Điều đó không có nghĩa mọi API/phiên bản mới đều đã được kiểm chứng trong hệ thống của bạn; cần đối chiếu phiên bản agent/client và kiểm tra một trace thật. Xem [OpenTelemetry: supported libraries](https://opentelemetry.io/docs/zero-code/java/agent/supported-libraries/).
+The OpenTelemetry Java agent lists Jedis and Lettuce in its supported-libraries table. That does not mean every new API/version is already verified in your system; check the agent/client version matrix and inspect a real trace. See [OpenTelemetry: supported libraries](https://opentelemetry.io/docs/zero-code/java/agent/supported-libraries/).
 
-### 9.1. Ví dụ cấp Micrometer tracing cho Lettuce
+### 9.1. Example Supplying Micrometer Tracing to Lettuce
 
 ```java
 import io.lettuce.core.resource.ClientResources;
 import io.lettuce.core.tracing.MicrometerTracing;
 import io.micrometer.observation.ObservationRegistry;
 
-// observationRegistry do nền tảng đã cấu hình handler/bridge/exporter cung cấp.
+// observationRegistry provided by platform with configured handlers/bridges/exporters.
 ClientResources resources = ClientResources.builder()
     .tracing(new MicrometerTracing(observationRegistry, "profile-cache"))
     .build();
 ```
 
-Chỉ tạo một `ObservationRegistry` rỗng rồi gắn vào client chưa đủ làm span xuất hiện ở backend. Cần toàn bộ đường handler, tracing bridge, sampling và exporter theo hệ thống sử dụng. Spring Data Redis có ví dụ tích hợp trong [Observability](https://docs.spring.io/spring-data/redis/reference/observability.html).
+Creating an empty `ObservationRegistry` and attaching it to the client is not enough to make spans appear in the backend. You need the full pipeline of handlers, tracing bridges, sampling, and exporters per your stack. Spring Data Redis provides integration examples in [Observability](https://docs.spring.io/spring-data/redis/reference/observability.html).
 
-Nếu Java agent, framework và cấu hình native cùng tạo span cho một command, trace có thể xuất hiện span trùng hoặc nhầm quan hệ. Chọn ranh giới chủ sở hữu instrumentation và giữ span nghiệp vụ riêng nếu nó thể hiện ý nghĩa khác.
+If the Java agent, framework, and native configuration all emit spans for one command, traces can show duplicate spans or broken parent-child links. Pick clear instrumentation ownership boundaries and keep business spans separate when they represent distinct semantics.
 
-### 9.2. Context phải đi qua biên luồng
+### 9.2. Context Must Cross Thread Boundaries
 
-Request context không tự có mặt trong mọi executor do ứng dụng tạo. Khi chuyển sang `CompletableFuture`, task scheduler hoặc pipeline reactive, kiểm tra parent trace và log correlation có được truyền đúng không.
+Request context does not automatically appear inside every application-created executor. When crossing into `CompletableFuture`, task schedulers, or reactive pipelines, verify parent traces and log correlation propagate properly.
 
-Không lưu span hiện tại vào một field singleton để các request dùng chung. Không kết thúc span async ngay sau khi trả future. Việc callback chạy trên một luồng khác không thay đổi yêu cầu rằng span phải bao phủ đúng khoảng thời gian của thao tác cần quan sát.
+Never store the current span in a singleton field shared across requests. Never close an async span right after returning a future. Running a callback on another thread does not change the requirement that the span cover the actual duration of the observed operation.
 
-## 10. Nội dung trace và log cũng là dữ liệu cần quản lý
+## 10. Trace and Log Contents Are Also Data to Manage
 
-Một command như `SET session:token ...` có thể chứa thông tin nhạy cảm trong key, argument hoặc value. Instrumentation có tùy chọn ghi command arguments cần được kiểm tra trước khi bật; một số integration có thể thu thập nhiều hơn mong đợi.
+A command such as `SET session:token ...` can carry sensitive data in keys, arguments, or values. Instrumentation options that record command arguments must be reviewed before enabling; some integrations capture more than expected.
 
-Nên dùng các thuộc tính có ý nghĩa và phạm vi rõ:
+Use meaningful, clearly scoped attributes:
 
 ```text
 command = GET
@@ -321,15 +321,15 @@ outcome = hit
 client_role = request-path
 ```
 
-Tránh ghi toàn bộ URI, password, access token, payload hoặc key chứa dữ liệu cá nhân. Nếu thực sự cần dấu vết của một bản ghi, dùng cơ chế cho phép có kiểm soát theo chính sách dữ liệu và thời gian lưu giữ phù hợp.
+Avoid logging full URIs, passwords, access tokens, payloads, or keys containing personal data. If a record-level trail is genuinely needed, use controlled mechanisms compliant with data policies and retention windows.
 
-Log kết nối nên có endpoint, loại sự kiện, thời gian và mã lỗi đã chuẩn hóa. Một đợt reconnect có thể tạo rất nhiều log; cần giới hạn mức chi tiết và dùng counter để giữ thông tin tổng thể khi không thể ghi mọi sự kiện.
+Connection logs should include endpoint, event type, timestamp, and normalized error code. A reconnect storm can generate massive log volume; limit detail verbosity and use counters to preserve aggregate visibility when every event cannot be logged.
 
-Sampling trace giảm lượng dữ liệu thu thập nhưng không thay thế metric tổng. Khi cần giữ các request lỗi/chậm, chọn chính sách phù hợp với hệ tracing; không giả định mọi lỗi chắc chắn có trace nếu sampling đã loại chúng trước đó.
+Trace sampling reduces collection volume without replacing aggregate metrics. When you need to retain errored/slow requests, choose sampling policies suited to your tracing system; never assume every error has a trace if head-based sampling dropped it earlier.
 
-## 11. Ghép bằng chứng từ Redis và Java
+## 11. Combining Evidence from Redis and Java
 
-Các lệnh đọc thường hữu ích khi chẩn đoán:
+Read commands commonly useful during diagnostics:
 
 ```redis
 INFO clients
@@ -340,128 +340,128 @@ SLOWLOG GET 10
 LATENCY LATEST
 ```
 
-Cần quyền phù hợp và cấu hình subsystem tương ứng. Không gọi mọi lệnh chẩn đoán trên mỗi request hoặc xuất nguyên dữ liệu có thể nhạy cảm ra log công khai.
+Appropriate permissions and corresponding subsystem configurations are required. Never call diagnostic commands on every request or dump potentially sensitive raw data to public logs.
 
-SLOWLOG tập trung vào thời gian thực thi lệnh ở server, không bao gồm toàn bộ I/O mạng/caller wait. Do đó request Java chậm nhưng SLOWLOG không có entry tương ứng là một tình huống có thể xảy ra. Xem [SLOWLOG GET](https://redis.io/docs/latest/commands/slowlog-get/).
+SLOWLOG focuses on server-side command execution time, excluding network I/O and caller wait. Thus a slow Java request with no matching SLOWLOG entry is a realistic occurrence. See [SLOWLOG GET](https://redis.io/docs/latest/commands/slowlog-get/).
 
-Lettuce cũng có event bus cho các sự kiện kết nối và topology. Listener/subscription cần có vòng đời rõ, callback ngắn và được hủy khi không còn dùng; xem [Lettuce Events](https://redis.github.io/lettuce/advanced-usage/events/).
+Lettuce also has an event bus for connection and topology events. Listeners/subscriptions must have clear lifecycles, brief callbacks, and be unsubscribed when no longer needed; see [Lettuce Events](https://redis.github.io/lettuce/advanced-usage/events/).
 
-| Bằng chứng kết hợp | Giả thuyết cần kiểm tra |
+| Combined Evidence | Hypothesis to Check |
 | --- | --- |
-| Pool wait tăng, command latency thấp | Thiếu pool hoặc giữ kết nối lâu |
-| Command completion tăng với response lớn | Truyền/đọc/giải mã hoặc đường I/O bị ảnh hưởng |
-| Nhiều timeout cùng reconnect/refresh | Sự cố mạng/topology hoặc node không truy cập được |
-| Latency ứng dụng tăng, CPU/GC JVM tăng | Serialization, callback nặng hoặc heap áp lực |
-| Latency server và slowlog tăng | Lệnh tốn tài nguyên, dữ liệu lớn hoặc server quá tải |
-| Error thấp nhưng cache miss/fallback tăng | TTL, eviction, namespace hoặc thay đổi dữ liệu |
+| Pool wait rises while command latency is low | Pool too small or connections held too long |
+| Command completion rises with large responses | Transmission/reading/decoding or I/O path impacted |
+| Many timeouts alongside reconnects/refreshes | Network/topology incident or unreachable node |
+| Application latency rises alongside JVM CPU/GC | Serialization, heavy callbacks, or heap pressure |
+| Server latency and slowlog rise | Expensive commands, large data, or overloaded server |
+| Low errors while cache misses/fallbacks rise | TTL, eviction, namespace, or data changes |
 
-Bảng là hướng điều tra, không phải kết luận tự động. Ví dụ completion tăng không chỉ có một nguyên nhân; cần đối chiếu thời gian, workload, queue và trace đại diện.
+This table guides investigation, not automatic conclusions. For instance, rising completion latency has more than one possible cause; correlate timestamps, workloads, queues, and representative traces.
 
-## 12. Quyền sở hữu quyết định ai đóng tài nguyên
+## 12. Ownership Determines Who Closes Resources
 
-| Tài nguyên | Quyền sở hữu thường gặp | Cách kết thúc cần phân biệt |
+| Resource | Typical Owner | Closing Behavior to Distinguish |
 | --- | --- | --- |
-| Lettuce connection tự mở | Thành phần mở connection | Đóng connection sau khi hết công việc |
-| Lettuce client tự tạo | Thành phần quản lý client | `shutdown()` khi dừng toàn bộ vai trò đó |
-| `ClientResources` tự cấp từ bên ngoài | Thành phần cấp resources | Đóng sau khi mọi client dùng chung đã dừng |
-| Jedis pooled client | Thành phần tạo client/pool | Đóng client khi toàn bộ người dùng đã dừng |
-| Kết nối mượn từ pool | Tác vụ mượn | Trả về pool theo API, không đóng pool |
-| Registry/exporter do framework cấp | Framework/nền tảng | Không đóng trong adapter dùng chung |
-| Executor hoặc scheduler tự tạo | Thành phần tạo nó | Ngừng nhận task rồi kết thúc có giới hạn |
-| Subscription/listener | Thành phần đăng ký | Hủy/loại bỏ khi hết phạm vi |
+| Self-opened Lettuce connection | Component that opened the connection | Close connection after work finishes |
+| Self-created Lettuce client | Component managing the client | `shutdown()` when stopping that entire role |
+| Externally supplied `ClientResources` | Component supplying the resources | Close after all sharing clients have stopped |
+| Jedis pooled client | Component creating client/pool | Close client after all users have stopped |
+| Connection borrowed from a pool | Borrowing task | Return to pool per API; never close the pool |
+| Framework-supplied registry/exporter | Framework/platform | Never close inside a shared adapter |
+| Self-created executor or scheduler | Component that created it | Stop accepting tasks, then shut down with bounds |
+| Subscription/listener | Registering component | Cancel/remove when out of scope |
 
-Lettuce phân biệt resources nội bộ thuộc client với resources được cấp để chia sẻ. Client không tự đóng toàn bộ `ClientResources` dùng chung do bên ngoài cấp; chủ sở hữu phải đóng khi không còn client nào dùng. Quy tắc có tại [Client Resources](https://redis.github.io/lettuce/advanced-usage/client-resources/).
+Lettuce distinguishes internal client-owned resources from shared resources passed in externally. A client does not automatically shut down shared `ClientResources` supplied from outside; the owner must close them once no clients use them. Rules are at [Client Resources](https://redis.github.io/lettuce/advanced-usage/client-resources/).
 
-Một phương thức DAO được inject client không nên đặt client trong try-with-resources cho mỗi lời gọi. Làm vậy có thể đóng tài nguyên mà các request khác vẫn đang dùng. Ngược lại, một kết nối mượn hoặc context pipeline có phạm vi ngắn vẫn cần được trả/đóng theo API ngay khi xong.
+A DAO method injected with a client should not wrap the client in try-with-resources on every call. Doing so can shut down resources other requests are still using. Conversely, a short-lived borrowed connection or pipeline context must be returned/closed per API immediately when done.
 
-## 13. Shutdown theo thứ tự ngược quan hệ phụ thuộc
+## 13. Shutting Down in Reverse Dependency Order
 
-Một trình tự thường hợp lý cho dịch vụ có worker và Redis:
+A typically sound sequence for a service with workers and Redis:
 
 ```text
-ngừng tiếp nhận công việc mới
+stop accepting new work
     ↓
-ngừng fetch/scheduler/retry tạo thêm việc
+stop fetchers/schedulers/retries generating more work
     ↓
-đợi công việc đang xử lý theo ngân sách drain
+wait for in-flight work within drain budget
     ↓
-hoàn tất ghi kết quả, ACK hoặc bàn giao trách nhiệm còn lại
+complete result writes, ACKs, or handoff of remaining responsibility
     ↓
-đóng connection, context, subscription phục vụ công việc
+close worker connections, contexts, and subscriptions
     ↓
-đóng Redis client/pool
+close Redis clients/pools
     ↓
-đóng resources và executor dùng chung do mình sở hữu
+close owned shared resources and executors
     ↓
-flush/đóng telemetry do mình sở hữu theo ngân sách còn lại
+flush/close owned telemetry within remaining budget
 ```
 
-Thứ tự cụ thể phụ thuộc hệ thống. Chẳng hạn subscription nhận message cần ngừng nhận đầu vào sớm, còn listener quan sát kết nối có thể được giữ tới lúc client đóng để ghi được các sự kiện cuối. Nguyên tắc là không đóng một dependency khi công việc còn cần nó để hoàn tất trách nhiệm.
+Exact ordering depends on the system. For instance, message-receiving subscriptions should stop intake early, while connection-observing listeners may stay attached until client shutdown to capture final events. The principle is never closing a dependency while running work still needs it to finish its responsibilities.
 
-### 13.1. Dừng nhận và drain là hai bước
+### 13.1. Stopping Intake and Draining Are Two Steps
 
-Một cờ `stopping` giúp báo trạng thái nhưng cần phối hợp đúng với cơ chế cấp quyền nhận việc. Nếu một request vẫn có thể vượt qua admission đồng thời với lúc shutdown tính in-flight bằng 0, client có thể bị đóng ngay trước khi request đó gọi Redis.
+A `stopping` flag signals status, yet must coordinate properly with work admission. If a request can slip past admission at the exact moment shutdown sees zero in-flight tasks, the client could close right before that request calls Redis.
 
-Cần state machine hoặc cơ chế đồng bộ phù hợp để sau điểm ngừng nhận không còn tác vụ mới được cấp quyền, trong khi các tác vụ đã nhận vẫn được theo dõi tới khi kết thúc hoặc hết ngân sách.
+Use a state machine or proper synchronization so no new task is admitted past the stop point while already-accepted tasks remain tracked until completion or budget expiry.
 
-### 13.2. Giữ Redis đủ lâu để giải quyết công việc đang chạy
+### 13.2. Keep Redis Open Long Enough to Resolve Running Work
 
-Worker Streams có thể cần Redis để ghi trạng thái, gửi retry hoặc ACK sau khi xử lý. Đóng client trước rồi chờ worker hoàn tất làm worker không còn dependency để hoàn tất.
+Streams workers may need Redis to write state, send retries, or ACK after processing. Closing the client first and then waiting for workers to finish strips workers of the dependency needed to complete.
 
-Không ACK chỉ để số pending/in-flight về 0. Nếu chưa hoàn tất hoặc chưa bàn giao an toàn, giữ khả năng phục hồi theo giao thức của công việc. Khi hết ngân sách drain, phải ghi nhận số việc chưa biết kết quả và dựa vào idempotency/recovery, không tự gán thành công.
+Never ACK just to bring pending/in-flight counts to zero. If unfinished or not safely handed off, preserve recoverability per the job's protocol. When drain budget expires, record the count of unknown-outcome tasks and rely on idempotency/recovery rather than falsely marking success.
 
-Một pipeline cần được flush/sync và kiểm tra kết quả theo API trước khi kết luận đã ghi thành công. `close()` của một đối tượng không phải bằng chứng nghiệp vụ rằng mọi lệnh dự định đã được server thực hiện.
+A pipeline must be flushed/synced and its results checked per API before concluding writes succeeded. Calling `close()` on an object is not business proof that all intended commands ran on the server.
 
-### 13.3. Hạn chế thời gian chờ
+### 13.3. Bound Waiting Times
 
-Shutdown cần ngân sách tổng, không chỉ một timeout riêng cho từng phần rồi cộng thành thời gian quá dài. Dùng deadline còn lại khi chờ drain, đóng client và flush exporter.
+Shutdown needs a total budget, not separate per-part timeouts that sum into an overly long wait. Use remaining deadline when draining, closing clients, and flushing exporters.
 
-Nếu Redis đang mất mạng, một lệnh blocking hoặc reconnect không nên làm shutdown chờ vô hạn. Dùng cơ chế đóng/hủy kết nối chuyên dụng, timeout hoặc lệnh đọc chờ có thời hạn theo thiết kế. Chỉ interrupt một thread không luôn bảo đảm thao tác socket hiện tại dừng ngay.
+If Redis has lost network connectivity, a blocking command or reconnect must not stall shutdown forever. Use dedicated connection close/cancellation mechanisms, finite timeouts, or bounded-wait reads by design. Interrupting a thread alone does not always guarantee the current socket operation stops immediately.
 
-Không chặn chờ shutdown của event loop ngay trên chính event loop đó. Chuyển điều phối lifecycle sang luồng phù hợp hoặc dùng API bất đồng bộ theo framework.
+Never block waiting for event-loop shutdown from inside that same event loop. Shift lifecycle coordination to an appropriate thread or use framework async APIs.
 
-## 14. Spring và tài nguyên dùng chung
+## 14. Spring and Shared Resources
 
-Nếu framework tạo connection factory, client resources, registry và exporter, hãy dùng cơ chế lifecycle của framework để sắp xếp thứ tự dừng. Không thêm nhiều shutdown hook độc lập cùng đóng một tài nguyên chỉ vì mỗi ví dụ riêng đều có một hook.
+If the framework creates connection factories, client resources, registries, and exporters, use the framework's lifecycle hooks to order shutdown. Do not attach multiple independent shutdown hooks closing the same resource just because standalone examples each show a hook.
 
-Với bean tự tạo, xác định rõ phương thức destroy hoặc lifecycle callback. Một bean cấp resources cho nhiều client cần sống tới sau các client đó. Một bean dùng client không tự sở hữu client chỉ vì giữ một field tham chiếu.
+For self-defined beans, specify explicit destroy methods or lifecycle callbacks. A bean providing resources to multiple clients must outlive those clients. A bean using a client does not own that client merely by holding a field reference.
 
-Các tình huống khởi tạo thất bại cũng cần cleanup. Nếu đã tạo event loop/resources rồi `connect()` lỗi, đường exception vẫn phải giải phóng những phần đã tạo. Khối `finally` trong ví dụ metrics thể hiện nguyên tắc cố gắng cleanup lớp sau ngay cả khi lớp trước lỗi; ứng dụng thực tế còn cần ghi lại và bảo toàn các lỗi cleanup thay vì che mất lỗi gốc.
+Initialization failure paths also require cleanup. If event loops/resources were created and `connect()` fails, exception paths must still release what was created. The `finally` nesting in the metrics example demonstrates attempting cleanup of outer layers even when an inner close fails; production apps should also log and preserve cleanup errors without masking the original failure.
 
-Thời gian dừng có thể quan sát bằng metric riêng như `app.redis.shutdown.duration` với phase hữu hạn, và log tổng kết số việc còn lại. Không tạo phase theo một UUID hay tên thread bất kỳ.
+Shutdown duration can be observed with a dedicated metric such as `app.redis.shutdown.duration` using bounded phases, plus a summary log of remaining work counts. Never create phases named after arbitrary UUIDs or thread names.
 
-## 15. Kiểm chứng cả quan sát và lifecycle
+## 15. Verifying Both Observability and Lifecycle
 
-Một bài thực hành có ích không chỉ kiểm tra “dashboard có số”. Cần xác nhận số liệu phản ánh đúng sự kiện và tài nguyên kết thúc đúng.
+A useful validation checks more than "the dashboard shows numbers." Confirm metrics reflect true events and resources terminate cleanly.
 
-| Kịch bản | Kết quả cần kiểm tra |
+| Scenario | Outcome to Verify |
 | --- | --- |
-| GET có dữ liệu và thiếu key | Hit/miss tăng đúng, không tăng lỗi kết nối |
-| Redis timeout | Timer/error có dữ liệu; không bị tính thành miss |
-| Pool nhỏ với request đồng thời | Pool wait/in-flight thể hiện chờ đợi |
-| Async response cố ý chậm | Timer kết thúc lúc completion, không lúc tạo future |
-| Reactive không subscribe | Không tính như command đã thực hiện |
-| Chuyển executor | Trace vẫn có quan hệ parent phù hợp |
-| Bật agent và native cùng lúc | Phát hiện span/meter trùng trước khi sử dụng số liệu |
-| Backend telemetry không khả dụng | Ứng dụng vẫn giữ giới hạn queue và thời gian chờ |
-| Shutdown bình thường | Ngừng nhận, drain rồi đóng; exporter kết thúc sau các span cần giữ |
-| Shutdown trong khi Redis lỗi | Kết thúc trong ngân sách, số việc chưa xong được ghi nhận |
-| Hai client chia sẻ resources | Đóng một client không làm client còn lại mất event loop |
-| Connect thất bại sau khi tạo resources | Không giữ lại tài nguyên của lần khởi tạo lỗi |
+| GET with existing and missing keys | Hit/miss counters rise properly; connection errors do not |
+| Redis timeout | Timers/errors record data; not counted as a miss |
+| Small pool under concurrent requests | Pool wait/in-flight metrics reflect queuing |
+| Intentionally slow async response | Timer stops at completion, not at future creation |
+| Unsubscribed reactive publisher | Not counted as an executed command |
+| Executor handoff | Traces still maintain proper parent relationship |
+| Agent and native enabled together | Detect duplicate spans/meters before relying on data |
+| Telemetry backend unavailable | Application maintains bounded queues and wait times |
+| Normal shutdown | Stop intake, drain, then close; exporter finishes after retained spans |
+| Shutdown while Redis fails | Terminates within budget; unfinished work counts recorded |
+| Two clients sharing resources | Closing one client does not strip the other's event loop |
+| Connect fails after creating resources | Resources from the failed init are not leaked |
 
-Có thể quan sát thread dump, số kết nối server, pool và log lifecycle sau mỗi bài thử. Không đòi mọi connection count ở Redis bằng 0 nếu còn thành phần khác đang dùng Redis; cần theo dõi đúng các kết nối/tài nguyên thuộc thành phần được thử.
+Inspect thread dumps, server connection counts, pool metrics, and lifecycle logs after each test. Do not demand every Redis connection count drop to 0 if other components still use Redis; track the specific connections/resources belonging to the tested component.
 
-Đo overhead của instrumentation trên workload thật: thời gian, allocation, số time series, số span và queue exporter. Hệ thống quan sát cần đủ chi tiết để giải thích sự cố nhưng vẫn có ngân sách tài nguyên rõ ràng.
+Measure instrumentation overhead on realistic workloads: CPU time, allocations, time series counts, span counts, and exporter queues. Observability must be detailed enough to explain incidents while staying within a clear resource budget.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao request cache chậm nhưng command latency và SLOWLOG vẫn thấp là điều có thể xảy ra?
-2. Vì sao băm `userId` rồi dùng làm metric tag chưa giải quyết cardinality?
-3. Trung bình p99 của nhiều instance có phải p99 toàn dịch vụ không?
-4. Timer async phải kết thúc ở đâu, và vì sao `finally` quanh lời gọi tạo future chưa đủ?
-5. Trace kết thúc khi caller timeout có chứng minh Redis chưa thực hiện lệnh ghi không?
-6. Ai đóng `ClientResources` được dùng chung bởi nhiều Lettuce client?
-7. Vì sao phải giữ Redis client hoạt động trong giai đoạn drain worker Streams?
-8. Khi shutdown hết ngân sách mà còn công việc, cần ghi nhận trách nhiệm gì thay vì ACK cho sạch pending?
+1. Why is it possible for cache requests to be slow while driver command latency and SLOWLOG stay low?
+2. Why does hashing `userId` before using it as a metric tag fail to solve cardinality?
+3. Is the average of multiple instances' p99 values the service-wide p99?
+4. Where must an async timer stop, and why is a `finally` block around future creation insufficient?
+5. Does a trace ending when the caller times out prove Redis did not execute the write command?
+6. Who closes `ClientResources` shared by multiple Lettuce clients?
+7. Why must the Redis client remain active while draining Streams workers?
+8. When shutdown budget expires with tasks remaining, what responsibility should be recorded instead of ACKing pending entries clean?
 
-Một tích hợp Redis có thể vận hành tốt khi số liệu thể hiện đúng ranh giới, trace giữ đúng ngữ cảnh và lifecycle phản ánh đúng quyền sở hữu. Ba phần này cùng giúp trả lời không chỉ “Redis có phản hồi không”, mà cả “ứng dụng đang chờ ở đâu, còn trách nhiệm gì và đã kết thúc an toàn tới mức nào”.
+A Redis integration operates well when metrics reflect accurate boundaries, traces preserve context, and lifecycles reflect clear ownership. Together, these three help answer not only "did Redis respond," but also "where is the application waiting, what responsibilities remain, and how safely did it finish."

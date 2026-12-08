@@ -1,14 +1,14 @@
-# FileList và tập tệp có danh sách, thứ tự tường minh
+# FileList and File Sets with Explicit Lists and Order
 
-Trong một quy trình build, có lúc ta cần lấy tất cả file Java trong một thư mục theo mẫu `**/*.java`. Nhưng cũng có lúc ta chỉ muốn xử lý một danh sách file đã biết trước, theo đúng thứ tự do người viết buildfile chỉ định. Hai nhu cầu này khác nhau: trường hợp đầu phù hợp với `FileSet`, còn trường hợp thứ hai là mục đích chính của **FileList** trong Apache Ant.
+In a build process, sometimes we need to grab all Java files in a directory using a pattern like `**/*.java`. Other times, we only want to process a known list of files in the exact order specified by the buildfile author. These two needs are different: the first fits `FileSet`, while the second is the primary purpose of **FileList** in Apache Ant.
 
-`FileList` là một kiểu dữ liệu của Ant dùng để biểu diễn danh sách file được nêu tên tường minh. Danh sách này gắn với một thư mục cơ sở, giữ thứ tự các tên file đã khai báo và có thể chứa những file hiện chưa tồn tại. Nhờ vậy, buildfile có thể mô tả chính xác các đầu vào cần xử lý, kể cả khi một số đầu vào sẽ được tạo ở bước sau hoặc cần được kiểm tra bởi task khác.
+`FileList` is an Ant data type used to represent an explicitly named list of files. This list is tied to a base directory, preserves the declared order of filenames, and can contain files that do not currently exist. As a result, a buildfile can precisely describe the inputs to process, even if some inputs will be generated in a later step or need to be checked by another task.
 
-## 1. FileList là gì?
+## 1. What is FileList?
 
-`FileList` là một Ant data type và cũng là một resource collection: nó cung cấp một danh sách tài nguyên dạng file cho những task hỗ trợ kiểu dữ liệu này. Thay vì quét thư mục và tìm file theo mẫu, người viết buildfile nêu rõ tên từng file cần đưa vào danh sách.
+`FileList` is an Ant data type and also a resource collection: it supplies a list of file resources to tasks that support this data type. Instead of scanning a directory and matching files by pattern, the buildfile author explicitly names each file to include in the list.
 
-Ví dụ:
+Example:
 
 ```xml
 <filelist
@@ -17,28 +17,28 @@ Ví dụ:
     files="introduction.xml,architecture.xml,api.xml"/>
 ```
 
-Danh sách trên biểu diễn ba đường dẫn tương đối với thư mục `${docs.src}`:
+The list above represents three paths relative to the `${docs.src}` directory:
 
 1. `introduction.xml`
 2. `architecture.xml`
 3. `api.xml`
 
-Thứ tự trong danh sách chính là thứ tự mà FileList cung cấp các file cho task tiêu thụ nó. FileList không tìm kiếm thêm những file khác trong thư mục và cũng không tự sắp xếp lại danh sách theo tên.
+The order in the list is the exact order in which FileList provides files to the consuming task. FileList does not search for any additional files in the directory and does not re-sort the list alphabetically.
 
-Một đặc điểm quan trọng là tên file có thể được khai báo ngay cả khi file chưa tồn tại. FileList ghi nhận danh sách tên được yêu cầu; bản thân nó không tạo file và cũng không bảo đảm task sử dụng danh sách sẽ xử lý được một file còn thiếu. Cách task tiêu thụ phản ứng với tài nguyên không tồn tại phụ thuộc vào task đó.
+An important characteristic is that filenames can be declared even if the files do not exist yet. FileList records the requested list of names; it does not create files itself and does not guarantee that the task using the list can handle a missing file. How the consuming task reacts to a nonexistent resource depends on that task.
 
-## 2. Khai báo FileList
+## 2. Declaring a FileList
 
-FileList thường được khai báo bằng phần tử `<filelist>` với các thuộc tính sau:
+FileList is typically declared with the `<filelist>` element using the following attributes:
 
-| Thuộc tính | Ý nghĩa | Bắt buộc |
+| Attribute | Meaning | Required |
 |---|---|---|
-| `dir` | Thư mục cơ sở để xác định các file trong danh sách | Có |
-| `files` | Danh sách tên file, phân cách bằng dấu phẩy hoặc khoảng trắng | Có, trừ khi dùng phần tử con `<file>` |
-| `id` | Tên định danh để tham chiếu FileList ở vị trí khác | Không |
-| `refid` | Tham chiếu đến một FileList đã khai báo trước | Không; khi dùng thì không khai báo thêm thuộc tính hay phần tử con khác |
+| `dir` | Base directory for resolving the files in the list | Yes |
+| `files` | List of filenames, separated by commas or whitespace | Yes, unless `<file>` child elements are used |
+| `id` | Identifier name to reference the FileList elsewhere | No |
+| `refid` | Reference to a previously declared FileList | No; when used, do not declare other attributes or child elements |
 
-Ví dụ khai báo bằng `dir` và `files`:
+Example declaration using `dir` and `files`:
 
 ```xml
 <filelist
@@ -47,21 +47,21 @@ Ví dụ khai báo bằng `dir` và `files`:
     files="version.txt,manifest.xml,checksum.sha256"/>
 ```
 
-`dir` xác định thư mục gốc; các tên trong `files` được hiểu tương đối với thư mục này. Ví dụ, `version.txt` đại diện cho file `release/metadata/version.txt` nếu thư mục làm việc của project được tổ chức như trong ví dụ.
+`dir` specifies the base directory; the names in `files` are interpreted relative to this directory. For example, `version.txt` represents the file `release/metadata/version.txt` if the project's working directory is structured as shown in the example.
 
-### 2.1. Danh sách phân cách bằng dấu phẩy
+### 2.1. Comma-separated list
 
-Có thể khai báo nhiều tên file trên cùng một dòng, phân cách bằng dấu phẩy:
+Multiple filenames can be declared on a single line, separated by commas:
 
 ```xml
 <filelist dir="config" files="app.properties,logging.properties,feature.properties"/>
 ```
 
-Ant nhận danh sách theo thứ tự được viết: `app.properties`, rồi `logging.properties`, rồi `feature.properties`.
+Ant receives the list in the order written: `app.properties`, then `logging.properties`, then `feature.properties`.
 
-### 2.2. Danh sách phân cách bằng khoảng trắng hoặc xuống dòng
+### 2.2. Whitespace- or newline-separated list
 
-Danh sách cũng có thể được trình bày trên nhiều dòng:
+The list can also be formatted across multiple lines:
 
 ```xml
 <filelist dir="docs" files="
@@ -71,11 +71,11 @@ Danh sách cũng có thể được trình bày trên nhiều dòng:
     troubleshooting.xml"/>
 ```
 
-Cách trình bày nhiều dòng giúp buildfile dễ đọc khi có nhiều đầu vào. Khoảng trắng và dấu phẩy là ký tự phân cách trong thuộc tính `files`; do đó, cách viết này không phù hợp với tên file có chứa khoảng trắng hoặc dấu phẩy.
+Multi-line formatting makes the buildfile easier to read when there are many inputs. Whitespace and commas are separators in the `files` attribute; therefore, this syntax is not suitable for filenames containing spaces or commas.
 
-### 2.3. Dùng phần tử con `<file>`
+### 2.3. Using the `<file>` child element
 
-Từ Apache Ant 1.6.2, FileList hỗ trợ phần tử con `<file name="..."/>`. Cách này cho phép khai báo tên file có khoảng trắng hoặc dấu phẩy mà không bị tách thành nhiều phần tử.
+Since Apache Ant 1.6.2, FileList supports the `<file name="..."/>` child element. This allows declaring filenames that contain spaces or commas without being split into multiple entries.
 
 ```xml
 <filelist dir="release/notes">
@@ -85,11 +85,11 @@ Từ Apache Ant 1.6.2, FileList hỗ trợ phần tử con `<file name="..."/>`.
 </filelist>
 ```
 
-Các phần tử con được viết theo thứ tự nào thì danh sách được tạo theo thứ tự đó. Khi tên file chứa dấu phẩy hoặc khoảng trắng, nên dùng `<file>` thay cho thuộc tính `files`.
+The list is constructed in the order the child elements are written. When filenames contain commas or spaces, use `<file>` instead of the `files` attribute.
 
-### 2.4. Tham chiếu FileList bằng refid
+### 2.4. Referencing a FileList with refid
 
-Nếu cùng một danh sách được dùng ở nhiều task, có thể khai báo một lần với `id`, sau đó tham chiếu bằng `refid`:
+If the same list is used across multiple tasks, you can declare it once with `id` and then reference it with `refid`:
 
 ```xml
 <filelist
@@ -104,17 +104,17 @@ Nếu cùng một danh sách được dùng ở nhiều task, có thể khai bá
 </target>
 ```
 
-Khi dùng `refid`, phần tử FileList chỉ tham chiếu đến danh sách đã định nghĩa. Không kết hợp `refid` với `dir`, `files` hoặc các phần tử con khác trong cùng phần tử tham chiếu.
+When using `refid`, the FileList element only references the previously defined list. Do not combine `refid` with `dir`, `files`, or other child elements on the same referencing element.
 
-## 3. FileList giữ thứ tự tường minh như thế nào?
+## 3. How does FileList preserve explicit order?
 
-Điểm nổi bật của FileList là danh sách được định nghĩa theo ý định của người viết buildfile. Ví dụ:
+The standout feature of FileList is that the list is defined according to the buildfile author's intent. For example:
 
 ```xml
 <filelist dir="docs/chapters" files="01-intro.xml,02-install.xml,03-config.xml,04-deploy.xml"/>
 ```
 
-Danh sách có thứ tự:
+The list has the order:
 
 ```text
 docs/chapters/01-intro.xml
@@ -126,13 +126,13 @@ docs/chapters/03-config.xml
 docs/chapters/04-deploy.xml
 ```
 
-Thứ tự này có ý nghĩa khi task cần xử lý nội dung lần lượt, ví dụ ghép nhiều chương thành một tài liệu, tạo classpath có thứ tự hoặc gọi các build con theo danh sách đã chọn.
+This order matters when a task needs to process content sequentially, such as concatenating chapters into a single document, creating an ordered classpath, or invoking sub-builds according to a chosen list.
 
-FileList không thực hiện sắp xếp theo bảng chữ cái. Nếu muốn đổi thứ tự, hãy thay đổi thứ tự khai báo tên file. Điều này làm cho ý định của buildfile được thể hiện trực tiếp và dễ xem xét trong code review.
+FileList does not sort alphabetically. If you want to change the order, change the order in which the filenames are declared. This makes the buildfile's intent directly visible and easy to inspect in code review.
 
-### 3.1. Ví dụ ghép tài liệu theo thứ tự
+### 3.1. Example: concatenating documentation in order
 
-Giả sử tài liệu phát hành gồm các phần:
+Suppose the release documentation consists of these parts:
 
 ```text
 docs/
@@ -143,7 +143,7 @@ docs/
     └── 04-operations.xml
 ```
 
-Ta muốn tạo một file `manual.xml` với nội dung lần lượt từ phần giới thiệu, kiến trúc, cài đặt đến vận hành. Có thể dùng task `concat` kết hợp FileList:
+We want to create a `manual.xml` file with content ordered sequentially from introduction, architecture, installation, to operations. We can use the `concat` task combined with FileList:
 
 ```xml
 <target name="assemble-manual">
@@ -155,11 +155,11 @@ Ta muốn tạo một file `manual.xml` với nội dung lần lượt từ ph�
 </target>
 ```
 
-Task `concat` đọc các tài nguyên theo thứ tự được FileList cung cấp và nối chúng vào file đích. Nếu một file đầu vào chưa tồn tại, FileList vẫn có thể biểu diễn tên đó, nhưng `concat` cần đọc nội dung nên lượt chạy có thể thất bại. Cần bảo đảm các file cần đọc đã được tạo trước khi target `assemble-manual` chạy.
+The `concat` task reads the resources in the order provided by FileList and joins them into the destination file. If an input file does not yet exist, FileList can still represent that name, but `concat` needs to read the content so the run may fail. Ensure the files to be read have been created before the `assemble-manual` target runs.
 
-### 3.2. Thứ tự trong classpath
+### 3.2. Order in classpaths
 
-Một số task cần classpath, chẳng hạn `javac`. Khi classpath gồm nhiều thư viện, thứ tự có thể ảnh hưởng đến việc lớp nào được tìm thấy trước nếu nhiều JAR chứa cùng tên class. Có thể dùng FileList để khai báo thứ tự thư viện rõ ràng:
+Some tasks require a classpath, such as `javac`. When a classpath consists of multiple libraries, order can affect which class is found first if multiple JARs contain the same class name. FileList can be used to declare library order explicitly:
 
 ```xml
 <path id="compile.classpath">
@@ -175,27 +175,27 @@ Một số task cần classpath, chẳng hạn `javac`. Khi classpath gồm nhi�
 </target>
 ```
 
-Trong ví dụ, FileList cung cấp các JAR theo thứ tự được liệt kê. Phần tử `<path>` kết hợp danh sách tài nguyên thành một path; task `javac` nhận path thông qua `classpath refid`. Nếu thứ tự thư viện có ý nghĩa đối với cách compiler phân giải class, danh sách tường minh giúp người đọc nhận biết và kiểm soát thứ tự đó.
+In this example, FileList provides the JARs in the listed order. The `<path>` element combines the resource list into a path; the `javac` task receives the path via `classpath refid`. When library order matters for how the compiler resolves classes, an explicit list helps readers see and control that order.
 
-## 4. Phân biệt FileList và FileSet
+## 4. Distinguishing FileList and FileSet
 
-`FileList` và `FileSet` đều có thể cung cấp danh sách file cho task, nhưng cách xác định thành viên của danh sách khác nhau.
+Both `FileList` and `FileSet` can supply a list of files to a task, but how they determine the members of the list differs.
 
-| Tiêu chí | FileList | FileSet |
+| Criterion | FileList | FileSet |
 |---|---|---|
-| Cách chọn file | Nêu rõ từng tên file | Quét thư mục và lọc theo pattern, selector |
-| File không tồn tại | Vẫn có thể được ghi trong danh sách | Không được trả về như một file khớp |
-| Wildcard | Không mở rộng wildcard; tên có wildcard được giữ nguyên như tên được khai báo | Hỗ trợ pattern như `*.java`, `**/*.xml` |
-| Thứ tự | Thứ tự tường minh theo danh sách khai báo | Không nên dựa vào một thứ tự cố định khi quét tập file |
-| Khi phù hợp | Đầu vào đã biết, thứ tự xử lý có ý nghĩa | Muốn lấy mọi file đáp ứng một quy tắc lọc |
+| How files are selected | Explicitly names each file | Scans directory and filters by patterns and selectors |
+| Nonexistent files | Can still be listed | Not returned as matching files |
+| Wildcards | Does not expand wildcards; names with wildcards are kept literally as declared | Supports patterns like `*.java`, `**/*.xml` |
+| Order | Explicit order according to the declared list | Should not rely on a fixed order when scanning a file set |
+| When appropriate | Known inputs where processing order matters | Wanting all files matching a filtering rule |
 
-Ví dụ FileList:
+FileList example:
 
 ```xml
 <filelist dir="src" files="Main.java,Config.java,Launcher.java"/>
 ```
 
-Ví dụ FileSet:
+FileSet example:
 
 ```xml
 <fileset dir="src">
@@ -204,35 +204,35 @@ Ví dụ FileSet:
 </fileset>
 ```
 
-FileList biểu diễn đúng ba tên đã nêu. FileSet tìm các file Java đang tồn tại dưới `src`, loại những file có tên kết thúc bằng `Test.java`. Nếu ngày mai thêm `NewFeature.java`, FileSet có thể tự đưa file mới vào kết quả mà không cần sửa buildfile; FileList vẫn chỉ chứa ba tên đã khai báo cho đến khi người viết cập nhật danh sách.
+FileList represents the exact three named files. FileSet finds existing Java files under `src`, excluding files ending with `Test.java`. If `NewFeature.java` is added tomorrow, FileSet can automatically include the new file without modifying the buildfile; FileList still contains only the three declared names until the author updates the list.
 
-### 4.1. FileList không hỗ trợ wildcard expansion
+### 4.1. FileList does not support wildcard expansion
 
-Một nhầm lẫn phổ biến là viết:
+A common mistake is writing:
 
 ```xml
 <filelist dir="src" files="**/*.java"/>
 ```
 
-và mong Ant tìm mọi file Java trong toàn bộ cây thư mục. FileList không làm việc đó. Chuỗi `**/*.java` được xem là một tên file được chỉ định nguyên văn; nó không được mở rộng thành các file khớp pattern.
+and expecting Ant to find every Java file across the entire directory tree. FileList does not do that. The string `**/*.java` is treated as a literal specified filename; it is not expanded into files matching the pattern.
 
-Nếu muốn tìm tất cả file Java, hãy dùng FileSet:
+If you want to find all Java files, use FileSet:
 
 ```xml
 <fileset dir="src" includes="**/*.java"/>
 ```
 
-Nếu muốn chọn một vài file Java cụ thể theo thứ tự, hãy dùng FileList:
+If you want to select a few specific Java files in order, use FileList:
 
 ```xml
 <filelist dir="src" files="com/example/Main.java,com/example/Config.java"/>
 ```
 
-## 5. FileList có thể chứa file chưa tồn tại
+## 5. FileList can contain nonexistent files
 
-FileList mô tả danh sách tên file chứ không phải kết quả quét file system. Vì vậy, nó có thể đại diện cho những file chưa được tạo tại thời điểm khai báo.
+FileList describes a list of filenames rather than the result of scanning the file system. Therefore, it can represent files that have not been created at declaration time.
 
-Ví dụ:
+Example:
 
 ```xml
 <filelist
@@ -241,19 +241,19 @@ Ví dụ:
     files="version.properties,build-info.xml"/>
 ```
 
-Hai file có thể được tạo bởi target trước đó. Việc FileList có thể khai báo chúng trước khi chúng tồn tại giúp buildfile mô tả danh sách đầu vào ổn định.
+The two files might be generated by an earlier target. Allowing FileList to declare them before they exist lets the buildfile describe a stable list of inputs.
 
-Tuy nhiên, cần phân biệt ba việc:
+However, distinguish three things:
 
-1. **Khai báo:** FileList ghi nhận tên file trong danh sách.
-2. **Tạo file:** một task khác như `echo`, `copy`, `javac` hoặc công cụ sinh mã phải tạo file nếu cần.
-3. **Tiêu thụ file:** task sử dụng FileList sẽ đọc, sao chép, kiểm tra hoặc xử lý file theo chức năng của nó.
+1. **Declaration:** FileList records the filenames in the list.
+2. **File creation:** another task such as `echo`, `copy`, `javac`, or a code generator must create the files if needed.
+3. **File consumption:** the task using FileList reads, copies, checks, or processes the files according to its function.
 
-FileList chỉ đảm nhiệm việc thứ nhất. Nó không tự tạo file và cũng không tự bỏ qua lỗi nếu task tiêu thụ yêu cầu file phải tồn tại.
+FileList is only responsible for the first item. It does not create files itself and does not silently ignore errors if the consuming task requires the files to exist.
 
-### 5.1. Dùng FileList với dependset
+### 5.1. Using FileList with dependset
 
-Một tình huống phù hợp với khả năng liệt kê file chưa tồn tại là kiểm tra đầu vào và đầu ra bằng task `dependset`. Ví dụ, tài liệu HTML đầu ra cần được tạo lại nếu một trong các file XML nguồn mới hơn hoặc bị thiếu:
+A scenario that suits the ability to list nonexistent files is checking inputs and outputs with the `dependset` task. For example, an output HTML document needs to be regenerated if one of the source XML files is newer or missing:
 
 ```xml
 <target name="check-generated-docs">
@@ -272,26 +272,26 @@ Một tình huống phù hợp với khả năng liệt kê file chưa tồn t�
 </target>
 ```
 
-`dependset` so sánh các file nguồn và file đích. Nếu file nguồn mới hơn file đích hoặc một file nguồn được liệt kê bị thiếu, task có thể xóa các file đích để báo rằng kết quả cần được tạo lại. Đây là ví dụ cho thấy việc FileList có thể nhắc đến file chưa tồn tại có giá trị thực tế trong một số thao tác kiểm tra dependency.
+`dependset` compares source files and target files. If a source file is newer than a target file or a listed source file is missing, the task can delete the target files to signal that the result needs to be regenerated. This example shows how FileList's ability to refer to nonexistent files has practical value in certain dependency checks.
 
-Lưu ý: `dependset` chỉ thực hiện kiểm tra và xóa đầu ra cũ theo quy tắc của nó; nó không tự biên dịch hoặc sinh lại tài liệu. Một target tạo tài liệu phải chạy sau đó để tạo đầu ra mới.
+Note: `dependset` only performs checks and deletes stale outputs according to its rules; it does not compile or regenerate documentation itself. A documentation-generation target must run afterward to produce the new output.
 
-## 6. Dùng FileList như một resource collection
+## 6. Using FileList as a resource collection
 
-FileList có thể được khai báo độc lập rồi đưa vào task hỗ trợ resource collection. Cách sử dụng phụ thuộc vào task cụ thể; không phải task Ant nào cũng nhận FileList.
+FileList can be declared standalone and then passed to tasks that support resource collections. Usage depends on the specific task; not every Ant task accepts FileList.
 
-Một số ví dụ sử dụng thường gặp:
+Some common usage examples:
 
-- `concat`: nối nội dung của danh sách file theo thứ tự.
-- `path`: đưa danh sách file vào classpath hoặc một path-like structure.
-- `subant`: dùng danh sách đường dẫn để xác định các build con theo thứ tự.
-- Một số task file khác hỗ trợ FileList như một nested resource collection.
+- `concat`: joins the contents of the file list in order.
+- `path`: adds the file list to a classpath or path-like structure.
+- `subant`: uses a list of paths to determine sub-builds in order.
+- Certain other file tasks support FileList as a nested resource collection.
 
-Trước khi đặt `<filelist>` vào một task, cần xem task đó có hỗ trợ FileList hoặc resource collection hay không.
+Before placing `<filelist>` inside a task, check whether that task supports FileList or resource collections.
 
-### 6.1. Tái sử dụng danh sách với id và refid
+### 6.1. Reusing lists with id and refid
 
-Ví dụ khai báo một danh sách dùng chung:
+Example of declaring a shared list:
 
 ```xml
 <filelist
@@ -306,11 +306,11 @@ Ví dụ khai báo một danh sách dùng chung:
 </target>
 ```
 
-Việc đặt `id` giúp tránh lặp lại danh sách tên file ở nhiều nơi. Khi muốn đổi thứ tự hoặc thêm một file, người viết build chỉ cần cập nhật định nghĩa gốc.
+Assigning an `id` avoids repeating the list of filenames in multiple places. When you want to change the order or add a file, the build author only needs to update the original definition.
 
-### 6.2. Kết hợp nhiều resource collection
+### 6.2. Combining multiple resource collections
 
-Một task như `concat` có thể nhận nhiều resource collection. Ví dụ:
+A task like `concat` can accept multiple resource collections. For example:
 
 ```xml
 <concat destfile="build/all-docs.xml" encoding="UTF-8">
@@ -322,13 +322,13 @@ Một task như `concat` có thể nhận nhiều resource collection. Ví dụ:
 </concat>
 ```
 
-FileList cung cấp nhóm file bắt buộc theo danh sách tường minh; FileSet cung cấp các file được tìm thấy theo pattern. Các resource collection được đưa vào task theo thứ tự phần tử xuất hiện, nhưng thứ tự bên trong một FileSet không được bảo đảm như danh sách tường minh của FileList. Nếu toàn bộ thứ tự đầu vào có ý nghĩa, hãy thiết kế danh sách và cách kết hợp sao cho không phụ thuộc vào thứ tự quét của FileSet.
+FileList supplies the required files as an explicit list; FileSet supplies files found by pattern. Resource collections are fed into the task in the order the elements appear, but the order within a FileSet is not guaranteed like the explicit list of a FileList. If overall input order matters, design the lists and combination so that you do not rely on FileSet scan order.
 
-## 7. FileList trong task subant
+## 7. FileList in the subant task
 
-Khi repository có nhiều dự án con, task `subant` có thể gọi build của từng thư mục con. Nếu thứ tự build quan trọng, FileList là lựa chọn phù hợp để khai báo danh sách build con theo thứ tự rõ ràng.
+When a repository has multiple subprojects, the `subant` task can invoke builds in each subdirectory. If build order matters, FileList is a suitable choice for declaring the list of sub-builds in a clear order.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```xml
 <target name="build-modules">
@@ -338,55 +338,55 @@ Ví dụ minh họa:
 </target>
 ```
 
-Trong cách dùng này, danh sách đường dẫn được khai báo theo thứ tự `core`, `api`, `worker`. Thuộc tính `genericantfile` yêu cầu `subant` dùng cùng một buildfile tương đối cho các thư mục được liệt kê. Mỗi thư mục con cần có cấu trúc phù hợp và file `build.xml` tương ứng.
+In this usage, the path list is declared in the order `core`, `api`, `worker`. The `genericantfile` attribute tells `subant` to use the same relative buildfile for the listed directories. Each subdirectory needs an appropriate structure and a corresponding `build.xml` file.
 
-Nếu dùng FileSet hoặc DirSet để tìm thư mục con, thứ tự kết quả không nên được xem là thứ tự phụ thuộc đáng tin cậy. Khi module `api` cần `core` được build trước, hãy thể hiện thứ tự đó tường minh trong FileList hoặc thiết kế quan hệ phụ thuộc phù hợp giữa các build.
+If FileSet or DirSet is used to find subdirectories, the resulting order should not be relied upon as a trustworthy dependency order. When the `api` module requires `core` to be built first, express that order explicitly in a FileList or design proper dependency relationships between builds.
 
-Ví dụ trên chỉ minh họa cơ chế liệt kê và gọi build con. Với một repository thật, cần cấu hình `genericantfile`, target và đường dẫn module theo cấu trúc thực tế của dự án.
+The example above only illustrates the mechanism of listing and invoking sub-builds. For a real repository, configure `genericantfile`, targets, and module paths according to the project's actual layout.
 
-## 8. Những lỗi thường gặp khi dùng FileList
+## 8. Common errors when using FileList
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| FileList không tìm thấy file như mong muốn | `dir` hoặc tên file tương đối bị sai | Kiểm tra thư mục cơ sở và đường dẫn từng phần tử |
-| Wildcard không tìm ra nhiều file | FileList không hỗ trợ mở rộng pattern | Dùng FileSet nếu cần pattern matching |
-| Tên file có dấu cách bị tách thành nhiều tên | Dùng thuộc tính `files` với tên chứa khoảng trắng | Dùng phần tử con `<file name="..."/>` |
-| Tên file có dấu phẩy bị tách | Dấu phẩy là ký tự phân cách trong `files` | Dùng phần tử con `<file>` |
-| Task thất bại dù FileList đã khai báo file | FileList có thể chứa tên chưa tồn tại; task tiêu thụ yêu cầu đọc file thật | Kiểm tra target tạo file trước và quy tắc xử lý file thiếu của task |
-| Danh sách dùng nhầm thư mục | `dir` được hiểu là thư mục cơ sở của FileList | Kiểm tra basedir và đường dẫn thực tế |
-| Thứ tự đầu vào không như dự kiến | Danh sách được khai báo sai thứ tự hoặc trộn với collection không có thứ tự xác định | Sắp xếp lại FileList và xem quy tắc thứ tự của từng resource collection |
-| Lỗi khi dùng refid | Vừa dùng `refid` vừa khai báo thêm thuộc tính hoặc phần tử con | Khi tham chiếu, chỉ dùng `refid`; không kết hợp với `dir`, `files`, `id` hoặc phần tử con |
+| FileList does not find expected files | `dir` or relative filenames are wrong | Check the base directory and each item's path |
+| Wildcards do not match multiple files | FileList does not support pattern expansion | Use FileSet if pattern matching is needed |
+| Filenames with spaces get split into multiple names | Using the `files` attribute with names containing whitespace | Use `<file name="..."/>` child elements |
+| Filenames with commas get split | Comma is a separator in `files` | Use `<file>` child elements |
+| Task fails even though FileList declared the file | FileList can contain nonexistent names; the consuming task requires reading an actual file | Check prior file-creating targets and the task's missing-file handling rules |
+| List uses the wrong directory | `dir` is interpreted as FileList's base directory | Check basedir and actual paths |
+| Input order is unexpected | List was declared in the wrong order or mixed with an unordered collection | Reorder the FileList and review ordering rules of each resource collection |
+| Error when using refid | Using `refid` while also declaring other attributes or child elements | When referencing, use only `refid`; do not combine with `dir`, `files`, `id`, or child elements |
 
-### 8.1. Nhầm FileList với FileSet
+### 8.1. Confusing FileList with FileSet
 
-Không dùng FileList khi mục tiêu là quét thư mục theo mẫu:
+Do not use FileList when the goal is to scan a directory by pattern:
 
 ```xml
-<!-- Không mở rộng thành tất cả file Java. -->
+<!-- Does not expand to all Java files. -->
 <filelist dir="src" files="**/*.java"/>
 ```
 
-Thay bằng:
+Replace with:
 
 ```xml
 <fileset dir="src" includes="**/*.java"/>
 ```
 
-Ngược lại, nếu cần ghép đúng ba file theo thứ tự do tài liệu quy định, FileSet có thể không diễn đạt được ý định về thứ tự một cách rõ ràng. Khi đó, FileList phù hợp hơn:
+Conversely, if you need to concatenate exactly three files in the order dictated by documentation, FileSet may not express the ordering intent clearly. In that case, FileList is more appropriate:
 
 ```xml
 <filelist dir="docs" files="intro.xml,concepts.xml,reference.xml"/>
 ```
 
-### 8.2. Không kiểm tra file đầu vào trước khi task sử dụng
+### 8.2. Not checking input files before a task uses them
 
-Do FileList không lọc theo sự tồn tại, danh sách có thể hợp lệ về mặt khai báo nhưng task vẫn lỗi khi đọc một file bị thiếu.
+Because FileList does not filter by existence, a list can be valid in declaration yet the task still fails when reading a missing file.
 
-Nếu các file phải được sinh ra trước, hãy thể hiện thứ tự target:
+If files must be generated first, express the target order:
 
 ```xml
 <target name="generate-sources">
-    <!-- Tạo các file đầu vào cần thiết. -->
+    <!-- Create the required input files. -->
 </target>
 
 <target name="assemble" depends="generate-sources">
@@ -396,37 +396,37 @@ Nếu các file phải được sinh ra trước, hãy thể hiện thứ tự t
 </target>
 ```
 
-Quan hệ `depends` bảo đảm target tạo nguồn chạy trước target tiêu thụ danh sách. Nếu file vẫn không được tạo, task `concat` sẽ báo lỗi và build không thể được xem là thành công.
+The `depends` relationship ensures the source-generating target runs before the list-consuming target. If the files are still not created, the `concat` task reports an error and the build cannot be considered successful.
 
-## 9. Cách lựa chọn giữa FileList, FileSet và Path
+## 9. How to choose between FileList, FileSet, and Path
 
-Ba kiểu dữ liệu này có thể cùng xuất hiện trong một buildfile, nhưng phục vụ mục đích khác nhau:
+These three data types can appear together in the same buildfile, yet they serve different purposes:
 
-| Kiểu dữ liệu | Vai trò chính | Ví dụ phù hợp |
+| Data type | Primary role | Suitable examples |
 |---|---|---|
-| `FileList` | Danh sách file được nêu tên và có thứ tự rõ ràng | Ghép chương tài liệu theo thứ tự, chọn thư viện cụ thể |
-| `FileSet` | Tập file được chọn bằng pattern và selector | Tìm tất cả file `.java`, loại file test hoặc file tạm |
-| `Path` | Biểu diễn một đường dẫn gồm nhiều file/thư mục, thường dùng cho classpath | Cung cấp classpath cho `javac`, `java` hoặc task cần path |
+| `FileList` | Named list of files with explicit order | Concatenating documentation chapters in order, selecting specific libraries |
+| `FileSet` | Set of files selected by patterns and selectors | Finding all `.java` files, excluding test or temporary files |
+| `Path` | Represents a path consisting of multiple files/directories, commonly used for classpaths | Supplying a classpath to `javac`, `java`, or path-requiring tasks |
 
-FileList có thể được đặt bên trong Path, còn FileSet cũng có thể là một phần của Path. Ví dụ:
+FileList can be placed inside Path, and FileSet can also be part of Path. For example:
 
 ```xml
 <path id="application.classpath">
-    <!-- Các thư viện nền tảng theo thứ tự đã chỉ định. -->
+    <!-- Core libraries in the specified order. -->
     <filelist dir="lib/core" files="api.jar,implementation.jar"/>
 
-    <!-- Các thư viện plugin tìm theo mẫu. -->
+    <!-- Plugin libraries matched by pattern. -->
     <fileset dir="lib/plugins" includes="*.jar"/>
 
-    <!-- Thư mục class đã biên dịch. -->
+    <!-- Compiled classes directory. -->
     <pathelement location="build/classes"/>
 </path>
 ```
 
-Path kết hợp các phần tử theo thứ tự được khai báo, nhưng những phần tử collection có quy tắc thứ tự riêng. FileList cung cấp thứ tự tên tường minh; FileSet quét theo pattern nên không nên dựa vào thứ tự file được phát hiện. Khi thứ tự classpath quan trọng, hãy kiểm soát các phần tử có thứ tự không xác định.
+Path combines entries in the order declared, but collection elements have their own ordering rules. FileList provides explicit name ordering; FileSet scans by pattern so you should not rely on the order files are discovered. When classpath order matters, control elements whose order is nondeterministic.
 
-## 10. Kết luận
+## 10. Conclusion
 
-`FileList` là kiểu dữ liệu của Apache Ant dùng để mô tả một danh sách file được chỉ định tường minh. Danh sách gắn với thư mục cơ sở `dir`, có thể khai báo qua thuộc tính `files` hoặc các phần tử con `<file>`, có thể tái sử dụng bằng `id` và `refid`, đồng thời giữ thứ tự các tên đã khai báo. FileList không mở rộng wildcard và có thể chứa tên file chưa tồn tại.
+`FileList` is an Apache Ant data type used to describe an explicitly specified list of files. The list is tied to a base directory `dir`, can be declared via the `files` attribute or `<file>` child elements, can be reused via `id` and `refid`, and preserves the order of declared names. FileList does not expand wildcards and can contain nonexistent filenames.
 
-Khi cần tìm file theo pattern, hãy dùng `FileSet`. Khi cần một danh sách đầu vào cố định và thứ tự xử lý có ý nghĩa, hãy dùng `FileList`. Nếu task cần một classpath hoặc path-like structure, có thể kết hợp FileList bên trong `Path`. Việc lựa chọn đúng kiểu dữ liệu giúp buildfile diễn đạt rõ ý định, kiểm soát thứ tự và tránh nhầm lẫn giữa danh sách tên file với kết quả quét hệ thống file.
+When you need to find files by pattern, use `FileSet`. When you need a fixed list of inputs where processing order matters, use `FileList`. If a task needs a classpath or path-like structure, you can combine FileList inside `Path`. Choosing the right data type helps the buildfile express intent clearly, control ordering, and avoid confusing an explicit list of filenames with file-system scan results.

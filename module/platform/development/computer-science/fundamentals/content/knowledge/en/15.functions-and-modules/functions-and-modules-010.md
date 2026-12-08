@@ -1,121 +1,121 @@
-# Tái sử dụng phù hợp và tránh trừu tượng hóa khi chưa có nhu cầu rõ ràng
+# Appropriate Reuse and Avoiding Premature Abstraction
 
-Một nền tảng học tập có hai màn hình cùng hiển thị tiến độ hoàn thành bài học. Người lập trình nhìn thấy công thức giống nhau, nên tạo ngay một hàm dùng chung. Sau đó, nhóm sản phẩm quyết định màn hình học viên chỉ tính những bài **bắt buộc**, còn màn hình quản trị phải tính cả bài **tự chọn**. Nếu hàm dùng chung đã gộp cả cách lấy dữ liệu, tính toán, phân quyền và định dạng giao diện, một thay đổi nhỏ có thể kéo theo nhiều tham số cờ, nhiều nhánh điều kiện và lỗi trên những nơi gọi khác.
+A learning platform has two screens displaying lesson completion progress. Seeing the same formula, a developer immediately extracts a shared function. Later, the product team decides the student screen counts only **mandatory** lessons, whereas the admin screen must also count **optional** ones. If that shared function bundled data fetching, computation, authorization, and UI formatting together, a small change triggers flag parameters, tangled branches, and regressions in unrelated callers.
 
-Ngược lại, nếu quy tắc «mã khóa học được chuẩn hóa thế nào» xuất hiện ở tám điểm nhập dữ liệu khác nhau mà mỗi điểm viết một cách, hệ thống có thể lưu `"CS101"` và `" cs101 "` thành hai khóa khác nhau, dù nghiệp vụ xem đó là một mã. **Không tái sử dụng** khi cần cũng gây sai lệch.
+Conversely, if the rule for "how a course code is normalized" appears in eight separate input handlers written slightly differently, the system may store `"CS101"` and `" cs101 "` as two distinct courses even though the domain treats them as one. **Failing to reuse** when warranted causes drift and bugs too.
 
-Vì thế, câu hỏi quan trọng không phải «làm sao để không còn dòng mã nào trùng nhau?», mà là:
+Thus the key question is not "how do we eliminate every duplicate line of code?", but rather:
 
-> **Phần nào thật sự biểu diễn cùng một quy tắc có thể thay đổi cùng nhau, và phần nào chỉ trông giống nhau ở thời điểm hiện tại?**
+> **Which parts truly represent the same business rule that evolves together, and which merely look similar right now?**
 
-Bài học thuộc chương **Hàm và mô-đun** của nền tảng khoa học máy tính. Ta sẽ đi từ chức năng của hàm và mô-đun đến thiết kế hợp đồng, phân tách trách nhiệm, độ kết dính/phụ thuộc, kiểm thử, hiệu năng và các tình huống thực tế trong ứng dụng liên quan đến hệ điều hành, mạng và cơ sở dữ liệu.
+This lesson belongs to the **Functions and Modules** chapter of computer science fundamentals. We move from the mechanics of functions and modules to contract design, separation of responsibilities, cohesion/coupling, testing, performance, and real-world scenarios involving operating systems, networks, and databases.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích thế nào là **tái sử dụng có mục đích** và thế nào là **trừu tượng hóa quá sớm** (*premature abstraction*).
-2. Phân biệt **lặp mã**, **lặp quy tắc nghiệp vụ**, **sự giống nhau ngẫu nhiên** và **sự biến đổi độc lập**.
-3. Áp dụng đúng ý nghĩa của **DRY**, **YAGNI**, **KISS**, **cohesion** và **coupling** mà không biến chúng thành khẩu hiệu máy móc.
-4. Quyết định khi nào nên **giữ mã riêng**, **tách hàm nhỏ**, **tạo mô-đun dùng chung** hoặc **thiết kế một giao diện mở rộng**.
-5. Thiết kế hàm với **tham số, kiểu trả về, tiền điều kiện, ngoại lệ và tác động phụ** đủ rõ để tái sử dụng an toàn.
-6. Tránh những hàm tổng quát có quá nhiều cờ, callback, cấu hình hoặc nhiều lớp trung gian không mang lại lợi ích đo được.
-7. Sử dụng kiểm thử và các bước refactor nhỏ để trích xuất phần chung sau khi đã hiểu các điểm biến thiên thực tế.
-8. Nhận diện tác động của tái sử dụng tới **hiệu năng, truy vấn cơ sở dữ liệu, I/O và ranh giới mô-đun**.
+1. Explain **purposeful reuse** versus **premature abstraction**.
+2. Distinguish **code duplication**, **duplicated business rules**, **accidental similarity**, and **independent variation**.
+3. Apply **DRY**, **YAGNI**, **KISS**, **cohesion**, and **coupling** meaningfully rather than as rigid slogans.
+4. Decide when to **keep code separate**, **extract a small function**, **create a shared module**, or **design an extensible interface**.
+5. Design functions with clear **parameters, return types, preconditions, exceptions, and side effects** for safe reuse.
+6. Avoid bloated generic functions stuffed with flags, callbacks, configs, or pass-through layers lacking measurable value.
+7. Use tests and small refactoring steps to extract shared cores once real axes of variation are known.
+8. Recognize how reuse affects **performance, database queries, I/O, and module boundaries**.
 
-## 1. Tái sử dụng là gì, và không phải là gì?
+## 1. What Reuse Is—and What It Is Not
 
-**Tái sử dụng** (*reuse*) là dùng lại một đơn vị tri thức, hành vi hoặc hiện thực trong những ngữ cảnh mà nó **có cùng ý nghĩa và hợp đồng**.
+**Reuse** means applying one unit of knowledge, behavior, or implementation in contexts where it **shares the same meaning and contract**.
 
-Đơn vị được tái sử dụng có thể là:
+A reused unit can be:
 
-- Một **hàm** thuần như tính khoảng cách hay kiểm tra định dạng mã.
-- Một **mô-đun** chứa các phép toán thuộc cùng miền dữ liệu.
-- Một **giao diện** hay giao thức để thay thế các hiện thực cùng trách nhiệm.
-- Một **thư viện** đã giải quyết đúng một năng lực dùng ở nhiều nơi.
-- Một **quy tắc được kiểm tra tập trung**, chẳng hạn ràng buộc `UNIQUE` ở cơ sở dữ liệu.
+- A **pure function** such as computing distance or validating code syntax.
+- A **module** holding operations within one data domain.
+- An **interface** or protocol allowing implementations with the same responsibility to swap cleanly.
+- A **library** solving a well-defined capability used across many places.
+- A **centralized rule**, such as a `UNIQUE` constraint in a database.
 
-Tái sử dụng không nhất thiết đồng nghĩa với **ít dòng mã nhất**. Một chương trình có thể ngắn hơn nhưng khó hiểu, khó kiểm thử và khó thay đổi hơn nếu phải truyền quá nhiều cờ vào một hàm «dùng cho mọi trường hợp».
+Reuse does not mean **minimum line count**. A program can be shorter yet harder to understand, test, and change if callers pass piles of flags into a "one-size-fits-all" function.
 
-### 1.1. Ba câu hỏi trước khi dùng chung
+### 1.1. Three Questions Before Sharing Code
 
-1. **Có cùng ý nghĩa không?** Hai đoạn mã đều chia hai số, nhưng «tỷ lệ hoàn thành bài học» và «tỷ lệ hoàn tiền» có thể có quy tắc làm tròn, dữ liệu rỗng và hiệu lực khác nhau.
-2. **Có cùng lý do thay đổi không?** Khi chính sách sản phẩm đổi, hai nơi đó có luôn phải đổi đồng thời không?
-3. **Hợp đồng có ổn định không?** Ta đã biết rõ loại đầu vào, đầu ra, lỗi, tác động phụ và những phần được phép biến thiên chưa?
+1. **Do they share the same meaning?** Two snippets both divide two numbers, yet "lesson completion rate" and "refund rate" can have different rounding, empty-input, and validity rules.
+2. **Do they share the same reason to change?** When product policies shift, must both places always change together?
+3. **Is the contract stable?** Are input types, outputs, errors, side effects, and allowed variations already clear?
 
-Nếu chỉ chắc chắn chúng **giống cú pháp**, chưa đủ căn cứ để đưa chúng vào một trừu tượng chung.
+Seeing **syntactic similarity** alone is not enough justification for a shared abstraction.
 
-### 1.2. Tái sử dụng ở cấp nào?
+### 1.2. At What Level Should You Reuse?
 
-| Cấp | Ví dụ | Lợi ích | Chi phí cần xét |
+| Level | Example | Benefit | Cost to weigh |
 | --- | --- | --- | --- |
-| Biểu thức | Công thức tính tổng | Đơn giản, dễ nhìn | Đôi khi lặp lại vẫn rõ hơn |
-| Hàm riêng trong mô-đun | `chuan_hoa_ma_khoa_hoc` | Gom một quy tắc và kiểm thử được | Thêm một bước gọi/tìm định nghĩa |
-| Hàm công khai dùng chung | `tinh_tong_tien` | Một giao diện ổn định cho nhiều nơi gọi | Ràng buộc tương thích khi sửa API |
-| Mô-đun hoặc gói | `course_codes`, `progress_rules` | Tập trung năng lực cùng miền | Phụ thuộc giữa các mô-đun |
-| Thư viện/nền tảng | Bộ xác thực dữ liệu dùng nhiều dịch vụ | Giảm lặp hiện thực lớn | Phiên bản, cấu hình, triển khai, hỗ trợ |
-| Framework tổng quát | Bộ máy quy tắc tự cấu hình | Linh hoạt khi có nhiều nhu cầu đã chứng minh | Rủi ro trừu tượng hóa và chi phí học cao |
+| Expression | Summation formula | Simple, immediate to read | Repetition can occasionally stay clearer |
+| Module-internal helper | `chuan_hoa_ma_khoa_hoc` | Centralizes one testable rule | Adds one call/definition jump |
+| Shared public function | `tinh_tong_tien` | Stable interface for many callers | Compatibility constraints when editing API |
+| Module or package | `course_codes`, `progress_rules` | Cohesive domain capabilities | Inter-module dependencies |
+| Library/platform | Cross-service validation suite | Eliminates major duplicate logic | Versioning, config, deployment, support |
+| Generic framework | Self-configuring rule engine | Flexible when multiple proven needs exist | Abstraction risk and steep learning curve |
 
-**Mức nhỏ nhất đáp ứng nhu cầu hiện tại** thường là điểm khởi đầu dễ kiểm soát.
+**The smallest level meeting current needs** is usually the safest starting point.
 
-## 2. Trừu tượng hóa: giữ lại điều ổn định, che đi chi tiết biến đổi
+## 2. Abstraction: Preserving What Is Stable, Hiding What Varies
 
-**Trừu tượng hóa** (*abstraction*) là chọn những đặc điểm cần thiết cho một mục tiêu và tạm thời che đi chi tiết triển khai. Một hàm:
+**Abstraction** selects essential characteristics for a purpose while temporarily hiding implementation details. A function:
 
 ```python
 def la_ma_khoa_hoc_hop_le(ma: str) -> bool:
     return ma.isascii() and ma.isalnum() and 3 <= len(ma) <= 12
 ```
 
-cho nơi gọi một câu hỏi có nghĩa: **mã có hợp lệ theo quy tắc này không?** Người dùng hàm không cần sao chép điều kiện mỗi lần.
+gives callers a meaningful question: **is this code valid per this rule?** Callers do not need to copy-paste that predicate everywhere.
 
-Nhưng đây mới là một quy tắc **minh họa**, không phải tiêu chuẩn chung cho mọi mã khóa học: nó chấp nhận chuỗi chữ/số ASCII độ dài từ 3 đến 12. Nếu mã thực tế có dấu gạch ngang hoặc Unicode, phải sửa quy tắc và kiểm thử theo hợp đồng nghiệp vụ.
+Still, this is an **illustrative** rule, not a universal standard for all course codes: it accepts ASCII alphanumeric strings of length 3–12. If real codes allow hyphens or Unicode, update the rule and tests per business contract.
 
-### 2.1. Trừu tượng tốt che chi tiết nào?
+### 2.1. What Details Does Good Abstraction Hide?
 
-Trừu tượng tốt thường che những chi tiết **không cần thiết đối với người gọi**, nhưng vẫn để lộ những lựa chọn **ảnh hưởng đến kết quả quan sát được**:
+Good abstraction hides details **unnecessary for callers**, while exposing choices that **affect observable behavior**:
 
-- Hàm kiểm tra mã nên cho biết **đúng/sai**, nhưng cần tài liệu về **quy tắc được kiểm tra**.
-- Hàm tính tiền nên trả giá trị và thông báo lỗi; quy tắc **làm tròn** không được âm thầm thay đổi.
-- Hàm lấy dữ liệu qua mạng cần công bố **có I/O, có thể timeout và trả lỗi**; không nên giả làm một phép tính luôn sẵn có.
+- A code validator returns **boolean**, while documenting **which rules it checks**.
+- A pricing function returns amounts and errors; **rounding rules** must never shift silently.
+- A network fetcher must declare **I/O, timeouts, and error modes**—never pretending to be an always-available pure calculation.
 
-### 2.2. Trừu tượng không làm biến mất sự phức tạp
+### 2.2. Abstraction Does Not Erase Underlying Complexity
 
-Nếu phía dưới một giao diện vẫn có:
+If beneath an interface:
 
-- Kết nối mạng có thể bị gián đoạn.
-- Truy vấn cơ sở dữ liệu có độ trễ.
-- Dữ liệu có thể không tồn tại hoặc thay đổi đồng thời.
-- Bộ nhớ và số lượt gọi bị giới hạn.
+- Network connections can drop,
+- Database queries incur latency,
+- Data may be absent or change concurrently,
+- Memory and call budgets are bounded,
 
-thì việc đổi tên thành `lay_du_lieu()` **không xóa những giới hạn này**. Một trừu tượng tốt giúp người gọi **không phải biết mọi chi tiết**, nhưng phải công bố đủ chi tiết để dùng **đúng và an toàn**.
+renaming it `lay_du_lieu()` **does not eliminate those limits**. Good abstraction frees callers from **tracking every detail**, while exposing enough information to use the interface **correctly and safely**.
 
-## 3. DRY không đồng nghĩa «cấm hai dòng mã giống nhau»
+## 3. DRY Does Not Mean "Never Write Two Similar Lines"
 
-**DRY — Don't Repeat Yourself** hướng tới tránh **nhiều nguồn tri thức có thể mâu thuẫn** về cùng một quy tắc. Một diễn giải hữu ích:
+**DRY — Don't Repeat Yourself** aims to avoid **multiple potentially conflicting sources of knowledge** for one rule. A useful formulation:
 
-> Một quy tắc có một nơi chịu trách nhiệm chính; những nơi cần quy tắc đó nên dùng nguồn đã được xác định.
+> Each piece of domain knowledge has one authoritative owner; consumers needing that rule rely on the defined source.
 
-Điều này khác với việc cố gắng xóa mọi **đoạn văn bản/cú pháp lặp lại**.
+This differs from banning all repeated **syntax/text**.
 
-### 3.1. Trùng quy tắc nghiệp vụ: nên cân nhắc gom
+### 3.1. Duplicated Business Rules: Worth Consolidating
 
-Một nền tảng quy định mã khóa học:
+A platform defines course-code rules:
 
-- Bỏ khoảng trắng ở đầu/cuối.
-- So sánh không phân biệt hoa/thường.
-- Không chấp nhận mã rỗng sau chuẩn hóa.
+- Trim leading/trailing whitespace.
+- Compare case-insensitively.
+- Reject empty codes after normalization.
 
-Nếu màn hình tạo khóa, API nhập khóa và tác vụ đồng bộ đều viết lại quy tắc riêng, chúng có thể lệch nhau. Có thể tập trung thành:
+If the course-creation UI, import API, and sync job each reimplement those rules, they will drift. Consolidate into:
 
 ```python
 def chuan_hoa_ma_khoa_hoc(ma: str) -> str:
     if not isinstance(ma, str):
-        raise TypeError("Mã khóa học phải là chuỗi")
+        raise TypeError("Course code must be a string")
 
     ket_qua = ma.strip().casefold()
     if not ket_qua:
-        raise ValueError("Mã khóa học không được rỗng")
+        raise ValueError("Course code cannot be empty")
     return ket_qua
 
 
@@ -123,11 +123,11 @@ print(chuan_hoa_ma_khoa_hoc(" CS101 "))  # cs101
 print(chuan_hoa_ma_khoa_hoc("cs101"))    # cs101
 ```
 
-Các nơi gọi dùng cùng hàm khi **cùng chịu hợp đồng chuẩn hóa mã khóa học**. Trong cơ sở dữ liệu, cần phối hợp với cơ chế bảo đảm tính duy nhất tương ứng; dùng hàm trong một tiến trình **không tự ngăn** hai yêu cầu đồng thời tạo bản ghi trùng.
+Callers share this function when **subject to the exact same course-code contract**. At the database, pair it with uniqueness constraints; calling one function in one process **does not prevent** concurrent requests from inserting duplicates.
 
-### 3.2. Trùng cú pháp nhưng khác quy tắc: không nên vội gom
+### 3.2. Coincidental Syntax Similarity, Different Rules: Keep Separate
 
-Ví dụ:
+Example:
 
 ```python
 def du_dieu_kien_qua_mon(diem: int) -> bool:
@@ -138,35 +138,35 @@ def du_dieu_kien_nhan_hoc_bong(diem: int) -> bool:
     return diem >= 50
 ```
 
-Hai hàm hiện cùng dùng ngưỡng 50, nhưng **«qua môn»** và **«nhận học bổng»** có thể do hai nhóm nghiệp vụ quyết định và thay đổi độc lập. Một học kỳ sau, ngưỡng học bổng có thể thành 85 trong khi ngưỡng qua môn vẫn là 50.
+Both currently compare against 50, yet **"passing a course"** and **"earning a scholarship"** belong to distinct teams and evolve independently. Next term, scholarships may require 85 while passing stays 50.
 
-Ép chúng gọi chung một hàm tên `du_dieu_kien(diem)` với ngưỡng được cố định bên trong sẽ làm **hai quy tắc khác nhau phụ thuộc vô lý vào nhau**.
+Forcing both through one `du_dieu_kien(diem)` with a hard-coded threshold **couples two independent policies arbitrarily**.
 
-Nếu cần chia sẻ một phép so sánh cơ bản, ta có thể dùng hàm rất nhỏ nhận `nguong`, nhưng chưa chắc nó đem lại lợi ích hơn biểu thức `diem >= nguong`. Việc tạo hàm chỉ để bọc một toán tử phổ biến có thể làm chương trình **khó đọc hơn**.
+Even if you extract a tiny helper accepting `nguong`, it adds questionable value over `diem >= nguong`. Writing functions merely to wrap a built-in operator can make code **harder to read**.
 
-### 3.3. Hai loại trùng lặp
+### 3.3. Two Kinds of Duplication
 
-| Loại | Dấu hiệu | Hướng xử lý |
+| Kind | Signal | Action |
 | --- | --- | --- |
-| **Trùng tri thức/quy tắc** | Cùng một luật phải sửa đồng thời ở nhiều nơi | Gom về một nguồn trách nhiệm đáng tin cậy |
-| **Trùng hiện thực ngẫu nhiên** | Đang giống cú pháp nhưng lý do thay đổi khác | Có thể giữ riêng; theo dõi sự phát triển |
+| **Duplicated knowledge/rules** | The same policy must be edited simultaneously in multiple spots | Consolidate behind one authoritative owner |
+| **Accidental implementation similarity** | Syntactically alike today, yet different reasons to change | Keep separate; watch how they evolve |
 
-Vì vậy, **đôi khi nhân đôi một đoạn ngắn là quyết định có chủ ý**, nhằm tránh liên kết những chính sách độc lập.
+Thus **duplicating a short snippet can be an intentional choice** to keep independent policies decoupled.
 
-## 4. YAGNI và KISS: chưa cần thì đừng xây trước
+## 4. YAGNI and KISS: Do Not Build Before It Is Needed
 
-**YAGNI — You Aren't Gonna Need It** nhắc người lập trình không nên hiện thực năng lực **chỉ vì tưởng tượng rằng tương lai có thể cần**. **KISS — Keep It Simple** nhấn mạnh chọn giải pháp dễ hiểu, vừa đủ để giải bài toán.
+**YAGNI — You Aren't Gonna Need It** reminds developers not to build features **merely because the future might someday want them**. **KISS — Keep It Simple** favors understandable solutions sufficient for the actual problem.
 
-Giả sử hiện tại chỉ có một định dạng báo cáo tiến độ được trả dưới dạng JSON:
+Suppose currently only one JSON progress report format is required:
 
 ```python
 def tao_bao_cao_tien_do(da_xong: int, tong: int) -> dict[str, int]:
     if not 0 <= da_xong <= tong:
-        raise ValueError("Số bài không hợp lệ")
+        raise ValueError("Invalid lesson counts")
     return {"completed": da_xong, "total": tong}
 ```
 
-Nếu yêu cầu chỉ là tạo bản ghi dữ liệu, chưa có lý do rõ để lập tức viết:
+When requirements only ask for a data record, there is no reason to immediately build:
 
 ```text
 AbstractReportFormatter
@@ -177,74 +177,74 @@ AbstractReportFormatter
   └── PluginFormatterRegistry
 ```
 
-Một kiến trúc như vậy có thể có lý khi sản phẩm đã có **nhiều định dạng thật**, cần plugin từ đối tác hoặc có hợp đồng mở rộng dài hạn. Nhưng ở bài toán một định dạng, nó tạo thêm tên, lớp, điểm cấu hình và kiểm thử mà **chưa đem lại giá trị**.
+Such architecture makes sense once the product truly supports **multiple formats**, third-party plugins, or long-term extension contracts. For a single format, it adds names, classes, wiring, and tests delivering **zero current value**.
 
-### 4.1. YAGNI không có nghĩa bỏ qua khả năng thay đổi
+### 4.1. YAGNI Does Not Mean Ignoring Changeability
 
-Đừng xây trước tính năng chưa được xác nhận, nhưng vẫn nên:
+Avoid building speculative features, while still:
 
-- Đặt tên rõ ràng.
-- Viết hợp đồng đầu vào/đầu ra.
-- Giữ logic thuần tách khỏi I/O nếu hợp lý.
-- Viết kiểm thử cho hành vi hiện tại.
-- Tránh ràng buộc các chính sách độc lập vào nhau.
+- Naming clearly.
+- Writing input/output contracts.
+- Separating pure logic from I/O where sensible.
+- Testing current behavior.
+- Avoiding coupling independent policies.
 
-Các việc này giúp **thay đổi sau dễ hơn** mà không cần một «framework dự phòng cho mọi tương lai».
+These habits make **future change easy** without building a "just-in-case framework for every imagined future."
 
-### 4.2. Cái giá của tổng quát hóa trước nhu cầu
+### 4.2. The Cost of Premature Generalization
 
-| Thứ được thêm trước | Chi phí có thể phát sinh |
+| Speculative addition | Potential cost incurred |
 | --- | --- |
-| Nhiều tham số mặc định | Khó hiểu tổ hợp cấu hình hợp lệ |
-| Cờ Boolean điều khiển nhiều nhánh | Nhiều trạng thái và đường thực thi cần thử |
-| Giao diện/lớp trừu tượng không có biến thể thật | Thêm bước điều hướng khi đọc mã |
-| Plugin registry chỉ dùng một plugin | Cơ chế khởi tạo, lỗi đăng ký, cấu hình |
-| Hệ thống sự kiện nội bộ quá sớm | Khó truy vết dữ liệu và thứ tự thực thi |
-| Bộ máy quy tắc tự cấu hình | Logic nghiệp vụ bị phân tán vào cấu hình |
+| Many default parameters | Hard to tell which config combinations are valid |
+| Multi-branch Boolean flags | Combinatorial execution paths to maintain and test |
+| Interfaces/abstractions with one implementation | Extra indirection jumps when reading code |
+| Plugin registries for one plugin | Startup wiring, registration errors, config overhead |
+| Premature internal event buses | Hard to trace data flow and execution order |
+| Self-configuring rule engines | Business logic scattered into fragile configs |
 
-Tổng quát hóa là **một khoản đầu tư**; nên có một nhu cầu đủ cụ thể để biện minh cho chi phí đó.
+Generalization is **an investment**; require concrete evidence to justify its cost.
 
-## 5. Khi nào hai đoạn mã nên cùng gọi một hàm?
+## 5. When Should Two Code Blocks Call One Shared Function?
 
-Ta có thể đánh giá bằng **ngữ nghĩa** và **hướng thay đổi**, thay vì dùng tiêu chí «giống nhau bao nhiêu dòng».
+Evaluate by **semantics** and **change direction**, not by counting "how many identical lines."
 
-### 5.1. Dấu hiệu đáng trích xuất
+### 5.1. Good Signals for Extraction
 
-Một phần chung là ứng viên tốt khi:
+A shared unit is warranted when:
 
-1. Hai nơi thực hiện **cùng một quy tắc** và kỳ vọng kết quả giống nhau.
-2. Khi quy tắc đổi, **cả hai nơi bắt buộc cùng đổi**.
-3. Giao diện phần chung có **tên và tham số mang ý nghĩa miền nghiệp vụ**.
-4. Đầu vào/đầu ra và xử lý lỗi có thể định nghĩa rõ.
-5. Nó có thể được kiểm thử độc lập.
-6. Phân tách giúp giảm sai lệch hoặc giảm đáng kể chi phí bảo trì.
+1. Both sites enforce **the same rule** and expect identical outcomes.
+2. When the rule changes, **both sites must change together**.
+3. The shared interface has a **domain-meaningful name and parameters**.
+4. Inputs, outputs, and error handling can be defined cleanly.
+5. It can be tested independently.
+6. Extraction meaningfully reduces drift or maintenance cost.
 
-### 5.2. Dấu hiệu nên giữ tách biệt
+### 5.2. Signals to Keep Separate
 
-Nên thận trọng khi:
+Be cautious when:
 
-- Hai nơi có **chủ sở hữu hoặc quy tắc thay đổi khác nhau**.
-- Việc gom phải bổ sung nhiều cờ như `for_admin`, `strict`, `legacy_mode`.
-- Hàm chung phải biết **chi tiết giao diện của nhiều tầng** khác nhau.
-- Độ phức tạp của việc gọi chung lớn hơn phần mã được thay thế.
-- Khác biệt thật sự còn chưa rõ, hoặc mới có một trường hợp sử dụng.
+- The two sites have **different owners or change triggers**.
+- Merging requires flags like `for_admin`, `strict`, or `legacy_mode`.
+- The shared function must know **interface details across unrelated layers**.
+- Calling overhead/complexity outweighs the replaced code.
+- Actual differences are still unclear, or only one real use case exists.
 
-### 5.3. Không có số lần trùng «thần kỳ»
+### 5.3. There Is No "Magic" Repetition Count
 
-Một kinh nghiệm thường được nhắc tới là «đợi có ba trường hợp rồi mới trừu tượng hóa» (*rule of three*). Đây **không phải định lý**, cũng không phải quy tắc bắt buộc. Hai trường hợp có quy tắc pháp lý/tài chính **phải thống nhất** có thể đủ để gom ngay. Ngược lại, năm đoạn mã hình thức giống nhau nhưng năm chính sách độc lập có thể nên giữ riêng.
+A common heuristic says "wait for three occurrences before abstracting" (*rule of three*). That is **neither a theorem** nor a rigid rule. Two occurrences of a legal/financial calculation that **must stay identical** justify sharing immediately. Conversely, five syntactically similar checks representing five independent policies should often stay separate.
 
-Thứ cần theo dõi là **bằng chứng về sự ổn định của phần chung**, không đơn thuần là bộ đếm số lần sao chép.
+Watch for **evidence of stability in the shared concept**, not merely a counter of copied snippets.
 
-## 6. Tình huống minh họa: hai màn hình tiến độ
+## 6. Illustrative Scenario: Two Progress Screens
 
-Một nền tảng khoa học máy tính có:
+A computer science platform has:
 
-- Màn hình **học viên**: hiển thị tỷ lệ hoàn thành các bài bắt buộc.
-- Màn hình **quản trị**: thống kê tỷ lệ hoàn thành theo một tập bài được cấu hình cho báo cáo.
+- **Student screen**: shows completion ratio of mandatory lessons.
+- **Admin screen**: summarizes completion ratio over a configurable report lesson set.
 
-Ban đầu cả hai đều chia «số bài đã hoàn thành / tổng số bài». Ta sẽ thiết kế theo từng mức để tránh gom nhầm chính sách.
+Initially both divide "completed / total." Let us evolve the design step by step without conflating policies.
 
-### 6.1. Mức 1 — Hai chức năng vẫn độc lập
+### 6.1. Level 1 — Two Independent Functions
 
 ```python
 def tien_do_hoc_vien(
@@ -252,7 +252,7 @@ def tien_do_hoc_vien(
     completed_ids: set[int],
 ) -> float | None:
     if not required_ids:
-        return None  # Chưa có bài bắt buộc: chưa tính được tỷ lệ.
+        return None  # No mandatory lessons yet: ratio undefined.
 
     done = len(required_ids & completed_ids)
     return done / len(required_ids)
@@ -263,35 +263,35 @@ def tien_do_bao_cao(
     completed_ids: set[int],
 ) -> float:
     if not selected_ids:
-        return 0.0  # Quy ước riêng cho báo cáo.
+        return 0.0  # Report-specific convention.
 
     done = len(selected_ids & completed_ids)
     return done / len(selected_ids)
 ```
 
-Hai hàm có logic tương tự nhưng **quy ước tập rỗng khác nhau**:
+Both have similar math yet **different empty-set conventions**:
 
-- Màn hình học viên trả `None` khi không có bài bắt buộc.
-- Báo cáo quản trị trả `0.0` để tính toán thống kê theo chính sách của báo cáo.
+- Student screen returns `None` when there are no mandatory lessons.
+- Admin report returns `0.0` for statistical aggregation per reporting policy.
 
-Đây là **hai hợp đồng khác nhau**. Không nên xóa khác biệt bằng cách ép cả hai dùng chung quy tắc tập rỗng mà không xin xác nhận nghiệp vụ.
+These are **two distinct contracts**. Never erase the difference by forcing one empty-set default without product sign-off.
 
-### 6.2. Mức 2 — Trích xuất phần toán học có hợp đồng ổn định
+### 6.2. Level 2 — Extracting the Stable Mathematical Core
 
-Phần chung thực sự: cho **tập bài cần xét không rỗng**, số bài hoàn thành phải được tính bằng **giao hai tập** rồi chia cho tổng số bài cần xét.
+The genuine shared core: for a **non-empty target set**, completion ratio equals the size of the **set intersection** divided by target size.
 
 ```python
 def ty_le_tap_hop(
     target_ids: set[int],
     completed_ids: set[int],
 ) -> float:
-    """Tỷ lệ hoàn thành trên tập mục tiêu không rỗng.
+    """Completion ratio on a non-empty target set.
 
-    Không xử lý chính sách khi tập mục tiêu rỗng.
-    Không thay đổi hai đối số.
+    Does not define policy when target set is empty.
+    Does not mutate either argument.
     """
     if not target_ids:
-        raise ValueError("Tập mục tiêu phải có ít nhất một mục")
+        raise ValueError("Target set must have at least one item")
 
     done = len(target_ids & completed_ids)
     return done / len(target_ids)
@@ -315,31 +315,31 @@ def tien_do_bao_cao(
     return ty_le_tap_hop(selected_ids, completed_ids)
 ```
 
-Giờ có **một nguồn sự thật cho quy tắc toán học**, nhưng hai **chính sách dữ liệu rỗng** vẫn thuộc đúng nơi chịu trách nhiệm.
+Now there is a **single source of truth for the math**, while both **empty-data policies** remain owned by their respective callers.
 
-**Chú ý:** phép toán dựa trên `set` phù hợp khi ID bài học cần được **đếm duy nhất**. Nếu sản phẩm muốn đếm từng lần làm bài, số lượt nộp hoặc lịch sử học lại, cần một mô hình dữ liệu khác. Không nên dùng hàm này chỉ vì tên «tiến độ» nghe tương tự.
+**Note:** `set` arithmetic fits when lesson IDs are **counted uniquely**. If requirements track attempt counts, submission attempts, or retake history, a different data model is needed—never reuse this just because the word "progress" sounds similar.
 
-### 6.3. Mức 3 — Khi nào đưa phần chung vào mô-đun?
+### 6.3. Level 3 — When to Move the Shared Core into a Module?
 
-Nếu hàm `ty_le_tap_hop` chỉ được gọi trong một mô-đun, có thể để nó làm **hàm hỗ trợ nội bộ**.
+If `ty_le_tap_hop` is only called within one module, keep it as an **internal helper**.
 
-Nếu một nhóm chức năng ổn định dùng chung nó ở nhiều nơi, có thể đặt:
+Once multiple stable features rely on it, organize as:
 
 ```text
 learning/
-  progress_rules.py       Hàm tính và hợp đồng tiến độ
-  student_view.py         Chính sách hiển thị học viên
-  admin_report.py         Chính sách thống kê quản trị
+  progress_rules.py       Calculation function and progress contract
+  student_view.py         Student display policy
+  admin_report.py         Admin reporting policy
 ```
 
-Đây là **sơ đồ tổ chức ví dụ**, không phải yêu cầu tạo các tệp trên đĩa.
+This is an **illustrative layout**, not a requirement to create files on disk.
 
-### 6.4. Vì sao không gom toàn bộ hai màn hình thành một hàm?
+### 6.4. Why Not Merge Both Screens into One Function?
 
-Một thiết kế đáng nghi là:
+A questionable design:
 
 ```python
-# Minh họa kiểu API KHÓ BẢO TRÌ; không phải phương án đề xuất.
+# Illustrates a HARD-TO-MAINTAIN API; not recommended.
 def progress(
     target_ids,
     completed_ids,
@@ -352,13 +352,13 @@ def progress(
     ...
 ```
 
-Hàm này đẩy **các quyết định không liên quan** vào một điểm: nguồn bài học, đối tượng sử dụng, cách xử lý tập rỗng, định dạng phần trăm và chế độ tương thích. Người gọi phải nhớ tổ hợp cờ nào có nghĩa; người sửa phải kiểm thử những nhánh có thể tương tác.
+This shoves **unrelated decisions** into one call: lesson source, audience, empty-set handling, percentage formatting, and legacy mode. Callers must remember flag combinations; maintainers must test interacting branches.
 
-**Giải pháp đơn giản hơn** là dùng chung hạt nhân ổn định, còn chính sách riêng được giữ ở hàm gọi.
+**The simpler solution** shares the stable mathematical kernel while leaving distinct policies in their calling functions.
 
-## 7. Nhân đôi có chủ ý: giống cú pháp nhưng khác lý do thay đổi
+## 7. Intentional Duplication: Same Syntax, Different Reasons to Change
 
-Xét hai quy tắc:
+Consider two rules:
 
 ```python
 def du_diem_qua_mon(diem: int) -> bool:
@@ -369,12 +369,12 @@ def du_diem_nhan_hoc_bong(diem: int) -> bool:
     return diem >= 50
 ```
 
-Ngày hôm nay hai biểu thức bằng nhau. Nhưng trong kế hoạch tương lai:
+Today both expressions look identical. Tomorrow:
 
-- Quy tắc qua môn thuộc đội xây dựng nội dung và đánh giá.
-- Quy tắc học bổng thuộc đội phụ trách tài trợ và chính sách.
+- Passing rules belong to the curriculum and assessment team.
+- Scholarship rules belong to the financial aid and policy team.
 
-Nếu đội học bổng nâng ngưỡng lên 85 thì:
+If the scholarship team raises its bar to 85:
 
 ```python
 def du_diem_qua_mon(diem: int) -> bool:
@@ -385,12 +385,12 @@ def du_diem_nhan_hoc_bong(diem: int) -> bool:
     return diem >= 85
 ```
 
-Đây là một **thay đổi hợp lệ**. Hai nơi có cùng cú pháp trước đó không có nghĩa chúng phải chia sẻ một **hằng số nghiệp vụ**.
+This is a **clean change**. Identical syntax earlier never meant both shared one **business constant**.
 
-### 7.1. Dạng sai: dùng chung vì cùng con số
+### 7.1. Wrong Pattern: Sharing Because the Number Matches
 
 ```python
-# Ví dụ thiết kế sai về trách nhiệm:
+# Design flaw mixing responsibilities:
 COMMON_PASS_THRESHOLD = 50
 
 def du_diem_qua_mon(diem: int) -> bool:
@@ -400,65 +400,65 @@ def du_diem_nhan_hoc_bong(diem: int) -> bool:
     return diem >= COMMON_PASS_THRESHOLD
 ```
 
-Nếu một nhóm đổi `COMMON_PASS_THRESHOLD` để sửa học bổng, họ vô tình đổi cả quy tắc qua môn.
+If one team edits `COMMON_PASS_THRESHOLD` for scholarships, they accidentally alter course-passing rules.
 
-### 7.2. Dạng đúng hơn: cùng toán tử, hai chính sách
+### 7.2. Better Pattern: Same Operator, Two Policies
 
-Nếu cả hai bên thực sự dùng cùng **một cơ chế kiểm tra ngưỡng**, việc viết `diem >= nguong` trực tiếp đã đủ dễ hiểu; không nhất thiết phải tạo một hàm helper chỉ để tránh ba ký tự lặp.
+If both really only compare thresholds, writing `diem >= nguong` directly is crystal clear; creating a helper just to wrap three characters adds zero clarity.
 
-Nếu kiểm tra ngưỡng có thêm xử lý phức tạp và ổn định (ví dụ chuẩn hóa thang điểm), khi ấy ta mới cân nhắc một phần chung có **hợp đồng rõ**, trong khi ngưỡng riêng vẫn do từng chính sách sở hữu.
+Only if threshold checking gains stable shared complexity (e.g., scale normalization) should you extract a shared core with a **clear contract**, while each policy still owns its own threshold.
 
-## 8. Tránh «hàm dùng được cho mọi thứ» bằng cách giữ mức trừu tượng phù hợp
+## 8. Avoiding "Do-Everything Functions" by Picking the Right Abstraction Level
 
-Một hàm tốt nên có **một trách nhiệm dễ đặt tên**. Nếu muốn làm quá nhiều công việc bằng một hàm, dấu hiệu nhận biết thường là:
+A well-designed function has **one easily named responsibility**. Warning signs of doing too much include:
 
-- Tên rất rộng như `process_data`, `handle_anything`.
-- Nhiều cờ lựa chọn hành vi.
-- Tham số có thể chứa nhiều kiểu không liên quan.
-- Hàng loạt `if` để phân nhánh theo mục đích người gọi.
-- Kết quả có nhiều hình dạng, khó đoán theo kiểu.
+- Vague names like `process_data` or `handle_anything`.
+- Numerous behavioral mode flags.
+- Parameters accepting unrelated shapes/types.
+- Chains of `if` branching by caller intent.
+- Return values with multiple unpredictable shapes.
 
-### 8.1. Cờ Boolean có thể làm API khó hiểu
+### 8.1. Boolean Flags Can Make APIs Cryptic
 
 ```python
-# API dễ gây nhầm:
+# Confusing API:
 def lay_bai_hoc(course_id, include_hidden=False, as_dict=False):
     ...
 
-# Người đọc phải tra lại: hai False này mang ý nghĩa gì?
+# Readers must look up what two False arguments mean:
 lay_bai_hoc(7, False, False)
 ```
 
-Với một lựa chọn nhỏ, tên keyword giúp rõ hơn:
+For one minor option, keyword arguments help:
 
 ```python
 lay_bai_hoc(7, include_hidden=False, as_dict=False)
 ```
 
-Tuy nhiên, nếu hai cờ làm thay đổi **nguồn dữ liệu, quyền truy cập và kiểu kết quả**, đó có thể là dấu hiệu nên **tách hàm theo trách nhiệm**, không chỉ đổi cách truyền đối số.
+Still, when two flags alter **data sources, authorization, and return types**, that signals you should **split functions by responsibility**, not merely require keywords.
 
-### 8.2. Bao nhiêu tổ hợp cấu hình?
+### 8.2. How Many Configuration Combinations?
 
-Với `k` cờ Boolean độc lập, số cấu hình có thể là:
+With `k` independent Boolean flags, theoretical combinations reach:
 
 $$
 2^k.
 $$
 
-Ví dụ 5 cờ tạo **32 tổ hợp** lý thuyết. Không phải mọi tổ hợp đều cần một test riêng hoặc đều hợp lệ, nhưng con số này cho thấy rủi ro khi một hàm ôm nhiều lựa chọn độc lập.
+Five flags yield **32 theoretical combinations**. Not every combination is valid or needs its own test, yet the growth exposes how quickly complexity explodes when bundling independent toggles.
 
-Nếu hai cờ không thể cùng bật, phải kiểm tra sự kết hợp. Nếu kiểu trả về phụ thuộc ba cờ khác nhau, người gọi khó xác định **một hợp đồng ổn định**.
+If two flags cannot be enabled together, extra cross-validation is needed. If return type varies across three flags, callers lose a **stable contract**.
 
-### 8.3. Khi nào tham số cấu hình là hợp lý?
+### 8.3. When Are Configuration Parameters Appropriate?
 
-Tham số phù hợp khi biến thiên là **một phần tự nhiên của cùng thao tác**:
+Parameters fit naturally when variation is **intrinsic to the same operation**:
 
 ```python
 def gioi_han_diem(
     diem: int, *, lower: int = 0, upper: int = 100
 ) -> int:
     if lower > upper:
-        raise ValueError("Khoảng không hợp lệ")
+        raise ValueError("Invalid range")
     return max(lower, min(diem, upper))
 
 
@@ -466,116 +466,116 @@ print(gioi_han_diem(120))              # 100
 print(gioi_han_diem(120, upper=150))   # 120
 ```
 
-`lower` và `upper` là **dữ liệu của cùng quy tắc giới hạn**, không phải hai công tắc biến hàm thành một chức năng hoàn toàn khác.
+`lower` and `upper` are **data for one clamping rule**, not switches morphing the function into an unrelated action.
 
-Ngược lại, `do_payment=True` trong một hàm đọc tiến độ học tập sẽ khiến ranh giới trách nhiệm trở nên khó hiểu.
+By contrast, adding `do_payment=True` inside a progress-reading function blurs responsibility boundaries badly.
 
-## 9. Tính kết dính và độ phụ thuộc giữa các mô-đun
+## 9. Cohesion Within and Coupling Between Modules
 
-Hai khái niệm hữu ích khi đánh giá thiết kế:
+Two key metrics for evaluating design:
 
-- **Cohesion (tính kết dính):** các chức năng trong một đơn vị liên quan chặt chẽ đến cùng trách nhiệm hay không.
-- **Coupling (độ phụ thuộc):** một đơn vị cần biết bao nhiêu chi tiết của những đơn vị khác để hoạt động.
+- **Cohesion:** how tightly functions inside one unit serve one shared responsibility.
+- **Coupling:** how much one unit needs to know about other units' details to work.
 
-**Mục tiêu thông thường:** mỗi mô-đun có **trách nhiệm rõ** (cohesion cao) và có **giao diện phụ thuộc phù hợp** (coupling được kiểm soát).
+**Typical target:** each module has a **clear responsibility** (high cohesion) and **appropriate dependency interfaces** (controlled coupling).
 
-### 9.1. Ví dụ ranh giới hợp lý
+### 9.1. Example Reasonable Boundaries
 
 ```text
 ┌────────────────────┐     ┌────────────────────┐
-│ HTTP / CLI         │────▶│ Dịch vụ tiến độ     │
-│ nhận yêu cầu       │     │ quy tắc nghiệp vụ  │
+│ HTTP / CLI         │────▶│ Progress service   │
+│ accept requests    │     │ business rules     │
 └────────────────────┘     └─────────┬──────────┘
                                      │
                        ┌─────────────┴─────────────┐
                        ▼                           ▼
               ┌─────────────────┐        ┌─────────────────┐
-              │ Hàm tính tỷ lệ  │        │ Kho dữ liệu      │
-              │ không có I/O    │        │ đọc/ghi CSDL     │
+              │ Ratio helper    │        │ Repository      │
+              │ no I/O          │        │ DB reads/writes │
               └─────────────────┘        └─────────────────┘
 ```
 
-Lớp điều phối HTTP biết cách nhận yêu cầu, dịch vụ biết quy tắc nghiệp vụ, kho dữ liệu biết truy vấn. Một hàm tính tỷ lệ **không cần biết** tên endpoint hay chuỗi kết nối CSDL.
+The HTTP adapter handles requests, the service applies business rules, and the repository runs queries. The ratio calculation **needs to know neither** endpoint URLs nor DB connection strings.
 
-### 9.2. Ví dụ độ phụ thuộc không cần thiết
+### 9.2. Example Unnecessary Coupling
 
 ```python
-# Minh họa quan hệ phụ thuộc khó bảo trì:
+# Hard-to-maintain dependency tangle:
 def tinh_tien_do_tu_http(request, db_connection, ui_theme):
-    # Đọc cookie, kiểm tra quyền, truy vấn DB, tính tỷ lệ,
-    # tạo HTML và ghi log ở cùng một hàm.
+    # Reads cookies, checks auth, queries DB, computes ratio,
+    # renders HTML, and writes logs in one function.
     ...
 ```
 
-Muốn sử dụng lại công thức tính tiến độ trong một chương trình batch, ta lại phải tạo `request` giả và `ui_theme` dù chúng **không liên quan tới toán học của tiến độ**. Đây là dấu hiệu trộn nhiều trách nhiệm.
+To reuse the progress formula in a batch job, you now have to construct fake `request` and `ui_theme` objects unrelated to progress math. That signals mixed responsibilities.
 
-### 9.3. Một mô-đun chung không nên trở thành «ngăn kéo mọi thứ»
+### 9.3. Shared Modules Must Not Become "Junk Drawers"
 
-Tên như `utils.py` hoặc `common.py` không tự sai, nhưng nếu trong đó vừa có hàm tính toán, thao tác CSDL, phân quyền, mạng và xử lý HTML, những thành phần **không cùng lý do thay đổi** sẽ bị buộc vào một nơi.
+Names like `utils.py` or `common.py` are not inherently wrong, yet stuffing calculation helpers, DB queries, auth checks, networking, and HTML builders together binds **unrelated change reasons** into one file.
 
-Nên ưu tiên mô-đun có tên theo **năng lực hoặc miền trách nhiệm**, chẳng hạn `course_codes.py` hoặc `progress_rules.py` khi các nhóm hàm thực sự gắn kết.
+Prefer modules named after **capabilities or domain responsibilities**, such as `course_codes.py` or `progress_rules.py`, when functions genuinely cohere.
 
-## 10. Phụ thuộc một chiều và tránh import vòng
+## 10. Unidirectional Dependencies and Avoiding Circular Imports
 
-Khi nhiều mô-đun gọi lẫn nhau, thiết kế tái sử dụng có thể tạo **đồ thị phụ thuộc**. Một cấu trúc dễ hiểu thường có hướng phụ thuộc rõ:
+As shared modules interact, reuse creates a **dependency graph**. Understandable architectures maintain clear dependency direction:
 
 ```mermaid
 flowchart TD
     A["api.py"] --> B["progress_service.py"]
     B --> C["progress_rules.py"]
     B --> D["progress_repository.py"]
-    C --> E["Kiểu dữ liệu miền"]
+    C --> E["Domain data types"]
     D --> E
 ```
 
-Đây là **sơ đồ minh họa**, không phải một cấu trúc bắt buộc cho mọi dự án.
+This is an **illustrative diagram**, not a mandatory layout for every codebase.
 
-Nếu `progress_rules.py` lại import `api.py` để đọc tham số HTTP, việc thay giao diện có thể tác động ngược tới logic nghiệp vụ. Nếu các mô-đun import nhau ngay lúc nạp, Python còn có thể gặp **circular import** và trạng thái khởi tạo chưa hoàn chỉnh.
+If `progress_rules.py` imports `api.py` to read HTTP parameters, UI/API edits ripple back into domain logic. When modules mutually import at load time, Python hits **circular imports** and partially initialized module errors.
 
-### 10.1. Cách cải thiện phụ thuộc
+### 10.1. Improving Dependency Structure
 
-- Đưa **kiểu dữ liệu/khái niệm chung ổn định** vào một tầng có trách nhiệm phù hợp.
-- Truyền **giá trị** hoặc **giao diện hẹp** thay vì để logic nội bộ import toàn bộ lớp giao diện.
-- Hạn chế khởi tạo kết nối mạng/CSDL trong một mô-đun chỉ dùng để chứa hàm toán học.
-- Nếu chỉ có một vòng import do cách chia mô-đun quá nhỏ, cân nhắc **gộp lại** thay vì tạo thêm lớp trừu tượng.
+- Place **stable shared domain types/concepts** at an appropriate shared layer.
+- Pass **values** or **narrow interfaces** instead of letting core logic import outer interface layers.
+- Avoid opening DB/network connections at import time inside modules meant for math/rules.
+- If a circular import stems from over-splitting closely related code, consider **merging** rather than adding extra interfaces.
 
-**Không phải mọi vòng phụ thuộc đều giải quyết bằng cách thêm interface.** Đôi khi nguyên nhân là các chức năng vốn nên cùng nằm trong một mô-đun.
+**Not every dependency cycle calls for another interface.** Sometimes the functions simply belong in one module.
 
-### 10.2. Chỉ nên tách mô-đun nếu việc tách làm sáng trách nhiệm
+### 10.2. Split Modules Only When Splitting Clarifies Responsibility
 
-Một hệ thống có mười hàm nhỏ cùng giải một bài toán hẹp có thể dễ hiểu hơn khi để trong một module duy nhất. Việc biến mỗi hàm thành một tệp riêng tăng chi phí điều hướng mà không làm rõ thêm ranh giới.
+Ten tiny functions solving one narrow problem can be clearest in one single module. Turning every function into its own file increases navigation overhead without sharpening boundaries.
 
-## 11. Hợp đồng hàm ổn định quan trọng hơn tên gọi tổng quát
+## 11. Stable Function Contracts Matter More Than Generic Names
 
-Một hàm dùng chung là một **lời hứa** với những nơi gọi. Cần mô tả:
+A shared function is a **promise** to callers. Document:
 
-1. **Miền đầu vào:** kiểu dữ liệu, giá trị hợp lệ, trường hợp rỗng.
-2. **Kết quả:** giá trị trả về và ý nghĩa.
-3. **Lỗi:** khi nào báo lỗi, loại lỗi nào.
-4. **Tác động phụ:** có sửa đối số, ghi CSDL, gọi mạng hay không.
-5. **Tính quyết định:** với cùng đầu vào có cùng kết quả không.
-6. **Chi phí:** cần chú ý độ phức tạp, số truy vấn, phân trang hoặc giới hạn tài nguyên.
+1. **Input domain:** types, valid values, empty cases.
+2. **Outputs:** return value and meaning.
+3. **Errors:** when errors raise and which types.
+4. **Side effects:** argument mutation, DB writes, network calls.
+5. **Determinism:** do identical inputs give identical outputs?
+6. **Costs:** algorithmic complexity, query counts, pagination, or resource limits.
 
-### 11.1. Hàm tính toán có hợp đồng rõ
+### 11.1. A Computational Function with a Clear Contract
 
 ```python
 def ty_le_hop_le(da_xong: int, tong: int) -> float:
-    """Tỷ lệ trên một tập mục tiêu không rỗng.
+    """Ratio over a non-empty target set.
 
-    Yêu cầu: 0 <= da_xong <= tong và tong > 0.
-    Trả float trong [0, 1]; không sửa trạng thái ngoài.
+    Requires: 0 <= da_xong <= tong and tong > 0.
+    Returns float in [0, 1]; mutates no external state.
     """
     if type(da_xong) is not int or type(tong) is not int:
-        raise TypeError("Cần hai số nguyên")
+        raise TypeError("Two integers required")
     if not 0 <= da_xong <= tong or tong == 0:
-        raise ValueError("Yêu cầu 0 <= da_xong <= tong, tong > 0")
+        raise ValueError("Require 0 <= da_xong <= tong, tong > 0")
     return da_xong / tong
 
 
 print(ty_le_hop_le(3, 4))  # 0.75
 ```
 
-Khi cần hai chính sách khác nhau cho mẫu số bằng 0, ta có thể xử lý **ở hai nơi gọi**, thay vì thêm cờ:
+When two distinct policies exist for zero denominators, handle them **at the two callers** rather than adding flags:
 
 ```python
 def ty_le_cho_hoc_vien(da_xong: int, tong: int) -> float | None:
@@ -590,63 +590,63 @@ def ty_le_cho_bao_cao(da_xong: int, tong: int) -> float:
     return ty_le_hop_le(da_xong, tong)
 ```
 
-**Lưu ý:** hai hàm bao ở trên minh họa cách tách chính sách mẫu số rỗng; nếu dữ liệu có thể âm hoặc không hợp lệ, lớp nhận đầu vào vẫn phải xác thực theo hợp đồng, kể cả ở nhánh `tong == 0`.
+**Note:** these two wrappers illustrate separating zero-denominator policy; if inputs could be negative or mistyped, input validation must still apply per contract even when `tong == 0`.
 
-### 11.2. Tránh kiểu trả về thay đổi theo cờ
+### 11.2. Avoid Return Types That Morph Based on Flags
 
-Một API trả `float` khi `as_percent=False` nhưng trả chuỗi `"75%"` khi `as_percent=True` khiến người gọi phải xét nhiều kiểu kết quả.
+An API returning `float` when `as_percent=False` yet `"75%"` when `as_percent=True` forces callers to handle varying return types.
 
-Một thiết kế rõ hơn:
+Clearer design:
 
 ```python
 def dinh_dang_phan_tram(ty_le: float) -> str:
     if not 0.0 <= ty_le <= 1.0:
-        raise ValueError("Tỷ lệ phải trong [0,1]")
+        raise ValueError("Ratio must be in [0,1]")
     return f"{ty_le * 100:.1f}%"
 
 
 print(dinh_dang_phan_tram(0.75))  # 75.0%
 ```
 
-Tách **tính toán** khỏi **trình bày** để có thể dùng kết quả dạng số trong thống kê, SQL, JSON hoặc hiển thị mà không phải đoán kiểu.
+Separating **computation** from **presentation** lets callers use numeric ratios across analytics, SQL, JSON, or UI without guessing return types.
 
-## 12. Trích xuất hàm theo các bước nhỏ và có kiểm chứng
+## 12. Extracting Functions in Small, Verified Steps
 
-**Refactor** là cải tổ cấu trúc bên trong mã mà **giữ nguyên hành vi quan sát được** theo hợp đồng hiện có. Trích xuất hàm là một phép refactor, nhưng nếu vô tình thay đổi quy tắc xử lý, ta đã thay hành vi chứ không chỉ refactor.
+**Refactoring** restructures internal code while **preserving observable behavior** under existing contracts. Extracting a function is a refactor—yet accidentally altering rules changes behavior rather than merely refactoring.
 
-### 12.1. Quy trình an toàn
+### 12.1. Safe Refactoring Process
 
-1. **Ghi hành vi hiện tại**: đầu vào, đầu ra, lỗi, tác động phụ.
-2. **Viết kiểm thử** cho trường hợp chuẩn và trường hợp biên.
-3. **So sánh các nơi lặp** để xác định phần chung và phần riêng.
-4. **Tách một hàm nhỏ**, giữ nguyên ý nghĩa các bước.
-5. **Chuyển một nơi gọi** sang hàm mới và kiểm tra.
-6. **Chuyển những nơi gọi còn lại** nếu chúng thực sự cùng hợp đồng.
-7. **Đặt tên và tài liệu rõ**, xóa mã cũ sau khi xác nhận không còn dùng.
-8. **Đo lại hiệu năng/quan sát tác động phụ** nếu thay đổi đường truy vấn hoặc vòng lặp.
+1. **Record current behavior**: inputs, outputs, errors, side effects.
+2. **Write tests** covering standard and boundary cases.
+3. **Compare duplicates** to separate shared rules from differences.
+4. **Extract one small function**, preserving step semantics.
+5. **Migrate one caller** to the new function and test.
+6. **Migrate remaining callers** only if they truly share the contract.
+7. **Name and document clearly**, deleting dead code once unused.
+8. **Re-measure performance/side effects** if query paths or loops shifted.
 
-### 12.2. Không «dọn sạch» và «đổi chính sách» cùng lúc
+### 12.2. Do Not "Clean Up" and "Change Policy" Simultaneously
 
-Ví dụ, khi đang trích xuất phần chuẩn hóa mã khóa học, đừng đồng thời đổi quy tắc từ «không phân biệt hoa thường» sang «có phân biệt» mà không phân biệt hai mục tiêu:
+For example, when extracting course-code normalization, do not also switch from case-insensitive to case-sensitive silently—keep two distinct goals clear:
 
-- **Refactor:** giữ nguyên hợp đồng.
-- **Thay đổi nghiệp vụ:** chủ động thay hợp đồng và cập nhật kiểm thử.
+- **Refactor:** preserve the contract.
+- **Business change:** explicitly update the contract and tests.
 
-Tách các thay đổi thành bước nhỏ giúp kiểm tra **nguyên nhân lỗi**, đặc biệt trong hệ thống có nhiều nhóm phát triển.
+Small, separated steps make **isolating regressions** far easier, especially across multi-team codebases.
 
-### 12.3. Hợp đồng hàm là giao diện, không chỉ là phép tính
+### 12.3. Function Contracts Cover Edge Cases, Not Just Main Formulas
 
-Nếu một hàm đang trả `None` cho trường hợp không có dữ liệu, đổi thành `0.0` có thể khiến giao diện hiển thị «0%» thay vì «chưa có dữ liệu». Cùng là một con số/kiểu đơn giản, nhưng ý nghĩa sản phẩm đã thay đổi.
+If a function returned `None` for no data, changing it to `0.0` can make UI display "0%" instead of "no data yet." Both look like simple values, yet product meaning changed.
 
-Khi refactor, phải giữ những **trường hợp biên** này hoặc xem thay đổi là một quyết định nghiệp vụ riêng.
+Preserve **edge behaviors** during refactors, or treat changes as explicit product decisions.
 
-## 13. Tái sử dụng trong SQL và cơ sở dữ liệu: không chỉ gom hàm Python
+## 13. Reuse in SQL and Databases: Beyond Python Helpers
 
-Trong hệ thống thực, một quy tắc duy nhất phải được thực hiện **đúng tại nơi có thể bảo đảm nó**. Chẳng hạn, «một học viên chỉ có một đăng ký còn hiệu lực cho mỗi khóa» không thể được bảo đảm trên toàn hệ thống chỉ bằng set trong một tiến trình ứng dụng.
+In real systems, a rule must be enforced **where it can actually be guaranteed**. For instance, "a learner has at most one active enrollment per course" cannot be enforced system-wide by an in-memory Python set inside one process.
 
-### 13.1. Ràng buộc ngay tại nguồn dữ liệu
+### 13.1. Enforce Constraints at the Data Source
 
-Nếu quy tắc là **mỗi cặp học viên–khóa học có tối đa một đăng ký**, ta có thể đặt khóa chính ghép:
+If the rule is **at most one enrollment per `(learner_id, course_id)`**, use a composite primary key:
 
 ```sql
 CREATE TABLE enrollment (
@@ -657,64 +657,64 @@ CREATE TABLE enrollment (
 );
 ```
 
-Đây là **một ví dụ bảng tối giản**: trong hệ thống thực nên có khóa ngoại tới bảng học viên/khóa học và các ràng buộc trạng thái phù hợp. Khi cho phép nhiều **lần đăng ký theo thời gian**, khóa duy nhất phải thay đổi theo định nghĩa nghiệp vụ.
+This is a **minimal table example**: production schemas also need foreign keys to learner/course tables and status constraints. When multiple **enrollments across terms** are allowed, uniqueness keys must reflect that domain definition.
 
-Lý do đưa tính duy nhất xuống cơ sở dữ liệu: hai yêu cầu đồng thời có thể cùng kiểm tra «chưa có» rồi cùng thêm. Một ràng buộc duy nhất ở tầng lưu trữ giúp chặn bản ghi trùng khi hệ quản trị xử lý các ghi cạnh tranh.
+Why enforce uniqueness in the database? Two concurrent requests can both check "not yet enrolled" and both insert. A storage-level uniqueness constraint stops duplicate rows under concurrent writes.
 
-### 13.2. Đừng tạo một helper truy vấn «đa năng» làm mọi bảng giống nhau
+### 13.2. Do Not Build One "Universal Query Helper" for Every Table
 
 ```python
-# Ví dụ API dễ bị lạm dụng:
+# Easily abused API sketch:
 def universal_query(table, fields, joins, filters, group_by, order_by, ...):
     ...
 ```
 
-Một hàm xây dựng SQL tổng quát có thể cần thiết khi làm thư viện cơ sở dữ liệu, nhưng với vài truy vấn nghiệp vụ, nó có thể:
+Generic query builders belong in database libraries, yet for a handful of business queries they:
 
-- Che lấp **hình dạng truy vấn**.
-- Khó kiểm soát quyền và cột được phép sử dụng.
-- Làm mất hiệu quả của các chỉ mục.
-- Khó truy dấu vì câu SQL được tạo động từ nhiều tầng.
+- Obscure **query shapes**.
+- Make permission and column whitelisting harder.
+- Undermine index effectiveness.
+- Complicate tracing when SQL is dynamically assembled across layers.
 
-Đôi khi một hàm chuyên trách như `lay_dang_ky_theo_hoc_vien(id)` vừa rõ nghĩa vừa an toàn hơn. Có thể tái sử dụng **thư viện truy cập dữ liệu sẵn có** mà không tự xây thêm một framework tương đương.
+Dedicated helpers like `lay_dang_ky_theo_hoc_vien(id)` are often clearer and safer. Reuse **existing data-access libraries** rather than inventing a homegrown mini-ORM.
 
-### 13.3. Cẩn thận với N+1 query khi tách hàm
+### 13.3. Watch for N+1 Queries Hidden by Extracted Helpers
 
-Một hàm tiện lợi:
+A convenient helper:
 
 ```python
 def lay_tieu_de_khoa_hoc(course_id: int) -> str:
-    """Minh họa hàm truy vấn CSDL theo một ID."""
+    """Illustrative function querying DB by one ID."""
     ...
 ```
 
-nếu được gọi trong vòng lặp qua 100 đăng ký có thể tạo ra **100 truy vấn**. Việc tạo hàm dùng chung không làm giảm số lần I/O; nó chỉ che nơi thực hiện.
+called inside a loop over 100 enrollments fires **100 queries**. Extracting a shared function does not reduce I/O; it only hides where queries happen.
 
-Giải pháp thường là hỗ trợ **batch** khi nhu cầu thật xuất hiện:
+The usual fix is **batching** once real usage needs it:
 
 ```text
-Trước:  100 lần gọi lay_tieu_de_khoa_hoc(id)
-Sau:      1 lần gọi lay_tieu_de_nhieu_khoa_hoc(ids)
+Before: 100 calls to lay_tieu_de_khoa_hoc(id)
+After:    1 call to lay_tieu_de_nhieu_khoa_hoc(ids)
 ```
 
-Không phải lúc nào cũng đúng một truy vấn vì còn giới hạn tham số, phân quyền, phân trang và khả năng hệ quản trị; nhưng nguyên lý là **thiết kế giao diện phù hợp mẫu sử dụng thực**, thay vì gọi lại một thao tác đắt nhiều lần.
+Batching still needs attention to parameter limits, permissions, pagination, and DB constraints; the principle is **matching interfaces to real access patterns** instead of repeating expensive calls in loops.
 
-## 14. Trừu tượng hóa có thể che chi phí thuật toán
+## 14. Abstraction Can Mask Algorithmic Cost
 
-Phân tích hiệu năng của một lời gọi phải tính **công việc thực sự bên trong hàm**, không dựa vào tên hoặc số dòng mã.
+Performance analysis must count **work inside called functions**, not function names or line counts.
 
 ```python
 def co_hoc_vien(ids: list[int], target: int) -> bool:
     return target in ids
 ```
 
-Đối với list dài `n`, kiểm tra thành viên thường cần duyệt tuyến tính, nên tệ nhất `O(n)`. Nếu gọi trong một vòng lặp qua `m` học viên:
+For an `n`-element list, membership requires linear scan, `O(n)` worst-case. Called inside a loop over `m` learners:
 
 $$
 T(m,n)=O(mn).
 $$
 
-Nếu thực sự cần nhiều phép tra cứu thành viên trên **cùng một tập ID**, có thể dựng set một lần:
+When performing many lookups against **the same ID collection**, build a set once:
 
 ```python
 def danh_dau_ma_da_dang_ky(
@@ -729,23 +729,23 @@ print(danh_dau_ma_da_dang_ky([7, 9, 8], [7, 8]))
 # [True, False, True]
 ```
 
-Hàm trên minh họa kiểm tra các mã khóa học có thuộc tập mã đã đăng ký hay không. Theo mô hình hash trung bình, chi phí khoảng `O(m+n)` với `m` truy vấn và `n` phần tử đầu vào của set, đổi lại cần `O(n)` bộ nhớ.
+This checks whether queried course IDs appear in registered IDs. Under average-case hashing, time is roughly `O(m+n)` for `m` queries and `n` registered IDs, trading `O(n)` memory.
 
-### 14.1. Tối ưu không đồng nghĩa viết helper tổng quát
+### 14.1. Optimization Is Not Writing a Generic Helper
 
-Thay list bằng set để phù hợp mẫu tra cứu là **quyết định cấu trúc dữ liệu**. Nó có thể mang lại lợi ích lớn hơn việc gộp hai hàm có vài dòng tương tự.
+Swapping a list for a set to match lookup patterns is a **data-structure decision**. It delivers far larger gains than deduplicating a few lines across helpers.
 
-### 14.2. Tầng trừu tượng nên công bố chi phí quan trọng
+### 14.2. Abstractions Should Disclose Material Costs
 
-Nếu `get_course(course_id)` luôn gọi mạng, tên và tài liệu nên thể hiện rằng đây là **I/O có thể lỗi và có độ trễ**. Không nên để người gọi tưởng đó chỉ là truy cập một dict trong bộ nhớ.
+If `get_course(course_id)` makes a network call, names and docs should indicate **I/O with latency and failure modes**, not masquerade as an in-memory dict lookup.
 
-Đối với luồng dữ liệu lớn, hàm trả **toàn bộ danh sách** có thể phải giữ nhiều bộ nhớ. Có thể cần **iterator/generator**, phân trang hoặc giới hạn số phần tử — nhưng chỉ nên thêm cơ chế tương ứng khi yêu cầu và mô hình truy cập đã đủ rõ.
+For large streams, returning a **full materialized list** consumes heavy RAM. **Iterators/generators**, pagination, or size caps may be warranted—yet add them only once requirements and access patterns are clear.
 
-## 15. Dependency injection: khi nào là hữu ích, khi nào là quá mức?
+## 15. Dependency Injection: When Useful vs. Overkill
 
-**Dependency injection** nghĩa là một đơn vị nhận những phụ thuộc cần dùng từ bên ngoài thay vì tự tạo hoặc tự tìm mọi thứ bên trong. Nó có thể giúp kiểm thử logic mà không cần CSDL hoặc mạng thật.
+**Dependency injection** supplies a unit's external dependencies from outside rather than letting it construct or fetch them inside. It helps test logic without live DBs or networks.
 
-### 15.1. Trường hợp hữu ích: thay nguồn dữ liệu trong kiểm thử
+### 15.1. Useful Case: Swapping Data Sources in Tests
 
 ```python
 from collections.abc import Callable
@@ -756,7 +756,7 @@ def trang_thai_khoa_hoc(
     fetch_status: Callable[[int], str | None],
 ) -> str:
     if type(course_id) is not int or course_id <= 0:
-        raise ValueError("ID khóa học không hợp lệ")
+        raise ValueError("Invalid course ID")
 
     status = fetch_status(course_id)
     return "NOT_FOUND" if status is None else status
@@ -773,30 +773,30 @@ print(trang_thai_khoa_hoc(7, fake_fetch))    # PUBLISHED
 print(trang_thai_khoa_hoc(999, fake_fetch))  # NOT_FOUND
 ```
 
-Hàm chỉ cần một **callback hẹp**: lấy trạng thái theo ID. Nó có thể được kiểm thử không cần dựng hệ thống CSDL thật.
+This function takes one **narrow callback**: fetch status by ID. It tests cleanly without standing up a DB.
 
-### 15.2. Không cần tạo một framework DI cho một callback
+### 15.2. You Do Not Need a DI Container for One Callback
 
-Khi nhu cầu chỉ là truyền một hàm, có thể truyền trực tiếp như ví dụ. Một hệ thống với hàng chục phụ thuộc, cấu hình theo môi trường và vòng đời đối tượng phức tạp có thể cần **container DI**; nhưng với một bài toán nhỏ, container đó có thể tăng chi phí học và gỡ lỗi.
+When you only need to pass a function, pass it directly as shown. A system with dozens of collaborators, environment-driven wiring, and complex lifecycles may warrant a **DI container**; for small problems, a container only adds learning and debugging friction.
 
-### 15.3. Đừng trừu tượng hóa phụ thuộc chỉ để có một mock
+### 15.3. Do Not Abstract a Dependency Just to Mock Pure Math
 
-Nếu một hàm thuần nhận các số nguyên, việc tạo interface, mock, factory và repository cho phép cộng hai số là không cần thiết.
+For a pure function taking integers, inventing interfaces, mocks, factories, and repositories just to add two numbers is pointless.
 
-Ngược lại, khi một đơn vị **thực sự cần gọi dịch vụ ngoài**, thay thế phụ thuộc bằng một giả lập có thể giúp kiểm tra:
+Conversely, when a unit **genuinely calls an external service**, substituting a test double lets you test:
 
-- Trường hợp tìm thấy/không tìm thấy.
-- Timeout hoặc lỗi không sẵn sàng.
-- Hành vi retry có giới hạn.
-- Cách chuyển đổi lỗi hạ tầng thành lỗi nghiệp vụ.
+- Found vs. not-found cases.
+- Timeouts or unavailable errors.
+- Bounded retry behavior.
+- Translating infrastructure faults into domain errors.
 
-Điểm mấu chốt là **lợi ích cụ thể của khả năng thay thế**.
+The deciding factor is **concrete value from substitutability**.
 
-## 16. Thiết kế mở rộng khi đã có bằng chứng về biến thể thật
+## 16. Extensible Design Once Evidence of Real Variants Exists
 
-Nếu hệ thống thực sự có nhiều chiến lược với **cùng hợp đồng**, ta có thể dùng hàm bậc cao, protocol hoặc các đối tượng chiến lược. Không nên áp dụng từ đầu khi chưa có nhu cầu.
+When a system genuinely has multiple strategies sharing **the same contract**, higher-order functions, protocols, or strategy objects fit well. Do not introduce them upfront without evidence.
 
-### 16.1. Ví dụ nhiều cách xếp hạng khóa học
+### 16.1. Example: Multiple Course Ranking Criteria
 
 ```python
 from collections.abc import Callable
@@ -815,12 +815,12 @@ courses = [
     {"id": 9, "lessons": 12, "learners": 120},
 ]
 
-# Theo số bài giảm dần, nếu hòa thì ID tăng.
+# Descending lesson count, breaking ties by ascending ID.
 by_lessons = sap_xep_khoa_hoc(
     courses, key=lambda c: (-c["lessons"], c["id"])
 )
 
-# Theo số học viên giảm dần, nếu hòa thì ID tăng.
+# Descending learner count, breaking ties by ascending ID.
 by_learners = sap_xep_khoa_hoc(
     courses, key=lambda c: (-c["learners"], c["id"])
 )
@@ -829,64 +829,64 @@ print([c["id"] for c in by_lessons])   # [8, 9, 7]
 print([c["id"] for c in by_learners])  # [9, 7, 8]
 ```
 
-Ở đây hai biến thể đã rõ: **cùng thao tác sắp xếp**, nhưng **khóa xếp hạng khác nhau**. Truyền hàm `key` vào `sorted` là cơ chế đã có sẵn trong ngôn ngữ, không cần xây một bộ máy plugin mới.
+Here two real variants exist: **the same sorting operation** with **different ranking keys**. Passing `key` to `sorted` uses built-in language support without inventing a plugin system.
 
-### 16.2. Có khi không cần viết wrapper
+### 16.2. Sometimes You Do Not Even Need a Wrapper
 
-Trong ví dụ trên, người gọi cũng có thể dùng **`sorted(courses, key=...)` trực tiếp**. Nếu wrapper `sap_xep_khoa_hoc` chỉ chuyển tham số mà không thêm hợp đồng có ích, nó có thể là **lớp trung gian thừa**.
+In that example, callers could also invoke **`sorted(courses, key=...)` directly**. If `sap_xep_khoa_hoc` merely forwards parameters without adding useful contract guarantees, it can be a **redundant wrapper**.
 
-Wrapper hữu ích hơn khi nó cung cấp **validation, tiêu chí phá hòa bắt buộc, logging có mục đích hoặc quy tắc nghiệp vụ ổn định** mà mọi nơi gọi phải dùng chung.
+Wrappers earn their keep when adding **validation, mandatory tie-breakers, purposeful logging, or stable domain rules** shared across callers.
 
-### 16.3. Dấu hiệu đã tới lúc có chiến lược riêng
+### 16.3. Signs It Is Time for a Dedicated Strategy Abstraction
 
-Một trừu tượng kiểu chiến lược đáng cân nhắc khi:
+A strategy abstraction is worth considering when:
 
-- Có từ hai hiện thực thực sự, không chỉ giả định.
-- Chúng nhận/trả theo **cùng giao diện có nghĩa**.
-- Người gọi **cần chọn** chiến lược tại một điểm rõ.
-- Tính đúng và hiệu năng của mỗi chiến lược có thể kiểm thử riêng.
-- Có đủ bằng chứng rằng việc mở rộng trong cùng mô hình sẽ tiếp diễn.
+- At least two real implementations exist—not hypothetical ones.
+- They share **one meaningful input/output interface**.
+- Callers **need to select** a strategy at an explicit boundary.
+- Correctness and performance of each strategy are independently testable.
+- Evidence shows future extensions fit the same model.
 
-Nếu mỗi chiến lược có đầu vào, lỗi, vòng đời và tác động phụ khác nhau hoàn toàn, ép chúng vào một interface chung có thể làm giao diện trở nên mơ hồ.
+If strategies differ completely in inputs, errors, lifecycles, and side effects, forcing one shared interface produces an ambiguous contract.
 
-## 17. Quy tắc «ít phụ thuộc nhất» và khả năng thay đổi
+## 17. Least Coupling and Adaptability to Change
 
-Thiết kế tốt không phải là không có phụ thuộc nào, mà là **phụ thuộc đúng vào những điều ổn định**.
+Good design is not having zero dependencies, but **depending on the right stable abstractions**.
 
-### 17.1. Hai kiểu thay đổi
+### 17.1. Two Kinds of Change
 
-**Thay đổi hiện thực:** ví dụ tối ưu một hàm kiểm tra thành viên từ list sang set nhưng kết quả phải giữ nguyên.
+**Implementation change:** optimizing membership checks from list to set while preserving exact outputs.
 
-**Thay đổi chính sách:** ví dụ khóa học hoàn thành khi đạt 100% bài bắt buộc, nhưng một trường hợp đặc biệt cho phép bỏ qua vài bài.
+**Policy change:** course completion changes from 100% mandatory lessons to allowing specific exceptions.
 
-Hai loại thay đổi có phạm vi khác nhau:
+These differ in scope:
 
-- Có thể trừu tượng hóa **hiện thực**, để người gọi không biết cách tối ưu.
-- Nhưng phải **công bố quyết định nghiệp vụ** nếu nó ảnh hưởng ý nghĩa kết quả.
+- **Implementation** can be abstracted so callers stay unaware of optimizations.
+- **Business decisions** affecting output semantics must be **explicitly published**.
 
-Một trừu tượng thích hợp tránh để thay đổi hiện thực làm vỡ nơi gọi, nhưng không giả định rằng mọi chính sách sẽ mãi giống nhau.
+Good abstraction prevents internal refactors from breaking callers, without falsely assuming all policies stay frozen forever.
 
-### 17.2. Phân chia theo «lý do thay đổi»
+### 17.2. Separating by "Reason to Change"
 
-| Trách nhiệm | Khi nào thay đổi? | Nên tách khỏi |
+| Responsibility | When does it change? | Should be separated from |
 | --- | --- | --- |
-| Chuẩn hóa mã khóa học | Quy tắc mã định danh đổi | Giao diện HTML, truy vấn cụ thể |
-| Tính tỷ lệ | Quy tắc tính kết quả đổi | HTTP, cách lưu dữ liệu |
-| Phân quyền | Chính sách vai trò/người dùng đổi | Hàm toán học thuần |
-| Truy vấn CSDL | Lược đồ, chỉ mục, đường đọc đổi | Định dạng giao diện |
-| Trình bày phần trăm | Ngôn ngữ, số chữ số thập phân đổi | Bản thân phép chia |
+| Course-code normalization | Identifier format rules change | HTML UI, concrete DB queries |
+| Ratio calculation | Scoring/completion rules change | HTTP, persistence |
+| Authorization | User/role policies change | Pure mathematical functions |
+| DB queries | Schema, indexes, access paths change | UI formatting |
+| Percentage formatting | Locale, decimal places change | Division math itself |
 
-**Một lý do thay đổi** là một thước đo hữu ích, không phải quy tắc cơ học rằng mọi hàm chỉ được chứa đúng một câu lệnh.
+**"One reason to change"** is a useful heuristic—not a mechanical rule limiting every function to one statement.
 
-## 18. Kiểm thử phần chung và phần riêng: bảo vệ cả hai hợp đồng
+## 18. Testing Shared Cores and Divergent Policies
 
-Khi tách hàm, cần bảo đảm:
+When splitting functions, ensure:
 
-1. Phần chung thực hiện **đúng quy tắc chung**.
-2. Mỗi nơi gọi vẫn giữ **quy tắc riêng**.
-3. Những trường hợp biên không bị thay đổi ngoài ý muốn.
+1. The shared core implements **the common rule accurately**.
+2. Each caller preserves **its own specific policy**.
+3. Edge cases do not shift accidentally.
 
-### 18.1. Kiểm thử hạt nhân tỷ lệ
+### 18.1. Testing the Shared Ratio Kernel
 
 ```python
 def test_ty_le_tap_hop() -> None:
@@ -899,10 +899,10 @@ def test_ty_le_tap_hop() -> None:
     except ValueError:
         pass
     else:
-        raise AssertionError("Tập mục tiêu rỗng phải báo lỗi")
+        raise AssertionError("Empty target set must raise error")
 ```
 
-### 18.2. Kiểm thử chính sách riêng
+### 18.2. Testing Distinct Policies
 
 ```python
 def test_chinh_sach_tap_rong() -> None:
@@ -910,11 +910,11 @@ def test_chinh_sach_tap_rong() -> None:
     assert tien_do_bao_cao(set(), set()) == 0.0
 ```
 
-Hai test cố ý yêu cầu **hai kết quả khác nhau** cho cùng tình huống «không có mục tiêu». Nếu ai đó gộp hai hàm thành một xử lý mặc định, test cho biết sự khác biệt này là **có chủ đích**.
+These two tests deliberately assert **two different outputs** for the same "empty target" situation. If someone later merges them into one default, tests immediately flag that the difference was **intentional**.
 
-### 18.3. Kiểm thử có thể phát hiện trừu tượng sai
+### 18.3. Tests Catch Wrong Abstractions
 
-Với ví dụ ngưỡng ở phần 7:
+For the Section 7 threshold example:
 
 ```python
 def test_chinh_sach_doc_lap() -> None:
@@ -923,199 +923,199 @@ def test_chinh_sach_doc_lap() -> None:
     assert du_diem_nhan_hoc_bong(85) is True
 ```
 
-Những test này bảo vệ **quy tắc sau khi chúng đã tách nhau**, thay vì chỉ xác nhận một biểu thức chung hoạt động.
+These tests protect **independent rules after divergence**, rather than only verifying one shared expression.
 
-### 18.4. Refactor an toàn còn cần kiểm tra tác động phụ
+### 18.4. Safe Refactoring Also Checks Side Effects
 
-Nếu một hàm cũ **không sửa list đầu vào** mà hàm trích xuất mới lại sort list tại chỗ, kết quả trả về có thể vẫn giống nhau nhưng **hành vi quan sát được đã đổi**.
+If an old function **never mutated its input list** and an extracted replacement sorts the list in place, return values may match while **observable behavior broke**.
 
-Ngoài output, cần kiểm tra:
+Beyond outputs, verify:
 
-- Đối số mutable có bị thay đổi không?
-- Các ngoại lệ có được phát sinh ở đúng trường hợp không?
-- Hàm có tạo thêm truy vấn hoặc ghi dữ liệu không?
-- Thứ tự thực thi tác động phụ có ý nghĩa không?
-- Với I/O, có cần giao dịch hay tính idempotent không?
+- Are mutable arguments modified?
+- Do exceptions raise under the exact same conditions?
+- Does it trigger extra queries or writes?
+- Does side-effect ordering matter?
+- For I/O, are transactions or idempotency affected?
 
-## 19. Những sai lầm phổ biến và cách sửa
+## 19. Common Mistakes and Fixes
 
-| Sai lầm | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| «Hai đoạn giống nhau thì phải gom» | Gộp các chính sách sẽ thay đổi độc lập | Xét ý nghĩa và lý do thay đổi |
-| «DRY là không có dòng mã lặp» | Tạo abstraction không cần thiết | Tập trung vào nguồn tri thức/quy tắc |
-| «Có hai trường hợp là phải viết framework» | Nhiều tầng và cấu hình chưa có nhu cầu | Bắt đầu từ hàm nhỏ |
-| «YAGNI là không viết test/hợp đồng» | Mã khó thay đổi và dễ sai | Giữ chất lượng nền tảng, tránh tính năng tưởng tượng |
-| «Một hàm dùng chung phải làm được mọi biến thể» | Quá nhiều cờ và nhánh | Tách hạt nhân ổn định và chính sách riêng |
-| «Đưa hết vào `utils.py` là có tổ chức» | Phụ thuộc chéo giữa các miền | Nhóm theo trách nhiệm có nghĩa |
-| «Có interface là giảm phụ thuộc» | Interface có thể che thiết kế sai và tăng điều hướng | Chỉ thêm khi có phụ thuộc cần thay thế thực |
-| «Tách hàm không đổi hiệu năng» | Hàm chung có thể tăng truy vấn, sao chép dữ liệu | Phân tích và đo đường thực thi |
-| «Một set trong ứng dụng bảo đảm duy nhất toàn hệ thống» | Yêu cầu đồng thời vẫn có thể tạo trùng | Ràng buộc ở nguồn sự thật |
-| «Trả `None` hay `0` đều như nhau» | Thay ý nghĩa của trường hợp biên | Ghi rõ hợp đồng và test |
-| «Refactor có thể tiện thể đổi nghiệp vụ» | Khó phân biệt lỗi từ đâu | Tách thay cấu trúc và thay chính sách |
-| «Càng nhiều hàm càng dễ đọc» | Điều hướng nhiều nơi nhưng thiếu ý nghĩa | Tách khi ranh giới thực sự rõ |
-| «Không tổng quát hóa bây giờ sẽ không mở rộng được» | Dẫn tới kiến trúc phòng thủ quá mức | Chọn cấu trúc đơn giản, có test và ranh giới tốt |
+| "Two similar blocks must be merged" | Couples policies that evolve independently | Check semantics and reasons to change |
+| "DRY means zero duplicate lines" | Produces needless abstractions | Focus on single sources of knowledge/rules |
+| "Two cases require a framework" | Unneeded layers and config complexity | Start with small functions |
+| "YAGNI means skip tests/contracts" | Code becomes brittle and hard to change | Keep solid foundations; skip imaginary features |
+| "One shared function must handle all variants" | Bloated flags and branches | Share stable core; keep separate policies distinct |
+| "Dumping everything in `utils.py` is organized" | Cross-domain coupling | Group by cohesive responsibility |
+| "Adding interfaces automatically reduces coupling" | Masks bad design and adds jumps | Add interfaces only for real substitutability |
+| "Extracting functions never hurts speed" | Shared helpers can multiply queries or copies | Analyze and profile execution paths |
+| "An in-app set guarantees global uniqueness" | Concurrent requests still insert duplicates | Enforce constraints at the source of truth |
+| "Returning `None` vs. `0` is identical" | Changes edge-case domain meaning | Document and test edge contracts |
+| "Refactors can bundle policy tweaks" | Makes regressions hard to diagnose | Separate structural changes from rule changes |
+| "More functions always improves readability" | Fragmented jumping without clarity | Split only along clear boundaries |
+| "If we don't generalize now, we'll be stuck" | Leads to over-engineered defensive code | Keep code simple, tested, and well-bounded |
 
-## 20. Quy trình ra quyết định trước khi trích xuất hàm
+## 20. Decision Process Before Extracting a Function
 
-Một quy trình ngắn mà người lập trình có thể áp dụng khi gặp mã lặp:
+A short workflow when spotting duplicate code:
 
-### Bước 1 — Xác định mục tiêu hiện tại
+### Step 1 — Identify Current Need
 
-Người dùng đang cần **một hành vi cụ thể** hay hệ thống đã có **nhiều biến thể phải hỗ trợ**? Đừng bắt đầu từ tên mô hình thiết kế muốn dùng.
+Does the product currently need **one concrete behavior**, or are there already **multiple proven variants**? Do not start from a design pattern's name.
 
-### Bước 2 — Ghi hợp đồng của các đoạn hiện có
+### Step 2 — Write Contracts for Existing Blocks
 
-Với mỗi đoạn: đầu vào, kết quả, lỗi, tác động phụ, giới hạn và trường hợp rỗng. Nếu chúng khác nhau, chưa thể tự khẳng định đó là cùng một hàm.
+For each block: inputs, outputs, errors, side effects, bounds, and empty cases. If they differ, do not blindly assume they are the same function.
 
-### Bước 3 — Hỏi «có thay đổi cùng nhau không?»
+### Step 3 — Ask "Do They Change Together?"
 
-Nếu quy tắc đổi, liệu mọi nơi đang lặp có **phải đổi đồng thời**? Nếu không, có thể đây là sự giống nhau ngẫu nhiên.
+When rules evolve, must every duplicate **change simultaneously**? If not, similarity may be coincidental.
 
-### Bước 4 — Chọn mức trừu tượng nhỏ nhất
+### Step 4 — Pick the Smallest Abstraction
 
-Ưu tiên một helper nhỏ hoặc một hàm thuần có tên rõ hơn là tạo một hệ thống chiến lược hoặc gói plugin khi chưa cần.
+Prefer a small helper or cleanly named pure function over a strategy hierarchy or plugin system until real needs justify more.
 
-### Bước 5 — Viết test bảo vệ chính sách riêng
+### Step 5 — Write Tests Protecting Divergent Policies
 
-Test không chỉ kiểm tra phần chung, mà còn phải ghi lại **những chỗ cố tình khác nhau**.
+Tests must verify not only shared math, but also **intentional differences**.
 
-### Bước 6 — Refactor từng nơi gọi
+### Step 6 — Refactor One Call Site at a Time
 
-Giữ hành vi, chuyển dần, xác minh kết quả và tác động phụ. Nếu tên hàm hoặc tham số mới khó diễn đạt, đó có thể là tín hiệu mô hình trừu tượng chưa đúng.
+Preserve behavior, migrate incrementally, and verify outputs and side effects. If the new function name or parameters feel awkward, the abstraction model is likely off.
 
-### Bước 7 — Theo dõi thay đổi thật
+### Step 7 — Observe Real Change History
 
-Sau vài thay đổi nghiệp vụ, quan sát phần nào thường đi cùng nhau. Đó là bằng chứng tốt hơn dự đoán xa về kiến trúc.
+Over several product iterations, notice which code actually changes together. Empirical history beats long-range architectural guessing.
 
-### Sơ đồ quyết định
+### Decision Flowchart
 
 ```mermaid
 flowchart TD
-    A["Phát hiện hai đoạn mã giống nhau"] --> B{"Cùng ngữ nghĩa và hợp đồng?"}
-    B -- "Không" --> C["Giữ riêng, đặt tên rõ"]
-    B -- "Có" --> D{"Thay đổi theo cùng quy tắc?"}
-    D -- "Không/chưa rõ" --> E["Chưa vội gom; bổ sung test"]
-    D -- "Có" --> F{"Phần chung có ranh giới rõ?"}
-    F -- "Chưa" --> G["Làm rõ đầu vào, đầu ra và tác động phụ"]
+    A["Spot two similar code blocks"] --> B{"Same semantics and contract?"}
+    B -- "No" --> C["Keep separate, name clearly"]
+    B -- "Yes" --> D{"Change under the same rule?"}
+    D -- "No / unclear" --> E["Hold off merging; add tests"]
+    D -- "Yes" --> F{"Does shared part have clear boundary?"}
+    F -- "Not yet" --> G["Clarify inputs, outputs, and side effects"]
     G --> F
-    F -- "Có" --> H["Trích xuất hàm nhỏ"]
-    H --> I["Kiểm thử phần chung + chính sách riêng"]
-    I --> J{"Nhiều mô-đun thực sự cần dùng?"}
-    J -- "Không" --> K["Giữ helper gần nơi dùng"]
-    J -- "Có" --> L["Tạo API/mô-đun ổn định"]
+    F -- "Yes" --> H["Extract small function"]
+    H --> I["Test shared core + separate policies"]
+    I --> J{"Do multiple modules genuinely need it?"}
+    J -- "No" --> K["Keep helper close to callers"]
+    J -- "Yes" --> L["Create stable API/module"]
 ```
 
-Sơ đồ không thay cho phán đoán kỹ thuật. Trong những trường hợp yêu cầu **duy nhất, an toàn và tuân thủ** giữa nhiều hệ thống, việc tập trung quy tắc ở đúng tầng chịu trách nhiệm có thể cần được thực hiện ngay dù mới có ít nơi dùng.
+Flowcharts do not replace engineering judgment. Where **uniqueness, safety, or compliance** must hold across systems, centralizing a rule at the authoritative layer may be warranted immediately even with few callers.
 
-## 21. Bài tập tự luyện có đáp án gợi ý
+## 21. Self-Practice Exercises with Suggested Answers
 
-### Bài 1 — Trùng mã hay trùng chính sách?
+### Exercise 1 — Code Duplication vs. Policy Duplication
 
-Hai hàm cùng kiểm tra `diem >= 50`: một để qua môn, một để nhận học bổng. Hiện tại chúng giống nhau. Có nên thay cả hai bằng hàm chung `dat_nguong_50` không?
+Two functions both check `diem >= 50`: one to pass a course, one for a scholarship. Today they match. Should both be replaced immediately by `dat_nguong_50`?
 
-**Đáp án:** không vội. Chúng có thể là **hai chính sách độc lập**. Nếu một ngưỡng đổi, không nên tác động tới ngưỡng kia; giữ tên theo nghiệp vụ và kiểm thử riêng.
+**Answer:** Hold off. They may be **two independent policies**. If one threshold changes, the other must not shift silently; keep domain-specific names and test separately.
 
-### Bài 2 — Tập trung một quy tắc thật sự chung
+### Exercise 2 — Centralizing a Truly Shared Rule
 
-Ba API cùng cần chuẩn hóa mã khóa học bằng cách `strip()` rồi `casefold()`. Nếu mỗi API viết lại, có nguy cơ gì? Đặt ranh giới hàm như thế nào?
+Three APIs normalize course codes with `strip()` then `casefold()`. What risks arise if each writes its own? Where should the boundary sit?
 
-**Gợi ý:** có nguy cơ một API không chuẩn hóa hoặc không kiểm tra rỗng. Tạo hàm `chuan_hoa_ma_khoa_hoc(ma: str) -> str` có validation; tất cả nơi có **cùng hợp đồng mã** dùng chung và kiểm thử trường hợp hoa/thường, khoảng trắng, rỗng.
+**Hint:** Risk that one API skips normalization or empty checks. Create `chuan_hoa_ma_khoa_hoc(ma: str) -> str` with validation; every caller sharing the **same code contract** calls it, tested for case, whitespace, and empty strings.
 
-### Bài 3 — Tách toán học và chính sách
+### Exercise 3 — Separating Math from Policy
 
-Màn hình học viên trả `None` khi không có bài bắt buộc; báo cáo quản trị trả `0.0`. Cả hai đều chia số bài hoàn thành cho tổng khi tổng dương. Nên chia sẻ phần nào?
+Student screen returns `None` when no mandatory lessons exist; admin report returns `0.0`. Both divide completed by total when positive. Which part should be shared?
 
-**Đáp án:** chia sẻ hàm tính tỷ lệ trên **tập không rỗng**; giữ hai nhánh xử lý mẫu số rỗng ở các nơi gọi riêng. Không ép hai chính sách thành một mặc định.
+**Answer:** Share the ratio calculation on a **non-empty set**; keep the two empty-denominator policies in their respective callers. Do not force one default onto both.
 
-### Bài 4 — Số tổ hợp cờ
+### Exercise 4 — Combinatorial Flag Explosion
 
-Một hàm có 6 cờ Boolean độc lập. Có bao nhiêu tổ hợp lý thuyết? Điều đó có bắt buộc mỗi tổ hợp đều phải có một test riêng không?
+A function has 6 independent Boolean flags. How many theoretical combinations exist? Must every combination have its own test?
 
-**Đáp án:** có `2^6=64` tổ hợp. Không nhất thiết mọi tổ hợp đều hợp lệ hoặc cần một test riêng, nhưng nhiều cờ làm tăng công việc hiểu và kiểm thử sự tương tác; nên xem có đang trộn nhiều trách nhiệm không.
+**Answer:** `2^6=64` combinations. Not all are necessarily valid or require individual tests, yet many flags inflate comprehension and interaction-testing cost; check whether unrelated responsibilities were mixed.
 
-### Bài 5 — Wrapper có ích không?
+### Exercise 5 — Is This Wrapper Useful?
 
-Một nhóm viết:
+A team writes:
 
 ```python
 def my_sort(items, key):
     return sorted(items, key=key)
 ```
 
-Hàm này có giúp ích hơn gọi trực tiếp `sorted` không?
+Does this help over calling `sorted` directly?
 
-**Gợi ý:** nếu wrapper chỉ chuyển nguyên tham số mà không có hợp đồng, validation hay chính sách chung nào, nó **có thể không đem lại lợi ích**. Nếu nó cố định tiêu chí phá hòa hoặc điều kiện bảo mật bắt buộc, khi ấy mới có lý do rõ hơn.
+**Hint:** If the wrapper forwards arguments verbatim with no added contract, validation, or shared rule, it **likely adds no value**. Only if it enforces standard tie-breakers or domain safety checks does it earn its keep.
 
-### Bài 6 — Chọn mức tái sử dụng
+### Exercise 6 — Choosing Reuse Level
 
-Một ứng dụng có một endpoint trả JSON và không có kế hoạch hỗ trợ định dạng khác. Nên lập tức xây `AbstractFormatter` cùng bốn lớp con dự phòng không?
+An app has one JSON endpoint and zero plans for other formats. Should it immediately build `AbstractFormatter` and four speculative subclasses?
 
-**Đáp án:** thường không. Một hàm định dạng đơn giản và test phù hợp với nhu cầu hiện tại; chỉ nâng cấp khi có biến thể thật.
+**Answer:** Usually no. A simple formatting function with tests fits current needs; evolve only when real variants arrive.
 
-### Bài 7 — Phân tích độ phụ thuộc
+### Exercise 7 — Dependency Analysis
 
-Hàm tính tiến độ đang nhận `request`, `db_connection` và `ui_theme`, tự truy vấn rồi trả HTML. Tại sao khó tái sử dụng?
+A progress function takes `request`, `db_connection`, and `ui_theme`, queries DB, and returns HTML. Why is it hard to reuse?
 
-**Đáp án:** nó trộn I/O, nghiệp vụ và hiển thị. Muốn dùng công thức trong batch phải tạo những phụ thuộc không liên quan. Có thể tách tính tiến độ thuần, truy cập dữ liệu và trình bày.
+**Answer:** It mixes I/O, domain math, and presentation. Reusing the formula in a batch job forces mocking unrelated web/UI dependencies. Separate pure progress math, data access, and presentation.
 
-### Bài 8 — N+1 query ẩn trong helper
+### Exercise 8 — N+1 Queries Hidden in a Helper
 
-Một màn hình duyệt 200 bản ghi đăng ký và với mỗi bản ghi gọi một helper truy vấn tên khóa học. Tối đa bao nhiêu lời gọi helper xuất hiện? Việc tách helper có tự làm hết vấn đề không?
+A screen loops through 200 enrollments and calls a helper querying course title per row. At most how many helper calls run? Does extracting the helper eliminate the bottleneck?
 
-**Đáp án:** 200 lời gọi helper; nếu mỗi lời gọi tạo một truy vấn, có thể phát sinh 200 truy vấn. Tách hàm **không giải quyết** chi phí I/O; nên cân nhắc lấy dữ liệu theo lô hoặc thiết kế truy vấn phù hợp.
+**Answer:** 200 calls; if each executes a DB query, 200 queries run. Extracting a helper **does not solve** I/O round-trip cost; consider batch loading or suitable query design.
 
-### Bài 9 — Tính duy nhất dưới cạnh tranh
+### Exercise 9 — Uniqueness Under Contention
 
-Hai yêu cầu cùng đăng ký học viên 101 vào khóa 7. Vì sao một tập `seen` trong mỗi tiến trình không đủ bảo đảm chỉ có một bản ghi?
+Two requests concurrently enroll learner 101 into course 7. Why is an in-memory `seen` set per process insufficient to ensure one record?
 
-**Đáp án:** hai tiến trình có trạng thái riêng và thao tác kiểm tra–ghi có thể chạy song song. Cần ràng buộc duy nhất phù hợp ở CSDL, và ứng dụng xử lý xung đột.
+**Answer:** Separate processes hold separate memory, and check-then-write races concurrently. Enforce appropriate uniqueness constraints in the DB and handle conflicts in the app.
 
-### Bài 10 — Refactor có làm đổi hợp đồng?
+### Exercise 10 — Does Refactoring Change the Contract?
 
-Một hàm hiện trả `None` khi không có dữ liệu; sau refactor trả `0.0`. Chỉ vì hai cách đều «không có tiến độ», có thể coi đây là refactor thuần không?
+A function currently returns `None` on missing data; after refactoring it returns `0.0`. Since both signify "no progress," is this a pure refactor?
 
-**Đáp án:** không. Ý nghĩa trả về và kiểu có thể ảnh hưởng nơi gọi. Đây là **thay đổi hành vi** cần được quyết định rõ và kiểm thử, không chỉ là thay cấu trúc.
+**Answer:** No. Changing return value semantics and type can break callers. This is a **behavior change** needing explicit sign-off and tests, not a pure structural refactor.
 
-### Bài 11 — Một quy tắc nhưng hai nhóm khác nhau
+### Exercise 11 — Same Rule, Different Teams
 
-Đội A quản lý mã khóa học, đội B quản lý mã đơn hàng; hai mã hiện dùng cùng hàm `strip().casefold()`. Nên tạo một hàm `normalize_anything` dùng cho tất cả?
+Team A owns course codes and Team B owns order IDs; both currently run `strip().casefold()`. Should they create one `normalize_anything` for everything?
 
-**Gợi ý:** chỉ làm vậy nếu có **hợp đồng chuẩn hóa thật sự chung** ở cấp hạ tầng. Nếu mã đơn hàng có chữ hoa/thường mang ý nghĩa, dùng chung sẽ gây sai. Các hàm miền riêng có thể gọi một hàm kỹ thuật nhỏ **nếu** quy tắc trùng thật, nhưng không nên che khác biệt nghiệp vụ.
+**Hint:** Only if there is a **genuinely shared low-level normalization contract**. If order IDs later become case-sensitive, sharing breaks them. Domain functions may call a tiny technical helper **when** rules truly match, without hiding domain differences.
 
-### Bài 12 — Chọn interface hay callback
+### Exercise 12 — Interface vs. Callback
 
-Một hàm cần lấy trạng thái khóa học từ CSDL, và bạn muốn thay bằng dữ liệu giả trong test. Hiện tại chỉ có một thao tác cần thay: `fetch_status(id)`. Có nhất thiết xây cả DI container không?
+A function reads course status from a DB, and you want to fake it in tests. Currently only one operation needs swapping: `fetch_status(id)`. Do you need a full DI container?
 
-**Đáp án:** không. Có thể truyền một hàm `Callable[[int], str | None]` vào logic. Khi hệ thống có nhiều phụ thuộc và yêu cầu vòng đời phức tạp hơn, mới cân nhắc cơ chế DI quy mô lớn.
+**Answer:** No. Pass a `Callable[[int], str | None]` function parameter. Consider larger DI structures only once multiple collaborators and complex lifecycles appear.
 
-### Bài 13 — Kiểm thử chính sách riêng
+### Exercise 13 — Testing Divergent Policies
 
-Viết hai test cho chính sách «học viên chưa có bài bắt buộc → `None`» và «báo cáo không có bài được chọn → `0.0`». Điều gì xảy ra nếu một người gom hai hàm và thay cả hai bằng `0.0`?
+Write two tests for "student with no mandatory lessons → `None`" and "report with no selected lessons → `0.0`." What happens if someone merges both functions and returns `0.0` everywhere?
 
-**Gợi ý:** test màn hình học viên sẽ thất bại, cho biết khác biệt ban đầu là **chủ ý** chứ không phải trùng lặp cần xóa.
+**Hint:** The student-screen test fails, immediately signaling that the original difference was **intentional** rather than redundant duplication.
 
-### Bài 14 — Chọn vị trí helper
+### Exercise 14 — Where Should Helpers Live?
 
-Một helper được dùng ở hai hàm **trong cùng một mô-đun** và chưa có nơi nào khác cần gọi. Có nhất thiết tạo gói công khai mới?
+A helper is used by two functions **inside the same module** and nowhere else. Must you create a new public package for it?
 
-**Đáp án:** không. Có thể giữ helper nội bộ gần nơi dùng, với tên và kiểm thử rõ. Khi nhiều mô-đun thật sự chia sẻ hợp đồng ổn định, mới cân nhắc đưa ra API dùng chung.
+**Answer:** No. Keep it as an internal helper near its callers with a clear name and tests. Only promote to a shared public API when multiple modules genuinely share a stable contract.
 
-## 22. Bảng kiểm trước khi «tổng quát hóa»
+## 22. Checklist Before "Generalizing"
 
-1. **Vấn đề:** nhu cầu hiện tại là gì, có ví dụ người dùng thật hay chỉ là khả năng tưởng tượng?
-2. **Ngữ nghĩa:** hai đoạn mã có cùng quy tắc hay chỉ giống cú pháp?
-3. **Lý do thay đổi:** khi một quy tắc đổi, các nơi còn lại có bắt buộc đổi cùng không?
-4. **Trường hợp biên:** rỗng, thiếu dữ liệu, không tìm thấy, lỗi và đầu vào sai có cùng cách xử lý không?
-5. **Hợp đồng:** đầu vào, đầu ra, tác động phụ, ngoại lệ và độ phức tạp của phần dùng chung đã rõ chưa?
-6. **Tên:** tên helper có thể mô tả trách nhiệm mà không dùng `any`, `generic` hoặc `universal` không?
-7. **Độ đơn giản:** liệu một helper nhỏ hoặc việc giữ riêng hai đoạn ngắn dễ hiểu hơn không?
-8. **Cấu hình:** có đang thêm nhiều cờ và những tổ hợp khó kiểm soát không?
-9. **Mô-đun:** phần chung thuộc về miền nào, có tạo import vòng hoặc buộc phụ thuộc không liên quan không?
-10. **Dữ liệu:** quy tắc toàn vẹn có cần nằm ở nguồn sự thật, thay vì chỉ trong code dùng chung không?
-11. **Hiệu năng:** trừu tượng mới có che I/O, tạo N+1 query, sao chép dữ liệu hoặc đổi Big-O không?
-12. **Kiểm thử:** phần chung và những chính sách cố tình khác nhau đã được kiểm thử chưa?
-13. **Chi phí thay đổi:** việc sửa một trường hợp có còn vô tình làm vỡ các trường hợp khác không?
-14. **Bằng chứng:** đã có nhiều cách sử dụng thật và có quan sát được mẫu thay đổi ổn định chưa?
-15. **Tương thích:** có cần hỗ trợ nơi gọi hiện tại hay dữ liệu cũ; đã tách refactor với đổi nghiệp vụ chưa?
+1. **Problem:** what is the actual current need—proven real callers or imaginary scenarios?
+2. **Semantics:** do the blocks share the same rule or merely syntax?
+3. **Reason to change:** when one rule changes, must the other places always change together?
+4. **Edge cases:** do empty, missing, not-found, error, and invalid inputs match?
+5. **Contract:** are inputs, outputs, side effects, exceptions, and complexity clear for the shared part?
+6. **Naming:** can the helper name state its responsibility without `any`, `generic`, or `universal`?
+7. **Simplicity:** would a tiny helper or keeping two short blocks separate be clearer?
+8. **Configuration:** are we piling on flags and hard-to-verify combinations?
+9. **Modules:** which domain owns the shared piece, and does sharing introduce circular or cross-domain coupling?
+10. **Data:** must integrity rules live at the source of truth rather than just in shared code?
+11. **Performance:** does the new abstraction hide I/O, create N+1 queries, copy extra data, or alter Big-O?
+12. **Testing:** are both the shared core and intentionally differing policies tested?
+13. **Cost of change:** can editing one case still break unrelated cases?
+14. **Evidence:** have enough real uses emerged to reveal stable variation patterns?
+15. **Compatibility:** must existing callers or legacy data keep working; are refactors separated from policy changes?
 
-**Ghi nhớ:** **tái sử dụng tốt** nghĩa là đặt **quy tắc chung thật sự** ở một nơi có hợp đồng rõ ràng; **trừu tượng hóa quá sớm** nghĩa là xây thêm cơ chế, tham số và phụ thuộc trước khi biết điều gì thực sự cần thay đổi cùng nhau. DRY hướng tới tránh lặp **tri thức**, không phải xóa mọi dòng mã giống nhau. Khi chưa chắc chắn, hãy giữ giải pháp **đơn giản, đặt tên rõ, kiểm thử được và dễ thay đổi**, rồi trích xuất hạt nhân chung dựa trên bằng chứng từ các trường hợp sử dụng thật. Một hàm hay mô-đun tốt giúp các phần của hệ thống cộng tác mà không làm những chính sách độc lập vô tình phụ thuộc lẫn nhau.
+**Remember:** **good reuse** puts **genuinely shared rules** in one place with a clear contract; **premature abstraction** adds machinery, parameters, and coupling before knowing what truly evolves together. DRY avoids duplicating **knowledge**, not identical lines of code. When unsure, keep solutions **simple, clearly named, testable, and easy to change**, extracting shared cores based on evidence from real use cases. Well-designed functions and modules help parts of a system collaborate without coupling independent policies together.

@@ -1,151 +1,151 @@
-# Kiểm chứng hệ thống hướng sự kiện với kết quả nhất quán sau một khoảng thời gian
+# Verifying Event-Driven Systems with Eventual Consistency
 
-**Chương:** Kiến trúc đặc thù  
-**Phạm vi module:** `VALIDATION_TESTING_STRATEGY`
+**Chapter:** Specialized Architecture  
+**Module scope:** `VALIDATION_TESTING_STRATEGY`
 
-Trong hệ thống hướng sự kiện, một thao tác có thể được tiếp nhận thành công trước khi mọi thành phần liên quan hoàn tất xử lý. Dịch vụ đơn hàng phát sự kiện `OrderCreated`, consumer cập nhật kho, dịch vụ thanh toán ghi nhận giao dịch và projection phục vụ truy vấn được cập nhật sau đó. Trong khoảng chuyển tiếp, các thành phần có thể quan sát những trạng thái khác nhau. Sau khi các sự kiện được xử lý và truyền đi, hệ thống cần hội tụ về trạng thái nhất quán theo các quy tắc đã thiết kế.
+In an event-driven system, an operation may be accepted successfully before all involved components finish processing. The order service emits an `OrderCreated` event, a consumer updates inventory, the payment service records the transaction, and query projections update afterward. During the transition window, components may observe different states. Once events are processed and propagated, the system must converge toward a consistent state according to its designed rules.
 
-Kiểm chứng tính nhất quán sau một khoảng thời gian (eventual consistency) là xác minh rằng hệ thống duy trì các bất biến cần thiết trong suốt quá trình xử lý bất đồng bộ và cuối cùng đạt trạng thái mong đợi trong giới hạn thời gian phù hợp. Test phải xem xét cả việc sự kiện được phát, giao nhận, xử lý, thử lại, chống trùng, cập nhật dữ liệu và phản ánh trên các read model. Chỉ kiểm tra phản hồi HTTP ban đầu hoặc chờ một khoảng thời gian cố định rồi đọc dữ liệu thường không đủ để chứng minh hành vi đúng.
+Verifying eventual consistency means confirming that the system preserves required invariants throughout asynchronous processing and ultimately reaches the expected state within an appropriate time bound. Tests must examine event emission, delivery, processing, retries, deduplication, data updates, and reflection across read models. Merely checking an initial HTTP response or waiting a fixed duration before reading data is usually insufficient to prove correct behavior.
 
-Bài học này trình bày mô hình nhất quán trong hệ thống hướng sự kiện, cách xác định bất biến và điều kiện hội tụ, thiết kế test bất đồng bộ có thời hạn, kiểm tra thứ tự và sự kiện trùng, xác minh outbox/inbox và projection, xử lý lỗi và dead-letter, cũng như xây dựng môi trường kiểm thử có thể quan sát và tái lập.
+This lesson covers consistency models in event-driven systems, identifying invariants and convergence conditions, designing time-bounded asynchronous tests, verifying ordering and duplicate events, testing outbox/inbox patterns and projections, handling failures and dead-letter queues, and building observable, reproducible test environments.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích eventual consistency và phân biệt nó với các mức nhất quán khác.
-- Xác định bất biến an toàn, điều kiện tiến triển và trạng thái cuối cần đạt.
-- Thiết kế test kiểm tra hội tụ mà không phụ thuộc vào thời gian chờ tùy tiện.
-- Kiểm chứng giao nhận ít nhất một lần, sự kiện trùng, thứ tự và xử lý idempotent.
-- Kiểm tra outbox, inbox, retry, dead-letter và phục hồi consumer.
-- Xác minh projection, read model và các luồng CQRS sau khi xử lý sự kiện.
-- Kiểm tra tính nhất quán trong điều kiện tải, lỗi mạng và nhiều consumer.
-- Thu thập bằng chứng, đo độ trễ hội tụ và phân loại lỗi đáng tin cậy.
+- Explain eventual consistency and distinguish it from other consistency models.
+- Identify safety invariants, liveness conditions, and expected final states.
+- Design convergence tests without relying on arbitrary wait times.
+- Verify at-least-once delivery, duplicate events, ordering, and idempotent processing.
+- Test outbox, inbox, retries, dead-letter handling, and consumer recovery.
+- Verify projections, read models, and CQRS flows after event processing.
+- Verify consistency under load, network faults, and multiple consumers.
+- Collect evidence, measure convergence lag, and classify failures reliably.
 
-## 1. Hệ thống hướng sự kiện và eventual consistency
+## 1. Event-driven systems and eventual consistency
 
-Hệ thống hướng sự kiện (event-driven system) sử dụng sự kiện để thông báo rằng một điều đã xảy ra. Producer phát sự kiện; broker hoặc nền tảng truyền thông điệp; consumer nhận và xử lý để cập nhật trạng thái, kích hoạt hành động hoặc tạo sự kiện tiếp theo.
+An event-driven system uses events to notify components that something has occurred. Producers emit events; a broker or messaging platform transports them; consumers receive and process them to update state, trigger actions, or emit subsequent events.
 
-Ví dụ một hành trình đặt hàng:
+Example order placement journey:
 
-1. Order Service ghi nhận đơn hàng và phát `OrderCreated`.
-2. Inventory Service nhận sự kiện và giữ hàng.
-3. Payment Service xử lý yêu cầu thanh toán và phát `PaymentAuthorized` hoặc `PaymentFailed`.
-4. Order Service nhận kết quả và cập nhật trạng thái đơn hàng.
-5. Search/Reporting Projection nhận các sự kiện và cập nhật dữ liệu phục vụ truy vấn.
+1. Order Service records the order and emits `OrderCreated`.
+2. Inventory Service receives the event and reserves stock.
+3. Payment Service processes the payment request and emits `PaymentAuthorized` or `PaymentFailed`.
+4. Order Service receives the result and updates order status.
+5. Search/Reporting Projection consumes the events and updates query-serving data.
 
-Các bước không nhất thiết xảy ra đồng thời. Producer có thể trả về sau khi lưu đơn hàng và sự kiện vào outbox, trong khi consumer vẫn đang xử lý. Một truy vấn ngay sau đó có thể thấy đơn hàng nhưng chưa thấy trạng thái kho hoặc thanh toán mới.
+Steps do not necessarily execute simultaneously. The producer may return right after saving the order and event to an outbox while consumers are still processing. An immediate query may see the order without yet seeing updated inventory or payment states.
 
-### 1.1. Eventual consistency là gì?
+### 1.1. What is eventual consistency?
 
-Eventual consistency là đặc tính trong đó các bản sao hoặc thành phần dữ liệu phân tán có thể tạm thời khác nhau, nhưng nếu không có cập nhật mới và quá trình truyền/xử lý tiếp tục thành công, chúng sẽ hội tụ về trạng thái nhất quán theo mô hình đã định.
+Eventual consistency is the property where distributed data replicas or components may temporarily diverge, yet if no new updates occur and propagation/processing continues successfully, they converge to a consistent state per the defined model.
 
-Khái niệm “cuối cùng” không có nghĩa hệ thống được phép hội tụ vô hạn mà không có giới hạn vận hành. Sản phẩm thường cần một mục tiêu thời gian hoặc SLO cho các luồng quan trọng, ví dụ projection cập nhật trong percentile 95 dưới một số giây ở tải bình thường. Test nên xác minh cả tính đúng đắn và giới hạn thời gian đã cam kết.
+“Eventually” does not mean the system is allowed to converge indefinitely without operational bounds. Products typically need a target duration or SLO for critical flows—for example, projections updating within a certain number of seconds at the 95th percentile under normal load. Tests should verify both correctness and committed time limits.
 
-### 1.2. Vì sao có trạng thái tạm thời khác nhau?
+### 1.2. Why do transient state differences occur?
 
-Các nguyên nhân phổ biến:
+Common causes include:
 
-- Producer và consumer hoạt động độc lập.
-- Broker lưu thông điệp trước khi consumer xử lý.
-- Consumer xử lý theo batch hoặc có độ trễ.
-- Retry làm một thông điệp được xử lý muộn hơn.
-- Partition và nhiều worker tạo ra thứ tự xử lý khác nhau.
-- Read model được cập nhật bất đồng bộ.
-- Mạng, database hoặc dịch vụ phụ thuộc tạm thời không sẵn sàng.
-- Consumer bị dừng, khởi động lại hoặc chuyển partition.
+- Producers and consumers operating independently.
+- Brokers buffering messages before consumer processing.
+- Consumers processing in batches or experiencing latency.
+- Retries causing a message to be processed later.
+- Partitions and multiple workers yielding different processing orders.
+- Read models updating asynchronously.
+- Temporary unavailability of networks, databases, or dependent services.
+- Consumers stopping, restarting, or rebalancing partitions.
 
-Những khác biệt tạm thời có thể được chấp nhận nếu chúng nằm trong hợp đồng nhất quán. Những trạng thái vi phạm bất biến, như thu tiền hai lần hoặc giữ hàng vượt số lượng tồn, không được biện minh bằng eventual consistency.
+Transient differences are acceptable if they stay within the consistency contract. States violating invariants—such as charging twice or reserving more stock than available—cannot be justified by eventual consistency.
 
-### 1.3. Phân biệt với các mô hình nhất quán khác
+### 1.3. Distinguishing from other consistency models
 
-| Mô hình/đặc tính | Kỳ vọng | Câu hỏi kiểm thử |
+| Model/property | Expectation | Testing question |
 |---|---|---|
-| Strong consistency | Sau khi thao tác hoàn tất theo hợp đồng, các lần đọc liên quan thấy giá trị mới nhất | Đọc ngay sau ghi có phản ánh kết quả đã xác nhận không? |
-| Read-your-writes | Một người dùng hoặc phiên đọc được thay đổi do chính mình vừa ghi | Người tạo đơn có thấy đơn vừa tạo trong truy vấn tiếp theo không? |
-| Monotonic reads | Một client không nhìn thấy phiên bản cũ hơn sau khi đã thấy phiên bản mới hơn | Trạng thái đã thấy là `PAID` có bị quay lại `PENDING` trong cùng luồng đọc không? |
-| Causal consistency | Các thao tác có quan hệ nhân quả được quan sát theo thứ tự phù hợp | Kết quả thanh toán có được nhìn thấy sau sự kiện tạo đơn làm tiền đề không? |
-| Eventual consistency | Các bản sao có thể tạm lệch nhưng sẽ hội tụ khi xử lý hoàn tất | Các read model có đạt trạng thái mong đợi trong giới hạn không? |
+| Strong consistency | After an operation completes per contract, relevant reads observe the latest value | Does a read immediately after write reflect the confirmed result? |
+| Read-your-writes | A user or session sees changes they just wrote | Does the order creator see the newly created order on the next query? |
+| Monotonic reads | A client never observes an older version after observing a newer one | Can a state already seen as `PAID` revert to `PENDING` in the same read stream? |
+| Causal consistency | Causally related operations are observed in appropriate order | Is the payment result visible only after the prerequisite order-creation event? |
+| Eventual consistency | Replicas may temporarily diverge but converge once processing completes | Do read models reach the expected state within bounds? |
 
-Một hệ thống có thể cung cấp các bảo đảm khác nhau ở các ranh giới khác nhau. Ví dụ, ghi vào cơ sở dữ liệu chính có thể nhất quán mạnh, trong khi projection tìm kiếm được cập nhật eventual. Test cần xác định chính xác hợp đồng của từng API hoặc luồng dữ liệu.
+A single system can offer different guarantees across different boundaries. For instance, writes to a primary database may be strongly consistent while search projections update eventually. Tests must pinpoint the exact contract of each API or data flow.
 
-## 2. Xác định điều gì phải nhất quán
+## 2. Defining what must be consistent
 
-Trước khi viết test, cần xác định trạng thái nào có thể tạm thời khác nhau và trạng thái nào luôn phải đúng. Nếu không định nghĩa rõ, test dễ hoặc quá chặt (đòi hỏi mọi thành phần cập nhật tức thì) hoặc quá lỏng (chấp nhận mọi sai lệch miễn là chờ đủ lâu).
+Before writing tests, clarify which states may temporarily differ and which must always hold true. Without clear definitions, tests easily become either overly strict (demanding instant updates everywhere) or overly loose (accepting any discrepancy as long as they wait long enough).
 
-### 2.1. Xác định bất biến (invariants)
+### 2.1. Defining invariants
 
-Bất biến là điều kiện phải luôn đúng trong mọi trạng thái được hệ thống cho phép. Ví dụ:
+Invariants are conditions that must always hold in every permitted system state. Examples:
 
-- Một giao dịch thanh toán không được ghi nhận thành công nhiều hơn một lần cho cùng một yêu cầu idempotent.
-- Số lượng hàng đã giữ không được vượt quá số lượng có thể bán theo chính sách tồn kho.
-- Một đơn hàng không thể chuyển từ trạng thái cuối `CANCELLED` trở lại `PAID` nếu không có quy trình nghiệp vụ mới được phép.
-- Mỗi sự kiện thuộc một aggregate có định danh và phiên bản hợp lệ.
-- Tổng tiền thanh toán phải khớp với số tiền của đơn hàng theo quy tắc đã xác nhận.
-- Một message đã được xác nhận xử lý không được làm mất tác dụng nghiệp vụ.
+- A payment transaction must not be recorded as succeeded more than once for the same idempotent request.
+- Reserved quantity must not exceed sellable stock under the inventory policy.
+- An order cannot transition from terminal state `CANCELLED` back to `PAID` unless an authorized new business process allows it.
+- Each event belongs to an aggregate with a valid identifier and version.
+- Total paid amount must match the order total per confirmed rules.
+- An acknowledged message must not lose its business effect.
 
-Bất biến cần được diễn đạt bằng dữ liệu có thể quan sát, không chỉ bằng câu “hệ thống phải đúng”.
+Invariants must be expressed in observable data, not merely statements like “the system must be correct.”
 
-### 2.2. Phân biệt safety và liveness
+### 2.2. Distinguishing safety and liveness
 
-- **Safety:** điều xấu không được xảy ra. Ví dụ không thu tiền hai lần, không phát hành hàng trước khi thanh toán hợp lệ, không làm mất sự kiện đã xác nhận lưu bền vững.
-- **Liveness:** điều tốt cuối cùng phải xảy ra. Ví dụ đơn hàng hợp lệ cuối cùng chuyển sang trạng thái đã xác nhận, projection cuối cùng phản ánh sự kiện mới hoặc message lỗi tạm thời cuối cùng được xử lý sau retry.
+- **Safety:** bad things must never happen. For example, never charging twice, never releasing goods without valid payment, never losing durably confirmed events.
+- **Liveness:** good things must eventually happen. For example, a valid order eventually transitions to confirmed, projections eventually reflect new events, or transiently failed messages eventually process after retry.
 
-Eventual consistency chủ yếu liên quan đến tiến triển và hội tụ, nhưng không được đánh đổi safety. Một test tốt kiểm tra cả bất biến trong suốt quá trình và trạng thái cuối.
+Eventual consistency primarily concerns progress and convergence, but never at the expense of safety. Good tests verify both invariants throughout execution and final states.
 
-### 2.3. Định nghĩa trạng thái cuối mong đợi
+### 2.3. Defining expected final states
 
-Với mỗi luồng, xác định:
+For each flow, specify:
 
-- Aggregate hoặc entity chính.
-- Sự kiện đầu vào và các sự kiện tiếp theo.
-- Trạng thái hợp lệ cuối cùng.
-- Read model hoặc hệ thống phụ cần hội tụ.
-- Quan hệ dữ liệu cần giữ.
-- Những trạng thái trung gian được phép.
-- Trạng thái không bao giờ được phép.
+- Primary aggregate or entity.
+- Input events and subsequent events.
+- Valid final state.
+- Read models or downstream systems that must converge.
+- Data relationships to preserve.
+- Permitted intermediate states.
+- States that are never allowed.
 
-Ví dụ, sau `OrderCreated` và `PaymentAuthorized`, Order Service có thể chuyển đơn sang `CONFIRMED`, Inventory Service giữ hàng và Order Projection hiển thị trạng thái xác nhận. Trong thời gian chờ, projection có thể vẫn là `PENDING`; nhưng không được hiển thị `CANCELLED` nếu không có sự kiện hủy hợp lệ.
+For example, after `OrderCreated` and `PaymentAuthorized`, Order Service may move the order to `CONFIRMED`, Inventory Service reserves stock, and Order Projection shows confirmed status. While waiting, the projection may still display `PENDING`, but must never display `CANCELLED` without a valid cancellation event.
 
-### 2.4. Xác định ranh giới nhất quán
+### 2.4. Identifying consistency boundaries
 
-Không nên giả định mọi dữ liệu đều hội tụ cùng lúc. Hãy xác định ranh giới:
+Do not assume all data converges simultaneously. Map the boundaries:
 
-- Trong một aggregate hoặc một database transaction.
-- Giữa producer và broker.
-- Giữa broker và consumer.
-- Giữa service ghi (write model) và projection đọc (read model).
-- Giữa các service nghiệp vụ.
-- Giữa hệ thống nội bộ và nhà cung cấp bên ngoài.
+- Within a single aggregate or database transaction.
+- Between producer and broker.
+- Between broker and consumer.
+- Between write service (write model) and read projection (read model).
+- Across business services.
+- Between internal systems and external providers.
 
-Mỗi ranh giới có thể có cơ chế đảm bảo và thời hạn khác nhau. Test cần quan sát đúng điểm cần xác minh.
+Each boundary may carry distinct guarantees and time limits. Tests need to observe the exact point requiring verification.
 
-## 3. Thiết kế điều kiện hội tụ và giới hạn thời gian
+## 3. Designing convergence conditions and time bounds
 
-Một test eventual consistency cần biết thế nào là hội tụ và phải đợi tối đa bao lâu. Chờ vô hạn làm test treo; chờ một khoảng cố định rồi đọc một lần tạo flaky test.
+An eventual consistency test needs to know what constitutes convergence and the maximum wait duration. Waiting indefinitely hangs tests; sleeping a fixed duration then reading once creates flaky tests.
 
-### 3.1. Định nghĩa predicate hội tụ
+### 3.1. Defining convergence predicates
 
-Predicate là điều kiện có thể đánh giá đúng/sai để xác định trạng thái mong đợi đã xuất hiện. Ví dụ:
+A predicate is a condition evaluable as true/false indicating the expected state has appeared. Examples:
 
-- Projection chứa đúng `orderId` và trạng thái `CONFIRMED`.
-- Số lượng bản ghi liên quan bằng một.
-- Tổng tiền đọc từ read model bằng giá trị mong đợi.
-- Consumer offset đã vượt qua vị trí của sự kiện cần kiểm tra.
-- Không còn message của test trong hàng đợi xử lý hoặc trạng thái pending tương ứng.
-- Tất cả service liên quan đều phản ánh cùng một version nghiệp vụ.
+- Projection contains the exact `orderId` and status `CONFIRMED`.
+- Count of related records equals one.
+- Total amount read from the read model equals the expected value.
+- Consumer offset has advanced past the tested event's position.
+- No pending test messages remain in the processing queue or corresponding pending state.
+- All involved services reflect the same business version.
 
-Không nên chỉ kiểm tra “có bản ghi”. Bản ghi có thể đã được tạo nhưng chưa có trường quan trọng, hoặc chứa phiên bản cũ.
+Do not check merely for “record exists.” A record may be created without key fields populated, or still hold an outdated version.
 
-### 3.2. Dùng thời hạn có căn cứ
+### 3.2. Using evidence-based deadlines
 
-Thời hạn kiểm tra cần dựa trên SLO, độ trễ quan sát được, kích thước dữ liệu, tải và loại môi trường. Có thể dùng một giới hạn tối đa cho test, ví dụ 5 giây trong môi trường tích hợp nhanh, nhưng con số phải phù hợp với hệ thống.
+Test deadlines should be grounded in SLOs, observed latency, data size, load, and environment type. A maximum test bound—such as 5 seconds in a fast integration environment—can be used, provided the number fits the system.
 
-Không nên chọn timeout quá sát mức trung bình. Hãy xem percentile cao, biến động và thời gian khởi động consumer. Với test hiệu năng, đo phân bố độ trễ riêng thay vì chỉ dùng một timeout đủ rộng để test pass.
+Do not pick a timeout too close to the average. Account for high percentiles, variance, and consumer warm-up time. For performance testing, measure latency distributions separately instead of relying on a wide timeout just to make tests pass.
 
-### 3.3. Polling đến khi điều kiện đúng
+### 3.3. Polling until the condition holds
 
-Thay vì ngủ một khoảng cố định, test nên kiểm tra điều kiện lặp lại với khoảng nghỉ hợp lý và deadline rõ ràng.
+Instead of sleeping a fixed interval, tests should repeatedly check the condition at reasonable intervals with an explicit deadline.
 
-Ví dụ Java với Awaitility:
+Java example using Awaitility:
 
 ```java
 await()
@@ -159,93 +159,93 @@ await()
     });
 ```
 
-Đoạn mã minh họa cách chờ predicate thay vì dùng `Thread.sleep`. Nếu dự án không dùng Awaitility, có thể xây dựng helper polling tương đương. Helper cần deadline, khoảng polling, xử lý lỗi truy vấn tạm thời và thông báo timeout có bằng chứng hữu ích.
+This snippet illustrates waiting on a predicate rather than `Thread.sleep`. If a project does not use Awaitility, build an equivalent polling helper. The helper needs a deadline, poll interval, handling of transient query errors, and timeout diagnostics with useful evidence.
 
-### 3.4. Không biến polling thành che giấu lỗi
+### 3.4. Do not let polling mask failures
 
-Polling chỉ nên chờ những trạng thái được phép đến muộn. Không nên bắt mọi exception rồi bỏ qua cho đến hết timeout. Nếu truy vấn trả lỗi xác thực, schema sai hoặc dữ liệu không hợp lệ, test nên thất bại ngay. Chỉ retry lỗi tạm thời đã được xác định.
+Polling should wait only for states legitimately allowed to arrive late. Do not catch and ignore every exception until timeout expires. If a query returns an authentication error, invalid schema, or malformed data, the test should fail immediately. Retry only well-defined transient errors.
 
-Khi hết hạn, thông báo cần có:
+Upon expiration, failure messages should include:
 
-- ID của entity hoặc correlation ID.
-- Trạng thái thực tế cuối cùng.
-- Predicate chưa thỏa mãn.
-- Thời gian đã chờ và số lần polling.
-- Sự kiện/offset/consumer liên quan nếu có.
-- Log hoặc trace để tiếp tục điều tra.
+- Entity ID or correlation ID.
+- Last observed actual state.
+- Unsatisfied predicate.
+- Elapsed wait time and poll count.
+- Related events/offsets/consumers, if available.
+- Logs or traces for further investigation.
 
-### 3.5. Xác định trạng thái ổn định
+### 3.5. Verifying steady state
 
-Một predicate đúng một lần chưa chắc chứng minh hệ thống đã ổn định. Nếu trạng thái có thể bị cập nhật muộn bởi sự kiện cũ hoặc consumer khác, cần kiểm tra version, sequence hoặc quan sát trong một khoảng ổn định phù hợp.
+A predicate passing once does not guarantee the system is stable. If state can still be overwritten late by stale events or another consumer, verify version, sequence, or observe across an appropriate stabilization window.
 
-Ví dụ, sau khi projection đạt `CONFIRMED`, test có thể xác minh version không giảm và trạng thái không bị ghi đè bởi event cũ trong khoảng theo dõi. Không cần đợi tùy tiện nếu hệ thống có version/sequence rõ ràng để chứng minh tính đơn điệu.
+For instance, after the projection reaches `CONFIRMED`, the test can verify the version does not regress and status is not overwritten by older events during observation. Arbitrary waits are unnecessary if clear versions/sequences prove monotonicity.
 
-## 4. Kiểm chứng luồng phát và giao nhận sự kiện
+## 4. Verifying event emission and delivery flows
 
-Một trạng thái cuối đúng có thể che giấu lỗi trong đường đi sự kiện nếu một thành phần khác vô tình tạo ra cùng kết quả. Khi cần xác minh pipeline, hãy kiểm tra cả event được tạo, lưu bền vững, truyền và xử lý.
+A correct final state can hide bugs in the event pipeline if another component happens to produce the same outcome accidentally. When verifying the pipeline, check event creation, durable storage, transmission, and processing.
 
-### 4.1. Xác minh producer phát sự kiện đúng
+### 4.1. Verifying producer event emission
 
-Kiểm tra:
+Check:
 
-- Đúng loại event và schema version.
-- Đúng aggregate/entity ID.
-- Đúng event ID hoặc message ID.
-- Đúng timestamp, correlation ID và causation ID nếu hợp đồng có.
-- Payload phản ánh trạng thái đã commit.
-- Không phát event cho transaction đã rollback.
-- Event không chứa dữ liệu nhạy cảm ngoài hợp đồng.
+- Correct event type and schema version.
+- Correct aggregate/entity ID.
+- Correct event ID or message ID.
+- Correct timestamp, correlation ID, and causation ID if specified in the contract.
+- Payload reflects committed state.
+- No events emitted for rolled-back transactions.
+- Events do not contain sensitive data outside the contract.
 
-### 4.2. Xác minh lưu bền vững trước khi xác nhận
+### 4.2. Verifying durable persistence before confirmation
 
-Nếu producer dùng broker hoặc outbox, cần kiểm tra semantics của bước xác nhận. Một API có thể trả thành công khi event đã được lưu trong outbox nhưng chưa được broker nhận. Hợp đồng cần nói rõ “đã chấp nhận” nghĩa là gì.
+If the producer uses a broker or outbox, verify confirmation semantics. An API may return success once the event is saved to the outbox even before the broker receives it. The contract must clarify what “accepted” means.
 
-Test cần tạo lỗi giữa bước ghi dữ liệu và phát event để xác minh không có trạng thái commit mà thiếu sự kiện cần thiết, hoặc event được phát khi transaction nghiệp vụ chưa commit.
+Tests should inject failures between writing data and publishing events to confirm no committed state lacks required events, and no event emits while the business transaction remains uncommitted.
 
-### 4.3. Kiểm tra giao nhận ít nhất một lần
+### 4.3. Testing at-least-once delivery
 
-Nhiều broker cung cấp semantics at-least-once: message có thể được giao lại nếu consumer xử lý xong nhưng chưa xác nhận offset/ack trước khi bị dừng. Consumer phải an toàn khi nhận cùng event nhiều lần.
+Many brokers provide at-least-once semantics: a message may be redelivered if a consumer finishes processing yet stops before committing its offset/ack. Consumers must be safe when receiving the same event multiple times.
 
-Test nên mô phỏng:
+Tests should simulate:
 
-- Consumer nhận event và xử lý thành công.
-- Consumer bị dừng trước khi ack.
-- Broker giao lại event.
-- Consumer xử lý lần giao lại mà không tạo tác dụng phụ trùng.
+- Consumer receives event and processes successfully.
+- Consumer stops prior to acknowledgement.
+- Broker redelivers the event.
+- Consumer processes the redelivery without producing duplicate side effects.
 
-Không giả định broker chỉ giao một lần nếu hợp đồng không bảo đảm điều đó. “Exactly once” ở một tầng kỹ thuật cũng không tự bảo đảm mọi tác dụng phụ xuyên nhiều database và dịch vụ chỉ xảy ra đúng một lần.
+Do not assume a broker delivers only once unless the contract guarantees it. “Exactly once” at one technical layer also does not automatically guarantee all side effects across multiple databases and services execute once.
 
-### 4.4. Kiểm tra ack và commit offset
+### 4.4. Verifying acknowledgements and offset commits
 
-Xác minh consumer chỉ ack/commit sau khi tác dụng cần bảo vệ đã được lưu bền vững theo thiết kế. Nếu ack trước khi ghi database và tiến trình bị dừng, message có thể mất khỏi luồng xử lý trong khi dữ liệu chưa được cập nhật.
+Verify consumers ack/commit only after protected side effects are durably stored as designed. If ack occurs prior to database write and the process crashes, the message vanishes from the stream while data stays un-updated.
 
-Với xử lý theo batch, cần kiểm tra lỗi ở giữa batch và semantics commit offset để không bỏ sót hoặc xử lý sai phạm vi message.
+For batch processing, test mid-batch failures and offset commit semantics so messages are neither skipped nor misprocessed across boundaries.
 
-## 5. Kiểm tra sự kiện trùng và tính idempotent
+## 5. Testing duplicate events and idempotency
 
-Trong hệ thống phân tán, giao nhận lại là điều có thể xảy ra. Idempotency giúp một thao tác được áp dụng nhiều lần nhưng tạo cùng hiệu ứng nghiệp vụ như áp dụng một lần.
+In distributed systems, redelivery is expected to happen. Idempotency ensures an operation applied multiple times produces the same business effect as applying it once.
 
-### 5.1. Xác định khóa chống trùng
+### 5.1. Identifying the deduplication key
 
-Khóa có thể là event ID, message ID, idempotency key hoặc tổ hợp aggregate ID và sequence tùy hợp đồng. Cần xác định phạm vi duy nhất và thời gian lưu khóa.
+The key may be an event ID, message ID, idempotency key, or a combination of aggregate ID and sequence depending on the contract. Define uniqueness scope and key retention duration.
 
-Không dùng payload hash tùy tiện nếu hai sự kiện hợp lệ có payload giống nhau nhưng mang ý nghĩa khác nhau. Định danh phải phản ánh danh tính sự kiện theo thiết kế.
+Do not arbitrarily hash payloads if two valid events can share identical payloads while carrying distinct business meaning. Identifiers must reflect designed event identity.
 
-### 5.2. Phát lại cùng một event
+### 5.2. Replaying the same event
 
-Test gửi cùng event nhiều lần và xác minh:
+Tests send the same event multiple times and verify:
 
-- Tác dụng nghiệp vụ chỉ được áp dụng một lần theo yêu cầu.
-- Không tạo bản ghi, giao dịch hoặc thông báo trùng.
-- Consumer vẫn ghi nhận việc nhận/giao lại theo cơ chế quan sát.
-- Kết quả cuối không phụ thuộc số lần giao lại.
-- Event khác ID nhưng payload giống nhau vẫn được xử lý theo quy tắc nghiệp vụ, không bị loại nhầm.
+- Business effects are applied only once as required.
+- No duplicate records, transactions, or notifications are created.
+- Consumer still logs receipt/redelivery per observability mechanisms.
+- Final outcome does not depend on redelivery count.
+- Events with distinct IDs but identical payloads are still processed per business rules rather than mistakenly dropped.
 
-### 5.3. Idempotency trong consumer
+### 5.3. Consumer-side idempotency
 
-Một cách triển khai phổ biến là lưu event ID đã xử lý cùng cập nhật nghiệp vụ trong một transaction phù hợp. Nếu cập nhật dữ liệu thành công nhưng ghi dấu đã xử lý thất bại, message có thể được giao lại và tạo hiệu ứng trùng. Test cần kiểm tra ranh giới transaction và unique constraint.
+A common implementation stores processed event IDs alongside business updates within an appropriate transaction. If data updates succeed yet marking processed fails, messages can redeliver and create duplicate effects. Tests must verify transaction boundaries and unique constraints.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 @Transactional
@@ -259,328 +259,328 @@ public void handle(OrderCreated event) {
 }
 ```
 
-Ví dụ giả định thao tác giữ hàng và ghi event đã xử lý cùng tham gia một transaction. Nếu chúng ở hai hệ thống lưu trữ khác nhau, cần một thiết kế khác như inbox, idempotency key ở downstream hoặc quy trình đối soát; không thể giả định `@Transactional` bao trùm các hệ thống độc lập.
+This example assumes reserving inventory and recording the processed event participate in the same transaction. If they reside in separate storage systems, a different design—such as an inbox, downstream idempotency key, or reconciliation workflow—is required; `@Transactional` cannot be assumed to span independent systems.
 
-### 5.4. Kiểm tra tác dụng phụ bên ngoài
+### 5.4. Testing external side effects
 
-Với email, thanh toán hoặc gọi API đối tác, database transaction nội bộ không thể tự rollback tác dụng phụ đã xảy ra bên ngoài. Test cần xác minh idempotency key được truyền đến provider, trạng thái không xác định được xử lý bằng truy vấn/đối soát và retry không tạo giao dịch thứ hai.
+For emails, payments, or partner API calls, an internal database transaction cannot automatically roll back external side effects. Tests must verify idempotency keys are passed to providers, indeterminate states are handled via query/reconciliation, and retries do not trigger a second transaction.
 
-## 6. Kiểm chứng thứ tự sự kiện và sự kiện đến muộn
+## 6. Verifying event ordering and late-arriving events
 
-Không phải mọi broker bảo đảm thứ tự toàn cục. Nhiều hệ thống chỉ bảo đảm thứ tự trong một partition hoặc một khóa. Test cần phản ánh đúng hợp đồng thay vì giả định mọi sự kiện luôn đến theo thời gian tạo.
+Not all brokers guarantee global ordering. Many guarantee ordering only within a partition or key. Tests must reflect the true contract instead of assuming events always arrive in creation order.
 
-### 6.1. Xác định phạm vi ordering
+### 6.1. Defining ordering scope
 
-Làm rõ:
+Clarify:
 
-- Thứ tự có được bảo đảm toàn cục, theo partition, theo key hay không?
-- Producer có thể gửi đồng thời nhiều event cho cùng aggregate không?
-- Consumer có xử lý song song không?
-- Có sequence/version để phát hiện event cũ không?
-- Sự kiện có thể bị replay hoặc đến muộn sau retry không?
+- Is ordering guaranteed globally, per partition, per key, or not at all?
+- Can producers emit multiple concurrent events for the same aggregate?
+- Do consumers process concurrently?
+- Are sequences/versions present to detect stale events?
+- Can events be replayed or arrive late after retries?
 
-### 6.2. Kiểm tra event đến sai thứ tự
+### 6.2. Testing out-of-order events
 
-Ví dụ, `OrderPaid` đến trước `OrderCreated` do đường truyền hoặc cấu hình consumer. Hệ thống có thể:
+For example, `OrderPaid` arrives before `OrderCreated` due to routing or consumer configuration. The system may:
 
-- Tạm lưu event và chờ tiền đề.
-- Từ chối và retry.
-- Đưa vào hàng đợi xử lý lại.
-- Chấp nhận nếu trạng thái hiện tại đã đủ thông tin.
+- Buffer the event and await prerequisites.
+- Reject and retry.
+- Route to a retry queue.
+- Accept if current state already suffices.
 
-Test cần xác minh đúng chính sách. Không nên tự chọn một cách xử lý mà hợp đồng nghiệp vụ chưa quy định.
+Tests must verify the exact designed policy. Do not invent handling behavior unspecified by the business contract.
 
-### 6.3. Sequence/version và chống ghi đè bởi event cũ
+### 6.3. Sequences/versions and preventing stale overwrites
 
-Nếu event mang version hoặc sequence, consumer có thể từ chối event cũ hơn version đã xử lý. Test tạo chuỗi version 1, 3, 2 và xác minh:
+If events carry versions or sequences, consumers can reject events older than the processed version. Tests generate version sequences such as `1, 3, 2` and verify:
 
-- Version 3 không bị ghi đè bởi version 2 đến muộn.
-- Khoảng trống version 2 được xử lý theo chính sách (chờ, replay hoặc reconciliation).
-- Event trùng cùng version không tạo tác dụng phụ mới.
-- Trạng thái cuối phản ánh quy tắc chuyển trạng thái hợp lệ.
+- Version 3 is not overwritten by late-arriving version 2.
+- Gap at version 2 is handled per policy (wait, replay, or reconciliation).
+- Duplicate events with the same version create no new side effects.
+- Final state reflects valid state-transition rules.
 
-Không phải mọi event đều có thể sắp xếp chỉ bằng timestamp vì đồng hồ giữa producer có thể lệch. Sequence theo aggregate hoặc offset broker thường cung cấp thông tin thứ tự đáng tin hơn trong phạm vi được định nghĩa.
+Events cannot always be ordered solely by timestamps because producer clocks can drift. Aggregate-scoped sequences or broker offsets usually provide more reliable ordering within defined boundaries.
 
-### 6.4. Kiểm tra sự kiện trễ và thời gian hết hạn
+### 6.4. Testing late events and expiration windows
 
-Một sự kiện có thể đến sau khi trạng thái nghiệp vụ đã thay đổi. Ví dụ `PaymentAuthorized` đến sau khi đơn đã bị hủy. Test cần xác minh hệ thống có từ chối chuyển trạng thái không hợp lệ, kích hoạt hoàn tiền hoặc đưa vào quy trình đối soát theo quy tắc.
+An event may arrive after business state has changed—for example, `PaymentAuthorized` arriving after an order was cancelled. Tests must verify whether the system rejects invalid transitions, triggers refunds, or routes to reconciliation per rules.
 
-## 7. Kiểm tra Outbox và Inbox pattern
+## 7. Testing Outbox and Inbox patterns
 
-Outbox và inbox thường được dùng để tăng độ tin cậy khi dữ liệu nghiệp vụ và sự kiện cần được phối hợp qua ranh giới phân tán.
+Outbox and inbox patterns are frequently used to improve reliability when business data and events must coordinate across distributed boundaries.
 
 ### 7.1. Transactional outbox
 
-Producer ghi dữ liệu nghiệp vụ và bản ghi outbox trong cùng transaction database. Một publisher riêng đọc outbox và gửi event đến broker. Điều này giảm nguy cơ commit dữ liệu nhưng mất event hoặc phát event cho transaction đã rollback.
+Producers write business data and an outbox record within the same database transaction. A separate publisher reads the outbox and dispatches events to the broker. This reduces the risk of committing data while losing events, or emitting events for rolled-back transactions.
 
-Test nên kiểm tra:
+Tests should verify:
 
-- Khi transaction nghiệp vụ commit, bản ghi outbox tương ứng tồn tại.
-- Khi transaction rollback, không có event nghiệp vụ được phát.
-- Publisher có thể gửi lại bản ghi chưa được đánh dấu đã gửi.
-- Nếu publisher gửi thành công nhưng lỗi trước khi cập nhật trạng thái outbox, lần chạy sau không tạo tác dụng nghiệp vụ trùng ở consumer.
-- Bản ghi lỗi có trạng thái và cơ chế xử lý rõ.
-- Outbox được dọn dẹp theo chính sách sau khi bảo đảm truy vết.
+- When the business transaction commits, the corresponding outbox record exists.
+- When the transaction rolls back, no business event is emitted.
+- The publisher can resend records not yet marked as sent.
+- If the publisher sends successfully yet fails before updating outbox status, subsequent runs do not create duplicate business effects at consumers.
+- Failed records have clear states and handling mechanisms.
+- Outbox cleanup follows policy while preserving traceability.
 
-### 7.2. Inbox hoặc processed-message store
+### 7.2. Inbox or processed-message store
 
-Consumer có thể lưu message ID đã xử lý để chống trùng. Test cần kiểm tra:
+Consumers can store processed message IDs for deduplication. Tests must verify:
 
-- Cùng message ID được giao nhiều lần chỉ tạo một hiệu ứng.
-- Message ID khác nhau không bị gộp nhầm.
-- Dấu đã xử lý và cập nhật nghiệp vụ có tính nguyên tử trong phạm vi thiết kế.
-- Lỗi trước commit cho phép xử lý lại an toàn.
-- Dữ liệu inbox được giữ đủ lâu so với cửa sổ replay.
+- The same message ID delivered multiple times produces one effect.
+- Distinct message IDs are not mistakenly merged.
+- Processed markers and business updates are atomic within design scope.
+- Failures prior to commit allow safe reprocessing.
+- Inbox data is retained long enough relative to the replay window.
 
-### 7.3. Kiểm tra điểm lỗi giữa các bước
+### 7.3. Testing failure points between steps
 
-Với outbox/inbox, tạo lỗi ở các ranh giới:
+With outbox/inbox, inject faults at the boundaries:
 
-1. Trước commit transaction.
-2. Sau commit nhưng trước khi publisher đọc outbox.
-3. Sau khi gửi broker nhưng trước khi đánh dấu outbox đã gửi.
-4. Sau khi consumer nhận message nhưng trước khi cập nhật dữ liệu.
-5. Sau cập nhật dữ liệu nhưng trước ack/commit offset.
+1. Before transaction commit.
+2. After commit but before publisher reads outbox.
+3. After broker send but before marking outbox sent.
+4. After consumer receives message but before updating data.
+5. After data update but before ack/offset commit.
 
-Ở mỗi điểm, xác minh không mất dữ liệu/sự kiện và không tạo tác dụng phụ vượt quy tắc. Chỉ mô phỏng crash ở môi trường kiểm thử có thể reset và quan sát.
+At each point, verify zero data/event loss and no side effects beyond rules. Simulate crashes only in resettable, observable test environments.
 
-## 8. Kiểm chứng projection và kiến trúc CQRS
+## 8. Verifying projections and CQRS architectures
 
-Trong CQRS, write model nhận lệnh và cập nhật trạng thái nghiệp vụ; read model/projection được xây dựng từ sự kiện để phục vụ truy vấn. Hai mô hình có thể tạm thời khác nhau.
+In CQRS, the write model handles commands and updates business state; read models/projections build from events to serve queries. Both models may temporarily diverge.
 
-### 8.1. Xác minh projection cuối cùng
+### 8.1. Verifying final projections
 
-Sau khi phát sinh command hoặc event, test cần poll read model đến khi:
+After triggering commands or events, tests should poll read models until:
 
-- Entity xuất hiện với đúng định danh.
-- Các trường quan trọng có giá trị mong đợi.
-- Version hoặc sequence đã đạt mức cần thiết.
-- Tổng hợp và quan hệ dữ liệu nhất quán.
-- Không có bản ghi trùng hoặc dữ liệu cũ ghi đè.
+- The entity appears with the right identifier.
+- Key fields hold expected values.
+- Version or sequence reaches the required level.
+- Aggregations and data relationships are consistent.
+- No duplicate records or stale overwrites exist.
 
-### 8.2. Kiểm tra read-your-writes nếu có cam kết
+### 8.2. Checking read-your-writes if promised
 
-Một hệ thống eventual vẫn có thể cung cấp read-your-writes cho người tạo dữ liệu bằng cách trả về write model, dùng session token hoặc chờ projection đạt version yêu cầu. Nếu sản phẩm có cam kết này, test phải xác minh đúng ranh giới người dùng/phiên, không suy ra từ eventual consistency chung.
+An eventual system can still offer read-your-writes to the data creator by returning the write model, using session tokens, or waiting until the projection reaches the required version. If the product promises this guarantee, tests must verify the exact user/session boundary rather than inferring it from general eventual consistency.
 
-### 8.3. Kiểm tra rebuild và replay projection
+### 8.3. Testing projection rebuilds and replays
 
-Projection thường có thể được xây dựng lại từ event log. Test cần kiểm tra:
+Projections can typically be rebuilt from the event log. Tests must verify:
 
-- Replay từ checkpoint hoặc từ đầu tạo ra cùng trạng thái logic.
-- Replay không tạo tác dụng phụ ngoài ý muốn.
-- Event schema cũ được xử lý theo chính sách versioning.
-- Projection mới có thể chạy song song và được so sánh trước khi chuyển truy vấn.
-- Khi replay thất bại, checkpoint không vượt qua event chưa được xử lý đúng.
+- Replaying from a checkpoint or from the beginning produces the same logical state.
+- Replay creates no unintended side effects.
+- Legacy event schemas are handled per versioning policy.
+- New projections can run in parallel and be compared before switching queries.
+- When replay fails, checkpoints do not advance past unprocessed or failed events.
 
-### 8.4. Kiểm tra xóa và tombstone
+### 8.4. Testing deletions and tombstones
 
-Xóa dữ liệu trong hệ thống hướng sự kiện có thể được biểu diễn bằng event hoặc tombstone. Test cần xác minh projection loại bỏ hoặc đánh dấu dữ liệu theo hợp đồng, không để bản ghi cũ xuất hiện trở lại khi event đến trễ hoặc projection replay.
+Deletions in event-driven systems may be represented by events or tombstones. Tests must verify projections remove or mark records per contract, preventing deleted records from reappearing on late events or projection replays.
 
-## 9. Kiểm tra retry, backoff và dead-letter queue
+## 9. Testing retries, backoff, and dead-letter queues
 
-Retry giúp xử lý lỗi tạm thời nhưng có thể tạo tải, kéo dài thời gian hội tụ hoặc làm thông điệp lặp. Chính sách cần giới hạn và có quan sát.
+Retries handle transient errors, yet can generate load, extend convergence times, or loop messages. Policies need clear limits and observability.
 
-### 9.1. Phân loại lỗi có thể retry
+### 9.1. Classifying retryable errors
 
-Ví dụ lỗi tạm thời có thể retry:
+Examples of transient retryable errors:
 
-- Timeout mạng ngắn.
-- Database tạm thời không sẵn sàng.
-- Rate limit có hướng dẫn thời gian chờ.
-- Broker hoặc dependency đang phục hồi.
+- Brief network timeouts.
+- Temporary database unavailability.
+- Rate limits with retry-after guidance.
+- Recovering brokers or dependencies.
 
-Lỗi không thể giải quyết bằng retry lặp lại như schema không hợp lệ, dữ liệu thiếu bắt buộc hoặc lỗi logic cần được phân loại riêng. Chính sách có thể đưa chúng vào dead-letter hoặc luồng xử lý ngoại lệ.
+Errors unresolvable by repeated retries—such as invalid schemas, missing required fields, or logic errors—must be classified separately. Policies may route them to dead-letter queues or exception flows.
 
-### 9.2. Kiểm tra backoff và giới hạn
+### 9.2. Testing backoff and limits
 
-Test xác minh:
+Tests verify:
 
-- Số lần retry tối đa.
-- Khoảng backoff và jitter theo cấu hình.
-- Retry không tạo tải tăng đột biến không kiểm soát.
-- Thời gian hội tụ vẫn nằm trong giới hạn khi lỗi tạm thời được phục hồi.
-- Hết số lần retry dẫn đến trạng thái rõ ràng.
+- Maximum retry attempts.
+- Configured backoff intervals and jitter.
+- Retries do not trigger uncontrolled load spikes.
+- Convergence time stays within limits once transient errors recover.
+- Exhausting retries leads to an explicit state.
 
-Không cần chờ toàn bộ thời gian backoff thực trong mọi unit test. Có thể inject clock/scheduler hoặc dùng cấu hình test rút ngắn; cần có integration test xác minh cấu hình thực tế ở mức phù hợp.
+You do not need to wait full real backoff durations in every unit test. Inject clocks/schedulers or use shortened test configs; run integration tests at an appropriate level to verify production-like configuration.
 
 ### 9.3. Dead-letter queue (DLQ)
 
-Khi message không thể xử lý sau chính sách retry, nó có thể được đưa vào DLQ. Test cần xác minh:
+When a message remains unprocessable after the retry policy, it may move to a DLQ. Tests must verify:
 
-- Message được chuyển đúng DLQ và giữ metadata cần thiết.
-- Lý do lỗi và số lần thử được ghi nhận.
-- Không mất correlation ID hoặc event ID.
-- Alert/metric được phát khi DLQ tăng.
-- Quy trình sửa dữ liệu hoặc code rồi replay được kiểm soát.
-- Replay không tạo hiệu ứng trùng.
+- Messages route to the right DLQ while preserving needed metadata.
+- Failure reasons and attempt counts are recorded.
+- Correlation IDs and event IDs are not lost.
+- Alerts/metrics emit as DLQ grows.
+- Workflows to fix data or code and replay are controlled.
+- Replay creates no duplicate effects.
 
-DLQ không phải nơi để bỏ quên thông điệp. Cần có owner, thời hạn xử lý và quy trình đối soát.
+A DLQ is not a place to abandon messages. Assign owners, handling SLAs, and reconciliation workflows.
 
-### 9.4. Kiểm tra phục hồi consumer
+### 9.4. Testing consumer recovery
 
-Dừng consumer, tạo backlog, khởi động lại và xác minh:
+Stop the consumer, build a backlog, restart, and verify:
 
-- Consumer tiếp tục từ offset/checkpoint đúng.
-- Message chưa xử lý không bị mất.
-- Message đã xử lý không tạo tác dụng phụ trùng.
-- Lag giảm về mức bình thường trong giới hạn đã xác định.
-- Các partition được gán lại và xử lý đúng.
+- Consumer resumes from the right offset/checkpoint.
+- Unprocessed messages are not lost.
+- Already processed messages produce no duplicate side effects.
+- Lag shrinks back to normal within defined limits.
+- Partitions are reassigned and processed properly.
 
-## 10. Kiểm tra saga và quy trình nhiều dịch vụ
+## 10. Testing sagas and multi-service workflows
 
-Saga điều phối một nghiệp vụ qua nhiều bước cục bộ, có thể dùng choreography hoặc orchestration. Không có một transaction ACID duy nhất bao trùm toàn bộ dịch vụ.
+A saga coordinates a business process across multiple local steps using choreography or orchestration. No single ACID transaction spans all services.
 
-### 10.1. Xác định trạng thái và chuyển tiếp hợp lệ
+### 10.1. Defining valid states and transitions
 
-Với mỗi bước, ghi:
+For each step, record:
 
-- Event/command kích hoạt.
-- Điều kiện tiền đề.
-- Trạng thái thành công.
-- Lỗi có thể xảy ra.
-- Hành động bù (compensation) nếu có.
-- Trạng thái cuối và điều kiện kết thúc.
+- Triggering event/command.
+- Preconditions.
+- Success state.
+- Possible failures.
+- Compensating action, if any.
+- Terminal state and completion criteria.
 
-Ví dụ đặt hàng: tạo đơn → giữ hàng → ủy quyền thanh toán → xác nhận đơn. Nếu thanh toán thất bại sau khi giữ hàng, hệ thống có thể phát lệnh giải phóng hàng.
+Example order placement: create order → reserve inventory → authorize payment → confirm order. If payment fails after inventory reservation, the system may issue an inventory release command.
 
-### 10.2. Kiểm tra cả đường thành công và bù trừ
+### 10.2. Testing both happy and compensating paths
 
-Test cần bao gồm:
+Tests must cover:
 
-- Mọi bước thành công và saga hoàn tất.
-- Một bước thất bại và các bước bù được kích hoạt.
-- Lệnh bù bị retry hoặc đến trùng.
-- Sự kiện thành công đến muộn sau khi quy trình đã bù.
-- Orchestrator/consumer khởi động lại giữa chừng.
-- Một bước bù thất bại và cần xử lý thủ công.
+- All steps succeed and saga completes.
+- A step fails and compensating steps trigger.
+- Compensation commands retry or arrive duplicated.
+- Late success events arrive after compensation already ran.
+- Orchestrator/consumer restarts mid-workflow.
+- A compensating step fails and requires manual intervention.
 
-### 10.3. Không giả định compensation là rollback
+### 10.3. Do not assume compensation equals rollback
 
-Compensation là hành động nghiệp vụ mới, không nhất thiết xóa được tác dụng phụ trước đó. Ví dụ hoàn tiền không làm cho giao dịch chưa từng xảy ra. Test cần xác minh trạng thái lịch sử và kết quả bù, không chỉ mong dữ liệu quay lại y hệt ban đầu.
+Compensation is a new business action and does not necessarily erase prior side effects. For example, a refund does not make the original transaction unhappen. Tests must verify historical state and compensation outcomes, not expect data to revert identically to its initial snapshot.
 
-## 11. Kiểm tra tính nhất quán dưới tải và lỗi
+## 11. Testing consistency under load and failures
 
-Hệ thống có thể hội tụ ở tải thấp nhưng không đáp ứng khi backlog tăng, consumer chậm hoặc dependency bị giới hạn.
+A system may converge at low load yet fail when backlogs grow, consumers slow down, or dependencies throttle.
 
-### 11.1. Đo propagation lag
+### 11.1. Measuring propagation lag
 
-Propagation lag là thời gian từ khi event được tạo/commit đến khi trạng thái đích phản ánh event. Cần định nghĩa mốc bắt đầu và kết thúc, dùng timestamp có nguồn đáng tin và tránh so sánh đồng hồ lệch giữa máy.
+Propagation lag is the time from when an event is created/committed until the target state reflects it. Define start and end timestamps, use reliable clock sources, and avoid comparing skewed machine clocks.
 
-Đo theo percentile và phân đoạn theo loại event, partition, consumer hoặc môi trường. Giá trị trung bình có thể che giấu một nhóm thông điệp bị chậm lâu.
+Measure by percentiles and segment by event type, partition, consumer, or environment. Averages can mask a subset of messages delayed for minutes.
 
-### 11.2. Kiểm tra backlog và khả năng bắt kịp
+### 11.2. Testing backlogs and catch-up capability
 
-Tạo tải có kiểm soát rồi giảm hoặc dừng producer, quan sát consumer có xử lý backlog và đưa lag về mức bình thường không. Xác minh không mất message, không tạo trùng và thời gian hội tụ phù hợp mục tiêu.
+Generate controlled load then reduce or stop the producer, observing whether consumers drain the backlog and bring lag back to normal. Verify zero lost messages, zero duplicates, and convergence times matching targets.
 
-### 11.3. Kiểm tra partition và consumer scale
+### 11.3. Testing partition and consumer scaling
 
-Tăng/giảm số consumer hoặc thay đổi assignment trong môi trường test để xác minh:
+Scale consumer counts up/down or shift assignments in test environments to verify:
 
-- Thứ tự trong phạm vi partition được giữ theo hợp đồng.
-- Không có hai consumer cùng tạo tác dụng phụ ngoài thiết kế.
-- Rebalance không làm mất hoặc xử lý sai message.
-- Checkpoint/offset được quản lý đúng.
-- Lag sau scale có xu hướng giảm theo kỳ vọng.
+- Per-partition ordering holds per contract.
+- Two consumers never produce unintended duplicate side effects.
+- Rebalances do not drop or misprocess messages.
+- Checkpoints/offsets are managed accurately.
+- Post-scale lag trends downward as expected.
 
-### 11.4. Kiểm tra lỗi phụ thuộc
+### 11.4. Testing dependency failures
 
-Mô phỏng broker mất kết nối, database chậm, consumer crash hoặc provider trả lỗi. Quan sát hệ thống duy trì safety và tiếp tục hội tụ khi dependency phục hồi.
+Simulate broker disconnects, slow databases, consumer crashes, or provider errors. Observe the system preserving safety and continuing convergence once dependencies recover.
 
-### 11.5. Tách kiểm thử chức năng và hiệu năng
+### 11.5. Separating functional and performance tests
 
-Một test chức năng có timeout đủ rộng không thay thế kiểm thử tải. Kiểm thử chức năng xác minh trạng thái cuối đúng trong giới hạn hợp lý; kiểm thử hiệu năng đo phân bố latency, throughput, backlog và khả năng phục hồi ở tải đã định nghĩa.
+A functional test with a generous timeout does not replace load testing. Functional testing verifies correct final state within reasonable bounds; performance testing measures latency distributions, throughput, backlog behavior, and recovery under defined loads.
 
-## 12. Xây dựng môi trường kiểm thử bất đồng bộ
+## 12. Building an asynchronous testing environment
 
-Test eventual consistency cần kiểm soát được event, dữ liệu và consumer nhưng vẫn đủ gần với hạ tầng thực tế.
+Eventual consistency tests require control over events, data, and consumers while staying close enough to real infrastructure.
 
-### 12.1. Dùng định danh riêng cho mỗi test
+### 12.1. Using isolated identifiers per test
 
-Tạo aggregate ID, correlation ID, tenant hoặc namespace riêng. Điều này giúp lọc đúng sự kiện và tránh test này đọc nhầm dữ liệu của test khác.
+Create dedicated aggregate IDs, correlation IDs, tenants, or namespaces. This helps filter relevant events and prevents one test from reading another test's data.
 
-Không dùng một topic hoặc tài khoản dùng chung mà không có quy tắc cô lập. Nếu test chạy song song, dữ liệu và subscription phải được phân tách phù hợp.
+Do not share a single topic or account without isolation rules. If tests run in parallel, data and subscriptions must be properly separated.
 
-### 12.2. Khởi tạo và dọn dẹp có kiểm soát
+### 12.2. Controlled setup and cleanup
 
-Test nên:
+Tests should:
 
-- Tạo dữ liệu cần thiết qua API hoặc fixture đã định nghĩa.
-- Xác minh consumer và broker sẵn sàng.
-- Ghi nhận offset hoặc watermark trước khi phát event nếu cần.
-- Phát event có correlation ID duy nhất.
-- Chờ predicate hội tụ.
-- Thu thập trạng thái và trace.
-- Dọn dữ liệu hoặc namespace sau khi hoàn tất.
+- Create needed data via defined APIs or fixtures.
+- Confirm consumers and brokers are ready.
+- Record offsets or watermarks before emitting events if needed.
+- Emit events with unique correlation IDs.
+- Poll convergence predicates.
+- Collect states and traces.
+- Clean up data or namespaces after completion.
 
-Cleanup không nên xóa dữ liệu trước khi đã lưu bằng chứng thất bại. Nếu test bị timeout, giữ đủ thông tin để điều tra theo chính sách lưu trữ.
+Cleanup must not wipe data before failure evidence is captured. If a test times out, preserve enough information to investigate per retention policy.
 
-### 12.3. Chờ theo event hoặc watermark khi có thể
+### 12.3. Waiting on events or watermarks when feasible
 
-Polling read model là cách phổ biến, nhưng một test harness có thể theo dõi event ID, offset hoặc watermark để biết consumer đã đi qua vị trí cần thiết. Đây là bằng chứng mạnh hơn một khoảng sleep cố định.
+Polling read models is common, yet a test harness can monitor event IDs, offsets, or watermarks to know consumers have passed the target position. This provides stronger evidence than a fixed sleep.
 
-Tuy nhiên, offset đã vượt qua một event không chứng minh projection cập nhật đúng. Vẫn cần xác minh trạng thái nghiệp vụ cuối.
+However, an offset advancing past an event does not prove the projection updated properly. You still must verify the final business state.
 
-### 12.4. Cô lập consumer và subscription
+### 12.4. Isolating consumers and subscriptions
 
-Kiểm tra test có dùng consumer group riêng hay không, cách reset offset và cách tránh đọc message cũ. Reset offset trên một consumer group dùng chung có thể ảnh hưởng test khác hoặc môi trường khác.
+Check whether tests use dedicated consumer groups, how offsets reset, and how stale messages are avoided. Resetting offsets on a shared consumer group can disrupt other tests or environments.
 
-### 12.5. Dùng broker thật và broker mô phỏng đúng mục tiêu
+### 12.5. Using real versus simulated brokers intentionally
 
-Broker thật trong container hoặc môi trường tích hợp phù hợp để kiểm tra partition, ack, offset, persistence và rebalance. Fake broker phù hợp với unit test logic xử lý event. Một fake không chứng minh semantics thực của broker; cần integration test ở ranh giới quan trọng.
+Real brokers in containers or integration environments suit testing partitions, acks, offsets, persistence, and rebalances. Fake brokers suit unit testing event-handling logic. A fake does not prove real broker semantics; use integration tests at key boundaries.
 
-## 13. Thiết kế bộ test theo tầng
+## 13. Designing a layered test suite
 
-Không cần xác minh mọi tình huống bất đồng bộ ở E2E. Chia test theo câu hỏi giúp suite nhanh, rõ và dễ chẩn đoán.
+Not every asynchronous scenario requires E2E testing. Splitting tests by question keeps suites fast, clear, and easy to diagnose.
 
-| Tầng | Nội dung phù hợp | Phụ thuộc |
+| Layer | Suitable focus | Dependencies |
 |---|---|---|
-| Unit | State transition, idempotency logic, sequence/version, mapping | Event fixture, fake repository, clock/scheduler kiểm soát |
-| Component | Consumer handler và xử lý lỗi cục bộ | Fake broker/client, database test hoặc adapter giả |
-| Contract | Event schema, version, required fields, compatibility | Schema registry/contract fixture/provider verification |
-| Integration | Publish, ack, retry, outbox/inbox, projection và transaction | Broker/database thật trong môi trường kiểm thử |
-| System/E2E | Luồng nhiều service và trạng thái nghiệp vụ cuối | Các service đại diện, broker và dependency test |
-| Performance/resilience | Lag, backlog, throughput, recovery và rebalance | Môi trường có năng lực và tải được kiểm soát |
+| Unit | State transitions, idempotency logic, sequences/versions, mappings | Event fixtures, fake repositories, controlled clocks/schedulers |
+| Component | Consumer handlers and local error handling | Fake brokers/clients, test databases, or mock adapters |
+| Contract | Event schemas, versions, required fields, compatibility | Schema registries / contract fixtures / provider verification |
+| Integration | Publish, ack, retry, outbox/inbox, projections, and transactions | Real brokers/databases in test environments |
+| System/E2E | Multi-service flows and final business states | Representative services, brokers, and test dependencies |
+| Performance/resilience | Lag, backlogs, throughput, recovery, and rebalances | Capacity-controlled environments and managed loads |
 
-### 13.1. Unit test cho consumer
+### 13.1. Consumer unit tests
 
-Kiểm tra logic với event fixture xác định: trạng thái hợp lệ, event trùng, event cũ, payload thiếu, version sai và lỗi nghiệp vụ. Không cần broker thật cho mọi nhánh.
+Test logic with deterministic event fixtures: valid states, duplicates, stale events, missing payloads, wrong versions, and business errors. Real brokers are unnecessary for every branch.
 
-### 13.2. Integration test cho đường đi event
+### 13.2. Event pipeline integration tests
 
-Xác minh producer ghi event, broker truyền, consumer xử lý và dữ liệu được cập nhật. Dùng correlation ID và trạng thái đọc lại để nối các bước.
+Verify the producer writes the event, the broker delivers it, the consumer processes it, and data updates. Use correlation IDs and read-back state to connect the steps.
 
-### 13.3. E2E cho hành trình đại diện
+### 13.3. E2E for representative journeys
 
-Giữ một số luồng quan trọng như tạo đơn, giữ hàng, thanh toán và xác nhận. E2E nên kiểm tra trạng thái cuối và bất biến chính, không phụ thuộc vào một thứ tự nội bộ không được cam kết.
+Keep a handful of critical flows such as order creation, stock reservation, payment, and confirmation. E2E should validate final states and core invariants without depending on unguaranteed internal ordering across consumers.
 
-### 13.4. Resilience test cho lỗi và phục hồi
+### 13.4. Resilience tests for faults and recovery
 
-Tạo lỗi có kiểm soát ở broker, consumer hoặc dependency; xác minh retry, DLQ, replay và hội tụ. Những test này cần môi trường riêng và giới hạn tải để tránh ảnh hưởng hệ thống khác.
+Inject controlled faults in brokers, consumers, or dependencies; verify retries, DLQs, replays, and convergence. These tests require dedicated environments and load caps to avoid impacting other systems.
 
-## 14. Ví dụ tổng hợp: đơn hàng và projection tìm kiếm
+## 14. Comprehensive example: order creation and search projection
 
-Giả sử khi tạo đơn hàng, Order Service ghi đơn và phát `OrderCreated`. Search Projection nhận sự kiện và cập nhật tài liệu tìm kiếm. API đọc đơn từ projection có thể trả dữ liệu cũ trong một khoảng ngắn.
+Suppose when creating an order, Order Service records the order and emits `OrderCreated`. Search Projection consumes the event and updates the search document. The query API reading from the projection may return stale data for a brief window.
 
-### 14.1. Hợp đồng cần xác minh
+### 14.1. Contract to verify
 
-- API tạo đơn trả về `orderId` và xác nhận đơn đã được ghi theo hợp đồng.
-- Event có `eventId`, `orderId`, version và correlation ID.
-- Projection cuối cùng có đúng `orderId`, trạng thái và tổng tiền.
-- Projection không tạo tài liệu trùng cho cùng order.
-- Nếu event được giao lại, kết quả cuối không đổi.
-- Projection hội tụ trong giới hạn thời gian đã đặt cho môi trường kiểm thử.
+- Order creation API returns `orderId` and confirms the order is recorded per contract.
+- Event contains `eventId`, `orderId`, version, and correlation ID.
+- Final projection has the exact `orderId`, status, and total amount.
+- Projection does not create duplicate documents for the same order.
+- If the event is redelivered, the final result remains unchanged.
+- Projection converges within the time limit configured for the test environment.
 
-### 14.2. Kịch bản test
+### 14.2. Test scenario
 
-1. Tạo đơn với ID riêng cho test.
-2. Ghi nhận correlation ID và vị trí event nếu broker hỗ trợ.
-3. Gọi API đọc projection ngay sau khi tạo và chấp nhận trạng thái chưa cập nhật nếu hợp đồng cho phép.
-4. Poll đến khi projection có trạng thái và tổng tiền mong đợi, với deadline rõ ràng.
-5. Phát lại cùng event hoặc mô phỏng giao lại.
-6. Xác minh chỉ có một tài liệu logic và version không giảm.
-7. Lưu thời gian hội tụ, số lần polling và trace.
+1. Create an order with a test-unique ID.
+2. Record correlation ID and event position if the broker supports it.
+3. Call the projection read API immediately after creation and accept un-updated status if permitted by the contract.
+4. Poll until the projection shows expected status and total amount, with an explicit deadline.
+5. Replay the same event or simulate redelivery.
+6. Verify only one logical document exists and version has not regressed.
+7. Save convergence duration, poll count, and trace.
 
-### 14.3. Ví dụ pseudocode
+### 14.3. Pseudocode example
 
 ```java
 String orderId = UUID.randomUUID().toString();
@@ -603,165 +603,165 @@ await()
     });
 ```
 
-Pseudocode giả định API tìm kiếm có thể trả về kết quả chưa có trong giai đoạn hội tụ và test có quyền truy vấn theo ID. Nếu endpoint trả `404` tạm thời, helper cần coi riêng trạng thái “chưa có” là có thể chờ, nhưng vẫn thất bại ngay với lỗi xác thực, lỗi schema hoặc lỗi không retry được.
+This pseudocode assumes the search API may return missing results during convergence and that the test has query-by-ID access. If the endpoint transiently returns `404`, the helper should treat only “not yet present” as waitable, while failing immediately on authentication errors, schema errors, or non-retryable faults.
 
-### 14.4. Kiểm tra event trùng và đến muộn
+### 14.4. Testing duplicate and late events
 
-Gửi lại cùng `eventId`, sau đó xác minh projection không tăng số tài liệu và không lặp tác dụng phụ. Gửi một event version cũ sau version mới, xác minh projection không bị ghi đè. Nếu hợp đồng yêu cầu event gap phải được xử lý bằng replay, kiểm tra cơ chế đó riêng.
+Resend the same `eventId`, then verify the projection does not increment document counts or repeat side effects. Send an older-version event after a newer version, confirming the projection is not overwritten. If the contract mandates handling event gaps via replay, test that mechanism separately.
 
-### 14.5. Tiêu chí kết luận
+### 14.5. Pass/fail criteria
 
-Test đạt khi trạng thái cuối đúng, các bất biến không bị vi phạm, sự kiện trùng không tạo hiệu ứng lặp và thời gian hội tụ nằm trong giới hạn. Nếu hết deadline, báo cáo cần nêu trạng thái projection, offset/lag, consumer và trace để xác định lỗi nằm ở producer, broker, consumer hay read model.
+The test passes when the final state is right, invariants are unviolated, duplicates cause no repeated effects, and convergence time stays within bounds. If the deadline expires, the report must capture projection state, offset/lag, consumer status, and traces to determine whether the fault lies in the producer, broker, consumer, or read model.
 
-## 15. Ví dụ: thanh toán và giữ hàng qua saga
+## 15. Example: payment and stock reservation via saga
 
-Một luồng khác gồm giữ hàng, thanh toán và xác nhận đơn. Các thao tác diễn ra ở nhiều service và không có transaction toàn cục.
+Another flow covers stock reservation, payment, and order confirmation. Operations span multiple services without a global transaction.
 
-### 15.1. Các bất biến
+### 15.1. Invariants
 
-- Không xác nhận đơn nếu thanh toán bị từ chối.
-- Không giữ hàng vượt tồn kho có thể bán.
-- Một payment authorization không được áp dụng hai lần.
-- Nếu thanh toán thất bại sau khi giữ hàng, hàng phải được giải phóng theo chính sách.
-- Nếu hủy đơn xảy ra trước khi kết quả thanh toán đến muộn, hệ thống phải xử lý theo quy tắc bù trừ.
+- Never confirm an order if payment is declined.
+- Never reserve stock exceeding sellable inventory.
+- Never apply a payment authorization twice.
+- If payment fails after stock reservation, stock must be released per policy.
+- If cancellation occurs before a late payment result arrives, the system must act per compensation rules.
 
-### 15.2. Kịch bản thành công
+### 15.2. Happy path
 
-- Phát `OrderCreated`.
-- Inventory xử lý và phát `InventoryReserved`.
-- Payment xử lý và phát `PaymentAuthorized`.
-- Order cập nhật `CONFIRMED`.
-- Read model hội tụ về trạng thái đã xác nhận.
+- Emit `OrderCreated`.
+- Inventory processes and emits `InventoryReserved`.
+- Payment processes and emits `PaymentAuthorized`.
+- Order updates to `CONFIRMED`.
+- Read model converges to confirmed state.
 
-Test xác minh từng sự kiện hoặc trace theo correlation ID, nhưng không giả định thời điểm chính xác giữa các consumer. Trạng thái cuối và các bất biến mới là oracle chính.
+Tests verify individual events or traces by correlation ID, without assuming exact timing between consumers. Final states and invariants serve as the primary oracle.
 
-### 15.3. Kịch bản lỗi và bù trừ
+### 15.3. Failure and compensation path
 
-- Payment từ chối sau khi inventory đã giữ hàng.
-- Order chuyển sang trạng thái phù hợp.
-- Saga phát lệnh giải phóng hàng.
-- Inventory xử lý lệnh bù, kể cả khi lệnh bị giao lại.
-- Projection cuối cùng phản ánh đơn thất bại và hàng đã được giải phóng.
+- Payment declines after inventory reserved stock.
+- Order transitions to the appropriate state.
+- Saga emits the stock-release command.
+- Inventory processes the compensation command, even when redelivered.
+- Final projection reflects a failed order and released inventory.
 
-Test cần xác minh không có trạng thái sai kéo dài vượt deadline và các hành động bù không bị lặp gây sai lệch. Nếu một bước bù thất bại, hệ thống phải tạo trạng thái cần điều tra hoặc xử lý thủ công, không âm thầm coi saga hoàn tất.
+Tests must verify no erroneous state persists beyond the deadline and compensating actions do not repeat to cause drift. If a compensating step fails, the system must enter an investigable or manual-intervention state rather than silently marking the saga complete.
 
-## 16. Đo độ trễ hội tụ và thiết lập SLO
+## 16. Measuring convergence lag and setting SLOs
 
-Eventual consistency cần được đo bằng thời gian từ sự kiện nguồn đến khi trạng thái đích phản ánh đúng sự kiện.
+Eventual consistency should be measured by elapsed time from the source event until the target state accurately reflects it.
 
-### 16.1. Xác định mốc đo
+### 16.1. Defining measurement milestones
 
-Ví dụ:
+Examples:
 
-- Bắt đầu: timestamp event được commit vào outbox hoặc broker theo hợp đồng.
-- Kết thúc: projection cập nhật version tương ứng và truy vấn đọc được trạng thái mới.
+- Start: timestamp when the event commits to the outbox or broker per contract.
+- End: projection updates the corresponding version and queries return the new state.
 
-Không trộn timestamp từ các máy có clock lệch mà không hiệu chỉnh. Nếu có thể, dùng timestamp cùng nguồn hoặc đo elapsed time từ test harness.
+Do not mix timestamps from clock-skewed machines without calibration. Where possible, use a single clock source or measure elapsed time from the test harness.
 
-### 16.2. Dùng percentile thay vì chỉ trung bình
+### 16.2. Using percentiles instead of averages alone
 
-Đo median, P90, P95 hoặc P99 tùy nhu cầu. Trung bình có thể che một nhóm event bị chậm nhiều phút. Phân đoạn theo event type, partition, consumer, tenant và tải để tìm nơi phát sinh lag.
+Measure median, P90, P95, or P99 as needed. Averages can hide a cluster of events delayed by several minutes. Segment by event type, partition, consumer, tenant, and load to locate where lag originates.
 
-### 16.3. Phân biệt test deadline và SLO vận hành
+### 16.3. Distinguishing test deadlines from operational SLOs
 
-Test deadline là giới hạn để test kết luận trong môi trường và kịch bản cụ thể. SLO là mục tiêu dịch vụ trong điều kiện vận hành được định nghĩa. Hai giá trị có liên quan nhưng không nhất thiết giống nhau. Không dùng một test đơn lẻ để tuyên bố SLO dài hạn đạt.
+A test deadline is the bound within which a test must conclude in a specific environment and scenario. An SLO is a service target under defined operational conditions. The two values relate yet need not match identically. Do not use a single isolated test to claim a long-term SLO is met.
 
-### 16.4. Theo dõi chỉ số bổ trợ
+### 16.4. Tracking supporting metrics
 
-- Consumer lag hoặc backlog depth.
-- Thời gian xử lý mỗi message.
-- Tỷ lệ retry và số attempt.
-- Số message trong DLQ.
-- Tỷ lệ lỗi handler.
-- Độ trễ outbox đến broker.
-- Độ trễ broker đến projection.
-- Số bản ghi projection chờ cập nhật.
+- Consumer lag or backlog depth.
+- Per-message processing time.
+- Retry rate and attempt count.
+- DLQ message count.
+- Handler error rate.
+- Outbox-to-broker latency.
+- Broker-to-projection latency.
+- Projection records pending update.
 
-Các chỉ số giúp phân biệt độ trễ do producer, broker, consumer hay read model.
+These metrics distinguish whether latency stems from producers, brokers, consumers, or read models.
 
-## 17. Các lỗi thiết kế test thường gặp
+## 17. Common test design mistakes
 
-### 17.1. Dùng sleep cố định rồi đọc một lần
+### 17.1. Fixed sleep followed by a single read
 
-Một khoảng sleep ngắn có thể không đủ ở CI; khoảng dài làm suite chậm và vẫn không bảo đảm hội tụ. Dùng polling theo predicate với deadline và chẩn đoán timeout.
+A brief sleep may fall short in CI; a long sleep slows the suite and still fails to guarantee convergence. Poll a predicate with a deadline and timeout diagnostics.
 
-### 17.2. Chỉ kiểm tra phản hồi của producer
+### 17.2. Asserting only the producer response
 
-HTTP 202 hoặc phản hồi chấp nhận chỉ có thể chứng minh yêu cầu được tiếp nhận theo hợp đồng. Nó không chứng minh consumer đã xử lý hoặc projection đã hội tụ.
+HTTP 202 or an accepted response proves only that the request was accepted per contract. It does not prove consumers processed it or projections converged.
 
-### 17.3. Chờ một trạng thái nhưng không kiểm tra bất biến
+### 17.3. Waiting for a state without checking invariants
 
-Projection có thể đạt trạng thái `CONFIRMED` nhưng tạo hai giao dịch. Kiểm tra cả trạng thái cuối lẫn số lượng, tổng tiền và tác dụng phụ.
+A projection might reach `CONFIRMED` yet create two transactions. Verify final states alongside counts, totals, and side effects.
 
-### 17.4. Giả định thứ tự toàn cục
+### 17.4. Assuming global ordering
 
-Test có thể flaky nếu yêu cầu event đến theo thứ tự mà broker không cam kết. Xác định ordering key và kiểm tra version/sequence trong phạm vi hợp đồng.
+Tests become flaky if they expect events in an order the broker does not promise. Identify ordering keys and check versions/sequences within contract scope.
 
-### 17.5. Không kiểm tra giao lại
+### 17.5. Skipping redelivery tests
 
-Test chỉ gửi mỗi event một lần sẽ bỏ sót lỗi idempotency. Tạo kịch bản duplicate và crash tại ranh giới ack/commit.
+Tests sending each event only once miss idempotency defects. Create duplicate scenarios and crashes at ack/commit boundaries.
 
-### 17.6. Coi exactly-once là bảo đảm xuyên hệ thống
+### 17.6. Treating exactly-once as cross-system guarantee
 
-Semantics broker không tự bảo đảm email, thanh toán, database và API đối tác chỉ tạo hiệu ứng một lần. Kiểm tra idempotency ở từng ranh giới có tác dụng phụ.
+Broker semantics do not automatically ensure emails, payments, databases, and partner APIs execute once. Test idempotency at each side-effect boundary.
 
-### 17.7. Polling bỏ qua mọi lỗi
+### 17.7. Polling that ignores all errors
 
-Nếu helper nuốt mọi exception, lỗi xác thực hoặc schema có thể bị che thành timeout. Chỉ retry lỗi tạm thời đã được phân loại.
+If a helper swallows all exceptions, auth or schema bugs can get disguised as timeouts. Retry only classified transient errors.
 
-### 17.8. Dùng dữ liệu và consumer group chung
+### 17.8. Sharing data and consumer groups
 
-Test có thể đọc nhầm message cũ hoặc làm thay đổi offset của test khác. Cô lập ID, group, topic/namespace và dữ liệu theo lần chạy.
+Tests may read stale messages or shift another test's offsets. Isolate IDs, groups, topics/namespaces, and data per run.
 
-### 17.9. Không giữ bằng chứng khi timeout
+### 17.9. Failing to capture evidence on timeout
 
-Chỉ ghi “eventual consistency timeout” không đủ để điều tra. Lưu trạng thái hiện tại, event ID, offset, consumer lag, số lần polling và trace.
+Simply reporting “eventual consistency timeout” is insufficient for diagnosis. Preserve current state, event IDs, offsets, consumer lag, poll counts, and traces.
 
-### 17.10. Dùng một test E2E cho mọi lỗi
+### 17.10. Using one E2E test for every failure mode
 
-E2E khó tạo chính xác duplicate, out-of-order hoặc crash ở ranh giới ack. Dùng unit/component/integration test để kiểm soát từng tình huống, giữ E2E cho luồng đại diện.
+E2E struggles to reproduce exact duplicates, out-of-order arrivals, or ack-boundary crashes reliably. Use unit/component/integration tests to control individual cases, keeping E2E for representative flows.
 
-## 18. Quy trình xây dựng và thực thi kiểm thử eventual consistency
+## 18. Workflow for building and running eventual consistency tests
 
-1. **Mô tả luồng sự kiện:** producer, broker, consumer, database, projection và dependency.
-2. **Xác định hợp đồng nhất quán:** ranh giới nào strong, eventual, read-your-writes hoặc causal.
-3. **Định nghĩa bất biến:** điều không được xảy ra trong mọi trạng thái.
-4. **Định nghĩa trạng thái cuối:** predicate hội tụ và version/sequence cần đạt.
-5. **Đặt giới hạn thời gian:** dựa trên SLO, tải và môi trường.
-6. **Thiết kế test theo tầng:** unit, component, contract, integration, E2E và resilience.
-7. **Cô lập dữ liệu:** ID, correlation, consumer group và namespace riêng.
-8. **Tạo kịch bản bình thường và lỗi:** duplicate, out-of-order, retry, crash, backlog và dependency unavailable.
-9. **Thực thi với polling có deadline:** không dùng sleep tùy tiện hoặc retry mọi exception.
-10. **Thu thập bằng chứng:** event, offset, trạng thái dữ liệu, trace, lag và số attempt.
-11. **Phân loại kết quả:** PASS, FAIL, BLOCKED hoặc INCONCLUSIVE theo bằng chứng.
-12. **Đánh giá xu hướng:** đo propagation lag, tỷ lệ retry, DLQ và khả năng phục hồi.
-13. **Cập nhật hợp đồng và test:** khi event schema, consumer hoặc SLO thay đổi.
+1. **Describe event flows:** producers, brokers, consumers, databases, projections, and dependencies.
+2. **Define consistency contracts:** which boundaries are strong, eventual, read-your-writes, or causal.
+3. **Define invariants:** conditions that must never occur in any state.
+4. **Define final states:** convergence predicates and target versions/sequences.
+5. **Set time bounds:** grounded in SLOs, load, and environment.
+6. **Design layered tests:** unit, component, contract, integration, E2E, and resilience.
+7. **Isolate data:** dedicated IDs, correlations, consumer groups, and namespaces.
+8. **Create normal and fault scenarios:** duplicates, out-of-order, retries, crashes, backlogs, and unavailable dependencies.
+9. **Execute with deadline-bounded polling:** avoid arbitrary sleeps or catching all exceptions.
+10. **Collect evidence:** events, offsets, data states, traces, lag, and attempt counts.
+11. **Classify outcomes:** PASS, FAIL, BLOCKED, or INCONCLUSIVE based on evidence.
+12. **Evaluate trends:** measure propagation lag, retry rates, DLQs, and recovery capability.
+13. **Update contracts and tests:** whenever event schemas, consumers, or SLOs change.
 
-## 19. Danh sách rà soát kiểm chứng hệ thống hướng sự kiện
+## 19. Review checklist for verifying event-driven systems
 
-Trước khi hoàn tất một bộ test eventual consistency, hãy kiểm tra:
+Before finalizing an eventual consistency test suite, verify:
 
-- [ ] Producer, broker, consumer và read model được xác định rõ.
-- [ ] Ranh giới nhất quán và bảo đảm giao tiếp được mô tả.
-- [ ] Bất biến safety và điều kiện liveness được định nghĩa.
-- [ ] Trạng thái cuối và predicate hội tụ có thể quan sát.
-- [ ] Deadline dựa trên yêu cầu và có thông báo timeout hữu ích.
-- [ ] Test dùng polling có giới hạn thay vì sleep cố định.
-- [ ] Lỗi không retry được không bị helper che giấu.
-- [ ] Event ID, correlation ID, sequence/version được kiểm tra.
-- [ ] Duplicate delivery và idempotency được xác minh.
-- [ ] Ordering, event đến muộn và version cũ được kiểm tra theo hợp đồng.
-- [ ] Outbox/inbox, ack/offset và điểm lỗi giữa các bước được kiểm tra.
-- [ ] Retry, backoff, DLQ, replay và phục hồi consumer có test.
-- [ ] Projection hội tụ đúng và không bị event cũ ghi đè.
-- [ ] Saga và hành động bù được xác minh ở cả đường thành công và lỗi.
-- [ ] Dữ liệu, consumer group và namespace được cô lập.
-- [ ] Test lưu được event, trạng thái, offset, lag và trace khi thất bại.
-- [ ] Độ trễ hội tụ được đo theo percentile và tải phù hợp.
-- [ ] Kết quả phân biệt lỗi sản phẩm, broker, consumer, môi trường và test.
+- [ ] Producers, brokers, consumers, and read models are clearly identified.
+- [ ] Consistency boundaries and delivery guarantees are documented.
+- [ ] Safety invariants and liveness conditions are defined.
+- [ ] Final states and convergence predicates are observable.
+- [ ] Deadlines are requirement-based and provide diagnostic timeout messages.
+- [ ] Tests use bounded polling instead of fixed sleeps.
+- [ ] Non-retryable errors are not masked by helpers.
+- [ ] Event IDs, correlation IDs, and sequences/versions are verified.
+- [ ] Duplicate delivery and idempotency are validated.
+- [ ] Ordering, late events, and stale versions are tested per contract.
+- [ ] Outbox/inbox, ack/offsets, and mid-step failure points are tested.
+- [ ] Retries, backoff, DLQs, replay, and consumer recovery are tested.
+- [ ] Projections converge accurately without being overwritten by stale events.
+- [ ] Sagas and compensating actions are verified on both happy and failure paths.
+- [ ] Data, consumer groups, and namespaces are isolated.
+- [ ] Tests preserve events, state, offsets, lag, and traces upon failure.
+- [ ] Convergence lag is measured by percentiles under appropriate load.
+- [ ] Results distinguish product, broker, consumer, environment, and test defects.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Kiểm chứng hệ thống hướng sự kiện với kết quả nhất quán sau một khoảng thời gian đòi hỏi nhóm xác định rõ những khác biệt tạm thời nào được phép và trạng thái nào cuối cùng phải đạt. Test cần kiểm tra bất biến safety trong suốt quá trình, điều kiện liveness và predicate hội tụ trong thời hạn có căn cứ. Polling theo điều kiện có deadline tạo test ổn định và cung cấp chẩn đoán tốt hơn việc chờ một khoảng cố định rồi đọc một lần.
+Verifying event-driven systems with eventual consistency requires teams to specify explicitly which transient discrepancies are permitted and which final state must eventually hold. Tests need to check safety invariants throughout execution, liveness conditions, and convergence predicates within justified deadlines. Conditional polling with deadlines yields stable tests and richer diagnostics than sleeping a fixed interval before a single read.
 
-Một chiến lược đầy đủ cần bao phủ đường đi sự kiện, giao nhận lại, idempotency, ordering, outbox/inbox, projection, retry, DLQ, saga và phục hồi consumer. Mỗi tầng kiểm thử chứng minh một phần hợp đồng; broker thật và môi trường tích hợp cần được dùng ở nơi semantics hạ tầng quan trọng. Khi dữ liệu được cô lập, trạng thái được quan sát và độ trễ hội tụ được đo, nhóm có thể xác minh không chỉ rằng hệ thống cuối cùng đạt kết quả đúng mà còn rằng nó duy trì các bất biến và phục hồi có kiểm soát khi xảy ra lỗi.
+A complete strategy spans the event pipeline, redeliveries, idempotency, ordering, outbox/inbox, projections, retries, DLQs, sagas, and consumer recovery. Each test layer proves part of the contract; real brokers and integration environments should be used where infrastructure semantics matter. When data is isolated, states are observable, and convergence lag is measured, teams can verify not only that the system eventually produces the right outcome, but also that it upholds invariants and recovers cleanly under failure.

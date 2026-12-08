@@ -1,168 +1,168 @@
-# Thu thập bằng chứng trước khi khởi động lại
+# Capturing Evidence Before Restarting
 
-Khi Apache Tomcat chậm, không phản hồi, trả nhiều 5xx, tăng bộ nhớ bất thường hoặc có dấu hiệu deadlock, **khởi động lại JVM** thường giúp phục hồi tạm thời. Nhưng restart cũng xóa phần lớn trạng thái đang sống: thread stacks, lock contention, pool connections, số liệu tích lũy trong process, thông tin session trong RAM và dấu vết của tiến trình đang gặp lỗi. Nếu chỉ restart rồi thấy dịch vụ “đã khỏe”, đội vận hành có thể bỏ lỡ cơ hội xác định nguyên nhân thực sự, khiến cùng sự cố tái diễn.
+When Apache Tomcat slows down, stops responding, returns heavy 5xx errors, leaks memory abnormally, or shows signs of deadlock, **restarting the JVM** often restores service temporarily. However, a restart also wipes most live runtime state: thread stacks, lock contention, pool connections, cumulative in-process counters, in-memory session state, and traces of the failing process itself. If operators merely restart and declare the service “healthy again”, they miss the chance to identify the real root cause, letting the same incident recur.
 
-Nguyên tắc của bài này là: **ưu tiên an toàn dịch vụ và người dùng, nhưng cố gắng lưu bằng chứng dễ mất trước khi restart**. Không được giữ dịch vụ đang mất khả dụng kéo dài chỉ để thu một heap dump nhiều gigabyte; cũng không nên restart ngay mà chưa ghi lại thời điểm, process identity, một vài ảnh chụp trạng thái và log hiện có khi điều kiện cho phép.
+The core principle of this lesson is: **prioritize service and user safety, while preserving volatile evidence before restarting whenever feasible**. Never prolong a severe user-facing outage just to capture a multi-gigabyte heap dump; equally, never restart blindly without recording timestamps, process identity, lightweight state snapshots, and existing logs when conditions allow.
 
-Phạm vi là vận hành Tomcat như servlet container Java: từ Connector/HTTP threads, Servlet, ứng dụng WAR, session và JNDI DataSource tới GC, native memory, reverse proxy, database, Kubernetes và hệ thống cảnh báo.
+The scope covers operating Tomcat as a Java servlet container: from Connectors/HTTP threads, Servlets, WAR apps, sessions, and JNDI DataSources to GC, native memory, reverse proxies, databases, Kubernetes, and alerting systems.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao restart làm mất những loại bằng chứng quan trọng.
-- Chọn mức thu thập **nhanh, tối thiểu, mở rộng** dựa trên mức ảnh hưởng và ngân sách thời gian.
-- Ghi nhận UTC timeline, Tomcat instance, JVM PID, phiên bản, deployment và triệu chứng trước khi thay đổi hiện trạng.
-- Thu thập thread dumps bằng `jcmd`, phân biệt dump platform threads và virtual threads.
-- Ghi nhận CPU/memory/GC, file descriptors, TCP connections, Tomcat JMX, session và JDBC pool.
-- Lấy log Tomcat, access log, GC log, proxy, OS, database và log container đúng giai đoạn sự cố.
-- Xác định khi nào JFR recording có sẵn hữu ích và khi nào **không** nên chạy heap dump/full GC.
-- Bảo vệ bằng chứng chứa dữ liệu cá nhân, JWT, secrets hoặc tên lớp/phương thức nội bộ.
-- Thực hiện restart/rolling recovery có kiểm soát và **so sánh trước–sau**, không kết luận đã sửa gốc.
-- Lập biên bản incident, giả thuyết có bằng chứng và kế hoạch điều tra/khắc phục dài hạn.
+- Explain why restarting erases critical categories of evidence.
+- Choose **fast, minimal, or extended** capture tiers based on blast radius and time budget.
+- Record a UTC timeline, Tomcat instance, JVM PID, versions, deployment metadata, and symptoms before altering state.
+- Capture thread dumps with `jcmd` and distinguish platform-thread dumps from virtual-thread dumps.
+- Capture CPU/memory/GC, file descriptors, TCP connections, Tomcat JMX, session, and JDBC pool snapshots.
+- Collect Tomcat, access, GC, proxy, OS, database, and container logs spanning the incident window.
+- Determine when an existing JFR recording is valuable and when **not** to trigger heap dumps or full GCs.
+- Protect evidence containing personal data, JWTs, secrets, or internal class/method details.
+- Perform controlled restarts/rolling recovery and **compare before–after** without assuming root cause was fixed.
+- Write an incident record with evidence-backed hypotheses and long-term remediation plans.
 
-## 1. Vì sao bằng chứng phải được thu trước restart?
+## 1. Why evidence must be captured before restarting
 
-Một tiến trình JVM đang sống chứa những dữ liệu chỉ tồn tại trong khoảng thời gian hiện tại:
+A live JVM process holds diagnostic state that exists only while that process lives:
 
 ~~~text
-Phát hiện sự cố                    Restart JVM
-       |                               |
-       v                               v
-  Tomcat đang lỗi  -- thu thập -->  Tomcat mới
-       |              |                |
-       |              +-- thread dumps |   thread IDs, locks,
-       |              +-- GC/heap      |   counters, connections
-       |              +-- pool/FDs     |   và trạng thái RAM
-       |              +-- log/timeline |   đã thay đổi hoặc mất
-       v                               v
- Bằng chứng về nguyên nhân        Chỉ còn hậu quả/diễn biến mới
+Incident detected                    JVM Restart
+       |                                  |
+       v                                  v
+  Failing Tomcat  -- capture -->     Fresh Tomcat
+       |              |                   |
+       |              +-- thread dumps    |   thread IDs, locks,
+       |              +-- GC/heap         |   counters, connections
+       |              +-- pool/FDs        |   and RAM state
+       |              +-- logs/timeline   |   changed or lost
+       v                                  v
+  Root-cause evidence                 Only post-recovery aftermath remains
 ~~~
 
-| Bằng chứng | Trước restart | Sau restart |
+| Evidence | Before restart | After restart |
 |---|---|---|
-| Thread state, stack trace, lock owner/deadlock | Thể hiện tình trạng đang gặp | **Mất**; JVM mới có thread khác |
-| CPU theo thread (OS TID/NID), lịch sử GC trong JVM | Có thể chụp hoặc đo | Counters process mới thường reset |
-| Heap đang sống, objects giữ reference | Có thể phân tích nếu có snapshot | Heap cũ không còn, trừ dump đã được lưu |
-| JDBC pool, connection waiters, socket đang mở | Có thể quan sát hiện trạng | Được khởi tạo lại; triệu chứng có thể biến mất |
-| Tomcat JMX request/error counters | Số liệu từ lần khởi động trước | Thường bắt đầu lại từ 0 |
-| `HttpSession` trong RAM | Có thể mất/đổi trạng thái | Tùy persistence/cluster, không bảo đảm phục hồi |
-| Access/JULI/GC log đã ghi ra durable storage | Có thể tồn tại | Có thể còn nếu đúng volume/retention; có thể bị rotate/xóa |
-| Metrics, trace và proxy logs đã gửi về kho tập trung | Thường còn | Phụ thuộc thời gian giữ và collector |
-| Container/pod/host identity, OOMKilled reason | Có trước khi đối tượng bị thay | Pod mới có UID khác; một số event/log cũ có thể mất |
+| Thread states, stack traces, lock owners/deadlocks | Reflects active failure | **Lost**; new JVM spawns fresh threads |
+| Per-thread CPU (OS TID/NID), in-JVM GC history | Capturable/measurable | Process counters reset |
+| Live heap, object retention references | Analyzable if captured | Old heap gone, unless dump already saved |
+| JDBC pool, connection waiters, open sockets | Live state observable | Reinitialized; symptoms may vanish |
+| Tomcat JMX request/error counters | Counts since prior boot | Typically reset to 0 |
+| In-RAM `HttpSession` | Can be lost/altered | Persistence/cluster-dependent; recovery not guaranteed |
+| Access/JULI/GC logs on durable storage | Likely present | Retained if volume/retention intact; may rotate/delete |
+| Metrics, traces, proxy logs shipped centrally | Usually intact | Depends on retention and collector |
+| Container/pod/host identity, `OOMKilled` reason | Present before replacement | New Pod gets a new UID; old events/logs can vanish |
 
-**Không nhầm “Tomcat restart thành công” với “root cause đã được sửa”.** Restart thường xóa lock contention, leak tích lũy, hung request hoặc connection hỏng; khi workload quay lại, lỗi có thể tái phát.
+**Never confuse “Tomcat restarted cleanly” with “root cause fixed”.** Restarting clears lock contention, accumulated leaks, hung requests, or wedged connections; once traffic returns, the bug can trigger again.
 
-### 1.1. Restart, reload và redeploy khác nhau
+### 1.1. Restart, reload, and redeploy differ
 
-- `systemctl restart ...` hoặc khởi động lại container/pod: thay JVM process/PID, reset hầu hết trạng thái RAM của tiến trình.
-- `Manager /reload`: stop/start một web application, thay webapp classloader; **không** khởi động lại toàn JVM hoặc mọi Connector.
-- `Manager /stop` và `/start`: dừng/chạy Context, có thể tác động session của ứng dụng.
-- `Manager /undeploy`: có thể xóa WAR/thư mục ứng dụng; **không** dùng để “làm mới” một cách tùy tiện khi điều tra.
+- `systemctl restart ...` or restarting a container/pod: replaces the JVM process/PID and resets most process RAM state.
+- `Manager /reload`: stops/starts one web application and swaps its webapp classloader; does **not** restart the entire JVM or Connectors.
+- `Manager /stop` and `/start`: stops/starts a Context, potentially impacting app sessions.
+- `Manager /undeploy`: can delete the WAR/app directory; **never** use it casually as a troubleshooting “refresh”.
 
-Xác định đúng loại thay đổi dự kiến ngay trong incident ticket; các trạng thái bị mất và cách thu thập bằng chứng không hoàn toàn giống nhau.
+Specify the exact planned change type in the incident ticket; lost state and evidence-capture steps differ across each.
 
-## 2. Nguyên tắc “khôi phục dịch vụ” và “giữ bằng chứng” không đối lập
+## 2. “Restore service” and “preserve evidence” do not conflict
 
-Trong incident thực tế, người vận hành phải cân bằng hai mục tiêu:
+In real incidents, operators balance two goals:
 
-1. **Khôi phục an toàn** để giảm tác động cho người dùng.
-2. **Giữ bằng chứng đủ tin cậy** để giải thích sự cố và ngăn tái phát.
+1. **Safe recovery** to stop user impact.
+2. **Preserving trustworthy evidence** to explain the failure and prevent recurrence.
 
-Không có quy tắc “luôn phải lấy đủ ba thread dump và heap dump trước restart”. Mức thu thập phụ thuộc severity, có node dự phòng hay không, mức nguy hiểm của lệnh và chính sách bảo mật.
+There is no rigid rule that you “must always take three thread dumps and a heap dump before restarting”. Capture depth depends on severity, whether spare capacity/nodes exist, command risk, and security policy.
 
-| Tình trạng | Ưu tiên | Ví dụ bằng chứng phù hợp |
+| Situation | Priority | Appropriate evidence |
 |---|---|---|
-| Outage nghiêm trọng, không còn node khỏe | Khôi phục ngay sau snapshot tối thiểu nếu có thể | UTC timestamp, PID, logs/metrics hiện hữu, **một** thread dump nếu JVM còn đáp ứng |
-| Nhiều node, có thể drain một node lỗi | Cách ly node lỗi và thu thập có kiểm soát | 2–3 thread dumps, OS/JMX snapshots, GC, logs, JFR sẵn có |
-| Chậm dần nhưng còn phục vụ | Thu thập theo nhịp và so với baseline | CPU per thread, heap/GC, pool waiters, p95/p99, proxy/DB |
-| OOMKilled/process đã chết | Không còn JVM để attach | Previous container logs, crash/OOM files đã tồn tại, kernel/cgroup metrics, events |
-| Có nghi ngờ lộ secrets/forensics bảo mật | Phối hợp incident security | Chỉ thu dữ liệu được phép, hạn chế thay đổi, bảo quản và kiểm soát chain of custody |
+| Severe outage, no healthy nodes left | Recover promptly after minimal snapshot if possible | UTC timestamp, PID, existing logs/metrics, **one** thread dump if JVM still answers |
+| Multi-node, can drain failing node | Isolate bad node and capture cleanly | 2–3 thread dumps, OS/JMX snapshots, GC, logs, active JFR |
+| Gradual slowdown, still serving | Sample rhythmically and compare to baseline | Per-thread CPU, heap/GC, pool waiters, p95/p99, proxy/DB |
+| `OOMKilled`/dead process | No live JVM to attach | Previous container logs, existing crash/OOM files, kernel/cgroup metrics, events |
+| Suspected secret leak/security forensics | Coordinate with security incident team | Capture only authorized data, minimize mutations, enforce chain of custody |
 
-Nếu một thao tác chẩn đoán có nguy cơ làm dịch vụ mất khả dụng nặng hơn, **dừng thu thập ở mức tối thiểu** và tiến hành phục hồi theo quyền phê duyệt hiện có. Ghi rõ phần bằng chứng chưa thể lấy và nguyên nhân.
+If a diagnostic action risks worsening service unavailability, **stop at minimal capture** and proceed with authorized recovery. Record explicitly which evidence was skipped and why.
 
-### 2.1. Ba mức thu thập gợi ý
+### 2.1. Three suggested capture tiers
 
-| Mức | Phù hợp | Nội dung |
+| Tier | Best suited for | Contents |
 |---|---|---|
-| A — Tối thiểu | Cần phục hồi gấp | Timestamp UTC, node/PID, alert/metrics snapshot, log gần sự cố, một thread dump nếu khả thi |
-| B — Chuẩn | Có thời gian, một node vẫn ổn định | A + hai/ba thread dumps cách nhau, GC/JMX/OS snapshot, proxy/DB, socket/FD và JFR đang chạy |
-| C — Chuyên sâu | Đã cô lập node hoặc có phê duyệt | B + heap histogram/dump, profiling hoặc bật recording mới với đánh giá tài nguyên |
+| A — Minimal | Urgent recovery | UTC timestamp, node/PID, alert/metrics snapshot, recent logs, one thread dump if feasible |
+| B — Standard | Time available, one node stable | A + 2–3 spaced thread dumps, GC/JMX/OS snapshots, proxy/DB, sockets/FDs, active JFR |
+| C — Deep | Isolated node or explicitly approved | B + heap histogram/dump, profiling, or starting new recording after resource review |
 
-Mức C **không** là mặc định production. Lệnh sinh heap dump có thể cần dung lượng tương đương heap, gây pause, làm đĩa đầy hoặc chứa dữ liệu cực kỳ nhạy cảm.
+Tier C is **never** a default production step. Heap dumps can demand disk space matching heap size, induce major pauses, fill disks, or capture highly sensitive data.
 
-## 3. Tạo timeline và xác định chính xác instance
+## 3. Building a timeline and identifying the exact instance
 
-Trước lệnh nào có thể thay đổi process, ghi nhận các thông tin tối thiểu:
+Before running any state-changing command, record minimum context:
 
-| Trường | Ví dụ giả lập | Mục đích |
+| Field | Simulated example | Purpose |
 |---|---|---|
-| Thời điểm phát hiện | `2026-11-28T10:12:31Z` | Nối alert, access log và trace |
-| Environment/region | `prod/region-a` | Tránh thao tác sai môi trường |
-| Hostname/node/pod/container ID | `app-node-03`, `pod-uid-...` | Phân biệt node cũ/mới |
-| Service/Context | `Tomcat /catalog` | Tập trung vào ứng dụng liên quan |
-| JVM PID và start time | `pid=18452`, `lstart=...` | Tránh attach nhầm process khi PID bị tái sử dụng |
-| Tomcat/JDK version | `Tomcat 11.x, JDK 21/25` | Xác định diagnostic commands tương thích |
-| WAR release/image digest | `catalog build 2026.11.28-2` | So với thay đổi gần nhất |
-| Triệu chứng | `p99 tăng, 502/504, busy threads 200/200` | Ghi quan sát, không ghi kết luận vội |
-| Mức tác động | `1/4 nodes, checkout errors 15%` | Cơ sở quyết định restart/drain |
-| Người phụ trách/quyết định | `incident commander, change ticket` | Audit và bàn giao |
+| Detection timestamp | `2026-11-28T10:12:31Z` | Align alerts, access logs, and traces |
+| Environment/region | `prod/region-a` | Prevent acting on the wrong environment |
+| Hostname/node/pod/container ID | `app-node-03`, `pod-uid-...` | Distinguish old vs. new nodes |
+| Service/Context | `Tomcat /catalog` | Focus on the affected application |
+| JVM PID and start time | `pid=18452`, `lstart=...` | Prevent attaching to the wrong process if PIDs reuse |
+| Tomcat/JDK version | `Tomcat 11.x, JDK 21/25` | Determine compatible diagnostic commands |
+| WAR release/image digest | `catalog build 2026.11.28-2` | Correlate with recent changes |
+| Symptoms | `p99 rising, 502/504, busy threads 200/200` | Record observations, not premature conclusions |
+| Impact scope | `1/4 nodes, checkout errors 15%` | Justify restart/drain decisions |
+| Owner/approver | `incident commander, change ticket` | Auditability and handoff |
 
-Ghi thời gian **UTC ISO 8601**, vì proxy, DB và application logs có thể ở múi giờ khác nhau. Nếu đồng hồ máy bị lệch, ghi offset/time skew hoặc đo chênh thời gian với hệ thống monitoring; không ép các timestamp không chắc chắn khớp nhau.
+Record timestamps in **UTC ISO 8601**, because proxies, DBs, and app logs may use mixed timezones. If host clocks drift, note time skew/offset against monitoring rather than forcing uncertain timestamps to align.
 
-### 3.1. Tránh PID nhầm
+### 3.1. Avoiding the wrong PID
 
-Máy Linux có thể chạy nhiều Java processes: Tomcat chính, công cụ build, agent hoặc ứng dụng khác. Trước khi gọi `jcmd`, xác định PID thật từ service manager, process supervisor hoặc container namespace:
+A Linux host can run multiple Java processes: primary Tomcat, build tools, agents, or other services. Before invoking `jcmd`, verify the real PID from the service manager, process supervisor, or container namespace:
 
 ~~~bash
-# MINH HỌA Linux với service systemd tên tomcat.
-# Thay unit theo hệ thống thực tế, xác minh PID đó là JVM Tomcat.
+# ILLUSTRATIVE on Linux with systemd unit named tomcat.
+# Substitute actual unit name and verify that PID is the Tomcat JVM.
 systemctl show -p MainPID --value tomcat
 
-# Ghi thông tin tiến trình, không in toàn bộ command line/env.
+# Record process metadata without printing full command line/env.
 ps -p 18452 -o pid,ppid,user,lstart,etime,%cpu,%mem,rss,nlwp,stat,comm
 ~~~
 
-`18452` chỉ là PID giả định. **Không** chạy `jcmd 0 ...` để gửi lệnh tới mọi JVM hoặc dùng tên class mơ hồ nếu không biết có bao nhiêu process khớp. Tránh xuất `/proc/PID/environ`, `jcmd VM.system_properties` hay command line đầy đủ vào kho bằng chứng theo mặc định: chúng có thể chứa password, token, JDBC URL và system properties nhạy cảm.
+`18452` is a hypothetical PID. **Never** run `jcmd 0 ...` to broadcast commands to every JVM or match vague class names when multiple processes could match. Avoid dumping `/proc/PID/environ`, `jcmd VM.system_properties`, or full command lines into evidence folders by default: they often contain passwords, tokens, JDBC URLs, and sensitive system properties.
 
-### 3.2. Ghi metadata về quyền thu thập
+### 3.2. Recording capture permissions metadata
 
-Xác minh tài khoản chạy Tomcat và người thu thập được phép sử dụng diagnostic attach. `jcmd` thường cần cùng effective user/group với process đích và phải chạy trong môi trường có thể nhìn thấy JVM. Trên container, PID ở host và PID trong namespace container có thể khác; không nên đoán một số PID dùng chung ở mọi namespace.
+Verify the Tomcat service account and operator account are authorized to perform diagnostic attaches. `jcmd` usually requires matching effective user/group with the target process and visibility in the same PID namespace. In containers, host PIDs and container-namespace PIDs differ—never assume one PID number applies across namespaces.
 
-## 4. Thu thập tín hiệu bên ngoài JVM trước
+## 4. Capturing signals outside the JVM first
 
-Khi JVM gần như không phản hồi, số liệu từ **load balancer, monitoring, OS và DB** thường vẫn có thể truy cập. Thu snapshot:
+When the JVM barely responds, metrics from **load balancers, monitoring, OS, and DB** usually stay reachable. Capture snapshots:
 
-- RPS, tỷ lệ 4xx/5xx, latency p50/p95/p99 theo node/route.
-- Số backend healthy/unhealthy, connection/connect/read timeout và retry count tại proxy.
-- CPU, RSS, memory limit, swap, GC pause rate và restart count.
-- Tomcat Connector busy/active threads, connection count, request/error counters.
-- JDBC pool active/idle/wait, DB latency, lock waits và số connection backend.
-- Network connections, file descriptors và disk space/inodes.
-- Thay đổi gần thời điểm lỗi: release WAR, JDK/Tomcat/config, cert, DB migration, autoscaling.
+- RPS, 4xx/5xx rates, p50/p95/p99 latency by node/route.
+- Healthy/unhealthy backend counts, proxy connect/read timeouts, and retry counts.
+- CPU, RSS, memory limits, swap, GC pause rates, and restart counts.
+- Tomcat Connector busy/active threads, connection counts, request/error counters.
+- JDBC pool active/idle/waiters, DB latency, lock waits, and backend connection counts.
+- Network connections, file descriptors, and disk space/inodes.
+- Recent changes around onset: WAR releases, JDK/Tomcat/config updates, certs, DB migrations, autoscaling.
 
-Đừng thu một screenshot dashboard không có time range, timezone, query và labels node. Cần lưu lại **metric name, thời điểm, node/instance, bước lấy mẫu và cấu hình truy vấn** để người khác tái tạo.
+Never save a dashboard screenshot lacking time range, timezone, queries, and node labels. Record **metric names, timestamps, node/instance, sampling step, and query definitions** so findings stay reproducible.
 
-### 4.1. Kiểm tra URL từ phía ngoài
+### 4.1. Checking URLs from outside
 
-Ví dụ trên môi trường được phép:
+Example in an authorized environment:
 
 ~~~bash
-# Ghi status và time, không chứa token/cookie nhạy cảm.
+# Record status and timing without sensitive tokens/cookies.
 curl --silent --show-error --output /dev/null \
   --connect-timeout 2 --max-time 5 \
   --write-out 'status=%{http_code} connect=%{time_connect}s total=%{time_total}s\n' \
   https://app.example.test/catalog/health/ready
 ~~~
 
-Không dùng `-k`/`--insecure` làm bằng chứng rằng TLS production đã đúng. Nếu health cần auth, dùng cơ chế secret được cấp phép và không đưa credential vào URL/log. Request qua LB **không** chứng minh một Tomcat cụ thể khỏe; nếu có thể, đối chiếu probe trực tiếp tới **backend private IP** từ monitoring network tin cậy.
+Never pass `-k`/`--insecure` as proof production TLS works. If health checks require auth, use authorized secret mechanisms without placing credentials in URLs or logs. Requests via the LB **do not** prove a single Tomcat instance is healthy; cross-check direct probes to **private backend IPs** from a trusted monitoring network where possible.
 
-## 5. OS snapshot: CPU, RAM, I/O và kết nối
+## 5. OS snapshot: CPU, RAM, I/O, and connections
 
-Trên Linux, với PID đã xác thực:
+On Linux, for a verified PID:
 
 ~~~bash
-# Chỉ là ví dụ lệnh quan sát; không tự động chạy trên production.
+# Illustrative observation commands only; do not run blindly in production.
 date -u '+%Y-%m-%dT%H:%M:%SZ'
 uptime
 free -m
@@ -170,52 +170,52 @@ vmstat 1 3
 df -h
 df -i
 
-# Tóm tắt tình trạng Tomcat.
+# Summary of Tomcat process state.
 ps -p 18452 -o pid,user,lstart,etime,%cpu,%mem,rss,vsz,nlwp,stat,comm
 
-# CPU theo OS thread. -b cho output dạng batch và -n 1 để không loop.
+# Per-OS-thread CPU. -b for batch mode and -n 1 to avoid looping.
 top -H -b -n 1 -p 18452
 
-# Tổng quan socket TCP trên host, không phải chỉ Tomcat.
+# Host-wide TCP socket summary, not Tomcat alone.
 ss -s
 ~~~
 
-Các lệnh này có tác động thấp tương đối, nhưng dữ liệu vẫn nhạy cảm với topology/hệ thống. Không chạy vòng lặp `top` hay `lsof` vô hạn trong incident. Nếu `top -H` cho thấy TID tiêu thụ CPU cao, đổi **decimal TID → hexadecimal nid** để tìm trong HotSpot thread dump:
+These commands have relatively low impact, yet remain topology-sensitive. Never leave unbounded `top` or `lsof` loops running during incidents. When `top -H` highlights a high-CPU TID, convert **decimal TID → hexadecimal `nid`** to locate it in HotSpot thread dumps:
 
 ~~~bash
-# TID=18723 là ví dụ, không phải JVM PID.
+# TID=18723 is an example, not the JVM PID.
 printf '0x%x\n' 18723
 ~~~
 
-Trong thread dump truyền thống có trường `nid=0x...`. **NID là OS/native thread ID**, không phải Java thread ID trong ứng dụng. Với virtual threads và các JDK mới, không phải mọi virtual thread đều có TID OS riêng; cách nối NID chỉ áp dụng tốt cho platform/carrier threads.
+Traditional thread dumps print `nid=0x...`. **`nid` is the OS/native thread ID**, not the application Java thread ID. On newer JDKs with virtual threads, not every virtual thread owns a dedicated OS TID; `nid` correlation applies primarily to platform/carrier threads.
 
-### 5.1. Khi nghi hết file descriptors
+### 5.1. Suspecting file descriptor exhaustion
 
-Triệu chứng: `Too many open files`, không accept socket mới, JDBC connect lỗi hoặc log file không mở được. Snapshot:
+Symptoms: `Too many open files`, inability to accept sockets, JDBC connect errors, or log files failing to open. Snapshot:
 
 ~~~bash
-# Giới hạn FD cho PID; lệnh phụ thuộc quyền truy cập /proc.
+# FD limits for PID; depends on /proc read permissions.
 cat /proc/18452/limits
 
-# Chỉ đếm số FD, không in đường dẫn/file contents.
+# Count FDs only, without printing file paths/contents.
 find /proc/18452/fd -maxdepth 1 -type l 2>/dev/null | wc -l
 ~~~
 
-Lệnh `find` có thể báo lỗi quyền và chỉ phản ánh trạng thái tại thời điểm chạy. Đừng kết luận leak chỉ từ số FD cao: cần so với `Max open files`, baseline tải, tốc độ tăng và kết quả sau khi request bình thường giảm.
+`find` may hit permission errors and reflects only a single instant. Never diagnose a leak from high FD count alone: compare against `Max open files`, traffic baselines, growth slope, and recovery once load subsides.
 
-### 5.2. Khi disk/memory sát giới hạn
+### 5.2. When disk/memory near limits
 
-Ưu tiên **không tạo file dump lớn trên cùng filesystem** có nguy cơ đầy. Nếu disk không còn chỗ, có thể lưu snapshot nhỏ sang một volume bảo vệ khác, hoặc chỉ ghi metadata/monitoring tập trung. Thu bằng chứng phải không làm tăng thêm outage do log, heap dump hoặc artifact viết đầy đĩa.
+Prefer **not writing large dump files onto the same filesystem** at risk of filling up. When disk space is tight, write small snapshots to a separate protected volume or capture only centralized telemetry/metadata. Evidence collection must never worsen an outage by filling disks with logs, heap dumps, or artifacts.
 
-## 6. Thread dump: bằng chứng dễ mất và hữu ích nhất
+## 6. Thread dumps: the most volatile and valuable evidence
 
-**Thread dump** thể hiện stack trace, trạng thái thread và thông tin lock tại một thời điểm. Nó đặc biệt quan trọng khi Tomcat treo, worker threads bận, request chậm hoặc nghi deadlock.
+A **thread dump** captures stack traces, thread states, and lock ownership at a moment in time. It is indispensable when Tomcat hangs, workers saturate, requests crawl, or deadlocks are suspected.
 
-Đối với HotSpot JDK 17/21/25, `jcmd` là công cụ thường được dùng:
+On HotSpot JDK 17/21/25, `jcmd` is standard:
 
 ~~~bash
-# 18452 là PID giả định; thay bằng JVM Tomcat đã xác minh.
-# Ghi dump ra đường dẫn riêng có quyền đọc hạn chế.
+# 18452 is a hypothetical PID; substitute your verified Tomcat JVM.
+# Write dumps to a private path with restricted read permissions.
 jcmd 18452 Thread.print -l > thread-1.txt
 sleep 5
 jcmd 18452 Thread.print -l > thread-2.txt
@@ -223,197 +223,197 @@ sleep 5
 jcmd 18452 Thread.print -l > thread-3.txt
 ~~~
 
-Tại sao cần **2–3 lần cách nhau**? Một dump đơn có thể chụp thread đang chờ I/O bình thường. Nhiều dump cho phép phân biệt:
+Why capture **2–3 spaced dumps**? A single dump may catch a thread legitimately waiting on I/O. Multiple dumps reveal:
 
-- Cùng stack và cùng lock lặp lại qua nhiều lần → nghi deadlock/blocking lâu.
-- Cùng thread tiêu thụ CPU và stack quay trong một phương thức → nghi busy loop/CPU hotspot.
-- Phần lớn Connector workers chờ DB pool → nghẽn downstream, không phải Tomcat Connector lỗi.
-- Thread pool liên tục bận nhưng stack thay đổi nhanh → tải xử lý thật, cần đo capacity.
+- Identical stacks and locks across dumps → likely deadlock or long blocking.
+- Same thread burning CPU spinning in one method → likely busy loop/CPU hotspot.
+- Most Connector workers waiting on DB pools → downstream bottleneck, not a Tomcat Connector bug.
+- Thread pool stays busy yet stacks advance rapidly → genuine processing load requiring capacity review.
 
-**Không phải mọi thread ở trạng thái `WAITING` hay `TIMED_WAITING` đều bị treo.** Thread trong executor/selector đang idle có thể chờ là bình thường; phải so với vai trò thread, throughput, busyCount và thời gian.
+**Not every `WAITING` or `TIMED_WAITING` thread is stuck.** Idle executor/selector threads normally wait; judge against thread role, throughput, `busyCount`, and duration.
 
-### 6.1. Tác động của Thread.print
+### 6.1. Impact of `Thread.print`
 
-JDK liệt kê tác động của `Thread.print` là mức **Medium**, phụ thuộc số thread. Ở JVM có hàng chục nghìn thread hoặc đang mất ổn định, nó có thể tốn thời gian đáng kể. Đừng để pipeline lặp dump liên tục không giới hạn; ưu tiên một lần snapshot và thêm lần sau nếu còn an toàn.
+JDK docs rate `Thread.print` impact as **Medium**, scaling with thread count. On JVMs holding tens of thousands of threads or already unstable, it adds noticeable pause/overhead. Never automate unbounded dump loops; take one snapshot first and additional ones only if safe.
 
 ~~~bash
-# Kiểm tra diagnostic commands/option thực sự hỗ trợ trên JDK đích.
+# Check diagnostic commands/options actually supported on target JDK.
 jcmd 18452 help Thread.print
 jcmd 18452 help GC.heap_info
 ~~~
 
-Trong một số môi trường, attach bị vô hiệu hóa, chạy bằng JRE image không có `jcmd`, quyền OS không đủ hoặc container namespace không khớp. Ghi rõ `ATTACH_UNAVAILABLE` thay vì cố đổi quyền ngẫu nhiên khi incident đang diễn ra.
+In some environments, attach is disabled, JRE images lack `jcmd`, OS permissions are restricted, or container namespaces differ. Record `ATTACH_UNAVAILABLE` rather than randomly altering permissions mid-incident.
 
-### 6.2. Dùng tín hiệu SIGQUIT trên Unix khi attach không được
+### 6.2. Using `SIGQUIT` on Unix when attach fails
 
-Với HotSpot trên Unix/Linux, tín hiệu **SIGQUIT** thường yêu cầu JVM in thread dump ra stdout/stderr hiện tại:
+On Unix/Linux HotSpot, **`SIGQUIT`** asks the JVM to print a thread dump to its stdout/stderr stream:
 
 ~~~bash
-# CHỈ KHI đã xác minh 18452 đúng là HotSpot JVM Tomcat.
+# ONLY after verifying 18452 is the target HotSpot Tomcat JVM.
 kill -QUIT 18452
 ~~~
 
-`kill -3` tương đương SIGQUIT trên hệ Unix tương ứng. Cần xác minh log destination của process (systemd journal, `catalina.out` hoặc container stdout) **trước** khi gửi, và nhận thức JVM/vendor hoặc signal handler có thể hành xử khác. Tuyệt đối **không nhầm** với `kill -9` (SIGKILL) hoặc `kill -TERM`: các tín hiệu này dừng process thay vì tạo thread dump theo cách trên.
+`kill -3` equals `SIGQUIT` on matching Unix systems. Confirm where the process's stdout/stderr goes (systemd journal, `catalina.out`, or container stdout) **before** sending it, and note JVM vendors or custom signal handlers may differ. Never confuse it with `kill -9` (`SIGKILL`) or `kill -TERM`, which terminate the process instead of dumping threads.
 
-### 6.3. Nếu Tomcat Manager có sẵn
+### 6.3. When Tomcat Manager is available
 
-Tomcat Manager text API có:
+Tomcat Manager's text API offers:
 
 ~~~text
 /manager/text/threaddump
 ~~~
 
-Nó có thể trả một JVM thread dump qua HTTP, phù hợp khi không thể attach qua shell nhưng Manager đã được cấp quyền. **Không mở Manager hoặc role `manager-script` ra Internet chỉ để điều tra**; dùng HTTPS, account tách biệt và mạng quản trị tin cậy. Endpoint này không thay thế chứng cứ OS CPU per thread, heap, socket, proxy logs.
+It returns a JVM thread dump over HTTP, useful when shell attach is blocked yet Manager is authorized. **Never open Manager or `manager-script` to the Internet solely for diagnostics**; require HTTPS, isolated credentials, and trusted management networks. This endpoint still does not replace OS per-thread CPU, heap, socket, or proxy logs.
 
-## 7. Virtual threads trên JDK mới: tránh dump thiếu dữ liệu
+## 7. Virtual threads on newer JDKs: avoiding incomplete dumps
 
-Ứng dụng Java có thể dùng **virtual threads** (JDK 21+) bên cạnh platform threads; một số cấu hình executor/ứng dụng có hàng nghìn virtual threads. Lệnh `jcmd Thread.print` truyền thống không nhất thiết trình bày **tất cả unmounted virtual threads** như mong đợi.
+Java apps can run **virtual threads** (JDK 21+) alongside platform threads; some executors/apps spawn thousands of virtual threads. Traditional `jcmd Thread.print` does not necessarily list **all unmounted virtual threads** as expected.
 
-Trên JDK 21, có:
+On JDK 21:
 
 ~~~bash
-# JVM sẽ ghi ra file ở namespace/filesystem mà JVM nhìn thấy.
+# The JVM writes to a path inside the JVM's own namespace/filesystem.
 jcmd 18452 Thread.dump_to_file -format=json /secure/evidence/vthreads.json
 ~~~
 
-Theo tài liệu Java 21, `Thread.dump_to_file` có thể ghi thông tin platform và virtual threads ở dạng text/JSON, hữu ích để xem nhiều task bị chờ I/O. Tuy nhiên, kiểu dump này không có đầy đủ object addresses, lock/JNI/heap statistics như HotSpot traditional dump. Nếu nghi lock contention, nên giữ cả `Thread.print -l` và `Thread.dump_to_file` khi được phép.
+Per Java 21 docs, `Thread.dump_to_file` writes platform and virtual thread snapshots in text or JSON, helpful for spotting thousands of I/O-blocked tasks. However, it omits full object addresses and lock/JNI/heap stats found in traditional HotSpot dumps. If lock contention is suspected, keep both `Thread.print -l` and `Thread.dump_to_file` where permitted.
 
-**Đừng giả định file path của người chạy `jcmd` giống path mà target JVM nhìn thấy** khi target ở container: lệnh có thể chạy từ host nhưng file được JVM ghi trong mount namespace của container. Kiểm tra directory đã tồn tại, có quyền ghi và có chỗ trống trước khi dùng.
+**Never assume the operator's shell path matches the target JVM's path** in containers: running from the host writes inside the container's mount namespace. Verify the target directory exists, is writable, and has space beforehand.
 
-## 8. GC và heap: phân biệt dấu hiệu với hành động phá hiện trạng
+## 8. GC and heap: separating diagnostic signals from state-altering actions
 
-Triệu chứng memory thường có ít nhất ba lớp:
+Memory symptoms span at least three layers:
 
-| Lớp | Dấu hiệu | Bằng chứng ban đầu |
+| Layer | Symptoms | Initial evidence |
 |---|---|---|
-| Java heap | Old generation cao, GC liên tục, `OutOfMemoryError: Java heap space` | Heap used/committed/max, GC logs, allocation rate |
-| Native/off-heap | RSS tăng dù heap ổn, direct buffer/native leak, metaspace/thread stacks | RSS, NMT nếu bật, metaspace, số thread/FD |
-| Container/cgroup/OS | Bị OOMKilled dù JVM chưa kịp ghi OOME | Memory limit, cgroup OOM events, kernel/pod event |
+| Java heap | High old generation, continuous GC, `OutOfMemoryError: Java heap space` | Heap used/committed/max, GC logs, allocation rate |
+| Native/off-heap | RSS climbs while heap stays steady, direct buffer/native leaks, metaspace/thread stacks | RSS, NMT if enabled, metaspace, thread/FD counts |
+| Container/cgroup/OS | `OOMKilled` before JVM writes OOME | Memory limits, cgroup OOM events, kernel/pod events |
 
-**RSS cao không nhất thiết heap leak**; heap used thấp không chứng minh process không thể bị OOMKilled. Trong môi trường container, memory limit còn bao gồm native memory, thread stacks, direct buffers và một số chi phí khác.
+**High RSS does not automatically mean a heap leak**; low heap used does not guarantee the process cannot be `OOMKilled`. Container memory limits include native memory, thread stacks, direct buffers, and OS overhead.
 
-### 8.1. Lệnh JVM tương đối nhẹ để lấy dấu hiệu
+### 8.1. Relatively lightweight JVM diagnostic commands
 
 ~~~bash
-# Tên lệnh/impact tùy JDK/vendor và số thread/heap.
+# Exact command names/impact vary by JDK/vendor and thread/heap size.
 jcmd 18452 VM.uptime
 jcmd 18452 VM.version
 jcmd 18452 GC.heap_info
 
-# jstat báo sử dụng GC qua các mẫu, nếu JDK có công cụ này.
+# jstat samples GC stats if bundled in the JDK.
 jstat -gcutil 18452 1000 3
 ~~~
 
-`GC.heap_info` và `jstat` có thể cho biết heap/GC đang tiến triển thế nào; chúng không thay thế heap analysis. Không coi một snapshot heap 80% là leak: xem xu hướng **sau GC**, tỷ lệ allocation, throughput, pause và tải.
+`GC.heap_info` and `jstat` show current heap/GC status; they do not replace heap analysis. Never call one 80% heap snapshot a leak: inspect **post-GC** trends, allocation rates, throughput, pauses, and load.
 
-### 8.2. Native Memory Tracking có điều kiện khởi động
+### 8.2. Native Memory Tracking requires startup flags
 
-`jcmd 18452 VM.native_memory summary` chỉ cung cấp dữ liệu hữu ích nếu JVM đã được khởi động với **Native Memory Tracking** phù hợp, ví dụ `-XX:NativeMemoryTracking=summary` hoặc `detail`. Không thể tự bật mức NMT lúc process đang gặp lỗi rồi giả định có lịch sử đầy đủ trước đó.
+`jcmd 18452 VM.native_memory summary` yields useful data only if the JVM started with **Native Memory Tracking** enabled, e.g., `-XX:NativeMemoryTracking=summary` or `detail`. You cannot switch NMT on mid-incident and expect retroactive history.
 
 ~~~bash
-# Chỉ chạy khi NMT đã bật và có quyền; output có thể nhạy cảm.
+# Run only when NMT is enabled and permitted; output can be sensitive.
 jcmd 18452 VM.native_memory summary
 ~~~
 
-NMT chỉ mô tả các loại allocation mà nó theo dõi; không tự phản ánh mọi native memory allocation của các thư viện bên thứ ba. So sánh NMT với RSS và số liệu OS, không dùng như bằng chứng duy nhất.
+NMT tracks only JVM-instrumented allocations—it omits third-party native library allocations. Cross-check NMT against RSS and OS metrics rather than relying on it alone.
 
-## 9. Heap dump và histogram: không nằm trong checklist mặc định
+## 9. Heap dumps and histograms: never part of default checklists
 
-Một heap dump HPROF có thể chứa **mật khẩu, token, cookie, thông tin cá nhân, nội dung request/session và dữ liệu nghiệp vụ**. Nó cũng có thể lớn tương đương kích thước heap, gây I/O nặng và **pause** đáng kể; một số lệnh có thể yêu cầu full GC.
+An HPROF heap dump can hold **passwords, tokens, cookies, personal info, request/session payloads, and confidential business data**. It can match full heap size, cause heavy disk I/O, and induce **major pauses**; some commands trigger full GCs.
 
-Trên HotSpot, ví dụ:
+HotSpot example:
 
 ~~~bash
-# MINH HỌA lệnh TÁC ĐỘNG CAO.
-# Không chạy khi chưa được phê duyệt, xác nhận disk/PII/downtime.
+# ILLUSTRATIVE HIGH-IMPACT COMMAND.
+# Never run without approval and checking disk/PII/downtime impact.
 jcmd 18452 GC.heap_dump /secure/evidence/tomcat-before-restart.hprof
 
-# Heap histogram cũng có thể ảnh hưởng hiệu năng/GC.
+# Heap histograms can also impact performance/GC.
 jcmd 18452 GC.class_histogram
 ~~~
 
-Theo hướng dẫn `jcmd`, `GC.heap_dump` có impact cao và thông thường yêu cầu full GC trừ khi dùng tùy chọn được tài liệu hóa như `-all`, nhưng `-all` cũng thay đổi đối tượng được ghi vào dump. Không tự thêm `-all` như “cờ tăng tốc không có tác dụng phụ”. Đọc `jcmd <pid> help GC.heap_dump` cho JDK thực tế rồi cân nhắc với chuyên gia JVM/incident commander.
+Per `jcmd` docs, `GC.heap_dump` carries high impact and normally triggers a full GC unless using documented flags like `-all`, yet `-all` changes which objects enter the dump. Never slap `-all` on blindly as a “harmless speedup flag”. Read `jcmd <pid> help GC.heap_dump` on your actual JDK and coordinate with JVM specialists/incident commanders.
 
-### 9.1. Khi nào mới cân nhắc heap dump?
+### 9.1. When is a heap dump justified?
 
-- OOM/retained memory nghiêm trọng có khả năng tái hiện thấp.
-- Đã drain node hoặc còn capacity để chấp nhận pause/I/O và downtime.
-- Có đủ dung lượng trên volume riêng; không để dump làm đầy filesystem chứa log/database.
-- Có nơi lưu mã hóa, ACL, retention và người có thẩm quyền phân tích.
-- Đã đánh giá việc thu thập có thể làm sự cố nặng hơn không.
+- Severe OOM/retained-memory bug unlikely to reproduce easily.
+- Node is drained or spare capacity absorbs pauses, I/O, and downtime.
+- Ample space on an isolated volume—never fill disks shared with logs or databases.
+- Encrypted storage, strict ACLs, retention rules, and authorized analysts are ready.
+- Confirmed capture will not worsen the live outage.
 
-Trong đa số incident 502/504 do DB/ThreadPool, **thread dumps + JMX + proxy/DB metrics** hữu ích và an toàn hơn heap dump lập tức.
+For most DB/ThreadPool 502/504 incidents, **thread dumps + JMX + proxy/DB metrics** are safer and far more informative than an immediate heap dump.
 
-### 9.2. Không kích hoạt full GC tùy tiện
+### 9.2. Never trigger full GCs casually
 
-Tomcat Manager có `/manager/text/findleaks` để tìm dấu hiệu classloader leak sau stop/redeploy, nhưng tài liệu cảnh báo lệnh này **có thể kích hoạt full GC**. Không dùng nó như lệnh chẩn đoán “nhẹ” trước restart; đặc biệt tránh trên node đang chịu latency nghiêm trọng.
+Tomcat Manager exposes `/manager/text/findleaks` to spot classloader leaks after stop/redeploy, yet docs warn it **can trigger a full GC**. Never treat it as a “lightweight” pre-restart check—especially avoid it on nodes already suffering severe latency.
 
-## 10. Java Flight Recorder: chụp recording đã có
+## 10. Java Flight Recorder: capturing an already-running recording
 
-**Java Flight Recorder (JFR)** có thể cung cấp sự kiện GC, CPU profiling, thread scheduling, lock contention, allocation và exception theo cấu hình recording. Nếu JVM đã có recording đang chạy trước incident, lưu lại dữ liệu có sẵn **trước restart**:
+**Java Flight Recorder (JFR)** captures GC events, CPU profiles, thread scheduling, lock contention, allocations, and exceptions per configuration. If a continuous recording was already running before the incident, dump it **before restarting**:
 
 ~~~bash
-# Xem các recording hiện có, không tạo mới.
+# Inspect existing recordings without starting a new one.
 jcmd 18452 JFR.check
 
-# Chỉ khi có recording đang chạy, path ghi hợp lệ và được phê duyệt.
+# Only if a recording is active, path is valid, and action is approved.
 jcmd 18452 JFR.dump filename=/secure/evidence/tomcat-incident.jfr
 ~~~
 
-Theo tài liệu JDK 21, `JFR.dump` ghi dữ liệu từ recording đang chạy ra file và **không tự dừng recording đó**. Không nhầm với `JFR.stop`. Một snapshot JFR có thể rất hữu ích cho incident xuất hiện trước khi bắt đầu điều tra, trong khi bật recording mới sau khi lỗi xảy ra chỉ ghi **từ thời điểm mới**.
+Per JDK 21 documentation, `JFR.dump` writes data from a running recording to disk **without stopping it**. Do not confuse with `JFR.stop`. An existing JFR snapshot captures history leading up to the incident, whereas starting a new recording post-onset only captures **from that moment forward**.
 
-JFR có chi phí không bằng 0; nếu chưa có recording, chỉ bật mới với cấu hình, giới hạn size/duration, CPU/memory và phê duyệt rõ ràng. Kiểm tra `jcmd <pid> help JFR.dump` trên phiên bản JDK thực tế. File JFR cũng có thể chứa class names, stack traces, thông tin thread và dữ liệu nhạy cảm, phải bảo vệ như incident artifact.
+JFR overhead is non-zero; if none is active, start one only with explicit settings, size/duration caps, CPU/memory review, and approval. Check `jcmd <pid> help JFR.dump` on your live JDK. JFR files can also contain class names, stack traces, thread data, and sensitive values—protect them as sensitive incident artifacts.
 
-## 11. Các số liệu sống trong Tomcat qua JMX
+## 11. Live Tomcat metrics via JMX
 
-Tomcat cung cấp nhiều MBean hữu ích khi JVM vẫn đáp ứng. Tên ObjectName/domain có thể thay đổi theo Host/Connector/name, nên hãy **liệt kê MBean trên instance thật** thay vì hardcode một ObjectName rồi tin rằng đó là mọi Connector.
+Tomcat exposes useful MBeans while the JVM responds. ObjectNames and domains vary by Host/Connector/name, so **list MBeans on the live instance** instead of hardcoding one ObjectName and assuming it covers every Connector.
 
-| Nhóm MBean/JMX | Ví dụ chỉ số | Câu hỏi vận hành |
+| MBean/JMX group | Example metrics | Operational question |
 |---|---|---|
-| `Catalina:type=ThreadPool,*` | `currentThreadCount`, `currentThreadsBusy`, `maxThreads`, `connectionCount` tùy Connector | Worker có bão hòa hay không? |
-| `Catalina:type=GlobalRequestProcessor,*` | `requestCount`, `errorCount`, `processingTime`, `bytesReceived`, `bytesSent` | Node còn xử lý request? Tỷ lệ lỗi mới? |
-| `Catalina:type=Manager,*` | `activeSessions`, session expired/created | Session tăng đột biến hay gần timeout? |
-| JVM `Memory`/`GarbageCollector` | Heap/non-heap, collection count/time | GC pause tăng? Memory sau GC ra sao? |
-| JDBC DataSource factory | Active/idle/waiters, borrow failures tùy pool | DB pool cạn hay leak connection? |
-| Executor/Tomcat Connector | Queue, threads, active requests tùy implementation | Nút thắt ở worker, queue hay downstream? |
+| `Catalina:type=ThreadPool,*` | `currentThreadCount`, `currentThreadsBusy`, `maxThreads`, `connectionCount` (Connector-dependent) | Are workers saturated? |
+| `Catalina:type=GlobalRequestProcessor,*` | `requestCount`, `errorCount`, `processingTime`, `bytesReceived`, `bytesSent` | Is the node still serving? Are error rates spiking? |
+| `Catalina:type=Manager,*` | `activeSessions`, session expired/created | Did sessions spike or near timeouts? |
+| JVM `Memory`/`GarbageCollector` | Heap/non-heap, collection count/time | Are GC pauses climbing? What is post-GC heap? |
+| JDBC DataSource factory | Active/idle/waiters, borrow failures per pool | Is the DB pool exhausted or leaking connections? |
+| Executor/Tomcat Connector | Queue, threads, active requests per implementation | Is the choke point in workers, queues, or downstream? |
 
-MBean request counters thường **tích lũy từ khi process start**. Chênh lệch giữa hai mẫu cùng JVM mới có ý nghĩa để tính rate. Không dùng một giá trị `errorCount=10000` để nói “10.000 errors trong phút vừa rồi” nếu chưa có timestamp và counter delta. Sau restart, reset counter là bình thường; monitoring phải nhận biết process identity.
+MBean request counters usually **accumulate since process start**. Only the delta between two samples on the same JVM yields rates. Never read `errorCount=10000` as “10,000 errors in the last minute” without timestamps and counter deltas. Post-restart counter resets are normal; monitoring must track process identity.
 
-### 11.1. Tomcat Manager status khi không có JMX client
+### 11.1. Tomcat Manager status without a JMX client
 
-Nếu ứng dụng Manager đã được triển khai và được phép sử dụng, có endpoint:
+If Manager is deployed and authorized, endpoints include:
 
 ~~~text
 https://admin.internal.example.test/manager/status?JSON=true
 https://admin.internal.example.test/manager/status/all?JSON=true
 ~~~
 
-Quyền `manager-status` phù hợp cho nhu cầu chỉ quan sát. Endpoint có thể cung cấp JVM/Connector details, không phải tất cả số liệu ứng dụng/JDBC. **Không** mở Manager ra Internet công khai, không cấp `manager-script`/`manager-jmx` nếu chỉ cần status và không đặt mật khẩu vào URL/shell history.
+The `manager-status` role fits read-only inspection. It exposes JVM/Connector details, though not all app/JDBC metrics. **Never** expose Manager to the public Internet, never grant `manager-script`/`manager-jmx` when only status is needed, and never put passwords in URLs or shell history.
 
-### 11.2. Snapshot theo nhịp là quan trọng
+### 11.2. Spaced snapshots matter
 
-Nếu có thể, lấy một mẫu khi sự cố đang xảy ra và một mẫu vài giây sau, cùng labels node/JVM. Ví dụ `currentThreadsBusy=200/200` lặp lại, trong khi throughput giảm, củng cố giả thuyết thread pool bị chặn; nếu busy giảm và RPS tăng, diễn biến có thể là burst ngắn. So sánh với baseline lúc khỏe và dữ liệu proxy/DB, không kết luận root cause chỉ từ một chỉ số.
+Where safe, take one sample during the failure and another seconds later with matching node/JVM labels. Repeated `currentThreadsBusy=200/200` alongside falling throughput strengthens a blocked-pool hypothesis; falling busy count with rising RPS suggests a brief burst. Correlate with healthy baselines and proxy/DB data rather than diagnosing from one number.
 
-## 12. Bảo toàn logs trước khi chúng bị rotate hoặc mất
+## 12. Preserving logs before rotation or loss
 
-Tập trung vào **khung thời gian** trước alert, trong alert và ngay sau hành động phục hồi. Các nguồn:
+Focus on the **time window** just before the alert, during the outage, and immediately after recovery. Sources:
 
-| Nguồn | Gợi ý tìm | Dữ liệu |
+| Source | Where to look | Data |
 |---|---|---|
 | Catalina/JULI | `$CATALINA_BASE/logs/catalina.*.log`, `localhost.*.log` | Startup, Context failures, stack traces |
-| AccessLogValve | `*_access_log.*` hoặc đường dẫn trong cấu hình Valve | URL path, method, status, latency, client IP |
-| Console/systemd | `journalctl -u <unit>` | Stderr/stdout, JVM errors, signal/thread dump |
-| JVM GC log | Output `-Xlog:gc*` nếu đã bật | GC pauses, allocation/heap history |
-| JVM fatal/OOM artifacts | `hs_err_pid*.log`/heap dump nếu đã được tạo | VM crash, OOME, native failure |
-| Reverse proxy/LB | Edge access/error logs và traces | 502/503/504, upstream node, timeout/retry |
-| Database/JDBC pool | DB logs, connection wait, query/lock timings | Tình trạng downstream |
-| Orchestrator/OS | Pod events, cgroup OOM, kernel/syslog | OOMKilled, eviction, restart reason |
+| `AccessLogValve` | `*_access_log.*` or configured Valve path | URL paths, methods, statuses, latency, client IPs |
+| Console/systemd | `journalctl -u <unit>` | Stderr/stdout, JVM errors, signals/thread dumps |
+| JVM GC log | `-Xlog:gc*` output if enabled | GC pauses, allocation/heap history |
+| JVM fatal/OOM artifacts | `hs_err_pid*.log`/heap dumps if generated | VM crashes, OOMEs, native failures |
+| Reverse proxy/LB | Edge access/error logs and traces | 502/503/504, upstream nodes, timeouts/retries |
+| Database/JDBC pool | DB logs, connection waits, query/lock timings | Downstream health |
+| Orchestrator/OS | Pod events, cgroup OOMs, kernel/syslog | `OOMKilled`, evictions, restart reasons |
 
-**Không chỉ copy file “mới nhất”**: access/GC log có thể đã xoay sang file khác trong giờ incident. Thu cả metadata về đường dẫn, thời gian cập nhật, timezone, retention và nguồn lưu trữ. Nếu volume ephemeral, copy đến nơi an toàn trước khi pod/container bị thay thế.
+**Never copy only the “latest” file**: access/GC logs may have rotated during the incident hour. Record file paths, mtimes, timezones, retention, and storage locations. On ephemeral volumes, copy to durable storage before the pod/container is replaced.
 
-### 12.1. Access log giúp xác định lớp lỗi
+### 12.1. Access logs isolate the failing layer
 
-Đối chiếu theo request/correlation ID khi có:
+Correlate by request/correlation ID when available:
 
 ~~~text
 Client -> LB -> Tomcat Connector -> Servlet -> DB
@@ -421,82 +421,82 @@ Client -> LB -> Tomcat Connector -> Servlet -> DB
         504      200? timeout      query blocked?
 ~~~
 
-Nếu LB trả 504 nhưng Tomcat access log vẫn ghi 200 sau vài chục giây, có thể response đến quá muộn so với proxy timeout; điều này khác lỗi Tomcat trả 500 sớm. Nếu LB có 502 nhưng Tomcat không có access log tương ứng, kiểm tra TCP/TLS/AJP/connect/HTTP parser hoặc logging scope trước khi quy lỗi cho Servlet.
+If the LB logs `504` while Tomcat access logs record `200` tens of seconds later, the response arrived past the proxy timeout—completely different from Tomcat returning `500` early. If the LB logs `502` with zero matching Tomcat access log entries, inspect TCP/TLS/AJP/connect/HTTP parsing or logging scope before blaming Servlets.
 
-### 12.2. Các đơn vị thời gian phải nhất quán
+### 12.2. Keep time units consistent
 
-`AccessLogValve` token `%D` dùng **mili giây trên Tomcat 9** nhưng **micro giây trên Tomcat 10.1/11**. Với Tomcat 10.1/11 có thể dùng `%{ms}T` để ghi rõ milliseconds. Đừng so trực tiếp “duration=100000” từ Tomcat 11 với “duration=100” từ Tomcat 9 khi thực tế cả hai là 100 ms.
+`AccessLogValve` `%D` logs **milliseconds on Tomcat 9** yet **microseconds on Tomcat 10.1/11**. On Tomcat 10.1/11, `%{ms}T` explicitly logs milliseconds. Never compare “duration=100000” from Tomcat 11 directly against “duration=100” from Tomcat 9 when both represent 100 ms.
 
-Timestamps của proxy, Tomcat, JVM và DB phải được chuẩn hóa timezone/clock skew. Dùng UTC khi lập timeline, giữ timestamp gốc trong bản ghi nguồn để có thể audit.
+Normalize proxy, Tomcat, JVM, and DB timestamps for timezone and clock skew. Use UTC in incident timelines while preserving original raw timestamps for auditability.
 
-## 13. Container và Kubernetes: bằng chứng dễ biến mất hơn
+## 13. Containers and Kubernetes: evidence vanishes faster
 
-Một container Tomcat có thể bị orchestrator thay thế trước khi người vận hành attach được JVM. Trong Kubernetes, Pod mới thường có UID khác; `kubectl logs --previous` chỉ đọc log của **container instance trước trong Pod đang được truy vấn** nếu còn tồn tại, không phải kho lịch sử vĩnh viễn của mọi Pod bị xóa.
+An orchestrator can replace a Tomcat container before operators ever attach to the JVM. In Kubernetes, a replacement Pod gets a new UID; `kubectl logs --previous` reads only logs from the **prior container instance within that same queried Pod** if still present—not permanent history across deleted Pods.
 
-Ví dụ minh họa từ máy có `kubectl` được cấp quyền:
+Illustrative commands from an authorized `kubectl` workstation:
 
 ~~~bash
-# Thay namespace/pod/container đúng thực tế.
+# Replace namespace/pod/container with actual values.
 kubectl -n prod get pod catalog-abc123 -o wide
 kubectl -n prod describe pod catalog-abc123
 
-# Chụp log container hiện tại với timestamps, trong cửa sổ ngắn.
+# Fetch current container logs with timestamps over a narrow window.
 kubectl -n prod logs catalog-abc123 -c tomcat \
   --timestamps --since=30m
 
-# Nếu container đã restart TRONG CÙNG POD và log trước còn:
+# If the container restarted INSIDE THE SAME POD and prior logs remain:
 kubectl -n prod logs catalog-abc123 -c tomcat \
   --previous --timestamps
 
-# Xem nguyên nhân restart/last termination trong Pod status.
+# Inspect restart reasons/last termination in Pod status.
 kubectl -n prod get pod catalog-abc123 -o json
 ~~~
 
-Các lệnh chỉ để học; chỉ chạy ở cluster bạn được ủy quyền, bảo vệ output vì Pod metadata/log có thể chứa internal endpoints, secret references hoặc dữ liệu người dùng. `kubectl describe` hiển thị sự kiện scheduling, probe failures, OOMKilled hoặc eviction tùy quyền/retention. **Không đồng nhất** một exit code 137 với OOMKilled trong mọi trường hợp; xác minh `lastState.terminated.reason`, cgroup/kernel records và lịch sử orchestration.
+Commands are for learning; run only on authorized clusters and protect output since Pod metadata/logs can expose internal endpoints, secret references, or user data. `kubectl describe` reveals scheduling events, probe failures, `OOMKilled`, or evictions per permissions/retention. **Never equate exit code 137 blindly with `OOMKilled`** in every case; verify `lastState.terminated.reason`, cgroup/kernel records, and orchestration events.
 
-### 13.1. Thứ tự thu thập khi Pod còn sống
+### 13.1. Capture order while a Pod is still alive
 
-1. Ghi Pod name **và UID**, container ID, image digest, node name, restart count và start time.
-2. Xuất logs/metrics ra kho tập trung hoặc một nơi bền vững có quyền phù hợp.
-3. Nếu cần JVM snapshot, chạy `jcmd` **trong đúng process namespace** hoặc cơ chế debug được cluster cho phép; path output phải nằm trên volume có thể lấy ra.
-4. Chỉ sau đó mới thực hiện drain/rolling replacement theo runbook.
+1. Record Pod name **and UID**, container ID, image digest, node name, restart count, and start time.
+2. Ship logs/metrics to central storage or an access-controlled durable location.
+3. If JVM snapshots are needed, run `jcmd` **inside the exact process namespace** via an approved cluster debug mechanism, writing outputs to an extractable volume.
+4. Only then perform drain/rolling replacement per runbook.
 
-Không tự động `kubectl delete pod`, `rollout restart` hoặc tăng replicas chỉ vì cần “xử lý nhanh” nếu chưa hiểu tác động session, readiness và DB. Khi cả cluster đang lỗi vì DB, restart mọi Pod có thể tạo connection storm và làm tình hình tệ hơn.
+Never reflexively run `kubectl delete pod`, `rollout restart`, or scale-out simply to “fix it fast” without checking impact on sessions, readiness, and DB load. During a shared DB outage, restarting every Pod triggers connection storms and worsens the failure.
 
-### 13.2. systemd và host-based Tomcat
+### 13.2. systemd and host-based Tomcat
 
-Trên VM dùng systemd, log của process cũ có thể còn trong journal nếu retention cho phép:
+On systemd VMs, prior process logs may remain in the journal depending on retention:
 
 ~~~bash
-# Chỉ là ví dụ khi unit thực tế có tên tomcat.
+# Example only when the actual unit is named tomcat.
 journalctl -u tomcat --since '2026-11-28 09:30:00 UTC' \
   --until '2026-11-28 10:30:00 UTC' --no-pager
 ~~~
 
-Không đưa toàn bộ `journalctl` hoặc thông tin system properties lên ticket công khai. Kiểm tra `catalina.out` có thực sự tồn tại không: Java chạy dưới systemd/Windows/container không nhất thiết dùng file này.
+Never paste full `journalctl` output or system properties onto public tickets. Verify whether `catalina.out` actually exists: Java running under systemd, Windows Services, or containers often does not use that file.
 
-## 14. Runbook nhanh: snapshot ít tác động trên Linux
+## 14. Quick runbook: low-impact Linux snapshot
 
-Script sau chỉ **đọc/ghi bằng chứng** cho một PID do người vận hành đã xác minh. Nó **không restart, không kill, không heap dump và không full GC**. Đây là mẫu để điều chỉnh/test trên staging, không phải phần mềm forensic tổng quát:
+This script only **reads/saves evidence** for an operator-verified PID. It **never restarts, kills, heap-dumps, or triggers full GC**. Adapt and test it in staging rather than treating it as a universal forensic suite:
 
 ~~~bash
 #!/usr/bin/env bash
 set -u
 umask 077
 
-# Cách gọi lab: ./capture-tomcat.sh <verified-jvm-pid> <restricted-dir>
-# Ví dụ: ./capture-tomcat.sh 18452 /var/tmp/tomcat-incidents
+# Lab usage: ./capture-tomcat.sh <verified-jvm-pid> <restricted-dir>
+# Example: ./capture-tomcat.sh 18452 /var/tmp/tomcat-incidents
 PID="${1:-}"
 ROOT="${2:-}"
 
 case "$PID" in
   ''|*[!0-9]*)
-    echo "Cần PID số nguyên của JVM Tomcat đã được xác minh" >&2
+    echo "Requires verified integer PID of the Tomcat JVM" >&2
     exit 2 ;;
 esac
 
 if [ -z "$ROOT" ] || ! kill -0 "$PID" 2>/dev/null; then
-  echo "Cần ROOT có quyền ghi và PID còn sống/có quyền truy cập" >&2
+  echo "Requires writable ROOT and a live/accessible PID" >&2
   exit 2
 fi
 
@@ -533,154 +533,154 @@ fi
 printf 'Evidence directory: %s\n' "$OUT"
 ~~~
 
-Trong môi trường có namespace/container khác, ví dụ path output phải được điều chỉnh. Script có thể thất bại một phần (tool thiếu, process đã dừng hoặc attach không có quyền); **không tuyên bố PASS chỉ vì directory tồn tại**. Kiểm tra từng file có dữ liệu hợp lệ và có timestamp, sau đó thêm manifest cho những snapshot từ monitoring/proxy/DB.
+In namespaced/containerized environments, adapt output paths accordingly. Partial failures can happen (missing tools, stopped process, attach permission denied); **never declare PASS just because the output directory exists**. Verify each file holds valid timestamped contents, and pair with manifests covering monitoring/proxy/DB snapshots.
 
-### 14.1. Script cố ý **không** làm gì?
+### 14.1. What this script intentionally does **not** do
 
-- Không tự tìm JVM theo tên mơ hồ vì có nguy cơ attach nhầm.
-- Không đọc `/proc/PID/environ`, password, cookie, heap dump hoặc tất cả Java system properties.
-- Không chạy `GC.run`, `findleaks`, `kill -9`, `systemctl restart`, `kubectl delete pod`.
-- Không tự copy toàn bộ `CATALINA_BASE` hoặc config chứa secrets.
-- Không tự gửi artifact lên hệ thống ngoài được bảo vệ kém.
+- Does not auto-match JVMs by vague name to avoid attaching to the wrong process.
+- Does not read `/proc/PID/environ`, passwords, cookies, heap dumps, or all Java system properties.
+- Does not run `GC.run`, `findleaks`, `kill -9`, `systemctl restart`, or `kubectl delete pod`.
+- Does not copy all of `CATALINA_BASE` or configs containing secrets.
+- Does not transmit artifacts to poorly secured external destinations.
 
-Những việc bổ sung cần được quyết định theo mức tác động và quyền vận hành.
+Any deeper capture requires weighing blast radius and operational authorization.
 
-## 15. Chẩn đoán CPU 100% trước restart
+## 15. Diagnosing 100% CPU before restarting
 
-Giả sử Tomcat A dùng CPU cao và p99 tăng:
+Suppose Tomcat A burns high CPU and p99 spikes:
 
-1. Chụp CPU của **process** và CPU theo **OS thread** bằng `top -H`; xác nhận không phải DB/proxy/host khác dùng CPU.
-2. Lấy 2–3 HotSpot thread dumps trong khoảng ngắn.
-3. Map OS TID (decimal) từ `top -H` sang `nid=0x...` (hex) trong dump; kiểm tra stack của thread CPU nóng.
-4. Đối chiếu request/URL/correlation IDs tại cùng thời điểm; phân biệt CPU thật trong ứng dụng với GC/JIT/native.
-5. Nếu có JFR đang chạy, dump recording để xem samples/GC/lock contention.
-6. Kiểm tra biến cố mới: rollout, data skew, request flood, dead loop, JSON serialization lớn, log formatting tốn CPU.
+1. Capture **process CPU** and **per-OS-thread CPU** via `top -H`; confirm DB/proxy/sibling processes are not the consumer.
+2. Capture 2–3 closely spaced HotSpot thread dumps.
+3. Map hot OS TIDs (decimal) from `top -H` to `nid=0x...` (hex) in the dumps; inspect those stacks.
+4. Correlate requests/URLs/correlation IDs in the same window; separate app CPU from GC/JIT/native work.
+5. If JFR is active, dump the recording for CPU samples, GC, and lock contention.
+6. Check recent triggers: rollouts, data skew, request floods, infinite loops, huge JSON serialization, expensive log formatting.
 
-**Ví dụ giả thuyết khác nhau:**
+**Different hypotheses:**
 
-| Bằng chứng | Giả thuyết | Bước kiểm tra tiếp |
+| Evidence | Hypothesis | Next check |
 |---|---|---|
-| Một worker thread luôn RUNNABLE ở cùng đoạn code | Busy loop/thuật toán nặng | CPU profile, code path, dữ liệu đầu vào |
-| Các thread GC/VM hoạt động nhiều, pause tăng | Memory pressure/GC thrashing | GC log, heap after GC, allocation rate |
-| Nhiều worker blocked trên cùng monitor | Lock contention | Lock owner, stack của thread giữ lock |
-| CPU host cao nhưng Tomcat process không cao | Nguyên nhân ngoài Tomcat | Node-level processes, CPU throttling, noisy neighbor |
+| One worker thread stays `RUNNABLE` in the same code | Busy loop/expensive algorithm | CPU profile, code path, input data |
+| GC/VM threads heavily active, rising pauses | Memory pressure/GC thrashing | GC logs, post-GC heap, allocation rate |
+| Many workers `BLOCKED` on one monitor | Lock contention | Lock owner, stack of thread holding the lock |
+| High host CPU while Tomcat process CPU stays low | External cause outside Tomcat | Host processes, CPU throttling, noisy neighbors |
 
-`RUNNABLE` không chứng minh thread đang dùng 100% CPU; nó có thể đang ở native/socket operation. Cần OS CPU sampling và nhiều thread dumps.
+`RUNNABLE` alone does not prove 100% CPU burn; a thread may be inside native/socket operations. Pair OS CPU sampling with multiple thread dumps.
 
-## 16. Chẩn đoán 502/503/504 và request bị treo
+## 16. Diagnosing 502/503/504 and hung requests
 
-Khi proxy báo lỗi:
+When proxies report errors:
 
-- **502**: thường liên quan backend connection reset, invalid response, TLS/protocol mismatch hoặc upstream failure.
-- **503**: thường là không còn backend khỏe hoặc không có capacity, nhưng cũng có thể do ứng dụng chủ động trả.
-- **504**: proxy timeout chờ upstream; chưa đủ kết luận Tomcat “treo”.
+- **`502`**: typically backend connection resets, malformed responses, TLS/protocol mismatches, or upstream failures.
+- **`503`**: typically no healthy backends or capacity exhausted, though apps can also return 503 intentionally.
+- **`504`**: proxy timeout waiting on upstream; not yet proof Tomcat is “hung”.
 
-Thứ tự lấy bằng chứng:
+Evidence order:
 
-1. Proxy access/error logs: upstream name/IP, connect time, response time, retries và nguyên nhân 502/503/504.
-2. Tomcat access log cùng request ID/URL, kết quả status, duration và timestamp.
-3. Tomcat JMX: `currentThreadsBusy/maxThreads`, active connections, request count increments.
-4. Thread dumps: worker chờ DB, HTTP client, lock hay handler đang tính toán.
-5. DB/service metrics: pool waiters, query locks, downstream timeouts và circuit breaker trạng thái.
-6. OS sockets/FD, file descriptors và TCP backlog khi nghi accept/connect failure.
+1. Proxy access/error logs: upstream name/IP, connect time, response time, retries, and 502/503/504 causes.
+2. Tomcat access logs for matching request IDs/URLs, status, duration, and timestamps.
+3. Tomcat JMX: `currentThreadsBusy/maxThreads`, active connections, `requestCount` deltas.
+4. Thread dumps: workers waiting on DB, HTTP clients, locks, or active computation.
+5. DB/service metrics: pool waiters, query locks, downstream timeouts, circuit breaker states.
+6. OS sockets/FDs, file descriptors, and TCP backlogs when suspecting accept/connect drops.
 
-Nếu access log không có request tương ứng, **không** kết luận request chưa tới máy: request có thể bị reject trước Servlet/Context hoặc log scope không đúng, hoặc proxy không hề kết nối được. Ghép bằng chứng theo từng hop.
+If access logs lack matching requests, **do not** immediately conclude requests never reached the machine: rejections before the Servlet/Context, Valve scoping, or failed proxy connections can all omit logs. Correlate hop by hop.
 
-### 16.1. Tránh “tăng maxThreads rồi restart”
+### 16.1. Avoid “raise maxThreads and restart”
 
-Tomcat có nhiều giới hạn khác nhau: `maxThreads`, `maxConnections`, `acceptCount`, executor, async requests và JDBC pool. Nếu 200 worker đều chờ connection từ DataSource `maxTotal=20`, nâng maxThreads có thể làm hàng chờ dài hơn chứ không sửa DB bottleneck.
+Tomcat enforces multiple independent limits: `maxThreads`, `maxConnections`, `acceptCount`, executors, async requests, and JDBC pools. When 200 workers stall waiting on a `DataSource` capped at `maxTotal=20`, raising `maxThreads` lengthens queues without fixing the DB bottleneck.
 
-Khi thấy busyCount đạt trần, chụp stacks và pool metrics **trước** khi chỉnh threads. Giữ nguyên hiện trạng đến lúc có bằng chứng, trừ khi cần thay đổi khẩn cấp để khôi phục dịch vụ.
+When `busyCount` hits ceiling, capture stacks and pool metrics **before** tweaking threads. Preserve current state until evidence arrives, unless emergency service recovery requires immediate intervention.
 
-## 17. Chẩn đoán OOM, crash và memory leak
+## 17. Diagnosing OOMs, crashes, and memory leaks
 
-Các trường hợp cần tách:
+Separate these scenarios:
 
-| Triệu chứng | Bằng chứng cần giữ | Sai lầm phổ biến |
+| Symptom | Evidence to preserve | Common mistake |
 |---|---|---|
-| `OutOfMemoryError: Java heap space` | GC log, heap usage trend, HPROF nếu đã có/được phê duyệt | Restart xong không phân tích retained objects |
-| `OutOfMemoryError: Metaspace` | Classloader stats, redeploy history, metaspace usage | Chỉ tăng `-Xmx` |
-| `unable to create native thread` | `nlwp`, native memory/limits, thread dumps, OS process limits | Tăng heap dù bottleneck là threads/native |
-| Container `OOMKilled` | Pod lastState/events, memory cgroup, RSS, GC/heap trend | Kết luận chắc chắn heap leak |
-| HotSpot fatal error/crash | `hs_err_pid*.log`, core dump nếu policy cho phép, JVM/native versions | Xóa crash file khi làm sạch máy |
-| GC pause kéo dài | `-Xlog:gc*`, heap after GC, allocation rate | Gọi `GC.run` để “giải phóng RAM” |
+| `OutOfMemoryError: Java heap space` | GC logs, heap trends, HPROF if present/approved | Restarting without analyzing retained objects |
+| `OutOfMemoryError: Metaspace` | Classloader stats, redeploy history, metaspace usage | Raising `-Xmx` alone |
+| `unable to create native thread` | `nlwp`, native memory/limits, thread dumps, OS process limits | Raising heap when threads/native hit limits |
+| Container `OOMKilled` | Pod `lastState`/events, memory cgroup, RSS, GC/heap trend | Automatically assuming a heap leak |
+| HotSpot fatal error/crash | `hs_err_pid*.log`, core dump if policy allows, JVM/native versions | Deleting crash files while cleaning up |
+| Prolonged GC pauses | `-Xlog:gc*`, post-GC heap, allocation rate | Running `GC.run` to “free RAM” |
 
-Nếu process đã chết, **không thể thu thread dump của JVM cũ** bằng `jcmd`. Tập trung vào artifacts đã được tạo trước khi chết, log collector, kernel/cgroup events và JFR/metrics lưu ngoài. Có thể cần tái hiện trong staging hoặc cấu hình thêm GC logs, OOME dump và continuous JFR cho lần tới — nhưng không được giả vờ đã chụp được hiện trạng cũ.
+Once a process is dead, **you cannot capture a thread dump of the old JVM** with `jcmd`. Focus on pre-crash artifacts, log collectors, kernel/cgroup events, and externally stored JFR/metrics. Reproduce in staging or enable GC logs, OOME dumps, and continuous JFR for next time—never pretend you captured pre-crash state when none exists.
 
-### 17.1. Khi nghi classloader leak sau redeploy
+### 17.1. Suspecting classloader leaks after redeploys
 
-Tomcat reload/redeploy nhiều lần có thể để lại classes/threads/timers/JDBC drivers do WAR cũ sở hữu nếu ứng dụng không cleanup. Tìm dấu hiệu: Metaspace tăng qua các lần deploy, thread name cũ còn xuất hiện, JMX resources không được gỡ hoặc log cảnh báo memory leak. Đừng mặc định `Manager findleaks` là bằng chứng nhẹ vì nó có thể kích hoạt GC. Ưu tiên so sánh classloader counts/GC trend và thu HPROF chỉ khi tác động được chấp thuận.
+Repeated Tomcat reloads/redeploys can leave old classes, threads, timers, or JDBC drivers pinned if apps skip cleanup. Watch for Metaspace climbing across deploys, old thread names lingering, JMX resources left registered, or memory-leak warnings in logs. Never treat `Manager findleaks` as a lightweight check because it can trigger GC. Prefer tracking classloader counts/GC trends and capturing HPROF only when its impact is approved.
 
-## 18. Bảo vệ bằng chứng và chain of custody
+## 18. Protecting evidence and chain of custody
 
-Ngay cả một thread dump “chỉ có stack” cũng có thể chứa tên method, URL, file path, SQL hoặc thông tin object gián tiếp. Heap dump và cấu hình runtime còn nhạy cảm hơn nhiều.
+Even a “stack-only” thread dump can expose method names, URLs, file paths, SQL fragments, or indirect object details. Heap dumps and runtime configs are far more sensitive.
 
-### 18.1. Bắt buộc kiểm soát
+### 18.1. Mandatory controls
 
-- **Vị trí:** ghi vào thư mục ngoài web root, ngoài `$CATALINA_BASE/webapps`, tránh volume ephemeral nếu cần giữ sau restart.
-- **Quyền:** chỉ người được ủy quyền; trên Unix dùng `umask 077` và quyền directory/file phù hợp.
-- **Mã hóa:** mã hóa khi lưu và truyền theo quy định; không upload HPROF/log trực tiếp lên ticket/chat công khai.
-- **Giới hạn:** chỉ lấy khung thời gian liên quan, ưu tiên field ít chứa PII; không thu secrets không cần thiết.
-- **Định danh:** ghi timestamp UTC, hostname, PID/process start, Tomcat/JDK version, file source và người thực hiện.
-- **Integrity:** tạo checksum SHA-256 để biết file có thay đổi giữa các lần bàn giao.
-- **Retention:** xác định ai được đọc, lưu tới khi nào và quy trình xóa; file incident không tự được “miễn” chính sách dữ liệu.
+- **Location:** store outside web roots, outside `$CATALINA_BASE/webapps`, and off ephemeral volumes if needed past restarts.
+- **Permissions:** restrict to authorized personnel; on Unix use `umask 077` and strict directory/file modes.
+- **Encryption:** encrypt at rest and in transit per policy; never upload HPROF/logs straight to public tickets/chat.
+- **Minimization:** collect only the relevant time window, preferring low-PII fields; avoid unneeded secrets.
+- **Identification:** log UTC timestamp, hostname, PID/process start, Tomcat/JDK version, file source, and operator.
+- **Integrity:** generate SHA-256 checksums to detect tampering across handoffs.
+- **Retention:** define who may read, retention deadlines, and deletion workflows; incident files are not exempt from data-governance policy.
 
-Ví dụ sau khi đã tập hợp những file hợp lệ trong một thư mục được bảo vệ:
+Example after gathering valid files in a secured directory:
 
 ~~~bash
-# Chạy ở thư mục bằng chứng đã xác minh, không phải thư mục dữ liệu bất kỳ.
+# Run inside the verified evidence directory, not an arbitrary folder.
 cd /secure/evidence/incident-123
 sha256sum *.txt *.jfr > SHA256SUMS
 ~~~
 
-Ví dụ giả định có cả file `*.txt` và `*.jfr`; nếu một nhóm file không tồn tại, shell có thể báo lỗi. Trong thực tế, chọn danh sách file có thật và ghi manifest kiểm tra được. Không cố dùng checksum như chữ ký bảo đảm nguồn gốc nếu chưa có thủ tục chain-of-custody/audit.
+This assumes both `*.txt` and `*.jfr` exist; if one glob matches nothing, the shell may report an error. In practice, pass real file lists and maintain a verifiable manifest. Never treat checksums as cryptographic origin signatures without formal chain-of-custody/audit controls.
 
-### 18.2. Không ghi credential vào diagnostic output
+### 18.2. Never dump credentials into diagnostic outputs
 
-Hạn chế:
+Avoid unredacted capture of:
 
-- `jcmd VM.command_line` và `VM.system_properties` nếu chưa kiểm duyệt: có thể chứa `-Dpassword=...`.
-- `/proc/PID/environ`, kube secret material, raw HTTP `Authorization`/`Cookie`.
-- Chạy command với password trực tiếp qua CLI khiến lộ qua process listing/shell history.
-- Heap dumps/JFR/traces chuyển vào thư mục cho phép mọi user đọc.
+- `jcmd VM.command_line` and `VM.system_properties` (can contain `-Dpassword=...`).
+- `/proc/PID/environ`, Kubernetes secret material, raw HTTP `Authorization`/`Cookie`.
+- Passing passwords as CLI arguments, leaking them in process listings/shell history.
+- Copying heap dumps/JFR/traces into world-readable directories.
 
-Nếu nghi security incident, tham khảo đội an ninh trước khi redaction/copy: đôi khi cần **giữ bản gốc có ACL** và cung cấp một bản đã redacted để cộng tác, kèm checksum/biên bản đầy đủ.
+If a security incident is suspected, consult security teams before redacting or copying: sometimes you must **retain an ACL-locked original** alongside a redacted copy for collaboration, complete with checksums and logs.
 
-## 19. Checklist ngay trước khi ra quyết định restart
+## 19. Pre-restart decision checklist
 
-| Bước | Đã có / Nếu không có | Ghi chú |
+| Step | Captured / If unavailable | Notes |
 |---|---|---|
-| 1. Incident timestamp UTC, mức ảnh hưởng và người quyết định | Có hoặc ghi “không thể lấy” | Phục vụ audit |
-| 2. Node/Host/Pod UID, JVM PID và start time | Xác nhận chính xác | Tránh attach nhầm |
-| 3. Tomcat/JDK/WAR version và thay đổi gần nhất | Từ inventory/release | Không đọc toàn bộ secrets |
-| 4. Proxy/LB status, error/latency trends, backend health | Snapshot đã lưu | Không chỉ nhìn trạng thái sau restart |
-| 5. OS CPU/RSS/disk/FD/socket/cgroup | Snapshot tối thiểu | Phân biệt host với JVM |
-| 6. Tomcat Connector/JMX, DB pool, session metrics | Snapshot nếu khả dụng | Ghi tên MBean/time sample |
-| 7. Một hoặc nhiều thread dumps | Có, hoặc attach unavailable | Bảo vệ dữ liệu |
-| 8. GC/heap trend, JFR có sẵn | Có nếu an toàn | Không bắt buộc heap dump |
-| 9. Tomcat/access/GC/proxy/DB/kernel logs | Truy xuất được | Chú ý rotated/previous logs |
-| 10. Artifact path, quyền đọc, dung lượng và checksum | Được kiểm tra | Không để trên volume sắp bị xóa |
-| 11. Kế hoạch drain, session/failover, rollback | Được phê duyệt | Tránh restart đồng loạt |
-| 12. Ai theo dõi metrics và health sau restart | Rõ owner | Không báo resolved chỉ vì process up |
+| 1. Incident UTC timestamp, impact scope, and decision owner | Recorded or noted “unavailable” | For auditability |
+| 2. Node/Host/Pod UID, JVM PID, and start time | Verified accurately | Avoid attaching to wrong process |
+| 3. Tomcat/JDK/WAR versions and recent changes | From inventory/releases | Without dumping raw secrets |
+| 4. Proxy/LB statuses, error/latency trends, backend health | Snapshot saved | Never inspect post-restart state alone |
+| 5. OS CPU/RSS/disk/FD/sockets/cgroup | Minimal snapshot | Separate host from JVM |
+| 6. Tomcat Connector/JMX, DB pool, session metrics | Snapshot if reachable | Record MBean names/sample times |
+| 7. One or more thread dumps | Captured, or attach unavailable | Protect sensitive data |
+| 8. GC/heap trends, existing JFR | Captured if safe | Heap dump not mandatory |
+| 9. Tomcat/access/GC/proxy/DB/kernel logs | Retrieved | Watch rotated/`--previous` logs |
+| 10. Artifact paths, read ACLs, disk space, and checksums | Verified | Keep off volumes about to vanish |
+| 11. Drain, session/failover, and rollback plan | Approved | Avoid mass simultaneous restarts |
+| 12. Who monitors post-restart health and metrics | Clear owner | Never mark resolved merely because process is up |
 
-**Bỏ qua các bước nặng khi cần khôi phục khẩn cấp**, nhưng ghi rõ chúng bị bỏ qua và lý do. Sự minh bạch này giúp phân tích nguyên nhân sau incident thay vì suy đoán từ dữ liệu không tồn tại.
+**Skip heavy steps during emergency recovery**, yet record explicitly what was skipped and why. That transparency supports post-incident analysis instead of guessing from missing evidence.
 
-## 20. Sau restart: xác minh và so sánh, không đóng ticket quá sớm
+## 20. Post-restart: verify and compare without closing tickets prematurely
 
-Khi restart đã được phê duyệt, theo dõi ngay:
+Once an approved restart finishes, verify immediately:
 
-1. JVM PID/process start time hoặc Pod UID/container ID mới.
-2. Tomcat Connector có bind port, startup logs không lỗi nghiêm trọng.
-3. Context/WAR đúng phiên bản, JNDI/DB pool/SSL keystore sẵn sàng.
-4. Readiness, liveness và smoke tests của các luồng nghiệp vụ quan trọng.
-5. Error rate/latency/RPS ở proxy và từng backend; session/login/failover.
-6. GC/RSS/native/heap mới so với baseline, nhất là sau warm-up và tải trở lại.
-7. Worker busy, connection count, DB pool waiters, retry count và external dependencies.
-8. Kế hoạch xử lý root cause, tài liệu sự cố và cải thiện alerting/snapshot.
+1. New JVM PID/process start time or new Pod UID/container ID.
+2. Tomcat Connectors bound ports cleanly; startup logs show zero critical errors.
+3. Exact Context/WAR version loaded; JNDI/DB pools/SSL keystores ready.
+4. Readiness, liveness, and smoke tests for key business flows.
+5. Error rates/latency/RPS at the proxy and individual backends; sessions/login/failover.
+6. New GC/RSS/native/heap vs. baseline, especially after warm-up and returning load.
+7. Worker busyness, connection counts, DB pool waiters, retry counts, and external dependencies.
+8. Root-cause remediation plan, incident report, and alerting/snapshot improvements.
 
-Khi counters `requestCount`/`errorCount` bị reset sau restart, **không tính delta xuyên qua hai JVM khác nhau**. Với memory leak, biểu đồ RAM giảm sau restart là điều dự kiến, không chứng minh leak đã được khắc phục. Cần theo dõi ít nhất qua chu kỳ tải/release liên quan và so với dữ liệu pre-restart.
+When `requestCount`/`errorCount` counters reset on restart, **never compute deltas across two different JVM lifetimes**. For memory leaks, dropping RAM right after a restart is expected—never proof the leak is fixed. Monitor across at least one full load/release cycle and compare against pre-restart telemetry.
 
-### 20.1. Mẫu báo cáo ngắn sau phục hồi
+### 20.1. Short post-recovery report template
 
 ~~~text
 Incident: INC-EXAMPLE-001
@@ -698,89 +698,89 @@ Not proved: root cause; pool/DB investigation still open
 Follow-up: analyze stacks + DB lock/query/pool metrics, define fix
 ~~~
 
-Mẫu này phân biệt **triệu chứng/quan sát**, **giả thuyết** và **điều đã chứng minh**. Đừng biến việc “sau restart thì hết lỗi” thành bằng chứng khẳng định một class hoặc subsystem cụ thể có lỗi.
+This template separates **symptoms/observations**, **hypotheses**, and **proven facts**. Never treat “errors disappeared after restart” as proof a specific class or subsystem had a bug.
 
-## 21. Bài thực hành trong lab
+## 21. Lab exercise
 
-Thực hành trên Tomcat lab/staging, không làm gián đoạn production:
+Practice in a lab/staging Tomcat without disrupting production:
 
-1. Chạy một WAR có endpoint `/health/ready` và một endpoint mô phỏng wait/blocking có **timeout hữu hạn**, không tạo vòng lặp vô hạn.
-2. Bật access log, GC logs và Tomcat/JMX metrics phù hợp; chuẩn bị monitoring/proxy lab.
-3. Ghi phiên bản Tomcat/JDK, PID, start time, môi trường và baseline lúc khỏe.
-4. Tạo tải hợp lý để vài worker chờ downstream giả lập; quan sát error/latency và busy threads.
-5. Lấy `top -H`, `jcmd Thread.print -l` hai lần cách nhau, `GC.heap_info` và các metrics pool.
-6. Nếu dùng virtual threads trên JDK 21+, thử `Thread.dump_to_file -format=json` và ghi nhận khác biệt với dump truyền thống.
-7. Nếu JFR đã bật trong lab, dùng `JFR.check` và `JFR.dump`, không tạo heap dump nặng trừ khi đã có bài tập riêng.
-8. Thu access log và application log, ghép bằng correlation ID an toàn; chuẩn hóa timestamps UTC.
-9. Ghi checksum, quyền đọc và đường dẫn evidence; xác nhận file nằm ngoài webapp directory.
-10. Thực hiện restart có kiểm soát **trong lab**, ghi PID mới và so sánh JMX counters/threads/GC.
-11. Viết bản incident report, nêu rõ bằng chứng nào đã mất sau restart và những giả thuyết chưa được kiểm chứng.
-12. Xóa artifacts lab theo retention; không đưa heap/thread/log nhạy cảm vào repository.
+1. Run a WAR exposing `/health/ready` and an endpoint simulating wait/blocking with a **finite timeout** (never an infinite loop).
+2. Enable access logs, GC logs, and Tomcat/JMX metrics; prepare staging monitoring/proxy.
+3. Record Tomcat/JDK versions, PID, start time, environment, and healthy baseline.
+4. Generate modest load so a few workers wait on the simulated downstream; observe errors/latency and busy threads.
+5. Capture `top -H`, two spaced `jcmd Thread.print -l` dumps, `GC.heap_info`, and pool metrics.
+6. If testing virtual threads on JDK 21+, try `Thread.dump_to_file -format=json` and note differences from traditional dumps.
+7. If JFR is enabled in the lab, run `JFR.check` and `JFR.dump`, skipping heavy heap dumps unless running a dedicated exercise.
+8. Gather access and application logs, linking them via safe correlation IDs and normalizing timestamps to UTC.
+9. Record checksums, permissions, and evidence paths; verify files sit outside webapp directories.
+10. Perform a controlled restart **in the lab**, record the new PID, and compare JMX counters/threads/GC.
+11. Write an incident report documenting which evidence vanished post-restart and which hypotheses remain unproven.
+12. Delete lab artifacts per retention; never commit sensitive heap/thread/log files to repositories.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Có ít nhất hai thread dumps và nhận xét **có/không** stack lặp lại, không chỉ đếm dòng.
-- Có timeline trước–sau với UTC, PID/Pod identity và release version.
-- Có dấu hiệu từ Tomcat/JVM và ít nhất một hệ thống phía ngoài (proxy hoặc DB).
-- Có phân biệt lệnh chẩn đoán ít tác động với heap dump/full GC.
-- Có chính sách bảo vệ file và ghi rõ giới hạn của bằng chứng.
-- Có kết luận sơ bộ **dựa trên quan sát**, không khẳng định nguyên nhân chưa chứng minh.
+- At least two thread dumps with commentary on **presence/absence** of repeated stacks, not just line counts.
+- A before–after timeline with UTC, PID/Pod identity, and release version.
+- Signals from Tomcat/JVM plus at least one external layer (proxy or DB).
+- Clear distinction between low-impact diagnostic commands and heap dumps/full GCs.
+- Documented file-protection controls and explicit limits of captured evidence.
+- Preliminary conclusion **grounded in observations**, avoiding unproven root-cause claims.
 
-## 22. Những nhầm lẫn cần tránh
+## 22. Pitfalls to avoid
 
-- **“Restart hết lỗi nghĩa là đã fix.”** Sai: có thể chỉ làm mất state gây lỗi tạm thời.
-- **“Phải heap dump trước mọi restart.”** Sai: dump có impact cao, PII và nguy cơ đầy disk; không phải checklist mặc định.
-- **“Một thread dump RUNNABLE chứng minh CPU loop.”** Sai: phải đối chiếu OS CPU và nhiều mẫu.
-- **“WAITING là deadlock.”** Sai: thread idle trong executor/selector chờ là bình thường.
-- **“RSS tăng nghĩa là Java heap leak.”** Sai: còn native/direct buffer, thread stacks và cgroup usage.
-- **“JDK 21 Thread.print luôn hiển thị mọi virtual thread.”** Sai: nên cân nhắc `Thread.dump_to_file` cho virtual threads.
-- **“Attach không được thì có thể kill -9 để lấy dump.”** Sai: SIGKILL dừng process và không tự tạo thread dump.
-- **“Manager findleaks không tốn tài nguyên.”** Sai: có thể kích hoạt full GC.
-- **“kubectl logs --previous luôn lấy được logs sau khi Pod bị xóa.”** Sai: phụ thuộc container instance/Pod và retention.
-- **“Counter requestCount sau restart nối tiếp được counter cũ.”** Sai: reset theo đời JVM.
-- **“Không thấy access log tức request chưa tới Tomcat.”** Chưa chắc: scope Valve, parsing/Connector, buffering/rotation có thể ảnh hưởng.
-- **“Chỉ backup log Tomcat là đủ.”** Sai: proxy/DB/OS/cgroup/JMX bổ sung nguyên nhân có thể nằm ngoài Servlet.
-- **“Dump đã lưu thì có thể gửi qua ticket công khai.”** Sai: file có thể chứa credentials/PII và dữ liệu nội bộ.
+- **“Restarting cleared errors, so it is fixed.”** False: restarting often only wipes transient broken state.
+- **“Always take a heap dump before every restart.”** False: high pause, PII exposure, and disk exhaustion risks make it non-default.
+- **“One `RUNNABLE` thread dump proves a CPU loop.”** False: correlate OS CPU and multiple samples.
+- **“`WAITING` means deadlock.”** False: idle threads in executors/selectors wait normally.
+- **“Rising RSS means a Java heap leak.”** False: check native/direct buffers, thread stacks, and cgroup usage.
+- **“JDK 21 `Thread.print` always shows every virtual thread.”** False: consider `Thread.dump_to_file` for virtual threads.
+- **“If attach fails, send `kill -9` to trigger a dump.”** False: `SIGKILL` terminates the process immediately without dumping threads.
+- **“Manager `findleaks` is free.”** False: it can trigger a full GC.
+- **“`kubectl logs --previous` always retrieves logs after Pod deletion.”** False: depends on container instance within the Pod and retention.
+- **“`requestCount` continues smoothly after a restart.”** False: counters reset per JVM lifetime.
+- **“Missing access log entries prove requests never reached Tomcat.”** Not necessarily: Valve scope, Connector/parsing, buffering, or rotation can explain gaps.
+- **“Backing up Tomcat logs alone is enough.”** False: proxy/DB/OS/cgroup/JMX evidence covers causes outside Servlets.
+- **“Once saved, dumps can be pasted into public tickets.”** False: dumps can hold credentials, PII, and confidential internals.
 
-## 23. Checklist production ngắn gọn
+## 23. Concise production checklist
 
-- [ ] Có runbook phân cấp mức thu thập A/B/C và điều kiện dừng để khôi phục dịch vụ.
-- [ ] Incident timestamp chuẩn UTC, node/PID/start time/Pod UID và artifact release được ghi.
-- [ ] Có dữ liệu pre-restart của proxy, Tomcat, JVM, DB và hệ thống lưu trữ/OS theo mức phù hợp.
-- [ ] Ít nhất một thread dump trước khi JVM chết nếu attach khả thi và an toàn.
-- [ ] Có nhiều dumps/OS thread CPU khi nghi deadlock hoặc CPU hotspot và còn thời gian.
-- [ ] Không gọi `GC.run`, `GC.heap_dump` hoặc `Manager findleaks` theo mặc định.
-- [ ] JFR recording đang chạy được kiểm tra/dump đúng quyền; không tự dừng recording ngoài kế hoạch.
-- [ ] Không giả định NMT bật sẵn; chỉ dùng `VM.native_memory` khi có dữ liệu đáng tin.
-- [ ] Các lệnh ghi dữ liệu ra nơi bền vững với đủ dung lượng, tránh web root và volume sẽ bị xóa.
-- [ ] Đã ghi rõ sự khác biệt giữa Tomcat 9/10.1/11 và JDK diagnostic commands khi dùng.
-- [ ] Log không chứa cookie/token/Authorization raw trong nơi chia sẻ ngoài kiểm soát.
-- [ ] Kubernetes previous logs/Pod events hoặc systemd journal được lưu nếu phù hợp.
-- [ ] Có checksum/manifest, permission, mã hóa và retention cho evidence.
-- [ ] Restart có drain/readiness/rollback; không restart toàn fleet khi chưa đánh giá dependency chung.
-- [ ] Sau restart, xác minh đúng WAR/Context, JVM PID mới, health, session và SLO.
-- [ ] Không tính counter delta qua restart và không tuyên bố root cause chỉ vì latency giảm.
-- [ ] Incident report ghi rõ giả thuyết, bằng chứng, thiếu sót và owner khắc phục.
+- [ ] Runbook defines tiered capture A/B/C and stop conditions to restore service quickly.
+- [ ] UTC incident timestamp, node/PID/start time/Pod UID, and artifact release recorded.
+- [ ] Pre-restart telemetry captured from proxy, Tomcat, JVM, DB, and OS/storage at the appropriate tier.
+- [ ] At least one thread dump captured before JVM exit when attach is feasible and safe.
+- [ ] Multiple dumps/per-thread OS CPU captured when deadlocks or CPU hotspots are suspected and time permits.
+- [ ] `GC.run`, `GC.heap_dump`, and Manager `findleaks` excluded from default checklist.
+- [ ] Active JFR recordings checked/dumped safely without stopping recordings unintentionally.
+- [ ] Never assumed NMT was enabled; only use `VM.native_memory` when valid startup flags exist.
+- [ ] Diagnostic files written to durable, spacious storage outside web roots and ephemeral volumes.
+- [ ] Accounted for differences across Tomcat 9/10.1/11 and JDK diagnostic commands.
+- [ ] Logs shared externally exclude raw cookies, tokens, and `Authorization` headers.
+- [ ] Kubernetes `--previous` logs/Pod events or systemd journal archived where applicable.
+- [ ] Evidence enforces checksums/manifests, strict permissions, encryption, and retention.
+- [ ] Restarts follow drain/readiness/rollback procedures without mass-restarting fleets across shared DB outages.
+- [ ] Post-restart verification checks exact WAR/Context, new JVM PID, health, sessions, and SLOs.
+- [ ] Counter deltas are never computed across restarts, and lower latency alone never closes root-cause tracking.
+- [ ] Incident report records hypotheses, evidence, missing items, and remediation owners.
 
-## 24. Tổng kết
+## 24. Summary
 
-- **Bằng chứng trước restart thường có giá trị cao hơn screenshot khi JVM đã khỏe lại**, vì trạng thái thread, connection, lock, heap và counters có thể biến mất sau khi process được thay.
-- Không hy sinh khả năng phục hồi chỉ để chạy chẩn đoán nặng; dùng chiến lược **snapshot tối thiểu trước, chuyên sâu khi đã cô lập node**.
-- Thread dumps, OS CPU/RSS/FD, GC/JFR đang chạy, Tomcat JMX và proxy/DB logs thường đủ để hình thành giả thuyết đầu tiên.
-- Heap dump, histogram và full GC là các hành động cần quyết định riêng theo impact, storage, PII và quyền phê duyệt.
-- Với Kubernetes, PID/container/Pod identity, logs `--previous` và OOMKilled evidence phải được bảo toàn trước khi đối tượng cũ biến mất.
-- Bảo vệ bằng chứng như dữ liệu nhạy cảm; giữ UTC timeline, provenance, checksum, ACL, mã hóa và retention.
-- Sau restart, so sánh cùng metric trên **đời JVM mới** và tiếp tục tìm root cause thay vì chỉ đánh dấu hệ thống đã xanh.
+- **Pre-restart evidence is far more valuable than screenshots taken after the JVM recovers**, because thread states, connections, locks, heap contents, and counters vanish once the process is replaced.
+- Never sacrifice recovery speed for heavy diagnostics; follow **minimal snapshot first, deeper capture once a node is isolated**.
+- Thread dumps, OS CPU/RSS/FDs, active GC/JFR data, Tomcat JMX, and proxy/DB logs usually suffice to form initial hypotheses.
+- Heap dumps, histograms, and full GCs require explicit risk decisions covering impact, disk space, PII, and approvals.
+- On Kubernetes, preserve PID/container/Pod identity, `--previous` logs, and `OOMKilled` evidence before old objects disappear.
+- Guard evidence like sensitive production data: maintain UTC timelines, provenance, checksums, ACLs, encryption, and retention.
+- Post-restart, track matching metrics on the **new JVM lifetime** and continue root-cause remediation rather than merely marking the system green.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 11 — Monitoring and Managing Tomcat](https://tomcat.apache.org/tomcat-11.0-doc/monitoring.html)
 - [Apache Tomcat 11 — Manager App How-To: Status, Thread Dump, Find Leaks](https://tomcat.apache.org/tomcat-11.0-doc/manager-howto.html)
 - [Apache Tomcat 11 — The Valve Component: AccessLogValve](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html)
-- [JDK 21 — jcmd Command Reference](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)
+- [JDK 21 — `jcmd` Command Reference](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)
 - [JDK 21 — Diagnostic Tools and Troubleshooting](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html)
 - [JDK 21 — Virtual Threads and Thread Dumps](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html)
-- [Kubernetes — kubectl logs Reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/)
+- [Kubernetes — `kubectl logs` Reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/)
 - [Kubernetes — Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/)
 
-Một quy trình “thu thập bằng chứng trước khi khởi động lại” tốt không cố ghi mọi thứ. Nó giúp đội vận hành **giữ những dấu vết có thể biến mất, không tạo thêm gián đoạn, bảo vệ dữ liệu và có đủ cơ sở để sửa nguyên nhân**, thay vì lặp đi lặp lại thao tác restart Tomcat khi sự cố tái xuất hiện.
+A sound “capture evidence before restarting” workflow does not try to record everything. It enables operators to **preserve volatile clues, avoid worsening disruption, protect sensitive data, and gather solid footing to fix root causes**, rather than trapped in endless Tomcat restart loops whenever incidents return.

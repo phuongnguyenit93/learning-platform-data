@@ -1,184 +1,184 @@
-# Bộ duyệt và điều kiện làm mất hiệu lực khi cấu trúc thay đổi
+# Iterators and Invalidation Conditions Under Structural Changes
 
-Khi duyệt các phần tử trong một cấu trúc dữ liệu, ta thường muốn vừa đọc vừa xử lý từng phần tử mà không cần quan tâm dữ liệu nằm liên tiếp trong mảng, phân tán qua các nút liên kết hay được tổ chức theo cây. **Bộ duyệt** (*iterator*) là cơ chế giúp tách thao tác “đi qua các phần tử” khỏi cách biểu diễn chúng trong bộ nhớ. Nhưng bộ duyệt đang hoạt động sẽ ra sao nếu cấu trúc bên dưới được thêm, xóa, thay thế hoặc sắp xếp lại?
+When traversing elements in a data structure, we often want to read and process each element without caring whether data sits contiguously in an array, is scattered across linked nodes, or is organized as a tree. An **iterator** is a mechanism that decouples “stepping through elements” from how they are represented in memory. Yet what happens to an active iterator if the underlying structure undergoes insertions, deletions, replacements, or reorganizations?
 
-Đó là vấn đề **làm mất hiệu lực bộ duyệt** (*iterator invalidation*). Hiểu vấn đề này là một phần của chương **Bộ nhớ và biểu diễn** trong học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**: từ mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap đến đồ thị; đặc biệt là mối liên hệ giữa bất biến cấu trúc, thao tác cập nhật, chi phí thời gian và bộ nhớ.
+That is the problem of **iterator invalidation**. Understanding it is part of the **Memory and Representation** chapter in **COMPUTER_SCIENCE_DATA_STRUCTURES**: spanning arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs—especially the interplay between structural invariants, update operations, time costs, and memory costs.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt bộ duyệt, con trỏ, tham chiếu, chỉ số và ảnh chụp dữ liệu (*snapshot*).
-- Giải thích vì sao cập nhật một cấu trúc có thể làm bộ duyệt trỏ sai, bỏ sót phần tử hoặc truy cập vùng nhớ không còn hợp lệ.
-- Nhận diện điều kiện mất hiệu lực thường gặp với mảng động, danh sách liên kết, bảng băm, cây và các cấu trúc chứa khác.
-- Đọc hợp đồng API để xác định khi nào được phép thêm/xóa trong lúc duyệt; viết vòng lặp cập nhật an toàn.
-- Chọn giữa cơ chế **fail-fast**, **snapshot** và **weakly consistent** dựa trên yêu cầu đúng đắn, độ mới của dữ liệu và chi phí.
+- Distinguish iterators, pointers, references, indices, and data snapshots (*snapshot*).
+- Explain why mutating a structure can cause an iterator to point wrongly, skip elements, or access invalid memory.
+- Recognize common invalidation conditions for dynamic arrays, linked lists, hash tables, trees, and other containers.
+- Read API contracts to determine when insertions/deletions are permitted during traversal; write safe update loops.
+- Choose among **fail-fast**, **snapshot**, and **weakly consistent** mechanisms based on correctness requirements, data freshness, and cost.
 
-## 1. Bộ duyệt là gì và nó đang giữ trạng thái nào?
+## 1. What Is an Iterator and What State Does It Hold?
 
-Một **bộ duyệt** cung cấp cách lấy lần lượt các phần tử của một tập hợp mà không bắt người gọi biết chi tiết tổ chức bộ nhớ. Giao diện trừu tượng có thể gồm:
+An **iterator** provides sequential access to elements of a collection without forcing callers to know memory layout details. An abstract interface might include:
 
-- `iterator()`: tạo bộ duyệt ở vị trí bắt đầu.
-- `hasNext()`: cho biết còn phần tử để duyệt hay không.
-- `next()`: lấy phần tử tiếp theo và dịch vị trí duyệt.
+- `iterator()`: creates an iterator positioned at the start.
+- `hasNext()`: indicates whether further elements remain.
+- `next()`: retrieves the next element and advances the traversal position.
 
-Ở nhiều ngôn ngữ, cách diễn đạt khác nhau: vòng lặp `for...of`, `for...in`, giao thức `__iter__/__next__` của Python hoặc cặp bộ duyệt `begin()/end()` của C++. Bản chất vẫn là một **trạng thái tiến trình duyệt** (*cursor state*) cùng quy tắc chuyển sang phần tử tiếp theo.
+Across languages, syntax varies: `for...of`, `for...in`, Python's `__iter__/__next__` protocol, or C++'s `begin()/end()` iterator pairs. At core, each maintains **cursor state** plus rules for advancing to the next element.
 
-Trạng thái đó có thể được lưu bằng các cách khác nhau:
+That state can be stored in different ways:
 
-| Cách duyệt | Trạng thái bộ duyệt điển hình | Hậu quả khi dữ liệu thay đổi |
+| Traversal Target | Typical Iterator State | Consequence When Data Mutates |
 | --- | --- | --- |
-| Mảng/mảng động | Chỉ số hiện tại và tham chiếu đến vùng chứa | Chèn/xóa có thể dịch vị trí; cấp phát lại có thể làm con trỏ/tham chiếu vào vùng cũ mất hiệu lực |
-| Danh sách liên kết | Con trỏ đến nút hiện tại hoặc nút kế tiếp | Xóa đúng nút đang được trỏ đến làm con trỏ không còn đại diện cho nút hợp lệ |
-| Cây tìm kiếm | Nút hiện tại và cách tìm nút kế tiếp theo thứ tự | Xóa nút đang duyệt có thể hủy nút; cân bằng cây hoặc thay liên kết có quy tắc khác nhau tùy API |
-| Bảng băm | Chỉ số bucket, vị trí trong bucket hoặc địa chỉ phần tử | Rehash thay đổi vị trí/bucket; xóa phần tử đang trỏ đến có thể làm mất hiệu lực |
-| Đồ thị | Bộ duyệt đỉnh/cạnh, con trỏ vào danh sách kề hoặc hàng đợi thuật toán | Thêm/xóa đỉnh, cạnh có thể thay vùng chứa và làm thay đổi tập phần tử cần đi qua |
+| Array / dynamic array | Current index and reference to storage | Insert/delete shifts indices; reallocation can invalidate pointers/references into the old region |
+| Linked list | Pointer to current node or next node | Deleting the pointed-to node leaves the pointer no longer representing a valid node |
+| Search tree | Current node and rule to find in-order successor | Deleting the current node destroys it; tree rebalancing or relinking has API-specific rules |
+| Hash table | Bucket index, position within bucket, or element address | Rehashing changes slot/bucket placement; deleting the pointed-to element can invalidate |
+| Graph | Vertex/edge iterator, pointer into adjacency list, or algorithm queue | Adding/removing vertices or edges can reallocate containers and alter elements to visit |
 
-**Bộ duyệt không mặc nhiên là bản sao của dữ liệu.** Thông thường nó giữ một vị trí trong cấu trúc đang tồn tại. Mỗi lần `next()` có thể đọc từ chính cấu trúc ấy; vì vậy tính hợp lệ của bộ duyệt phụ thuộc vào việc cấu trúc còn duy trì được những điều kiện mà bộ duyệt cần hay không.
+**An iterator is not automatically a copy of the data.** Typically it holds a position within the live structure. Each `next()` call may read directly from that structure; thus iterator validity depends on whether the structure still upholds the conditions the iterator relies upon.
 
-### 1.1. Những khái niệm dễ bị lẫn
+### 1.1. Easily Confused Concepts
 
-- **Chỉ số** (*index*): số biểu diễn vị trí, chẳng hạn `i = 3` trong mảng. Sau khi chèn phần tử vào trước vị trí này, `i` vẫn là số hợp lệ nhưng có thể trỏ đến **phần tử khác**.
-- **Con trỏ** (*pointer*): mang địa chỉ vùng nhớ. Khi đối tượng bị giải phóng hoặc di chuyển, địa chỉ cũ có thể không còn trỏ đến đối tượng hợp lệ.
-- **Tham chiếu** (*reference*): cho phép truy cập một đối tượng cụ thể; quy tắc mất hiệu lực của tham chiếu và bộ duyệt **không nhất thiết giống nhau**.
-- **Bộ duyệt** (*iterator*): giữ trạng thái và tuân thủ giao thức duyệt; bên trong có thể dùng chỉ số, con trỏ, đường đi trên cây hoặc bộ đếm phiên bản.
-- **Ảnh chụp** (*snapshot*): tập dữ liệu hoặc tập khóa được cố định tại một thời điểm theo hợp đồng; có thể sao chép phần tử, chỉ sao chép tham chiếu, hoặc dùng cấu trúc bất biến/chia sẻ bộ nhớ.
+- **Index:** a number representing position, such as `i = 3` in an array. After inserting an element before this position, `i` remains a valid number yet may point to a **different element**.
+- **Pointer:** carries a memory address. When an object is freed or relocated, the old address may no longer point to a valid object.
+- **Reference:** grants access to a specific object; invalidation rules for references and iterators **are not necessarily identical**.
+- **Iterator:** maintains traversal state and follows a traversal protocol; internally it may use indices, pointers, a tree path, or version counters.
+- **Snapshot:** a dataset or key set fixed at a point in time per contract; it may copy elements, copy only references, or use immutable/shared-memory structures.
 
-Một đối tượng phần tử vẫn tồn tại trong bộ nhớ **không có nghĩa** bộ duyệt cũ còn hợp lệ. Ngược lại, một chỉ số vẫn nằm trong phạm vi của mảng **không có nghĩa** nó còn chỉ đúng phần tử đã chọn ban đầu.
+An element object still existing in memory **does not mean** an old iterator remains valid. Conversely, an index still within array bounds **does not mean** it points to the originally intended element.
 
-## 2. Khi nào cấu trúc thay đổi làm bộ duyệt mất hiệu lực?
+## 2. When Does Mutating a Structure Invalidate an Iterator?
 
-Không phải mọi cập nhật đều tác động như nhau. Ta cần xét cả **thao tác**, **vị trí cập nhật**, **chiến lược lưu trữ** và **hợp đồng cụ thể của thư viện**.
+Not all updates have the same effect. One must examine the **operation**, **update location**, **storage strategy**, and **specific library contract**.
 
-### 2.1. Cập nhật giá trị và cập nhật cấu trúc
+### 2.1. Value Updates vs. Structural Modifications
 
-- **Cập nhật giá trị**: thay dữ liệu bên trong một phần tử đã tồn tại, nhưng không thay số phần tử hoặc cách các phần tử được gắn kết. Ví dụ: tăng số lượng hàng tồn của một khóa đã có trong map.
-- **Cập nhật cấu trúc** (*structural modification*): thêm/xóa phần tử, đổi bố trí phần tử, thay thứ tự duyệt hoặc cấp phát lại vùng chứa. Ví dụ: xóa phần tử trong mảng, thêm khóa mới vào bảng băm, thay cạnh trong đồ thị.
+- **Value update:** modifying data inside an existing element without changing element count or structural linkage. E.g., incrementing stock quantity for an existing map key.
+- **Structural modification:** adding/removing elements, rearranging element layout, altering traversal order, or reallocating storage. E.g., deleting an array element, inserting a new key into a hash table, modifying graph edges.
 
-Đây là cách phân loại hữu ích, **không phải định nghĩa chung cho mọi API**. Chẳng hạn sửa khóa dùng để sắp thứ tự trong cây tìm kiếm có thể phá bất biến dù không thay số nút; thay trọng số cạnh có thể làm thay đổi kết quả thuật toán dù bộ duyệt vẫn đọc được dữ liệu. Phải kiểm tra hợp đồng của cấu trúc và thuật toán.
+This classification is helpful, **not a universal definition across all APIs**. For example, mutating a sort key inside a search tree can break invariants without changing node count; changing an edge weight can alter algorithm output even though the iterator still reads data. Always verify the contract of the structure and algorithm.
 
-### 2.2. Những hậu quả khác nhau của mất hiệu lực
+### 2.2. Different Consequences of Invalidation
 
-| Hiện tượng | Ví dụ | Rủi ro |
+| Phenomenon | Example | Risk |
 | --- | --- | --- |
-| **Con trỏ treo** (*dangling pointer*) | Xóa nút liên kết đang được duyệt, bộ duyệt còn giữ địa chỉ nút | Truy cập vùng đã giải phóng; trong C/C++ có thể dẫn đến hành vi không xác định |
-| **Dịch vị trí** | Xóa `A[i]`, các phần tử sau dịch trái | Vòng lặp dựa trên chỉ số có thể bỏ sót phần tử |
-| **Cấp phát lại** | Mảng động tăng dung lượng và chuyển sang vùng nhớ mới | Con trỏ/tham chiếu/bộ duyệt trỏ vào vùng cũ có thể mất hiệu lực |
-| **Tái băm** (*rehash*) | Bảng băm mở rộng và phân bố lại các bucket | Bộ duyệt lưu vị trí bucket cũ không thể tiếp tục theo cách cũ |
-| **Thay đổi tập đích duyệt** | Thêm cạnh trong lúc DFS/BFS | Có thể thăm hoặc không thăm cạnh mới tùy cách duyệt; kết quả không còn phù hợp giả định ban đầu |
-| **Báo lỗi chủ động** | Bộ duyệt theo dõi phiên bản phát hiện cập nhật ngoài ý muốn | Ném ngoại lệ hoặc trả trạng thái lỗi thay vì tiếp tục |
+| **Dangling pointer** | Deleting linked node under active traversal while iterator holds its address | Accessing freed memory; undefined behavior in C/C++ |
+| **Position shift** | Deleting `A[i]`, shifting subsequent elements left | Index-based loops can skip elements |
+| **Reallocation** | Dynamic array grows and moves to new memory | Pointers/references/iterators into old region become invalid |
+| **Rehashing** | Hash table expands and redistributes buckets | Iterators tracking old bucket indices cannot proceed as before |
+| **Changing traversal targets** | Adding edges during DFS/BFS | May or may not visit new edges depending on traversal; result diverges from initial assumptions |
+| **Proactive error reporting** | Version-tracking iterator detects unexpected modification | Throws exception or returns error instead of continuing |
 
-Những hậu quả này **không tương đương**. “Mất hiệu lực” có thể chỉ có nghĩa API không bảo đảm kết quả, có thể là ngoại lệ được định nghĩa, hoặc có thể là truy cập bộ nhớ không hợp lệ trong ngôn ngữ quản lý bộ nhớ thủ công.
+These consequences **are not equivalent**. “Invalidation” can simply mean the API offers no guarantees on results, can raise a defined exception, or can cause invalid memory access in manually managed languages.
 
-### 2.3. Ví dụ: xóa khi đang duyệt mảng
+### 2.3. Example: Deleting While Traversing an Array
 
-Giả sử mảng chứa:
+Suppose an array holds:
 
 ```text
-Vị trí:   0    1    2    3
-Giá trị:  10   20   30   40
+Index:   0    1    2    3
+Value:  10   20   30   40
              ^
-          bộ duyệt ở vị trí 1 (20)
+         iterator at index 1 (20)
 ```
 
-Nếu xóa `20`, các phần tử phía sau dịch trái:
+If `20` is deleted, subsequent elements shift left:
 
 ```text
-Vị trí:   0    1    2
-Giá trị:  10   30   40
+Index:   0    1    2
+Value:  10   30   40
              ^
-       vị trí 1 giờ là 30
+       index 1 is now 30
 ```
 
-Nếu vòng lặp tăng chỉ số từ `1` lên `2` sau khi xóa, nó sẽ đọc `40` và **bỏ qua `30`**. Không cần có con trỏ treo mới phát sinh lỗi: chỉ một thay đổi ý nghĩa của vị trí là đủ.
+If the loop increments the index from `1` to `2` after deletion, it reads `40` and **skips `30`**. No dangling pointer is needed for a bug to occur: a shift in positional meaning suffices.
 
-## 3. Bảng quy tắc điển hình theo cấu trúc dữ liệu
+## 3. Typical Rule Table by Data Structure
 
-Bảng sau mô tả **xu hướng phổ biến** để giải thích cơ chế. Quy tắc chính xác phải đọc trong tài liệu API của ngôn ngữ và loại container đang dùng.
+The table below describes **common tendencies** to illustrate mechanisms. Exact rules must be checked in the API documentation for your language and container type.
 
-| Cấu trúc | Thao tác | Bộ duyệt nào có thể mất hiệu lực? | Giải thích |
+| Structure | Operation | Which Iterators Can Invalidate? | Explanation |
 | --- | --- | --- | --- |
-| Mảng kích thước cố định | Đổi giá trị ở vị trí hợp lệ | Thường giữ được vị trí; quy tắc phụ thuộc loại đối tượng và hợp đồng | Không chuyển vùng chứa; nhưng nội dung quan sát được thay đổi |
-| Mảng động | Thêm phần tử làm **cấp phát lại** | Thường tất cả bộ duyệt/con trỏ/tham chiếu vào vùng chứa cũ | Toàn bộ phần tử có thể chuyển sang địa chỉ khác |
-| Mảng động | Chèn/xóa giữa mảng dù **không** cấp phát lại | Những vị trí tại hoặc sau điểm cập nhật thường bị ảnh hưởng | Các phần tử bị dồn/di chuyển; vị trí “cuối” cũng có thể thay |
-| Danh sách liên kết có nút ổn định | Thêm nút mà không xóa nút cũ | Thường giữ được bộ duyệt tới các nút hiện hữu | Nút cũ vẫn có địa chỉ ổn định |
-| Danh sách liên kết có nút ổn định | Xóa một nút | Bộ duyệt/tham chiếu tới chính nút bị xóa | Nút không còn tồn tại |
-| Bảng băm | Chèn kích hoạt rehash | Bộ duyệt dựa trên bảng bucket có thể mất hiệu lực diện rộng | Phân bố bucket thay đổi |
-| Bảng băm | Xóa một phần tử | Ít nhất bộ duyệt đến phần tử bị xóa | Phần tử không còn thuộc tập hợp |
-| Cây tìm kiếm cân bằng | Thêm nút/cân bằng lại | Với cây dựa trên nút ổn định, bộ duyệt tới nút cũ thường còn hợp lệ | Phép xoay đổi liên kết nhưng không nhất thiết hủy nút |
-| Cây tìm kiếm cân bằng | Xóa nút | Ít nhất bộ duyệt trỏ đến nút bị xóa | Nút có thể bị hủy hoặc thay thế theo cách cài đặt |
-| Heap lưu bằng mảng | Thêm/xóa rồi vun đống | Bộ duyệt theo vị trí có thể còn đọc được nhưng không còn cùng phần tử logic; cấp phát lại có thể làm địa chỉ cũ mất hiệu lực | Hoán đổi để phục hồi bất biến heap |
-| Danh sách kề của đồ thị | Thêm cạnh vào vector kề hoặc xóa đỉnh | Bộ duyệt của danh sách kề hoặc đỉnh liên quan có thể bị ảnh hưởng | Mở rộng, dịch vị trí và thay quan hệ liên kết |
+| Fixed-size array | Mutate value at valid index | Position usually remains valid; rules depend on element type and contract | No storage move; observable content changes |
+| Dynamic array | Insert triggering **reallocation** | Typically all iterators/pointers/references into old storage | All elements may move to different addresses |
+| Dynamic array | Insert/delete mid-array **without** reallocation | Positions at or after update point usually affected | Elements shift/move; “end” position can also shift |
+| Node-stable linked list | Insert node without deleting old nodes | Iterators to existing nodes usually stay valid | Old nodes retain stable addresses |
+| Node-stable linked list | Delete a node | Iterators/references to the deleted node itself | Node no longer exists |
+| Hash table | Insert triggering rehash | Bucket-based iterators can invalidate broadly | Bucket distribution changes |
+| Hash table | Delete an element | At least iterators to the deleted element | Element no longer belongs to collection |
+| Balanced search tree | Insert node / rebalance | In node-stable trees, iterators to old nodes usually stay valid | Rotations change links without destroying existing nodes |
+| Balanced search tree | Delete node | At least iterators pointing to deleted node | Node may be destroyed or replaced depending on implementation |
+| Array-backed heap | Push/pop then heapify | Position-based iterators still read memory, yet no longer see the same logical element; reallocation invalidates old addresses | Swaps restore heap invariant |
+| Graph adjacency list | Append edge to neighbor vector or delete vertex | Iterators of affected adjacency list or vertex may be affected | Growth, index shifts, and link changes |
 
-**Hai quy tắc đối với C++ cần phân biệt rõ:**
+**Two C++ rules to distinguish clearly:**
 
-1. `std::vector`: khi chèn mà **có cấp phát lại**, toàn bộ iterator, reference và pointer vào các phần tử đều mất hiệu lực. Khi chèn **không cấp phát lại**, iterator/reference tại hoặc sau vị trí chèn mất hiệu lực; các vị trí trước đó còn được bảo đảm. `erase` làm mất hiệu lực iterator/reference tại hoặc sau vị trí xóa, kể cả `end()` cũ. `push_back` không cấp phát lại vẫn làm mất hiệu lực `end()` cũ.
-2. `std::list`: `insert` không làm mất hiệu lực iterator/reference đến các phần tử đã có; `erase` chỉ làm mất hiệu lực các iterator/reference tới phần tử bị xóa. Với `std::unordered_map`, `rehash` làm mất hiệu lực **iterator**, nhưng không làm mất hiệu lực con trỏ/tham chiếu tới phần tử còn tồn tại; `erase` làm mất hiệu lực iterator/reference của phần tử bị xóa.
+1. `std::vector`: on insertion causing **reallocation**, all iterators, references, and pointers to elements become invalid. On insertion **without reallocation**, iterators/references at or after the insertion point invalidate; earlier positions remain guaranteed. `erase` invalidates iterators/references at or after the erased position, including old `end()`. Even non-reallocating `push_back` invalidates old `end()`.
+2. `std::list`: `insert` does not invalidate iterators/references to existing elements; `erase` invalidates only iterators/references to the erased element. In `std::unordered_map`, `rehash` invalidates **iterators**, yet does not invalidate pointers/references to surviving elements; `erase` invalidates iterators/references to the erased element.
 
-Điều này cho thấy không thể kết luận “đã mất iterator thì mọi reference cũng mất” hoặc “đã giữ được địa chỉ phần tử thì iterator vẫn duyệt được”. `std::deque` có quy tắc phức tạp hơn tùy chèn/xóa ở đầu, cuối hay giữa; cần tra đúng thao tác thay vì suy từ mảng hay danh sách liên kết.
+This shows you cannot conclude “once iterators invalidate, all references also invalidate” or “since element addresses remain valid, iterators can keep traversing.” `std::deque` has more intricate rules depending on front, back, or middle insert/erase; consult exact operation specs rather than generalizing from arrays or linked lists.
 
-## 4. Bộ duyệt và bất biến của từng cấu trúc
+## 4. Iterators and Structure Invariants
 
-### 4.1. Mảng động: dung lượng, địa chỉ và phần tử logic
+### 4.1. Dynamic Arrays: Capacity, Addresses, and Logical Elements
 
-Mảng động thường duy trì bất biến `0 <= size <= capacity`. Khi hết dung lượng, `append` có thể cấp phát mảng mới, chuyển/sao chép phần tử, rồi giải phóng vùng cũ:
+Dynamic arrays typically uphold the invariant `0 <= size <= capacity`. When capacity runs out, `append` may allocate a new array, move/copy elements, and free the old region:
 
 ```text
-Trước mở rộng:
-  vùng A: [8][5][ ][ ]  size=2, capacity=4
-              ↑
-       con trỏ vào vùng A
+Before expansion:
+  region A: [8][5][ ][ ]  size=2, capacity=4
+                ↑
+         pointer into region A
 
-Khi cần mở rộng:
-  vùng B: [8][5][3][7][ ][ ][ ][ ]
-  vùng A: không còn dùng
+When expansion is needed:
+  region B: [8][5][3][7][ ][ ][ ][ ]
+  region A: no longer valid
 
-Con trỏ vào vùng A không tự chuyển sang vùng B.
+Pointers into region A do not automatically move to region B.
 ```
 
-Trong các ngôn ngữ có bộ nhớ được quản lý, trình biên dịch hoặc runtime có thể ẩn địa chỉ thực, nhưng **logic invalidation vẫn tồn tại**: số thứ tự thay đổi, bộ duyệt có thể gặp thay đổi phiên bản hoặc nhận tập phần tử khác. Việc dùng bộ gom rác không tự định nghĩa lại hợp đồng duyệt.
+In memory-managed languages, compilers or runtimes may hide physical addresses, yet **logical invalidation still occurs**: indices shift, iterators can hit version errors, or loops observe a different set of elements. Using garbage collection does not redefine traversal contracts.
 
-### 4.2. Danh sách liên kết: ổn định nút không có nghĩa xóa tùy ý
+### 4.2. Linked Lists: Node Stability Does Not Mean Arbitrary Deletion
 
-Danh sách liên kết đơn có dạng `A -> B -> C -> D`. Một bộ duyệt đang trỏ vào nút `B` có thể tiếp tục an toàn khi chèn `X` sau `C`, nếu nút hiện tại không bị hủy và API bảo đảm tính ổn định của nút. Nhưng nếu xóa `B`, địa chỉ nút ấy không thể dùng tiếp.
+A singly linked list has the form `A -> B -> C -> D`. An iterator pointing to node `B` can safely continue when inserting `X` after `C`, provided existing nodes are not destroyed and the API guarantees node stability. However, deleting `B` renders its address unusable.
 
-Với danh sách liên kết đơn, để xóa nút cần biết nút đứng trước hoặc dùng API xóa đặc biệt. Với danh sách liên kết đôi, iterator có thể chuyển cả hai chiều, nhưng việc xóa nút đang trỏ vẫn cần **lấy vị trí kế tiếp hợp lệ theo hợp đồng** rồi mới duyệt tiếp.
+In singly linked lists, deleting a node requires knowing its predecessor or using a dedicated delete API. In doubly linked lists, iterators can move in both directions, yet deleting the current node still requires **obtaining the next valid position per contract** before advancing.
 
-### 4.3. Bảng băm: rehash khác với xóa một phần tử
+### 4.3. Hash Tables: Rehashing vs. Deleting One Element
 
-Bảng băm phân nhóm phần tử vào bucket theo mã băm. Khi tải tăng, nó có thể tăng số bucket rồi **rehash**. Dù cặp khóa–giá trị cũ vẫn còn, thứ tự và vị trí duyệt theo bucket có thể thay đổi hoàn toàn.
+Hash tables distribute entries into buckets by hash code. As load grows, bucket count may increase via **rehashing**. Although old key–value pairs remain present, bucket placement and traversal order can change completely.
 
-Ví dụ, bộ duyệt đang lưu `bucketIndex = 2` và vị trí thứ hai trong bucket. Sau khi số bucket tăng gấp đôi, phần tử ở bucket 2 có thể sang bucket khác. Tiếp tục từ chỉ số cũ sẽ không còn biểu diễn đúng “phần tử kế tiếp” theo trạng thái mới.
+For instance, an iterator saving `bucketIndex = 2` and slot 2 inside that bucket sees buckets double; the element in bucket 2 may relocate elsewhere. Continuing from the old index no longer represents the proper “next element” in the new state.
 
-Một số API giữ ổn định **tham chiếu tới node** khi rehash nhưng hủy tính hợp lệ của iterator. Các API khác quản lý cả địa chỉ phần tử theo cách khác. Do vậy phải xét riêng ba cam kết: **iterator**, **reference/pointer**, và **thứ tự duyệt**.
+Some APIs keep **node references** stable across rehashes while invalidating iterators. Others manage element addresses differently. Evaluate three separate guarantees: **iterators**, **references/pointers**, and **traversal order**.
 
-### 4.4. Cây và heap: địa chỉ ổn định khác với thứ tự phần tử
+### 4.4. Trees and Heaps: Stable Addresses vs. Element Order
 
-Một cây tìm kiếm cân bằng dựa trên nút có thể xoay cây sau khi chèn nhưng vẫn giữ nguyên địa chỉ các nút cũ. Khi đó iterator trỏ đến một nút cụ thể có thể tiếp tục hợp lệ nếu API cam kết như vậy. Tuy nhiên, **xóa nút đang duyệt** vẫn làm nó mất hiệu lực; khóa được phép sửa hay không còn liên quan đến bất biến thứ tự tìm kiếm.
+A node-based balanced search tree may rotate after insertion while keeping existing nodes' addresses intact. An iterator pointing to a specific node can then remain valid if the API promises so. Still, **deleting the currently visited node** invalidates it; whether keys may be edited depends on search-order invariants.
 
-Heap nhị phân thường được cài bằng mảng. Sau thao tác chèn hoặc lấy gốc, thuật toán `sift-up`/`sift-down` có thể hoán đổi phần tử giữa các vị trí. Một chỉ số `i` không còn bảo đảm đang chứa **cùng phần tử logic**. Đây là lý do nhiều priority queue chỉ cung cấp thao tác thêm, xem/lấy phần tử ưu tiên nhất, **không phơi bày** iterator công khai với ngữ nghĩa ổn định.
+Binary heaps are commonly array-backed. After insertion or root extraction, `sift-up`/`sift-down` swaps elements across positions. An index `i` is no longer guaranteed to hold the **same logical element**. This is why many priority queues only expose push and peek/pop-top operations, **not** public iterators with stable-order semantics.
 
-### 4.5. Đồ thị: đúng bộ nhớ chưa chắc đúng thuật toán
+### 4.5. Graphs: Memory Safety Does Not Guarantee Algorithmic Correctness
 
-Xét BFS đang duyệt danh sách kề của đỉnh `A`. Nếu một luồng khác thêm cạnh `A -> Z`, có ba câu hỏi khác nhau:
+Consider BFS traversing vertex `A`'s adjacency list. If another thread adds edge `A -> Z`, three distinct questions arise:
 
-1. Iterator của danh sách kề còn hợp lệ hay không?
-2. BFS có nhìn thấy cạnh vừa thêm hay không?
-3. Dù chương trình không lỗi, kết quả BFS có còn đúng theo **đồ thị tại thời điểm bắt đầu** hay không?
+1. Is the adjacency list's iterator still valid?
+2. Does BFS see the newly added edge?
+3. Even if the program does not crash, is the BFS result still accurate for **the graph at start time**?
 
-Trong thuật toán đồ thị động, phải xác định **phiên bản đồ thị** được truy vấn hoặc chính sách chấp nhận thay đổi. Giữ an toàn bộ nhớ mới chỉ giải quyết câu hỏi thứ nhất.
+In dynamic graph algorithms, specify the **graph snapshot/version** being queried or the policy for concurrent edits. Memory safety alone only answers question one.
 
-## 5. Ba hợp đồng duyệt khi dữ liệu có thể thay đổi
+## 5. Three Traversal Contracts When Data Can Change
 
-Các thư viện chọn những chiến lược khác nhau để định nghĩa hành vi cập nhật đồng thời với việc duyệt.
+Libraries choose different strategies to define behavior when updates occur alongside traversal.
 
-| Chiến lược | Hành vi khi cấu trúc thay đổi | Lợi ích | Giới hạn/chi phí |
+| Strategy | Behavior When Structure Changes | Benefit | Limitation / Cost |
 | --- | --- | --- | --- |
-| **Fail-fast** | Phát hiện cập nhật không được phép và báo lỗi, thường bằng bộ đếm phiên bản | Phát hiện sớm vòng lặp dùng sai hợp đồng | Không phải cơ chế bảo đảm phát hiện mọi cuộc đua hoặc bảo đảm an toàn luồng |
-| **Snapshot** | Duyệt một hình ảnh nhất quán của tập phần tử tại thời điểm xác định | Kết quả ổn định trước cập nhật về sau | Sao chép toàn bộ có thể tốn `O(n)` thời gian/bộ nhớ; snapshot nông không cố định nội dung đối tượng được tham chiếu |
-| **Weakly consistent** | Cho phép tiếp tục khi có cập nhật, có thể thấy một số cập nhật mới hoặc không | Hữu ích cho cấu trúc đồng thời ưu tiên thông lượng | Không mặc nhiên bảo đảm một ảnh chụp nguyên tử, thứ tự cố định hay thấy đủ các thay đổi |
+| **Fail-fast** | Detects unauthorized modification and errors out, typically via a version counter | Catches contract-violating loops early | Does not guarantee catching all races or ensuring thread safety |
+| **Snapshot** | Traverses a consistent image of elements at a fixed point in time | Stable output despite later updates | Full copy can cost `O(n)` time/memory; shallow snapshots do not freeze referenced objects' contents |
+| **Weakly consistent** | Continues despite updates; may or may not observe newer changes | Useful for concurrent structures prioritizing throughput | Does not automatically guarantee an atomic snapshot, fixed order, or seeing every change |
 
-### 5.1. Fail-fast và bộ đếm phiên bản
+### 5.1. Fail-Fast and Modification Counters
 
-Một thiết kế đơn giản gắn mỗi container một biến `modCount`. Bộ duyệt lưu `expectedModCount` khi khởi tạo. Mỗi lần gọi `next()`, nó so sánh hai giá trị:
+A simple design attaches a `modCount` field to each container. Iterators save `expectedModCount` on creation. Every `next()` compares the two values:
 
 ```text
 Container:
@@ -189,7 +189,7 @@ iterator():
   return Iterator(index=0, expectedModCount=modCount)
 
 insertOrErase(...):
-  thay đổi cấu trúc
+  modify structure
   modCount += 1
 
 Iterator.next():
@@ -202,33 +202,33 @@ Iterator.next():
   return value
 ```
 
-Đây là **mã giả của một thiết kế**, không phải một API dùng chung. Nó cho thấy cập nhật từ bên ngoài iterator có thể bị phát hiện ở lần đọc kế tiếp. Nếu API cung cấp `iterator.remove()` thì phương thức này có thể cập nhật cả container lẫn phiên bản dự kiến của chính iterator, cho phép xóa phần tử cuối cùng đã trả về theo hợp đồng.
+This is **pseudocode for a design**, not a universal API. It shows how mutations outside the iterator are caught on the next read. If an API provides `iterator.remove()`, that method updates both container and the iterator's expected version, allowing contracted removal of the last returned element.
 
-Thông thường kiểm tra phiên bản chỉ tốn thêm `O(1)` thao tác cho mỗi bước. Tuy nhiên, trong bối cảnh đa luồng, việc so sánh bộ đếm phiên bản mà **không có đồng bộ phù hợp** có thể bỏ sót thay đổi; fail-fast là cơ chế phát hiện lỗi lập trình theo nỗ lực tốt nhất, **không thay cho khóa, bộ nhớ nguyên tử hay cơ chế kiểm soát truy cập đồng thời**.
+Version checks typically add only `O(1)` work per step. However, in multithreaded settings, comparing version counters **without proper synchronization** can miss updates; fail-fast is a best-effort bug detector, **never a substitute for locks, atomics, or concurrency control**.
 
-### 5.2. Snapshot: xác định thứ gì được chụp
+### 5.2. Snapshot: Clarify What Is Captured
 
-`snapshot = list(collection)` tạo bản sao nông của các phần tử trong nhiều trường hợp Python. Cấu trúc danh sách mới không thay đổi khi container gốc thêm/xóa, nhưng nếu các phần tử là đối tượng có thể sửa, thay đổi **nội dung đối tượng** có thể vẫn xuất hiện qua cùng tham chiếu.
+`snapshot = list(collection)` creates a shallow copy of elements in many Python scenarios. The new list structure stays unchanged when the original container adds/removes items, yet if elements are mutable objects, **mutations to element contents** can still show through shared references.
 
-Snapshot có thể là:
+Snapshots may take different forms:
 
-- **Sao chép khóa/phần tử nông:** ổn định tập phần tử được duyệt, chưa chắc ổn định trạng thái sâu của mỗi phần tử.
-- **Sao chép sâu:** cố định nhiều nội dung hơn nhưng tăng chi phí và không phải lúc nào cũng khả thi.
-- **Snapshot theo phiên bản / cấu trúc bất biến:** nhiều bộ duyệt có thể chia sẻ phần lớn nút cũ; cần quy tắc quản lý phiên bản và bộ nhớ.
+- **Shallow key/element copy:** stabilizes the set of elements traversed, not necessarily each element's deep state.
+- **Deep copy:** freezes more nested contents at higher cost and isn't always feasible.
+- **Versioned / immutable structural snapshots:** multiple iterators can share most old nodes; requires versioning and memory management rules.
 
-Vì vậy, câu “iterator là snapshot” vẫn chưa đủ: phải nói rõ nó cố định **thành viên, giá trị, thứ tự, hay toàn bộ quan hệ đối tượng**.
+Saying “the iterator is a snapshot” is therefore incomplete: clarify whether it freezes **membership, values, order, or the entire object graph**.
 
-### 5.3. Weakly consistent và thay đổi đồng thời
+### 5.3. Weakly Consistent Traversal and Concurrent Edits
 
-Một số cấu trúc đồng thời cho phép duyệt trong khi các luồng khác thêm/xóa. Iterator có thể tiếp tục chạy mà không báo `ConcurrentModificationError`, song không bảo đảm các phần tử mới hoặc vừa bị xóa sẽ xuất hiện thế nào, trừ khi tài liệu API quy định rõ. Đây có thể là lựa chọn phù hợp cho thống kê, giám sát hoặc hiển thị gần thời gian thực.
+Some concurrent structures permit iteration while other threads add/remove elements. The iterator proceeds without raising `ConcurrentModificationError`, yet offers no guarantee on whether newly added or deleted elements appear unless documented by the API. This fits statistics, monitoring, or near-real-time views.
 
-Nếu cần **báo cáo chính xác tại một thời điểm**, phải dùng snapshot có bảo đảm nhất quán, khóa bảo vệ vùng đọc/cập nhật, hoặc một cơ chế phiên bản/giao dịch phù hợp; chỉ dùng iterator weakly consistent là chưa đủ.
+When requiring **exact point-in-time reporting**, use a consistent snapshot, locking around read/update regions, or proper versioning/transactions; weakly consistent iterators alone do not suffice.
 
-## 6. Các ví dụ thực tế theo ngôn ngữ
+## 6. Practical Examples by Language
 
-### 6.1. Python: vòng lặp trên `list` có thể bỏ qua phần tử
+### 6.1. Python: Looping Over a `list` Can Skip Elements
 
-Ví dụ sau **không** tạo ra một bản sao của `numbers`:
+The following example does **not** create a copy of `numbers`:
 
 ```python
 numbers = [10, 20, 30, 40]
@@ -240,9 +240,9 @@ for value in numbers:
 print(numbers)  # [10, 30, 40]
 ```
 
-Trong quá trình lặp, sau khi xóa `20`, vị trí kế tiếp có thể trỏ tới `40`; `30` bị bỏ qua. Ví dụ chỉ thể hiện một tình huống cụ thể; thay đổi danh sách khi đang lặp có thể làm bỏ sót, lặp lại hoặc cho kết quả khó dự đoán tùy kiểu thay đổi.
+During iteration, after deleting `20`, the next position may land on `40`, skipping `30`. This example illustrates one concrete outcome; mutating a list mid-loop can skip, repeat, or yield unpredictable results depending on the mutation.
 
-**Cách an toàn khi cần lọc: tạo kết quả mới rồi thay sau vòng duyệt.**
+**Safe approach when filtering: build a new result then replace after the loop.**
 
 ```python
 numbers = [10, 20, 30, 40]
@@ -251,16 +251,16 @@ numbers[:] = filtered
 assert numbers == [10, 30, 40]
 ```
 
-Chi phí thời gian và bộ nhớ phụ của phép lọc này là `O(n)`; gán lát cắt `numbers[:]` giữ nguyên đối tượng danh sách để các nơi đang tham chiếu chính danh sách đó có thể thấy nội dung mới. Tuy nhiên, **những iterator được tạo trước đó vẫn không có bảo đảm về ngữ nghĩa tiếp tục sau khi thay đổi**.
+This filtering step takes `O(n)` time and auxiliary memory; slice assignment `numbers[:]` preserves the same list object so other holders of references to that list see the updated contents. However, **iterators created earlier still have no continuation guarantees after the mutation**.
 
-### 6.2. Python: `dict`/`set` có quy tắc khác `list`
+### 6.2. Python: `dict`/`set` Have Different Rules from `list`
 
-Với các bộ duyệt `dict` và `set` thông thường của Python, thay đổi kích thước trong khi đang duyệt có thể kích hoạt `RuntimeError`. Ví dụ:
+With standard Python `dict` and `set` iterators, changing size mid-iteration can raise `RuntimeError`. Example:
 
 ```python
 counts = {"A": 0, "B": 3, "C": 0}
 
-# Duyệt trên ảnh chụp danh sách khóa.
+# Iterate over a snapshot of the key list.
 for key in list(counts):
     if counts[key] == 0:
         del counts[key]
@@ -268,11 +268,11 @@ for key in list(counts):
 assert counts == {"B": 3}
 ```
 
-`list(counts)` chụp tập **khóa** trước vòng lặp (tốn `O(n)` bộ nhớ phụ). Nếu một chương trình chỉ thay **giá trị của khóa đã có**, điều này thường không đổi kích thước `dict` và có quy tắc khác với thêm/xóa khóa. Không nên khái quát việc “không tăng kích thước” thành bảo đảm tuyệt đối cho mọi biến thể và mọi thao tác cập nhật: hãy theo hợp đồng thư viện.
+`list(counts)` captures the **keys** prior to the loop (`O(n)` auxiliary memory). If a program only updates **values of existing keys**, that normally leaves `dict` size unchanged and follows different rules than adding/deleting keys. Do not generalize “not growing size” into an absolute guarantee for all variants and update operations: follow the library contract.
 
-### 6.3. C++: dùng iterator do `erase` trả về
+### 6.3. C++: Using the Iterator Returned by `erase`
 
-Trong `std::vector`, iterator tại và sau vị trí bị xóa mất hiệu lực. Sau `erase(it)`, sử dụng lại `it` cũ là sai hợp đồng; cần lấy iterator hợp lệ do `erase` trả về.
+In `std::vector`, iterators at and after the erased position become invalid. After `erase(it)`, reusing old `it` violates the contract; capture the valid iterator returned by `erase`.
 
 ```cpp
 #include <vector>
@@ -282,7 +282,7 @@ int main() {
 
     for (auto it = values.begin(); it != values.end();) {
         if (*it % 2 == 0) {
-            it = values.erase(it); // iterator tới phần tử tiếp theo
+            it = values.erase(it); // iterator to next element
         } else {
             ++it;
         }
@@ -291,85 +291,85 @@ int main() {
 }
 ```
 
-`erase` từng phần tử trên `vector` có thể dồn dữ liệu và tốn `O(n)` cho mỗi lần xóa; nếu cần xóa nhiều phần tử, mẫu gom bằng `std::erase_if` (C++20) hoặc `remove_if` kết hợp `erase` có thể giảm chi phí dịch chuyển. **Đúng về iterator** không đồng nghĩa đã tối ưu về thời gian.
+Per-element `erase` on `vector` can shift trailing elements and cost `O(n)` per removal; to delete many elements, batching via `std::erase_if` (C++20) or `remove_if` + `erase` reduces shifting costs. **Being iterator-safe** does not automatically mean time-optimal.
 
-Đối với `std::list`, vòng lặp tương tự có thể dùng `erase` để chuyển sang nút kế tiếp mà không làm mất iterator đến những nút còn lại. Với `std::unordered_map`, nếu vòng lặp xóa phần tử hiện tại, `erase(it)` cũng trả iterator kế tiếp hợp lệ; nhưng **chèn có thể dẫn đến rehash**, nên không được tùy tiện chèn thêm trong cùng vòng lặp nếu giữ iterator cũ.
+For `std::list`, a similar loop can use `erase` to advance to the next node without invalidating iterators to remaining nodes. For `std::unordered_map`, if a loop deletes the current element, `erase(it)` likewise returns the next valid iterator; however, **insertions can trigger rehash**, so never insert arbitrarily inside the loop while holding old iterators.
 
-### 6.4. C++: lưu reference qua thao tác mở rộng mảng động
+### 6.4. C++: Holding References Across Dynamic Array Growth
 
 ```cpp
 std::vector<int> values;
 values.push_back(10);
 int& first = values[0];
 
-values.push_back(20); // có thể gây cấp phát lại
-// Không dùng first nữa nếu push_back đã cấp phát lại.
+values.push_back(20); // may trigger reallocation
+// Do not use first anymore if push_back reallocated.
 ```
 
-Nếu cần bảo đảm không cấp phát lại trong một số lần thêm, `reserve` có thể chuẩn bị dung lượng đủ lớn trước khi lấy iterator/reference; nhưng `reserve` **tự nó có thể gây cấp phát lại**, và khi vượt dung lượng đã dự trữ thì rủi ro quay lại. Giải pháp cũng có thể là dùng khóa hoặc chỉ số và tìm lại phần tử theo hợp đồng, hoặc chọn container có quy tắc ổn định nút phù hợp.
+To prevent reallocation across a known number of appends, `reserve` can pre-allocate sufficient capacity before obtaining iterators/references; however, `reserve` **itself can reallocate**, and once reserved capacity is exceeded, the risk returns. Alternatives include storing keys or indices and re-looking up elements per contract, or choosing a container with suitable node-stability guarantees.
 
-## 7. Cập nhật an toàn khi đang duyệt: chọn chiến lược theo yêu cầu
+## 7. Safe Updates During Traversal: Choosing a Strategy by Requirement
 
-| Nhu cầu | Cách tiếp cận | Ưu điểm | Lưu ý |
+| Requirement | Approach | Advantage | Caveat |
 | --- | --- | --- | --- |
-| Xóa các phần tử thỏa điều kiện | Lọc sang dãy mới, rồi thay vùng chứa | Dễ hiểu, ít sai lệch vị trí | Có thể cần `O(n)` bộ nhớ phụ; với mảng, sao chép/dịch chuyển có chi phí |
-| Xóa trong vòng lặp nhưng API hỗ trợ | Dùng `iterator.remove()` hoặc giá trị trả về từ `erase` | Không cần tìm lại phần tử sau mỗi lần xóa | Phải dùng đúng hợp đồng container và kiểm tra chi phí |
-| Chỉ cần duyệt tập khóa ban đầu | Chụp `list(keys)` rồi duyệt | Thứ tự/tập khóa ban đầu được cố định ở mức snapshot | Giá trị gắn với khóa có thể tiếp tục thay đổi |
-| Cần kết quả nhất quán của toàn bộ đồ thị | Snapshot có phiên bản hoặc bảo vệ bằng khóa | Thuật toán làm việc trên một phiên bản xác định | Chi phí tạo phiên bản, giữ bộ nhớ hoặc khóa |
-| Cần đọc gần thời gian thực trên cấu trúc đồng thời | Iterator weakly consistent được API bảo đảm | Tránh giữ khóa đọc trong thời gian dài ở một số thiết kế | Dữ liệu mới/xóa có thể được quan sát không đồng nhất |
-| Cần tránh cấp phát lại mảng động | Dự trữ dung lượng trước khi tạo iterator | Giảm khả năng invalidation do mở rộng | Không giải quyết invalidation do chèn/xóa ở giữa và không bảo đảm khi vượt dung lượng |
+| Delete elements matching a predicate | Filter into a new sequence, then replace storage | Clear, avoids positional skips | Can need `O(n)` extra memory; for arrays, copying/shifting has cost |
+| Delete inside loop with API support | Use `iterator.remove()` or `erase` return value | No need to re-locate elements after each delete | Must obey exact container contract and check time cost |
+| Need only initial key set | Snapshot `list(keys)` then iterate | Initial key set/order fixed at snapshot level | Values mapped to keys can still change |
+| Need consistent result across entire graph | Versioned snapshot or locking | Algorithm operates on a single defined version | Cost of versioning, retaining memory, or locking |
+| Need near-real-time reads on concurrent structure | API-guaranteed weakly consistent iterator | Avoids long read locks in some designs | Additions/deletions may be observed inconsistently |
+| Need to avoid dynamic array reallocation | Reserve capacity before creating iterators | Reduces invalidation from growth | Does not prevent middle insert/delete invalidation or exceeding reserved capacity |
 
-### 7.1. Quy trình kiểm tra trước khi sửa code
+### 7.1. Pre-Edit Verification Checklist
 
-1. **Xác định phần tử nào đang được duyệt.** Iterator đại diện địa chỉ nút, chỉ số, khóa, bucket hay phiên bản dữ liệu?
-2. **Liệt kê mọi thao tác cập nhật**, kể cả những hàm được gọi gián tiếp trong thân vòng lặp: thêm/xóa, sắp xếp, mở rộng, rehash hoặc sửa khóa.
-3. **Đọc quy tắc invalidation của đúng container và đúng thao tác.** Tránh lấy quy tắc của `list` áp cho `vector` hoặc ngược lại.
-4. **Xác định ngữ nghĩa cần giữ:** chỉ cần không bị lỗi, phải duyệt đúng một lần mỗi phần tử ban đầu, hay phải thấy cả phần tử mới?
-5. **Chọn cơ chế**: iterator-aware erase, lọc sau vòng lặp, snapshot, khóa hoặc phiên bản.
-6. **Phân tích chi phí**: snapshot, dịch chuyển phần tử, cấp phát lại, khóa và giữ phiên bản có thể làm thay đổi đáng kể thời gian/bộ nhớ.
-7. **Kiểm thử các tình huống biên**: tập rỗng, xóa phần tử đầu/cuối, xóa nhiều phần tử liền nhau, cập nhật kích hoạt cấp phát lại/rehash, và cập nhật đồng thời nếu API cho phép.
+1. **Identify what the iterator represents.** Does it track a node address, index, key, bucket, or data version?
+2. **List every update operation**, including functions called indirectly inside the loop body: insert/delete, sort, grow, rehash, or key edits.
+3. **Read the invalidation rules for the exact container and operation.** Never apply `list` rules to `vector` or vice versa.
+4. **Clarify required semantics:** merely avoiding crashes, visiting every initial element exactly once, or observing newly inserted elements too?
+5. **Select a mechanism:** iterator-aware erase, post-loop filtering, snapshot, locking, or versioning.
+6. **Analyze costs:** snapshots, element shifting, reallocation, locks, and version retention can alter time and memory drastically.
+7. **Test edge cases:** empty collection, deleting head/tail, deleting consecutive elements, updates triggering reallocation/rehash, and concurrent updates if supported.
 
-### 7.2. Quy tắc thiết kế API cho bộ duyệt
+### 7.2. API Design Rules for Iterators
 
-Nếu tự xây một container, hãy ghi rõ trong tài liệu:
+When building a custom container, document clearly:
 
-- Iterator có giữ một phiên bản cố định hay đọc trạng thái đang sống?
-- Thao tác nào làm iterator, reference và pointer mất hiệu lực? Có sự khác biệt giữa cập nhật giá trị và cập nhật cấu trúc không?
-- Có được xóa phần tử đang duyệt không? Nếu có, gọi phương thức nào và nhận lại vị trí kế tiếp ra sao?
-- Khi container bị hủy, chuyển quyền sở hữu, di chuyển, sao chép hoặc cấp phát lại, iterator cũ có còn hợp lệ không?
-- Trong môi trường nhiều luồng, có bảo đảm nào về đồng bộ, khả năng quan sát cập nhật và thứ tự duyệt?
-- Chi phí khởi tạo iterator, gọi `next()`, duyệt toàn bộ và tạo snapshot là bao nhiêu?
+- Does the iterator capture a fixed version or read live state?
+- Which operations invalidate iterators, references, and pointers? Is there a difference between value updates and structural modifications?
+- May the currently traversed element be deleted? If so, via which method and how is the next position obtained?
+- When the container is destroyed, transferred, moved, copied, or reallocated, do old iterators stay valid?
+- In multithreaded environments, what guarantees exist for synchronization, update visibility, and traversal order?
+- What are the costs of constructing an iterator, calling `next()`, full traversal, and creating a snapshot?
 
-Một API tốt cho người dùng **hợp đồng có thể kiểm tra được**, thay vì dựa trên tình cờ “vòng lặp thử trên máy hiện tại vẫn chạy”.
+A good API gives users **a testable contract**, rather than relying on “this loop happened to work on my current machine.”
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-Check Exercises
 
-**Bài 1 — Chỉ số thay đổi.** Danh sách `[1, 2, 3, 4, 5]` được duyệt theo chỉ số tăng. Tại `i = 1`, chương trình xóa phần tử `2` rồi tăng `i`. Phần tử nào bị bỏ qua? Hãy mô tả cách sửa nếu muốn duyệt mọi phần tử còn lại đúng một lần.
+**Exercise 1 — Shifting Indices.** A list `[1, 2, 3, 4, 5]` is traversed by increasing index. At `i = 1`, the program deletes element `2` and then increments `i`. Which element is skipped? Describe how to fix it to visit every remaining element once.
 
-**Bài 2 — Mảng động và dung lượng.** Có một `std::vector` với `size = capacity = 8`. Bạn lấy `auto it = v.begin()`, rồi gọi `v.push_back(x)`. Hãy cho biết tại sao không được tiếp tục dùng `it`; nếu trước đó `capacity = 16` thì quy tắc nào thay đổi?
+**Exercise 2 — Dynamic Arrays and Capacity.** A `std::vector` has `size = capacity = 8`. You take `auto it = v.begin()`, then call `v.push_back(x)`. Explain why `it` must not be used afterward; if `capacity` had been `16`, which rule changes?
 
-**Bài 3 — Danh sách liên kết.** Bộ duyệt đang ở nút `B` trong danh sách `A -> B -> C`. Phân tích hai thao tác: (a) chèn nút `X` sau `C`; (b) xóa nút `B`. Với một API danh sách nút ổn định, iterator tới `B` có thể tiếp tục dùng trong từng trường hợp không?
+**Exercise 3 — Linked Lists.** An iterator is at node `B` in `A -> B -> C`. Analyze two operations: (a) inserting node `X` after `C`; (b) deleting node `B`. Under a node-stable list API, can the iterator to `B` continue being used in each case?
 
-**Bài 4 — Bảng băm.** Một `unordered_map` tăng số bucket do rehash. Phân biệt số phận của iterator với reference đến phần tử chưa bị xóa trong C++ và giải thích vì sao không được coi chúng là cùng loại bảo đảm.
+**Exercise 4 — Hash Tables.** An `unordered_map` increases its bucket count via rehash. Distinguish the fate of iterators vs. references to surviving elements in C++ and explain why they must not be treated as the same guarantee.
 
-**Bài 5 — Duyệt đồ thị có thay đổi.** BFS bắt đầu tại `A` trên một đồ thị có thể được cập nhật từ luồng khác. Hãy chỉ ra ít nhất ba đặc tính khác nhau cần quy định nếu yêu cầu kết quả BFS ứng với đồ thị tại thời điểm bắt đầu.
+**Exercise 5 — Graph Traversal Under Mutation.** BFS begins at `A` on a graph that another thread may update. Identify at least three distinct properties that must be specified if BFS output must match the graph at start time.
 
-**Bài 6 — Chọn chiến lược.** Một dịch vụ muốn duyệt toàn bộ danh sách yêu cầu đang chờ để tính báo cáo nhất quán; trong lúc báo cáo chạy, các luồng khác vẫn thêm/xóa yêu cầu. Chọn fail-fast, weakly consistent hay snapshot/đồng bộ có phiên bản? Giải thích lựa chọn và chi phí có thể phát sinh.
+**Exercise 6 — Choosing a Strategy.** A service needs to scan all pending requests for a consistent report while other threads keep adding/deleting requests. Choose fail-fast, weakly consistent, or snapshot/versioned synchronization? Explain the choice and potential costs.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Key</summary>
 
-1. Sau khi xóa `2`, dãy là `[1, 3, 4, 5]`, tăng `i` từ `1` lên `2` sẽ bỏ qua `3`. Khi xóa tại chỉ số hiện tại, không tăng `i` ở lượt đó; hoặc lọc sang dãy mới sau khi duyệt.
-2. `size = capacity` khiến `push_back` phải cấp phát lại để chứa thêm phần tử, làm iterator cũ mất hiệu lực. Nếu `capacity = 16` và chưa cấp phát lại, iterator tới các phần tử trước vị trí thêm ở cuối vẫn hợp lệ, nhưng `end()` cũ mất hiệu lực.
-3. (a) Bộ duyệt `B` còn hợp lệ nếu API bảo đảm việc chèn không hủy nút cũ. (b) Không: xóa chính `B` làm iterator tới nó mất hiệu lực.
-4. `rehash` làm iterator của `std::unordered_map` mất hiệu lực nhưng reference/pointer tới phần tử còn tồn tại vẫn được bảo đảm hợp lệ; vì iterator phụ thuộc cách đi qua bucket, còn phần tử có thể giữ địa chỉ nút.
-5. Cần xác định phiên bản đồ thị, bảo vệ dữ liệu khỏi invalidation hoặc sử dụng snapshot, và bảo đảm danh sách cạnh/đỉnh được duyệt là của cùng phiên bản. Cũng phải xác định chính sách xử lý các cập nhật đến sau thời điểm bắt đầu.
-6. Snapshot có bảo đảm nhất quán, hoặc khóa/phiên bản giao dịch phù hợp, mới đáp ứng báo cáo tại một thời điểm. Weakly consistent có thể bỏ sót hoặc thấy thay đổi ở thời điểm khác; fail-fast chỉ phát hiện một số sửa đổi và buộc báo cáo làm lại. Cần tính bộ nhớ giữ snapshot, chi phí đồng bộ và thời gian lưu phiên bản.
+1. After deleting `2`, the sequence is `[1, 3, 4, 5]`; incrementing `i` from `1` to `2` skips `3`. When deleting at the current index, do not increment `i` on that turn; or filter into a new sequence outside traversal.
+2. `size = capacity` forces `push_back` to reallocate storage for the extra element, invalidating old iterators. If `capacity = 16` without reallocation, iterators to elements before the appended end remain valid, while old `end()` invalidates.
+3. (a) Iterator to `B` stays valid if the API guarantees insertion does not destroy old nodes. (b) No: deleting `B` itself invalidates the iterator pointing to it.
+4. `rehash` invalidates `std::unordered_map` iterators while references/pointers to surviving elements remain guaranteed valid; iterators depend on bucket traversal state, whereas elements can retain stable node addresses.
+5. Specify the graph version, protect data from invalidation or use a snapshot, and ensure traversed vertex/edge lists belong to that same version. Also define the policy for updates arriving after start time.
+6. Only a consistent snapshot, or proper locking/transactional versioning, satisfies point-in-time reporting. Weakly consistent can miss or observe mixed-time edits; fail-fast only detects some modifications and forces retries. Account for snapshot memory, synchronization cost, and version retention time.
 
 </details>
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-**Bộ duyệt là một hợp đồng giữa trạng thái duyệt và cấu trúc lưu trữ.** Thao tác thêm/xóa hoặc tổ chức lại bộ nhớ có thể làm con trỏ treo, thay ý nghĩa chỉ số, hủy vị trí bucket hoặc thay thứ tự phần tử. Độ an toàn phụ thuộc vào **loại container, thao tác cập nhật và quy tắc của API**, không thể suy chỉ từ tên gọi “iterator”.
+**An iterator is a contract between traversal state and underlying storage.** Insertions, deletions, or memory reorganizations can create dangling pointers, shift index meanings, invalidate bucket positions, or reorder elements. Safety depends on **container type, update operation, and API rules**—never infer it from the word “iterator” alone.
 
-Đối với mảng, danh sách liên kết, bảng băm, cây, heap hay đồ thị, hãy phân biệt ba câu hỏi: **vị trí duyệt còn hợp lệ không, phần tử đang đại diện có còn giống trước không, và kết quả thuật toán có còn đúng theo phiên bản dữ liệu mong muốn không?** Khi cần cập nhật trong lúc duyệt, hãy chọn phương thức xóa được API hỗ trợ, lọc sau vòng lặp, snapshot hoặc đồng bộ phù hợp; sau đó đánh giá thêm chi phí thời gian và bộ nhớ.
+Across arrays, linked lists, hash tables, trees, heaps, and graphs, distinguish three questions: **is the traversal position still valid, does it still represent the same element, and does the algorithm output still match the intended data version?** When updates during traversal are required, use API-supported removal methods, post-loop filtering, snapshots, or proper synchronization, and evaluate the added time and memory costs.

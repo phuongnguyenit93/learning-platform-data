@@ -1,19 +1,19 @@
-# Đồng thời
+# Concurrency
 
-## 1. Đồng thời trong thực thi DSL
+## 1. Concurrency in DSL Execution
 
-Một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) thường mô tả các công việc có thể gồm nhiều bước: đọc dữ liệu, kiểm tra điều kiện, gọi dịch vụ, cập nhật trạng thái hoặc tạo đầu ra. Khi quy mô công việc tăng, hệ thống có thể cần thực hiện nhiều tác vụ trong cùng một khoảng thời gian để tận dụng CPU, I/O hoặc tài nguyên phân tán.
+A Domain-Specific Language (DSL) often describes workflows consisting of multiple steps: reading data, checking conditions, calling services, updating state, or generating outputs. As workload scale grows, the system may need to carry out multiple tasks within the same time window to utilize CPU, I/O, or distributed resources.
 
-**Đồng thời (concurrency)** là khả năng tổ chức nhiều tác vụ sao cho tiến trình của chúng có thể xen kẽ hoặc cùng tiến triển trong một khoảng thời gian. Nếu phần cứng có nhiều lõi hoặc nhiều bộ xử lý, một số tác vụ còn có thể chạy thực sự cùng lúc; đó là **song song (parallelism)**.
+**Concurrency** is the ability to structure multiple tasks so their progress can interleave or advance together over a period of time. If the hardware has multiple cores or processors, some tasks can also execute truly simultaneously; that is **parallelism**.
 
-Hai khái niệm có liên quan nhưng không đồng nghĩa:
+The two concepts are related but not synonymous:
 
-- Concurrency mô tả cách chương trình tổ chức nhiều công việc đang tiến triển.
-- Parallelism mô tả việc nhiều công việc thực sự được thực thi cùng thời điểm trên các tài nguyên xử lý khác nhau.
+- Concurrency describes how a program structures multiple tasks making progress.
+- Parallelism describes multiple tasks actually executing at the exact same instant on different processing resources.
 
-Một runtime chạy trên một luồng có thể hỗ trợ concurrency bằng cách chuyển đổi giữa các tác vụ khi một tác vụ chờ I/O. Một runtime nhiều lõi có thể thực hiện cả concurrency và parallelism.
+A single-threaded runtime can support concurrency by switching between tasks while one waits for I/O. A multi-core runtime can achieve both concurrency and parallelism.
 
-Ví dụ DSL giả định:
+Hypothetical DSL example:
 
 ~~~text
 workflow "daily-report" {
@@ -34,41 +34,41 @@ workflow "daily-report" {
 }
 ~~~
 
-Hai tác vụ đọc dữ liệu độc lập có thể được lập lịch đồng thời. Tác vụ build_report chỉ được bắt đầu sau khi cả hai đầu vào sẵn sàng. DSL mô tả quan hệ phụ thuộc; runtime quyết định thời điểm và tài nguyên để chạy từng tác vụ.
+The two independent data-reading tasks can be scheduled concurrently. The `build_report` task starts only after both inputs are ready. The DSL describes dependency relationships; the runtime decides when and on which resources each task runs.
 
-Đồng thời là một phần của ngữ nghĩa thực thi. DSL cần xác định rõ tác vụ nào có thể chạy đồng thời, dữ liệu nào được chia sẻ, cách phối hợp, cách xử lý lỗi và trạng thái nào được xem là hoàn thành.
+Concurrency is part of execution semantics. The DSL must clearly define which tasks can run concurrently, which data is shared, how coordination works, how errors are handled, and what state counts as completed.
 
-## 2. Concurrency và parallelism
+## 2. Concurrency and Parallelism
 
-Hai tác vụ có thể đồng thời mà không chạy song song. Ví dụ, trên một luồng, runtime bắt đầu tác vụ A, chuyển sang B khi A chờ mạng, rồi quay lại A khi dữ liệu đến. Cả hai cùng tiến triển theo thời gian nhưng tại mỗi thời điểm chỉ có một luồng thực thi lệnh.
+Two tasks can be concurrent without running in parallel. For example, on a single thread, the runtime starts task A, switches to B while A waits on the network, and returns to A when data arrives. Both progress over time, yet at any single instant only one thread executes instructions.
 
-Ngược lại, khi A và B chạy trên hai lõi CPU khác nhau, chúng có thể thực thi cùng lúc.
+Conversely, when A and B run on two different CPU cores, they can execute simultaneously.
 
-| Tiêu chí | Concurrency | Parallelism |
+| Criterion | Concurrency | Parallelism |
 |---|---|---|
-| Ý nghĩa | Nhiều tác vụ cùng tiến triển | Nhiều tác vụ thực sự chạy đồng thời |
-| Mục tiêu thường gặp | Quản lý nhiều công việc đang chờ hoặc hoạt động | Tăng thông lượng hoặc giảm thời gian tính toán |
-| Yêu cầu phần cứng | Có thể chạy trên một lõi | Cần nhiều tài nguyên xử lý thực thi đồng thời |
-| Ví dụ | Một event loop điều phối nhiều request I/O | Chia một phép tính thành nhiều phần chạy trên nhiều lõi |
-| Rủi ro | Tranh chấp trạng thái, thứ tự sự kiện khó đoán | Thêm race condition và chi phí đồng bộ hóa |
+| Meaning | Multiple tasks making progress | Multiple tasks truly executing simultaneously |
+| Typical goal | Managing many waiting or active tasks | Increasing throughput or reducing computation time |
+| Hardware requirement | Can run on a single core | Requires multiple simultaneous execution resources |
+| Example | An event loop coordinating multiple I/O requests | Splitting a computation across multiple cores |
+| Risks | State contention, unpredictable event ordering | Adds race conditions and synchronization overhead |
 
-Một DSL có thể cung cấp mức concurrency độc lập với số lõi. Ví dụ max_parallelism 8 là giới hạn số tác vụ có thể hoạt động đồng thời; runtime có thể thực hiện chúng trên ít hơn tám luồng tùy tài nguyên.
+A DSL can expose a concurrency level independent of core count. For example, `max_parallelism 8` caps the number of simultaneously active tasks; the runtime might run them on fewer than eight threads depending on resources.
 
-Không nên suy luận rằng khai báo concurrent luôn làm chương trình nhanh hơn. Nếu các tác vụ phụ thuộc nhau, tranh chấp cùng một tài nguyên hoặc quá nhỏ so với chi phí điều phối, thực thi đồng thời có thể làm tăng overhead.
+One must not assume declaring things concurrent always makes a program faster. If tasks depend on each other, contend for the same resource, or are too small relative to coordination overhead, concurrent execution can increase overhead.
 
-## 3. Vì sao DSL cần hỗ trợ đồng thời?
+## 3. Why Do DSLs Need Concurrency Support?
 
-Các trường hợp phổ biến:
+Common use cases:
 
-1. **Tác vụ I/O độc lập:** đọc nhiều tệp, truy vấn nhiều dịch vụ hoặc chờ nhiều phản hồi mạng.
-2. **Xử lý batch:** xử lý các bản ghi hoặc partition độc lập.
-3. **Workflow:** chạy nhiều nhánh không phụ thuộc nhau trước khi hợp nhất kết quả.
-4. **Tính toán:** chia công việc lớn thành các phần có thể thực hiện song song.
-5. **Phản hồi tương tác:** xử lý nhiều request hoặc session mà không chặn toàn bộ runtime.
-6. **Pipeline streaming:** tiếp nhận, biến đổi và phát dữ liệu qua nhiều stage.
-7. **Tác vụ nền:** thực hiện công việc dài hạn trong khi các tác vụ khác tiếp tục.
+1. **Independent I/O tasks:** reading multiple files, querying multiple services, or waiting on multiple network responses.
+2. **Batch processing:** processing independent records or partitions.
+3. **Workflows:** running multiple independent branches before merging results.
+4. **Computation:** splitting large work into parts executable in parallel.
+5. **Interactive responsiveness:** handling many requests or sessions without blocking the entire runtime.
+6. **Streaming pipelines:** ingesting, transforming, and emitting data across multiple stages.
+7. **Background tasks:** carrying out long-running work while other tasks continue.
 
-Ví dụ DSL có thể mô tả nhiều nguồn:
+For instance, a DSL might describe multiple sources:
 
 ~~~text
 parallel {
@@ -79,62 +79,62 @@ parallel {
 combine inventory, prices, promotions
 ~~~
 
-Nếu ba thao tác fetch không phụ thuộc nhau, runtime có thể khởi chạy chúng cùng lúc. Bước combine cần đợi đủ kết quả theo chính sách đã khai báo.
+If the three fetch operations are independent, the runtime can launch them together. The `combine` step waits for sufficient results according to the declared policy.
 
-Hỗ trợ đồng thời cần đi kèm giới hạn và quy tắc rõ ràng. Nếu DSL chỉ cho phép khởi chạy vô hạn tác vụ, hệ thống có thể hết bộ nhớ, cạn kết nối hoặc tạo tải vượt khả năng của dịch vụ ngoài.
+Concurrency support must come with explicit limits and rules. If a DSL allows spawning unbounded tasks, the system can run out of memory, exhaust connections, or overwhelm external services.
 
-## 4. Các mô hình thực thi đồng thời
+## 4. Concurrent Execution Models
 
-Không có một mô hình duy nhất phù hợp với mọi DSL. Runtime có thể chọn một mô hình hoặc kết hợp nhiều mô hình.
+No single model suits every DSL. A runtime may choose one model or combine several.
 
-### 4.1. Thread-based concurrency
+### 4.1. Thread-Based Concurrency
 
-Mỗi tác vụ hoặc nhóm tác vụ được thực hiện trên một luồng. Các luồng có thể chạy trên nhiều lõi.
+Each task or group of tasks runs on a thread. Threads can run across multiple cores.
 
-Ưu điểm:
+Advantages:
 
-- Phù hợp với thư viện blocking và một số workload CPU-bound.
-- Mô hình lập trình quen thuộc với nhiều nền tảng.
-- Có thể tận dụng nhiều lõi khi công việc độc lập.
+- Fits blocking libraries and certain CPU-bound workloads.
+- Familiar programming model across many platforms.
+- Leverages multiple cores when work is independent.
 
-Hạn chế:
+Limitations:
 
-- Mỗi luồng có chi phí stack và quản lý.
-- Chia sẻ bộ nhớ làm phát sinh race condition.
-- Số lượng luồng quá lớn gây context switching và áp lực tài nguyên.
-- Deadlock có thể xuất hiện khi khóa được dùng sai.
+- Each thread incurs stack and management overhead.
+- Shared memory introduces race conditions.
+- Too many threads cause context switching and resource pressure.
+- Deadlocks can arise when locks are misused.
 
-### 4.2. Event loop
+### 4.2. Event Loop
 
-Event loop thường dùng một hoặc một số ít luồng để xử lý các sự kiện sẵn sàng. Khi tác vụ chờ I/O bất đồng bộ, event loop có thể xử lý tác vụ khác.
+An event loop typically uses one or a small number of threads to process ready events. When a task awaits asynchronous I/O, the event loop can handle other tasks.
 
-Ưu điểm:
+Advantages:
 
-- Có thể phục vụ nhiều tác vụ I/O với số luồng nhỏ.
-- Giảm nhu cầu tạo một luồng cho mỗi request.
-- Dễ tổ chức khi các thao tác đều hỗ trợ API non-blocking.
+- Can serve many I/O tasks with few threads.
+- Reduces the need to allocate a thread per request.
+- Easy to structure when all operations support non-blocking APIs.
 
-Hạn chế:
+Limitations:
 
-- Một callback hoặc đoạn xử lý blocking dài có thể chặn event loop.
-- Cần quản lý trạng thái bất đồng bộ và lỗi.
-- Code có thể khó đọc nếu chuỗi callback không được cấu trúc tốt.
+- A long blocking callback or computation can stall the event loop.
+- Requires managing asynchronous state and errors.
+- Code can become hard to read if callback chains are poorly structured.
 
-### 4.3. Task-based concurrency
+### 4.3. Task-Based Concurrency
 
-Task là đơn vị công việc được scheduler quản lý. Task có thể không gắn cố định với một luồng; scheduler chọn worker thread phù hợp khi task sẵn sàng chạy.
+A task is a unit of work managed by a scheduler. Tasks do not have to be pinned to specific threads; the scheduler picks an available worker thread when a task becomes ready.
 
-Mô hình task thường thích hợp với DSL vì người dùng mô tả công việc và phụ thuộc, còn runtime quản lý thread pool, hàng đợi và lịch thực thi.
+The task model fits DSLs well because users describe work and dependencies, while the runtime manages thread pools, queues, and execution schedules.
 
-### 4.4. Actor model
+### 4.4. Actor Model
 
-Actor là thực thể có trạng thái riêng và nhận message. Các actor không trực tiếp sửa trạng thái nội bộ của nhau; chúng trao đổi thông qua message.
+An actor is an entity with private state that receives messages. Actors do not directly mutate each other's internal state; they communicate via messages.
 
-Mô hình này giúp giảm chia sẻ bộ nhớ trực tiếp. Tuy nhiên, vẫn cần xử lý thứ tự message, mailbox, lỗi actor và vòng đời hệ thống.
+This model reduces direct memory sharing. However, message ordering, mailboxes, actor failures, and system lifecycles still require handling.
 
-### 4.5. Data parallelism
+### 4.5. Data Parallelism
 
-Data parallelism chia dữ liệu thành nhiều phần và áp dụng cùng một phép biến đổi lên từng phần:
+Data parallelism partitions data into chunks and applies the same transformation to each chunk:
 
 ~~~text
 parallel_map orders {
@@ -142,19 +142,19 @@ parallel_map orders {
 }
 ~~~
 
-Runtime chia orders thành partition, xử lý từng partition và hợp nhất kết quả theo quy tắc. Mô hình này phù hợp với batch và dữ liệu lớn, nhưng cần định nghĩa thứ tự đầu ra, xử lý phần tử lỗi và tính chất của hàm được áp dụng.
+The runtime splits `orders` into partitions, processes each partition, and merges results according to rules. This fits batch and large-data workloads, though output ordering, element failure handling, and properties of the applied function must be defined.
 
-### 4.6. Distributed execution
+### 4.6. Distributed Execution
 
-Các task có thể chạy trên nhiều process hoặc máy khác nhau. Khi đó, runtime cần quản lý truyền dữ liệu, retry, network failure, serialization, partition và trạng thái task từ xa.
+Tasks can run across multiple processes or machines. In that case, the runtime must manage data transfer, retries, network failures, serialization, partitioning, and remote task status.
 
-Distributed execution có thể dùng cùng mô hình task của DSL, nhưng các giả định về bộ nhớ chia sẻ và chi phí giao tiếp thay đổi đáng kể.
+Distributed execution can share the DSL's task model, yet assumptions about shared memory and communication costs change significantly.
 
-## 5. Khai báo concurrency trong DSL
+## 5. Declaring Concurrency in a DSL
 
-DSL có thể biểu diễn đồng thời bằng nhiều cấu trúc cú pháp. Cấu trúc nên phản ánh ý nghĩa của miền thay vì buộc người dùng quản lý thread trực tiếp.
+A DSL can express concurrency through various syntactic constructs. Constructs should reflect domain meaning rather than forcing users to manage threads directly.
 
-### 5.1. Khối parallel
+### 5.1. `parallel` Blocks
 
 ~~~text
 parallel {
@@ -164,18 +164,18 @@ parallel {
 }
 ~~~
 
-Khối có thể yêu cầu runtime khởi chạy các tác vụ con đồng thời và đợi chúng hoàn tất trước khi tiếp tục. Cần quy định khối có trả kết quả hay không và cách tổng hợp lỗi.
+The block can instruct the runtime to launch child tasks concurrently and wait for completion before continuing. It must be specified whether the block returns results and how errors are aggregated.
 
-### 5.2. Tác vụ bất đồng bộ và await
+### 5.2. Asynchronous Tasks and `await`
 
 ~~~text
 let response = await fetch_customer(customer_id)
 process response
 ~~~
 
-await biểu thị điểm mà tác vụ hiện tại cần kết quả. Nếu kết quả chưa sẵn sàng, runtime có thể tạm dừng tác vụ để cho công việc khác tiến triển. await không nhất thiết chặn thread; điều đó phụ thuộc implementation.
+`await` denotes a point where the current task needs a result. If the result is not ready, the runtime can suspend the task so other work progresses. `await` does not necessarily block a thread; that depends on implementation.
 
-### 5.3. Future hoặc Promise
+### 5.3. Futures or Promises
 
 ~~~text
 let inventory_future = fetch_inventory()
@@ -186,9 +186,9 @@ let price = await price_future
 calculate(inventory, price)
 ~~~
 
-Future/Promise đại diện cho kết quả có thể có trong tương lai. Hai lời gọi được khởi chạy trước khi await giúp chúng có cơ hội tiến triển đồng thời.
+A Future/Promise represents a value that may become available later. Launching both calls before awaiting gives them an opportunity to progress concurrently.
 
-### 5.4. Fork và join
+### 5.4. Fork and Join
 
 ~~~text
 let left = fork calculate_left()
@@ -197,9 +197,9 @@ let right = fork calculate_right()
 let result = join(left, right)
 ~~~
 
-fork tạo một đơn vị công việc độc lập; join đợi kết quả hoặc trạng thái kết thúc. DSL cần quy định join có thể chờ vô hạn hay có timeout, và lỗi của một nhánh được truyền lên như thế nào.
+`fork` spawns an independent unit of work; `join` waits for results or completion states. The DSL must specify whether `join` waits indefinitely or supports timeouts, and how errors from a branch propagate upward.
 
-### 5.5. Map song song
+### 5.5. Parallel Map
 
 ~~~text
 results = parallel_map(records, max_workers = 4) {
@@ -207,15 +207,15 @@ results = parallel_map(records, max_workers = 4) {
 }
 ~~~
 
-Runtime áp dụng cùng một phép biến đổi cho nhiều phần tử. Cần định nghĩa thứ tự kết quả, giới hạn worker, hành vi khi một phần tử lỗi và cách hủy các phần tử còn lại.
+The runtime applies the same transformation across multiple elements. Result ordering, worker limits, behavior when one element fails, and cancellation of remaining elements must be defined.
 
-Các ví dụ trên là cú pháp giả định. Một DSL thực tế có thể chọn một tập cấu trúc nhỏ hơn để tránh nhiều cách biểu diễn cùng một ý nghĩa.
+The examples above use hypothetical syntax. An actual DSL can choose a smaller set of constructs to avoid having multiple ways to express the same meaning.
 
-## 6. Mô hình tác vụ và quan hệ phụ thuộc
+## 6. Task Models and Dependency Relationships
 
-Một workflow đồng thời thường được biểu diễn như đồ thị tác vụ có hướng. Mỗi node là một task; cạnh A -> B có nghĩa B phụ thuộc vào A.
+A concurrent workflow is often represented as a directed task graph. Each node is a task; an edge `A -> B` means `B` depends on `A`.
 
-Ví dụ:
+Example:
 
 ~~~text
           Load Orders
@@ -232,54 +232,54 @@ Ví dụ:
 Load Customers -----> Enrich
 ~~~
 
-Load Orders và Load Customers có thể chạy đồng thời. Enrich chỉ chạy khi cả hai đã hoàn thành thành công. Output đợi Enrich.
+`Load Orders` and `Load Customers` can run concurrently. `Enrich` runs only after both complete successfully. `Output` waits for `Enrich`.
 
-### 6.1. Dependency edge
+### 6.1. Dependency Edges
 
-Một dependency có thể mang ý nghĩa:
+A dependency can mean:
 
-- B chỉ được bắt đầu sau khi A hoàn tất.
-- B cần kết quả của A làm input.
-- B chỉ chạy nếu A thành công.
-- B chạy khi A kết thúc bất kể thành công hay thất bại, ví dụ cleanup.
+- `B` can start only after `A` completes.
+- `B` needs `A`'s output as input.
+- `B` runs only if `A` succeeds.
+- `B` runs when `A` ends regardless of success or failure, e.g., cleanup.
 
-Không nên gộp mọi loại quan hệ vào một cạnh không có kiểu. Một DSL workflow có thể cần phân biệt success dependency, completion dependency và data dependency.
+All relationship types should not be lumped into a single untyped edge. A workflow DSL may need to distinguish success dependencies, completion dependencies, and data dependencies.
 
-### 6.2. DAG và chu trình
+### 6.2. DAGs and Cycles
 
-Nhiều workflow được thiết kế như DAG (Directed Acyclic Graph), tức đồ thị có hướng không chu trình. DAG giúp scheduler xác định thứ tự khả thi và tìm các task sẵn sàng chạy.
+Many workflows are designed as DAGs (Directed Acyclic Graphs)—directed graphs with no cycles. A DAG lets the scheduler determine feasible orderings and identify ready tasks.
 
-Nếu có chu trình phụ thuộc, chẳng hạn A chờ B và B chờ A, không task nào có thể bắt đầu. Compiler hoặc workflow validator nên phát hiện chu trình trước khi thực thi, trừ khi DSL có ngữ nghĩa vòng lặp hoặc feedback loop được định nghĩa riêng.
+If a dependency cycle exists, such as `A` waiting on `B` and `B` waiting on `A`, neither task can start. The compiler or workflow validator should detect cycles before execution, unless the DSL has separately defined loop or feedback-loop semantics.
 
-### 6.3. Ready queue
+### 6.3. Ready Queue
 
-Task sẵn sàng khi mọi điều kiện phụ thuộc cần thiết đã thỏa mãn. Scheduler có thể đưa task đó vào ready queue. Khi worker rảnh, nó lấy một task phù hợp để chạy.
+A task is ready when all required dependency conditions are satisfied. The scheduler can enqueue that task into a ready queue. When a worker is idle, it picks an eligible task to execute.
 
-### 6.4. Critical path
+### 6.4. Critical Path
 
-Critical path là đường phụ thuộc có tổng thời lượng lớn nhất trong một DAG theo mô hình thời gian đã ước lượng. Đường này đặt giới hạn dưới cho thời gian hoàn thành workflow nếu không có thêm ràng buộc tài nguyên.
+The critical path is the dependency path with the longest total duration in a DAG according to an estimated timing model. This path sets a lower bound on workflow completion time without extra resource constraints.
 
-Trace và metrics có thể giúp nhận ra task nào đang quyết định thời gian hoàn tất. Tuy nhiên, thời lượng ước lượng không bảo đảm thời lượng thực tế vì còn có queueing, contention và biến động hệ thống.
+Traces and metrics help identify which tasks govern overall completion time. However, estimated duration does not guarantee actual duration due to queueing, contention, and system variance.
 
-## 7. Scheduler và chính sách lập lịch
+## 7. Schedulers and Scheduling Policies
 
-Scheduler quyết định task nào được chạy, khi nào và trên worker nào.
+The scheduler decides which task runs, when, and on which worker.
 
-### 7.1. Thread pool
+### 7.1. Thread Pools
 
-Thread pool duy trì một tập worker thread để thực hiện task. Task được đưa vào hàng đợi; worker rảnh sẽ nhận task tiếp theo.
+A thread pool maintains a set of worker threads to execute tasks. Tasks enter a queue; idle workers claim the next task.
 
-Lợi ích:
+Benefits:
 
-- Giới hạn số thread.
-- Tái sử dụng worker.
-- Tập trung quản lý hàng đợi và shutdown.
+- Caps thread counts.
+- Reuses workers.
+- Centralizes queue and shutdown management.
 
-Một pool duy nhất có thể không phù hợp với mọi loại công việc. Task CPU-bound và I/O-bound có đặc tính khác nhau; hệ thống có thể dùng pool riêng hoặc scheduler có khả năng phân loại.
+A single pool may not suit every workload type. CPU-bound and I/O-bound tasks have different characteristics; the system can use separate pools or a classification-aware scheduler.
 
-### 7.2. Giới hạn concurrency
+### 7.2. Concurrency Limits
 
-DSL có thể cho phép:
+A DSL can allow:
 
 ~~~text
 execution {
@@ -287,13 +287,13 @@ execution {
 }
 ~~~
 
-Giới hạn này kiểm soát số task được thực thi đồng thời trong phạm vi quy định. Cần nói rõ nó áp dụng cho một block, một workflow, một process hay toàn hệ thống.
+This limit controls how many tasks execute concurrently within the specified scope. It must be clarified whether it applies to a block, a workflow, a process, or the whole system.
 
 ### 7.3. Fairness
 
-Fair scheduler cố gắng không để một task hoặc nhóm task chiếm toàn bộ tài nguyên trong thời gian dài. Chính sách có thể dựa trên round-robin, priority, quota hoặc weighted scheduling.
+A fair scheduler tries to prevent one task or group of tasks from monopolizing all resources for long periods. Policies can be based on round-robin, priority, quotas, or weighted scheduling.
 
-Ưu tiên cao có thể giúp công việc quan trọng hoàn tất sớm, nhưng nếu không có giới hạn, task ưu tiên thấp có thể bị starvation.
+High priority can help critical work finish earlier, yet without bounds, low-priority tasks can suffer starvation.
 
 ### 7.4. Priority
 
@@ -303,21 +303,21 @@ task "urgent-alert" priority high {
 }
 ~~~
 
-Priority là gợi ý hoặc ràng buộc cho scheduler tùy thiết kế. Không nên hứa rằng priority high luôn chạy trước mọi task khác nếu scheduler còn phải tuân theo dependency, quota và fairness.
+Priority acts as a hint or constraint for the scheduler depending on design. One should not promise that `priority high` always runs ahead of all other tasks if the scheduler must also respect dependencies, quotas, and fairness.
 
-### 7.5. Work stealing
+### 7.5. Work Stealing
 
-Trong một số scheduler, worker rảnh có thể lấy task từ hàng đợi của worker khác. Cách này giúp cân bằng tải khi các nhánh có thời lượng khác nhau. Nó phù hợp với nhiều task nhỏ, nhưng cần xử lý locality, task affinity và chi phí di chuyển.
+In some schedulers, idle workers can steal tasks from another worker's queue. This helps balance load when branches have uneven durations. It suits many small tasks, though locality, task affinity, and migration overhead must be addressed.
 
-### 7.6. Task granularity
+### 7.6. Task Granularity
 
-Task quá nhỏ làm chi phí tạo, xếp hàng và đồng bộ lớn hơn công việc. Task quá lớn làm giảm khả năng cân bằng tải và khó phản hồi khi hủy. DSL hoặc runtime cần chọn kích thước partition và task granularity phù hợp với workload.
+Tasks that are too small incur creation, queueing, and synchronization overhead larger than the actual work. Tasks that are too large reduce load-balancing ability and responsiveness to cancellation. The DSL or runtime must choose partition sizes and task granularity fitting the workload.
 
-## 8. Chia sẻ trạng thái và race condition
+## 8. Shared State and Race Conditions
 
-Race condition xảy ra khi kết quả phụ thuộc vào thứ tự hoặc thời điểm các tác vụ truy cập và thay đổi trạng thái dùng chung.
+A race condition occurs when outcomes depend on the order or timing with which tasks access and mutate shared state.
 
-Ví dụ:
+Example:
 
 ~~~text
 shared counter = 0
@@ -332,27 +332,27 @@ parallel {
 }
 ~~~
 
-Nếu phép tăng không phải thao tác nguyên tử, hai task có thể cùng đọc một giá trị rồi ghi đè kết quả của nhau. Kết quả cuối có thể nhỏ hơn 2000.
+If incrementing is not atomic, two tasks can read the same value and overwrite each other's result. The final value may be less than 2000.
 
-### 8.1. Read-modify-write
+### 8.1. Read-Modify-Write
 
-Phép tăng thường gồm ba bước:
+Incrementing typically consists of three steps:
 
-1. Đọc counter.
-2. Cộng 1.
-3. Ghi kết quả.
+1. Read `counter`.
+2. Add 1.
+3. Write the result.
 
-Nếu hai task xen kẽ các bước, một lần cập nhật có thể bị mất. Việc một dòng DSL trông như một câu lệnh đơn không bảo đảm runtime thực hiện nó nguyên tử.
+If two tasks interleave these steps, an update can be lost. A single line in a DSL looking like one statement does not guarantee the runtime executes it atomically.
 
-### 8.2. Data race
+### 8.2. Data Races
 
-Data race thường được mô tả là hai luồng truy cập cùng vị trí bộ nhớ, có ít nhất một thao tác ghi, và không có đồng bộ hóa phù hợp. Tùy mô hình bộ nhớ, hành vi có thể không xác định hoặc vi phạm hợp đồng ngôn ngữ.
+A data race is typically described as two threads accessing the same memory location, at least one being a write, without proper synchronization. Depending on the memory model, behavior can be undefined or violate the language contract.
 
-Không phải mọi race condition đều là data race. Một hệ thống có thể dùng message queue an toàn bộ nhớ nhưng vẫn có race logic, ví dụ hai task cùng đặt chỗ cuối cùng cho một đơn hàng.
+Not every race condition is a data race. A system can use a memory-safe message queue yet still have a logic race, such as two tasks both reserving the last unit of inventory for an order.
 
-### 8.3. Immutable data
+### 8.3. Immutable Data
 
-Một cách giảm race là dùng dữ liệu bất biến sau khi tạo. Nhiều task có thể đọc cùng giá trị mà không phải phối hợp việc ghi.
+One way to reduce races is using immutable data after creation. Multiple tasks can read the same value without coordinating writes.
 
 ~~~text
 let config = immutable {
@@ -366,23 +366,23 @@ parallel {
 }
 ~~~
 
-Nếu cấu hình không thể thay đổi, hai task có thể dùng chung mà không có tranh chấp ghi.
+If the configuration cannot change, two tasks can share it with no write contention.
 
 ### 8.4. Ownership
 
-Một mô hình khác là mỗi task sở hữu trạng thái riêng. Task chỉ truyền kết quả cho task khác qua message hoặc giá trị trả về. Việc giới hạn quyền ghi giúp compiler hoặc runtime kiểm tra xung đột sớm hơn.
+Another model gives each task ownership over its own state. Tasks pass results to other tasks only via messages or return values. Restricting write permissions lets the compiler or runtime catch conflicts earlier.
 
-### 8.5. Local state
+### 8.5. Local State
 
-Biến local thuộc một lần thực thi task có thể được giữ riêng cho task đó. Tuy nhiên, nếu biến tham chiếu đến một đối tượng mutable dùng chung, bản thân tham chiếu local không loại bỏ race condition.
+Local variables belonging to a single task execution can remain private to that task. However, if a variable references a shared mutable object, local reference privacy alone does not eliminate race conditions.
 
-## 9. Đồng bộ hóa
+## 9. Synchronization
 
-Đồng bộ hóa (synchronization) điều phối quyền truy cập trạng thái hoặc thứ tự giữa các tác vụ.
+Synchronization coordinates state access or ordering among tasks.
 
-### 9.1. Mutex và lock
+### 9.1. Mutexes and Locks
 
-Mutex bảo đảm chỉ một task hoặc thread giữ khóa tại một thời điểm:
+A mutex ensures only one task or thread holds the lock at a time:
 
 ~~~text
 with lock account_lock {
@@ -390,11 +390,11 @@ with lock account_lock {
 }
 ~~~
 
-Khối được bảo vệ không bị thực thi đồng thời bởi các bên cùng dùng lock. Lock cần được giải phóng trong cả trường hợp thành công lẫn lỗi; cấu trúc with/finally hoặc RAII có thể giúp bảo đảm điều đó.
+The protected block cannot be executed concurrently by parties using the same lock. Locks must be released in both success and failure cases; `with/finally` or RAII constructs help enforce this.
 
-### 9.2. Semaphore
+### 9.2. Semaphores
 
-Semaphore giới hạn số tác vụ cùng truy cập một tài nguyên:
+A semaphore limits how many tasks can access a resource simultaneously:
 
 ~~~text
 with semaphore database_slots(5) {
@@ -402,21 +402,21 @@ with semaphore database_slots(5) {
 }
 ~~~
 
-Ví dụ cho phép tối đa năm task đồng thời vào vùng truy cập database. Semaphore đếm khác mutex: nó có thể cho phép nhiều bên giữ permit cùng lúc.
+This example allows up to five concurrent tasks inside the database access region. A counting semaphore differs from a mutex: it allows multiple holders simultaneously.
 
-### 9.3. Atomic operation
+### 9.3. Atomic Operations
 
-Atomic operation thực hiện một cập nhật như một đơn vị không thể bị quan sát ở trạng thái nửa chừng theo mô hình bộ nhớ tương ứng:
+An atomic operation performs an update as a unit that cannot be observed in a half-completed state under the corresponding memory model:
 
 ~~~text
 atomic_increment(counter)
 ~~~
 
-Atomic phù hợp với thao tác nhỏ như bộ đếm hoặc cập nhật trạng thái đơn giản. Với invariant gồm nhiều trường, một atomic operation đơn lẻ có thể không đủ.
+Atomics suit small operations like counters or simple state updates. For multi-field invariants, a single atomic operation may be insufficient.
 
-### 9.4. Barrier
+### 9.4. Barriers
 
-Barrier làm các task chờ tại một điểm cho đến khi đủ nhóm task đến:
+A barrier makes tasks wait at a point until the required group of tasks arrives:
 
 ~~~text
 parallel {
@@ -428,17 +428,17 @@ parallel {
 }
 ~~~
 
-Barrier hữu ích khi một giai đoạn cần toàn bộ phần trước hoàn thành. Nếu một task lỗi hoặc không bao giờ đến barrier, các task khác có thể bị chờ; cần chính sách lỗi và timeout.
+Barriers are useful when a phase requires all prior parts to complete. If one task fails or never reaches the barrier, other tasks could hang; error and timeout policies are needed.
 
-### 9.5. Condition variable
+### 9.5. Condition Variables
 
-Condition variable cho phép task chờ đến khi một điều kiện trạng thái được thỏa mãn. Việc chờ cần gắn với mutex hoặc cơ chế đồng bộ tương ứng, và điều kiện phải được kiểm tra lại sau khi thức dậy.
+A condition variable allows a task to wait until a state condition is satisfied. Waiting must be paired with a mutex or corresponding synchronization mechanism, and the condition must be rechecked upon wakeup.
 
-DSL cấp cao thường nên cung cấp abstraction như await condition hoặc wait_for thay vì để người dùng thao tác trực tiếp với primitive nếu miền không cần chi tiết đó.
+High-level DSLs should generally provide abstractions like `await condition` or `wait_for` rather than exposing raw primitives if the domain does not need such low-level detail.
 
-### 9.6. Channel và message passing
+### 9.6. Channels and Message Passing
 
-Channel truyền message giữa producer và consumer:
+Channels pass messages between producers and consumers:
 
 ~~~text
 channel orders capacity 100
@@ -455,85 +455,85 @@ parallel {
 }
 ~~~
 
-Channel giúp giảm chia sẻ bộ nhớ trực tiếp. Cần quy định channel có FIFO không, send có block khi đầy không, close được xử lý thế nào và consumer nhận lỗi ra sao.
+Channels reduce direct memory sharing. It must be defined whether a channel is FIFO, whether `send` blocks when full, how `close` is handled, and how consumers receive errors.
 
-## 10. Deadlock, livelock và starvation
+## 10. Deadlock, Livelock, and Starvation
 
-Đồng bộ hóa có thể tạo ra những trạng thái mà công việc không tiến triển như mong muốn.
+Synchronization can introduce states where work fails to progress as intended.
 
 ### 10.1. Deadlock
 
-Deadlock xảy ra khi các task chờ nhau theo vòng phụ thuộc tài nguyên.
+Deadlock occurs when tasks wait on each other in a resource dependency cycle.
 
-Ví dụ:
+Example:
 
 ~~~text
 Task A holds lock X and waits for lock Y
 Task B holds lock Y and waits for lock X
 ~~~
 
-Không task nào có thể tiếp tục vì mỗi task đang giữ tài nguyên mà task còn lại cần.
+Neither task can proceed because each holds a resource the other needs.
 
-Các cách giảm nguy cơ:
+Ways to reduce risk:
 
-- Quy định thứ tự lấy lock thống nhất.
-- Giảm vùng giữ lock.
-- Tránh chờ I/O khi đang giữ lock.
-- Dùng timeout hoặc try-lock khi phù hợp.
-- Hạn chế số lock lồng nhau.
+- Establish a consistent lock acquisition order.
+- Minimize lock-holding regions.
+- Avoid waiting on I/O while holding locks.
+- Use timeouts or try-lock where appropriate.
+- Limit nested locks.
 
-Timeout không tự sửa mọi deadlock; nó chỉ giúp một thao tác thoát khỏi chờ vô hạn nếu có thể xử lý trạng thái sau timeout an toàn.
+Timeouts do not automatically fix every deadlock; they only let an operation exit an indefinite wait if post-timeout state can be handled safely.
 
 ### 10.2. Livelock
 
-Livelock xảy ra khi các task vẫn hoạt động và phản ứng với nhau nhưng không hoàn thành công việc. Ví dụ hai task liên tục nhường khóa cho nhau rồi thử lại đồng thời.
+Livelock occurs when tasks remain active and react to one another yet make no progress—for example, two tasks repeatedly yielding a lock to each other and retrying simultaneously.
 
-Backoff có jitter hoặc cơ chế phân xử có thể giảm hiện tượng này.
+Randomized backoff with jitter or arbitration mechanisms can reduce this phenomenon.
 
 ### 10.3. Starvation
 
-Starvation xảy ra khi một task liên tục không được cấp tài nguyên hoặc không được scheduler chọn chạy. Priority không công bằng, lock contention hoặc hàng đợi không hợp lý có thể gây ra tình trạng này.
+Starvation occurs when a task continually fails to receive resources or be selected by the scheduler. Unfair priorities, lock contention, or poorly designed queues can cause this.
 
-Metrics về thời gian chờ, số lần bị trì hoãn và độ tuổi task giúp phát hiện starvation.
+Metrics on wait time, deferral counts, and task age help detect starvation.
 
-### 10.4. Dependency deadlock
+### 10.4. Dependency Deadlock
 
-Trong workflow, một task có thể chờ task khác mà task kia lại phụ thuộc vào task đầu tiên. Validator có thể phát hiện chu trình dependency trong DAG trước khi scheduler chạy.
+In workflows, one task may wait for another task that depends back on the first. The validator can detect dependency cycles in the DAG before the scheduler runs.
 
-## 11. Memory model và visibility
+## 11. Memory Model and Visibility
 
-Khi nhiều luồng cùng truy cập bộ nhớ, không chỉ thứ tự thao tác mà cả khả năng nhìn thấy cập nhật cũng quan trọng.
+When multiple threads access memory, not only operation order but also update visibility matters.
 
-Một luồng ghi giá trị nhưng luồng khác không có quan hệ đồng bộ phù hợp có thể chưa quan sát được cập nhật theo kỳ vọng của người viết chương trình. Compiler và CPU cũng có thể sắp xếp lại một số thao tác khi điều đó được phép bởi mô hình bộ nhớ.
+One thread may write a value, yet another thread lacking an appropriate synchronization relationship might not observe the update as expected by the author. Compilers and CPUs can also reorder certain operations when permitted by the memory model.
 
-### 11.1. Happens-before
+### 11.1. Happens-Before
 
-Happens-before là quan hệ thứ tự đảm bảo các thao tác trước một điểm đồng bộ được nhìn thấy phù hợp bởi thao tác sau điểm đó.
+Happens-before is an ordering relationship guaranteeing that operations before a synchronization point are properly visible to operations after that point.
 
-Ví dụ, nếu task A ghi dữ liệu rồi publish message qua một channel có bảo đảm đồng bộ, task B nhận message có thể dựa vào hợp đồng của channel để thấy dữ liệu đã được công bố.
+For instance, if task A writes data and publishes a message over a channel with synchronization guarantees, task B receiving the message can rely on the channel's contract to see the published data.
 
-### 11.2. Visibility và atomicity
+### 11.2. Visibility vs. Atomicity
 
-- Visibility nói về việc cập nhật từ một task có được task khác nhìn thấy không.
-- Atomicity nói về việc thao tác có thể bị quan sát ở trạng thái dở dang hay không.
+- Visibility concerns whether an update from one task becomes visible to another task.
+- Atomicity concerns whether an operation can be observed in an intermediate state.
 
-Một trường volatile có thể hỗ trợ visibility theo mô hình của nền tảng, nhưng không làm cho phép tăng nhiều bước trở thành atomic. Ngược lại, atomic increment bảo đảm cập nhật nguyên tử nhưng không tự bảo vệ invariant phức tạp trên nhiều trường.
+A `volatile` field can support visibility per the platform's model, yet does not make a multi-step increment atomic. Conversely, an atomic increment ensures an atomic update yet does not automatically protect complex multi-field invariants.
 
-### 11.3. DSL abstraction
+### 11.3. DSL Abstractions
 
-Nếu DSL cung cấp shared state, cần chỉ rõ mô hình bộ nhớ và các cơ chế đồng bộ hợp lệ. Nếu DSL hướng đến người dùng miền không chuyên về concurrency, có thể giới hạn chia sẻ mutable state và ưu tiên immutable value, task input/output hoặc channel.
+If the DSL exposes shared state, it must specify the memory model and valid synchronization mechanisms. If the DSL targets domain users who are not concurrency specialists, sharing mutable state can be restricted in favor of immutable values, task inputs/outputs, or channels.
 
-## 12. Determinism và thứ tự kết quả
+## 12. Determinism and Result Ordering
 
-Một chương trình đồng thời có thể cho kết quả khác nhau giữa các lần chạy nếu kết quả phụ thuộc lịch scheduler hoặc thứ tự cập nhật.
+A concurrent program can yield different results across runs if results depend on scheduler timing or update order.
 
-### 12.1. Deterministic execution
+### 12.1. Deterministic Execution
 
-Thực thi xác định (deterministic) nghĩa là với cùng đầu vào và điều kiện được quy định, chương trình cho cùng kết quả quan sát được. Một số DSL cần tính xác định để hỗ trợ tái lập, kiểm toán hoặc kiểm thử.
+Deterministic execution means that given the same inputs and specified conditions, the program produces the same observable outcome. Some DSLs need determinism for reproducibility, auditing, or testing.
 
-### 12.2. Thứ tự hoàn thành và thứ tự đầu ra
+### 12.2. Completion Order vs. Output Order
 
-Giả sử parallel_map xử lý các phần tử theo thứ tự đầu vào:
+Suppose `parallel_map` processes elements in input order:
 
 ~~~text
 results = parallel_map([A, B, C]) {
@@ -541,36 +541,36 @@ results = parallel_map([A, B, C]) {
 }
 ~~~
 
-Task B có thể hoàn thành trước A. DSL cần quy định results có giữ thứ tự đầu vào hay phản ánh thứ tự hoàn thành.
+Task B might finish before A. The DSL must specify whether `results` preserves input order or reflects completion order.
 
-Hai chính sách phổ biến:
+Two common policies:
 
-- Ordered result: giữ thứ tự phần tử nguồn, dù task hoàn thành không theo thứ tự.
-- Completion order: phát kết quả ngay khi task hoàn thành.
+- Ordered results: preserve source element order even when tasks finish out of order.
+- Completion order: emit results immediately as tasks complete.
 
-Ordered result thuận tiện cho tính xác định nhưng có thể phải buffer kết quả đã xong trong khi chờ phần tử chậm hơn.
+Ordered results are convenient for determinism, though completed results may have to be buffered while waiting for slower elements.
 
-### 12.3. Race trong phép tổng hợp
+### 12.3. Races in Aggregations
 
-Nếu nhiều task cộng vào một biến dùng chung, thứ tự cập nhật có thể không xác định. Với số thực dấu phẩy động, phép cộng không kết hợp chính xác do làm tròn; thay đổi thứ tự có thể tạo sai khác nhỏ ở kết quả.
+If multiple tasks add into a shared variable, update order may be nondeterministic. With floating-point numbers, addition is not strictly associative due to rounding; changing order can produce small result discrepancies.
 
-Một cách khác là mỗi task tạo subtotal riêng rồi runtime kết hợp theo cây reduction hoặc thứ tự cố định. Chính sách reduction cần được công bố nếu kết quả phải tái lập.
+An alternative is each task producing its own subtotal and the runtime combining them via a reduction tree or fixed order. The reduction policy should be published if results must be reproducible.
 
-### 12.4. Deterministic scheduling
+### 12.4. Deterministic Scheduling
 
-Một runtime có thể cung cấp chế độ lập lịch xác định cho debugging hoặc replay. Tuy nhiên, khóa thứ tự có thể giảm hiệu năng và không nhất thiết tái hiện chính xác mọi tác động bên ngoài như thời gian phản hồi mạng.
+A runtime can offer a deterministic scheduling mode for debugging or replay. However, locking execution order can reduce performance and does not necessarily replay every external factor such as network latency.
 
-### 12.5. Nondeterminism có chủ đích
+### 12.5. Intentional Nondeterminism
 
-Một số ứng dụng chấp nhận thứ tự hoàn thành không xác định để tối đa thông lượng. Khi đó, DSL nên thể hiện rõ nơi kết quả có thể không theo thứ tự và cung cấp cách yêu cầu ordering nếu cần.
+Some applications accept nondeterministic completion order to maximize throughput. In such cases, the DSL should make explicit where results may be unordered and provide a way to request ordering when needed.
 
-## 13. Async, Future và Promise
+## 13. Async, Futures, and Promises
 
-Async/await là cách biểu diễn công việc bất đồng bộ bằng cấu trúc gần với code tuần tự.
+Async/await expresses asynchronous work using structures resembling sequential code.
 
-### 13.1. Async task
+### 13.1. Async Tasks
 
-Một hàm async trả về một đối tượng đại diện cho kết quả tương lai thay vì trả kết quả ngay:
+An async function returns an object representing a future result rather than returning the result immediately:
 
 ~~~text
 async function load_customer(id) {
@@ -578,7 +578,7 @@ async function load_customer(id) {
 }
 ~~~
 
-Lời gọi hàm có thể khởi chạy hoặc tạo task tùy semantics của DSL. Đặc tả cần nói rõ công việc bắt đầu khi gọi, khi await hay khi scheduler nhận task.
+Calling the function may start or create a task depending on DSL semantics. The specification must clarify whether work begins on call, on `await`, or when the scheduler claims the task.
 
 ### 13.2. Await
 
@@ -586,9 +586,9 @@ Lời gọi hàm có thể khởi chạy hoặc tạo task tùy semantics của 
 let customer = await load_customer(customer_id)
 ~~~
 
-await tạm dừng task hiện tại cho đến khi kết quả sẵn sàng. Một runtime non-blocking có thể giải phóng thread để thực hiện task khác.
+`await` pauses the current task until the result is ready. A non-blocking runtime can free the thread to run other tasks.
 
-### 13.3. Khởi chạy nhiều future
+### 13.3. Launching Multiple Futures
 
 ~~~text
 let inventory = fetch_inventory()
@@ -599,36 +599,36 @@ let values = await all(inventory, pricing, promotions)
 calculate_quote(values)
 ~~~
 
-Các tác vụ được khởi chạy trước khi đợi kết quả tổng hợp. all có thể hoàn tất khi tất cả thành công hoặc thất bại theo chính sách được định nghĩa.
+Tasks are launched before awaiting the combined result. `all` can complete when all succeed or fail according to defined policy.
 
-### 13.4. Await tuần tự và khởi chạy đồng thời
+### 13.4. Sequential Await vs. Concurrent Launch
 
-Nếu viết:
+If written as:
 
 ~~~text
 let a = await fetch_a()
 let b = await fetch_b()
 ~~~
 
-và lời gọi chỉ bắt đầu khi được await, hai thao tác có thể diễn ra tuần tự. Nếu lời gọi tạo task ngay, chúng có thể tiến triển đồng thời dù await theo thứ tự. Đây là khác biệt cần nêu rõ trong semantics của DSL.
+and calls only start when awaited, the two operations may run sequentially. If calling starts the task immediately, they can progress concurrently even though awaited in sequence. This distinction must be stated explicitly in DSL semantics.
 
-### 13.5. Future composition
+### 13.5. Future Composition
 
-Các future có thể được kết hợp bằng:
+Futures can be combined using:
 
-- all: đợi tất cả.
-- any: đợi task đầu tiên hoàn thành theo tiêu chí.
-- race: trả về kết quả đầu tiên theo chính sách.
-- map: biến đổi kết quả khi sẵn sàng.
-- recover: chuyển lỗi thành kết quả thay thế.
+- `all`: wait for all.
+- `any`: wait for the first task completing per criteria.
+- `race`: return the first result per policy.
+- `map`: transform the result when ready.
+- `recover`: turn errors into fallback results.
 
-Tên và semantics khác nhau giữa thư viện. DSL cần định nghĩa rõ future bị hủy hay tiếp tục khi một future khác thắng.
+Names and semantics differ across libraries. The DSL must specify whether remaining futures are cancelled or continue running when another future wins.
 
-## 14. Structured concurrency
+## 14. Structured Concurrency
 
-Structured concurrency tổ chức task con theo phạm vi vòng đời của task cha. Task cha thường không thể hoàn thành bình thường khi các task con còn hoạt động mà chưa được xử lý.
+Structured concurrency scopes child tasks to the lifetime of a parent task. The parent task typically cannot complete normally while child tasks remain active and unhandled.
 
-Ví dụ:
+Example:
 
 ~~~text
 task "prepare-report" {
@@ -640,37 +640,37 @@ task "prepare-report" {
 }
 ~~~
 
-Khối parallel là một scope. Khi scope kết thúc, các task con phải đã hoàn thành, thất bại hoặc được hủy theo chính sách.
+The `parallel` block is a scope. When the scope exits, child tasks must have completed, failed, or been cancelled according to policy.
 
-Lợi ích:
+Benefits:
 
-- Vòng đời task dễ theo dõi.
-- Lỗi của task con có thể được truyền về task cha.
-- Hủy có thể lan truyền theo cây task.
-- Giảm task mồ côi chạy sau khi workflow cha đã kết thúc.
-- Dễ quản lý resource và cleanup.
+- Task lifetimes are easy to follow.
+- Child task errors can propagate to the parent task.
+- Cancellation can propagate down the task tree.
+- Reduces orphaned tasks running after parent workflows finish.
+- Simplifies resource management and cleanup.
 
-### 14.1. Task scope
+### 14.1. Task Scopes
 
-Mỗi scope có thể chứa task con, cancellation token, deadline và chính sách lỗi. Scope chỉ hoàn tất khi các task con đạt trạng thái cuối theo hợp đồng.
+Each scope can hold child tasks, a cancellation token, a deadline, and an error policy. The scope finishes only when child tasks reach terminal states per contract.
 
-### 14.2. Unstructured task
+### 14.2. Unstructured Tasks
 
-Một task được khởi chạy và tách khỏi phạm vi của caller có thể sống lâu hơn workflow đã tạo nó. Điều này có thể cần cho công việc nền, nhưng cần quản lý rõ bằng service hoặc supervisor có vòng đời riêng.
+A task launched and detached from the caller's scope can outlive the workflow that spawned it. This may be needed for background work, yet must be managed explicitly by a service or supervisor with a clear lifecycle.
 
-### 14.3. Parent-child cancellation
+### 14.3. Parent-Child Cancellation
 
-Khi task cha bị hủy, runtime có thể gửi tín hiệu hủy đến các task con. Task con cần hợp tác bằng cách kiểm tra cancellation hoặc gọi API hỗ trợ hủy.
+When a parent task is cancelled, the runtime can propagate cancellation signals to child tasks. Child tasks must cooperate by checking cancellation or calling cancellation-aware APIs.
 
-Cancellation không bảo đảm mọi thao tác bên ngoài đã dừng. Một request mạng có thể đã được server xử lý dù client ngừng chờ.
+Cancellation does not guarantee every external operation stops. A network request may already have been processed by the server even if the client stops waiting.
 
-## 15. Xử lý lỗi trong tác vụ đồng thời
+## 15. Error Handling in Concurrent Tasks
 
-Khi nhiều task chạy đồng thời, lỗi có thể xuất hiện ở một hoặc nhiều nhánh. DSL cần quy định cách tổng hợp kết quả.
+When multiple tasks run concurrently, errors can arise in one or more branches. The DSL must define how outcomes are aggregated.
 
-### 15.1. Fail-fast
+### 15.1. Fail-Fast
 
-Khi một task lỗi, scope có thể đánh dấu thất bại và yêu cầu hủy các task còn lại:
+When one task fails, the scope marks failure and requests cancellation of remaining tasks:
 
 ~~~text
 parallel fail_fast {
@@ -680,11 +680,11 @@ parallel fail_fast {
 }
 ~~~
 
-Fail-fast phù hợp khi kết quả chỉ hợp lệ nếu mọi nhánh thành công. Runtime vẫn cần đợi hoặc thu hồi task con theo cách an toàn trước khi kết thúc scope.
+Fail-fast suits cases where the result is valid only if every branch succeeds. The runtime still needs to await or safely reclaim child tasks before exiting the scope.
 
-### 15.2. Collect all errors
+### 15.2. Collect All Errors
 
-Một scope khác có thể đợi mọi task kết thúc rồi tổng hợp tất cả lỗi:
+Another scope awaits all tasks to finish and aggregates every error:
 
 ~~~text
 parallel collect_errors {
@@ -694,111 +694,111 @@ parallel collect_errors {
 }
 ~~~
 
-Cách này hữu ích khi các kiểm tra độc lập và người dùng cần xem tất cả vấn đề trong một lượt.
+This helps when checks are independent and users need to see all issues in a single pass.
 
-### 15.3. Partial success
+### 15.3. Partial Success
 
-Với xử lý batch, một số partition có thể thành công và một số thất bại. Runtime có thể trả trạng thái partial success cùng danh sách kết quả và lỗi theo partition.
+In batch processing, some partitions may succeed while others fail. The runtime can return a partial success status alongside per-partition results and errors.
 
-Không nên báo toàn bộ workflow thành công nếu dữ liệu bị bỏ qua mà không ghi nhận. Trạng thái cuối cần thể hiện mức hoàn thành thực tế.
+An entire workflow should not be reported as succeeded if data was skipped without recording it. Final status must reflect actual completion.
 
-### 15.4. Exception aggregation
+### 15.4. Exception Aggregation
 
-Nếu nhiều task lỗi, runtime có thể giữ lỗi đầu tiên làm primary error và đính kèm các lỗi còn lại, hoặc trả một collection có cấu trúc. Không nên làm mất lỗi của các task khác chỉ vì một lỗi được phát hiện trước.
+If multiple tasks fail, the runtime can retain the first error as the primary error and attach remaining errors, or return a structured collection. Errors from other tasks should not be dropped merely because one was detected first.
 
-### 15.5. Retry
+### 15.5. Retries
 
-Retry có thể áp dụng cho lỗi tạm thời, nhưng cần giới hạn số lần và thời gian. Nếu task có side effect, cần idempotency key hoặc cơ chế xác định trạng thái trước khi chạy lại.
+Retries can apply to transient failures, but must bound attempts and duration. If tasks have side effects, idempotency keys or pre-execution state checks are needed.
 
 ### 15.6. Cleanup
 
-Task có thể cần đóng file, release lock hoặc trả connection về pool khi thành công, lỗi hoặc bị hủy. Cleanup nên được bảo đảm bằng finally, defer hoặc resource scope tương đương.
+Tasks may need to close files, release locks, or return connections to pools on success, error, or cancellation. Cleanup should be guaranteed via `finally`, `defer`, or equivalent resource scopes.
 
-## 16. Cancellation, timeout và deadline
+## 16. Cancellation, Timeouts, and Deadlines
 
-Một task đồng thời có thể cần dừng trước khi hoàn thành.
+A concurrent task may need to stop before completing.
 
 ### 16.1. Cancellation
 
-Cancellation là yêu cầu dừng công việc. Nó có thể đến từ người dùng, task cha, timeout hoặc chính sách hệ thống.
+Cancellation is a request to stop work. It can come from users, parent tasks, timeouts, or system policies.
 
 ~~~text
 let task = start long_operation()
 cancel task
 ~~~
 
-Runtime cần định nghĩa cancellation cooperative hay preemptive. Cooperative cancellation thường an toàn hơn: task kiểm tra tín hiệu tại các điểm phù hợp và tự dừng.
+The runtime must define whether cancellation is cooperative or preemptive. Cooperative cancellation is generally safer: tasks check signals at appropriate points and stop themselves cleanly.
 
-### 16.2. Timeout
+### 16.2. Timeouts
 
 ~~~text
 let result = await fetch_data() timeout 5s
 ~~~
 
-Timeout giới hạn thời gian chờ. Khi hết thời gian, future có thể bị hủy hoặc caller nhận timeout trong khi tác vụ nền vẫn tiếp tục. Hai hành vi này cần được phân biệt.
+Timeouts cap wait time. When time expires, the future may be cancelled, or the caller receives a timeout while the background task continues. These two behaviors must be clearly distinguished.
 
-### 16.3. Deadline
+### 16.3. Deadlines
 
-Deadline là thời điểm tuyệt đối mà task hoặc scope phải hoàn tất. Các task con có thể nhận cùng deadline hoặc một phần ngân sách thời gian còn lại.
+A deadline is an absolute timestamp by which a task or scope must finish. Child tasks can inherit the same deadline or a share of remaining time budget.
 
-### 16.4. Hủy và side effect
+### 16.4. Cancellation and Side Effects
 
-Hủy một task không tự động hoàn tác những thao tác đã thực hiện. Nếu task đã ghi dữ liệu hoặc gửi yêu cầu đến dịch vụ, cần transaction, compensation hoặc idempotency để phục hồi trạng thái.
+Cancelling a task does not automatically undo operations already executed. If a task has written data or sent service requests, transactions, compensation, or idempotency are required to restore state.
 
-### 16.5. Cleanup khi hủy
+### 16.5. Cleanup on Cancellation
 
-Runtime nên:
+The runtime should:
 
-- Ngừng cấp công việc mới cho task đã hủy.
-- Truyền cancellation đến các tác vụ con theo chính sách.
-- Đóng hoặc giải phóng tài nguyên.
-- Ghi trạng thái CANCELLED riêng với FAILED.
-- Thu thập lỗi cleanup nếu có.
+- Stop dispatching new work to cancelled tasks.
+- Propagate cancellation to child tasks per policy.
+- Close or release resources.
+- Record `CANCELLED` separately from `FAILED`.
+- Collect cleanup errors if any occur.
 
-## 17. Backpressure và giới hạn hàng đợi
+## 17. Backpressure and Queue Limits
 
-Trong pipeline streaming, producer có thể tạo dữ liệu nhanh hơn consumer xử lý. Nếu không giới hạn, hàng đợi tăng liên tục và có thể làm hết bộ nhớ.
+In streaming pipelines, producers can generate data faster than consumers process it. Unbounded queues grow continually and can exhaust memory.
 
-Backpressure là cơ chế điều tiết tốc độ producer theo khả năng tiếp nhận của consumer.
+Backpressure is the mechanism throttling producer speed to match consumer intake capacity.
 
-### 17.1. Bounded queue
+### 17.1. Bounded Queues
 
 ~~~text
 channel events capacity 500
 ~~~
 
-Khi queue đầy, send có thể chờ, từ chối dữ liệu hoặc áp dụng chính sách drop. DSL cần nêu rõ hành vi.
+When the queue is full, `send` can wait, reject data, or apply a drop policy. The DSL must state this behavior clearly.
 
-### 17.2. Các chính sách khi đầy
+### 17.2. Policies When Full
 
-- Block producer cho đến khi có chỗ.
-- Reject message và trả lỗi.
+- Block producer until space is available.
+- Reject message and return an error.
 - Drop newest.
 - Drop oldest.
-- Spill dữ liệu ra storage.
-- Giảm tốc hoặc tạm dừng upstream.
+- Spill data to storage.
+- Slow down or pause upstream.
 
-Mỗi chính sách có ảnh hưởng khác nhau đến tính đầy đủ và độ trễ dữ liệu.
+Each policy affects data completeness and latency differently.
 
-### 17.3. Demand-based flow
+### 17.3. Demand-Based Flow
 
-Consumer có thể yêu cầu số lượng phần tử mà nó sẵn sàng xử lý. Producer chỉ phát dữ liệu theo demand. Mô hình này giúp kiểm soát memory và làm rõ nhịp truyền dữ liệu.
+Consumers can request the number of elements they are ready to process. Producers emit data only per demand. This controls memory usage and makes data pacing explicit.
 
-### 17.4. Buffer và batching
+### 17.4. Buffering and Batching
 
-Batching gom nhiều phần tử thành một nhóm để giảm overhead. Batch quá lớn tăng latency và memory; batch quá nhỏ làm tăng số lần gọi và chi phí điều phối.
+Batching groups multiple elements to reduce overhead. Overly large batches raise latency and memory; overly small batches increase call counts and coordination costs.
 
 ### 17.5. Metrics
 
-Nên quan sát queue depth, thời gian chờ, số message bị drop, throughput, consumer lag và tỷ lệ retry để phát hiện backpressure không hiệu quả.
+Observe queue depth, wait times, dropped message counts, throughput, consumer lag, and retry rates to detect ineffective backpressure.
 
-## 18. Tài nguyên và giới hạn đồng thời
+## 18. Resources and Concurrency Limits
 
-Concurrency sử dụng tài nguyên dùng chung như thread, connection, file handle, memory, CPU và quota dịch vụ.
+Concurrency consumes shared resources such as threads, connections, file handles, memory, CPU, and service quotas.
 
-### 18.1. Resource pool
+### 18.1. Resource Pools
 
-Một pool quản lý số lượng tài nguyên hữu hạn:
+A pool manages a finite number of resources:
 
 ~~~text
 database_pool {
@@ -806,176 +806,176 @@ database_pool {
 }
 ~~~
 
-Task phải lấy connection trước khi truy vấn và trả lại sau khi dùng. Pool giúp tránh mở kết nối vô hạn.
+Tasks must acquire a connection before querying and return it afterward. Pools prevent opening unbounded connections.
 
-### 18.2. Semaphore cho quota
+### 18.2. Semaphores for Quotas
 
-Nếu API chỉ cho phép tối đa mười request đồng thời, semaphore có thể giới hạn số request đang hoạt động.
+If an API allows at most ten concurrent requests, a semaphore can cap active requests.
 
-### 18.3. CPU-bound và I/O-bound
+### 18.3. CPU-Bound vs. I/O-Bound
 
-CPU-bound task tiêu thụ thời gian xử lý; I/O-bound task thường chờ thiết bị hoặc dịch vụ. Số worker phù hợp có thể khác nhau. Tăng worker cho CPU-bound quá mức có thể chỉ làm tăng context switching; I/O-bound có thể hưởng lợi từ nhiều task đang chờ nếu runtime non-blocking hoặc có đủ worker.
+CPU-bound tasks consume processing time; I/O-bound tasks mostly wait on devices or services. Appropriate worker counts differ. Adding too many workers for CPU-bound tasks may only increase context switching; I/O-bound tasks can benefit from many pending tasks if the runtime is non-blocking or has sufficient workers.
 
-### 18.4. Resource leak
+### 18.4. Resource Leaks
 
-Nếu task bị hủy hoặc lỗi mà không release connection, lock hoặc file, tài nguyên sẽ bị giữ lại. Sau nhiều lần chạy, pool có thể cạn dù mỗi workflow riêng lẻ trông có vẻ nhỏ.
+If a task is cancelled or fails without releasing connections, locks, or files, resources remain leaked. Over many runs, pools can exhaust even if individual workflows look small.
 
-### 18.5. Admission control
+### 18.5. Admission Control
 
-Admission control quyết định có nhận thêm task hay không dựa trên tải và quota. Runtime có thể từ chối, xếp hàng hoặc trì hoãn task mới để bảo vệ hệ thống.
+Admission control decides whether to accept additional tasks based on load and quotas. The runtime can reject, queue, or defer new tasks to protect the system.
 
-## 19. Transaction và tính nhất quán khi chạy đồng thời
+## 19. Transactions and Consistency Under Concurrency
 
-Khi nhiều task cùng cập nhật dữ liệu, transaction và isolation level ảnh hưởng kết quả.
+When multiple tasks update data concurrently, transactions and isolation levels affect outcomes.
 
-### 19.1. Lost update
+### 19.1. Lost Updates
 
-Hai task đọc cùng một giá trị, mỗi task tính giá trị mới và ghi lại. Một lần ghi có thể đè lần còn lại. Đây là lost update.
+Two tasks read the same value, each computes a new value, and both write back. One write overwrites the other. This is a lost update.
 
 ### 19.2. Isolation
 
-Database cung cấp các mức isolation khác nhau, chẳng hạn read committed, repeatable read hoặc serializable. Mỗi mức đưa ra bảo đảm khác nhau về những thay đổi mà transaction có thể quan sát.
+Databases provide different isolation levels such as read committed, repeatable read, or serializable. Each offers different guarantees regarding changes observable across transactions.
 
-DSL không nên che giấu hoàn toàn mức isolation nếu người dùng cần hiểu tính nhất quán của workflow. Có thể cho phép khai báo policy hoặc dùng mặc định được tài liệu hóa.
+A DSL should not completely obscure isolation levels if users need to understand workflow consistency. Policies can be declarable or use documented defaults.
 
-### 19.3. Optimistic concurrency control
+### 19.3. Optimistic Concurrency Control
 
-Một thao tác đọc phiên bản hiện tại rồi chỉ ghi nếu phiên bản chưa thay đổi. Nếu có xung đột, task có thể đọc lại và thử lại theo chính sách.
+An operation reads the current version and writes only if the version has not changed. On conflict, the task can re-read and retry per policy.
 
-### 19.4. Serializable workflow
+### 19.4. Serializable Workflows
 
-Một workflow có thể yêu cầu kết quả tương đương với một thứ tự tuần tự nào đó, dù runtime thực thi đồng thời. Đây là bảo đảm mạnh và có thể cần khóa hoặc transaction phù hợp.
+A workflow may require outcomes equivalent to some serial order, even when executed concurrently. This is a strong guarantee and may require appropriate locks or transactions.
 
-### 19.5. Distributed transaction
+### 19.5. Distributed Transactions
 
-Khi task cập nhật nhiều dịch vụ độc lập, một transaction ACID đơn lẻ thường không bao phủ toàn bộ hệ thống. Có thể dùng saga với các thao tác bù trừ, nhưng compensation không phải rollback hoàn hảo.
+When tasks update multiple independent services, a single ACID transaction usually cannot span the whole system. Sagas with compensating operations can be used, though compensation is not a perfect rollback.
 
-### 19.6. Side effect ordering
+### 19.6. Side-Effect Ordering
 
-Nếu hai task gửi thông báo hoặc cập nhật tài nguyên, thứ tự có thể quan trọng. DSL cần biểu diễn dependency khi thứ tự là yêu cầu nghiệp vụ thay vì để scheduler quyết định tùy ý.
+If two tasks send notifications or update resources, ordering can matter. The DSL must express dependencies when order is a business requirement rather than leaving it to arbitrary scheduler decisions.
 
-## 20. Deterministic reduction và xử lý dữ liệu song song
+## 20. Deterministic Reduction and Parallel Data Processing
 
-Một phép reduce tổng hợp kết quả từ nhiều phần:
+A reduce operation aggregates results from multiple parts:
 
 ~~~text
 total = parallel_reduce(amounts, sum)
 ~~~
 
-Để phép reduction có thể được phân phối an toàn, phép kết hợp thường cần có tính kết hợp và phần tử đơn vị phù hợp. Với số nguyên có giới hạn, overflow có thể làm tính kết hợp không còn đúng theo semantics. Với số thực, sai số làm tròn có thể khiến thứ tự kết hợp thay đổi kết quả.
+For a reduction to be safely distributed, the combining operation generally needs associativity and an appropriate identity element. For bounded integers, overflow can break associativity in semantics. For floating-point numbers, rounding error can make combination order alter results.
 
-### 20.1. Associative operation
+### 20.1. Associative Operations
 
-Một phép toán kết hợp thỏa:
+An associative operation satisfies:
 
 ~~~text
 (a op b) op c = a op (b op c)
 ~~~
 
-Khi điều kiện này đúng, runtime có thể chia dữ liệu thành partition, tính subtotal rồi kết hợp theo cây.
+When this holds, the runtime can partition data, compute subtotals, and combine them in a tree.
 
-### 20.2. Commutative operation
+### 20.2. Commutative Operations
 
-Một phép toán giao hoán thỏa:
+A commutative operation satisfies:
 
 ~~~text
 a op b = b op a
 ~~~
 
-Tính giao hoán giúp thứ tự phần tử ít ảnh hưởng hơn, nhưng không thay thế yêu cầu kết hợp khi runtime thay đổi cách nhóm phép toán.
+Commutativity reduces sensitivity to element order, yet does not replace associativity when the runtime regroups operations.
 
-### 20.3. Order-sensitive aggregation
+### 20.3. Order-Sensitive Aggregations
 
-Các thao tác như nối chuỗi, lấy phần tử đầu tiên hoặc dựng danh sách có thể phụ thuộc thứ tự. Runtime cần giữ ordering hoặc yêu cầu người dùng chọn phép tổng hợp có semantics xác định.
+Operations like string concatenation, taking the first element, or building lists can depend on order. The runtime must preserve ordering or require users to pick aggregations with deterministic semantics.
 
-### 20.4. Stable partitioning
+### 20.4. Stable Partitioning
 
-Nếu cùng một key luôn được đưa vào cùng partition theo quy tắc ổn định, hệ thống có thể giảm giao tiếp và hỗ trợ kết quả nhất quán hơn. Tuy nhiên, thay đổi số partition hoặc hash strategy có thể thay đổi vị trí dữ liệu; không nên coi partition ID là định danh nghiệp vụ.
+If the same key always routes to the same partition via a stable rule, the system can reduce communication and produce more consistent results. However, changing partition counts or hash strategies changes data placement; partition IDs should not serve as business identifiers.
 
-## 21. Observability và debugging concurrency
+## 21. Observability and Debugging Concurrency
 
-Lỗi đồng thời thường khó tái hiện vì phụ thuộc thời điểm, tải và lịch scheduler. Cần quan sát được vòng đời task và quan hệ phụ thuộc.
+Concurrency bugs are hard to reproduce because they depend on timing, load, and scheduler schedules. Task lifecycles and dependencies must be observable.
 
-### 21.1. Task ID và parent ID
+### 21.1. Task IDs and Parent IDs
 
-Mỗi task nên có ID; task con có thể giữ parent ID hoặc scope ID. Điều này giúp nhóm các sự kiện thuộc cùng workflow.
+Each task should have an ID; child tasks can retain a parent ID or scope ID. This groups events belonging to the same workflow.
 
-### 21.2. Timeline
+### 21.2. Timelines
 
-Timeline cho thấy thời điểm task được tạo, xếp hàng, bắt đầu, chờ, tiếp tục và kết thúc. Nó giúp phân biệt thời gian thực thi với thời gian chờ scheduler hoặc I/O.
+Timelines show when tasks were created, queued, started, waited, resumed, and finished. They separate actual execution time from scheduler or I/O wait time.
 
-### 21.3. Trace context
+### 21.3. Trace Context
 
-Context có thể truyền qua lời gọi bất đồng bộ để liên kết log và trace giữa các task. Khi task chuyển sang worker khác, trace context vẫn cần được giữ.
+Context can propagate across asynchronous calls to correlate logs and traces between tasks. When tasks migrate across workers, trace context must still be preserved.
 
 ### 21.4. Metrics
 
-Các chỉ số hữu ích:
+Useful indicators:
 
-- Số task đang chạy và đang chờ.
-- Queue depth và queue wait time.
+- Running and waiting task counts.
+- Queue depth and queue wait time.
 - Task throughput.
-- Thời lượng theo task type.
-- Số lần timeout, retry và cancellation.
-- Lock wait time và contention.
-- Số connection đang dùng.
-- Số task bị reject do quota.
+- Duration by task type.
+- Timeout, retry, and cancellation counts.
+- Lock wait time and contention.
+- Active connection counts.
+- Tasks rejected due to quotas.
 
-### 21.5. Race detector và stress test
+### 21.5. Race Detectors and Stress Testing
 
-Một số runtime hoặc công cụ có thể phát hiện data race. Stress test tăng mức concurrency và lặp lại workload để tăng khả năng gặp interleaving hiếm.
+Some runtimes or tools can detect data races. Stress testing increases concurrency levels and repeats workloads to surface rare interleavings.
 
-Không tìm thấy race trong một lần chạy không chứng minh chương trình không có race. Cần kết hợp phân tích, thiết kế ownership và kiểm thử.
+Not seeing a race in a single run does not prove a program is race-free. Combine analysis, ownership design, and testing.
 
-### 21.6. Deterministic replay
+### 21.6. Deterministic Replay
 
-Một runtime có thể ghi lại lịch sự kiện đủ chi tiết để tái phát lại một execution. Replay hữu ích cho debugging nhưng khó với hệ thống phụ thuộc mạng, thời gian thực, random source hoặc dịch vụ ngoài. Cần ghi hoặc giả lập các nguồn nondeterministic liên quan.
+A runtime can record an event log detailed enough to replay an execution. Replay aids debugging, though it is challenging for systems relying on networks, wall-clock time, random sources, or external services. Relevant nondeterministic sources must be recorded or mocked.
 
-## 22. Kiểm thử DSL đồng thời
+## 22. Testing Concurrent DSLs
 
-Kiểm thử đồng thời cần xác nhận kết quả và các bảo đảm về thứ tự, giới hạn tài nguyên, hủy và lỗi.
+Concurrency testing must verify outputs as well as ordering guarantees, resource limits, cancellation, and failures.
 
-### 22.1. Kiểm thử dependency
+### 22.1. Dependency Tests
 
-Xác nhận task phụ thuộc không bắt đầu trước khi điều kiện dependency thỏa mãn. Đồng thời, các task độc lập có thể được scheduler cho chạy mà không cần chờ nhau.
+Verify dependent tasks never start before dependency conditions are satisfied. Simultaneously, verify independent tasks can run without waiting for one another.
 
-### 22.2. Kiểm thử giới hạn concurrency
+### 22.2. Concurrency Limit Tests
 
-Dùng bộ đếm task đang hoạt động để xác nhận số lượng không vượt max_parallelism hoặc quota đã cấu hình.
+Use an active-task counter to confirm counts never exceed `max_parallelism` or configured quotas.
 
-### 22.3. Kiểm thử race condition
+### 22.3. Race Condition Tests
 
-Chạy nhiều task cùng cập nhật dữ liệu dưới tải và xác nhận invariant. Với trạng thái chia sẻ, cần kiểm tra lock, atomic hoặc ownership theo thiết kế.
+Run many tasks updating data concurrently under load and check invariants. For shared state, verify locks, atomics, or ownership per design.
 
-### 22.4. Kiểm thử thứ tự
+### 22.4. Ordering Tests
 
-Nếu DSL hứa giữ thứ tự đầu ra, tạo task có thời gian hoàn thành khác nhau và xác nhận kết quả vẫn theo thứ tự nguồn. Nếu semantics là completion order, xác nhận consumer nhận kết quả theo chính sách đó.
+If the DSL promises input ordering, create tasks with varying completion times and confirm outputs match source order. If semantics use completion order, confirm consumers receive results under that policy.
 
-### 22.5. Kiểm thử cancellation
+### 22.5. Cancellation Tests
 
-Hủy workflow khi task đang chờ I/O, đang tính toán và đang giữ resource. Xác nhận task con nhận tín hiệu phù hợp, cleanup chạy và trạng thái cuối được ghi đúng.
+Cancel workflows while tasks are waiting on I/O, computing, or holding resources. Confirm child tasks receive proper signals, cleanup runs, and final states are recorded accurately.
 
-### 22.6. Kiểm thử lỗi đồng thời
+### 22.6. Concurrent Failure Tests
 
-Cho nhiều task thất bại gần nhau và kiểm tra:
+Make multiple tasks fail closely together and verify:
 
-- Lỗi nào được giữ lại.
-- Các task còn lại có bị hủy không.
-- Cleanup có hoàn tất không.
-- Partial success có được báo đúng không.
-- Retry có gây tác dụng phụ trùng lặp không.
+- Which errors are retained.
+- Whether remaining tasks are cancelled.
+- Whether cleanup completes.
+- Whether partial success is reported accurately.
+- Whether retries cause duplicate side effects.
 
-### 22.7. Kiểm thử deadlock và starvation
+### 22.7. Deadlock and Starvation Tests
 
-Có thể dùng timeout kiểm thử và instrumentation để phát hiện task chờ quá lâu, lock cycle hoặc task không được scheduler cấp tài nguyên.
+Test timeouts and instrumentation can detect overly long waits, lock cycles, or tasks starved by the scheduler.
 
-### 22.8. Kiểm thử tải và backpressure
+### 22.8. Load and Backpressure Tests
 
-Tăng tốc producer vượt khả năng consumer và xác nhận queue không tăng vô hạn, dữ liệu được xử lý theo chính sách và hệ thống phục hồi khi tải giảm.
+Drive producers faster than consumers and verify queues do not grow unboundedly, data is handled per policy, and the system recovers once load subsides.
 
-## 23. Triển khai task concurrency bằng Java
+## 23. Implementing Task Concurrency in Java
 
-Java cung cấp các abstraction như ExecutorService, Future, CompletableFuture, synchronized, Lock, Semaphore và các API concurrency khác. DSL có thể ánh xạ cấu trúc task sang những abstraction này.
+Java provides abstractions such as `ExecutorService`, `Future`, `CompletableFuture`, `synchronized`, `Lock`, `Semaphore`, and other concurrency APIs. A DSL can map task constructs onto these abstractions.
 
 ### 23.1. ExecutorService
 
@@ -996,7 +996,7 @@ buildReport(orderData, customerData);
 executor.shutdown();
 ~~~
 
-Hai task được submit trước khi caller lấy kết quả. Thread pool có tối đa bốn worker trong ví dụ. Mã minh họa cần xử lý exception, timeout và shutdown trong finally hoặc cấu trúc quản lý resource phù hợp.
+Both tasks are submitted before the caller retrieves results. The thread pool has up to four workers in this example. Illustrative code must handle exceptions, timeouts, and shutdown inside `finally` or appropriate resource management constructs.
 
 ### 23.2. CompletableFuture
 
@@ -1015,9 +1015,9 @@ CompletableFuture<Report> report =
 Report result = report.join();
 ~~~
 
-thenCombine kết hợp hai kết quả khi cả hai future hoàn thành. Cần chọn executor phù hợp và xử lý exceptional completion theo yêu cầu của ứng dụng.
+`thenCombine` combines both results when both futures complete. Choose an appropriate executor and handle exceptional completion per application requirements.
 
-### 23.3. Đồng bộ trạng thái
+### 23.3. State Synchronization
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1027,7 +1027,7 @@ AtomicInteger counter = new AtomicInteger();
 Runnable work = counter::incrementAndGet;
 ~~~
 
-AtomicInteger cung cấp thao tác tăng nguyên tử cho bộ đếm. Nó không thay thế lock hoặc transaction khi invariant liên quan nhiều trường.
+`AtomicInteger` provides atomic increment operations for counters. It does not replace locks or transactions when invariants span multiple fields.
 
 ### 23.4. Semaphore
 
@@ -1046,132 +1046,132 @@ void query() throws InterruptedException {
 }
 ~~~
 
-Ví dụ giới hạn tối đa năm lời gọi đồng thời. Việc release trong finally tránh giữ permit khi query phát sinh lỗi.
+This example limits simultaneous calls to five. Releasing inside `finally` prevents holding permits when a query throws an error.
 
-### 23.5. Mapping từ DSL
+### 23.5. Mapping from DSL
 
-Compiler hoặc runtime có thể ánh xạ:
+The compiler or runtime can map:
 
-| Cấu trúc DSL | Abstraction Java có thể dùng |
+| DSL Construct | Potential Java Abstraction |
 |---|---|
-| Task | Callable, Runnable hoặc CompletableFuture |
-| Parallel scope | ExecutorService hoặc structured task scope |
-| Await | Future.get, join hoặc API async tương ứng |
-| Channel | BlockingQueue hoặc message abstraction |
-| Semaphore | Semaphore |
-| Atomic counter | AtomicInteger/AtomicLong |
-| Lock scope | Lock với try/finally hoặc synchronized |
+| Task | `Callable`, `Runnable`, or `CompletableFuture` |
+| Parallel scope | `ExecutorService` or structured task scope |
+| Await | `Future.get`, `join`, or equivalent async API |
+| Channel | `BlockingQueue` or message abstraction |
+| Semaphore | `Semaphore` |
+| Atomic counter | `AtomicInteger`/`AtomicLong` |
+| Lock scope | `Lock` with `try/finally` or `synchronized` |
 
-Đây là các lựa chọn triển khai, không phải ánh xạ bắt buộc. Semantics của DSL phải được xác định độc lập để có thể hỗ trợ backend khác.
+These are implementation options, not mandatory mappings. DSL semantics must be specified independently so other backends can be supported.
 
-## 24. Quy tắc thiết kế ngữ nghĩa đồng thời cho DSL
+## 24. Rules for Designing Concurrency Semantics in a DSL
 
-Khi định nghĩa concurrency, cần trả lời rõ các câu hỏi:
+When defining concurrency, answer these questions clearly:
 
-1. Một lời gọi task bắt đầu ngay hay chỉ bắt đầu khi được await?
-2. Task được chạy trên thread, event loop, worker pool hay runtime phân tán?
-3. Scope nào sở hữu task con?
-4. Khi scope kết thúc, task con còn chạy có được phép tồn tại không?
-5. Dependency có nghĩa là chờ hoàn tất, chờ thành công hay chờ dữ liệu?
-6. Thứ tự kết quả được giữ hay theo thứ tự hoàn thành?
-7. Mutable state có được chia sẻ giữa các task không?
-8. Cơ chế đồng bộ nào được hỗ trợ?
-9. Khi một task lỗi, các task khác tiếp tục, bị hủy hay được đợi?
-10. Timeout và cancellation có tác động đến task nền không?
-11. Có giới hạn task, thread, queue, connection và memory không?
-12. Retry có yêu cầu idempotency không?
-13. Tác dụng phụ và transaction được xử lý ra sao?
-14. Runtime có bảo đảm deterministic execution ở phạm vi nào?
-15. Diagnostics và tracing liên kết lỗi với task và source span như thế nào?
+1. Does a task call start immediately or only when awaited?
+2. Do tasks run on threads, an event loop, a worker pool, or a distributed runtime?
+3. Which scope owns child tasks?
+4. When a scope exits, are still-running child tasks allowed to survive?
+5. Does a dependency mean wait for completion, wait for success, or wait for data?
+6. Is result order preserved or determined by completion order?
+7. Can mutable state be shared across tasks?
+8. Which synchronization mechanisms are supported?
+9. When one task fails, do others continue, cancel, or get awaited?
+10. How do timeouts and cancellation affect background tasks?
+11. Are there caps on tasks, threads, queues, connections, and memory?
+12. Do retries require idempotency?
+13. How are side effects and transactions handled?
+14. Within what scope does the runtime guarantee deterministic execution?
+15. How do diagnostics and tracing correlate errors to tasks and source spans?
 
-Không nên để những câu hỏi này phụ thuộc vào tình cờ của backend. Nếu hai backend thực thi cùng DSL với semantics khác nhau, chương trình có thể cho kết quả khác mà người dùng không thể dự đoán.
+These questions should never be left to incidental backend behavior. If two backends execute the same DSL with differing semantics, programs can produce unpredictable outcomes.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-### 25.1. Đồng nhất concurrency với parallelism
+### 25.1. Equating Concurrency with Parallelism
 
-Một runtime có thể quản lý nhiều task trên một luồng. Ngược lại, có nhiều worker không bảo đảm workload được phân phối hiệu quả. Hãy phân biệt mô hình điều phối và việc thực thi song song thực sự.
+A runtime can manage many tasks on a single thread. Conversely, having multiple workers does not guarantee workloads are distributed effectively. Distinguish coordination models from true simultaneous execution.
 
-### 25.2. Chạy mọi task không giới hạn
+### 25.2. Running Tasks Unboundedly
 
-Khởi chạy vô hạn task có thể làm cạn thread, memory, connection hoặc quota. Cần giới hạn concurrency và queue.
+Launching unbounded tasks can exhaust threads, memory, connections, or quotas. Limit concurrency and queues.
 
-### 25.3. Chia sẻ mutable state không có quy tắc
+### 25.3. Sharing Mutable State Without Rules
 
-Nhiều task cùng đọc và ghi dữ liệu có thể gây race. Ưu tiên immutable data, ownership hoặc message passing; nếu cần chia sẻ, định nghĩa cơ chế đồng bộ.
+Multiple tasks reading and writing shared data can cause races. Favor immutable data, ownership, or message passing; if sharing is needed, define synchronization mechanisms.
 
-### 25.4. Dùng lock quá rộng
+### 25.4. Holding Locks Too Broadly
 
-Giữ lock trong thời gian dài hoặc khi chờ I/O làm giảm concurrency và tăng nguy cơ deadlock. Giữ vùng khóa ngắn và quy định thứ tự lấy lock.
+Holding locks for long durations or across I/O waits cuts concurrency and raises deadlock risk. Keep lock regions short and establish lock acquisition ordering.
 
-### 25.5. Await tuần tự khi muốn chạy đồng thời
+### 25.5. Sequential Awaiting When Concurrency Was Intended
 
-Nếu task chỉ bắt đầu tại thời điểm await, chờ từng lời gọi một sẽ tuần tự hóa công việc. Hãy khởi chạy các task độc lập trước rồi mới đợi kết quả tổng hợp.
+If tasks start only at `await` time, awaiting each call individually serializes work. Launch independent tasks first before awaiting combined results.
 
-### 25.6. Không quản lý task con
+### 25.6. Failing to Manage Child Tasks
 
-Task mồ côi có thể tiếp tục ghi dữ liệu sau khi workflow cha đã kết thúc. Structured concurrency hoặc một supervisor có vòng đời rõ giúp quản lý việc này.
+Orphaned tasks can keep writing data after a parent workflow has finished. Structured concurrency or a supervisor with a clear lifecycle manages this.
 
-### 25.7. Hủy nhưng không cleanup
+### 25.7. Cancelling Without Cleanup
 
-Cancellation không tự giải phóng mọi resource hoặc hoàn tác side effect. Cần thiết kế cleanup, transaction hoặc compensation.
+Cancellation does not automatically free every resource or undo side effects. Design cleanup, transactions, or compensation.
 
-### 25.8. Giả định thứ tự hoàn thành là thứ tự đầu vào
+### 25.8. Assuming Completion Order Equals Input Order
 
-Task nhanh có thể hoàn thành trước task được khởi chạy trước. Nếu thứ tự đầu ra quan trọng, DSL phải giữ index hoặc áp dụng ordered collection.
+Fast tasks can finish ahead of earlier-launched tasks. If output order matters, the DSL must track indices or use ordered collections.
 
-### 25.9. Bỏ qua backpressure
+### 25.9. Ignoring Backpressure
 
-Producer nhanh hơn consumer có thể làm queue tăng vô hạn. Dùng bounded buffer và chính sách điều tiết rõ ràng.
+Producers faster than consumers can cause unbounded queue growth. Use bounded buffers and explicit throttling policies.
 
-### 25.10. Retry thao tác không idempotent
+### 25.10. Retrying Non-Idempotent Operations
 
-Retry một task đã gửi thanh toán hoặc tạo tài nguyên có thể lặp tác dụng phụ. Cần idempotency key, kiểm tra trạng thái hoặc compensation.
+Retrying a task that already submitted a payment or created a resource can duplicate side effects. Use idempotency keys, status checks, or compensation.
 
-### 25.11. Không quan sát thời gian chờ
+### 25.11. Not Measuring Wait Times
 
-Chỉ đo thời gian thực thi không cho biết task đã chờ scheduler, lock hoặc queue bao lâu. Cần timeline và metrics cho từng giai đoạn.
+Measuring only execution duration hides how long tasks waited on schedulers, locks, or queues. Track timelines and metrics for every phase.
 
-### 25.12. Coi một lần test thành công là bằng chứng không có race
+### 25.12. Treating One Passing Test as Proof of No Races
 
-Interleaving hiếm có thể chỉ xuất hiện dưới tải hoặc trên môi trường khác. Kết hợp phân tích thiết kế, stress test, race detector và kiểm thử invariant.
+Rare interleavings may surface only under load or in different environments. Combine design analysis, stress tests, race detectors, and invariant checks.
 
-## 26. Quy trình thiết kế và triển khai concurrency
+## 26. Concurrency Design and Implementation Process
 
-Một quy trình thực tế:
+A practical process:
 
-1. **Xác định workload.** Phân biệt CPU-bound, I/O-bound, batch, streaming và workflow phân tán.
-2. **Mô hình hóa task.** Xác định đơn vị công việc, input, output và vòng đời.
-3. **Khai báo dependency.** Xây DAG hoặc cấu trúc phụ thuộc phù hợp; phát hiện chu trình không hợp lệ.
-4. **Chọn execution model.** Thread pool, event loop, actor, task scheduler hoặc distributed worker.
-5. **Đặt giới hạn.** Số task, worker, queue, connection, memory và quota.
-6. **Xác định ownership.** Quy định dữ liệu nào immutable, local hoặc shared.
-7. **Định nghĩa synchronization.** Chọn lock, atomic, semaphore, channel hoặc transaction khi cần.
-8. **Đặc tả ordering.** Quy định thứ tự kết quả, reduction và các side effect.
-9. **Thiết kế lỗi và cancellation.** Chọn fail-fast, collect-errors, partial success, timeout và cleanup.
-10. **Thêm backpressure.** Kiểm soát tốc độ dữ liệu và kích thước buffer.
-11. **Bổ sung observability.** Task ID, timeline, trace context và metrics.
-12. **Kiểm thử concurrency.** Bao phủ dependency, race, ordering, cancellation, lỗi, deadlock và tải.
-13. **Xác nhận semantics giữa backend.** Bảo đảm các backend thực hiện cùng hợp đồng đồng thời của DSL.
+1. **Characterize the workload.** Distinguish CPU-bound, I/O-bound, batch, streaming, and distributed workflows.
+2. **Model tasks.** Define work units, inputs, outputs, and lifecycles.
+3. **Declare dependencies.** Build DAGs or appropriate dependency structures; detect invalid cycles.
+4. **Select execution model.** Thread pool, event loop, actors, task scheduler, or distributed workers.
+5. **Set limits.** Task counts, workers, queues, connections, memory, and quotas.
+6. **Define ownership.** Specify which data is immutable, local, or shared.
+7. **Define synchronization.** Choose locks, atomics, semaphores, channels, or transactions when needed.
+8. **Specify ordering.** Define result order, reductions, and side effects.
+9. **Design errors and cancellation.** Pick fail-fast, collect-errors, partial success, timeouts, and cleanup.
+10. **Add backpressure.** Control data rates and buffer sizes.
+11. **Add observability.** Task IDs, timelines, trace context, and metrics.
+12. **Test concurrency.** Cover dependencies, races, ordering, cancellation, failures, deadlocks, and load.
+13. **Verify semantics across backends.** Ensure backends uphold the same DSL concurrency contract.
 
-Chỉ nên đưa vào DSL những abstraction người dùng miền thực sự cần. Một ngôn ngữ workflow có thể chỉ cần task, dependency và parallel scope; DSL hướng đến lập trình hệ thống có thể cần thêm channel, lock hoặc atomic operation.
+Include in the DSL only the abstractions domain users genuinely need. A workflow language might need only tasks, dependencies, and parallel scopes; a systems-oriented DSL might also need channels, locks, or atomic operations.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Assessment Questions
 
-1. Phân biệt concurrency và parallelism bằng ví dụ.
-2. Nêu các mô hình thực thi đồng thời phổ biến và tình huống phù hợp của từng mô hình.
-3. Task-based concurrency khác thread-based concurrency như thế nào?
-4. Dependency graph và DAG giúp scheduler xác định task sẵn sàng ra sao?
-5. Race condition và data race khác nhau như thế nào?
-6. Vì sao immutable data và ownership có thể giảm lỗi đồng thời?
-7. Phân biệt mutex, semaphore, atomic operation, barrier và channel.
-8. Deadlock, livelock và starvation là gì?
-9. Happens-before liên quan thế nào đến visibility?
-10. Ordered result khác completion order ra sao?
-11. Future, Promise, async và await hỗ trợ tổ chức công việc bất đồng bộ như thế nào?
-12. Structured concurrency quản lý task con và cancellation ra sao?
-13. Khi một task trong parallel scope thất bại, DSL có thể áp dụng những chính sách nào?
-14. Backpressure giải quyết vấn đề gì trong pipeline streaming?
-15. Vì sao timeout hoặc cancellation không đồng nghĩa side effect đã được hoàn tác?
-16. Điều kiện nào giúp parallel reduction có kết quả đúng và có thể tái lập?
-17. Hãy đề xuất mô hình concurrency cho workflow đọc ba nguồn độc lập, hợp nhất dữ liệu và ghi báo cáo; nêu dependency, giới hạn tài nguyên và chính sách lỗi.
+1. Distinguish concurrency and parallelism with an example.
+2. Name common concurrent execution models and scenarios fitting each.
+3. How does task-based concurrency differ from thread-based concurrency?
+4. How do dependency graphs and DAGs help the scheduler identify ready tasks?
+5. How do race conditions and data races differ?
+6. Why can immutable data and ownership reduce concurrency bugs?
+7. Distinguish mutexes, semaphores, atomic operations, barriers, and channels.
+8. What are deadlock, livelock, and starvation?
+9. How does happens-before relate to visibility?
+10. How do ordered results differ from completion order?
+11. How do Futures, Promises, async, and await help structure asynchronous work?
+12. How does structured concurrency manage child tasks and cancellation?
+13. When a task inside a parallel scope fails, what policies can a DSL apply?
+14. What problem does backpressure solve in streaming pipelines?
+15. Why do timeouts or cancellations not mean side effects have been undone?
+16. What conditions allow parallel reductions to yield accurate, reproducible results?
+17. Propose a concurrency model for a workflow that reads three independent sources, merges data, and writes a report; state dependencies, resource limits, and error policies.

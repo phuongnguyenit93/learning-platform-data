@@ -1,25 +1,25 @@
-# Lập kế hoạch phân mảnh để tránh lệch tải và khóa nóng trong Redis Cluster
+# Sharding Planning to Avoid Load Skew and Hot Keys in Redis Cluster
 
-Redis Cluster chia dữ liệu giữa nhiều primary để tăng khả năng mở rộng **dung lượng lưu trữ và tổng công suất xử lý**. Nhưng một cluster có ba primary, phân bổ gần bằng nhau số hash slot, vẫn có thể gặp cảnh một node dùng 95% CPU trong khi hai node còn lại khá rảnh. Lý do thường không nằm ở số slot mà ở **mẫu truy cập**: một key được đọc hàng trăm nghìn lần mỗi giây, một tenant có lưu lượng vượt trội, một Stream tập trung mọi event, hoặc một hash tag gom cả miền dữ liệu vào một slot.
+Redis Cluster splits data across multiple primaries to scale **storage capacity and aggregate throughput**. Yet a three-primary cluster with nearly equal hash slot counts can still see one node pinned at 95% CPU while the other two sit mostly idle. The root cause is usually not slot counts, but **access patterns**: one key read hundreds of thousands of times per second, one tenant dominating traffic, one Stream funneling every event, or a hash tag forcing an entire domain into one slot.
 
-**Lập kế hoạch phân mảnh (sharding)** không chỉ là “bật Redis Cluster rồi để nó tự chia key”. Người thiết kế cần hiểu **key được ánh xạ tới slot nào**, nghiệp vụ cần những key nào **được đặt cùng slot**, tải CPU/băng thông/dung lượng thực tế của từng nhóm key và cách dịch chuyển hay tái thiết kế dữ liệu khi hotspot xuất hiện.
+**Sharding planning** is more than "enabling Redis Cluster and letting it split keys." Designers must understand **which slot each key maps to**, which keys business logic requires **co-located in the same slot**, the real CPU/bandwidth/memory footprint of each key group, and how to shift or redesign data when hotspots emerge.
 
-Bài thuộc chương **Redis Cluster** trong mô-đun `DATABASE_ENGINE_KEY_VALUE_REDIS`. Chúng ta sẽ xây dựng cách phân tích phân phối key, QPS, hot key/hot slot, thiết kế hash tag, xử lý counter/Streams/Sorted Set nóng, chọn topology/công suất, lập kế hoạch reshard/rebalance, viết Java client cluster-aware và thực hành trên Redis Cluster sáu node.
+This lesson belongs to the **Redis Cluster** chapter in module `DATABASE_ENGINE_KEY_VALUE_REDIS`. We build a methodology to analyze key distribution, QPS, hot keys/hot slots, hash tag design, hot counters/Streams/Sorted Sets, topology/capacity sizing, resharding/rebalancing plans, cluster-aware Java clients, and a six-node Redis Cluster lab.
 
-**Mục tiêu:** sau bài, bạn có thể giải thích tại sao **số slot cân bằng không đồng nghĩa tải cân bằng**, biết tìm nguyên nhân lệch tải trước khi thêm primary, thiết kế key tránh hotspot mà vẫn giữ ranh giới tính nguyên tử cần thiết, và đưa ra kế hoạch mở rộng có tiêu chí kiểm chứng.
+**Goal:** after this lesson, you can explain why **balanced slot counts do not guarantee balanced load**, diagnose load skew before adding primaries, design keys that avoid hotspots while preserving required atomicity boundaries, and build a scaling plan with verifiable acceptance criteria.
 
-## 1. Redis Cluster phân mảnh dựa trên 16.384 hash slot
+## 1. Redis Cluster Shards Data Across 16,384 Hash Slots
 
-Redis Cluster có **16.384 hash slot**, đánh số từ **0 đến 16.383**. Với key bình thường, slot được xác định bằng:
+Redis Cluster has **16,384 hash slots**, numbered **0 to 16,383**. For an ordinary key, the slot is determined by:
 
 \[
 \operatorname{slot}(key)=\operatorname{CRC16}(key)\bmod 16384
 \]
 
-Mỗi hash slot thuộc quyền quản lý của **một primary tại một thời điểm** trong cấu hình ổn định. Nhiều slot có thể cùng nằm trên một primary. Replica nhận dữ liệu từ primary tương ứng để phục vụ replication/failover, không phải một phân vùng dữ liệu ghi độc lập.
+Each hash slot belongs to **one primary at a time** in steady configuration. Many slots sit on the same primary. Replicas receive data from their primary for replication/failover, not as independent write partitions.
 
 ```text
-                        16.384 hash slots
+                        16,384 hash slots
           ┌───────────────────────────────────────┐
           │ 0       5460 5461     10922     16383│
           └──────┬─────────┬─────────┬────────────┘
@@ -28,30 +28,30 @@ Mỗi hash slot thuộc quyền quản lý của **một primary tại một th�
                  │         │         │
               Replica A  Replica B  Replica C
 
-Các dải trên là một ví dụ chia đều slot, không phải thứ tự
-vĩnh viễn hoặc sơ đồ được Redis buộc phải áp dụng.
+Ranges above illustrate an even slot split, not a permanent
+order or layout forced by Redis.
 ```
 
-Nếu chia đều theo số lượng:
+If divided evenly by count:
 
-| Primary | Slot minh họa | Số slot |
+| Primary | Illustrative slots | Slot count |
 | --- | --- | ---: |
-| A | 0–5460 | 5.461 |
-| B | 5461–10922 | 5.462 |
-| C | 10923–16383 | 5.461 |
-| **Tổng** | **0–16383** | **16.384** |
+| A | 0–5460 | 5,461 |
+| B | 5461–10922 | 5,462 |
+| C | 10923–16383 | 5,461 |
+| **Total** | **0–16383** | **16,384** |
 
-Khi tăng số primary, Redis có thể **di chuyển quyền sở hữu slot** và các key bên trong slot tới node khác. Tuy nhiên, **một slot vẫn không thể được chia nhỏ đồng thời cho hai primary để xử lý ghi cùng một key**. Đây là giới hạn quan trọng khi gặp hot key.
+When scaling out primaries, Redis can **move slot ownership** and contained keys to another node. However, **one slot still cannot be split concurrently across two primaries to share writes on one key**. This is a critical constraint when facing hot keys.
 
-### Hệ quả đối với lệnh đa key
+### Implications for Multi-Key Commands
 
-Các lệnh như `MGET`/`MSET` trên nhiều key, `MULTI/EXEC` dùng nhiều key, hoặc một Lua script truy cập nhiều key thường cần các key liên quan nằm **cùng slot** trong Redis Cluster. Nếu không, Redis có thể báo `CROSSSLOT` hoặc client phải thay đổi cách tổ chức thao tác.
+Commands like multi-key `MGET`/`MSET`, multi-key `MULTI/EXEC`, or a Lua script touching multiple keys generally require involved keys to sit in the **same slot** in Redis Cluster. Otherwise, Redis returns `CROSSSLOT` or the client must restructure the operation.
 
-Không được coi việc lệnh đơn key chạy thành công ở nhiều primary là bảo đảm một transaction nguyên tử trải trên toàn cluster.
+Never treat succeeding single-key commands across multiple primaries as an atomic cluster-wide transaction.
 
-## 2. Hash tag: đặt nhiều key cùng slot một cách có chủ đích
+## 2. Hash Tags: Intentionally Placing Multiple Keys in One Slot
 
-Redis Cluster hỗ trợ **hash tag**: với cú pháp một cặp dấu ngoặc nhọn hợp lệ `{...}`, phần bên trong được dùng để xác định slot thay vì toàn bộ tên key. Ví dụ:
+Redis Cluster supports **hash tags**: with valid curly-brace syntax `{...}`, only the inner substring determines the slot rather than the full key name. Example:
 
 ```text
 edu:v1:course:{t42:c7}:seats
@@ -59,7 +59,7 @@ edu:v1:course:{t42:c7}:members
 edu:v1:course:{t42:c7}:stats
 ```
 
-Ba key có cùng hash tag `{t42:c7}` nên **cùng slot**. Ngược lại:
+All three keys share hash tag `{t42:c7}` and therefore land in the **same slot**. Conversely:
 
 ```text
 edu:v1:course:{t42:c7}:seats
@@ -67,19 +67,19 @@ edu:v1:course:{t42:c8}:seats
 edu:v1:course:{t43:c7}:seats
 ```
 
-Chúng thuộc **các nhóm tag khác nhau**; có khả năng nằm ở các slot khác nhau, dù vẫn có thể trùng slot do hàm băm.
+They carry **different tags** and can land in different slots, though hash collisions can still happen.
 
-### Khi nào nên dùng hash tag?
+### When Should Hash Tags Be Used?
 
-Khi nghiệp vụ cần **thao tác nguyên tử trên một nhóm key có ranh giới rõ**, chẳng hạn:
+When business logic needs **atomic operations across a tightly bounded key group**, such as:
 
-- `seats` và `members` của cùng khóa học trong một thao tác kiểm tra rồi đặt chỗ.
-- Trạng thái giỏ hàng và tổng tiền của cùng một đơn hàng, nếu dùng transaction/Lua phù hợp.
-- Những key metadata và counter của một thực thể nhỏ cần được cập nhật cùng nhau.
+- `seats` and `members` of the same course during a check-then-reserve operation.
+- Cart state and total amount of one order, when using suitable transactions/Lua.
+- Metadata and counter keys of a small entity that must update together.
 
-### Khi nào hash tag tạo hotspot?
+### When Do Hash Tags Create Hotspots?
 
-Nếu mọi key được đặt:
+If all keys are structured as:
 
 ```text
 edu:v1:{all}:course:1
@@ -88,66 +88,66 @@ edu:v1:{all}:course:3
 edu:v1:{all}:user:1000000
 ```
 
-thì **toàn bộ** sẽ rơi vào **một hash slot** bất kể có bao nhiêu primary. Tương tự, dùng `{tenant42}` cho mọi key của một tenant cực lớn có thể dồn hàng triệu key và phần lớn traffic vào một slot.
+then **everything** lands in **one hash slot** regardless of primary count. Likewise, using `{tenant42}` across every key of a massive tenant funnels millions of keys and most traffic into one slot.
 
-**Quy tắc:** hash tag nên bám theo **ranh giới cần atomicity** (ví dụ một course hoặc order), không theo một tập quá lớn chỉ để “mọi thứ của tenant ở gần nhau”.
+**Rule:** anchor hash tags to the **smallest boundary requiring atomicity** (such as one course or order), never to an oversized group just to keep "all tenant data nearby."
 
-## 3. Không nhầm cân bằng slot, key, RAM và tải thực tế
+## 3. Do Not Confuse Balanced Slots, Keys, RAM, and Real Load
 
-Một cụm Redis có thể cân bằng ở một chỉ số nhưng lệch nghiêm trọng ở chỉ số khác:
+A Redis cluster can look balanced on one metric while severely skewed on another:
 
-| Chỉ số | Đơn vị | Phản ánh gì? | Không phản ánh gì? |
+| Metric | Unit | Reflects | Does not reflect |
 | --- | --- | --- | --- |
-| Số slot/primary | Slot | Phân chia không gian băm | Chi phí CPU/QPS thực tế |
-| Số key/primary | Key | Lượng key đang có | Kích thước trung bình, tần suất truy cập |
-| Dung lượng data | Byte | Bộ nhớ các object và overhead liên quan | QPS và thao tác CPU nặng |
-| Ops/s | Lệnh mỗi giây | Lượng lệnh được xử lý | Cost mỗi lệnh, kích thước reply |
-| Network in/out | Byte mỗi giây | Băng thông tiêu thụ | Data consistency hoặc độ trễ ứng dụng |
-| CPU utilization | % / core-seconds | Sức ép CPU | Nguyên nhân hotspot cụ thể |
-| p95/p99 latency | Mili giây | Độ trễ đuôi của workload | Phân bố chính xác của từng key |
-| Replication lag | Byte/giây ACK | Tình trạng replica theo primary | Dữ liệu ghi đã fsync |
+| Slots/primary | Slot | Hash space partitioning | Actual CPU/QPS cost |
+| Keys/primary | Key | Existing key count | Average payload size, access rate |
+| Data size | Byte | Object memory and overhead | QPS and CPU-heavy commands |
+| Ops/s | Commands per second | Volume of executed commands | Per-command cost, reply size |
+| Network in/out | Bytes per second | Consumed bandwidth | Data consistency or app latency |
+| CPU utilization | % / core-seconds | CPU pressure | Exact hotspot culprit |
+| p95/p99 latency | Milliseconds | Workload tail latency | Per-key distribution |
+| Replication lag | Bytes/sec ACK | Replica sync health | Whether writes are fsynced |
 
-Ví dụ ba primary A/B/C mỗi node giữ khoảng 1/3 hash slot, nhưng:
+Suppose three primaries A/B/C each hold ~1/3 of hash slots, yet:
 
-| Node | Key | RAM data | Requests/s minh họa | CPU minh họa |
+| Node | Keys | Data RAM | Illustrative req/s | Illustrative CPU |
 | --- | ---: | ---: | ---: | ---: |
-| A | 1 triệu | 5 GiB | 95.000 | 95% |
-| B | 1 triệu | 5 GiB | 12.000 | 25% |
-| C | 1 triệu | 5 GiB | 11.000 | 23% |
+| A | 1 million | 5 GiB | 95,000 | 95% |
+| B | 1 million | 5 GiB | 12,000 | 25% |
+| C | 1 million | 5 GiB | 11,000 | 23% |
 
-Ở đây **RAM và số key gần bằng nhau** nhưng A quá tải vì traffic tập trung vào một số key/slot. Di chuyển các slot ngẫu nhiên từ A sang B có thể ít tác dụng nếu **slot chứa key nóng nhất không được xử lý**, hoặc có thể chỉ chuyển hotspot từ A sang B.
+Here **RAM and key counts are nearly equal**, yet A is saturated because traffic concentrates on specific keys/slots. Moving random slots from A to B barely helps if **the slot holding the hottest key is untouched**, or worse, simply shifts the hotspot from A to B.
 
-### Một câu hỏi bắt buộc trước khi scale
+### Mandatory Question Before Scaling
 
-**Nút thắt nằm ở CPU, RAM, network, command nặng, connection, hay một key được truy cập quá nhiều?** Mỗi nguyên nhân có hướng xử lý khác nhau. Redis Cluster không tự tối ưu tất cả.
+**Is the bottleneck CPU, RAM, network, expensive commands, connections, or one heavily accessed key?** Each cause needs a different remedy. Redis Cluster does not optimize all of them automatically.
 
-## 4. Thiết kế phân mảnh từ access pattern, không chỉ từ entity
+## 4. Design Sharding from Access Patterns, Not Just Entities
 
-Trước khi chọn key format, lập **bảng truy cập**:
+Before picking key formats, build an **access pattern table**:
 
-| Nghiệp vụ | Lệnh chủ yếu | Phạm vi key | Số lần/s dự kiến | Cần atomicity đa key? |
+| Workflow | Primary commands | Key scope | Expected req/s | Needs multi-key atomicity? |
 | --- | --- | --- | --- | --- |
-| Xem metadata khóa học | `GET` / `HGET` | Một course | Cao với course phổ biến | Thường không |
-| Đặt chỗ khóa học | `GET` + `DECR`/Lua + `SADD` | Seats và members cùng course | Có thể bùng nổ | **Có**, nếu ở Redis |
-| Đếm lượt xem | `INCR` | Một counter/course | Rất cao ở khóa học hot | Không cần nhiều key cùng slot |
-| Ghi sự kiện học tập | `XADD` | Stream theo phân vùng | Cao và liên tục | Phụ thuộc thứ tự xử lý |
-| Bảng xếp hạng | `ZADD` / `ZREVRANGE` | ZSET theo phạm vi leaderboard | Cao ở bảng toàn hệ thống | Cần xác định semantics global |
-| Dashboard | `MGET` / pipeline `GET` | Nhiều course/tenant | Trung bình | Thường không cần snapshot mạnh |
+| View course metadata | `GET` / `HGET` | One course | High for popular courses | Usually no |
+| Reserve course seat | `GET` + `DECR`/Lua + `SADD` | Seats and members of one course | Can burst | **Yes**, if kept in Redis |
+| Count views | `INCR` | One counter/course | Very high on hot courses | Doesn't need multiple same-slot keys |
+| Record learning events | `XADD` | Partitioned Stream | High and steady | Depends on ordering needs |
+| Leaderboard | `ZADD` / `ZREVRANGE` | ZSET per leaderboard scope | High on global boards | Must define global semantics |
+| Dashboard | `MGET` / pipelined `GET` | Multiple courses/tenants | Moderate | Usually no strong snapshot needed |
 
-Sau đó trả lời:
+Then answer:
 
-1. **Đơn vị tải** là course, tenant, user, lớp học hay một event partition?
-2. Những lệnh nào phải chạy nguyên tử trên **cùng slot**?
-3. Key nào có thể được đọc độc lập bằng cluster-aware client/pipeline?
-4. Giá trị lớn nhất của một key hoặc một hash/list/stream có thể tăng đến đâu?
-5. Có một vài tenant/course chiếm phần lớn traffic không?
-6. Dự kiến tăng trưởng và giới hạn độ cũ/độ trễ của từng loại dữ liệu là gì?
+1. Is the **unit of load** a course, tenant, user, class, or event partition?
+2. Which commands must execute atomically in the **same slot**?
+3. Which keys can be read independently via cluster-aware clients/pipelines?
+4. How large can one key or hash/list/stream grow?
+5. Do a handful of tenants/courses generate most traffic?
+6. What are growth projections, staleness tolerances, and latency limits per data type?
 
-Phân mảnh dựa trên **mẫu truy cập thực**, không chỉ thiết kế tên key đẹp và số lượng object cân bằng trên giấy.
+Shard around **real access patterns**, not pretty key templates and balanced object counts on paper.
 
-## 5. Cách đặt tên key và xác định ranh giới hash tag
+## 5. Key Naming and Hash Tag Boundaries
 
-Một quy ước ví dụ cho hệ thống đào tạo:
+Illustrative naming convention for a training platform:
 
 ```text
 edu:v1:tenant:t42:course:{t42:c7}:seats
@@ -158,16 +158,16 @@ edu:v1:tenant:t42:course:{t42:c8}:seats
 edu:v1:tenant:t43:course:{t43:c7}:seats
 ```
 
-| Thành phần | Vai trò |
+| Segment | Role |
 | --- | --- |
-| `edu:v1` | Namespace + phiên bản schema/key |
-| `tenant:t42` | Phân biệt tenant ở đường dẫn logic, tránh nhầm dữ liệu |
-| `course:{t42:c7}` | Hash tag co-locate nhóm key cho một course thuộc tenant |
-| `seats` / `members` / `metadata` | Loại dữ liệu |
+| `edu:v1` | Namespace + schema/key version |
+| `tenant:t42` | Tenant separation in logical path, preventing mix-ups |
+| `course:{t42:c7}` | Hash tag co-locating key group for one course in a tenant |
+| `seats` / `members` / `metadata` | Data type/purpose |
 
-**Không cần đưa mọi key của tenant t42 vào một tag `{t42}`.** Ví dụ trên cho phép các course của cùng tenant phân bố qua nhiều slot, nhưng vẫn có thể chạy một transaction nhỏ trong phạm vi một course.
+**There is no need to force all keys of tenant t42 under one `{t42}` tag.** The layout above lets courses of the same tenant scatter across slots while allowing small per-course transactions.
 
-### Lệnh kiểm tra vị trí thực tế
+### Command to Check Actual Placement
 
 ```redis
 CLUSTER KEYSLOT edu:v1:tenant:t42:course:{t42:c7}:seats
@@ -175,17 +175,17 @@ CLUSTER KEYSLOT edu:v1:tenant:t42:course:{t42:c7}:members
 CLUSTER KEYSLOT edu:v1:tenant:t42:course:{t42:c8}:seats
 ```
 
-Hai lệnh đầu **phải trả cùng số slot** nếu cú pháp key giống mẫu. Lệnh thứ ba có thể ra slot khác; **không tự đoán số slot** mà chưa gọi Redis.
+The first two commands **must return the same slot number** when key syntax matches the pattern. The third can yield another slot; **never guess slot numbers** without querying Redis.
 
-### Hash tag có những bẫy cú pháp
+### Hash Tags Have Syntax Traps
 
-`{...}` được Redis nhận diện theo quy tắc đặc thù: một cặp ngoặc nhọn hợp lệ với **nội dung không rỗng**, ở vị trí được dùng khi chọn phần băm. Chuỗi `{}` rỗng không phải một tag có ý nghĩa để ép slot.
+`{...}` is recognized by Redis via specific rules: a valid brace pair with **non-empty content** positioned per tag selection rules. An empty `{}` pair is not a meaningful tag for pinning slots.
 
-Tránh key builder tự nối những đoạn tùy ý chứa dấu `{`/`}`, vì dấu ngoặc có thể khiến Redis chọn **phần tag khác với dự kiến**. Kiểm tra `CLUSTER KEYSLOT` cho key do Java tạo ra, không chỉ xem bằng mắt.
+Avoid key builders that concatenate arbitrary segments containing `{`/`}`, as stray braces can cause Redis to hash **a different tag than expected**. Run `CLUSTER KEYSLOT` on Java-generated keys instead of eyeballing them.
 
-## 6. Các anti-pattern làm lệch tải
+## 6. Anti-Patterns Causing Load Skew
 
-### 6.1. Một hash tag cho cả tenant cực lớn
+### 6.1. One Hash Tag for an Entire Huge Tenant
 
 ```text
 edu:{tenant-huge}:user:1
@@ -194,75 +194,75 @@ edu:{tenant-huge}:event:1
 edu:{tenant-huge}:event:9999999
 ```
 
-Điểm tốt: nhiều key cùng slot. Điểm xấu: cả tenant không thể tự phân tán sang nhiều primary; một node có thể chứa quá nhiều RAM/QPS và trở thành single hot shard.
+Upside: many keys share a slot. Downside: the whole tenant cannot spread across primaries; one node absorbs too much RAM/QPS and becomes a single hot shard.
 
-### 6.2. Một counter global cho mọi hoạt động
+### 6.2. One Global Counter for All Activity
 
 ```text
 edu:v1:global:view-count
 ```
 
-Nếu tất cả request đều `INCR` một key, **bổ sung primary không phân chia được write load của key đó**. Có thể cần counter phân dải hoặc thay đổi yêu cầu cập nhật.
+If every request `INCR`s one key, **adding primaries cannot split that key's write load**. You may need striped counters or relaxed update semantics.
 
-### 6.3. Một Stream cho mọi tenant
+### 6.3. One Stream for All Tenants
 
 ```text
 edu:v1:events:all
 ```
 
-Một Stream có thể tích lũy nhiều ghi/đọc trên một node. Consumer group chia việc **giữa consumer**, không tự chuyển một Redis key sang nhiều primary.
+One Stream concentrates writes and reads onto a single node. Consumer groups split work **across consumers**, not across multiple Redis primaries for a single Stream key.
 
-### 6.4. Một giant Hash/ZSET
+### 6.4. One Giant Hash or ZSET
 
 ```text
 edu:v1:all-courses:hash
 edu:v1:global-leaderboard
 ```
 
-Hash hoặc ZSET rất lớn vừa tăng dung lượng object vừa khiến các thao tác quét toàn bộ hoặc trả lượng lớn dữ liệu trở thành điểm nóng. `HGETALL` và truy vấn `ZRANGE` phạm vi rộng có thể làm CPU/băng thông tăng ngay cả khi request rate không lớn.
+Huge Hashes or ZSETs inflate object memory and turn full scans or wide range reads into hotspots. `HGETALL` and broad `ZRANGE` queries can spike CPU/bandwidth even at modest request rates.
 
-### 6.5. TTL đồng loạt gây tải theo đợt
+### 6.5. Synchronized TTL Expirations Causing Burst Load
 
-Nếu hàng trăm nghìn key hết TTL cùng lúc, cache misses có thể dồn về một số key upstream. Cân nhắc **jitter TTL, pre-warm có giới hạn và single-flight** khi ứng dụng có cache-aside.
+If hundreds of thousands of keys expire simultaneously, cache misses stampede upstream sources. Consider **TTL jitter, bounded pre-warming, and single-flight** in cache-aside applications.
 
-## 7. Hot key đọc: đừng thêm shard trước khi giảm truy vấn
+## 7. Hot Read Keys: Reduce Queries Before Adding Shards
 
-Một khóa học nổi bật có thể tạo 80% traffic đọc:
+A viral course can drive 80% of read traffic:
 
 ```text
 GET edu:v1:tenant:t42:course:{t42:c7}:metadata
 GET edu:v1:tenant:t42:course:{t42:c7}:metadata
 GET edu:v1:tenant:t42:course:{t42:c7}:metadata
-... hàng chục nghìn request ...
+... tens of thousands of requests ...
 ```
 
-Các cách xử lý:
+Mitigations:
 
-1. **L1 cache trong Java** (Caffeine/Map có maximum size, TTL và chính sách invalidation).
-2. **Server-assisted client-side caching** bằng `CLIENT TRACKING` nếu SDK và topology hỗ trợ; có xử lý disconnect/reconnect.
-3. **Cache CDN/HTTP** cho dữ liệu công khai ít thay đổi nếu workload phù hợp.
-4. Đọc từ **replica** theo chính sách freshness đã thỏa thuận, nhớ replication bất đồng bộ có thể trả stale.
-5. Gộp những request đồng thời cùng key qua **single-flight** để giảm cache stampede.
-6. Chia payload quá lớn thành những key/phần dữ liệu độc lập nếu pattern đọc cho phép.
+1. **L1 cache in Java** (Caffeine/Map with max size, TTL, and invalidation policy).
+2. **Server-assisted client-side caching** via `CLIENT TRACKING` if SDK and topology support it; handle disconnects/reconnects.
+3. **CDN/HTTP caching** for public, slowly changing data when appropriate.
+4. Read from **replicas** under an agreed freshness policy, remembering async replication can serve stale data.
+5. Coalesce concurrent identical key misses via **single-flight** to prevent cache stampedes.
+6. Split oversized payloads into independent keys/parts if read patterns allow.
 
-**Không sao chép cùng dữ liệu sang nhiều key rồi đọc ngẫu nhiên** nếu chưa có chiến lược cập nhật và invalidation: nhiều bản sao dễ trả khác nhau sau một lần ghi.
+**Never duplicate the same data across multiple keys and read randomly** without a strict update/invalidation design: multiple copies easily return inconsistent values after a single write.
 
-| Cách | Giảm tải gì? | Đánh đổi |
+| Approach | Reduces what? | Trade-off |
 | --- | --- | --- |
-| L1/HTTP cache | Số GET Redis | Stale và invalidation |
-| Replica reads | Tải đọc của primary | Replication lag và routing |
-| Smaller object | Bytes mỗi reply và cost giải mã | Thêm metadata/key và logic ghép |
-| Thêm primary | Tải tổng khi nhiều key độc lập | **Không chia một key đơn thành nhiều node** |
+| L1/HTTP cache | Redis GET volume | Staleness and invalidation |
+| Replica reads | Primary read load | Replication lag and routing |
+| Smaller objects | Reply bytes and deserialization cost | Extra metadata/keys and merge logic |
+| Adding primaries | Aggregate load across many independent keys | **Does not split one single key across nodes** |
 
-## 8. Hot key ghi: phân dải counter khi semantics cho phép
+## 8. Hot Write Keys: Stripe Counters When Semantics Allow
 
-Một counter toàn hệ thống:
+A global counter:
 
 ```redis
 INCR edu:v1:global:views
 ```
 
-được xử lý trên **một primary duy nhất** vì nó là một key. Nếu nghiệp vụ **cho phép tổng hợp bất đồng bộ** hoặc đọc tổng không cần là một lệnh nguyên tử tức thời, có thể phân dải counter:
+runs on **one primary** because it is one key. If business logic **allows asynchronous aggregation** or reading totals does not require an instant atomic snapshot, stripe the counter:
 
 ```text
 edu:v1:global:views:bucket:00
@@ -272,52 +272,52 @@ edu:v1:global:views:bucket:02
 edu:v1:global:views:bucket:15
 ```
 
-Mỗi request chọn bucket một cách cân bằng (ví dụ hash của request ID/actor ID kết hợp phân phối), rồi `INCR` bucket đó. Các bucket là **key riêng** có thể rơi vào nhiều slot; ứng dụng đọc và **tổng hợp SUM** khi cần.
+Each request picks a bucket evenly (e.g., via stable hash of request ID/actor ID for distribution) and runs `INCR` on that bucket. Buckets are **separate keys** able to land in different slots; the application reads and **sums** them when needed.
 
-### Điều cần chứng minh trước khi áp dụng
+### What Must Be Proven Before Applying This
 
-- Tổng là bao nhiêu tại **một thời điểm cụ thể**? Đọc nhiều bucket không có snapshot nguyên tử xuyên slot.
-- Mỗi event có thể bị retry và tăng hai lần không? Cần **idempotency** nếu không được chấp nhận đếm trùng.
-- Bucket bị mất hoặc reset TTL có gây sai tổng không?
-- Một bucket vẫn còn quá nóng? Tăng số bucket hoặc cân nhắc ngữ nghĩa khác.
-- Key naming có vô tình dùng **chung hash tag** cho tất cả bucket không? Nếu có, phân dải logic **không phân tán tải vật lý**.
+- What is the total at **one exact instant**? Reading multiple buckets has no cross-slot atomic snapshot.
+- Can an event retry and increment twice? Needs **idempotency** if double counting is unacceptable.
+- Does losing a bucket or resetting TTL corrupt the sum?
+- Can one bucket still get too hot? Increase bucket count or rethink semantics.
+- Did key naming accidentally share a **common hash tag** across all buckets? If so, logical striping **does not distribute physical load**.
 
-**Không áp dụng phân dải cho semaphore/tồn kho/rate-limit nghiêm ngặt chỉ dựa vào “sau đó cộng lại”.** Khi quyết định “chỉ được phép N lần/giây” hoặc “chỉ còn 1 ghế”, các bucket độc lập có thể cùng chấp nhận request vượt giới hạn nếu không có cơ chế điều phối phù hợp.
+**Never apply striping to strict semaphores/inventory/rate-limits merely by "summing later."** When enforcing "at most N/sec" or "only 1 seat left," independent buckets can simultaneously admit requests past the global limit without proper coordination.
 
-## 9. Một khóa nóng khác với một slot nóng
+## 9. Hot Key vs. Hot Slot
 
-**Hot key** là key có tần suất hoặc chi phí truy cập lớn bất thường. **Hot slot** là slot có tổng tải lớn (có thể do **nhiều key**), và **hot primary** là node chứa những slot có tải cộng lại cao.
+A **hot key** has abnormally high access frequency or cost. A **hot slot** has high aggregate load (possibly across **many keys**), and a **hot primary** holds slots whose combined load is high.
 
 ```text
 Hot key:
-  một key "global:views" -> slot 4000 -> primary A nóng
+  one key "global:views" -> slot 4000 -> Primary A hot
 
 Hot slot:
-  10.000 key dùng chung {tenant-huge} -> cùng slot 4000
-  không key nào quá nóng riêng lẻ, nhưng tổng tải vẫn lớn
+  10,000 keys sharing {tenant-huge} -> all in slot 4000
+  no single key is very hot, yet total load is high
 
 Hot primary:
-  primary A có nhiều slot phổ biến hoặc object lớn
-  mỗi slot vừa phải nhưng tổng CPU/RAM/network vượt ngưỡng
+  Primary A holds many popular slots or huge objects
+  each slot is moderate, yet combined CPU/RAM/network breaches limits
 ```
 
-Hướng khắc phục khác nhau:
+Remedies differ:
 
-| Chẩn đoán | Điều thường có tác dụng | Điều dễ thất bại |
+| Diagnosis | Usually helps | Usually fails |
 | --- | --- | --- |
-| Một hot key đọc | L1, replicas, điều chỉnh payload | Reshard nguyên slot sang primary khác mà không giảm QPS |
-| Một hot key ghi | Split/stripe theo semantics, redesign | Thêm primary nhưng vẫn ghi một key |
-| Một hot slot nhiều key cùng tag | Thu hẹp/đổi phạm vi hash tag, migrate dần | Rebalance nhưng giữ toàn bộ tenant trong một slot |
-| Một primary có nhiều slot nóng độc lập | Rebalance các slot sang node khác | Chỉ tăng RAM nếu CPU là nút thắt |
-| Một primary đầy RAM với key nguội | Tách keys/slots, capacity planning | L1 cache ở Java không giải phóng dữ liệu Redis |
+| One hot read key | L1 cache, replicas, payload tuning | Resharding the slot elsewhere without cutting QPS |
+| One hot write key | Split/stripe per semantics, redesign | Adding primaries while hitting one key |
+| One hot slot of same-tag keys | Narrow/change hash tag scope, gradual migration | Rebalancing while keeping whole tenant in one slot |
+| One primary with many independent hot slots | Rebalance slots to other nodes | Adding RAM only when CPU is the bottleneck |
+| One primary full of RAM from cold keys | Split keys/slots, capacity planning | Java L1 cache does not free Redis memory |
 
-**Định vị nguyên nhân trước khi thay topology.** Việc di chuyển một hot slot sang node khác có thể giúp nếu node đích còn dư công suất, nhưng **không loại bỏ giới hạn xử lý của slot đó**.
+**Pinpoint the root cause before changing topology.** Moving a hot slot to an idle node helps if the target has spare headroom, yet **never removes the single-slot throughput ceiling**.
 
-## 10. Streams, Sorted Set và dữ liệu có tính tổng hợp
+## 10. Streams, Sorted Sets, and Aggregated Data
 
-### Streams: chia theo partition có ý nghĩa
+### Streams: Partition Meaningfully
 
-Một Stream `events:all` tập trung tất cả `XADD` và consumer-group metadata vào một slot. Có thể phân chia:
+One `events:all` Stream funnels every `XADD` and consumer-group metadata into one slot. Partition as:
 
 ```text
 edu:v1:events:partition:00
@@ -326,45 +326,45 @@ edu:v1:events:partition:01
 edu:v1:events:partition:31
 ```
 
-Chọn partition bằng hash ổn định của **entity cần giữ thứ tự** (ví dụ `courseId` hoặc `userId`), không chọn ngẫu nhiên nếu yêu cầu các event cùng một entity được xử lý theo thứ tự.
+Pick the partition using a stable hash of the **ordering entity** (e.g., `courseId` or `userId`)—never randomly if events for the same entity require strict ordering.
 
-Đánh đổi:
+Trade-offs:
 
-- **Thứ tự** có thể được bảo toàn trong một Stream/partition, nhưng không có total order tự nhiên giữa tất cả Stream.
-- Consumer group và PEL là **trên từng Stream/group**, không tự hợp nhất giữa các partition.
-- Retry, idempotency, trimming, dead-letter queue và đo backlog phải quản lý theo partition.
-- Các partition không nhất thiết chia đều: một entity cực nóng có thể vẫn tạo một partition nóng. Khi đó phải xem yêu cầu ordering trước khi chia nhỏ hơn.
+- **Ordering** holds within one Stream/partition, with no natural total order across all Streams.
+- Consumer groups and PELs are **per Stream/group**, never merged automatically across partitions.
+- Retries, idempotency, trimming, dead-letter queues, and lag monitoring must run per partition.
+- Partitions may still skew: one hot entity can still heat one partition. Evaluate ordering constraints before splitting finer.
 
-### Sorted Set: leaderboard toàn cục
+### Sorted Sets: Global Leaderboards
 
-Một ZSET global cho `ZADD` + `ZREVRANGE` tập trung write/read. Có thể tổ chức leaderboard theo season, tenant, game mode hoặc cohort, miễn là yêu cầu UI cho phép:
+One global ZSET for `ZADD` + `ZREVRANGE` concentrates reads and writes. Scope leaderboards by season, tenant, game mode, or cohort whenever UI permits:
 
 ```text
 edu:v1:leaderboard:{t42:season26}:scores
 edu:v1:leaderboard:{t43:season26}:scores
 ```
 
-Nếu sản phẩm **bắt buộc xếp hạng toàn hệ thống ngay tức thời**, chia ZSET sẽ làm việc tính rank/top-k toàn cục khó hơn. Có thể cần tập hợp nhiều shard, cập nhật một materialized view hoặc chọn hệ thống phân tích/xếp hạng chuyên dụng; không hứa rằng `ZUNION` xuyên nhiều slot sẽ hoạt động nguyên tử trong Cluster.
+If the product **strictly requires instant system-wide ranking**, splitting ZSETs complicates global rank/top-k queries. You may need multi-shard aggregation, a materialized view, or a dedicated ranking/analytics engine; never promise cross-slot `ZUNION` runs atomically in Cluster.
 
-### Hash và Set
+### Hashes and Sets
 
-Thay vì một giant Hash, có thể dùng Hash theo thực thể/nhóm nhỏ. Với Set membership, cần cân nhắc `SINTER`/`SUNION` đa key: nếu các Set ở khác slot, không thể gọi trực tiếp như trên Redis standalone. Thiết kế query phải đi cùng thiết kế sharding.
+Instead of one giant Hash, use per-entity/small-group Hashes. For Set membership, watch multi-key `SINTER`/`SUNION`: if Sets reside in different slots, they cannot run directly as in standalone Redis. Query design must align with sharding design.
 
-## 11. Atomicity đặt giới hạn cho cách phân mảnh
+## 11. Atomicity Constrains How You Shard
 
-Ví dụ nghiệp vụ “đặt một chỗ học nếu còn chỗ, và ghi ID thành viên” cần hai key:
+For example, "reserve a seat if available and record the member ID" touches two keys:
 
 ```text
 edu:v1:course:{t42:c7}:seats
 edu:v1:course:{t42:c7}:members
 ```
 
-Nếu cả hai ở cùng slot, một Lua script có thể kiểm tra counter và cập nhật Set trong một lần thực thi server-side, theo yêu cầu version/client. Nếu hai key ở slot khác nhau, Redis Cluster không cho script đơn xử lý nguyên tử các key xuyên hai primary.
+When both share a slot, a Lua script can check the counter and update the Set in one server-side execution, subject to version/client rules. If they sit in different slots, Redis Cluster forbids a single script from atomically touching keys across two primaries.
 
-Một mô hình Lua minh họa (**kiểm tra hợp lệ trước side effect**):
+Illustrative Lua pattern (**validate before side effects**):
 
 ```lua
--- KEYS[1]: seats, KEYS[2]: members (cùng hash slot)
+-- KEYS[1]: seats, KEYS[2]: members (same hash slot)
 -- ARGV[1]: userId
 local raw = redis.call('GET', KEYS[1])
 local seats = tonumber(raw or '0')
@@ -376,97 +376,97 @@ if redis.call('TYPE', KEYS[2]).ok ~= 'none' and
     return redis.error_reply('ERR expected Set')
 end
 if redis.call('SISMEMBER', KEYS[2], ARGV[1]) == 1 then
-    return 2  -- Đã có thành viên, không giảm thêm
+    return 2  -- Already a member, do not decrement again
 end
 redis.call('DECR', KEYS[1])
 redis.call('SADD', KEYS[2], ARGV[1])
-return 1  -- Đặt chỗ thành công
+return 1  -- Reservation succeeded
 ```
 
-Đây là **ví dụ định hướng**, chưa xử lý đầy đủ String không nguyên, ACL, Redis OOM sau lệnh ghi, consistency với database hay hậu quả lỗi runtime. Redis script **không tự rollback** nếu một lệnh ghi sau đó thất bại. Mục đích là cho thấy **hash tag cùng slot giúp thao tác liên quan có thể chạy tại một node**, không phải bảo đảm giao dịch nghiệp vụ ngoài Redis.
+This is a **directional example**—it omits non-integer String edge cases, ACL checks, Redis OOM after writes, database consistency, and runtime error recovery. Redis scripts **do not roll back** if a subsequent write fails. The point is showing **same-slot hash tags enable co-located execution on one node**, not guaranteeing external business transactions.
 
-### Kỹ thuật tránh hotspot khi cần atomicity
+### Techniques to Avoid Hotspots When Atomicity Is Required
 
-- Đặt **nhóm key thực sự cần commit cùng nhau** vào một hash tag nhỏ.
-- Phân chia nghiệp vụ theo entity/cohort để có nhiều nhóm độc lập.
-- Nếu một nhóm đơn đã vượt khả năng một node, cần **đổi contract**, thiết kế coordinator/queue, hoặc tách miền nghiệp vụ; không có switch Cluster tự chia một transaction đa key sang nhiều primary mà vẫn giữ tính nguyên tử của Redis.
+- Put **only keys that truly must commit together** under a narrow hash tag.
+- Partition business workflows by entity/cohort into many independent groups.
+- If a single group exceeds one node's capacity, **change the contract**, introduce a coordinator/queue, or split business domains—no Cluster switch splits one multi-key transaction across primaries while keeping Redis atomicity.
 
-## 12. Capacity planning: bao nhiêu primary, replica và dung lượng dự phòng?
+## 12. Capacity Planning: How Many Primaries, Replicas, and Headroom?
 
-Một kế hoạch nên tính **memory, CPU, network và failure headroom** thay vì chỉ tổng số key.
+Plans should budget **memory, CPU, network, and failure headroom** rather than just key counts.
 
 ### Memory
 
-Dung lượng thực tế gồm:
+Actual footprint includes:
 
 ```text
-Key payload + object metadata/encoding + allocator fragmentation
+Key payloads + object metadata/encoding + allocator fragmentation
 + connection buffers + replication buffers/backlog
-+ AOF/RDB fork copy-on-write và workload nền
-+ dự phòng khi node khác hỏng, di chuyển slot
++ AOF/RDB fork copy-on-write and background workload
++ headroom for peer failure and slot migration
 ```
 
-Đừng lấy “1 triệu key x 1 KiB = 1 GiB” làm kích thước RAM đúng của Redis. Mỗi key có overhead, kiểu dữ liệu ảnh hưởng encoding và memory fragmentation. Đo bằng `INFO memory`, `MEMORY USAGE` trên mẫu có kiểm soát, metric OS/cgroup và dataset thực.
+Never multiply "1 million keys × 1 KiB = 1 GiB" as Redis's true RAM usage. Every key adds overhead, data types govern encoding, and memory fragments. Measure with `INFO memory`, controlled `MEMORY USAGE` sampling, OS/cgroup metrics, and realistic datasets.
 
-### CPU và thao tác
+### CPU and Operations
 
 ```text
-Tổng ops/s = tổng tải workload
-      KHÔNG đồng nghĩa mỗi lệnh có cost như nhau.
+Total ops/s = aggregate command count
+      DOES NOT mean every command costs the same.
 ```
 
-`GET` một String nhỏ, `HGETALL` một Hash lớn, `ZRANGE` trả hàng trăm nghìn member và Lua vòng lặp có chi phí khác nhau. Cần benchmark **đúng mix lệnh/payload**, tính cả replication, TLS, client concurrency và rebalancing.
+`GET` on a small String, `HGETALL` on a huge Hash, `ZRANGE` returning hundreds of thousands of members, and looping Lua scripts vary wildly in cost. Benchmark the **real command/payload mix**, including replication, TLS, client concurrency, and rebalancing.
 
-### Replica và dự phòng failover
+### Replicas and Failover Headroom
 
-Ví dụ 3 primary + 3 replica là topology lab thường dùng, nhưng production cần xác định số replica trên mỗi primary, anti-affinity theo host/zone và **khả năng chịu thêm tải khi primary failover**. Một replica được nâng thành primary sẽ phải tiếp quản workload của primary cũ; nếu replica đang quá tải vì đọc, failover có thể không ổn định.
+Three primaries + three replicas is a common lab topology, yet production must size replicas per primary, host/zone anti-affinity, and **capacity to absorb primary failover**. A promoted replica inherits its old primary's full write load; if already overloaded serving reads, failover becomes unstable.
 
-| Thành phần | Cần dự phòng |
+| Component | Needs headroom for |
 | --- | --- |
-| RAM node | Dataset, fragmentation, buffers, fork COW, migration |
-| CPU node | Peak traffic, command nặng, failover/promote |
-| Network | Payload, replication stream, reshard |
-| Disk/AOF | Durability, fsync và rewrite nếu bật |
-| Client pool | MOVED/ASK, reconnect và thay đổi topology |
-| Slot distribution | Tránh chuyển nhiều slot nóng vào một node có ít headroom |
+| Node RAM | Dataset, fragmentation, buffers, fork COW, migration |
+| Node CPU | Peak traffic, expensive commands, failover/promotion |
+| Network | Payloads, replication stream, resharding |
+| Disk/AOF | Durability, fsync, and rewrites if enabled |
+| Client pool | MOVED/ASK, reconnects, and topology updates |
+| Slot distribution | Avoid moving hot slots onto low-headroom nodes |
 
-### Ước lượng minh họa
+### Illustrative Estimate
 
-Nếu ba primary có peak **120.000 ops/s** và tải phân bố đều, mỗi node có khoảng 40.000 ops/s. Nếu một course hot chiếm 70.000 ops/s trên **một key**, dù thêm hai primary, phần lớn 70.000 ops/s đó vẫn đi tới **một node**. Khả năng node xử lý được bao nhiêu ops/s phải đo bằng workload thực, không suy từ ví dụ.
+If three primaries handle **120,000 ops/s** peak evenly, each carries ~40,000 ops/s. If one hot course takes 70,000 ops/s on **one key**, adding two primaries still sends most of those 70,000 ops/s to **one node**. Actual node ops/s limits must be measured on real workloads, never extrapolated from examples.
 
-## 13. Cân bằng tải ban đầu và khi thêm primary
+## 13. Initial Load Balance and Adding Primaries Later
 
-Lúc khởi tạo cluster, một số công cụ có thể phân slot gần đều giữa các primary. Nhưng **sự phân bố key và traffic không cố định** theo thời gian:
+At cluster creation, tools often spread slot counts nearly evenly across primaries. Yet **key and traffic distributions shift over time**:
 
-- Tenants mới xuất hiện với QPS rất khác nhau.
-- Một khóa học trở nên cực phổ biến.
-- Data retention hoặc TTL làm kích thước slot thay đổi.
-- Một Stream tích lũy nhiều entry và pending.
-- Các key dùng tag không phân bố độc lập.
+- New tenants arrive with wildly different QPS.
+- One course becomes massively popular.
+- Data retention or TTLs alter slot sizes.
+- A Stream accumulates entries and pending lists.
+- Tagged keys grow unevenly.
 
-Khi thêm primary, cần hai loại hành động khác nhau:
+When adding a primary, two distinct actions apply:
 
-1. **Reshard/rebalance slot:** chuyển quyền sở hữu và key của những slot có thể tách ra khỏi node nóng.
-2. **Thay đổi data model/key scheme:** khi **một key hoặc một slot** quá nóng, không thể giải quyết tận gốc chỉ bằng cách chuyển nguyên slot.
+1. **Reshard/rebalance slots:** transfer ownership and keys of separable slots off overloaded nodes.
+2. **Redesign data model/key scheme:** when **one key or one slot** is overloaded, moving the whole slot cannot fix the root bottleneck.
 
-### Các mức can thiệp, từ ít tới nhiều
+### Intervention Ladder, Least to Most Invasive
 
-| Mức | Ví dụ | Chi phí/rủi ro |
+| Level | Example | Cost/risk |
 | --- | --- | --- |
-| 1. Giảm đọc | L1 cache, TTL, single-flight | Cache stale, invalidation |
-| 2. Tối ưu lệnh | Tránh `HGETALL` khổng lồ, giới hạn range | Cần sửa query |
-| 3. Tối ưu key cục bộ | Tách payload, chia counter nếu được | Thay đổi semantics |
-| 4. Rebalance slot | Chuyển slot độc lập sang primary rảnh | Migration I/O, redirect, latency |
-| 5. Đổi hash tag/partition | Tách tenant/course/Stream | Dual-read/write, migration, routing |
-| 6. Tăng số primary / kiến trúc | Bổ sung node, thậm chí split domain | Chi phí vận hành và dữ liệu |
+| 1. Reduce reads | L1 cache, TTL, single-flight | Cache staleness, invalidation |
+| 2. Optimize commands | Avoid huge `HGETALL`, bound ranges | Query changes needed |
+| 3. Optimize local keys | Split payloads, stripe counters if allowed | Changes semantics |
+| 4. Rebalance slots | Move independent slots to idle primaries | Migration I/O, redirects, latency |
+| 5. Change hash tags/partitions | Split tenant/course/Stream | Dual-read/write, migration, routing |
+| 6. Add primaries / split architecture | Add nodes or split domains | Operational and data complexity |
 
-Không nên chọn mức 6 khi vấn đề đơn giản là **một hot read key có thể cache ở Java**.
+Never jump to Level 6 when the issue is simply **one hot read key cacheable in Java**.
 
-## 14. Reshard và rebalance: không phải thao tác “miễn phí”
+## 14. Resharding and Rebalancing: Never "Free" Operations
 
-Redis Cluster có thể di chuyển slot trong lúc hệ thống chạy. Quá trình này liên quan việc **migrate key**, cập nhật slot owner và xử lý chuyển tiếp cho client qua `MOVED`/`ASK`.
+Redis Cluster moves slots online. This requires **migrating keys**, updating slot owners, and handling client `MOVED`/`ASK` redirections.
 
-Các lệnh quan sát an toàn hơn:
+Safer read-only inspection commands:
 
 ```redis
 CLUSTER INFO
@@ -475,46 +475,46 @@ CLUSTER NODES
 CLUSTER KEYSLOT edu:v1:course:{t42:c7}:seats
 ```
 
-Một số Redis version cũ có thể dùng `CLUSTER SLOTS` thay vì `CLUSTER SHARDS`. Với Redis 7+, `CLUSTER SHARDS` cung cấp cấu trúc topology hiện đại hơn để client khám phá shard/node.
+Older Redis versions use `CLUSTER SLOTS` instead of `CLUSTER SHARDS`. In Redis 7+, `CLUSTER SHARDS` offers modern structured topology discovery.
 
-### Trước khi di chuyển slot
+### Before Moving Slots
 
-1. Xác định node/slot nào thực sự gây CPU, network hay RAM pressure.
-2. Tính tải **của slot dự định di chuyển**, không chỉ số key.
-3. Xác nhận primary đích còn **headroom RAM, CPU, replication và băng thông**.
-4. Kiểm tra các key lớn, Stream/ZSET, TTL và độ trễ migration.
-5. Dự phòng `MOVED`/`ASK` và việc client cần refresh slot mapping.
-6. Lập điều kiện dừng, backup/rollback và kế hoạch observability.
-7. Tiến hành theo từng lô nhỏ trên lab/staging trước production.
+1. Identify which node/slot actually drives CPU, network, or RAM pressure.
+2. Measure the load **of candidate slots**, not just key counts.
+3. Confirm the target primary has **RAM, CPU, replication, and bandwidth headroom**.
+4. Inspect large keys, Streams/ZSETs, TTLs, and migration latency.
+5. Prepare for `MOVED`/`ASK` and client slot-map refreshes.
+6. Define stop conditions, backups/rollback, and observability plans.
+7. Test in small batches on lab/staging before production.
 
-### MOVED khác ASK
+### MOVED vs. ASK
 
-- **`MOVED`:** gợi ý slot hiện được quản lý ở node khác; client cần cập nhật routing.
-- **`ASK`:** chuyển tiếp tạm thời trong giai đoạn migration; client phải tuân thủ semantics `ASKING` khi gửi đến đích trong trường hợp được yêu cầu, thay vì vội xem đó là owner ổn định.
+- **`MOVED`:** signals the slot is now managed on another node; client updates routing.
+- **`ASK`:** temporary redirect during migration; client sends `ASKING` before the command to the target when required, instead of treating it as a permanent owner switch.
 
-Một client Java cluster-aware như JedisCluster/Lettuce Cluster thường cung cấp logic xử lý redirect, nhưng **không mặc nhiên bảo đảm mọi phiên bản client tự retry an toàn cho command có side effect sau timeout**. Phải kiểm thử riêng lỗi network và migration.
+Cluster-aware Java clients like JedisCluster/Lettuce Cluster handle redirects, yet **do not automatically make side-effecting commands safe to retry after timeouts across all versions**. Test network errors and migrations explicitly.
 
-**Không chạy `redis-cli --cluster rebalance` trên production chỉ để thử công cụ**. Đây là thao tác thay đổi topology và dữ liệu, cần phê duyệt và kế hoạch kiểm thử; lệnh khám phá `--cluster check` cũng cần kiểm tra đúng địa chỉ cluster trước khi dùng.
+**Never run `redis-cli --cluster rebalance` in production just to test the tool**. It mutates topology and moves data, requiring approval and test plans; even `--cluster check` must target the verified address.
 
-## 15. Monitoring: phát hiện skew và xác định thủ phạm
+## 15. Monitoring: Detecting Skew and Pinpointing Culprits
 
-Một dashboard tốt theo dõi **mỗi primary và từng slot/nhóm key quan trọng**, không chỉ số liệu cluster tổng:
+A solid dashboard tracks **each primary and key/slot group**, not just cluster-wide totals:
 
-| Metric/quan sát | Nguồn gợi ý | Diễn giải |
+| Metric/observation | Suggested source | Interpretation |
 | --- | --- | --- |
-| Slot ownership | `CLUSTER SHARDS`/`NODES` | Ai đang giữ slot nào? |
-| Key count | `DBSIZE` trên từng node; sampling | Độ lệch số key |
-| RAM | `INFO memory`, OS/cgroup | Dung lượng + fragmentation |
-| Command throughput | `INFO stats`, per-command stats | Node nào nhận nhiều lệnh? |
-| Command cost | `INFO commandstats` | Lệnh nào tiêu thụ nhiều CPU/time |
-| Slow commands | `SLOWLOG GET` | Lệnh tốn thời gian xử lý ở Redis |
-| Latency anomalies | `LATENCY LATEST` và p95/p99 ứng dụng | Spike liên quan CPU/network/fork? |
-| Network input/output | `INFO stats` + OS NIC | Response payload hoặc replication |
-| Replication backlog/lag | `INFO replication` | Replica có theo kịp node nóng? |
-| Evictions/keyspace | `INFO stats`, `INFO keyspace` | RAM pressure và TTL |
-| Hot key candidates | Sampling key access ở ứng dụng, metric per-entity | Xác định key có QPS cao |
+| Slot ownership | `CLUSTER SHARDS`/`NODES` | Who owns which slots? |
+| Key count | Per-node `DBSIZE`; sampling | Key count skew |
+| RAM | `INFO memory`, OS/cgroup | Footprint + fragmentation |
+| Command throughput | `INFO stats`, per-command stats | Which node receives the most commands? |
+| Command cost | `INFO commandstats` | Which commands consume CPU/time |
+| Slow commands | `SLOWLOG GET` | Commands slow inside Redis |
+| Latency anomalies | `LATENCY LATEST` and app p95/p99 | Spikes from CPU/network/forks? |
+| Network input/output | `INFO stats` + OS NIC | Large replies or replication |
+| Replication backlog/lag | `INFO replication` | Are replicas keeping up with hot nodes? |
+| Evictions/keyspace | `INFO stats`, `INFO keyspace` | RAM pressure and TTLs |
+| Hot key candidates | App access sampling, per-entity metrics | Identify high-QPS keys |
 
-Một vài lệnh **chỉ đọc** để điều tra trong môi trường được phép:
+Read-only diagnostic commands in permitted environments:
 
 ```redis
 CLUSTER INFO
@@ -527,51 +527,51 @@ SLOWLOG GET 10
 LATENCY LATEST
 ```
 
-### Không chỉ nhìn SLOWLOG
+### Don't Look Only at SLOWLOG
 
-`SLOWLOG` chủ yếu bắt **lệnh tốn thời gian thực thi** trên Redis; một `GET` rất nhanh nhưng bị gọi 100.000 lần/s có thể không nổi bật trong SLOWLOG. Ngược lại, một `HGETALL` trả quá nhiều dữ liệu có thể gây network/heap pressure mà cách quan sát chỉ qua CPU không đủ.
+`SLOWLOG` mainly catches **slow individual executions** in Redis; a fast `GET` called 100,000 times/sec will not stand out in SLOWLOG. Conversely, an `HGETALL` returning huge payloads causes network/heap pressure that CPU metrics alone might miss.
 
-### Công cụ phát hiện hot key
+### Hot-Key Discovery Tools
 
-Một số phiên bản `redis-cli` có `--hotkeys`, nhưng thường yêu cầu Redis dùng **LFU maxmemory policy** để lấy thống kê tần suất. Không bật `allkeys-lfu` trên production chỉ để thử một lệnh; thay eviction policy có thể làm thay đổi tính đúng/khả năng giữ key.
+Some `redis-cli` versions offer `--hotkeys`, which usually requires Redis to use an **LFU maxmemory policy** for frequency counters. Never flip `allkeys-lfu` on production just to run a command; changing eviction policies alters retention correctness.
 
-`redis-cli --bigkeys` giúp khảo sát key có kích thước lớn, **không tương đương hot key**. `MONITOR` có thể gây overhead lớn và rò dữ liệu command; tránh chạy lâu trên production. Nếu cần thu thập heatmap, ưu tiên metric ở Java, tracing có sampling, thống kê API/tenant và công cụ giám sát đã được phê duyệt.
+`redis-cli --bigkeys` inspects oversized keys, **which is not the same as hot keys**. `MONITOR` adds heavy overhead and exposes command payloads; avoid sustained use in production. To build heatmaps, prefer Java-side metrics, sampled tracing, API/tenant stats, and approved monitoring tools.
 
-## 16. Chỉ số mất cân bằng: tự đặt thước đo có ý nghĩa
+## 16. Imbalance Metrics: Meaningful Gauges
 
-Với chỉ số dương như ops/s, memory hay CPU, có thể theo dõi **tỷ lệ max/average**:
+For positive metrics like ops/s, memory, or CPU, track the **max/average ratio**:
 
 \[
 \text{skew ratio}(m)
 = \frac{\max_i(m_i)}{\operatorname{avg}_i(m_i)}
 \]
 
-Ví dụ ba primary nhận lần lượt **90.000, 15.000, 15.000 ops/s**:
+For example, three primaries receiving **90,000, 15,000, 15,000 ops/s**:
 
 \[
-\text{trung bình}=40.000,\qquad
-\text{skew ratio}=\frac{90.000}{40.000}=2{,}25
+\text{average}=40,000,\qquad
+\text{skew ratio}=\frac{90,000}{40,000}=2.25
 \]
 
-Tỷ lệ 2,25 cho thấy traffic không đều, **không tự nói node 90.000 ops/s đã hết công suất**. Cần kết hợp khả năng xử lý thực và p99. Ngược lại, nếu cả ba node đều 95% CPU, skew ratio gần 1 nhưng cluster vẫn sắp quá tải.
+A 2.25 ratio shows uneven traffic, **without proving the 90,000 ops/s node is out of capacity**. Pair it with real node limits and p99 latency. Conversely, if all three nodes sit at 95% CPU, skew ratio is near 1 yet the cluster is nearly saturated.
 
-### Xem thêm độ tập trung của key và workload
+### Inspecting Key and Workload Concentration
 
-| Tín hiệu | Ví dụ | Ý nghĩa |
+| Signal | Example | Meaning |
 | --- | --- | --- |
-| Top-1 key share | Một key chiếm 40% Redis reads | Hot read key |
-| Top-10 slot share | 10 slot chiếm 65% CPU ước tính | Slot skew |
-| Largest tenant share | Một tenant tạo 70% writes | Thiết kế tenant boundary cần xem lại |
-| Memory max/avg | Node A 18 GiB, B/C 8 GiB | Dữ liệu/overhead lệch |
-| CPU max/avg | 90%, 30%, 20% | Workload lệch hoặc command cost |
+| Top-1 key share | One key drives 40% of Redis reads | Hot read key |
+| Top-10 slot share | 10 slots drive 65% of estimated CPU | Slot skew |
+| Largest tenant share | One tenant creates 70% of writes | Review tenant boundary design |
+| Memory max/avg | Node A 18 GiB, B/C 8 GiB | Data/overhead skew |
+| CPU max/avg | 90%, 30%, 20% | Skewed workload or command cost |
 
-Redis không tự cung cấp “CPU theo từng slot” như một trường chuẩn phổ quát. Nếu muốn tính heatmap theo slot, thường phải **thu thập QPS/byte/latency theo key hoặc tag ở client, tính slot rồi tổng hợp**, chú ý sampling và không log giá trị nhạy cảm.
+Redis does not expose "per-slot CPU" universally. To build a per-slot heatmap, **sample QPS/bytes/latency by key or tag on the client, compute slots, and aggregate**, taking care to sample safely without logging sensitive values.
 
-## 17. Thiết kế Java client cluster-aware
+## 17. Designing Cluster-Aware Java Clients
 
-Trong Java, **không chọn node bằng cách tự tính modulo số primary** rồi gửi `GET` đến host đã chọn. Redis Cluster có **slot mapping động**, có `MOVED`/`ASK` và topology thay đổi khi failover/reshard.
+In Java, **never pick nodes manually via modulo over primary count** and send `GET` to a chosen host. Redis Cluster has **dynamic slot maps**, `MOVED`/`ASK`, and topology shifts during failover/resharding.
 
-Một ví dụ Jedis Cluster đơn giản (kiểm tra constructor tương ứng với phiên bản thư viện đang dùng):
+Simple Jedis Cluster example (check constructor against your exact library version):
 
 ```java
 import redis.clients.jedis.JedisCluster;
@@ -579,8 +579,8 @@ import redis.clients.jedis.HostAndPort;
 
 public class RedisClusterReadDemo {
     public static void main(String[] args) throws Exception {
-        // Host/port của một entry node trong Cluster, không phải
-        // địa chỉ localhost bên ngoài Docker nếu cluster không expose.
+        // Host/port of a Cluster entry node, not localhost outside Docker
+        // if the cluster does not expose it.
         try (JedisCluster cluster =
                  new JedisCluster(new HostAndPort("redis-cluster-entry.internal", 6379))) {
             String key = "edu:v1:tenant:t42:course:{t42:c7}:metadata";
@@ -591,16 +591,16 @@ public class RedisClusterReadDemo {
 }
 ```
 
-Tên host trong ví dụ là **placeholder nội bộ**. Production cần password/ACL, TLS, connection timeout, pooling và cấu hình endpoint có thể truy cập từ ứng dụng. Cú pháp constructor/API có thể khác tùy Jedis version.
+Hostnames above are **internal placeholders**. Production needs passwords/ACLs, TLS, connection timeouts, pooling, and endpoints reachable from the app. Exact constructors/APIs vary across Jedis versions.
 
-### Key builder phải nhất quán trên toàn ứng dụng
+### Key Builders Must Be Consistent App-Wide
 
 ```java
 public final class CourseKeys {
     private CourseKeys() {}
 
-    // tenantId/courseId phải được chuẩn hóa/encode an toàn trước khi
-    // đưa vào key; ví dụ không cho chứa ký tự ngoặc nhọn.
+    // tenantId/courseId must be safely normalized/encoded before entering
+    // keys; e.g., disallow curly brace characters.
     public static String tag(String tenantId, String courseId) {
         return "{" + tenantId + ":c" + courseId + "}";
     }
@@ -615,49 +615,49 @@ public final class CourseKeys {
 }
 ```
 
-Đây là ví dụ cách tập trung key format, **chưa phải hàm encode/validate input hoàn chỉnh**. Khi ID đến từ HTTP, phải chuẩn hóa/escape dấu `{`, `}` và dấu phân cách, chống va chạm tên và đảm bảo phạm vi tenant. **Key cùng tag** cần được xác thực qua `CLUSTER KEYSLOT` trong test tự động.
+This illustrates centralizing key formats, **not complete input validation/encoding**. For HTTP-sourced IDs, validate/escape `{`, `}`, and delimiters, prevent name collisions, and enforce tenant isolation. **Same-tag keys** must be verified via `CLUSTER KEYSLOT` in automated tests.
 
-### Những điều Java phải làm khi chuyển slot
+### What Java Must Do When Slots Move
 
-1. Dùng **cluster-aware driver** và theo dõi số `MOVED`/`ASK`/timeout.
-2. Không tái tạo connection cho mỗi request; dùng pool theo SDK.
-3. Không retry `INCR`, `XADD` hoặc thao tác có side effect một cách mù quáng sau timeout không rõ kết quả.
-4. Với batch/pipeline đa slot, kiểm tra SDK có hỗ trợ chia theo node và ghép reply đúng lệnh không.
-5. Khi cache cục bộ, chú ý invalidation và topology; failover/reshard có thể làm dữ liệu L1 cũ không đáng tin.
-6. Không chuyển mọi lệnh đa key thành các GET/SET riêng rồi giả định vẫn nguyên tử.
+1. Use a **cluster-aware driver** and monitor `MOVED`/`ASK`/timeout counts.
+2. Reuse SDK connection pools instead of creating connections per request.
+3. Never blindly retry `INCR`, `XADD`, or side-effecting calls after ambiguous timeouts.
+4. For multi-slot batches/pipelines, verify how your SDK splits by node and aligns replies.
+5. With local caching, manage invalidation and topology; failover/resharding can leave L1 caches stale.
+6. Never replace multi-key commands with separate GET/SET calls assuming atomicity remains.
 
-## 18. Kế hoạch migration khi phải đổi hash tag hoặc stripe
+## 18. Migration Plan When Changing Hash Tags or Striping
 
-**Đổi key scheme** là một thay đổi dữ liệu và code, không đơn giản là chạy lệnh `RENAME` xuyên slot. Với Redis Cluster, `RENAME` cũng có ràng buộc slot, và key cũ/mới khác slot có thể không đổi tên trực tiếp như trên standalone.
+**Changing a key scheme** changes both data and code—it is not a cross-slot `RENAME`. In Redis Cluster, `RENAME` enforces slot constraints, so old/new keys in different slots cannot be renamed directly as on standalone Redis.
 
-Một kế hoạch mẫu:
+Sample plan:
 
-| Bước | Hoạt động | Điều kiện đi tiếp |
+| Step | Activity | Gate to proceed |
 | --- | --- | --- |
-| 1. Chuẩn hóa thiết kế | Xác định key mới, slot, ranh giới atomicity | Key builder và test `KEYSLOT` đúng |
-| 2. Đo baseline | Peak QPS/CPU/RAM/p99 theo primary và key/tag | Có số liệu trước thay đổi |
-| 3. Backfill hạn chế | Copy/chuyển dữ liệu theo batch đã kiểm tra | Không vượt headroom |
-| 4. Dual-read có chính sách | Đọc nguồn mới rồi fallback key cũ trong thời gian chuyển | Không tạo stale data vô hạn |
-| 5. Đồng bộ write | Chọn source of truth/ordering; tránh ghi đôi không kiểm soát | Không mất/nhân đôi side effect |
-| 6. Cutover | Chuyển write path và monitor | Error/latency trong ngưỡng |
-| 7. Decommission key cũ | Chỉ gỡ sau thời gian đối soát/backup | Có bằng chứng dữ liệu hoàn chỉnh |
+| 1. Standardize design | Define new keys, slots, atomicity scope | Key builder and `KEYSLOT` tests pass |
+| 2. Measure baseline | Peak QPS/CPU/RAM/p99 per primary and key/tag | Pre-change metrics captured |
+| 3. Bounded backfill | Copy/migrate data in throttled batches | Within capacity headroom |
+| 4. Controlled dual-read | Read new key, fall back to old key mid-migration | Avoid infinite stale reads |
+| 5. Sync writes | Pick authoritative source/ordering; avoid unguarded dual-writes | No lost/duplicate side effects |
+| 6. Cutover | Switch write path and monitor | Errors/latency within budget |
+| 7. Decommission old keys | Delete only after reconciliation/backup window | Verified data completeness |
 
-**Không tự chọn dual-write cho các counter/event** mà không có idempotency/versioning. Một timeout giữa hai write có thể khiến hai hệ key lệch nhau; cần event log, replay, đối soát và kế hoạch chuyển đổi có tính đến failure.
+**Never blindly dual-write counters/events** without idempotency/versioning. A timeout between two writes causes divergence; use event logs, replay, reconciliation, and failure-aware cutover plans.
 
-### Phân biệt reshard và đổi key
+### Resharding vs. Rekeying
 
-- **Reshard:** key **giữ nguyên tên/slot**, slot được chuyển tới node khác.
-- **Rekey/repartition:** thay cách nhóm key/tag, nên **slot của key có thể thay đổi** và ứng dụng phải biết tên/đường đọc mới.
+- **Reshard:** keys **keep their names/slots**, while slots move to other nodes.
+- **Rekey/repartition:** changes key/tag grouping, so **key slots change** and the app must adopt new names/read paths.
 
-Nếu một hash tag duy nhất đang chiếm 70% traffic, reshard chỉ chuyển 70% traffic sang primary khác; **repartition** hoặc giảm QPS mới xử lý nguyên nhân.
+If one hash tag accounts for 70% of traffic, resharding merely moves that 70% to another primary; **repartitioning** or cutting QPS fixes the root cause.
 
-## 19. Bài lab Docker: quan sát slot và lệch tải có kiểm soát
+## 19. Docker Lab: Observing Slots and Controlled Skew
 
-**Chỉ chạy trên môi trường lab cá nhân, không publish port Redis ra ngoài.** Ví dụ sử dụng Redis 7.4 và Docker network riêng, sáu node gồm **3 primary + 3 replica**. Tất cả chạy trên một máy Docker nên **không thể chứng minh HA theo failure domain**.
+**Run only in a personal lab; never publish Redis ports externally.** Examples use Redis 7.4 on an isolated Docker network with six nodes: **3 primaries + 3 replicas**. All run on one Docker host, so **this does not prove failure-domain HA**.
 
-### Bước A — Tạo mạng và sáu node
+### Step A — Create Network and Six Nodes
 
-Trong shell Bash/POSIX có Docker:
+In a Bash/POSIX shell with Docker:
 
 ```bash
 docker pull redis:7.4
@@ -675,13 +675,13 @@ for n in 1 2 3 4 5 6; do
 done
 ```
 
-`--protected-mode no` chỉ để các container **trong Docker network lab cô lập** kết nối nhau; không áp dụng trên production/mạng public. `--appendonly no --save ""` chủ động tắt persistence vì bài tập chỉ đo slot và routing, không dùng cho dữ liệu quan trọng.
+`--protected-mode no` lets containers **within the isolated lab Docker network** talk to each other; never use in production or public networks. `--appendonly no --save ""` disables persistence intentionally since this exercise tests slots and routing, not durable data.
 
-Redis Cluster dùng cả cổng dịch vụ và **cluster bus** (mặc định cổng dịch vụ + 10000); các container trên cùng Docker network có thể liên lạc qua cổng nội bộ. Nếu Docker network bị hạn chế, cần kiểm tra kết nối giữa các node.
+Redis Cluster uses both service ports and **cluster bus** ports (service port + 10000 by default); containers on the same Docker network communicate over internal ports. If Docker network policies restrict ports, verify inter-node reachability.
 
-### Bước B — Tạo Cluster 3 primary, mỗi primary 1 replica
+### Step B — Create Cluster: 3 Primaries, 1 Replica Each
 
-Từ container thứ nhất:
+From the first container:
 
 ```bash
 docker exec redis-sharding-lab-1 redis-cli --cluster create \
@@ -691,9 +691,9 @@ docker exec redis-sharding-lab-1 redis-cli --cluster create \
   --cluster-replicas 1 --cluster-yes
 ```
 
-Nếu CLI của phiên bản khác không chấp nhận `--cluster-yes`, chạy ở chế độ tương tác và chỉ xác nhận **sau khi kiểm tra đúng sáu node của lab**. Tuyệt đối không dán một danh sách node production vào `--cluster create`.
+If another CLI version rejects `--cluster-yes`, run interactively and confirm **only after verifying all six lab nodes**. Never paste production node lists into `--cluster create`.
 
-Kiểm tra:
+Verify:
 
 ```bash
 docker exec redis-sharding-lab-1 redis-cli -c CLUSTER INFO
@@ -702,11 +702,11 @@ docker exec redis-sharding-lab-1 redis-cli -c CLUSTER NODES
 docker exec redis-sharding-lab-1 redis-cli --cluster check redis-sharding-lab-1:6379
 ```
 
-**Kỳ vọng:** `cluster_state:ok` và tổng cộng 16.384 slot được phân bổ cho ba primary, không thiếu slot. Nếu đang tạo topology, trạng thái ban đầu có thể chưa hội tụ; xác minh các node và log trước khi tạo dữ liệu.
+**Expected:** `cluster_state:ok` and 16,384 slots distributed across three primaries with zero missing slots. While topology settles initially, wait or inspect nodes/logs before loading data.
 
-### Bước C — Kiểm tra cách key rơi vào slot
+### Step C — Check How Keys Map to Slots
 
-`redis-cli -c` là CLI hiểu redirect của Cluster. Chạy:
+`redis-cli -c` understands Cluster redirects. Run:
 
 ```bash
 docker exec redis-sharding-lab-1 redis-cli -c CLUSTER KEYSLOT 'edu:v1:course:{t42:c7}:seats'
@@ -714,7 +714,7 @@ docker exec redis-sharding-lab-1 redis-cli -c CLUSTER KEYSLOT 'edu:v1:course:{t4
 docker exec redis-sharding-lab-1 redis-cli -c CLUSTER KEYSLOT 'edu:v1:course:{t42:c8}:seats'
 ```
 
-Hai key đầu **phải cùng slot**; key cuối không buộc khác slot nhưng dùng hash tag khác. Thử ghi:
+The first two keys **must share a slot**; the last key uses a different hash tag and need not share it. Try writing:
 
 ```bash
 docker exec redis-sharding-lab-1 redis-cli -c SET 'edu:v1:course:{t42:c7}:seats' 5
@@ -722,9 +722,9 @@ docker exec redis-sharding-lab-1 redis-cli -c SADD 'edu:v1:course:{t42:c7}:membe
 docker exec redis-sharding-lab-1 redis-cli -c GET 'edu:v1:course:{t42:c7}:seats'
 ```
 
-Sau đó dùng `CLUSTER NODES` hoặc `CLUSTER SHARDS` để tìm **primary đang sở hữu slot thực tế**, không dựa vào số lượng key để đoán vị trí.
+Then inspect `CLUSTER NODES` or `CLUSTER SHARDS` to locate the **primary actually owning the slot**, rather than guessing from key counts.
 
-### Bước D — Minh họa CROSSSLOT
+### Step D — Demonstrate CROSSSLOT
 
 ```bash
 docker exec redis-sharding-lab-1 redis-cli -c SET 'edu:v1:course:{t42:c7}:metadata' course7
@@ -732,11 +732,11 @@ docker exec redis-sharding-lab-1 redis-cli -c SET 'edu:v1:course:{t42:c8}:metada
 docker exec redis-sharding-lab-1 redis-cli -c MGET 'edu:v1:course:{t42:c7}:metadata' 'edu:v1:course:{t42:c8}:metadata'
 ```
 
-**Kỳ vọng nếu hai hash tag nằm ở khác slot:** `MGET` báo `CROSSSLOT`. Nếu tình cờ chúng hash về cùng slot, chọn hai tag khác và xác minh bằng `CLUSTER KEYSLOT` trước; lỗi đa key được xác định bởi **slot khác nhau**, không chỉ tên tag khác nhau.
+**Expected if the two tags land in different slots:** `MGET` returns `CROSSSLOT`. If they happen to collide into the same slot, pick two tags verified to differ via `CLUSTER KEYSLOT` first; multi-key errors stem from **different slots**, not merely different tag strings.
 
-Để đọc hai key ở khác slot, client cluster-aware có thể gửi **hai GET độc lập** hoặc pipeline được SDK hỗ trợ. Nhưng đó không phải một snapshot nguyên tử trên hai node.
+To read two cross-slot keys, a cluster-aware client sends **two independent GETs** or an SDK-supported pipeline. Still, that is not an atomic cross-node snapshot.
 
-### Bước E — Minh họa hotspot do hash tag
+### Step E — Demonstrate a Hotspot from a Hash Tag
 
 ```bash
 docker exec redis-sharding-lab-1 redis-cli -c CLUSTER KEYSLOT 'edu:v1:{all}:course:1'
@@ -744,9 +744,9 @@ docker exec redis-sharding-lab-1 redis-cli -c CLUSTER KEYSLOT 'edu:v1:{all}:cour
 docker exec redis-sharding-lab-1 redis-cli -c CLUSTER KEYSLOT 'edu:v1:{all}:user:100'
 ```
 
-**Cả ba lệnh phải trả cùng số slot** vì tag `{all}` giống nhau. Kết quả đó chứng minh **co-location vật lý**, chưa chứng minh node quá tải; để tạo hotspot thật cần workload có volume và concurrency đã kiểm soát, kèm metric trước/sau.
+**All three must return the identical slot** due to shared tag `{all}`. That proves **physical co-location**, not node saturation yet; producing real hotspot load requires controlled traffic volume/concurrency with before/after metrics.
 
-So sánh với:
+Compare with:
 
 ```bash
 docker exec redis-sharding-lab-1 redis-cli -c CLUSTER KEYSLOT 'edu:v1:course:{t42:c7}:views'
@@ -754,11 +754,11 @@ docker exec redis-sharding-lab-1 redis-cli -c CLUSTER KEYSLOT 'edu:v1:course:{t4
 docker exec redis-sharding-lab-1 redis-cli -c CLUSTER KEYSLOT 'edu:v1:course:{t43:c7}:views'
 ```
 
-Các course có tag độc lập nên có cơ hội phân tán lên nhiều slot/primary. Không yêu cầu một ví dụ ba key phải rơi vào đúng ba primary khác nhau; hash slot không có bảo đảm như vậy với một tập mẫu nhỏ.
+Courses with independent tags can spread across slots and primaries. Never demand that three sample keys must hit three distinct primaries; hash slots provide probabilistic spread across large sets, not guarantees for tiny samples.
 
-### Bước F — Quan sát RAM/QPS và lựa chọn cải thiện
+### Step F — Inspect RAM/QPS and Improvement Options
 
-Đọc từ từng primary đang có role master (xác định qua `CLUSTER NODES`):
+Query each primary holding master role (identified via `CLUSTER NODES`):
 
 ```redis
 INFO memory
@@ -768,11 +768,11 @@ SLOWLOG GET 10
 CLUSTER SHARDS
 ```
 
-Nếu chỉ tạo vài key lab, **không kỳ vọng có CPU skew đáng kể**. Để kiểm thử tải, dùng benchmark script ở môi trường riêng, có thời hạn và giới hạn ops/s; so sánh **một key nóng** với **nhiều key cùng tag** và **nhiều key phân tán**, cùng tổng request và payload. Đừng benchmark bằng vòng lặp vô hạn gây cạn CPU/RAM của máy đang dùng cho công việc khác.
+With only a handful of lab keys, **do not expect visible CPU skew**. For load testing, run bounded benchmark scripts in an isolated environment comparing **one hot key** vs. **many same-tag keys** vs. **scattered keys** at equal request rates and payloads. Never run infinite loops that exhaust CPU/RAM on a shared workstation.
 
-### Bước G — Dọn key và toàn bộ container lab
+### Step G — Clean Up Keys and All Lab Containers
 
-Chỉ dọn các key đã tạo:
+Remove only created keys:
 
 ```bash
 docker exec redis-sharding-lab-1 redis-cli -c UNLINK 'edu:v1:course:{t42:c7}:seats'
@@ -786,120 +786,120 @@ done
 docker network rm redis-sharding-lab-net
 ```
 
-Không dùng `FLUSHDB`/`FLUSHALL`. Các container có `--rm` và không gắn volume trong lab này nên dữ liệu không được giữ khi container dừng. **Chỉ dừng những container/network do chính bạn tạo**, không xóa những tài nguyên trùng tên chưa được xác minh.
+Never run `FLUSHDB`/`FLUSHALL`. Containers used `--rm` without volumes, so lab data clears when containers stop. **Stop only containers/networks you created**, never unverified resources sharing similar names.
 
-## 20. Benchmark và tiêu chí nghiệm thu kế hoạch sharding
+## 20. Benchmarking and Acceptance Criteria for Sharding Plans
 
-Để kết luận một thiết kế mới tốt hơn, chạy cùng workload trước/sau trên môi trường staging có cấu hình tương đương:
+To prove a new design improves performance, run identical before/after workloads in a similarly sized staging environment:
 
-| Kiểm thử | Dữ liệu cần thu | Tiêu chí cần xác định |
+| Test | Data to collect | Acceptance criteria |
 | --- | --- | --- |
-| Hash distribution | Slot của các key mẫu và phân phối toàn dataset | Không có nhóm tag khổng lồ ngoài ý muốn |
-| Memory skew | RAM max/avg, fragmentation, key count | Headroom khi thêm dữ liệu/replica |
-| Write hotspots | QPS per entity/tag, CPU node | Không còn một key/slot vượt công suất |
-| Read hotspots | L1 hit rate, GET QPS, p95/p99 | Giảm lượt GET thật chứ không chỉ tăng cache hit sai |
-| Multi-key correctness | `MGET`, Lua, transaction có cùng slot | Không còn `CROSSSLOT` cho thao tác phải atomic |
-| Reshard behavior | MOVED/ASK, latency, timeout, error | Client hội tụ, không retry sai side effect |
-| Failure | Primary down, replica promote | Sau failover có đủ capacity, dữ liệu đúng RPO |
-| Data integrity | Tổng counter/Stream IDs, số event dedup | Không mất/nhân đôi dữ liệu khi migration |
+| Hash distribution | Slots of sample keys and full-dataset spread | No unintended giant tag groups |
+| Memory skew | RAM max/avg, fragmentation, key counts | Headroom when adding data/replicas |
+| Write hotspots | QPS per entity/tag, node CPU | No single key/slot exceeding capacity |
+| Read hotspots | L1 hit rate, GET QPS, p95/p99 | Lower real GET load, not fake cache hits |
+| Multi-key correctness | `MGET`, Lua, transactions share slot | Zero `CROSSSLOT` on atomic flows |
+| Reshard behavior | MOVED/ASK, latency, timeouts, errors | Clients converge, no bad side-effect retries |
+| Failure | Primary down, replica promotion | Post-failover capacity holds, RPO met |
+| Data integrity | Counter sums/Stream IDs, dedup counts | Zero lost/duplicated data during migration |
 
-**Không dùng “cluster_state:ok” làm điều kiện nghiệm thu duy nhất.** Cluster có thể báo OK, đủ slot và replica nhưng một primary vẫn quá nóng hoặc một nhóm key phải dùng multi-key operation đang báo CROSSSLOT.
+**Never use "cluster_state:ok" as the sole acceptance gate.** A cluster can report OK with full slots and replicas while one primary burns hot or multi-key flows throw CROSSSLOT.
 
-### Cách chạy benchmark công bằng
+### How to Run Fair Benchmarks
 
-1. Dùng **cùng tập truy cập thật** hoặc phân phối Zipfian/hot-key được mô phỏng có chủ đích.
-2. Giữ tổng số request, payload, client connection, network và phiên bản Redis tương đương.
-3. Benchmark cả khi có replica, persistence và traffic nền tương ứng.
-4. Ghi **throughput lẫn p95/p99** và lỗi/timeouts; không chỉ đo ops/s.
-5. Thử peak/burst, full sync và thời điểm migration nếu phù hợp.
-6. Dừng sớm khi vượt ngưỡng memory/latency/availability đã đặt.
+1. Use **realistic access distributions** or deliberate Zipfian/hot-key profiles.
+2. Hold total requests, payload sizes, client connections, network, and Redis versions constant.
+3. Benchmark with replicas, persistence, and representative background traffic active.
+4. Record **both throughput and p95/p99** plus errors/timeouts—not just ops/s.
+5. Exercise peaks/bursts, full syncs, and migration windows if applicable.
+6. Abort early if memory/latency/availability thresholds breach.
 
-Kết quả của một benchmark với key phân bố đều **không đại diện** workload có một khóa học cực kỳ nổi tiếng. Mô hình traffic là một phần của thiết kế phân mảnh.
+Uniformly distributed random-key benchmarks **do not represent** workloads with one viral course. Traffic skew is an essential part of sharding design.
 
-## 21. Tình huống phân tích: chọn giải pháp theo nguyên nhân
+## 21. Scenario Analysis: Choosing Solutions by Root Cause
 
-### Tình huống A — Một course có 90% lượt xem
+### Scenario A — One Course Gets 90% of Views
 
-Hầu hết request đều GET metadata của một course, QPS primary giữ slot đó tăng cao; data nhỏ và ít thay đổi.
+Almost all requests GET one course's metadata, driving QPS up on that slot's primary; data is small and rarely changes.
 
-**Hướng ưu tiên:** dùng cache L1/HTTP, single-flight và invalidation. Nếu cho phép stale, có thể đọc replica. **Thêm primary** không tự chia một key ra nhiều primary.
+**Preferred path:** L1/HTTP caching, single-flight, and invalidation. If staleness is acceptable, read from replicas. **Adding primaries** will not split one key across nodes.
 
-### Tình huống B — Một counter toàn hệ thống được INCR liên tục
+### Scenario B — A Global Counter Receives Continuous INCRs
 
-`INCR` tăng nhanh khiến primary bị write-hot; yêu cầu dashboard chỉ cần tổng theo phút, không cần giá trị tuyến tính tức thời.
+`INCR` spikes make the primary write-hot; the dashboard only needs per-minute totals, not instant linearizable values.
 
-**Hướng ưu tiên:** counter theo bucket phân tán, tổng hợp ở read path/materialized view, có idempotency cho event. Kiểm tra tag mỗi bucket khác nhau qua `CLUSTER KEYSLOT`. Nếu nghiệp vụ cần một giới hạn tuyệt đối ngay lúc ghi, không áp dụng chiến lược này thiếu cơ chế đồng bộ.
+**Preferred path:** striped bucket counters aggregated in the read path/materialized view, with event idempotency. Verify via `CLUSTER KEYSLOT` that buckets sit in distinct slots. If business logic needs strict immediate caps at write time, do not use uncoordinated striping.
 
-### Tình huống C — Tenant lớn dùng tag `{tenant-42}` cho mọi key
+### Scenario C — Large Tenant Tags All Keys with `{tenant-42}`
 
-Toàn tenant dồn một slot; primary khác gần như rảnh. Rebalance chỉ chuyển **cả slot** sang primary khác.
+The entire tenant piles onto one slot; other primaries sit idle. Rebalancing only moves **that whole slot** to another node.
 
-**Hướng ưu tiên:** xét chia theo course/order/user và chỉ co-locate nhóm cần atomicity. Lập kế hoạch rekey có version, migration, dual-read/reconciliation thay vì thay tên key trực tiếp trong production.
+**Preferred path:** split tags by course/order/user and co-locate only what needs atomicity. Plan versioned rekeying with migration and dual-read/reconciliation rather than changing key names raw in production.
 
-### Tình huống D — Ba primary cân RAM nhưng một node CPU 95%
+### Scenario D — Three Primaries Balanced in RAM Yet One Node Hits 95% CPU
 
-Node đó xử lý nhiều `HGETALL` trả Hash lớn và lệnh `ZRANGE` phạm vi rộng.
+That node serves frequent `HGETALL` calls on large Hashes and wide `ZRANGE` scans.
 
-**Hướng ưu tiên:** tối ưu query, giới hạn phần tử trả về, cache và đổi data model. Reshard slot khác sang node rảnh chỉ hữu ích khi tải chia được mà không phải một key quá nóng.
+**Preferred path:** optimize queries, cap returned elements, cache, and reshape data models. Resharding unrelated slots to idle nodes helps only if movable load—not a single hot key—drives the CPU.
 
-### Tình huống E — Mở rộng từ 3 lên 6 primary
+### Scenario E — Scaling from 3 to 6 Primaries
 
-Dataset tiếp tục tăng, nhiều nhóm key độc lập và đa số node gần memory limit. Không có một hot key chiếm phần lớn traffic.
+Dataset keeps growing across many independent key groups and nodes approach RAM limits, with no single dominant hot key.
 
-**Hướng ưu tiên:** capacity planning + thêm primary + rebalance/reshard từng lô, đo migration latency, replication và Redis client redirect. Phải dự phòng failure headroom; đừng di chuyển slot nóng ồ ạt vào node đích vừa thêm mà chưa kiểm chứng giới hạn.
+**Preferred path:** capacity planning + add primaries + batch reshard/rebalance, monitoring migration latency, replication, and client redirects. Budget failure headroom; never dump hot slots hastily onto a newly added node without checking limits.
 
-## 22. Checklist thiết kế phân mảnh trước production
+## 22. Pre-Production Sharding Design Checklist
 
-1. Xác định **nguồn sự thật**, RPO/RTO, SLA latency và dữ liệu được phép stale.
-2. Vẽ bảng **access pattern** theo tenant/entity/API/command, gồm peak và traffic spike.
-3. Dùng `CLUSTER KEYSLOT` để kiểm chứng hash tag, không dựa vào suy đoán tên key.
-4. Chỉ co-locate các key cần atomicity; tránh tag `{all}` hoặc `{tenant}` quá rộng.
-5. Đánh giá riêng **slot count, key count, RAM, CPU, network, p95/p99**.
-6. Tìm **hot key** bằng metric/tracing có sampling và **hot slot** bằng tổng hợp QPS theo tag/slot.
-7. Với read hotspot, thử cache, single-flight và tối ưu payload trước khi thêm primary.
-8. Với write hotspot, xác nhận nghiệp vụ có cho phép **striping/partitioning** hay bắt buộc một thao tác nguyên tử.
-9. Với Streams/ZSET lớn, xác định thứ tự xử lý, tính toàn cục của rank và chi phí cross-partition.
-10. Không dùng transaction/Lua đa key khác slot; thiết kế key và command cùng nhau.
-11. Tính headroom khi failover, replica lag, AOF/rewrite, COW và migration.
-12. Dùng Java cluster-aware client, xử lý `MOVED`/`ASK` và timeout không rõ kết quả.
-13. Migration key scheme phải có backfill, đối soát, rollback/điểm dừng và bảo vệ idempotency.
-14. Nghiệm thu bằng workload sát thực tế, không chỉ `cluster_state:ok` hoặc slot đều.
-15. Duy trì dashboard per-primary/per-tenant, theo dõi xu hướng thay vì chỉ snapshot.
+1. Define **source of truth**, RPO/RTO, latency SLAs, and staleness tolerances.
+2. Build an **access pattern** matrix by tenant/entity/API/command, including peaks and bursts.
+3. Verify hash tags with `CLUSTER KEYSLOT`, never by guessing key names.
+4. Co-locate only keys needing atomicity; avoid broad `{all}` or `{tenant}` tags.
+5. Evaluate **slot count, key count, RAM, CPU, network, p95/p99** separately.
+6. Hunt **hot keys** via sampled tracing/metrics and **hot slots** via per-tag/slot QPS aggregation.
+7. For read hotspots, try caching, single-flight, and payload trimming before adding primaries.
+8. For write hotspots, check whether business rules allow **striping/partitioning** or require single-key atomicity.
+9. For large Streams/ZSETs, define ordering guarantees, global rank needs, and cross-partition query costs.
+10. Never run cross-slot multi-key transactions/Lua; co-design keys and commands.
+11. Budget headroom for failovers, replica lag, AOF rewrites, COW, and migrations.
+12. Use a Java cluster-aware client handling `MOVED`/`ASK` and unknown-outcome timeouts.
+13. Key schema migrations must cover backfill, reconciliation, rollback/halt gates, and idempotency.
+14. Validate with realistic skewed workloads, not just `cluster_state:ok` or equal slot counts.
+15. Maintain per-primary/per-tenant dashboards tracking trends, not only point snapshots.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Redis Cluster có bao nhiêu hash slot? Slot key bình thường được tính như thế nào?
-2. Vì sao chia số slot đều giữa ba primary **không đảm bảo** CPU hoặc RAM bằng nhau?
-3. Các key có tag `{t42:c7}` được xếp vào slot theo phần nào của tên key?
-4. Tại sao việc đặt mọi key trong `{all}` vô hiệu hóa lợi ích scale nhiều primary?
-5. Với một tenant cực lớn, khi nào hash tag theo **course** tốt hơn tag theo **tenant**?
-6. Vì sao hai tag khác nhau **có thể** vẫn rơi vào cùng slot?
-7. Lệnh Redis Cluster nào giúp kiểm tra slot của một key mà không cần tự tính CRC16?
-8. Thế nào là hot key, hot slot và hot primary? Mỗi loại cần giải pháp nào?
-9. Vì sao SLOWLOG không nhất thiết thấy một GET rất nhanh được gọi 100.000 lần/giây?
-10. Khi nào nên dùng L1 client-side cache/replica cho hot read key? Rủi ro stale là gì?
-11. Khi striping counter thành 16 bucket, làm thế nào tính tổng và vì sao không có snapshot nguyên tử xuyên slot?
-12. Vì sao striping không phù hợp trực tiếp cho kiểm tra “còn đúng một chỗ”?
-13. Vì sao một Stream có nhiều consumer group vẫn có thể là hot key trên một primary?
-14. Chia một leaderboard global thành nhiều ZSET ảnh hưởng thế nào đến việc tính top-k toàn cục?
-15. Khi nào Redis Cluster báo `CROSSSLOT`? Đặt hash tag giúp Lua/MULTI thế nào?
-16. Reshard và rekey khác nhau như thế nào? Tại sao di chuyển một hot slot không tự loại bỏ hotspot?
-17. `MOVED` khác `ASK` ra sao khi client Java được redirect trong lúc migrate slot?
-18. Một dashboard nên hiển thị những metric nào để phân biệt RAM skew và CPU skew?
-19. Với ba primary 90k/15k/15k ops/s, skew ratio max/avg là bao nhiêu? Nó có chứng minh node đầu hết công suất không?
-20. Khi thêm primary, bạn phải dự phòng những chi phí nào ngoài dung lượng key/value?
-21. Vì sao Java không nên tự phân node bằng hash modulo số primary?
-22. Một key format mới làm thay đổi slot có thể migration ra sao mà không làm mất/nhân đôi side effect?
-23. Vì sao “cluster_state:ok” chưa đủ để chứng minh thiết kế sharding thành công?
+1. How many hash slots does Redis Cluster have? How are ordinary keys mapped to slots?
+2. Why does dividing slot counts evenly across three primaries **not guarantee** equal CPU or RAM?
+3. Which portion of keys tagged `{t42:c7}` determines their slot?
+4. Why does placing all keys in `{all}` negate multi-primary scaling?
+5. For a massive tenant, when is a **course**-level hash tag better than a **tenant**-level tag?
+6. Why **can** two different tags still land in the same slot?
+7. Which Redis Cluster command checks a key's slot without computing CRC16 yourself?
+8. What are hot keys, hot slots, and hot primaries? Which fix suits each?
+9. Why doesn't SLOWLOG necessarily highlight a fast GET called 100,000 times/sec?
+10. When should L1 client-side caching or replicas handle hot read keys? What is the staleness risk?
+11. When striping a counter into 16 buckets, how is the total computed and why is there no cross-slot atomic snapshot?
+12. Why is uncoordinated striping unsuitable for enforcing "only one seat left"?
+13. Why can a Stream with many consumer groups still create a hot key on one primary?
+14. How does splitting a global leaderboard across multiple ZSETs affect global top-k queries?
+15. When does Redis Cluster return `CROSSSLOT`? How do hash tags enable Lua/MULTI?
+16. How do resharding and rekeying differ? Why doesn't moving a hot slot eliminate a hotspot?
+17. How do `MOVED` and `ASK` differ when a Java client is redirected mid-migration?
+18. Which dashboard metrics separate RAM skew from CPU skew?
+19. With three primaries at 90k/15k/15k ops/s, what is the max/avg skew ratio? Does it prove the first node is saturated?
+20. When adding a primary, what memory overheads exist beyond raw key/value sizes?
+21. Why shouldn't Java select nodes via hash modulo primary count?
+22. How can a new key format changing slots be migrated without losing or duplicating side effects?
+23. Why isn't "cluster_state:ok" proof that sharding design succeeded?
 
-**Ghi nhớ:** Redis Cluster phân dữ liệu bằng **16.384 hash slot**. **Hash tag** giúp các key cần thao tác cùng nhau được đặt cùng slot, nhưng tag quá rộng sẽ dồn nhiều key vào một hot slot. **Phân bố slot đều không tương đương phân bố CPU, RAM, network hay QPS đều**. Khi một key nóng, thêm primary không chia được key đó; phải giảm đọc, thay command/data model hoặc phân dải dữ liệu **khi nghiệp vụ cho phép**. Với nhiều slot nóng độc lập, reshard/rebalance và thêm primary có thể hữu ích, nhưng cần headroom và kiểm thử redirect/migration. Thiết kế đúng bắt đầu từ **access pattern, ranh giới atomicity, số liệu theo node/key và RPO/RTO**, rồi mới quyết định key tag và topology.
+**Key takeaway:** Redis Cluster partitions data across **16,384 hash slots**. **Hash tags** keep co-dependent keys in the same slot, yet overly broad tags funnel traffic into a hot slot. **Balanced slot distribution does not equal balanced CPU, RAM, network, or QPS**. When one key runs hot, adding primaries cannot split that key; reduce reads, optimize commands/data models, or stripe data **when business semantics permit**. For multiple independent hot slots, resharding/rebalancing and adding primaries help, provided you preserve headroom and test redirects/migrations. Sound design starts from **access patterns, atomicity boundaries, per-node/key metrics, and RPO/RTO**, and only then selects key tags and topology.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Redis Cluster specification — hash slot, hash tag, MOVED và ASK](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
-- [Scale with Redis Cluster — tạo và vận hành cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/).
-- [CLUSTER KEYSLOT — xác định slot của một key](https://redis.io/docs/latest/commands/cluster-keyslot/).
-- [CLUSTER SHARDS — cấu trúc shard và node](https://redis.io/docs/latest/commands/cluster-shards/).
-- [CLUSTER NODES — topology và slot ownership](https://redis.io/docs/latest/commands/cluster-nodes/).
-- [Redis memory optimization — kích thước dữ liệu và overhead](https://redis.io/docs/latest/operate/oss_and_stack/management/memory-optimization/).
-- [Redis pipelining — batching và giới hạn atomicity](https://redis.io/docs/latest/develop/using-commands/pipelining/).
+- [Redis Cluster specification — hash slots, hash tags, MOVED, and ASK](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
+- [Scale with Redis Cluster — creating and operating clusters](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/).
+- [CLUSTER KEYSLOT — determining a key's slot](https://redis.io/docs/latest/commands/cluster-keyslot/).
+- [CLUSTER SHARDS — shard and node structure](https://redis.io/docs/latest/commands/cluster-shards/).
+- [CLUSTER NODES — topology and slot ownership](https://redis.io/docs/latest/commands/cluster-nodes/).
+- [Redis memory optimization — data sizes and overhead](https://redis.io/docs/latest/operate/oss_and_stack/management/memory-optimization/).
+- [Redis pipelining — batching and atomicity limits](https://redis.io/docs/latest/develop/using-commands/pipelining/).

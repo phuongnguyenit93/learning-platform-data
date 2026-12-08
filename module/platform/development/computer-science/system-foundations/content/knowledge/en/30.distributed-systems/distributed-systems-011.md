@@ -1,37 +1,37 @@
-# Raft hoặc Paxos ở mức khái niệm: thống nhất một nhật ký có thứ tự
+# Conceptual Raft and Paxos: Agreeing on an Ordered Log
 
-Một dịch vụ phân tán thường chạy trên nhiều máy để tăng khả năng chịu lỗi và duy trì hoạt động khi một máy bị hỏng. Nhưng khi nhiều máy cùng lưu một bản sao dữ liệu, chúng cần thống nhất rằng thao tác nào xảy ra trước, thao tác nào xảy ra sau và trạng thái nào được xem là đã chấp nhận. Nếu mỗi máy tự quyết định thứ tự cập nhật, các bản sao có thể đi lệch nhau và trả lời những kết quả mâu thuẫn.
+A distributed service often runs across multiple machines to improve fault tolerance and remain operational when a machine fails. Yet when multiple machines each store a copy of data, they must agree on which operation happens first, which happens next, and which state is considered accepted. If each machine picks update ordering on its own, replicas can diverge and return conflicting results.
 
-**Đồng thuận (consensus)** giải quyết bài toán để nhiều nút thống nhất một giá trị hoặc một chuỗi quyết định dù thông điệp có thể bị trễ, mất và một số nút có thể dừng hoạt động. Một ứng dụng quan trọng là **replicated log**: các nút thống nhất cùng một nhật ký lệnh có thứ tự, rồi áp dụng các lệnh đó lên máy trạng thái của mình.
+**Consensus** solves the problem of getting multiple nodes to agree on a single value or sequence of decisions even when messages can be delayed or lost and some nodes can stop operating. A key application is a **replicated log**: nodes agree on the same ordered log of commands, then apply those commands to their state machines.
 
-Bài học này dùng **Raft** làm ví dụ khái niệm. Raft tổ chức các nút thành follower, candidate và leader; leader điều phối việc ghi nhật ký, sao chép mục nhật ký sang follower và xác nhận mục đã commit khi đạt đa số. Paxos là một họ thuật toán đồng thuận khác có cùng mục tiêu nền tảng; cuối bài sẽ đặt Raft cạnh Paxos để làm rõ điểm chung và khác biệt ở mức khái niệm.
+This lesson uses **Raft** as a conceptual example. Raft organizes nodes into followers, candidates, and a leader; the leader coordinates log writes, replicates log entries to followers, and marks entries committed upon reaching a majority. Paxos is another family of consensus algorithms sharing the same fundamental goal; the end of the lesson compares Raft and Paxos side by side to highlight shared principles and conceptual differences.
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, nội dung này kết nối kiến thức mạng, lưu trữ, tiến trình và độ tin cậy của hệ phân tán. Trọng tâm là hiểu cách một nhóm máy tạo ra thứ tự cập nhật thống nhất, giới hạn của đa số khi mạng bị chia cắt và những điều ứng dụng vẫn phải tự xử lý.
+Within the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, this material connects distributed systems concepts across networking, storage, processes, and reliability. The focus is understanding how a group of machines produces a unified update order, the limits of majorities during network partitions, and what applications must still handle themselves.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích bài toán đồng thuận trong hệ thống phân tán và vai trò của replicated log.
-- Mô tả vai trò follower, candidate và leader trong Raft.
-- Giải thích election term, heartbeat, RequestVote và AppendEntries ở mức khái niệm.
-- Mô tả cách leader sao chép log và xác định mục nào đã commit.
-- Giải thích vì sao đa số tạo ra các quorum giao nhau và hỗ trợ giữ an toàn dữ liệu.
-- Phân biệt safety với liveness khi một phần cluster mất kết nối.
-- Phân biệt mục log đã nhận, đã commit và đã được áp dụng lên state machine.
-- Nhận diện giới hạn của consensus: lỗi Byzantine, tác dụng phụ ngoài state machine, đọc tuyến tính và cấu hình thành viên.
-- So sánh mục tiêu chung của Raft và Paxos ở mức khái niệm.
+- Explain the consensus problem in distributed systems and the role of a replicated log.
+- Describe the follower, candidate, and leader roles in Raft.
+- Explain election terms, heartbeats, `RequestVote`, and `AppendEntries` conceptually.
+- Describe how the leader replicates logs and determines which entries are committed.
+- Explain why majorities produce intersecting quorums and help preserve data safety.
+- Distinguish safety from liveness when part of a cluster loses connectivity.
+- Distinguish log entries that are received, committed, and applied to the state machine.
+- Identify limits of consensus: Byzantine faults, side effects outside the state machine, linearizable reads, and cluster membership configuration.
+- Compare the shared goals of Raft and Paxos conceptually.
 
-## 1. Bài toán: nhiều bản sao cần cùng một thứ tự
+## 1. The Problem: Multiple Replicas Need the Same Order
 
-Giả sử một dịch vụ quản lý số dư tài khoản chạy trên ba máy. Mỗi máy lưu một bản sao dữ liệu. Hai yêu cầu đến gần như đồng thời:
+Suppose an account balance service runs on three machines. Each machine stores a copy of the data. Two requests arrive nearly simultaneously:
 
-1. Gửi 100.000 đồng vào tài khoản.
-2. Rút 50.000 đồng khỏi tài khoản.
+1. Deposit 100,000 VND into the account.
+2. Withdraw 50,000 VND from the account.
 
-Nếu máy A áp dụng gửi tiền trước rồi rút tiền, còn máy B áp dụng rút tiền trước rồi gửi tiền, các bản sao có thể tính ra trạng thái khác nhau. Với những thao tác không giao hoán, thứ tự thực thi ảnh hưởng đến kết quả.
+If machine A applies the deposit first and then the withdrawal, while machine B applies the withdrawal first and then the deposit, replicas may compute different states (for instance, if a withdrawal fails when balance is insufficient). For non-commutative operations, execution order affects the outcome.
 
-Một cách giải quyết là thống nhất thứ tự lệnh trước, rồi yêu cầu mọi bản sao áp dụng cùng thứ tự đó:
+One solution is to agree on command order first, and then require every replica to apply that exact order:
 
 ~~~text
 Client commands
@@ -51,7 +51,7 @@ Ordered replicated log
   State A             State B
 ~~~
 
-Ví dụ nhật ký đã thống nhất:
+Example agreed log:
 
 ~~~text
 Index 1: OpenAccount(73)
@@ -60,112 +60,112 @@ Index 3: Withdraw(73, 50000)
 Index 4: SetLimit(73, 200000)
 ~~~
 
-Nếu mọi bản sao bắt đầu từ cùng trạng thái, áp dụng cùng các lệnh theo cùng thứ tự và các lệnh có tính xác định, chúng sẽ đi đến cùng trạng thái logic.
+If every replica starts from the same initial state, applies the same commands in the same order, and the commands are deterministic, they will reach the exact same logical state.
 
-Đây là ý tưởng của **state machine replication**. Consensus giúp các nút thống nhất nhật ký lệnh; state machine áp dụng nhật ký đó để tạo trạng thái dịch vụ.
+This is the idea of **state machine replication**. Consensus helps nodes agree on the command log; the state machine applies that log to produce service state.
 
-### 1.1. Vì sao không chỉ gửi lệnh cho tất cả máy?
+### 1.1. Why Not Just Broadcast Commands to All Machines?
 
-Nếu client tự gửi cùng một lệnh đến mọi nút, các thông điệp có thể đến theo thứ tự khác nhau. Một nút có thể nhận lệnh A trước B, nút khác nhận B trước A. Việc gửi bản sao không tự tạo ra thứ tự chung.
+If a client sends the same command directly to every node, messages can arrive in different orders. One node might receive command A before B, while another receives B before A. Simply sending copies does not create a shared order.
 
-Cũng không đủ nếu mỗi nút tự chọn lệnh tiếp theo theo đồng hồ cục bộ. Đồng hồ máy có thể lệch, thông điệp có thể trễ và một nút có thể mất kết nối. Thời điểm một máy nhìn thấy sự kiện không chứng minh rằng các máy khác đã nhìn thấy cùng thứ tự.
+Nor is it enough for each node to pick the next command using its local clock. Machine clocks can skew, messages can be delayed, and nodes can disconnect. The time one machine observes an event does not prove other machines observed the same order.
 
-Consensus cung cấp một quy tắc phối hợp để thống nhất quyết định, ngay cả khi việc trao đổi thông điệp không hoàn hảo.
+Consensus provides a coordination rule to agree on decisions even when message delivery is imperfect.
 
-## 2. Consensus, replicated log và state machine
+## 2. Consensus, Replicated Logs, and State Machines
 
-Ba khái niệm thường đi cùng nhau nhưng có vai trò khác nhau:
+Three concepts often appear together with distinct roles:
 
-- **Consensus:** các nút thống nhất một quyết định hoặc một giá trị.
-- **Replicated log:** lưu các quyết định theo một thứ tự chỉ số, thường mỗi mục chứa lệnh và thông tin term.
-- **State machine:** thực thi các lệnh đã commit theo đúng thứ tự để cập nhật trạng thái ứng dụng.
+- **Consensus:** nodes agree on a decision or value.
+- **Replicated log:** stores decisions in an indexed sequence, typically with each entry containing a command and term info.
+- **State machine:** executes committed commands strictly in order to update application state.
 
-Trong một hệ thống Raft, log là chuỗi mục có thứ tự. Mỗi mục thường chứa:
+In a Raft system, the log is an ordered sequence of entries. Each entry typically contains:
 
-- **Index:** vị trí của mục trong log.
-- **Term:** term mà leader tạo mục đó.
-- **Command:** lệnh hoặc dữ liệu cần áp dụng.
+- **Index:** position of the entry in the log.
+- **Term:** term in which the leader created the entry.
+- **Command:** command or data to apply.
 
-Ví dụ:
+Example:
 
 | Index | Term | Command |
 |---:|---:|---|
-| 1 | 1 | OpenAccount(42) |
-| 2 | 1 | SetRole(42, reader) |
-| 3 | 2 | CreateProject(9) |
-| 4 | 2 | AddMember(9, 42) |
+| 1 | 1 | `OpenAccount(42)` |
+| 2 | 1 | `SetRole(42, reader)` |
+| 3 | 2 | `CreateProject(9)` |
+| 4 | 2 | `AddMember(9, 42)` |
 
-Index xác định thứ tự trong log. Term cho biết mục được tạo trong giai đoạn lãnh đạo nào. Hai trường này giúp follower kiểm tra xem phần đầu log có khớp với leader hay không.
+Index defines position in the log. Term indicates during which leadership period the entry was created. These two fields let followers check whether their log prefix matches the leader's.
 
-Một mục có thể đã được lưu trên một hoặc vài nút nhưng chưa được commit. **Commit** là trạng thái mà giao thức xem mục đã được chấp nhận an toàn và có thể áp dụng vào state machine. Sau khi commit, các nút áp dụng mục theo thứ tự index.
+An entry may already be saved on one or a few nodes before being committed. **Committed** means the protocol considers the entry safely accepted and ready to apply to the state machine. Once committed, nodes apply entries in index order.
 
-Không nên nhầm ba trạng thái:
+Do not confuse three distinct states:
 
-1. **Received/appended:** nút đã nhận và ghi mục vào log cục bộ.
-2. **Committed:** giao thức đã xác định mục được chấp nhận.
-3. **Applied:** nút đã thực thi lệnh lên state machine cục bộ.
+1. **Received/appended:** the node received and wrote the entry to its local log.
+2. **Committed:** the protocol determined the entry is accepted.
+3. **Applied:** the node executed the command on its local state machine.
 
-Một mục có thể đã được append nhưng chưa commit; mục đã commit có thể chưa được một nút áp dụng ngay vì nút đó đang bận hoặc vừa khởi động lại.
+An entry can be appended without being committed; a committed entry may not yet be applied on a given node if that node is busy or just restarted.
 
-## 3. Mô hình lỗi và giả định của Raft
+## 3. Raft's Fault Model and Assumptions
 
-Raft được thiết kế để xử lý lỗi kiểu crash hoặc crash-recovery trong một nhóm nút không cố ý gửi thông tin sai. Các nút có thể:
+Raft is designed to handle crash or crash-recovery faults in a group of nodes that do not intentionally send false information. Nodes can:
 
-- Dừng đột ngột hoặc khởi động lại.
-- Bị chậm do tải, lập lịch hoặc I/O.
-- Mất hoặc nhận trễ thông điệp.
-- Bị tách thành các nhóm không thể liên lạc qua mạng.
-- Khôi phục sau khi lỗi và tiếp tục tham gia cluster.
+- Stop abruptly or restart.
+- Run slowly due to load, scheduling, or I/O.
+- Lose or receive messages late.
+- Split into groups unable to communicate over the network.
+- Recover after failures and rejoin the cluster.
 
-Raft không phải thuật toán chịu lỗi Byzantine. Nó không bảo vệ trước một nút cố ý nói dối, giả mạo thông điệp hoặc gửi log tùy ý để phá hoại đồng thuận. Mô hình Byzantine cần cơ chế và giả định khác.
+Raft is not a Byzantine-fault-tolerant algorithm. It does not protect against a node intentionally lying, forging messages, or sending arbitrary logs to subvert consensus. The Byzantine model requires different mechanisms and assumptions.
 
-### 3.1. Vì sao cần đa số?
+### 3.1. Why Is a Majority Needed?
 
-Với một cluster có \(N\) nút, Raft dùng quorum là đa số:
+With a cluster of \(N\) nodes, Raft uses a majority quorum:
 
 \[
 Q = \left\lfloor \frac{N}{2} \right\rfloor + 1
 \]
 
-Ví dụ:
+Examples:
 
-| Số nút | Đa số cần có | Số lỗi crash có thể chịu được trong điều kiện thông thường |
+| Nodes | Majority Required | Crash Failures Tolerated Under Normal Conditions |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 | 7 | 4 | 3 |
 
-Cluster 5 nút cần ít nhất 3 nút để bầu leader và commit mục log. Nếu 2 nút dừng hoạt động, 3 nút còn lại vẫn có thể tiến hành. Nếu chỉ còn 2 nút, chúng không có đa số nên không thể commit mục mới.
+A 5-node cluster needs at least 3 nodes to elect a leader and commit log entries. If 2 nodes stop operating, the remaining 3 nodes can still proceed. If only 2 nodes remain, they lack a majority and cannot commit new entries.
 
-### 3.2. Quorum giao nhau
+### 3.2. Intersecting Quorums
 
-Hai nhóm đa số trong cùng một tập thành viên cố định luôn có ít nhất một nút chung. Ví dụ với 5 nút:
+Any two majority groups within the same fixed membership always share at least one node. For instance, with 5 nodes:
 
-- Quorum A: nút 1, 2, 3.
-- Quorum B: nút 3, 4, 5.
+- Quorum A: nodes 1, 2, 3.
+- Quorum B: nodes 3, 4, 5.
 
-Hai quorum giao nhau tại nút 3.
+The two quorums intersect at node 3.
 
-Sự giao nhau giúp thông tin đã được chấp nhận bởi một đa số không thể bị một đa số khác bỏ qua tùy tiện. Kết hợp với quy tắc bỏ phiếu và tính đầy đủ của log, quorum giúp bảo vệ các mục đã commit khi leader thay đổi.
+Intersection prevents information accepted by one majority from being arbitrarily ignored by another majority. Combined with voting rules and log completeness checks, quorums protect committed entries across leader transitions.
 
-Đây là lý do cluster 5 nút không thể chia thành hai nhóm 3 nút độc lập trong cùng cấu hình thành viên: mỗi nhóm 3 sẽ cần dùng chung ít nhất một nút, và một nút không thể đồng thời hoạt động độc lập trong hai phía của một partition.
+This is why a 5-node cluster cannot split into two independent 3-node groups under the same membership configuration: any two groups of 3 must share at least one node, and a node cannot operate independently on both sides of a partition simultaneously.
 
-### 3.3. Đa số không có nghĩa là mọi lỗi đều được giải quyết
+### 3.3. A Majority Does Not Solve Every Failure
 
-Quorum chịu được một số lỗi crash và partition theo giả định của giao thức. Nó không tự bảo vệ trước:
+Quorums tolerate a bounded number of crashes and partitions within protocol assumptions. They do not automatically protect against:
 
-- Mất toàn bộ site hoặc nhiều miền lỗi cùng lúc vượt ngưỡng.
-- Dữ liệu bị hỏng đồng loạt do lỗi phần mềm.
-- Quản trị viên xóa dữ liệu trên tất cả bản sao.
-- Nút Byzantine hoặc thông tin xác thực bị xâm phạm.
-- Mọi nút cùng mất dữ liệu bền vững do lỗi storage hoặc cấu hình.
+- Losing an entire site or simultaneous multi-domain failures exceeding the threshold.
+- Widespread data corruption from software bugs.
+- Administrators deleting data across all replicas.
+- Byzantine nodes or compromised credentials.
+- All nodes losing durable data simultaneously due to storage or configuration flaws.
 
-Vì vậy, consensus không thay thế backup, replication địa lý, kiểm tra tính toàn vẹn hoặc bảo vệ quyền quản trị.
+Thus, consensus does not replace backups, geographic replication, integrity checks, or administrative access controls.
 
-## 4. Ba vai trò của nút trong Raft
+## 4. Three Node Roles in Raft
 
-Mỗi nút Raft thường ở một trong ba trạng thái:
+Each Raft node is normally in one of three states:
 
 ~~~text
               Election timeout
@@ -173,7 +173,7 @@ Mỗi nút Raft thường ở một trong ba trạng thái:
       |                                v
   FOLLOWER ----------------------> CANDIDATE
       ^                                |
-      |                                | Nhận phiếu đa số
+      |                                | Receives majority votes
       |                                v
       +----------------------------- LEADER
                  Higher term             |
@@ -187,82 +187,82 @@ Mỗi nút Raft thường ở một trong ba trạng thái:
 
 ### 4.1. Follower
 
-Follower nhận heartbeat và các mục log từ leader. Nó có thể trả lời yêu cầu bỏ phiếu và AppendEntries. Trong thiết kế cơ bản, client thường gửi yêu cầu ghi đến leader; follower có thể chuyển tiếp hoặc trả lời thông tin leader tùy cách triển khai.
+A follower receives heartbeats and log entries from the leader. It responds to vote requests and `AppendEntries`. In basic designs, clients send write requests to the leader; followers may forward requests or redirect with leader information depending on implementation.
 
-Follower không tự quyết định commit một lệnh mới bằng cách chỉ nhận lệnh từ client. Nó tuân theo leader đã được bầu hợp lệ.
+A follower does not decide to commit a new command simply upon receiving it from a client. It follows the validly elected leader.
 
 ### 4.2. Candidate
 
-Khi follower không nhận heartbeat trong khoảng thời gian quy định, nó có thể bắt đầu một cuộc bầu cử:
+When a follower receives no heartbeat within the configured timeout, it can start an election:
 
-- Tăng term.
-- Chuyển sang candidate.
-- Bỏ phiếu cho chính mình.
-- Gửi RequestVote đến các nút khác.
-- Chờ phiếu bầu.
+- Increment term.
+- Transition to candidate.
+- Vote for itself.
+- Send `RequestVote` to other nodes.
+- Wait for votes.
 
-Nếu nhận được đa số phiếu trong term đó, candidate trở thành leader. Nếu nhận heartbeat hợp lệ từ leader có term đủ mới, candidate chuyển lại follower. Nếu không có ai thắng, một election timeout khác có thể kích hoạt cuộc bầu cử mới.
+If it receives a majority of votes in that term, the candidate becomes leader. If it receives a valid heartbeat from a leader with a current or higher term, the candidate reverts to follower. If no one wins, another election timeout triggers a new election.
 
 ### 4.3. Leader
 
-Leader điều phối việc nhận lệnh ghi, thêm mục vào log của mình và sao chép chúng sang follower. Nó theo dõi mức độ đồng bộ log của các follower và xác định khi nào mục đạt điều kiện commit.
+The leader coordinates receiving write commands, appending entries to its log, and replicating them to followers. It tracks follower log synchronization progress and determines when entries qualify for commit.
 
-Leader gửi heartbeat định kỳ để follower biết rằng cluster đang có leader. Nếu leader dừng hoặc bị cô lập khỏi đa số, phần còn lại của cluster có thể bầu leader mới.
+The leader sends periodic heartbeats so followers know the cluster has an active leader. If the leader stops or is isolated from the majority, the rest of the cluster can elect a new leader.
 
-## 5. Term và bầu leader
+## 5. Terms and Leader Election
 
-**Term** là số thế hệ bầu cử tăng dần. Có thể xem term như một mốc phân biệt các giai đoạn lãnh đạo.
+A **term** is a monotonically increasing election generation number. Terms can be thought of as markers distinguishing leadership epochs.
 
-Mỗi nút lưu term lớn nhất mà nó đã biết. Khi nhận thông điệp có term cao hơn, nút phải cập nhật term và chuyển về follower. Nhờ vậy, một leader cũ không thể tiếp tục hành động như leader hợp lệ sau khi biết có term mới hơn.
+Each node stores the highest term it has seen. Upon receiving a message with a higher term, the node updates its term and transitions to follower. Consequently, an old leader cannot keep acting as valid leader after learning of a newer term.
 
-### 5.1. Election timeout ngẫu nhiên
+### 5.1. Randomized Election Timeouts
 
-Nếu mọi follower cùng bắt đầu bầu cử đúng một thời điểm, các phiếu có thể bị chia đều. Raft dùng election timeout được chọn ngẫu nhiên trong một khoảng để giảm khả năng các nút cùng tranh cử.
+If all followers started elections at the exact same instant, votes could split evenly. Raft randomizes election timeouts within a range to reduce the chance of simultaneous candidacies.
 
-Ví dụ, follower không nhận heartbeat trong thời gian timeout của nó thì bắt đầu election. Một nút khác có thể có timeout dài hơn và nhận được RequestVote trước khi tự tranh cử.
+For example, a follower missing heartbeats past its timeout starts an election. Another node may have a longer timeout and receive `RequestVote` before running itself.
 
-Timeout cần được chọn phù hợp với độ trễ mạng và tải hệ thống. Nếu timeout quá ngắn, cluster có thể tổ chức bầu cử không cần thiết. Nếu quá dài, thời gian phát hiện leader lỗi và khôi phục lãnh đạo sẽ lâu hơn.
+Timeouts must match network latency and system load. Too short a timeout causes unnecessary elections; too long a timeout slows leader failure detection and recovery.
 
-### 5.2. RequestVote và điều kiện bỏ phiếu
+### 5.2. RequestVote and Voting Conditions
 
-Candidate gửi yêu cầu bỏ phiếu chứa term và thông tin log cuối cùng, thường gồm lastLogIndex và lastLogTerm.
+A candidate sends vote requests containing its term and last log details, typically `lastLogIndex` and `lastLogTerm`.
 
-Một follower chỉ bỏ phiếu cho candidate nếu:
+A follower votes for a candidate only if:
 
-- Term của yêu cầu không cũ hơn term mà follower biết.
-- Follower chưa bỏ phiếu cho candidate khác trong term đó.
-- Log của candidate đủ mới theo quy tắc so sánh log của Raft.
+- The request's term is not older than the term the follower knows.
+- The follower has not already voted for another candidate in that term.
+- The candidate's log is at least as up to date according to Raft's log comparison rule.
 
-Quy tắc log đủ mới rất quan trọng. Một candidate không có các mục đã commit không được phép thắng chỉ nhờ nhận đủ phiếu một cách ngẫu nhiên. Follower so sánh term của mục cuối trước; nếu bằng nhau thì so sánh index.
+The log-freshness rule is crucial. A candidate lacking committed entries must not win an election merely by getting lucky votes. Followers compare the term of the last log entry first; if equal, they compare index.
 
-### 5.3. Không phải cứ có leader là cluster luôn ghi được
+### 5.3. Having a Leader Does Not Mean the Cluster Can Always Write
 
-Leader cần quorum để commit mục mới. Nếu leader chỉ liên lạc được với một thiểu số, nó không thể hoàn tất commit theo quy tắc đa số. Phần còn lại của cluster có đa số có thể bầu leader mới.
+The leader needs a quorum to commit new entries. If the leader can only reach a minority, it cannot complete commits under majority rules. The rest of the cluster holding a majority can elect a new leader.
 
-Một leader bị cô lập có thể chưa biết ngay rằng nó đã mất quyền điều phối. Tuy nhiên, nó không thể tạo một mục commit hợp lệ nếu không nhận được xác nhận từ đa số. Khi nhận thông điệp có term mới, nó phải hạ vai trò.
+An isolated leader may not realize immediately that it lost coordination authority. However, it cannot validly commit entries without majority confirmations. Upon seeing messages with a newer term, it must step down.
 
-## 6. Sao chép log bằng AppendEntries
+## 6. Replicating Logs via AppendEntries
 
-Sau khi được bầu, leader nhận lệnh ghi và thêm mục mới vào log cục bộ. Sau đó nó gửi AppendEntries đến follower.
+Once elected, the leader accepts write commands and appends new entries to its local log. It then sends `AppendEntries` to followers.
 
-Một yêu cầu AppendEntries về mặt khái niệm chứa:
+Conceptually, an `AppendEntries` request carries:
 
-- Term của leader.
-- Thông tin mục log ngay trước phần được gửi (prevLogIndex, prevLogTerm).
-- Các mục log cần sao chép.
-- leaderCommit, tức commit index mà leader đã biết.
+- The leader's term.
+- Details of the entry immediately preceding the new entries (`prevLogIndex`, `prevLogTerm`).
+- The log entries to replicate.
+- `leaderCommit`, the commit index known by the leader.
 
-Follower kiểm tra term và tính nhất quán của tiền tố log. Nếu mục ngay trước phần mới không khớp, follower từ chối yêu cầu để leader điều chỉnh vị trí đồng bộ. Khi tiền tố khớp, follower có thể xóa phần log xung đột chưa được bảo vệ bởi quy tắc commit rồi ghi các mục mới.
+Followers check the term and log-prefix consistency. If the entry immediately before the new entries does not match, the follower rejects the request so the leader adjusts its sync position. Once the prefix matches, the follower may overwrite conflicting uncommitted entries and write the new entries.
 
 ### 6.1. Log Matching Property
 
-Raft duy trì một tính chất quan trọng gọi là **Log Matching Property**:
+Raft maintains an important invariant called the **Log Matching Property**:
 
-Nếu hai log có một mục tại cùng index và cùng term, thì các mục trước đó của hai log cũng phải giống nhau.
+If two logs contain an entry with the same index and term, then the logs are identical in all preceding entries.
 
-Tính chất này được hỗ trợ bởi việc follower chỉ chấp nhận phần log mới khi mục đứng trước khớp cả index và term.
+This property is upheld because followers accept new entries only when the preceding entry matches in both index and term.
 
-Ví dụ, leader gửi:
+For example, the leader sends:
 
 ~~~text
 prevLogIndex = 4
@@ -270,25 +270,25 @@ prevLogTerm  = 2
 entries      = [ (5, term 3, "AddMember") ]
 ~~~
 
-Follower chỉ nhận phần mới nếu mục số 4 của nó có term 2. Nếu không khớp, follower báo thất bại để leader lùi về một điểm khớp hơn và thử lại.
+A follower accepts the new entry only if its entry at index 4 has term 2. If not, the follower replies with failure so the leader backs up to an earlier matching point and retries.
 
-### 6.2. Follower có thể đang thiếu hoặc có log thừa
+### 6.2. Followers May Lag Behind or Hold Extra Uncommitted Entries
 
-Một follower vừa khởi động lại có thể thiếu các mục mới. Một follower từng thuộc leader cũ có thể chứa một số mục chưa commit mà leader hiện tại không còn dùng.
+A newly restarted follower may miss recent entries. A follower previously attached to an old leader may hold uncommitted entries that the current leader no longer keeps.
 
-Leader điều chỉnh vị trí gửi để follower khớp tiền tố log. Mục chưa commit có thể bị thay thế bởi log của leader hợp lệ. Mục đã commit phải được giữ lại theo các bảo đảm an toàn của Raft.
+The leader adjusts its send index until the follower matches the log prefix. Uncommitted entries may be replaced by the valid leader's log. Committed entries must be preserved under Raft's safety guarantees.
 
-Không phải mọi mục từng được ghi trên một follower đều chắc chắn là quyết định cuối cùng. Điều quan trọng là trạng thái commit và các quy tắc giữ log đã commit.
+Not every entry ever written to a follower is guaranteed to be a final decision. What matters is commit status and the rules protecting committed logs.
 
-## 7. Khi nào một mục log được commit?
+## 7. When Is a Log Entry Committed?
 
-Một mục log được xem là committed khi leader xác định rằng mục đó đã được sao chép đến một đa số nút theo quy tắc commit của Raft.
+A log entry is considered committed once the leader determines it has been replicated to a majority of nodes under Raft's commit rules.
 
-Trong một cluster 5 nút, nếu leader và ít nhất hai follower khác đã ghi mục đó, mục có thể đạt quorum 3/5. Leader theo dõi chỉ số log đã được sao chép trên từng follower và cập nhật commit index khi điều kiện được thỏa mãn.
+In a 5-node cluster, if the leader and at least two other followers have stored an entry, it reaches a 3/5 quorum. The leader tracks the replicated log index on each follower and advances its commit index when conditions are satisfied.
 
-Có một chi tiết quan trọng trong Raft: leader chỉ trực tiếp nâng commit index dựa trên một mục có term bằng term hiện tại khi mục đó đã được sao chép trên đa số. Các mục của term trước sẽ được commit gián tiếp khi một mục thuộc term hiện tại đứng sau chúng được commit. Quy tắc này giúp bảo đảm an toàn khi leader thay đổi.
+Raft has a key subtlety: a leader directly advances the commit index only for an entry from its current term once replicated on a majority. Entries from previous terms are committed indirectly when a subsequent current-term entry commits. This rule preserves safety across leader transitions.
 
-### 7.1. Ví dụ commit trên cluster 5 nút
+### 7.1. Commit Example on a 5-Node Cluster
 
 ~~~text
 Cluster: A, B, C, D, E
@@ -301,22 +301,22 @@ C: [1, 2, 3, 4]
 D: [1, 2]
 E: [1, 2]
 
-Mục 4 đã có trên A, B, C => 3/5 => đạt đa số
+Entry 4 is present on A, B, C => 3/5 => majority reached
 ~~~
 
-Nếu mục 4 đáp ứng quy tắc term commit, leader có thể đánh dấu mục đó và các mục trước là committed, rồi thông báo commit index cho follower qua các lần AppendEntries tiếp theo.
+If entry 4 satisfies the term commit rule, the leader marks it and preceding entries committed, and notifies followers of the commit index via subsequent `AppendEntries`.
 
-### 7.2. Mục được commit khác với mục chỉ được ghi trên đa số trong mọi trường hợp
+### 7.2. Committed Entries Differ from Entries Simply Present on a Majority
 
-Không nên giản lược rằng “thấy cùng một mục trên ba máy là luôn commit” mà bỏ qua term và trạng thái log. Quy tắc Raft kết hợp số lượng bản sao với term của mục và lịch sử lãnh đạo. Điều kiện này bảo vệ cluster trước các trường hợp leader cũ và leader mới có log khác nhau.
+Do not oversimplify to "seeing the same entry on three machines always means committed" while ignoring terms and log state. Raft's rule combines replica count with entry term and leadership history. That condition protects the cluster in edge cases where old and new leaders had differing logs.
 
-Ứng dụng cũng không nên trả lời client rằng một lệnh đã được chấp nhận bền vững chỉ vì leader vừa ghi mục vào log cục bộ. Hợp đồng ghi thường chỉ xác nhận thành công sau khi mục đã commit và được áp dụng theo quy trình của hệ thống.
+Applications should also not tell clients a command is durably accepted merely because the leader appended it to its local log. Write contracts normally confirm success only after the entry is committed and applied per system workflow.
 
-## 8. Áp dụng log lên state machine
+## 8. Applying Logs to the State Machine
 
-Khi mục đã commit, mỗi nút áp dụng các mục theo thứ tự index lên state machine cục bộ.
+Once entries are committed, each node applies them in index order to its local state machine.
 
-Ví dụ:
+Example:
 
 ~~~text
 Committed log
@@ -334,242 +334,240 @@ Apply index 3: Withdraw(73, 50000)
 Current account balance: 50000
 ~~~
 
-Các nút có thể áp dụng ở tốc độ khác nhau. Một nút đang tải cao có thể chậm hơn nhưng vẫn phải áp dụng cùng thứ tự. Sau khi bắt kịp, trạng thái logic của nó sẽ hội tụ với các nút còn lại nếu state machine xác định và bắt đầu từ trạng thái tương thích.
+Nodes can apply at different speeds. A heavily loaded node may lag behind, yet must still apply in the exact same order. Once it catches up, its logical state converges with the rest if the state machine is deterministic and starts from a compatible state.
 
-### 8.1. Tính xác định của state machine
+### 8.1. State Machine Determinism
 
-Để cùng log tạo ra cùng trạng thái, việc áp dụng lệnh phải có tính xác định. Nếu lệnh phụ thuộc vào thời gian cục bộ, số ngẫu nhiên hoặc trạng thái bên ngoài mà các nút tự đọc khác nhau, chúng có thể tạo ra kết quả khác nhau.
+For identical logs to yield identical states, applying commands must be deterministic. If commands read local clocks, random numbers, or external state that differs across nodes, replicas can diverge.
 
-Một thiết kế thường ghi kết quả đã quyết định vào lệnh log, hoặc bảo đảm các giá trị phụ thuộc môi trường được lấy từ một nguồn thống nhất trước khi đưa vào log.
+A common design embeds resolved values directly into the log command, or ensures environment-dependent inputs come from a single source before appending to the log.
 
-Ví dụ, thay vì mỗi nút tự gọi đồng hồ để đặt created_at, leader có thể đưa timestamp đã chọn vào command. Mọi state machine áp dụng cùng timestamp đó.
+For instance, instead of each node calling its local clock for `created_at`, the leader puts the chosen timestamp into the command. Every state machine applies that exact timestamp.
 
-### 8.2. Tác dụng phụ bên ngoài state machine
+### 8.2. Side Effects Outside the State Machine
 
-Consensus bảo vệ thứ tự các lệnh trong log; nó không tự bảo đảm một email, khoản thanh toán hoặc lệnh gọi API bên ngoài chỉ xảy ra đúng một lần.
+Consensus protects the order of commands in the log; it does not automatically ensure an email, payment, or external API call happens only once.
 
-Nếu mỗi nút áp dụng lệnh SendEmail và gửi email trực tiếp, cùng một lệnh có thể tạo nhiều email. Cần tách trạng thái đã commit khỏi việc phát tác dụng phụ, ví dụ dùng transactional outbox, worker duy nhất có cơ chế deduplication hoặc một hệ thống ngoài hỗ trợ idempotency.
+If every node applying `SendEmail` sends an email directly, a single command can trigger multiple emails. Decouple committed state from emitting side effects—for example using a transactional outbox, a single deduplicating worker, or an external system supporting idempotency.
 
-Tương tự, khi client timeout sau khi lệnh đã commit, client có thể gửi lại. Ứng dụng cần request ID hoặc idempotency key để nhận diện yêu cầu trùng. Consensus không tự biến mọi API thành exactly-once.
+Similarly, when a client times out after a command commits, the client may resend. Applications need request IDs or idempotency keys to detect duplicate submissions. Consensus does not automatically turn every API into exactly-once.
 
-## 9. Safety và liveness
+## 9. Safety and Liveness
 
-Hai thuộc tính quan trọng khi đánh giá thuật toán đồng thuận là safety và liveness.
+Two key properties for evaluating consensus algorithms are safety and liveness.
 
-### 9.1. Safety: không chấp nhận các quyết định mâu thuẫn
+### 9.1. Safety: Never Accept Conflicting Decisions
 
-Safety nói rằng hệ thống không được tạo ra kết quả sai theo quy tắc đã định. Với replicated log, các nút không được commit hai lệnh khác nhau tại cùng một index. Một khi mục đã commit, leader sau này phải bảo toàn mục đó và các mục cần thiết trước nó.
+Safety states that the system never produces an erroneous outcome under its specification. For a replicated log, nodes must never commit two different commands at the same index. Once an entry commits, future leaders must preserve that entry and all required preceding entries.
 
-Raft dựa vào các quy tắc về term, bỏ phiếu, độ mới của log, replication và commit để duy trì các tính chất như:
+Raft relies on rules for terms, voting, log freshness, replication, and commits to uphold invariants such as:
 
-- Mỗi term có tối đa một leader hợp lệ.
-- Leader chỉ thêm mục vào cuối log của mình.
-- Các log khớp ở một index và term thì phần trước cũng khớp.
-- Leader mới phải có log đủ mới để bảo toàn các mục đã commit.
-- Các state machine không áp dụng hai lệnh khác nhau tại cùng một index đã commit.
+- At most one valid leader exists per term.
+- Leaders only append entries to the end of their log.
+- Logs matching at an index and term match in all earlier entries.
+- New leaders must have logs fresh enough to retain committed entries.
+- State machines never apply two different commands at the same committed index.
 
-### 9.2. Liveness: cuối cùng có thể tiếp tục tiến triển
+### 9.2. Liveness: Eventually Continue Making Progress
 
-Liveness nói rằng hệ thống có thể hoàn tất công việc trong những điều kiện phù hợp. Raft cần một đa số có thể liên lạc, thông điệp cuối cùng được truyền, thời gian xử lý đủ ổn định và các timeout cho phép bầu được leader.
+Liveness states that the system can complete work under appropriate conditions. Raft requires a reachable majority, eventual message delivery, sufficiently stable processing times, and timeouts permitting leader election.
 
-Nếu mạng bị partition khiến không bên nào có đa số, cluster có thể giữ an toàn nhưng không commit được lệnh mới. Đây là lựa chọn có chủ đích: không tạo ra hai lịch sử đã commit mâu thuẫn chỉ để mọi phía tiếp tục ghi.
+If a network partition leaves no side with a majority, the cluster preserves safety by not committing new commands. This is an intentional choice: never create two conflicting committed histories just to keep every side accepting writes.
 
-### 9.3. Ví dụ partition 3–2
+### 9.3. Example: A 3–2 Partition
 
-Cluster có 5 nút bị chia thành hai nhóm:
+A 5-node cluster splits into two groups:
 
 ~~~text
 Partition A:  A --- B --- C       Partition B: D --- E
-              3 nút               2 nút
+              3 nodes             2 nodes
 
-Quorum cần: 3
-A có thể bầu leader và commit nếu các nút A, B, C liên lạc được.
-Bên D, E không có quorum nên không thể commit lệnh mới.
+Quorum needed: 3
+A can elect a leader and commit if nodes A, B, C can communicate.
+Side D, E lacks quorum and cannot commit new commands.
 ~~~
 
-Nếu leader cũ nằm ở nhóm 2 nút, nó mất khả năng commit. Nhóm 3 nút có thể bầu leader mới. Khi kết nối phục hồi, các nút ở nhóm thiểu số đồng bộ lại theo leader có term mới.
+If the old leader sits in the 2-node group, it loses the ability to commit. The 3-node group can elect a new leader. When connectivity heals, nodes in the minority group resynchronize under the leader with the newer term.
 
-Cluster không bảo đảm mọi client ở mọi partition đều có thể ghi. Client kết nối vào phía thiểu số có thể nhận lỗi, timeout hoặc được chuyển hướng tùy triển khai.
+Clusters do not guarantee every client in every partition can write. Clients connected to the minority side may receive errors, timeouts, or redirects depending on implementation.
 
-### 9.4. Safety không đồng nghĩa với không mất dữ liệu trong mọi thảm họa
+### 9.4. Safety Does Not Mean Zero Data Loss in All Disasters
 
-Raft bảo vệ các mục đã commit theo mô hình lỗi và giả định lưu trữ bền vững của giao thức. Nếu nhiều nút cùng mất ổ đĩa, có lỗi firmware làm hỏng dữ liệu trên nhiều bản sao hoặc toàn bộ site bị phá hủy, quorum không thể tự khôi phục dữ liệu đã mất.
+Raft protects committed entries within its fault model and durable storage assumptions. If multiple nodes lose disks simultaneously, firmware bugs corrupt data across replicas, or an entire site is destroyed, quorums cannot reconstruct lost data on their own.
 
-Cần backup, lưu trữ ở miền lỗi khác, kiểm tra tính toàn vẹn và kế hoạch disaster recovery. Replicated log tăng khả năng chịu một số lỗi; backup cung cấp khả năng quay về một điểm dữ liệu trước sự cố diện rộng hoặc lỗi logic.
+Backups, cross-domain placement, integrity checks, and disaster recovery plans remain necessary. Replicated logs increase tolerance to certain faults; backups provide recovery to a point before widespread disasters or logic errors.
 
-## 10. Snapshot và rút gọn log
+## 10. Snapshots and Log Compaction
 
-Log có thể tăng liên tục. Nếu giữ mọi mục từ khi cluster được tạo, dung lượng lưu trữ và thời gian khởi động lại sẽ tăng. Raft hỗ trợ **snapshot** để lưu trạng thái state machine tại một index đã áp dụng, rồi rút gọn các mục log cũ hơn.
+Logs can grow indefinitely. Keeping every entry since cluster creation inflates storage usage and restart recovery times. Raft supports **snapshots** to persist state machine state at an applied index and then compact older log entries.
 
-Một snapshot cần mang thông tin đủ để follower hiểu trạng thái được chụp tương ứng với index và term nào. Khi follower quá chậm và leader không còn giữ các mục cũ cần thiết, leader có thể gửi snapshot để follower bắt kịp.
+A snapshot must carry enough metadata for a follower to know which index and term the captured state corresponds to. When a follower falls far behind and the leader no longer retains the required old entries, the leader can ship a snapshot so the follower catches up.
 
-Quy trình khái quát:
+General flow:
 
-1. Một nút đã áp dụng log đến index K.
-2. Nó tạo snapshot của state machine tại index K.
-3. Snapshot ghi nhận index và term tương ứng.
-4. Các mục log trước hoặc bằng K có thể được compact theo quy tắc lưu trữ.
-5. Follower bị tụt xa có thể nhận snapshot rồi tiếp tục nhận các mục log mới hơn.
+1. A node has applied logs up to index K.
+2. It takes a snapshot of the state machine at index K.
+3. The snapshot records the corresponding index and term.
+4. Log entries at or before K can be compacted per retention policy.
+5. A far-behind follower can receive the snapshot and resume receiving newer log entries.
 
-Snapshot không thay thế backup dài hạn. Snapshot Raft chủ yếu phục vụ compact log và đồng bộ trạng thái trong cluster. Một lỗi logic đã được commit có thể đã xuất hiện trong snapshot; vì vậy vẫn cần backup độc lập và chính sách lưu giữ phiên bản.
+Snapshots do not replace long-term backups. Raft snapshots primarily serve log compaction and in-cluster state synchronization. A committed logic error may already be baked into the snapshot; independent backups and version retention remain essential.
 
-## 11. Thay đổi thành viên cluster
+## 11. Changing Cluster Membership
 
-Cluster Raft cần biết chính xác tập nút nào có quyền bỏ phiếu để tính quorum. Nếu thay đổi thành viên một cách tùy tiện, có thể tạo ra hai nhóm đa số không giao nhau và phá vỡ an toàn.
+A Raft cluster must know the exact set of voting nodes to compute quorums. Changing membership arbitrarily can create two non-intersecting majorities and break safety.
 
-Một phương pháp trong Raft là **joint consensus**: chuyển qua một cấu hình trung gian có cả thành viên cũ và mới. Trong giai đoạn chuyển tiếp, quyết định cần đáp ứng điều kiện quorum của cả hai cấu hình theo quy tắc joint consensus. Sau khi cấu hình mới được commit, cluster chuyển sang dùng cấu hình mới.
+One approach in Raft is **joint consensus**: transitioning through an intermediate configuration containing both old and new members. During transition, decisions must satisfy quorum conditions of both configurations per joint consensus rules. Once the new configuration commits, the cluster switches to the new configuration.
 
-Ở mức khái niệm, việc này giúp bảo đảm các quorum trong quá trình thay đổi vẫn giao nhau. Đây là lý do thêm hoặc xóa node trong cluster consensus phải dùng quy trình có kiểm soát, không chỉ sửa danh sách máy trên từng nút.
+Conceptually, this ensures quorums continue intersecting throughout the transition. That is why adding or removing nodes in a consensus cluster must follow a controlled reconfiguration process rather than editing node lists on each machine independently.
 
-Thay đổi thành viên cũng cần tính đến:
+Membership changes must also account for:
 
-- Nút mới đã bắt kịp log trước khi có quyền bỏ phiếu hay chưa.
-- Nút cũ còn tham gia quorum trong giai đoạn nào.
-- Cluster còn đủ đa số nếu một nút gặp lỗi trong lúc chuyển đổi hay không.
-- Định danh nút, khóa, chứng thư và địa chỉ mạng có nhất quán không.
+- Whether new nodes have caught up on logs before receiving voting rights.
+- Which phase old nodes still participate in quorum during.
+- Whether the cluster keeps enough majority if a node fails during the transition.
+- Consistency of node IDs, keys, certificates, and network addresses.
 
-## 12. Raft và Paxos ở mức khái niệm
+## 12. Raft and Paxos Conceptually
 
-Raft và Paxos đều giải quyết bài toán đồng thuận trong môi trường có lỗi crash và truyền thông không hoàn hảo, nhưng cách trình bày và tổ chức quy trình khác nhau.
+Raft and Paxos both solve consensus under crash faults and imperfect communication, yet differ in presentation and workflow structure.
 
-| Khía cạnh | Raft | Paxos |
+| Aspect | Raft | Paxos |
 |---|---|---|
-| Mục tiêu | Thống nhất thứ tự các mục log trong replicated state machine | Thống nhất một giá trị; Multi-Paxos mở rộng thành chuỗi quyết định |
-| Cách tổ chức phổ biến | Leader điều phối replication log | Proposer, acceptor và learner; Multi-Paxos thường tối ưu bằng leader ổn định |
-| Vai trò term/epoch | Term gắn với các giai đoạn bầu leader và mục log | Ballot number phân biệt các đề xuất và thứ tự ưu tiên |
-| Tính dễ tiếp cận | Thiết kế được trình bày thành các thành phần leader election, log replication, safety | Các pha prepare/promise và accept/accepted có thể khó theo dõi hơn |
-| Quản lý log | Log matching và commit index là trọng tâm | Multi-Paxos kết hợp các quyết định Paxos theo vị trí log |
-| Bảo đảm nền tảng | Safety khi có lỗi crash theo giả định | Safety khi có lỗi crash theo giả định |
+| Goal | Agree on log entry order in a replicated state machine | Agree on a single value; Multi-Paxos extends to a sequence of decisions |
+| Common organization | Leader coordinates log replication | Proposer, acceptor, and learner; Multi-Paxos typically optimizes with a stable leader |
+| Role of term/epoch | Terms tie to election epochs and log entries | Ballot numbers distinguish proposals and priority |
+| Accessibility | Design structured into leader election, log replication, and safety | Prepare/promise and accept/accepted phases can be harder to trace |
+| Log management | Log matching and commit index are central | Multi-Paxos coordinates Paxos decisions across log slots |
+| Core guarantee | Safety under crash faults per assumptions | Safety under crash faults per assumptions |
 
-### 12.1. Paxos một giá trị
+### 12.1. Single-Value Paxos
 
-Trong Paxos cơ bản, các vai trò thường được mô tả:
+In basic Paxos, roles are typically described as:
 
-- **Proposer:** đề xuất một giá trị.
-- **Acceptor:** tham gia chấp nhận đề xuất.
-- **Learner:** tìm hiểu giá trị đã được chấp nhận theo quy tắc.
+- **Proposer:** proposes a value.
+- **Acceptor:** participates in accepting proposals.
+- **Learner:** learns which value was accepted per rules.
 
-Proposer dùng số thứ tự đề xuất để xin quyền tiếp tục. Acceptor trả lời lời hứa không chấp nhận đề xuất cũ hơn, rồi có thể chấp nhận giá trị theo các quy tắc của giao thức. Khi đủ một quorum acceptor chấp nhận cùng đề xuất, giá trị được xem là đã chọn.
+A proposer uses a proposal number to ask for permission to proceed. Acceptors reply with promises not to accept older proposals, and may later accept a value under protocol rules. Once a quorum of acceptors accepts the same proposal, the value is chosen.
 
-Paxos bảo đảm an toàn nhờ quy tắc quorum giao nhau và cách proposer kế thừa giá trị đã được chấp nhận trước đó. Đây là mô tả khái niệm; các biến thể và tối ưu triển khai có chi tiết khác nhau.
+Paxos ensures safety via intersecting quorums and the rule requiring proposers to carry forward previously accepted values. This is a conceptual summary; variants and implementation optimizations differ in details.
 
-### 12.2. Multi-Paxos và nhật ký
+### 12.2. Multi-Paxos and Logs
 
-Để xây dựng một replicated log, hệ thống cần thống nhất nhiều giá trị theo thứ tự index. Chạy một phiên Paxos riêng cho mỗi index là một cách nhìn cơ bản, nhưng Multi-Paxos thường duy trì một leader/proposer ổn định để giảm chi phí lặp lại pha chuẩn bị.
+To build a replicated log, a system must agree on multiple values ordered by index. Running an independent Paxos instance per index is the conceptual baseline, whereas Multi-Paxos typically maintains a stable leader/proposer to avoid repeating the prepare phase.
 
-Raft được thiết kế để đưa việc bầu leader và sao chép log vào một cấu trúc thống nhất, dễ mô tả và triển khai hơn cho mục tiêu replicated log. Cả hai đều cần quorum và vẫn phải xử lý mất leader, partition, lưu trữ bền vững và phục hồi follower.
+Raft was designed to integrate leader election and log replication into one unified structure that is easier to describe and implement for replicated logs. Both require quorums and must still handle leader loss, partitions, durable storage, and follower recovery.
 
-## 13. Đọc và ghi trong một replicated state machine
+## 13. Reads and Writes in a Replicated State Machine
 
-Ghi lệnh thường đi qua leader và replicated log. Đọc dữ liệu có thể phức tạp hơn nếu yêu cầu **linearizability** — mỗi thao tác đọc/ghi phải có thể xem như xảy ra tại một thời điểm duy nhất giữa lúc gọi và lúc trả lời, phù hợp với một thứ tự thời gian thực hợp lệ.
+Write commands typically go through the leader and replicated log. Reads can be subtler when **linearizability** is required—meaning every read/write operation can be viewed as taking effect at a single point between invocation and response, consistent with valid real-time ordering.
 
-Nếu một follower đọc state machine cục bộ ngay khi nó đang tụt hậu, nó có thể trả dữ liệu cũ. Nếu leader đọc ngay từ state machine của mình mà không kiểm tra vai trò và trạng thái quorum, một leader đã bị cô lập có thể trả lời từ lịch sử cũ.
+If a follower reads its local state machine immediately while lagging behind, it can return stale data. If a leader reads directly from its state machine without checking its role and quorum status, an isolated leader could answer from stale history.
 
-Một triển khai cần cơ chế đọc an toàn, chẳng hạn:
+Implementations need safe read mechanisms, such as:
 
-- Đưa thao tác đọc vào log như một lệnh cần commit.
-- Dùng ReadIndex hoặc một quy trình xác nhận quorum phù hợp.
-- Dùng lease read chỉ khi các giả định về thời gian và đồng hồ của triển khai được bảo đảm.
+- Placing read operations in the log as committed entries.
+- Using `ReadIndex` or an equivalent quorum confirmation check.
+- Using lease reads only when the implementation's timing and clock assumptions hold.
 
-Vì vậy, “dùng Raft” không tự động có nghĩa mọi lần đọc từ mọi replica đều tuyến tính. Cần xem hợp đồng đọc cụ thể của hệ thống.
+Thus, "using Raft" does not automatically mean every read from every replica is linearizable. Inspect the system's specific read contract.
 
-## 14. Quan sát và vận hành cluster
+## 14. Observing and Operating a Cluster
 
-Consensus là một giao thức phân tán nên khó vận hành nếu chỉ theo dõi trạng thái tiến trình. Cần quan sát cả trạng thái cluster và độ trễ đồng bộ.
+Because consensus is a distributed protocol, monitoring only process status is insufficient. Observe cluster health and synchronization lag as well.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Leader hiện tại và term hiện tại.
-- Số lần bầu leader trong một khoảng thời gian.
-- Thời gian bầu leader và thời gian không có leader.
-- Commit index và last applied của từng nút.
-- Độ trễ replication hoặc khoảng cách log giữa follower và leader.
-- Tỷ lệ AppendEntries thất bại và số lần follower phải đồng bộ lại.
-- Độ trễ ghi từ khi client gửi đến khi mục được commit.
-- Trạng thái ổ đĩa, độ trễ fsync và lỗi lưu trữ.
-- Số nút có thể liên lạc và trạng thái quorum.
-- Tình trạng snapshot, compact log và thời gian follower bắt kịp.
+- Current leader and current term.
+- Number of leader elections over a period.
+- Election duration and leaderless time.
+- Commit index and last applied index per node.
+- Replication lag or log gap between followers and leader.
+- `AppendEntries` failure rate and frequency of follower resyncs.
+- Write latency from client submission to commit.
+- Disk status, fsync latency, and storage errors.
+- Reachable node count and quorum status.
+- Snapshot, log compaction, and follower catch-up status.
 
-Một follower có lastApplied thấp hơn commitIndex có thể đang chậm áp dụng, trong khi follower có log chưa khớp có thể cần đồng bộ lại. Cần phân biệt độ trễ mạng, độ trễ ghi bền vững và độ trễ state machine.
+A follower with `lastApplied` below `commitIndex` may be lagging on state machine execution, while a follower with diverging logs may need resynchronization. Distinguish network latency, durable write latency, and state machine latency.
 
-### 14.1. Các dấu hiệu bất thường
+### 14.1. Warning Signs
 
-- Leader thay đổi liên tục có thể cho thấy timeout quá nhạy, mạng không ổn định hoặc tải CPU/I/O cao.
-- Commit latency tăng có thể do follower chậm, quorum khó đạt hoặc storage flush chậm.
-- Một follower tụt log lâu có thể làm cluster dễ mất quorum hơn khi có thêm lỗi.
-- Snapshot kéo dài hoặc thất bại có thể khiến log không được compact và follower khó bắt kịp.
-- Nhiều lần từ chối AppendEntries có thể phản ánh log divergence hoặc lỗi đồng bộ.
+- Frequent leader changes may signal overly sensitive timeouts, unstable networks, or high CPU/I/O load.
+- Rising commit latency may reflect slow followers, difficulty reaching quorum, or slow storage flushes.
+- A follower lagging for a long time makes the cluster more vulnerable to losing quorum on another failure.
+- Prolonged or failed snapshots prevent log compaction and hinder follower catch-up.
+- Repeated `AppendEntries` rejections may indicate log divergence or sync errors.
 
-Không nên tự động tăng timeout hoặc xóa log để xử lý các triệu chứng này mà chưa xác định nguyên nhân. Can thiệp sai vào dữ liệu log có thể phá vỡ bảo đảm an toàn.
+Do not blindly increase timeouts or delete logs to treat these symptoms without finding root causes. Improperly mutating log data can break safety guarantees.
 
-## 15. Các giới hạn và hiểu lầm thường gặp
+## 15. Common Limits and Misconceptions
 
-### 15.1. “Có leader nghĩa là mọi ghi đều thành công”
+### 15.1. "Having a leader means every write succeeds"
 
-Leader vẫn cần quorum để commit. Nếu mất kết nối với đa số, leader không thể bảo đảm lệnh mới đã được chấp nhận.
+The leader still needs a quorum to commit. If disconnected from a majority, the leader cannot guarantee new commands are accepted.
 
-### 15.2. “Mọi follower đều phải hoạt động thì cluster mới ghi được”
+### 15.2. "All followers must be up for the cluster to write"
 
-Cluster chỉ cần đa số. Một số follower có thể dừng hoặc chậm mà cluster vẫn tiến triển, miễn là quorum còn liên lạc và các giả định khác được thỏa mãn.
+The cluster needs only a majority. Some followers can be down or slow while the cluster keeps progressing, provided a quorum remains reachable and other assumptions hold.
 
-### 15.3. “Mục có trên một follower là đã commit”
+### 15.3. "An entry present on a follower is committed"
 
-Mục trên một follower có thể chưa đạt quorum. Cần theo dõi commit index và quy tắc term của Raft.
+An entry on one follower might not have reached a quorum. Track the commit index and Raft's term commit rules.
 
-### 15.4. “Consensus bảo đảm tác dụng phụ chỉ xảy ra một lần”
+### 15.4. "Consensus guarantees side effects happen only once"
 
-Consensus thống nhất thứ tự lệnh. Việc gửi email, gọi cổng thanh toán hoặc xử lý lại request vẫn cần idempotency, deduplication và reconciliation.
+Consensus orders commands in the log. Sending emails, calling payment gateways, or handling retried requests still requires idempotency, deduplication, and reconciliation.
 
-### 15.5. “Đa số bảo vệ trước mọi kiểu lỗi”
+### 15.5. "Majorities protect against all failure types"
 
-Raft xử lý lỗi crash theo giả định, không xử lý nút Byzantine hoặc mất dữ liệu diện rộng vượt mô hình. Cần backup, bảo vệ storage và phân tách miền lỗi.
+Raft handles crash faults per assumptions, not Byzantine nodes or widespread data loss outside the model. Backups, storage protection, and failure-domain separation remain necessary.
 
-### 15.6. “Mọi replica có thể phục vụ đọc mới nhất”
+### 15.6. "Every replica can serve the freshest reads"
 
-Follower có thể chậm hơn leader. Đọc tuyến tính cần một cơ chế xác nhận trạng thái phù hợp, không chỉ đọc tùy ý từ replica.
+Followers can lag behind the leader. Linearizable reads need an appropriate state-verification mechanism rather than reading arbitrarily from replicas.
 
-### 15.7. “Thêm node luôn làm hệ thống nhanh hơn”
+### 15.7. "Adding nodes always makes the system faster"
 
-Mỗi lệnh cần được sao chép và đạt quorum. Thêm node có thể tăng khả năng chịu lỗi, nhưng cũng tăng lưu lượng replication, quản lý và độ phức tạp. Throughput và latency phụ thuộc kiến trúc, mạng, storage và cách batching.
+Every command must replicate and reach quorum. Adding nodes can increase fault tolerance, yet also increases replication traffic, coordination, and complexity. Throughput and latency depend on architecture, networking, storage, and batching.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Self-Check
 
-1. Vì sao các replica cần thống nhất thứ tự lệnh trước khi áp dụng lên state machine?
-2. Trong Raft, follower chuyển thành candidate khi nào?
-3. Term giúp cluster nhận diện tình huống nào?
-4. Vì sao RequestVote phải kiểm tra độ mới của log ứng viên?
-5. AppendEntries dùng thông tin mục log trước đó để kiểm tra điều gì?
-6. Cluster 5 nút cần bao nhiêu nút để đạt quorum? Có thể chịu bao nhiêu lỗi crash theo mô hình cơ bản?
-7. Một mục log đã được append trên hai nút trong cluster 5 nút. Nó đã commit chưa?
-8. Vì sao leader chỉ trực tiếp commit dựa trên mục thuộc term hiện tại theo quy tắc của Raft?
-9. Điều gì xảy ra với khả năng ghi khi cluster bị chia thành partition 3–2?
-10. Vì sao snapshot Raft không thay thế backup độc lập?
-11. Consensus có tự bảo đảm email hoặc thanh toán chỉ xảy ra một lần không?
-12. Vì sao đọc trực tiếp từ follower có thể trả dữ liệu cũ?
-13. Raft và Paxos có mục tiêu nền tảng chung nào?
-14. Raft xử lý được lỗi crash nhưng không xử lý loại lỗi nào?
+1. Why must replicas agree on command order before applying commands to state machines?
+2. In Raft, when does a follower transition to candidate?
+3. What situations do terms help a cluster detect?
+4. Why must `RequestVote` check candidate log freshness?
+5. What does `AppendEntries` use previous log entry info to check?
+6. How many nodes does a 5-node cluster need for quorum? How many crash failures can it tolerate under the basic model?
+7. A log entry was appended on two nodes in a 5-node cluster. Is it committed?
+8. Under Raft rules, why does a leader directly commit only based on entries from its current term?
+9. What happens to write capability when a cluster splits into a 3–2 partition?
+10. Why do Raft snapshots not replace independent backups?
+11. Does consensus automatically ensure emails or payments occur only once?
+12. Why can reading directly from a follower return stale data?
+13. What fundamental goal do Raft and Paxos share?
+14. Raft handles crash faults, but which fault class does it not handle?
 
-**Gợi ý trả lời:**
+**Answer hints:**
 
-1. Vì các thao tác không giao hoán có thể tạo trạng thái khác nhau nếu áp dụng theo thứ tự khác nhau.
-2. Khi follower không nhận heartbeat trong thời gian election timeout và quyết định bắt đầu bầu cử.
-3. Term phân biệt các giai đoạn bầu leader và giúp nút nhận biết thông điệp hoặc leader cũ.
-4. Để candidate thiếu mục đã commit không thể thắng bầu cử và làm mất lịch sử đã chấp nhận.
-5. Kiểm tra tiền tố log có khớp về index và term trước khi nhận phần mới.
-6. Cần 3/5 nút; có thể chịu 2 lỗi crash nếu các nút còn lại liên lạc được và storage hoạt động đúng.
-7. Chưa. Hai bản sao chưa đạt đa số 3/5.
-8. Quy tắc này ngăn leader mới suy luận sai về trạng thái commit của các mục term cũ.
-9. Phía 3 nút có thể bầu leader và commit; phía 2 nút không có quorum nên không thể commit lệnh mới.
-10. Snapshot phục vụ compact log và đồng bộ replica; lỗi logic đã commit có thể nằm trong snapshot và snapshot có thể cùng miền lỗi với cluster.
-11. Không. Tác dụng phụ ngoài state machine cần idempotency, deduplication hoặc outbox/reconciliation.
-12. Follower có thể chưa nhận hoặc chưa áp dụng các mục commit mới nhất.
-13. Cả hai giúp nhiều nút thống nhất quyết định trong môi trường có lỗi crash và thông điệp không hoàn hảo.
-14. Raft không chịu lỗi Byzantine, tức nút cố ý gửi thông tin sai hoặc hành xử tùy ý.
+1. Non-commutative operations can produce different states if applied in different orders.
+2. When a follower receives no heartbeat within its election timeout and decides to initiate an election.
+3. Terms distinguish leader election epochs and let nodes detect stale messages or old leaders.
+4. So a candidate missing committed entries cannot win an election and lose accepted history.
+5. Checks that the log prefix matches in index and term before accepting new entries.
+6. Needs 3/5 nodes; tolerates 2 crash failures if remaining nodes communicate and storage works properly.
+7. Not yet. Two copies do not form a 3/5 majority.
+8. That rule prevents a new leader from misjudging the commit status of entries from older terms.
+9. The 3-node side can elect a leader and commit; the 2-node side lacks quorum and cannot commit new commands.
+10. Snapshots serve log compaction and replica sync; committed logic errors may be in snapshots, and snapshots may share the cluster's failure domain.
+11. No. Side effects outside the state machine need idempotency, deduplication, or outbox/reconciliation.
+12. Followers may not have received or applied the latest committed entries.
+13. Both enable multiple nodes to agree on decisions despite crash faults and imperfect messaging.
+14. Raft does not tolerate Byzantine faults, i.e., nodes intentionally sending false information or behaving arbitrarily.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Raft minh họa cách một nhóm nút thống nhất một nhật ký lệnh có thứ tự: leader được bầu theo term, nhận lệnh, sao chép log sang follower và commit khi đạt đa số theo quy tắc an toàn. Các nút áp dụng mục đã commit theo cùng thứ tự để duy trì trạng thái logic nhất quán.
+Raft illustrates how a group of nodes agrees on an ordered command log: a leader is elected per term, accepts commands, replicates logs to followers, and commits upon reaching a majority under safety rules. Nodes apply committed entries in the same order to maintain consistent logical state.
 
-Quorum giúp cluster tiếp tục hoạt động khi một số nút crash, nhưng một phía không có đa số phải dừng commit để bảo vệ safety. Consensus cũng chỉ giải quyết phần thống nhất thứ tự quyết định; ứng dụng vẫn cần xử lý tác dụng phụ, request trùng, đọc tuyến tính, backup và các lỗi ngoài mô hình.
-
-
+Quorums allow clusters to continue operating when some nodes crash, yet a side lacking a majority must stop committing to protect safety. Consensus also solves only decision ordering; applications must still handle side effects, duplicate requests, linearizable reads, backups, and failures outside the model.

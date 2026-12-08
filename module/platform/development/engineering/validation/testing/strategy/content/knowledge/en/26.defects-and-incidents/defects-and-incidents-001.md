@@ -1,756 +1,755 @@
-# Thống nhất quy trình ghi nhận, phân loại và xử lý lỗi
+# Standardizing the Defect Logging, Classification, and Handling Process
 
-Một lỗi được phát hiện nhưng không được ghi nhận đầy đủ có thể bị tái hiện nhiều lần, chuyển qua nhiều nhóm mà không có người chịu trách nhiệm hoặc bị đóng khi chưa có bằng chứng sửa đúng. Những tình huống này làm tăng thời gian xử lý, khiến lỗi tái xuất hiện và làm giảm độ tin cậy của bộ kiểm thử. Khi lỗi xảy ra trong production, nhóm còn phải cân bằng giữa việc khôi phục dịch vụ ngay và việc tìm nguyên nhân gốc để ngăn tái diễn.
+A defect that is detected but not adequately logged may be reproduced repeatedly, passed across multiple teams without an accountable owner, or closed without evidence of a proper fix. These situations increase resolution time, cause defects to recur, and reduce confidence in the test suite. When a failure occurs in production, the team must also balance restoring service immediately with finding the root cause to prevent recurrence.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, quy trình ghi nhận, phân loại và xử lý lỗi cần tạo một luồng thống nhất từ phát hiện đến xác minh và đóng. Mỗi lỗi cần có thông tin đủ để người khác hiểu, tái hiện hoặc điều tra; mức độ ảnh hưởng và tính khẩn cấp phải được đánh giá nhất quán; chủ sở hữu và bước tiếp theo phải rõ; kết quả sửa phải được kiểm chứng bằng bằng chứng phù hợp. Quy trình cần kết nối lỗi từ kiểm thử, vận hành, hỗ trợ khách hàng và giám sát production, đồng thời phân biệt việc xử lý sự cố tức thời với việc sửa nguyên nhân trong sản phẩm.
+Within the scope of **VALIDATION_TESTING_STRATEGY**, the defect logging, classification, and handling process must create a unified flow from detection through verification to closure. Every defect needs enough information for others to understand, reproduce, or investigate it; impact severity and urgency must be assessed consistently; the owner and next step must be clear; and fix results must be verified with appropriate evidence. The process must connect defects from testing, operations, customer support, and production monitoring, while distinguishing immediate incident response from fixing the underlying cause in the product.
 
-## 1. Thống nhất khái niệm lỗi, khiếm khuyết và sự cố
+## 1. Aligning Definitions of Error, Defect, and Incident
 
-### Lỗi được phát hiện trong quá trình xác thực
+### Defects Detected During Validation
 
-Trong quy trình này, **lỗi (defect)** là hành vi, kết quả, dữ liệu hoặc thuộc tính của sản phẩm không đáp ứng yêu cầu, hợp đồng, tiêu chí chấp nhận hoặc hành vi đã được phê duyệt. Lỗi có thể được phát hiện qua:
+In this process, a **defect** is a behavior, result, data, or attribute of a product that fails to meet requirements, contracts, acceptance criteria, or approved behavior. Defects may be detected through:
 
-- Unit, component, integration, system hoặc E2E test.
-- Kiểm thử hồi quy, hiệu năng, bảo mật, khả năng phục hồi hoặc khả năng tương thích.
-- Review mã nguồn, phân tích tĩnh và kiểm tra cấu hình.
-- Kiểm thử chấp nhận hoặc đánh giá thủ công.
-- Monitoring, log, trace và cảnh báo production.
-- Phản hồi từ người dùng, bộ phận hỗ trợ hoặc đối tác tích hợp.
+- Unit, component, integration, system, or E2E tests.
+- Regression, performance, security, resilience, or compatibility testing.
+- Code review, static analysis, and configuration checks.
+- Acceptance testing or manual evaluation.
+- Production monitoring, logs, traces, and alerts.
+- Feedback from users, support teams, or integration partners.
 
-Một test fail không tự động chứng minh sản phẩm có defect. Nguyên nhân có thể nằm ở test, dữ liệu, môi trường hoặc phụ thuộc bên ngoài. Quy trình phải cho phép ghi nhận kết quả ban đầu rồi phân loại sau khi có bằng chứng.
+A failing test does not automatically prove a product defect. The cause may lie in the test, data, environment, or external dependencies. The process must allow initial observations to be logged and then classified once evidence is gathered.
 
-### Phân biệt defect với incident
+### Distinguishing Defect from Incident
 
-**Sự cố (incident)** là sự kiện làm suy giảm hoặc gián đoạn dịch vụ, ảnh hưởng đến người dùng, dữ liệu, bảo mật hoặc hoạt động kinh doanh và cần được điều phối phản ứng. Một incident có thể xuất phát từ một defect, nhưng cũng có thể do cấu hình, hạ tầng, nhà cung cấp, thao tác vận hành hoặc sự kết hợp nhiều yếu tố.
+An **incident** is an event that degrades or disrupts a service, impacting users, data, security, or business operations and requiring a coordinated response. An incident may stem from a defect, or from configuration, infrastructure, a third-party provider, operational actions, or a combination of factors.
 
-| Khái niệm | Trọng tâm | Ví dụ | Kết quả cần đạt |
+| Concept | Focus | Example | Target Outcome |
 |---|---|---|---|
-| Defect | Hành vi sản phẩm không đúng yêu cầu | Tính sai thuế ở một tổ hợp dữ liệu | Sửa nguyên nhân và xác minh hồi quy |
-| Incident | Tác động đang xảy ra đối với dịch vụ hoặc người dùng | Nhiều đơn hàng không thể thanh toán | Khôi phục dịch vụ, giới hạn ảnh hưởng và điều tra |
-| Test failure | Một lần kiểm thử không đạt hoặc không thể hoàn tất | E2E timeout ở bước chờ callback | Phân loại lỗi sản phẩm, test, môi trường hoặc phụ thuộc |
-| Problem/root cause | Nguyên nhân hoặc điều kiện nền tạo ra một hay nhiều incident | Retry không idempotent gây giao dịch trùng | Loại bỏ nguyên nhân và ngăn tái diễn |
+| Defect | Product behavior violating requirements | Incorrect tax calculation for a data combination | Fix the root cause and verify regression |
+| Incident | Ongoing impact on service or users | Many orders fail to complete payment | Restore service, limit impact, and investigate |
+| Test failure | A test run fails or cannot complete | E2E times out waiting for callback | Classify as product, test, environment, or dependency issue |
+| Problem/root cause | Underlying cause or condition generating one or more incidents | Non-idempotent retry causes duplicate transactions | Eliminate the cause and prevent recurrence |
 
-Một incident có thể được giảm tác động bằng rollback hoặc workaround trong khi defect gốc vẫn còn. Vì vậy, cần liên kết incident với defect và theo dõi cả hai cho đến khi các hành động cần thiết hoàn tất.
+An incident's impact may be mitigated through rollback or a workaround while the underlying defect remains. Therefore, incidents must be linked to defects, and both must be tracked until all required actions are complete.
 
-### Phân biệt lỗi sản phẩm với lỗi của hoạt động kiểm thử
+### Distinguishing Product Defects from Testing Activity Failures
 
-Khi một bài test thất bại, cần xem xét ít nhất các khả năng:
+When a test fails, at least the following possibilities must be considered:
 
-- **Defect sản phẩm:** hành vi thực tế vi phạm yêu cầu.
-- **Defect của test:** oracle, assertion, selector hoặc logic test sai.
-- **Lỗi dữ liệu:** fixture, seed hoặc trạng thái ban đầu không hợp lệ.
-- **Lỗi môi trường:** dịch vụ không sẵn sàng, cấu hình sai hoặc tài nguyên cạn.
-- **Lỗi phụ thuộc:** API bên ngoài, sandbox hoặc nhà cung cấp gặp vấn đề.
-- **Lỗi hạ tầng kiểm thử:** runner, container, network hoặc pipeline bị lỗi.
-- **Chưa xác định:** bằng chứng hiện tại chưa đủ để kết luận.
+- **Product defect:** actual behavior violates requirements.
+- **Test defect:** wrong oracle, assertion, selector, or test logic.
+- **Data issue:** invalid fixture, seed, or initial state.
+- **Environment issue:** service unavailable, misconfigured, or out of resources.
+- **Dependency issue:** external API, sandbox, or provider experiencing problems.
+- **Test infrastructure issue:** runner, container, network, or pipeline failure.
+- **Undetermined:** current evidence is insufficient to conclude.
 
-Không gán mọi timeout là lỗi môi trường hoặc mọi assertion fail là lỗi sản phẩm. Phân loại ban đầu có thể thay đổi khi điều tra có thêm dữ liệu.
+Do not label every timeout an environment issue or every assertion failure a product defect. Initial classification may change as investigation uncovers new data.
 
-## 2. Thiết kế quy trình xử lý lỗi thống nhất
+## 2. Designing a Unified Defect Handling Process
 
-### Các giai đoạn trong vòng đời
+### Lifecycle Stages
 
-Một quy trình điển hình gồm:
+A typical process includes:
 
-1. **Phát hiện:** ghi nhận tín hiệu từ test, review, monitoring hoặc người dùng.
-2. **Ghi nhận:** tạo bản ghi có định danh, mô tả, bằng chứng và phạm vi ảnh hưởng.
-3. **Phân loại:** xác định loại lỗi, thành phần, môi trường, mức độ nghiêm trọng và tính khẩn cấp.
-4. **Triage:** xác nhận tính hợp lệ, loại trùng, đánh giá rủi ro và thống nhất ưu tiên.
-5. **Giao xử lý:** chỉ định owner, nhóm phối hợp và thời hạn phản hồi.
-6. **Điều tra:** tái hiện, phân tích nguyên nhân và xác định phạm vi tác động.
-7. **Khắc phục:** sửa sản phẩm, test, dữ liệu, cấu hình hoặc quy trình theo nguyên nhân.
-8. **Xác minh:** chạy kiểm tra mục tiêu, hồi quy và kiểm tra tác dụng phụ.
-9. **Đóng hoặc theo dõi tiếp:** đóng khi có đủ bằng chứng; nếu chưa hoàn tất, giữ trạng thái và hành động tiếp theo rõ ràng.
-10. **Học hỏi:** cập nhật test, tài liệu, giám sát, tiêu chí review hoặc quy trình khi cần.
+1. **Detection:** capture signals from tests, reviews, monitoring, or users.
+2. **Logging:** create a record with an identifier, description, evidence, and impact scope.
+3. **Classification:** determine defect type, component, environment, severity, and urgency.
+4. **Triage:** confirm validity, deduplicate, assess risk, and agree on priority.
+5. **Assignment:** designate an owner, collaborating teams, and response deadline.
+6. **Investigation:** reproduce, analyze root cause, and determine impact scope.
+7. **Remediation:** fix the product, test, data, configuration, or process according to the cause.
+8. **Verification:** run targeted checks, regression, and side-effect checks.
+9. **Closure or continued tracking:** close when sufficient evidence exists; if incomplete, keep status and next action clear.
+10. **Learning:** update tests, documentation, monitoring, review criteria, or process when needed.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện lỗi"] --> B["Ghi nhận và gắn ID"]
-    B --> C["Phân loại và đánh giá tác động"]
-    C --> D{"Có incident đang ảnh hưởng?"}
-    D -->|Có| E["Kích hoạt quy trình ứng phó incident"]
-    D -->|Không| F["Triage và ưu tiên defect"]
-    E --> G["Giảm tác động / khôi phục dịch vụ"]
-    G --> H["Điều tra nguyên nhân và liên kết defect"]
+    A["Detect failure"] --> B["Log and assign ID"]
+    B --> C["Classify and assess impact"]
+    C --> D{"Is there an active impacting incident?"}
+    D -->|Yes| E["Trigger incident response process"]
+    D -->|No| F["Triage and prioritize defect"]
+    E --> G["Mitigate impact / restore service"]
+    G --> H["Investigate cause and link defect"]
     F --> H
-    H --> I["Giao owner và khắc phục"]
-    I --> J["Xác minh sửa và hồi quy"]
-    J --> K{"Đạt tiêu chí đóng?"}
-    K -->|Chưa| H
-    K -->|Đạt| L["Đóng và cập nhật bài học"]
+    H --> I["Assign owner and remediate"]
+    I --> J["Verify fix and regression"]
+    J --> K{"Meets closure criteria?"}
+    K -->|No| H
+    K -->|Yes| L["Close and capture lessons"]
 ~~~
 
-Sơ đồ mô tả luồng tổng quát. Incident có thể cần điều phối song song với điều tra defect; không nên chờ hoàn tất phân tích nguyên nhân mới bắt đầu khôi phục dịch vụ.
+The diagram illustrates the general flow. Incident response may need to be coordinated in parallel with defect investigation; do not wait for root cause analysis to finish before starting service restoration.
 
-### Một nguồn ghi nhận có thể truy vết
+### A Single Traceable Source of Truth
 
-Nhóm nên thống nhất nơi lưu bản ghi lỗi hoặc quy tắc liên kết giữa các công cụ. Không nhất thiết mọi tổ chức phải dùng một công cụ duy nhất, nhưng cần tránh thông tin quan trọng chỉ nằm trong chat, email hoặc log tạm thời.
+Teams should agree on where defect records are stored or on linking rules across tools. Not every organization must use a single tool, but critical information must not live only in chat, email, or temporary logs.
 
-Mỗi bản ghi cần có:
+Each record should contain:
 
-- ID duy nhất và liên kết đến bản ghi liên quan.
-- Tiêu đề ngắn, mô tả triệu chứng.
-- Thời điểm phát hiện và thời điểm xảy ra nếu biết.
-- Người hoặc hệ thống báo cáo.
-- Sản phẩm, phiên bản, build, commit và môi trường.
-- Điều kiện trước, bước tái hiện và dữ liệu liên quan.
-- Kết quả mong đợi và kết quả thực tế.
-- Bằng chứng: log, trace, ảnh, video, request hoặc test report.
-- Phân loại, severity, priority và trạng thái.
-- Owner, nhóm phối hợp và bước tiếp theo.
-- Liên kết đến pull request, incident, test case hoặc change request.
+- A unique ID and links to related records.
+- A short title describing the symptom.
+- Detection time and occurrence time if known.
+- Reporting person or system.
+- Product, version, build, commit, and environment.
+- Preconditions, reproduction steps, and relevant data.
+- Expected result and actual result.
+- Evidence: logs, traces, screenshots, videos, requests, or test reports.
+- Classification, severity, priority, and status.
+- Owner, collaborating teams, and next step.
+- Links to pull requests, incidents, test cases, or change requests.
 
-Không ghi secret, token, mật khẩu hoặc dữ liệu cá nhân không cần thiết vào bản ghi. Dùng định danh đã che giấu và liên kết đến kho bằng chứng có kiểm soát quyền.
+Do not record secrets, tokens, passwords, or unnecessary personal data in the record. Use masked identifiers and link to an access-controlled evidence store.
 
-### Bảo đảm lỗi không bị mất khi chuyển giao
+### Ensuring Defects Are Not Lost During Handoffs
 
-Khi chuyển lỗi giữa QA, phát triển, vận hành hoặc hỗ trợ, bản ghi phải trả lời được:
+When handing off a defect between QA, development, operations, or support, the record must answer:
 
-- Điều gì đã xảy ra?
-- Ai hoặc thành phần nào bị ảnh hưởng?
-- Có thể tái hiện bằng cách nào?
-- Bằng chứng nào đã được thu thập?
-- Điều gì đã được loại trừ?
-- Ai đang sở hữu bước tiếp theo?
-- Khi nào cần cập nhật lại?
-- Điều kiện nào để xem là xử lý xong?
+- What happened?
+- Who or which component is affected?
+- How can it be reproduced?
+- What evidence has been collected?
+- What has been ruled out?
+- Who owns the next step?
+- When is the next update due?
+- What conditions define completion?
 
-Không chuyển một lỗi chỉ bằng câu “không phải phía tôi”. Nếu phân loại sai, hãy ghi bằng chứng và chuyển đúng owner, đồng thời giữ lịch sử quyết định.
+Never bounce a defect with just "not on my side." If misclassified, document the evidence, reassign to the right owner, and preserve the decision history.
 
-## 3. Ghi nhận lỗi có chất lượng
+## 3. Writing High-Quality Defect Reports
 
-### Viết tiêu đề và mô tả cụ thể
+### Writing Specific Titles and Descriptions
 
-Tiêu đề nên nêu hành vi sai và điều kiện quan trọng. Ví dụ:
+The title should state the incorrect behavior and key condition. For example:
 
-- Kém: “Thanh toán lỗi”.
-- Tốt hơn: “Đơn hàng dùng mã giảm giá phần trăm bị tính tổng cao hơn sau callback thanh toán”.
+- Poor: "Payment fails."
+- Better: "Orders using a percentage discount code compute a higher total after payment callback."
 
-Mô tả cần tách triệu chứng quan sát được khỏi giả thuyết nguyên nhân. Không kết luận “race condition ở worker” nếu mới chỉ thấy trạng thái cập nhật chậm. Có thể ghi “đơn hàng vẫn ở trạng thái PROCESSING sau khi callback thành công; nghi ngờ luồng cập nhật bất đồng bộ, cần kiểm tra trace worker”.
+The description must separate observed symptoms from cause hypotheses. Do not conclude "worker race condition" if you only observe delayed status updates. Instead write: "Order remains in PROCESSING after successful callback; suspect asynchronous update flow, need to check worker trace."
 
-### Ghi bước tái hiện
+### Documenting Reproduction Steps
 
-Một báo cáo tái hiện tốt thường có:
+A good reproduction report typically includes:
 
-1. Phiên bản hoặc build đang kiểm tra.
-2. Môi trường và cấu hình liên quan.
-3. Điều kiện trước khi thực hiện.
-4. Dữ liệu hoặc fixture cần thiết.
-5. Các bước thao tác theo thứ tự.
-6. Kết quả mong đợi.
-7. Kết quả thực tế.
-8. Tần suất xảy ra hoặc số lần đã thử.
-9. Phạm vi người dùng hoặc dữ liệu bị ảnh hưởng.
+1. Version or build under test.
+2. Relevant environment and configuration.
+3. Preconditions before execution.
+4. Required data or fixtures.
+5. Ordered action steps.
+6. Expected result.
+7. Actual result.
+8. Occurrence frequency or number of attempts.
+9. Scope of affected users or data.
 
-Nếu lỗi không tái hiện ổn định, ghi rõ số lần chạy, seed, thời điểm, run ID và các yếu tố biến thiên. Không viết “luôn xảy ra” khi chỉ quan sát một lần.
+If the defect does not reproduce consistently, state the number of runs, seed, timestamp, run ID, and varying factors. Do not write "always happens" when observed only once.
 
-### Thu thập bằng chứng có ích
+### Collecting Useful Evidence
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Test report và tên test.
-- Log có cấu trúc và correlation ID.
-- Trace xuyên dịch vụ.
-- Request/response đã khử dữ liệu nhạy cảm.
-- Screenshot, video hoặc DOM snapshot khi lỗi giao diện.
-- Trạng thái dữ liệu có thẩm quyền.
-- Metric về độ trễ, lỗi, queue backlog hoặc tài nguyên.
-- Phiên bản ứng dụng, dependency, schema và cấu hình.
-- Seed, fixture ID và run ID.
+- Test reports and test names.
+- Structured logs and correlation IDs.
+- Cross-service traces.
+- Sanitized requests/responses.
+- Screenshots, videos, or DOM snapshots for UI defects.
+- Authoritative data state.
+- Metrics on latency, errors, queue backlog, or resources.
+- Application, dependency, schema, and configuration versions.
+- Seed, fixture ID, and run ID.
 
-Thu thập vừa đủ để tái hiện và chẩn đoán. Artifact cần có thời hạn lưu, quyền truy cập và cơ chế xóa phù hợp.
+Collect just enough to reproduce and diagnose. Artifacts need appropriate retention periods, access permissions, and deletion mechanisms.
 
-### Phân biệt sự kiện, giả thuyết và kết luận
+### Distinguishing Facts, Hypotheses, and Conclusions
 
-Bản ghi nên phân tách ba loại thông tin:
+The record should separate three types of information:
 
-- **Sự kiện:** điều đã quan sát và có bằng chứng.
-- **Giả thuyết:** giải thích đang được kiểm tra.
-- **Kết luận:** nguyên nhân đã được xác minh ở mức đủ tin cậy.
+- **Facts:** what was observed with supporting evidence.
+- **Hypotheses:** explanations currently being tested.
+- **Conclusions:** causes verified with sufficient confidence.
 
-Ví dụ:
+Example:
 
-- Sự kiện: callback thanh toán trả thành công lúc 10:03; order API vẫn trả PROCESSING lúc 10:04.
-- Giả thuyết: consumer xử lý event bị chậm hoặc không nhận event.
-- Kết luận sau điều tra: consumer đã nhận event nhưng transaction cập nhật trạng thái bị rollback do vi phạm ràng buộc.
+- Fact: payment callback returned success at 10:03; order API still returned PROCESSING at 10:04.
+- Hypothesis: consumer processing the event is slow or did not receive the event.
+- Conclusion after investigation: consumer received the event, but the status-update transaction rolled back due to a constraint violation.
 
-Cách ghi này giúp người tiếp nhận không nhầm phỏng đoán ban đầu với nguyên nhân đã xác nhận.
+This structure prevents recipients from mistaking initial guesses for confirmed causes.
 
-## 4. Phân loại lỗi theo nhiều chiều
+## 4. Classifying Defects Across Multiple Dimensions
 
-### Phân loại theo nguồn hoặc loại vấn đề
+### Classifying by Source or Issue Type
 
-Một taxonomy có thể gồm:
+A taxonomy may include:
 
-| Nhóm | Nội dung |
+| Category | Description |
 |---|---|
-| Functional | Sai quy tắc nghiệp vụ hoặc kết quả chức năng |
-| Data | Sai, mất, trùng, không nhất quán hoặc không bảo toàn dữ liệu |
-| Integration | Không tương thích API, event, schema hoặc giao thức |
-| Performance | Độ trễ, throughput hoặc sử dụng tài nguyên không đạt |
-| Reliability | Timeout, mất kết nối, retry hoặc phục hồi không đúng |
-| Security | Xác thực, phân quyền, lộ dữ liệu hoặc kiểm soát truy cập sai |
-| Compatibility | Hành vi khác giữa trình duyệt, thiết bị, runtime hoặc phiên bản |
-| Usability/accessibility | Luồng sử dụng hoặc khả năng tiếp cận không đáp ứng tiêu chí |
-| Test automation | Test, fixture, helper, selector hoặc oracle không đúng |
-| Environment/configuration | Cấu hình, hạ tầng hoặc môi trường kiểm thử không đúng |
+| Functional | Incorrect business rules or functional results |
+| Data | Incorrect, lost, duplicated, inconsistent, or unpreserved data |
+| Integration | Incompatible API, event, schema, or protocol |
+| Performance | Latency, throughput, or resource usage fails targets |
+| Reliability | Timeout, connection loss, retry, or recovery behaves incorrectly |
+| Security | Incorrect authentication, authorization, data exposure, or access control |
+| Compatibility | Behavior differs across browsers, devices, runtimes, or versions |
+| Usability/accessibility | User flow or accessibility fails criteria |
+| Test automation | Incorrect test, fixture, helper, selector, or oracle |
+| Environment/configuration | Incorrect configuration, infrastructure, or test environment |
 
-Có thể gắn nhiều nhãn nếu lỗi thuộc nhiều nhóm. Taxonomy cần đủ đơn giản để người báo cáo chọn đúng và đủ chi tiết để phân tích xu hướng.
+Multiple labels may be applied if a defect spans categories. The taxonomy must be simple enough for reporters to choose accurately and detailed enough for trend analysis.
 
-### Phân loại theo giai đoạn phát hiện
+### Classifying by Detection Stage
 
-Ghi lỗi được phát hiện ở đâu:
+Record where the defect was found:
 
-- Trong phát triển hoặc code review.
+- During development or code review.
 - Unit/component test.
-- Integration hoặc contract test.
+- Integration or contract test.
 - System/E2E.
-- Staging hoặc acceptance.
+- Staging or acceptance.
 - Production monitoring.
-- Hỗ trợ khách hàng hoặc đối tác.
+- Customer or partner support.
 
-Thông tin này giúp đánh giá khoảng trống kiểm thử. Một lỗi chức năng lọt đến production có thể cho thấy thiếu test, test không được chạy, dữ liệu không đại diện hoặc cổng chất lượng chưa phù hợp.
+This information helps evaluate testing gaps. A functional defect escaping to production may indicate missing tests, unexecuted tests, unrepresentative data, or inadequate quality gates.
 
-### Phân loại theo phạm vi ảnh hưởng
+### Classifying by Impact Scope
 
-Xác định đối tượng và phạm vi:
+Identify who and what is affected:
 
-- Một người dùng hoặc một tài khoản.
-- Một tenant hoặc một nhóm khách hàng.
-- Một khu vực, vùng hoặc nền tảng.
-- Một hành trình hoặc một loại giao dịch.
-- Nhiều dịch vụ hoặc toàn hệ thống.
-- Dữ liệu đã bị thay đổi hoặc có nguy cơ không thể phục hồi.
-- Bảo mật, quyền riêng tư hoặc tuân thủ bị ảnh hưởng.
+- A single user or account.
+- A tenant or customer segment.
+- A region, zone, or platform.
+- A user journey or transaction type.
+- Multiple services or the entire system.
+- Data already altered or at risk of being unrecoverable.
+- Security, privacy, or compliance impacted.
 
-Phạm vi có thể thay đổi trong khi điều tra. Cần cập nhật khi có bằng chứng mới và ghi rõ thời điểm đánh giá.
+Scope may evolve during investigation. Update it as new evidence emerges and note the assessment timestamp.
 
-### Phân loại theo khả năng tái hiện
+### Classifying by Reproducibility
 
-Có thể dùng các nhãn:
+Labels may include:
 
-- Luôn tái hiện với điều kiện đã ghi.
-- Tái hiện theo một tỷ lệ hoặc điều kiện cụ thể.
-- Chỉ xảy ra trong môi trường hoặc tải nhất định.
-- Chưa tái hiện được nhưng có bằng chứng đáng tin.
-- Đã được xác định là lỗi test hoặc môi trường.
-- Không còn tái hiện sau thay đổi nhưng chưa xác minh nguyên nhân.
+- Always reproduces under documented conditions.
+- Reproduces at a specific rate or under specific conditions.
+- Occurs only in a specific environment or under specific load.
+- Not yet reproduced, but backed by credible evidence.
+- Identified as a test or environment issue.
+- No longer reproduces after changes, but root cause unverified.
 
-Không đóng lỗi chỉ vì một lần chạy lại pass. Với lỗi không ổn định, cần lưu lịch sử lần fail, seed và điều kiện đã thử.
+Do not close a defect just because one rerun passed. For intermittent defects, keep history of failed runs, seeds, and attempted conditions.
 
-## 5. Đánh giá severity và priority
+## 5. Assessing Severity and Priority
 
-### Severity đo mức độ nghiêm trọng
+### Severity Measures Impact Seriousness
 
-Severity phản ánh hậu quả nếu lỗi tồn tại. Nhóm có thể định nghĩa các mức như:
+Severity reflects the consequences if the defect exists. Teams may define levels such as:
 
-| Mức tham khảo | Ý nghĩa | Ví dụ |
+| Reference Level | Meaning | Example |
 |---|---|---|
-| Critical | Ảnh hưởng nghiêm trọng, phạm vi rộng hoặc rủi ro an toàn/dữ liệu lớn | Lộ dữ liệu giữa tenant, mất dữ liệu quan trọng, dịch vụ cốt lõi ngừng hoạt động |
-| High | Chức năng quan trọng bị hỏng, nhiều người dùng bị ảnh hưởng hoặc không có workaround phù hợp | Không thể hoàn tất thanh toán ở luồng chính |
-| Medium | Một phần chức năng bị ảnh hưởng, có workaround hoặc phạm vi giới hạn | Bộ lọc báo cáo sai trong một tổ hợp điều kiện |
-| Low | Tác động nhỏ, không ảnh hưởng đáng kể đến luồng chính | Lỗi căn chỉnh giao diện không cản trở thao tác |
+| Critical | Severe impact, broad scope, or major safety/data risk | Cross-tenant data exposure, critical data loss, core service outage |
+| High | Important functionality broken, many users affected, or no suitable workaround | Cannot complete checkout in primary flow |
+| Medium | Partial functionality affected, workaround exists, or limited scope | Report filter yields wrong results for one condition combination |
+| Low | Minor impact, no significant effect on primary flows | UI alignment glitch that does not block operations |
 
-Đây là ví dụ về taxonomy; tổ chức cần định nghĩa tiêu chí cụ thể theo sản phẩm và rủi ro. Severity không nên dựa trên cảm xúc hoặc chức danh của người báo cáo.
+This is an example taxonomy; organizations must define specific criteria aligned with their product and risk profile. Severity should not be based on emotion or the reporter's job title.
 
-### Priority đo mức độ cần xử lý trước
+### Priority Measures Handling Urgency
 
-Priority phản ánh thứ tự và thời điểm cần xử lý dựa trên rủi ro, cam kết, phụ thuộc và chi phí trì hoãn. Một lỗi severity cao thường có priority cao, nhưng không phải lúc nào cũng đồng nhất.
+Priority reflects the order and timing for fixing based on risk, commitments, dependencies, and cost of delay. A high-severity defect often has high priority, though not always identically.
 
-Ví dụ, một lỗi nghiêm trọng trong tính năng chưa được bật có thể cần xử lý trước release nhưng chưa gây incident đang diễn ra. Một lỗi mức trung bình đang chặn quy trình phát hành có thể cần ưu tiên ngay để tháo gỡ đường găng.
+For example, a critical defect in a disabled feature may need fixing before release without causing an active incident. A medium-severity defect blocking the release process may need immediate priority to unblock the critical path.
 
-### Đánh giá bằng tiêu chí nhất quán
+### Evaluating with Consistent Criteria
 
-Khi xác định severity và priority, xem xét:
+When determining severity and priority, consider:
 
-- Mức độ ảnh hưởng đến người dùng và hoạt động kinh doanh.
-- Phạm vi và số lượng đối tượng bị ảnh hưởng.
-- Khả năng mất, sai hoặc lộ dữ liệu.
-- Khả năng có workaround an toàn.
-- Tính thường xuyên và điều kiện kích hoạt.
-- Khả năng phát hiện và phục hồi.
-- Nghĩa vụ bảo mật, pháp lý hoặc hợp đồng.
-- Thời điểm release và phụ thuộc của nhóm khác.
-- Chi phí sửa muộn và nguy cơ lỗi lan rộng.
+- Impact on users and business operations.
+- Scope and number of affected entities.
+- Likelihood of data loss, corruption, or exposure.
+- Availability of a safe workaround.
+- Frequency and trigger conditions.
+- Detectability and recoverability.
+- Security, legal, or contractual obligations.
+- Release timeline and cross-team dependencies.
+- Cost of late remediation and risk of defect propagation.
 
-Ghi lý do cho mức đánh giá, đặc biệt khi severity và priority khác nhau hoặc có quyết định chấp nhận rủi ro.
+Document the rationale for the rating, especially when severity and priority diverge or when risk acceptance is decided.
 
-### Định nghĩa cơ chế nâng mức
+### Defining an Escalation Mechanism
 
-Mức độ có thể được nâng khi phát hiện thêm người dùng, vùng, dữ liệu hoặc tác động. Quy định ai có quyền nâng/giảm severity và priority, bằng chứng cần có và cách thông báo cho owner.
+Ratings may be escalated when additional users, regions, data, or impacts are discovered. Define who has authority to raise or lower severity and priority, what evidence is required, and how to notify the owner.
 
-Không hạ severity chỉ để làm đẹp báo cáo hoặc đóng backlog. Khi giảm mức, phải lưu lý do và người quyết định.
+Never downgrade severity just to make reports look better or clear the backlog. When lowering a rating, record the reason and decision maker.
 
-## 6. Triage và quản lý backlog lỗi
+## 6. Triage and Defect Backlog Management
 
-### Mục tiêu của buổi triage
+### Goals of Triage
 
-Triage là quá trình rà soát để xác nhận, phân loại, ưu tiên và quyết định bước tiếp theo. Một phiên triage hiệu quả trả lời:
+Triage is the review process to confirm, classify, prioritize, and decide next steps. An effective triage session answers:
 
-- Đây có phải lỗi hợp lệ không?
-- Có bản ghi trùng hoặc lỗi liên quan không?
-- Phạm vi và tác động đã rõ đến đâu?
-- Severity và priority phù hợp là gì?
-- Có cần kích hoạt incident response không?
-- Nhóm hoặc cá nhân nào chịu trách nhiệm?
-- Có workaround, test bổ sung hoặc hành động giảm thiểu nào?
-- Khi nào cần cập nhật lại?
+- Is this a valid defect?
+- Is there a duplicate record or related defect?
+- How clear are the scope and impact?
+- What are the appropriate severity and priority?
+- Is incident response needed?
+- Which team or individual is accountable?
+- Are there workarounds, additional tests, or mitigations?
+- When is the next update required?
 
-Triage không nhất thiết phải là cuộc họp dài. Có thể dùng hàng đợi được quản lý với người chịu trách nhiệm và lịch xem xét phù hợp.
+Triage does not need to be a long meeting. It can run as a managed queue with an accountable owner and appropriate review cadence.
 
-### Xử lý lỗi trùng
+### Handling Duplicates
 
-Trước khi tạo bản ghi mới, tìm lỗi cùng triệu chứng, điều kiện, phiên bản và thành phần. Nếu trùng:
+Before creating a new record, search for defects with matching symptoms, conditions, versions, and components. If duplicate:
 
-- Liên kết bản ghi mới với lỗi chính.
-- Bổ sung bằng chứng hoặc phạm vi ảnh hưởng.
-- Ghi số lần và nhóm người gặp phải.
-- Nâng priority nếu tần suất hoặc phạm vi tăng.
-- Giữ lịch sử nguồn báo cáo.
+- Link the new record to the primary defect.
+- Add new evidence or impact scope.
+- Record occurrence counts and affected user groups.
+- Raise priority if frequency or scope increases.
+- Preserve reporting source history.
 
-Không gộp hai lỗi chỉ vì cùng thông báo lỗi nếu nguyên nhân hoặc tác động khác nhau.
+Do not merge two defects merely because they share an error message if their causes or impacts differ.
 
-### Chỉ định owner và người phối hợp
+### Assigning Owners and Collaborators
 
-Mỗi lỗi đang mở cần có owner chịu trách nhiệm cho bước tiếp theo. Owner có thể là cá nhân hoặc nhóm, nhưng cần một đầu mối rõ.
+Every open defect must have an owner accountable for the next step. An owner may be an individual or team, but one clear point of contact is required.
 
-Có thể phân vai:
+Roles may include:
 
-- Người báo cáo: cung cấp điều kiện và bằng chứng.
-- QA/triage: xác minh thông tin và phân loại.
-- Owner kỹ thuật: điều tra và đề xuất sửa.
-- Product owner: làm rõ hành vi mong đợi và quyết định ưu tiên nghiệp vụ.
-- Incident commander hoặc người điều phối: điều phối phản ứng khi có incident.
-- Người xác minh: kiểm tra bản sửa độc lập khi rủi ro yêu cầu.
+- Reporter: provides conditions and evidence.
+- QA/triage: verifies details and classifies.
+- Technical owner: investigates and proposes a fix.
+- Product owner: clarifies expected behavior and decides business priority.
+- Incident commander or coordinator: coordinates response during an incident.
+- Verifier: independently verifies the fix when risk requires.
 
-Không để bản ghi ở trạng thái “đang xử lý” mà không có người và hành động tiếp theo.
+Never leave a record "in progress" without a person and next action.
 
-### Quản lý thời hạn và trạng thái chờ
+### Managing Deadlines and Waiting States
 
-Nếu lỗi đang chờ thông tin, môi trường hoặc nhóm phụ thuộc, ghi rõ:
+If a defect is waiting on information, environments, or dependent teams, record:
 
-- Điều kiện đang chờ.
-- Người hoặc nhóm cần phản hồi.
-- Ngày cần cập nhật.
-- Công việc có thể làm trong lúc chờ.
-- Tác động nếu chậm.
-- Điều kiện để tiếp tục.
+- What condition is awaited.
+- Who or which team needs to respond.
+- Next update due date.
+- Work that can proceed while waiting.
+- Impact of delay.
+- Condition to resume.
 
-Không để trạng thái Blocked hoặc Pending tồn tại vô thời hạn mà không được rà soát.
+Do not leave Blocked or Pending statuses open indefinitely without review.
 
-## 7. Điều tra và xác định nguyên nhân
+## 7. Investigation and Root Cause Analysis
 
-### Tái hiện trong điều kiện được kiểm soát
+### Reproducing Under Controlled Conditions
 
-Bắt đầu từ bản ghi và tái tạo:
+Start from the defect record and recreate:
 
-- Cùng phiên bản hoặc commit.
-- Cấu hình và feature flag liên quan.
-- Môi trường hoặc điều kiện gần tương đương.
-- Dữ liệu, seed và trạng thái ban đầu.
-- Vai trò, quyền và tenant.
-- Thứ tự sự kiện và mức concurrency.
-- Thời điểm hoặc seed ngẫu nhiên khi có liên quan.
+- The same version or commit.
+- Relevant configuration and feature flags.
+- The environment or an equivalent setup.
+- Data, seeds, and initial state.
+- Roles, permissions, and tenant.
+- Event ordering and concurrency level.
+- Timing or random seeds when relevant.
 
-Nếu không thể tái hiện, không xóa bỏ bằng chứng ban đầu. Kiểm tra sự khác biệt giữa lần lỗi và lần chạy lại, như tải, timezone, phiên bản dependency, trạng thái queue hoặc dữ liệu đã bị cleanup.
+If unable to reproduce, do not discard initial evidence. Inspect differences between the failing run and reruns, such as load, timezone, dependency versions, queue state, or cleaned-up data.
 
-### Dùng log, metric và trace
+### Using Logs, Metrics, and Traces
 
-Với luồng nhiều dịch vụ, correlation ID hoặc trace ID giúp nối sự kiện từ đầu đến cuối. Điều tra cần xác định:
+For multi-service flows, a correlation ID or trace ID links events end-to-end. Investigation should determine:
 
-- Request đã được tiếp nhận chưa?
-- Transaction có commit không?
-- Message có được publish và consume không?
-- Worker có retry hoặc chuyển DLQ không?
-- Tác dụng phụ với nhà cung cấp đã xảy ra chưa?
-- Read model hoặc cache đã hội tụ chưa?
-- Có lỗi quyền, quota, timeout hoặc lock không?
+- Was the request received?
+- Did the transaction commit?
+- Was the message published and consumed?
+- Did the worker retry or move it to a DLQ?
+- Did external provider side effects occur?
+- Did read models or caches converge?
+- Were there permission, quota, timeout, or lock errors?
 
-Kết luận nên dựa trên nguồn dữ liệu có thẩm quyền. Log thiếu hoặc không liên kết là một khoảng trống cần ghi nhận như hành động cải tiến.
+Conclusions should rest on authoritative data sources. Missing or unlinked logs are a gap to record as an improvement action.
 
-### Phân tích nguyên nhân gốc
+### Root Cause Analysis
 
-Có thể dùng các phương pháp:
+Methods may include:
 
-- **5 Whys:** hỏi tiếp “vì sao” để đi từ triệu chứng đến điều kiện nền.
-- **Fishbone/Ishikawa:** nhóm nguyên nhân theo con người, quy trình, công nghệ, dữ liệu, môi trường và đo lường.
-- **Fault tree:** phân tích tổ hợp điều kiện dẫn đến sự kiện không mong muốn.
-- **Timeline analysis:** sắp xếp sự kiện theo thời gian để tìm race, timeout hoặc thứ tự sai.
+- **5 Whys:** repeatedly ask "why" to move from symptoms to underlying conditions.
+- **Fishbone/Ishikawa:** group causes across people, process, technology, data, environment, and measurement.
+- **Fault tree:** analyze combinations of conditions leading to an undesired event.
+- **Timeline analysis:** order events chronologically to spot races, timeouts, or wrong ordering.
 
-Không dừng ở câu “người dùng thao tác sai” hoặc “test thiếu”. Cần xem xét vì sao hệ thống cho phép trạng thái không hợp lệ, vì sao test không phát hiện hoặc vì sao quy trình không ngăn được.
+Do not stop at "user made a mistake" or "missing test." Examine why the system allowed the invalid state, why tests missed it, or why the process failed to prevent it.
 
-### Phân biệt nguyên nhân gốc với yếu tố góp phần
+### Distinguishing Root Cause from Contributing Factors
 
-Một incident có thể có nhiều yếu tố:
+An incident may involve multiple factors:
 
-- Trigger: sự kiện trực tiếp làm lỗi xuất hiện.
-- Root cause: điều kiện nền khiến hệ thống có thể thất bại.
-- Contributing factor: yếu tố làm tăng xác suất hoặc mức ảnh hưởng.
-- Detection gap: lý do lỗi không được phát hiện sớm.
-- Recovery gap: lý do việc khôi phục chậm hoặc không đầy đủ.
+- Trigger: the immediate event causing the failure to surface.
+- Root cause: the underlying condition making the system vulnerable to failure.
+- Contributing factor: a factor increasing probability or impact.
+- Detection gap: why the defect was not caught earlier.
+- Recovery gap: why recovery was slow or incomplete.
 
-Ghi rõ mức độ chắc chắn. Nếu nguyên nhân chưa được xác minh, giữ trạng thái điều tra thay vì ghi một giả thuyết như kết luận.
+State confidence levels clearly. If the cause is unverified, keep the investigation open rather than recording a hypothesis as a conclusion.
 
-## 8. Khắc phục và quản lý thay đổi
+## 8. Remediation and Change Management
 
-### Chọn loại hành động phù hợp
+### Selecting Appropriate Actions
 
-Hành động khắc phục có thể gồm:
+Remediation actions may include:
 
-- Sửa logic hoặc dữ liệu sản phẩm.
-- Thay đổi API, schema, event hoặc hợp đồng.
-- Sửa cấu hình hoặc hạ tầng.
-- Thêm kiểm soát đầu vào, quyền hoặc validation.
-- Cải thiện retry, idempotency và phục hồi.
-- Sửa test, fixture, helper hoặc oracle.
-- Thêm log, metric, trace hoặc cảnh báo.
-- Cập nhật tài liệu, hướng dẫn vận hành hoặc đào tạo.
+- Fixing product logic or data.
+- Changing APIs, schemas, events, or contracts.
+- Fixing configuration or infrastructure.
+- Adding input, permission, or validation controls.
+- Improving retry, idempotency, and recovery.
+- Fixing tests, fixtures, helpers, or oracles.
+- Adding logs, metrics, traces, or alerts.
+- Updating documentation, runbooks, or training.
 
-Một lỗi có thể cần nhiều hành động. Ví dụ, sửa worker để xử lý idempotent đồng thời bổ sung test cho message trùng và metric cho retry bất thường.
+One defect may require multiple actions. For example, fixing a worker for idempotent handling while adding tests for duplicate messages and metrics for abnormal retries.
 
-### Workaround và fix lâu dài
+### Workarounds and Long-Term Fixes
 
-Workaround giảm tác động trong ngắn hạn nhưng có thể không loại bỏ nguyên nhân. Ví dụ, tắt tạm một feature flag hoặc rollback phiên bản có thể khôi phục dịch vụ, trong khi bản sửa lâu dài cần được phát triển và xác minh.
+A workaround reduces short-term impact but may not eliminate the root cause. For instance, disabling a feature flag or rolling back a version can restore service while a permanent fix is developed and verified.
 
-Bản ghi phải nêu:
+The record must specify:
 
-- Workaround đang áp dụng.
-- Rủi ro và giới hạn của workaround.
-- Người chịu trách nhiệm theo dõi.
-- Điều kiện gỡ workaround.
-- Fix lâu dài và mốc dự kiến.
-- Cách xác minh sau khi thay đổi.
+- The active workaround.
+- Risks and limitations of the workaround.
+- Who is responsible for monitoring it.
+- Conditions for removing the workaround.
+- The long-term fix and target timeline.
+- How to verify after the change.
 
-Không đóng defect gốc chỉ vì incident đã được giảm tác động bằng workaround.
+Do not close the underlying defect simply because an incident's impact was mitigated by a workaround.
 
-### Liên kết lỗi với thay đổi
+### Linking Defects to Changes
 
-Khi sửa, liên kết defect với:
+When fixing, link the defect to:
 
-- Pull request hoặc commit.
-- Review và quyết định thiết kế.
-- Migration hoặc thay đổi cấu hình.
-- Test mới hoặc test đã cập nhật.
-- Build và môi trường xác minh.
-- Release chứa bản sửa.
+- Pull requests or commits.
+- Reviews and design decisions.
+- Migrations or configuration changes.
+- New or updated tests.
+- Verification builds and environments.
+- Releases containing the fix.
 
-Liên kết giúp truy vết từ lỗi đến thay đổi và chứng minh phiên bản nào đã bao gồm fix.
+Linking enables traceability from defect to change and proves which version includes the fix.
 
-### Đánh giá rủi ro của bản sửa
+### Assessing Fix Risk
 
-Bản sửa có thể tạo hồi quy. Trước khi triển khai, đánh giá:
+A fix can introduce regressions. Before deploying, assess:
 
-- Thành phần và consumer bị ảnh hưởng.
-- Tương thích ngược.
-- Dữ liệu cũ và migration.
-- Quyền và bảo mật.
-- Hành vi khi retry hoặc chạy song song.
-- Khả năng rollback hoặc bù trừ.
-- Test mục tiêu và phạm vi hồi quy cần chạy.
+- Affected components and consumers.
+- Backward compatibility.
+- Legacy data and migrations.
+- Permissions and security.
+- Behavior under retry or concurrency.
+- Rollback or compensation capability.
+- Targeted tests and regression scope needed.
 
-Không chỉ chạy lại test đã fail nếu thay đổi dùng chung hoặc ảnh hưởng nhiều luồng.
+Do not run only the previously failing test if the change is shared or affects multiple flows.
 
-## 9. Xác minh bản sửa và tiêu chí đóng lỗi
+## 9. Verifying Fixes and Closure Criteria
 
-### Xác minh đúng điều kiện đã gây lỗi
+### Verifying Exact Failure Conditions
 
-Sau khi có bản sửa:
+After a fix is available:
 
-1. Xác định build hoặc commit chứa fix.
-2. Chuẩn bị lại dữ liệu và điều kiện gây lỗi.
-3. Chạy test tái hiện hoặc kiểm tra tương đương.
-4. Xác minh kết quả mong đợi.
-5. Chạy hồi quy các luồng liên quan.
-6. Kiểm tra tác dụng phụ và dữ liệu.
-7. Thu thập report và artifact.
-8. Cập nhật trạng thái và liên kết bằng chứng.
+1. Identify the build or commit containing the fix.
+2. Recreate the data and conditions that caused the defect.
+3. Run the reproduction test or equivalent check.
+4. Verify the expected outcome.
+5. Run regression across related flows.
+6. Check side effects and data state.
+7. Collect reports and artifacts.
+8. Update status and link evidence.
 
-Nếu lỗi chỉ xảy ra trong production, có thể cần xác minh trong staging hoặc canary với điều kiện an toàn, đồng thời theo dõi metric sau triển khai.
+If the defect occurred only in production, verification may be needed in staging or canary under safe conditions, alongside post-deployment metric monitoring.
 
-### Thêm kiểm thử hồi quy phù hợp
+### Adding Appropriate Regression Tests
 
-Khi defect đã được xác nhận, cân nhắc thêm test ở cấp phù hợp:
+Once a defect is confirmed, consider adding tests at the right level:
 
-- Unit test cho quy tắc hoặc nhánh logic.
-- Component test cho trạng thái và tương tác nội bộ.
-- Contract test cho API hoặc event.
-- Integration test cho database, queue hoặc nhà cung cấp.
-- E2E cho hành trình có rủi ro người dùng.
-- Monitoring hoặc synthetic check cho hành vi cần theo dõi liên tục.
+- Unit tests for rules or logic branches.
+- Component tests for internal state and interactions.
+- Contract tests for APIs or events.
+- Integration tests for databases, queues, or providers.
+- E2E tests for high-user-risk journeys.
+- Monitoring or synthetic checks for continuously monitored behavior.
 
-Không mặc định mọi lỗi đều cần E2E. Chọn cấp test có thể bắt lỗi sớm, ổn định và ít chi phí bảo trì, bổ sung test xuyên thành phần khi ranh giới tích hợp là một phần của nguyên nhân.
+Do not default every defect to an E2E test. Choose the test level that catches the defect early, reliably, and with low maintenance cost, adding cross-component tests when integration boundaries contributed to the cause.
 
-### Điều kiện đóng lỗi
+### Defect Closure Conditions
 
-Một defect có thể được đóng khi:
+A defect may be closed when:
 
-- Nguyên nhân hoặc phạm vi đã được hiểu đủ để xử lý.
-- Bản sửa đã được review và nằm trong build xác định.
-- Test tái hiện trước đây đã đạt hoặc có giải thích được phê duyệt.
-- Hồi quy liên quan đã chạy theo kế hoạch.
-- Không còn tác dụng phụ hoặc dữ liệu sai chưa được xử lý.
-- Tài liệu, monitoring hoặc test đã được cập nhật khi cần.
-- Bằng chứng xác minh được liên kết.
-- Người có thẩm quyền chấp nhận rủi ro còn lại nếu có.
+- The cause or scope is understood well enough to resolve.
+- The fix has been reviewed and exists in an identified build.
+- Previously failing reproduction tests pass, or an approved explanation exists.
+- Planned related regression tests have run.
+- No unhandled side effects or corrupted data remain.
+- Documentation, monitoring, or tests are updated as needed.
+- Verification evidence is linked.
+- Authorized roles accept any residual risk.
 
-Nếu chỉ không tái hiện được mà không có thay đổi hay bằng chứng nguyên nhân, cân nhắc trạng thái Cannot reproduce hoặc Need information theo quy ước; không tự động đánh dấu Fixed.
+If it simply cannot be reproduced without changes or cause evidence, consider Cannot reproduce or Need information per convention; do not automatically mark it Fixed.
 
-### Mở lại lỗi
+### Reopening Defects
 
-Mở lại khi:
+Reopen when:
 
-- Lỗi tái xuất hiện trong điều kiện đã xác định.
-- Bản sửa không có trong phiên bản được kiểm tra.
-- Test hồi quy không bao phủ đúng nhánh.
-- Tác dụng phụ hoặc dữ liệu sai vẫn còn.
-- Workaround bị gỡ nhưng lỗi chưa được giải quyết.
-- Bằng chứng mới cho thấy phạm vi rộng hơn.
+- The defect recurs under identified conditions.
+- The fix is absent from the tested version.
+- Regression tests did not cover the right branch.
+- Side effects or corrupted data persist.
+- A workaround was removed while the defect remains unresolved.
+- New evidence shows a broader scope.
 
-Giữ lịch sử đóng và mở lại để phân tích chất lượng fix và độ chính xác của tiêu chí đóng.
+Preserve closure and reopen history to analyze fix quality and closure criteria accuracy.
 
-## 10. Xử lý defect liên quan đến incident production
+## 10. Handling Defects Related to Production Incidents
 
-### Ưu tiên khôi phục và giảm tác động
+### Prioritizing Recovery and Impact Mitigation
 
-Khi có incident, phản ứng ban đầu tập trung vào an toàn và dịch vụ:
+During an incident, initial response focuses on safety and service:
 
-- Xác nhận phạm vi và mức ảnh hưởng.
-- Chỉ định người điều phối.
-- Bảo toàn log, trace và dữ liệu cần điều tra.
-- Giảm tác động bằng rollback, failover, feature flag hoặc biện pháp phù hợp.
-- Thông báo cho các bên theo quy trình.
-- Xác minh dịch vụ đã phục hồi.
-- Theo dõi dấu hiệu tái diễn.
+- Confirm scope and impact level.
+- Designate a coordinator.
+- Preserve logs, traces, and investigation data.
+- Mitigate impact via rollback, failover, feature flag, or appropriate measures.
+- Notify stakeholders per process.
+- Verify service recovery.
+- Monitor for signs of recurrence.
 
-Không chờ hoàn tất root cause analysis mới khôi phục dịch vụ nếu đã có hành động giảm tác động an toàn.
+Do not wait for root cause analysis to finish before restoring service if a safe mitigation action exists.
 
-### Liên kết incident và defect
+### Linking Incidents and Defects
 
-Một incident có thể liên quan nhiều defect; một defect có thể gây nhiều incident. Dùng liên kết để phân biệt:
+One incident may involve multiple defects; one defect may cause multiple incidents. Use links to distinguish:
 
-- Incident record: timeline, tác động, điều phối và khôi phục.
-- Defect record: hành vi sai, nguyên nhân kỹ thuật và bản sửa.
-- Problem record: mẫu lặp hoặc nguyên nhân hệ thống cần hành động dài hạn.
+- Incident record: timeline, impact, coordination, and recovery.
+- Defect record: incorrect behavior, technical cause, and fix.
+- Problem record: recurring pattern or systemic cause needing long-term action.
 
-Nếu incident được khắc phục bằng cấu hình hoặc rollback, vẫn cần đánh giá có defect sản phẩm hoặc khoảng trống quy trình cần theo dõi không.
+Even if an incident is resolved by configuration or rollback, evaluate whether a product defect or process gap still needs tracking.
 
-### Post-incident review
+### Post-Incident Review
 
-Sau khi dịch vụ ổn định, thực hiện review phù hợp mức độ sự cố:
+Once service stabilizes, conduct a review commensurate with incident severity:
 
-- Timeline và quyết định chính.
-- Phạm vi tác động và thời gian ảnh hưởng.
-- Cách phát hiện và thời gian phản ứng.
-- Điều gì giúp giảm tác động.
-- Điều gì làm chậm điều tra hoặc khôi phục.
-- Root cause và yếu tố góp phần.
-- Hành động ngăn tái diễn.
-- Owner, thời hạn và cách xác minh từng hành động.
+- Timeline and key decisions.
+- Impact scope and duration.
+- Detection method and response time.
+- What helped reduce impact.
+- What slowed investigation or recovery.
+- Root cause and contributing factors.
+- Actions to prevent recurrence.
+- Owner, deadline, and verification method for each action.
 
-Review nên tập trung vào hệ thống và điều kiện làm lỗi có thể xảy ra, không tìm người để đổ lỗi. Hành động cần có tiêu chí hoàn tất và được theo dõi đến khi đóng.
+Reviews should focus on systems and conditions that enabled the failure, not blaming individuals. Actions need completion criteria and tracking until closure.
 
-## 11. Quản lý trạng thái và quy tắc chuyển trạng thái
+## 11. Status Management and Transition Rules
 
-### Bộ trạng thái tham khảo
+### Reference Status Set
 
-Có thể dùng các trạng thái:
+Statuses may include:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| New | Vừa được ghi nhận, chưa triage |
-| Triaged | Đã phân loại và xác định bước tiếp theo |
-| Accepted | Xác nhận là lỗi cần xử lý |
-| Assigned | Đã có owner |
-| In progress | Đang điều tra hoặc sửa |
-| Blocked | Chờ điều kiện hoặc nhóm khác |
-| Ready for verification | Có bản sửa chờ xác minh |
-| Verified | Đã xác minh đạt tiêu chí |
-| Closed | Đã hoàn tất điều kiện đóng |
-| Reopened | Lỗi tái xuất hiện hoặc fix không đạt |
-| Deferred | Có quyết định hoãn và ghi nhận rủi ro |
-| Duplicate | Liên kết đến bản ghi chính |
-| Rejected/Not a defect | Có bằng chứng cho thấy không phải defect |
+| New | Newly logged, not yet triaged |
+| Triaged | Classified and next step determined |
+| Accepted | Confirmed as a defect to address |
+| Assigned | Owner assigned |
+| In progress | Under investigation or remediation |
+| Blocked | Waiting on a condition or another team |
+| Ready for verification | Fix available awaiting verification |
+| Verified | Verified against criteria |
+| Closed | Closure criteria completed |
+| Reopened | Defect recurred or fix failed |
+| Deferred | Postponed by decision with recorded risk |
+| Duplicate | Linked to primary record |
+| Rejected/Not a defect | Evidence shows it is not a defect |
 
-Tên trạng thái có thể khác theo công cụ. Điều quan trọng là định nghĩa rõ điều kiện vào/ra và ai có quyền chuyển.
+Status names may vary by tool. What matters is clearly defining entry/exit criteria and transition authority.
 
-### Kiểm soát chuyển trạng thái
+### Transition Controls
 
-Một số nguyên tắc:
+Key principles:
 
-- New sang Triaged cần đủ thông tin tối thiểu hoặc có yêu cầu bổ sung.
-- Triaged sang Assigned cần owner và priority.
-- In progress sang Ready for verification cần liên kết thay đổi và mô tả fix.
-- Ready for verification sang Verified cần bằng chứng kiểm tra.
-- Verified sang Closed cần đáp ứng tiêu chí đóng và xử lý rủi ro còn lại.
-- Closed sang Reopened cần bằng chứng lỗi còn tồn tại hoặc tái xuất hiện.
-- Deferred cần owner, lý do và ngày xem xét lại.
+- New to Triaged requires minimum information or an information request.
+- Triaged to Assigned requires an owner and priority.
+- In progress to Ready for verification requires a linked change and fix description.
+- Ready for verification to Verified requires test evidence.
+- Verified to Closed requires meeting closure criteria and handling residual risk.
+- Closed to Reopened requires evidence that the defect persists or recurred.
+- Deferred requires an owner, rationale, and review date.
 
-Không cho phép chuyển trạng thái chỉ để đáp ứng chỉ số backlog. Lịch sử chuyển trạng thái cần được lưu.
+Never allow status transitions solely to satisfy backlog metrics. Preserve status transition history.
 
-### Quản lý lỗi bị hoãn hoặc chấp nhận rủi ro
+### Managing Deferred Defects or Accepted Risks
 
-Nếu chưa sửa, ghi:
+If not fixed immediately, record:
 
-- Lý do hoãn.
-- Severity và priority hiện tại.
-- Phạm vi người dùng hoặc tính năng chịu ảnh hưởng.
-- Workaround hoặc kiểm soát bù.
-- Người chấp nhận rủi ro.
-- Ngày xem xét lại hoặc điều kiện kích hoạt.
-- Tác động nếu rủi ro xảy ra.
+- Reason for deferral.
+- Current severity and priority.
+- Scope of affected users or features.
+- Workaround or compensating controls.
+- Risk acceptor.
+- Review date or trigger condition.
+- Impact if the risk materializes.
 
-Deferred không có nghĩa lỗi đã được giải quyết. Cần rà soát khi sản phẩm, mức sử dụng hoặc điều kiện rủi ro thay đổi.
+Deferred does not mean resolved. Re-review when the product, usage, or risk conditions change.
 
-## 12. Đo lường và cải thiện quy trình lỗi
+## 12. Measuring and Improving the Defect Process
 
-### Chọn chỉ số phản ánh chất lượng xử lý
+### Selecting Metrics Reflecting Handling Quality
 
-Có thể theo dõi:
+Teams may track:
 
-- Số defect mới theo loại, thành phần và giai đoạn phát hiện.
-- Backlog theo severity, priority và tuổi lỗi.
-- Thời gian từ phát hiện đến triage.
-- Thời gian từ triage đến owner nhận xử lý.
-- Thời gian đến khi xác định nguyên nhân.
-- Thời gian từ fix đến verification và closure.
-- Tỷ lệ lỗi bị mở lại.
-- Tỷ lệ defect tái xuất hiện.
-- Tỷ lệ incident có liên kết defect và hành động hậu kiểm.
-- Tỷ lệ lỗi lọt qua từng tầng kiểm thử.
-- Số lỗi bị deferred và tuổi của quyết định hoãn.
+- New defects by type, component, and detection stage.
+- Backlog by severity, priority, and defect age.
+- Time from detection to triage.
+- Time from triage to owner pickup.
+- Time to root cause identification.
+- Time from fix to verification and closure.
+- Defect reopen rate.
+- Defect recurrence rate.
+- Rate of incidents with linked defects and postmortem actions.
+- Escaped defect rate across testing layers.
+- Number of deferred defects and age of deferral decisions.
 
-Cần định nghĩa cách đo nhất quán. Ví dụ, thời gian xử lý không nên chỉ tính từ lúc bắt đầu sửa code nếu thời gian chờ triage hoặc owner cũng là một phần của quy trình.
+Define measurements consistently. For example, resolution time should not start only when coding begins if waiting for triage or owner assignment is part of the process.
 
-### Phân tích xu hướng thay vì chạy theo số lượng
+### Analyzing Trends Instead of Chasing Counts
 
-Số defect tăng có thể do chất lượng giảm, nhưng cũng có thể do khả năng phát hiện và ghi nhận tốt hơn. Số defect giảm không nhất thiết chứng minh chất lượng tăng nếu nhóm ghi nhận thiếu hoặc đóng lỗi quá sớm.
+Rising defect counts may signal declining quality, or improved detection and logging. Falling defect counts do not necessarily prove higher quality if the team under-reports or closes defects prematurely.
 
-Kết hợp số liệu với:
+Combine metrics with:
 
-- Mức độ nghiêm trọng.
-- Tỷ lệ lỗi lọt production.
-- Mức độ bao phủ test.
-- Tỷ lệ tái diễn và mở lại.
-- Thời gian phát hiện và khôi phục.
-- Phản hồi người dùng.
-- Chất lượng bằng chứng và phân loại.
+- Severity levels.
+- Production escape rate.
+- Test coverage.
+- Recurrence and reopen rates.
+- Time to detect and recover.
+- User feedback.
+- Evidence and classification quality.
 
-### Rà soát backlog định kỳ
+### Periodic Backlog Review
 
-Trong mỗi lần rà soát:
+In each review:
 
-- Xác nhận owner và bước tiếp theo.
-- Kiểm tra lỗi quá hạn hoặc bị blocked lâu.
-- Xem xét severity/priority có thay đổi không.
-- Loại trùng và liên kết lỗi liên quan.
-- Rà soát lỗi deferred và kiểm soát bù.
-- Xác định lỗi có thể giải quyết bằng cải tiến chung.
-- Cập nhật kế hoạch hồi quy hoặc testability.
+- Confirm owners and next steps.
+- Inspect overdue or long-blocked defects.
+- Check whether severity/priority changed.
+- Deduplicate and link related defects.
+- Review deferred defects and compensating controls.
+- Identify defects solvable via shared improvements.
+- Update regression plans or testability.
 
-Một nhóm lỗi cùng nguyên nhân có thể cho thấy vấn đề kiến trúc hoặc quy trình lớn hơn một defect đơn lẻ.
+A cluster of defects sharing a root cause may point to a larger architectural or process issue than a single defect.
 
-## 13. Ví dụ: ghi nhận và xử lý lỗi thanh toán
+## 13. Example: Logging and Handling a Payment Defect
 
-Giả sử trong E2E, người dùng áp mã giảm giá và thanh toán thành công ở sandbox. Giao dịch phía nhà cung cấp báo thành công nhưng đơn hàng trong sản phẩm vẫn ở trạng thái PROCESSING sau thời gian chờ đã định.
+Suppose in E2E testing, a user applies a discount code and pays successfully in the sandbox. The provider reports success, but the order in the product stays in PROCESSING after the configured wait time.
 
-### Ghi nhận ban đầu
+### Initial Logging
 
-**Tiêu đề:** Đơn hàng vẫn PROCESSING sau callback thanh toán thành công khi có mã giảm giá.
+**Title:** Order remains PROCESSING after successful payment callback when discount code is applied.
 
-Thông tin cần có:
+Required details:
 
-- Build và commit được kiểm tra.
-- Môi trường và tenant thử nghiệm.
-- Order ID, payment reference và event ID đã che giấu thông tin nhạy cảm.
-- Mã giảm giá, tiền tệ và số tiền kỳ vọng.
-- Các bước tạo đơn và thanh toán.
-- Thời điểm callback và trạng thái quan sát được.
-- Expected: đơn chuyển sang PAID trong giới hạn đã định.
-- Actual: đơn vẫn PROCESSING sau timeout.
-- Correlation ID, trace và log worker.
-- Số lần tái hiện và seed/fixture nếu có.
+- Tested build and commit.
+- Test environment and tenant.
+- Masked order ID, payment reference, and event ID.
+- Discount code, currency, and expected amount.
+- Order creation and payment steps.
+- Callback timestamp and observed status.
+- Expected: order transitions to PAID within the defined limit.
+- Actual: order remains PROCESSING after timeout.
+- Correlation ID, trace, and worker logs.
+- Reproduction count and seed/fixture if any.
 
-### Phân loại và triage
+### Classification and Triage
 
-Ban đầu có thể phân loại là lỗi integration hoặc reliability, mức severity và priority được đánh giá theo phạm vi giao dịch bị ảnh hưởng và khả năng có workaround. Nếu đang xảy ra trên production và ngăn thanh toán hoàn tất, kích hoạt quy trình incident tương ứng.
+Initially classified as an integration or reliability defect, with severity and priority assessed by affected transaction scope and workaround availability. If occurring in production and blocking payment completion, trigger the corresponding incident process.
 
-Triage cần xác minh callback có được nhận, event có được publish, consumer có xử lý và transaction cập nhật có commit hay không. Không kết luận nhà cung cấp lỗi chỉ vì trạng thái cuối bị chậm.
+Triage must verify whether the callback was received, the event published, the consumer processed it, and the update transaction committed. Do not blame the provider merely because final state is delayed.
 
-### Điều tra và khắc phục
+### Investigation and Remediation
 
-Giả sử trace cho thấy worker nhận event nhưng transaction rollback vì trường discount amount không được ánh xạ đúng. Hành động có thể gồm:
+Suppose traces show the worker received the event, but the transaction rolled back because the discount amount field was mapped incorrectly. Actions may include:
 
-- Sửa mapping và validation dữ liệu.
-- Bổ sung test cho đơn có và không có giảm giá.
-- Thêm integration test cho callback và trạng thái đơn.
-- Bổ sung metric cho event nhận, xử lý, retry và rollback.
-- Đối soát các đơn đã bị ảnh hưởng nếu lỗi từng xảy ra ở production.
+- Fixing data mapping and validation.
+- Adding tests for orders with and without discounts.
+- Adding integration tests for callbacks and order states.
+- Adding metrics for events received, processed, retried, and rolled back.
+- Reconciling affected orders if the defect occurred in production.
 
-Nếu incident đang mở, workaround có thể là quy trình đối soát hoặc xử lý thủ công được kiểm soát cho giao dịch liên quan. Workaround phải có owner và điều kiện gỡ.
+If an incident is open, a workaround could be a controlled reconciliation or manual processing procedure for affected transactions. The workaround must have an owner and removal conditions.
 
-### Xác minh và đóng
+### Verification and Closure
 
-Sau fix:
+After the fix:
 
-- Chạy test tái hiện với fixture giảm giá.
-- Chạy contract/integration test callback.
-- Chạy E2E thanh toán và hoàn tiền liên quan.
-- Xác minh không tạo giao dịch hoặc event trùng khi retry.
-- Kiểm tra dữ liệu đơn và payment reference.
-- Lưu report, trace và commit chứa fix.
-- Đóng defect khi đủ bằng chứng; đóng incident theo tiêu chí phục hồi và hậu kiểm riêng.
+- Run the reproduction test with the discount fixture.
+- Run callback contract/integration tests.
+- Run related checkout and refund E2E tests.
+- Verify no duplicate transactions or events are created on retry.
+- Verify order data and payment references.
+- Store reports, traces, and the fixing commit.
+- Close the defect once sufficient evidence is present; close the incident per separate recovery and post-incident criteria.
 
-Ví dụ cho thấy bản ghi lỗi, incident, điều tra nguyên nhân, hành động khắc phục và xác minh cần liên kết nhưng có tiêu chí hoàn tất riêng.
+This example shows that the defect record, incident, root cause analysis, remediation actions, and verification must be linked yet maintain separate completion criteria.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Chỉ ghi tiêu đề ngắn:** người nhận không thể tái hiện hoặc đánh giá tác động.
-- **Gộp giả thuyết vào sự kiện:** làm nhóm điều tra theo hướng sai.
-- **Đồng nhất test fail với defect sản phẩm:** bỏ qua lỗi test, dữ liệu và môi trường.
-- **Dùng severity và priority như một trường:** không phân biệt mức độ nghiêm trọng với thứ tự xử lý.
-- **Không có owner:** lỗi nằm trong backlog nhưng không có bước tiếp theo.
-- **Chuyển lỗi qua chat mà không cập nhật bản ghi:** mất lịch sử và bằng chứng.
-- **Gộp lỗi chỉ vì cùng thông báo:** che giấu nguyên nhân hoặc phạm vi khác nhau.
-- **Đóng lỗi khi test chỉ pass một lần:** bỏ qua khả năng flaky hoặc điều kiện gây lỗi chưa được tái tạo.
-- **Đóng defect khi incident đã khôi phục:** nguyên nhân gốc vẫn còn.
-- **Retry hoặc workaround mà không đối soát:** có thể tạo tác dụng phụ trùng.
-- **Không thêm test hồi quy:** lỗi đã sửa có thể tái xuất hiện.
-- **Giữ lỗi deferred vô thời hạn:** rủi ro không còn được xem xét.
-- **Chỉ đo số defect:** khuyến khích đóng nhiều lỗi thay vì cải thiện chất lượng.
-- **Review incident theo hướng đổ lỗi:** làm giảm khả năng báo cáo và học hỏi.
-- **Không giữ bằng chứng có kiểm soát:** khó điều tra hoặc vô tình lưu dữ liệu nhạy cảm.
+- **Writing only a brief title:** recipients cannot reproduce or assess impact.
+- **Mixing hypotheses into facts:** misleads the investigation team.
+- **Equating test failures with product defects:** ignores test, data, and environment issues.
+- **Using severity and priority as one field:** fails to distinguish seriousness from execution order.
+- **Leaving no owner:** defects sit in the backlog without next steps.
+- **Handing off defects in chat without updating the record:** loses history and evidence.
+- **Merging defects solely by error message:** hides distinct causes or scopes.
+- **Closing defects after one passing run:** ignores flakiness or un-recreated trigger conditions.
+- **Closing the defect when the incident recovers:** leaves the root cause intact.
+- **Retrying or applying workarounds without reconciliation:** may cause duplicate side effects.
+- **Skipping regression tests:** fixed defects can reappear.
+- **Keeping deferred defects indefinitely:** risks go unreviewed.
+- **Measuring only defect counts:** incentivizes closing defects rather than improving quality.
+- **Running blame-focused incident reviews:** discourages reporting and learning.
+- **Failing to store evidence securely:** hinders investigation or accidentally exposes sensitive data.
 
-## 15. Đầu ra cần có trước khi chốt quy trình ghi nhận, phân loại và xử lý lỗi
+## 15. Required Outputs Before Finalizing the Defect Process
 
-Một quy trình đủ dùng nên có:
+A viable process should establish:
 
-1. **Từ điển khái niệm:** defect, incident, test failure, problem và root cause.
-2. **Luồng vòng đời:** phát hiện, ghi nhận, triage, giao owner, điều tra, sửa, xác minh và đóng.
-3. **Mẫu bản ghi lỗi:** triệu chứng, điều kiện, expected/actual, bước tái hiện, môi trường và bằng chứng.
-4. **Taxonomy:** loại lỗi, nguồn phát hiện, phạm vi và khả năng tái hiện.
-5. **Ma trận severity/priority:** tiêu chí, quyền quyết định và quy tắc nâng mức.
-6. **Quy tắc triage:** loại trùng, chấp nhận, từ chối, hoãn và xử lý lỗi chưa xác định.
-7. **Ma trận vai trò:** người báo cáo, QA, owner kỹ thuật, product owner và incident coordinator.
-8. **Quy trình điều tra:** tái hiện, log/trace, phân tích nguyên nhân và mức độ chắc chắn.
-9. **Quy trình khắc phục:** workaround, fix lâu dài, liên kết thay đổi và đánh giá rủi ro.
-10. **Tiêu chí xác minh/đóng:** test mục tiêu, hồi quy, bằng chứng và điều kiện mở lại.
-11. **Quy trình incident:** giảm tác động, khôi phục, liên kết defect và post-incident review.
-12. **Chỉ số và lịch rà soát:** backlog, tuổi lỗi, thời gian xử lý, lỗi mở lại và xu hướng lỗi lọt.
+1. **Glossary of terms:** defect, incident, test failure, problem, and root cause.
+2. **Lifecycle flow:** detection, logging, triage, owner assignment, investigation, fix, verification, and closure.
+3. **Defect record template:** symptom, conditions, expected/actual, reproduction steps, environment, and evidence.
+4. **Taxonomy:** defect type, detection source, scope, and reproducibility.
+5. **Severity/priority matrix:** criteria, decision authority, and escalation rules.
+6. **Triage rules:** deduplication, acceptance, rejection, deferral, and handling undetermined failures.
+7. **Role matrix:** reporter, QA, technical owner, product owner, and incident coordinator.
+8. **Investigation workflow:** reproduction, logs/traces, root cause analysis, and confidence levels.
+9. **Remediation workflow:** workaround, long-term fix, change linking, and risk assessment.
+10. **Verification/closure criteria:** targeted tests, regression, evidence, and reopening conditions.
+11. **Incident workflow:** impact mitigation, recovery, defect linking, and post-incident review.
+12. **Metrics and review cadence:** backlog, defect age, resolution time, reopened defects, and escape trends.
 
-Trước khi áp dụng, hãy rà soát:
+Before applying, review:
 
-- Người báo cáo có biết nơi ghi nhận và thông tin tối thiểu cần cung cấp không?
-- Bản ghi có ID, phiên bản, môi trường, bước tái hiện và expected/actual không?
-- Bằng chứng có thể truy vết và được bảo vệ dữ liệu nhạy cảm không?
-- Defect, incident và test failure có được phân biệt không?
-- Severity và priority có tiêu chí và người quyết định rõ không?
-- Mỗi lỗi đang mở có owner và bước tiếp theo không?
-- Lỗi trùng, lỗi blocked và lỗi deferred có được quản lý không?
-- Điều tra có phân biệt sự kiện, giả thuyết và kết luận không?
-- Bản sửa có liên kết commit, build và test hồi quy không?
-- Tiêu chí đóng và mở lại có bằng chứng không?
-- Incident có được khôi phục trước, rồi liên kết với defect và hành động ngăn tái diễn không?
-- Chỉ số có đo chất lượng xử lý thay vì chỉ đếm số lỗi không?
+- Do reporters know where to log defects and the minimum information required?
+- Do records have IDs, versions, environments, reproduction steps, and expected/actual results?
+- Is evidence traceable and protected against sensitive data exposure?
+- Are defects, incidents, and test failures clearly distinguished?
+- Do severity and priority have clear criteria and decision makers?
+- Does every open defect have an owner and next step?
+- Are duplicates, blocked, and deferred defects actively managed?
+- Does investigation distinguish facts, hypotheses, and conclusions?
+- Are fixes linked to commits, builds, and regression tests?
+- Do closure and reopening criteria require evidence?
+- Are incidents recovered first, then linked to defects and recurrence-prevention actions?
+- Do metrics measure handling quality rather than just counting defects?
 
-Thống nhất quy trình ghi nhận, phân loại và xử lý lỗi giúp thông tin không bị thất lạc giữa các nhóm, ưu tiên phản ánh đúng rủi ro và mỗi bản sửa được xác minh trước khi đóng. Khi quy trình kết nối kiểm thử, phát triển và vận hành, nhóm có thể rút ngắn thời gian từ phát hiện đến nguyên nhân, giảm lỗi tái diễn và biến mỗi defect hoặc incident thành cơ hội cải thiện sản phẩm cùng hệ thống kiểm thử.
-
+Standardizing the defect logging, classification, and handling process ensures information is not lost across teams, priorities accurately reflect risk, and every fix is verified before closure. When the process connects testing, development, and operations, teams shorten the time from detection to root cause, reduce recurring defects, and turn every defect or incident into an opportunity to improve both the product and the testing system.

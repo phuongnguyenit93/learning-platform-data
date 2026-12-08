@@ -1,12 +1,12 @@
-# Mã trung gian
+# Intermediate Representation
 
-## 1. Mã trung gian trong quá trình biên dịch và thông dịch
+## 1. Intermediate Representation in Compilation and Interpretation
 
-Một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) thường được viết để mô tả quy tắc, cấu hình, truy vấn hoặc quy trình trong một lĩnh vực cụ thể. Để thực hiện nội dung đó, công cụ DSL cần chuyển văn bản nguồn thành một dạng biểu diễn mà máy có thể phân tích, kiểm tra, tối ưu hóa và thực thi.
+A Domain-Specific Language (DSL) is typically written to describe rules, configurations, queries, or workflows in a specific domain. To execute that content, DSL tooling must transform the source text into a representation that a machine can analyze, validate, optimize, and execute.
 
-**Mã trung gian (Intermediate Representation — IR)** là một biểu diễn chương trình nằm giữa ngôn ngữ nguồn và dạng thực thi hoặc mã đích. IR giữ lại cấu trúc và ý nghĩa cần thiết cho các bước xử lý tiếp theo, đồng thời có thể loại bỏ một số chi tiết chỉ phục vụ cú pháp bề mặt.
+An **Intermediate Representation (IR)** is a program representation situated between the source language and the execution form or target code. An IR preserves the structure and meaning needed for subsequent processing steps while potentially discarding details that exist solely for surface syntax.
 
-Ví dụ, người dùng viết:
+For example, a user writes:
 
 ~~~text
 pipeline "paid-orders" {
@@ -16,7 +16,7 @@ pipeline "paid-orders" {
 }
 ~~~
 
-Parser có thể tạo AST gồm khai báo pipeline, nguồn dữ liệu, biểu thức lọc và đầu ra. Một bước lowering có thể chuyển AST sang IR mô tả rõ các thao tác đọc, lọc và ghi:
+The parser can build an AST containing the pipeline declaration, data source, filter expression, and output. A lowering step can translate the AST into an IR that explicitly describes the read, filter, and write operations:
 
 ~~~text
 %source = read_csv("orders.csv")
@@ -26,31 +26,31 @@ Parser có thể tạo AST gồm khai báo pipeline, nguồn dữ liệu, biểu
 write_csv(%selected, "paid-orders.csv")
 ~~~
 
-Đây là IR minh họa, không phải cú pháp chuẩn của một công cụ cụ thể. Nó làm rõ các thao tác và giá trị trung gian để compiler có thể kiểm tra kiểu, tối ưu hóa hoặc chuyển sang một backend khác.
+This is an illustrative IR, not the standard syntax of a specific tool. It makes operations and intermediate values explicit so the compiler can check types, optimize, or lower to another backend.
 
-IR không nhất thiết là mã máy hay bytecode. Nó có thể là cây, đồ thị, danh sách lệnh, dạng ba địa chỉ, SSA, bytecode của một máy ảo hoặc một cấu trúc dữ liệu có kiểu riêng. Mức trừu tượng được chọn tùy mục tiêu của DSL và các backend cần hỗ trợ.
+An IR does not have to be machine code or bytecode. It can be a tree, graph, instruction list, three-address form, SSA, bytecode for a virtual machine, or a custom typed data structure. The level of abstraction is chosen based on the DSL's goals and the backends to be supported.
 
-## 2. Vì sao compiler cần mã trung gian?
+## 2. Why Does a Compiler Need Intermediate Representation?
 
-Nếu compiler chuyển trực tiếp mọi cấu trúc của DSL sang mã đích, parser, kiểm tra ngữ nghĩa, tối ưu hóa và backend có thể bị phụ thuộc chặt vào nhau. Khi thêm một cú pháp mới hoặc một backend mới, nhiều phần của hệ thống có thể phải thay đổi.
+If a compiler directly converts every DSL construct into target code, the parser, semantic checker, optimizer, and backend can become tightly coupled. Adding a new syntax or a new backend might require modifying many parts of the system.
 
-IR tạo ra một ranh giới giữa cách người dùng viết chương trình và cách hệ thống thực hiện chương trình.
+An IR creates a boundary between how users write programs and how the system executes them.
 
-Các mục đích chính:
+Primary purposes:
 
-1. **Tách ngôn ngữ nguồn khỏi backend.** Nhiều cú pháp DSL có thể được chuyển về cùng một IR, sau đó dùng chung các bước phân tích và tối ưu.
-2. **Tách cú pháp khỏi ngữ nghĩa thực thi.** AST giữ cấu trúc gần nguồn; IR có thể biểu diễn rõ thao tác và luồng điều khiển.
-3. **Chuẩn hóa chương trình.** Các dạng cú pháp khác nhau nhưng cùng ý nghĩa có thể được chuyển về một cấu trúc thống nhất.
-4. **Tối ưu hóa.** Compiler có thể phân tích và biến đổi IR mà không phải xử lý trực tiếp mọi chi tiết của DSL.
-5. **Hỗ trợ nhiều nền tảng.** Một IR có thể được dịch sang Java, SQL, bytecode, mã máy hoặc một workflow engine.
-6. **Kiểm tra và gỡ lỗi.** IR có thể được in ra, lưu lại hoặc kiểm tra độc lập với parser.
-7. **Tái sử dụng hạ tầng compiler.** Nhiều tính năng như phân tích luồng dữ liệu, kiểm tra kiểu hoặc sinh mã có thể dùng chung trên IR.
+1. **Decoupling the source language from backends.** Multiple DSL syntaxes can lower into the same IR and then share analysis and optimization steps.
+2. **Separating syntax from execution semantics.** The AST keeps structure close to source; the IR can explicitly represent operations and control flow.
+3. **Normalizing programs.** Different syntactic forms with identical meaning can be lowered to a single unified structure.
+4. **Optimization.** The compiler can analyze and transform the IR without dealing directly with every surface detail of the DSL.
+5. **Supporting multiple platforms.** A single IR can be translated into Java, SQL, bytecode, machine code, or a workflow engine.
+6. **Inspection and debugging.** An IR can be printed, persisted, or inspected independently of the parser.
+7. **Reusing compiler infrastructure.** Capabilities like data-flow analysis, type checking, or code generation can be shared over the IR.
 
-Một IR tốt giảm sự phụ thuộc giữa các thành phần. Tuy nhiên, thêm IR cũng tạo chi phí thiết kế, chuyển đổi và duy trì. DSL rất nhỏ, chỉ có một backend đơn giản, đôi khi có thể hoạt động tốt với AST trực tiếp. IR có giá trị rõ hơn khi ngôn ngữ có nhiều loại thao tác, cần tối ưu hoặc cần hỗ trợ nhiều đích thực thi.
+A good IR reduces coupling between components. However, adding an IR also introduces design, translation, and maintenance costs. A very small DSL with a single simple backend can sometimes work fine directly from the AST. An IR shows clearer value when the language has many operation types, needs optimization, or must support multiple execution targets.
 
-## 3. Vị trí của IR trong compiler pipeline
+## 3. Position of IR in the Compiler Pipeline
 
-Một pipeline biên dịch thường có cấu trúc:
+A compilation pipeline typically has the following structure:
 
 ~~~text
 DSL source
@@ -80,20 +80,20 @@ Target code / bytecode / execution plan
 Runtime or target platform
 ~~~
 
-Đây là mô hình khái quát. Một compiler có thể có nhiều IR ở các mức khác nhau và nhiều bước chuyển đổi. Một số hệ thống thực hiện một phần kiểm tra ngữ nghĩa trong lúc tạo IR; một số khác dùng IR ngay từ đầu và không tạo AST riêng.
+This is a conceptual model. A compiler can have multiple IRs at different levels and multiple lowering steps. Some systems perform part of semantic checking while constructing the IR; others use an IR right from the start without building a separate AST.
 
-### 3.1. AST và IR
+### 3.1. AST and IR
 
-AST (Abstract Syntax Tree) thường phản ánh cấu trúc có ý nghĩa của ngôn ngữ nguồn. IR thường được tổ chức để phục vụ phân tích, tối ưu hoặc thực thi.
+An AST (Abstract Syntax Tree) typically reflects the meaningful structure of the source language. An IR is typically organized for analysis, optimization, or execution.
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 let total = price * quantity
 output total
 ~~~
 
-AST giản lược:
+Simplified AST:
 
 ~~~text
 Program
@@ -105,7 +105,7 @@ Program
     └── Name("total")
 ~~~
 
-Một IR dạng lệnh:
+An instruction-based IR:
 
 ~~~text
 %0 = load price
@@ -116,48 +116,48 @@ store total, %2
 output %3
 ~~~
 
-AST giữ khai báo và cấu trúc biểu thức theo ngôn ngữ. IR thể hiện các phép đọc, nhân, ghi và output thành những thao tác riêng.
+The AST preserves declarations and expression structure from the source language. The IR breaks reading, multiplying, storing, and outputting into individual operations.
 
-| Tiêu chí | AST | IR |
+| Criterion | AST | IR |
 |---|---|---|
-| Trọng tâm | Cấu trúc cú pháp có ý nghĩa | Thao tác và quan hệ cần cho compiler/runtime |
-| Quan hệ với DSL | Thường gần với cấu trúc nguồn | Có thể độc lập hơn với cú pháp nguồn |
-| Chi tiết ngôn ngữ | Có thể giữ loại khai báo và biểu thức riêng | Có thể chuẩn hóa nhiều cấu trúc về một tập lệnh nhỏ |
-| Tối ưu hóa | Có thể thực hiện | Thường thuận tiện hơn cho nhiều phép tối ưu |
-| Backend | Có thể sinh mã trực tiếp | Có thể dùng chung nhiều backend |
-| Thông tin nguồn | Thường gắn với vị trí nguồn | Cần giữ hoặc truyền source mapping để chẩn đoán |
+| Focus | Meaningful syntactic structure | Operations and relationships needed by compiler/runtime |
+| Relation to DSL | Usually close to source structure | Can be more independent of source syntax |
+| Language details | Can retain distinct declaration and expression kinds | Can normalize many constructs to a small instruction set |
+| Optimization | Possible | Usually more convenient for many optimizations |
+| Backend | Can generate code directly | Can be shared across multiple backends |
+| Source info | Usually attached to source locations | Needs to keep or propagate source mappings for diagnostics |
 
-Ranh giới không tuyệt đối. Một AST được chuẩn hóa có thể đóng vai trò IR; một IR dạng cây có thể trông giống AST. Điều quan trọng là mục đích và các bất biến của biểu diễn, không phải tên gọi.
+The boundary is not absolute. A normalized AST can serve as an IR; a tree-based IR can resemble an AST. What matters is the purpose and invariants of the representation, not its label.
 
-### 3.2. Semantic analysis trước khi tạo IR
+### 3.2. Semantic Analysis Before Creating IR
 
-Trước khi lowering, compiler thường cần giải quyết tên, kiểm tra kiểu và xác nhận các quy tắc miền.
+Before lowering, the compiler usually needs to resolve names, check types, and validate domain rules.
 
-Ví dụ:
+For example:
 
 ~~~text
 filter amount > "large"
 ~~~
 
-Parser có thể tạo AST hợp lệ vì cấu trúc biểu thức đúng. Nhưng nếu amount là số và "large" là chuỗi, phép so sánh có thể không hợp lệ theo kiểu. Compiler nên phát hiện lỗi trước khi tạo IR thực thi, hoặc đánh dấu lỗi rõ nếu IR được tạo để phục vụ phân tích tiếp.
+The parser can build a valid AST because the expression structure is syntactically correct. Yet if `amount` is numeric and `"large"` is a string, the comparison may be invalid by type. The compiler should catch the error before producing executable IR, or clearly mark errors if the IR is built for further analysis.
 
-### 3.3. Nhiều tầng IR
+### 3.3. Multiple Tiers of IR
 
-Một compiler có thể có:
+A compiler can have:
 
-- High-level IR (HIR): giữ các thao tác gần với khái niệm của DSL.
-- Mid-level IR (MIR): chuẩn hóa cấu trúc, thể hiện luồng điều khiển và giá trị rõ hơn.
-- Low-level IR (LIR): gần với lệnh máy ảo hoặc kiến trúc đích.
+- High-level IR (HIR): keeps operations close to DSL concepts.
+- Mid-level IR (MIR): normalizes structures and makes control flow and values more explicit.
+- Low-level IR (LIR): close to virtual machine instructions or target architecture.
 
-Tên gọi và số tầng không phải chuẩn bắt buộc. Mục tiêu là mỗi tầng có mức trừu tượng và hợp đồng rõ ràng.
+Naming and tier counts are not rigid standards. The goal is for each tier to have a clear abstraction level and contract.
 
-## 4. Những dạng biểu diễn IR phổ biến
+## 4. Common Forms of IR Representation
 
-IR có nhiều hình thức. Không có một dạng phù hợp cho mọi compiler.
+IRs take many shapes. No single form fits every compiler.
 
-### 4.1. IR dạng cây
+### 4.1. Tree-Based IR
 
-IR dạng cây giữ quan hệ bao chứa giữa các biểu thức và thao tác:
+A tree-based IR preserves containment relationships among expressions and operations:
 
 ~~~text
 Filter
@@ -169,11 +169,11 @@ Filter
         └── Constant(100)
 ~~~
 
-Dạng cây gần với AST, dễ biểu diễn biểu thức lồng nhau và thuận tiện cho visitor đệ quy. Tuy nhiên, các giá trị được dùng nhiều lần hoặc các nhánh luồng điều khiển phức tạp có thể khó biểu diễn nếu chỉ dựa vào quan hệ cha-con.
+Tree form is close to an AST, easy for representing nested expressions, and convenient for recursive visitors. However, values reused multiple times or complex control-flow branches can be awkward to represent solely through parent-child relationships.
 
-### 4.2. IR dạng danh sách lệnh
+### 4.2. Instruction-List IR
 
-Một danh sách lệnh tuyến tính biểu diễn mỗi thao tác thành một instruction:
+A linear instruction list represents each operation as an instruction:
 
 ~~~text
 %1 = load_field "amount"
@@ -182,13 +182,13 @@ Một danh sách lệnh tuyến tính biểu diễn mỗi thao tác thành một
 %4 = filter %input, %3
 ~~~
 
-Mỗi lệnh có opcode, toán hạng và có thể có kết quả. Dạng này thuận tiện cho interpreter, kiểm tra instruction và các phép tối ưu cục bộ.
+Each instruction has an opcode, operands, and optionally a result. This form is convenient for interpreters, instruction validation, and local optimizations.
 
-### 4.3. Three-address code
+### 4.3. Three-Address Code
 
-Three-address code (TAC) là dạng IR trong đó mỗi lệnh thường có tối đa một toán tử chính và một số lượng toán hạng nhỏ, thường là ba địa chỉ gồm đích và hai nguồn.
+Three-address code (TAC) is an IR form in which each instruction typically has at most one primary operator and a small number of operands, usually three addresses consisting of a destination and two sources.
 
-Ví dụ:
+For example:
 
 ~~~text
 t1 = price * quantity
@@ -196,15 +196,15 @@ t2 = discount * quantity
 t3 = t1 - t2
 ~~~
 
-TAC làm biểu thức phức tạp thành chuỗi bước đơn giản. Tên t1, t2, t3 là giá trị tạm. Dạng này giúp phân tích luồng dữ liệu và tối ưu hóa dễ hơn so với một biểu thức lồng sâu.
+TAC turns complex expressions into a sequence of simple steps. Names `t1`, `t2`, `t3` are temporary values. This form makes data-flow analysis and optimization easier than deeply nested expressions.
 
-Tên three-address không có nghĩa mọi instruction trong mọi IR đều phải có đúng ba trường. Các lệnh nhảy, gọi hàm hoặc truy cập bộ nhớ có thể có cấu trúc riêng.
+The name "three-address" does not mean every instruction in every IR has exactly three fields. Jumps, function calls, or memory accesses may have their own structures.
 
-### 4.4. Control-flow graph
+### 4.4. Control-Flow Graph
 
-Control-flow graph (CFG) biểu diễn luồng điều khiển bằng các basic block và cạnh chuyển tiếp. Mỗi basic block là một chuỗi lệnh có một điểm vào và một điểm ra theo quy tắc của IR; luồng điều khiển chỉ chuyển vào block tại điểm đầu và rời block qua terminator ở cuối.
+A control-flow graph (CFG) represents control flow using basic blocks and transition edges. Each basic block is a sequence of instructions with a single entry point and a single exit point per IR rules; control enters a block only at the start and leaves through a terminator at the end.
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 if amount > 100 {
@@ -214,7 +214,7 @@ if amount > 100 {
 }
 ~~~
 
-CFG giản lược:
+Simplified CFG:
 
 ~~~text
           [entry]
@@ -230,13 +230,13 @@ CFG giản lược:
            [exit]
 ~~~
 
-CFG hữu ích cho tối ưu hóa nhánh, phân tích khả năng đi tới, liveness, dominance và các phép biến đổi luồng điều khiển.
+CFGs are useful for branch optimization, reachability analysis, liveness, dominance, and control-flow transformations.
 
-### 4.5. SSA form
+### 4.5. SSA Form
 
-Static Single Assignment (SSA) là một dạng IR trong đó mỗi biến hoặc giá trị ảo được gán đúng một lần. Khi giá trị có thể đến từ nhiều nhánh, SSA dùng phi node để hợp nhất các giá trị tại điểm gặp.
+Static Single Assignment (SSA) is an IR form where each variable or virtual value is assigned exactly once. When a value can arrive from multiple branches, SSA uses a phi node to merge values at the join point.
 
-Ví dụ:
+For example:
 
 ~~~text
 if condition:
@@ -246,7 +246,7 @@ else:
 use(x)
 ~~~
 
-Biểu diễn SSA giản lược:
+Simplified SSA representation:
 
 ~~~text
 entry:
@@ -265,13 +265,13 @@ merge:
     use(x3)
 ~~~
 
-Phi node chọn giá trị tương ứng với cạnh đi vào block merge. SSA làm quan hệ định nghĩa-sử dụng rõ ràng, hỗ trợ constant propagation, dead code elimination và nhiều phép phân tích khác.
+The phi node selects the value corresponding to the incoming edge entering `merge`. SSA makes definition-use relationships explicit, supporting constant propagation, dead code elimination, and many other analyses.
 
 ### 4.6. Bytecode
 
-Bytecode là mã lệnh ở dạng nhị phân hoặc dạng mã hóa gọn cho một máy ảo. Nó thường gần với instruction set của runtime hơn HIR hoặc TAC.
+Bytecode is instruction code in binary or a compact encoded form for a virtual machine. It is usually closer to the runtime's instruction set than HIR or TAC.
 
-Ví dụ minh họa dạng stack bytecode:
+Illustrative stack bytecode example:
 
 ~~~text
 LOAD price
@@ -280,15 +280,15 @@ MUL
 STORE total
 ~~~
 
-Bytecode có thể được thông dịch trực tiếp hoặc được JIT compiler chuyển tiếp sang mã máy. Không phải mọi IR đều là bytecode; bytecode là một lựa chọn biểu diễn thường dùng khi DSL có runtime hoặc VM riêng.
+Bytecode can be interpreted directly or compiled further to machine code by a JIT compiler. Not every IR is bytecode; bytecode is a common representation choice when a DSL has a custom runtime or VM.
 
-## 5. High-level IR và low-level IR
+## 5. High-Level IR and Low-Level IR
 
-IR có thể giữ khái niệm miền ở mức cao hoặc chuyển thành các thao tác gần máy hơn.
+An IR can keep domain concepts at a high level or lower them into operations closer to the machine.
 
-### 5.1. High-level IR
+### 5.1. High-Level IR
 
-HIR có thể chứa lệnh như:
+HIR can contain instructions such as:
 
 ~~~text
 %orders = read_table("orders")
@@ -297,11 +297,11 @@ HIR có thể chứa lệnh như:
 write_table %totals to "summary"
 ~~~
 
-Các instruction như filter_rows hoặc group_and_sum gần với khái niệm DSL. HIR dễ ánh xạ về quy tắc miền, thuận tiện cho kiểm tra chính sách và tối ưu theo cấu trúc dữ liệu.
+Instructions like `filter_rows` or `group_and_sum` are close to DSL concepts. HIR maps easily back to domain rules and is convenient for policy checking and data-structure optimizations.
 
-### 5.2. Low-level IR
+### 5.2. Low-Level IR
 
-LIR có thể phân rã các thao tác thành bước cơ bản:
+LIR breaks operations down into primitive steps:
 
 ~~~text
 %row = iterator_next %source
@@ -310,32 +310,32 @@ LIR có thể phân rã các thao tác thành bước cơ bản:
 branch_if %c1, block_keep, block_next
 ~~~
 
-LIR ít phụ thuộc vào cú pháp hoặc khái niệm cấp cao, nhưng thường cần nhiều instruction hơn và khó đọc hơn đối với người dùng miền.
+LIR depends less on syntax or high-level concepts, though it typically requires more instructions and is harder for domain users to read.
 
-### 5.3. Lý do giữ nhiều tầng
+### 5.3. Reasons for Keeping Multiple Tiers
 
-HIR thuận tiện cho tối ưu theo miền, chẳng hạn đẩy filter xuống database hoặc hợp nhất hai phép chiếu. LIR thuận tiện cho phân bổ thanh ghi, sinh bytecode hoặc mã máy. Giữ cả hai giúp mỗi bước làm việc ở mức phù hợp.
+HIR is convenient for domain optimizations, such as pushing filters down to a database or fusing two projections. LIR is convenient for register allocation, bytecode generation, or machine code emission. Keeping both lets each step operate at the right level.
 
-Không nên tạo quá nhiều tầng chỉ để chia nhỏ tên gọi. Mỗi IR nên có nhiệm vụ rõ, các phép chuyển đổi có thể kiểm tra và lợi ích đủ lớn để bù chi phí duy trì.
+Do not create too many tiers just to subdivide names. Each IR should have a clear purpose, verifiable transformations, and benefits large enough to justify maintenance overhead.
 
-## 6. Cấu trúc dữ liệu của một IR
+## 6. Data Structures of an IR
 
-Một IR dạng instruction thường cần các thành phần:
+An instruction-based IR typically needs the following components:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 |---|---|
-| Module hoặc Program | Đơn vị chứa các hàm, block hoặc khai báo |
-| Function | Nhóm instruction có đầu vào và kết quả |
-| Basic block | Chuỗi instruction có luồng điều khiển tuần tự |
-| Instruction | Một thao tác cụ thể |
-| Operand | Giá trị, hằng số, symbol hoặc tham chiếu |
-| Result | Giá trị do instruction tạo ra |
-| Type | Kiểu của giá trị hoặc instruction |
-| Terminator | Lệnh kết thúc block như return, branch hoặc jump |
-| Source location | Liên kết về vị trí DSL gốc |
-| Metadata | Thông tin phục vụ debug, tối ưu hoặc backend |
+| Module or Program | Unit containing functions, blocks, or declarations |
+| Function | Group of instructions with inputs and a result |
+| Basic block | Sequence of instructions with sequential control flow |
+| Instruction | A concrete operation |
+| Operand | Value, constant, symbol, or reference |
+| Result | Value produced by an instruction |
+| Type | Type of a value or instruction |
+| Terminator | Block-ending instruction such as return, branch, or jump |
+| Source location | Link back to original DSL position |
+| Metadata | Information for debugging, optimization, or backend |
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 Module
@@ -350,40 +350,40 @@ Module
 
 ### 6.1. Opcode
 
-Opcode xác định loại thao tác, chẳng hạn add, multiply, load, store, call, branch hoặc return. Một tập opcode nhỏ giúp interpreter và optimizer đơn giản hơn.
+The opcode identifies the operation kind, such as `add`, `multiply`, `load`, `store`, `call`, `branch`, or `return`. A small opcode set keeps the interpreter and optimizer simpler.
 
-Opcode nên có ngữ nghĩa rõ: kiểu toán hạng, số lượng toán hạng, kiểu kết quả, tác dụng phụ và điều kiện lỗi. Nếu cùng một opcode có hành vi không nhất quán tùy ngữ cảnh, các phép tối ưu có thể không an toàn.
+Opcodes should have clear semantics: operand types, operand count, result type, side effects, and error conditions. If the same opcode behaves inconsistently depending on context, optimizations may become unsafe.
 
 ### 6.2. Operand
 
-Operand có thể là:
+An operand can be:
 
-- Giá trị tạm do instruction khác tạo ra.
-- Hằng số như số, chuỗi hoặc Boolean.
-- Tham số của hàm.
-- Symbol hoặc địa chỉ tài nguyên.
-- Block đích của branch.
-- Kiểu hoặc metadata tùy instruction.
+- A temporary value produced by another instruction.
+- A constant such as a number, string, or Boolean.
+- A function parameter.
+- A symbol or resource address.
+- A branch target block.
+- A type or metadata depending on the instruction.
 
-Phân biệt operand với result giúp xác định quan hệ định nghĩa-sử dụng trong IR.
+Distinguishing operands from results helps determine definition-use relationships in the IR.
 
 ### 6.3. Terminator
 
-Trong CFG, basic block thường kết thúc bằng một terminator như:
+In a CFG, a basic block typically ends with a terminator such as:
 
-- return: kết thúc hàm.
-- jump: chuyển đến block khác.
-- branch: chọn một trong các block theo điều kiện.
-- switch: chọn block theo giá trị.
-- throw: chuyển sang xử lý ngoại lệ hoặc kết thúc theo mô hình lỗi.
+- `return`: terminates the function.
+- `jump`: transfers to another block.
+- `branch`: selects one of several blocks based on a condition.
+- `switch`: selects a block based on a value.
+- `throw`: transfers to exception handling or exits under the error model.
 
-Một block không nên có instruction thông thường sau terminator. Đây là một bất biến có thể được verifier kiểm tra.
+A block should not contain normal instructions after its terminator. This is an invariant that a verifier can check.
 
-## 7. Lowering: chuyển AST thành IR
+## 7. Lowering: Translating AST to IR
 
-Lowering là quá trình chuyển một biểu diễn ở mức trừu tượng cao sang biểu diễn cụ thể hơn hoặc gần với backend hơn. Quá trình này có thể diễn ra qua nhiều tầng.
+Lowering is the process of converting a higher-level representation into a more concrete one closer to the backend. This process can occur across multiple tiers.
 
-Ví dụ AST:
+Example AST:
 
 ~~~text
 Multiply
@@ -393,7 +393,7 @@ Multiply
 └── Name("quantity")
 ~~~
 
-Một lowering sang TAC:
+Lowering to TAC:
 
 ~~~text
 t1 = load price
@@ -403,26 +403,26 @@ t4 = load quantity
 t5 = multiply t3, t4
 ~~~
 
-### 7.1. Ánh xạ biểu thức
+### 7.1. Mapping Expressions
 
-Với biểu thức, AST builder hoặc IR generator có thể đệ quy:
+For expressions, the AST builder or IR generator can recurse:
 
-1. Hạ biểu thức con bên trái.
-2. Hạ biểu thức con bên phải.
-3. Tạo instruction cho toán tử hiện tại.
-4. Trả về giá trị tạm do instruction tạo ra.
+1. Lower the left child expression.
+2. Lower the right child expression.
+3. Emit the instruction for the current operator.
+4. Return the temporary value created by the instruction.
 
-Đối với phép cộng, hàm lowering có thể trả về một IR value đại diện kết quả phép cộng. Nút cha dùng value đó làm operand.
+For addition, the lowering function can return an IR value representing the sum. The parent node uses that value as its operand.
 
-### 7.2. Ánh xạ câu lệnh
+### 7.2. Mapping Statements
 
-Một câu lệnh gán:
+An assignment statement:
 
 ~~~text
 total = price * quantity
 ~~~
 
-có thể thành:
+can become:
 
 ~~~text
 %price = load_variable "price"
@@ -431,22 +431,22 @@ có thể thành:
 store_variable "total", %product
 ~~~
 
-Nếu IR dùng SSA, phép gán có thể tạo một version mới của giá trị thay vì cập nhật một biến có tên.
+If the IR uses SSA, the assignment can create a new version of the value rather than mutating a named variable.
 
-### 7.3. Ánh xạ điều kiện
+### 7.3. Mapping Conditionals
 
-Một cấu trúc if/else trong AST thường được chuyển thành các block và branch:
+An `if`/`else` construct in the AST is usually lowered to blocks and branches:
 
 ~~~text
 %condition = greater_than %amount, 100
 branch_if %condition, then_block, else_block
 ~~~
 
-Sau đó mỗi nhánh được hạ vào block riêng và kết thúc bằng jump đến block hợp nhất nếu cần.
+Then each branch is lowered into its own block and ends with a jump to a merge block if needed.
 
-### 7.4. Ánh xạ vòng lặp
+### 7.4. Mapping Loops
 
-Vòng lặp có thể được hạ thành các block kiểm tra điều kiện, thân vòng lặp và điểm thoát:
+A loop can be lowered into condition-check blocks, a loop body, and an exit point:
 
 ~~~text
 entry:
@@ -465,53 +465,53 @@ loop_exit:
     return
 ~~~
 
-Đây là dạng minh họa. Cách xử lý biến vòng lặp và giá trị cập nhật phụ thuộc IR có dùng SSA hay không.
+This is an illustrative form. How loop variables and updated values are handled depends on whether the IR uses SSA.
 
-## 8. Basic block và control-flow graph
+## 8. Basic Blocks and Control-Flow Graphs
 
-Basic block là một chuỗi instruction mà luồng điều khiển đi vào từ đầu block và đi ra ở cuối block. Không có nhánh vào giữa block; lệnh kết thúc quyết định nơi thực thi tiếp theo.
+A basic block is a sequence of instructions where control enters at the beginning of the block and exits at the end. There are no jumps into the middle of the block; the terminating instruction decides where execution goes next.
 
-### 8.1. Xác định basic block
+### 8.1. Identifying Basic Blocks
 
-Các vị trí thường bắt đầu basic block:
+Positions that typically start a basic block:
 
-- Entry của hàm.
-- Đích của một branch hoặc jump.
-- Instruction đứng ngay sau một terminator có thể chuyển luồng.
+- Function entry.
+- Target of a branch or jump.
+- Instruction immediately following a control-transfer terminator.
 
-Một thuật toán chia block thường:
+A block-splitting algorithm typically:
 
-1. Xác định leader là instruction đầu tiên, mọi đích nhảy và instruction ngay sau lệnh chuyển luồng.
-2. Mỗi leader mở đầu một block.
-3. Gom các instruction tiếp theo cho đến trước leader kế tiếp hoặc terminator.
-4. Tạo cạnh CFG từ terminator của mỗi block đến block đích.
+1. Identifies leaders: the first instruction, all jump targets, and instructions immediately following control transfers.
+2. Starts a block at each leader.
+3. Collects subsequent instructions up to the next leader or terminator.
+4. Adds CFG edges from each block's terminator to its target blocks.
 
-### 8.2. Cạnh điều khiển
+### 8.2. Control Edges
 
-Một block có thể có:
+A block can have:
 
-- Không có successor nếu kết thúc hàm hoặc ném lỗi.
-- Một successor nếu jump vô điều kiện.
-- Hai successor nếu branch Boolean.
-- Nhiều successor nếu switch hoặc dispatch.
+- No successors if it ends the function or throws an error.
+- One successor for an unconditional jump.
+- Two successors for a Boolean branch.
+- Multiple successors for a switch or dispatch.
 
-Predecessor là các block có cạnh đi vào block hiện tại. Thông tin predecessor và successor hỗ trợ phân tích luồng điều khiển.
+Predecessors are blocks with edges entering the current block. Predecessor and successor information supports control-flow analysis.
 
 ### 8.3. Reachability
 
-Một block reachable nếu có đường đi từ entry đến block đó. Block không thể đi tới có thể chứa mã không bao giờ chạy và là ứng viên cho dead code elimination.
+A block is reachable if there is a path from entry to that block. Unreachable blocks may contain code that can never execute and are candidates for dead code elimination.
 
-Không nên xóa block chỉ vì không thấy cạnh trực tiếp từ entry; cần duyệt toàn bộ đồ thị và xét các quy tắc đặc biệt của exception handler hoặc entry phụ.
+Do not delete a block merely because no direct edge from entry is visible; traverse the entire graph and account for special rules such as exception handlers or secondary entry points.
 
 ### 8.4. Dominance
 
-Block A dominate block B nếu mọi đường đi từ entry đến B đều phải đi qua A. Dominance giúp xác định vị trí có thể đặt một phép tính để nó luôn xảy ra trước một block khác, và là nền tảng cho một số thuật toán xây dựng SSA.
+Block A dominates block B if every path from entry to B must pass through A. Dominance helps determine where a computation can be placed so that it always executes before another block, and serves as the foundation for several SSA construction algorithms.
 
 ## 9. Static Single Assignment (SSA)
 
-SSA làm cho mỗi giá trị được định nghĩa một lần. Thay vì gán lại cùng một biến, compiler tạo version mới cho mỗi lần định nghĩa.
+SSA ensures each value is defined once. Instead of reassigning the same variable, the compiler creates a new version for each definition.
 
-Ví dụ nguồn:
+Example source:
 
 ~~~text
 x = 1
@@ -527,17 +527,17 @@ x2 = add x1, 2
 output x2
 ~~~
 
-### 9.1. Vì sao SSA hữu ích?
+### 9.1. Why Is SSA Useful?
 
-- Mỗi use có thể liên kết đến một definition cụ thể.
-- Quan hệ def-use rõ ràng.
-- Constant propagation dễ xác định giá trị.
-- Dead code elimination có thể phát hiện definition không được dùng.
-- Phân tích dữ liệu luồng và tối ưu hóa có thể đơn giản hơn.
+- Each use can link directly to a specific definition.
+- Def-use chains are explicit.
+- Constant propagation easily determines values.
+- Dead code elimination can detect unused definitions.
+- Data-flow analysis and optimizations can become simpler.
 
-### 9.2. Phi node
+### 9.2. Phi Nodes
 
-Khi một giá trị đến từ nhiều nhánh, compiler dùng phi node tại block hợp nhất:
+When a value arrives from multiple branches, the compiler uses a phi node at the merge block:
 
 ~~~text
 if condition:
@@ -566,23 +566,23 @@ merge:
     call apply(rate3)
 ~~~
 
-Phi node chọn giá trị theo predecessor đã đi vào block merge. Nó không phải lời gọi hàm thông thường; đây là một cấu trúc đặc biệt của SSA.
+The phi node picks the value matching the predecessor that entered `merge`. It is not a regular function call; it is a special SSA construct.
 
-### 9.3. Phi node và block
+### 9.3. Phi Nodes and Blocks
 
-Trong SSA cổ điển, phi node được đặt ở đầu basic block và có một đầu vào tương ứng với mỗi cạnh predecessor. Nếu CFG thay đổi, các phi node liên quan cần được cập nhật để giữ tính nhất quán.
+In classical SSA, phi nodes sit at the start of a basic block and have one input per predecessor edge. If the CFG changes, affected phi nodes must be updated to stay consistent.
 
-Một số IR dùng block argument thay cho phi node tường minh. Khi đó, giá trị được truyền như tham số của block đích. Hai cách có thể biểu diễn cùng ý tưởng hợp nhất giá trị.
+Some IRs use block arguments instead of explicit phi nodes. In that style, values are passed as parameters to the target block. Both approaches express the same value-merging idea.
 
-### 9.4. SSA không tự bảo đảm mọi tối ưu đều đúng
+### 9.4. SSA Does Not Automatically Guarantee Every Optimization Is Valid
 
-SSA làm quan hệ giá trị rõ ràng, nhưng compiler vẫn phải bảo toàn tác dụng phụ, ngoại lệ, thứ tự bộ nhớ và ngữ nghĩa số học. Không thể chỉ dựa vào việc mỗi biến được gán một lần để kết luận hai instruction có thể đổi chỗ hoặc xóa bỏ.
+SSA makes value relationships clear, yet the compiler must still preserve side effects, exceptions, memory ordering, and arithmetic semantics. Single assignment alone does not imply two instructions can be reordered or deleted.
 
-## 10. Kiểu dữ liệu trong IR
+## 10. Data Types in IR
 
-IR thường gắn kiểu cho giá trị hoặc instruction để verifier và optimizer biết thao tác nào hợp lệ.
+IRs usually attach types to values or instructions so the verifier and optimizer know which operations are valid.
 
-Ví dụ:
+For example:
 
 ~~~text
 %1 : i32 = const 10
@@ -591,79 +591,79 @@ Ví dụ:
 %4 : bool = greater_than %3, %1
 ~~~
 
-### 10.1. Kiểu tĩnh
+### 10.1. Static Types
 
-Với typed IR, mỗi value có kiểu xác định. Verifier có thể kiểm tra:
+In a typed IR, each value has a defined type. The verifier can check:
 
-- Operand của add có kiểu số tương thích.
-- Điều kiện branch có kiểu Boolean.
-- Hàm được gọi với số lượng và kiểu tham số phù hợp.
-- Giá trị return khớp kiểu kết quả.
-- Load/store dùng kiểu và vùng nhớ hợp lệ.
+- Operands of `add` have compatible numeric types.
+- Branch condition has Boolean type.
+- Functions are called with matching parameter counts and types.
+- Return value matches the result type.
+- Loads/stores use valid types and memory regions.
 
-### 10.2. Kiểu động
+### 10.2. Dynamic Types
 
-Một DSL có thể dùng kiểu động hoặc cho phép một số giá trị chỉ biết kiểu tại runtime. IR có thể giữ kiểu dynamic, tagged value hoặc instruction kiểm tra kiểu lúc chạy.
+A DSL may use dynamic typing or allow some values whose types are known only at runtime. The IR can retain dynamic types, tagged values, or runtime type-check instructions.
 
-Ví dụ:
+For example:
 
 ~~~text
 %value = load_dynamic "amount"
 %number = check_or_convert_number %value
 ~~~
 
-Nếu chuyển đổi thất bại, runtime cần phát lỗi có thể ánh xạ về biểu thức DSL nguồn.
+If conversion fails, the runtime needs to raise an error mappable back to the source DSL expression.
 
-### 10.3. Kiểu miền
+### 10.3. Domain Types
 
-HIR có thể giữ kiểu giàu ý nghĩa như Money, Timestamp, CustomerId hoặc Table<Order>. Khi lowering, các kiểu này có thể được biểu diễn bằng kiểu cơ bản hoặc cấu trúc backend. Không nên xóa thông tin miền quá sớm nếu các bước tối ưu cần biết quy tắc đặc biệt như đơn vị tiền tệ hoặc múi giờ.
+HIR can retain rich types such as `Money`, `Timestamp`, `CustomerId`, or `Table<Order>`. During lowering, these types can be represented using primitive types or backend structures. Do not strip domain information too early if optimization steps need special rules such as currencies or timezones.
 
-### 10.4. Kiểu và phép chuyển đổi
+### 10.4. Types and Conversions
 
-Nếu hai kiểu không tương thích, compiler có thể:
+If two types are incompatible, the compiler can:
 
-- Báo lỗi.
-- Chèn phép chuyển đổi tường minh nếu ngữ nghĩa cho phép.
-- Giữ một instruction cast hoặc convert trong IR.
-- Trì hoãn kiểm tra đến runtime nếu kiểu động là một phần của DSL.
+- Report an error.
+- Insert an explicit conversion if semantics permit.
+- Keep a `cast` or `convert` instruction in the IR.
+- Defer checking to runtime if dynamic typing is part of the DSL.
 
-Mọi phép chuyển đổi phải có quy tắc về độ chính xác, tràn số, null và lỗi.
+Every conversion must specify rules for precision, overflow, nullability, and errors.
 
-## 11. Tối ưu hóa trên IR
+## 11. Optimizations on IR
 
-IR giúp compiler áp dụng các phép biến đổi có quy tắc. Mỗi tối ưu hóa cần bảo toàn ngữ nghĩa chương trình, bao gồm giá trị trả về, tác dụng phụ, lỗi và thứ tự quan sát được.
+IR enables the compiler to apply principled transformations. Every optimization must preserve program semantics, including return values, side effects, errors, and observable ordering.
 
-### 11.1. Constant folding
+### 11.1. Constant Folding
 
-Tính trước biểu thức chỉ chứa hằng số:
+Precomputing expressions containing only constants:
 
 ~~~text
 t1 = multiply 3, 4
 t2 = add t1, 2
 ~~~
 
-Có thể rút gọn thành:
+Can be simplified to:
 
 ~~~text
 t2 = 14
 ~~~
 
-Chỉ hợp lệ nếu quy tắc số học của DSL cho phép tính trước và không làm thay đổi hành vi về overflow, precision, exception hoặc kiểu dữ liệu.
+Only valid if the DSL's arithmetic rules allow precomputation and do not alter behavior regarding overflow, precision, exceptions, or data types.
 
-### 11.2. Constant propagation
+### 11.2. Constant Propagation
 
-Nếu compiler biết một giá trị không đổi:
+If the compiler knows a value does not change:
 
 ~~~text
 t1 = 100
 t2 = greater_than amount, t1
 ~~~
 
-Nó có thể thay các use của t1 bằng hằng số 100. Trong SSA, mỗi definition có một giá trị duy nhất nên việc theo dõi giá trị thường thuận tiện hơn.
+It can replace uses of `t1` with the constant `100`. Under SSA, each definition has a single value, making value tracking more straightforward.
 
-### 11.3. Dead code elimination
+### 11.3. Dead Code Elimination
 
-Instruction tạo giá trị không được dùng và không có tác dụng phụ có thể bị loại:
+Instructions producing unused values without side effects can be removed:
 
 ~~~text
 t1 = add 2, 3
@@ -671,22 +671,22 @@ t2 = multiply amount, 10
 output t2
 ~~~
 
-Nếu t1 không được sử dụng và add không gây lỗi hay tác dụng phụ theo ngữ nghĩa DSL, instruction đó có thể bị xóa.
+If `t1` is unused and `add` causes no error or side effect under DSL semantics, that instruction can be deleted.
 
-### 11.4. Common subexpression elimination
+### 11.4. Common Subexpression Elimination
 
-Nếu cùng một biểu thức thuần được tính nhiều lần với cùng toán hạng và không có thay đổi trạng thái liên quan, compiler có thể dùng lại kết quả:
+If the same pure expression is evaluated multiple times with identical operands and no intervening relevant state changes, the compiler can reuse the result:
 
 ~~~text
 t1 = multiply price, quantity
 t2 = multiply price, quantity
 ~~~
 
-Có thể giữ một phép nhân và thay use của t2 bằng t1. Không áp dụng máy móc với lời gọi hàm có tác dụng phụ, đọc trạng thái biến đổi hoặc có kết quả phụ thuộc thời gian.
+One multiplication can be kept and uses of `t2` replaced with `t1`. Do not apply mechanically to function calls with side effects, mutable state reads, or time-dependent results.
 
-### 11.5. Copy propagation
+### 11.5. Copy Propagation
 
-Nếu instruction chỉ sao chép một giá trị:
+If an instruction simply copies a value:
 
 ~~~text
 t1 = load amount
@@ -694,33 +694,33 @@ t2 = copy t1
 t3 = add t2, 10
 ~~~
 
-Compiler có thể thay t2 bằng t1 và loại copy nếu không có yêu cầu debug hoặc ràng buộc khác cần giữ instruction.
+The compiler can replace `t2` with `t1` and remove the copy if no debugging requirement or other constraint needs that instruction kept.
 
-### 11.6. Strength reduction
+### 11.6. Strength Reduction
 
-Thay một thao tác đắt hơn bằng thao tác rẻ hơn khi tương đương:
+Replacing a more expensive operation with an equivalent cheaper one:
 
 ~~~text
 t1 = multiply index, 2
 ~~~
 
-Trong một số backend, có thể dùng phép dịch bit hoặc phép cộng phù hợp. Tính tương đương phụ thuộc kiểu số, overflow và kiến trúc đích; compiler phải tuân theo ngữ nghĩa đã công bố.
+On some backends, a bit shift or addition can be used when appropriate. Equivalence depends on numeric types, overflow, and target architecture; the compiler must obey published semantics.
 
-### 11.7. Dead branch elimination
+### 11.7. Dead Branch Elimination
 
-Nếu điều kiện nhánh là hằng số:
+If a branch condition is constant:
 
 ~~~text
 branch_if true, block_a, block_b
 ~~~
 
-Compiler có thể giữ block_a và loại đường đi đến block_b nếu không có cơ chế khác khiến block_b được truy cập. Sau khi xóa nhánh, CFG và phi node cần được cập nhật.
+The compiler can keep `block_a` and remove the path to `block_b` if no other mechanism reaches `block_b`. After removing the branch, the CFG and phi nodes must be updated.
 
-## 12. Tối ưu hóa theo miền trong HIR
+## 12. Domain-Specific Optimizations in HIR
 
-Một lợi ích quan trọng của HIR là giữ lại các thao tác đặc trưng của DSL để tối ưu hóa theo miền.
+A major benefit of HIR is preserving DSL-specific operations for domain optimization.
 
-Ví dụ:
+For example:
 
 ~~~text
 %a = filter_rows %table where status == "PAID"
@@ -728,68 +728,68 @@ Ví dụ:
 %c = aggregate %b by customer_id sum(amount)
 ~~~
 
-HIR cho phép nhận ra đây là chuỗi thao tác trên bảng. Compiler có thể:
+HIR allows recognizing this as a pipeline of table operations. The compiler can:
 
-- Đẩy filter gần nguồn dữ liệu hơn (predicate pushdown).
-- Chỉ đọc các cột cần thiết (projection pruning).
-- Gộp các bước tương thích.
-- Chọn thứ tự join hoặc aggregate phù hợp.
-- Chuyển một phần công việc sang database hoặc query engine.
+- Push filters closer to the data source (predicate pushdown).
+- Read only required columns (projection pruning).
+- Fuse compatible steps.
+- Pick suitable join or aggregation orders.
+- Offload part of the work to a database or query engine.
 
-### 12.1. Predicate pushdown
+### 12.1. Predicate Pushdown
 
-Nếu nguồn dữ liệu là database, điều kiện lọc có thể được chuyển xuống truy vấn nguồn để giảm số bản ghi truyền về:
+If the data source is a database, filter conditions can be pushed into the source query to reduce rows transferred:
 
 ~~~text
 read_table("orders")
 filter status == "PAID"
 ~~~
 
-có thể thành một truy vấn có WHERE tương đương.
+can become a query with an equivalent `WHERE` clause.
 
-Phép biến đổi chỉ an toàn khi ngữ nghĩa null, kiểu dữ liệu, collation, timezone và hàm so sánh giữa DSL với backend tương thích. Nếu backend hiểu phép so sánh khác DSL, đẩy điều kiện xuống có thể làm thay đổi kết quả.
+This transformation is safe only when semantics for `null`, data types, collation, timezones, and comparison functions align between the DSL and the backend. If the backend interprets comparisons differently from the DSL, pushing predicates down can change results.
 
-### 12.2. Projection pruning
+### 12.2. Projection Pruning
 
-Nếu các bước sau chỉ dùng customer_id và amount, compiler có thể tránh đọc các cột khác. Điều này giảm I/O và bộ nhớ.
+If subsequent steps use only `customer_id` and `amount`, the compiler can avoid reading other columns. This reduces I/O and memory.
 
-### 12.3. Hợp nhất thao tác
+### 12.3. Operator Fusion
 
-Hai bước map hoặc filter có thể được hợp nhất nếu phép biến đổi bảo toàn thứ tự, lỗi và tác dụng phụ. Nếu một bước có thể phát sinh lỗi quan sát được hoặc ghi log, việc hợp nhất cần giữ nguyên hành vi tương ứng.
+Two `map` or `filter` steps can be fused if the transformation preserves ordering, errors, and side effects. If a step can emit observable errors or write logs, fusion must preserve corresponding behavior.
 
-### 12.4. Tối ưu theo khả năng backend
+### 12.4. Backend-Capability-Driven Optimization
 
-HIR có thể được hạ khác nhau tùy backend:
+HIR can lower differently per backend:
 
-- SQL backend có thể đẩy filter và aggregate xuống database.
-- In-memory backend có thể dùng iterator và vectorized operations.
-- Distributed backend có thể tạo các stage và shuffle.
-- Workflow backend có thể biến mỗi operation thành task node.
+- A SQL backend can push filters and aggregates down to the database.
+- An in-memory backend can use iterators and vectorized operations.
+- A distributed backend can create stages and shuffles.
+- A workflow backend can turn each operation into a task node.
 
-Giữ một HIR chung giúp dùng lại logic ngôn ngữ; backend chịu trách nhiệm ánh xạ các operation sang khả năng cụ thể của nền tảng.
+Keeping a shared HIR allows reusing language logic; the backend is responsible for mapping operations to platform-specific capabilities.
 
-## 13. Verifier và bất biến của IR
+## 13. Verifier and IR Invariants
 
-Trước và sau tối ưu hóa, compiler nên kiểm tra IR có hợp lệ không. IR verifier là thành phần xác nhận các cấu trúc tuân theo hợp đồng của biểu diễn.
+Before and after optimization, the compiler should verify that the IR is valid. An IR verifier is the component that confirms structures obey the representation's contract.
 
-Các bất biến thường gặp:
+Common invariants:
 
-1. Mỗi block có terminator hợp lệ.
-2. Mọi branch đều trỏ đến block tồn tại trong cùng function hoặc module theo quy tắc.
-3. Mọi operand tham chiếu đến value đã định nghĩa hoặc tham số hợp lệ.
-4. Giá trị được dùng ở nơi có định nghĩa khả dụng theo quy tắc dominance hoặc SSA.
-5. Kiểu của operand và result phù hợp với opcode.
-6. Phi node có đầu vào tương ứng với predecessor.
-7. Không có instruction thông thường sau terminator.
-8. Các symbol và function reference đã được resolve hoặc được đánh dấu dynamic theo thiết kế.
-9. Source metadata không làm sai lệch quan hệ giữa IR và nguồn.
-10. Các quy tắc memory effect và side effect được khai báo nhất quán.
+1. Every block has a valid terminator.
+2. Every branch targets an existing block within the same function or module per rules.
+3. Every operand references a defined value or valid parameter.
+4. Values are used where their definitions are available under dominance or SSA rules.
+5. Operand and result types match the opcode.
+6. Phi nodes have inputs corresponding to predecessors.
+7. No regular instruction appears after a terminator.
+8. Symbol and function references are resolved or marked dynamic by design.
+9. Source metadata does not corrupt relationships between IR and source.
+10. Memory effect and side effect rules are declared consistently.
 
-Verifier giúp phát hiện bug trong lowering hoặc optimizer gần nơi lỗi xuất hiện. Nếu IR không hợp lệ được đưa đến backend, lỗi có thể biểu hiện thành mã sai hoặc crash khó truy vết.
+A verifier catches bugs in lowering or the optimizer close to where the bug occurred. If invalid IR reaches the backend, bugs may manifest as wrong code or hard-to-trace crashes.
 
-### 13.1. Kiểm tra sau từng phép biến đổi
+### 13.1. Checking After Each Transformation
 
-Trong giai đoạn phát triển compiler, có thể chạy verifier sau mỗi pass:
+During compiler development, the verifier can run after every pass:
 
 ~~~text
 AST lowering
@@ -813,15 +813,15 @@ Verify IR
 Backend lowering
 ~~~
 
-Việc kiểm tra nhiều lần giúp xác định pass nào tạo ra cấu trúc không hợp lệ. Khi compiler ổn định, chính sách chạy verifier có thể khác giữa chế độ phát triển và production.
+Checking repeatedly identifies which pass introduced an invalid structure. Once the compiler stabilizes, the verifier policy can differ between development mode and production.
 
-## 14. Sinh mã từ IR
+## 14. Code Generation from IR
 
-Backend nhận IR và chuyển thành dạng mà nền tảng đích có thể chạy.
+The backend receives IR and translates it into a form the target platform can execute.
 
-### 14.1. Backend Java
+### 14.1. Java Backend
 
-Một DSL có thể hạ IR thành Java source hoặc bytecode. Ví dụ IR:
+A DSL can lower IR to Java source or bytecode. Example IR:
 
 ~~~text
 %1 = load price
@@ -830,18 +830,18 @@ Một DSL có thể hạ IR thành Java source hoặc bytecode. Ví dụ IR:
 return %3
 ~~~
 
-có thể sinh Java tương đương:
+can emit equivalent Java:
 
 ~~~java
 BigDecimal value = price.multiply(quantity);
 return value;
 ~~~
 
-Compiler cần bảo đảm kiểu số và phép toán Java phù hợp với ngữ nghĩa DSL. Nếu DSL dùng decimal chính xác, không nên thay bằng double chỉ vì code generation đơn giản hơn.
+The compiler must ensure Java numeric types and operations match DSL semantics. If the DSL uses exact decimals, do not substitute `double` merely because code generation is simpler.
 
-### 14.2. Backend SQL
+### 14.2. SQL Backend
 
-HIR biểu diễn filter và aggregate có thể được sinh thành SQL:
+HIR representing filters and aggregates can be lowered to SQL:
 
 ~~~sql
 SELECT customer_id, SUM(amount) AS total
@@ -850,11 +850,11 @@ WHERE status = 'PAID'
 GROUP BY customer_id
 ~~~
 
-Backend cần ánh xạ tên bảng, cột, kiểu và hàm. Nó cũng cần xử lý khác biệt giữa null, chuỗi, ngày giờ, collation và transaction semantics của database.
+The backend must map table names, columns, types, and functions. It must also handle differences in `null`, strings, dates/times, collation, and database transaction semantics.
 
-### 14.3. Backend bytecode hoặc VM
+### 14.3. Bytecode or VM Backend
 
-Nếu DSL có máy ảo riêng, backend có thể chuyển IR sang instruction set:
+If the DSL has a dedicated virtual machine, the backend can translate IR into its instruction set:
 
 ~~~text
 LOAD_FIELD 0
@@ -866,11 +866,11 @@ L1:
 RETURN
 ~~~
 
-Bytecode cần định nghĩa rõ stack effect, kiểu operand, nhãn nhảy, calling convention và quy tắc lỗi.
+Bytecode must clearly define stack effects, operand types, jump labels, calling conventions, and error rules.
 
-### 14.4. Nhiều backend
+### 14.4. Multiple Backends
 
-Một HIR có thể được chuyển sang nhiều đích:
+One HIR can lower to multiple targets:
 
 ~~~text
                  HIR
@@ -879,15 +879,15 @@ Một HIR có thể được chuyển sang nhiều đích:
             SQL  Java  VM bytecode
 ~~~
 
-Điều này hữu ích khi DSL cần chạy trên nhiều môi trường. Tuy nhiên, mỗi backend phải thực hiện cùng ngữ nghĩa. Những tính năng không được backend hỗ trợ cần được phát hiện và báo lỗi rõ, thay vì âm thầm tạo kết quả khác.
+This is useful when the DSL must run across multiple environments. However, each backend must implement the same semantics. Features unsupported by a backend must be detected and reported clearly rather than silently producing different results.
 
-## 15. IR cho interpreter và máy ảo
+## 15. IR for Interpreters and Virtual Machines
 
-Không phải compiler nào cũng sinh mã nguồn hoặc mã máy. Một interpreter có thể thực thi trực tiếp IR.
+Not every compiler produces source code or machine code. An interpreter can execute IR directly.
 
-### 15.1. Instruction dispatch
+### 15.1. Instruction Dispatch
 
-Interpreter đọc instruction và gọi thao tác tương ứng:
+The interpreter reads instructions and invokes corresponding operations:
 
 ~~~text
 LOAD_CONST 10
@@ -896,14 +896,14 @@ ADD
 STORE_LOCAL 0
 ~~~
 
-Một VM có thể dùng stack machine hoặc register machine:
+A VM can use a stack machine or a register machine:
 
-- Stack machine lấy operand từ stack và đẩy kết quả trở lại.
-- Register machine đọc và ghi các virtual register hoặc slot được đánh số.
+- A stack machine pops operands from the stack and pushes results back.
+- A register machine reads and writes numbered virtual registers or slots.
 
-### 15.2. Stack-based IR
+### 15.2. Stack-Based IR
 
-Ví dụ:
+For example:
 
 ~~~text
 PUSH 10
@@ -912,11 +912,11 @@ ADD
 STORE_LOCAL 0
 ~~~
 
-Hai hằng số được đẩy lên stack; ADD lấy chúng ra và đẩy kết quả; STORE_LOCAL lưu kết quả vào local slot 0.
+Two constants are pushed onto the stack; `ADD` pops them and pushes the sum; `STORE_LOCAL` saves the result into local slot `0`.
 
-### 15.3. Register-based IR
+### 15.3. Register-Based IR
 
-Ví dụ:
+For example:
 
 ~~~text
 LOAD_CONST r0, 10
@@ -925,124 +925,124 @@ ADD r2, r0, r1
 STORE_LOCAL 0, r2
 ~~~
 
-Mỗi instruction chỉ rõ nơi đọc và ghi. Dạng này làm quan hệ dữ liệu rõ và có thể thuận tiện cho một số tối ưu hóa.
+Each instruction specifies exactly where to read and write. This form makes data relationships explicit and can be convenient for certain optimizations.
 
-### 15.4. Interpreter và JIT
+### 15.4. Interpreter and JIT
 
-Interpreter có thể thực thi bytecode trực tiếp. JIT compiler (Just-In-Time compiler) có thể nhận các đoạn IR hoặc bytecode thường được chạy và biên dịch chúng thành mã máy tại runtime.
+An interpreter can execute bytecode directly. A JIT compiler (Just-In-Time compiler) can take frequently executed IR or bytecode segments and compile them to machine code at runtime.
 
-JIT cần bảo toàn ngữ nghĩa và quản lý các giả định tối ưu. Nếu tối ưu dựa trên kiểu hoặc trạng thái có thể thay đổi, runtime có thể cần guard và deoptimization khi giả định không còn đúng.
+A JIT must preserve semantics and manage optimization assumptions. If optimizations rely on types or mutable state, the runtime may need guards and deoptimization when assumptions no longer hold.
 
-## 16. Debugging và source mapping
+## 16. Debugging and Source Mapping
 
-Khi compiler chuyển từ DSL sang IR rồi sang mã đích, người dùng vẫn cần xem lỗi tại vị trí nguồn ban đầu.
+As a compiler converts from DSL to IR and then to target code, users still need to see errors at original source positions.
 
-### 16.1. Source location trên IR
+### 16.1. Source Locations on IR
 
-Instruction có thể giữ source span:
+Instructions can retain source spans:
 
 ~~~text
 %3 = multiply %1, %2
 source = daily.dsl:4:20-4:35
 ~~~
 
-Nếu instruction thất bại hoặc runtime phát sinh lỗi, engine có thể trỏ đến biểu thức DSL tạo ra nó.
+If an instruction fails or runtime raises an error, the engine can point to the DSL expression that generated it.
 
-### 16.2. Source map qua nhiều tầng
+### 16.2. Source Maps Across Multiple Tiers
 
-Nếu một HIR instruction được hạ thành nhiều LIR instruction, mỗi instruction có thể giữ cùng source location hoặc mapping đến node HIR gốc. Khi sinh SQL hoặc Java, backend có thể giữ mapping từ đoạn output về instruction IR và nguồn DSL.
+If one HIR instruction lowers into multiple LIR instructions, each can retain the same source location or map back to the original HIR node. When generating SQL or Java, the backend can keep mappings from output segments to IR instructions and DSL sources.
 
-### 16.3. Debug view
+### 16.3. Debug Views
 
-Một công cụ DSL có thể cung cấp các góc nhìn:
+A DSL toolchain can provide views:
 
-- AST để xem parser hiểu cấu trúc nguồn thế nào.
-- HIR để xem thao tác miền sau chuẩn hóa.
-- CFG/SSA để xem luồng điều khiển và dữ liệu.
-- Bytecode để xem instruction runtime.
-- Source map để đi từ instruction về dòng DSL.
+- AST to inspect how the parser understood source structure.
+- HIR to inspect normalized domain operations.
+- CFG/SSA to inspect control flow and data flow.
+- Bytecode to inspect runtime instructions.
+- Source map to navigate from instructions back to DSL lines.
 
-Những góc nhìn này giúp xác định lỗi nằm ở parser, semantic analysis, lowering, optimizer hay backend.
+These views help locate whether a bug lies in the parser, semantic analyzer, lowering, optimizer, or backend.
 
-### 16.4. Tối ưu hóa và debug
+### 16.4. Optimization and Debugging
 
-Optimizer có thể xóa, gộp hoặc di chuyển instruction. Để debug có ý nghĩa, compiler cần giữ metadata đủ để giải thích instruction đã biến đổi bắt nguồn từ đâu. Một instruction tổng hợp có thể liên kết đến nhiều source span; không phải lúc nào cũng có một vị trí duy nhất.
+An optimizer may delete, merge, or move instructions. For meaningful debugging, the compiler must preserve enough metadata to explain where transformed instructions originated. A synthesized instruction may link to multiple source spans; there is not always a single unique position.
 
-## 17. Quản lý nhiều phiên bản IR
+## 17. Managing Multiple IR Versions
 
-Khi DSL phát triển, IR cũng có thể thay đổi. Backend, plugin hoặc tệp bytecode đã lưu có thể phụ thuộc vào phiên bản IR.
+As the DSL evolves, the IR may change as well. Backends, plugins, or stored bytecode files may depend on the IR version.
 
-Một số quyết định cần xác định:
+Several decisions must be specified:
 
-- IR chỉ là cấu trúc nội bộ trong một lần compile hay được lưu lâu dài?
-- Có cho phép plugin bên ngoài tạo instruction mới không?
-- Opcode có version hoặc schema không?
-- Bytecode cũ có được runtime mới hỗ trợ không?
-- Khi thay đổi kiểu hoặc calling convention, có cần migration không?
-- Backend cần khai báo tập capability nào?
+- Is the IR purely an internal structure within one compilation, or is it persisted long-term?
+- Are external plugins permitted to introduce new instructions?
+- Do opcodes have versions or schemas?
+- Is older bytecode supported by newer runtimes?
+- When types or calling conventions change, is migration required?
+- Which capability set must a backend declare?
 
-Nếu IR được lưu vào cache hoặc phân phối qua mạng, cần có format version và quy tắc tương thích. Không nên giả định cấu trúc nội bộ có thể thay đổi tùy ý mà mọi artifact cũ vẫn dùng được.
+If IR is cached or distributed over a network, a format version and compatibility rules are needed. Do not assume internal structures can change arbitrarily while all old artifacts continue working.
 
-### 17.1. Stable IR và internal IR
+### 17.1. Stable IR and Internal IR
 
-Một compiler có thể có IR nội bộ thay đổi thường xuyên và một format bytecode ổn định hơn dành cho runtime. Tách hai mục tiêu giúp nhóm phát triển tối ưu compiler mà không làm runtime hoặc plugin phải cập nhật theo từng thay đổi nhỏ.
+A compiler can maintain a frequently changing internal IR alongside a more stable bytecode format for the runtime. Separating the two goals lets the team optimize the compiler without forcing the runtime or plugins to update on every small change.
 
-### 17.2. Capability của backend
+### 17.2. Backend Capabilities
 
-Một backend có thể hỗ trợ một tập operation nhất định. Trước khi sinh mã, compiler nên xác định IR có instruction mà backend không hỗ trợ hay không.
+A backend may support a specific set of operations. Before code generation, the compiler should determine whether the IR contains instructions unsupported by the backend.
 
-Ví dụ backend SQL không hỗ trợ một hàm tùy chỉnh trong HIR. Compiler có thể:
+For example, a SQL backend may not support a custom HIR function. The compiler can:
 
-- Hạ hàm đó bằng biểu thức SQL tương đương.
-- Gọi UDF nếu môi trường cho phép.
-- Chuyển phần thao tác sang runtime khác.
-- Báo lỗi capability rõ ràng.
+- Lower that function into an equivalent SQL expression.
+- Call a UDF if the environment permits.
+- Offload that portion of work to another runtime.
+- Report a clear capability error.
 
-Không nên bỏ qua instruction không hỗ trợ và tiếp tục sinh mã có kết quả sai.
+Unsupported instructions must not be skipped while continuing to emit code with wrong results.
 
-## 18. Kiểm thử IR và các phép biến đổi
+## 18. Testing IR and Transformations
 
-IR cần được kiểm thử ở cấp cấu trúc, ngữ nghĩa và kết quả thực thi.
+IR should be tested at the structural, semantic, and execution levels.
 
-### 18.1. Kiểm thử lowering
+### 18.1. Lowering Tests
 
-Với mỗi cấu trúc DSL quan trọng:
+For each key DSL construct:
 
-1. Viết đầu vào nguồn.
-2. Xác định AST mong đợi.
-3. Xác định IR mong đợi hoặc các bất biến IR.
-4. Chạy lowering.
-5. So sánh cấu trúc hoặc kết quả chuẩn hóa.
+1. Write source input.
+2. Specify expected AST.
+3. Specify expected IR or IR invariants.
+4. Run lowering.
+5. Compare structure or normalized printed output.
 
-### 18.2. Kiểm thử verifier
+### 18.2. Verifier Tests
 
-Tạo IR hợp lệ và IR cố ý sai:
+Construct valid IR and intentionally broken IR:
 
-- Block không có terminator.
-- Branch trỏ đến block không tồn tại.
-- Operand dùng trước khi được định nghĩa trong trường hợp không hợp lệ.
-- Phi node thiếu đầu vào cho predecessor.
-- Opcode nhận kiểu không tương thích.
+- Block missing a terminator.
+- Branch pointing to a nonexistent block.
+- Operand used before definition in an invalid case.
+- Phi node missing an input for a predecessor.
+- Opcode given incompatible types.
 
-Verifier phải chấp nhận cấu trúc hợp lệ và từ chối cấu trúc sai với chẩn đoán đủ rõ cho developer.
+The verifier must accept valid structures and reject invalid ones with diagnostics clear enough for developers.
 
-### 18.3. Kiểm thử tối ưu hóa
+### 18.3. Optimization Tests
 
-Với một chương trình đầu vào, so sánh kết quả trước và sau tối ưu hóa trong cùng môi trường và cùng điều kiện. Cần bao phủ tác dụng phụ, ngoại lệ, null, overflow, thứ tự thực thi và các tình huống biên.
+For an input program, compare results before and after optimization in the same environment under identical conditions. Cover side effects, exceptions, `null`, overflow, execution order, and edge cases.
 
-Không chỉ so sánh giá trị trả về. Một phép tối ưu có thể giữ kết quả cuối nhưng thay đổi số lần gọi dịch vụ, số lần ghi file hoặc thứ tự thông báo.
+Do not compare only the final return value. An optimization might preserve the final value while altering service call counts, file writes, or notification ordering.
 
-### 18.4. Differential testing
+### 18.4. Differential Testing
 
-Nếu có interpreter và backend độc lập, có thể chạy cùng một DSL trên cả hai rồi so sánh kết quả, diagnostics và tác dụng phụ được quan sát. Cách này giúp phát hiện khác biệt ngữ nghĩa giữa các backend.
+If an interpreter and an independent backend exist, run the same DSL on both and compare results, diagnostics, and observable side effects. This helps uncover semantic discrepancies between backends.
 
-### 18.5. Kiểm thử regression
+### 18.5. Regression Tests
 
-Lưu các trường hợp DSL và IR đã biết. Khi sửa lowering hoặc optimizer, chạy lại để bảo đảm các chương trình cũ không thay đổi hành vi ngoài dự kiến.
+Save known DSL and IR cases. When modifying lowering or the optimizer, re-run them to ensure existing programs do not change behavior unexpectedly.
 
-## 19. Ví dụ xuyên suốt: từ DSL đến IR và thực thi
+## 19. End-to-End Example: From DSL to IR and Execution
 
-Xét DSL:
+Consider the DSL:
 
 ~~~text
 pipeline "high-value-orders" {
@@ -1053,7 +1053,7 @@ pipeline "high-value-orders" {
 }
 ~~~
 
-Ví dụ này giản lược và giả định amount được tham chiếu trong ngữ cảnh của từng bản ghi.
+This example is simplified and assumes `amount` is referenced in the context of each record.
 
 ### 19.1. AST
 
@@ -1074,7 +1074,7 @@ Pipeline
     └── Path("fees.csv")
 ~~~
 
-AST giữ các cấu trúc theo ngôn ngữ nguồn.
+The AST preserves constructs matching the source language.
 
 ### 19.2. HIR
 
@@ -1086,9 +1086,9 @@ AST giữ các cấu trúc theo ngôn ngữ nguồn.
 write_csv %with_fee select fee to "fees.csv"
 ~~~
 
-HIR giữ thao tác đọc, lọc, biến đổi từng bản ghi và ghi kết quả. Compiler có thể tối ưu pipeline theo miền.
+HIR preserves read, filter, per-record transformation, and output operations. The compiler can optimize the pipeline according to domain rules.
 
-### 19.3. LIR dạng CFG
+### 19.3. CFG-Based LIR
 
 ~~~text
 entry:
@@ -1117,87 +1117,87 @@ loop_exit:
     return
 ~~~
 
-LIR mô tả rõ vòng lặp, điều kiện, nhánh và thao tác I/O. Một implementation thực tế cần thêm xử lý lỗi đọc/ghi, đóng tài nguyên khi thất bại và quy tắc schema.
+LIR explicitly describes the loop, condition, branches, and I/O operations. A real implementation must add read/write error handling, resource cleanup on failure, and schema rules.
 
-### 19.4. Thực thi
+### 19.4. Execution
 
-Interpreter hoặc backend có thể thực hiện các instruction. Nếu mở orders.csv thất bại, runtime tạo lỗi có source mapping về câu lệnh source. Nếu ghi fees.csv thất bại, lỗi được liên kết với output. Nếu có optimizer, nó phải giữ đúng chính sách xử lý lỗi và tác dụng phụ của pipeline.
+An interpreter or backend can execute the instructions. If opening `orders.csv` fails, the runtime produces an error mapped back to the `source` statement. If writing `fees.csv` fails, the error links to `output`. If an optimizer runs, it must preserve the pipeline's error-handling policy and side effects.
 
-Ví dụ cho thấy mỗi tầng có vai trò:
+This example shows each tier's role:
 
-- AST giúp hiểu cấu trúc nguồn.
-- HIR giữ các phép toán miền.
-- LIR thể hiện điều khiển và thao tác cụ thể.
-- Runtime thực hiện các thao tác trên dữ liệu và tài nguyên.
+- AST helps understand source structure.
+- HIR preserves domain operations.
+- LIR makes control flow and concrete operations explicit.
+- Runtime performs operations on data and resources.
 
-## 20. Những sai lầm thường gặp khi thiết kế IR
+## 20. Common Mistakes When Designing an IR
 
-### 20.1. Tạo IR chỉ là bản sao của AST
+### 20.1. Creating an IR That Merely Copies the AST
 
-Nếu IR giữ nguyên mọi nút AST mà không bổ sung giá trị cho lowering, tối ưu hoặc backend, nó có thể chỉ tạo thêm một tầng chuyển đổi. Hãy xác định mục tiêu cụ thể của IR.
+If an IR keeps every AST node intact without adding value for lowering, optimization, or backends, it may simply add an extra translation layer. Define a concrete purpose for the IR.
 
-### 20.2. Hạ quá thấp quá sớm
+### 20.2. Lowering Too Low Too Early
 
-Nếu HIR lập tức biến mọi thao tác miền thành lệnh load/store cơ bản, compiler có thể mất thông tin cần cho tối ưu theo miền như predicate pushdown hoặc chọn kế hoạch truy vấn.
+If HIR immediately turns every domain operation into primitive load/store instructions, the compiler may lose information needed for domain optimizations like predicate pushdown or query plan selection.
 
-### 20.3. Giữ quá nhiều cú pháp nguồn trong IR
+### 20.3. Keeping Too Much Source Syntax in IR
 
-IR dành cho thực thi không nhất thiết cần mọi dấu ngoặc, cách viết literal hoặc comment. Nếu cần formatter hoặc refactoring, hãy giữ CST/source metadata phù hợp thay vì buộc mọi backend mang theo toàn bộ chi tiết cú pháp.
+An execution-focused IR does not necessarily need all parentheses, literal spellings, or comments. If a formatter or refactoring tool needs them, keep an appropriate CST/source metadata rather than forcing every backend to carry full syntactic details.
 
-### 20.4. Không định nghĩa kiểu và tác dụng phụ của instruction
+### 20.4. Failing to Define Instruction Types and Side Effects
 
-Optimizer cần biết instruction thuần hay có side effect, có thể ném lỗi hay không, đọc/ghi vùng nhớ nào và kiểu operand ra sao. Thiếu hợp đồng này có thể dẫn đến tối ưu sai.
+The optimizer needs to know whether an instruction is pure or has side effects, whether it can throw errors, which memory regions it reads/writes, and what operand types it expects. Lacking this contract can lead to miscompilation.
 
-### 20.5. Không có verifier
+### 20.5. Lacking a Verifier
 
-IR sai có thể đi sâu đến backend và tạo lỗi khó truy vết. Verifier nên kiểm tra cấu trúc và kiểu ở các ranh giới quan trọng.
+Broken IR can travel deep into the backend and cause hard-to-trace failures. A verifier should check structure and types at key boundaries.
 
-### 20.6. Mất source mapping
+### 20.6. Losing Source Mapping
 
-Khi runtime chỉ thấy instruction hoặc bytecode, người dùng khó tìm vị trí DSL gây lỗi. Hãy truyền source location qua các bước lowering và code generation.
+When the runtime sees only instructions or bytecode, users struggle to find the DSL location causing an error. Propagate source locations through lowering and code generation.
 
-### 20.7. Dùng một IR cho mọi mục tiêu
+### 20.7. Using One IR for Every Purpose
 
-Một biểu diễn duy nhất có thể quá cao cho backend hoặc quá thấp cho tối ưu miền. Nhiều tầng IR có thể hữu ích nếu mỗi tầng có nhiệm vụ rõ ràng.
+A single representation can be too high-level for a backend or too low-level for domain optimizations. Multiple IR tiers can help if each tier has a distinct responsibility.
 
-### 20.8. Tối ưu mà không xét ngữ nghĩa lỗi
+### 20.8. Optimizing Without Considering Error Semantics
 
-Hai biểu thức có cùng giá trị trong trường hợp bình thường nhưng có thể khác cách phát sinh lỗi hoặc tác dụng phụ. Tối ưu hóa phải bảo toàn toàn bộ hành vi quan sát được theo hợp đồng DSL.
+Two expressions may produce the same value in normal cases yet differ in how they raise errors or trigger side effects. Optimization must preserve all observable behavior under the DSL contract.
 
-## 21. Quy trình thiết kế IR cho DSL
+## 21. Process for Designing an IR for a DSL
 
-Khi thiết kế mã trung gian, có thể thực hiện theo các bước:
+When designing an intermediate representation, you can follow these steps:
 
-1. **Xác định backend và runtime.** Liệt kê nền tảng đích, yêu cầu thực thi và các capability cần hỗ trợ.
-2. **Xác định mục tiêu của IR.** Chọn biểu diễn phục vụ chuẩn hóa, tối ưu, thực thi hoặc nhiều mục tiêu.
-3. **Chọn mức trừu tượng.** Quyết định IR giữ operation miền hay đã phân rã thành instruction cơ bản.
-4. **Định nghĩa value và type.** Xác định operand, result, constant, symbol và quy tắc kiểu.
-5. **Định nghĩa control flow.** Chọn basic block, terminator, branch và cách biểu diễn vòng lặp.
-6. **Định nghĩa memory và side effect.** Nêu rõ load, store, gọi hàm, I/O, exception và thứ tự quan sát.
-7. **Định nghĩa source metadata.** Giữ liên kết đến AST hoặc source span.
-8. **Viết lowering.** Ánh xạ từng loại AST hoặc thao tác miền sang IR.
-9. **Xây verifier.** Kiểm tra cấu trúc, kiểu, luồng điều khiển và quan hệ dữ liệu.
-10. **Thiết kế optimization pass.** Mỗi pass có điều kiện áp dụng và bảo đảm ngữ nghĩa.
-11. **Xây backend hoặc interpreter.** Chuyển IR thành mã đích hoặc thực thi trực tiếp.
-12. **Kiểm thử xuyên tầng.** So sánh kết quả, lỗi và tác dụng phụ trước/sau tối ưu và giữa backend.
-13. **Quản lý version nếu cần.** Đặc tả format ổn định khi IR hoặc bytecode được lưu hoặc trao đổi.
+1. **Identify backends and runtimes.** List target platforms, execution requirements, and capabilities to support.
+2. **Define the IR's goal.** Choose a representation serving normalization, optimization, execution, or multiple targets.
+3. **Choose the abstraction level.** Decide whether the IR retains domain operations or breaks down into primitive instructions.
+4. **Define values and types.** Specify operands, results, constants, symbols, and type rules.
+5. **Define control flow.** Choose basic blocks, terminators, branches, and loop representations.
+6. **Define memory and side effects.** Specify loads, stores, function calls, I/O, exceptions, and observable ordering.
+7. **Define source metadata.** Preserve links to the AST or source spans.
+8. **Write lowering.** Map each AST kind or domain operation to IR.
+9. **Build a verifier.** Check structure, types, control flow, and data relationships.
+10. **Design optimization passes.** Give each pass applicability conditions and semantic guarantees.
+11. **Build backends or an interpreter.** Translate IR into target code or execute directly.
+12. **Test across tiers.** Compare results, errors, and side effects before/after optimization and across backends.
+13. **Manage versioning if needed.** Specify a stable format when IR or bytecode is persisted or exchanged.
 
-Không phải DSL nào cũng cần SSA, CFG riêng hay nhiều tầng IR. Hãy chọn cấu trúc theo độ phức tạp thực tế và nhu cầu của compiler.
+Not every DSL needs SSA, a dedicated CFG, or multiple IR tiers. Choose structures based on actual complexity and compiler needs.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Mã trung gian (IR) là gì và nó nằm ở đâu trong compiler pipeline?
-2. Phân biệt AST và IR bằng ví dụ một biểu thức hoặc pipeline.
-3. Nêu các dạng IR phổ biến: dạng cây, danh sách lệnh, TAC, CFG, SSA và bytecode.
-4. High-level IR và low-level IR khác nhau về mức trừu tượng như thế nào?
-5. Basic block là gì? Terminator có vai trò gì?
-6. Control-flow graph biểu diễn luồng điều khiển ra sao?
-7. SSA yêu cầu điều gì đối với phép gán? Phi node dùng trong trường hợp nào?
-8. Lowering chuyển một biểu thức lồng nhau thành TAC theo những bước nào?
-9. Nêu ít nhất bốn phép tối ưu hóa có thể thực hiện trên IR và điều kiện để chúng an toàn.
-10. Vì sao HIR có thể hỗ trợ predicate pushdown và projection pruning?
-11. IR verifier nên kiểm tra những bất biến nào?
-12. Vì sao source mapping cần được giữ qua nhiều tầng IR?
-13. So sánh interpreter thực thi bytecode với backend sinh Java hoặc SQL.
-14. Vì sao retry, exception và side effect phải được xem xét khi tối ưu hóa?
-15. Hãy thiết kế một IR đơn giản cho DSL gồm source, filter, transform và output; mô tả operand, type và control flow.
+1. What is an intermediate representation (IR), and where does it sit in the compiler pipeline?
+2. Distinguish between AST and IR using an example expression or pipeline.
+3. Name common IR forms: tree-based, instruction list, TAC, CFG, SSA, and bytecode.
+4. How do high-level IR and low-level IR differ in abstraction level?
+5. What is a basic block? What role does a terminator play?
+6. How does a control-flow graph represent control flow?
+7. What does SSA require of assignments? In what cases is a phi node used?
+8. Through what steps does lowering turn a nested expression into TAC?
+9. Name at least four optimizations performed on IR and the conditions required for them to be safe.
+10. Why can HIR support predicate pushdown and projection pruning?
+11. Which invariants should an IR verifier check?
+12. Why must source mappings be preserved across multiple IR tiers?
+13. Compare an interpreter executing bytecode with a backend emitting Java or SQL.
+14. Why must retries, exceptions, and side effects be considered during optimization?
+15. Design a simple IR for a DSL consisting of source, filter, transform, and output; describe its operands, types, and control flow.

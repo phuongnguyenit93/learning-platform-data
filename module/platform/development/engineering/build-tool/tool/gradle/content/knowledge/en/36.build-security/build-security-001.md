@@ -1,37 +1,37 @@
-# Build script và plugin là mã có quyền thực thi trên máy build: nguyên tắc An toàn build với Gradle
+# Build Scripts and Plugins Are Executable Code on the Build Machine: Build Security Principles with Gradle
 
-## 1. Bản chất của một Gradle build
+## 1. The Nature of a Gradle Build
 
-Khi người dùng gõ `./gradlew test`, Gradle không chỉ đọc một file cấu hình tĩnh rồi chạy Java compiler. Các file `settings.gradle`, `build.gradle`, scripts bổ sung, `buildSrc`, included builds và binary plugins là **mã có thể thực thi**. Chúng có thể gọi Java/Groovy APIs, chạy tiến trình, truy cập filesystem, đọc môi trường và kết nối mạng trong phạm vi **quyền của tài khoản đang chạy Gradle**.
+When a user types `./gradlew test`, Gradle does not merely read a static configuration file and run the Java compiler. `settings.gradle`, `build.gradle`, additional scripts, `buildSrc`, included builds, and binary plugins are **executable code**. They can call Java/Groovy APIs, spawn processes, access the filesystem, read the environment, and make network connections within the **permissions of the account running Gradle**.
 
-Đây là nguyên tắc quan trọng của chủ đề **An toàn build**:
+This is the core principle of **Build Security**:
 
-> **Chạy build của một repository chưa được tin cậy là cho mã từ repository đó chạy trên laptop hoặc CI runner của bạn.** Gradle DSL không tự cung cấp một sandbox hệ điều hành để giới hạn quyền của build scripts hoặc plugins.
+> **Running a build for an untrusted repository means running code from that repository on your laptop or CI runner.** The Gradle DSL does not by itself provide an operating system sandbox to restrict the privileges of build scripts or plugins.
 
-Điều này xảy ra ngay cả trước khi task `compileJava`, `test` hoặc `build` thực thi. Trong configuration phase, Gradle đánh giá build scripts và áp plugins. Một plugin có thể thực hiện logic ngay trong `Plugin.apply(Project)`. Khi IDE tự chạy Gradle sync, build logic cũng có thể chạy. Wrapper shell/JAR thậm chí được thực thi **trước** mọi Gradle build logic.
+This happens even before the `compileJava`, `test`, or `build` task executes. During the configuration phase, Gradle evaluates build scripts and applies plugins. A plugin can execute logic immediately inside `Plugin.apply(Project)`. When an IDE automatically runs Gradle sync, build logic can run as well. The Wrapper shell/JAR is even executed **before** any Gradle build logic.
 
-### 1.1. Mục tiêu bài học
+### 1.1. Lesson Objectives
 
-Sau bài này, bạn có thể:
-1. Giải thích vì sao build scripts/plugins là executable code và không tự được sandbox.
-2. Phân biệt Wrapper bootstrap, initialization, configuration, task execution và configuration cache reuse.
-3. Nhận biết các điểm mã chạy: `gradlew`, `settings.gradle`, `build.gradle`, `buildSrc`, included builds, init scripts, plugins, annotation processors và tasks.
-4. Đánh giá quyền OS/CI runner, secrets, filesystem, network và Gradle User Home.
-5. Viết và chạy **Gradle Groovy DSL + Java 17 lab** có local Java plugin vô hại chứng minh `Plugin.apply` chạy ngay khi cấu hình, còn `@TaskAction` chỉ chạy khi task được chọn.
-6. Kiểm tra Wrapper JAR và Gradle distribution SHA-256 như hai ranh giới bootstrap khác nhau.
-7. Kiểm soát plugin/dependency repositories, versions, verification metadata và build caches.
-8. Thiết kế CI ít quyền cho Pull Request và tách riêng release pipeline.
-9. Tránh những giả định sai về `--offline`, `--dry-run`, `--no-daemon` và `--configuration-cache`.
-10. Biết phải làm gì nếu nghi build script/plugin đã truy cập dữ liệu trái phép.
+After this lesson, you will be able to:
+1. Explain why build scripts/plugins are executable code and are not automatically sandboxed.
+2. Distinguish between Wrapper bootstrap, initialization, configuration, task execution, and configuration cache reuse.
+3. Identify code execution points: `gradlew`, `settings.gradle`, `build.gradle`, `buildSrc`, included builds, init scripts, plugins, annotation processors, and tasks.
+4. Assess OS/CI runner permissions, secrets, filesystem, network, and Gradle User Home.
+5. Write and run a **Gradle Groovy DSL + Java 17 lab** with a harmless local Java plugin demonstrating that `Plugin.apply` runs during configuration, while `@TaskAction` only runs when the task is selected.
+6. Verify the Wrapper JAR and Gradle distribution SHA-256 as two distinct bootstrap boundaries.
+7. Control plugin/dependency repositories, versions, verification metadata, and build caches.
+8. Design least-privilege CI for Pull Requests and separate the release pipeline.
+9. Avoid false assumptions about `--offline`, `--dry-run`, `--no-daemon`, and `--configuration-cache`.
+10. Know what to do if you suspect a build script/plugin has accessed data without authorization.
 
-Bài dùng Gradle Wrapper tương thích với **Java 17**, Java source có thể chạy bằng `javac`/`java` độc lập, và các ví dụ plugin chỉ ghi log vô hại; **không có ví dụ đọc credentials hay exfiltrate dữ liệu**.
+This lesson uses a Gradle Wrapper compatible with **Java 17**; the Java source can be run standalone with `javac`/`java`, and the plugin examples only write harmless logs; **there are no examples that read credentials or exfiltrate data**.
 
-## 2. Mô hình trust boundaries trong Gradle
+## 2. Trust Boundaries Model in Gradle
 
-Một lần chạy Gradle có thể đi qua các tầng sau:
+A Gradle run can pass through the following layers:
 
 ~~~text
-Developer hoặc CI runner
+Developer or CI runner
         |
         v
 gradlew / gradlew.bat            (shell/batch executable)
@@ -51,7 +51,7 @@ init scripts + settings.gradle   (initialization/configuration)
         v
 build.gradle + binary plugins    (configuration)
         |
-        +--> Plugin.apply(Project) chạy
+        +--> Plugin.apply(Project) runs
         +--> task registration/configuration
         |
         v
@@ -63,19 +63,19 @@ Selected tasks                    (execution)
 Build outputs, reports, caches, published artifacts
 ~~~
 
-Đây là **mô hình khái niệm**, không phải mọi dự án đều có tất cả tầng và không khẳng định thứ tự chi tiết của từng included build. Nhưng điểm chung là có nhiều đoạn mã chạy **trước** task action.
+This is a **conceptual model**; not every project has every layer, and it does not assert the exact ordering of each included build. However, the common point is that many pieces of code run **before** a task action.
 
-### 2.1. `settings.gradle` cũng là code
+### 2.1. `settings.gradle` Is Also Code
 
 ~~~groovy
 rootProject.name = 'security-lab'
 
-println '[demo/settings] settings.gradle đang được đánh giá'
+println '[demo/settings] settings.gradle is being evaluated'
 ~~~
 
-Dòng `println` chạy khi Gradle đánh giá settings. Nó không nằm trong task nào. Nếu thay bằng thao tác I/O có side effect, side effect cũng xảy ra sớm. Vì vậy review settings scripts với mức tin cậy như các scripts automation khác.
+The `println` line runs when Gradle evaluates settings. It is not inside any task. If it were replaced with an I/O operation that has side effects, those side effects would also occur early. Therefore, review settings scripts with the same trust level as other automation scripts.
 
-### 2.2. `build.gradle` không chỉ chứa “khai báo”
+### 2.2. `build.gradle` Does Not Just Contain "Declarations"
 
 ~~~groovy
 plugins {
@@ -89,16 +89,16 @@ tasks.register('hello') {
 }
 ~~~
 
-Trong ví dụ:
-- Plugin `java` được áp khi cấu hình project.
-- `tasks.register` đăng ký task, thường trì hoãn configuration cho đến lúc cần.
-- Code trong `doLast` chạy khi `hello` được thực thi.
+In this example:
+- The `java` plugin is applied when configuring the project.
+- `tasks.register` registers a task, typically deferring configuration until needed.
+- The code inside `doLast` runs when `hello` is executed.
 
-Nhưng build.gradle còn có thể chứa Groovy statements **nằm ngoài** các task actions. Một plugin Java binary có thể làm việc ngay trong `apply`. Không thể suy ra quyền chỉ từ tên task.
+However, `build.gradle` can also contain Groovy statements **outside** task actions. A binary Java plugin can do work immediately inside `apply`. You cannot infer permissions from task names alone.
 
-### 2.3. `help` không phải chế độ sandbox
+### 2.3. `help` Is Not a Sandbox Mode
 
-Các lệnh sau có thể đánh giá build scripts/plugins:
+The following commands can evaluate build scripts/plugins:
 
 ~~~bash
 ./gradlew help
@@ -107,43 +107,43 @@ Các lệnh sau có thể đánh giá build scripts/plugins:
 ./gradlew build --dry-run
 ~~~
 
-`--dry-run` không chạy task actions thông thường nhưng không ngăn Gradle configuration code. `--offline` giới hạn dependency resolution network, **không chặn mã plugin hoặc script đã nằm trong classpath**, cũng không phải OS firewall. `--no-daemon` thay process lifecycle, **không tước quyền** mã build có trong invocation.
+`--dry-run` does not run normal task actions, but it does not prevent Gradle configuration code. `--offline` restricts dependency resolution network access; it **does not block plugin or script code already on the classpath**, nor is it an OS firewall. `--no-daemon` changes the process lifecycle; it **does not strip privileges** from the build code in that invocation.
 
-`./gradlew --version` thường không evaluate toàn bộ project scripts, nhưng **vẫn thực thi Wrapper script/JAR và Gradle bootstrap**. Không dùng lệnh đó để tự kiểm tra một Wrapper chưa tin cậy.
+`./gradlew --version` usually does not evaluate all project scripts, but **still executes the Wrapper script/JAR and Gradle bootstrap**. Do not use that command to inspect an untrusted Wrapper on its own.
 
-### 2.4. Configuration cache không biến code thành an toàn
+### 2.4. Configuration Cache Does Not Make Code Safe
 
-Gradle configuration cache có thể bỏ configuration phase khi reuse entry hợp lệ. Tuy nhiên lần cache miss/khởi tạo đầu tiên vẫn chạy scripts và apply plugins. Cache chỉ tối ưu việc cấu hình, không sandbox; cache entries còn có rủi ro riêng về secrets và nội dung task state.
+The Gradle configuration cache can skip the configuration phase when reusing a valid entry. However, the initial cache miss/population still runs scripts and applies plugins. The cache only optimizes configuration, not sandboxing; cache entries also carry their own risks regarding secrets and task state contents.
 
-## 3. Các nguồn executable code cần review
+## 3. Sources of Executable Code to Review
 
-| Nguồn | Ví dụ | Ý nghĩa an toàn |
+| Source | Example | Security Implication |
 | --- | --- | --- |
-| Wrapper shell/batch | `gradlew`, `gradlew.bat` | Code đầu tiên được chạy khi gọi Wrapper |
-| Wrapper Java binary | `gradle/wrapper/gradle-wrapper.jar` | Thực thi trước distribution verification |
-| Gradle settings | `settings.gradle(.kts)` | Có thể chạy logic trong initialization |
-| Project build script | `build.gradle(.kts)` | Groovy/Kotlin code trong configuration |
-| Init scripts | `~/.gradle/init.d/*.gradle`, `-I` | Có thể áp dụng cho nhiều builds của user |
-| `buildSrc` | `buildSrc/src/main/java` | Code chạy trong build runtime khi được sử dụng |
-| Included builds | `pluginManagement.includeBuild('build-logic')` | Build logic từ source độc lập được load |
-| Binary plugins | JAR và transitive dependencies | Implementation có thể chạy khi apply |
-| Precompiled convention plugins | Code từ included build | Cũng là plugin code, không tự sandbox |
-| Remote script plugin | `apply from:` | Nguồn script khác có thể thực thi |
-| Compile-time processors | Annotation processor JAR | Code được chạy trong compilation |
-| Test code/tools | JUnit, code generators | Code được chạy trên runner khi tasks thực thi |
-| Tasks | `@TaskAction`, `Exec`, `JavaExec` | Có thể gọi OS/process/network tùy quyền |
+| Wrapper shell/batch | `gradlew`, `gradlew.bat` | First code executed when invoking the Wrapper |
+| Wrapper Java binary | `gradle/wrapper/gradle-wrapper.jar` | Executes before distribution verification |
+| Gradle settings | `settings.gradle(.kts)` | Can execute logic during initialization |
+| Project build script | `build.gradle(.kts)` | Groovy/Kotlin code during configuration |
+| Init scripts | `~/.gradle/init.d/*.gradle`, `-I` | Can apply across many of a user's builds |
+| `buildSrc` | `buildSrc/src/main/java` | Code runs in the build runtime when used |
+| Included builds | `pluginManagement.includeBuild('build-logic')` | Build logic from an independent source is loaded |
+| Binary plugins | JAR and transitive dependencies | Implementation can run when applied |
+| Precompiled convention plugins | Code from an included build | Also plugin code, not automatically sandboxed |
+| Remote script plugin | `apply from:` | Another script source that can execute |
+| Compile-time processors | Annotation processor JAR | Code executed during compilation |
+| Test code/tools | JUnit, code generators | Code executed on the runner when tasks run |
+| Tasks | `@TaskAction`, `Exec`, `JavaExec` | Can invoke OS/process/network depending on permissions |
 
-**Không đánh đồng** tải một JAR về với việc nó chắc chắn chạy ngay. Một Java library dependency có thể chỉ được dùng ở runtime; còn một plugin dependency được load trong configuration hoặc annotation processor được gọi ở compile phase. Phải đánh giá **đường đi từ artifact đến điểm thực thi**.
+**Do not equate** downloading a JAR with it necessarily running immediately. A Java library dependency might only be used at runtime, whereas a plugin dependency is loaded during configuration or an annotation processor is invoked in the compile phase. You must evaluate **the path from artifact to execution point**.
 
-### 3.1. `buildSrc` và included builds
+### 3.1. `buildSrc` and Included Builds
 
-`buildSrc` được Gradle xử lý để cung cấp build logic; source trong đó không phải “chỉ để hỗ trợ IDE”. Included build cũng có Gradle settings/build files, plugin implementations và external dependencies riêng. Một PR thay `buildSrc` hoặc `build-logic` có thể thay code chạy trên CI trước khi tests bắt đầu.
+`buildSrc` is processed by Gradle to provide build logic; the source inside it is not "just for IDE support." An included build also has its own Gradle settings/build files, plugin implementations, and external dependencies. A PR changing `buildSrc` or `build-logic` can change the code running on CI before tests begin.
 
-### 3.2. Init scripts
+### 3.2. Init Scripts
 
-Gradle User Home, thường là `~/.gradle`, lưu init scripts, caches, daemon logs, Wrapper distributions và `gradle.properties`. Init scripts có thể xuất phát từ `GRADLE_USER_HOME/init.d` hoặc được đưa qua command-line. Nếu shared CI runner cho các jobs có độ tin cậy khác nhau cùng ghi Gradle User Home, một job có thể làm ảnh hưởng job khác.
+The Gradle User Home, typically `~/.gradle`, stores init scripts, caches, daemon logs, Wrapper distributions, and `gradle.properties`. Init scripts can come from `GRADLE_USER_HOME/init.d` or be passed via the command line. If a shared CI runner for jobs with different trust levels writes to the same Gradle User Home, one job can affect another.
 
-### 3.3. Plugin DSL và plugin marker
+### 3.3. Plugin DSL and Plugin Markers
 
 ~~~groovy
 plugins {
@@ -151,54 +151,54 @@ plugins {
 }
 ~~~
 
-Đây chỉ là **cú pháp minh họa**, không khuyến khích tải plugin ID này. Plugin resolution có thể tìm một marker module dẫn tới implementation JAR và transitive classpath. Cố định version giảm tự thay đổi nhưng không chứng minh plugin code đã được review. Phải xem ID, nhà phát hành, repository, marker mapping và dependencies.
+This is **illustrative syntax only**, not a recommendation to download this plugin ID. Plugin resolution can look up a marker module that points to an implementation JAR and transitive classpath. Pinning a version reduces automatic changes, but does not prove the plugin code has been reviewed. You must inspect the ID, publisher, repository, marker mapping, and dependencies.
 
-### 3.4. Convention plugin không phải bản cấu hình vô hại
+### 3.4. A Convention Plugin Is Not Harmless Configuration
 
-Một convention plugin trong monorepo có thể giúp chuẩn hóa Java toolchain, tests và artifacts. Nhưng nó vẫn là executable code. Review quyền của plugin giống các automation scripts khác: nó chạy ở đâu, đọc gì, ghi gì, có network/process calls không, có truy cập project khác không.
+A convention plugin in a monorepo can help standardize the Java toolchain, tests, and artifacts. However, it is still executable code. Review a plugin's permissions just like other automation scripts: where it runs, what it reads, what it writes, whether it makes network/process calls, and whether it accesses other projects.
 
-## 4. Mã Gradle có những quyền gì?
+## 4. What Permissions Does Gradle Code Have?
 
-Một Gradle daemon/JVM và subprocess của nó thường hoạt động với **quyền của OS user/CI service account** đã chạy Gradle. Nếu user có quyền đọc/ghi dữ liệu nào, code build có thể tận dụng quyền đó, trừ khi OS/container/network policy giới hạn.
+A Gradle daemon/JVM and its subprocesses typically operate with **the permissions of the OS user/CI service account** that launched Gradle. Whatever data that user can read or write, build code can leverage those permissions unless restricted by OS/container/network policy.
 
-Ví dụ quyền có thể tồn tại:
-- Đọc/sửa workspace files.
-- Đọc files trong home directory mà user được phép truy cập.
-- Lấy environment variables, system properties và Gradle properties.
-- Sử dụng credentials được cấp cho build job.
-- Truy cập network và service endpoints mà runner cho phép.
-- Thực thi subprocess thông qua các Java/Groovy/Gradle APIs.
-- Ghi vào artifacts/reports/caches.
-- Truy cập Docker socket hoặc mounted volumes nếu CI đã cấp.
+Examples of permissions that may exist:
+- Read/modify workspace files.
+- Read files in the home directory that the user is permitted to access.
+- Retrieve environment variables, system properties, and Gradle properties.
+- Use credentials granted to the build job.
+- Access the network and service endpoints allowed by the runner.
+- Execute subprocesses via Java/Groovy/Gradle APIs.
+- Write to artifacts/reports/caches.
+- Access the Docker socket or mounted volumes if granted by CI.
 
-**Gradle Plugin Portal, Maven Central hoặc checksum đúng không tước những quyền này của plugin.** Chính trust policy, OS permissions, container isolation và CI separation mới giới hạn hậu quả.
+**Gradle Plugin Portal, Maven Central, or a valid checksum do not strip these permissions from a plugin.** Trust policies, OS permissions, container isolation, and CI separation are what limit the blast radius.
 
-### 4.1. Least privilege
+### 4.1. Least Privilege
 
-Một unit-test job thường **không cần**:
+A unit-test job usually **does not need**:
 - Production cloud credentials.
-- Signing keys và package publish tokens.
-- SSH private keys có quyền deploy.
-- Docker daemon socket của host.
-- Mutable caches của release job.
-- Quyền root/Administrator.
-- Write access vào protected branch.
+- Signing keys and package publish tokens.
+- SSH private keys with deploy permissions.
+- The host's Docker daemon socket.
+- Mutable caches belonging to a release job.
+- Root/Administrator privileges.
+- Write access to protected branches.
 
-Sử dụng read-only repository token, runner/container ephemeral, hạn chế network egress, chỉ mount những directory cần thiết. Đừng dùng một CI job nhiều quyền để chạy mã Pull Request chưa được duyệt rồi hy vọng quality gate phát hiện mọi hành vi.
+Use a read-only repository token, ephemeral runners/containers, restrict network egress, and mount only the required directories. Do not use a high-privilege CI job to run unapproved Pull Request code and hope a quality gate catches every behavior.
 
-### 4.2. Secrets không nằm trong Git vẫn có thể bị đọc
+### 4.2. Secrets Not in Git Can Still Be Read
 
-CI thường đưa secret vào môi trường dưới dạng variables, files hoặc cloud identity. Plugin chạy trong cùng environment có thể truy cập theo quyền process. Việc một secret được masking trong logs **không** ngăn code đọc nó. Không cung cấp secret cho bước Gradle verification nếu bước đó không thực sự cần.
+CI often injects secrets into the environment as variables, files, or cloud identities. A plugin running in the same environment can access them according to process permissions. Masking a secret in logs **does not** prevent code from reading it. Do not provide secrets to a Gradle verification step if that step does not genuinely need them.
 
-## 5. Lab Java 17 an toàn: chứng minh code chạy trước TaskAction
+## 5. Safe Java 17 Lab: Proving Code Runs Before TaskAction
 
-Ta viết một local binary Gradle plugin:
-- Plugin chỉ ghi hai loại log: configuration và task execution.
-- Không truy cập credential, không network/exec, không ghi file ngoài build.
-- Khi chạy `help`, plugin `apply` vẫn chạy dù task demo chưa chạy.
-- Một Java 17 application có stdout chính xác để người học phân biệt app output với Gradle logs.
+We will write a local binary Gradle plugin:
+- The plugin only emits two kinds of logs: configuration and task execution.
+- No credential access, no network/exec, no file writes outside the build.
+- When running `help`, plugin `apply` still runs even though the demo task has not run.
+- A Java 17 application has deterministic stdout so learners can distinguish app output from Gradle logs.
 
-### 5.1. Cấu trúc
+### 5.1. Structure
 
 ~~~text
 security-boundaries-lab/
@@ -216,7 +216,7 @@ security-boundaries-lab/
     └── gradle-wrapper.properties
 ~~~
 
-Cần Gradle Wrapper được xác minh trước khi chạy, cùng JDK17. Gradle 8.14.3 hoặc bản tương thích được dùng làm ví dụ, không phải yêu cầu rằng 8.14.3 là bản mới nhất.
+A verified Gradle Wrapper is needed before running, along with JDK 17. Gradle 8.14.3 or a compatible version is used as an example, without claiming 8.14.3 is the latest version.
 
 ### 5.2. Root `settings.gradle`
 
@@ -227,10 +227,10 @@ pluginManagement {
 
 rootProject.name = 'security-boundaries-lab'
 
-println '[demo/settings] settings.gradle đang được đánh giá'
+println '[demo/settings] settings.gradle is being evaluated'
 ~~~
 
-Lưu ý `pluginManagement.includeBuild` đăng ký một **plugin-producing included build**, không phải khai `include 'build-logic'` thành subproject. Dòng `println` vô hại ở configuration/initialization và giúp thấy rõ thời điểm evaluation.
+Note that `pluginManagement.includeBuild` registers a **plugin-producing included build**, rather than declaring `include 'build-logic'` as a subproject. The harmless `println` runs during configuration/initialization and makes the evaluation timing clearly visible.
 
 ### 5.3. `build-logic/settings.gradle`
 
@@ -262,7 +262,7 @@ gradlePlugin {
 }
 ~~~
 
-`java-gradle-plugin` cung cấp Gradle API cho Java source và sinh descriptor mapping plugin ID sang implementation class. Vì plugin code nằm trong included build được review, không cần tải unknown third-party plugin. Tuy nhiên chính Java class vẫn được Gradle load và thực thi.
+`java-gradle-plugin` provides the Gradle API for Java sources and generates the descriptor mapping the plugin ID to the implementation class. Because the plugin code lives in a reviewed included build, there is no need to download an unknown third-party plugin. However, that Java class itself is still loaded and executed by Gradle.
 
 ### 5.5. `build-logic/src/main/java/dev/example/buildlogic/StageAuditPlugin.java`
 
@@ -280,7 +280,7 @@ public final class StageAuditPlugin implements Plugin<Project> {
     @Override
     public void apply(Project project) {
         project.getLogger().lifecycle(
-            "[demo/config] Plugin.apply đang chạy lúc cấu hình"
+            "[demo/config] Plugin.apply is running at configuration time"
         );
 
         project.getTasks().register(
@@ -300,23 +300,23 @@ public final class StageAuditPlugin implements Plugin<Project> {
         @TaskAction
         public void audit() {
             getLogger().lifecycle(
-                "[demo/task] stageAudit đang chạy lúc thực thi"
+                "[demo/task] stageAudit is running at execution time"
             );
         }
     }
 }
 ~~~
 
-Giải thích:
-- `StageAuditPlugin implements Plugin<Project>` là plugin binary class.
-- `apply(Project)` được Gradle gọi khi áp plugin ở configuration phase.
-- `getLogger().lifecycle` chỉ tạo một log có thể quan sát; không đọc file/process/network.
-- `tasks.register` lazy đăng ký task `stageAudit`.
-- Nested static `StageAuditTask` là Gradle task implementation.
-- `@TaskAction` chỉ chạy khi task được chọn để thực thi.
-- Plugin source không thể biên dịch chỉ với JDK standard classpath vì phụ thuộc Gradle APIs; `java-gradle-plugin` cung cấp chúng.
+Explanation:
+- `StageAuditPlugin implements Plugin<Project>` is the binary plugin class.
+- `apply(Project)` is called by Gradle when applying the plugin during the configuration phase.
+- `getLogger().lifecycle` only produces an observable log; it does not read files, run processes, or access the network.
+- `tasks.register` lazily registers the `stageAudit` task.
+- The nested static `StageAuditTask` is the Gradle task implementation.
+- `@TaskAction` only runs when the task is selected for execution.
+- Plugin sources cannot compile with only the standard JDK classpath because they depend on Gradle APIs; `java-gradle-plugin` provides them.
 
-**Liên hệ security:** Một plugin có thể làm hơn việc ghi log trong `apply` vì đây là Java code có quyền của build process. Lab **chỉ** ghi log để minh họa mà không chạm dữ liệu nhạy cảm.
+**Security connection:** A plugin can do far more than logging inside `apply` because it is Java code with the build process's permissions. This lab **only** logs to illustrate timing without touching sensitive data.
 
 ### 5.6. Root `build.gradle`
 
@@ -342,7 +342,7 @@ application {
 }
 ~~~
 
-`application` là core plugin tạo Java source sets và `run` task. `dev.example.stage-audit` được resolve từ `build-logic`. Không dùng third-party dependency trong lab. Java toolchain chọn compiler/runtime, **không làm plugin mất OS privileges**.
+`application` is a core plugin that creates Java source sets and the `run` task. `dev.example.stage-audit` is resolved from `build-logic`. No third-party dependencies are used in the lab. The Java toolchain selects the compiler/runtime; it **does not strip OS privileges from a plugin**.
 
 ### 5.7. `src/main/java/dev/example/app/App.java`
 
@@ -360,86 +360,86 @@ public final class App {
 }
 ~~~
 
-Mã Java là một chương trình đầy đủ, biên dịch độc lập.
+The Java code is a complete, standalone-compilable program.
 
-### 5.8. Chạy `help`: configuration code thực thi
+### 5.8. Running `help`: Configuration Code Executes
 
 ~~~bash
 ./gradlew help --no-configuration-cache --console=plain
 ~~~
 
-Các **dòng demo** có thể quan sát trong log:
+The **demo lines** observable in the log:
 
 ~~~text
-[demo/settings] settings.gradle đang được đánh giá
-[demo/config] Plugin.apply đang chạy lúc cấu hình
+[demo/settings] settings.gradle is being evaluated
+[demo/config] Plugin.apply is running at configuration time
 ~~~
 
-Không có dòng `[demo/task]` do `stageAudit` không được chọn. Gradle có thể in thêm task/build logs hoặc output của included build; không coi hai dòng trên là **toàn bộ stdout byte-for-byte**.
+There is no `[demo/task]` line because `stageAudit` was not selected. Gradle may print additional task/build logs or output from the included build; do not treat these two lines as the **entire byte-for-byte stdout**.
 
-`--no-configuration-cache` giúp tránh trường hợp lần sau Gradle reuse configuration cache và không chạy lại `apply` trong thí nghiệm. Không nên hiểu flag này là cơ chế sandbox.
+`--no-configuration-cache` prevents Gradle from reusing the configuration cache on subsequent runs and skipping `apply` during the experiment. Do not mistake this flag for a sandboxing mechanism.
 
-### 5.9. Chạy task: TaskAction thực thi
+### 5.9. Running the Task: TaskAction Executes
 
 ~~~bash
 ./gradlew stageAudit --no-configuration-cache --console=plain
 ~~~
 
-Các log demo xuất hiện:
+The demo logs appear:
 
 ~~~text
-[demo/settings] settings.gradle đang được đánh giá
-[demo/config] Plugin.apply đang chạy lúc cấu hình
-[demo/task] stageAudit đang chạy lúc thực thi
+[demo/settings] settings.gradle is being evaluated
+[demo/config] Plugin.apply is running at configuration time
+[demo/task] stageAudit is running at execution time
 ~~~
 
-Dòng task chỉ xuất hiện khi task được thực thi. Thứ tự các log khác của Gradle không cố định, nhưng hai pha configuration và execution đã được phân biệt.
+The task line appears only when the task is executed. The ordering of other Gradle logs is not fixed, but the configuration and execution phases are clearly distinguished.
 
-### 5.10. Chạy app qua Gradle
+### 5.10. Running the App via Gradle
 
 ~~~bash
 ./gradlew run --quiet
 ~~~
 
-**Stdout ứng dụng Java:**
+**Java application stdout:**
 
 ~~~text
 Security boundary demo: OK
 ~~~
 
-`--quiet` ẩn lifecycle logs từ Gradle trong nhiều trường hợp, nhưng plugin `apply` vẫn có thể chạy. Việc không thấy log config trong quiet mode **không chứng minh** plugin không chạy.
+`--quiet` hides lifecycle logs from Gradle in many cases, but plugin `apply` can still run. Not seeing configuration logs in quiet mode **does not prove** the plugin did not run.
 
-### 5.11. Chạy Java độc lập bằng Java 17
+### 5.11. Running Java Standalone with Java 17
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -d standalone src/main/java/dev/example/app/App.java
 java -cp standalone dev.example.app.App
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Security boundary demo: OK
 ~~~
 
-Lệnh Java-only kiểm tra `App.java` mà không chạy Gradle; nó không xác nhận Wrapper hoặc plugin trust chain. Đây là sự khác biệt giữa **chạy code ứng dụng** và **chạy hệ thống build**.
+The Java-only commands test `App.java` without running Gradle; they do not verify the Wrapper or plugin trust chain. This is the difference between **running application code** and **running the build system**.
 
-### 5.12. Bài kiểm tra về configuration cache
+### 5.12. Configuration Cache Test
 
 ~~~bash
 ./gradlew help --configuration-cache
 ./gradlew help --configuration-cache
 ~~~
 
-Với configuration cache hợp lệ, lần thứ hai có thể không thấy `[demo/config]` vì Gradle bỏ qua configuration phase. Đây không phải biện pháp ngăn mã nguy hiểm: lần tạo cache vẫn chạy code, và cache có thể miss sau thay đổi build logic.
+With a valid configuration cache, the second run may not show `[demo/config]` because Gradle skips the configuration phase. This is not a control that blocks dangerous code: creating the cache still executes the code, and the cache can miss after build logic changes.
 
-### 5.13. Những thao tác **không** thực hiện trong lab
+### 5.13. Actions **Not** to Perform in the Lab
 
-Không thay log demo bằng code đọc `System.getenv()` toàn bộ, file credentials, cloud metadata endpoint hay subprocess. Mục đích của lab là **hiểu quyền và thời điểm**, không chứng minh quyền bằng hành vi gây rủi ro. Nếu cần kiểm tra plugin third-party nghi ngờ, thực hiện qua quy trình security review/isolated investigation riêng.
+Do not replace the demo logs with code that reads all of `System.getenv()`, credential files, cloud metadata endpoints, or subprocesses. The goal of the lab is **to understand privileges and timing**, not to demonstrate privileges via risky behavior. If you need to inspect a suspicious third-party plugin, do so through a separate security review/isolated investigation process.
 
-## 6. Wrapper: điểm thực thi trước cả Gradle build scripts
+## 6. Wrapper: An Execution Point Even Before Gradle Build Scripts
 
-Một repo Gradle đầy đủ có bốn file quan trọng:
+A complete Gradle repository has four key files:
 
 ~~~text
 gradlew
@@ -448,16 +448,16 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ~~~
 
-- `gradlew`/`gradlew.bat`: scripts được OS shell/batch thực thi.
-- `gradle-wrapper.jar`: Java code tải/chạy distribution.
+- `gradlew`/`gradlew.bat`: scripts executed by the OS shell/batch interpreter.
+- `gradle-wrapper.jar`: Java code that downloads/runs the distribution.
 - `gradle-wrapper.properties`: URL/version/checksum.
-- Gradle distribution ZIP: binary build tool chính.
+- Gradle distribution ZIP: the main build tool binary.
 
-**Review cả bốn files** khi nhận source chưa tin cậy hoặc Pull Request nâng Wrapper. Một script/JAR bị sửa có thể chạy trước mọi Gradle task và trước dependency verification.
+**Review all four files** when receiving untrusted source or a Pull Request upgrading the Wrapper. A modified script/JAR can execute before any Gradle task and before dependency verification.
 
-### 6.1. Ví dụ Wrapper đã pin với SHA-256 chính thức
+### 6.1. Example Wrapper Pinned with an Official SHA-256
 
-Ví dụ **Gradle 8.14.3 binary-only distribution**:
+Example **Gradle 8.14.3 binary-only distribution**:
 
 ~~~properties
 distributionBase=GRADLE_USER_HOME
@@ -468,19 +468,19 @@ zipStoreBase=GRADLE_USER_HOME
 zipStorePath=wrapper/dists
 ~~~
 
-Đây là SHA-256 chính thức của **đúng `gradle-8.14.3-bin.zip`**, tra từ [Gradle Release Checksums](https://gradle.org/release-checksums/). **Không** giữ hash này nếu đổi sang `-all.zip` hoặc version khác.
+This is the official SHA-256 of the **exact `gradle-8.14.3-bin.zip`**, looked up from [Gradle Release Checksums](https://gradle.org/release-checksums/). **Do not** keep this hash if changing to `-all.zip` or another version.
 
-`distributionSha256Sum` kiểm tra downloaded distribution ZIP khi Wrapper tải distribution mới; không tự kiểm tra Wrapper JAR/script, plugin JAR hay các cache entries khác.
+`distributionSha256Sum` checks the downloaded distribution ZIP when the Wrapper downloads a new distribution; it does not automatically check the Wrapper JAR/scripts, plugin JARs, or other cache entries.
 
-### 6.2. Wrapper JAR checksum khác ZIP checksum
+### 6.2. Wrapper JAR Checksum Differs from ZIP Checksum
 
-Official Gradle 8.14.3 Wrapper JAR checksum là:
+The official Gradle 8.14.3 Wrapper JAR checksum is:
 
 ~~~text
 7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172
 ~~~
 
-Tính SHA-256 file trong repository bằng công cụ hệ điều hành:
+Compute the SHA-256 of the file in the repository using OS tools:
 
 ~~~bash
 sha256sum gradle/wrapper/gradle-wrapper.jar
@@ -492,21 +492,21 @@ PowerShell:
 (Get-FileHash 'gradle/wrapper/gradle-wrapper.jar' -Algorithm SHA256).Hash.ToLower()
 ~~~
 
-So sánh với official release checksums. Lưu ý `gradle-wrapper.jar` có thể được sinh từ một version khác so với version trong `distributionUrl` nếu project chỉ cập nhật properties; khi ấy phải xác định JAR có nằm trong danh sách official của **version đã sinh JAR** không. Không ghi đè JAR bằng một binary không rõ nguồn để làm hash “đúng”.
+Compare with the official release checksums. Note that `gradle-wrapper.jar` might have been generated from a different version than the one in `distributionUrl` if a project only updated properties; in that case, check whether the JAR is in the official list for the **version that generated the JAR**. Do not overwrite the JAR with a binary from an unknown source just to make the hash "match."
 
-### 6.3. Không chạy Wrapper lạ để tự kiểm tra
+### 6.3. Do Not Run an Unknown Wrapper to Inspect Itself
 
-Không khởi động `./gradlew --version` hoặc `./gradlew wrapper` của repository chưa tin trước khi đọc/đối chiếu Wrapper scripts/JAR. Lệnh đó đã thực thi bootstrap code. Dùng file inspection và hash tools độc lập trước, hoặc trusted CI validation step.
+Do not invoke `./gradlew --version` or `./gradlew wrapper` on an untrusted repository before reading/comparing the Wrapper scripts/JAR. That command already executes bootstrap code. Use file inspection and independent hash tools first, or a trusted CI validation step.
 
-### 6.4. CI Wrapper validation
+### 6.4. CI Wrapper Validation
 
-Gradle `setup-gradle` GitHub Action phiên bản hỗ trợ có thể tự validate Wrapper JAR checksums trước khi chạy build. Kết hợp với `distributionSha256Sum` và source review. Hai lớp bảo vệ **không thay thế nhau**.
+Supported versions of the Gradle `setup-gradle` GitHub Action can automatically validate Wrapper JAR checksums before running the build. Combine this with `distributionSha256Sum` and source review. These two layers of defense **do not replace each other**.
 
-## 7. Plugins/dependencies: nguồn cung cấp JAR cũng là trust boundary
+## 7. Plugins/Dependencies: JAR Sources Are Also a Trust Boundary
 
-### 7.1. Plugin resolution vs library resolution
+### 7.1. Plugin Resolution vs Library Resolution
 
-Trong `settings.gradle` của một build minh họa **khác lab phần 5**:
+In `settings.gradle` of an illustrative build **different from the Section 5 lab**:
 
 ~~~groovy
 import org.gradle.api.initialization.resolve.RepositoriesMode
@@ -527,122 +527,122 @@ dependencyResolutionManagement {
 rootProject.name = 'reviewed-build'
 ~~~
 
-- `pluginManagement.repositories` chỉ rõ nơi tìm **plugins**.
-- `dependencyResolutionManagement.repositories` chỉ rõ nơi tìm **library dependencies**.
-- `RepositoriesMode.FAIL_ON_PROJECT_REPOS` ngăn subprojects tự đưa thêm repository khác ngoài policy.
-- Nguồn Gradle Plugin Portal/Maven Central là repository công khai hợp lệ, **không phải sự bảo đảm rằng mọi plugin/library đều là mã an toàn**.
-- Với doanh nghiệp, có thể dùng private Maven mirror/repository content filters và `exclusiveContent` để tránh internal coordinates bị public repository giả mạo.
+- `pluginManagement.repositories` specifies where to look for **plugins**.
+- `dependencyResolutionManagement.repositories` specifies where to look for **library dependencies**.
+- `RepositoriesMode.FAIL_ON_PROJECT_REPOS` prevents subprojects from adding other repositories outside the policy.
+- Gradle Plugin Portal/Maven Central are legitimate public repositories, **not a guarantee that every plugin/library is safe code**.
+- In enterprises, you can use a private Maven mirror/repository content filters and `exclusiveContent` to prevent internal coordinates from being spoofed by a public repository.
 
-Đừng copy đoạn settings này chồng lên lab phần 5 mà bỏ mất `pluginManagement.includeBuild('build-logic')`; đây là **cấu hình mẫu theo ngữ cảnh khác**.
+Do not copy this settings snippet over the Section 5 lab and drop `pluginManagement.includeBuild('build-logic')`; this is an **example configuration for a different context**.
 
-### 7.2. Pin versions và kiểm soát nhà phát hành
+### 7.2. Pin Versions and Control Publishers
 
-Khi thêm plugin:
-1. Xác nhận plugin ID, publisher và release source.
-2. Review binary/plugin source, release notes và transitive dependencies.
-3. Pin version chính xác; tránh dynamic versions như `+` hoặc `latest.release` trong release pipelines.
-4. Dùng trusted repositories qua HTTPS.
-5. Kiểm soát plugin marker artifact và mapping tới implementation JAR.
-6. Có security upgrade/rollback process và test plugin trong runner ít quyền.
+When adding a plugin:
+1. Verify the plugin ID, publisher, and release source.
+2. Review the binary/plugin source, release notes, and transitive dependencies.
+3. Pin exact versions; avoid dynamic versions such as `+` or `latest.release` in release pipelines.
+4. Use trusted repositories over HTTPS.
+5. Verify the plugin marker artifact and its mapping to the implementation JAR.
+6. Have a security upgrade/rollback process and test plugins in a least-privilege runner.
 
-Plugin “format”, “lint”, “license” hay “test” vẫn là code. Tên plugin không xác định mức độ quyền.
+A "format," "lint," "license," or "test" plugin is still code. A plugin's name does not determine its privilege level.
 
-### 7.3. Dependency verification
+### 7.3. Dependency Verification
 
-Gradle dùng:
+Gradle uses:
 
 ~~~text
 gradle/verification-metadata.xml
 ~~~
 
-để khai checksums/signatures của external artifacts. Theo Gradle docs, dependency verification có thể áp cho cả project/settings plugins được resolve qua Gradle dependency engine, ngoài library JARs/POM/metadata.
+to declare checksums/signatures of external artifacts. According to the Gradle docs, dependency verification can apply to project/settings plugins resolved through the Gradle dependency engine, in addition to library JARs/POMs/metadata.
 
-Tạo baseline **chỉ trên build đã được review/trusted**:
+Generate a baseline **only on a reviewed/trusted build**:
 
 ~~~bash
 ./gradlew --write-verification-metadata sha256 help
 ~~~
 
-Sau khi sinh file, phải:
-- Review diff.
-- Đối chiếu critical checksums với trusted upstream.
-- Xác nhận đúng IDs/versions/repositories.
-- Commit verification metadata.
-- Chạy strict verification trong CI.
+After generating the file, you must:
+- Review the diff.
+- Cross-check critical checksums against trusted upstream sources.
+- Confirm the exact IDs/versions/repositories.
+- Commit the verification metadata.
+- Run strict verification in CI.
 
 ~~~bash
 ./gradlew --dependency-verification strict check
 ~~~
 
-**Giới hạn rất quan trọng:** lệnh bootstrap metadata cũng chạy Wrapper + configuration code. Nó **không phải công cụ quét an toàn để thực thi repo lạ**. Nếu artifact đã bị tamper ở thời điểm bootstrap, Gradle có thể ghi checksum của artifact xấu; vì thế phải review metadata trước khi tin.
+**Crucial limitation:** the metadata bootstrap command also runs the Wrapper + configuration code. It is **not a safety scanner for executing an unknown repository**. If an artifact is already tampered with at bootstrap time, Gradle can record the bad artifact's checksum; therefore you must review the metadata before trusting it.
 
-### 7.4. Checksum không phải một code-security audit
+### 7.4. Checksums Are Not a Code-Security Audit
 
-- Checksum/signature verification bảo vệ **integrity/provenance** theo metadata đã tin.
-- Nó không phát hiện mọi CVE hoặc mã cố ý gây hại.
-- Nó không sandbox `Plugin.apply`.
-- Nó không bảo vệ Wrapper script/JAR được chạy trước.
-- Nó không làm local `buildSrc`/included build source code trở thành trusted.
-- Nó có các giới hạn với changing/SNAPSHOT/local artifacts.
-- Một plugin có checksum “đúng” vẫn có thể có logic không được phép theo tổ chức.
+- Checksum/signature verification protects **integrity/provenance** according to trusted metadata.
+- It does not detect all CVEs or intentionally malicious code.
+- It does not sandbox `Plugin.apply`.
+- It does not protect against a Wrapper script/JAR that ran earlier.
+- It does not make local `buildSrc`/included build source code trusted.
+- It has limitations with changing/SNAPSHOT/local artifacts.
+- A plugin with a "valid" checksum can still contain logic unauthorized by your organization.
 
-### 7.5. Locking khác verification
+### 7.5. Locking Differs from Verification
 
-**Dependency locking** kiểm soát **version graph**. **Dependency verification** kiểm soát **bytes/signatures** của artifacts. **Vulnerability scanning** kiểm tra rủi ro đã biết. **OS/CI isolation** giới hạn hậu quả khi một thành phần vẫn không đáng tin.
+**Dependency locking** controls the **version graph**. **Dependency verification** controls artifact **bytes/signatures**. **Vulnerability scanning** checks for known risks. **OS/CI isolation** limits the impact if a component is still untrustworthy.
 
-Cần kết hợp bốn lớp thay vì trông chờ một feature duy nhất.
+You need all four layers combined rather than relying on a single feature.
 
-## 8. Gradle User Home, caches và secrets
+## 8. Gradle User Home, Caches, and Secrets
 
 ### 8.1. `GRADLE_USER_HOME`
 
-Thông thường `~/.gradle` lưu:
-- `gradle.properties` (có thể chứa credentials plaintext).
+Typically `~/.gradle` stores:
+- `gradle.properties` (which may contain plaintext credentials).
 - `init.d` scripts.
 - Downloaded Gradle distributions.
 - Plugin/dependency caches.
-- JDK toolchains đã provision.
+- Provisioned JDK toolchains.
 - Daemon logs/registries.
 
-Nếu nhiều jobs có mức tin cậy khác nhau dùng chung **writable** Gradle User Home, job ít tin cậy có thể ảnh hưởng job nhiều quyền. Dùng home riêng theo job/trust domain và OS permissions thích hợp.
+If multiple jobs with different trust levels share a **writable** Gradle User Home, a low-trust job can affect a high-privilege job. Use separate homes per job/trust domain and appropriate OS permissions.
 
-Trên Linux/macOS, các lệnh minh họa thiết lập quyền owner:
+On Linux/macOS, illustrative commands to set owner permissions:
 
 ~~~bash
 chmod 700 "$HOME/.gradle"
 chmod 600 "$HOME/.gradle/gradle.properties"
 ~~~
 
-Chỉ chạy khi files/directories tồn tại và có quyền; Windows dùng ACL thích hợp. Đây là biện pháp bảo vệ file access, không thay thế code review.
+Run these only when the files/directories exist and you have permission; on Windows, use appropriate ACLs. This is a file access protection measure, not a substitute for code review.
 
-### 8.2. Secrets và Gradle properties
+### 8.2. Secrets and Gradle Properties
 
-Không commit password/token vào repository `gradle.properties`, `build.gradle` hoặc scripts CI. Ưu tiên CI secrets store và Gradle credentials API/lazy Provider wiring. Nhưng nếu mã độc đã chạy với cùng OS user, một Provider không phải sandbox ngăn đọc các secrets được cấp cho process. **Đừng đưa secrets vào job nếu job không cần chúng.**
+Do not commit passwords/tokens into the repository's `gradle.properties`, `build.gradle`, or CI scripts. Prefer a CI secrets store and Gradle's credentials API/lazy Provider wiring. However, if malicious code is already running as the same OS user, a Provider is not a sandbox that blocks reading secrets provided to the process. **Do not pass secrets to a job if the job does not need them.**
 
-### 8.3. Configuration cache có thể chứa dữ liệu nhạy cảm
+### 8.3. Configuration Cache Can Contain Sensitive Data
 
-Configuration cache có thể serialize configured task state và những giá trị được lưu vào đó, được Gradle mã hóa theo cơ chế riêng. Key và caches dưới Gradle User Home/build directory cần được bảo vệ; nếu attacker có cả key và cached data, dữ liệu có thể bị đọc.
+The configuration cache can serialize configured task state and values stored in it, encrypted by Gradle via its own mechanism. The key and caches under Gradle User Home/the build directory must be protected; if an attacker obtains both the key and cached data, the data can be read.
 
-Không chia sẻ untrusted/trusted jobs cùng `.gradle/configuration-cache` hoặc encryption key. Tránh eagerly resolve secrets trong configuration phase. Xem [Configuration Cache Security](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html).
+Do not share `.gradle/configuration-cache` or encryption keys between untrusted and trusted jobs. Avoid eagerly resolving secrets during the configuration phase. See [Configuration Cache Security](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html).
 
-### 8.4. Build cache poisoning
+### 8.4. Build Cache Poisoning
 
-Local/remote build caches có thể chứa outputs từ task đã chạy; nếu cache writes không phân tách trust domains, một build không đáng tin có thể ảnh hưởng outputs của build khác. Cần:
-- Không cho untrusted PR ghi remote cache của release.
-- Giới hạn cache permissions/keys.
-- Đảm bảo tasks có đầy đủ input declarations.
-- Không coi cache hit là bằng chứng output đã qua review.
-- Kiểm tra provenance/hash của release artifact.
+Local/remote build caches can hold outputs from previously run tasks; if cache writes do not separate trust domains, an untrusted build can affect the outputs of another build. You must:
+- Prevent untrusted PRs from writing to the release remote cache.
+- Restrict cache permissions/keys.
+- Ensure tasks have complete input declarations.
+- Never treat a cache hit as proof that an output has been reviewed.
+- Verify the provenance/hash of release artifacts.
 
-### 8.5. Gradle daemon
+### 8.5. Gradle Daemon
 
-Daemon tái sử dụng JVM/process để tăng tốc. `--no-daemon` có thể thay process lifetime nhưng **không làm build code mất quyền trong phiên chạy**. Với shared CI agents, bảo vệ OS user/Gradle home/process isolation.
+The daemon reuses a JVM/process to speed up builds. `--no-daemon` can change process lifetime, but **does not strip build code of permissions during that run**. For shared CI agents, protect OS user/Gradle home/process isolation.
 
-## 9. CI workflow: tách untrusted PR khỏi trusted release
+## 9. CI Workflows: Separating Untrusted PRs from Trusted Releases
 
-Một Pull Request có thể sửa build scripts, Wrapper, CI YAML, plugin source hoặc test code. Vì vậy cần chọn **permissions trước khi chạy Gradle**, không đợi tests PASS rồi mới nghĩ tới bảo mật.
+A Pull Request can modify build scripts, the Wrapper, CI YAML, plugin sources, or test code. Therefore, choose **permissions before running Gradle**, rather than waiting for tests to PASS before thinking about security.
 
-### 9.1. GitHub Actions verification ít quyền
+### 9.1. Least-Privilege GitHub Actions Verification
 
 ~~~yaml
 name: Verify Gradle
@@ -677,257 +677,257 @@ jobs:
         run: ./gradlew check --dependency-verification strict
 ~~~
 
-Giải thích:
-- `pull_request` + `contents: read` phù hợp workflow kiểm chứng cơ bản, không có publishing token.
-- `gradle/actions/setup-gradle` phiên bản hỗ trợ có Wrapper validation.
-- `cache-read-only: true` hạn chế write vào cache do action quản lý; **không** thay runner isolation.
-- `check` do Java/Application plugin cung cấp, phù hợp lab phần 5.
-- Strict verification yêu cầu verification metadata đã được review để phát huy đầy đủ; flag không tự sinh metadata.
-- Action tags là lựa chọn minh họa; production nên cân nhắc pin full commit SHAs theo chính sách.
-- Dù job không có secrets, build code vẫn chạy trên runner. Giới hạn permissions, network và mounts vẫn quan trọng.
+Explanation:
+- `pull_request` + `contents: read` fits a basic verification workflow with no publishing token.
+- Supported versions of `gradle/actions/setup-gradle` include Wrapper validation.
+- `cache-read-only: true` restricts writes to the action-managed cache; it **does not** replace runner isolation.
+- `check` is provided by the Java/Application plugin and matches the Section 5 lab.
+- Strict verification requires reviewed verification metadata to be fully effective; the flag does not generate metadata on its own.
+- Action tags are illustrative choices; production should consider pinning full commit SHAs per policy.
+- Even when a job has no secrets, build code still runs on the runner. Restricting permissions, network, and mounts remains important.
 
-### 9.2. Tránh một bẫy đặc biệt: `pull_request_target`
+### 9.2. Avoid a Special Trap: `pull_request_target`
 
-GitHub `pull_request_target` có quyền/trust semantics khác `pull_request`. Nếu workflow dùng event này trong context có quyền cao, checkout và thực thi untrusted PR head bằng Gradle thì mã PR có thể chạy với các quyền ấy. Không thiết kế pipeline kiểu đó. Khi cần workflow privileged, phải tách nguồn code được chạy và quy trình approval/trust boundaries một cách rõ ràng.
+GitHub `pull_request_target` has different permission/trust semantics from `pull_request`. If a workflow uses this event in a high-privilege context, checks out, and executes an untrusted PR head with Gradle, the PR code can run with those privileges. Do not design pipelines that way. When a privileged workflow is needed, clearly separate the code being executed and the approval/trust boundaries.
 
-### 9.3. Release/deploy pipeline riêng
+### 9.3. Separate Release/Deploy Pipeline
 
-Release job nên:
-1. Chỉ chạy từ reviewed/protected revision/tag.
+A release job should:
+1. Run only from a reviewed/protected revision/tag.
 2. Validate Wrapper/integrity/dependency metadata.
-3. Chạy full tests, scans, quality gates.
-4. Tạo artifacts có source/version provenance.
-5. Cấp signing/cloud/publishing credentials **đúng bước và đúng scope**.
-6. Không chạy untrusted PR build logic trong môi trường chứa release secrets.
-7. Không publish artifacts từ untrusted job nếu chưa có provenance/verification thích hợp.
-8. Không dùng cache writable của PR như trusted release cache.
+3. Run full tests, scans, and quality gates.
+4. Produce artifacts with source/version provenance.
+5. Grant signing/cloud/publishing credentials **at the exact step and scope needed**.
+6. Never run untrusted PR build logic in an environment containing release secrets.
+7. Never publish artifacts from an untrusted job without proper provenance/verification.
+8. Never reuse a PR-writable cache as a trusted release cache.
 
-Chỉ thêm `if: success()` cuối job **không bảo vệ secret** nếu untrusted build code đã chạy trước đó trong cùng job có secret.
+Simply adding `if: success()` at the end of a job **does not protect secrets** if untrusted build code already ran earlier in the same job that had access to secrets.
 
-### 9.4. GitLab/Jenkins/container
+### 9.4. GitLab/Jenkins/Containers
 
-Nguyên tắc tương tự:
-- Dùng ephemeral runner hoặc container ít quyền.
-- Không chạy Gradle bằng root/Administrator khi không cần.
-- Không mount Docker socket, SSH keys hoặc host home vào untrusted job.
-- Cấp `GRADLE_USER_HOME` riêng cho trust domain.
-- Chỉ cho jobs đã review quyền publish/deploy.
-- Hạn chế network egress nếu môi trường cho phép.
-- Archive logs/reports nhưng không chia sẻ secrets.
-- Bảo vệ caches, dependency mirrors và artifact repositories.
+The same principles apply:
+- Use ephemeral runners or least-privilege containers.
+- Do not run Gradle as root/Administrator when unnecessary.
+- Do not mount the Docker socket, SSH keys, or host home into an untrusted job.
+- Provide a separate `GRADLE_USER_HOME` per trust domain.
+- Grant publish/deploy permissions only to reviewed jobs.
+- Restrict network egress if the environment permits.
+- Archive logs/reports without sharing secrets.
+- Protect caches, dependency mirrors, and artifact repositories.
 
-## 10. Những thay đổi cần review như privileged code
+## 10. Changes That Must Be Reviewed Like Privileged Code
 
-Khi Pull Request thay đổi một trong các nhóm sau, review không chỉ để “build còn chạy”:
+When a Pull Request modifies any of the following groups, do not review it just to check that "the build still runs":
 
 - `gradlew`, `gradlew.bat`, `gradle-wrapper.jar`, `gradle-wrapper.properties`.
-- `settings.gradle(.kts)` và `build.gradle(.kts)` mọi subprojects.
-- `buildSrc/**` hoặc `build-logic/**`, custom Java/Groovy/Kotlin Gradle plugins.
-- `gradle/libs.versions.toml` khi đổi plugin/dependency versions.
+- `settings.gradle(.kts)` and `build.gradle(.kts)` of all subprojects.
+- `buildSrc/**` or `build-logic/**`, custom Java/Groovy/Kotlin Gradle plugins.
+- `gradle/libs.versions.toml` when plugin/dependency versions change.
 - `gradle/verification-metadata.xml`, dependency locks.
-- `gradle.properties`, init scripts nếu có trong source/CI image.
+- `gradle.properties`, init scripts if present in source/CI image.
 - `.github/workflows/**`, `Jenkinsfile`, `.gitlab-ci.yml`.
 - Dockerfiles, build images, toolchain resolver plugins.
 - Annotation processors, test runners, code generation tools.
 
-### 10.1. Câu hỏi review
+### 10.1. Review Questions
 
-1. Đoạn code mới chạy ở bootstrap/configuration/execution?
-2. Nó cần đọc file nào, biến môi trường nào, network endpoint nào?
-3. Có gọi subprocess hoặc write directory ngoài build output không?
-4. Có plugin/repository/version mới chưa được review không?
-5. Có thể chạy khi developer mở IDE sync hoặc `./gradlew help` không?
-6. CI job nào sẽ thực thi nó, với token/cloud role gì?
-7. Gradle User Home/caches có bị thay đổi/ghi chung giữa trust domains không?
-8. Có tắt dependency verification, thay Wrapper checksum hoặc nới repositories không?
-9. Output và logs có thể chứa secrets không?
-10. Có phương án rollback/hạn chế ảnh hưởng nếu plugin bị compromise không?
+1. Does the new code run at bootstrap, configuration, or execution?
+2. Which files, environment variables, and network endpoints does it need to read?
+3. Does it spawn subprocesses or write directories outside build outputs?
+4. Is there a new unreviewed plugin/repository/version?
+5. Can it run when a developer opens IDE sync or `./gradlew help`?
+6. Which CI job will execute it, and with what token/cloud role?
+7. Are Gradle User Home/caches modified or shared across trust domains?
+8. Does it disable dependency verification, change the Wrapper checksum, or loosen repositories?
+9. Could outputs and logs contain secrets?
+10. Is there a rollback/blast-radius containment plan if the plugin is compromised?
 
-### 10.2. Dấu hiệu nên điều tra
+### 10.2. Signs Worth Investigating
 
-- Repository mới không có trong allowlist, qua plain HTTP.
-- Plugin ID/publisher thay bất thường hoặc dependency dynamic version.
-- Obfuscated/encoded script code không có lý do.
-- Remote `apply from:` chưa được review.
-- `buildSrc` hoặc included build cố truy cập secrets/environment khi configuration.
-- Wrapper JAR/script đổi dù PR được mô tả là chỉ sửa docs.
-- Init scripts mới trong shared runner home.
-- CI workflow cấp token write/cloud production cho unit tests.
-- Verification chuyển sang `lenient`/`off` chỉ để bỏ lỗi checksum.
-- Logs hoặc artifacts có credential/absolute path/provenance bất thường.
+- A new repository not on the allowlist, over plain HTTP.
+- Unusual plugin ID/publisher change or dynamic dependency version.
+- Obfuscated/encoded script code with no justification.
+- Unreviewed remote `apply from:`.
+- `buildSrc` or an included build trying to access secrets/environment during configuration.
+- Wrapper JAR/script changes even though the PR is described as docs-only.
+- New init scripts in a shared runner home.
+- A CI workflow granting write/cloud production tokens to unit tests.
+- Verification switched to `lenient`/`off` just to suppress a checksum error.
+- Logs or artifacts containing credentials/absolute paths/unusual provenance.
 
-Một dấu hiệu **không tự chứng minh mã độc**. Có plugins hợp lệ cần network/Exec; nhưng quyền, nguồn và mục đích phải được giải thích rõ.
+A single indicator **does not automatically prove malicious code**. Legitimate plugins may need network/Exec access, but the permissions, source, and purpose must be clearly justified.
 
-## 11. Xử lý khi nghi ngờ build script/plugin bị xâm nhập
+## 11. Responding When a Build Script/Plugin Is Suspected of Compromise
 
-1. Dừng thực thi Gradle trên máy/runner bị nghi ngờ, không “chạy thêm lần nữa” với nhiều quyền để debug.
-2. Cô lập runner/workspace/Gradle User Home theo incident-response policy.
-3. Thu hồi/rotate credentials có thể bị lộ; rà soát audit logs và cloud access.
-4. Lưu evidence cần thiết: commit SHA, diff, artifact hashes, CI logs, repository URLs, plugin IDs.
-5. Đối chiếu Wrapper JAR và distribution checksums bằng trusted tools/sources **ngoài** build nghi ngờ.
-6. Review settings/build/init scripts, `buildSrc`, included builds và plugin/transitive dependencies.
-7. Kiểm tra remote caches/artifact repositories nếu job từng có quyền ghi.
-8. Chỉ tái chạy trong môi trường điều tra cô lập, không có production secrets.
-9. Xác định root cause, sửa quyền, nguồn plugin, verification metadata và CI isolation.
-10. Không promote/reuse artifacts từ compromised build cho release trước khi khẳng định provenance.
-11. Ghi lessons learned và kiểm tra lại toàn bộ pipeline trust boundaries.
+1. Stop running Gradle on the suspected machine/runner; do not "run it one more time" with higher privileges to debug.
+2. Isolate the runner/workspace/Gradle User Home per incident-response policy.
+3. Revoke/rotate potentially exposed credentials; review audit logs and cloud access.
+4. Preserve necessary evidence: commit SHA, diff, artifact hashes, CI logs, repository URLs, plugin IDs.
+5. Compare Wrapper JAR and distribution checksums using trusted tools/sources **outside** the suspected build.
+6. Review settings/build/init scripts, `buildSrc`, included builds, and plugin/transitive dependencies.
+7. Check remote caches/artifact repositories if the job ever had write access.
+8. Only rerun inside an isolated investigation environment without production secrets.
+9. Identify the root cause; fix permissions, plugin sources, verification metadata, and CI isolation.
+10. Do not promote/reuse artifacts from a compromised build for release before confirming provenance.
+11. Document lessons learned and re-audit all pipeline trust boundaries.
 
-Không dùng `./gradlew help --info` trên repo nghi ngờ như một cách “phân tích vô hại” khi chưa xử lý threat model.
+Do not use `./gradlew help --info` on a suspected repo as a "harmless analysis" before addressing the threat model.
 
-## 12. Những hiểu lầm phổ biến
+## 12. Common Misconceptions
 
-| Ngộ nhận | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “Build script chỉ khai cấu hình” | Là Groovy/Kotlin code thực thi |
-| “Chỉ TaskAction mới chạy code” | Settings/scripts/plugins đã có thể chạy trước |
-| “`./gradlew help` chắc chắn an toàn” | Có configuration và plugin application |
-| “`--dry-run` biến build thành read-only” | Chỉ không thực thi task actions thông thường |
-| “`--offline` chặn mọi network code” | Không phải OS firewall/sandbox |
-| “`--no-daemon` làm mã build ít quyền hơn” | Chỉ thay process lifetime |
-| “Plugin Portal tự sandbox plugins” | Không; plugin có quyền build process |
-| “Pin version là đủ” | Cần source/integrity/review và isolation |
-| “Dependency verification phát hiện mọi CVE” | Chỉ xác minh artifacts theo trusted metadata |
-| “Checksum ZIP bảo vệ Wrapper JAR” | Hai thành phần bootstrap khác nhau |
-| “`buildSrc` là code nội bộ nên không cần review” | Vẫn chạy trong build runtime |
-| “Configuration cache hit nghĩa là plugin vô hại” | Code đã chạy khi tạo cache và sẽ chạy khi miss |
-| “CI tests PASS chứng minh build an toàn” | Security/trust/provenance là các yêu cầu riêng |
-| “Không có secret trong Git nên mã build không đọc secret được” | CI process có thể vẫn có secrets qua env/files/identity |
+| "Build scripts only declare configuration" | They are executable Groovy/Kotlin code |
+| "Only TaskAction runs code" | Settings/scripts/plugins can already run earlier |
+| "`./gradlew help` is guaranteed safe" | Configuration and plugin application occur |
+| "`--dry-run` makes the build read-only" | It only skips normal task actions |
+| "`--offline` blocks all network code" | Not an OS firewall/sandbox |
+| "`--no-daemon` gives build code fewer privileges" | Only changes process lifetime |
+| "Plugin Portal automatically sandboxes plugins" | No; plugins have build process privileges |
+| "Pinning a version is enough" | You need source/integrity/review and isolation |
+| "Dependency verification catches every CVE" | It only verifies artifacts against trusted metadata |
+| "The ZIP checksum protects the Wrapper JAR" | They are two different bootstrap components |
+| "`buildSrc` is internal code so it needs no review" | It still runs in the build runtime |
+| "A configuration cache hit means a plugin is harmless" | Code already ran when building the cache and will run on a miss |
+| "Passing CI tests proves a build is secure" | Security/trust/provenance are separate requirements |
+| "No secrets in Git means build code cannot read secrets" | The CI process may still hold secrets via env/files/identity |
 
-## 13. Bài tập có lời giải
+## 13. Exercises with Solutions
 
-### Bài 1 — `help` và plugin
-**Hỏi:** Project áp plugin `dev.example.stage-audit`. `./gradlew help` có chạy `Plugin.apply` không?
+### Exercise 1 — `help` and Plugins
+**Question:** A project applies the `dev.example.stage-audit` plugin. Does `./gradlew help` run `Plugin.apply`?
 
-**Đáp án:** Có khi build được cấu hình. `stageAudit` task action không chạy nếu task không được chọn.
+**Answer:** Yes, when the build is configured. The `stageAudit` task action does not run if the task is not selected.
 
-### Bài 2 — Wrapper bootstrap
-**Hỏi:** Có nên chạy `./gradlew --version` của một repository chưa kiểm chứng rồi mới kiểm tra JAR checksum?
+### Exercise 2 — Wrapper Bootstrap
+**Question:** Should you run `./gradlew --version` of an unverified repository first and only then check the JAR checksum?
 
-**Đáp án:** Không. Wrapper script/JAR đã thực thi trước khi output version được in.
+**Answer:** No. The Wrapper script/JAR has already executed before the version output is printed.
 
-### Bài 3 — `buildSrc`
-**Hỏi:** PR chỉ thay `buildSrc/src/main/java`, không thay application source. Có cần security review?
+### Exercise 3 — `buildSrc`
+**Question:** A PR only changes `buildSrc/src/main/java`, without touching application source. Does it need a security review?
 
-**Đáp án:** Có. Nó có thể thay executable build logic được chạy trên CI.
+**Answer:** Yes. It can alter executable build logic that runs on CI.
 
-### Bài 4 — Init scripts
-**Hỏi:** Vì sao tránh chung writable `GRADLE_USER_HOME` giữa PR và release jobs?
+### Exercise 4 — Init Scripts
+**Question:** Why avoid sharing a writable `GRADLE_USER_HOME` between PR and release jobs?
 
-**Đáp án:** Home chứa init scripts, caches và có thể có credentials. Job thấp quyền có thể ảnh hưởng job nhiều quyền.
+**Answer:** The home contains init scripts, caches, and potentially credentials. A low-privilege job can affect a high-privilege job.
 
-### Bài 5 — Plugin marker
-**Hỏi:** Một plugin ID/version trong `plugins {}` có thể kéo theo JAR nào?
+### Exercise 5 — Plugin Markers
+**Question:** What JARs can a plugin ID/version in `plugins {}` pull in?
 
-**Đáp án:** Plugin marker metadata có thể chỉ tới implementation artifact và transitive dependencies; phải xác minh mapping/source.
+**Answer:** Plugin marker metadata can point to an implementation artifact and transitive dependencies; the mapping/source must be verified.
 
-### Bài 6 — Dependency verification
-**Hỏi:** `verification-metadata.xml` có làm code `build.gradle` ở repo untrusted trở thành an toàn không?
+### Exercise 6 — Dependency Verification
+**Question:** Does `verification-metadata.xml` make `build.gradle` code in an untrusted repo safe?
 
-**Đáp án:** Không. Local build script là executable source code, không được sandbox bởi artifact checksums.
+**Answer:** No. Local build scripts are executable source code and are not sandboxed by artifact checksums.
 
-### Bài 7 — Checksum
-**Hỏi:** Distribution URL trỏ `gradle-8.14.3-all.zip` nhưng checksum lấy từ `-bin.zip` thì sao?
+### Exercise 7 — Checksum
+**Question:** What happens if the distribution URL points to `gradle-8.14.3-all.zip` but the checksum was taken from `-bin.zip`?
 
-**Đáp án:** Hash mismatch, Wrapper download verification thất bại. Mỗi ZIP có checksum riêng.
+**Answer:** Hash mismatch; Wrapper download verification fails. Each ZIP has its own checksum.
 
-### Bài 8 — PR secrets
-**Hỏi:** Có nên truyền production registry token cho `./gradlew test` của fork PR?
+### Exercise 8 — PR Secrets
+**Question:** Should a production registry token be passed to `./gradlew test` on a fork PR?
 
-**Đáp án:** Không. Build code có thể đọc token trước khi tests chạy.
+**Answer:** No. Build code can read the token before tests run.
 
-### Bài 9 — `pull_request_target`
-**Hỏi:** Nguy cơ khi checkout untrusted PR head và chạy Gradle trong privileged job của event này?
+### Exercise 9 — `pull_request_target`
+**Question:** What is the risk of checking out an untrusted PR head and running Gradle in a privileged job for this event?
 
-**Đáp án:** Mã PR có thể thực thi với quyền cao của job; phải tách trust boundary.
+**Answer:** PR code can execute with the job's elevated privileges; trust boundaries must be separated.
 
-### Bài 10 — Offline
-**Hỏi:** `--offline` có ngăn local plugin dùng OS APIs không?
+### Exercise 10 — Offline
+**Question:** Does `--offline` prevent a local plugin from using OS APIs?
 
-**Đáp án:** Không. Offline chỉ tác động dependency resolution, không sandbox code.
+**Answer:** No. Offline only affects dependency resolution; it does not sandbox code.
 
-### Bài 11 — Configuration cache
-**Hỏi:** Vì sao lần thứ hai có thể không thấy log `Plugin.apply`?
+### Exercise 11 — Configuration Cache
+**Question:** Why might the second run not show the `Plugin.apply` log?
 
-**Đáp án:** Configuration cache reuse hoặc logging level; không chứng minh code không chạy ở lần đầu.
+**Answer:** Configuration cache reuse or logging level; it does not prove the code did not run on the first invocation.
 
-### Bài 12 — Lab `help`
-**Hỏi:** Chạy `help --no-configuration-cache` có những demo log nào?
+### Exercise 12 — Lab `help`
+**Question:** Running `help --no-configuration-cache` produces which demo logs?
 
-**Đáp án:** `[demo/settings] settings.gradle đang được đánh giá` và `[demo/config] Plugin.apply đang chạy lúc cấu hình`, không có log task action.
+**Answer:** `[demo/settings] settings.gradle is being evaluated` and `[demo/config] Plugin.apply is running at configuration time`, with no task action log.
 
-### Bài 13 — Lab `stageAudit`
-**Hỏi:** Chạy `stageAudit --no-configuration-cache` thêm log nào?
+### Exercise 13 — Lab `stageAudit`
+**Question:** Running `stageAudit --no-configuration-cache` adds which log?
 
-**Đáp án:** `[demo/task] stageAudit đang chạy lúc thực thi`.
+**Answer:** `[demo/task] stageAudit is running at execution time`.
 
-### Bài 14 — Java stdout
-**Hỏi:** Java `App.main` in chính xác gì?
+### Exercise 14 — Java Stdout
+**Question:** What does Java `App.main` print exactly?
 
-**Đáp án:** Một dòng `Security boundary demo: OK` có newline cuối.
+**Answer:** One line `Security boundary demo: OK` with a trailing newline.
 
-### Bài 15 — Code review
-**Hỏi:** Một plugin mới có checksum đúng. Có cần review/least privilege không?
+### Exercise 15 — Code Review
+**Question:** A new plugin has a valid checksum. Are review and least privilege still required?
 
-**Đáp án:** Có. Checksum xác minh bytes theo metadata, không đánh giá hành vi code.
+**Answer:** Yes. A checksum verifies bytes against metadata; it does not evaluate code behavior.
 
-### Bài 16 — Incident
-**Hỏi:** Nghi plugin đã truy cập secrets trong release runner. Có nên tiếp tục chạy Gradle với `--info` trên runner đó?
+### Exercise 16 — Incident
+**Question:** You suspect a plugin accessed secrets on a release runner. Should you keep running Gradle with `--info` on that runner?
 
-**Đáp án:** Không. Dừng/cô lập và xử lý secrets/evidence trước; phân tích trên môi trường cô lập.
+**Answer:** No. Stop/isolate and handle secrets/evidence first; analyze in an isolated environment.
 
-### Bài 17 — Thực hành end-to-end
-1. Tạo đủ files phần 5, dùng Wrapper/JDK17 từ nguồn tin cậy.
-2. Kiểm tra Wrapper script/JAR và SHA-256.
-3. Chạy `./gradlew help --no-configuration-cache --console=plain`.
-4. Xác nhận log settings/plugin đã xuất hiện nhưng task action chưa chạy.
-5. Chạy `./gradlew stageAudit --no-configuration-cache --console=plain`; kiểm tra log task.
-6. Chạy `./gradlew run --quiet`; đối chiếu stdout Java.
-7. Chạy `javac`/`java` độc lập; đối chiếu stdout.
-8. Chạy `help --configuration-cache` hai lần; giải thích khi cache reuse.
-9. Phân tích một PR giả định thêm plugin/repository mới **mà không tải hoặc thực thi nó**, liệt kê các bước review.
-10. Thiết kế PR verification read-only, không có publish secrets, và trusted release job tách rời.
-11. Giải thích giới hạn của dependency verification và Wrapper checksum.
-12. Viết checklist phản ứng khi checksum mismatch hoặc build artifact provenance bị nghi ngờ.
+### Exercise 17 — End-to-End Practice
+1. Create all files from Section 5, using a Wrapper/JDK 17 from a trusted source.
+2. Verify the Wrapper script/JAR and SHA-256.
+3. Run `./gradlew help --no-configuration-cache --console=plain`.
+4. Confirm the settings/plugin logs appear while the task action has not run.
+5. Run `./gradlew stageAudit --no-configuration-cache --console=plain`; check the task log.
+6. Run `./gradlew run --quiet`; compare the Java stdout.
+7. Run `javac`/`java` standalone; compare stdout.
+8. Run `help --configuration-cache` twice; explain when the cache is reused.
+9. Analyze a hypothetical PR adding a new plugin/repository **without downloading or executing it**, listing the review steps.
+10. Design read-only PR verification with no publish secrets and a separate trusted release job.
+11. Explain the limitations of dependency verification and Wrapper checksums.
+12. Write a response checklist for when a checksum mismatch occurs or build artifact provenance is questioned.
 
-**Tiêu chí đạt:** Người học phân biệt được quyền của executable build code, các pha thực thi, trust boundary của Wrapper/plugins/CI, và áp dụng được nguyên tắc giảm quyền trước khi chạy Gradle.
+**Passing criteria:** The learner can distinguish the privileges of executable build code, execution phases, Wrapper/plugin/CI trust boundaries, and apply least-privilege principles before running Gradle.
 
-## 14. Checklist An toàn build cho dự án thực
+## 14. Build Security Checklist for Real Projects
 
-- [ ] Không chạy Wrapper của repository chưa tin trước khi kiểm tra scripts/JAR.
-- [ ] Wrapper distribution URL pin version exact và có official `distributionSha256Sum`.
-- [ ] Wrapper JAR được đối chiếu official checksum/CI validation.
-- [ ] Gradle distribution còn nhận security fixes phù hợp policy.
-- [ ] `settings.gradle`/`build.gradle`/`buildSrc`/included builds/init scripts được review như code.
-- [ ] Các plugin IDs, versions, publishers và transitive classpaths được kiểm tra.
-- [ ] Repositories tập trung, HTTPS, filter/exclusive content khi cần.
-- [ ] Dynamic plugin/dependency versions được hạn chế.
-- [ ] Dependency verification metadata được review, strict mode trên CI.
-- [ ] Dependency locking/vulnerability scanning được dùng theo build policy.
-- [ ] Không xem checksum verification như sandbox hay full code audit.
-- [ ] Untrusted PR build dùng runner ephemeral và read-only credentials.
-- [ ] Không có production/deploy secrets trong untrusted Gradle jobs.
-- [ ] Release workflow chỉ chạy reviewed/trusted source.
-- [ ] Gradle User Home/init scripts/caches không chia sẻ writable giữa trust domains.
-- [ ] Không mount Docker socket/SSH keys/host volumes khi không cần.
-- [ ] Gradle configuration cache có permissions/encryption key policy rõ.
-- [ ] Logs, Build Scans, test reports không lộ secrets.
-- [ ] Không dựa vào `--offline`/`--dry-run`/`--no-daemon` để tự bảo vệ.
-- [ ] Annotation processors/test tools/custom Exec được xem là build-time executable code.
-- [ ] Có incident response và artifact provenance nếu build supply chain bị nghi ngờ.
+- [ ] Do not run the Wrapper of an untrusted repository before inspecting scripts/JAR.
+- [ ] Wrapper distribution URL pins an exact version and has an official `distributionSha256Sum`.
+- [ ] Wrapper JAR is verified against official checksums/CI validation.
+- [ ] Gradle distribution still receives security fixes per policy.
+- [ ] `settings.gradle`/`build.gradle`/`buildSrc`/included builds/init scripts are reviewed as code.
+- [ ] Plugin IDs, versions, publishers, and transitive classpaths are verified.
+- [ ] Repositories are centralized, HTTPS, and filtered/exclusive content is used when needed.
+- [ ] Dynamic plugin/dependency versions are restricted.
+- [ ] Dependency verification metadata is reviewed, with strict mode in CI.
+- [ ] Dependency locking/vulnerability scanning is used per build policy.
+- [ ] Checksum verification is not treated as a sandbox or full code audit.
+- [ ] Untrusted PR builds use ephemeral runners and read-only credentials.
+- [ ] No production/deploy secrets exist in untrusted Gradle jobs.
+- [ ] Release workflows run only on reviewed/trusted sources.
+- [ ] Gradle User Home/init scripts/caches are not shared writable across trust domains.
+- [ ] Docker socket/SSH keys/host volumes are not mounted unnecessarily.
+- [ ] Gradle configuration cache has a clear permissions/encryption key policy.
+- [ ] Logs, Build Scans, and test reports do not leak secrets.
+- [ ] Do not rely on `--offline`/`--dry-run`/`--no-daemon` for protection.
+- [ ] Annotation processors/test tools/custom Exec are treated as build-time executable code.
+- [ ] Incident response and artifact provenance are in place if the build supply chain is suspected.
 
-## 15. Tài liệu Gradle chính thức
+## 15. Official Gradle Documentation
 
-- [Gradle — Securing Gradle Builds](https://docs.gradle.org/current/userguide/security.html): tổng quan bảo vệ repositories, dependencies và build tool.
-- [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): build scripts không sandbox, Wrapper, init scripts, User Home, caches và daemon.
-- [Gradle — Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html): tránh chạy untrusted Wrapper và review build logic.
-- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): repositories, HTTPS, filters và exclusive content.
-- [Gradle — Securing Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html): metadata, SHA-256/PGP và strict verification.
+- [Gradle — Securing Gradle Builds](https://docs.gradle.org/current/userguide/security.html): overview of securing repositories, dependencies, and the build tool.
+- [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): unsandboxed build scripts, Wrapper, init scripts, User Home, caches, and daemon.
+- [Gradle — Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html): avoiding running untrusted Wrappers and reviewing build logic.
+- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): repositories, HTTPS, filters, and exclusive content.
+- [Gradle — Securing Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html): metadata, SHA-256/PGP, and strict verification.
 - [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): scripts/JAR/distribution integrity.
 - [Gradle — Release Checksums](https://gradle.org/release-checksums/): official Gradle ZIP/Wrapper JAR SHA-256.
 - [Gradle — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html): initialization, configuration, execution.
 - [Gradle — Implementing Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html): `Plugin<Project>` behavior.
 - [Gradle — Java Gradle Plugin Development Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html): plugin ID, implementation class, generated descriptor.
 - [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): included plugin builds.
-- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): secrets trong cache.
-- [Gradle — Gradle Directory Layout](https://docs.gradle.org/current/userguide/directory_layout.html): User Home và init scripts.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): kiểm soát resolved versions.
+- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): secrets in cache.
+- [Gradle — Gradle Directory Layout](https://docs.gradle.org/current/userguide/directory_layout.html): User Home and init scripts.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): controlling resolved versions.

@@ -1,22 +1,22 @@
-# Một join point đồng thời phù hợp với nhiều aspect trong AOP
+# A Join Point Simultaneously Matching Multiple Aspects in AOP
 
-> **Mục tiêu:** Hiểu hiện tượng nhiều aspect đồng thời chọn **cùng một join point** trong lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP). Nắm được cơ chế pointcut overlap, advice composition, thứ tự ưu tiên, chuỗi around/proceed, short-circuit, retry, return/exception và tác động phụ khi nhiều chính sách cùng quan sát hoặc điều chỉnh một thao tác. Biết thiết kế ca kiểm thử chứng minh chính xác số lần advice và phần gốc thực thi, đồng thời không giả định mọi công cụ AOP có cùng ngữ nghĩa mặc định.
+> **Objective:** Understand the phenomenon where multiple aspects simultaneously select **the same join point** in Aspect-Oriented Programming (AOP). Grasp the mechanisms of pointcut overlap, advice composition, precedence, around/proceed chains, short-circuiting, retries, return/exception handling, and side effects when multiple policies observe or modify the same operation. Learn how to design test cases that prove the exact number of times advice and the original target execute, without assuming all AOP tools share the same default semantics.
 
-## 1. Tình huống: một thao tác đồng thời cần ba chính sách
+## 1. Scenario: one operation simultaneously requires three policies
 
-Một phương thức nghiệp vụ nhận yêu cầu thanh toán:
+A business method receives a payment request:
 
 ~~~text
 PaymentService.pay(orderId, amount)
 ~~~
 
-Có ba mối quan tâm xuyên suốt:
+There are three cross-cutting concerns:
 
-- **Tracing:** ghi nhận điểm bắt đầu/kết thúc để theo dõi yêu cầu.
-- **Validation:** kiểm tra một điều kiện đầu vào khi thao tác được chọn.
-- **Audit:** phát sự kiện quan sát ở những thời điểm quan trọng.
+- **Tracing:** records start/end points to trace the request.
+- **Validation:** checks an input condition when the operation is selected.
+- **Audit:** emits observation events at significant moments.
 
-Nếu pointcut của ba aspect đều khớp **method execution join point** của pay, cả ba có thể đóng góp advice tại điểm đó. Điều này không có nghĩa ba advice tự động chạy song song; cách chúng được kết hợp còn phụ thuộc mô hình AOP và precedence.
+If the pointcuts of all three aspects match the **method execution join point** of `pay`, all three can contribute advice at that point. This does not mean the three advices automatically run in parallel; how they are combined depends on the AOP model and precedence.
 
 ~~~text
                   pay(orderId, amount)
@@ -30,34 +30,34 @@ Nếu pointcut của ba aspect đều khớp **method execution join point** c�
                         Business
 ~~~
 
-Sơ đồ chỉ thể hiện **tập chính sách cùng quan tâm một điểm**, chưa thể hiện thứ tự hoặc quyền điều khiển.
+The diagram only shows **the set of policies interested in the same point**; it does not yet show ordering or control authority.
 
-Câu hỏi đúng cần đặt ra là: **Những advice nào thực sự được chạy, theo trình tự nào, mỗi advice quan sát ranh giới nào, và nếu một advice không gọi tiếp thì điều gì xảy ra?**
+The right questions to ask are: **Which advices actually run, in what sequence, which boundary does each advice observe, and what happens if an advice does not call the next step?**
 
-## 2. Những thành phần AOP phải phân biệt
+## 2. AOP components that must be distinguished
 
-| Thuật ngữ | Ý nghĩa đối với bài này |
+| Term | Meaning for this lesson |
 |---|---|
-| **Join point** | Điểm hoặc sự kiện thuộc mô hình thực thi có thể can thiệp |
-| **Pointcut** | Điều kiện chọn tập join point |
-| **Advice** | Hành vi bổ sung được áp dụng tại điểm đã chọn |
-| **Aspect** | Đơn vị tổ chức một mối quan tâm xuyên suốt, có thể chứa nhiều advice |
-| **Weaving / interception** | Cơ chế kết hợp hành vi aspect vào đường thực thi |
-| **Precedence / ordering** | Quy tắc quyết định cách sắp xếp advice khi nhiều lời khai cùng khớp |
+| **Join point** | A point or event in the execution model where interception is possible |
+| **Pointcut** | A condition selecting a set of join points |
+| **Advice** | Additional behavior applied at a selected point |
+| **Aspect** | An organizational unit for a cross-cutting concern, which may contain multiple advices |
+| **Weaving / interception** | The mechanism combining aspect behavior into the execution path |
+| **Precedence / ordering** | Rules deciding how advices are ordered when multiple declarations match |
 
-Một aspect có thể chứa nhiều advice; vì vậy **ba aspect khớp không nhất thiết bằng ba lần advice invocation**. Một pointcut có thể khớp nhưng advice bên trong lại không chạy vì lớp bao ngoài đã short-circuit.
+An aspect can contain multiple advices; therefore **three matching aspects does not necessarily equal three advice invocations**. A pointcut may match, yet the inner advice does not run because an outer layer short-circuited.
 
-Tương tự, **một method name không phải danh tính duy nhất của join point**. Cần biết loại điểm (call/execution...), chữ ký, vị trí và lần xuất hiện động cụ thể.
+Similarly, **a method name is not the unique identity of a join point**. You need to know the point kind (`call`/`execution`...), signature, location, and specific dynamic occurrence.
 
-## 3. Tập giao của nhiều pointcut
+## 3. Intersection of multiple pointcuts
 
-Đặt:
+Let:
 
-- **P_A:** tập các join point mà pointcut của Aspect A chọn.
-- **P_B:** tập các join point mà pointcut của Aspect B chọn.
-- **J:** một join point cụ thể được quan sát.
+- **P_A:** the set of join points selected by Aspect A's pointcut.
+- **P_B:** the set of join points selected by Aspect B's pointcut.
+- **J:** a specific observed join point.
 
-Khi J thuộc P_A và đồng thời thuộc P_B, J nằm trong **giao của P_A và P_B**.
+When J belongs to P_A and simultaneously belongs to P_B, J lies in **the intersection of P_A and P_B**.
 
 ~~~text
 J ∈ P_A
@@ -66,47 +66,47 @@ J ∈ P_B
 J ∈ P_A ∩ P_B
 ~~~
 
-Không cần P_A và P_B hoàn toàn giống nhau. Ví dụ:
+P_A and P_B do not need to be completely identical. For example:
 
 ~~~text
-Aspect A: mọi method execution của PaymentService
-Aspect B: chỉ method execution có tên pay trong PaymentService
+Aspect A: every method execution of PaymentService
+Aspect B: only method executions named pay in PaymentService
 ~~~
 
-Một execution của pay có thể được cả hai chọn, còn preview có thể chỉ được A chọn.
+An execution of `pay` can be selected by both, whereas `preview` may only be selected by A.
 
-### 3.1. Overlap không mặc nhiên là lỗi
+### 3.1. Overlap is not inherently a bug
 
-Một operation được tracing, đo hiệu năng và audit cùng lúc là yêu cầu thông thường. Điều cần kiểm soát không phải xóa mọi vùng giao, mà là **nghĩa của mỗi advice** và cách phối hợp của chúng.
+An operation being traced, performance-measured, and audited at the same time is a normal requirement. What needs to be controlled is not eliminating every overlapping region, but **the meaning of each advice** and how they coordinate.
 
-Overlap trở thành rủi ro khi hai aspect cùng phát một sự kiện audit không phân biệt, cùng biến đổi đối số trái ngược nhau, cùng retry, hoặc cùng sở hữu một resource mà không thống nhất ownership.
+Overlap becomes a risk when two aspects emit indistinguishable audit events, mutate arguments in conflicting ways, both retry, or both own a resource without agreed ownership.
 
-## 4. Matching tĩnh và điều kiện động
+## 4. Static matching and dynamic conditions
 
-Pointcut có thể dùng điều kiện tĩnh trên tên phương thức, kiểu khai báo hoặc chữ ký. Một số mô hình còn cho phép điều kiện phụ thuộc đối số, target hoặc ngữ cảnh runtime.
+A pointcut can use static conditions on method names, declaring types, or signatures. Some models also allow conditions depending on arguments, target, or runtime context.
 
-Ví dụ:
+For example:
 
 ~~~text
-A: chọn mọi lần execution pay(...)
-B: chọn execution pay(...) khi amount > 100
+A: select every execution of pay(...)
+B: select execution of pay(...) when amount > 100
 ~~~
 
-Với amount=10, A có thể được chọn nhưng B không. Với amount=150, cả hai có thể phù hợp.
+With `amount=10`, A may be selected while B is not. With `amount=150`, both may match.
 
-Cần phân biệt:
+We must distinguish:
 
-1. **Điều kiện cấu trúc** cho biết điểm có thể được chọn.
-2. **Điều kiện động** quyết định một lần xuất hiện cụ thể có thỏa quy tắc hay không.
-3. **Dòng điều khiển thực** cho biết advice có được chạy tới hay không.
+1. **Structural conditions** tell whether a point can be selected.
+2. **Dynamic conditions** determine whether a specific occurrence satisfies the rule.
+3. **Actual control flow** determines whether the advice is ever reached during execution.
 
-Nếu around advice phía ngoài không gọi continuation, advice phía trong có thể không được vào dù pointcut của nó phù hợp.
+If an outer around advice does not invoke the continuation, an inner advice may not be entered even though its pointcut matches.
 
-## 5. Nhiều aspect không tự động là nhiều thread
+## 5. Multiple aspects do not automatically mean multiple threads
 
-Một nhầm lẫn phổ biến là nghĩ các aspect khớp cùng một join point sẽ chạy đồng thời trên các luồng khác nhau.
+A common misconception is thinking that aspects matching the same join point will run concurrently on different threads.
 
-Trong một chuỗi around đồng bộ, cách hình dung thường hữu ích là **các lớp bao lồng nhau**:
+In a synchronous around chain, a generally useful mental model is **nested wrappers**:
 
 ~~~text
 A enters
@@ -116,15 +116,15 @@ A enters
 A exits
 ~~~
 
-Đây là một chuỗi điều khiển có thứ tự. Một advice có thể chủ động tạo tác vụ bất đồng bộ, nhưng đó là hành vi riêng của advice và có hợp đồng completion/context khác, không phải hệ quả tất yếu của overlap.
+This is an ordered chain of control. An advice may proactively spawn asynchronous work, but that is that advice's own behavior with a different completion/context contract, not an inevitable consequence of overlap.
 
-### 5.1. Cùng khớp không phải cùng thời điểm
+### 5.1. Matching together does not mean executing at the same moment
 
-Một before advice quan sát khi vào; một after-returning advice chỉ có dữ liệu hoàn tất bình thường; một after-throwing advice quan sát lỗi đi qua ranh giới tương ứng. Cùng pointcut không có nghĩa mọi advice phát log vào cùng một lúc.
+A before advice observes upon entry; an after-returning advice only has normal completion data; an after-throwing advice observes errors crossing the corresponding boundary. Having the same pointcut does not mean every advice emits logs at the exact same moment.
 
-## 6. Thứ tự ưu tiên là phần của ngữ nghĩa
+## 6. Precedence is part of the semantics
 
-Nếu hai aspect cùng có around advice, thứ tự bao ngoài và bên trong có thể ảnh hưởng kết quả.
+If two aspects both have around advice, which one wraps on the outside versus inside can affect the result.
 
 ~~~text
 Caller
@@ -142,36 +142,36 @@ Caller
 Caller
 ~~~
 
-Với lớp bao đồng bộ đi hết đường normal return, thứ tự vào là **A rồi B**, nhưng thứ tự ra là **B rồi A**.
+With synchronous wrappers completing along the normal return path, the entry order is **A then B**, while the exit order is **B then A**.
 
-Không có quy tắc chung cho mọi công cụ AOP rằng aspect được khai báo đầu file, đặt tên alphabet trước hoặc được biên dịch trước sẽ luôn bao ngoài. Cần xác minh **precedence semantics thực tế**.
+There is no universal rule across all AOP tools that the aspect declared first in a file, named earlier alphabetically, or compiled first will always wrap on the outside. You must verify the **actual precedence semantics**.
 
-### 6.1. Những câu hỏi về precedence
+### 6.1. Questions about precedence
 
-- Aspect nào phải ghi nhận yêu cầu **kể cả bị chặn**?
-- Aspect nào chỉ cần quan sát **lần phần gốc thực sự chạy**?
-- Chính sách nào được phép sửa dữ liệu hoặc trả fallback?
-- Exception do phần gốc ném có thể bị advice khác chuyển đổi không?
-- Retry nên ở **trong hay ngoài** một transaction boundary?
-- Metrics cần đo cả cache hit hay chỉ execution thật?
+- Which aspect must record the request **even if blocked**?
+- Which aspect only needs to observe **the times the original actually runs**?
+- Which policy is allowed to modify data or return a fallback?
+- Can exceptions thrown by the original be transformed by another advice?
+- Should retry sit **inside or outside** a transaction boundary?
+- Do metrics need to measure cache hits as well or only real executions?
 
-Nếu trả lời chưa rõ, đổi thứ tự cho tới khi log trông hợp lý không phải cách thiết kế vững chắc.
+If the answers are unclear, changing the order until the logs look reasonable is not a solid design approach.
 
-## 7. Những loại advice khi nhiều aspect cùng khớp
+## 7. Advice types when multiple aspects match
 
-| Loại advice | Ý nghĩa điển hình | Điều dễ nhầm |
+| Advice type | Typical meaning | Easy to confuse |
 |---|---|---|
-| **Before** | Xử lý trước phần được chọn | Một around ngoài có thể chặn trước |
-| **After-returning** | Quan sát hoàn tất bình thường | Không nhất thiết là thành công nghiệp vụ |
-| **After-throwing** | Quan sát lỗi đi ra khỏi ranh giới | Lỗi có thể đã được aspect trong biến đổi |
-| **After/finally** | Xử lý kết thúc theo hợp đồng | Không phải mọi lối thoát đều có return value |
-| **Around** | Bao quanh và điều khiển phần tiếp theo | Proceed không nhất thiết gọi thẳng phần gốc |
+| **Before** | Runs before the selected target | An outer around may block beforehand |
+| **After-returning** | Observes normal completion | Not necessarily business success |
+| **After-throwing** | Observes an error exiting the boundary | The error may have been transformed by an inner aspect |
+| **After/finally** | Handles termination per contract | Not every exit has a return value |
+| **Around** | Surrounds and controls the continuation | `Proceed` does not necessarily call the original directly |
 
-Mỗi công cụ có thể quy định thứ tự trong và giữa các nhóm advice khác nhau. Bảng là **mô hình học tập**, không phải danh sách cú pháp bắt buộc.
+Each tool may specify different ordering within and between groups of advice. This table is a **learning model**, not a mandatory syntax specification.
 
-## 8. Around advice và chuỗi continuation
+## 8. Around advice and the continuation chain
 
-Với ba around advice A, B và C, một thứ tự có thể là:
+With three around advices A, B, and C, one possible ordering is:
 
 ~~~text
 A.around
@@ -183,48 +183,48 @@ A.around
                                        +-- proceed → Original
 ~~~
 
-**Proceed** (hoặc cơ chế tiếp tục tương đương) biểu diễn việc chuyển quyền điều khiển tới **phần còn lại của chuỗi**, có thể gồm nhiều advice khác trước khi tới phần gốc.
+**Proceed** (or an equivalent continuation mechanism) represents transferring control to **the rest of the chain**, which may include several other advices before reaching the original target.
 
-Hệ quả:
+Consequences:
 
-- A gọi proceed một lần chưa chứng minh Original chạy một lần.
-- B có thể không tiếp tục, khiến C và Original không chạy.
-- B có thể thử lại phần trong, khiến C và Original chạy nhiều lần khi công cụ cho phép.
-- C có thể biến đổi kết quả hoặc lỗi trước khi B/A quan sát.
+- A calling proceed once does not prove Original ran once.
+- B may not continue, causing C and Original not to run.
+- B may retry the inner part, causing C and Original to run multiple times if the tool allows it.
+- C may transform the result or error before B/A observes it.
 
-Cần phân biệt **số lần advice được vào**, **số lần continuation được gọi** và **số lần Original thực thi**.
+We must distinguish **the number of times an advice is entered**, **the number of times continuation is called**, and **the number of times Original executes**.
 
-## 9. Short-circuit: aspect trong có thể không chạy
+## 9. Short-circuit: inner aspects may not run
 
-Một around advice có thể từ chối yêu cầu trước khi gọi tiếp:
+An around advice can reject a request before calling next:
 
 ~~~text
 Guard:
-    nếu amount < 0:
-        từ chối, không gọi tiếp
-    ngược lại:
+    if amount < 0:
+        reject, do not call next
+    else:
         proceed
 ~~~
 
-Giả sử chuỗi:
+Suppose the chain is:
 
 ~~~text
 Trace → Guard → Audit → Original
 ~~~
 
-Nếu Guard chặn, Trace và Guard đã được vào, nhưng Audit và Original **không chạy**. Audit không xuất hiện không phải bằng chứng điểm không thuộc pointcut của Audit.
+If Guard blocks, Trace and Guard have been entered, while Audit and Original **do not run**. Audit not appearing is not proof that the point is outside Audit's pointcut.
 
-### 9.1. Tác động tới kiểm toán
+### 9.1. Impact on auditing
 
-Nếu Audit phải ghi **tất cả yêu cầu, kể cả từ chối**, đặt Audit ở phía trong một Guard short-circuit có thể bỏ sót các sự kiện từ chối.
+If Audit must record **all requests, including rejections**, placing Audit inside a short-circuiting Guard can miss rejection events.
 
-Nếu Audit chỉ ghi **những lần thực thi phần gốc**, vị trí phía trong Guard có thể đúng.
+If Audit only records **executions of the original**, placing it inside Guard may be right.
 
-Đừng gọi một thứ tự là “tốt hơn” khi chưa xác định mục tiêu audit cần theo dõi **request**, **approved attempt** hay **business execution**.
+Do not call one order “better” without first defining whether the audit goal tracks **requests**, **approved attempts**, or **business executions**.
 
-## 10. Các aspect cùng biến đổi kết quả
+## 10. Aspects transforming the result together
 
-Hai phép biến đổi theo thứ tự khác nhau có thể cho kết quả khác nhau.
+Two transformations in different orders can produce different results.
 
 ~~~text
 Original returns 5
@@ -233,28 +233,28 @@ AddOne(Double(5)) = 11
 Double(AddOne(5)) = 12
 ~~~
 
-Trong thực tế, A có thể chuẩn hóa result còn B lọc trường nhạy cảm. Nếu thay thứ tự, B có thể nhận dữ liệu trước hoặc sau khi A biến đổi.
+In practice, A might normalize the result while B filters sensitive fields. If the order changes, B may receive data before or after A transforms it.
 
-Một policy chỉ nhằm quan sát thường nên **bảo toàn return value**; nếu được phép biến đổi phải khai báo rõ:
+An observation-only policy should generally **preserve the return value**; if allowed to transform, it must explicitly declare:
 
-- Kiểu trả về hợp lệ.
-- Trách nhiệm sở hữu phép biến đổi.
-- Thứ tự với các aspect khác.
-- Điều kiện khi không gọi proceed.
-- Các tác dụng phụ và lời hứa với caller.
+- Valid return types.
+- Responsibility for owning the transformation.
+- Ordering relative to other aspects.
+- Conditions when proceed is not called.
+- Side effects and promises to the caller.
 
-Không được suy rằng advice của các aspect độc lập sẽ **giao hoán** chỉ vì chúng được đặt trong các class khác nhau.
+Do not assume advices from independent aspects will **commute** simply because they are placed in different classes.
 
-## 11. Phân biệt lỗi phần gốc với lỗi advice
+## 11. Distinguishing original errors from advice errors
 
-Giả sử Original ném E. Inner advice có thể:
+Suppose Original throws E. An inner advice can:
 
-- Ghi nhận E rồi ném lại E.
-- Bắt E rồi thay bằng E2.
-- Bắt E rồi trả fallback bình thường.
-- Tự ném lỗi mới trong cleanup.
+- Record E and rethrow E.
+- Catch E and replace it with E2.
+- Catch E and return a normal fallback.
+- Throw a new error during cleanup.
 
-Outer advice nhìn thấy **điều mà inner truyền ra**, không bắt buộc còn là E gốc.
+Outer advice sees **what the inner layer propagates out**, not necessarily the original E.
 
 ~~~text
 Outer A
@@ -264,19 +264,19 @@ Outer A
 A sees normal return
 ~~~
 
-Một after-throwing advice ở ngoài **không có lý do phải thấy E** nếu E đã được xử lý trong phần bên trong và không thoát ra ranh giới của nó.
+An outer after-throwing advice **has no reason to see E** if E was handled inside and never escaped its boundary.
 
-### 11.1. Lỗi logger che lỗi gốc
+### 11.1. Logger error masking the original error
 
-Nếu Original ném E rồi advice finally gọi logger và logger ném F, caller có thể thấy F thay vì E. Aspect quan sát cần chính sách lỗi tường minh. Với logging best-effort thường muốn tránh phá nghiệp vụ; với audit bắt buộc có thể cần chính sách khác, không đơn giản bỏ qua mọi lỗi.
+If Original throws E and then a finally advice calls a logger and the logger throws F, the caller may see F instead of E. Observation aspects need an explicit error policy. Best-effort logging usually wants to avoid breaking business logic; mandatory auditing may need a different policy rather than simply ignoring all errors.
 
-## 12. Ví dụ Java 17 số 1: ba aspect cùng trên một operation
+## 12. Java 17 Example 1: three aspects on the same operation
 
-Ví dụ dưới đây mô phỏng ba around aspect: **Trace**, **Guard**, **Audit**. Người viết tự lắp chain với thứ tự rõ ràng, không sử dụng một weaver hoặc pointcut parser. Nó giúp quan sát chính xác việc nhiều advice cùng quan tâm một operation được kết hợp ra sao.
+The example below simulates three around aspects: **Trace**, **Guard**, **Audit**. The author assembles the chain manually with an explicit order, without using a weaver or pointcut parser. It helps observe accurately how multiple advices interested in the same operation are composed.
 
-**Đây là Java thuần minh họa AOP composition, không phải cú pháp một công cụ AOP cụ thể.**
+**This is plain Java demonstrating AOP composition, not the syntax of any specific AOP tool.**
 
-Lưu **MultipleAspectsDemo.java**:
+Save **MultipleAspectsDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -383,14 +383,14 @@ public class MultipleAspectsDemo {
 }
 ~~~
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ~~~bash
 javac MultipleAspectsDemo.java
 java MultipleAspectsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 == amount 2 ==
@@ -418,80 +418,80 @@ java MultipleAspectsDemo
 [caller] caught IllegalStateException: zero amount
 ~~~
 
-### 12.1. Đường thành công
+### 12.1. Success path
 
-Với amount=2, thứ tự là Trace enter → Guard passed → Audit before → Original → Audit success/finally → Trace return → Caller.
+With `amount=2`, the order is Trace enter → Guard passed → Audit before → Original → Audit success/finally → Trace return → Caller.
 
-Trace **vào trước**, nhưng Trace **ra sau** Audit do nó bao ngoài chuỗi.
+Trace **enters before**, yet Trace **exits after** Audit because it wraps the outside of the chain.
 
-### 12.2. Đường bị Guard chặn
+### 12.2. Guard-blocked path
 
-Với amount=-1, Guard ném IllegalArgumentException trước khi gọi next. Không có dòng Audit và không có dòng Business. Trace vẫn ghi lỗi vì Trace là lớp ngoài Guard.
+With `amount=-1`, Guard throws `IllegalArgumentException` before calling `next`. There are no Audit lines and no Business line. Trace still records the error because Trace is the layer outside Guard.
 
-Nếu hoán đổi Guard thành lớp ngoài Trace, ở nhánh từ chối có thể không có dòng Trace. Đây là một khác biệt **ngữ nghĩa quan sát**, không chỉ khác thứ tự trang trí.
+If Guard is swapped to be outside Trace, the rejection branch may have no Trace output. That is an **observational semantics difference**, not merely a decorative ordering difference.
 
-### 12.3. Đường Original ném lỗi
+### 12.3. Original-throwing path
 
-Với amount=0, Original được gọi rồi ném IllegalStateException. Audit ghi failure và finally, sau đó Trace nhìn thấy cùng lỗi được truyền ra và Caller bắt được. Hai aspect cùng quan sát lỗi ở ranh giới của mình.
+With `amount=0`, Original is called and throws `IllegalStateException`. Audit records failure and finally, then Trace sees the same propagated error and Caller catches it. Both aspects observe the error at their respective boundaries.
 
-### 12.4. Vì sao đây chưa phải một engine AOP?
+### 12.4. Why is this not yet an AOP engine?
 
-Hàm runChain được gọi thủ công với danh sách đã sắp xếp. Không có weaving vào mã method, không có ngôn ngữ pointcut và không có engine chọn join point. Chương trình chỉ minh họa **continuation composition** để người học dễ thấy hiệu ứng lồng nhau.
+The `runChain` function is invoked manually with an already-ordered list. There is no weaving into method code, no pointcut language, and no engine selecting join points. The program only illustrates **continuation composition** so learners can clearly see nested effects.
 
-Trong hệ AOP thật, phải kiểm tra cách engine chọn advice và precedence theo đặc tả, thay vì cho rằng cách lắp List này là quy tắc chung.
+In a real AOP system, you must check how the engine selects advices and precedence per its specification, rather than assuming this List assembly is a universal rule.
 
-## 13. Thay order làm thay số sự kiện
+## 13. Changing order changes event counts
 
-So sánh hai chuỗi:
+Compare two chains:
 
 ~~~text
-Chuỗi X: Trace → Guard → Audit → Original
-Chuỗi Y: Guard → Trace → Audit → Original
+Chain X: Trace → Guard → Audit → Original
+Chain Y: Guard → Trace → Audit → Original
 ~~~
 
-Khi Guard chặn:
+When Guard blocks:
 
-- Ở X, Trace đã được vào và có thể ghi một sự kiện từ chối.
-- Ở Y, Trace chưa được vào nên không có sự kiện đó.
+- In X, Trace has been entered and can record a rejection event.
+- In Y, Trace has not been entered, so that event does not exist.
 
-Điều này quyết định **sự kiện được cam kết ghi**. Khi cần observability hoặc audit của mọi yêu cầu, phải bố trí ranh giới quan sát bao được cả nhánh bị từ chối.
+This determines **which events are guaranteed to be recorded**. When observability or auditing of every request is required, the observation boundary must wrap around the rejection branch as well.
 
-Khi chỉ cần đo chi phí của những lượt phần gốc đã chạy, đặt metric phía trong một policy chặn sớm có thể có ý nghĩa hơn.
+When only measuring the cost of runs where the original executed, placing the metric inside an early-blocking policy may make more sense.
 
-## 14. Retry có thể khiến aspect trong chạy nhiều lần
+## 14. Retry can cause inner aspects to run multiple times
 
-Một around advice có thể được phép gọi continuation nhiều lần. Nếu A nằm ngoài Retry và B nằm trong Retry:
+An around advice may be allowed to call the continuation multiple times. If A is outside Retry and B is inside Retry:
 
 ~~~text
 A
   Retry
-     → B → Original lần 1: lỗi
-     → B → Original lần 2: thành công
+     → B → Original attempt 1: error
+     → B → Original attempt 2: success
 ~~~
 
-A có thể chạy một lần, trong khi B và Original chạy hai lần.
+A may run once, while B and Original run twice.
 
-Đây là lý do quan trọng nhất để phân biệt:
+This is the most important reason to distinguish:
 
-- **Một lời gọi từ caller**.
-- **Một lần advice của lớp ngoài**.
-- **Một lần Retry advice**.
-- **Một lần attempt phía trong**.
-- **Một lần Original thực sự thực thi**.
+- **One call from the caller**.
+- **One invocation of the outer advice**.
+- **One invocation of the Retry advice**.
+- **One inner attempt**.
+- **One actual execution of Original**.
 
-Những số này không nhất thiết bằng nhau.
+These counts do not necessarily equal one another.
 
-### 14.1. Retry không tự an toàn
+### 14.1. Retry is not automatically safe
 
-Nếu attempt 1 đã gửi một lệnh chuyển tiền rồi nhận lỗi mạng, attempt 2 có thể gửi lệnh lần nữa. Một policy retry cần giới hạn loại lỗi được retry, khả năng idempotent, transaction semantics và số lần tối đa.
+If attempt 1 already sent a transfer command and then hit a network error, attempt 2 may send the command again. A retry policy must constrain which error types are retried, idempotency, transaction semantics, and maximum attempts.
 
-Một around advice retry có thể làm lặp audit/log/metrics ở **bên trong**. Điều này có thể đúng nếu mỗi attempt phải có event riêng, nhưng sai nếu một event chỉ được phát mỗi yêu cầu ở bên ngoài.
+A retry around advice can repeat inner audit/logging/metrics. That may be right if each attempt must have its own event, yet wrong if one event must only be emitted per request on the outside.
 
-## 15. Ví dụ Java 17 số 2: Retry ở giữa hai aspect khác
+## 15. Java 17 Example 2: Retry between two other aspects
 
-Chương trình này minh họa **Trace bên ngoài**, **RetryOnce ở giữa**, **Observer bên trong**. Original cố ý lỗi ở attempt đầu và thành công ở attempt thứ hai.
+This program demonstrates **Trace on the outside**, **RetryOnce in the middle**, and **Observer on the inside**. Original intentionally fails on the first attempt and succeeds on the second attempt.
 
-Lưu **NestedRetryAspectsDemo.java**:
+Save **NestedRetryAspectsDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -588,14 +588,14 @@ public class NestedRetryAspectsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac NestedRetryAspectsDemo.java
 java NestedRetryAspectsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 [trace] enter
@@ -615,38 +615,38 @@ java NestedRetryAspectsDemo
 [count] original=2
 ~~~
 
-### 15.1. Số lần của từng thành phần
+### 15.1. Execution counts of each component
 
-| Thành phần | Số lần được vào |
+| Component | Entry count |
 |---|---:|
 | Trace | 1 |
 | RetryOnce | 1 |
 | Observer | 2 |
 | Original | 2 |
 
-RetryOnce vào một lần, nhưng gọi continuation trong **hai attempts**. Observer nằm bên trong continuation nên được vào hai lần.
+RetryOnce is entered once, yet calls the continuation across **two attempts**. Observer sits inside the continuation and is therefore entered twice.
 
-### 15.2. Đổi vị trí Retry làm thay đổi kết quả quan sát
+### 15.2. Moving Retry changes what is observed
 
-Nếu Retry được đưa **ra ngoài Trace**, việc retry có thể khiến Trace được vào hai lần. Khi Trace ở ngoài Retry, nó ghi một entry cho cả request.
+If Retry is moved **outside Trace**, retrying can cause Trace to be entered twice. When Trace is outside Retry, it records a single entry for the whole request.
 
-Sự khác biệt này phải phản ánh đúng **đơn vị quan sát**: một request hay một attempt.
+This difference must accurately reflect the **unit of observation**: one request or one attempt.
 
-### 15.3. Không đồng nhất continuation với gọi Original trực tiếp
+### 15.3. Do not equate continuation with calling Original directly
 
-Trong chương trình, RetryOnce gọi next, không tự gọi business.execute. Next chuyển tới Observer rồi mới tới Original. Đó là điều cốt lõi khi nhiều quanh advice cùng chọn điểm: các lớp trung gian có thể được chạy lại.
+In the program, RetryOnce calls `next`, not `business.execute` directly. `next` passes through Observer before reaching Original. That is the core point when multiple around advices select the same point: intermediate layers can be re-executed.
 
-## 16. Before của hai aspect có thứ tự nào?
+## 16. What order do two aspects' before advices have?
 
-Nếu A-before và B-before cùng khớp J, cả hai có thể chạy trước phần gốc khi phần điều khiển thật sự tới chúng. Nhưng thứ tự A rồi B hay B rồi A phụ thuộc **quy tắc của engine**.
+If A-before and B-before both match J, both can run before the original when control actually reaches them. However, whether the order is A then B or B then A depends on **the engine's rules**.
 
-Không nên viết B-before giả định A-before luôn đã đặt correlation ID, trừ khi công cụ có quy tắc precedence rõ và kiểm thử bảo đảm quan hệ đó.
+You should not write B-before assuming A-before has always already set a correlation ID, unless the tool has clear precedence rules and tests guarantee that relationship.
 
-Nếu các aspect phụ thuộc chặt nhau, hãy cân nhắc một context owner duy nhất và cung cấp dữ liệu theo interface rõ, tránh để những aspect độc lập tranh quyền khởi tạo.
+If aspects depend tightly on one another, consider a single context owner providing data via an explicit interface, avoiding independent aspects competing to initialize state.
 
-## 17. After của hai aspect: cần quan sát đúng exit
+## 17. Two aspects' after advices: observe the exit properly
 
-Với chuỗi quanh advice lồng nhau:
+With a nested around chain:
 
 ~~~text
 A before
@@ -656,69 +656,69 @@ A before
 A after
 ~~~
 
-Thứ tự after có thể **ngược** thứ tự before. Nhưng các công cụ khác nhau có semantics riêng cho after-returning, after-throwing, finally và thứ tự advice trong cùng aspect.
+The after order can be the **reverse** of the before order. Yet different tools have distinct semantics for after-returning, after-throwing, finally, and advice ordering within the same aspect.
 
-Khi thử nghiệm, nên xác minh:
+When testing, verify:
 
-- Advice nào thực sự bao ngoài?
-- Ai nhìn thấy return value trước khi bị biến đổi?
-- Exception nào đi qua ranh giới của ai?
-- Cleanup lỗi có thay lỗi gốc không?
-- Có advice nào chỉ chạy ở normal return nhưng test lại dùng exceptional exit?
+- Which advice actually wraps on the outside?
+- Who sees the return value before it is transformed?
+- Which exceptions cross whose boundary?
+- Can failing cleanup overwrite the original error?
+- Is there an advice that only runs on normal return while the test uses an exceptional exit?
 
-Không kết luận thứ tự exit chỉ từ tên loại advice.
+Do not infer exit order solely from advice type names.
 
-## 18. Normal return không đồng nghĩa nghiệp vụ thành công
+## 18. Normal return does not equal business success
 
-Một method có thể trả kết quả bình thường biểu thị DECLINED hoặc INVALID. Một after-returning advice có thể ghi “returned normally”, trong khi policy nghiệp vụ phân loại trạng thái là “failed”.
+A method can return a normal result indicating `DECLINED` or `INVALID`. An after-returning advice may record “returned normally”, while business policy classifies the status as “failed”.
 
-Hai mô tả không mâu thuẫn nếu ranh giới của chúng khác nhau.
+The two descriptions do not contradict each other if their boundaries differ.
 
-Tương tự, một method trả về Future/CompletionStage có thể đã hoàn tất **lời gọi Java** trong khi công việc bất đồng bộ còn chạy. Nếu tracing muốn đo end-to-end task, phải quan sát completion event, không chỉ return của method.
+Similarly, a method returning `Future`/`CompletionStage` may have completed **the Java call** while asynchronous work is still running. If tracing wants to measure the end-to-end task, it must observe the completion event, not only method return.
 
-Một aspect không nên tự suy thành công nghiệp vụ chỉ từ tên method hoặc việc không thấy exception.
+An aspect should not infer business success merely from method name or the absence of an exception.
 
-## 19. Một method có thể liên quan nhiều join point
+## 19. One method can involve multiple join points
 
-Một số mô hình AOP phân biệt:
+Some AOP models distinguish:
 
-- **Method call join point:** hoạt động ở call site bên caller.
-- **Method execution join point:** hoạt động khi phần thân method được thực thi.
+- **Method call join point:** operates at the call site on the caller side.
+- **Method execution join point:** operates when the method body executes.
 
-Hai aspect in cùng method name chưa chắc cùng khớp đúng một join point. Một aspect có thể chọn call site, aspect kia chọn execution.
+Two aspects printing the same method name are not necessarily matching the exact same join point. One aspect may select the call site, the other execution.
 
 ~~~text
 Caller call site ----> Target method execution
      Aspect A                    Aspect B
 ~~~
 
-Đây là **hai loại điểm** liên quan cùng operation, không mặc định là một điểm duy nhất.
+These are **two kinds of points** related to the same operation, not by default a single point.
 
-Để phân tích overlap phải xác định loại join point, chữ ký đầy đủ, declaring type, thời điểm và ngữ cảnh runtime phù hợp, không chỉ dòng log có tên pay.
+To analyze overlap, you must identify the join point kind, full signature, declaring type, timing, and appropriate runtime context—not just a log line containing the name `pay`.
 
-## 20. Một aspect có thể có nhiều advice khớp cùng J
+## 20. One aspect can have multiple advices matching the same J
 
-Giả sử Aspect A có:
+Suppose Aspect A has:
 
-- Before advice trên pay.
-- After-returning advice trên pay.
-- Around advice trên pay.
+- A before advice on `pay`.
+- An after-returning advice on `pay`.
+- An around advice on `pay`.
 
-Aspect B lại có một around advice trên pay. Tổng cộng có **bốn khai báo advice** liên quan, không phải chỉ hai do có hai aspect.
+Aspect B also has an around advice on `pay`. In total there are **four advice declarations** involved, not just two because there are two aspects.
 
-Các câu hỏi cần kiểm tra:
+Questions to check:
 
-1. Quy tắc giữa advice của **cùng aspect** là gì?
-2. Quy tắc precedence **giữa các aspect** là gì?
-3. Có advice nào không chạy ở exceptional exit?
-4. Có short-circuit hoặc multiple proceed?
-5. Có policy chỉ chọn một số lần gọi do dynamic condition không?
+1. What are the rules between advices of the **same aspect**?
+2. What are the precedence rules **between aspects**?
+3. Are any advices skipped on an exceptional exit?
+4. Is there short-circuiting or multiple proceeds?
+5. Does a policy select only certain calls due to dynamic conditions?
 
-Không xây sơ đồ chỉ có A rồi B nếu trong A còn nhiều advice cần được sắp xếp.
+Do not build a diagram with just A then B if A still has multiple advices requiring ordering.
 
-## 21. Hai aspect cùng thay đổi đối số
+## 21. Two aspects modifying arguments
 
-Nếu Aspect A chuẩn hóa số liệu và Aspect B xác nhận chữ ký của dữ liệu đầu vào, thứ tự có thể ảnh hưởng kết quả.
+If Aspect A normalizes numbers and Aspect B verifies the signature of input data, ordering can affect the outcome.
 
 ~~~text
 Original input
@@ -730,56 +730,56 @@ Original input
     Original
 ~~~
 
-Khác với B kiểm tra **input gốc** rồi A mới chuẩn hóa.
+This differs from B validating the **raw input** before A normalizes it.
 
-Nếu một engine cho phép truyền đối số mới xuống continuation, cần quy định rõ:
+If an engine allows passing modified arguments down to the continuation, clearly specify:
 
-- Aspect nào nhìn thấy raw input?
-- Aspect nào nhìn thấy transformed input?
-- Validation diễn ra trước hay sau biến đổi?
-- Ai chịu trách nhiệm bảo toàn hợp đồng kiểu?
-- Có dữ liệu nhạy cảm nào không nên chuyển xuống một policy quan sát?
+- Which aspect sees the raw input?
+- Which aspect sees the transformed input?
+- Does validation occur before or after transformation?
+- Who is responsible for preserving type contracts?
+- Is there sensitive data that should not be passed down to an observation policy?
 
-Không phải mọi engine đều cho phép thay tham số theo cùng cách; cần tuân thủ API và join point model tương ứng.
+Not every engine allows replacing parameters in the same way; adhere to the corresponding API and join point model.
 
-## 22. Cùng ghi log không nhất thiết là sự kiện bị lặp
+## 22. Both logging does not necessarily mean duplicate events
 
-Nếu tracing ghi ENTER còn audit ghi APPROVED, đó là hai sự kiện khác semantics. Nếu hai aspect cùng ghi **một** sự kiện AUDIT_COMPLETED không phân biệt, người sử dụng có thể đếm trùng.
+If tracing logs `ENTER` while audit logs `APPROVED`, those are two events with different semantics. If two aspects both emit **the same** indistinguishable `AUDIT_COMPLETED` event, consumers may double-count.
 
-Các nguyên nhân của “hai log cho một thao tác” có thể gồm:
+Causes of “two logs for one operation” can include:
 
-- Hai aspect cùng ghi một loại event.
-- Hai advice trong một aspect.
-- Hai lớp proxy lồng nhau.
-- Một retry ở ngoài logging.
-- Một lời gọi business lồng nhau hoặc recursive.
-- Một logger/sink phát hai bản ghi.
+- Two aspects emitting the same event type.
+- Two advices within one aspect.
+- Two nested proxy layers.
+- A retry outside logging.
+- A nested or recursive business call.
+- A logger/sink emitting duplicate records.
 
-Không thể chỉ nhìn số log để kết luận Original chạy hai lần.
+You cannot conclude Original ran twice solely by looking at log count.
 
-### 22.1. Định nghĩa event ownership
+### 22.1. Defining event ownership
 
-Một cách phối hợp tốt là quy định **một owner chịu trách nhiệm phát từng loại event**. Các aspect khác có thể cung cấp metadata hoặc phát event khác loại. Khi cần chống trùng ở mức request, phải có một correlation key và hợp đồng uniqueness phù hợp, không dựa trên method name ngắn.
+A good coordination practice is assigning **one owner responsible for emitting each event type**. Other aspects may supply metadata or emit distinct event types. When request-level deduplication is needed, there must be a correlation key and suitable uniqueness contract, not based on short method names.
 
-## 23. Shared context giữa các aspect
+## 23. Shared context between aspects
 
-Nhiều aspect có thể cần chung correlation ID, operation descriptor hoặc một snapshot ngữ cảnh. Tuy nhiên dùng **biến static mutable currentRequest** tạo nguy cơ trộn dữ liệu giữa nhiều thread.
+Multiple aspects may need a shared correlation ID, operation descriptor, or context snapshot. However, using a **mutable static variable `currentRequest`** risks mixing data across threads.
 
-Nên xác định:
+Specify:
 
-- State nào là **per-invocation**.
-- State nào là **per-object** nếu công cụ hỗ trợ.
-- State nào là **per-control-flow**.
-- State nào là **singleton**.
-- Context nào cần lan truyền qua async boundary.
+- Which state is **per-invocation**.
+- Which state is **per-object** if supported by the tool.
+- Which state is **per-control-flow**.
+- Which state is **singleton**.
+- Which context must propagate across async boundaries.
 
-Với lời gọi lồng nhau, một ThreadLocal đơn giản phải có giao thức **lưu và phục hồi** trong finally, tránh làm mất context của lời ngoài. Với async, ThreadLocal không tự đảm bảo lan truyền sang thread khác.
+For nested calls, a simple `ThreadLocal` must have a **save and restore** protocol in `finally` to avoid losing the outer call's context. With async, `ThreadLocal` does not automatically guarantee propagation to another thread.
 
-Không đưa toàn bộ raw join point hoặc mảng đối số mutable vào nhiều aspect khi chỉ cần các trường đã chuẩn hóa và che dữ liệu nhạy cảm.
+Do not pass the entire raw join point or mutable argument array to multiple aspects when only normalized fields with sensitive data masked are needed.
 
-## 24. Transaction, resource và thứ tự policy
+## 24. Transactions, resources, and policy ordering
 
-Hai around aspect cùng kiểm soát transaction/resource có thể tạo cấu trúc:
+Two around aspects controlling transactions/resources can form the structure:
 
 ~~~text
 Transaction A starts
@@ -789,45 +789,45 @@ Transaction A starts
 Transaction A ends
 ~~~
 
-Sơ đồ không đủ để suy rằng có hai transaction thật hoặc rollback/commit hoạt động theo kiểu nào. Nó phụ thuộc transaction manager, propagation semantics và chính sách.
+The diagram alone is insufficient to infer whether there are two real transactions or how rollback/commit behaves. It depends on the transaction manager, propagation semantics, and policies.
 
-Cần làm rõ:
+Clarify:
 
-- Ai thực sự sở hữu transaction boundary?
-- Retry nằm trong hay ngoài transaction?
-- Có aspect nào chỉ tham gia transaction đã có?
-- Nếu inner lỗi và outer catch, trạng thái transaction có còn hợp lệ?
-- Cleanup của mỗi resource phải chạy khi nào?
+- Who truly owns the transaction boundary?
+- Does retry sit inside or outside the transaction?
+- Does an aspect merely join an existing transaction?
+- If the inner layer errors and the outer catches it, is the transaction state still valid?
+- When must cleanup of each resource run?
 
-Không mặc định thứ tự around nesting tương đương atomicity hoặc isolation.
+Do not assume around nesting order equals atomicity or isolation.
 
-## 25. Tính giao hoán: đổi thứ tự có làm thay kết quả không?
+## 25. Commutativity: does changing order change the result?
 
-Hai policy độc lập **có thể giao hoán** trong những điều kiện hẹp, ví dụ cả hai chỉ tăng những counter độc lập, không ném lỗi, không short-circuit và không thay return.
+Two independent policies **may commute** under narrow conditions, such as both only incrementing independent counters, never throwing, never short-circuiting, and never altering return values.
 
-Nhưng một chính sách retry, cache, transform hoặc exception conversion thường có thể làm thứ tự trở nên quan trọng.
+However, a retry, cache, transformation, or exception conversion policy often makes order significant.
 
-Phân tích:
+Analyze:
 
 ~~~text
 A(B(J))  versus  B(A(J))
 ~~~
 
-So sánh về:
+Compare across:
 
-- Return value và ngoại lệ caller thấy.
-- Số lần Original thật sự chạy.
-- Tác dụng phụ.
+- Return value and exception seen by caller.
+- Number of times Original actually runs.
+- Side effects.
 - Audit/metrics/tracing events.
 - Resource/transaction scope.
-- Dữ liệu mà mỗi policy nhìn thấy.
-- Chi phí thực thi.
+- Data seen by each policy.
+- Execution cost.
 
-Nếu hai thứ tự khác nhau theo yêu cầu quan trọng, cần **khai báo và kiểm thử thứ tự** hoặc tái thiết kế để loại bỏ phụ thuộc.
+If the two orders differ on an important requirement, **declare and test the order** or redesign to remove the dependency.
 
-## 26. Rủi ro recursion khi các aspect gọi chéo nhau
+## 26. Risk of recursion when aspects call across each other
 
-Một audit advice gọi AuditSink.write, nhưng pointcut logging lại chọn cả AuditSink.write. Có thể sinh vòng:
+An audit advice calls `AuditSink.write`, yet the logging pointcut also selects `AuditSink.write`. A cycle can arise:
 
 ~~~text
 Audit advice
@@ -837,241 +837,241 @@ Audit advice
                → ...
 ~~~
 
-Một aspect khác có thể khiến vòng lặp phức tạp hơn, ví dụ metrics gọi logger còn logger được tracing advice bao lại.
+Another aspect can make the loop more complex, e.g., metrics calling a logger while the logger is wrapped by a tracing advice.
 
-Biện pháp:
+Measures:
 
-- Loại trừ mã hạ tầng của aspect khỏi pointcut khi phù hợp.
-- Tránh gọi lại chính lời gọi đang bị chặn thay cho continuation.
-- Nếu dùng guard reentrancy, định nghĩa scope rõ và cleanup trong finally.
-- Không dùng một boolean global cho mọi thread.
-- Kiểm thử cả đường ném ngoại lệ và lời gọi lồng nhau.
+- Exclude aspect infrastructure code from pointcuts when appropriate.
+- Avoid re-invoking the intercepted call itself instead of the continuation.
+- If using a reentrancy guard, define a clear scope and clean up in `finally`.
+- Never use a single global boolean across all threads.
+- Test both exception-throwing paths and nested calls.
 
-Một vòng recursion không nhất thiết là lỗi weaving; nó có thể là hiệu ứng **đúng theo pointcut nhưng sai theo thiết kế nghiệp vụ quan sát**.
+A recursion loop is not necessarily a weaving bug; it can be an effect that is **correct per the pointcut yet wrong for the observed business design**.
 
-## 27. Lỗi advice có thể phá nghiệp vụ gốc
+## 27. Advice errors can break the original business logic
 
-Một aspect dùng để logging nhưng tự ném exception khi định dạng đối số. Nếu advice chạy trước Original, nghiệp vụ có thể **không được gọi**. Nếu logger ném trong finally, lỗi gốc có thể bị che.
+An aspect used for logging throws an exception while formatting arguments. If the advice runs before Original, the business logic may **never be called**. If the logger throws in `finally`, the original error may be masked.
 
-Do đó cần định nghĩa chính sách:
+Therefore, define policies:
 
-- Logging/metrics **best-effort** có được phép thất bại ảnh hưởng caller không?
-- Audit bắt buộc nên fail-open hay fail-closed trong điều kiện nào?
-- Ai sở hữu quyết định **không gọi proceed**?
-- Có được phép convert exception không?
-- Có cần ghi nhận thất bại của sink qua kênh riêng không?
+- Should **best-effort** logging/metrics failures be allowed to affect the caller?
+- Under what conditions should mandatory auditing fail-open or fail-closed?
+- Who owns the decision **not to call proceed**?
+- Is exception conversion permitted?
+- Should sink failures be recorded through a separate channel?
 
-Một bộ catch-all bỏ mọi lỗi không thích hợp cho mọi loại aspect, nhất là chính sách kiểm soát bắt buộc. Nhưng một observer thuần túy cũng không nên ngẫu nhiên biến operation thành thất bại chỉ vì logger thiếu tài nguyên.
+A catch-all that swallows all errors is unsuitable for all aspects, especially mandatory enforcement policies. Yet a pure observer should also not arbitrarily turn an operation into a failure merely because a logger ran out of resources.
 
-## 28. Hiệu năng của nhiều aspect cùng khớp
+## 28. Performance when multiple aspects match
 
-Mỗi advice có thể thêm:
+Each advice can add:
 
-1. Kiểm tra pointcut động.
-2. Dispatch qua proxy/bytecode hook.
-3. Đọc signature hoặc runtime args.
-4. Tạo context snapshot.
-5. Logging hoặc metrics I/O.
-6. Lock hoặc synchronized state.
-7. Allocation và GC.
-8. Retry hoặc recursive invocation ngoài ý muốn.
+1. Dynamic pointcut checks.
+2. Dispatch through proxy/bytecode hooks.
+3. Reading signatures or runtime arguments.
+4. Creating context snapshots.
+5. Logging or metrics I/O.
+6. Locks or synchronized state.
+7. Allocations and GC.
+8. Unintended retries or recursive invocations.
 
-Chi phí tổng **không đơn giản luôn bằng tổng chi phí riêng lẻ**. Các aspect có thể tranh lock, nhân số attempts, lặp serialization hoặc tăng áp lực GC.
+Total cost **does not always simply equal the sum of individual costs**. Aspects can contend on locks, multiply attempts, repeat serialization, or increase GC pressure.
 
-Để đánh giá đúng, đo trên **composition đầy đủ với precedence thật**, workload hợp lý và ranh giới instrumentation thực tế. Không chỉ benchmark từng aspect độc lập rồi suy tổng là chính xác trong mọi tình huống.
+To evaluate accurately, measure on the **full composition with real precedence**, realistic workloads, and actual instrumentation boundaries. Do not benchmark each aspect in isolation and assume the sum is accurate in every situation.
 
-### 28.1. Không lấy mọi đối số để log
+### 28.1. Do not capture every argument for logging
 
-Khi nhiều aspect cùng truy cập raw arguments, khả năng lộ token, account ID hoặc dữ liệu cá nhân tăng. Nên có allowlist, masking, giới hạn kích thước và tránh toString trên object tùy ý.
+When multiple aspects access raw arguments, the risk of leaking tokens, account IDs, or personal data increases. Use allowlists, masking, size limits, and avoid calling `toString` on arbitrary objects.
 
-Sở hữu metadata join point không đồng nghĩa được phép lưu vô hạn mọi dữ liệu runtime quan sát được.
+Having join point metadata does not mean permission to store unlimited observed runtime data.
 
-## 29. Ma trận kiểm thử phối hợp nhiều aspect
+## 29. Test matrix for multi-aspect coordination
 
-| Ca | Điều cần xác minh |
+| Case | What to verify |
 |---|---|
-| J khớp cả A và B | Cả hai có thể chạy khi chain không bị chặn |
-| J chỉ khớp A | B không chạy |
-| Điều kiện động B sai | Không nhầm với lỗi weaving |
-| A bao ngoài B | Enter/exit theo đúng precedence |
-| Outer Guard chặn | Inner không chạy ngoài chủ đích |
-| Original trả bình thường | Return value bảo toàn nếu chỉ observer |
-| Original ném lỗi | Mỗi lớp thấy lỗi theo ranh giới của nó |
-| Inner bắt lỗi và trả fallback | Outer có thể thấy normal return |
-| Inner chuyển exception | Outer thấy exception đã chuyển |
-| Inner biến đổi kết quả | Outer nhận giá trị mới |
-| Retry gọi next hai lần | Số lần inner advice và Original phù hợp |
-| Audit yêu cầu một event mỗi request | Không bị nhân theo số attempts |
-| Gọi trực tiếp target | Độ bao phủ đúng cơ chế proxy/weaving |
-| Lời gọi lồng nhau | Context không bị ghi đè |
-| Đồng thời nhiều thread | Không trộn state hoặc correlation |
-| Async return | Đúng mốc hoàn tất cần đo |
-| Logger trong finally bị lỗi | Chính sách bảo toàn lỗi gốc |
-| Thêm aspect thứ ba | Không phá giả định về order/side effects |
+| J matches both A and B | Both can run when the chain is unblocked |
+| J matches only A | B does not run |
+| B's dynamic condition is false | Not mistaken for a weaving bug |
+| A wraps B | Enter/exit matches precedence |
+| Outer Guard blocks | Inner does not run unintentionally |
+| Original returns normally | Return value preserved if observer-only |
+| Original throws | Each layer sees errors per its boundary |
+| Inner catches and returns fallback | Outer may see a normal return |
+| Inner converts exception | Outer sees the converted exception |
+| Inner transforms result | Outer receives the new value |
+| Retry calls next twice | Inner advice and Original counts match |
+| Audit requires one event per request | Not multiplied by attempt count |
+| Direct call to target | Coverage matches proxy/weaving mechanism |
+| Nested calls | Context is not overwritten |
+| Concurrent threads | No mixing of state or correlation |
+| Async return | Correct completion milestone measured |
+| Logger in finally fails | Policy preserving original error holds |
+| Adding a third aspect | Does not break order/side-effect assumptions |
 
-Một unit test của từng advice **không thay thế** integration test toàn bộ chain. Cần cả **test dương và âm của pointcut** cùng kiểm tra số lần phần gốc thực thi.
+Unit tests of individual advices **do not replace** an integration test of the entire chain. Both **positive and negative pointcut tests** are needed along with checks on original execution counts.
 
-## 30. Quy trình chẩn đoán khi thiếu hoặc thừa advice
+## 30. Diagnostic procedure when advices are missing or duplicated
 
-1. Xác định **loại join point** chính xác.
-2. Xác nhận operation và chữ ký thực tế.
-3. Liệt kê các pointcut cùng khớp về cấu trúc.
-4. Kiểm tra điều kiện động ở lần gọi cụ thể.
-5. Kiểm tra phạm vi weaving hoặc proxy path.
-6. Liệt kê mọi advice, không chỉ tên aspect.
-7. Ghi precedence/ordering thực tế.
-8. Kiểm tra short-circuit.
-9. Kiểm tra multiple proceed/retry.
-10. Kiểm tra exception conversion hoặc fallback.
-11. Phân biệt original count với advice count.
-12. Kiểm tra log sink có bị lọc, lỗi hoặc nhân bản.
-13. Kiểm tra recursion và calls nội bộ.
-14. Kiểm tra state dùng chung, concurrency, async.
-15. Rút thành một ca tái hiện tối thiểu, sửa từng biến một.
+1. Identify the exact **join point kind**.
+2. Confirm the actual operation and signature.
+3. List all pointcuts that structurally match.
+4. Check dynamic conditions on the specific call.
+5. Check weaving scope or proxy path.
+6. List every advice, not just aspect names.
+7. Record actual precedence/ordering.
+8. Check for short-circuiting.
+9. Check for multiple proceeds/retries.
+10. Check for exception conversion or fallback.
+11. Distinguish original count from advice count.
+12. Check whether the log sink filters, errors, or duplicates records.
+13. Check for recursion and internal calls.
+14. Check shared state, concurrency, and async behavior.
+15. Reduce to a minimal reproduction case, changing one variable at a time.
 
-Không sửa cùng lúc pointcut, ordering và error handling: khi nhiều biến thay đổi, rất khó xác định nguyên nhân thực.
+Do not change pointcut, ordering, and error handling simultaneously: when multiple variables change, it is very hard to identify the true root cause.
 
-## 31. Sai lầm thường gặp
+## 31. Common pitfalls
 
-**Sai lầm 1: Hai aspect cùng khớp thì cả hai chắc chắn chạy.** Around ngoài có thể short-circuit trước khi vào inner.
+**Pitfall 1: Two aspects match, so both definitely run.** An outer around can short-circuit before reaching the inner one.
 
-**Sai lầm 2: Thứ tự phụ thuộc tên file hay thứ tự class.** Không phải quy tắc AOP chung; phải xem precedence được engine cam kết.
+**Pitfall 2: Order depends on file names or class declaration order.** Not a universal AOP rule; check the precedence guaranteed by the engine.
 
-**Sai lầm 3: Proceed gọi một lần thì Original chạy một lần.** Inner có thể bỏ qua hoặc retry.
+**Pitfall 3: Proceed called once means Original runs once.** An inner layer may skip or retry.
 
-**Sai lầm 4: Every after chạy theo thứ tự before.** Wrapper lồng nhau thường có exit đảo lại, còn loại after advice chịu semantics riêng.
+**Pitfall 4: Every after runs in the same order as before.** Nested wrappers typically unwind in reverse order, and different after advice types have distinct semantics.
 
-**Sai lầm 5: Cùng tên method nghĩa là cùng join point.** Call và execution khác loại; overload và call site còn khác nhau.
+**Pitfall 5: Same method name means same join point.** Call and execution are different kinds; overloads and call sites also differ.
 
-**Sai lầm 6: Hai dòng audit có nghĩa hai business executions.** Có thể do hai aspect hoặc một advice phát hai event.
+**Pitfall 6: Two audit lines mean two business executions.** It could be two aspects or one advice emitting two events.
 
-**Sai lầm 7: Đặt audit bên trong guard nhưng vẫn muốn ghi mọi yêu cầu từ chối.** Guard có thể chặn trước khi audit được vào.
+**Pitfall 7: Placing audit inside guard while still expecting to record every rejected request.** Guard can block before audit is entered.
 
-**Sai lầm 8: Đo latency ở trong cache rồi gọi là client latency.** Ranh giới đo không bao cả cache-hit.
+**Pitfall 8: Measuring latency inside cache and calling it client latency.** That measurement boundary excludes cache hits.
 
-**Sai lầm 9: Retry luôn an toàn.** Side effect có thể xảy ra trước khi lỗi được ném; retry có thể nhân giao dịch.
+**Pitfall 9: Retry is always safe.** Side effects may have occurred before the error was thrown; retrying can duplicate transactions.
 
-**Sai lầm 10: Không thấy advice là lỗi pointcut.** Có thể do proxy bypass, class ngoài weaving, outer short-circuit hoặc log bị lọc.
+**Pitfall 10: Not seeing an advice means a pointcut bug.** It could be proxy bypass, class outside weaving scope, outer short-circuit, or filtered logs.
 
-**Sai lầm 11: Cho mọi aspect đọc raw args.** Tăng rủi ro quyền riêng tư và chi phí.
+**Pitfall 11: Letting every aspect read raw args.** Increases privacy risk and cost.
 
-**Sai lầm 12: Dùng static currentRequest giữa nhiều aspect.** Lời gọi đồng thời có thể trộn dữ liệu.
+**Pitfall 12: Using static `currentRequest` across multiple aspects.** Concurrent calls can mix data.
 
-**Sai lầm 13: Test mỗi aspect riêng lẻ là đủ.** Phụ thuộc thứ tự và số lần sẽ chỉ xuất hiện khi kết hợp.
+**Pitfall 13: Testing each aspect in isolation is enough.** Order and count dependencies only surface when combined.
 
-**Sai lầm 14: Aspect quan sát không thể gây lỗi nghiệp vụ.** Advice/cleanup tự ném exception có thể thay hành vi caller thấy.
+**Pitfall 14: Observation aspects cannot cause business errors.** Advice/cleanup throwing exceptions can alter the behavior the caller observes.
 
-## 32. Checklist thiết kế trước khi thêm aspect mới
+## 32. Design checklist before adding a new aspect
 
-1. Join point nào được chọn và thuộc loại điểm nào?
-2. Những aspect nào đã chọn điểm đó?
-3. Pointcut của aspect mới có giao với những pointcut nào?
-4. Có điều kiện động làm số aspect khớp thay đổi theo input không?
-5. Precedence được công cụ bảo đảm hay đang dựa mặc định?
-6. Những around advice nào có thể short-circuit?
-7. Những advice nào có quyền gọi continuation nhiều lần?
-8. Return value có bị thay đổi không?
-9. Exception có bị bắt, chuyển đổi hoặc che mất không?
-10. Audit đang theo **request**, **attempt** hay **execution**?
-11. Metrics đo tổng thời gian ngoài hay thời gian của một phần trong?
-12. Có event nào bị phát trùng bởi hai aspect?
-13. Context được tạo và truyền theo phạm vi nào?
-14. Có nguy cơ self-invocation, recursion hoặc logging loop?
-15. Có dữ liệu nào không được lộ cho aspect khác không?
-16. Có integration test cho cả chain, đường lỗi và đường thành công không?
-17. Có test short-circuit và retry kiểm tra chính xác số lần Original không?
-18. Có kiểm thử concurrency và async khi phù hợp không?
-19. Có đo overhead với tất cả aspect đang bật không?
-20. Có thể giải thích mỗi log/metric từ đúng ranh giới quan sát không?
+1. Which join points are selected and of what kind?
+2. Which aspects already select that point?
+3. Which pointcuts does the new aspect's pointcut overlap with?
+4. Are there dynamic conditions changing how many aspects match based on input?
+5. Is precedence guaranteed by the tool or relying on defaults?
+6. Which around advices can short-circuit?
+7. Which advices are allowed to call the continuation multiple times?
+8. Is the return value modified?
+9. Are exceptions caught, converted, or masked?
+10. Does audit track **requests**, **attempts**, or **executions**?
+11. Do metrics measure total outer duration or inner duration?
+12. Is any event emitted redundantly by two aspects?
+13. In what scope is context created and propagated?
+14. Is there risk of self-invocation, recursion, or a logging loop?
+15. Is there data that must not be exposed to other aspects?
+16. Are there integration tests for the whole chain, error paths, and success paths?
+17. Are there short-circuit and retry tests checking exact Original counts?
+18. Have concurrency and async been tested where applicable?
+19. Has overhead been measured with all aspects enabled?
+20. Can each log/metric be explained from the exact observation boundary?
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-check questions
 
-### Câu 1 — Giao pointcut
+### Question 1 — Pointcut intersection
 
-A chọn mọi execution trên PaymentService, B chọn execution pay. Một lần execution pay có thể được cả hai chọn?
+A selects all executions on `PaymentService`, B selects execution of `pay`. Can a single `pay` execution be selected by both?
 
-**Đáp án:** có. Nhưng nếu outer advice chặn trước, một trong các advice phía trong có thể không chạy.
+**Answer:** yes. However, if an outer advice blocks first, one of the inner advices might not run.
 
-### Câu 2 — Thứ tự enter/exit
+### Question 2 — Enter/exit order
 
-A bao ngoài B theo around wrapper. Original thành công. Thứ tự thông thường?
+A wraps outside B as around wrappers. Original succeeds. What is the typical order?
 
-**Đáp án:** A enter, B enter, Original, B exit, A exit.
+**Answer:** A enter, B enter, Original, B exit, A exit.
 
-### Câu 3 — Guard trước Audit
+### Question 3 — Guard before Audit
 
-Guard từ chối mà không gọi continuation, Audit nằm trong. Có Audit event không?
+Guard rejects without calling continuation, and Audit sits inside. Is there an Audit event?
 
-**Đáp án:** thông thường không. Muốn audit yêu cầu bị từ chối phải dùng boundary phù hợp.
+**Answer:** typically no. To audit rejected requests, an appropriate outer boundary must be used.
 
-### Câu 4 — Retry bên trong Trace
+### Question 4 — Retry inside Trace
 
-Trace ngoài, Retry giữa, Observer trong. Retry gọi phần trong hai lần. Trace/Observer vào bao nhiêu lần ở ví dụ?
+Trace outside, Retry middle, Observer inside. Retry calls the inner part twice. How many times are Trace/Observer entered in the example?
 
-**Đáp án:** Trace một lần, Observer hai lần, Original hai lần.
+**Answer:** Trace once, Observer twice, Original twice.
 
-### Câu 5 — Return transformation
+### Question 5 — Return transformation
 
-Original trả 5; AddOne cộng một, Double nhân đôi. Đổi thứ tự có thể thay kết quả?
+Original returns 5; AddOne adds one, Double multiplies by two. Can changing order change the result?
 
-**Đáp án:** có: AddOne(Double(5))=11, Double(AddOne(5))=12.
+**Answer:** yes: `AddOne(Double(5))=11`, `Double(AddOne(5))=12`.
 
-### Câu 6 — Exception conversion
+### Question 6 — Exception conversion
 
-Original ném lỗi E, Inner bắt rồi trả fallback. Outer after-throwing có chắc thấy E?
+Original throws E, Inner catches and returns a fallback. Will outer after-throwing definitely see E?
 
-**Đáp án:** không. Outer có thể chỉ thấy normal return của Inner.
+**Answer:** no. Outer may only see Inner's normal return.
 
-### Câu 7 — Hai dòng log
+### Question 7 — Two log lines
 
-Một request sinh hai log. Có chắc Original chạy hai lần?
+One request produces two logs. Did Original definitely run twice?
 
-**Đáp án:** không. Có thể hai aspect khác nhau hoặc nhiều advice ghi sự kiện cho cùng execution.
+**Answer:** no. Two different aspects or multiple advices might have recorded events for the same execution.
 
-### Câu 8 — Call và execution
+### Question 8 — Call vs execution
 
-A chọn method call; B chọn method execution của cùng tên pay. Có chắc cùng chọn đúng một join point?
+A selects method call; B selects method execution of the same name `pay`. Are they definitely selecting the exact same join point?
 
-**Đáp án:** không khi mô hình phân biệt các loại điểm. Đây có thể là hai join point liên quan nhưng khác nhau.
+**Answer:** no when the model distinguishes point kinds. These can be two related yet distinct join points.
 
-### Câu 9 — Precedence mặc định
+### Question 9 — Default precedence
 
-A được đặt tên đứng trước B theo alphabet. Có chắc A chạy trước B?
+A is named earlier alphabetically than B. Does A definitely run before B?
 
-**Đáp án:** không. Thứ tự cần được engine AOP định nghĩa và kiểm thử.
+**Answer:** no. Ordering must be defined by the AOP engine and tested.
 
-### Câu 10 — Retry và idempotency
+### Question 10 — Retry and idempotency
 
-Một around retry gọi next hai lần, attempt đầu đã có side effect trước khi lỗi. Rủi ro?
+An around retry calls `next` twice, and the first attempt already caused a side effect before erroring. What is the risk?
 
-**Đáp án:** side effect có thể bị lặp; cần policy retry, transaction và idempotency phù hợp.
+**Answer:** the side effect may be duplicated; appropriate retry, transaction, and idempotency policies are required.
 
-### Câu 11 — Timing và cache
+### Question 11 — Timing and cache
 
-Timing ở ngoài Cache, Cache trả sớm. Timing vẫn ghi thời lượng còn Original không chạy. Có sai không?
+Timing is outside Cache, and Cache returns early. Timing still records duration while Original did not run. Is this wrong?
 
-**Đáp án:** không nếu metric là độ trễ ranh giới ngoài. Nếu metric được hứa là thời gian Original thì cách đo không đúng phạm vi.
+**Answer:** no if the metric represents outer-boundary latency. If the metric is promised as Original's execution time, the measurement scope is wrong.
 
-### Câu 12 — Shared static context
+### Question 12 — Shared static context
 
-A ghi currentUser vào biến static, B đọc; hai thread chạy đồng thời. Rủi ro?
+A writes `currentUser` into a static variable, B reads it; two threads run concurrently. What is the risk?
 
-**Đáp án:** dữ liệu các invocation có thể trộn; cần context theo scope thích hợp và quy tắc truyền/cleanup rõ.
+**Answer:** invocation data can mix; context must have an appropriate scope with clear propagation/cleanup rules.
 
-## 34. Kết luận
+## 34. Conclusion
 
-**Một join point đồng thời phù hợp với nhiều aspect** nghĩa là có nhiều pointcut cùng chọn một điểm trong miền join point của mô hình AOP. Để hiểu hành vi cuối cùng, còn phải phân tích **thứ tự advice, cấu trúc bao quanh, điều kiện động, quyền tiếp tục, ngoại lệ và những biến đổi được phép**.
+**A join point simultaneously matching multiple aspects** means multiple pointcuts select the same point in the AOP model's join point domain. To understand final behavior, you must also analyze **advice ordering, wrapper structure, dynamic conditions, continuation authority, exceptions, and permitted transformations**.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- **Pointcut overlap là bình thường**, nhưng các chính sách cần có trách nhiệm riêng và hợp đồng phối hợp.
-- **Match không bảo đảm mọi advice thực thi**, do short-circuit và phạm vi runtime.
-- **Precedence ảnh hưởng cả enter và exit**, đôi khi ảnh hưởng kết quả, lỗi và phạm vi quan sát.
-- **Proceed không mặc nhiên gọi thẳng Original**; nó có thể đi qua các advice phía trong.
-- **Retry có thể nhân số invocation của inner advice và Original** mà outer advice vẫn chỉ chạy một lần.
-- **Exception và return value có thể được chuyển đổi nhiều lớp**; mỗi aspect quan sát dữ liệu ở ranh giới riêng.
-- **Request, attempt, advice invocation và business execution** là các đơn vị cần phân biệt khi ghi metrics và audit.
-- **Không dùng thứ tự không được cam kết** làm điều kiện đúng đắn; phải kiểm thử toàn bộ chain trong môi trường và cơ chế thực tế.
-- **Bảo vệ dữ liệu và bảo toàn hành vi nghiệp vụ** vẫn là trách nhiệm khi nhiều aspect cùng tác động.
+- **Pointcut overlap is normal**, but policies need distinct responsibilities and coordination contracts.
+- **Matching does not guarantee every advice executes**, due to short-circuiting and runtime scope.
+- **Precedence affects both entry and exit**, sometimes impacting results, errors, and observation scope.
+- **Proceed does not automatically call Original directly**; it may traverse inner advices.
+- **Retry can multiply invocations of inner advices and Original** while outer advice still runs once.
+- **Exceptions and return values can be transformed across multiple layers**; each aspect observes data at its own boundary.
+- **Request, attempt, advice invocation, and business execution** are units that must be distinguished when recording metrics and audit logs.
+- **Do not rely on unguaranteed ordering** as a correctness condition; test the entire chain in the actual environment and mechanism.
+- **Protecting data and preserving business behavior** remain responsibilities when multiple aspects interact.
 
-**Câu hỏi quyết định trước khi thêm aspect:** *Nếu aspect này được chèn vào chuỗi, nó có thể chặn, lặp, biến đổi hoặc làm thay đổi những gì các aspect khác và caller quan sát hay không?*
+**Decisive question before adding an aspect:** *If this aspect is inserted into the chain, can it block, repeat, transform, or alter what other aspects and the caller observe?*

@@ -1,45 +1,45 @@
-# Sắp xếp chèn (insertion sort)
+# Insertion Sort
 
-> **Chủ đề:** Computer Science Algorithms → Sắp xếp so sánh.  
-> **Mục tiêu:** Hiểu cơ chế sắp xếp chèn, tự lần theo từng bước, chứng minh tính đúng và ổn định, tính được thời gian/bộ nhớ trong các trường hợp, và biết khi nào dùng insertion sort hay các biến thể trong Java 17+.
+> **Topic:** Computer Science Algorithms → Comparison Sorting.  
+> **Goal:** Understand how insertion sort works, trace it step by step, prove correctness and stability, analyze time/space in each case, and know when to use insertion sort or its variants in Java 17+.
 
-## 1. Sắp xếp chèn là gì?
+## 1. What Is Insertion Sort?
 
-**Insertion sort** là thuật toán sắp xếp so sánh xây dựng một **đoạn đầu đã có thứ tự** (*sorted prefix*) của dãy. Ở mỗi lượt, thuật toán lấy phần tử tiếp theo, tìm vị trí phù hợp trong đoạn đã có thứ tự, dịch các phần tử lớn hơn sang phải rồi **chèn** phần tử đó vào khoảng trống.
+**Insertion sort** is a comparison sorting algorithm that builds a **sorted prefix** of the sequence. On each pass, the algorithm takes the next element, finds its appropriate spot in the sorted prefix, shifts larger elements to the right, and **inserts** that element into the gap.
 
-Hình dung cách sắp xếp các lá bài trên tay: giữ các lá bài bên trái có thứ tự; lấy lá mới, lùi dần qua các lá lớn hơn rồi đặt nó vào vị trí đúng.
+Think of sorting playing cards in your hand: keep the cards on the left sorted; pick up a new card, scan back past larger cards, and place it in the right spot.
 
-Giả sử cần sắp xếp mảng theo thứ tự **không giảm**:
+Suppose we need to sort an array in **non-decreasing** order:
 
 ```text
-Ban đầu: [5, 2, 4, 6, 1, 3]
+Initial: [5, 2, 4, 6, 1, 3]
           ^
-          Đoạn [5] đã có thứ tự.
+          Prefix [5] is already sorted.
 
-Lấy 2:   [2, 5, 4, 6, 1, 3]
-Lấy 4:   [2, 4, 5, 6, 1, 3]
-Lấy 6:   [2, 4, 5, 6, 1, 3]
-Lấy 1:   [1, 2, 4, 5, 6, 3]
-Lấy 3:   [1, 2, 3, 4, 5, 6]
+Take 2:  [2, 5, 4, 6, 1, 3]
+Take 4:  [2, 4, 5, 6, 1, 3]
+Take 6:  [2, 4, 5, 6, 1, 3]
+Take 1:  [1, 2, 4, 5, 6, 3]
+Take 3:  [1, 2, 3, 4, 5, 6]
 ```
 
-Trong mỗi dòng, đoạn đã được xử lý kéo dài thêm một phần tử. Ở dòng cuối, đoạn đã xử lý là toàn bộ mảng.
+In each line, the processed prefix grows by one element. On the last line, the processed segment is the entire array.
 
-**Điều kiện đầu vào:** insertion sort không yêu cầu mảng đã có thứ tự. Điều kiện là các phần tử có **quan hệ so sánh nhất quán**: với số nguyên, dùng `<` hoặc `>`; với đối tượng, dùng `Comparator` tạo thứ tự phù hợp.
+**Input precondition:** insertion sort does not require the array to be ordered beforehand. The requirement is that elements have a **consistent comparison relation**: for integers, use `<` or `>`; for objects, use a `Comparator` defining a valid ordering.
 
-**Kết quả đúng** cần hai tính chất: (1) mảng được sắp theo thứ tự yêu cầu; (2) mảng chứa đúng **đa tập** phần tử ban đầu, kể cả các giá trị trùng. Nếu còn yêu cầu *ổn định*, thuật toán phải giữ nguyên thứ tự tương đối giữa các phần tử có khóa bằng nhau.
+**A correct result** requires two properties: (1) the array is sorted in the requested order; (2) the array contains the exact original **multiset** of elements, including duplicates. If *stability* is also required, the algorithm must preserve the relative order of elements with equal keys.
 
-## 2. Thuật toán chuẩn: chèn bằng cách dịch phần tử
+## 2. Standard Algorithm: Insertion by Shifting Elements
 
-Gọi `a` là mảng dài `n`. Sau khi xử lý xong các vị trí từ `0` đến `i-1`, đoạn `a[0..i)` đã có thứ tự.
+Let `a` be an array of length `n`. After processing positions `0` through `i-1`, the segment `a[0..i)` is already sorted.
 
-Ở bước `i`:
+At step `i`:
 
-1. Lưu `key = a[i]`, tránh mất giá trị khi dịch.
-2. Từ chỉ số `j = i-1`, so sánh `a[j]` với `key`.
-3. Khi `a[j] > key`, dịch `a[j]` sang vị trí `j+1`, rồi lùi `j`.
-4. Khi `j < 0` hoặc `a[j] <= key`, dừng và đặt `key` vào `a[j+1]`.
-5. Đoạn `a[0..i+1)` lúc này có thứ tự, tiếp tục với `i+1`.
+1. Save `key = a[i]` to avoid losing its value while shifting.
+2. Starting from index `j = i-1`, compare `a[j]` with `key`.
+3. While `a[j] > key`, shift `a[j]` to position `j+1`, then decrement `j`.
+4. When `j < 0` or `a[j] <= key`, stop and write `key` into `a[j+1]`.
+5. The segment `a[0..i+1)` is now sorted; proceed to `i+1`.
 
 **Pseudocode:**
 
@@ -54,16 +54,16 @@ INSERTION-SORT(a):
         a[j + 1] = key
 ```
 
-Điều kiện `a[j] > key` là chi tiết thiết yếu:
+The condition `a[j] > key` is an essential detail:
 
-- `>`: chỉ dịch các phần tử **lớn hơn hẳn** `key`; những phần tử **bằng** `key` nằm trước nó, nên bản chuẩn là **stable**.
-- `>=`: dịch cả phần tử bằng `key`; dữ liệu vẫn có thứ tự nhưng có thể **đảo thứ tự của các bản ghi cùng khóa**, làm thuật toán không ổn định.
+- `>`: shifts only elements **strictly greater than** `key`; elements **equal** to `key` remain ahead of it, so the standard version is **stable**.
+- `>=`: shifts equal elements too; the data still ends up ordered, yet it can **reverse the order of equal-key records**, making the algorithm unstable.
 
-Ở Java, viết `j >= 0 && a[j] > key` theo **đúng thứ tự này** để `&&` ngắn mạch không truy cập `a[-1]`.
+In Java, write `j >= 0 && a[j] > key` in **this exact order** so short-circuiting `&&` prevents accessing `a[-1]`.
 
-### 2.1. Java 17: cài đặt đầy đủ cho mảng `int[]`
+### 2.1. Java 17: Complete Implementation for `int[]`
 
-Lưu thành **InsertionSortDemo.java**:
+Save as **InsertionSortDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -101,7 +101,7 @@ public class InsertionSortDemo {
 }
 ```
 
-Chạy từ thư mục chứa tệp:
+Run from the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 InsertionSortDemo.java
@@ -116,138 +116,138 @@ Duplicates: [-2, 1, 1, 3, 3]
 Empty: []
 ```
 
-Hàm **thay đổi chính mảng đầu vào**, không tạo một mảng kết quả khác. `Objects.requireNonNull` từ chối `null`; mảng rỗng và mảng chỉ có một phần tử được xử lý tự nhiên vì vòng `for` không chạy.
+The method **modifies the input array directly**, without creating another result array. `Objects.requireNonNull` rejects `null`; empty and single-element arrays are handled naturally because the `for` loop does not execute.
 
-### 2.2. Theo dõi một lượt chèn cụ thể
+### 2.2. Tracing a Specific Insertion Pass
 
-Giả sử trước lượt `i=4` của ví dụ trên:
+Suppose before pass `i=4` in the example above:
 
 ```text
-Mảng: [2, 4, 5, 6, 1, 3]
-       └── prefix ─┘  key=1
+Array: [2, 4, 5, 6, 1, 3]
+        └── prefix ─┘  key=1
 ```
 
-Ta giữ `key=1`, rồi thực hiện:
+We hold `key=1`, then execute:
 
 ```text
-j=3: a[3]=6 > 1  → dịch 6 sang vị trí 4
+j=3: a[3]=6 > 1  → shift 6 to position 4
        [2, 4, 5, 6, 6, 3]
-j=2: a[2]=5 > 1  → dịch 5 sang vị trí 3
+j=2: a[2]=5 > 1  → shift 5 to position 3
        [2, 4, 5, 5, 6, 3]
-j=1: a[1]=4 > 1  → dịch 4 sang vị trí 2
+j=1: a[1]=4 > 1  → shift 4 to position 2
        [2, 4, 4, 5, 6, 3]
-j=0: a[0]=2 > 1  → dịch 2 sang vị trí 1
+j=0: a[0]=2 > 1  → shift 2 to position 1
        [2, 2, 4, 5, 6, 3]
-j=-1: dừng, ghi key tại a[0]
+j=-1: stop, write key at a[0]
        [1, 2, 4, 5, 6, 3]
 ```
 
-Trong quá trình dịch, mảng có thể tạm chứa **bản sao** của một giá trị, vì `key` đã được lưu riêng. Chỉ khi ghi `key` vào vị trí trống mới hoàn thành lượt chèn và khôi phục đúng đa tập ban đầu. Không được coi trạng thái giữa vòng `while` là kết quả sắp xếp cuối cùng.
+During shifting, the array temporarily holds a **duplicate** of a value, since `key` was saved separately. Only writing `key` into the opened slot completes the pass and restores the original multiset. Do not treat mid-`while`-loop states as the final sorted result.
 
-## 3. Chứng minh tính đúng bằng bất biến vòng lặp
+## 3. Proving Correctness with a Loop Invariant
 
-Dùng một bất biến tại **đầu mỗi lượt `for` với chỉ số `i`**:
+Use an invariant at the **start of each `for` iteration with index `i`**:
 
-> Đoạn `a[0..i)` đã sắp xếp không giảm và chứa đúng đa tập của các phần tử **ở những vị trí 0..i-1 của đầu vào ban đầu**; đoạn chưa xử lý `a[i..n)` vẫn chứa các phần tử gốc chưa xét.
+> The segment `a[0..i)` is sorted in non-decreasing order and contains the exact multiset of elements **originally at positions `0..i-1` of the input**; the unprocessed segment `a[i..n)` still holds the original unprocessed elements.
 
-Đây là mệnh đề mạnh hơn “prefix đã có thứ tự”, vì nếu một thuật toán chỉ thay các phần tử bằng giá trị nhỏ nhất thì cũng có thể làm prefix có thứ tự mà vẫn sai.
+This is stronger than "the prefix is ordered," because an algorithm that simply overwrote elements with the smallest value could make the prefix ordered while still being wrong.
 
-### 3.1. Khởi tạo
+### 3.1. Initialization
 
-Ở lượt đầu, `i=1`; prefix chỉ có `a[0]`. Một dãy dài một phần tử luôn có thứ tự, bảo toàn chính phần tử đó. Các vị trí từ `1` trở đi chưa đổi nên bất biến đúng.
+On the first iteration, `i=1`; the prefix contains only `a[0]`. A one-element sequence is trivially sorted and preserves that element. Positions from `1` onward are unchanged, so the invariant holds.
 
-Với `n=0` hoặc `n=1`, vòng không chạy; toàn bộ mảng vốn đã có thứ tự và giữ nguyên dữ liệu, nên thuật toán đúng.
+For `n=0` or `n=1`, the loop does not run; the entire array is already sorted and data is unchanged, so the algorithm is correct.
 
-### 3.2. Bảo toàn
+### 3.2. Maintenance
 
-Giả sử trước lượt `i`, prefix `a[0..i)` đã có thứ tự. Ta lấy `key=a[i]`.
+Assume before pass `i`, the prefix `a[0..i)` is ordered. We save `key=a[i]`.
 
-Vì prefix đã có thứ tự, các phần tử lớn hơn `key` ở **đuôi prefix** nằm liền nhau. Vòng `while` dịch từng phần tử lớn hơn sang phải. Nó dừng đúng trước vị trí của phần tử cuối cùng `<= key` (hoặc vượt qua đầu mảng). Sau đó:
+Because the prefix is ordered, elements greater than `key` at the **tail of the prefix** sit contiguously. The `while` loop shifts each larger element one slot right. It stops right before the position of the last element `<= key` (or past the start of the array). Then:
 
-- Mọi phần tử đứng **trước** `key` đều `<= key`.
-- Mọi phần tử đứng **sau** `key` trong prefix mới đều `> key`.
-- Thao tác dịch chỉ chuyển chỗ các phần tử cũ; việc lưu và ghi `key` bảo đảm không mất hoặc tạo thêm phần tử.
-- Các vị trí từ `i+1` trở đi không bị sửa.
+- Every element **before** `key` is `<= key`.
+- Every element **after** `key` in the new prefix is `> key`.
+- Shifting only relocates existing elements; saving and writing `key` guarantees no element is lost or fabricated.
+- Positions from `i+1` onward are untouched.
 
-Vậy prefix `a[0..i+1)` có thứ tự và giữ đúng đa tập phần tử đầu vào của nó. Bất biến được bảo toàn.
+Thus the prefix `a[0..i+1)` is ordered and keeps its exact multiset of input elements. The invariant is maintained.
 
-### 3.3. Kết thúc và dừng
+### 3.3. Termination and Halting
 
-Khi vòng `for` kết thúc, `i=n`; bất biến suy ra toàn bộ `a[0..n)` có thứ tự và bảo toàn mọi phần tử đầu vào. Điều đó chứng minh **đúng bộ phận**.
+When the `for` loop finishes, `i=n`; the invariant implies the entire `a[0..n)` is sorted and preserves all input elements. That proves **partial correctness**.
 
-Vòng ngoài đi từ `1` đến `n-1`. Trong một lượt `i`, biến `j` giảm đúng một ở mỗi vòng `while`, từ `i-1` xuống ít nhất `-1`. Vì các chỉ số bị chặn, cả hai vòng kết thúc hữu hạn, chứng minh **tính dừng**. Hai kết luận cho **tính đúng toàn phần**.
+The outer loop runs from `1` to `n-1`. Within a pass `i`, `j` decreases by exactly one per `while` iteration, from `i-1` down to at least `-1`. Because indices are bounded, both loops finish in finite steps, proving **termination**. Together, both results give **total correctness**.
 
-### 3.4. Chứng minh ổn định
+### 3.4. Proof of Stability
 
-Giả sử hai bản ghi khác nhau `x` và `y` có cùng khóa, `x` xuất hiện trước `y` trong dữ liệu gốc.
+Suppose two distinct records `x` and `y` have the same key, and `x` appears before `y` in the original data.
 
-Khi chèn `y`, các bản ghi cùng khóa trong prefix **không bị dịch**, vì điều kiện vòng là `a[j] > key`, không phải `>=`. Do đó `y` được đặt sau những bản ghi bằng khóa đã có. Các lượt khác cũng không vượt qua hai bản ghi bằng khóa bằng cách dịch. Vì thế thứ tự tương đối của các bản ghi bằng khóa được bảo toàn.
+When inserting `y`, equal-key records in the prefix are **not shifted**, because the loop condition is `a[j] > key`, not `>=`. Hence `y` is placed after existing equal-key records. Later passes also do not cross equal-key records via shifting. Therefore, the relative order of equal-key records is preserved.
 
-**Lưu ý:** ổn định có nghĩa *giữ thứ tự tương đối của các bản ghi có khóa bằng nhau*; nếu chỉ sắp `int[]`, các giá trị bằng nhau không mang danh tính riêng nên không quan sát được tính chất này qua kết quả số.
+**Note:** stability means *preserving the relative order of records with equal keys*; if sorting only `int[]`, equal values carry no distinct identity, so this property cannot be observed from numeric outputs alone.
 
-## 4. Độ phức tạp: tốt nhất, trung bình, xấu nhất
+## 4. Complexity: Best, Average, Worst
 
-Xét `n` phần tử.
+Consider `n` elements.
 
-| Trường hợp | Đầu vào điển hình | Số lần dịch | Thời gian |
+| Case | Typical Input | Shifts | Time |
 |---|---|---|---|
-| **Tốt nhất** | Mảng đã tăng không giảm | `0` | `Θ(n)` với `n>=1` |
-| **Trung bình** | Hoán vị ngẫu nhiên của các khóa phân biệt | Trung bình `n(n-1)/4` | `Θ(n²)` |
-| **Xấu nhất** | Mảng giảm nghiêm ngặt | `n(n-1)/2` | `Θ(n²)` |
+| **Best** | Non-decreasing array | `0` | `Θ(n)` for `n>=1` |
+| **Average** | Random permutation of distinct keys | Average `n(n-1)/4` | `Θ(n²)` |
+| **Worst** | Strictly decreasing array | `n(n-1)/2` | `Θ(n²)` |
 
-Với `n=0` hoặc `n=1`, thời gian hằng số. Bảng dùng phân tích theo số phép so sánh/dịch cơ bản; chi phí hằng của JVM và cache phần cứng không thay đổi bậc tiệm cận.
+For `n=0` or `n=1`, time is constant. The table analyzes elementary comparison/shift operations; constant factors from the JVM and hardware caches do not change asymptotic order.
 
-### 4.1. Vì sao mảng đã sắp xếp chạy nhanh?
+### 4.1. Why Does a Sorted Array Run Fast?
 
-Ở mỗi lượt `i`, `a[i-1] <= key`; vòng `while` không dịch lần nào. Có `n-1` lượt, mỗi lượt làm một số thao tác hằng số. Do đó số phép so sánh khóa là `n-1` với `n>=1`, thời gian tuyến tính.
+On each pass `i`, `a[i-1] <= key`; the `while` loop performs zero shifts. There are `n-1` passes, each doing a constant amount of work. Thus key comparisons equal `n-1` for `n>=1`, giving linear time.
 
-Đặc tính này gọi là **thích nghi với dữ liệu gần có thứ tự** (*adaptive*): càng ít phần tử nằm sai thứ tự tương đối, thuật toán thường càng ít dịch.
+This property is called **adaptivity to nearly sorted data**: the fewer elements out of relative order, the fewer shifts the algorithm typically performs.
 
-### 4.2. Vì sao mảng giảm dần có thời gian bậc hai?
+### 4.2. Why Does a Descending Array Take Quadratic Time?
 
-Nếu mọi phần tử đều phân biệt và dãy giảm nghiêm ngặt, ở lượt `i` phần tử mới nhỏ hơn tất cả `i` phần tử đứng trước. Vòng `while` dịch đúng `i` phần tử.
+If all elements are distinct and the sequence is strictly decreasing, on pass `i` the new element is smaller than all `i` preceding elements. The `while` loop shifts all `i` elements.
 
-Tổng số lần dịch:
+Total shifts:
 
 `1 + 2 + ... + (n-1) = n(n-1)/2 = Θ(n²)`.
 
-Các phép so sánh cũng có cùng bậc. Thêm việc đọc/ghi phần tử không làm thay đổi kết luận.
+Comparisons are of the same order. Element reads and writes do not alter this conclusion.
 
-### 4.3. Liên hệ chặt với số nghịch thế (*inversions*)
+### 4.3. Tight Relationship to Inversions
 
-Một **nghịch thế** là một cặp vị trí `(p,q)` trong mảng **ban đầu** thỏa `p < q` nhưng `a[p] > a[q]` khi cần sắp xếp không giảm.
+An **inversion** is a pair of indices `(p,q)` in the **initial** array such that `p < q` yet `a[p] > a[q]` when sorting non-decreasingly.
 
-Gọi `I` là số nghịch thế của mảng. Trong insertion sort dạng **dịch phần tử** ở phần 2, mỗi lần dịch phần tử `a[j] > key` ứng với đúng một phần tử đứng trước `key` nhưng lớn hơn nó. Vì vậy:
+Let `I` be the number of inversions in the array. In **shift-based** insertion sort from Section 2, each shift of an element `a[j] > key` corresponds to exactly one element preceding `key` that is larger than it. Therefore:
 
-- **Tổng số lần dịch phần tử lớn hơn `key` chính xác bằng `I`.**
-- Mỗi lượt còn có chi phí hằng số và nhiều nhất một so sánh khóa thất bại khi chèn.
+- **The total number of shifts of elements larger than `key` equals `I` exactly.**
+- Each pass also incurs constant overhead and at most one terminating key comparison upon insertion.
 
-Do đó có thể mô tả chi phí thao tác là `O(n + I)` (với trường hợp `n=0` được hiểu là hằng số). Điều này giải thích rõ vì sao insertion sort tốt khi dữ liệu gần đã sắp.
+Thus operation cost can be expressed as `O(n + I)` (with `n=0` understood as constant). This clearly explains why insertion sort excels when data is already nearly sorted.
 
-Ví dụ `a=[5,2,4,6,1,3]`:
+Example `a=[5,2,4,6,1,3]`:
 
 ```text
-Lượt chèn key=2: dịch 1 phần tử
-Lượt chèn key=4: dịch 1 phần tử
-Lượt chèn key=6: dịch 0 phần tử
-Lượt chèn key=1: dịch 4 phần tử
-Lượt chèn key=3: dịch 3 phần tử
-Tổng: 1+1+0+4+3 = 9 lần dịch.
+Pass inserting key=2: shift 1 element
+Pass inserting key=4: shift 1 element
+Pass inserting key=6: shift 0 elements
+Pass inserting key=1: shift 4 elements
+Pass inserting key=3: shift 3 elements
+Total: 1+1+0+4+3 = 9 shifts.
 ```
 
-Số nghịch thế của mảng ban đầu cũng đúng bằng `9`. Với một hoán vị ngẫu nhiên đều của `n` giá trị **phân biệt**, mỗi cặp vị trí có xác suất `1/2` là nghịch thế; có `n(n-1)/2` cặp nên số nghịch thế kỳ vọng là `n(n-1)/4`.
+The inversion count of the initial array is also `9`. For a uniformly random permutation of `n` **distinct** values, each pair of positions has probability `1/2` of being an inversion; there are `n(n-1)/2` pairs, so the expected number of inversions is `n(n-1)/4`.
 
-**Bộ nhớ phụ:** thuật toán chuẩn chỉ cần `key`, `i`, `j` và vài biến — **`O(1)` bộ nhớ phụ**. Dữ liệu được sắp xếp **tại chỗ** (*in-place*) và không cần ngăn xếp đệ quy. Nó không phải thuật toán thời gian `O(n log n)` trong trường hợp xấu.
+**Auxiliary space:** the standard algorithm only needs `key`, `i`, `j`, and a few variables — **`O(1)` auxiliary space**. Data is sorted **in-place** without a recursion stack. It is not an `O(n log n)` worst-case algorithm.
 
-### 4.4. So sánh số phép so sánh và số lần di chuyển
+### 4.4. Comparing Comparisons vs. Data Movements
 
-Một thuật toán có thể giảm **số so sánh** nhưng vẫn phải **dịch nhiều phần tử**. Với insertion sort chuẩn, tìm vị trí bằng cách lùi tuần tự vừa so sánh vừa dịch. Nếu thay tìm kiếm tuyến tính bằng tìm kiếm nhị phân, số so sánh có thể hạ xuống `O(n log n)`, nhưng mảng vẫn phải dịch `O(n²)` phần tử trong trường hợp xấu. Vì vậy không được suy ra rằng “binary insertion sort có thời gian `O(n log n)`” khi vẫn dùng mảng và dịch phần tử.
+An algorithm can reduce **comparisons** while still having to **shift many elements**. Standard insertion sort scans backward sequentially, comparing and shifting together. Replacing linear search with binary search can lower comparisons to `O(n log n)`, yet the array must still shift `O(n²)` elements in the worst case. Therefore, never conclude that "binary insertion sort runs in `O(n log n)` time" when still using an array and element shifting.
 
-## 5. Java 17: ổn định với các bản ghi có khóa trùng
+## 5. Java 17: Stability with Duplicate-Key Records
 
-Để kiểm tra ổn định, cần bản ghi gồm **khóa so sánh** và **ID phân biệt**. Ta có thể viết insertion sort tổng quát, dùng `Comparator` thay vì so sánh số nguyên trực tiếp.
+To test stability, we need records with a **comparison key** and a **distinct ID**. We can write a generic insertion sort using `Comparator` instead of direct integer comparisons.
 
-Lưu thành **StableInsertionSort.java**:
+Save as **StableInsertionSort.java**:
 
 ```java
 import java.util.Comparator;
@@ -264,7 +264,7 @@ public class StableInsertionSort {
             T key = a[i];
             int j = i - 1;
 
-            // compare > 0: chỉ dịch phần tử có khóa lớn hơn.
+            // compare > 0: shift only elements with strictly larger keys.
             while (j >= 0 && comparator.compare(a[j], key) > 0) {
                 a[j + 1] = a[j];
                 j--;
@@ -289,7 +289,7 @@ public class StableInsertionSort {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 StableInsertionSort.java
@@ -305,42 +305,42 @@ Stdout:
 3:C
 ```
 
-Hai phần tử có `score=3` xuất hiện theo thứ tự **A rồi C**, giống thứ tự ban đầu. Để chương trình luôn đúng, comparator phải biểu diễn một thứ tự phù hợp (nhất quán, bắc cầu); ví dụ `Comparator.comparingInt` so sánh an toàn trên toàn miền `int` mà không viết phép trừ dễ tràn như `x.score()-y.score()`.
+The two elements with `score=3` appear in the order **A then C**, matching the input order. For the program to remain correct, the comparator must represent a valid ordering (consistent, transitive); for example, `Comparator.comparingInt` compares safely across the entire `int` range without writing overflow-prone subtractions like `x.score()-y.score()`.
 
-Bản tổng quát nhận mảng đối tượng có phần tử không `null` theo hợp đồng comparator ở đây. Nếu muốn hỗ trợ `null`, phải chọn comparator có quy tắc cụ thể, chẳng hạn `Comparator.nullsFirst(...)`, rồi bảo đảm mọi phần tử đều được xử lý theo quy tắc ấy.
+The generic version accepts an object array with non-`null` elements under this comparator contract. If `null` elements must be supported, choose a comparator with an explicit rule, such as `Comparator.nullsFirst(...)`, and ensure every element is handled under that rule.
 
-### 5.1. Muốn sắp xếp giảm dần?
+### 5.1. Want Descending Order?
 
-Đối với mảng số nguyên, ở vòng `while` thay `a[j] > key` thành `a[j] < key` để dịch các giá trị **nhỏ hơn** sang phải; kết quả sắp xếp **không tăng**. Giữ điều kiện **nghiêm ngặt** để không đảo thứ tự các khóa bằng nhau.
+For integer arrays, change `a[j] > key` in the `while` loop to `a[j] < key` to shift **smaller** values right; the result is sorted **non-increasingly**. Keep the condition **strict** so equal keys are not reordered.
 
-Trong phiên bản `Comparator`, đơn giản truyền comparator đảo ngược, chẳng hạn:
+In the `Comparator` version, simply pass a reversed comparator, for instance:
 
 ```java
 Comparator<Entry> descending =
     Comparator.comparingInt(Entry::score).reversed();
 ```
 
-Đây là **đoạn minh họa** trong cùng lớp đã khai báo `Entry`, không phải chương trình độc lập. `sort` vẫn sử dụng điều kiện `comparator.compare(a[j],key) > 0` nên đúng cả với comparator giảm dần.
+This is an **illustrative snippet** inside the same class where `Entry` is declared, not a standalone program. `sort` still uses `comparator.compare(a[j],key) > 0`, so it works with descending comparators too.
 
-## 6. Biến thể: binary insertion sort
+## 6. Variant: Binary Insertion Sort
 
-Vì prefix đã có thứ tự, có thể dùng **tìm kiếm nhị phân** để xác định vị trí chèn thay vì so sánh lùi từng phần tử.
+Since the prefix is already sorted, **binary search** can determine the insertion position instead of scanning backward one element at a time.
 
-Để giữ tính ổn định, khi khóa bằng nhau phải chèn **sau** những phần tử bằng khóa đã nằm trong prefix. Ta tìm **upper bound**: chỉ số đầu tiên trong prefix có phần tử **lớn hơn** `key`; nếu không có thì vị trí chèn là `i`.
+To preserve stability, equal keys must be inserted **after** equal-key elements already in the prefix. We find the **upper bound**: the first index in the prefix whose element is **greater than** `key`; if none exists, the insertion position is `i`.
 
-Sau đó dịch một khối `a[pos..i)` sang phải một vị trí (có thể dùng `System.arraycopy`) rồi đặt `key` vào `a[pos]`.
+Then shift the block `a[pos..i)` one slot to the right (for example with `System.arraycopy`) and write `key` into `a[pos]`.
 
-### 6.1. Java 17: upper bound và dịch khối
+### 6.1. Java 17: Upper Bound and Block Shift
 
-Lưu thành **BinaryInsertionSortDemo.java**:
+Save as **BinaryInsertionSortDemo.java**:
 
 ```java
 import java.util.Arrays;
 import java.util.Objects;
 
 public class BinaryInsertionSortDemo {
-    // Prefix [0, hi) đã sắp xếp không giảm.
-    // Tìm vị trí đầu tiên có giá trị > key.
+    // Prefix [0, hi) is already sorted non-decreasingly.
+    // Find the first position with value > key.
     static int upperBound(int[] a, int hi, int key) {
         int lo = 0;
         while (lo < hi) {
@@ -380,7 +380,7 @@ public class BinaryInsertionSortDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 BinaryInsertionSortDemo.java
@@ -394,25 +394,25 @@ Stdout:
 [1, 2, 3, 3, 3]
 ```
 
-**Tại sao `System.arraycopy` ở đây an toàn?** Java xử lý các vùng chồng lấp trong cùng mảng theo cách tương đương với việc sao chép qua vùng tạm, nên dịch đoạn một ô sang phải giữ đúng thứ tự phần tử. Lời gọi chỉ diễn ra khi `pos<i`; đích đến kết thúc ở `i`, vẫn thuộc mảng.
+**Why is `System.arraycopy` safe here?** Java handles overlapping regions within the same array as if copying via a temporary buffer, so shifting a segment one slot right preserves element order. The call only executes when `pos<i`; the destination ends at `i`, still inside the array.
 
-**Độ phức tạp:**
+**Complexity:**
 
-- Mỗi lượt tìm kiếm vị trí dùng `O(log(i+1))` phép so sánh, tổng `O(n log n)` phép so sánh.
-- Số phần tử phải dịch có thể vẫn là `1+2+...+(n-1)=Θ(n²)`.
-- Thời gian tổng thể **xấu nhất `O(n²)`**, bộ nhớ phụ `O(1)` ngoài chi phí nội bộ hằng/tối ưu của thao tác sao chép.
-- Trên dãy đã sắp xếp, không có dịch chuyển vì `pos=i`; tuy nhiên tìm kiếm nhị phân vẫn thực hiện khoảng `O(n log n)` phép so sánh ở toàn bộ lượt, khác insertion sort tuyến tính vốn chỉ `O(n)` khi đầu vào đã có thứ tự.
+- Each pass finds the position using `O(log(i+1))` comparisons, totaling `O(n log n)` comparisons.
+- The number of shifted elements can still be `1+2+...+(n-1)=Θ(n²)`.
+- Overall **worst-case time is `O(n²)`**, auxiliary space is `O(1)` apart from internal constant/optimized copy overhead.
+- On an already sorted sequence, zero shifts occur because `pos=i`; however, binary search still performs around `O(n log n)` comparisons across all passes, unlike linear insertion sort which is `O(n)` on pre-ordered inputs.
 
-**Cái được cải thiện** là số phép **so sánh khóa**, đặc biệt có lợi nếu comparator rất đắt và chi phí dịch vùng nhớ tương đối rẻ. Nó không làm biến mất chi phí di chuyển phần tử.
+**What improves** is the number of **key comparisons**, which is especially beneficial when the comparator is very expensive and memory shifting is relatively cheap. It does not eliminate element-movement cost.
 
-**Phân biệt upper bound với lower bound:** nếu tìm vị trí đầu tiên `>= key` (*lower bound*) rồi chèn ở đó, phần tử mới có thể đứng **trước** các phần tử cùng khóa đã có, làm mất tính ổn định. Upper bound (`> key`) giữ phần tử cũ cùng khóa ở trước.
+**Distinguishing upper bound from lower bound:** finding the first position `>= key` (*lower bound*) and inserting there can place the new element **before** existing equal-key elements, breaking stability. Upper bound (`> key`) keeps older equal-key elements ahead.
 
-## 7. Biến thể dùng đổi chỗ liền kề
+## 7. Variant Using Adjacent Swaps
 
-Một dạng insertion sort khác đưa phần tử mới về đúng vị trí bằng các phép **swap với hàng xóm bên trái**:
+Another form of insertion sort moves the new element into place via **swaps with its left neighbor**:
 
 ```java
-// Đây là một phương thức minh họa, đặt trong lớp Java bất kỳ.
+// Illustrative method placed inside any Java class.
 static void insertionSortBySwaps(int[] a) {
     for (int i = 1; i < a.length; i++) {
         for (int j = i; j > 0 && a[j] < a[j - 1]; j--) {
@@ -424,59 +424,59 @@ static void insertionSortBySwaps(int[] a) {
 }
 ```
 
-Với thứ tự tăng, mỗi swap liền kề giữa hai giá trị đang ngược thứ tự làm số nghịch thế giảm đúng một. Vì thuật toán chỉ swap khi `a[j] < a[j-1]`, nó thực hiện đúng `I` phép swap và **vẫn ổn định**.
+For ascending order, each adjacent swap between two out-of-order values reduces the inversion count by exactly one. Because the algorithm swaps only when `a[j] < a[j-1]`, it performs exactly `I` swaps and **remains stable**.
 
-Tuy nhiên, một swap cần nhiều phép gán hơn việc dịch một phần tử. Vì vậy, khi dùng mảng, biến thể **lưu `key` rồi dịch khối** ở phần 2 thường có chi phí ghi thấp hơn. Biến thể swap lại dễ diễn giải trong những bài toán yêu cầu đếm số đổi chỗ liền kề ít nhất: số swap tối thiểu để sắp xếp các giá trị phân biệt bằng các đổi chỗ kề nhau chính là số nghịch thế.
+However, one swap takes more assignments than shifting one element. Thus for arrays, the **save `key` and shift** variant in Section 2 usually has lower write cost. The swap variant is convenient to interpret in problems asking for the minimum number of adjacent swaps: the minimum adjacent swaps to sort distinct values equals the inversion count.
 
-**Không nhầm với bubble sort:** cả hai có thể dùng đổi chỗ các phần tử kề nhau, nhưng cơ chế vòng lặp khác. Insertion sort chọn từng phần tử tiếp theo đưa vào prefix đã có thứ tự; bubble sort liên tục quét và đẩy phần tử theo một chiều qua các lần quét.
+**Do not confuse with bubble sort:** both can use adjacent swaps, yet their loop mechanics differ. Insertion sort picks each next element and inserts it into a sorted prefix; bubble sort repeatedly scans and pushes elements in one direction across passes.
 
-## 8. Khi nào nên chọn insertion sort?
+## 8. When Should You Choose Insertion Sort?
 
-Insertion sort thường phù hợp khi:
+Insertion sort is often suitable when:
 
-- **Mảng nhỏ:** vòng lặp đơn giản, ít chi phí thiết lập, không cần cấp phát mảng phụ.
-- **Dữ liệu gần có thứ tự:** số nghịch thế nhỏ nên số dịch nhỏ.
-- **Muốn kết quả ổn định:** với điều kiện chỉ dịch phần tử lớn hơn (hoặc dùng comparator `> 0`).
-- **Có luồng phần tử đến lần lượt, quy mô nhỏ:** có thể chèn từng phần tử mới vào cấu trúc đang giữ thứ tự. Với mảng, mỗi lần chèn vẫn có thể mất `O(n)` do dịch phần tử.
-- **Thuật toán lai (*hybrid*):** nhiều cách sắp xếp chia để trị dùng biến thể của insertion sort cho các đoạn nhỏ vì chi phí đơn giản và tính hiệu quả thực tế trên kích thước nhỏ.
+- **Arrays are small:** simple loop, minimal setup overhead, no auxiliary array allocation.
+- **Data is nearly sorted:** low inversion count means few shifts.
+- **Stable output is desired:** provided only strictly larger elements are shifted (or comparator `> 0` is used).
+- **Small streams arrive one element at a time:** each new element can be inserted into an ordered structure. With arrays, each insertion can still take `O(n)` due to shifting.
+- **Hybrid algorithms:** many divide-and-conquer sorts use a variant of insertion sort for small subarrays because of its simplicity and practical efficiency at small sizes.
 
-Những tình huống thường **không nên** dùng insertion sort thuần:
+Situations where you generally **should not** use plain insertion sort:
 
-- Cần sắp xếp mảng lớn chưa có thứ tự; thời gian xấu nhất `Θ(n²)` dễ vượt giới hạn.
-- Cần nhiều lần chèn/xóa vào tập dữ liệu lớn đã sắp thứ tự: mảng có chi phí dịch `O(n)` mỗi lần; cân nhắc cấu trúc cây cân bằng hoặc cấu trúc lưu trữ khác theo yêu cầu truy vấn.
-- Bài toán yêu cầu sắp nhiều triệu bản ghi với giới hạn thời gian chặt; thông thường nên chọn thuật toán có độ phức tạp `O(n log n)` (merge sort/heapsort/quicksort với các bảo đảm phù hợp) hoặc thư viện chuẩn.
+- Sorting large unordered arrays; `Θ(n²)` worst-case time easily exceeds limits.
+- Frequent insertions/deletions into a large sorted dataset: arrays incur `O(n)` shift cost per operation; consider balanced trees or another storage structure suited to query requirements.
+- Problems requiring sorting millions of records under tight time bounds; normally pick an `O(n log n)` algorithm (mergesort/heapsort/quicksort with suitable guarantees) or the standard library.
 
-### 8.1. So sánh với vài họ sắp xếp khác
+### 8.1. Comparison with Other Sorting Families
 
-| Thuật toán | Tốt nhất | Xấu nhất | Bộ nhớ phụ điển hình | Ổn định? | Gợi ý nhận diện |
+| Algorithm | Best | Worst | Typical Auxiliary Space | Stable? | Identification Hint |
 |---|---|---|---|---|---|
-| **Insertion sort (dịch)** | `Θ(n)` | `Θ(n²)` | `O(1)` | Có, với `>` | Mảng nhỏ, gần có thứ tự |
-| **Selection sort** | `Θ(n²)` | `Θ(n²)` | `O(1)` | Thường không ổn định với swap chuẩn | Muốn hạn chế số lần swap |
-| **Bubble sort có dừng sớm** | `Θ(n)` | `Θ(n²)` | `O(1)` | Có với swap nghiêm ngặt | Minh họa đổi chỗ kề nhau |
-| **Merge sort trên mảng** | `Θ(n log n)` | `Θ(n log n)` | Thường `O(n)` | Có nếu merge ưu tiên phía trái khi hòa | Cần thời gian bảo đảm |
-| **Quicksort thông dụng** | Trung bình `Θ(n log n)` | `Θ(n²)` | Phụ thuộc đệ quy/phân hoạch | Thường không | Chia để trị tại chỗ, phụ thuộc pivot |
+| **Insertion sort (shift)** | `Θ(n)` | `Θ(n²)` | `O(1)` | Yes, with `>` | Small arrays, nearly sorted |
+| **Selection sort** | `Θ(n²)` | `Θ(n²)` | `O(1)` | Usually unstable with standard swap | When minimizing swaps |
+| **Bubble sort with early exit** | `Θ(n)` | `Θ(n²)` | `O(1)` | Yes with strict swap | Illustrating adjacent swaps |
+| **Array merge sort** | `Θ(n log n)` | `Θ(n log n)` | Usually `O(n)` | Yes if merge prefers left on ties | Need guaranteed time bound |
+| **Common quicksort** | Average `Θ(n log n)` | `Θ(n²)` | Depends on recursion/partitioning | Usually no | In-place divide-and-conquer, pivot-dependent |
 
-Bảng mô tả phiên bản điển hình. Các biến thể đặc biệt có thể khác, nên khi so sánh phải ghi rõ cài đặt và yêu cầu của bài.
+The table describes typical versions. Specialized variants may differ, so state the exact implementation and problem requirements when comparing.
 
-### 8.2. “Online” nghĩa là gì?
+### 8.2. What Does "Online" Mean?
 
-Trong một cách dùng phổ biến, insertion sort là thuật toán **online**: khi phần tử tiếp theo xuất hiện, ta có thể đưa nó vào dãy đang sắp mà không cần biết các phần tử tương lai. Sau mỗi lượt, đoạn đã nhận có thứ tự.
+In common usage, insertion sort is an **online** algorithm: as the next element arrives, it can be placed into the sorted sequence without knowing future elements. After each step, the received prefix is ordered.
 
-Nhưng **online không đồng nghĩa chèn `O(1)`**. Với mảng liên tiếp, tìm vị trí và dịch các phần tử có thể tốn tuyến tính theo số phần tử đã nhận. Nếu cần lượng dữ liệu động lớn, cấu trúc cây tìm kiếm cân bằng hoặc cấu trúc chuyên dụng có thể phù hợp hơn.
+However, **online does not mean `O(1)` insertion**. With contiguous arrays, finding the spot and shifting elements can take linear time in the number of received elements. For large dynamic datasets, balanced search trees or specialized structures may be more appropriate.
 
-## 9. Các lỗi triển khai thường gặp
+## 9. Common Implementation Mistakes
 
-### 9.1. Quên lưu `key` trước khi dịch
+### 9.1. Forgetting to Save `key` Before Shifting
 
-Nếu trực tiếp ghi `a[j+1]=a[j]` mà không giữ giá trị gốc tại `a[i]`, phần tử cần chèn có thể bị ghi đè. Luôn lưu `key=a[i]` trước vòng `while`.
+If you overwrite `a[j+1]=a[j]` directly without saving the original `a[i]`, the element being inserted can be overwritten. Always save `key=a[i]` before the `while` loop.
 
-### 9.2. Đặt phần tử vào sai vị trí
+### 9.2. Placing the Element at the Wrong Index
 
-Khi vòng `while` dừng, `j` chỉ vào phần tử cuối `<=key` hoặc bằng `-1`. Ô đúng để ghi `key` là **`j+1`**, không phải `j`. Ghi `a[j]` khi `j=-1` sẽ gây ngoại lệ.
+When the `while` loop stops, `j` points to the last element `<=key` or equals `-1`. The right slot to write `key` is **`j+1`**, not `j`. Writing `a[j]` when `j=-1` throws an exception.
 
-### 9.3. Đảo thứ tự điều kiện của `&&`
+### 9.3. Reversing the `&&` Condition Order
 
-Điều kiện an toàn là:
+The safe condition is:
 
 ```java
 while (j >= 0 && a[j] > key) {
@@ -484,66 +484,66 @@ while (j >= 0 && a[j] > key) {
 }
 ```
 
-Nếu viết `a[j] > key && j >= 0`, Java có thể truy cập `a[-1]` trước khi kiểm tra biên. `&&` trong Java đánh giá từ trái sang phải và ngắn mạch.
+Writing `a[j] > key && j >= 0` allows Java to access `a[-1]` before checking the bound. `&&` in Java evaluates left-to-right and short-circuits.
 
-### 9.4. Vô tình phá ổn định khi gặp phần tử bằng nhau
+### 9.4. Accidentally Breaking Stability on Equal Elements
 
-Dùng `>=` để dịch những phần tử bằng khóa khiến bản ghi đến sau có thể chèn trước bản ghi cũ. Nếu bài yêu cầu ổn định, chỉ dịch khi **lớn hơn hẳn**.
+Using `>=` shifts equal-key elements, letting later records be inserted ahead of older ones. If stability is required, shift only when **strictly greater**.
 
-### 9.5. Comparator sai vì tràn số
+### 9.5. Broken Comparator Due to Integer Overflow
 
-Với các số nguyên `int` có thể rất lớn hoặc âm, viết `(x, y) -> x - y` có thể tràn số làm thứ tự sai. Dùng `Integer.compare(x,y)` hoặc `Comparator.comparingInt(...)`.
+For `int` values that may be very large or negative, writing `(x, y) -> x - y` can overflow and invert the ordering. Use `Integer.compare(x,y)` or `Comparator.comparingInt(...)`.
 
-### 9.6. Nghĩ rằng binary insertion sort luôn `O(n log n)`
+### 9.6. Thinking Binary Insertion Sort Is Always `O(n log n)`
 
-Tìm vị trí bằng binary search giảm **so sánh**. Các phần tử trong mảng vẫn có thể phải dịch `Θ(n²)` lần, nên thời gian xấu nhất vẫn là bậc hai.
+Binary search reduces **comparisons**. Array elements may still have to shift `Θ(n²)` times, so worst-case time remains quadratic.
 
-### 9.7. Nhầm độ phức tạp bộ nhớ với thời gian
+### 9.7. Confusing Space Complexity with Time Complexity
 
-Dạng tại chỗ dùng `O(1)` bộ nhớ phụ, nhưng không vì vậy mà nhanh trên mảng ngược thứ tự lớn. Bộ nhớ thấp và thời gian thấp là hai tiêu chí độc lập.
+The in-place variant uses `O(1)` auxiliary space, which does not make it fast on large reversed arrays. Low memory and low running time are independent criteria.
 
-### 9.8. Bỏ quên mảng rỗng và một phần tử
+### 9.8. Neglecting Empty and Single-Element Arrays
 
-Vòng ngoài phải bắt đầu `i=1` và dừng khi `i<n`. Nhờ đó mảng rỗng hoặc một phần tử không bị truy cập ngoài biên.
+The outer loop must start at `i=1` and stop when `i<n`. This ensures empty or singleton arrays never cause out-of-bounds access.
 
-### 9.9. Sao chép đoạn chưa xử lý quá xa
+### 9.9. Shifting Beyond the Unprocessed Segment
 
-Ở lượt `i`, chỉ được dịch các phần tử trong **prefix** `0..i-1` sang tối đa vị trí `i`. Không cần dịch phần tử ở `i+1` trở đi, vì chúng chưa được xử lý và phải giữ nguyên cho các lượt kế tiếp.
+On pass `i`, shift only elements within **prefix** `0..i-1` up to at most index `i`. Do not shift elements at `i+1` onward, as they are unprocessed and must remain intact for subsequent passes.
 
-### 9.10. Đoạn đã sắp xếp không theo cùng comparator
+### 9.10. Sorted Segment Not Following the Same Comparator
 
-Nếu vòng `while` so sánh tăng nhưng phần tử mới/chương trình khác lại dùng comparator giảm hoặc không nhất quán, bất biến prefix có thứ tự sẽ mất hiệu lực. Cần một quy tắc thứ tự xuyên suốt.
+If the `while` loop compares ascending while another part of the program uses a descending or inconsistent comparator, the ordered-prefix invariant fails. A single consistent ordering rule is needed throughout.
 
-## 10. Kiểm thử có chủ đích và kiểm chứng
+## 10. Purposeful Testing and Verification
 
-| Input | Output tăng không giảm | Mục đích |
+| Input | Non-Decreasing Output | Purpose |
 |---|---|---|
-| `[]` | `[]` | Biên mảng rỗng |
-| `[7]` | `[7]` | Một phần tử |
-| `[1,2,3]` | `[1,2,3]` | Trường hợp tốt nhất |
-| `[3,2,1]` | `[1,2,3]` | Trường hợp xấu nhất với khóa phân biệt |
-| `[5,5,5]` | `[5,5,5]` | Tất cả bằng nhau |
-| `[0,-2,7,-2]` | `[-2,-2,0,7]` | Số âm, số trùng |
-| `[2,1,2,1]` | `[1,1,2,2]` | Trùng xen kẽ |
-| `[Integer.MAX_VALUE,Integer.MIN_VALUE]` | `[Integer.MIN_VALUE,Integer.MAX_VALUE]` | Biên `int`, so sánh trực tiếp an toàn |
+| `[]` | `[]` | Empty array boundary |
+| `[7]` | `[7]` | Single element |
+| `[1,2,3]` | `[1,2,3]` | Best case |
+| `[3,2,1]` | `[1,2,3]` | Worst case with distinct keys |
+| `[5,5,5]` | `[5,5,5]` | All equal |
+| `[0,-2,7,-2]` | `[-2,-2,0,7]` | Negative numbers, duplicates |
+| `[2,1,2,1]` | `[1,1,2,2]` | Interleaved duplicates |
+| `[Integer.MAX_VALUE,Integer.MIN_VALUE]` | `[Integer.MIN_VALUE,Integer.MAX_VALUE]` | `int` bounds, safe direct comparison |
 
-Có thể tạo một **oracle kiểm thử** bằng `Arrays.sort` trên bản sao dữ liệu rồi so sánh với kết quả insertion sort; đây là cách phát hiện lỗi thực thi ở nhiều mảng nhỏ, không thay thế chứng minh bằng bất biến.
+You can build a **test oracle** using `Arrays.sort` on a cloned copy and comparing against insertion sort's output; this catches implementation bugs across many small arrays, though it does not replace an invariant proof.
 
-Đối với bản ghi có cùng khóa, cần so sánh cả thứ tự **ID** sau sắp xếp để kiểm tra ổn định; chỉ so sánh giá trị khóa không phát hiện được lỗi `>=`.
+For records sharing keys, compare the order of **IDs** after sorting to verify stability; comparing key values alone will not catch a `>=` bug.
 
-Các điều kiện cần kiểm chứng độc lập:
+Independent checks to verify:
 
-1. **Có thứ tự:** với mọi `i>0`, `a[i-1] <= a[i]`.
-2. **Bảo toàn đa tập:** mỗi giá trị xuất hiện đúng số lần trước và sau.
-3. **Ổn định khi yêu cầu:** các ID cùng khóa xuất hiện theo thứ tự gốc.
-4. **Dừng và an toàn biên:** thuật toán xử lý rỗng, một phần tử, âm, trùng mà không truy cập sai.
-5. **Chi phí hợp lý:** trên dãy gần có thứ tự, đo số dịch sẽ nhỏ; trên dãy giảm dần, số dịch tăng xấp xỉ bình phương.
+1. **Ordered:** for all `i>0`, `a[i-1] <= a[i]`.
+2. **Multiset preserved:** each value appears the exact same number of times before and after.
+3. **Stability when required:** IDs with equal keys appear in original order.
+4. **Termination and bounds safety:** the algorithm handles empty, singleton, negative, and duplicate inputs without invalid accesses.
+5. **Reasonable cost:** on nearly sorted sequences, measured shift counts are small; on descending sequences, shift counts grow approximately quadratically.
 
-## 11. Bài tập vận dụng có đáp án
+## 11. Practice Exercises with Answers
 
-**Bài 1 — Lần theo insertion sort.** Sắp tăng `a=[4,3,1,2]`. Ghi lại mảng sau mỗi lượt `i`.
+**Exercise 1 — Trace insertion sort.** Sort `a=[4,3,1,2]` ascending. Record the array after each pass `i`.
 
-**Đáp án:**
+**Answer:**
 
 ```text
 i=1, key=3: [3,4,1,2]
@@ -551,40 +551,40 @@ i=2, key=1: [1,3,4,2]
 i=3, key=2: [1,2,3,4]
 ```
 
-Tổng số dịch là `1+2+2=5`, đúng bằng số nghịch thế của đầu vào.
+Total shifts: `1+2+2=5`, matching the inversion count of the input.
 
-**Bài 2 — Trường hợp tốt nhất.** Với `a=[-5,-1,0,2,2,9]`, có bao nhiêu phần tử cần dịch khi dùng bản chuẩn?
+**Exercise 2 — Best case.** For `a=[-5,-1,0,2,2,9]`, how many elements must be shifted in the standard version?
 
-**Đáp án:** không có phần tử nào phải dịch; mọi `key` đều lớn hơn hoặc bằng phần tử cuối prefix. Có `n-1=5` phép so sánh khóa trong vòng `while`, thời gian tuyến tính.
+**Answer:** Zero elements must be shifted; every `key` is greater than or equal to the last element of the prefix. There are `n-1=5` key comparisons in the `while` loop, taking linear time.
 
-**Bài 3 — Trường hợp xấu nhất.** Với `n=6` phần tử phân biệt giảm nghiêm ngặt, có bao nhiêu lần dịch phần tử?
+**Exercise 3 — Worst case.** For `n=6` strictly decreasing distinct elements, how many element shifts occur?
 
-**Đáp án:** `1+2+3+4+5=15` lần. Tổng quát: `n(n-1)/2`.
+**Answer:** `1+2+3+4+5=15` shifts. In general: `n(n-1)/2`.
 
-**Bài 4 — Giữ ổn định.** Cho các bản ghi `(2,A), (1,B), (2,C), (1,D)`. Sau sắp xếp ổn định theo khóa, thứ tự thế nào?
+**Exercise 4 — Preserving stability.** Given records `(2,A), (1,B), (2,C), (1,D)`, what is the order after stably sorting by key?
 
-**Đáp án:** `(1,B), (1,D), (2,A), (2,C)`. `B` vẫn trước `D` và `A` vẫn trước `C` trong từng nhóm khóa.
+**Answer:** `(1,B), (1,D), (2,A), (2,C)`. `B` remains before `D` and `A` remains before `C` within each key group.
 
-**Bài 5 — Tìm vị trí bằng binary search.** Prefix đã sắp là `[1,3,3,5]`, `key=3`. Muốn ổn định, chèn `key` ở vị trí nào (0-based)?
+**Exercise 5 — Finding position via binary search.** The sorted prefix is `[1,3,3,5]`, `key=3`. To stay stable, at which index (0-based) should `key` be inserted?
 
-**Đáp án:** vị trí `3` (sau hai số `3` hiện có), tức `upperBound=3`. Chèn ở vị trí `1` là lower bound và có thể đảo thứ tự các bản ghi cùng khóa.
+**Answer:** Index `3` (after both existing `3`s), i.e., `upperBound=3`. Inserting at index `1` is the lower bound and can invert the order of equal-key records.
 
-**Bài 6 — Chọn thuật toán.** Một mảng hàng triệu phần tử gần như đảo ngược và cần sắp xếp hoàn toàn. Có nên dùng insertion sort thuần không?
+**Exercise 6 — Choosing an algorithm.** An array of millions of elements is nearly reversed and must be sorted completely. Should plain insertion sort be used?
 
-**Đáp án:** thường không. Số nghịch thế rất lớn, insertion sort có thời gian bậc hai. Nên xem thuật toán có chặn tốt hơn như merge sort hoặc thư viện sắp xếp phù hợp.
+**Answer:** Usually not. The inversion count is huge, giving insertion sort quadratic running time. Choose an algorithm with a better bound such as merge sort or an appropriate library sort.
 
-## 12. Checklist áp dụng cho đề mới
+## 12. Checklist for New Problems
 
-Khi nhận một bài toán sắp xếp, trả lời tuần tự:
+When given a sorting problem, answer in order:
 
-1. **Sắp theo khóa nào và theo chiều nào?** Tăng, giảm, nhiều khóa; comparator có nhất quán không?
-2. **Có bắt buộc ổn định không?** Nếu có, chỉ dịch phần tử “đứng sau” nghiêm ngặt theo comparator.
-3. **Đầu vào lớn đến đâu?** Với `n` lớn, trường hợp xấu `Θ(n²)` thường không phù hợp.
-4. **Dữ liệu gần có thứ tự không?** Ít nghịch thế giúp insertion sort thường hiệu quả.
-5. **Có được sửa trực tiếp đầu vào không?** Insertion sort chuẩn thay đổi mảng tại chỗ, dùng `O(1)` bộ nhớ phụ.
-6. **Số lần so sánh hay di chuyển mới là nút thắt?** Binary insertion giảm số so sánh nhưng không giảm tổng số phần tử có thể phải dịch.
-7. **Có yêu cầu thời gian xấu nhất?** Nếu cần bảo đảm `O(n log n)`, chọn thuật toán khác hoặc chiến lược lai có phân tích rõ ràng.
-8. **Có các trường hợp biên?** Rỗng, một phần tử, trùng, âm, mảng đã sắp, mảng giảm, dữ liệu rất lớn.
-9. **Có thể giải thích vì sao đúng?** Bất biến prefix có thứ tự và bảo toàn đa tập, bước chèn giữ bất biến, vòng lặp luôn dừng.
+1. **Which key and which direction?** Ascending, descending, multiple keys; is the comparator consistent?
+2. **Is stability mandatory?** If yes, shift only elements that come strictly "after" according to the comparator.
+3. **How large is the input?** For large `n`, `Θ(n²)` worst-case time is usually unsuitable.
+4. **Is the data nearly ordered?** Few inversions often make insertion sort effective.
+5. **May the input be mutated directly?** Standard insertion sort mutates the array in-place using `O(1)` auxiliary space.
+6. **Are comparisons or moves the bottleneck?** Binary insertion reduces comparisons without reducing total shifts.
+7. **Is there a worst-case time requirement?** If an `O(n log n)` guarantee is needed, choose another algorithm or a well-analyzed hybrid strategy.
+8. **What are the edge cases?** Empty, single element, duplicates, negatives, already sorted, reversed, very large data.
+9. **Can correctness be explained?** Ordered-prefix and multiset-preservation invariant, insertion step maintains the invariant, and loops always terminate.
 
-**Ghi nhớ:** insertion sort duy trì **một prefix đã có thứ tự**, rồi chèn từng phần tử mới vào đúng vị trí. Bản dịch phần tử chuẩn **ổn định, tại chỗ `O(1)` bộ nhớ phụ, chạy `Θ(n)` trên dãy đã sắp**, nhưng **`Θ(n²)` ở trung bình và xấu nhất**. Số lần dịch chính là số nghịch thế của đầu vào, nên mức độ gần có thứ tự quyết định rất mạnh hiệu năng thực tế.
+**Remember:** insertion sort maintains **a sorted prefix**, then inserts each new element into its proper spot. The standard shifting version is **stable, in-place with `O(1)` auxiliary space, and runs in `Θ(n)` on sorted sequences**, yet **`Θ(n²)` on average and in the worst case**. The number of shifts equals the input's inversion count, so how close the input is to sorted strongly determines real-world performance.

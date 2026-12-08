@@ -1,113 +1,113 @@
-# Tạo danh mục thành phần phần mềm SBOM từ đồ thị phụ thuộc Maven
+# Generating a Software Bill of Materials (SBOM) from the Maven Dependency Graph
 
-## 1. Vấn đề: build thành công không cho biết ứng dụng chứa những thành phần nào
+## 1. The problem: a successful build does not reveal which components the application contains
 
-Một ứng dụng Java thường sử dụng nhiều thư viện bên ngoài. Developer chỉ khai vài dependency trong `pom.xml` nhưng mỗi thư viện có thể kéo thêm **transitive dependencies**. Đồ thị thực sự được Maven phân giải có thể lớn hơn nhiều so với phần `<dependencies>` nhìn thấy.
+A Java application typically uses many external libraries. A developer declares only a few dependencies in `pom.xml`, yet each library can pull in **transitive dependencies**. The actual graph resolved by Maven can be much larger than what appears directly under `<dependencies>`.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~text
-sbom-dependency-demo (ứng dụng)
+sbom-dependency-demo (application)
     |
-    +-- jackson-databind                (khai trực tiếp)
+    +-- jackson-databind                (declared directly)
     |     |
-    |     +-- jackson-core              (bắc cầu)
-    |     +-- jackson-annotations       (bắc cầu)
+    |     +-- jackson-core              (transitive)
+    |     +-- jackson-annotations       (transitive)
     |
     +-- junit-jupiter                   (test scope)
           |
-          +-- các thành phần JUnit khác
+          +-- other JUnit components
 ~~~
 
-Nếu muốn điều tra một thư viện bị cảnh báo bảo mật, rà soát license hoặc gửi danh mục thành phần cho đơn vị vận hành, chỉ đọc vài dòng `<dependency>` chưa đủ.
+If you need to investigate a library flagged by a security advisory, perform a license review, or deliver a component inventory to operations, reading a few lines of `<dependency>` is not enough.
 
-**SBOM (Software Bill of Materials)** là tài liệu có cấu trúc mô tả **các thành phần phần mềm và quan hệ phụ thuộc** trong một phạm vi sản phẩm/build được xác định. Với Maven, có thể dùng **CycloneDX Maven Plugin** để chuyển đồ thị dependency đã phân giải thành tài liệu CycloneDX dạng JSON hoặc XML. Tài liệu này có thể được lưu cùng artifact, kiểm tra bằng schema validator và chuyển cho các hệ thống phân tích an toàn chuỗi cung ứng.
+An **SBOM (Software Bill of Materials)** is a structured document describing **software components and dependency relationships** within a defined product or build scope. With Maven, the **CycloneDX Maven Plugin** converts the resolved dependency graph into a CycloneDX document in JSON or XML format. This document can be archived alongside artifacts, checked with a schema validator, and fed into supply-chain security analysis systems.
 
-Ba điều cần nhớ từ đầu:
+Three key points from the start:
 
-1. **Maven dependency tree** giải thích đường đi của các phụ thuộc được Maven chọn theo scope, version mediation và cấu hình build.
-2. **SBOM** là bản kê có thể trao đổi giữa các công cụ: component identity, version, package URL, thông tin nguồn/license nếu có, cùng các quan hệ `dependsOn`.
-3. **SBOM không tự động là vulnerability scan.** Một file BOM hợp lệ có thể không chứa bất kỳ nhận định CVE nào; cần hệ thống dữ liệu advisory, chính sách và phân tích riêng để xác định rủi ro.
+1. **The Maven dependency tree** explains the paths of dependencies selected by Maven according to scope, version mediation, and build configuration.
+2. **An SBOM** is an interoperable inventory across tools: component identity, version, package URL, source/license information where available, and `dependsOn` relationships.
+3. **An SBOM is not automatically a vulnerability scan.** A valid BOM file may contain no CVE assessments at all; separate advisory feeds, policies, and analysis tooling are required to identify risks.
 
-### Mục tiêu bài học
+### Lesson objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích khác biệt giữa SBOM và Maven BOM dùng trong `dependencyManagement`.
-- Tìm direct/transitive dependencies bằng `mvn dependency:tree`.
-- Phân tích graph theo `groupId`, `artifactId`, `version`, `scope` và các quy tắc mediation.
-- Cấu hình CycloneDX Maven Plugin **2.9.3**, tạo SBOM **CycloneDX 1.6** JSON/XML từ dự án Maven.
-- Hiểu `makeBom`, `makeAggregateBom` và `makePackageBom`.
-- Kiểm tra `components`, `dependencies`, `bom-ref`, `purl`, `metadata.component` trong SBOM.
-- Quyết định có đưa compile, runtime, provided, system và test scopes vào inventory hay không.
-- Tạo dự án Java 17/JUnit 5 runnable để thấy một dependency trực tiếp kéo theo dependencies bắc cầu.
-- Xác minh tính hợp lệ của JSON, validate theo CycloneDX schema và thiết kế quality gate CI.
-- Phân biệt SBOM tại source/build time với thực tế của fat JAR, container, native artifacts hoặc môi trường chạy.
-- Gắn SBOM đúng với source commit, artifact version, release và xử lý vòng đời cập nhật.
-- Biết các giới hạn dữ liệu về license, vulnerabilities, private dependencies và reproducibility.
+- Explain the difference between an SBOM and a Maven BOM used in `dependencyManagement`.
+- Find direct and transitive dependencies using `mvn dependency:tree`.
+- Analyze the graph by `groupId`, `artifactId`, `version`, `scope`, and mediation rules.
+- Configure CycloneDX Maven Plugin **2.9.3** to generate **CycloneDX 1.6** JSON/XML SBOMs from a Maven project.
+- Understand `makeBom`, `makeAggregateBom`, and `makePackageBom`.
+- Inspect `components`, `dependencies`, `bom-ref`, `purl`, and `metadata.component` in an SBOM.
+- Decide whether to include compile, runtime, provided, system, and test scopes in the inventory.
+- Build a runnable Java 17/JUnit 5 project demonstrating a direct dependency pulling transitive dependencies.
+- Verify JSON validity, validate against the CycloneDX schema, and design a CI quality gate.
+- Distinguish source/build-time SBOMs from the actual contents of fat JARs, containers, native artifacts, or runtime environments.
+- Bind SBOMs accurately to source commits, artifact versions, releases, and update lifecycles.
+- Recognize data limitations regarding licenses, vulnerabilities, private dependencies, and reproducibility.
 
-Bài dùng Maven **3.9.x**, Java **17+**, CycloneDX Maven Plugin **2.9.3**, schema **1.6**, Maven Dependency Plugin **3.10.0**, Compiler Plugin **3.14.1**, Surefire **3.5.4**, JAR Plugin **3.4.2**, Exec Plugin **3.6.4**, Jackson Databind **2.18.3** và JUnit Jupiter **5.11.4**. Đây là phiên bản **minh họa được ghim** để thực hành; không phải khuyến nghị mọi ứng dụng production giữ mãi những version này. Khi đưa vào sản phẩm thực, phải rà soát bản vá và policy hiện hành.
+This lesson uses Maven **3.9.x**, Java **17+**, CycloneDX Maven Plugin **2.9.3**, schema **1.6**, Maven Dependency Plugin **3.10.0**, Compiler Plugin **3.14.1**, Surefire **3.5.4**, JAR Plugin **3.4.2**, Exec Plugin **3.6.4**, Jackson Databind **2.18.3**, and JUnit Jupiter **5.11.4**. These are **pinned illustrative versions** for practice, not a recommendation to keep these exact versions forever in production. Before deploying to real products, review current patches and policies.
 
 ---
 
-## 2. SBOM chứa gì và có ích ở đâu?
+## 2. What does an SBOM contain, and where is it useful?
 
-Một SBOM hữu ích cần trả lời được các câu hỏi:
+A useful SBOM should answer:
 
-- Sản phẩm/thành phần gốc được mô tả là gì? Phiên bản nào?
-- Các thư viện third-party và first-party nào nằm trong phạm vi?
-- Từng component có tọa độ nhận diện nào, chẳng hạn Maven GAV?
-- Component A phụ thuộc trực tiếp vào B hay C?
-- B kéo thêm thư viện nào; đường đi tới một package đáng quan tâm là gì?
-- License/source/hashes có được công bố hoặc xác minh không?
-- Tài liệu được tạo bằng tool nào, trong build/source revision nào, thời điểm nào?
-- Phạm vi danh mục có bao gồm test tools, container OS packages hoặc native libraries không?
+- What is the root product/component being described, and at what version?
+- Which third-party and first-party libraries fall within scope?
+- What identifying coordinates does each component carry, such as Maven GAV?
+- Does component A depend directly on B or C?
+- What libraries does B pull in; what is the path to a package of concern?
+- Are licenses, sources, or hashes published or verified?
+- Which tool generated the document, at which build/source revision, and when?
+- Does the inventory scope cover test tools, container OS packages, or native libraries?
 
-Với CycloneDX JSON, các trường phổ biến:
+Common fields in CycloneDX JSON:
 
-| Trường | Chức năng |
+| Field | Function |
 | --- | --- |
-| `bomFormat` | Loại tài liệu, thường `CycloneDX` |
-| `specVersion` | Phiên bản CycloneDX schema, ví dụ `1.6` |
-| `version` | Số thứ tự sửa đổi của tài liệu SBOM, không phải Maven project version |
-| `serialNumber` | Định danh tài liệu khi có, khác Maven version |
-| `metadata` | Metadata về công cụ tạo, timestamp, component được mô tả |
-| `metadata.component` | Sản phẩm/project mà SBOM đang mô tả |
-| `components` | Các component được liệt kê |
-| `components[].group` | Group/name namespace khi có |
-| `components[].name` | Tên artifact hoặc component |
-| `components[].version` | Version của component |
-| `components[].purl` | Package URL định danh package |
-| `components[].bom-ref` | Định danh dùng để tham chiếu trong tài liệu |
-| `dependencies` | Các cạnh trong đồ thị phụ thuộc |
-| `dependencies[].ref` | Node nguồn của quan hệ |
-| `dependencies[].dependsOn` | Danh sách nodes mà nguồn phụ thuộc |
+| `bomFormat` | Document type, typically `CycloneDX` |
+| `specVersion` | CycloneDX schema version, e.g., `1.6` |
+| `version` | Revision number of the SBOM document itself, not the Maven project version |
+| `serialNumber` | Document identifier when present, distinct from Maven version |
+| `metadata` | Metadata about generating tools, timestamp, and the described component |
+| `metadata.component` | The product/project described by the SBOM |
+| `components` | Listed components |
+| `components[].group` | Group/namespace when present |
+| `components[].name` | Artifact or component name |
+| `components[].version` | Component version |
+| `components[].purl` | Package URL identifying the package |
+| `components[].bom-ref` | Identifier used for cross-referencing within the document |
+| `dependencies` | Edges in the dependency graph |
+| `dependencies[].ref` | Source node of the relationship |
+| `dependencies[].dependsOn` | List of nodes the source depends on |
 
-Không phải mọi component đều có đủ hash, license text, supplier hoặc external references. **Thiếu trường không có nghĩa component không tồn tại; cần đánh giá chất lượng metadata và tính đầy đủ.**
+Not every component includes full hashes, license text, supplier info, or external references. **Missing fields do not mean a component is absent; evaluate metadata quality and completeness.**
 
-### 2.1. Dùng SBOM cho những quy trình nào?
+### 2.1. Which workflows use SBOMs?
 
-Một số use cases:
+Common use cases:
 
-- **Inventory:** biết sản phẩm sử dụng những thư viện nào.
-- **Incident response:** khi có advisory mới, truy tìm những releases có liên quan tới một package/version.
-- **License review:** lập danh mục ban đầu để kiểm tra nghĩa vụ license, sau đó vẫn cần bằng chứng pháp lý và kiểm tra thực tế.
-- **Supplier exchange:** giao một danh sách có định dạng máy đọc được cho khách hàng/đối tác.
-- **Release traceability:** lưu SBOM cùng build artifact và commit.
-- **Policy gate:** phát hiện thiếu purl, sai schema hoặc thiếu những thành phần bắt buộc.
-- **Vulnerability management:** nạp SBOM vào công cụ phân tích bảo mật để đối chiếu advisories, exposure và mức độ ảnh hưởng.
+- **Inventory:** knowing which libraries a product uses.
+- **Incident response:** when a new advisory is released, tracing which releases reference a given package/version.
+- **License review:** building an initial catalog to assess license obligations, followed by legal evidence and actual inspection.
+- **Supplier exchange:** delivering a machine-readable inventory to customers or partners.
+- **Release traceability:** archiving the SBOM alongside build artifacts and commits.
+- **Policy gates:** catching missing PURLs, invalid schemas, or missing required components.
+- **Vulnerability management:** feeding the SBOM into security analysis tools to correlate advisories, exposure, and impact.
 
-**Chú ý:** CycloneDX còn hỗ trợ thông tin vulnerability/VEX và nhiều loại BOM khác. Tuy vậy **plugin sinh SBOM từ Maven dependency graph** không tự khám phá mọi lỗ hổng và không thể tự khẳng định thành phần có khai thác được hay không.
+**Note:** CycloneDX also supports vulnerability/VEX information and other BOM types. However, **an SBOM-generation plugin reading the Maven dependency graph** does not automatically discover all vulnerabilities or determine exploitability on its own.
 
 ---
 
-## 3. SBOM khác Maven BOM trong dependencyManagement
+## 3. SBOM vs. Maven BOM in `dependencyManagement`
 
-Đây là hai khái niệm có cùng chữ “BOM” nhưng **mục đích khác nhau**.
+These two concepts share the word "BOM" yet serve **different purposes**.
 
-### Maven BOM (Bill of Materials dùng quản lý version)
+### Maven BOM (Bill of Materials for version management)
 
-Trong Maven, một POM có `packaging=pom` có thể công bố tập versions tập trung. Project khác import nó vào `dependencyManagement`:
+In Maven, a POM with `packaging=pom` can publish a centralized set of versions. Another project imports it under `dependencyManagement`:
 
 ~~~xml
 <dependencyManagement>
@@ -123,41 +123,41 @@ Trong Maven, một POM có `packaging=pom` có thể công bố tập versions t
 </dependencyManagement>
 ~~~
 
-Đây là **snippet minh họa về cú pháp import**. Tọa độ `vn.example.platform:company-dependencies:1.0.0` chỉ là ví dụ, không khẳng định artifact này tồn tại trên Maven Central.
+This is an **illustrative snippet showing import syntax**. Coordinates `vn.example.platform:company-dependencies:1.0.0` are purely an example and do not imply such an artifact exists on Maven Central.
 
-Maven BOM này giúp **quản lý phiên bản** khi dependencies được khai. Một version nằm trong `dependencyManagement` **không tự tạo dependency edge** nếu project không thực sự khai dependency đó. Không được coi tất cả artifact được quản lý trong BOM version platform đều đã được ứng dụng sử dụng.
+This Maven BOM **manages versions** when dependencies are declared. An entry inside `dependencyManagement` **does not create a dependency edge** if the project never actually declares that dependency. Never assume every artifact listed in a platform version BOM is used by the application.
 
-### SBOM để inventory thành phần phần mềm
+### SBOM for software component inventory
 
-CycloneDX SBOM là tài liệu về **những thành phần của build/sản phẩm trong phạm vi đã chọn**, được sinh từ kết quả Maven resolution, cộng metadata quan hệ.
+A CycloneDX SBOM documents **the components of a build/product within the selected scope**, generated from Maven resolution output plus relationship metadata.
 
-Ví dụ:
+For example:
 
 ~~~text
 Maven dependencyManagement BOM:
-    quy định jackson-databind -> version X
-    quy định một thư viện khác -> version Y
+    specifies jackson-databind -> version X
+    specifies another library  -> version Y
 
 Actual resolved Maven graph:
-    ứng dụng -> jackson-databind X -> jackson-core ...
-    (thư viện Y không được dùng)
+    application -> jackson-databind X -> jackson-core ...
+    (library Y is not used)
 
 CycloneDX SBOM:
-    ứng dụng + jackson-databind X + jackson-core + ...
-    không tự thêm Y chỉ vì Y có trong dependencyManagement
+    application + jackson-databind X + jackson-core + ...
+    does not add Y merely because Y appears in dependencyManagement
 ~~~
 
-**Quy tắc nhớ nhanh:** Maven BOM đặt **policy phiên bản**; SBOM ghi **inventory/quan hệ thành phần**. Chúng bổ sung, không thay nhau.
+**Rule of thumb:** a Maven BOM sets **version policy**; an SBOM records **component inventory/relationships**. They complement rather than replace each other.
 
 ---
 
-## 4. Maven resolution quyết định đồ thị đầu vào
+## 4. Maven resolution determines the input graph
 
-Không thể tạo SBOM đúng phạm vi nếu chưa hiểu những gì Maven thực sự resolve.
+You cannot produce an accurately scoped SBOM without understanding what Maven actually resolves.
 
-### 4.1. Direct và transitive dependencies
+### 4.1. Direct and transitive dependencies
 
-Trong ứng dụng ví dụ, POM khai:
+In our example application, the POM declares:
 
 ~~~xml
 <dependency>
@@ -167,9 +167,9 @@ Trong ứng dụng ví dụ, POM khai:
 </dependency>
 ~~~
 
-Đây là **dependency trực tiếp**. Jackson Databind cần các thư viện Jackson Core và Jackson Annotations phù hợp, Maven sẽ phân giải qua POM của dependency.
+This is a **direct dependency**. Jackson Databind requires matching Jackson Core and Jackson Annotations libraries, which Maven resolves through its POM.
 
-Đồ thị rút gọn:
+Abbreviated graph:
 
 ~~~text
 sbom-dependency-demo:1.0.0
@@ -181,38 +181,38 @@ sbom-dependency-demo:1.0.0
                                        transitive compile
 ~~~
 
-Đây là hình minh họa nhóm Jackson của ví dụ đã ghim, không phải toàn bộ log dependency tree. Đồ thị thực tế còn JUnit ở test scope và có thể các node khác theo resolution.
+This diagram illustrates the pinned Jackson group in the example, not the entire dependency tree log. The actual tree also includes JUnit in test scope and possibly other nodes per resolution.
 
 ### 4.2. Version mediation
 
-Nếu hai nhánh kéo cùng `groupId:artifactId` nhưng version khác nhau, Maven có quy tắc chọn version, thường dựa vào **nearest definition** và khi ngang khoảng cách có thứ tự khai báo ảnh hưởng. `dependencyManagement` có thể quản lý version được chọn.
+When two branches pull the same `groupId:artifactId` with different versions, Maven selects one version, typically using **nearest definition**, with declaration order breaking ties at equal depth. `dependencyManagement` can govern the chosen version.
 
-SBOM phải phản ánh **version thực được resolve**, không chỉ tất cả versions có mặt dưới `dependencyManagement` hay tất cả những nhánh bị bỏ qua do conflict.
+An SBOM should reflect the **actually resolved version**, not every version listed under `dependencyManagement` or every conflicting branch that was omitted.
 
-### 4.3. Optional, exclusions và scopes
+### 4.3. Optional, exclusions, and scopes
 
-- `optional=true` trong một dependency có tác động tới việc propagate dependency tới consumers.
-- `<exclusions>` có thể loại transitive artifact khỏi một nhánh.
-- Scope `test` thường chỉ phục vụ tests, không nhất thiết ship vào runtime.
-- Scope `provided` thường do container/JDK hoặc môi trường chạy cung cấp, vẫn quan trọng cho một số inventory.
-- Scope `runtime` có thể không cần lúc compile nhưng được dùng khi chạy.
-- Scope `system` gắn với local path và có rủi ro tái lập/metadata; Maven không khuyến nghị lạm dụng.
+- `optional=true` on a dependency affects propagation to downstream consumers.
+- `<exclusions>` can drop a transitive artifact from a branch.
+- `test` scope normally serves only tests and is not shipped to runtime.
+- `provided` scope is normally supplied by the container/JDK or runtime environment, yet remains important for certain inventories.
+- `runtime` scope may not be needed at compile time yet is used when running.
+- `system` scope binds to a local path and poses reproducibility/metadata risks; Maven discourages overusing it.
 
-SBOM được sinh theo **Maven effective model**, dependency mediation và **scope flags của plugin**. Không đơn giản là dump mọi khai báo `<dependency>` trong POM.
+An SBOM is generated from **the Maven effective model**, dependency mediation, and **the plugin's scope flags**. It is not a naive dump of every `<dependency>` tag in the POM.
 
-### 4.4. Profiles và môi trường
+### 4.4. Profiles and environment
 
-Một profile có thể thêm hoặc thay dependencies. Lệnh:
+A profile can add or alter dependencies. Running:
 
 ~~~bash
 mvn -Pproduction clean verify
 ~~~
 
-chỉ có ý nghĩa khi project thực sự định nghĩa profile `production`. Hai builds bật profiles khác nhau có thể tạo SBOM khác, dù source giống nhau. Vì vậy trong CI nên ghi **active profiles**, Maven/JDK versions và resolved graph.
+is meaningful only when the project defines a `production` profile. Two builds with different active profiles can produce different SBOMs from the exact same source. Therefore, CI should record **active profiles**, Maven/JDK versions, and the resolved graph.
 
-### 4.5. Module reactor
+### 4.5. Reactor modules
 
-Trong multi-module Maven:
+In multi-module Maven:
 
 ~~~text
 parent
@@ -222,35 +222,35 @@ parent
   +-- api-service --> common-lib
 ~~~
 
-`common-lib` là **first-party component** của cùng reactor, không phải một artifact “có thể bỏ qua vì do công ty viết”. SBOM tổng hợp cần bao phủ module app cùng những thành phần first-party và third-party liên quan theo scope.
+`common-lib` is a **first-party component** within the same reactor, not an artifact to "skip because our company wrote it". An aggregate SBOM should cover the app module along with relevant first-party and third-party components per scope.
 
 ---
 
-## 5. Xem đồ thị Maven trước khi sinh SBOM
+## 5. Inspecting the Maven graph before generating an SBOM
 
-Maven Dependency Plugin cung cấp `dependency:tree` để quan sát resolved dependency hierarchy:
+Maven Dependency Plugin provides `dependency:tree` to inspect the resolved dependency hierarchy:
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Để tránh plugin version drift, bài sẽ ghim `maven-dependency-plugin` **3.10.0** trong POM runnable.
+To avoid plugin version drift, this lesson pins `maven-dependency-plugin` **3.10.0** in the runnable POM.
 
-Lọc nhóm Jackson:
+Filter the Jackson group:
 
 ~~~bash
 mvn dependency:tree -Dincludes=com.fasterxml.jackson.core
 ~~~
 
-Ghi JSON dependency tree:
+Write a JSON dependency tree:
 
 ~~~bash
 mvn dependency:tree -DoutputType=json -DoutputFile=target/dependency-tree.json
 ~~~
 
-Tài liệu Dependency Plugin 3.7.0 trở lên hỗ trợ các output formats `text`, `dot`, `graphml`, `tgf` và `json`. File `dependency-tree.json` là **đồ thị Maven**, không phải CycloneDX SBOM. Hai tài liệu đều hữu ích nhưng có schema và mục đích khác nhau.
+Dependency Plugin 3.7.0+ documentation supports output formats `text`, `dot`, `graphml`, `tgf`, and `json`. `dependency-tree.json` is a **Maven graph**, not a CycloneDX SBOM. Both documents are useful, with distinct schemas and purposes.
 
-### 5.1. Một đoạn kết quả minh họa
+### 5.1. An illustrative output excerpt
 
 ~~~text
 vn.example:sbom-dependency-demo:jar:1.0.0
@@ -258,20 +258,20 @@ vn.example:sbom-dependency-demo:jar:1.0.0
 |  +- com.fasterxml.jackson.core:jackson-annotations:jar:2.18.3:compile
 |  \- com.fasterxml.jackson.core:jackson-core:jar:2.18.3:compile
 \- org.junit.jupiter:junit-jupiter:jar:5.11.4:test
-   \- ... các dependencies của JUnit (lược bớt)
+   \- ... JUnit dependencies (omitted)
 ~~~
 
-Đây là **hình minh họa rút gọn**, không phải bản sao log Maven nguyên văn hay một JSON file. Đặc biệt, `junit-jupiter` sẽ kéo thêm JUnit components, và thứ tự/danh sách chính xác phải đọc từ `dependency:tree` của build thật.
+This is an **abbreviated illustration**, not a verbatim Maven log copy or a JSON file. In particular, `junit-jupiter` pulls in additional JUnit components, and the exact order/list must be read from a real build's `dependency:tree`.
 
-### 5.2. Khi thấy nhiều versions trong logs
+### 5.2. When multiple versions appear in logs
 
-Đừng copy tất cả versions được Maven xem xét vào SBOM thủ công. Hãy xác định version được chọn sau mediation, scope đang active và những exclusions. Phần dependency tree có thể ẩn/hiển thị omitted nodes tùy flag; một node “omitted for conflict” không tự động là runtime component của artifact đã build.
+Do not manually copy every version Maven considered into an SBOM. Identify the winning version after mediation, active scopes, and exclusions. Depending on flags, the dependency tree may hide or display omitted nodes; a node marked "omitted for conflict" is not automatically a runtime component of the built artifact.
 
 ---
 
-## 6. CycloneDX Maven Plugin: chọn bản và schema tương thích
+## 6. CycloneDX Maven Plugin: choosing compatible plugin and schema versions
 
-Tài liệu dự án CycloneDX định nghĩa plugin:
+CycloneDX project documentation defines the plugin:
 
 ~~~text
 groupId:    org.cyclonedx
@@ -279,73 +279,73 @@ artifactId: cyclonedx-maven-plugin
 version:    2.9.3
 ~~~
 
-Bài chọn bản phát hành **2.9.3**, tạo tài liệu **CycloneDX 1.6** với cấu hình tường minh:
+This lesson selects release **2.9.3**, generating **CycloneDX 1.6** documents via explicit configuration:
 
 ~~~xml
 <schemaVersion>1.6</schemaVersion>
 ~~~
 
-Điểm dễ nhầm: site tài liệu được cập nhật theo nhánh phát triển đôi khi hiện các giá trị cho **2.10.0-SNAPSHOT / CycloneDX 1.7**. Không nên copy default schema 1.7 của tài liệu SNAPSHOT rồi ghép vào plugin **2.9.3**, vì dòng **2.9.x hỗ trợ CycloneDX 1.6**. Chọn plugin và schema theo khả năng hệ thống nhận SBOM của bạn.
+Common pitfall: the documentation site tracks the development branch and sometimes displays defaults for **2.10.0-SNAPSHOT / CycloneDX 1.7**. Do not copy the SNAPSHOT documentation's default schema 1.7 into plugin **2.9.3**, as the **2.9.x line supports CycloneDX 1.6**. Choose plugin and schema versions based on what your SBOM consumers support.
 
-### 6.1. Ba goals chính
+### 6.1. Three primary goals
 
-| Goal | Dùng khi nào? | Kết quả |
+| Goal | When to use | Output |
 | --- | --- | --- |
-| `cyclonedx:makeBom` | Một Maven module hoặc muốn mỗi module một BOM | BOM cho module và dependencies của nó |
-| `cyclonedx:makeAggregateBom` | Multi-module reactor | Một BOM aggregate tại root và có thể module BOMs |
-| `cyclonedx:makePackageBom` | Dự án packaging `war` hoặc `ear` | BOM cho module/package theo mục tiêu plugin |
+| `cyclonedx:makeBom` | Single Maven module or when each module needs its own BOM | BOM for the module and its dependencies |
+| `cyclonedx:makeAggregateBom` | Multi-module reactor | An aggregate BOM at root plus optional module BOMs |
+| `cyclonedx:makePackageBom` | Projects with `war` or `ear` packaging | BOM for the module/package per plugin behavior |
 
-Đừng tự đoán `makePackageBom` phù hợp với mọi `jar`. Với bài single-module JAR, dùng **`makeBom`**.
+Do not assume `makePackageBom` suits every `jar`. For a single-module JAR, use **`makeBom`**.
 
-### 6.2. Thông số quan trọng
+### 6.2. Key parameters
 
-| Option | Ý nghĩa | Giá trị bài mẫu / mặc định cần biết |
+| Option | Meaning | Sample value / important default |
 | --- | --- | --- |
-| `schemaVersion` | CycloneDX schema | Bài đặt `1.6` với plugin 2.9.3 |
-| `outputFormat` | `json`, `xml` hoặc `all` | Bài đặt `all` |
-| `outputName` | Tên file không gồm phần mở rộng | `bom` |
-| `outputDirectory` | Thư mục file SBOM | Mặc định `${project.build.directory}` = thường là `target` |
-| `includeCompileScope` | Include compile dependencies | Mặc định `true` |
-| `includeRuntimeScope` | Include runtime dependencies | Mặc định `true` |
-| `includeProvidedScope` | Include provided dependencies | Mặc định `true` |
-| `includeSystemScope` | Include system dependencies | Mặc định `true` |
-| `includeTestScope` | Include test dependencies | Mặc định **`false`** |
-| `includeLicenseText` | Có nhúng văn bản license khi có | Mặc định `false` |
-| `outputReactorProjects` | Có sinh BOM riêng cho non-root modules không | Mặc định `true` |
-| `skipAttach` | Không attach SBOM vào artifact published | Mặc định `false` |
-| `skip` / `cyclonedx.skip` | Bỏ qua plugin execution | Mặc định `false` |
+| `schemaVersion` | CycloneDX schema | Set to `1.6` for plugin 2.9.3 |
+| `outputFormat` | `json`, `xml`, or `all` | Set to `all` |
+| `outputName` | Filename without extension | `bom` |
+| `outputDirectory` | SBOM output folder | Defaults to `${project.build.directory}` = typically `target` |
+| `includeCompileScope` | Include compile dependencies | Default `true` |
+| `includeRuntimeScope` | Include runtime dependencies | Default `true` |
+| `includeProvidedScope` | Include provided dependencies | Default `true` |
+| `includeSystemScope` | Include system dependencies | Default `true` |
+| `includeTestScope` | Include test dependencies | Default **`false`** |
+| `includeLicenseText` | Embed license text if available | Default `false` |
+| `outputReactorProjects` | Generate separate BOMs for non-root modules | Default `true` |
+| `skipAttach` | Do not attach SBOM to published artifact | Default `false` |
+| `skip` / `cyclonedx.skip` | Skip plugin execution | Default `false` |
 
-Một **default quan trọng**: `includeProvidedScope=true` nhưng `includeTestScope=false`. Vì vậy **cần mô tả rõ loại inventory**: bạn muốn bản kê dependencies liên quan runtime hay cả build/test environment?
+An **important default**: `includeProvidedScope=true` while `includeTestScope=false`. Therefore, **explicitly describe the inventory type**: do you want runtime-relevant dependencies or also the build/test environment?
 
-### 6.3. File output
+### 6.3. Output files
 
-Với `outputFormat=all` và `outputName=bom`, single-module demo tạo thông thường:
+With `outputFormat=all` and `outputName=bom`, the single-module demo typically generates:
 
 ~~~text
 target/bom.json
 target/bom.xml
 ~~~
 
-Đây là **files nội bộ trong build output directory**, không phải JAR app. Chỉ vì file SBOM nằm ở `target` không có nghĩa nó đã được gửi tới repository hoặc nằm trong main JAR.
+These are **local files inside the build output directory**, not the application JAR. Simply seeing the SBOM in `target` does not mean it was published to a repository or embedded in the main JAR.
 
-Theo plugin docs, BOM có thể được attach với classifier `cyclonedx` khi chạy `install`/`deploy`, ví dụ:
+Per plugin docs, the BOM can be attached with classifier `cyclonedx` during `install`/`deploy`, e.g.:
 
 ~~~text
 sbom-dependency-demo-1.0.0-cyclonedx.json
 sbom-dependency-demo-1.0.0-cyclonedx.xml
 ~~~
 
-Đó là **tên attached artifact khi được publish** trong repository, không phải cùng tên `target/bom.json`. Nếu chỉ chạy `mvn verify`, bạn mới kiểm được **file sinh tại build**, chưa chứng minh đã publish SBOM.
+Those are the **attached artifact names when published** in a repository, distinct from `target/bom.json`. Running only `mvn verify` verifies **build-time file generation**, not SBOM publication.
 
-### 6.4. Có cần online không?
+### 6.4. Does it require online mode?
 
-Goal CycloneDX Maven Plugin được tài liệu đánh dấu **requires online mode**. Đừng mặc nhiên `mvn -o cyclonedx:makeBom` hoạt động như lệnh build thuần local cache. Nếu gặp lỗi resolution hoặc offline, cần đọc log và đảm bảo môi trường/repository phù hợp; không suy ra plugin tạo SBOM sai chỉ vì CI bị chặn mạng.
+CycloneDX Maven Plugin goals are documented as **requiring online mode**. Do not assume `mvn -o cyclonedx:makeBom` works like a purely local-cache build command. If resolution or offline errors occur, read the logs and verify environment/repository access rather than assuming the plugin produced a bad SBOM just because CI lacked network access.
 
 ---
 
-## 7. Dự án Java 17 runnable có dependency bắc cầu
+## 7. Runnable Java 17 project with transitive dependencies
 
-Dựng đúng ba file:
+Create these three files:
 
 ~~~text
 sbom-dependency-demo/
@@ -355,9 +355,9 @@ sbom-dependency-demo/
     └── test/java/vn/example/sbom/AppTest.java
 ~~~
 
-Tại `pom.xml`, khai Jackson Databind là direct compile dependency; Jackson Core và Annotations được Maven phân giải qua POM của nó. JUnit Jupiter là test dependency.
+In `pom.xml`, declare Jackson Databind as a direct compile dependency; Jackson Core and Annotations are resolved by Maven via its POM. JUnit Jupiter is a test dependency.
 
-### 7.1. POM hoàn chỉnh
+### 7.1. Complete POM
 
 File `sbom-dependency-demo/pom.xml`:
 
@@ -463,23 +463,23 @@ File `sbom-dependency-demo/pom.xml`:
 </project>
 ~~~
 
-Đây là **POM độc lập đầy đủ**, không phải một đoạn cần tự chèn vào dự án khác. Plugin `makeBom` bind ở phase `package` nên lệnh `mvn clean verify` đi qua phase này và tạo SBOM.
+This is a **complete standalone POM**, not a snippet to paste into another project. The `makeBom` execution binds to the `package` phase, so `mvn clean verify` passes through that phase and generates the SBOM.
 
-#### Giải thích các lựa chọn
+#### Explanation of choices
 
-- **Jackson Databind** 2.18.3 giúp demo có một dependency trực tiếp và transitives rõ.
-- **JUnit Jupiter** 5.11.4 ở `test` scope minh họa việc dependency tree và SBOM có thể bao phủ những scopes khác nhau.
-- **Maven Compiler Plugin** 3.14.1 với release17 biên dịch Java17.
-- **Maven Surefire Plugin** 3.5.4 chạy JUnit Jupiter tests.
-- **Maven JAR Plugin** 3.4.2 khai main class để dễ nhận diện artifact, nhưng **chưa tạo fat JAR**.
-- **Maven Dependency Plugin** 3.10.0 hỗ trợ xuất dependency graph dạng text/JSON.
-- **Exec Maven Plugin** 3.6.4 chạy main với runtime dependencies đúng Maven classpath, không cần đoán đường dẫn `~/.m2`.
-- **CycloneDX Maven Plugin** 2.9.3 tạo schema1.6, JSON/XML, file tên `bom`.
-- `includeTestScope=false` làm inventory bài mẫu ưu tiên dependencies compile/runtime/provided/system; JUnit dùng để test **không cần có trong danh sách components của SBOM mặc định**. Nếu muốn kiểm kê tool/test dependencies, bật true theo policy.
+- **Jackson Databind** 2.18.3 gives the demo a clear direct dependency with clear transitives.
+- **JUnit Jupiter** 5.11.4 in `test` scope illustrates how the dependency tree and SBOM can cover different scopes.
+- **Maven Compiler Plugin** 3.14.1 with release 17 compiles for Java 17.
+- **Maven Surefire Plugin** 3.5.4 runs JUnit Jupiter tests.
+- **Maven JAR Plugin** 3.4.2 sets `mainClass` for easy artifact identification, though it **does not create a fat JAR**.
+- **Maven Dependency Plugin** 3.10.0 exports the dependency graph in text/JSON.
+- **Exec Maven Plugin** 3.6.4 runs main with the proper Maven runtime classpath without guessing `~/.m2` paths.
+- **CycloneDX Maven Plugin** 2.9.3 outputs schema 1.6, JSON/XML, named `bom`.
+- `includeTestScope=false` keeps the sample inventory focused on compile/runtime/provided/system dependencies; test-only JUnit **does not need to appear in the default SBOM component list**. If you want to inventory test/build tools, set it to `true` per policy.
 
-Không coi Jackson 2.18.3 là một gợi ý version mới/an toàn cho production; nó là **fixture kiến thức**, nên hệ thống thật vẫn cần update/security review.
+Do not treat Jackson 2.18.3 as a recommendation for a latest/safe production version; it is a **lesson fixture**, and real systems still need update and security reviews.
 
-### 7.2. App.java
+### 7.2. `App.java`
 
 File `src/main/java/vn/example/sbom/App.java`:
 
@@ -511,9 +511,9 @@ public final class App {
 }
 ~~~
 
-Code dùng thực sự lớp `ObjectMapper` và `JsonNode` từ Jackson. Vì vậy dependency Jackson Databind **không phải một dependency khai nhưng không dùng**.
+The code actively uses `ObjectMapper` and `JsonNode` from Jackson. Thus Jackson Databind is **not an unused declared dependency**.
 
-### 7.3. AppTest.java
+### 7.3. `AppTest.java`
 
 File `src/test/java/vn/example/sbom/AppTest.java`:
 
@@ -541,18 +541,18 @@ class AppTest {
 }
 ~~~
 
-Có **2 JUnit tests**:
+There are **2 JUnit tests**:
 
-- `readsStatusFromJson` xác nhận Jackson đọc đúng JSON.
-- `rejectsMalformedJson` xác nhận input sai được chuyển thành `IllegalArgumentException` có nguyên nhân Java/Jackson.
+- `readsStatusFromJson` confirms Jackson parses valid JSON.
+- `rejectsMalformedJson` confirms malformed input is converted to `IllegalArgumentException` preserving the Java/Jackson cause.
 
-Không có test nào kiểm tra “thư viện không có CVE”. Unit tests cho behavior, còn SBOM phục vụ inventory.
+No test checks "the library has no CVEs". Unit tests verify behavior, while SBOMs serve inventory.
 
 ---
 
-## 8. Chạy build và sinh SBOM
+## 8. Running the build and generating the SBOM
 
-Tại thư mục `sbom-dependency-demo`:
+In the `sbom-dependency-demo` directory:
 
 ~~~bash
 mvn -version
@@ -560,14 +560,14 @@ java -version
 mvn -B -ntp clean verify
 ~~~
 
-Nếu Maven 3.9.x, JDK17+, dependencies/plugins được resolve và source đúng, kết quả mong đợi:
+With Maven 3.9.x, JDK 17+, resolved dependencies/plugins, and valid source, expected output:
 
 ~~~text
 Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ~~~
 
-Và các files chính:
+And main generated files:
 
 ~~~text
 target/sbom-dependency-demo-1.0.0.jar
@@ -576,45 +576,45 @@ target/bom.xml
 target/surefire-reports/TEST-vn.example.sbom.AppTest.xml
 ~~~
 
-**Đây là kết quả kỳ vọng từ project mẫu**, không phải tuyên bố đã thực thi Maven build trên môi trường người đọc. Nội dung exact hash/serialNumber/timestamp của SBOM không được bịa vì phải lấy từ file thật.
+**This is the expected result for the sample project**, not a claim that a Maven build was already executed on the reader's environment. Exact SBOM hashes, `serialNumber`, and timestamps must never be fabricated, as they come from the actual generated file.
 
-### 8.1. Chạy ứng dụng với Maven-managed classpath
+### 8.1. Running the application with a Maven-managed classpath
 
-Do main JAR **không nhúng Jackson dependencies**, chỉ gọi:
+Because the main JAR **does not embed Jackson dependencies**, calling only:
 
 ~~~bash
 java -jar target/sbom-dependency-demo-1.0.0.jar
 ~~~
 
-có thể dẫn tới `NoClassDefFoundError` khi JVM thiếu Jackson trên runtime classpath. Điều đó không có nghĩa JAR/SBOM tạo lỗi; đó là khác biệt giữa **thin JAR** và **fat JAR**.
+can fail with `NoClassDefFoundError` when the JVM lacks Jackson on the runtime classpath. That does not mean the JAR or SBOM was built incorrectly; it is the difference between a **thin JAR** and a **fat JAR**.
 
-Dùng Exec Plugin đã ghim trong POM:
+Use the Exec Plugin pinned in the POM:
 
 ~~~bash
 mvn -q -Dexec.mainClass=vn.example.sbom.App exec:java
 ~~~
 
-Khi Maven/plugin và runtime classpath hợp lệ, stdout từ **main Java** chính xác:
+When Maven, the plugin, and the runtime classpath are valid, exact stdout from **Java main** is:
 
 ~~~text
 SBOM DEMO: OK
 ~~~
 
-Lệnh Maven có thể in log tùy option/version; dòng trên chỉ nói stdout của `App.main`. Đối với deploy thực, phải cung cấp các runtime JARs/packaging launcher tương ứng, hoặc sử dụng plugin tạo executable distribution được quản lý riêng.
+Maven may print logs depending on options/versions; the line above refers strictly to `App.main`'s stdout. For real deployments, supply the runtime JARs/packaging launcher or use a separately managed executable-distribution plugin.
 
-### 8.2. Xem dependency graph
+### 8.2. Viewing the dependency graph
 
 ~~~bash
 mvn -B -ntp dependency:tree
 ~~~
 
-Nếu muốn tập trung Jackson:
+To focus on Jackson:
 
 ~~~bash
 mvn -B -ntp dependency:tree -Dincludes=com.fasterxml.jackson.core
 ~~~
 
-Có thể xuất JSON:
+Export as JSON:
 
 ~~~bash
 mvn -B -ntp dependency:tree \
@@ -622,29 +622,29 @@ mvn -B -ntp dependency:tree \
     -DoutputFile=target/dependency-tree.json
 ~~~
 
-Lệnh cuối là cú pháp Bash với ký tự `\` xuống dòng. Trong PowerShell/CMD, viết lệnh trên **một dòng** hoặc dùng ký tự nối dòng đúng shell:
+The last command uses Bash syntax with `\` line continuation. In PowerShell/CMD, write it on **a single line** or use the appropriate shell line-continuation character:
 
 ~~~text
 mvn -B -ntp dependency:tree -DoutputType=json -DoutputFile=target/dependency-tree.json
 ~~~
 
-Đây là **lệnh text để sao chép**, không phải JSON content. `target/dependency-tree.json` do Dependency Plugin tạo, khác `target/bom.json` của CycloneDX.
+This is **copyable command text**, not JSON content. `target/dependency-tree.json` is generated by Dependency Plugin, distinct from CycloneDX's `target/bom.json`.
 
-### 8.3. Sinh riêng bằng fully qualified goal
+### 8.3. Generating standalone via the fully qualified goal
 
-Vì POM đã có plugin execution bound `package`, `mvn clean verify` tạo SBOM. Nếu chỉ muốn gọi goal độc lập mà không chạy toàn lifecycle:
+Since the POM binds the plugin execution to `package`, `mvn clean verify` generates the SBOM. To invoke the goal standalone without running the whole lifecycle:
 
 ~~~bash
 mvn org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom
 ~~~
 
-Điều này có thể resolve dependency graph và tạo SBOM nhưng **không chứng minh compile/test/package đã pass**. Trong CI nên giữ sequence build/verify và kiểm tra files thật, không thay tất cả tests bằng một goal tạo tài liệu.
+This can resolve the dependency graph and generate the SBOM, yet **does not prove compile/test/package passed**. In CI, keep the full build/verify sequence and check actual files rather than replacing tests with a documentation-generation goal.
 
 ---
 
-## 9. Đọc bom.json: cấu trúc CycloneDX
+## 9. Reading `bom.json`: CycloneDX structure
 
-Một bản CycloneDX JSON thực có metadata tools, serial number, components, dependency references và nhiều chi tiết khác. Dưới đây là **JSON rút gọn minh họa cấu trúc**, **không phải output nguyên văn của plugin**:
+A real CycloneDX JSON file contains tool metadata, serial number, components, dependency references, and more details. Below is an **abbreviated JSON illustrating structure**, **not verbatim plugin output**:
 
 ~~~json
 {
@@ -712,65 +712,65 @@ Một bản CycloneDX JSON thực có metadata tools, serial number, components,
 }
 ~~~
 
-Mẫu chỉ trình bày ba thành phần Jackson để giải thích graph và bỏ qua những trường tùy chọn. Trong output thật, thứ tự elements/fields, identifier format, metadata, hashes, serialNumber và các nodes sẽ do CycloneDX Plugin quyết định. Không “sửa” file thật thành đúng y JSON trên nếu nó có thêm metadata hợp lệ.
+This sample shows only the three Jackson components to explain the graph and omits optional fields. In real output, element/field order, identifier formats, metadata, hashes, `serialNumber`, and nodes are determined by the CycloneDX Plugin. Do not "edit" a real file to match the JSON above when it includes additional valid metadata.
 
-### 9.1. bom-ref không phải GAV bắt buộc
+### 9.1. `bom-ref` does not have to be a GAV
 
-`bom-ref` là identifier **duy nhất bên trong một BOM**, dùng để tham chiếu các nodes từ `dependencies` hoặc dữ liệu liên quan. Package URL (*purl*) là cách biểu diễn dễ đọc và có khả năng định danh Maven package, ví dụ:
+`bom-ref` is a **unique identifier within a single BOM**, used to reference nodes from `dependencies` or related data. Package URL (*purl*) is a readable representation capable of identifying Maven packages, e.g.:
 
 ~~~text
 pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.18.3
 ~~~
 
-Nhưng không phải mọi `bom-ref` bắt buộc bằng purl; generator có thể dùng identifier khác. Một consumer phải tuân theo **reference thực** trong file thay vì tự dựng `bom-ref` rồi giả định tương đương.
+However, not every `bom-ref` is required to equal a PURL; a generator may use another identifier. Consumers must follow the **actual references** inside the file rather than constructing a `bom-ref` themselves and assuming equivalence.
 
-### 9.2. Component inventory và dependency edges là hai phần khác
+### 9.2. Component inventory and dependency edges are distinct parts
 
-`components[]` liệt kê package metadata. `dependencies[]` mô tả **quan hệ**, ví dụ root phụ thuộc Databind, Databind phụ thuộc Core và Annotations.
+`components[]` lists package metadata. `dependencies[]` describes **relationships**—for example, root depends on Databind, and Databind depends on Core and Annotations.
 
-Nếu chỉ xem danh sách components, bạn biết package có mặt nhưng chưa biết **đường đi nào đưa nó vào ứng dụng**. Khi điều tra CVE ở một transitively included library, graph edges giúp xác định upstream component cần nâng cấp hoặc loại trừ.
+Looking only at the components list tells you a package is present, not **which path introduced it into the application**. When investigating a CVE in a transitively included library, graph edges identify which upstream component to upgrade or exclude.
 
-### 9.3. Metadata không phải bằng chứng bảo mật tự thân
+### 9.3. Metadata is not security proof by itself
 
-Một component có `purl` hợp lệ vẫn có thể có vulnerability; một component có license name chưa chắc đã được review legal. Nếu plugin chỉ nhận metadata từ POM/repository, dữ liệu sai hoặc thiếu ở nguồn có thể truyền vào SBOM.
+A component with a valid `purl` can still have vulnerabilities; a component with a license name has not necessarily undergone legal review. If the plugin pulls metadata solely from POMs/repositories, inaccurate or missing upstream data can propagate into the SBOM.
 
 ---
 
-## 10. Kiểm tra SBOM đã sinh ra
+## 10. Validating the generated SBOM
 
 ### 10.1. JSON syntax
 
-Nếu máy có Python 3:
+If Python 3 is installed:
 
 ~~~bash
 python3 -m json.tool target/bom.json > /dev/null
 ~~~
 
-Mã thoát `0` nghĩa JSON **đọc được về mặt cú pháp**. Nó **chưa chứng minh file đáp ứng CycloneDX 1.6 schema** hoặc graph có đầy đủ components.
+Exit code `0` means the JSON is **syntactically valid**. It **does not prove the file conforms to the CycloneDX 1.6 schema** or that the graph contains all components.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-Content -Raw target/bom.json | ConvertFrom-Json | Out-Null
 ~~~
 
-Nếu parser không báo lỗi, JSON syntax đã hợp lệ; vẫn cần schema/content checks.
+If the parser reports no errors, JSON syntax is valid; schema and content checks are still required.
 
-### 10.2. Kiểm tra những trường căn bản bằng jq
+### 10.2. Checking key fields with `jq`
 
-Khi đã cài `jq`:
+When `jq` is installed:
 
 ~~~bash
 jq -e '.bomFormat == "CycloneDX" and .specVersion == "1.6"' target/bom.json
 ~~~
 
-Nếu tài liệu có đúng hai trường, lệnh in:
+If the document matches both fields, the command prints:
 
 ~~~text
 true
 ~~~
 
-và thường exit `0`. Để xem các packages Jackson:
+and typically exits `0`. To inspect Jackson packages:
 
 ~~~bash
 jq -r '.components[]
@@ -779,19 +779,19 @@ jq -r '.components[]
   | @tsv' target/bom.json
 ~~~
 
-Kỳ vọng nhận diện các tên `jackson-databind`, `jackson-core` và `jackson-annotations` nếu plugin/resolver và include flags của ví dụ hoạt động như dự kiến. **Không dự đoán thứ tự dòng** hoặc số component tổng khi chưa đọc file thực.
+You expect to find `jackson-databind`, `jackson-core`, and `jackson-annotations` when the plugin, resolver, and example include flags operate as configured. **Do not predict line order** or total component count without reading the actual file.
 
-Kiểm tra có Databind:
+Verify Databind is present:
 
 ~~~bash
 jq -e '[.components[] | select(.name == "jackson-databind")] | length >= 1' target/bom.json
 ~~~
 
-Câu lệnh này giúp gate một điều kiện inventory rất cụ thể. Nhưng chỉ nó **không đủ** bảo đảm mỗi ref/dependsOn hợp lệ hoặc không thiếu các dependencies khác.
+This query gates a very specific inventory condition. On its own, it **is not enough** to prove every `ref`/`dependsOn` is valid or that no other dependencies are missing.
 
-### 10.3. Schema validation bằng CycloneDX CLI
+### 10.3. Schema validation with CycloneDX CLI
 
-Nếu máy hoặc CI runner **đã cài CycloneDX CLI**:
+If the machine or CI runner **has CycloneDX CLI installed**:
 
 ~~~bash
 cyclonedx validate \
@@ -801,29 +801,29 @@ cyclonedx validate \
     --fail-on-errors
 ~~~
 
-Đây là command của **CycloneDX CLI bên ngoài Maven**, không tự xuất hiện khi cài Maven hoặc CycloneDX Maven Plugin. `--input-version v1_6` là điểm quan trọng: bài xuất CycloneDX **1.6**, nên không dùng schema default 1.7 của bản CLI mới nếu không nêu version.
+This is a **CycloneDX CLI command external to Maven**; it is not installed automatically with Maven or the CycloneDX Maven Plugin. `--input-version v1_6` is crucial: this lesson generates CycloneDX **1.6**, so avoid relying on a newer CLI's default 1.7 schema without specifying the version.
 
-`--fail-on-errors` yêu cầu validator trả nonzero khi schema errors, giúp CI xử lý. Schema-valid vẫn chưa đồng nghĩa component completeness, license accuracy, vulnerability-free hoặc deployment healthy.
+`--fail-on-errors` forces the validator to return nonzero on schema errors for CI handling. Being schema-valid still does not equate to component completeness, license accuracy, absence of vulnerabilities, or healthy deployment.
 
-### 10.4. Kiểm tra XML
+### 10.4. Validating XML
 
-File `target/bom.xml` cũng được tạo vì `outputFormat=all`. Có thể dùng CycloneDX CLI với `--input-format xml` và `--input-version v1_6`. Không so JSON và XML bằng SHA-256; chúng là hai serializations khác nhau của cùng kiểu dữ liệu, **không thể byte-identical** vì format khác nhau.
+`target/bom.xml` is also generated because `outputFormat=all`. You can run CycloneDX CLI with `--input-format xml` and `--input-version v1_6`. Do not compare JSON and XML by SHA-256; they are two different serializations of the same data model and **cannot be byte-identical** because their formats differ.
 
-### 10.5. Luôn kiểm tra file thuộc invocation hiện tại
+### 10.5. Always verify files from the current invocation
 
-Một file `target/bom.json` từ lần build cũ có thể khiến script báo nhầm nếu bạn bỏ `clean` và goal SBOM đã bị skip. Trong CI:
+A stale `target/bom.json` from a previous build can fool scripts if you omit `clean` and the SBOM goal was skipped. In CI:
 
-- Chạy build sạch hoặc dùng fresh workspace.
-- Kiểm tra Maven exit code của đúng invocation.
-- Xác nhận CycloneDX goal thực sự chạy.
-- Kiểm tra existence/file size và parse/schema/semantic fields.
-- Lưu file cùng source SHA và artifact version.
+- Run a clean build or use a fresh workspace.
+- Check the Maven exit code of that exact invocation.
+- Confirm the CycloneDX goal actually ran.
+- Verify file existence/size and parse/schema/semantic fields.
+- Store the file alongside source SHA and artifact version.
 
 ---
 
-## 11. Scope: vì sao JUnit không xuất hiện trong SBOM mặc định?
+## 11. Scope: why is JUnit absent from the default SBOM?
 
-Trong POM:
+In the POM:
 
 ~~~xml
 <dependency>
@@ -834,50 +834,50 @@ Trong POM:
 </dependency>
 ~~~
 
-`mvn dependency:tree` sẽ cho thấy JUnit ở test scope. Tuy nhiên bài đặt:
+`mvn dependency:tree` shows JUnit in `test` scope. However, the lesson sets:
 
 ~~~xml
 <includeTestScope>false</includeTestScope>
 ~~~
 
-nên **JUnit và các dependencies chỉ thuộc test scope không nhất thiết nằm trong BOM generated**. Không được xem sự vắng mặt này là “Maven quên một dependency”; đó là **chính sách coverage** được cấu hình.
+so **JUnit and test-only dependencies do not necessarily appear in the generated BOM**. Do not treat this omission as "Maven forgot a dependency"; it is the **configured coverage policy**.
 
-### 11.1. Hai kiểu inventory thường gặp
+### 11.1. Two common inventory types
 
 **Runtime-focused SBOM:**
 
-- Tập trung components cần cho build artifact/runtime.
-- Có thể loại `test` scope.
-- Vẫn phải hiểu `provided` có nằm trong runtime/container hay không.
-- Trong fat JAR hoặc container image, cần xác minh thành phần thực tế packaged.
+- Focuses on components needed to build/run the artifact.
+- Can exclude `test` scope.
+- Still requires understanding whether `provided` dependencies reside in the runtime/container.
+- For fat JARs or container images, verify what is actually packaged.
 
 **Build/test environment inventory:**
 
-- Muốn theo dõi cả JUnit, testing tools hoặc dependencies của pipeline.
-- Có thể bật `includeTestScope=true`.
-- Nếu cần inventory toolchain/OS/packages, Maven dependencies một mình vẫn chưa đủ.
+- Tracks JUnit, testing tools, and pipeline dependencies as well.
+- Can enable `includeTestScope=true`.
+- If an inventory of toolchain/OS/packages is required, Maven dependencies alone are still insufficient.
 
-### 11.2. Thử bật test scope
+### 11.2. Experimenting with test scope enabled
 
-Trong **bản sao bài thực hành**, đổi:
+In a **copy of the lab project**, change:
 
 ~~~xml
 <includeTestScope>true</includeTestScope>
 ~~~
 
-rồi build lại. So sánh `target/bom.json` và tìm JUnit components. Không tự kết luận rằng mọi thứ mới xuất hiện là runtime dependency của app. Scope của Maven và ý nghĩa “có mặt trong sản phẩm ship cho khách hàng” phải được giải thích cẩn thận.
+and rebuild. Compare `target/bom.json` and look for JUnit components. Do not jump to the conclusion that everything newly listed is an application runtime dependency. Maven scopes and "what is shipped to customers" must be explained carefully.
 
-### 11.3. Provided và system scope
+### 11.3. Provided and system scopes
 
-Theo thông số plugin 2.9.3, `includeProvidedScope` và `includeSystemScope` mặc định là `true`. Điều này tăng khả năng inventory components liên quan build nhưng không nhất thiết được đóng gói trong JAR.
+According to plugin 2.9.3 defaults, `includeProvidedScope` and `includeSystemScope` default to `true`. This broadens inventory visibility for build-related components that might not be packaged directly inside the JAR.
 
-Một example: dependency servlet API có scope `provided` trong một WAR có thể được application server cung cấp lúc chạy. Để hiểu **deployment image** thực sự gồm gì, cần kiểm kê cả runtime platform và artifacts đã đóng gói, không chỉ SBOM Maven.
+For example, a `provided`-scope servlet API dependency in a WAR may be supplied by the application server at runtime. Understanding what a **deployment image** actually contains requires inventorying both the runtime platform and packaged artifacts, not solely the Maven SBOM.
 
 ---
 
-## 12. SBOM trong reactor multi-module
+## 12. SBOMs in a multi-module reactor
 
-Một dự án lớn:
+A larger project:
 
 ~~~text
 platform-parent/
@@ -888,29 +888,29 @@ platform-parent/
     └── pom.xml             depends on model-core
 ~~~
 
-Ngoài dependencies bên ngoài, còn quan hệ first-party:
+Beyond external dependencies, there are first-party relationships:
 
 ~~~text
 api-app --> model-core --> third-party library
 ~~~
 
-Nếu chỉ chạy `makeBom` cho `api-app`, bạn thấy một tập dependency ở module đó; nếu cần **inventory toàn bộ reactor/release**, dùng `makeAggregateBom`.
+Running `makeBom` on `api-app` alone captures one module's dependency set; for an **inventory of the entire reactor/release**, use `makeAggregateBom`.
 
-### 12.1. Lệnh tạo aggregate BOM
+### 12.1. Command to generate an aggregate BOM
 
-Tại root reactor đã cấu hình các modules hợp lệ:
+At the root of a validly configured reactor:
 
 ~~~bash
 mvn -B -ntp org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeAggregateBom
 ~~~
 
-Lệnh gọi fully qualified goal để tránh sử dụng bản plugin không được pin. Goal aggregate tạo SBOM ở root với dependencies của nhiều modules, và theo option `outputReactorProjects` có thể tạo BOM riêng cho từng module.
+This invokes the fully qualified goal to avoid unpinned plugin versions. The aggregate goal builds an SBOM at the root combining dependencies across modules, and depending on `outputReactorProjects`, can also produce per-module BOMs.
 
-**Đây là lệnh dành cho một reactor tồn tại**, không phải command chạy trong single-module demo để minh họa nhiều modules. Trong single-module demo, `makeBom` là goal phù hợp.
+**This command is intended for an existing reactor**, not for running in the single-module demo to illustrate multiple modules. In the single-module demo, `makeBom` is the right goal.
 
-### 12.2. Bind vào lifecycle cho multi-module
+### 12.2. Binding to the lifecycle for multi-module builds
 
-Trong root parent POM, có thể dùng **snippet cấu hình plugin** sau; phải đặt vào `<build><plugins>` của POM có reactor modules:
+In the root parent POM, you can use the following **plugin configuration snippet**; place it under `<build><plugins>` of the POM declaring reactor modules:
 
 ~~~xml
 <plugin>
@@ -936,72 +936,72 @@ Trong root parent POM, có thể dùng **snippet cấu hình plugin** sau; phả
 </plugin>
 ~~~
 
-`makeAggregateBom` là **aggregator goal**, không giống như một goal test/compile độc lập chỉ xử lý current module. Khi đưa vào parent, kiểm tra effective POM, inheritance và reactor execution thực tế; không được tự tạo hai aggregate executions vô tình làm BOM bị ghi nhiều lần.
+`makeAggregateBom` is an **aggregator goal**, unlike a standalone compile/test goal acting per current module. When placing it in a parent, inspect the effective POM, inheritance, and actual reactor execution so you do not accidentally trigger two aggregate executions overwriting the BOM multiple times.
 
-### 12.3. outputReactorProjects
+### 12.3. `outputReactorProjects`
 
-- `true`: theo tài liệu plugin, cho phép non-root reactor modules có BOM riêng.
-- `false`: có thể dùng khi chỉ muốn aggregate output, theo hành vi goal/version cụ thể.
+- `true`: per plugin docs, allows non-root reactor modules to produce their own BOMs.
+- `false`: usable when only aggregate output is desired, per specific goal/version behavior.
 
-Chọn chế độ theo nhu cầu consumers. Một hệ thống có thể cần cả **root aggregate BOM** cho release và **per-module SBOM** cho từng artifact riêng.
+Choose the mode matching consumer needs. Some environments require both a **root aggregate BOM** for the release and **per-module SBOMs** for individual artifacts.
 
-### 12.4. Chọn một phần reactor
+### 12.4. Selecting a subset of the reactor
 
 ~~~bash
 mvn -pl :api-app -am verify
 ~~~
 
-là command ví dụ cho reactor có module `api-app` và dependency `model-core`. Nó **không chứng minh mọi module trong repository** đã được kiểm chứng hoặc nằm trong SBOM của release đầy đủ.
+is an example command for a reactor containing `api-app` and its `model-core` dependency. It **does not verify every module in the repository** or include unselected modules in a full-release SBOM.
 
-Khi CI dùng `-pl`/`-am`/`-amd`, phải kiểm tra phạm vi thực sự được CycloneDX aggregator tổng hợp. Đừng gắn nhãn “SBOM toàn hệ thống” cho một tập module chưa build/không được chọn.
+When CI uses `-pl`/`-am`/`-amd`, check which scope the CycloneDX aggregator actually included. Never label a partial-build output as a "system-wide SBOM" if modules were not built or selected.
 
-### 12.5. Không nhầm root POM với runnable module
+### 12.5. Do not confuse the root POM with a runnable module
 
-Root `packaging=pom` có thể đại diện aggregator, không có JAR của chính root. SBOM aggregate mô tả cả tập project/modules và dependencies chứ không nhất thiết phản ánh một file JAR duy nhất. Kiểm tra `metadata.component` và graph edges thực thay vì giả định tất cả modules là children theo đúng thứ tự khai `<modules>`.
+A `packaging=pom` root typically represents an aggregator without its own JAR. An aggregate SBOM describes the set of projects/modules and dependencies rather than a single JAR file. Inspect `metadata.component` and actual graph edges instead of assuming all modules sit directly as children in `<modules>` declaration order.
 
 ---
 
-## 13. SBOM dependency graph có phải toàn bộ sản phẩm đã giao không?
+## 13. Does the dependency-graph SBOM represent the entire shipped product?
 
-**Không nhất thiết.** Maven graph là nguồn rất tốt cho thư viện Java được Maven quản lý, nhưng sản phẩm thật có thể bao gồm:
+**Not necessarily.** The Maven graph is an excellent source for Maven-managed Java libraries, yet a real product may also include:
 
-- Fat/uber JAR tạo bởi Shade hoặc Assembly Plugin.
-- Spring Boot executable JAR với nested JARs.
-- WAR/EAR chứa libraries và còn phụ thuộc application server.
-- JRE/JDK runtime image, container OS packages, system libraries.
+- Fat/uber JARs created by Shade or Assembly plugins.
+- Spring Boot executable JARs with nested JARs.
+- WAR/EAR archives containing libraries and relying on an application server.
+- JRE/JDK runtime images, container OS packages, and system libraries.
 - JNI/native binaries, browser assets, Node/npm dependencies.
-- Plugin-generated binary hoặc code được tải tại runtime.
-- Downloaded extensions và dynamically loaded artifacts.
-- First-party code được đóng gói độc lập không nằm trong Maven dependency graph.
+- Plugin-generated binaries or dynamically loaded runtime code.
+- Downloaded extensions and dynamically loaded artifacts.
+- Independently packaged first-party code outside the Maven dependency graph.
 
-### 13.1. SBOM từ resolved Maven dependencies là một góc nhìn
+### 13.1. An SBOM from resolved Maven dependencies is one perspective
 
-Nó trả lời tốt: **Maven dự kiến sử dụng những dependencies nào** trong scope/chế độ đã chọn.
+It reliably answers: **which dependencies Maven expects to use** under the chosen scopes/modes.
 
-Nó không tự chứng minh: **file JAR cuối thực sự chứa những thư viện/classes nào**, đặc biệt khi packaging plugin có relocation/shading, excludes, minimization hoặc bundling. Muốn khẳng định inventory của artifact shipped, bổ sung kiểm tra **binary/package analysis** hoặc SBOM cho container/image theo policy.
+It does not prove on its own: **which libraries/classes the final JAR actually contains**, especially when packaging plugins perform relocation/shading, exclusions, minimization, or bundling. To attest the shipped artifact's inventory, supplement with **binary/package analysis** or container/image SBOMs per policy.
 
-### 13.2. Một dependency khai nhưng unused
+### 13.2. Declared yet unused dependencies
 
-Nếu POM khai một thư viện mà source không dùng, Maven vẫn có thể resolve nó và CycloneDX vẫn có thể đưa vào SBOM. SBOM từ Maven **không chứng minh mỗi component đều được runtime gọi đến**. Ngược lại, dependency được load động bằng custom classloader/runtime download có thể không lộ trong Maven graph.
+If a POM declares a library that source code never calls, Maven can still resolve it and CycloneDX can include it in the SBOM. A Maven SBOM **does not prove every component is invoked at runtime**. Conversely, dependencies loaded dynamically via custom classloaders or runtime downloads may not appear in the Maven graph.
 
-### 13.3. “Không có trong BOM” không bằng “không có trong sản phẩm”
+### 13.3. "Not in the BOM" does not mean "not in the product"
 
-Trước khi tuyên bố thiếu một package, phải hỏi:
+Before claiming a package is absent, ask:
 
-- Nó thuộc test scope nhưng đã loại test?
-- Nằm ngoài Maven graph, ví dụ OS package?
-- Được shade/minimize vào binary?
-- Do container/application server cung cấp?
-- Một profile khác chưa được bật?
-- Nó là optional/transitive dependency bị exclusion/version mediation?
+- Was it in `test` scope while tests were excluded?
+- Is it outside the Maven graph, such as an OS package?
+- Was it shaded/minimized into the binary?
+- Is it provided by the container/application server?
+- Was a different profile needed to enable it?
+- Is it an optional/transitive dependency dropped by an exclusion or version mediation?
 
-Bởi vậy nên ghi **coverage statement** cùng SBOM: loại artifact, lệnh build, profiles, scopes, excluded modules và các kiểm tra bổ sung.
+Hence attach a **coverage statement** alongside the SBOM: artifact type, build command, profiles, scopes, excluded modules, and supplementary checks.
 
 ---
 
-## 14. PURL, bom-ref và truy ngược đường đi thành phần
+## 14. PURL, `bom-ref`, and tracing component paths
 
-### 14.1. Maven GAV và PURL
+### 14.1. Maven GAV and PURL
 
 Maven coordinate:
 
@@ -1009,17 +1009,17 @@ Maven coordinate:
 com.fasterxml.jackson.core:jackson-databind:2.18.3
 ~~~
 
-Có thể biểu diễn dưới dạng purl:
+Can be expressed as a PURL:
 
 ~~~text
 pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.18.3
 ~~~
 
-PURL giúp nhiều công cụ thống nhất nhận diện package. Nếu dependency có classifier/type khác thường, identity có thể cần qualifiers/metadata tương ứng. Không tự bỏ classifier khi nó quan trọng với việc xác định artifact thực.
+PURLs help tools standardize package identification. When a dependency has an unusual classifier or type, identity may require corresponding qualifiers/metadata. Never drop a classifier when it is essential to identifying the actual artifact.
 
-### 14.2. bom-ref dùng làm khóa quan hệ
+### 14.2. `bom-ref` as the relationship key
 
-Trong JSON minh họa:
+In the illustrative JSON:
 
 ~~~json
 {
@@ -1030,27 +1030,27 @@ Trong JSON minh họa:
 }
 ~~~
 
-`ref` phải trỏ tới một component/service được mô tả hợp lệ và uniqueness theo BOM. Nếu chỉnh sửa SBOM thủ công làm `bom-ref` không nhất quán, vulnerability tool hoặc consumer có thể không hiểu đúng graph.
+`ref` must point to a validly described component/service and remain unique within the BOM. Manual edits to an SBOM that break `bom-ref` consistency can prevent vulnerability tools or consumers from reconstructing the graph.
 
-### 14.3. Truy ngược một package rủi ro
+### 14.3. Tracing a risky package
 
-Khi security scanner báo một package bị ảnh hưởng:
+When a security scanner flags an affected package:
 
-1. Xác định package bằng purl/GAV/version **cụ thể**.
-2. Tìm node trong components.
-3. Dùng dependency edges để tìm những parents trực tiếp và đường đi tới application root.
-4. Kiểm tra scope và có thực sự ship/runtime không.
-5. Đánh giá advisory applicability và VEX/mitigations.
-6. Nâng cấp dependency trực tiếp hoặc quản lý phiên bản transitive phù hợp, tránh override bừa.
-7. Regenerate SBOM, rerun scanner/tests và lưu inventory mới.
+1. Identify the package by **exact** PURL/GAV/version.
+2. Locate the node in `components`.
+3. Follow `dependencies` edges to find direct parents and paths up to the application root.
+4. Check scope and whether it actually ships/runs at runtime.
+5. Evaluate advisory applicability, VEX, and mitigations.
+6. Upgrade the direct dependency or manage the transitive version carefully, avoiding reckless overrides.
+7. Regenerate the SBOM, rerun scanners/tests, and archive the updated inventory.
 
-Không quyết định upgrade chỉ từ một tên artifact có vẻ giống: advisory matching cần đúng ecosystem, group, artifact, version và điều kiện ảnh hưởng.
+Never decide an upgrade solely on a similar-looking artifact name: advisory matching requires exact ecosystem, group, artifact, version, and affected conditions.
 
 ---
 
-## 15. SBOM không phải vulnerability scan
+## 15. An SBOM is not a vulnerability scan
 
-Một SBOM có thể liệt kê 20 package nhưng **không chứa kết luận nào về vulnerability**. Quét rủi ro thường gồm các bước độc lập:
+An SBOM may list 20 packages while containing **zero vulnerability conclusions**. Risk scanning generally consists of distinct steps:
 
 ~~~text
 Maven dependency resolution
@@ -1071,26 +1071,26 @@ Manual triage / VEX / remediation
 CI decision and stored release evidence
 ~~~
 
-### 15.1. Những kết luận không được rút ra
+### 15.1. Conclusions you must not draw
 
-- “CycloneDX plugin chạy thành công” **không đồng nghĩa** mọi dependency an toàn.
-- “Không có `vulnerabilities[]` trong BOM” **không đồng nghĩa** không có CVE.
-- “Scanner không tìm thấy CVE” **không chứng minh** thư viện không chứa bug hoặc advisory mới chưa công bố.
-- “Có license name trong POM” **không thay** license compliance review.
-- “Một package có CVE” **không tự chứng minh** ứng dụng có exploit path; phải triage theo version/use case/runtime exposure.
+- "CycloneDX plugin succeeded" **does not mean** every dependency is secure.
+- "No `vulnerabilities[]` field in the BOM" **does not mean** zero CVEs.
+- "Scanner found no CVEs" **does not prove** the library has no bugs or undisclosed advisories.
+- "License name present in POM" **does not replace** license compliance review.
+- "A package has a CVE" **does not automatically prove** the application has an exploitable path; triage by version, usage, and runtime exposure.
 
-### 15.2. SBOM hỗ trợ quản trị lỗ hổng liên tục
+### 15.2. SBOMs enable continuous vulnerability management
 
-Sau release, advisory mới có thể xuất hiện. Một SBOM được lưu đúng release artifact giúp nhóm an toàn đối chiếu lại mà không cần suy đoán POM hiện tại. Đó là lý do cần **gắn SBOM với commit/release, lưu lâu dài và có thể truy xuất được**.
+Post-release, new advisories can emerge. An SBOM archived alongside the exact release artifact lets security teams re-check impact without guessing from the current POM. That is why you should **bind SBOMs to commits/releases, retain them long-term, and keep them queryable**.
 
 ---
 
-## 16. CI: sinh, validate, lưu và liên kết với artifacts
+## 16. CI: generating, validating, archiving, and linking with artifacts
 
-Một pipeline thực tế:
+A practical pipeline:
 
 ~~~text
-1. Checkout đúng commit
+1. Checkout exact commit
           |
           v
 2. Maven clean verify
@@ -1099,7 +1099,7 @@ Một pipeline thực tế:
    - CycloneDX makeBom/makeAggregateBom
           |
           v
-3. Kiểm tra target/bom.json, target/bom.xml
+3. Verify target/bom.json, target/bom.xml
           |
           v
 4. CycloneDX schema validation
@@ -1111,55 +1111,55 @@ Một pipeline thực tế:
 6. Vulnerability & license scan
           |
           v
-7. Lưu SBOM + artifact + provenance
+7. Archive SBOM + artifact + provenance
           |
           v
-8. Publish/promote nếu mọi quality gates đạt
+8. Publish/promote if all quality gates pass
 ~~~
 
-### 16.1. Quy tắc gate không được bỏ qua
+### 16.1. Non-bypassable gate rules
 
-- Maven build phải có exit code `0` với tests thực sự chạy.
-- Không dùng `-fn` để che module failures.
-- Không bật `cyclonedx.skip=true` trong release job bắt buộc có SBOM.
-- Không đánh dấu complete nếu `target/bom.json` không tồn tại hoặc là file cũ.
-- Nếu schema validation fail, CI phải trả nonzero.
-- Khi scanner/policy yêu cầu chặn phát hành, cần xử lý kết quả scan riêng.
-- Giữ đúng active profiles, JDK, Maven và POM versions như build artifact được ship.
+- The Maven build must exit `0` with tests genuinely running.
+- Never use `-fn` to mask module failures.
+- Never set `cyclonedx.skip=true` in a release job that requires an SBOM.
+- Never mark complete if `target/bom.json` is missing or stale.
+- If schema validation fails, CI must exit nonzero.
+- When scanners/policies require blocking a release, handle scan results explicitly.
+- Keep active profiles, JDK, Maven, and POM versions identical to those building the shipped artifact.
 
-### 16.2. Không chèn credentials vào SBOM
+### 16.2. Do not embed credentials in SBOMs
 
-SBOM có thể chứa names/versions, purls, source repository URLs, supplier info hoặc metadata nội bộ. Trước khi public, cần kiểm tra chính sách bảo mật thông tin: tên internal packages có thể là dữ liệu nhạy cảm về kiến trúc. Không tự đưa access tokens, private server credentials hoặc username/password vào file.
+An SBOM may contain package names/versions, PURLs, source repository URLs, supplier info, or internal metadata. Before sharing publicly, check information-disclosure policies: internal package names can reveal sensitive architecture details. Never put access tokens, private server credentials, or usernames/passwords into the file.
 
-Nếu cần upload SBOM tới hệ thống bên ngoài, dùng connector/API có quyền được cấp, lưu audit logs và secrets qua CI secret manager. **Bài này không yêu cầu upload SBOM lên bất kỳ dịch vụ nào.**
+If an SBOM must be uploaded to an external system, use authorized connectors/APIs, retain audit logs, and supply secrets through a CI secret manager. **This lesson does not require uploading an SBOM to any external service.**
 
-### 16.3. Đính kèm SBOM vào Maven release
+### 16.3. Attaching SBOMs to Maven releases
 
-Với `skipAttach=false`, CycloneDX Maven Plugin có thể attach generated SBOM files với classifier `cyclonedx` để chúng đi cùng `install/deploy` lifecycle.
+With `skipAttach=false`, CycloneDX Maven Plugin can attach generated SBOM files under the `cyclonedx` classifier so they accompany `install`/`deploy` lifecycles.
 
-Phân biệt:
+Distinguish:
 
-- `mvn verify`: tạo main JAR và SBOM trong `target`.
-- `mvn install`: có thể cài main artifact và attached SBOM vào local repository.
-- `mvn deploy`: có thể publish main artifact và attached SBOM vào remote repository theo config/permissions.
+- `mvn verify`: generates the main JAR and SBOM inside `target`.
+- `mvn install`: installs the main artifact and attached SBOM into the local repository.
+- `mvn deploy`: publishes the main artifact and attached SBOM to a remote repository per config/permissions.
 
-Không dùng `mvn deploy` trên repository production chỉ để thử học; có thể kiểm tra artifact publishing bằng sandbox repository với sự cho phép cần thiết.
+Never run `mvn deploy` against a production repository merely for practice; artifact publishing should be tested only against a sandbox repository with proper authorization.
 
 ---
 
-## 17. Reproducibility của SBOM
+## 17. SBOM reproducibility
 
-Nếu hai builds cùng commit tạo BOM khác JSON, phải điều tra:
+If two builds from the same commit produce different BOM JSON, investigate:
 
-- CycloneDX plugin/schema version có khác?
-- Source/POM/profile/scopes có khác?
-- Dependency resolution có khác, đặc biệt SNAPSHOT hoặc version range?
-- Timestamp, serial number và generator metadata có khác?
-- Generated external references/license data có bị biến đổi?
-- Component sorting/order có thay?
-- Build environment hoặc Maven local repository có chứa dependency bytes khác?
+- Did the CycloneDX plugin or schema version change?
+- Did source, POM, profiles, or scopes change?
+- Did dependency resolution change, especially SNAPSHOTs or version ranges?
+- Did timestamps, serial numbers, or generator metadata change?
+- Were generated external references or license fields altered?
+- Did component sorting/ordering change?
+- Did the build environment or Maven local repository contain different dependency bytes?
 
-CycloneDX Plugin có hỗ trợ `project.build.outputTimestamp` cho reproducible mode ở các phiên bản hiện đại. Ví dụ:
+Recent CycloneDX Plugin versions support `project.build.outputTimestamp` for reproducible mode. For example:
 
 ~~~xml
 <properties>
@@ -1167,15 +1167,15 @@ CycloneDX Plugin có hỗ trợ `project.build.outputTimestamp` cho reproducible
 </properties>
 ~~~
 
-Lưu ý đây là **snippet mở rộng**, không phải cấu hình bắt buộc trong POM runnable. Nó giúp kiểm soát một phần metadata thời gian/serial do generator hỗ trợ, **không tự bảo đảm toàn bộ SBOM byte-identical** khi input versions/profiles/dependency data thay đổi.
+Note that this is an **optional extension snippet**, not a mandatory line in the runnable POM. It helps stabilize generator-supported timestamp/serial metadata, yet **does not guarantee byte-identical SBOMs** if input versions, profiles, or dependency data change.
 
-### 17.1. Không chỉ so BOM hashes
+### 17.1. Do not compare BOM hashes alone
 
-SBOM JSON có thể được serial hóa khác thứ tự fields nhưng biểu diễn cùng graph. Nếu policy yêu cầu **byte-identical SBOM**, phải kiểm soát cả serialization/canonicalization và tool versions. Nếu policy chỉ yêu cầu **tương đương về nội dung inventory**, cần so tập components/edges và metadata theo quy tắc đã định. Hai mục tiêu khác nhau.
+Two SBOM JSON files can serialize fields in different orders while representing the exact same graph. If policy requires **byte-identical SBOMs**, control serialization/canonicalization and tool versions. If policy requires **semantic inventory equivalence**, compare component sets, edges, and metadata per defined rules. Those are two different goals.
 
-### 17.2. Khớp SBOM với đúng artifact
+### 17.2. Matching the SBOM to the exact artifact
 
-Một build có SBOM đầy đủ nhưng file JAR được lấy từ cache của commit trước có thể làm provenance sai. Do đó CI phải link:
+A build with a complete SBOM paired with a JAR pulled from an older commit's cache breaks provenance. Therefore CI must link:
 
 ~~~text
 source commit SHA
@@ -1186,206 +1186,206 @@ source commit SHA
     + toolchain/plugin versions
 ~~~
 
-Không tuyên bố SBOM mô tả artifact đã ship nếu artifact identity không được kiểm chứng.
+Never claim an SBOM describes a shipped artifact unless the artifact identity has been verified.
 
 ---
 
-## 18. Các tình huống sai lệch thường gặp
+## 18. Common discrepancies and fixes
 
-| Tình huống | Nguyên nhân khả dĩ | Cách giải quyết |
+| Situation | Possible cause | Resolution |
 | --- | --- | --- |
-| `target/bom.json` không xuất hiện | Plugin chưa bind/call, goal bị skip, build fail trước package | Xem effective POM, phase, logs |
-| Plugin báo Maven offline không được hỗ trợ | Goal yêu cầu online mode | Chạy trên CI/build runner có môi trường phù hợp |
-| BOM schema là 1.7 dù mong 1.6 | Lẫn docs phiên bản SNAPSHOT và plugin 2.9.3 | Pin plugin, đặt `schemaVersion=1.6` |
-| Chỉ có XML không có JSON | `outputFormat=xml` | Dùng `json` hoặc `all` |
-| BOM nằm ở thư mục khác | `outputDirectory` bị override | Đọc effective POM/config |
-| JUnit không trong BOM | `includeTestScope=false` | Bật true nếu policy cần test inventory |
-| Provided dependency vẫn xuất hiện | `includeProvidedScope=true` | Xác định phạm vi mong muốn |
-| Jackson transitives không thấy | Graph/plugin settings khác, exclusions/version mediation | So dependency:tree, effective POM |
-| BOM có module nội bộ nhưng không có JAR của nó | Aggregate mô tả modules, packaging/goal khác | Xác minh module output và scope |
-| BOM có package không ship | Maven graph gồm provided/unused dependencies | Kết hợp binary inventory |
-| BOM thiếu container OS libs | Maven không quản lý OS packages | Tạo image/OS SBOM riêng |
-| BOM hợp lệ nhưng scanner báo CVE | Inventory khác security analysis | Triage advisory, update và rescan |
-| Không có CVE trong SBOM | Plugin thường tạo inventory, không scan | Dùng vulnerability tool |
-| BOM có license name nhưng license review chưa xong | Metadata khác legal assessment | Kiểm tra license source/policy |
-| Scanner không nhận schema | Consumer chỉ hỗ trợ CycloneDX version khác | Chọn plugin/schema tương thích |
-| BOM bị skip trong CI | `cyclonedx.skip=true` | Loại skip flag, kiểm output |
-| Hai BOM hashes khác | Timestamps, serial, resolution, serialization | Pin inputs, kiểm metadata |
-| `mvn dependency:tree` khác BOM | Scope/filters/goals/profile khác | Đối chiếu active scope và graph |
-| Fat JAR chứa thư viện ngoài BOM | Packaging plugin bổ sung/bundle code | Scan binary/package artifact |
-| Project deploy SBOM nhưng không thấy file ở root `target` | Attached artifact path/name khác build output | Phân biệt `bom.json` và classifier |
-| Test pass nhưng App không chạy bằng `java -jar` | Main JAR thiếu Jackson runtime dependencies | Dùng Exec Plugin/runtime classpath hoặc fat JAR |
-| `jq`/CycloneDX CLI không tìm thấy | Chưa cài công cụ ngoài Maven | Cài qua policy, không đổ lỗi cho SBOM |
-| Multi-module aggregate không đủ | Chạy `-pl` subset hoặc exclude modules | Build đúng full reactor, review output |
+| `target/bom.json` missing | Plugin unbound/not called, goal skipped, build failed before `package` | Check effective POM, phase, logs |
+| Plugin reports Maven offline unsupported | Goal requires online mode | Run on CI/build runner with proper repository access |
+| BOM schema is 1.7 despite expecting 1.6 | Mixed up SNAPSHOT docs with plugin 2.9.3 | Pin plugin and set `schemaVersion=1.6` |
+| Only XML produced, no JSON | `outputFormat=xml` | Use `json` or `all` |
+| BOM located in another folder | `outputDirectory` overridden | Read effective POM/config |
+| JUnit absent from BOM | `includeTestScope=false` | Set `true` if policy requires test inventory |
+| Provided dependency still appears | `includeProvidedScope=true` | Clarify intended scope |
+| Jackson transitives missing | Different graph/plugin settings, exclusions, or version mediation | Inspect `dependency:tree`, effective POM |
+| BOM lists internal module without its JAR | Aggregate describes modules; packaging/goal differs | Check module outputs and scopes |
+| BOM includes unshipped package | Maven graph includes provided/unused dependencies | Combine with binary inventory |
+| BOM lacks container OS libs | Maven does not manage OS packages | Generate image/OS SBOM separately |
+| Valid BOM yet scanner reports CVEs | Inventory differs from security analysis | Triage advisory, update, and re-scan |
+| No CVEs inside SBOM | Plugin creates inventory, does not scan | Use a vulnerability scanner |
+| BOM shows license name yet legal review incomplete | Metadata differs from legal assessment | Check primary license source/policy |
+| Consumer rejects schema | Consumer supports a different CycloneDX version | Pick compatible plugin/schema |
+| BOM skipped in CI | `cyclonedx.skip=true` | Remove skip flag; verify outputs |
+| Two BOM hashes differ | Timestamps, serial, resolution, serialization | Pin inputs and inspect metadata |
+| `mvn dependency:tree` differs from BOM | Different scopes, filters, goals, or profiles | Reconcile active scopes and graphs |
+| Fat JAR contains libraries outside BOM | Packaging plugin bundled extra code | Scan binary/package artifact |
+| Project deploys SBOM yet missing in root `target` | Attached artifact path/name differs from build output | Distinguish `bom.json` from classifier artifact |
+| Tests pass yet App fails with `java -jar` | Main JAR lacks Jackson runtime dependencies | Use Exec Plugin, runtime classpath, or fat JAR |
+| `jq`/CycloneDX CLI not found | External tools not installed | Install per policy; do not blame the SBOM |
+| Multi-module aggregate incomplete | Built `-pl` subset or excluded modules | Build full reactor and review output |
 
-### 18.1. Quy trình điều tra sáu bước
+### 18.1. Six-step investigation workflow
 
-1. Ghi đúng Maven command, source commit, JDK, plugin/schema version và profiles.
-2. Xác minh Maven dependency graph bằng `dependency:tree`.
-3. Kiểm tra CycloneDX goal đã chạy, output path, include scope flags.
-4. Đọc JSON: metadata.component, components, dependencies, purls.
-5. Validate JSON/schema; kiểm inventory đối chiếu với scope/release artifact.
-6. Nếu làm security gate, chạy scanner/policy riêng, lưu remediation quyết định và regenerate SBOM sau thay đổi.
+1. Record exact Maven command, source commit, JDK, plugin/schema versions, and profiles.
+2. Verify the Maven dependency graph via `dependency:tree`.
+3. Confirm the CycloneDX goal executed, output path, and include-scope flags.
+4. Inspect the JSON: `metadata.component`, `components`, `dependencies`, `purls`.
+5. Validate JSON/schema; reconcile inventory against scope and release artifact.
+6. For security gating, run separate scanners/policies, record remediation decisions, and regenerate the SBOM after changes.
 
 ---
 
-## 19. Một số điểm chuyên sâu để không báo cáo sai
+## 19. Deeper points to avoid misreporting
 
-### 19.1. BOM không phải lockfile
+### 19.1. A BOM is not a lockfile
 
-CycloneDX BOM liệt kê components trong một build, nhưng không tự bắt Maven **lần build sau** phải resolve đúng các version đã ghi. Nếu cần inputs bất biến, phải dùng dependency pinning, repository controls và checksum/provenance trong pipeline.
+A CycloneDX BOM lists components from one build, but it does not force Maven to resolve those exact versions on **the next build**. For immutable inputs, use dependency pinning, repository controls, and pipeline checksums/provenance.
 
-### 19.2. Maven plugins là build tools
+### 19.2. Maven plugins are build tools
 
-CycloneDX Maven Plugin tạo SBOM dựa trên project dependency graph; không được mặc định **mọi Maven plugins và transitive dependencies của plugins** đều là runtime components trong main JAR. Nếu cần build environment SBOM, phải định nghĩa scope inventory mở rộng và công cụ kiểm kê phù hợp.
+CycloneDX Maven Plugin builds SBOMs from the project dependency graph; do not assume **Maven plugins and plugin transitive dependencies** are automatically included as runtime components in the main JAR. If a build-environment SBOM is needed, define an extended inventory scope and appropriate tooling.
 
-### 19.3. Shading/relocation và bytecode bundling
+### 19.3. Shading/relocation and bytecode bundling
 
-Shade Plugin có thể gộp classes từ libraries vào cùng main JAR, relocation package names hoặc minimize dependencies. Maven graph giúp biết inputs, nhưng final binary layout có thể khác. Để phản ánh shipped artifact, kết hợp package/binary analysis; không suy ra “có nguyên JAR dependency bên trong” chỉ từ graph.
+The Shade Plugin can merge library classes into the main JAR, relocate package names, or minimize dependencies. The Maven graph shows inputs, while the final binary layout may differ. To accurately reflect the shipped artifact, combine with package/binary analysis rather than assuming "full dependency JARs sit inside" from the graph alone.
 
-### 19.4. Optional và provided không đồng nghĩa an toàn
+### 19.4. `optional` and `provided` do not mean safe
 
-Một dependency có scope `provided` có thể tồn tại trong application server/runtime và vẫn chịu rủi ro security. Một dependency optional có thể được consumer kích hoạt trong context khác. Tùy inventory goal, bạn có thể cần SBOM khác cho runtime image/container.
+A `provided`-scope dependency can still exist in the application server/runtime and carry security risk. An optional dependency may be activated by a consumer in another context. Depending on your inventory objective, you may need a separate SBOM for the runtime image/container.
 
 ### 19.5. Private Maven repositories
 
-Đồ thị có thể chứa internal GAV. Cần quyết định SBOM nào được chia sẻ nội bộ, với khách hàng hoặc công khai. Hãy tránh đưa credentials vào SBOM hay logs; nếu system nhận SBOM ngoài tổ chức yêu cầu auth, dùng secret injection và kiểm quyền.
+The graph can contain internal GAVs. Decide which SBOMs may be shared internally, with customers, or publicly. Avoid exposing credentials in SBOMs or logs; if external SBOM ingestion systems require auth, use secret injection and access controls.
 
-### 19.6. Cùng package nhưng hai classifiers
+### 19.6. Same package with two classifiers
 
-Maven coordinates có thể bao gồm type/classifier. Nếu hai artifacts cùng group/artifact/version nhưng classifier khác và thực sự khác bytes/role, quality process cần giữ identity đủ chi tiết. Đừng gộp chúng vì `name` giống nhau.
+Maven coordinates can include `type` and `classifier`. If two artifacts share group/artifact/version yet differ in classifier and actual bytes/role, preserve sufficiently granular identity rather than collapsing them by `name`.
 
-### 19.7. SBOM diff giữa hai releases
+### 19.7. SBOM diff between two releases
 
-Một so sánh SBOM hữu ích phải nêu:
+A meaningful SBOM comparison should report:
 
-- Components added/removed.
-- Versions upgraded/downgraded.
-- Dependency paths changed.
-- Scopes hoặc exclusions thay đổi.
-- First-party modules có thay đổi không.
-- Dữ liệu license/source mới/thiếu.
-- Scan findings sau khi regenerate.
+- Added/removed components.
+- Upgraded/downgraded versions.
+- Changed dependency paths.
+- Altered scopes or exclusions.
+- Changes in first-party modules.
+- New or missing license/source metadata.
+- Scan findings after regeneration.
 
-Một JSON diff văn bản thuần có thể gây nhiễu do thứ tự components hoặc timestamps, nên dùng comparator theo SBOM schema khi muốn diff ngữ nghĩa.
-
----
-
-## 20. Bài tập thực hành
-
-### Bài A — Direct và transitive
-
-POM chỉ khai `jackson-databind`. Hãy giải thích vì sao `jackson-core` và `jackson-annotations` có thể xuất hiện trong `dependency:tree` và SBOM.
-
-### Bài B — Maven BOM vs SBOM
-
-Một Maven BOM trong `dependencyManagement` quản lý 30 artifacts, nhưng project chỉ dùng 5. Vì sao CycloneDX SBOM không nên tự liệt kê cả 30 chỉ vì chúng được quản lý phiên bản?
-
-### Bài C — Build demo
-
-Tạo ba files của mục 7, chạy `mvn -B -ntp clean verify`, xác nhận 2 tests PASS và hai files `target/bom.json`/`target/bom.xml`.
-
-### Bài D — Chạy Java
-
-Chạy `mvn -q -Dexec.mainClass=vn.example.sbom.App exec:java`. Kiểm stdout `SBOM DEMO: OK`. Vì sao thin JAR không chạy được bằng `java -jar` nếu Jackson JARs không có trên classpath?
-
-### Bài E — Đọc JSON
-
-Dùng `python3 -m json.tool` hoặc PowerShell parser để kiểm syntax. Mở `bomFormat`, `specVersion`, `metadata.component`, `components` và `dependencies`. Bạn đang xem inventory hay vulnerability report?
-
-### Bài F — JSON schema
-
-Nếu đã cài CycloneDX CLI, chạy validate `--input-version v1_6 --fail-on-errors`. Vì sao JSON syntax check không đủ?
-
-### Bài G — So tree với BOM
-
-Chạy `mvn dependency:tree` và đọc danh sách Jackson components trong BOM. Những packages nào là direct, những packages nào là transitive?
-
-### Bài H — Test scope
-
-Đổi `includeTestScope` sang true, build lại và so BOM. Vì sao JUnit xuất hiện nhiều hơn nhưng không có nghĩa shipped application JAR chứa JUnit?
-
-### Bài I — Provided scope
-
-Một WAR project phụ thuộc servlet API với `provided` scope. Nếu SBOM include provided, danh sách đó có được coi là các libraries đóng gói trong WAR không?
-
-### Bài J — Version mediation
-
-Một dependency mới kéo phiên bản Jackson khác với version được quản lý trong `dependencyManagement`. Làm thế nào xác định version thực sự được Maven chọn trước khi báo SBOM đúng?
-
-### Bài K — Multi-module
-
-Với reactor có `model-core` và `api-app`, khi nào dùng `makeBom` và khi nào dùng `makeAggregateBom`? `outputReactorProjects` ảnh hưởng tới files như thế nào?
-
-### Bài L — Scanner
-
-File SBOM không có trường `vulnerabilities`. Có được kết luận ứng dụng không có CVE? Hãy mô tả công cụ/bước bổ sung.
-
-### Bài M — Build artifact identity
-
-Một CI job tạo SBOM từ commit mới nhưng lấy JAR từ cache commit cũ. Điều gì sai? Cần lưu SHA-256/commit/build identity nào để phát hiện?
-
-### Bài N — SBOM cho fat JAR/container
-
-Một Java application được đóng trong container có JRE, OS libraries và browser assets. Vì sao BOM chỉ từ Maven graph chưa thể là inventory toàn bộ image?
-
-### Bài O — CI security gate
-
-Thiết kế flow Maven clean verify → validate SBOM JSON/schema → inventory checks → vulnerability scan/policy → publish. Chỉ rõ bước nào phải trả nonzero khi sai.
-
-### Bài P — Cấu hình version/schema
-
-Vì sao không nên dùng plugin 2.9.3 nhưng copy `schemaVersion=1.7` từ tài liệu SNAPSHOT 2.10? Cần kiểm tra gì ở consumer nhận SBOM?
-
-### Bài Q — Optional/exclusion
-
-Nếu một dependency bị `<exclusions>` loại bỏ, SBOM từ resolved graph nên thể hiện điều gì? Có cần kiểm thêm packaged binary không?
-
-### Bài R — SBOM mới sau remediation
-
-Sau khi nâng cấp Jackson dependency, hãy regenerate SBOM, so component version/purl và dependency edges, chạy lại unit tests, rồi đưa SBOM mới đi quét security.
+A plain-text JSON diff can be noisy due to component ordering or timestamps; use an SBOM schema-aware diff tool for semantic comparisons.
 
 ---
 
-## 21. Checklist trước khi đưa SBOM vào quy trình phát hành
+## 20. Practice exercises
 
-- [ ] Đã chốt phạm vi: runtime/library inventory, test/build inventory hay release/container inventory.
-- [ ] Đã xác minh source commit và Maven project GAV.
-- [ ] Đã xem `dependency:tree` để hiểu direct/transitive dependencies.
-- [ ] Các Maven dependencies/versions/profiles đã được kiểm soát.
-- [ ] CycloneDX plugin và schema version được ghim theo consumer compatibility.
-- [ ] `makeBom` hoặc `makeAggregateBom` được chọn đúng single/multi-module.
-- [ ] Các scope include flags được quyết định tường minh; biết mặc định test=false.
-- [ ] Đã kiểm `target/bom.json` và `target/bom.xml` thuộc build hiện tại.
-- [ ] JSON parse thành công, schema validation CycloneDX đúng version.
-- [ ] `metadata.component` mô tả đúng project/release.
-- [ ] Các component quan trọng có GAV/version/purl đáng tin.
-- [ ] Graph `dependencies[].ref/dependsOn` có thể truy đường đi cần thiết.
-- [ ] Không nhầm BOM trong dependencyManagement với SBOM inventory.
-- [ ] Không nhầm một SBOM hợp lệ với “không có vulnerability”.
-- [ ] Đã đánh giá license/source metadata thiếu/sai nếu policy yêu cầu.
-- [ ] Với fat JAR/WAR/container, có kiểm kê final artifact/runtime image riêng.
-- [ ] CI không skip CycloneDX hoặc test gate trong release workflow.
-- [ ] SBOM được lưu cùng artifact checksum, commit, toolchain và build job.
-- [ ] Có quy trình cập nhật SBOM sau thay đổi dependencies hoặc bản vá.
-- [ ] Không public internal dependencies/metadata ngoài phạm vi cho phép.
-- [ ] Mismatch schema, thiếu inventory hoặc policy failure làm CI trả nonzero.
+### Exercise A — Direct and transitive
 
-**Kết luận:** Maven `dependency:tree` cho thấy những dependencies mà Maven thực sự phân giải; **CycloneDX Maven Plugin** biến inventory và quan hệ ấy thành **SBOM JSON/XML** có cấu trúc, mang định danh Maven GAV/PURL, components và dependency edges. SBOM đặc biệt hữu ích để theo dõi **phụ thuộc bắc cầu** và liên kết bản kê với release artifact. Tuy vậy nó không tự là vulnerability scan, không luôn bao phủ final runtime image và không thay kiểm thử. Một quy trình đáng tin cần **đúng scope, đúng schema, graph được xác minh, artifact identity và CI controls**.
+The POM only declares `jackson-databind`. Explain why `jackson-core` and `jackson-annotations` appear in `dependency:tree` and the SBOM.
 
-## 22. Tài liệu chính thức
+### Exercise B — Maven BOM vs. SBOM
 
-- [CycloneDX Maven Plugin — Introduction](https://cyclonedx.github.io/cyclonedx-maven-plugin/): mục đích, goals, output formats, scope options và classifier.
-- [CycloneDX Maven Plugin — makeBom](https://cyclonedx.github.io/cyclonedx-maven-plugin/makeBom-mojo.html): sinh BOM theo module.
-- [CycloneDX Maven Plugin — makeAggregateBom](https://cyclonedx.github.io/cyclonedx-maven-plugin/makeAggregateBom-mojo.html): aggregate reactor, outputReactorProjects, include scopes.
-- [CycloneDX Maven Plugin — Releases](https://github.com/CycloneDX/cyclonedx-maven-plugin/releases): xác nhận plugin versions đã phát hành.
-- [CycloneDX Specification — Overview](https://cyclonedx.org/specification/overview/): components, dependencies, metadata, vulnerabilities và schema evolution.
-- [CycloneDX — Software Dependencies Use Case](https://cyclonedx.org/use-cases/software-dependencies/): `bom-ref`, PURL và dependency relationships.
-- [CycloneDX Specification 1.6 — JSON](https://cyclonedx.org/docs/1.6/json/): cấu trúc SBOM và schema.
-- [CycloneDX CLI](https://github.com/CycloneDX/cyclonedx-cli): `validate`, convert/diff và schema validation.
+A Maven BOM in `dependencyManagement` manages 30 artifacts, yet a project uses only 5. Why shouldn't the CycloneDX SBOM list all 30 merely because their versions are managed?
+
+### Exercise C — Build the demo
+
+Create the three files from section 7, run `mvn -B -ntp clean verify`, and confirm 2 PASSING tests plus `target/bom.json` and `target/bom.xml`.
+
+### Exercise D — Run Java
+
+Run `mvn -q -Dexec.mainClass=vn.example.sbom.App exec:java`. Verify stdout `SBOM DEMO: OK`. Why can't the thin JAR run via `java -jar` without Jackson JARs on the classpath?
+
+### Exercise E — Read the JSON
+
+Use `python3 -m json.tool` or PowerShell's parser to check syntax. Open `bomFormat`, `specVersion`, `metadata.component`, `components`, and `dependencies`. Are you looking at an inventory or a vulnerability report?
+
+### Exercise F — JSON schema
+
+If CycloneDX CLI is installed, run validate `--input-version v1_6 --fail-on-errors`. Why is a JSON syntax check alone insufficient?
+
+### Exercise G — Compare tree against BOM
+
+Run `mvn dependency:tree` and inspect the Jackson components in the BOM. Which packages are direct, and which are transitive?
+
+### Exercise H — Test scope
+
+Set `includeTestScope` to `true`, rebuild, and compare the BOM. Why do more JUnit components appear without implying the shipped application JAR contains JUnit?
+
+### Exercise I — Provided scope
+
+A WAR project depends on the servlet API with `provided` scope. If the SBOM includes `provided`, should that list be treated as libraries packaged inside the WAR?
+
+### Exercise J — Version mediation
+
+A new dependency pulls a different Jackson version than the one managed in `dependencyManagement`. How do you confirm which version Maven actually selected before reporting the SBOM as accurate?
+
+### Exercise K — Multi-module
+
+In a reactor with `model-core` and `api-app`, when do you use `makeBom` vs. `makeAggregateBom`? How does `outputReactorProjects` affect output files?
+
+### Exercise L — Scanner
+
+The SBOM file has no `vulnerabilities` field. Can you conclude the app has no CVEs? Describe the additional tools/steps required.
+
+### Exercise M — Build artifact identity
+
+A CI job generates an SBOM from a new commit while reusing a JAR from an older commit's cache. What is wrong, and which SHA-256/commit/build identities must be recorded to catch this?
+
+### Exercise N — SBOM for fat JARs/containers
+
+A Java application is packaged in a container alongside a JRE, OS libraries, and browser assets. Why isn't a Maven-graph BOM alone a complete image inventory?
+
+### Exercise O — CI security gate
+
+Design a pipeline flow: Maven clean verify → validate SBOM JSON/schema → inventory checks → vulnerability scan/policy → publish. Specify which steps must return nonzero on failure.
+
+### Exercise P — Version/schema configuration
+
+Why shouldn't you use plugin 2.9.3 while copying `schemaVersion=1.7` from 2.10 SNAPSHOT docs? What must you check on the SBOM consumer?
+
+### Exercise Q — Optional/exclusion
+
+If a dependency is removed via `<exclusions>`, what should the resolved-graph SBOM show? Is checking the packaged binary still necessary?
+
+### Exercise R — Updated SBOM after remediation
+
+After upgrading the Jackson dependency, regenerate the SBOM, compare component versions/PURLs and dependency edges, rerun unit tests, and feed the new SBOM into security scanning.
+
+---
+
+## 21. Pre-release SBOM adoption checklist
+
+- [ ] Scope finalized: runtime/library inventory, test/build inventory, or release/container inventory.
+- [ ] Source commit and Maven project GAV verified.
+- [ ] `dependency:tree` inspected to understand direct and transitive dependencies.
+- [ ] Maven dependencies, versions, and profiles controlled.
+- [ ] CycloneDX plugin and schema version pinned per consumer compatibility.
+- [ ] `makeBom` or `makeAggregateBom` chosen appropriately for single/multi-module.
+- [ ] Scope include flags decided explicitly; aware that `test=false` by default.
+- [ ] Verified `target/bom.json` and `target/bom.xml` belong to the current build.
+- [ ] JSON parses cleanly and passes CycloneDX schema validation for the target version.
+- [ ] `metadata.component` accurately describes the project/release.
+- [ ] Critical components carry reliable GAV/version/PURL values.
+- [ ] `dependencies[].ref/dependsOn` graph allows tracing required paths.
+- [ ] `dependencyManagement` BOM is not confused with SBOM inventory.
+- [ ] Valid SBOM is not confused with "zero vulnerabilities".
+- [ ] Missing/inaccurate license/source metadata evaluated if policy requires.
+- [ ] For fat JARs/WARs/containers, separate final artifact/runtime image inventory performed.
+- [ ] CI never skips CycloneDX or test gates in release workflows.
+- [ ] SBOM archived alongside artifact checksum, commit, toolchain, and build job ID.
+- [ ] Process exists to update the SBOM after dependency changes or patches.
+- [ ] Internal dependencies/metadata not published outside authorized boundaries.
+- [ ] Schema mismatches, incomplete inventories, or policy failures return nonzero in CI.
+
+**Conclusion:** Maven `dependency:tree` reveals the dependencies Maven actually resolves; **CycloneDX Maven Plugin** turns that inventory and those relationships into a structured **JSON/XML SBOM** carrying Maven GAV/PURL identifiers, components, and dependency edges. SBOMs are especially valuable for tracking **transitive dependencies** and tying inventories to release artifacts. Still, an SBOM is not a vulnerability scan on its own, does not always cover the final runtime image, and does not replace testing. A reliable workflow requires **the right scope, right schema, verified graph, artifact identity, and CI controls**.
+
+## 22. Official documentation
+
+- [CycloneDX Maven Plugin — Introduction](https://cyclonedx.github.io/cyclonedx-maven-plugin/): purpose, goals, output formats, scope options, and classifier.
+- [CycloneDX Maven Plugin — makeBom](https://cyclonedx.github.io/cyclonedx-maven-plugin/makeBom-mojo.html): per-module BOM generation.
+- [CycloneDX Maven Plugin — makeAggregateBom](https://cyclonedx.github.io/cyclonedx-maven-plugin/makeAggregateBom-mojo.html): aggregate reactor, `outputReactorProjects`, include scopes.
+- [CycloneDX Maven Plugin — Releases](https://github.com/CycloneDX/cyclonedx-maven-plugin/releases): verifying released plugin versions.
+- [CycloneDX Specification — Overview](https://cyclonedx.org/specification/overview/): components, dependencies, metadata, vulnerabilities, and schema evolution.
+- [CycloneDX — Software Dependencies Use Case](https://cyclonedx.org/use-cases/software-dependencies/): `bom-ref`, PURL, and dependency relationships.
+- [CycloneDX Specification 1.6 — JSON](https://cyclonedx.org/docs/1.6/json/): SBOM structure and schema.
+- [CycloneDX CLI](https://github.com/CycloneDX/cyclonedx-cli): `validate`, convert/diff, and schema validation.
 - [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): resolved dependency graph, filters.
 - [Apache Maven Dependency Plugin — JSON Tree Format](https://maven.apache.org/plugins/maven-dependency-plugin/examples/tree-mojo.html): outputType JSON, DOT, GraphML.
-- [Apache Maven — Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): scopes, mediation, transitive dependencies, dependencyManagement.
-- [Apache Maven — Multi-Module Reactor](https://maven.apache.org/guides/mini/guide-multiple-modules.html): project relationships và selected reactor modules.
-- [Package URL Specification](https://github.com/package-url/purl-spec): cách định danh package.
-- [Maven Central — Jackson Databind 2.18.3](https://central.sonatype.com/artifact/com.fasterxml.jackson.core/jackson-databind/2.18.3): tọa độ dependency minh họa.
+- [Apache Maven — Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): scopes, mediation, transitive dependencies, `dependencyManagement`.
+- [Apache Maven — Multi-Module Reactor](https://maven.apache.org/guides/mini/guide-multiple-modules.html): project relationships and selected reactor modules.
+- [Package URL Specification](https://github.com/package-url/purl-spec): package identification specification.
+- [Maven Central — Jackson Databind 2.18.3](https://central.sonatype.com/artifact/com.fasterxml.jackson.core/jackson-databind/2.18.3): illustrative dependency coordinates.

@@ -1,52 +1,52 @@
-# Thứ tự giải phóng theo quan hệ phụ thuộc
+# Release Order Based on Dependency Relationships
 
-Trong một ứng dụng Java dùng **Dependency Injection (DI)**, các đối tượng thường được lắp ghép theo một thứ tự dễ hiểu: tạo tài nguyên cơ sở trước, tạo cộng tác viên dựa trên tài nguyên đó sau, cuối cùng tạo thành phần nhận công việc. Khi dừng ứng dụng, nếu đóng tài nguyên cơ sở quá sớm, các đối tượng đang sử dụng nó có thể thất bại ngay trong quá trình dừng.
+In a Java application using **Dependency Injection (DI)**, objects are typically wired in an intuitive order: create foundational resources first, create collaborators built on top of those resources next, and finally create the component that accepts work. When stopping the application, closing a foundational resource too early can cause the objects still using it to fail during shutdown.
 
-Ví dụ: một `JobWorker` cần `OrderRepository`, còn repository cần `ConnectionPool`. Khi khởi động, ta có thể tạo pool rồi repository rồi worker. Khi shutdown, cần **dừng worker trước khi đóng repository**, và **đóng repository trước khi đóng pool** nếu việc dọn dẹp repository còn cần pool hoạt động.
+For example: a `JobWorker` needs an `OrderRepository`, and the repository needs a `ConnectionPool`. At startup, you can create the pool, then the repository, then the worker. At shutdown, you must **stop the worker before closing the repository**, and **close the repository before closing the pool** if repository cleanup still requires the pool to stay active.
 
-Đó là nguyên tắc trọng tâm của bài **Sở hữu tài nguyên**:
+That is the central principle of the **Resource Ownership** topic:
 
-> Nếu A phụ thuộc vào B và cần B còn hoạt động để hoàn tất việc dừng hoặc giải phóng, hãy **dừng/đóng A trước, rồi mới đóng B**. Việc giải phóng thường diễn ra theo thứ tự ngược với các quan hệ phụ thuộc khi khởi tạo.
+> If A depends on B and needs B to remain active in order to finish stopping or releasing, **stop/close A first, and only then close B**. Release typically happens in the reverse order of dependency relationships at initialization.
 
-Nguyên tắc này cần đi cùng hai câu hỏi: **ai sở hữu tài nguyên**, và **tài nguyên đang được những ai sử dụng**. DI giúp làm rõ cách cung cấp dependency, còn composition root và cơ chế quản lý vòng đời phải giải quyết việc đóng tài nguyên đúng lúc. Ta sẽ thực hành bằng Java thuần trước khi liên hệ tới DI container.
+This principle goes hand in hand with two questions: **who owns the resource**, and **who is currently using the resource**. DI clarifies how dependencies are provided, while the composition root and lifecycle management mechanisms must ensure resources are closed at the right time. We will practice in plain Java before connecting this to DI containers.
 
-## 1. Vì sao thứ tự đóng quan trọng?
+## 1. Why Does Closing Order Matter?
 
-Giả sử một ứng dụng xử lý job có đồ thị phụ thuộc:
+Suppose a job-processing application has this dependency graph:
 
 ```text
-              Phụ thuộc khi hoạt động
+              Runtime dependencies
       ┌────────────────────────────┐
       │ JobWorker                  │
       │   └── OrderRepository      │
       │         └── ConnectionPool │
       └────────────────────────────┘
 
-      Tạo:   ConnectionPool → OrderRepository → JobWorker
-      Đóng:  JobWorker → OrderRepository → ConnectionPool
+      Create: ConnectionPool → OrderRepository → JobWorker
+      Close:  JobWorker → OrderRepository → ConnectionPool
 ```
 
-Khi còn hoạt động, `JobWorker` dùng repository để lưu trạng thái job. Repository dùng connection từ pool để ghi dữ liệu. Nếu pool bị đóng trước, worker đang hoàn tất một job hoặc repository đang flush dữ liệu có thể nhận lỗi “connection pool closed”.
+While active, `JobWorker` uses the repository to persist job state. The repository uses connections from the pool to write data. If the pool is closed first, a worker finishing a job or a repository flushing data may hit a "connection pool closed" error.
 
-Với sơ đồ có hướng:
+With a directed diagram:
 
 ```text
 A ──depends on──► B
 ```
 
-thì cách hiểu thường là:
+the usual interpretation is:
 
-- **Tạo:** cần có B để xây hoặc cấu hình A.
-- **Dùng:** A có thể gọi B khi xử lý công việc.
-- **Giải phóng:** nếu A còn cần B trong lúc dừng, hãy đóng A rồi mới đóng B.
+- **Creation:** B is needed to construct or configure A.
+- **Usage:** A may call B while processing work.
+- **Release:** if A still needs B during shutdown, close A first and then close B.
 
-Đây là **quan hệ thứ tự một phần** giữa các đối tượng, không nhất thiết là một danh sách tuyến tính duy nhất. Với một object graph không có chu trình, có thể tạo theo thứ tự phù hợp với chiều phụ thuộc và đóng theo thứ tự ngược. Những đối tượng độc lập có thể được giải phóng theo nhiều thứ tự khác nhau.
+This is a **partial order** among objects, not necessarily a single linear list. For an acyclic object graph, creation can follow dependency direction and closing can follow the reverse order. Independent objects may be released in different orders.
 
-Điều kiện “A cần B khi dừng” rất quan trọng: có những đối tượng không cần gọi dependency trong `close()`, nhưng vẫn phải **ngừng sử dụng** B trước khi B bị đóng. Nếu A có thread hoặc callback còn chạy, chỉ gọi `A.close()` mà không chờ nó thật sự ngừng có thể chưa đủ.
+The condition "A needs B during shutdown" is important: some objects do not need to call their dependency inside `close()`, yet still must **stop using** B before B is closed. If A has threads or callbacks still running, calling `A.close()` without waiting for it to truly stop may not be enough.
 
-## 2. Sở hữu tài nguyên khác với việc giữ tham chiếu
+## 2. Resource Ownership Differs from Holding a Reference
 
-Trong DI, một service có thể **nhận** một client hoặc pool qua constructor:
+In DI, a service may **receive** a client or pool through its constructor:
 
 ```java
 final class NotificationService {
@@ -62,45 +62,45 @@ final class NotificationService {
 }
 ```
 
-`NotificationService` sử dụng `MailClient`, nhưng từ việc inject **không thể suy ra** `NotificationService` sở hữu client và được phép đóng nó. Nếu một client dùng chung được cung cấp cho nhiều service, việc một service tự đóng client có thể phá hỏng các service còn lại.
+`NotificationService` uses `MailClient`, yet from injection alone **you cannot infer** that `NotificationService` owns the client and is allowed to close it. If a shared client is supplied to multiple services, one service closing the client itself can break all the remaining services.
 
-Hãy tách ba vai trò:
+Separate three roles:
 
-| Vai trò | Trách nhiệm | Ví dụ |
+| Role | Responsibility | Example |
 |---|---|---|
-| **Owner (chủ sở hữu)** | Tạo hoặc tiếp nhận quyền sở hữu, quyết định khi nào đóng và chỉ đóng theo hợp đồng | Composition root quản lý pool ứng dụng |
-| **Consumer (bên sử dụng)** | Gọi hành vi của dependency; tuân thủ thời gian sống của dependency | `NotificationService` dùng `MailClient` |
-| **Borrower (bên mượn)** | Được dùng tài nguyên trong một phạm vi có hạn, thường phải trả về hoặc kết thúc quyền mượn theo API | Repository mượn connection từ pool |
+| **Owner** | Creates or receives ownership, decides when to close, and closes only per contract | Composition root manages the application pool |
+| **Consumer** | Invokes the dependency's behavior; respects the dependency's lifetime | `NotificationService` uses `MailClient` |
+| **Borrower** | Uses a resource within a bounded scope, typically must return or end the borrow per API | Repository borrows a connection from a pool |
 
-Một đối tượng có thể đồng thời là consumer của tài nguyên này và owner của tài nguyên khác. Vì vậy **không dùng quy tắc máy móc “ai nhận vào constructor thì phải đóng”**. Quyền sở hữu phải được nói rõ ở constructor/factory/API và nơi lắp ghép.
+An object can simultaneously be a consumer of one resource and the owner of another. Therefore, **do not use a mechanical rule like "whoever receives something in a constructor must close it."** Ownership must be stated explicitly in constructors/factories/APIs and at the assembly site.
 
-### Hai cách cấp cùng một interface, nghĩa vụ đóng khác nhau
+### Two Ways to Provide the Same Interface, Different Closing Obligations
 
-**Dependency dùng chung**:
+**Shared dependency**:
 
 ```java
 MailClient sharedClient = createMailClient();
 NotificationService first = new NotificationService(sharedClient);
 NotificationService second = new NotificationService(sharedClient);
 
-// Composition root/chủ sở hữu đóng sharedClient ở shutdown,
-// sau khi first và second đã dừng sử dụng nó.
+// Composition root/owner closes sharedClient at shutdown,
+// after first and second have stopped using it.
 ```
 
-**Tài nguyên cấp riêng cho một thao tác**:
+**Resource issued exclusively for a single operation**:
 
 ```java
 try (MailSession session = sessionFactory.open()) {
     session.send(recipient, message);
 }
-// session được trả về/đóng theo hợp đồng của factory.
+// session is returned/closed according to the factory's contract.
 ```
 
-Hai đoạn trên là **phác họa** với các kiểu do ứng dụng định nghĩa. Ở đoạn thứ hai, `try-with-resources` thể hiện bên nhận session có trách nhiệm kết thúc phạm vi dùng của nó. Không nên suy ra `MailClient.close()` hay `MailSession.close()` luôn có cùng tác dụng: với pool, lệnh “close connection” đôi khi chỉ trả connection về pool.
+The two snippets above are **sketches** with application-defined types. In the second snippet, `try-with-resources` shows that the session recipient is responsible for ending its usage scope. Do not infer that `MailClient.close()` and `MailSession.close()` always have the same effect: with a pool, "close connection" sometimes merely returns the connection to the pool.
 
-## 3. Thứ tự giải phóng của một đồ thị có nhiều nhánh
+## 3. Release Order in a Branching Graph
 
-Hệ thống thực tế hiếm khi chỉ có một chuỗi thẳng. Giả sử:
+Real systems rarely form a single straight chain. Suppose:
 
 ```text
                   HttpListener
@@ -116,13 +116,13 @@ Hệ thống thực tế hiếm khi chỉ có một chuỗi thẳng. Giả sử:
                   ConnectionPool
 ```
 
-`HttpListener` chỉ nhận request, `OrderService` gọi hai cộng tác viên, và cả repository lẫn audit client cùng dùng pool. Các ràng buộc quan trọng là:
+`HttpListener` only accepts requests, `OrderService` calls two collaborators, and both the repository and audit client use the pool. Key constraints are:
 
-- Phải **ngừng listener và chờ các request đang xử lý** trước khi đóng những service mà request cần.
-- `OrderRepository` và `AuditClient` phải ngừng sử dụng pool trước khi pool đóng.
-- Pool phải được **đóng một lần bởi owner**, cho dù nhiều consumer đang giữ tham chiếu tới nó.
+- You must **stop the listener and wait for in-flight requests** before closing the services those requests need.
+- `OrderRepository` and `AuditClient` must stop using the pool before the pool closes.
+- The pool must be **closed once by its owner**, even though multiple consumers hold references to it.
 
-Có thể có nhiều thứ tự đóng hợp lệ, ví dụ:
+There may be multiple valid closing orders, for example:
 
 ```text
 HttpListener
@@ -132,35 +132,35 @@ HttpListener
   → ConnectionPool
 ```
 
-hoặc đổi chỗ `OrderRepository` và `AuditClient` nếu chúng độc lập trong shutdown. Không cần áp đặt thứ tự giữa hai thành phần không có ràng buộc phụ thuộc.
+or swapping `OrderRepository` and `AuditClient` if they are independent during shutdown. There is no need to impose an order between two components with no dependency constraint.
 
-Khi thiết kế quy trình shutdown, nên nhìn graph theo **quan hệ sử dụng và ownership**, thay vì đơn thuần đóng ngược tất cả trường trong một class bất kỳ.
+When designing a shutdown procedure, look at the graph in terms of **runtime usage relationships and ownership**, rather than blindly closing every field of some class in reverse.
 
-### Mẹo hình dung
+### Mental Tip
 
-Nếu A có thể gọi B sau khi nhận lệnh dừng, B phải còn sẵn sàng cho tới khi A đã dừng hẳn.
+If A can still call B after receiving a stop signal, B must remain available until A has completely stopped.
 
 ```text
-Đang nhận việc
+Accepting work
     │
     ▼
-[Ngừng tiếp nhận việc mới]
+[Stop accepting new work]
     │
     ▼
-[Hoàn tất / hủy có kiểm soát công việc đang chạy]
+[Complete / controlled-cancel in-flight work]
     │
     ▼
-[Đóng consumer phụ thuộc vào pool]
+[Close consumers that depend on the pool]
     │
     ▼
-[Đóng pool và tài nguyên gốc]
+[Close the pool and root resources]
 ```
 
-Trong ứng dụng bất đồng bộ, giai đoạn “ngừng nhận” và “chờ công việc đang chạy” không thể thay bằng một biến `boolean` nếu còn callback, future hoặc thread đang hoạt động. Đây là quyết định lifecycle riêng của server, executor và message consumer.
+In asynchronous applications, the "stop accepting" and "wait for running work" phases cannot be replaced by a single `boolean` flag if callbacks, futures, or threads are still active. This is a dedicated lifecycle decision for servers, executors, and message consumers.
 
-## 4. Java giúp quản lý thứ tự bằng cách nào?
+## 4. How Does Java Help Manage Ordering?
 
-Java có giao diện `AutoCloseable` và câu lệnh `try-with-resources`:
+Java has the `AutoCloseable` interface and the `try-with-resources` statement:
 
 ```java
 interface Resource extends AutoCloseable {
@@ -169,9 +169,9 @@ interface Resource extends AutoCloseable {
 }
 ```
 
-Giao diện con này thu hẹp chữ ký `close()` để ví dụ không cần khai báo checked exception. Với tài nguyên thực, `AutoCloseable.close()` có thể ném `Exception`, vì vậy code phải tuân theo hợp đồng API cụ thể.
+This sub-interface narrows the `close()` signature so the example does not need to declare checked exceptions. With real resources, `AutoCloseable.close()` can throw `Exception`, so code must follow the specific API contract.
 
-Khi khai báo nhiều resource trong một `try-with-resources`, Java **tự đóng theo thứ tự ngược với thứ tự khai báo**:
+When declaring multiple resources in one `try-with-resources`, Java **automatically closes them in the reverse order of declaration**:
 
 ```java
 try (ConnectionPool pool = openPool();
@@ -180,31 +180,31 @@ try (ConnectionPool pool = openPool();
 
     worker.runOneJob();
 }
-// Java gọi worker.close(), repository.close(), pool.close().
+// Java calls worker.close(), repository.close(), pool.close().
 ```
 
-*Đây là pseudocode về thứ tự khi ba kiểu đều implement `AutoCloseable`; các hàm factory cần được định nghĩa trong ứng dụng.*
+*This is pseudocode illustrating ordering when all three types implement `AutoCloseable`; the factory functions must be defined in the application.*
 
-Cách này đặc biệt phù hợp cho một scope sở hữu vài tài nguyên có thứ tự tạo rõ ràng. Nó không tự giải quyết mọi tình huống:
+This approach is especially suited to a scope owning a few resources with a clear creation order. It does not automatically solve every situation:
 
-- Nếu một tài nguyên không do scope hiện tại sở hữu, scope này **không nên đóng nó**.
-- Nếu nhiều nhánh cùng dùng một tài nguyên chia sẻ, không đăng ký một instance ấy để đóng lặp ở nhiều owner.
-- Nếu resource được tạo động hoặc trong nhiều nhánh điều kiện, có thể cần một lifecycle manager hoặc một ngăn xếp cleanup theo quyền sở hữu.
-- Nếu dừng consumer mất thời gian hoặc là bất đồng bộ, cần đợi nó dừng theo hợp đồng trước khi trả về từ `close()` hoặc trước khi đóng dependency.
+- If a resource is not owned by the current scope, this scope **should not close it**.
+- If multiple branches share one shared resource, do not register that same instance for repeated closing across multiple owners.
+- If resources are created dynamically or across conditional branches, you may need a lifecycle manager or an ownership-based cleanup stack.
+- If stopping a consumer takes time or is asynchronous, you must wait for it to stop per contract before returning from `close()` or before closing dependencies.
 
-Điều quan trọng không phải cú pháp `try`, mà là các resource được cấp và giải phóng **theo cùng một hợp đồng ownership**.
+What matters is not the `try` syntax, but that resources are provisioned and released **under the same ownership contract**.
 
-## 5. Ví dụ Java thuần hoàn chỉnh: đóng theo thứ tự ngược khi lắp ghép
+## 5. Complete Plain Java Example: Closing in Reverse Order of Wiring
 
-Ví dụ sau thực hành với một graph có ba tầng:
+The following example practices with a three-layer graph:
 
 ```text
 Worker ──► Repository ──► Pool
 ```
 
-Composition root tạo `Pool`, sau đó `Repository`, cuối cùng `Worker`. Một `ResourceOwner` giữ **ngăn xếp các tài nguyên do nó sở hữu**; tài nguyên được đăng ký ngay sau khi tạo thành công, và khi đóng sẽ được lấy ra theo nguyên tắc LIFO (*last in, first out*).
+The composition root creates `Pool`, then `Repository`, and finally `Worker`. A `ResourceOwner` holds a **stack of resources it owns**; each resource is registered immediately after successful creation, and upon closing they are popped according to LIFO (*last in, first out*).
 
-Mã được thiết kế để người học thấy thứ tự đóng qua danh sách sự kiện mà **không cần database thật**. Lưu toàn bộ vào `OwnershipOrderDemo.java`, dùng Java 17 trở lên:
+The code is designed so learners can observe the closing order via an event list **without needing a real database**. Save everything into `OwnershipOrderDemo.java`, using Java 17 or higher:
 
 ```java
 import java.util.ArrayDeque;
@@ -215,7 +215,7 @@ import java.util.Objects;
 
 public final class OwnershipOrderDemo {
 
-    // Ví dụ chọn close() không ném checked exception.
+    // Example chooses close() without throwing checked exceptions.
     interface Managed extends AutoCloseable {
         @Override
         void close();
@@ -272,7 +272,7 @@ public final class OwnershipOrderDemo {
         @Override
         public void close() {
             if (!closed) {
-                // Ví dụ giả lập repository vẫn cần pool khi cleanup.
+                // Example simulates repository still needing pool during cleanup.
                 pool.ensureOpen();
                 events.add("close repository");
                 closed = true;
@@ -302,7 +302,7 @@ public final class OwnershipOrderDemo {
         @Override
         public void close() {
             if (!closed) {
-                // Giả định worker kiểm tra repository trước khi dừng.
+                // Assumes worker checks repository before stopping.
                 repository.ensureOpen();
                 events.add("close worker");
                 closed = true;
@@ -310,7 +310,7 @@ public final class OwnershipOrderDemo {
         }
     }
 
-    // Quản lý đúng những tài nguyên mà composition root sở hữu.
+    // Manages the exact resources owned by the composition root.
     static final class ResourceOwner implements Managed {
         private final Deque<Managed> owned = new ArrayDeque<>();
         private boolean closed;
@@ -320,7 +320,7 @@ public final class OwnershipOrderDemo {
             if (closed) {
                 throw new IllegalStateException("owner closed");
             }
-            owned.push(resource); // Đăng ký sau khi resource tạo thành công.
+            owned.push(resource); // Register after resource creation succeeds.
             return resource;
         }
 
@@ -334,7 +334,7 @@ public final class OwnershipOrderDemo {
             Throwable primary = null;
 
             // LIFO: worker, repository, pool.
-            // Cố gắng đóng hết dù một close() thất bại.
+            // Attempt to close all even if one close() fails.
             while (!owned.isEmpty()) {
                 Managed resource = owned.pop();
                 try {
@@ -376,7 +376,7 @@ public final class OwnershipOrderDemo {
         }
     }
 
-    // Composition root: lắp graph và xử lý startup thất bại.
+    // Composition root: wires the graph and handles startup failure.
     static Application bootstrap(
             List<String> events,
             boolean failAfterRepository) {
@@ -388,7 +388,7 @@ public final class OwnershipOrderDemo {
             Repository repository = owner.own(
                 new Repository(pool, events));
 
-            // Giả lập startup check thất bại sau khi tạo 2 tài nguyên.
+            // Simulate a failed startup check after creating 2 resources.
             if (failAfterRepository) {
                 throw new IllegalStateException(
                     "startup check failed");
@@ -398,7 +398,7 @@ public final class OwnershipOrderDemo {
             return new Application(worker, owner);
 
         } catch (RuntimeException | Error startupFailure) {
-            // Nếu startup lỗi, không trả về graph chưa hoàn chỉnh.
+            // If startup fails, do not return an incomplete graph.
             try {
                 owner.close();
             } catch (RuntimeException | Error cleanupFailure) {
@@ -422,14 +422,14 @@ public final class OwnershipOrderDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac OwnershipOrderDemo.java
 java OwnershipOrderDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 open pool
@@ -441,23 +441,23 @@ close repository
 close pool
 ```
 
-### Vì sao thứ tự đó đúng?
+### Why Is That Order Correct?
 
-`ResourceOwner.own(...)` chỉ đăng ký resource **sau khi constructor resource đó trả về**. Việc tạo graph theo chiều phụ thuộc đưa `Pool` vào stack trước, sau đó `Repository`, rồi `Worker`. `Deque.push(...)` đặt phần tử mới lên đầu stack; `pop()` lấy phần tử mới nhất trước, nên kết quả đóng là worker → repository → pool.
+`ResourceOwner.own(...)` only registers a resource **after that resource's constructor returns**. Building the graph in dependency order pushes `Pool` onto the stack first, then `Repository`, then `Worker`. `Deque.push(...)` places each new item on top of the stack; `pop()` retrieves the newest item first, so the closing sequence is worker → repository → pool.
 
-Trong ví dụ, `Worker.close()` gọi `repository.ensureOpen()` và `Repository.close()` gọi `pool.ensureOpen()`. Nếu ta đóng pool trước repository, hoặc đóng repository trước worker, lỗi `IllegalStateException` sẽ xuất hiện. Những lần kiểm tra đó mô phỏng một cleanup thực tế còn cần dependency sống để flush dữ liệu hoặc hủy đăng ký callback.
+In the example, `Worker.close()` calls `repository.ensureOpen()` and `Repository.close()` calls `pool.ensureOpen()`. If you closed the pool before the repository, or the repository before the worker, an `IllegalStateException` would occur. Those checks simulate real cleanup that still needs its dependency alive to flush data or unregister callbacks.
 
-Lệnh `Application.close()` chỉ gọi `owner.close()`. `Application` là ranh giới lifetime do caller sở hữu; `ResourceOwner` tập trung trách nhiệm đóng những resource của graph. Hai lần `close()` trong ví dụ là an toàn vì owner có cờ `closed`, nhưng **không nên mặc định mọi API close thực tế đều idempotent**.
+Calling `Application.close()` simply delegates to `owner.close()`. `Application` is the lifetime boundary owned by the caller; `ResourceOwner` centralizes closing the graph's resources. Calling `close()` twice in the example is safe because the owner has a `closed` flag, yet **you should not assume every real close API is idempotent**.
 
-### Phạm vi của ví dụ
+### Scope of the Example
 
-Code cố ý **chạy tuần tự**. `events` là `ArrayList`, các cờ `closed` là `boolean`; chúng không dùng để quản lý shutdown khi request đang chạy trên nhiều thread. Nếu có executor hoặc listener thật, bước dừng nhận việc và chờ công việc hoàn tất phải được thiết kế trước khi đóng dependency bên dưới.
+The code intentionally **runs sequentially**. `events` is an `ArrayList`, and the `closed` flags are plain `boolean`s; they are not meant to manage shutdown while requests are running across multiple threads. If there is a real executor or listener, the steps to stop accepting work and wait for in-flight work to complete must be designed before closing underlying dependencies.
 
-`Repository` trong ví dụ tự implements `Managed` để nhìn thấy thứ tự đóng. Trong hệ thống thực tế, repository thuần chỉ mượn `DataSource` có thể không cần `close()`; khi ấy chỉ cần dừng các consumer đang chạy và đóng pool tại đúng chủ sở hữu.
+`Repository` in the example implements `Managed` to make the closing order visible. In a real system, a plain repository that only borrows a `DataSource` may not need `close()`; in that case, simply stop active consumers and close the pool at its proper owner.
 
-## 6. Kiểm thử thứ tự đóng và tình huống startup lỗi
+## 6. Testing Closing Order and Startup Failure Scenarios
 
-Để xác minh cơ chế một cách độc lập, lưu `OwnershipOrderCheck.java` cùng thư mục với `OwnershipOrderDemo.java`:
+To verify the mechanism independently, save `OwnershipOrderCheck.java` in the same directory as `OwnershipOrderDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -465,7 +465,7 @@ import java.util.List;
 
 public final class OwnershipOrderCheck {
     public static void main(String[] args) {
-        // Trường hợp 1: một phiên làm việc bình thường.
+        // Case 1: a normal working session.
         List<String> normal = new ArrayList<>();
 
         try (OwnershipOrderDemo.Application app =
@@ -487,7 +487,7 @@ public final class OwnershipOrderCheck {
             throw new AssertionError("Wrong normal order: " + normal);
         }
 
-        // Trường hợp 2: khởi động thất bại sau khi có repository.
+        // Case 2: startup fails after creating repository.
         List<String> failedStartup = new ArrayList<>();
 
         boolean failed = false;
@@ -515,7 +515,7 @@ public final class OwnershipOrderCheck {
                 "Wrong failed-startup order: " + failedStartup);
         }
 
-        // Trường hợp 3: close nhiều lần không đóng tài nguyên lặp.
+        // Case 3: repeated close does not close resources repeatedly.
         List<String> repeated = new ArrayList<>();
         OwnershipOrderDemo.Application app =
             OwnershipOrderDemo.bootstrap(repeated, false);
@@ -539,41 +539,41 @@ public final class OwnershipOrderCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac OwnershipOrderDemo.java OwnershipOrderCheck.java
 java OwnershipOrderCheck
 ```
 
-Kết quả dự kiến: `PASS`.
+Expected output: `PASS`.
 
-Ba tình huống này kiểm tra những ranh giới khác nhau. Đường bình thường kiểm tra thứ tự giải phóng theo quan hệ phụ thuộc. Startup thất bại kiểm tra rằng tài nguyên đã tạo không bị bỏ quên và không trả về một application nửa khởi tạo. Đóng lặp kiểm tra hợp đồng idempotent mà `ResourceOwner` của **ví dụ này** đã công bố.
+These three cases test different boundaries. The normal path verifies release order along dependency relationships. Startup failure verifies that already-created resources are not abandoned and that a half-initialized application is never returned. Repeated closing tests the idempotent contract advertised by **this example's** `ResourceOwner`.
 
-Đây là kiểm thử trình tự bằng fake, không kiểm tra transaction, network I/O hay hành vi shutdown của thư viện ngoài. Với tài nguyên thật, cần thêm integration test cho timeout, cancellation, retry và close failure theo API cụ thể.
+This is sequence testing with fakes; it does not test transactions, network I/O, or third-party library shutdown behavior. With real resources, you must add integration tests for timeouts, cancellation, retries, and close failures per the specific API.
 
-## 7. Nếu một bước khởi tạo thất bại giữa chừng?
+## 7. What If an Initialization Step Fails Mid-Way?
 
-Giả sử composition root đã mở `Pool` và tạo `Repository`, nhưng không khởi động được worker. Nếu chỉ ném exception, pool có thể vẫn giữ socket, thread hoặc file descriptor.
+Suppose the composition root has already opened `Pool` and created `Repository`, but fails to start the worker. If it merely throws an exception, the pool may keep holding sockets, threads, or file descriptors.
 
-Nguyên tắc là: **mỗi tài nguyên được tạo thành công phải có một đường cleanup nếu bước tiếp theo thất bại**. Trong ví dụ, resource được đăng ký vào `ResourceOwner` ngay sau khi khởi tạo thành công. Khi xảy ra lỗi, composition root đóng stack đã có theo thứ tự ngược.
+The principle is: **every resource created successfully must have a cleanup path if a subsequent step fails**. In the example, resources are registered with `ResourceOwner` immediately after successful initialization. When an error occurs, the composition root closes the existing stack in reverse order.
 
 ```text
 Startup:
-   1. Pool mở              ✔
-   2. Repository tạo        ✔
-   3. Worker/health check   ✘
+   1. Pool opened              ✔
+   2. Repository created       ✔
+   3. Worker/health check      ✘
 
-Rollback startup:
-   1. Đóng Repository
-   2. Đóng Pool
-   3. Giữ nguyên nguyên nhân khởi động thất bại
+Startup rollback:
+   1. Close Repository
+   2. Close Pool
+   3. Preserve the original startup failure cause
 ```
 
-Một trường hợp tinh tế hơn là **constructor hoặc factory mở dở tài nguyên rồi ném lỗi trước khi trả instance**. Ví dụ factory mở socket nhưng lỗi khi cấu hình TLS. Caller chưa nhận được một `AutoCloseable` để đăng ký vào owner. Lúc này **factory phải tự dọn những phần đã cấp phát dở** bằng `try`/`finally` hoặc `try-with-resources` trước khi ném lỗi.
+A subtler case is **a constructor or factory partially opening a resource and then throwing an error before returning the instance**. For example, a factory opens a socket but fails while configuring TLS. The caller has not received an `AutoCloseable` yet to register with an owner. Here **the factory must clean up what it partially allocated** using `try`/`finally` or `try-with-resources` before throwing the error.
 
 ```java
-// Minh họa ý tưởng trong một factory có tài nguyên trung gian.
+// Conceptual illustration inside a factory with an intermediate resource.
 Socket socket = openSocket();
 try {
     return configureAndTransferOwnership(socket);
@@ -587,30 +587,30 @@ try {
 }
 ```
 
-Đoạn trên là **pseudocode**: `openSocket()` và `configureAndTransferOwnership(...)` do ứng dụng định nghĩa; ngoại lệ checked khi mở socket và hợp đồng chuyển quyền sở hữu cần được xử lý trong implementation thật. Nếu quá trình tạo thành công, factory phải bảo đảm chỉ có **một** owner chịu trách nhiệm cuối cùng đối với socket.
+The snippet above is **pseudocode**: `openSocket()` and `configureAndTransferOwnership(...)` are application-defined; checked exceptions from opening the socket and the ownership transfer contract must be handled in the real implementation. If creation succeeds, the factory must guarantee only **one** owner holds final responsibility for the socket.
 
-### Vì sao không đóng tất cả resource trong từng constructor?
+### Why Not Close All Resources Inside Each Constructor?
 
-Constructor của consumer thường chỉ nhận các dependency đã được tạo ở bên ngoài. Nó chưa phải chủ sở hữu chúng. Mỗi consumer tự đóng dependency khi thất bại có thể gây **double-close** hoặc đóng một pool đang được consumer khác sử dụng.
+A consumer's constructor typically only receives dependencies already created outside. It is not yet their owner. Having each consumer close dependencies on failure can cause **double-close** or close a pool still used by another consumer.
 
-Với tài nguyên dùng chung, **composition root hoặc lifecycle manager** là vị trí dễ kiểm soát hơn để biết những resource nào đã cấp thành công và thứ tự cần dọn.
+For shared resources, the **composition root or lifecycle manager** is a much better place to track which resources were provisioned successfully and the order in which they must be cleaned up.
 
-## 8. Nếu việc đóng cũng thất bại?
+## 8. What If Closing Itself Fails?
 
-Một câu hỏi rất thực tế: lúc shutdown, `Worker.close()` ném exception. Có nên dừng ngay, bỏ qua repository và pool?
+A very practical question: during shutdown, `Worker.close()` throws an exception. Should you stop immediately, skipping the repository and pool?
 
-Nếu không cố gắng đóng tiếp, hệ thống có thể rò thêm tài nguyên. Nhưng nếu bắt mọi lỗi rồi bỏ qua hoàn toàn, ta mất thông tin sự cố. Cách thường hữu ích là:
+If you do not attempt to close the rest, the system may leak more resources. Yet if you catch every error and silently ignore it, you lose incident diagnostics. A generally useful approach is:
 
-1. Ghi nhớ lỗi đóng đầu tiên.
-2. Tiếp tục **cố gắng** đóng những tài nguyên còn thuộc quyền sở hữu.
-3. Gắn các lỗi đóng tiếp theo thành **suppressed exceptions**.
-4. Báo lại lỗi theo chính sách vận hành.
+1. Remember the first close failure.
+2. Continue **attempting** to close the remaining owned resources.
+3. Attach subsequent close failures as **suppressed exceptions**.
+4. Report the failure according to operational policy.
 
-`ResourceOwner.close()` trong ví dụ sử dụng đúng ý tưởng này. Khi `bootstrap(...)` thất bại, lỗi startup được giữ làm **lỗi chính**, còn lỗi cleanup được gắn dưới dạng suppressed.
+`ResourceOwner.close()` in the example uses this exact idea. When `bootstrap(...)` fails, the startup failure is preserved as the **primary error**, while cleanup errors are attached as suppressed exceptions.
 
-Java `try-with-resources` cũng hỗ trợ suppressed exceptions: nếu thân `try` đã ném lỗi, lỗi từ `close()` thường không thay thế lỗi gốc mà được bổ sung vào nó. Điều này giúp xác định **nguyên nhân ban đầu** và các vấn đề phát sinh trong lúc dọn dẹp.
+Java's `try-with-resources` also supports suppressed exceptions: if the `try` body already threw an error, an error from `close()` typically does not replace the original error, but is appended to it. This helps identify both the **root cause** and issues occurring during cleanup.
 
-Ví dụ ngắn:
+Short example:
 
 ```java
 try (AutoCloseable resource = () -> {
@@ -624,60 +624,60 @@ try (AutoCloseable resource = () -> {
 }
 ```
 
-Tài nguyên dùng để minh họa chỉ có callback `close()`; ví dụ không phụ thuộc hạ tầng bên ngoài.
+The illustrative resource only has a `close()` callback; the example does not depend on external infrastructure.
 
-**Không phải lúc nào cũng an toàn để tiếp tục tùy tiện sau lỗi cleanup.** Có những resource mà close thất bại khiến thành phần phụ thuộc khác rơi vào trạng thái không chắc chắn. Cần phân biệt mục tiêu *best-effort cleanup* với yêu cầu đảm bảo consistency, và luôn giữ log/tracing đủ để chẩn đoán.
+**It is not always safe to continue blindly after a cleanup failure.** There are resources whose failed close leaves another dependent component in an uncertain state. Distinguish *best-effort cleanup* goals from consistency guarantees, and always preserve enough logs/tracing for diagnosis.
 
-## 9. Quy tắc với tài nguyên dùng chung và tài nguyên theo request
+## 9. Rules for Shared Resources and Per-Request Resources
 
-Trong ứng dụng web, thường tồn tại nhiều tầng ownership:
+In web applications, multiple layers of ownership usually coexist:
 
 ```text
 Application owner
   ├── HttpListener
-  ├── ConnectionPool     (dùng chung)
+  ├── ConnectionPool     (shared)
   └── RequestScope #1
-        └── Connection   (mượn từ pool)
-        └── UnitOfWork   (theo transaction)
+        └── Connection   (borrowed from pool)
+        └── UnitOfWork   (per transaction)
 
   └── RequestScope #2
-        └── Connection   (mượn từ pool)
-        └── UnitOfWork   (theo transaction)
+        └── Connection   (borrowed from pool)
+        └── UnitOfWork   (per transaction)
 ```
 
-Scope là **ranh giới dùng và chia sẻ**, còn ownership cho biết **ai có quyền đóng**. Trong một mô hình phổ biến:
+Scope is **the boundary of usage and sharing**, while ownership indicates **who has the right to close**. In a common model:
 
-| Tài nguyên | Ai thường sở hữu? | Khi nào đóng? |
+| Resource | Who Usually Owns It? | When Is It Closed? |
 |---|---|---|
-| Pool hoặc client thread-safe dùng chung | Application root / DI container | Sau khi đã dừng các consumer và request đang sử dụng |
-| Connection mượn từ pool | Request/transaction boundary | Khi kết thúc thao tác; `close()` có thể mang nghĩa trả về pool |
-| Unit of work/transaction | Phạm vi đơn vị công việc | Commit hoặc rollback theo hợp đồng, rồi giải phóng |
-| HTTP listener hoặc queue consumer | Startup/shutdown coordinator | Ngừng tiếp nhận, drain in-flight work, rồi giải phóng |
-| Đối tượng cấu hình bất biến | Không cần cleanup | Garbage collector xử lý bộ nhớ khi hết tham chiếu |
+| Shared pool or thread-safe client | Application root / DI container | After stopping consumers and in-flight requests using it |
+| Connection borrowed from pool | Request/transaction boundary | When the operation finishes; `close()` may mean returning to pool |
+| Unit of work/transaction | Unit-of-work boundary | Commit or roll back per contract, then release |
+| HTTP listener or queue consumer | Startup/shutdown coordinator | Stop accepting, drain in-flight work, then release |
+| Immutable configuration object | Needs no cleanup | Garbage collector reclaims memory when unreferenced |
 
-Một request không được tự ý đóng pool ứng dụng chỉ vì nó được inject pool. Ngược lại, application root không nên đóng connection của một transaction đang chạy mà chưa có chính sách kết thúc request tương ứng.
+A request must not arbitrarily close the application pool just because it was injected with the pool. Conversely, the application root should not close a running transaction's connection without a corresponding request-termination policy.
 
-Một quy trình shutdown điển hình:
+A typical shutdown flow:
 
 ```text
-Tắt readiness / ngừng nhận request mới
+Turn off readiness / stop accepting new requests
                    ↓
-Chờ các request đang chạy kết thúc (có giới hạn)
+Wait for running requests to finish (bounded)
                    ↓
-Đóng request/transaction resources còn thuộc quyền quản lý
+Close request/transaction resources still under management
                    ↓
-Dừng các thành phần nền, flush theo hợp đồng
+Stop background components, flush per contract
                    ↓
-Đóng pool/client dùng chung
+Close shared pool/clients
                    ↓
-Hoàn tất shutdown
+Shutdown complete
 ```
 
-Nếu hết deadline mà vẫn còn request, cần quy định rõ hành vi hủy, rollback và lỗi trả về. Đó là chính sách của hệ thống, không thể giải quyết chỉ bằng việc gọi `close()` theo thứ tự.
+If requests remain after the deadline expires, you must explicitly specify cancellation, rollback, and error-response behavior. That is a system-level policy and cannot be solved merely by calling `close()` in order.
 
-## 10. Constructor injection, factory và vòng đời trong object graph
+## 10. Constructor Injection, Factories, and Lifecycles in the Object Graph
 
-**Constructor injection** làm rõ cộng tác viên cần thiết:
+**Constructor injection** makes required collaborators explicit:
 
 ```java
 final class ReportWorker {
@@ -689,9 +689,9 @@ final class ReportWorker {
 }
 ```
 
-Nhưng constructor injection **không tự xác định ai đóng repository**. Nếu composition root tạo repository và truyền cho worker, root phải biết repository có sở hữu tài nguyên riêng hay chỉ mượn `DataSource`.
+Yet constructor injection **does not by itself determine who closes the repository**. If the composition root creates the repository and passes it to the worker, the root must know whether the repository owns its own resources or merely borrows a `DataSource`.
 
-Nếu mỗi lời gọi cần một tài nguyên ngắn hạn, có thể inject factory:
+If each call needs a short-lived resource, you can inject a factory:
 
 ```java
 interface UnitOfWork extends AutoCloseable {
@@ -720,86 +720,86 @@ final class SaveService {
 }
 ```
 
-*Đây là ví dụ độc lập về thiết kế khi các kiểu đã được nhập/định nghĩa trong cùng đơn vị mã.* `SaveService` nhận factory qua constructor, còn `UnitOfWork` được mở theo từng lần xử lý và đóng trong `try-with-resources`. Factory có thể dùng pool cấp ứng dụng ở phía sau, nhưng service không cần sở hữu pool.
+*This is a standalone design example assuming the types are imported/defined in the same compilation unit.* `SaveService` receives the factory via its constructor, while `UnitOfWork` is opened per handling call and closed inside `try-with-resources`. The factory may use an application-scoped pool behind the scenes, yet the service does not need to own the pool.
 
-Lưu ý: **đóng UnitOfWork không tự chứng minh transaction đã commit đúng**. Hợp đồng sản xuất cần nói rõ thành công, rollback, ngoại lệ và thứ tự flush/commit/close.
+Note: **closing a `UnitOfWork` does not by itself prove the transaction committed properly**. A production contract must specify success, rollback, exceptions, and the order of flush/commit/close.
 
-Nếu dùng DI container, nó có thể sở hữu các instance tạo ra, quản lý scoped bean hoặc gọi callback khi context đóng. Tuy vậy, ngữ nghĩa destroy, thứ tự shutdown và cách xử lý disposable transient khác nhau giữa framework. Trước khi đăng ký `AutoCloseable` hoặc bean có hook `destroy()`, cần xác định **ai là owner** và container có thực sự bảo đảm thứ tự giải phóng cần thiết không.
+If using a DI container, it can own the instances it creates, manage scoped beans, or invoke callbacks when the context closes. Even so, destruction semantics, shutdown ordering, and how disposable transients are handled vary across frameworks. Before registering an `AutoCloseable` or a bean with a `destroy()` hook, determine **who the owner is** and whether the container truly guarantees the required release order.
 
-## 11. Dùng đồ thị phụ thuộc để lập kế hoạch shutdown
+## 11. Using the Dependency Graph to Plan Shutdown
 
-Với ứng dụng lớn, có thể ghi lại một bảng đơn giản để tránh đóng sai:
+For large applications, you can maintain a simple table to avoid closing in the wrong order:
 
-| Thành phần | Phụ thuộc vào | Ai sở hữu | Điều kiện trước khi đóng |
+| Component | Depends On | Who Owns It | Precondition Before Closing |
 |---|---|---|---|
-| `QueueConsumer` | `JobHandler` | Application | Dừng poll và chờ job đang xử lý |
-| `JobHandler` | `Repository`, `AuditClient` | Application hoặc request scope | Không còn request/job đang dùng |
-| `Repository` | `ConnectionPool` | Application/request theo implementation | Hoàn tất transaction và flush cần thiết |
-| `AuditClient` | `HttpClient` | Application | Hoàn tất hoặc hủy các bản ghi đang gửi |
-| `ConnectionPool` | Không có dependency ứng dụng | Application | Không còn borrower dùng connection |
-| `HttpClient` | Không có dependency ứng dụng | Application | Không còn request nền cần client |
+| `QueueConsumer` | `JobHandler` | Application | Stop polling and wait for in-flight jobs |
+| `JobHandler` | `Repository`, `AuditClient` | Application or request scope | No requests/jobs still using it |
+| `Repository` | `ConnectionPool` | Application/request depending on implementation | Finish transactions and required flushes |
+| `AuditClient` | `HttpClient` | Application | Finish or cancel in-flight sends |
+| `ConnectionPool` | No application dependencies | Application | No borrowers still holding connections |
+| `HttpClient` | No application dependencies | Application | No background requests needing the client |
 
-Từ bảng trên, ta xác định được ràng buộc `QueueConsumer` → `JobHandler` → `Repository` → `ConnectionPool` và `JobHandler` → `AuditClient` → `HttpClient`. Đóng theo thứ tự ngược quan hệ phụ thuộc, đồng thời xử lý rõ các job chưa hoàn tất.
+From the table above, we identify constraints `QueueConsumer` → `JobHandler` → `Repository` → `ConnectionPool` and `JobHandler` → `AuditClient` → `HttpClient`. Close in the reverse order of dependency relationships, while explicitly handling unfinished jobs.
 
-Ở graph không có chu trình, thứ tự đóng phù hợp có thể được suy ra từ thứ tự tôpô đảo của quan hệ *consumer phụ thuộc vào provider*. Một **stack LIFO** thuận tiện nếu mọi tài nguyên được tạo, đăng ký theo thứ tự dependency trước consumer và không có ownership chồng chéo. Với graph động, nhiều module và tài nguyên dùng chung, stack đơn giản có thể chưa đủ: lifecycle manager cần biết quan hệ và ranh giới ownership thực tế.
+In an acyclic graph, a valid closing order can be derived from the reverse topological order of the *consumer depends on provider* relation. A **LIFO stack** is convenient when every resource is created and registered in dependency-before-consumer order with no overlapping ownership. For dynamic graphs, multiple modules, and shared resources, a simple stack may not suffice: the lifecycle manager must understand the real relationships and ownership boundaries.
 
-### Nếu phát hiện chu trình phụ thuộc?
+### What If a Dependency Cycle Is Discovered?
 
-Ví dụ `ServiceA` cần `ServiceB`, nhưng `ServiceB` cũng cần `ServiceA` để shutdown. Khi không xác định được cái nào phải đóng trước, nên xem lại trách nhiệm và hợp đồng vòng đời. Có thể cần tách thành nhiều giai đoạn:
+For example, `ServiceA` needs `ServiceB`, yet `ServiceB` also needs `ServiceA` during shutdown. When it is impossible to determine which must close first, revisit responsibilities and lifecycle contracts. You may need to split into multiple phases:
 
-1. **Stop accepting:** tất cả thành phần ngừng tạo công việc mới.
-2. **Quiesce/drain:** hoàn tất công việc đang chạy, ngừng callback.
-3. **Dispose:** đóng tài nguyên nền khi không còn bên sử dụng.
+1. **Stop accepting:** all components stop creating new work.
+2. **Quiesce/drain:** finish running work, stop callbacks.
+3. **Dispose:** close underlying resources once no user remains.
 
-Thiết kế theo giai đoạn có thể giải quyết ràng buộc thực tế tốt hơn việc gọi `close()` đệ quy giữa hai service. Không nên giấu chu trình bằng global registry hoặc phụ thuộc vào thứ tự ngẫu nhiên.
+Phased design solves real-world constraints better than recursive `close()` calls between two services. Do not hide cycles behind a global registry or rely on arbitrary ordering.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Đóng pool trước consumer | Consumer đang dừng nhưng còn cần pool | Stop/drain consumer trước, pool sau |
-| Service tự đóng collaborator được inject dù không sở hữu | Các service khác mất dependency dùng chung | Quy định owner tại composition root |
-| Mỗi request đóng một singleton client | Tài nguyên ứng dụng bị đóng quá sớm | Request chỉ đóng tài nguyên của request |
-| Khởi động thất bại nhưng bỏ qua resource đã tạo | Rò socket, thread hoặc connection | Đăng ký ownership sau mỗi bước tạo thành công và cleanup khi lỗi |
-| Constructor/factory ném lỗi sau khi mở dở tài nguyên | Caller không có instance để đóng | Factory tự cleanup phần cấp phát chưa chuyển quyền sở hữu |
-| Một `close()` lỗi thì bỏ qua các resource còn lại | Tài nguyên khác không được giải phóng | Cố gắng cleanup các resource thuộc quyền sở hữu và giữ suppressed errors |
-| Đóng một resource chia sẻ ở nhiều owner | Double-close, trạng thái bất định | Một ownership rõ ràng, consumer chỉ mượn |
-| Gọi `close()` mà không chờ thread/callback ngừng | Task vẫn chạy và dùng dependency đã đóng | Đặt shutdown gate và quiescence trước disposal |
-| Trông cậy vào garbage collector để đóng socket | Tài nguyên không được giải phóng đúng hạn | Dùng `AutoCloseable` và lifecycle rõ |
-| Cho rằng container tự bảo đảm mọi thứ tự đóng | Lỗi chỉ lộ khi shutdown hoặc rollout | Kiểm tra lifecycle framework và integration test |
+| Closing the pool before its consumers | Stopping consumers still need the pool | Stop/drain consumers first, pool last |
+| Service closes an injected collaborator it does not own | Other services lose their shared dependency | Establish the owner at the composition root |
+| Each request closes a singleton client | Application resource is closed prematurely | Requests close only per-request resources |
+| Startup fails and ignores already-created resources | Socket, thread, or connection leak | Register ownership after each successful creation and clean up on error |
+| Constructor/factory throws after partially opening a resource | Caller has no instance to close | Factory cleans up allocations whose ownership has not been transferred |
+| One `close()` fails and remaining resources are skipped | Other resources are not released | Attempt cleanup on remaining owned resources and preserve suppressed errors |
+| Closing a shared resource across multiple owners | Double-close, indeterminate state | Single explicit ownership; consumers only borrow |
+| Calling `close()` without waiting for threads/callbacks to stop | Tasks keep running and use closed dependencies | Place a shutdown gate and quiescence before disposal |
+| Relying on the garbage collector to close sockets | Resources are not released on time | Use `AutoCloseable` and explicit lifecycles |
+| Assuming the container guarantees every closing order automatically | Bugs surface only at shutdown or rollout | Inspect framework lifecycle semantics and run integration tests |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài tập 1 — Vẽ lại chiều phụ thuộc.** Có `HttpListener`, `OrderService`, `OrderRepository` và `DataSource`. Vẽ cạnh A → B khi A dùng B, xác định thứ tự tạo và thứ tự dừng/đóng phù hợp. Nêu rõ listener phải ngừng nhận request và drain trước khi đóng repository.
+**Exercise 1 — Redraw dependency direction.** You have `HttpListener`, `OrderService`, `OrderRepository`, and `DataSource`. Draw edge A → B when A uses B, and determine the appropriate creation order and stop/close order. Explain why the listener must stop accepting requests and drain before closing the repository.
 
-**Bài tập 2 — Thêm nhánh dùng chung.** Trong `OwnershipOrderDemo`, thêm `AuditReporter` cũng dùng `Pool`. Đăng ký reporter vào `ResourceOwner` sau pool, rồi thêm một consumer dùng reporter. Theo dõi thứ tự đóng và bảo đảm pool chỉ đóng một lần dù có hai nhánh.
+**Exercise 2 — Add a shared branch.** In `OwnershipOrderDemo`, add an `AuditReporter` that also uses `Pool`. Register the reporter with `ResourceOwner` after the pool, then add a consumer using the reporter. Trace the closing order and verify that the pool closes only once despite having two branches.
 
-**Bài tập 3 — Thử đóng sai.** Trong một bản sao riêng của ví dụ, thay thứ tự đóng thành pool trước repository. Quan sát `IllegalStateException` và giải thích hành vi nào của repository vẫn cần pool sống. Khôi phục thứ tự hợp lệ sau khi tìm hiểu.
+**Exercise 3 — Try closing in the wrong order.** In a separate copy of the example, change the closing order to pool before repository. Observe the `IllegalStateException` and explain which repository behavior still requires the pool to be alive. Restore the valid order afterward.
 
-**Bài tập 4 — Gây lỗi cleanup.** Tạo một `Managed` có `close()` ném `IllegalStateException` và một `Managed` khác ghi nhận việc đóng vào danh sách. Đăng ký cả hai trong owner, gọi `close()` và kiểm tra resource thứ hai vẫn được thử đóng, lỗi chính vẫn được báo.
+**Exercise 4 — Trigger a cleanup error.** Create a `Managed` whose `close()` throws `IllegalStateException` and another `Managed` that records its closing in a list. Register both with the owner, call `close()`, and verify that the second resource is still attempted to close while the primary error is reported.
 
-**Bài tập 5 — Startup thất bại nhiều bước.** Mở thêm một resource trung gian trước khi tạo worker, sau đó mô phỏng lỗi trong bước cuối. Kiểm tra những resource đã tạo thành công đều được đóng theo thứ tự ngược và không có instance ứng dụng chưa hoàn chỉnh bị trả ra.
+**Exercise 5 — Multi-step startup failure.** Open an additional intermediate resource before creating the worker, then simulate a failure in the final step. Verify that all successfully created resources are closed in reverse order and no incomplete application instance is returned.
 
-**Bài tập 6 — Phân biệt sở hữu và mượn.** Một `Repository` nhận `DataSource` do composition root tạo, còn `save(...)` mượn `Connection` từ pool. Giải thích vì sao repository thường chỉ đóng connection của thao tác, không đóng `DataSource` dùng chung.
+**Exercise 6 — Distinguish owning vs. borrowing.** A `Repository` receives a `DataSource` created by the composition root, while `save(...)` borrows a `Connection` from the pool. Explain why the repository usually closes only the operation's connection, not the shared `DataSource`.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Nếu A còn dùng B trong quá trình shutdown, thứ tự đóng nên là A rồi B hay B rồi A?
-2. Constructor nhận một `AutoCloseable` có khiến consumer trở thành owner không?
-3. Vì sao cần đóng các nhánh consumer trước khi đóng tài nguyên dùng chung?
-4. Khi startup ném lỗi sau khi tạo hai resource, phần nào chịu trách nhiệm đóng chúng?
-5. Nếu factory mở dở socket rồi ném exception trước khi trả instance, ai phải cleanup?
-6. Tại sao `try-with-resources` có ích khi nhiều tài nguyên được khai báo theo thứ tự phụ thuộc?
-7. Khi một `close()` ném lỗi, làm thế nào bảo toàn lỗi ban đầu và vẫn thử cleanup?
-8. Vì sao shutdown của hệ thống async cần thêm bước dừng nhận việc và drain?
+1. If A still uses B during shutdown, should the closing order be A then B, or B then A?
+2. Does a constructor receiving an `AutoCloseable` make the consumer its owner?
+3. Why must consumer branches be closed before closing a shared resource?
+4. When startup throws an error after creating two resources, what is responsible for closing them?
+5. If a factory partially opens a socket and throws an exception before returning an instance, who must clean up?
+6. Why is `try-with-resources` useful when multiple resources are declared in dependency order?
+7. When one `close()` throws an error, how do you preserve the initial error while still attempting cleanup?
+8. Why does shutting down an async system require extra steps to stop accepting work and drain?
 
-**Gợi ý:** (1) A trước B; (2) không, ownership phải có hợp đồng; (3) để không còn consumer sử dụng tài nguyên đã đóng; (4) composition root/lifecycle owner; (5) factory; (6) Java đóng ngược thứ tự khai báo; (7) giữ primary exception, gắn suppressed và dọn best effort; (8) callback/thread có thể vẫn sử dụng dependency sau khi close được gọi.
+**Hints:** (1) A before B; (2) no, ownership requires a contract; (3) so no consumer uses a closed resource; (4) the composition root/lifecycle owner; (5) the factory; (6) Java closes in reverse declaration order; (7) keep the primary exception, attach suppressed exceptions, and perform best-effort cleanup; (8) callbacks/threads may still use dependencies after close is invoked.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Giải phóng theo quan hệ phụ thuộc:** consumer phải dừng sử dụng dependency trước khi dependency bị đóng; với graph đơn giản, thứ tự đóng thường ngược thứ tự tạo.
-- **Ownership khác với injection:** nhận dependency qua constructor chỉ có nghĩa được sử dụng; không tự có quyền đóng dependency.
-- **Tài nguyên dùng chung có một owner rõ ràng** và chỉ được đóng sau khi mọi bên sử dụng kết thúc; tài nguyên theo request/transaction được đóng tại ranh giới scope tương ứng.
-- **Startup thất bại cần cleanup một phần:** tài nguyên đã tạo thành công phải được giải phóng; factory chịu trách nhiệm với phần tạo dở chưa bàn giao.
-- **Đóng có thể thất bại:** cố gắng giải phóng các tài nguyên còn lại và giữ nguyên lỗi chính cùng suppressed exceptions để chẩn đoán.
-- **DI thủ công giúp nhìn rõ vòng đời:** composition root tạo và sở hữu object graph; DI container có thể hỗ trợ lifecycle nhưng vẫn cần kiểm chứng thứ tự và hợp đồng giải phóng.
+- **Release by dependency relationships:** a consumer must stop using a dependency before the dependency is closed; for simple graphs, closing order is usually the reverse of creation order.
+- **Ownership differs from injection:** receiving a dependency via constructor only grants usage; it does not automatically grant closing rights.
+- **Shared resources have one clear owner** and are only closed after all users finish; per-request/transaction resources are closed at their corresponding scope boundaries.
+- **Failed startups need partial cleanup:** successfully created resources must be released; factories are responsible for partially created internals not yet handed over.
+- **Closing can fail:** attempt to release remaining resources and preserve the primary error together with suppressed exceptions for diagnosis.
+- **Manual DI makes lifecycles visible:** the composition root creates and owns the object graph; a DI container can assist with lifecycles, yet ordering and release contracts still need verification.

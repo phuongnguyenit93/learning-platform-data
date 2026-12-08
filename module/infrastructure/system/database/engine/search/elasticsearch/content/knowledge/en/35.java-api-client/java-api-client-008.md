@@ -1,12 +1,12 @@
-# Đọc hits, aggregation, highlight và kết quả phân trang
+# Reading Hits, Aggregations, Highlights, and Paginated Results
 
-Elasticsearch Java API Client trả kết quả tìm kiếm qua `SearchResponse<TDocument>`. Từ response này, ứng dụng có thể đọc danh sách document trong `hits`, tổng số kết quả, điểm relevance, aggregation, highlight fragment và thông tin phân trang. Cách đọc đúng các phần này giúp API backend trả dữ liệu phù hợp cho giao diện mà không tải quá nhiều document hoặc hiểu sai số lượng kết quả.
+The Elasticsearch Java API Client returns search results via `SearchResponse<TDocument>`. From this response, an application can read the list of documents in `hits`, the total result count, relevance scores, aggregations, highlight fragments, and pagination data. Reading these sections properly lets backend APIs return accurate data to the UI without loading excessive documents or misinterpreting result counts.
 
-Một request search có thể vừa lấy document vừa tính aggregation. Tuy nhiên, khi chỉ cần số liệu tổng hợp, nên đặt `size(0)` để không tải danh sách hits không cần thiết. Với phân trang, `from/size` phù hợp cho các trang đầu; khi cần duyệt sâu hoặc dữ liệu thay đổi liên tục, nên dùng `search_after` cùng Point in Time (PIT).
+A single search request can both retrieve documents and compute aggregations. However, when only summary statistics are needed, set `size(0)` to avoid fetching unnecessary hits. For pagination, `from/size` fits early pages; when deep traversal is required or data changes continuously, use `search_after` together with Point in Time (PIT).
 
-## 1. Cấu trúc SearchResponse
+## 1. SearchResponse Structure
 
-Với Java API Client, một request search thường có dạng:
+With the Java API Client, a typical search request looks like:
 
 ```java
 SearchResponse<Product> response = client.search(s -> s
@@ -19,23 +19,23 @@ SearchResponse<Product> response = client.search(s -> s
 );
 ```
 
-`Product` là POJO hoặc record do ứng dụng định nghĩa để ánh xạ `_source`. Response chứa nhiều nhóm thông tin:
+`Product` is a POJO or record defined by the application to map `_source`. The response contains several groups of information:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `response.hits()` | Danh sách hit và thông tin tổng số kết quả |
-| `response.hits().hits()` | Các document thực tế được trả về trong trang hiện tại |
-| `response.hits().total()` | Tổng số document khớp, nếu request yêu cầu Elasticsearch tính total |
-| `response.aggregations()` | Kết quả aggregation được đặt tên trong request |
-| `response.timedOut()` | Cho biết search có hết thời gian chờ hay không |
-| `response.shards()` | Thống kê shard thành công/thất bại |
-| `response.took()` | Thời gian Elasticsearch xử lý request, tính bằng millisecond |
+| `response.hits()` | List of hits and total result count metadata |
+| `response.hits().hits()` | Actual documents returned for the current page |
+| `response.hits().total()` | Total matching documents, if the request asked Elasticsearch to track totals |
+| `response.aggregations()` | Named aggregation results requested |
+| `response.timedOut()` | Indicates whether the search exceeded its timeout |
+| `response.shards()` | Successful/failed shard statistics |
+| `response.took()` | Time Elasticsearch spent processing the request, in milliseconds |
 
-Đọc `hits` không đồng nghĩa với việc mọi document khớp đều đã được trả về. Response chỉ chứa số hit theo `size`; phần còn lại cần được lấy bằng pagination. Total hits và aggregation cũng có thể được tính theo các giới hạn khác nhau.
+Reading `hits` does not mean every matching document has been returned. The response contains only up to `size` hits; the remainder must be retrieved via pagination. Total hits and aggregations may also be computed under different limits.
 
-## 2. Đọc danh sách hits và `_source`
+## 2. Reading Hits and `_source`
 
-Mỗi `Hit<TDocument>` cung cấp metadata và document đã deserialize:
+Each `Hit<TDocument>` provides metadata and the deserialized document:
 
 ```java
 import co.elastic.clients.elasticsearch.core.SearchResponse;
@@ -58,19 +58,19 @@ for (Hit<Product> hit : response.hits().hits()) {
 }
 ```
 
-Các thuộc tính thường dùng:
+Commonly used properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
 | `hit.id()` | Document ID (`_id`) |
-| `hit.index()` | Index chứa document |
-| `hit.score()` | Điểm relevance `_score`, có thể không có giá trị hữu ích với truy vấn không tính score |
-| `hit.source()` | Document `_source` được deserialize thành `Product` |
-| `hit.sort()` | Các giá trị sort của hit, cần cho `search_after` |
-| `hit.highlight()` | Map field sang danh sách highlight fragment |
-| `hit.fields()` | Các giá trị trả về qua `fields` hoặc doc values khi request yêu cầu |
+| `hit.index()` | Index containing the document |
+| `hit.score()` | Relevance score `_score`, which may lack meaningful values on non-scoring queries |
+| `hit.source()` | `_source` document deserialized into `Product` |
+| `hit.sort()` | Sort values for the hit, needed for `search_after` |
+| `hit.highlight()` | Map of field name to list of highlight fragments |
+| `hit.fields()` | Values returned via `fields` or doc values when requested |
 
-`_source` có thể bị tắt ở mapping hoặc bị giới hạn bởi request, do đó không nên giả định `hit.source()` luôn khác `null`. Khi ứng dụng chỉ cần một số field, có thể dùng source filtering để giảm payload:
+`_source` may be disabled in the mapping or restricted by the request, so never assume `hit.source()` is always non-`null`. When the application needs only specific fields, use source filtering to reduce payload size:
 
 ```java
 SearchResponse<Product> response = client.search(s -> s
@@ -87,11 +87,11 @@ SearchResponse<Product> response = client.search(s -> s
 );
 ```
 
-Source filtering giảm lượng `_source` truyền về client, nhưng không biến `_source` thành cơ chế thay thế cho mapping hoặc field-level security. Nếu ứng dụng cần field nhạy cảm, phải kiểm soát quyền truy cập và thiết kế dữ liệu ngay từ Elasticsearch.
+Source filtering shrinks the `_source` returned to the client, but does not replace mappings or field-level security. If the application handles sensitive fields, control access permissions and data design directly in Elasticsearch.
 
-## 3. Đọc total hits và quan hệ chính xác
+## 3. Reading Total Hits and Exactness Relation
 
-`response.hits().total()` cung cấp số document khớp. Ví dụ:
+`response.hits().total()` provides the count of matching documents. For example:
 
 ```java
 var totalHits = response.hits().total();
@@ -102,12 +102,12 @@ if (totalHits != null) {
 }
 ```
 
-Trường `relation` cho biết total là chính xác hay chỉ là cận dưới:
+The `relation` field indicates whether the total is exact or a lower bound:
 
-- `eq`: số lượng là chính xác.
-- `gte`: số lượng ít nhất bằng giá trị trả về; Elasticsearch có thể dừng đếm chính xác sau ngưỡng cấu hình.
+- `eq`: the count is exact.
+- `gte`: the count is at least the returned value; Elasticsearch may stop exact counting past a configured threshold.
 
-Mặc định, Elasticsearch giới hạn công việc đếm total hits để giảm chi phí. Nếu giao diện cần số lượng chính xác, có thể yêu cầu `track_total_hits`:
+By default, Elasticsearch caps total hit counting work to reduce overhead. If the UI requires an exact count, request `track_total_hits`:
 
 ```java
 SearchResponse<Product> response = client.search(s -> s
@@ -118,13 +118,13 @@ SearchResponse<Product> response = client.search(s -> s
 );
 ```
 
-Đếm chính xác trên tập dữ liệu lớn có thể tốn tài nguyên hơn. Chỉ bật khi nghiệp vụ thực sự cần con số chính xác; với giao diện phân trang thông thường, total dạng lower bound có thể đã đủ.
+Counting exact totals over large datasets can consume more resources. Enable it only when business requirements truly need an exact figure; for typical pagination UIs, a lower-bound total is often sufficient.
 
-Nếu request tắt total hit tracking, `total()` có thể không được trả về. Ứng dụng nên xử lý trường hợp `null` thay vì gọi trực tiếp `.value()` mà không kiểm tra.
+If a request disables total hit tracking, `total()` may be absent. Applications should handle `null` rather than calling `.value()` unconditionally.
 
-## 4. Đọc relevance score và thứ tự kết quả
+## 4. Reading Relevance Scores and Result Ordering
 
-Với query có scoring như `match`, Elasticsearch tính `_score` để xếp hạng hit. Java client đọc score bằng `hit.score()`:
+For scoring queries such as `match`, Elasticsearch computes `_score` to rank hits. The Java client reads the score via `hit.score()`:
 
 ```java
 for (Hit<Product> hit : response.hits().hits()) {
@@ -135,15 +135,15 @@ for (Hit<Product> hit : response.hits().hits()) {
 }
 ```
 
-Không nên diễn giải `_score` như xác suất hoặc phần trăm phù hợp. Score có ý nghĩa tương đối trong ngữ cảnh query, analyzer, dữ liệu và các shard tham gia. Hai query khác nhau có thể tạo thang điểm khác nhau.
+Do not interpret `_score` as a probability or match percentage. Scores are relative to the specific query, analyzer, dataset, and participating shards. Two different queries can produce completely different score scales.
 
-Với query chỉ dùng filter hoặc truy vấn không cần relevance, score có thể bằng `null`, bằng 0 hoặc không mang ý nghĩa xếp hạng. Nếu nghiệp vụ cần thứ tự ổn định theo thời gian, giá hoặc mã sản phẩm, hãy khai báo `sort` thay vì dựa vào `_score`.
+For filter-only queries or queries without relevance scoring, `score` may be `null`, `0`, or carry no ranking meaning. If business logic needs stable ordering by timestamp, price, or product code, declare `sort` instead of relying on `_score`.
 
-## 5. Aggregation: tính toán trên tập kết quả
+## 5. Aggregations: Computing Over Result Sets
 
-Aggregation giúp nhóm và tính toán dữ liệu mà không cần tải toàn bộ document về Java. Một request có thể chứa nhiều aggregation được đặt tên; response trả về `Map<String, Aggregate>`.
+Aggregations group and compute statistics over data without pulling every document into Java. One request can define multiple named aggregations; the response returns `Map<String, Aggregate>`.
 
-Ví dụ đếm số sản phẩm theo category và tính giá trung bình:
+Example counting products by category and calculating average price:
 
 ```java
 SearchResponse<Product> response = client.search(s -> s
@@ -162,7 +162,7 @@ SearchResponse<Product> response = client.search(s -> s
 );
 ```
 
-`size(0)` yêu cầu không trả hits, vì ví dụ chỉ cần kết quả aggregation. Đọc kết quả:
+`size(0)` requests zero hits because this example only needs aggregation results. Reading the results:
 
 ```java
 import co.elastic.clients.elasticsearch._types.aggregations.StringTermsAggregate;
@@ -184,11 +184,11 @@ double averagePrice = response.aggregations()
     .value();
 ```
 
-Trong ví dụ, `sterms()` đọc kết quả terms aggregation trên field dạng keyword; `avg()` đọc metric aggregation. Kiểu aggregate cần đọc phải tương ứng với loại aggregation đã khai báo. Nếu tên aggregation sai hoặc kiểu không khớp, việc truy cập có thể lỗi.
+In the example, `sterms()` reads a terms aggregation over a keyword field; `avg()` reads a metric aggregation. The aggregate accessor must match the declared aggregation type. If the aggregation name is wrong or the variant type does not match, accessing it will fail.
 
-### Terms aggregation và giới hạn bucket
+### Terms aggregation and bucket limits
 
-Terms aggregation trả về các bucket có giá trị phổ biến theo field. Tham số `size(10)` chỉ yêu cầu tối đa 10 bucket hàng đầu; nó không có nghĩa toàn bộ giá trị category đều được trả về.
+Terms aggregations return buckets for the most frequent values of a field. `size(10)` only asks for up to the top 10 buckets; it does not mean every category value is returned.
 
 ```java
 .aggregations("by_status", a -> a
@@ -196,11 +196,11 @@ Terms aggregation trả về các bucket có giá trị phổ biến theo field.
 )
 ```
 
-Các bucket được chọn theo thứ tự mặc định dựa trên document count. Với terms aggregation phân tán qua nhiều shard, kết quả top bucket có thể chịu ảnh hưởng của `shard_size` và sai số phân phối. Nếu cần kết quả chính xác cho mọi giá trị có cardinality cao, hãy cân nhắc composite aggregation và duyệt theo `after_key` thay vì tăng `size` quá lớn.
+Buckets are selected by default based on document count. For terms aggregations distributed across multiple shards, top buckets can be affected by `shard_size` and distributed approximation error. If exact results are needed across all high-cardinality values, consider a `composite` aggregation paginated with `after_key` instead of raising `size` too high.
 
-### Kết hợp filter và aggregation
+### Combining filters and aggregations
 
-Aggregation mặc định tính trên tập document sau khi query/filter của search đã được áp dụng. Ví dụ chỉ thống kê sản phẩm đang bán:
+Aggregations run by default over the document set remaining after the search query/filter is applied. For example, aggregating only active products:
 
 ```java
 SearchResponse<Product> response = client.search(s -> s
@@ -217,13 +217,13 @@ SearchResponse<Product> response = client.search(s -> s
 );
 ```
 
-Nếu cần nhiều nhóm thống kê trên các tập con khác nhau trong cùng một query, có thể dùng filter aggregation hoặc named filters. Cần phân biệt query-level filter (lọc cả hits và aggregation) với aggregation-level filter (chỉ lọc một aggregation cụ thể).
+If you need multiple statistics over different subsets within the same query, use `filter` aggregations or `filters` (named filters). Distinguish query-level filters (filtering both hits and aggregations) from aggregation-level filters (filtering only a specific aggregation).
 
-## 6. Highlight: đọc các đoạn văn bản khớp
+## 6. Highlighting: Reading Matched Text Fragments
 
-Highlight trả về các fragment của field văn bản có chứa phần khớp với query. Nó hữu ích cho trang kết quả tìm kiếm để làm nổi bật cụm từ người dùng nhập.
+Highlighting returns snippets of text fields containing matches for the query. It is useful on search results pages to emphasize phrases entered by users.
 
-Ví dụ yêu cầu highlight field `description`:
+Example requesting highlights on the `description` field:
 
 ```java
 SearchResponse<Product> response = client.search(s -> s
@@ -245,7 +245,7 @@ SearchResponse<Product> response = client.search(s -> s
 );
 ```
 
-Đọc fragment từ từng hit:
+Reading fragments from each hit:
 
 ```java
 for (Hit<Product> hit : response.hits().hits()) {
@@ -260,25 +260,25 @@ for (Hit<Product> hit : response.hits().hits()) {
 }
 ```
 
-Highlight là metadata riêng của hit, không thay đổi `_source` hoặc nội dung đã lưu. Một field không có fragment khi không có phần khớp, field không được yêu cầu highlight hoặc highlighter không thể tạo fragment theo cấu hình.
+Highlights are separate hit metadata and do not modify `_source` or stored content. A field has no fragments if there is no match, highlighting was not requested for it, or the highlighter could not produce fragments under the configuration.
 
-### Các tùy chọn highlight thường dùng
+### Common highlight options
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| `preTags` | Chuỗi chèn trước phần khớp |
-| `postTags` | Chuỗi chèn sau phần khớp |
-| `numberOfFragments` | Số fragment tối đa cho field |
-| `fragmentSize` | Độ dài fragment mục tiêu |
-| `fields` | Các field cần highlight |
+| `preTags` | String inserted before matched text |
+| `postTags` | String inserted after matched text |
+| `numberOfFragments` | Maximum number of fragments per field |
+| `fragmentSize` | Target character length of each fragment |
+| `fields` | Fields to highlight |
 
-Highlighter thường được dùng trên field `text`. Nếu dữ liệu nằm trong multi-field, hãy chọn đúng subfield có nội dung văn bản. Highlight có thể tốn CPU và bộ nhớ, đặc biệt khi request trên nhiều field hoặc document dài; chỉ bật cho các field cần hiển thị.
+Highlighters are usually used on `text` fields. If data is stored across multi-fields, choose the subfield containing the analyzed text content. Highlighting can be CPU- and memory-intensive, especially across many fields or large documents; enable it only for fields that are actually displayed.
 
-**Lưu ý bảo mật giao diện:** fragment có thể chứa nội dung do người dùng nhập. Nếu render HTML, cần escape nội dung không tin cậy và chỉ cho phép markup highlight đã kiểm soát. Không mặc định rằng chuỗi fragment là HTML an toàn.
+**UI security note:** fragments may contain user-supplied content. When rendering HTML, escape untrusted text and allow only controlled highlight markup. Never assume fragment strings are safe HTML.
 
-## 7. Phân trang cơ bản bằng `from` và `size`
+## 7. Basic Pagination with `from` and `size`
 
-Với các trang đầu, `from` và `size` là cách phân trang dễ hiểu:
+For early pages, `from` and `size` provide straightforward pagination:
 
 ```java
 int page = 2;
@@ -301,17 +301,17 @@ SearchResponse<Product> response = client.search(s -> s
 );
 ```
 
-Trong ví dụ, `page` được đánh số từ 0. Field `created_at` quyết định thứ tự chính; `product_id` là khóa phụ duy nhất giúp thứ tự ổn định khi nhiều document có cùng timestamp.
+In the example, `page` is zero-based. `created_at` defines the primary order; `product_id` acts as a unique tie-breaker to stabilize ordering when multiple documents share the same timestamp.
 
-`from/size` phù hợp cho phân trang nông, ví dụ trang 1 đến một vài trang tiếp theo. Elasticsearch mặc định giới hạn `index.max_result_window` (thường là 10.000) cho tổng `from + size`. Tăng giới hạn này quá cao có thể làm mỗi shard phải giữ và xử lý nhiều kết quả trung gian, tiêu thụ heap và CPU.
+`from/size` suits shallow pagination, such as page 1 through the first few pages. Elasticsearch enforces a default `index.max_result_window` limit (typically 10,000) on `from + size`. Raising this limit too high forces each shard to retain and sort large intermediate result sets, consuming heap and CPU.
 
-Không tăng `max_result_window` chỉ để hỗ trợ nút “trang cuối” trên hàng triệu document. Với phân trang sâu, dùng `search_after` và PIT.
+Do not raise `max_result_window` just to support a "last page" button over millions of documents. For deep pagination, use `search_after` and PIT.
 
-## 8. Phân trang sâu bằng `search_after`
+## 8. Deep Pagination with `search_after`
 
-`search_after` dùng giá trị sort của hit cuối cùng ở trang trước làm điểm bắt đầu cho trang tiếp theo. Request tiếp theo phải giữ nguyên query và sort để tiếp tục cùng thứ tự.
+`search_after` uses the sort values of the last hit from the previous page as the starting point for the next page. Subsequent requests must keep the exact same query and sort to continue in the same order.
 
-Ví dụ trang đầu:
+First page example:
 
 ```java
 SearchResponse<Product> firstPage = client.search(s -> s
@@ -332,11 +332,11 @@ SearchResponse<Product> firstPage = client.search(s -> s
 List<Hit<Product>> hits = firstPage.hits().hits();
 if (!hits.isEmpty()) {
     List<FieldValue> searchAfter = hits.get(hits.size() - 1).sort();
-    // Truyền searchAfter vào request kế tiếp.
+    // Pass searchAfter into the next request.
 }
 ```
 
-Request kế tiếp:
+Next request:
 
 ```java
 SearchResponse<Product> nextPage = client.search(s -> s
@@ -356,19 +356,19 @@ SearchResponse<Product> nextPage = client.search(s -> s
 );
 ```
 
-`searchAfter` phải lấy từ `hit.sort()` của hit cuối trang trước. Không tự tạo giá trị sort theo suy đoán và không đổi query/sort giữa các trang.
+`searchAfter` must come from `hit.sort()` of the last hit on the previous page. Do not synthesize sort values manually and do not alter the query or sort between pages.
 
-### Vì sao cần sort ổn định?
+### Why is a stable sort required?
 
-Nếu nhiều document có cùng giá trị sort, thứ tự giữa chúng có thể thay đổi. Một khóa phụ duy nhất như `product_id` giúp phân biệt các document. Field dùng để sort nên có kiểu phù hợp và doc values được bật; không dùng field `text` phân tích làm sort key nếu chưa có subfield keyword.
+If multiple documents share the same sort values, their relative order can shift. A unique tie-breaker field such as `product_id` distinguishes documents. Fields used for sorting should have appropriate types with doc values enabled; do not sort on an analyzed `text` field without a `keyword` subfield.
 
-`search_after` không tạo snapshot nhất quán của dữ liệu. Nếu index thay đổi giữa các request, document mới hoặc thay đổi sort value có thể khiến kết quả bị bỏ qua hoặc xuất hiện lặp. Với quá trình duyệt cần giữ cùng một góc nhìn dữ liệu, kết hợp `search_after` với Point in Time.
+`search_after` does not create a consistent data snapshot. If the index changes between requests, new documents or updated sort values can cause results to be skipped or duplicated. When traversal needs a consistent view of data, combine `search_after` with Point in Time.
 
-## 9. Dùng Point in Time (PIT) với `search_after`
+## 9. Using Point in Time (PIT) with `search_after`
 
-PIT giữ một góc nhìn ổn định của index trong khoảng thời gian được chỉ định. Kết hợp PIT và `search_after` phù hợp cho export, batch processing hoặc giao diện cần duyệt sâu qua nhiều trang trong khi index vẫn nhận ghi.
+PIT preserves a consistent point-in-time view of an index for a specified duration. Combining PIT and `search_after` fits exports, batch processing, or UIs scrolling deeply through many pages while the index continues receiving writes.
 
-Mở PIT:
+Opening a PIT:
 
 ```java
 var pitResponse = client.openPointInTime(o -> o
@@ -379,7 +379,7 @@ var pitResponse = client.openPointInTime(o -> o
 String pitId = pitResponse.id();
 ```
 
-Khi đã có PIT, request search dùng PIT thay cho index name và giữ nguyên query/sort:
+Once a PIT is open, search requests specify the PIT instead of the index name while keeping the same query and sort:
 
 ```java
 SearchResponse<Product> page = client.search(s -> s
@@ -401,7 +401,7 @@ SearchResponse<Product> page = client.search(s -> s
 );
 ```
 
-Ví dụ duyệt nhiều trang bằng `SearchRequest.Builder`:
+Example iterating over multiple pages with `SearchRequest.Builder`:
 
 ```java
 import co.elastic.clients.elasticsearch.core.SearchRequest;
@@ -462,19 +462,19 @@ try {
 }
 ```
 
-Đoạn code minh họa quy trình; `Product` và `process(...)` là kiểu/hàm của ứng dụng. Trong triển khai thực tế, cần đặt timeout và giới hạn thời gian batch, xử lý lỗi khi PIT hết hạn, và chỉ tiếp tục từ `searchAfter` đã lưu cùng PIT tương ứng.
+The code illustrates the loop; `Product` and `process(...)` are application types/methods. In production implementations, enforce timeouts and batch duration limits, handle errors if the PIT expires, and resume only using a saved `searchAfter` paired with its corresponding PIT.
 
-Một số điểm cần nhớ:
+Key reminders:
 
-- Mỗi request có thể gia hạn `keep_alive`; chọn thời lượng đủ cho khoảng nghỉ giữa các trang, không giữ PIT lâu hơn cần thiết.
-- Dùng PIT ID mới nhất trả về từ search response nếu response cung cấp ID cập nhật.
-- Đóng PIT bằng `closePointInTime` khi hoàn tất hoặc khi batch bị hủy.
-- PIT tiêu thụ tài nguyên vì giữ các segment cần thiết cho góc nhìn nhất quán; không mở quá nhiều PIT hoặc giữ chúng quá lâu.
-- Với PIT, Elasticsearch bổ sung tie-breaker nội bộ `_shard_doc`; vẫn nên giữ sort nghiệp vụ rõ ràng để thứ tự kết quả dễ hiểu.
+- Each request can extend `keep_alive`; pick a duration long enough to cover pauses between pages without holding the PIT longer than necessary.
+- Use the updated PIT ID returned in the search response if provided.
+- Close the PIT with `closePointInTime` when finished or when the batch is cancelled.
+- PIT consumes resources by retaining segments needed for the consistent view; do not open too many PITs or hold them too long.
+- With PIT, Elasticsearch automatically adds an internal `_shard_doc` tie-breaker; still keep explicit business sort keys so result ordering stays predictable.
 
-## 10. Kết hợp hits, aggregation và highlight trong một response
+## 10. Combining Hits, Aggregations, and Highlights in One Response
 
-Một trang tìm kiếm sản phẩm có thể cần hits để hiển thị, total để phân trang, aggregation để dựng bộ lọc category và highlight để đánh dấu từ khóa:
+A product search page may need hits for display, total counts for pagination, aggregations for category filters, and highlights for keyword emphasis:
 
 ```java
 SearchResponse<Product> response = client.search(s -> s
@@ -502,7 +502,7 @@ SearchResponse<Product> response = client.search(s -> s
 );
 ```
 
-Đọc từng phần:
+Reading each section:
 
 ```java
 // 1. Hits
@@ -528,11 +528,11 @@ for (var bucket : categoryAgg.buckets().array()) {
 }
 ```
 
-`renderProduct`, `showTotal` và `showCategory` là hàm giao diện của ứng dụng. Ví dụ minh họa rằng một response có thể phục vụ nhiều thành phần UI mà không cần gọi nhiều request độc lập. Tuy nhiên, nếu aggregation rất nặng hoặc dữ liệu thống kê ít thay đổi, có thể tách request/cache aggregation để giảm chi phí mỗi lần người dùng đổi trang.
+`renderProduct`, `showTotal`, and `showCategory` are application UI helpers. The example shows how a single response can drive multiple UI elements without separate requests. However, if aggregations are heavy or statistics change infrequently, consider splitting or caching aggregation requests to cut cost whenever users flip pages.
 
-## 11. Kiểm tra partial results và lỗi shard
+## 11. Checking Partial Results and Shard Errors
 
-Không nên chỉ đọc `hits` rồi bỏ qua trạng thái request. Một search có thể hết timeout hoặc một số shard thất bại nhưng vẫn trả kết quả một phần.
+Do not read `hits` and ignore the request status. A search can time out or fail on some shards while still returning partial results.
 
 ```java
 if (response.timedOut()) {
@@ -544,7 +544,7 @@ if (response.shards() != null && response.shards().failed() > 0) {
 }
 ```
 
-Nếu nghiệp vụ không chấp nhận kết quả thiếu shard, có thể yêu cầu không trả partial search result ở request:
+If business requirements cannot tolerate missing shards, disable partial search results on the request:
 
 ```java
 SearchResponse<Product> response = client.search(s -> s
@@ -555,52 +555,52 @@ SearchResponse<Product> response = client.search(s -> s
 );
 ```
 
-Khi tắt partial results, request có thể thất bại nếu shard cần thiết không sẵn sàng. Chọn hành vi dựa trên nghiệp vụ: dashboard khám phá có thể chấp nhận kết quả một phần nếu hiển thị cảnh báo; báo cáo tài chính hoặc kiểm tra toàn vẹn có thể cần đầy đủ dữ liệu.
+With partial results disabled, the request fails if any required shard is unavailable. Choose behavior according to the use case: exploratory dashboards may accept partial results with a warning banner; financial reports or integrity checks may require complete data.
 
-## 12. Tối ưu payload và chi phí truy vấn
+## 12. Optimizing Payloads and Query Costs
 
-Một số thực hành giúp Java client và Elasticsearch xử lý kết quả hiệu quả hơn:
+Practices that help the Java client and Elasticsearch process results efficiently:
 
-- Chỉ chọn `size` vừa đủ cho giao diện; tránh trả hàng trăm hoặc hàng nghìn document khi chỉ hiển thị một trang.
-- Dùng source filtering hoặc `fields` để giới hạn dữ liệu trả về.
-- Đặt `size(0)` khi chỉ cần aggregation.
-- Chỉ yêu cầu highlight cho field thực sự hiển thị và giới hạn số fragment.
-- Chỉ bật exact total hits khi cần số lượng chính xác.
-- Dùng `from/size` cho phân trang nông; dùng PIT + `search_after` cho duyệt sâu.
-- Đặt sort ổn định và dùng field có doc values phù hợp.
-- Không chạy nhiều aggregation cardinality cao không cần thiết trên mọi request.
-- Đặt timeout và kiểm soát concurrency ở tầng ứng dụng.
-- Theo dõi response size, `took`, shard failures, timeout và latency phía client.
+- Choose `size` just large enough for the UI; avoid returning hundreds or thousands of documents when displaying one page.
+- Use source filtering or `fields` to limit returned data.
+- Set `size(0)` when only aggregations are needed.
+- Request highlights only for fields actually shown, and cap fragment counts.
+- Enable exact total hits only when exact numbers are required.
+- Use `from/size` for shallow pagination; use PIT + `search_after` for deep traversal.
+- Use stable sorting on fields with appropriate doc values.
+- Avoid running unnecessary high-cardinality aggregations on every request.
+- Enforce timeouts and concurrency bounds in the application layer.
+- Monitor response size, `took`, shard failures, timeouts, and client-side latency.
 
-Một request trả quá nhiều `_source` có thể gây áp lực cho heap của ứng dụng, GC và network. Tăng `size` cũng làm tăng công việc thu thập top hits ở shard và coordinating node. Hãy đo response size và latency thực tế thay vì chỉ dựa vào số document.
+Returning excessive `_source` puts pressure on application heap, GC, and network. Raising `size` also increases top-hit collection work on shards and the coordinating node. Measure actual response size and latency rather than looking only at document counts.
 
-## 13. Các lỗi thường gặp khi đọc response
+## 13. Common Errors When Reading Responses
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `hit.source()` là `null` | `_source` bị tắt hoặc request không trả source | Kiểm tra mapping và source filtering; dùng `fields` nếu phù hợp |
-| Total không bằng số document thực tế | `relation` là `gte`, total tracking bị giới hạn hoặc tắt | Kiểm tra `total.relation`; bật exact tracking khi cần |
-| Không có highlight | Field không khớp query, chưa cấu hình highlight hoặc field không phù hợp | Kiểm tra field mapping, query và highlight config |
-| Highlight fragment chứa HTML không mong muốn | Nội dung source có markup hoặc ký tự không tin cậy | Escape nội dung trước khi render, chỉ cho phép tag được kiểm soát |
-| Aggregation không đọc được bằng `sterms()` | Đang đọc sai loại aggregate hoặc tên aggregation | Kiểm tra tên và kiểu aggregation đã khai báo |
-| Terms aggregation thiếu category | `size` giới hạn số bucket hoặc phân phối top terms giữa shard | Điều chỉnh `size`/`shard_size` hoặc dùng composite aggregation |
-| Trang sâu bị từ chối | `from + size` vượt `index.max_result_window` | Chuyển sang `search_after` và PIT |
-| Có hit trùng hoặc bị bỏ qua khi phân trang | Sort không ổn định hoặc dữ liệu thay đổi giữa request | Thêm tie-breaker duy nhất và dùng PIT |
-| Search response có kết quả nhưng thiếu dữ liệu | Timeout hoặc shard failure | Kiểm tra `timedOut`, `_shards.failed` và cân nhắc tắt partial results |
+| `hit.source()` is `null` | `_source` disabled or request excluded source | Check mapping and source filtering; use `fields` if appropriate |
+| Total does not match actual document count | `relation` is `gte`, total tracking capped or disabled | Check `total.relation`; enable exact tracking when required |
+| Missing highlights | Field did not match query, highlighting unconfigured, or incompatible field | Check field mapping, query, and highlight config |
+| Highlight fragment contains unexpected HTML | Source content contains markup or untrusted characters | Escape content before rendering; allow only controlled tags |
+| Aggregation cannot be read via `sterms()` | Reading wrong aggregate variant or aggregation name | Check the declared aggregation name and type |
+| Terms aggregation missing categories | `size` limits bucket count or shard top-term distribution | Adjust `size`/`shard_size` or use composite aggregation |
+| Deep page rejected | `from + size` exceeds `index.max_result_window` | Switch to `search_after` and PIT |
+| Duplicate or skipped hits during pagination | Unstable sort or data mutated between requests | Add a unique tie-breaker and use PIT |
+| Search response has results but missing data | Timeout or shard failure | Check `timedOut`, `_shards.failed`, and consider disabling partial results |
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Dùng `SearchResponse<T>` với document class phù hợp mapping.
-- [ ] Kiểm tra `hit.id()`, `hit.score()`, `hit.source()` và nullability.
-- [ ] Kiểm tra `hits.total()` và `relation` trước khi hiển thị tổng số.
-- [ ] Dùng aggregation có tên rõ ràng và đọc đúng union variant.
-- [ ] Dùng `size(0)` khi chỉ cần thống kê.
-- [ ] Chỉ highlight các field văn bản cần thiết và escape fragment khi render HTML.
-- [ ] Dùng `from/size` cho trang đầu; không tăng result window tùy tiện.
-- [ ] Dùng `search_after` với sort ổn định cho phân trang sâu.
-- [ ] Dùng PIT khi cần duyệt nhất quán qua dữ liệu đang thay đổi.
-- [ ] Đóng PIT sau khi hoàn tất và xử lý lỗi/timeout trong vòng đời PIT.
-- [ ] Kiểm tra `timedOut` và số shard thất bại trước khi coi kết quả là đầy đủ.
-- [ ] Giới hạn payload, aggregation, highlight và total tracking theo nhu cầu.
+- [ ] Use `SearchResponse<T>` with a document class matching the mapping.
+- [ ] Check `hit.id()`, `hit.score()`, `hit.source()`, and nullability.
+- [ ] Check `hits.total()` and `relation` before displaying total counts.
+- [ ] Name aggregations clearly and read the matching union variant.
+- [ ] Use `size(0)` when only statistics are needed.
+- [ ] Highlight only necessary text fields and escape fragments when rendering HTML.
+- [ ] Use `from/size` for initial pages; never raise the result window arbitrarily.
+- [ ] Use `search_after` with a stable sort for deep pagination.
+- [ ] Use PIT when traversing consistently over changing data.
+- [ ] Close PITs when finished and handle errors/timeouts within the PIT lifecycle.
+- [ ] Check `timedOut` and failed shard count before treating results as complete.
+- [ ] Bound payload size, aggregations, highlights, and total tracking according to needs.
 
-Java API Client cho phép ứng dụng đọc hits, aggregation, highlight và pagination từ một API có kiểu dữ liệu. Hãy kiểm tra total hit relation, đọc đúng kiểu aggregation, xử lý highlight an toàn và chọn cơ chế phân trang theo độ sâu. Với dữ liệu lớn hoặc thay đổi liên tục, PIT kết hợp `search_after` giúp duyệt kết quả ổn định hơn và tránh chi phí cao của `from/size` sâu.
+The Java API Client lets applications read hits, aggregations, highlights, and pagination from a single typed API. Check total hit relations, read matching aggregation types, render highlights safely, and choose pagination mechanisms based on depth. For large or continuously changing datasets, PIT combined with `search_after` provides stable traversal and avoids the high cost of deep `from/size`.

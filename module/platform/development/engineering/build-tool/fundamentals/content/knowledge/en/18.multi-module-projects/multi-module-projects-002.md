@@ -1,24 +1,24 @@
-# Dự án gốc, mô-đun con và đồ thị phụ thuộc nội bộ
+# Root Project, Subprojects, and the Internal Dependency Graph
 
-Gradle cho phép tổ chức một hệ thống thành nhiều project nằm trong cùng một build. Cách tổ chức này gọi là **multi-project build**. Mỗi project có thể quản lý một phần mã nguồn, dependency, task và artifact riêng; các project kết nối với nhau bằng **project dependency**.
+Gradle allows you to organize a system into multiple projects within a single build. This organization is called a **multi-project build**. Each project can manage its own portion of source code, dependencies, tasks, and artifacts; projects connect to one another via **project dependencies**.
 
-Trong cấu trúc đó, **root project** là project gốc của build, còn **subprojects** là các project được khai báo trong tệp settings. Root project thường quản lý cấu hình chung và các tác vụ tổng hợp. Subproject thường chứa một thư viện hoặc một phần ứng dụng có thể biên dịch, kiểm thử và đóng gói độc lập.
+In that structure, the **root project** is the top-level project of the build, while **subprojects** are the projects declared in the settings file. The root project typically manages shared configuration and aggregate tasks. A subproject typically contains a library or a part of an application that can be compiled, tested, and packaged independently.
 
-Để hiểu một build nhiều mô-đun, cần nắm ba lớp cấu trúc: settings xác định những project nào thuộc build; mỗi project có build script và cấu hình riêng; các project dependency mô tả project nào cần đầu ra của project nào. Từ các quan hệ đó, Gradle phân giải dependency và tự thiết lập những task cần chạy theo đúng thứ tự.
+To understand a multi-module build, you need to grasp three structural layers: settings define which projects belong to the build; each project has its own build script and configuration; project dependencies describe which project requires the outputs of which other project. From those relationships, Gradle resolves dependencies and automatically schedules the tasks that need to run in the right order.
 
-## 1. Multi-project build là gì?
+## 1. What Is a Multi-Project Build?
 
-Một Gradle build có thể chứa một project hoặc nhiều project. Với ứng dụng nhỏ, một project duy nhất có thể đủ. Khi hệ thống lớn hơn, nhóm có thể tách mã thành các phần như:
+A Gradle build can contain a single project or multiple projects. For small applications, a single project may suffice. As the system grows, a team might split the code into parts such as:
 
-- **domain**: mô hình nghiệp vụ và quy tắc cốt lõi.
-- **data**: truy cập database hoặc hệ thống lưu trữ.
-- **service**: phối hợp các chức năng nghiệp vụ.
-- **app**: điểm khởi chạy và kết nối các thành phần.
-- **web**: giao diện HTTP hoặc REST API.
+- **domain**: business models and core rules.
+- **data**: database or storage access.
+- **service**: orchestration of business features.
+- **app**: entry point and wiring of components.
+- **web**: HTTP interface or REST API.
 
-Mỗi phần có thể trở thành một Gradle subproject. Các project này cùng thuộc một build, dùng chung Gradle Wrapper và được khai báo trong một settings file.
+Each part can become a Gradle subproject. These projects belong to the same build, share the Gradle Wrapper, and are declared in a single settings file.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 shop-platform/
@@ -40,32 +40,32 @@ shop-platform/
     └── src/
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Thư mục **shop-platform/** là thư mục gốc của build.
-- Project gốc được gọi là **root project**.
-- Các project **domain**, **data**, **service** và **app** là subproject.
-- Mỗi subproject có thể có build script riêng.
-- Các project có thể khai báo dependency đến project khác trong cùng build.
+- The **shop-platform/** directory is the root directory of the build.
+- The top-level project is called the **root project**.
+- The **domain**, **data**, **service**, and **app** projects are subprojects.
+- Each subproject can have its own build script.
+- Projects can declare dependencies on other projects in the same build.
 
-Multi-project build giúp nhóm phân chia trách nhiệm, giới hạn phạm vi thay đổi, quản lý dependency nội bộ và chỉ chạy các task cần thiết.
+A multi-project build helps a team separate responsibilities, limit change scope, manage internal dependencies, and run only the necessary tasks.
 
-## 2. Vai trò của root project
+## 2. Role of the Root Project
 
-Root project là project có đường dẫn project là **:**. Nó thường tương ứng với thư mục chứa settings file của build.
+The root project is the project whose project path is **:**. It typically corresponds to the directory containing the build's settings file.
 
-Các trách nhiệm thường đặt ở root:
+Responsibilities commonly placed at the root:
 
-- Đặt tên build và khai báo cấu trúc project trong settings.
-- Khai báo phiên bản plugin hoặc cấu hình dùng chung.
-- Quản lý repository theo chính sách của build.
-- Cấu hình quy ước chung cho các subproject.
-- Cung cấp task tổng hợp hoặc tài liệu build.
-- Tổ chức convention plugin và version catalog.
+- Naming the build and declaring project structure in settings.
+- Declaring plugin versions or shared configuration.
+- Managing repositories according to build policy.
+- Configuring shared conventions for subprojects.
+- Providing aggregate tasks or build documentation.
+- Organizing convention plugins and version catalogs.
 
-Root project không bắt buộc phải chứa mã nguồn ứng dụng. Trong nhiều dự án, root chủ yếu là nơi điều phối các subproject.
+The root project is not required to contain application source code. In many projects, the root primarily serves as the coordinator for subprojects.
 
-Ví dụ settings file:
+Example settings file:
 
 ~~~kotlin
 rootProject.name = "shop-platform"
@@ -76,9 +76,9 @@ include(":service")
 include(":app")
 ~~~
 
-Sau khi Gradle đọc settings, nó biết build có project gốc tên **shop-platform** và bốn project con với các project path tương ứng.
+After Gradle reads settings, it knows the build has a root project named **shop-platform** and four subprojects with their corresponding project paths.
 
-Build script ở root có thể khai báo plugin nền tảng hoặc cấu hình chung:
+The root build script can declare foundational plugins or shared configuration:
 
 ~~~kotlin
 plugins {
@@ -86,13 +86,13 @@ plugins {
 }
 ~~~
 
-Plugin **base** cung cấp một số lifecycle task như assemble, check và build cho project hiện tại. Việc một task root có tổng hợp task ở subproject hay không còn phụ thuộc cách cấu hình dependency task của build. Không nên giả định chỉ vì một project là root thì mọi task con đều tự động được gọi trong mọi lệnh.
+The **base** plugin provides several lifecycle tasks such as `assemble`, `check`, and `build` for the current project. Whether a root task aggregates tasks in subprojects depends on how the build's task dependencies are configured. Do not assume that merely because a project is the root, every subproject task is automatically invoked by every command.
 
-## 3. settings.gradle.kts xác định cấu trúc build
+## 3. settings.gradle.kts Defines the Build Structure
 
-Tệp **settings.gradle.kts** hoặc **settings.gradle** là nơi Gradle xác định các project thuộc build.
+The **settings.gradle.kts** or **settings.gradle** file is where Gradle determines which projects belong to the build.
 
-Với Kotlin DSL:
+With Kotlin DSL:
 
 ~~~kotlin
 rootProject.name = "shop-platform"
@@ -100,7 +100,7 @@ rootProject.name = "shop-platform"
 include(":domain", ":data", ":service", ":app")
 ~~~
 
-Với Groovy DSL:
+With Groovy DSL:
 
 ~~~groovy
 rootProject.name = 'shop-platform'
@@ -108,23 +108,23 @@ rootProject.name = 'shop-platform'
 include 'domain', 'data', 'service', 'app'
 ~~~
 
-Mỗi lệnh include khai báo một project path. Gradle dùng project path để xác định vị trí mặc định của project trong cây thư mục.
+Each `include` statement declares a project path. Gradle uses the project path to determine the project's default location in the directory tree.
 
-Ví dụ:
+For example:
 
-| Project path | Thư mục mặc định |
+| Project path | Default directory |
 |---|---|
-| **:** | Thư mục root |
+| **:** | Root directory |
 | **:domain** | **domain/** |
 | **:app** | **app/** |
 | **:services:api** | **services/api/** |
 | **:services:worker** | **services/worker/** |
 
-Project path luôn bắt đầu bằng dấu hai chấm. Dấu hai chấm tiếp theo phân tách các cấp trong cây project.
+A project path always starts with a colon. Subsequent colons separate levels in the project tree.
 
-### Project lồng nhau
+### Nested Projects
 
-Một build có thể tổ chức các subproject theo nhóm:
+A build can organize subprojects into groups:
 
 ~~~kotlin
 rootProject.name = "shop-platform"
@@ -135,7 +135,7 @@ include(":libraries:domain")
 include(":libraries:security")
 ~~~
 
-Cấu trúc thư mục mặc định:
+Default directory structure:
 
 ~~~text
 shop-platform/
@@ -148,13 +148,13 @@ shop-platform/
     └── security/
 ~~~
 
-Project path của API là **:services:api**, còn project path của domain là **:libraries:domain**. Tên thư mục và project path mặc định tương ứng với nhau, nhưng có thể tùy chỉnh nếu cấu trúc repository cần khác.
+The project path of the API is **:services:api**, and the project path of domain is **:libraries:domain**. Directory names and project paths correspond by default, though this can be customized if the repository layout requires something different.
 
-## 4. Tùy chỉnh thư mục của subproject
+## 4. Customizing a Subproject's Directory
 
-Đôi khi thư mục mã nguồn hiện có không trùng với cấu trúc mặc định theo project path. Có thể ánh xạ project path đến một thư mục khác trong settings file.
+Sometimes existing source directories do not match the default structure derived from project paths. You can map a project path to a different directory in the settings file.
 
-Ví dụ:
+For example:
 
 ~~~kotlin
 rootProject.name = "shop-platform"
@@ -166,20 +166,20 @@ include(":app")
 project(":app").projectDir = file("applications/storefront")
 ~~~
 
-Khi đó:
+Then:
 
-- Project **:domain** dùng thư mục **modules/business-domain/**.
-- Project **:app** dùng thư mục **applications/storefront/**.
+- Project **:domain** uses the **modules/business-domain/** directory.
+- Project **:app** uses the **applications/storefront/** directory.
 
-Build script mặc định của project vẫn thường có tên **build.gradle.kts** hoặc **build.gradle** trong thư mục project. Có thể đổi tên build file bằng thuộc tính **buildFileName** nếu có lý do rõ ràng, nhưng nên giữ quy ước mặc định để người đọc dễ tìm cấu hình.
+A project's default build script is still typically named **build.gradle.kts** or **build.gradle** inside the project directory. You can rename the build file via the **buildFileName** property if there is a clear reason, but keeping the default convention helps readers locate configuration easily.
 
-Không nên tùy chỉnh project directory chỉ để tạo một cây thư mục phức tạp hơn. Hãy dùng ánh xạ khi repository đã có cấu trúc thực tế cần giữ hoặc khi nhóm muốn tách rõ mã ứng dụng và thư viện.
+Do not customize project directories just to build a more complex directory tree. Use mapping when the repository already has an existing layout to preserve or when the team wants to cleanly separate applications and libraries.
 
-## 5. Mỗi subproject có build script và cấu hình riêng
+## 5. Each Subproject Has Its Own Build Script and Configuration
 
-Sau khi khai báo trong settings, mỗi subproject có thể có build script riêng.
+After being declared in settings, each subproject can have its own build script.
 
-Ví dụ project domain:
+Example `domain` project:
 
 ~~~kotlin
 plugins {
@@ -190,7 +190,7 @@ group = "com.example.shop"
 version = "1.0.0"
 ~~~
 
-Project data:
+`data` project:
 
 ~~~kotlin
 plugins {
@@ -202,7 +202,7 @@ dependencies {
 }
 ~~~
 
-Project service:
+`service` project:
 
 ~~~kotlin
 plugins {
@@ -215,7 +215,7 @@ dependencies {
 }
 ~~~
 
-Project app:
+`app` project:
 
 ~~~kotlin
 plugins {
@@ -231,21 +231,21 @@ application {
 }
 ~~~
 
-Mỗi project có thể có plugin, source set, dependency và task riêng. Chẳng hạn, project domain có thể là thư viện Java; project app có thể dùng Application plugin để tạo distribution chạy được.
+Each project can have its own plugins, source sets, dependencies, and tasks. For instance, the `domain` project can be a Java library; the `app` project can use the Application plugin to create a runnable distribution.
 
-Project dependency nội bộ được khai báo bằng **project(path)**. Trong Kotlin DSL, ví dụ phổ biến là:
+An internal project dependency is declared using **project(path)**. In Kotlin DSL, a common example is:
 
 ~~~kotlin
 implementation(project(":domain"))
 ~~~
 
-Điều này nói rằng project hiện tại cần output của project domain trên classpath tương ứng với configuration implementation.
+This states that the current project needs the output of the `domain` project on the classpath corresponding to the `implementation` configuration.
 
-## 6. Đồ thị phụ thuộc nội bộ là gì?
+## 6. What Is the Internal Dependency Graph?
 
-Khi một subproject khai báo dependency đến project khác, Gradle hình thành **project dependency graph**. Mỗi nút là một project; mỗi cạnh thể hiện project cần output của project khác.
+When a subproject declares a dependency on another project, Gradle forms a **project dependency graph**. Each node is a project; each edge indicates that a project needs the output of another project.
 
-Giả sử:
+Suppose:
 
 ~~~text
 app
@@ -255,14 +255,14 @@ app
         └── domain
 ~~~
 
-Có thể diễn giải:
+This can be interpreted as:
 
-- App cần service.
-- Service cần domain và data.
-- Data cũng cần domain.
-- Domain là project nền tảng, không phụ thuộc ngược lên service hoặc app.
+- `app` needs `service`.
+- `service` needs `domain` and `data`.
+- `data` also needs `domain`.
+- `domain` is a foundational project and does not depend back on `service` or `app`.
 
-Một đồ thị có hướng tương ứng:
+A corresponding directed graph:
 
 ~~~text
 app  -> service
@@ -271,20 +271,20 @@ service -> data
 data -> domain
 ~~~
 
-Mũi tên ở đây có nghĩa project bên trái khai báo dependency đến project bên phải. Khi build project app, Gradle cần đầu ra của service; để tạo service, Gradle tiếp tục cần domain và data; để tạo data, Gradle cũng cần domain.
+An arrow here means the project on the left declares a dependency on the project on the right. When building `app`, Gradle needs the output of `service`; to produce `service`, Gradle in turn needs `domain` and `data`; to produce `data`, Gradle also needs `domain`.
 
-Đồ thị phụ thuộc nội bộ giúp trả lời:
+The internal dependency graph helps answer:
 
-- Project nào cần project nào?
-- Thay đổi trong project nền tảng có thể ảnh hưởng những project nào?
-- Vì sao một lệnh build ở app kéo task từ domain hoặc data?
-- Có dependency vòng khiến các project không thể được xây dựng theo thứ tự hợp lệ không?
+- Which project needs which project?
+- Which projects can be affected by a change in a foundational project?
+- Why does a build command on `app` pull in tasks from `domain` or `data`?
+- Is there a circular dependency preventing projects from being built in a valid order?
 
-## 7. Khai báo project dependency bằng project path
+## 7. Declaring Project Dependencies Using Project Paths
 
-Một project dependency dùng project path để chỉ rõ project đích.
+A project dependency uses a project path to specify the target project.
 
-Ví dụ:
+For example:
 
 ~~~kotlin
 dependencies {
@@ -292,7 +292,7 @@ dependencies {
 }
 ~~~
 
-Nếu project đích nằm lồng nhau:
+If the target project is nested:
 
 ~~~kotlin
 dependencies {
@@ -300,45 +300,45 @@ dependencies {
 }
 ~~~
 
-Project path phải khớp với project đã khai báo trong settings. Nếu gõ sai tên hoặc project chưa được include, Gradle có thể báo không tìm thấy project.
+The project path must match a project declared in settings. If there is a typo or the project has not been included, Gradle may report that the project cannot be found.
 
-Project dependency khác external module dependency:
+Project dependencies differ from external module dependencies:
 
 ~~~kotlin
 dependencies {
-    // Project dependency trong cùng build.
+    // Project dependency within the same build.
     implementation(project(":domain"))
 
-    // External dependency lấy từ repository.
+    // External dependency fetched from a repository.
     implementation("org.apache.commons:commons-lang3:3.14.0")
 }
 ~~~
 
-Project dependency trỏ đến một project trong cùng multi-project build. External dependency được xác định bằng group, module và version rồi phân giải từ repository.
+A project dependency points to a project in the same multi-project build. An external dependency is identified by group, module, and version, and is resolved from a repository.
 
-## 8. Gradle kết nối dependency với task như thế nào?
+## 8. How Does Gradle Connect Dependencies to Tasks?
 
-Khi một project phụ thuộc vào output của project khác, Gradle không chỉ thêm đường dẫn JAR vào classpath. Nó còn thiết lập các task dependency cần thiết để output đó tồn tại trước khi consumer sử dụng.
+When one project depends on the output of another project, Gradle does not merely add a JAR path to the classpath. It also wires up the necessary task dependencies so that the output exists before the consumer uses it.
 
-Ví dụ:
+For example:
 
 ~~~text
 :app:compileJava
         |
-        | cần output của project :service
+        | needs output of project :service
         v
-:service:jar hoặc output variant phù hợp
+:service:jar or matching output variant
         |
-        | cần output của project :domain
+        | needs output of project :domain
         v
-:domain:jar hoặc output variant phù hợp
+:domain:jar or matching output variant
 ~~~
 
-Task cụ thể được chọn phụ thuộc vào plugin, variant và configuration đang phân giải. Với Java plugin, Gradle thường dùng các variant compile hoặc runtime của project producer, rồi nối task tạo output tương ứng vào task graph.
+The exact task selected depends on the plugins, variants, and configurations being resolved. With the Java plugin, Gradle typically uses the compile or runtime variants of the producer project, then wires the tasks that produce the corresponding outputs into the task graph.
 
-Điều quan trọng là project dependency giúp Gradle biết đầu ra nào cần được tạo và thiết lập quan hệ task tự động. Thông thường không cần tự viết task dependsOn thủ công cho từng bước biên dịch project dependency.
+The key takeaway is that a project dependency tells Gradle which outputs need to be produced and sets up task relationships automatically. Typically, you do not need to manually write `dependsOn` for every project dependency compilation step.
 
-Ví dụ project app:
+Example `app` project:
 
 ~~~kotlin
 dependencies {
@@ -346,42 +346,42 @@ dependencies {
 }
 ~~~
 
-Khi chạy task biên dịch hoặc đóng gói phù hợp của app, Gradle có thể đưa các task cần thiết của service và dependency của service vào task graph.
+When running the appropriate compilation or packaging task for `app`, Gradle can include the required tasks of `service` and `service`'s dependencies in the task graph.
 
-## 9. Phân biệt project dependency graph và task graph
+## 9. Distinguishing the Project Dependency Graph from the Task Graph
 
-Hai đồ thị có liên quan nhưng mô tả hai cấp khác nhau.
+The two graphs are related but describe two different levels.
 
-**Project dependency graph** mô tả quan hệ giữa các project hoặc component. Ví dụ app cần service, service cần domain.
+The **project dependency graph** describes relationships between projects or components. For example, `app` needs `service`, and `service` needs `domain`.
 
-**Task graph** mô tả các task cụ thể được chọn trong một lần chạy Gradle. Ví dụ compileJava, processResources, jar và test.
+The **task graph** describes the concrete tasks selected during a single Gradle invocation. For example, `compileJava`, `processResources`, `jar`, and `test`.
 
-| Đồ thị | Nút | Câu hỏi được trả lời |
+| Graph | Nodes | Question answered |
 |---|---|---|
-| Project dependency graph | Project hoặc component | Project nào sử dụng project nào? |
-| Task graph | Task Gradle | Task nào phải chạy và theo thứ tự nào? |
+| Project dependency graph | Projects or components | Which project uses which project? |
+| Task graph | Gradle tasks | Which tasks must run and in what order? |
 
-Ví dụ, project app phụ thuộc vào service. Quan hệ này có thể dẫn đến các task compile của service phải hoàn thành trước task compile của app. Nhưng project dependency graph không phải danh sách task; một project có nhiều task, và chỉ một tập con được chọn cho lệnh cụ thể.
+For example, `app` depends on `service`. That relationship can cause `service`'s compile tasks to finish before `app`'s compile task. However, the project dependency graph is not a list of tasks; a project has many tasks, and only a subset is selected for a specific command.
 
-Một task cũng có thể phụ thuộc vào task khác trong cùng project mà không tạo project dependency mới. Ví dụ task test phụ thuộc vào task compileTestJava thuộc cùng project.
+A task can also depend on another task within the same project without creating a new project dependency. For instance, the `test` task depends on the `compileTestJava` task within the same project.
 
-Khi chẩn đoán build, hãy xác định đang hỏi ở cấp nào:
+When diagnosing a build, identify which level you are asking about:
 
-- Nếu muốn biết vì sao app cần domain, hãy xem project dependency.
-- Nếu muốn biết vì sao compileJava chạy trước test, hãy xem task dependency.
-- Nếu muốn biết task nào được chọn khi gọi build, hãy xem task graph của lệnh đó.
+- If you want to know why `app` needs `domain`, inspect project dependencies.
+- If you want to know why `compileJava` runs before `test`, inspect task dependencies.
+- If you want to know which tasks are selected when invoking `build`, inspect the task graph for that command.
 
-## 10. Project dependency và variant
+## 10. Project Dependencies and Variants
 
-Gradle không chỉ nhìn project đích như một thư mục có JAR. Khi dùng các plugin có hỗ trợ variant, Gradle chọn output phù hợp với configuration của consumer.
+Gradle does not treat a target project merely as a directory containing a JAR. When using variant-aware plugins, Gradle selects the output matching the consumer's configuration.
 
-Ví dụ Java project có các nhu cầu khác nhau:
+For example, a Java project has different needs:
 
-- Compile classpath cần API và class cần thiết khi biên dịch.
-- Runtime classpath cần các dependency và output để thực thi.
-- Test classpath cần thêm output và dependency của test source set.
+- The compile classpath needs the API and classes required during compilation.
+- The runtime classpath needs dependencies and outputs for execution.
+- The test classpath additionally needs outputs and dependencies of the test source set.
 
-Gradle Java plugin cung cấp các variant phù hợp cho những mục tiêu này. Khi app khai báo:
+The Gradle Java plugin provides matching variants for these purposes. When `app` declares:
 
 ~~~kotlin
 dependencies {
@@ -389,18 +389,18 @@ dependencies {
 }
 ~~~
 
-Gradle phân giải project dependency theo attributes và variant phù hợp với configuration đang dùng. Nhờ đó, compile task có thể nhận compile variant, còn runtime task nhận runtime variant.
+Gradle resolves the project dependency using attributes and variants matching the active configuration. As a result, compile tasks can receive the compile variant, while runtime tasks receive the runtime variant.
 
-Nếu project producer dùng Java Library plugin, có thể khai báo API và implementation dependency để kiểm soát những dependency nào được xuất ra cho consumer.
+If the producer project uses the Java Library plugin, it can declare `api` and `implementation` dependencies to control which dependencies are exposed to consumers.
 
-## 11. api và implementation giữa các project
+## 11. api and implementation Between Projects
 
-Với plugin **java-library**, hai configuration quan trọng là **api** và **implementation**.
+With the **java-library** plugin, two key configurations are **api** and **implementation**.
 
-- **api** dùng cho dependency là một phần của API công khai của thư viện và cần xuất hiện trên compile classpath của consumer.
-- **implementation** dùng cho dependency nội bộ của thư viện; consumer vẫn nhận dependency cần thiết ở runtime nhưng không cần dependency đó trên compile classpath chỉ vì thư viện dùng nó bên trong.
+- **api** is used for dependencies that are part of the library's public API and need to appear on the consumer's compile classpath.
+- **implementation** is used for internal dependencies of the library; consumers still receive the required dependencies at runtime but do not need them on their compile classpath just because the library uses them internally.
 
-Ví dụ project domain cung cấp một kiểu public dựa trên module khác:
+For example, the `domain` project exposes a public type from another module:
 
 ~~~kotlin
 plugins {
@@ -412,9 +412,9 @@ dependencies {
 }
 ~~~
 
-Nếu public API của domain có kiểu thuộc shared-model, consumer cần đọc kiểu đó khi biên dịch. Khi đó api có thể phù hợp.
+If `domain`'s public API contains a type from `shared-model`, consumers need to read that type during compilation. In that case, `api` may be appropriate.
 
-Nếu domain chỉ sử dụng một thư viện nội bộ trong implementation:
+If `domain` only uses an internal library in its implementation:
 
 ~~~kotlin
 dependencies {
@@ -422,9 +422,9 @@ dependencies {
 }
 ~~~
 
-Consumer của domain không cần đưa commons-lang3 vào compile classpath chỉ vì domain sử dụng nó bên trong.
+Consumers of `domain` do not need `commons-lang3` on their compile classpath just because `domain` uses it internally.
 
-Với app, thông thường khai báo dependency trực tiếp theo cách app sử dụng:
+For `app`, direct dependencies are normally declared according to how `app` uses them:
 
 ~~~kotlin
 dependencies {
@@ -432,11 +432,11 @@ dependencies {
 }
 ~~~
 
-Không nên dùng api ở mọi nơi. Đưa dependency vào API surface quá rộng làm tăng coupling và có thể khiến thay đổi nội bộ của một project lan ra nhiều consumer.
+Do not use `api` everywhere. Exposing too wide an API surface increases coupling and can cause internal changes in one project to ripple out to many consumers.
 
-## 12. Dependency graph nên có hướng rõ ràng và tránh chu trình
+## 12. The Dependency Graph Should Have a Clear Direction and Avoid Cycles
 
-Một đồ thị dependency tốt thường có hướng từ lớp ứng dụng đến các lớp nền tảng:
+A healthy dependency graph typically flows from application layers toward foundational layers:
 
 ~~~text
 app
@@ -451,7 +451,7 @@ domain   data
          domain
 ~~~
 
-Project nền tảng không nên phụ thuộc ngược vào project ứng dụng. Ví dụ, nếu domain cần service trong khi service lại cần domain, đồ thị sẽ có chu trình:
+A foundational project should not depend back on an application project. For example, if `domain` needs `service` while `service` also needs `domain`, the graph contains a cycle:
 
 ~~~text
 domain -> service
@@ -460,32 +460,32 @@ domain -> service
    +---------+
 ~~~
 
-Chu trình project dependency thường dẫn đến task dependency cycle hoặc mô hình module khó phân giải. Gradle cần xác định đầu ra nào phải có trước, nhưng các project lại chờ lẫn nhau.
+Project dependency cycles typically lead to task dependency cycles or hard-to-resolve module models. Gradle needs to determine which output must be produced first, yet the projects wait on one another.
 
-Cách xử lý thường là:
+Common solutions include:
 
-- Chuyển abstraction hoặc interface chung sang một project nhỏ hơn.
-- Tách API khỏi implementation.
-- Đảo chiều dependency bằng interface hoặc dependency injection.
-- Gom hai phần có vòng phụ thuộc chặt thành một project nếu ranh giới tách không hợp lý.
-- Đặt project nền tảng ở tầng dưới và project điều phối ở tầng trên.
+- Moving shared abstractions or interfaces into a smaller project.
+- Separating the API from the implementation.
+- Inverting dependency direction using interfaces or dependency injection.
+- Merging two tightly coupled parts into a single project if the split boundary does not make sense.
+- Placing foundational projects at lower layers and orchestration projects at higher layers.
 
-Ví dụ sau khi tách interface:
+Example after extracting an interface:
 
 ~~~text
 app -> service -> domain-api
 data -> domain-api
 ~~~
 
-Service phụ thuộc abstraction; data triển khai abstraction. Domain API không phụ thuộc ngược vào service hoặc data.
+`service` depends on the abstraction; `data` implements the abstraction. `domain-api` does not depend back on `service` or `data`.
 
-## 13. Root project, allprojects và subprojects
+## 13. Root Project, allprojects, and subprojects
 
-Gradle cung cấp các khối cấu hình để áp dụng thiết lập cho nhiều project.
+Gradle provides configuration blocks to apply settings across multiple projects.
 
 ### allprojects
 
-Khối **allprojects** áp dụng cho root project và các subproject thuộc build:
+The **allprojects** block applies to the root project and all subprojects in the build:
 
 ~~~kotlin
 allprojects {
@@ -494,11 +494,11 @@ allprojects {
 }
 ~~~
 
-Ví dụ này đặt group và version cho tất cả project trong build.
+This example sets `group` and `version` for all projects in the build.
 
 ### subprojects
 
-Khối **subprojects** chỉ áp dụng cho các project con:
+The **subprojects** block applies only to subprojects:
 
 ~~~kotlin
 subprojects {
@@ -508,24 +508,24 @@ subprojects {
 }
 ~~~
 
-Ví dụ này cấu hình JUnit Platform cho các Test task thuộc subproject. Root project không bị áp dụng cấu hình đó bởi khối subprojects.
+This example configures JUnit Platform for `Test` tasks in subprojects. The root project does not receive that configuration from the `subprojects` block.
 
-### Dùng cấu hình chung có chủ đích
+### Use Shared Configuration Deliberately
 
-Có thể cấu hình repository ở root hoặc qua settings theo chính sách repository tập trung. Tuy nhiên, không nên đưa mọi cấu hình của mọi project vào một khối lớn. Khi dự án phát triển, các subproject có thể cần plugin, test framework hoặc dependency khác nhau.
+Repositories can be configured at the root or via settings under a centralized repository policy. However, do not cram every configuration for every project into one giant block. As the project evolves, subprojects may need different plugins, test frameworks, or dependencies.
 
-Cấu hình dùng chung nên có phạm vi rõ ràng:
+Shared configuration should have a clear scope:
 
-- Group, version hoặc convention chung có thể được quản lý tập trung.
-- Repository có thể được kiểm soát từ settings.
-- Plugin và quy ước build nên được đóng gói thành convention plugin.
-- Dependency cụ thể vẫn nên khai báo ở project thực sự sử dụng chúng.
+- Group, version, or shared conventions can be managed centrally.
+- Repositories can be controlled from settings.
+- Plugins and build conventions should be packaged as convention plugins.
+- Specific dependencies should still be declared in the projects that actually use them.
 
-## 14. Convention plugin cho cấu hình lặp lại
+## 14. Convention Plugins for Repeated Configuration
 
-Nếu nhiều subproject dùng cùng Java version, compiler option, test framework và quy tắc đóng gói, có thể tạo convention plugin để tránh lặp lại.
+If many subprojects share the same Java version, compiler options, test framework, and packaging rules, you can create a convention plugin to avoid duplication.
 
-Ví dụ, một convention plugin nội bộ có thể áp dụng Java Library plugin và cấu hình toolchain:
+For example, an internal convention plugin can apply the Java Library plugin and configure the toolchain:
 
 ~~~kotlin
 plugins {
@@ -543,7 +543,7 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-Các subproject thư viện có thể áp dụng plugin theo tên convention đã được đăng ký trong build logic:
+Library subprojects can apply the plugin by its convention name registered in build logic:
 
 ~~~kotlin
 plugins {
@@ -551,22 +551,22 @@ plugins {
 }
 ~~~
 
-Convention plugin thường được đặt trong build logic như buildSrc hoặc một included build chuyên chứa plugin. Với dự án lớn, included build cho build logic giúp tách việc phát triển plugin khỏi cấu hình của từng project.
+Convention plugins are typically placed in build logic such as `buildSrc` or a dedicated included build for plugins. For large projects, an included build for build logic helps separate plugin development from individual project configuration.
 
-Lợi ích:
+Benefits:
 
-- Quy tắc chung được định nghĩa một lần.
-- Các project áp dụng theo nhu cầu.
-- Build script của subproject ngắn và tập trung vào dependency của chính nó.
-- Thay đổi compiler/test convention có thể được review tại một nơi.
+- Shared rules are defined once.
+- Projects apply them as needed.
+- Subproject build scripts stay short and focused on their own dependencies.
+- Changes to compiler/test conventions can be reviewed in a single place.
 
-Không nên biến convention plugin thành nơi chứa mọi quyết định riêng của từng project. Plugin nên thể hiện quy ước ổn định, còn các khác biệt thực sự nên được cấu hình rõ ở project sử dụng.
+Do not turn a convention plugin into a dumping ground for every project-specific decision. A plugin should capture stable conventions, while genuine differences should be configured explicitly in the consuming project.
 
-## 15. Version catalog và dependency dùng chung
+## 15. Version Catalogs and Shared Dependencies
 
-Một multi-project build có thể dùng version catalog để quản lý tọa độ và version dependency tập trung.
+A multi-project build can use a version catalog to manage dependency coordinates and versions centrally.
 
-Tệp **gradle/libs.versions.toml**:
+File **gradle/libs.versions.toml**:
 
 ~~~toml
 [versions]
@@ -578,7 +578,7 @@ junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "jun
 commons-lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "commonsLang" }
 ~~~
 
-Trong subproject:
+In a subproject:
 
 ~~~kotlin
 dependencies {
@@ -587,65 +587,65 @@ dependencies {
 }
 ~~~
 
-Version catalog giúp các project dùng cùng alias và version request. Nó không tự động thêm dependency vào mọi subproject. Project nào cần thư viện thì khai báo alias tương ứng trong dependencies của project đó.
+A version catalog lets projects share aliases and version requests. It does not automatically add dependencies to every subproject. Each project that needs a library declares the corresponding alias in its own `dependencies` block.
 
-Cũng cần phân biệt version catalog với dependency locking. Catalog tập trung khai báo version; locking ghi lại phiên bản thực tế đã được phân giải cho configuration.
+Also distinguish version catalogs from dependency locking. A catalog centralizes version declarations; locking records the exact versions resolved for a configuration.
 
-## 16. Chạy task trong multi-project build
+## 16. Running Tasks in a Multi-Project Build
 
-Có thể chạy task ở một project cụ thể bằng project path đầy đủ.
+You can run a task in a specific project using its full project path.
 
-Ví dụ:
+For example:
 
 ~~~bash
 ./gradlew :app:build
 ~~~
 
-Chạy test của project domain:
+Run tests for the `domain` project:
 
 ~~~bash
 ./gradlew :domain:test
 ~~~
 
-Chạy task ở project lồng nhau:
+Run a task in a nested project:
 
 ~~~bash
 ./gradlew :services:api:test
 ~~~
 
-Nếu gọi task bằng tên không có project path, Gradle task name selector có thể chọn các task trùng tên trong nhiều project của build. Ví dụ:
+If you invoke a task by name without a project path, Gradle's task name selector can match tasks of the same name across multiple projects in the build. For example:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-Lệnh này thường chạy task test ở các project có task cùng tên. Khi cần kiểm soát phạm vi chính xác, hãy dùng project path như **:app:test**.
+This command typically runs the `test` task in every project that has a task with that name. When you need precise scope control, use a project path such as **:app:test**.
 
-Một số lệnh hữu ích:
+Some useful commands:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| **./gradlew projects** | Liệt kê project trong build |
-| **./gradlew tasks** | Liệt kê task của project hiện tại |
-| **./gradlew :app:tasks --all** | Liệt kê task của project app |
-| **./gradlew :app:build** | Build project app và dependency cần thiết |
-| **./gradlew :domain:test** | Chạy test của project domain |
-| **./gradlew :app:dependencies --configuration runtimeClasspath** | Xem dependency graph runtime của app |
-| **./gradlew :app:dependencyInsight --dependency domain --configuration compileClasspath** | Truy nguyên dependency domain trên compile classpath |
+| **./gradlew projects** | List projects in the build |
+| **./gradlew tasks** | List tasks of the current project |
+| **./gradlew :app:tasks --all** | List tasks of the `app` project |
+| **./gradlew :app:build** | Build `app` and its required dependencies |
+| **./gradlew :domain:test** | Run tests of the `domain` project |
+| **./gradlew :app:dependencies --configuration runtimeClasspath** | View the runtime dependency graph of `app` |
+| **./gradlew :app:dependencyInsight --dependency domain --configuration compileClasspath** | Trace the `domain` dependency on the compile classpath |
 
-Khi task được gọi ở một project, Gradle có thể đưa task của project dependency vào graph để tạo output cần thiết. Vì vậy, log của một lệnh có thể hiển thị task thuộc nhiều project path khác nhau.
+When a task is invoked on one project, Gradle can pull tasks of project dependencies into the graph to produce required outputs. Therefore, a single command's log can display tasks belonging to multiple project paths.
 
-## 17. Đọc project dependency graph
+## 17. Reading the Project Dependency Graph
 
-Để xem các project mà một project cần, có thể dùng task dependencies với configuration phù hợp:
+To see which projects a project needs, you can use the `dependencies` task with the appropriate configuration:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Kết quả hiển thị các external module và project dependency được phân giải trên runtime classpath.
+The output shows the resolved external modules and project dependencies on the runtime classpath.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 runtimeClasspath
@@ -656,34 +656,34 @@ runtimeClasspath
 \--- org.apache.commons:commons-lang3:3.14.0
 ~~~
 
-Đọc kết quả:
+Reading the output:
 
-- App sử dụng project service.
-- Service cần domain và data.
-- Data cũng cần domain.
-- App còn sử dụng commons-lang3 từ repository.
+- `app` uses project `service`.
+- `service` needs `domain` and `data`.
+- `data` also needs `domain`.
+- `app` also uses `commons-lang3` from a repository.
 
-Nếu muốn tập trung vào một dependency:
+If you want to focus on a single dependency:
 
 ~~~bash
 ./gradlew :app:dependencyInsight --dependency domain --configuration runtimeClasspath
 ~~~
 
-Lệnh này giúp tìm nguồn đưa dependency vào graph và phiên bản được chọn nếu đó là external module. Với project dependency, kết quả cho biết project path và đường dependency liên quan.
+This command helps trace what brings the dependency into the graph and which version is selected if it is an external module. For a project dependency, the output shows the project path and related dependency chain.
 
-Cần phân biệt output dependency report với task execution plan. Báo cáo dependencies cho biết các component trên configuration; dry run cho biết các task được chọn khi thực thi lệnh.
+Distinguish the dependency report output from the task execution plan. The `dependencies` report shows components in a configuration; a dry run shows the tasks selected when executing a command.
 
-## 18. Multi-project build khác composite build như thế nào?
+## 18. How Does a Multi-Project Build Differ from a Composite Build?
 
-Hai mô hình đều cho phép phối hợp nhiều phần mã nguồn, nhưng cấu trúc khác nhau.
+Both models allow coordinating multiple parts of source code, but their structures differ.
 
-**Multi-project build** có một settings file quản lý root project và các subproject:
+A **multi-project build** has a single settings file managing a root project and subprojects:
 
 ~~~kotlin
 include(":app", ":domain")
 ~~~
 
-Các project nằm trong cùng một build và có thể tham chiếu nhau bằng project dependency:
+Projects live in the same build and can reference each other using project dependencies:
 
 ~~~kotlin
 dependencies {
@@ -691,71 +691,71 @@ dependencies {
 }
 ~~~
 
-**Composite build** kết hợp nhiều build độc lập bằng included build:
+A **composite build** combines multiple independent builds using included builds:
 
 ~~~kotlin
 includeBuild("../shared-library")
 ~~~
 
-Included build có settings và cấu hình riêng. Nó không trở thành subproject thông thường của root build. Composite build thường hữu ích khi phát triển nhiều repository hoặc build độc lập cùng lúc, ví dụ thay một external module dependency bằng source build cục bộ.
+An included build has its own settings and configuration. It does not become an ordinary subproject of the root build. Composite builds are commonly useful when developing multiple independent repositories or builds simultaneously—for example, substituting an external module dependency with a local source build.
 
-| Tiêu chí | Multi-project build | Composite build |
+| Criterion | Multi-project build | Composite build |
 |---|---|---|
-| Settings file | Một settings file chính cho các project trong build | Mỗi included build có cấu hình riêng |
-| Quan hệ project | Root project và subproject | Nhiều build độc lập được kết hợp |
-| Dependency | Project dependency giữa các subproject | Có thể thay external module bằng project từ included build |
-| Cấu hình | Chia sẻ build context và cấu hình chung | Mỗi build giữ cấu hình và lifecycle riêng |
-| Trường hợp dùng | Chia một sản phẩm thành nhiều module trong cùng repository/build | Phối hợp nhiều build hoặc repository độc lập |
+| Settings file | One main settings file for projects in the build | Each included build has its own configuration |
+| Project relationship | Root project and subprojects | Multiple independent builds combined |
+| Dependencies | Project dependencies between subprojects | Can substitute external modules with projects from included builds |
+| Configuration | Shares build context and shared configuration | Each build retains its own configuration and lifecycle |
+| Use case | Splitting one product into modules within the same repository/build | Coordinating multiple independent builds or repositories |
 
-Không nên dùng includeBuild chỉ để tạo một subproject mới trong cùng build. Nếu module thuộc cùng sản phẩm và cần quản lý như một phần của build, include thường phù hợp hơn.
+Do not use `includeBuild` just to create a new subproject within the same build. If a module belongs to the same product and needs to be managed as part of the build, `include` is usually more appropriate.
 
-## 19. Quy trình thiết kế một multi-project build
+## 19. Process for Designing a Multi-Project Build
 
-Khi tách một project lớn thành nhiều subproject, có thể thực hiện theo các bước:
+When splitting a large project into multiple subprojects, you can follow these steps:
 
-1. Xác định các phần có trách nhiệm độc lập, ví dụ domain, data, service và app.
-2. Xác định hướng dependency mong muốn: project ứng dụng phụ thuộc project dịch vụ; project nền tảng không phụ thuộc ngược lên ứng dụng.
-3. Tạo thư mục và build script riêng cho từng project.
-4. Khai báo các project trong settings file bằng include.
-5. Đặt tên project path rõ ràng và ổn định.
-6. Khai báo project dependency trong build script của consumer bằng project path.
-7. Dùng api hoặc implementation phù hợp với public API của thư viện.
-8. Chuyển cấu hình lặp lại thành convention plugin khi có đủ nhu cầu.
-9. Kiểm tra graph bằng projects và dependencies.
-10. Chạy task theo project path để xác nhận build, test và dependency output.
-11. Kiểm tra chu trình dependency và tách abstraction nếu các project phụ thuộc vòng.
-12. Duy trì version catalog, locking và repository policy nhất quán cho toàn build.
+1. Identify parts with independent responsibilities, such as `domain`, `data`, `service`, and `app`.
+2. Determine the desired dependency direction: application projects depend on service projects; foundational projects do not depend back on applications.
+3. Create directories and separate build scripts for each project.
+4. Declare the projects in the settings file using `include`.
+5. Choose clear and stable project path names.
+6. Declare project dependencies in consumer build scripts using project paths.
+7. Use `api` or `implementation` appropriately for the library's public API.
+8. Extract repeated configuration into convention plugins when warranted.
+9. Inspect the graph using `projects` and `dependencies`.
+10. Run tasks by project path to verify builds, tests, and dependency outputs.
+11. Check for dependency cycles and extract abstractions if projects depend on each other circularly.
+12. Maintain consistent version catalogs, locking, and repository policies across the build.
 
-Việc tách project nên phản ánh ranh giới trách nhiệm và hướng thay đổi của mã nguồn. Không nên tạo một subproject riêng cho mỗi package nếu các phần đó luôn thay đổi cùng nhau và không có ranh giới dependency rõ ràng.
+Splitting projects should reflect responsibility boundaries and directions of change in the codebase. Do not create a separate subproject for every package if those parts always change together and have no clear dependency boundary.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Project không được tìm thấy | Chưa include trong settings hoặc project path sai | Kiểm tra settings và tên path |
-| Build script của subproject không được đọc | Project directory hoặc build file mapping sai | Kiểm tra projectDir và vị trí build.gradle(.kts) |
-| Không tìm thấy class của project khác | Chưa khai báo project dependency hoặc chọn sai configuration | Thêm project dependency phù hợp |
-| Build chạy task từ nhiều project ngoài dự kiến | Gọi task bằng tên chung hoặc dependency kéo thêm project | Dùng task path đầy đủ và xem task graph |
-| Project dependency cycle | Hai hoặc nhiều project phụ thuộc lẫn nhau | Tách API/abstraction và định hướng lại dependency |
-| Consumer phải khai báo thêm dependency của thư viện | Producer dùng implementation trong khi kiểu đó xuất hiện trong public API | Xem xét api với java-library plugin |
-| Root task không chạy mọi subproject task như mong đợi | Chưa cấu hình aggregate task hoặc nhầm task selector với dependency | Xác định task path và khai báo quan hệ tổng hợp rõ ràng |
-| Version khác giữa các project | Các project dùng version request khác nhau hoặc thiếu quy tắc alignment | Dùng version catalog, platform, constraints và locking |
-| Cấu hình chung khó kiểm soát | Quá nhiều logic trong allprojects/subprojects | Chuyển quy ước ổn định thành convention plugin |
+| Project not found | Not included in settings or wrong project path | Check settings and path name |
+| Subproject build script not read | Wrong project directory or build file mapping | Check `projectDir` and location of `build.gradle(.kts)` |
+| Class from another project not found | Missing project dependency or wrong configuration chosen | Add the appropriate project dependency |
+| Build runs tasks from unexpected projects | Invoked task by unqualified name or dependency pulled in extra projects | Use full task path and inspect task graph |
+| Project dependency cycle | Two or more projects depend on each other | Extract API/abstraction and re-orient dependencies |
+| Consumer has to declare extra library dependencies | Producer used `implementation` while types appear in its public API | Consider `api` with the `java-library` plugin |
+| Root task does not run all subproject tasks as expected | Aggregate task not configured or task selector confused with dependency | Specify task paths and declare aggregate relationships explicitly |
+| Version differences across projects | Projects use different version requests or lack alignment rules | Use version catalogs, platforms, constraints, and locking |
+| Shared configuration hard to control | Too much logic inside `allprojects`/`subprojects` | Move stable conventions into convention plugins |
 
-## 21. Những nguyên tắc cần nhớ
+## 21. Key Principles to Remember
 
-- Root project là project gốc của build; subprojects là các project được khai báo trong settings.
-- Settings file quyết định project nào thuộc build và project path của chúng.
-- Project path bắt đầu bằng dấu hai chấm; project lồng nhau dùng nhiều cấp như **:services:api**.
-- Mỗi subproject có thể có build script, plugin, source set, dependency và task riêng.
-- Project dependency dùng **project(":path")** để tham chiếu project trong cùng build.
-- Project dependency graph mô tả quan hệ giữa project; task graph mô tả task được chọn trong một lần chạy.
-- Gradle tự thiết lập task dependency cần thiết để tạo output của project được tham chiếu.
-- Dùng **api** khi dependency là một phần API công khai; dùng **implementation** cho dependency nội bộ.
-- Thiết kế đồ thị dependency có hướng rõ ràng và tránh chu trình.
-- Dùng **allprojects** và **subprojects** có chủ đích; convention plugin phù hợp hơn khi quy tắc chung phát triển.
-- Version catalog quản lý alias và version request; dependency locking ghi kết quả phân giải.
-- Dùng project path đầy đủ khi cần chạy task trong một project cụ thể.
-- Multi-project build khác composite build: subproject thuộc cùng build, còn included build giữ settings và lifecycle độc lập.
+- The root project is the top-level project of the build; subprojects are projects declared in settings.
+- The settings file determines which projects belong to the build and their project paths.
+- Project paths start with a colon; nested projects use multiple segments such as **:services:api**.
+- Each subproject can have its own build script, plugins, source sets, dependencies, and tasks.
+- Project dependencies use **project(":path")** to reference projects in the same build.
+- The project dependency graph describes relationships between projects; the task graph describes tasks selected in a single run.
+- Gradle automatically wires the task dependencies needed to produce outputs of referenced projects.
+- Use **api** when a dependency is part of the public API; use **implementation** for internal dependencies.
+- Design a clearly directed dependency graph and avoid cycles.
+- Use **allprojects** and **subprojects** deliberately; convention plugins are more suitable as shared rules grow.
+- Version catalogs manage aliases and version requests; dependency locking records resolution results.
+- Use full project paths when running tasks in a specific project.
+- A multi-project build differs from a composite build: subprojects belong to the same build, whereas included builds keep independent settings and lifecycles.
 
-Một multi-project build được tổ chức tốt cho phép mỗi phần của ứng dụng có trách nhiệm và dependency rõ ràng. Root project điều phối cấu trúc build, subproject quản lý mã và task của mình, còn project dependency graph thể hiện hướng sử dụng giữa các phần. Khi đồ thị được thiết kế không có chu trình và task path được dùng rõ ràng, Gradle có thể xây dựng đúng các project cần thiết mà vẫn giữ build script dễ hiểu và bảo trì.
+A well-organized multi-project build gives each part of an application clear responsibilities and dependencies. The root project coordinates the build structure, subprojects manage their own code and tasks, and the project dependency graph expresses usage directions between parts. When the graph is designed without cycles and task paths are used clearly, Gradle can build just the necessary projects while keeping build scripts readable and maintainable.

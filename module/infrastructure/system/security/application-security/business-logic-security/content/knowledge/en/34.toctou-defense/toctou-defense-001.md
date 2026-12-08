@@ -1,102 +1,102 @@
-# Check time definition — xác định thời điểm kiểm tra trong TOCTOU
+# Check time definition — determining the check point in TOCTOU
 
-Một bước kiểm tra trả về “được phép” chỉ chứng minh điều kiện đã đạt trên những dữ liệu mà bước đó sử dụng. Nó chưa chứng minh điều kiện còn đúng khi ứng dụng thay đổi dữ liệu hoặc tạo tác dụng bên ngoài. Muốn bảo vệ quy tắc nghiệp vụ trước TOCTOU, trước hết phải nói rõ: kiểm tra cái gì, dựa trên phiên bản nào, tại mốc nào và kết quả được dùng cho hành động nào.
+A check step returning “allowed” only proves that the condition was met on the data that step used. It does not prove the condition still holds when the application modifies data or produces external effects. To protect business rules against TOCTOU, we must first specify clearly: what is checked, based on which version, at which point in time, and for which action the result is used.
 
-Trong chương **TOCTOU Defense**, bài học này tập trung vào khái niệm **check time**, tức thời điểm kiểm tra. Mục tiêu không chỉ là gắn timestamp vào một lần gọi hàm, mà là xác định căn cứ và phạm vi hiệu lực của quyết định trước khi một hành động nghiệp vụ được thực hiện.
+In the **TOCTOU Defense** chapter, this lesson focuses on the concept of **check time**. The goal is not merely attaching a timestamp to a function call, but defining the basis and validity scope of a decision before a business action is executed.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thời điểm đọc dữ liệu, đánh giá điều kiện, quyết định ghi, commit và tạo tác dụng.
-- Nhận diện khi kết quả kiểm tra đã cũ dù request mới đến hoặc hàm kiểm tra vừa chạy xong.
-- Viết hợp đồng thời điểm cho quyền theo đối tượng, trạng thái, thời hạn và phê duyệt nội dung.
-- Xác định điều gì phải được bảo vệ giữa kiểm tra và sử dụng kết quả.
-- Thiết kế kiểm thử điều khiển thứ tự để chứng minh hợp đồng đó được duy trì.
+- Distinguish the time of reading data, evaluating conditions, deciding to write, committing, and producing effects.
+- Recognize when a check result is stale even though a request just arrived or a check function just finished running.
+- Write time contracts for permissions by object, state, expiration, and content approval.
+- Identify what must be protected between checking and using the result.
+- Design order-controlled tests to prove that the contract is upheld.
 
-## 1. Từ một lần kiểm tra đúng đến một hành động sai
+## 1. From a correct check to a wrong action
 
-Giả sử Mai được phép phê duyệt đề nghị mua hàng của bộ phận A. Hệ thống yêu cầu quyền này phải còn hiệu lực khi đề nghị được chấp nhận phê duyệt.
-
-```text
-09:00  Mai mở đề nghị PR-101 và thấy nút Phê duyệt.
-09:02  Quản trị viên thu hồi quyền phê duyệt của Mai.
-09:03  Một job thực hiện phê duyệt bằng kết quả đã kiểm tra lúc 09:00.
-```
-
-Bước kiểm tra lúc 09:00 có thể hoàn toàn đúng. Sai lầm là dùng kết quả đó như quyền thực hiện lúc 09:03 mà không có hợp đồng bảo lưu hoặc cơ chế bảo vệ phù hợp.
-
-Khoảng đua không cần dài đến vài phút:
+Suppose Mai is allowed to approve purchase requests for department A. The system requires this permission to still be valid when the request is accepted for approval.
 
 ```text
-T1: Request A đọc quyền và kết luận Mai được phép.
-T2: Request B thu hồi quyền, rồi commit.
-T3: Request A ghi trạng thái APPROVED, rồi commit.
+09:00  Mai opens request PR-101 and sees the Approve button.
+09:02  An administrator revokes Mai's approval permission.
+09:03  A job executes the approval using the result checked at 09:00.
 ```
 
-Nếu sản phẩm yêu cầu quyền hiện hành tại quyết định ghi, chỉ kiểm tra ở T1 rồi ghi không điều kiện ở T3 là thiếu bảo vệ. Khoảng cách chỉ vài mili giây vẫn có thể bị khai thác bằng request song song.
+The check at 09:00 may have been completely accurate. The mistake is using that result as authority to act at 09:03 without a retention contract or an appropriate protection mechanism.
 
-TOCTOU là viết tắt của **time of check to time of use**: khoảng cách giữa lúc kiểm tra một điều kiện và lúc sử dụng kết quả kiểm tra đó. Trong bảo mật logic nghiệp vụ, điều kiện có thể là quyền, trạng thái phê duyệt, giá, số dư hạn mức, quyền dùng chứng từ hoặc một mã chưa bị tiêu thụ.
+The race window does not need to be minutes long:
 
-## 2. Check time không đồng nghĩa với thời điểm request đến
+```text
+T1: Request A reads permissions and concludes Mai is allowed.
+T2: Request B revokes the permission, then commits.
+T3: Request A writes the APPROVED state, then commits.
+```
 
-Một request có nhiều mốc khác nhau. Việc gộp chúng thành một timestamp `requestTime` làm mất ý nghĩa bảo mật.
+If the product requires current permission at the write decision, checking only at T1 and then writing unconditionally at T3 lacks protection. A gap of just a few milliseconds can still be exploited via concurrent requests.
 
-| Mốc | Câu hỏi nó trả lời |
+TOCTOU stands for **time of check to time of use**: the gap between the moment a condition is checked and the moment the result of that check is used. In business logic security, the condition may be a permission, approval state, price, limit balance, right to use a voucher, or an unconsumed code.
+
+## 2. Check time is not synonymous with request arrival time
+
+A request has many different milestones. Collapsing them into a single `requestTime` timestamp strips away security meaning.
+
+| Milestone | Question it answers |
 |---|---|
-| `t_received` | Hệ thống nhận request khi nào? |
-| `t_read` | Đường xử lý đọc từng dữ liệu đầu vào khi nào? |
-| `snapshot_revision` hoặc mốc dữ liệu | Dữ liệu đọc được đại diện cho trạng thái nào? |
-| `t_evaluated` | Hàm kiểm tra tính kết quả khi nào? |
-| `t_decision` | Hệ thống giành quyền thực hiện hoặc chấp nhận chuyển trạng thái tại điểm nào? |
-| `t_commit` | Những thay đổi được commit khi nào? |
-| `t_effect` | Tác dụng quan sát được, như cấp quyền lợi bên ngoài, xảy ra khi nào? |
+| `t_received` | When did the system receive the request? |
+| `t_read` | When did the execution path read each input fact? |
+| `snapshot_revision` or data milestone | Which state does the read data represent? |
+| `t_evaluated` | When did the check function compute the result? |
+| `t_decision` | At what point does the system acquire the right to execute or accept the state transition? |
+| `t_commit` | When are the changes committed? |
+| `t_effect` | When does an observable effect, such as granting an external benefit, occur? |
 
-Các mốc có thể rất gần nhau hoặc cách nhau nhiều giờ. Một bước xử lý hàng đợi thường có `t_received` rất sớm nhưng `t_evaluated` và `t_effect` rất muộn.
+These milestones can be milliseconds apart or hours apart. A queued processing step often has a very early `t_received` but very late `t_evaluated` and `t_effect`.
 
-### Phân biệt thời điểm đánh giá và độ mới của dữ liệu
+### Distinguishing evaluation time from data freshness
 
-Giả sử lúc 09:03, hàm `canApprove()` chạy và đọc một cache quyền được tạo lúc 09:00. Timestamp đánh giá là 09:03, nhưng căn cứ quyền vẫn là bản dữ liệu cũ.
+Suppose at 09:03, the function `canApprove()` runs and reads a permission cache created at 09:00. The evaluation timestamp is 09:03, but the permission basis is still the old data snapshot.
 
 ```text
-Hàm vừa chạy xong không có nghĩa dữ liệu vừa có hiệu lực.
+A function having just run does not mean the data just became current.
 ```
 
-Tương tự, một transaction có thể đọc một snapshot nhất quán nhưng snapshot đó không chứa những thay đổi đã xảy ra ngoài phạm vi nhìn thấy của nó. Tính nhất quán của bản đọc và độ mới so với yêu cầu nghiệp vụ là hai tính chất cần xem xét riêng.
+Similarly, a transaction can read a consistent snapshot, yet that snapshot does not contain changes that occurred outside its visibility scope. Read consistency and freshness relative to business requirements are two properties that must be examined separately.
 
-Vì vậy, mô tả check time hữu ích cần nói cả **thời điểm đánh giá** và **phiên bản căn cứ**. Chỉ ghi `checkedAt = now()` chưa đủ.
+Therefore, a useful check time description needs to state both **evaluation time** and **basis version**. Simply recording `checkedAt = now()` is not enough.
 
-## 3. Mô hình hóa một quyết định kiểm tra
+## 3. Modeling a check decision
 
-Có thể mô tả một điều kiện như sau:
+A condition can be described as follows:
 
 ```text
 P(subject, action, object, context, business_time)
 ```
 
-Trong đó:
+Where:
 
-- `subject`: danh tính đã xác thực, tenant và quan hệ ủy quyền liên quan.
-- `action`: hành động cụ thể như sửa số tiền, phê duyệt hoặc dùng voucher.
-- `object`: đối tượng và phiên bản nội dung mà hành động tác động tới.
-- `context`: quyền, chính sách, trạng thái liên quan và các căn cứ nghiệp vụ khác.
-- `business_time`: mốc dùng để áp dụng điều kiện thời gian, nếu hành động có thời hạn.
+- `subject`: the authenticated identity, tenant, and relevant delegation relationships.
+- `action`: the specific action such as modifying an amount, approving, or redeeming a voucher.
+- `object`: the target object and content version affected by the action.
+- `context`: permissions, policies, related states, and other business facts.
+- `business_time`: the point in time used to apply time-based conditions, if the action has a validity period.
 
-Một kết quả kiểm tra có thể biểu đạt:
-
-```text
-P(dữ liệu quan sát ở check) = true
-```
-
-Kết quả đó không tự suy ra:
+A check result can express:
 
 ```text
-P(dữ liệu ở lúc use) = true
+P(data observed at check) = true
 ```
 
-Muốn suy ra điều thứ hai, phải có căn cứ rằng các điều kiện quan trọng không thay đổi theo cách làm mất hiệu lực quyết định, hoặc hành động được quyền sử dụng một snapshot đã được chấp nhận theo hợp đồng rõ ràng.
+That result does not automatically imply:
 
-### Bằng chứng kiểm tra nên gắn với cái gì?
+```text
+P(data at use) = true
+```
 
-Ví dụ Java sau chỉ minh họa dữ liệu mô tả quyết định, không phải một cơ chế đồng bộ hoàn chỉnh:
+To infer the second, there must be a basis showing that critical conditions have not changed in a way that invalidates the decision, or that the action is authorized to use an accepted snapshot under an explicit contract.
+
+### What should check evidence be bound to?
+
+The following Java example only illustrates decision-describing data, not a complete synchronization mechanism:
 
 ```java
 record CheckEvidence(
@@ -113,151 +113,151 @@ record CheckEvidence(
 ) {}
 ```
 
-Trong hệ thống thực tế, bằng chứng có thể gắn thêm đối tượng liên quan, mục đích, khóa lệnh hoặc khoảng hiệu lực. Các giá trị phải xuất phát từ nguồn có thẩm quyền.
+In a real system, evidence may also bind related objects, purpose, command key, or validity window. The values must originate from an authoritative source.
 
-Ghi lại các revision không tự ngăn TOCTOU. Nếu không so sánh hoặc bảo vệ chúng ở điểm quyết định, một `CheckEvidence` vẫn chỉ là mô tả về quá khứ. Ký số bằng chứng có thể bảo vệ tính toàn vẹn, nhưng không tự chứng minh quyền chưa bị thu hồi hoặc đối tượng chưa thay đổi.
+Recording revisions does not prevent TOCTOU by itself. Without comparing or protecting them at the decision point, a `CheckEvidence` remains merely a description of the past. Digitally signing evidence can protect integrity, but it does not prove that permission has not been revoked or that the object has not changed.
 
-## 4. Một lần kiểm tra thường là một khoảng đọc nhiều căn cứ
+## 4. A check is often a window reading multiple facts
 
-Trong nghiệp vụ thực tế, `canApprove()` có thể lần lượt đọc:
+In real business workflows, `canApprove()` may sequentially read:
 
-1. Membership của người dùng trong tenant.
-2. Phạm vi bộ phận được phê duyệt.
-3. Số tiền và trạng thái của đề nghị.
-4. Hạn mức theo cấp phê duyệt.
-5. Revision của chứng từ được đính kèm.
+1. The user's membership in the tenant.
+2. The department scope authorized for approval.
+3. The request's amount and status.
+4. The limit by approval level.
+5. The revision of attached supporting documents.
 
-Những lần đọc này không nhất thiết đại diện cho cùng một trạng thái nhất quán. Đặt timestamp sau bước cuối không làm cho tất cả dữ liệu trước đó trở thành dữ liệu của cùng thời điểm.
+These reads do not necessarily represent the same consistent state. Placing a timestamp after the last step does not make all earlier data belong to the same point in time.
 
-Ví dụ:
+For example:
 
 ```text
-T1: Đọc số tiền đề nghị là 80 triệu.
-T2: Một giao dịch khác đổi nội dung thành 150 triệu và tăng revision.
-T3: Đọc chính sách cho phép Mai duyệt tối đa 100 triệu.
-T4: Kết luận được phép dựa trên số tiền 80 triệu.
-T5: Phê duyệt nội dung hiện tại trị giá 150 triệu.
+T1: Reads the request amount as 80 million.
+T2: Another transaction changes the content to 150 million and increments the revision.
+T3: Reads the policy allowing Mai to approve up to 100 million.
+T4: Concludes allowed based on the 80 million amount.
+T5: Approves the current content worth 150 million.
 ```
 
-Điều kiện đã được tính đúng trên số tiền 80 triệu, nhưng được dùng cho đối tượng khác về nội dung. Đây là lỗi gắn sai căn cứ giữa check và use.
+The condition was computed accurately on 80 million, but applied to an object with different content. This is a mismatch of basis between check and use.
 
-### Liệt kê dependency của quyết định
+### Listing decision dependencies
 
-Một bảng căn cứ giúp xác định cần bảo vệ gì:
+A dependency table helps determine what needs protection:
 
-| Căn cứ | Ai có thể làm thay đổi? | Điều gì làm kết quả cũ mất hiệu lực? |
+| Basis | Who can change it? | What invalidates the old result? |
 |---|---|---|
-| Quyền trên bộ phận | Quản trị viên hoặc luồng quản lý quyền | Thu hồi quyền hoặc thay phạm vi |
-| Trạng thái đề nghị | Người dùng, approver khác, worker | Hủy, sửa, phê duyệt hoặc mở lại |
-| Số tiền và dòng hàng | Luồng chỉnh sửa nội dung | Vượt hạn mức hoặc đổi nội dung được duyệt |
-| Chính sách phê duyệt | Luồng cấu hình chính sách | Thay mức hoặc quy tắc áp dụng |
-| Chứng từ | Luồng quản lý tệp và quan hệ | Đổi revision, bị chặn hoặc không còn được dùng |
+| Department permission | Administrator or permission management flow | Revoking permission or changing scope |
+| Request status | User, another approver, worker | Canceling, editing, approving, or reopening |
+| Amount and line items | Content editing flow | Exceeding limit or changing the approved content |
+| Approval policy | Policy configuration flow | Changing limits or applicable rules |
+| Supporting documents | File and relationship management flow | Changing revision, being blocked, or no longer usable |
 
-Cách bảo vệ có thể khác nhau theo dependency: khóa, phiên bản, revision bất biến, snapshot đã được ràng buộc hoặc cơ chế điều phối khác. Không cần giữ khóa cho dữ liệu bất biến; cũng không thể bảo vệ quyền thay đổi độc lập chỉ bằng phiên bản của đề nghị.
+Protection methods may differ per dependency: locks, versions, immutable revisions, bound snapshots, or other coordination mechanisms. There is no need to hold locks on immutable data; nor can independently changing permissions be protected solely by the request's version.
 
-## 5. Xác định mốc kiểm tra từ hợp đồng nghiệp vụ
+## 5. Determining the check point from the business contract
 
-Không có một câu trả lời duy nhất “luôn kiểm tra khi request đến” hoặc “luôn kiểm tra ở cuối”. Phải xác định điều gì cần đúng tại mốc nào.
+There is no single answer like “always check at request arrival” or “always check at the end”. You must determine what must be true at which milestone.
 
-| Điều kiện | Mốc hiệu lực thường cần xem xét | Chỉ kiểm tra sớm có thể bỏ sót |
+| Condition | Validity milestone typically needing review | What early-only checks may miss |
 |---|---|---|
-| Quyền thao tác trên đối tượng | Điểm chấp nhận hành động theo hợp đồng thu hồi quyền | Quyền bị thu hồi khi request đang chờ |
-| Nội dung người dùng đã xác nhận | Khi gắn quyết định vào đúng revision | Nội dung đổi sau khi mở màn hình |
-| Trạng thái nguồn | Khi thực hiện chuyển trạng thái | Đối tượng đã được hủy hoặc xử lý bởi người khác |
-| Lượng tồn kho hoặc hạn mức | Khi cấp phần tài nguyên cho lệnh | Tài nguyên bị giao dịch khác sử dụng |
-| Thời hạn voucher | Mốc quyết định được policy định nghĩa | Voucher hết hạn trong hàng đợi hoặc khi chờ khóa |
-| Quyền tải tệp | Khi cấp quyền tải hoặc tại từng lượt truy cập, tùy mô hình | URL đã cấp còn được dùng sau khi quyền đổi |
+| Action permission on object | Action acceptance point per revocation contract | Permission revoked while request is waiting |
+| User-confirmed content | When binding decision to the exact revision | Content changed after opening the screen |
+| Source state | When executing the state transition | Object already canceled or processed by someone else |
+| Inventory quantity or quota | When allocating resources for the command | Resources consumed by another transaction |
+| Voucher expiration | Decision milestone defined by policy | Voucher expired in queue or while waiting for a lock |
+| File download permission | When issuing download grant or on each access, depending on model | Issued URL still used after permission changes |
 
-### Ba loại hợp đồng cần phân biệt
+### Three types of contracts to distinguish
 
-**Đánh giá trên trạng thái hiện hành tại quyết định.** Ví dụ, người dùng phải còn quyền phê duyệt khi thao tác được chấp nhận. Quyền đã đọc từ màn hình cũ không đủ.
+**Evaluation on current state at decision time.** For example, the user must still hold approval permission when the operation is accepted. Permission read from an old screen is insufficient.
 
-**Sử dụng snapshot được ràng buộc có chủ ý.** Ví dụ, một báo giá có phiên bản và thời hạn riêng được hệ thống chấp nhận dùng trong khoảng hiệu lực. Giá danh mục mới không nhất thiết thay thế giá trong báo giá đã được cấp. Việc bảo lưu phải là chính sách rõ ràng, không phải hậu quả vô tình của cache.
+**Use of an intentionally bound snapshot.** For example, a price quote has its own version and expiration that the system accepts within its validity window. A new catalog price does not necessarily replace the price in an issued quote. Retention must be an explicit policy, not an accidental side effect of caching.
 
-**Cấp quyền hoặc reservation có phạm vi và thời hạn.** Ví dụ, một phần tài nguyên được giữ riêng cho lệnh trước khi xử lý tiếp. Phải có danh tính reservation, điều kiện sử dụng, kết thúc và giải phóng. Một cờ `checked=true` không tạo ra reservation.
+**Scoped and time-bounded grant or reservation.** For example, a portion of a resource is set aside for a command prior to further processing. There must be a reservation identity, usage conditions, completion, and release. A `checked=true` flag does not create a reservation.
 
-Những hợp đồng này có thể kết hợp. Một lệnh có thể dùng giá từ báo giá bất biến, nhưng vẫn phải kiểm tra quyền hiện hành và tồn kho hiện hành tại điểm cấp tài nguyên.
+These contracts can be combined. A command may use a price from an immutable quote, while still checking current permission and current inventory at the resource allocation point.
 
-## 6. Điểm quyết định cần có thứ tự với thay đổi cạnh tranh
+## 6. The decision point must be ordered against concurrent changes
 
-“Kiểm tra ngay trước khi ghi” vẫn còn một khoảng đua nếu một giao dịch khác có thể thay đổi căn cứ sau kiểm tra mà trước khi ghi.
-
-```text
-A: đọc quyền hiện hành, thấy được phép
-B: thu hồi quyền và commit
-A: UPDATE đề nghị bằng ID, không có bảo vệ liên quan
-```
-
-Việc hai câu lệnh của A nằm sát nhau không chứng minh B không thể chen vào. Cần xác định **điểm quyết định** mà các thao tác tranh chấp được đặt theo một thứ tự rõ ràng.
-
-### Ví dụ hợp đồng thu hồi quyền
-
-Giả sử giao dịch phê duyệt và giao dịch thu hồi quyền cùng tham gia một giao thức khóa bảo vệ căn cứ quyền. Hai lịch hợp lệ có thể là:
+“Checking right before writing” still leaves a race window if another transaction can alter the basis after the check and before the write.
 
 ```text
-Lịch 1:
-  Thu hồi quyền giành khóa, cập nhật và commit trước.
-  Phê duyệt đọc quyền sau đó, thấy quyền không còn và bị từ chối.
-
-Lịch 2:
-  Phê duyệt giành khóa bảo vệ quyền trước và giữ đến commit.
-  Thu hồi quyền phải chờ; sau phê duyệt mới cập nhật và commit.
-  Những lệnh phê duyệt sau đó bị từ chối.
+A: reads current permission, sees allowed
+B: revokes permission and commits
+A: UPDATEs request by ID, with no related protection
 ```
 
-Theo hợp đồng này, việc một yêu cầu thu hồi đã được gửi lên không đồng nghĩa mọi giao dịch đang thực hiện phải bị hủy ngay. Điều bảo đảm là thứ tự hiệu lực giữa những giao dịch cùng tham gia giao thức.
+Two statements in A sitting next to each other do not prove B cannot interleave. A **decision point** must be established where contending operations are placed in a clear order.
 
-Nếu sản phẩm yêu cầu hủy hoặc chặn cả các công việc đã chấp nhận nhưng chưa tạo tác dụng, cần cơ chế bổ sung ở giai đoạn đó. Không tuyên bố bảo đảm này chỉ từ khóa dùng ở bước cập nhật ban đầu.
+### Example of a permission revocation contract
 
-### Những cơ chế có thể tạo căn cứ
+Suppose the approval transaction and the permission revocation transaction both participate in a locking protocol protecting the permission basis. Two valid schedules could be:
 
-- **Conditional update:** gắn phiên bản và trạng thái được kiểm tra vào cùng câu ghi.
-- **Khóa trong transaction:** giữ những dữ liệu có thể thay đổi theo giao thức đến khi hoàn tất quyết định.
-- **Revision bất biến:** gắn quyết định với đúng nội dung không bị ghi đè bên dưới.
-- **Điểm điều phối aggregate:** bảo vệ điều kiện liên quan nhiều hàng, như hạn mức chung.
-- **Reservation hoặc capability:** cấp một quyền có phạm vi rõ ràng, thay cho việc giả định kết quả kiểm tra sống vô hạn.
+```text
+Schedule 1:
+  Revocation acquires the lock, updates, and commits first.
+  Approval reads the permission afterward, sees it is gone, and is rejected.
 
-Mỗi cơ chế chỉ bảo vệ phần nó thực sự bao phủ. `object.version` không phát hiện thay đổi ACL ở bảng khác. Khóa một membership không bảo vệ một role dùng chung có thể đổi độc lập. Chỉ lưu `policyRevision` không làm cho policy đó được bảo lưu.
+Schedule 2:
+  Approval acquires the permission-protecting lock first and holds it until commit.
+  Revocation must wait; after approval, it updates and commits.
+  Subsequent approval commands are rejected.
+```
 
-## 7. Điều kiện thời gian: chọn đồng hồ và điểm lấy thời gian
+Under this contract, submitting a revocation request does not mean every in-flight transaction must be aborted immediately. What is guaranteed is the effective ordering among transactions participating in the protocol.
 
-Một check time có thể cần một giá trị thời gian vật lý để áp dụng điều kiện như:
+If the product requires canceling or blocking jobs already accepted that have not yet produced effects, an additional mechanism is needed at that stage. Do not claim that guarantee solely from locks used in the initial update step.
+
+### Mechanisms that can establish a basis
+
+- **Conditional update:** attach the checked version and state into the write statement itself.
+- **In-transaction locking:** hold mutable data under a protocol until the decision completes.
+- **Immutable revision:** bind the decision to the exact content that cannot be overwritten underneath.
+- **Aggregate coordination point:** protect conditions spanning multiple rows, such as a shared quota.
+- **Reservation or capability:** issue a clearly scoped right instead of assuming a check result lives indefinitely.
+
+Each mechanism protects only what it actually covers. `object.version` does not detect ACL changes in another table. Locking a membership row does not protect a shared role that can change independently. Merely storing `policyRevision` does not preserve that policy.
+
+## 7. Time conditions: choosing the clock and sampling point
+
+A check time may need a physical time value to apply conditions such as:
 
 ```text
 valid_from <= decision_time < expires_at
 ```
 
-Đó là điều kiện nghiệp vụ, khác với việc chỉ ghi timestamp phục vụ log.
+That is a business condition, distinct from merely recording a timestamp for logging.
 
-### Không lấy thời gian do khách khai báo làm căn cứ cấp quyền
+### Do not use client-supplied time as the basis for granting rights
 
-`submittedAt` từ trình duyệt có thể hữu ích để hiển thị hoặc đối chiếu, nhưng không đủ chứng minh một voucher đã được chấp nhận trước hạn. Máy chủ cần nguồn thời gian có thẩm quyền và mốc chấp nhận rõ ràng.
+`submittedAt` from a browser may be useful for display or reconciliation, but it is insufficient to prove a voucher was accepted before expiration. The server needs an authoritative time source and a clear acceptance milestone.
 
-Nếu policy bảo lưu cho request đã được tiếp nhận trước hạn, thao tác tiếp nhận đó phải thực sự tạo một ràng buộc có thẩm quyền, như một reservation hoặc bản ghi chấp nhận được kiểm soát. Không chỉ đóng dấu thời gian khi request vừa chạm gateway rồi cho phép xử lý mọi điều kiện nghiệp vụ về sau.
+If policy preserves rights for requests received before the deadline, that intake operation must actually create an authoritative binding, such as a reservation or controlled acceptance record. Do not merely stamp a timestamp when the request hits the gateway and allow all subsequent business conditions to proceed.
 
-### Chờ khóa có thể làm timestamp trước đó không còn phù hợp
+### Waiting for locks can make an earlier timestamp stale
 
 ```text
-10:00:00  Request lấy timestamp và bắt đầu chờ khóa.
-10:00:05  Voucher hết hạn.
-10:00:10  Request lấy được khóa và tiếp tục dùng timestamp 10:00:00.
+10:00:00  Request reads a timestamp and begins waiting for a lock.
+10:00:05  Voucher expires.
+10:00:10  Request acquires the lock and continues using the 10:00:00 timestamp.
 ```
 
-Nếu policy yêu cầu còn hạn tại điểm quyết định sau chờ, timestamp cũ không đáp ứng hợp đồng. Lấy hoặc đánh giá thời gian tại mốc thích hợp, đồng thời hiểu ngữ nghĩa thời gian của cơ sở dữ liệu hoặc dịch vụ thời gian đang dùng. Không mặc định một hàm mang tên `now` luôn phản ánh thời điểm mới nhất của từng câu lệnh.
+If policy requires validity at the decision point after waiting, the old timestamp does not satisfy the contract. Obtain or evaluate time at the appropriate milestone, while understanding the time semantics of the database or time service in use. Do not assume a function named `now` always reflects the latest instant of each statement.
 
-### Phân biệt hiệu lực lúc quyết định và lúc commit
+### Distinguishing validity at decision time vs. at commit time
 
-Một policy có thể cho phép chấp nhận voucher khi quyết định hợp lệ được thực hiện, rồi transaction commit sau hạn một khoảng ngắn. Policy khác có thể yêu cầu một tác dụng phải hoàn tất trước hạn.
+One policy may allow accepting a voucher when a valid decision is made, even if the transaction commits shortly after expiration. Another policy may require an effect to complete before expiration.
 
-Hai yêu cầu không tương đương. Bài kiểm tra thời hạn trước một UPDATE không chứng minh một dịch vụ bên ngoài sẽ thực thi trước hạn. Nếu nghiệp vụ yêu cầu bảo đảm ở tác dụng cuối, phải thiết kế ràng buộc hoặc kiểm tra tại nơi tạo tác dụng phù hợp.
+The two requirements are not equivalent. An expiration check before an UPDATE does not prove an external service will execute before the deadline. If the business requires a guarantee at the final effect, appropriate bindings or checks must be designed where the effect is produced.
 
-Đồng bộ đồng hồ giúp kiểm soát sai lệch thời gian, nhưng không ngăn được giao dịch khác chen vào. Timestamp trùng nhau giữa hai log cũng không chứng minh hai hành động đồng thời hoặc theo thứ tự nào. Dùng phiên bản, giao thức khóa và quan hệ thứ tự khi cần chứng minh điều phối dữ liệu.
+Clock synchronization helps control time skew, but it does not prevent another transaction from interleaving. Matching timestamps across two logs also do not prove two actions were simultaneous or occurred in a particular order. Use versions, locking protocols, and ordering relationships when data coordination must be proven.
 
-## 8. Ví dụ Java: đặt tên rõ thời điểm và căn cứ của phê duyệt
+## 8. Java example: explicitly naming the check point and basis of approval
 
-Đoạn sau là mã minh họa kiến trúc. Các abstraction thuộc ứng dụng; không mô tả API của framework cụ thể và không phải chương trình độc lập.
+The following snippet illustrates architecture. The abstractions belong to the application; they do not describe a specific framework's API and are not a standalone program.
 
-Mô hình ví dụ yêu cầu người duyệt còn quyền theo giao thức hiệu lực hiện hành, đề nghị đang `SUBMITTED` và nội dung đúng revision người duyệt đã xem.
+The example model requires the approver to still hold permission under the current effective protocol, the request to be `SUBMITTED`, and the content to match the revision the approver reviewed.
 
 ```java
 ApprovalResult approve(AuthenticatedContext requestContext,
@@ -294,130 +294,130 @@ ApprovalResult approve(AuthenticatedContext requestContext,
 }
 ```
 
-### Cần đọc đúng ý nghĩa của đoạn mã
+### Reading the code's meaning accurately
 
-- `evaluatedAt` mô tả mốc đánh giá sau những lần chờ được yêu cầu. Nó không tự là thời điểm commit hoặc thời điểm bên ngoài nhận thông báo.
-- `lockAndLoadCurrent` phải có giao thức thật với những luồng thay đổi quyền. Nếu quyền còn đến từ nguồn thay đổi độc lập, abstraction phải giải quyết nguồn đó hoặc giới hạn bảo đảm được tuyên bố.
-- `loadUnderDecisionProtocol` không chỉ tải một policy bất kỳ từ cache. Policy cần được bảo vệ hoặc bảo lưu đúng hợp đồng để không bị dùng sai giữa kiểm tra và ghi.
-- `lockInTenant` đọc đúng tenant từ nguồn có thẩm quyền. Những thay đổi nội dung liên quan phải cùng tăng revision hoặc tham gia giao thức bảo vệ aggregate.
-- `reviewedContentRevision` đến từ nội dung mà người dùng đã được phép xem và xác nhận. Máy chủ không tự thay nó bằng revision mới để làm lệnh thành công.
-- `markApprovedIfUnchanged` kiểm tra tenant, đối tượng, phiên bản, revision và trạng thái nguồn trong câu ghi. Số hàng khác 1 không được coi là thành công.
-- Trạng thái đề nghị, approval record, audit thành công và outbox nằm trong cùng transaction; nếu rollback, không có phê duyệt được chấp nhận.
-- Những đường ghi khác phải dùng giao thức tương thích. Đặt tên hàm có chữ `lock`, `current` hoặc `protocol` không tạo ra bảo đảm nếu phần triển khai bỏ qua căn cứ liên quan.
+- `evaluatedAt` describes the evaluation milestone after required waits. It is not automatically the commit time or the time an external party receives notification.
+- `lockAndLoadCurrent` must have a real protocol with flows that modify permissions. If permissions also come from an independently changing source, the abstraction must handle that source or limit the claimed guarantee.
+- `loadUnderDecisionProtocol` does not just load an arbitrary policy from cache. The policy must be protected or retained according to contract so it is not misused between check and write.
+- `lockInTenant` reads the right tenant from an authoritative source. Related content changes must also increment the revision or participate in an aggregate protection protocol.
+- `reviewedContentRevision` comes from content the user was allowed to view and confirm. The server does not silently replace it with a new revision to make the command succeed.
+- `markApprovedIfUnchanged` checks tenant, object, version, revision, and source state in the write statement. A row count other than 1 must not be treated as success.
+- Request state, approval record, success audit, and outbox are in the same transaction; if rolled back, no approval is accepted.
+- Other write paths must use a compatible protocol. Naming a function with `lock`, `current`, or `protocol` creates no guarantee if the implementation ignores relevant dependencies.
 
-Trong mô hình này, điểm ghi là một chuyển tiếp được bảo vệ trong transaction cuối cùng commit. Bước đánh giá là căn cứ của chuyển tiếp đó. Nếu transaction rollback, không có quyết định phê duyệt thành công chỉ vì hàm kiểm tra từng trả về true.
+In this model, the write point is a protected transition within the transaction that ultimately commits. The evaluation step is the basis for that transition. If the transaction rolls back, there is no successful approval decision merely because the check function returned true.
 
-Endpoint hoàn chỉnh còn cần xử lý yêu cầu lặp theo ngữ nghĩa nghiệp vụ. Trả lại kết quả của một phê duyệt đã commit là việc đọc kết quả cũ, không phải một lần phê duyệt mới; đường đọc đó vẫn cần quyền xem hiện hành.
+A complete endpoint must also handle duplicate requests according to business semantics. Returning the result of an already committed approval is reading an old result, not a new approval; that read path still requires current view permission.
 
-## 9. Khi nào cần kiểm tra lại ở một giai đoạn mới?
+## 9. When is a recheck needed at a new stage?
 
-Không cần lặp cùng một kiểm tra ở mọi dòng mã. Cần đánh giá lại khi đi qua một ranh giới làm thay đổi căn cứ, ý nghĩa quyền hoặc phạm vi bảo đảm.
+There is no need to repeat the same check on every line of code. Re-evaluation is needed when crossing a boundary that alters the basis, the meaning of permission, or the scope of guarantee.
 
-### Từ màn hình sang lệnh ghi
+### From screen to write command
 
-Hiện nút Phê duyệt giúp trải nghiệm người dùng, nhưng không phải quyết định cuối. Lệnh ghi phải kiểm tra danh tính, đối tượng, revision và trạng thái theo hợp đồng của nó.
+Showing the Approve button helps user experience, but it is not the final decision. The write command must verify identity, object, revision, and state under its own contract.
 
-### Từ tiếp nhận request sang worker
+### From request intake to worker
 
-Job có thể chạy sau khi người dùng mất quyền, đối tượng bị hủy hoặc policy đổi. Worker phải dùng actor và tenant đã được máy chủ ràng buộc, rồi đánh giá điều kiện cần hiện hành tại giai đoạn thực thi. Quyền của tài khoản dịch vụ không tự thay thế quyền nghiệp vụ của người yêu cầu.
+A job may run after the user loses permission, the object is canceled, or the policy changes. The worker must use the server-bound actor and tenant, then evaluate current required conditions at execution time. A service account's privileges do not replace the requester's business permission.
 
-Nếu job chủ ý dùng snapshot chính sách đã được chấp nhận, hãy lưu đúng snapshot và quy tắc hiệu lực. Không mặc định mọi dữ liệu lúc enqueue đều được bảo lưu.
+If the job intentionally uses an accepted policy snapshot, store the exact snapshot and validity rules. Do not assume all data at enqueue time is automatically preserved.
 
-### Từ commit DB sang tác dụng bên ngoài
+### From DB commit to external effect
 
-Outbox bảo vệ việc ghi nhận ý định phát công việc cùng transaction. Nó không bảo đảm quyền, thời hạn hoặc trạng thái bên ngoài còn phù hợp khi công việc được nhận.
+Outbox protects recording the intent to emit work within the same transaction. It does not guarantee that permissions, expiration, or external state remain suitable when the work is received.
 
-Phải xác định tác dụng đó là thực hiện một quyết định đã được chấp nhận và được bảo lưu, hay là một hành động mới cần đánh giá lại. Nếu có khả năng hủy trong khoảng chờ, phải phối hợp thứ tự giữa lệnh hủy và nơi thực hiện, thay vì chỉ kiểm tra một cờ rồi gửi lệnh không thể thu hồi.
+You must determine whether the effect executes an already accepted and retained decision, or is a new action requiring re-evaluation. If cancellation is possible during the wait window, order must be coordinated between the cancellation command and the execution site, rather than checking a flag and sending an irreversible command.
 
-### Từ cấp URL sang sử dụng URL
+### From issuing a URL to using the URL
 
-Ứng dụng có thể kiểm tra quyền khi cấp một URL tải tệp. Lượt tải sau đó có thể dùng quyền đã phát hành mà không đi qua ứng dụng nữa. Khi đó check time nằm ở lúc cấp URL, còn use time nằm ở lúc tải.
+An application may check permission when issuing a file download URL. Subsequent downloads may use the issued right without going through the application again. In that case, check time is at URL issuance, and use time is at download.
 
-Nếu sản phẩm cần quyền hiện hành ở từng lượt truy cập, phải dùng một đường kiểm soát hoặc cơ chế thu hồi thực sự hỗ trợ yêu cầu đó. Thời hạn URL ngắn chỉ thu hẹp cửa sổ, không tự tạo thu hồi tức thì.
+If the product requires current permission on every access, it must use a control path or revocation mechanism that actually supports that requirement. A short URL lifetime only narrows the window; it does not create immediate revocation.
 
-## 10. Những cách mô tả check time dễ gây hiểu nhầm
+## 10. Misleading ways to describe check time
 
-| Mô tả hoặc cách làm | Điều còn thiếu |
+| Description or practice | What is missing |
 |---|---|
-| “Đã kiểm tra ở controller” | Quyền và trạng thái có còn phù hợp khi service ghi không? |
-| “Kiểm tra ngay trước save” | Giao dịch khác có thể thay căn cứ giữa hai bước không? |
-| “Hàm vừa chạy nên dữ liệu là mới” | Hàm đọc cache, replica hay snapshot nào? |
-| “Có transaction nên không có TOCTOU” | Isolation và giao thức có bảo vệ đúng những dependency cần thiết không? |
-| “Có version trên đối tượng” | Quyền, policy và các hàng liên quan có cùng được bao phủ không? |
-| “Bằng chứng có chữ ký và chưa hết hạn” | Chữ ký chứng minh tính toàn vẹn; quyền có bị thu hồi hoặc nội dung có đổi không? |
-| “Request đã đến trước hạn” | Điểm tiếp nhận có thực sự giữ quyền lợi hoặc chấp nhận nghiệp vụ không? |
-| “Kiểm tra lại khi retry” | Có đọc và tính lại đầy đủ, hay chỉ thay version để ghi payload cũ? |
+| “Already checked in the controller” | Are permission and state still suitable when the service writes? |
+| “Checked right before save” | Can another transaction change the basis between the two steps? |
+| “Function just ran so data is fresh” | Which cache, replica, or snapshot did the function read? |
+| “There is a transaction so no TOCTOU” | Do the isolation level and protocol protect the necessary dependencies? |
+| “Object has a version” | Are permissions, policy, and related rows also covered? |
+| “Evidence is signed and unexpired” | Signature proves integrity; was permission revoked or content changed? |
+| “Request arrived before the deadline” | Did the intake point actually reserve the benefit or accept the business action? |
+| “Rechecked on retry” | Were dependencies fully re-read and recomputed, or was the version just swapped to write old payload? |
 
-### Recheck không có bảo vệ vẫn có thể bị đua
+### Unprotected rechecks can still be raced
 
-Hai lần đọc liên tiếp chỉ tạo hai lần quan sát. Nếu điều kiện vẫn có thể đổi sau lần thứ hai, lỗ hổng vẫn tồn tại. Recheck cần đi cùng một điểm quyết định có điều kiện hoặc cơ chế giữ hiệu lực phù hợp.
+Two consecutive reads only create two observations. If the condition can still change after the second read, the vulnerability remains. A recheck must be paired with a conditional decision point or an appropriate validity-holding mechanism.
 
-### Cache TTL không phải khoảng hiệu lực quyền
+### Cache TTL is not a permission validity window
 
-TTL là chính sách làm mới dữ liệu. Một quyền có thể bị thu hồi ngay sau khi cache được tạo. Nếu nghiệp vụ chấp nhận độ trễ thu hồi, đó phải là hợp đồng rõ ràng; nếu không, TTL ngắn vẫn không đáp ứng yêu cầu.
+TTL is a data refresh policy. A permission can be revoked immediately after the cache is populated. If the business accepts revocation delay, that must be an explicit contract; otherwise, a short TTL still fails to meet the requirement.
 
-### Nhiều phiên bản đúng riêng lẻ chưa chắc đủ
+### Individually valid versions may still be insufficient
 
-Kiểm tra version của từng hàng không tự bảo vệ invariant tổng hợp giữa các hàng. Hai giao dịch sửa hai hàng khác nhau có thể không xung đột phiên bản nhưng cùng vượt hạn mức. Khi định nghĩa check time cho điều kiện tổng hợp, cần xác định cả tập dữ liệu và điểm điều phối chung.
+Checking the version of individual rows does not protect aggregate invariants across rows. Two transactions modifying two different rows may have no version conflict yet collectively exceed a limit. When defining check time for an aggregate condition, identify both the dataset and the shared coordination point.
 
-## 11. Kiểm thử bằng thứ tự hiệu lực thay vì chỉ timestamp
+## 11. Testing by effective ordering instead of timestamps alone
 
-Một kiểm thử TOCTOU có ý nghĩa phải tạo được thay đổi giữa kiểm tra và sử dụng. Dùng transaction hoặc kết nối độc lập và điểm đồng bộ có điều khiển; không chỉ gửi nhiều request rồi hy vọng gặp khoảng đua.
+A meaningful TOCTOU test must introduce a change between check and use. Use independent transactions or connections and controlled synchronization points; do not merely fire many requests hoping to hit a race window.
 
-### Kịch bản thu hồi thắng trước
+### Revocation-wins-first scenario
 
 ```text
-1. Cho giao dịch B thu hồi quyền và commit theo đúng giao thức.
-2. Bắt đầu điểm quyết định phê duyệt của A.
-3. Xác nhận A đọc căn cứ mới và bị từ chối.
-4. Xác nhận không có trạng thái APPROVED, approval record hoặc tác dụng mới.
+1. Have transaction B revoke permission and commit under the proper protocol.
+2. Start A's approval decision point.
+3. Verify A reads the new basis and is rejected.
+4. Verify no APPROVED state, approval record, or new effect exists.
 ```
 
-### Kịch bản phê duyệt giành bảo vệ trước
+### Approval-acquires-protection-first scenario
 
 ```text
-1. A lấy khóa bảo vệ quyền và căn cứ cần thiết.
-2. B bắt đầu thu hồi theo cùng giao thức và phải chờ ở điểm xung đột.
-3. A hoàn tất kiểm tra và commit phê duyệt.
-4. B tiếp tục thu hồi và commit.
-5. Lệnh phê duyệt mới sau đó bị từ chối.
+1. A acquires locks protecting permission and required dependencies.
+2. B begins revocation under the same protocol and must wait at the conflict point.
+3. A completes checks and commits the approval.
+4. B resumes revocation and commits.
+5. Subsequent new approval commands are rejected.
 ```
 
-Kỳ vọng này phù hợp hợp đồng ở phần trước. Nếu sản phẩm chọn một hợp đồng thu hồi khác, kiểm thử phải biểu đạt đúng hợp đồng đó, thay vì mặc định mọi yêu cầu thu hồi đều hủy giao dịch đã bắt đầu.
+This expectation matches the contract in the earlier section. If the product chooses a different revocation contract, the test must express that exact contract rather than assuming every revocation request aborts already-started transactions.
 
-### Ma trận tình huống cần kiểm tra
+### Scenario test matrix
 
-| Thay đổi hoặc ranh giới | Bằng chứng cần xác nhận |
+| Change or boundary | Evidence to verify |
 |---|---|
-| Quyền bị thu hồi sau khi mở màn hình | Nút cũ không cấp quyền cho lệnh mới |
-| Nội dung đổi sau khi người dùng xem | Không phê duyệt revision mới bằng quyết định của revision cũ |
-| Status đổi sau lần đọc đầu | Conditional transition hoặc khóa ngăn dùng trạng thái cũ |
-| Cache quyền vẫn còn dữ liệu cũ | Đường quyết định đáp ứng hợp đồng độ mới đã chọn |
-| Policy đổi trong khi request xử lý | Dùng đúng policy được bảo vệ hoặc bảo lưu, không trộn căn cứ |
-| Thời hạn qua đi khi request chờ khóa | Không dùng timestamp trước chờ nếu policy yêu cầu thời điểm sau chờ |
-| Job chạy muộn so với lúc enqueue | Đánh giá đúng điều kiện hiện hành hoặc snapshot đã được chấp nhận |
-| Transaction kiểm tra đạt nhưng rollback | Không có quyết định nghiệp vụ hoặc tác dụng thành công tương ứng |
-| Outbox được xử lý sau lệnh hủy | Kết quả tuân theo hợp đồng thứ tự với nơi tạo tác dụng |
-| URL đã cấp được dùng sau thay đổi quyền | Hành vi đúng với bảo đảm thu hồi thực tế, không chỉ trạng thái DB |
-| Retry sau xung đột | Không thay ngầm revision đã xem hoặc bỏ điều kiện để ghi được |
+| Permission revoked after opening screen | Old button does not grant authority to a new command |
+| Content changed after user viewed | New revision is not approved using decision for old revision |
+| Status changed after first read | Conditional transition or lock prevents using old state |
+| Permission cache still holds stale data | Decision path satisfies the chosen freshness contract |
+| Policy changed while request is processing | Uses protected or retained policy properly, without mixing bases |
+| Deadline passes while waiting for lock | Does not use pre-wait timestamp if policy requires post-wait time |
+| Job runs late relative to enqueue | Evaluates current conditions or accepted snapshot properly |
+| Transaction passes check then rolls back | No corresponding business decision or successful effect |
+| Outbox processed after cancellation command | Outcome obeys ordering contract with effect execution site |
+| Issued URL used after permission change | Behavior matches actual revocation guarantees, not just DB state |
+| Retry after conflict | Does not silently swap reviewed revision or drop conditions to force write |
 
-Trong kiểm thử thời hạn, dùng nguồn thời gian có thể điều khiển trong môi trường kiểm thử để đặt các mốc chính xác. Không cần chờ nhiều phút thật và cũng không dùng `sleep` ngẫu nhiên làm bằng chứng thứ tự.
+In deadline tests, use a controllable time source in the test environment to set exact milestones. There is no need to wait real minutes, nor use random `sleep` as proof of ordering.
 
-Audit nên ghi subject, tenant, action, object, các revision liên quan, kết quả, evaluatedAt và định danh transaction hoặc lệnh phù hợp. Nếu chưa commit thì không gắn timestamp đánh giá với nhãn “đã thực hiện”. Log hỗ trợ giải thích quyết định; nó không thay thế cơ chế giữ quyết định hợp lệ.
+Audit logs should record subject, tenant, action, object, relevant revisions, outcome, `evaluatedAt`, and an appropriate transaction or command identifier. If uncommitted, do not label an evaluation timestamp as “executed”. Logs help explain decisions; they do not replace mechanisms that keep decisions valid.
 
-## 12. Checklist định nghĩa check time
+## 12. Check time definition checklist
 
-Với mỗi lệnh nhạy cảm, hãy hoàn thành các câu sau:
+For each sensitive command, complete the following questions:
 
-- Tôi đang kiểm tra predicate nào cho subject, action và object nào?
-- Mỗi căn cứ được đọc từ đâu, thuộc revision nào và có nhất quán với các căn cứ khác không?
-- Kết quả cần đúng lúc tiếp nhận, lúc quyết định ghi, lúc commit hay lúc tạo tác dụng bên ngoài?
-- Đối tượng phải là nội dung người dùng đã xem hay trạng thái mới nhất mà lệnh cho phép đánh giá lại?
-- Những thay đổi nào có thể làm kết quả kiểm tra mất hiệu lực?
-- Cơ chế nào ngăn, phát hiện hoặc điều phối các thay đổi đó đến điểm sử dụng?
-- Nếu dùng snapshot hoặc quyền có thời hạn, phạm vi bảo lưu và điều kiện thu hồi là gì?
-- Thời gian nghiệp vụ lấy từ nguồn nào, trước hay sau các lần chờ có ý nghĩa?
-- Retry, worker và sự kiện đến muộn có còn nằm trong cùng phạm vi hiệu lực không?
-- Có kiểm thử chứng minh cả thứ tự cạnh tranh thắng trước và thắng sau không?
+- Which predicate am I checking for which subject, action, and object?
+- Where is each basis read from, which revision does it belong to, and is it consistent with other bases?
+- Must the result be true at intake, write decision, commit, or external effect?
+- Must the object be the content the user viewed, or the latest state that the command allows re-evaluating?
+- Which changes can invalidate the check result?
+- Which mechanism prevents, detects, or coordinates those changes up to the point of use?
+- If using a snapshot or time-bounded grant, what are the retention scope and revocation conditions?
+- Which source provides business time, and is it before or after significant waits?
+- Do retries, workers, and late events remain within the same validity scope?
+- Are there tests proving both competing outcomes (winning before and winning after)?
 
-Check time được định nghĩa tốt phải nối được lần đánh giá với đúng căn cứ và đúng hành động được chấp nhận. Khi mối nối đó rõ ràng, ứng dụng mới có cơ sở chọn khóa, phiên bản, transaction hoặc reservation để bảo vệ quy tắc nghiệp vụ trong khoảng giữa kiểm tra và sử dụng.
+A well-defined check time must connect the evaluation to the right basis and the right accepted action. Only when that connection is clear does the application have a sound basis for choosing locks, versions, transactions, or reservations to protect business rules between check and use.

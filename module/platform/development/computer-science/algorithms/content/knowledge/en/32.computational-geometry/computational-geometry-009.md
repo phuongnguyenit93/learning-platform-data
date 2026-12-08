@@ -1,51 +1,49 @@
-# Cặp điểm gần nhất bằng chia để trị
+# Closest Pair of Points via Divide and Conquer
 
-## Mục tiêu
+## Goal
 
-Trong phần **Hình học tính toán**, bài toán **cặp điểm gần nhất** (*closest pair of points*) yêu cầu chọn hai điểm khác nhau trong một tập điểm 2D để **khoảng cách Euclid giữa chúng nhỏ nhất**.
+In **Computational Geometry**, the **closest pair of points** problem asks for two distinct points in a 2D point set whose **Euclidean distance is minimized**.
 
-Nếu kiểm tra tất cả các cặp, thuật toán mất **O(n²)**. Với kỹ thuật **chia để trị** và duy trì đúng hai thứ tự theo trục X, Y, ta có thể giải trong **O(n log n)** thời gian và **O(n)** bộ nhớ phụ. Điểm cốt lõi không chỉ là chia đôi: cần xử lý những cặp nằm qua đường chia mà không thử mọi cặp chéo.
+Checking every pair takes **O(n²)** time. Using **divide and conquer** while properly maintaining both X and Y orderings solves the problem in **O(n log n)** time and **O(n)** auxiliary space. The crucial part is not merely splitting in half: we must check pairs crossing the dividing line without testing all cross pairs.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Phát biểu bài toán chính xác, hiểu trường hợp n<2, điểm trùng tọa độ và cặp đồng hạng.
-- So sánh **bình phương khoảng cách** để tránh căn bậc hai và lỗi số thực khi chọn min.
-- Viết lời giải vét cạn làm oracle kiểm thử.
-- Giải thích đường chia, nửa trái/nửa phải và dải **strip** quanh đường chia.
-- Chứng minh vì sao mỗi điểm chỉ cần đối chiếu tối đa **7 điểm tiếp theo theo Y** trong mô hình Euclid 2D.
-- Duy trì mảng điểm sorted Y bằng **merge**, tránh sắp xếp lại ở mọi nút.
-- Chứng minh truy hồi `T(n)=2T(n/2)+O(n)=O(n log n)`.
-- Cài đặt Java 17+ với tọa độ `long` và phép đo khoảng cách `BigInteger` chính xác, kể cả hai cực trị long.
-- Kiểm tra điểm trùng, nhiều hoành độ/tung độ bằng nhau, tọa độ âm, trường hợp cặp chéo tối ưu và dữ liệu hòa.
-- Phân biệt cách chia để trị O(n log n) với những triển khai có thể thành O(n log² n), cũng như với sweep line và vét cạn.
+- State the problem precisely, understanding n<2, duplicate coordinates, and tied pairs.
+- Compare **squared distances** to avoid square roots and floating-point errors when selecting the minimum.
+- Write a brute-force solution as a test oracle.
+- Explain the dividing line, left/right halves, and the **strip** around the split line.
+- Prove why each point only needs to be compared against at most **the next 7 points by Y** in the 2D Euclidean model.
+- Maintain a Y-sorted array via **merging**, avoiding re-sorting at every recursive node.
+- Prove the recurrence `T(n)=2T(n/2)+O(n)=O(n log n)`.
+- Implement in Java 17+ with `long` coordinates and exact `BigInteger` distance measurement, including `long` extremes.
+- Test duplicate points, shared x or y coordinates, negative coordinates, optimal cross-split pairs, and tied inputs.
+- Distinguish O(n log n) divide-and-conquer from O(n log² n) variants, as well as sweep line and brute force.
 
 ---
 
-## 1. Phát biểu bài toán và đầu ra
+## 1. Problem Statement and Output
 
-Cho n điểm:
+Given n points:
 
 \[
 P=\{p_0,p_1,\ldots,p_{n-1}\},\qquad
 p_i=(x_i,y_i),
 \]
 
-với `n≥2`.
+with `n≥2`.
 
-Cần tìm hai chỉ số `i\ne j` để:
+Find two indices `i\ne j` minimizing:
 
 \[
 d(p_i,p_j)=
-\sqrt{(x_i-x_j)^2+(y_i-y_j)^2}
+\sqrt{(x_i-x_j)^2+(y_i-y_j)^2}.
 \]
 
-nhỏ nhất.
+The metric in this lesson is **Euclidean** in the **2D plane**. If a problem uses Manhattan, Chebyshev, or 3D space, the technique and neighbor bound must be re-analyzed.
 
-Khoảng cách dùng trong bài là **Euclid** trong **mặt phẳng hai chiều**. Nếu đề dùng Manhattan, Chebyshev hoặc không gian ba chiều, kỹ thuật và cận số láng giềng phải phân tích lại.
+### 1.1. An Input Point Is an Element, Not Just a Coordinate
 
-### 1.1. Một điểm đầu vào là một phần tử, không chỉ là tọa độ
-
-Ví dụ:
+Example:
 
 ```text
 id=0 -> (7,7)
@@ -53,31 +51,31 @@ id=1 -> (1,3)
 id=2 -> (7,7)
 ```
 
-Hai điểm id 0 và 2 là **hai phần tử khác chỉ số**, dù tọa độ giống nhau. Chúng tạo cặp hợp lệ và có khoảng cách bằng **0**.
+Points id 0 and id 2 are **two elements with distinct indices**, even though their coordinates match. They form a valid pair with distance **0**.
 
-Không được xóa điểm trùng nếu bài toán yêu cầu tìm cặp giữa các phần tử đầu vào, vì xóa có thể làm biến mất kết quả tối ưu 0.
+Do not deduplicate identical coordinates if the problem asks for a pair among input elements, because removing duplicates would erase the optimal distance-0 pair.
 
-### 1.2. Cặp đồng hạng
+### 1.2. Tied Pairs
 
-Có thể có nhiều cặp có cùng khoảng cách nhỏ nhất, chẳng hạn các cạnh của hình vuông. Bài này chỉ cần trả **một cặp tối ưu bất kỳ**, không bắt buộc chọn cặp có id từ điển nhỏ nhất.
+Multiple pairs can share the same minimum distance, such as the sides of a square. This lesson only requires returning **any optimal pair**, not necessarily the lexicographically smallest id pair.
 
-Quy ước này quan trọng: mã Java chỉ cập nhật khi tìm được **khoảng cách nhỏ hơn nghiêm ngặt**. Những cặp bằng nhau không bắt buộc được liệt kê. Nếu đề yêu cầu toàn bộ cặp đồng hạng hoặc tie-break canonical, phải thiết kế xử lý bổ sung.
+This convention matters: the Java code updates only when a **strictly smaller distance** is found. Equal-distance ties do not all need to be listed. If a problem requires all tied pairs or a canonical tie-break, add dedicated handling.
 
-### 1.3. Dữ liệu n<2
+### 1.3. Inputs with n<2
 
-Khi không có ít nhất hai phần tử, bài toán không có cặp hợp lệ. Chương trình mẫu ném `IllegalArgumentException` với n<2. Một đề cụ thể có thể yêu cầu định dạng đầu ra khác; khi thi, ưu tiên đặc tả đề.
+When fewer than two elements exist, no valid pair exists. The sample program throws `IllegalArgumentException` for n<2. A specific problem may specify a different output format; follow the problem statement when applicable.
 
 ---
 
-## 2. Tại sao dùng bình phương khoảng cách?
+## 2. Why Use Squared Distance?
 
-Bình phương khoảng cách Euclid giữa hai điểm:
+The squared Euclidean distance between two points is:
 
 \[
 \boxed{D(p,q)=(x_p-x_q)^2+(y_p-y_q)^2.}
 \]
 
-Vì căn bậc hai tăng nghiêm ngặt trên miền không âm:
+Because square root is strictly increasing on non-negative numbers:
 
 \[
 D(p,q)<D(u,v)
@@ -85,36 +83,36 @@ D(p,q)<D(u,v)
 \sqrt{D(p,q)}<\sqrt{D(u,v)}.
 \]
 
-Do đó, việc so sánh hai cặp theo khoảng cách **không cần sqrt**.
+Therefore, comparing two pairs by distance **does not require `sqrt`**.
 
-### Lợi ích
+### Benefits
 
-1. Không phải tính căn bậc hai tại mỗi cặp.
-2. Với tọa độ nguyên và phép số học chính xác, giá trị D là một **số nguyên** có thể so sánh không có sai số làm tròn.
-3. Bước lọc strip cũng có thể thực hiện bằng bình phương:
+1. Avoids computing a square root for every pair.
+2. With integer coordinates and exact arithmetic, D is an **integer** that can be compared with zero rounding error.
+3. Strip filtering can also use squares:
    \[
    (x-splitX)^2<D_{\mathrm{best}}.
    \]
-4. Bước loại theo Y dùng:
+4. Early termination along Y uses:
    \[
    (y_j-y_i)^2\ge D_{\mathrm{best}}
    \]
-   để kết luận cặp không thể cải thiện.
+   to conclude no further improvement is possible.
 
-Chỉ khi **cần hiển thị khoảng cách thực**, ta mới lấy căn bậc hai của D. Mã Java trả D chính xác và cung cấp thêm một phương thức trả khoảng cách `double` gần đúng để hiển thị.
+Only when **displaying the actual distance** do we take the square root of D. The Java code returns exact D and provides a helper returning an approximate `double` distance for display.
 
-### 2.1. Vấn đề overflow
+### 2.1. Overflow Issues
 
-Không nên viết:
+Do not write:
 
 ```java
 long dx = p.x() - q.x();
 long squared = dx * dx;
 ```
 
-nếu tọa độ có thể gần `Long.MIN_VALUE` hoặc `Long.MAX_VALUE`. Hiệu đã có thể vượt giới hạn long **trước khi bình phương**; phép bình phương lại có thể tràn tiếp.
+when coordinates can lie near `Long.MIN_VALUE` or `Long.MAX_VALUE`. The difference can already overflow `long` **before squaring**, and squaring can overflow further.
 
-Chương trình sử dụng:
+The program uses:
 
 ```java
 BigInteger dx = BigInteger.valueOf(p.x())
@@ -123,21 +121,21 @@ BigInteger dx = BigInteger.valueOf(p.x())
 BigInteger dxSquared = dx.multiply(dx);
 ```
 
-Tức là chuyển từng toán hạng sang `BigInteger` **trước phép trừ**. Cách này giữ kết quả chính xác trong mọi trường hợp tọa độ long 64-bit.
+That is, convert each operand to `BigInteger` **before subtracting**. This keeps results exact across all 64-bit `long` coordinates.
 
 ---
 
-## 3. Lời giải vét cạn O(n²)
+## 3. Brute-Force Solution in O(n²)
 
-Có:
+There are:
 
 \[
 \binom n2=\frac{n(n-1)}2
 \]
 
-cặp chỉ số `i<j`.
+index pairs `i<j`.
 
-Giả mã:
+Pseudocode:
 
 ```text
 BRUTE_FORCE(points):
@@ -156,34 +154,34 @@ BRUTE_FORCE(points):
     return (pair,best)
 ```
 
-**Tính đúng:** mọi cặp hợp lệ được kiểm tra một lần, và best là nhỏ nhất trong các cặp đã kiểm tra. Sau khi duyệt hết, best là tối ưu toàn cục.
+**Correctness:** every valid pair is checked once, and `best` tracks the minimum seen so far. After the loop finishes, `best` is the global optimum.
 
-**Chi phí:** O(n²) phép tính khoảng cách, O(1) bộ nhớ phụ ngoài input và kết quả.
+**Cost:** O(n²) distance computations and O(1) auxiliary space beyond input and output.
 
-Với n nhỏ, đây là lựa chọn tuyệt vời vì ít bug. Với n lớn, đây còn là **oracle tham chiếu** để kiểm thử thuật toán chia để trị trên các tập điểm nhỏ sinh ngẫu nhiên.
+For small n, this is a great choice because it is simple and bug-free. For large n, it serves as an **independent reference oracle** to test divide-and-conquer on small random point sets.
 
 ---
 
-## 4. Cấu trúc chia để trị
+## 4. Divide-and-Conquer Structure
 
-Ý tưởng:
+Idea:
 
-1. Sort các điểm theo trục X.
-2. Chia dãy theo **chỉ số giữa**, tạo nửa trái và nửa phải có kích thước gần bằng nhau.
-3. Đệ quy giải nửa trái, nhận cặp gần nhất có khoảng cách `d_L`.
-4. Đệ quy giải nửa phải, nhận cặp gần nhất có khoảng cách `d_R`.
-5. Đặt:
+1. Sort points by the X-axis.
+2. Split the array at the **middle index**, producing nearly equal left and right halves.
+3. Recursively solve the left half, getting closest distance `d_L`.
+4. Recursively solve the right half, getting closest distance `d_R`.
+5. Let:
    \[
    \delta=\min(d_L,d_R).
    \]
-6. Kiểm tra xem có **cặp chéo** (một điểm mỗi nửa) có khoảng cách nhỏ hơn δ hay không.
-7. Trả cặp có khoảng cách nhỏ nhất.
+6. Check whether any **cross-split pair** (one point in each half) has distance strictly less than δ.
+7. Return the pair with the smallest distance.
 
-Mọi cặp điểm thuộc một trong ba loại: trái–trái, phải–phải, trái–phải. Hai lời gọi đệ quy xử lý hai loại đầu, còn bước gộp xử lý trường hợp cuối.
+Every pair of points falls into one of three cases: left–left, right–right, or left–right. The two recursive calls handle the first two, and the combine step handles the third.
 
-### 4.1. Chia theo chỉ số, không phải điều kiện x<splitX
+### 4.1. Split by Index, Not by x<splitX
 
-Sau sort theo X, với phân đoạn `[lo,hi)`:
+After sorting by X, for subarray `[lo,hi)`:
 
 ```text
 mid = lo + (hi-lo)/2
@@ -194,123 +192,123 @@ right = [mid,hi)
 splitX = byX[mid].x
 ```
 
-Mỗi bên gần một nửa số điểm.
+Each half gets roughly half the points.
 
-Nếu rất nhiều điểm có cùng hoành độ X, việc chia cứng bằng `x<splitX` và `x≥splitX` có thể làm một bên rỗng. Chia **theo index của mảng đã sorted X** giữ cân bằng dù mọi X đều bằng nhau.
+If many points share the same X-coordinate, splitting strictly by `x<splitX` vs. `x≥splitX` could leave one side empty. Splitting **by index in the X-sorted array** preserves balance even when all X values are identical.
 
-### 4.2. Trường hợp cơ sở
+### 4.2. Base Cases
 
-Khi phân đoạn có **2 hoặc 3 điểm**:
+When a range has **2 or 3 points**:
 
-- Dùng vét cạn các cặp bên trong.
-- Sort chính phân đoạn tương ứng của mảng làm việc theo Y.
-- Trả cặp tốt nhất.
+- Brute-force all pairs inside the range.
+- Sort that exact subarray of the working array by Y.
+- Return the best pair.
 
-Với n≥2 và việc chia đôi các phân đoạn có hơn 3 điểm, không phát sinh nhánh chỉ một điểm.
+With n≥2 and splitting ranges larger than 3, no single-point recursive branch ever occurs.
 
-### 4.3. Bước gộp mới là phần khó
+### 4.3. The Combine Step Is the Tricky Part
 
-Nếu chỉ trả `min(d_L,d_R)`, có thể bỏ sót một cặp gần nhất có một điểm ở trái và một điểm ở phải.
+Returning `min(d_L,d_R)` alone can miss a closer pair spanning one point on the left and one on the right.
 
-Nếu thử mọi cặp chéo, bước gộp có thể tốn Θ(n²), làm mất lợi ích chia đôi. Cần một cách tìm cặp chéo nhanh: **strip theo X, sắp Y, kiểm tra vài láng giềng**.
+Checking all cross-split pairs could take Θ(n²), destroying the benefit of splitting. We need a fast way to check cross-split pairs: **X-strip filtering, Y-ordering, and checking a few neighbors**.
 
 ---
 
-## 5. Dải strip quanh đường chia
+## 5. The Strip Around the Dividing Line
 
-Giả sử khoảng cách gần nhất tìm được ở hai nửa là:
+Suppose the minimum distance found across both halves is:
 
 \[
 \delta=\min(d_L,d_R)>0.
 \]
 
-Xét một cặp chéo p,q có khoảng cách tốt hơn:
+Consider a cross-split pair p, q with a better distance:
 
 \[
 d(p,q)<\delta.
 \]
 
-Khoảng cách theo phương X thỏa:
+Its horizontal separation satisfies:
 
 \[
 |x_p-x_q|\le d(p,q)<\delta.
 \]
 
-Vì hai điểm thuộc hai nửa theo thứ tự X, mỗi điểm phải cách đường chia x=splitX **dưới δ**. Vậy cả hai nằm trong:
+Since the two points lie in opposite halves in X order, each must be strictly **within δ** horizontally of the dividing line x=splitX. Thus both lie in:
 
 \[
 \boxed{|x-splitX|<\delta}.
 \]
 
-Vùng này gọi là **strip**, rộng 2δ.
+This region of width 2δ is called the **strip**.
 
-### 5.1. Lọc không cần sqrt
+### 5.1. Filtering Without sqrt
 
-Đặt `D=\delta^2`. Điều kiện một điểm p thuộc strip:
+Let `D=\delta^2`. The condition for point p to enter the strip is:
 
 \[
 \boxed{(x_p-splitX)^2<D.}
 \]
 
-Vì chương trình chỉ tìm **cải thiện nghiêm ngặt**, những điểm cách đường chia đúng δ theo phương X cũng không thể tham gia cặp tốt hơn.
+Because the program only seeks a **strict improvement**, points at exact horizontal distance δ from the dividing line cannot form a strictly better pair.
 
-### 5.2. Khi δ=0
+### 5.2. When δ=0
 
-Khoảng cách không âm, nên đã đạt 0 thì không cặp nào tốt hơn. Chương trình có thể bỏ qua kiểm tra strip.
+Distances are non-negative, so 0 cannot be improved upon. The program can skip scanning the strip.
 
-Tuy nhiên, phải **giữ bất biến thứ tự Y** trước khi trả về cho nút cha. Mã Java gộp theo Y rồi mới kiểm tra `D=0` và trả sớm.
+However, it must **still maintain the Y-sorted invariant** before returning to its parent. The Java code merges by Y first and only then checks `D=0` for an early return.
 
-### 5.3. Không chỉ cần các điểm ở gần đường chia
+### 5.3. Proximity to the Dividing Line Alone Is Not Enough
 
-Đúng là chỉ các điểm thuộc strip mới có khả năng tạo cặp chéo tốt hơn. Nhưng nếu strip chứa nhiều điểm, thử mọi cặp trong strip vẫn có thể là O(n²). Phải kết hợp thêm **thứ tự Y** và định lý hình học để đạt tuyến tính ở bước gộp.
+Only points in the strip can form a better cross-split pair. Yet if the strip contains many points, checking all pairs in the strip is still O(n²). We must combine **Y-ordering** with a geometric packing bound to make the combine step linear.
 
 ---
 
-## 6. Vì sao tối đa 7 điểm kế tiếp theo Y là đủ?
+## 6. Why Are at Most the Next 7 Points in Y Sufficient?
 
-Đây là tính chất đặc trưng của bài **closest pair trong 2D với khoảng cách Euclid**.
+This is the signature property of **closest pair in 2D Euclidean distance**.
 
-Đặt δ>0 là khoảng cách nhỏ nhất trong hai nửa. Bất kỳ hai điểm thuộc **cùng một nửa** đều có khoảng cách ít nhất δ.
+Let δ>0 be the best distance across both halves. Any two points in the **same half** are at distance at least δ.
 
-Xét một điểm p trong strip. Để có cặp tốt hơn, điểm q xuất hiện **sau p theo thứ tự Y** phải thỏa:
+Consider a point p in the strip. To form a better pair, a point q appearing **after p in Y-order** must satisfy:
 
 \[
 0\le y_q-y_p<\delta.
 \]
 
-Do đó các điểm cần xét nằm trong một hình chữ nhật:
+Hence candidate points must lie inside a rectangle:
 
-- Rộng tối đa 2δ quanh đường chia.
-- Cao δ, bắt đầu từ tung độ của p.
+- Width at most 2δ centered on the split line.
+- Height δ starting upward from p's y-coordinate.
 
-### 6.1. Chia hình chữ nhật thành ô
+### 6.1. Partitioning the Rectangle into Sub-Squares
 
-Xét riêng phần thuộc nửa trái và phần thuộc nửa phải. Mỗi phần có chiều rộng không quá δ, chiều cao δ.
+Consider the left-half portion and right-half portion separately. Each half has width at most δ and height δ.
 
-Chia mỗi phần thành **4 hình vuông nhỏ**, mỗi hình vuông có cạnh δ/2.
+Divide each half into **4 small squares**, each of side δ/2.
 
-Đường chéo ô nhỏ:
+Diagonal of each small square:
 
 \[
 \sqrt{(\delta/2)^2+(\delta/2)^2}
 =\frac{\delta}{\sqrt2}<\delta.
 \]
 
-Vì trong một nửa không tồn tại hai điểm cách nhau **nhỏ hơn δ**, không thể có hai điểm **cùng nửa trong cùng ô nhỏ**.
+Because no two points in the same half can be at distance **strictly less than δ**, no small square can hold two points from the **same half**.
 
-Mỗi nửa tối đa 4 điểm trong vùng đó, nên hai nửa cộng lại tối đa:
+Each half holds at most 4 points in this region, so both halves combined hold at most:
 
 \[
 4+4=8
 \]
 
-điểm, **tính cả p**.
+points, **including p**.
 
-Bởi vậy, sau p có tối đa **7 điểm liên tiếp theo Y** cần xét để tìm một cặp có khoảng cách <δ.
+Therefore, after p in Y-order, at most **7 consecutive points** need to be checked to find any pair at distance <δ.
 
-### 6.2. Vòng lặp strip
+### 6.2. The Strip Loop
 
-Nếu strip đã sorted theo Y:
+When the strip is sorted by Y:
 
 ```text
 for i from 0 to stripCount-1:
@@ -324,126 +322,126 @@ for i from 0 to stripCount-1:
             update best
 ```
 
-Chỉ có hằng số tối đa 7 lần so sánh hình học cho mỗi điểm, nên bước quét strip là **O(n)**.
+There are at most a constant 7 geometric comparisons per strip point, so scanning the strip takes **O(n)** time.
 
-### 6.3. Vì sao có thể dừng khi dy²≥D?
+### 6.3. Why Can We Break When dy²≥D?
 
-Nếu:
+If:
 
 \[
 (y_q-y_p)^2\ge D,
 \]
 
-thì:
+then:
 
 \[
 d^2(p,q)=(x_q-x_p)^2+(y_q-y_p)^2
 \ge D.
 \]
 
-Cặp này không cải thiện best. Vì các điểm tiếp theo sorted Y còn có chênh lệch Y lớn hơn hoặc bằng, ta có thể **break** vòng lặp trong.
+This pair cannot improve `best`. Because subsequent points in the Y-sorted strip have equal or larger Y differences, we can **break** out of the inner loop immediately.
 
-### 6.4. Khi best giảm giữa lúc quét strip
+### 6.4. When best Decreases Mid-Strip Scan
 
-Strip có thể được tạo bằng khoảng cách D ban đầu, sau đó bestSquared giảm khi tìm được cặp tốt hơn. Các điểm trong strip lúc này có thể **nhiều hơn cần thiết**, nhưng không thiếu ứng viên quan trọng.
+The strip may be constructed using the initial D, and `bestSquared` may shrink when a closer pair is found. The strip then contains **more points than strictly necessary**, never missing any valid candidate.
 
-Điều kiện dừng dy² có thể dùng giá trị bestSquared mới để bỏ qua thêm cặp không cải thiện. Cận bảy láng giềng từ lập luận hình học với D ban đầu vẫn đủ để tìm khoảng cách nhỏ nhất.
+The `dy²` termination check can use the updated `bestSquared` to prune further. The 7-neighbor bound from the geometric packing argument with the initial D still covers every pair below the initial δ.
 
-### 6.5. Giới hạn của con số 7
+### 6.5. Scope Limits of the Number 7
 
-Con số 7 được chứng minh cho bài toán:
+The bound 7 is proved under these exact conditions:
 
-- Điểm trong **mặt phẳng 2D**.
-- Khoảng cách **Euclid**.
-- Hai nửa đã được giải chính xác.
-- Tìm **một giá trị nhỏ nhất**, không phải liệt kê mọi cặp hòa.
-- Strip sorted theo **Y**.
-- Chỉ cần các cặp có khoảng cách **nhỏ hơn nghiêm ngặt** ứng viên.
+- Points in the **2D plane**.
+- **Euclidean** distance.
+- Both halves already solved accurately.
+- Finding **one minimum**, not listing all tied pairs.
+- Strip sorted by **Y**.
+- Seeking only pairs **strictly closer** than the current candidate.
 
-Không được dùng 7 một cách máy móc cho 3D, khoảng cách Manhattan, Chebyshev, tìm k cặp gần nhất hoặc liệt kê tất cả cặp đồng hạng.
+Never apply 7 blindly to 3D, Manhattan distance, Chebyshev distance, k-closest pairs, or enumerating all tied pairs.
 
 ---
 
-## 7. Duy trì thứ tự Y để đạt O(n log n)
+## 7. Maintaining Y-Order to Achieve O(n log n)
 
-Một phiên bản dễ viết có thể sort tất cả điểm theo X, đệ quy rồi **sort strip theo Y tại mỗi nút**.
+An easier-to-write variant sorts all points by X, recurses, and then **sorts the strip by Y at every node**.
 
-Nếu ở một nút k điểm, sort strip mất O(k log k), tổng truy hồi có thể là:
+If a node has k points, sorting its strip takes O(k log k), yielding recurrence:
 
 \[
 T(n)=2T(n/2)+O(n\log n)
 =\boxed{O(n\log^2 n)}.
 \]
 
-Muốn đạt O(n log n), cần làm bước gộp trong O(k) bằng cách giữ một mảng **byY**.
+To reach O(n log n), the combine step must run in O(k) by maintaining a **`byY`** array.
 
-### 7.1. Hai mảng có vai trò khác nhau
+### 7.1. Two Arrays with Distinct Roles
 
-- `byX`: điểm đã được sort theo `(x,y,id)` **một lần**, không đổi sau đó.
-- `byY`: mảng làm việc, ban đầu `byY=byX.clone()`, được sắp dần theo Y trong các lời gọi đệ quy.
+- `byX`: points sorted by `(x,y,id)` **once**, untouched thereafter.
+- `byY`: working array, initially `byY=byX.clone()`, incrementally sorted by Y during recursion.
 
-**Bất biến:** khi `solveRange(lo,hi)` trả về, đoạn `byY[lo..hi)` chứa đúng các điểm của `byX[lo..hi)` và sorted theo `(y,x,id)`.
+**Invariant:** when `solveRange(lo,hi)` returns, the slice `byY[lo..hi)` contains the exact same points as `byX[lo..hi)`, sorted by `(y,x,id)`.
 
-### 7.2. Tại sao không sort byY toàn cục trước rồi chia bằng mid của byX?
+### 7.2. Why Not Pre-Sort byY Globally and Split Using byX's Midpoint?
 
-Nếu byY đã sort toàn cục theo Y, `byY[lo..mid)` sẽ **không nhất thiết chứa các điểm của nửa trái theo X**. Vùng chia đôi bị sai, làm lời giải không còn hợp lệ.
+If `byY` were sorted globally by Y upfront, `byY[lo..mid)` would **not contain the points of the left X-half**. Splitting would partition the wrong point sets, breaking correctness.
 
-Trong mã mẫu, byY **khởi tạo bằng bản sao byX**, nên lúc bắt đầu mỗi lời gọi con, các phân đoạn vẫn tương ứng với hai nửa theo X. Mỗi nhánh chỉ sắp xếp **bên trong phân đoạn của mình**.
+In the sample code, `byY` is **initialized as a copy of `byX`**, so at the start of every recursive call each subarray corresponds to the exact X-half. Each branch sorts only **within its own subarray**.
 
-### 7.3. Merge theo Y
+### 7.3. Merging by Y
 
-Sau khi đệ quy trái và phải, ta có hai đoạn:
+After recursing on left and right halves, we have two slices:
 
 ```text
-byY[lo..mid)  sorted Y
-byY[mid..hi)  sorted Y
+byY[lo..mid)  sorted by Y
+byY[mid..hi)  sorted by Y
 ```
 
-Giống merge sort, dùng hai con trỏ để **merge trong O(hi-lo)** vào mergeBuffer rồi sao chép về byY.
+Just like merge sort, use two pointers to **merge in O(hi-lo)** into `mergeBuffer` and copy back to `byY`.
 
-Nhờ đó, `byY[lo..hi)` sorted Y và ta lọc điểm vào stripBuffer theo thứ tự y đã có sẵn; **không cần gọi sort strip**.
+Consequently, `byY[lo..hi)` is Y-sorted, and filtering into `stripBuffer` preserves Y-order automatically; **no strip re-sorting is needed**.
 
-### 7.4. Vì sao buffer dùng chung an toàn?
+### 7.4. Why Are Shared Buffers Safe?
 
-Trong đệ quy tuần tự, nút cha chỉ dùng buffer **sau khi cả hai nhánh con đã trả kết quả**. Không có hai lời gọi đang dùng buffer cùng lúc.
+In sequential recursion, a parent node uses the buffers **only after both child calls have returned**. No two active stack frames access the buffers simultaneously.
 
-Hai mảng mergeBuffer và stripBuffer dài n được tái sử dụng ở mọi nút, nên tổng bộ nhớ phụ vẫn O(n), không phải O(n log n).
+The two n-length arrays `mergeBuffer` and `stripBuffer` are reused across every node, keeping total auxiliary space at O(n) rather than O(n log n).
 
 ---
 
-## 8. Mô phỏng cặp gần nhất đi qua đường chia
+## 8. Trace of a Cross-Split Closest Pair
 
 Input:
 
 ```text
-id    tọa độ
+id    coordinates
 0     (0,0)
 1     (0,10)
 2     (1,2)
 3     (1,20)
 ```
 
-Sau sort X và chia:
+After X-sorting and splitting:
 
-- Trái: id 0,1. Bình phương khoảng cách tốt nhất là `100`.
-- Phải: id 2,3. Bình phương khoảng cách tốt nhất là `324`.
+- Left: id 0, 1. Best squared distance is `100`.
+- Right: id 2, 3. Best squared distance is `324`.
 
-Bước gộp bắt đầu với:
+The combine step starts with:
 
 \[
 D=\min(100,324)=100,\quad
 \delta=10.
 \]
 
-Đường chia có `splitX=1`.
+Dividing line has `splitX=1`.
 
-Các điểm đều thỏa `(x-1)^2<100`, nên vào strip. Theo thứ tự Y:
+All points satisfy `(x-1)^2<100` and enter the strip. In Y-order:
 
 ```text
 (0,0), (1,2), (0,10), (1,20)
 ```
 
-Cặp đầu:
+First pair:
 
 \[
 d^2((0,0),(1,2))
@@ -452,20 +450,20 @@ d^2((0,0),(1,2))
 =\boxed5.
 \]
 
-Đây là cặp **chéo đường chia**, tốt hơn cả hai nửa.
+This is a **cross-split** pair, closer than either half.
 
-Khoảng cách nhỏ nhất toàn cục:
+Global minimum distance:
 
 \[
 d=\sqrt5\approx2.236068.
 \]
 
-Nếu chỉ trả min kết quả trái/phải, thuật toán sẽ trả sai `sqrt100=10`. Bước gộp strip là bắt buộc.
+Returning only the minimum of left and right halves would wrongly output `sqrt(100)=10`. The strip combine step is essential.
 
-### 8.1. Ví dụ sáu điểm
+### 8.1. Six-Point Example
 
 ```text
-id  tọa độ
+id  coordinates
 0   (0,0)
 1   (5,4)
 2   (3,1)
@@ -474,51 +472,51 @@ id  tọa độ
 5   (4,3)
 ```
 
-Cặp gần nhất duy nhất: **id 2 và id 4**.
+Unique closest pair: **id 2 and id 4**.
 
 \[
 D=((3-3)^2+(1-2)^2)=1,
 \]
 
-nên khoảng cách bằng 1.
+so distance equals 1.
 
-### 8.2. Điểm trùng tọa độ
+### 8.2. Duplicate Coordinates
 
 ```text
-id  tọa độ
+id  coordinates
 0   (7,7)
 1   (1,3)
 2   (7,7)
 3   (9,10)
 ```
 
-Id 0 và id 2 tạo cặp có D=0. Kết quả này là tối ưu và được code nhận ra dù hai điểm có cùng tọa độ.
+Id 0 and id 2 form a pair with D=0. This is optimal and detected by the code even though both points share coordinates.
 
-### 8.3. Hai điểm theo tam giác 3–4–5
+### 8.3. Two Points Forming a 3–4–5 Triangle
 
-`(0,0)` và `(3,4)` có:
+`(0,0)` and `(3,4)` yield:
 
 \[
 D=3^2+4^2=25,\quad d=5.
 \]
 
-Đây là test cơ bản cho phép tính bình phương khoảng cách và căn bậc hai khi hiển thị.
+This is a basic sanity test for squared distance and square-root display.
 
 ---
 
-## 9. Java 17+ hoàn chỉnh
+## 9. Complete Java 17+ Implementation
 
-Mã sau đáp ứng cận O(n log n) theo số điểm với tọa độ `long` cố định:
+The code achieves the O(n log n) bound in point count with fixed-width `long` coordinates:
 
-- Sort byX đúng một lần theo `x,y,id`.
-- byY ban đầu là bản sao byX, duy trì từng phân đoạn theo Y bằng merge.
-- Base case 2–3 điểm vét cạn.
-- Mỗi nút chỉ lọc strip rồi xét tối đa 7 phần tử tiếp theo theo Y.
-- Sử dụng `BigInteger` để so sánh bình phương khoảng cách **chính xác** ngay cả khi hiệu của hai tọa độ không vừa long.
-- Giữ id để phân biệt điểm trùng tọa độ.
-- Trả một cặp tối ưu, **không cam kết tie-break** nếu nhiều cặp hòa.
+- Sorts `byX` once by `x,y,id`.
+- `byY` starts as a copy of `byX` and maintains per-segment Y-order via merge.
+- Base case brute-forces 2–3 points.
+- Each node filters the strip and checks at most the next 7 elements by Y.
+- Uses `BigInteger` for **exact** squared distance comparisons even when coordinate differences overflow `long`.
+- Keeps `id` to distinguish duplicate coordinates.
+- Returns one optimal pair, **without guaranteeing a canonical tie-break** when multiple pairs tie.
 
-Tệp: **`ClosestPairDivideConquerDemo.java`**.
+File: **`ClosestPairDivideConquerDemo.java`**.
 
 ```java
 import java.math.BigInteger;
@@ -862,16 +860,16 @@ public final class ClosestPairDivideConquerDemo {
 }
 ```
 
-### 9.1. Lệnh chạy
+### 9.1. Run Command
 
-Dùng JDK 17 hoặc mới hơn:
+Use JDK 17 or newer:
 
 ```bash
 javac ClosestPairDivideConquerDemo.java
 java ClosestPairDivideConquerDemo
 ```
 
-**Stdout kỳ vọng:**
+**Expected stdout:**
 
 ```text
 Basic ids: 2, 4
@@ -890,253 +888,253 @@ Invalid shape rejected: true
 Null rejected: true
 ```
 
-### 9.2. Giải thích các thành phần
+### 9.2. Component Breakdown
 
-**Point:** record giữ x,y và id đầu vào. Id giúp phân biệt hai phần tử có cùng tọa độ.
+**Point:** record holding x, y, and input `id`. The `id` distinguishes elements sharing identical coordinates.
 
-**Result:** trả cặp và bình phương khoảng cách dưới dạng BigInteger. `approximateDistance()` dùng `Math.sqrt` để hiển thị số thực gần đúng; quyết định cặp min **không dựa vào số thực**.
+**Result:** returns the pair and squared distance as a `BigInteger`. `approximateDistance()` uses `Math.sqrt` for approximate floating-point display; minimum-pair selection **does not rely on floating point**.
 
-**BY_X / BY_Y:** hai comparator sử dụng `Comparator.comparingLong` và id làm khóa cuối. Không có phép trừ hai long trong comparator.
+**BY_X / BY_Y:** comparators using `Comparator.comparingLong` with `id` as the final tie-breaker. No subtracting two `long`s inside comparators.
 
-**squareDifference:** chuyển từng tọa độ sang BigInteger trước phép trừ, rồi nhân kết quả với chính nó. Nhờ vậy không tràn dù hai tọa độ ở hai cực trị.
+**squareDifference:** converts each coordinate to `BigInteger` before subtracting, then multiplies the result by itself. Thus no overflow occurs even at extreme coordinates.
 
-**Solver:** các mảng byX,byY,mergeBuffer,stripBuffer có kích thước n. byX sắp X một lần; byY ban đầu copy theo cùng index rồi được merge Y khi đi lên cây đệ quy.
+**Solver:** `byX`, `byY`, `mergeBuffer`, and `stripBuffer` all have length n. `byX` is X-sorted once; `byY` starts with the same index ordering and is Y-merged up the recursion tree.
 
-**Base case:** vét cạn 2 hoặc 3 điểm, sorted byY đoạn tương ứng, trả cặp tối ưu.
+**Base case:** brute-forces 2 or 3 points, sorts that subarray of `byY` by Y, and returns the optimal pair.
 
-**Recursive case:** chia theo mid, chọn min từ hai nửa, merge Y, bỏ qua strip nếu D=0, còn lại lọc điểm gần splitX và xét tối đa 7 phần tử kế tiếp.
+**Recursive case:** splits at `mid`, takes the min of both halves, merges Y, skips the strip if D=0, otherwise filters points near `splitX` and checks at most 7 subsequent elements.
 
-### 9.3. Kết quả chính xác ở cực trị long
+### 9.3. Exact Result at long Extremes
 
-Với:
+For:
 
 ```text
 (Long.MIN_VALUE, 0)
 (Long.MAX_VALUE, 0)
 ```
 
-hiệu hoành độ theo toán học:
+the mathematical x-difference is:
 
 \[
 2^{64}-1
 =18\,446\,744\,073\,709\,551\,615.
 \]
 
-Bình phương khoảng cách:
+Squared distance:
 
 \[
 (2^{64}-1)^2
 =\boxed{340282366920938463426481119284349108225}.
 \]
 
-Không thể dùng `long` để biểu diễn hiệu hay bình phương ấy. `BigInteger` trả chính xác.
+`long` cannot represent either the difference or its square. `BigInteger` returns the exact value.
 
-### 9.4. BigInteger và độ phức tạp theo n
+### 9.4. BigInteger and Complexity in n
 
-Các tọa độ trong code là **long 64-bit cố định**. Hiệu của hai tọa độ cần tối đa khoảng 65 bit dấu, tổng bình phương có dưới 130 bit.
+Coordinates in the code are **fixed 64-bit `long`s**. The difference of two coordinates needs at most ~65 signed bits, and the sum of squares under 130 bits.
 
-Số bit của các đối tượng BigInteger trung gian vì thế **bị chặn bởi hằng số độc lập với n**. Theo mô hình RAM với đầu vào tọa độ cố định độ rộng, mỗi phép khoảng cách có chi phí bị chặn, và toàn bộ thuật toán vẫn là O(n log n) theo n. Trong thực tế BigInteger có overhead lớn hơn long.
+The bit length of intermediate `BigInteger` values is thus **bounded by a constant independent of n**. Under a fixed-width RAM model, each distance calculation has bounded cost, and the entire algorithm remains O(n log n) in n. In practice, `BigInteger` has higher overhead than `long`.
 
-Nếu tọa độ là BigInteger **không giới hạn bit**, cần thêm phân tích chi phí số học nhiều bit; O(n log n) khi ấy chỉ là số bước hình học trừu tượng.
+If coordinates were **unbounded-bit** `BigInteger`s, multi-bit arithmetic costs would need to be added; O(n log n) would then count only abstract geometric steps.
 
-### 9.5. Vì sao không cần sort strip?
+### 9.5. Why Is Strip Sorting Unnecessary?
 
-Sau lời gọi trái/phải, `mergeByY` tạo byY sorted Y cho cả đoạn. Lọc điểm vào stripBuffer theo thứ tự ấy tự động giữ Y tăng dần.
+After the left/right recursive calls, `mergeByY` produces a Y-sorted `byY` for the full range. Filtering points into `stripBuffer` in that order automatically keeps them sorted by ascending Y.
 
-Điều này quan trọng cả cho **tính đúng** của giới hạn 7 láng giềng lẫn **O(n log n)**. Nếu lọc từ byX thì strip có thứ tự X và giới hạn 7 theo thứ tự mảng sẽ không còn được chứng minh.
-
----
-
-## 10. Chứng minh tính đúng bằng quy nạp
-
-Ta chứng minh cùng lúc hai bất biến của lời gọi `solveRange(lo,hi)`:
-
-1. Kết quả là cặp điểm có **bình phương khoảng cách nhỏ nhất** trong vùng `byX[lo..hi)`.
-2. Đoạn `byY[lo..hi)` khi trả về chứa đúng điểm của vùng đó và được **sorted theo Y**.
-
-### 10.1. Cơ sở: hai hoặc ba điểm
-
-Hàm kiểm tra mọi cặp; do đó tìm được min. Nó sort chính đoạn byY tương ứng theo Y trước khi trả. Hai bất biến đúng.
-
-### 10.2. Giả thiết quy nạp
-
-Với k>3 điểm, chia thành hai nửa. Giả sử các lời gọi con trả cặp tối ưu nội bộ và hai đoạn byY của chúng đều sorted Y, chứa đúng tập điểm của các nửa.
-
-### 10.3. Merge bảo toàn bất biến thứ hai
-
-Hai đoạn sorted Y được merge tuyến tính thành đoạn lớn sorted Y, không trộn điểm ngoài vùng, không làm mất hay nhân bản điểm. Bất biến byY vẫn đúng.
-
-### 10.4. Cặp nội bộ đã được xét
-
-Mọi cặp trái–trái được giải ở nhánh trái, mọi cặp phải–phải ở nhánh phải. Lấy best nội bộ là min của hai kết quả.
-
-### 10.5. Cặp chéo tốt hơn không bị loại
-
-Giả sử tồn tại cặp chéo (p,q) có khoảng cách nhỏ hơn δ nội bộ. Theo bất đẳng thức khoảng cách Euclid, mỗi điểm cách splitX dưới δ nên cả p,q nằm trong strip.
-
-Giả sử p đứng trước q theo Y. Ta có `0≤y_q-y_p<δ`. Lập luận chia ô trong hình chữ nhật 2δ×δ chứng minh q nằm trong tối đa bảy vị trí tiếp theo theo thứ tự Y (hoặc thuật toán đã tìm được một cải thiện đủ tốt trước đó). Do đó vòng lặp strip kiểm tra các ứng viên cần thiết và không bỏ cặp tốt hơn.
-
-### 10.6. Cặp hòa không ảnh hưởng min
-
-Nếu một cặp chéo có khoảng cách **bằng** δ, không cần cập nhật vì giá trị min đã đúng. Chương trình chỉ phải phát hiện các cặp có khoảng cách **nhỏ hơn** best hiện tại.
-
-### 10.7. Kết luận
-
-Thuật toán trả min trong ba loại cặp và giữ thứ tự Y đúng. Bằng quy nạp, lời gọi đầu tiên trên toàn bộ n điểm trả một cặp gần nhất chính xác.
+This matters both for the **correctness** of the 7-neighbor bound and for **O(n log n)** time. Filtering from `byX` would leave the strip in X-order, invalidating the 7-element array bound.
 
 ---
 
-## 11. Phân tích thời gian và bộ nhớ
+## 10. Proof of Correctness by Induction
 
-### 11.1. Tiền xử lý
+We prove two invariants simultaneously for `solveRange(lo,hi)`:
 
-Sắp n điểm theo X:
+1. The returned result is a pair with **minimum squared distance** within `byX[lo..hi)`.
+2. Upon return, `byY[lo..hi)` contains the exact points of that slice, **sorted by Y**.
+
+### 10.1. Base Case: Two or Three Points
+
+The function checks every pair, guaranteeing the minimum. It sorts that exact slice of `byY` by Y before returning. Both invariants hold.
+
+### 10.2. Inductive Hypothesis
+
+For k>3 points, split into two halves. Assume both recursive calls return optimal internal pairs and that both `byY` halves are Y-sorted and contain their respective point sets.
+
+### 10.3. Merge Preserves the Second Invariant
+
+The two Y-sorted halves are merged linearly into a single Y-sorted slice without mixing outside points, dropping points, or duplicating points. The `byY` invariant holds.
+
+### 10.4. Internal Pairs Are Covered
+
+All left–left pairs were evaluated in the left call, and all right–right pairs in the right call. Taking the minimum of the two covers all intra-half pairs.
+
+### 10.5. Better Cross-Split Pairs Are Never Missed
+
+Suppose a cross-split pair (p,q) exists with distance strictly less than internal δ. By Euclidean distance bounds, each point is closer than δ to `splitX`, so both p and q enter the strip.
+
+Assume p precedes q in Y-order. Then `0≤y_q-y_p<δ`. The sub-square packing argument in the 2δ×δ rectangle proves q lies within at most the next seven positions in Y-order (unless a sufficiently close pair was already found earlier). Thus the strip loop checks all necessary candidates and never misses a better pair.
+
+### 10.6. Tied Pairs Do Not Affect the Minimum
+
+If a cross-split pair has distance **equal** to δ, no update is needed since the minimum distance value is already optimal. The algorithm only needs to detect pairs **strictly closer** than the current `best`.
+
+### 10.7. Conclusion
+
+The algorithm takes the minimum across all three pair classes and maintains Y-order. By induction, the top-level call on all n points returns a valid closest pair.
+
+---
+
+## 11. Time and Space Complexity Analysis
+
+### 11.1. Preprocessing
+
+Sorting n points by X:
 
 \[
 O(n\log n).
 \]
 
-Sao chép byY và cấp phát các buffer:
+Copying `byY` and allocating buffers:
 
 \[
 O(n).
 \]
 
-### 11.2. Bước gộp một nút k điểm
+### 11.2. Combine Step at a k-Point Node
 
-- Merge hai đoạn sorted Y: **O(k)**.
-- Duyệt byY và lọc strip: **O(k)**.
-- Với mỗi điểm strip, kiểm tra tối đa 7 cặp: **O(k)**.
+- Merging two Y-sorted slices: **O(k)**.
+- Scanning `byY` and filtering the strip: **O(k)**.
+- Checking at most 7 pairs per strip point: **O(k)**.
 
-Vì vậy:
+Thus:
 
 \[
 Merge(k)=O(k).
 \]
 
-### 11.3. Truy hồi
+### 11.3. Recurrence
 
 \[
 T(n)=2T(n/2)+O(n).
 \]
 
-Có O(log n) tầng và tổng số phần tử xử lý trên mỗi tầng là O(n), nên:
+Across O(log n) recursion levels, total elements processed per level is O(n), so:
 
 \[
 \boxed{T(n)=O(n\log n)}.
 \]
 
-Cộng tiền xử lý cũng là O(n log n).
+Adding preprocessing keeps total time O(n log n).
 
-### 11.4. Vì sao sort lại tại mỗi tầng có thể chậm hơn?
+### 11.4. Why Re-Sorting at Each Level Is Slower
 
-Nếu sort strip ở nút k bằng O(k log k), truy hồi:
+If the strip at a size-k node is sorted in O(k log k), the recurrence becomes:
 
 \[
 T(n)=2T(n/2)+O(n\log n)
 =\boxed{O(n\log^2 n)}.
 \]
 
-Do đó việc nói “cứ chia đôi là O(n log n)” là sai. Cần nhìn **chi phí bước gộp**.
+Hence saying "dividing in half gives O(n log n)" is false. You must analyze the **combine cost**.
 
-### 11.5. Bộ nhớ
+### 11.5. Space
 
-`byX`, `byY`, `mergeBuffer`, `stripBuffer` đều là các mảng O(n). Đệ quy sâu O(log n).
+`byX`, `byY`, `mergeBuffer`, and `stripBuffer` are all O(n) arrays. Recursion depth is O(log n).
 
-Tổng bộ nhớ phụ:
+Total auxiliary space:
 
 \[
 \boxed{S(n)=O(n)}.
 \]
 
-Không phải O(1) và cũng không tự thành O(n log n), vì mảng buffer được tái sử dụng, không cấp phát theo từng tầng.
+It is neither O(1) nor O(n log n), because the buffers are reused rather than allocated per level.
 
 ---
 
-## 12. Trường hợp biên phải làm đúng
+## 12. Edge Cases That Must Be Handled Properly
 
-### 12.1. Một hoặc không có điểm
+### 12.1. Zero or One Point
 
-Không có cặp hợp lệ. Java ném `IllegalArgumentException`.
+No valid pair exists. Java throws `IllegalArgumentException`.
 
-### 12.2. Hai hoặc ba điểm
+### 12.2. Two or Three Points
 
-Vét cạn là đủ; cần sort byY trước khi trở về để không phá bất biến đệ quy.
+Brute force suffices; remember to sort `byY` before returning so the recursive invariant is preserved.
 
-### 12.3. Điểm trùng
+### 12.3. Duplicate Points
 
-Hai id khác nhau có tọa độ bằng nhau tạo D=0. Code không loại bỏ chúng. Nếu một nửa đã có D=0, có thể bỏ strip **sau merge Y**.
+Two distinct ids with identical coordinates give D=0. The code retains them. If either half finds D=0, strip scanning can be skipped **after merging Y**.
 
-### 12.4. Mọi X giống nhau
+### 12.4. All X Coordinates Identical
 
-Ví dụ:
+Example:
 
 ```text
 (2,4),(2,3),(2,0),(2,10),(2,8)
 ```
 
-Cặp gần nhất: `(2,3),(2,4)` với D=1. Vẫn chia được theo chỉ số, không cần X phân biệt.
+Closest pair: `(2,3),(2,4)` with D=1. Index-based splitting still balances the recursion without needing distinct X values.
 
-### 12.5. Mọi Y giống nhau
+### 12.5. All Y Coordinates Identical
 
-Khi Y trùng, các điểm strip có chênh lệch Y=0, rất đáng xét. Không được bỏ các điểm ấy. Nếu toàn bộ điểm trên một đường ngang, cặp gần nhất là hai hoành độ kề nhau gần nhất sau sort X.
+When Y values match, strip points have Y difference 0 and must definitely be compared. Never skip them. When all points lie on one horizontal line, the closest pair consists of two adjacent X-coordinates after X-sorting.
 
-### 12.6. Tọa độ âm
+### 12.6. Negative Coordinates
 
-Không ảnh hưởng tính đúng vì hiệu tọa độ được bình phương chính xác. Không cần lấy giá trị tuyệt đối trước khi trừ nếu dùng BigInteger.
+Does not affect correctness because coordinate differences are squared accurately. No need to take absolute values before subtracting when using `BigInteger`.
 
-### 12.7. Tọa độ rất lớn
+### 12.7. Huge Coordinates
 
-Trừ hai long có thể tràn. Dùng BigInteger trước phép trừ, không dùng `Math.abs` trên một hiệu long đã tràn.
+Subtracting two `long`s can overflow. Convert to `BigInteger` before subtracting; do not call `Math.abs` on an already-overflowed `long` difference.
 
-### 12.8. Nhiều cặp tối ưu
+### 12.8. Multiple Optimal Pairs
 
-Mã trả một cặp tối ưu bất kỳ. Khi kiểm thử đối chiếu vét cạn, nên so **giá trị D** chứ không nhất thiết so thứ tự hai id nếu có hòa.
+The code returns any optimal pair. When cross-checking against brute force, compare **the value D** rather than requiring identical id pairs on ties.
 
-### 12.9. Hình dạng đầu vào
+### 12.9. Input Array Shape
 
-Hàm `closestPair` nhận `long[][]`; mỗi hàng phải là đúng `[x,y]`. Nếu một hàng null hoặc dài khác 2, chương trình chủ động báo `IllegalArgumentException` thay vì bỏ qua hoặc tính thiếu tọa độ.
-
----
-
-## 13. Những lỗi thường gặp
-
-1. **Quên xét cặp đi qua hai nửa**, chỉ trả min(dL,dR).
-2. **Thử mọi cặp chéo**, khiến bước gộp trở lại O(n²).
-3. **Sắp xếp strip theo Y tại mỗi nút** nhưng báo O(n log n), trong khi có thể O(n log² n).
-4. **Không giữ bất biến byY sorted theo Y khi trả về**, làm bước gộp của cha sai.
-5. **Trả sớm khi D=0 trước khi merge Y**, phá bất biến cha.
-6. **Sort toàn bộ byY ngay từ đầu rồi chia theo index X**, chia sai tập điểm.
-7. **Dùng x<splitX để chia số điểm**, mất cân bằng khi nhiều X bằng nhau.
-8. **Dùng comparator `(int)(a.x-b.x)`**, tràn long và có thể đảo thứ tự.
-9. **Trừ long rồi mới đổi sang BigInteger**, giá trị đã tràn.
-10. **Bình phương long rồi mới ép BigInteger**, không sửa được kết quả đã tràn.
-11. **Dùng sqrt cho từng cặp**, tăng chi phí và có thể giảm độ chính xác.
-12. **Quên strip cần sorted theo Y**, dùng 7 phần tử tiếp theo theo X.
-13. **Bỏ cặp có cùng Y** dù dy=0, có thể là cặp tối ưu.
-14. **Không xử lý điểm trùng**, bỏ khoảng cách 0.
-15. **Xóa bản sao điểm cùng tọa độ**, làm thay đổi bài toán khi id khác nhau.
-16. **Lẫn khoảng cách D với căn δ**, viết `dx²<δ` thay vì `dx²<D`.
-17. **Dùng “7” cho 3D hoặc metric khác** mà không chứng minh lại.
-18. **Đổi dấu < thành <= một cách không nhất quán** khi muốn tie-break, sai hợp đồng.
-19. **Báo O(log n) bộ nhớ** chỉ vì stack O(log n), quên buffer O(n).
-20. **Tưởng BigInteger có chi phí O(1) với tọa độ số bit tùy ý**, không đúng trong mô hình bit.
-21. **Không test cặp chéo có khoảng cách nhỏ hơn hai nửa**, một lỗi logic phổ biến.
-22. **Không test tất cả X giống nhau hoặc Y giống nhau**, bỏ lỗi chia/sort.
-23. **Không test tọa độ âm và hai cực trị long**, bỏ overflow.
-24. **Không test n=2,n=3**, bỏ lỗi base và sort đoạn nhỏ.
-25. **So id cặp với oracle khi có tie**, gây báo lỗi giả dù khoảng cách đúng.
-26. **Không kiểm tra cặp trả thực sự có D bằng best đã báo**, bỏ lỗi dựng Result.
-27. **Nhầm khoảng cách Euclid với Manhattan**, sai cả thuật toán và đáp án.
-28. **Cho rằng chia để trị tự động O(n log n)** mà không phân tích chi phí mỗi tầng.
+`closestPair` accepts `long[][]`; every row must be `[x,y]`. If a row is null or does not have length 2, the program throws `IllegalArgumentException` explicitly rather than ignoring or misreading coordinates.
 
 ---
 
-## 14. Kiểm thử bằng oracle độc lập
+## 13. Common Mistakes
 
-### 14.1. Oracle vét cạn
+1. **Forgetting pairs spanning both halves**, returning only min(dL,dR).
+2. **Checking all cross pairs**, reverting the combine step to O(n²).
+3. **Sorting the strip by Y at every node** while claiming O(n log n), when it can be O(n log² n).
+4. **Failing to keep `byY` sorted by Y on return**, breaking parent merges.
+5. **Returning early on D=0 before merging Y**, breaking the parent invariant.
+6. **Sorting `byY` globally upfront and splitting by X index**, splitting the wrong point sets.
+7. **Splitting by `x<splitX`**, causing unbalanced recursion when many X values tie.
+8. **Writing comparator `(int)(a.x-b.x)`**, overflowing `long` and inverting order.
+9. **Subtracting `long`s before converting to `BigInteger`**, passing an overflowed difference.
+10. **Squaring in `long` before converting to `BigInteger`**, failing to fix an already-overflowed square.
+11. **Computing `sqrt` for every pair**, adding cost and potential precision loss.
+12. **Forgetting the strip must be sorted by Y**, checking the next 7 elements in X-order instead.
+13. **Skipping pairs with equal Y** even though dy=0 can belong to the optimal pair.
+14. **Ignoring duplicate points**, missing distance 0.
+15. **Removing duplicate coordinates**, altering the problem when distinct ids share coordinates.
+16. **Confusing squared distance D with distance δ**, writing `dx²<δ` instead of `dx²<D`.
+17. **Applying "7" to 3D or another metric** without re-proving the bound.
+18. **Inconsistently flipping `<` to `<=`** when attempting tie-breaking, breaking contracts.
+19. **Claiming O(log n) space** from recursion depth alone while forgetting O(n) buffers.
+20. **Assuming `BigInteger` is O(1) for arbitrary bit-length coordinates**, ignoring bit complexity.
+21. **Not testing cases where the closest pair crosses the split line**, a common logic blind spot.
+22. **Not testing all-equal X or all-equal Y inputs**, missing split/sort bugs.
+23. **Not testing negative coordinates and `long` extremes**, missing overflow bugs.
+24. **Not testing n=2 and n=3**, missing base-case and small-slice sorting bugs.
+25. **Comparing pair ids against an oracle when ties exist**, causing false test failures even when distance is exact.
+26. **Not verifying that the returned pair actually has distance D**, missing bugs in constructing `Result`.
+27. **Confusing Euclidean distance with Manhattan distance**, invalidating both algorithm and answer.
+28. **Assuming divide and conquer is automatically O(n log n)** without analyzing per-level merge costs.
 
-Với input nhỏ, duyệt tất cả `i<j` và tìm D nhỏ nhất:
+---
+
+## 14. Testing with an Independent Oracle
+
+### 14.1. Brute-Force Oracle
+
+For small inputs, check every `i<j` to find minimum D:
 
 ```text
 BRUTE_FORCE_SQUARED(points):
@@ -1151,265 +1149,265 @@ BRUTE_FORCE_SQUARED(points):
     return best
 ```
 
-Bắt buộc:
+Require:
 
 ```text
 fast.distanceSquared == brute.distanceSquared
 ```
 
-Không bắt buộc hai cách trả **cùng id** khi có cặp hòa.
+Both algorithms do not need to return **the same ids** when ties occur.
 
-### 14.2. Bộ test định hướng
+### 14.2. Targeted Test Suite
 
-| Input | Kết quả |
+| Input | Result |
 | --- | --- |
 | `(0,0),(3,4)` | D=25 |
-| `(0,0),(5,4),(3,1),(9,8),(3,2),(4,3)` | D=1, id 2 và 4 |
-| `(0,0),(0,10),(1,2),(1,20)` | D=5, id 0 và 2 |
-| `(7,7),(1,3),(7,7),(9,10)` | D=0, id 0 và 2 |
+| `(0,0),(5,4),(3,1),(9,8),(3,2),(4,3)` | D=1, ids 2 and 4 |
+| `(0,0),(0,10),(1,2),(1,20)` | D=5, ids 0 and 2 |
+| `(7,7),(1,3),(7,7),(9,10)` | D=0, ids 0 and 2 |
 | `(2,4),(2,3),(2,0),(2,10),(2,8)` | D=1 |
 | `(0,5),(6,5)` | D=36 |
-| X lần lượt `Long.MIN_VALUE`, `Long.MAX_VALUE`; Y=0 | D=`(2^64-1)^2` |
-| Chỉ một điểm | Ném `IllegalArgumentException` |
-| Một hàng input chỉ có x | Ném `IllegalArgumentException` |
-| Input null | Ném `NullPointerException` |
+| X = `Long.MIN_VALUE`, `Long.MAX_VALUE`; Y=0 | D=`(2^64-1)^2` |
+| Single point | Throws `IllegalArgumentException` |
+| Input row with only x | Throws `IllegalArgumentException` |
+| Null input | Throws `NullPointerException` |
 
-### 14.3. Kiểm tra ngẫu nhiên
+### 14.3. Randomized Testing
 
-Dùng n từ 2 tới khoảng 25 để vẫn có thể vét cạn:
+Use n from 2 up to ~25 so brute force stays fast:
 
-1. Sinh tọa độ nguyên ngẫu nhiên trong −20..20.
-2. Cho phép sinh điểm trùng để kiểm tra khoảng cách 0.
-3. Chạy thuật toán chia để trị.
-4. Chạy oracle vét cạn.
-5. So D của hai thuật toán chính xác.
-6. Xác minh hai id trong Result khác nhau, thuộc input và cặp thật có D như đã trả.
-7. Lặp hàng nghìn lần với seed cố định để tái hiện lỗi.
-8. Thử thêm dữ liệu đã sorted theo X, sorted ngược, toàn X bằng nhau hoặc toàn Y bằng nhau.
+1. Generate random integer coordinates in −20..20.
+2. Allow duplicates to test distance 0.
+3. Run divide-and-conquer.
+4. Run the brute-force oracle.
+5. Compare exact D from both algorithms.
+6. Verify the two ids in `Result` are distinct, valid input indices, and actually achieve the returned D.
+7. Repeat thousands of times with a fixed seed for reproducibility.
+8. Also test X-sorted, reverse-X-sorted, all-equal-X, and all-equal-Y inputs.
 
-Mô hình thuật toán Java đã được đối chiếu độc lập với vét cạn trên nhiều chuỗi dữ liệu điểm ngắn, bao gồm các cặp chéo tối ưu và điểm trùng; **chứng minh vẫn là cơ sở của tính đúng**, còn random test kiểm tra lỗi cài đặt.
+This Java algorithmic pattern has been cross-checked independently against brute force on numerous short point sequences including optimal cross-split pairs and duplicates; **proofs remain the foundation of correctness**, while random tests catch implementation errors.
 
-### 14.4. Test bất biến merge
+### 14.4. Merge Invariant Checks
 
-Trong bản debug có thể assert ở đầu và cuối mỗi đệ quy:
+In debug builds, assert at the start and end of each recursive call:
 
-- Phân đoạn byY chứa **đúng các id** của phân đoạn byX tương ứng.
-- Khi trả về, byY tăng dần theo `(y,x,id)`.
-- Result chứa hai id trong phân đoạn và có D đúng.
-- Nếu best nội bộ bằng 0, return chỉ xảy ra **sau khi merge**.
-- Strip được lọc theo Y nên vẫn tăng dần theo Y.
+- The `byY` slice contains **the exact same ids** as the corresponding `byX` slice.
+- Upon return, `byY` is ascending by `(y,x,id)`.
+- `Result` holds two ids from the slice with the exact squared distance D.
+- When internal `best` is 0, early return occurs only **after merging**.
+- Because the strip is filtered from `byY`, it stays sorted in ascending Y order.
 
-Sai bất biến byY có thể làm phép quét 7 láng giềng bỏ sót cặp tốt hơn dù mọi công thức khoảng cách đều đúng.
+A broken `byY` invariant can cause the 7-neighbor scan to miss a closer pair even when every distance formula is right.
 
 ---
 
-## 15. So sánh với các cách tiếp cận khác
+## 15. Comparison with Other Approaches
 
-| Thuật toán | Thời gian | Bộ nhớ phụ | Đặc điểm |
+| Algorithm | Time | Auxiliary Space | Notes |
 | --- | --- | --- | --- |
-| Vét cạn | O(n²) | O(1) | Dễ cài, exact, oracle tốt |
-| Chia để trị + sort strip mỗi nút | Có thể O(n log² n) | Tùy cách cài | Dễ viết nhưng mất cận tối ưu |
-| **Chia để trị + merge Y** | **O(n log n)** | **O(n)** | Exact và có cận xấu nhất tốt trong 2D |
-| Sweep line + tập cân bằng | O(n log n) nếu cài đúng | O(n) | Duyệt theo X, giữ tập hoạt động theo Y |
-| KD-tree và nearest neighbor | Phụ thuộc cấu trúc/dữ liệu | Tùy | Phù hợp các truy vấn lân cận, không đồng nhất bài closest pair toàn cục |
-| Kỹ thuật ngẫu nhiên/lưới | Tùy giả thiết | Tùy | Có thể tốt kỳ vọng nhưng cần nêu mô hình xác suất |
+| Brute force | O(n²) | O(1) | Easy to code, exact, great oracle |
+| Divide & conquer + strip sort per node | Can be O(n log² n) | Implementation-dependent | Easy to write, loses optimal bound |
+| **Divide & conquer + Y-merge** | **O(n log n)** | **O(n)** | Exact with strong 2D worst-case bound |
+| Sweep line + balanced set | O(n log n) if careful | O(n) | Sweeps X, maintains active set by Y |
+| KD-tree and nearest neighbor | Structure/data-dependent | Varies | Suited for per-query neighbor search, differs from global closest pair |
+| Randomized / grid hashing | Assumption-dependent | Varies | Good expected time under probabilistic models |
 
-### 15.1. Sweep line
+### 15.1. Sweep Line
 
-Một lời giải exact khác là sắp theo X rồi duy trì tập các điểm gần biên đang quét. Khi có khoảng cách ứng viên δ, loại các điểm cách xa theo X và chỉ truy vấn những điểm có Y trong một khoảng liên quan.
+Another exact solution sorts points by X and maintains a sliding window of points near the sweep line. Given candidate distance δ, drop points too far behind in X and query points within the relevant Y-band.
 
-Trong Java, khi dùng `TreeSet`, comparator phải phân biệt id ngay cả khi hai điểm có cùng tọa độ, nếu không TreeSet có thể coi chúng là cùng khóa và loại mất điểm.
+In Java, if using `TreeSet`, the comparator must break ties by `id` when two points share coordinates; otherwise `TreeSet` treats them as equal keys and drops one point.
 
-### 15.2. Truy vấn nearest-neighbor khác closest pair toàn cục
+### 15.2. Nearest-Neighbor Queries vs. Global Closest Pair
 
-Nếu bài hỏi “với mỗi điểm truy vấn q, tìm điểm gần q nhất”, đó là mô hình **nearest neighbor search**. Kd-tree hữu ích ở một số trường hợp nhưng có cận phụ thuộc kích thước và dữ liệu.
+If a problem asks "for each query point q, find its nearest point", that is **nearest neighbor search**. KD-trees help in many scenarios, though worst-case bounds depend on dimensionality and distribution.
 
-Bài này chỉ cần **một cặp gần nhất trong toàn tập**, không phải cấu trúc trả nhiều truy vấn online.
+This lesson seeks only **one closest pair across the entire static set**, not a data structure for online queries.
 
-### 15.3. Mở rộng sang nhiều chiều
+### 15.3. Extension to Higher Dimensions
 
-Trong không gian d chiều cố định có các thuật toán chia để trị và cấu trúc hình học tổng quát, nhưng số điểm cần so trong vùng gộp phụ thuộc d. Con số 7 là tính chất của hình học 2D Euclid ở trên, không được giữ nguyên khi đổi chiều.
-
----
-
-## 16. Câu hỏi thường nhầm
-
-### “Tại sao không thể chỉ lấy min của hai nửa?”
-
-Vì cặp tốt nhất toàn cục có thể gồm **một điểm ở mỗi nửa**, ví dụ bốn điểm `(0,0),(0,10),(1,2),(1,20)` cho cặp chéo D=5, trong khi D tốt nhất nội bộ là 100.
-
-### “Strip cần những điểm nào?”
-
-Chỉ những điểm thỏa `(x-splitX)^2<D`, với D là bình phương khoảng cách tốt nhất từ hai nửa. Nếu D=0, không cần tìm cải thiện.
-
-### “Strip có cần sorted Y?”
-
-**Có.** Giới hạn 7 nói về những điểm **tiếp theo theo tung độ**, không phải tiếp theo theo mảng ngẫu nhiên hoặc theo X.
-
-### “Có cần gọi sqrt trong thuật toán?”
-
-**Không.** So bình phương khoảng cách và chênh lệch X/Y bình phương là đủ. sqrt chỉ dùng để hiển thị khoảng cách thực gần đúng.
-
-### “Nhiều điểm cùng X có gây đệ quy vô hạn?”
-
-Không nếu chia **theo index**. Mỗi nửa có số phần tử giảm tới 2 hoặc 3, bất kể tọa độ.
-
-### “Tại sao phải giữ byY sorted khi best=0?”
-
-Vì nút cha còn cần merge hai phân đoạn sorted Y. Return trước merge có thể phá bất biến, khiến bước strip của cha sai.
-
-### “Double có tiện hơn BigInteger không?”
-
-Nếu đề dùng tọa độ thực, double có thể phù hợp. Nhưng với tọa độ nguyên long lớn và yêu cầu **exact**, double có sai số biểu diễn, còn phép trừ/bình phương long có thể tràn. BigInteger giữ D chính xác.
-
-### “Có cần chọn cặp id nhỏ nhất khi hòa?”
-
-Chỉ nếu đề quy định. Bài này trả một cặp tối ưu bất kỳ; việc duy trì tie-break canonical đòi đặc tả và xử lý kỹ các cặp bằng nhau.
+In fixed d-dimensional space, generalized divide-and-conquer and geometric algorithms exist, where the number of neighbors checked in the combine region depends on d. The constant 7 is specific to 2D Euclidean geometry above and does not carry over unchanged to higher dimensions.
 
 ---
 
-## 17. Bài tập tự kiểm tra
+## 16. Frequently Confused Questions
 
-### Bài 1
-Phát biểu bài toán closest pair và điều kiện đầu vào tối thiểu.
+### "Why can't we just take the minimum of the two halves?"
 
-### Bài 2
-Vì sao có thể so d² mà không cần tính sqrt?
+Because the global closest pair can consist of **one point from each half**, e.g., `(0,0),(0,10),(1,2),(1,20)` has cross-split pair D=5, whereas internal best D is 100.
 
-### Bài 3
-Với n điểm có bao nhiêu cặp chỉ số i<j?
+### "Which points belong in the strip?"
 
-### Bài 4
-Tính D và d của `(0,0)`, `(3,4)`.
+Only points satisfying `(x-splitX)^2<D`, where D is the minimum squared distance from the two halves. When D=0, no improvement is possible.
 
-### Bài 5
-Cho nửa trái `(0,0),(0,10)`, phải `(1,2),(1,20)`. Tính D nội bộ và D toàn cục.
+### "Must the strip be sorted by Y?"
 
-### Bài 6
-Chứng minh cặp chéo cải thiện phải có mỗi điểm cách splitX dưới δ.
+**Yes.** The bound 7 applies to the **next points by y-coordinate**, not the next points in an arbitrary or X-sorted array.
 
-### Bài 7
-Viết điều kiện lọc strip bằng bình phương mà không dùng sqrt.
+### "Do we need to call sqrt inside the algorithm?"
 
-### Bài 8
-Vì sao chỉ xét 7 điểm kế tiếp trong strip theo Y?
+**No.** Comparing squared distances and squared X/Y differences is sufficient. `sqrt` is only for displaying an approximate real distance.
 
-### Bài 9
-Tại sao không áp số 7 cho 3D?
+### "Do many points with the same X cause infinite recursion?"
 
-### Bài 10
-Nếu đã có D=0, có cần kiểm tra thêm cặp chéo không?
+No, when splitting **by index**. Each half shrinks toward size 2 or 3 regardless of coordinate values.
 
-### Bài 11
-Khi D=0, tại sao vẫn phải merge Y trước khi return?
+### "Why must we keep byY sorted when best=0?"
 
-### Bài 12
-Vì sao chia theo index mid tốt hơn chia bằng `x<splitX` khi X trùng?
+Because the parent node still needs to merge both Y-sorted slices. Returning before merging breaks the invariant and corrupts the parent's strip scan.
 
-### Bài 13
-Phân biệt `byX` và `byY` trong cài đặt.
+### "Isn't double more convenient than BigInteger?"
 
-### Bài 14
-Nếu sort strip theo Y tại mỗi nút O(k log k), truy hồi là gì?
+If a problem uses floating-point coordinates, `double` may be appropriate. For large `long` integers requiring **exactness**, `double` loses precision and `long` subtractions/squares can overflow. `BigInteger` keeps D exact.
 
-### Bài 15
-Nếu merge theo Y tuyến tính, truy hồi và kết quả là gì?
+### "Do we have to pick the smallest-id pair on ties?"
 
-### Bài 16
-Bộ nhớ phụ O(n) đến từ những cấu trúc nào?
+Only if specified. This lesson returns any optimal pair; enforcing a canonical tie-break requires explicit specification and careful tie handling.
 
-### Bài 17
-Hai điểm khác id có cùng tọa độ tạo khoảng cách bao nhiêu?
+---
 
-### Bài 18
-Với `(2,4),(2,3),(2,0),(2,10),(2,8)`, tìm D min.
+## 17. Self-Check Exercises
 
-### Bài 19
-Giải thích vì sao comparator kiểu `a.x-b.x` nguy hiểm với long.
+### Exercise 1
+State the closest pair problem and its minimum input requirement.
 
-### Bài 20
-Hiệu chính xác giữa Long.MAX_VALUE và Long.MIN_VALUE bằng bao nhiêu?
+### Exercise 2
+Why can we compare d² without computing `sqrt`?
 
-### Bài 21
-Vì sao phải chuyển từng tọa độ sang BigInteger trước phép trừ?
+### Exercise 3
+For n points, how many index pairs `i<j` exist?
 
-### Bài 22
-Vì sao khi có nhiều cặp hòa, kiểm thử nên so D thay vì so cặp id?
+### Exercise 4
+Compute D and d for `(0,0)` and `(3,4)`.
 
-### Bài 23
-Nêu cách xây oracle vét cạn cho các test n≤25.
+### Exercise 5
+Given left `(0,0),(0,10)` and right `(1,2),(1,20)`, find internal D and global D.
 
-### Bài 24
-Liệt kê các bộ test biên cần có.
+### Exercise 6
+Prove that any improving cross-split pair has both points within δ horizontally of `splitX`.
 
-### Bài 25
-Khi đổi khoảng cách Euclid sang Manhattan, điều gì cần chứng minh lại?
+### Exercise 7
+Write the strip filter condition using squares without `sqrt`.
 
-### Bài 26
-Vì sao O(n log n) là bậc số thao tác hình học nếu tọa độ dùng BigInteger không giới hạn số bit?
+### Exercise 8
+Why check at most the next 7 points by Y in the strip?
 
-### Bài 27
-Đối chiếu chi phí của vét cạn và chia để trị ở n lớn.
+### Exercise 9
+Why doesn't the constant 7 apply directly to 3D?
 
-### Bài 28
-Nêu hai bất biến cần giữ khi `solveRange(lo,hi)` trả về.
+### Exercise 10
+If D=0 is already found, do we still need to scan cross-split pairs?
 
-### Bài 29
-Giải thích tại sao `dy²≥D` cho phép break vòng lặp trên strip sorted Y.
+### Exercise 11
+When D=0, why must we still merge Y before returning?
 
-### Bài 30
-Tính D giữa hai điểm `(Long.MIN_VALUE,0)` và `(Long.MAX_VALUE,0)`.
+### Exercise 12
+Why is splitting by index `mid` better than splitting by `x<splitX` when X values repeat?
 
-### Đáp án gợi ý
+### Exercise 13
+Distinguish `byX` and `byY` in the implementation.
 
-1. Chọn hai điểm **khác chỉ số** có khoảng cách Euclid nhỏ nhất; cần n≥2.
-2. Vì sqrt tăng trên số không âm, d² và d cho cùng thứ tự.
-3. `n(n-1)/2` cặp.
+### Exercise 14
+If the strip is sorted by Y at every node in O(k log k), what is the recurrence?
+
+### Exercise 15
+If Y-merging is linear, what are the recurrence and resulting complexity?
+
+### Exercise 16
+Which structures account for O(n) auxiliary space?
+
+### Exercise 17
+Two points with distinct ids share the same coordinates; what is their distance?
+
+### Exercise 18
+For `(2,4),(2,3),(2,0),(2,10),(2,8)`, find the minimum D.
+
+### Exercise 19
+Explain why a comparator like `a.x-b.x` is dangerous with `long`.
+
+### Exercise 20
+What is the exact difference between `Long.MAX_VALUE` and `Long.MIN_VALUE`?
+
+### Exercise 21
+Why convert each coordinate to `BigInteger` before subtracting?
+
+### Exercise 22
+Why should tests compare D rather than pair ids when ties can occur?
+
+### Exercise 23
+Outline how to build a brute-force oracle for tests with n≤25.
+
+### Exercise 24
+List the key edge-case test inputs to include.
+
+### Exercise 25
+When switching from Euclidean to Manhattan distance, what must be re-proved?
+
+### Exercise 26
+Why is O(n log n) only the count of geometric operations if coordinates are unbounded-bit `BigInteger`s?
+
+### Exercise 27
+Contrast brute force and divide-and-conquer costs for large n.
+
+### Exercise 28
+State the two invariants preserved when `solveRange(lo,hi)` returns.
+
+### Exercise 29
+Explain why `dy²≥D` permits breaking out of the inner Y-sorted strip loop.
+
+### Exercise 30
+Compute D between `(Long.MIN_VALUE,0)` and `(Long.MAX_VALUE,0)`.
+
+### Suggested Answers
+
+1. Select two points with **distinct indices** minimizing Euclidean distance; requires n≥2.
+2. Because `sqrt` is strictly increasing on non-negative numbers, d² and d induce the same order.
+3. `n(n-1)/2` pairs.
 4. `D=9+16=25`; d=5.
-5. Trái D=100, phải D=324; cặp chéo `(0,0),(1,2)` cho D=5 tối ưu.
-6. Khoảng cách ngang của cặp nhỏ hơn δ, mà hai điểm nằm hai phía đường chia nên mỗi điểm cách đường chia dưới δ.
+5. Left D=100, right D=324; cross pair `(0,0),(1,2)` gives optimal D=5.
+6. The pair's horizontal span is strictly under δ, and since they lie on opposite sides of the split line, each is within δ of it.
 7. `(x-splitX)^2<bestSquared`.
-8. Hình chữ nhật 2δ×δ chia thành hai nửa, mỗi nửa 4 ô δ/2×δ/2; không có hai điểm cùng nửa trong một ô, nên nhiều nhất 8 điểm kể cả điểm đang xét ⇒ 7 điểm tiếp theo.
-9. Số ô và cận hình học phụ thuộc chiều d và metric.
-10. Không, khoảng cách không âm nên 0 đã tối ưu.
-11. Để bảo toàn byY sorted cho cha merge.
-12. Chia index bảo đảm gần cân bằng dù tất cả X bằng nhau.
-13. byX sorted X một lần; byY ban đầu copy byX, cuối mỗi lời gọi phân đoạn tương ứng sorted Y.
+8. The 2δ×δ rectangle splits into two halves, each partitioned into four δ/2×δ/2 squares; no two same-half points can share a square, leaving at most 8 points including the base point ⇒ at most 7 following points.
+9. Sub-cell counts and geometric packing bounds depend on dimension d and metric.
+10. No, distance is non-negative so 0 is already optimal.
+11. To preserve the Y-sorted `byY` slice for parent merging.
+12. Index splitting ensures near-balanced halves even when all X values match.
+13. `byX` is X-sorted once; `byY` starts as a copy of `byX` and on return each slice is sorted by Y.
 14. `T(n)=2T(n/2)+O(n log n)=O(n log² n)`.
 15. `T(n)=2T(n/2)+O(n)=O(n log n)`.
-16. Mảng byX,byY,mergeBuffer,stripBuffer đều O(n), cộng stack O(log n).
+16. Arrays `byX`, `byY`, `mergeBuffer`, `stripBuffer` (O(n) each), plus O(log n) stack.
 17. D=0.
-18. D=1 giữa `(2,3)` và `(2,4)`.
-19. Phép trừ long có thể overflow và đảo thứ tự comparator; nên dùng `Long.compare`.
-20. `2^64-1=18446744073709551615`, vượt long có dấu.
-21. Nếu trừ long trước, kết quả đã tràn; BigInteger ép sau không phục hồi giá trị.
-22. Có thể tồn tại nhiều cặp tối ưu; hợp đồng chỉ đòi một cặp nên cần so D exact.
-23. Duyệt tất cả i<j, tính D exact bằng BigInteger và lấy min.
-24. n=2,3; điểm trùng; cùng X/Y; tọa độ âm; extreme long; cặp chéo tối ưu; input sai hình dạng/null.
-25. Cận strip và số láng giềng phải rút từ metric mới, không áp nguyên cận 7 Euclid.
-26. Khi tọa độ có số bit không giới hạn, mỗi phép nhân/trừ BigInteger không O(1), nên phải cộng chi phí bit.
-27. Vét cạn O(n²), chia để trị có merge Y O(n log n), phù hợp n lớn.
-28. Result tối ưu trong vùng và byY cùng tập điểm vùng, sorted theo Y.
-29. Khoảng cách bình phương luôn ≥ dy²; các điểm sau Y tăng nên không thể cải thiện.
+18. D=1 between `(2,3)` and `(2,4)`.
+19. `long` subtraction can overflow and invert comparator order; use `Long.compare`.
+20. `2^64-1=18446744073709551615`, exceeding signed `long`.
+21. If `long` subtraction runs first, it overflows; converting afterward cannot recover the true difference.
+22. Multiple optimal pairs can exist; the contract requires only one pair, so compare exact D.
+23. Iterate over all `i<j`, compute exact D in `BigInteger`, and take the minimum.
+24. n=2, 3; duplicates; shared X/Y; negative coordinates; extreme `long`s; cross-split optimal pairs; malformed/null inputs.
+25. Strip bounds and neighbor counts must be re-derived for the new metric instead of reusing the Euclidean bound 7.
+26. When coordinates have unbounded bit length, `BigInteger` additions/multiplications are not O(1), so bit cost must be included.
+27. Brute force is O(n²), whereas divide-and-conquer with Y-merge is O(n log n), suited for large n.
+28. Optimal pair within the slice, and `byY` holding the slice's exact points sorted by Y.
+29. Squared distance is always ≥ dy²; subsequent Y-sorted points only increase dy², so they cannot improve best.
 30. `(2^64-1)^2=340282366920938463426481119284349108225`.
 
 ---
 
-## Ghi nhớ
+## Takeaways
 
-**Cặp điểm gần nhất bằng chia để trị** trong mặt phẳng 2D Euclid đạt:
+**Closest pair of points via divide and conquer** in the 2D Euclidean plane achieves:
 
 \[
-\boxed{O(n\log n)\text{ thời gian, }O(n)\text{ bộ nhớ phụ}.}
+\boxed{O(n\log n)\text{ time, }O(n)\text{ auxiliary space}.}
 \]
 
-Các bước cốt lõi:
+Core steps:
 
-1. Sort X một lần, chia theo index mid.
-2. Đệ quy tìm best của từng nửa.
-3. Merge các phân đoạn byY đã sorted trong O(n).
-4. Với bestSquared=D>0, tạo strip từ những điểm có `(x-splitX)^2<D`.
-5. Strip đã sorted Y; với mỗi điểm, xét tối đa **7 điểm tiếp theo** theo Y, dừng nếu `dy²≥D`.
-6. Cập nhật chỉ khi D mới nhỏ hơn, rồi trả một cặp tối ưu.
+1. Sort by X once; split by midpoint index `mid`.
+2. Recursively find the best pair in each half.
+3. Merge the Y-sorted `byY` slices in O(n).
+4. If `bestSquared=D>0`, filter points with `(x-splitX)^2<D` into the strip.
+5. With the strip sorted by Y, check at most the **next 7 points** per point, breaking early if `dy²≥D`.
+6. Update only on strictly smaller D, and return an optimal pair.
 
-**Không** sort strip lại ở mọi nút nếu muốn giữ O(n log n). **Không** dùng trừ/bình phương long trực tiếp khi tọa độ có thể cực lớn; `BigInteger` bảo đảm so sánh D chính xác. Luôn kiểm tra bằng oracle vét cạn, nhất là điểm trùng, X/Y trùng nhau và cặp tối ưu **đi qua đường chia**.
+**Do not** re-sort the strip at every node if you want O(n log n). **Do not** subtract or square `long`s directly when coordinates can reach extremes; `BigInteger` keeps D comparisons exact. Always validate against a brute-force oracle, especially covering duplicate points, shared X/Y coordinates, and optimal pairs **crossing the dividing line**.

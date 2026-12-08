@@ -1,35 +1,35 @@
-# Xác định độ dài nội dung, truyền theo khối và truyền dữ liệu liên tục
+# Content Length Delimiting, Chunked Transfer, and Continuous Data Streaming
 
-Một ứng dụng gửi dữ liệu qua TCP không thể giả định mỗi lần đọc socket tương ứng với một thông điệp. TCP cung cấp một luồng byte có thứ tự; nó không giữ ranh giới bản tin của ứng dụng. Một lần recv có thể trả về một phần thông điệp, toàn bộ thông điệp hoặc dữ liệu thuộc nhiều thông điệp liên tiếp. Vì vậy, giao thức ứng dụng phải quy định cách người nhận biết một đơn vị dữ liệu kết thúc ở đâu và đơn vị tiếp theo bắt đầu ở đâu.
+An application sending data over TCP cannot assume each socket read corresponds to one message. TCP provides an ordered byte stream; it does not preserve application message boundaries. A single `recv` call may return part of a message, an entire message, or data belonging to multiple consecutive messages. Therefore, the application protocol must specify how the receiver knows where one unit of data ends and the next unit begins.
 
-Có ba cách tiếp cận thường gặp. **Xác định độ dài (length-delimited framing)** cho biết trước số byte cần đọc, chẳng hạn qua trường Content-Length hoặc một tiền tố độ dài. **Truyền theo khối (chunked transfer)** chia nội dung thành nhiều khối có kích thước được khai báo riêng, phù hợp khi dữ liệu được tạo dần và chưa biết tổng độ dài. **Truyền dữ liệu liên tục (streaming)** cho phép ứng dụng xử lý dữ liệu từng phần khi dữ liệu đến, có thể kéo dài trong thời gian dài hoặc không có tổng kích thước được biết trước.
+Three approaches are commonly used. **Length-delimited framing** states in advance how many bytes to read, such as through a Content-Length field or a length prefix. **Chunked transfer** splits content into multiple chunks with individually declared sizes, suitable when data is generated incrementally and the total length is not yet known. **Streaming** allows an application to process data piece by piece as it arrives, potentially over a long duration or without a known total size.
 
-Ba khái niệm này có liên quan nhưng không đồng nghĩa. Chunked là một cơ chế đóng khung nội dung cụ thể trong HTTP/1.1; streaming là cách tổ chức quá trình sản xuất, truyền và tiêu thụ dữ liệu theo thời gian; còn framing là quy tắc xác định ranh giới thông điệp. Một luồng streaming có thể dùng chunked transfer để vận chuyển, nhưng ranh giới chunk không nhất thiết là ranh giới sự kiện hoặc bản ghi mà ứng dụng quan tâm.
+These three concepts are related but not synonymous. Chunked is a specific content-framing mechanism in HTTP/1.1; streaming is a way of organizing the production, transmission, and consumption of data over time; and framing is the rule for determining message boundaries. A stream may use chunked transfer for transport, yet chunk boundaries do not necessarily align with the event or record boundaries the application cares about.
 
-Bài học tập trung vào cách thiết kế framing trên TCP, các dạng độ dài cố định/tiền tố độ dài/dấu phân cách, HTTP Content-Length và chunked transfer coding, cách parser xử lý dữ liệu đến từng phần, backpressure và các lỗi bảo mật khi hai đầu diễn giải ranh giới khác nhau.
+This lesson focuses on designing framing over TCP, fixed-size/length-prefixed/delimiter forms, HTTP Content-Length and chunked transfer coding, how parsers handle incremental data arrival, backpressure, and security flaws when two endpoints interpret boundaries differently.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao TCP byte stream không bảo toàn ranh giới thông điệp ứng dụng.
-2. Phân biệt framing theo kích thước cố định, tiền tố độ dài, dấu phân cách và kết thúc kết nối.
-3. Mô tả Content-Length và quy tắc đếm độ dài theo byte.
-4. Giải thích cấu trúc chunked transfer coding của HTTP/1.1, gồm chunk size, data, zero-sized chunk và trailer.
-5. Phân biệt chunked transfer coding với HTTP/2/HTTP/3 framing, WebSocket framing và streaming ở tầng ứng dụng.
-6. Thiết kế parser tăng dần có thể xử lý dữ liệu bị chia nhỏ hoặc gộp trong nhiều lần đọc.
-7. Giải thích backpressure, bounded buffer, timeout và giới hạn kích thước thông điệp.
-8. Nhận diện lỗi truncation, length overflow, delimiter ambiguity và HTTP request smuggling.
-9. Viết ví dụ đọc một thông điệp có tiền tố độ dài từ TCP socket một cách an toàn.
-10. Chọn cách framing phù hợp với giao thức, workload và yêu cầu độ tin cậy.
+1. Explain why a TCP byte stream does not preserve application message boundaries.
+2. Distinguish fixed-size, length-prefixed, delimiter-based, and connection-close framing.
+3. Describe Content-Length and byte-based length counting rules.
+4. Explain the structure of HTTP/1.1 chunked transfer coding, including chunk size, data, zero-sized chunk, and trailers.
+5. Distinguish chunked transfer coding from HTTP/2/HTTP/3 framing, WebSocket framing, and application-layer streaming.
+6. Design an incremental parser capable of handling fragmented or coalesced reads.
+7. Explain backpressure, bounded buffers, timeouts, and message size limits.
+8. Identify truncation, length overflow, delimiter ambiguity, and HTTP request smuggling bugs.
+9. Write an example that safely reads a length-prefixed message from a TCP socket.
+10. Choose a framing approach suited to the protocol, workload, and reliability requirements.
 
-## 1. Vì sao cần framing ở tầng ứng dụng?
+## 1. Why is application-layer framing needed?
 
-### 1.1. TCP là luồng byte, không phải giao thức bản tin
+### 1.1. TCP is a byte stream, not a message protocol
 
-TCP cung cấp kết nối tin cậy, có thứ tự và song công giữa hai endpoint. Ứng dụng gửi byte vào socket; TCP chịu trách nhiệm truyền chúng đến phía nhận theo thứ tự. Tuy nhiên, TCP không lưu lại ranh giới của từng lần send hoặc từng đối tượng dữ liệu mà ứng dụng gửi.
+TCP provides a reliable, ordered, full-duplex connection between two endpoints. An application writes bytes into a socket; TCP is responsible for delivering them in order to the receiving side. However, TCP does not record the boundary of each `send` call or each application data object.
 
-Giả sử ứng dụng gửi ba thông điệp:
+Suppose an application sends three messages:
 
 ~~~text
 send("HELLO")
@@ -37,7 +37,7 @@ send("WORLD")
 send("BYE")
 ~~~
 
-Phía nhận có thể đọc được theo bất kỳ cách phân đoạn nào sau đây:
+The receiving side may read them in any of the following segmentations:
 
 ~~~text
 recv #1: "HEL"
@@ -46,38 +46,38 @@ recv #3: "BY"
 recv #4: "E"
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 recv #1: "HELLOWORLDBYE"
 ~~~
 
-Cả hai đều hợp lệ. TCP bảo toàn thứ tự byte, nhưng không bảo đảm một lần ghi tương ứng một lần đọc. Kích thước segment TCP, gói IP, buffer của kernel, buffer của runtime và lịch thực thi đều có thể ảnh hưởng cách dữ liệu được giao cho ứng dụng.
+Both are valid. TCP preserves byte order, but does not guarantee a one-to-one mapping between writes and reads. TCP segment sizes, IP packets, kernel buffers, runtime buffers, and scheduling can all affect how data is delivered to the application.
 
-### 1.2. TCP không tự biết đâu là một thông điệp
+### 1.2. TCP does not inherently know what constitutes a message
 
-Nếu ứng dụng gửi chuỗi:
+If an application sends the string:
 
 ~~~text
 PINGPONG
 ~~~
 
-Người nhận không thể biết đây là một thông điệp PINGPONG hay hai thông điệp PING và PONG nếu giao thức không định nghĩa framing. Hai phía phải thống nhất một quy tắc, ví dụ:
+The receiver cannot tell whether this is one message `PINGPONG` or two messages `PING` and `PONG` unless the protocol defines framing. Both sides must agree on a rule, for example:
 
-- Mỗi thông điệp dài đúng 8 byte.
-- Mỗi thông điệp có một trường độ dài ở đầu.
-- Mỗi thông điệp kết thúc bằng ký tự xuống dòng.
-- Mỗi thông điệp kết thúc khi kết nối đóng.
+- Each message is exactly 8 bytes long.
+- Each message has a length field at the beginning.
+- Each message ends with a newline character.
+- Each message ends when the connection closes.
 
-Nếu hai phía dùng quy tắc khác nhau, parser sẽ đọc sai dữ liệu hoặc chờ vô hạn.
+If the two sides use different rules, the parser will misread data or wait forever.
 
-### 1.3. Framing và message semantics
+### 1.3. Framing and message semantics
 
-**Framing** trả lời: “Thông điệp này gồm những byte nào?”
+**Framing** answers: "Which bytes make up this message?"
 
-**Message semantics** trả lời: “Các byte đó có ý nghĩa gì?”
+**Message semantics** answers: "What do those bytes mean?"
 
-Ví dụ, giao thức có thể định nghĩa một frame gồm:
+For example, a protocol may define a frame consisting of:
 
 ~~~text
 ┌───────────────┬──────────────────────┐
@@ -85,27 +85,27 @@ Ví dụ, giao thức có thể định nghĩa một frame gồm:
 └───────────────┴──────────────────────┘
 ~~~
 
-Trường Length cho biết ranh giới frame; payload có thể là JSON, protobuf, dữ liệu nhị phân hoặc một định dạng khác. Parser cần hoàn thành framing trước hoặc đồng thời với việc giải mã payload.
+The Length field specifies the frame boundary; the payload can be JSON, protobuf, binary data, or another format. The parser must complete framing before or concurrently with decoding the payload.
 
-## 2. Các cách xác định ranh giới thông điệp
+## 2. Ways to determine message boundaries
 
-### 2.1. Kích thước cố định (fixed-size framing)
+### 2.1. Fixed-size framing
 
-Mọi bản tin có cùng số byte. Ví dụ một giao thức cảm biến quy định mỗi bản tin dài 32 byte.
+Every message has the exact same number of bytes. For example, a sensor protocol specifies every message is 32 bytes long.
 
-Ưu điểm:
+Advantages:
 
-- Parser đơn giản.
-- Không cần trường độ dài hoặc dấu kết thúc.
-- Dễ tính vị trí bản tin tiếp theo.
+- Simple parser.
+- No length field or terminator needed.
+- Easy to compute the offset of the next message.
 
-Hạn chế:
+Limitations:
 
-- Lãng phí byte nếu dữ liệu thực tế ngắn hơn.
-- Khó biểu diễn nội dung có độ dài thay đổi.
-- Phải có quy tắc padding và xác thực phần byte không dùng.
+- Wastes bytes if actual data is shorter.
+- Hard to represent variable-length content.
+- Requires padding rules and validation of unused bytes.
 
-Ví dụ:
+Example:
 
 ~~~text
 Frame 1: [ 32 byte ]
@@ -113,13 +113,13 @@ Frame 2: [ 32 byte ]
 Frame 3: [ 32 byte ]
 ~~~
 
-Fixed-size phù hợp với bản tin thiết bị hoặc cấu trúc dữ liệu có kích thước ổn định.
+Fixed-size framing suits device messages or data structures with stable sizes.
 
-### 2.2. Tiền tố độ dài (length-prefixed framing)
+### 2.2. Length-prefixed framing
 
-Mỗi thông điệp bắt đầu bằng trường độ dài, sau đó là đúng số byte payload được khai báo.
+Each message begins with a length field, followed by the exact number of payload bytes declared.
 
-Ví dụ trường độ dài 4 byte theo big-endian:
+Example of a 4-byte big-endian length field:
 
 ~~~text
 ┌──────────────────────────────┬───────────────────────┐
@@ -127,25 +127,25 @@ Ví dụ trường độ dài 4 byte theo big-endian:
 └──────────────────────────────┴───────────────────────┘
 ~~~
 
-Nếu trường length có giá trị 5, người nhận đọc tiếp đúng 5 byte payload. Khi đủ byte, frame hoàn tất; byte tiếp theo bắt đầu frame mới.
+If the length field has value 5, the receiver reads the next 5 payload bytes. Once enough bytes are read, the frame is complete; the following byte starts the next frame.
 
-Ưu điểm:
+Advantages:
 
-- Hỗ trợ payload có kích thước thay đổi.
-- Không cần ký tự kết thúc đặc biệt.
-- Payload có thể chứa mọi byte, kể cả byte zero hoặc newline.
-- Parser biết chính xác số byte cần chờ.
+- Supports variable-sized payloads.
+- Requires no special terminating character.
+- Payloads can contain any byte, including zero bytes or newlines.
+- The parser knows the exact number of bytes to wait for.
 
-Hạn chế:
+Limitations:
 
-- Cần đọc đủ trường length trước khi biết kích thước payload.
-- Phải giới hạn length để tránh cấp phát bộ nhớ quá lớn.
-- Phải thống nhất kích thước trường, signed/unsigned và byte order.
-- Nếu trường length bị hỏng, parser có thể mất đồng bộ với phần còn lại của stream.
+- Must read the entire length field before knowing the payload size.
+- Must bound length to prevent excessive memory allocation.
+- Both sides must agree on field size, signedness, and byte order.
+- If the length field is corrupted, the parser can lose synchronization with the rest of the stream.
 
-### 2.3. Dấu phân cách (delimiter-based framing)
+### 2.3. Delimiter-based framing
 
-Thông điệp kết thúc bằng một chuỗi byte đặc biệt, ví dụ newline:
+Messages end with a special byte sequence, such as a newline:
 
 ~~~text
 PING\r\n
@@ -153,70 +153,70 @@ PONG\r\n
 STATUS\r\n
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Dễ đọc và debug với dữ liệu văn bản.
-- Không cần biết trước kích thước thông điệp.
-- Có thể xử lý từng dòng ngay khi delimiter xuất hiện.
+- Easy to read and debug with text data.
+- No need to know the message size upfront.
+- Can process line by line as soon as the delimiter appears.
 
-Hạn chế:
+Limitations:
 
-- Payload không được chứa delimiter nguyên dạng, hoặc phải có cơ chế escaping.
-- Parser cần xử lý delimiter bị chia qua nhiều lần recv.
-- Dữ liệu nhị phân tùy ý khó dùng delimiter đơn giản.
-- Phải quy định chính xác CRLF hay LF và cách xử lý escape.
+- The payload cannot contain the raw delimiter unless an escaping mechanism exists.
+- The parser must handle a delimiter split across multiple `recv` calls.
+- Arbitrary binary data is difficult to frame with a simple delimiter.
+- Must specify exact CRLF vs. LF rules and escape handling.
 
-SMTP, nhiều giao thức dòng lệnh và một số định dạng log dùng framing theo dòng hoặc delimiter.
+SMTP, many line-oriented protocols, and several log formats use line or delimiter framing.
 
-### 2.4. Kết thúc kết nối (connection-close delimiting)
+### 2.4. Connection-close delimiting
 
-Một số giao thức dùng EOF hoặc đóng kết nối để báo hết nội dung. Người nhận đọc đến khi peer đóng hướng gửi.
+Some protocols use EOF or closing the connection to signal the end of content. The receiver reads until the peer closes its sending direction.
 
-Ưu điểm:
+Advantages:
 
-- Đơn giản khi chỉ có một nội dung trên kết nối.
-- Không cần trường length hay delimiter.
+- Simple when there is only a single piece of content on the connection.
+- No length field or delimiter required.
 
-Hạn chế:
+Limitations:
 
-- Không thể dễ dàng gửi nhiều thông điệp độc lập trên cùng kết nối.
-- Không phù hợp với kết nối persistent cần tái sử dụng.
-- Nếu kết nối bị đứt bất ngờ, khó phân biệt kết thúc hợp lệ với dữ liệu bị cắt nếu không có metadata khác.
-- Đóng hướng gửi có thể ảnh hưởng khả năng gửi dữ liệu ngược lại tùy giao thức.
+- Cannot easily send multiple independent messages on the same connection.
+- Unsuitable for persistent connections that need reuse.
+- If the connection drops unexpectedly, it is hard to distinguish normal completion from truncated data without other metadata.
+- Closing the send direction can affect the ability to send data back depending on the protocol.
 
-HTTP/1.1 có thể dùng close-delimited response trong một số trường hợp, nhưng đây không phải cách framing phù hợp cho mọi loại nội dung.
+HTTP/1.1 can use close-delimited responses in certain cases, though this is not suitable framing for every kind of content.
 
-### 2.5. So sánh các cách framing
+### 2.5. Comparison of framing methods
 
-| Cách framing | Dấu hiệu kết thúc | Ưu điểm | Hạn chế |
+| Framing method | End marker | Advantages | Limitations |
 | --- | --- | --- | --- |
-| Fixed-size | Đủ N byte | Đơn giản, overhead thấp | Kích thước cố định |
-| Length-prefixed | Đọc đủ N byte theo trường length | Payload tùy ý, parser rõ ràng | Cần giới hạn length và xử lý trường đầu |
-| Delimiter-based | Gặp delimiter | Dễ đọc, phù hợp văn bản | Cần escaping hoặc cấm delimiter trong payload |
-| Connection-close | EOF/FIN | Đơn giản cho nội dung một lần | Không thuận tiện cho persistent connection |
-| Chunked | Đọc từng chunk theo kích thước riêng đến chunk cuối | Không cần biết tổng độ dài từ đầu | Parser phức tạp hơn, overhead từng chunk |
+| Fixed-size | After N bytes | Simple, low overhead | Fixed size |
+| Length-prefixed | Read N bytes per length field | Arbitrary payload, clear parser | Must bound length and handle prefix |
+| Delimiter-based | Encounter delimiter | Human-readable, suits text | Requires escaping or forbidding delimiter in payload |
+| Connection-close | EOF/FIN | Simple for one-off content | Inconvenient for persistent connections |
+| Chunked | Read chunks per individual size until final chunk | No need to know total length upfront | More complex parser, per-chunk overhead |
 
-## 3. Độ dài nội dung được tính theo byte
+## 3. Content length is counted in bytes
 
-### 3.1. Byte không giống ký tự
+### 3.1. Bytes are not the same as characters
 
-Trong giao thức mạng, độ dài payload thường được tính bằng **byte (octet)**, không phải số ký tự mà người dùng nhìn thấy.
+In network protocols, payload length is normally counted in **bytes (octets)**, not user-perceived characters.
 
-Với UTF-8, một ký tự có thể chiếm từ 1 đến 4 byte. Ví dụ chuỗi tiếng Việt có dấu có thể có số byte lớn hơn số ký tự Unicode.
+With UTF-8, a character can take from 1 to 4 bytes. For instance, a Vietnamese string with diacritics can have more bytes than Unicode characters.
 
-Nếu gửi chuỗi:
+If sending the string:
 
 ~~~text
 Xin chào
 ~~~
 
-Độ dài theo ký tự và độ dài theo UTF-8 byte có thể khác nhau. Nếu header khai báo số ký tự nhưng receiver đọc số byte, ranh giới frame sẽ sai.
+Character count and UTF-8 byte count can differ. If the header declares the character count while the receiver reads that many bytes, frame boundaries will be wrong.
 
-Quy tắc: **serialize payload thành byte trước, sau đó mới tính độ dài byte**.
+Rule: **serialize the payload into bytes first, then calculate the byte length**.
 
-### 3.2. Đếm độ dài sau encoding
+### 3.2. Counting length after encoding
 
-Một ví dụ Python:
+A Python example:
 
 ~~~python
 message = "Xin chào"
@@ -226,39 +226,39 @@ print(len(message))
 print(len(payload))
 ~~~
 
-len(message) đếm phần tử chuỗi theo mô hình Unicode của Python; len(payload) đếm byte. Trường length của giao thức phải dùng len(payload) nếu payload truyền qua mạng là UTF-8 byte.
+`len(message)` counts string elements in Python's Unicode model; `len(payload)` counts bytes. The protocol's length field must use `len(payload)` if the payload transmitted over the network is UTF-8 bytes.
 
 ### 3.3. Byte order
 
-Nếu trường length dài nhiều byte, hai đầu cần thống nhất byte order. Big-endian thường được gọi là network byte order.
+If the length field spans multiple bytes, both endpoints must agree on byte order. Big-endian is commonly referred to as network byte order.
 
-Ví dụ số 258 trong trường 16 bit:
+Example of the number 258 in a 16-bit field:
 
 ~~~text
 Big-endian:     00 02
 Little-endian:  02 01
 ~~~
 
-Nếu sender mã hóa little-endian nhưng receiver diễn giải big-endian, receiver sẽ đọc sai kích thước.
+If the sender encodes little-endian while the receiver decodes big-endian, the receiver will read the wrong size.
 
-### 3.4. Signed và unsigned length
+### 3.4. Signed and unsigned length
 
-Trường độ dài thường nên được định nghĩa là số nguyên không dấu với miền giá trị rõ ràng. Nếu dùng signed integer, giá trị âm có thể xuất hiện khi dữ liệu bị hỏng hoặc parser diễn giải sai.
+Length fields should generally be defined as unsigned integers with a clear value range. If a signed integer is used, negative values can appear when data is corrupted or misparsed.
 
-Không chuyển một length chưa kiểm tra thành kiểu số có dấu rồi dùng làm kích thước cấp phát. Cần xác thực rằng length nằm trong miền cho phép và phép tính tổng kích thước không tràn số.
+Never cast an unvalidated length to a signed integer and use it as an allocation size. Validate that length lies within the allowed range and that total size calculations do not overflow.
 
-## 4. Length-prefixed framing trên TCP
+## 4. Length-prefixed framing over TCP
 
-### 4.1. Quy trình gửi
+### 4.1. Sending procedure
 
-Với giao thức có trường length 4 byte unsigned big-endian:
+With a protocol using a 4-byte unsigned big-endian length field:
 
-1. Chuyển dữ liệu ứng dụng thành byte payload.
-2. Kiểm tra payload không vượt giới hạn giao thức.
-3. Mã hóa độ dài payload thành 4 byte big-endian.
-4. Gửi trường length.
-5. Gửi payload.
-6. Có thể gửi tiếp frame khác trên cùng kết nối.
+1. Convert application data into payload bytes.
+2. Verify the payload does not exceed protocol limits.
+3. Encode payload length as 4 big-endian bytes.
+4. Send the length field.
+5. Send the payload.
+6. Optionally send further frames on the same connection.
 
 ~~~text
 Sender:
@@ -269,24 +269,24 @@ TCP stream:
 [Length][Payload][Length][Payload][Length][Payload]...
 ~~~
 
-Hai lần send riêng không bảo đảm hai lần recv tương ứng; receiver phải dùng parser để ghép dữ liệu.
+Two separate `send` calls do not guarantee two corresponding `recv` calls; the receiver must use a parser to reassemble the data.
 
-### 4.2. Quy trình nhận
+### 4.2. Receiving procedure
 
 Receiver:
 
-1. Đọc đủ 4 byte header.
-2. Giải mã length.
-3. Kiểm tra length không vượt giới hạn.
-4. Đọc đủ length byte payload.
-5. Chuyển payload sang tầng giải mã ứng dụng.
-6. Quay lại đọc header frame kế tiếp.
+1. Read the full 4-byte header.
+2. Decode the length.
+3. Verify the length does not exceed the limit.
+4. Read the exact `length` payload bytes.
+5. Pass the payload to the application decoding layer.
+6. Loop back to read the next frame header.
 
-Nếu kết nối đóng giữa header hoặc payload, đó là frame không hoàn chỉnh. Không được coi phần byte đã nhận là một thông điệp hợp lệ.
+If the connection closes mid-header or mid-payload, that is an incomplete frame. The partial bytes received must not be treated as a valid message.
 
-### 4.3. Không giả định một lần recv trả đủ dữ liệu
+### 4.3. Never assume a single recv returns all requested data
 
-API socket có thể trả ít byte hơn số byte yêu cầu. Một hàm đọc chính xác cần lặp cho đến khi đủ byte hoặc gặp EOF/lỗi:
+Socket APIs may return fewer bytes than requested. An exact-read helper must loop until enough bytes arrive or EOF/error occurs:
 
 ~~~python
 def recv_exact(sock, size):
@@ -305,9 +305,9 @@ def recv_exact(sock, size):
     return b"".join(chunks)
 ~~~
 
-Hàm này xử lý cả trường hợp dữ liệu đến thành nhiều phần. Nó giả định socket đang ở chế độ blocking; với non-blocking socket hoặc event loop, parser cần giữ trạng thái partial và tiếp tục khi có dữ liệu.
+This function handles data arriving in multiple pieces. It assumes a blocking socket; with non-blocking sockets or an event loop, the parser must retain partial state and resume as data arrives.
 
-### 4.4. Ví dụ frame 4 byte length trong Python
+### 4.4. Python example with a 4-byte length frame
 
 ~~~python
 import struct
@@ -346,26 +346,26 @@ def send_frame(sock, payload):
     sock.sendall(header + payload)
 ~~~
 
-Trong struct của Python, dấu ! chỉ network byte order (big-endian) với kích thước chuẩn. !I là unsigned 32-bit integer. sendall lặp để gửi toàn bộ buffer hoặc phát sinh lỗi; send thông thường có thể chỉ gửi một phần.
+In Python's `struct`, `!` specifies network byte order (big-endian) with standard sizes. `!I` is an unsigned 32-bit integer. `sendall` loops to send the entire buffer or raises an error; plain `send` may send only part of it.
 
-Ví dụ này dùng một giới hạn 1 MiB cho minh họa. Ứng dụng thật cần chọn giới hạn theo giao thức, tài nguyên, xác thực người gửi và kích thước payload hợp lệ. Không nên cấp phát hàng gigabyte chỉ vì header khai báo một giá trị lớn.
+This example uses a 1 MiB limit for illustration. Real applications must choose limits based on protocol, resources, sender authentication, and valid payload sizes. Do not allocate gigabytes solely because a header declares a huge value.
 
-### 4.5. Nhiều frame trên một kết nối
+### 4.5. Multiple frames on one connection
 
-Sau khi đọc xong một frame, receiver quay lại đọc header tiếp theo. Một buffer nhận có thể chứa:
+After reading one frame, the receiver returns to reading the next header. A receive buffer may contain:
 
-- Chưa đủ header.
-- Header đủ nhưng payload chưa đủ.
-- Đủ một frame và một phần frame tiếp theo.
-- Nhiều frame hoàn chỉnh.
+- Less than a full header.
+- A full header but an incomplete payload.
+- One complete frame plus part of the next frame.
+- Multiple complete frames.
 
-Parser phải tiêu thụ đúng số byte của frame hiện tại rồi giữ phần dư để xử lý frame tiếp theo. Không được bỏ phần dư chỉ vì một lần recv đã trả về nhiều dữ liệu hơn frame đang cần.
+The parser must consume the exact bytes of the current frame and retain the remainder for processing the next frame. Never discard leftover bytes just because a single `recv` returned more data than the current frame needed.
 
-## 5. Delimiter-based framing và escaping
+## 5. Delimiter-based framing and escaping
 
-### 5.1. Framing theo dòng
+### 5.1. Line-based framing
 
-Giao thức dòng văn bản thường dùng CRLF hoặc LF để kết thúc bản tin. Ví dụ:
+Text line protocols often use CRLF or LF to terminate messages. Example:
 
 ~~~text
 USER alice\r\n
@@ -373,30 +373,30 @@ PASS secret\r\n
 QUIT\r\n
 ~~~
 
-Parser có thể giữ buffer cho đến khi tìm thấy delimiter. Khi delimiter bị chia giữa hai lần đọc, ví dụ lần đầu kết thúc bằng CR và lần sau bắt đầu bằng LF, parser phải ghép đúng hai phần.
+The parser can buffer until it finds the delimiter. When the delimiter is split across two reads—for example, the first ends with CR and the next begins with LF—the parser must combine the two parts properly.
 
-### 5.2. Delimiter trong payload
+### 5.2. Delimiters inside the payload
 
-Nếu payload có thể chứa delimiter, giao thức cần quy tắc escaping hoặc encoding. Một số cách:
+If the payload can contain the delimiter, the protocol needs escaping or encoding rules. Some approaches:
 
-- Escape delimiter bằng ký tự escape.
-- Dùng length prefix cho payload nhị phân.
-- Encode payload thành Base64 hoặc một alphabet không chứa delimiter.
-- Dùng cấu trúc có độ dài và field rõ ràng.
+- Escape the delimiter using an escape character.
+- Use a length prefix for binary payloads.
+- Encode the payload as Base64 or an alphabet free of the delimiter.
+- Use a structured format with explicit lengths and fields.
 
-Escaping phải được định nghĩa chính xác: escape character được escape ra sao, delimiter có thể xuất hiện trong chuỗi escape không, và cách xử lý chuỗi kết thúc bằng escape character.
+Escaping must be defined precisely: how the escape character itself is escaped, whether the delimiter can appear inside an escape sequence, and how to handle a string ending in an escape character.
 
-### 5.3. Không tìm newline trong dữ liệu nhị phân tùy tiện
+### 5.3. Do not search for newlines in arbitrary binary data
 
-Nếu payload có thể chứa mọi byte, tìm byte newline để kết thúc frame sẽ gây cắt nhầm dữ liệu. Khi truyền file, ảnh hoặc dữ liệu nén, nên dùng length prefix, chunk framing hoặc một định dạng container có cấu trúc rõ ràng.
+If a payload can contain arbitrary bytes, searching for a newline byte to terminate a frame will prematurely split data. When sending files, images, or compressed data, use length prefixes, chunk framing, or a clearly structured container format.
 
 ## 6. HTTP Content-Length
 
-### 6.1. Content-Length là gì?
+### 6.1. What is Content-Length?
 
-Trong HTTP/1.1, header Content-Length khai báo số octet của nội dung thông điệp (message content) theo quy tắc HTTP. Giá trị là số thập phân không dấu được biểu diễn bằng văn bản.
+In HTTP/1.1, the `Content-Length` header declares the number of octets in the message content according to HTTP rules. Its value is an unsigned decimal integer represented as text.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -406,48 +406,48 @@ Content-Length: 25
 {"status":"ok","count":3}
 ~~~
 
-Receiver biết body có 27 byte và dừng đọc body sau đúng số byte đó. Các byte tiếp theo trên kết nối persistent có thể thuộc response kế tiếp theo quy tắc giao thức.
+The receiver knows the body length (note: the example body shown is 25 bytes, matching `Content-Length: 25`) and stops reading the body after that exact byte count. Subsequent bytes on a persistent connection can belong to the next response per protocol rules.
 
-Con số trong ví dụ phải khớp độ dài byte thực tế của body. Với nội dung UTF-8, cần tính byte sau khi encode.
+The number in the header must match the actual byte length of the body. For UTF-8 content, count bytes after encoding.
 
-### 6.2. Khi nào dùng Content-Length?
+### 6.2. When is Content-Length used?
 
-Content-Length phù hợp khi sender biết tổng kích thước nội dung trước khi gửi, ví dụ:
+`Content-Length` is suitable when the sender knows the total content size before sending, for example:
 
-- Một JSON response đã được serialize hoàn chỉnh.
-- Một tệp có kích thước đã biết.
-- Một body được tạo vào buffer hoặc file tạm trước khi gửi.
-- Một request upload có kích thước được xác định từ metadata.
+- A fully serialized JSON response.
+- A file of known size.
+- A body generated into a buffer or temporary file before transmission.
+- An upload request whose size is known from metadata.
 
-Ưu điểm là receiver biết chính xác body kết thúc ở đâu và có thể phát hiện body bị cắt nếu nhận ít byte hơn khai báo.
+The advantage is that the receiver knows exactly where the body ends and can detect truncation if fewer bytes arrive than declared.
 
-Hạn chế là sender phải biết tổng độ dài trước khi bắt đầu gửi. Nếu nội dung được tạo dần và kích thước chưa biết, việc buffer toàn bộ để tính Content-Length có thể tốn RAM và tăng latency.
+The limitation is that the sender must know the total length before starting transmission. If content is generated incrementally and size is unknown, buffering everything to compute `Content-Length` can consume RAM and increase latency.
 
-### 6.3. Content-Length không phải độ dài header
+### 6.3. Content-Length is not header length
 
-Content-Length chỉ mô tả số byte của message content, không tính dòng trạng thái, header và dòng phân cách header/body. Không được cộng độ dài header vào giá trị Content-Length.
+`Content-Length` only describes the byte count of the message content, excluding the status line, headers, and the blank line separating headers from the body. Never add header length to the `Content-Length` value.
 
-Content-Encoding như gzip có thể làm thay đổi biểu diễn byte của nội dung. Khi gửi nội dung đã nén, Content-Length phải phù hợp với số byte của body được truyền trên wire sau content coding; không phải số byte của dữ liệu gốc trước nén.
+`Content-Encoding` such as `gzip` changes the byte representation of the content. When sending compressed content, `Content-Length` must match the byte count of the body transmitted on the wire after content coding, not the byte count of the uncompressed original data.
 
-### 6.4. Content-Length và Transfer-Encoding
+### 6.4. Content-Length and Transfer-Encoding
 
-Trong HTTP/1.1, Transfer-Encoding mô tả transfer coding áp dụng cho message body. Khi dùng chunked transfer coding, độ dài toàn body không cần biết trước.
+In HTTP/1.1, `Transfer-Encoding` describes a transfer coding applied to the message body. When using chunked transfer coding, the total body length does not need to be known beforehand.
 
-Một sender không được tạo thông điệp có cả Transfer-Encoding và Content-Length. Nếu nhận được thông điệp chứa cả hai, Transfer-Encoding có quy tắc ưu tiên trong việc xác định framing theo HTTP, nhưng đây là tình huống có rủi ro bảo mật và cần được xử lý nghiêm ngặt. Proxy và backend diễn giải khác nhau có thể dẫn đến HTTP request smuggling.
+A sender must not generate a message containing both `Transfer-Encoding` and `Content-Length`. If a message containing both is received, `Transfer-Encoding` takes precedence in determining framing under HTTP rules, yet this is a security-sensitive condition that must be handled strictly. Differing interpretations between proxies and backends can lead to HTTP request smuggling.
 
-Không tự viết parser HTTP dựa trên việc “chọn header mình thích”. Hãy dùng HTTP stack được duy trì và tuân thủ chuẩn, đặc biệt khi có reverse proxy hoặc nhiều hop.
+Do not write a custom HTTP parser that simply "picks whichever header it prefers." Use a maintained, standards-compliant HTTP stack, especially when reverse proxies or multiple hops are involved.
 
-## 7. Chunked transfer coding trong HTTP/1.1
+## 7. Chunked transfer coding in HTTP/1.1
 
-### 7.1. Vì sao cần chunked?
+### 7.1. Why is chunked needed?
 
-Một server có thể tạo nội dung dần, ví dụ đọc dữ liệu từ cơ sở dữ liệu, tạo báo cáo hoặc stream log. Khi bắt đầu gửi, server chưa biết tổng kích thước cuối cùng. Nếu phải đợi tạo xong toàn bộ body để tính Content-Length, latency và bộ nhớ có thể tăng.
+A server may generate content incrementally, such as reading records from a database, building a report, or streaming logs. When transmission starts, the server does not yet know the final total size. Waiting to generate the entire body just to compute `Content-Length` increases latency and memory usage.
 
-HTTP/1.1 cung cấp **chunked transfer coding** để truyền body thành nhiều chunk. Mỗi chunk có kích thước riêng, nên sender có thể gửi từng phần mà không biết tổng độ dài từ đầu.
+HTTP/1.1 provides **chunked transfer coding** to transmit a body in multiple chunks. Each chunk carries its own size, allowing the sender to emit parts without knowing the total length upfront.
 
-### 7.2. Cấu trúc một chunked body
+### 7.2. Structure of a chunked body
 
-Dạng khái quát:
+General form:
 
 ~~~text
 <chunk-size in hexadecimal>[; optional extensions]\r\n
@@ -459,17 +459,17 @@ Dạng khái quát:
 [optional trailer fields]\r\n
 ~~~
 
-Các thành phần:
+Components:
 
-1. Chunk size được viết ở hệ thập lục phân (hexadecimal).
-2. CRLF kết thúc dòng kích thước.
-3. Chunk data gồm đúng số byte đã khai báo.
-4. CRLF kết thúc dữ liệu của chunk.
-5. Chunk size bằng 0 báo rằng không còn chunk data.
-6. Có thể có trailer fields sau zero-sized chunk.
-7. Một dòng CRLF rỗng kết thúc phần trailer.
+1. Chunk size written in hexadecimal.
+2. CRLF terminating the size line.
+3. Chunk data containing the exact declared number of bytes.
+4. CRLF terminating the chunk's data.
+5. Chunk size of `0` indicating no more chunk data remains.
+6. Optional trailer fields after the zero-sized chunk.
+7. An empty CRLF line terminating the trailer section.
 
-### 7.3. Ví dụ chunked body
+### 7.3. Chunked body example
 
 ~~~http
 HTTP/1.1 200 OK
@@ -484,76 +484,76 @@ Hello\r\n
 \r\n
 ~~~
 
-Body sau khi giải mã transfer coding là:
+The body after decoding the transfer coding is:
 
 ~~~text
 Hello World
 ~~~
 
-Chunk đầu có kích thước 5 byte; chunk thứ hai có kích thước 6 byte. Zero-sized chunk kết thúc body. Các dòng hiển thị trong ví dụ chỉ để minh họa; byte CRLF là hai byte carriage return và line feed thực tế trong thông điệp.
+The first chunk has size 5 bytes; the second chunk has size 6 bytes. The zero-sized chunk ends the body. The visible line breaks in the example are illustrative; actual CRLF consists of carriage return and line feed bytes in the message.
 
-### 7.4. Chunk size là byte, không phải ký tự
+### 7.4. Chunk size is in bytes, not characters
 
-Chunk size cũng tính bằng byte. Nếu chunk chứa văn bản UTF-8, kích thước cần bằng số byte sau encoding. Không được lấy số ký tự Unicode rồi ghi trực tiếp thành chunk size.
+Chunk size is also measured in bytes. If a chunk holds UTF-8 text, the size must equal the encoded byte count. Never take a Unicode character count and write it directly as the chunk size.
 
-Một ký tự đa byte có thể bị chia qua ranh giới hai chunk. Điều đó không nhất thiết sai: tầng truyền tải xử lý byte; decoder văn bản phía nhận phải hỗ trợ ghép byte qua nhiều phần trước khi giải mã hoặc dùng incremental decoder.
+A multi-byte character may be split across two chunks. That is not inherently an error: the transport handles bytes; the receiving text decoder must support reassembling bytes across parts before decoding or use an incremental decoder.
 
-### 7.5. Zero-sized chunk và trailer
+### 7.5. Zero-sized chunk and trailers
 
-Zero-sized chunk báo kết thúc chunked body. Sau đó sender có thể gửi trailer fields, rồi một dòng rỗng kết thúc phần trailer.
+The zero-sized chunk signals the end of the chunked body. Afterward, the sender may send trailer fields, followed by a blank line terminating the trailers.
 
-Trailer có thể mang metadata chỉ biết sau khi body được tạo xong, nhưng không phải mọi header đều được phép hoặc phù hợp để xuất hiện ở trailer. Các trường ảnh hưởng framing, định tuyến, xác thực hoặc xử lý nội dung không được tùy tiện chuyển xuống trailer. Phía nhận cần tuân thủ quy tắc HTTP về trailer fields và không coi trailer là header ban đầu.
+Trailers can carry metadata known only after the body is generated, though not every header is permitted or appropriate in trailers. Fields affecting framing, routing, authentication, or content processing must not be arbitrarily moved into trailers. Receivers must follow HTTP trailer field rules and not treat trailers identically to initial headers.
 
 ### 7.6. Chunk extensions
 
-Chunk có thể chứa extension sau dấu chấm phẩy trong dòng size. Extension có thể dùng cho metadata của transfer coding. Parser không cần hiểu mọi extension để xác định ranh giới; nó vẫn phải phân tích size hợp lệ và đọc đúng số byte dữ liệu. Ứng dụng không nên dựa vào extension tùy chọn nếu không có quy ước rõ ràng.
+A chunk may contain extensions after a semicolon on the size line. Extensions can carry transfer-coding metadata. A parser does not need to understand every extension to find boundaries; it must still parse a valid size and read the exact data byte count. Applications should not rely on optional extensions without clear conventions.
 
-### 7.7. Chunked là transfer coding, không phải định dạng ứng dụng
+### 7.7. Chunked is a transfer coding, not an application format
 
-Chunk boundary chỉ là ranh giới khối truyền. Nó không nhất thiết trùng với:
+Chunk boundaries are solely transfer unit boundaries. They do not necessarily align with:
 
-- Một JSON object.
-- Một dòng văn bản.
-- Một bản ghi cơ sở dữ liệu.
-- Một sự kiện nghiệp vụ.
-- Một frame video hoặc audio.
+- A JSON object.
+- A line of text.
+- A database record.
+- A business event.
+- A video or audio frame.
 
-HTTP library thường loại bỏ chunk framing và cung cấp body đã giải mã cho ứng dụng. Nếu ứng dụng cần ranh giới sự kiện, nó phải dùng định dạng sự kiện riêng ở tầng payload.
+HTTP libraries typically strip chunk framing and hand the decoded body to the application. If the application needs event boundaries, it must use its own event format at the payload layer.
 
-## 8. Streaming dữ liệu liên tục
+## 8. Continuous data streaming
 
-### 8.1. Streaming là xử lý tăng dần
+### 8.1. Streaming is incremental processing
 
-**Streaming** là cách sản xuất, truyền và tiêu thụ dữ liệu từng phần khi dữ liệu sẵn sàng, thay vì phải chờ toàn bộ nội dung được tạo hoặc nhận xong.
+**Streaming** is producing, transmitting, and consuming data piece by piece as it becomes ready, rather than waiting for the entire content to be generated or received.
 
-Ví dụ:
+Examples:
 
-- Server đọc tệp lớn và gửi từng buffer.
-- Client nhận log hoặc sự kiện theo thời gian.
-- Dịch vụ xử lý audio/video theo từng đoạn.
-- Pipeline đọc, giải mã, biến đổi rồi ghi dữ liệu.
-- API trả kết quả từng phần trong khi mô hình hoặc backend vẫn đang tạo nội dung.
+- A server reading a large file and sending buffer by buffer.
+- A client receiving logs or events over time.
+- A service processing audio/video in segments.
+- A pipeline reading, decoding, transforming, and writing data.
+- An API returning partial results while a model or backend is still generating content.
 
-Streaming có thể dùng HTTP Content-Length nếu tổng kích thước đã biết, chunked nếu dùng HTTP/1.1 và chưa biết tổng độ dài, hoặc framing khác trong protocol riêng. Streaming không phải tên của một cơ chế framing duy nhất.
+Streaming can use HTTP `Content-Length` if the total size is known, chunked if using HTTP/1.1 with unknown total length, or another framing mechanism in a custom protocol. Streaming is not the name of a single framing mechanism.
 
-### 8.2. Streaming response và kết nối kéo dài
+### 8.2. Streaming responses and long-lived connections
 
-Một response streaming có thể giữ kết nối mở để gửi nhiều phần dữ liệu. Phía nhận cần biết:
+A streaming response may keep a connection open to emit many data chunks. The receiver needs to know:
 
-- Cách phân biệt từng sự kiện hoặc record.
-- Cách phát hiện kết thúc bình thường.
-- Cách xử lý lỗi giữa chừng.
-- Cách retry hoặc resume nếu kết nối đứt.
-- Timeout idle và timeout tổng.
-- Giới hạn buffer khi producer nhanh hơn consumer.
+- How to distinguish individual events or records.
+- How to detect normal completion.
+- How to handle mid-stream errors.
+- How to retry or resume if the connection drops.
+- Idle timeouts and overall timeouts.
+- Buffer limits when the producer outpaces the consumer.
 
-Nếu body chỉ kết thúc khi kết nối đóng, receiver phải biết rằng EOF là kết thúc hợp lệ của response theo giao thức. Nếu kết nối persistent cần tái sử dụng, nên dùng framing tường minh thay vì dựa vào close.
+If a body ends only when the connection closes, the receiver must know that EOF is a valid protocol termination for that response. If persistent connections need reuse, prefer explicit framing rather than relying on connection close.
 
 ### 8.3. Server-Sent Events (SSE)
 
-SSE là định dạng streaming văn bản qua HTTP, thường dùng media type text/event-stream. Mỗi event được biểu diễn bằng các dòng field như data, event, id và kết thúc bằng một dòng trống.
+SSE is a text streaming format over HTTP, typically using media type `text/event-stream`. Each event consists of field lines such as `data`, `event`, `id`, and terminates with a blank line.
 
-Ví dụ:
+Example:
 
 ~~~text
 event: progress
@@ -569,88 +569,88 @@ data: {"status":"complete"}
 
 ~~~
 
-Dòng trống phân cách event theo quy tắc SSE. Một HTTP response SSE có thể được vận chuyển bằng chunked transfer coding trong HTTP/1.1 khi phù hợp, nhưng chunk boundary không phải event boundary. Client phải parse định dạng SSE sau khi HTTP transfer framing đã được xử lý.
+Blank lines separate events according to SSE rules. An SSE HTTP response may be transported using HTTP/1.1 chunked transfer coding when appropriate, yet chunk boundaries are not event boundaries. Clients must parse the SSE format after HTTP transfer framing has been stripped.
 
 ### 8.4. WebSocket
 
-WebSocket cung cấp kênh song công trên một kết nối sau quá trình handshake. WebSocket có framing riêng với frame header, opcode, payload length và các quy tắc mask/control frame.
+WebSocket provides a full-duplex channel over a single connection after its handshake. WebSocket has its own framing with frame headers, opcodes, payload lengths, and masking/control frame rules.
 
-Không đồng nhất WebSocket frame với HTTP chunk. HTTP/1.1 chunked transfer coding phục vụ framing message body HTTP; WebSocket frame phục vụ giao thức WebSocket sau khi nâng cấp kết nối. WebSocket cũng có khái niệm message có thể gồm một hoặc nhiều frame.
+Do not equate WebSocket frames with HTTP chunks. HTTP/1.1 chunked transfer coding frames HTTP message bodies; WebSocket frames serve the WebSocket protocol after upgrading the connection. WebSocket also has a message concept that may span one or more frames.
 
-### 8.5. HTTP/2 và HTTP/3
+### 8.5. HTTP/2 and HTTP/3
 
-HTTP/2 dùng binary frame, trong đó DATA frame mang nội dung stream. Kết thúc stream được biểu diễn bằng cờ END_STREAM theo giao thức. HTTP/2 không dùng HTTP/1.1 chunked transfer coding để phân khung body.
+HTTP/2 uses binary frames, where `DATA` frames carry stream content. Stream completion is indicated by the `END_STREAM` flag per protocol rules. HTTP/2 does not use HTTP/1.1 chunked transfer coding to frame bodies.
 
-HTTP/3 dùng QUIC stream và frame HTTP/3. Ranh giới stream/frame được xử lý theo giao thức tương ứng; không dùng chunked transfer coding kiểu HTTP/1.1.
+HTTP/3 uses QUIC streams and HTTP/3 frames. Stream/frame boundaries are handled by their respective protocols; HTTP/1.1-style chunked transfer coding is not used.
 
-Do đó, không nên đưa header Transfer-Encoding: chunked vào HTTP/2 hoặc HTTP/3. Thư viện HTTP hiện đại tự chọn framing theo phiên bản giao thức.
+Therefore, do not inject a `Transfer-Encoding: chunked` header in HTTP/2 or HTTP/3. Modern HTTP libraries automatically select framing according to the protocol version.
 
-## 9. Parser tăng dần (incremental parser)
+## 9. Incremental parsers
 
-### 9.1. Parser phải nhớ trạng thái giữa các lần đọc
+### 9.1. Parsers must preserve state across reads
 
-Vì dữ liệu đến từng phần, parser cần duy trì trạng thái qua nhiều lần recv hoặc callback. Với length-prefixed protocol, một state machine đơn giản có thể có:
+Because data arrives incrementally, a parser must maintain state across multiple `recv` calls or callbacks. For a length-prefixed protocol, a simple state machine might have:
 
-- **READ_HEADER:** tích lũy đủ byte của trường length.
-- **VALIDATE_LENGTH:** giải mã và kiểm tra giới hạn.
-- **READ_PAYLOAD:** tích lũy đủ payload byte.
-- **DELIVER_FRAME:** chuyển frame hoàn chỉnh cho tầng ứng dụng.
-- **ERROR/CLOSED:** xử lý frame lỗi hoặc kết nối đóng.
+- **READ_HEADER:** accumulate all bytes of the length field.
+- **VALIDATE_LENGTH:** decode and check bounds.
+- **READ_PAYLOAD:** accumulate all payload bytes.
+- **DELIVER_FRAME:** deliver the completed frame to the application layer.
+- **ERROR/CLOSED:** handle malformed frames or connection close.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> ReadHeader
-    ReadHeader --> ValidateLength: đủ header
-    ValidateLength --> ReadPayload: length hợp lệ
-    ValidateLength --> Error: length vượt giới hạn
-    ReadPayload --> Deliver: đủ payload
-    ReadPayload --> Closed: EOF trước khi đủ
-    Deliver --> ReadHeader: còn dữ liệu tiếp theo
+    ReadHeader --> ValidateLength: full header
+    ValidateLength --> ReadPayload: valid length
+    ValidateLength --> Error: length exceeds limit
+    ReadPayload --> Deliver: full payload
+    ReadPayload --> Closed: EOF before complete
+    Deliver --> ReadHeader: more data follows
     Error --> [*]
     Closed --> [*]
 ~~~
 
-Parser không nên giả định header hoặc payload luôn đến trong một callback. Nó phải xử lý mọi điểm chia có thể xảy ra.
+A parser must never assume a header or payload always arrives in one callback. It must handle every possible split point.
 
-### 9.2. Buffering và dữ liệu dư
+### 9.2. Buffering and leftover data
 
-Giả sử parser đang chờ payload 10 byte nhưng buffer hiện có 14 byte. Nó tiêu thụ đúng 10 byte cho frame hiện tại, phát frame, rồi giữ lại 4 byte dư để bắt đầu frame tiếp theo.
+Suppose a parser expects a 10-byte payload, while the current buffer holds 14 bytes. It consumes exactly 10 bytes for the current frame, emits the frame, and retains the 4 leftover bytes to start the next frame.
 
-Nếu parser xóa toàn bộ buffer sau khi phát một frame, nó có thể làm mất dữ liệu của frame kế tiếp. Đây là lỗi phổ biến khi tự viết parser stream.
+If a parser clears the entire buffer after emitting a frame, it will lose bytes belonging to the next frame. This is a common bug when writing stream parsers from scratch.
 
 ### 9.3. Backpressure
 
-Nếu producer gửi dữ liệu nhanh hơn consumer xử lý, buffer sẽ tăng. **Backpressure** là cơ chế điều tiết để tốc độ tạo dữ liệu không vượt quá khả năng tiêu thụ trong thời gian dài.
+If a producer sends data faster than a consumer processes it, buffers grow. **Backpressure** is a flow-regulation mechanism ensuring production rate does not persistently exceed consumption capacity.
 
-Các cách phổ biến:
+Common techniques:
 
-- Dùng bounded buffer và tạm dừng đọc khi buffer đầy.
-- Điều chỉnh tốc độ producer.
-- Dùng flow control của transport hoặc protocol.
-- Giảm kích thước batch hoặc số tác vụ đồng thời.
-- Hủy hoặc từ chối công việc khi vượt giới hạn đã định.
-- Dùng queue có giới hạn và chính sách overflow rõ ràng.
+- Use bounded buffers and pause reading when buffers are full.
+- Throttle producer speed.
+- Leverage transport or protocol flow control.
+- Reduce batch sizes or concurrency.
+- Drop or reject work when configured limits are exceeded.
+- Use bounded queues with explicit overflow policies.
 
-Không có backpressure, một client chậm có thể khiến server tích lũy dữ liệu trong RAM cho đến khi cạn tài nguyên.
+Without backpressure, a slow client can cause a server to accumulate data in RAM until resources are exhausted.
 
-### 9.4. Streaming không có nghĩa là không buffer
+### 9.4. Streaming does not mean zero buffering
 
-Ứng dụng thường vẫn cần buffer để ghép header, decode ký tự, xác thực frame, xử lý compression hoặc chuyển dữ liệu giữa các tầng. Mục tiêu là buffer có giới hạn và xử lý tăng dần, không phải loại bỏ mọi buffering.
+Applications still generally need buffers to assemble headers, decode characters, validate frames, handle compression, or pass data between layers. The goal is bounded buffering and incremental processing, not eliminating all buffering.
 
-Với dữ liệu UTF-8, không nên giải mã từng mảnh độc lập nếu một code point có thể bị chia giữa hai mảnh. Hãy dùng incremental decoder hoặc ghép đủ byte hợp lệ trước khi decode.
+For UTF-8 data, do not decode fragments independently if a code point might be split across two chunks. Use an incremental decoder or accumulate enough valid bytes before decoding.
 
-## 10. Parser chunked HTTP/1.1 ở mức khái niệm
+## 10. Conceptual HTTP/1.1 chunked parser
 
-Một parser chunked cần thực hiện tuần tự:
+A chunked parser must proceed sequentially:
 
-1. Đọc dòng chunk-size đến CRLF.
-2. Phân tích số hex và extension theo cú pháp.
-3. Kiểm tra kích thước chunk trong giới hạn cho phép.
-4. Nếu size lớn hơn 0, đọc đúng số byte chunk data.
-5. Đọc CRLF sau chunk data.
-6. Lặp lại từ bước 1.
-7. Nếu size bằng 0, đọc trailer fields đến dòng rỗng.
-8. Hoàn tất body.
+1. Read the chunk-size line up to CRLF.
+2. Parse the hex number and any extensions syntactically.
+3. Validate the chunk size against allowed limits.
+4. If size > 0, read that exact number of chunk data bytes.
+5. Read the trailing CRLF after the chunk data.
+6. Repeat from step 1.
+7. If size == 0, read trailer fields until an empty line.
+8. Complete the body.
 
 ~~~text
 READ_CHUNK_SIZE
@@ -673,258 +673,258 @@ Read trailing CRLF │
                 COMPLETE
 ~~~
 
-Parser cần xử lý trường hợp dòng size bị chia qua nhiều lần đọc, chunk data bị chia nhỏ, trailer chưa đủ và kết nối đóng giữa chừng. Không dùng một lần recv để đọc nguyên một chunk.
+The parser must handle size lines split across reads, fragmented chunk data, incomplete trailers, and mid-stream connection closes. Never use a single `recv` to read an entire chunk.
 
-Trong ứng dụng thực tế, hãy dùng HTTP parser/library đã được kiểm thử. Một parser đầy đủ còn phải xử lý header syntax, transfer coding chain, trailer validation, giới hạn header, trạng thái kết nối và các quy tắc tương thích của HTTP.
+In real applications, use a battle-tested HTTP parser/library. A full parser must also handle header syntax, transfer coding chains, trailer validation, header limits, connection state, and HTTP compatibility rules.
 
-## 11. Framing và bảo mật
+## 11. Framing and security
 
-### 11.1. Length quá lớn và integer overflow
+### 11.1. Oversized lengths and integer overflow
 
-Nếu header khai báo một payload rất lớn, parser có thể cố cấp phát bộ nhớ quá mức. Nếu phép cộng header length + payload length bị tràn số, vùng cấp phát có thể nhỏ hơn dữ liệu thực tế cần ghi.
+If a header declares a huge payload, a parser might attempt to allocate excessive memory. If adding header length + payload length overflows, the allocated buffer could be smaller than the actual data written.
 
-Biện pháp:
+Mitigations:
 
-- Đặt MAX_FRAME_SIZE theo yêu cầu nghiệp vụ.
-- Dùng kiểu số nguyên đủ rộng và kiểm tra trước phép cộng/nhân.
-- Kiểm tra length trước cấp phát.
-- Hạn chế tổng byte chưa xử lý trên mỗi kết nối.
-- Áp dụng timeout cho header và payload.
-- Từ chối frame vượt giới hạn thay vì cố đọc hết vô hạn.
+- Enforce `MAX_FRAME_SIZE` based on business requirements.
+- Use sufficiently wide integer types and check before addition/multiplication.
+- Validate length before allocation.
+- Limit total unparsed bytes per connection.
+- Apply timeouts for headers and payloads.
+- Reject oversized frames instead of trying to drain them indefinitely.
 
-### 11.2. Truncation và dữ liệu không hoàn chỉnh
+### 11.2. Truncation and incomplete data
 
-Nếu kết nối đóng trước khi đủ header hoặc payload, frame bị cắt. Không được chuyển phần dữ liệu nhận được cho tầng ứng dụng như một thông điệp hợp lệ.
+If the connection closes before a full header or payload arrives, the frame is truncated. Partial received data must never be passed to the application layer as a valid message.
 
-Cần phân biệt:
+Distinguish between:
 
-- EOF giữa header: không thể biết độ dài.
-- EOF giữa payload: frame thiếu byte.
-- Timeout khi chờ phần còn lại: kết nối có thể chậm hoặc bị treo.
-- Lỗi checksum/authentication ở tầng cao hơn: frame đủ byte nhưng nội dung không hợp lệ.
+- EOF mid-header: length cannot be determined.
+- EOF mid-payload: frame is missing bytes.
+- Timeout waiting for the remainder: connection may be slow or stalled.
+- Checksum/authentication error at a higher layer: frame has full bytes, but content is invalid.
 
 ### 11.3. Delimiter injection
 
-Nếu parser kết thúc message bằng newline nhưng payload không được escape, kẻ tấn công có thể chèn newline để tạo message giả hoặc thay đổi cấu trúc lệnh.
+If a parser terminates messages with a newline but payloads are unescaped, an attacker can inject newlines to forge messages or alter command structure.
 
-Cần xác định escaping, encoding và validation chính xác. Với payload nhị phân, length prefix hoặc framing có cấu trúc thường dễ kiểm soát hơn.
+Specify escaping, encoding, and validation precisely. For binary payloads, length prefixes or structured framing are generally easier to control.
 
 ### 11.4. HTTP request smuggling
 
-**HTTP request smuggling** có thể xảy ra khi proxy và backend diễn giải ranh giới request khác nhau, đặc biệt khi xử lý không nhất quán Content-Length và Transfer-Encoding hoặc các header length trùng lặp/mơ hồ.
+**HTTP request smuggling** can occur when a proxy and a backend interpret request boundaries differently, especially when handling `Content-Length` and `Transfer-Encoding` inconsistently or dealing with duplicate/ambiguous length headers.
 
-Ví dụ khái niệm:
+Conceptual example:
 
-- Proxy xác định request body bằng Content-Length.
-- Backend lại ưu tiên Transfer-Encoding: chunked.
-- Hai bên không thống nhất byte nào kết thúc request thứ nhất.
-- Một phần dữ liệu có thể bị backend hiểu thành request kế tiếp.
+- The proxy determines the request body via `Content-Length`.
+- The backend prioritizes `Transfer-Encoding: chunked`.
+- Both sides disagree on which byte ends the first request.
+- Trailing bytes can be interpreted by the backend as the start of the next request.
 
-Hậu quả có thể gồm vượt qua kiểm soát truy cập, đầu độc cache hoặc làm sai lệch luồng request giữa các client.
+Consequences can include bypassing access controls, cache poisoning, or corrupting request streams across clients.
 
-Biện pháp:
+Mitigations:
 
-- Dùng proxy và HTTP server đã được cập nhật, cấu hình nhất quán.
-- Từ chối request có Content-Length và Transfer-Encoding cùng xuất hiện theo chính sách an toàn.
-- Từ chối nhiều Content-Length không tương thích hoặc header framing mơ hồ.
-- Chuẩn hóa parsing ở các hop và không tự viết parser HTTP sơ sài.
-- Kiểm thử đường đi qua toàn bộ proxy/backend, không chỉ từng thành phần riêng lẻ.
+- Use up-to-date, consistently configured proxies and HTTP servers.
+- Reject requests having both `Content-Length` and `Transfer-Encoding` per safe policy.
+- Reject multiple conflicting `Content-Length` headers or ambiguous framing headers.
+- Normalize parsing across hops and avoid writing naive HTTP parsers.
+- Test traffic paths through the entire proxy/backend chain, not just individual components.
 
-### 11.5. Chunked body và tài nguyên
+### 11.5. Chunked bodies and resource exhaustion
 
-Kẻ tấn công có thể gửi hàng triệu chunk rất nhỏ, dòng chunk-size bất thường, trailer lớn hoặc body kéo dài vô hạn. Dù tổng payload chưa lớn, chi phí parser và số lần xử lý có thể gây DoS.
+Attackers can send millions of tiny chunks, malformed chunk-size lines, huge trailers, or unending bodies. Even if total payload size is modest, parser overhead and processing iterations can cause DoS.
 
-Cần giới hạn:
+Limit:
 
-- Tổng body size.
-- Kích thước từng chunk.
-- Số lượng chunk.
-- Kích thước dòng chunk-size và trailer.
-- Thời gian nhận toàn body và thời gian idle giữa các phần.
-- Số kết nối streaming đồng thời.
-- Bộ nhớ buffer và hàng đợi downstream.
+- Total body size.
+- Individual chunk size.
+- Number of chunks.
+- Length of chunk-size lines and trailers.
+- Total body receive duration and idle time between parts.
+- Number of concurrent streaming connections.
+- Buffer memory and downstream queues.
 
-## 12. Chọn framing theo tình huống
+## 12. Choosing framing by scenario
 
-| Tình huống | Cách phù hợp có thể cân nhắc | Lưu ý |
+| Scenario | Suitable approach to consider | Notes |
 | --- | --- | --- |
-| Record nhị phân nhỏ, độ dài thay đổi | Length prefix | Dễ parse, giới hạn kích thước |
-| Bản tin cảm biến có cấu trúc cố định | Fixed-size | Kiểm tra version và padding |
-| Giao thức dòng văn bản | CRLF/LF delimiter | Quy định escaping và giới hạn dòng |
-| HTTP body đã biết kích thước | Content-Length | Đếm byte sau encoding/content coding |
-| HTTP/1.1 response tạo dần, chưa biết tổng kích thước | Chunked transfer coding | Không gửi đồng thời Content-Length |
-| Event stream qua HTTP | SSE hoặc định dạng event phù hợp | Event delimiter độc lập với chunk boundary |
-| Kênh hai chiều tương tác | WebSocket hoặc protocol song công | Dùng framing của giao thức |
-| HTTP/2 hoặc HTTP/3 | Framing do HTTP phiên bản xử lý | Không dùng chunked transfer coding kiểu HTTP/1.1 |
-| File lớn hoặc media | Streaming theo buffer/chunk | Backpressure, resume và kiểm tra toàn vẹn |
+| Small variable-length binary records | Length prefix | Easy to parse, enforce size limits |
+| Fixed-structure sensor messages | Fixed-size | Validate version and padding |
+| Text line protocol | CRLF/LF delimiter | Specify escaping and line limits |
+| HTTP body of known size | Content-Length | Count bytes after encoding/content coding |
+| Incrementally generated HTTP/1.1 response, unknown total size | Chunked transfer coding | Do not also send Content-Length |
+| Event stream over HTTP | SSE or suitable event format | Event delimiter is independent of chunk boundaries |
+| Interactive bidirectional channel | WebSocket or full-duplex protocol | Use the protocol's framing |
+| HTTP/2 or HTTP/3 | Framing handled by HTTP version | Do not use HTTP/1.1 chunked transfer coding |
+| Large files or media | Buffered/chunked streaming | Backpressure, resume, and integrity verification |
 
-Không có một cách framing tốt nhất cho mọi trường hợp. Hãy chọn theo khả năng biết trước độ dài, nhu cầu persistent connection, kiểu payload, latency, memory budget và khả năng tương thích của các thành phần trên đường truyền.
+No single framing approach fits every case. Choose based on upfront length knowledge, persistent connection needs, payload type, latency, memory budget, and compatibility across path components.
 
-## 13. Ví dụ minh họa đường đi của một response
+## 13. Illustrative pipeline of a response path
 
-Giả sử server tạo báo cáo theo từng bản ghi và chưa biết tổng số byte. Có thể tổ chức pipeline:
+Suppose a server generates a report record by record without knowing the total byte count. A pipeline can be organized as:
 
 ~~~text
 Database cursor
-      │ đọc từng record
+      │ read each record
       ▼
 Serializer
-      │ tạo byte chunk
+      │ produce byte chunk
       ▼
 HTTP response writer
-      │ HTTP/1.1 chunked nếu cần
+      │ HTTP/1.1 chunked if needed
       ▼
 TCP socket
       │ byte stream
       ▼
 Client HTTP parser
-      │ giải mã transfer framing
+      │ decode transfer framing
       ▼
 Application stream reader
       │ parse record/event
       ▼
-UI hoặc file writer
+UI or file writer
 ~~~
 
-Mỗi tầng có trách nhiệm riêng:
+Each layer has a clear responsibility:
 
-- Database cursor không cần tải toàn bộ kết quả vào RAM.
-- Serializer chuyển từng record thành byte.
-- HTTP writer chọn framing phù hợp với HTTP version.
-- TCP truyền byte theo thứ tự.
-- HTTP parser loại bỏ framing của HTTP.
-- Application parser xác định ranh giới record/event theo định dạng payload.
-- Consumer xử lý hoặc ghi từng phần.
+- The database cursor avoids loading the entire result set into RAM.
+- The serializer converts each record into bytes.
+- The HTTP writer chooses framing suited to the HTTP version.
+- TCP delivers bytes in order.
+- The HTTP parser strips HTTP framing.
+- The application parser determines record/event boundaries from the payload format.
+- The consumer processes or writes incrementally.
 
-Nếu client xử lý chậm, backpressure có thể truyền ngược qua queue và writer để server giảm tốc hoặc tạm ngừng đọc dữ liệu nguồn.
+If the client processes slowly, backpressure can propagate backward through queues and writers so the server slows down or pauses reading source data.
 
-## 14. Kiểm thử parser và giao thức
+## 14. Testing parsers and protocols
 
-Một parser tốt cần được kiểm thử với nhiều cách phân đoạn byte khác nhau, không chỉ trường hợp mọi dữ liệu đến trong một lần đọc.
+A solid parser should be tested against varied byte segmentations, not merely the case where all data arrives in one read.
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-1. Header đến từng byte một.
-2. Header đến đủ nhưng payload đến nhiều phần.
-3. Một lần đọc chứa nhiều frame.
-4. Một lần đọc kết thúc giữa hai frame.
-5. Payload rỗng nếu giao thức cho phép.
-6. Payload đúng kích thước tối đa.
-7. Length vượt giới hạn.
-8. EOF giữa header hoặc payload.
-9. Delimiter bị chia qua hai lần đọc.
-10. Delimiter xuất hiện trong payload đã escape.
-11. Chunk size hợp lệ, chunk rỗng và zero-sized chunk.
-12. Chunk data thiếu CRLF kết thúc.
-13. Trailer bị thiếu dòng kết thúc hoặc vượt giới hạn.
-14. Timeout trong lúc chờ header/body.
-15. Content-Length không khớp số byte body.
-16. Request có framing header mơ hồ hoặc xung đột.
+1. Header arriving one byte at a time.
+2. Full header arriving, but payload arriving in multiple parts.
+3. A single read containing multiple frames.
+4. A single read ending across a boundary between two frames.
+5. Empty payload if permitted by protocol.
+6. Payload at exact maximum allowed size.
+7. Length exceeding the limit.
+8. EOF mid-header or mid-payload.
+9. Delimiter split across two reads.
+10. Escaped delimiter appearing inside payload.
+11. Valid chunk sizes, empty chunks, and zero-sized chunk.
+12. Chunk data missing trailing CRLF.
+13. Trailers missing terminating line or exceeding limits.
+14. Timeouts while waiting for headers/body.
+15. Content-Length mismatching actual body byte count.
+16. Requests with ambiguous or conflicting framing headers.
 
-Có thể fuzz parser với byte stream ngẫu nhiên và chạy sanitizer để tìm lỗi truy cập bộ nhớ. Với HTTP, nên kiểm thử cả request/response đi qua proxy, gateway và backend thực tế.
+You can fuzz parsers with random byte streams and run sanitizers to catch memory access bugs. With HTTP, test requests/responses passing through actual proxies, gateways, and backends.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Giả định một recv trả đủ một message | Parser xử lý thiếu hoặc ghép sai dữ liệu | Đọc đủ byte hoặc duy trì incremental parser |
-| Giả định một send tương ứng một recv | Mất ranh giới message | Dùng framing ở tầng ứng dụng |
-| Đếm ký tự thay vì byte | Receiver cắt payload sai, nhất là UTF-8 | Encode trước rồi tính byte length |
-| Không giới hạn length | Cấp phát quá lớn hoặc DoS | MAX_FRAME_SIZE và kiểm tra overflow |
-| Xóa buffer sau một frame | Mất byte của frame tiếp theo | Giữ lại dữ liệu dư |
-| Tìm newline trong binary payload | Cắt frame sớm | Dùng length prefix hoặc escaping |
-| Dùng Content-Length sai sau nén | Body bị cắt hoặc parser lệch | Đếm byte body thực tế được truyền |
-| Dùng chunk boundary làm event boundary | Parse sai record streaming | Có framing riêng ở tầng payload |
-| Không đọc zero-sized chunk/trailer | Body HTTP chưa được kết thúc đúng | Tuân thủ parser chunked đầy đủ |
-| Không có backpressure | Buffer tăng không giới hạn | Bounded queue và flow control |
-| Proxy/backend khác cách parse | HTTP request smuggling | Chuẩn hóa và dùng parser an toàn |
-| Coi EOF luôn là kết thúc hợp lệ | Chấp nhận body bị cắt | Dựa vào framing và trạng thái giao thức |
+| Assuming one recv returns one complete message | Parser drops or mismerges data | Read exact byte counts or use an incremental parser |
+| Assuming one send maps to one recv | Lost message boundaries | Use application-layer framing |
+| Counting characters instead of bytes | Receiver slices payload wrong, especially UTF-8 | Encode first, then measure byte length |
+| No length bounds | Excessive allocation or DoS | Enforce `MAX_FRAME_SIZE` and check overflow |
+| Clearing buffer after one frame | Loses bytes of the next frame | Retain leftover data |
+| Searching for newlines in binary payloads | Premature frame truncation | Use length prefixes or escaping |
+| Wrong Content-Length after compression | Body truncated or parser desynced | Count actual transmitted body bytes |
+| Treating chunk boundaries as event boundaries | Misparsed streaming records | Use separate framing at the payload layer |
+| Failing to read zero-sized chunk/trailers | HTTP body not properly terminated | Follow full chunked parser rules |
+| No backpressure | Unbounded buffer growth | Bounded queues and flow control |
+| Proxy/backend parsing mismatch | HTTP request smuggling | Normalize and use safe parsers |
+| Treating EOF as always valid completion | Accepting truncated bodies | Rely on framing and protocol state |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-### Bài 1: TCP và message boundary
+### Exercise 1: TCP and message boundaries
 
-Sender gọi send hai lần, lần lượt gửi HELLO và WORLD. Receiver gọi recv một lần và nhận HELLOWORLD. Điều này có vi phạm TCP không?
+A sender calls `send` twice, sending `HELLO` and `WORLD` respectively. The receiver calls `recv` once and receives `HELLOWORLD`. Does this violate TCP?
 
-**Gợi ý:** Không. TCP bảo toàn thứ tự byte nhưng không bảo toàn ranh giới từng lần send.
+**Hint:** No. TCP preserves byte order, not individual `send` call boundaries.
 
-### Bài 2: length theo byte
+### Exercise 2: byte-based length
 
-Một chuỗi Unicode có 8 ký tự nhưng UTF-8 encoding tạo ra 12 byte. Trường length trong giao thức byte-oriented phải ghi giá trị nào?
+A Unicode string has 8 characters, while UTF-8 encoding produces 12 bytes. What value must be written into a byte-oriented protocol's length field?
 
-**Gợi ý:** Ghi 12, vì receiver cần đọc đúng số byte payload.
+**Hint:** Write 12, because the receiver needs to read the exact number of payload bytes.
 
-### Bài 3: tiền tố độ dài
+### Exercise 3: length prefix
 
-Giao thức dùng header 2 byte unsigned big-endian. Payload dài 258 byte. Hai byte header là gì?
+A protocol uses a 2-byte unsigned big-endian header. The payload is 258 bytes long. What are the two header bytes?
 
-**Gợi ý:** 258 decimal = 0x0102, nên header là 01 02.
+**Hint:** 258 decimal = `0x0102`, so the header is `01 02`.
 
-### Bài 4: recv một phần
+### Exercise 4: partial recv
 
-Một frame có payload 100 byte. recv đầu tiên chỉ trả 40 byte payload. Parser nên làm gì?
+A frame has a 100-byte payload. The first `recv` returns only 40 payload bytes. What should the parser do?
 
-**Gợi ý:** Giữ 40 byte và tiếp tục đọc 60 byte còn lại; chưa phát frame cho tầng ứng dụng.
+**Hint:** Keep the 40 bytes and keep reading the remaining 60 bytes; do not emit the frame to the application layer yet.
 
-### Bài 5: Content-Length
+### Exercise 5: Content-Length
 
-Một server gửi JSON UTF-8 và khai báo Content-Length bằng số ký tự. Vì sao có thể sai?
+A server sends UTF-8 JSON and declares `Content-Length` equal to the character count. Why can this fail?
 
-**Gợi ý:** Một số ký tự UTF-8 chiếm nhiều byte. Content-Length cần số octet body thực tế.
+**Hint:** Some UTF-8 characters occupy multiple bytes. `Content-Length` requires the actual body octet count.
 
-### Bài 6: chunked transfer
+### Exercise 6: chunked transfer
 
-Một chunk có size hex là 10. Có bao nhiêu byte chunk data?
+A chunk has hex size `10`. How many bytes of chunk data are there?
 
-**Gợi ý:** 0x10 = 16 byte. Kích thước chunk dùng hệ thập lục phân.
+**Hint:** `0x10` = 16 bytes. Chunk sizes use hexadecimal.
 
-### Bài 7: zero-sized chunk
+### Exercise 7: zero-sized chunk
 
-Trong HTTP/1.1 chunked body, dòng 0 CRLF có ý nghĩa gì?
+In an HTTP/1.1 chunked body, what does the `0` CRLF line signify?
 
-**Gợi ý:** Không còn chunk data; parser chuyển sang đọc trailer fields nếu có rồi kết thúc body ở dòng rỗng.
+**Hint:** No more chunk data remains; the parser proceeds to read trailer fields if present, then finishes the body at the blank line.
 
-### Bài 8: chunk boundary và event boundary
+### Exercise 8: chunk boundary vs. event boundary
 
-Một SSE event được truyền qua hai HTTP chunks. Client có được coi mỗi chunk là một event riêng không?
+An SSE event is transmitted across two HTTP chunks. May the client treat each chunk as a separate event?
 
-**Gợi ý:** Không. HTTP transfer framing và SSE event framing là hai tầng khác nhau. Client parse event theo định dạng SSE sau khi xử lý HTTP body.
+**Hint:** No. HTTP transfer framing and SSE event framing are two separate layers. The client parses events per the SSE format after stripping HTTP body framing.
 
-### Bài 9: backpressure
+### Exercise 9: backpressure
 
-Một server tạo 50 MB dữ liệu mỗi giây nhưng client chỉ xử lý 5 MB mỗi giây. Điều gì xảy ra nếu server buffer vô hạn?
+A server produces 50 MB of data per second while a client processes only 5 MB per second. What happens if the server buffers infinitely?
 
-**Gợi ý:** Buffer tăng liên tục và có thể làm cạn RAM. Cần backpressure, bounded queue, giới hạn tốc độ hoặc chính sách hủy/từ chối.
+**Hint:** The buffer grows continuously and can exhaust RAM. Backpressure, bounded queues, rate limiting, or drop/reject policies are needed.
 
-### Bài 10: request smuggling
+### Exercise 10: request smuggling
 
-Proxy dùng Content-Length nhưng backend dùng Transfer-Encoding để xác định body. Vì sao đây là tình huống nguy hiểm?
+A proxy uses `Content-Length` while the backend uses `Transfer-Encoding` to determine the body. Why is this dangerous?
 
-**Gợi ý:** Hai thành phần có thể xác định ranh giới request khác nhau, khiến byte còn dư bị diễn giải thành request khác. Cần parsing nhất quán và từ chối framing mơ hồ.
+**Hint:** The two components may disagree on request boundaries, allowing leftover bytes to be interpreted as another request. Consistent parsing and rejecting ambiguous framing are required.
 
-## 17. Thuật ngữ cốt lõi
+## 17. Key terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **TCP byte stream** | Luồng byte có thứ tự, không giữ ranh giới message ứng dụng |
-| **Framing** | Quy tắc xác định điểm bắt đầu và kết thúc của frame/message |
-| **Fixed-size framing** | Mỗi frame có kích thước cố định |
-| **Length-prefixed framing** | Trường đầu thông báo số byte payload |
-| **Delimiter-based framing** | Dùng chuỗi byte đặc biệt để kết thúc message |
-| **Content-Length** | Header HTTP khai báo số octet của message content |
-| **Transfer-Encoding** | Cơ chế HTTP áp dụng transfer coding cho message body |
-| **Chunked transfer coding** | Chia HTTP/1.1 body thành các chunk có size riêng |
-| **Chunk extension** | Metadata tùy chọn trên dòng chunk-size |
-| **Trailer fields** | Trường metadata sau zero-sized chunk |
-| **Streaming** | Tạo, truyền và xử lý dữ liệu tăng dần |
-| **Incremental parser** | Parser duy trì trạng thái qua nhiều phần dữ liệu |
-| **Backpressure** | Điều tiết producer theo khả năng tiêu thụ của downstream |
-| **Bounded buffer** | Buffer có giới hạn dung lượng |
-| **SSE** | Server-Sent Events, định dạng event streaming qua HTTP |
-| **WebSocket** | Giao thức song công có framing riêng |
-| **HTTP/2 DATA frame** | Frame mang nội dung stream trong HTTP/2 |
-| **Truncation** | Dữ liệu bị cắt trước khi frame/body hoàn tất |
-| **Request smuggling** | Khai thác khác biệt parser framing giữa proxy và backend |
-| **Length overflow** | Tràn số khi xử lý trường kích thước |
+| **TCP byte stream** | Ordered stream of bytes without preserving application message boundaries |
+| **Framing** | Rules determining where a frame/message starts and ends |
+| **Fixed-size framing** | Every frame has a fixed byte size |
+| **Length-prefixed framing** | Leading field declares the number of payload bytes |
+| **Delimiter-based framing** | Uses a special byte sequence to end a message |
+| **Content-Length** | HTTP header declaring the number of octets in message content |
+| **Transfer-Encoding** | HTTP mechanism applying transfer coding to the message body |
+| **Chunked transfer coding** | Splits an HTTP/1.1 body into individually sized chunks |
+| **Chunk extension** | Optional metadata on the chunk-size line |
+| **Trailer fields** | Metadata fields following the zero-sized chunk |
+| **Streaming** | Producing, transmitting, and processing data incrementally |
+| **Incremental parser** | A parser maintaining state across multiple data chunks |
+| **Backpressure** | Regulating producers according to downstream consumption capacity |
+| **Bounded buffer** | A buffer with a capped capacity |
+| **SSE** | Server-Sent Events, an event streaming format over HTTP |
+| **WebSocket** | Full-duplex protocol with its own framing |
+| **HTTP/2 DATA frame** | Frame carrying stream content in HTTP/2 |
+| **Truncation** | Data cut short before the frame/body completes |
+| **Request smuggling** | Exploiting framing parser discrepancies between proxies and backends |
+| **Length overflow** | Integer overflow when handling size fields |
 
-Khi thiết kế giao thức ứng dụng, hãy xác định rõ **đơn vị byte, cách biết độ dài, ranh giới frame, điều kiện kết thúc và giới hạn tài nguyên**. TCP chỉ chuyển byte có thứ tự; ứng dụng phải tự framing. Content-Length phù hợp khi biết trước kích thước; chunked transfer coding phù hợp với HTTP/1.1 body được tạo dần; streaming cho phép xử lý dữ liệu ngay khi đến nhưng vẫn cần parser, buffer và backpressure. Một giao thức đáng tin cậy phải xử lý đúng dữ liệu bị chia nhỏ, dữ liệu gộp, EOF giữa chừng và mọi trường hợp kích thước không hợp lệ.
+When designing an application protocol, clearly specify **byte units, how length is known, frame boundaries, termination conditions, and resource limits**. TCP only delivers ordered bytes; the application must handle framing itself. `Content-Length` fits when size is known upfront; chunked transfer coding fits HTTP/1.1 bodies generated incrementally; streaming enables processing data as it arrives, though parsers, buffers, and backpressure remain essential. A reliable protocol must properly handle fragmented data, coalesced data, mid-stream EOF, and all invalid size cases.

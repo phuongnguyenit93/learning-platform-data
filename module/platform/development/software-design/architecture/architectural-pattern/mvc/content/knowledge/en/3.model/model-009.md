@@ -1,72 +1,72 @@
-# Thông báo thay đổi Model cho các thành phần quan tâm
+# Notifying Interested Components of Model Changes
 
-Trong kiến trúc Model–View–Controller (MVC), Model quản lý trạng thái và quy tắc nghiệp vụ của ứng dụng. Khi trạng thái đó thay đổi, những thành phần đang phụ thuộc vào nó có thể cần được thông báo để cập nhật cách trình bày, làm mới dữ liệu dẫn xuất hoặc thực hiện một công việc liên quan. Cơ chế phổ biến để tổ chức quan hệ này là Observer (mẫu quan sát): thành phần quan tâm đăng ký nhận thông báo, còn Model phát thông báo sau khi một thay đổi hợp lệ xảy ra.
+In the Model–View–Controller (MVC) architecture, the Model manages the application's state and business rules. When that state changes, components depending on it may need to be notified so they can update their presentation, refresh derived data, or execute related work. A common mechanism for organizing this relationship is the Observer pattern: interested components subscribe to notifications, and the Model emits a notification after a valid change occurs.
 
-Thông báo thay đổi giúp các thành phần phối hợp mà không phải liên tục hỏi Model xem dữ liệu đã đổi hay chưa. Tuy nhiên, việc thông báo cần có ranh giới rõ ràng: ai được đăng ký, thông tin nào được gửi, thông báo được gửi đồng bộ hay bất đồng bộ, và điều gì xảy ra khi một bên nhận gặp lỗi. Trong ứng dụng web, cần phân biệt thông báo giữa các đối tượng trong cùng tiến trình với thông báo cập nhật đến trình duyệt qua mạng.
+Change notifications allow components to coordinate without continuously polling the Model to see whether data has changed. However, notifications require clear boundaries: who can subscribe, what information is sent, whether notifications are dispatched synchronously or asynchronously, and what happens when a subscriber fails. In web applications, notifications between in-process objects must also be distinguished from updates pushed to browsers over the network.
 
-## 1. Vì sao cần thông báo khi Model thay đổi?
+## 1. Why Notify When the Model Changes?
 
-Một Model có thể được nhiều thành phần sử dụng. Ví dụ, Model giỏ hàng có thể được quan sát bởi:
+A single Model can be used by multiple components. For example, a shopping cart Model might be observed by:
 
-- View giỏ hàng để cập nhật danh sách sản phẩm và tổng tiền.
-- Biểu tượng giỏ hàng trên thanh điều hướng để cập nhật số lượng mặt hàng.
-- Thành phần tính phí vận chuyển để tính lại chi phí khi địa chỉ hoặc số lượng thay đổi.
-- Thành phần ghi nhận lịch sử để lưu lại sự kiện nghiệp vụ cần thiết.
+- The cart View to update the item list and total price.
+- The cart icon in the navigation bar to update the item count.
+- A shipping fee calculator to recompute costs when the address or quantity changes.
+- An audit/history component to record significant business events.
 
-Nếu các thành phần này phải tự kiểm tra Model theo chu kỳ, ứng dụng sẽ phát sinh các truy vấn lặp lại, độ trễ và logic kiểm tra khó quản lý. Nếu Controller phải gọi từng View sau mỗi lần thay đổi, Controller sẽ biết quá nhiều về những thành phần đang quan tâm đến Model. Khi thêm một View mới, mã điều phối lại phải thay đổi.
+If these components had to poll the Model periodically, the application would incur repeated queries, latency, and hard-to-manage check logic. If the Controller had to call each View manually after every change, the Controller would know too much about every component interested in the Model. Adding a new View would force changes in orchestration code.
 
-Với cơ chế quan sát, thành phần quan tâm đăng ký với Model hoặc một bộ phát sự kiện. Khi có thay đổi, bên phát thông báo cho các bên đã đăng ký. Mỗi bên nhận tự quyết định cách phản ứng phù hợp với trách nhiệm của mình.
+With an observer mechanism, interested components register with the Model or an event publisher. When a change occurs, the publisher notifies registered subscribers. Each subscriber independently decides how to react according to its responsibility.
 
-## 2. Observer trong quan hệ Model–View
+## 2. Observer in the Model–View Relationship
 
-Observer là mẫu thiết kế hành vi gồm hai vai trò chính:
+Observer is a behavioral design pattern with two main roles:
 
-- **Subject (đối tượng được quan sát):** giữ trạng thái hoặc quản lý danh sách người quan sát; phát thông báo khi có thay đổi cần quan tâm.
-- **Observer (đối tượng quan sát):** đăng ký nhận thông báo và triển khai hành vi cập nhật khi thông báo đến.
+- **Subject:** holds state or manages a list of observers; emits notifications when relevant changes happen.
+- **Observer:** subscribes to notifications and implements update behavior when a notification arrives.
 
-Trong MVC cổ điển, Model thường đóng vai trò Subject, còn một hoặc nhiều View đóng vai trò Observer. Controller tiếp nhận thao tác của người dùng và yêu cầu Model thay đổi. Khi Model thay đổi thành công, Model thông báo cho các View đang quan sát. View sau đó đọc trạng thái mới hoặc dùng dữ liệu trong thông báo để cập nhật phần trình bày.
+In classic MVC, the Model typically plays the Subject role, while one or more Views play the Observer role. The Controller receives user input and asks the Model to change. When the Model changes successfully, the Model notifies observing Views. Each View then reads the new state or uses data in the notification to update its presentation.
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng] --> C[Controller]
-    C -->|Yêu cầu thay đổi| M[Model / Subject]
-    M -->|Trạng thái thay đổi hợp lệ| N[Thông báo thay đổi]
-    N --> V1[View danh sách / Observer]
-    N --> V2[View tổng quan / Observer]
-    N --> V3[Thành phần quan tâm khác]
-    V1 -->|Đọc trạng thái mới| M
-    V2 -->|Đọc trạng thái mới| M
+    U[User] --> C[Controller]
+    C -->|Request change| M[Model / Subject]
+    M -->|Valid state change| N[Change notification]
+    N --> V1[List View / Observer]
+    N --> V2[Summary View / Observer]
+    N --> V3[Other interested component]
+    V1 -->|Read new state| M
+    V2 -->|Read new state| M
 ~~~
 
-Luồng này có một số đặc điểm:
+This flow has several characteristics:
 
-1. Controller chỉ cần yêu cầu Model thực hiện hành động nghiệp vụ; Controller không cần liệt kê mọi View đang quan sát.
-2. Model phát thông báo sau khi thay đổi đã được chấp nhận theo quy tắc nghiệp vụ.
-3. Mỗi Observer quyết định có cần đọc lại Model, tính toán dữ liệu dẫn xuất hay cập nhật giao diện hay không.
-4. Có thể thêm hoặc gỡ Observer trong vòng đời ứng dụng mà không phải sửa logic nghiệp vụ của Model.
+1. The Controller only needs to ask the Model to perform a business action; it does not need to list every observing View.
+2. The Model emits a notification only after the change has been accepted under business rules.
+3. Each Observer decides whether to re-read the Model, recompute derived data, or update the UI.
+4. Observers can be added or removed during the application's lifecycle without modifying the Model's business logic.
 
-Thông báo không có nghĩa là View được phép sửa trực tiếp trạng thái nội bộ của Model. Nếu View phát sinh hành động mới, hành động đó vẫn cần đi qua Controller hoặc use case thích hợp.
+Notification does not mean the View is allowed to mutate the Model's internal state directly. If the View triggers a new action, that action must still go through the Controller or appropriate use case.
 
-## 3. Phân biệt thông báo thay đổi với việc truy vấn trạng thái
+## 3. Distinguishing Change Notifications from State Queries
 
-Hai cách tiếp cận thường được kết hợp:
+Two approaches are commonly combined:
 
-| Cách tiếp cận | Câu hỏi được trả lời | Ví dụ |
+| Approach | Question Answered | Example |
 |---|---|---|
-| Truy vấn (pull) | Trạng thái hiện tại là gì? | View gọi model.getTotal() sau khi nhận thông báo |
-| Thông báo mang dữ liệu (push) | Điều gì vừa thay đổi? | Event chứa số lượng cũ và mới |
+| Query (pull) | What is the current state? | View calls `model.getTotal()` after receiving notification |
+| Data-carrying notification (push) | What just changed? | Event contains old and new quantities |
 
-Với kiểu pull, thông báo chỉ cho biết có thay đổi. Observer đọc trạng thái mới từ Model. Cách này tránh gửi nhiều dữ liệu và phù hợp khi View cần trạng thái tổng thể mới nhất.
+With the pull model, the notification only indicates that a change happened. The Observer reads the new state from the Model. This avoids sending large payloads and fits when the View needs the latest overall state.
 
-Với kiểu push, thông báo chứa thông tin thay đổi như tên thuộc tính, giá trị cũ, giá trị mới hoặc một sự kiện nghiệp vụ. Observer có thể cập nhật phần liên quan mà không cần truy vấn lại toàn bộ Model. Tuy nhiên, thông báo cần chứa đủ dữ liệu để người nhận xử lý và không nên làm lộ những trường mà người nhận không có quyền xem.
+With the push model, the notification carries change details such as property name, old value, new value, or a business event. The Observer can update only the relevant part without re-querying the entire Model. However, notifications must carry enough data for recipients to process while avoiding exposing fields the recipient is not authorized to see.
 
-Ví dụ, khi số lượng trong giỏ hàng thay đổi, một View nhỏ chỉ cần nhận tổng số lượng mới để cập nhật biểu tượng. Một View chi tiết có thể đọc lại toàn bộ giỏ hàng để dựng lại danh sách. Lựa chọn pull hay push phụ thuộc vào chi phí truy vấn, kích thước thông báo và yêu cầu nhất quán.
+For example, when a cart quantity changes, a small badge View only needs the new total item count. A detail View may re-read the entire cart to rebuild the item list. Choosing pull or push depends on query cost, payload size, and consistency requirements.
 
-## 4. Cài đặt Observer đơn giản trong Java
+## 4. Simple Observer Implementation in Java
 
-Java cung cấp PropertyChangeSupport để hỗ trợ thông báo khi thuộc tính của một đối tượng thay đổi. Ví dụ dưới đây minh họa Model sản phẩm thông báo khi giá thay đổi.
+Java provides `PropertyChangeSupport` to help notify listeners when an object's properties change. The example below illustrates a product Model notifying listeners when its price changes.
 
-### 4.1. Model phát thông báo
+### 4.1. Model Emitting Notifications
 
 ~~~java
 import java.beans.PropertyChangeListener;
@@ -105,7 +105,7 @@ public final class ProductModel {
     public void changePrice(BigDecimal newPrice) {
         Objects.requireNonNull(newPrice, "newPrice");
         if (newPrice.signum() < 0) {
-            throw new IllegalArgumentException("Giá không hợp lệ");
+            throw new IllegalArgumentException("Invalid price");
         }
 
         BigDecimal oldPrice = this.price;
@@ -119,13 +119,13 @@ public final class ProductModel {
 }
 ~~~
 
-Phương thức changePrice kiểm tra dữ liệu đầu vào, cập nhật giá rồi phát thông báo price. Nếu giá mới bằng giá hiện tại theo phép so sánh số học, Model không phát thông báo thừa. Phương thức firePropertyChange gửi sự kiện đến các listener đã đăng ký cho thuộc tính đó và các listener đăng ký chung.
+The `changePrice` method validates input, updates the price, and emits a `price` notification. If the new price equals the current price numerically, the Model skips redundant notifications. `firePropertyChange` delivers the event to listeners registered for that property as well as general listeners.
 
-Ví dụ này giả định việc thay đổi Model được tuần tự hóa trong một luồng xử lý. PropertyChangeSupport hỗ trợ quản lý danh sách listener an toàn khi đăng ký và gỡ đăng ký đồng thời, nhưng điều đó không tự làm cho mọi trường dữ liệu của ProductModel an toàn khi nhiều luồng cùng đọc và ghi. Ứng dụng đa luồng cần thiết kế đồng bộ trạng thái và thứ tự phát sự kiện một cách riêng biệt.
+This example assumes Model mutations are serialized on a single execution thread. `PropertyChangeSupport` manages listener lists safely under concurrent registration and unregistration, yet that alone does not make all fields of `ProductModel` thread-safe when multiple threads read and write concurrently. Multithreaded applications must separately design state synchronization and event ordering.
 
-### 4.2. View đăng ký và gỡ đăng ký
+### 4.2. View Subscribing and Unsubscribing
 
-Một View có thể đăng ký lắng nghe thuộc tính price:
+A View can subscribe to listen for the `price` property:
 
 ~~~java
 import java.beans.PropertyChangeEvent;
@@ -150,7 +150,7 @@ public final class ProductPriceView
     }
 
     private void render(BigDecimal price) {
-        System.out.println("Giá hiện tại: " + price);
+        System.out.println("Current price: " + price);
     }
 
     @Override
@@ -160,9 +160,9 @@ public final class ProductPriceView
 }
 ~~~
 
-Khi tạo View, listener được đăng ký và View hiển thị trạng thái hiện tại. Khi Model phát thông báo, phương thức propertyChange được gọi để cập nhật phần trình bày. Khi View không còn được sử dụng, close gỡ listener để Model không tiếp tục giữ tham chiếu đến View.
+When the View is created, the listener is registered and the View renders the current state. When the Model emits a notification, `propertyChange` is called to update presentation. When the View is no longer needed, `close` unregisters the listener so the Model does not keep holding a reference to the View.
 
-Có thể sử dụng như sau:
+Usage example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -179,84 +179,84 @@ public class ObserverExample {
 }
 ~~~
 
-Kết quả gồm giá ban đầu được hiển thị khi View khởi tạo và giá mới được hiển thị sau khi Model phát thông báo. Khi khối try kết thúc, View tự gỡ đăng ký.
+The output prints the initial price when the View initializes and the updated price after the Model emits its notification. When the `try` block finishes, the View automatically unsubscribes.
 
-## 5. Trình tự xử lý và thời điểm phát thông báo
+## 5. Processing Sequence and Notification Timing
 
-Một thông báo đáng tin cậy cần phản ánh thay đổi đã được chấp nhận. Trình tự khái quát nên là:
+A reliable notification must reflect a change that has already been accepted. The general sequence should be:
 
-1. Controller hoặc use case nhận yêu cầu thay đổi.
-2. Tầng nghiệp vụ kiểm tra quyền, dữ liệu đầu vào và các bất biến.
-3. Model áp dụng thay đổi hợp lệ.
-4. Hệ thống phát thông báo mô tả thay đổi.
-5. Observer nhận thông báo và cập nhật phần việc của mình.
+1. The Controller or use case receives the change request.
+2. The business layer checks permissions, input data, and invariants.
+3. The Model applies the valid change.
+4. The system emits a notification describing the change.
+5. Observers receive the notification and update their own work.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant C as Controller
     participant M as Model
-    participant O1 as View quan sát 1
-    participant O2 as View quan sát 2
-    User->>C: Yêu cầu đổi giá
+    participant O1 as Observing View 1
+    participant O2 as Observing View 2
+    User->>C: Request price change
     C->>M: changePrice(120000)
-    M->>M: Kiểm tra và cập nhật trạng thái
-    M-->>O1: Thông báo price changed
-    M-->>O2: Thông báo price changed
-    O1->>M: Đọc trạng thái cần hiển thị
-    O2->>M: Đọc trạng thái cần hiển thị
-    C-->>User: Trả kết quả request
+    M->>M: Validate and update state
+    M-->>O1: Notify price changed
+    M-->>O2: Notify price changed
+    O1->>M: Read state for display
+    O2->>M: Read state for display
+    C-->>User: Return request result
 ~~~
 
-Trong ví dụ đơn giản, thông báo được phát ngay sau khi cập nhật bộ nhớ. Với ứng dụng có lưu trữ giao dịch, cần phân biệt thay đổi trong bộ nhớ với thay đổi đã commit vào cơ sở dữ liệu. Nếu listener gửi email, gọi dịch vụ bên ngoài hoặc cập nhật một hệ thống khác trước khi giao dịch commit, tác dụng phụ có thể xảy ra dù giao dịch sau đó bị rollback.
+In a simple example, the notification is emitted right after updating memory. In applications with transactional persistence, in-memory changes must be distinguished from changes committed to the database. If a listener sends an email, calls an external service, or updates another system before the transaction commits, side effects may occur even if the transaction subsequently rolls back.
 
-Với sự kiện gắn với giao dịch, có thể phát hoặc xử lý sự kiện sau khi commit. Trong Spring, TransactionalEventListener với TransactionPhase.AFTER_COMMIT cho phép listener chỉ xử lý sau khi giao dịch thành công. Với yêu cầu không được mất sự kiện khi tiến trình dừng giữa lúc commit và lúc gửi thông báo, cần cân nhắc Transactional Outbox hoặc cơ chế lưu sự kiện bền vững tương đương.
+For transaction-bound events, events can be published or handled after commit. In Spring, `TransactionalEventListener` with `TransactionPhase.AFTER_COMMIT` lets a listener run only after the transaction succeeds. When events must never be lost if the process crashes between commit and dispatch, consider a Transactional Outbox or an equivalent durable event storage mechanism.
 
-## 6. Thông báo đồng bộ và bất đồng bộ
+## 6. Synchronous and Asynchronous Notifications
 
-### 6.1. Đồng bộ
+### 6.1. Synchronous
 
-Với thông báo đồng bộ, bên phát gọi listener ngay trong luồng xử lý hiện tại. Khi phương thức phát thông báo kết thúc, các listener đã được gọi xong (hoặc một lỗi chưa được xử lý đã truyền ngược lên).
+With synchronous notifications, the publisher invokes listeners directly on the current execution thread. When the publish method returns, all listeners have finished running (or an unhandled exception has propagated upward).
 
-Ưu điểm:
+Advantages:
 
-- Luồng thực thi dễ theo dõi và kiểm thử.
-- Observer có thể cập nhật trạng thái ngay trong cùng request.
-- Không cần hàng đợi hoặc cơ chế điều phối nền.
+- Execution flow is easy to trace and test.
+- Observers can update state within the same request.
+- No queue or background orchestration infrastructure is required.
 
-Hạn chế:
+Limitations:
 
-- Một listener chậm có thể làm chậm toàn bộ request.
-- Lỗi từ listener có thể ảnh hưởng đến bên phát nếu không được cô lập.
-- Listener gọi ngược Model hoặc kích hoạt thêm thay đổi có thể tạo chuỗi gọi lồng nhau khó kiểm soát.
+- A slow listener slows down the entire request.
+- An error in one listener can impact the publisher if not isolated.
+- Listeners calling back into the Model or triggering further changes can create hard-to-control nested call chains.
 
-Thông báo đồng bộ phù hợp với các cập nhật nhỏ, nội bộ và cần hoàn thành trước khi trả kết quả cho người dùng.
+Synchronous notifications fit small, internal updates that must complete before returning a response to the user.
 
-### 6.2. Bất đồng bộ
+### 6.2. Asynchronous
 
-Với thông báo bất đồng bộ, bên phát gửi sự kiện đến executor, hàng đợi hoặc message broker; người nhận xử lý sau trong một luồng hoặc tiến trình khác.
+With asynchronous notifications, the publisher sends the event to an executor, queue, or message broker; subscribers process it later on another thread or process.
 
-Ưu điểm:
+Advantages:
 
-- Bên phát không phải chờ toàn bộ công việc phụ hoàn thành.
-- Có thể mở rộng số lượng consumer độc lập.
-- Hệ thống có thể đệm công việc khi tải tăng, nếu hạ tầng hỗ trợ.
+- The publisher does not wait for all secondary tasks to finish.
+- Independent consumers can be scaled separately.
+- The system can buffer work during traffic spikes if infrastructure supports it.
 
-Hạn chế:
+Limitations:
 
-- Người dùng có thể chưa thấy dữ liệu mới ngay lập tức.
-- Cần xử lý sự kiện trùng lặp, sai thứ tự, retry và lỗi lâu dài.
-- Việc gỡ lỗi và theo dõi luồng xử lý phức tạp hơn.
+- Users may not see updated data immediately.
+- Duplicate events, out-of-order delivery, retries, and persistent failures must be handled.
+- Debugging and tracing execution flows are more complex.
 
-Không nên chọn bất đồng bộ chỉ để làm cho kiến trúc có vẻ linh hoạt. Hãy dùng nó khi có nhu cầu thực tế về độ trễ, khả năng mở rộng hoặc tách biệt tiến trình. Nếu View cần dữ liệu mới để render ngay trong request hiện tại, View nên đọc trạng thái đã cập nhật trực tiếp; một thông báo nền không bảo đảm cập nhật kịp thời cho phản hồi đó.
+Do not choose asynchronous delivery merely to make the architecture look flexible. Use it when there are concrete needs for latency reduction, scalability, or process isolation. If a View needs fresh data to render immediately in the current request, the View should read the updated state directly; a background notification cannot guarantee timely updates for that response.
 
-## 7. Observer trong ứng dụng Spring và ứng dụng web
+## 7. Observer in Spring and Web Applications
 
-### 7.1. Spring application event
+### 7.1. Spring Application Events
 
-Spring cung cấp ApplicationEventPublisher và các listener để các thành phần trong cùng ApplicationContext trao đổi sự kiện mà không cần giữ tham chiếu trực tiếp đến nhau.
+Spring provides `ApplicationEventPublisher` and listeners so components within the same `ApplicationContext` can exchange events without holding direct references to each other.
 
-Định nghĩa sự kiện có kiểu dữ liệu rõ ràng:
+Define a strongly typed event:
 
 ~~~java
 import java.math.BigDecimal;
@@ -269,7 +269,7 @@ public record ProductPriceChanged(
 }
 ~~~
 
-Application service phát sự kiện sau khi cập nhật Model:
+The application service publishes the event after updating the Model:
 
 ~~~java
 import org.springframework.context.ApplicationEventPublisher;
@@ -307,7 +307,7 @@ public class ProductApplicationService {
 }
 ~~~
 
-Listener có thể phản ứng sau khi giao dịch commit:
+A listener can react after the transaction commits:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -320,7 +320,7 @@ public class ProductPriceAuditListener {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void on(ProductPriceChanged event) {
         System.out.printf(
-                "Sản phẩm %d đổi giá từ %s sang %s%n",
+                "Product %d changed price from %s to %s%n",
                 event.productId(),
                 event.oldPrice(),
                 event.newPrice()
@@ -329,113 +329,113 @@ public class ProductPriceAuditListener {
 }
 ~~~
 
-Đây là ví dụ minh họa cấu trúc sự kiện; Product, ProductRepository và cấu hình giao dịch cần được cung cấp bởi ứng dụng. Listener giao dịch mặc định chỉ chạy khi có giao dịch phù hợp. Nếu cần xử lý bất đồng bộ, có thể kết hợp cấu hình executor và Async, đồng thời thiết kế cơ chế xử lý lỗi, retry và quan sát tác vụ nền.
+This example illustrates event structure; `Product`, `ProductRepository`, and transaction configuration must be supplied by the application. By default, transactional listeners execute only when an active transaction is present. If asynchronous processing is needed, combine an executor configuration and `@Async`, alongside error handling, retries, and observability for background tasks.
 
-Application event giúp các thành phần trong cùng ứng dụng ít phụ thuộc trực tiếp hơn. Nó không tự động trở thành message broker bền vững và không bảo đảm sự kiện được chuyển đến hệ thống khác sau khi tiến trình bị dừng.
+Application events reduce direct coupling between components within the same application. They do not automatically become a durable message broker and do not guarantee delivery to external systems after a process terminates.
 
-### 7.2. View của ứng dụng web request–response
+### 7.2. Views in Request–Response Web Applications
 
-Trong ứng dụng Spring MVC dùng template phía máy chủ, mỗi HTTP request thường tạo một luồng xử lý: Controller gọi service, lấy dữ liệu mới, đưa dữ liệu vào Model của Spring MVC rồi render View. Vì vậy, View thường không cần đăng ký listener sống lâu với domain Model. Request tiếp theo chỉ cần truy vấn trạng thái mới từ service.
+In a Spring MVC application using server-side templates, each HTTP request typically runs a single processing flow: the Controller calls a service, fetches fresh data, places it into Spring MVC's `Model`, and renders the View. Consequently, Views generally do not need to register long-lived listeners on the domain Model. The next request simply queries fresh state from the service.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- Model nghiệp vụ: giữ dữ liệu và quy tắc của miền ứng dụng.
-- org.springframework.ui.Model: vùng chứa thuộc tính mà Controller chuyển cho template trong request hiện tại.
-- View: template hoặc thành phần trình bày kết quả.
+- Business Model: holds the application domain's data and rules.
+- `org.springframework.ui.Model`: attribute container passed by the Controller to the template for the current request.
+- View: template or component presenting the output.
 
-org.springframework.ui.Model không phải cơ chế quan sát thay đổi tự động. Gọi addAttribute chỉ chuẩn bị dữ liệu cho lần render hiện tại; nó không khiến một trình duyệt đang mở tự cập nhật khi dữ liệu ở máy chủ đổi.
+`org.springframework.ui.Model` is not an automatic change-observation mechanism. Calling `addAttribute` only prepares data for the current render; it does not cause an already-open browser tab to refresh automatically when server data changes.
 
-### 7.3. Cập nhật giao diện đang mở bằng WebSocket hoặc Server-Sent Events
+### 7.3. Updating Open UIs with WebSockets or Server-Sent Events
 
-Nếu yêu cầu sản phẩm là nhiều trình duyệt đang mở cùng nhận cập nhật gần thời gian thực, máy chủ cần một kênh truyền dữ liệu đến client. Hai lựa chọn phổ biến:
+If the product requirement is for multiple open browsers to receive near real-time updates, the server needs a communication channel to clients. Two common options:
 
-- **Server-Sent Events (SSE):** máy chủ gửi luồng sự kiện một chiều đến trình duyệt qua kết nối HTTP; phù hợp khi client chủ yếu nhận cập nhật.
-- **WebSocket:** tạo kết nối hai chiều giữa client và máy chủ; phù hợp khi hai phía đều cần trao đổi thường xuyên.
+- **Server-Sent Events (SSE):** the server pushes a one-way event stream to the browser over an HTTP connection; suitable when clients mainly receive updates.
+- **WebSocket:** establishes a two-way connection between client and server; suitable when both sides exchange messages frequently.
 
-Luồng điển hình là: Model hoặc application service tạo sự kiện nghiệp vụ; thành phần xử lý sự kiện xác định những người dùng được phép nhận; máy chủ gửi thông báo qua SSE hoặc WebSocket; client cập nhật phần giao diện liên quan hoặc tải lại dữ liệu mới.
+A typical flow is: the Model or application service produces a business event; a dispatcher component identifies authorized recipients; the server sends notifications over SSE or WebSocket; the client updates the relevant UI portion or re-fetches fresh state.
 
 ~~~mermaid
 flowchart LR
-    U[Thao tác người dùng] --> C[Controller / Use case]
-    C --> M[Model và lưu trữ]
-    M --> E[Sự kiện nghiệp vụ]
-    E --> B[Thành phần phân phối]
-    B --> S[SSE hoặc WebSocket]
-    S --> V1[Trình duyệt A]
-    S --> V2[Trình duyệt B]
+    U[User action] --> C[Controller / Use case]
+    C --> M[Model and storage]
+    M --> E[Business event]
+    E --> B[Dispatcher component]
+    B --> S[SSE or WebSocket]
+    S --> V1[Browser A]
+    S --> V2[Browser B]
 ~~~
 
-Kênh truyền chỉ thông báo rằng có thay đổi hoặc mang dữ liệu đã được phép công bố. Máy chủ vẫn phải xác thực người dùng, kiểm tra quyền theo từng chủ đề hoặc tài nguyên, và tránh gửi trường nội bộ. Khi client nhận sự kiện nhưng đã mất đồng bộ, cách an toàn thường là tải lại trạng thái hiện tại từ API.
+The transport channel only notifies that a change occurred or carries data cleared for publication. The server must still authenticate users, check permissions per topic or resource, and avoid sending internal fields. When a client receives an event after falling out of sync, the safe fallback is usually to reload current state from the API.
 
-## 8. Quản lý vòng đời đăng ký
+## 8. Managing Subscription Lifecycles
 
-Một lỗi phổ biến của Observer là đăng ký listener nhưng không gỡ đăng ký khi thành phần kết thúc vòng đời. Subject giữ tham chiếu đến listener; listener vì thế không thể được thu hồi bộ nhớ và vẫn có thể nhận thông báo ngoài thời gian mong muốn.
+A common Observer bug is registering a listener without unregistering it when the component's lifecycle ends. The Subject retains a reference to the listener; the listener therefore cannot be garbage-collected and can continue receiving notifications beyond its intended lifetime.
 
-Hãy xác định rõ:
+Clarify explicitly:
 
-- Khi nào Observer đăng ký: lúc khởi tạo, lúc màn hình xuất hiện hoặc khi bắt đầu theo dõi một tài nguyên.
-- Khi nào Observer gỡ đăng ký: lúc đóng màn hình, hủy tác vụ hoặc kết thúc phiên làm việc.
-- Ai sở hữu đăng ký: chính Observer, đối tượng điều phối hay một đối tượng subscription có thể đóng.
-- Nếu đăng ký nhiều lần, hệ thống có ngăn listener bị gọi lặp hay không.
+- When the Observer registers: at construction, when the screen mounts, or when starting to watch a resource.
+- When the Observer unregisters: when closing the screen, cancelling the task, or ending the session.
+- Who owns the subscription: the Observer itself, a coordinator object, or a closeable subscription handle.
+- If registered multiple times, whether the system prevents duplicate listener invocations.
 
-Với Java, có thể dùng AutoCloseable như ví dụ ProductPriceView để việc gỡ đăng ký gắn với vòng đời tài nguyên. Với UI framework, hãy dùng lifecycle hook hoặc cơ chế binding/unsubscribe mà framework cung cấp.
+In Java, `AutoCloseable`—as shown in `ProductPriceView`—can tie unregistration to resource lifetime. In UI frameworks, use the lifecycle hooks or binding/unsubscribe mechanisms provided by the framework.
 
-## 9. Những vấn đề cần kiểm soát
+## 9. Issues That Require Control
 
-| Vấn đề | Rủi ro | Cách xử lý |
+| Issue | Risk | Mitigation |
 |---|---|---|
-| Listener không được gỡ | Rò rỉ bộ nhớ, nhận sự kiện sau khi đã đóng | Quản lý đăng ký theo vòng đời và unsubscribe |
-| Listener thực hiện quá nhiều việc | Request bị chậm hoặc nghẽn | Giữ handler ngắn; chuyển tác vụ phù hợp sang nền |
-| Listener ném exception | Các listener sau có thể không được gọi; bên phát có thể thất bại | Quy định chính sách cô lập lỗi, ghi log và retry |
-| Thông báo được phát trước khi giao dịch commit | Bên nhận thực hiện tác dụng phụ cho dữ liệu sẽ rollback | Dùng sự kiện sau commit hoặc Transactional Outbox |
-| Sự kiện bị gửi lặp | Cập nhật, gửi email hoặc tính tiền nhiều lần | Thiết kế consumer idempotent và khóa định danh sự kiện |
-| Sự kiện đến sai thứ tự | Trạng thái dẫn xuất bị lùi về dữ liệu cũ | Dùng phiên bản, sequence hoặc kiểm tra thời điểm cập nhật |
-| Thông báo chứa quá nhiều dữ liệu | Tăng phụ thuộc và nguy cơ lộ thông tin | Gửi payload tối thiểu, kiểm tra quyền trước khi phân phối |
-| Observer sửa Model ngay trong callback | Tạo chuỗi thay đổi lồng nhau hoặc vòng lặp | Tách lệnh thay đổi khỏi callback, giới hạn luồng phản ứng |
-| Phát sự kiện quá rộng | Thành phần không liên quan nhận nhiều thông báo | Dùng loại sự kiện và phạm vi đăng ký cụ thể |
+| Listener never unregistered | Memory leaks, receiving events after disposal | Manage subscriptions by lifecycle and unsubscribe |
+| Listener does too much work | Slow or blocked requests | Keep handlers short; offload suitable tasks to background |
+| Listener throws an exception | Subsequent listeners skipped; publisher fails | Define error isolation policy, logging, and retries |
+| Notification emitted before commit | Subscribers execute side effects for rolled-back data | Use after-commit events or Transactional Outbox |
+| Duplicate event delivery | Repeated updates, emails, or charges | Design idempotent consumers and event IDs |
+| Out-of-order events | Derived state regresses to stale data | Use versions, sequence numbers, or timestamp checks |
+| Notification payload too large | Increased coupling and information leak risk | Send minimal payload; authorize before dispatching |
+| Observer mutates Model inside callback | Nested mutation chains or infinite loops | Separate mutation commands from callbacks; bound reactive flows |
+| Events broadcast too broadly | Unrelated components receive noisy notifications | Use specific event types and scoped subscriptions |
 
-Một listener lỗi không nên âm thầm làm mất dấu sự cố. Tùy yêu cầu, ứng dụng có thể ghi nhận lỗi, tiếp tục gọi listener khác, retry hoặc chuyển thông điệp vào dead-letter queue. Chính sách cần phù hợp với mức quan trọng của sự kiện; thông báo cập nhật một nhãn giao diện có thể được xử lý khác với sự kiện ghi nhận thanh toán.
+A failing listener should never silently swallow incidents. Depending on requirements, the application can log errors, continue invoking independent listeners, retry, or route messages to a dead-letter queue. Policy should match event criticality; updating a UI badge differs from recording a payment event.
 
-## 10. Thiết kế sự kiện có ý nghĩa
+## 10. Designing Meaningful Events
 
-Một sự kiện tốt mô tả điều đã xảy ra, thường dùng tên ở thì quá khứ, chẳng hạn ProductPriceChanged, OrderPlaced hoặc InventoryReserved. Sự kiện nên mang định danh đối tượng, thời điểm hoặc phiên bản khi cần, cùng dữ liệu tối thiểu giúp người nhận xử lý.
+A good event describes something that already happened, typically named in the past tense, such as `ProductPriceChanged`, `OrderPlaced`, or `InventoryReserved`. An event should carry the object identifier, timestamp or version when needed, and minimal data helping subscribers act.
 
-Phân biệt sự kiện với lệnh:
+Distinguish events from commands:
 
-- **Command:** yêu cầu một thành phần thực hiện hành động, ví dụ ChangeProductPrice.
-- **Event:** thông tin một việc đã xảy ra, ví dụ ProductPriceChanged.
+- **Command:** asks a component to perform an action, e.g., `ChangeProductPrice`.
+- **Event:** states that a fact has occurred, e.g., `ProductPriceChanged`.
 
-Command có thể bị từ chối vì dữ liệu không hợp lệ hoặc người dùng không có quyền. Event chỉ nên được phát sau khi điều kiện phát sinh sự kiện đã được thỏa mãn. Người nhận sự kiện không nên hiểu event là yêu cầu tùy ý thay đổi lại Model gốc.
+A command can be rejected due to invalid data or lack of permission. An event should only be emitted after the conditions for that event have been satisfied. Event consumers should not treat an event as a license to arbitrarily mutate the originating Model back.
 
-Không nên phát một sự kiện chung chung như ModelChanged cho mọi thay đổi nếu các bên nhận cần hành vi khác nhau. Sự kiện quá chung buộc Observer kiểm tra nhiều thuộc tính và tạo phụ thuộc vào cấu trúc nội bộ của Model. Sự kiện có ý nghĩa nghiệp vụ giúp hợp đồng giữa bên phát và bên nhận rõ ràng hơn.
+Avoid emitting a generic `ModelChanged` event for every mutation if subscribers need different behaviors. Overly generic events force Observers to inspect many fields and couple them to the Model's internal structure. Business-meaningful events clarify the contract between publishers and subscribers.
 
-## 11. Kiểm thử cơ chế thông báo
+## 11. Testing Notification Mechanisms
 
-Có thể kiểm thử theo các tình huống sau:
+Test scenarios can include:
 
-1. **Thay đổi hợp lệ:** khi giá đổi, listener nhận đúng loại sự kiện và giá trị cũ/mới.
-2. **Không có thay đổi:** gán lại cùng giá trị không tạo thông báo thừa nếu đó là chính sách đã chọn.
-3. **Dữ liệu không hợp lệ:** giá âm bị từ chối và không phát sự kiện thay đổi thành công.
-4. **Đăng ký và gỡ đăng ký:** listener đã gỡ không còn nhận thông báo ở lần thay đổi tiếp theo.
-5. **Nhiều Observer:** tất cả Observer còn đăng ký đều nhận được thông báo theo hợp đồng.
-6. **Lỗi listener:** xác nhận chính sách lỗi đã chọn, chẳng hạn listener độc lập tiếp theo vẫn được gọi hoặc sự kiện được retry.
-7. **Giao dịch:** khi giao dịch rollback, listener yêu cầu AFTER_COMMIT không thực hiện tác dụng phụ.
-8. **Thông báo qua mạng:** kiểm tra quyền nhận sự kiện, khả năng kết nối lại và hành vi tải lại dữ liệu khi client mất đồng bộ.
+1. **Valid change:** when price changes, the listener receives the expected event type and old/new values.
+2. **No-op change:** assigning the same value emits no redundant notification if that is the chosen policy.
+3. **Invalid data:** a negative price is rejected and no success change event is emitted.
+4. **Subscribe and unsubscribe:** an unregistered listener no longer receives notifications on subsequent changes.
+5. **Multiple Observers:** all active registered Observers receive notifications according to contract.
+6. **Listener failure:** verify chosen error policy, such as subsequent independent listeners still running or events being retried.
+7. **Transactions:** when a transaction rolls back, `AFTER_COMMIT` listeners do not execute side effects.
+8. **Network notifications:** test event authorization, reconnection handling, and state reload when clients fall out of sync.
 
-Nên kiểm thử cả kết quả nghiệp vụ lẫn tác dụng phụ. Một bài kiểm thử chỉ xác nhận phương thức listener được gọi chưa đủ để chứng minh View hiển thị đúng trạng thái hoặc hệ thống không gửi dữ liệu cho người dùng sai quyền.
+Test both business outcomes and side effects. A test verifying only that a listener method was invoked does not prove that the View renders the right state or that the system avoids leaking data to unauthorized users.
 
-## 12. Checklist lựa chọn cơ chế
+## 12. Mechanism Selection Checklist
 
-Trước khi triển khai thông báo thay đổi Model, hãy trả lời:
+Before implementing Model change notifications, answer:
 
-- Thành phần nào thực sự cần biết về thay đổi?
-- Chúng cần trạng thái mới nhất hay cần biết chính xác điều gì vừa xảy ra?
-- Thông báo chỉ tồn tại trong một tiến trình hay cần truyền đến trình duyệt/dịch vụ khác?
-- Người dùng có cần thấy kết quả ngay trong request hiện tại không?
-- Listener chạy đồng bộ hay bất đồng bộ, và ai chịu trách nhiệm khi listener lỗi?
-- Sự kiện có cần chờ giao dịch commit hoặc cần lưu bền vững không?
-- Ai quản lý đăng ký và gỡ đăng ký theo vòng đời?
-- Payload có tối thiểu và an toàn với quyền của người nhận không?
-- Hệ thống có kiểm thử trường hợp trùng lặp, sai thứ tự và mất kết nối không?
+- Which components genuinely need to know about the change?
+- Do they need the latest state or exact details of what just happened?
+- Are notifications strictly in-process, or must they reach browsers or other services?
+- Does the user need to see the result immediately in the current request?
+- Do listeners run synchronously or asynchronously, and who handles listener failures?
+- Must events wait for transaction commit or be persisted durably?
+- Who manages subscription registration and cleanup across lifecycles?
+- Is the payload minimal and safe for recipient permissions?
+- Has the system been tested for duplicates, out-of-order delivery, and disconnections?
 
-Observer giúp Model thông báo thay đổi cho những thành phần quan tâm mà không buộc Model phải biết chi tiết cách từng thành phần phản ứng. Trong MVC, điều này hỗ trợ nhiều View cùng phản ánh trạng thái nghiệp vụ. Khi chuyển sang ứng dụng web và hệ thống phân tán, cần chọn thêm cơ chế sự kiện, giao dịch và truyền dữ liệu phù hợp để bảo đảm thông báo đúng thời điểm, đúng người nhận và có thể vận hành đáng tin cậy.
+Observer enables the Model to notify interested components of changes without forcing the Model to know how each component reacts. In MVC, this supports multiple Views reflecting consistent business state. When moving to web applications and distributed systems, pair it with appropriate event, transaction, and transport mechanisms to ensure notifications arrive at the right time, to the right recipients, and operate reliably.

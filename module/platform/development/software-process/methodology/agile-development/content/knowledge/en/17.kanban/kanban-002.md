@@ -1,831 +1,831 @@
-# Kanban: Định nghĩa luồng công việc cùng điểm bắt đầu và kết thúc
+# Kanban: Defining Workflow with Clear Start and Finish Points
 
-Một nhóm phát triển phần mềm có bảng công việc gồm các cột **To do – Doing – Done**. Một thành viên đưa mọi yêu cầu vừa nghe vào Doing, người khác chỉ chuyển thẻ khi bắt đầu lập trình, còn nhóm kiểm thử coi Done là “đã kiểm tra” dù bản sửa chưa được tích hợp. Cuối tháng, nhóm muốn biết một yêu cầu thường mất bao lâu để hoàn thành, nhưng không ai thống nhất **thời điểm công việc thực sự bắt đầu** và **khi nào được xem là kết thúc**. Từ cùng một dữ liệu, mỗi người có thể đưa ra một số liệu khác nhau.
+A software development team has a work board with columns **To do – Doing – Done**. One member moves every newly heard request into Doing, another moves a card only when coding starts, and testers consider Done to mean "checked" even though the fix has not been integrated. At the end of the month, the team wants to know how long a request usually takes to complete, yet no one agrees on **when work actually starts** and **when it counts as finished**. From the exact same data, each person produces a different number.
 
-Trong **Kanban**, hình ảnh các thẻ trên bảng chỉ hữu ích khi nhóm cùng hiểu **Definition of Workflow (DoW) – định nghĩa luồng công việc**: loại việc đi qua hệ thống, ranh giới bắt đầu và kết thúc, các trạng thái nằm giữa, cách kiểm soát công việc đang thực hiện, chính sách di chuyển và kỳ vọng về thời gian hoàn thành. Những quy ước này cho phép đo và cải thiện dòng công việc thay vì tranh luận cảm tính.
+In **Kanban**, visual cards on a board are useful only when the team shares a **Definition of Workflow (DoW)**: the types of work passing through the system, the start and finish boundaries, the states in between, how work in progress is controlled, transition policies, and completion-time expectations. These agreements enable measuring and improving workflow rather than arguing from intuition.
 
-Bài thuộc mô-đun **AGILE_DEVELOPMENT**, tập trung phát triển phần mềm thích ứng bằng phản hồi sớm, giao sản phẩm tăng dần, cải tiến liên tục, user story, backlog, Scrum, Kanban, XP và các chỉ số dòng công việc. Trọng tâm của bài là **định nghĩa luồng công việc với điểm bắt đầu và kết thúc rõ ràng**; từ đó mới có thể sử dụng WIP, work item age, cycle time và throughput một cách nhất quán để ra quyết định.
+This lesson belongs to the **AGILE_DEVELOPMENT** module, focusing on adaptive software development through early feedback, incremental delivery, continuous improvement, user stories, backlogs, Scrum, Kanban, XP, and workflow metrics. Its core focus is **defining a workflow with explicit start and finish points**, which makes it possible to use WIP, work item age, cycle time, and throughput consistently for decision-making.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **Definition of Workflow** và phân biệt luồng công việc thực tế với hình vẽ một bảng Kanban.
-2. Xác định đơn vị công việc (*work item*) và những loại yêu cầu nên được theo dõi trong cùng một hệ thống.
-3. Đặt ranh giới **started** và **finished** có thể quan sát, dùng được cho mọi thành viên.
-4. Phân biệt thời điểm nhận yêu cầu, cam kết xử lý, bắt đầu thực hiện, đạt chuẩn hoàn tất và phát hành giá trị.
-5. Thiết kế các trạng thái trung gian, chính sách chuyển trạng thái, cách xử lý blocked và rework.
-6. Định nghĩa, kiểm soát và giải thích **Work in Progress (WIP)** dựa trên hai ranh giới đã chọn.
-7. Tính đúng **cycle time, work item age, throughput** và diễn giải **Service Level Expectation (SLE)**.
-8. Thử xây một DoW cho luồng phát triển user story hoặc sửa lỗi, nhận diện điểm nghẽn và điều chỉnh quy ước bằng dữ liệu.
+1. Explain the **Definition of Workflow** and distinguish real workflow from simply drawing a Kanban board.
+2. Identify the unit of work (*work item*) and which request types should be tracked within the same system.
+3. Set observable, team-usable **started** and **finished** boundaries.
+4. Distinguish when a request arrives, is selected/committed, starts execution, meets completion standards, and delivers value.
+5. Design intermediate states, transition policies, and rules for handling blocked work and rework.
+6. Define, control, and explain **Work in Progress (WIP)** based on the chosen boundaries.
+7. Correctly calculate **cycle time, work item age, and throughput**, and interpret a **Service Level Expectation (SLE)**.
+8. Draft a DoW for a user story or bug-fixing flow, spot bottlenecks, and adjust agreements using data.
 
-## 2. Definition of Workflow là gì và vì sao cần nó?
+## 2. What Is a Definition of Workflow and Why Is It Needed?
 
-**Definition of Workflow (DoW)** là tập hợp những thỏa thuận mô tả cách **một hạng mục công việc** đi qua hệ thống Kanban từ lúc bắt đầu đến khi kết thúc. Tùy đội và phạm vi dịch vụ, công việc có thể là một user story, lỗi, thay đổi cấu hình, yêu cầu hỗ trợ hoặc một loại work item được xác định rõ.
+A **Definition of Workflow (DoW)** is the set of agreements describing how **a work item** moves through a Kanban system from start to finish. Depending on the team and service scope, a work item may be a user story, bug, configuration change, support request, or another clearly defined item type.
 
-Một DoW có ích cần làm rõ ít nhất các yếu tố:
+A useful DoW clarifies at least the following elements:
 
-| Yếu tố | Câu hỏi cần trả lời | Ví dụ nhóm phát triển ứng dụng workshop |
+| Element | Question to Answer | Workshop App Team Example |
 | --- | --- | --- |
-| **Work items** | Loại hạng mục nào được theo dõi? Đơn vị nào đủ nhỏ để thấy tiến triển? | Một lát cắt user story hoặc một lỗi có điều kiện hoàn tất rõ |
-| **Started / Finished** | Hạng mục đi vào/ra khỏi dòng đang thực hiện ở đâu? | Started khi kéo thẻ sang Doing; Finished khi bản thay đổi đạt chính sách Done |
-| **Trạng thái trong luồng** | Công việc đang ở những bước nào? | Doing, Code review, Verify |
-| **Kiểm soát WIP** | Cách hạn chế công việc đã bắt đầu nhưng chưa xong? | Doing tối đa 3, Review tối đa 2, Verify tối đa 2 |
-| **Chính sách tường minh** | Điều kiện chọn, chuyển, chặn, hoàn tất và xử lý ngoại lệ? | Không kéo thêm nếu WIP đã đầy; Verify chỉ nhận bản đã qua review và build |
-| **SLE** | Dựa trên lịch sử, nhóm kỳ vọng hạng mục thường đi từ started đến finished trong bao lâu? | Mục tiêu dự báo thử: 85% hạng mục cùng loại hoàn tất trong 8 ngày lịch hoặc ít hơn |
+| **Work items** | Which item types are tracked? What unit is small enough to show progress? | A user story slice or a bug with clear completion criteria |
+| **Started / Finished** | Where does an item enter and leave the active flow? | Started when pulled into Doing; Finished when the change meets the Done policy |
+| **Workflow states** | What steps is work moving through? | Doing, Code review, Verify |
+| **WIP control** | How is started-but-unfinished work limited? | Doing max 3, Review max 2, Verify max 2 |
+| **Explicit policies** | What are the rules for selecting, moving, blocking, finishing, and exceptions? | Do not pull more if WIP is full; Verify accepts only reviewed and built changes |
+| **SLE** | Based on history, how long does the team expect an item to take from started to finished? | Trial forecast target: 85% of similar items finish in 8 calendar days or less |
 
-Các con số ở ví dụ đều **giả định**. DoW không phải tài liệu viết một lần rồi bất biến; nó được làm rõ và điều chỉnh khi nhóm quan sát hệ thống làm việc.
+The numbers in the example are **hypothetical**. A DoW is not a write-once, immutable document; it is refined and adapted as the team observes the system working.
 
-### 2.1. Bảng Kanban và DoW không phải một
+### 2.1. A Kanban Board and a DoW Are Not the Same
 
-Bảng chỉ có ba cột có thể giúp **trực quan hóa** nhưng chưa chắc đủ để **định nghĩa**. Nếu hai người khác nhau về ý nghĩa “Doing” và “Done”, dữ liệu thời gian không nhất quán, WIP khó kiểm soát, điểm nghẽn không thể thấy chính xác.
+A three-column board can help **visualize** work without adequately **defining** it. If two people disagree on what "Doing" and "Done" mean, time metrics become inconsistent, WIP is hard to control, and bottlenecks cannot be seen accurately.
 
-Ngược lại, một DoW tốt có thể được thể hiện trên bảng vật lý, phần mềm theo dõi, sơ đồ quy trình hoặc các công cụ phối hợp khác. Công cụ không thay thế sự thống nhất về các ranh giới và chính sách.
+Conversely, a solid DoW can be represented on a physical board, tracking software, a process diagram, or other collaboration tools. Tools never replace shared agreement on boundaries and policies.
 
-### 2.2. Luồng công việc được định nghĩa theo mục đích dịch vụ
+### 2.2. Workflows Are Defined by Service Purpose
 
-Ví dụ, bộ phận tiếp nhận yêu cầu có thể coi “Finished” là **đã phân loại và chuyển tới nhóm thực hiện**. Đội phát triển sản phẩm lại có thể coi “Finished” là **phần mềm đã kiểm thử, tích hợp và sẵn sàng sử dụng**; đội vận hành có thể cần đến **triển khai và xác minh trong môi trường thật**.
+For instance, an intake team might treat "Finished" as **triaged and routed to an execution team**. A product engineering team might treat "Finished" as **tested, integrated, and ready for use**; an operations team might require **deployment and verification in production**.
 
-Không có một điểm kết thúc chung cho mọi dịch vụ. Điều bắt buộc là **phải nói rõ dịch vụ nào đang đo và giá trị gì được coi là đã giao**.
+There is no universal finish point for every service. What is mandatory is **stating clearly which service is measured and what value counts as delivered**.
 
-## 3. Trước tiên xác định đúng work item
+## 3. First Define the Right Work Item
 
-Định nghĩa điểm bắt đầu và kết thúc chỉ có ý nghĩa khi nhóm biết **một đơn vị công việc là gì**.
+Defining start and finish points makes sense only when the team knows **what one unit of work is**.
 
-### 3.1. Những đơn vị thường gặp
+### 3.1. Common Units of Work
 
-- **User story:** một hành vi hoặc lát cắt giá trị người dùng có thể kiểm chứng.
-- **Bug:** một hành vi sai cần được tái hiện, sửa và kiểm tra theo quy tắc.
-- **Thay đổi kỹ thuật:** cải thiện nền tảng, kiểm thử hoặc khả năng vận hành có phạm vi và điều kiện hoàn tất.
-- **Yêu cầu hỗ trợ:** một vấn đề khách hàng hoặc bộ phận nội bộ cần xử lý đến kết quả được xác định.
-- **Phép thử khám phá:** nghiên cứu có giới hạn nhằm trả lời câu hỏi hoặc giảm bất định, không giả vờ đó là một chức năng sản phẩm đã phát hành.
+- **User story:** a verifiable user behavior or slice of value.
+- **Bug:** incorrect behavior to be reproduced, fixed, and verified against rules.
+- **Technical change:** a platform, testing, or operability improvement with defined scope and completion criteria.
+- **Support request:** a customer or internal issue to resolve to a defined outcome.
+- **Discovery experiment:** timeboxed research to answer a question or reduce uncertainty, without pretending it is a shipped product feature.
 
-Nếu một nhóm trộn các yêu cầu 15 phút với chương trình phát triển ba tháng và gọi tất cả là “một ticket”, throughput hoặc cycle time trung bình có thể đánh lừa. Có thể **phân loại theo work item type**, chia hạng mục lớn thành lát cắt đủ dùng hoặc theo dõi các luồng riêng nếu cách xử lý và kỳ vọng rất khác nhau.
+If a team mixes 15-minute requests with three-month programs and calls every one "a ticket," average throughput or cycle time becomes misleading. You can **classify by work item type**, split large items into usable slices, or track separate flows when handling and expectations differ greatly.
 
-### 3.2. Một item cần có ranh giới nội dung
+### 3.2. An Item Needs Content Boundaries
 
-Một user story ví dụ:
+An example user story:
 
-> Là học viên đăng ký workshop, tôi muốn nhìn thấy yêu cầu của mình đang chờ hay đã được xác nhận, để không phải nhắn hỏi ban tổ chức sau khi gửi.
+> As a student registering for a workshop, I want to see whether my request is pending or confirmed, so I do not have to message the organizers after submitting.
 
-Đơn vị công việc này có thể có:
-- Người dùng và lợi ích cụ thể.
-- Trường hợp thành công và trường hợp lỗi.
-- Các quy tắc quyền truy cập và trạng thái.
-- Điều kiện kiểm chứng và tiêu chuẩn hoàn tất.
-- Người hoặc nhóm chịu trách nhiệm đưa nó qua dòng công việc.
+This unit of work can include:
+- Specific user and benefit.
+- Success case and error cases.
+- Access-control and status rules.
+- Verification criteria and completion standards.
+- The person or group responsible for moving it through the workflow.
 
-Ngược lại, “nâng cấp toàn bộ hệ thống đăng ký” quá lớn và khó dự báo như một work item duy nhất. Trước khi dùng số liệu Kanban, cần chọn kích thước hạng mục phù hợp với dịch vụ.
+By contrast, "upgrade the entire registration system" is too large and hard to forecast as a single work item. Before relying on Kanban metrics, choose item sizes suited to the service.
 
-### 3.3. Một vấn đề có thể tạo nhiều work item nhưng không được đếm trùng
+### 3.3. One Problem Can Create Multiple Work Items, Without Double Counting
 
-Một yêu cầu ban đầu có thể được chia thành **xem trạng thái**, **xác nhận chỗ**, **thông báo khi trạng thái thay đổi**. Nếu đây là những phần có giá trị và điều kiện hoàn tất riêng, chúng có thể được theo dõi là nhiều item.
+An initial request might split into **view status**, **confirm seat**, and **notify on status change**. If these parts carry distinct value and completion criteria, they can be tracked as separate items.
 
-Tuy nhiên, không nên vừa đếm “epic đăng ký” như một item hoàn tất vừa đếm ba story con như ba item độc lập trong cùng thống kê throughput khi mục tiêu là đếm **đơn vị giao giá trị ở cùng mức**. Cần xác định **mức công việc nào được đưa vào tập đo**.
+However, do not count "registration epic" as one finished item alongside three child stories as three independent items in the same throughput count when the goal is measuring **value-delivery units at the same level**. Define **which work level enters the measurement set**.
 
-## 4. Xác định điểm bắt đầu: khi nào công việc thực sự vào luồng?
+## 4. Defining the Start Point: When Does Work Actually Enter Flow?
 
-**Started point** là thời điểm một work item được xem là đã bắt đầu theo DoW. Nó là ranh giới thống nhất để tính **WIP**, **work item age** và **cycle time**.
+The **started point** is when a work item is considered started under the DoW. It provides the agreed boundary for calculating **WIP**, **work item age**, and **cycle time**.
 
-Nhiều nhóm nhầm ba thời điểm khác nhau:
+Many teams confuse three distinct moments:
 
-1. **Nhận yêu cầu (arrival):** khách hàng gửi phản hồi hoặc một ý tưởng xuất hiện.
-2. **Chọn/cam kết sẽ xử lý (commitment hoặc selection):** nhóm quyết định ưu tiên và có thể đưa vào hàng chờ sẵn sàng.
-3. **Bắt đầu theo DoW (started):** work item vượt ranh giới được định nghĩa và được tính vào WIP.
+1. **Arrival:** a customer submits feedback or an idea emerges.
+2. **Selection / commitment:** the team decides to prioritize it and perhaps places it in a ready queue.
+3. **Started per DoW:** the work item crosses the defined boundary and begins counting in WIP.
 
-Các mốc này **có thể trùng nhau hoặc khác nhau** tùy hệ thống. Không thể nhìn nhãn “To do” rồi khẳng định công việc đã bắt đầu nếu DoW chưa nói rõ.
+These milestones **may coincide or differ** depending on the system. You cannot look at a "To do" label and claim work has started unless the DoW specifies it.
 
-### 4.1. Ví dụ định nghĩa started khi kéo vào Doing
+### 4.1. Example: Defining Started When Pulled into Doing
 
-Nhóm workshop đặt chính sách:
+The workshop team sets the policy:
 
-> **Started = thời điểm một PBI đã đủ rõ được Developers kéo từ Ready vào Doing, có khả năng thực sự được xử lý và bắt đầu tính trong giới hạn WIP.**
+> **Started = the moment a sufficiently clear PBI is pulled by Developers from Ready into Doing, can genuinely be worked on, and begins counting under the WIP limit.**
 
-Trong quy ước này:
-- Mục trong **Intake** và **Ready** **chưa started**.
-- Mục trong **Doing**, **Review**, **Verify** đều **đã started**.
-- Mục bị **blocked** sau khi started **vẫn tính WIP** và tiếp tục già đi theo thời gian.
-- Ngày nhận ý tưởng không được tự động dùng làm ngày started.
+Under this convention:
+- Items in **Intake** and **Ready** are **not yet started**.
+- Items in **Doing**, **Review**, and **Verify** are **started**.
+- Items **blocked** after starting **still count as WIP** and continue aging over time.
+- Idea intake date is not automatically used as the started date.
 
-Định nghĩa này có thể phù hợp khi nhóm muốn đo thời gian thực hiện sau khi đã đủ điều kiện bắt đầu. Nó **không đo toàn bộ thời gian khách hàng chờ** từ lúc gửi yêu cầu; để làm điều đó cần ghi thêm mốc arrival và định nghĩa chỉ số tương ứng.
+This definition works well when the team wants to measure execution time once items are ready to begin. It **does not measure the entire time customers waited** from request submission; for that, record the arrival timestamp and define the corresponding metric.
 
-### 4.2. Một lựa chọn khác: started tại điểm cam kết
+### 4.2. Another Option: Started at the Commitment Point
 
-Một nhóm xử lý sự cố có thể chọn **Started = khi chấp nhận yêu cầu vào hệ thống dịch vụ đang quản lý** dù item còn chờ phân công. Trong trường hợp này hàng đợi **sau điểm cam kết** cũng nằm trong WIP, nếu work item đã started.
+An incident-handling team may choose **Started = when the request is accepted into the managed service system**, even if it still waits for assignment. In that case, queues **after the commitment point** are inside WIP because the work item has started.
 
-Hai lựa chọn đều có thể có mục đích hợp lý; nhưng **dữ liệu sẽ khác**. Không được dùng cycle time của lựa chọn thứ nhất để so trực tiếp với lựa chọn thứ hai rồi kết luận nhóm nào nhanh hơn.
+Both choices can serve valid purposes, yet **their data will differ**. Never compare cycle time from the first option directly against the second and conclude one team is faster.
 
-### 4.3. Những câu hỏi cần giải quyết khi chọn started
+### 4.3. Questions to Settle When Choosing Started
 
-1. Đâu là **dịch vụ** đang được đo: sàng lọc, phát triển, phát hành hay hỗ trợ?
-2. Trước ranh giới, ai sở hữu việc ra quyết định ưu tiên?
-3. Khi item vượt ranh giới, nhóm có thật sự nhận trách nhiệm đưa nó đến finished?
-4. Những trạng thái hàng chờ nào nằm **sau started**?
-5. Blocked, chuyển người thực hiện hoặc chờ xác nhận có khiến item quay về trạng thái “chưa started” không? Thông thường **không nên xóa lịch sử bắt đầu** để làm đẹp số liệu.
-6. Hệ thống có thể ghi nhận dấu thời gian started đáng tin không?
+1. Which **service** is being measured: triage, development, release, or support?
+2. Before the boundary, who owns prioritization decisions?
+3. Once an item crosses the boundary, does the team genuinely take responsibility for driving it to finished?
+4. Which queue states sit **after started**?
+5. Do blocking, reassignment, or waiting for confirmation move the item back to "not started"? Usually **you should not erase start history** to make metrics look good.
+6. Can the system capture reliable started timestamps?
 
-**Dấu hiệu tốt:** mọi thành viên có thể trả lời nhất quán “item này đã bắt đầu chưa?” chỉ bằng trạng thái và chính sách đã công bố.
+**A good sign:** every team member can consistently answer "has this item started?" using only published states and policies.
 
-## 5. Xác định điểm kết thúc: khi nào hạng mục thực sự finished?
+## 5. Defining the Finish Point: When Is an Item Truly Finished?
 
-**Finished point** là thời điểm item thoát khỏi dòng theo một **điều kiện hoàn tất rõ ràng**. Ranh giới này quyết định thời gian kết thúc cho cycle time và hạng mục nào được tính trong throughput.
+The **finished point** is when an item exits the flow under an **explicit completion condition**. This boundary sets the end timestamp for cycle time and determines which items count toward throughput.
 
-### 5.1. “Code complete”, “Done” và “delivered” có thể khác nhau
+### 5.1. "Code Complete," "Done," and "Delivered" May Differ
 
-Một thay đổi phần mềm có thể trải qua:
+A software change can pass through:
 
-| Mốc | Ý nghĩa | Có luôn là finished không? |
+| Milestone | Meaning | Is It Always Finished? |
 | --- | --- | --- |
-| **Code complete** | Lập trình viên đã viết xong mã dự kiến | Không; review, tích hợp, kiểm thử có thể còn thiếu |
-| **Review complete** | Mã đã được rà soát theo chính sách | Không nếu còn kiểm thử hoặc công việc khác |
-| **Meets DoD** | Increment đạt chuẩn chất lượng chung theo định nghĩa của nhóm | Có thể là finished nếu DoW đo tới trạng thái sẵn sàng bàn giao |
-| **Released / deployed** | Thay đổi đã được triển khai tới môi trường/nhóm người dùng xác định | Có thể là finished nếu DoW đo tới phát hành |
-| **Verified in use** | Bản triển khai được xác minh hoạt động theo yêu cầu trong phạm vi đã định | Có thể là finished nếu dịch vụ bao gồm xác minh sau phát hành |
-| **Outcome achieved** | Người dùng thực sự nhận lợi ích kỳ vọng | Thường cần đo riêng theo thời gian; không nên buộc mọi work item chờ kết quả dài hạn mới finished |
+| **Code complete** | Programmer finished writing expected code | No; review, integration, and testing may still be missing |
+| **Review complete** | Code has been reviewed per policy | No if testing or other work remains |
+| **Meets DoD** | Increment meets the team's shared quality standard | Can be finished if DoW measures up to handoff-ready state |
+| **Released / deployed** | Change deployed to a defined environment or user group | Can be finished if DoW measures through release |
+| **Verified in use** | Deployment verified working as required within defined scope | Can be finished if the service includes post-release verification |
+| **Outcome achieved** | Users actually realize expected benefit | Usually tracked separately over time; do not force every work item to wait for long-term outcomes to count as finished |
 
-Với nhóm vận hành sản phẩm cần biết **người dùng có thể sử dụng thay đổi khi nào**, finished có thể là “đã triển khai và xác minh”. Với nhóm phát triển tạo Increment đáp ứng DoD và bàn giao cho đội phát hành riêng, finished có thể là “sẵn sàng phát hành”. Phải **nêu rõ phạm vi và tránh gọi một mốc này bằng tên mốc kia**.
+For a product team needing to know **when users can use a change**, finished may be "deployed and verified." For a development team creating a DoD-compliant Increment and handing it to a separate release team, finished may be "ready for release." Always **state the scope clearly and avoid calling one milestone by another's name**.
 
-### 5.2. Ví dụ chính sách finished đủ kiểm chứng
+### 5.2. Example of a Verifiable Finished Policy
 
-Nhóm workshop quyết định đo **dịch vụ phát triển và phát hành một lát cắt**:
+The workshop team decides to measure **the service of developing and releasing a slice**:
 
-> **Finished = thay đổi đã đạt Definition of Done, được đưa vào môi trường phục vụ người dùng mục tiêu và bước xác minh sau triển khai theo chính sách đã hoàn tất.**
+> **Finished = the change meets the Definition of Done, has been deployed to the target user environment, and post-deployment verification under policy is complete.**
 
-DoW của nhóm vì thế cần chứa trạng thái hoặc hoạt động phát hành và xác minh ở phía trước finished. Một story mới chỉ “đã merge” sẽ **chưa finished** theo quy ước này.
+The team's DoW must therefore include release and verification states or activities before finished. A story that is only "merged" is **not finished** under this rule.
 
-Nếu nhóm khác chỉ đo tới “sẵn sàng phát hành”, cần dùng nhãn và chỉ số riêng, không mặc định hai ranh giới tương đương.
+If another team measures only up to "ready to release," use distinct labels and metrics rather than assuming the two boundaries are equivalent.
 
-### 5.3. Điều gì xảy ra với hạng mục bị hủy hoặc không còn cần?
+### 5.3. What Happens to Cancelled or No-Longer-Needed Items?
 
-Một work item có thể được **hủy, loại vì trùng, hoặc trở nên không còn phù hợp** trước khi hoàn tất giá trị.
+A work item may be **cancelled, closed as duplicate, or become irrelevant** before delivering value.
 
-Đừng đếm việc hủy như **completed throughput** nếu hệ thống đo số yêu cầu đã được phục vụ. Nên có kết quả phân biệt:
-- **Finished successfully:** đạt điều kiện hoàn tất của loại item.
-- **Cancelled/withdrawn:** có quyết định bỏ vì không còn giá trị, trùng hoặc thay đổi bối cảnh.
-- **Superseded/merged:** được thay bởi mục khác và có liên kết.
-- **Rejected:** không đủ điều kiện tiếp nhận hoặc không phù hợp dịch vụ.
+Do not count cancellations as **completed throughput** if the system measures served requests. Distinguish outcomes:
+- **Finished successfully:** satisfied completion conditions for that item type.
+- **Cancelled / withdrawn:** decided to drop because it lost value, was duplicated, or context changed.
+- **Superseded / merged:** replaced by another item and linked.
+- **Rejected:** ineligible for intake or outside the service scope.
 
-Nếu mục tiêu đo là **thời gian xử lý yêu cầu sàng lọc**, quyết định từ chối cũng có thể được xem là kết thúc thành công của **dịch vụ sàng lọc**. Vì thế phải xác định chính xác dịch vụ và tập item đo, tránh coi mọi nhãn “Closed” là cùng một loại hoàn tất.
+If the measurement goal is **triage request handling time**, a rejection decision may count as a successful finish of the **triage service**. Therefore specify the exact service and measured item set, rather than treating every "Closed" label as the same completion type.
 
-### 5.4. Công việc phải làm lại sau khi Finished
+### 5.4. Rework After Finished
 
-Nếu sản phẩm sau khi finished có lỗi mới, nhóm có thể tạo một bug liên kết. Nếu item bị đưa trở lại trước ranh giới finished vì phát hiện chưa thực sự đạt chính sách hoàn tất, cần ghi nhận đó là **reopen** theo quy ước và sửa dữ liệu phù hợp; không xóa dấu vết hoặc tạo throughput giả.
+If a product exhibits a new defect after finished, the team can create a linked bug. If an item is returned behind the finished boundary because it never truly met completion policy, record a **reopen** per convention and correct the data appropriately—without erasing history or fabricating throughput.
 
-Nhóm nên thống nhất:
-- Reopen trước hay sau khi thực sự hoàn tất?
-- Item mới hay cùng một item?
-- Cách ghi lịch sử để không đếm hai lần?
-- Chất lượng sản phẩm được theo dõi ra sao?
+The team should agree on:
+- Was it reopened before or after genuine completion?
+- New item or the same item?
+- How is history recorded to avoid double counting?
+- How is product quality tracked?
 
-## 6. Vẽ dòng công việc thực tế từ started tới finished
+## 6. Mapping the Real Workflow from Started to Finished
 
-Một DoW cần chứa **các trạng thái mà item đi qua**, trong đó **điểm bắt đầu và kết thúc được đánh dấu rõ ràng**.
+A DoW needs **the states an item moves through**, with **start and finish points clearly marked**.
 
-### 6.1. Ví dụ luồng phần mềm có cả bước phát hành
+### 6.1. Example Software Flow Including Release
 
 ~~~mermaid
 flowchart LR
-    A[Intake: tiếp nhận] --> B[Ready: đủ rõ]
-    B -->|Started| C[Doing: phát triển]
+    A[Intake] --> B[Ready: clear enough]
+    B -->|Started| C[Doing: development]
     C --> D[Review]
-    D --> E[Verify: tích hợp, kiểm thử]
-    E --> F[Release: triển khai, xác minh]
+    D --> E[Verify: integration, testing]
+    E --> F[Release: deploy, verify]
     F -->|Finished| G[Done]
-    D -->|Cần sửa| C
-    E -->|Lỗi phát hiện| C
+    D -->|Fixes needed| C
+    E -->|Defect found| C
 ~~~
 
-Với luồng này:
+With this flow:
 
-- **Intake và Ready** ở **trước started**, không nằm trong WIP của dịch vụ phát triển đã định nghĩa.
-- **Doing, Review, Verify, Release** nằm **sau started và trước finished**, nên đều thuộc WIP.
-- **Done** nằm **sau finished**, không còn thuộc WIP.
-- Quay lại Doing do lỗi không tạo một lần bắt đầu mới; **tuổi work item tiếp tục**.
-- Chờ review hoặc chờ release có thể là **trạng thái hàng đợi** đáng phân biệt nếu dữ liệu cho thấy đó là điểm nghẽn.
-- Nếu phát hành không thuộc trách nhiệm nhóm, cần điều chỉnh finished và tên luồng cho đúng phạm vi đang quản lý.
+- **Intake and Ready** sit **before started** and are outside WIP for the defined development service.
+- **Doing, Review, Verify, Release** sit **after started and before finished**, so all count toward WIP.
+- **Done** sits **after finished** and is no longer in WIP.
+- Returning to Doing due to a defect does not create a new start; **work item age keeps running**.
+- Waiting for review or waiting for release can be distinct **queue states** if data show they are bottlenecks.
+- If release lies outside the team's responsibility, adjust the finished point and flow name to match the managed scope.
 
-Sơ đồ không nói rằng mọi sản phẩm đều phải có đúng bảy trạng thái. **Chọn trạng thái đủ để nhìn thấy dòng việc và có quyết định phù hợp**, không thiết kế một bảng với hàng chục cột chỉ để mô phỏng mọi thao tác nhỏ.
+The diagram does not claim every product must have exactly seven states. **Choose states sufficient to see the flow and make sound decisions**, rather than designing a board with dozens of columns just to mimic every tiny action.
 
-### 6.2. Một bảng Kanban minh họa
+### 6.2. An Illustrative Kanban Board
 
 ~~~text
-TRƯỚC STARTED                 ĐÃ STARTED / ĐANG TÍNH WIP                  SAU FINISHED
+BEFORE STARTED                STARTED / COUNTING IN WIP                     AFTER FINISHED
 +---------+---------+     +----------+----------+----------+----------+     +-------+
 | Intake  | Ready   | --> | Doing    | Review   | Verify   | Release  | --> | Done  |
 |         |         |     | WIP <= 3 | WIP <= 2 | WIP <= 2 | WIP <= 1 |     |       |
 +---------+---------+     +----------+----------+----------+----------+     +-------+
-                                ^ Bắt đầu                           Kết thúc ^
+                                ^ Start                           Finish ^
 ~~~
 
-Các giới hạn **3, 2, 2, 1** là ví dụ do nhóm thử, không phải “quy định Kanban”. Nếu một item bị blocked trong Review thì nó **vẫn chiếm WIP Review** theo chính sách minh họa này. Cách hiển thị blocked nên rõ, chẳng hạn gắn dấu và ghi lý do/ngày bắt đầu chờ.
+Limits of **3, 2, 2, 1** are trial examples set by the team, not "Kanban rules." If an item is blocked in Review, it **still occupies Review WIP** under this illustrative policy. Blocked visibility should be explicit, such as adding a flag and noting the reason and start date of the wait.
 
-### 6.3. Đừng chỉ vẽ quy trình lý tưởng
+### 6.3. Don't Map Only the Ideal Process
 
-Để định nghĩa DoW phản ánh sự thật, nhóm nên đi theo **hai hoặc ba hạng mục vừa hoàn thành**:
-- Chúng thực sự đi qua những ai/bước nào?
-- Có chờ tích hợp, kiểm thử, triển khai hoặc xác nhận từ bên ngoài?
-- Những chỗ “đang làm” thực chất chỉ là xếp hàng đợi?
-- Có vòng sửa lại nào thường xuyên xảy ra?
-- Có hạng mục bỏ bảng để xử lý qua chat hoặc nhảy thẳng sang Done?
+To define a DoW that reflects reality, trace **two or three recently completed items**:
+- Whom and what steps did they actually pass through?
+- Did they wait on integration, testing, deployment, or external sign-off?
+- Which "in progress" steps were actually queues?
+- Did recurring rework loops occur?
+- Did items bypass the board via chat or jump straight to Done?
 
-Nếu bỏ những chỗ chờ thật ra khỏi DoW, số liệu có thể đẹp nhưng nhóm không nhìn thấy nguyên nhân giao hàng chậm.
+Leaving real waits out of the DoW may make metrics look neat while hiding why delivery is slow.
 
-## 7. Chính sách chuyển trạng thái: rõ ràng hơn tên cột
+## 7. Transition Policies: Clearer Than Column Names
 
-Một DoW cần **chính sách tường minh** để mọi người biết khi nào một item đủ điều kiện chuyển sang trạng thái tiếp theo. Chính sách có thể ngắn nhưng phải có thể quan sát và kiểm tra.
+A DoW needs **explicit policies** so everyone knows when an item qualifies to move to the next state. Policies can be brief, provided they are observable and verifiable.
 
-| Chuyển tiếp | Chính sách ví dụ | Vì sao cần |
+| Transition | Example Policy | Why Needed |
 | --- | --- | --- |
-| Intake → Ready | Người dùng/vấn đề đã xác định, có ví dụ cơ bản và quyền ưu tiên rõ | Tránh kéo một yêu cầu quá mơ hồ vào xử lý |
-| Ready → Doing (**started**) | WIP Doing còn chỗ, item là lựa chọn tiếp theo theo chính sách, người thực hiện sẵn sàng | Kiểm soát việc bắt đầu và ghi dấu thời gian đáng tin |
-| Doing → Review | Thay đổi có mã hoặc sản phẩm cần review, có kiểm thử phù hợp và mô tả rõ | Không đẩy một việc chưa đủ điều kiện cho người review |
-| Review → Verify | Review đạt, phần thay đổi đã được tích hợp theo chính sách | Kiểm thử trên trạng thái nhất quán |
-| Verify → Release | Điều kiện chấp nhận, DoD và chuẩn phát hành liên quan được đáp ứng | Bảo vệ chất lượng trước khi người dùng nhận thay đổi |
-| Release → Done (**finished**) | Triển khai và kiểm tra sau triển khai thành công trong phạm vi đã thống nhất | Finished gắn với dịch vụ đã định nghĩa |
-| Bất kỳ trạng thái đang làm → Blocked | Có trở ngại khiến item không thể tiến triển theo chính sách; ghi lý do và người xử lý | Nhìn thấy rủi ro thay vì che trong cột Doing |
-| Review/Verify → Doing | Phát hiện cần sửa; ghi kết quả và nguyên nhân, giữ ngày started gốc | Không coi việc làm lại là item mới hoặc tự “reset” cycle time |
+| Intake → Ready | User/problem identified, basic examples exist, priority clear | Avoid pulling vague requests into execution |
+| Ready → Doing (**started**) | Doing WIP has space, item is next by policy, implementer ready | Control starts and capture reliable timestamps |
+| Doing → Review | Change has code/artifact for review, appropriate tests, and clear notes | Avoid pushing unready work onto reviewers |
+| Review → Verify | Review passed, change integrated per policy | Test on a consistent integrated state |
+| Verify → Release | Acceptance criteria, DoD, and relevant release checks met | Protect quality before users receive changes |
+| Release → Done (**finished**) | Deployment and post-deploy checks succeed within agreed scope | Tie Finished to the defined service |
+| Any active state → Blocked | Impediment prevents progress per policy; record reason and owner | Make risks visible instead of hiding them in Doing |
+| Review/Verify → Doing | Rework needed; record result and cause, preserve original started date | Avoid treating rework as a new item or resetting cycle time |
 
-Bảng là gợi ý áp dụng. Nếu sản phẩm yêu cầu kiểm soát bảo mật, quy định nghiệp vụ hoặc kiểm thử hiệu năng ở mức cụ thể, phải làm rõ điều đó trong DoD và chính sách vận hành phù hợp; không được suy rằng vài dòng điều kiện ở ví dụ đủ cho mọi hệ thống.
+This table is a starting suggestion. If a product requires security controls, regulatory rules, or specific performance testing, capture them in the DoD and operating policies; never assume a few example lines suffice for every system.
 
-### 7.1. Chính sách “Ready” cần cân bằng
+### 7.1. "Ready" Policies Need Balance
 
-Quá dễ: mọi ý tưởng, kể cả câu “làm app tốt hơn”, đều được đưa vào Ready. Hệ quả là Developers bắt đầu rồi chờ làm rõ.
+Too loose: every idea—even "make the app better"—enters Ready. Developers start work and then stall waiting for clarification.
 
-Quá khó: nhóm đòi viết tài liệu dài và thiết kế toàn bộ hệ thống trước khi Ready. Hệ quả là trì hoãn phản hồi và tích lũy công việc chuẩn bị không tạo giá trị.
+Too strict: the team demands lengthy documents and full upfront system design before Ready. Feedback slows down and unvalidated prep work piles up.
 
-Một chính sách hợp lý có thể yêu cầu **vấn đề, đối tượng, ví dụ nghiệp vụ và rủi ro chính**, đồng thời cho phép tiếp tục trao đổi khi làm việc. Tính đủ rõ thay đổi theo loại item; sửa lỗi có thể cần bước tái hiện, story chức năng cần ngữ cảnh người dùng.
+A balanced policy may ask for **problem, target user, business examples, and key risks**, while allowing ongoing conversation during execution. "Clear enough" varies by item type: bug fixes may need reproduction steps, while feature stories need user context.
 
-### 7.2. Quy tắc pull và điều kiện WIP
+### 7.2. Pull Rules and WIP Conditions
 
-**Pull** nghĩa là nhóm kéo một item mới vào phần có năng lực xử lý khi có điều kiện phù hợp, thay vì liên tục được “đẩy” thêm từ bên ngoài bất chấp WIP.
+**Pull** means the team takes a new item into a step with available capacity when conditions are right, instead of continuously having work pushed from outside regardless of WIP.
 
-Ví dụ khi Review đã đạt giới hạn hai item, một item mới ở Doing **không nên được chuyển sang Review chỉ để làm đầy cột** mà cần hợp tác giúp giải phóng khả năng review hoặc điều chỉnh kế hoạch theo chính sách. Nếu Doing đã có ba item, không bắt đầu item thứ tư chỉ vì một cá nhân có thời gian trống trong khi các item cũ đang bị chặn.
+For example, when Review hits its limit of two items, a finished item in Doing **should not be shoved into Review merely to fill space**; instead, collaborate to free review capacity or adjust plans per policy. If Doing already holds three items, do not start a fourth simply because one person is free while older items remain blocked.
 
-Chính sách phải nói rõ **ai có quyền kéo, trạng thái nào có giới hạn, việc khẩn được xử lý ra sao**. Mục tiêu là **hoàn tất công việc hữu ích trước khi bắt đầu thêm**, không phải khiến mỗi cá nhân lúc nào cũng “bận”.
+Policies must state **who can pull, which states have limits, and how urgent items are handled**. The goal is **finishing useful work before starting more**, not keeping every person "busy" at all times.
 
-## 8. WIP: kết quả trực tiếp của ranh giới started/finished
+## 8. WIP: A Direct Consequence of Started/Finished Boundaries
 
-**Work in Progress (WIP)** là **số work items đã bắt đầu nhưng chưa kết thúc** theo DoW tại một thời điểm.
+**Work in Progress (WIP)** is **the number of work items that have started but not finished** under the DoW at a given moment.
 
-Công thức khái niệm:
+Conceptual formula:
 
 ~~~text
-WIP(t) = số item có started_at <= t và chưa finished tại t
+WIP(t) = count of items with started_at <= t and not yet finished at t
 ~~~
 
-Công thức minh họa giả định tất cả item vẫn được theo dõi trong dịch vụ; việc hủy/chuyển ra khỏi luồng cần có chính sách riêng để tránh cộng nhầm.
+This illustrative formula assumes all items remain tracked within the service; cancelled or removed items require separate policies to avoid miscounting.
 
-### 8.1. Một ví dụ đếm WIP
+### 8.1. A WIP Counting Example
 
-Bảng tại thời điểm kiểm tra:
+Board at inspection time:
 
-| Item | Trạng thái | Started? | Finished? | Tính WIP? |
+| Item | State | Started? | Finished? | Counts as WIP? |
 | --- | --- | --- | --- | --- |
-| WK-01 | Intake | Không | Không | Không |
-| WK-02 | Ready | Không | Không | Không |
-| WK-03 | Doing | Có | Không | **Có** |
-| WK-04 | Review | Có | Không | **Có** |
-| WK-05 | Verify, bị blocked | Có | Không | **Có** |
-| WK-06 | Release | Có | Không | **Có** |
-| WK-07 | Done | Có | Có | Không |
-| **Tổng WIP** | | | | **4** |
+| WK-01 | Intake | No | No | No |
+| WK-02 | Ready | No | No | No |
+| WK-03 | Doing | Yes | No | **Yes** |
+| WK-04 | Review | Yes | No | **Yes** |
+| WK-05 | Verify, blocked | Yes | No | **Yes** |
+| WK-06 | Release | Yes | No | **Yes** |
+| WK-07 | Done | Yes | Yes | No |
+| **Total WIP** | | | | **4** |
 
-**Blocked vẫn là WIP** vì khách hàng chưa nhận kết quả và thời gian vẫn đang trôi. Nếu nhóm tự động chuyển blocked về Ready trước started chỉ để giảm WIP, bảng có thể che mất thời gian chờ thật. Trường hợp hủy hoặc tạm dừng dài hạn cần được ghi bằng chính sách rõ thay vì làm biến mất item.
+**Blocked items are still WIP** because customers have not received the outcome and time is still elapsing. Moving blocked items back to Ready before started just to shrink WIP hides real wait time. Cancellations or long-term holds must follow explicit policies instead of vanishing silently.
 
-### 8.2. WIP limit là cơ chế học hỏi, không phải mức tối đa đạo đức
+### 8.2. WIP Limits Are a Learning Mechanism, Not a Moral Rule
 
-Một giới hạn WIP phù hợp giúp:
-- Giảm số việc bị mở cùng lúc nhưng không hoàn tất.
-- Khuyến khích hỗ trợ review, kiểm thử hoặc gỡ chặn.
-- Làm điểm nghẽn lộ ra thay vì tích lũy hàng chờ ẩn.
-- Giảm chuyển ngữ cảnh và tạo cơ hội giao giá trị thường xuyên.
+An appropriate WIP limit helps:
+- Reduce items opened simultaneously without finishing.
+- Encourage helping with review, testing, or unblocking.
+- Surface bottlenecks instead of accumulating hidden queues.
+- Cut context switching and create opportunities for frequent value delivery.
 
-Nhưng đặt giới hạn quá thấp mà không xét năng lực, loại công việc hoặc phụ thuộc có thể tạo ràng buộc không hữu ích. DoW cần được thử nghiệm, quan sát và điều chỉnh theo dữ liệu.
+Setting limits too low without considering capacity, work types, or dependencies can create unhelpful constraints. A DoW must be tested, observed, and tuned with data.
 
-### 8.3. Tổng WIP và giới hạn từng trạng thái
+### 8.3. Total WIP and Per-State Limits
 
-Nếu nhóm có giới hạn Doing 3, Review 2, Verify 2 và Release 1, **tổng năng lực trạng thái tối đa theo cấu hình là 8**, nhưng không phải lúc nào WIP thực tế cũng là 8. Có thể đặt thêm **giới hạn WIP toàn luồng** nếu hữu ích, tuy nhiên phải ghi rõ chính sách khi các giới hạn tương tác với nhau.
+If a team sets limits of Doing 3, Review 2, Verify 2, and Release 1, **configured state-capacity sum is 8**, though actual WIP need not always sit at 8. A **workflow-wide WIP limit** can also be added when useful, provided policy clarifies how limits interact.
 
-Ví dụ, muốn giảm tình trạng mở quá nhiều việc, nhóm có thể thử WIP tổng bằng 5 trong khi vẫn giữ các giới hạn cột. Khi đó tổng 5 mới là ngưỡng toàn luồng cần quan sát; không được hiểu bốn giới hạn cột như bốn mục tiêu phải luôn đạt.
+For instance, to curb starting too much work, the team might trial a total WIP cap of 5 while keeping column limits. Then total 5 becomes the system-wide threshold to watch; four column limits should never be treated as four quotas to fill.
 
-## 9. Các số đo dòng công việc bắt nguồn từ ranh giới đã định nghĩa
+## 9. Flow Metrics Derived from Defined Boundaries
 
-Theo cách đo Kanban, bốn số liệu dòng công việc thường được quan sát là **WIP, throughput, work item age, cycle time**. Các số liệu này chỉ có ý nghĩa nếu **started và finished được dùng nhất quán**.
+Under Kanban measurement, four flow metrics are commonly tracked: **WIP, throughput, work item age, and cycle time**. These metrics are meaningful only when **started and finished are applied consistently**.
 
-### 9.1. Cycle time
+### 9.1. Cycle Time
 
-**Cycle time** là **thời gian đã trôi qua** từ started đến finished của một item **đã hoàn tất**.
+**Cycle time** is **elapsed time** from started to finished for a **completed** item.
 
 ~~~text
 Cycle time = finished_at - started_at
 ~~~
 
-Nếu item bắt đầu lúc 09:00 ngày 3 và finished lúc 09:00 ngày 7 cùng một tháng, cycle time là **4 ngày lịch**. Nếu item chờ review 2 ngày trong đó, **2 ngày chờ vẫn nằm trong cycle time**, vì khách hàng chưa nhận kết quả theo điểm finished đã định nghĩa.
+If an item started at 09:00 on Day 3 and finished at 09:00 on Day 7 of the same month, cycle time is **4 calendar days**. If the item waited 2 days for review in between, **those 2 waiting days remain inside cycle time**, because the customer had not yet received the result at the defined finished point.
 
-Cần ghi rõ đơn vị là **ngày lịch**, **giờ**, hay **ngày làm việc**. Không dùng lẫn 4 ngày lịch với 4 ngày làm việc; cùng một item có thể cho kết quả khác nhau theo hai cách đếm.
+Specify whether units are **calendar days**, **hours**, or **business days**. Do not mix 4 calendar days with 4 business days; the same item yields different counts under the two conventions.
 
-### 9.2. Work item age
+### 9.2. Work Item Age
 
-**Work item age** là thời gian đã trôi qua từ started đến **thời điểm quan sát hiện tại** của một item **chưa finished**:
+**Work item age** is elapsed time from started to **the current observation time** for an **unfinished** item:
 
 ~~~text
-Work item age(t) = t - started_at, nếu item chưa finished
+Work item age(t) = t - started_at, if item is not yet finished
 ~~~
 
-Age trả lời: “Item đang làm này đã tồn tại bao lâu trong hệ thống?”. Nó khác cycle time vì item chưa kết thúc nên **không biết cycle time cuối cùng của nó**.
+Age answers: "How long has this active item been in the system?" It differs from cycle time because the item is unfinished, so **its final cycle time is not yet known**.
 
-Một item có age 9 ngày trong khi hầu hết item cùng loại hoàn tất trong 5 ngày cần được kiểm tra. Điều đó không tự chứng minh có ai làm sai; có thể là phụ thuộc bên ngoài, phạm vi lớn, lỗi chất lượng hoặc một loại công việc khác.
+An item with an age of 9 days when most similar items finish within 5 days needs inspection. That alone does not prove anyone did wrong; it may reflect an external dependency, oversized scope, quality issues, or a different work type.
 
 ### 9.3. Throughput
 
-**Throughput** là **số work items đạt finished** trong một khoảng thời gian đã định nghĩa.
+**Throughput** is **the count of work items reaching finished** within a defined time interval.
 
 ~~~text
-Throughput tuần = số item finished trong tuần đó
+Weekly throughput = count of items finished during that week
 ~~~
 
-Đếm đúng tập item đã định nghĩa. Nếu tuần có ba story hoàn tất và hai yêu cầu được đóng vì trùng, throughput của **dịch vụ giao phần mềm** thường là **3**, không phải 5. Nếu nhóm đo **dịch vụ phân loại yêu cầu** và closed-duplicate là một kết quả hợp lệ của dịch vụ ấy, cần định nghĩa bộ đếm riêng.
+Count the exact defined item set. If a week has three completed stories and two requests closed as duplicates, throughput of the **software delivery service** is normally **3**, not 5. If measuring a **request triage service** where closed-duplicate is a valid outcome of that service, define a separate counter.
 
-### 9.4. Lead time của khách hàng có thể khác cycle time đã chọn
+### 9.4. Customer Lead Time Can Differ from Chosen Cycle Time
 
-Nhóm có thể theo dõi thời gian từ **arrival** đến **finished** để hiểu mức độ chờ của khách hàng. Trong nhiều ngữ cảnh, đó được gọi là *customer lead time* hoặc *lead time*, nhưng phải ghi rõ hai mốc.
+A team may track time from **arrival** to **finished** to understand customer wait time. In many contexts this is called *customer lead time* or *lead time*, provided both endpoints are stated clearly.
 
-Nếu started được đặt sau hàng chờ Ready, thì:
+If started sits after the Ready queue, then:
 
 ~~~text
-Thời gian từ arrival tới finished
-  = thời gian trước started + cycle time từ started tới finished
+Time from arrival to finished
+  = time before started + cycle time from started to finished
 ~~~
 
-Điều này chỉ đúng khi các mốc được ghi theo cùng đơn vị thời gian và không có cách xử lý đặc biệt làm thay đổi tính toán.
+This holds only when milestones use identical time units and no special rule alters the calculation.
 
-**Quan trọng:** Kanban không yêu cầu một cách gọi “lead time” duy nhất cho mọi tổ chức. Khi chia sẻ số liệu, nên ghi rõ **từ sự kiện nào đến sự kiện nào** thay vì chỉ đưa ra con số.
+**Important:** Kanban does not impose one universal definition of "lead time" across all organizations. When sharing metrics, specify **from which event to which event** rather than presenting a bare number.
 
-### 9.5. Bảng dữ liệu mẫu với ranh giới nhất quán
+### 9.5. Sample Data Table with Consistent Boundaries
 
-Giả định nhóm dùng mốc **ngày số 1, 2, 3...** tính theo thời gian lịch, mọi dấu thời gian ở cùng giờ trong ngày:
+Assume the team uses **day numbers 1, 2, 3...** in calendar time, all timestamps at the same hour of day:
 
-| Item | Arrival | Started | Finished / quan sát | Kết quả tính |
+| Item | Arrival | Started | Finished / Observed | Calculation Result |
 | --- | --- | --- | --- | --- |
-| WK-101 | Ngày 1 | Ngày 3 | Finished ngày 7 | Cycle time = 4 ngày; từ arrival = 6 ngày |
-| WK-102 | Ngày 2 | Ngày 4 | Finished ngày 9 | Cycle time = 5 ngày; từ arrival = 7 ngày |
-| WK-103 | Ngày 4 | Ngày 5 | **Chưa finished**, quan sát ngày 12 | Work item age = 7 ngày; chưa có cycle time cuối cùng |
+| WK-101 | Day 1 | Day 3 | Finished Day 7 | Cycle time = 4 days; from arrival = 6 days |
+| WK-102 | Day 2 | Day 4 | Finished Day 9 | Cycle time = 5 days; from arrival = 7 days |
+| WK-103 | Day 4 | Day 5 | **Not finished**, observed Day 12 | Work item age = 7 days; no final cycle time yet |
 
-Tại **thời điểm ngày 12**, nếu chỉ có ba item trên và không có việc nào khác đang mở, **WIP = 1** (WK-103); **throughput toàn khoảng quan sát đến ngày 12 = 2** (WK-101 và WK-102). Khi báo throughput cần nói rõ thời gian bắt đầu của khoảng báo cáo để người khác tái tạo được.
+At **Day 12**, assuming only these three items exist and nothing else is open, **WIP = 1** (WK-103); **throughput across the observation window up to Day 12 = 2** (WK-101 and WK-102). When reporting throughput, state the start of the reporting window so others can reproduce it.
 
-Các con số là **minh họa**. Nếu đổi started từ ngày 3 sang ngày 1 cho WK-101, cycle time sẽ đổi từ 4 thành 6 ngày dù người dùng không nhận kết quả sớm hay muộn hơn; đó là thay đổi **ranh giới đo**, không phải thay đổi hiệu suất thật.
+These numbers are **illustrative**. Changing WK-101's started point from Day 3 to Day 1 shifts cycle time from 4 to 6 days even though the user receives the result neither sooner nor later; that is a **measurement boundary change**, not a change in actual performance.
 
-## 10. Service Level Expectation (SLE): kỳ vọng dựa trên lịch sử
+## 10. Service Level Expectation (SLE): Expectations Based on History
 
-**SLE** là kỳ vọng về **thời gian từ started đến finished** của một work item theo DoW, thường được diễn đạt bằng **một khoảng thời gian và tỷ lệ phần trăm**.
+An **SLE** is an expectation of **time from started to finished** for a work item under the DoW, typically stated as **a duration and a percentage**.
 
-Ví dụ:
+Example:
 
-> **“Theo dữ liệu lịch sử hiện có, khoảng 85% story thuộc loại này hoàn tất trong 8 ngày lịch hoặc ít hơn kể từ khi started.”**
+> **"Based on available historical data, roughly 85% of stories of this type finish in 8 calendar days or less from started."**
 
-SLE có thể được dùng để:
-- Giúp người có liên quan hiểu khả năng hoàn tất **theo xác suất**, không phải một ngày chắc chắn.
-- Nhận diện item có **work item age** đang tiệm cận hoặc vượt mức thường thấy.
-- Hỗ trợ thảo luận loại công việc hoặc điểm nghẽn cần ưu tiên giải quyết.
-- Kiểm tra liệu chính sách WIP và các bước trong luồng có hỗ trợ dự báo đáng tin hơn không.
+An SLE can be used to:
+- Help stakeholders understand completion likelihood **probabilistically**, rather than as a single guaranteed date.
+- Identify items whose **work item age** is approaching or exceeding typical levels.
+- Support discussions on which work types or bottlenecks need priority attention.
+- Check whether WIP policies and workflow steps support more reliable forecasting.
 
-### 10.1. Tạo SLE từ dữ liệu quá khứ
+### 10.1. Creating an SLE from Past Data
 
-Giả sử nhóm có **40 story cùng loại** đã finished và có dấu started/finished đáng tin. Có **34 story** hoàn tất trong **8 ngày lịch hoặc ít hơn**.
+Suppose a team has **40 finished stories of the same type** with reliable started/finished timestamps, and **34 stories** finished in **8 calendar days or less**.
 
 ~~~text
-Tỷ lệ quan sát = 34 / 40 = 0,85 = 85%
-SLE tham khảo = 85% story hoàn tất trong <= 8 ngày lịch
+Observed rate = 34 / 40 = 0.85 = 85%
+Reference SLE = 85% of stories finish in <= 8 calendar days
 ~~~
 
-Đây là **ước lượng kinh nghiệm** dựa trên 40 item, không phải bảo đảm rằng cứ 20 item tới sẽ có đúng 17 item hoàn tất trước hạn. Nếu loại việc, chất lượng dữ liệu, chính sách started hoặc năng lực thay đổi, kỳ vọng cần được xem lại.
+This is an **empirical estimate** from 40 items, not a guarantee that 17 of the next 20 items will finish before the threshold. If work types, data quality, started policy, or capacity change, the expectation must be revisited.
 
-### 10.2. Phân biệt SLE, SLA và deadline
+### 10.2. Distinguishing SLE, SLA, and Deadlines
 
-| Thuật ngữ | Vai trò | Điểm cần tránh nhầm |
+| Term | Role | Misconception to Avoid |
 | --- | --- | --- |
-| **SLE (Service Level Expectation)** | Kỳ vọng dự báo thời gian hoàn tất dựa trên dữ liệu của dòng việc | Không mặc nhiên là lời hứa hợp đồng hoặc hạn chót mỗi item |
-| **SLA (Service Level Agreement)** | Thỏa thuận mức dịch vụ giữa các bên, có thể kèm nghĩa vụ cụ thể | Không tự suy từ một percentile thống kê thành nghĩa vụ pháp lý |
-| **Deadline** | Thời điểm mà một hạng mục cụ thể cần được xử lý theo mục tiêu/ràng buộc | Không phải mọi item cùng loại đều có deadline bằng SLE |
+| **SLE (Service Level Expectation)** | Forecast expectation of completion time based on workflow data | Not automatically a contractual promise or per-item deadline |
+| **SLA (Service Level Agreement)** | Agreed service level between parties, potentially with specific obligations | Do not treat a statistical percentile directly as a legal commitment |
+| **Deadline** | A specific time by which an item must be addressed due to goals or constraints | Not every item of the same type has a deadline equal to the SLE |
 
-Ví dụ một lỗi an toàn phải xử lý trong ngày theo quy trình sự cố có thể cần chính sách riêng, dù SLE thường lệ của bug là một tuần. Không nên áp dụng SLE thông thường như lý do trì hoãn rủi ro đang gây hại.
+For example, a security defect requiring same-day resolution under incident procedures needs its own policy even if standard bug SLE is one week. Never cite a routine SLE as an excuse to delay active risk.
 
-### 10.3. Dùng SLE để kiểm tra các hạng mục đang già đi
+### 10.3. Using SLE to Inspect Aging Items
 
-Nếu SLE là “85% trong 8 ngày” và một story đang có age 10 ngày, nhóm nên hỏi:
-- Nó bị chặn ở trạng thái nào và từ bao giờ?
-- Phạm vi có lớn hơn story thông thường?
-- Cần phối hợp review, test hay làm rõ nghiệp vụ?
-- Liệu có cần trao đổi lại thứ tự hoặc cách xử lý với người phụ trách ưu tiên?
-- Phải báo bên liên quan điều gì về bất định còn lại?
+If the SLE is "85% within 8 days" and a story reaches age 10 days, the team should ask:
+- In which state is it blocked and since when?
+- Is its scope larger than a typical story?
+- Does it need help with review, testing, or business clarification?
+- Should we revisit ordering or handling with the priority owner?
+- What should stakeholders be told about remaining uncertainty?
 
-Không nên tự coi “age 10 > SLE 8” là một cá nhân vi phạm cam kết. **SLE dùng để phát hiện và thảo luận rủi ro**, không thay thế trách nhiệm chất lượng.
+Do not automatically treat "age 10 > SLE 8" as an individual breaking a commitment. **SLE exists to surface and discuss risk**, not replace quality responsibility.
 
-## 11. Xem điểm nghẽn qua bảng và dòng công việc
+## 11. Spotting Bottlenecks Through the Board and Flow
 
-Khi DoW đã có các trạng thái, ranh giới và chính sách, nhóm có thể quan sát **dòng việc thực** để cải tiến.
+Once the DoW defines states, boundaries, and policies, the team can observe **the real workflow** to improve it.
 
-### 11.1. Hàng chờ có thể là phần lớn cycle time
+### 11.1. Queues Often Make Up Most of Cycle Time
 
-Giả sử một story:
-- Doing: 1 ngày.
-- Chờ và thực hiện Review: 3 ngày.
-- Verify: 1 ngày.
-- Chờ triển khai và xác minh: 3 ngày.
+Suppose a story takes:
+- Doing: 1 day.
+- Waiting for and doing Review: 3 days.
+- Verify: 1 day.
+- Waiting for deployment and verification: 3 days.
 
-Tổng cycle time theo DoW từ Doing tới finished là **8 ngày lịch** (giả định các giai đoạn nối tiếp, không chồng lấp). Chỉ tối ưu 1 ngày lập trình có thể không đem lại cải thiện lớn bằng việc xử lý hàng chờ Review hoặc Release. **Đừng chỉ hỏi người lập trình làm sao nhanh hơn**; hãy hỏi item đang chờ ở đâu.
+Total cycle time under the DoW from Doing to finished is **8 calendar days** (assuming sequential, non-overlapping stages). Optimizing 1 day of coding may bring far less gain than addressing the Review or Release queues. **Don't just ask developers how to code faster**; ask where items are waiting.
 
-### 11.2. Phân biệt Doing và Waiting khi có ích
+### 11.2. Distinguish Doing and Waiting When Helpful
 
-Một trạng thái “Review” có thể chứa:
-- Một item đang chờ người nhận review.
-- Một item đang được review.
-- Một item đã review nhưng chờ chỉnh sửa.
+A "Review" state might hold:
+- An item waiting for someone to pick up the review.
+- An item actively being reviewed.
+- An item reviewed and waiting for fixes.
 
-Nếu việc chờ là vấn đề lặp lại, nhóm có thể tách **Waiting for review** và **Review in progress**, hoặc dùng nhãn/tín hiệu để đo trạng thái chờ. Không nhất thiết tạo thêm hai cột ngay; chỉ bổ sung độ chi tiết khi dữ liệu giúp điều hành dòng việc.
+If waiting is a recurring issue, the team can split **Waiting for review** and **Review in progress**, or use tags/signals to measure waiting. You do not have to add two columns immediately; add detail only when data help manage flow.
 
-### 11.3. Phân tích blocked
+### 11.3. Analyzing Blocked Work
 
-Một thẻ blocked nên có:
-1. Lý do và loại cản trở.
-2. Thời điểm bắt đầu bị chặn.
-3. Người/nhóm cần phối hợp.
-4. Hành động tiếp theo và mốc kiểm tra.
-5. Ảnh hưởng đến thời gian giao và hạng mục khác.
+A blocked card should record:
+1. Reason and type of impediment.
+2. When blocking began.
+3. Person or group needed to collaborate.
+4. Next action and check-in timestamp.
+5. Impact on delivery time and other items.
 
-Nếu blocked chỉ là một nhãn màu đỏ nhưng không ai chịu trách nhiệm gỡ chặn, bảng vẫn thiếu chính sách hoạt động. Blocked **không tự dừng đồng hồ cycle time** trừ khi nhóm định nghĩa một chỉ số phụ riêng và nói rõ cách đo.
+If blocked is only a red label with no one accountable for unblocking, the board still lacks an operating policy. Being blocked **does not automatically stop the cycle time clock** unless the team defines a separate sub-metric and states its rule explicitly.
 
-### 11.4. Biểu đồ dòng công việc
+### 11.4. Workflow Charts
 
-Khi dữ liệu đủ tin cậy, nhóm có thể dùng:
-- **Cumulative Flow Diagram (CFD):** diện tích/vệt giữa các đường trạng thái giúp quan sát công việc tích lũy và chỗ tắc.
-- **Cycle time scatterplot:** mỗi item hoàn tất là một điểm theo thời gian và cycle time; xem độ phân tán, xu hướng và ngoại lệ.
-- **Ageing WIP chart:** quan sát những item đang mở có tuổi lớn so với mức thường thấy.
-- **Throughput chart:** đếm số item finished theo tuần hoặc khoảng thích hợp.
+When data are reliable enough, teams can use:
+- **Cumulative Flow Diagram (CFD):** areas/bands between state lines help visualize accumulated work and congestion.
+- **Cycle time scatterplot:** each completed item is plotted by completion date and cycle time to inspect spread, trends, and outliers.
+- **Ageing WIP chart:** monitors open items whose age is high relative to typical ranges.
+- **Throughput chart:** counts finished items per week or suitable interval.
 
-Biểu đồ chỉ có ý nghĩa khi trạng thái phản ánh thực tế và chính sách đo ổn định. Nếu nhóm chuyển các thẻ sang Done hàng loạt vào thứ Sáu dù công việc hoàn tất nhiều ngày trước, thời gian trong biểu đồ bị biến dạng.
+Charts are meaningful only when states reflect reality and measurement rules stay stable. Batch-moving cards to Done every Friday when work finished days earlier distorts chart timing.
 
-## 12. Vận hành DoW cùng ưu tiên, rủi ro và công việc ngoài luồng
+## 12. Operating a DoW with Priorities, Risks, and Unplanned Work
 
-Một bảng Kanban phải đối diện với yêu cầu gấp, công việc bất ngờ, nhiều loại việc và các quyết định ưu tiên thay đổi.
+A Kanban board must handle urgent requests, unexpected work, mixed item types, and shifting priorities.
 
-### 12.1. Định nghĩa dịch vụ cho bug và user story
+### 12.1. Defining Service Rules for Bugs and User Stories
 
-Nếu bug và user story có luồng, thời gian và mức rủi ro khác nhau, nhóm có thể:
+If bugs and user stories differ in flow, timing, and risk, the team can:
 
-- Dùng cùng bảng nhưng gắn **work item type** rõ ràng, phân tích dữ liệu theo loại.
-- Có **chính sách ưu tiên** riêng cho bug nghiêm trọng hoặc sự cố production.
-- Thống nhất tiêu chí Ready/Finished theo từng loại mà không làm mơ hồ ranh giới đo.
-- Tách luồng khi các yêu cầu thật sự đi qua các dịch vụ khác nhau.
+- Use the same board with explicit **work item types** and analyze data per type.
+- Maintain separate **prioritization policies** for severe bugs or production incidents.
+- Agree on Ready/Finished criteria per type without blurring measurement boundaries.
+- Split flows when requests genuinely travel through different services.
 
-Một lỗi sản xuất nghiêm trọng không nên bị xếp hàng vô thời hạn sau hàng chục story chỉ vì Ready đang đông. Cần chính sách ứng phó phù hợp và minh bạch tác động đến WIP hoặc thứ tự công việc.
+A severe production bug should not wait indefinitely behind dozens of stories simply because Ready is crowded. Use an appropriate response policy and make WIP or ordering impacts transparent.
 
-### 12.2. Expedite: ngoại lệ rõ, không phải con đường dành cho mọi yêu cầu
+### 12.2. Expedite: A Clear Exception, Not a Lane for Every Request
 
-Nhóm có thể cho phép một lớp phục vụ **expedite** dành cho việc thật sự cấp bách. Một chính sách thử:
+A team may allow an **expedite** class of service for genuinely urgent items. A trial policy:
 
-1. Nêu mức tác động và người có quyền xác định expedite.
-2. Giới hạn số expedite chạy đồng thời, chẳng hạn **tối đa một** đối với công việc thông thường, ngoại trừ ứng phó sự cố theo quy trình riêng.
-3. Hiển thị rõ nó đang chiếm năng lực ở bước nào và việc nào bị lùi.
-4. Vẫn bảo vệ chất lượng và các kiểm tra bắt buộc.
-5. Sau khi kết thúc, đánh giá nguyên nhân, thời gian xử lý và ảnh hưởng lên các item khác.
+1. State impact thresholds and who is authorized to declare expedite.
+2. Cap concurrent expedite items—for instance, **at most one** for regular work, aside from dedicated incident response processes.
+3. Show clearly which step's capacity it consumes and which work gets deferred.
+4. Continue protecting quality and mandatory checks.
+5. Afterward, review root cause, resolution time, and impact on other items.
 
-Giới hạn “một expedite” là **ví dụ do nhóm đặt ra**, không phải luật chung. Nếu mọi yêu cầu từ quản lý đều được gọi là expedite, dòng công việc thông thường có thể bị bỏ đói và SLE sẽ kém đáng tin.
+A cap of "one expedite" is an **illustrative team rule**, not a universal law. If every request from management gets labeled expedite, standard flow starves and the SLE loses reliability.
 
-### 12.3. Không làm biến mất công việc ngoài luồng
+### 12.3. Don't Make Unplanned Work Invisible
 
-Việc sửa môi trường CI, hỗ trợ xử lý sự cố hoặc giúp người khác gỡ chặn có thể chiếm nhiều thời gian. Nhóm nên có chính sách **ghi nhận khi công việc phát sinh ảnh hưởng đáng kể đến WIP, khả năng giao hoặc ưu tiên**.
+Fixing CI environments, assisting with incidents, or helping others unblock work can take substantial time. Teams should have a policy to **record emergent work when it significantly affects WIP, delivery capacity, or priorities**.
 
-Không nhất thiết tạo ticket cho mỗi câu hỏi hai phút; nhưng nếu công việc phát sinh khiến một story mất thêm ba ngày, phải làm rõ vì sao dữ liệu thay đổi. Không nên âm thầm thay started hoặc finished để bỏ qua thời gian gián đoạn.
+There is no need to create a ticket for every two-minute question; however, if emergent work delays a story by three days, explain why the data shifted. Never silently alter started or finished timestamps to erase interruptions.
 
-### 12.4. Hệ thống có thể bao gồm vòng phản hồi sản phẩm
+### 12.4. Systems Can Include a Product Feedback Loop
 
-Theo Agile, giao phần mềm tăng dần chỉ hữu ích nếu nhóm kiểm tra xem **người dùng có nhận được lợi ích**. Finished của DoW có thể là “phần mềm đã bàn giao theo chính sách”, còn kết quả người dùng (*outcome*) thường được quan sát riêng. Ví dụ sau khi giao chức năng xem trạng thái, nhóm vẫn cần biết học viên có thực sự bớt hỏi lại ban tổ chức không.
+In Agile, incremental delivery helps only if the team checks whether **users receive benefit**. DoW's finished point might be "software delivered per policy," while user results (*outcomes*) are usually observed separately. For instance, after shipping status visibility, the team still checks whether students actually ask organizers fewer questions.
 
-Không nên kéo dài mọi work item vô hạn tới lúc chỉ số kinh doanh cuối cùng thay đổi; hãy **định nghĩa điểm finished phù hợp**, đồng thời duy trì một vòng học sản phẩm ngoài chỉ số dòng việc.
+Do not hold every work item open indefinitely until a lagging business metric shifts; **define an appropriate finished point** while maintaining a product-learning loop alongside flow metrics.
 
-## 13. Kanban và Scrum: ranh giới luồng không phụ thuộc tên phương pháp
+## 13. Kanban and Scrum: Flow Boundaries Do Not Depend on Method Name
 
-Kanban không yêu cầu Sprint cố định hay đúng một bộ cột. Một nhóm có thể áp dụng thực hành Kanban trong dòng công việc liên tục hoặc dùng chúng để hỗ trợ làm việc theo Scrum.
+Kanban requires neither fixed Sprints nor one prescribed set of columns. A team can apply Kanban practices to a continuous workflow or use them to support Scrum.
 
-### 13.1. Nếu nhóm dùng Scrum
+### 13.1. If the Team Uses Scrum
 
-Nhóm Scrum có:
-- **Product Backlog** chứa các Product Backlog items có thứ tự.
-- **Sprint Backlog** gồm Sprint Goal, những PBIs được chọn và kế hoạch thực hiện.
-- **Increment** đáp ứng Definition of Done.
+A Scrum Team has:
+- A **Product Backlog** containing ordered Product Backlog items.
+- A **Sprint Backlog** consisting of the Sprint Goal, selected PBIs, and an actionable plan.
+- An **Increment** meeting the Definition of Done.
 
-Nếu nhóm muốn dùng DoW của Kanban, cần chọn rõ:
-- **Started** có phải là lúc Developers bắt đầu thực hiện PBI hay ngay khi chọn vào Sprint Backlog?
-- **Finished** có trùng “đạt DoD” hay bao gồm bước phát hành sau đó?
-- Các trạng thái đang làm và WIP được kiểm soát thế nào?
-- Sprint Goal chịu ảnh hưởng khi công việc bị chặn ra sao?
+To apply a Kanban DoW, the team must specify:
+- Does **Started** happen when Developers begin working on a PBI, or as soon as it enters the Sprint Backlog?
+- Does **Finished** match "meets DoD," or include subsequent release steps?
+- How are active states and WIP controlled?
+- How is the Sprint Goal affected when work is blocked?
 
-**Chọn vào Sprint** không tự động đồng nghĩa started theo DoW trừ khi nhóm cố tình định nghĩa như vậy. Nếu dùng ngày bắt đầu triển khai, những PBI đã chọn nhưng chưa được đụng tới không nằm trong WIP đã bắt đầu; nhưng chúng vẫn thuộc kế hoạch Sprint và cần được theo dõi với một góc nhìn phù hợp.
+**Selecting into a Sprint** does not automatically equal started under a DoW unless intentionally defined that way. If using execution start, selected PBIs not yet touched are not in started WIP—though they remain part of the Sprint plan and require appropriate tracking.
 
-### 13.2. Nếu nhóm không dùng Scrum
+### 13.2. If the Team Does Not Use Scrum
 
-Nhóm vẫn có thể dùng Kanban để xử lý luồng liên tục: nhận yêu cầu, ra quyết định ưu tiên, kéo việc theo WIP, quan sát hoàn tất và cải tiến chính sách. Không cần tạo “Sprint giả” chỉ để đo throughput.
+Teams can still use Kanban for continuous flow: taking requests, prioritizing, pulling under WIP limits, monitoring completions, and improving policies. Do not invent "fake Sprints" just to count throughput.
 
-Nhóm có thể tổ chức **replenishment**, **delivery planning**, **service delivery review** hoặc những nhịp kiểm tra phù hợp, nhưng những sự kiện này không thay đổi ý nghĩa started/finished đã thống nhất. Việc chọn sự kiện phải phục vụ nhu cầu điều phối và học hỏi, không phải tô thêm nghi thức.
+Teams can hold **replenishment**, **delivery planning**, **service delivery reviews**, or suitable inspection cadences, without changing the agreed meaning of started/finished. Cadences should serve coordination and learning, not add ceremony.
 
-### 13.3. XP hỗ trợ luồng hoàn tất có chất lượng
+### 13.3. XP Supports Quality Completion Flow
 
-**Pair programming**, **test-driven development**, **continuous integration** và **refactoring** có thể giúp giảm lỗi, làm lại và thời gian chờ tích hợp. Một item đi từ Doing tới Finished nhanh hơn chỉ đáng mừng khi vẫn đạt điều kiện chất lượng và tạo giá trị.
+**Pair programming**, **test-driven development**, **continuous integration**, and **refactoring** can reduce defects, rework, and integration wait times. An item moving faster from Doing to Finished is worthwhile only when quality standards and value remain intact.
 
-Nếu bỏ review hoặc kiểm thử để giảm cycle time, nhóm đang thay đổi **định nghĩa finished** hoặc đánh đổi chất lượng, không nhất thiết cải thiện luồng thực.
+Skipping review or testing to cut cycle time alters the **finished definition** or trades away quality rather than truly improving flow.
 
-## 14. Tình huống thực hành xuyên suốt: nhóm workshop định nghĩa lại DoW
+## 14. End-to-End Case Study: The Workshop Team Redefines Its DoW
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một nhóm bốn Developers cùng Product Owner và người hỗ trợ Scrum đang xây hệ thống đăng ký workshop. Backlog có các user story, lỗi và công việc giảm rủi ro. Hiện bảng chỉ gồm **To do – Doing – Done**.
+A team of four Developers, a Product Owner, and a Scrum facilitator builds a workshop registration system. The backlog includes user stories, bugs, and risk-reduction work. Currently the board has only **To do – Doing – Done**.
 
-Các thành viên có cách hiểu khác nhau:
-- Minh coi Doing bắt đầu ngay khi Product Owner yêu cầu một tính năng.
-- Thảo coi Doing chỉ bắt đầu khi viết dòng code đầu tiên.
-- Huy đưa thẻ sang Done khi đã merge.
-- Lan chỉ coi Done khi thử xong trên môi trường dành cho học viên.
+Team members interpret it differently:
+- Minh treats Doing as starting the moment the Product Owner asks for a feature.
+- Thao treats Doing as starting only when the first line of code is written.
+- Huy moves cards to Done upon merge.
+- Lan considers Done only after testing on the student-facing environment.
 
-Khi một học viên hỏi “từ lúc đăng ký yêu cầu đến lúc có chức năng mất bao lâu?”, nhóm không thể trả lời nhất quán.
+When a student asks "how long does it take from requesting a feature to having it live?", the team cannot give a consistent answer.
 
-### 14.2. Xác định dịch vụ và người dùng của số liệu
+### 14.2. Identifying the Service and Consumers of Metrics
 
-Nhóm chọn dịch vụ để cải thiện là **phát triển và phát hành các lát cắt tính năng phục vụ học viên**. Người dùng của luồng là học viên cần chức năng chạy được; Product Owner cần dự báo đáng tin; Developers cần biết đang tắc ở đâu.
+The team selects the service to improve as **developing and releasing student-facing feature slices**. Consumers of the flow are students needing working functionality, the Product Owner needing reliable forecasts, and Developers needing to see where work stalls.
 
-Nhóm đồng ý **không gộp yêu cầu chăm sóc khách hàng ngắn hạn** vào cùng phân tích cycle time của các lát cắt phát triển. Những việc hỗ trợ vẫn được ghi nhận nếu chiếm năng lực đáng kể.
+The team agrees **not to mix short customer-support requests** into the same cycle time analysis as feature slices. Support work is still logged when it consumes substantial capacity.
 
-### 14.3. Định nghĩa started và finished
+### 14.3. Defining Started and Finished
 
-Nhóm thống nhất:
+The team agrees:
 
-> **Started:** khi Developers kéo một user story đã có tình huống nghiệp vụ cơ bản từ Ready vào Doing và ghi thời điểm; item bắt đầu chiếm WIP.
+> **Started:** when Developers pull a user story with basic business scenarios from Ready into Doing and record the timestamp; the item begins occupying WIP.
 >
-> **Finished:** khi story đạt DoD, được triển khai tới môi trường người dùng mục tiêu và đã xác minh luồng chính sau triển khai theo chính sách.
+> **Finished:** when the story meets the DoD, is deployed to the target user environment, and passes core post-deployment verification per policy.
 
-Với định nghĩa này, việc một thẻ nằm trong Ready bảy ngày **không được tính vào cycle time từ started**, nhưng có thể đo riêng để hiểu thời gian chờ người dùng từ lúc gửi yêu cầu.
+Under this definition, sitting in Ready for seven days **does not count toward started cycle time**, though it can be measured separately to understand wait time from request arrival.
 
-### 14.4. DoW đầy đủ để nhóm thử
+### 14.4. Full Trial DoW for the Team
 
-| Thành phần | Chính sách thử trong 2 tuần |
+| Element | Two-Week Trial Policy |
 | --- | --- |
-| Work item | Một user story có hành vi có thể kiểm chứng; bug ghi loại riêng |
-| Before started | Intake → Ready; ưu tiên và câu hỏi nghiệp vụ được làm rõ |
-| Started | Kéo item vào Doing theo chính sách pull |
-| Trạng thái thực hiện | Doing → Review → Verify → Release |
-| Finished | Kiểm tra sau triển khai đạt; item chuyển Done |
-| WIP | Doing tối đa 3, Review tối đa 2, Verify tối đa 2, Release tối đa 1 |
-| Blocked | Vẫn tính WIP, ghi lý do, thời điểm chặn và người cần hỗ trợ |
-| Rework | Quay về bước phù hợp, không reset started |
-| Cancelled | Ghi quyết định và liên kết; không tính completed throughput |
-| SLE sơ bộ | Tạm dùng kịch bản từ dữ liệu đo thử; chưa tuyên bố percentile khi chưa có lịch sử đáng tin |
-| Kiểm tra lại | Xem work item age mỗi ngày; họp cải tiến chính sách sau 2 tuần |
+| Work item | A user story with verifiable behavior; bugs tagged separately |
+| Before started | Intake → Ready; priorities and business questions clarified |
+| Started | Pull item into Doing per pull policy |
+| Execution states | Doing → Review → Verify → Release |
+| Finished | Post-deployment checks pass; item moves to Done |
+| WIP | Doing max 3, Review max 2, Verify max 2, Release max 1 |
+| Blocked | Continues counting in WIP; record reason, start time, and helper |
+| Rework | Return to appropriate step without resetting started |
+| Cancelled | Record decision and link; exclude from completed throughput |
+| Preliminary SLE | Trial estimates from pilot measurements; do not publish percentiles until reliable history exists |
+| Review | Inspect work item age daily; hold policy improvement review after 2 weeks |
 
-Đây là ví dụ tổ chức **để học từ dữ liệu**, không phải quy tắc cố định cho mọi nhóm Kanban.
+This is an example setup **for learning from data**, not a fixed rule for every Kanban team.
 
-### 14.5. Một item đi qua dòng công việc
+### 14.5. One Item Moving Through the Workflow
 
 User story WK-142:
 
-> Là học viên đã gửi yêu cầu đăng ký, tôi muốn xem trạng thái đúng của đăng ký thuộc về mình, để biết đang chờ hay đã có chỗ.
+> As a student who submitted a registration request, I want to view the accurate status of my own registration so I know whether it is pending or confirmed.
 
-Dòng công việc giả định:
+Hypothetical flow:
 
-1. **Intake:** Product Owner ghi nhận phản hồi nhiều học viên hỏi lại trạng thái.
-2. **Ready:** nhóm làm rõ quyền truy cập, trạng thái và trường hợp ngoại lệ.
-3. **Started ở Doing:** Developers bắt đầu lát cắt nhỏ, ghi mốc thời gian.
-4. **Review:** phát hiện việc kiểm tra quyền truy cập chưa đúng; item quay lại Doing.
-5. **Verify:** kiểm thử trường hợp đúng quyền và không có quyền.
-6. **Release:** triển khai và xác minh trạng thái hiển thị đúng cho người dùng mục tiêu.
-7. **Finished ở Done:** item đáp ứng toàn bộ điều kiện kết thúc; thời gian từ Doing đầu tiên đến Done được tính là cycle time.
+1. **Intake:** Product Owner logs feedback that many students ask about status.
+2. **Ready:** team clarifies access permissions, statuses, and edge cases.
+3. **Started in Doing:** Developers start a small slice and record the timestamp.
+4. **Review:** access-control check is found flawed; item returns to Doing.
+5. **Verify:** authorized and unauthorized access cases are tested.
+6. **Release:** deployed and verified showing accurate status for target users.
+7. **Finished in Done:** item meets all exit conditions; elapsed time from initial Doing to Done counts as cycle time.
 
-**Thời gian quay lại Doing do lỗi phải được giữ trong cycle time**. Nếu lờ nó đi, dữ liệu sẽ không phản ánh chi phí phải làm lại và nhóm có thể bỏ qua một vấn đề chất lượng quan trọng.
+**Time spent returning to Doing due to a defect must remain in cycle time.** Ignoring it hides rework cost and risks overlooking a major quality issue.
 
-### 14.6. Quan sát sau hai tuần
+### 14.6. Observations After Two Weeks
 
-Nhóm nhận thấy nhiều item bị chặn ở Review vì chỉ một người quen hệ thống phân quyền. Họ có thể thử:
-- Chia sẻ kiến thức về kiểm tra quyền, review theo cặp.
-- Thực hiện kiểm thử tự động cho tình huống không có quyền.
-- Giới hạn số việc mới bắt đầu khi Review đang đầy.
-- Kiểm tra thay đổi cycle time, WIP và lỗi trong các kỳ tiếp theo.
+The team notices many items stalling in Review because only one person knows the permission system. They can try:
+- Sharing permission-check knowledge and pairing on reviews.
+- Adding automated tests for unauthorized-access cases.
+- Limiting new starts when Review is full.
+- Checking changes in cycle time, WIP, and defects in subsequent periods.
 
-Không nên kết luận ngay “đội làm chậm vì review” nếu chưa xem loại item và các phụ thuộc. Chính sách mới cần được **kiểm chứng bằng kết quả**, không chỉ bằng số thẻ chuyển cột.
+Do not immediately conclude "the team is slow because of review" without inspecting item types and dependencies. New policies must be **verified by results**, not merely by card movement counts.
 
-## 15. Các phản ví dụ và cách sửa
+## 15. Anti-Patterns and Fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi “đã đưa vào backlog” là started mà không công bố | Cycle time lẫn thời gian chờ trước khi làm | Chọn ranh giới started theo dịch vụ và ghi rõ |
-| Mỗi thành viên có tiêu chuẩn started riêng | Dữ liệu không tái lập được | Dùng chính sách chuyển trạng thái có điều kiện quan sát |
-| Coi “code complete” là finished trong khi nhóm đo tới phát hành | Báo giao sớm hơn thực tế | Đưa kiểm thử, release và xác minh vào luồng hoặc đổi phạm vi đo minh bạch |
-| Chuyển blocked ra khỏi WIP | Che thời gian chờ và sức chứa bị chiếm | Giữ started, hiển thị blocked và hành động gỡ chặn |
-| Reset ngày started khi item quay về Doing | Cycle time trông ngắn giả tạo | Giữ dấu mốc đầu tiên, ghi rõ vòng làm lại |
-| Đếm item hủy/trùng như giao giá trị | Throughput tăng nhưng người dùng không nhận thêm gì | Tách loại kết quả theo dịch vụ |
-| Dùng cùng SLE cho bug khẩn và story thường | Dự báo không phản ánh loại dịch vụ | Phân loại và lập kỳ vọng thích hợp |
-| Có WIP limit nhưng luôn phá khi có yêu cầu mới | Bắt đầu nhiều, hoàn tất chậm, khó dự báo | Công khai chính sách pull và expedite |
-| Bảng quá ít cột, chỗ chờ bị ẩn | Không tìm ra điểm nghẽn | Thêm tín hiệu hoặc trạng thái chờ khi có nhu cầu |
-| Bảng quá nhiều cột, mọi bước đều bị quản lý vi mô | Chi phí cập nhật cao, ít giá trị quyết định | Đơn giản hóa theo các điểm chuyển có ý nghĩa |
-| Đổi ranh giới mà vẫn so biểu đồ cũ như nhau | Tưởng cải tiến dù chỉ đổi cách đo | Ghi ngày thay đổi DoW, giải thích lại dữ liệu trước/sau |
-| Đánh đổi kiểm thử lấy cycle time thấp | Giảm chất lượng, gây sửa lại và mất niềm tin | Giữ tiêu chuẩn finished, theo dõi lỗi và outcome |
-| Chỉ nhìn cycle time các item đã finished | Bỏ sót item đang mắc lâu, gây thiên lệch | Xem cả work item age của WIP hiện tại |
-| Ép tất cả công việc vào một item type | Trung bình và SLE thiếu ý nghĩa | Phân loại loại việc hoặc chia theo dịch vụ |
-| Tự động hóa bảng nhưng không xác nhận trạng thái thật | Dữ liệu không đáng tin | Kiểm tra thói quen cập nhật và vết thời gian |
-| Xem cải thiện số liệu là mục tiêu cuối | Flow nhanh hơn nhưng chức năng không có giá trị | Kết nối với nhu cầu người dùng, chất lượng và phản hồi sản phẩm |
+| Treating "added to backlog" as started without declaring it | Cycle time mixes pre-work wait with active execution | Choose started boundary by service and document it clearly |
+| Each member uses a different started standard | Non-reproducible data | Use explicit transition policies with observable conditions |
+| Treating "code complete" as finished when measuring through release | Reports delivery earlier than reality | Include test, release, and verification in flow or explicitly narrow scope |
+| Removing blocked items from WIP | Hides waiting time and occupied capacity | Keep started, display blocked status and unblocking action |
+| Resetting started date when returning to Doing | Artificially short cycle time | Keep first started timestamp and record rework loops |
+| Counting cancelled/duplicate items as delivered value | Throughput rises while users gain nothing | Separate outcome categories per service |
+| Using the same SLE for urgent bugs and standard stories | Forecasts fail to reflect service classes | Classify work types and set appropriate expectations |
+| Having WIP limits but breaking them on every new request | High starts, slow completions, poor predictability | Publish pull and expedite policies |
+| Too few columns, hiding waits | Bottlenecks stay invisible | Add signals or waiting states when needed |
+| Too many columns, micromanaging every step | High update overhead, little decision value | Simplify around meaningful transition points |
+| Changing boundaries while comparing old charts identically | Looks like improvement when only measurement changed | Record DoW change date and re-interpret before/after data |
+| Trading testing for lower cycle time | Quality drops, causing rework and lost trust | Maintain finished standards; track defects and outcomes |
+| Looking only at cycle time of finished items | Misses stuck items, introduces survivorship bias | Inspect work item age of current WIP as well |
+| Forcing all work into one item type | Averages and SLE lose meaning | Classify item types or split by service |
+| Automating boards without confirming real status | Unreliable data | Audit update habits and timestamp accuracy |
+| Treating metric improvement as the final goal | Faster flow but valueless features | Connect to user needs, quality, and product feedback |
 
-## 16. Bài thực hành: tự định nghĩa một luồng Kanban
+## 16. Practice Exercises: Defining a Kanban Flow Yourself
 
-### 16.1. Bài A – Chọn ranh giới (15 phút)
+### 16.1. Exercise A – Choosing Boundaries (15 minutes)
 
-Một nhóm nhận yêu cầu sửa lỗi từ bộ phận hỗ trợ. Quy trình thực tế:
+A team receives bug-fix requests from support. Actual process:
 
-1. Khách hàng gửi lỗi vào hệ thống hỗ trợ.
-2. Nhân viên xác nhận thông tin cơ bản.
-3. Product Owner sắp thứ tự trong backlog.
-4. Developers kéo item và bắt đầu điều tra.
-5. Có lúc chờ người khác xác nhận nguyên nhân.
-6. Mã được review, tích hợp và kiểm thử.
-7. Thay đổi được triển khai, kiểm tra với người dùng phù hợp.
-8. Nhóm đóng item.
+1. Customer submits bug to support system.
+2. Agent confirms basic information.
+3. Product Owner orders it in the backlog.
+4. Developers pull the item and start investigating.
+5. Sometimes they wait for someone else to confirm root cause.
+6. Code is reviewed, integrated, and tested.
+7. Change is deployed and checked with appropriate users.
+8. Team closes the item.
 
-Hãy đề xuất **hai DoW khác nhau**:
-- **Luồng A:** dịch vụ phát triển và triển khai, started ở bước 4, finished ở bước 7/8 theo chính sách.
-- **Luồng B:** dịch vụ tiếp nhận và phân loại, started khi yêu cầu vào bước 1, finished khi có quyết định phân loại/điều hướng rõ ràng ở bước 3 hoặc mốc đã thống nhất.
+Propose **two different DoWs**:
+- **Flow A:** development and deployment service, started at step 4, finished at step 7/8 per policy.
+- **Flow B:** intake and triage service, started when request enters step 1, finished upon a clear triage/routing decision at step 3 or an agreed milestone.
 
-Giải thích vì sao cycle time của hai luồng **không nên so trực tiếp** và người dùng mỗi luồng muốn biết thông tin gì.
+Explain why cycle times of the two flows **should not be compared directly** and what each flow's consumers want to know.
 
-### 16.2. Bài B – Đếm WIP và tìm điểm nghẽn (15 phút)
+### 16.2. Exercise B – Counting WIP and Finding Bottlenecks (15 minutes)
 
-Nhóm có các trạng thái sau, started khi kéo vào Doing và finished khi xác minh triển khai:
+A team has these states, started upon pulling into Doing and finished upon deployment verification:
 
-| Trạng thái | Work items |
+| State | Work Items |
 | --- | --- |
 | Intake | A, B |
 | Ready | C, D |
 | Doing | E, F |
-| Review | G, H (H bị blocked) |
+| Review | G, H (H is blocked) |
 | Verify | I |
 | Release | J |
 | Done | K, L |
 
-Yêu cầu:
-1. Xác định item nào đã started nhưng chưa finished.
-2. Tính **WIP tại thời điểm quan sát**.
-3. Nếu Review có WIP limit bằng 2, nhóm nên phản ứng thế nào khi muốn đẩy E sang Review?
-4. H có nên được loại khỏi WIP vì blocked không?
-5. Nếu đội có khả năng hỗ trợ review, hành động nào giúp **hoàn tất việc đã bắt đầu** hơn là kéo thêm item?
+Tasks:
+1. Identify which items are started but not yet finished.
+2. Calculate **WIP at observation time**.
+3. If Review has a WIP limit of 2, how should the team respond when wanting to move E to Review?
+4. Should H be excluded from WIP because it is blocked?
+5. If the team has review capability, what action helps **finish started work** rather than pulling more items?
 
-**Gợi ý:** WIP gồm **E, F, G, H, I, J = 6 item**. Review có G và H, đã đạt giới hạn 2. Nhóm nên ưu tiên gỡ chặn hoặc hoàn tất một item trong Review theo chính sách; **H vẫn tính WIP**.
+**Hint:** WIP consists of **E, F, G, H, I, J = 6 items**. Review holds G and H, already at its limit of 2. Prioritize unblocking or finishing an item in Review per policy; **H still counts in WIP**.
 
-### 16.3. Bài C – Tính thời gian từ mốc chuẩn (15 phút)
+### 16.3. Exercise C – Calculating Elapsed Time from Standard Milestones (15 minutes)
 
-Giả định các ngày là mốc **ngày lịch**, cùng giờ:
+Assume day numbers are **calendar days** at the same time of day:
 
-| Item | Arrival | Started | Finished / hiện tại |
+| Item | Arrival | Started | Finished / Current |
 | --- | ---: | ---: | --- |
 | P | 1 | 3 | 8 |
 | Q | 2 | 5 | 11 |
-| R | 4 | 7 | Chưa finished, hiện là ngày 13 |
+| R | 4 | 7 | Not finished, currently Day 13 |
 
-Yêu cầu:
-1. Tính **cycle time** cho P và Q.
-2. Tính thời gian từ **arrival đến finished** của P và Q.
-3. Tính **work item age** của R tại ngày 13.
-4. Có được đưa R vào phân bố cycle time của các item đã finished không?
-5. Nếu nhóm bắt đầu tính started ngay từ arrival từ tháng sau, cần làm gì khi so sánh lịch sử?
+Tasks:
+1. Calculate **cycle time** for P and Q.
+2. Calculate time from **arrival to finished** for P and Q.
+3. Calculate **work item age** of R on Day 13.
+4. May R be included in the cycle time distribution of finished items?
+5. If the team starts counting started at arrival next month, what must be done when comparing history?
 
-**Gợi ý:** P cycle time **8 − 3 = 5 ngày**, từ arrival **8 − 1 = 7 ngày**. Q cycle time **11 − 5 = 6 ngày**, từ arrival **11 − 2 = 9 ngày**. R work item age **13 − 7 = 6 ngày**. R chưa có cycle time cuối cùng; phải theo dõi như WIP đang mở. Thay đổi started là **thay đổi định nghĩa đo**, cần ghi nhận và không so trực tiếp như chuỗi số liệu hoàn toàn nhất quán.
+**Hint:** P cycle time **8 − 3 = 5 days**, from arrival **8 − 1 = 7 days**. Q cycle time **11 − 5 = 6 days**, from arrival **11 − 2 = 9 days**. R work item age **13 − 7 = 6 days**. R has no final cycle time yet and must be tracked as open WIP. Shifting started is a **measurement definition change**; document it and avoid comparing directly as a fully consistent series.
 
-### 16.4. Bài D – Diễn giải SLE (15 phút)
+### 16.4. Exercise D – Interpreting SLE (15 minutes)
 
-Nhóm có 30 hạng mục cùng loại đã finished, trong đó 24 mục hoàn tất trong **6 ngày lịch hoặc ít hơn** kể từ started.
+A team has 30 finished items of the same type, of which 24 finished in **6 calendar days or less** from started.
 
-1. Tính tỷ lệ quan sát.
-2. Viết một câu SLE có nêu đơn vị và tỷ lệ.
-3. Một item hiện age 8 ngày, đang chờ review. Nhóm nên làm gì?
-4. SLE 80% trong 6 ngày có nghĩa tất cả item trễ ngày thứ bảy đều “vi phạm hợp đồng” không?
-5. Cần thu thêm dữ liệu nào trước khi áp dụng SLE đó cho các lỗi khẩn?
+1. Calculate the observed rate.
+2. Write an SLE statement specifying units and percentage.
+3. An item currently has age 8 days, waiting for review. What should the team do?
+4. Does an SLE of 80% in 6 days mean every item running past day 7 "breaches a contract"?
+5. What extra data are needed before applying that SLE to urgent bugs?
 
-**Gợi ý:** 24/30 = **80%**. Có thể phát biểu “Trong lịch sử 30 item cùng loại, 80% hoàn tất từ started đến finished trong 6 ngày lịch hoặc ít hơn.” Đây là **kỳ vọng có điều kiện theo dữ liệu**; không phải SLA pháp lý hay lời hứa cho mọi item.
+**Hint:** 24/30 = **80%**. Statement: "Across 30 historical items of the same type, 80% finished from started to finished in 6 calendar days or less." This is a **data-conditioned expectation**, not a legal SLA or promise for every item.
 
-### 16.5. Bài E – Phác thảo DoW của chính nhóm (20 phút)
+### 16.5. Exercise E – Drafting Your Team's DoW (20 minutes)
 
-Làm theo nhóm nhỏ. Viết một DoW có:
-- Dịch vụ đang đo và người dùng kết quả.
-- Loại work item và quy tắc chia kích thước.
-- Điểm **started** cụ thể, có thể ghi dấu thời gian.
-- Điểm **finished** cụ thể, có điều kiện chất lượng.
-- Tối thiểu ba trạng thái có ý nghĩa trong luồng.
-- Chính sách chuyển trạng thái, pull và WIP.
-- Cách xử lý blocked, rework, cancellation và expedite.
-- Một đề xuất SLE nếu dữ liệu lịch sử đủ tin cậy, hoặc kế hoạch thu thập dữ liệu nếu chưa đủ.
-- Hai chỉ số dòng việc và một tín hiệu giá trị người dùng.
-- Mốc xem lại DoW sau khi dùng thử.
+Work in small groups. Write a DoW containing:
+- Service being measured and consumers of the outcome.
+- Work item types and sizing rules.
+- Specific **started** point with recordable timestamp.
+- Specific **finished** point with quality conditions.
+- At least three meaningful states in the flow.
+- Transition, pull, and WIP policies.
+- Handling rules for blocked work, rework, cancellations, and expedite.
+- A proposed SLE if historical data are reliable, or a data-collection plan if insufficient.
+- Two flow metrics and one user-value signal.
+- Review milestone for the trial DoW.
 
-Yêu cầu một nhóm khác **đọc DoW rồi tự phân loại năm thẻ giả định**. Nếu hai người khác nhau về started/finished, hãy sửa chính sách để rõ hơn.
+Ask another group to **read the DoW and classify five hypothetical cards**. If two people disagree on started/finished, clarify the policy.
 
-### 16.6. Thang tự đánh giá
+### 16.6. Self-Assessment Rubric
 
-| Tiêu chí | Chưa đạt | Đạt | Vững |
+| Criterion | Needs Work | Competent | Strong |
 | --- | --- | --- | --- |
-| **Ranh giới công việc** | Không rõ work item hoặc lẫn nhiều loại | Loại item rõ, có started/finished quan sát được | Chọn ranh giới theo dịch vụ và tách các mốc khác khi cần |
-| **Chính sách luồng** | Chỉ có tên cột | Có điều kiện chuyển, WIP và blocked | Có phương án rework, hủy, expedite và quyền quyết định |
-| **Đo lường** | Dùng số liệu nhưng không rõ mốc | Tính đúng WIP, age, cycle time, throughput | Có SLE kèm điều kiện, giải thích được sai lệch |
-| **Cải tiến** | Tối ưu làm nhanh cho từng cá nhân | Nhìn hàng chờ, WIP và ưu tiên hoàn tất | Thử thay đổi có thể kiểm chứng bằng flow, chất lượng và outcome |
-| **Gắn Agile** | Chỉ tối ưu bảng công việc | Kết nối với giao lát cắt có giá trị | Dùng phản hồi sản phẩm và kỹ thuật để thay đổi DoW có căn cứ |
+| **Work boundaries** | Unclear work items or mixed types | Clear item types with observable started/finished | Boundaries chosen per service; separate milestones split when needed |
+| **Flow policies** | Column names only | Has transition conditions, WIP, and blocked rules | Covers rework, cancellation, expedite, and decision authority |
+| **Measurement** | Uses metrics without clear milestones | Correctly computes WIP, age, cycle time, throughput | Uses SLE with conditions and explains variance |
+| **Improvement** | Optimizes individual speed | Watches queues, WIP, and prioritizes finishing | Trials changes verifiable via flow, quality, and outcomes |
+| **Agile alignment** | Optimizes board only | Connects to delivering valuable slices | Uses product and technical feedback to adapt DoW with evidence |
 
-## 17. Mẫu có thể dùng ngay
+## 17. Ready-to-Use Templates
 
-### 17.1. Definition of Workflow một trang
+### 17.1. One-Page Definition of Workflow
 
 ~~~text
-Tên dịch vụ / phạm vi:
-Đối tượng nhận kết quả:
-Các loại work item:
-Điều kiện để work item đủ nhỏ và rõ:
-Trước started có những trạng thái nào:
-STARTED = sự kiện nào, ai ghi, thời điểm nào:
-Trạng thái từ started tới finished:
-FINISHED = sự kiện nào, tiêu chuẩn chất lượng nào:
-Các trạng thái sau finished (nếu có):
-WIP limit theo cột / toàn luồng:
-Chính sách pull và ưu tiên:
-Điều kiện chuyển trạng thái:
-Cách đánh dấu blocked và gỡ chặn:
-Cách ghi rework / reopen / cancelled:
-Chính sách expedite hoặc xử lý sự cố:
-Dữ liệu cần ghi: arrival, started, finished, trạng thái, blocker:
-SLE: tỷ lệ, ngưỡng thời gian, đơn vị, loại việc, nguồn dữ liệu:
-Khi nào kiểm tra lại và ai cùng tham gia:
+Service name / scope:
+Outcome consumer:
+Work item types:
+Criteria for work item to be small and clear enough:
+States before started:
+STARTED = which event, recorded by whom, when:
+States from started to finished:
+FINISHED = which event, which quality standard:
+States after finished (if any):
+WIP limits per column / across flow:
+Pull and prioritization policy:
+State transition criteria:
+How blocked items are flagged and unblocked:
+How rework / reopen / cancelled items are recorded:
+Expedite or incident-handling policy:
+Data to capture: arrival, started, finished, state, blockers:
+SLE: percentage, time threshold, unit, item type, data source:
+When to review and who participates:
 ~~~
 
-### 17.2. Phiếu phân tích một item bị chậm
+### 17.2. Slow Item Inspection Sheet
 
 ~~~text
-Mã và loại item:
-Đối tượng/nghiệp vụ nhận giá trị:
+Item ID and type:
+User / business receiving value:
 Arrival:
 Started:
-Trạng thái hiện tại:
-Work item age hiện tại:
-SLE áp dụng (nếu có):
-Bước đang chờ và thời điểm bắt đầu chờ:
-Phụ thuộc / blocker:
-Điều kiện để tiến lên bước kế tiếp:
-Người có thể phối hợp:
-Quyết định hôm nay:
-Ngày xem lại:
-Cần cập nhật người liên quan thế nào:
+Current state:
+Current work item age:
+Applicable SLE (if any):
+Current waiting step and wait start time:
+Dependencies / blockers:
+Conditions to advance to the next step:
+Who can collaborate:
+Today's decision:
+Review date:
+How stakeholders should be updated:
 ~~~
 
-### 17.3. Phiếu kiểm tra chất lượng số liệu
+### 17.3. Metric Quality Checklist Sheet
 
 ~~~text
-Khoảng thời gian phân tích:
-Dịch vụ và work item type:
-Definition of Workflow phiên bản nào:
-Started là mốc gì:
-Finished là mốc gì:
-Thời gian tính theo lịch hay ngày làm việc:
-Hạng mục chưa finished được xử lý thế nào:
-Hạng mục hủy/trùng có được tách không:
-Có item reopened hay chuyển loại không:
-Có thay đổi trạng thái hoặc quy ước trong kỳ không:
-Đã kiểm tra dữ liệu bị thiếu/sai thời gian chưa:
-Điều có thể và chưa thể kết luận từ các số liệu:
+Analysis time period:
+Service and work item type:
+Definition of Workflow version:
+What milestone is Started:
+What milestone is Finished:
+Time counted in calendar or business days:
+How unfinished items are handled:
+Are cancelled/duplicate items separated:
+Were any items reopened or reclassified:
+Did any states or conventions change during the period:
+Checked for missing or erroneous timestamps:
+What can and cannot be concluded from these metrics:
 ~~~
 
-## 18. Checklist trước khi dùng bảng và số liệu Kanban
+## 18. Pre-Use Checklist for Kanban Boards and Metrics
 
-**Định nghĩa dịch vụ và ranh giới:**
+**Service Definition and Boundaries:**
 
-- [ ] Nhóm biết dịch vụ nào đang được cải thiện và ai nhận kết quả.
-- [ ] Work item có loại và mức kích thước phù hợp để theo dõi.
-- [ ] Điểm **started** là một sự kiện cụ thể, được mọi người hiểu giống nhau.
-- [ ] Điểm **finished** có điều kiện hoàn tất và chất lượng rõ.
-- [ ] Arrival, commitment, started, đạt DoD và released không bị đánh đồng khi chúng khác nhau.
-- [ ] Các trạng thái trước started và sau finished được phân biệt khỏi WIP.
-- [ ] Luồng đã phản ánh hàng chờ và việc làm lại thực tế, không chỉ quy trình lý tưởng.
+- [ ] The team knows which service is being improved and who receives the outcome.
+- [ ] Work items have appropriate types and sizes for tracking.
+- [ ] The **started** point is a concrete event understood identically by everyone.
+- [ ] The **finished** point has explicit completion and quality conditions.
+- [ ] Arrival, commitment, started, meeting DoD, and released are not conflated when they differ.
+- [ ] States before started and after finished are separated from WIP.
+- [ ] The flow reflects real queues and rework, not just an idealized process.
 
-**Vận hành dòng công việc:**
+**Operating the Workflow:**
 
-- [ ] Các chính sách chuyển trạng thái có thể quan sát và kiểm tra.
-- [ ] Có cách điều phối pull và kiểm soát WIP tại những bước cần thiết.
-- [ ] Item bị blocked vẫn được nhìn thấy và xử lý theo chính sách.
-- [ ] Rework không làm mất ngày started hoặc tạo completed throughput giả.
-- [ ] Hủy, trùng, chuyển phạm vi và mở lại có kết quả/nhãn rõ.
-- [ ] Công việc khẩn và ngoài luồng có cách tiếp nhận, không âm thầm phá WIP.
-- [ ] Các loại công việc rất khác nhau có thể được đo riêng nếu cần.
+- [ ] Transition policies are observable and verifiable.
+- [ ] Pull coordination and WIP controls exist at necessary steps.
+- [ ] Blocked items remain visible and are handled under policy.
+- [ ] Rework does not erase started dates or create fake completed throughput.
+- [ ] Cancelled, duplicate, rescoped, and reopened items have clear outcomes/tags.
+- [ ] Urgent and unplanned work have intake rules instead of silently breaking WIP.
+- [ ] Very different work types can be measured separately when needed.
 
-**Đo lường và cải tiến:**
+**Measurement and Improvement:**
 
-- [ ] WIP được đếm từ started đến trước finished.
-- [ ] Cycle time chỉ tính sau khi item finished; work item age dành cho item còn mở.
-- [ ] Throughput đếm item finished trong khoảng thời gian và tập item nhất quán.
-- [ ] Đơn vị ngày lịch/giờ/ngày làm việc được ghi rõ khi tính thời gian.
-- [ ] SLE có tỷ lệ, ngưỡng, loại item và nguồn dữ liệu; không gọi đó là lời hứa chắc chắn.
-- [ ] Khi thay started/finished hoặc chính sách, nhóm ghi nhận thay đổi và diễn giải lịch sử đúng.
-- [ ] Nhóm xem các item già đi và điểm nghẽn thay vì chỉ báo cáo item đã hoàn tất.
-- [ ] Cải tiến WIP/chính sách được kiểm tra bằng thời gian giao, chất lượng và giá trị người dùng.
-- [ ] Bảng Kanban tạo cơ sở cộng tác và ra quyết định, không trở thành công cụ chấm điểm cá nhân.
+- [ ] WIP is counted from started until before finished.
+- [ ] Cycle time is calculated only after finished; work item age applies to open items.
+- [ ] Throughput counts finished items over a consistent window and item set.
+- [ ] Calendar days / hours / business days are stated explicitly in time calculations.
+- [ ] SLE includes percentage, threshold, item type, and data source; never presented as a guaranteed promise.
+- [ ] When started/finished or policies change, changes are logged and history is re-interpreted properly.
+- [ ] The team inspects aging items and bottlenecks rather than reporting only finished items.
+- [ ] WIP/policy improvements are verified via delivery time, quality, and user value.
+- [ ] The Kanban board drives collaboration and decisions rather than individual scoring.
 
-**Kết luận:** Một luồng Kanban đáng tin bắt đầu bằng câu hỏi **“Công việc nào đang được theo dõi, nó bắt đầu được tính từ đâu và kết thúc thực sự ở đâu?”**. Khi những ranh giới này được định nghĩa cùng trạng thái, WIP, chính sách và kỳ vọng thời gian hoàn tất, nhóm có thể nhìn thấy việc chờ, đo tiến triển nhất quán, xử lý tắc nghẽn và cải tiến liên tục. Giá trị của Kanban không nằm ở số cột hay số thẻ chuyển sang Done, mà ở khả năng **đưa công việc có ích qua hệ thống một cách minh bạch, dự báo tốt hơn và nhận phản hồi sớm mà vẫn bảo vệ chất lượng**.
+**Conclusion:** A trustworthy Kanban flow starts with the question **"Which work is being tracked, where does it start counting, and where does it truly finish?"** When these boundaries are defined alongside states, WIP, policies, and completion-time expectations, a team can see waiting, measure progress consistently, resolve congestion, and improve continuously. Kanban's value lies not in column counts or cards dragged to Done, but in **moving useful work transparently through the system, forecasting more reliably, and getting early feedback while protecting quality**.

@@ -1,14 +1,14 @@
-# Khai báo theo quy ước
+# Convention-Based Declaration
 
-## 1. Khai báo theo quy ước trong DSL là gì?
+## 1. What Is Convention-Based Declaration in a DSL?
 
-Một DSL (*Domain-Specific Language*) thường có nhiều declaration lặp lại cùng một hình dạng: tên service, endpoint, schema, field, rule, task, event, module hoặc handler. Nếu mỗi declaration đều phải ghi đầy đủ mọi metadata, cấu hình và liên kết, source sẽ dài và khó duy trì.
+A Domain-Specific Language (DSL) often has many declarations repeating the same shape: service names, endpoints, schemas, fields, rules, tasks, events, modules, or handlers. If every declaration had to explicitly write out all metadata, configurations, and bindings, source files would become verbose and hard to maintain.
 
-**Khai báo theo quy ước (*convention-based declaration*)** là cách thiết kế DSL cho phép compiler hoặc runtime suy ra một phần cấu hình từ các quy tắc đã được định nghĩa trước. Người viết chỉ khai báo phần khác biệt; những phần còn lại được xác định bằng convention.
+**Convention-based declaration** is a DSL design approach that lets the compiler or runtime infer part of the configuration from predefined rules. Authors declare only what differs; the remaining details are determined by convention.
 
-Cách tiếp cận này thường được gọi là *convention over configuration*: ưu tiên các mặc định thống nhất để giảm cấu hình lặp lại, đồng thời vẫn cho phép override khi một trường hợp thực sự khác chuẩn.
+This approach is often called *convention over configuration*: favoring consistent defaults to cut repetitive configuration while still allowing overrides when a specific case genuinely deviates from the norm.
 
-Ví dụ, nếu tên schema và tên file tuân theo một quy tắc:
+For example, if schema names and file names follow a rule:
 
 ~~~text
 schema Customer {
@@ -17,29 +17,29 @@ schema Customer {
 }
 ~~~
 
-Compiler có thể suy ra:
-- Schema có tên Customer.
-- Resource key mặc định là customers nếu convention định nghĩa pluralization như vậy.
-- File tương ứng có thể là Customer.dsl hoặc customer.schema theo file mapping đã cấu hình.
-- Tên type được export là Customer nếu visibility mặc định cho phép.
+The compiler might infer:
+- The schema is named `Customer`.
+- The default resource key is `customers` if the convention defines pluralization that way.
+- The corresponding file could be `Customer.dsl` or `customer.schema` under the configured file mapping.
+- The exported type name is `Customer` if default visibility allows it.
 
-Đây chỉ là ví dụ minh họa. Một DSL cụ thể phải công bố chính xác convention nào tồn tại và cách suy ra kết quả. Không được để mỗi compiler, plugin hoặc IDE tự đoán theo cách riêng.
+This is only an illustrative example. A concrete DSL must publish exactly which conventions exist and how results are inferred. Different compilers, plugins, or IDEs must never guess independently.
 
-Khai báo theo quy ước giúp:
-- Giảm boilerplate.
-- Làm source nhất quán giữa nhiều module.
-- Tăng tốc tạo declaration phổ biến.
-- Hỗ trợ code generation và discovery.
-- Giảm lỗi do quên cấu hình mặc định.
-- Giữ quy trình đơn giản cho trường hợp thông thường.
+Convention-based declaration helps:
+- Reduce boilerplate.
+- Keep source consistent across modules.
+- Speed up authoring common declarations.
+- Support code generation and discovery.
+- Reduce errors caused by forgetting default configurations.
+- Keep workflows simple for ordinary cases.
 
-Tuy nhiên, convention chỉ có ích khi nó dễ hiểu, xác định, có thể kiểm tra và không tạo ra hành vi bất ngờ.
+However, conventions are only useful when they are easy to understand, deterministic, checkable, and do not create unexpected behavior.
 
-## 2. Convention over configuration
+## 2. Convention over Configuration
 
-Convention over configuration là nguyên tắc thiết kế trong đó hệ thống chọn một hành vi mặc định theo quy tắc chung. Người dùng chỉ cần khai báo những gì khác với mặc định.
+Convention over configuration is a design principle where the system selects default behavior according to general rules. Users only need to declare what differs from the defaults.
 
-Ví dụ trong một DSL workflow:
+For example, in a workflow DSL:
 
 ~~~text
 workflow OrderApproval {
@@ -49,9 +49,9 @@ workflow OrderApproval {
 }
 ~~~
 
-Nếu DSL có convention đặt tên, compiler có thể suy ra operation ID từ tên task, suy ra handler theo namespace hoặc gắn task vào nhóm mặc định.
+If the DSL has a naming convention, the compiler can infer operation IDs from task names, infer handlers by namespace, or assign tasks to a default group.
 
-Thay vì viết:
+Instead of writing:
 
 ~~~text
 workflow OrderApproval {
@@ -65,7 +65,7 @@ workflow OrderApproval {
 }
 ~~~
 
-người dùng chỉ viết phần cần thay đổi:
+users only write what needs to change:
 
 ~~~text
 workflow OrderApproval {
@@ -75,69 +75,69 @@ workflow OrderApproval {
 }
 ~~~
 
-Các giá trị còn lại đến từ convention hoặc profile mặc định.
+Remaining values come from conventions or default profiles.
 
-### 2.1. Mục tiêu của convention
+### 2.1. Goals of a Convention
 
-Một convention tốt:
-- Phù hợp với phần lớn trường hợp.
-- Dựa trên thông tin đã có trong source hoặc project model.
-- Có kết quả ổn định.
-- Không phụ thuộc môi trường ngẫu nhiên.
-- Dễ tra cứu trong tài liệu.
-- Có thể bị override một cách rõ ràng.
-- Có diagnostics khi không thể áp dụng.
+A good convention:
+- Fits the majority of cases.
+- Relies on information already present in the source or project model.
+- Produces stable results.
+- Does not depend on random environment conditions.
+- Is easy to look up in documentation.
+- Can be overridden explicitly.
+- Produces diagnostics when it cannot be applied.
 
-### 2.2. Configuration vẫn cần thiết
+### 2.2. Configuration Is Still Needed
 
-Convention không loại bỏ configuration. Nó giảm cấu hình trùng lặp bằng cách cung cấp default.
+Convention does not eliminate configuration. It reduces duplicate configuration by providing defaults.
 
-Một hệ thống thường có ba lớp:
+A system typically has three layers:
 
-1. Convention: quy tắc mặc định của DSL hoặc framework.
-2. Configuration: giá trị được project hoặc module chỉ định.
-3. Explicit declaration: giá trị khai báo trực tiếp tại construct.
+1. Convention: default rules of the DSL or framework.
+2. Configuration: values specified by the project or module.
+3. Explicit declaration: values declared directly on the construct.
 
-Thứ tự ưu tiên cần được đặc tả. Một mô hình phổ biến là explicit declaration thắng project configuration, project configuration thắng convention default, nhưng không phải DSL nào cũng chọn đúng thứ tự này.
+Precedence must be specified. A common model is that explicit declarations beat project configuration, and project configuration beats convention defaults, though not every DSL chooses this exact order.
 
-### 2.3. Convention không phải phép đoán
+### 2.3. Convention Is Not Guessing
 
-Compiler không nên suy luận tùy ý từ tên hoặc cấu trúc gần giống. Nếu convention không cho kết quả duy nhất, compiler phải báo ambiguity hoặc yêu cầu khai báo tường minh.
+The compiler should not guess arbitrarily from similar names or structures. If a convention does not yield a unique result, the compiler must report ambiguity or require an explicit declaration.
 
-Ví dụ, một class tên User có thể tương ứng với bảng users, endpoint /users, topic user-events hoặc workflow UserLifecycle. Không nên suy ra tất cả những resource đó chỉ từ tên class nếu DSL không định nghĩa rõ mapping.
+For example, a class named `User` might correspond to a `users` table, a `/users` endpoint, a `user-events` topic, or a `UserLifecycle` workflow. All of those resources should not be inferred solely from the class name if the DSL has not defined explicit mappings.
 
-## 3. Những loại convention thường gặp
+## 3. Common Types of Conventions
 
-Convention có thể áp dụng ở nhiều lớp của DSL.
+Conventions can apply across multiple layers of a DSL.
 
-| Loại convention | Ví dụ | Kết quả suy ra |
+| Convention Type | Example | Inferred Result |
 |---|---|---|
-| Naming | CustomerProfile | Identifier hoặc operation ID |
-| File layout | models/Customer.dsl | Module hoặc namespace |
-| Declaration shape | Field có tên id | Primary key mặc định |
-| Type mapping | String | Kiểu dữ liệu lưu trữ |
-| Resource mapping | Customer | Resource path hoặc table |
-| Handler binding | CreateOrder | Handler theo naming pattern |
-| Visibility | Declaration trong module public | Export mặc định |
-| Lifecycle | Task không khai báo retry | Retry policy mặc định |
+| Naming | CustomerProfile | Identifier or operation ID |
+| File layout | models/Customer.dsl | Module or namespace |
+| Declaration shape | Field named `id` | Default primary key |
+| Type mapping | String | Storage data type |
+| Resource mapping | Customer | Resource path or table |
+| Handler binding | CreateOrder | Handler by naming pattern |
+| Visibility | Declaration in public module | Default export |
+| Lifecycle | Task without retry declared | Default retry policy |
 | Serialization | Object schema | JSON field mapping |
-| Validation | Field có type Email | Validator mặc định |
-| Documentation | Declaration có doc comment | Mô tả được sinh tự động |
-| Dependency | Import theo namespace | Module resolution |
-| Testing | File có hậu tố Test | Test discovery |
-| Deployment | Module trong thư mục functions | Deployment unit |
+| Validation | Field typed `Email` | Default validator |
+| Documentation | Declaration with doc comment | Generated description |
+| Dependency | Import by namespace | Module resolution |
+| Testing | File with `Test` suffix | Test discovery |
+| Deployment | Module in `functions` folder | Deployment unit |
 
-Không phải tất cả convention đều nên được bật. Một DSL cấu hình hạ tầng có thể ưu tiên explicit declarations vì hậu quả của suy luận sai rất lớn. Một DSL dành cho CRUD hoặc workflow đơn giản có thể hưởng lợi nhiều từ naming và structure conventions.
+Not every convention should be enabled. An infrastructure configuration DSL may prefer explicit declarations because incorrect inference carries high risk. A CRUD or simple workflow DSL can benefit significantly from naming and structure conventions.
 
-## 4. Naming conventions
+## 4. Naming Conventions
 
-Naming convention chuẩn hóa cách tạo tên từ declaration.
+Naming conventions standardize how names are derived from declarations.
 
-### 4.1. Identifier convention
+### 4.1. Identifier Conventions
 
-Một DSL có thể chọn camelCase cho field và operation, PascalCase cho type, kebab-case cho file hoặc snake_case cho database column.
+A DSL may choose `camelCase` for fields and operations, `PascalCase` for types, `kebab-case` for files, or `snake_case` for database columns.
 
-Ví dụ:
+For example:
 
 ~~~text
 type CustomerProfile {
@@ -148,11 +148,11 @@ type CustomerProfile {
 operation createCustomerProfile
 ~~~
 
-Convention có thể suy ra tên wire field hoặc database column, nhưng cần ghi rõ conversion algorithm.
+Conventions can infer wire field names or database columns, provided the conversion algorithm is documented.
 
-### 4.2. Singular và plural
+### 4.2. Singular and Plural
 
-Resource thường có tên singular trong model và plural trong collection route:
+Resources often have singular names in the model and plural names in collection routes:
 
 ~~~text
 resource Customer {
@@ -161,9 +161,9 @@ resource Customer {
 }
 ~~~
 
-Nếu muốn suy ra collectionPath từ Customer, DSL cần quy tắc pluralization. Các từ bất quy tắc như Person, Child hoặc Category khiến pluralization đơn giản có thể sai.
+To infer `collectionPath` from `Customer`, the DSL needs pluralization rules. Irregular words like `Person`, `Child`, or `Category` can trip up naive pluralization.
 
-Nên cho phép override:
+Overrides should be allowed:
 
 ~~~text
 resource Person {
@@ -171,36 +171,36 @@ resource Person {
 }
 ~~~
 
-### 4.3. Prefix và suffix
+### 4.3. Prefixes and Suffixes
 
-Convention có thể thêm hậu tố hoặc tiền tố:
-- CreateOrderHandler.
-- OrderRepository.
-- CustomerSchema.
-- PaymentValidator.
-- OrderEvents.
+Conventions can add suffixes or prefixes:
+- `CreateOrderHandler`.
+- `OrderRepository`.
+- `CustomerSchema`.
+- `PaymentValidator`.
+- `OrderEvents`.
 
-Cần xác định suffix là một phần tên logic hay chỉ là cách discovery implementation.
+Clarify whether the suffix is part of the logical name or merely an implementation discovery convention.
 
-### 4.4. Case sensitivity
+### 4.4. Case Sensitivity
 
-Tài liệu phải nêu tên có phân biệt chữ hoa/chữ thường hay không. Một hệ thống có thể dùng case-sensitive identifiers trong DSL nhưng case-insensitive path trên một platform khác; mapping cần được quy định.
+Documentation must state whether names are case-sensitive. A system might use case-sensitive identifiers in the DSL while mapping to case-insensitive paths on another platform; the mapping must be specified.
 
-### 4.5. Collision
+### 4.5. Collisions
 
-Hai tên khác nhau có thể biến thành cùng một tên sau normalization. Ví dụ firstName và first_name có thể cùng map về first_name.
+Two distinct names can collapse to the same name after normalization. For example, `firstName` and `first_name` might both map to `first_name`.
 
-Compiler nên phát hiện collision sau khi áp dụng convention, không chỉ kiểm tra tên source ban đầu.
+The compiler should detect collisions after applying conventions, not only check initial source names.
 
-### 4.6. Reserved names
+### 4.6. Reserved Names
 
-Convention có thể tạo tên mặc định như id, createdAt, updatedAt hoặc default. Nếu tên đó đã được dùng, cần quy tắc precedence hoặc diagnostic rõ ràng.
+Conventions may reserve default names such as `id`, `createdAt`, `updatedAt`, or `default`. If those names are already used, clear precedence rules or diagnostics are needed.
 
-## 5. File layout và module discovery conventions
+## 5. File Layout and Module Discovery Conventions
 
-Một DSL có thể suy ra module từ vị trí file trong project.
+A DSL can infer modules from file locations in a project.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 project/
@@ -214,57 +214,57 @@ project/
       PaymentService.dsl
 ~~~
 
-Convention có thể ánh xạ:
-- Thư mục models thành namespace models.
-- Thư mục workflows thành namespace workflows.
-- Tên file thành module name.
-- File có hậu tố .test.dsl thành test module.
-- File trong migrations thành migration artifact.
+Conventions can map:
+- The `models` directory to the `models` namespace.
+- The `workflows` directory to the `workflows` namespace.
+- File names to module names.
+- Files ending in `.test.dsl` to test modules.
+- Files in `migrations` to migration artifacts.
 
-### 5.1. Root directory
+### 5.1. Root Directory
 
-Cần xác định root nào được dùng để tính đường dẫn tương đối. Không nên để cùng một file có module identity khác nhau tùy current working directory.
+Define which root is used to compute relative paths. A single file must not resolve to different module identities depending on the current working directory.
 
-### 5.2. Directory-to-namespace mapping
+### 5.2. Directory-to-Namespace Mapping
 
-Có thể biến path segments thành namespace segments:
+Path segments can map to namespace segments:
 
 ~~~text
 dsl/models/customer/Address.dsl
     -> models.customer.Address
 ~~~
 
-Cần quy định:
-- Segment có được phép chứa dấu gạch ngang không.
-- Cách normalize Unicode.
-- Cách xử lý chữ hoa/thường.
-- Thư mục ẩn.
-- Symlink.
-- File trùng tên trên filesystem case-insensitive.
+Specify:
+- Whether segments may contain hyphens.
+- How Unicode is normalized.
+- How casing is handled.
+- Hidden directories.
+- Symlinks.
+- Duplicate filenames on case-insensitive filesystems.
 
-### 5.3. Discovery boundaries
+### 5.3. Discovery Boundaries
 
-Module discovery cần có giới hạn root. Không được tự động quét toàn bộ filesystem hoặc theo symlink ra ngoài project nếu policy không cho phép.
+Module discovery needs root boundaries. It must not scan the entire filesystem or follow symlinks outside the project unless policy permits.
 
-### 5.4. Explicit module declaration
+### 5.4. Explicit Module Declarations
 
-Một file có thể khai báo module name tường minh:
+A file can declare its module name explicitly:
 
 ~~~text
 module commerce.orders
 ~~~
 
-Khi module declaration khác path-derived name, DSL cần quy tắc rõ: từ chối, cho phép alias hoặc dùng explicit name làm authoritative identity.
+When an explicit module declaration differs from the path-derived name, the DSL needs a clear rule: reject, allow an alias, or treat the explicit name as the authoritative identity.
 
-### 5.5. Stable identity
+### 5.5. Stable Identity
 
-Không nên dùng vị trí file làm identity duy nhất nếu file có thể được di chuyển. Có thể dùng module ID ổn định và giữ file path như một thuộc tính discovery.
+Avoid using file location as the sole identity if files can move. Use stable module IDs and treat file path as a discovery attribute.
 
-## 6. Declaration shape conventions
+## 6. Declaration Shape Conventions
 
-Convention có thể suy ra metadata từ cấu trúc declaration.
+Conventions can infer metadata from declaration structure.
 
-Ví dụ:
+For example:
 
 ~~~text
 entity Customer {
@@ -274,18 +274,18 @@ entity Customer {
 }
 ~~~
 
-Một DSL có thể định nghĩa rằng:
-- Field id là identifier mặc định.
-- Field có type Email được validate theo email format.
-- Field có annotation required là bắt buộc.
-- Field không có visibility modifier dùng visibility mặc định.
-- Field có type collection được serialize thành array.
+A DSL may define that:
+- Field `id` is the default identifier.
+- Fields of type `Email` are validated as email addresses.
+- Fields annotated with `required` are mandatory.
+- Fields without visibility modifiers take the default visibility.
+- Collection-typed fields serialize as arrays.
 
-Các quy tắc này cần được công bố riêng. Không nên để người dùng suy ra từ tên hoặc type mà không có documentation.
+These rules must be published explicitly. Do not expect users to deduce them from names or types without documentation.
 
-### 6.1. Conventional primary key
+### 6.1. Conventional Primary Keys
 
-Một convention có thể coi field tên id là primary key:
+A convention can treat a field named `id` as the primary key:
 
 ~~~text
 entity Product {
@@ -294,7 +294,7 @@ entity Product {
 }
 ~~~
 
-Nếu entity có productId thay vì id, có thể cho phép chỉ định:
+If an entity uses `productId` instead of `id`, allow explicit specification:
 
 ~~~text
 entity Product {
@@ -304,25 +304,25 @@ entity Product {
 }
 ~~~
 
-Cần nói rõ có hỗ trợ composite key hay không và convention xử lý nhiều field được đánh dấu key thế nào.
+State clearly whether composite keys are supported and how the convention handles multiple fields marked as keys.
 
 ### 6.2. Timestamps
 
-Một convention có thể nhận diện createdAt và updatedAt là lifecycle fields. Cần xác định ai tạo giá trị, timezone, precision và liệu user có được phép ghi trực tiếp hay không.
+A convention may recognize `createdAt` and `updatedAt` as lifecycle fields. Specify who generates the values, timezone, precision, and whether users can write them directly.
 
-### 6.3. Soft delete
+### 6.3. Soft Delete
 
-Không nên tự động suy ra field deletedAt hoặc isDeleted chỉ từ tên. Soft delete ảnh hưởng query, uniqueness, retention và audit nên thường cần annotation hoặc policy explicit.
+Do not automatically infer `deletedAt` or `isDeleted` from field names alone. Soft delete affects queries, uniqueness, retention, and auditing, so it usually requires an explicit annotation or policy.
 
-### 6.4. Type-based conventions
+### 6.4. Type-Based Conventions
 
-Type Email có thể mặc định dùng email validator; type Money có thể mang currency semantics; type URL có thể dùng URI parser. Những mapping này phải là một phần của type contract.
+An `Email` type can default to an email validator; `Money` can carry currency semantics; `URL` can use a URI parser. These mappings must be part of the type contract.
 
-## 7. Convention cho handler và dependency binding
+## 7. Conventions for Handler and Dependency Binding
 
-Một DSL có thể tự tìm implementation dựa trên tên operation hoặc declaration.
+A DSL can locate implementations automatically from operation or declaration names.
 
-Ví dụ:
+For example:
 
 ~~~text
 operation CreateOrder {
@@ -331,32 +331,32 @@ operation CreateOrder {
 }
 ~~~
 
-Nếu convention quy định handler theo tên:
+If a convention maps handlers by name:
 
 ~~~text
 CreateOrder -> handlers.CreateOrderHandler
 ~~~
 
-thì compiler hoặc runtime có thể resolve implementation mà không cần khai báo đường dẫn handler trong mỗi operation.
+then the compiler or runtime can resolve implementations without declaring a handler path on every operation.
 
-### 7.1. Handler discovery
+### 7.1. Handler Discovery
 
-Cần định nghĩa:
-- Namespace được tìm.
-- Naming transformation.
+Define:
+- Searched namespaces.
+- Naming transformations.
 - Visibility.
 - Overload behavior.
-- Module dependency.
+- Module dependencies.
 - Version compatibility.
-- Cách xử lý không tìm thấy handler.
+- How missing handlers are handled.
 
-### 7.2. Ambiguous binding
+### 7.2. Ambiguous Binding
 
-Nếu có hai implementation cùng phù hợp, compiler không nên chọn theo thứ tự filesystem hoặc classpath không ổn định. Cần báo ambiguity và yêu cầu explicit binding.
+If two implementations match equally well, the compiler must not pick one by unstable filesystem or classpath order. Report ambiguity and require an explicit binding.
 
-### 7.3. Explicit binding override
+### 7.3. Explicit Binding Override
 
-Có thể cho phép:
+Allow:
 
 ~~~text
 operation CreateOrder {
@@ -364,28 +364,28 @@ operation CreateOrder {
 }
 ~~~
 
-Explicit binding cần được ưu tiên theo quy tắc đã công bố và phải được type-check với operation signature.
+Explicit bindings must take precedence per published rules and be type-checked against the operation signature.
 
-### 7.4. Dependency injection
+### 7.4. Dependency Injection
 
-Convention có thể map parameter type tới service registration. Cần phân biệt:
-- Dependency được inject.
-- Dependency được tự khởi tạo.
-- Dependency là singleton, scoped hay transient.
-- Lifetime của dependency.
+Conventions can map parameter types to service registrations. Distinguish:
+- Injected dependencies.
+- Self-instantiated dependencies.
+- Singleton, scoped, or transient lifetimes.
+- Dependency lifetimes.
 - Disposal behavior.
 
-Không nên tạo dependency tùy ý chỉ vì tìm được class cùng tên.
+Do not instantiate arbitrary dependencies just because a class with a matching name was found.
 
-### 7.5. Runtime discovery và build-time binding
+### 7.5. Runtime Discovery vs. Build-Time Binding
 
-Build-time binding giúp phát hiện lỗi sớm và tạo artifact xác định. Runtime discovery linh hoạt hơn nhưng có thể thất bại khi deploy hoặc làm kết quả phụ thuộc classpath. Tài liệu cần nói rõ DSL dùng cách nào.
+Build-time binding catches errors early and produces deterministic artifacts. Runtime discovery is more flexible but can fail at deployment or depend on the classpath. Documentation should state which approach the DSL uses.
 
-## 8. Convention cho API và resource mapping
+## 8. Conventions for API and Resource Mapping
 
-Một DSL API có thể suy ra route, method hoặc schema mapping từ resource declaration.
+An API DSL can infer routes, methods, or schema mappings from resource declarations.
 
-Ví dụ:
+For example:
 
 ~~~text
 resource Customer {
@@ -396,18 +396,18 @@ resource Customer {
 }
 ~~~
 
-Một CRUD convention có thể tạo:
-- GET /customers.
-- GET /customers/{id}.
-- POST /customers.
-- PATCH /customers/{id}.
-- DELETE /customers/{id}.
+A CRUD convention might generate:
+- `GET /customers`.
+- `GET /customers/{id}`.
+- `POST /customers`.
+- `PATCH /customers/{id}`.
+- `DELETE /customers/{id}`.
 
-Tuy nhiên, không phải mọi resource đều nên có đủ CRUD operations. Việc sinh endpoint cần xét authorization, lifecycle, validation và domain rules.
+However, not every resource should expose full CRUD operations. Endpoint generation must account for authorization, lifecycle, validation, and domain rules.
 
-### 8.1. Opt-in resource generation
+### 8.1. Opt-In Resource Generation
 
-Có thể yêu cầu resource khai báo một profile:
+Require resources to declare a profile:
 
 ~~~text
 resource Customer {
@@ -415,36 +415,36 @@ resource Customer {
 }
 ~~~
 
-Profile xác định operation nào được tạo. Đây là explicit opt-in dù chi tiết route vẫn theo convention.
+The profile determines which operations are generated. This is an explicit opt-in even though route details still follow convention.
 
-### 8.2. Method inference
+### 8.2. Method Inference
 
-Một số action names có thể map thành method:
-- list/read -> GET.
-- create -> POST.
-- replace -> PUT.
-- update -> PATCH.
-- delete -> DELETE.
+Certain action names can map to methods:
+- `list`/`read` -> `GET`.
+- `create` -> `POST`.
+- `replace` -> `PUT`.
+- `update` -> `PATCH`.
+- `delete` -> `DELETE`.
 
-Không nên suy ra method chỉ từ tên nếu operation có semantics khác. Ví dụ action recalculate có thể chỉ đọc, có thể tạo side effect hoặc có thể chạy job.
+Do not infer HTTP methods solely from names if operations have different semantics. For example, an action named `recalculate` might be read-only, create side effects, or launch a job.
 
-### 8.3. Route parameter convention
+### 8.3. Route Parameter Conventions
 
-Field id có thể map thành path parameter. Cần định nghĩa type, encoding, route collision và behavior khi ID không tồn tại.
+An `id` field can map to a path parameter. Define type, encoding, route collisions, and behavior when an ID does not exist.
 
-### 8.4. Request/response schema convention
+### 8.4. Request/Response Schema Conventions
 
-Có thể dùng CreateCustomerRequest cho request body và Customer cho response. Nếu có nhiều representation, cần explicit schema selection.
+`CreateCustomerRequest` can be used for the request body and `Customer` for the response. When multiple representations exist, require explicit schema selection.
 
-### 8.5. Security defaults
+### 8.5. Security Defaults
 
-Không nên tự động mở endpoint public vì declaration không ghi security. Một convention an toàn thường yêu cầu authentication mặc định, rồi cho phép public access qua explicit policy có review.
+Never open endpoints publicly just because a declaration omits security settings. Safe conventions require authentication by default, allowing public access only through an explicit, reviewed policy.
 
-## 9. Convention cho validation và serialization
+## 9. Conventions for Validation and Serialization
 
-Convention có thể gắn validator hoặc serializer mặc định theo type và field metadata.
+Conventions can attach default validators or serializers based on types and field metadata.
 
-Ví dụ:
+For example:
 
 ~~~text
 schema Registration {
@@ -454,55 +454,55 @@ schema Registration {
 }
 ~~~
 
-Type Email có thể kiểm tra format; Integer có thể kiểm tra type; field displayName có thể dùng length limits theo profile.
+The `Email` type can check format; `Integer` can check type; `displayName` can apply length limits per profile.
 
-### 9.1. Type-to-validator mapping
+### 9.1. Type-to-Validator Mapping
 
-Cần nêu validator nào được gắn cho từng type:
-- Email.
-- URL.
-- UUID.
-- Date.
-- Duration.
-- Money.
-- CountryCode.
+State which validator attaches to each type:
+- `Email`.
+- `URL`.
+- `UUID`.
+- `Date`.
+- `Duration`.
+- `Money`.
+- `CountryCode`.
 
-Validator phải có semantics xác định và versioned. Một validator đổi behavior có thể làm input cũ bị từ chối.
+Validators must have deterministic, versioned semantics. A validator changing behavior can reject previously valid inputs.
 
-### 9.2. Required fields
+### 9.2. Required Fields
 
-Một số DSL coi field non-null là required; một số DSL phân biệt required và nullable. Không nên suy ra required chỉ từ type nếu language semantics không quy định.
+Some DSLs treat non-null fields as required; others distinguish required from nullable. Do not infer requiredness solely from type unless language semantics specify it.
 
-### 9.3. Naming-based validation
+### 9.3. Naming-Based Validation
 
-Không nên tự gắn validator nhạy cảm chỉ vì field tên password, email hoặc phone nếu không có type/annotation đáng tin. Tên có thể gây false positive và không thể thay thế data classification.
+Do not automatically attach sensitive validators just because a field is named `password`, `email`, or `phone` without trustworthy types or annotations. Names cause false positives and cannot replace data classification.
 
-### 9.4. Serialization naming
+### 9.4. Serialization Naming
 
-Convention có thể chuyển field name:
-- camelCase sang snake_case.
-- PascalCase sang camelCase.
-- DSL name sang JSON property.
+Conventions can transform field names:
+- `camelCase` to `snake_case`.
+- `PascalCase` to `camelCase`.
+- DSL name to JSON property.
 
-Cần xác định mapping được áp dụng ở wire format, database schema hay cả hai. Explicit rename cần có precedence rõ ràng.
+Clarify whether mappings apply to wire format, database schema, or both. Explicit renames need clear precedence.
 
-### 9.5. Null, absent và default
+### 9.5. Null, Absent, and Default
 
-Serialization phải phân biệt:
-- Field không xuất hiện.
-- Field xuất hiện với null.
-- Field xuất hiện với default.
-- Field bị omit khi serialize.
+Serialization must distinguish:
+- Field absent.
+- Field present with `null`.
+- Field present with default.
+- Field omitted during serialization.
 
-Các trạng thái này có thể mang semantics khác nhau đối với PATCH và schema evolution.
+These states can carry different semantics for `PATCH` operations and schema evolution.
 
-## 10. Convention cho workflow, rules và event
+## 10. Conventions for Workflows, Rules, and Events
 
-Trong workflow DSL, convention có thể giảm metadata lặp lại cho task, transition và event handler.
+In a workflow DSL, conventions reduce repetitive metadata for tasks, transitions, and event handlers.
 
-### 10.1. Task defaults
+### 10.1. Task Defaults
 
-Task có thể nhận timeout, retry, queue hoặc owner mặc định từ workflow profile.
+Tasks can receive default timeout, retry, queue, or owner from a workflow profile.
 
 ~~~text
 workflow OrderFlow {
@@ -518,35 +518,35 @@ workflow OrderFlow {
 }
 ~~~
 
-Task ReserveStock override retry default. DSL cần giải thích default được kế thừa và merge như thế nào.
+`ReserveStock` overrides the default retry count. The DSL must explain how defaults are inherited and merged.
 
-### 10.2. Transition naming
+### 10.2. Transition Naming
 
-Tên transition có thể được suy ra từ source/target state:
+Transition names can be inferred from source/target states:
 
 ~~~text
 transition Pending -> Approved
 ~~~
 
-Compiler có thể tạo ID như Pending_to_Approved. Nếu có nhiều transition cùng cặp state nhưng trigger khác nhau, cần thêm explicit ID.
+The compiler can generate an ID like `Pending_to_Approved`. If multiple transitions share the same state pair with different triggers, require an explicit ID.
 
-### 10.3. Event handler discovery
+### 10.3. Event Handler Discovery
 
-Tên handler có thể được map từ event name theo convention. Nhưng event version, payload schema và delivery semantics vẫn cần được khai báo hoặc resolve tường minh.
+Handler names can map from event names by convention. However, event version, payload schema, and delivery semantics still need explicit declaration or resolution.
 
-### 10.4. Retry và idempotency
+### 10.4. Retry and Idempotency
 
-Không nên suy ra retry count lớn cho mọi task. Retry side effect có thể tạo duplicate action nếu handler không idempotent. Convention cần profile an toàn và cho phép override theo task.
+Do not infer high retry counts for all tasks. Retrying side effects can produce duplicate actions if handlers are not idempotent. Conventions need safe defaults and per-task overrides.
 
-### 10.5. Transaction boundary
+### 10.5. Transaction Boundaries
 
-Transaction không nên được suy ra chỉ từ việc nhiều task nằm trong cùng block. Cần một rule explicit về transaction scope hoặc một convention rất rõ gắn với operation type.
+Transactions should not be inferred merely because multiple tasks appear in the same block. Require an explicit rule for transaction scope or a very clear convention tied to operation type.
 
-## 11. Convention resolution và precedence
+## 11. Convention Resolution and Precedence
 
-Khi nhiều nguồn cùng cung cấp giá trị, DSL cần xác định nguồn nào thắng.
+When multiple sources supply values, the DSL must define which source wins.
 
-Một precedence model có thể là:
+A precedence model could be:
 
 ~~~text
 Platform policy
@@ -564,86 +564,86 @@ Declaration-level setting
 Convention default
 ~~~
 
-Đây là ví dụ về thứ tự ưu tiên; một số policy platform không thể bị override bởi source.
+This is an example precedence order; some platform policies cannot be overridden by source code.
 
-### 11.1. Resolution stages
+### 11.1. Resolution Stages
 
-Một pipeline có thể:
-1. Parse declaration.
-2. Resolve module identity.
+A pipeline may:
+1. Parse declarations.
+2. Resolve module identities.
 3. Apply naming conventions.
 4. Load project/module configuration.
 5. Merge explicit declaration values.
-6. Validate final model.
-7. Generate effective declaration model.
+6. Validate the final model.
+7. Generate the effective declaration model.
 
-Nên có một representation trung gian chứa cả giá trị gốc và giá trị hiệu lực.
+Maintain an intermediate representation holding both original and effective values.
 
-### 11.2. Default versus inherited value
+### 11.2. Default vs. Inherited Value
 
-Default là giá trị dùng khi không có giá trị khác. Inherited value được kế thừa từ parent scope. Hai khái niệm này khác nhau khi parent đổi.
+A default is used when no other value is provided. An inherited value comes from a parent scope. These differ when the parent changes.
 
-Ví dụ một task không khai báo timeout có thể:
-- Dùng convention default 30s.
-- Kế thừa timeout của workflow.
-- Dùng platform default.
+For example, a task with no timeout declared might:
+- Use a convention default of `30s`.
+- Inherit the workflow's timeout.
+- Use the platform default.
 
-Tài liệu cần nêu thứ tự và cách biểu diễn việc không khai báo.
+Documentation must state the order and how undeclared settings are represented.
 
-### 11.3. Merge semantics
+### 11.3. Merge Semantics
 
-Với scalar, override thường thay thế giá trị. Với list, map hoặc nested object, có thể:
-- Replace toàn bộ.
-- Merge theo key.
+For scalars, overrides usually replace values. For lists, maps, or nested objects, you can:
+- Replace entirely.
+- Merge by key.
 - Append.
 - Deduplicate.
-- Reject conflict.
+- Reject conflicts.
 
-Không nên để merge behavior phụ thuộc implementation detail.
+Do not let merge behavior depend on implementation details.
 
-### 11.4. Null và reset
+### 11.4. Null and Reset
 
-Cần phân biệt field bị bỏ qua với explicit null hoặc reset-to-default. Ví dụ null có thể là giá trị hợp lệ, trong khi từ khóa reset có thể yêu cầu bỏ override và quay lại convention.
+Distinguish an omitted field from explicit `null` or reset-to-default. For example, `null` may be a valid value, whereas a `reset` keyword may drop overrides and revert to convention.
 
-### 11.5. Explain effective configuration
+### 11.5. Explaining Effective Configuration
 
-Tooling nên hiển thị:
-- Giá trị hiệu lực.
-- Giá trị source nếu có.
-- Nguồn cung cấp.
-- Quy tắc convention đã áp dụng.
-- Override nào thắng.
-- Version của convention profile.
+Tooling should display:
+- Effective value.
+- Source value if present.
+- Providing source.
+- Applied convention rule.
+- Winning override.
+- Convention profile version.
 
-Điều này giúp debug vì sao runtime nhận một giá trị khác với source trực tiếp.
+This helps debug why the runtime received a value different from what appears directly in source.
 
-## 12. Determinism và khả năng dự đoán
+## 12. Determinism and Predictability
 
-Convention cần deterministic: cùng source, configuration, language version và environment inputs phải tạo cùng effective model.
+Conventions must be deterministic: identical source, configuration, language version, and environment inputs must produce the same effective model.
 
-### 12.1. Không phụ thuộc filesystem order
+### 12.1. Independent of Filesystem Order
 
-Nếu discovery tìm nhiều file, không nên chọn implementation đầu tiên theo thứ tự directory listing. Filesystem enumeration có thể khác giữa platform.
+If discovery finds multiple files, do not choose the first implementation by directory listing order. Filesystem enumeration varies across platforms.
 
-### 12.2. Không phụ thuộc current directory
+### 12.2. Independent of Current Directory
 
-Module resolution cần dựa trên project root hoặc configured roots, không dựa trên thư mục mà process tình cờ được khởi chạy.
+Module resolution should rely on project root or configured roots, never on the directory from which a process happens to start.
 
-### 12.3. Không phụ thuộc thời gian hiện tại
+### 12.3. Independent of Current Time
 
-Convention không nên tự chọn behavior dựa vào giờ hiện tại hoặc ngày build trừ khi time là input explicit và được version/record.
+Conventions should not select behavior based on current time or build date unless time is an explicit, versioned/recorded input.
 
-### 12.4. Không phụ thuộc môi trường ngầm
+### 12.4. Independent of Implicit Environment
 
-Environment variable, locale, operating system và classpath có thể ảnh hưởng resolution. Cần khai báo những inputs này hoặc cố định chúng trong build/runtime profile.
+Environment variables, locales, operating systems, and classpaths can affect resolution. Declare such inputs explicitly or fix them in build/runtime profiles.
 
-### 12.5. Stable generated names
+### 12.5. Stable Generated Names
 
-Tên được sinh tự động cần ổn định khi declaration không đổi. Không dùng random ID hoặc absolute path nếu chúng làm diff thay đổi giữa máy developer và CI.
+Auto-generated names must remain stable when declarations do not change. Avoid random IDs or absolute paths if they create spurious diffs between developer machines and CI.
 
-### 12.6. Reproducible builds
+### 12.6. Reproducible Builds
 
-Build artifact cần lưu:
+Build artifacts should record:
 - DSL version.
 - Convention profile/version.
 - Project config hash.
@@ -651,56 +651,56 @@ Build artifact cần lưu:
 - Compiler version.
 - Relevant environment inputs.
 
-Nhờ vậy có thể tái lập effective declarations và truy nguyên thay đổi.
+This allows reconstructing effective declarations and tracing changes.
 
-## 13. Ambiguity, conflict và diagnostics
+## 13. Ambiguity, Conflicts, and Diagnostics
 
-Convention resolution có thể thất bại nếu có nhiều candidate hoặc dữ liệu thiếu.
+Convention resolution can fail when multiple candidates match or data is missing.
 
-### 13.1. Ambiguous discovery
+### 13.1. Ambiguous Discovery
 
-Ví dụ hai handler cùng thỏa naming convention:
+For example, two handlers match a naming convention:
 
 ~~~text
 handlers.CreateOrder
 plugins.CreateOrder
 ~~~
 
-Compiler cần báo hai candidate và yêu cầu explicit binding. Không nên chọn theo thứ tự import.
+The compiler must report both candidates and require an explicit binding. Never pick one by import order.
 
-### 13.2. Convention collision
+### 13.2. Convention Collisions
 
-Hai declaration có thể tạo cùng route, operation ID, table name hoặc generated symbol. Collision cần được phát hiện sau normalization.
+Two declarations may produce the same route, operation ID, table name, or generated symbol. Collisions must be detected after normalization.
 
-### 13.3. Missing convention target
+### 13.3. Missing Convention Targets
 
-Nếu convention yêu cầu handler nhưng không tìm thấy, diagnostic nên nói rõ:
-- Operation nào thiếu binding.
-- Namespace đã tìm.
-- Naming pattern đã dùng.
-- Cách khai báo explicit binding.
+If a convention expects a handler but finds none, diagnostics should clearly state:
+- Which operation lacks a binding.
+- Which namespaces were searched.
+- Which naming pattern was used.
+- How to declare an explicit binding.
 
-### 13.4. Unsupported shape
+### 13.4. Unsupported Shapes
 
-Một declaration có thể gần giống convention nhưng thiếu field hoặc có type không tương thích. Compiler nên giải thích vì sao nó không được nhận diện thay vì âm thầm bỏ qua.
+A declaration may resemble a convention but lack a field or have an incompatible type. The compiler should explain why it was not recognized rather than silently ignoring it.
 
-### 13.5. Diagnostic severity
+### 13.5. Diagnostic Severities
 
-Có thể dùng:
-- Error: model không thể resolve hoặc tạo hành vi không xác định.
-- Warning: convention hoạt động nhưng có rủi ro hoặc sắp deprecated.
-- Info: compiler đã áp dụng default.
-- Hint: có thể rút gọn declaration bằng convention.
+Use:
+- Error: model cannot resolve or creates undefined behavior.
+- Warning: convention works but carries risk or is nearing deprecation.
+- Info: compiler applied a default.
+- Hint: declaration can be simplified using a convention.
 
 ### 13.6. Explainability
 
-Diagnostic nên chỉ ra source location và nguồn convention. Một lệnh hoặc panel explain có thể trình bày resolution trace từ declaration đến effective value.
+Diagnostics should point to the source location and the convention source. An `explain` command or panel can show the resolution trace from declaration to effective value.
 
-## 14. Explicit override và escape hatch
+## 14. Explicit Overrides and Escape Hatches
 
-Convention không thể bao phủ mọi trường hợp. DSL cần cách override rõ ràng.
+Conventions cannot cover every case. A DSL needs clear override mechanisms.
 
-Ví dụ:
+For example:
 
 ~~~text
 resource Customer {
@@ -709,15 +709,15 @@ resource Customer {
 }
 ~~~
 
-Explicit values thay thế các giá trị suy ra theo quy tắc precedence.
+Explicit values replace inferred values according to precedence rules.
 
-### 14.1. Override từng field
+### 14.1. Per-Field Overrides
 
-Cho phép override một field mà giữ các convention khác. Đây thường là lựa chọn ít gây bất ngờ hơn việc tắt toàn bộ convention.
+Allow overriding a single field while preserving other conventions. This is usually less surprising than disabling all conventions.
 
-### 14.2. Disable convention
+### 14.2. Disabling Conventions
 
-Có thể cho phép disable một convention cụ thể:
+Allow disabling specific conventions:
 
 ~~~text
 resource LegacyRecord {
@@ -725,25 +725,25 @@ resource LegacyRecord {
 }
 ~~~
 
-Nếu hỗ trợ, cần nói rõ convention nào bị tắt: naming, route generation, schema mapping hay tất cả.
+If supported, clarify which conventions are disabled: naming, route generation, schema mapping, or all of them.
 
-### 14.3. Custom mapping
+### 14.3. Custom Mappings
 
-Có thể khai báo mapping function hoặc annotation có type. Tránh cho phép arbitrary script chạy trong compile phase chỉ để biến đổi tên.
+Allow declaring typed mapping functions or annotations. Avoid running arbitrary scripts during the compile phase just to transform names.
 
-### 14.4. Explicitness cho sensitive behavior
+### 14.4. Explicitness for Sensitive Behavior
 
-Các hành vi ảnh hưởng security, data retention, public exposure, payment hoặc deletion thường nên yêu cầu khai báo rõ hoặc opt-in. Convention an toàn có thể chọn deny/disabled làm default.
+Behaviors affecting security, data retention, public exposure, payments, or deletion should generally require explicit declarations or opt-in. Safe conventions can choose deny/disabled as the default.
 
-### 14.5. Override validation
+### 14.5. Override Validation
 
-Explicit override vẫn phải được validate. Ví dụ handler path phải resolve được và signature phải tương thích với operation.
+Explicit overrides must still be validated. For example, a handler path must resolve and its signature must match the operation.
 
-## 15. Convention profiles và cấu hình theo project
+## 15. Convention Profiles and Project Configuration
 
-Một project có thể chọn profile để áp dụng một nhóm convention.
+A project can choose a profile to apply a group of conventions.
 
-Ví dụ:
+For example:
 
 ~~~text
 conventionProfile "standard-api" {
@@ -754,60 +754,60 @@ conventionProfile "standard-api" {
 }
 ~~~
 
-### 15.1. Built-in profiles
+### 15.1. Built-In Profiles
 
-Có thể cung cấp:
+Can provide:
 - Minimal.
 - Standard.
 - Strict.
 - Legacy compatibility.
 - Framework-specific.
 
-Mỗi profile cần mô tả chính xác các rule và default đi kèm.
+Each profile must document its exact accompanying rules and defaults.
 
-### 15.2. Custom profiles
+### 15.2. Custom Profiles
 
-Project có thể tạo profile riêng. Nên có schema và version thay vì một tập cấu hình không kiểm soát.
+Projects can define custom profiles. Use a schema and version rather than an uncontrolled bag of settings.
 
-### 15.3. Profile inheritance
+### 15.3. Profile Inheritance
 
-Profile có thể kế thừa profile khác, nhưng cần phát hiện cycle và quy tắc merge rõ ràng.
+Profiles can inherit from other profiles, provided cycle detection and clear merge rules exist.
 
-### 15.4. Profile selection
+### 15.4. Profile Selection
 
-Profile được chọn ở project hoặc module scope. Cần xác định có được override ở từng declaration hay không.
+Profiles are selected at project or module scope. Specify whether per-declaration overrides are allowed.
 
-### 15.5. Environment-specific profile
+### 15.5. Environment-Specific Profiles
 
-Development và production có thể cần khác nhau về logging, timeout hoặc external endpoints. Nhưng không nên để source semantics thay đổi âm thầm theo môi trường.
+Development and production may differ in logging, timeouts, or external endpoints. However, source semantics should never silently change across environments.
 
-Tách compile-time convention profile khỏi runtime deployment config giúp build reproducible hơn.
+Separating compile-time convention profiles from runtime deployment configuration keeps builds reproducible.
 
-## 16. Convention và schema evolution
+## 16. Conventions and Schema Evolution
 
-Khi convention thay đổi, cùng source có thể tạo effective model khác.
+When conventions change, the same source can produce a different effective model.
 
-Ví dụ pluralization rule đổi từ suffix đơn giản sang dictionary-based. Resource Customer có thể vẫn map như cũ, nhưng resource Person có thể đổi từ /persons sang /people.
+For example, pluralization rules change from suffix-based to dictionary-based. `Customer` may map identically, while `Person` changes from `/persons` to `/people`.
 
-### 16.1. Version convention
+### 16.1. Versioning Conventions
 
-Convention profile nên có version. Build record cần lưu version đã dùng.
+Convention profiles should be versioned. Build records should store the version used.
 
-### 16.2. Breaking convention changes
+### 16.2. Breaking Convention Changes
 
-Các thay đổi có thể breaking:
-- Đổi naming transformation.
-- Đổi route generation.
-- Đổi serialization field names.
-- Đổi handler discovery precedence.
-- Đổi default visibility.
-- Đổi default security.
-- Đổi type mapping.
-- Đổi merge semantics.
+Potentially breaking changes include:
+- Changing naming transformations.
+- Changing route generation.
+- Changing serialized field names.
+- Changing handler discovery precedence.
+- Changing default visibility.
+- Changing default security.
+- Changing type mappings.
+- Changing merge semantics.
 
-### 16.3. Migration report
+### 16.3. Migration Reports
 
-Tooling có thể so sánh effective model trước và sau khi nâng convention version:
+Tooling can compare the effective model before and after upgrading a convention version:
 - Generated name changed.
 - Route changed.
 - Handler binding changed.
@@ -817,31 +817,31 @@ Tooling có thể so sánh effective model trước và sau khi nâng convention
 
 ### 16.4. Pinning
 
-Project có thể pin convention profile version để tránh thay đổi ngoài ý muốn khi compiler được nâng cấp.
+Projects can pin convention profile versions to avoid unintended changes when upgrading the compiler.
 
 ### 16.5. Deprecation
 
-Một convention cũ có thể được deprecated với warning, migration guide và thời điểm loại bỏ rõ ràng.
+An older convention can be deprecated with warnings, a migration guide, and a clear removal timeline.
 
-## 17. Convention trong IDE và developer tooling
+## 17. Conventions in IDE and Developer Tooling
 
-IDE cần làm rõ phần nào do người dùng viết và phần nào do convention sinh ra.
+The IDE must clarify what the user wrote versus what was generated by convention.
 
 ### 17.1. Completion
 
-Autocomplete có thể gợi ý declaration tối thiểu và hiển thị default values. Gợi ý phải dựa trên language version và profile hiện tại.
+Autocomplete can suggest minimal declarations and show default values. Suggestions must match the current language version and profile.
 
-### 17.2. Go to definition
+### 17.2. Go to Definition
 
-Khi một handler hoặc schema được resolve theo convention, Go to Definition cần mở đúng target và cho biết nó được tìm thấy theo quy tắc nào.
+When a handler or schema is resolved by convention, Go to Definition should open the exact target and show which rule resolved it.
 
-### 17.3. Find usages
+### 17.3. Find Usages
 
-Generated symbol cần liên kết ngược về declaration gốc. Nếu không, người dùng khó tìm nơi tạo route, operation ID hoặc handler binding.
+Generated symbols must link back to their originating declarations. Otherwise, users struggle to find where routes, operation IDs, or handler bindings originate.
 
-### 17.4. Hover và effective value
+### 17.4. Hover and Effective Values
 
-Hover có thể hiển thị:
+Hover can display:
 - Effective value.
 - Convention source.
 - Explicit override.
@@ -850,163 +850,162 @@ Hover có thể hiển thị:
 
 ### 17.5. Refactoring
 
-Rename declaration có thể làm thay đổi generated names. IDE cần preview các symbol/route/table bị ảnh hưởng trước khi áp dụng.
+Renaming a declaration can alter generated names. The IDE should preview affected symbols, routes, and tables before applying changes.
 
-### 17.6. Quick fixes
+### 17.6. Quick Fixes
 
-Tooling có thể:
-- Thêm explicit override.
-- Resolve ambiguous binding.
-- Tắt convention cho một field.
-- Rename declaration để tránh collision.
-- Chuyển generated value thành explicit value.
+Tooling can:
+- Add an explicit override.
+- Resolve an ambiguous binding.
+- Disable a convention for a field.
+- Rename a declaration to avoid collisions.
+- Materialize a generated value into an explicit value.
 
-## 18. Testing convention resolution
+## 18. Testing Convention Resolution
 
-Convention là logic của compiler nên cần được kiểm tra độc lập.
+Conventions are compiler logic and must be tested independently.
 
-### 18.1. Unit tests
+### 18.1. Unit Tests
 
-Kiểm tra từng rule:
-- Naming transformation.
+Test each rule:
+- Naming transformations.
 - File-to-module mapping.
 - Type-to-validator mapping.
 - Handler discovery.
-- Default value.
+- Default values.
 - Merge behavior.
-- Explicit override.
+- Explicit overrides.
 
-### 18.2. Precedence tests
+### 18.2. Precedence Tests
 
-Tạo test khi nhiều nguồn cùng khai báo một field và xác nhận nguồn thắng theo specification.
+Create tests where multiple sources specify the same field and verify the winning source matches specification.
 
-### 18.3. Ambiguity tests
+### 18.3. Ambiguity Tests
 
 Test:
-- Hai handler cùng tên.
-- Hai route normalize về cùng path.
-- Hai declaration tạo cùng generated symbol.
-- Import resolution có nhiều candidate.
+- Two handlers with the same name.
+- Two routes normalizing to the same path.
+- Two declarations generating the same symbol.
+- Import resolution with multiple candidates.
 
-### 18.4. Determinism tests
+### 18.4. Determinism Tests
 
-Chạy cùng project với:
-- Thứ tự file khác nhau.
-- Operating system khác nhau.
-- Current directory khác nhau.
-- Cache bật/tắt.
-- Build sạch và incremental.
+Run the same project with:
+- Different file ordering.
+- Different operating systems.
+- Different current directories.
+- Cache enabled/disabled.
+- Clean and incremental builds.
 
-Effective model cần giống nhau khi inputs được đặc tả là tương đương.
+The effective model must match whenever inputs are equivalent by specification.
 
-### 18.5. Golden tests
+### 18.5. Golden Tests
 
-Lưu effective model hoặc generated artifact làm golden output. Khi convention thay đổi, diff cho thấy chính xác generated values nào bị đổi.
+Save effective models or generated artifacts as golden outputs. When conventions change, diffs reveal exactly which generated values changed.
 
-### 18.6. Migration tests
+### 18.6. Migration Tests
 
-Kiểm tra project cũ khi nâng convention profile và xác nhận migration report phản ánh breaking changes.
+Test older projects when upgrading convention profiles and confirm migration reports reflect breaking changes.
 
-## 19. Performance và caching
+## 19. Performance and Caching
 
-Convention resolution có thể cần quét module, resolve symbol và tạo generated declarations.
+Convention resolution may require scanning modules, resolving symbols, and generating declarations.
 
-### 19.1. Avoid repeated discovery
+### 19.1. Avoid Repeated Discovery
 
-Không nên scan toàn project cho mỗi declaration. Có thể tạo index theo namespace, type hoặc naming pattern.
+Do not scan the entire project for each declaration. Build indexes by namespace, type, or naming pattern.
 
-### 19.2. Incremental resolution
+### 19.2. Incremental Resolution
 
-Khi một handler được thêm hoặc đổi tên, chỉ những operation phụ thuộc vào convention đó cần resolve lại nếu dependency graph cho phép.
+When a handler is added or renamed, only re-resolve operations depending on that convention if the dependency graph permits.
 
-### 19.3. Cache invalidation
+### 19.3. Cache Invalidation
 
-Cache key cần bao gồm:
+Cache keys should include:
 - Source/module identity.
 - Convention profile version.
-- Project config.
+- Project configuration.
 - Dependency graph version.
 - Compiler version.
 - Relevant environment inputs.
 
-### 19.4. Discovery boundaries
+### 19.4. Discovery Boundaries
 
-Giới hạn số module và thư mục được scan. Không để convention discovery vô tình trở thành filesystem search không giới hạn.
+Limit the number of modules and directories scanned. Do not let convention discovery turn into an unbounded filesystem search.
 
-### 19.5. Explain trace cost
+### 19.5. Explain Trace Cost
 
-Resolution trace rất hữu ích khi debug nhưng không nhất thiết phải được materialize đầy đủ cho mọi build production. Có thể bật chi tiết theo diagnostic hoặc debug mode.
+Resolution traces are very helpful when debugging, though they do not need to be fully materialized for every production build. Detail levels can be toggled in diagnostic or debug modes.
 
-## 20. Security và trust boundaries
+## 20. Security and Trust Boundaries
 
-Convention có thể tự động phát hiện implementation hoặc tạo operation. Điều đó làm cho discovery trở thành một phần của security boundary.
+Conventions can automatically discover implementations or generate operations. That makes discovery part of the security boundary.
 
-### 20.1. Không tự động expose declaration
+### 20.1. Do Not Expose Declarations Automatically
 
-Một declaration được tìm thấy không đồng nghĩa nó được phép public. Visibility và API exposure cần policy rõ.
+Finding a declaration does not mean it should be public. Visibility and API exposure require clear policies.
 
-### 20.2. Không tự động cấp permission
+### 20.2. Do Not Grant Permissions Automatically
 
-Handler được bind theo convention không tự động có quyền đọc database, gọi network hoặc truy cập tenant khác.
+Handlers bound by convention do not automatically gain rights to read databases, make network calls, or access other tenants.
 
-### 20.3. Trusted roots
+### 20.3. Trusted Roots
 
-Module discovery cần giới hạn trong trusted project roots và xử lý symlink/path traversal an toàn.
+Module discovery must stay within trusted project roots and handle symlinks and path traversal safely.
 
-### 20.4. Plugin discovery
+### 20.4. Plugin Discovery
 
-Không tự động load plugin chỉ vì tên file hoặc class phù hợp convention. Cần registry, trust verification và permission policy.
+Never automatically load plugins merely because a filename or class matches a convention. Require registries, trust verification, and permission policies.
 
-### 20.5. Secret và environment configuration
+### 20.5. Secrets and Environment Configuration
 
-Không đưa secret vào generated defaults hoặc documentation. Environment-specific configuration cần secret management và access control phù hợp.
+Never put secrets into generated defaults or documentation. Environment-specific configurations require proper secret management and access control.
 
-### 20.6. Supply chain
+### 20.6. Supply Chain
 
-Nếu convention tìm implementation qua dependency packages, cần pin version, verify integrity và tránh resolve dependency không tin cậy ngoài ý muốn.
+If conventions locate implementations via dependency packages, pin versions, verify integrity, and prevent resolving untrusted dependencies unintentionally.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-1. **Convention không được tài liệu hóa:** người dùng không biết compiler đã suy ra gì.
-2. **Suy luận dựa trên tên quá rộng:** một tên bị dùng để tạo nhiều behavior không liên quan.
-3. **Không có explicit override:** trường hợp ngoại lệ phải hack cấu trúc source.
-4. **Precedence không rõ:** không biết default, project config hay declaration thắng.
-5. **Chọn candidate theo thứ tự filesystem:** build không deterministic.
-6. **Không phát hiện collision sau normalization:** hai declaration tạo cùng generated symbol.
-7. **Tự động mở public endpoint:** discovery vô tình mở rộng attack surface.
-8. **Convention có side effect:** compile phase gọi network hoặc thay đổi trạng thái.
-9. **Không version convention:** nâng compiler làm behavior đổi ngoài dự kiến.
-10. **Không giải thích effective value:** debug phải đọc implementation.
-11. **Quét filesystem không giới hạn:** compile chậm và có thể vượt trust boundary.
-12. **Không kiểm tra handler signature:** binding tìm thấy nhưng runtime thất bại.
-13. **Merge collection không rõ:** list/map bị replace hoặc append ngoài dự kiến.
-14. **Dùng tên field để suy ra security:** field password không tự động được bảo vệ.
-15. **Cache thiếu profile version:** build dùng kết quả resolve cũ.
-16. **Không có migration report:** generated route hoặc schema đổi mà không được nhận biết.
+1. **Undocumented conventions:** users do not know what the compiler inferred.
+2. **Overly broad name-based inference:** a single name is used to generate unrelated behaviors.
+3. **No explicit overrides:** exceptions require hacking source structure.
+4. **Unclear precedence:** unclear whether defaults, project config, or declarations win.
+5. **Picking candidates by filesystem order:** non-deterministic builds.
+6. **Missing post-normalization collision detection:** two declarations generate the same symbol.
+7. **Auto-exposing public endpoints:** discovery unintentionally expands the attack surface.
+8. **Conventions with side effects:** the compile phase makes network calls or mutates state.
+9. **Unversioned conventions:** compiler upgrades unexpectedly alter behavior.
+10. **Not explaining effective values:** debugging requires reading compiler code.
+11. **Unbounded filesystem scanning:** slow compiles and crossing trust boundaries.
+12. **Not checking handler signatures:** bindings resolve but fail at runtime.
+13. **Unclear collection merging:** lists/maps get replaced or appended unexpectedly.
+14. **Inferring security from field names:** a field named `password` is not automatically protected.
+15. **Caches missing profile versions:** builds serve stale resolution results.
+16. **No migration reports:** generated routes or schemas change unnoticed.
 
-## 22. Quy trình thiết kế convention cho DSL
+## 22. Process for Designing Conventions in a DSL
 
-Một quy trình thực tế:
+A practical process:
 
-1. **Xác định boilerplate lặp lại:** tìm declaration phổ biến mà người dùng thường phải viết cùng cấu trúc.
-2. **Chọn convention có giá trị cao:** ưu tiên quy tắc dễ hiểu và có ít trường hợp ngoại lệ.
-3. **Định nghĩa input của convention:** tên, path, type, scope hoặc profile nào được dùng.
-4. **Viết rule transformation chính xác:** quy định case, pluralization, normalization và collision.
-5. **Xác định precedence:** platform, project, module, declaration và default.
-6. **Thiết kế explicit override:** hỗ trợ override field và disable convention có kiểm soát.
-7. **Bảo đảm determinism:** không dựa vào filesystem order, current directory hoặc environment ngầm.
-8. **Định nghĩa diagnostics:** ambiguity, missing target, collision và unsupported shape.
-9. **Version convention profile:** ghi version vào build/execution metadata.
-10. **Tích hợp IDE:** effective values, Go to Definition, completion và preview refactor.
-11. **Kiểm thử:** precedence, collision, ambiguity, deterministic build và migration.
-12. **Đánh giá security:** discovery roots, plugin trust, exposure và permissions.
-13. **Đo performance:** indexing, incremental resolution và cache invalidation.
-14. **Tài liệu hóa:** ví dụ default, override, behavior không được suy ra và cách explain.
-15. **Triển khai dần:** bật convention theo profile hoặc opt-in, quan sát diagnostics và migration impact.
+1. **Identify repetitive boilerplate:** find common declarations users write with identical structure.
+2. **Choose high-value conventions:** prioritize rules that are easy to understand with few exceptions.
+3. **Define convention inputs:** which names, paths, types, scopes, or profiles are used.
+4. **Write exact transformation rules:** specify casing, pluralization, normalization, and collisions.
+5. **Define precedence:** platform, project, module, declaration, and default.
+6. **Design explicit overrides:** support field overrides and controlled disabling of conventions.
+7. **Guarantee determinism:** avoid filesystem order, current directory, or implicit environment state.
+8. **Define diagnostics:** ambiguity, missing targets, collisions, and unsupported shapes.
+9. **Version convention profiles:** record versions in build/execution metadata.
+10. **Integrate with IDEs:** effective values, Go to Definition, completion, and refactor previews.
+11. **Test thoroughly:** precedence, collisions, ambiguity, deterministic builds, and migrations.
+12. **Review security:** discovery roots, plugin trust, exposure, and permissions.
+13. **Measure performance:** indexing, incremental resolution, and cache invalidation.
+14. **Document thoroughly:** example defaults, overrides, non-inferred behavior, and explain tooling.
+15. **Roll out gradually:** enable conventions via profiles or opt-in, monitoring diagnostics and migration impact.
 
-## 23. Kết luận
+## 23. Conclusion
 
-Khai báo theo quy ước giúp DSL ngắn gọn bằng cách suy ra các giá trị phổ biến từ naming, file layout, declaration shape, type hoặc project profile. Nó giảm boilerplate và tạo tính nhất quán, nhưng chỉ đáng tin khi quy tắc được đặc tả rõ, có precedence ổn định, deterministic và có cách override.
+Convention-based declaration keeps DSLs concise by inferring common values from naming, file layout, declaration shape, types, or project profiles. It reduces boilerplate and creates consistency, yet it is reliable only when rules are clearly specified, follow stable precedence, remain deterministic, and allow overrides.
 
-Compiler cần phân biệt giá trị explicit, inherited và convention-derived; phát hiện ambiguity/collision; hiển thị effective configuration; và gắn kết quả với version của convention profile. Các hành vi nhạy cảm như public exposure, authorization, plugin loading và side effects cần policy tường minh. Khi convention có diagnostics, tooling, tests và migration support, người viết DSL có thể dùng mặc định thuận tiện mà vẫn hiểu chính xác chương trình sẽ được resolve như thế nào.
-
+The compiler must distinguish explicit, inherited, and convention-derived values; detect ambiguities and collisions; display effective configurations; and tie results to convention profile versions. Sensitive behaviors such as public exposure, authorization, plugin loading, and side effects require explicit policies. When conventions have strong diagnostics, tooling, tests, and migration support, DSL authors get convenient defaults while knowing precisely how their programs will resolve.

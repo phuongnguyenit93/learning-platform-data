@@ -1,250 +1,250 @@
-# Băng thông, thông lượng, độ trễ, mất gói và jitter
+# Bandwidth, Throughput, Latency, Packet Loss, and Jitter
 
-Một học viên có thể tải tệp bài giảng rất nhanh nhưng vẫn thấy hình ảnh giật khi tham gia lớp học trực tuyến. Một người khác có thể đo được đường truyền “300 Mbps” nhưng mất vài giây mới mở xong một trang web. Một ứng dụng chấm bài trực tuyến có thể gửi mỗi yêu cầu chỉ vài kilobyte nhưng vẫn thường xuyên timeout. Các hiện tượng ấy cho thấy **tốc độ mạng không phải một đại lượng duy nhất**.
+A student may download a lecture file very fast yet still experience choppy video in a live online class. Another person may measure a "300 Mbps" connection yet wait several seconds for a web page to open. An online grading app may send requests of only a few kilobytes yet time out repeatedly. These phenomena demonstrate that **network speed is not a single quantity**.
 
-Năm khái niệm quan trọng cần hiểu riêng là:
+Five distinct concepts to keep separate are:
 
-- **Băng thông (bandwidth):** năng lực truyền dữ liệu của kênh hoặc đường truyền, khi dùng từ theo nghĩa phổ biến trong mạng máy tính.
-- **Thông lượng (throughput):** lượng dữ liệu thực sự được truyền thành công tại điểm đo trong một khoảng thời gian.
-- **Độ trễ (latency):** thời gian cần để dữ liệu hoặc một tương tác đi từ điểm này đến điểm khác theo một định nghĩa đo cụ thể.
-- **Mất gói (packet loss):** gói tin dự kiến được truyền nhưng không tới được điểm quan sát hoặc không được nhận hợp lệ theo tiêu chí phép đo.
-- **Jitter:** độ biến thiên thời gian truyền/đến của các gói hay biến thiên độ trễ, phải xác định công thức và phạm vi đo.
+- **Bandwidth:** the data transmission capacity of a channel or link, in the common computer-networking sense of the term.
+- **Throughput:** the amount of data actually transferred successfully at a measurement point over a given time interval.
+- **Latency:** the time required for data or an interaction to travel from one point to another under a specific measurement definition.
+- **Packet loss:** expected packets that fail to arrive at the observation point or fail to be received validly according to the measurement criteria.
+- **Jitter:** the variation in packet transmission/arrival timing or latency variation, which requires specifying both formula and measurement scope.
 
-Bài **“Băng thông, thông lượng, độ trễ, mất gói và jitter”**, thuộc chương **Mạng và Internet** của mô-đun **COMPUTER_SCIENCE_FUNDAMENTALS**, giúp xây dựng tư duy đo lường, mô hình hóa hiệu năng mạng và kết nối với cách chương trình vận hành trên hệ điều hành, cấu trúc dữ liệu hàng đợi, thuật toán điều khiển tắc nghẽn và các hệ thống thực tế như video học trực tuyến, API, cơ sở dữ liệu và hệ thống chấm bài.
+The lesson **"Bandwidth, Throughput, Latency, Packet Loss, and Jitter"**, part of the **Networks and the Internet** chapter in the **COMPUTER_SCIENCE_FUNDAMENTALS** module, builds measurement literacy and network performance modeling while connecting them to OS behavior, queue data structures, congestion control algorithms, and real-world systems such as live video classrooms, APIs, databases, and grading platforms.
 
-**Thông điệp xuyên suốt:** Mỗi con số hiệu năng chỉ có ý nghĩa khi biết **đang đo cái gì, ở đâu, trong khoảng thời gian nào, bằng công cụ nào và dưới điều kiện tải ra sao**. Một kết nối có băng thông cao vẫn có thể có độ trễ cao, mất gói hoặc jitter lớn.
+**Central takeaway:** Every performance number is meaningful only when you know **what is being measured, where, over what time window, with which tool, and under what load**. A high-bandwidth connection can still suffer high latency, packet loss, or severe jitter.
 
-## 1. Bức tranh tổng thể: năm đại lượng, năm câu hỏi khác nhau
+## 1. The Big Picture: Five Quantities, Five Different Questions
 
-Hãy tưởng tượng một đường giao thông từ thư viện tới trường học:
+Imagine a road running from a library to a school:
 
-- **Băng thông:** đường có khả năng cho bao nhiêu xe đi qua mỗi giây trong điều kiện thiết kế?
-- **Thông lượng:** thực tế có bao nhiêu xe đi qua trong mỗi giây?
-- **Độ trễ:** một chiếc xe cần bao lâu để tới trường?
-- **Mất gói:** có bao nhiêu chuyến xe dự kiến không đến được đích?
-- **Jitter:** thời gian đến của các chuyến xe có đều đặn không?
+- **Bandwidth:** how many vehicles per second can the road carry by design?
+- **Throughput:** how many vehicles per second are actually passing through right now?
+- **Latency:** how long does one vehicle take to reach the school?
+- **Packet loss:** how many dispatched trips fail to arrive at the destination?
+- **Jitter:** do the trips arrive at steady, predictable intervals?
 
-Phép so sánh giúp hình dung nhưng không phải tương đương vật lý hoàn toàn: gói tin không phải xe có kích thước bất biến, mạng có cơ chế retransmission, định tuyến và giới hạn thông tin khác đường bộ.
+This analogy aids intuition without being physically exact: packets do not have fixed vehicle sizes, and networks involve retransmissions, dynamic routing, and information limits unlike roads.
 
-| Đại lượng | Câu hỏi | Đơn vị thường dùng | Cần phân biệt |
+| Quantity | Question | Common Units | What to Distinguish |
 | --- | --- | --- | --- |
-| Băng thông/khả năng truyền | Tuyến có thể mang dữ liệu nhanh tới đâu? | bit/s, Mbps, Gbps | Capacity lý thuyết, tốc độ link quảng cáo, khả dụng thực |
-| Thông lượng | Thực sự chuyển được bao nhiêu dữ liệu mỗi giây? | bit/s, MB/s | Payload hay tổng bytes trên dây; một chiều hay hai chiều |
-| Độ trễ | Một dữ liệu/yêu cầu mất bao lâu để đi và nhận đáp ứng? | ms, µs, s | One-way delay, RTT, application response time |
-| Mất gói | Bao nhiêu gói không nhận được theo tiêu chí đo? | Số gói, % | Mất trong mạng, gói bị loại ở ứng dụng, timeout, reorder |
-| Jitter | Các độ trễ hoặc khoảng đến biến động ra sao? | ms hoặc độ đo thống kê | Không có một công thức duy nhất cho mọi công cụ |
+| Bandwidth / capacity | How fast can the path carry data? | bit/s, Mbps, Gbps | Theoretical capacity, advertised link rate, usable share |
+| Throughput | How much data is actually transferred per second? | bit/s, MB/s | Application payload vs. total wire bytes; one-way vs. aggregate |
+| Latency | How long does data or an exchange take? | ms, µs, s | One-way delay, RTT, application response time |
+| Packet loss | How many packets fail to arrive per measurement criteria? | Count, % | Network drops, app buffer drops, timeouts, reordering |
+| Jitter | How much do delays or arrival intervals fluctuate? | ms or statistical dispersion | No single universal formula across all tools |
 
-Một đường truyền có thể đồng thời đạt throughput cao và latency cao khi hàng đợi đầy; hoặc latency thấp nhưng throughput thấp do chỉ truyền một ít dữ liệu. Vì thế không có một phép đo đơn lẻ gọi chung là “mạng nhanh”.
+A link can simultaneously show high throughput and high latency when queues are full, or low latency alongside low throughput when only tiny amounts of data are sent. Therefore, there is no single number that summarizes "fast network."
 
-### 1.1. Sơ đồ đường đi của một request
+### 1.1. Path Diagram of a Request
 
 ~~~text
-Thiết bị học viên
+Student device
     |
     | Wi-Fi / Ethernet
     v
-Router/AP tại nhà hoặc trường
+Home or campus router/AP
     |
-    | Đường truy cập của ISP
+    | ISP access link
     v
-Mạng của nhà cung cấp
+Provider network
     |
-    | Các router trung gian / peering
+    | Intermediate routers / peering
     v
-Mạng của trung tâm dữ liệu
+Data center network
     |
     | Load balancer / firewall
     v
-Máy chủ API / video / bài học
+API / video / lesson server
 ~~~
 
-Ở mỗi hop có thể có **giới hạn tốc độ truyền**, **thời gian lan truyền**, **xử lý**, **hàng đợi** và **rủi ro mất gói**. Phản hồi còn phải quay lại theo một tuyến có thể khác.
+Every hop can introduce **transmission rate caps**, **propagation time**, **processing**, **queueing**, and **drop risk**. Replies must also return along a path that may differ.
 
-Đường mạng thực tế không nhất thiết cố định: điều kiện Wi-Fi, định tuyến, chính sách ISP, VPN, số người dùng chia sẻ đường truyền, máy chủ và thời điểm đo đều ảnh hưởng kết quả.
+Real network paths are rarely static: Wi-Fi conditions, routing changes, ISP policies, VPNs, concurrent users sharing a link, server load, and time of day all shift measurements.
 
-### 1.2. Không nhầm đại lượng mạng với thời gian ứng dụng
+### 1.2. Do Not Confuse Network Metrics with Total Application Time
 
-Một trang web tải trong 4 giây có thể gồm:
+A web page taking 4 seconds to load may include:
 
-- Phân giải DNS.
-- Kết nối TCP và thiết lập TLS.
-- Chờ máy chủ xác thực hoặc truy vấn DB.
-- Truyền HTML, JavaScript, ảnh, video.
-- Trình duyệt xử lý, tải dependency và render.
+- DNS resolution.
+- TCP connection and TLS handshake.
+- Server authentication or database queries.
+- Transferring HTML, JavaScript, images, and video.
+- Browser parsing, dependency loading, and rendering.
 
-**Thời gian tải trang** là kết quả của nhiều thành phần, không phải chỉ “latency mạng = 4 giây”. Muốn tìm nguyên nhân, phải tách các đoạn và định nghĩa thời gian đang đo.
+**Page load time** sums all these parts—it does not mean "network latency = 4 seconds." To pinpoint causes, break down the timeline and define exactly what interval is measured.
 
-## 2. Đơn vị: bit, byte, giây và những phép đổi cần chính xác
+## 2. Units: Bits, Bytes, Seconds, and Exact Conversions
 
-### 2.1. Bit/s khác byte/s
+### 2.1. Bit/s Is Different from Byte/s
 
-Một **bit (b)** là đơn vị nhị phân; một **byte (B)** thông dụng gồm 8 bit:
+One **bit (b)** is a binary unit; one standard **byte (B)** consists of 8 bits:
 
 \[
 1\text{ B}=8\text{ b}.
 \]
 
-Vì vậy:
+Therefore:
 
 \[
 1\text{ MB/s}=8\text{ Mb/s}
 \]
 
-khi dùng MB và Mb theo tiền tố thập phân tương ứng.
+when both MB and Mb use matching decimal SI prefixes.
 
-| Ký hiệu | Nghĩa theo thập phân | Số bit nếu biểu diễn bằng bit |
+| Notation | Decimal Meaning | Equivalent Bits/s |
 | --- | ---: | ---: |
-| 1 kb/s | 1.000 bit/s | 1.000 |
-| 1 Mb/s | 1.000.000 bit/s | 1.000.000 |
-| 1 Gb/s | 1.000.000.000 bit/s | 1.000.000.000 |
-| 1 kB/s | 1.000 byte/s | 8.000 |
-| 1 MB/s | 1.000.000 byte/s | 8.000.000 |
-| 1 GB/s | 1.000.000.000 byte/s | 8.000.000.000 |
+| 1 kb/s | 1,000 bit/s | 1,000 |
+| 1 Mb/s | 1,000,000 bit/s | 1,000,000 |
+| 1 Gb/s | 1,000,000,000 bit/s | 1,000,000,000 |
+| 1 kB/s | 1,000 byte/s | 8,000 |
+| 1 MB/s | 1,000,000 byte/s | 8,000,000 |
+| 1 GB/s | 1,000,000,000 byte/s | 8,000,000,000 |
 
-**Mbps** là megabit mỗi giây; **MB/s** là megabyte mỗi giây. Một đường truyền 100 Mbps không có nghĩa ứng dụng tải 100 MB mỗi giây. Trong giả định lý tưởng, 100 Mbps tương ứng **12,5 MB/s**, trước overhead và giới hạn khác.
+**Mbps** means megabits per second; **MB/s** means megabytes per second. A 100 Mbps line never downloads 100 MB every second. Under ideal conditions, 100 Mbps corresponds to **12.5 MB/s** before protocol overhead and other limits.
 
-### 2.2. MB và MiB không giống nhau
+### 2.2. MB and MiB Are Not Equal
 
-Tiền tố nhị phân:
+Binary prefix:
 
 \[
-1\text{ MiB}=2^{20}\text{ B}=1.048.576\text{ B}.
+1\text{ MiB}=2^{20}\text{ B}=1{,}048{,}576\text{ B}.
 \]
 
-Tiền tố thập phân:
+Decimal prefix:
 
 \[
 1\text{ MB}=10^6\text{ B}.
 \]
 
-Khi tính dung lượng tệp tải xuống, nên nêu rõ đang dùng MB hay MiB. Nếu tệp là 100 MiB, số bytes là 104.857.600, **không phải** 100.000.000.
+When calculating file transfer sizes, state clearly whether MB or MiB is used. A 100 MiB file contains 104,857,600 bytes, **not** 100,000,000 bytes.
 
-### 2.3. Millisecond và microsecond
+### 2.3. Milliseconds and Microseconds
 
 \[
-1\text{ s}=1.000\text{ ms}=1.000.000\text{ µs}.
+1\text{ s}=1{,}000\text{ ms}=1{,}000{,}000\text{ µs}.
 \]
 
-Ví dụ: 50 ms = 0,05 s. Khi dùng công thức băng thông nhân độ trễ, phải chuyển độ trễ sang giây nếu băng thông đang là bit/s.
+For example: 50 ms = 0.05 s. When computing bandwidth-delay products, convert latency to seconds if bandwidth is in bit/s.
 
-### 2.4. Mỗi giây là một tốc độ, không phải kích thước
+### 2.4. Per-Second Is a Rate, Not a Size
 
-Một phép nhân đúng về thứ nguyên:
+A dimensionally consistent multiplication:
 
 \[
-\text{Dung lượng (bit)}
+\text{Data Volume (bits)}
 =
-\text{Tốc độ (bit/s)}
+\text{Rate (bit/s)}
 \times
-\text{Thời gian (s)}.
+\text{Time (s)}.
 \]
 
-Ví dụ, nếu thực sự đạt goodput 40 Mb/s trong 5 giây:
+For example, sustaining 40 Mb/s goodput for 5 seconds transfers:
 
 \[
 40\times5=200\text{ Mb}=25\text{ MB}.
 \]
 
-Con số 25 MB chỉ đúng khi throughput đã được định nghĩa là **payload hữu ích** và duy trì ổn định trong suốt 5 giây; nếu là tốc độ link, dung lượng file hoàn tất có thể thấp hơn vì overhead, nghẽn và startup.
+That 25 MB figure holds only if throughput is defined as **useful payload** sustained across all 5 seconds; if 40 Mb/s is raw link rate, finished file payload will be smaller due to overhead, congestion, and startup ramp-up.
 
-### 2.5. Cẩn trọng với “Mbps” ghi trên thiết bị
+### 2.5. Be Careful with "Mbps" Printed on Hardware
 
-Tốc độ Wi-Fi quảng cáo có thể là **PHY link rate**, không phải thông lượng ứng dụng. Ethernet 1 Gbps là tốc độ nominal của link theo giao thức, vẫn có overhead khung và các tầng trên.
+Advertised Wi-Fi speeds are often **PHY link rates**, not application throughput. Gigabit Ethernet (1 Gbps) is the link's nominal framing rate, still carrying frame and upper-layer overhead.
 
-Khi đọc một kết quả speed test, cần hỏi: tốc độ download hay upload? Đo TCP hay UDP? Bao nhiêu kết nối song song? Số được báo là application payload, transport payload hay tổng lưu lượng tại interface?
+When reading a speed test result, ask: is it download or upload? TCP or UDP? How many parallel streams? Is the figure application payload, transport payload, or total interface bytes?
 
-## 3. Băng thông: khả năng của kênh và điểm nghẽn
+## 3. Bandwidth: Channel Capacity and Bottlenecks
 
-### 3.1. Các nghĩa khác nhau của từ bandwidth
+### 3.1. Different Meanings of "Bandwidth"
 
-Trong điện tử và thông tin, **bandwidth** có thể chỉ **độ rộng dải tần** (Hz). Trong giao tiếp mạng thông thường, “băng thông 100 Mbps” thường chỉ **tốc độ truyền danh định hoặc năng lực truyền dữ liệu của một link**, đơn vị bit/s.
+In electronics and signal theory, **bandwidth** refers to **frequency spectrum width** (Hz). In everyday networking, "100 Mbps bandwidth" refers to a **link's nominal transmission rate or data capacity** in bit/s.
 
-Hai nghĩa liên quan đến lý thuyết truyền tin nhưng **không đồng nhất**. Bài này nói về bandwidth theo nghĩa **bit/s**, trừ khi có ghi rõ Hz.
+The two meanings relate through information theory but are **not interchangeable**. This lesson uses bandwidth in the **bit/s** sense unless Hz is stated explicitly.
 
-### 3.2. Link capacity và available bandwidth
+### 3.2. Link Capacity vs. Available Bandwidth
 
-- **Link capacity:** Giới hạn kỹ thuật mà một link có thể truyền theo mô hình hoặc tiêu chuẩn của nó.
-- **Available bandwidth:** Phần năng lực có thể dùng thêm tại thời điểm quan sát, sau lưu lượng cạnh tranh và các ràng buộc khác.
-- **Achievable throughput:** Lượng dữ liệu ứng dụng đo được với giao thức, thiết bị và điều kiện thử cụ thể.
+- **Link capacity:** the technical rate ceiling a link can carry under its model or standard.
+- **Available bandwidth:** unused capacity remaining at observation time after competing traffic and constraints.
+- **Achievable throughput:** application-level transfer rate actually measured under a specific protocol, host pair, and test setup.
 
-Một link 1 Gbps có thể chỉ cho ứng dụng đạt vài trăm Mbps do Wi-Fi ở đầu khác, CPU, server, congestion control hoặc các link phía sau chậm hơn.
+A 1 Gbps port may deliver only a few hundred Mbps to an app because of remote Wi-Fi, CPU limits, server bottlenecks, congestion control, or slower downstream links.
 
-### 3.3. Bottleneck của một đường đi nối tiếp
+### 3.3. Bottleneck of a Serial Path
 
-Nếu đường truyền đi qua các link nối tiếp có khả năng:
+Consider a sequential path with link capacities:
 
 ~~~text
 Client --[100 Mbps]-- R1 --[40 Mbps]-- R2 --[1 Gbps]-- Server
 ~~~
 
-Trong mô hình đơn giản, năng lực truyền lâu dài dọc đường đi bị giới hạn bởi **link chậm nhất**:
+In a simple model, sustained path capacity is capped by the **slowest link**:
 
 \[
 C_{\text{path}}\leq\min(C_1,C_2,\ldots,C_n).
 \]
 
-Với 100, 40 và 1000 Mbps, bottleneck nominal là **40 Mbps**. Thông lượng hữu ích có thể thấp hơn 40 Mbps do header, cạnh tranh, mất gói hoặc giới hạn của điểm cuối.
+With 100, 40, and 1000 Mbps links, the nominal bottleneck is **40 Mbps**. Useful throughput may be lower due to headers, cross-traffic, packet loss, or endpoint limits.
 
-Đây là mô hình một tuyến nối tiếp đơn giản; load balancing, multipath, wireless shared media và rate limiting có thể làm giới hạn thực tế phức tạp hơn.
+This represents a simple single-path serial model; load balancing, multipath transport, shared wireless media, and rate limiting complicate real bounds.
 
-### 3.4. Shared medium và tranh chấp
+### 3.4. Shared Medium and Contention
 
-Wi-Fi thường là một môi trường truyền **chia sẻ** trong phạm vi radio và kênh. Nhiều thiết bị cạnh tranh airtime; tốc độ PHY cao của một thiết bị không nghĩa mỗi thiết bị được toàn bộ capacity.
+Wi-Fi typically acts as a **shared medium** within a radio channel and coverage cell. Multiple stations compete for airtime; a high PHY rate for one station never grants every station exclusive access to full capacity.
 
-Ví dụ hai thiết bị cùng nhận dữ liệu với cùng tốc độ link không nhất thiết chia đều đúng 50/50. Kết quả phụ thuộc chất lượng tín hiệu, điều kiện interference, airtime scheduling, kích thước frame và traffic pattern.
+For instance, two devices receiving data at identical link rates will not necessarily split capacity exactly 50/50. Actual shares depend on signal quality, interference, airtime scheduling, frame sizes, and traffic patterns.
 
-### 3.5. Tăng băng thông không tự giảm mọi độ trễ
+### 3.5. Adding Bandwidth Does Not Eliminate Every Kind of Latency
 
-Nếu một tuyến cáp quang dài gây **propagation delay** lớn, nâng link từ 100 Mbps lên 1 Gbps không làm tín hiệu ánh sáng truyền qua quãng đường nhanh hơn đáng kể. Nó giúp giảm **transmission/serialization delay** cho cùng lượng dữ liệu và có thể giảm queueing khi link trước đây là bottleneck.
+If a long fiber route imposes high **propagation delay**, upgrading a link from 100 Mbps to 1 Gbps will not make light traverse that distance faster. It reduces **transmission/serialization delay** for a given packet size and relieves queueing if that link was previously saturated.
 
-Ngược lại, nếu độ trễ chính do server mất 800 ms xử lý DB, nâng băng thông Internet không tự giảm 800 ms đó.
+Conversely, if delay stems from a server spending 800 ms querying a database, upgrading Internet bandwidth will not erase those 800 ms.
 
-### 3.6. Uplink và downlink có thể khác nhau
+### 3.6. Uplink and Downlink Often Differ
 
-Một gói cước truy cập có thể 300 Mbps download nhưng 30 Mbps upload. Người học tải video rất nhanh nhưng **gửi video camera, tải bài nộp hoặc chia sẻ màn hình** bị giới hạn bởi uplink.
+An access plan might offer 300 Mbps download alongside 30 Mbps upload. A learner streams lectures fast, yet **sending camera video, uploading assignments, or screen sharing** hits the uplink ceiling.
 
-Ngay cả request nhỏ cũng cần upload để gửi đi; một đường uplink bị bão hòa có thể làm tăng độ trễ của ACK, DNS request hoặc điều khiển ứng dụng khác.
+Even small requests depend on the uplink to go out; a saturated uplink delays outgoing ACKs, DNS queries, and interactive control packets.
 
-## 4. Thông lượng: tốc độ thực đạt được
+## 4. Throughput: Actual Achieved Rate
 
-**Throughput** là lượng dữ liệu đã được chuyển hoặc xử lý thành công tại **một điểm đo** trong **một khoảng thời gian**. Cần ghi rõ “thành công” ở mức nào: byte đi qua interface, byte TCP được xác nhận, byte nhận tại ứng dụng hay byte dữ liệu có ý nghĩa đối với người dùng.
+**Throughput** is the amount of data successfully transferred or processed at **a chosen observation point** over **a time interval**. Specify what counts as "successful": raw interface bytes, ACKed TCP bytes, socket-received bytes, or meaningful application payload.
 
-### 4.1. Công thức cơ bản
+### 4.1. Basic Formula
 
-Trong khoảng \(\Delta t\):
+Over interval \(\Delta t\):
 
 \[
-Throughput=\frac{D}{\Delta t},
+\text{Throughput}=\frac{D}{\Delta t},
 \]
 
-với D là lượng dữ liệu được tính theo tiêu chí đã chọn. Nếu D tính bằng bit và thời gian tính bằng giây, throughput có đơn vị bit/s.
+where \(D\) is data counted under the chosen criterion. If \(D\) is in bits and \(\Delta t\) in seconds, throughput is in bit/s.
 
-Ví dụ một ứng dụng nhận đủ 60 MB dữ liệu trong 12 giây:
+If an app receives 60 MB of useful payload in 12 seconds:
 
 \[
 T=\frac{60\times8}{12}=40\text{ Mb/s}.
 \]
 
-Giá trị này có thể gọi là **application throughput hoặc goodput** nếu 60 MB là payload hữu ích duy nhất, không tính dữ liệu truyền lại. Không được suy rằng link vật lý chỉ có capacity 40 Mbps.
+This is called **application throughput or goodput** if 60 MB excludes headers and retransmissions. You cannot conclude the physical link has only 40 Mbps capacity.
 
-### 4.2. Thông lượng trung bình và tức thời
+### 4.2. Average vs. Instantaneous Throughput
 
-Nếu truyền 100 MB trong 20 giây, tốc độ trung bình có thể là 40 Mbps. Tuy nhiên tốc độ theo từng giây có thể thay đổi:
+Transferring 100 MB in 20 seconds yields a 40 Mbps average, yet second-by-second rates can fluctuate wildly:
 
 ~~~text
-Tốc độ (Mb/s)
+Rate (Mb/s)
 80 |          ████
 60 |      ████    ████
 40 |  ████            ████
 20 |                      ████
- 0 +----------------------------> thời gian
+ 0 +----------------------------> time
 ~~~
 
-Một công cụ đo throughput theo cửa sổ 1 giây cho hình dạng biến động khác công cụ đo trung bình 20 giây. Khi so sánh, phải dùng **cùng cửa sổ, cùng đơn vị, cùng hướng truyền và cùng tiêu chí byte**.
+A 1-second-window monitor shows sharp swings invisible in a 20-second average. Compare measurements only when **window size, units, direction, and byte accounting** match.
 
-### 4.3. Thông lượng giới hạn bởi nhiều điều kiện
+### 4.3. Multi-Constraint Throughput Bound
 
-Một mô hình trực giác:
+An intuitive upper-bound model:
 
 \[
 T_{\text{achievable}}
@@ -257,54 +257,54 @@ C_{\text{application}}
 ),
 \]
 
-trong đó mỗi đại lượng cùng đơn vị bit/s và được hiểu là một ràng buộc cho workload đang xét. Đây là **mô hình hóa giới hạn**, không phải công thức tính throughput chính xác của TCP.
+with every term expressed in bit/s as a constraint for the workload under study. This is a **bounding model**, not an exact TCP throughput equation.
 
-Ví dụ:
-- Máy chủ chỉ đọc đĩa 25 MB/s.
-- Đường mạng có khả năng 1 Gbps = 125 MB/s theo đổi đơn vị thập phân.
-- Client chỉ giải nén và ghi file 15 MB/s.
+Example:
+- Server reads from disk at only 25 MB/s.
+- Network path supports 1 Gbps = 125 MB/s (decimal).
+- Client decompresses and writes to disk at only 15 MB/s.
 
-End-to-end rate hữu ích có thể bị giới hạn gần **15 MB/s** bởi client, ngay cả khi mạng không nghẽn.
+End-to-end useful transfer rate caps near **15 MB/s** at the client, even with zero network congestion.
 
-### 4.4. Một kết nối và nhiều kết nối song song
+### 4.4. Single Connection vs. Multiple Parallel Connections
 
-Một TCP connection có thể chưa khai thác hết đường truyền nếu bị giới hạn bởi congestion window, receive window, RTT hoặc behavior của server. Một speed test chạy nhiều kết nối song song có thể báo aggregate throughput cao hơn một connection.
+A single TCP connection may underutilize a link due to congestion window limits, receive window limits, high RTT, or server pacing. A speed test opening multiple parallel connections often reports higher aggregate throughput than one flow.
 
-Điều đó **không nhất thiết chứng minh** rằng một lần tải tệp đơn lẻ đạt cùng tốc độ. Muốn đánh giá ứng dụng thực tế, phải đo theo **mẫu kết nối tương tự workload**.
+That result **does not guarantee** a single file download will reach the same rate. Benchmark using **the same connection pattern as your workload**.
 
-### 4.5. Throughput của link và throughput end-to-end
+### 4.5. Link Throughput vs. End-to-End Throughput
 
-Một router có thể chuyển 900 Mbps trên interface nhưng endpoint chỉ nhận 850 Mbps dữ liệu ứng dụng. Hai con số không mâu thuẫn:
+A router interface may report 900 Mbps while an application measures 850 Mbps. There is no contradiction:
 
-- Interface đo khung và các byte theo tầng.
-- Endpoint có thể loại header, padding, retransmission và dữ liệu không thuộc payload.
-- Một phép đo tổng mọi flow khác phép đo một flow cụ thể.
+- Interfaces count link frames and encapsulated layers.
+- Endpoints exclude headers, padding, retransmissions, and non-payload traffic.
+- Interface counters sum all active flows rather than isolating one connection.
 
-Trước khi so sánh, phải thống nhất **điểm đo và tầng của giao thức**.
+Always agree on the **measurement point and protocol layer** before comparing numbers.
 
-### 4.6. Throughput và số request mỗi giây
+### 4.6. Throughput in Requests per Second
 
-Đối với API, throughput đôi khi được đo bằng **requests/second (RPS)** hoặc **jobs/second** thay vì bit/s. Đó là thông lượng công việc, không phải cùng đơn vị với network throughput.
+For APIs, throughput is often expressed in **requests/second (RPS)** or **jobs/second** instead of bit/s. That measures work throughput, not network bit rate.
 
-Nếu 100 request/giây, mỗi response hữu ích 10 kB, tốc độ payload response trung bình là:
+At 100 requests/second with 10 kB useful response payload each, average response payload rate is:
 
 \[
-100\times10\,000\times8
-=8\,000\,000\text{ bit/s}
-=8\text{ Mb/s}.
+100\times10{,}000\times8
+=8{,}000{,}000\text{ bit/s}
+=8\text{ Mb/s},
 \]
 
-Chưa kể request header, response header, retransmission, TLS hoặc metadata của mạng.
+excluding request/response headers, retransmissions, TLS records, and network framing.
 
-**Hai API cùng 100 RPS có thể dùng băng thông rất khác nhau** nếu response size khác nhau.
+**Two APIs both serving 100 RPS can consume vastly different bandwidth** if payload sizes differ.
 
-## 5. Goodput, overhead và efficiency
+## 5. Goodput, Overhead, and Efficiency
 
-**Goodput** thường chỉ tốc độ **dữ liệu ứng dụng hữu ích mới được nhận thành công**, loại bỏ overhead giao thức và dữ liệu retransmit. Vì thế goodput có thể thấp hơn throughput đo ở một tầng thấp hơn.
+**Goodput** specifically measures the rate of **fresh, useful application data received successfully**, excluding protocol headers and retransmitted duplicates. Thus goodput is typically lower than raw throughput measured at lower layers.
 
-### 5.1. Các lớp dữ liệu được đóng gói
+### 5.1. Encapsulated Data Layers
 
-Một ứng dụng gửi nội dung qua HTTP/TLS/TCP/IP/Ethernet có thể có cấu trúc khái niệm:
+Data sent over HTTP/TLS/TCP/IP/Ethernet follows a conceptual hierarchy:
 
 ~~~text
 Ethernet frame
@@ -314,88 +314,88 @@ Ethernet frame
        └─ TCP segment
             ├─ TCP header
             └─ TLS records / application bytes
-                 ├─ TLS metadata nếu có
+                 ├─ TLS metadata (if used)
                  └─ HTTP content
 ~~~
 
-Đây là mô hình khái niệm; vị trí và chi phí header phụ thuộc phiên bản IP, VLAN, TCP options, TLS version, framing và các tầng link khác. Với HTTP/3, dữ liệu dùng QUIC trên UDP, **không phải TCP** như sơ đồ trên.
+Exact header sizes and layout depend on IP version, VLAN tags, TCP options, TLS version, framing, and link technology. With HTTP/3, data travels over QUIC on UDP **rather than TCP**.
 
-### 5.2. Hiệu suất dùng link
+### 5.2. Link Efficiency
 
-Trong một cửa sổ đo:
-
-\[
-Efficiency=\frac{UsefulPayloadBits}{TotalTransmittedBits}
-\]
-
-nếu tử và mẫu dùng **cùng thời gian, hướng và điểm đo có thể đối chiếu**.
-
-Giả sử một phép truyền gửi 1.000.000 bit trên link; ứng dụng nhận đúng 800.000 bit payload hữu ích mới. Efficiency theo định nghĩa này là:
+Within a measurement window:
 
 \[
-\frac{800\,000}{1\,000\,000}=0{,}8=80\%.
+\text{Efficiency}=\frac{\text{UsefulPayloadBits}}{\text{TotalTransmittedBits}}
 \]
 
-Số 20% còn lại có thể gồm header, retransmission, control traffic, padding hoặc lưu lượng khác nếu phép đo gộp chung. Không thể chỉ từ tỷ lệ 80% kết luận **packet loss = 20%**.
+provided numerator and denominator use **matching time windows, direction, and observation points**.
 
-### 5.3. Ví dụ overhead đơn giản, có giới hạn
+Suppose 1,000,000 bits are transmitted on a link while the application receives 800,000 bits of fresh useful payload. Efficiency under this definition is:
 
-Giả sử một gói IPv4/TCP **không có options**, không có TLS và chỉ xét phần IP+TCP:
+\[
+\frac{800{,}000}{1{,}000{,}000}=0.8=80\%.
+\]
 
-- IPv4 header thường 20 byte.
-- TCP header tối thiểu 20 byte.
-- TCP payload 1460 byte.
+The remaining 20% may include headers, retransmissions, control packets, padding, or shared traffic if included in total wire bits. Never jump from "80% efficiency" to **"packet loss = 20%."**
 
-Số bytes trong IP packet:
+### 5.3. Simple Bounded Overhead Example
+
+Assume an IPv4/TCP packet **without options**, no TLS, counting only IP+TCP layers:
+
+- Standard IPv4 header: 20 bytes.
+- Minimum TCP header: 20 bytes.
+- TCP payload: 1460 bytes.
+
+Total IP packet bytes:
 
 \[
 20+20+1460=1500\text{ B}.
 \]
 
-Tỷ lệ payload TCP trong IP packet:
+TCP payload ratio within the IP packet:
 
 \[
-\frac{1460}{1500}\approx97{,}33\%.
+\frac{1460}{1500}\approx97.33\%.
 \]
 
-Đây chỉ là **tỷ lệ trong IP packet**, không bao gồm Ethernet preamble, inter-frame gap, header/trailer Ethernet, VLAN, TLS, retransmission hoặc các gói điều khiển. Nếu tính tổng bits trên dây theo chuẩn Ethernet cụ thể, tỷ lệ sẽ thấp hơn.
+This is purely the **ratio inside the IP packet**, omitting Ethernet preamble, inter-frame gap, Ethernet header/FCS, VLAN tags, TLS, retransmissions, and control traffic. Including full wire framing per Ethernet standards lowers the wire ratio further.
 
-### 5.4. Header overhead đặc biệt đáng kể với gói nhỏ
+### 5.4. Header Overhead Hits Small Packets Hardest
 
-Giả sử vẫn có 40 byte header IPv4+TCP như ví dụ, nhưng payload chỉ 40 byte:
+With the same 40 bytes of IPv4+TCP headers carrying just 40 bytes of payload:
 
 \[
 \eta=\frac{40}{40+40}=50\%.
 \]
 
-Trong mô hình giản lược này, một nửa bytes trong IP packet là header. Một gói payload lớn hơn có thể đạt tỷ lệ payload cao hơn.
+Half of the IP packet bytes are headers. Larger payloads amortize fixed header overhead across more useful bytes.
 
-Nhưng **không vì vậy mà gom mọi thông điệp thành gói cực lớn**: MTU, latency, lỗi khi truyền, giới hạn buffer, fairness và nhu cầu tương tác nhỏ cũng quan trọng. Các giao thức và stack mạng đã có cơ chế segmentation, buffering và congestion control phù hợp.
+Yet **never conclude you should always batch everything into huge packets**: MTU caps, latency targets, bit-error recovery, buffer constraints, fairness, and interactive responsiveness all matter. Network stacks balance these via segmentation, buffering, and congestion control.
 
-### 5.5. Retransmission làm mất hiệu quả, không đồng nghĩa mất dữ liệu ứng dụng
+### 5.5. Retransmissions Hurt Efficiency Without Losing Application Data
 
-Với TCP, khi gói chứa dữ liệu không được xác nhận và cơ chế phát hiện loss hoạt động, dữ liệu có thể được gửi lại. Ứng dụng có thể cuối cùng nhận đúng toàn bộ byte stream nhưng mạng đã dùng **nhiều bytes hơn** vì retransmission.
+In TCP, dropped data segments trigger sender retransmissions once loss is detected. The receiving app may eventually get the intact byte stream, while the network consumed **extra bytes** on retries.
 
-Vì thế:
-- **Packet loss ở mạng** có thể xảy ra.
-- **Application data loss** có thể bằng 0 trong một truyền TCP hoàn tất.
-- **Goodput** vẫn giảm do thời gian và bits lãng phí cho truyền lại, kiểm soát tắc nghẽn hoặc giới hạn tốc độ.
+Thus:
+- **Network packet loss** occurred.
+- **Application data loss** can still be zero on a completed TCP stream.
+- **Goodput** still drops because time and bits were spent retransmitting and backing off congestion windows.
 
-Không dùng một số goodput thấp để suy ngược trực tiếp “mất bao nhiêu phần trăm gói” nếu không có thêm phép đo.
+Never deduce an exact packet loss percentage purely from a low goodput figure without direct loss telemetry.
 
-### 5.6. Compression và dedup thay đổi cách đếm
+### 5.6. Compression and Deduplication Change Byte Accounting
 
-Một file 100 MB có thể được nén xuống 20 MB để truyền. Nếu đo bytes **trên mạng**, chỉ có khoảng 20 MB payload nén cộng overhead. Nếu đo bytes **nội dung đã giải nén**, có 100 MB dữ liệu hữu ích ở đích.
+A 100 MB file compressed to 20 MB transfers roughly 20 MB of compressed payload plus headers on the wire, while delivering 100 MB of uncompressed data to disk.
 
-Cả hai phép đo đều có mục đích, nhưng không được tính “goodput trên mạng 5 lần capacity” mà không nói rõ **đang đo output sau giải nén**, không phải bits truyền vật lý.
+Both numbers are valid metrics, provided you never claim "network goodput is 5x link capacity" without stating you measured **post-decompression output** rather than wire bits.
 
-## 6. Độ trễ: thời gian truyền dữ liệu và thời gian đáp ứng
+## 6. Latency: Transfer Time and Response Time
 
-**Latency** là một đại lượng thời gian. Trong mạng, nó có thể nói về **one-way delay** của gói hoặc **round-trip time (RTT)**. Ở tầng ứng dụng, còn có **response time** gồm cả xử lý máy chủ và các bước khác.
+**Latency** is a time duration. In networking, it can refer to a packet's **one-way delay** or **round-trip time (RTT)**. At the application layer, **response time** also includes server processing and local rendering.
 
-### 6.1. Bốn thành phần trễ trong mô hình mạng
+### 6.1. Four Delay Components at a Node/Link
 
-Một cách phân rã kinh điển:
+Classic decomposition:
 
 \[
 d_{\text{nodal}}=
@@ -405,169 +405,168 @@ d_{\text{transmission}}+
 d_{\text{propagation}}.
 \]
 
-- **Processing delay:** Thiết bị xử lý header, bảng định tuyến, kiểm tra tính hợp lệ và các công việc khác.
-- **Queueing delay:** Gói chờ trong buffer trước khi được chuyển tiếp.
-- **Transmission/serialization delay:** Thời gian đưa các bit của gói lên link.
-- **Propagation delay:** Thời gian tín hiệu di chuyển qua môi trường vật lý.
+- **Processing delay:** inspecting headers, looking up routes, verifying checksums, applying policies.
+- **Queueing delay:** waiting in a buffer before transmission begins.
+- **Transmission/serialization delay:** pushing all bits of a packet onto the link.
+- **Propagation delay:** physical travel time of the signal across the medium.
 
-Công thức này là **mô hình cho một nút/link**, không bao gồm sẵn toàn bộ thời gian DNS, kết nối TCP/TLS hay xử lý logic của ứng dụng.
+This formula models **one hop/link**, excluding DNS lookups, TCP/TLS handshakes, and backend business logic.
 
-### 6.2. Transmission delay
+### 6.2. Transmission Delay
 
-Với gói dài L bit và tốc độ truyền R bit/s:
+For a packet of \(L\) bits on a link of rate \(R\) bit/s:
 
 \[
 d_{\text{transmission}}=\frac{L}{R}.
 \]
 
-Ví dụ một gói có kích thước 1500 byte:
+Example for a 1500-byte packet:
 
 \[
-L=1500\times8=12\,000\text{ bit}.
+L=1500\times8=12{,}000\text{ bits}.
 \]
 
-Trên link 10 Mb/s:
+On a 10 Mb/s link:
 
 \[
-d=\frac{12\,000}{10\,000\,000}=0{,}0012\text{ s}=1{,}2\text{ ms}.
+d=\frac{12{,}000}{10{,}000{,}000}=0.0012\text{ s}=1.2\text{ ms}.
 \]
 
-Trên link 100 Mb/s, cùng gói:
+On a 100 Mb/s link, the same packet takes:
 
 \[
-d=0{,}12\text{ ms}.
+d=0.12\text{ ms}.
 \]
 
-Đây là thời gian **serialize một gói tại link**, không phải thời gian toàn bộ gói đi qua Internet từ đầu tới cuối. Tùy loại frame/tầng đo, L trên dây có thể lớn hơn 1500 byte.
+This is the **serialization time on one link**, not total end-to-end Internet transit time. Wire sizes also exceed 1500 bytes when lower-layer framing is included.
 
-### 6.3. Propagation delay
+### 6.3. Propagation Delay
 
-Với khoảng cách d và tốc độ lan truyền v trong môi trường:
+For distance \(d\) and signal propagation speed \(v\):
 
 \[
 d_{\text{propagation}}=\frac{d}{v}.
 \]
 
-Ví dụ tuyến vật lý dài 2000 km, giả sử tín hiệu lan truyền với \(v=2\times10^8\) m/s:
+On a 2000 km fiber path with signal speed \(v=2\times10^8\) m/s:
 
 \[
 d_{\text{propagation}}
-=\frac{2\,000\,000}{200\,000\,000}
-=0{,}01\text{ s}=10\text{ ms}.
+=\frac{2{,}000{,}000}{200{,}000{,}000}
+=0.01\text{ s}=10\text{ ms}.
 \]
 
-Đây là **một chiều** và chỉ tính thời gian lan truyền theo độ dài tuyến giả định. RTT tối thiểu do riêng đường đi thuận và về cùng chiều dài có thể xấp xỉ 20 ms; thực tế còn thêm tuyến vòng, thiết bị, hàng đợi và bất đối xứng.
+This is **one-way propagation delay** along the assumed path length. Symmetric forward/return paths yield a minimum propagation RTT around 20 ms; real paths add circuitous routing, equipment delay, queues, and path asymmetry.
 
-### 6.4. Serialization delay khác propagation delay
+### 6.4. Serialization Delay vs. Propagation Delay
 
-Một ví dụ trực giác:
+Intuitively:
 
-- **Serialization**: mất bao lâu để đẩy tất cả các bit của gói lên dây.
-- **Propagation**: một bit đã được gửi mất bao lâu để tới đích dọc dây.
+- **Serialization:** how long it takes to put all bits of a packet onto the wire.
+- **Propagation:** how long a single emitted bit takes to travel down the wire to the other end.
 
-Tăng R giảm serialization time. R không làm thay đổi đáng kể tốc độ truyền tín hiệu v trong sợi quang đang dùng. Điều này giải thích vì sao đường truyền có capacity rất cao vẫn có một **giới hạn trễ do khoảng cách vật lý**.
+Raising link rate \(R\) cuts serialization time, yet barely affects signal propagation speed \(v\) inside existing fiber. That explains why ultra-high-capacity links still obey a **speed-of-light distance floor**.
 
-### 6.5. Queueing delay
+### 6.5. Queueing Delay
 
-Khi nhiều flow gửi qua cùng một link, gói có thể phải đợi những gói khác đang được phục vụ. Nếu link đang bận, queueing delay có thể tăng mạnh.
+When multiple flows share an outbound link, packets wait behind earlier queued packets. During congestion, queueing delay can dominate total latency.
 
-Một mô hình đơn giản với Q bit đang xếp trước gói và link truyền R bit/s:
+With \(Q\) backlog bits ahead of a packet on a link draining at \(R\) bit/s:
 
 \[
 d_{\text{queue,approx}}\approx\frac{Q}{R}.
 \]
 
-Nếu có 1.000.000 bit đứng trước một gói trên link 10 Mb/s, chỉ tính việc serialize backlog đó mất khoảng:
+If 1,000,000 bits sit queued ahead on a 10 Mb/s link, draining just that backlog takes roughly:
 
 \[
-\frac{1\,000\,000}{10\,000\,000}
-=0{,}1\text{ s}=100\text{ ms}.
+\frac{1{,}000{,}000}{10{,}000{,}000}
+=0.1\text{ s}=100\text{ ms}.
 \]
 
-Mô hình bỏ qua scheduling, gói đến thêm, ưu tiên lưu lượng và cơ chế hàng đợi. Nhưng nó cho thấy **buffer lớn không tự làm mạng tốt hơn**.
+Even without modeling new arrivals or scheduling, this shows why **oversized buffers degrade latency**.
 
-### 6.6. RTT và one-way delay
+### 6.6. RTT vs. One-Way Delay
 
-**One-way delay** là thời gian từ điểm A đến B. **RTT (round-trip time)** là thời gian cho một trao đổi từ A tới B rồi có phản hồi về A, theo định nghĩa phép đo.
+**One-way delay** measures transit from A to B. **RTT (round-trip time)** measures A to B plus a reply back to A under the tool's definition.
 
 \[
 RTT\not\equiv2\times\text{one-way delay}
 \]
 
-trong trường hợp tổng quát. Tuyến đi và về có thể khác, có queue khác hoặc thời gian xử lý phản hồi khác.
+in general, because forward and return paths, queues, and reply generation times can all differ.
 
-Một phép đo ping ICMP thường báo thời gian giữa gửi echo request và nhận echo reply. Nó **không đơn thuần đo độ trễ một chiều**, cũng không bao gồm toàn bộ chi phí HTTP/TLS/DB của ứng dụng.
+An ICMP ping measures request-to-reply elapsed time—it **does not isolate one-way delay**, nor does it capture HTTP/TLS/database overhead.
 
-### 6.7. Response time của ứng dụng
+### 6.7. Application Response Time
 
-Giả sử một request API có:
+Suppose an API request experiences:
 
-- 20 ms cho các bước mạng chiều đi.
-- 80 ms xử lý backend/DB.
-- 25 ms cho mạng chiều về.
+- 20 ms outbound network transit.
+- 80 ms backend/database processing.
+- 25 ms return network transit.
 
-Thời gian từ gửi request đến nhận response theo giả định là:
+End-to-end request-to-response time is:
 
 \[
 20+80+25=125\text{ ms}.
 \]
 
-Không nên gọi tất cả 125 ms là **network latency**, vì 80 ms là xử lý máy chủ. Khi phân tích hiệu năng, cần tách thời gian client, network và server bằng instrumentation phù hợp.
+Never label all 125 ms as **network latency**, because 80 ms occurred inside the server. Use proper tracing/instrumentation to separate client, network, and server time.
 
-### 6.8. Tail latency
+### 6.8. Tail Latency
 
-Một hệ có độ trễ trung bình 40 ms nhưng 1% request mất 2 giây có thể vẫn gây trải nghiệm rất tệ. Vì vậy nhiều dịch vụ quan tâm:
+A system averaging 40 ms where 1% of requests take 2 seconds still delivers poor user experience. Services therefore track:
 
 - P50 (median).
 - P90, P95, P99.
-- Maximum hoặc những outlier có nguyên nhân.
-- Phân phối theo vùng địa lý, endpoint và thời điểm.
+- Maximums and root-caused outliers.
+- Breakdowns by region, endpoint, and time of day.
 
-Ví dụ P99 = 400 ms nghĩa theo phương pháp percentile được chọn, khoảng 99% quan sát không lớn hơn ngưỡng ấy. **Không được lấy giá trị trung bình làm đại diện duy nhất** khi có đuôi dài.
+P99 = 400 ms means roughly 99% of observations fall at or below 400 ms under the chosen percentile method. **Never let averages hide heavy tails.**
 
+## 7. Packet Loss: Where Packets Go and Why They Vanish
 
-## 7. Mất gói (packet loss): gói đi đâu và vì sao không tới?
+In packet networks, packets can be **dropped** in transit, misrouted, or discarded before reaching the application. "Packet loss" is commonly reported as a percentage, which means little unless you specify **packet type**, **observation point**, and **time window**.
 
-Trong mạng gói, một packet có thể bị **drop** trên đường truyền, không được chuyển tới đích hoặc không được chấp nhận theo điều kiện đo. “Mất gói” thường được báo bằng tỷ lệ phần trăm nhưng phải biết **loại gói**, **điểm quan sát** và **cửa sổ thời gian**.
+### 7.1. Basic Packet Loss Formula
 
-### 7.1. Tỷ lệ mất gói cơ bản
-
-Nếu gửi N gói được đánh số và trong phạm vi phép đo chỉ nhận đúng R gói duy nhất hợp lệ:
-
-\[
-LossRate=\frac{N-R}{N}\times100\%.
-\]
-
-Ví dụ gửi 10.000 gói UDP có số thứ tự ứng dụng, nhận 9.900 số thứ tự duy nhất trong thời hạn đã định:
+If \(N\) sequenced packets are sent and \(R\) distinct valid packets arrive within the measurement window:
 
 \[
-LossRate=\frac{10\,000-9\,900}{10\,000}\times100\%=1\%.
+\text{LossRate}=\frac{N-R}{N}\times100\%.
 \]
 
-Công thức cần điều kiện: không tính gói nhận trùng làm tăng R; phải xác định cách xử lý gói đến muộn, reorder, gói bị lỗi và kết thúc phiên. Nếu đích nhận sau **deadline đo**, phép đo thời gian thực có thể xem là mất hữu ích dù gói chưa bị drop vật lý.
+For example, sending 10,000 sequenced UDP packets and receiving 9,900 unique sequences before the deadline gives:
 
-### 7.2. Các nguyên nhân thường gặp
+\[
+\text{LossRate}=\frac{10{,}000-9{,}900}{10{,}000}\times100\%=1\%.
+\]
 
-**Tắc nghẽn (congestion):** Router hoặc thiết bị trung gian không đủ buffer/khả năng xử lý cho lượng gói đến, nên một số gói bị drop.
+Be careful: duplicate arrivals must not inflate \(R\), and late arrivals, reordering, corrupted packets, and session teardown must be accounted for consistently. In real-time media, a packet arriving after its **playout deadline** is effectively lost to the app even if never dropped physically.
 
-**Lỗi link/tín hiệu:** Wi-Fi nhiễu, suy hao, lỗi truyền hoặc điều kiện radio làm khung không được nhận đúng; tầng link có thể truyền lại một số lần trước khi tầng IP thấy mất.
+### 7.2. Common Causes of Packet Loss
 
-**Chính sách quản lý:** Firewall, ACL, rate limit hoặc QoS có thể chủ động loại gói theo quy tắc.
+**Congestion:** routers or switches run out of buffer space or forwarding capacity and drop packets.
 
-**Thiết bị/quy trình:** NIC, driver, hệ điều hành hoặc ứng dụng có buffer nhận đầy, xử lý không kịp, dẫn đến drop ở những tầng khác nhau.
+**Link/signal errors:** Wi-Fi interference, attenuation, or framing errors corrupt packets; link layers may retry several times before IP sees a drop.
 
-**Định tuyến và sự cố:** Link down, thay tuyến, lỗi cấu hình, TTL/hop-limit hết hoặc mất kết nối tạm thời.
+**Administrative policy:** firewalls, ACLs, rate limiters, or QoS policers actively drop matching traffic.
 
-**Không đủ MTU/đường truyền phù hợp:** Một gói quá lớn có thể bị drop nếu không được xử lý theo cơ chế fragmentation/Path MTU Discovery và chính sách tương ứng.
+**Host/process saturation:** NICs, drivers, OS socket receive buffers, or slow consumer applications overflow and drop packets at the endpoints.
 
-Không có một nguyên nhân duy nhất cho mọi packet loss. Cần phân biệt loss trên **wireless link**, **IP path**, **transport** và **application stream**.
+**Routing and link failures:** interface flaps, route convergence gaps, misconfigurations, or expired TTL/Hop Limit.
 
-### 7.3. Có thể mất ở những vị trí khác nhau
+**MTU/path mismatch:** oversized packets with DF set get dropped if Path MTU Discovery fails.
+
+No single root cause explains every loss event. Separate drops across **wireless links**, **IP transit**, **transport buffers**, and **application streams**.
+
+### 7.3. Drops Can Occur at Different Places
 
 ~~~text
-Ứng dụng gửi
+Sending application
   |
-  | buffer ứng dụng
+  | app buffer
   v
 Transport / socket send buffer
   |
@@ -579,540 +578,539 @@ Router 1 ----> Router 2 ----> Router 3
   v
 Receiver NIC / OS receive buffer
   |
-  | ứng dụng đọc không kịp?
+  | app reads too slowly?
   v
-Ứng dụng nhận và xử lý
+Receiving application
 ~~~
 
-Nếu ứng dụng đọc UDP chậm và kernel receive buffer đầy, một datagram có thể bị loại **ngay tại thiết bị nhận**, không phải trong mạng Internet trung gian. Vì vậy đo chỉ ở router chưa đủ hiểu mất ở ứng dụng.
+If an app drains a UDP socket slowly and the kernel receive buffer overflows, datagrams drop **inside the receiving host**, not out on the Internet. Measuring routers alone misses receiver drops.
 
-### 7.4. Loss không luôn phân bố độc lập
+### 7.4. Losses Often Cluster Instead of Being Independent
 
-Trong một số bài toán lý tưởng, ta giả sử mỗi gói mất độc lập với xác suất p. Nhưng mạng thực tế có thể bị **burst loss**, tức nhiều gói liên tiếp mất do một giai đoạn nhiễu, queue tràn hoặc chuyển tuyến.
+Ideal models often assume independent per-packet loss with probability \(p\). Real networks frequently exhibit **burst loss**—several consecutive packets vanishing together during interference spikes, queue tail-drops, or route failovers.
 
-Đối với âm thanh/video, mất năm gói liên tiếp có thể gây gián đoạn nặng hơn năm gói rải rác tùy codec và cơ chế khôi phục. Chỉ báo loss rate trung bình 1% **không mô tả đầy đủ độ dài và vị trí của các cụm loss**.
+For voice and video, losing five consecutive packets causes far worse glitches than losing five isolated packets scattered over minutes. A single 1% average loss figure **hides burst length and timing**.
 
-### 7.5. Mất gói và packet reordering
+### 7.5. Packet Loss vs. Packet Reordering
 
-Các gói có thể tới theo thứ tự khác thứ tự gửi vì đường truyền, xử lý song song hoặc các thay đổi trong mạng. Một hệ quan sát thứ tự 1, 2, 4, 3, 5 **không được kết luận gói 3 đã mất** chỉ vì nó chưa tới khi gói 4 xuất hiện.
+Packets can arrive out of order due to multipath routing, ECMP hashing, or parallel queuing. Observing sequence `1, 2, 4, 3, 5` **does not mean packet 3 was lost** when packet 4 showed up first.
 
-Nếu cần phân biệt mất và đến trễ, ứng dụng có thể:
-- Gắn sequence number.
-- Đặt deadline hoặc cửa sổ nhận.
-- Ghi nhận packet đến muộn, duplicate, reorder.
-- So sánh cuối phiên sau một khoảng chờ nhất định.
+To separate loss from reordering, applications can:
+- Attach sequence numbers.
+- Define a reorder window or deadline.
+- Track late arrivals, duplicates, and out-of-order counts.
+- Finalize counts after a closing grace period.
 
-Một gói đến sau deadline có thể **không hữu ích** cho cuộc gọi thời gian thực dù vẫn được tính là “đã đến” theo phép đo mạng thuần.
+A packet arriving past its playback deadline becomes **useless** to a live call even if counted as delivered by raw network counters.
 
-### 7.6. Packet loss và bit error rate
+### 7.6. Packet Loss Rate vs. Bit Error Rate
 
-**Bit Error Rate (BER)** là tỷ lệ bit sai theo định nghĩa đo ở tầng vật lý; **Packet Loss Rate (PLR)** là tỷ lệ gói không được nhận theo tiêu chí. Hai đại lượng không đồng nhất.
+**Bit Error Rate (BER)** measures corrupted bits at the physical layer; **Packet Loss Rate (PLR)** measures unreceived packets under higher-layer rules. They are distinct quantities.
 
-Một lỗi bit trong frame có thể bị cơ chế kiểm lỗi phát hiện và loại frame, dẫn tới một lần truyền lại ở link hoặc mất gói ở tầng trên. Ngược lại, một packet có thể mất do queue tràn dù tín hiệu vật lý không có bit lỗi.
+A single bit error inside a frame triggers FCS checksum failure and drops the whole frame (causing link retry or upper-layer packet loss). Conversely, a full queue drops intact packets even with zero physical bit errors.
 
-### 7.7. TCP có thể che loss khỏi ứng dụng nhưng không xóa hậu quả
+### 7.7. TCP Hides Loss from Byte Streams Without Erasing Its Cost
 
-TCP cung cấp một **dòng byte tin cậy, có thứ tự** theo hợp đồng giao thức. Khi một segment dữ liệu bị mất, bên gửi có thể retransmit. Ứng dụng có thể nhận đủ byte stream cuối cùng, nhưng phải trả giá:
+TCP presents a **reliable, ordered byte stream**. When segments drop, the sender retransmits. The application eventually receives an intact stream, yet pays costs:
 
-- Tốn thời gian phục hồi.
-- Tiêu thụ thêm bytes truyền.
-- Có thể giảm congestion window.
-- Tăng tail latency hoặc giảm goodput.
-- Có thể block dữ liệu sau nếu cần giữ thứ tự byte stream.
+- Recovery round-trip time.
+- Extra retransmitted bytes.
+- Congestion window shrinkage.
+- Higher tail latency and lower goodput.
+- Head-of-line stalls waiting on missing bytes.
 
-Nếu kết nối hỏng trước khi hoàn thành, TCP không bảo đảm ứng dụng đã nhận đủ dữ liệu. “TCP tin cậy” không có nghĩa vô thời hạn và không có failure.
+If a connection breaks permanently before finishing, TCP does not guarantee complete delivery. "Reliable TCP" is not infinite or failure-proof.
 
-### 7.8. UDP không tự phát lại nhưng ứng dụng có thể tự thêm cơ chế
+### 7.8. UDP Lacks Built-In Retries, Yet Apps Add What They Need
 
-UDP datagram thường không có retransmission tin cậy, ordering hay congestion control được định nghĩa giống TCP. Vì vậy một ứng dụng dùng UDP có thể cần:
+Raw UDP datagrams lack TCP-style retransmissions, ordering, and congestion control. UDP-based applications commonly implement:
 
-- Sequence number và deadline.
-- Forward Error Correction (FEC) nếu phù hợp.
-- Retransmission ở tầng ứng dụng khi còn đủ thời gian.
-- Jitter buffer và kỹ thuật concealment.
-- Rate adaptation và kiểm soát congestion.
+- Sequence numbers and deadlines.
+- Forward Error Correction (FEC) where appropriate.
+- Selective application-layer retries when latency budgets allow.
+- Jitter buffers and error concealment.
+- Bitrate adaptation and congestion control.
 
-**QUIC dùng UDP làm nền nhưng bổ sung cơ chế tin cậy, điều khiển tắc nghẽn và stream ở tầng giao thức riêng.** Không nên suy rằng “dùng UDP” đồng nghĩa mọi ứng dụng đều gửi dữ liệu không tin cậy.
+**QUIC runs on UDP while building in reliability, congestion control, and multi-stream recovery at the transport layer.** Never assume "uses UDP" means an application lacks reliability.
 
-### 7.9. Packet loss 1% không đồng nghĩa throughput giảm đúng 1%
+### 7.9. 1% Packet Loss Does Not Mean 1% Throughput Drop
 
-Nếu mất 1% packet, goodput TCP có thể giảm nhiều hơn 1% do retransmission, congestion response, timeout và RTT, hoặc ít bị ảnh hưởng hơn trong một số điều kiện/thuật toán. Với một ứng dụng UDP thời gian thực, chất lượng cảm nhận có thể giảm đột ngột tùy cụm mất và codec.
+At 1% loss, TCP goodput can plunge far more than 1% due to congestion-window backoffs, retransmissions, and timeouts—or drop less depending on algorithm and RTT. In real-time UDP media, perceived quality can collapse non-linearly depending on burst clustering and codecs.
 
-Vì vậy không dùng công thức:
+Never treat:
 
 ~~~text
 goodput = bandwidth * (1 - loss_rate)
 ~~~
 
-làm quy tắc chung cho mọi mạng và giao thức. Nó chỉ là **một mô hình cực kỳ đơn giản** trong những điều kiện giả định cụ thể, không phản ánh kiểm soát tắc nghẽn hay thông tin phản hồi.
+as a universal law across protocols. It is merely an **overly simplistic model** ignoring congestion feedback and control loops.
 
-## 8. Jitter: sự biến thiên của thời gian đến hoặc độ trễ
+## 8. Jitter: Variation in Arrival Timing or Delay
 
-**Jitter** thường được nói tới khi những gói không tới với nhịp đều như mong đợi. Đây là vấn đề quan trọng cho cuộc gọi thoại, lớp học trực tuyến, livestream và game thời gian thực.
+**Jitter** describes uneven packet arrival spacing or fluctuating latency. It directly affects voice calls, live classes, livestreams, and real-time multiplayer games.
 
-### 8.1. Ví dụ cùng độ trễ trung bình, trải nghiệm khác
+### 8.1. Same Mean Delay, Totally Different Experience
 
-Giả sử bốn gói audio liên tiếp được gửi đều mỗi 20 ms.
+Suppose four audio packets are sent cleanly every 20 ms.
 
-Mạng A có độ trễ một chiều:
-
-~~~text
-Gói 1: 50 ms
-Gói 2: 50 ms
-Gói 3: 50 ms
-Gói 4: 50 ms
-~~~
-
-Mạng B có độ trễ:
+Network A exhibits one-way delays:
 
 ~~~text
-Gói 1: 20 ms
-Gói 2: 80 ms
-Gói 3: 30 ms
-Gói 4: 70 ms
+Packet 1: 50 ms
+Packet 2: 50 ms
+Packet 3: 50 ms
+Packet 4: 50 ms
 ~~~
 
-Cả hai có cùng trung bình:
+Network B exhibits delays:
+
+~~~text
+Packet 1: 20 ms
+Packet 2: 80 ms
+Packet 3: 30 ms
+Packet 4: 70 ms
+~~~
+
+Both share the exact same mean:
 
 \[
 \overline{d}=50\text{ ms}.
 \]
 
-Nhưng độ trễ của mạng A ổn định hơn; mạng B biến động lớn. Một bộ phát audio phải xử lý việc gói đến sớm/muộn khác nhau. **Độ trễ trung bình không đủ mô tả jitter**.
+Yet Network A delivers steady pacing while Network B swings wildly, forcing the audio player to cope with early and late arrivals. **Mean latency alone hides jitter.**
 
-### 8.2. Jitter không có một định nghĩa số duy nhất
+### 8.2. Jitter Has No Single Universal Formula
 
-Từ “jitter” có thể được công cụ dùng để chỉ:
-- Biến thiên one-way delay giữa các packet liên tiếp.
-- Giá trị trung bình của độ lệch tuyệt đối giữa các packet.
-- Độ lệch chuẩn của delay.
-- Interarrival jitter theo công thức của RTP/RTCP.
-- Dao động RTT qua thời gian.
+Depending on the tool, "jitter" can refer to:
+- Successive one-way delay differences between packets.
+- Mean absolute delay variation between consecutive packets.
+- Standard deviation of packet delay.
+- Smoothed interarrival jitter per RTP/RTCP formulas.
+- RTT variance over time.
 
-Hai công cụ cùng báo “jitter = 12 ms” có thể dùng **phương pháp đo khác nhau**, nên không nhất thiết so sánh trực tiếp được.
+Two tools both reporting "jitter = 12 ms" may calculate **different metrics** and cannot be compared blindly.
 
-Trong báo cáo kỹ thuật, nên ghi rõ **công thức, hướng đo, kích thước cửa sổ và cách xử lý packet loss/reorder**.
+In engineering reports, specify the **exact formula, direction, measurement window, and handling of loss/reordering**.
 
-### 8.3. Packet delay variation (PDV)
+### 8.3. Packet Delay Variation (PDV)
 
-Nếu \(d_i\) là one-way delay của packet i, một phép đo biến thiên đơn giản giữa hai packet liên tiếp:
+If \(d_i\) is the one-way delay of packet \(i\), a simple consecutive variation is:
 
 \[
 PDV_i=d_i-d_{i-1}.
 \]
 
-Ví dụ:
+Example:
 - \(d_1=40\) ms.
 - \(d_2=55\) ms.
 - \(d_3=45\) ms.
 
-Khi đó:
+Then:
 
 \[
 PDV_2=15\text{ ms},\qquad PDV_3=-10\text{ ms}.
 \]
 
-Nếu muốn một số không âm tổng hợp, có thể tính trung bình \(|PDV_i|\), nhưng đó là **một cách tổng hợp được chọn**, không phải định nghĩa duy nhất của jitter.
+Taking the mean of \(|PDV_i|\) gives a single non-negative summary, yet remember it is **one chosen aggregate metric**, not the sole definition of jitter.
 
-### 8.4. Jitter và đồng hồ đo
+### 8.4. Jitter and Clock Synchronization
 
-Đo one-way delay chuẩn xác thường cần hai đầu có đồng hồ được đồng bộ đủ tốt, biết timestamp gửi/nhận và sai số của thiết bị đo. Nếu đồng hồ A chạy nhanh hơn đồng hồ B, một số delay có thể sai đáng kể.
+Measuring exact one-way delay requires synchronized clocks at sender and receiver with known accuracy. If host A's clock runs ahead of B's clock, raw one-way timestamps shift directly by the skew.
 
-Một số phương pháp đo variation dựa trên **hiệu thời gian** giúp giảm nhu cầu biết offset đồng hồ tuyệt đối, nhưng drift, timestamping và đường đi vẫn ảnh hưởng kết quả.
+Comparing **inter-packet differences** avoids needing absolute clock alignment, though clock drift, OS timestamping delays, and path changes still affect precision.
 
-RTT variation dễ đo hơn vì dùng đồng hồ của một bên, nhưng **jitter dựa trên RTT không luôn đại diện chính xác cho one-way variation** của audio.
+RTT jitter is easier to measure from a single clock, yet **RTT variation does not always accurately represent one-way variation** on asymmetric audio paths.
 
-### 8.5. Jitter buffer
+### 8.5. Jitter Buffers
 
-Một **jitter buffer** giữ gói một khoảng ngắn trước khi phát theo nhịp:
+A **jitter buffer** temporarily holds incoming packets before playing them out at a steady cadence:
 
 ~~~text
-Gói nhận đến không đều:
+Uneven packet arrivals:
 A ->    B ------> C -> D -----> E
 
-Jitter buffer lưu gói trong một khoảng phù hợp
+Jitter buffer absorbs timing skew briefly
                 |
                 v
-Phát theo nhịp đều:
+Steady playout cadence:
 A --- B --- C --- D --- E
 ~~~
 
-Buffer giúp hấp thụ một phần biến thiên arrival time. Đánh đổi:
+Trade-offs:
 
-- Buffer lớn: chịu jitter tốt hơn, nhưng **tăng playout latency**.
-- Buffer nhỏ: tương tác nhanh hơn, nhưng gói muộn dễ trở thành **late loss**, gây đứt tiếng/hình.
+- Larger buffer: absorbs larger jitter spikes, at the cost of **higher playout latency**.
+- Smaller buffer: feels snappier interactively, yet late packets turn into **late loss**, causing audio dropouts or frozen video.
 
-Một hệ video call tương tác thường không thể chờ vài giây như một video xem lại. Chính sách buffer phải theo loại ứng dụng.
+Interactive calls cannot afford multi-second buffering the way on-demand video can. Buffer sizing must match application interactivity.
 
-### 8.6. Jitter không tự đồng nghĩa packet loss
+### 8.6. Jitter Is Not Inherently Packet Loss
 
-Một gói có thể đến chậm nhưng vẫn tới. Nếu tới trước deadline ứng dụng, không nhất thiết mất dữ liệu. Nhưng nếu tới sau khi khung âm thanh đã phát, gói đó **không còn hữu ích** cho thời điểm phát, dù không mất ở tầng IP.
+A delayed packet still arrives on the network. Before the playout deadline, zero data is lost. Once a packet arrives after its audio frame has already been played, it becomes **unusable** despite zero IP-layer drops.
 
-Vì vậy một ứng dụng realtime nên đo cả:
+Real-time apps should track:
 - Network packet loss.
 - Late/expired packets.
-- Jitter hoặc delay variation.
-- Buffer underrun/overrun.
-- User-perceived freezes và audio gaps.
+- Jitter or delay variation.
+- Buffer underruns/overruns.
+- User-visible freezes and audio gaps.
 
-### 8.7. Vì sao jitter xảy ra?
+### 8.7. Why Does Jitter Happen?
 
-Các nguyên nhân:
-- Queueing delay thay đổi ở các router.
-- Wi-Fi contention/retry và chuyển tốc độ truyền.
-- Tải không đều trong link chia sẻ.
-- CPU/OS scheduling ở thiết bị gửi/nhận.
-- Packet batching/offload.
-- Chuyển tuyến hoặc nhiều đường truyền.
-- Transcoding/processing delay biến động ở endpoint.
+Sources include:
+- Fluctuating router queueing delays.
+- Wi-Fi medium contention, retries, and rate adaptation.
+- Bursty competing traffic on shared links.
+- Sender/receiver CPU and OS thread scheduling.
+- NIC interrupt coalescing / packet batching.
+- Route flaps or multipath routing.
+- Variable transcoding/processing time at endpoints.
 
-**Không được quy tất cả jitter cho ISP.** Phần biến thiên có thể nằm ở máy học viên, router gia đình, Wi-Fi, ứng dụng hoặc server.
+**Never blame all jitter on the ISP.** Much of it can originate on the student's device, home router, Wi-Fi channel, or application server.
 
-## 9. Hàng đợi: nơi throughput, latency, loss và jitter gặp nhau
+## 9. Queues: Where Throughput, Latency, Loss, and Jitter Collide
 
-### 9.1. Một router là hệ thống phục vụ hàng đợi
+### 9.1. A Router as a Queueing System
 
-Mô hình đơn giản:
+Simple model:
 
 ~~~text
 Packet arrivals  ---> [ BUFFER / QUEUE ] ---> Link transmission
                           capacity Qmax         rate R
                               |
                               v
-                        Drop khi quá tải
+                        Drop on overflow
 ~~~
 
-Nếu gói đến nhanh hơn tốc độ phục vụ link trong một khoảng thời gian, queue tăng. Khi queue đầy, packet mới hoặc packet cũ có thể bị loại theo chính sách.
+When arrivals briefly exceed link service rate, the queue grows. Once the buffer reaches \(Q_{\max}\), incoming or existing packets drop per queue policy.
 
-### 9.2. Mô hình tốc độ đến và phục vụ
+### 9.2. Arrival vs. Service Rate Model
 
-Cho:
-- \(\lambda\): tốc độ dữ liệu đến trung bình (bit/s).
-- \(\mu\): tốc độ phục vụ trung bình của link (bit/s).
+Let:
+- \(\lambda\): average arrival data rate (bit/s).
+- \(\mu\): average link service rate (bit/s).
 
-Nếu \(\lambda<\mu\) trong điều kiện thích hợp, hệ **có thể** ổn định, nhưng burst vẫn gây queue. Nếu \(\lambda>\mu\) kéo dài và không có cơ chế backpressure, queue tăng cho tới giới hạn, rồi loss/throttling.
+When \(\lambda<\mu\) on average, queues stay bounded long-term, though short bursts still queue up. When \(\lambda>\mu\) persistently without backpressure, queues fill to \(Q_{\max}\) and trigger drops or throttling.
 
-Mô hình:
-\[
-\Delta Q\approx(\lambda-\mu)\Delta t
-\]
-trong khoảng mà queue chưa chạm 0 hay Qmax và các giả định tuyến tính được thỏa.
-
-Ví dụ đến 80 Mb/s, phục vụ 50 Mb/s trong 0,2 giây:
+Simple linear accumulation while neither empty nor full:
 
 \[
-\Delta Q\approx(80-50)\times0{,}2=6\text{ Mb}.
+\Delta Q\approx(\lambda-\mu)\Delta t.
 \]
 
-Bộ đệm tăng khoảng 6 megabit, tương đương 0,75 MB theo quy ước thập phân, nếu ban đầu và chính sách cho phép.
+Example: arriving at 80 Mb/s onto a 50 Mb/s link for 0.2 seconds:
+
+\[
+\Delta Q\approx(80-50)\times0.2=6\text{ Mb}.
+\]
+
+Queue backlog grows by roughly 6 megabits (0.75 MB decimal), assuming capacity permits.
 
 ### 9.3. Bufferbloat
 
-**Bufferbloat** là hiện tượng bộ đệm mạng quá lớn hoặc được quản lý không phù hợp khiến các gói phải **xếp hàng lâu**, làm tăng latency/jitter dưới tải. Đường truyền vẫn có thể đạt throughput gần capacity, nhưng tương tác như gọi thoại hoặc chơi game trở nên chậm.
+**Bufferbloat** occurs when oversized or poorly managed network buffers allow large queues to build up, inflating latency and jitter under load. Throughput may remain near link capacity while interactive voice or gaming feels sluggish.
 
-Ví dụ:
-- Khi rảnh, RTT tới một máy chủ là 20 ms.
-- Khi có tác vụ upload bão hòa link, RTT tăng lên 300 ms.
-- File upload có thể vẫn chạy ở tốc độ gần giới hạn uplink.
+Example:
+- Idle RTT to a server: 20 ms.
+- When an upload saturates the uplink, RTT jumps to 300 ms.
+- The file upload still runs near full uplink speed.
 
-Đây là dấu hiệu đáng kiểm tra về **queueing delay dưới tải**, không chứng minh duy nhất một nguyên nhân; cần đo thêm tuyến, Wi-Fi, máy chủ và cơ chế QoS.
+This strongly suggests investigating **queueing delay under load**, alongside checking routes, Wi-Fi contention, server load, and QoS.
 
-### 9.4. Buffer càng lớn có luôn tốt?
+### 9.4. Are Larger Buffers Always Better?
 
-Không. Buffer có thể hấp thụ burst và giảm drop ngắn hạn, nhưng quá lớn có thể tăng thời gian chờ rất nhiều. Buffer quá nhỏ có thể gây drop do burst. Thiết kế hàng đợi là đánh đổi giữa **throughput, latency, jitter, loss và fairness**.
+No. Buffers absorb short bursts and reduce brief drops, yet excessive buffers bloat delay dramatically. Undersized buffers trigger premature drops during normal bursts. Queue sizing balances **throughput, latency, jitter, loss, and fairness**.
 
-Một số giải pháp điều khiển hàng đợi chủ động (AQM) như CoDel hoặc PIE được dùng trong những môi trường thích hợp để hạn chế queue delay; chính sách ECN có thể báo tắc nghẽn mà không phải luôn drop gói theo cơ chế hỗ trợ.
+Active Queue Management (AQM) algorithms such as CoDel or PIE curb queue delay proactively; ECN allows routers to signal congestion early without always dropping packets where supported.
 
-### 9.5. QoS và traffic prioritization
+### 9.5. QoS and Traffic Prioritization
 
-**Quality of Service (QoS)** gồm nhiều cơ chế phân loại, xếp hàng, shaping, policing hoặc ưu tiên lưu lượng. Trong một mạng quản lý được, gói voice/video tương tác có thể được đối xử khác lưu lượng tải file lớn.
+**Quality of Service (QoS)** encompasses classification, queuing, shaping, policing, and traffic prioritization. Within a managed network, interactive voice/video packets can take priority ahead of bulk downloads.
 
-Tuy nhiên:
-- Một mạng chỉ có thể ưu tiên trong phạm vi thiết bị/chính sách kiểm soát.
-- Không thể tự yêu cầu toàn Internet tôn trọng mọi nhãn ưu tiên.
-- Ưu tiên không tạo capacity mới.
-- Nếu cấu hình sai, ưu tiên cao có thể gây starvation cho lớp khác.
+Keep in mind:
+- Prioritization only works across devices/policies you control.
+- You cannot force the global public Internet to honor arbitrary priority tags.
+- Prioritization creates zero extra physical capacity.
+- Misconfigured high priority can starve lower-priority classes.
 
-Một chính sách QoS hợp lý cần đo cả hiệu quả và tính công bằng cho những lớp traffic.
+Sound QoS balances responsiveness against fairness across traffic classes.
 
-### 9.6. Định luật Little và hàng đợi
+### 9.6. Little's Law and Queues
 
-Trong một hệ ổn định theo các giả định tương ứng:
+In a stable steady-state system under standard assumptions:
 
 \[
 L=\lambda W.
 \]
 
-- L là số công việc/gói trung bình trong hệ đang xét.
-- \(\lambda\) là tốc độ hoàn tất/đến tương ứng ở trạng thái ổn định.
-- W là thời gian trung bình ở trong hệ.
+- \(L\): average number of items/packets in the system under consideration.
+- \(\lambda\): steady-state arrival/completion rate.
+- \(W\): average time spent in that system.
 
-Nếu có trung bình 100 packet trong queue và tốc độ qua queue ở trạng thái ổn định là 1000 packet/s, thời gian chờ trung bình ước lượng:
+With an average of 100 packets sitting in a queue draining at 1000 packets/s, estimated average wait time is:
 
 \[
-W=\frac{L}{\lambda}=\frac{100}{1000}=0{,}1\text{ s}.
+W=\frac{L}{\lambda}=\frac{100}{1000}=0.1\text{ s}.
 \]
 
-Cần thống nhất phạm vi L và W (chỉ queue hay toàn hệ) và dùng cùng định nghĩa. Không thể suy P99 delay từ chỉ một giá trị trung bình L.
+Keep \(L\) and \(W\) aligned to the exact same boundary (queue-only vs. entire system), and remember an average \(L\) cannot tell you P99 tail latency.
 
+## 10. Bandwidth-Delay Product (BDP)
 
-## 10. Băng thông–độ trễ: bandwidth-delay product (BDP)
+A link may clock bits extremely fast yet **take noticeable time to return acknowledgments**. To keep the pipe full, the sender must keep enough data "in flight." This leads to the **bandwidth-delay product (BDP)**.
 
-Một link có thể truyền rất nhiều bits mỗi giây nhưng **cần một thời gian đáng kể để nhận phản hồi**. Muốn tận dụng link, bên gửi phải có khả năng duy trì đủ dữ liệu “đang trên đường” (in flight). Khái niệm quan trọng ở đây là **bandwidth-delay product**.
+### 10.1. BDP Formula
 
-### 10.1. Công thức BDP
-
-Với năng lực đường truyền C (bit/s) và RTT (s):
+With path capacity \(C\) (bit/s) and round-trip time \(RTT\) (s):
 
 \[
 BDP=C\times RTT.
 \]
 
-Kết quả có đơn vị **bit**. BDP là một đại lượng tham khảo cho lượng dữ liệu có thể ở trong mạng khi duy trì tốc độ C trong thời gian RTT.
+The unit is **bits**. BDP approximates how much unacknowledged data can fill the round-trip pipe at rate \(C\).
 
-Ví dụ:
+Example:
 - Path capacity = 100 Mb/s.
-- RTT = 80 ms = 0,08 s.
+- RTT = 80 ms = 0.08 s.
 
 \[
-BDP=100\,000\,000\times0{,}08
-=8\,000\,000\text{ bit}
-=1\,000\,000\text{ B}=1\text{ MB}.
+BDP=100{,}000{,}000\times0.08
+=8{,}000{,}000\text{ bits}
+=1{,}000{,}000\text{ B}=1\text{ MB}.
 \]
 
-Trong mô hình đơn giản, để duy trì gần 100 Mb/s với một cơ chế truyền dựa trên phản hồi theo RTT, có thể cần khoảng **1 MB dữ liệu in flight**. Đây không phải quy định chính xác về buffer size cho mọi hệ thống.
+Under a simple feedback-limited model, sustaining ~100 Mb/s across an 80 ms RTT requires roughly **1 MB of data in flight**. This is a reference scale, not a rigid buffer-size mandate for every component.
 
-### 10.2. Thông lượng giới hạn bởi window
+### 10.2. Window-Limited Throughput
 
-Một mô hình gần đúng khi một connection chỉ có tối đa W bytes chưa được xác nhận và mỗi RTT cho phép tái sử dụng window:
+If a connection permits at most \(W\) unacknowledged bytes in flight per RTT cycle:
 
 \[
 Throughput_{\text{window}}
 \lesssim \frac{8W}{RTT}.
 \]
 
-Nếu W=64.000 byte và RTT=80 ms:
+With \(W=64{,}000\) bytes and \(RTT=80\) ms:
 
 \[
-\frac{8\times64\,000}{0{,}08}
-=6\,400\,000\text{ bit/s}
-=6{,}4\text{ Mb/s}.
+\frac{8\times64{,}000}{0.08}
+=6{,}400{,}000\text{ bit/s}
+=6.4\text{ Mb/s}.
 \]
 
-Vậy một link nominal 100 Mbps có thể chưa được khai thác bởi một connection có lượng dữ liệu in flight quá nhỏ. Công thức chỉ là **giới hạn theo cửa sổ trong mô hình lý tưởng**, không tính đầy đủ delayed ACK, TCP pacing, congestion, flow control, handshake và nhiều yếu tố khác.
+Thus a nominal 100 Mbps path can sit heavily underutilized if a connection's in-flight window is too small. This ideal window ceiling ignores delayed ACKs, pacing, loss, flow control, and handshakes.
 
-### 10.3. Hai cửa sổ TCP cần phân biệt
+### 10.3. Two Distinct TCP Windows
 
-TCP có ít nhất hai giới hạn liên quan:
+TCP enforces at least two window limits:
 
-- **Congestion window (cwnd):** giới hạn do thuật toán điều khiển tắc nghẽn ở bên gửi.
-- **Receive window (rwnd):** phản ánh khả năng nhận/buffer của bên nhận theo flow control.
+- **Congestion window (`cwnd`):** sender-side cap controlled by congestion control.
+- **Receive window (`rwnd`):** receiver-advertised buffer headroom for flow control.
 
-Một mô hình khái niệm về giới hạn dữ liệu chưa được ACK:
+Conceptual limit on unacknowledged bytes in flight:
 
 \[
 FlightSize\lesssim\min(cwnd,rwnd)
 \]
 
-trong những điều kiện áp dụng, bỏ qua các giới hạn/tham số khác. Một receive buffer lớn không giúp đạt throughput cao nếu cwnd đang rất nhỏ vì loss hoặc startup; ngược lại cwnd lớn không giúp nếu receiver đang công bố window hẹp.
+under standard conditions. A huge receive buffer will not boost throughput if `cwnd` stays tiny after packet loss; conversely, a huge `cwnd` stalls if the receiver advertises a small `rwnd`.
 
-### 10.4. RTT cao làm một connection khó lấp đầy link hơn
+### 10.4. Higher RTT Makes Filling a Pipe Harder
 
-So sánh cùng link 100 Mbps:
+Compare the same 100 Mbps link across RTTs:
 
-| RTT | BDP |
+| RTT | BDP (Decimal) |
 | ---: | ---: |
-| 5 ms | 0,5 Mb = 62,5 kB |
+| 5 ms | 0.5 Mb = 62.5 kB |
 | 20 ms | 2 Mb = 250 kB |
 | 80 ms | 8 Mb = 1 MB |
-| 200 ms | 20 Mb = 2,5 MB |
+| 200 ms | 20 Mb = 2.5 MB |
 
-Các giá trị đều dùng tiền tố thập phân và giả định capacity 100 Mb/s. Với RTT cao, để đạt cùng tốc độ, lượng dữ liệu in flight tương ứng lớn hơn.
+Values assume decimal prefixes and 100 Mb/s capacity. Higher RTT demands proportionally more in-flight data to achieve the same rate.
 
-Đây là lý do **độ trễ và thông lượng có thể tương tác**: không thể chỉ nhìn thông số bandwidth rồi suy tốc độ của một TCP connection dài khoảng cách.
+This illustrates how **latency and throughput interact**: never predict long-distance TCP speed purely from advertised bandwidth.
 
-### 10.5. BDP không phải độ lớn của queue nên tạo
+### 10.5. BDP Is Not How Large Every Router Queue Should Be
 
-Một ngộ nhận nguy hiểm: “BDP=1 MB nên mọi router trên đường phải chứa 1 MB buffer”. BDP mô tả lượng dữ liệu in flight ứng với capacity và RTT, **không yêu cầu tất cả bits ấy xếp hàng trong một router**.
+A dangerous misconception: "BDP is 1 MB, so every router along the path needs 1 MB of queue buffer." BDP measures data **spread in flight across the entire pipe**, **not piled up inside a single router queue**.
 
-Nếu tạo queue lớn mà không kiểm soát, có thể gây bufferbloat. Việc chọn buffer cho một thiết bị phải xét workload, scheduling, RTT phân bố, điều khiển tắc nghẽn, tốc độ link và chính sách AQM.
+Building huge queues invites bufferbloat. Router buffer sizing depends on traffic patterns, multiplexing, RTT mix, congestion algorithms, link speeds, and AQM.
 
-### 10.6. BDP thay đổi theo điểm đo
+### 10.6. BDP Varies with Measurement State
 
-RTT không chỉ là thời gian vật lý: queueing delay có thể làm RTT tăng khi tải lớn. Capacity cũng có thể thay đổi, đặc biệt trên Wi-Fi hoặc mạng di động. Do đó BDP ước tính từ một phép đo RTT lúc rảnh có thể khác dưới tải.
+RTT includes dynamic queueing delay when paths load up, and link capacity shifts constantly on Wi-Fi or cellular networks. A BDP computed from idle RTT can mislead under heavy congestion.
 
-Nếu muốn mô hình hóa sâu, cần phân biệt **base RTT** (khi queue ít) với RTT đang quan sát; không nên tăng lượng in-flight chỉ vì queueing làm RTT tăng, nếu điều đó tiếp tục làm queue đầy hơn.
+Careful modeling separates **base RTT** (minimal queueing) from observed loaded RTT, avoiding pushing extra data just because queueing inflated RTT.
 
-## 11. TCP: điều khiển tắc nghẽn và ảnh hưởng tới thông lượng
+## 11. TCP: Congestion Control and Its Impact on Throughput
 
-### 11.1. TCP không gửi vô hạn chỉ vì link rất rộng
+### 11.1. TCP Does Not Blast Unboundedly Just Because a Link Is Wide
 
-TCP có cơ chế phát hiện/điều khiển tắc nghẽn và flow control. Bên gửi không nên bơm dữ liệu không giới hạn vào mạng để chiếm mọi buffer.
+TCP applies congestion control and flow control rather than flooding buffers blindly.
 
-Một thuật toán TCP có thể điều chỉnh cwnd theo ACK, loss, delay hoặc những tín hiệu phù hợp với thuật toán ấy. Các thuật toán cụ thể như Reno, CUBIC hoặc BBR có **cơ chế và hành vi khác nhau**, nên không được cho rằng mọi TCP luôn phản ứng loss theo đúng một công thức đơn.
+Algorithms adjust `cwnd` using ACKs, loss signals, delay measurements, or pacing depending on design. Reno, CUBIC, and BBR exhibit **different dynamics**, so never assume every TCP stack obeys one identical loss formula.
 
-### 11.2. Slow start và connection ngắn
+### 11.2. Slow Start and Short Connections
 
-Ở đầu một kết nối hoặc sau một số tình huống khôi phục, TCP có thể bắt đầu với lượng dữ liệu in flight giới hạn và tăng dần. Với một file cực nhỏ, kết nối có thể hoàn tất **trước khi đạt tốc độ truyền lâu dài**.
+At connection startup or after certain recovery states, TCP begins with a modest in-flight window and ramps up. A tiny transfer often finishes **long before reaching steady-state path capacity**.
 
-Do đó, nếu đo:
-- Tệp 10 kB.
-- Tệp 10 MB.
-- Tệp 1 GB.
+Transferring:
+- A 10 kB asset,
+- A 10 MB file,
+- A 1 GB archive
 
-thì tốc độ trung bình có thể rất khác ngay trên cùng đường mạng. Chi phí DNS/TCP/TLS, slow start, caching và thời gian server phản hồi tác động mạnh hơn tới giao dịch nhỏ.
+over the identical network yields vastly different average rates. DNS, TCP/TLS handshakes, slow start, caching, and server response time dominate short transfers.
 
-### 11.3. Retransmission và điều khiển tắc nghẽn
+### 11.3. Retransmissions and Congestion Response
 
-Khi một segment bị mất, TCP có thể:
-- Nhận biết qua ACK/SACK hoặc cơ chế phát hiện khác.
-- Retransmit dữ liệu thiếu.
-- Điều chỉnh state congestion control.
-- Có thể cần timeout nếu không đủ tín hiệu phục hồi.
+When a segment drops, TCP can:
+- Detect loss via ACKs, SACK, or loss detection timers.
+- Retransmit missing data.
+- Update congestion-control state.
+- Fall back to retransmission timeouts if feedback stalls.
 
-Tổng ảnh hưởng gồm **thời gian phục hồi, giảm tốc tạm thời và tăng RTT quan sát** trong một số trường hợp. Packet loss nhỏ nhưng diễn ra thường xuyên có thể làm throughput giảm đáng kể, nhất là với RTT lớn.
+Overall impact includes **recovery latency, temporary rate drops, and RTT spikes**. Even modest steady loss sharply cuts throughput on high-RTT paths.
 
-### 11.4. Head-of-line blocking ở byte stream
+### 11.4. Byte-Stream Head-of-Line Blocking
 
-Một ứng dụng TCP nhận byte stream có thứ tự. Nếu một phần dữ liệu chưa đến, ứng dụng thường không thể đọc **các bytes sau như một chuỗi đã bỏ qua lỗ hổng** theo giao diện dòng byte thông thường.
+TCP delivers an ordered byte stream. If an earlier segment is missing, the application cannot read **subsequent bytes past the gap** via standard stream reads.
 
-Điều đó có thể làm một tương tác ứng dụng chờ segment thiếu được retransmit, ngay cả khi một số dữ liệu phía sau đã tới mạng.
+Interactive exchanges therefore stall waiting on missing retransmissions even when later packets already arrived.
 
-Cần phân biệt hiện tượng này với **HTTP/2 stream multiplexing**, nơi nhiều stream đi qua một TCP connection và có thể bị ảnh hưởng bởi loss ở transport; HTTP/3 dùng QUIC với cơ chế stream độc lập hơn ở tầng transport để giảm một dạng head-of-line blocking giữa các stream, dù congestion và bandwidth vẫn chia sẻ.
+Distinguish this from **HTTP/2 stream multiplexing**, where multiple streams share one TCP connection and all stall on a lost TCP packet, vs. **HTTP/3 over QUIC**, which isolates stream recovery at the transport layer to reduce cross-stream head-of-line blocking even though congestion and bandwidth remain shared.
 
-### 11.5. Flow control khác congestion control
+### 11.5. Flow Control vs. Congestion Control
 
-**Flow control** bảo vệ phía nhận khỏi việc sender gửi nhanh hơn khả năng nhận/buffer của receiver. **Congestion control** bảo vệ đường mạng khỏi lượng dữ liệu in flight gây tắc nghẽn quá mức theo thuật toán.
+**Flow control** protects the receiver from being overwhelmed faster than its buffers/app can drain. **Congestion control** protects the network from excessive in-flight traffic overloading intermediate routers.
 
-Nếu server đọc socket chậm, receiver window có thể trở thành giới hạn. Nếu router nghẽn, congestion controller có thể giảm tốc. **Hai nguyên nhân đều làm throughput thấp** nhưng hướng sửa rất khác nhau.
+If an app reads sockets slowly, `rwnd` shrinks and bottlenecks throughput. If routers drop packets, `cwnd` shrinks. **Both reduce throughput**, yet their fixes differ completely.
 
-### 11.6. Nhiều flow cạnh tranh và fairness
+### 11.6. Competing Flows and Fairness
 
-Một đường truyền bottleneck 100 Mbps được ba kết nối chia sẻ không có bảo đảm mỗi flow nhận chính xác 33,33 Mbps. Kết quả phụ thuộc:
-- Thuật toán congestion control.
-- RTT của từng flow.
-- ACK/loss và thời điểm bắt đầu.
-- Scheduler/queue ở bottleneck.
-- QoS và rate limit.
-- Số flow/connection song song của mỗi ứng dụng.
+Three TCP flows sharing a 100 Mbps bottleneck do not automatically get 33.33 Mbps each. Actual shares depend on:
+- Congestion control algorithms.
+- Each flow's RTT.
+- Start times and loss timing.
+- Bottleneck queue scheduling.
+- QoS and rate limits.
+- Number of parallel connections opened per app.
 
-Do vậy nhiều kết nối song song trong một phép speed test có thể đạt aggregate tốt nhưng làm **các flow ứng dụng khác** có độ trễ hoặc throughput kém hơn nếu thiếu cơ chế quản lý hàng đợi.
+Thus a multi-stream speed test can post high aggregate numbers while harming **other live applications**' latency or throughput if queue management is lacking.
 
-### 11.7. Tối ưu TCP không chỉ là chỉnh buffer
+### 11.7. Tuning TCP Is Not Just Resizing Buffers
 
-Nếu một ứng dụng thấy throughput thấp:
-1. Kiểm tra link capacity và bottleneck.
-2. Kiểm tra RTT/base RTT và RTT dưới tải.
-3. Kiểm tra congestion/loss/retransmission.
-4. Kiểm tra sender/receiver window, CPU và socket buffers.
-5. Kiểm tra ứng dụng có tạo đủ dữ liệu để gửi không.
-6. Kiểm tra TLS/HTTP/server behavior và dữ liệu có được nén/cached không.
-7. Đo theo một workload đại diện trước và sau thay đổi.
+When an app sees poor throughput:
+1. Inspect physical link capacity and path bottlenecks.
+2. Measure idle base RTT vs. loaded RTT.
+3. Check loss, retransmissions, and congestion.
+4. Inspect `cwnd`, `rwnd`, CPU usage, and socket buffers.
+5. Verify the sender app actually produces data fast enough.
+6. Check TLS/HTTP/server logic, compression, and caching.
+7. Benchmark a representative workload before and after changes.
 
-Điều chỉnh buffer có thể hữu ích trong một số tình huống nhưng không tự khắc phục Wi-Fi nhiễu, server chậm hoặc một policy rate limit.
+Buffer tuning helps specific cases, yet cannot fix noisy Wi-Fi, slow servers, or ISP rate limiters.
 
-## 12. Những ứng dụng nào nhạy với đại lượng nào?
+## 12. Which Workloads Are Sensitive to Which Metrics?
 
-### 12.1. Tải tệp lớn
+### 12.1. Large File Transfers
 
-**Mục tiêu thường gặp:** hoàn thành tải nhanh. Quan tâm:
-- Goodput end-to-end.
-- Băng thông khả dụng của bottleneck.
-- RTT và window nếu có giới hạn.
-- Packet loss/retransmission.
-- Hiệu năng ổ đĩa, CPU, compression và server.
+**Goal:** finish transferring fast. Key factors:
+- End-to-end goodput.
+- Available bottleneck bandwidth.
+- Window size relative to RTT.
+- Packet loss and retransmissions.
+- Disk I/O, CPU, compression, and server throughput.
 
-Jitter riêng lẻ thường ít quan trọng hơn với tải file so với cuộc gọi thoại, vì ứng dụng có thể buffer và chờ truyền đủ dữ liệu.
+Isolated jitter matters far less here than in voice calls because buffering smooths bursts.
 
-### 12.2. Gọi thoại và học trực tuyến realtime
+### 12.2. Voice Calls and Real-Time Online Classes
 
-**Mục tiêu:** lời nói/hình ảnh đến đủ nhanh và đều để tương tác.
+**Goal:** keep speech and video timely and smooth enough for natural interaction.
 
-Quan tâm:
-- One-way latency và tổng end-to-end latency.
-- Jitter và kích thước playout buffer.
-- Packet loss, đặc biệt burst loss.
-- Uplink/downlink capacity tối thiểu theo bitrate.
-- CPU codec, âm thanh, camera và scheduling.
-- Hệ thống có thích ứng bitrate/framerate hay không.
+Key factors:
+- One-way and total end-to-end latency.
+- Jitter and playout buffer depth.
+- Packet loss, especially burst loss.
+- Minimum steady uplink/downlink bitrate.
+- Codec CPU load, audio/camera capture, and OS scheduling.
+- Adaptive bitrate/framerate behavior.
 
-Một gói audio đến quá muộn có thể không còn hữu ích cho khung phát hiện tại; retry không phải lúc nào hợp lý. Vì vậy một đường truyền 1 Gbps nhưng jitter/loss xấu có thể cho trải nghiệm **thấp hơn đường truyền 50 Mbps ổn định** nếu cả hai đều đủ bitrate cho cuộc gọi.
+A late audio frame misses its playback slot and may not warrant retry. Consequently, a 1 Gbps connection with severe jitter or burst loss can feel **worse than a steady 50 Mbps link**, provided both meet the call's bitrate needs.
 
-### 12.3. Game tương tác
+### 12.3. Interactive Online Games
 
-Các trò chơi thời gian thực có thể nhạy với:
-- RTT hoặc one-way latency trong vòng tương tác.
-- Biến thiên delay và mất gói cập nhật trạng thái.
-- Tính đều đặn của frame và tick ở client/server.
-- Độ trễ thiết bị đầu vào và màn hình.
+Real-time games depend heavily on:
+- RTT or one-way latency in the input-state loop.
+- Delay jitter and dropped state updates.
+- Smooth client frames and server simulation ticks.
+- Local input device and display latency.
 
-Một tốc độ tải xuống rất cao không tự giảm “ping” do khoảng cách vật lý; cũng không chữa lag nếu GPU hoặc server tick bị nghẽn.
+High download Mbps never fixes speed-of-light "ping," nor does it cure lag caused by saturated GPUs or server ticks.
 
-### 12.4. API và dịch vụ cơ sở dữ liệu
+### 12.4. APIs and Database Services
 
-Request nhỏ thường nhạy với:
-- Số round-trip của giao thức.
-- RTT và DNS/TLS handshake.
-- Thời gian xử lý backend/DB.
-- Queueing ở load balancer/worker pool.
-- Retry/timeout và tail latency.
+Small RPC requests are sensitive to:
+- Protocol round-trip count.
+- RTT plus DNS/TLS handshakes.
+- Backend and database execution time.
+- Load balancer and worker pool queueing.
+- Retries, timeouts, and tail latency.
 
-Một API trả 2 kB không cần link gigabit để truyền payload trong điều kiện bình thường; nhưng nếu mỗi request cần nhiều round-trip và RTT cao, thời gian phản hồi vẫn đáng kể.
+An API returning 2 kB rarely needs gigabit capacity under normal load; however, multiple round-trips over high RTT add noticeable delay.
 
-### 12.5. Video theo yêu cầu (VOD)
+### 12.5. Video on Demand (VOD)
 
-Video xem lại có thể:
-- Buffer trước một đoạn.
-- Dùng adaptive bitrate streaming (ABR).
-- Giảm chất lượng khi throughput khả dụng giảm.
-- Chịu được biến thiên ngắn hạn tốt hơn realtime call nếu buffer đủ.
+Recorded video streaming can:
+- Pre-buffer seconds ahead.
+- Use Adaptive Bitrate (ABR) streaming.
+- Step down quality when throughput dips.
+- Tolerate short-term fluctuations well when buffered.
 
-Tuy nhiên throughput thấp kéo dài hoặc mất kết nối vẫn làm **buffer cạn và phát đứng**. Video 1080p không có một bitrate bắt buộc duy nhất; codec, chất lượng, frame rate và nội dung ảnh hưởng lớn.
+Sustained low goodput or connectivity drops still drain **the playback buffer and stall playback**. Also, "1080p video" has no single fixed bitrate—codec, motion complexity, frame rate, and quality targets alter bitrate substantially.
 
-### 12.6. IoT và telemetry
+### 12.6. IoT and Telemetry
 
-Sensor gửi gói nhỏ định kỳ có thể quan tâm:
-- Packet delivery success.
-- Pin, năng lượng trên mỗi lần truyền.
-- Deadline nhận thông tin.
-- Giới hạn mạng/đường truyền vô tuyến.
-- Khả năng retry và duplicate handling.
-- Thứ tự và tính mới của dữ liệu.
+Sensors sending periodic small payloads care about:
+- Delivery reliability.
+- Battery energy per transmission.
+- Delivery deadlines.
+- Radio constraints and coverage.
+- Duplicate and retry handling.
+- Ordering and freshness.
 
-Tốc độ Mbps cao không nhất thiết là tiêu chí quan trọng nhất. Một thiết bị báo nhiệt độ mỗi phút thường cần **độ tin cậy và quản lý pin** hơn là throughput nhiều Gbps.
+Multi-Gbps speed is largely irrelevant: a temperature sensor reporting once per minute prioritizes **battery life and reliable delivery**.
 
-### 12.7. Bảng lựa chọn trọng tâm
+### 12.7. Workload Priority Summary Table
 
-| Workload | Bandwidth/goodput | Latency | Loss | Jitter |
+| Workload | Bandwidth / Goodput | Latency | Loss | Jitter |
 | --- | --- | --- | --- | --- |
-| Tải file lớn | Rất quan trọng | Có ảnh hưởng tới startup/window | Có thể làm giảm tốc | Thường ít nhạy trực tiếp |
-| Web/API tương tác nhỏ | Đủ là được, trừ khi payload lớn | Rất quan trọng | Gây retry/tail latency | Có thể ảnh hưởng trải nghiệm |
-| Voice/video call | Cần đủ bitrate ổn định | Rất quan trọng | Rất quan trọng | Rất quan trọng |
-| Video xem lại có buffer | Quan trọng để tránh rebuffer | Quan trọng lúc khởi động | Có thể làm throughput thấp | Buffer có thể hấp thụ |
-| Game realtime | Thường bitrate không quá cao | Rất quan trọng | Quan trọng | Quan trọng |
-| Sao lưu dữ liệu | Rất quan trọng | Có thể ảnh hưởng độ khai thác | Ảnh hưởng retry/goodput | Thường ít nhạy trực tiếp |
-| Sensor sự kiện | Tùy payload | Quan trọng nếu có deadline | Quan trọng theo loại cảnh báo | Tùy mục tiêu thời gian |
+| Large file download | Critical | Affects startup/window scaling | Reduces transfer rate | Low direct sensitivity |
+| Interactive web/API | Enough suffices unless huge payloads | Critical | Triggers retries & tail spikes | Can impact responsiveness |
+| Voice/video calls | Steady bitrate headroom needed | Critical | Critical | Critical |
+| Buffered VOD | Needed to prevent rebuffering | Matters at startup | Lowers throughput | Absorbed by buffer |
+| Real-time gaming | Modest bitrate typically enough | Critical | Important | Important |
+| Bulk backups | Critical | Affects pipe utilization | Hurts efficiency/retries | Low direct sensitivity |
+| Alert/event sensors | Payload-dependent | Matters if deadline-bound | Critical per alert class | Deadline-dependent |
 
-Các đánh giá trong bảng mang tính **định hướng**, không phải SLA hoặc ngưỡng kỹ thuật chung cho mọi ứng dụng.
+These ratings serve as **engineering guidance**, not rigid SLAs or universal thresholds across all apps.
 
-## 13. Chất lượng cảm nhận và các chỉ số end-to-end
+## 13. Perceived Quality and End-to-End Metrics
 
-### 13.1. QoS và QoE khác nhau
+### 13.1. QoS vs. QoE
 
-**QoS (Quality of Service)** thường nói về các thuộc tính/biện pháp dịch vụ mạng như loss, latency, jitter, throughput, ưu tiên hoặc cam kết tài nguyên.
+**QoS (Quality of Service)** refers to measurable network service properties and traffic controls such as loss, latency, jitter, throughput, and priority scheduling.
 
-**QoE (Quality of Experience)** nói về chất lượng người dùng cảm nhận, ví dụ:
-- Video học có mượt không?
-- Có nghe rõ giáo viên không?
-- Bấm “Nộp bài” có phản hồi ngay không?
-- Video có thường phải đổi độ phân giải không?
-- Người dùng có bị rớt khỏi buổi học không?
+**QoE (Quality of Experience)** captures what humans actually perceive:
+- Does the lecture video play smoothly?
+- Is the teacher's voice clear?
+- Does clicking "Submit" respond promptly?
+- Does video quality constantly drop?
+- Do participants get disconnected from live sessions?
 
-Một thay đổi QoS không nhất thiết chuyển thành thay đổi QoE tỷ lệ tuyến tính. Codec, ứng dụng, thiết bị, kỳ vọng người dùng và nội dung đều có vai trò.
+QoS changes do not map linearly to QoE—codecs, app recovery logic, device speed, user expectations, and content matter just as much.
 
-### 13.2. End-to-end latency của một cuộc gọi
+### 13.2. End-to-End Call Latency Pipeline
 
-Từ lúc một người nói đến khi người khác nghe được có thể gồm:
+From speaking into a microphone to hearing playback at the peer:
 
 ~~~text
 Microphone capture
@@ -1133,31 +1131,31 @@ Jitter buffer / decode
 Speaker playout
 ~~~
 
-Không thể chỉ lấy ping RTT rồi coi là toàn bộ end-to-end audio latency. Cần đo hoặc ước lượng từng tầng theo mục đích.
+Never treat ping RTT as total end-to-end voice latency. Measure or budget each stage separately for your goal.
 
-### 13.3. Một số triệu chứng và chỉ số cần xem
+### 13.3. User Symptoms and Initial Metrics to Inspect
 
-| Người dùng báo | Chỉ số cần xem trước | Các yếu tố ngoài mạng |
+| User Report | Network Metrics to Check First | Non-Network Factors |
 | --- | --- | --- |
-| “Tải bài học chậm” | Goodput, RTT, retransmission, bottleneck | Server read tốc độ thấp, file nén/giải nén |
-| “Video call giật” | Jitter, late loss, packet loss, bitrate | CPU codec, camera, browser |
-| “Bấm nút lâu mới phản hồi” | RTT, request waterfall, P95/P99 | DB query, queue xử lý backend |
-| “Gửi bài nộp hay lỗi” | Uplink, timeout, loss, HTTP status | Giới hạn kích thước, lỗi ghi DB |
-| “Mạng nhanh nhưng ping cao khi tải file” | RTT idle và loaded, queue depth | Router QoS, Wi-Fi contention |
-| “Một số người học bị kém” | Per-region/per-ISP/per-device metrics | Device, phiên bản trình duyệt |
-| “Tải lúc nhanh lúc chậm” | Throughput per interval, loss bursts | Thay đổi CPU, CDN cache, server load |
+| "Lessons download slowly" | Goodput, RTT, retransmissions, bottlenecks | Slow disk reads, compression/decompression |
+| "Video call stutters" | Jitter, late loss, packet loss, bitrate | Codec CPU, webcam, browser load |
+| "Button clicks lag" | RTT, request waterfall, P95/P99 | Slow DB queries, backend worker queues |
+| "Assignment uploads fail" | Uplink rate, timeouts, loss, HTTP status | Upload size caps, DB write errors |
+| "Fast plan, high ping during downloads" | Idle vs. loaded RTT, queue depth | Router QoS, Wi-Fi contention |
+| "Only some students affected" | Metrics by region, ISP, device | Old hardware, browser version |
+| "Speed fluctuates wildly" | Interval throughput, loss bursts | Server CPU spikes, CDN cache misses |
 
-**Không quy chụp từ một biểu hiện đến một nguyên nhân.** Phép đo tốt cần đủ thông tin để loại trừ các giả thuyết cạnh tranh.
+**Never jump from one symptom to one assumed cause.** Good measurements rule out competing hypotheses cleanly.
 
-## 14. Đo độ trễ và mất gói: ping, traceroute và giới hạn phép đo
+## 14. Measuring Latency and Loss: Ping, Traceroute, and Their Limits
 
-Một phép đo mạng chỉ đáng tin khi ta biết **đích, giao thức, phương pháp, thời điểm và mức tải**. Các công cụ thường được sử dụng là ping, traceroute/tracert và những phương án đo ứng dụng.
+Network measurements are trustworthy only when you record **target, protocol, methodology, timestamp, and load state**. Common tools include `ping`, `traceroute`/`tracert`, and application-level telemetry.
 
-### 14.1. Ping thường đo RTT bằng ICMP Echo
+### 14.1. Ping Typically Measures RTT via ICMP Echo
 
-Một công cụ ping thông dụng gửi **ICMP Echo Request** tới đích và chờ **Echo Reply**. Nó có thể báo các thời gian RTT và tỷ lệ không nhận được reply trong khoảng timeout.
+Standard `ping` sends **ICMP Echo Requests** and waits for **Echo Replies**, reporting RTTs and probe timeout rates.
 
-Ví dụ trace minh họa, không phải kết quả chạy thật:
+Illustrative trace (not a live test run):
 
 ~~~text
 Reply 1: time=18 ms
@@ -1167,127 +1165,127 @@ Reply 4: timeout
 Reply 5: time=40 ms
 ~~~
 
-Nếu gửi 5 probe và có 4 reply hợp lệ trước thời hạn, phép đo báo **1/5 = 20% probe không nhận reply**, nhưng không nên ngay lập tức kết luận **mọi lưu lượng TCP đến máy chủ bị mất 20%**.
+If 4 of 5 probes reply before timeout, the tool reports **1/5 = 20% probe loss**, yet you must not immediately conclude **20% of all TCP traffic to that server is dropping**.
 
-Nguyên nhân có thể:
-- ICMP bị rate-limit hoặc lọc.
-- Host không ưu tiên trả Echo.
-- Trạng thái mạng thay đổi trong cửa sổ đo rất ngắn.
-- Probe timeout nhưng gói/phản hồi vẫn xuất hiện muộn.
-- Một số probe mất thật sự trên đường đi.
+Possible explanations:
+- ICMP rate-limiting or filtering.
+- Low priority for host Echo replies.
+- Brief transient state shift.
+- Reply arrived after timeout window.
+- Real path drops.
 
-Năm mẫu là quá ít để ước lượng ổn định tỷ lệ mất gói thấp.
+Five samples are far too few to estimate low loss rates reliably.
 
-### 14.2. Ping RTT không phải độ trễ truy cập trang web
+### 14.2. Ping RTT Is Not Website Load Time
 
-Ping có thể cho kết quả 15 ms nhưng trang web cần 1 giây vì:
-- DNS cache chưa có hoặc phải tra cứu.
-- TCP/TLS handshake.
-- Server chậm chạy logic/DB.
-- Browser tải nhiều tài nguyên phụ thuộc.
-- Response payload lớn.
-- Proxy, CDN, VPN hoặc định tuyến tới một host khác.
+Ping might show 15 ms while a web page takes 1 second due to:
+- Uncached DNS lookups.
+- TCP and TLS handshakes.
+- Slow server business logic/DB queries.
+- Cascading browser asset loads.
+- Large response payloads.
+- Proxies, CDNs, VPNs, or routing to a different origin IP.
 
-Muốn biết latency của **một endpoint cụ thể**, cần đo chính request/response theo giao thức ứng dụng và tách những thành phần.
+To measure an **endpoint's latency**, instrument actual application requests and break down each phase.
 
-### 14.3. Traceroute/tracert và hop
+### 14.3. Traceroute/Tracert and Hop Timings
 
-Traceroute dùng các kỹ thuật thay đổi TTL/hop limit hoặc probe tương tự để tìm hiểu các hop trên đường tới đích. Kết quả có thể chứa thời gian phản hồi của các router hoặc điểm trung gian.
+Traceroute increments TTL/Hop Limit (or uses similar probes) to reveal intermediate hops along a path and their response times.
 
-**Không đọc mỗi dòng traceroute như latency cộng dồn đơn giản**:
-- Router có thể rate-limit phản hồi control-plane.
-- Đường đi và về của response có thể khác.
-- Một số hop không phản hồi nhưng vẫn forward data bình thường.
-- Load balancing làm các probe tới các đường khác nhau.
-- RTT tới một hop không bằng propagation delay của một link duy nhất.
+**Never read traceroute lines as simple additive latency:**
+- Routers often rate-limit control-plane ICMP replies.
+- Forward and return paths to intermediate hops differ.
+- Hops may silently ignore probes while forwarding data at full speed.
+- Load balancing (ECMP) splits probes across unequal paths.
+- RTT to hop \(k\) does not equal single-link propagation delay.
 
-Một hop báo 200 ms rồi các hop sau 20 ms **không tự chứng minh** có bottleneck gây 200 ms ở hop đó; có thể router ưu tiên thấp cho phản hồi ICMP.
+Seeing 200 ms at hop 4 followed by 20 ms at hops 5 and 6 **does not mean hop 4 is a bottleneck**; hop 4's control plane simply responded slowly to ICMP.
 
-### 14.4. Loss trên từng hop cũng cần diễn giải cẩn thận
+### 14.4. Per-Hop Loss Also Needs Care
 
-Nếu một hop không trả lời phần lớn probe nhưng các hop sau và đích đều nhận đủ, có thể chỉ **ICMP control-plane bị giới hạn**, không có mất gói forwarding tương ứng.
+If hop 4 drops 80% of probes while hops 5, 6, and the final destination show 0% loss, hop 4 is merely **rate-limiting ICMP control-plane responses**, not dropping transit packets.
 
-Để xác định nơi mất gói ảnh hưởng lưu lượng thật, cần nhìn **loss ở đích**, nhiều phép đo và giao thức sát ứng dụng. Không quy trách nhiệm cho một router chỉ vì một cột traceroute có nhiều dấu sao.
+To locate real packet loss affecting traffic, watch **loss at the final destination** across multiple probes and app-level protocols rather than blaming asterisks mid-trace.
 
-### 14.5. RTT theo phân phối
+### 14.5. RTT Distributions
 
-Giả sử có các RTT: 10, 10, 11, 12, 12, 13, 14, 15, 70, 90 ms.
+Consider RTT samples: 10, 10, 11, 12, 12, 13, 14, 15, 70, 90 ms.
 
-- Độ trễ **trung bình** có thể bị tăng bởi hai lần rất chậm.
-- Median thấp phản ánh nhóm bình thường.
-- Tail/percentile cao giúp thấy đột biến.
+- **Mean** latency gets skewed upward by two slow samples.
+- **Median** reflects typical behavior.
+- **High percentiles/tail** expose latency spikes.
 
-Khi đo độ trễ phục vụ API hoặc video call, hãy ghi **số mẫu và phân phối**, không chỉ một ping nhỏ nhất hoặc trung bình.
+For APIs or live calls, always report **sample count and percentiles**, not just minimum or average ping.
 
-### 14.6. Phép đo one-way delay
+### 14.6. Measuring One-Way Delay
 
-Để đo một chiều từ A sang B, cần timestamp gửi ở A và timestamp nhận ở B cùng một cơ sở thời gian đủ tin cậy hoặc hiệu chỉnh sai số. Đồng hồ NTP/PTP và cơ chế timestamping có thể được dùng tùy yêu cầu, nhưng mỗi cơ chế có giới hạn sai số.
+Accurate one-way delay from A to B requires synchronized clocks (e.g., NTP/PTP or hardware timestamping) or calibrated skew bounds.
 
-Nếu hai đồng hồ lệch 10 ms, một phép đo one-way delay thực 15 ms có thể bị báo 5 hoặc 25 ms tùy hướng lệch. Cần công bố **độ bất định phép đo**, không chỉ số kết quả.
+If A's and B's clocks differ by 10 ms, a true 15 ms one-way delay prints as 5 ms or 25 ms depending on sign. Always state **measurement uncertainty**, not bare numbers.
 
-### 14.7. Chọn cỡ mẫu và khoảng đo
+### 14.7. Sample Size and Measurement Duration
 
-Một phép đo ngắn với 10 packet không thể khẳng định mạng có loss rất thấp trong mọi giờ. Nên xét:
-- Đủ số probe theo mức tỷ lệ muốn phát hiện.
-- Nhiều khoảng giờ và tải.
-- Gói nhỏ/lớn khác nhau nếu liên quan.
-- Phép đo có vô tình tự gây congestion không.
-- Chính sách rate limiting của hệ được đo.
-- Quyền cho phép đo và tránh flood tài nguyên.
+A 10-packet check cannot certify loss stays below 0.1% across all hours. Consider:
+- Enough probes for the target loss resolution.
+- Multiple times of day and load conditions.
+- Representative packet sizes.
+- Whether probing itself causes congestion.
+- Target rate limits.
+- Explicit authorization—never flood external infrastructure.
 
-**Đo mạng nên có trách nhiệm:** không bắn lưu lượng mạnh vào hệ thống không thuộc quyền quản lý, và không thu thập metadata người dùng trái phép.
+**Measure responsibly:** never blast high-rate test traffic at systems you do not control, and avoid capturing unauthorized user metadata.
 
-## 15. Đo throughput/goodput: iperf3, speed test và ứng dụng thật
+## 15. Measuring Throughput and Goodput: `iperf3`, Speed Tests, and Real Workloads
 
-### 15.1. Một công cụ đo không trả lời mọi câu hỏi
+### 15.1. No Single Tool Answers Everything
 
-Các phương án thường gặp:
-- **iperf3:** Đo lưu lượng TCP hoặc UDP giữa hai endpoint được kiểm soát, với chế độ/đối số phù hợp.
-- **Speed test qua web/app:** Đo throughput tới máy chủ của dịch vụ đo, thường có nhiều kết nối và phương pháp riêng.
-- **Tải file lớn:** Đo goodput ứng dụng từ một server cụ thể.
-- **Metrics trên router/OS:** Đo bytes qua interface, không nhất thiết chỉ một ứng dụng.
-- **Tracing/profiling:** Đo I/O, retransmission, RTT và thời gian ở các tầng.
+Common options:
+- **`iperf3`:** measures TCP or UDP transfer rates between two controlled endpoints with configurable streams and flags.
+- **Web/app speed tests:** measure throughput to test servers, often across multiple parallel connections.
+- **Large file downloads:** measure real app goodput from a specific server.
+- **Router/OS interface counters:** track total bytes across an interface rather than one app.
+- **Tracing/profiling:** capture socket I/O, retransmissions, RTT, and layered timings.
 
-Mỗi phép đo có ưu điểm và hạn chế. Một server speed test nằm gần ISP có thể cho thông lượng cao nhưng API đặt ở châu lục khác vẫn có RTT cao.
+Each has blind spots: a nearby ISP speed-test server can hit line rate while an API on another continent runs slowly due to RTT and single-stream windows.
 
-### 15.2. Ví dụ lệnh đo với iperf3 trong môi trường được phép
+### 15.2. Illustrative `iperf3` Usage in Authorized Environments
 
-Một cặp máy do người thử nghiệm kiểm soát có thể dùng:
+Between two hosts you control:
 
 ~~~bash
-# Trên máy làm server, được phép lắng nghe cổng thử nghiệm:
+# On the authorized server host listening on default test port:
 iperf3 -s
 
-# Trên máy client, địa chỉ minh họa 192.0.2.10:
+# On the client, using documentation address 192.0.2.10:
 iperf3 -c 192.0.2.10 -t 10
 
-# Đo hướng ngược theo hỗ trợ của phiên bản:
+# Measure reverse direction (server -> client) if supported:
 iperf3 -c 192.0.2.10 -R -t 10
 ~~~
 
-Địa chỉ **192.0.2.10** thuộc dải địa chỉ dành cho tài liệu minh họa, không phải endpoint công khai sẽ hoạt động. Đây là lệnh học tập, **không phải kết quả đã chạy**.
+`192.0.2.10` is a documentation-only address, not a live public test endpoint. These are study examples, **not observed command results**.
 
-Cần lưu ý:
-- Có quyền với cả hai máy và mạng.
-- Server ở vị trí nào, giới hạn CPU/NIC ra sao.
-- Đang đo download hay upload từ góc nhìn nào.
-- Có bao nhiêu parallel streams.
-- Dữ liệu là TCP hay UDP và report hiển thị loại rate nào.
-- Gói test có ảnh hưởng các ứng dụng khác không.
+Verify before interpreting:
+- Authorization on both endpoints and intervening networks.
+- Server location and CPU/NIC capacity.
+- Which direction is upload vs. download from your perspective.
+- Number of parallel streams (`-P`).
+- TCP vs. UDP and which rate field is reported.
+- Impact on production traffic.
 
-### 15.3. UDP test cần hiểu offered load và received rate
+### 15.3. UDP Testing: Offered Load vs. Received Rate
 
-Với một phép thử UDP có tốc độ phát mục tiêu R, cần phân biệt:
-- **Offered load/sender bitrate:** tốc độ máy gửi cố phát.
-- **Received bitrate:** tốc độ máy nhận báo thực nhận.
-- **Loss count/rate:** gói không tới theo cơ chế đo.
-- **Jitter:** theo công thức công cụ áp dụng.
+In UDP tests targeting send rate \(R\), distinguish:
+- **Offered load / sender bitrate:** rate the sender attempts to push.
+- **Received bitrate:** rate actually arriving at the receiver.
+- **Loss count/rate:** missing sequences per measurement rules.
+- **Jitter:** calculated via the tool's formula.
 
-Nếu sender đặt 100 Mbps nhưng receiver nhận 70 Mbps, **không thể chỉ từ hai con số** xác định 30 Mbps còn lại hoàn toàn do packet loss: có thể khác cỡ mẫu, shaping, ứng dụng gửi không đủ, giới hạn CPU hoặc cách đếm bytes.
+If the sender pushes 100 Mbps while the receiver logs 70 Mbps, **you cannot conclude from those two numbers alone** that 30 Mbps was lost in transit: interval mismatch, traffic shaping, sender CPU caps, socket stalls, or byte counting differences may explain part of the gap.
 
-### 15.4. Đo một file bằng Python theo thời gian đơn điệu
+### 15.4. Measuring Local File Reads in Python with Monotonic Time
 
-Một đoạn code có thể tính tốc độ đọc **file cục bộ**, không phải tốc độ mạng:
+This snippet measures **local file read speed**, not network throughput:
 
 ~~~python
 import time
@@ -1306,50 +1304,50 @@ def measure_file_read(path: str) -> float:
 
     elapsed = time.monotonic() - start
     if elapsed <= 0:
-        raise RuntimeError("Khoảng đo không hợp lệ")
+        raise RuntimeError("Invalid measurement interval")
 
     return (size * 8) / elapsed
 ~~~
 
-Hàm trả bit/s cho **tốc độ đọc từ file vào ứng dụng**, có thể chịu ảnh hưởng page cache và ổ đĩa. Không được gọi giá trị trả là **Internet throughput**.
+It returns bit/s **from file/page-cache into Python**, influenced heavily by OS caching and disk speed—never call it **Internet throughput**.
 
-Muốn đo network goodput, phải đếm bytes payload ứng dụng **nhận qua socket/HTTP** trong khoảng thời gian xác định. Mỗi tầng có thể đếm khác nhau.
+Measuring real network goodput requires counting application payload bytes **received over sockets/HTTP** across a clearly bounded interval.
 
-### 15.5. Đo download từ URL có nhiều nguồn biến thiên
+### 15.5. HTTP Download Measurements Have Many Variables
 
-Một phép tải file từ Internet chịu:
-- DNS, connection establishment và TLS.
-- CDN cache hit/miss.
-- Server-side rate limit.
-- Redirect, compression và HTTP cache.
-- Concurrency và congestion.
-- Chất lượng local Wi-Fi.
-- Client CPU/đĩa.
+Downloading from a URL depends on:
+- DNS, TCP, and TLS setup.
+- CDN cache hits vs. misses.
+- Server-side throttling.
+- Redirects, compression, and HTTP caching.
+- Shared traffic and congestion.
+- Local Wi-Fi interference.
+- Client CPU and storage writes.
 
-Nếu mục tiêu là **steady-state transfer rate**, có thể đo riêng thời gian truyền payload sau setup hoặc dùng file đủ lớn. Nếu mục tiêu là **user experience**, phải tính cả thời gian setup và phản hồi đầu tiên. Hai câu hỏi cần phép đo khác nhau.
+For **steady-state transfer rate**, time payload bytes after setup using a sufficiently large payload. For **user experience**, include connection setup and time to first byte. Different questions demand different setups.
 
-### 15.6. Warm-up và caching
+### 15.6. Warm-Up and Caching
 
-Lần tải đầu có thể chậm vì cache chưa được làm ấm. Lần sau có thể nhanh hơn dù mạng không đổi. Nếu browser dùng cache cục bộ, một resource có thể không được tải lại từ mạng.
+Cold caches slow down initial fetches while subsequent runs read warm memory caches despite identical network conditions. Browser caches may even bypass the network entirely.
 
-Khi benchmark:
-1. Nêu cache được bật/tắt.
-2. Nêu thời điểm bắt đầu và kết thúc đo.
-3. Nêu số vòng và cách lấy thống kê.
-4. Nêu máy chủ đích và điều kiện tải.
-5. Đối chiếu CPU/đĩa client và server.
+When benchmarking, always record:
+1. Cache enabled/disabled state.
+2. Exact start and end boundaries.
+3. Trial counts and summary statistics.
+4. Target server and concurrent load state.
+5. Client and server CPU/disk utilization.
 
-### 15.7. Throughput đơn hướng và tổng hai hướng
+### 15.7. Unidirectional Throughput vs. Aggregate Bidirectional Rate
 
-Một link full-duplex có thể hỗ trợ gửi và nhận đồng thời theo năng lực mỗi hướng. “Tổng throughput hai chiều” có thể cộng cả upload lẫn download; nếu không nói rõ, dễ so sánh nhầm với capacity một chiều.
+A full-duplex link supports simultaneous transmit and receive up to each direction's capacity. Adding upload + download into "aggregate bidirectional throughput" creates misleading comparisons against unidirectional rates.
 
-Ví dụ full-duplex 1 Gbps mỗi hướng không nghĩa một file truyền **một chiều** đạt 2 Gbps chỉ nhờ cộng hai hướng.
+A 1 Gbps full-duplex Ethernet link does not push a **single one-way file transfer** at 2 Gbps.
 
-## 16. Đo jitter và phát hiện burst loss trong ứng dụng
+## 16. Measuring Jitter and Detecting Burst Loss in Applications
 
-### 16.1. Gắn sequence và timestamp ở tầng ứng dụng
+### 16.1. Embedding Sequence Numbers and Timestamps at the App Layer
 
-Một nguồn dữ liệu realtime có thể gắn:
+A real-time media stream can tag packets:
 
 ~~~text
 packet:
@@ -1358,22 +1356,22 @@ packet:
   payload
 ~~~
 
-Ở phía nhận, ghi arrival timestamp tương ứng. Từ đó có thể tính:
-- Bao nhiêu sequence nhận đủ.
-- Gói trùng hoặc đảo thứ tự.
-- Khoảng đến giữa các packet.
-- Trễ một chiều nếu đồng hồ phù hợp.
-- Biến thiên delay.
-- Tỷ lệ gói đến trước/sau deadline.
+The receiver logs arrival timestamps and computes:
+- Distinct sequence reception counts.
+- Duplicate or reordered arrivals.
+- Inter-arrival spacing.
+- One-way delay (if clocks align).
+- Delay variation.
+- On-time vs. past-deadline counts.
 
-**Cẩn trọng:** Không được coi sent_timestamp lấy từ đồng hồ của hai máy khác nhau là cùng mốc nếu chưa đồng bộ.
+**Caution:** never subtract raw timestamps from two unsynchronized hosts expecting true one-way delay.
 
-### 16.2. Mã Python tính một phép đo variation đơn giản
+### 16.2. Python Example for a Simple Delay Variation Metric
 
 ~~~python
 def mean_abs_delay_variation(delays_ms: list[float]) -> float:
     if len(delays_ms) < 2:
-        raise ValueError("Cần ít nhất hai quan sát")
+        raise ValueError("At least two observations are required")
 
     variations = [
         abs(cur - prev)
@@ -1389,162 +1387,159 @@ assert mean_abs_delay_variation(a) == 0.0
 assert mean_abs_delay_variation(b) == 50.0
 ~~~
 
-Đây là **một metric tự định nghĩa**, lấy trung bình độ lệch tuyệt đối giữa các delay liên tiếp. Nó **không phải** giá trị jitter RFC của RTP/RTCP hay chỉ số báo trong mọi công cụ.
+This computes a **custom summary metric** (mean absolute consecutive delay difference)—it is **not** the RFC RTP/RTCP smoothed jitter estimator or a universal standard across tools.
 
-Với mạng B, các độ lệch lần lượt là 60, 50, 40 ms; trung bình đúng 50 ms.
+For Network B, consecutive differences are 60, 50, and 40 ms, averaging exactly 50 ms.
 
-### 16.3. Mất gói liên tiếp và phân bố burst length
+### 16.3. Consecutive Drops and Burst-Length Distribution
 
-Giả sử các gói có sequence 1..15, phía nhận thấy:
+Suppose packets `1..15` are sent and the receiver observes:
 
 ~~~text
 Received: 1, 2, 3, 7, 8, 9, 11, 12, 13, 14, 15
 Missing:  4, 5, 6, 10
 ~~~
 
-Nếu hết deadline và các gói thiếu không tới:
-- Tổng số packet thiếu = 4.
-- Loss rate = 4/15 ≈ 26,67%.
-- Có **một burst 3 gói** (4,5,6), một burst 1 gói (10).
-- Burst length tối đa = 3.
+Once deadlines pass without arrival:
+- Total missing packets = 4.
+- Loss rate = 4/15 ≈ 26.67%.
+- Bursts: **one 3-packet burst** (`4,5,6`) and one 1-packet drop (`10`).
+- Maximum burst length = 3.
 
-Một loss rate đơn lẻ không nói được có 4 gói rải rác hay 3 gói liền nhau.
+A single loss percentage never distinguishes four scattered drops from a 3-packet burst.
 
-### 16.4. Không đếm mất quá sớm
+### 16.4. Do Not Declare Loss Prematurely
 
-Nếu gói số 12 tới trước gói 11, không được ngay khi thấy số 12 đã kết luận 11 mất vĩnh viễn. Có thể dùng reorder window, watermark hoặc deadline rồi mới chốt thống kê. Với realtime, late packet có thể không hữu ích; nên báo **late loss** riêng.
+If packet 12 arrives ahead of packet 11, do not mark 11 lost the moment 12 arrives. Use a reorder window, watermark, or playout deadline before finalizing missing counts. In real-time media, track **late loss** separately when packets arrive too late to render.
 
-### 16.5. Cân bằng chất lượng đo và overhead
+### 16.5. Balancing Telemetry Fidelity Against Overhead
 
-Thêm timestamp/sequence tăng header, CPU và I/O ghi log. Với luồng video khối lượng cao, ghi log mọi packet vào đĩa có thể tạo bottleneck và làm thay đổi chính hệ đang đo.
+Adding per-packet sequence metadata and writing disk logs consumes bandwidth, CPU, and I/O. Logging every packet in a high-rate video stream to disk can distort the very performance being measured.
 
-Có thể:
-- Lấy mẫu phù hợp.
-- Tổng hợp metric theo cửa sổ.
-- Giữ histogram thay vì log đầy đủ.
-- Chỉ bật packet tracing khi điều tra có kiểm soát.
-- Tránh ghi nội dung riêng tư của media.
+Practical mitigations:
+- Sample flows judiciously.
+- Aggregate metrics over time windows.
+- Store histograms rather than raw packet logs.
+- Enable packet captures only during controlled troubleshooting.
+- Avoid logging private media content.
 
-### 16.6. Phân phối có thể quan trọng hơn một giá trị jitter
+### 16.6. Distributions Often Matter More Than One Jitter Number
 
-Một luồng có jitter trung bình 5 ms nhưng đôi khi tăng 200 ms có thể gây giật. Nên quan sát:
-- Percentile của one-way delay/PDV.
-- Maximum burst of delay.
-- Buffer underrun và late loss.
-- Những đợt tăng RTT dưới tải.
-- Mối tương quan với việc chuyển Wi-Fi, CPU spike hoặc thay CDN.
+A stream averaging 5 ms jitter with occasional 200 ms spikes still stutters badly. Monitor:
+- Percentiles of one-way delay / PDV.
+- Maximum delay spikes.
+- Buffer underruns and late loss counts.
+- Loaded RTT surges.
+- Correlations with Wi-Fi roams, CPU spikes, or CDN shifts.
 
-**Jitter chỉ hữu ích khi được nối với deadline phát và trạng thái buffer của ứng dụng.**
+**Jitter numbers only make sense alongside playout deadlines and buffer state.**
 
+## 17. Integrated Scenario: Online Classroom and Submissions
 
-## 17. Tình huống xuyên suốt: lớp học trực tuyến và bài nộp
+Consider a learning platform supporting three activities:
+1. Watching recorded lecture videos (VOD).
+2. Attending a live audio/video classroom.
+3. Submitting programming assignments and getting status confirmation.
 
-Xét một nền tảng có ba hoạt động:
-1. Học viên xem video bài giảng theo yêu cầu.
-2. Học viên tham gia lớp học trực tuyến có âm thanh và camera.
-3. Học viên nộp bài lập trình; hệ thống nhận file và phản hồi trạng thái.
+All three share one Internet link yet have **dramatically different performance priorities**.
 
-Ba hoạt động dùng chung Internet nhưng có **mục tiêu hiệu năng rất khác nhau**.
+### 17.1. On-Demand Lecture Video
 
-### 17.1. Video xem lại
+Suppose a stream averages 4 Mb/s at the selected quality. If the player sustains 12 Mb/s goodput while fetching segments, downloads outpace playback.
 
-Giả sử một luồng video nén trung bình 4 Mb/s ở mức chất lượng đã chọn. Nếu kết nối đạt goodput ổn định 12 Mb/s khi tải segment video và ứng dụng có đủ thời gian buffer, tốc độ tải nhanh hơn bitrate trung bình.
-
-Trong mô hình rất đơn giản, mỗi giây thực tế tải được lượng bytes tương đương khoảng:
+In a simple ratio, each second of download fetches roughly:
 
 \[
-\frac{12}{4}=3\text{ giây nội dung video}.
+\frac{12}{4}=3\text{ seconds of video content},
 \]
 
-Điều này giúp xây buffer cho playback. Tuy nhiên bitrate video có thể thay đổi theo nội dung, throughput có thể dao động và player còn thực hiện HTTP request, giải mã và điều khiển buffer.
+quickly building playback buffer. Real streams vary bitrate by scene, throughput fluctuates, and players also handle HTTP requests, decoding, and buffer targets.
 
-Nếu goodput giảm xuống 2 Mb/s kéo dài trong khi video tiêu thụ 4 Mb/s, buffer sẽ cạn trừ khi player **giảm bitrate, dừng phát để chờ hoặc dùng dữ liệu đã buffer**.
+If goodput drops to 2 Mb/s for long enough while consuming 4 Mb/s, the buffer drains until the player **drops bitrate, stalls to rebuffer, or exhausts buffer**.
 
-### 17.2. Video call
+### 17.2. Live Video Call
 
-Cùng một kết nối có thể đạt 12 Mb/s tải xuống, đủ bitrate cho một cuộc gọi, nhưng cuộc gọi vẫn kém vì:
-- Uplink chỉ còn 0,5 Mb/s.
-- RTT tải cao và có nhiều đợt tăng bất thường.
-- Packet loss xảy ra thành burst.
-- Jitter buffer thường xuyên phải chờ gói muộn.
-- CPU máy yếu, codec không kịp encode.
-- WebRTC/network adaptation giảm chất lượng theo tín hiệu.
+That same connection posting 12 Mb/s download may still suffer terrible live calls when:
+- Uplink is squeezed to 0.5 Mb/s.
+- Loaded RTT climbs with frequent spikes.
+- Loss arrives in bursts.
+- Jitter buffers repeatedly miss late frames.
+- Device CPU struggles with encoding.
+- WebRTC/app adaptation throttles quality aggressively.
 
-**Thông lượng download đo một lần không đại diện cho toàn bộ chất lượng cuộc gọi hai chiều.**
+**A single downlink speed test never predicts two-way call quality.**
 
-### 17.3. Nộp bài lập trình
+### 17.3. Submitting a Programming Assignment
 
-Một bài nộp 5 MB gửi qua đường uplink goodput 10 Mb/s có thời gian truyền payload lý tưởng:
+Uploading a 5 MB archive at steady 10 Mb/s uplink goodput takes ideal payload time:
 
 \[
-5\text{ MB}\times8=40\text{ Mb}.
+5\text{ MB}\times8=40\text{ Mb},
 \]
 
 \[
 t_{\text{payload}}\approx\frac{40}{10}=4\text{ s}.
 \]
 
-Thời gian người dùng chờ thực tế còn có:
-- DNS/TCP/TLS nếu kết nối mới.
-- Authorization/session check.
-- Server kiểm tra file.
-- Ghi object storage.
-- DB transaction ghi metadata.
-- Phản hồi HTTP.
-- Khả năng retry nếu upload thất bại.
+Actual user wait time also includes:
+- DNS/TCP/TLS if opening a fresh connection.
+- Authentication/session checks.
+- Server validation of the archive.
+- Object storage writes.
+- Database transaction commit for metadata.
+- HTTP response transmission.
+- Potential retries on partial failures.
 
-Nếu API báo thành công ngay khi mới nhận request nhưng chưa lưu bền được file, vấn đề thuộc **hợp đồng ứng dụng** chứ không chỉ thông lượng mạng.
+If an API returns HTTP success before durable persistence completes, that is an **application contract issue**, not merely network throughput.
 
-### 17.4. Tải file lớn có thể làm video call giật
+### 17.4. Large File Transfers Can Stutter a Live Call
 
-Khi cùng một gia đình vừa upload file 5 GB vừa học trực tuyến, upload có thể làm **đầy queue ở router/ISP**. Dù voice chỉ dùng bitrate nhỏ, gói voice bị kẹt phía sau các gói upload và có delay/jitter cao.
+When someone in the household uploads a 5 GB backup during a live class, the upload can **fill router/ISP uplink queues**. Even though voice consumes little bitrate, voice packets sit stuck behind bulk packets, spiking delay and jitter.
 
-Một số biện pháp có thể cân nhắc:
-- Traffic shaping hợp lý dưới capacity thực.
-- AQM phù hợp để giới hạn queueing delay.
-- Ưu tiên một số traffic realtime trong phạm vi được quản lý.
-- Giới hạn số tác vụ upload đồng thời.
-- Đo RTT khi idle và khi upload để kiểm chứng.
+Possible mitigations:
+- Traffic shaping slightly below real bottleneck capacity.
+- Proper AQM to bound queue delay.
+- Prioritizing interactive real-time traffic where managed.
+- Capping concurrent upload streams.
+- Verifying idle vs. loaded RTT before and after tuning.
 
-**Không có một ngưỡng shaping phổ quát** cho mọi đường truyền; phải xét băng thông upload khả dụng, mạng chia sẻ và chính sách của thiết bị.
+**No universal shaping threshold fits every link**—tune against actual measured uplink headroom, shared household use, and hardware limits.
 
-### 17.5. CDN có thể thay đổi độ trễ và goodput
+### 17.5. CDNs Reshape Both Latency and Goodput
 
-Nếu nội dung video được đặt tại một CDN edge gần học viên, đường đến nội dung có thể ngắn hơn, RTT thấp hơn hoặc link tốt hơn so với truy cập trực tiếp máy chủ gốc.
+Placing lecture assets on an edge CDN near learners often shortens topology, lowers RTT, and avoids congested long-haul links compared to hitting a distant origin.
 
-Tuy nhiên:
-- Cache miss có thể làm CDN phải lấy từ origin.
-- Các ISP có peering khác nhau.
-- HTTP redirect và DNS định tuyến tới edge khác.
-- Một CDN edge gần địa lý chưa chắc gần **theo topology mạng**.
+Watch for caveats:
+- Cache misses fall back to origin.
+- Different ISPs have different peering paths.
+- HTTP redirects and DNS steering choose varying edges.
+- Geographic closeness does not always mean **network-topological closeness**.
 
-Đánh giá CDN cần đo theo **vùng địa lý, ISP, trạng thái cache và loại tài nguyên**, không chỉ vị trí thành phố.
+Evaluate CDNs across **regions, ISPs, cache states, and asset types** rather than relying solely on city maps.
 
-### 17.6. Đo đúng hành trình người học
+### 17.6. Measuring the Right User Journey Metrics
 
-Có thể chia các metric:
-
-| Hoạt động | Metric mạng | Metric ứng dụng |
+| Activity | Network Metrics | Application Metrics |
 | --- | --- | --- |
-| Mở trang khóa học | RTT, DNS/TLS, transfer rate | Time to first byte, tải tài nguyên, render |
-| Xem video | Goodput, loss, RTT | Startup delay, rebuffer ratio, bitrate, playback errors |
-| Họp trực tuyến | One-way/RTT, jitter, late loss | Audio gaps, video freezes, encode/decode delay |
-| Nộp bài | Uplink goodput, retransmission, timeout | Upload success rate, server validation, persist confirmation |
-| Chạy code từ xa | RTT/tail latency, loss, API response | Queue time, compile time, execution time |
-| Xem điểm | Request waterfall, RTT | DB query time, cache freshness, authorization |
+| Loading course page | RTT, DNS/TLS time, transfer rate | Time to first byte, asset waterfall, render time |
+| Watching recorded video | Goodput, loss, RTT | Startup delay, rebuffer ratio, bitrate switches, errors |
+| Live classroom call | One-way/RTT, jitter, late loss | Audio gaps, video freezes, encode/decode delay |
+| Submitting assignment | Uplink goodput, retries, timeouts | Upload success rate, validation, durable commit time |
+| Remote code runner | RTT/tail latency, loss, API timing | Queue wait, compile time, execution time |
+| Checking grades | Request waterfall, RTT | DB query time, cache freshness, authorization |
 
-Khi vận hành, cần nối metric network với **request ID/session ID** hoặc các nhãn có kiểm soát để tìm tương quan, đồng thời hạn chế thu thập dữ liệu cá nhân không cần thiết.
+In production observability, correlate network metrics via **request IDs or session IDs** while minimizing unnecessary personal data collection.
 
-## 18. Tình huống API: RTT nhỏ nhưng response vẫn chậm
+## 18. API Scenario: Low RTT Yet Slow Responses
 
-### 18.1. Đường đi của một request API
+### 18.1. Anatomy of an API Request
 
 ~~~text
 Client application
       |
-      | DNS / TCP / TLS nếu cần
+      | DNS / TCP / TLS if needed
       v
-Network (request direction)
+Network (request leg)
       |
       v
 Load balancer
@@ -1559,424 +1554,422 @@ Database query
 Application serialization
       |
       v
-Network (response direction)
+Network (response leg)
       |
       v
 Client rendering / interpretation
 ~~~
 
-Nếu request chậm 2 giây, chỉ nhìn ping 30 ms không tìm được nguyên nhân. Một phần lớn thời gian có thể nằm ở **DB query hoặc hàng đợi worker**.
+If an API call takes 2 seconds, seeing a 30 ms ping tells you almost nothing about why—most of the delay may live in **database queries or worker queues**.
 
-### 18.2. Phân tách thời gian bằng tracing
+### 18.2. Breaking Down Latency with Distributed Tracing
 
-Giả sử thống kê một giao dịch:
+Suppose tracing reports for one request:
 
-| Thành phần | Thời gian giả định |
+| Component | Hypothetical Time |
 | --- | ---: |
-| DNS và thiết lập kết nối | 40 ms |
-| Mạng chiều đi | 15 ms |
-| Chờ worker | 250 ms |
-| Truy vấn DB | 900 ms |
-| Logic/serialization | 70 ms |
-| Mạng chiều về | 25 ms |
-| Hiển thị client | 100 ms |
+| DNS & connection setup | 40 ms |
+| Outbound network | 15 ms |
+| Worker queue wait | 250 ms |
+| Database query | 900 ms |
+| App logic / serialization | 70 ms |
+| Return network | 25 ms |
+| Client rendering | 100 ms |
 
-Tổng:
+Total:
 
 \[
 40+15+250+900+70+25+100=1400\text{ ms}.
 \]
 
-Nếu chỉ tối ưu một đoạn mạng chiều đi 15 ms xuống 10 ms, cải thiện tổng rất nhỏ. Đo traces cho thấy **900 ms DB** và **250 ms queue** đáng điều tra trước, nếu an toàn và phù hợp chi phí.
+Shaving outbound network transit from 15 ms to 10 ms barely dents the total. Traces show **900 ms DB work** and **250 ms worker queueing** should be investigated first where safe and cost-effective.
 
-### 18.3. Retry có thể gây thác tải
+### 18.3. Retries Can Trigger Cascading Load
 
-Khi server chậm, client có thể timeout và retry. Nếu mọi client retry ngay lập tức, số yêu cầu thực tế tới server tăng, queue dài hơn, latency lớn hơn và lại gây retry.
+When a server slows down, clients time out and retry. If every client retries immediately, load multiplies, queues lengthen, latency surges further, and even more retries fire:
 
 ~~~text
-Server chậm
+Slow server
    |
    v
-Client timeout và retry
+Client timeouts and retries
    |
    v
-Tải tăng
+Load climbs
    |
    v
-Queue tăng, server chậm hơn
+Queues grow, server slows more
    |
-   +----> Vòng phản hồi xấu
+   +----> Feedback loop worsens
 ~~~
 
-Giải pháp có thể gồm:
-- Deadline tổng phù hợp.
-- Exponential backoff và jitter khi retry.
-- Giới hạn số lần, retry budget.
-- Circuit breaker và bulkhead.
-- Request idempotency cho thao tác có tác dụng phụ.
-- Giám sát error rate, queue depth và saturation.
+Safeguards include:
+- Overall end-to-end deadlines.
+- Exponential backoff with retry jitter.
+- Retry caps and retry budgets.
+- Circuit breakers and bulkheads.
+- Request idempotency for state-changing operations.
+- Monitoring error rates, queue depths, and saturation.
 
-**Jitter trong retry backoff** là việc ngẫu nhiên hóa thời gian retry để tránh đồng bộ tải; khác với **network jitter** là biến thiên delay/arrival của packet. Cùng từ “jitter” nhưng ngữ cảnh khác nhau.
+**Retry backoff jitter** randomizes retry delays to prevent synchronized retry storms—a completely different meaning from **network packet jitter**. Same word, different mechanism.
 
-### 18.4. Connection pooling và quá nhiều handshake
+### 18.4. Connection Pooling and Excess Handshakes
 
-Một ứng dụng mở mới TCP/TLS cho mọi API request có thể trả thêm chi phí kết nối, nhất là RTT cao. Connection reuse, HTTP keep-alive và multiplexing có thể giảm phần overhead này theo giao thức phù hợp.
+Opening a fresh TCP+TLS connection per API call adds multiple RTTs of setup cost, especially over long paths. Connection reuse, HTTP keep-alive, and multiplexing amortize setup overhead.
 
-Nhưng connection pool cũng có giới hạn:
-- Pool quá nhỏ tạo queue chờ connection.
-- Pool quá lớn có thể quá tải server.
-- Kết nối idle phải được quản lý và health-check phù hợp.
-- Một số kết nối không được reuse sau lỗi hoặc thay đổi giao thức.
+Pools also carry pitfalls:
+- Too small a pool stalls callers in connection wait queues.
+- Too large a pool overwhelms server resources.
+- Idle connections require timeouts and health checks.
+- Certain errors or protocol shifts invalidate reuse.
 
-Không mặc định “càng nhiều connection càng nhanh”.
+Never assume "more open connections is always faster."
 
-### 18.5. Time to first byte khác thời gian tải toàn bộ
+### 18.5. Time to First Byte vs. Total Download Time
 
-**TTFB (time to first byte)** có thể phản ánh thời gian đến byte phản hồi đầu tiên, thường gồm nhiều thành phần từ network đến server processing tùy cách đo.
+**TTFB (Time to First Byte)** captures elapsed time until the first response byte arrives, combining network setup, transit, and server processing up to response start.
 
-**Total download time** còn bao gồm thời gian nhận toàn bộ response. Một API gửi header nhanh nhưng body rất lớn có thể TTFB tốt nhưng tổng thời gian dài. Ngược lại một response nhỏ chậm do DB có thể TTFB cao dù bandwidth thừa.
+**Total download time** includes receiving the entire response body. An API streaming headers immediately ahead of a huge body shows great TTFB yet long download time; conversely, a tiny payload blocked on a slow DB query shows terrible TTFB even on huge bandwidth.
 
-### 18.6. Tách network latency và queueing của server
+### 18.6. Separating Network Latency from Server Queueing
 
-Hàng đợi không chỉ có ở router. Server có thể có:
-- Queue request trước worker.
-- Queue chờ DB connection.
-- Queue I/O.
-- Hàng đợi tác vụ nền.
-- Lock contention ở chương trình.
+Queues do not exist solely inside routers. Servers accumulate:
+- Request queues ahead of workers.
+- Database connection pool queues.
+- Disk/network I/O queues.
+- Background task queues.
+- Application lock contention.
 
-Tất cả đều làm response time tăng nhưng không nên được báo nhầm thành **packet network latency**. Thuật ngữ queueing delay cần nêu rõ queue nằm ở tầng nào.
+Every one of those inflates response time and must never be mislabeled as **network packet latency**. Always clarify which layer owns the queue.
 
-## 19. Các đánh đổi khi cải thiện hiệu năng mạng
+## 19. Trade-Offs When Optimizing Network Performance
 
-### 19.1. Tăng capacity vs giảm queue delay
+### 19.1. Expanding Capacity vs. Cutting Queue Delay
 
-Nếu link bottleneck bị bão hòa liên tục, tăng capacity có thể giúp giảm load ratio và queue trong điều kiện phù hợp. Nhưng khi traffic tăng theo capacity, queueing delay có thể trở lại.
+When a bottleneck runs chronically saturated, upgrading capacity lowers utilization and shrinks queues. Yet if traffic scales up to fill the larger pipe, queue delay returns.
 
-Một cơ chế AQM hoặc shaping phù hợp có thể làm latency dưới tải tốt hơn **ngay cả khi throughput gần capacity không tăng**. Vì vậy mục tiêu là **hiệu năng theo workload**, không phải chỉ đạt Mbps lớn nhất.
+Meanwhile, proper AQM or traffic shaping can dramatically reduce loaded latency **even when raw peak throughput stays slightly lower**. Target **workload performance**, not vanity peak Mbps.
 
-### 19.2. Giảm RTT và thêm cache
+### 19.2. Lowering RTT vs. Adding Caches
 
-- Đưa tài nguyên đến CDN/edge gần hơn có thể giảm RTT và tải origin.
-- Cache dữ liệu ứng dụng có thể giảm số round-trip và thời gian server.
-- Prefetch có thể giảm chờ với những nội dung dự đoán đúng.
+- Moving assets onto nearby CDN edges shrinks RTT and origin load.
+- Application caching cuts round-trips and server compute.
+- Prefetching masks fetch delay for predictable next actions.
 
-Nhưng cache tạo vấn đề **freshness/invalidation** và có thể tiêu tốn băng thông cho nội dung không được dùng. Không được cache dữ liệu nhạy cảm sai quyền.
+Caches introduce **freshness/invalidation** complexity, waste bandwidth on unused prefetches, and risk leaking private data if authorization boundaries are mishandled.
 
-### 19.3. Gộp request vs giảm độ trễ phản hồi đầu tiên
+### 19.3. Batching Requests vs. Minimizing First-Response Delay
 
-Gộp nhiều request nhỏ thành một batch có thể giảm overhead và RTT. Tuy nhiên chờ đủ batch làm tăng latency cho request đầu tiên, và một batch thất bại có thể ảnh hưởng nhiều item.
+Batching small items into fewer large requests cuts header overhead and RTTs, yet waiting to fill a batch delays the earliest items and amplifies blast radius on failure.
 
-Khi user bấm nút chờ phản hồi tức thì, một pipeline streaming hoặc gửi từng phần có thể tốt hơn batch lớn, dù số packet nhiều hơn. Quyết định dựa trên **deadline và lưu lượng thực tế**.
+When users expect instant feedback, streaming or smaller incremental transfers often feel snappier despite sending more packets. Choose based on **deadlines and actual traffic profiles**.
 
-### 19.4. Thêm retransmission vs deadline realtime
+### 19.4. Extra Retransmissions vs. Real-Time Deadlines
 
-Retransmission cải thiện cơ hội nhận đủ dữ liệu, nhưng cần thời gian. Với tải file, retry rất hữu ích. Với gói âm thanh đến sau khung phát, retry có thể không còn giúp ích.
+Retransmissions raise reliability for file transfers, where arrival time has wide slack. For an audio packet whose playout frame already passed, retransmitting wastes bandwidth.
 
-Các hệ realtime có thể chọn:
-- Retransmission khi còn đủ thời gian.
-- Forward Error Correction.
-- Packet loss concealment.
-- Adaptive jitter buffer.
-- Bitrate/frame rate adaptation.
+Real-time media combines:
+- Selective retries only while slack remains.
+- Forward Error Correction (FEC).
+- Packet Loss Concealment (PLC).
+- Adaptive jitter buffers.
+- Bitrate/frame-rate adaptation.
 
-Tất cả có chi phí bandwidth, CPU hoặc latency. **Không có chiến lược tối ưu duy nhất**.
+Every tool trades off bandwidth, CPU, or latency—**no single strategy wins universally**.
 
-### 19.5. Buffer nhiều vs tương tác nhanh
+### 19.5. Deeper Buffers vs. Snappier Interactivity
 
-Buffer lớn giúp hấp thụ jitter nhưng tăng latency hoặc RAM. Buffer nhỏ giảm thời gian chờ nhưng nhạy loss/jitter. Một thuật toán adaptive buffer có thể thay đổi mức buffer dựa trên thống kê arrival và deadline phát.
+Large buffers absorb jitter spikes at the cost of memory and higher delay. Small buffers respond snappily yet drop late packets easily. Adaptive buffers tune depth dynamically from observed arrival stats.
 
-Nhưng bộ thích ứng cũng có thể dao động nếu đo sai hoặc thay đổi quá nhanh. Cần kiểm thử dưới tải, Wi-Fi không ổn định và loss bursts.
+Poorly damped adaptation can oscillate wildly, so test under real load, shaky Wi-Fi, and loss bursts.
 
-### 19.6. TCP vs UDP vs QUIC
+### 19.6. TCP vs. UDP vs. QUIC
 
-Không thể nói “UDP nhanh hơn TCP” theo nghĩa luôn đúng. UDP ít tính năng transport ở giao diện cơ bản, nhưng một ứng dụng dùng UDP có thể tự thêm reliability và congestion control.
+"UDP is always faster than TCP" is false. Raw UDP omits transport features, forcing apps needing reliability or congestion control to build or layer them on top.
 
-- **TCP:** byte stream đáng tin, đúng thứ tự, với congestion/flow control.
-- **UDP:** datagram service không cam kết reliability/ordering như TCP.
-- **QUIC:** transport trên UDP, có encryption, streams, congestion/flow control và các cơ chế phục hồi theo giao thức.
+- **TCP:** reliable, ordered byte stream with congestion/flow control.
+- **UDP:** minimal datagram transport with no built-in reliability or ordering.
+- **QUIC:** transport built atop UDP providing encryption, independent streams, congestion/flow control, and rapid recovery.
 
-Lựa chọn phụ thuộc workload, thư viện, mạng trung gian, chi phí phát triển và yêu cầu end-to-end. Không nên dựa vào một phép benchmark nhỏ để kết luận giao thức nào tốt hơn mọi trường hợp.
+Protocol choice depends on workload, libraries, middleboxes, complexity, and end-to-end goals—never a single tiny benchmark.
 
-### 19.7. Định nghĩa SLA/SLO theo người dùng
+### 19.7. Defining User-Centered SLAs and SLOs
 
-Thay vì chỉ đặt “bandwidth tối thiểu 100 Mbps”, một dịch vụ có thể cần những mục tiêu như:
-- Tỷ lệ tải bài thành công.
-- P95 thời gian mở bài.
-- Tỷ lệ rebuffer của video.
-- Phần trăm phiên gọi không có audio gap kéo dài.
-- P99 latency của API chấm bài.
-- Tỷ lệ job bị timeout/retry.
+Rather than specifying only "minimum 100 Mbps bandwidth," track metrics tied to user goals:
+- Lesson load success rate.
+- P95 lesson open time.
+- Video rebuffer ratio.
+- Share of live calls free of prolonged audio gaps.
+- P99 grading API latency.
+- Job timeout/retry rate.
 
-Các ngưỡng cụ thể phải được chọn dựa trên **yêu cầu sản phẩm và dữ liệu người dùng**, không bịa ra một con số chuẩn chung cho mọi dịch vụ.
+Pick concrete thresholds from **product requirements and real telemetry**, never invented universal constants.
 
+## 20. Diagnostic Workflow: From Symptom to Root Cause
 
-## 20. Quy trình chẩn đoán: từ triệu chứng đến nguyên nhân
+Measurements are valuable when they **discriminate between competing hypotheses**. "Slow network" might stem from capacity limits, queueing, packet loss, DNS, server load, Wi-Fi interference, disk I/O, or CPU. Follow an evidence-driven flow instead of guessing.
 
-Một phép đo có ích khi nó giúp **phân biệt giả thuyết**. Ví dụ “mạng chậm” có thể do bandwidth bị giới hạn, queueing, packet loss, DNS, máy chủ, Wi-Fi, đĩa hoặc CPU. Quy trình dưới đây tập trung vào kiểm chứng thay vì đoán.
+### 20.1. Step 1 — Describe the Symptom Precisely
 
-### 20.1. Bước 1 — Mô tả chính xác hiện tượng
+Instead of "video is laggy," document:
+- Exact app and activity: live call or recorded VOD?
+- Start time and duration?
+- Single user or many users affected?
+- Only Wi-Fi or wired Ethernet too?
+- Upload, download, or both?
+- Coincides with backups, cloud sync, or big downloads?
+- Device models and geographic regions?
+- Recent OS updates, VPN changes, or network edits?
 
-Không chỉ nói “video giật”, mà ghi:
-- Ứng dụng và hoạt động nào: video call hay video xem lại?
-- Bắt đầu lúc nào, kéo dài bao lâu?
-- Một hay nhiều người dùng bị ảnh hưởng?
-- Cùng Wi-Fi hay cả Ethernet?
-- Upload, download hay cả hai?
-- Có trùng với thời điểm backup, sync ảnh hoặc tải file?
-- Thiết bị và khu vực nào?
-- Có thay đổi phần mềm, VPN hoặc mạng gần đây?
+Clear context guides measurement and avoids distorting system state with heavy ad-hoc speed tests mid-incident.
 
-Thông tin bối cảnh giúp chọn phép đo đúng, tránh chạy một speed test lớn làm thay đổi trạng thái hệ thống khi đang chẩn đoán.
+### 20.2. Step 2 — Check Baseline Connectivity
 
-### 20.2. Bước 2 — Kiểm tra kết nối cơ bản
+Within authorized bounds:
+1. Is the physical/Wi-Fi link up with healthy signal quality?
+2. Are DNS and gateway reachable?
+3. Are NIC or driver error counters climbing?
+4. Is routing to the target intact?
+5. Are unrelated services failing at the same time?
 
-Theo phạm vi được phép:
-1. Link/Wi-Fi đang kết nối và tín hiệu ổn không?
-2. Có mất kết nối DNS hoặc gateway không?
-3. Có lỗi interface hoặc driver không?
-4. Đường đến server đích có được định tuyến không?
-5. Các dịch vụ khác cùng lúc có vấn đề tương tự không?
+A high Wi-Fi PHY rate on an interference-heavy channel still suffers link-layer retries and poor application throughput.
 
-Một giao diện mạng có tốc độ PHY cao nhưng tín hiệu nhiễu vẫn có thể retransmit ở link layer và throughput ứng dụng kém.
+### 20.3. Step 3 — Measure Under Low/Idle Load
 
-### 20.3. Bước 3 — Đo ở mức tải thấp
+Without saturating the path, record:
+- RTT to representative endpoints.
+- RTT spread and probe timeout rates.
+- Light request latency or small transfer timings.
+- TTFB vs. total request time.
+- Variation across time windows.
 
-Khi không cố ý làm bão hòa mạng, có thể đo:
-- RTT tới một vài endpoint đại diện.
-- Phân phối RTT và tỷ lệ probe timeout.
-- Throughput nhẹ hoặc request latency điển hình.
-- TTFB/tổng thời gian endpoint.
-- Phân phối theo thời điểm.
+This establishes a **clean baseline** before introducing load.
 
-Mục đích là có một **baseline** để so sánh khi phát sinh tải.
+### 20.4. Step 4 — Measure Under Representative Load
 
-### 20.4. Bước 4 — Đo khi có tải đại diện
+With authorization in a safe test setup, reproduce the workload:
+- Upload a realistic payload.
+- Run voice/video while background traffic runs.
+- Issue bounded concurrent API traffic.
+- Run controlled rate/duration transfer tests.
 
-Khi có quyền và môi trường an toàn, tạo workload giống tình huống lỗi:
-- Upload một tệp có kích thước phù hợp.
-- Truyền video/voice trong khi mạng có upload.
-- Tăng số request API có giới hạn.
-- Chạy transfer test với thời gian và cường độ được kiểm soát.
+Observe:
+- Actual throughput/goodput.
+- Loaded RTT minus idle baseline RTT.
+- Network packet loss vs. late loss.
+- Jitter and burst duration.
+- Queues, CPU, and memory on managed equipment.
 
-Quan sát:
-- Throughput/goodput thực.
-- Loaded RTT tăng bao nhiêu so với idle RTT.
-- Packet loss/late loss.
-- Jitter và độ dài burst.
-- Queue/cpu/memory ở thiết bị đang quản lý.
+If loaded RTT spikes sharply while throughput nears capacity, investigate bufferbloat/queueing. If RTT stays flat while throughput stays low, check windows, rate limits, CPU, disk, and server logic.
 
-Nếu RTT dưới tải tăng mạnh nhưng throughput vẫn gần capacity, hãy kiểm tra bufferbloat/queueing. Nếu RTT ổn nhưng throughput thấp, kiểm tra window, rate limit, CPU, đĩa và ứng dụng.
+### 20.5. Step 5 — Isolate Along the Path
 
-### 20.5. Bước 5 — Khoanh vùng theo đường đi
+Where possible, measure segments independently:
+- Client -> local router/AP.
+- Client -> external service.
+- Server -> client (reverse path).
+- Across ISPs/regions.
+- Different CDN edges/regions.
+- Application socket vs. NIC counters.
 
-Đo nếu có thể tại:
-- Client→router/AP cục bộ.
-- Client→dịch vụ ngoài.
-- Server→client hoặc chiều ngược.
-- Từng ISP/vùng địa lý.
-- CDN edge/region.
-- Ứng dụng vs network interface.
+If Wi-Fi stalls while Ethernet works cleanly under matching conditions, focus on Wi-Fi—though remain careful not to ignore NIC hardware, driver bugs, or physical placement differences.
 
-Nếu chỉ Wi-Fi bị lỗi và Ethernet ổn trong điều kiện gần tương tự, có lý do điều tra Wi-Fi. Nhưng khác biệt còn có thể do thiết bị, vị trí vật lý hoặc driver; cần tránh kết luận vội.
-
-### 20.6. Bước 6 — Đối chiếu theo tầng
+### 20.6. Step 6 — Cross-Check Layer by Layer
 
 ~~~text
-Triệu chứng: tải file chậm
+Symptom: Slow file download
       |
       v
-Link capacity / PHY rate có đủ?
+Sufficient link capacity / PHY rate?
       |
       v
-Throughput TCP/UDP thử nghiệm có thấp?
+Does synthetic TCP/UDP test achieve good throughput?
       |
       v
-Loss, RTT, retransmission, queueing ra sao?
+What do loss, RTT, retransmissions, and queues show?
       |
       v
-Server CPU/đĩa/connection limits ra sao?
+What about server CPU, disk, and connection limits?
       |
       v
-Ứng dụng có cache, compression, throttling?
+Are caching, compression, or throttling active?
       |
       v
-Xác định bottleneck bằng phép đo đối chiếu
+Identify bottleneck via comparative evidence
 ~~~
 
-Một lần đo không đủ để quy kết; ưu tiên **thay đổi có kiểm soát một yếu tố** rồi đo lại.
+Never extrapolate from one sample; **change one controlled variable at a time** and re-measure.
 
-### 20.7. Bước 7 — Chọn biện pháp theo nguyên nhân
+### 20.7. Step 7 — Match Remediations to Root Causes
 
-| Bằng chứng | Giả thuyết đáng kiểm tra | Cách xử lý có thể phù hợp |
+| Evidence | Hypothesis Worth Testing | Potential Remediation |
 | --- | --- | --- |
-| Goodput gần capacity nhưng loaded RTT tăng lớn | Queue ở bottleneck | Shaping/AQM/QoS đúng phạm vi |
-| Wi-Fi PHY rate thay đổi, retransmit ở link cao | Nhiễu/tín hiệu yếu | Vị trí AP, kênh, băng tần, thiết bị |
-| RTT base cao tới server xa | Khoảng cách/định tuyến | CDN/edge/vùng triển khai gần hơn |
-| Rất nhiều TCP retransmission | Loss/tắc nghẽn | Xem link, congestion, packet drop |
-| Throughput một flow thấp, nhiều flow cao | Window/RTT/đặc tính flow | Xem cwnd, rwnd, server, connection |
-| P99 API cao, RTT mạng ổn | Backend/DB/queue xử lý | Tracing, index, worker pool, caching |
-| Voice giật dù đủ bitrate | Jitter, late loss, CPU codec | Jitter buffer, mạng local, bitrate adaptation |
-| Upload lỗi khi payload lớn | Uplink, timeout, giới hạn server | Streaming, quota, resumable upload |
-| Packet loss gần như chỉ với ICMP probe | Có thể rate-limit ICMP | Đo theo protocol ứng dụng/đích |
-| Throughput thấp cùng CPU 100% ở client | Bottleneck CPU | Profile ứng dụng/codec/encryption |
+| Goodput near capacity, loaded RTT surges | Bottleneck queue buildup | Properly scoped shaping/AQM/QoS |
+| Fluctuating Wi-Fi PHY rate, high link retries | Interference / weak signal | Adjust AP placement, channel, band, hardware |
+| High base RTT to distant server | Physical distance / suboptimal routing | Closer CDN/edge/deployment region |
+| Heavy TCP retransmissions | Loss / congestion | Fix noisy link, congestion, drops |
+| Single flow slow, multi-flow fast | Window/RTT/flow ceiling | Inspect `cwnd`, `rwnd`, server, connection settings |
+| High API P99, steady network RTT | Backend/DB/queue bottleneck | Profiling, DB indexes, worker sizing, caching |
+| Voice glitches despite enough bitrate | Jitter, late loss, codec CPU | Tune jitter buffer, clean Wi-Fi, bitrate adaptation |
+| Large uploads fail | Uplink cap, timeouts, server limits | Streaming uploads, higher quotas, resumable uploads |
+| Loss almost exclusively on ICMP probes | ICMP rate-limiting | Measure using real app protocol/endpoints |
+| Low throughput with 100% client CPU | CPU-bound endpoint | Profile app, codec, or TLS crypto load |
 
-Bảng chỉ đưa ra **hướng điều tra**, không phải chẩn đoán đã chắc chắn. Mỗi biện pháp còn cần kiểm thử và quyền thay đổi hệ thống tương ứng.
+Treat this table as **investigative leads**, not automatic diagnoses. Every change requires testing and proper operational authority.
 
-### 20.8. Bước 8 — Xác minh sau thay đổi
+### 20.8. Step 8 — Verify After Changes
 
-Sau mỗi biện pháp, đo lại:
-- Cùng endpoint và workload.
-- Cùng phương pháp/cửa sổ thống kê.
-- Cùng hướng upload/download.
-- Cùng mức tải cạnh tranh nếu có thể.
-- Chất lượng người dùng cảm nhận và lỗi nghiệp vụ.
+After tuning, re-measure using:
+- Identical endpoints and workloads.
+- Identical measurement tools and windows.
+- Identical traffic direction (upload/download).
+- Matching background contention where feasible.
+- Actual user experience and error metrics.
 
-Một cấu hình có thể cải thiện speed test nhưng làm p99 latency hoặc fairness xấu đi. Chỉ kết luận cải thiện khi **metric gắn với mục tiêu** tốt hơn, không phải một con số bất kỳ lớn hơn.
+A tweak can inflate synthetic speed-test numbers while degrading P99 latency or fairness. Declare success only when **metrics aligned with user goals improve**, not just one bigger headline figure.
 
-## 21. Những ngộ nhận thường gặp
+## 21. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai hoặc thiếu | Cách hiểu chính xác hơn |
+| Misconception | Why It Is Wrong or Incomplete | More Accurate Understanding |
 | --- | --- | --- |
-| “Băng thông 100 Mbps nghĩa tải 100 MB mỗi giây” | Mb khác MB, 8 bit/byte | 100 Mbps ≈ 12,5 MB/s trước overhead |
-| “Bandwidth là tốc độ luôn đạt được” | Cạnh tranh và bottleneck làm giảm tốc thực | Capacity khác throughput |
-| “Thông lượng và goodput luôn bằng nhau” | Header/retransmission làm khác tầng đo | Ghi rõ bytes được đếm |
-| “Một speed test đo toàn bộ Internet” | Chỉ đo đường đến server và phương pháp cụ thể | Đo endpoint/workload thực |
-| “Nhiều kết nối đo cao thì một kết nối cũng cao” | cwnd/rwnd/RTT và server behavior khác | Đo đúng số flow |
-| “Upload và download luôn bằng nhau” | Đường truy cập có thể bất đối xứng | Đo riêng hai hướng |
-| “Mỗi link 1 Gbps thì mọi đường đều 1 Gbps” | Đường có bottleneck và cạnh tranh | Xem end-to-end path |
-| “Thêm bandwidth tự xóa latency khoảng cách” | Propagation delay phụ thuộc quãng đường/vận tốc | Phân biệt transmission và propagation |
-| “Ping 20 ms nghĩa video tới tai sau 20 ms” | Ping là RTT của probe, không gồm codec/playout | Đo end-to-end media latency |
-| “RTT luôn bằng hai lần one-way delay” | Tuyến và xử lý hai hướng khác nhau | RTT là phép đo riêng |
-| “Không có packet loss thì không có jitter” | Queue delay có thể biến thiên dù gói đều tới | Jitter là biến thiên delay |
-| “Jitter chính là latency cao” | Delay cố định cao có thể jitter thấp | Đo cả mức delay và biến thiên |
-| “Mọi công cụ đo jitter cùng công thức” | Metric khác nhau theo giao thức/công cụ | Công bố định nghĩa và cửa sổ |
-| “Packet đến chậm nghĩa đã mất vật lý” | Có thể late, reordered hoặc chưa hết deadline | Phân biệt late/lost/reordered |
-| “Packet loss 1% làm throughput giảm đúng 1%” | TCP recovery/congestion có tác động phi tuyến | Đo goodput, loss, RTT cùng nhau |
-| “ICMP ping loss bằng TCP data loss” | ICMP có thể bị lọc/rate-limit riêng | Đo ứng dụng và protocol liên quan |
-| “Hop traceroute có RTT cao là luôn gây nghẽn” | Router control-plane có thể trả lời chậm | Xem tới đích và đối chiếu nhiều hop |
-| “Wi-Fi PHY rate = tốc độ tải file” | Airtime, retries, shared medium, overhead | Đo goodput ứng dụng |
-| “Buffer càng lớn thì mạng càng mượt” | Bufferbloat tăng queue delay | Cân bằng buffer, AQM, QoS |
-| “RTT dưới tải cao chứng minh đường cáp quá dài” | Queue delay có thể là nguyên nhân lớn | So idle và loaded RTT |
-| “TCP không bao giờ mất gói” | Có loss, TCP cố phục hồi bằng retransmission | Tin cậy byte stream không xóa loss mạng |
-| “UDP luôn nhanh hơn TCP” | Ứng dụng UDP có thể thêm reliability/control | So workload và giao thức cụ thể |
-| “QUIC là TCP trên UDP” | QUIC có thiết kế transport riêng | Xem streams và cơ chế phục hồi |
-| “Một recv phải nhận đúng một message” | TCP là byte stream | Cần framing/loop |
-| “RTT 100 ms khiến link 1 Gbps chỉ truyền 1 kB” | Cần xét window và in-flight dữ liệu | Dùng BDP và mô hình window |
-| “BDP bằng kích thước buffer router tối ưu” | In-flight không phải toàn bộ nằm trong queue | Không đồng nhất BDP với buffer |
-| “CPU máy chủ không ảnh hưởng throughput mạng” | Sender/receiver/app có thể là bottleneck | Đo cả CPU/đĩa/codec |
-| “Trang tải 3 giây thì network latency=3 giây” | Có DNS/TLS/server/render | Dùng waterfall/tracing |
-| “Gói đến đúng hạn nghĩa ứng dụng chắc chắn xử lý” | Có thể bị lỗi ở backend/DB | Tách network delivery và commit |
-| “Timeout chứng minh request chưa được xử lý” | Response có thể mất sau commit | Idempotency và đối soát |
-| “Mean RTT tốt nghĩa P99 tốt” | Outlier và tail có thể lớn | Theo dõi phân phối |
-| “Queue rỗng nghĩa không có công việc đang làm” | In-flight khác queued | Theo dõi cả in-flight và kết quả |
-| “QoS tạo thêm bandwidth vật lý” | Chủ yếu phân phối/kiểm soát | Chọn ưu tiên có kiểm chứng |
-| “CDN gần về địa lý luôn nhanh nhất” | Routing và peering không trùng khoảng cách | Đo topology và tải thực |
-| “Không cần ghi điều kiện đo khi báo kết quả” | Không thể so số từ phương pháp khác | Ghi timestamp, protocol, hướng, điểm đo |
+| "100 Mbps bandwidth means downloading 100 MB/s" | Mb vs. MB (8 bits/byte) | 100 Mbps ≈ 12.5 MB/s before overhead |
+| "Bandwidth is always achieved in practice" | Contention and bottlenecks cap real rates | Capacity ≠ achieved throughput |
+| "Throughput and goodput are identical" | Headers and retransmissions differ across layers | Always state which bytes are counted |
+| "One speed test measures the whole Internet" | Only tests path to that test server/method | Measure real target endpoints/workloads |
+| "High multi-stream score implies high single-stream rate" | `cwnd`/`rwnd`/RTT/server limits apply per flow | Match test flow count to real app |
+| "Upload and download are always equal" | Access links are often asymmetric | Measure both directions separately |
+| "All 1 Gbps local links mean 1 Gbps end-to-end" | Upstream bottlenecks and sharing cap paths | Evaluate the entire end-to-end path |
+| "More bandwidth eliminates distance latency" | Propagation delay depends on distance/speed | Separate serialization from propagation |
+| "20 ms ping means video reaches the ear in 20 ms" | Ping measures ICMP RTT, excluding codecs/buffers | Measure end-to-end media latency |
+| "RTT always equals 2x one-way delay" | Forward/return paths and queues differ | RTT is its own distinct measurement |
+| "Zero packet loss implies zero jitter" | Queueing fluctuations vary delays without drops | Jitter is delay variation |
+| "Jitter just means high latency" | Steadily high delay can have near-zero jitter | Measure both baseline delay and variation |
+| "All tools calculate jitter the same way" | Metrics differ by protocol/tool | Specify formula and window |
+| "Late packet means physically dropped" | Packets can be late, reordered, or past deadline | Distinguish late, lost, and reordered |
+| "1% packet loss cuts throughput by 1%" | TCP congestion control reacts non-linearly | Measure goodput, loss, and RTT together |
+| "ICMP ping loss equals TCP data loss" | ICMP is filtered/rate-limited separately | Test using the actual application protocol |
+| "High RTT at one traceroute hop means congestion there" | Router control planes de-prioritize ICMP | Check destination hops and compare paths |
+| "Wi-Fi PHY rate = file transfer speed" | Airtime, retries, sharing, overhead eat rate | Measure application goodput |
+| "Bigger buffers always make networks smoother" | Bufferbloat inflates queueing latency | Balance buffers, AQM, and QoS |
+| "High RTT under load proves long physical fiber" | Queue delay under load is often the culprit | Compare idle vs. loaded RTT |
+| "TCP never drops packets" | Network drops occur; TCP retransmits to recover | Stream reliability does not erase wire loss |
+| "UDP is always faster than TCP" | Apps on UDP often add reliability/congestion logic | Compare specific workloads and stacks |
+| "QUIC is just TCP over UDP" | QUIC has its own transport architecture | Understand streams and recovery mechanics |
+| "One `recv()` returns one complete message" | TCP is an unframed byte stream | Implement explicit framing and read loops |
+| "100 ms RTT limits a 1 Gbps link to 1 kB" | Window sizing and in-flight bytes determine usage | Apply BDP and window models |
+| "BDP equals ideal router buffer size" | In-flight bytes span the whole pipe, not one queue | Do not equate BDP with queue depth |
+| "Server CPU doesn't affect network throughput" | Senders/receivers often CPU-cap transfers | Profile CPU, disk, and codecs too |
+| "3-second page load means 3 seconds network latency" | Includes DNS, TLS, server logic, rendering | Inspect full request waterfall/traces |
+| "Timely delivery guarantees app commit" | Backend/DB may fail after packet arrival | Separate network delivery from app state |
+| "Timeout proves the server never processed the request" | Reply may drop after backend commit | Use idempotency and reconciliation |
+| "Good mean RTT implies good P99" | Outliers and tail spikes hide behind means | Inspect full percentile distributions |
+| "Empty queues mean no work in flight" | Packets in transit differ from queued backlog | Monitor both in-flight work and outcomes |
+| "QoS creates extra physical bandwidth" | It only schedules/shapes existing capacity | Prioritize carefully and verify fairness |
+| "Geographically closest CDN is always fastest" | Routing/peering differ from map distance | Measure actual network topology and load |
+| "No need to record test conditions" | Results without context cannot be compared | Record timestamps, protocol, direction, vantage point |
 
-## 22. Quy trình thiết kế phép đo và báo cáo hiệu năng
+## 22. Designing Measurements and Reporting Performance
 
-Để một kỹ sư khác có thể kiểm chứng phép đo, hãy ghi đủ thông tin đầu vào và kết quả.
+To make performance claims reproducible by another engineer, record complete inputs and methodology alongside outputs.
 
-### 22.1. Mẫu kế hoạch đo
+### 22.1. Measurement Plan Template
 
 ~~~text
-Mục tiêu:
-  Muốn tìm bottleneck, đánh giá video call hay đo goodput?
+Objective:
+  Locate a bottleneck, evaluate live video calls, or benchmark goodput?
 
-Endpoint:
-  Máy gửi, máy nhận, vị trí/vùng, kết nối Wi-Fi/Ethernet/VPN
+Endpoints:
+  Sender, receiver, locations/regions, Wi-Fi/Ethernet/VPN path
 
-Hướng:
-  Client -> server, server -> client, hoặc cả hai
+Direction:
+  Client -> server, server -> client, or bidirectional
 
 Protocol:
-  TCP/UDP/QUIC, HTTP version, số kết nối
+  TCP/UDP/QUIC, HTTP version, parallel stream count
 
-Đơn vị:
-  Mb/s, MB/s, ms, packet %, định nghĩa payload/total bytes
+Units:
+  Mb/s, MB/s, ms, packet %, payload vs. total interface bytes
 
-Thời gian:
-  Ngày giờ, độ dài test, số lần lặp, khoảng đo/percentile
+Timing:
+  Date/time, test duration, iterations, aggregation windows/percentiles
 
-Trạng thái tải:
-  Idle, upload saturated, background traffic, số người dùng
+Load State:
+  Idle, saturated uplink, background traffic, concurrent user count
 
-Phép đo:
-  Throughput/goodput, RTT, one-way delay khi khả thi
-  loss/reorder/late loss, jitter theo công thức đã chọn
+Metrics:
+  Throughput/goodput, RTT, one-way delay if feasible,
+  loss/reorder/late loss, jitter under explicitly stated formula
 
-Giới hạn:
-  Clock accuracy, ICMP rate limit, caching, CPU/đĩa
+Limitations:
+  Clock skew, ICMP rate-limiting, caching, CPU/disk ceilings
 
-Kết quả:
-  Trung bình/median/P95/P99, cỡ mẫu, so trước–sau
+Results:
+  Mean/median/P95/P99, sample size, before/after comparisons
 
-Kết luận:
-  Bottleneck giả định, bằng chứng hỗ trợ, điều chưa xác định
+Conclusions:
+  Candidate bottleneck, supporting evidence, open uncertainties
 ~~~
 
-### 22.2. Lập mục tiêu theo hoạt động
+### 22.2. Setting Targets by Activity
 
-**Video call:** Không chỉ đặt mục tiêu throughput. Cần xem bitrate tối thiểu, uplink, media end-to-end delay, jitter/late loss, audio gaps và tính ổn định.
+**Live video calls:** never specify throughput alone. Track minimum bitrate headroom, uplink, end-to-end media latency, jitter/late loss, audio dropouts, and stability.
 
-**Download bài giảng:** Xem startup latency, goodput, buffer/rebuffer và error rate theo thiết bị/vùng.
+**Lecture downloads:** track startup delay, goodput, rebuffer ratio, and error rate segmented by device and region.
 
-**API chấm bài:** Xem request latency P95/P99, timeout rate, queue processing, DB transaction time và network RTT.
+**Grading APIs:** track P95/P99 request latency, timeout rate, worker queue wait, DB transaction time, and network RTT.
 
-**Nộp file:** Xem upload completion time, uplink, retries, phần trăm upload thành công và trạng thái lưu trữ được xác nhận.
+**File submissions:** track upload completion time, uplink goodput, retry rate, completion success rate, and durable storage commit confirmation.
 
-### 22.3. Lỗi thống kê cần tránh
+### 22.3. Statistical Pitfalls to Avoid
 
-- Dùng **năm probe** để khẳng định tỷ lệ loss lâu dài dưới 0,1%.
-- So P99 của tập 10 request với P99 của tập 10.000 request mà không ghi cỡ mẫu.
-- So mạng Wi-Fi lúc đông người với Ethernet lúc rảnh rồi kết luận chỉ do ISP.
-- So 10 Mb/s **payload** với 10 MB/s **tốc độ ổ đĩa**.
-- Dùng trung bình bỏ qua những đợt latency rất lớn.
-- Bỏ qua retransmission và packet duplication trong phép đếm bytes.
-- Đo qua VPN rồi quy mọi delay cho ISP.
-- Dùng ping tới một địa chỉ khác hẳn API cần chẩn đoán.
-- Đo download rồi đưa ra kết luận về uplink.
-- Quên đánh giá tác động của phép đo lên mạng đang hoạt động.
+- Using **five probes** to claim long-term packet loss stays under 0.1%.
+- Comparing P99 across 10 samples against P99 across 10,000 samples without stating sample sizes.
+- Comparing crowded Wi-Fi against idle Ethernet and blaming the ISP exclusively.
+- Mixing 10 Mb/s **network payload** with 10 MB/s **disk speed**.
+- Citing means while hiding huge tail latency spikes.
+- Ignoring retransmissions and duplicates in byte accounting.
+- Measuring through a VPN and blaming ISP latency.
+- Pinging an unrelated host instead of the target API endpoint.
+- Inferring uplink behavior purely from download speed tests.
+- Overlooking how heavy synthetic tests disturb live traffic.
 
-### 22.4. Kiểm chứng bằng phép tính đơn vị
+### 22.4. Dimensional Sanity Checks
 
-Một kết quả tốt phải qua phép kiểm thứ nguyên:
-- Mbps = megabit mỗi giây.
-- MB/s = megabyte mỗi giây.
-- \(L/R\) có đơn vị giây khi L là bit và R là bit/s.
-- \(d/v\) có đơn vị giây khi d là m và v là m/s.
-- \(C\times RTT\) có đơn vị bit khi C là bit/s và RTT là giây.
-- \(N_{\text{lost}}/N_{\text{sent}}\) không có đơn vị, có thể biểu diễn %.
-- Packet delay variation \(d_i-d_{i-1}\) có đơn vị thời gian.
+Sound calculations always pass unit consistency:
+- Mbps = megabits per second.
+- MB/s = megabytes per second.
+- \(L/R\) has units of seconds when \(L\) is bits and \(R\) is bit/s.
+- \(d/v\) has units of seconds when \(d\) is meters and \(v\) is m/s.
+- \(C\times RTT\) has units of bits when \(C\) is bit/s and \(RTT\) is seconds.
+- \(N_{\text{lost}}/N_{\text{sent}}\) is dimensionless (often expressed as %).
+- Packet delay variation \(d_i-d_{i-1}\) has units of time.
 
-Nếu một công thức cho kết quả BDP mang đơn vị ms/bit hoặc propagation delay mang đơn vị Mbps, đã có lỗi đổi đơn vị hoặc hiểu mô hình.
+If an equation outputs BDP in ms/bit or propagation delay in Mbps, a unit conversion or formula error occurred.
 
-### 22.5. Các câu hỏi trước khi đề xuất giải pháp
+### 22.5. Questions Before Proposing a Fix
 
-1. Đường chậm ở một chiều hay cả hai?
-2. Thông lượng thấp vì capacity, loss/congestion, window hay endpoint?
-3. RTT khi rảnh khác RTT dưới tải thế nào?
-4. Loss của ICMP có phản ánh data traffic không?
-5. Jitter được tính theo công thức nào?
-6. Có burst/reorder và late loss không?
-7. Giao dịch có bao nhiêu round-trip?
-8. Queue lớn nằm ở router, server hay ứng dụng?
-9. Có phải kết nối mới liên tục tạo handshake?
-10. Các luồng có chia sẻ link/pool/worker quota nào?
-11. Tăng throughput có làm tail latency xấu đi không?
-12. Phép đo có phản ánh trải nghiệm thực của người học không?
+1. Is slowness one-way or bidirectional?
+2. Is low throughput caused by capacity, loss/congestion, window caps, or endpoint limits?
+3. How does idle RTT compare against loaded RTT?
+4. Does ICMP loss actually reflect data-plane traffic?
+5. Which jitter formula is being used?
+6. Are burst loss, reordering, or late arrivals happening?
+7. How many round-trips does the transaction require?
+8. Is queueing happening in routers, servers, or app pools?
+9. Are fresh connections paying handshake penalties repeatedly?
+10. Which flows share bottlenecks, pools, or worker quotas?
+11. Does boosting throughput worsen tail latency?
+12. Do test metrics match real learner experience?
 
-**Đừng triển khai một biện pháp chỉ vì nó tăng Mbps trong một phép test.** Hãy xem nó có cải thiện mục tiêu ứng dụng mà không làm xấu những đại lượng quan trọng khác hay không.
+**Never deploy a change merely because it boosts Mbps in one synthetic test.** Confirm it improves user-aligned goals without harming other critical metrics.
 
+## 23. Practice Exercises and Solutions
 
-## 23. Bài tập thực hành và hướng giải
+### Exercise 1 — Mbps vs. MB/s
 
-### Bài tập 1 — Mbps và MB/s
+A link has 240 Mbps nominal bandwidth. Ignoring overhead, what is this rate in MB/s? How fast can it transfer 120 MB at full 240 Mbps?
 
-Một đường truyền có nominal bandwidth 240 Mbps. Theo mô hình không overhead, tốc độ theo MB/s là bao nhiêu? Tải 120 MB cần ít nhất bao lâu nếu đạt trọn 240 Mbps?
-
-**Đáp án:**
+**Answer:**
 
 \[
 240\text{ Mb/s}\div8=30\text{ MB/s}.
@@ -1986,165 +1979,165 @@ Một đường truyền có nominal bandwidth 240 Mbps. Theo mô hình không o
 t=120/30=4\text{ s}.
 \]
 
-Đây là **giới hạn lý tưởng theo tốc độ truyền**, không phải cam kết tốc độ ứng dụng: header, tắc nghẽn, server hoặc TCP startup có thể làm thực tế lâu hơn.
+This is an **ideal transmission bound**, not an application guarantee: headers, congestion, slow servers, or TCP slow start can make real transfers take longer.
 
-### Bài tập 2 — MB khác MiB
+### Exercise 2 — MB vs. MiB
 
-Một file có kích thước 200 MiB. Đường truyền đạt goodput ổn định 20 Mb/s. Bỏ qua setup, thời gian truyền nội dung là bao nhiêu?
+A 200 MiB file transfers over steady 20 Mb/s goodput. Ignoring setup time, how long does payload transfer take?
 
-**Đáp án:** Kích thước chính xác:
-
-\[
-200\times2^{20}=209\,715\,200\text{ B}.
-\]
-
-Số bit:
+**Answer:** Exact size in bytes:
 
 \[
-209\,715\,200\times8=1\,677\,721\,600\text{ bit}.
+200\times2^{20}=209{,}715{,}200\text{ B}.
 \]
 
-Thời gian:
+Bits:
 
 \[
-t=\frac{1\,677\,721\,600}{20\,000\,000}
-\approx83{,}88608\text{ s}.
+209{,}715{,}200\times8=1{,}677{,}721{,}600\text{ bits}.
 \]
 
-Khoảng **83,89 giây**. Nếu bài cho 200 MB thay vì MiB, đáp án sẽ khác.
+Time:
 
-### Bài tập 3 — Đo application goodput
+\[
+t=\frac{1{,}677{,}721{,}600}{20{,}000{,}000}
+\approx83.88608\text{ s}.
+\]
 
-Một chương trình tải được 75 MB payload hữu ích trong 15 giây, không kể overhead mạng. Goodput trung bình là bao nhiêu?
+Roughly **83.89 seconds**. Using 200 decimal MB instead of MiB would yield a different time.
 
-**Đáp án:**
+### Exercise 3 — Measuring Application Goodput
+
+A program downloads 75 MB of useful payload in 15 seconds, excluding network overhead. What is the average goodput?
+
+**Answer:**
 
 \[
 G=\frac{75\times8}{15}=40\text{ Mb/s}.
 \]
 
-Giá trị này không xác định link nominal capacity; có thể link 100 Mbps hoặc cao hơn.
+This does not determine nominal link capacity—the link might be 100 Mbps or faster.
 
-### Bài tập 4 — Bottleneck nhiều link
+### Exercise 4 — Multi-Link Bottleneck
 
-Tuyến gồm ba link nối tiếp có capacity danh định 300 Mbps, 80 Mbps và 1 Gbps. Nếu không có đa đường và bỏ qua overhead, giới hạn throughput trên tuyến là bao nhiêu?
+A serial path crosses three links rated at 300 Mbps, 80 Mbps, and 1 Gbps. Ignoring multipath and overhead, what caps path throughput?
 
-**Đáp án:**
+**Answer:**
 
 \[
 C_{\text{path}}\leq\min(300,80,1000)=80\text{ Mbps}.
 \]
 
-Giới hạn trên là **80 Mbps**, còn throughput thực tế có thể thấp hơn do cạnh tranh hoặc giới hạn ở endpoint.
+The upper bound is **80 Mbps**, while real throughput may sit lower due to sharing or endpoint ceilings.
 
-### Bài tập 5 — Tỷ lệ payload trong IP packet
+### Exercise 5 — Payload Ratio in an IP Packet
 
-Một IP packet gồm 20 byte IPv4 header, 20 byte TCP header và 1460 byte TCP data, không có options. Tỷ lệ payload trong IP packet là bao nhiêu?
+An IP packet carries a 20-byte IPv4 header, 20-byte TCP header, and 1460 bytes of TCP payload without options. What fraction of the IP packet is TCP payload?
 
-**Đáp án:**
+**Answer:**
 
 \[
 \eta=\frac{1460}{1460+20+20}
 =\frac{1460}{1500}
-\approx97{,}33\%.
+\approx97.33\%.
 \]
 
-Không gọi đây là hiệu suất **trên dây Ethernet**, vì chưa tính overhead ở link, retransmission, TLS và các control packet.
+Do not call this **Ethernet wire efficiency**, as Ethernet framing, inter-frame gaps, retransmissions, TLS, and control traffic are omitted.
 
-### Bài tập 6 — Serialization delay
+### Exercise 6 — Serialization Delay
 
-Một gói có kích thước giả định 1500 byte cần được serialize trên link 12 Mbps. Thời gian truyền riêng gói ấy là bao nhiêu?
+A 1500-byte packet is serialized onto a 12 Mbps link. What is the packet's serialization time?
 
-**Đáp án:**
+**Answer:**
 
 \[
-L=1500\times8=12\,000\text{ bit}.
+L=1500\times8=12{,}000\text{ bits}.
 \]
 
 \[
-d_{\text{trans}}=\frac{12\,000}{12\,000\,000}
-=0{,}001\text{ s}=1\text{ ms}.
+d_{\text{trans}}=\frac{12{,}000}{12{,}000{,}000}
+=0.001\text{ s}=1\text{ ms}.
 \]
 
-Đây chưa tính propagation, queueing hay processing. Nếu kích thước trên dây lớn hơn, serialization delay tương ứng cũng lớn hơn.
+This excludes propagation, queueing, and processing. Larger wire frames increase serialization time accordingly.
 
-### Bài tập 7 — Propagation delay
+### Exercise 7 — Propagation Delay
 
-Một tuyến quang có độ dài thực 3000 km, tốc độ lan truyền ước tính \(2\times10^8\) m/s. Propagation delay một chiều là bao nhiêu?
+An optical route spans 3000 km physically at estimated signal speed \(2\times10^8\) m/s. What is the one-way propagation delay?
 
-**Đáp án:**
+**Answer:**
 
 \[
-d=\frac{3\,000\,000}{200\,000\,000}
-=0{,}015\text{ s}=15\text{ ms}.
+d=\frac{3{,}000{,}000}{200{,}000{,}000}
+=0.015\text{ s}=15\text{ ms}.
 \]
 
-Nếu đường quay về có độ dài và tốc độ tương tự, propagation delay thuần cho round trip xấp xỉ **30 ms**, chưa gồm xử lý và queue. Tuyến vật lý thực có thể dài hơn khoảng cách trên bản đồ.
+If the return path matches in length and speed, pure round-trip propagation is roughly **30 ms**, before processing and queues. Real cable routes exceed straight-line map distances.
 
-### Bài tập 8 — Queue delay
+### Exercise 8 — Queueing Delay
 
-Một gói tới một router, trước nó có 500.000 bit đang chờ phục vụ trên link 10 Mb/s. Bỏ qua sự thay đổi của queue và các ưu tiên, gói phải chờ khoảng bao lâu để backlog được serialize?
+A packet reaches a router with 500,000 bits queued ahead of it on a 10 Mb/s link. Ignoring new arrivals and priority changes, how long does draining that backlog take?
 
-**Đáp án:**
+**Answer:**
 
 \[
-d_q=\frac{500\,000}{10\,000\,000}
-=0{,}05\text{ s}=50\text{ ms}.
+d_q=\frac{500{,}000}{10{,}000{,}000}
+=0.05\text{ s}=50\text{ ms}.
 \]
 
-Gói còn cần thời gian serialize riêng và propagation. Đây là mô hình đơn giản về backlog đứng trước nó.
+The packet still incurs its own serialization and propagation delays afterward. This illustrates backlog waiting cleanly.
 
-### Bài tập 9 — Queue tăng theo tải
+### Exercise 9 — Queue Growth Under Load
 
-Traffic đến 60 Mb/s, link xử lý 40 Mb/s trong 0,5 giây. Giả sử queue chưa đầy và không có cơ chế drop/shaping. Queue tăng bao nhiêu bit?
+Traffic arrives at 60 Mb/s onto a 40 Mb/s link for 0.5 seconds. Assuming the queue does not fill up and no drops or shaping occur, how much does the queue grow?
 
-**Đáp án:**
+**Answer:**
 
 \[
-\Delta Q=(60-40)\times0{,}5=10\text{ Mb}.
+\Delta Q=(60-40)\times0.5=10\text{ Mb}.
 \]
 
-Đổi sang MB:
+In megabytes:
 
 \[
-10\text{ Mb}\div8=1{,}25\text{ MB}.
+10\text{ Mb}\div8=1.25\text{ MB}.
 \]
 
-Đây là lượng backlog tăng **trong nửa giây**, không phải throughput của ứng dụng.
+This represents **backlog accumulated in half a second**, not application throughput.
 
-### Bài tập 10 — Packet loss rate
+### Exercise 10 — Packet Loss Rate
 
-Ứng dụng UDP gửi 500 gói có số thứ tự và nhận đúng 485 số thứ tự duy nhất trong cửa sổ đo. Giả sử 15 gói còn lại không nhận trước deadline. Loss rate là bao nhiêu?
+A UDP app sends 500 sequenced packets and receives 485 distinct sequences within the window. Assume the missing 15 never arrive before the deadline. What is the loss rate?
 
-**Đáp án:**
+**Answer:**
 
 \[
-LossRate=\frac{500-485}{500}\times100\%=3\%.
+\text{LossRate}=\frac{500-485}{500}\times100\%=3\%.
 \]
 
-Nếu một số gói còn tới muộn, cần phân biệt **late loss theo deadline** và **mất gói vĩnh viễn trong đường truyền**.
+If some arrive later past deadline, distinguish **late loss** from **permanent transit drops**.
 
-### Bài tập 11 — Burst loss
+### Exercise 11 — Burst Loss
 
-Tổng 100 gói có 5 gói không đến. Trường hợp A mất các gói số 5, 25, 45, 65, 85; trường hợp B mất 30,31,32,33,34. Hai trường hợp có cùng loss rate không? Có cùng tác động audio không?
+Out of 100 packets, 5 fail to arrive. Case A loses packets 5, 25, 45, 65, 85; Case B loses 30, 31, 32, 33, 34. Do they share the same loss rate? Do they impact live audio identically?
 
-**Đáp án:** Cùng loss rate **5%**. Nhưng A có các gói mất rải rác, B có một burst liên tiếp dài **5 gói**. Tác động audio/video phụ thuộc codec, FEC, concealment, packetization và deadline; không thể chỉ từ một tỷ lệ trung bình kết luận chất lượng giống nhau.
+**Answer:** Both have a **5%** loss rate. Yet A has isolated drops while B suffers a **5-packet consecutive burst**. Audio/video impact depends on codecs, FEC, concealment, packetization, and deadlines—never assume equal average loss means equal user quality.
 
-### Bài tập 12 — Phân biệt reorder với loss
+### Exercise 12 — Reordering vs. Loss
 
-Gói đến theo thứ tự 1,2,4,3,5. Có thể kết luận gói 3 bị mất khi vừa nhận gói 4 không?
+Packets arrive in order `1, 2, 4, 3, 5`. Can you declare packet 3 lost the moment packet 4 arrives?
 
-**Đáp án:** Không. Gói 3 đến muộn hơn gói 4 nhưng vẫn có mặt. Đó là **out-of-order arrival**. Cần cửa sổ quan sát hoặc deadline thích hợp trước khi chốt missing sequence.
+**Answer:** No. Packet 3 arrived shortly after packet 4—an **out-of-order arrival**. Wait through an appropriate reorder window or deadline before declaring missing packets lost.
 
-### Bài tập 13 — Tính một metric jitter tự định nghĩa
+### Exercise 13 — Computing a Custom Jitter Metric
 
-One-way delays của bốn gói là 30, 40, 35, 50 ms. Tính trung bình trị tuyệt đối hiệu delay liên tiếp:
+One-way delays of four packets are 30, 40, 35, 50 ms. Compute the mean absolute consecutive delay difference:
 
 \[
 J=\frac{\sum_{i=2}^n|d_i-d_{i-1}|}{n-1}.
 \]
 
-**Đáp án:**
+**Answer:**
 
 \[
 |40-30|=10,\quad|35-40|=5,\quad|50-35|=15.
@@ -2154,60 +2147,60 @@ J=\frac{\sum_{i=2}^n|d_i-d_{i-1}|}{n-1}.
 J=(10+5+15)/3=10\text{ ms}.
 \]
 
-Đây là metric **mean absolute consecutive delay variation** được bài định nghĩa, không mặc định bằng con số jitter của một công cụ RTP.
+This is the **mean absolute consecutive delay variation** defined in this exercise, not automatically identical to an RTP tool's jitter field.
 
-### Bài tập 14 — Cùng mean, jitter khác nhau
+### Exercise 14 — Same Mean, Different Jitter
 
-Hai đường có delay [40,40,40,40] ms và [10,70,10,70] ms. Mean delay mỗi đường là bao nhiêu? Đường nào ổn định hơn?
+Two paths show delays `[40, 40, 40, 40]` ms and `[10, 70, 10, 70]` ms. What is each path's mean delay, and which is steadier?
 
-**Đáp án:** Cả hai mean bằng **40 ms**. Đường thứ nhất không biến thiên theo mẫu; đường thứ hai có dao động 60 ms giữa mỗi cặp liên tiếp. Đường thứ nhất **ổn định hơn** theo các phép đo variation tương ứng, mặc dù mean bằng nhau.
+**Answer:** Both have a **40 ms** mean. Path 1 has zero observed variation; Path 2 swings by 60 ms between every pair. Path 1 is **far steadier** under variation metrics despite matching means.
 
-### Bài tập 15 — BDP
+### Exercise 15 — BDP
 
-Path capacity 200 Mbps và RTT 75 ms. BDP là bao nhiêu megabit và megabyte theo thập phân?
+Path capacity 200 Mbps and RTT 75 ms. What is BDP in decimal megabits and megabytes?
 
-**Đáp án:**
+**Answer:**
 
 \[
-BDP=200\times0{,}075=15\text{ Mb}.
+BDP=200\times0.075=15\text{ Mb}.
 \]
 
 \[
-15\text{ Mb}\div8=1{,}875\text{ MB}.
+15\text{ Mb}\div8=1.875\text{ MB}.
 \]
 
-BDP biểu thị lượng bits in flight tương ứng với rate và RTT, không phải bắt buộc router có buffer 1,875 MB.
+BDP indicates in-flight bits corresponding to that rate and RTT, not a requirement that every router allocate 1.875 MB of queue RAM.
 
-### Bài tập 16 — Window giới hạn throughput
+### Exercise 16 — Window-Bounded Throughput
 
-Một connection có cửa sổ hiệu dụng tối đa 250.000 byte dữ liệu chưa ACK và RTT 100 ms. Trong mô hình lý tưởng, giới hạn throughput theo window là bao nhiêu?
+A connection has at most 250,000 unacknowledged bytes permitted in flight at RTT 100 ms. In an ideal model, what is the window throughput ceiling?
 
-**Đáp án:**
+**Answer:**
 
 \[
-T\lesssim\frac{250\,000\times8}{0{,}1}
-=20\,000\,000\text{ bit/s}=20\text{ Mb/s}.
+T\lesssim\frac{250{,}000\times8}{0.1}
+=20{,}000{,}000\text{ bit/s}=20\text{ Mb/s}.
 \]
 
-Nếu link capacity 100 Mbps, connection có thể bị window giới hạn ở xấp xỉ 20 Mbps, chưa xét yếu tố khác.
+Even on a 100 Mbps link, the window caps a single connection near 20 Mbps before considering other factors.
 
-### Bài tập 17 — Goodput video và tốc độ nạp buffer
+### Exercise 17 — Video Goodput and Buffer Fill Rate
 
-Một luồng video có bitrate trung bình 6 Mb/s; mạng tải segment video với goodput ổn định 15 Mb/s. Trong mô hình không overhead khác, mỗi giây tải tải được bao nhiêu giây nội dung?
+A video stream averages 6 Mb/s; segments download at steady 15 Mb/s goodput. Ignoring extra overhead, how many seconds of video content arrive per second of downloading?
 
-**Đáp án:**
+**Answer:**
 
 \[
-15/6=2{,}5.
+15/6=2.5.
 \]
 
-Tức **khoảng 2,5 giây nội dung trên mỗi giây tải**. Nếu player đồng thời đang phát, tốc độ tăng buffer ròng có thể khoảng 1,5 giây nội dung/giây trong mô hình rất đơn giản. Bitrate biến thiên và cơ chế ABR làm thực tế khác.
+Roughly **2.5 seconds of media per second of transfer**. While playing simultaneously at 1x speed, buffer headroom grows roughly 1.5 seconds of content per wall-clock second in this simple model. Real VBR encoding and ABR shifts complicate actual curves.
 
-### Bài tập 18 — Upload file
+### Exercise 18 — File Upload Time
 
-Một bài nộp 25 MB cần upload qua uplink goodput 5 Mb/s, ổn định. Bỏ qua handshake, server processing và những chi phí khác. Thời gian upload payload là bao nhiêu?
+A 25 MB assignment uploads over a steady 5 Mb/s uplink goodput. Ignoring handshakes and server processing, how long does payload upload take?
 
-**Đáp án:**
+**Answer:**
 
 \[
 25\times8=200\text{ Mb}.
@@ -2217,137 +2210,137 @@ Một bài nộp 25 MB cần upload qua uplink goodput 5 Mb/s, ổn định. B�
 t=200/5=40\text{ s}.
 \]
 
-Tăng download speed trong khi uplink vẫn 5 Mb/s **không làm giảm giới hạn này**.
+Upgrading download speed while uplink remains 5 Mb/s **never shortens this upload bound**.
 
-### Bài tập 19 — API response time
+### Exercise 19 — API Response Time Breakdown
 
-Một giao dịch có:
-- Mạng đi 20 ms.
-- Chờ worker 30 ms.
-- Query DB 200 ms.
-- Mạng về 25 ms.
-- Client render 50 ms.
+A transaction spends:
+- Outbound network: 20 ms.
+- Worker wait: 30 ms.
+- DB query: 200 ms.
+- Return network: 25 ms.
+- Client render: 50 ms.
 
-Tổng thời gian là bao nhiêu? Có thể gọi toàn bộ là network latency không?
+What is total duration? Should the whole total be called network latency?
 
-**Đáp án:**
+**Answer:**
 
 \[
 20+30+200+25+50=325\text{ ms}.
 \]
 
-Không. Chỉ có 20+25 = **45 ms** trong các thành phần được ghi là mạng; 280 ms còn lại là queue, DB và client render. Cần đo thật để xác nhận phân chia trong ứng dụng.
+No. Only 20 + 25 = **45 ms** of the listed breakdown is network transit; the other 280 ms comes from worker queueing, DB execution, and client rendering. Measure real traces to verify component splits.
 
-### Bài tập 20 — Loaded RTT và bufferbloat
+### Exercise 20 — Loaded RTT and Bufferbloat
 
-Khi mạng rảnh, RTT là 18 ms; khi một upload chiếm gần hết uplink, RTT thường tăng lên 280 ms. Điều gì đáng điều tra?
+Idle RTT is 18 ms; during an upload nearly saturating the uplink, RTT rises to 280 ms. What warrants investigation?
 
-**Đáp án:** **Queueing delay dưới tải**, bufferbloat, Wi-Fi contention hoặc những nguồn nghẽn tương ứng. Chênh lệch 262 ms là dấu hiệu RTT tăng mạnh, nhưng không chứng minh duy nhất router nào có lỗi. Cần đo cùng endpoint, phân phối, cả uplink và CPU thiết bị, rồi thử shaping/AQM nếu có quyền quản lý.
+**Answer:** **Queueing delay under load**, bufferbloat, Wi-Fi contention, or equivalent congestion points. A 262 ms jump signals severe queue buildup without pinpointing a single hardware fault by itself. Test the same endpoint, check distributions, verify uplink and CPU, and test shaping/AQM where managed.
 
-### Bài tập 21 — ICMP không phản hồi
+### Exercise 21 — Silent ICMP Hop
 
-Trong traceroute, hop 5 không trả ICMP nhưng hop 6 và đích đều phản hồi nhanh. Có thể khẳng định hop 5 làm mất mọi gói dữ liệu không?
+In traceroute, hop 5 returns no ICMP replies while hop 6 and the destination respond quickly. Can we declare hop 5 drops all packets?
 
-**Đáp án:** Không. Hop 5 có thể lọc/rate-limit phản hồi ICMP control-plane nhưng vẫn chuyển tiếp data-plane bình thường. Cần đo tới đích và theo protocol ứng dụng, không quy lỗi từ một hop không phản hồi.
+**Answer:** No. Hop 5 likely rate-limits or blocks ICMP control-plane responses while forwarding data-plane packets normally. Test destination reachability and app protocols rather than blaming a silent intermediate hop.
 
-### Bài tập 22 — Một flow và nhiều flow
+### Exercise 22 — Single Flow vs. Multi-Flow
 
-Speed test bốn kết nối song song đạt 400 Mbps tổng, nhưng tải file một connection chỉ đạt 80 Mbps. Có mâu thuẫn không?
+A 4-stream speed test hits 400 Mbps total, while a single-connection download achieves 80 Mbps. Is that contradictory?
 
-**Đáp án:** Không nhất thiết. Các flow có thể có giới hạn congestion/receive window, server throttling, CPU, RTT hoặc policy; nhiều kết nối cộng tổng throughput lớn hơn một flow. Cần đo đúng workload và xem metrics trước khi kết luận link bị quảng cáo sai.
+**Answer:** Not necessarily. Individual flows face congestion/receive window bounds, server throttling, CPU limits, RTT effects, or per-flow policies, whereas aggregate streams sum across connections. Benchmark using the real app's connection model before assuming ISP mislabeling.
 
-### Bài tập 23 — Realtime và retry
+### Exercise 23 — Real-Time Deadlines vs. Retries
 
-Một gói audio được gửi lúc t=0 để phát lúc t=100 ms, nhưng tới đích lúc t=180 ms. Gói có thể đã tới mạng thành công; có còn hữu ích cho playout tại 100 ms không?
+An audio packet sent at \(t=0\) for playout at \(t=100\) ms arrives at \(t=180\) ms. Network delivery succeeded—is it still useful for the 100 ms playout frame?
 
-**Đáp án:** Trong mô hình deadline cứng của bài, **không**. Đây là **late packet/late loss đối với ứng dụng**, dù gói không bị drop vật lý. Phát lại sau 100 ms có thể không giúp khung âm thanh đã qua; cần jitter buffer, FEC hoặc concealment theo chính sách.
+**Answer:** Under a hard real-time deadline, **no**. It counts as **late packet / late loss to the app** despite zero physical packet drop. Replaying at 180 ms misses the 100 ms slot; rely on jitter buffers, FEC, or concealment per design.
 
-### Bài tập 24 — Video call có đủ throughput nhưng kém
+### Exercise 24 — High Throughput, Poor Video Call
 
-Người học có download goodput 150 Mb/s, upload 50 Mb/s, nhưng nói chuyện qua camera vẫn bị đứt tiếng. Nêu ít nhất bốn giả thuyết cần kiểm tra.
+A learner measures 150 Mb/s download and 50 Mb/s upload goodput, yet live video audio breaks up. Give at least four hypotheses to inspect.
 
-**Hướng giải:** Jitter/PDV cao; burst packet loss; Wi-Fi interference và link-level retry; bufferbloat khi tải; CPU encode/decode chậm; audio device scheduling; route tới media server kém; phần mềm/VPN. Tốc độ Mbps cao không loại trừ những nguyên nhân ấy.
+**Solution:** High jitter/PDV; burst packet loss; Wi-Fi interference and L2 retries; bufferbloat under concurrent load; overloaded encode/decode CPU; OS audio scheduling stalls; poor route to media relay; VPN/antivirus overhead. High Mbps never prevents these issues.
 
-### Bài tập 25 — Tại sao loss không suy ra throughput tuyến tính?
+### Exercise 25 — Why Loss Does Not Scale Throughput Linearly
 
-Một kết nối TCP đo loss 1% và goodput giảm từ 50 Mbps xuống 15 Mbps. Có thể kết luận công cụ đo sai vì goodput không giảm đúng 1% không?
+A TCP connection experiences 1% loss and goodput drops from 50 Mbps to 15 Mbps. Is the tool broken because goodput didn't fall by exactly 1%?
 
-**Đáp án:** Không. TCP có retransmission, congestion control, RTT và timeout; loss có thể làm tốc độ thay đổi không tuyến tính. Cần xem loại loss (burst hay rải rác), cwnd/rwnd, retransmissions, RTT, server và thời điểm đo.
+**Answer:** No. TCP uses retransmissions, congestion control backoffs, RTT feedback, and timeouts, causing non-linear throughput drops under loss. Inspect loss pattern (burst vs. uniform), `cwnd`/`rwnd`, retransmissions, RTT, server load, and timing.
 
-### Bài tập 26 — Capacity và chia sẻ link
+### Exercise 26 — Capacity Sharing
 
-Một đường bottleneck nominal 60 Mbps được chia bởi tải file, video call và cập nhật phần mềm. Nếu file download chỉ còn 25 Mbps, có thể nói 35 Mbps còn lại chắc chắn đều do video call không?
+A 60 Mbps nominal bottleneck shares traffic among a file download, a video call, and software updates. If the download gets 25 Mbps, can we conclude the video call must be consuming all 35 Mbps?
 
-**Đáp án:** Không. Capacity có thể bị chia giữa nhiều flow, protocol overhead, policy shaping hoặc thiết bị khác; video call thường không cần phần còn lại toàn bộ. Phải đo traffic theo flow/lớp và kiểm tra bottleneck thật trước khi quy lượng sử dụng.
+**Answer:** No. Remaining capacity may be split across software updates, overhead, shaping limits, other devices, or idle headroom under flow fairness. Measure traffic per flow/class and confirm the real bottleneck before attributing bandwidth.
 
-### Bài tập 27 — Chọn metric cho ứng dụng
+### Exercise 27 — Picking Metrics per Application
 
-Hãy chọn các metric chính cho: (a) sao lưu file lớn, (b) video call, (c) API xác nhận nộp bài, (d) video bài học có buffer.
+Select primary metrics for: (a) large file backup, (b) live video call, (c) assignment submission API, (d) buffered VOD lecture.
 
-**Hướng giải:**
+**Solution:**
 
-| Hoạt động | Các metric quan trọng |
+| Activity | Primary Metrics |
 | --- | --- |
-| Sao lưu file | Goodput, completion time, retransmission, transfer error rate |
-| Video call | One-way/end-to-end latency, jitter, late loss, packet loss, audio gaps |
-| API nộp bài | P95/P99 request latency, upload time, success rate, server processing, commit confirmation |
-| Video xem lại | Startup delay, goodput, rebuffer ratio, bitrate adaptation, playback failure |
+| File backup | Goodput, completion time, retransmissions, transfer error rate |
+| Video call | One-way/end-to-end latency, jitter, late loss, packet loss, audio dropouts |
+| Submission API | P95/P99 request latency, upload duration, success rate, server processing, durable commit |
+| Buffered VOD | Startup delay, goodput, rebuffer ratio, bitrate adaptation, playback error rate |
 
-Không chỉ chọn **bandwidth** cho cả bốn bài toán.
+Never rely solely on **bandwidth** across all four workloads.
 
-### Bài tập 28 — Chẩn đoán tổng hợp
+### Exercise 28 — Integrated Diagnosis
 
-Một hệ thống học trực tuyến có các phép đo giả định:
+An online learning setup yields hypothetical telemetry:
 - Download speed test: 200 Mbps.
 - Upload speed test: 12 Mbps.
-- RTT idle tới media server: 30 ms.
-- RTT khi upload bài nộp: 350 ms.
-- Jitter của video call: tăng mạnh trong thời gian upload.
-- Packet loss của media cũng tăng trong cùng cửa sổ.
+- Idle RTT to media server: 30 ms.
+- RTT during assignment upload: 350 ms.
+- Video call jitter surges during the upload.
+- Media packet loss rises in the same window.
 
-Hãy nêu giả thuyết chính, cách kiểm tra và hướng giảm tác động.
+Identify the leading hypothesis, next checks, and mitigation direction.
 
-**Hướng giải:** Có dấu hiệu **uplink bị bão hòa và queueing delay/loss tăng khi tải**, có thể liên quan bufferbloat hoặc tranh airtime Wi-Fi. Kiểm tra thêm:
-1. Đo upload traffic thực và tốc độ đạt được của link.
-2. So RTT/jitter/loss giữa idle và lúc upload trên cùng endpoint.
-3. Thử Ethernet hoặc môi trường Wi-Fi ít nhiễu để tách nguyên nhân.
-4. Kiểm tra queue, shaping/QoS/AQM ở thiết bị có quyền quản lý.
-5. Thử giới hạn tốc độ upload hoặc số phiên upload đồng thời ở mức phù hợp, rồi đo lại media QoE.
+**Solution:** Evidence points to **uplink saturation triggering queueing delay and drops under load**, likely tied to bufferbloat or Wi-Fi airtime contention. Further checks:
+1. Measure actual upload rate vs. real uplink ceiling.
+2. Compare idle vs. upload RTT/jitter/loss to the exact media server.
+3. Test over wired Ethernet or cleaner Wi-Fi to isolate wireless vs. WAN queueing.
+4. Inspect router queues, shaping, QoS, or AQM where managed.
+5. Test capping upload speed or concurrent uploads below link saturation and re-evaluate call QoE.
 
-Không kết luận chắc chắn một thiết bị cụ thể bị lỗi chỉ từ các số đo. **Mục tiêu kiểm chứng** là latency/jitter/loss của cuộc gọi giảm mà việc nộp bài vẫn có tiến triển, chứ không phải chỉ tối đa hóa tổng Mbps.
+Avoid pinning blame on one box without verifying segment metrics. **Validation goal:** call latency, jitter, and loss fall while uploads keep progressing steadily—not maximizing raw headline Mbps.
 
-## 24. Tổng kết
+## 24. Summary
 
-**Băng thông** mô tả năng lực truyền, **thông lượng** là tốc độ thực quan sát, còn **goodput** nhấn mạnh lượng nội dung hữu ích mới đến được ứng dụng. Một đường truyền nominal 1 Gbps không bảo đảm mọi file được tải với 1 Gbps; link bottleneck, RTT, congestion window, receive window, overhead và endpoint đều có thể giới hạn hiệu quả.
+**Bandwidth** describes link transmission capacity, **throughput** measures observed transfer rate at a point, and **goodput** tracks fresh useful payload reaching the application. A nominal 1 Gbps link does not ensure 1 Gbps file downloads; path bottlenecks, RTT, congestion windows, receive windows, protocol overhead, and endpoint speeds all cap efficiency.
 
-**Độ trễ** cần phân tách processing, queueing, serialization và propagation. Cùng một đường link có thể có RTT thấp khi rảnh nhưng RTT cao khi bão hòa vì buffer. Mode tương tác và lượng dữ liệu khác nhau làm **những thành phần latency quan trọng khác nhau**.
+**Latency** splits into processing, queueing, serialization, and propagation delay. One link can deliver tiny RTT when idle yet huge RTT when saturated due to buffer queues. Different interaction modes and payload sizes make **different delay components dominant**.
 
-**Mất gói** có thể xuất hiện bởi congestion, lỗi vô tuyến, policy hoặc overflow ở endpoint. TCP có thể retransmit để khôi phục byte stream nhưng phải trả giá thời gian và goodput. Với audio/video realtime, gói đến sau deadline đôi khi không còn hữu ích. **Jitter** mô tả sự biến thiên thời gian; không phải đồng nghĩa với latency cao, và cần ghi công thức đo thay vì xem đó là một con số phổ quát.
+**Packet loss** arises from congestion, radio errors, filtering policies, or endpoint buffer overflows. TCP retransmissions recover byte streams at the cost of extra delay and lower goodput. In real-time media, late arrivals past playout deadlines act like loss even when delivered. **Jitter** captures timing variability—it is distinct from high constant delay and requires explicit formulas rather than vague comparisons.
 
-Những công thức nền tảng đáng ghi nhớ:
+Key foundational equations:
 
 \[
-Throughput=\frac{BitsCountedAtMeasurementPoint}{Time},
+\text{Throughput}=\frac{\text{BitsCountedAtMeasurementPoint}}{\text{Time}},
 \]
 
 \[
-d_{\text{transmission}}=\frac{PacketBits}{LinkBitrate},
+d_{\text{transmission}}=\frac{\text{PacketBits}}{\text{LinkBitrate}},
 \]
 
 \[
-d_{\text{propagation}}=\frac{Distance}{PropagationSpeed},
+d_{\text{propagation}}=\frac{\text{Distance}}{\text{PropagationSpeed}},
 \]
 
 \[
-BDP=PathCapacity\times RTT,
+BDP=\text{PathCapacity}\times RTT,
 \]
 
 \[
-LossRate=\frac{Sent-ReceivedUnique}{Sent}
+\text{LossRate}=\frac{\text{Sent}-\text{ReceivedUnique}}{\text{Sent}}
 \]
 
-với **mỗi phép tính đều cần hiểu giới hạn mô hình** và dùng đơn vị nhất quán. Trong thực tế, phép đo phải định nghĩa điểm đo, hướng, giao thức, tải, cửa sổ, percentile, trạng thái cache và tiêu chí thành công.
+where **every calculation must respect model assumptions** and consistent units. Real benchmarks must explicitly state measurement point, direction, protocol, load, window, percentiles, cache state, and success definition.
 
-Khi chẩn đoán mạng, hãy hỏi: **“Đang thiếu capacity hay throughput?”, “RTT cao do đường dài hay hàng đợi?”, “Loss xảy ra ở đâu?”, “Gói đến muộn có còn hữu ích không?”, “Jitter tính thế nào?”, “Application/server có giới hạn gì?”, “Metric nào phản ánh đúng trải nghiệm người học?”**.
+When diagnosing networks, ask: **"Are we limited by capacity or achieved throughput?", "Is high RTT caused by physical distance or queues?", "Where are drops occurring?", "Are late packets still usable?", "How is jitter defined?", "What limits live in the server or app?", and "Which metrics reflect real learner experience?"**
 
-Kết hợp các câu hỏi đó với đo đạc có kiểm soát giúp thiết kế và vận hành hệ thống mạng **nhanh khi cần truyền dữ liệu lớn, phản hồi tốt khi tương tác, ổn định khi phát media và đáng tin cậy khi xử lý nghiệp vụ**.
+Combining these questions with controlled measurements lets you design and operate systems that are **fast for bulk transfers, responsive for interaction, steady for live media, and reliable for business transactions**.

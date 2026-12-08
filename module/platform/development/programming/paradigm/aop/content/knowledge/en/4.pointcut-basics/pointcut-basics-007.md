@@ -1,48 +1,48 @@
-# Kết hợp điều kiện bằng phép và, hoặc và phủ định trong Pointcut
+# Combining Conditions with AND, OR, and NOT in Pointcuts
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một **pointcut** mô tả **tập join point** mà tại đó hành vi xuyên suốt (*advice*) sẽ được áp dụng. Trên một hệ thống nhỏ, tiêu chí “mọi lần thực thi của phương thức được đánh dấu cần quan sát” có thể đủ. Trong chương trình thực tế, yêu cầu thường chi tiết hơn: “theo dõi các thao tác ghi **hoặc** các thao tác có marker, **nhưng không** theo dõi mã nội bộ của hệ thống đo lường”. Khi đó, cần **kết hợp điều kiện** bằng ba phép toán logic:
+A **pointcut** describes the **set of join points** at which cross-cutting behavior (*advice*) is applied. On a small system, a criterion such as "every execution of methods marked for observation" may suffice. In real programs, requirements are usually more detailed: "monitor write operations **or** operations with a marker, **but do not** monitor internal instrumentation code." In that case, you need to **combine conditions** using three logical operators:
 
-- **VÀ (AND):** Cả hai điều kiện đều đúng.
-- **HOẶC (OR):** Ít nhất một trong các điều kiện đúng.
-- **PHỦ ĐỊNH (NOT):** Điều kiện được phủ định không đúng.
+- **AND:** Both conditions are true.
+- **OR:** At least one of the conditions is true.
+- **NOT:** The negated condition is not true.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-(chọn thao tác ghi OR chọn thao tác có marker)
-AND NOT chọn thao tác nội bộ
+(select write operations OR select marked operations)
+AND NOT select internal operations
 ```
 
-Đây là **giả mã** minh họa tư duy, không phải cú pháp pointcut có thể dán vào mọi công cụ AOP. Các công cụ có thể dùng `&&`, `||`, `!`, từ khóa `and/or/not`, API predicate hoặc cú pháp khác. Điều phải giữ nguyên là **ngữ nghĩa chọn tập sự kiện** và quy tắc nhóm bằng dấu ngoặc.
+This is **pseudocode** illustrating the reasoning, not pointcut syntax you can paste into every AOP tool. Tools may use `&&`, `||`, `!`, keywords `and`/`or`/`not`, predicate APIs, or other syntax. What must stay intact are **event-set selection semantics** and grouping rules via parentheses.
 
-Sau bài này, bạn có thể tự thiết kế một pointcut ghép, dựng bảng chân trị, dùng De Morgan để diễn giải phủ định, phát hiện điều kiện mâu thuẫn/quá rộng, hiểu giới hạn của phép NOT, và kiểm thử một ví dụ Java 17 hoạt động ở runtime.
+After this lesson, you will be able to design a compound pointcut yourself, build truth tables, apply De Morgan's laws to interpret negations, spot contradictory/overly broad conditions, understand the limits of NOT, and test a working runtime Java 17 example.
 
-## 1. Điều kiện pointcut áp dụng lên cái gì?
+## 1. What Do Pointcut Conditions Apply To?
 
-AOP coi một **join point** là một điểm/sự kiện có thể can thiệp trong quá trình chạy, chẳng hạn một lần *method execution* hoặc một lần *method call*, tùy **join-point model** của công cụ. Một **pointcut** chọn các điểm trong phạm vi mà công cụ hỗ trợ.
+AOP treats a **join point** as an interceptable point or event during execution—for example, a *method execution* or a *method call*, depending on the tool's **join-point model**. A **pointcut** selects points within the scope the tool supports.
 
-Hãy ký hiệu:
+Let us denote:
 
-- \(U\): tập các join point mà ta đang xét và cơ chế có khả năng nhận diện.
-- \(A\): tập các join point thỏa quy tắc A.
-- \(B\): tập các join point thỏa quy tắc B.
-- \(C\): tập các join point thỏa quy tắc C.
+- \(U\): the set of join points we are considering and that the mechanism can recognize.
+- \(A\): the set of join points satisfying rule A.
+- \(B\): the set of join points satisfying rule B.
+- \(C\): the set of join points satisfying rule C.
 
-Ví dụ:
+For example:
 
-- \(A\) = các lần thực thi phương thức thuộc nhóm *storage*.
-- \(B\) = các lần thực thi phương thức được đánh dấu cần theo dõi.
-- \(C\) = các lần thực thi phương thức thuộc nhóm *internal instrumentation*.
+- \(A\) = executions of methods belonging to the *storage* group.
+- \(B\) = executions of methods marked for monitoring.
+- \(C\) = executions of methods belonging to *internal instrumentation*.
 
-Mỗi quy tắc tương ứng với một mệnh đề đúng/sai tại **cùng một join point đang xét**. Điều kiện ghép có ý nghĩa là **lọc giao, hợp hoặc phần bù** của các tập trong \(U\).
+Each rule corresponds to a true/false proposition evaluated at the **same join point under consideration**. A compound condition means **filtering by intersection, union, or complement** of sets inside \(U\).
 
-Quan trọng: \(U\) **không phải tập mọi dòng mã trong dự án**. Nó chỉ bao gồm những điểm thuộc loại được mô hình AOP/cơ chế đang xét hỗ trợ. Một dynamic proxy theo interface có thể quan sát lời gọi đi **qua proxy**, nhưng không tự biến mọi method body và mọi vị trí gọi trong chương trình thành điểm có thể chặn. Vì vậy, `NOT A` không thể làm xuất hiện join point ở những nơi công cụ vốn không quan sát được.
+Important: \(U\) **is not the set of every line of code in the project**. It includes only points of the kinds supported by the AOP model/mechanism under consideration. An interface-based dynamic proxy can observe calls passing **through the proxy**, yet does not automatically turn every method body and every call site in the program into interceptable points. Thus, `NOT A` cannot conjure join points in places the tool cannot observe in the first place.
 
-### 1.1. Một biểu thức tĩnh có thể khớp nhiều lần thực thi
+### 1.1. One Static Expression Can Match Multiple Executions
 
-Đoạn mã:
+Code snippet:
 
 ```java
 for (int i = 0; i < 4; i++) {
@@ -50,19 +50,19 @@ for (int i = 0; i < 4; i++) {
 }
 ```
 
-Chỉ có **một vị trí gọi** trong source nhưng có thể có **bốn sự kiện gọi ở runtime**. Nếu loại join point và đường can thiệp phù hợp, pointcut ghép sẽ được áp dụng đối với những lần thực sự xảy ra. Điều kiện động (ví dụ đối số `i > 1`) có thể đúng ở một số lượt và sai ở những lượt còn lại.
+There is only **one call site** in source, yet there can be **four call events at runtime**. If the join point kind and interception path match, the compound pointcut will apply to occurrences that actually happen. A dynamic condition (e.g., argument `i > 1`) may be true on some iterations and false on others.
 
-Phép toán logic nói “**sự kiện nào được chọn**”, không tự quyết định “**sự kiện sẽ xảy ra bao nhiêu lần**”.
+Boolean logic specifies "**which events are selected**," not "**how many times the event will occur**."
 
-## 2. Phép VÀ (AND): lấy phần giao
+## 2. AND: Taking the Intersection
 
-Định nghĩa trên từng join point:
+Definition per join point:
 
 ```text
-A AND B = true   chỉ khi A=true và B=true
+A AND B = true   only when A=true and B=true
 ```
 
-Theo tập hợp: \(A \land B\) chọn \(A \cap B\).
+In set terms: \(A \land B\) selects \(A \cap B\).
 
 | A | B | A AND B |
 | --- | --- | --- |
@@ -71,50 +71,50 @@ Theo tập hợp: \(A \land B\) chọn \(A \cap B\).
 | true | false | false |
 | true | true | true |
 
-### 2.1. Ví dụ: vừa thuộc phạm vi, vừa có marker
+### 2.1. Example: Both Within Scope and Marked
 
-Giả sử A là “method thuộc nhóm thao tác nhập dữ liệu”, B là “method có marker `@Observed`”. Khi dùng `A AND B`, chỉ những method **đồng thời** đáp ứng hai tiêu chí mới được chọn.
+Suppose A is "method belongs to the data-import group," and B is "method has marker `@Observed`." With `A AND B`, only methods meeting **both** criteria simultaneously are selected.
 
-Điều này chặt hơn từng tiêu chí riêng:
+This is stricter than either criterion alone:
 
-- Một thao tác nhập dữ liệu **không** có marker → bị loại.
-- Một method có marker nhưng thuộc nhóm đo đạc nội bộ → bị loại nếu nó không thuộc nhóm nhập dữ liệu.
-- Một thao tác nhập dữ liệu có marker → được chọn, nếu đúng loại join point và đường can thiệp được hỗ trợ.
+- A data-import operation **without** the marker → excluded.
+- A method with the marker belonging to internal metrics → excluded if it is not in the import group.
+- A data-import operation with the marker → selected, if the join point kind and interception path are supported.
 
-Giả mã:
+Pseudocode:
 
 ```text
-execution(method thuộc nhóm import)
+execution(method in import group)
 AND methodHasMarker("Observed")
 ```
 
-Từ `execution`, `methodHasMarker` ở đây là tên tự mô tả để minh họa; **không phải designator chuẩn cho mọi ngôn ngữ/công cụ AOP**.
+Words like `execution` and `methodHasMarker` here are self-descriptive illustrative names; **they are not standard designators for all AOP languages/tools**.
 
-### 2.2. Hai điều kiện có thể luôn mâu thuẫn
+### 2.2. Two Conditions Can Always Contradict
 
-Nếu A chọn **method-call join point**, B chọn **method-execution join point**, trong một mô hình phân biệt hai loại sự kiện loại trừ nhau, thì `A AND B` không thể đúng với cùng một join point. Việc cả hai có liên quan đến “cùng method” không khiến chúng trở thành cùng loại sự kiện.
+If A selects **method-call join points** and B selects **method-execution join points**, in a model treating the two event kinds as mutually exclusive, `A AND B` can never be true for the same join point. Being related to "the same method" does not make them the same kind of event.
 
-Tương tự:
+Similarly:
 
 ```text
 A AND NOT A
 ```
 
-luôn sai với cùng một sự kiện nếu A là predicate logic nhất quán. Kết quả là **pointcut không chọn điểm nào**, không có nghĩa advice của công cụ đang bị hỏng.
+is always false for the same event if A is a consistent logical predicate. The result is a **pointcut selecting zero points**, not that the tool's advice mechanism is broken.
 
-### 2.3. Lưu ý về điều kiện động
+### 2.3. Note on Dynamic Conditions
 
-Với yêu cầu “method được đánh dấu **và** giá trị đối số phải hợp lệ”, phần marker có thể nhận biết từ metadata, nhưng giá trị đối số chỉ biết theo từng lời gọi runtime. Không phải mọi hệ thống AOP đều hỗ trợ matcher đối số động theo cùng cách. Phép AND là tư duy logic chung; khả năng truy cập đối số và thời điểm đánh giá tùy công nghệ.
+For a requirement like "method is marked **and** argument value is valid," the marker part can be recognized from metadata, whereas the argument value is known only per runtime call. Not all AOP systems support dynamic argument matchers in the same way. AND is general logical thinking; argument accessibility and evaluation timing depend on technology.
 
-## 3. Phép HOẶC (OR): lấy phần hợp
+## 3. OR: Taking the Union
 
-Định nghĩa:
+Definition:
 
 ```text
-A OR B = true   khi A=true, B=true, hoặc cả hai cùng true
+A OR B = true   when A=true, B=true, or both are true
 ```
 
-Theo tập hợp: \(A \lor B\) chọn \(A \cup B\).
+In set terms: \(A \lor B\) selects \(A \cup B\).
 
 | A | B | A OR B |
 | --- | --- | --- |
@@ -123,41 +123,41 @@ Theo tập hợp: \(A \lor B\) chọn \(A \cup B\).
 | true | false | true |
 | true | true | true |
 
-### 3.1. Ví dụ: chọn theo nhóm hoặc marker
+### 3.1. Example: Selecting by Group or Marker
 
-Giả sử:
+Suppose:
 
-- A = các lần thực thi method có tên bắt đầu bằng `create`.
-- B = các lần thực thi method được đánh dấu `@Tracked`.
+- A = executions of methods whose names start with `create`.
+- B = executions of methods marked `@Tracked`.
 
-Biểu thức:
+The expression:
 
 ```text
 methodNameStartsWith("create")
 OR methodHasMarker("Tracked")
 ```
 
-sẽ chọn **cả** phương thức `createDraft` không có marker **lẫn** phương thức `submit` có marker. Một phương thức `createInvoice` đồng thời có marker chỉ được kết luận là **khớp biểu thức OR**; bản thân biểu thức Boolean không nói rằng advice phải chạy **hai lần**.
+will select **both** an unmarked `createDraft` method **and** a marked `submit` method. A `createInvoice` method that also carries the marker is merely **matched by the OR expression**; the Boolean expression itself does not say advice must run **twice**.
 
-**Phân biệt hai việc:**
+**Distinguish two things:**
 
-1. **Một pointcut ghép** `A OR B` gắn với **một advice**: nếu join point khớp cả A và B, về mặt logic nó vẫn là một điểm được chọn bởi pointcut ghép.
-2. **Hai advice/aspect riêng biệt**, một gắn A và một gắn B: nếu cùng join point khớp cả hai, **cả hai advice đều có thể chạy**. Tần suất và thứ tự thực tế còn phụ thuộc engine và cấu hình.
+1. **One compound pointcut** `A OR B` bound to **one advice**: if a join point matches both A and B, logically it is still one point selected by the compound pointcut.
+2. **Two separate advices/aspects**, one bound to A and one bound to B: if the same join point matches both, **both advices can run**. Actual frequency and ordering also depend on the engine and configuration.
 
-Đếm “hai điều kiện true” rồi suy ra “hai lần chạy của một advice” là lỗi logic.
+Counting "two true conditions" and concluding "two executions of a single advice" is a logical error.
 
-### 3.2. OR thường mở rộng phạm vi ngoài dự tính
+### 3.2. OR Often Widens Scope Beyond Intent
 
-Điều kiện `A OR B` chọn **nhiều hoặc bằng** từng tập A, B. Nếu B vô tình là “mọi method public”, OR gần như nuốt toàn bộ giới hạn ở A đối với method public. Cần rà soát nhánh OR có phạm vi rộng nhất.
+The condition `A OR B` selects **at least as many points as** A or B individually. If B accidentally means "every public method," OR virtually swallows A's restriction for public methods. Always audit the widest OR branch.
 
-Một tiêu chí OR cũng có thể đưa vào những method vốn phải loại trừ: nhánh mới thêm sau này có thể khớp chức năng nội bộ, mã chứa dữ liệu nhạy cảm hoặc đường cực kỳ nóng. Vì vậy, trong nhiều thiết kế, nên đặt điều kiện loại trừ **ngoài toàn bộ nhóm OR**.
+An OR criterion can also pull in methods meant to be excluded: a branch added later might match internal functions, code handling sensitive data, or extremely hot paths. Therefore, in many designs, exclusions should be placed **outside the entire OR group**.
 
-## 4. Phép PHỦ ĐỊNH (NOT): lấy phần bù trong tập được xét
+## 4. NOT: Taking the Complement in the Considered Set
 
-Định nghĩa:
+Definition:
 
 ```text
-NOT A = true   khi A=false
+NOT A = true   when A=false
 ```
 
 | A | NOT A |
@@ -165,69 +165,69 @@ NOT A = true   khi A=false
 | false | true |
 | true | false |
 
-Theo tập hợp, NOT A là \(U \setminus A\), phần bù của A **trong tập \(U\)**.
+In set terms, NOT A is \(U \setminus A\), the complement of A **within set \(U\)**.
 
-### 4.1. Dùng NOT để loại trừ mã nội bộ
+### 4.1. Using NOT to Exclude Internal Code
 
-Ví dụ: cần ghi log cho thao tác có marker nhưng không ghi log cho chính bộ logging.
+Example: log operations carrying a marker, but do not log the logging system itself.
 
 ```text
 methodHasMarker("Observed")
 AND NOT belongsToInternalLogging()
 ```
 
-Đây là biểu thức phạm vi có ích vì nó tránh một số vòng lặp reentrant:
+This scoping expression is useful because it avoids certain reentrant loops:
 
 ```text
-advice -> logger -> method nội bộ -> advice -> logger -> ...
+advice -> logger -> internal method -> advice -> logger -> ...
 ```
 
-Tuy nhiên, không phải chỉ cần một phép NOT là đủ bảo đảm tránh mọi đệ quy. Phải xác định logger gọi những method nào, công cụ đang chặn loại join point nào, và liệu có đường gọi phụ trợ khác vẫn lọt vào pointcut.
+However, a single NOT alone is not enough to guarantee avoiding all recursion. You must identify which methods the logger calls, which join point kinds the tool intercepts, and whether other auxiliary call paths still slip into the pointcut.
 
-### 4.2. NOT đơn lẻ rất dễ quá rộng
+### 4.2. Standalone NOT Very Easily Becomes Too Broad
 
 ```text
 NOT methodHasMarker("Internal")
 ```
 
-có thể chọn **mọi join point mà công cụ thấy được** không có marker nội bộ: method nghiệp vụ, utility, thao tác hệ thống, mã mới thêm sau này... Nếu mục đích chỉ là chọn phương thức xử lý lệnh ở module cụ thể, nên giới hạn dương trước:
+can select **every join point the tool can see** that lacks the internal marker: business methods, utilities, system operations, code added later, etc. If the goal is merely selecting command-handling methods in a specific module, impose a positive boundary first:
 
 ```text
 belongsToModule("command")
 AND NOT methodHasMarker("Internal")
 ```
 
-NOT thường có giá trị cao nhất khi dùng như **điều kiện loại trừ rõ ràng** sau một tập chọn dương đủ hẹp.
+NOT has its highest value when used as an **explicit exclusion condition** following a sufficiently narrow positive selection set.
 
-### 4.3. NOT không mở rộng năng lực can thiệp
+### 4.3. NOT Does Not Expand Interception Capability
 
-Nếu công cụ chỉ bắt lời gọi qua proxy, `NOT withinInternalModule()` không làm nó chặn được lời gọi trực tiếp đến target hay field access. Nếu một loại join point chưa được hỗ trợ, phủ định một điều kiện trên loại đó cũng không “đưa loại đó vào \(U\)”. Mọi phép phủ định đều phải hiểu tương đối với **mô hình join point và phạm vi weaving**.
+If the tool intercepts only calls through a proxy, `NOT withinInternalModule()` does not make it intercept direct calls to the target or field accesses. If a join point kind is unsupported, negating a condition on that kind does not "bring that kind into \(U\)." Every negation must be understood relative to the **join-point model and weaving scope**.
 
-## 5. Kết hợp cả ba phép toán: dấu ngoặc quyết định tập kết quả
+## 5. Combining All Three Operators: Parentheses Decide the Result Set
 
-Xét ba điều kiện:
+Consider three conditions:
 
-- **A:** Tên method bắt đầu bằng `create`.
-- **B:** Method được gắn marker `@Tracked`.
-- **C:** Method được gắn marker `@Internal`.
+- **A:** Method name starts with `create`.
+- **B:** Method has marker `@Tracked`.
+- **C:** Method has marker `@Internal`.
 
-Yêu cầu: “Chọn method thuộc nhóm tạo **hoặc** có marker theo dõi, **trừ** method nội bộ”.
+Requirement: "Select methods in the creation group **or** carrying the tracking marker, **except** internal methods."
 
-Viết đúng ý định:
+Written faithfully to intent:
 
 ```text
 (A OR B) AND (NOT C)
 ```
 
-Không đồng nghĩa với:
+Not equivalent to:
 
 ```text
 A OR (B AND (NOT C))
 ```
 
-Trong biểu thức thứ hai, nhánh A **không chịu** điều kiện loại trừ C: một method `createInternal` vừa thỏa A vừa thỏa C vẫn được chọn.
+In the second expression, branch A **is not subject to** the exclusion condition C: a `createInternal` method satisfying both A and C is still selected.
 
-### 5.1. Bảng chân trị để phát hiện sai lầm
+### 5.1. Truth Table to Catch Mistakes
 
 | A | B | C | (A OR B) AND NOT C | A OR (B AND NOT C) |
 | --- | --- | --- | --- | --- |
@@ -240,64 +240,64 @@ Trong biểu thức thứ hai, nhánh A **không chịu** điều kiện loại 
 | true | true | false | true | true |
 | true | true | true | **false** | **true** |
 
-Hai hàng có `A=true`, `C=true` cho thấy hậu quả: biểu thức thứ hai **bỏ qua loại trừ nội bộ** đối với cả nhóm create.
+The two rows with `A=true`, `C=true` show the consequence: the second expression **bypasses the internal exclusion** for the entire `create` group.
 
-### 5.2. Độ ưu tiên và dấu ngoặc
+### 5.2. Precedence and Parentheses
 
-Trong đại số Boolean và những cú pháp thông dụng có ưu tiên toán tử chuẩn, thứ tự thường là:
+In Boolean algebra and common syntaxes with standard operator precedence, the order is usually:
 
-1. **NOT** áp lên biểu thức ngay sau nó.
-2. **AND** liên kết hai mệnh đề.
-3. **OR** hợp các mệnh đề.
+1. **NOT** applies to the expression immediately following it.
+2. **AND** binds two propositions.
+3. **OR** joins propositions.
 
-Vì vậy `A OR B AND NOT C` thường được hiểu là `A OR (B AND (NOT C))`, **không phải** `(A OR B) AND (NOT C)`. Tuy nhiên, không giả định cú pháp hoặc độ ưu tiên của mọi ngôn ngữ pointcut đều giống Java. Đối với pointcut có nhiều toán tử, **luôn dùng dấu ngoặc tường minh** theo đúng tài liệu của công cụ.
+Thus `A OR B AND NOT C` is usually parsed as `A OR (B AND (NOT C))`, **not** `(A OR B) AND (NOT C)`. Nevertheless, do not assume every pointcut language shares Java's syntax or precedence. For pointcuts with multiple operators, **always use explicit parentheses** per the tool's documentation.
 
-Về ý nghĩa, hãy đọc từ ngoài vào trong: “**chọn (A hoặc B), sau đó loại trừ C**”. Cách diễn đạt này thường giúp nhận ra chỗ đặt ngoặc đúng.
+Semantically, read from the outside in: "**select (A or B), then exclude C**." Phrasing it this way usually reveals where parentheses belong.
 
-### 5.3. Dấu ngoặc không quy định thứ tự chạy advice
+### 5.3. Parentheses Do Not Dictate Advice Execution Order
 
-`(A OR B) AND NOT C` là **điều kiện lựa chọn**; nó không nói “chạy A trước B”, “chạy B sau C” hay “AOP sẽ kiểm tra runtime theo thứ tự trái sang phải”. Thứ tự chạy nhiều advice do **precedence/order** và cơ chế weaving quyết định.
+`(A OR B) AND NOT C` is a **selection condition**; it does not mean "run A before B," "run B after C," or "AOP checks at runtime strictly left-to-right." Execution order of multiple advices is decided by **precedence/order** and the weaving mechanism.
 
-Trong một phép tính Boolean Java thuần dùng `&&`/`||`, ngôn ngữ có **short-circuit evaluation** từ trái qua phải. Nhưng không nên áp quy tắc đánh giá biểu thức Java đó cho mọi pointcut DSL hoặc engine tối ưu/weave matcher. Một công cụ có thể giản lược điều kiện tĩnh, sắp xếp lại bộ lọc nội bộ hoặc biến đổi thành cấu trúc khác miễn vẫn giữ **ngữ nghĩa matching** mà nó công bố.
+In pure Java Boolean evaluation using `&&`/`||`, the language specifies left-to-right **short-circuit evaluation**. Do not apply that Java evaluation rule to every pointcut DSL or optimizing/weaving matcher engine. A tool may simplify static conditions, reorder internal filters, or transform into another structure as long as it preserves its documented **matching semantics**.
 
-**Không viết pointcut với ý định tạo side effect dựa trên thứ tự đánh giá predicate**, vì pointcut là công cụ chọn điểm, không phải luồng xử lý nghiệp vụ.
+**Never write pointcuts intending side effects based on predicate evaluation order**, because pointcuts are selection tools, not business workflow control flow.
 
-## 6. Các luật Boolean hữu ích khi thiết kế pointcut
+## 6. Useful Boolean Laws When Designing Pointcuts
 
-Các luật dưới đây đúng với **predicate logic thuần**, tức điều kiện biểu diễn mệnh đề đúng/sai nhất quán trên cùng vũ trụ join point. Kết quả áp dụng thực tế vẫn phải xét năng lực matcher/công cụ.
+The laws below hold for **pure predicate logic**, meaning conditions express consistent true/false propositions over the same join point universe. Practical results still depend on matcher/tool capabilities.
 
-| Luật | Biểu thức tương đương | Ý nghĩa với pointcut |
+| Law | Equivalent Expression | Meaning for Pointcuts |
 | --- | --- | --- |
-| Giao hoán AND | `A AND B = B AND A` | Đổi thứ tự hai tiêu chí không đổi tập join point được chọn. |
-| Giao hoán OR | `A OR B = B OR A` | Đổi nhánh OR không đổi tập được chọn. |
-| Kết hợp AND | `(A AND B) AND C = A AND (B AND C)` | Có thể nhóm lại các tiêu chí bắt buộc. |
-| Kết hợp OR | `(A OR B) OR C = A OR (B OR C)` | Có thể nhóm lại các tập chấp nhận. |
-| Phân phối | `A AND (B OR C) = (A AND B) OR (A AND C)` | Một giới hạn A áp dụng lên cả hai nhánh B, C. |
-| Hấp thụ | `A OR (A AND B) = A` | Nhánh `A AND B` thừa khi đã có A. |
-| Lũy đẳng | `A AND A = A`; `A OR A = A` | Lặp lại tiêu chí không làm nhân số lần chạy advice. |
-| Bù trừ | `A AND NOT A = false`; `A OR NOT A = true` | Điều kiện luôn sai hoặc luôn đúng trong vũ trụ đang xét. |
-| Phủ định kép | `NOT (NOT A) = A` | Hai lần phủ định triệt tiêu nhau. |
+| Commutativity of AND | `A AND B = B AND A` | Swapping two criteria does not change the selected join point set. |
+| Commutativity of OR | `A OR B = B OR A` | Swapping OR branches does not change the selected set. |
+| Associativity of AND | `(A AND B) AND C = A AND (B AND C)` | Required criteria can be regrouped. |
+| Associativity of OR | `(A OR B) OR C = A OR (B OR C)` | Acceptable sets can be regrouped. |
+| Distributivity | `A AND (B OR C) = (A AND B) OR (A AND C)` | One restriction A applies to both branches B and C. |
+| Absorption | `A OR (A AND B) = A` | The `A AND B` branch is redundant when A is already present. |
+| Idempotence | `A AND A = A`; `A OR A = A` | Repeating a criterion does not multiply advice executions. |
+| Complement | `A AND NOT A = false`; `A OR NOT A = true` | Condition is always false or always true in the universe considered. |
+| Double negation | `NOT (NOT A) = A` | Two negations cancel out. |
 
-### 6.1. Hai định luật De Morgan
+### 6.1. De Morgan's Two Laws
 
 ```text
 NOT (A OR B) = (NOT A) AND (NOT B)
 NOT (A AND B) = (NOT A) OR (NOT B)
 ```
 
-Đọc bằng lời:
+Read in words:
 
-- **Không thuộc A hoặc B** nghĩa là **không thuộc A và cũng không thuộc B**.
-- **Không đồng thời thuộc A và B** nghĩa là **ít nhất một trong hai điều kiện không đúng**.
+- **Not in A or B** means **not in A and also not in B**.
+- **Not in both A and B simultaneously** means **at least one of the two conditions is false**.
 
-Ví dụ muốn loại trừ **cả hai nhóm** `Internal` và `Generated`, cách diễn đạt chính xác là:
+For example, to exclude **both groups** `Internal` and `Generated`, the accurate expression is:
 
 ```text
 base
 AND NOT (Internal OR Generated)
 ```
 
-tương đương:
+equivalent to:
 
 ```text
 base
@@ -305,63 +305,63 @@ AND NOT Internal
 AND NOT Generated
 ```
 
-Cách viết sai thường thấy:
+Common wrong expression:
 
 ```text
 base
 AND (NOT Internal OR NOT Generated)
 ```
 
-Biểu thức sai chỉ loại khi **đồng thời** Internal và Generated, còn phần lớn trường hợp chỉ thuộc một nhóm vẫn được chọn.
+The wrong expression excludes only when **both** `Internal` and `Generated` hold simultaneously, whereas most cases belonging to just one group remain selected.
 
-### 6.2. Cần phân biệt tương đương logic và khả năng biên dịch
+### 6.2. Distinguish Logical Equivalence from Compilability
 
-Hai biểu thức có thể tương đương trên giấy nhưng công cụ AOP có thể giới hạn vị trí xuất hiện của toán tử, kiểu designator, ràng buộc biến hoặc binding context. Ví dụ, một số matcher cần một binding nhất quán trong các nhánh OR; tên biến lấy từ một nhánh có thể không sẵn ở nhánh kia. Vì vậy:
+Two expressions may be equivalent on paper, yet an AOP tool can restrict where operators, designator types, variable constraints, or context bindings appear. For example, some matchers require consistent bindings across OR branches; a variable bound in one branch might not be available in the other. Therefore:
 
-1. Chứng minh hai biểu thức cùng tập matching về mặt logic.
-2. Xác minh **cú pháp, binding và join-point model** cho phép biểu diễn chúng.
-3. Kiểm thử bằng các điểm thuộc/không thuộc phạm vi mong muốn.
+1. Prove both expressions yield the same matching set logically.
+2. Verify **syntax, binding, and the join-point model** allow expressing them.
+3. Test with points inside and outside the desired scope.
 
-Không sửa một điểm cắt chỉ vì “rút gọn Boolean chắc chắn tương đương” mà bỏ qua quy tắc binding cụ thể.
+Do not rewrite a pointcut solely because "Boolean simplification is definitely equivalent" while ignoring specific binding rules.
 
-## 7. Biểu thức ghép của pointcut không giống điều kiện nghiệp vụ
+## 7. Compound Pointcut Expressions Are Not Business Rules
 
-Một pointcut chọn **khi nào advice được kích hoạt**. Nó không thay thế quy tắc tính tiền, quyết định trạng thái hay kiểm tra toàn vẹn dữ liệu nghiệp vụ.
+A pointcut selects **when advice is triggered**. It does not replace billing rules, state-transition decisions, or business data integrity checks.
 
-Ví dụ điều kiện nghiệp vụ:
-
-```text
-khách có quyền sửa tài liệu
-AND tài liệu chưa khóa
-AND hạn cập nhật chưa hết
-```
-
-Đây là **quy tắc cấp quyền/thay đổi trạng thái** của domain. Dù có thể biểu diễn bằng AND/OR/NOT, đặt nó hoàn toàn trong advice vô hình sẽ làm khó truy vết và dễ tạo lỗ hổng nếu có đường gọi bypass cơ chế AOP. Hãy dùng domain service/policy và kiểm tra tại biên tin cậy; nếu cần, AOP có thể bổ sung xử lý kỹ thuật ở những điểm đã chứng minh được phạm vi.
-
-Một điểm cắt phù hợp hơn:
+Example of a business condition:
 
 ```text
-(method thuộc nhóm quan sát OR có marker "Observed")
-AND NOT method nội bộ của bộ đo
+customer has permission to edit document
+AND document is not locked
+AND update deadline has not expired
 ```
 
-Biểu thức này nói về **phạm vi thu thập quan sát**, không phải cách quyết định một kết quả nghiệp vụ.
+This is a **domain authorization/state-mutation rule**. Even though it can be written with AND/OR/NOT, hiding it entirely inside invisible advice makes tracing difficult and creates security gaps if any call path bypasses the AOP mechanism. Use domain services/policies and enforce checks at trusted boundaries; if needed, AOP can supplement technical handling at points with proven coverage.
 
-## 8. Ví dụ Java 17 chạy được: dùng OR rồi AND NOT tại runtime
+A more appropriate pointcut:
 
-Java tiêu chuẩn không tự cung cấp một engine pointcut tổng quát. Ta có thể mô phỏng cách **kết hợp predicate** thông qua `java.lang.reflect.Proxy`: mỗi lần caller gọi method qua proxy, handler đánh giá quy tắc:
+```text
+(method in observed group OR has marker "Observed")
+AND NOT internal method of instrumentation
+```
+
+This expression defines **observation collection scope**, not how to decide a business outcome.
+
+## 8. Runnable Java 17 Example: Using OR Then AND NOT at Runtime
+
+Standard Java does not provide a general pointcut engine out of the box. We can simulate **combining predicates** via `java.lang.reflect.Proxy`: whenever a caller invokes a method through the proxy, the handler evaluates the rule:
 
 ```text
 (A OR B) AND NOT C
 
-A = tên method bắt đầu bằng "create"
-B = method interface có @Tracked
-C = method interface có @Internal
+A = method name starts with "create"
+B = interface method has @Tracked
+C = interface method has @Internal
 ```
 
-**Mục đích của ví dụ** là chứng minh kết hợp điều kiện, thứ tự chọn điểm và giới hạn call path. Nó **không** có ngôn ngữ pointcut đầy đủ, không hỗ trợ mọi join point và không biểu diễn được năng lực của các cơ chế weaving khác.
+**The purpose of the example** is demonstrating condition composition, point selection order, and call-path limits. It **does not** provide a full pointcut language, support all join points, or represent the capabilities of other weaving mechanisms.
 
-Tạo tệp `PointcutBooleanDemo.java`:
+Create file `PointcutBooleanDemo.java`:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -490,14 +490,14 @@ public class PointcutBooleanDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac PointcutBooleanDemo.java
 java PointcutBooleanDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 SELECT submit=true
@@ -527,9 +527,9 @@ TARGET submit P2
 RESULT ACCEPTED:P2
 ```
 
-### 8.1. Tính từng dòng của quy tắc
+### 8.1. Evaluating Each Row of the Rule
 
-| Method | A: tên `create...` | B: `@Tracked` | C: `@Internal` | `(A OR B) AND NOT C` |
+| Method | A: name `create...` | B: `@Tracked` | C: `@Internal` | `(A OR B) AND NOT C` |
 | --- | --- | --- | --- | --- |
 | `submit` | false | true | false | **true** |
 | `createDraft` | true | false | false | **true** |
@@ -537,246 +537,246 @@ RESULT ACCEPTED:P2
 | `createInternal` | true | false | true | **false** |
 | `status` | false | false | false | **false** |
 
-- `submit` được chọn nhờ **B** dù không thỏa A.
-- `createDraft` được chọn nhờ **A** dù không thỏa B.
-- `internalSync` có B nhưng bị **NOT C** loại.
-- `createInternal` có A nhưng vẫn bị **NOT C** loại. Đây chính là ca giúp phát hiện viết sai thành `A OR (B AND NOT C)`.
-- `status` không thỏa A hay B nên không được chọn.
+- `submit` is selected via **B** even though it fails A.
+- `createDraft` is selected via **A** even though it fails B.
+- `internalSync` has B, yet is excluded by **NOT C**.
+- `createInternal` has A, yet is still excluded by **NOT C**. This is the exact case that exposes writing `A OR (B AND NOT C)` by mistake.
+- `status` satisfies neither A nor B, so it is not selected.
 
-Handler in `SELECT` cho **mọi method gọi qua proxy** để phục vụ bài học. Trong ứng dụng thật, chi phí của một handler và cách bỏ qua điểm không khớp có thể khác.
+The handler prints `SELECT` for **every method called via the proxy** for instructional purposes. In a real application, handler cost and skipping unmatched points may differ.
 
-### 8.2. Vì sao `submit("")` vẫn phát sinh advice?
+### 8.2. Why Does `submit("")` Still Trigger Advice?
 
-Điều kiện ghép chỉ dựa vào tên method và annotation, **không xét giá trị `id`**. `submit("")` vẫn thỏa B và không thỏa C, nên advice trước chạy; target kiểm tra `id` và ném `IllegalArgumentException`; handler ghi `ADVICE throwing` rồi truyền lại nguyên nhân gốc từ `InvocationTargetException`.
+The compound condition inspects only method name and annotations, **not the value of `id`**. `submit("")` still satisfies B and not C, so before advice runs; the target validates `id` and throws `IllegalArgumentException`; the handler prints `ADVICE throwing` and then rethrows the original cause from `InvocationTargetException`.
 
-Từ đây thấy rõ hai lớp logic:
+This clearly separates two layers of logic:
 
-- **Pointcut:** chọn nơi advice chạy.
-- **Business validation:** quyết định dữ liệu `id` có hợp lệ hay không.
+- **Pointcut:** selects where advice runs.
+- **Business validation:** decides whether `id` data is valid.
 
-Đừng biến pointcut thành nơi ẩn tất cả quy tắc nghiệp vụ.
+Do not turn pointcuts into a place to hide all business rules.
 
-### 8.3. Vì sao `target.submit("P2")` không in SELECT/ADVICE?
+### 8.3. Why Does `target.submit("P2")` Not Print `SELECT`/`ADVICE`?
 
-Lời gọi này đi thẳng vào target, **không qua proxy**. Mặc dù phương thức `submit` trên interface có marker, handler không nhận được sự kiện. Đây là **giới hạn của cách dynamic proxy ở ví dụ**, không phải khẳng định mọi công cụ AOP chỉ quan sát được lời gọi qua proxy.
+This call goes directly to the target, **bypassing the proxy**. Although `submit` on the interface carries the marker, the handler receives no event. This is a **limitation of the dynamic proxy approach in the example**, not a claim that all AOP tools can only observe calls through proxies.
 
-### 8.4. Annotation ở interface, không phải tự kế thừa lên implementation
+### 8.4. Annotations on the Interface Do Not Automatically Inherit to Implementations
 
-`Method` được handler nhận trong ví dụ là method của interface proxy. Điều kiện `method.isAnnotationPresent(...)` tra metadata ở đó. Nếu chuyển `@Tracked` hoặc `@Internal` sang implementation mà **không sửa matcher**, kết quả có thể thay đổi. Cơ chế weaving hoặc matcher khác có thể có quy tắc tìm metadata khác. Khi kiểm thử pointcut theo marker, hãy xác định **nơi annotation được khai báo và nơi matcher tìm kiếm**.
+The `Method` received by the handler in the example is the interface proxy's method. `method.isAnnotationPresent(...)` inspects metadata there. Moving `@Tracked` or `@Internal` onto the implementation without **changing the matcher** can change results. Other weaving or matcher mechanisms may follow different metadata lookup rules. When testing marker-based pointcuts, verify **where annotations are declared and where the matcher looks**.
 
-### 8.5. Một bài thực hành sửa ngoặc
+### 8.5. A Quick Exercise Changing Parentheses
 
-Thử đổi đúng một dòng:
+Try changing just one line:
 
 ```java
 boolean selected = a || (b && !c);
 ```
 
-Bây giờ `createInternal` thỏa A nên được chọn, mặc dù C=true. Bạn sẽ thấy `SELECT createInternal=true` cùng dòng advice trước/sau cho method ấy. Hãy giữ nguyên dữ liệu thử, so sánh kết quả và giải thích bằng hàng chân trị A=true, B=false, C=true. Đây là thử nghiệm minh họa **thay đổi tập matching khi đổi dấu ngoặc**, không phải khuyến khích dùng biểu thức sai.
+Now `createInternal` satisfies A and gets selected even though C=true. You will see `SELECT createInternal=true` along with before/after advice lines for that method. Keep the test inputs unchanged, compare outputs, and explain using the truth-table row A=true, B=false, C=true. This experiment demonstrates **how the matched set shifts when changing parentheses**, not a recommendation to use the wrong expression.
 
-## 9. Khi kết hợp điều kiện tĩnh và điều kiện động
+## 9. Combining Static Conditions and Dynamic Conditions
 
-Công cụ AOP có thể chọn điểm dựa trên:
+An AOP tool can select points based on:
 
-- **Thông tin tĩnh:** chữ ký method, loại join point, package, tên lớp, visibility, annotation đã được nhận diện ở build/weaving.
-- **Thông tin động:** receiver thực, đối số, trạng thái runtime, context hoặc cflow nếu công cụ hỗ trợ.
+- **Static information:** method signature, join point kind, package, class name, visibility, annotations recognized at build/weaving time.
+- **Dynamic information:** actual receiver, arguments, runtime state, context, or `cflow` if supported by the tool.
 
-Giả sử muốn theo dõi nhóm method có marker **và** những lượt có flag `debug=true`:
+Suppose you want to monitor marked methods **and** only invocations where `debug=true`:
 
 ```text
 hasMarker("Tracked")
 AND runtimeDebugFlagIsTrue
 ```
 
-Trong một mô hình hỗ trợ cả hai, cấu trúc method có thể là ứng viên tĩnh nhưng điều kiện debug phải kiểm tra theo **từng lần thực thi**. Nếu có 20 lượt gọi cùng method và debug chỉ true ở 5 lượt, advice sẽ được kích hoạt theo điều kiện đó ở 5 lượt, giả sử mọi lời gọi đi qua cơ chế can thiệp và không có điều kiện phụ khác.
+In a model supporting both, the method structure can be a static candidate while the debug condition must be checked **on each execution**. If there are 20 calls to the same method and debug is true on only 5 of them, advice fires per that condition on those 5 invocations, assuming all calls pass through the interception mechanism and no other conditions interfere.
 
-### 9.1. OR giữa điều kiện tĩnh và động
+### 9.1. OR Between Static and Dynamic Conditions
 
 ```text
 hasMarker("Critical")
 OR runtimeContext("sampled") == true
 ```
 
-Nếu nhánh marker luôn true cho một method, ý nghĩa logic không đòi hỏi nhánh `sampled` ảnh hưởng kết quả chọn method đó. Nhưng bạn **không được giả định** engine đánh giá nhánh động bao nhiêu lần hoặc theo thứ tự nào, trừ khi công cụ có hợp đồng về hành vi ấy.
+If the marker branch is always true for a method, logically the `sampled` branch does not affect whether that method is selected. However, you **must not assume** how many times or in what order the engine evaluates the dynamic branch, unless the tool provides a contract on that behavior.
 
-### 9.2. Binding giá trị cần thống nhất giữa các nhánh
+### 9.2. Value Binding Must Stay Consistent Across Branches
 
-Một số DSL pointcut cho phép “bind” đối số, target hoặc annotation vào tên biến được advice dùng. Khi kết hợp OR, giá trị chỉ được bind ở một nhánh có thể không tồn tại trong nhánh kia. Công cụ có thể từ chối biểu thức hoặc yêu cầu binding tương thích ở mọi nhánh; không phải chỉ ghép Boolean là hợp lệ.
+Some pointcut DSLs allow "binding" arguments, targets, or annotations into variable names used by advice. When combining with OR, a value bound in only one branch might not exist in the other branch. The tool may reject the expression or require compatible bindings across all branches; merely joining Booleans is not always valid.
 
-Ví dụ ý tưởng nguy hiểm:
+Dangerous conceptual example:
 
 ```text
 ( matchArgument(x) OR matchMarker("Tracked") )
--> advice dùng x
+-> advice uses x
 ```
 
-Nếu sự kiện chỉ khớp nhánh marker, `x` đến từ đâu? Phải xử lý theo quy tắc binding cụ thể, hoặc tách pointcut/advice để hợp đồng dữ liệu rõ ràng.
+If an event matches only the marker branch, where does `x` come from? This must follow specific binding rules, or split the pointcut/advice so the data contract stays clear.
 
-## 10. Kiểu dữ liệu của điều kiện: đừng ghép các loại join point không tương thích
+## 10. Condition Types: Do Not Combine Incompatible Join Point Kinds
 
-Các điểm trong AOP có thể được định nghĩa là method call, method execution, field get/set, constructor execution hoặc sự kiện khác, **tùy khả năng công cụ**. Nếu cùng một sự kiện không thể vừa là “call” vừa là “execution” theo model đang dùng, biểu thức:
+Points in AOP can be defined as method calls, method executions, field gets/sets, constructor executions, or other events, **depending on tool capability**. If the same event cannot simultaneously be both a "call" and an "execution" under the model in use, the expression:
 
 ```text
 callOf("save") AND executionOf("save")
 ```
 
-thường có **tập giao rỗng** dù lời gọi và thực thi liên quan đến cùng method. Tên giống nhau không đồng nghĩa hai predicate đúng tại cùng một join point.
+usually has an **empty intersection** even though the call and execution pertain to the same method. Having the same name does not mean two predicates are true at the same join point.
 
-Trong khi đó:
+Meanwhile:
 
 ```text
 executionOf("save") AND insideModule("storage")
 ```
 
-có thể là một tập giao có nghĩa nếu cả hai matcher áp lên cùng loại điểm.
+can be a meaningful intersection if both matchers apply to the same kind of point.
 
-Một quy tắc OR giữa hai loại điểm khác nhau có thể có nghĩa là “chọn điểm call **hoặc** execution” nếu công cụ cho phép. Nhưng điều đó có thể dẫn tới **nhiều điểm can thiệp cho một hành động logic** (một call và một execution); hãy đánh giá ý định ghi log và khả năng đếm trùng.
+An OR rule between two different point kinds may mean "select `call` **or** `execution` points" if the tool permits. Yet that can produce **multiple interception points for a single logical action** (one call and one execution); assess logging intent and duplicate-counting risks.
 
-## 11. Thiết kế pointcut ghép theo quy trình có thể kiểm chứng
+## 11. Designing Compound Pointcuts via a Verifiable Process
 
-### Bước 1: Viết yêu cầu bằng lời trước
+### Step 1: Write the Requirement in Words First
 
-Ví dụ: “Ghi latency cho method có marker `@Observed` **hoặc** thuộc nhóm thao tác nhập dữ liệu, **ngoại trừ** method trong module logging nội bộ”.
+Example: "Record latency for methods with `@Observed` **or** belonging to the data-import group, **excluding** methods in the internal logging module."
 
-Tách thành các mệnh đề:
+Split into propositions:
 
 ```text
-A = có marker Observed
-B = thuộc nhóm import
-C = thuộc module logging nội bộ
+A = has Observed marker
+B = belongs to import group
+C = belongs to internal logging module
 
-Kết quả cần: (A OR B) AND NOT C
+Desired result: (A OR B) AND NOT C
 ```
 
-Cách viết thành ngôn ngữ tự nhiên giúp tránh bỏ sót **phạm vi phủ định**.
+Writing it in natural language helps avoid missing **the scope of negation**.
 
-### Bước 2: Chọn vũ trụ join point
+### Step 2: Choose the Join Point Universe
 
-Nêu rõ đang chọn **method execution** hay **method call** hoặc sự kiện khác. Xác nhận ngôn ngữ/công cụ hỗ trợ loại đó. Xác định liệu điểm mong muốn đi qua proxy, đã được weave hay thuộc cơ chế interception khác. Nếu không, dù Boolean đúng vẫn không có advice ở runtime.
+State clearly whether you are selecting **method execution**, **method call**, or another event. Confirm the language/tool supports that kind. Determine whether the desired points pass through proxies, are woven, or use another interception mechanism. Otherwise, even valid Boolean logic produces no advice at runtime.
 
-### Bước 3: Chỉ rõ từng predicate
+### Step 3: Specify Each Predicate
 
-Mỗi mệnh đề cần một định nghĩa có thể kiểm tra:
+Each proposition needs a testable definition:
 
-- “Thuộc module import” có nghĩa gì: package, namespace, class, marker hay danh sách explicit?
-- “Có marker” được kiểm tra ở declaration nào: interface, implementation hay inherited method?
-- “Nội bộ” gồm cả generated code, logging helper và tác vụ background không?
-- Có cần điều kiện runtime theo tham số, loại đối tượng hoặc request context không?
+- What does "belongs to import group" mean: package, namespace, class, marker, or explicit list?
+- Which declaration is checked for "has marker": interface, implementation, or inherited method?
+- Does "internal" include generated code, logging helpers, and background tasks?
+- Are runtime conditions on parameters, object types, or request context needed?
 
-Định nghĩa mơ hồ tạo pointcut mơ hồ.
+Vague definitions create vague pointcuts.
 
-### Bước 4: Dùng dấu ngoặc thể hiện ý định
+### Step 4: Use Parentheses to Express Intent
 
-Viết đầy đủ `(A OR B) AND (NOT C)` thay vì `A OR B AND NOT C`. Với biểu thức dài, tách các nhóm con thành tên có nghĩa nếu DSL hoặc công cụ hỗ trợ; đừng nhân bản một điều kiện phức tạp khắp nơi.
+Write `(A OR B) AND (NOT C)` in full instead of `A OR B AND NOT C`. For long expressions, extract subgroups into meaningful names if the DSL or tool supports it; do not duplicate a complex condition everywhere.
 
-### Bước 5: Dựng bảng ca kiểm thử tối thiểu
+### Step 5: Build a Minimal Test Case Table
 
-Một điểm cắt có OR và NOT thường cần ít nhất:
+A pointcut with OR and NOT typically needs at least:
 
-| A | B | C | Dự kiến |
+| A | B | C | Expected |
 | --- | --- | --- | --- |
-| false | false | false | Loại vì không đạt nhánh dương. |
-| true | false | false | Chọn nhờ A. |
-| false | true | false | Chọn nhờ B. |
-| true | true | false | Chọn; một pointcut Boolean đã khớp. |
-| true | false | true | Loại vì C. |
-| false | true | true | Loại vì C. |
-| true | true | true | Loại vì C. |
+| false | false | false | Excluded because neither positive branch holds. |
+| true | false | false | Selected via A. |
+| false | true | false | Selected via B. |
+| true | true | false | Selected; one Boolean pointcut matched. |
+| true | false | true | Excluded via C. |
+| false | true | true | Excluded via C. |
+| true | true | true | Excluded via C. |
 
-Trường hợp `A=true, C=true` đặc biệt quan trọng vì dễ lộ lỗi dấu ngoặc.
+The `A=true, C=true` case is especially important because it exposes missing parentheses quickly.
 
-### Bước 6: Kiểm chứng trên đường chạy thực tế
+### Step 6: Verify on Actual Execution Paths
 
-Chạy integration test qua cơ chế AOP thật. Gồm:
+Run integration tests through the real AOP mechanism. Include:
 
-- **Positive:** điểm đúng phải nhận advice; ghi nhận lần và thứ tự phù hợp.
-- **Negative:** điểm không thuộc rule không được tác động; đặc biệt các loại trừ.
-- **Boundary:** overloaded/inherited method, marker tại interface hoặc implementation, lời gọi nội bộ, direct target, async.
-- **Error path:** target ném lỗi; advice ghi nhận đúng nhưng không vô tình đổi exception.
-- **Load:** tập điểm rộng có tạo logging quá nhiều hoặc overhead vượt ngân sách không?
+- **Positive:** valid points must receive advice; verify count and order.
+- **Negative:** points outside the rule must not be affected; especially exclusions.
+- **Boundary:** overloaded/inherited methods, markers on interfaces vs. implementations, internal self-calls, direct targets, async.
+- **Error path:** target throws an exception; advice records accurately without inadvertently changing the exception.
+- **Load:** does a broad point set generate excessive logging or exceed overhead budgets?
 
-Số dòng source khớp không chứng minh tần suất advice runtime; muốn đánh giá chi phí phải đo trên workload thực.
+Matching source line count does not prove runtime advice frequency; measure on realistic workloads to evaluate cost.
 
-## 12. Những lỗi thường gặp khi dùng AND/OR/NOT
+## 12. Common Mistakes When Using AND/OR/NOT
 
-### 12.1. Quên ngoặc khi loại trừ
+### 12.1. Forgetting Parentheses When Excluding
 
-Sai mục tiêu:
+Wrong for the goal:
 
 ```text
 A OR B AND NOT C
 ```
 
-Nếu ngữ nghĩa ưu tiên AND trước OR, nhánh A không bị loại bởi C. Viết:
+If semantics bind AND tighter than OR, branch A is not excluded by C. Write:
 
 ```text
 (A OR B) AND NOT C
 ```
 
-để loại C khỏi **toàn bộ** tập được chọn.
+to exclude C from the **entire** selected set.
 
-### 12.2. Dùng OR thay AND
+### 12.2. Using OR Instead of AND
 
-Muốn chọn “vừa nằm trong module thanh toán **vừa** có marker theo dõi” nhưng viết `A OR B` sẽ chọn cả các method chỉ thỏa một điều kiện. Đây là lỗi **mở rộng phạm vi**, có thể gây ảnh hưởng hệ thống nghiêm trọng nếu advice thay đổi hành vi.
+Wanting "both inside the payment module **and** carrying the tracking marker" yet writing `A OR B` selects methods satisfying only one condition. This is a **scope-widening bug**, which can cause severe system impact if advice alters behavior.
 
-### 12.3. Phủ định không có giới hạn dương
+### 12.3. Negating Without a Positive Bound
 
-`NOT Internal` có thể chọn hầu như toàn bộ điểm khả dụng. Hãy có base rõ ràng, ví dụ `insideApiBoundary AND NOT Internal`.
+`NOT Internal` can select almost every available point. Establish a clear base, such as `insideApiBoundary AND NOT Internal`.
 
-### 12.4. Phủ định nhầm nhóm theo De Morgan
+### 12.4. Negating the Wrong Grouping per De Morgan's Laws
 
-Muốn loại **cả hai loại** A và B nhưng viết `NOT A OR NOT B` là quá rộng. Đúng là `NOT (A OR B)`, tương đương `NOT A AND NOT B`.
+Wanting to exclude **both** A and B yet writing `NOT A OR NOT B` is overly broad. The right form is `NOT (A OR B)`, equivalent to `NOT A AND NOT B`.
 
-### 12.5. Nhầm OR với hai advice độc lập
+### 12.5. Confusing OR with Two Independent Advices
 
-`A OR B` là một phép chọn tập, không phải chỉ dẫn chạy advice hai lần nếu cả A và B đúng. Nếu thực sự có hai aspect/advice độc lập, phân tích thứ tự và tần suất theo cấu hình riêng.
+`A OR B` is a set-selection operation, not an instruction to run advice twice when both A and B hold. If there truly are two independent aspects/advices, analyze ordering and frequency per their separate configuration.
 
-### 12.6. Tin rằng NOT “bắt” điểm chưa được engine hỗ trợ
+### 12.6. Believing NOT "Catches" Points Unsupported by the Engine
 
-Phủ định trên một predicate không biến field access, constructor hay self-invocation ngoài proxy thành sự kiện chặn được. **Join-point model và đường can thiệp là điều kiện tiên quyết.**
+Negating a predicate does not turn field access, constructors, or self-invocation outside proxies into interceptable events. **The join-point model and interception path are prerequisites.**
 
-### 12.7. Cố ý tạo side effect trong predicate
+### 12.7. Intentionally Creating Side Effects in Predicates
 
-Logic pointcut nên diễn tả tiêu chí; không nên dựa vào `A` được “chạy” trước `B` để cập nhật bộ đếm, mở tài nguyên hoặc quyết định nghiệp vụ. Cơ chế matcher có thể tối ưu, cache hoặc đánh giá theo phương pháp riêng.
+Pointcut logic should express criteria; do not rely on `A` "running" before `B` to increment counters, open resources, or make business decisions. The matcher mechanism may optimize, cache, or evaluate in its own way.
 
-### 12.8. Quá nhiều nhánh đặc biệt
+### 12.8. Too Many Special-Case Branches
 
-Biểu thức `(A OR B OR C ...) AND NOT (X OR Y OR Z ...)` có thể khó hiểu, đặc biệt khi nhiều module cùng thêm quy tắc. Hãy định danh nhóm con, tài liệu hóa phạm vi, test riêng các nhánh và kiểm tra lại sau refactor. Không nên tăng độ phức tạp của pointcut chỉ để che giấu workflow nghiệp vụ.
+Expressions like `(A OR B OR C ...) AND NOT (X OR Y OR Z ...)` become hard to understand, especially as multiple modules add rules. Name subgroups, document scope, test branches individually, and re-verify after refactors. Do not inflate pointcut complexity merely to hide business workflows.
 
-## 13. Kiểm tra hiểu biết
+## 13. Check Your Understanding
 
-**Câu 1.** A=true, B=false, C=true. Giá trị của `(A OR B) AND NOT C` và `A OR (B AND NOT C)` là gì?
+**Question 1.** A=true, B=false, C=true. What are the values of `(A OR B) AND NOT C` and `A OR (B AND NOT C)`?
 
-**Đáp án:** Biểu thức thứ nhất false vì C loại toàn bộ; biểu thức thứ hai true vì A đã true.
+**Answer:** The first expression is false because C excludes the whole set; the second is true because A is already true.
 
-**Câu 2.** Bạn muốn mọi điểm thuộc A hoặc B, trừ cả C và D. Chọn biểu thức nào?
+**Question 2.** You want every point in A or B, excluding both C and D. Which expression do you choose?
 
 ```text
 (A OR B) AND NOT (C OR D)
 ```
 
-Biểu thức đó tương đương `(A OR B) AND NOT C AND NOT D` theo De Morgan.
+That expression is equivalent to `(A OR B) AND NOT C AND NOT D` by De Morgan's laws.
 
-**Câu 3.** Vì sao `A OR A` không làm một advice chạy hai lần?
+**Question 3.** Why does `A OR A` not make a single advice run twice?
 
-**Đáp án:** Luật lũy đẳng: `A OR A` chọn cùng tập với A. Chạy nhiều advice hoặc lặp sự kiện runtime là câu chuyện khác.
+**Answer:** Idempotence law: `A OR A` selects the same set as A. Running multiple advices or repeating runtime events is a separate matter.
 
-**Câu 4.** Vì sao `NOT marker("Internal")` có thể nguy hiểm?
+**Question 4.** Why can `NOT marker("Internal")` be dangerous?
 
-**Đáp án:** Nó chọn gần như mọi điểm trong vũ trụ công cụ quan sát được mà không có marker ấy; dễ ảnh hưởng quá nhiều chức năng và tạo overhead, logging dữ liệu không phù hợp.
+**Answer:** It selects nearly every point in the observable universe lacking that marker; easily affects too many functions and creates overhead or inappropriate data logging.
 
-**Câu 5.** Một method có marker phù hợp nhưng được gọi trực tiếp vào target, trong khi hệ thống chỉ dùng interface proxy. Advice có chắc chạy không?
+**Question 5.** A method has the right marker but is called directly on the target while the system uses only interface proxies. Will advice definitely run?
 
-**Đáp án:** Không. Cần đi qua proxy được cấu hình; Boolean match không tự tạo đường chặn.
+**Answer:** No. Calls must go through the configured proxy; a Boolean match does not create an interception path on its own.
 
-**Câu 6.** Một method được gọi mười lần; nhánh điều kiện động A chỉ true trong bốn lượt, B false mọi lượt. Với `A OR B`, advice có thể chạy bao nhiêu lần?
+**Question 6.** A method is called ten times; dynamic condition branch A is true on only four calls, and B is false on all calls. With `A OR B`, how many times can advice run?
 
-**Đáp án:** Bốn nếu engine hỗ trợ matcher động, mọi lượt đi qua đường can thiệp và mỗi lượt khớp kích hoạt advice đúng một lần.
+**Answer:** Four times if the engine supports dynamic matchers, all calls go through the interception path, and each matching call triggers advice once.
 
-**Câu 7.** `callOf("save") AND executionOf("save")` có tự nhiên tương đương với “mọi save” không?
+**Question 7.** Does `callOf("save") AND executionOf("save")` naturally equate to "every save"?
 
-**Đáp án:** Không. Trong mô hình tách call/execution, hai loại join point có thể không cùng đúng trên một sự kiện. Phải chọn loại điểm phù hợp ý định.
+**Answer:** No. In models separating call and execution, both join point kinds cannot simultaneously hold on one event. Choose the point kind matching your intent.
 
-## Kết luận
+## Conclusion
 
-Kết hợp pointcut bằng **AND, OR, NOT** chính là bài toán **lấy giao, lấy hợp và loại trừ** trong một tập join point mà cơ chế AOP có thể quan sát. AND làm hẹp phạm vi; OR làm rộng phạm vi; NOT loại những sự kiện không mong muốn nhưng chỉ trong vũ trụ mà công cụ hỗ trợ. Dấu ngoặc giúp giữ đúng ý định, đặc biệt ở mẫu `(A OR B) AND NOT C`. Hãy luôn kiểm tra cả hai tầng: **logic chọn điểm có đúng không** và **đường thực thi có thật sự đi qua cơ chế can thiệp hay không**. Một pointcut ghép đáng tin là pointcut có bảng chân trị rõ, ca positive/negative và bằng chứng runtime xác thực.
+Combining pointcuts with **AND, OR, and NOT** is fundamentally a problem of taking **intersections, unions, and exclusions** within a set of join points observable by the AOP mechanism. AND narrows scope; OR widens scope; NOT removes unwanted events, though only within the universe supported by the tool. Parentheses preserve intent, especially in the `(A OR B) AND NOT C` pattern. Always verify both layers: **is the selection logic right**, and **do execution paths actually pass through the interception mechanism**. A reliable compound pointcut has a clear truth table, positive/negative cases, and verified runtime evidence.

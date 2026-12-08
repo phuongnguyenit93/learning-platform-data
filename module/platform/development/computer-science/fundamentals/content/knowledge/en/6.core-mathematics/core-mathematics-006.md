@@ -1,289 +1,289 @@
-# Lũy thừa, logarit và ý nghĩa trong chia đôi, mã hóa, tìm kiếm
+# Exponents, Logarithms, and Their Meaning in Halving, Encoding, and Searching
 
-> **Chương:** Toán học cốt lõi  
-> **Phạm vi:** Cách sử dụng lũy thừa và logarit để mô tả số khả năng biểu diễn, mức tăng kích thước bài toán, số lần chia đôi, tìm kiếm nhị phân và các cấu trúc dữ liệu có phân nhánh.
+> **Chapter:** Core Mathematics  
+> **Scope:** Using exponents and logarithms to describe representational capacity, problem-size growth, halving steps, binary search, and branching data structures.
 
-Giả sử một thư viện có **1.000.000 đầu sách**. Nếu tìm lần lượt từng cuốn, có trường hợp phải kiểm tra tới một triệu mã. Nhưng nếu các mã đã được sắp xếp và ta liên tục loại bỏ một nửa vùng tìm kiếm, chỉ khoảng **20 lần so sánh** có thể đủ để xác định cuốn sách hoặc kết luận không có mã cần tìm.
+Suppose a library holds **1,000,000 books**. Scanning sequentially can require checking up to one million codes. Yet if the codes are sorted and we repeatedly discard half of the search range, roughly **20 comparisons** can suffice to locate a book or confirm its absence.
 
-Tại sao khác biệt lớn như vậy? Và nếu cần gán mã nhị phân khác nhau cho một triệu đầu sách thì cần tối thiểu bao nhiêu bit? Cả hai câu hỏi đều có chung một ý tưởng toán học:
+Why is the difference so dramatic? And if we need to assign distinct binary codes to one million books, how many bits are minimally required? Both questions share a single mathematical idea:
 
-- **Lũy thừa** trả lời: nếu một bước nhân số khả năng lên nhiều lần, sau \(k\) bước có bao nhiêu khả năng?
-- **Logarit** trả lời ngược lại: phải nhân hoặc chia lặp lại bao nhiêu bước mới đạt một quy mô cho trước?
+- **Exponents** answer: if each step multiplies the number of possibilities, how many possibilities exist after \(k\) steps?
+- **Logarithms** answer the reverse: how many repeated multiplications or divisions are needed to reach a given scale?
 
-Hiểu hai phép toán này giúp đọc đúng ký hiệu \(O(\log n)\), phân tích tìm kiếm nhị phân, tính độ dài mã hóa, lựa chọn cấu trúc dữ liệu và đánh giá các thuật toán trong khoa học máy tính.
+Understanding these two operations lets us read \(O(\log n)\) accurately, analyze binary search, compute encoding lengths, choose data structures, and evaluate algorithms in computer science.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Tính và diễn giải lũy thừa, logarit; vận dụng các quy tắc biến đổi cơ bản với điều kiện xác định phù hợp.
-2. Giải thích vì sao \(b\) bit cho \(2^b\) mẫu bit và vì sao cần \(\lceil\log_2 N\rceil\) bit để phân biệt \(N\) khả năng đồng đều về mặt định danh.
-3. Suy ra số vòng chia đôi từ một biểu thức có lũy thừa hoặc logarit.
-4. Giải thích điều kiện đúng đắn và số phép so sánh của tìm kiếm nhị phân.
-5. Nhận biết dạng tăng tuyến tính, logarit, đa thức và hàm mũ trong phân tích thuật toán.
-6. Liên hệ logarit với chiều cao cây cân bằng, chỉ mục cơ sở dữ liệu, chia để trị và cách mã hóa thông tin.
+1. Compute and interpret exponents and logarithms; apply basic transformation rules under valid domain conditions.
+2. Explain why \(b\) bits yield \(2^b\) bit patterns and why \(\lceil\log_2 N\rceil\) bits are needed to distinguish \(N\) uniform identifiers.
+3. Derive halving-loop counts from exponential or logarithmic expressions.
+4. Explain the correctness conditions and comparison count of binary search.
+5. Recognize linear, logarithmic, polynomial, and exponential growth patterns in algorithm analysis.
+6. Connect logarithms to balanced tree height, database indexes, divide-and-conquer, and information encoding.
 
-## 2. Lũy thừa: nhân lặp lại
+## 2. Exponents: Repeated Multiplication
 
-Với cơ số \(a\) và số mũ nguyên dương \(k\):
+For base \(a\) and positive integer exponent \(k\):
 
 \[
-a^k=\underbrace{a\times a\times\cdots\times a}_{k\text{ thừa số}}.
+a^k=\underbrace{a\times a\times\cdots\times a}_{k\text{ factors}}.
 \]
 
-Ví dụ:
+Examples:
 
 \[
 2^3=2\times2\times2=8,\qquad 10^4=10\,000.
 \]
 
-Các thuật ngữ:
+Terminology:
 
-- \(a\) là **cơ số** (*base*).
-- \(k\) là **số mũ** (*exponent*).
-- \(a^k\) là giá trị lũy thừa.
+- \(a\) is the **base**.
+- \(k\) is the **exponent**.
+- \(a^k\) is the power value.
 
-Trong toán học, lũy thừa được mở rộng ngoài số mũ nguyên dương. Với \(a\ne0\), \(a^0=1\); với \(a\ne0\) và \(k>0\), \(a^{-k}=1/a^k\). Với \(a>0\), ta còn định nghĩa được \(a^x\) cho số mũ thực \(x\). Bài này tập trung chủ yếu vào cơ số 2 và số mũ nguyên không âm.
+In mathematics, exponentiation extends beyond positive integers. For \(a\ne0\), \(a^0=1\); for \(a\ne0\) and \(k>0\), \(a^{-k}=1/a^k\). For \(a>0\), \(a^x\) is also defined for real exponents \(x\). This lesson focuses mainly on base 2 and non-negative integer exponents.
 
-### 2.1. Quy mô tăng theo lũy thừa của 2
+### 2.1. Scaling by Powers of 2
 
-| Số mũ \(k\) | \(2^k\) | Diễn giải |
+| Exponent \(k\) | \(2^k\) | Interpretation |
 | :---: | ---: | --- |
-| 0 | 1 | Một khả năng (tập chỉ chứa một trường hợp). |
-| 1 | 2 | Hai khả năng. |
-| 2 | 4 | Bốn khả năng. |
-| 3 | 8 | Tám khả năng. |
-| 4 | 16 | Mười sáu khả năng. |
-| 8 | 256 | Số mẫu bit khác nhau của một byte 8 bit. |
-| 10 | 1.024 | Gần \(10^3\), nhưng không bằng \(1.000\). |
-| 16 | 65.536 | Số mẫu bit của 16 bit. |
-| 20 | 1.048.576 | Hơn một triệu khả năng. |
+| 0 | 1 | One possibility (a set with one case). |
+| 1 | 2 | Two possibilities. |
+| 2 | 4 | Four possibilities. |
+| 3 | 8 | Eight possibilities. |
+| 4 | 16 | Sixteen possibilities. |
+| 8 | 256 | Distinct bit patterns in an 8-bit byte. |
+| 10 | 1,024 | Close to \(10^3\), though not equal to \(1,000\). |
+| 16 | 65,536 | Bit patterns of 16 bits. |
+| 20 | 1,048,576 | Over one million possibilities. |
 
-Mỗi lần tăng \(k\) thêm 1, \(2^k\) **nhân đôi**:
+Incrementing \(k\) by 1 **doubles** \(2^k\):
 
 \[
 2^{k+1}=2\cdot2^k.
 \]
 
-Ngược lại, giảm số mũ đi 1 khiến số lượng chia 2. Đây là nguyên lý phía sau các bài toán chia đôi.
+Conversely, decrementing the exponent by 1 halves the count. This is the principle behind halving problems.
 
-### 2.2. Các quy tắc lũy thừa quan trọng
+### 2.2. Important Exponent Rules
 
-Với những giá trị mà biểu thức có nghĩa:
+For values where the expressions are defined:
 
-| Quy tắc | Công thức | Ví dụ |
+| Rule | Formula | Example |
 | --- | --- | --- |
-| Nhân cùng cơ số | \(a^m a^n=a^{m+n}\) | \(2^3\cdot2^4=2^7=128\). |
-| Chia cùng cơ số, \(a\ne0\) | \(a^m/a^n=a^{m-n}\) | \(2^7/2^3=2^4=16\). |
-| Lũy thừa của lũy thừa | \((a^m)^n=a^{mn}\) | \((2^3)^2=2^6=64\). |
-| Lũy thừa của tích | \((ab)^n=a^n b^n\) | \((2\cdot3)^2=4\cdot9\). |
-| Số mũ bằng 0, \(a\ne0\) | \(a^0=1\) | \(2^0=1\). |
-| Số mũ âm, \(a\ne0\) | \(a^{-n}=1/a^n\) | \(2^{-3}=1/8\). |
+| Product of same base | \(a^m a^n=a^{m+n}\) | \(2^3\cdot2^4=2^7=128\). |
+| Quotient of same base, \(a\ne0\) | \(a^m/a^n=a^{m-n}\) | \(2^7/2^3=2^4=16\). |
+| Power of a power | \((a^m)^n=a^{mn}\) | \((2^3)^2=2^6=64\). |
+| Power of a product | \((ab)^n=a^n b^n\) | \((2\cdot3)^2=4\cdot9\). |
+| Zero exponent, \(a\ne0\) | \(a^0=1\) | \(2^0=1\). |
+| Negative exponent, \(a\ne0\) | \(a^{-n}=1/a^n\) | \(2^{-3}=1/8\). |
 
-Đặc biệt, \((a+b)^n\) nói chung **không** bằng \(a^n+b^n\). Chẳng hạn \((2+3)^2=25\), trong khi \(2^2+3^2=13\). Tránh mang các quy tắc nhân sang phép cộng.
+In particular, \((a+b)^n\) does **not** equal \(a^n+b^n\) in general. For example, \((2+3)^2=25\), whereas \(2^2+3^2=13\). Avoid applying multiplication rules to addition.
 
-### 2.3. Khi số cách lựa chọn nhân lên
+### 2.3. When Choices Multiply
 
-Giả sử một mã gồm \(b\) vị trí; mỗi vị trí có hai lựa chọn độc lập là 0 hoặc 1. Theo quy tắc nhân trong phép đếm:
+Suppose a code has \(b\) positions, each independently choosing 0 or 1. By the product rule in counting:
 
 \[
-\underbrace{2\times2\times\cdots\times2}_{b\text{ vị trí}}=2^b.
+\underbrace{2\times2\times\cdots\times2}_{b\text{ positions}}=2^b.
 \]
 
-Với mã gồm 5 bit, có \(2^5=32\) chuỗi khác nhau từ `00000` đến `11111`. Đây là lý do số bit quyết định **khả năng phân biệt các mã**, dù việc những mã ấy mang ý nghĩa gì còn do quy ước biểu diễn.
+For a 5-bit code, there are \(2^5=32\) distinct strings from `00000` to `11111`. This is why bit count determines **how many distinct codes can be distinguished**, even though what those codes mean depends on encoding conventions.
 
-Với mỗi vị trí có \(q\) lựa chọn độc lập và có \(k\) vị trí, số chuỗi độ dài \(k\) là \(q^k\). Nếu điều kiện giữa các vị trí hạn chế nhau, không thể lấy \(q^k\) một cách máy móc.
+If each of \(k\) positions has \(q\) independent choices, there are \(q^k\) strings of length \(k\). If constraints couple different positions, one cannot simply take \(q^k\).
 
-## 3. Logarit: phép toán hỏi ngược lại số mũ
+## 3. Logarithms: Asking Backwards for the Exponent
 
-Nếu
+If
 
 \[
 a^x=N,
 \]
 
-thì
+then
 
 \[
 \boxed{x=\log_a N}.
 \]
 
-**Logarit cơ số \(a\) của \(N\)** là số mũ phải đặt lên \(a\) để được \(N\).
+The **base-\(a\) logarithm of \(N\)** is the exponent to which \(a\) must be raised to obtain \(N\).
 
-Trong miền số thực, cần **\(a>0\), \(a\ne1\) và \(N>0\)** để định nghĩa \(\log_a N\).
+Over real numbers, **\(a>0\), \(a\ne1\), and \(N>0\)** are required to define \(\log_a N\).
 
-Ví dụ:
+Examples:
 
 \[
-\log_2 8=3\quad\text{vì}\quad 2^3=8;
+\log_2 8=3\quad\text{because}\quad 2^3=8;
 \]
 
 \[
-\log_2 1024=10\quad\text{vì}\quad 2^{10}=1024;
+\log_2 1024=10\quad\text{because}\quad 2^{10}=1024;
 \]
 
 \[
-\log_{10}1000=3\quad\text{vì}\quad 10^3=1000.
+\log_{10}1000=3\quad\text{because}\quad 10^3=1000.
 \]
 
-Logarit không nhất thiết là số nguyên:
+Logarithms need not be integers:
 
 \[
-\log_2 10\approx3{,}322
-\quad\text{vì}\quad 2^3<10<2^4.
+\log_2 10\approx3.322
+\quad\text{because}\quad 2^3<10<2^4.
 \]
 
-Nói một cách trực giác, logarit đo **số lần nhân theo một tỷ lệ cố định** để đi từ 1 đến một quy mô mong muốn.
+Intuitively, a logarithm measures **the number of multiplications by a fixed factor** needed to grow from 1 to a target scale.
 
-### 3.1. Những điểm đặc biệt của logarit
+### 3.1. Special Properties of Logarithms
 
-Với \(a>0\), \(a\ne1\):
+For \(a>0\), \(a\ne1\):
 
 \[
 \log_a 1=0,\qquad \log_a a=1.
 \]
 
-Với \(a>1\), hàm \(a^x\) và \(\log_a x\) đều **đồng biến**: giá trị đầu vào tăng thì đầu ra tăng. Với \(0<a<1\), logarit nghịch biến. Trong khoa học máy tính, ta thường dùng cơ số 2, 10 hoặc \(e\), đều lớn hơn 1.
+For \(a>1\), both \(a^x\) and \(\log_a x\) are **strictly increasing**: larger inputs give larger outputs. For \(0<a<1\), logarithms decrease. In computer science, we most often use bases 2, 10, or \(e\), all greater than 1.
 
-Đặc biệt, \(\log_2 0\) **không xác định trong số thực**. Khi biểu diễn số vòng lặp cho đầu vào rỗng, đừng thay \(n=0\) vào \(\log_2 n\) mà không có quy ước riêng.
+In particular, \(\log_2 0\) is **undefined in real numbers**. When expressing loop counts for an empty input, do not substitute \(n=0\) into \(\log_2 n\) without an explicit special-case convention.
 
-### 3.2. Quy tắc tính logarit
+### 3.2. Logarithm Rules
 
-Với \(x>0\), \(y>0\), \(a>0\), \(a\ne1\):
+For \(x>0\), \(y>0\), \(a>0\), \(a\ne1\):
 
-| Quy tắc | Công thức |
+| Rule | Formula |
 | --- | --- |
-| Logarit của tích | \(\log_a(xy)=\log_a x+\log_a y\). |
-| Logarit của thương | \(\log_a(x/y)=\log_a x-\log_a y\). |
-| Logarit của lũy thừa | \(\log_a(x^r)=r\log_a x\) với \(x>0\) và \(r\) thực. |
-| Đổi cơ số | \(\displaystyle\log_a x=\frac{\log_b x}{\log_b a}\), với \(b>0\), \(b\ne1\). |
-| Hai phép toán ngược nhau | \(a^{\log_a x}=x\) với \(x>0\); \(\log_a(a^t)=t\). |
+| Logarithm of a product | \(\log_a(xy)=\log_a x+\log_a y\). |
+| Logarithm of a quotient | \(\log_a(x/y)=\log_a x-\log_a y\). |
+| Logarithm of a power | \(\log_a(x^r)=r\log_a x\) for \(x>0\) and real \(r\). |
+| Change of base | \(\displaystyle\log_a x=\frac{\log_b x}{\log_b a}\), with \(b>0\), \(b\ne1\). |
+| Inverse operations | \(a^{\log_a x}=x\) for \(x>0\); \(\log_a(a^t)=t\). |
 
-Ví dụ:
+Example:
 
 \[
 \log_2(8\cdot16)=\log_2 8+\log_2 16=3+4=7.
 \]
 
-**Không có quy tắc** \(\log_a(x+y)=\log_a x+\log_a y\). Chẳng hạn \(\log_2(2+2)=2\), trong khi \(\log_2 2+\log_2 2=2\) tình cờ bằng nhau; đổi \(x=2,y=4\) thì \(\log_2 6\ne\log_2 2+\log_2 4=3\). Không suy ra quy luật từ một ví dụ trùng hợp.
+**There is no rule** \(\log_a(x+y)=\log_a x+\log_a y\). Although \(\log_2(2+2)=2\) and \(\log_2 2+\log_2 2=2\) happen to match by coincidence, changing to \(x=2,y=4\) gives \(\log_2 6\ne\log_2 2+\log_2 4=3\). Never generalize a rule from a coincidental example.
 
-### 3.3. Đổi cơ số và ý nghĩa trong phân tích thuật toán
+### 3.3. Change of Base and Meaning in Algorithm Analysis
 
-Từ công thức đổi cơ số:
+From the change-of-base formula:
 
 \[
 \log_2 n=\frac{\log_{10}n}{\log_{10}2}
-\approx 3{,}322\,\log_{10}n.
+\approx 3.322\,\log_{10}n.
 \]
 
-Trong ký hiệu Big O, cơ số logarit **cố định lớn hơn 1** chỉ làm thay đổi một hệ số nhân cố định:
+In Big-O notation, any **fixed logarithm base greater than 1** alters only a constant multiplier:
 
 \[
 O(\log_2 n)=O(\log_{10}n)=O(\ln n).
 \]
 
-Vì vậy ta thường viết gọn \(O(\log n)\). Nhưng khi **tính số vòng lặp hay số bit cụ thể**, phải dùng đúng cơ số: chia đôi dùng \(\log_2\), chia thành 10 nhóm mỗi bước dùng \(\log_{10}\) trong mô hình tương ứng.
+Hence we usually write simply \(O(\log n)\). Yet when **computing exact loop counts or bit counts**, you must use the exact base: halving uses \(\log_2\), while 10-way splitting per step uses \(\log_{10}\) in the corresponding model.
 
-## 4. Số nguyên, số bit và biểu diễn nhị phân
+## 4. Integers, Bit Counts, and Binary Representation
 
-Trong máy tính số, các chuỗi bit có thể dùng để biểu diễn số nguyên, mã định danh, ký tự, ảnh, lệnh máy và nhiều loại dữ liệu khác. **Bit** là đơn vị có hai trạng thái 0 hoặc 1; **byte** thường gồm 8 bit.
+In digital computers, bit strings represent integers, identifiers, characters, images, machine instructions, and many other types of data. A **bit** has two states, 0 or 1; a **byte** usually has 8 bits.
 
-### 4.1. \(b\) bit biểu diễn được bao nhiêu giá trị?
+### 4.1. How Many Values Can \(b\) Bits Represent?
 
-Với đúng \(b\) bit, có:
+With exactly \(b\) bits, there are:
 
 \[
 2^b
 \]
 
-mẫu nhị phân khác nhau.
+distinct binary patterns.
 
-Nếu dùng các mẫu ấy để biểu diễn số nguyên **không dấu** theo cách thông dụng, miền giá trị là:
+When those patterns represent **unsigned** integers in the standard way, the value range is:
 
 \[
 0,1,\dots,2^b-1.
 \]
 
-Ví dụ, 8 bit có \(2^8=256\) mẫu, có thể mã hóa các giá trị từ 0 đến 255. Giá trị 256 cần ít nhất **9 bit** nếu biểu diễn như một số nguyên không dấu độc lập.
+For example, 8 bits have \(2^8=256\) patterns, encoding values 0 through 255. Representing 256 as a standalone unsigned integer requires at least **9 bits**.
 
-Điều này không có nghĩa mọi hệ thống bắt buộc dùng kiểu dữ liệu 9 bit: kích thước kiểu số trong ngôn ngữ lập trình và phần cứng phụ thuộc các quy tắc hiện thực, thường là các độ rộng cố định lớn hơn.
+This does not mean every system actually provides a 9-bit integer type: numeric widths in programming languages and hardware follow implementation rules, typically fixed widths that are multiples of bytes.
 
-### 4.2. Cần tối thiểu bao nhiêu bit cho \(N\) khả năng?
+### 4.2. Minimum Bits Needed for \(N\) Possibilities
 
-Nếu cần gán một mã bit có **độ dài cố định** khác nhau cho \(N\) trạng thái và \(N\ge1\), ta cần \(b\) sao cho:
+To assign distinct **fixed-length** bit codes to \(N\) states with \(N\ge1\), we need \(b\) such that:
 
 \[
 2^b\ge N.
 \]
 
-Lấy logarit cơ số 2:
+Taking base-2 logarithms:
 
 \[
 b\ge\log_2 N.
 \]
 
-Do \(b\) là số nguyên không âm, số bit tối thiểu về mặt toán học là:
+Since \(b\) is a non-negative integer, the mathematical minimum bit count is:
 
 \[
 \boxed{b_{\min}=\lceil\log_2 N\rceil}.
 \]
 
-Ký hiệu \(\lceil x\rceil\) là **làm tròn lên** tới số nguyên nhỏ nhất không bé hơn \(x\).
+The notation \(\lceil x\rceil\) denotes the **ceiling** function—the smallest integer not less than \(x\).
 
-| Số khả năng \(N\) | Số bit tối thiểu \(b\) | Giải thích |
+| Possibilities \(N\) | Minimum bits \(b\) | Explanation |
 | ---: | :---: | --- |
-| 1 | 0 | Nếu chỉ có một khả năng đã biết, về lý thuyết không cần bit để phân biệt; định dạng thực tế có thể yêu cầu tối thiểu một bit hoặc một byte. |
+| 1 | 0 | With only one known possibility, theoretically no bit is needed to distinguish; practical formats may still require at least one bit or byte. |
 | 2 | 1 | \(2^1=2\). |
-| 3 | 2 | 1 bit chỉ có 2 mẫu; 2 bit có 4. |
+| 3 | 2 | 1 bit has only 2 patterns; 2 bits have 4. |
 | 8 | 3 | \(2^3=8\). |
 | 9 | 4 | \(2^3<9\le2^4\). |
 | 256 | 8 | \(2^8=256\). |
 | 257 | 9 | \(2^8<257\le2^9\). |
-| 1.000.000 | 20 | \(2^{19}=524.288<10^6\le2^{20}=1.048.576\). |
+| 1,000,000 | 20 | \(2^{19}=524,288<10^6\le2^{20}=1,048,576\). |
 
-**Quan trọng:** đây là số bit tối thiểu để *phân biệt* \(N\) khả năng bằng mã cố định, chưa tính dấu hiệu phân cách, thông tin sửa lỗi, định dạng lưu trữ, nén, bảo mật hay siêu dữ liệu.
+**Important:** this is the minimum bit count to *distinguish* \(N\) possibilities using fixed-width codes, excluding delimiters, error correction, storage framing, compression, security, or metadata.
 
-### 4.3. Số bit của một số nguyên dương
+### 4.3. Bits Needed to Write a Positive Integer
 
-Với \(x\) nguyên dương, số bit tối thiểu để viết chính **giá trị \(x\)** ở hệ nhị phân là:
+For a positive integer \(x\), the minimum number of bits to write **the value \(x\) itself** in binary is:
 
 \[
 \boxed{\lfloor\log_2 x\rfloor+1}.
 \]
 
-Ký hiệu \(\lfloor x\rfloor\) là **làm tròn xuống**.
+The notation \(\lfloor x\rfloor\) denotes the **floor** function.
 
-Ví dụ:
+Examples:
 
-- \(7=111_2\), cần 3 bit; \(\lfloor\log_2 7\rfloor+1=3\).
-- \(8=1000_2\), cần 4 bit; \(\lfloor\log_2 8\rfloor+1=4\).
-- \(255=11111111_2\), cần 8 bit.
-- \(256=100000000_2\), cần 9 bit.
+- \(7=111_2\), needs 3 bits; \(\lfloor\log_2 7\rfloor+1=3\).
+- \(8=1000_2\), needs 4 bits; \(\lfloor\log_2 8\rfloor+1=4\).
+- \(255=11111111_2\), needs 8 bits.
+- \(256=100000000_2\), needs 9 bits.
 
-Đừng nhầm hai bài toán:
+Do not confuse the two problems:
 
-1. **Mã hóa \(N\) trạng thái** cần \(\lceil\log_2 N\rceil\) bit, với các nhãn từ 0 đến \(N-1\).
-2. **Mã hóa giá trị nguyên dương \(x\)** cần \(\lfloor\log_2 x\rfloor+1\) bit.
+1. **Encoding \(N\) states** takes \(\lceil\log_2 N\rceil\) bits, using labels 0 through \(N-1\).
+2. **Encoding a positive integer value \(x\)** takes \(\lfloor\log_2 x\rfloor+1\) bits.
 
-Chúng liên hệ với nhau nhưng \(N\) là **số lượng khả năng**, còn \(x\) là **giá trị lớn nhất cần viết**.
+They are related, yet \(N\) is a **count of possibilities**, whereas \(x\) is the **largest numeric value to write**.
 
-### 4.4. Mã hóa ký tự không đơn giản là một ký tự bằng một byte
+### 4.4. Character Encoding Is Not Simply One Byte Per Character
 
-Mỗi byte có 256 mẫu bit, nhưng không có nghĩa mỗi ký tự Unicode chiếm đúng một byte. Trong UTF-8, số byte dùng cho một điểm mã Unicode có thể từ 1 đến 4. Một ký tự người dùng nhìn thấy đôi khi được tạo bởi nhiều điểm mã Unicode.
+One byte has 256 bit patterns, yet that does not mean every Unicode character takes one byte. In UTF-8, a Unicode code point takes 1 to 4 bytes. A single visible character to a user may also consist of multiple Unicode code points.
 
-Logarit giúp tính **cận dưới về số bit phân biệt mã** khi biết có bao nhiêu ký hiệu cần biểu diễn. Còn số byte thực tế phụ thuộc chuẩn mã hóa, quy tắc biểu diễn, sự phân bố ký hiệu và độ dài biến đổi của mã.
+Logarithms give a **lower bound on bits to distinguish codes** given a symbol count. Actual byte size depends on encoding standards, representation rules, symbol frequencies, and variable-length encodings.
 
-Ví dụ “có 500 ký hiệu khác nhau thì tối thiểu 9 bit để gán mã cố định” không đồng nghĩa “chuỗi 500 ký tự Unicode chỉ tốn 500×9 bit trong UTF-8”.
+For example, "500 distinct symbols require at least 9 bits for fixed-width IDs" does not mean "a 500-character Unicode string uses 500×9 bits in UTF-8".
 
-## 5. Chia đôi và logarit: từ kích thước \(n\) tới 1
+## 5. Halving and Logarithms: From Size \(n\) Down to 1
 
-Giả sử có \(n\) ứng viên. Mỗi bước ta chỉ giữ **tối đa khoảng một nửa** số ứng viên trước đó. Sau \(k\) bước, quy mô xấp xỉ:
+Suppose there are \(n\) candidates. Each step keeps **at most roughly half** of the previous candidates. After \(k\) steps, the scale is approximately:
 
 \[
 \frac{n}{2^k}.
 \]
 
-Muốn kích thước không vượt 1, giải:
+To shrink the size to at most 1, solve:
 
 \[
 \frac{n}{2^k}\le1
@@ -291,17 +291,17 @@ Muốn kích thước không vượt 1, giải:
 \ \Longleftrightarrow\ k\ge\log_2 n.
 \]
 
-Số bước nguyên nhỏ nhất trong mô hình chia đôi lý tưởng là:
+The minimum integer step count in an ideal halving model is:
 
 \[
 \boxed{k=\lceil\log_2 n\rceil},\qquad n\ge1.
 \]
 
-Đây là lý do logarit xuất hiện ở những quá trình **liên tục giảm quy mô theo tỷ lệ cố định**.
+This is why logarithms appear in processes that **repeatedly shrink scale by a constant factor**.
 
-### 5.1. Theo dõi một ví dụ \(n=1000\)
+### 5.1. Tracing an Example \(n=1000\)
 
-| Số lần chia đôi | Số ứng viên còn lại, làm tròn lên |
+| Halving steps | Remaining candidates (rounded up) |
 | :---: | ---: |
 | 0 | 1000 |
 | 1 | 500 |
@@ -315,62 +315,62 @@ Số bước nguyên nhỏ nhất trong mô hình chia đôi lý tưởng là:
 | 9 | 2 |
 | 10 | 1 |
 
-Vì \(2^9=512<1000\le1024=2^{10}\), cần 10 bước để giảm về tối đa một ứng viên trong cách làm tròn lên này.
+Because \(2^9=512<1000\le1024=2^{10}\), 10 steps reduce 1000 down to at most one candidate under ceiling rounding.
 
-Nếu ban đầu đã có \(n=1\), số lần **chia đôi để còn một ứng viên** là 0. Tuy nhiên, kiểm tra ứng viên cuối để biết nó có phải đáp án vẫn có thể cần **một phép so sánh**. Số bước *thu hẹp tập* và số lần *so sánh với đáp án* là hai đại lượng gần nhau nhưng không luôn bằng nhau.
+If we start with \(n=1\), **zero halving steps** are needed to reach one candidate. However, checking that final candidate against the target may still require **one comparison**. The number of *range-narrowing steps* and the number of *target comparisons* are closely related, yet not always equal.
 
-### 5.2. Không phải cứ có vòng lặp là \(O(\log n)\)
+### 5.2. Not Every Loop Is \(O(\log n)\)
 
-Xét ba vòng lặp:
+Compare three loops:
 
 ```python
-# Tuyến tính: giảm 1 sau mỗi bước
+# Linear: decreases by 1 each step
 x = n
 while x > 0:
     x -= 1
 
-# Logarit: giảm còn khoảng một nửa sau mỗi bước
+# Logarithmic: roughly halves each step
 x = n
 while x > 1:
     x //= 2
 
-# Logarit: tăng gấp đôi sau mỗi bước
+# Logarithmic: doubles each step
 x = 1
 while x < n:
     x *= 2
 ```
 
-Vòng đầu thực hiện \(n\) lần nên là \(O(n)\). Hai vòng sau thực hiện khoảng \(\log_2 n\) lần khi \(n\ge1\) nên là \(O(\log n)\). Ta phải xem **biến điều khiển thay đổi thế nào**, không chỉ nhìn vào sự xuất hiện của vòng lặp.
+The first loop runs \(n\) times, so it is \(O(n)\). The latter two run roughly \(\log_2 n\) times for \(n\ge1\), so they are \(O(\log n)\). You must examine **how the control variable changes**, not merely the presence of a loop.
 
-Với vòng lặp giảm bằng phép chia nguyên `x //= 2`, khi \(n\ge1\), số vòng bằng \(\lfloor\log_2 n\rfloor\); riêng vòng tăng gấp đôi từ 1 tới ít nhất \(n\) thực hiện \(\lceil\log_2 n\rceil\) lần. Hai con số có thể khác nhau một bước vì điều kiện dừng và cách làm tròn.
+For the halving loop with integer division `x //= 2`, when \(n\ge1\), the iteration count is \(\lfloor\log_2 n\rfloor\); for the doubling loop from 1 up to at least \(n\), it runs \(\lceil\log_2 n\rceil\) times. The two counts can differ by 1 due to termination conditions and rounding.
 
-## 6. Tìm kiếm nhị phân: biến phép chia đôi thành thuật toán
+## 6. Binary Search: Turning Halving into an Algorithm
 
-**Tìm kiếm nhị phân** (*binary search*) tìm một giá trị trong **dãy đã sắp xếp** bằng cách so sánh giá trị cần tìm với phần tử giữa, rồi loại bỏ nửa không thể chứa kết quả.
+**Binary search** locates a value in a **sorted sequence** by comparing the target with the middle element and discarding the half that cannot contain the answer.
 
-Giả sử mảng tăng dần:
+Suppose an ascending array is:
 
 ```text
-Chỉ số:  0    1    2    3    4    5    6    7
-Giá trị: 3    7   12   18   25   31   44   50
+Index:   0    1    2    3    4    5    6    7
+Value:   3    7   12   18   25   31   44   50
 
-Tìm 31:
-  So sánh với 25 (vị trí 4) -> 31 lớn hơn, bỏ vị trí 0..4.
-  So sánh với 44 (vị trí 6) -> 31 nhỏ hơn, bỏ vị trí 6..7.
-  So sánh với 31 (vị trí 5) -> tìm thấy.
+Search for 31:
+  Compare with 25 (index 4) -> 31 is larger, discard indices 0..4.
+  Compare with 44 (index 6) -> 31 is smaller, discard indices 6..7.
+  Compare with 31 (index 5) -> found.
 ```
 
-Mỗi lần so sánh với phần tử giữa, thuật toán có thể kết luận cả một khoảng không cần tìm nữa **nhờ giả định mảng đã sắp xếp**.
+Each midpoint comparison allows the algorithm to eliminate an entire interval **thanks to the sorted-array precondition**.
 
-### 6.1. Cài đặt Python với khoảng nửa mở
+### 6.1. Python Implementation with Half-Open Intervals
 
-Trong đoạn mã sau, ta giữ vùng ứng viên theo khoảng chỉ số \([left,right)\), nghĩa là **bao gồm `left` nhưng không bao gồm `right`**:
+In the code below, the candidate region is tracked as the half-open index interval \([left,right)\), meaning **`left` is included while `right` is excluded**:
 
 ```python
 def tim_nhi_phan(a: list[int], target: int) -> int | None:
-    """Trả về chỉ số của một phần tử bằng target, hoặc None.
+    """Return the index of an element equal to target, or None.
 
-    Tiền điều kiện: a đã được sắp xếp không giảm.
+    Precondition: a is sorted in non-decreasing order.
     """
     left = 0
     right = len(a)
@@ -394,257 +394,257 @@ assert tim_nhi_phan(du_lieu, 19) is None
 assert tim_nhi_phan([], 19) is None
 ```
 
-**Tại sao công thức tính giữa lại là `left + (right - left) // 2`?** Trong Python, số nguyên không tràn theo độ rộng máy cố định, nhưng với nhiều ngôn ngữ dùng số nguyên độ rộng cố định, cách viết này giúp tránh nguy cơ tràn khi cộng trực tiếp `left + right`. Vẫn cần bảo đảm `left` và `right` hợp lệ theo kiểu dữ liệu sử dụng.
+**Why write the midpoint formula as `left + (right - left) // 2`?** In Python, integers do not overflow fixed machine widths, but in languages with fixed-width integers this idiom avoids overflow when adding `left + right` directly. One must still ensure `left` and `right` are valid for the integer type used.
 
-### 6.2. Vì sao thuật toán đúng?
+### 6.2. Why Is the Algorithm Correct?
 
-Một cách chứng minh là dùng **bất biến vòng lặp**:
+One proof uses a **loop invariant**:
 
-> Nếu `target` tồn tại trong mảng, thì có ít nhất một vị trí chứa nó trong khoảng ứng viên hiện tại \([left,right)\).
+> If `target` exists in the array, at least one index containing it lies within the current candidate interval \([left,right)\).
 
-Ban đầu khoảng chứa toàn bộ mảng, nên bất biến đúng.
+Initially the interval covers the whole array, so the invariant holds.
 
-- Nếu `a[mid] == target`, trả về một chỉ số đúng.
-- Nếu `a[mid] < target`, do mảng không giảm, mọi vị trí từ `left` đến `mid` có giá trị không lớn hơn `a[mid]`, nên đều nhỏ hơn `target`. Ta được quyền bỏ cả đoạn này: `left = mid + 1`.
-- Nếu `a[mid] > target`, mọi vị trí từ `mid` trở đi trong khoảng hiện tại có giá trị không nhỏ hơn `a[mid]`, nên không thể là đáp án; đặt `right = mid`.
+- If `a[mid] == target`, a valid index is returned.
+- If `a[mid] < target`, since the array is non-decreasing, every index from `left` to `mid` has value at most `a[mid]`, hence strictly less than `target`. We can safely discard that entire prefix: `left = mid + 1`.
+- If `a[mid] > target`, every index from `mid` onward in the current interval has value at least `a[mid]`, so none can be the answer; set `right = mid`.
 
-Mỗi vòng không kết thúc đều **giảm độ dài khoảng**, do đó thuật toán dừng. Nếu khoảng rỗng mà chưa tìm thấy, theo bất biến không còn vị trí nào có thể chứa giá trị cần tìm, nên trả `None` là hợp lý.
+Every non-terminating iteration **strictly shrinks the interval length**, so the algorithm terminates. If the interval becomes empty without finding the target, by the invariant no index can hold it, so returning `None` is correct.
 
-Với mảng có giá trị trùng lặp, thuật toán trả về **một vị trí bất kỳ có giá trị khớp**, không bảo đảm trả vị trí đầu tiên hay cuối cùng. Bài toán tìm biên trái/phải cần một biến thể với bất biến và điều kiện so sánh phù hợp.
+With duplicate values, this implementation returns **an arbitrary matching index**, not necessarily the first or last occurrence. Finding left/right boundaries requires a variant with an adapted invariant and comparison condition.
 
-### 6.3. Độ phức tạp và số phép so sánh
+### 6.3. Complexity and Comparison Count
 
-Với mỗi lần truy cập giữa và so sánh có chi phí \(O(1)\), vùng ứng viên giảm khoảng một nửa sau mỗi vòng. Vì vậy:
+With \(O(1)\) midpoint access and comparison, the candidate range roughly halves every iteration. Hence:
 
 \[
 \boxed{T(n)=O(\log n)}
 \]
 
-cho thời gian tìm kiếm, và \(O(1)\) bộ nhớ phụ trợ cho phiên bản lặp ở trên.
+search time, and \(O(1)\) auxiliary space for the iterative version above.
 
-**Số vòng tối đa cụ thể:** với \(n\ge1\), trong thuật toán hiện tại, số lần xét phần tử giữa ở trường hợp xấu nhất là:
+**Exact worst-case iteration bound:** for \(n\ge1\), in the algorithm above, the maximum number of midpoint checks is:
 
 \[
 \boxed{\lceil\log_2(n+1)\rceil}.
 \]
 
-| Số phần tử \(n\) | Số vòng xét phần tử giữa tối đa |
+| Number of elements \(n\) | Maximum midpoint iterations |
 | ---: | ---: |
 | 1 | 1 |
 | 2 | 2 |
 | 3 | 2 |
 | 8 | 4 |
 | 100 | 7 |
-| 1.000 | 10 |
-| 1.000.000 | 20 |
-| 1.024 | 11 |
+| 1,000 | 10 |
+| 1,000,000 | 20 |
+| 1,024 | 11 |
 
-Đừng nhầm công thức này với \(\lceil\log_2 n\rceil\) của bài toán **chia tới khi còn một ứng viên**. Thuật toán còn phải **xét ứng viên cuối**; với \(n=1\), không cần chia đôi nhưng vẫn cần một lần xét phần tử.
+Do not confuse this formula with \(\lceil\log_2 n\rceil\) for **halving down to one candidate**. The algorithm must still **inspect the final candidate**; for \(n=1\), no halving is needed, yet one element check is still required.
 
-Số vòng ở bảng là số lần lấy phần tử giữa để xét. Một vòng có thể thực hiện cả phép kiểm tra bằng nhau và phép so sánh nhỏ hơn; vì vậy nếu đếm **từng phép toán so sánh** ở mức câu lệnh, con số có thể lớn hơn số vòng nhưng vẫn có bậc \(O(\log n)\).
+The count in the table is the number of midpoint probes. A single iteration may execute both an equality check and a less-than comparison; thus counting **individual comparison instructions** can be higher than the iteration count, though still \(O(\log n)\).
 
-### 6.4. Điều kiện để được chia đôi
+### 6.4. Conditions Required for Halving
 
-Tìm kiếm nhị phân **không** tự hoạt động đúng trên một danh sách chưa sắp xếp. Nó cần:
+Binary search does **not** work properly on an unsorted list. It requires:
 
-1. Các phần tử có quan hệ so sánh nhất quán với thứ tự dùng để sắp xếp.
-2. Có thể truy cập phần tử giữa hiệu quả; mảng thường hỗ trợ truy cập theo chỉ số \(O(1)\).
-3. Dữ liệu được sắp xếp theo đúng khóa đang tìm và không bị thay đổi làm phá vỡ điều kiện trong quá trình tìm.
+1. Elements have a comparison relation consistent with the sorting order.
+2. Midpoint access is efficient; arrays typically support \(O(1)\) indexed access.
+3. Data is sorted by the exact search key and is not mutated in a way that breaks order during the search.
 
-Nếu phải sắp xếp lần đầu chỉ để tìm một giá trị, chi phí sắp xếp có thể lớn hơn việc quét tuyến tính một lần. Tìm nhị phân đặc biệt hữu ích khi dữ liệu **đã có thứ tự** hoặc có **nhiều lần truy vấn** trên dữ liệu ít thay đổi.
+If you have to sort from scratch just for a single lookup, sorting cost can exceed a single linear scan. Binary search shines when data is **already sorted** or receives **many queries** over rarely changing data.
 
-Với danh sách liên kết, việc tìm phần tử giữa có thể tốn \(O(n)\) vì không truy cập trực tiếp theo chỉ số; đừng áp công thức \(O(\log n)\) cho toàn bộ thời gian nếu chi phí truy cập giữa không còn \(O(1)\).
+On a linked list, reaching the middle takes \(O(n)\) because direct indexing is unavailable; do not apply \(O(\log n)\) total time when midpoint access is no longer \(O(1)\).
 
-## 7. Từ tìm kiếm nhị phân đến “tìm đáp án bằng nhị phân”
+## 7. From Binary Search to "Binary Search on the Answer"
 
-Ta không nhất thiết phải tìm một phần tử trong mảng. Có thể tìm **ngưỡng nhỏ nhất** thỏa một điều kiện **đơn điệu**.
+We do not have to search for an element in an array. We can search for the **smallest threshold** satisfying a **monotonic** predicate.
 
-Ví dụ: cần bao nhiêu bit để mã hóa ít nhất \(N\) trạng thái? Điều kiện:
+Example: how many bits are needed to encode at least \(N\) states? Condition:
 
 \[
 P(b): 2^b\ge N.
 \]
 
-Với \(N>0\), nếu \(P(b)\) đúng thì \(P(b+1)\) cũng đúng. Điều kiện này **đơn điệu theo \(b\)**, nên có thể tìm ngưỡng nhỏ nhất bằng tìm kiếm nhị phân trên miền số nguyên.
+For \(N>0\), if \(P(b)\) holds then \(P(b+1)\) also holds. This condition is **monotonic in \(b\)**, so the smallest threshold can be found via binary search over integers.
 
-Về mặt toán học:
+Mathematically:
 
 \[
 b_{\min}=\lceil\log_2 N\rceil.
 \]
 
-Trong tình huống khác, có thể không có công thức logarit đóng. Ta vẫn dùng binary search trên đáp án khi xây được một phép kiểm tra **tính khả thi đơn điệu**.
+In other settings, there may be no closed-form logarithm. We can still apply binary search on the answer whenever we can construct a **monotonic feasibility check**.
 
-Ví dụ, “nếu một máy xử lý được \(k\) công việc trong \(t\) giây, nó có xử lý được trong \(t+1\) giây không?” Chỉ khi điều kiện khả thi được định nghĩa hợp lý và thực sự đơn điệu, việc chia đôi miền thời gian mới có cơ sở đúng đắn.
+For example, "if a machine can complete \(k\) jobs in \(t\) seconds, can it also complete them in \(t+1\) seconds?" Only when feasibility is properly defined and truly monotonic is halving the time interval justified.
 
-### 7.1. Sai lầm khi bỏ qua tính đơn điệu
+### 7.1. Pitfall When Ignoring Monotonicity
 
-Giả sử \(P(x)\) đúng ở \(x=2\), sai ở \(x=3\), lại đúng ở \(x=4\). Nếu cứ coi mọi giá trị phía sau điểm đúng cũng đúng, thuật toán có thể bỏ sót đáp án. Tìm nhị phân theo ngưỡng phải dựa trên bằng chứng rằng miền có dạng:
+Suppose \(P(x)\) is true at \(x=2\), false at \(x=3\), and true again at \(x=4\). Assuming every value after a true point is also true causes the algorithm to miss answers. Threshold binary search requires evidence that the domain has the pattern:
 
 ```text
 False False False ... False | True True True ... True
 ```
 
-hoặc dạng ngược lại, tùy quy ước. Sự đơn điệu là điều kiện quyết định, không phải chỉ việc có thể chia khoảng số thành hai.
+or the reverse, depending on convention. Monotonicity is the decisive requirement, not merely the ability to split a numeric interval in half.
 
-## 8. Cây cân bằng, phân nhánh và chỉ mục dữ liệu
+## 8. Balanced Trees, Branching, and Data Indexes
 
-Tìm nhị phân trên mảng là một cách giảm nửa số khả năng. Cấu trúc cây còn tổ chức dữ liệu thành nhiều tầng phân nhánh.
+Binary search on an array is one way to halve possibilities. Tree structures organize data into multi-level branching hierarchies.
 
-### 8.1. Cây nhị phân
+### 8.1. Binary Trees
 
-Một cây nhị phân đầy đủ tới độ sâu \(h\), nếu gốc ở độ sâu 0, có tối đa:
+A complete binary tree down to depth \(h\), with the root at depth 0, has at most:
 
 \[
 1+2+4+\cdots+2^h=2^{h+1}-1
 \]
 
-nút, và tối đa \(2^h\) nút ở tầng sâu \(h\).
+nodes, and at most \(2^h\) nodes at depth \(h\).
 
-Vì số nút theo độ sâu có thể tăng theo lũy thừa 2, chiều cao cần để chứa nhiều nút trong một cây **được giữ cân bằng** thường tăng theo \(\log_2 n\).
+Because node capacity grows as a power of 2 with depth, the height needed to store many nodes in a tree **kept balanced** typically grows as \(\log_2 n\).
 
 ```mermaid
 flowchart TD
-    R["Gốc"] --> A["Nhánh trái"]
-    R --> B["Nhánh phải"]
-    A --> C["Lá 1"]
-    A --> D["Lá 2"]
-    B --> E["Lá 3"]
-    B --> F["Lá 4"]
+    R["Root"] --> A["Left branch"]
+    R --> B["Right branch"]
+    A --> C["Leaf 1"]
+    A --> D["Leaf 2"]
+    B --> E["Leaf 3"]
+    B --> F["Leaf 4"]
 ```
 
-Ví dụ, sau khoảng 20 mức phân nhánh nhị phân có thể phân biệt tới \(2^{20}\approx1{,}05\) triệu đường đi tới lá nếu các nhánh được sử dụng đầy đủ.
+For example, after roughly 20 binary branching levels, a full tree can distinguish \(2^{20}\approx1.05\) million leaf paths.
 
-**Chú ý:** cây **không cân bằng** có thể thoái hóa thành một chuỗi dài, cao \(O(n)\). Khi đó tìm trong cây tìm kiếm nhị phân có thể mất \(O(n)\), dù tên cấu trúc có chữ “nhị phân”. Các cây cân bằng như AVL hoặc red-black duy trì ràng buộc để chiều cao là \(O(\log n)\).
+**Note:** an **unbalanced** tree can degenerate into a long chain of height \(O(n)\). Searching in such a binary search tree can take \(O(n)\), even though the structure's name contains "binary". Self-balancing trees like AVL or red-black trees maintain invariants keeping height \(O(\log n)\).
 
-### 8.2. Cây nhiều nhánh và chỉ mục cơ sở dữ liệu
+### 8.2. Multi-Way Trees and Database Indexes
 
-Trong bộ nhớ ngoài, việc đọc một trang dữ liệu từ ổ lưu trữ thường đắt hơn vài phép so sánh trong CPU. Vì thế hệ quản trị cơ sở dữ liệu thường dùng cấu trúc chỉ mục cây nhiều nhánh, chẳng hạn **B-tree/B+ tree**.
+In external storage, reading a data page from disk is usually far costlier than a few CPU comparisons. Consequently, database management systems commonly use multi-way index trees such as **B-trees / B+ trees**.
 
-Nếu mỗi bước chọn được trong khoảng \(B\) nhánh với \(B>1\), chiều cao lý tưởng để phân biệt \(n\) trường hợp có dạng:
+If each step branches roughly \(B\) ways with \(B>1\), the ideal height to distinguish \(n\) items has the form:
 
 \[
 h\approx\log_B n.
 \]
 
-Ví dụ lý tưởng với \(B=100\) và \(n=1.000.000\):
+Idealized example with \(B=100\) and \(n=1,000,000\):
 
 \[
-100^3=1.000.000,
+100^3=1,000,000,
 \]
 
-nên chỉ khoảng ba tầng phân nhánh có thể đủ về mặt số lượng đường đi. **Đây không phải dự đoán chính xác rằng mọi truy vấn cơ sở dữ liệu cần đúng ba lần đọc đĩa**: chiều cao thực phụ thuộc dung lượng trang, độ đầy nút, khóa, cấu trúc lá, bộ nhớ đệm và kế hoạch truy vấn.
+so roughly three branching levels can suffice in path count. **This is not a literal prediction that every database query performs exactly three disk reads**: actual height depends on page size, node fill factor, key length, leaf structure, buffer caching, and query plans.
 
-Logarit giải thích xu hướng chiều cao tăng chậm, còn hiệu năng thực phải đo trên hệ quản trị và dữ liệu cụ thể.
+Logarithms explain the slow-growing height trend, while actual performance must be measured on the specific DBMS and dataset.
 
-## 9. Lũy thừa và mã hóa thông tin
+## 9. Exponents and Information Encoding
 
-### 9.1. Số bit tối thiểu và lượng thông tin
+### 9.1. Minimum Bits and Information Content
 
-Nếu có \(N\) khả năng **đều có thể xảy ra** và muốn phân biệt chúng, một lựa chọn trong \(N\) khả năng tương ứng với khoảng:
+If there are \(N\) **equally likely** possibilities to distinguish, specifying one of those \(N\) outcomes corresponds to roughly:
 
 \[
 \log_2 N
 \]
 
-**bit thông tin** theo mô hình các khả năng đồng xác suất.
+**bits of information** under an equiprobable model.
 
-Ví dụ, một đồng xu công bằng có hai kết quả cho 1 bit thông tin mỗi lần tung. Ba lần tung độc lập tạo \(2^3=8\) chuỗi có cùng xác suất, tương ứng với 3 bit.
+For example, a fair coin has two outcomes, providing 1 bit of information per toss. Three independent tosses yield \(2^3=8\) equally likely sequences, corresponding to 3 bits.
 
-Nếu các kết quả **không đồng xác suất**, không thể chỉ nhìn số lượng kết quả rồi kết luận mỗi kết quả mang lượng thông tin như nhau. Trong lý thuyết thông tin, với các xác suất \(p_i>0\), entropy Shannon là:
+If outcomes are **not equally likely**, counting possibilities alone does not imply every outcome carries equal information. In information theory, for probabilities \(p_i>0\), Shannon entropy is:
 
 \[
 H(X)=-\sum_i p_i\log_2 p_i.
 \]
 
-Các kết quả có xác suất bằng 0 đóng góp 0 theo quy ước giới hạn \(0\log 0=0\). Với \(N\) kết quả đồng xác suất \(p_i=1/N\), ta thu được:
+Outcomes with probability 0 contribute 0 by the limit convention \(0\log 0=0\). For \(N\) equiprobable outcomes \(p_i=1/N\), this reduces to:
 
 \[
 H(X)=\log_2 N.
 \]
 
-Entropy là **lượng thông tin trung bình theo mô hình xác suất**, không đồng nghĩa độ dài của mọi mã thực tế, không mô tả đầy đủ ý nghĩa của một thông điệp và không tự bảo đảm tính bí mật.
+Entropy is the **average information under a probability model**; it does not equal every practical code length, capture the semantic meaning of a message, or automatically guarantee secrecy.
 
-### 9.2. Mã cố định và mã có độ dài thay đổi
+### 9.2. Fixed-Length and Variable-Length Codes
 
-Nếu 5 trạng thái được gán các mã **độ dài cố định**, cần ít nhất:
-
-\[
-\lceil\log_2 5\rceil=3\text{ bit}.
-\]
-
-Có 8 mã 3 bit, trong đó có thể dành 5 mã cho 5 trạng thái và 3 mã còn lại chưa dùng.
-
-Nếu một số trạng thái xuất hiện thường xuyên hơn, có thể sử dụng mã **độ dài thay đổi** để giảm số bit trung bình, miễn là thiết kế cho phép giải mã không nhập nhằng và có cấu trúc phù hợp. Ví dụ, mã tiền tố (*prefix code*) không để một mã hoàn chỉnh là tiền tố của mã khác, giúp ghép chuỗi mã và giải mã tuần tự.
-
-Giảm độ dài trung bình phụ thuộc xác suất xuất hiện, chi phí lưu bảng mã và nhiều yếu tố khác. Không thể mã hóa **mọi** chuỗi tùy ý thành chuỗi ngắn hơn bằng một phép mã hóa một-một mà vẫn khôi phục đầy đủ: đó là hệ quả của nguyên lý đếm số chuỗi đầu vào/đầu ra.
-
-### 9.3. Số bit không tự bảo đảm độ an toàn
-
-Một bộ mã có thể có \(2^{128}\) giá trị khác nhau về mặt lý thuyết. Điều đó **không đủ** để kết luận mã truy cập an toàn nếu người dùng chỉ chọn những chuỗi dễ đoán, nguồn ngẫu nhiên kém hoặc hệ thống làm lộ mã qua lỗi xử lý.
-
-Logarit và số lượng khả năng cung cấp cách tính **không gian tìm kiếm**, nhưng độ khó đoán thực tế phụ thuộc phân bố giá trị, thông tin kẻ tấn công biết, giới hạn thử và nhiều thuộc tính hệ thống.
-
-## 10. Tăng theo hàm mũ và tăng theo logarit: hai chiều ngược nhau
-
-Hai quan hệ thường gặp:
+If 5 states are assigned **fixed-length** codes, we need at least:
 
 \[
-f(n)=2^n \quad\text{và}\quad g(n)=\log_2 n.
+\lceil\log_2 5\rceil=3\text{ bits}.
 \]
 
-- \(2^n\) **tăng rất nhanh** theo \(n\): tăng \(n\) thêm 1 làm số khả năng nhân đôi.
-- \(\log_2 n\) **tăng rất chậm** theo \(n\): nhân đôi \(n\) chỉ tăng logarit thêm 1.
+There are 8 three-bit codes, of which 5 can be assigned to the 5 states and 3 left unused.
 
-| \(n\) | \(n\) | \(\log_2 n\) xấp xỉ | \(2^n\) |
+If some states occur more frequently, **variable-length** codes can reduce average bit count, provided the design enables unambiguous decoding and has suitable structure. For example, a **prefix code** ensures no complete codeword is a prefix of another, allowing concatenated codes to be decoded sequentially.
+
+Reducing average length depends on occurrence probabilities, code-table overhead, and other factors. One cannot losslessly compress **every** arbitrary string into a shorter string via a one-to-one mapping: that follows from counting input and output strings.
+
+### 9.3. Bit Length Alone Does Not Guarantee Security
+
+A code space may theoretically have \(2^{128}\) values. That **is not enough** to conclude an access token is secure if users pick predictable strings, the random source is weak, or the system leaks codes through error handling.
+
+Logarithms and possibility counts measure **search-space size**, while actual unpredictability depends on value distribution, attacker knowledge, rate limiting, and broader system properties.
+
+## 10. Exponential vs. Logarithmic Growth: Opposite Directions
+
+Two recurring relationships:
+
+\[
+f(n)=2^n \quad\text{and}\quad g(n)=\log_2 n.
+\]
+
+- \(2^n\) **grows extremely fast** with \(n\): incrementing \(n\) by 1 doubles the possibilities.
+- \(\log_2 n\) **grows extremely slowly** with \(n\): doubling \(n\) increases the logarithm by only 1.
+
+| \(n\) | \(n\) | Approx. \(\log_2 n\) | \(2^n\) |
 | ---: | ---: | ---: | ---: |
 | 1 | 1 | 0 | 2 |
 | 2 | 2 | 1 | 4 |
 | 4 | 4 | 2 | 16 |
 | 8 | 8 | 3 | 256 |
-| 10 | 10 | 3,32 | 1.024 |
-| 16 | 16 | 4 | 65.536 |
-| 20 | 20 | 4,32 | 1.048.576 |
+| 10 | 10 | 3.32 | 1,024 |
+| 16 | 16 | 4 | 65,536 |
+| 20 | 20 | 4.32 | 1,048,576 |
 
-Các cột này không phải chi phí của một thuật toán cụ thể; chúng cho thấy tốc độ tăng toán học. Khi \(n\) lớn, khác biệt giữa \(O(\log n)\), \(O(n)\) và \(O(2^n)\) trở nên đặc biệt quan trọng.
+These columns are not costs of a specific algorithm; they show mathematical growth rates. For large \(n\), the gap between \(O(\log n)\), \(O(n)\), and \(O(2^n)\) becomes decisive.
 
-### 10.1. Tại sao duyệt mọi tập con thường là hàm mũ?
+### 10.1. Why Is Enumerating All Subsets Usually Exponential?
 
-Cho \(n\) phần tử. Mỗi phần tử có hai lựa chọn: **thuộc tập con** hoặc **không thuộc tập con**. Có tổng cộng:
+Given \(n\) elements, each element has two choices: **in the subset** or **not in the subset**. There are:
 
 \[
 2^n
 \]
 
-tập con khác nhau, kể cả tập rỗng và toàn bộ tập.
+distinct subsets in total, including the empty set and the full set.
 
-Nếu thuật toán cần xét **tất cả tập con**, số trường hợp đã là \(2^n\) trước khi tính chi phí xử lý mỗi trường hợp. Khi tăng từ \(n=20\) lên \(n=30\), số tập con tăng:
+If an algorithm examines **all subsets**, there are already \(2^n\) cases before accounting for the work per case. Going from \(n=20\) to \(n=30\) multiplies the subset count by:
 
 \[
-\frac{2^{30}}{2^{20}}=2^{10}=1024\text{ lần}.
+\frac{2^{30}}{2^{20}}=2^{10}=1024\text{ times}.
 \]
 
-Đó là **bùng nổ tổ hợp**. Một số bài toán có thể tránh duyệt hết nhờ cấu trúc, quy hoạch động, cắt tỉa hoặc phương pháp khác; không nên mặc định mọi bài toán liên quan tới tập con đều cần \(O(2^n)\).
+That is **combinatorial explosion**. Some problems avoid exhaustive enumeration via structure, dynamic programming, pruning, or other methods; never assume every subset-related problem inherently takes \(O(2^n)\).
 
-### 10.2. So sánh các bậc độ phức tạp
+### 10.2. Comparing Complexity Orders
 
-| Dạng tăng | Ví dụ | Trực giác |
+| Growth form | Example | Intuition |
 | --- | --- | --- |
-| \(O(1)\) | Đọc một phần tử mảng theo chỉ số hợp lệ. | Không phụ thuộc vào độ dài mảng theo mô hình truy cập ngẫu nhiên. |
-| \(O(\log n)\) | Tìm nhị phân trên mảng có thứ tự. | Mỗi bước giảm không gian tìm theo tỷ lệ cố định. |
-| \(O(n)\) | Quét toàn bộ danh sách. | Thêm một phần tử có thể cần thêm một thao tác. |
-| \(O(n\log n)\) | Một số thuật toán sắp xếp dựa trên so sánh, như merge sort. | Nhiều tầng chia đôi, mỗi tầng làm tổng cộng \(O(n)\) công việc. |
-| \(O(n^2)\) | So sánh mọi cặp phần tử trong một thuật toán đơn giản. | Số cặp tăng theo bậc hai. |
-| \(O(2^n)\) | Liệt kê mọi tập con của \(n\) phần tử. | Thêm một phần tử làm số trường hợp nhân đôi. |
+| \(O(1)\) | Reading an array element at a valid index. | Independent of array length in a random-access model. |
+| \(O(\log n)\) | Binary search on a sorted array. | Each step shrinks the search space by a fixed ratio. |
+| \(O(n)\) | Scanning an entire list. | Adding an element can require one more operation. |
+| \(O(n\log n)\) | Certain comparison-based sorts, such as merge sort. | Logarithmic halving levels, each doing \(O(n)\) total work. |
+| \(O(n^2)\) | Comparing every pair of elements in a simple algorithm. | Pair count grows quadratically. |
+| \(O(2^n)\) | Enumerating all subsets of \(n\) elements. | Adding one element doubles the number of cases. |
 
-Big O mô tả **cận trên tăng trưởng tiệm cận** trong mô hình chi phí và phạm vi đã nêu, không phải số giây hay số bước chính xác cho mọi đầu vào. Hai thuật toán có cùng Big O vẫn có thể khác nhau nhiều vì hằng số, cấu trúc dữ liệu, bộ nhớ đệm và chi phí truy xuất.
+Big-O describes an **asymptotic upper bound** under the stated cost model and scope, not exact seconds or step counts for every input. Two algorithms with the same Big-O can still differ markedly due to constant factors, data structures, cache locality, and memory access costs.
 
-### 10.3. Logarit xuất hiện trong chia để trị
+### 10.3. Logarithms in Divide-and-Conquer
 
-Một thuật toán chia một bài toán thành hai bài toán con cỡ khoảng \(n/2\), rồi giải và ghép kết quả. Ví dụ, với **merge sort**:
+An algorithm splits a problem into two subproblems of size roughly \(n/2\), solves them, and merges results. For example, in **merge sort**:
 
 ```text
-Kích thước n
+Size n
   ├─ n/2
   │   ├─ n/4
   │   └─ n/4
@@ -653,26 +653,26 @@ Kích thước n
       └─ n/4
 ```
 
-Số tầng chia khoảng \(\log_2 n\). Nếu tổng công việc **ghép** ở mỗi tầng là \(O(n)\), tổng thời gian khoảng \(O(n\log n)\).
+There are about \(\log_2 n\) split levels. If total **merge** work per level is \(O(n)\), total time is roughly \(O(n\log n)\).
 
-**Không phải** mọi thuật toán chia đôi đều chỉ mất \(O(\log n)\): tìm nhị phân chọn **một** nửa để xử lý tiếp, còn merge sort xử lý **cả hai** nửa và tốn công ghép. Muốn suy luận độ phức tạp, phải đếm số nhánh được giải và công việc ở từng tầng.
+**Not** every halving algorithm is \(O(\log n)\): binary search recurses on **one** half, whereas merge sort processes **both** halves and pays merge overhead. To deduce complexity, count both the number of active branches and the work at every level.
 
-## 11. Lũy thừa nhanh: logarit còn giúp tính toán số mũ
+## 11. Fast Exponentiation: Logarithms Also Speed Up Power Computation
 
-Ta cần tính \(a^k\) với \(k\) là số nguyên không âm. Nhân \(a\) liên tục \(k\) lần cần \(O(k)\) phép nhân. Nhưng có thể dùng:
+Suppose we need \(a^k\) for non-negative integer \(k\). Multiplying \(a\) repeatedly \(k\) times takes \(O(k)\) multiplications. Instead, use:
 
 \[
 a^{2m}=(a^m)^2,\qquad
 a^{2m+1}=a\,(a^m)^2.
 \]
 
-Vì số mũ được chia đôi qua mỗi bước, ta có thuật toán **bình phương và nhân** (*exponentiation by squaring*).
+Because the exponent halves at each step, we get **exponentiation by squaring**.
 
 ```python
 def luy_thua_nhanh(a: int, k: int) -> int:
-    """Tính a**k với k nguyên không âm."""
+    """Compute a**k for non-negative integer k."""
     if k < 0:
-        raise ValueError("Số mũ phải không âm")
+        raise ValueError("Exponent must be non-negative")
 
     ket_qua = 1
     co_so = a
@@ -692,34 +692,34 @@ assert luy_thua_nhanh(3, 5) == 243
 assert luy_thua_nhanh(7, 0) == 1
 ```
 
-Số vòng lặp chỉ là \(O(\log(k+1))\), thay vì \(O(k)\) của cách nhân từng bước. **Giới hạn của nhận định:** đây là số phép nhân theo mô hình mỗi phép nhân có chi phí hằng. Khi kết quả là số nguyên cực lớn, mỗi phép nhân số lớn có chi phí tăng theo số bit của toán hạng; thời gian chạy thực tế phải tính thêm chi phí số học đa chính xác.
+The loop runs only \(O(\log(k+1))\) iterations instead of \(O(k)\) step-by-step multiplications. **Scope limit:** this counts multiplications assuming each multiplication has constant cost. When the result is a huge integer, each big-integer multiplication costs more as operand bit length grows; actual runtime must account for multiprecision arithmetic cost.
 
-Với số mũ và số nguyên rất lớn, cách thực hiện trong các ngôn ngữ và thư viện số có thể dùng các thuật toán khác. Mục tiêu ví dụ là minh họa nguyên tắc **giảm số mũ bằng chia đôi**.
+For very large exponents and integers, languages and math libraries may use additional algorithms. This example illustrates the principle of **halving the exponent**.
 
-## 12. Tính logarit và số bit trong chương trình
+## 12. Computing Logarithms and Bit Counts in Code
 
-### 12.1. Logarit bằng số thực và sai số
+### 12.1. Floating-Point Logarithms and Precision Error
 
-Python cung cấp `math.log2(x)` để tính logarit cơ số 2 dưới dạng số thực. Ví dụ:
+Python provides `math.log2(x)` to compute base-2 logarithms as floating-point values. Example:
 
 ```python
 import math
 
 print(math.log2(1024))  # 10.0
-print(math.log2(10))    # xấp xỉ 3.321928
+print(math.log2(10))    # approximately 3.321928
 ```
 
-Tuy nhiên, khi cần **số bit chính xác cho một số nguyên rất lớn**, nên ưu tiên phép tính số nguyên thay vì làm tròn kết quả dấu phẩy động. Sai số làm tròn gần lũy thừa của 2 có thể dẫn tới số bit sai nếu dùng `ceil(log2(...))` một cách bất cẩn.
+However, when you need the **exact bit count of a very large integer**, prefer integer arithmetic rather than rounding floating-point results. Rounding errors near powers of 2 can yield the wrong bit count if `ceil(log2(...))` is used carelessly.
 
-### 12.2. `bit_length()` và công thức số nguyên chính xác
+### 12.2. `bit_length()` and Exact Integer Formulas
 
-Trong Python, với số nguyên không âm \(x\), `x.bit_length()` trả số bit cần thiết để biểu diễn \(x\) ở dạng nhị phân không dấu; với `x=0`, kết quả là 0.
+In Python, for a non-negative integer \(x\), `x.bit_length()` returns the number of bits needed to represent \(x\) in unsigned binary; for `x=0`, it returns 0.
 
 ```python
 def bit_cho_so_trang_thai(n: int) -> int:
-    """Số bit tối thiểu để đặt mã cố định cho n trạng thái."""
+    """Minimum bits to assign fixed-width codes for n states."""
     if n < 1:
-        raise ValueError("Số trạng thái phải dương")
+        raise ValueError("Number of states must be positive")
     return (n - 1).bit_length()
 
 
@@ -732,76 +732,76 @@ assert (255).bit_length() == 8
 assert (256).bit_length() == 9
 ```
 
-Vì \(n-1\) là **mã lớn nhất** trong tập mã \(0,1,\ldots,n-1\), công thức `(n - 1).bit_length()` đúng bằng \(\lceil\log_2 n\rceil\) cho \(n\ge1\), và không phụ thuộc sai số dấu phẩy động.
+Because \(n-1\) is the **largest code** in \(0,1,\ldots,n-1\), `(n - 1).bit_length()` equals \(\lceil\log_2 n\rceil\) exactly for \(n\ge1\), without floating-point rounding error.
 
-Đối với một định dạng truyền dữ liệu, kết quả 0 bit ở \(n=1\) có thể không đủ: định dạng phải quy định ít nhất bao nhiêu byte, cách nhận biết thông điệp và cách ghép các trường. **Cận dưới lý thuyết** khác với **kích thước bản ghi thực tế**.
+For a wire transmission format, a 0-bit result at \(n=1\) may not suffice: the format must specify minimum byte counts, message framing, and field layout. **Theoretical lower bounds** differ from **actual record sizes**.
 
-### 12.3. Không nhầm logarit với độ rộng kiểu dữ liệu
+### 12.3. Do Not Confuse Logarithms with Data Type Width
 
-Nếu một chương trình có tối đa 300 trạng thái, ta suy ra cần 9 bit để phân biệt theo cách mã hóa cố định tối thiểu. Nhưng nếu nền tảng chỉ cung cấp kiểu số nguyên 8, 16, 32, 64 bit, nhà phát triển có thể chọn 16 bit hoặc một cấu trúc mã hóa khác.
+If a program has at most 300 states, we deduce 9 bits are needed for minimal fixed-length codes. Yet if the platform only offers 8-, 16-, 32-, and 64-bit integers, a developer might pick 16 bits or another encoding structure.
 
-Ngoài ra, việc lưu cùng một mã trong JSON, cơ sở dữ liệu, một tệp văn bản hay giao thức nhị phân có thể tốn dung lượng khác nhau vì mỗi định dạng có quy tắc biểu diễn riêng.
+Moreover, storing the same code in JSON, a database, a text file, or a binary protocol can consume different amounts of space because each format has its own representation rules.
 
-## 13. Các ngộ nhận cần tránh
+## 13. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Logarit là một kiểu phép chia.” | Logarit hỏi **số mũ cần có**, dù thường xuất hiện khi số lượng được chia theo tỷ lệ. |
-| “Tìm nhị phân luôn mất đúng \(\log_2 n\) bước.” | Số vòng nguyên phải xét làm tròn, điều kiện dừng, số phần tử và việc có tìm thấy hay không. |
-| “Tìm nhị phân chạy trên danh sách bất kỳ.” | Dữ liệu phải có thứ tự theo khóa và truy cập phần tử giữa hiệu quả để đạt chi phí đã nêu. |
-| “Mọi thuật toán chia đôi đều \(O(\log n)\).” | Nếu xử lý cả hai nửa, như merge sort, tổng chi phí còn phụ thuộc công việc trên các nhánh. |
-| “\(2^b\) là số giá trị của kiểu số nguyên có dấu từ 0 trở lên.” | \(2^b\) là tổng mẫu bit; cách phân bổ cho số âm, số dương và giá trị đặc biệt do quy tắc biểu diễn quyết định. |
-| “\(O(\log n)\) nghĩa là chạy tức thời với mọi dữ liệu.” | Logarit tăng chậm, nhưng thời gian thực còn có chi phí mỗi bước, bộ nhớ, truy xuất lưu trữ và mạng. |
-| “Một ký tự Unicode luôn bằng 8 bit.” | Mã hóa văn bản thực tế, như UTF-8, dùng số byte khác nhau cho các điểm mã; một ký tự hiển thị có thể gồm nhiều điểm mã. |
-| “\(\log_2 0=0\).” | Logarit của 0 không xác định trong số thực. |
-| “Độ dài 128 bit luôn đồng nghĩa an toàn 128 bit.” | Cần xem phân bố mã, chất lượng ngẫu nhiên và mô hình tấn công, không chỉ tổng số mã có thể có. |
-| “Đổi cơ số logarit làm thay đổi bậc Big O.” | Với cơ số cố định \(>1\), logarit khác cơ số chỉ khác hệ số nhân hằng. |
+| "A logarithm is a kind of division." | A logarithm asks for **the required exponent**, even though it frequently arises under proportional division. |
+| "Binary search always takes exactly \(\log_2 n\) steps." | Integer iteration counts depend on rounding, stopping condition, element count, and whether the key is found. |
+| "Binary search runs on any list." | Data must be sorted by the key and support efficient midpoint access to achieve the stated cost. |
+| "Every halving algorithm is \(O(\log n)\)." | If both halves are processed, as in merge sort, total cost also depends on work across branches. |
+| "\(2^b\) is the number of non-negative values of a signed integer type." | \(2^b\) is total bit patterns; how they split into negatives, positives, and special values depends on representation rules. |
+| "\(O(\log n)\) means instantaneous on all data." | Logarithms grow slowly, yet real runtime includes per-step cost, memory, storage I/O, and network latency. |
+| "One Unicode character is always 8 bits." | Real text encodings like UTF-8 use variable byte counts per code point; one displayed character can contain multiple code points. |
+| "\(\log_2 0=0\)." | Logarithm of 0 is undefined in real numbers. |
+| "128-bit length always means 128-bit security." | Must check code distribution, randomness quality, and attack model, not merely total code-space size. |
+| "Changing logarithm base changes Big-O order." | For any fixed base \(>1\), different logarithm bases differ only by a constant multiplier. |
 
-## 14. Bài tập áp dụng và đáp án định hướng
+## 14. Practice Exercises with Guided Solutions
 
-### Bài 1 — Chọn độ dài mã
+### Exercise 1 — Choosing Code Length
 
-Một hệ thống có 300 loại trạng thái. Muốn gán mã nhị phân độ dài cố định, cần ít nhất bao nhiêu bit?
+A system has 300 status types. To assign fixed-length binary codes, what is the minimum number of bits needed?
 
-**Lời giải:** vì \(2^8=256<300\le512=2^9\), cần:
+**Solution:** since \(2^8=256<300\le512=2^9\), we need:
 
 \[
-\lceil\log_2 300\rceil=9\text{ bit}.
+\lceil\log_2 300\rceil=9\text{ bits}.
 \]
 
-8 bit thiếu 44 mã; 9 bit có 512 mẫu, đủ để gán 300 mã khác nhau.
+8 bits fall short by 44 codes; 9 bits offer 512 patterns, enough for 300 distinct codes.
 
-### Bài 2 — Mở rộng số lượng
+### Exercise 2 — Expanding Capacity
 
-Một mã 10 bit có bao nhiêu khả năng? Muốn tăng gấp đôi số khả năng thì cần thêm bao nhiêu bit?
+How many possibilities does a 10-bit code have? How many extra bits are needed to double the capacity?
 
-**Lời giải:** \(2^{10}=1.024\) mẫu. Thêm 1 bit tạo \(2^{11}=2.048\) mẫu, gấp đôi. Với mã có độ dài cố định, thêm \(k\) bit làm số mẫu tăng \(2^k\) lần.
+**Solution:** \(2^{10}=1,024\) patterns. Adding 1 bit yields \(2^{11}=2,048\) patterns, double the count. For fixed-length codes, adding \(k\) bits multiplies patterns by \(2^k\).
 
-### Bài 3 — Số vòng chia đôi
+### Exercise 3 — Number of Halving Steps
 
-Đang có 1.000 ứng viên, mỗi bước chỉ giữ tối đa \(\lceil n/2\rceil\) ứng viên. Hỏi ít nhất bao nhiêu bước để còn tối đa một?
+Starting with 1,000 candidates, each step keeps at most \(\lceil n/2\rceil\) candidates. At least how many steps reduce the count to at most one?
 
-**Lời giải:** \(\lceil\log_2 1000\rceil=10\) bước, vì \(2^9=512<1000\le2^{10}=1024\). Trong thuật toán cụ thể, phải kiểm tra thêm điều kiện làm tròn và cách xác định ứng viên cuối.
+**Solution:** \(\lceil\log_2 1000\rceil=10\) steps, because \(2^9=512<1000\le2^{10}=1024\). In a specific algorithm, also check rounding details and how the final candidate is verified.
 
-### Bài 4 — So sánh tìm tuyến tính và tìm nhị phân
+### Exercise 4 — Comparing Linear Search and Binary Search
 
-Có một triệu bản ghi được sắp theo mã. Mỗi lần tra cứu là tìm chính xác một mã.
+There are one million records sorted by ID. Each lookup seeks one exact ID.
 
-1. Tìm tuyến tính có thể cần kiểm tra bao nhiêu phần tử ở trường hợp xấu nhất?
-2. Tìm nhị phân theo chương trình ở mục 6 có thể xét phần tử giữa tối đa bao nhiêu lần?
-3. Vì sao không thể chỉ từ hai số ấy suy ra thời gian thực tế?
+1. How many elements might linear search inspect in the worst case?
+2. How many midpoint probes at most does the binary search in Section 6 perform?
+3. Why can real-world runtime not be deduced from those two numbers alone?
 
-**Lời giải:** (1) Tới 1.000.000 phần tử. (2) \(\lceil\log_2(1.000.000+1)\rceil=20\) lần xét phần tử giữa. (3) Chi phí truy cập, điều kiện dữ liệu đã sắp, CPU, bộ nhớ, I/O, mạng và tổ chức lưu trữ còn ảnh hưởng thời gian.
+**Solution:** (1) Up to 1,000,000 elements. (2) \(\lceil\log_2(1,000,000+1)\rceil=20\) midpoint probes. (3) Access cost, sorted precondition, CPU, memory, I/O, network, and storage layout also affect runtime.
 
-### Bài 5 — Tính chiều cao của một cây
+### Exercise 5 — Computing Tree Height
 
-Một cây nhị phân có tối đa \(2^h\) lá ở độ sâu \(h\) (gốc ở độ sâu 0). Muốn có ít nhất 1.000 lá khác nhau ở tầng sâu nhất, cần \(h\) nhỏ nhất bằng bao nhiêu?
+A binary tree can hold at most \(2^h\) leaves at depth \(h\) (root at depth 0). To hold at least 1,000 distinct leaves at the deepest level, what is the smallest \(h\)?
 
-**Lời giải:** \(h=\lceil\log_2 1000\rceil=10\). Nhưng **khả năng chứa** 1.000 lá không bảo đảm cây thực sự cân bằng hoặc các lá ở cùng một độ sâu.
+**Solution:** \(h=\lceil\log_2 1000\rceil=10\). However, **capacity** for 1,000 leaves does not guarantee the tree is actually balanced or that all leaves sit at the same depth.
 
-### Bài 6 — Độ phức tạp của các vòng lặp
+### Exercise 6 — Loop Complexity
 
-Xác định bậc số vòng:
+Determine the asymptotic order of iteration counts:
 
 ```python
 # A
@@ -820,11 +820,11 @@ while k > 1:
     k //= 2
 ```
 
-**Lời giải:** A là \(O(\log n)\), B là \(O(n)\), C là \(O(\log n)\) với \(n\) nguyên dương; cụ thể A có \(\lceil\log_2 n\rceil\) vòng, B có \(n\) vòng, C có \(\lfloor\log_2 n\rfloor\) vòng. Với \(n=0\), A và C không chạy; không dùng \(\log_2 0\) để tính.
+**Solution:** A is \(O(\log n)\), B is \(O(n)\), C is \(O(\log n)\) for positive integer \(n\); specifically A takes \(\lceil\log_2 n\rceil\) iterations, B takes \(n\) iterations, and C takes \(\lfloor\log_2 n\rfloor\) iterations. When \(n=0\), A and C do not run; do not plug \(\log_2 0\).
 
-### Bài 7 — Lỗi tìm nhị phân
+### Exercise 7 — Binary Search Bug
 
-Đoạn mã sau có thể sai ở đâu?
+Where can the following code fail?
 
 ```python
 def tim_sai(a, x):
@@ -834,55 +834,55 @@ def tim_sai(a, x):
         if a[mid] == x:
             return mid
         if a[mid] < x:
-            left = mid       # Có vấn đề
+            left = mid       # Problem here
         else:
             right = mid
     return None
 ```
 
-**Lời giải:** khi `a[mid] < x`, phần tử ở `mid` đã được chứng minh không bằng `x`, nên phải bỏ nó bằng `left = mid + 1`. Gán `left = mid` có thể khiến khoảng không giảm và vòng lặp không kết thúc, ví dụ với mảng `[1, 3]` và `x=2`. Việc chứng minh thuật toán đúng phải xét **bất biến và tính dừng**, không chỉ kết quả trên vài ví dụ.
+**Solution:** when `a[mid] < x`, `mid` has already been proven not equal to `x`, so it must be excluded via `left = mid + 1`. Assigning `left = mid` can leave the interval unchanged and cause an infinite loop, e.g., on `[1, 3]` with `x=2`. Proving correctness requires checking **invariants and termination**, not merely outputs on a few examples.
 
-### Bài 8 — Phân biệt hàm mũ và logarit
+### Exercise 8 — Distinguishing Exponential and Logarithmic Growth
 
-Một thuật toán duyệt tất cả tập con của \(n\) phần tử. Nếu tăng số phần tử từ 15 lên 20 thì số tập con tăng bao nhiêu lần? Nếu tìm nhị phân trong mảng tăng từ \(2^{15}\) lên \(2^{20}\) phần tử, số bước tối đa tăng như thế nào?
+An algorithm iterates over all subsets of \(n\) elements. Increasing \(n\) from 15 to 20 multiplies the subset count by what factor? If binary search runs on an array growing from \(2^{15}\) to \(2^{20}\) elements, how does the maximum step count change?
 
-**Lời giải:** số tập con tăng \(2^{20}/2^{15}=2^5=32\) lần. Với mảng có \(2^{15}\) phần tử, số vòng xét giữa tối đa là 16; với \(2^{20}\) phần tử là 21, tăng **5 vòng**. Quy mô dữ liệu nhân 32 nhưng số bước logarit chỉ cộng 5.
+**Solution:** subsets increase by \(2^{20}/2^{15}=2^5=32\) times. On an array of \(2^{15}\) elements, maximum midpoint checks are 16; on \(2^{20}\) elements, 21—an increase of **5 iterations**. Data scales 32-fold while logarithmic steps increase by only 5.
 
-### Bài 9 — Miền xác định và làm tròn
+### Exercise 9 — Domain and Rounding
 
-Xét biểu thức \(\lceil\log_2 N\rceil\). Điều gì xảy ra khi \(N=0\), \(N=1\) và \(N=257\)?
+Consider \(\lceil\log_2 N\rceil\). What happens when \(N=0\), \(N=1\), and \(N=257\)?
 
-**Lời giải:** \(N=0\) không thuộc miền của logarit số thực và không mô tả một tập mã có trạng thái cần phân biệt; cần đặc tả riêng. \(N=1\) cho 0 bit theo cận dưới toán học. \(N=257\) cho 9 bit vì \(256<257\le512\).
+**Solution:** \(N=0\) lies outside the real logarithm domain and does not represent a set of states needing codes; handle it separately. \(N=1\) yields 0 bits as a mathematical lower bound. \(N=257\) yields 9 bits since \(256<257\le512\).
 
-## 15. Bảng kiểm áp dụng vào bài toán mới
+## 15. Application Checklist for New Problems
 
-Khi gặp lũy thừa hoặc logarit trong lập trình, hãy đặt các câu hỏi:
+When encountering exponents or logarithms in programming, ask:
 
-1. **Đại lượng nào được nhân hoặc chia theo tỷ lệ?** Số khả năng, số phần tử chưa xét, độ rộng khoảng, số bit, hay chiều cao cây?
-2. **Cơ số nào đúng?** Chia đôi là cơ số 2; phân thành \(B\) nhóm lý tưởng là cơ số \(B\).
-3. **Miền giá trị và điều kiện đầu vào là gì?** Có \(n=0\), số âm, giá trị thiếu hoặc kiểu dữ liệu không hỗ trợ phép tính không?
-4. **Cần làm tròn lên hay xuống?** Số bước và số bit phải là số nguyên; dấu ngoặc và điều kiện dừng ảnh hưởng kết quả.
-5. **Đang đếm khả năng hay đếm giá trị lớn nhất?** \(\lceil\log_2 N\rceil\) cho \(N\) khả năng khác với \(\lfloor\log_2 x\rfloor+1\) cho giá trị dương \(x\).
-6. **Có điều kiện tiền đề cho tìm nhị phân không?** Dữ liệu có thứ tự, truy cập giữa nhanh và tiêu chí quyết định đúng?
-7. **Mỗi bước tốn bao nhiêu công việc?** Chia đôi một nhánh khác với giải cả hai nhánh.
-8. **Đây là cận dưới thông tin hay dung lượng triển khai?** Mã thực tế còn phụ thuộc giao thức, định dạng, chỉ mục và siêu dữ liệu.
-9. **Kết luận Big O có phản ánh mục đích đo không?** Phải kiểm tra thêm bộ nhớ, chi phí I/O, mạng, phân bố dữ liệu và hiệu năng thực tế.
+1. **Which quantity scales multiplicatively or divisively?** Possibilities, remaining items, interval width, bit count, or tree height?
+2. **What is the right base?** Halving is base 2; ideal \(B\)-way splitting is base \(B\).
+3. **What are the domain and input conditions?** Can \(n=0\), negative values, missing values, or unsupported data types occur?
+4. **Should we round up or down?** Step counts and bit counts must be integers; boundary conditions and termination change exact formulas.
+5. **Are we counting possibilities or the largest value?** \(\lceil\log_2 N\rceil\) for \(N\) possibilities differs from \(\lfloor\log_2 x\rfloor+1\) for a positive value \(x\).
+6. **Are binary search preconditions satisfied?** Sorted data, fast midpoint access, and a valid comparison criterion?
+7. **How much work happens per step?** Halving down one branch differs from solving both branches.
+8. **Is this an information lower bound or real storage size?** Real formats also include framing, protocols, indexes, and metadata.
+9. **Does the Big-O conclusion match the measurement goal?** Also inspect memory, I/O, networking, data distribution, and practical runtime.
 
-## 16. Tổng kết
+## 16. Summary
 
-Hai phép toán có quan hệ ngược:
+Two operations are inverses of each other:
 
 \[
 \boxed{a^k=N\quad\Longleftrightarrow\quad k=\log_a N}
 \quad (a>0,\ a\ne1,\ N>0).
 \]
 
-Trong khoa học máy tính, cơ số 2 đặc biệt hữu ích:
+In computer science, base 2 is especially central:
 
-- **Lũy thừa \(2^b\):** đếm số mẫu của \(b\) bit, số nhánh hoặc số cách chọn khi mỗi bước có hai khả năng.
-- **Logarit \(\log_2 N\):** suy ra số bit cần phân biệt \(N\) khả năng, số tầng phân nhánh hoặc số bước thu hẹp một không gian tìm kiếm.
-- **Tìm nhị phân \(O(\log n)\):** nhanh vì mỗi bước loại bỏ một phần lớn ứng viên nhờ **tính có thứ tự** của dữ liệu.
-- **Thuật toán hàm mũ \(O(2^n)\):** trở nên tốn kém rất nhanh nếu phải xét toàn bộ tổ hợp; tăng số đầu vào thêm một đơn vị có thể làm số trường hợp nhân đôi.
-- **Cấu trúc dữ liệu cân bằng và mã hóa:** dùng các nguyên lý đếm, phân nhánh và logarit để đưa ra cận lý thuyết, sau đó kiểm tra điều kiện triển khai thực tế.
+- **Exponent \(2^b\):** counts bit patterns of \(b\) bits, branches, or choices when each step has two options.
+- **Logarithm \(\log_2 N\):** yields the bits needed to distinguish \(N\) possibilities, tree branching depth, or steps to narrow a search space.
+- **Binary search \(O(\log n)\):** fast because each probe discards a large fraction of candidates thanks to **data ordering**.
+- **Exponential algorithms \(O(2^n)\):** grow prohibitively expensive when inspecting all combinations; adding one input item can double the cases.
+- **Balanced data structures and encodings:** use counting, branching, and logarithms for theoretical bounds, followed by checks on real implementation conditions.
 
-Khi gặp một thuật toán hoặc định dạng mới, hãy hỏi: **“Quy mô tăng hoặc giảm theo phép nhân nào? Cần bao nhiêu bước để đạt ngưỡng? Và phép tính logarit này đang dựa trên những giả định nào?”**. Trả lời được ba câu đó giúp chuyển từ việc nhớ công thức sang hiểu cách chương trình thực sự sử dụng toán học.
+Whenever encountering a new algorithm or format, ask: **"What factor scales the size up or down? How many steps reach the threshold? And what assumptions underlie this logarithm?"** Answering these three questions turns formula memorization into real understanding of how programs use mathematics.

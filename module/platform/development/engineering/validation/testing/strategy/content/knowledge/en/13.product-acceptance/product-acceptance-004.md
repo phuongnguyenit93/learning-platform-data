@@ -1,436 +1,436 @@
-# Chấp nhận sản phẩm: Phân biệt chấp nhận của người dùng với hoàn tất kiểm tra kỹ thuật
+# Product Acceptance: Distinguishing User Acceptance from Technical Verification Completion
 
-## 1. Vì sao hai quyết định này cần được phân biệt?
+## 1. Why Must These Two Decisions Be Distinguished?
 
-Một bản dựng có thể vượt qua toàn bộ kiểm thử tự động nhưng vẫn không giải quyết đúng công việc của người dùng. Ngược lại, một nhóm người dùng có thể đánh giá một luồng là hữu ích trong buổi thử nghiệm, trong khi sản phẩm vẫn còn lỗi nghiêm trọng về bảo mật, dữ liệu, hiệu năng hoặc khả năng phục hồi. Hai kết quả này trả lời hai câu hỏi khác nhau:
+A build may pass all automated tests yet still fail to properly solve the user's work. Conversely, a group of users may rate a flow as useful in a trial session while the product still contains serious defects in security, data, performance, or recoverability. These two outcomes answer two different questions:
 
-- **Hoàn tất kiểm tra kỹ thuật:** hệ thống đã đáp ứng các yêu cầu kỹ thuật và tiêu chí kiểm thử đã định nghĩa trong phạm vi, môi trường và phiên bản được xác nhận hay chưa?
-- **Chấp nhận của người dùng hoặc nghiệp vụ:** sản phẩm có đáp ứng mục tiêu, quy trình làm việc và tiêu chí chấp nhận mà người dùng hoặc chủ sở hữu nghiệp vụ cần hay không?
+- **Technical verification completion:** has the system met the technical requirements and test criteria defined within the confirmed scope, environment, and version?
+- **User or business acceptance:** does the product meet the goals, workflows, and acceptance criteria needed by users or the business owner?
 
-Trong **VALIDATION_TESTING_STRATEGY**, cần giữ hai loại bằng chứng này riêng biệt nhưng liên kết với nhau. Kiểm tra kỹ thuật cung cấp bằng chứng về hành vi và thuộc tính của hệ thống. Chấp nhận sản phẩm đánh giá giá trị sử dụng và mức phù hợp với nhu cầu trong bối cảnh thực tế. Quyết định phát hành cần xem xét cả hai cùng các rủi ro còn lại.
+In **VALIDATION_TESTING_STRATEGY**, these two types of evidence must be kept separate yet linked together. Technical verification provides evidence on system behavior and attributes. Product acceptance evaluates usability value and fitness for needs in real-world contexts. The release decision must consider both alongside residual risks.
 
-Nếu đồng nhất hai khái niệm, nhóm có thể gặp các vấn đề:
+If the two concepts are conflated, the team may encounter problems:
 
-- Báo cáo “tất cả test pass” bị hiểu nhầm là người dùng đã chấp nhận sản phẩm.
-- Buổi demo thành công bị dùng thay cho bằng chứng về bảo mật, dữ liệu hoặc độ tin cậy.
-- Người dùng được yêu cầu ký chấp nhận dù các lỗi kỹ thuật nghiêm trọng chưa được xử lý.
-- Các tiêu chí nghiệp vụ quan trọng không được xác nhận vì nhóm chỉ theo dõi trạng thái pipeline.
-- Trách nhiệm quyết định bị mờ: QA, phát triển, chủ sản phẩm và đại diện người dùng không biết ai có quyền chấp nhận điều gì.
+- A report stating "all tests pass" is misunderstood as users having accepted the product.
+- A successful demo is used in place of evidence for security, data, or reliability.
+- Users are asked to sign off on acceptance even though serious technical defects remain unresolved.
+- Critical business criteria go unconfirmed because the team only watches pipeline status.
+- Decision accountability becomes blurred: QA, development, product owners, and user representatives do not know who has authority to accept what.
 
-## 2. Hai khái niệm và phạm vi của chúng
+## 2. The Two Concepts and Their Scope
 
-### 2.1. Hoàn tất kiểm tra kỹ thuật
+### 2.1. Technical Verification Completion
 
-Hoàn tất kiểm tra kỹ thuật là kết luận dựa trên các hoạt động verification và kiểm thử đã được lập kế hoạch. Nó xác nhận rằng phiên bản phần mềm cụ thể đáp ứng các tiêu chí kỹ thuật đã định nghĩa trong phạm vi kiểm tra.
+Technical verification completion is a conclusion based on planned verification and testing activities. It confirms that a specific software version meets defined technical criteria within the tested scope.
 
-Các hoạt động có thể bao gồm:
+Activities may include:
 
-- Rà soát yêu cầu, thiết kế, mã nguồn và cấu hình.
-- Kiểm thử đơn vị, thành phần, hợp đồng, tích hợp, hệ thống và E2E.
-- Kiểm thử bảo mật, hiệu năng, khả năng phục hồi, tương thích và khả năng truy cập theo rủi ro.
-- Kiểm tra migration, dữ liệu, quyền, cấu hình triển khai và rollback.
-- Kiểm tra chất lượng artifact, dependency, pipeline và khả năng quan sát.
+- Reviews of requirements, design, source code, and configuration.
+- Unit, component, contract, integration, system, and E2E testing.
+- Security, performance, resilience, compatibility, and accessibility testing based on risk.
+- Checking migrations, data, permissions, deployment configuration, and rollback.
+- Checking artifact quality, dependencies, pipelines, and observability.
 
-Kết quả kỹ thuật cần nêu rõ phiên bản, môi trường, phạm vi, tiêu chí, kết quả, ngoại lệ và rủi ro chưa được xác nhận. “Hoàn tất” chỉ có nghĩa các kiểm tra đã định nghĩa được thực hiện và đánh giá theo quy tắc đã thống nhất; nó không chứng minh không còn lỗi.
+Technical results must clearly state the version, environment, scope, criteria, results, exceptions, and unconfirmed risks. "Complete" only means the defined checks were executed and evaluated per agreed rules; it does not prove there are no remaining defects.
 
-### 2.2. Chấp nhận của người dùng hoặc nghiệp vụ
+### 2.2. User or Business Acceptance
 
-Chấp nhận sản phẩm (product acceptance hoặc user acceptance) là đánh giá có chủ đích về việc sản phẩm có đáp ứng nhu cầu và tiêu chí chấp nhận trong bối cảnh sử dụng hay không. Người tham gia có thể là người dùng đại diện, chuyên gia nghiệp vụ, chủ sản phẩm hoặc người được ủy quyền quyết định.
+Product acceptance (or user acceptance) is a deliberate evaluation of whether the product meets needs and acceptance criteria in the context of use. Participants may be user representatives, business experts, product owners, or delegated decision-makers.
 
-Hoạt động chấp nhận thường xem xét:
+Acceptance activities typically examine:
 
-- Người dùng có hoàn thành được công việc chính không?
-- Quy trình có phù hợp chính sách và quy tắc nghiệp vụ không?
-- Kết quả có chính xác, dễ hiểu và có thể sử dụng trong tình huống thực tế không?
-- Các ngoại lệ thường gặp có được xử lý theo cách người dùng chấp nhận không?
-- Sản phẩm có đáp ứng yêu cầu trải nghiệm, khả năng truy cập và vận hành liên quan không?
-- Các giới hạn và rủi ro còn lại có được người có thẩm quyền hiểu và chấp nhận không?
+- Can users complete primary tasks?
+- Does the workflow fit policies and business rules?
+- Are results accurate, understandable, and usable in real-world situations?
+- Are common exceptions handled in a way users accept?
+- Does the product meet relevant experience, accessibility, and operational requirements?
+- Are remaining limitations and risks understood and accepted by authorized personnel?
 
-Chấp nhận không nhất thiết chỉ là một buổi UAT thủ công. Nó có thể kết hợp thử nghiệm với người dùng, kiểm tra quy trình nghiệp vụ, dữ liệu đại diện, phản hồi có cấu trúc và bằng chứng từ các đợt pilot. Tuy nhiên, tiêu chí và người có quyền quyết định phải được xác định trước.
+Acceptance does not have to be just a manual UAT session. It can combine user trials, business workflow checks, representative data, structured feedback, and evidence from pilot phases. However, criteria and decision-makers must be defined beforehand.
 
-### 2.3. So sánh trực tiếp
+### 2.3. Direct Comparison
 
-| Khía cạnh | Hoàn tất kiểm tra kỹ thuật | Chấp nhận của người dùng/nghiệp vụ |
+| Aspect | Technical Verification Completion | User/Business Acceptance |
 | --- | --- | --- |
-| Câu hỏi chính | Hệ thống có đáp ứng đặc tả và tiêu chí kỹ thuật đã định nghĩa không? | Sản phẩm có đáp ứng nhu cầu và cách làm việc thực tế không? |
-| Trọng tâm | Tính đúng đắn, tích hợp, bảo mật, hiệu năng, độ tin cậy và các thuộc tính kỹ thuật | Giá trị sử dụng, quy trình, kết quả nghiệp vụ và mức phù hợp |
-| Người thực hiện | QA, kỹ sư kiểm thử, phát triển, bảo mật, vận hành | Người dùng đại diện, chủ sản phẩm, chuyên gia nghiệp vụ hoặc người được ủy quyền |
-| Căn cứ | Test plan, test oracle, yêu cầu kỹ thuật, tiêu chuẩn và quality gate | Mục tiêu người dùng, acceptance criteria, quy trình và chính sách nghiệp vụ |
-| Bằng chứng | Test report, log, trace, scan, kết quả đo và hồ sơ build | Kịch bản UAT, kết quả nhiệm vụ, phản hồi, quyết định nghiệp vụ và sign-off |
-| Kết quả | Đạt, không đạt, chưa đủ bằng chứng hoặc có ngoại lệ | Chấp nhận, chấp nhận có điều kiện, từ chối hoặc cần đánh giá thêm |
-| Người chịu trách nhiệm kết luận | Chủ sở hữu chất lượng kỹ thuật theo quy trình | Người có thẩm quyền chấp nhận sản phẩm hoặc nghiệp vụ |
+| Primary question | Does the system meet defined technical specifications and criteria? | Does the product meet actual needs and ways of working? |
+| Focus | Correctness, integration, security, performance, reliability, and technical attributes | Usability value, workflows, business outcomes, and fitness for purpose |
+| Executors | QA, test engineers, development, security, operations | User representatives, product owner, business experts, or authorized delegates |
+| Basis | Test plan, test oracle, technical requirements, standards, and quality gates | User goals, acceptance criteria, workflows, and business policies |
+| Evidence | Test reports, logs, traces, scans, measurements, and build records | UAT scenarios, task results, feedback, business decisions, and sign-off |
+| Outcome | Pass, fail, insufficient evidence, or with exceptions | Accepted, conditionally accepted, rejected, or needs further evaluation |
+| Accountable owner of conclusion | Technical quality owner per process | Person with product or business acceptance authority |
 
-Hai hoạt động có thể diễn ra song song hoặc theo các mốc khác nhau. Chúng cần dùng cùng phiên bản sản phẩm và cùng tiêu chí được truy vết, nhưng không thay thế quyết định của nhau.
+The two activities may run in parallel or at different milestones. They must use the same product version and traceable criteria, yet do not replace each other's decisions.
 
-## 3. Verification, validation và product acceptance
+## 3. Verification, Validation, and Product Acceptance
 
-Ba khái niệm này có quan hệ gần nhau:
+These three concepts are closely related:
 
-- **Verification:** kiểm tra sản phẩm có được xây dựng phù hợp với yêu cầu và đặc tả đã xác định không.
-- **Validation:** đánh giá sản phẩm có đáp ứng nhu cầu và mục đích sử dụng trong bối cảnh dự kiến không.
-- **Product acceptance:** quyết định có thẩm quyền rằng kết quả sản phẩm được chấp nhận theo tiêu chí và điều kiện đã thống nhất.
+- **Verification:** checking whether the product is built in conformance with defined requirements and specifications.
+- **Validation:** evaluating whether the product meets needs and intended use in the expected context.
+- **Product acceptance:** an authoritative decision that the product outcome is accepted per agreed criteria and conditions.
 
-Verification thường cung cấp nhiều bằng chứng cho chất lượng kỹ thuật. Validation tập trung vào mức phù hợp với người dùng và nghiệp vụ. Product acceptance là quyết định dựa trên các bằng chứng này cùng mức rủi ro mà tổ chức sẵn sàng chấp nhận.
+Verification typically provides substantial evidence for technical quality. Validation focuses on fitness for users and the business. Product acceptance is the decision based on this evidence together with the level of risk the organization is willing to accept.
 
-Ví dụ, một chức năng xuất báo cáo có thể:
+For example, a report export feature may:
 
-1. Vượt qua kiểm thử API, kiểm tra định dạng file và kiểm thử quyền truy cập (verification).
-2. Được nhân viên nghiệp vụ dùng để tạo báo cáo cuối ngày và xác nhận các cột, cách tính, quy trình xử lý ngoại lệ đáp ứng công việc (validation).
-3. Được chủ sở hữu nghiệp vụ chấp nhận sau khi xem kết quả, các lỗi còn lại và giới hạn đã biết (product acceptance).
+1. Pass API tests, file format checks, and access permission tests (verification).
+2. Be used by business staff to generate end-of-day reports and confirm columns, calculations, and exception-handling workflows meet their work (validation).
+3. Be accepted by the business owner after reviewing results, remaining defects, and known limitations (product acceptance).
 
-Một sản phẩm có thể đạt verification nhưng chưa đạt validation nếu đặc tả ban đầu chưa phản ánh đúng nhu cầu. Một sản phẩm có thể được người dùng đánh giá tích cực nhưng vẫn chưa đủ điều kiện phát hành nếu quality gate kỹ thuật bắt buộc chưa đạt.
+A product may pass verification yet fail validation if the initial specification did not reflect actual needs. A product may be positively rated by users yet still fail release eligibility if mandatory technical quality gates have not passed.
 
-## 4. Xác định tiêu chí chấp nhận trước khi thực hiện
+## 4. Defining Acceptance Criteria Before Execution
 
-### 4.1. Bắt đầu từ mục tiêu và nhiệm vụ của người dùng
+### 4.1. Start from User Goals and Tasks
 
-Tiêu chí chấp nhận cần mô tả kết quả người dùng cần đạt, điều kiện sử dụng và mức chất lượng cần có. Trước khi thiết kế UAT, hãy làm rõ:
+Acceptance criteria must describe outcomes users need to achieve, usage conditions, and required quality levels. Before designing UAT, clarify:
 
-1. Nhóm người dùng nào sẽ sử dụng sản phẩm?
-2. Họ cần hoàn thành nhiệm vụ nào và trong bối cảnh nào?
-3. Kết quả nào chứng minh nhiệm vụ đã hoàn tất?
-4. Quy tắc nghiệp vụ, chính sách và giới hạn nào áp dụng?
-5. Những ngoại lệ nào thường xảy ra trong công việc?
-6. Điều gì sẽ khiến người dùng không thể chấp nhận sản phẩm?
-7. Ai có quyền xác nhận kết quả và ai chịu trách nhiệm cho rủi ro còn lại?
+1. Which user groups will use the product?
+2. Which tasks do they need to complete and in what context?
+3. What results prove the task is complete?
+4. What business rules, policies, and limits apply?
+5. What exceptions commonly occur in the work?
+6. What would cause users to reject the product?
+7. Who has authority to confirm results and who is accountable for residual risks?
 
-Tránh chỉ dùng mô tả tính năng như “có màn hình tạo báo cáo”. Người dùng cần tạo báo cáo nào, với dữ liệu gì, trong thời gian bao lâu, có thể xử lý sai lệch ra sao và kết quả được sử dụng cho quyết định nào mới là nội dung cần xác nhận.
+Avoid using only feature descriptions like "has a report creation screen." What reports users need to create, with what data, within how much time, how discrepancies can be handled, and what decisions the output informs are the things that must be confirmed.
 
-### 4.2. Viết tiêu chí có thể quan sát
+### 4.2. Write Observable Criteria
 
-Một tiêu chí chấp nhận tốt cần:
+Good acceptance criteria must:
 
-- Mô tả hành vi hoặc kết quả có ý nghĩa với người dùng.
-- Xác định vai trò, điều kiện và dữ liệu liên quan.
-- Có cách quan sát để kết luận đạt hoặc không đạt.
-- Bao gồm trường hợp lỗi hoặc ngoại lệ quan trọng.
-- Dùng ngôn ngữ mà người dùng, nghiệp vụ và nhóm kỹ thuật cùng hiểu.
-- Tránh từ mơ hồ như “nhanh”, “dễ dùng”, “chính xác” nếu chưa có cách đo hoặc ví dụ cụ thể.
+- Describe behavior or outcomes meaningful to users.
+- Specify relevant roles, conditions, and data.
+- Have an observable way to conclude pass or fail.
+- Include important error or exception cases.
+- Use language understood jointly by users, business, and the technical team.
+- Avoid vague words like "fast," "easy to use," or "accurate" without a measurement method or concrete examples.
 
-Có thể sử dụng Given–When–Then:
+Given–When–Then can be used:
 
 ~~~gherkin
-Feature: Xem báo cáo doanh thu cuối ngày
+Feature: View End-of-Day Revenue Report
 
-  Scenario: Nhân viên kế toán xuất báo cáo trong phạm vi được cấp quyền
-    Given nhân viên kế toán đã đăng nhập
-      And dữ liệu doanh thu của ngày đã được chốt
-    When nhân viên chọn ngày và yêu cầu xuất báo cáo
-    Then báo cáo chứa các giao dịch thuộc ngày đã chọn
-      And tổng doanh thu khớp với quy tắc tính đã thống nhất
-      And nhân viên có thể tải và sử dụng báo cáo
+  Scenario: Accountant exports report within granted permission scope
+    Given the accountant is logged in
+      And the day's revenue data has been finalized
+    When the accountant selects the date and requests report export
+    Then the report contains transactions for the selected date
+      And total revenue matches agreed calculation rules
+      And the accountant can download and use the report
 ~~~
 
-Tiêu chí này có thể được xác nhận bằng kiểm thử dữ liệu và API, nhưng vẫn cần người dùng nghiệp vụ xem xét xem báo cáo có phù hợp với công việc và cách diễn giải số liệu hay không.
+This criterion can be verified by data and API tests, yet still requires business users to review whether the report suits their work and how numbers are interpreted.
 
-### 4.3. Phân biệt tiêu chí kỹ thuật và tiêu chí chấp nhận
+### 4.3. Distinguish Technical Criteria and Acceptance Criteria
 
-| Tiêu chí kỹ thuật | Tiêu chí người dùng/nghiệp vụ |
+| Technical Criteria | User/Business Criteria |
 | --- | --- |
-| API trả đúng schema và mã trạng thái | Người dùng nhận được kết quả có thể hiểu và sử dụng |
-| Độ trễ p95 nằm trong ngưỡng đã thống nhất | Nhiệm vụ hoàn tất trong thời gian phù hợp với quy trình làm việc |
-| Không có lỗ hổng nghiêm trọng chưa xử lý | Người dùng chỉ truy cập được dữ liệu thuộc phạm vi quyền |
-| Migration không làm mất dữ liệu và giữ tính toàn vẹn | Người dùng tìm thấy dữ liệu lịch sử cần thiết sau nâng cấp |
-| Pipeline triển khai và rollback đạt kiểm tra | Nhóm vận hành có thể hỗ trợ quy trình và khôi phục khi cần |
+| API returns exact schema and status codes | User receives understandable and usable results |
+| p95 latency stays within agreed threshold | Task completes within a time suitable for the workflow |
+| No unresolved critical vulnerabilities | Users can only access data within their permission scope |
+| Migration loses no data and preserves integrity | Users find needed historical data after upgrade |
+| Deployment and rollback pipeline passes checks | Operations team can support the workflow and recover when needed |
 
-Một tiêu chí có thể có cả hai mặt. Ví dụ, “người dùng hoàn tất đặt lịch trong thời hạn mục tiêu” cần đánh giá trải nghiệm và quy trình, trong khi phép đo latency, tỷ lệ lỗi và điều kiện tải cung cấp bằng chứng kỹ thuật bổ sung.
+One criterion may have both sides. For instance, "users complete booking within target time" requires evaluating experience and workflow, while latency measurements, error rates, and load conditions provide supplementary technical evidence.
 
-## 5. Thiết kế và tổ chức User Acceptance Testing (UAT)
+## 5. Designing and Organizing User Acceptance Testing (UAT)
 
-### 5.1. Mục tiêu của UAT
+### 5.1. Objective of UAT
 
-UAT là hoạt động xác nhận sản phẩm có đáp ứng nhu cầu và tiêu chí chấp nhận từ góc nhìn người dùng hoặc nghiệp vụ hay không. UAT không phải buổi demo để xem tính năng có chạy được, cũng không phải cơ hội để người dùng tự tìm mọi lỗi kỹ thuật mà nhóm phát triển chưa kiểm tra.
+UAT is the activity of confirming whether the product meets needs and acceptance criteria from the user or business perspective. UAT is not a demo to see if a feature runs, nor an opportunity for users to hunt for basic technical bugs the development team failed to test.
 
-UAT nên tập trung vào:
+UAT should focus on:
 
-- Nhiệm vụ và hành trình thực tế.
-- Vai trò và quyền của các nhóm người dùng.
-- Quy tắc nghiệp vụ, dữ liệu và kết quả.
-- Ngoại lệ ảnh hưởng đến công việc.
-- Khả năng hiểu, sử dụng và tiếp tục quy trình.
-- Những điểm phụ thuộc vào chính sách hoặc quyết định nghiệp vụ.
+- Real-world tasks and journeys.
+- Roles and permissions of user groups.
+- Business rules, data, and outcomes.
+- Exceptions affecting the work.
+- Understandability, usability, and ability to continue the workflow.
+- Points dependent on policy or business decisions.
 
-Kiểm thử kỹ thuật vẫn cần được thực hiện bởi nhóm phù hợp trước và trong quá trình UAT. Nếu một lỗi kỹ thuật làm cản trở việc đánh giá nghiệp vụ, cần ghi nhận lỗi và xác định có phải dừng kịch bản UAT hay không.
+Technical testing still must be performed by the appropriate team before and during UAT. If a technical defect blocks business evaluation, log the defect and decide whether the UAT scenario must pause.
 
-### 5.2. Chọn người tham gia
+### 5.2. Selecting Participants
 
-Người tham gia cần đại diện cho các nhóm sử dụng và quy trình quan trọng. Có thể gồm:
+Participants must represent key usage groups and workflows. They may include:
 
-- Người dùng trực tiếp thực hiện nhiệm vụ hàng ngày.
-- Người dùng có vai trò hoặc quyền khác nhau.
-- Chuyên gia nghiệp vụ hiểu chính sách và trường hợp ngoại lệ.
-- Chủ sản phẩm hoặc người được ủy quyền ra quyết định chấp nhận.
-- Đại diện hỗ trợ/vận hành nếu sản phẩm ảnh hưởng đến quy trình hỗ trợ.
+- Direct users performing daily tasks.
+- Users with different roles or permissions.
+- Business experts who understand policies and exceptions.
+- Product owner or person delegated acceptance authority.
+- Support/operations representatives if the product affects support workflows.
 
-Không nên chỉ chọn người thiết kế sản phẩm hoặc thành viên nhóm phát triển làm đại diện cho mọi người dùng. Họ có thể hiểu cách hệ thống được xây dựng nhưng không phản ánh đầy đủ cách người dùng thực hiện công việc.
+Do not choose only product designers or development team members to represent all users. They may understand how the system was built, yet not fully reflect how users carry out their work.
 
-### 5.3. Chuẩn bị môi trường và dữ liệu UAT
+### 5.3. Preparing UAT Environment and Data
 
-Môi trường UAT nên đủ gần với điều kiện dự kiến sử dụng để người tham gia đánh giá đúng hành vi, nhưng vẫn được kiểm soát an toàn. Cần ghi:
+The UAT environment should be close enough to expected usage conditions for participants to evaluate behavior properly, while remaining safely controlled. Record:
 
-- Phiên bản artifact và cấu hình đang thử nghiệm.
-- Khác biệt đáng kể giữa UAT và production.
-- Tài khoản, vai trò và quyền của người tham gia.
-- Dữ liệu đại diện, nguồn dữ liệu và cách làm sạch/khử định danh.
-- Hệ thống ngoài được mô phỏng, sandbox hay kết nối thật.
-- Cách khởi tạo và reset dữ liệu giữa các phiên.
-- Kênh ghi nhận phản hồi và báo lỗi.
+- Artifact version and configuration under test.
+- Significant differences between UAT and production.
+- Participant accounts, roles, and permissions.
+- Representative data, data sources, and sanitization/de-identification methods.
+- Whether external systems are mocked, sandboxed, or connected live.
+- How data is initialized and reset between sessions.
+- Channels for recording feedback and reporting defects.
 
-Không dùng dữ liệu production nhạy cảm chỉ để làm cho UAT có vẻ thực tế. Hãy dùng dữ liệu tổng hợp hoặc đã được khử định danh, với quyền truy cập tối thiểu.
+Do not use sensitive production data just to make UAT look realistic. Use synthetic or de-identified data with least-privilege access.
 
-### 5.4. Thiết kế kịch bản UAT
+### 5.4. Designing UAT Scenarios
 
-Mỗi kịch bản nên có:
+Each scenario should include:
 
-1. Mục tiêu nghiệp vụ.
-2. Vai trò người dùng.
-3. Điều kiện trước và dữ liệu cần thiết.
-4. Các bước thực hiện theo quy trình thực tế.
-5. Kết quả mong đợi và tiêu chí quan sát.
-6. Cách ghi nhận kết quả và bằng chứng.
-7. Cách xử lý khi kết quả không đạt.
+1. Business goal.
+2. User role.
+3. Preconditions and required data.
+4. Execution steps following real workflows.
+5. Expected outcomes and observation criteria.
+6. How to record results and evidence.
+7. How to handle failed results.
 
-Kịch bản nên dùng ngôn ngữ của công việc, không bắt người dùng thực hiện các thao tác kỹ thuật không thuộc nhiệm vụ của họ. Có thể cung cấp hướng dẫn ngắn, nhưng không nên dẫn dắt đến mức người tham gia chỉ làm theo từng cú nhấp mà không đánh giá được kết quả.
+Scenarios should use work terminology and avoid forcing users to execute technical operations outside their job. Brief instructions may be provided, but do not prescribe every click to the point where participants blindly follow steps without evaluating results.
 
-## 6. Bằng chứng và người có quyền chấp nhận
+## 6. Evidence and Acceptance Authority
 
-### 6.1. Các loại bằng chứng cần kết hợp
+### 6.1. Types of Evidence to Combine
 
-Một quyết định chấp nhận có thể dựa trên nhiều nguồn:
+An acceptance decision may draw from multiple sources:
 
-| Nguồn bằng chứng | Điều nó hỗ trợ đánh giá |
+| Evidence Source | What It Supports Evaluating |
 | --- | --- |
-| Báo cáo kiểm thử kỹ thuật | Các tiêu chí kỹ thuật đã chạy, kết quả, phạm vi và lỗi còn lại |
-| Kết quả UAT | Người dùng thực hiện nhiệm vụ và đánh giá kết quả theo tiêu chí |
-| Dữ liệu đầu ra | Tính chính xác và đầy đủ của kết quả nghiệp vụ |
-| Phản hồi người dùng | Khó khăn, mức phù hợp và các nhu cầu chưa được đáp ứng |
-| Hồ sơ lỗi và ngoại lệ | Tác động, mức độ nghiêm trọng, trạng thái xử lý và biện pháp giảm thiểu |
-| Bằng chứng vận hành | Khả năng giám sát, hỗ trợ, phục hồi và xử lý quy trình |
-| Đánh giá tuân thủ hoặc bảo mật | Việc đáp ứng các yêu cầu bắt buộc có liên quan |
+| Technical test report | Technical criteria executed, results, scope, and remaining defects |
+| UAT results | Users executing tasks and evaluating outcomes against criteria |
+| Output data | Accuracy and completeness of business results |
+| User feedback | Difficulties, suitability, and unmet needs |
+| Defect and exception log | Impact, severity, resolution status, and mitigation measures |
+| Operational evidence | Ability to monitor, support, recover, and handle workflows |
+| Compliance or security review | Fulfillment of relevant mandatory requirements |
 
-Bằng chứng phải gắn với phiên bản và môi trường cụ thể. Một kết quả UAT trên bản dựng cũ không tự động áp dụng cho bản dựng đã thay đổi. Nếu có thay đổi sau UAT, cần phân tích tác động và quyết định phần nào phải xác nhận lại.
+Evidence must be tied to a specific version and environment. A UAT result on an old build does not automatically apply to a modified build. If changes occur after UAT, perform impact analysis and decide what must be re-verified.
 
-### 6.2. Vai trò và quyền quyết định
+### 6.2. Roles and Decision Authority
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Người dùng tham gia UAT | Thực hiện nhiệm vụ, ghi nhận kết quả và phản hồi theo trải nghiệm thực tế |
-| Chuyên gia nghiệp vụ | Xác nhận quy tắc, dữ liệu và ngoại lệ có đáp ứng chính sách |
-| QA / Test Lead | Cung cấp bằng chứng kỹ thuật, quản lý kịch bản, lỗi và phạm vi kiểm thử |
-| Nhóm phát triển | Phân tích và khắc phục lỗi sản phẩm, cung cấp thông tin kỹ thuật |
-| Vận hành / SRE | Xác nhận khả năng triển khai, giám sát, hỗ trợ và phục hồi trong phạm vi trách nhiệm |
-| Chủ sản phẩm / người được ủy quyền | Ra quyết định chấp nhận nghiệp vụ theo thẩm quyền và rủi ro đã được trình bày |
-| Người quyết định phát hành | Kết hợp trạng thái kỹ thuật, chấp nhận sản phẩm và các điều kiện phát hành |
+| UAT participant users | Execute tasks, record results, and provide feedback based on real experience |
+| Business experts | Confirm rules, data, and exceptions meet policy |
+| QA / Test Lead | Provide technical evidence, manage scenarios, defects, and test scope |
+| Development team | Analyze and fix product defects, provide technical information |
+| Operations / SRE | Confirm deployability, monitoring, support, and recovery within scope of responsibility |
+| Product owner / authorized delegate | Make business acceptance decisions per authority and presented risks |
+| Release decision-maker | Combine technical status, product acceptance, and release conditions |
 
-Người tham gia UAT có thể xác nhận một nhiệm vụ cụ thể nhưng không nhất thiết có quyền chấp nhận toàn bộ sản phẩm. Quyền ký chấp nhận cần được tổ chức xác định trước, tránh việc một phản hồi tích cực không chính thức bị hiểu thành phê duyệt phát hành.
+UAT participants may confirm a specific task yet do not necessarily hold authority to accept the entire product. Acceptance signing authority must be defined upfront by the organization to prevent informal positive feedback from being interpreted as release approval.
 
-### 6.3. Phân biệt sign-off và quyết định phát hành
+### 6.3. Distinguishing Sign-off from Release Decision
 
-Sign-off của nghiệp vụ xác nhận sản phẩm đáp ứng các tiêu chí chấp nhận thuộc phạm vi người ký. Quyết định phát hành còn có thể cần xem xét quality gate kỹ thuật, bảo mật, vận hành, tuân thủ, lịch triển khai và rủi ro tổng thể.
+Business sign-off confirms the product meets acceptance criteria within the signatory's scope. The release decision may also need to consider technical quality gates, security, operations, compliance, deployment schedule, and overall risk.
 
-Do đó:
+Therefore:
 
-- Sign-off nghiệp vụ không miễn trừ các kiểm soát kỹ thuật bắt buộc.
-- Test report kỹ thuật đạt không thay thế sign-off nghiệp vụ khi quy trình yêu cầu.
-- Người quyết định phát hành cần nhìn thấy cả hai kết quả và các ngoại lệ.
-- Nếu một bên chưa chấp nhận, phải ghi rõ lý do, tác động và quyết định tiếp theo.
+- Business sign-off does not waive mandatory technical controls.
+- A passing technical test report does not replace business sign-off when required by the process.
+- The release decision-maker must see both results and exceptions.
+- If one party has not yet accepted, clearly record the reason, impact, and next decision.
 
-## 7. Các kết quả chấp nhận có thể có
+## 7. Possible Acceptance Outcomes
 
-Không nên chỉ có hai trạng thái “pass” và “fail” cho toàn bộ hoạt động. Có thể sử dụng các kết quả:
+Do not rely on only two statuses ("pass" and "fail") for the entire activity. The following outcomes can be used:
 
-| Kết quả | Ý nghĩa | Điều kiện và hành động |
+| Outcome | Meaning | Conditions and Actions |
 | --- | --- | --- |
-| Chấp nhận (Accepted) | Các tiêu chí chấp nhận trong phạm vi đã đạt | Lưu bằng chứng, người phê duyệt và phiên bản được chấp nhận |
-| Chấp nhận có điều kiện (Conditionally accepted) | Có giới hạn hoặc lỗi còn lại nhưng người có thẩm quyền chấp nhận với điều kiện rõ | Ghi rủi ro, biện pháp giảm thiểu, chủ sở hữu và thời hạn xử lý |
-| Từ chối (Rejected) | Một hoặc nhiều tiêu chí quan trọng không đạt hoặc rủi ro không được chấp nhận | Ghi lý do, yêu cầu khắc phục và phạm vi cần kiểm tra lại |
-| Chưa đủ bằng chứng (Pending / Inconclusive) | Chưa thể kết luận do thiếu dữ liệu, người tham gia, môi trường hoặc kết quả | Bổ sung bằng chứng và lên lịch đánh giá lại |
+| Accepted | Acceptance criteria in scope are met | Store evidence, approver, and accepted version |
+| Conditionally accepted | Limitations or remaining defects exist, yet the authority accepts with clear conditions | Record risks, mitigations, owners, and resolution deadlines |
+| Rejected | One or more critical criteria are unmet or risks are unacceptable | Record reason, remediation requirements, and scope needing re-verification |
+| Pending / Inconclusive | Unable to conclude due to missing data, participants, environment, or results | Supplement evidence and schedule re-evaluation |
 
-Chấp nhận có điều kiện không nên được dùng để hợp thức hóa lỗi nghiêm trọng hoặc yêu cầu bắt buộc chưa đáp ứng. Các ràng buộc pháp lý, bảo mật, an toàn hoặc chính sách tổ chức có thể không cho phép miễn trừ.
+Conditional acceptance must not be used to legitimize serious defects or unmet mandatory requirements. Legal, security, safety, or organizational policy constraints may prohibit waivers.
 
-### 7.1. Quản lý lỗi trong UAT
+### 7.1. Managing Defects in UAT
 
-Khi người dùng báo một vấn đề, cần phân loại:
+When users report an issue, categorize it:
 
-- Lỗi sản phẩm: hành vi không đáp ứng tiêu chí hoặc gây sai lệch.
-- Yêu cầu chưa rõ: kỳ vọng chưa được thống nhất hoặc tiêu chí thiếu.
-- Yêu cầu thay đổi: nhu cầu mới nằm ngoài phạm vi đã thống nhất.
-- Vấn đề dữ liệu hoặc môi trường: điều kiện thử nghiệm không đúng.
-- Vấn đề sử dụng: người dùng không hiểu hoặc khó hoàn thành quy trình.
+- Product defect: behavior fails to meet criteria or causes inaccuracies.
+- Unclear requirement: expectations were not agreed upon or criteria are missing.
+- Change request: new need outside agreed scope.
+- Data or environment issue: incorrect test conditions.
+- Usability issue: users do not understand or struggle to complete the workflow.
 
-Không tự động xem mọi phản hồi là defect, cũng không bác bỏ phản hồi chỉ vì test tự động đã pass. Cần xem xét bằng chứng, mục tiêu và bối cảnh sử dụng để quyết định có phải lỗi, khoảng trống yêu cầu hay thay đổi phạm vi.
+Do not automatically treat all feedback as defects, nor dismiss feedback merely because automated tests passed. Examine evidence, goals, and context of use to decide whether it is a defect, requirement gap, or scope change.
 
-### 7.2. Đánh giá lỗi còn lại theo tác động
+### 7.2. Evaluating Residual Defects by Impact
 
-Một danh sách lỗi cần thể hiện:
+A defect list must show:
 
-- Mô tả và bước tái hiện.
-- Nhóm người dùng hoặc hành trình bị ảnh hưởng.
-- Mức độ nghiêm trọng và tần suất dự kiến.
-- Tiêu chí chấp nhận liên quan.
-- Biện pháp tạm thời hoặc phương án giảm thiểu.
-- Chủ sở hữu khắc phục và thời hạn.
-- Người có thẩm quyền chấp nhận rủi ro nếu tiếp tục.
+- Description and reproduction steps.
+- Affected user groups or journeys.
+- Severity and expected frequency.
+- Related acceptance criteria.
+- Workaround or mitigation option.
+- Remediation owner and deadline.
+- Person authorized to accept the risk if proceeding.
 
-Không dùng số lượng lỗi đóng để thay cho đánh giá tác động. Một lỗi đơn lẻ trong luồng thanh toán hoặc phân quyền có thể nghiêm trọng hơn nhiều lỗi giao diện nhỏ.
+Do not use closed defect counts as a substitute for impact assessment. A single defect in a payment or authorization flow can be more severe than many minor UI glitches.
 
-## 8. Ví dụ: chấp nhận nghiệp vụ và hoàn tất kỹ thuật cho quy trình đặt lịch
+## 8. Example: Business Acceptance and Technical Completion for a Booking Workflow
 
-Giả sử sản phẩm cho phép người dùng chọn khung giờ, thanh toán và nhận xác nhận đặt lịch.
+Suppose a product allows users to pick time slots, pay, and receive booking confirmation.
 
-### 8.1. Bằng chứng kỹ thuật
+### 8.1. Technical Evidence
 
-Nhóm kỹ thuật xác nhận:
+The technical team confirms:
 
-- API kiểm tra quyền và dữ liệu đầu vào đúng.
-- Quy tắc ngăn hai người đặt cùng một khung giờ hoạt động.
-- Callback thanh toán lặp không tạo giao dịch trùng.
-- Timeout và trạng thái chưa xác định được xử lý theo hợp đồng.
-- Lịch và giao dịch được liên kết đúng trong trạng thái cuối.
-- Các kịch bản lỗi, hiệu năng và bảo mật trọng yếu đạt ngưỡng.
-- Log, trace và cảnh báo đủ để vận hành điều tra.
+- API validates permissions and input data accurately.
+- Rules preventing two people from booking the same slot work.
+- Duplicate payment callbacks do not create duplicate transactions.
+- Timeouts and indeterminate states are handled per contract.
+- Appointments and transactions are properly linked in final state.
+- Critical failure, performance, and security scenarios meet thresholds.
+- Logs, traces, and alerts are sufficient for operations investigation.
 
-Kết quả này cho biết phiên bản đã đáp ứng các kiểm tra kỹ thuật trong phạm vi đã chạy.
+This result indicates the version passed technical checks within the executed scope.
 
-### 8.2. Bằng chứng chấp nhận người dùng/nghiệp vụ
+### 8.2. User/Business Acceptance Evidence
 
-Người dùng đại diện và chuyên gia nghiệp vụ thực hiện các nhiệm vụ:
+User representatives and business experts perform tasks:
 
-- Tìm dịch vụ và chọn khung giờ phù hợp.
-- Hiểu được thời điểm khung giờ được giữ.
-- Hoàn tất thanh toán hoặc nhận hướng dẫn khi thanh toán chưa có kết quả cuối.
-- Tra cứu lịch đã đặt và hiểu trạng thái.
-- Hủy hoặc đổi lịch theo chính sách.
-- Xử lý trường hợp khung giờ vừa được người khác đặt.
+- Search for services and select suitable time slots.
+- Understand when a time slot is held.
+- Complete payment or receive guidance when payment lacks a final result.
+- Look up booked appointments and understand statuses.
+- Cancel or reschedule per policy.
+- Handle the case where a slot was just booked by someone else.
 
-Họ đánh giá kết quả có phù hợp quy trình, thông tin có đủ rõ để ra quyết định và các ngoại lệ có thể xử lý được hay không.
+They evaluate whether results fit the workflow, whether information is clear enough for decisions, and whether exceptions are manageable.
 
-### 8.3. Bảng quyết định
+### 8.3. Decision Table
 
-| Kết quả kỹ thuật | Kết quả UAT | Cách diễn giải |
+| Technical Result | UAT Result | Interpretation |
 | --- | --- | --- |
-| Đạt | Đạt | Có bằng chứng kỹ thuật và nghiệp vụ; tiếp tục xem xét các điều kiện phát hành còn lại |
-| Đạt | Không đạt | Hệ thống có thể đúng theo đặc tả nhưng đặc tả hoặc trải nghiệm chưa đáp ứng nhu cầu; cần làm rõ và điều chỉnh |
-| Không đạt | Đạt | Người dùng có thể thích trải nghiệm nhưng còn khoảng trống kỹ thuật; xử lý các gate bắt buộc trước quyết định phát hành |
-| Không đạt | Không đạt | Chưa có cơ sở chấp nhận; khắc phục và xác nhận lại |
-| Chưa đủ bằng chứng | Bất kỳ | Chưa kết luận được phạm vi liên quan; bổ sung kiểm tra hoặc phiên UAT cần thiết |
+| Pass | Pass | Both technical and business evidence exist; proceed to review remaining release conditions |
+| Pass | Fail | System may match specifications, yet specifications or experience fail to meet needs; clarify and adjust |
+| Fail | Pass | Users may like the experience, yet technical gaps remain; resolve mandatory gates before release decision |
+| Fail | Fail | No basis for acceptance; remediate and re-verify |
+| Insufficient evidence | Any | Cannot conclude relevant scope; add necessary checks or UAT sessions |
 
-### 8.4. Ví dụ chấp nhận có điều kiện
+### 8.4. Conditional Acceptance Example
 
-Giả sử UAT xác nhận luồng đặt lịch đáp ứng quy trình, nhưng một báo cáo phụ trợ có lỗi căn lề không ảnh hưởng đến số liệu hoặc khả năng sử dụng. Chủ nghiệp vụ có thể chấp nhận có điều kiện nếu:
+Suppose UAT confirms the booking flow meets the workflow, yet an auxiliary report has a margin alignment bug that does not affect figures or usability. The business owner may conditionally accept if:
 
-- Lỗi không vi phạm tiêu chí bắt buộc hoặc quy định.
-- Phạm vi người dùng và tác động đã được xác định.
-- Có cách làm việc tạm thời nếu cần.
-- Có người chịu trách nhiệm và thời hạn sửa.
-- Người có thẩm quyền đã ghi nhận quyết định.
+- The defect does not violate mandatory criteria or regulations.
+- Affected user scope and impact are defined.
+- A workaround exists if needed.
+- An owner and fix deadline are assigned.
+- The authorized person has recorded the decision.
 
-Nếu lỗi làm sai số tiền, cho phép truy cập lịch của người khác hoặc làm mất lịch đã thanh toán, không thể xem đây là lỗi trình bày nhỏ để chấp nhận theo cùng cách. Mức độ tác động và chính sách bắt buộc quyết định khả năng chấp nhận.
+If the defect miscalculates amounts, allows access to others' bookings, or loses paid bookings, it cannot be treated as a minor presentation bug to accept the same way. Impact severity and mandatory policies determine acceptability.
 
-## 9. Quản lý thay đổi sau khi đã chấp nhận
+## 9. Managing Changes After Acceptance
 
-Chấp nhận gắn với một phiên bản, cấu hình, phạm vi và tập tiêu chí cụ thể. Nếu có thay đổi sau sign-off, nhóm cần đánh giá lại:
+Acceptance is tied to a specific version, configuration, scope, and set of criteria. If changes occur after sign-off, the team needs to re-evaluate:
 
-1. Mã nguồn, cấu hình hoặc dependency có thay đổi không?
-2. Thay đổi có ảnh hưởng hành trình hoặc tiêu chí đã được chấp nhận không?
-3. Bằng chứng kỹ thuật nào cần chạy lại?
-4. Người dùng có cần xác nhận lại một phần UAT không?
-5. Các điều kiện chấp nhận có điều kiện còn hiệu lực không?
-6. Có rủi ro mới hoặc thay đổi mức độ rủi ro không?
+1. Did source code, configuration, or dependencies change?
+2. Does the change affect accepted journeys or criteria?
+3. Which technical evidence must be re-run?
+4. Do users need to re-confirm part of UAT?
+5. Are conditional acceptance terms still valid?
+6. Are there new risks or altered risk levels?
 
-Không phải mọi sửa lỗi nhỏ đều yêu cầu chạy lại toàn bộ UAT. Phân tích tác động có thể xác định phần cần xác nhận lại, nhưng thay đổi ảnh hưởng đến hành vi người dùng, quy tắc nghiệp vụ hoặc dữ liệu cần được xem xét bởi chủ sở hữu tương ứng.
+Not every minor bug fix requires re-running full UAT. Impact analysis can identify what needs re-verification, yet changes affecting user behavior, business rules, or data must be reviewed by their respective owners.
 
-### 9.1. Duy trì dấu vết quyết định
+### 9.1. Maintaining Decision Traceability
 
-Hồ sơ chấp nhận nên ghi:
+Acceptance records should document:
 
-- Tên sản phẩm, phiên bản và artifact.
-- Môi trường, cấu hình và dữ liệu UAT.
-- Tiêu chí đã đánh giá và kết quả từng tiêu chí.
-- Người tham gia, vai trò và người có thẩm quyền ký.
-- Lỗi, ngoại lệ và rủi ro còn lại.
-- Điều kiện chấp nhận, biện pháp giảm thiểu và thời hạn.
-- Ngày quyết định và điều kiện phải đánh giá lại.
+- Product name, version, and artifact.
+- UAT environment, configuration, and data.
+- Evaluated criteria and result per criterion.
+- Participants, roles, and authorized signatory.
+- Defects, exceptions, and residual risks.
+- Acceptance conditions, mitigation measures, and deadlines.
+- Decision date and conditions requiring re-evaluation.
 
-Hồ sơ này giúp nhóm hiểu tại sao một phiên bản được chấp nhận và phạm vi quyết định có hiệu lực.
+This record helps the team understand why a version was accepted and the scope within which the decision is valid.
 
-## 10. Mẫu kế hoạch và biên bản chấp nhận sản phẩm
+## 10. Product Acceptance Plan and Decision Record Templates
 
-### 10.1. Mẫu kế hoạch UAT
+### 10.1. UAT Plan Template
 
 ~~~text
-Sản phẩm / tính năng:
-Phiên bản / artifact:
-Mục tiêu chấp nhận:
-Nhóm người dùng đại diện:
-Người có thẩm quyền quyết định:
+Product / Feature:
+Version / Artifact:
+Acceptance Objective:
+User Representative Groups:
+Decision Authority:
 
-Phạm vi quy trình:
-Ngoài phạm vi:
-Tiêu chí chấp nhận:
-Các tình huống chính và ngoại lệ:
+Workflow Scope:
+Out of Scope:
+Acceptance Criteria:
+Main Scenarios and Exceptions:
 
-Môi trường và cấu hình:
-Dữ liệu và tài khoản:
-Phụ thuộc / sandbox:
-Điều kiện bắt đầu:
+Environment and Configuration:
+Data and Accounts:
+Dependencies / Sandbox:
+Entry Criteria:
 
-Kịch bản UAT:
-Nguồn bằng chứng:
-Cách ghi nhận lỗi và phản hồi:
-Điều kiện kết thúc:
-Lịch và người hỗ trợ:
+UAT Scenarios:
+Evidence Sources:
+Defect and Feedback Logging Method:
+Exit Criteria:
+Schedule and Support Staff:
 ~~~
 
-### 10.2. Mẫu biên bản quyết định
+### 10.2. Decision Record Template
 
 ~~~text
-Sản phẩm / tính năng:
-Phiên bản được đánh giá:
-Ngày đánh giá:
-Phạm vi đã thực hiện:
+Product / Feature:
+Version Evaluated:
+Evaluation Date:
+Executed Scope:
 
-Kết quả kiểm tra kỹ thuật:
-- Phạm vi và tiêu chí:
-- Kết quả:
-- Lỗi / ngoại lệ còn lại:
+Technical Verification Results:
+- Scope and criteria:
+- Results:
+- Remaining defects / exceptions:
 
-Kết quả UAT / nghiệp vụ:
-- Nhóm người dùng tham gia:
-- Nhiệm vụ đã thực hiện:
-- Tiêu chí đạt / không đạt:
-- Phản hồi chính:
+UAT / Business Results:
+- Participating user groups:
+- Tasks executed:
+- Criteria passed / failed:
+- Key feedback:
 
-Rủi ro còn lại:
-Biện pháp giảm thiểu:
-Chủ sở hữu và thời hạn:
+Residual Risks:
+Mitigation Measures:
+Owner and Deadline:
 
-Quyết định:
+Decision:
   [ ] Accepted
   [ ] Conditionally accepted
   [ ] Rejected
   [ ] Pending / Inconclusive
 
-Người có thẩm quyền:
-Điều kiện hoặc lý do:
-Điều kiện đánh giá lại:
+Authorized Person:
+Conditions or Rationale:
+Re-evaluation Conditions:
 ~~~
 
-Mẫu cần được điều chỉnh theo quy trình tổ chức. Không ghi nhận chữ ký hoặc quyết định thay cho người có thẩm quyền.
+Templates should be tailored to organizational processes. Do not record signatures or decisions on behalf of the authorized person.
 
-## 11. Checklist phân biệt chấp nhận sản phẩm và hoàn tất kỹ thuật
+## 11. Checklist for Distinguishing Product Acceptance and Technical Completion
 
-- [ ] Tiêu chí kỹ thuật và tiêu chí người dùng/nghiệp vụ được xác định riêng.
-- [ ] Mỗi tiêu chí có cách quan sát và bằng chứng phù hợp.
-- [ ] Phạm vi, phiên bản và môi trường được ghi nhận cho cả kiểm thử kỹ thuật và UAT.
-- [ ] Người tham gia UAT đại diện cho nhóm người dùng và quy trình quan trọng.
-- [ ] Người có quyền quyết định chấp nhận được xác định trước.
-- [ ] UAT đánh giá nhiệm vụ và kết quả nghiệp vụ, không chỉ xem demo.
-- [ ] Các lỗi và phản hồi được phân loại theo nguyên nhân và tác động.
-- [ ] Lỗi nghiêm trọng và kiểm soát bắt buộc được xử lý theo quality gate.
-- [ ] Chấp nhận có điều kiện có lý do, biện pháp giảm thiểu, chủ sở hữu và thời hạn.
-- [ ] Sign-off nghiệp vụ và quyết định phát hành được ghi nhận riêng.
-- [ ] Thay đổi sau sign-off được đánh giá tác động và xác định phạm vi kiểm tra lại.
-- [ ] Hồ sơ quyết định có thể truy vết tới phiên bản và bằng chứng cụ thể.
+- [ ] Technical criteria and user/business criteria are defined separately.
+- [ ] Each criterion has an appropriate observation method and evidence.
+- [ ] Scope, version, and environment are recorded for both technical testing and UAT.
+- [ ] UAT participants represent key user groups and workflows.
+- [ ] Acceptance decision authority is identified upfront.
+- [ ] UAT evaluates tasks and business outcomes, not just watching a demo.
+- [ ] Defects and feedback are categorized by root cause and impact.
+- [ ] Critical defects and mandatory controls are handled per quality gates.
+- [ ] Conditional acceptance includes rationale, mitigations, owner, and deadline.
+- [ ] Business sign-off and release decisions are recorded separately.
+- [ ] Changes after sign-off undergo impact assessment to define re-test scope.
+- [ ] Decision records are traceable to specific versions and evidence.
 
-Hoàn tất kiểm tra kỹ thuật cho biết hệ thống đã đáp ứng các kiểm tra được định nghĩa; chấp nhận của người dùng cho biết sản phẩm phù hợp với nhu cầu và quy trình được đại diện đánh giá. Khi hai kết quả được ghi nhận riêng, liên kết bằng chứng và đặt đúng người chịu trách nhiệm, tổ chức có thể đưa ra quyết định phát hành minh bạch và có căn cứ hơn.
+Technical verification completion indicates the system met defined checks; user acceptance indicates the product fits needs and workflows evaluated by representatives. When both outcomes are recorded separately, linked to evidence, and placed with the right accountable owners, the organization can make more transparent and well-founded release decisions.

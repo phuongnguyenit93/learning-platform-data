@@ -1,126 +1,126 @@
-# Quản lý tệp nguồn và bỏ qua đầu ra build trong Git với Maven
+# Managing Source Files and Ignoring Build Outputs in Git with Maven
 
-## 1. Tư duy nền tảng: cái gì là nguồn, cái gì là sản phẩm?
+## 1. Foundational Mindset: What Is Source and What Is Output?
 
-Maven tổ chức dự án Java sao cho **mã nguồn và cấu hình** là đầu vào, còn các tệp trong quá trình biên dịch, kiểm thử và đóng gói là **đầu ra có thể tạo lại**. Git lưu lịch sử các đầu vào cần thiết để cả nhóm xây dựng cùng một phiên bản ứng dụng. Nếu commit toàn bộ đầu ra của Maven, mỗi lần chạy build có thể tạo ra hàng trăm tệp nhị phân thay đổi mà người khác khó đọc, dễ gây xung đột và làm kho mã nguồn phình to.
+Maven structures a Java project so that **source code and configuration** are inputs, whereas files produced during compilation, testing, and packaging are **reproducible outputs**. Git records the history of required inputs so the entire team can build the exact same application version. Committing all Maven outputs causes every build to generate hundreds of changed binary files that are unreadable in reviews, trigger merge conflicts, and bloat the repository.
 
-Quy tắc thực hành là:
+The practical rules are:
 
-- **Theo dõi (track) bằng Git** những tệp do nhóm viết, xem xét và bảo trì: `pom.xml`, mã trong `src/`, tài liệu, quy tắc kiểm thử, cấu hình build dùng chung, cấu hình CI và Maven Wrapper nếu dự án dùng.
-- **Bỏ qua (ignore)** đầu ra Maven có thể sinh lại, trước hết là các thư mục `target/`.
-- **Không đưa bí mật vào Git**: thông tin xác thực, token hoặc tệp cấu hình cá nhân cần được quản lý riêng; `.gitignore` chỉ giúp tránh đưa nhầm tệp chưa theo dõi, không phải cơ chế bảo mật cho dữ liệu đã commit.
+- **Track with Git** files written, reviewed, and maintained by the team: `pom.xml`, code under `src/`, documentation, test rules, shared build configs, CI configurations, and Maven Wrapper if used by the project.
+- **Ignore** Maven outputs that can be regenerated, starting primarily with `target/` directories.
+- **Never commit secrets to Git**: credentials, tokens, or personal config files must be managed separately; `.gitignore` only prevents accidentally staging untracked files and is not a security barrier for already-committed data.
 
-Hai khái niệm cần phân biệt:
+Two concepts to distinguish:
 
-- **Mã nguồn**: thứ quyết định cách chương trình hoạt động; thay đổi nó phải được review. Ví dụ `src/main/java`, `src/test/java`, `src/main/resources`, `src/test/resources`.
-- **Đầu ra build**: thứ Maven tạo từ mã nguồn và cấu hình. Ví dụ `target/classes`, `target/test-classes`, báo cáo Surefire, JAR/WAR dưới `target/`.
+- **Source code**: what defines program behavior; changes to it must be reviewed. Examples: `src/main/java`, `src/test/java`, `src/main/resources`, `src/test/resources`.
+- **Build output**: what Maven generates from source code and configuration. Examples: `target/classes`, `target/test-classes`, Surefire reports, JARs/WARs under `target/`.
 
-Ví dụ một cấu trúc dự án:
+Example project layout:
 
 ```text
 hello-maven/
-├── .gitignore                       [nên commit]
-├── pom.xml                          [nên commit]
-├── README.md                        [nên commit]
+├── .gitignore                       [should commit]
+├── pom.xml                          [should commit]
+├── README.md                        [should commit]
 ├── src/
 │   ├── main/
-│   │   ├── java/dev/example/App.java     [nên commit]
-│   │   └── resources/app.properties      [nên commit nếu dùng]
+│   │   ├── java/dev/example/App.java     [should commit]
+│   │   └── resources/app.properties      [should commit if used]
 │   └── test/
-│       ├── java/dev/example/AppTest.java [nên commit]
-│       └── resources/example.json        [nên commit nếu dùng]
-└── target/                          [Maven sinh ra; bỏ qua]
+│       ├── java/dev/example/AppTest.java [should commit]
+│       └── resources/example.json        [should commit if used]
+└── target/                          [Maven generated; ignore]
     ├── classes/
     ├── test-classes/
     ├── surefire-reports/
     └── hello-maven-1.0.0-SNAPSHOT.jar
 ```
 
-Các chú thích trong sơ đồ chỉ hướng dẫn phân loại, không phải một phần của tên tệp.
+The annotations in the diagram are classification guides only, not part of the filenames.
 
-**Nguyên lý kiểm chứng:** khi người khác clone repository, họ nên có thể chạy một lệnh như `mvn clean verify` để tạo lại đầu ra cần thiết. Build có thể còn phụ thuộc phiên bản JDK, plugin, thư viện và cấu hình môi trường; vì thế những lựa chọn cần tái lập cũng phải được ghi rõ trong POM và tài liệu dự án.
+**Verification principle:** when someone else clones the repository, they should be able to run a command like `mvn clean verify` to regenerate the required outputs. Builds may still depend on JDK versions, plugins, libraries, and environment setup; therefore, reproducibility requirements must also be documented clearly in the POM and project docs.
 
-## 2. Những thư mục Maven cần biết trước khi viết `.gitignore`
+## 2. Maven Directories to Know Before Writing `.gitignore`
 
-Với cấu trúc Maven chuẩn, các nguồn chính thường nằm ở:
+With the standard Maven layout, main inputs and outputs live at:
 
-| Đường dẫn | Vai trò | Xử lý với Git |
+| Path | Role | Git handling |
 | --- | --- | --- |
-| `pom.xml` | Tọa độ dự án, dependencies, plugins, cấu hình build | Commit |
-| `src/main/java/` | Mã Java được biên dịch cho ứng dụng/thư viện | Commit |
-| `src/main/resources/` | Cấu hình và tài nguyên thực sự dùng bởi chương trình | Commit nếu thuộc mã nguồn; không đưa secret |
-| `src/test/java/` | Kiểm thử tự động; không nằm trong JAR chính theo mặc định | Commit |
-| `src/test/resources/` | Fixture, dữ liệu mẫu và tài nguyên kiểm thử | Commit nếu cần để test |
-| `.mvn/`, `mvnw`, `mvnw.cmd` | Maven Wrapper và cấu hình Maven chia sẻ trong dự án, khi có | Thường commit các phần dùng chung |
-| `.github/workflows/` hoặc cấu hình CI tương đương | Quy trình build, test, kiểm tra chất lượng | Commit |
-| `target/classes/` | Bytecode `.class` và resources sau compile | Ignore |
-| `target/test-classes/` | Bytecode và tài nguyên kiểm thử đã xử lý | Ignore |
-| `target/surefire-reports/` | Báo cáo unit test | Ignore trên máy làm việc; CI lưu làm artifact nếu cần |
-| `target/failsafe-reports/` | Báo cáo kiểm thử tích hợp khi dùng Failsafe | Ignore trong Git |
-| `target/generated-sources/` | Mã được plugin sinh trong quá trình build | Ignore khi có thể sinh lại một cách tin cậy |
-| `target/*.jar`, `target/*.war` | Sản phẩm đóng gói | Ignore; xuất bản bằng kho artifact riêng khi cần |
+| `pom.xml` | Project coordinates, dependencies, plugins, build configuration | Commit |
+| `src/main/java/` | Java code compiled for the application/library | Commit |
+| `src/main/resources/` | Configuration and resources actually used by the program | Commit if part of source; exclude secrets |
+| `src/test/java/` | Automated tests; excluded from main JAR by default | Commit |
+| `src/test/resources/` | Fixtures, sample data, and test resources | Commit if needed for tests |
+| `.mvn/`, `mvnw`, `mvnw.cmd` | Maven Wrapper and shared project Maven configs, when present | Normally commit shared parts |
+| `.github/workflows/` or equivalent CI config | Build, test, and quality-check workflows | Commit |
+| `target/classes/` | `.class` bytecode and processed resources after compile | Ignore |
+| `target/test-classes/` | Test bytecode and processed test resources | Ignore |
+| `target/surefire-reports/` | Unit test reports | Ignore locally; CI saves as artifacts if needed |
+| `target/failsafe-reports/` | Integration test reports when using Failsafe | Ignore in Git |
+| `target/generated-sources/` | Code generated by plugins during the build | Ignore when reliably regenerable |
+| `target/*.jar`, `target/*.war` | Packaged deliverables | Ignore; publish via an artifact repository when needed |
 
-Một số thư mục trong bảng sẽ **chỉ xuất hiện khi Maven hoặc plugin tương ứng chạy**. Không bắt buộc phải tạo sẵn `target/` hay `resources/`. Sau `mvn clean`, Maven thường xóa `target/`, và các lệnh build tiếp theo sẽ tạo lại.
+Some directories in the table **appear only when Maven or the corresponding plugin runs**. Creating `target/` or `resources/` upfront is not required. After `mvn clean`, Maven normally deletes `target/`, and subsequent build commands recreate it.
 
-Vì `target/` là thư mục đầu ra mặc định của Maven, bỏ qua toàn bộ thư mục này đơn giản và đúng hơn so với việc liệt kê từng đuôi `.class`, `.jar`, `.xml` sinh ra bên trong. Việc này vẫn giữ được các tệp JAR hoặc XML **có chủ đích** trong nguồn, ví dụ JAR dùng làm fixture kiểm thử hay tệp XML trong `src/main/resources`.
+Because `target/` is Maven's default output directory, ignoring the entire directory is simpler and safer than listing individual `.class`, `.jar`, or `.xml` extensions produced inside it. Doing so preserves **intentional** JAR or XML files in source trees, such as a JAR used as a test fixture or XML files in `src/main/resources`.
 
-## 3. `.gitignore` hoạt động như thế nào?
+## 3. How Does `.gitignore` Work?
 
-`.gitignore` là tệp văn bản chứa các **mẫu đường dẫn** để Git không đề xuất đưa các tệp *chưa được theo dõi* phù hợp mẫu vào repository. Tạo tệp `.gitignore` ở gốc repository:
+`.gitignore` is a plain text file containing **path patterns** so Git does not suggest adding matching *untracked* files into the repository. Create `.gitignore` at the repository root:
 
 ```gitignore
-# Maven: bo qua dau ra build cua moi module
+# Maven: ignore build outputs across all modules
 target/
 
-# Tep tam theo du an, khi thuc su duoc sinh ra
+# Project temporary files, when actually generated
 *.log
 
-# Tep phat sinh theo he dieu hanh
+# OS-generated files
 .DS_Store
 Thumbs.db
 ```
 
-Trong bài này, dòng quan trọng nhất là `target/`. Dấu `/` cuối cho biết mẫu dành cho **thư mục**. Khi đặt trong `.gitignore` ở gốc repository, mẫu `target/` không có dấu `/` đầu nên áp dụng cho thư mục có tên `target` ở các cấp bên dưới, gồm cả `module-a/target/` và `module-b/target/` trong dự án nhiều module.
+In this lesson, the most important line is `target/`. The trailing `/` indicates the pattern matches a **directory**. When placed in `.gitignore` at the repository root, the pattern `target/` without a leading `/` matches directories named `target` at any depth beneath it, including `module-a/target/` and `module-b/target/` in multi-module projects.
 
-So sánh:
+Compare:
 
 ```gitignore
-target/        # bat thu muc target/ o moi cap trong pham vi .gitignore
-/target/       # chi bat thu muc target/ ngay canh .gitignore nay
+target/        # matches target/ directories at any level within this .gitignore's scope
+/target/       # matches only the target/ directory directly alongside this .gitignore
 ```
 
-Nếu một tệp dữ liệu nguồn **cố ý** có tên trùng mẫu, phải điều chỉnh lại quy tắc: `*.log` sẽ bỏ qua cả các mẫu log cần commit trong `src/test/resources/`. Vì vậy, mẫu `*.log` trong ví dụ chỉ nên giữ nếu cả nhóm thống nhất log là đầu ra tạm; với dự án có fixture `.log`, có thể thay bằng một đường dẫn cụ thể như `runtime-logs/`.
+If a source data file **intentionally** matches a pattern, adjust the rule: `*.log` would ignore log samples needed for commits in `src/test/resources/`. Thus, keep `*.log` in the example only if the team agrees logs are temporary outputs; in projects with `.log` fixtures, replace it with a specific directory such as `runtime-logs/`.
 
-Các quy tắc khác cần nhớ:
+Other rules to keep in mind:
 
-- Dòng bắt đầu bằng `#` là chú thích. Dòng trống không ảnh hưởng.
-- `*.iml` khớp các tệp kết thúc bằng `.iml`; `build-temp/` khớp thư mục tên `build-temp`.
-- Dấu `!` phủ định mẫu ignore ở phạm vi phù hợp: `!.env.example` cho phép giữ tệp mẫu khi đã bỏ qua `.env.*`. Tuy nhiên, Git **không tự lấy lại tệp** bên trong một thư mục cha vẫn đang bị bỏ qua; muốn dùng ngoại lệ sâu phải cho phép Git đi qua các thư mục cha.
-- Một repository có thể có nhiều tệp `.gitignore`. Tệp đặt trong thư mục con áp dụng cho đường dẫn dưới thư mục đó và có thể bổ sung/ghi đè các mẫu theo quy tắc ưu tiên của Git.
-- `.gitignore` là một tệp cần commit để cả nhóm dùng cùng chính sách. Quy tắc riêng của máy có thể đặt trong `.git/info/exclude` hoặc `core.excludesFile` toàn cục.
+- Lines starting with `#` are comments. Blank lines have no effect.
+- `*.iml` matches files ending with `.iml`; `build-temp/` matches a directory named `build-temp`.
+- `!` negates an ignore pattern within its scope: `!.env.example` allows keeping a template file when ignoring `.env.*`. However, Git **cannot un-ignore files** inside a parent directory that is itself ignored; deep exceptions require allowing Git to traverse parent directories.
+- A repository can contain multiple `.gitignore` files. One placed in a subdirectory applies to paths under that directory and can add or override patterns per Git's precedence rules.
+- `.gitignore` should be committed so the whole team shares the same policy. Machine-specific rules can go in `.git/info/exclude` or global `core.excludesFile`.
 
-**Lưu ý quan trọng:** `.gitignore` không tự xóa tệp trên ổ đĩa và không tự bỏ theo dõi tệp đã được commit. Đây là nguyên nhân rất phổ biến khiến `target/` vẫn xuất hiện trong `git status` dù đã thêm dòng `target/`.
+**Important note:** `.gitignore` neither deletes files from disk nor untracks already-committed files. This is a very common reason `target/` keeps appearing in `git status` even after adding `target/`.
 
-## 4. Mẫu `.gitignore` thực tế cho dự án Maven
+## 4. A Practical `.gitignore` Template for Maven Projects
 
-Có thể bắt đầu bằng mẫu gọn sau rồi chỉnh theo chính sách đội nhóm:
+Start with this concise template and adjust it to team policy:
 
 ```gitignore
-# Dau ra build cua Maven, gom ca multi-module
+# Maven build outputs, including multi-module
 target/
 
-# Secret va cau hinh ca nhan trong thu muc du an
+# Secrets and personal configs in the project directory
 .env
 .env.*
 !.env.example
 settings.local.xml
 
-# File tam he dieu hanh/trinh soan thao
+# OS/editor temporary files
 .DS_Store
 Thumbs.db
 *.swp
 
-# File cua IDE khi nhom khong chia se cau hinh IDE
+# IDE files when the team does not share IDE configs
 .idea/
 *.iml
 .classpath
@@ -128,19 +128,19 @@ Thumbs.db
 .settings/
 ```
 
-Giải thích các lựa chọn:
+Explanation of choices:
 
-- `target/` là quy tắc Maven quan trọng nhất, có thể giữ nguyên ở phần lớn dự án.
-- `.env`, `.env.*` và `settings.local.xml` chỉ là những tên tệp **ví dụ** cho cấu hình cá nhân. Tên thật cần khớp cách dự án quản lý môi trường. `!.env.example` cho phép commit một tệp mẫu **không chứa secret**, nếu có.
-- Những mẫu IDE như `.idea/`, `.classpath`, `.project` và `.settings/` phụ thuộc thỏa thuận dự án. Có nhóm muốn commit một vài thiết lập editor dùng chung; không nên mặc định loại bỏ mọi tệp cấu hình IDE của nhóm.
-- `*.swp` là tệp tạm của một số editor; quy tắc này có thể bỏ nếu dự án không sử dụng.
-- **Không thêm `*.java`, `*.xml`, `*.jar` hoặc `.mvn/` vào mẫu bỏ qua một cách vô điều kiện.** Java/XML thuộc mã nguồn và POM; JAR có thể là fixture hoặc bộ phận của Maven Wrapper; `.mvn/` thường chứa cấu hình quan trọng để build đồng nhất.
+- `target/` is the most critical Maven rule and can remain unchanged in most projects.
+- `.env`, `.env.*`, and `settings.local.xml` are merely **example** filenames for personal configs. Actual names should match how your project manages environments. `!.env.example` permits committing a sample file **without secrets**, if used.
+- IDE patterns like `.idea/`, `.classpath`, `.project`, and `.settings/` depend on team agreement. Some teams commit shared editor settings; do not blindly ignore all team IDE configs.
+- `*.swp` represents swap files from certain editors; omit this rule if unused by the project.
+- **Never unconditionally ignore `*.java`, `*.xml`, `*.jar`, or `.mvn/`.** Java/XML belong to source code and the POM; JARs can be fixtures or part of the Maven Wrapper; `.mvn/` often holds critical settings for consistent builds.
 
-Nếu dự án của bạn tạo thêm `dependency-reduced-pom.xml` bằng Maven Shade Plugin, hoặc một thư mục log chuyên dụng, hãy kiểm tra nó thực sự là sản phẩm sinh ra trước khi bổ sung mẫu tương ứng. Không nên đoán rằng một tệp tên lạ luôn là đầu ra build.
+If your project generates `dependency-reduced-pom.xml` via the Maven Shade Plugin, or a dedicated log directory, verify that it is truly a generated artifact before adding the corresponding ignore pattern. Never guess that an unfamiliar file is always a build output.
 
-## 5. Ví dụ dự án Java 17: Git chỉ giữ đầu vào, Maven tạo đầu ra
+## 5. Java 17 Project Example: Git Keeps Inputs, Maven Generates Outputs
 
-Tạo thư mục `hello-maven` và cấu trúc:
+Create a `hello-maven` directory and structure:
 
 ```text
 hello-maven/
@@ -151,7 +151,7 @@ hello-maven/
     └── test/java/dev/example/AppTest.java
 ```
 
-Tạo `pom.xml` như sau:
+Create `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -194,7 +194,7 @@ Tạo `pom.xml` như sau:
 </project>
 ```
 
-Mã chính `src/main/java/dev/example/App.java`:
+Main code `src/main/java/dev/example/App.java`:
 
 ```java
 package dev.example;
@@ -212,7 +212,7 @@ public final class App {
 }
 ```
 
-Kiểm thử `src/test/java/dev/example/AppTest.java`:
+Test `src/test/java/dev/example/AppTest.java`:
 
 ```java
 package dev.example;
@@ -235,26 +235,26 @@ class AppTest {
 }
 ```
 
-Trong `.gitignore` đặt tối thiểu:
+In `.gitignore`, place at minimum:
 
 ```gitignore
 target/
 ```
 
-Tại gốc dự án, với JDK 17+ và Maven khả dụng:
+At the project root, with JDK 17+ and Maven available:
 
 ```bash
 mvn clean verify
 java -cp target/classes dev.example.App
 ```
 
-Lệnh `java` in đúng:
+The `java` command prints exactly:
 
 ```text
 5
 ```
 
-`mvn clean verify` chạy biên dịch mã chính, biên dịch test, chạy hai phép kiểm thử rồi đóng gói JAR. Nếu thành công, bạn thường thấy:
+`mvn clean verify` compiles main code, compiles tests, runs the two test cases, and packages the JAR. On success, you normally see:
 
 ```text
 target/classes/dev/example/App.class
@@ -263,9 +263,9 @@ target/surefire-reports/
 target/hello-maven-1.0.0-SNAPSHOT.jar
 ```
 
-Tất cả đường dẫn vừa liệt kê đều bắt đầu bằng `target/` và **không cần commit**. Ngược lại, `pom.xml`, `App.java` và `AppTest.java` là nguồn đã tạo ra chúng và cần nằm trong Git.
+All paths listed above begin with `target/` and **do not need to be committed**. Conversely, `pom.xml`, `App.java`, and `AppTest.java` are the sources that produced them and must be tracked in Git.
 
-Để thấy chính sách Git áp dụng, nếu đây là dự án mới và chưa được quản lý bằng Git, khởi tạo repository bằng:
+To see the Git policy take effect, if this is a new project not yet tracked by Git, initialize the repository with:
 
 ```bash
 git init
@@ -273,73 +273,73 @@ git status --short --untracked-files=all
 git check-ignore -v target/classes/dev/example/App.class
 ```
 
-`git status --short` hiển thị các tệp chưa theo dõi như `pom.xml`, `.gitignore` và tệp nguồn, nhưng không liệt kê nội dung `target/` vì đã bị bỏ qua. `git check-ignore -v` chỉ ra mẫu và tệp `.gitignore` giải thích vì sao `App.class` bị ignore; kết quả có hình thức tương tự:
+`git status --short` shows untracked files such as `pom.xml`, `.gitignore`, and source files, while omitting `target/` contents because they are ignored. `git check-ignore -v` shows the exact pattern and `.gitignore` file explaining why `App.class` is ignored; output looks similar to:
 
 ```text
 .gitignore:1:target/    target/classes/dev/example/App.class
 ```
 
-Số dòng có thể thay đổi nếu `.gitignore` có thêm các dòng trước `target/`. Khi muốn liệt kê cả đường dẫn bị ignore, dùng:
+The line number may differ if `.gitignore` has lines before `target/`. When you want to list ignored paths as well, use:
 
 ```bash
 git status --ignored --short
 ```
 
-Khi đó có thể thấy dòng `!! target/`. Hai ký tự `!!` ở chế độ ngắn chỉ đường dẫn đang bị ignore, **không biểu thị lỗi Maven**.
+You may then see a line `!! target/`. The two `!!` characters in short status mark an ignored path and **do not indicate a Maven error**.
 
-Chỉ đưa các tệp cần quản lý vào index:
+Stage only the files to be tracked:
 
 ```bash
 git add .gitignore pom.xml src
 git status --short
 ```
 
-Các tệp được đưa vào vùng stage ở trạng thái `A` nếu mới. Bạn có thể review `git diff --cached` trước khi commit theo quy trình của nhóm. `target/` tiếp tục nằm ngoài index.
+Staged files appear with status `A` when newly added. You can review `git diff --cached` before committing per team workflow. `target/` stays out of the index.
 
-## 6. Khi `target/` đã từng được Git theo dõi
+## 6. When `target/` Was Previously Tracked by Git
 
-Trường hợp thường gặp: trước đây ai đó đã chạy `git add .` khi chưa có `.gitignore`, khiến `target/classes`, báo cáo test hoặc JAR xuất hiện trong các commit. Thêm `target/` vào `.gitignore` **không đủ**, vì Git vẫn theo dõi những tệp đã ghi vào index.
+A common situation: someone previously ran `git add .` before `.gitignore` existed, putting `target/classes`, test reports, or JARs into commits. Adding `target/` to `.gitignore` **is not enough**, because Git keeps tracking files already recorded in the index.
 
-Bước 1: xem những tệp trong thư mục đầu ra ở root hiện đang được theo dõi:
+Step 1: check which files inside the root output directory are currently tracked:
 
 ```bash
 git ls-files -- target/
 ```
 
-Nếu danh sách có tệp và bạn đã xác nhận đây là đầu ra sinh lại, sử dụng:
+If the list returns files and you have confirmed they are regenerable outputs, run:
 
 ```bash
 git rm -r --cached -- target/
 ```
 
-`--cached` xóa các đường dẫn phù hợp **khỏi Git index**, nhưng để nguyên tệp trên ổ đĩa làm việc. Tùy cấu trúc dự án, bước này tạo các mục `D` (xóa khỏi index) trong `git status --short`; đó là thay đổi đang chờ commit, không phải lỗi mất tệp vật lý. Không dùng `git rm -r target/` nếu muốn giữ các tệp cục bộ, vì thiếu `--cached` có thể xóa cả chúng khỏi thư mục làm việc.
+`--cached` removes matching paths **from the Git index** while leaving the files intact on the working disk. Depending on the project, this shows `D` (deleted from index) entries in `git status --short`; that is a pending commit change, not accidental physical deletion. Never run `git rm -r target/` if you want to keep local files, since omitting `--cached` deletes them from the working directory too.
 
-Bước 2: xem lại thay đổi trước khi đưa vào lịch sử:
+Step 2: review changes before recording them in history:
 
 ```bash
 git status --short
 git diff --cached --stat
 ```
 
-Bước 3: khi đã thấy chỉ các tệp build bị bỏ theo dõi, tạo commit thay đổi chính sách theo quy trình làm việc của nhóm. Sau đó các lần build mới sẽ không tự đưa `target/` vào danh sách tệp chưa theo dõi.
+Step 3: once you see only build files being untracked, commit the policy change per your team workflow. Future builds will no longer push `target/` into untracked files.
 
-Với dự án nhiều module, `git rm -r --cached -- target/` **chỉ xử lý đường dẫn `target/` ở gốc được chỉ định**. Kiểm tra các module có đầu ra đã tracked, ví dụ:
+In multi-module projects, `git rm -r --cached -- target/` **handles only the specified root `target/` path**. Check modules with tracked outputs, for example:
 
 ```bash
 git ls-files -- module-a/target/ module-b/target/
 ```
 
-Nếu kết quả có các tệp thực sự là đầu ra, có thể bỏ theo dõi từng thư mục tương ứng:
+If outputs list files that are genuinely build artifacts, untrack each respective folder:
 
 ```bash
 git rm -r --cached -- module-a/target/ module-b/target/
 ```
 
-Các lệnh với đường dẫn trong ví dụ giả định những module này tồn tại và thực sự có tệp đang được theo dõi; không chạy máy móc cho module không có. Việc bỏ theo dõi không tự xóa các blob nhị phân đã tồn tại trong **lịch sử commit cũ**. Nếu lịch sử chứa secret, ngoài việc ngừng theo dõi còn cần thu hồi/thay credential và quy trình xử lý lịch sử thích hợp.
+The example paths assume those modules exist and actually contain tracked files; do not run commands mechanically for modules without them. Untracking does not erase binary blobs already stored in **older commit history**. If history contains secrets, beyond untracking you must revoke/rotate credentials and follow appropriate history-cleanup procedures.
 
-## 7. Dự án Maven nhiều module có cần nhiều `.gitignore`?
+## 7. Do Multi-Module Maven Projects Need Multiple `.gitignore` Files?
 
-Giả sử một repository có POM cha và hai module:
+Suppose a repository has a parent POM and two modules:
 
 ```text
 shopping-service/
@@ -356,22 +356,22 @@ shopping-service/
     └── target/
 ```
 
-Chỉ cần tệp `.gitignore` ở gốc chứa `target/` là đủ để bỏ qua `domain/target/` và `api/target/` khi chúng không bị theo dõi từ trước. Không cần sao chép quy tắc `target/` vào mọi module. Nếu thêm `.gitignore` ở một module vì có thư mục tạm riêng, tệp đó bổ sung quy tắc cho phạm vi của module.
+Having a single `.gitignore` at the root containing `target/` is enough to ignore `domain/target/` and `api/target/` as long as they were not previously tracked. There is no need to duplicate the `target/` rule into every module. Adding a `.gitignore` inside a module for module-specific temporary directories adds rules scoped to that module.
 
-Để kiểm tra chính xác một đường dẫn:
+To test an exact path:
 
 ```bash
 git check-ignore -v domain/target/classes/dev/example/Domain.class
 git check-ignore -v api/target/surefire-reports/example.txt
 ```
 
-Có thể kiểm tra đường dẫn dù module chưa sinh đủ mọi tệp; công cụ dùng đường dẫn để tra mẫu ignore. Khi một tệp đã được Git theo dõi, lệnh mặc định có thể không báo vì `.gitignore` không loại tệp tracked; khi cần kiểm tra **mẫu bỏ qua độc lập với index**, dùng `git check-ignore --no-index -v <path>`.
+You can test paths even if a module has not generated all files yet; the tool evaluates the path against ignore patterns. When a file is already tracked by Git, the default command may return nothing because `.gitignore` does not exclude tracked files; to test **ignore patterns independently of the index**, use `git check-ignore --no-index -v <path>`.
 
-**Ngoại lệ cần cân nhắc:** nếu một module cố ý sử dụng thư mục tên `target` để chứa dữ liệu nguồn (không phải đầu ra), quy tắc `target/` sẽ quá rộng. Khi đó nên đổi vị trí dữ liệu nguồn hoặc viết mẫu giới hạn phạm vi cho phù hợp, thay vì buộc Git bỏ qua một phần nguồn quan trọng.
+**Exception to consider:** if a module intentionally uses a directory named `target` to hold source data (not build output), the `target/` rule is too broad. In that case, relocate the source data or write a scoped pattern instead of forcing Git to ignore vital source data.
 
-## 8. Maven Wrapper là đầu vào build, đừng bỏ nhầm
+## 8. Maven Wrapper Is a Build Input—Do Not Ignore It by Mistake
 
-**Maven Wrapper** cho phép người khác chạy Maven qua các script của dự án thay vì tự chọn một phiên bản Maven đã cài. Một dự án có Wrapper thường có:
+**Maven Wrapper** lets contributors run Maven through project scripts instead of choosing a locally installed Maven version manually. A project with Wrapper typically includes:
 
 ```text
 mvnw
@@ -381,35 +381,35 @@ mvnw.cmd
     └── maven-wrapper.properties
 ```
 
-Tùy phiên bản và cách tạo Wrapper, trong `.mvn/wrapper/` còn có thể có `maven-wrapper.jar` hoặc các tệp hỗ trợ khác. Nếu dự án sử dụng những tệp này để khởi động Wrapper, chúng là **đầu vào cần được kiểm soát phiên bản**, không phải đầu ra thông thường nằm dưới `target/`.
+Depending on the Wrapper version and generation mode, `.mvn/wrapper/` may also hold `maven-wrapper.jar` or other support files. When a project uses these files to bootstrap the Wrapper, they are **version-controlled inputs**, not build outputs sitting under `target/`.
 
-Khi nhóm đã cấu hình Wrapper, ví dụ chạy:
+When a team configures the Wrapper, run for example:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Trên Windows dùng:
+On Windows use:
 
 ```powershell
 .\mvnw.cmd clean verify
 ```
 
-Nếu dùng script `mvnw` trên Unix/Linux, tệp cần có quyền thực thi trong Git theo quy trình của nhóm. Wrapper giúp đồng nhất **phiên bản Maven**, nhưng bản thân nó không tự cài một phiên bản JDK phù hợp. Vẫn cần đảm bảo môi trường Java tương thích.
+When using the `mvnw` script on Unix/Linux, the file must retain execute permission in Git per team workflow. The Wrapper aligns the **Maven version**, though by itself it does not install a matching JDK. A compatible Java environment is still required.
 
-Các tệp `.mvn/maven.config`, `.mvn/jvm.config` hoặc `.mvn/extensions.xml`, nếu có và chứa tùy chọn dùng chung hợp lệ, cũng thường cần commit để cả nhóm build cùng cách. Không đặt token hoặc mật khẩu trong đó. **Tránh mẫu bỏ qua toàn bộ `.mvn/`**, vì dễ khiến một bản clone thiếu cấu hình/Wrapper.
+Files such as `.mvn/maven.config`, `.mvn/jvm.config`, or `.mvn/extensions.xml`, when present and containing valid shared options, should also normally be committed so everyone builds the same way. Never place tokens or passwords in them. **Avoid ignoring the entire `.mvn/` folder**, as doing so can leave fresh clones missing configurations or the Wrapper.
 
-## 9. Phân biệt tệp cấu hình dự án với bí mật cá nhân
+## 9. Distinguishing Project Configuration Files from Personal Secrets
 
-Không phải mọi tệp cấu hình đều thuộc cùng một nhóm:
+Not all configuration files belong to the same category:
 
-- **Cấu hình có thể chia sẻ:** `pom.xml`, `application-example.properties`, `.env.example` (chỉ chứa placeholder không nhạy cảm), quy tắc định dạng, cấu hình CI và dữ liệu fixture không nhạy cảm. Những tệp này nên có lịch sử Git.
-- **Cấu hình riêng của máy:** endpoint cục bộ, đường dẫn trên máy lập trình viên, token cá nhân, mật khẩu và chứng chỉ bí mật. Nên đọc qua biến môi trường, kho bí mật CI hoặc cơ chế cấu hình an toàn riêng.
-- **Tệp do quá trình build sinh ra:** lớp `.class`, báo cáo kiểm thử, JAR/WAR trong `target/`; không nên commit dù chúng không chứa bí mật.
+- **Shareable configurations:** `pom.xml`, `application-example.properties`, `.env.example` (containing only non-sensitive placeholders), formatting rules, CI configs, and non-sensitive test fixtures. These should have Git history.
+- **Machine-specific configurations:** local endpoints, developer machine paths, personal tokens, passwords, and private certificates. Read these via environment variables, CI secret stores, or separate secure configuration mechanisms.
+- **Build-generated files:** `.class` files, test reports, JARs/WARs in `target/`; do not commit them even when they contain no secrets.
 
-Maven thường đọc credential của người dùng từ `~/.m2/settings.xml` (ngoài thư mục dự án), trong khi `pom.xml` chỉ chứa ID server hoặc cấu hình không nhạy cảm. Không copy nội dung `settings.xml` có mật khẩu vào repo.
+Maven typically reads user credentials from `~/.m2/settings.xml` (outside the project directory), while `pom.xml` holds only server IDs or non-sensitive settings. Never copy a `settings.xml` containing passwords into the repository.
 
-Một mẫu phân biệt bản mẫu và bản thật:
+A pattern separating template from real config:
 
 ```gitignore
 .env
@@ -417,73 +417,73 @@ Một mẫu phân biệt bản mẫu và bản thật:
 !.env.example
 ```
 
-Đặt `.env.example` với các tên biến và giá trị giả (ví dụ `DB_HOST=localhost`, `DB_PASSWORD=replace-me`), còn `.env` thực tế chỉ nằm tại máy người dùng. Git không tự tạo tệp `.env` từ tệp mẫu; ứng dụng hoặc hướng dẫn thiết lập cần nói rõ cách cấu hình.
+Populate `.env.example` with variable names and dummy values (e.g., `DB_HOST=localhost`, `DB_PASSWORD=replace-me`), while the real `.env` lives only on the user's machine. Git does not automatically generate `.env` from the template; the application or setup instructions should explain how to configure it.
 
-**`.gitignore` không phải biện pháp bảo mật tuyệt đối:** người dùng vẫn có thể `git add -f` để ép thêm tệp bị ignore; file đã commit vẫn nằm trong lịch sử; người khác có thể sao chép dữ liệu ra kênh khác. Kiểm tra nội dung trước khi stage và dùng công cụ quét secret khi phù hợp. Nếu một secret đã được commit, việc thêm dòng ignore không làm nó biến mất khỏi lịch sử, và phải xử lý credential bị lộ.
+**`.gitignore` is not an absolute security control:** users can still force-add ignored files with `git add -f`; committed files remain in history; and people can share data through other channels. Inspect contents before staging and use secret-scanning tools when appropriate. If a secret was committed, adding an ignore line does not erase it from history—the exposed credential must be handled properly.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 | --- | --- | --- |
-| Commit cả `target/` | Nhiều tệp nhị phân thay đổi, PR ồn và xung đột | Thêm `target/` vào `.gitignore`; bỏ tracked output khỏi index nếu đã commit |
-| Thêm `target/` rồi tưởng mọi file cũ biến mất khỏi Git | File đã tracked vẫn hiện trong diff | Dùng `git ls-files -- target/` và `git rm -r --cached -- target/` sau khi xác minh |
-| Bỏ qua toàn bộ `*.jar` | Có thể bỏ nhầm Maven Wrapper JAR hoặc fixture thực sự cần | Ignore `target/` theo đường dẫn đầu ra |
-| Bỏ qua `pom.xml`, `src/test/` hoặc tài nguyên test | Clone không thể build/test giống bản gốc | Commit mã chính, test và cấu hình build dùng chung |
-| Bỏ qua `.mvn/` mà dự án dùng Wrapper | Script Wrapper thiếu tệp hỗ trợ hoặc cấu hình | Commit `mvnw`, `mvnw.cmd` và các tệp Wrapper cần thiết |
-| Dùng `/target/` ở gốc trong dự án nhiều module | Chỉ root `target/` bị ignore, module target vẫn hiện | Dùng `target/` cho mọi module |
-| Dùng `*.log` khi fixture test là `.log` | Mất dấu dữ liệu kiểm thử cần tái hiện lỗi | Thu hẹp mẫu vào thư mục log thực sự sinh ra |
-| Dùng `git rm -r target/` để sửa ignore | Có thể xóa tệp vật lý trên máy | Dùng `--cached` sau khi kiểm tra file đã tracked |
-| Tin rằng `.gitignore` xóa secret khỏi lịch sử | Credential vẫn tồn tại trong commit cũ | Thu hồi secret và xử lý lịch sử theo quy trình an toàn |
-| Chỉ dựa vào JAR đã có trong workspace | Không biết JAR có còn đúng với mã nguồn hiện tại | Chạy `mvn clean verify` và coi CI/build log là bằng chứng build |
+| Committing all of `target/` | Numerous changed binary files, noisy PRs, and conflicts | Add `target/` to `.gitignore`; untrack committed output from the index |
+| Adding `target/` and expecting old tracked files to vanish from Git | Tracked files keep showing up in diffs | Run `git ls-files -- target/` and `git rm -r --cached -- target/` after verifying |
+| Ignoring all `*.jar` files | May accidentally ignore the Maven Wrapper JAR or needed fixtures | Ignore `target/` by output path instead |
+| Ignoring `pom.xml`, `src/test/`, or test resources | Clones cannot build/test like the original | Commit main code, tests, and shared build configuration |
+| Ignoring `.mvn/` when the project uses Wrapper | Wrapper scripts lack supporting files or configs | Commit `mvnw`, `mvnw.cmd`, and required Wrapper files |
+| Using `/target/` at the root in a multi-module project | Only root `target/` is ignored; module targets still show up | Use `target/` to cover all modules |
+| Using `*.log` when test fixtures are `.log` files | Missing test data needed to reproduce bugs | Narrow the pattern to the actual generated log directory |
+| Running `git rm -r target/` to fix ignore rules | May delete local files on disk | Use `--cached` after checking tracked files |
+| Believing `.gitignore` removes secrets from history | Credentials still remain in older commits | Revoke the secret and sanitize history following security procedures |
+| Relying solely on a pre-existing JAR in the workspace | Unknown whether the JAR matches current source code | Run `mvn clean verify` and treat CI/build logs as build evidence |
 
-## 11. Quy trình làm việc hằng ngày
+## 11. Daily Workflow
 
-Một vòng làm việc ổn định cho nhóm dùng Git và Maven:
+A reliable daily workflow for teams using Git and Maven:
 
-1. **Clone/pull** mã nguồn gồm POM, source, test, cấu hình dùng chung.
-2. **Build bằng Maven**: `mvn clean verify` hoặc Wrapper tương ứng; Maven tạo `target/` tại từng module khi cần.
-3. **Sửa mã nguồn và test** trong `src/`. Build lại; chỉ tệp nguồn và cấu hình thật sự đã sửa cần được Git nhận diện.
-4. **Kiểm tra Git trước khi stage**: `git status --short`. Nếu một file từ `target/` xuất hiện là tracked, tìm nguyên nhân và sửa index/chính sách ignore.
-5. **Chọn file cần stage**: dùng `git add` cho những tệp nguồn/cấu hình xác định, hoặc review kỹ trước khi dùng `git add -A`.
-6. **Xem diff** (`git diff`, `git diff --cached`) và commit theo quy trình của nhóm. CI nên có build và kiểm thử tự động dựa trên nội dung đã commit.
-7. **Phân phối artifact qua nơi phù hợp** như kho Maven repository hoặc artifact của CI. Không biến Git thành nơi lưu mọi JAR build từ mỗi máy.
+1. **Clone/pull** sources including POM, main code, tests, and shared configuration.
+2. **Build with Maven**: `mvn clean verify` or the matching Wrapper; Maven creates `target/` per module as needed.
+3. **Edit source code and tests** under `src/`. Rebuild; only genuinely modified source and config files should show up in Git.
+4. **Check Git before staging**: `git status --short`. If a file from `target/` shows as tracked, find why and fix the index or ignore rules.
+5. **Select files to stage**: run `git add` on explicit source/config files, or review carefully before using `git add -A`.
+6. **Review diffs** (`git diff`, `git diff --cached`) and commit per team workflow. CI should run automated builds and tests on committed content.
+7. **Distribute artifacts through proper channels** such as a Maven repository or CI artifacts. Do not turn Git into a dumping ground for every local JAR build.
 
-Các lệnh kiểm tra nhanh nên ghi nhớ:
+Quick verification commands worth remembering:
 
 ```bash
-# Kiem tra phan thay doi Git nhin thay
+# Check changes visible to Git
 git status --short
 
-# Hoi mau ignore nao dang ap dung cho duong dan
+# Ask which ignore pattern applies to a path
 git check-ignore -v target/classes/dev/example/App.class
 
-# Xem co file nao trong target/ o root da tracked khong
+# Check whether any files in root target/ are currently tracked
 git ls-files -- target/
 
-# Kiem tra bat ky file bi ignore (bao gom target/)
+# Check any ignored files (including target/)
 git status --ignored --short
 
-# Build lai tu trang thai sach va chay test
+# Rebuild from a clean state and run tests
 mvn clean verify
 ```
 
-Lưu ý: `mvn clean` có chủ đích xóa đầu ra ở `target/`. Chỉ chạy nó khi bạn không cần giữ những tệp build cục bộ chưa sao lưu; không chỉnh sửa thủ công dữ liệu quan trọng trong `target/`.
+Note: `mvn clean` intentionally deletes outputs in `target/`. Run it only when you do not need to keep unbacked-up local build files; never manually edit important data inside `target/`.
 
-## 12. Tự thực hành và kiểm tra hiểu biết
+## 12. Hands-On Practice and Comprehension Check
 
-Thực hiện trên dự án `hello-maven` ở mục 5:
+Practice on the `hello-maven` project from section 5:
 
-1. Chạy `mvn clean verify`; xác định vị trí `App.class`, `AppTest.class`, báo cáo test và JAR. Chỉ ra vì sao chúng là đầu ra có thể sinh lại.
-2. Chạy `git status --short` trước và sau khi thêm `target/` vào `.gitignore` (chỉ trong repository thử nghiệm chưa tracked build output). Đối chiếu thay đổi hiển thị.
-3. Dùng `git check-ignore -v target/classes/dev/example/App.class`; giải thích mẫu nào đang làm Git bỏ qua tệp.
-4. Giả lập hai module `domain/` và `api/` có `target/`; xác định vì sao một dòng `target/` ở gốc đủ áp dụng cho cả hai.
-5. Giả sử một đồng nghiệp đã commit `target/` từ trước. Giải thích vì sao thêm `.gitignore` chưa đủ và tác dụng chính xác của `git rm -r --cached -- target/`.
-6. Xếp `pom.xml`, `src/test/resources/input.json`, `target/surefire-reports`, `mvnw.cmd`, `.mvn/wrapper/maven-wrapper.properties`, `target/hello-maven-1.0.0-SNAPSHOT.jar` thành hai nhóm: **cần commit** và **nên ignore** (giả định dự án dùng Maven Wrapper).
-7. Nếu muốn người khác tạo lại cùng artifact, chỉ commit mã Java đã đủ chưa? Chưa: cần cả POM, test, tài nguyên, cấu hình build quan trọng và thông tin môi trường/JDK.
+1. Run `mvn clean verify`; locate `App.class`, `AppTest.class`, test reports, and the JAR. Explain why they are regenerable outputs.
+2. Run `git status --short` before and after adding `target/` to `.gitignore` (only in a test repository where build outputs are not tracked). Compare the displayed changes.
+3. Run `git check-ignore -v target/classes/dev/example/App.class`; explain which pattern is causing Git to ignore the file.
+4. Simulate two modules `domain/` and `api/` each having `target/`; explain why a single `target/` line at the root covers both.
+5. Suppose a teammate previously committed `target/`. Explain why updating `.gitignore` is not enough and the exact effect of `git rm -r --cached -- target/`.
+6. Sort `pom.xml`, `src/test/resources/input.json`, `target/surefire-reports`, `mvnw.cmd`, `.mvn/wrapper/maven-wrapper.properties`, and `target/hello-maven-1.0.0-SNAPSHOT.jar` into two groups: **commit** and **ignore** (assuming the project uses Maven Wrapper).
+7. If you want others to reproduce the exact same artifact, is committing Java code alone enough? No: the POM, tests, resources, essential build configs, and JDK/environment details are also required.
 
-Hoàn thành bài khi bạn có thể trả lời: **“Nếu tôi xóa `target/`, clone lại repository rồi chạy Maven thì tôi có tái tạo được các đầu ra cần thiết không?”** Với dự án được cấu hình đúng và các dependency/môi trường khả dụng, câu trả lời phải là có. Đây là mục đích thực tế của việc quản lý nguồn chuẩn và giữ đầu ra build ra khỏi Git.
+You have mastered this lesson when you can answer: **"If I delete `target/`, freshly clone the repository, and run Maven, can I regenerate all required outputs?"** With a properly configured project and available dependencies/environment, the answer must be yes. That is the practical goal of managing canonical sources and keeping build outputs out of Git.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Maven — Introduction to the Standard Directory Layout](https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout.html)
 - [Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)

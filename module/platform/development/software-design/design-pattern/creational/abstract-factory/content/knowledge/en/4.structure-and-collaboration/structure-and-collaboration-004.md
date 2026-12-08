@@ -1,41 +1,41 @@
-# Vai trò ConcreteProduct trong việc cung cấp hành vi cho từng biến thể
+# Role of ConcreteProduct in Providing Behavior for Each Variant
 
-> **Chương:** Cấu trúc và cộng tác  
-> **Học phần:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về Abstract Factory trong Design Pattern.  
-> **Mục tiêu:** Phân biệt trách nhiệm của *AbstractProduct*, *ConcreteProduct*, *AbstractFactory* và *ConcreteFactory*; giải thích cách một ConcreteProduct cung cấp hành vi của biến thể cụ thể thông qua hợp đồng chung; quan sát sự cộng tác giữa factory, client và các sản phẩm khi chạy.
+> **Chapter:** Structure and Collaboration  
+> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning Abstract Factory in Design Patterns.  
+> **Objective:** Distinguish the responsibilities of *AbstractProduct*, *ConcreteProduct*, *AbstractFactory*, and *ConcreteFactory*; explain how a ConcreteProduct provides variant-specific behavior through a shared contract; observe the runtime collaboration between factory, client, and products.
 
-## 1. Từ nhu cầu tạo đối tượng đến nhu cầu sử dụng hành vi
+## 1. From Object Creation Needs to Behavior Usage Needs
 
-Giả sử một ứng dụng desktop hỗ trợ giao diện Windows và macOS. Màn hình đăng nhập cần hai loại thành phần:
+Suppose a desktop application supports Windows and macOS interfaces. The login screen needs two types of components:
 
-- **Button:** hiển thị nút Đăng nhập và phản hồi khi được kích hoạt.
-- **Checkbox:** hiển thị tùy chọn Ghi nhớ đăng nhập và duy trì trạng thái được chọn.
+- **Button:** displays the Login button and responds when activated.
+- **Checkbox:** displays the Remember Login option and maintains its selected state.
 
-Mỗi nền tảng có hai sản phẩm tương ứng:
+Each platform has two corresponding products:
 
-| Loại sản phẩm | Họ Windows | Họ macOS |
+| Product Type | Windows Family | macOS Family |
 | --- | --- | --- |
 | Button | `WindowsButton` | `MacButton` |
 | Checkbox | `WindowsCheckbox` | `MacCheckbox` |
 
-Abstract Factory giải quyết việc tạo **một họ các đối tượng liên quan**. Tuy nhiên, sau khi đối tượng được tạo ra, công việc thực tế như hiển thị, xử lý kích hoạt và cập nhật trạng thái phải do một thành phần khác thực hiện.
+Abstract Factory solves the creation of **a family of related objects**. However, after the objects are created, the actual work such as rendering, handling activation, and updating state must be performed by another component.
 
-Thành phần ấy chính là **ConcreteProduct**: lớp hiện thực một *product interface* và cung cấp hành vi cụ thể cho một biến thể.
+That component is **ConcreteProduct**: a class that implements a *product interface* and provides concrete behavior for one variant.
 
-Một nút Windows không chỉ mang cái tên `WindowsButton`. Nó là đối tượng hiện thực hành vi nút theo thiết kế Windows. Tương tự, `MacCheckbox` chịu trách nhiệm cách một ô chọn của họ macOS thể hiện trạng thái và thực hiện các thao tác mà interface đã quy định.
+A Windows button does not merely carry the name `WindowsButton`. It is an object that implements button behavior according to the Windows design. Similarly, `MacCheckbox` is responsible for how a checkbox of the macOS family represents its state and performs the operations defined by the interface.
 
-## 2. Vị trí ConcreteProduct trong cấu trúc Abstract Factory
+## 2. Position of ConcreteProduct in the Abstract Factory Structure
 
-Abstract Factory có bốn nhóm vai trò chính:
+Abstract Factory has four main role groups:
 
-| Vai trò | Trách nhiệm | Ví dụ |
+| Role | Responsibility | Example |
 | --- | --- | --- |
-| **AbstractProduct** | Công bố các thao tác chung cho **một loại sản phẩm** | `Button`, `Checkbox` |
-| **ConcreteProduct** | Hiện thực hợp đồng ấy bằng hành vi và trạng thái của **một biến thể** | `WindowsButton`, `MacCheckbox` |
-| **AbstractFactory** | Công bố cách tạo **nhiều loại sản phẩm** trong cùng họ | `GUIFactory` |
-| **ConcreteFactory** | Khởi tạo các ConcreteProduct thuộc **đúng họ** của nó | `WindowsFactory`, `MacFactory` |
+| **AbstractProduct** | Declares shared operations for **one product type** | `Button`, `Checkbox` |
+| **ConcreteProduct** | Implements that contract with the behavior and state of **one variant** | `WindowsButton`, `MacCheckbox` |
+| **AbstractFactory** | Declares how to create **multiple product types** within the same family | `GUIFactory` |
+| **ConcreteFactory** | Instantiates ConcreteProducts belonging to **its exact family** | `WindowsFactory`, `MacFactory` |
 
-**Client** (ví dụ `LoginScreen`) chỉ sử dụng `GUIFactory` và các AbstractProduct. Nó không cần biết có bao nhiêu lớp Button hoặc Checkbox cụ thể.
+**Client** (for example `LoginScreen`) uses only `GUIFactory` and the AbstractProducts. It does not need to know how many concrete Button or Checkbox classes exist.
 
 ~~~mermaid
 classDiagram
@@ -83,13 +83,13 @@ classDiagram
     MacFactory ..> MacCheckbox : creates
 ~~~
 
-Các mũi tên `creates` cho thấy factory **khởi tạo** sản phẩm; các mũi tên hiện thực interface cho thấy sản phẩm **cung cấp hành vi**. Hai quan hệ này không nên bị nhầm lẫn.
+The `creates` arrows show that the factory **instantiates** the products; the interface realization arrows show that the products **provide behavior**. These two relationships should not be confused.
 
-Ví dụ, `WindowsFactory.createButton()` trả về một `WindowsButton`, nhưng khi client gọi `button.activate()`, hành vi của phương thức ấy nằm trong `WindowsButton`. Factory không cần trực tiếp xử lý lần kích hoạt nút.
+For example, `WindowsFactory.createButton()` returns a `WindowsButton`, but when the client calls `button.activate()`, the behavior of that method resides in `WindowsButton`. The factory does not need to directly handle the button activation.
 
-## 3. AbstractProduct xác định hợp đồng; ConcreteProduct hiện thực hợp đồng
+## 3. AbstractProduct Defines the Contract; ConcreteProduct Implements the Contract
 
-Xét hai interface chung:
+Consider two shared interfaces:
 
 ~~~java
 interface Button {
@@ -104,53 +104,53 @@ interface Checkbox {
 }
 ~~~
 
-Đây là **hợp đồng** mà client có thể dựa vào:
+This is the **contract** the client can rely on:
 
-- Mọi Button đều có thể `render()` và `activate()`.
-- Mọi Checkbox đều có thể `render()`, nhận trạng thái mới qua `setSelected(...)` và trả trạng thái hiện tại bằng `isSelected()`.
-- Client không cần biết thao tác đó được thực hiện trong lớp Windows hay macOS.
+- Every Button can `render()` and `activate()`.
+- Every Checkbox can `render()`, receive a new state via `setSelected(...)`, and return the current state via `isSelected()`.
+- The client does not need to know whether those operations are executed in a Windows or macOS class.
 
-Interface chưa định nghĩa chính xác cách một Button trông như thế nào hoặc một Checkbox thể hiện dấu chọn ra sao. Đó là khoảng biến thiên dành cho ConcreteProduct.
+The interface does not yet define exactly how a Button looks or how a Checkbox displays a checkmark. That is the space of variation reserved for ConcreteProduct.
 
-### Cùng kiểu trừu tượng, khác cách hiện thực
+### Same Abstract Type, Different Implementation
 
 ~~~java
 final class WindowsButton implements Button {
     @Override
     public String render() {
-        return "[Windows] Button: kiểu Windows";
+        return "[Windows] Button: Windows style";
     }
 
     @Override
     public String activate() {
-        return "[Windows] Button đã được kích hoạt";
+        return "[Windows] Button was activated";
     }
 }
 
 final class MacButton implements Button {
     @Override
     public String render() {
-        return "[macOS] Button: kiểu macOS";
+        return "[macOS] Button: macOS style";
     }
 
     @Override
     public String activate() {
-        return "[macOS] Button đã được kích hoạt";
+        return "[macOS] Button was activated";
     }
 }
 ~~~
 
-Hai lớp có **cùng phương thức theo interface**, nhưng mỗi lớp cung cấp **cách thể hiện riêng**.
+Both classes have **the same methods according to the interface**, yet each class provides **its own expression**.
 
-Với GUI thực tế, khác biệt có thể nằm ở màu, kích thước, trạng thái focus/hover/disabled, hiệu ứng nhấn, cách truy cập API giao diện nền tảng hoặc cách kết nối sự kiện. Ở các ví dụ học thuật trong bài, phương thức chỉ trả về chuỗi mô phỏng. Chúng **không tự vẽ giao diện Windows/macOS thật**.
+In a real GUI, the differences might lie in colors, dimensions, focus/hover/disabled states, press animations, how platform UI APIs are accessed, or how events are wired. In the educational examples in this lesson, the methods only return simulated strings. They **do not actually draw real Windows/macOS UIs**.
 
-Điểm cần ghi nhớ: factory có trách nhiệm trả về đối tượng nào; **ConcreteProduct có trách nhiệm làm gì khi các phương thức của đối tượng đó được gọi**.
+Point to remember: the factory is responsible for which object is returned; **ConcreteProduct is responsible for what happens when that object's methods are called**.
 
-## 4. ConcreteProduct còn quản lý trạng thái và quy tắc tương tác
+## 4. ConcreteProduct Also Manages State and Interaction Rules
 
-Không phải mọi khác biệt chỉ là giao diện hiển thị. Một sản phẩm cũng có thể có trạng thái và quy tắc điều khiển riêng.
+Not every difference is merely visual display. A product can also have its own state and control rules.
 
-Hai Checkbox sau cùng triển khai `Checkbox`:
+The following two Checkboxes both implement `Checkbox`:
 
 ~~~java
 final class WindowsCheckbox implements Checkbox {
@@ -192,83 +192,83 @@ final class MacCheckbox implements Checkbox {
 }
 ~~~
 
-Khi client thực hiện:
+When the client executes:
 
 ~~~java
-Checkbox rememberMe = /* một checkbox thuộc họ đã chọn */;
+Checkbox rememberMe = /* a checkbox from the chosen family */;
 rememberMe.setSelected(true);
 System.out.println(rememberMe.render());
 ~~~
 
-thì kết quả render phụ thuộc vào **lớp ConcreteProduct thực tế**:
+the render result depends on **the actual ConcreteProduct class**:
 
-| Đối tượng thực tế | Kết quả minh họa khi được chọn |
+| Actual Object | Illustrative Output When Selected |
 | --- | --- |
 | `WindowsCheckbox` | `[Windows] Checkbox [x]` |
 | `MacCheckbox` | `[macOS] Checkbox (on)` |
 
-Nhưng **ý nghĩa của trạng thái** phải nhất quán: gọi `setSelected(true)` khiến `isSelected()` trả về `true` trên cả hai họ. Sự thay đổi về hình thức hoặc cơ chế thao tác không được làm sai hợp đồng chung.
+However, **the meaning of the state** must remain consistent: calling `setSelected(true)` causes `isSelected()` to return `true` on both families. Variations in appearance or interaction mechanism must not break the shared contract.
 
-Đây là điểm liên quan đến nguyên tắc **thay thế Liskov (Liskov Substitution Principle)**: client phải có thể sử dụng một ConcreteProduct thông qua AbstractProduct mà các kỳ vọng chung đã công bố vẫn được giữ nguyên. Nếu một Checkbox macOS trả về `false` sau `setSelected(true)` mà không có quy tắc hợp đồng nào cho phép, nó không phải implementation đúng chỉ vì mang giao diện macOS.
+This relates to the **Liskov Substitution Principle**: the client must be able to use a ConcreteProduct through AbstractProduct while all declared shared expectations remain preserved. If a macOS Checkbox returned `false` after `setSelected(true)` without any contract rule allowing it, it would not be a valid implementation merely because it wears macOS styling.
 
-### Phân biệt trạng thái UI với nghiệp vụ đăng nhập
+### Separating UI State from Login Business Logic
 
-Checkbox biết mình đã được chọn hay chưa; Button biết cách phản hồi thao tác kích hoạt. Nhưng việc **ghi nhớ phiên đăng nhập**, **xác thực mật khẩu** hay **gọi API đăng nhập** là trách nhiệm của phần nghiệp vụ hoặc bộ điều khiển màn hình, không nhất thiết thuộc ConcreteProduct.
+A Checkbox knows whether it is checked; a Button knows how to respond to an activation action. However, **remembering a login session**, **verifying a password**, or **calling a login API** is the responsibility of the business layer or screen controller, not necessarily ConcreteProduct.
 
-Trong một UI thực, Button thường phát ra sự kiện để mã điều khiển gọi dịch vụ đăng nhập. Cách tổ chức đó cho phép thay giao diện Windows bằng macOS mà không phải viết lại quy trình xác thực.
+In a real UI, a Button typically emits an event so controller code calls the login service. That organization allows swapping a Windows UI for macOS without rewriting the authentication workflow.
 
-## 5. Factory tạo sản phẩm; client gọi hành vi; ConcreteProduct thực thi
+## 5. Factory Creates Products; Client Invokes Behavior; ConcreteProduct Executes
 
-Hãy theo dõi một luồng từ lúc ứng dụng chọn Windows đến khi màn hình tương tác với hai sản phẩm:
+Let us trace a flow from when the application selects Windows to when the screen interacts with both products:
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Điểm khởi động
+    participant App as Entry Point
     participant Factory as WindowsFactory
     participant Screen as LoginScreen
     participant Button as WindowsButton
     participant Checkbox as WindowsCheckbox
 
-    App->>Factory: tạo hoặc chọn WindowsFactory
-    App->>Screen: truyền GUIFactory
+    App->>Factory: create or select WindowsFactory
+    App->>Screen: pass GUIFactory
     Screen->>Factory: createButton()
     Factory-->>Screen: Button (WindowsButton)
     Screen->>Factory: createCheckbox()
     Factory-->>Screen: Checkbox (WindowsCheckbox)
     Screen->>Button: render()
-    Button-->>Screen: chuỗi hiển thị Windows
+    Button-->>Screen: Windows display string
     Screen->>Checkbox: setSelected(true)
     Screen->>Checkbox: render()
-    Checkbox-->>Screen: chuỗi trạng thái Windows
+    Checkbox-->>Screen: Windows state string
     Screen->>Button: activate()
-    Button-->>Screen: kết quả kích hoạt Windows
+    Button-->>Screen: Windows activation result
 ~~~
 
-Luồng có ba thời điểm với trách nhiệm khác nhau:
+The flow has three points with different responsibilities:
 
-1. **Lựa chọn họ:** điểm khởi động quyết định dùng `WindowsFactory` hay `MacFactory`.
-2. **Khởi tạo sản phẩm:** concrete factory trả về các ConcreteProduct thuộc cùng họ.
-3. **Thực hiện hành vi:** client gọi qua interface; Java dispatch đến implementation của đối tượng cụ thể đang được tham chiếu.
+1. **Family selection:** the entry point decides whether to use `WindowsFactory` or `MacFactory`.
+2. **Product instantiation:** the concrete factory returns ConcreteProducts belonging to the same family.
+3. **Behavior execution:** the client calls through interfaces; Java dispatches to the implementation of the concrete object currently referenced.
 
-Phép gọi:
+The call:
 
 ~~~java
 Button button = factory.createButton();
 System.out.println(button.render());
 ~~~
 
-không yêu cầu client kiểm tra kiểu bằng `instanceof`. Dù biến `button` có kiểu tĩnh là `Button`, việc gọi `render()` vẫn chạy implementation của `WindowsButton` hoặc `MacButton` đang được giữ trong biến. Đây là **đa hình (polymorphism)** tại thời điểm chạy.
+does not require the client to check the type with `instanceof`. Even though the variable `button` has static type `Button`, calling `render()` runs the implementation of `WindowsButton` or `MacButton` held in the variable. This is **polymorphism** at runtime.
 
-## 6. Ví dụ Java tự chứa: hai họ, cùng hành vi chung
+## 6. Self-Contained Java Example: Two Families, Same Shared Behavior
 
-Dưới đây là ví dụ có thể biên dịch bằng JDK tiêu chuẩn. Mã được đặt trong một tệp để tiện học; các kiểu được khai báo lồng nhau nhằm minh họa rõ cấu trúc.
+Below is an example that can be compiled with the standard JDK. The code is placed in a single file for ease of learning; types are declared as nested classes to clearly illustrate the structure.
 
-Lưu thành `ConcreteProductDemo.java`:
+Save as `ConcreteProductDemo.java`:
 
 ~~~java
 public class ConcreteProductDemo {
 
-    // AbstractProduct: hợp đồng dùng chung cho mỗi loại sản phẩm.
+    // AbstractProduct: shared contract for each product type.
     interface Button {
         String render();
         String activate();
@@ -280,16 +280,16 @@ public class ConcreteProductDemo {
         boolean isSelected();
     }
 
-    // ConcreteProduct thuộc họ Windows.
+    // ConcreteProducts belonging to the Windows family.
     static final class WindowsButton implements Button {
         @Override
         public String render() {
-            return "[Windows] Button: kiểu Windows";
+            return "[Windows] Button: Windows style";
         }
 
         @Override
         public String activate() {
-            return "[Windows] Button đã được kích hoạt";
+            return "[Windows] Button was activated";
         }
     }
 
@@ -313,16 +313,16 @@ public class ConcreteProductDemo {
         }
     }
 
-    // ConcreteProduct thuộc họ macOS.
+    // ConcreteProducts belonging to the macOS family.
     static final class MacButton implements Button {
         @Override
         public String render() {
-            return "[macOS] Button: kiểu macOS";
+            return "[macOS] Button: macOS style";
         }
 
         @Override
         public String activate() {
-            return "[macOS] Button đã được kích hoạt";
+            return "[macOS] Button was activated";
         }
     }
 
@@ -346,13 +346,13 @@ public class ConcreteProductDemo {
         }
     }
 
-    // AbstractFactory: danh sách loại sản phẩm có thể tạo.
+    // AbstractFactory: list of product types that can be created.
     interface GUIFactory {
         Button createButton();
         Checkbox createCheckbox();
     }
 
-    // ConcreteFactory: chọn đúng ConcreteProduct trong mỗi họ.
+    // ConcreteFactory: selects the right ConcreteProducts in each family.
     static final class WindowsFactory implements GUIFactory {
         @Override
         public Button createButton() {
@@ -377,7 +377,7 @@ public class ConcreteProductDemo {
         }
     }
 
-    // Client: chỉ biết GUIFactory, Button, Checkbox.
+    // Client: knows only GUIFactory, Button, Checkbox.
     static final class LoginScreen {
         private final Button loginButton;
         private final Checkbox rememberMe;
@@ -409,100 +409,100 @@ public class ConcreteProductDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac ConcreteProductDemo.java
 java ConcreteProductDemo
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 === Windows ===
-[Windows] Button: kiểu Windows
+[Windows] Button: Windows style
 [Windows] Checkbox [ ]
 [Windows] Checkbox [x]
-[Windows] Button đã được kích hoạt
+[Windows] Button was activated
 rememberMe=true
 === macOS ===
-[macOS] Button: kiểu macOS
+[macOS] Button: macOS style
 [macOS] Checkbox (off)
 [macOS] Checkbox (on)
-[macOS] Button đã được kích hoạt
+[macOS] Button was activated
 rememberMe=true
 ~~~
 
-Quan sát ba điểm:
+Observe three points:
 
-- **Factory khác nhau** tạo ra các đối tượng thuộc hai họ khác nhau; không phải sửa `LoginScreen`.
-- **ConcreteProduct khác nhau** cung cấp chuỗi hiển thị và kết quả kích hoạt khác nhau.
-- **Hành vi dùng chung** vẫn được giữ: sau `setSelected(true)`, cả hai Checkbox đều có `isSelected() == true`.
+- **Different factories** create objects belonging to two different families; `LoginScreen` does not have to be modified.
+- **Different ConcreteProducts** provide different display strings and activation results.
+- **Shared behavior** is preserved: after `setSelected(true)`, both Checkboxes have `isSelected() == true`.
 
-Ví dụ sử dụng chuỗi để mô phỏng giao diện và phản hồi. Trong mã GUI thật, ConcreteProduct có thể bao bọc widget nguyên bản (*native widget*), gọi thư viện vẽ hoặc tích hợp cơ chế sự kiện của nền tảng.
+The example uses strings to simulate UI and feedback. In real GUI code, a ConcreteProduct might wrap a *native widget*, call a graphics library, or integrate with the platform's event mechanism.
 
-## 7. Ranh giới trách nhiệm: đâu là hành vi của ConcreteProduct?
+## 7. Responsibility Boundaries: What Belongs to ConcreteProduct Behavior?
 
-Không phải mọi hành vi phụ thuộc vào màn hình đều nên đặt trong ConcreteProduct. Hãy xác định ranh giới theo **hợp đồng sản phẩm**.
+Not every screen-dependent behavior should be placed inside ConcreteProduct. Define boundaries according to **the product contract**.
 
-| Hành vi hoặc quyết định | Thành phần thường chịu trách nhiệm | Vì sao |
+| Behavior or Decision | Usually Responsible Component | Why |
 | --- | --- | --- |
-| Chọn Windows hay macOS lúc khởi động | Composition root / cấu hình ứng dụng | Quyết định biến thể dùng chung |
-| Tạo Button và Checkbox tương ứng | ConcreteFactory | Giữ các sản phẩm cùng họ |
-| Hiển thị kiểu Button theo nền tảng | ConcreteProduct Button | Hành vi riêng của từng phiên bản Button |
-| Duy trì trạng thái được chọn của Checkbox | ConcreteProduct Checkbox | Trạng thái theo hợp đồng Checkbox |
-| Tích hợp sự kiện nhấn với widget nền tảng | ConcreteProduct / adapter của UI | Khác nhau theo công nghệ giao diện |
-| Kiểm tra tên đăng nhập và mật khẩu | Dịch vụ nghiệp vụ / bộ điều khiển | Không phụ thuộc vào biến thể giao diện |
-| Quyết định điều hướng sau đăng nhập | Bộ điều khiển / ứng dụng | Luồng nghiệp vụ của màn hình |
+| Choosing Windows or macOS at startup | Composition root / application configuration | Decides the shared variant |
+| Creating corresponding Button and Checkbox | ConcreteFactory | Keeps products in the same family |
+| Rendering Button style by platform | ConcreteProduct Button | Specific behavior of each Button version |
+| Maintaining selected state of Checkbox | ConcreteProduct Checkbox | State per the Checkbox contract |
+| Integrating click events with platform widgets | ConcreteProduct / UI adapter | Differs by UI technology |
+| Validating username and password | Business service / controller | Independent of UI variant |
+| Deciding post-login navigation | Controller / application | Screen business flow |
 
-**Điểm quan trọng:** ConcreteProduct **không phải lớp chứa mọi logic phát sinh trên màn hình**. Nó chứa hành vi và trạng thái phù hợp với **vai trò sản phẩm** mà interface công bố, cùng phần hiện thực riêng cho nền tảng đó.
+**Key point:** ConcreteProduct **is not a class that holds every piece of logic occurring on the screen**. It holds behavior and state matching the **product role** declared by the interface, along with the implementation specific to that platform.
 
-### Biến thể có thể khác cả hình thức lẫn cơ chế
+### Variants Can Differ in Both Appearance and Mechanism
 
-Ví dụ, `WindowsButton` có thể được triển khai bằng một API widget Windows, còn `MacButton` dùng widget macOS. Bên dưới, các lớp có thể đăng ký callback hoặc xử lý focus khác nhau. Tuy nhiên, khi client chỉ cần “kích hoạt nút” hoặc “gắn handler”, hai lớp phải cung cấp khả năng đó qua **cùng một hợp đồng trừu tượng**.
+For example, `WindowsButton` might be implemented using a Windows widget API, while `MacButton` uses a macOS widget. Underneath, the classes might register callbacks or handle focus differently. However, when the client only needs to "activate the button" or "attach a handler", both classes must provide that capability through **the same abstract contract**.
 
-Sự khác biệt về cách hiện thực **không có nghĩa** các interface được phép thay đổi ý nghĩa tùy nền tảng. Nếu Button của một họ yêu cầu client gọi thêm một phương thức riêng mới hoạt động đúng, client có thể buộc phải downcast và mất lợi ích đa hình.
+Differences in implementation **do not mean** interfaces are allowed to change meaning depending on the platform. If one family's Button requires the client to call an extra proprietary method to work properly, the client may be forced to downcast and lose the benefit of polymorphism.
 
-## 8. Tính tương thích theo họ: factory hỗ trợ, sản phẩm thực hiện
+## 8. Family Compatibility: Factory Supports It, Products Fulfill It
 
-Một thuộc tính quan trọng của Abstract Factory là nhóm các sản phẩm **được thiết kế để sử dụng cùng nhau**:
+An important property of Abstract Factory is that a group of products is **designed to be used together**:
 
 ~~~text
-Họ Windows: WindowsFactory
-                 |---> WindowsButton
-                 +---> WindowsCheckbox
+Windows family: WindowsFactory
+                     |---> WindowsButton
+                     +---> WindowsCheckbox
 
-Họ macOS:   MacFactory
-                 |---> MacButton
-                 +---> MacCheckbox
+macOS family:   MacFactory
+                     |---> MacButton
+                     +---> MacCheckbox
 ~~~
 
-Factory không nhất thiết có chức năng kiểm tra mọi thuộc tính của các sản phẩm. **Chính các phương thức tạo của từng ConcreteFactory** cần trả về đúng ConcreteProduct. Nếu viết sai:
+The factory does not necessarily have a function to inspect every attribute of the products. **The creation methods of each ConcreteFactory themselves** need to return the right ConcreteProducts. If written incorrectly:
 
 ~~~java
-// Ví dụ sai: lớp WindowsFactory lại cung cấp Checkbox của macOS.
+// Wrong example: the WindowsFactory class supplies a macOS Checkbox.
 @Override
 public Checkbox createCheckbox() {
     return new MacCheckbox();
 }
 ~~~
 
-đoạn mã vẫn có thể biên dịch vì `MacCheckbox` triển khai `Checkbox`. Nhưng màn hình dùng WindowsFactory sẽ có một Button theo Windows và một Checkbox theo macOS: **đúng kiểu Java, sai quy tắc cùng họ**.
+the code still compiles because `MacCheckbox` implements `Checkbox`. However, a screen using `WindowsFactory` will have a Windows Button and a macOS Checkbox: **valid in Java types, wrong by the same-family rule**.
 
-Do đó, cần phân biệt hai kiểu kiểm tra:
+Therefore, two types of checks must be distinguished:
 
-1. **Kiểm tra hợp đồng sản phẩm:** `WindowsCheckbox` và `MacCheckbox` đều có hành vi đúng như `Checkbox` quy định.
-2. **Kiểm tra tính nhất quán của họ:** `WindowsFactory` chỉ tạo sản phẩm Windows; `MacFactory` chỉ tạo sản phẩm macOS.
+1. **Product contract checks:** `WindowsCheckbox` and `MacCheckbox` both behave as `Checkbox` specifies.
+2. **Family consistency checks:** `WindowsFactory` only creates Windows products; `MacFactory` only creates macOS products.
 
-Hai yêu cầu bổ sung cho nhau. Một ConcreteProduct đúng hành vi vẫn có thể bị tạo từ factory sai họ; ngược lại, một factory trả đúng loại lớp chưa chứng minh rằng phương thức trong lớp ấy hoạt động chính xác.
+These two requirements complement each other. A ConcreteProduct with proper behavior can still be created by a factory of the wrong family; conversely, a factory returning the right class types does not prove that the methods inside those classes work correctly.
 
-## 9. Kiểm thử ConcreteProduct và ConcreteFactory
+## 9. Testing ConcreteProduct and ConcreteFactory
 
-Nên kiểm thử hai cấp độ riêng biệt.
+The two levels should be tested separately.
 
-### 9.1. Kiểm thử hợp đồng chung của từng ConcreteProduct
+### 9.1. Testing the Shared Contract of Each ConcreteProduct
 
-Ví dụ, mọi Checkbox đều phải nhận và trả đúng trạng thái đã đặt:
+For example, every Checkbox must accept and return the set state properly:
 
 ~~~java
 static void verifyCheckboxContract(Checkbox checkbox) {
@@ -518,20 +518,20 @@ static void verifyCheckboxContract(Checkbox checkbox) {
 }
 ~~~
 
-Trong `ConcreteProductDemo`, có thể gọi phương thức này với:
+In `ConcreteProductDemo`, this method can be called with:
 
 ~~~java
 verifyCheckboxContract(new WindowsCheckbox());
 verifyCheckboxContract(new MacCheckbox());
 ~~~
 
-Bởi vì cả hai tham số được tiếp nhận dưới kiểu `Checkbox`, cùng một kiểm tra dùng được cho mọi biến thể. Khi có thêm Linux, kiểm tra tương tự có thể áp dụng cho `LinuxCheckbox` mà không cần viết lại quy tắc trạng thái chung.
+Because both arguments are received as type `Checkbox`, the same check works for every variant. When Linux is added, a similar check can be applied to `LinuxCheckbox` without rewriting the general state rules.
 
-Đối với Button, có thể kiểm tra rằng `render()` hoặc `activate()` trả về kết quả theo hợp đồng, đồng thời kiểm tra riêng các khác biệt có chủ đích của từng nền tảng.
+For Button, you can verify that `render()` or `activate()` returns results conforming to the contract, while separately testing intentional differences of each platform.
 
-### 9.2. Kiểm thử factory không trộn họ
+### 9.2. Testing That the Factory Does Not Mix Families
 
-Ở cấp độ kiểm thử factory, có thể kiểm tra kiểu cụ thể:
+At the factory test level, concrete types can be checked:
 
 ~~~java
 GUIFactory windows = new WindowsFactory();
@@ -548,21 +548,21 @@ if (!(mac.createButton() instanceof MacButton)
 }
 ~~~
 
-Việc dùng `instanceof` trong **kiểm thử các factory cụ thể** có mục tiêu xác minh wiring, vì ở đây ta chủ động biết các lớp cụ thể. **Mã nghiệp vụ của client** không cần và không nên lặp lại những kiểm tra đó để quyết định mỗi lần render hoặc kích hoạt.
+Using `instanceof` in **concrete factory tests** aims to verify wiring, since here we intentionally know the concrete classes. **Client business code** does not need and should not repeat such checks to decide every render or activation.
 
-Trong ứng dụng thật, phần kiểm thử sản phẩm còn có thể bao phủ focus, keyboard navigation, accessibility, phản hồi khi disabled, xử lý lỗi và những quy tắc native UI. Những kiểm tra đó thuộc hợp đồng và yêu cầu hành vi cụ thể của widget, khác với việc xác minh đường đi tạo sản phẩm.
+In a real application, product tests may also cover focus, keyboard navigation, accessibility, disabled-state feedback, error handling, and native UI rules. Those checks belong to the widget's contract and specific behavioral requirements, distinct from verifying the product creation path.
 
-## 10. Những sai lầm thường gặp khi thiết kế ConcreteProduct
+## 10. Common Mistakes When Designing ConcreteProduct
 
-### Sai lầm 1 — Cho factory xử lý mọi thao tác của sản phẩm
+### Mistake 1 — Making the Factory Handle Every Product Operation
 
 ~~~java
-// Ví dụ thiết kế ràng buộc client vào factory sau khi tạo:
+// Example design coupling the client to the factory after creation:
 factory.drawButton(button);
 factory.handleCheckboxState(checkbox);
 ~~~
 
-Nếu mọi thao tác đều quay về factory, factory có nguy cơ trở thành lớp khổng lồ chứa logic của các sản phẩm. Thông thường, factory chỉ nên **tạo** đối tượng, còn phương thức của đối tượng nên xử lý phần hành vi tương ứng:
+If every operation goes back to the factory, the factory risks becoming a giant class containing product logic. Typically, the factory should only **create** objects, while the objects' own methods should handle the corresponding behavior:
 
 ~~~java
 Button button = factory.createButton();
@@ -570,74 +570,73 @@ button.render();
 button.activate();
 ~~~
 
-Đây là phân chia trách nhiệm phổ biến, không phải lệnh cấm tuyệt đối đối với các factory có thêm chính sách khởi tạo hoặc cấu hình. Cần xem mục tiêu của factory trong thiết kế cụ thể.
+This is a common separation of responsibilities, not an absolute ban on factories having additional initialization or configuration policies. Consider the factory's purpose in the specific design.
 
-### Sai lầm 2 — ConcreteProduct không tuân thủ ngữ nghĩa interface
+### Mistake 2 — ConcreteProduct Violates Interface Semantics
 
-Một `MacCheckbox.setSelected(true)` không cập nhật trạng thái, trong khi `WindowsCheckbox` cập nhật đúng, sẽ khiến client phải viết ngoại lệ riêng. Thay vì phân nhánh theo lớp cụ thể, hãy giữ nguyên **hợp đồng chung** và đặt chi tiết cách thực hiện trong từng lớp.
+A `MacCheckbox.setSelected(true)` that does not update state while `WindowsCheckbox` updates properly will force the client to write special-case exceptions. Instead of branching by concrete class, preserve the **shared contract** and place implementation details inside each class.
 
-### Sai lầm 3 — Client kiểm tra kiểu cụ thể để gọi phương thức riêng
+### Mistake 3 — Client Checks Concrete Types to Call Specific Methods
 
 ~~~java
-// Mã client bắt đầu biết cả lớp cụ thể:
+// Client code starts knowing concrete classes:
 if (button instanceof WindowsButton) {
-    // xử lý riêng cho Windows
+    // Windows-specific handling
 } else if (button instanceof MacButton) {
-    // xử lý riêng cho macOS
+    // macOS-specific handling
 }
 ~~~
 
-Nếu client thường xuyên cần thao tác này, hãy xem xét liệu interface `Button` có thiếu một khả năng chung hoặc trách nhiệm nền tảng đang nằm sai chỗ. Có thể mở rộng hợp đồng hợp lý hoặc tách thêm một interface chuyên biệt, nhưng không nên thêm các phương thức chỉ dành cho một biến thể vào hợp đồng chung một cách tùy tiện.
+If the client frequently needs this operation, consider whether the `Button` interface is missing a shared capability or whether platform responsibility is in the wrong place. You can sensibly extend the contract or extract a specialized interface, but do not arbitrarily add single-variant methods to the shared contract.
 
-### Sai lầm 4 — Lẫn hành vi sản phẩm với nghiệp vụ
+### Mistake 4 — Mixing Product Behavior with Business Logic
 
-Không nên gắn việc xác thực tài khoản trực tiếp vào `WindowsButton` và `MacButton` chỉ vì màn hình đăng nhập có nút. Hai lớp nên xử lý phần giao diện hoặc sự kiện chung; bộ điều khiển hoặc dịch vụ đăng nhập xử lý nghiệp vụ.
+Do not attach account authentication directly to `WindowsButton` and `MacButton` just because the login screen has a button. Those two classes should handle UI or generic events; the controller or login service handles business logic.
 
-### Sai lầm 5 — Cho các sản phẩm của cùng loại chia sẻ trạng thái ngoài ý muốn
+### Mistake 5 — Allowing Products of the Same Type to Share Unintended State
 
-Nếu mỗi lần `createCheckbox()` tạo một Checkbox độc lập, hai ô chọn khác nhau không nên vô tình dùng chung một biến `static selected`. Khi thực sự muốn chia sẻ trạng thái, thiết kế cần xác định rõ nguồn trạng thái và vòng đời. Việc một số implementation dùng chung tài nguyên native không tự động có nghĩa trạng thái lựa chọn của mọi đối tượng là chung.
+If each `createCheckbox()` call creates an independent Checkbox, two different checkboxes should not accidentally share a `static selected` variable. When state sharing is genuinely desired, the design must clearly specify the state source and lifecycle. The fact that some implementations share native resources does not automatically mean the selection state of every object is shared.
 
-## 11. Khi mở rộng biến thể hoặc loại sản phẩm
+## 11. When Extending Variants or Product Types
 
-### Thêm họ Linux
+### Adding the Linux Family
 
-Có thể tạo:
+We can create:
 
-- `LinuxButton implements Button` với hành vi theo yêu cầu Linux.
-- `LinuxCheckbox implements Checkbox` với trạng thái và cách thể hiện Linux.
-- `LinuxFactory implements GUIFactory` trả về hai ConcreteProduct này.
+- `LinuxButton implements Button` with behavior matching Linux requirements.
+- `LinuxCheckbox implements Checkbox` with Linux state and rendering.
+- `LinuxFactory implements GUIFactory` returning these two ConcreteProducts.
 
-**Client có thể giữ nguyên**, miễn là dùng factory thông qua `GUIFactory` và Linux hiện thực đầy đủ các hợp đồng. Đây là một trong những lợi ích của Abstract Factory khi mở rộng theo **họ sản phẩm**.
+**The client can remain unchanged**, provided it uses the factory through `GUIFactory` and Linux fully implements the contracts. This is one of the benefits of Abstract Factory when extending by **product family**.
 
-### Thêm một loại sản phẩm như TextField
+### Adding a Product Type Such as TextField
 
-Khi màn hình cần ô nhập văn bản, thiết kế thường phải:
+When the screen needs a text input box, the design typically has to:
 
-1. Tạo AbstractProduct mới `TextField`.
-2. Tạo `WindowsTextField` và `MacTextField`, mỗi lớp hiện thực hành vi chung theo họ của mình.
-3. Thêm `createTextField()` vào `GUIFactory`.
-4. Cập nhật **mọi ConcreteFactory** để tạo đúng TextField của họ.
+1. Create a new AbstractProduct `TextField`.
+2. Create `WindowsTextField` and `MacTextField`, each implementing the shared behavior for its family.
+3. Add `createTextField()` to `GUIFactory`.
+4. Update **every ConcreteFactory** to create the right TextField for its family.
 
-Đây là thay đổi theo **loại sản phẩm**, nên hợp đồng factory phải được mở rộng và các factory hiện có đều chịu ảnh hưởng. Sự khác biệt giữa thêm họ và thêm loại cần được cân nhắc khi quyết định mức độ nhóm các sản phẩm vào cùng một abstract factory.
+This is a change by **product type**, so the factory contract must be extended and all existing factories are affected. The difference between adding a family and adding a type should be weighed when deciding how strongly to group products into a single abstract factory.
 
-## 12. Bài tập: tự xác định đúng ConcreteProduct
+## 12. Exercises: Identifying the Right ConcreteProduct
 
-**Tình huống A — Hành vi khác nhưng hợp đồng giống nhau.** Hai Button khác hiệu ứng nhấn và thông báo accessibility, nhưng đều phát ra cùng sự kiện kích hoạt. Hãy xác định những phần thuộc ConcreteProduct và phần nào thuộc bộ điều khiển màn hình.
+**Scenario A — Different behavior, same contract.** Two Buttons differ in press animation and accessibility announcements, yet both emit the same activation event. Identify which parts belong to ConcreteProduct and which belong to the screen controller.
 
-**Tình huống B — Hợp đồng bị phá vỡ.** `LinuxCheckbox.setSelected(true)` chỉ tô màu giao diện mà `isSelected()` vẫn trả về `false`. Hãy chỉ ra vì sao lớp này không đáp ứng hợp đồng `Checkbox`.
+**Scenario B — Broken contract.** `LinuxCheckbox.setSelected(true)` only highlights the UI color while `isSelected()` still returns `false`. Explain why this class does not satisfy the `Checkbox` contract.
 
-**Tình huống C — Factory trả nhầm họ.** `MacFactory.createButton()` trả `MacButton`, còn `createCheckbox()` trả `WindowsCheckbox`. Mã có biên dịch được không? Tính đúng đắn về kiểu và tính đúng đắn về họ khác nhau ở đâu?
+**Scenario C — Factory returns the wrong family.** `MacFactory.createButton()` returns `MacButton`, while `createCheckbox()` returns `WindowsCheckbox`. Does the code compile? How do type correctness and family correctness differ?
 
-**Tình huống D — Mở rộng sản phẩm.** Thêm `TextField`. Hãy liệt kê những ConcreteProduct nào phải được thêm cho Windows và macOS, đồng thời xác định phương thức nào của `GUIFactory` và các ConcreteFactory cần thay đổi.
+**Scenario D — Extending products.** Add `TextField`. List which ConcreteProducts must be added for Windows and macOS, and identify which methods of `GUIFactory` and the ConcreteFactories need to change.
 
-### Câu hỏi ghi nhớ
+### Review Questions
 
-1. `AbstractProduct` định nghĩa điều gì, và `ConcreteProduct` chịu trách nhiệm điều gì?
-2. Tại sao việc factory trả về một `Button` không có nghĩa factory cũng phải thực hiện `render()`?
-3. Java chọn implementation của `button.render()` dựa vào điều gì khi `button` có kiểu khai báo là `Button`?
-4. Vì sao hai ConcreteProduct có thể khác về giao diện nhưng phải giữ cùng ngữ nghĩa của hợp đồng?
-5. Trong trường hợp nào `instanceof` có thể hợp lý ở kiểm thử nhưng là dấu hiệu không tốt ở mã client?
-6. Khi ConcreteProduct chứa quá nhiều nghiệp vụ, những phần nào nên chuyển ra ngoài?
+1. What does `AbstractProduct` define, and what is `ConcreteProduct` responsible for?
+2. Why does a factory returning a `Button` not mean the factory must also execute `render()`?
+3. What does Java use to choose the implementation of `button.render()` when `button` has declared type `Button`?
+4. Why can two ConcreteProducts differ in appearance yet must keep the same contract semantics?
+5. In what case can `instanceof` be reasonable in tests yet be a bad smell in client code?
+6. When a ConcreteProduct contains too much business logic, which parts should be moved out?
 
-**Ghi nhớ:** **ConcreteFactory quyết định tạo sản phẩm cụ thể nào; ConcreteProduct cung cấp hành vi và trạng thái của sản phẩm ấy; AbstractProduct cho phép client sử dụng các hành vi chung mà không phụ thuộc vào lớp của từng biến thể.** Ba vai trò cộng tác để ứng dụng có thể thay trọn họ giao diện trong khi vẫn giữ mã client ổn định và ngữ nghĩa sử dụng nhất quán.
-
+**Key Takeaway:** **ConcreteFactory decides which concrete product is created; ConcreteProduct provides the behavior and state of that product; AbstractProduct lets the client use shared behaviors without depending on each variant's class.** These three roles collaborate so the application can swap an entire UI family while keeping client code stable and usage semantics consistent.

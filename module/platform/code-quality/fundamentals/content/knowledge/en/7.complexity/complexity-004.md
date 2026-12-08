@@ -1,45 +1,45 @@
-# Độ phức tạp nhận thức và khác biệt giữa các cách đo
+# Cognitive Complexity and Differences Between Metrics
 
-Trong một dự án phần mềm, câu “đoạn mã này quá phức tạp” có thể mang nhiều ý nghĩa: khó đọc, có quá nhiều nhánh điều khiển, số đường đi kiểm thử lớn, xử lý dữ liệu chậm hoặc phụ thuộc vào quá nhiều thành phần khác. Những vấn đề ấy liên quan đến nhau nhưng **không thể thay thế bằng cùng một chỉ số**.
+In a software project, saying “this piece of code is too complex” can mean many things: hard to read, too many control branches, a huge number of test paths, slow data processing, or depending on too many other components. Those issues are related, yet they **cannot be replaced by a single metric**.
 
-Bài học thuộc chương **Độ phức tạp** của **CODE_QUALITY_FUNDAMENTALS**, hướng đến việc hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Trọng tâm là **Cognitive Complexity** (độ phức tạp nhận thức), sự khác biệt so với các phép đo phổ biến khác và cách dùng số liệu để cải thiện mã trong bối cảnh thực tế.
+This lesson belongs to the **Complexity** chapter of **CODE_QUALITY_FUNDAMENTALS**, aimed at understanding the attributes that determine whether source code is **reliable, understandable, and modifiable**. The focus is **Cognitive Complexity**, how it differs from other common metrics, and how to use measurements to improve code in real contexts.
 
-## 1. Cần hỏi “phức tạp theo nghĩa nào?”
+## 1. We Must Ask “Complex in What Sense?”
 
-Hãy hình dung ba đoạn mã:
+Imagine three snippets of code:
 
-- Một phương thức có nhiều khối điều kiện lồng nhau nhưng xử lý chỉ vài bản ghi. Nó có thể chạy nhanh, song người đọc phải giữ nhiều điều kiện trong đầu để hiểu khi nào mỗi nhánh được thực hiện.
-- Một phương thức gồm một vòng lặp đơn giản nhưng thực hiện phép tìm kiếm lồng hai tầng trên hàng triệu phần tử. Cấu trúc có thể dễ hiểu, nhưng thời gian chạy tăng nhanh theo kích thước đầu vào.
-- Một phương thức chỉ ba dòng, lần lượt gọi năm dịch vụ khác nhau. Điểm phức tạp cục bộ có thể thấp, nhưng toàn bộ nghiệp vụ vẫn khó hiểu và khó khôi phục khi có sự cố.
+- A method has many nested conditional blocks yet processes only a few records. It may run fast, but the reader has to hold many conditions in mind to understand when each branch runs.
+- A method consists of a simple loop yet performs a two-level nested search over millions of elements. The structure may be easy to read, but runtime grows quickly with input size.
+- A method is only three lines long, sequentially calling five different services. Its local complexity score may be low, yet the overall business behavior remains hard to understand and recover from on failure.
 
-Vì vậy, cần xác định đối tượng muốn đánh giá:
+Therefore, clarify what you want to evaluate:
 
-| Góc nhìn | Câu hỏi chính | Ví dụ thước đo hoặc bằng chứng |
+| Perspective | Primary question | Example metrics or evidence |
 | --- | --- | --- |
-| **Nhận thức** | Người đọc phải giữ bao nhiêu bối cảnh và lần theo bao nhiêu luồng điều khiển? | Cognitive Complexity, review các nhánh lồng, tên và cấu trúc mã |
-| **Luồng điều khiển** | Mã có bao nhiêu đường đi độc lập trong sơ đồ điều khiển? | Cyclomatic Complexity |
-| **Số đường đi khả thi về cấu trúc** | Có bao nhiêu đường đi không lặp có thể xuất hiện trong phương thức theo cách công cụ mô hình hóa? | NPath Complexity |
-| **Thuật toán và tài nguyên** | Khi kích thước dữ liệu tăng, thời gian và bộ nhớ tăng như thế nào? | Big-O, benchmark, profiling, số đo thực tế |
-| **Quy mô và bề mặt mã** | Có bao nhiêu dòng hoặc thao tác mã cần xem xét? | LOC, số statement, số phương thức |
-| **Mức phụ thuộc** | Thay đổi ở một thành phần lan tới những thành phần nào? | Coupling, fan-out, dependency graph, review ranh giới module |
+| **Cognitive** | How much context must the reader hold and how many control flows must they trace? | Cognitive Complexity, reviewing nested branches, naming and code structure |
+| **Control flow** | How many independent paths exist in the control-flow graph? | Cyclomatic Complexity |
+| **Structural path count** | How many loop-free paths can arise in the method under a tool's model? | NPath Complexity |
+| **Algorithmic and resource** | As data size grows, how do time and memory grow? | Big-O, benchmarks, profiling, actual measurements |
+| **Size and code surface** | How many lines or code operations must be inspected? | LOC, statement count, method count |
+| **Coupling / dependencies** | Which components are affected when one component changes? | Coupling, fan-out, dependency graphs, module boundary reviews |
 
-Không có công thức đáng tin cậy kiểu “Cognitive Complexity thấp ⇒ thuật toán nhanh” hoặc “ít dòng ⇒ dễ bảo trì”. Mỗi phép đo phản ánh một phần của vấn đề.
+There is no reliable formula like “low Cognitive Complexity ⇒ fast algorithm” or “fewer lines ⇒ easy to maintain.” Each metric captures only part of the picture.
 
-## 2. Cognitive Complexity là gì?
+## 2. What Is Cognitive Complexity?
 
-**Cognitive Complexity** là một phép đo tĩnh nhằm ước lượng **mức khó khăn khi con người đọc và theo dõi luồng điều khiển**. Tư tưởng chính của phép đo được phổ biến bởi SonarSource: một cấu trúc làm gián đoạn luồng đọc tuyến tính thường tạo chi phí nhận thức; cấu trúc nằm sâu trong các cấu trúc điều khiển khác khiến việc theo dõi tình huống khó hơn.
+**Cognitive Complexity** is a static measure designed to estimate **how difficult it is for a human to read and follow control flow**. The core idea, popularized by SonarSource, is that structures interrupting linear reading flow normally incur cognitive cost, and structures nested inside other control structures make tracking scenarios harder.
 
-Có ba ý quan trọng:
+Three key ideas apply:
 
-1. **Thay đổi luồng đọc:** các nhánh `if`, vòng lặp, `catch`, điều kiện nhiều nhánh hoặc một số dạng nhảy điều khiển buộc người đọc suy nghĩ về đường đi tiếp theo.
-2. **Chi phí của lồng nhau:** hiểu một `if` bên trong hai `if` khác thường đòi hỏi nhớ thêm các điều kiện bao ngoài. Vì vậy, nhiều cấu trúc được cộng điểm bổ sung theo độ sâu.
-3. **Dễ đọc không đồng nghĩa ít cấu trúc:** một số cú pháp giúp diễn đạt trường hợp quen thuộc rõ ràng hơn có thể được đối xử khác nhau, tùy quy tắc công cụ và phiên bản.
+1. **Changes in reading flow:** `if` branches, loops, `catch`, multi-branch conditionals, or certain control jumps force the reader to think about where execution goes next.
+2. **Cost of nesting:** understanding an `if` inside two outer `if` statements generally requires remembering the enclosing conditions. Thus, many structures receive an extra penalty proportional to nesting depth.
+3. **Readability is not identical to fewer constructs:** some syntax that expresses familiar cases more clearly may be treated differently depending on tool rules and versions.
 
-Đây là **quy tắc tính điểm theo mô hình**, không phải số giây một người thật cần để hiểu phương thức. Mức hiểu còn phụ thuộc vào tên biến, kiến thức miền, chất lượng hợp đồng, tác dụng phụ, cách đặt trách nhiệm và kinh nghiệm của người đọc.
+This is a **model-based scoring rule**, not the actual number of seconds a real person needs to understand a method. Actual comprehension also depends on variable names, domain knowledge, contract quality, side effects, responsibility placement, and reader experience.
 
-### 2.1. Những mẫu thường làm tăng chi phí nhận thức
+### 2.1. Patterns That Commonly Increase Cognitive Cost
 
-**Lồng điều kiện sâu:**
+**Deep nesting of conditions:**
 
 ~~~java
 if (authenticated) {
@@ -51,36 +51,36 @@ if (authenticated) {
 }
 ~~~
 
-Để hiểu lúc nào gọi `performAction()`, người đọc phải giữ đồng thời cả ba điều kiện. Khi thêm `else`, xử lý lỗi, vòng lặp hoặc `try/catch` lồng vào nữa, chi phí theo dõi tăng mạnh.
+To understand when `performAction()` is called, the reader must hold all three conditions at once. Adding `else`, error handling, loops, or nested `try/catch` increases tracking cost sharply.
 
-**Nhiều đường điều khiển ngầm:** nhánh trả về rải rác trong phương thức dài, `break` có nhãn, nhiều `catch` với hành vi khác nhau hoặc điều kiện boolean quá dài có thể khiến người đọc khó dựng lại luồng xử lý.
+**Many implicit control paths:** scattered return branches in a long method, labeled `break`, multiple `catch` blocks with differing behavior, or overly long boolean conditions make it hard for readers to reconstruct the execution flow.
 
-**Đưa logic ra khỏi bối cảnh một cách khó theo dõi:** một hàm rất ngắn nhưng gọi liên tiếp nhiều hàm có tên mơ hồ vẫn có thể khó hiểu, dù điểm Cognitive Complexity của riêng nó thấp.
+**Scattering logic out of context in hard-to-follow ways:** a very short function calling a chain of vaguely named functions can still be hard to understand, even if its own Cognitive Complexity score is low.
 
-Mặt khác, một số nhánh và vòng lặp là biểu diễn cần thiết của nghiệp vụ. Mục tiêu không phải làm mọi phương thức có điểm 0 mà là **giảm công sức hiểu và rủi ro sửa sai**.
+On the other hand, some branches and loops are essential expressions of business rules. The goal is not to force every method to score 0, but to **reduce comprehension effort and risk of mistaken edits**.
 
-### 2.2. Cách tính điểm phụ thuộc vào công cụ
+### 2.2. Scoring Rules Depend on the Tool
 
-Quy tắc Sonar về Cognitive Complexity có xét các cấu trúc làm gián đoạn luồng điều khiển, mức lồng nhau và một số trường hợp như chuỗi toán tử logic, đệ quy hoặc cú pháp điều khiển đặc biệt. Việc xử lý **`switch`/switch expression, `else if`, toán tử ba ngôi, lambda, pattern matching, `catch` và các cú pháp mới** phải được kiểm tra theo tài liệu của **phiên bản công cụ đang dùng**.
+Sonar's rules for Cognitive Complexity account for constructs that break linear control flow, nesting depth, and specific cases such as sequences of logical operators, recursion, or special control syntax. How **`switch` / switch expressions, `else if`, ternary operators, lambdas, pattern matching, `catch`, and newer syntax** are scored must be verified against the documentation of **the exact tool version in use**.
 
-Không nên tự khẳng định một công thức cộng điểm áp dụng cho mọi ngôn ngữ, mọi phiên bản. Để so sánh hai lần đo, phải giữ nhất quán ngôn ngữ, quy tắc phân tích, phiên bản analyzer và phạm vi đo.
+Do not assert that one point-addition formula applies universally to every language and version. To compare two measurements, keep the language, analysis rules, analyzer version, and measurement scope consistent.
 
-## 3. Ví dụ Java: cùng số nhánh, khác độ khó khi đọc
+## 3. Java Example: Same Branch Count, Different Reading Difficulty
 
-Giả sử quy tắc nghiệp vụ cho phép một đơn hàng nhận ưu đãi khi:
+Suppose a business rule grants an order a discount when:
 
-- Đơn hàng tồn tại.
-- Đơn đã được thanh toán.
-- Đơn chưa bị hủy.
-- Tổng tiền từ **500.000 VND** trở lên.
+- The order exists.
+- The order is paid.
+- The order is not cancelled.
+- The total amount is at least **500,000 VND**.
 
-Ta dùng `record` (Java 16+) để biểu diễn dữ liệu:
+We use a `record` (Java 16+) to represent the data:
 
 ~~~java
 record Order(long totalVnd, boolean paid, boolean cancelled) {}
 ~~~
 
-### 3.1. Phiên bản có các nhánh lồng nhau
+### 3.1. Nested Branches Version
 
 ~~~java
 final class EligibilityNested {
@@ -97,9 +97,9 @@ final class EligibilityNested {
 }
 ~~~
 
-Luồng đọc đi qua ba tầng `if`. Muốn hiểu dòng `return` nằm sâu nhất, người đọc phải nhớ cả ba điều kiện bao quanh.
+Reading flow descends through three levels of `if`. To understand the innermost `return`, the reader must remember all three enclosing conditions.
 
-### 3.2. Phiên bản dùng guard clause
+### 3.2. Guard Clause Version
 
 ~~~java
 final class EligibilityGuards {
@@ -118,27 +118,27 @@ final class EligibilityGuards {
 }
 ~~~
 
-Ở cách thứ hai, mỗi điều kiện loại sớm một trường hợp không đủ điều kiện. Đường xử lý chính nằm ở cuối phương thức, không bị lồng ba cấp.
+In the second version, each condition rules out an ineligible case early. The main path sits at the bottom of the method without three levels of nesting.
 
-### 3.3. Vì sao điểm đo có thể khác nhau?
+### 3.3. Why Can the Scores Differ?
 
-Trong **mô hình đơn giản hóa** chỉ tính các `if` và độ sâu lồng nhau:
+In a **simplified model** counting only `if` statements and nesting depth:
 
-| Phép đo | Phiên bản lồng nhau | Phiên bản guard clause |
+| Metric | Nested version | Guard clause version |
 | --- | --- | --- |
-| Số `if` | 3 | 3 |
-| Cyclomatic Complexity theo “số quyết định + 1” | 4 | 4 |
-| Chi phí nhận thức do ba `if` (minh họa 1 + 2 + 3 so với 1 + 1 + 1) | 6 | 3 |
-| Số trường hợp cần suy xét theo quy tắc nghiệp vụ | Không tự giảm | Không tự giảm |
-| Cách đọc đường đi chính | Theo dõi ba điều kiện lồng nhau | Lần lượt loại các trường hợp thất bại |
+| Number of `if` statements | 3 | 3 |
+| Cyclomatic Complexity via “decisions + 1” | 4 | 4 |
+| Cognitive cost from three `if`s (illustrative 1 + 2 + 3 vs. 1 + 1 + 1) | 6 | 3 |
+| Number of cases to consider under business rules | Does not shrink automatically | Does not shrink automatically |
+| How the main path is read | Track three nested conditions | Filter out failure cases sequentially |
 
-**Các giá trị nhận thức 6 và 3 ở bảng là minh họa cho nguyên tắc cộng chi phí lồng nhau**, không phải kết quả xuất trực tiếp từ một công cụ cụ thể. Với biểu thức và cú pháp phức tạp hơn, phải dùng analyzer để biết điểm được báo thực tế.
+**The cognitive values 6 and 3 in the table illustrate the principle of nesting penalties**, not raw output from a specific tool. For more complex expressions and syntax, consult your analyzer to see the actual reported score.
 
-Cả hai phiên bản vẫn có ba quyết định `if` nên **Cyclomatic Complexity không giảm** theo phép đếm cơ bản. Người đọc có thể thấy phương thức guard dễ theo dõi hơn, nhưng không vì thế mà mã tự động kiểm thử đủ mọi quy tắc hay không còn lỗi.
+Both versions still have three `if` decisions, so **Cyclomatic Complexity does not drop** under basic counting. Readers may find the guard version easier to follow, yet that alone does not mean the code automatically tests all rules or has no bugs.
 
-### 3.4. Bảo vệ hành vi khi refactor
+### 3.4. Protecting Behavior During Refactoring
 
-Có thể dùng JUnit 5 kiểm tra các trường hợp biên:
+You can use JUnit 5 to check boundary cases:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -182,17 +182,17 @@ class EligibilityTest {
 }
 ~~~
 
-Các bài kiểm thử xác nhận một số trường hợp quan trọng, nhưng **không chứng minh mọi đầu vào đều tương đương**. Khi thay đổi cấu trúc, cần chú ý thứ tự kiểm tra, điều kiện có tác dụng phụ, ngoại lệ và các lối thoát sớm. Ở ví dụ này, các accessor trên `record` không có tác dụng phụ và những điều kiện được giữ đúng thứ tự, giúp việc refactor tương đối an toàn.
+These tests confirm several important cases, yet **do not prove all inputs behave identically**. When changing structure, pay attention to check order, conditions with side effects, exceptions, and early exits. In this example, `record` accessors have no side effects and conditions preserve the same order, making refactoring relatively safe.
 
-## 4. Cyclomatic Complexity đo điều gì?
+## 4. What Does Cyclomatic Complexity Measure?
 
-**Cyclomatic Complexity** gắn với sơ đồ luồng điều khiển (*control-flow graph*) và số đường đi độc lập tuyến tính của đồ thị. Với đồ thị điều khiển thông thường, có thể biểu diễn:
+**Cyclomatic Complexity** is tied to the control-flow graph and its number of linearly independent paths. For a standard control-flow graph, it can be expressed as:
 
 `V(G) = E - N + 2P`
 
-Trong đó `E` là số cạnh, `N` là số nút và `P` là số thành phần liên thông được xét theo quy ước tính của mô hình. Đối với một phương thức có một luồng vào và một luồng ra trong mô hình đơn giản, ta thường dùng cách đếm gần đúng **1 + số điểm quyết định**.
+where `E` is the number of edges, `N` is the number of nodes, and `P` is the number of connected components under the model's counting convention. For a single method with one entry and one exit in the simple model, we commonly approximate it as **1 + number of decision points**.
 
-Ví dụ:
+Example:
 
 ~~~java
 static String feeLabel(int totalVnd, boolean vip) {
@@ -206,28 +206,28 @@ static String feeLabel(int totalVnd, boolean vip) {
 }
 ~~~
 
-Có hai nhánh `if`, vì thế trong phép đếm cơ bản ta được độ phức tạp chu trình **3**. Điều này nói về cấu trúc các đường đi độc lập, không phải “phương thức có đúng ba bộ dữ liệu đầu vào” hoặc “chỉ cần ba phép thử bất kỳ là đủ”.
+There are two `if` branches, so basic counting gives a cyclomatic complexity of **3**. This describes the structure of independent paths, not “the method has exactly three input datasets” or “any three tests are enough.”
 
-### 4.1. Cyclomatic Complexity hữu ích ở đâu?
+### 4.1. Where Is Cyclomatic Complexity Useful?
 
-- Nhận diện phương thức có nhiều nhánh điều khiển cần review kỹ.
-- Gợi ý số đường đi độc lập của sơ đồ điều khiển cần được quan tâm khi xây kiểm thử.
-- Theo dõi thay đổi cấu trúc điều khiển sau các lần refactor.
-- Tìm vùng có nhiều nhánh có nguy cơ che khuất trường hợp biên.
+- Identifying methods with many control branches that deserve careful review.
+- Suggesting the number of independent control-graph paths to consider when designing tests.
+- Tracking control-structure changes across refactorings.
+- Spotting high-branch regions at risk of hiding edge cases.
 
-Không nên hiểu điểm cyclomatic là **số ca test tối thiểu bảo đảm không có lỗi**. Kiểm thử còn cần giá trị biên, dữ liệu hợp lệ và không hợp lệ, hợp đồng nghiệp vụ, trạng thái chia sẻ, tác dụng phụ và điều kiện lỗi. Một đường đi có thể chứa nhiều điều kiện đầu vào quan trọng.
+Do not interpret a cyclomatic score as the **minimum number of tests guaranteeing zero bugs**. Testing also requires boundary values, valid and invalid data, business contracts, shared state, side effects, and error conditions. One path can encompass many distinct important input conditions.
 
-### 4.2. Khác Cognitive Complexity ở đâu?
+### 4.2. How Does It Differ from Cognitive Complexity?
 
-Cyclomatic Complexity xem **độ phân nhánh của luồng điều khiển**. Cognitive Complexity còn nhấn mạnh **gánh nặng theo dõi cấu trúc lồng nhau**. Vì vậy, giảm độ sâu lồng bằng guard clause có thể giảm chi phí nhận thức mà số nhánh vẫn giữ nguyên.
+Cyclomatic Complexity looks at **control-flow branching**. Cognitive Complexity also emphasizes **the burden of tracking nested structures**. Thus, reducing nesting depth with guard clauses can lower cognitive cost while the branch count stays the same.
 
-Một số analyzer có cách đếm khác nhau cho toán tử `&&`, `||`, nhánh `switch`, biểu thức điều kiện, xử lý ngoại lệ hoặc cú pháp mới. Không nên so sánh các điểm số lấy từ hai công cụ không cùng quy tắc như thể chúng có đơn vị hoàn toàn giống nhau.
+Different analyzers may count `&&`, `||`, `switch` branches, ternary expressions, exception handling, or new syntax differently. Do not compare scores from two tools with different rules as if they shared identical units.
 
-## 5. NPath Complexity: số đường đi có thể tăng nhanh hơn số nhánh
+## 5. NPath Complexity: Path Counts Can Grow Faster Than Branch Counts
 
-**NPath Complexity** tìm cách ước lượng số đường đi không lặp trong một đoạn mã dựa trên cấu trúc các điều kiện và nhánh. Phép tính này đặc biệt hữu ích để nhận ra trường hợp có nhiều tổ hợp xử lý.
+**NPath Complexity** estimates the number of acyclic execution paths in a piece of code based on the structure of conditions and branches. This measure is especially helpful for spotting cases with many execution combinations.
 
-Ví dụ, xét bốn điều kiện độc lập chạy nối tiếp:
+For example, consider four sequential independent conditions:
 
 ~~~java
 if (needsEmail) {
@@ -244,21 +244,21 @@ if (needsReceipt) {
 }
 ~~~
 
-Mỗi `if` có lựa chọn vào hoặc bỏ qua. Theo mô hình tổ hợp đơn giản, bốn lựa chọn độc lập tạo **2^4 = 16** tổ hợp đường đi. Trong khi đó, phép đếm Cyclomatic Complexity cơ bản chỉ là **4 + 1 = 5**.
+Each `if` has a choice to enter or skip. Under a simple combinatorial model, four independent choices produce **2^4 = 16** path combinations. Meanwhile, basic Cyclomatic Complexity counting gives only **4 + 1 = 5**.
 
-Đây là điểm khác biệt quan trọng: số nhánh tăng tuyến tính, nhưng **số tổ hợp đường đi** có thể tăng theo cấp số nhân khi các điều kiện độc lập được ghép nối.
+This is an important distinction: branch count grows linearly, whereas **path combinations** can grow exponentially when independent conditions are sequenced.
 
-Không phải mọi tổ hợp đều **khả thi trên dữ liệu thực**. Ví dụ, `needsReceipt` có thể chỉ đúng khi `needsEmail` đúng; khi đó một số tổ hợp bị loại bởi ràng buộc nghiệp vụ. Các công cụ NPath khác nhau cũng có thể tính toán biểu thức boolean, `switch`, vòng lặp hoặc lối thoát sớm theo quy tắc khác nhau. Vì vậy, NPath là **tín hiệu về không gian đường đi tiềm năng**, không phải bộ đếm chính xác các ca nghiệp vụ cần kiểm thử.
+Not every combination is **feasible on real data**. For instance, `needsReceipt` might only be true when `needsEmail` is true; business constraints then rule out some combinations. Different NPath tools may also calculate boolean expressions, `switch`, loops, or early exits using different rules. Hence, NPath is a **signal of potential path space**, not an exact counter of business test cases needed.
 
-Khi NPath lớn, hãy xem liệu có nhiều tổ hợp trạng thái được phép không, những tổ hợp nào có ý nghĩa, và có thể gom các hành vi liên quan thành quyết định rõ ràng hơn không. Thêm một lớp trừu tượng không tự giảm số trường hợp nghiệp vụ.
+When NPath is large, check whether many state combinations are allowed, which ones are meaningful, and whether related behaviors can be grouped into clearer decisions. Adding an abstraction layer does not by itself reduce the number of business cases.
 
-## 6. Big-O: phức tạp về chi phí chạy, không phải độ khó khi đọc
+## 6. Big-O: Runtime Cost Complexity, Not Reading Difficulty
 
-**Big-O** thường mô tả bậc tăng của thời gian hoặc bộ nhớ theo kích thước đầu vào `n`, dưới các giả định về cấu trúc dữ liệu và phép toán. Một thuật toán dễ đọc vẫn có thể quá chậm khi dữ liệu tăng.
+**Big-O** typically describes the order of growth of time or memory relative to input size `n`, under assumptions about data structures and operations. A readable algorithm can still be far too slow as data grows.
 
-Giả sử cần kiểm tra một danh sách có mã định danh trùng hay không.
+Suppose we need to check whether a list contains duplicate IDs.
 
-### 6.1. Duyệt các cặp phần tử
+### 6.1. Scanning Pairs of Elements
 
 ~~~java
 import java.util.List;
@@ -278,11 +278,11 @@ final class DuplicateSearch {
 }
 ~~~
 
-Với một `ArrayList`, việc lấy phần tử theo chỉ số thông thường có chi phí hằng số. Nếu không có trùng để dừng sớm, thuật toán phải so sánh khoảng `n(n-1)/2` cặp, tức thời gian **O(n²)**. Bộ nhớ bổ sung ngoài danh sách đầu vào là **O(1)**.
+With an `ArrayList`, indexed lookup normally has constant cost. Without an early duplicate, the algorithm compares roughly `n(n-1)/2` pairs, i.e., **O(n²)** time. Extra memory beyond the input list is **O(1)**.
 
-Nếu truyền vào một `LinkedList`, việc `get(i)` không có cùng chi phí truy cập chỉ số như `ArrayList`. Vì thế, đánh giá độ phức tạp phải nêu **cấu trúc dữ liệu và giả thiết về phép toán**; chỉ nhìn số vòng lặp là chưa đủ.
+If a `LinkedList` is passed in, `get(i)` does not have the same index-access cost as `ArrayList`. Therefore, complexity analysis must state **the data structure and operation assumptions**; looking solely at loop count is insufficient.
 
-### 6.2. Dùng tập hợp để phát hiện phần tử đã gặp
+### 6.2. Using a Set to Detect Seen Elements
 
 ~~~java
 import java.util.HashSet;
@@ -302,47 +302,47 @@ final class DuplicateSearchFast {
 }
 ~~~
 
-Với giả thiết về phân bố hash hợp lý và thao tác `HashSet.add` có chi phí trung bình hằng số, thuật toán thứ hai có thời gian kỳ vọng **O(n)** và bộ nhớ bổ sung **O(n)** trong trường hợp phải giữ các phần tử đã gặp. Hiệu năng thực tế còn phụ thuộc kích thước dữ liệu, chi phí băm, va chạm, cấp phát và bộ nhớ.
+Assuming reasonable hash distribution and constant average cost for `HashSet.add`, the second algorithm has expected time **O(n)** and extra memory **O(n)** when storing seen elements. Actual performance also depends on data size, hashing cost, collisions, allocation, and memory limits.
 
-So sánh:
+Comparison:
 
-| Góc nhìn | Duyệt mọi cặp | Dùng `HashSet` |
+| Perspective | Pairwise scan | Using `HashSet` |
 | --- | --- | --- |
-| Bậc thời gian điển hình | O(n²) với truy cập chỉ số O(1) | O(n) kỳ vọng với hash phù hợp |
-| Bộ nhớ bổ sung | O(1) | O(n) |
-| Độ sâu vòng lặp | Hai tầng | Một tầng |
-| Điều cần kiểm tra | Cấu trúc `List`, kích thước dữ liệu | Hành vi `equals`/`hashCode`, dung lượng bộ nhớ |
-| Khả năng đọc | Có thể dễ hiểu với đầu vào rất nhỏ | Thường diễn đạt trực tiếp ý “đã gặp” |
+| Typical time order | O(n²) with O(1) indexed access | Expected O(n) with suitable hashing |
+| Extra memory | O(1) | O(n) |
+| Loop depth | Two levels | One level |
+| Things to verify | `List` implementation, data size | `equals`/`hashCode` behavior, memory budget |
+| Readability | Can be easy to read for very small inputs | Often directly expresses the “already seen” idea |
 
-Một cải thiện thuật toán có thể đồng thời giảm độ sâu lồng nhau và tăng tốc; nhưng nó cũng thêm cấu trúc dữ liệu, tiêu thụ bộ nhớ và dựa vào hợp đồng hash. Không được kết luận chọn phương án nào từ Big-O một cách máy móc mà không xét kích thước đầu vào và giới hạn tài nguyên.
+An algorithmic improvement can simultaneously reduce nesting depth and speed up execution, while also introducing a data structure, memory consumption, and reliance on hash contracts. Never choose mechanically from Big-O without considering input size and resource constraints.
 
-## 7. LOC, số câu lệnh và chỉ số tổng hợp
+## 7. LOC, Statement Counts, and Composite Metrics
 
-**Lines of Code (LOC)** hoặc số câu lệnh giúp đo quy mô tương đối, nhưng **mã dài không mặc nhiên khó hiểu**. Phương thức 50 dòng gồm các phép gán có tên rõ ràng có thể dễ đọc hơn một biểu thức 5 dòng có nhiều điều kiện lồng và toán tử ba ngôi. LOC cũng dễ thay đổi vì format hoặc quy tắc đếm comment và dòng trống.
+**Lines of Code (LOC)** or statement counts help gauge relative scale, yet **long code is not automatically hard to understand**. A 50-line method of clearly named assignments can be easier to read than a 5-line expression with nested conditionals and ternary operators. LOC also shifts easily with formatting or rules for counting comments and blank lines.
 
-**Halstead metrics** xuất phát từ số lượng toán tử và toán hạng theo một mô hình phân tích mã. Chúng có thể mô tả độ lớn và một số đặc tính của biểu thức, nhưng không tự diễn tả quy tắc nghiệp vụ hay chi phí hiểu kiến trúc.
+**Halstead metrics** derive from operator and operand counts under a syntactic model. They can describe expression volume and certain lexical properties, yet do not express business rules or architectural comprehension cost.
 
-**Maintainability Index** là một chỉ số tổng hợp có những biến thể kết hợp các phép đo như Halstead, Cyclomatic Complexity và LOC. Cách chuẩn hóa, thang điểm và ngưỡng cảnh báo không hoàn toàn giống nhau giữa công cụ. Không thể lấy số “80” từ công cụ A rồi khẳng định tốt hơn số “75” từ công cụ B nếu chưa biết hai công cụ tính gì.
+**Maintainability Index** is a composite metric with variants combining measures such as Halstead, Cyclomatic Complexity, and LOC. Normalization, scales, and alert thresholds are not uniform across tools. You cannot take “80” from tool A and claim it beats “75” from tool B without knowing how each calculates its score.
 
-**Coupling/fan-out** cho thấy một thành phần phụ thuộc bao nhiêu phần khác, có thể gợi ý khó thay đổi khi các phụ thuộc không ổn định. Nhưng số phụ thuộc nhiều chưa chắc là vấn đề: một lớp điều phối có thể cần gọi nhiều thành phần được phân tách hợp lý. Chất lượng ranh giới, độ ổn định và tính chất phụ thuộc quan trọng hơn số lượng đơn thuần.
+**Coupling/fan-out** shows how many other parts a component depends on, which can hint at change fragility when dependencies are unstable. However, high dependency count is not automatically a flaw: a coordinator class may legitimately call multiple well-separated components. Boundary quality, stability, and the nature of dependencies matter more than raw counts.
 
-## 8. Bảng so sánh các phép đo
+## 8. Comparison Table of Metrics
 
-| Phép đo | Tập trung vào | Phát hiện tốt | Không chứng minh được |
+| Metric | Focuses on | Good at detecting | Cannot prove |
 | --- | --- | --- | --- |
-| **Cognitive Complexity** | Nỗ lực theo dõi cấu trúc điều khiển | Lồng nhau sâu, luồng đọc rối | Tốc độ chạy, đúng nghiệp vụ, mọi chi phí đọc hiểu |
-| **Cyclomatic Complexity** | Đường đi độc lập trong đồ thị điều khiển | Phân nhánh nhiều, điểm cần xem xét khi thiết kế test | Số ca test chắc chắn đủ, mức khó hiểu thực tế |
-| **NPath Complexity** | Tổ hợp các đường đi cấu trúc | Sự bùng nổ tổ hợp của nhiều nhánh | Mọi đường có khả thi, mọi đường cần kiểm thử riêng |
-| **Big-O** | Mức tăng tài nguyên theo kích thước dữ liệu | Rủi ro không mở rộng ở quy mô lớn | Hằng số thực thi, độ trễ thực tế, khả năng đọc |
-| **LOC** | Kích thước mã theo quy ước đếm | Vùng quá lớn cần xem xét phân chia | Chất lượng thiết kế hoặc độ chính xác |
-| **Halstead/MI** | Đặc tính cú pháp hoặc chỉ số tổng hợp | So sánh xu hướng trong cùng bộ quy tắc | Chất lượng tuyệt đối hay quyết định kiến trúc tốt |
-| **Coupling/fan-out** | Mối liên hệ giữa thành phần | Phạm vi phụ thuộc có thể ảnh hưởng khi sửa | Ý nghĩa nghiệp vụ và mức ổn định của các phụ thuộc |
+| **Cognitive Complexity** | Effort to follow control structures | Deep nesting, tangled reading flow | Runtime speed, business correctness, all reading costs |
+| **Cyclomatic Complexity** | Independent paths in control-flow graph | Heavy branching, spots needing care in test design | Sufficient test count, actual reading difficulty |
+| **NPath Complexity** | Structural path combinations | Combinatorial explosion across branches | That all paths are feasible or need separate tests |
+| **Big-O** | Resource growth with input size | Risk of failing to scale on large data | Constant factors, real latency, readability |
+| **LOC** | Code size under a counting rule | Oversized areas worth reviewing for splitting | Design quality or correctness |
+| **Halstead/MI** | Syntactic properties or composite score | Comparing trends under the same ruleset | Absolute quality or good architectural decisions |
+| **Coupling/fan-out** | Relationships between components | Dependency reach that may impact edits | Business meaning and stability of dependencies |
 
-Các phép đo **bổ sung thông tin cho nhau**. Khi một chỉ số tăng, câu hỏi tiếp theo phải là “tại sao?” chứ không phải “làm sao sửa code để con số thấp nhất?”.
+Metrics **complement one another**. When a metric increases, the next question should be “why?” rather than “how do I tweak the code to get the lowest number?”
 
-## 9. Điểm thấp không tự bảo đảm mã dễ hiểu
+## 9. A Low Score Does Not Guarantee Understandable Code
 
-Hãy xét đoạn mã giả:
+Consider this pseudocode:
 
 ~~~java
 final class CheckoutCoordinator {
@@ -352,39 +352,39 @@ final class CheckoutCoordinator {
 }
 ~~~
 
-Phương thức chỉ một lời gọi, thường có điểm Cognitive Complexity và Cyclomatic Complexity thấp. Nhưng `orchestrator.execute` có thể ẩn nhiều bước xác thực, lấy giá, giữ hàng, thanh toán, gửi sự kiện và xử lý thất bại. Để hiểu tính đúng đắn của toàn luồng, người đọc vẫn phải theo dõi các hợp đồng giữa nhiều thành phần.
+The method makes one call and typically has low Cognitive Complexity and Cyclomatic Complexity. Yet `orchestrator.execute` may hide validation, pricing, inventory reservation, payment, event publishing, and failure handling. To understand correctness across the whole flow, the reader still has to trace contracts across multiple components.
 
-Điều này chỉ ra hai rủi ro:
+This highlights two risks:
 
-1. **Chỉ chuyển phức tạp sang hàm khác:** cắt một phương thức dài thành nhiều hàm tên mơ hồ có thể làm điểm cục bộ giảm mà tổng công sức hiểu không giảm.
-2. **Phức tạp phân tán:** retry, trạng thái chia sẻ, bất đồng bộ, giao dịch nhiều bước và phiên bản API thường nằm ngoài những nhánh nhìn thấy trong một phương thức.
+1. **Merely shifting complexity to other functions:** slicing a long method into vaguely named functions can lower local scores without reducing total comprehension effort.
+2. **Distributed complexity:** retries, shared state, asynchrony, multi-step transactions, and API versioning often live outside the branches visible inside a single method.
 
-Tách hàm có giá trị khi nó biểu đạt **đơn vị ý nghĩa độc lập**, có tên rõ, hợp đồng đơn giản và trách nhiệm phù hợp. Khi đánh giá, hãy đọc cả các hàm được gọi, đầu ra, lỗi, tác dụng phụ và ranh giới dữ liệu.
+Extracting functions is valuable when it represents an **independent unit of meaning** with a clear name, simple contract, and fitting responsibility. When evaluating, examine called functions, outputs, errors, side effects, and data boundaries too.
 
-## 10. Phân biệt chỉ số và tín hiệu từ người sử dụng mã
+## 10. Distinguishing Metrics from Signals from Code Maintainers
 
-Một chỉ số tĩnh là **tín hiệu**, không phải phán quyết về chất lượng. Có những phương thức có nhánh nhiều vì biểu diễn một máy trạng thái rõ ràng, kiểm thử đầy đủ, ít thay đổi và có chú thích nghiệp vụ phù hợp. Cũng có đoạn mã ít nhánh nhưng tên mơ hồ, phụ thuộc biến toàn cục hoặc gọi dịch vụ ngoài theo cách khó kiểm soát.
+A static metric is a **signal**, not a verdict on quality. Some methods have many branches because they clearly represent a state machine, are thoroughly tested, rarely change, and carry clear business annotations. Conversely, code with few branches can still be hard to control due to vague names, global variables, or external service calls.
 
-Có thể kết hợp các nguồn bằng chứng:
+You can combine multiple sources of evidence:
 
-- **Review của người bảo trì:** mất bao lâu để xác định điều kiện vào, luồng thành công và lỗi?
-- **Lịch sử thay đổi:** một quy tắc nhỏ cần sửa bao nhiêu vị trí, đã có lỗi hồi quy chưa?
-- **Kiểm thử:** các trường hợp nghiệp vụ, điều kiện biên, trạng thái lỗi và đường tích hợp đã được bảo vệ chưa?
-- **Chỉ số tĩnh:** phương thức nào có cấu trúc bất thường so với phần còn lại?
-- **Quan sát vận hành:** lỗi, thời gian xử lý, tải và mức sử dụng bộ nhớ có đúng mục tiêu không?
-- **Bối cảnh:** đây là PoC dùng một lần, công cụ nội bộ xử lý dữ liệu thật hay dịch vụ phải bảo trì nhiều năm?
+- **Maintainer review:** how long does it take to identify entry conditions, success flow, and failures?
+- **Change history:** how many locations must be edited for one small rule change, and have regressions occurred?
+- **Tests:** are business cases, edge conditions, error states, and integration paths protected?
+- **Static metrics:** which methods have unusual structural profiles compared to the rest?
+- **Operational observation:** are error rates, processing times, load, and memory usage meeting targets?
+- **Context:** is this a throwaway PoC, an internal tool processing real data, or a service maintained for years?
 
-Một quyết định refactor có căn cứ nên giải thích **khó khăn thật**, **mục tiêu cải thiện** và **cách kiểm chứng hành vi được giữ nguyên**.
+A well-grounded refactoring decision should state the **real difficulty**, the **improvement goal**, and **how preserved behavior will be verified**.
 
-## 11. Giảm độ phức tạp nhận thức một cách có ý nghĩa
+## 11. Reducing Cognitive Complexity Meaningfully
 
-### 11.1. Làm rõ điều kiện và loại trường hợp thất bại sớm
+### 11.1. Clarify Conditions and Exit Early on Failure Cases
 
-Guard clause hữu ích khi có các điều kiện không đáp ứng yêu cầu và không cần thực hiện thêm công việc. Tuy nhiên, không nên biến phương thức dài thành hàng chục `return` phân tán khó theo dõi; ưu tiên giữ đường đi chính dễ đọc.
+Guard clauses help when preconditions are unmet and no further work is needed. However, avoid turning a long method into dozens of scattered `return` statements that are hard to follow; prioritize keeping the main path readable.
 
-### 11.2. Đặt tên cho khái niệm nghiệp vụ
+### 11.2. Name Business Concepts
 
-Ví dụ:
+Example:
 
 ~~~java
 boolean eligible = customer.isVip()
@@ -392,90 +392,90 @@ boolean eligible = customer.isVip()
         && !order.isCancelled();
 ~~~
 
-Có thể diễn đạt thành các hàm hoặc biến có tên khi mỗi điều kiện có nghĩa độc lập. Nếu logic lặp lại ở nhiều nơi vì cùng một quy tắc nghiệp vụ, nên cân nhắc gom quy tắc vào một nguồn được kiểm thử. Đừng tách chỉ để mỗi dòng ngắn hơn.
+These can be expressed as named functions or variables when each condition has an independent meaning. If logic repeats across multiple places for the same business rule, consider consolidating the rule into a single tested source. Do not extract just to shorten individual lines.
 
-### 11.3. Dùng cấu trúc biểu diễn đúng mô hình
+### 11.3. Use Structures That Match the Model
 
-Với danh sách trạng thái rời rạc, `switch` hoặc ánh xạ dữ liệu có thể rõ hơn chuỗi `if/else if` dài. Với quy tắc có nhiều tổ hợp, bảng quyết định (*decision table*) giúp kiểm tra trường hợp thiếu hoặc xung đột. Với các giai đoạn xử lý, trạng thái và chuyển tiếp tường minh có thể tốt hơn nhiều biến boolean độc lập.
+For discrete state lists, `switch` or data mappings can be clearer than long `if/else if` chains. For rules with multiple combinations, a *decision table* helps spot missing or conflicting cases. For processing stages, explicit states and transitions can outperform multiple independent boolean variables.
 
-Dù chọn cách nào, phải giữ đúng yêu cầu, đặc biệt với giá trị không biết trước, mặc định, trường hợp lỗi và khả năng mở rộng trạng thái.
+Whichever approach you choose, preserve requirements—especially unknown values, defaults, error cases, and future state extensibility.
 
-### 11.4. Tách xử lý thuần khỏi phụ thuộc bên ngoài
+### 11.4. Separate Pure Processing from External Dependencies
 
-Một hàm tính toán thuần thường dễ kiểm thử hơn hàm vừa gọi API, kiểm tra điều kiện, ghi dữ liệu và gửi thông báo. Có thể giữ luồng điều phối đơn giản, đưa quy tắc nghiệp vụ thành hàm có đầu vào và đầu ra rõ ràng, đồng thời quản lý lỗi tích hợp tại ranh giới phù hợp.
+A pure calculation function is usually easier to test than one that calls APIs, checks conditions, writes data, and sends notifications. Keep orchestration flow straightforward, extract business rules into functions with clear inputs and outputs, and manage integration errors at appropriate boundaries.
 
-### 11.5. Xác nhận cải thiện bằng kiểm thử và review
+### 11.5. Confirm Improvements with Tests and Review
 
-Quy trình refactor cơ bản:
+Basic refactoring workflow:
 
-1. Ghi lại hành vi hiện tại và các ca nghiệp vụ quan trọng, kể cả đầu vào không hợp lệ.
-2. Viết hoặc củng cố kiểm thử hồi quy phù hợp.
-3. Chỉ thay đổi cấu trúc cần thiết: giảm lồng nhau, đặt tên hoặc phân chia trách nhiệm.
-4. Chạy lại kiểm thử và xem xét tác dụng phụ, ngoại lệ, thứ tự thao tác.
-5. Đọc lại mã từ góc nhìn người chưa từng sửa nó, đánh giá sự rõ ràng của luồng chính.
-6. Dùng chỉ số như bằng chứng bổ sung, kiểm tra điểm số ở cả hàm mới lẫn các hàm được gọi.
+1. Document current behavior and important business cases, including invalid inputs.
+2. Write or strengthen appropriate regression tests.
+3. Make only needed structural changes: reduce nesting, improve naming, or split responsibilities.
+4. Re-run tests and inspect side effects, exceptions, and operation ordering.
+5. Re-read the code from the perspective of someone who has never edited it, evaluating clarity of the main flow.
+6. Use metrics as supporting evidence, checking scores in both new methods and called methods.
 
-**Giảm điểm mà làm tăng phụ thuộc, che giấu nghiệp vụ hoặc thay đổi hành vi là refactor thất bại.**
+**Lowering a score while increasing coupling, hiding business rules, or altering behavior is a failed refactoring.**
 
-## 12. Dùng ngưỡng cảnh báo thế nào để không tối ưu sai mục tiêu?
+## 12. How to Use Alert Thresholds Without Optimizing the Wrong Goal
 
-Công cụ phân tích tĩnh thường đặt ngưỡng cảnh báo cho Cognitive Complexity hoặc Cyclomatic Complexity. Ngưỡng giúp nhóm ưu tiên review, nhưng **không phải ranh giới khoa học tuyệt đối giữa mã tốt và mã xấu**.
+Static analysis tools commonly set alert thresholds for Cognitive Complexity or Cyclomatic Complexity. Thresholds help teams prioritize reviews, yet they are **not an absolute scientific line between good and bad code**.
 
-Cách dùng thực tế:
+Practical usage:
 
-- **Gắn ngưỡng với mục đích:** cần phát hiện hàm khó đọc, hay tìm vùng cần thêm kiểm thử? Hai mục đích có thể dùng hai chỉ số khác nhau.
-- **Bắt đầu từ thực tế codebase:** xem phân bố điểm, loại mã, ngôn ngữ, tuổi thọ và mức rủi ro trước khi áp dụng ngưỡng cho mọi nơi.
-- **Quan tâm thay đổi mới:** theo dõi khi một phương thức đang sửa tăng độ lồng hoặc số đường điều khiển mà không có lý do hợp lý.
-- **Không ép mọi hàm về 0:** một số nhánh là nghiệp vụ thực; cố giấu chúng bằng thủ thuật cú pháp có thể giảm độ rõ ràng.
-- **Nhìn kết quả theo thời gian:** so sánh trong cùng phiên bản analyzer và cùng quy tắc để tránh hiểu nhầm do thay đổi công cụ.
-- **Ưu tiên nơi rủi ro cao:** nhánh điều kiện trong thanh toán, bảo mật hoặc ghi dữ liệu có thể cần review và test nhiều hơn dù điểm chưa vượt ngưỡng.
+- **Tie thresholds to purpose:** are you looking for hard-to-read functions, or areas needing more tests? Those two goals may use different metrics.
+- **Start from codebase reality:** inspect score distributions, code types, language, age, and risk before applying uniform thresholds everywhere.
+- **Watch new changes:** notice when an edited method increases nesting or control paths without a clear reason.
+- **Do not force every function to 0:** some branches are real business logic; hiding them via syntax tricks can reduce clarity.
+- **Track trends over time:** compare within the same analyzer version and rule set to avoid misreading tool changes.
+- **Prioritize high-risk areas:** branches in payment, security, or data persistence may need deeper review and testing even below the threshold.
 
-Khi một phương thức bị cảnh báo, phản hồi tốt là **xác định chỗ nào khiến người đọc khó theo dõi**. Nếu cảnh báo chỉ mang tính đặc thù của cú pháp nhưng cấu trúc đã rõ và đủ kiểm thử, nhóm có thể ghi nhận lý do, thay vì refactor chỉ để làm đẹp báo cáo.
+When a method triggers an alert, the right response is to **identify what makes it hard for readers to follow**. If the warning comes from a syntax quirk while the structure is clear and well tested, the team can document the rationale rather than refactoring solely to make a report look nicer.
 
-## 13. Bài tập phân tích
+## 13. Analysis Exercises
 
-### Tình huống A: Đổi `if` lồng nhau thành guard
+### Scenario A: Converting Nested `if`s to Guards
 
-Một hàm có bốn `if` lồng nhau. Nhóm chuyển thành bốn guard clause và giữ nguyên thứ tự kiểm tra. Điểm Cognitive Complexity giảm, nhưng Cyclomatic Complexity vẫn bằng 5 theo mô hình cơ bản.
+A function has four nested `if` statements. The team converts them into four guard clauses while preserving check order. Cognitive Complexity drops, yet Cyclomatic Complexity stays at 5 under the basic model.
 
-**Câu hỏi:** công cụ có báo cáo sai không?
+**Question:** is the tool reporting incorrectly?
 
-**Gợi ý:** Không nhất thiết. Số điểm quyết định không đổi, nhưng mức lồng giảm. Hai phép đo trả lời hai câu hỏi khác nhau. Cần kiểm thử để chắc rằng việc chuyển đổi không đổi hành vi.
+**Hint:** Not necessarily. The number of decision points did not change, while nesting depth dropped. The two metrics answer different questions. Tests are needed to confirm the transformation did not alter behavior.
 
-### Tình huống B: Thay vòng lặp đôi bằng `HashSet`
+### Scenario B: Replacing Double Loops with `HashSet`
 
-Một phương thức kiểm tra trùng có hai vòng lặp trên `ArrayList`. Sau refactor, chỉ còn một vòng lặp và dùng `HashSet`.
+A duplicate-checking method has two loops over an `ArrayList`. After refactoring, only one loop remains and it uses `HashSet`.
 
-**Câu hỏi:** đã cải thiện tiêu chí nào, có đánh đổi gì?
+**Question:** which criteria improved, and what are the trade-offs?
 
-**Gợi ý:** Trong điều kiện hash hoạt động phù hợp, thời gian kỳ vọng có thể từ O(n²) thành O(n); mã cũng có thể dễ diễn đạt hơn. Đổi lại, bộ nhớ bổ sung tăng từ O(1) lên O(n). Cần xác nhận ngữ nghĩa `equals`/`hashCode` và dữ liệu đầu vào.
+**Hint:** Assuming suitable hashing, expected time can drop from O(n²) to O(n), and code may express intent more clearly. In exchange, extra memory rises from O(1) to O(n). Verify `equals`/`hashCode` semantics and input data characteristics.
 
-### Tình huống C: Chia một hàm thành 12 hàm một dòng
+### Scenario C: Splitting One Function into 12 One-Line Functions
 
-Điểm Cognitive Complexity của hàm gốc giảm đáng kể sau khi tách, nhưng hàm mới có tên như `step1`, `step2`, và việc hiểu luồng đòi hỏi nhảy giữa nhiều tệp.
+The original function's Cognitive Complexity drops significantly after splitting, yet the new functions have names like `step1`, `step2`, and understanding the flow requires jumping across multiple files.
 
-**Câu hỏi:** chất lượng có chắc đã tăng?
+**Question:** did quality definitely improve?
 
-**Gợi ý:** Không. Việc chia mã có thể phân tán gánh nặng hiểu. Cần xem ranh giới trách nhiệm, tên, tính kết dính, tác dụng phụ và số nơi phải theo dõi khi sửa.
+**Hint:** No. Splitting code can scatter comprehension burden. Examine responsibility boundaries, naming, cohesion, side effects, and how many places must be tracked during edits.
 
-### Tình huống D: Có nhiều test nhưng kết quả sản xuất sai
+### Scenario D: Many Tests Passing Yet Production Results Are Wrong
 
-Một phương thức có Cyclomatic Complexity thấp, bao phủ nhánh rất cao, song vẫn tính sai phí ở trường hợp đơn hàng đúng ngưỡng ưu đãi.
+A method has low Cyclomatic Complexity and very high branch coverage, yet still miscalculates fees when an order hits the exact discount threshold.
 
-**Câu hỏi:** chỉ số nào đã không trả lời đúng câu hỏi nghiệp vụ?
+**Question:** which metric failed to answer the business question?
 
-**Gợi ý:** Độ phức tạp và tỷ lệ bao phủ nhánh không chứng minh kiểm thử có giá trị đầu vào phù hợp. Cần kiểm thử biên dựa trên đặc tả và xem xét bất biến nghiệp vụ.
+**Hint:** Complexity scores and branch coverage do not prove tests supply the right input values. Boundary tests grounded in the specification and business invariants are required.
 
-## 14. Bộ câu hỏi dùng khi review
+## 14. Review Question Checklist
 
-Khi thấy một phương thức được đánh dấu “complex”, hãy lần lượt hỏi:
+When a method is flagged as “complex,” ask in turn:
 
-1. **Phức tạp theo cách nào?** Nhiều điều kiện lồng, nhiều tổ hợp đường đi, thuật toán chậm, hay phụ thuộc nhiều thành phần?
-2. **Điểm đo được tính như thế nào?** Công cụ, phiên bản, quy tắc, phạm vi phương thức và ngôn ngữ?
-3. **Có hành vi nghiệp vụ nào thật sự khó thấy?** Điều kiện biên, lối thoát sớm, lỗi, tác dụng phụ hoặc trạng thái dùng chung?
-4. **Có thể diễn đạt ý định rõ hơn không?** Guard clause, tên nghiệp vụ, quyết định thành bảng hay ranh giới trách nhiệm?
-5. **Điều gì sẽ bị đánh đổi?** Bộ nhớ, thời gian, phụ thuộc mới, chi phí vận hành hoặc kiểm thử?
-6. **Làm sao bảo vệ hành vi khi sửa?** Test hồi quy, contract test, benchmark hoặc review theo rủi ro?
-7. **Có đang chuyển vấn đề sang nơi khác không?** Sau khi tách hàm, tổng luồng và các phụ thuộc có dễ hiểu hơn không?
+1. **Complex in what way?** Many nested conditions, many path combinations, slow algorithm, or too many component dependencies?
+2. **How was the score computed?** Which tool, version, rules, method scope, and language?
+3. **Is any business behavior actually obscured?** Boundary conditions, early exits, errors, side effects, or shared state?
+4. **Can intent be expressed more clearly?** Guard clauses, domain naming, decision tables, or responsibility boundaries?
+5. **What is being traded off?** Memory, time, new dependencies, operational cost, or testing effort?
+6. **How do we protect behavior when editing?** Regression tests, contract tests, benchmarks, or risk-based reviews?
+7. **Are we merely shifting the problem elsewhere?** After extracting functions, are the overall flow and dependencies easier to understand?
 
-**Cognitive Complexity giúp phát hiện nơi luồng điều khiển có thể khó theo dõi; Cyclomatic Complexity mô tả độ phân nhánh; NPath nhìn vào tổ hợp đường đi; Big-O và benchmark nhìn vào chi phí xử lý.** Biết ranh giới của mỗi phép đo giúp nhóm dùng đúng bằng chứng cho đúng quyết định. Với **CODE_QUALITY_FUNDAMENTALS**, mục tiêu sau cùng là mã **đáng tin cậy khi chạy, dễ hiểu khi đọc và dễ thay đổi khi yêu cầu phát triển**, chứ không phải đạt một điểm số đẹp riêng lẻ.
+**Cognitive Complexity helps spot where control flow may be hard to trace; Cyclomatic Complexity describes branching; NPath looks at path combinations; Big-O and benchmarks look at execution cost.** Knowing each metric's boundary helps teams use the right evidence for the right decision. In **CODE_QUALITY_FUNDAMENTALS**, the ultimate goal is code that is **reliable at runtime, easy to read, and safe to change as requirements evolve**, rather than hitting an isolated metric target.

@@ -1,87 +1,87 @@
-# Schedule modification — Bảo vệ việc thay đổi lịch chạy
+# Schedule modification — Protecting schedule changes
 
-## 1. Vì sao sửa lịch là một thao tác nghiệp vụ nhạy cảm?
+## 1. Why is modifying a schedule a sensitive business operation?
 
-Một lịch chạy quyết định khi nào hệ thống đóng kỳ kế toán, chi trả cho merchant, hết hạn quyền truy cập hoặc thực hiện một đợt xử lý dữ liệu. Thay đổi thời điểm có thể làm thay đổi kết quả nghiệp vụ ngay cả khi loại job và mã xử lý không đổi.
+A schedule determines when the system closes an accounting period, pays out merchants, expires access permissions, or executes a data processing batch. Changing the timing can alter business outcomes even when the job type and handler code remain unchanged.
 
-Ví dụ, người có quyền sửa lịch có thể:
+For example, someone with permission to modify a schedule could:
 
-- Đẩy một đợt chi trả lên trước thời điểm hoàn tất phê duyệt.
-- Tăng tần suất để tạo nhiều lần sử dụng hạn mức hoặc gây quá tải.
-- Lùi vô hạn một tác vụ thu hồi quyền hoặc kiểm tra gian lận.
-- Đổi múi giờ khiến tác vụ chạy ở ngày nghiệp vụ khác.
-- Bật chạy bù để thực hiện hàng trăm kỳ mà người phê duyệt không dự kiến.
-- Sửa phạm vi đối tượng cùng lúc sửa giờ chạy để tác vụ chạm tới dữ liệu ngoài quyền.
+- Move a payout forward before approvals are completed.
+- Increase frequency to consume quotas multiple times or cause overload.
+- Indefinitely postpone a permission revocation or fraud check job.
+- Change the time zone so the job runs on a different business date.
+- Enable catch-up to execute hundreds of periods that the approver did not anticipate.
+- Modify the target object scope while changing the run time so the job reaches unauthorized data.
 
-**Schedule modification** là thay đổi có kiểm soát đối với cấu hình lịch, có thể gồm quy tắc lặp, múi giờ, thời gian bắt đầu và kết thúc, trạng thái bật/tắt, chính sách chạy bù và giới hạn thực thi.
+**Schedule modification** is a controlled change to schedule configuration, which may include recurrence rules, time zone, start and end times, enabled/disabled state, catch-up policy, and execution limits.
 
-Trong bảo mật logic nghiệp vụ, mục tiêu là bảo đảm một thay đổi lịch chỉ có hiệu lực đúng quyền, đúng phạm vi đã được chấp thuận và không phá vỡ các business invariant. Lịch chạy được sửa thành công không đồng nghĩa các job đã tạo trước đó tự biến mất hoặc một lệnh bên ngoài đang chạy có thể bị thu hồi.
+In business logic security, the goal is to ensure a schedule change takes effect only with proper authorization, within the approved scope, and without breaking business invariants. A successfully modified schedule does not mean previously created jobs vanish or an in-flight external command can be recalled.
 
-### Tình huống xuyên suốt
+### Running scenario
 
-Nền tảng thanh toán có lịch `DAILY_PAYOUT` cho từng merchant, chạy lúc 09:00 theo `Asia/Ho_Chi_Minh`. Mỗi ngày nghiệp vụ chỉ được tạo một đợt chi trả chuẩn cho merchant đó.
+A payment platform has a `DAILY_PAYOUT` schedule per merchant, running at 09:00 in `Asia/Ho_Chi_Minh`. Each business day may produce only one standard payout batch for that merchant.
 
-Merchant muốn đổi sang 08:00 từ một ngày xác định. Việc sửa lịch phải giữ các quy tắc:
+A merchant wants to change to 08:00 starting on a specific date. Modifying the schedule must uphold these rules:
 
-1. Chỉ người được phân quyền trong đúng tenant và merchant mới được đề nghị thay đổi.
-2. Lịch chi trả quan trọng cần phê duyệt độc lập theo chính sách.
-3. Thay đổi chỉ được áp dụng cho nội dung và thời điểm hiệu lực đã được chấp thuận.
-4. Một ngày nghiệp vụ không được chi trả hai lần vì lịch cũ và mới cùng phát sinh occurrence.
-5. Job đã nhận trách nhiệm hoặc đã gửi lệnh thanh toán phải được xử lý theo quy trình riêng.
-6. Hạn mức, điều kiện giữ tiền và các bước phê duyệt giao dịch vẫn phải được kiểm tra khi chi trả.
+1. Only authorized users within the right tenant and merchant may propose changes.
+2. Critical payout schedules require independent approval under policy.
+3. The change applies only to the approved content and effective time.
+4. A business day must not be paid out twice because both the old and new schedules generate occurrences.
+5. Jobs already claimed or with payment commands already sent must be handled via dedicated procedures.
+6. Limits, hold conditions, and transaction approval steps must still be checked at payout time.
 
-Các quy tắc và mốc thời gian trong bài là ví dụ thiết kế, không phải một chính sách bắt buộc cho mọi hệ thống.
+The rules and timestamps in this lesson are design examples, not a mandatory policy for every system.
 
-## 2. Mô hình dữ liệu: tách lịch, phiên bản và lần chạy
+## 2. Data model: separating schedule, revisions, and runs
 
-Không nên xem lịch là một dòng chỉ có `cronExpression` và `enabled`. Để xử lý thay đổi an toàn, cần phân biệt:
+Do not treat a schedule as a single row containing only `cronExpression` and `enabled`. To handle changes safely, distinguish:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Schedule | Danh tính ổn định của lịch trong một phạm vi nghiệp vụ | Lịch chi trả chuẩn của merchant M |
-| Schedule revision | Một cấu hình lịch và khoảng hiệu lực đã được lưu | Revision 12 chạy 09:00, revision 13 chạy 08:00 |
-| Change proposal | Đề nghị thay đổi, chưa mặc nhiên có quyền thực thi | Yêu cầu đổi giờ từ ngày D |
-| Approval | Quyết định chấp thuận một nội dung cụ thể | Người duyệt, fingerprint, phạm vi, thời hạn |
-| Occurrence | Một lần đến hạn hoặc kỳ mà lịch dự định xử lý | Đợt chi trả chuẩn của ngày D |
-| Job | Công việc kỹ thuật thực hiện occurrence | Công việc trong hàng đợi |
-| Attempt | Một lần thử chạy job | Lần đầu hoặc retry |
-| Business effect | Tác động nghiệp vụ cần bảo vệ | Tạo đợt chi trả hoặc gửi lệnh thanh toán |
+| Schedule | Stable identity of a schedule within a business scope | Merchant M's standard payout schedule |
+| Schedule revision | A stored schedule configuration and effective window | Revision 12 runs at 09:00, revision 13 runs at 08:00 |
+| Change proposal | A proposed change, not yet implicitly authorized to execute | Request to change time starting on day D |
+| Approval | Decision approving specific content | Approver, fingerprint, scope, expiration |
+| Occurrence | A due slot or period the schedule intends to process | Day D's standard payout batch |
+| Job | Technical work item executing the occurrence | Work item in the queue |
+| Attempt | One execution try of a job | First try or retry |
+| Business effect | Business outcome to protect | Creating a payout batch or sending a payment command |
 
-Revision cho biết lịch nào tạo ra kế hoạch. Nó không nên tự tạo ra quyền thực hiện lại một kỳ đã xử lý.
+A revision identifies which schedule produced a plan. It should not automatically grant permission to re-execute an already-processed period.
 
-### 2.1. Khóa occurrence phải phản ánh nghiệp vụ
+### 2.1. Occurrence keys must reflect business semantics
 
-Với ví dụ chi trả một lần mỗi ngày:
+For the once-daily payout example:
 
 ~~~text
 UNIQUE(tenantId, merchantId, payoutPurpose, businessDate)
 ~~~
 
-Nếu khóa chỉ là `(scheduleId, revision, scheduledFor)`, việc đổi giờ có thể tạo một occurrence mới khác khóa nhưng vẫn chi trả lần thứ hai trong cùng ngày.
+If the key is only `(scheduleId, revision, scheduledFor)`, changing the run time can create a new occurrence with a different key and still pay out a second time on the same day.
 
-Ngược lại, hệ thống thật sự cho phép nhiều đợt trong ngày cần định danh thêm phiên hoặc loại đợt theo quy tắc được phê duyệt. Không chọn khóa quá rộng khiến các lần chạy hợp lệ bị chặn.
+Conversely, a system that genuinely allows multiple batches per day needs to include the batch session or batch type in the identifier according to approved rules. Do not pick an overly broad key that blocks valid runs.
 
-### 2.2. Phạm vi thay đổi phải tách khỏi payload thực thi
+### 2.2. Modification scope must be separated from execution payload
 
-Sửa lịch không mặc nhiên được sửa loại job, người thụ hưởng, tenant, số tiền hoặc quyền chạy với service account khác. Những trường đó cần quyền và quy trình thay đổi tương ứng.
+Modifying a schedule does not automatically allow modifying the job type, beneficiary, tenant, amount, or running under another service account's permissions. Those fields require corresponding permissions and workflows.
 
-API nên có mô hình đầu vào dành riêng cho chỉnh lịch. Không ánh xạ tùy ý mọi field trong JSON vào thực thể lưu trữ, vì có thể làm lộ các trường nội bộ như `approvedBy`, `activeRevision`, `nextFireAt` hoặc `bypassApproval`.
+APIs should have dedicated input models for schedule editing. Do not arbitrarily map every JSON field onto the stored entity, as this can expose internal fields such as `approvedBy`, `activeRevision`, `nextFireAt`, or `bypassApproval`.
 
-## 3. Các business invariant khi sửa lịch
+## 3. Business invariants when modifying schedules
 
-### 3.1. Đúng chủ thể, đúng đối tượng, đúng loại thay đổi
+### 3.1. Right subject, right object, right change type
 
-Quyền “xem lịch” khác quyền “đổi giờ”, “bật chạy bù”, “tạm dừng” hoặc “đổi múi giờ”. Mọi API cần kiểm tra quyền theo schedule, tenant, đối tượng đích và trường đang sửa.
+"View schedule" permission differs from "change time," "enable catch-up," "pause," or "change time zone." Every API must check permissions by schedule, tenant, target object, and the fields being modified.
 
-Một người được đổi giờ trong khoảng cho phép không đương nhiên được chuyển lịch hàng ngày thành lịch chạy liên tục.
+Someone permitted to adjust the time within an allowed window is not automatically allowed to turn a daily schedule into a continuous schedule.
 
-### 3.2. Không mất cập nhật hoặc ghi đè quyết định mới
+### 3.2. No lost updates or overwriting newer decisions
 
-Mọi thay đổi phải gắn với phiên bản kỳ vọng của schedule. Nếu hai người cùng đọc version 12, chỉ một thay đổi được commit trên nền version đó. Người còn lại cần xem lại trạng thái hiện tại, không được âm thầm ghi đè.
+Every change must bind to the schedule's expected version. If two people read version 12 concurrently, only one change may commit on top of that version. The other must review the current state rather than silently overwriting.
 
-Việc kiểm tra version phải xảy ra trong cùng thao tác cập nhật có điều kiện hoặc transaction bảo vệ bản ghi. Chỉ so sánh version ở giao diện không ngăn được request đồng thời.
+Version checking must occur inside the same conditional update or transaction protecting the record. Comparing versions only in the UI does not prevent concurrent requests.
 
-### 3.3. Phê duyệt gắn với nội dung bất biến
+### 3.3. Approval binds to immutable content
 
 ~~~text
 ApprovedChange
@@ -94,56 +94,56 @@ ApprovedChange
       + approvalPolicy
 ~~~
 
-Các thành phần làm thay đổi ý nghĩa phải được lưu hoặc ràng buộc bằng fingerprint. Sửa giờ, múi giờ, thời điểm hiệu lực hay chạy bù sau phê duyệt phải tạo một đề nghị mới hoặc yêu cầu phê duyệt lại theo chính sách.
+Components that alter meaning must be stored or bound via a fingerprint. Editing the time, time zone, effective time, or catch-up after approval must require creating a new proposal or re-approving under policy.
 
-Không dùng một cờ `approved=true` có thể tiếp tục tồn tại sau khi payload đã đổi.
+Do not use an `approved=true` flag that persists after the payload has changed.
 
-### 3.4. Phiên bản cũ không được tiếp tục tạo việc ngoài khoảng hiệu lực
+### 3.4. Old revisions must not keep generating work outside their effective window
 
-Một revision có khoảng hiệu lực rõ ràng, thường biểu diễn bằng khoảng nửa kín:
+A revision has a clear effective window, typically expressed as a half-open interval:
 
 ~~~text
 effectiveFrom <= scheduledFor < effectiveTo
 ~~~
 
-Revision mới thay thế phần tương lai theo chính sách. Các khoảng của cùng một lịch không được chồng lấn ngoài chủ đích đã được mô hình hóa. Scheduler dùng dữ liệu cũ phải bị chặn khi cố lưu hoặc nhận một occurrence không còn hợp lệ.
+New revisions replace the future portion under policy. Intervals of the same schedule must not overlap unless intentionally modeled. Schedulers using stale data must be blocked when attempting to save or claim an occurrence that is no longer valid.
 
-Sự kiện xóa cache hữu ích để giảm trễ, nhưng không phải bằng chứng rằng mọi scheduler đã ngừng dùng revision cũ.
+Cache-invalidation events are helpful for reducing latency, but they are not proof that all schedulers have stopped using the old revision.
 
-### 3.5. Một thay đổi không tạo quyền bỏ qua giới hạn nghiệp vụ
+### 3.5. A change does not grant permission to bypass business limits
 
-Đổi giờ hoặc tạo occurrence mới không được bỏ qua phê duyệt thanh toán, hạn mức, số dư, quy tắc chống chi trả trùng hoặc trạng thái khóa của merchant.
+Changing the time or creating a new occurrence must not bypass payout approvals, limits, balances, duplicate-payout prevention rules, or merchant lock states.
 
-Nếu có điều kiện “chỉ chạy sau thời điểm được phép”, worker phải kiểm tra tại server khi nhận việc hoặc tạo tác động. Việc message đã nằm trong queue không phải bằng chứng thời điểm thực thi đã hợp lệ.
+If there is a condition to "only run after the permitted time," the worker must check it on the server when claiming work or creating the effect. A message already sitting in the queue is not proof that execution time is valid.
 
-### 3.6. Sửa lịch không được làm mất trách nhiệm với việc đã phát sinh
+### 3.6. Modifying a schedule must not erase accountability for already-spawned work
 
-Hủy kế hoạch tương lai và xử lý job đang chạy là hai quyết định khác nhau. Không đổi tất cả job cũ sang `CANCELLED` chỉ để giao diện thể hiện rằng lịch mới đã có hiệu lực.
+Canceling future plans and handling in-flight jobs are two different decisions. Do not flip all old jobs to `CANCELLED` merely so the UI shows the new schedule has taken effect.
 
-Cần giữ bằng chứng occurrence nào bị thay, occurrence nào đã nhận trách nhiệm, và tác động nào đã xảy ra hoặc chưa rõ kết quả.
+Preserve evidence of which occurrences were replaced, which were claimed, and which effects already occurred or have unknown outcomes.
 
-## 4. Phân quyền và phê duyệt thay đổi
+## 4. Authorizing and approving changes
 
-### 4.1. Quyền theo hành động và trường dữ liệu
+### 4.1. Permissions by action and data field
 
-Có thể phân quyền như sau:
+Authorization can be structured as follows:
 
-| Thao tác | Kiểm soát cần xem xét |
+| Operation | Controls to consider |
 | --- | --- |
-| Đổi giờ trong khung được phép | Quyền chỉnh lịch của đối tượng, version và giới hạn tần suất |
-| Đổi múi giờ hoặc ngày nghiệp vụ | Quyền riêng và xem trước tác động lên các kỳ |
-| Tăng tần suất | Ngưỡng tần suất, ngân sách tài nguyên, giới hạn nghiệp vụ |
-| Bật hoặc sửa chạy bù | Khoảng thời gian, số kỳ, công suất và phê duyệt phù hợp |
-| Tạm dừng tác vụ nhạy cảm | Mức ưu tiên bảo vệ, thời hạn dừng, tuyến thông báo |
-| Gia hạn hoặc lùi thời gian kết thúc | Quyền thay đổi thời hạn, không chỉ quyền sửa biểu thức lịch |
-| Thay đổi người thụ hưởng hoặc job type | Quy trình nghiệp vụ riêng, không gộp vào quyền chỉnh giờ |
-| Phê duyệt hoặc cưỡng chế áp dụng | Quyền độc lập, điều kiện ngoại lệ và audit |
+| Change time within permitted window | Object schedule edit permission, version, and frequency limits |
+| Change time zone or business date | Dedicated permission and preview of impact on periods |
+| Increase frequency | Frequency thresholds, resource budgets, and business limits |
+| Enable or edit catch-up | Time span, period count, capacity, and appropriate approval |
+| Pause sensitive tasks | Protection priority, pause duration limit, and notification channels |
+| Extend or postpone end time | Permission to alter expiration, not just cron expression edit rights |
+| Change beneficiary or job type | Separate business workflow; do not bundle into time-edit permission |
+| Approve or force-apply | Independent permission, exception conditions, and audit |
 
-Với lịch thu hồi quyền, người hưởng lợi không nên được tự lùi hạn chỉ vì họ là người sở hữu đối tượng. Object ownership không đồng nghĩa được quyền sửa mọi thuộc tính kiểm soát của đối tượng.
+For permission-revocation schedules, beneficiaries should not be able to postpone expiration themselves merely because they own the object. Object ownership does not imply permission to modify every control attribute of that object.
 
-### 4.2. Maker-checker cho lịch có tác động lớn
+### 4.2. Maker-checker for high-impact schedules
 
-Một luồng có thể là:
+A flow may look like:
 
 ~~~text
 DRAFT → PENDING_APPROVAL → APPROVED → COMMITTED
@@ -151,31 +151,31 @@ DRAFT → PENDING_APPROVAL → APPROVED → COMMITTED
                          ↘ EXPIRED
 ~~~
 
-`COMMITTED` ở đây nghĩa là revision và khoảng hiệu lực đã được lưu có thẩm quyền; revision có thể chỉ bắt đầu áp dụng trong tương lai. Không nhầm trạng thái đề nghị với trạng thái job.
+`COMMITTED` here means the revision and effective window have been authoritatively stored; the revision may only begin applying in the future. Do not confuse proposal states with job states.
 
-Người phê duyệt cần thấy cấu hình cũ, cấu hình mới, thời điểm hiệu lực, các lần chạy dự kiến bị thêm hoặc bỏ, chính sách chạy bù và phạm vi đối tượng. Màn hình chỉ hiển thị “đổi cron” không đủ để đánh giá tác động.
+Approvers need to see the old configuration, new configuration, effective time, projected runs added or removed, catch-up policy, and target scope. A screen showing only "change cron" is insufficient to evaluate impact.
 
-Nếu yêu cầu hai người khác nhau, server phải so sánh danh tính thực hiện và phê duyệt. Không chỉ ẩn nút tự duyệt trên giao diện.
+If two distinct people are required, the server must compare the actual initiator and approver identities. Do not merely hide the self-approve button in the UI.
 
-### 4.3. Kiểm tra lại trước khi commit
+### 4.3. Re-verify before commit
 
-Phê duyệt không thể dùng vô thời hạn trên một trạng thái nền đã thay đổi. Trước khi commit cần kiểm tra:
+Approval cannot remain valid indefinitely on top of a changed underlying state. Before committing, verify:
 
-- Schedule vẫn ở base version được phê duyệt.
-- Nội dung chuẩn hóa và phạm vi vẫn khớp với quyết định phê duyệt.
-- Quyết định chưa hết hạn hoặc bị thu hồi.
-- Người duyệt đáp ứng chính sách hiệu lực của quyết định.
-- Các điều kiện nghiệp vụ hiện tại vẫn cho phép thay đổi.
+- The schedule is still at the approved base version.
+- The canonicalized content and scope still match the approval decision.
+- The decision has not expired or been revoked.
+- The approver meets the decision's validity policy.
+- Current business conditions still permit the change.
 
-Nếu thay đổi version làm đề nghị không còn phù hợp, trả xung đột và yêu cầu đánh giá lại. Không tự gộp một thay đổi nhạy cảm vào phiên bản mới chỉ để giảm bước thao tác.
+If a version change renders the proposal stale, return a conflict and require re-evaluation. Do not automatically merge a sensitive change onto a newer version just to save steps.
 
-## 5. Kiểm tra ý nghĩa thời gian, không chỉ cú pháp
+## 5. Checking time semantics, not just syntax
 
-Một biểu thức lịch hợp lệ về cú pháp vẫn có thể tạo ra kế hoạch nguy hiểm. Cần kiểm tra kết quả thực tế trong một khoảng xem trước được giới hạn.
+A syntactically valid schedule expression can still produce dangerous plans. Check actual outcomes within a bounded preview window.
 
-### 5.1. Các thuộc tính phải được kiểm tra cùng nhau
+### 5.1. Attributes must be checked together
 
-Một cấu hình chuẩn hóa có thể gồm:
+A canonicalized configuration might include:
 
 ~~~json
 {
@@ -190,48 +190,48 @@ Một cấu hình chuẩn hóa có thể gồm:
 }
 ~~~
 
-Đây là ví dụ mô hình khai báo theo nghiệp vụ. Không phải hệ thống nào cũng cần cho người dùng nhập cron tự do. Nếu dùng cron, cú pháp, số trường và cách diễn giải phải thuộc một dialect xác định của hệ thống; không lấy kết quả parse ở trình duyệt làm quyết định có thẩm quyền.
+This is an example of a business-declarative model. Not every system needs to let users enter free-form cron. If cron is used, its syntax, field count, and interpretation must belong to a defined system dialect; do not take browser parse results as authoritative decisions.
 
-Server cần kiểm tra:
+The server must validate:
 
-- Loại lịch, miền giá trị, múi giờ và quan hệ ngày bắt đầu/kết thúc.
-- Tần suất tối đa, khoảng cách tối thiểu nếu có và số lần chạy trong chân trời xem trước.
-- Khung giờ được phép, ngày nghiệp vụ, ngày nghỉ theo chính sách.
-- Giới hạn chạy bù và hành vi khi scheduler bỏ lỡ thời điểm.
-- Chi phí dự kiến và giới hạn đối tượng mà một lần chạy được chạm tới.
-- Điều kiện riêng của loại nghiệp vụ, chẳng hạn không chạy trước thời điểm chốt dữ liệu.
+- Schedule type, value domains, time zone, and start/end date relationships.
+- Maximum frequency, minimum interval if any, and run count within the preview horizon.
+- Allowed time windows, business days, and holidays per policy.
+- Catch-up limits and behavior when the scheduler misses a scheduled time.
+- Expected cost and limits on objects a single run may touch.
+- Business-specific conditions, such as not running before data cutoff time.
 
-Giới hạn độ dài đầu vào, số kỳ xem trước và thời gian tính toán để biểu thức hoặc khoảng thời gian lớn không chiếm hết tài nguyên của API.
+Limit input length, preview occurrence count, and computation time so large expressions or time spans cannot exhaust API resources.
 
-### 5.2. Một lần mỗi ngày khác với cách nhau ít nhất 24 giờ
+### 5.2. Once per day differs from at least 24 hours apart
 
-Đổi từ 09:00 ngày D sang 08:00 ngày D+1 tạo khoảng cách 23 giờ.
+Changing from 09:00 on day D to 08:00 on day D+1 creates a 23-hour gap.
 
-Nếu invariant là “một đợt chi trả mỗi ngày nghiệp vụ”, thay đổi có thể hợp lệ. Nếu invariant là “hai đợt cách nhau ít nhất 24 giờ”, thay đổi này chưa đủ điều kiện.
+If the invariant is "one payout batch per business day," the change may be valid. If the invariant is "two batches must be at least 24 hours apart," this change does not meet the condition.
 
-Cần mô hình hóa điều kiện thật và kiểm tra trên mốc thời gian tương ứng. Không dùng số ngày trên lịch để suy ra khoảng thời gian đã trôi qua, hoặc ngược lại.
+Model the real constraint and check against the corresponding timestamps. Do not use calendar day counts to infer elapsed duration, or vice versa.
 
-### 5.3. Múi giờ và các thời điểm không tồn tại hoặc xuất hiện hai lần
+### 5.3. Time zones and non-existent or repeated times
 
-Với lịch theo giờ địa phương, cần lưu múi giờ cùng ý định giờ địa phương và tính các thời điểm thực thi cụ thể theo quy tắc của múi giờ đó.
+For local-time schedules, store the time zone alongside the local-time intent and compute concrete execution instants using that zone's rules.
 
-Một số múi giờ có chuyển đổi giờ theo mùa, khiến một giờ địa phương có thể không tồn tại hoặc xuất hiện hai lần. Chính sách phải nói rõ bỏ qua, dời giờ hay chọn lần nào, và dùng định danh occurrence đủ rõ để không chạy trùng ngoài ý định.
+Some time zones have seasonal clock transitions, causing a local time to not exist or occur twice. Policy must state clearly whether to skip, shift, or pick which occurrence, and use occurrence identifiers clear enough to avoid unintended duplicate runs.
 
-Đổi múi giờ có thể làm đổi ngày nghiệp vụ dù giờ hiển thị giống nhau. Thay đổi dữ liệu quy tắc múi giờ cũng có thể ảnh hưởng lịch tương lai; đây là một thay đổi vận hành cần kiểm soát và đánh giá lại kế hoạch khi có ảnh hưởng.
+Changing the time zone can change the business date even if the displayed clock time stays the same. Time zone rule updates can also affect future schedules; this is a controlled operational change requiring plan re-evaluation when affected.
 
-### 5.4. Thời điểm hiệu lực và thời gian đã qua
+### 5.4. Effective time and past timestamps
 
-`effectiveAt` được server kiểm tra theo chính sách và nguồn thời gian tin cậy. Không nhận thời điểm quá khứ rồi tự động diễn giải thành “chạy tất cả các kỳ đã lỡ”.
+`effectiveAt` is verified by the server against policy and a trusted time source. Do not accept a past timestamp and automatically interpret it as "run all missed periods."
 
-Với thay đổi chỉ áp dụng tương lai, một chính sách có thể yêu cầu khoảng đệm từ lúc commit tới lúc có hiệu lực. Nếu người dùng muốn chạy bù, cần một yêu cầu rõ ràng với phạm vi và số kỳ được phép.
+For forward-only changes, policy may require a buffer between commit time and effective time. If a user wants catch-up, require an explicit request with permitted scope and period limits.
 
-Cần xác định chính xác ranh giới, chẳng hạn revision mới áp dụng cho các thời điểm dự kiến từ `effectiveAt` trở đi. Kỳ đã đến hạn trước ranh giới được xử lý theo chính sách tồn đọng riêng, không bị xóa hoặc chạy lại một cách ngầm định.
+Define exact boundaries, such as the new revision applying to scheduled times from `effectiveAt` onward. Periods due before the boundary are handled under a separate backlog policy, rather than silently deleted or re-run.
 
-## 6. Luồng thay đổi an toàn từ API tới revision
+## 6. Safe change flow from API to revision
 
-### 6.1. Request chỉ chứa trường người gọi được phép sửa
+### 6.1. Requests contain only fields the caller is allowed to edit
 
-Ví dụ đề nghị thay đổi:
+Example change proposal:
 
 ~~~http
 POST /schedules/sch_318/change-proposals
@@ -247,32 +247,32 @@ Content-Type: application/json
     "catchUpPolicy": "NONE"
   },
   "effectiveAt": "2026-11-24T00:00:00+07:00",
-  "reason": "Điều chỉnh giờ vận hành đã được thống nhất"
+  "reason": "Agreed adjustment to operating hours"
 }
 ~~~
 
-Tenant và đối tượng được kiểm tra từ phiên cùng dữ liệu server. Không cho người gọi tự đặt người phê duyệt, trạng thái chấp thuận hoặc trường thời gian tính sẵn như `nextFireAt`.
+Tenant and target object are verified from the session and server data. Do not allow callers to set the approver, approval status, or computed time fields such as `nextFireAt`.
 
-Nếu dùng PATCH, phải định nghĩa rõ ý nghĩa của field bị thiếu, field `null` và giá trị rỗng. Chẳng hạn `endDate: null` có thể mang nghĩa bỏ giới hạn kết thúc, là thay đổi có tác động lớn chứ không phải chi tiết định dạng.
+If using PATCH, explicitly define the meaning of missing fields, `null` fields, and empty values. For example, `endDate: null` may mean removing an end limit, which is a high-impact change rather than a formatting detail.
 
-Các trường bị cấm cần bị từ chối hoặc được xử lý theo hợp đồng đầu vào rõ ràng. Không lưu chúng bằng cơ chế mass assignment.
+Disallowed fields must be rejected or handled per an explicit input contract. Do not persist them via mass assignment.
 
-### 6.2. Xem trước phải thể hiện chênh lệch
+### 6.2. Previews must show the diff
 
-Kết quả xem trước nên cho biết:
+Preview output should show:
 
-- Cấu hình cũ và mới sau chuẩn hóa.
-- Các lần chạy được thêm, bỏ hoặc dời trong khoảng được hiển thị.
-- Ngày nghiệp vụ bị tác động và occurrence đã tồn tại.
-- Số kỳ có thể được chạy bù cùng giới hạn.
-- Các invariant không thỏa mãn hoặc điều kiện cần phê duyệt.
-- Version dữ liệu nền và thời điểm tính.
+- Old and new configurations after canonicalization.
+- Runs added, removed, or moved within the displayed window.
+- Affected business dates and already-existing occurrences.
+- Number of periods eligible for catch-up along with limits.
+- Unsatisfied invariants or approval requirements.
+- Baseline data version and calculation timestamp.
 
-Xem trước không phải khóa giữ toàn bộ hệ thống. Kết quả có thể trở nên cũ khi schedule hoặc occurrence thay đổi; bước commit vẫn phải kiểm tra lại điều kiện có thẩm quyền.
+A preview does not lock the entire system. Its results can go stale when the schedule or occurrences change; the commit step must still re-check authoritative conditions.
 
-### 6.3. Commit nguyên tử và ghi sự kiện bền vững
+### 6.3. Atomic commit and durable event recording
 
-Mã sau là mã giả theo phong cách Java cho một đề nghị đã được phê duyệt. Các hàm khóa, dedup và repository cần được triển khai phù hợp với cơ sở dữ liệu.
+The code below is Java-style pseudocode for an already-approved proposal. Locking, deduplication, and repository functions must be implemented appropriately for the database.
 
 ~~~java
 ChangeReceipt commitScheduleChange(Actor actor, CommitCommand command) {
@@ -304,7 +304,7 @@ ChangeReceipt commitScheduleChange(Actor actor, CommitCommand command) {
         policy.requireBusinessInvariants(schedule, spec, proposal);
         timeline.requireNoConflictingCommittedChange(schedule, proposal);
 
-        // Cập nhật khoảng hiệu lực và thêm revision trong cùng transaction.
+        // Update effective windows and add revision in the same transaction.
         ScheduleRevision revision = timeline.commitRevision(
             schedule, spec, proposal.effectiveAt()
         );
@@ -323,241 +323,241 @@ ChangeReceipt commitScheduleChange(Actor actor, CommitCommand command) {
 }
 ~~~
 
-Idempotency phải có unique constraint trong phạm vi đã chọn, so sánh fingerprint và xử lý request đồng thời. Cùng key nhưng nội dung khác không được tạo revision mới. Nhánh trả kết quả cũ vẫn phải kiểm tra quyền xem.
+Idempotency must have a unique constraint within the chosen scope, compare fingerprints, and handle concurrent requests. The same key with different content must not create a new revision. The branch returning a prior result must still verify view permissions.
 
-Một thiết kế đơn giản có thể chỉ cho phép một thay đổi tương lai chưa có hiệu lực trên mỗi schedule. Nếu cho phép nhiều thay đổi, cần mô hình timeline và quy tắc xung đột tương ứng; không để các revision đã phê duyệt chồng lấn ngẫu nhiên.
+A simple design might allow only one pending future change per schedule. If multiple changes are allowed, a timeline model and corresponding conflict rules are needed; do not let approved revisions overlap arbitrarily.
 
-Revision, khoảng hiệu lực, version, trạng thái đề nghị, audit và outbox phải commit nhất quán. Nếu transaction rollback, không phát thông báo khẳng định thay đổi đã được chấp nhận.
+The revision, effective window, version, proposal state, audit, and outbox must commit consistently. If the transaction rolls back, do not emit notifications claiming the change was accepted.
 
-### 6.4. Không phụ thuộc một lần gọi xóa cache
+### 6.4. Do not depend on a one-off cache-clear call
 
-Sau commit, publisher gửi sự kiện để các scheduler làm mới dữ liệu. Publisher có thể chết hoặc sự kiện có thể được giao lại; vì vậy nên có outbox và consumer idempotent.
+After commit, a publisher emits events for schedulers to refresh data. The publisher can crash or events can be redelivered; therefore use an outbox and idempotent consumers.
 
-Điều kiện an toàn không được phụ thuộc vào việc “đã gọi refresh tất cả node”. Khi scheduler lưu occurrence hoặc worker nhận việc, cần kiểm tra bản ghi có thẩm quyền để chặn revision không hợp lệ.
+Safety invariants must not depend on "all nodes were told to refresh." When a scheduler saves an occurrence or a worker claims work, check the authoritative record to block invalid revisions.
 
-Nếu revision tương lai đã commit, khoảng hiệu lực phải đủ để quyết định đúng ngay cả khi tiến trình cập nhật trạng thái hiển thị sang “đang áp dụng” bị chậm.
+If a future revision has committed, its effective window must suffice for making the right decision even if a process updating a display status to "active" lags behind.
 
-## 7. Race giữa sửa lịch và scheduler tạo occurrence
+## 7. Races between schedule modification and scheduler occurrence creation
 
-### 7.1. Tình huống điển hình
+### 7.1. Typical scenario
 
 ~~~text
-T1: Scheduler A đọc revision 12, giờ chạy 09:00.
-T2: API commit revision 13, giờ chạy 08:00 từ ngày D.
-T3: Scheduler A dùng snapshot cũ để tạo occurrence 09:00 ngày D.
-T4: Scheduler B tạo occurrence 08:00 ngày D theo revision mới.
+T1: Scheduler A reads revision 12, run time 09:00.
+T2: API commits revision 13, run time 08:00 starting day D.
+T3: Scheduler A uses the stale snapshot to create a 09:00 occurrence for day D.
+T4: Scheduler B creates an 08:00 occurrence for day D under the new revision.
 ~~~
 
-Nếu mỗi scheduler chỉ tin snapshot trong bộ nhớ, cùng ngày có thể xuất hiện hai công việc. Cần kiểm soát cả lúc lập kế hoạch lẫn lúc nhận thực thi.
+If each scheduler trusts only an in-memory snapshot, two jobs can appear for the same day. Controls are needed both at planning time and when claiming execution.
 
-### 7.2. Lưu occurrence dưới điều kiện có thẩm quyền
+### 7.2. Saving occurrences under authoritative conditions
 
-Khi materialize occurrence, scheduler cần một thao tác được bảo vệ bằng transaction, khóa hoặc điều kiện tương đương:
+When materializing an occurrence, the scheduler needs an operation protected by a transaction, lock, or equivalent condition:
 
-1. Đọc timeline và version hiện tại của schedule.
-2. Xác minh revision được dùng còn áp dụng cho thời điểm dự kiến.
-3. Xác định business key của kỳ, không chỉ thời điểm kỹ thuật.
-4. Tạo occurrence bằng ràng buộc duy nhất hoặc cập nhật kế hoạch hiện có theo quy tắc.
-5. Ghi sự kiện đưa job vào hàng đợi theo cùng ranh giới bền vững.
+1. Read the schedule's current timeline and version.
+2. Verify the revision being used still applies to the scheduled time.
+3. Determine the period's business key, not just the technical timestamp.
+4. Create the occurrence via a unique constraint or update the existing plan per rules.
+5. Record the job-enqueue event within the same durable boundary.
 
-Nếu version đã thay đổi so với snapshot dùng để tính, scheduler phải tính lại hoặc xác minh lại trước khi ghi. Không ghi tiếp rồi hy vọng lần chạy trùng sẽ tự bị bỏ qua.
+If the version changed since the snapshot used for calculation, the scheduler must recompute or re-verify before writing. Do not write anyway and hope duplicate runs will simply be ignored.
 
-### 7.3. Occurrence đã lập kế hoạch cần được đối chiếu lại
+### 7.3. Already-planned occurrences must be reconciled
 
-Nếu occurrence của ngày D đã tồn tại ở 09:00 nhưng còn ở trạng thái `PLANNED`, hệ thống có thể dời sang 08:00 theo thay đổi đã chấp thuận. Việc dời cần cập nhật revision, thời điểm và `planVersion` một cách có điều kiện.
+If day D's occurrence already exists at 09:00 while still in `PLANNED` state, the system can move it to 08:00 per the approved change. Moving it must conditionally update the revision, timestamp, and `planVersion`.
 
-Message cũ mang plan version trước đó phải bị worker bỏ qua hoặc đưa đi đối soát với bản ghi hiện tại. Không cho message cũ ghi đè thời điểm mới.
+Old messages carrying a prior plan version must be ignored by workers or routed to reconcile against the current record. Do not let an old message overwrite the new timestamp.
 
-Nếu không thể quét và cập nhật mọi occurrence tương lai trong transaction chỉnh lịch, có thể dùng cơ chế đối chiếu dần. Trong thời gian đó, kiểm tra ở lúc nhận job phải ngăn kế hoạch không còn hợp lệ. “Đang chờ reconcile” không được đồng nghĩa cho phép chạy cả kế hoạch cũ và mới.
+If all future occurrences cannot be scanned and updated inside the schedule-edit transaction, an incremental reconciliation mechanism can be used. During that window, checks at job claim time must block invalidated plans. "Pending reconcile" must never mean allowing both the old and new plans to run.
 
-### 7.4. Không nhét revision vào khóa để né xung đột
+### 7.4. Do not stuff revision into the key to avoid conflicts
 
-Nếu occurrence mới xung đột với business key đang tồn tại, cần xem trạng thái của occurrence đó:
+If a new occurrence conflicts with an existing business key, inspect that occurrence's state:
 
-- Còn lập kế hoạch: có thể replan bằng chuyển trạng thái được phép.
-- Đã nhận trách nhiệm: áp dụng chính sách xử lý công việc đang chạy.
-- Đã thành công: không tạo thêm tác động cùng kỳ.
-- Kết quả chưa xác định: đối soát trước khi quyết định.
-- Đã hủy trước tác động: chỉ tạo lại hoặc mở lại theo quy tắc có audit.
+- Still planned: can be replanned via permitted state transitions.
+- Claimed: apply the policy for handling in-flight work.
+- Succeeded: do not create additional effects for the same period.
+- Outcome unknown: reconcile before deciding.
+- Cancelled before effect: recreate or reopen only under audited rules.
 
-Thêm revision vào khóa chỉ để insert không còn báo lỗi có thể che đi lỗi nghiệp vụ thay vì giải quyết nó.
+Adding revision to the key merely so the insert stops failing can mask business bugs instead of solving them.
 
-## 8. Job đã tạo hoặc đang chạy phải được xử lý riêng
+## 8. Already-created or running jobs must be handled separately
 
-| Trạng thái công việc | Chính sách có thể áp dụng | Điều không được suy diễn |
+| Work state | Applicable policy | What must not be assumed |
 | --- | --- | --- |
-| Chưa tạo occurrence | Sinh theo timeline hiện tại | Snapshot cũ vẫn được dùng tùy ý |
-| `PLANNED`, chưa nhận trách nhiệm | Dời hoặc hủy có điều kiện theo revision mới | Queue message tự biến mất khi sửa schedule |
-| `CLAIMED`, chưa tạo tác động | Kiểm tra lại kế hoạch; thu hồi hoặc tiếp tục theo chính sách | Thu hồi lease đồng nghĩa worker cũ đã dừng |
-| Đã gửi lệnh ra ngoài | Giữ bằng chứng và xử lý theo hợp đồng bên ngoài | Đổi giờ có thể hoàn tác một lệnh đã gửi |
-| `SUCCEEDED` | Giữ lịch sử, bảo vệ business key | Sửa lịch được quyền chạy lại cùng kỳ |
-| `UNKNOWN` | Đối soát, duy trì nghĩa vụ liên quan | Chưa thấy thành công nghĩa là chắc chắn chưa có tác động |
+| Occurrence not yet created | Generate from current timeline | Stale snapshots can still be used arbitrarily |
+| `PLANNED`, unclaimed | Conditionally move or cancel per new revision | Queue messages vanish automatically upon schedule edit |
+| `CLAIMED`, no effect yet | Re-verify plan; revoke or continue per policy | Revoking a lease means the old worker has already stopped |
+| External command sent | Preserve evidence and handle per external contract | Changing the time can undo an already-sent command |
+| `SUCCEEDED` | Preserve history, protect business key | Editing the schedule grants permission to re-run the same period |
+| `UNKNOWN` | Reconcile, maintain related obligations | Not seeing success means an effect definitely did not occur |
 
-Lúc nhận job, worker cần kiểm tra occurrence, plan version, thời điểm được phép và các invariant hiện tại. Thao tác nhận phải nguyên tử để tránh hai worker cùng nhận một slot.
+At job claim time, the worker must check the occurrence, plan version, permitted time, and current invariants. The claim operation must be atomic to prevent two workers from claiming the same slot.
 
-Nếu dùng lease hoặc fencing token, chúng chỉ bảo vệ nơi thực sự kiểm tra token. Một cổng thanh toán không biết token nội bộ vẫn cần effect key hoặc cơ chế chống tác động trùng riêng.
+If leases or fencing tokens are used, they only protect places that actually verify the token. A payment gateway unaware of internal tokens still needs an effect key or dedicated duplicate-effect protection.
 
-Với công việc đã được nhận trước ranh giới thay đổi, hệ thống cần công bố chính sách rõ: tiếp tục nghĩa vụ đã chấp thuận, hay yêu cầu kiểm tra lại trước điểm tác động. Không trông chờ một thông báo đổi lịch đến kịp mọi worker đang chạy.
+For work already claimed before the change boundary, the system must publish a clear policy: continue the accepted obligation, or require re-checking before the effect point. Do not expect a schedule-change notification to reach every running worker in time.
 
-## 9. Chạy bù, tạm dừng và khôi phục lịch
+## 9. Catch-up, pausing, and resuming schedules
 
-### 9.1. Phân biệt đổi lịch với yêu cầu chạy bù
+### 9.1. Distinguishing schedule changes from catch-up requests
 
-Misfire là tình huống hệ thống bỏ lỡ thời điểm dự kiến, chẳng hạn scheduler ngừng hoạt động. Chính sách xử lý có thể là bỏ kỳ, gộp thành một lần hoặc thực hiện các kỳ trong giới hạn.
+A misfire occurs when the system misses a scheduled time, such as during scheduler downtime. Handling policies may skip periods, coalesce into one run, or execute periods within limits.
 
-Việc sửa lịch không được tự động cấp quyền chạy bù mọi thời điểm quá khứ. Một yêu cầu chạy bù nên xác định riêng:
+Modifying a schedule must not automatically grant permission to catch up all past timestamps. A catch-up request should specify separately:
 
 ~~~text
 scheduleId
-revision hoặc quyết định nghiệp vụ được dùng
-khoảng kỳ được phép
-mục đích chạy bù
-số occurrence tối đa
-giới hạn tốc độ và công suất
-người yêu cầu, người phê duyệt
+revision or business decision to use
+permitted period range
+catch-up purpose
+maximum occurrence count
+rate and capacity limits
+requester, approver
 ~~~
 
-Mỗi kỳ vẫn phải có business key ổn định. Phát lại một yêu cầu chạy bù không được tạo lại các kỳ đã thành công.
+Each period must still have a stable business key. Replaying a catch-up request must not recreate already-succeeded periods.
 
-Nếu dữ liệu đầu vào hoặc chính sách tính toán của kỳ quá khứ khác hiện tại, cần xác định snapshot hoặc phiên bản nghiệp vụ dùng để xử lý. Chọn “revision hiện tại” không tự chứng minh đó là cách đúng để xử lý mọi kỳ cũ.
+If input data or calculation policies for past periods differ from the present, determine the snapshot or business version to use for processing. Picking the "current revision" does not prove it is the right way to process all old periods.
 
-### 9.2. Bật lại lịch không đồng nghĩa chạy tất cả phần tồn đọng
+### 9.2. Resuming a schedule does not mean running the entire backlog
 
-Khi bỏ tạm dừng, cần quyết định rõ:
+When unpausing, explicitly decide whether to:
 
-- Tiếp tục từ kỳ tiếp theo.
-- Xử lý một số kỳ còn đủ điều kiện.
-- Tạo một yêu cầu chạy bù cần phê duyệt.
+- Continue from the next period.
+- Process a bounded number of still-eligible periods.
+- Create a catch-up request requiring approval.
 
-Giới hạn phải áp dụng ở server, kể cả khi người dùng gọi trực tiếp API. Thay đổi hàng loạt rồi bật lại không được vượt qua ngân sách chạy bù của tenant.
+Limits must be enforced on the server, even when users call the API directly. Bulk edits followed by resuming must not bypass the tenant's catch-up budget.
 
-### 9.3. Không để chỉnh lịch vô hiệu hóa kiểm soát thời hạn
+### 9.3. Do not let schedule edits disable expiration controls
 
-Với lịch thu hồi quyền, khóa tài khoản hoặc hết hạn tài nguyên, kiểm soát truy cập nên đánh giá hạn hiệu lực ở nơi sử dụng quyền nếu đó là invariant của hệ thống. Không chỉ dựa vào một job sẽ chạy sau để xóa quyền.
+For permission revocation, account locking, or resource expiration schedules, access control should evaluate expiration at the point where permissions are used if that is a system invariant. Do not rely solely on a future cleanup job to remove access.
 
-Nếu job dọn quyền bị trễ, một quyền đã hết hạn vẫn phải bị từ chối tại điểm kiểm tra theo chính sách. Như vậy, sửa hoặc tạm dừng scheduler không trở thành cách kéo dài quyền ngoài thời hạn.
+If the permission-cleanup job lags, an expired permission must still be rejected at the check point under policy. That way, editing or pausing the scheduler cannot become a way to extend permissions past expiration.
 
-Việc tạm dừng một lịch bảo vệ cần có thời hạn và cơ chế theo dõi phù hợp. Nếu cho phép ngoại lệ khẩn cấp, lưu ngoại lệ như một quyết định riêng có phạm vi, thay vì sửa âm thầm cấu hình để không ai nhận ra kiểm soát đã bị trì hoãn.
+Pausing a protective schedule requires an expiration time and proper monitoring. If emergency exceptions are allowed, store the exception as an explicit, scoped decision rather than silently editing configuration so no one notices a control was delayed.
 
-## 10. Các đường lạm dụng qua API và cấu hình
+## 10. Abuse paths via APIs and configuration
 
-### 10.1. Sửa trường nội bộ hoặc vượt phạm vi
+### 10.1. Modifying internal fields or exceeding scope
 
-Các giá trị như `approvedBy`, `tenantId`, `jobType`, `runAs`, `activeRevision` và `nextFireAt` không được trở thành trường tự do trong endpoint đổi giờ.
+Values such as `approvedBy`, `tenantId`, `jobType`, `runAs`, `activeRevision`, and `nextFireAt` must not become free-form fields on a time-change endpoint.
 
-Client có thể đề nghị thời điểm và cấu hình được phép. Server tự xác định trạng thái phê duyệt, revision, quyền thực thi và thời điểm kế tiếp từ dữ liệu đã kiểm chứng.
+Clients may propose permitted timestamps and configurations. The server determines approval status, revision, execution permissions, and next run time from verified data.
 
-Cần bảo vệ cả các API phụ trợ: xem trước, sao chép lịch, tạo template, sửa hàng loạt, bật/tắt và nút “chạy ngay”. Sao chép một lịch rồi bật nó có thể tạo tác động trùng nếu business key chỉ gắn với schedule ID.
+Auxiliary APIs also need protection: preview, clone schedule, create template, bulk edit, toggle, and the "run now" button. Cloning a schedule and enabling it can create duplicate effects if the business key binds only to the schedule ID.
 
-### 10.2. Churn revision và cạn tài nguyên
+### 10.2. Revision churn and resource exhaustion
 
-Kẻ tấn công có quyền hạn chế có thể sửa giờ liên tục để gây tái lập kế hoạch, phát nhiều sự kiện làm mới hoặc tạo tải tính toán.
+An attacker with limited permissions could continuously edit the schedule time to force replanning, emit numerous refresh events, or generate computation load.
 
-Biện pháp có thể gồm giới hạn tốc độ thay đổi theo tenant và chủ thể, số đề nghị chờ, số occurrence xem trước, số kỳ chạy bù và ngân sách xử lý. Hạn chế thao tác lặp không được làm mất audit hoặc tự cho qua thay đổi chưa kiểm tra.
+Mitigations include per-tenant and per-principal change rate limits, pending proposal caps, preview occurrence caps, catch-up period caps, and processing budgets. Throttling repeated operations must not drop audit trails or let unverified changes slip through.
 
-Mức độ ưu tiên không nên chỉ lấy từ request. Người gọi không được tự gán “khẩn cấp” để bỏ qua hàng đợi phê duyệt hoặc vượt giới hạn tài nguyên.
+Priority levels should not come solely from the request. Callers must not self-assign "urgent" to skip the approval queue or exceed resource limits.
 
-### 10.3. Dời lịch để né điều kiện nghiệp vụ
+### 10.3. Shifting schedules to evade business conditions
 
-Nếu báo cáo, kiểm tra gian lận hoặc phê duyệt được kỳ vọng hoàn tất trước chi trả, worker chi trả phải kiểm tra bằng chứng hoàn tất cần thiết. Không chỉ tin rằng “lịch luôn đặt sau giờ kiểm tra”.
+If reporting, fraud checks, or approvals are expected to finish before payout, the payout worker must verify evidence of required completion. Never merely assume "the schedule is always set after the check hour."
 
-Tương tự, deadline phê duyệt, thời gian giữ tiền hoặc thời hạn quyền phải là điều kiện ở nghiệp vụ tương ứng. Một người đổi giờ không được vô tình hoặc cố ý biến giả định thời gian thành lỗ hổng bỏ qua quy trình.
+Similarly, approval deadlines, hold periods, or permission expirations must be conditions enforced in the respective business logic. Someone changing a time must not accidentally or intentionally turn a timing assumption into a workflow bypass.
 
-### 10.4. Xóa và tạo lại lịch
+### 10.4. Deleting and recreating schedules
 
-Xóa schedule rồi tạo schedule mới có thể vượt lớp chống trùng nếu toàn bộ lịch sử gắn với ID kỹ thuật cũ. Business key phải tiếp tục bảo vệ đối tượng và kỳ mà nghiệp vụ quan tâm.
+Deleting a schedule and creating a new one can bypass deduplication if all history is tied to the old technical ID. Business keys must continue protecting the objects and periods the business cares about.
 
-Lưu lịch sử đủ để biết một kỳ đã được xử lý bởi lịch nào. Nếu có thao tác thay thế lịch, nó phải liên kết lịch cũ và mới theo quy tắc, không xóa bằng chứng chỉ để tránh xung đột.
+Keep enough history to know which schedule processed a period. If a schedule-replacement operation exists, it must link the old and new schedules per rules rather than erasing evidence just to avoid conflicts.
 
-## 11. Kiểm thử tình huống tấn công logic
+## 11. Testing logic attack scenarios
 
-Kiểm thử cần quan sát revision, timeline, occurrence, job và tác động cuối cùng. Một response thành công không chứng minh lịch cũ đã mất quyền tạo công việc.
+Tests must observe revisions, timelines, occurrences, jobs, and final effects. A successful response does not prove the old schedule lost its ability to spawn work.
 
-| Tình huống | Cách kích hoạt | Kết quả cần chứng minh |
+| Scenario | How to trigger | Outcome to prove |
 | --- | --- | --- |
-| Sửa lịch chéo tenant | Đổi schedule ID hoặc đối tượng trong request | Không đọc, xem trước, sửa hoặc phê duyệt ngoài quyền |
-| Mass assignment | Thêm `approvedBy`, `runAs`, `nextFireAt` | Trường nội bộ không được client điều khiển |
-| Quyền sửa giờ bị mở rộng | Dùng cùng endpoint để bật chạy bù hoặc đổi job type | Kiểm tra quyền theo trường và hành động |
-| Tự phê duyệt | Người đề nghị gọi thẳng API approve | Bị chặn nếu chính sách yêu cầu độc lập |
-| Sửa sau phê duyệt | Đổi múi giờ, hiệu lực hoặc catch-up sau khi approve | Fingerprint không khớp, phải đánh giá lại |
-| Hai thay đổi đồng thời | Hai request dùng cùng expected version | Không mất cập nhật, chỉ thay đổi hợp lệ được commit |
-| Retry commit | Cùng key và payload gửi nhiều lần | Một revision và một kết quả logic |
-| Dùng lại key sai nội dung | Cùng key với đề nghị hoặc cấu hình khác | Từ chối xung đột |
-| Hiệu lực quá khứ | Gửi `effectiveAt` cũ để kích hoạt chạy bù | Không tự thực thi các kỳ chưa được chấp thuận |
-| Quá dày hoặc quá lớn | Biểu thức hợp lệ nhưng sinh quá nhiều kỳ | Bị giới hạn theo chính sách và ngân sách |
-| Múi giờ làm đổi ngày | Giữ giờ, đổi timezone | Xem trước và kiểm tra lại business date |
-| Giờ địa phương đặc biệt | Kỳ rơi vào giờ không tồn tại hoặc lặp lại | Tuân thủ chính sách đã định nghĩa, không trùng ngoài ý định |
-| Scheduler giữ cache cũ | Commit revision mới rồi để node cũ materialize | Điều kiện lưu chặn hoặc tính lại kế hoạch cũ |
-| Occurrence đã đưa vào queue | Đổi giờ sau khi message cũ được gửi | Worker kiểm tra plan version và thời điểm hiện tại |
-| Đổi giờ giữa ngày | Kỳ cũ đã thành công, lịch mới còn một giờ chạy cùng ngày | Business key chặn chi trả lần hai |
-| Hủy đua với claim | Worker nhận job trong lúc replan hoặc cancel | Kết quả theo chuyển trạng thái nguyên tử và chính sách điểm tác động |
-| Lệnh ngoài chưa rõ kết quả | Đổi lịch khi job timeout sau khi gửi thanh toán | Đối soát, không coi thay đổi lịch là bằng chứng lệnh chưa chạy |
-| Bật lại sau nhiều ngày | Resume lịch có backlog lớn | Chính sách catch-up và giới hạn được giữ |
-| Clone hoặc tạo lại lịch | Lịch mới nhắm cùng merchant và kỳ | Không vượt invariant bằng schedule ID mới |
-| Mất sự kiện làm mới | Dừng publisher hoặc bỏ một thông báo cache | Kiểm tra có thẩm quyền vẫn chặn kế hoạch không hợp lệ |
-| Cố lùi kiểm soát thời hạn | Dời job thu hồi quyền | Quyền hết hạn vẫn bị từ chối tại nơi sử dụng theo chính sách |
-| Khôi phục phiên bản cũ | Thử cập nhật lại cấu hình cũ để rollback | Tạo thay đổi mới có version và phê duyệt, không quay lùi lịch sử |
+| Cross-tenant schedule edit | Swap schedule ID or target object in request | Cannot read, preview, edit, or approve out of scope |
+| Mass assignment | Add `approvedBy`, `runAs`, `nextFireAt` | Internal fields cannot be controlled by the client |
+| Time-edit privilege escalation | Use the same endpoint to enable catch-up or change job type | Field- and action-level authorization checks apply |
+| Self-approval | Proposer calls the approve API directly | Blocked when policy requires independence |
+| Edit after approval | Change time zone, effective time, or catch-up after approve | Fingerprint mismatch; requires re-evaluation |
+| Two concurrent changes | Two requests using the same expected version | No lost update; only one valid change commits |
+| Commit retry | Same key and payload sent multiple times | One revision and one logical outcome |
+| Key reuse with wrong content | Same key with a different proposal or configuration | Rejected as conflict |
+| Past effective time | Send an old `effectiveAt` to trigger catch-up | Unapproved past periods are not automatically executed |
+| Too dense or too large | Valid expression generating too many periods | Bounded by policy and budget |
+| Time zone shifts the date | Keep clock time, change time zone | Preview and re-verify business date |
+| Special local times | Period falls in a non-existent or repeated hour | Follows defined policy; no unintended duplicates |
+| Scheduler holds stale cache | Commit new revision then let an old node materialize | Conditional save blocks or recomputes old plan |
+| Occurrence already queued | Change time after old message was sent | Worker checks plan version and current time |
+| Intra-day time change | Old period succeeded; new schedule still has a run time on the same day | Business key blocks second payout |
+| Cancel racing with claim | Worker claims job during replan or cancel | Outcome follows atomic state transitions and effect-point policy |
+| External command outcome unknown | Edit schedule when job times out after sending payment | Reconcile; do not treat schedule edit as proof the command never ran |
+| Resume after many days | Resume schedule with a large backlog | Catch-up policy and limits are upheld |
+| Clone or recreate schedule | New schedule targeting same merchant and period | Cannot bypass invariants using a new schedule ID |
+| Lost refresh event | Stop publisher or drop a cache notification | Authoritative checks still block invalid plans |
+| Attempt to postpone expiration control | Shift permission revocation job | Expired permissions are still denied at point of use under policy |
+| Revert to old version | Try updating back to old configuration to roll back | Creates a new change with version and approval; does not rewind history |
 
-Kiểm thử concurrency nên chạy trên cơ sở dữ liệu thật của hệ thống và điều khiển được thời điểm đọc snapshot, commit revision, materialize và claim. Với thời gian, nên dùng nguồn thời gian có thể điều khiển trong kiểm thử để đặt chính xác trước, tại và sau `effectiveAt`.
+Concurrency tests should run against the system's real database and control snapshot reads, revision commits, materialization, and claims. For time, use a controllable clock in tests to place execution precisely before, at, and after `effectiveAt`.
 
-Không cần chờ nhiều giờ theo đồng hồ thực để kiểm tra một ranh giới ngày. Điều cần chứng minh là cách hệ thống phân loại kỳ và chuyển trạng thái tại các mốc đó.
+There is no need to wait hours of wall-clock time to test a day boundary. What needs to be proven is how the system classifies periods and transitions state at those boundaries.
 
-## 12. Audit, đo lường và đối soát sau thay đổi
+## 12. Auditing, metrics, and post-change reconciliation
 
-### 12.1. Bằng chứng cần nối được
+### 12.1. Evidence that must be linkable
 
-Mỗi thay đổi nên truy được:
+Each change should be traceable through:
 
 ~~~text
 scheduleId
-  ├── proposalId + người đề nghị + lý do + baseVersion
-  ├── diff cấu hình đã chuẩn hóa + fingerprint
-  ├── quyết định phê duyệt + người duyệt + thời hạn
-  ├── revisionId + khoảng hiệu lực + version sau commit
-  ├── eventId + lịch sử gửi sự kiện thay đổi
-  └── occurrence bị dời, bỏ, giữ lại hoặc cần đối soát
-        └── job, attempt và business effect liên quan
+  ├── proposalId + proposer + reason + baseVersion
+  ├── canonicalized configuration diff + fingerprint
+  ├── approval decision + approver + expiration
+  ├── revisionId + effective window + post-commit version
+  ├── eventId + change event delivery history
+  └── occurrences moved, skipped, kept, or needing reconciliation
+        └── related jobs, attempts, and business effects
 ~~~
 
-Giữ thời điểm đề nghị, phê duyệt, commit và hiệu lực thành các dữ liệu khác nhau. Không ghi đè lịch sử cũ bằng cấu hình mới rồi mất khả năng giải thích vì sao một occurrence được tạo.
+Keep proposal, approval, commit, and effective times as distinct data points. Do not overwrite old history with the new configuration and lose the ability to explain why an occurrence was created.
 
-Quyền chỉnh lịch không nên cho phép sửa hoặc xóa bằng chứng phê duyệt và kết quả thực thi. Thời hạn lưu phải phù hợp với thời gian có thể phát lại, hậu kiểm và đối soát nghiệp vụ.
+Schedule-edit permission must not allow editing or deleting approval evidence and execution outcomes. Retention periods must match replay windows, post-audit, and business reconciliation needs.
 
-### 12.2. Chỉ số phản ánh tính đúng đắn
+### 12.2. Metrics reflecting correctness
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Số thay đổi bị từ chối do quyền, version, fingerprint hoặc invariant.
-- Thời gian từ commit tới khi các scheduler quan sát revision mới.
-- Số lần materialize hoặc claim bị chặn vì kế hoạch cũ.
-- Số occurrence tương lai còn cần reconcile.
-- Số kỳ bị bỏ lỡ, số kỳ chạy bù và công suất bị giới hạn.
-- Số business key xung đột và số tác động trùng thực sự.
-- Tuổi của công việc kết quả không xác định hoặc chưa xử lý.
-- Số lịch nhạy cảm bị tạm dừng quá thời hạn được phép.
+- Number of changes rejected due to permissions, version, fingerprint, or invariants.
+- Time from commit until schedulers observe the new revision.
+- Number of materializations or claims blocked due to stale plans.
+- Number of future occurrences still needing reconciliation.
+- Number of missed periods, catch-up periods, and throttled capacity.
+- Number of business key conflicts and actual duplicate effects.
+- Age of work items with unknown or unresolved outcomes.
+- Number of sensitive schedules paused beyond permitted limits.
 
-Một lần node dùng cache cũ nhưng bị chặn trước khi tạo tác động cho thấy lớp kiểm soát đã hoạt động. Cần phân biệt nó với trường hợp đã chi trả trùng.
+A node using stale cache that gets blocked before creating an effect shows the control layer worked. Distinguish that from cases where duplicate payouts occurred.
 
-### 12.3. Đối soát không được hợp thức hóa dữ liệu sai
+### 12.3. Reconciliation must not legitimize bad data
 
-Tác vụ đối soát có thể tìm occurrence nằm ngoài khoảng revision, plan version cũ, cùng kỳ có nhiều công việc hoặc lịch đã thay nhưng còn backlog không rõ cách xử lý.
+Reconciliation tasks can look for occurrences outside revision intervals, stale plan versions, periods with multiple jobs, or changed schedules with ambiguous backlogs.
 
-Khi sửa sai, lưu quyết định và bằng chứng. Không thay `scheduledFor` của một tác động đã xảy ra chỉ để nó trông phù hợp với revision mới. Mốc dự kiến, mốc thực tế và thời điểm phát hiện cần được giữ riêng.
+When correcting errors, record the decision and evidence. Do not alter the `scheduledFor` of an already-occurred effect just to make it look aligned with the new revision. Scheduled time, actual time, and detection time must be kept separate.
 
-## 13. Xử lý sự cố và rollback có kiểm soát
+## 13. Incident handling and controlled rollback
 
-Nếu một thay đổi lịch có dấu hiệu sai:
+If a schedule change shows signs of error:
 
-1. Xác định tenant, schedule, revision và các kỳ bị ảnh hưởng.
-2. Giới hạn việc tạo hoặc nhận công việc mới trong đúng phạm vi có rủi ro.
-3. Kiểm tra occurrence nào mới lập kế hoạch, đã nhận trách nhiệm, đã thành công hoặc chưa rõ kết quả.
-4. Đối soát tác động ngoài trước khi phát lại hay tạo kỳ thay thế.
-5. Tạo một thay đổi sửa chữa với version hiện tại, lý do và phê duyệt phù hợp.
-6. Reconcile kế hoạch tương lai, đồng thời theo dõi các nghĩa vụ cũ chưa hoàn tất.
-7. Kiểm tra lại business invariant và lưu kết quả xử lý.
+1. Identify the affected tenant, schedule, revision, and periods.
+2. Restrict new job creation or claims strictly within the at-risk scope.
+3. Inspect which occurrences are only planned, claimed, succeeded, or have unknown outcomes.
+4. Reconcile external effects before replaying or creating replacement periods.
+5. Create a corrective change with the current version, reason, and appropriate approval.
+6. Reconcile future plans while tracking incomplete old obligations.
+7. Re-verify business invariants and record remediation outcomes.
 
-Rollback cấu hình không phải xóa revision mới rồi đặt số version về giá trị cũ. Đó là một thay đổi tiếp theo, có timeline và hiệu lực riêng. Các lệnh đã gửi hoặc kỳ đã xử lý không tự bị hoàn tác khi cấu hình quay về giờ trước đó.
+Rolling back configuration does not mean deleting the new revision and resetting the version number to an old value. It is a subsequent change with its own timeline and effective window. Already-sent commands or processed periods are not automatically undone when configuration reverts to an earlier hour.
 
-Trong ví dụ đổi giờ chi trả từ 09:00 sang 08:00, một kết quả đúng có thể là: revision mới được chấp thuận cho ngày D, occurrence chưa chạy của ngày D được replan có điều kiện, message cũ không còn đủ plan version để thực thi, và merchant vẫn chỉ có một đợt chi trả chuẩn trong ngày. Nếu kỳ đó đã thành công, hệ thống giữ bằng chứng và chặn đợt thứ hai thay vì tạo một occurrence mới theo giờ mới.
+In the example of changing payout time from 09:00 to 08:00, a correct outcome would be: the new revision is approved for day D, day D's unexecuted occurrence is conditionally replanned, old messages lack the plan version needed to execute, and the merchant still receives only one standard payout for the day. If that period already succeeded, the system preserves evidence and blocks the second batch rather than creating a new occurrence at the new time.
 
-Bảo vệ thay đổi lịch cần nối quyền cấu hình với trạng thái thực thi. Revision, khoảng hiệu lực, phê duyệt, business key và kiểm tra tại lúc nhận việc giúp việc sửa thời gian không trở thành con đường vượt quy trình hoặc tạo tác động ngoài ý định đã được chấp thuận.
+Protecting schedule modifications requires connecting configuration permissions with execution state. Revisions, effective windows, approvals, business keys, and claim-time checks ensure time modifications cannot become a way to bypass workflows or create effects outside approved intent.

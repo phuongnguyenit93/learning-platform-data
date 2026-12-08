@@ -1,25 +1,25 @@
-# Xây interpreter hoặc codegen
+# Building an Interpreter or Code Generator
 
-Một dự án thực hành DSL giúp người học đi qua toàn bộ vòng đời của một ngôn ngữ nhỏ: thiết kế cú pháp, phân tích source, xây mô hình trung gian, kiểm tra ngữ nghĩa và biến mô hình thành hành vi có thể quan sát. Hai hướng triển khai phổ biến là **interpreter** và **code generator (codegen)**.
+A DSL practice project walks learners through the complete lifecycle of a small language: syntax design, source parsing, intermediate model construction, semantic checking, and turning the model into observable behavior. Two common implementation paths are an **interpreter** and a **code generator (codegen)**.
 
-Interpreter đọc mô hình DSL rồi trực tiếp đánh giá hoặc thực thi nó trong runtime do dự án kiểm soát. Code generator chuyển mô hình DSL thành một ngôn ngữ hoặc artifact khác, chẳng hạn Java source, SQL, JSON Schema, cấu hình hoặc workflow definition. Hai hướng có thể dùng chung lexer, parser, AST, type checker và semantic model; khác nhau chủ yếu ở phần backend.
+An interpreter reads the DSL model and directly evaluates or executes it within a runtime controlled by the project. A code generator transforms the DSL model into another language or artifact, such as Java source, SQL, JSON Schema, configuration, or a workflow definition. Both paths can share the lexer, parser, AST, type checker, and semantic model; they differ mainly in the backend.
 
-Dự án này nên bắt đầu với một DSL có phạm vi nhỏ và mục tiêu rõ. Ví dụ, một ngôn ngữ biểu thức tính giá đơn hàng, một DSL mô tả rule phê duyệt hoặc một DSL khai báo entity và operation. Không cần xây một ngôn ngữ tổng quát ngay từ đầu. Điều quan trọng là có một vertical slice chạy được từ source text đến kết quả cuối, sau đó mở rộng theo từng tính năng.
+This project should start with a DSL that has a small scope and clear objectives. For example, an expression language for calculating order prices, a DSL describing approval rules, or a DSL declaring entities and operations. There is no need to build a general-purpose language from the start. What matters is having a working vertical slice from source text to final output, then expanding feature by feature.
 
-## 1. Chọn bài toán và mục tiêu dự án
+## 1. Choosing a problem and project goals
 
-Trước khi viết parser, hãy xác định DSL dùng để mô tả điều gì và ai sẽ sử dụng nó.
+Before writing a parser, clarify what the DSL describes and who will use it.
 
-Một số bài toán phù hợp:
-- Expression DSL: tính toán biểu thức và biến.
-- Rule DSL: điều kiện và hành động.
-- Query DSL: lọc, sắp xếp và chiếu dữ liệu.
-- Configuration DSL: khai báo cấu hình ứng dụng.
-- Workflow DSL: mô tả các bước và điều kiện chuyển trạng thái.
-- Schema DSL: khai báo entity, field và relationship.
-- API DSL: khai báo endpoint, input và response.
+Suitable problems include:
+- Expression DSL: evaluating expressions and variables.
+- Rule DSL: conditions and actions.
+- Query DSL: filtering, sorting, and projecting data.
+- Configuration DSL: declaring application configuration.
+- Workflow DSL: describing steps and state transition conditions.
+- Schema DSL: declaring entities, fields, and relationships.
+- API DSL: declaring endpoints, inputs, and responses.
 
-Ví dụ chọn một Rule DSL nhỏ:
+Example of choosing a small Rule DSL:
 
 ~~~text
 rule "bulk-discount" {
@@ -28,52 +28,52 @@ rule "bulk-discount" {
 }
 ~~~
 
-Mục tiêu có thể là:
-- Đọc source DSL từ file.
-- Parse thành AST.
-- Resolve tên field và type.
-- Phát hiện lỗi trước khi chạy.
-- Thực thi rule trên object Java.
-- Hoặc sinh Java source tương đương và compile được.
+Goals may include:
+- Reading DSL source from a file.
+- Parsing into an AST.
+- Resolving field names and types.
+- Detecting errors before execution.
+- Executing rules against Java objects.
+- Or generating equivalent Java source that compiles cleanly.
 
-Nên xác định deliverable ngay từ đầu:
-- Một CLI có lệnh compile/run.
-- Một thư viện Java có API rõ.
-- Một tập fixture DSL.
-- Diagnostics có source location.
-- Test tự động.
-- Một ví dụ tích hợp trong ứng dụng nhỏ.
+Define deliverables from the outset:
+- A CLI with compile/run commands.
+- A Java library with a clean API.
+- A suite of DSL fixtures.
+- Diagnostics with source locations.
+- Automated tests.
+- A small integration example inside an application.
 
-## 2. Interpreter và code generator khác nhau thế nào?
+## 2. How do an interpreter and a code generator differ?
 
-| Tiêu chí | Interpreter | Code generator |
+| Criterion | Interpreter | Code generator |
 |---|---|---|
-| Đầu ra | Giá trị hoặc hành vi runtime | Source code hoặc artifact |
-| Thực thi | Trực tiếp trên AST/IR | Compiler/backend khác thực thi output |
-| Thời gian xử lý | Có thể mỗi lần chạy | Thường generate trước rồi chạy |
-| Debug | Có thể gắn trace vào AST node | Cần source map giữa DSL và generated code |
-| Portability | Phụ thuộc interpreter runtime | Phụ thuộc target và runtime được sinh ra |
-| Tối ưu | Runtime optimization hoặc compiled expression | Tối ưu code/artifact đầu ra |
-| Use case | Rule evaluation, expression, workflow | Java, SQL, schema, config, client SDK |
+| Output | Runtime values or behavior | Source code or artifacts |
+| Execution | Directly over AST/IR | Another compiler/backend executes output |
+| Processing time | Potentially on every run | Usually generated ahead of time then run |
+| Debugging | Can attach traces to AST nodes | Needs source maps between DSL and generated code |
+| Portability | Depends on interpreter runtime | Depends on target and generated runtime |
+| Optimization | Runtime optimization or compiled expressions | Optimizes output code/artifacts |
+| Use cases | Rule evaluation, expressions, workflows | Java, SQL, schemas, configs, client SDKs |
 
-Interpreter phù hợp khi:
-- DSL cần thay đổi nhanh và thực thi linh hoạt.
-- Muốn giữ runtime semantics trong một nơi.
-- Không muốn sinh và compile source cho mỗi thay đổi.
-- Cần trace theo từng expression hoặc rule.
+An interpreter fits when:
+- The DSL needs rapid changes and flexible execution.
+- You want to keep runtime semantics in one place.
+- You do not want to generate and compile source for every change.
+- You need per-expression or per-rule tracing.
 
-Codegen phù hợp khi:
-- Muốn tận dụng compiler hoặc runtime có sẵn.
-- Cần artifact triển khai độc lập.
-- Muốn sinh code type-safe.
-- Cần tích hợp với build system hoặc toolchain hiện hữu.
-- Muốn target nhiều ngôn ngữ hoặc nền tảng.
+Codegen fits when:
+- You want to leverage an existing compiler or runtime.
+- You need standalone deployable artifacts.
+- You want to generate type-safe code.
+- You need integration with an existing build system or toolchain.
+- You want to target multiple languages or platforms.
 
-Có thể xây cả hai backend trên cùng frontend. Đây là cách tốt để kiểm tra xem semantic model có độc lập với cách thực thi hay không.
+Both backends can be built over the same front end. This is a good way to test whether the semantic model is independent of execution strategy.
 
-## 3. Kiến trúc tổng thể
+## 3. Overall architecture
 
-Một pipeline cơ bản:
+A basic pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -90,35 +90,35 @@ flowchart TD
     K --> L[Target compiler or runtime]
 ~~~
 
-Trách nhiệm từng tầng:
+Layer responsibilities:
 
-- Lexer: chuyển ký tự thành token.
-- Parser: kiểm tra grammar và tạo AST.
-- AST: biểu diễn cấu trúc cú pháp.
-- Name resolver: tìm symbol được tham chiếu.
-- Type checker: kiểm tra kiểu và chuyển đổi.
-- Semantic model/IR: biểu diễn ý nghĩa đã resolve.
-- Interpreter: đánh giá IR.
-- Codegen: sinh target artifact.
-- Target runtime/compiler: thực thi artifact được sinh.
+- Lexer: converts characters into tokens.
+- Parser: checks grammar and builds an AST.
+- AST: represents syntactic structure.
+- Name resolver: looks up referenced symbols.
+- Type checker: checks types and conversions.
+- Semantic model/IR: represents resolved meaning.
+- Interpreter: evaluates the IR.
+- Codegen: emits target artifacts.
+- Target runtime/compiler: executes generated artifacts.
 
-Không nên đặt toàn bộ logic vào parser hoặc generator. Tách tầng giúp test từng contract và hỗ trợ nhiều backend.
+Do not place all logic in the parser or generator. Separating layers keeps each contract testable and supports multiple backends.
 
-## 4. Giới hạn ngôn ngữ phiên bản đầu
+## 4. Limiting the first version of the language
 
-Một phiên bản đầu nên có ít construct nhưng hoàn chỉnh.
+A first version should have few constructs yet be complete.
 
-Ví dụ Expression DSL:
-- Literal: số, chuỗi, boolean.
-- Variable reference.
-- Arithmetic: cộng, trừ, nhân, chia.
-- Comparison: bằng, khác, lớn hơn, nhỏ hơn.
+Example Expression DSL:
+- Literals: numbers, strings, booleans.
+- Variable references.
+- Arithmetic: addition, subtraction, multiplication, division.
+- Comparisons: equal, not equal, greater than, less than.
 - Logical: and, or, not.
 - Parentheses.
-- Variable declaration.
-- If expression hoặc rule condition.
+- Variable declarations.
+- If expressions or rule conditions.
 
-Ví dụ:
+Example:
 
 ~~~text
 let subtotal = quantity * unitPrice
@@ -130,20 +130,20 @@ if eligible {
 }
 ~~~
 
-Nên hoãn:
-- User-defined function.
-- Generic type.
-- Macro.
+Defer:
+- User-defined functions.
+- Generic types.
+- Macros.
 - Dynamic reflection.
 - Arbitrary plugin execution.
 - Concurrency.
-- Complex module system.
+- Complex module systems.
 
-Khi core semantics ổn định, có thể thêm tính năng theo nhu cầu thật.
+Once core semantics stabilize, add features based on real demand.
 
-## 5. Định nghĩa grammar
+## 5. Defining the grammar
 
-Grammar là hợp đồng cú pháp. Một grammar nhỏ có thể viết bằng EBNF:
+The grammar is the syntactic contract. A small grammar can be written in EBNF:
 
 ~~~text
 program       = { statement } ;
@@ -165,25 +165,25 @@ primary       = number | string | boolean | identifier
               | "(" expression ")" ;
 ~~~
 
-Grammar thể hiện precedence: nhân/chia có precedence cao hơn cộng/trừ; comparison cao hơn logical and/or.
+The grammar expresses precedence: multiplication/division have higher precedence than addition/subtraction; comparisons have higher precedence than logical and/or.
 
-Cần định nghĩa thêm:
+Also define:
 - Comment syntax.
-- String escape.
-- Decimal literal.
+- String escapes.
+- Decimal literals.
 - Identifier character set.
 - Whitespace.
 - End-of-file behavior.
 - Error recovery.
 - Reserved keywords.
 
-Không nên chỉ dựa vào ví dụ source để suy ra grammar. Một grammar tường minh giúp parser, formatter, editor và tài liệu đồng nhất.
+Do not infer the grammar solely from example sources. An explicit grammar keeps the parser, formatter, editor, and documentation aligned.
 
-## 6. Thiết kế token và lexer
+## 6. Designing tokens and lexer
 
-Lexer đọc source và tạo token stream. Token nên giữ kind, lexeme hoặc literal value và source span.
+The lexer reads source and produces a token stream. Tokens should store kind, lexeme or literal value, and source span.
 
-Ví dụ token:
+Token example:
 
 ~~~java
 enum TokenKind {
@@ -225,24 +225,24 @@ record Token(
 ) {}
 ~~~
 
-Lexer cần xử lý:
+The lexer must handle:
 - Whitespace.
-- Newline và line/column.
-- Identifier và keyword.
-- Integer/decimal literal.
-- String escape.
-- Operator dài hơn một ký tự.
-- Comment.
-- Invalid character.
-- Unterminated string.
+- Newlines and line/column tracking.
+- Identifiers and keywords.
+- Integer/decimal literals.
+- String escapes.
+- Multi-character operators.
+- Comments.
+- Invalid characters.
+- Unterminated strings.
 
-Ví dụ, khi gặp dấu =, lexer cần xem ký tự tiếp theo để phân biệt assignment với equality. Token giữ source span giúp diagnostics chỉ đúng vị trí.
+For instance, upon seeing `=`, the lexer must peek at the next character to distinguish assignment from equality. Tokens store source spans so diagnostics point to exact locations.
 
-## 7. Parser và AST
+## 7. Parser and AST
 
-Parser nhận token stream và tạo Abstract Syntax Tree (AST). AST giữ cấu trúc có ý nghĩa, không nhất thiết giữ mọi dấu câu hoặc whitespace.
+The parser receives the token stream and produces an Abstract Syntax Tree (AST). The AST retains meaningful structure without necessarily keeping every punctuation mark or whitespace.
 
-Một AST expression có thể dùng sealed interface:
+An expression AST can use sealed interfaces:
 
 ~~~java
 sealed interface Expr
@@ -278,13 +278,13 @@ record UnaryExpr(
 ) implements Expr {}
 ~~~
 
-AST nên giữ source span ở node quan trọng để type error và runtime trace có thể trỏ về source.
+The AST should keep source spans on key nodes so type errors and runtime traces can point back to source.
 
-Parser có thể dùng recursive descent cho grammar nhỏ. Với biểu thức, precedence climbing hoặc Pratt parser giúp xử lý operator precedence gọn hơn.
+The parser can use recursive descent for small grammars. For expressions, precedence climbing or a Pratt parser handles operator precedence more concisely.
 
 ## 8. Recursive descent parser
 
-Mỗi grammar production thường tương ứng một method parser.
+Each grammar production typically maps to one parser method.
 
 ~~~java
 Expr expression() {
@@ -309,29 +309,29 @@ Expr logicalOr() {
 }
 ~~~
 
-Parser cần:
-- Kiểm tra token mong đợi.
-- Báo lỗi có source location.
-- Phục hồi để tiếp tục parse phần sau khi có thể.
-- Không tạo AST node giả không hợp lệ mà semantic phase không hiểu.
-- Giới hạn nesting depth nếu input không tin cậy.
+The parser must:
+- Verify expected tokens.
+- Report errors with source locations.
+- Recover to continue parsing subsequent code where possible.
+- Avoid creating bogus invalid AST nodes that semantic phases cannot interpret.
+- Cap nesting depth when input is untrusted.
 
-Error recovery giúp editor hiển thị nhiều diagnostics cùng lúc. Với compiler batch, có thể dừng sớm hơn nếu lỗi làm mất cấu trúc.
+Error recovery lets editors surface multiple diagnostics at once. For batch compilers, stopping earlier may be preferable if errors break structure.
 
-## 9. Name resolution và symbol table
+## 9. Name resolution and symbol tables
 
-Sau parsing, identifier cần được resolve vào symbol cụ thể. Một symbol có thể là variable, field, function, type hoặc rule.
+After parsing, identifiers must resolve to concrete symbols. A symbol may be a variable, field, function, type, or rule.
 
-Ví dụ:
+Example:
 
 ~~~text
 let taxRate = 0.08
 let total = subtotal * (1 + taxRate)
 ~~~
 
-Resolver cần tìm taxRate trong scope hiện tại. Nếu không tồn tại, tạo diagnostic UNRESOLVED_NAME.
+The resolver must look up `taxRate` in the current scope. If absent, emit diagnostic `UNRESOLVED_NAME`.
 
-Một symbol table khái niệm:
+A conceptual symbol table:
 
 ~~~java
 record Symbol(
@@ -359,37 +359,37 @@ final class Scope {
 }
 ~~~
 
-Cần xác định:
-- Scope lồng nhau.
+Define:
+- Nested scopes.
 - Shadowing.
 - Declaration order.
 - Import/module resolution.
-- Duplicate declaration.
+- Duplicate declarations.
 - Built-in symbols.
-- Qualified name.
+- Qualified names.
 
-Không nên để interpreter hoặc codegen tự tìm tên bằng string. Hãy resolve trước và gắn stable symbol ID vào semantic model.
+Never let the interpreter or codegen look up names by string. Resolve upfront and attach stable symbol IDs in the semantic model.
 
-## 10. Type system và semantic validation
+## 10. Type system and semantic validation
 
-Type checker xác định kiểu của expression và kiểm tra operation hợp lệ.
+The type checker determines expression types and validates operations.
 
-Một type system nhỏ có thể gồm:
+A small type system may include:
 - Integer.
 - Decimal.
 - Boolean.
 - String.
 - Null/Optional.
-- Domain types như Money hoặc CustomerId.
+- Domain types like Money or CustomerId.
 
-Ví dụ:
-- Number + Number hợp lệ.
-- String + String chỉ hợp lệ nếu DSL định nghĩa concatenation.
-- Boolean and Boolean hợp lệ.
-- Date * Integer không hợp lệ nếu không có semantics.
-- Condition của if phải là Boolean.
+Examples:
+- Number + Number is valid.
+- String + String is valid only if the DSL defines concatenation.
+- Boolean and Boolean is valid.
+- Date * Integer is invalid without defined semantics.
+- An `if` condition must be Boolean.
 
-Một interface type checker có thể:
+A type checker interface might look like:
 
 ~~~java
 Type check(
@@ -398,27 +398,27 @@ Type check(
 );
 ~~~
 
-Type checker nên trả diagnostics thay vì chỉ ném exception cho lỗi người dùng. Cần định nghĩa implicit conversion, numeric promotion, nullability và error propagation.
+The type checker should emit diagnostics rather than merely throwing exceptions on user errors. Define implicit conversions, numeric promotion, nullability, and error propagation.
 
 ## 11. Canonical IR
 
-AST phản ánh cấu trúc cú pháp. Intermediate Representation (IR) phản ánh ý nghĩa đã resolve và thuận tiện cho backend.
+The AST reflects syntactic structure. An Intermediate Representation (IR) reflects resolved meaning and suits backends.
 
-Ví dụ source:
+Example source:
 
 ~~~text
 subtotal * (1 + taxRate)
 ~~~
 
-IR có thể lưu:
-- Symbol ID của subtotal.
+The IR can store:
+- Symbol ID of subtotal.
 - Decimal type.
-- Add node với constant 1.
-- Symbol ID của taxRate.
+- Add node with constant 1.
+- Symbol ID of taxRate.
 - Multiply node.
 - Source mapping.
 
-Một IR node:
+An IR node:
 
 ~~~java
 record IrBinary(
@@ -430,21 +430,21 @@ record IrBinary(
 ) implements IrExpression {}
 ~~~
 
-IR nên:
-- Không còn identifier chưa resolve.
-- Có type rõ.
-- Biểu diễn conversion tường minh.
-- Giữ source mapping.
-- Có version nếu được serialize.
-- Không phụ thuộc riêng interpreter hoặc target backend.
+The IR should:
+- Have no unresolved identifiers.
+- Carry explicit types.
+- Represent conversions explicitly.
+- Preserve source mappings.
+- Carry a version if serialized.
+- Be independent of any specific interpreter or target backend.
 
-Nếu cả interpreter và codegen dùng cùng IR, hai backend có thể được kiểm thử trên cùng semantic input.
+If both the interpreter and codegen consume the same IR, both backends can be tested against identical semantic inputs.
 
-## 12. Hướng A: xây interpreter
+## 12. Path A: building an interpreter
 
-Interpreter đánh giá AST hoặc IR trực tiếp.
+An interpreter evaluates the AST or IR directly.
 
-Một interpreter đơn giản có thể dùng visitor:
+A simple interpreter can use a visitor:
 
 ~~~java
 interface IrVisitor<R> {
@@ -456,7 +456,7 @@ interface IrVisitor<R> {
 }
 ~~~
 
-Evaluator giữ Environment chứa variable values:
+The evaluator maintains an Environment holding variable values:
 
 ~~~java
 final class Environment {
@@ -478,7 +478,7 @@ final class Environment {
 }
 ~~~
 
-Evaluator có thể xử lý binary operation:
+The evaluator can process binary operations:
 
 ~~~java
 Object evaluateBinary(
@@ -511,36 +511,36 @@ Object evaluateBinary(
 }
 ~~~
 
-Đây là ví dụ khái niệm; implementation cần kiểm tra runtime type và xử lý lỗi có source location thay vì cast mù.
+This is a conceptual example; an implementation must check runtime types and report errors with source locations instead of casting blindly.
 
-## 13. Environment và scope trong interpreter
+## 13. Environment and scopes in the interpreter
 
-Interpreter cần quản lý variable binding và lifetime.
+The interpreter must manage variable bindings and lifetimes.
 
-Các trường hợp:
-- Global variable.
-- Local variable.
-- Function parameter.
-- Nested block.
+Cases:
+- Global variables.
+- Local variables.
+- Function parameters.
+- Nested blocks.
 - Shadowing.
-- Mutable/immutable binding.
-- Closure nếu DSL hỗ trợ function.
+- Mutable/immutable bindings.
+- Closures if the DSL supports functions.
 
-Mỗi scope có thể tham chiếu parent scope. Khi thoát block, local binding không còn nhìn thấy.
+Each scope can reference a parent scope. When exiting a block, local bindings cease to be visible.
 
-Nếu DSL có function, cần định nghĩa call frame:
+If the DSL has functions, define call frames:
 - Argument evaluation.
 - Parameter binding.
-- Return value.
+- Return values.
 - Recursion.
 - Maximum call depth.
 - Exception propagation.
 
-Không nên để Environment là một global mutable map nếu có nhiều request hoặc evaluation song song. Mỗi evaluation cần context riêng hoặc immutable shared environment.
+Never make Environment a shared global mutable map when handling multiple requests or concurrent evaluations. Each evaluation needs its own context or an immutable shared environment.
 
 ## 14. Runtime value model
 
-Không nên dùng Object tùy ý mà không có quy tắc. Một value model có thể gồm:
+Do not use arbitrary Objects without rules. A value model can include:
 - NumberValue.
 - BooleanValue.
 - StringValue.
@@ -549,7 +549,7 @@ Không nên dùng Object tùy ý mà không có quy tắc. Một value model có
 - RecordValue.
 - DomainValue.
 
-Value model cần quy định:
+The value model must define:
 - Equality.
 - Hashing.
 - Serialization.
@@ -559,54 +559,54 @@ Value model cần quy định:
 - Display/formatting.
 - Type identity.
 
-Ví dụ, Decimal nên dùng BigDecimal nếu yêu cầu tính chính xác. Division by zero cần tạo runtime diagnostic có code và source span. Không nên để exception Java thô lộ ra user.
+For instance, Decimal should use BigDecimal if exact precision is required. Division by zero must create a runtime diagnostic with code and source span. Never expose raw Java exceptions to users.
 
-## 15. Rule execution và side effects
+## 15. Rule execution and side effects
 
-Nếu DSL có rule hoặc command, cần phân biệt expression thuần với hành động có side effect.
+If the DSL has rules or commands, separate pure expressions from operations with side effects.
 
-Một rule engine có thể:
-1. Resolve input.
-2. Evaluate condition.
-3. Nếu condition true, tạo action plan.
-4. Kiểm tra capability.
-5. Thực thi action.
-6. Ghi trace/audit.
+A rule engine can:
+1. Resolve inputs.
+2. Evaluate conditions.
+3. If the condition is true, build an action plan.
+4. Check capabilities.
+5. Execute actions.
+6. Record traces/audits.
 
-Không nên để một expression thuần tự gửi email hoặc ghi database. Tách evaluation khỏi effect giúp:
-- Test deterministic.
-- Replay decision.
+Never let a pure expression send emails or write to a database directly. Separating evaluation from effects enables:
+- Deterministic tests.
+- Decision replay.
 - Shadow evaluation.
-- Kiểm soát permission.
-- Retry có idempotency.
-- Audit rõ.
+- Permission enforcement.
+- Idempotent retries.
+- Clear auditing.
 
-Nếu action thất bại, cần xác định có rollback, compensation hoặc partial state.
+If an action fails, specify whether rollback, compensation, or partial state applies.
 
-## 16. Hướng B: xây code generator
+## 16. Path B: building a code generator
 
-Codegen chuyển IR thành target artifact. Có thể target:
+Codegen converts IR into target artifacts. Possible targets include:
 - Java source.
 - Kotlin source.
 - SQL.
 - JSON Schema.
 - OpenAPI.
-- Configuration file.
-- Bytecode hoặc custom VM instruction.
-- Workflow definition.
+- Configuration files.
+- Bytecode or custom VM instructions.
+- Workflow definitions.
 
-Một backend cần:
+A backend needs:
 - Target selection.
 - Type mapping.
 - Name mangling.
 - Literal formatting.
 - Import/dependency management.
-- Source map.
+- Source maps.
 - Diagnostics.
-- Output manifest.
+- Output manifests.
 - Deterministic ordering.
 
-Ví dụ Java backend sinh expression:
+Example Java backend emitting expressions:
 
 ~~~java
 String emit(IrExpression expression) {
@@ -628,17 +628,17 @@ String emit(IrExpression expression) {
 }
 ~~~
 
-Generator nên sinh code từ IR đã type-check. Không nên vừa parse source vừa nối chuỗi Java trong một bước.
+The generator should emit code from type-checked IR. Never parse source and concatenate Java strings in a single step.
 
-## 17. Type mapping sang target language
+## 17. Type mapping to the target language
 
-Type mapping chuyển DSL type sang type của target.
+Type mapping translates DSL types into target types.
 
-Ví dụ:
+Example:
 
 | DSL type | Java target |
 |---|---|
-| Integer | long hoặc BigInteger |
+| Integer | long or BigInteger |
 | Decimal | BigDecimal |
 | Boolean | boolean/Boolean |
 | String | String |
@@ -646,76 +646,76 @@ Ví dụ:
 | LocalDate | LocalDate |
 | Instant | Instant |
 | List<T> | List<TargetType> |
-| Optional<T> | Optional<TargetType> hoặc nullable contract |
+| Optional<T> | Optional<TargetType> or nullable contract |
 
-Mapping cần xét:
+Mapping must consider:
 - Nullability.
 - Precision.
 - Overflow.
 - Equality semantics.
 - Collection mutability.
-- Date/time timezone.
-- Domain type wrapper.
+- Date/time timezones.
+- Domain type wrappers.
 - Serialization.
 
-Không nên chỉ map theo tên type. Ví dụ DSL Integer có thể có arbitrary precision; map sang int sẽ làm mất giá trị lớn.
+Do not map merely by type name. For example, DSL Integer might support arbitrary precision; mapping to `int` drops large values.
 
-## 18. Name mangling và identifier safety
+## 18. Name mangling and identifier safety
 
-Tên trong DSL có thể không phải identifier hợp lệ trong target language hoặc có thể trùng keyword.
+Names in the DSL may not be valid identifiers in the target language or may collide with keywords.
 
-Ví dụ:
-- DSL field tên class.
-- Hai field khác nhau chỉ khác ký tự không hỗ trợ.
-- Tên Unicode.
-- Tên bắt đầu bằng số.
-- Hai symbol cùng tên ngắn ở namespace khác nhau.
+Examples:
+- A DSL field named `class`.
+- Two distinct fields differing only by unsupported characters.
+- Unicode names.
+- Names starting with digits.
+- Two symbols sharing the same short name in different namespaces.
 
-Generator cần một NameAllocator:
-- Tạo tên hợp lệ.
-- Tránh keyword.
-- Tránh collision.
-- Giữ mapping ổn định.
-- Có thể dùng symbol ID thay vì name string.
-- Tạo source map từ tên target về DSL source.
+The generator needs a NameAllocator:
+- Produces valid identifiers.
+- Avoids keywords.
+- Prevents collisions.
+- Keeps mappings stable.
+- Can use symbol IDs rather than raw name strings.
+- Builds a source map from target names back to DSL source.
 
-Không nên đơn giản lowercase mọi tên vì có thể tạo collision và đổi semantics.
+Do not simply lowercase every name, as that can introduce collisions and alter semantics.
 
-## 19. Expression precedence trong codegen
+## 19. Expression precedence in codegen
 
-Generator phải giữ đúng grouping và precedence. Ví dụ:
+The generator must preserve grouping and precedence. Example:
 
 ~~~text
 a + b * c
 ~~~
 
-Có thể sinh trực tiếp vì multiplication có precedence cao hơn addition. Nhưng:
+can be emitted directly because multiplication has higher precedence than addition. Yet:
 
 ~~~text
 (a + b) * c
 ~~~
 
-cần giữ parentheses.
+must preserve parentheses.
 
-Một cách an toàn là mỗi IR expression cung cấp precedence level. Parent emitter so sánh precedence của child với operator cha để quyết định có cần parentheses.
+A safe approach is having each IR expression report a precedence level. The parent emitter compares the child's precedence against the parent operator to decide whether parentheses are needed.
 
-Không nên sinh code bằng cách nối string thiếu kiểm soát. Sai một cặp ngoặc có thể đổi kết quả dù generated source compile thành công.
+Never generate code via unchecked string concatenation. A misplaced pair of parentheses can change the result even though the generated source compiles cleanly.
 
-## 20. Runtime support library cho codegen
+## 20. Runtime support library for codegen
 
-Generated code thường cần helper runtime:
+Generated code often requires runtime helpers:
 - Decimal operations.
-- Null-safe comparison.
+- Null-safe comparisons.
 - Collection utilities.
 - Rule context.
 - Error/diagnostic mapping.
-- Domain conversion.
-- Date/time helper.
+- Domain conversions.
+- Date/time helpers.
 - Runtime function registry.
 
-Codegen cần khai báo runtime dependency và version constraint. Nếu generated code gọi helper API không tồn tại trong runtime được cài, integration sẽ fail.
+Codegen must declare runtime dependencies and version constraints. If generated code calls a helper API missing from the installed runtime, integration will fail.
 
-Có thể sinh manifest:
+A manifest can be emitted:
 
 ~~~yaml
 generator:
@@ -730,55 +730,55 @@ artifacts:
     kind: java-source
 ~~~
 
-Manifest giúp build system biết artifact nào được tạo và runtime nào cần có.
+The manifest tells the build system which artifacts were generated and which runtime is required.
 
-## 21. Source mapping và diagnostics
+## 21. Source mapping and diagnostics
 
-Khi interpreter hoặc generated code phát sinh lỗi, người dùng cần thấy vị trí DSL gốc.
+When the interpreter or generated code raises an error, users need to see the original DSL location.
 
-Source map có thể ánh xạ:
+Source maps can map:
 - IR node → DSL source span.
 - Generated file/line → DSL source span.
 - Runtime instruction → DSL expression.
 - Generated symbol → DSL symbol ID.
 
-Nếu generated Java ném exception, runtime adapter có thể dùng source map để báo:
-- File DSL.
+If generated Java throws an exception, the runtime adapter can use the source map to report:
+- DSL file.
 - Line/column.
-- Rule hoặc expression.
+- Rule or expression.
 - Error code.
 - Safe message.
 
-Không nên chỉ báo stack trace của generated Java. Nó hữu ích cho developer backend nhưng không đủ cho người viết DSL.
+Never expose only the generated Java stack trace. It helps backend developers, not DSL authors.
 
 ## 22. Deterministic generation
 
-Cùng semantic model và cùng toolchain nên tạo output ổn định.
+The same semantic model and toolchain should produce stable output.
 
-Cần kiểm soát:
-- Thứ tự symbol.
+Control:
+- Symbol ordering.
 - Import ordering.
 - Whitespace/formatter.
-- Encoding và newline.
-- Timestamp.
-- Absolute path.
+- Encoding and newlines.
+- Timestamps.
+- Absolute paths.
 - Random identifiers.
-- Hash seed.
-- Locale.
-- Target platform.
+- Hash seeds.
+- Locales.
+- Target platforms.
 
-Deterministic output giúp:
-- Golden tests ổn định.
-- Build cache hiệu quả.
-- Review diff dễ.
-- Reproducible build.
-- Artifact provenance đáng tin cậy.
+Deterministic output supports:
+- Stable golden tests.
+- Effective build caching.
+- Clean diff reviews.
+- Reproducible builds.
+- Trustworthy artifact provenance.
 
-Nếu timestamp cần thiết, truyền build time tường minh hoặc tách nó khỏi generated source để không invalidates mọi output.
+If a timestamp is required, pass build time explicitly or keep it out of generated source so it does not invalidate all outputs.
 
-## 23. CLI và project layout
+## 23. CLI and project layout
 
-Một project Java nhỏ có thể có cấu trúc:
+A small Java project can use this layout:
 
 ~~~text
 mini-dsl/
@@ -810,7 +810,7 @@ mini-dsl/
     order.dsl
 ~~~
 
-CLI có thể cung cấp:
+The CLI can provide:
 - dsl parse file.dsl
 - dsl check file.dsl
 - dsl run file.dsl
@@ -818,23 +818,23 @@ CLI có thể cung cấp:
 - dsl explain file.dsl
 - dsl version
 
-Mỗi command cần exit code rõ. Parse/type error nên trả non-zero và diagnostics; help/version không cần load runtime hoặc plugin nặng.
+Each command needs clear exit codes. Parse/type errors should return non-zero with diagnostics; help/version should not load heavy runtimes or plugins.
 
-## 24. Error model và diagnostics
+## 24. Error model and diagnostics
 
-Compiler/interpreter nên dùng structured diagnostics thay vì chỉ exception message.
+The compiler/interpreter should use structured diagnostics instead of plain exception messages.
 
-Một diagnostic có thể chứa:
+A diagnostic can contain:
 - Code.
 - Severity.
 - Message.
 - Source span.
-- Related location.
+- Related locations.
 - Suggested fix.
 - Phase.
-- Cause nếu là internal error.
+- Cause if an internal error.
 
-Ví dụ:
+Example:
 
 ~~~text
 E-TYPE-004: Cannot multiply Money by String
@@ -844,126 +844,126 @@ E-TYPE-004: Cannot multiply Money by String
   actual: Integer × String
 ~~~
 
-Phân biệt:
-- User error: syntax/type/validation.
-- Runtime domain error: division by zero, missing binding.
-- Infrastructure error: file I/O, dependency unavailable.
-- Internal compiler error: invariant của implementation bị vi phạm.
+Distinguish:
+- User errors: syntax/type/validation.
+- Runtime domain errors: division by zero, missing binding.
+- Infrastructure errors: file I/O, unavailable dependencies.
+- Internal compiler errors: violated implementation invariants.
 
-Không nên biến mọi exception thành “Invalid DSL”. Internal error cần correlation ID và log kỹ thuật; user error cần hướng dẫn sửa source.
+Do not turn every exception into "Invalid DSL". Internal errors need correlation IDs and technical logs; user errors need guidance on fixing source.
 
-## 25. Kiểm thử lexer và parser
+## 25. Testing lexer and parser
 
 Lexer tests:
-- Mỗi token kind.
-- Operator dài/ngắn.
-- String escape.
-- Unicode identifier.
-- Comment.
-- Decimal literal.
-- Invalid character.
-- Unterminated string.
-- Line/column.
+- Every token kind.
+- Long/short operators.
+- String escapes.
+- Unicode identifiers.
+- Comments.
+- Decimal literals.
+- Invalid characters.
+- Unterminated strings.
+- Line/column tracking.
 
 Parser tests:
 - AST shape.
 - Operator precedence.
 - Parentheses.
-- Nested block.
-- Missing token.
-- Unexpected token.
+- Nested blocks.
+- Missing tokens.
+- Unexpected tokens.
 - Error recovery.
 - Deep nesting.
 
-Có thể dùng parser snapshot hoặc structural assertion. Không nên chỉ assert parser không ném exception; cần xác minh AST đúng cấu trúc.
+Parser snapshots or structural assertions can be used. Never assert only that the parser threw no exceptions; verify the AST has the right structure.
 
-## 26. Kiểm thử semantic model
+## 26. Testing the semantic model
 
 Type checker/resolver tests:
 - Name resolution.
-- Scope và shadowing.
-- Duplicate symbol.
-- Unknown symbol.
-- Type mismatch.
-- Implicit conversion.
+- Scopes and shadowing.
+- Duplicate symbols.
+- Unknown symbols.
+- Type mismatches.
+- Implicit conversions.
 - Nullability.
-- Function signature.
-- Cross-module import.
-- Dependency cycle.
+- Function signatures.
+- Cross-module imports.
+- Dependency cycles.
 
 IR tests:
-- Mọi reference đã resolve.
-- Type annotation đầy đủ.
-- Conversion được biểu diễn tường minh.
-- Source span được giữ.
-- IR serialization/versioning nếu có.
+- All references resolved.
+- Complete type annotations.
+- Explicit conversions.
+- Preserved source spans.
+- IR serialization/versioning if applicable.
 
-Một compiler pipeline cần có test đảm bảo lỗi semantic ngăn backend chạy trên model không hợp lệ.
+A compiler pipeline must have tests confirming semantic errors block the backend from running on invalid models.
 
-## 27. Kiểm thử interpreter
+## 27. Testing the interpreter
 
-Interpreter tests nên kiểm tra:
-- Arithmetic và comparison.
-- Boolean short-circuit.
-- Scope.
-- Variable binding.
+Interpreter tests should check:
+- Arithmetic and comparisons.
+- Boolean short-circuiting.
+- Scopes.
+- Variable bindings.
 - Null behavior.
 - Decimal precision.
-- Runtime error.
+- Runtime errors.
 - Rule match/no-match.
 - Action authorization.
-- Timeout/step limit.
+- Timeouts/step limits.
 - Cancellation.
 - Determinism.
 
-Ví dụ property:
-- Evaluate cùng IR và environment không đổi cho cùng kết quả nếu expression pure.
-- Thêm comment không đổi result.
-- Short-circuit không evaluate nhánh không cần thiết.
-- Runtime error có source span đúng.
+Example properties:
+- Evaluating the same IR and unchanged environment produces the same result if expressions are pure.
+- Adding comments does not alter results.
+- Short-circuiting does not evaluate unneeded branches.
+- Runtime errors carry accurate source spans.
 
-Với side effect, dùng test double cho effect boundary và xác minh action chỉ chạy khi condition đúng và permission hợp lệ.
+For side effects, use test doubles at the effect boundary and verify actions run only when conditions hold and permissions are valid.
 
-## 28. Kiểm thử code generator
+## 28. Testing the code generator
 
-Generator tests gồm:
+Generator tests include:
 - Snapshot/golden output.
 - Target syntax validation.
-- Compile generated source.
-- Run generated artifact.
-- Compare result với interpreter.
-- Name collision.
-- Type mapping.
-- Source map.
+- Compiling generated source.
+- Running generated artifacts.
+- Comparing results against the interpreter.
+- Name collisions.
+- Type mappings.
+- Source maps.
 - Deterministic output.
-- Dependency manifest.
+- Dependency manifests.
 
-Một chiến lược mạnh là differential test:
-1. Chạy DSL bằng interpreter.
-2. Generate code từ cùng IR.
-3. Compile và chạy generated code.
-4. So sánh output, error và side effect theo contract.
+A strong strategy is differential testing:
+1. Run the DSL with the interpreter.
+2. Generate code from the same IR.
+3. Compile and execute the generated code.
+4. Compare outputs, errors, and side effects per contract.
 
-Nếu hai backend khác kết quả, có thể có bug trong interpreter, IR semantics hoặc generator.
+If the two backends diverge, there may be a bug in the interpreter, IR semantics, or generator.
 
-## 29. End-to-end test
+## 29. End-to-end tests
 
-Một end-to-end test có thể:
-1. Đọc fixture DSL.
-2. Chạy CLI compile.
-3. Kiểm tra diagnostics.
-4. Sinh artifact.
-5. Compile artifact.
-6. Nạp vào runtime.
-7. Chạy input fixture.
+An end-to-end test can:
+1. Read a DSL fixture.
+2. Run the CLI compiler.
+3. Verify diagnostics.
+4. Emit artifacts.
+5. Compile artifacts.
+6. Load into the runtime.
+7. Feed input fixtures.
 8. Assert output.
-9. Kiểm tra log và source map.
+9. Verify logs and source maps.
 
-Nên có success path và failure path. Ví dụ một file DSL hợp lệ tạo artifact chạy được; một file tham chiếu symbol không tồn tại phải dừng trước code generation và trả diagnostic đúng.
+Include both success paths and failure paths. For example, a valid DSL file produces a runnable artifact; a file referencing an unknown symbol must stop before code generation and emit the right diagnostic.
 
-## 30. Ví dụ: mini expression interpreter
+## 30. Example: mini expression interpreter
 
-Một chương trình nhỏ có thể hỗ trợ:
+A small program can support:
 
 ~~~text
 let quantity = 3
@@ -972,27 +972,27 @@ quantity * unitPrice
 ~~~
 
 Flow:
-1. Lexer tạo token.
-2. Parser tạo declaration và binary expression.
-3. Resolver gắn symbol ID cho quantity và unitPrice.
-4. Type checker xác định Decimal result.
-5. Interpreter đánh giá trong environment.
-6. CLI in kết quả 37.50.
+1. Lexer produces tokens.
+2. Parser produces declarations and binary expressions.
+3. Resolver assigns symbol IDs for quantity and unitPrice.
+4. Type checker determines Decimal result.
+5. Interpreter evaluates in the environment.
+6. CLI prints result 37.50.
 
-Khi mở rộng, có thể thêm:
-- Function call.
-- If expression.
-- List.
-- Record.
-- Rule.
-- Import.
-- User-defined function.
+When extending, add:
+- Function calls.
+- If expressions.
+- Lists.
+- Records.
+- Rules.
+- Imports.
+- User-defined functions.
 
-Mỗi feature nên có grammar, AST, semantics, interpreter/codegen support và test trước khi được xem là hoàn chỉnh.
+Each feature should have grammar, AST, semantics, interpreter/codegen support, and tests before being considered complete.
 
-## 31. Ví dụ: mini code generator cho Java
+## 31. Example: mini Java code generator
 
-Với cùng expression, generator có thể sinh:
+For the same expression, the generator can emit:
 
 ~~~java
 import java.math.BigDecimal;
@@ -1010,64 +1010,64 @@ public final class GeneratedCalculation {
 }
 ~~~
 
-Generated code cần:
-- Type mapping đúng.
-- Literal chính xác.
-- Parentheses/precedence đúng.
-- Import không trùng.
-- Name không collision.
-- Source map.
-- Runtime dependency nếu dùng helper.
+Generated code needs:
+- Accurate type mapping.
+- Exact literals.
+- Proper parentheses/precedence.
+- Deduplicated imports.
+- Collision-free names.
+- Source maps.
+- Runtime dependencies if helpers are used.
 
-Sau khi generate, compile bằng JavaCompiler hoặc build task và chạy method evaluate để xác nhận kết quả.
+After generation, compile with JavaCompiler or a build task and invoke `evaluate` to verify the result.
 
-## 32. Chọn interpreter hay codegen cho dự án
+## 32. Choosing interpreter or codegen for your project
 
-Chọn interpreter khi:
-- DSL có logic động và cần evaluate nhiều lần.
-- Muốn trace từng node.
-- Muốn giới hạn function/capability ở runtime.
-- Không muốn phụ thuộc target compiler.
+Choose an interpreter when:
+- The DSL has dynamic logic evaluated repeatedly.
+- You want per-node tracing.
+- You want to restrict functions/capabilities at runtime.
+- You do not want to depend on a target compiler.
 
-Chọn codegen khi:
-- Target runtime đã trưởng thành.
-- Cần artifact triển khai.
-- Muốn tận dụng tối ưu compiler target.
-- Cần tạo source/schema/config cho hệ thống khác.
+Choose codegen when:
+- The target runtime is mature.
+- You need deployable artifacts.
+- You want to leverage target compiler optimizations.
+- You need to produce source/schemas/configs for other systems.
 
-Chọn cả hai khi:
-- Muốn dùng interpreter làm reference implementation.
-- Muốn codegen cho production.
-- Cần differential test.
-- Muốn hỗ trợ nhiều target backend.
+Choose both when:
+- You want the interpreter as a reference implementation.
+- You want codegen for production.
+- You need differential testing.
+- You want to support multiple target backends.
 
-Nếu làm cả hai, nên xây shared IR và semantic test suite trước. Nếu không, hai backend có thể tự phát triển semantics khác nhau.
+If implementing both, build the shared IR and semantic test suite first. Otherwise, the two backends can evolve divergent semantics.
 
-## 33. Lộ trình thực hiện theo milestone
+## 33. Milestone-based implementation roadmap
 
-Một lộ trình thực tế:
+A practical roadmap:
 
 **Milestone 1 — Language slice**
-- Chọn domain nhỏ.
-- Viết grammar.
-- Lexer và parser.
-- AST và syntax diagnostics.
+- Pick a small domain.
+- Write the grammar.
+- Lexer and parser.
+- AST and syntax diagnostics.
 
-**Milestone 2 — Semantic frontend**
+**Milestone 2 — Semantic front end**
 - Symbol table.
 - Name resolution.
 - Type checking.
 - Canonical IR.
 
 **Milestone 3 — First backend**
-- Interpreter hoặc codegen.
-- Runtime values hoặc target type mapping.
+- Interpreter or codegen.
+- Runtime values or target type mapping.
 - Error/source mapping.
-- CLI command.
+- CLI commands.
 
 **Milestone 4 — End-to-end**
-- Fixture DSL.
-- Runtime/target compile.
+- DSL fixtures.
+- Runtime/target compilation.
 - Functional tests.
 - Error tests.
 
@@ -1075,52 +1075,52 @@ Một lộ trình thực tế:
 - Resource limits.
 - Deterministic behavior.
 - Cancellation.
-- Security/capability nếu DSL có side effect.
+- Security/capabilities if the DSL has side effects.
 - Build/package integration.
 
-**Milestone 6 — Extension**
-- Functions hoặc rules.
-- Module/import.
-- Plugin/backend thứ hai.
-- Documentation và sample project.
+**Milestone 6 — Extensions**
+- Functions or rules.
+- Modules/imports.
+- Second plugin/backend.
+- Documentation and sample project.
 
-Không nên bắt đầu với plugin system, optimizer hoặc distributed execution trước khi vertical slice cơ bản hoạt động.
+Do not start with a plugin system, optimizer, or distributed execution before a basic vertical slice works.
 
-## 34. Tiêu chí hoàn thành dự án
+## 34. Project completion criteria
 
-Một dự án thực hành có thể xem là đạt mục tiêu khi:
-- Có grammar và language reference ngắn.
-- Lexer/parser tạo AST ổn định.
-- Diagnostics chỉ đúng source location.
-- Name resolution và type checking có test.
-- Có semantic IR.
-- Interpreter hoặc codegen hoạt động trên fixture.
-- Generated code compile được nếu chọn codegen.
-- Kết quả có test end-to-end.
-- Lỗi được biểu diễn bằng structured diagnostic.
-- CLI có help, version và exit code.
-- Project có README và example.
-- Có giới hạn resource nếu source không tin cậy.
-- Có build command tái lập.
+A practice project meets its goals when:
+- There is a grammar and concise language reference.
+- Lexer/parser produce stable ASTs.
+- Diagnostics point to accurate source locations.
+- Name resolution and type checking have tests.
+- A semantic IR exists.
+- Interpreter or codegen works on fixtures.
+- Generated code compiles cleanly if codegen was chosen.
+- Results have end-to-end tests.
+- Errors are represented via structured diagnostics.
+- CLI has help, version, and exit codes.
+- Project has a README and examples.
+- Resource limits exist for untrusted source.
+- A reproducible build command exists.
 
-Nếu chọn cả hai backend, cần thêm test chứng minh interpreter và generated artifact cho kết quả tương đương trên cùng tập input.
+If building both backends, add tests proving the interpreter and generated artifacts produce equivalent results on the same input suite.
 
-## 35. Nguyên tắc thiết kế
+## 35. Design principles
 
-- **Chọn domain nhỏ:** một vertical slice hoàn chỉnh có giá trị hơn grammar rộng nhưng không chạy được.
-- **Viết semantics trước backend:** xác định type, null, conversion và evaluation order.
-- **Tách frontend khỏi backend:** lexer/parser/analyzer không phụ thuộc interpreter hoặc target language.
-- **Giữ source span:** mọi diagnostic và runtime trace cần truy về DSL source.
-- **Resolve symbol trước execution:** không tìm tên bằng string ở mọi lần evaluate.
-- **Dùng canonical IR:** tạo contract chung cho interpreter và codegen.
-- **Phân biệt pure expression và side effect:** dễ test và kiểm soát quyền.
-- **Sinh code từ IR đã kiểm tra:** tránh nối chuỗi source trực tiếp từ input.
-- **Giữ output deterministic:** giúp review, cache và reproduce.
-- **Kiểm thử nhiều tầng:** lexer, parser, semantic, backend, compile và runtime.
-- **So sánh hai backend nếu có:** interpreter có thể làm reference cho codegen.
-- **Đặt resource limits:** recursion, evaluation steps, memory và output size cần giới hạn.
-- **Thiết kế diagnostics cho người dùng:** code, source span và hướng khắc phục rõ.
-- **Tích hợp build sớm:** generated artifact cần được compile và đóng gói trong pipeline thật.
-- **Mở rộng theo milestone:** chỉ thêm module, function, plugin hoặc optimization khi core ổn định.
+- **Choose a small domain:** a complete vertical slice beats a broad grammar that cannot run.
+- **Define semantics before backends:** specify types, nulls, conversions, and evaluation order.
+- **Separate front end from backend:** lexer/parser/analyzer must not depend on the interpreter or target language.
+- **Preserve source spans:** every diagnostic and runtime trace must trace back to DSL source.
+- **Resolve symbols before execution:** do not look up names by string on every evaluation.
+- **Use a canonical IR:** establish a shared contract for interpreter and codegen.
+- **Separate pure expressions from side effects:** simplifies testing and capability control.
+- **Generate code from checked IR:** avoid concatenating strings directly from raw input.
+- **Keep output deterministic:** aids reviews, caching, and reproducibility.
+- **Test across layers:** lexer, parser, semantics, backend, compilation, and runtime.
+- **Compare backends if both exist:** the interpreter can serve as a reference for codegen.
+- **Set resource limits:** bound recursion, evaluation steps, memory, and output size.
+- **Design user-centric diagnostics:** clear codes, source spans, and remediation guidance.
+- **Integrate builds early:** generated artifacts must be compiled and packaged in a real pipeline.
+- **Expand by milestones:** add modules, functions, plugins, or optimizations only once the core is solid.
 
-Xây interpreter hoặc code generator là dự án thực hành giúp kết nối các kiến thức về grammar, parser, AST, type system, IR, runtime và compiler backend. Khi bắt đầu bằng một ngôn ngữ nhỏ, giữ frontend độc lập, định nghĩa semantics rõ và kiểm tra output qua một luồng end-to-end, người học có thể xây một DSL chạy được, giải thích được và có nền tảng để mở rộng thành công cụ thực tế.
+Building an interpreter or code generator is a practice project that connects grammar, parser, AST, type system, IR, runtime, and compiler backends. By starting with a small language, keeping the front end independent, defining semantics clearly, and verifying output through an end-to-end flow, learners can build a runnable, explainable DSL with a solid foundation for growing into a real-world tool.

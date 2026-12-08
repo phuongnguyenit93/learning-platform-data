@@ -1,23 +1,23 @@
-# Xử lý lỗi encoding, đường dẫn, tài nguyên trùng và mã sinh không ổn định trong Gradle
+# Handling Encoding, Paths, Duplicate Resources, and Unstable Generated Code in Gradle
 
-## 1. Vì sao cùng một dự án Java lại “chạy ở máy A, lỗi ở máy B”?
+## 1. Why Can the Same Java Project "Work on Machine A, Fail on Machine B"?
 
-Một dự án Java/Gradle có thể biên dịch thành công trên laptop nhưng thất bại ở Linux CI, đọc sai tiếng Việt từ file cấu hình, đóng gói JAR có resource khác dự kiến hoặc biên dịch lại liên tục dù không sửa mã. Các triệu chứng tưởng không liên quan này thường có chung nguyên nhân: **build chưa mô tả đầy đủ dữ liệu đầu vào, quy tắc biến đổi và vị trí đầu ra**.
+A Java/Gradle project may compile cleanly on a laptop yet fail on Linux CI, misread Vietnamese characters from a configuration file, package a JAR with unexpected resources, or recompile on every build even when code did not change. These seemingly unrelated symptoms often share one root cause: **the build has not fully modeled its input data, transformation rules, and output locations**.
 
-Bốn nhóm lỗi của bài này:
+This lesson covers four failure categories:
 
-1. **Encoding:** các byte trong source/resource được đọc bằng bảng mã khác với bảng mã đã dùng để ghi; compiler, copy filter, Java runtime hoặc terminal xử lý sai ký tự.
-2. **Đường dẫn:** script phụ thuộc working directory, absolute path, đường phân cách, chữ hoa/chữ thường, symlink hoặc thư mục output không thuộc project.
-3. **Tài nguyên trùng:** nhiều file đầu vào có **cùng đường dẫn đích** trong `processResources`, `Copy` hay `Jar`; cấu hình tùy ý `EXCLUDE`/`INCLUDE` có thể che mất lỗi.
-4. **Mã sinh không ổn định:** generator dùng thời gian hiện tại, random IDs, thứ tự file không xác định, default charset hoặc output chồng lấn; dẫn đến invalidation không cần thiết, artifact hash thay đổi, cache miss hoặc build không lặp lại được.
+1. **Encoding:** bytes in sources/resources are decoded with a different charset than the one used to write them; the compiler, copy filter, Java runtime, or terminal garbles characters.
+2. **Paths:** build scripts depend on working directories, absolute paths, path separators, letter casing, symlinks, or output folders outside the project.
+3. **Duplicate resources:** multiple input files map to **the same destination path** in `processResources`, `Copy`, or `Jar`; arbitrarily setting `EXCLUDE`/`INCLUDE` can mask real bugs.
+4. **Unstable generated code:** generators use current timestamps, random IDs, nondeterministic file ordering, default charsets, or overlapping outputs, causing unnecessary invalidation, changing artifact hashes, cache misses, or unreproducible builds.
 
-**Kết quả học tập:** bạn có thể đọc log để phân biệt lỗi thuộc `compileJava`, `processResources`, `jar`, runtime classpath hay custom generator; cấu hình Gradle Groovy DSL và Java 17 chạy được; khai đúng input/output và producer-consumer dependencies; so sánh hai lần clean build để phát hiện đầu ra không tái lập.
+**Learning outcomes:** you will be able to read logs to pinpoint whether an issue belongs to `compileJava`, `processResources`, `jar`, the runtime classpath, or a custom generator; configure working Gradle Groovy DSL and Java 17 builds; declare proper inputs/outputs and producer–consumer dependencies; and compare two clean builds to detect nondeterministic outputs.
 
-Các ví dụ dùng **Gradle Groovy DSL** (`build.gradle`/`settings.gradle`), Java 17, Gradle Wrapper và file nội dung UTF-8. Trên Linux/macOS dùng `./gradlew`; trên Windows PowerShell dùng `.\gradlew.bat`. Một số snippet là **phần mở rộng**, không độc lập; bài lab đầy đủ nằm ở phần 9.
+Examples use **Gradle Groovy DSL** (`build.gradle`/`settings.gradle`), Java 17, Gradle Wrapper, and UTF-8 files. On Linux/macOS run `./gradlew`; on Windows PowerShell run `.\gradlew.bat`. Some snippets are **extension fragments**, not standalone builds; the complete lab appears in Section 9.
 
-## 2. Xác định đúng pha lỗi trước khi sửa
+## 2. Pinpoint the Failing Phase Before Fixing
 
-Gradle Java Application thường có chuỗi công việc:
+A Gradle Java Application typically executes this pipeline:
 
 ~~~text
 src/main/java/*.java             src/main/resources/*
@@ -25,17 +25,17 @@ src/main/java/*.java             src/main/resources/*
           v                               v
     compileJava                     processResources
           |                               |
-          |        outputs                 |
+          |        outputs                |
           +---------+---------------------+
                     v
             classes + resources
                     |
               jar / run
                     |
-           Java runtime đọc resource
+           Java runtime reads resource
 ~~~
 
-Nếu có generated Java:
+If there is generated Java:
 
 ~~~text
 generateGreeting (@Input -> @OutputDirectory)
@@ -48,47 +48,47 @@ generateGreeting (@Input -> @OutputDirectory)
                 classes
 ~~~
 
-**Phân biệt nơi gây lỗi:**
+**Distinguishing failure locations:**
 
-| Triệu chứng | Kiểm tra trước |
+| Symptom | Check first |
 | --- | --- |
-| `unmappable character for encoding ...` | `compileJava`, file source bytes, `options.encoding` |
-| `illegal character: '\u...'` | Encoding/source BOM hoặc ký tự lạ trong Java source |
-| Java compile được nhưng resource hiển thị “ChÃ o” | Cách **Java runtime đọc resource**, `Properties.load`, console encoding |
-| `Entry ... is a duplicate but no duplicate handling strategy ...` | `processResources`/`Copy`/`Jar`, paths tương đối sau copy |
-| `File not found` trên CI | Path relative/CWD, uppercase vs lowercase, resource classpath |
-| JAR có đúng tên file nhưng dữ liệu sai | Resource overwrite, copy filtering, artifact order, generated file stale |
-| `compileJava` chạy ở mọi invocation | Inputs/outputs của generator, dynamic version/annotation processing, task implementation |
-| Hai lần `clean jar` có checksum khác | Timestamp, file order, generated content, environment/JDK differences |
-| `processResources` qua nhưng runtime không thấy file | Sai vị trí resource, `getResourceAsStream` path, packaging |
+| `unmappable character for encoding ...` | `compileJava`, source file bytes, `options.encoding` |
+| `illegal character: '\u...'` | Encoding/source BOM or unexpected characters in Java source |
+| Java compiles yet resource displays "ChÃ o" | How **Java runtime reads the resource**, `Properties.load`, console encoding |
+| `Entry ... is a duplicate but no duplicate handling strategy ...` | `processResources`/`Copy`/`Jar`, relative destination paths after copy |
+| `File not found` in CI | Relative paths/CWD, uppercase vs. lowercase, resource classpath |
+| JAR has right filenames yet wrong contents | Resource overwrite, copy filtering, artifact order, stale generated file |
+| `compileJava` runs on every invocation | Generator inputs/outputs, dynamic version/annotation processing, task implementation |
+| Two `clean jar` builds produce different checksums | Timestamps, file order, generated content, environment/JDK differences |
+| `processResources` passes yet runtime misses file | Wrong resource location, `getResourceAsStream` path, packaging |
 
-**Không bắt đầu bằng việc xóa mọi Gradle cache.** Cache cleaning không sửa nguồn encoding sai, path sai hoặc resource bị sao chép hai lần.
+**Do not start by wiping all Gradle caches.** Cache cleaning does not fix bad source encoding, wrong paths, or duplicate resources.
 
-## 3. Encoding: nơi nào cần UTF-8 và vì sao một flag không đủ?
+## 3. Encoding: Where UTF-8 Is Needed and Why One Flag Is Not Enough
 
-“Encoding UTF-8” không phải một nút bật cho toàn bộ pipeline. Có ít nhất bốn biên cần kiểm tra:
+"UTF-8 encoding" is not a single toggle covering the whole pipeline. At least four boundaries must be checked:
 
 ~~~text
-File .java trên đĩa
-   --[javac đọc source bytes]--> class file
-File .properties trên đĩa
-   --[Gradle Copy/filter đọc và ghi]--> build/resources/main
-   --[JAR đóng gói bytes]--> classpath resource
-   --[Java Properties/Reader giải mã]--> String trong ứng dụng
-   --[System.out và terminal]--> ký tự người dùng nhìn thấy
+.java file on disk
+   --[javac reads source bytes]--> class file
+.properties file on disk
+   --[Gradle Copy/filter reads and writes]--> build/resources/main
+   --[JAR packages bytes]--> classpath resource
+   --[Java Properties/Reader decodes]--> String in application
+   --[System.out and terminal]--> characters displayed to user
 ~~~
 
-| Vị trí | Cấu hình đúng | Điều **không** được giải quyết |
+| Boundary | Proper configuration | What it does **not** solve |
 | --- | --- | --- |
-| Java source | `JavaCompile.options.encoding = 'UTF-8'` | Không tự chuyển file đang lưu bằng Windows-1258 thành UTF-8 |
-| Resource filtering | `Copy.filteringCharset = 'UTF-8'` | Không tự thay đổi cách Java đọc resources sau khi đóng gói |
-| Java đọc text resource | `InputStreamReader(..., UTF_8)` hoặc `Files.readString(path, UTF_8)` | Không làm compiler chọn encoding khác |
-| Java `Properties` | `Properties.load(Reader)` với UTF-8 | `Properties.load(InputStream)` vẫn có semantics Latin-1 |
-| Terminal/stdout | Terminal/JVM output encoding và font tương thích | Không sửa bytes bị hỏng trong source/JAR từ trước |
+| Java source | `JavaCompile.options.encoding = 'UTF-8'` | Does not convert a file saved as Windows-1258 into UTF-8 |
+| Resource filtering | `Copy.filteringCharset = 'UTF-8'` | Does not alter how Java reads resources after packaging |
+| Java reading text resources | `InputStreamReader(..., UTF_8)` or `Files.readString(path, UTF_8)` | Does not make the compiler use a different encoding |
+| Java `Properties` | `Properties.load(Reader)` with UTF-8 | `Properties.load(InputStream)` still uses Latin-1 semantics |
+| Terminal/stdout | Compatible terminal/JVM output encoding and fonts | Does not repair bytes already corrupted in source/JAR |
 
 ### 3.1. `JavaCompile.options.encoding`
 
-Trong `build.gradle` với Java plugin:
+In `build.gradle` with the Java plugin:
 
 ~~~groovy
 plugins {
@@ -100,20 +100,20 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Cách này áp cho `compileJava` và `compileTestJava` cùng những `JavaCompile` task được đăng ký thêm sau. `configureEach` giữ task configuration lazy.
+This applies to `compileJava`, `compileTestJava`, and any extra `JavaCompile` tasks registered later. `configureEach` preserves lazy task configuration.
 
-**Điều kiện:** Java source thật sự được lưu bằng UTF-8. Nếu file đã có bytes không hợp lệ cho UTF-8, sửa nguồn bằng editor hoặc chuyển encoding có kiểm soát; không “chữa” bằng việc thay `options.encoding` tùy ý theo máy.
+**Precondition:** Java sources must actually be saved as UTF-8. If a file already contains invalid UTF-8 bytes, fix the source file in an editor or convert its encoding deliberately; do not "fix" it by tweaking `options.encoding` differently per machine.
 
-Ví dụ khi tự biên dịch Java 17 bằng `javac`:
+Example when compiling Java 17 directly with `javac`:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -d out src/main/java/demo/Main.java
 java -cp out demo.Main
 ~~~
 
-`-encoding UTF-8` chọn **charset của source**; `--release 17` giới hạn ngôn ngữ/bytecode và Java SE APIs; đây là **hai** chức năng khác nhau.
+`-encoding UTF-8` chooses the **source charset**; `--release 17` targets language/bytecode and Java SE APIs; these are **two** separate settings.
 
-### 3.2. Không nhầm `options.release` với encoding
+### 3.2. Do Not Confuse `options.release` with Encoding
 
 ~~~groovy
 java {
@@ -128,19 +128,19 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-- **Toolchain** chọn `javac`/launcher JDK 17.
-- **Encoding** chọn cách đọc `.java`.
-- **Release** chọn Java language/API target 17.
+- **Toolchain** selects the JDK 17 `javac`/launcher.
+- **Encoding** controls how `.java` files are read.
+- **Release** sets the Java language/API target to 17.
 
-Chỉ đặt `options.release=17` không sửa được `unmappable character`, và chỉ đặt `options.encoding='UTF-8'` không buộc compiler dùng JDK 17.
+Setting only `options.release=17` will not fix `unmappable character`, and setting only `options.encoding='UTF-8'` will not force the compiler to use JDK 17.
 
-### 3.3. Resource binary không phải text
+### 3.3. Binary Resources Are Not Text
 
-`src/main/resources` có thể chứa PNG, JKS, ZIP, PDF, fonts, ảnh hay binary metadata. `processResources` mặc định **copy bytes**; khi bạn thêm `expand`/`filter`, copy task cần giải mã và ghi lại các text resources.
+`src/main/resources` can contain PNGs, JKS keystores, ZIPs, PDFs, fonts, images, or binary metadata. By default `processResources` **copies raw bytes**; once you add `expand`/`filter`, the copy task decodes and re-encodes text resources.
 
-**Sai:** áp `filter { ... }` hoặc `expand(...)` toàn bộ resources tree, gồm PNG/ZIP. Những byte không phải text có thể bị hỏng khi đi qua text transform.
+**Wrong:** applying `filter { ... }` or `expand(...)` across the entire resources tree, including PNGs/ZIPs. Non-text bytes can be corrupted by text transforms.
 
-**Đúng:** chỉ filter một tập file văn bản đã biết:
+**Right:** filter only a known set of text files:
 
 ~~~groovy
 tasks.named('processResources', Copy) {
@@ -151,15 +151,15 @@ tasks.named('processResources', Copy) {
 }
 ~~~
 
-Đoạn này là snippet cho project Java có file `src/main/resources/config/app.properties`. `expand` nhận Groovy template placeholders, ví dụ `app.version=${appVersion}`. Không cần filter những resources khác.
+This snippet applies to a Java project containing `src/main/resources/config/app.properties`. `expand` evaluates Groovy template placeholders such as `app.version=${appVersion}`. Other resources remain untouched.
 
-**Lưu ý:** `expand` đánh giá các biểu thức template; với nội dung nhận từ nguồn không tin cậy, nên dùng cơ chế substitution giới hạn và escape thay vì cho phép expression tùy ý. Cần theo dõi input data của templates bằng task inputs.
+**Note:** `expand` evaluates template expressions; for untrusted inputs, use restricted substitution and proper escaping rather than allowing arbitrary expressions. Template input data must be tracked via task inputs.
 
-### 3.4. `Properties.load(InputStream)`: bẫy kinh điển
+### 3.4. `Properties.load(InputStream)`: A Classic Trap
 
-Java API `java.util.Properties.load(InputStream)` đọc theo quy tắc **ISO-8859-1/Latin-1** với Unicode escapes; không tự hiểu rằng file của bạn được lưu UTF-8.
+Java's `java.util.Properties.load(InputStream)` reads streams using **ISO-8859-1/Latin-1** rules with Unicode escapes; it does not automatically assume your file is saved in UTF-8.
 
-**Sai về mặt encoding nếu file có UTF-8 Unicode trực tiếp:**
+**Encoding bug when the file contains raw UTF-8 Unicode:**
 
 ~~~java
 Properties p = new Properties();
@@ -168,7 +168,7 @@ try (InputStream in = Main.class.getResourceAsStream("/config/app.properties")) 
 }
 ~~~
 
-Để giữ tiếng Việt UTF-8, dùng `Reader` rõ charset:
+To preserve UTF-8 Vietnamese characters, pass a `Reader` with explicit charset:
 
 ~~~java
 Properties p = new Properties();
@@ -182,25 +182,25 @@ try (InputStream in = Main.class.getResourceAsStream("/config/app.properties")) 
 }
 ~~~
 
-Trong Java, `Properties.load(Reader)` đọc characters do `Reader` cung cấp, nên bản lab phần 9 sẽ hiển thị tiếng Việt đúng. `ResourceBundle` trên Java hiện đại có quy tắc charset riêng; không suy diễn từ nó sang `Properties.load(InputStream)`.
+In Java, `Properties.load(Reader)` reads characters decoded by the `Reader`, so the Section 9 lab displays Vietnamese text properly. `ResourceBundle` in modern Java has its own charset rules; do not extrapolate them to `Properties.load(InputStream)`.
 
-### 3.5. Terminal có thể sai dù source, resource và class đúng
+### 3.5. Terminals Can Misdisplay Even When Source, Resource, and Class Are Correct
 
-Nếu log có mojibake nhưng unit test so sánh Java strings đúng, kiểm tra **output encoding của terminal**. Trên Windows, code page/cấu hình console/JVM có thể khác UTF-8. Trên Linux/macOS kiểm tra locale tương ứng. Thay terminal/font/encoding cần có căn cứ; tránh chuyển toàn bộ source sang một legacy charset chỉ vì một console hiển thị sai.
+If logs show mojibake while unit tests compare Java strings cleanly, check the **terminal's output encoding**. On Windows, console/JVM code pages may differ from UTF-8. On Linux/macOS, check your locale. Adjust terminal/font/encoding only with evidence; never revert project sources to a legacy charset just because one console displays characters wrong.
 
-### 3.6. CRLF, LF và BOM
+### 3.6. CRLF, LF, and BOM
 
-- Windows editor có thể dùng CRLF, Linux thường dùng LF; Git có thể chuyển newline theo `.gitattributes`.
-- UTF-8 BOM ở đầu Java source có thể bị javac xem là ký tự không mong muốn tùy tool/phiên bản. Hãy lưu Java source **UTF-8 không BOM** để dễ tái lập.
-- Nếu generator viết file với `System.lineSeparator()`, output bytes có thể khác Windows/Linux.
-- Chọn **LF** cho generated text nếu bản định dạng yêu cầu byte-for-byte reproducibility.
-- Với file properties/text, kiểm tra cả **bytes gốc** lẫn cách consumer giải mã; một flag Gradle không sửa tất cả các biên.
+- Windows editors may use CRLF while Linux uses LF; Git may convert line endings according to `.gitattributes`.
+- A UTF-8 BOM at the start of a Java source file may be rejected by `javac` as an unexpected character depending on tool/version. Save Java sources as **UTF-8 without BOM** for reproducibility.
+- If a generator writes files with `System.lineSeparator()`, output bytes will differ between Windows and Linux.
+- Use **LF** for generated text when byte-for-byte reproducibility is required.
+- For properties/text files, inspect both **raw bytes** and consumer decoding; no single Gradle flag fixes every boundary.
 
-## 4. Đường dẫn: quy tắc project-relative và không phụ thuộc CWD
+## 4. Paths: Project-Relative Rules and CWD Independence
 
-Đường dẫn file là điểm khác biệt rất lớn giữa local, CI, Windows, Linux và multi-project builds.
+File paths are a major source of drift between local machines, CI, Windows, Linux, and multi-project builds.
 
-### 4.1. Những cách thường sai
+### 4.1. Common Mistakes
 
 ~~~groovy
 def input = new File('src/main/resources/config/app.properties')
@@ -208,37 +208,37 @@ def output = new File('build/generated/example.txt')
 def other = new File('C:\\Users\\somebody\\jdk\\lib')
 ~~~
 
-**Vấn đề:**
-- `new File('relative/path')` dùng **current working directory** của tiến trình, không bảo đảm là `projectDir` của subproject.
-- `build/generated` bị hard-code, không dùng Provider của `layout.buildDirectory`.
-- Path `C:\Users\...` gắn với máy một người, phá CI/Unix.
-- Script có thể trỏ nhầm root project khi thực ra đang chạy `:module:generate` từ multi-project.
-- Hard-code đường phân cách `/` hoặc `\\` trong string nội bộ có thể gây lỗi khi chuyển OS.
+**Problems:**
+- `new File('relative/path')` resolves against the process **current working directory**, which is not guaranteed to be a subproject's `projectDir`.
+- `build/generated` is hardcoded instead of using `layout.buildDirectory`'s `Provider`.
+- `C:\Users\...` ties the build to one person's machine, breaking CI and Unix.
+- Scripts can accidentally point to the root project when running `:module:generate` in a multi-project build.
+- Hardcoding `/` or `\\` inside internal strings can break cross-OS compatibility.
 
-### 4.2. API Gradle khuyên dùng
+### 4.2. Recommended Gradle APIs
 
 ~~~groovy
 def configFile = layout.projectDirectory.file('config/app.properties')
 def targetDir = layout.buildDirectory.dir('generated/config')
 ~~~
 
-- `layout.projectDirectory.file(...)` trả một `RegularFile` nằm tương đối theo project.
-- `layout.buildDirectory.dir(...)` trả `Provider<Directory>`, thích hợp làm task output.
-- `file('...')` trong Gradle Project DSL cũng resolve path tương đối theo project, nhưng Providers/typed file properties giúp lazy tracking tốt hơn.
-- `project.layout.settingsDirectory` không phải thuộc tính Project Layout mặc định như `projectDirectory`; đừng đoán API. Nếu cần root project layout, cân nhắc thiết kế explicit input/path trong convention plugin.
+- `layout.projectDirectory.file(...)` returns a `RegularFile` relative to the project.
+- `layout.buildDirectory.dir(...)` returns a `Provider<Directory>`, suitable for task outputs.
+- `file('...')` in Gradle Project DSL also resolves relative to the project, yet `Provider`s/typed file properties offer cleaner lazy tracking.
+- `project.layout.settingsDirectory` is not a standard `ProjectLayout` property like `projectDirectory`; do not guess APIs. If you need the root project layout, design an explicit input/path in a convention plugin.
 
-### 4.3. CWD của Java runtime cũng là một vấn đề khác
+### 4.3. Java Runtime CWD Is Another Issue
 
-**Dễ sai:**
+**Error-prone:**
 
 ~~~java
 Path input = Path.of("src/main/resources/config/app.properties");
 String text = Files.readString(input, StandardCharsets.UTF_8);
 ~~~
 
-Đoạn này phụ thuộc **working directory của process Java**. Khi chạy `gradlew run` từ project, nó có thể tình cờ đúng, nhưng khi đóng JAR và chạy bằng `java -jar` ở folder khác thì resource source path không còn.
+This depends on the **Java process working directory**. When running `gradlew run` inside the project root, it may happen to work, yet once packaged into a JAR and invoked via `java -jar` from another directory, the source path no longer exists.
 
-**Tốt hơn nếu file là classpath resource:**
+**Better for packaged classpath resources:**
 
 ~~~java
 try (InputStream in =
@@ -246,43 +246,43 @@ try (InputStream in =
     if (in == null) {
         throw new IllegalStateException("Missing classpath resource");
     }
-    // đọc qua InputStreamReader(..., UTF_8)
+    // read via InputStreamReader(..., UTF_8)
 }
 ~~~
 
-Classpath resource là tài sản **được đóng gói**, không phải đường dẫn source tree. Dấu `/` đầu tiên ở `Class.getResourceAsStream` nghĩa là tra từ **classpath root**; tên path trong JAR phân tách bằng `/` trên mọi OS.
+A classpath resource is a **packaged asset**, not a source-tree filesystem path. The leading `/` in `Class.getResourceAsStream` searches from the **classpath root**; resource paths inside JARs always use `/` on every OS.
 
-### 4.4. Case sensitivity và tên file
+### 4.4. Case Sensitivity and Filenames
 
-Một file thực tế ở:
+A file at:
 
 ~~~text
 src/main/java/demo/Main.java
 ~~~
 
-phải tương thích:
+must match:
 
 ~~~java
 package demo;
 public class Main { }
 ~~~
 
-Trên hệ thống file case-insensitive, `Main.java` và `main.java` có thể được xem như cùng tên; trên nhiều Linux CI filesystems chúng khác nhau. Tương tự `/Config/App.properties` không bằng `/config/app.properties` nếu build/run ở case-sensitive filesystem.
+On case-insensitive filesystems, `Main.java` and `main.java` may collide as the same name; on most Linux CI filesystems they are distinct. Likewise `/Config/App.properties` does not match `/config/app.properties` when building/running on a case-sensitive filesystem.
 
-Đặt tên file, directory và resource references **khớp chính xác chữ hoa/chữ thường**, kiểm tra Git tracked file names, đặc biệt sau một lần rename chỉ thay đổi chữ hoa trên Windows/macOS.
+Keep file names, directory names, and resource references **exact in casing**, and verify Git-tracked filenames—especially after case-only renames on Windows/macOS.
 
-### 4.5. Symlink, relative paths và CI security
+### 4.5. Symlinks, Relative Paths, and CI Security
 
-- Symlink có thể trỏ ra ngoài workspace mà local vẫn truy cập được, còn CI container không có target.
-- Dùng `../shared` để truy cập module khác phải có chủ ý và khai input hợp lệ; không tùy tiện viết ra thư mục chung.
-- Không lấy path từ untrusted user input rồi nối trực tiếp vào output root nếu chưa validate traversal (`..`) hoặc absolute paths.
-- Đối với custom task, dùng `DirectoryProperty`/`RegularFileProperty` giúp mô tả nguồn/đích rõ và cho Gradle theo dõi.
+- Symlinks can point outside the workspace and work locally while failing in CI containers lacking the target.
+- Using `../shared` to reach another module must be intentional with proper input declarations; never write into shared folders arbitrarily.
+- Never concatenate untrusted user inputs directly into output paths without validating against path traversal (`..`) or absolute paths.
+- In custom tasks, use `DirectoryProperty`/`RegularFileProperty` so sources/destinations are explicit and tracked by Gradle.
 
-## 5. Tài nguyên trùng: hiểu thế nào là cùng destination path
+## 5. Duplicate Resources: Understanding Colliding Destination Paths
 
-`processResources` là task kiểu `ProcessResources` có behavior của `Copy`. Các resources theo mặc định từ `src/main/resources` được copy sang một output resource directory như `build/resources/main`.
+`processResources` is a task of type `ProcessResources` with `Copy` semantics. Resources from `src/main/resources` are copied by default to an output resource directory such as `build/resources/main`.
 
-Nếu hai nguồn khác nhau cùng sinh file:
+If two different sources emit:
 
 ~~~text
 src/main/resources/config/app.properties
@@ -292,23 +292,23 @@ generated/resources/config/app.properties
              build/resources/main/config/app.properties
 ~~~
 
-cả hai cùng muốn chiếm **relative destination path `config/app.properties`**. Đây là **duplicate resource**, dù absolute source paths khác nhau.
+both claim the **relative destination path `config/app.properties`**. That is a **duplicate resource**, even though their absolute source paths differ.
 
-Tương tự, `Jar` có thể nhận hai entries `META-INF/services/com.example.Service` từ các nguồn khác nhau khi bạn đang tạo fat/uber JAR.
+Similarly, `Jar` can encounter two `META-INF/services/com.example.Service` entries from different inputs when building a fat/uber JAR.
 
-### 5.1. `DuplicatesStrategy`: năm giá trị
+### 5.1. `DuplicatesStrategy`: Five Values
 
-| Giá trị | Khi destination path bị trùng |
+| Value | When destination path collides |
 | --- | --- |
-| `DuplicatesStrategy.FAIL` | Ném `DuplicateFileCopyingException`, dừng task. Phù hợp để phát hiện lỗi/không rõ owner |
-| `DuplicatesStrategy.EXCLUDE` | Giữ entry **đầu tiên** theo thứ tự copy mà task thực sự duyệt, bỏ những entry sau |
-| `DuplicatesStrategy.INCLUDE` | Không ngăn trùng; ZIP/JAR có thể chứa nhiều entries cùng tên, directory copy có thể bị ghi đè |
-| `DuplicatesStrategy.WARN` | Ghi warning nhưng hành vi copy giống `INCLUDE` |
-| `DuplicatesStrategy.INHERIT` | Kế thừa chiến lược từ parent CopySpec; là default ở mức descriptor |
+| `DuplicatesStrategy.FAIL` | Throws `DuplicateFileCopyingException`, halting the task. Ideal for catching bugs / unclear ownership |
+| `DuplicatesStrategy.EXCLUDE` | Keeps the **first** entry encountered in copy traversal order and drops subsequent ones |
+| `DuplicatesStrategy.INCLUDE` | Allows duplicates; ZIP/JAR can hold multiple entries with the same name, while directory copies overwrite |
+| `DuplicatesStrategy.WARN` | Emits a warning while behaving like `INCLUDE` |
+| `DuplicatesStrategy.INHERIT` | Inherits strategy from the parent `CopySpec`; default at descriptor level |
 
-**Điểm quan trọng:** `INHERIT` không được hiểu là “luôn FAIL” hoặc “luôn EXCLUDE” trên mọi task/Gradle version. Nếu không có policy cuối cùng được đặt, Gradle có thể báo lỗi yêu cầu chỉ rõ handling strategy. Để có behavior đáng dự đoán, **khai chiến lược ở nơi sở hữu copy operation**.
+**Important point:** `INHERIT` does not mean "always FAIL" or "always EXCLUDE" across every task and Gradle version. If no final policy is set, Gradle may throw an error demanding an explicit handling strategy. For predictable behavior, **set the strategy explicitly on the copy operation owner**.
 
-### 5.2. Fail-fast cho resources
+### 5.2. Fail-Fast for Resources
 
 ~~~groovy
 import org.gradle.api.file.DuplicatesStrategy
@@ -318,13 +318,13 @@ tasks.named('processResources', Copy) {
 }
 ~~~
 
-Nếu có hai files cùng relative destination path, task thất bại thay vì âm thầm chọn một. Đây thường là default **policy tốt cho production build** khi không có yêu cầu merge.
+If two files map to the same relative destination path, the task fails instead of silently picking one. This is usually the **best default policy for production builds** unless merging is intentionally required.
 
-**Đừng chuyển ngay sang `EXCLUDE` chỉ để build xanh.** Điều đó có thể làm resource phiên bản cũ hoặc môi trường không mong muốn thắng, dẫn đến lỗi runtime khó phát hiện.
+**Do not switch straight to `EXCLUDE` just to turn the build green.** That can let an outdated or wrong-environment resource win silently, causing hard-to-trace runtime bugs.
 
-### 5.3. Demo tạo xung đột có chủ đích
+### 5.3. Intentional Collision Demo
 
-Tạo hai thư mục:
+Create two folders:
 
 ~~~text
 duplicates-lab/
@@ -333,7 +333,7 @@ duplicates-lab/
 └── build.gradle
 ~~~
 
-Cả hai file có relative path `config/feature.properties`. Thêm task:
+Both files share relative path `config/feature.properties`. Add the task:
 
 ~~~groovy
 plugins {
@@ -348,17 +348,17 @@ tasks.register('copyDuplicateResources', Copy) {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew copyDuplicateResources
 ~~~
 
-**Kết quả kỳ vọng:** task báo duplicate path và **FAILED**, không có stdout lỗi chính xác chung cho mọi Gradle version. Để giải quyết đúng, bạn phải quyết định **source nào được phép sở hữu `config/feature.properties`** hoặc đặt lại đích để tránh conflict.
+**Expected outcome:** the task reports a duplicate path and **FAILED**, without assuming identical error wording across all Gradle versions. To resolve it properly, decide **which source owns `config/feature.properties`** or remap destinations to avoid collision.
 
-### 5.4. Giải pháp ưu tiên: định rõ ownership và destination
+### 5.4. Preferred Fix: Clarify Ownership and Destination
 
-Nếu source A là config chung, source B là config dành riêng cho một profile, không đặt cả hai vào cùng destination path:
+If source A holds common configs and source B holds profile-specific configs, do not place both at the exact same destination path:
 
 ~~~groovy
 tasks.register('copyProfiles', Copy) {
@@ -373,36 +373,36 @@ tasks.register('copyProfiles', Copy) {
 }
 ~~~
 
-**Output tương ứng:**
+**Corresponding output:**
 
 ~~~text
 build/profile-resources/common/config/feature.properties
 build/profile-resources/profiles/config/feature.properties
 ~~~
 
-Đây là hai paths khác nhau. Nếu hệ thống thật yêu cầu chỉ một file có tên `config/feature.properties`, hãy chọn nguồn theo input/configuration rõ ràng, đừng dựa trên thứ tự copy ngẫu nhiên.
+These are two distinct paths. If the system genuinely requires a single `config/feature.properties`, select one source via explicit input/configuration rather than relying on incidental copy order.
 
-### 5.5. Nếu thực sự cần merge `META-INF/services/*`
+### 5.5. When You Actually Need to Merge `META-INF/services/*`
 
-Trong JAR với Java ServiceLoader, mỗi file `META-INF/services/<interface-name>` chứa tên implementation classes. Hai libraries có thể cùng có một service descriptor path nhưng chứa các dòng khác nhau. `EXCLUDE` sẽ bỏ implementation của library thứ hai; `INCLUDE` có thể tạo JAR entries trùng mà một số readers xử lý khác nhau.
+In Java ServiceLoader JARs, each `META-INF/services/<interface-name>` lists implementation class names. Two libraries may carry the same service descriptor path with different entries. `EXCLUDE` drops the second library's implementation; `INCLUDE` creates duplicate JAR entries handled inconsistently by readers.
 
-Nếu đang tạo **fat/uber JAR**, cần **merge nội dung service files** bằng plugin/logic chuyên dụng có semantics rõ. Shadow plugin có hỗ trợ `mergeServiceFiles()` khi cấu hình đúng (plugin ngoài, không có sẵn trong Java core). Không áp `mergeServiceFiles` vào project chưa dùng Shadow plugin.
+If building a **fat/uber JAR**, **merge service file contents** using a dedicated plugin/logic with clear semantics. The Shadow plugin provides `mergeServiceFiles()` when configured properly (external plugin, not built into Java core). Do not add `mergeServiceFiles` to projects not using the Shadow plugin.
 
-**Phân biệt:** JAR thông thường chứa output project và các dependencies nằm **trên classpath riêng**; Java plugin `jar` mặc định không tự unpack tất cả dependency JARs. Resource collisions giữa dependencies chỉ thành collisions trong cùng archive khi có thao tác flatten/unzip/merge rõ ràng.
+**Distinction:** standard JARs hold project outputs while dependencies sit **on separate classpath entries**; the Java plugin's `jar` task does not unpack dependency JARs automatically. Resource collisions across dependencies become archive collisions only when explicitly flattening/unpacking/merging.
 
-## 6. `processResources`: copy text và binary đúng cách
+## 6. `processResources`: Copying Text and Binaries Safely
 
-`src/main/resources` thường là root tài nguyên của source set `main`. `processResources` copy chúng để classpath runtime thấy được.
+`src/main/resources` is the default resource root of the `main` source set. `processResources` copies them so the runtime classpath sees them.
 
-### 6.1. Lọc một template UTF-8 cụ thể
+### 6.1. Filtering a Specific UTF-8 Template
 
-Giả sử:
+Suppose:
 
 ~~~text
 src/main/resources/config/app.properties
 ~~~
 
-Nội dung:
+Contents:
 
 ~~~properties
 app.version=${appVersion}
@@ -426,20 +426,20 @@ tasks.named('processResources', Copy) {
 }
 ~~~
 
-Sau khi copy/expand, file ở output có:
+After copy/expand, the output file contains:
 
 ~~~properties
 app.version=1.0.0
 app.greeting=Chào từ tài nguyên UTF-8
 ~~~
 
-Bài lab phần 9 sẽ sử dụng đúng pattern này.
+The Section 9 lab uses this exact pattern.
 
-**Vì sao phải khai `inputs.property`?** `appVersion` là dữ liệu ảnh hưởng output của task. Nếu version thay đổi, Gradle cần biết input thay đổi để không giữ output cũ `UP-TO-DATE`. Với tính năng filtering, cách theo dõi inputs có thể khác theo plugin/API; khai rõ property dễ audit và tránh logic phụ thuộc biến bên ngoài không được theo dõi.
+**Why declare `inputs.property`?** `appVersion` affects the task's output. If `version` changes, Gradle must know an input changed instead of keeping stale output `UP-TO-DATE`. With filtering, input tracking varies by plugin/API; declaring the property explicitly aids auditing and avoids hidden reliance on untracked external variables.
 
-### 6.2. Dùng `filesMatching` thay vì filter toàn bộ tree
+### 6.2. Use `filesMatching` Instead of Filtering the Whole Tree
 
-Không dùng:
+Avoid:
 
 ~~~groovy
 tasks.named('processResources', Copy) {
@@ -447,11 +447,11 @@ tasks.named('processResources', Copy) {
 }
 ~~~
 
-nếu `src/main/resources` chứa PNG/ZIP/JKS; code này có thể ép **mọi resource** qua template filter. Đặt trong `filesMatching('config/app.properties')` để chỉ biến đổi text file có chủ đích.
+if `src/main/resources` contains PNG/ZIP/JKS files; this forces **every resource** through the template filter. Scope it inside `filesMatching('config/app.properties')` so only intended text files are transformed.
 
-### 6.3. Dùng filter line-based khi không cần template expressions
+### 6.3. Use Line-Based `filter` When Template Expressions Are Unneeded
 
-Một cách thay token rõ ràng:
+A straightforward token replacement:
 
 ~~~groovy
 tasks.named('processResources', Copy) {
@@ -464,11 +464,11 @@ tasks.named('processResources', Copy) {
 }
 ~~~
 
-Đây là snippet thay thế cho `expand`, dùng khi source có token `@APP_VERSION@`. Với Gradle 10 trở đi, một số Ant FilterReader classes không còn tự có trên build script classpath; **closure-based `filter`** như ở trên không cần Ant filter class. Không phối hợp hai cú pháp placeholder khác nhau trong cùng template trừ khi chủ động.
+This snippet is an alternative to `expand` when sources use `@APP_VERSION@` tokens. From Gradle 10 onward, certain Ant `FilterReader` classes are no longer present on the build script classpath by default; **closure-based `filter`** shown above needs no Ant filter class. Avoid mixing two placeholder syntaxes in one template unless deliberate.
 
-### 6.4. Đừng ghi vào `src/main/resources` khi process
+### 6.4. Never Modify `src/main/resources` During Processing
 
-**Sai:**
+**Wrong:**
 
 ~~~groovy
 tasks.named('processResources', Copy) {
@@ -478,36 +478,36 @@ tasks.named('processResources', Copy) {
 }
 ~~~
 
-Đây là side effect làm thay đổi source tree trước Copy, có thể làm Git dirty, làm build không thể tái lập, hoặc gây race khi chạy nhiều project/task.
+This side effect mutates the source tree before `Copy`, dirtying Git, breaking reproducibility, and causing races across projects/tasks.
 
-**Đúng:** nguồn trong `src/main/resources` là input bất biến; biến đổi/copy sang output dưới `layout.buildDirectory`. Nếu resource được generate, dùng một generator task riêng có declared inputs/outputs và nối output của nó vào `processResources`.
+**Right:** treat `src/main/resources` as immutable inputs; transform/copy into outputs under `layout.buildDirectory`. If resources are generated, use a dedicated generator task with declared inputs/outputs and wire its outputs into `processResources`.
 
-## 7. Mã sinh không ổn định: năm nguồn gây non-determinism
+## 7. Unstable Generated Code: Five Sources of Non-Determinism
 
-Generated code thường do annotation processors, OpenAPI/protobuf generators, resource template tasks hoặc custom Gradle tasks tạo ra. Một generated file nên là **hàm xác định của inputs**.
+Generated code is produced by annotation processors, OpenAPI/protobuf generators, resource template tasks, or custom Gradle tasks. A generated file should be a **deterministic function of its inputs**.
 
 ~~~text
-Output = f(nguồn, config, generator version, toolchain, declared environment)
+Output = f(sources, config, generator version, toolchain, declared environment)
 ~~~
 
-Nếu cùng inputs mà output thay đổi mỗi lần chạy, Gradle khó dùng incremental build/build cache đúng nghĩa. Các nguyên nhân điển hình:
+If identical inputs produce different outputs on every run, Gradle cannot reliably use incremental builds or build caching. Typical causes:
 
-| Nguyên nhân | Ví dụ dễ sai | Cách thiết kế lại |
+| Cause | Error-prone example | Redesign |
 | --- | --- | --- |
-| Thời gian hiện tại | `Instant.now()` ghi vào header generated Java | Bỏ timestamp; nếu cần build ID, nhận một version input cố định |
-| Random IDs | `UUID.randomUUID()` hoặc random suffix | Dựa trên tọa độ/module/hash có quy tắc ổn định |
-| Thứ tự không cố định | `File.listFiles()` rồi ghi theo iteration | Sort theo relative path/identifier đã normalize |
-| Encoding/newline mặc định | `File.text = ...`/`System.lineSeparator()` | Ghi `UTF-8` với `\n` cố định |
-| Absolute paths/hostnames | Ghi `/home/ci/...` hoặc `C:\...` vào generated source | Dùng relative paths/normalized logical identifiers |
-| Inputs thiếu | Task dùng env var không khai `@Input` | Đưa vào `Property`/`Provider` được khai là input |
-| Outputs chồng lấn | Hai generators viết cùng `build/generated` | Mỗi task sở hữu output directory riêng |
-| Generator version không khóa | Plugin generator dùng dynamic version | Pin generator/plugin version, test kết quả |
-| Java toolchain tùy máy | Local JDK 17, CI JDK 21 với codegen dựa vào JDK API | Toolchain/policy rõ và test target |
-| Mã sinh vào `src/main/java` | Task mutate tracked source files | Sinh vào `build/generated/sources/<task>/...` |
+| Current wall-clock time | `Instant.now()` written into generated Java header | Remove timestamp; if a build ID is needed, take a fixed version input |
+| Random IDs | `UUID.randomUUID()` or random suffixes | Derive from coordinates/module/deterministic hash |
+| Unstable ordering | `File.listFiles()` iterated directly | Sort by normalized relative path/identifier |
+| Default encoding/newlines | `File.text = ...`/`System.lineSeparator()` | Write `UTF-8` with fixed `\n` |
+| Absolute paths/hostnames | Writing `/home/ci/...` or `C:\...` into generated source | Use relative paths/normalized logical identifiers |
+| Missing inputs | Task reads env var without `@Input` | Pass via `Property`/`Provider` declared as input |
+| Overlapping outputs | Two generators write into shared `build/generated` | Give each task its own output directory |
+| Unlocked generator version | Generator plugin uses dynamic version | Pin generator/plugin versions and test output |
+| Machine-dependent Java toolchain | Local JDK 17, CI JDK 21 with JDK-sensitive codegen | Explicit toolchain/policy and tested targets |
+| Generating into `src/main/java` | Task mutates tracked source files | Generate into `build/generated/sources/<task>/...` |
 
-### 7.1. Không dùng timestamps làm “đảm bảo rebuild”
+### 7.1. Never Use Timestamps to "Force Rebuilds"
 
-**Sai:**
+**Wrong:**
 
 ~~~groovy
 tasks.register('generateVersion') {
@@ -518,17 +518,17 @@ tasks.register('generateVersion') {
 }
 ~~~
 
-- Không khai inputs/outputs.
-- Sửa source tree trực tiếp.
-- Output thay đổi theo thời gian dù code/config không đổi.
-- Task action phụ thuộc `project.file(...)`, gây rắc rối với configuration cache và build reproducibility.
-- Có thể khiến `compileJava`/IDE chạy lại liên tục.
+- Declares no inputs/outputs.
+- Mutates the source tree directly.
+- Output changes over time even when code/config do not.
+- Task action uses `project.file(...)`, breaking configuration cache and build reproducibility.
+- Can force `compileJava`/IDEs to recompile constantly.
 
-Muốn có provenance của release artifact, hãy dùng **version, commit hash đã kiểm soát và được khai làm input** trong một tài liệu metadata riêng, không tự chèn time/random vào mỗi Java source.
+To attach provenance to a release artifact, use a **controlled version and commit hash declared as inputs** in separate metadata—never inject timestamps or randomness into every Java source.
 
-### 7.2. Output directory phải có chủ sở hữu rõ
+### 7.2. Output Directories Must Have Clear Owners
 
-Đặt:
+Use:
 
 ~~~text
 build/generated/sources/greeting/java/
@@ -536,36 +536,36 @@ build/generated/sources/openapi/java/
 build/generated/resources/build-info/
 ~~~
 
-Mỗi generator chỉ sở hữu output riêng. Nếu hai tasks cùng ghi `build/generated/sources` không phân chia, Gradle có thể không suy luận dependencies/races đúng như bạn mong muốn và cache outputs có thể chứa file của task khác.
+Each generator owns its output exclusively. If two tasks write to an unpartitioned `build/generated/sources`, Gradle cannot reliably infer dependencies/races and cached outputs may include another task's files.
 
-**Nguyên tắc:** Task B tiêu thụ output Task A qua **task provider / output property** có task dependency metadata, không phải đoán một path string rồi hy vọng A đã chạy.
+**Rule:** Task B consumes Task A's output via a **task provider / output property** carrying task dependency metadata—never guess a path string hoping A already ran.
 
-### 7.3. Input annotation quyết định up-to-date checks
+### 7.3. Input Annotations Govern Up-to-Date Checks
 
-Custom task type lý tưởng có:
-- `@Input Property<String>`, `@InputFile RegularFileProperty`, `@InputFiles ConfigurableFileCollection` khi cần.
-- `@OutputDirectory DirectoryProperty` hoặc `@OutputFile RegularFileProperty`.
-- `@PathSensitive(PathSensitivity.RELATIVE)` với file inputs cần cache portability.
-- `@TaskAction` chỉ làm công việc thực sự khi task chạy.
-- `TaskProvider` để nối generator và consumer.
+An ideal custom task type has:
+- `@Input Property<String>`, `@InputFile RegularFileProperty`, `@InputFiles ConfigurableFileCollection` as needed.
+- `@OutputDirectory DirectoryProperty` or `@OutputFile RegularFileProperty`.
+- `@PathSensitive(PathSensitivity.RELATIVE)` on file inputs needing cache portability.
+- `@TaskAction` performing real work only when the task executes.
+- `TaskProvider` wiring generator and consumer.
 
-Các annotations giúp Gradle fingerprint inputs/outputs. Nếu **một giá trị ảnh hưởng output nhưng không được khai input**, Gradle có thể báo `UP-TO-DATE` sai và giữ artifact cũ. Nếu **input không cần thiết** được khai vào task, một thay đổi vô hại lại kích hoạt rebuild.
+Annotations let Gradle fingerprint inputs/outputs. If **a value affecting output is undeclared as an input**, Gradle can falsely mark the task `UP-TO-DATE` and keep stale artifacts. If **unnecessary inputs** are declared, harmless changes trigger rebuilds.
 
-### 7.4. `UP-TO-DATE`, `FROM-CACHE` và reproducibility
+### 7.4. `UP-TO-DATE`, `FROM-CACHE`, and Reproducibility
 
-| Trạng thái | Nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `UP-TO-DATE` | Với cùng task và trạng thái local, inputs/outputs được xem không đổi |
-| `FROM-CACHE` | Task outputs được khôi phục từ build cache khi task cacheable và key khớp |
-| Task thực sự chạy | Input/output/implementation thay đổi hoặc task được forced rerun |
-| `NO-SOURCE` | Source task không có source inputs để xử lý |
-| `SKIPPED` | Task bị bỏ qua theo rule/condition hoặc lý do khác |
+| `UP-TO-DATE` | For the same task and local state, inputs/outputs are considered unchanged |
+| `FROM-CACHE` | Task outputs restored from build cache when cacheable and cache key matches |
+| Task actually executes | Input/output/implementation changed or task forced to rerun |
+| `NO-SOURCE` | Source task has no source inputs to process |
+| `SKIPPED` | Task skipped by rule/condition or another reason |
 
-**Không hiểu** rằng một task `UP-TO-DATE` chứng minh artifact byte-for-byte reproducible trên máy khác. Reproducibility cần **hai independent builds với cùng input/policy** cho outputs như nhau; up-to-date chỉ là cơ chế bỏ qua task khi local state được xem tương đương.
+**Do not assume** an `UP-TO-DATE` task proves the artifact is byte-for-byte reproducible on another machine. Reproducibility requires **two independent builds with identical inputs/policies** yielding identical outputs; up-to-date is merely a local skip optimization when local state matches.
 
-## 8. Annotation processing và generated sources từ plugin
+## 8. Annotation Processing and Plugin-Generated Sources
 
-Java annotation processors thường chạy như một phần của `compileJava` khi khai đúng configuration:
+Java annotation processors typically run as part of `compileJava` when declared in the proper configuration:
 
 ~~~groovy
 dependencies {
@@ -574,40 +574,40 @@ dependencies {
 }
 ~~~
 
-Đây là **snippet minh họa với tọa độ giả định**, không runnable nếu repository không có artifacts. `annotationProcessor` xác định processor path; `compileOnly` cho annotation APIs khi compile mà không thêm runtime dependency mặc định.
+This is an **illustrative snippet with placeholder coordinates**, not runnable without artifacts in a repository. `annotationProcessor` configures the processor path; `compileOnly` supplies annotation APIs at compile time without adding a default runtime dependency.
 
-### 8.1. Không thêm processor vừa `implementation` vừa `annotationProcessor` tùy tiện
+### 8.1. Do Not Arbitrarily Add Processors to Both `implementation` and `annotationProcessor`
 
-Gradle Java plugin tách processor path khỏi compile classpath. Nếu một thư viện processor cần chạy khi compile, phải đặt nó ở configuration phù hợp thay vì dựa vào classpath scanning ngầm. Việc sửa sai có thể khiến task không generate hoặc tạo ra graph khác khi CI chạy.
+The Gradle Java plugin separates the processor path from the compile classpath. If a processor library must run during compilation, place it in the proper configuration instead of relying on implicit classpath scanning. Misplacing it can prevent generation or produce a different graph on CI.
 
-### 8.2. Processor generated files do compiler sở hữu
+### 8.2. Compiler Owns Processor-Generated Files
 
-Với annotation processing tích hợp trong `JavaCompile`, Gradle/compiler quản lý generated source location (theo compiler/plugin). Không tự đồng thời thêm cùng folder generated source vào `sourceSets.main.java.srcDirs` nếu compiler đã compile các sources do processor tạo; dễ gây double compilation/duplicate class.
+With annotation processing integrated into `JavaCompile`, Gradle/the compiler manages the generated source location (per compiler/plugin). Do not additionally add that same generated folder to `sourceSets.main.java.srcDirs` when the compiler already compiles processor-generated sources; doing so risks double compilation and duplicate classes.
 
-### 8.3. Khi dùng external generator task
+### 8.3. When Using External Generator Tasks
 
-Với OpenAPI, protobuf hoặc custom codegen plugin:
-- Dùng **task** do plugin cung cấp, không chạy generator bằng `Exec` ở top-level configuration.
-- Khai đúng generator version/schema/template/flags dưới dạng inputs.
-- Đặt generated sources dưới build directory, task-unique location.
-- Nối task producer vào source set/compile task bằng provider hoặc task output property.
-- Nếu generator không incremental-safe, không ép bật cache chỉ để nhanh.
+For OpenAPI, protobuf, or custom codegen plugins:
+- Use the **task** provided by the plugin rather than launching the generator via `Exec` in top-level configuration.
+- Declare generator version/schemas/templates/flags as inputs.
+- Place generated sources under the build directory in a task-unique location.
+- Wire the producer task into the source set/compile task via provider or task output property.
+- If a generator is not incremental-safe, do not force caching just for speed.
 
-**Cảnh báo:** Generator plugin có quy tắc task/outputs riêng; đừng ghi đè generated output directory tùy ý nếu plugin đã thiết lập path conventions.
+**Warning:** generator plugins have their own task/output conventions; avoid arbitrarily overriding generated output directories when the plugin manages path conventions.
 
-## 9. Bài thực hành Java 17 hoàn chỉnh: UTF-8, resource template và mã sinh ổn định
+## 9. Complete Java 17 Practice Lab: UTF-8, Resource Templates, and Deterministic Codegen
 
-Ví dụ này cố ý:
-- Có source Java và resource **chứa tiếng Việt UTF-8**.
-- Có generated Java class với **nội dung xác định** từ một `@Input` string.
-- Có **output directory** riêng dưới `build/generated/sources/greeting/java`.
-- Nối source set Java tới **TaskProvider** của generator để Gradle suy luận task dependency.
-- Chỉ filter một text resource và dùng `filteringCharset='UTF-8'`.
-- `processResources` dùng `DuplicatesStrategy.FAIL` để không che xung đột.
-- Java runtime dùng `Properties.load(Reader)` với UTF-8.
-- Có stdout dự đoán được.
+This example intentionally includes:
+- Java source and resource **containing UTF-8 Vietnamese text**.
+- A generated Java class with **deterministic content** from an `@Input` string.
+- Its own **`output directory`** under `build/generated/sources/greeting/java`.
+- Wiring the Java source set to the generator's **`TaskProvider`** so Gradle infers the task dependency.
+- Filtering only a single text resource with `filteringCharset='UTF-8'`.
+- `processResources` configured with `DuplicatesStrategy.FAIL` so collisions are never masked.
+- Java runtime using `Properties.load(Reader)` with UTF-8.
+- Predictable stdout.
 
-### 9.1. Cấu trúc thư mục
+### 9.1. Directory Structure
 
 ~~~text
 stable-build-lab/
@@ -629,7 +629,7 @@ stable-build-lab/
         └── gradle-wrapper.properties
 ~~~
 
-Nếu chưa có Gradle Wrapper, dùng một Gradle đã cài tương thích Java 17 để chạy `gradle wrapper` rồi lưu Wrapper vào repository. Cần có JDK 17 (hoặc Java toolchain resolver phù hợp). Bài lab không cần external Maven library.
+If there is no Gradle Wrapper yet, use a Java 17-compatible installed Gradle to run `gradle wrapper` and commit the Wrapper to the repository. JDK 17 (or an appropriate Java toolchain resolver) is required. The lab uses no external Maven libraries.
 
 ### 9.2. `settings.gradle`
 
@@ -637,7 +637,7 @@ Nếu chưa có Gradle Wrapper, dùng một Gradle đã cài tương thích Java
 rootProject.name = 'stable-build-lab'
 ~~~
 
-### 9.3. `build.gradle` — toàn bộ file
+### 9.3. `build.gradle` — Complete File
 
 ~~~groovy
 import org.gradle.api.DefaultTask
@@ -665,7 +665,7 @@ application {
     mainClass = 'demo.Main'
 }
 
-// Đây là task type nhỏ, có inputs/outputs rõ.
+// Small task type with clear inputs/outputs.
 abstract class GenerateGreeting extends DefaultTask {
     @Input
     abstract Property<String> getMessage()
@@ -681,14 +681,14 @@ abstract class GenerateGreeting extends DefaultTask {
         )
         output.parentFile.mkdirs()
 
-        // Escape thành Java String literal hợp lệ.
+        // Escape into a valid Java String literal.
         String escaped = message.get()
             .replace('\\', '\\\\')
             .replace('"', '\\"')
             .replace('\r', '\\r')
             .replace('\n', '\\n')
 
-        // Nội dung cố định, không timestamp/random/absolute path.
+        // Deterministic content, no timestamps/randomness/absolute paths.
         String source = """package demo.generated;
 public final class GeneratedGreeting {
     private GeneratedGreeting() { }
@@ -711,7 +711,7 @@ def generatedGreeting = tasks.register(
     )
 }
 
-// Nối task provider, không chỉ hard-code path string.
+// Wire task provider, do not just hardcode a path string.
 sourceSets {
     main {
         java.srcDir(generatedGreeting)
@@ -729,54 +729,54 @@ tasks.named('processResources', Copy) {
     duplicatesStrategy = DuplicatesStrategy.FAIL
     filteringCharset = 'UTF-8'
 
-    // Biến được expand có ảnh hưởng đến output.
+    // Expanded variable affects task output.
     inputs.property('appVersion', stableVersion)
 
-    // Không filter PNG, ZIP, JKS hoặc resources khác.
+    // Do not filter PNG, ZIP, JKS, or other resources.
     filesMatching('config/app.properties') {
         expand(appVersion: stableVersion)
     }
 }
 
 tasks.named('jar', Jar) {
-    // Tường minh cho Gradle versions cũ hơn 9.0.
+    // Explicit for Gradle versions older than 9.0.
     preserveFileTimestamps = false
     reproducibleFileOrder = true
 }
 ~~~
 
-**Giải thích từng mảnh:**
+**Piece-by-piece explanation:**
 
-- `GenerateGreeting` là custom `DefaultTask` type có `@Input Property<String>` và `@OutputDirectory DirectoryProperty`. Gradle có thể fingerprint message và output.
-- `@TaskAction` chỉ chạy khi task thực sự được thực thi. Nó không tạo file trong configuration phase.
-- File generated có package `demo.generated` và đường dẫn `demo/generated/GeneratedGreeting.java` tương ứng.
-- `output.setText(source, 'UTF-8')` tránh dùng JVM default charset.
-- Mã sinh có newline cố định và không gọi `Instant.now()` hay `UUID.randomUUID()`.
-- `sourceSets.main.java.srcDir(generatedGreeting)` đưa **task output directory** vào source set và cho Gradle biết dependency producer-consumer. Không cần thêm `compileJava.dependsOn('generateGreeting')` thủ công trong mẫu này.
-- `options.encoding` bảo đảm javac hiểu tiếng Việt trong cả source viết tay và generated Java.
-- `processResources` xử lý đúng file `config/app.properties`; `inputs.property` theo dõi version dùng trong template.
-- `DuplicatesStrategy.FAIL` báo lỗi khi hai nguồn copy có cùng destination resource path.
-- `jar` cấu hình thứ tự entries/timestamps reproducible. Từ Gradle **9.0** các thiết lập này đã là default cho archives trong những hoàn cảnh được tài liệu mô tả; viết rõ ở đây giúp người đọc hiểu ý định và hỗ trợ các bản Gradle trước đó.
+- `GenerateGreeting` is a custom `DefaultTask` type with `@Input Property<String>` and `@OutputDirectory DirectoryProperty`. Gradle fingerprints both the message and output.
+- `@TaskAction` runs only when the task executes. It writes no files during the configuration phase.
+- The generated file has package `demo.generated` and matching path `demo/generated/GeneratedGreeting.java`.
+- `output.setText(source, 'UTF-8')` avoids the JVM default charset.
+- Generated code uses fixed newlines and never calls `Instant.now()` or `UUID.randomUUID()`.
+- `sourceSets.main.java.srcDir(generatedGreeting)` adds the **task output directory** to the source set and informs Gradle of the producer–consumer dependency. No manual `compileJava.dependsOn('generateGreeting')` is needed here.
+- `options.encoding` ensures `javac` reads Vietnamese characters in both handwritten and generated Java sources.
+- `processResources` processes specifically `config/app.properties`; `inputs.property` tracks the template version.
+- `DuplicatesStrategy.FAIL` errors when two copy sources share a destination resource path.
+- `jar` configures reproducible entry ordering and timestamps. Starting in Gradle **9.0**, these settings are already default for archives under documented conditions; specifying them explicitly clarifies intent and supports earlier Gradle releases.
 
-**Giới hạn kỹ thuật:** Task generator dùng output directory riêng. Nếu sau này đổi generator tạo **nhiều tên file khác nhau**, cần có chính sách cleanup outputs cũ trong directory riêng của task; `@OutputDirectory` không phải bảo đảm tự động mọi file cũ biến mất trong mọi tình huống. Không cho task khác ghi vào cùng destination directory.
+**Technical limitation:** The generator task uses its own output directory. If later changed to emit **multiple varying filenames**, implement cleanup for stale outputs inside the task's own directory; `@OutputDirectory` does not automatically guarantee old files vanish in every scenario. Never let another task write into the same destination directory.
 
 ### 9.4. `src/main/resources/config/app.properties`
 
-**Lưu file bằng UTF-8**, với nội dung chính xác:
+**Save as UTF-8**, with exact contents:
 
 ~~~properties
 app.version=${appVersion}
 app.greeting=Chào từ tài nguyên UTF-8
 ~~~
 
-Sau `processResources`, placeholder được thay thành version:
+After `processResources`, the placeholder becomes the version:
 
 ~~~properties
 app.version=1.0.0
 app.greeting=Chào từ tài nguyên UTF-8
 ~~~
 
-Không đặt thêm một file thứ hai có cùng đường dẫn `config/app.properties` ở source root khác khi chưa có chính sách merge rõ.
+Never place a second `config/app.properties` in another source root without an explicit merge policy.
 
 ### 9.5. `src/main/java/demo/Main.java`
 
@@ -817,19 +817,19 @@ public final class Main {
 }
 ~~~
 
-**Chú ý:**
-- `GeneratedGreeting` là class do task tạo, không viết tay trong `src/main/java`.
-- `Properties.load(Reader)` đọc các ký tự đã được `UTF-8` decoder chuyển đổi.
-- `getResourceAsStream("/config/app.properties")` đọc **classpath resource**, chạy được khi Gradle `run` dùng classes/resources directories. Nó cũng phù hợp khi tài nguyên được đóng gói vào JAR và classpath được thiết lập đúng.
-- Sử dụng UTF-8 không phụ thuộc `user.dir` hay đường dẫn `src/main/resources` ở runtime.
+**Notes:**
+- `GeneratedGreeting` is generated by the task, not handwritten in `src/main/java`.
+- `Properties.load(Reader)` reads characters decoded by the `UTF-8` decoder.
+- `getResourceAsStream("/config/app.properties")` loads a **classpath resource**, working when Gradle `run` uses classes/resources directories and also when packaged into a JAR with a proper classpath.
+- Using UTF-8 does not depend on `user.dir` or `src/main/resources` paths at runtime.
 
-### 9.6. Chạy bài thực hành
+### 9.6. Running the Lab
 
 ~~~bash
 ./gradlew clean run --quiet
 ~~~
 
-**Stdout chính xác từ chương trình Java (ngoài log Gradle/toolchain khi có):**
+**Exact stdout from the Java program (aside from any Gradle/toolchain logs):**
 
 ~~~text
 Xin chào từ mã sinh
@@ -837,13 +837,13 @@ Chào từ tài nguyên UTF-8
 Version: 1.0.0
 ~~~
 
-Dòng một đến từ source Java do Gradle task generate; dòng hai đến từ `.properties` với UTF-8; dòng ba đến từ `expand(appVersion: stableVersion)`.
+Line 1 comes from the Gradle-generated Java source; line 2 comes from `.properties` in UTF-8; line 3 comes from `expand(appVersion: stableVersion)`.
 
-Nếu terminal Windows hiển thị ký tự không đúng nhưng app test/debug strings có nội dung chính xác, kiểm tra terminal encoding/font trước khi thay đổi source file encoding.
+If the Windows terminal displays garbled characters while app tests/debug strings hold accurate text, check terminal encoding/fonts before altering source file encodings.
 
-### 9.7. Kiểm tra generated file, copied resource và classes
+### 9.7. Checking Generated File, Copied Resource, and Classes
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew generateGreeting processResources compileJava --info
@@ -851,7 +851,7 @@ Chạy:
 ./gradlew jar
 ~~~
 
-Vị trí kết quả theo cấu hình lab:
+Output locations per lab configuration:
 
 ~~~text
 build/generated/sources/greeting/java/demo/generated/GeneratedGreeting.java
@@ -861,42 +861,42 @@ build/classes/java/main/demo/generated/GeneratedGreeting.class
 build/libs/stable-build-lab-1.0.0.jar
 ~~~
 
-Gradle `compileJava` có thể dùng incremental compilation và task status thay đổi tùy lần chạy. Việc task `generateGreeting` được đưa vào compile source set có nghĩa Gradle biết phải generate file trước khi compile, không dựa vào thứ tự shell chạy.
+Gradle `compileJava` may use incremental compilation and task statuses vary per run. Wiring `generateGreeting` into the compile source set ensures Gradle generates the file before compiling rather than relying on shell command order.
 
-### 9.8. Kiểm chứng up-to-date
+### 9.8. Verifying Up-to-Date Behavior
 
-Sau khi chạy một lần, thử:
+After running once, try:
 
 ~~~bash
 ./gradlew run --info
 ./gradlew compileJava --info
 ~~~
 
-Với các inputs và outputs không đổi, Gradle thường đánh dấu `generateGreeting`/`compileJava`/`processResources` là `UP-TO-DATE` trong những trường hợp phù hợp. Task `run` kiểu `JavaExec` vẫn có thể chạy vì nó thực thi chương trình, không mặc nhiên là task có outputs cacheable như `JavaCompile`.
+When inputs and outputs are unchanged, Gradle typically marks `generateGreeting`/`compileJava`/`processResources` as `UP-TO-DATE` where applicable. `run` (`JavaExec`) still runs because it executes the program rather than producing cacheable outputs like `JavaCompile`.
 
-Để kiểm tra generator không phụ thuộc thời gian:
+To verify the generator does not depend on wall-clock time:
 
 ~~~bash
 ./gradlew generateGreeting --rerun-tasks
 ./gradlew generateGreeting --rerun-tasks
 ~~~
 
-So sánh **bytes** file `GeneratedGreeting.java` giữa hai lần: chúng phải giống nhau nếu message/tool version không đổi. Không chỉ nhìn mtime, vì file được ghi lại có thể có timestamp filesystem mới mặc dù nội dung bytes không đổi.
+Compare the **bytes** of `GeneratedGreeting.java` between both runs: they must be identical if message and tool version are unchanged. Do not look only at `mtime`, since rewriting a file updates its filesystem timestamp even when byte contents remain identical.
 
-## 10. Bài tập lỗi có chủ đích: quan sát trước–sau
+## 10. Intentional Error Exercises: Before-and-After Observation
 
-### 10.1. Lỗi encoding của compiler
+### 10.1. Compiler Encoding Error
 
-1. Giữ source `Main.java` chứa tiếng Việt hoặc thêm một Java string `"Tiếng Việt"`.
-2. Tạm thay `options.encoding = 'UTF-8'` bằng một charset không phù hợp và chạy `compileJava`.
-3. Quan sát lỗi/mis-decoding (tùy bytes/charset, có thể là compile error hoặc string bị sai ở runtime).
-4. Khôi phục `UTF-8` và chạy lại.
+1. Keep `Main.java` containing Vietnamese text or add a Java string `"Tiếng Việt"`.
+2. Temporarily change `options.encoding = 'UTF-8'` to an incompatible charset and run `compileJava`.
+3. Observe the error/mis-decoding (depending on bytes/charset, either a compile error or corrupted string at runtime).
+4. Restore `UTF-8` and re-run.
 
-**Đừng sửa nguồn gốc sang legacy charset** chỉ để bài lab lỗi đúng một thông báo; mục tiêu là hiểu cơ chế encoding. Kết quả cụ thể thay đổi theo compiler và charset.
+**Do not convert original sources to a legacy charset** just to provoke a specific message; the goal is understanding the encoding boundary. Exact symptoms vary by compiler and charset.
 
-### 10.2. Lỗi resource encoding của Java runtime
+### 10.2. Java Runtime Resource Encoding Error
 
-Trong `Main.java`, thay đoạn:
+In `Main.java`, replace:
 
 ~~~java
 try (Reader reader =
@@ -905,23 +905,23 @@ try (Reader reader =
 }
 ~~~
 
-bằng:
+with:
 
 ~~~java
 p.load(input);
 ~~~
 
-Khi `app.greeting` có tiếng Việt UTF-8, `Properties.load(InputStream)` giải mã theo Latin-1 và sẽ cho chuỗi sai. Khôi phục `InputStreamReader(..., UTF_8)` để sửa đúng biên lỗi.
+When `app.greeting` contains UTF-8 Vietnamese, `Properties.load(InputStream)` decodes as Latin-1 and produces a garbled string. Restore `InputStreamReader(..., UTF_8)` to fix the boundary properly.
 
-### 10.3. Lỗi duplicate resource
+### 10.3. Duplicate Resource Error
 
-Tạo thêm:
+Create an extra file:
 
 ~~~text
 extra-resources/config/app.properties
 ~~~
 
-với nội dung bất kỳ rồi thêm trong `build.gradle`:
+with any content, then add to `build.gradle`:
 
 ~~~groovy
 sourceSets {
@@ -931,40 +931,40 @@ sourceSets {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew processResources
 ~~~
 
-**Kết quả kỳ vọng:** Vì hai files có cùng target path `config/app.properties` và task cấu hình `DuplicatesStrategy.FAIL`, `processResources` báo duplicate và thất bại. Xóa cấu hình thêm source dir hoặc đổi tên/resource ownership đúng để sửa.
+**Expected result:** since two files share target path `config/app.properties` and the task enforces `DuplicatesStrategy.FAIL`, `processResources` reports a duplicate and fails. Remove the extra source dir or fix naming/resource ownership to resolve.
 
-**Không** chuyển toàn build sang `duplicatesStrategy=EXCLUDE` để “ẩn” bản thứ hai. Nếu thứ tự files thay đổi, bạn có thể vô tình đóng gói nội dung không mong đợi.
+**Never** switch the entire build to `duplicatesStrategy=EXCLUDE` to "hide" the second copy. If file traversal order changes, you may silently package unintended contents.
 
-### 10.4. Lỗi non-deterministic generated code
+### 10.4. Nondeterministic Generated Code Error
 
-Chèn vào generator:
+Inject into the generator:
 
 ~~~groovy
 String source = "// generated at " + new Date() + "\n" + source
 ~~~
 
-Đây là snippet minh họa một **sửa sai có chủ đích**: mỗi lần task thực sự chạy, cùng inputs có thể tạo output bytes khác nhau. Nếu còn dùng `@Input` message như cũ, Gradle **không biết clock time là input**, nên:
-- Lần thường task có thể bị `UP-TO-DATE` và không tạo lại file.
-- Khi `--rerun-tasks`, output thay đổi dù declared inputs không đổi.
-- Không thể tin cậy cache/reproducibility theo cùng input.
+This illustrates an **intentional anti-pattern**: each time the task runs, identical inputs yield different output bytes. Since `@Input` remains only `message`, Gradle **does not know wall-clock time is an input**, so:
+- On normal runs the task stays `UP-TO-DATE` without regenerating.
+- With `--rerun-tasks`, outputs change even though declared inputs stayed identical.
+- Cache/reproducibility for identical inputs cannot be trusted.
 
-Khôi phục generator không chứa thời gian để sửa tận gốc.
+Remove the timestamp from the generator to fix the root cause.
 
-### 10.5. Lỗi đường dẫn runtime
+### 10.5. Runtime Path Error
 
-Thay `getResourceAsStream(...)` bằng đọc `Path.of("src/main/resources/config/app.properties")`. Chạy ở project directory có thể tình cờ thấy file nguồn, nhưng khi chạy từ nơi khác hoặc đóng gói JAR, path có thể không tồn tại và cũng **không đọc bản đã được expand**. Đó là lý do classpath resource tốt hơn cho data được đóng gói.
+Replace `getResourceAsStream(...)` with reading `Path.of("src/main/resources/config/app.properties")`. Running from the project directory may happen to locate the source file, yet running from another directory or inside a JAR fails—and **skips the expanded version** too. That is why classpath resources are the right mechanism for packaged data.
 
-## 11. Reproducible JAR: hiểu đúng thứ tự file và timestamps
+## 11. Reproducible JARs: Understanding Entry Order and Timestamps
 
-Một ứng dụng có thể tạo class files không đổi mà JAR checksum vẫn đổi vì ZIP metadata.
+An application can produce identical `.class` files while JAR checksums still change because of ZIP metadata.
 
-### 11.1. Archive controls
+### 11.1. Archive Controls
 
 ~~~groovy
 tasks.withType(AbstractArchiveTask).configureEach {
@@ -973,14 +973,14 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ~~~
 
-`AbstractArchiveTask` là Gradle archive task type; cần import nếu build script/logic không tự resolve type. Với Gradle 9.0+, các behavior reproducible timestamps/order đã là **default** theo tài liệu hiện hành; explicit config hữu ích khi tương thích phiên bản cũ hoặc làm rõ policy.
+`AbstractArchiveTask` is Gradle's archive task base type; import it if your build script does not resolve it automatically. From Gradle 9.0+, reproducible timestamps/ordering are **default** per current docs; explicit configuration helps maintain compatibility with older versions or document policy clearly.
 
-- `preserveFileTimestamps=false` tránh chèn mtime nguồn vào ZIP/JAR entries.
-- `reproducibleFileOrder=true` dùng thứ tự entries nhất quán.
-- Cả hai **không** tự sửa generated file chứa timestamp/UUID/hostname/absolute path.
-- Các thông tin như manifest attributes, compiler/vendor/version, resource template inputs hoặc packaged dependency versions vẫn có thể thay đổi output.
+- `preserveFileTimestamps=false` prevents source `mtime` values from entering ZIP/JAR entries.
+- `reproducibleFileOrder=true` enforces consistent entry ordering.
+- Neither flag fixes generated files containing timestamps, UUIDs, hostnames, or absolute paths.
+- Manifest attributes, compiler/vendor/version, resource template inputs, or packaged dependency versions can still alter outputs.
 
-### 11.2. Kiểm chứng hai clean builds
+### 11.2. Verifying Two Clean Builds
 
 Linux/macOS:
 
@@ -1002,26 +1002,26 @@ Get-FileHash build/libs/stable-build-lab-1.0.0.jar -Algorithm SHA256
 Get-FileHash build/libs/stable-build-lab-1.0.0.jar -Algorithm SHA256
 ~~~
 
-Nếu cùng source/Gradle Wrapper/JDK/toolchain/settings và generator stable, **kỳ vọng** checksum giống nhau. Nếu khác, kiểm tra JAR entries/timestamps/manifest/generated data/bytecode differences. Không khẳng định mọi builds trên mọi OS/JDK vendor đều tự động byte-for-byte identical chỉ nhờ hai flags archive.
+Given identical sources, Gradle Wrapper, JDK/toolchain, settings, and stable generator, checksums are **expected** to match. If they differ, inspect JAR entries/timestamps/manifest/generated data/bytecode differences. Do not claim all builds across arbitrary OSes/JDK vendors become byte-for-byte identical solely from those two archive flags.
 
-### 11.3. Thế nào là “mã sinh có tính tái lập”?
+### 11.3. What Makes Generated Code "Reproducible"?
 
-Một generator ổn định:
-- Không ghi thời gian, random IDs, locale mặc định, absolute path.
-- Có thứ tự duyệt inputs được sort.
-- Chuẩn hóa newline/encoding.
-- Có output root riêng, được Gradle theo dõi.
-- Có input properties cho mọi thứ ảnh hưởng bytes output.
-- Không mutate source tree.
-- Kết quả khi chạy lại với cùng input là cùng bytes.
+A stable generator:
+- Never writes timestamps, random IDs, default locale data, or absolute paths.
+- Sorts input traversal consistently.
+- Normalizes newlines and encoding.
+- Owns its own output root tracked by Gradle.
+- Declares input properties for everything affecting output bytes.
+- Never mutates the source tree.
+- Produces identical bytes across repeated runs with identical inputs.
 
-Khi những điều này đúng, build cache có cơ sở để mang lại lợi ích. Nhưng **cacheability** còn yêu cầu Gradle task được đánh dấu hỗ trợ và không dùng state external bị ẩn; không tự gắn `@CacheableTask` cho mọi generator trước khi kiểm chứng tính độc lập/tính xác định.
+Once those hold, build caching has a sound foundation. Yet **cacheability** also requires the task to be marked cacheable without hidden external state; do not slap `@CacheableTask` onto every generator before verifying independence and determinism.
 
-## 12. Generated resources: nối output task vào `processResources`
+## 12. Generated Resources: Wiring Task Output into `processResources`
 
-Ngoài Java source, bạn có thể muốn tạo text resource như `META-INF/build-info.txt` từ version cố định.
+Beyond Java sources, you may want to generate text resources like `META-INF/build-info.txt` from a fixed version.
 
-**Snippet minh họa** dùng custom task có input/output rõ, chạy trong project Java có build.gradle thích hợp:
+**Illustrative snippet** using a custom task with clear inputs/outputs inside a compatible Java project:
 
 ~~~groovy
 abstract class GenerateBuildInfo extends DefaultTask {
@@ -1056,66 +1056,66 @@ tasks.named('processResources', Copy) {
 }
 ~~~
 
-**Lưu ý:**
-- Đây là một **mở rộng riêng**, không bắt buộc trong lab phần 9.
-- `processResources.from(generateBuildInfo)` nhận outputs của task provider, giúp Gradle suy luận producer-consumer relationship.
-- Source output root dành riêng cho `generateBuildInfo`, không đè lên `src/main/resources`.
-- Nếu đã có một file `META-INF/build-info.txt` trong resources thông thường, `FAIL` sẽ phát hiện duplicate; sửa ownership.
-- Nếu task đọc thêm commit SHA từ môi trường, phải khai SHA đó là input; với reproducible release nên dùng SHA đã xác định từ pipeline, không gọi Git command ngẫu nhiên trong task khi không theo dõi.
+**Notes:**
+- This is a **separate extension**, not required in the Section 9 lab.
+- `processResources.from(generateBuildInfo)` accepts outputs from the task provider, letting Gradle infer the producer–consumer relationship.
+- The output root belongs solely to `generateBuildInfo`, never overwriting `src/main/resources`.
+- If a regular `META-INF/build-info.txt` already exists in resources, `FAIL` catches the duplicate; resolve ownership.
+- If the task also reads a commit SHA from the environment, declare that SHA as an input; for reproducible releases use a deterministic SHA supplied by the pipeline rather than running untracked Git commands casually inside a task.
 
-## 13. Source set, resources path và classpath
+## 13. Source Sets, Resource Paths, and Classpath
 
-### 13.1. Quy ước Java plugin
+### 13.1. Java Plugin Conventions
 
-| Nguồn | Directory mặc định | Output/consumer |
+| Source | Default directory | Output/consumer |
 | --- | --- | --- |
-| Java main | `src/main/java` | `compileJava` → `build/classes/java/main` |
-| Java test | `src/test/java` | `compileTestJava` → `build/classes/java/test` |
+| Main Java | `src/main/java` | `compileJava` → `build/classes/java/main` |
+| Test Java | `src/test/java` | `compileTestJava` → `build/classes/java/test` |
 | Main resources | `src/main/resources` | `processResources` → `build/resources/main` |
 | Test resources | `src/test/resources` | `processTestResources` → `build/resources/test` |
-| Generated Java (custom) | Task output riêng dưới `build/generated/sources/...` | Nối vào `sourceSets.main.java.srcDir(taskProvider)` |
-| Generated resources | Task output riêng dưới `build/generated/resources/...` | Nối vào `processResources.from(taskProvider)` |
+| Generated Java (custom) | Dedicated task output under `build/generated/sources/...` | Wired to `sourceSets.main.java.srcDir(taskProvider)` |
+| Generated resources | Dedicated task output under `build/generated/resources/...` | Wired to `processResources.from(taskProvider)` |
 
-Các path output là conventions của Java plugin và có thể được custom; không hard-code chúng làm input trong một task mới nếu có Provider/property có thể nối.
+Output paths are Java plugin conventions and can be customized; avoid hardcoding them as inputs to new tasks when a `Provider`/property can be wired directly.
 
-### 13.2. Resource trong JAR được đọc ra sao?
+### 13.2. How Resources in a JAR Are Read
 
-Với file `src/main/resources/config/app.properties`, `jar` thông thường có entry `config/app.properties`. Trong Java:
+With `src/main/resources/config/app.properties`, a standard `jar` contains entry `config/app.properties`. In Java:
 
 ~~~java
 Main.class.getResourceAsStream("/config/app.properties")
 ~~~
 
-Đường dẫn bắt đầu bằng `/` nên là **absolute resource name tương đối classpath root**, không phải OS absolute file path. Không viết `getResourceAsStream("src/main/resources/config/app.properties")` vì folder `src/main/resources` không phải một phần tên resource trong JAR.
+The leading `/` makes it an **absolute resource name relative to the classpath root**, not an OS absolute filesystem path. Never write `getResourceAsStream("src/main/resources/config/app.properties")` because `src/main/resources` is not part of the resource path inside the JAR.
 
-### 13.3. Tại sao có lỗi duplicate class?
+### 13.3. Why Do Duplicate Class Errors Happen?
 
-Nếu bạn vừa đặt generated `GeneratedGreeting.java` trong `src/main/java`, vừa thêm task output source directory chứa class cùng package/name, javac có thể báo `duplicate class: demo.generated.GeneratedGreeting`. Đây là xung đột **source/class declaration**, khác với duplicate resource trong `Copy`. Không có `DuplicatesStrategy.EXCLUDE` nào sửa chuẩn việc khai hai Java classes cùng qualified name trong compile source set.
+If you both keep a generated `GeneratedGreeting.java` in `src/main/java` and add a task output source directory containing a class with the same package/name, `javac` reports `duplicate class: demo.generated.GeneratedGreeting`. This is a **source/class declaration collision**, distinct from duplicate resources in `Copy`. No `DuplicatesStrategy.EXCLUDE` properly fixes declaring two Java classes with the same qualified name in one compile source set.
 
-Kiểm tra sourceSets, compile task sources, generated directories và annotation processor outputs để xác định **ai sở hữu generated type**.
+Inspect `sourceSets`, compile task sources, generated directories, and annotation processor outputs to verify **who owns the generated type**.
 
-## 14. Common failures: quy trình chẩn đoán nhanh
+## 14. Common Failures: Quick Diagnostic Reference
 
-| Log/triệu chứng | Lớp lỗi | Bước xác minh |
+| Log / symptom | Failure class | Verification step |
 | --- | --- | --- |
-| `unmappable character for encoding US-ASCII` | Java source encoding | Xem bytes source, `JavaCompile.options.encoding` |
-| Java console in `ChÃ o` | Runtime decode hoặc terminal | Kiểm tra `Properties.load(InputStream)` vs `Reader(UTF_8)` |
-| Generated Java chứa ký tự sai | Generator output encoding | `setText(..., 'UTF-8')`, Java source encoding |
-| `DuplicateFileCopyingException` | Copy/Jar resources | Tìm hai nguồn có cùng destination relative path |
-| `Entry ... is a duplicate` | CopySpec duplicates policy | Chọn owner; `FAIL` khi cần fail-fast |
-| Java code `FileNotFoundException` trên CI | CWD/absolute path/case sensitivity | `layout.*` hoặc classpath resources |
-| `NoClassDefFoundError` | Runtime classpath/packaging | Dependencies, Jar manifest, classpath |
+| `unmappable character for encoding US-ASCII` | Java source encoding | Inspect source bytes, `JavaCompile.options.encoding` |
+| Java console prints `ChÃ o` | Runtime decoding or terminal | Check `Properties.load(InputStream)` vs. `Reader(UTF_8)` |
+| Generated Java contains garbled text | Generator output encoding | `setText(..., 'UTF-8')`, Java source encoding |
+| `DuplicateFileCopyingException` | `Copy`/`Jar` resources | Find two sources sharing relative destination path |
+| `Entry ... is a duplicate` | `CopySpec` duplicates policy | Choose owner; `FAIL` for fail-fast |
+| Java code throws `FileNotFoundException` in CI | CWD/absolute path/case sensitivity | `layout.*` or classpath resources |
+| `NoClassDefFoundError` | Runtime classpath/packaging | Dependencies, JAR manifest, classpath |
 | `duplicate class` | Source generation | Search source sets, generated Java outputs |
-| `processResources` qua nhưng resource missing | Sai resource path / pattern | Xem `build/resources/main`, JAR entries và `getResourceAsStream` |
-| `compileJava` rerun liên tục | Input/output/generator nondeterminism | `--info` reasons, inspect generated bytes |
-| `jar` checksum thay đổi sau clean | Reproducibility | Compare JAR entry metadata, manifest, generated content |
-| `Task ... uses output of ... without dependency` | Implicit dependency thiếu | Wire provider/output property thay raw path |
-| Cache miss bất ngờ | Input fingerprint thay đổi | Xem relative paths, normalized inputs, toolchain/env |
-| Build ghi source tree | Configuration/task side effect | Chuyển outputs về `layout.buildDirectory` |
-| Windows chạy, Linux lỗi case | File naming | Kiểm tra case chính xác trong Git |
-| `java -version` khác Gradle compiler | Gradle toolchain | Kiểm tra Java toolchain và Gradle JVM riêng |
+| `processResources` passes yet resource missing | Wrong resource path/pattern | Check `build/resources/main`, JAR entries, `getResourceAsStream` |
+| `compileJava` reruns continually | Input/output/generator nondeterminism | `--info` reasons, inspect generated bytes |
+| `jar` checksum changes after `clean` | Reproducibility | Compare JAR entry metadata, manifest, generated content |
+| `Task ... uses output of ... without dependency` | Missing implicit dependency | Wire provider/output property instead of raw path |
+| Unexpected cache miss | Input fingerprint changed | Check relative paths, normalized inputs, toolchain/env |
+| Build mutates source tree | Configuration/task side effect | Move outputs under `layout.buildDirectory` |
+| Works on Windows, fails on Linux casing | File naming | Check exact casing in Git |
+| `java -version` differs from Gradle compiler | Gradle toolchain | Check Java toolchain and Gradle JVM separately |
 
-### 14.1. Lệnh kiểm tra theo lớp
+### 14.1. Layered Verification Commands
 
 ~~~bash
 ./gradlew compileJava --info
@@ -1127,38 +1127,38 @@ Kiểm tra sourceSets, compile task sources, generated directories và annotatio
 ./gradlew help --configuration-cache
 ~~~
 
-- `--info` cho biết task execution và lý do không `UP-TO-DATE` trong nhiều trường hợp.
-- `--rerun-tasks` có thể dùng để **thử generator output determinism**, nhưng không phải fix production.
-- `--configuration-cache` kiểm tra configuration-side behavior; build cache và configuration cache là hai cơ chế khác nhau.
-- Các lệnh `run` chỉ tồn tại khi có Application plugin hoặc plugin tạo task `run` phù hợp.
-- Trên CI, tránh đăng logs chứa private repository URLs/credentials/secret file paths.
+- `--info` shows task execution and reasons a task was not `UP-TO-DATE` in most cases.
+- `--rerun-tasks` helps **test generator output determinism**, though it is not a production fix.
+- `--configuration-cache` validates configuration-side behavior; build cache and configuration cache are two separate mechanisms.
+- `run` commands exist only when the Application plugin or a plugin providing `run` is applied.
+- On CI, avoid publishing logs containing private repository URLs, credentials, or secret file paths.
 
-### 14.2. Kiểm tra JAR có gì
+### 14.2. Checking What Is Inside the JAR
 
-Trên máy có JDK:
+On a machine with a JDK:
 
 ~~~bash
 jar tf build/libs/stable-build-lab-1.0.0.jar
 ~~~
 
-Trong output của lab, tìm:
+In the lab's output, look for:
 - `demo/Main.class`.
 - `demo/generated/GeneratedGreeting.class`.
 - `config/app.properties`.
 
-Không tìm `src/main/resources/...` bên trong JAR vì nó được copy tương đối từ resource root. Nếu file thiếu, điều tra `processResources`/`jar` inputs và task dependencies, không lập tức thêm absolute resource path vào Java code.
+Do not look for `src/main/resources/...` inside the JAR because files are copied relative to the resource root. If a file is missing, inspect `processResources`/`jar` inputs and task dependencies rather than immediately adding absolute resource paths to Java code.
 
-### 14.3. Khi có duplicate resource từ dependency JAR
+### 14.3. Duplicate Resources Coming from Dependency JARs
 
-Nếu runtime classpath chứa hai JARs đều có `META-INF/services/...`, Java classloader/ServiceLoader có thể truy cập nhiều service descriptors tùy classpath; đó **không tự là một `processResources` duplicate** trong project. Lỗi duplicate entry xuất hiện khi bạn **tự ghép/unpack** nhiều JARs vào một output archive hoặc copy tree.
+If the runtime classpath includes two JARs both containing `META-INF/services/...`, the Java classloader/`ServiceLoader` accesses multiple service descriptors per classpath; that is **not automatically a `processResources` duplicate** in your project. Duplicate entry errors arise when you **merge/unpack** multiple JARs into a single output archive or copy tree.
 
-Không sửa một vấn đề classpath bằng cách xóa arbitrary resource từ tất cả dependencies. Cần xác định có đang tạo fat jar hay không và merge policy ở artifact build task nào.
+Never fix a classpath problem by deleting arbitrary resources from all dependencies. Determine whether you are building a fat JAR and configure the merge policy on the specific archive-building task.
 
-## 15. Khuyến nghị cho CI và multi-project
+## 15. Recommendations for CI and Multi-Project Builds
 
-### 15.1. Mỗi task sinh file nên có output riêng
+### 15.1. Every File-Generating Task Should Own Its Output
 
-Với multi-project:
+In multi-project builds:
 
 ~~~text
 :api:generateSources   -> api/build/generated/sources/api/
@@ -1166,27 +1166,27 @@ Với multi-project:
 :server:generateConfig -> server/build/generated/resources/config/
 ~~~
 
-Không viết outputs vào thư mục root dùng chung như `build/generated/java` của root hoặc `src/main/java` của project khác. Khi chạy `--parallel`, các tasks chồng lấn có thể tranh nhau xóa/ghi file.
+Never write outputs into a shared root folder like root's `build/generated/java` or another project's `src/main/java`. Under `--parallel`, overlapping tasks can race to delete or overwrite files.
 
-### 15.2. Đừng giả định local và CI có cùng đường dẫn
+### 15.2. Do Not Assume Local and CI Share the Same Paths
 
-Tất cả paths của source/resource được config tương đối qua Gradle Layout API hoặc file properties. CI workspace có thể là `/home/runner/work/...`, developer Windows là `D:\work\...`, nhưng build logic không nên lưu những absolute paths này vào generated files.
+All source/resource paths should be configured relatively via the Gradle Layout API or file properties. A CI workspace might be `/home/runner/work/...` while a Windows developer uses `D:\work\...`, and build logic must never embed those absolute paths into generated files.
 
-Nếu một external tool bắt buộc cần absolute path trong **process arguments**, có thể lấy từ Provider tại execution/configuration phù hợp nhưng **không đưa absolute path vào artifact bytes**, trừ khi đó là input nghiệp vụ cần thiết và được khai rõ.
+If an external tool strictly needs an absolute path in **process arguments**, obtain it from a `Provider` at configuration/execution as appropriate, while **never embedding absolute paths into artifact bytes** unless genuinely required as an explicit declared business input.
 
-### 15.3. Cố định môi trường tác động bytecode
+### 15.3. Pin Environmental Factors Affecting Bytecode
 
-- Pin Gradle Wrapper.
-- Dùng Java toolchains/source release rõ.
-- Kiểm soát generator/plugin versions, không dùng dynamic plugin versions tùy tiện.
-- Chuẩn hóa UTF-8/LF trong repository và generator.
-- Không dựa vào default locale/timezone cho generated data.
-- Dùng reproducible archives options và so sánh hashes trên CI theo nhu cầu.
-- Dùng dependency locking/verification khi reproducible dependency graph/supply chain quan trọng.
+- Pin the Gradle Wrapper.
+- Use explicit Java toolchains and `options.release`.
+- Pin generator/plugin versions; avoid arbitrary dynamic plugin versions.
+- Standardize on UTF-8 and LF in the repository and generators.
+- Do not rely on default locale or timezone in generated data.
+- Use reproducible archive options and compare hashes in CI where needed.
+- Use dependency locking/verification when reproducible dependency graphs and supply-chain integrity matter.
 
-### 15.4. Dùng `.gitattributes` cho text files
+### 15.4. Use `.gitattributes` for Text Files
 
-Ví dụ khuyến nghị chung trong repository:
+General repository policy example:
 
 ~~~gitattributes
 *.java text eol=lf
@@ -1195,115 +1195,115 @@ Ví dụ khuyến nghị chung trong repository:
 *.xml text eol=lf
 ~~~
 
-Đây là **mẫu chính sách newline**, không ép encoding: cần lưu files UTF-8 bằng editor và kiểm tra khi migrate dữ liệu cũ. Với binary files, không ép `text`; Git đã có cơ chế nhận diện nhưng vẫn có thể thêm patterns `binary` phù hợp.
+This is a **newline policy sample**, not encoding enforcement: save files as UTF-8 in your editor and check legacy data during migration. For binary files, never force `text`; Git auto-detects binaries, though explicit `binary` patterns can be added.
 
-## 16. Bài tập có đáp án
+## 16. Exercises with Answers
 
-### Bài 1 — UTF-8 source
+### Exercise 1 — UTF-8 Source
 
-File `Main.java` chứa chuỗi tiếng Việt UTF-8; Gradle `compileJava` báo `unmappable character`. Cần kiểm tra gì?
+`Main.java` contains UTF-8 Vietnamese strings; Gradle `compileJava` reports `unmappable character`. What should you check?
 
-**Đáp án:** Bytes/source encoding có đúng UTF-8 không; `tasks.withType(JavaCompile).configureEach { options.encoding='UTF-8' }`; compiler/JDK và file BOM. Không dùng `options.release` để sửa encoding.
+**Answer:** Verify source file bytes/encoding are truly UTF-8; set `tasks.withType(JavaCompile).configureEach { options.encoding='UTF-8' }`; check compiler/JDK and file BOM. Do not use `options.release` to fix encoding.
 
-### Bài 2 — UTF-8 resource
+### Exercise 2 — UTF-8 Resource
 
-`app.properties` được copy/filter UTF-8 nhưng Java in sai tiếng Việt. Khả năng lỗi ở đâu?
+`app.properties` is copied/filtered as UTF-8, yet Java prints garbled Vietnamese. Where could the bug be?
 
-**Đáp án:** Java có thể dùng `Properties.load(InputStream)` Latin-1; dùng `InputStreamReader(..., UTF_8)` và `Properties.load(Reader)`. Nếu Java String đúng mà console vẫn sai, kiểm tra terminal encoding.
+**Answer:** Java may be calling Latin-1 `Properties.load(InputStream)`; use `InputStreamReader(..., UTF_8)` with `Properties.load(Reader)`. If the Java `String` is valid yet the console still garbles it, check terminal encoding.
 
-### Bài 3 — Relative path
+### Exercise 3 — Relative Paths
 
-Vì sao `new File('src/main/resources/config/app.properties')` trong custom task có thể lỗi ở multi-project?
+Why can `new File('src/main/resources/config/app.properties')` in a custom task fail in a multi-project build?
 
-**Đáp án:** Nó phụ thuộc process CWD, không bảo đảm là project directory. Dùng `layout.projectDirectory.file(...)` cho source, `layout.buildDirectory.dir(...)` cho output.
+**Answer:** It depends on the process CWD, not guaranteed to be the subproject directory. Use `layout.projectDirectory.file(...)` for inputs and `layout.buildDirectory.dir(...)` for outputs.
 
-### Bài 4 — Classpath resources
+### Exercise 4 — Classpath Resources
 
-Khi đóng gói JAR, app đọc `src/main/resources/config/app.properties` bằng Path API có nên không?
+When packaged as a JAR, should an app read `src/main/resources/config/app.properties` via the `Path` API?
 
-**Đáp án:** Không cho packaged resource. Tên runtime là `/config/app.properties` trên classpath; dùng `getResourceAsStream`.
+**Answer:** Not for packaged resources. The runtime path is `/config/app.properties` on the classpath; use `getResourceAsStream`.
 
-### Bài 5 — Duplicate policy
+### Exercise 5 — Duplicate Policy
 
-Hai files từ thư mục khác nhau được copy vào `config/app.properties`. `EXCLUDE` giải quyết được lỗi root cause không?
+Two files from different folders copy to `config/app.properties`. Does `EXCLUDE` solve the root cause?
 
-**Đáp án:** Không chắc. Nó giữ mục đầu tiên và bỏ mục sau, có thể giấu lỗi ownership. Ưu tiên `FAIL` để phát hiện; sau đó sửa nguồn, đổi destination hoặc merge có chủ đích.
+**Answer:** Not reliably. It keeps the first and drops the second, hiding ownership bugs. Prefer `FAIL` to surface conflicts; then fix the sources, remap destinations, or merge intentionally.
 
-### Bài 6 — `WARN` và `INCLUDE`
+### Exercise 6 — `WARN` vs. `INCLUDE`
 
-`WARN` khác `INCLUDE` thế nào?
+How does `WARN` differ from `INCLUDE`?
 
-**Đáp án:** `WARN` ghi cảnh báo nhưng hành vi tạo duplicate giống `INCLUDE`; trong ZIP có thể có nhiều entries cùng tên, còn thư mục đích có thể bị ghi đè.
+**Answer:** `WARN` logs a warning while creating duplicates identically to `INCLUDE`; ZIP archives can end up with multiple entries of the same name, while directory targets overwrite.
 
-### Bài 7 — Generated source
+### Exercise 7 — Generated Sources
 
-Hai custom tasks cùng ghi `build/generated/sources`; một task xóa output cũ, task còn lại bị mất file. Lỗi là gì?
+Two custom tasks both write into `build/generated/sources`; one cleans stale outputs and deletes the other's files. What is the bug?
 
-**Đáp án:** Outputs chồng lấn, task ownership không rõ. Tách output directories và wire dependencies qua task providers/outputs.
+**Answer:** Overlapping outputs and unclear task ownership. Separate output directories and wire dependencies via task providers/outputs.
 
-### Bài 8 — Input thiếu
+### Exercise 8 — Missing Input
 
-Generator đọc `System.getenv('BUILD_ID')` nhưng không khai input. Có thể ra sao?
+A generator reads `System.getenv('BUILD_ID')` without declaring an input. What can happen?
 
-**Đáp án:** Thay env value có thể không làm task out-of-date, và cùng declared inputs có thể sinh output khác; khai input rõ qua Provider/Property và quyết định nó có thật sự cần trong generated content không.
+**Answer:** Changing the env value may leave the task `UP-TO-DATE`, and identical declared inputs can produce differing outputs; declare inputs explicitly via `Provider`/`Property` and question whether it truly belongs in generated contents.
 
-### Bài 9 — Mã sinh thời gian
+### Exercise 9 — Time-Dependent Generated Code
 
-Generator thêm `Instant.now()` vào Java header. Hai lần `--rerun-tasks` khác hash. Cách sửa?
+A generator writes `Instant.now()` into Java headers. Two `--rerun-tasks` runs yield different hashes. How to fix?
 
-**Đáp án:** Bỏ timestamp/random; nếu cần provenance, dùng input cố định từ release pipeline, normalize output và khai dữ liệu ảnh hưởng bytes như `@Input`.
+**Answer:** Remove timestamps/randomness; if provenance is needed, pass a fixed release-pipeline input, normalize output, and declare byte-affecting data as `@Input`.
 
-### Bài 10 — Jar reproducibility
+### Exercise 10 — JAR Reproducibility
 
-`reproducibleFileOrder=true` và `preserveFileTimestamps=false` có đủ bảo đảm JAR hash luôn giống trên mọi máy không?
+Are `reproducibleFileOrder=true` and `preserveFileTimestamps=false` enough to guarantee identical JAR hashes across every machine?
 
-**Đáp án:** Không. Chúng chỉ ổn định archive entry ordering/timestamps; class files/toolchain, manifest, generated content, resources, dependency graph vẫn phải được kiểm soát.
+**Answer:** No. They stabilize only archive entry ordering and timestamps; class files/toolchains, manifests, generated contents, resources, and dependency graphs must also be controlled.
 
-### Bài 11 — Bài lab
+### Exercise 11 — Lab Practice
 
-Thực hiện phần 9 rồi:
-1. Chạy `./gradlew clean run --quiet`, xác minh ba dòng stdout.
-2. Dùng `jar tf` kiểm tra class và resource paths trong JAR.
-3. Thêm duplicate resource như phần 10.3; xác nhận `processResources` FAIL.
-4. Xóa duplicate, chạy hai lần `clean jar` và so SHA-256.
-5. Thử đổi `stableVersion`/`version`, xem `processResources` được chạy lại và resource output thay đổi.
-6. Gắn timestamp vào generator rồi chạy hai lần với `--rerun-tasks`; quan sát khác bytes; khôi phục.
-7. Chạy test trên Windows/macOS/Linux nếu có, kiểm tra case-sensitive names và UTF-8.
+Complete Section 9, then:
+1. Run `./gradlew clean run --quiet` and verify the three stdout lines.
+2. Run `jar tf` to inspect class and resource paths in the JAR.
+3. Add the duplicate resource from Section 10.3; verify `processResources` FAILS.
+4. Remove the duplicate, run `clean jar` twice, and compare SHA-256 hashes.
+5. Change `stableVersion`/`version`, verify `processResources` re-runs and resource output updates.
+6. Inject a timestamp into the generator, run twice with `--rerun-tasks`, observe differing bytes, then revert.
+7. Test on Windows/macOS/Linux if available, verifying case-sensitive filenames and UTF-8.
 
-**Tiêu chí đạt:** Bạn chỉ rõ được file nào bị đọc sai encoding; phân biệt CWD path và Gradle Layout/Java classpath; chọn duplicates strategy theo policy; và chứng minh generated Java/resource output là hàm xác định của declared inputs.
+**Success criteria:** You can pinpoint which boundary decoded bytes with the wrong encoding; distinguish CWD paths from Gradle Layout and Java classpaths; select a duplicates strategy by policy; and prove generated Java/resource outputs are deterministic functions of declared inputs.
 
-## 17. Checklist trước khi đưa build vào CI
+## 17. Pre-CI Build Checklist
 
-- [ ] `JavaCompile.options.encoding` được đặt UTF-8 cho Java source.
-- [ ] Resource filtering chỉ áp cho known text files, có `filteringCharset='UTF-8'`.
-- [ ] Java runtime giải mã text rõ ràng, không nhầm `Properties.load(InputStream)` với UTF-8.
-- [ ] Không hard-code absolute machine paths hoặc dựa vào `new File(relative)`.
-- [ ] Resource path trong Java dùng classpath semantics nếu resource được đóng gói.
-- [ ] Kiểm tra file/folder name case trên Linux CI.
-- [ ] Dùng `layout.projectDirectory`/`layout.buildDirectory` và task file properties.
-- [ ] `processResources`/`Copy`/`Jar` có duplicate policy rõ; không dùng `EXCLUDE` như thuốc chữa không kiểm tra.
-- [ ] Các template inputs được khai, không filter binary assets.
-- [ ] Mỗi generator có một output location riêng dưới build directory.
-- [ ] Generated sources/resources nối bằng TaskProvider/output properties thay raw paths.
-- [ ] Generator không ghi timestamp/random/host path vào output nếu chưa có policy/input cố định.
-- [ ] Output files có encoding và newline ổn định.
-- [ ] Test build `UP-TO-DATE` và `--rerun-tasks` để phát hiện non-determinism.
-- [ ] Archives có reproducible timestamps/order policy; kiểm chứng SHA-256 khi cần.
-- [ ] Không ghi vào source tree trong `processResources`/generator actions.
-- [ ] Pin Gradle Wrapper, toolchain, generator plugin versions theo yêu cầu.
-- [ ] Lỗi CI được điều tra đúng pha thay vì xóa cache hoặc vô hiệu hóa checks bừa bãi.
+- [ ] `JavaCompile.options.encoding` set to UTF-8 for Java sources.
+- [ ] Resource filtering applied only to known text files with `filteringCharset='UTF-8'`.
+- [ ] Java runtime decodes text explicitly, never mistaking `Properties.load(InputStream)` for UTF-8.
+- [ ] No hardcoded machine absolute paths or reliance on `new File(relative)`.
+- [ ] Resource paths in Java use classpath semantics for packaged resources.
+- [ ] File/folder name casing verified for Linux CI.
+- [ ] Using `layout.projectDirectory`/`layout.buildDirectory` and typed task file properties.
+- [ ] `processResources`/`Copy`/`Jar` have explicit duplicate policies; no unexamined `EXCLUDE` workarounds.
+- [ ] Template inputs declared; binary assets never filtered.
+- [ ] Every generator owns its own output location under the build directory.
+- [ ] Generated sources/resources wired via `TaskProvider`/output properties rather than raw paths.
+- [ ] Generators write no timestamps/randomness/host paths unless backed by fixed policy/inputs.
+- [ ] Output files have consistent encoding and line endings.
+- [ ] Tested `UP-TO-DATE` and `--rerun-tasks` to detect non-determinism.
+- [ ] Archives configure reproducible timestamps/ordering; SHA-256 verified when needed.
+- [ ] No writes into the source tree during `processResources`/generator actions.
+- [ ] Gradle Wrapper, toolchains, and generator plugin versions pinned as required.
+- [ ] CI failures investigated at the failing phase instead of blindly wiping caches or disabling checks.
 
-## 18. Tài liệu Gradle chính thức
+## 18. Official Gradle Documentation
 
-- [Gradle — Working With Files](https://docs.gradle.org/current/userguide/working_with_files.html): paths, `CopySpec`, `from`/`into`, content filtering, charset, archive behaviors.
+- [Gradle — Working With Files](https://docs.gradle.org/current/userguide/working_with_files.html): paths, `CopySpec`, `from`/`into`, content filtering, charsets, archive behaviors.
 - [Gradle — Copy Task DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.Copy.html): `filteringCharset`, `filesMatching`, duplicates strategy.
 - [Gradle — ProcessResources DSL](https://docs.gradle.org/current/dsl/org.gradle.language.jvm.tasks.ProcessResources.html): Java resource copy semantics.
 - [Gradle — DuplicatesStrategy API](https://docs.gradle.org/current/javadoc/org/gradle/api/file/DuplicatesStrategy.html): `FAIL`/`EXCLUDE`/`INCLUDE`/`WARN`/`INHERIT`.
-- [Gradle — Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): generated sources, Java source sets và compile errors.
+- [Gradle — Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): generated sources, Java source sets, and compilation errors.
 - [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): `JavaCompile`, `processResources`, `jar`, Java toolchains.
-- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs, inferred dependencies, up-to-date and stale outputs.
+- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs, inferred dependencies, up-to-date checks, and stale outputs.
 - [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.register`, `tasks.named`, lazy providers.
-- [Gradle — Reproducible Builds](https://docs.gradle.org/current/userguide/best_practices_security.html): reproducible archives và binary integrity.
-- [Gradle — Jar DSL](https://docs.gradle.org/current/dsl/org.gradle.jvm.tasks.Jar.html): `preserveFileTimestamps` và `reproducibleFileOrder`.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): cacheable tasks và input normalization.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): tránh configuration-time side effects.
+- [Gradle — Reproducible Builds](https://docs.gradle.org/current/userguide/best_practices_security.html): reproducible archives and binary integrity.
+- [Gradle — Jar DSL](https://docs.gradle.org/current/dsl/org.gradle.jvm.tasks.Jar.html): `preserveFileTimestamps` and `reproducibleFileOrder`.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): cacheable tasks and input normalization.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): avoiding configuration-time side effects.

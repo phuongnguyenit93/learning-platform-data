@@ -1,49 +1,49 @@
-# Authentication và authorization của producer
+# Producer Authentication and Authorization
 
-## 1. Vì sao producer phải được xác thực và phân quyền?
+## 1. Why Must Producers Be Authenticated and Authorized?
 
-Trong hệ thống bất đồng bộ, producer là thành phần tạo và gửi message/event tới broker, queue, topic, exchange hoặc một API nhận sự kiện. Message có thể được xử lý sau vài mili giây hoặc vài giờ, qua nhiều worker và service. Khi message đã được broker chấp nhận, consumer thường xem nó như đầu vào để thực hiện nghiệp vụ.
+In an asynchronous system, a producer is the component that creates and sends messages/events to a broker, queue, topic, exchange, or an event-receiving API. A message may be processed milliseconds or hours later, across multiple workers and services. Once a message has been accepted by the broker, consumers typically treat it as input to execute business logic.
 
-Nếu producer bị giả mạo hoặc có quyền publish quá rộng, kẻ tấn công có thể tạo sự kiện giả, kích hoạt thanh toán/gửi thông báo, thay đổi trạng thái dữ liệu, làm nhiễu event stream hoặc đưa dữ liệu của tenant này sang tenant khác. Vì xử lý bất đồng bộ tách khỏi request ban đầu, việc truy ngược ai đã tạo message và vì sao message được chấp nhận cũng khó hơn nếu không lưu provenance ngay từ đầu.
+If a producer is spoofed or granted overly broad publish permissions, an attacker can forge events, trigger payments or notifications, alter data state, pollute the event stream, or move data from one tenant to another. Because asynchronous processing is decoupled from the initial request, tracing who created a message and why it was accepted is also harder if provenance is not recorded from the start.
 
-Các rủi ro thường gặp:
+Common risks include:
 
-- Một service không liên quan có thể publish vào topic chứa lệnh thanh toán hoặc thay đổi quyền.
-- Client gửi trường producerId, tenantId hoặc eventType tùy ý trong payload và server tin các trường đó.
-- Producer được phép ghi vào mọi topic hoặc exchange vì dùng chung một broker credential.
-- API xác thực người gọi nhưng không kiểm tra người đó có quyền phát sinh sự kiện cho object cụ thể.
-- Relay/outbox worker dùng credential quá rộng, khiến lỗi ở một luồng có thể phát message tới nhiều domain.
-- Consumer tin rằng message đến từ broker đồng nghĩa với việc producer đã được cấp quyền nghiệp vụ.
-- Message hợp lệ về schema nhưng giả mạo actor, tenant hoặc trạng thái nghiệp vụ.
+- An unrelated service can publish to a topic containing payment commands or permission changes.
+- A client sends arbitrary `producerId`, `tenantId`, or `eventType` fields in the payload and the server trusts those fields.
+- A producer is allowed to write to every topic or exchange because it shares a single broker credential.
+- The API authenticates the caller but does not check whether that caller is authorized to emit events for the specific object.
+- A relay/outbox worker uses overly broad credentials, allowing a bug in one flow to emit messages across multiple domains.
+- A consumer assumes that a message arriving from the broker means the producer was granted business authorization.
+- A message is schema-valid but spoofs the actor, tenant, or business state.
 
-Thiết kế đúng phải trả lời riêng bốn câu hỏi:
+A sound design must separately answer four questions:
 
-1. Ai đang gọi API hoặc mở kết nối broker?
-2. Principal/workload đó có quyền publish loại message nào, tới resource nào?
-3. Message đại diện cho hành động của actor hoặc tenant nào, và thông tin đó được xác minh ra sao?
-4. Consumer có thể xác minh nguồn gốc và tính toàn vẹn của message đến mức nào?
+1. Who is calling the API or opening the broker connection?
+2. Which message types and which resources is that principal/workload authorized to publish to?
+3. Which actor or tenant's action does the message represent, and how is that information verified?
+4. To what extent can the consumer verify the origin and integrity of the message?
 
-Authentication xác định danh tính. Authorization quyết định danh tính đó được publish gì, ở đâu và trong ngữ cảnh nào. Kiểm tra schema và business rule xác định message có hợp lệ về dữ liệu và trạng thái hay không. Các lớp này bổ sung cho nhau.
+Authentication establishes identity. Authorization decides what that identity may publish, where, and in what context. Schema validation and business rule checks determine whether the message is valid in terms of data and state. These layers complement one another.
 
-## 2. Phân biệt caller, producer workload và actor nghiệp vụ
+## 2. Distinguishing Caller, Producer Workload, and Business Actor
 
-Một luồng publish có thể có nhiều danh tính khác nhau:
+A publish flow may involve multiple distinct identities:
 
-| Danh tính | Ý nghĩa | Ví dụ |
+| Identity | Meaning | Example |
 |---|---|---|
-| Caller / client principal | Người hoặc ứng dụng gọi API | User, mobile app, partner client |
-| Producer workload | Service hoặc process thực sự gửi message | order-service, outbox-relay |
-| Business actor / subject | Người hoặc đối tượng mà hành động nghiệp vụ đại diện | User tạo đơn, merchant, hệ thống tự động |
-| Tenant context | Tổ chức sở hữu dữ liệu hoặc nghiệp vụ | tenant đã được xác minh |
-| Broker principal | Danh tính được broker xác thực cho kết nối publish | Service account hoặc workload identity |
+| Caller / client principal | The person or application calling the API | User, mobile app, partner client |
+| Producer workload | The service or process actually sending the message | order-service, outbox-relay |
+| Business actor / subject | The person or entity that the business action represents | User creating an order, merchant, automated system |
+| Tenant context | The organization owning the data or business operation | Verified tenant |
+| Broker principal | The identity authenticated by the broker for the publish connection | Service account or workload identity |
 
-Các danh tính này không nhất thiết giống nhau. Ví dụ, user Alice gọi API tạo đơn; order-service xác thực Alice, kiểm tra Alice có quyền tạo đơn trong tenant A, sau đó outbox relay dùng workload identity riêng để publish OrderCreated. Actor nghiệp vụ vẫn là Alice, producer workload là order-service/relay, tenant là A.
+These identities are not necessarily the same. For example, user Alice calls the create-order API; `order-service` authenticates Alice, verifies Alice has permission to create orders in tenant A, and then the outbox relay uses its own workload identity to publish `OrderCreated`. The business actor remains Alice, the producer workload is `order-service`/relay, and the tenant is A.
 
-Không gộp tất cả thành một trường producerId. Nếu consumer cần biết ai khởi tạo hành động, lưu actor đã được xác minh. Nếu cần biết service nào phát message, lưu producer workload. Nếu cần biết broker principal nào publish, lấy từ broker audit/connection identity. Không lấy các giá trị này từ payload do caller tự khai báo.
+Do not collapse all of these into a single `producerId` field. If the consumer needs to know who initiated the action, store the verified actor. If it needs to know which service emitted the message, store the producer workload. If it needs to know which broker principal published it, obtain that from broker audit/connection identity. Never take these values from caller-declared payload fields.
 
-## 3. Hai mô hình publish phổ biến
+## 3. Two Common Publish Models
 
-### 3.1 Client gọi API, service publish message
+### 3.1 Client Calls API, Service Publishes Message
 
 ~~~text
 Client
@@ -68,9 +68,9 @@ Message Broker
 Consumer
 ~~~
 
-Đây là mô hình phù hợp khi client bên ngoài không cần truy cập broker trực tiếp. API kiểm tra quyền nghiệp vụ; relay chỉ có quyền publish các event đã được ứng dụng tạo trong outbox. Client không được chọn broker topic tùy ý hoặc tự đặt producer identity.
+This model is appropriate when external clients do not need direct access to the broker. The API checks business permissions; the relay is only authorized to publish events created by the application in the outbox. Clients must not be allowed to choose arbitrary broker topics or set producer identity themselves.
 
-### 3.2 Service nội bộ publish trực tiếp vào broker
+### 3.2 Internal Service Publishes Directly to Broker
 
 ~~~text
 Producer service
@@ -85,57 +85,57 @@ Broker ACL: principal -> topic/exchange + publish
 Message Broker
 ~~~
 
-Trong mô hình này, broker xác thực workload và kiểm tra quyền truy cập resource. Ứng dụng vẫn phải thực hiện business authorization trước khi tạo message. Broker ACL chứng minh service được phép publish vào topic, không chứng minh service được phép thực hiện mọi hành động nghiệp vụ nằm trong message.
+In this model, the broker authenticates the workload and checks resource access permissions. The application must still perform business authorization before creating the message. A broker ACL proves the service is allowed to publish to a topic; it does not prove the service is authorized to perform every business action contained inside the message.
 
-## 4. Xác thực caller tại API nhận command
+## 4. Authenticating Callers at the Command-Receiving API
 
-Nếu producer bắt đầu từ một API HTTP, API phải xác thực caller theo cơ chế phù hợp:
+If a producer flow starts from an HTTP API, the API must authenticate the caller using an appropriate mechanism:
 
-- OAuth 2.0 access token với issuer, audience, expiry và scope rõ ràng.
-- OIDC identity cho user, kết hợp session/token verification.
-- API key cho partner hoặc application identity, có lifecycle, scope và quota.
-- mTLS hoặc workload identity cho service-to-service.
-- Chữ ký webhook/request nếu giao thức tích hợp yêu cầu xác minh nguồn gửi.
+- OAuth 2.0 access token with explicit issuer, audience, expiry, and scope.
+- OIDC identity for users, combined with session/token verification.
+- API key for partner or application identity, with lifecycle, scope, and quota controls.
+- mTLS or workload identity for service-to-service communication.
+- Webhook/request signature if the integration protocol requires sender verification.
 
-Không xem API key hoặc client ID là danh tính user cuối. Một partner client có thể đại diện cho nhiều người dùng hoặc tổ chức; cần xác định actor và tenant theo hợp đồng tích hợp.
+Do not treat an API key or client ID as an end-user identity. A partner client may represent multiple users or organizations; the actor and tenant must be determined according to the integration contract.
 
-Với JWT, xác minh chữ ký bằng key tin cậy, issuer, audience, expiration, not-before và thuật toán được cho phép. Không chọn thuật toán từ token một cách mù quáng, không tin claim chưa được xác minh và không dùng token dành cho service khác.
+For JWTs, verify the signature using trusted keys, as well as issuer, audience, expiration, not-before, and allowed algorithms. Do not blindly select the algorithm from the token, do not trust unverified claims, and do not accept tokens intended for another service.
 
-Scope như events:publish có thể cho phép gọi chức năng publish nói chung. Scope đó chưa đủ để cấp quyền phát mọi event hoặc thao tác trên mọi object. API vẫn phải kiểm tra resource và business action.
+A scope such as `events:publish` may authorize calling a general publish endpoint. That scope alone is not sufficient to grant permission to emit every event or operate on every object. The API must still check resource and business action permissions.
 
-## 5. Xác thực producer workload với broker
+## 5. Authenticating Producer Workloads with the Broker
 
-Broker cần biết workload nào đang mở kết nối và gửi message. Chọn cơ chế theo broker, môi trường và khả năng quản lý identity:
+The broker needs to know which workload is opening a connection and sending messages. Choose a mechanism based on the broker, environment, and identity management capabilities:
 
-| Cơ chế | Cách hoạt động | Lưu ý |
+| Mechanism | How It Works | Notes |
 |---|---|---|
-| mTLS | Broker xác minh client certificate và ánh xạ certificate identity tới principal | Quản lý CA, SAN, expiry, rotation và thu hồi |
-| SASL/SCRAM | Client chứng minh biết secret đã đăng ký | Secret cần lưu an toàn, rotation và giới hạn principal |
-| OAuth/OIDC token | Producer gửi access token có audience dành cho broker | Token ngắn hạn, refresh an toàn và kiểm tra scope/claims |
-| Cloud workload identity/IAM | Runtime cấp danh tính workload cho broker hoặc managed messaging service | Gắn role theo service account, không dùng role chung |
-| Username/password | Broker xác thực credential | Chỉ dùng khi cần, không hardcode hoặc chia sẻ giữa service |
+| mTLS | Broker verifies client certificate and maps certificate identity to a principal | Manage CA, SAN, expiry, rotation, and revocation |
+| SASL/SCRAM | Client proves knowledge of a registered secret | Secrets must be stored securely, rotated, and scoped per principal |
+| OAuth/OIDC token | Producer sends an access token with audience targeting the broker | Short-lived tokens, secure refresh, and scope/claims verification |
+| Cloud workload identity/IAM | Runtime issues a workload identity to the broker or managed messaging service | Attach roles per service account; avoid shared roles |
+| Username/password | Broker authenticates credentials | Use only when necessary; never hardcode or share across services |
 
-Không để broker public với anonymous publish nếu use case không yêu cầu. Nếu có endpoint public nhận message, phải có cơ chế xác thực và quota riêng; không suy ra rằng message có schema hợp lệ thì được phép gửi.
+Do not expose a public broker with anonymous publish enabled unless the use case explicitly requires it. If there is a public endpoint accepting messages, it must have dedicated authentication and quotas; do not infer that a schema-valid message is authorized to be sent.
 
-Credential của producer phải gắn với một workload cụ thể, có owner và có khả năng revoke. Tránh dùng một broker account chung cho mọi service vì audit sẽ không xác định được nguồn và khi một service bị xâm nhập, toàn bộ producer đều bị ảnh hưởng.
+Producer credentials must be bound to a specific workload, have an owner, and be revocable. Avoid using one shared broker account for all services, because audit logs will not identify the source and a compromise of one service will affect all producers.
 
-## 6. Authorization ở broker: quyền publish theo resource
+## 6. Authorization at the Broker: Resource-Based Publish Permissions
 
-Sau authentication, broker cần kiểm tra principal được phép thực hiện operation nào trên resource nào. Resource có thể là topic, queue, exchange, routing key, namespace, stream hoặc subscription.
+After authentication, the broker must verify which operations the principal is allowed to perform on which resources. Resources may include topics, queues, exchanges, routing keys, namespaces, streams, or subscriptions.
 
-Các quyền nên được tách:
+Permissions should be separated:
 
 - Connect/authenticate.
 - Publish/write message.
 - Consume/read message.
-- Create/delete topic, queue, exchange hoặc subscription.
-- Bind/unbind queue hoặc thay đổi routing.
-- Configure retention, partition, policy hoặc schema.
+- Create/delete topic, queue, exchange, or subscription.
+- Bind/unbind queues or modify routing.
+- Configure retention, partitions, policies, or schemas.
 - Admin/describe resource.
 
-Producer thông thường chỉ cần publish/write vào một tập resource cụ thể. Không cấp quyền consume, delete, create hoặc admin nếu service không cần. Quyền quản trị broker nên thuộc nhóm vận hành riêng, được audit và dùng credential riêng.
+A typical producer only needs publish/write permission on a specific set of resources. Do not grant consume, delete, create, or admin permissions if the service does not need them. Broker administration permissions should belong to a separate operations team, be audited, and use separate credentials.
 
-Ví dụ policy khái niệm:
+Conceptual policy example:
 
 ~~~text
 principal: service:order-service
@@ -150,43 +150,43 @@ deny:
   admin: *
 ~~~
 
-Đây là minh họa độc lập với cú pháp của Kafka, RabbitMQ hay cloud broker. Cần cấu hình bằng ACL/IAM thực tế của nền tảng.
+This is an illustration independent of Kafka, RabbitMQ, or cloud broker syntax. It must be configured using the platform's actual ACL/IAM mechanisms.
 
-Không cấp quyền publish theo wildcard rộng như events.* nếu service chỉ cần hai topic. Nếu dùng topic prefix theo tenant, phải kiểm tra broker hỗ trợ authorization theo prefix và không để producer tự chọn tenant prefix ngoài phạm vi.
+Do not grant publish permissions using broad wildcards such as `events.*` if the service only needs two topics. If using tenant-prefixed topics, verify that the broker supports prefix-based authorization and do not allow producers to choose tenant prefixes outside their scope.
 
-## 7. Quyền publish không đồng nghĩa quyền tạo mọi event
+## 7. Publish Permission Does Not Mean Permission to Emit Every Event
 
-Một service có thể được phép publish vào topic nhưng chỉ được phát một số event type. Ví dụ order-service được publish OrderCreated và OrderCancelled, không được giả mạo PaymentCaptured hoặc UserRoleChanged.
+A service may be allowed to publish to a topic yet only be permitted to emit certain event types. For example, `order-service` may publish `OrderCreated` and `OrderCancelled`, but must not spoof `PaymentCaptured` or `UserRoleChanged`.
 
-Kiểm tra ở application:
+Application-level checks:
 
-- Allowlist event type theo producer/service.
-- Map command nghiệp vụ tới event do server tạo.
-- Không nhận eventType tùy ý từ client rồi forward nguyên trạng.
-- Xác định schema/version được phép cho producer.
-- Kiểm tra actor, object, tenant và trạng thái nghiệp vụ.
-- Không cho producer tự chọn routing key hoặc partition key có thể vượt isolation boundary.
+- Allowlist event types per producer/service.
+- Map business commands to server-generated events.
+- Do not accept an arbitrary `eventType` from a client and forward it as-is.
+- Define allowed schemas/versions per producer.
+- Validate actor, object, tenant, and business state.
+- Do not allow producers to choose routing keys or partition keys that could cross isolation boundaries.
 
-Broker ACL thường giới hạn resource, không nhất thiết hiểu event type bên trong payload. Nếu nhiều loại event dùng chung topic, consumer và schema registry cần kiểm soát event type; producer service cũng phải giới hạn loại event nó tạo.
+Broker ACLs typically restrict resources and do not necessarily inspect event types inside the payload. If multiple event types share a topic, consumers and the schema registry must control event types; the producer service must also restrict the event types it creates.
 
-## 8. Object-level và business authorization trước khi publish
+## 8. Object-Level and Business Authorization Before Publishing
 
-Một access token hợp lệ và scope events:publish không chứng minh caller có quyền thực hiện hành động cụ thể. Trước khi tạo message, API cần kiểm tra:
+A valid access token and an `events:publish` scope do not prove the caller is authorized to perform a specific action. Before creating a message, the API must verify:
 
-1. Principal đã xác thực và còn hiệu lực.
-2. Principal có chức năng thực hiện command, ví dụ orders:create hoặc payments:refund.
-3. Object thuộc tenant/context phù hợp.
-4. Principal có quan hệ hoặc delegated permission trên object đó.
-5. Trạng thái nghiệp vụ cho phép chuyển đổi.
-6. Các field nhạy cảm được tính hoặc lấy từ server, không tin giá trị caller tự gửi.
+1. The principal is authenticated and still active.
+2. The principal has permission to execute the command, such as `orders:create` or `payments:refund`.
+3. The object belongs to the appropriate tenant/context.
+4. The principal has a relationship or delegated permission on that object.
+5. The business state permits the transition.
+6. Sensitive fields are computed or retrieved server-side, without trusting caller-supplied values.
 
-Ví dụ, user có thể có quyền tạo đơn trong tenant A nhưng không được hủy đơn thuộc tenant B. Việc publish OrderCancelled phải xảy ra sau khi service tải đơn theo tenant scope và xác minh user có quyền hủy ở trạng thái hiện tại.
+For example, a user may have permission to create orders in tenant A but not cancel orders belonging to tenant B. Publishing `OrderCancelled` must happen only after the service loads the order within tenant scope and verifies the user is authorized to cancel it in its current state.
 
-Không tạo event trước rồi hy vọng consumer kiểm tra quyền thay cho API. Consumer cần bảo vệ nghiệp vụ riêng, nhưng authorization ở producer giúp ngăn message trái phép ngay từ nguồn.
+Do not create the event first and hope the consumer will check permissions on behalf of the API. Consumers need their own business protections, but authorization at the producer stops unauthorized messages at the source.
 
-## 9. Không tin producerId, tenantId và actor trong payload
+## 9. Do Not Trust `producerId`, `tenantId`, and `actor` in the Payload
 
-Một message envelope có thể chứa:
+A message envelope may contain:
 
 ~~~json
 {
@@ -205,140 +205,140 @@ Một message envelope có thể chứa:
 }
 ~~~
 
-Envelope là ví dụ về cấu trúc dữ liệu, không phải bằng chứng xác thực. Producer phải dựng producerId từ workload identity, tenantId từ tenant context đã xác minh, actor từ principal/business context đã xác minh và occurredAt từ clock server. Không copy các giá trị tương ứng từ raw request.
+The envelope is a data structure example, not proof of authentication. The producer must construct `producerId` from the workload identity, `tenantId` from the verified tenant context, `actor` from the verified principal/business context, and `occurredAt` from the server clock. Never copy these values from the raw request.
 
-Consumer không nên tin producerId trong body chỉ vì broker principal có quyền publish. Khi cần audit mạnh, đối chiếu broker principal/connection identity với producer identity trong envelope hoặc dùng message signature có key riêng của producer.
+Consumers should not trust `producerId` in the body merely because the broker principal has publish permission. When strong auditing is required, cross-check the broker principal/connection identity against the producer identity in the envelope, or use a message signature backed by the producer's dedicated key.
 
-Nếu message được relay qua nhiều tầng, phân biệt original producer, current publisher/relay và actor. Relay không nên ghi đè original producer thành chính nó mà làm mất provenance.
+If a message is relayed across multiple tiers, distinguish the original producer, the current publisher/relay, and the actor. A relay should not overwrite the original producer with itself and lose provenance.
 
-## 10. Tenant isolation trong producer authorization
+## 10. Tenant Isolation in Producer Authorization
 
-Với multi-tenant system, tenant context phải được xác minh trước khi publish:
+In a multi-tenant system, the tenant context must be verified before publishing:
 
-- Lấy tenant từ membership/delegated grant đã xác minh hoặc resource được tải trong tenant scope.
-- Không tin tenantId trong body, query hoặc header nếu chưa kiểm tra quyền.
-- Giới hạn producer được publish vào tenant-specific topic/partition theo policy.
-- Không để tenant tự chọn topic, routing key hoặc namespace tùy ý.
-- Gắn tenant context vào outbox row và message envelope từ nguồn server-side.
-- Kiểm tra tenant context ở consumer trước khi đọc/ghi dữ liệu.
-- Đặt quota và rate limit theo tenant để tránh noisy neighbor.
+- Obtain the tenant from verified membership/delegated grants or from a resource loaded within tenant scope.
+- Do not trust `tenantId` in the body, query string, or headers without verifying authorization.
+- Restrict producers to publishing to tenant-specific topics/partitions according to policy.
+- Do not let tenants arbitrarily choose topics, routing keys, or namespaces.
+- Attach the tenant context to the outbox row and message envelope from server-side sources.
+- Verify the tenant context at the consumer before reading or writing data.
+- Enforce per-tenant quotas and rate limits to prevent noisy-neighbor issues.
 
-Nếu dùng topic riêng theo tenant, cần kiểm soát việc tạo topic và ánh xạ tenant-to-topic ở server. Nếu dùng topic chung, consumer phải áp dụng tenant filter và storage isolation; không dùng tenantId trong message làm điều kiện duy nhất để truy cập dữ liệu.
+If using dedicated per-tenant topics, control topic creation and tenant-to-topic mapping on the server. If using shared topics, consumers must enforce tenant filtering and storage isolation; never rely on `tenantId` in the message as the sole condition for data access.
 
-Tenant ID không phải secret. Bảo vệ đến từ việc xác minh membership và enforce isolation, không phải che giấu chuỗi tenant.
+A tenant ID is not a secret. Protection comes from verifying membership and enforcing isolation, not from hiding the tenant string.
 
-## 11. Delegation và publish thay mặt principal khác
+## 11. Delegation and Publishing on Behalf of Another Principal
 
-Một số hệ thống cho phép service publish thay mặt user, partner hoặc service khác. Đây là delegated publishing và cần thể hiện rõ:
+Some systems allow a service to publish on behalf of a user, partner, or another service. This is delegated publishing and must clearly represent:
 
-- Subject: danh tính mà hành động đại diện.
-- Actor: principal thực hiện hoặc khởi tạo hành động.
-- Producer: workload trực tiếp gửi message.
-- Delegation grant: ai đã cấp quyền, phạm vi nào, thời hạn bao lâu.
-- Audience: service/broker/consumer được phép nhận assertion.
+- Subject: the identity on whose behalf the action is performed.
+- Actor: the principal executing or initiating the action.
+- Producer: the workload directly sending the message.
+- Delegation grant: who granted the permission, with what scope, and for how long.
+- Audience: the service/broker/consumer authorized to accept the assertion.
 
-Không cho client gửi actorId hoặc subjectId tùy ý rồi đưa vào event. Service phải kiểm tra delegated grant, tenant membership và phạm vi action. Nếu dùng token exchange/on-behalf-of, token mới phải có audience, scope và lifetime phù hợp; không chuyển access token của user sang mọi service.
+Do not allow clients to send arbitrary `actorId` or `subjectId` values and insert them into events. The service must verify the delegated grant, tenant membership, and action scope. If using token exchange / on-behalf-of flows, the new token must have an appropriate audience, scope, and lifetime; do not forward the user's access token indiscriminately to every service.
 
-Consumer cần phân biệt service tự động thực hiện tác vụ với service thay mặt user. Audit trail nên giữ cả actor và producer để điều tra.
+Consumers need to distinguish an automated service performing a task from a service acting on behalf of a user. Audit trails should retain both the actor and the producer for investigation.
 
-## 12. Schema validation và kiểm soát message trước publish
+## 12. Schema Validation and Pre-Publish Message Controls
 
-Authorization không thay thế validation. Trước khi publish:
+Authorization does not replace validation. Before publishing:
 
-- Kiểm tra event type nằm trong allowlist.
-- Kiểm tra schema/version tương thích với topic.
-- Giới hạn message size, nesting depth, số phần tử và độ dài field.
-- Validate kiểu dữ liệu, enum, timestamp và identifier.
-- Từ chối field server-controlled mà caller cố ghi đè.
-- Không đưa credential, access token, password hoặc dữ liệu nhạy cảm không cần thiết vào event.
-- Dùng allowlist field hoặc mapping DTO để tránh mass assignment.
-- Kiểm tra reference tới object tồn tại và thuộc tenant hợp lệ.
+- Verify the event type is in the allowlist.
+- Verify the schema/version is compatible with the topic.
+- Limit message size, nesting depth, element count, and field lengths.
+- Validate data types, enums, timestamps, and identifiers.
+- Reject server-controlled fields that the caller attempts to overwrite.
+- Do not include credentials, access tokens, passwords, or unnecessary sensitive data in events.
+- Use field allowlists or DTO mapping to prevent mass assignment.
+- Verify referenced objects exist and belong to a valid tenant.
 
-Schema registry có thể kiểm soát compatibility và schema ID, nhưng schema hợp lệ không chứng minh producer có quyền phát event. Một payload PaymentCaptured đúng schema vẫn trái phép nếu producer không được phát event đó.
+A schema registry can enforce compatibility and schema IDs, but a valid schema does not prove the producer is authorized to emit the event. A schema-valid `PaymentCaptured` payload is still unauthorized if the producer is not permitted to emit that event.
 
-Nếu broker hoặc registry hỗ trợ subject-level permissions, chỉ cấp producer quyền đăng ký/ghi schema trong namespace cần thiết. Không cho mọi producer sửa schema dùng chung hoặc đổi compatibility policy.
+If the broker or registry supports subject-level permissions, only grant producers permission to register/write schemas in the required namespaces. Do not allow every producer to modify shared schemas or change compatibility policies.
 
-## 13. Message integrity và provenance end-to-end
+## 13. End-to-End Message Integrity and Provenance
 
-TLS/mTLS bảo vệ kênh giữa producer và broker. Broker authentication/ACL kiểm soát ai có thể publish. Tuy nhiên, nếu message đi qua relay, mirror, export/import hoặc nhiều broker, consumer có thể cần bằng chứng nguồn gốc ở cấp message.
+TLS/mTLS protects the channel between producer and broker. Broker authentication/ACLs control who can publish. However, if a message passes through relays, mirrors, export/import pipelines, or multiple brokers, consumers may need message-level proof of origin.
 
-Khi threat model yêu cầu, có thể ký envelope:
+When required by the threat model, envelopes can be signed:
 
-- Canonical serialization được định nghĩa rõ.
-- Signature bao phủ event ID, event type, producer identity, tenant, timestamp và payload hash.
-- Key ID cho phép chọn public key đúng.
-- Consumer xác minh chữ ký và trạng thái key.
-- Key rotation có giai đoạn overlap và thu hồi.
-- Signature version được ghi rõ để hỗ trợ migration.
+- Canonical serialization is clearly defined.
+- The signature covers event ID, event type, producer identity, tenant, timestamp, and payload hash.
+- Key ID allows selecting the correct public key.
+- Consumers verify the signature and key status.
+- Key rotation includes an overlap window and revocation support.
+- Signature version is explicitly recorded to support migration.
 
-Không tự thiết kế thuật toán chữ ký hoặc canonicalization. Dùng chuẩn/library đã được kiểm chứng và tránh ký một representation nhưng consumer lại diễn giải representation khác.
+Do not design custom signature algorithms or canonicalization schemes. Use vetted standards/libraries and avoid signing one representation while the consumer interprets a different representation.
 
-Message signature không thay thế broker ACL. Một producer bị cấp quyền sai vẫn có thể ký message giả bằng key hợp lệ của chính nó. Chữ ký chủ yếu chứng minh message không bị sửa và được tạo bởi holder của key tương ứng.
+Message signatures do not replace broker ACLs. A mis-authorized producer can still sign a forged message with its own valid key. A signature primarily proves that the message was not modified and was created by the holder of the corresponding key.
 
-## 14. Replay, duplicate và idempotency
+## 14. Replay, Duplicates, and Idempotency
 
-Một message hợp lệ có thể bị gửi lại do retry, redelivery, replay hoặc credential bị lạm dụng. Authentication không tự ngăn replay.
+A valid message may be resent due to retries, redelivery, replay, or credential abuse. Authentication alone does not prevent replay.
 
-Producer nên:
+Producers should:
 
-- Gán event ID duy nhất và ổn định cho một event logic.
-- Dùng idempotency key cho command/API có thể được client retry.
-- Không tạo event mới mỗi lần retry cùng một command nếu nghiệp vụ yêu cầu một kết quả duy nhất.
-- Ghi timestamp/sequence/version phù hợp với domain.
-- Dùng transactional outbox để tránh database commit thành công nhưng publish bị mất, hoặc publish trước khi transaction rollback.
+- Assign a unique and stable event ID to a logical event.
+- Use an idempotency key for commands/APIs that clients may retry.
+- Avoid generating a new event on each retry of the same command if business logic requires a single outcome.
+- Record domain-appropriate timestamps/sequences/versions.
+- Use the transactional outbox pattern to avoid committing to the database without publishing, or publishing before a transaction rolls back.
 
-Consumer cần idempotent handling hoặc deduplication theo event ID/aggregate version. Timestamp đơn lẻ không đủ chống replay vì message có thể được gửi lại trong thời hạn hợp lệ hoặc clock giữa các node lệch nhau.
+Consumers need idempotent handling or deduplication by event ID/aggregate version. A timestamp alone is insufficient against replay because messages can be replayed within the validity window or node clocks may drift.
 
-Nếu chữ ký có timestamp/nonce, xác minh replay window và lưu nonce/idempotency state theo chính sách. Không nhầm broker exactly-once semantics với authorization hoặc bảo đảm một business side effect chỉ xảy ra một lần trong mọi hệ thống ngoài broker.
+If signatures include a timestamp/nonce, verify the replay window and persist nonce/idempotency state according to policy. Do not confuse broker exactly-once semantics with authorization or a guarantee that a business side effect happens only once across all systems outside the broker.
 
-## 15. Transactional outbox và identity của relay
+## 15. Transactional Outbox and Relay Identity
 
-Với API cập nhật database rồi publish event, dual write có thể gây inconsistency:
+For APIs that update a database and then publish an event, dual writes can cause inconsistencies:
 
-- Database commit nhưng broker publish thất bại.
-- Broker publish thành công nhưng database transaction rollback.
+- The database commits, but broker publishing fails.
+- Broker publishing succeeds, but the database transaction rolls back.
 
-Transactional outbox ghi business change và event record trong cùng database transaction. Relay đọc outbox và publish tới broker.
+Transactional outbox writes the business change and the event record within the same database transaction. A relay reads the outbox and publishes to the broker.
 
-Phân quyền nên tách:
+Permissions should be separated:
 
-| Thành phần | Quyền cần có |
+| Component | Required Permissions |
 |---|---|
-| API/application | Xác thực caller, authorize command, ghi business data và outbox |
-| Outbox relay | Đọc/claim outbox cần thiết, publish tới tập topic đã duyệt |
-| Broker | Xác thực relay và enforce write ACL |
-| Consumer | Chỉ consume topic/subscription được cấp |
-| Schema registry | Producer chỉ đọc hoặc đăng ký schema trong namespace được phép |
+| API/application | Authenticate caller, authorize command, write business data and outbox |
+| Outbox relay | Read/claim required outbox rows, publish to approved topics |
+| Broker | Authenticate relay and enforce write ACLs |
+| Consumer | Consume only granted topics/subscriptions |
+| Schema registry | Producer only reads or registers schemas in allowed namespaces |
 
-Relay không cần quyền cập nhật business table tùy ý hoặc quyền admin broker. Nếu relay dùng chung cho nhiều domain, cân nhắc tách identity hoặc policy theo topic/domain để giảm blast radius.
+The relay does not need permission to update arbitrary business tables or broker admin permissions. If a relay is shared across multiple domains, consider separating identities or policies per topic/domain to reduce blast radius.
 
-Outbox row phải chứa tenant, event type và producer context được tạo trong transaction từ dữ liệu đã xác minh. Không cho caller ghi trực tiếp outbox table hoặc chỉ định topic tùy ý.
+The outbox row must contain tenant, event type, and producer context created within the transaction from verified data. Do not allow callers to write directly to the outbox table or specify arbitrary topics.
 
-## 16. Phân quyền producer trên các loại broker
+## 16. Producer Authorization Across Broker Types
 
-Tên ACL và semantics khác nhau theo nền tảng. Hãy ánh xạ quyền theo resource và operation thực tế:
+ACL names and semantics vary by platform. Map permissions to actual resources and operations:
 
-| Broker model | Resource/operation cần xem xét |
+| Broker Model | Resources/Operations to Consider |
 |---|---|
 | Kafka-like log broker | Principal, cluster, topic, WRITE/READ/CREATE/DESCRIBE, transactional ID, consumer group |
 | RabbitMQ-like broker | User, vhost, exchange write, queue read, configure, routing/binding permissions |
 | Cloud pub/sub | Project/namespace, topic publish, subscription consume, service account/IAM role |
 | AMQP/message service | Namespace, entity/topic/queue, send/listen/manage |
 
-Không sao chép một policy giữa broker khác nhau chỉ vì chúng đều gọi resource là topic. Ví dụ quyền publish vào exchange có thể khác quyền gửi vào queue; routing key và binding có thể ảnh hưởng đường message.
+Do not copy a policy between different brokers simply because both call a resource a "topic." For example, permission to publish to an exchange may differ from permission to send to a queue; routing keys and bindings can affect message routing.
 
-Đặt quyền cụ thể:
+Set granular permissions:
 
-- Producer chỉ publish vào topic/exchange đã định.
-- Không cấp consume nếu producer không cần đọc.
-- Không cấp create/delete/configure cho runtime producer.
-- Giới hạn transactional ID hoặc producer identity nếu broker hỗ trợ.
-- Giới hạn consumer group ở role consumer, không gộp vào producer.
-- Tách quyền schema registry khỏi quyền publish nếu nền tảng cho phép.
+- Producers only publish to designated topics/exchanges.
+- Do not grant consume if the producer does not need to read.
+- Do not grant create/delete/configure to runtime producers.
+- Restrict transactional IDs or producer identities if supported by the broker.
+- Keep consumer group permissions on consumer roles rather than bundling them with producers.
+- Separate schema registry permissions from publish permissions where the platform allows.
 
-## 17. Ví dụ Java: kiểm tra quyền trước khi tạo event
+## 17. Java Example: Checking Permissions Before Creating an Event
 
-Ví dụ pseudo-code:
+Pseudo-code example:
 
 ~~~java
 public OrderResponse createOrder(
@@ -380,20 +380,20 @@ public OrderResponse createOrder(
 }
 ~~~
 
-Ví dụ minh họa luồng, các API repository/policy phụ thuộc framework. Điểm quan trọng:
+This example illustrates the flow; actual repository/policy APIs depend on the framework. Key takeaways:
 
-- requestedTenant chỉ là tenant user chọn; membership được xác minh.
-- Customer được tải trong tenant scope.
-- Quyền nghiệp vụ được kiểm tra trước khi tạo event.
-- Event type, producer và actor do server gán.
-- Outbox được ghi cùng transaction với business change.
-- Relay dùng identity riêng để publish.
+- `requestedTenant` is only the tenant selected by the user; membership is verified.
+- The customer is loaded within the tenant scope.
+- Business permissions are checked before creating the event.
+- Event type, producer, and actor are assigned by the server.
+- The outbox row is written in the same transaction as the business change.
+- The relay uses its own identity to publish.
 
-Không tạo message từ raw request DTO rồi gửi nguyên payload sang broker.
+Never build messages from raw request DTOs and forward the raw payload directly to the broker.
 
-## 18. Ví dụ policy phân quyền producer
+## 18. Producer Authorization Policy Example
 
-Một policy registry có thể mô tả quyền ở nhiều lớp:
+A policy registry can describe permissions across multiple layers:
 
 ~~~yaml
 producer:
@@ -412,144 +412,144 @@ producer:
   credentialAudience: messaging-broker
 ~~~
 
-Đây là cấu trúc policy minh họa, không phải schema chuẩn của broker. Cần triển khai bằng ACL/IAM và application policy phù hợp.
+This is an illustrative policy structure, not a standard broker schema. It must be implemented using appropriate ACL/IAM rules and application policies.
 
-Policy phải được review như code: có owner, version, approval, test deny-by-default và audit thay đổi. Tránh quyền wildcard cho toàn namespace chỉ để một service mới hoạt động nhanh.
+Policies must be reviewed like code: with owners, versions, approvals, deny-by-default tests, and change audits. Avoid namespace-wide wildcard permissions just to get a new service running quickly.
 
-## 19. Xử lý lỗi authentication và authorization
+## 19. Handling Authentication and Authorization Errors
 
-Phân biệt lỗi ở API và broker:
+Distinguish errors at the API and the broker:
 
-| Tình huống | Xử lý |
+| Scenario | Handling |
 |---|---|
-| Caller không có credential hoặc token sai | API trả 401 theo contract |
-| Caller hợp lệ nhưng không có quyền command/object | API trả 403 hoặc 404 theo chính sách che giấu resource |
-| Tenant membership không hợp lệ | Từ chối trước khi ghi business change/outbox |
-| Producer workload không xác thực được broker | Relay ghi lỗi vận hành, retry có giới hạn và cảnh báo |
-| Broker xác thực thành công nhưng ACL từ chối topic | Không retry vô hạn; báo cấu hình/quyền sai |
-| Schema/event type không hợp lệ | Từ chối trước publish hoặc đưa vào quarantine theo policy |
-| Broker tạm unavailable | Retry/backoff qua outbox; không báo publish thành công khi chưa được broker xác nhận |
+| Caller lacks credentials or has an invalid token | API returns 401 according to contract |
+| Caller is valid but lacks command/object permission | API returns 403 or 404 per resource-hiding policy |
+| Invalid tenant membership | Reject before writing business changes or outbox rows |
+| Producer workload fails broker authentication | Relay logs operational error, retries with limits, and alerts |
+| Broker authenticates successfully but ACL denies topic | Do not retry indefinitely; report misconfiguration/permission error |
+| Invalid schema or event type | Reject before publishing or quarantine according to policy |
+| Broker temporarily unavailable | Retry with backoff via outbox; do not report publish success before broker confirmation |
 
-Không trả thông tin credential, ACL chi tiết, topic nội bộ hoặc broker endpoint trong lỗi gửi cho caller. API có thể trả operation ID nếu command đã được chấp nhận bền vững, nhưng phải phân biệt rõ command đã commit với event đã được broker publish.
+Never return credentials, detailed ACL rules, internal topic names, or broker endpoints in error responses to callers. The API may return an operation ID if the command has been durably accepted, but it must clearly distinguish a committed command from a broker-published event.
 
-## 20. Audit và quan sát producer
+## 20. Auditing and Observing Producers
 
-Audit cần trả lời được ai đã khởi tạo command, service nào publish, message nào được gửi, tenant nào liên quan và policy nào đã áp dụng.
+Auditing must answer who initiated the command, which service published it, which message was sent, which tenant was involved, and which policy was applied.
 
-Các trường nên có:
+Recommended fields:
 
 - Request/correlation ID.
-- Principal subject/client ID đã xác minh.
-- Producer workload identity và broker principal.
-- Tenant context đã xác minh.
-- Event ID, event type, schema version và topic/resource.
-- Object/aggregate ID ở dạng phù hợp.
-- Authorization decision và policy version.
-- Publish attempt, broker acknowledgement, retry count và kết quả cuối.
-- Actor/delegation context nếu message được phát thay mặt user/service khác.
+- Verified principal subject/client ID.
+- Producer workload identity and broker principal.
+- Verified tenant context.
+- Event ID, event type, schema version, and topic/resource.
+- Object/aggregate ID in an appropriate format.
+- Authorization decision and policy version.
+- Publish attempts, broker acknowledgement, retry count, and final outcome.
+- Actor/delegation context if the message was emitted on behalf of another user or service.
 
-Không log access token, API key, password, private key hoặc toàn bộ payload nhạy cảm. Nếu cần forensic payload, dùng storage/audit riêng với encryption, access control và retention rõ ràng.
+Do not log access tokens, API keys, passwords, private keys, or full sensitive payloads. If forensic payloads are needed, use separate storage/audit systems with encryption, access controls, and explicit retention.
 
-Theo dõi:
+Monitor for:
 
-- Principal lạ hoặc producer mới kết nối broker.
-- Producer publish vào topic ngoài allowlist.
-- ACL deny tăng hoặc thay đổi quyền bất thường.
-- Event type/tenant không khớp producer policy.
-- Publish rate/byte vượt quota.
-- Message signature/schema validation failure.
-- Outbox backlog, retry và dead-letter tăng đột biến.
-- Một producer phát nhiều event cho object/tenant không thuộc phạm vi.
+- Unknown principals or new producers connecting to the broker.
+- Producers publishing to topics outside their allowlist.
+- Spikes in ACL denials or unusual permission changes.
+- Event types or tenants mismatching the producer policy.
+- Publish rate or byte volume exceeding quotas.
+- Message signature or schema validation failures.
+- Sudden spikes in outbox backlog, retries, and dead-letter queues.
+- A single producer emitting many events for out-of-scope objects or tenants.
 
-## 21. Kiểm thử authentication và authorization của producer
+## 21. Testing Producer Authentication and Authorization
 
-Kiểm thử phải bao gồm cả API boundary, broker ACL và consumer behavior:
+Testing must cover the API boundary, broker ACLs, and consumer behavior:
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected Result |
 |---|---|---|
-| Missing credential | Gọi API không token hoặc mở broker connection anonymous | Bị từ chối |
-| Invalid token | Sai chữ ký, issuer, audience hoặc expiry | Bị từ chối |
-| Wrong workload identity | Service A dùng credential của service B | Không xác thực được hoặc bị policy từ chối |
-| Topic boundary | Producer publish vào topic ngoài allowlist | Broker từ chối |
-| Wildcard privilege | Producer thử create/delete/admin | Bị từ chối |
-| Event type spoofing | Producer/API client tự đặt eventType trái policy | API không tạo event hoặc consumer reject |
-| Producer ID spoofing | Payload khai báo producer khác | Producer identity lấy từ workload, không từ payload |
-| Tenant spoofing | Payload/header chọn tenant không có membership | Không ghi outbox/publish |
-| Object authorization | Caller có scope nhưng không có quyền object | Bị từ chối trước side effect |
-| State transition | Publish event cho object sai trạng thái | Business policy từ chối |
-| Schema mismatch | Field/size/version sai | Bị từ chối hoặc quarantine |
-| Delegation | Actor/subject ngoài grant hoặc grant hết hạn | Bị từ chối |
-| Credential rotation | Xoay key/certificate/token | Producer chuyển đổi không gián đoạn ngoài kế hoạch |
-| Revocation | Revoke producer principal | Kết nối/publish mới bị chặn trong thời gian kỳ vọng |
-| Relay identity | Relay thử publish topic domain khác | ACL từ chối |
-| Replay/duplicate | Retry cùng command/event ID | Không tạo business side effect trùng |
-| Outbox failure | DB commit/broker publish lỗi ở các thời điểm khác nhau | Không mất hoặc nhân đôi event logic |
-| Direct broker access | Client bên ngoài thử kết nối broker | Network/auth policy chặn |
+| Missing credential | Call API without token or open anonymous broker connection | Rejected |
+| Invalid token | Invalid signature, issuer, audience, or expiry | Rejected |
+| Wrong workload identity | Service A uses Service B's credentials | Authentication fails or policy rejects |
+| Topic boundary | Producer publishes to a topic outside allowlist | Broker rejects |
+| Wildcard privilege | Producer attempts create/delete/admin | Rejected |
+| Event type spoofing | Producer/API client sets unauthorized `eventType` | API does not create event or consumer rejects |
+| Producer ID spoofing | Payload declares a different producer | Producer identity taken from workload, not payload |
+| Tenant spoofing | Payload/header selects a tenant without membership | Outbox/publish does not occur |
+| Object authorization | Caller has scope but lacks object permission | Rejected before side effects |
+| State transition | Publish event for object in invalid state | Business policy rejects |
+| Schema mismatch | Invalid field, size, or version | Rejected or quarantined |
+| Delegation | Actor/subject outside grant or expired grant | Rejected |
+| Credential rotation | Rotate key/certificate/token | Producer transitions without unplanned downtime |
+| Revocation | Revoke producer principal | New connections/publishes blocked within expected window |
+| Relay identity | Relay attempts to publish to another domain's topic | ACL rejects |
+| Replay/duplicate | Retry same command/event ID | Does not produce duplicate business side effects |
+| Outbox failure | DB commit/broker publish fails at different points | Logical events neither lost nor duplicated |
+| Direct broker access | External client attempts to connect to broker | Network/auth policy blocks |
 
-### 21.1 Kiểm thử negative permission
+### 21.1 Negative Permission Testing
 
-Không chỉ kiểm tra producer hợp lệ publish thành công. Với mỗi quyền được cấp, thử các quyền lân cận không được cấp: topic khác, consume, create, delete, configure, admin và tenant khác. Đây là cách phát hiện ACL wildcard hoặc role thừa.
+Do not only test that a valid producer can publish successfully. For every granted permission, test adjacent ungranted permissions: other topics, consume, create, delete, configure, admin, and other tenants. This is how wildcard ACLs or excessive roles are caught.
 
-### 21.2 Kiểm thử rotation và outage
+### 21.2 Rotation and Outage Testing
 
-Mô phỏng certificate/token hết hạn, secret bị revoke, broker unavailable và schema registry unavailable. Xác nhận producer refresh credential an toàn, không log secret, retry có backoff, không đánh dấu publish thành công trước acknowledgement và có thể phục hồi từ outbox.
+Simulate expired certificates/tokens, revoked secrets, unavailable brokers, and unavailable schema registries. Verify that the producer refreshes credentials safely, does not log secrets, retries with backoff, does not mark publish as successful before acknowledgement, and can recover from the outbox.
 
-## 22. Các lỗi thiết kế thường gặp
+## 22. Common Design Mistakes
 
-1. **Chỉ xác thực API caller:** quên xác thực workload thực sự kết nối broker.
-2. **Chỉ dựa vào broker ACL:** producer có thể publish event trái business rule dù được ghi vào topic.
-3. **Một credential dùng chung:** không xác định được service nguồn và blast radius quá lớn.
-4. **Wildcard publish:** service có thể giả mạo event của domain khác.
-5. **Tin producerId/tenantId trong payload:** cho phép spoofing.
-6. **Scope publish quá rộng:** scope chung bị dùng thay object-level authorization.
-7. **Cho client chọn topic/routing key:** client điều khiển đường message.
-8. **Không tách producer và consumer role:** một credential vừa ghi vừa đọc dữ liệu không cần thiết.
-9. **Relay có quyền admin:** compromise relay ảnh hưởng toàn broker.
-10. **Không kiểm tra tenant/object/state trước outbox:** event trái phép đã được tạo.
-11. **Schema hợp lệ được xem là message đáng tin:** bỏ qua authentication/provenance.
-12. **Exactly-once được xem là chống replay/business duplicate:** side effect ngoài broker vẫn có thể lặp.
-13. **Credential không có rotation/revoke:** secret bị lộ nhưng không thể vô hiệu hóa nhanh.
-14. **Không audit broker principal:** khó điều tra ai publish message.
+1. **Authenticating only the API caller:** forgetting to authenticate the workload actually connecting to the broker.
+2. **Relying solely on broker ACLs:** a producer can publish events violating business rules even when allowed to write to the topic.
+3. **One shared credential:** impossible to identify the source service and the blast radius is too large.
+4. **Wildcard publish permissions:** services can spoof events from other domains.
+5. **Trusting `producerId`/`tenantId` in the payload:** enables spoofing.
+6. **Overly broad publish scopes:** a generic scope is used in place of object-level authorization.
+7. **Letting clients choose topics/routing keys:** clients control message routing.
+8. **Not separating producer and consumer roles:** a single credential both writes and reads unnecessary data.
+9. **Giving the relay admin permissions:** compromising the relay affects the entire broker.
+10. **Not checking tenant/object/state before writing to the outbox:** unauthorized events are already created.
+11. **Treating a valid schema as a trusted message:** bypasses authentication/provenance.
+12. **Treating exactly-once as replay/business-duplicate protection:** side effects outside the broker can still repeat.
+13. **Credentials without rotation/revocation:** leaked secrets cannot be invalidated quickly.
+14. **Not auditing the broker principal:** hard to investigate who published a message.
 
-## 23. Quy trình thiết kế producer security
+## 23. Producer Security Design Process
 
-Với mỗi producer:
+For each producer:
 
-1. Xác định caller, workload producer, actor nghiệp vụ, tenant và broker principal.
-2. Chọn authentication phù hợp cho API caller và broker connection.
-3. Tạo identity riêng cho từng service/relay; tránh shared credential.
-4. Cấp broker ACL theo đúng topic/resource và operation cần thiết.
-5. Cấp application permission theo event type, command, object, tenant và state transition.
-6. Xác minh delegated actor/subject nếu publish thay mặt principal khác.
-7. Dựng event envelope từ server-side context; không tin identity field trong payload.
-8. Validate schema, version, event type, size, data classification và routing.
-9. Dùng outbox khi cần atomicity giữa business transaction và publish.
-10. Thiết kế idempotency, event ID, replay handling và retry budget.
-11. Quản lý credential ngắn hạn, rotation, revocation và secret storage.
-12. Bảo vệ provenance/integrity end-to-end nếu threat model yêu cầu.
-13. Audit producer identity, broker principal, tenant, event và policy decision.
-14. Kiểm thử quyền được cấp lẫn quyền bị từ chối, gồm outage/rotation.
-15. Review ACL và producer inventory định kỳ khi service hoặc topic thay đổi.
+1. Identify the caller, producer workload, business actor, tenant, and broker principal.
+2. Choose appropriate authentication for API callers and broker connections.
+3. Create dedicated identities per service/relay; avoid shared credentials.
+4. Grant broker ACLs strictly for the required topics/resources and operations.
+5. Enforce application permissions by event type, command, object, tenant, and state transition.
+6. Verify delegated actors/subjects when publishing on behalf of another principal.
+7. Build the event envelope from server-side context; never trust identity fields in the payload.
+8. Validate schema, version, event type, size, data classification, and routing.
+9. Use an outbox when atomicity between business transactions and publishing is needed.
+10. Design idempotency, event IDs, replay handling, and retry budgets.
+11. Manage short-lived credentials, rotation, revocation, and secret storage.
+12. Protect end-to-end provenance/integrity if required by the threat model.
+13. Audit producer identity, broker principal, tenant, event, and policy decisions.
+14. Test both allowed and denied permissions, including outages and rotation.
+15. Review ACLs and producer inventories periodically when services or topics change.
 
-## 24. Checklist rà soát
+## 24. Review Checklist
 
-- [ ] Đã phân biệt caller, producer workload, business actor, tenant và broker principal.
-- [ ] API caller được xác thực bằng token/session/API key/mTLS phù hợp.
-- [ ] Producer workload có identity riêng; không dùng credential chung cho nhiều service.
-- [ ] Broker authentication được bật; anonymous publish bị tắt trừ khi có thiết kế riêng.
-- [ ] Broker ACL chỉ cấp publish vào resource/topic/exchange cần thiết.
-- [ ] Producer không có quyền consume, create, delete hoặc admin nếu không cần.
-- [ ] Application kiểm tra command, event type, object, tenant và trạng thái nghiệp vụ.
-- [ ] Producer ID, actor, tenant và timestamp trong envelope được dựng từ context server-side.
-- [ ] Client không tự chọn topic, routing key hoặc partition vượt policy.
-- [ ] Schema/version/size và data minimization được kiểm tra trước publish.
-- [ ] Delegated publishing có actor, subject, grant, audience và expiry rõ ràng.
-- [ ] Relay/outbox dùng identity và ACL riêng, không có quyền admin.
-- [ ] Event ID/idempotency và retry xử lý duplicate/replay đúng nghiệp vụ.
-- [ ] Credential có nơi lưu an toàn, rotation và revocation.
-- [ ] Message signature được dùng khi cần provenance/integrity và theo chuẩn đã kiểm chứng.
-- [ ] Audit liên kết request, principal, workload, broker principal, tenant và event ID.
-- [ ] Có negative tests cho topic khác, tenant khác, event type giả và quyền admin.
-- [ ] Có test rotation, revoke, broker outage, outbox recovery và direct broker access.
+- [ ] Caller, producer workload, business actor, tenant, and broker principal are clearly distinguished.
+- [ ] API callers are authenticated using appropriate tokens, sessions, API keys, or mTLS.
+- [ ] Producer workloads have dedicated identities; no shared credentials across multiple services.
+- [ ] Broker authentication is enabled; anonymous publish is disabled unless explicitly designed for.
+- [ ] Broker ACLs grant publish only to required resources/topics/exchanges.
+- [ ] Producers do not have consume, create, delete, or admin permissions unless required.
+- [ ] Application checks command, event type, object, tenant, and business state.
+- [ ] Producer ID, actor, tenant, and timestamp in the envelope are constructed from server-side context.
+- [ ] Clients cannot arbitrarily choose topics, routing keys, or partitions beyond policy.
+- [ ] Schema/version/size and data minimization are checked before publishing.
+- [ ] Delegated publishing has explicit actor, subject, grant, audience, and expiry.
+- [ ] Relays/outboxes use dedicated identities and ACLs without admin permissions.
+- [ ] Event ID/idempotency and retries handle duplicates/replays according to business rules.
+- [ ] Credentials have secure storage, rotation, and revocation.
+- [ ] Message signatures are used when provenance/integrity is needed and follow vetted standards.
+- [ ] Audits link request, principal, workload, broker principal, tenant, and event ID.
+- [ ] Negative tests exist for other topics, other tenants, spoofed event types, and admin permissions.
+- [ ] Tests cover rotation, revocation, broker outage, outbox recovery, and direct broker access.
 
-Producer security cần được thực thi ở cả API/application và broker. API xác minh caller cùng quyền nghiệp vụ trên object/tenant; broker xác minh workload cùng quyền publish trên topic/resource; envelope giữ provenance được dựng từ nguồn tin cậy; relay có identity và quyền tối thiểu. Khi các lớp này nhất quán, message bất đồng bộ có thể được truy nguyên và chỉ được tạo bởi producer được phép trong đúng ngữ cảnh nghiệp vụ.
+Producer security must be enforced at both the API/application and the broker. The API verifies the caller and business permissions on objects/tenants; the broker verifies the workload and publish permissions on topics/resources; the envelope preserves provenance built from trusted sources; and the relay operates with its own identity and least privilege. When these layers are consistent, asynchronous messages remain traceable and can only be created by authorized producers in the proper business context.

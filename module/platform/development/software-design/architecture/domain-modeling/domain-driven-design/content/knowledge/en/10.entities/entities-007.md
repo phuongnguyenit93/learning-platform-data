@@ -1,51 +1,51 @@
-# Phân biệt hai thực thể có cùng thuộc tính nhưng khác danh tính
+# Distinguishing Two Entities with Identical Attributes but Different Identities
 
-Trong Domain-Driven Design (DDD), **entity (thực thể)** là một đối tượng nghiệp vụ được nhận diện và theo dõi xuyên suốt vòng đời bằng danh tính của nó. Các thuộc tính của entity có thể thay đổi, nhưng entity vẫn là đối tượng đó nếu danh tính không đổi và nghiệp vụ không xác định rằng nó đã kết thúc hoặc được thay thế.
+In Domain-Driven Design (DDD), an **entity** is a business object identified and tracked throughout its lifecycle by its identity. An entity's attributes may change, yet the entity remains that same object as long as its identity does not change and the business has not determined that it has ended or been replaced.
 
-Điều này dẫn đến một điểm dễ nhầm: hai entity có thể có cùng toàn bộ giá trị thuộc tính tại một thời điểm nhưng vẫn là hai entity khác nhau. Hai khách hàng có cùng tên và địa chỉ không nhất thiết là một khách hàng. Hai đơn hàng có cùng người mua, mặt hàng, số lượng và tổng tiền vẫn có thể là hai lần đặt hàng riêng. Ngược lại, một khách hàng đổi địa chỉ hoặc số điện thoại vẫn có thể là cùng một khách hàng.
+This leads to an easy point of confusion: two entities can share the exact same attribute values at a point in time and still be two different entities. Two customers with the same name and address are not necessarily one customer. Two orders with the same buyer, items, quantities, and total amount can still be two separate placements. Conversely, a customer changing their address or phone number can still be the same customer.
 
-Vì vậy, khi mô hình hóa entity, nhóm cần phân biệt **danh tính (identity)** với **giá trị thuộc tính (attribute values)**. Danh tính trả lời “đây là đối tượng nào?”, còn thuộc tính mô tả “đối tượng này hiện có những đặc điểm gì?”. Bài học này giải thích cách nhận diện danh tính, phân biệt entity với value object, xử lý trường hợp trùng thuộc tính và thể hiện ngữ nghĩa đó trong mã nguồn.
+Therefore, when modeling entities, the team needs to distinguish **identity** from **attribute values**. Identity answers "which object is this?", while attributes describe "what characteristics does this object currently have?". This lesson explains how to recognize identity, distinguish entities from value objects, handle cases of matching attributes, and express that semantics in code.
 
-## 1. Danh tính và thuộc tính là hai khái niệm khác nhau
+## 1. Identity and Attributes Are Two Different Concepts
 
-Một entity thường có nhiều thuộc tính như tên, trạng thái, địa chỉ, ngày tạo hoặc số tiền. Những thuộc tính này giúp mô tả entity, nhưng không phải thuộc tính nào cũng xác định entity đó là ai.
+An entity typically has many attributes such as name, status, address, creation date, or monetary amount. These attributes help describe the entity, yet not every attribute defines who or which object the entity is.
 
-Ví dụ, một khách hàng có thể được mô tả bằng:
+For example, a customer can be described by:
 
-- Mã khách hàng.
-- Tên hiển thị.
-- Ngày sinh hoặc ngày thành lập.
-- Địa chỉ liên hệ.
-- Số điện thoại và email.
-- Trạng thái quan hệ với doanh nghiệp.
+- Customer code.
+- Display name.
+- Date of birth or founding date.
+- Contact address.
+- Phone number and email.
+- Business relationship status.
 
-Trong đó, tên, địa chỉ, số điện thoại và email có thể thay đổi. Mã khách hàng thường được dùng để nhận diện bản ghi khách hàng xuyên suốt vòng đời. Nếu khách hàng chuyển nhà, việc cập nhật địa chỉ không tạo ra một khách hàng hoàn toàn mới.
+Among these, name, address, phone number, and email can change. The customer code is typically used to identify the customer record across its lifecycle. If the customer moves, updating the address does not create an entirely new customer.
 
-Hãy phân biệt hai câu hỏi:
+Distinguish two questions:
 
-- **Danh tính:** Đối tượng này là ai hoặc là đối tượng nào trong mô hình?
-- **Thuộc tính:** Đối tượng đó đang có những giá trị và trạng thái nào?
+- **Identity:** Who or which object is this in the model?
+- **Attributes:** What values and state does that object currently have?
 
-Nếu dùng toàn bộ thuộc tính làm căn cứ xác định entity, bất kỳ thay đổi nào cũng có thể khiến hệ thống xem entity cũ biến mất và entity mới xuất hiện. Điều đó làm mất tính liên tục của lịch sử, quan hệ và các giao dịch đã phát sinh.
+If all attributes are used as the basis for identifying an entity, any change could cause the system to treat the old entity as gone and a new entity as having appeared. That breaks the continuity of history, relationships, and transactions that have occurred.
 
-## 2. Hai entity cùng thuộc tính vẫn có thể khác nhau
+## 2. Two Entities with Identical Attributes Can Still Be Different
 
-Giả sử một cửa hàng có hai khách hàng cùng tên “Nguyễn An”, cùng ngày sinh và cùng địa chỉ. Hai người có thể là hai cá nhân khác nhau. Nếu hệ thống dùng tổ hợp tên, ngày sinh và địa chỉ làm danh tính, nó có thể gộp nhầm hồ sơ của họ.
+Suppose a store has two customers named "Nguyễn An" with the same date of birth and the same address. The two people can be two distinct individuals. If the system used the combination of name, date of birth, and address as identity, it might mistakenly merge their profiles.
 
-Tương tự, một khách hàng có thể đặt cùng một giỏ hàng hai lần. Hai đơn hàng có thể có:
+Similarly, a customer can place the same shopping cart twice. Two orders can have:
 
-| Thuộc tính | Đơn hàng A | Đơn hàng B |
+| Attribute | Order A | Order B |
 | --- | --- | --- |
-| Khách hàng | CUST-100 | CUST-100 |
-| Sản phẩm | SKU-01 | SKU-01 |
-| Số lượng | 2 | 2 |
-| Đơn giá | 150.000 VND | 150.000 VND |
-| Tổng tiền | 300.000 VND | 300.000 VND |
-| Danh tính đơn hàng | ORD-501 | ORD-502 |
+| Customer | CUST-100 | CUST-100 |
+| Product | SKU-01 | SKU-01 |
+| Quantity | 2 | 2 |
+| Unit price | 150,000 VND | 150,000 VND |
+| Total amount | 300,000 VND | 300,000 VND |
+| Order identity | ORD-501 | ORD-502 |
 
-Các thuộc tính nghiệp vụ được liệt kê giống nhau, nhưng hai lần đặt hàng là hai giao dịch độc lập. Chúng có thể được thanh toán, hủy, giao hoặc hoàn tiền theo những diễn biến khác nhau. Gộp chúng thành một entity sẽ làm mất thông tin về hai lần mua riêng biệt.
+The listed business attributes are identical, yet the two order placements are two independent transactions. They can be paid, cancelled, shipped, or refunded along different paths. Merging them into one entity would lose information about two separate purchases.
 
-Về mặt khái niệm, ta có:
+Conceptually, we have:
 
 ```text
 Customer
@@ -66,122 +66,122 @@ Order B
   total = 300000 VND
 ```
 
-Hai đơn hàng có cùng dữ liệu mô tả nhưng có định danh khác nhau. Đây là hai entity khác nhau vì nghiệp vụ theo dõi chúng như hai giao dịch độc lập.
+The two orders share identical descriptive data yet have different identifiers. They are two distinct entities because the business tracks them as two independent transactions.
 
-## 3. Một entity thay đổi thuộc tính nhưng vẫn giữ danh tính
+## 3. An Entity Changes Attributes While Keeping Its Identity
 
-Danh tính giúp duy trì sự liên tục của một đối tượng qua các thay đổi. Ví dụ, khách hàng `CUST-100` chuyển từ địa chỉ cũ sang địa chỉ mới:
+Identity maintains an object's continuity across changes. For example, customer `CUST-100` moves from an old address to a new address:
 
 ```text
-Trước khi cập nhật
+Before update
   id = CUST-100
   name = "Nguyễn An"
   address = "12 Lê Lợi"
 
-Sau khi cập nhật
+After update
   id = CUST-100
   name = "Nguyễn An"
   address = "45 Nguyễn Huệ"
 ```
 
-Đây vẫn là cùng một entity vì `CustomerId` không đổi. Hệ thống có thể ghi lịch sử thay đổi địa chỉ, nhưng không cần tạo một khách hàng mới chỉ vì thuộc tính đã thay đổi.
+This is still the same entity because `CustomerId` did not change. The system can record address change history, yet does not need to create a new customer simply because an attribute changed.
 
-Điều này đặc biệt quan trọng với các khái niệm có lịch sử và quan hệ lâu dài:
+This is especially important for concepts with long-lived history and relationships:
 
-- Khách hàng có các đơn hàng, hợp đồng và lịch sử chăm sóc.
-- Hợp đồng có các lần điều chỉnh, gia hạn và trạng thái hiệu lực.
-- Tài khoản có các giao dịch và số dư thay đổi.
-- Nhân viên có thay đổi chức danh, phòng ban hoặc thông tin liên hệ.
+- Customers have orders, contracts, and support history.
+- Contracts have amendments, renewals, and effective statuses.
+- Accounts have transactions and changing balances.
+- Employees have title changes, department transfers, or updated contact info.
 
-Nếu danh tính bị gắn với thuộc tính dễ thay đổi, những quan hệ này sẽ trở nên khó duy trì. Hệ thống có thể mất khả năng truy vết lịch sử hoặc tạo ra nhiều bản ghi tưởng như cùng một đối tượng.
+If identity is tied to mutable attributes, these relationships become hard to maintain. The system can lose historical traceability or create multiple records that appear to be the same object.
 
-## 4. Phân biệt entity với value object
+## 4. Distinguishing Entities from Value Objects
 
-Entity và value object đều là những thành phần quan trọng của domain model, nhưng cách xác định sự đồng nhất của chúng khác nhau.
+Entities and value objects are both important building blocks of a domain model, yet they determine sameness differently.
 
-**Entity** được nhận diện bằng danh tính. Hai instance có cùng giá trị thuộc tính vẫn có thể là hai entity khác nhau nếu ID khác nhau. Một entity có thể thay đổi thuộc tính mà vẫn là chính nó.
+An **Entity** is identified by identity. Two instances with identical attribute values can still be two different entities if their IDs differ. An entity can change attributes and still remain itself.
 
-**Value object** được xác định bằng giá trị của các thuộc tính. Hai value object có cùng các giá trị liên quan được xem là tương đương theo giá trị, không cần một ID riêng để phân biệt.
+A **Value Object** is defined by the values of its attributes. Two value objects with the same relevant values are considered equivalent by value, needing no separate ID to distinguish them.
 
-Ví dụ:
+For example:
 
-| Tiêu chí | Entity | Value object |
+| Criterion | Entity | Value object |
 | --- | --- | --- |
-| Cách xác định | Danh tính ổn định | Giá trị của các thuộc tính |
-| Hai instance cùng thuộc tính | Có thể là hai đối tượng khác nhau | Thường được xem là bằng nhau |
-| Thay đổi thuộc tính | Có thể vẫn là cùng entity | Thường tạo ra một value object có giá trị mới |
-| Vòng đời | Có danh tính và lịch sử riêng | Thường được thay thế khi giá trị thay đổi |
-| Ví dụ | Customer, Order, Contract | Money, Address, DateRange |
+| Means of identification | Stable identity | Values of attributes |
+| Two instances with identical attributes | Can be two different objects | Usually considered equal |
+| Attribute changes | Can remain the same entity | Usually produces a new value object |
+| Lifecycle | Has its own identity and history | Usually replaced when value changes |
+| Examples | Customer, Order, Contract | Money, Address, DateRange |
 
-Ví dụ, hai `Money` có giá trị 100.000 VND thường tương đương nhau theo giá trị. Nhưng hai `Order` có tổng tiền 100.000 VND không vì vậy mà là cùng một đơn hàng.
+For instance, two `Money` instances worth 100,000 VND are equivalent by value. Yet two `Order` instances with a total of 100,000 VND are not thereby the same order.
 
 ```java
 Money first = new Money(new BigDecimal("100000"), Currency.getInstance("VND"));
 Money second = new Money(new BigDecimal("100000"), Currency.getInstance("VND"));
 
-// Hai giá trị tiền tương đương theo value semantics.
+// Two monetary values are equivalent by value semantics.
 
 Order orderA = new Order(new OrderId("ORD-501"));
 Order orderB = new Order(new OrderId("ORD-502"));
 
-// Hai đơn hàng khác nhau dù các thuộc tính khác có thể giống nhau.
+// Two different orders even though other attributes may be identical.
 ```
 
-Một khái niệm ngoài đời không tự động là entity hay value object. Cách mô hình hóa phụ thuộc vào mục tiêu của bounded context. Ví dụ, địa chỉ có thể là value object trong một context giao hàng, nhưng một hồ sơ địa điểm có danh tính và lịch sử riêng trong context quản lý cơ sở vật chất.
+A real-world concept is not automatically an entity or a value object. How it is modeled depends on the goals of the bounded context. For instance, an address may be a value object in a delivery context, yet a location record with its own identity and history in a facilities management context.
 
-## 5. Danh tính trong phạm vi bounded context
+## 5. Identity Within a Bounded Context
 
-Trong DDD, danh tính của entity được hiểu trong phạm vi mô hình mà entity thuộc về. Cùng một người ngoài đời có thể được đại diện bởi các entity khác nhau trong các bounded context khác nhau.
+In DDD, an entity's identity is understood within the scope of the model to which the entity belongs. The same real-world person can be represented by different entities in different bounded contexts.
 
-Ví dụ:
+For example:
 
-- Context bán hàng có `Buyer` với ID dùng để quản lý quan hệ mua bán.
-- Context thanh toán có `PayerAccount` với ID dùng để quản lý nghĩa vụ thanh toán.
-- Context giao hàng có `Recipient` với thông tin và định danh phục vụ giao nhận.
+- The sales context has `Buyer` with an ID used to manage purchasing relationships.
+- The payment context has `PayerAccount` with an ID used to manage payment obligations.
+- The shipping context has `Recipient` with details and an identifier for delivery.
 
-Các entity có thể liên kết thông qua mã tham chiếu hoặc một cơ chế định danh chung, nhưng không nhất thiết là cùng một entity. Một `Buyer` có thể đặt đơn cho người khác nhận; một pháp nhân có thể thanh toán thay cho nhiều người mua.
+These entities can be linked through reference codes or a shared identification mechanism, yet are not necessarily the same entity. A `Buyer` may place an order for someone else to receive; a legal entity may pay on behalf of multiple buyers.
 
-Vì vậy, không nên giả định rằng một ID trong context này có thể được dùng như danh tính trong context khác mà không có hợp đồng và quy tắc ánh xạ rõ ràng. Cần xác định:
+Therefore, do not assume an ID in one context can be used as identity in another context without an explicit contract and mapping rules. Clarify:
 
-- ID thuộc loại entity nào và bounded context nào sở hữu nó.
-- Phạm vi duy nhất của ID: toàn hệ thống, một tenant, một context hay một loại đối tượng.
-- Context khác được phép tham chiếu ID đó theo cách nào.
-- Điều gì xảy ra khi hai hệ thống dùng mã khác nhau cho cùng một đối tượng ngoài đời.
-- Cách xử lý khi danh tính được hợp nhất, tách hoặc đánh dấu trùng.
+- Which entity type the ID belongs to and which bounded context owns it.
+- The ID's uniqueness scope: system-wide, one tenant, one context, or one object type.
+- How other contexts are allowed to reference that ID.
+- What happens when two systems use different codes for the same real-world object.
+- How to handle cases when identities are merged, split, or flagged as duplicates.
 
-## 6. Các loại định danh thường gặp
+## 6. Common Types of Identifiers
 
-Danh tính có thể được biểu diễn bằng nhiều cách. Không có một lựa chọn duy nhất phù hợp mọi miền.
+Identity can be represented in several ways. There is no single choice suited to every domain.
 
-### 6.1. Định danh kỹ thuật
+### 6.1. Technical Identifiers
 
-Định danh kỹ thuật thường được hệ thống tạo ra để phân biệt entity, chẳng hạn UUID, số tăng tự động hoặc một chuỗi ngẫu nhiên. Nó có thể không mang ý nghĩa nghiệp vụ.
+A technical identifier is usually generated by the system to distinguish entities, such as a UUID, auto-incrementing number, or random string. It may carry no business meaning.
 
-Ưu điểm là ít phụ thuộc vào thuộc tính nghiệp vụ và có thể giữ ổn định khi tên, địa chỉ hoặc trạng thái thay đổi. Tuy nhiên, cần xác định phạm vi duy nhất và cách tạo ID để tránh va chạm hoặc phụ thuộc không cần thiết vào database.
+The advantage is low coupling to business attributes and staying stable when name, address, or status changes. However, uniqueness scope and generation method must be defined to avoid collisions or unnecessary database coupling.
 
-### 6.2. Định danh nghiệp vụ
+### 6.2. Business Identifiers
 
-Một số miền có mã định danh do nghiệp vụ quản lý, chẳng hạn số hợp đồng, mã hồ sơ hoặc số đăng ký. Mã này có thể được dùng làm identity nếu nó thực sự ổn định và có quy tắc duy nhất phù hợp với bounded context.
+Some domains have identifiers managed by the business, such as contract numbers, dossier codes, or registration numbers. This code can be used as identity if it is genuinely stable and has uniqueness rules matching the bounded context.
 
-Không phải mọi mã nghiệp vụ đều là identity tốt. Một mã có thể được tái sử dụng, thay đổi khi chuyển hệ thống hoặc chỉ duy nhất trong một năm tài chính. Nhóm cần kiểm tra quy tắc cấp mã và vòng đời trước khi dùng nó làm danh tính.
+Not every business code is a good identity. A code might be reused, change during system migrations, or only be unique within a fiscal year. The team needs to inspect issuance rules and lifecycle before using it as identity.
 
-### 6.3. Định danh tổng hợp
+### 6.3. Composite Identifiers
 
-Trong một số mô hình, danh tính được xác định bởi nhiều thành phần, ví dụ `(tenantId, accountNumber)` hoặc `(warehouseId, binCode)`. Khi đó, tổ hợp này phải có quy tắc ổn định và duy nhất trong phạm vi đã xác định.
+In some models, identity is determined by multiple components, such as `(tenantId, accountNumber)` or `(warehouseId, binCode)`. In that case, this combination must have stable and unique rules within the defined scope.
 
-Nếu một thành phần của khóa có thể thay đổi, cần cân nhắc dùng ID ổn định riêng và lưu khóa nghiệp vụ như thuộc tính hoặc alternate key.
+If a component of the key can change, consider using a separate stable ID and storing the business key as an attribute or alternate key.
 
-### 6.4. Không đồng nhất ID với thuộc tính duy nhất
+### 6.4. Do Not Equate an ID with a Unique Attribute
 
-Một thuộc tính có thể được yêu cầu duy nhất tại một thời điểm, chẳng hạn email đăng nhập hoặc số đăng ký doanh nghiệp. Nhưng điều đó không tự động biến nó thành danh tính lâu dài. Email có thể đổi chủ, được cập nhật hoặc không còn sử dụng. Một quy tắc duy nhất giúp ngăn dữ liệu trùng trong một phạm vi, còn identity giúp theo dõi cùng entity qua thời gian.
+An attribute may be required to be unique at a point in time, such as a login email or business registration number. Yet that does not automatically make it a long-term identity. An email can change owners, be updated, or stop being used. A uniqueness rule prevents duplicate data within a scope, whereas identity tracks the same entity over time.
 
-Nhóm cần phân biệt **unique constraint** với **entity identity**. Unique constraint là quy tắc về dữ liệu; identity là cách mô hình nhận diện và theo dõi đối tượng.
+The team needs to distinguish a **unique constraint** from **entity identity**. A unique constraint is a data rule; identity is how the model recognizes and tracks an object.
 
-## 7. Cách thể hiện identity trong mã Java
+## 7. Expressing Identity in Java Code
 
-Trong mã nguồn, nên biểu diễn ID bằng một kiểu riêng để tránh nhầm lẫn giữa các loại định danh có cùng kiểu nền như `String` hoặc `UUID`.
+In code, IDs should be represented by dedicated types to avoid confusing distinct identifier types that share the same underlying type like `String` or `UUID`.
 
-### 7.1. Tạo kiểu ID riêng
+### 7.1. Creating a Dedicated ID Type
 
 ```java
 public record CustomerId(UUID value) {
@@ -195,9 +195,9 @@ public record CustomerId(UUID value) {
 }
 ```
 
-`CustomerId` là value object biểu diễn định danh của entity Customer. Nó có thể được so sánh theo giá trị ID, trong khi Customer được so sánh theo danh tính đó.
+`CustomerId` is a value object representing the identifier of the Customer entity. It can be compared by ID value, while Customer is compared by that identity.
 
-### 7.2. Entity so sánh theo identity
+### 7.2. Entities Compare by Identity
 
 ```java
 public final class Customer {
@@ -234,7 +234,7 @@ public final class Customer {
 }
 ```
 
-Hai object `Customer` có cùng `CustomerId` được xem là cùng entity trong mô hình này, dù chúng là hai instance Java khác nhau. Nếu ID khác nhau, chúng là hai entity khác nhau dù tên và địa chỉ giống hệt nhau.
+Two `Customer` objects with the same `CustomerId` are treated as the same entity in this model, even if they are two different Java instances. If their IDs differ, they are two different entities even if name and address are identical.
 
 ```java
 CustomerId idA = CustomerId.generate();
@@ -254,86 +254,86 @@ Customer reloadedCustomer = new Customer(
 boolean sameIdentity = customerA.equals(reloadedCustomer); // true
 ```
 
-Ví dụ trên giả định ID được cấp ổn định ngay khi tạo entity. Cách triển khai `equals` và `hashCode` cần được điều chỉnh nếu dự án dùng ORM tạo ID sau khi persist, proxy hoặc kế thừa entity. Không nên dùng một implementation máy móc mà chưa kiểm tra vòng đời ID và cách framework quản lý instance.
+The example above assumes the ID is stably issued right at entity creation. The `equals` and `hashCode` implementation needs adjustment if the project uses an ORM generating IDs after persistence, proxies, or entity inheritance. Do not apply an implementation mechanically without checking the ID lifecycle and how the framework manages instances.
 
-### 7.3. Không dùng mọi thuộc tính trong equals/hashCode của entity
+### 7.3. Do Not Use All Attributes in Entity equals/hashCode
 
-Một lỗi phổ biến là dùng tất cả trường của entity để tạo `equals` và `hashCode`:
+A common mistake is using all fields of an entity to generate `equals` and `hashCode`:
 
 ```java
-// Không phù hợp cho entity có danh tính riêng
+// Unsuitable for an entity with its own identity
 return Objects.equals(name, other.name)
         && Objects.equals(address, other.address);
 ```
 
-Nếu khách hàng đổi địa chỉ, kết quả so sánh có thể thay đổi dù danh tính không đổi. Nếu hai khách hàng khác nhau có cùng tên và địa chỉ, chúng có thể bị xem là một. Với entity, equality cần phản ánh identity theo quy tắc của mô hình.
+If the customer changes address, the comparison result can change even though identity did not. If two different customers share the same name and address, they might be treated as one. For entities, equality must reflect identity according to the model's rules.
 
-## 8. Danh tính trong persistence và ORM
+## 8. Identity in Persistence and ORMs
 
-Khi entity được lưu trong database, primary key thường được dùng để nhận diện bản ghi. Tuy nhiên, primary key ở tầng persistence và identity trong domain model là hai khái niệm có liên quan nhưng không nên đồng nhất một cách máy móc.
+When an entity is stored in a database, a primary key is typically used to identify the record. However, the primary key at the persistence layer and identity in the domain model are related concepts that should not be equated mechanically.
 
-Một hệ thống có thể dùng UUID làm domain identity và ánh xạ nó vào cột primary key. Hệ thống khác có thể dùng mã nghiệp vụ ổn định làm khóa chính. Điều quan trọng là identity của entity không thay đổi bất ngờ trong vòng đời.
+One system might use a UUID as domain identity and map it to the primary key column. Another system might use a stable business code as the primary key. What matters is that the entity's identity does not change unexpectedly during its lifecycle.
 
-### 8.1. Tải lại entity không tạo ra danh tính mới
+### 8.1. Reloading an Entity Does Not Create a New Identity
 
-Khi repository tải một khách hàng từ database, nó có thể tạo một instance Java mới. Instance này khác về tham chiếu bộ nhớ so với object đã tải trước đó, nhưng nếu có cùng `CustomerId`, chúng đại diện cho cùng một entity trong domain.
+When a repository loads a customer from the database, it may create a new Java instance. This instance differs in memory reference from a previously loaded object, yet if it has the same `CustomerId`, they represent the same entity in the domain.
 
 ```java
 Customer firstLoad = repository.findById(customerId).orElseThrow();
 Customer secondLoad = repository.findById(customerId).orElseThrow();
 
-// firstLoad == secondLoad có thể là false.
-// Nhưng chúng đại diện cùng entity nếu identity bằng nhau.
-// firstLoad.equals(secondLoad) nên phản ánh quy tắc identity của domain.
+// firstLoad == secondLoad may be false.
+// Yet they represent the same entity if their identities are equal.
+// firstLoad.equals(secondLoad) should reflect the domain's identity rules.
 ```
 
-Trong một persistence context của ORM, identity map có thể bảo đảm cùng một bản ghi chỉ được đại diện bởi một instance được quản lý trong phạm vi context đó. Nhưng không nên dựa vào tham chiếu object để định nghĩa danh tính nghiệp vụ xuyên request, transaction hoặc process.
+Within an ORM persistence context, an identity map may ensure the same record is represented by only one managed instance within that context. Yet you should not rely on object references to define business identity across requests, transactions, or processes.
 
-### 8.2. ID sinh trước hay sau khi lưu?
+### 8.2. IDs Generated Before or After Saving?
 
-Nếu ID được database tạo sau khi insert, entity có thể tồn tại một khoảng thời gian với ID chưa được gán. Khi đó, cách viết `equals` và `hashCode` dựa trên ID cần được thiết kế cẩn thận, đặc biệt nếu entity được đưa vào `HashSet` hoặc dùng làm key trong `HashMap` trước khi persist.
+If an ID is generated by the database after insert, an entity may exist for a period with an unassigned ID. In that case, writing `equals` and `hashCode` based on ID requires careful design, especially if the entity is placed into a `HashSet` or used as a key in a `HashMap` before persistence.
 
-Một lựa chọn là tạo ID ổn định ở thời điểm khởi tạo entity, ví dụ UUID. Lựa chọn khác là dùng cơ chế equality phù hợp với ORM và quy tắc của dự án. Không nên để `hashCode` thay đổi sau khi object đã được đưa vào collection dựa trên hash.
+One option is generating a stable ID at entity instantiation, such as a UUID. Another option is using an equality mechanism compatible with the ORM and project rules. Do not let `hashCode` change after an object has been placed into a hash-based collection.
 
-### 8.3. Không để khóa database quyết định ý nghĩa nghiệp vụ
+### 8.3. Do Not Let Database Keys Dictate Business Meaning
 
-ID tự tăng có thể là lựa chọn kỹ thuật hợp lý, nhưng không nên được coi là mã có ý nghĩa cho người dùng hoặc hệ thống khác nếu không có hợp đồng. Khi cần công bố định danh, hãy xác định rõ đó là domain ID, business key hay database key.
+An auto-incrementing ID can be a reasonable technical choice, yet should not be treated as a meaningful code for users or other systems without a contract. When an identifier needs to be exposed, clarify whether it is a domain ID, business key, or database key.
 
-## 9. Trùng dữ liệu không đồng nghĩa trùng entity
+## 9. Duplicate Data Does Not Equal Duplicate Entity
 
-Hai entity có cùng thuộc tính có thể là hai đối tượng riêng biệt. Nhưng đôi khi dữ liệu trùng lại là dấu hiệu một đối tượng ngoài đời đã được tạo thành nhiều entity do lỗi nhập liệu hoặc đồng bộ. Hai trường hợp này cần được phân biệt.
+Two entities with identical attributes can be two separate objects. Yet sometimes matching data is a sign that one real-world object was created as multiple entities due to data entry errors or synchronization. These two cases must be distinguished.
 
-Ví dụ, hệ thống CRM có hai hồ sơ cùng tên, số điện thoại và email. Có thể đó là:
+For example, a CRM system has two profiles with the same name, phone number, and email. They could be:
 
-- Hai người khác nhau dùng chung số điện thoại hoặc email gia đình.
-- Một người có hai hồ sơ do nhân viên tạo trùng.
-- Dữ liệu được nhập từ hai nguồn với mã định danh khác nhau.
-- Một khách hàng cá nhân và một hồ sơ đại diện doanh nghiệp bị gộp nhầm.
+- Two different people sharing a family phone number or email.
+- One person with two profiles due to duplicate creation by staff.
+- Data imported from two sources with different identifiers.
+- An individual customer and a corporate representative profile mistakenly merged.
 
-Chỉ nhìn vào các thuộc tính giống nhau không đủ để quyết định hợp nhất. Nhóm cần xem nguồn dữ liệu, lịch sử giao dịch, bằng chứng định danh và chính sách nghiệp vụ.
+Looking at matching attributes alone is not enough to decide to merge. The team needs to inspect data sources, transaction history, identity evidence, and business policy.
 
-### 9.1. Equality khác với duplicate detection
+### 9.1. Equality Differs from Duplicate Detection
 
-**Entity equality** trả lời liệu hai instance có đại diện cho cùng một entity theo identity hay không. **Duplicate detection** tìm các bản ghi có khả năng mô tả cùng một đối tượng ngoài đời. Đây là hai bài toán khác nhau.
+**Entity equality** answers whether two instances represent the same entity by identity. **Duplicate detection** finds records likely describing the same real-world object. These are two different problems.
 
-Duplicate detection có thể dùng các thuộc tính như tên, email, số điện thoại, địa chỉ, mã số thuế hoặc thuật toán matching. Kết quả thường là một ứng viên trùng cần được xác minh, không phải bằng chứng chắc chắn rằng hai entity có cùng identity.
+Duplicate detection can use attributes such as name, email, phone number, address, tax ID, or matching algorithms. The result is usually a duplicate candidate requiring verification, not definite proof that two entities share the same identity.
 
-### 9.2. Hợp nhất entity là một quyết định nghiệp vụ
+### 9.2. Merging Entities Is a Business Decision
 
-Nếu tổ chức xác nhận hai hồ sơ là cùng một khách hàng, việc hợp nhất cần xử lý các quan hệ và lịch sử liên quan. Nhóm cần quyết định:
+If the organization confirms two profiles are the same customer, merging needs to handle related associations and history. The team must decide:
 
-- Entity nào được giữ làm danh tính chính?
-- ID cũ có được giữ như alias hoặc redirect không?
-- Đơn hàng, hợp đồng, hóa đơn và yêu cầu hỗ trợ được liên kết lại thế nào?
-- Dữ liệu mâu thuẫn được giải quyết theo nguồn nào?
-- Có cần lưu audit trail về quyết định hợp nhất không?
-- Các hệ thống tích hợp được thông báo và cập nhật tham chiếu ra sao?
+- Which entity is kept as the primary identity?
+- Are old IDs kept as aliases or redirects?
+- How are orders, contracts, invoices, and support tickets re-linked?
+- Which source resolves conflicting data?
+- Does an audit trail of the merge decision need to be kept?
+- How are integrated systems notified and references updated?
 
-Không nên chỉ xóa một bản ghi rồi ghi đè thuộc tính của bản còn lại. Hợp nhất có thể ảnh hưởng đến lịch sử, pháp lý, kế toán và khả năng truy vết.
+Do not merely delete one record and overwrite the attributes of the remaining one. Merging can affect history, legal compliance, accounting, and traceability.
 
-### 9.3. Một entity có thể có nhiều mã bên ngoài
+### 9.3. One Entity Can Have Multiple External Codes
 
-Khi tích hợp nhiều hệ thống, cùng một entity nội bộ có thể được tham chiếu bằng nhiều external ID. Nên lưu ánh xạ rõ ràng thay vì giả định mọi hệ thống dùng chung một mã.
+When integrating multiple systems, the same internal entity may be referenced by multiple external IDs. Store explicit mappings rather than assuming all systems share a single code.
 
 ```text
 Internal Customer: CUST-100
@@ -342,79 +342,79 @@ Internal Customer: CUST-100
   Support reference: CS-1940
 ```
 
-Các mã bên ngoài là định danh trong phạm vi hệ thống tương ứng. Chúng giúp liên kết và đối soát, nhưng không nhất thiết thay thế `CustomerId` của context nội bộ.
+External codes are identifiers within their respective system scopes. They help link and reconcile, yet do not necessarily replace the internal context's `CustomerId`.
 
-## 10. Quy trình xác định danh tính khi mô hình hóa
+## 10. Process for Determining Identity When Modeling
 
-Khi phân tích một khái niệm nghiệp vụ, nhóm có thể dùng các bước sau để quyết định nó có phải entity và identity nên được xác định thế nào.
+When analyzing a business concept, the team can use the following steps to decide whether it is an entity and how identity should be determined.
 
-### Bước 1: Xác định đối tượng được theo dõi
+### Step 1: Identify the Tracked Object
 
-Hỏi nghiệp vụ có cần theo dõi đối tượng này qua nhiều thời điểm hay không. Nó có lịch sử, trạng thái, quan hệ hoặc giao dịch riêng không? Nếu chỉ cần biểu diễn một giá trị tại thời điểm sử dụng, nó có thể phù hợp với value object hơn.
+Ask whether the business needs to track this object across multiple points in time. Does it have its own history, state, relationships, or transactions? If it only needs to represent a value at the time of use, it may fit a value object better.
 
-### Bước 2: Tìm tiêu chí nhận diện
+### Step 2: Find Identification Criteria
 
-Hỏi điều gì khiến đối tượng này vẫn là chính nó sau khi thuộc tính thay đổi. Có mã hồ sơ, số hợp đồng, ID nội bộ hoặc một quy tắc định danh ổn định nào không?
+Ask what makes this object remain itself after attributes change. Is there a dossier code, contract number, internal ID, or a stable identification rule?
 
-### Bước 3: Kiểm tra trường hợp cùng thuộc tính
+### Step 3: Test the Identical-Attributes Case
 
-Đưa ra hai đối tượng có cùng tên, ngày tạo, số tiền hoặc nội dung. Nghiệp vụ có xem chúng là cùng một đối tượng không? Nếu không, cần một identity riêng để phân biệt.
+Present two objects with the same name, creation date, monetary amount, or content. Does the business consider them the same object? If not, a separate identity is needed to distinguish them.
 
-### Bước 4: Kiểm tra trường hợp thuộc tính thay đổi
+### Step 4: Test the Attribute-Change Case
 
-Hỏi nếu địa chỉ, tên, trạng thái hoặc giá trị khác thay đổi thì entity có trở thành đối tượng mới không. Nếu không, những thuộc tính đó không nên là identity.
+Ask whether changing the address, name, status, or another value turns the entity into a new object. If not, those attributes should not serve as identity.
 
-### Bước 5: Xác định phạm vi và vòng đời của ID
+### Step 5: Define ID Scope and Lifecycle
 
-Làm rõ ID duy nhất trong phạm vi nào, ai tạo, có thể thay đổi hay tái sử dụng không, và điều gì xảy ra khi entity bị hủy, lưu trữ hoặc hợp nhất.
+Clarify in what scope the ID is unique, who creates it, whether it can change or be reused, and what happens when the entity is cancelled, archived, or merged.
 
-### Bước 6: Phân biệt danh tính với khóa nghiệp vụ
+### Step 6: Distinguish Identity from Business Keys
 
-Xác định mã nào dùng để nhận diện entity và mã nào chỉ là thuộc tính hoặc alternate key. Một mã có thể vừa là business identifier vừa là identity nếu nó ổn định và có quy tắc phù hợp.
+Determine which code is used to identify the entity and which is merely an attribute or alternate key. A code can be both a business identifier and an identity if it is stable and follows suitable rules.
 
-### Bước 7: Kiểm chứng trong bounded context
+### Step 7: Verify Within the Bounded Context
 
-Xác nhận danh tính với chuyên gia nghiệp vụ và kiểm tra cách context khác tham chiếu entity. Không giả định identity toàn cục nếu tổ chức chưa có quy tắc định danh chung.
+Confirm identity with domain experts and check how other contexts reference the entity. Do not assume global identity if the organization lacks a shared identification rule.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 | --- | --- | --- |
-| So sánh entity bằng toàn bộ thuộc tính | Hai entity riêng có thể bị gộp; thay đổi thuộc tính làm thay đổi equality | So sánh theo identity ổn định |
-| Dùng tên hoặc email làm identity mà không kiểm tra vòng đời | Thay đổi hoặc tái sử dụng giá trị làm mất liên tục | Chọn ID ổn định; giữ email như thuộc tính hoặc alternate key khi phù hợp |
-| Cho rằng hai bản ghi giống nhau chắc chắn là trùng | Có thể gộp nhầm hai đối tượng thật sự khác nhau | Dùng duplicate detection và xác minh nghiệp vụ riêng |
-| Cho rằng ID khác nhau luôn chứng minh hai đối tượng ngoài đời khác nhau | Không phát hiện hồ sơ bị tạo trùng | Có quy trình matching và hợp nhất có kiểm soát |
-| Dùng database primary key làm mã nghiệp vụ công khai | Tạo phụ thuộc không cần thiết vào persistence | Phân biệt database key, domain ID và business key |
-| Tạo ID sau persist nhưng hashCode đã dùng trong collection | Object có thể không được tìm thấy trong hash collection | Chọn chiến lược ID/equality ổn định trước khi đưa vào collection |
-| Dùng cùng một ID cho các loại entity khác nhau | Có thể nhầm CustomerId với OrderId hoặc ID thuộc context khác | Tạo kiểu ID riêng và xác định phạm vi |
-| Hợp nhất entity bằng cách xóa bản ghi | Mất lịch sử và quan hệ tham chiếu | Lập chính sách merge, giữ alias và audit trail khi cần |
+| Comparing entities by all attributes | Two separate entities may be merged; changing an attribute breaks equality | Compare by stable identity |
+| Using name or email as identity without checking lifecycle | Value change or reuse breaks continuity | Choose a stable ID; keep email as attribute or alternate key when suitable |
+| Assuming two identical records are definitely duplicates | May mistakenly merge two genuinely different objects | Use duplicate detection and separate business verification |
+| Assuming different IDs always prove two real-world objects are different | Fails to detect profiles created in duplicate | Have a controlled matching and merge process |
+| Using database primary key as a public business code | Creates unnecessary coupling to persistence | Distinguish database key, domain ID, and business key |
+| Generating ID after persistence when hashCode was already used in a collection | Objects may not be found in hash collections | Choose a stable ID/equality strategy before placing into collections |
+| Using the same ID type for different entity kinds | Can mix up CustomerId with OrderId or IDs from other contexts | Create dedicated ID types and define scope |
+| Merging entities by deleting records | Loses history and reference relationships | Establish merge policy, keep aliases and audit trail when needed |
 
-## 12. Nguyên tắc thực hành
+## 12. Practical Principles
 
-Khi thiết kế entity, nhóm nên ghi nhớ:
+When designing entities, the team should remember:
 
-- **Danh tính không phải toàn bộ thuộc tính.** Thuộc tính mô tả entity; identity giúp theo dõi entity qua thời gian.
-- **Cùng thuộc tính không đồng nghĩa cùng entity.** Hai đối tượng có dữ liệu giống nhau vẫn có thể có danh tính khác nhau.
-- **Thuộc tính thay đổi không nhất thiết tạo entity mới.** Nếu identity và vòng đời không đổi, entity vẫn là chính nó.
-- **Entity equality dựa trên identity.** Không dùng tất cả trường mutable để so sánh entity.
-- **Value object được so sánh theo giá trị.** Không gán identity riêng nếu khái niệm chỉ cần ngữ nghĩa giá trị.
-- **Identity có phạm vi.** Xác định bounded context, loại entity và phạm vi duy nhất của ID.
-- **Phân biệt duplicate detection với equality.** Matching dữ liệu là một bài toán riêng và cần xác minh trước khi hợp nhất.
-- **Quản lý ID ổn định.** Cân nhắc thời điểm tạo ID, ORM, `equals`, `hashCode` và việc sử dụng trong collection.
-- **Giữ lịch sử khi hợp nhất.** Hợp nhất entity cần bảo vệ quan hệ, giao dịch và khả năng truy vết.
-- **Dùng kiểu ID riêng.** Tránh nhầm các định danh khác loại chỉ vì cùng biểu diễn bằng `String` hoặc `UUID`.
+- **Identity is not all attributes.** Attributes describe an entity; identity helps track the entity over time.
+- **Identical attributes do not mean the same entity.** Two objects with identical data can still have different identities.
+- **Changing attributes does not necessarily create a new entity.** If identity and lifecycle remain unchanged, the entity is still itself.
+- **Entity equality is based on identity.** Do not use all mutable fields to compare entities.
+- **Value objects are compared by value.** Do not assign a separate identity if the concept only needs value semantics.
+- **Identity has scope.** Define the bounded context, entity type, and ID uniqueness scope.
+- **Distinguish duplicate detection from equality.** Data matching is a separate problem and requires verification before merging.
+- **Manage stable IDs.** Consider ID generation timing, ORM, `equals`, `hashCode`, and usage in collections.
+- **Preserve history when merging.** Entity merging must protect relationships, transactions, and traceability.
+- **Use dedicated ID types.** Avoid confusing different kinds of identifiers merely because they are both represented by `String` or `UUID`.
 
-Một entity không được xác định bởi việc các thuộc tính của nó trông giống đối tượng khác đến mức nào. Nó được xác định bởi danh tính mà mô hình dùng để theo dõi và các quy tắc nghiệp vụ gắn với vòng đời đó. Khi phân biệt rõ identity với attribute values, nhóm có thể giữ lịch sử chính xác, tránh gộp nhầm đối tượng, thiết kế equality phù hợp và duy trì ngữ nghĩa của domain model.
+An entity is not defined by how closely its attributes resemble another object. It is defined by the identity the model uses to track it and the business rules tied to that lifecycle. By clearly distinguishing identity from attribute values, the team can preserve accurate history, avoid mistakenly merging objects, design proper equality, and maintain the semantics of the domain model.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao hai entity có cùng toàn bộ thuộc tính vẫn có thể là hai đối tượng khác nhau?
-2. Một khách hàng đổi địa chỉ nhưng giữ nguyên CustomerId có phải entity mới không? Giải thích.
-3. Phân biệt entity equality với value equality bằng ví dụ Order và Money.
-4. Vì sao cùng một người ngoài đời có thể được biểu diễn bởi các entity khác nhau trong hai bounded context?
-5. Phân biệt domain identity, business key và database primary key.
-6. Một email duy nhất có nên luôn được dùng làm identity của Customer không? Những rủi ro nào cần xem xét?
-7. Vì sao duplicate detection không thể chỉ dựa vào `equals` của entity?
-8. Khi hợp nhất hai hồ sơ khách hàng, những quan hệ và lịch sử nào cần được bảo vệ?
-9. Vì sao ID sinh sau khi persist có thể gây vấn đề với `hashCode` và hash-based collection?
-10. Hãy thiết kế một entity có hai instance cùng thuộc tính nhưng khác identity, sau đó mô tả cách hệ thống phân biệt chúng qua repository và kiểm thử.
+1. Why can two entities with all identical attributes still be two different objects?
+2. Is a customer who changes their address while keeping the same `CustomerId` a new entity? Explain.
+3. Distinguish entity equality from value equality using the examples of `Order` and `Money`.
+4. Why can the same real-world person be represented by different entities in two bounded contexts?
+5. Distinguish domain identity, business key, and database primary key.
+6. Should a unique email always be used as `Customer` identity? What risks need to be considered?
+7. Why can duplicate detection not rely solely on an entity's `equals`?
+8. When merging two customer profiles, which relationships and history need to be protected?
+9. Why can IDs generated after persistence cause issues with `hashCode` and hash-based collections?
+10. Design an entity with two instances sharing identical attributes but different identities, then describe how the system distinguishes them through a repository and tests.

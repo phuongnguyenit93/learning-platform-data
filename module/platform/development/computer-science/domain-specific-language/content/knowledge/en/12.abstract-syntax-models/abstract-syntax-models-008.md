@@ -1,12 +1,12 @@
-# Tuần tự hóa mô hình
+# Model Serialization
 
-Trong quá trình xây dựng một **Domain-Specific Language (DSL)**, mô hình trừu tượng thường được tạo ra sau khi parser phân tích source và kiểm tra cấu trúc. Mô hình này có thể là Abstract Syntax Tree (AST), domain model hoặc một biểu diễn trung gian (IR). **Tuần tự hóa mô hình (model serialization)** là quá trình chuyển mô hình trong bộ nhớ thành một dạng dữ liệu có thể lưu trữ hoặc truyền đi; **giải tuần tự hóa (deserialization)** là quá trình đọc dữ liệu đó và khôi phục lại mô hình.
+When building a **Domain-Specific Language (DSL)**, an abstract model is typically constructed after the parser analyzes source code and checks its structure. This model can be an Abstract Syntax Tree (AST), a domain model, or an intermediate representation (IR). **Model serialization** is the process of converting an in-memory model into a data form that can be stored or transmitted; **deserialization** is the process of reading that data and restoring the model.
 
-Tuần tự hóa cho phép một công cụ DSL lưu kết quả phân tích để dùng lại, chia sẻ mô hình giữa các tiến trình, trao đổi dữ liệu với IDE hoặc dịch vụ khác, lưu cấu hình và tạo cache. Tuy nhiên, mô hình trong bộ nhớ thường có kiểu dữ liệu, quan hệ tham chiếu, định danh và bất biến riêng. Một định dạng JSON hay YAML đơn giản không tự động bảo toàn tất cả những đặc điểm đó. Vì vậy, cần thiết kế rõ cách ánh xạ mô hình sang dữ liệu, cách kiểm tra dữ liệu khi đọc lại và cách quản lý phiên bản.
+Serialization lets a DSL tool save analysis results for reuse, share models across processes, exchange data with IDEs or other services, store configurations, and build caches. However, an in-memory model often has its own data types, reference relationships, identities, and invariants. A plain JSON or YAML format does not automatically preserve all of those traits. Therefore, you must clearly design how the model maps to data, how data is validated on read, and how versions are managed.
 
-## 1. Tuần tự hóa mô hình là gì?
+## 1. What Is Model Serialization?
 
-Giả sử parser đọc DSL:
+Suppose a parser reads a DSL:
 
 ```text
 pipeline "nightly" {
@@ -21,7 +21,7 @@ pipeline "nightly" {
 }
 ```
 
-Sau khi parse và phân tích ngữ nghĩa, công cụ có thể tạo một mô hình trong bộ nhớ gồm `Pipeline`, các `Step` và quan hệ phụ thuộc giữa chúng. Tuần tự hóa chuyển mô hình này thành một chuỗi hoặc chuỗi byte, chẳng hạn JSON:
+After parsing and semantic analysis, the tool may construct an in-memory model consisting of a `Pipeline`, `Step`s, and dependency relationships among them. Serialization converts this model into a string or byte stream, such as JSON:
 
 ```json
 {
@@ -42,101 +42,101 @@ Sau khi parse và phân tích ngữ nghĩa, công cụ có thể tạo một mô
 }
 ```
 
-JSON ở đây là một biểu diễn dữ liệu của mô hình. Nó không nhất thiết là source DSL ban đầu: cú pháp DSL có từ khóa `step`, dấu ngoặc và cách viết `after compile`, trong khi JSON dùng trường `steps` và mảng `dependsOn`.
+Here, JSON is a data representation of the model. It is not necessarily the original DSL source: DSL syntax has the `step` keyword, braces, and `after compile`, whereas JSON uses a `steps` field and a `dependsOn` array.
 
-Quy trình khái quát:
+High-level workflow:
 
 ```mermaid
 flowchart LR
     A[DSL source] --> B[Lexer / Parser]
-    B --> C[AST hoặc domain model]
+    B --> C[AST or domain model]
     C --> D[Serializer]
     D --> E[JSON / YAML / Binary]
-    E --> F[Storage hoặc network]
+    E --> F[Storage or network]
     F --> G[Deserializer]
-    G --> H[Model được khôi phục]
+    G --> H[Restored model]
     H --> I[Validation / Runtime / Editor]
 ```
 
-Tuần tự hóa và giải tuần tự hóa tạo thành một ranh giới dữ liệu. Ranh giới này cần định nghĩa rõ định dạng, kiểu dữ liệu, phiên bản, cách biểu diễn quan hệ và những quy tắc hợp lệ của mô hình.
+Serialization and deserialization form a data boundary. This boundary needs a clearly defined format, data types, versioning, relationship representation, and model validity rules.
 
-## 2. Phân biệt source DSL, AST và dữ liệu tuần tự hóa
+## 2. Distinguishing DSL Source, AST, and Serialized Data
 
-Ba dạng biểu diễn thường liên quan nhưng có mục tiêu khác nhau:
+These three representations are related, yet serve different goals:
 
-- **Source DSL** là văn bản hoặc tài liệu mà người dùng viết. Nó ưu tiên cú pháp dễ đọc, comment, khoảng trắng và cách trình bày.
-- **AST hoặc domain model** là cấu trúc trong bộ nhớ, thể hiện các thành phần và quan hệ cần cho phân tích ngữ nghĩa, xử lý hoặc thực thi.
-- **Serialized model** là dạng dữ liệu lưu trữ hoặc trao đổi của mô hình. Nó cần có schema và quy tắc tương thích để có thể đọc lại ở một thời điểm hoặc môi trường khác.
+- **DSL source** is the text or document written by users. It prioritizes readable syntax, comments, whitespace, and layout.
+- **AST or domain model** is an in-memory structure representing the components and relationships needed for semantic analysis, processing, or execution.
+- **Serialized model** is the persisted or interchange representation of the model. It needs a schema and compatibility rules so it can be read back at another time or in another environment.
 
-Ví dụ, source có thể chứa comment giải thích:
+For example, source may contain explanatory comments:
 
 ```text
 step test {
-    # Chạy kiểm thử sau khi biên dịch thành công.
+    # Run tests after compilation succeeds.
     command "gradle test"
     after compile
 }
 ```
 
-AST phục vụ thực thi có thể chỉ chứa tên bước, lệnh và dependency. Nếu comment chỉ dùng để giải thích cho người đọc, nó có thể không xuất hiện trong serialized model phục vụ runtime. Nếu sản phẩm cần lưu và mở lại tài liệu với comment, cần một mô hình source-preserving riêng hoặc lưu source cùng mô hình.
+An AST built for execution might only hold the step name, command, and dependencies. If comments are only for human readers, they might not appear in a serialized model intended for runtime. If the product must save and reopen documents with comments intact, a separate source-preserving model or storing the source alongside the model is needed.
 
-| Dạng dữ liệu | Câu hỏi chính | Thông tin thường cần giữ |
+| Data form | Primary question | Information typically retained |
 |---|---|---|
-| Source DSL | Người dùng đã viết gì và viết như thế nào? | Cú pháp, comment, trivia, vị trí nguồn |
-| AST/domain model | Chương trình có cấu trúc và ý nghĩa gì? | Node, kiểu, thuộc tính, quan hệ và metadata ngữ nghĩa |
-| Serialized model | Mô hình được lưu hoặc truyền ra sao? | Schema, dữ liệu, định danh, tham chiếu, phiên bản |
+| DSL source | What did the user write and how? | Syntax, comments, trivia, source locations |
+| AST/domain model | What is the program's structure and meaning? | Nodes, types, attributes, relationships, and semantic metadata |
+| Serialized model | How is the model stored or transmitted? | Schema, data, identifiers, references, version |
 
-Không nên giả định serialize AST là có thể tái tạo nguyên văn source. Nếu AST đã bỏ comment, dấu ngoặc dư hoặc khoảng trắng, thông tin đó không thể tự xuất hiện trở lại sau khi giải tuần tự hóa.
+Do not assume serializing an AST can reproduce the exact original source. If the AST discarded comments, redundant parentheses, or whitespace, that information cannot magically reappear after deserialization.
 
-## 3. Vì sao DSL cần tuần tự hóa mô hình?
+## 3. Why Does a DSL Need Model Serialization?
 
-Các nhu cầu phổ biến gồm:
+Common needs include:
 
-### 3.1. Lưu trữ và mở lại mô hình
+### 3.1. Persisting and Reopening Models
 
-Một công cụ thiết kế DSL có thể cho phép người dùng tạo mô hình, lưu vào file hoặc cơ sở dữ liệu rồi mở lại để tiếp tục chỉnh sửa. Tuần tự hóa giúp mô hình tồn tại lâu hơn vòng đời của tiến trình đã tạo ra nó.
+A DSL design tool may allow users to create models, save them to files or databases, and reopen them to continue editing. Serialization lets models outlive the process that created them.
 
-### 3.2. Trao đổi giữa các thành phần
+### 3.2. Exchanging Data Between Components
 
-Parser có thể chạy trong một dịch vụ, còn validator, runtime hoặc giao diện đồ họa chạy ở tiến trình khác. Serialized model tạo ra hợp đồng dữ liệu giữa các thành phần mà không buộc chúng chia sẻ trực tiếp object trong bộ nhớ.
+The parser might run in one service while the validator, runtime, or GUI runs in another process. A serialized model creates a data contract between components without forcing them to share in-memory objects directly.
 
-### 3.3. Cache kết quả phân tích
+### 3.3. Caching Analysis Results
 
-Nếu parse và phân tích ngữ nghĩa tốn thời gian, công cụ có thể lưu mô hình hoặc kết quả trung gian để tái sử dụng. Cache cần gắn với phiên bản grammar, compiler, schema và các đầu vào ảnh hưởng đến kết quả; nếu không, mô hình cũ có thể bị dùng nhầm sau khi ngôn ngữ thay đổi.
+If parsing and semantic analysis are expensive, tools can save the model or intermediate results for reuse. Caches must be keyed to the grammar, compiler, schema versions, and any inputs affecting the outcome; otherwise, stale models may be reused erroneously after language changes.
 
-### 3.4. Tích hợp công cụ và nền tảng
+### 3.4. Tooling and Platform Integration
 
-Một DSL có thể chuyển mô hình sang JSON để gọi API, YAML để cấu hình công cụ triển khai hoặc một định dạng nhị phân để truyền hiệu quả. Serialized model đóng vai trò cầu nối giữa mô hình trừu tượng và hệ thống bên ngoài.
+A DSL may serialize a model to JSON for API calls, YAML for deployment tool configuration, or a binary format for efficient transport. The serialized model bridges the abstract model and external systems.
 
-### 3.5. Kiểm thử và tái hiện lỗi
+### 3.5. Testing and Bug Reproduction
 
-Lưu mô hình đầu vào giúp tái hiện một lần chạy, chia sẻ trường hợp lỗi hoặc kiểm thử hồi quy mà không phải phân tích lại toàn bộ source. Cần lưu kèm phiên bản schema và thông tin môi trường liên quan nếu chúng ảnh hưởng đến cách diễn giải dữ liệu.
+Saving the input model helps reproduce a run, share bug reports, or run regression tests without re-parsing the entire source. Store the schema version and relevant environment details alongside it if they affect how data is interpreted.
 
-## 4. Chọn định dạng tuần tự hóa
+## 4. Choosing a Serialization Format
 
-Không có một định dạng phù hợp cho mọi tình huống. Việc lựa chọn phụ thuộc vào khả năng đọc, kích thước, tốc độ, schema, hệ sinh thái thư viện và yêu cầu tương thích.
+No single format suits every scenario. The choice depends on readability, size, speed, schema support, library ecosystem, and compatibility needs.
 
 ### 4.1. JSON
 
-JSON là định dạng văn bản phổ biến, dễ trao đổi giữa nhiều ngôn ngữ và được hỗ trợ rộng rãi. Nó phù hợp với API, file cấu hình và serialized model có cấu trúc cây hoặc đồ thị được biểu diễn bằng định danh.
+JSON is a ubiquitous text format, easy to exchange across languages and widely supported. It fits APIs, configuration files, and serialized models with tree structures or graphs represented using identifiers.
 
-Ưu điểm:
+Advantages:
 
-- Dễ đọc, dễ tìm kiếm và thuận tiện khi debug.
-- Có thư viện cho hầu hết ngôn ngữ lập trình.
-- Hỗ trợ object, array, string, number, boolean và null.
-- Dễ kết hợp với JSON Schema hoặc hợp đồng API.
+- Easy to read, search, and debug.
+- Library support in nearly every programming language.
+- Supports objects, arrays, strings, numbers, booleans, and null.
+- Pairs easily with JSON Schema or API contracts.
 
-Giới hạn:
+Limitations:
 
-- Không có kiểu ngày giờ, decimal hoặc reference riêng trong chuẩn cơ bản; cần quy ước biểu diễn.
-- Không hỗ trợ comment trong JSON chuẩn.
-- Không biểu diễn trực tiếp object identity hoặc chu trình tham chiếu.
-- Dữ liệu có thể lớn hơn định dạng nhị phân.
+- No built-in date-time, decimal, or reference types in the core standard; representation conventions are needed.
+- Standard JSON does not support comments.
+- Does not natively represent object identity or reference cycles.
+- Payloads can be larger than binary formats.
 
 ### 4.2. YAML
 
-YAML thường được dùng cho file cấu hình vì hỗ trợ cấu trúc lồng nhau, danh sách và cách viết tương đối dễ đọc.
+YAML is commonly used for configuration files because it supports nested structures, lists, and relatively readable formatting.
 
 ```yaml
 kind: Pipeline
@@ -151,11 +151,11 @@ steps:
       - compile
 ```
 
-YAML phù hợp khi con người thường xuyên chỉnh sửa file. Tuy nhiên, cần quy định kiểu dữ liệu, quy tắc xử lý scalar và chính sách về anchor/alias nếu sử dụng. Một số cách viết YAML có thể khiến cùng một nội dung được diễn giải khác nhau giữa các parser hoặc phiên bản thư viện. Với dữ liệu không đáng tin cậy, nên dùng cấu hình parser an toàn và giới hạn tính năng không cần thiết.
+YAML fits cases where humans edit files frequently. However, specify data types, scalar parsing rules, and policies on anchors/aliases if used. Certain YAML idioms can be interpreted differently across parsers or library versions. For untrusted input, use a safe parser configuration and disable unnecessary features.
 
 ### 4.3. XML
 
-XML biểu diễn dữ liệu dạng cây bằng element và attribute. Nó có hệ sinh thái schema và công cụ lâu đời, hữu ích khi cần hợp đồng dữ liệu chặt chẽ hoặc tích hợp hệ thống đã sử dụng XML.
+XML represents tree data using elements and attributes. It has a mature schema and tooling ecosystem, useful when strict data contracts or integration with existing XML systems is required.
 
 ```xml
 <pipeline schemaVersion="1" name="nightly">
@@ -169,32 +169,32 @@ XML biểu diễn dữ liệu dạng cây bằng element và attribute. Nó có 
 </pipeline>
 ```
 
-XML có thể dài hơn JSON hoặc YAML nhưng hỗ trợ namespace, attribute, schema và nhiều cơ chế kiểm tra. Khi đọc XML từ nguồn không đáng tin cậy, cần cấu hình parser để ngăn truy cập external entity và các tính năng không cần thiết.
+XML can be more verbose than JSON or YAML, yet supports namespaces, attributes, schemas, and extensive validation mechanisms. When reading XML from untrusted sources, configure the parser to disable external entity access and unnecessary features.
 
-### 4.4. Định dạng nhị phân
+### 4.4. Binary Formats
 
-Protocol Buffers, CBOR, MessagePack hoặc định dạng nhị phân riêng có thể giảm kích thước và chi phí parse trong một số hệ thống. Chúng hữu ích khi cần truyền dữ liệu thường xuyên, payload lớn hoặc hợp đồng kiểu dữ liệu rõ ràng.
+Protocol Buffers, CBOR, MessagePack, or custom binary formats can reduce size and parsing overhead in certain systems. They are useful for high-frequency transmission, large payloads, or strongly typed data contracts.
 
-Đánh đổi thường gặp là khó đọc trực tiếp bằng mắt, cần schema hoặc công cụ giải mã và phải quản lý tương thích cẩn thận. Định dạng nhị phân không tự động giải quyết vấn đề versioning; schema vẫn cần được thiết kế để các phiên bản producer và consumer có thể phối hợp.
+Common trade-offs are poor human readability, reliance on schemas or decoding tools, and careful compatibility management. Binary formats do not automatically solve versioning; schemas still must be designed so producer and consumer versions interoperate.
 
-### 4.5. So sánh tổng quan
+### 4.5. General Comparison
 
-| Tiêu chí | JSON | YAML | XML | Nhị phân có schema |
+| Criterion | JSON | YAML | XML | Schema-based binary |
 |---|---|---|---|---|
-| Khả năng đọc bằng mắt | Tốt | Tốt cho cấu hình | Tốt nhưng nhiều dấu | Thường thấp |
-| Trao đổi đa ngôn ngữ | Rất phổ biến | Phổ biến | Rất phổ biến | Tùy hệ sinh thái |
-| Schema/validation | Có thể dùng JSON Schema | Có công cụ ngoài định dạng | XSD và các schema khác | Thường gắn với schema IDL |
-| Comment | Không có trong chuẩn JSON | Có | Có | Thường không |
-| Kích thước | Trung bình | Có thể dài | Có thể dài | Thường gọn hơn |
-| Phù hợp | API và mô hình trao đổi | File cấu hình người dùng chỉnh sửa | Hợp đồng XML, tích hợp hệ thống | Giao tiếp hiệu năng cao |
+| Human readability | Good | Good for config | Good but verbose | Usually low |
+| Cross-language exchange | Very common | Common | Very common | Depends on ecosystem |
+| Schema/validation | JSON Schema available | External tools | XSD and other schemas | Usually tied to schema IDL |
+| Comments | Not in standard JSON | Yes | Yes | Usually no |
+| Size | Medium | Can be long | Can be long | Usually more compact |
+| Best suited for | APIs and exchange models | Human-edited config files | XML contracts, system integration | High-performance communication |
 
-Nên chọn định dạng mà người tiêu thụ có thể hỗ trợ ổn định. Không nên chọn chỉ vì một định dạng ngắn hơn trong một ví dụ nhỏ; hãy xét cả schema, công cụ, khả năng debug, bảo mật và vòng đời dữ liệu.
+Choose a format that consumers can support reliably. Do not choose merely because one format looks shorter in a small example; evaluate schema, tooling, debuggability, security, and data lifecycle.
 
-## 5. Thiết kế hợp đồng dữ liệu và schema
+## 5. Designing the Data Contract and Schema
 
-Một serialized model cần có cấu trúc được xác định. Schema mô tả trường nào tồn tại, kiểu dữ liệu của chúng, trường nào bắt buộc, giá trị mặc định và những ràng buộc cần kiểm tra.
+A serialized model needs a well-defined structure. The schema specifies which fields exist, their data types, which fields are required, default values, and constraints to validate.
 
-Ví dụ schema khái niệm cho một pipeline:
+Conceptual schema example for a pipeline:
 
 ```text
 Pipeline {
@@ -210,21 +210,21 @@ Step {
 }
 ```
 
-Schema cần trả lời các câu hỏi:
+The schema must answer:
 
-- Trường nào bắt buộc và trường nào tùy chọn?
-- Giá trị mặc định được áp dụng khi trường bị thiếu như thế nào?
-- `null` khác với trường không xuất hiện ra sao?
-- Có cho phép trường không được nhận diện (unknown fields) không?
-- Định danh có duy nhất trong phạm vi nào?
-- Tham chiếu được biểu diễn bằng ID, đường dẫn hay object lồng nhau?
-- Các kiểu dữ liệu đặc biệt như duration, decimal hoặc date được mã hóa thế nào?
+- Which fields are required and which are optional?
+- How are default values applied when a field is omitted?
+- How does `null` differ from an omitted field?
+- Are unknown fields permitted?
+- Within what scope are identifiers unique?
+- Are references represented by ID, path, or nested objects?
+- How are special types like duration, decimal, or date encoded?
 
-### 5.1. Phân biệt thiếu, null và mặc định
+### 5.1. Distinguishing Omitted, `null`, and Default
 
-Trong JSON, một trường có thể không xuất hiện, xuất hiện với `null` hoặc xuất hiện với một giá trị. Ba trạng thái này có thể mang ý nghĩa khác nhau.
+In JSON, a field can be omitted, present as `null`, or present with a value. These three states can have distinct meanings.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -232,7 +232,7 @@ Ví dụ:
 }
 ```
 
-Trường `timeout` bị thiếu có thể có nghĩa là dùng mặc định 30 giây.
+An omitted `timeout` field may mean using the 30-second default.
 
 ```json
 {
@@ -241,21 +241,21 @@ Trường `timeout` bị thiếu có thể có nghĩa là dùng mặc định 30
 }
 ```
 
-`null` có thể có nghĩa là không đặt timeout, kế thừa timeout từ môi trường hoặc xóa giá trị đã cấu hình. Hệ thống phải chọn một ý nghĩa rõ ràng. Nếu cả thiếu và null đều bị chuyển thành cùng một giá trị trong deserializer, không thể khôi phục sự khác biệt đó.
+`null` may mean no timeout set, inherit timeout from the environment, or clear a configured value. The system must choose one clear meaning. If both omitted and `null` collapse to the same value in the deserializer, that distinction cannot be recovered.
 
-### 5.2. Kiểu dữ liệu và độ chính xác
+### 5.2. Data Types and Precision
 
-Không nên serialize mọi giá trị thành string nếu kiểu của chúng có ý nghĩa. Ví dụ, `replicas` nên là số nguyên, `enabled` là boolean và `dependsOn` là danh sách định danh. Với tiền tệ hoặc số thập phân cần độ chính xác, nên dùng biểu diễn decimal hoặc chuỗi có quy ước thay vì phụ thuộc vào số dấu phẩy động nhị phân.
+Do not serialize every value as a string when its type carries meaning. For instance, `replicas` should be an integer, `enabled` a boolean, and `dependsOn` a list of identifiers. For money or decimals requiring exact precision, use a decimal representation or a conventional string format rather than relying on binary floating-point numbers.
 
-Thời gian, duration, đơn vị và đường dẫn cũng cần quy ước rõ. Ví dụ, duration có thể được biểu diễn bằng số mili giây hoặc chuỗi `"30s"`; timestamp có thể dùng ISO 8601 UTC. Consumer phải hiểu cùng một cách.
+Timestamps, durations, units, and paths also need clear conventions. For instance, durations may be represented in milliseconds or as strings like `"30s"`; timestamps may use ISO 8601 UTC. Consumers must interpret them identically.
 
-## 6. Biểu diễn quan hệ và object identity
+## 6. Representing Relationships and Object Identity
 
-Mô hình trừu tượng không phải lúc nào cũng là một cây đơn giản. Nó có thể là đồ thị gồm các node được nhiều node khác tham chiếu. Ví dụ, nhiều bước có thể phụ thuộc vào cùng một bước `compile`; một node type có thể được tham chiếu từ nhiều nơi.
+An abstract model is not always a simple tree. It can be a graph whose nodes are referenced by multiple other nodes. For example, multiple steps may depend on the same `compile` step; a type node may be referenced from many places.
 
-Nếu serialize bằng cách lồng toàn bộ object, cùng một đối tượng có thể bị ghi lặp nhiều lần. Khi deserialize, các bản sao đó có thể trở thành những object khác nhau, làm mất identity ban đầu. Với quan hệ chia sẻ hoặc chu trình, lồng object trực tiếp có thể tạo dữ liệu vô hạn hoặc không thể biểu diễn.
+If serialization nests every object in full, the same object can be written repeatedly. On deserialization, those copies become distinct objects, losing original identity. With shared references or cycles, direct object nesting can produce infinite or unrepresentable data.
 
-Một cách phổ biến là serialize node một lần bằng ID, còn quan hệ được biểu diễn bằng tham chiếu ID:
+A common approach is to serialize each node once with an ID, while relationships are represented by ID references:
 
 ```json
 {
@@ -269,31 +269,31 @@ Một cách phổ biến là serialize node một lần bằng ID, còn quan h�
 }
 ```
 
-Khi đọc lại, deserializer tạo các node trước, lập bảng ánh xạ `id -> object`, sau đó giải quyết các cạnh để nối tham chiếu. Cách này bảo toàn identity và hỗ trợ đồ thị có chu trình nếu mô hình cho phép.
+On read, the deserializer creates nodes first, builds an `id -> object` lookup table, and then resolves edges to wire up references. This preserves identity and supports graphs with cycles when the model permits them.
 
-### 6.1. Lồng object hay dùng reference ID?
+### 6.1. Nesting Objects vs. Reference IDs
 
-| Trường hợp | Cách biểu diễn thường phù hợp |
+| Scenario | Typically suitable representation |
 |---|---|
-| Cấu trúc cây, node con chỉ thuộc một cha | Lồng object |
-| Một node được nhiều node khác tham chiếu | ID và reference |
-| Đồ thị có chu trình | ID và reference |
-| Mô hình nhỏ, quan hệ đơn giản | Lồng object có thể dễ đọc hơn |
-| Mô hình lớn cần truy vấn từng node | Danh sách node và quan hệ riêng |
+| Tree structure; child belongs to only one parent | Nesting objects |
+| One node referenced by multiple other nodes | ID and reference |
+| Graph with cycles | ID and reference |
+| Small model, simple relationships | Nesting objects may be more readable |
+| Large model needing per-node queries | Separate lists of nodes and relationships |
 
-Không nên dùng ID cho mọi trường nếu cấu trúc thực sự là cây và không có nhu cầu tham chiếu. Ngược lại, không nên lồng object chỉ để JSON trông tự nhiên nếu việc đó làm mất identity hoặc tạo lặp dữ liệu.
+Do not use IDs for every field if the structure is genuinely a tree with no sharing needs. Conversely, do not nest objects just to make JSON look natural if doing so loses identity or duplicates data.
 
-### 6.2. Định danh ổn định
+### 6.2. Stable Identifiers
 
-ID được serialize cần ổn định trong phạm vi mà consumer dựa vào. Nếu ID chỉ được tạo ngẫu nhiên lại mỗi lần serialize, công cụ diff hoặc hệ thống lưu trữ có thể xem mọi node là mới dù nội dung không đổi. Tùy miền, ID có thể là tên người dùng đặt, UUID, khóa tổng hợp hoặc định danh có phạm vi.
+Serialized IDs should be stable across the scope consumers rely on. If IDs are regenerated randomly on every serialization, diff tools or storage systems may treat every node as brand new even when contents did not change. Depending on the domain, an ID can be a user-assigned name, UUID, composite key, or scoped identifier.
 
-Không nên mặc định tên hiển thị là ID. Người dùng có thể đổi tên node trong khi quan hệ tham chiếu vẫn phải trỏ đến cùng đối tượng. Khi đó cần một identity ổn định riêng và một thuộc tính name có thể thay đổi.
+Do not assume a display name is an ID by default. Users may rename a node while references must still point to the same object. In that case, separate a stable identity from a mutable `name` attribute.
 
-## 7. Kiểu đa hình và phân biệt loại node
+## 7. Polymorphic Types and Node Kind Discrimination
 
-AST thường có nhiều loại node cùng kế thừa từ một kiểu cơ sở, ví dụ `Expression` có `Literal`, `NameReference`, `BinaryExpression` và `FunctionCall`. Khi serialize, dữ liệu cần cho biết mỗi object thuộc loại nào để deserializer tạo đúng kiểu.
+ASTs often have many node kinds inheriting from a base type—for instance, `Expression` has `Literal`, `NameReference`, `BinaryExpression`, and `FunctionCall`. When serialized, the data must indicate each object's type so the deserializer constructs the right class.
 
-Một cách biểu diễn là thêm trường discriminator như `kind`:
+One representation adds a discriminator field such as `kind`:
 
 ```json
 {
@@ -311,59 +311,59 @@ Một cách biểu diễn là thêm trường discriminator như `kind`:
 }
 ```
 
-`kind` là một phần của hợp đồng serialized model. Nên dùng tập giá trị được phép rõ ràng và ánh xạ chúng sang các kiểu nội bộ. Tránh để dữ liệu bên ngoài chỉ định tên lớp tùy ý rồi yêu cầu runtime nạp lớp đó; cách làm như vậy có thể tạo rủi ro bảo mật và phụ thuộc chặt vào tên lớp triển khai.
+`kind` is part of the serialized model contract. Use an explicit set of permitted values and map them to internal types. Avoid letting external data specify arbitrary class names for the runtime to load; doing so introduces security risks and tightly couples the format to internal class names.
 
-Khi thêm một loại node mới, consumer cũ có thể không nhận diện được `kind` đó. Cần quy định hành vi: từ chối với thông báo rõ, giữ node như extension data nếu có thể, hoặc chỉ cho phép khi phiên bản schema tương thích.
+When adding a new node kind, old consumers may not recognize that `kind`. Define the behavior: reject with a clear error, retain the node as extension data if possible, or allow only when schema versions are compatible.
 
-## 8. Tuần tự hóa AST và mô hình ngữ nghĩa
+## 8. Serializing ASTs vs. Semantic Models
 
-AST phản ánh cấu trúc cú pháp. Domain model phản ánh khái niệm nghiệp vụ. IR phản ánh dạng trung gian phù hợp cho xử lý hoặc sinh mã. Chúng có thể có quan hệ một-một, một-nhiều hoặc nhiều-một.
+An AST reflects syntactic structure. A domain model reflects business concepts. An IR reflects an intermediate form tailored for processing or code generation. They can map one-to-one, one-to-many, or many-to-one.
 
-Ví dụ, source có thể dùng cú pháp:
+For example, source may use the syntax:
 
 ```text
 after compile
 ```
 
-AST có thể giữ một node `DependencyDeclaration` với tên tham chiếu `compile`. Sau semantic analysis, domain model có thể chứa một tham chiếu trực tiếp đến object `Step` đã được phân giải. Serialized model có thể chọn lưu tên ID `compile` thay vì toàn bộ object `Step`.
+The AST may hold a `DependencyDeclaration` node with the reference name `"compile"`. After semantic analysis, the domain model may hold a direct reference to the resolved `Step` object. The serialized model may choose to write the ID `"compile"` instead of the full `Step` object.
 
-Các lựa chọn phụ thuộc mục tiêu:
+Choices depend on the goal:
 
-- Serialize **AST** nếu cần lưu cấu trúc source đã parse, bao gồm node cú pháp và vị trí nguồn.
-- Serialize **domain model** nếu cần trao đổi ý nghĩa nghiệp vụ độc lập với cách viết source.
-- Serialize **IR** nếu cần cache kết quả compiler hoặc chuyển cho backend/runtime.
+- Serialize the **AST** if you need to store the parsed source structure, including syntax nodes and source locations.
+- Serialize the **domain model** if you need to exchange business meaning independently of how source is written.
+- Serialize the **IR** if you need to cache compiler output or pass it to a backend/runtime.
 
-Không nên dùng một schema cho mọi mục đích nếu các nhu cầu khác nhau rõ rệt. Ví dụ, serialized AST có thể thay đổi khi grammar thay đổi, trong khi domain model có thể ổn định hơn với người tiêu thụ bên ngoài. IR có thể tối ưu cho runtime nhưng không thích hợp làm định dạng trao đổi lâu dài.
+Do not force a single schema for every purpose when needs diverge sharply. For example, a serialized AST can change whenever the grammar changes, whereas a domain model can remain more stable for external consumers. An IR may be optimized for runtime yet unsuitable as a long-term exchange format.
 
-## 9. Quy trình giải tuần tự hóa an toàn
+## 9. Safe Deserialization Pipeline
 
-Đọc dữ liệu và tạo object không có nghĩa mô hình đã hợp lệ. Một quy trình an toàn nên tách các bước:
+Reading data and instantiating objects does not mean the model is valid. A safe pipeline separates the steps:
 
-1. **Đọc byte hoặc văn bản**: giới hạn kích thước đầu vào và giải mã ký tự theo encoding đã quy định.
-2. **Parse định dạng**: đọc JSON, YAML, XML hoặc định dạng nhị phân bằng parser phù hợp.
-3. **Kiểm tra schema**: xác nhận kiểu dữ liệu, trường bắt buộc, cấu trúc và phiên bản.
-4. **Tạo mô hình**: khởi tạo node, object và quan hệ tham chiếu.
-5. **Kiểm tra ngữ nghĩa**: xác nhận định danh duy nhất, tham chiếu tồn tại, kiểu tương thích, không có chu trình bị cấm và các bất biến miền.
-6. **Áp dụng migration nếu cần**: chuyển dữ liệu từ phiên bản cũ sang mô hình hiện tại theo quy tắc được định nghĩa.
-7. **Chuyển cho thành phần tiêu thụ**: chỉ sau khi các kiểm tra cần thiết thành công.
+1. **Read bytes or text**: enforce input size limits and decode characters using the specified encoding.
+2. **Parse format**: read JSON, YAML, XML, or binary using an appropriate parser.
+3. **Validate schema**: verify data types, required fields, structure, and version.
+4. **Construct model**: instantiate nodes, objects, and reference relationships.
+5. **Validate semantics**: verify unique identifiers, existing references, compatible types, absence of forbidden cycles, and domain invariants.
+6. **Apply migrations if needed**: transform legacy version data into the current model according to defined rules.
+7. **Hand off to consumer**: only after required checks succeed.
 
 ```mermaid
 flowchart TD
-    A[Serialized input] --> B[Giới hạn và giải mã]
-    B --> C[Parse định dạng]
-    C --> D[Kiểm tra schema/version]
-    D --> E[Tạo object và resolve references]
+    A[Serialized input] --> B[Size limit and decode]
+    B --> C[Parse format]
+    C --> D[Validate schema/version]
+    D --> E[Instantiate objects and resolve references]
     E --> F[Semantic validation]
-    F --> G{Hợp lệ?}
-    G -->|Không| H[Diagnostics / Reject]
-    G -->|Có| I[Model sẵn sàng sử dụng]
+    F --> G{Valid?}
+    G -->|No| H[Diagnostics / Reject]
+    G -->|Yes| I[Model ready for use]
 ```
 
-Nếu dữ liệu không hợp lệ, thông báo lỗi nên chỉ ra trường hoặc đường dẫn dữ liệu gây lỗi. Ví dụ: `steps[2].dependsOn[0] tham chiếu đến ID 'package', nhưng không có step nào mang ID này.` Điều đó hữu ích hơn một lỗi chung như `Invalid model`.
+If data is invalid, error messages should pinpoint the offending field or data path. For example: `steps[2].dependsOn[0] references ID 'package', but no step has this ID.` That is far more helpful than a generic `Invalid model` error.
 
-## 10. Ví dụ Java: serialize và deserialize bằng JSON
+## 10. Java Example: Serializing and Deserializing with JSON
 
-Ví dụ sau minh họa cách một mô hình đơn giản có thể được biểu diễn bằng Java record và chuyển sang JSON bằng thư viện Jackson. Trong ứng dụng thực tế, cần khai báo dependency và cấu hình ObjectMapper theo schema, quy tắc null, kiểu đặc biệt và chính sách tương thích của dự án.
+The following example illustrates how a simple model can be represented using Java records and converted to/from JSON with Jackson. In a real application, declare dependencies and configure `ObjectMapper` according to the project's schema, null rules, special types, and compatibility policies.
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -408,15 +408,15 @@ public class ModelSerializationExample {
 }
 ```
 
-Ở đây, `PipelineModel` và `StepModel` là mô hình trao đổi được thiết kế riêng cho serialized form. Chúng có thể trùng với domain model nội bộ trong ví dụ nhỏ, nhưng với hệ thống lớn, nên cân nhắc dùng DTO (Data Transfer Object) để tách hợp đồng bên ngoài khỏi cấu trúc object nội bộ.
+Here, `PipelineModel` and `StepModel` are interchange models designed specifically for the serialized form. They may match the internal domain model in a small example, but for larger systems, consider using DTOs (Data Transfer Objects) to decouple the external contract from internal object structures.
 
-Sau khi `readValue`, không nên coi `restored` đã hợp lệ chỉ vì Jackson tạo object thành công. Ứng dụng vẫn cần kiểm tra `schemaVersion`, tên không rỗng, ID duy nhất và mọi tham chiếu `dependsOn` đều tồn tại. Việc deserialize kiểm tra khả năng ánh xạ dữ liệu sang kiểu Java; semantic validation kiểm tra mô hình có hợp lệ theo miền hay không.
+After `readValue`, do not treat `restored` as valid simply because Jackson succeeded in constructing objects. The application must still validate `schemaVersion`, non-empty names, unique IDs, and that every `dependsOn` reference exists. Deserialization verifies mapping data to Java types; semantic validation verifies that the model is valid in the domain.
 
-## 11. DTO và mô hình nội bộ
+## 11. DTOs and Internal Models
 
-Một sai lầm thường gặp là serialize trực tiếp mọi class nội bộ. Cấu trúc nội bộ có thể chứa cache, logger, tham chiếu đến service, lazy proxy, object vòng đời ngắn hoặc các trường không nên công khai. Nếu dùng nguyên object làm hợp đồng lưu trữ, thay đổi triển khai có thể vô tình làm thay đổi schema.
+A common mistake is serializing internal classes directly. Internal structures may contain caches, loggers, service references, lazy proxies, short-lived objects, or fields that should not be exposed. Using internal objects directly as the storage contract risks accidentally altering the schema whenever implementation changes.
 
-DTO là kiểu dữ liệu được thiết kế để truyền hoặc lưu dữ liệu. Có thể chuyển đổi giữa domain model và DTO:
+A DTO is a data type designed for transmitting or storing data. You can convert between the domain model and DTOs:
 
 ```mermaid
 flowchart LR
@@ -430,21 +430,21 @@ flowchart LR
     H --> I[Domain model]
 ```
 
-Lợi ích của cách tách này:
+Benefits of this separation:
 
-- Hợp đồng dữ liệu ổn định hơn cấu trúc class nội bộ.
-- Có thể đổi tên hoặc tổ chức lại class mà không buộc thay schema bên ngoài.
-- Dễ loại bỏ dữ liệu nhạy cảm hoặc trường chỉ dùng nội bộ.
-- Có thể cung cấp nhiều phiên bản DTO cho các consumer khác nhau.
-- Việc kiểm tra và chuyển đổi dữ liệu có một vị trí rõ ràng.
+- Data contracts remain more stable than internal class layouts.
+- Classes can be renamed or reorganized without forcing external schema changes.
+- Sensitive data or internal-only fields are easily excluded.
+- Multiple DTO versions can be served to different consumers.
+- Validation and data conversion have a clear home.
 
-Đổi lại, cần viết mapper và quản lý hai mô hình. Với mô hình nhỏ, ổn định và chỉ có một consumer, dùng chung kiểu có thể chấp nhận được. Quyết định nên dựa trên vòng đời và mức độ độc lập cần có của hợp đồng dữ liệu.
+The trade-off is writing mappers and maintaining two models. For a small, stable model with a single consumer, sharing types can be acceptable. Base the decision on lifecycle and how much independence the data contract requires.
 
-## 12. Versioning và tương thích schema
+## 12. Versioning and Schema Compatibility
 
-Serialized model có thể tồn tại lâu hơn phiên bản chương trình đã tạo ra nó. Vì vậy, schema cần được quản lý phiên bản. Một file có thể mang trường `schemaVersion` hoặc dùng version trong metadata/đường dẫn.
+A serialized model can outlive the software version that created it. Hence, schemas must be versioned. A file can carry a `schemaVersion` field or use a version in metadata/paths.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -455,173 +455,173 @@ Ví dụ:
 }
 ```
 
-Khi schema thay đổi, cần phân loại:
+When the schema changes, classify the change:
 
-- **Thêm trường tùy chọn** có mặc định an toàn thường dễ tương thích với consumer cũ nếu consumer bỏ qua trường không biết.
-- **Thêm giá trị enum hoặc loại node mới** có thể làm consumer cũ không xử lý được nếu họ giả định danh sách giá trị đóng.
-- **Đổi tên hoặc xóa trường** thường là thay đổi phá vỡ tương thích.
-- **Đổi kiểu dữ liệu** có thể khiến dữ liệu cũ không deserialize được.
-- **Đổi ngữ nghĩa mà không đổi cấu trúc** nguy hiểm vì dữ liệu vẫn parse được nhưng được hiểu khác.
+- **Adding an optional field** with a safe default is usually easy to keep compatible with older consumers if they ignore unknown fields.
+- **Adding a new enum value or node kind** can break older consumers if they assume a closed set of values.
+- **Renaming or removing a field** is normally a breaking change.
+- **Changing a data type** can make old data fail to deserialize.
+- **Changing semantics without changing structure** is dangerous because data still parses yet is interpreted differently.
 
-Một chính sách tương thích cần quy định producer và consumer có thể lệch phiên bản đến mức nào, trường không biết được xử lý ra sao, giá trị mặc định được áp dụng thế nào và khi nào cần migration.
+A compatibility policy must state how far producer and consumer versions may diverge, how unknown fields are handled, how defaults are applied, and when migration is required.
 
-### 12.1. Migration dữ liệu
+### 12.1. Data Migration
 
-Nếu schema v1 lưu `timeoutSeconds`, còn schema v2 dùng `timeout` với kiểu duration, migration cần chuyển giá trị và đơn vị chính xác:
+If schema v1 stored `timeoutSeconds` while schema v2 uses `timeout` with a duration type, migration must convert both value and unit accurately:
 
 ```text
 v1: timeoutSeconds = 30
 v2: timeout = "30s"
 ```
 
-Migration nên là bước tường minh, có thể kiểm thử và có diagnostics khi dữ liệu cũ không ánh xạ được. Không nên âm thầm đoán ý nghĩa khi một trường cũ có nhiều cách chuyển đổi.
+Migrations should be explicit, testable steps that emit diagnostics when legacy data cannot be mapped. Do not silently guess meaning when an old field admits multiple interpretations.
 
-Với dữ liệu quan trọng, nên lưu bản gốc hoặc có backup trước khi migration hàng loạt. Nếu migration thất bại giữa chừng, cần có cách xác định dữ liệu nào đã được chuyển đổi và cách chạy lại an toàn.
+For important data, keep originals or take backups before batch migrations. If a migration fails partway through, ensure a way to identify which data was converted and rerun safely.
 
-### 12.2. Unknown fields và forward compatibility
+### 12.2. Unknown Fields and Forward Compatibility
 
-Khi consumer đọc schema mới hơn, nó có thể gặp trường chưa biết. Có hai chính sách thường gặp:
+When a consumer reads a newer schema, it may encounter unknown fields. Two common policies exist:
 
-- **Reject unknown fields**: từ chối để tránh bỏ sót dữ liệu có ý nghĩa hoặc phát hiện sai schema sớm.
-- **Ignore hoặc preserve unknown fields**: cho phép consumer cũ đọc phần nó hiểu, đồng thời có thể giữ lại trường lạ khi ghi lại.
+- **Reject unknown fields**: reject to avoid silently dropping meaningful data or to catch schema mismatches early.
+- **Ignore or preserve unknown fields**: allow older consumers to read what they understand, while optionally retaining unknown fields when writing back.
 
-Chọn chính sách nào phụ thuộc vai trò của consumer. Một validator nghiêm ngặt có thể cần từ chối; một editor trung gian chỉ sửa một trường và phải bảo toàn phần mở rộng có thể cần giữ unknown fields. Nếu bỏ trường lạ rồi serialize lại, dữ liệu do phiên bản mới thêm vào có thể bị mất.
+Which policy to pick depends on the consumer's role. A strict validator may need to reject; an intermediary editor modifying one field while preserving extensions may need to retain unknown fields. Stripping unknown fields and re-serializing can silently lose data added by newer versions.
 
-## 13. Tuần tự hóa xác định và tính ổn định
+## 13. Deterministic Serialization and Stability
 
-Hai lần serialize cùng một mô hình có thể tạo ra văn bản khác nhau nếu thứ tự map, cách định dạng số, timestamp hoặc thứ tự trường không được quy định. Với cache, chữ ký số, diff và kiểm thử snapshot, tính xác định (deterministic serialization) có thể rất quan trọng.
+Serializing the same model twice can produce different text if map key order, number formatting, timestamps, or field order are unspecified. For caches, digital signatures, diffs, and snapshot tests, deterministic serialization can be critical.
 
-Một biểu diễn ổn định cần xác định:
+A stable representation must specify:
 
-- Thứ tự trường hoặc khóa trong output nếu output được so sánh theo byte.
-- Cách sắp xếp collection khi thứ tự không mang ý nghĩa.
-- Cách chuẩn hóa số thập phân, timestamp, encoding và newline.
-- Cách biểu diễn giá trị mặc định và trường không xuất hiện.
-- Quy tắc escape chuỗi và Unicode.
+- Field or key order in output if output is compared byte-for-byte.
+- How collections are sorted when order carries no meaning.
+- How decimals, timestamps, encoding, and newlines are normalized.
+- How default values and omitted fields are represented.
+- String escaping and Unicode normalization rules.
 
-Không nên sắp xếp mọi danh sách một cách máy móc. Danh sách các bước thực thi có thể mang thứ tự; danh sách tập hợp quyền có thể không. Schema phải quy định trường nào có thứ tự ngữ nghĩa và trường nào là tập hợp không thứ tự.
+Do not sort every list mechanically. A list of execution steps may have meaningful order; a set of permissions may not. The schema must state which fields are semantically ordered and which are unordered sets.
 
-### 13.1. Canonical serialization
+### 13.1. Canonical Serialization
 
-Canonical serialization là cách chuẩn hóa một mô hình thành một biểu diễn duy nhất theo một bộ quy tắc. Ví dụ, các khóa object được sắp xếp, timestamp chuyển về UTC, số được viết theo một dạng chuẩn và khoảng trắng định dạng được cố định.
+Canonical serialization normalizes a model into a unique representation following a rule set. For example, object keys are sorted, timestamps are converted to UTC, numbers follow a standard format, and formatting whitespace is fixed.
 
-Canonical form hữu ích cho hash, chữ ký, cache key và so sánh phiên bản. Tuy nhiên, canonicalization cần được đặc tả chính xác. Nếu hai triển khai khác nhau chuẩn hóa số, Unicode hoặc thứ tự collection khác nhau, hash có thể không giống nhau dù mô hình được cho là tương đương.
+Canonical forms are useful for hashes, signatures, cache keys, and version comparisons. However, canonicalization must be precisely specified. If two implementations normalize numbers, Unicode, or collection order differently, hashes will differ even for logically equivalent models.
 
-## 14. Bảo mật khi deserialize
+## 14. Security During Deserialization
 
-Serialized model có thể đến từ file tải lên, API hoặc hệ thống bên ngoài. Không nên tin dữ liệu chỉ vì nó có định dạng hợp lệ. Một payload được parse thành công vẫn có thể chứa nội dung gây tiêu tốn tài nguyên, tham chiếu sai hoặc cấu hình nguy hiểm.
+Serialized models can arrive from uploaded files, APIs, or external systems. Never trust data merely because its format is valid. A payload that parses cleanly can still exhaust resources, carry invalid references, or express dangerous configurations.
 
-Các biện pháp cần cân nhắc:
+Measures to consider:
 
-- Giới hạn kích thước file, độ sâu lồng nhau, số node, độ dài chuỗi và số lượng phần tử.
-- Chỉ cho phép các kiểu node đã đăng ký; không nạp class tùy ý theo tên trong dữ liệu.
-- Kiểm tra schema và semantic invariants trước khi chuyển mô hình cho runtime.
-- Không deserialize object có khả năng thực thi mã hoặc kích hoạt side effect trong constructor/callback.
-- Với XML, tắt external entity và tính năng truy cập tài nguyên ngoài nếu không cần.
-- Với YAML, cấu hình parser an toàn và tránh cơ chế tạo object tùy ý.
-- Không lưu token, mật khẩu hoặc secret trong serialized model nếu không cần; nếu phải lưu, dùng cơ chế bảo vệ phù hợp.
-- Xác thực nguồn gốc hoặc chữ ký nếu mô hình có thể điều khiển triển khai hay hành động quan trọng.
-- Ghi log lỗi theo cách không làm lộ dữ liệu nhạy cảm trong payload.
+- Enforce limits on file size, nesting depth, node count, string length, and element count.
+- Allow only registered node types; never load arbitrary classes by name from payload data.
+- Validate schema and semantic invariants before passing the model to the runtime.
+- Do not deserialize objects capable of executing code or triggering side effects in constructors/callbacks.
+- For XML, disable external entities and external resource access unless required.
+- For YAML, use a safe parser configuration and disable arbitrary object instantiation.
+- Avoid storing tokens, passwords, or secrets in serialized models unless necessary; if stored, protect them appropriately.
+- Verify provenance or signatures if the model can trigger deployments or critical actions.
+- Log errors without leaking sensitive payload contents.
 
-Một mô hình hợp lệ về schema chưa chắc an toàn để thực thi. Ví dụ, một trường `command` có thể đúng kiểu string nhưng chứa lệnh không được phép. Quyền và chính sách thực thi cần được kiểm tra riêng tại ranh giới runtime.
+A schema-valid model is not automatically safe to execute. For example, a `command` field may be a valid string yet contain a disallowed command. Permissions and execution policies must be checked separately at the runtime boundary.
 
-## 15. Lỗi và diagnostics trong quá trình giải tuần tự hóa
+## 15. Errors and Diagnostics During Deserialization
 
-Không nên gộp mọi lỗi thành một thông báo `Cannot deserialize`. Có thể phân loại lỗi để người dùng và hệ thống xử lý đúng:
+Do not lump every failure into a single `Cannot deserialize` message. Categorize errors so users and systems can respond properly:
 
-| Loại lỗi | Ví dụ | Cách phản hồi |
+| Error category | Example | Response |
 |---|---|---|
-| Lỗi định dạng | JSON thiếu dấu ngoặc hoặc YAML sai thụt lề | Báo vị trí và lỗi cú pháp |
-| Sai schema | `replicas` nhận chuỗi thay vì số nguyên | Báo đường dẫn trường và kiểu mong đợi |
-| Phiên bản không hỗ trợ | `schemaVersion = 99` | Báo phiên bản được hỗ trợ và hướng nâng cấp |
-| Tham chiếu thiếu | `dependsOn` trỏ đến step không tồn tại | Báo ID và vị trí quan hệ |
-| Vi phạm miền | `replicas = 0` khi miền yêu cầu ít nhất 1 | Báo quy tắc nghiệp vụ bị vi phạm |
-| Giới hạn tài nguyên | File quá lớn hoặc cấu trúc lồng quá sâu | Từ chối có kiểm soát và ghi rõ giới hạn |
+| Format error | JSON missing a brace or invalid YAML indentation | Report location and syntax error |
+| Schema mismatch | `replicas` received a string instead of an integer | Report field path and expected type |
+| Unsupported version | `schemaVersion = 99` | Report supported versions and upgrade guidance |
+| Missing reference | `dependsOn` points to a nonexistent step | Report ID and relationship location |
+| Domain violation | `replicas = 0` when domain requires at least 1 | Report violated business rule |
+| Resource limit | File too large or nesting too deep | Reject cleanly and state the limit |
 
-Nếu mô hình được tạo từ nhiều file, diagnostics nên chỉ ra file nguồn và đường dẫn dữ liệu. Một JSON Pointer như `/steps/2/dependsOn/0` có thể giúp định vị trường trong serialized document; có thể bổ sung tên node hoặc ID để thông báo dễ hiểu hơn.
+If a model is assembled from multiple files, diagnostics should indicate the source file and data path. A JSON Pointer such as `/steps/2/dependsOn/0` helps pinpoint the field in a serialized document; adding node names or IDs makes the message easier to read.
 
-## 16. Kiểm thử tuần tự hóa và giải tuần tự hóa
+## 16. Testing Serialization and Deserialization
 
-Kiểm thử cần xác nhận cả dữ liệu được ghi ra lẫn mô hình được khôi phục. Một số nhóm kiểm thử hữu ích:
+Testing must verify both the written output and the restored model. Useful test groups include:
 
-- **Round-trip test**: serialize một mô hình rồi deserialize và so sánh theo ngữ nghĩa.
-- **Golden file test**: so sánh output với file mẫu đã được phê duyệt khi định dạng cần ổn định.
-- **Schema validation test**: kiểm tra trường thiếu, sai kiểu, trường lạ và phiên bản không hỗ trợ.
-- **Reference test**: xác nhận quan hệ ID được khôi phục đúng và identity được giữ khi cần.
-- **Polymorphism test**: xác nhận từng loại node được khôi phục đúng kiểu.
-- **Migration test**: xác nhận dữ liệu phiên bản cũ được chuyển đúng sang mô hình mới.
-- **Compatibility test**: kiểm tra producer/consumer ở các phiên bản khác nhau theo chính sách đã công bố.
-- **Security/resource test**: kiểm tra payload quá lớn, độ sâu cao, kiểu không cho phép và nội dung bất thường.
+- **Round-trip tests**: serialize a model, deserialize it back, and compare semantically.
+- **Golden file tests**: compare output against approved sample files when format stability matters.
+- **Schema validation tests**: test missing fields, wrong types, unknown fields, and unsupported versions.
+- **Reference tests**: verify ID relationships are restored properly and identity is preserved where required.
+- **Polymorphism tests**: verify each node kind deserializes to the right type.
+- **Migration tests**: verify legacy-version data converts cleanly to the new model.
+- **Compatibility tests**: verify producer/consumer combinations across supported versions per policy.
+- **Security/resource tests**: test oversized payloads, deep nesting, disallowed types, and malformed input.
 
-Round-trip không nhất thiết yêu cầu hai object giống nhau từng byte hoặc cùng tham chiếu bộ nhớ. Điều quan trọng là các thuộc tính và quan hệ có ý nghĩa được bảo toàn theo định nghĩa equality của mô hình.
+Round-trip tests do not necessarily require two objects to be byte-identical or share memory references. What matters is preserving meaningful attributes and relationships under the model's equality definition.
 
-Ví dụ, nếu thứ tự khóa JSON không có ý nghĩa, test không nên thất bại chỉ vì serializer đổi thứ tự khóa. Nếu thứ tự `steps` quyết định thứ tự thực thi, test phải xác nhận danh sách này được giữ nguyên.
+For example, if JSON key order has no meaning, tests should not fail just because a serializer reorders keys. If `steps` order determines execution order, tests must verify the list order is preserved.
 
-## 17. Các lựa chọn kiến trúc thường gặp
+## 17. Common Architectural Options
 
-Tùy mục đích, có thể chọn một trong các cách tổ chức sau:
+Depending on goals, choose one of these organizations:
 
-### 17.1. Serialize AST trực tiếp
+### 17.1. Serialize the AST Directly
 
-Phù hợp với cache parser, công cụ phân tích hoặc hệ thống cần lưu lại cây cú pháp. Cần versioning gắn với grammar/AST và xác định có lưu source span, trivia hay không.
+Suited to parser caches, analysis tools, or systems needing to persist syntax trees. Requires versioning tied to the grammar/AST and deciding whether to store source spans and trivia.
 
-### 17.2. Chuyển AST thành DTO rồi serialize
+### 17.2. Map AST to DTOs, Then Serialize
 
-Phù hợp với API và trao đổi lâu dài giữa dịch vụ. DTO giữ schema ổn định, còn mapper chịu trách nhiệm chuyển đổi từ mô hình nội bộ.
+Suited to APIs and long-lived inter-service exchange. DTOs keep schemas stable while mappers handle translation from internal models.
 
-### 17.3. Serialize IR cho backend
+### 17.3. Serialize IR for the Backend
 
-Phù hợp khi front-end và backend tách rời, hoặc cần cache kết quả biên dịch. IR có thể tối ưu cho runtime nhưng cần quản lý phiên bản compiler và định dạng IR.
+Suited when frontend and backend are decoupled, or compilation results are cached. The IR can be optimized for runtime, though compiler and IR format versions must be managed.
 
-### 17.4. Lưu source DSL cùng metadata
+### 17.4. Store DSL Source Alongside Metadata
 
-Phù hợp với editor hoặc hệ thống quản lý tài liệu nơi người dùng cần mở lại nội dung gần như nguyên bản. Có thể lưu source, schema version, encoding và một số metadata; AST có thể được tái tạo khi mở file.
+Suited to editors or document management systems where users reopen near-original content. Store source, schema version, encoding, and select metadata; the AST can be rebuilt on file open.
 
-Không nhất thiết chọn duy nhất một cách. Một sản phẩm có thể lưu source để chỉnh sửa, serialize DTO để trao đổi API và tạo IR để thực thi. Mỗi dạng cần mục đích và hợp đồng riêng.
+You do not have to pick only one option. A product might save source for editing, serialize DTOs for API exchange, and produce IR for execution. Each form needs its own purpose and contract.
 
-## 18. Quy trình thiết kế tuần tự hóa cho một DSL
+## 18. Process for Designing Model Serialization for a DSL
 
-Một quy trình thực tế có thể gồm:
+A practical workflow includes:
 
-1. **Xác định mục đích**: lưu trữ, trao đổi, cache, thực thi, chỉnh sửa hay tái hiện lỗi.
-2. **Chọn mô hình cần serialize**: source, AST, domain model, DTO hay IR.
-3. **Xác định consumer**: thành phần nào đọc dữ liệu, dùng ngôn ngữ nào và có vòng đời bao lâu.
-4. **Thiết kế schema**: kiểu dữ liệu, trường bắt buộc, mặc định, null, enum, ID và reference.
-5. **Chọn định dạng**: JSON, YAML, XML hay binary dựa trên nhu cầu đọc, hiệu năng và hệ sinh thái.
-6. **Định nghĩa versioning**: cách nhận diện phiên bản, chính sách unknown fields và migration.
-7. **Xây serializer/deserializer**: tách mapper nếu hợp đồng bên ngoài cần ổn định.
-8. **Thêm validation**: kiểm tra schema, quan hệ và bất biến miền trước khi sử dụng.
-9. **Xác định chính sách bảo mật**: giới hạn kích thước, độ sâu, kiểu được phép và quyền thực thi.
-10. **Kiểm thử round-trip và tương thích**: dùng dữ liệu thực tế và file mẫu của các phiên bản.
-11. **Tài liệu hóa hợp đồng**: mô tả trường, ví dụ, lỗi, chính sách nâng cấp và giới hạn.
+1. **Identify purpose**: persistence, exchange, caching, execution, editing, or bug reproduction.
+2. **Choose what model to serialize**: source, AST, domain model, DTO, or IR.
+3. **Identify consumers**: which components read the data, in what languages, and with what lifespan.
+4. **Design the schema**: data types, required fields, defaults, nulls, enums, IDs, and references.
+5. **Choose the format**: JSON, YAML, XML, or binary based on readability, performance, and ecosystem.
+6. **Define versioning**: version identification, unknown-field policy, and migration rules.
+7. **Build serializer/deserializer**: separate mappers if the external contract must remain stable.
+8. **Add validation**: validate schema, relationships, and domain invariants before use.
+9. **Define security policies**: limits on size, depth, allowed types, and execution permissions.
+10. **Test round-trip and compatibility**: use real data and sample files across versions.
+11. **Document the contract**: describe fields, examples, errors, upgrade policies, and limits.
 
-## 19. Những lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Serialize trực tiếp mọi class nội bộ | Thay đổi code vô tình làm đổi schema | Dùng DTO hoặc lớp chuyển đổi khi cần hợp đồng ổn định |
-| Không có schema version | Không biết cách đọc dữ liệu cũ | Gắn phiên bản và định nghĩa migration |
-| Lồng object có quan hệ chia sẻ hoặc chu trình | Dữ liệu lặp, vô hạn hoặc mất identity | Dùng ID và reference |
-| Không phân biệt thiếu và null | Mất ý nghĩa của giá trị mặc định hoặc kế thừa | Định nghĩa rõ ba trạng thái |
-| Dựa vào tên class trong payload | Phụ thuộc triển khai và có thể mở ra rủi ro nạp kiểu | Dùng discriminator với danh sách loại được phép |
-| Deserialize xong là chạy ngay | Dữ liệu sai quy tắc có thể gây lỗi hoặc tác động nguy hiểm | Validate schema và ngữ nghĩa trước khi thực thi |
-| Bỏ unknown fields khi chỉnh sửa file phiên bản mới | Mất dữ liệu mở rộng khi ghi lại | Reject hoặc giữ unknown fields theo chính sách |
-| Không chuẩn hóa output khi cần diff/hash | Cache key hoặc chữ ký không ổn định | Định nghĩa canonical serialization |
-| Không giới hạn đầu vào | Tốn bộ nhớ, CPU hoặc stack | Đặt giới hạn kích thước, độ sâu và số node |
-| Cho rằng round-trip phải giống byte | Test sai mục tiêu khi thứ tự/format không có ý nghĩa | So sánh theo ngữ nghĩa hoặc canonical form |
+| Serializing internal classes directly | Code refactors accidentally alter the schema | Use DTOs or conversion layers when a stable contract is needed |
+| No schema version | No reliable way to read legacy data | Attach versions and define migrations |
+| Nesting objects with shared links or cycles | Duplicate data, infinite loops, or lost identity | Use IDs and references |
+| Failing to distinguish omitted from `null` | Loses default or inheritance semantics | Define all three states explicitly |
+| Relying on class names in payloads | Implementation coupling and type-loading security risks | Use discriminators mapped to an allowlist of types |
+| Executing immediately after deserialization | Invalid data causes errors or dangerous side effects | Validate schema and semantics before execution |
+| Stripping unknown fields when editing newer files | Drops extension data upon re-saving | Reject or preserve unknown fields per policy |
+| Non-deterministic output when diffing/hashing | Unstable cache keys or signatures | Define canonical serialization |
+| Unbounded input | Exhausts memory, CPU, or stack | Enforce limits on size, depth, and node counts |
+| Assuming round-trip means byte-identical | Fragile tests when order/formatting is insignificant | Compare semantically or via canonical form |
 
-## 20. Tiêu chí của một thiết kế tuần tự hóa tốt
+## 20. Criteria of a Good Serialization Design
 
-Một thiết kế tuần tự hóa mô hình tốt cần giúp các thành phần trao đổi dữ liệu mà không phụ thuộc quá chặt vào cách object được triển khai trong bộ nhớ. Schema phải rõ, quan hệ phải được biểu diễn nhất quán, phiên bản phải có thể nhận diện và dữ liệu đọc vào phải được kiểm tra trước khi sử dụng.
+A good model serialization design lets components exchange data without tight coupling to in-memory object layouts. The schema must be clear, relationships consistently represented, versions identifiable, and incoming data validated before use.
 
-Các câu hỏi quan trọng cần trả lời được:
+Key questions to answer:
 
-- Mô hình nào đang được lưu: source, AST, domain model hay IR?
-- Consumer có thể khôi phục đúng kiểu, thuộc tính và quan hệ không?
-- Định danh và reference có giữ được identity của node không?
-- Trường thiếu, null, mặc định và unknown fields được xử lý thế nào?
-- Dữ liệu cũ sẽ được đọc và migration ra sao khi schema thay đổi?
-- Payload không đáng tin cậy được giới hạn và kiểm tra như thế nào?
-- Hai lần serialize cùng mô hình có tạo ra biểu diễn ổn định khi yêu cầu cần điều đó không?
+- Which model is being persisted: source, AST, domain model, or IR?
+- Can consumers accurately restore types, attributes, and relationships?
+- Do identifiers and references preserve node identity?
+- How are missing fields, `null`, defaults, and unknown fields handled?
+- How will legacy data be read and migrated when the schema changes?
+- How are untrusted payloads bounded and checked?
+- Does serializing the same model twice produce stable output when required?
 
-Tuần tự hóa không chỉ là gọi một thư viện để chuyển object thành JSON hoặc byte. Nó là một phần của kiến trúc mô hình trừu tượng và hợp đồng giữa các thành phần. Khi schema, identity, versioning, validation và bảo mật được thiết kế rõ ràng, mô hình DSL có thể được lưu trữ, chia sẻ và tái sử dụng một cách đáng tin cậy qua nhiều công cụ và phiên bản.
+Serialization is more than calling a library to turn objects into JSON or bytes. It is part of the abstract model architecture and the contract between components. When schemas, identity, versioning, validation, and security are clearly designed, DSL models can be stored, shared, and reused reliably across tools and versions.

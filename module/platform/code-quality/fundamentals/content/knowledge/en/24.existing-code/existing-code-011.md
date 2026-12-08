@@ -1,195 +1,195 @@
-# Cân nhắc viết lại theo bằng chứng về chi phí và rủi ro
+# Considering Rewrites Based on Cost and Risk Evidence
 
-Một hệ thống tính giá đã tồn tại nhiều năm. Quy tắc giảm giá nằm rải rác trong ba module, tên biến khó hiểu và mỗi lần thay đổi chính sách đều cần nhiều vòng review. Một nhóm đề xuất viết lại toàn bộ bằng kiến trúc mới. Nhóm khác muốn giữ nguyên vì hệ thống vẫn đang phục vụ khách hàng. Cả hai đều có lý do, nhưng **“mã cũ khó đọc”** và **“viết lại sẽ sạch hơn”** chưa đủ để quyết định một dự án thay thế lớn.
+A pricing system has existed for many years. Discount rules are scattered across three modules, variable names are confusing, and every policy change takes multiple rounds of review. One group proposes rewriting the entire system with a new architecture. Another group wants to keep it as-is because it is still serving customers. Both sides have reasons, yet **"old code is hard to read"** and **"a rewrite will be cleaner"** are not enough to justify a major replacement project.
 
-Viết lại có thể loại bỏ những ràng buộc đã cản trở phát triển trong nhiều năm. Nó cũng có thể làm mất các quy tắc ngầm, hành vi tương thích và kiến thức vận hành chỉ tồn tại trong hệ thống hiện tại. Chi phí không dừng ở việc viết mã mới: nhóm còn phải khám phá hành vi, chuyển dữ liệu, tích hợp, kiểm thử, triển khai và hỗ trợ hai hệ thống trong giai đoạn chuyển đổi.
+A rewrite can eliminate constraints that have slowed development for years. It can also erase implicit rules, compatibility behaviors, and operational knowledge that exist only in the current system. Costs do not stop at writing new code: the team must also discover behaviors, migrate data, integrate, test, deploy, and support two systems during transition.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Ở chương **Mã hiện hữu**, bài này tập trung vào cách **cân nhắc viết lại theo bằng chứng về chi phí và rủi ro**. Mục tiêu là chọn phương án xử lý phù hợp với vấn đề đã được chứng minh, đồng thời giữ được hành vi cần thiết và kiểm soát rủi ro chuyển đổi.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the properties that determine whether source code is **reliable, understandable, and easy to change**. In the **Existing Code** chapter, this lesson focuses on **considering rewrites based on cost and risk evidence**. The goal is choosing an approach suited to proven problems while preserving required behaviors and controlling transition risk.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **mã cũ**, **nợ kỹ thuật** và **mã không còn đáp ứng yêu cầu**; không mặc định hệ thống lâu năm phải viết lại.
-- Thu thập bằng chứng về chi phí thay đổi, lỗi, vận hành, bảo mật và giới hạn nền tảng trước khi đề xuất thay thế.
-- So sánh giữ nguyên, bổ sung kiểm soát, refactor từng phần, thay một lát cắt nghiệp vụ và viết lại toàn bộ.
-- Khám phá hợp đồng và hành vi ngầm của hệ thống hiện tại bằng code reading, dữ liệu, log, caller, test và trao đổi với người vận hành.
-- Phân biệt **hành vi cần bảo toàn** với **hành vi sai cần sửa**, tránh sao chép bug vào hệ thống mới.
-- Thiết kế chuyển đổi theo từng bước với characterization tests, contract tests, migration, rollout, rollback và quan sát.
-- Trình bày quyết định dựa trên chi phí vòng đời, tác động, bất định và rủi ro còn lại thay vì chỉ dựa vào sở thích công nghệ.
+- Distinguish **old code**, **technical debt**, and **code no longer meeting requirements**; avoid assuming long-lived systems must be rewritten.
+- Gather evidence on change costs, defects, operations, security, and platform limits before proposing replacement.
+- Compare keeping as-is, adding controls, incremental refactoring, replacing a business slice, and a full rewrite.
+- Uncover contracts and implicit behaviors of the current system via code reading, data, logs, callers, tests, and discussions with operators.
+- Distinguish **behavior to preserve** from **wrong behavior to fix**, avoiding copying bugs into the new system.
+- Design incremental transitions using characterization tests, contract tests, migrations, rollout, rollback, and observability.
+- Present decisions grounded in lifecycle cost, impact, uncertainty, and residual risk rather than technology preferences alone.
 
-## 1. Mã hiện hữu không tự động là mã xấu
+## 1. Existing Code Is Not Automatically Bad Code
 
-Một hệ thống được gọi là **legacy** thường có nghĩa là nó đã tồn tại, đang được sử dụng và mang theo những quyết định, dữ liệu hoặc ràng buộc từ quá khứ. Từ này không tự chứng minh hệ thống có chất lượng thấp. Một ứng dụng cũ có thể rất ổn định, hiểu rõ nghiệp vụ và có chi phí vận hành thấp; một ứng dụng mới có thể được xây dựng bằng công nghệ hiện đại nhưng chưa có đủ kiểm soát về dữ liệu, quyền truy cập hoặc khả năng phục hồi.
+A system called **legacy** usually means it has existed for a while, is currently in use, and carries past decisions, data, or constraints. The term alone does not prove low quality. An old application can be very stable, well understood in the business, and cheap to operate; a new application built with modern tech may still lack sufficient controls for data, access permissions, or recoverability.
 
-Điều cần đánh giá là **hệ thống hiện tại đang cản trở mục tiêu nào, với mức độ nào**:
+What must be evaluated is **which goals the current system blocks, and to what extent**:
 
-- Một thay đổi nhỏ có phải sửa nhiều module và kiểm thử thủ công lặp lại không?
-- Các lỗi có tập trung ở một số thành phần thay đổi thường xuyên không?
-- Nhóm có thể triển khai, nâng cấp hoặc khôi phục hệ thống một cách an toàn không?
-- Có lỗ hổng hoặc nền tảng hết hỗ trợ mà không thể giảm thiểu hợp lý không?
-- Các yêu cầu mới có bị chặn bởi mô hình dữ liệu, giao thức hoặc kiến trúc hiện tại không?
-- Có còn người hiểu các quy tắc và thao tác vận hành quan trọng không?
+- Does a small change require editing multiple modules and repeated manual testing?
+- Are defects concentrated in certain frequently changing components?
+- Can the team deploy, upgrade, or recover the system safely?
+- Are there vulnerabilities or end-of-life platforms that cannot be reasonably mitigated?
+- Are new requirements blocked by the current data model, protocol, or architecture?
+- Do people still understand key business rules and operational procedures?
 
-**Tuổi đời là bối cảnh, không phải bằng chứng đủ để viết lại.** Quyết định phải bắt đầu từ vấn đề và hậu quả có thể quan sát.
+**Age is context, not sufficient evidence for a rewrite.** Decisions must start from observable problems and consequences.
 
-### Phân biệt ba khái niệm
+### Distinguishing Three Concepts
 
-| Khái niệm | Ý nghĩa | Điều cần xác minh |
+| Concept | Meaning | What Must Be Verified |
 | --- | --- | --- |
-| **Mã hiện hữu/legacy** | Mã đã tồn tại và có thể đang phục vụ nghiệp vụ | Ai sử dụng, hợp đồng nào đang phụ thuộc, ràng buộc triển khai |
-| **Nợ kỹ thuật** | Lựa chọn hoặc cấu trúc làm tăng chi phí/rủi ro thay đổi về sau | Cơ chế gây chi phí, tần suất gặp, tác động thực tế |
-| **Không còn phù hợp** | Hệ thống không đáp ứng yêu cầu hoặc ràng buộc hiện tại | Yêu cầu nào không đạt, mức độ bắt buộc, phương án giảm thiểu |
+| **Existing/legacy code** | Code that already exists and may be serving the business | Who uses it, which contracts depend on it, deployment constraints |
+| **Technical debt** | Choices or structures increasing future change cost/risk | Cost-generating mechanism, frequency encountered, actual impact |
+| **No longer fit for purpose** | System fails to meet current requirements or constraints | Which requirement fails, whether mandatory, mitigation options |
 
-Một hệ thống legacy có thể mang nợ kỹ thuật nhưng vẫn là phương án kinh tế tốt nhất để vận hành. Một thành phần mới có thể đã không còn phù hợp vì yêu cầu bảo mật hoặc quy mô thay đổi.
+A legacy system can carry technical debt while still being the most economical option to run. A new component may already be unfit because security or scale requirements shifted.
 
-## 2. Khi nào nên cân nhắc viết lại?
+## 2. When Should a Rewrite Be Considered?
 
-Viết lại đáng được xem xét khi có bằng chứng cho thấy **cải tiến tại chỗ không thể giải quyết vấn đề với chi phí hoặc rủi ro chấp nhận được**.
+A rewrite is worth considering when evidence shows **in-place improvements cannot solve the problem at an acceptable cost or risk**.
 
-Một số dấu hiệu:
+Several signals:
 
-### 2.1. Nền tảng không còn được hỗ trợ hoặc có rủi ro bảo mật nghiêm trọng
+### 2.1. Unsupported Platform or Severe Security Risk
 
-- Runtime, framework hoặc thư viện quan trọng đã hết hỗ trợ và không thể nâng cấp theo cách tương thích.
-- Có lỗ hổng hoặc giới hạn bảo mật không thể giảm thiểu trong kiến trúc hiện tại.
-- Cơ chế xác thực, mã hóa hoặc quản lý bí mật không đáp ứng yêu cầu bắt buộc.
-- Việc duy trì phiên bản cũ tạo rủi ro tuân thủ hoặc vận hành không thể chấp nhận.
+- Critical runtime, framework, or libraries are end-of-life and cannot be upgraded compatibly.
+- Security flaws or limits exist that cannot be mitigated within the current architecture.
+- Authentication, encryption, or secret management fails mandatory requirements.
+- Maintaining the old version creates unacceptable compliance or operational risk.
 
-Ngay cả trong tình huống này, **viết lại toàn bộ chưa chắc là cách giảm rủi ro nhanh nhất**. Nâng runtime, thay adapter, cô lập thành phần hoặc chuyển một dịch vụ nhạy cảm có thể giải quyết vấn đề sớm hơn. Cần so sánh thời gian và rủi ro của từng phương án.
+Even in this situation, **a full rewrite is not necessarily the fastest way to cut risk**. Upgrading the runtime, replacing an adapter, isolating a component, or migrating one sensitive service can resolve the issue sooner. Compare timelines and risks across options.
 
-### 2.2. Cấu trúc cũ cản trở những thay đổi thiết yếu
+### 2.2. Old Structure Blocks Essential Changes
 
-Ví dụ:
+Examples:
 
-- Một quy tắc nghiệp vụ phải được sửa ở nhiều nơi và thường xuyên bị lệch.
-- Các module phụ thuộc vòng khiến thay đổi một chức năng buộc phải triển khai cả hệ thống.
-- Không thể kiểm thử logic quan trọng nếu phải kết nối nhiều dịch vụ thật.
-- Mô hình dữ liệu không thể biểu diễn yêu cầu mới mà không làm hỏng dữ liệu hoặc API hiện có.
-- Một thành phần thay đổi thường xuyên liên tục gây lỗi hồi quy ở các thành phần khác.
+- One business rule must be edited in multiple places and frequently drifts.
+- Circular module dependencies force deploying the entire system for any single feature edit.
+- Critical logic cannot be tested without connecting to multiple live services.
+- The data model cannot represent new requirements without corrupting existing data or APIs.
+- One frequently changed component repeatedly causes regressions in other components.
 
-Đây là bằng chứng đáng xem xét, nhưng vẫn phải hỏi **có thể tách một ranh giới cụ thể và cải tiến từng phần không**. Nếu vấn đề tập trung ở một module, thay toàn bộ sản phẩm có thể mở rộng phạm vi và rủi ro không cần thiết.
+This is meaningful evidence, yet you must still ask **whether a specific boundary can be extracted and improved incrementally**. If issues concentrate in one module, replacing the whole product can unnecessarily expand scope and risk.
 
-### 2.3. Chi phí duy trì đã trở thành rào cản có thể đo
+### 2.3. Maintenance Cost Has Become a Measurable Barrier
 
-Những tín hiệu có ích:
+Useful signals:
 
-- Thời gian trung vị để hoàn thành một loại thay đổi tăng qua nhiều kỳ.
-- Số module/file phải chạm vào cho cùng một loại yêu cầu tăng.
-- Tỷ lệ lỗi hồi quy hoặc số lần rollback tăng trong những thay đổi liên quan.
-- Thời gian điều tra và khôi phục sự cố cao vì thiếu quan sát hoặc ranh giới trách nhiệm.
-- Chi phí hỗ trợ môi trường cũ, build cũ hoặc phụ thuộc không còn người duy trì tăng.
-- Năng lực phát triển bị tiêu tốn quá nhiều cho việc giữ hệ thống hoạt động thay vì cải tiến sản phẩm.
+- Median lead time to complete a similar type of change increases across periods.
+- Number of modules/files touched for the same kind of request increases.
+- Regression rates or rollback counts climb on related changes.
+- Incident investigation and recovery take a long time due to missing observability or unclear ownership boundaries.
+- Cost of supporting old environments, old builds, or unmaintained dependencies rises.
+- Engineering capacity is consumed keeping the lights on rather than advancing the product.
 
-Không chỉ đếm ticket hay dòng code. Cần xem **mẫu số, mức độ khó của yêu cầu, mức sử dụng và yếu tố gây nhiễu**. Nhiều PR trong một tháng có thể do nhóm đang phát triển tính năng mới, không phải vì mã hiện hữu tệ hơn.
+Do not count tickets or lines of code alone. Examine **denominators, request difficulty, usage volume, and confounding factors**. Many PRs in a month may reflect active feature growth rather than worsening existing code.
 
-## 3. Khi nào chưa nên viết lại?
+## 3. When Should You Not Rewrite Yet?
 
-Một số lý do nghe có vẻ thuyết phục nhưng không đủ:
+Some seemingly persuasive reasons are insufficient:
 
-- “Mã cũ dùng công nghệ lỗi thời” trong khi nền tảng vẫn được hỗ trợ và đáp ứng nhu cầu.
-- “Code không đẹp” nhưng chưa xác định được chi phí hoặc rủi ro mà nó tạo ra.
-- “Người mới không thích cấu trúc này” nhưng chưa thử cải thiện tài liệu, onboarding hoặc ranh giới module.
-- “Chúng ta muốn dùng framework mới” nhưng lợi ích nghiệp vụ, vận hành và tương thích chưa được chứng minh.
-- “Test cũ thiếu” nên muốn bỏ hệ thống để xây lại từ đầu; hệ thống mới cũng có thể thiếu test nếu chưa hiểu hợp đồng.
-- “Viết lại sẽ nhanh hơn sửa” nhưng chưa tính khám phá hành vi, migration, chạy song song và hỗ trợ người dùng.
+- "Old code uses outdated tech" while the platform remains supported and meets needs.
+- "The code isn't pretty" without identifying any cost or risk it creates.
+- "New hires dislike this structure" before trying to improve docs, onboarding, or module boundaries.
+- "We want a new framework" without proven business, operational, or compatibility benefits.
+- "Old tests are missing," prompting a clean-slate rebuild; a new system can also lack tests if contracts remain misunderstood.
+- "Rewriting will be faster than fixing" without factoring in behavior discovery, migrations, parallel operations, and user support.
 
-Viết lại không tự động xóa nợ kỹ thuật. Nếu nhóm mang nguyên cách phân chia trách nhiệm, mô hình dữ liệu và giả định cũ sang nền tảng mới, nợ có thể **tái xuất hiện với cú pháp hiện đại hơn**.
+Rewriting does not automatically erase technical debt. If the team carries the same responsibility splits, data models, and old assumptions onto a new stack, debt can **reappear in newer syntax**.
 
-### Mùi khó chịu không đồng nghĩa phải thay toàn bộ
+### Bad Smells Do Not Automatically Mean Replacing Everything
 
-| Vấn đề quan sát | Phương án nhỏ hơn có thể thử trước |
+| Observed Issue | Smaller Option to Try First |
 | --- | --- |
-| Một lớp quá lớn | Tách trách nhiệm và thêm test bảo vệ hành vi |
-| Hai nơi lặp quy tắc | Tạo một policy dùng chung nếu chúng thực sự cùng hợp đồng |
-| Một thư viện cũ có lỗ hổng | Nâng phiên bản hoặc thay adapter bị ảnh hưởng |
-| Build khó tái lập | Chuẩn hóa toolchain, dependency và pipeline |
-| Database khó thay đổi | Migration expand-contract, tách schema hoặc API |
-| Không hiểu luồng nghiệp vụ | Truy vết caller, dữ liệu, log và lập characterization tests |
-| Một module có coupling cao | Cô lập module qua facade/contract trước khi thay |
+| An oversized class | Split responsibilities and add behavior-protecting tests |
+| Two places duplicating rules | Extract a shared policy if they truly share the same contract |
+| An old vulnerable library | Upgrade its version or swap the affected adapter |
+| Hard-to-reproduce build | Standardize toolchain, dependencies, and pipeline |
+| Hard-to-change database | Expand-contract migrations, split schemas or APIs |
+| Unclear business flow | Trace callers, data, logs, and build characterization tests |
+| A tightly coupled module | Isolate via facade/contract before replacing |
 
-**Viết lại nên là một lựa chọn sau khi đã so sánh**, không phải phản xạ đầu tiên khi gặp mã khó chịu.
+**Rewriting should be an option chosen after comparison**, not the first reflex upon seeing unpleasant code.
 
-## 4. Thu thập bằng chứng trước khi lựa chọn
+## 4. Gather Evidence Before Choosing
 
-Một quyết định tốt cần ít nhất bốn nhóm thông tin:
+A sound decision needs at least four groups of information:
 
-1. **Bằng chứng kỹ thuật:** cấu trúc phụ thuộc, điểm thay đổi tập trung, độ phức tạp, trạng thái dữ liệu, giới hạn nền tảng.
-2. **Bằng chứng về công việc:** thời gian thực hiện các thay đổi tương tự, số vòng review, công sức kiểm thử, nhu cầu triển khai.
-3. **Bằng chứng về hành vi:** lỗi nghiệp vụ, sự cố, dữ liệu đầu ra, test hiện có, các quy tắc mà người dùng đang phụ thuộc.
-4. **Bằng chứng vận hành:** tải, latency, error rate, thời gian khôi phục, chi phí hạ tầng và yêu cầu hỗ trợ.
+1. **Technical evidence:** dependency structure, change hotspots, complexity, data state, platform limits.
+2. **Work evidence:** time to deliver similar changes, review rounds, testing effort, deployment needs.
+3. **Behavioral evidence:** business defects, incidents, outputs, existing tests, rules users rely on.
+4. **Operational evidence:** load, latency, error rates, recovery time, infrastructure cost, support load.
 
-### Bảng bằng chứng cần thu thập
+### Evidence-Gathering Table
 
-| Câu hỏi | Nguồn dữ liệu có thể dùng | Giới hạn cần ghi |
+| Question | Possible Data Sources | Limits to Record |
 | --- | --- | --- |
-| Thành phần nào thường xuyên thay đổi? | Lịch sử Git, PR, change frequency | Churn cao có thể do phát triển tính năng |
-| Thay đổi mất bao lâu? | Ticket, thời gian bắt đầu/kết thúc, review | Phải tách thời gian làm và thời gian chờ |
-| Lỗi tập trung ở đâu? | Incident, bug report, postmortem | Cần truy nguyên nguyên nhân, không chỉ vị trí phát hiện |
-| Phụ thuộc nào gây rủi ro? | Dependency graph, build, runtime inventory | Reflection/config động có thể không hiện đầy đủ |
-| Hành vi thật là gì? | API contract, test, log, dữ liệu, người vận hành | Log không bao phủ mọi nhánh; dữ liệu có thể nhạy cảm |
-| Có thể nâng cấp thay vì viết lại? | Spike nâng runtime/dependency, compatibility tests | Spike nhỏ chưa chứng minh migration toàn hệ thống |
-| Chi phí duy trì là bao nhiêu? | Nhân lực, hạ tầng, license, hỗ trợ | Tránh tính trùng chi phí giữa nhóm |
-| Rủi ro chuyển đổi là gì? | Data migration, cutover plan, rollback rehearsal | Rủi ro thường tăng ở ranh giới giữa hai hệ thống |
+| Which components change often? | Git history, PRs, change frequency | High churn may reflect feature development |
+| How long do changes take? | Tickets, start/finish timestamps, reviews | Separate active work time from wait time |
+| Where do defects cluster? | Incidents, bug reports, postmortems | Trace to root cause, not merely detection site |
+| Which dependencies carry risk? | Dependency graph, build, runtime inventory | Reflection/dynamic config may not appear fully |
+| What is actual behavior? | API contracts, tests, logs, data, operators | Logs miss branches; data may be sensitive |
+| Can we upgrade instead of rewrite? | Runtime/dependency upgrade spikes, compatibility tests | Small spikes do not prove full-system migration |
+| What is maintenance cost? | Engineering effort, infra, licenses, support | Avoid double-counting costs across teams |
+| What are transition risks? | Data migration, cutover plan, rollback rehearsal | Risk often peaks at the boundary between two systems |
 
-### Dùng số liệu như tín hiệu, không như phán quyết
+### Use Metrics as Signals, Not Verdicts
 
-Ví dụ, một module có cognitive complexity cao và 15 lần thay đổi trong 30 ngày có thể là hotspot đáng review. Nhưng nếu module đó là trung tâm của một tính năng đang phát triển mạnh, con số này chưa chứng minh cần viết lại. Cần xem **các thay đổi có bị kéo dài, gây lỗi hay phải chạm vào nhiều vùng không liên quan**.
+For example, a module with high cognitive complexity and 15 edits in 30 days may be a review-worthy hotspot. Yet if that module sits at the center of an actively growing feature, the numbers alone do not prove a rewrite is needed. Check **whether changes drag out, cause bugs, or force edits across unrelated areas**.
 
-Một tỷ lệ lỗi thấp cũng không chứng minh mã không có rủi ro nếu hệ thống thiếu telemetry hoặc có rất ít người dùng. Khi thiếu dữ liệu, ghi rõ **chưa đủ bằng chứng** thay vì suy đoán.
+A low defect rate also does not prove code is risk-free if the system lacks telemetry or has very few users. When data is missing, explicitly state **insufficient evidence** instead of guessing.
 
-## 5. Khám phá hành vi ngầm của hệ thống cũ
+## 5. Uncover Implicit Behavior of the Legacy System
 
-Một trong những rủi ro lớn nhất khi viết lại là **chỉ triển khai lại những gì tài liệu nói**, trong khi người dùng và các hệ thống khác đang phụ thuộc vào những hành vi chưa từng được ghi thành hợp đồng.
+One of the biggest risks in rewriting is **re-implementing only what documentation says**, while users and other systems depend on behaviors never formally written into contracts.
 
-Ví dụ, một API cũ có thể:
+For example, an old API might:
 
-- Chấp nhận một trường bị bỏ trống và tự điền giá trị mặc định.
-- Trả về một thứ tự dữ liệu không được tài liệu công bố nhưng client đang phụ thuộc.
-- Làm tròn tiền ở một bước cụ thể.
-- Xử lý yêu cầu lặp lại theo cách vô tình tạo idempotency.
-- Trả mã lỗi đặc biệt mà một hệ thống bên ngoài dùng để quyết định retry.
-- Giữ một hành vi kỳ lạ vì dữ liệu lịch sử đã được tạo theo quy tắc đó.
+- Accept a blank field and auto-fill a default value.
+- Return an undocumented sort order that clients depend on.
+- Round money at a specific intermediate step.
+- Handle duplicate requests in a way that accidentally provides idempotency.
+- Return a special error code that an external system uses to decide retries.
+- Retain a quirky rule because historical data was created under it.
 
-### Cách tìm hiểu
+### How to Discover It
 
-- Truy tìm **caller và consumer**: ứng dụng web, mobile, batch job, đối tác, báo cáo, công cụ nội bộ.
-- Đọc **code path** từ điểm vào tới nơi lưu hoặc trả kết quả.
-- Xem schema, migration, dữ liệu mẫu và các giá trị null/legacy.
-- Kiểm tra log, metric, trace và postmortem trong phạm vi quyền truy cập phù hợp.
-- Trao đổi với người vận hành, hỗ trợ khách hàng và người hiểu quy trình nghiệp vụ.
-- Tìm các test hiện có, kể cả test không ổn định hoặc có vẻ lỗi thời.
-- Quan sát hành vi thực tế trong môi trường thử nghiệm an toàn; không tùy tiện chạy thử thao tác ghi trên production.
+- Trace **callers and consumers**: web apps, mobile apps, batch jobs, partners, reports, internal tools.
+- Read **code paths** from entry points to persistence or response outputs.
+- Inspect schemas, migrations, sample data, and null/legacy values.
+- Check logs, metrics, traces, and postmortems within authorized access.
+- Talk with operators, customer support, and domain experts.
+- Find existing tests, even flaky or seemingly outdated ones.
+- Observe real behavior in safe test environments; never run ad-hoc write trials in production.
 
-### Phân loại hành vi trước khi tái tạo
+### Classify Behavior Before Reproducing It
 
-| Loại hành vi | Cách xử lý khi viết lại |
+| Behavior Category | How to Handle in a Rewrite |
 | --- | --- |
-| **Hợp đồng được xác nhận** | Bảo toàn hoặc thay đổi theo yêu cầu đã được phê duyệt |
-| **Hành vi thực tế chưa được tài liệu hóa** | Điều tra consumer và nghiệp vụ trước khi quyết định |
-| **Bug đã biết** | Không tự động sao chép; ghi nhận và quyết định cách sửa |
-| **Hành vi tương thích cần duy trì tạm thời** | Có thể giữ qua adapter/versioning và kế hoạch loại bỏ |
-| **Hành vi không còn được sử dụng** | Xác minh telemetry/consumer và có thể loại bỏ có kiểm soát |
-| **Giả định chưa xác minh** | Ghi rõ người chịu trách nhiệm và cách kiểm tra |
+| **Confirmed contract** | Preserve or alter per approved requirement |
+| **Actual undocumented behavior** | Investigate consumers and business rules before deciding |
+| **Known bug** | Do not copy automatically; document and decide how to fix |
+| **Compatibility behavior needed temporarily** | Keep via adapter/versioning with a retirement plan |
+| **Unused behavior** | Verify via telemetry/consumers and remove in a controlled way |
+| **Unverified assumption** | Record owner and verification method |
 
-Điều quan trọng là **không coi mọi hành vi hiện tại đều là yêu cầu**, nhưng cũng không tự ý xóa hành vi chỉ vì tài liệu không nhắc tới.
+Crucially, **do not treat every current behavior as a requirement**, yet do not delete behavior merely because documentation omits it.
 
-## 6. Characterization tests và acceptance tests có vai trò khác nhau
+## 6. Characterization Tests and Acceptance Tests Play Different Roles
 
-Khi làm việc với hệ thống cũ, đôi khi chưa biết đầy đủ kết quả đúng. **Characterization test** giúp ghi lại hành vi quan sát được của implementation hiện tại trên những đầu vào đã chọn. Nó tạo đường cơ sở để nhận diện thay đổi ngoài ý muốn.
+When working with legacy systems, the exact right outcome is sometimes still unknown. **Characterization tests** record observed behavior of the current implementation on selected inputs, establishing a baseline to catch unintended changes.
 
-**Acceptance/contract test** lại kiểm tra hành vi mà sản phẩm hoặc hợp đồng đã xác nhận cần đạt. Hai loại test này có thể cho kết quả khác nhau nếu hệ thống cũ có bug.
+**Acceptance/contract tests**, by contrast, verify behavior confirmed by product or contracts. The two can disagree if the legacy system has a bug.
 
-### Ví dụ Java: quy tắc giảm giá cũ
+### Java Example: Legacy Discount Rules
 
-Giả sử hệ thống cũ tính tổng tiền theo cách:
+Suppose the legacy system computes totals like this:
 
-1. Thành viên được giảm 5% trên subtotal.
-2. Mã khuyến mãi giảm tiếp 10.00 đơn vị tiền.
-3. Nếu kết quả âm, tổng tiền được chặn về 0.
-4. Chỉ làm tròn đến hai chữ số thập phân ở bước cuối bằng HALF_UP.
+1. Members get 5% off subtotal.
+2. Coupons deduct another 10.00 currency units.
+3. If negative, total floors at 0.
+4. Rounding to two decimal places occurs only at the final step using `HALF_UP`.
 
-Đây là **hành vi minh họa**; trước khi dùng làm hợp đồng, nhóm phải xác nhận thứ tự giảm giá và quy tắc làm tròn với chủ sở hữu nghiệp vụ.
+This is **illustrative behavior**; before treating it as a contract, the team must confirm discount ordering and rounding rules with the business owner.
 
 ~~~java
 import java.math.BigDecimal;
@@ -217,7 +217,7 @@ public final class LegacyPricingCalculator {
 }
 ~~~
 
-Một characterization test có thể ghi lại kết quả đang quan sát:
+A characterization test can record the observed outcome:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -253,105 +253,105 @@ class LegacyPricingCalculatorCharacterizationTest {
 }
 ~~~
 
-Test đầu tiên cho thấy kết quả theo thứ tự giảm 5% trước rồi trừ 10.00. Nếu đảo thứ tự, kết quả sẽ là 85.50 thay vì 85.00. Test thứ hai ghi lại việc chặn tổng âm về 0.
+The first test shows the 5% discount runs before subtracting 10.00. Reversing the order yields 85.50 instead of 85.00. The second test records flooring negative totals to 0.
 
-**Nhưng characterization test không tự chứng minh chính sách này là đúng.** Nếu chủ sở hữu nghiệp vụ xác nhận coupon phải được áp dụng trước giảm giá thành viên, test đầu tiên đang mô tả bug cần sửa. Khi đó cần tạo acceptance test theo hợp đồng mới, ghi nhận thay đổi có chủ đích và tránh “bảo vệ” lỗi cũ chỉ vì nó đã tồn tại lâu.
+**Yet a characterization test does not prove this policy is right.** If the business owner confirms coupons apply before member discounts, the first test describes a bug to fix. In that case, write an acceptance test for the new contract, document the intentional change, and avoid "protecting" old bugs merely because they existed for years.
 
-### Nguyên tắc khi tạo test cho mã cũ
+### Principles When Writing Tests for Legacy Code
 
-- Ghi rõ test nào **ghi nhận hiện trạng**, test nào **định nghĩa hành vi mong muốn**.
-- Chọn dữ liệu đại diện và giá trị biên, không chỉ dùng một vài ví dụ dễ chạy.
-- Lưu ý timezone, locale, thứ tự xử lý, rounding, null, exception và side effects.
-- Nếu đầu ra phụ thuộc thời gian hoặc dữ liệu ngoài, kiểm soát clock/fixture ở mức có thể.
-- Không biến mọi kết quả cũ thành bất biến; cần người có thẩm quyền xác nhận quy tắc.
-- Khi test không thể viết do phụ thuộc quá nhiều, có thể bắt đầu bằng một seam hoặc adapter nhỏ để cô lập hành vi.
+- Label clearly which tests **record current state** and which **define desired behavior**.
+- Pick representative and boundary inputs, not only easy examples.
+- Account for timezones, locales, processing order, rounding, nulls, exceptions, and side effects.
+- When output depends on time or external data, control clocks/fixtures where possible.
+- Never treat all old results as invariants; have authorized owners confirm rules.
+- When dependencies block testing, start with a small seam or adapter to isolate behavior.
 
-## 7. So sánh các lựa chọn thay vì chỉ có “giữ” hoặc “viết lại”
+## 7. Compare Options Instead of Only "Keep" or "Rewrite"
 
-Có nhiều phương án trung gian:
+There are several intermediate options:
 
-| Phương án | Khi phù hợp | Lợi ích | Rủi ro/chi phí |
+| Option | When Appropriate | Benefits | Risks/Costs |
 | --- | --- | --- | --- |
-| **Giữ nguyên và theo dõi** | Hệ thống ổn định, vấn đề chưa gây chi phí đáng kể | Không tạo rủi ro chuyển đổi | Nợ hiện tại tiếp tục tồn tại |
-| **Thêm kiểm soát** | Rủi ro tập trung ở một điểm có thể bảo vệ | Giảm rủi ro nhanh, phạm vi nhỏ | Có thể giữ kiến trúc khó thay đổi |
-| **Refactor tại chỗ** | Hợp đồng và kiến trúc còn phù hợp, vấn đề nằm ở cấu trúc | Cải thiện từng phần, tận dụng hệ thống đang chạy | Cần test và có thể vẫn bị giới hạn nền tảng |
-| **Thay adapter/thư viện** | Một dependency hoặc tích hợp đã trở thành vấn đề | Giải quyết nguyên nhân hẹp | Tương thích API và vận hành |
-| **Thay một lát cắt nghiệp vụ** | Có thể cô lập một capability hoặc luồng rõ ràng | Học được qua phạm vi nhỏ, giảm dần phụ thuộc | Phải duy trì ranh giới hai hệ thống |
-| **Strangler migration** | Có thể định tuyến từng phần sang implementation mới | Chuyển đổi theo giai đoạn, có thể rollback phạm vi | Routing, dữ liệu và quan sát phức tạp |
-| **Viết lại toàn bộ** | Có ràng buộc nền tảng/kiến trúc mang tính hệ thống, phương án nhỏ hơn không khả thi | Có thể thay đổi mô hình và nền tảng đồng bộ | Phạm vi, chi phí, thời gian và rủi ro rất lớn |
+| **Keep as-is and monitor** | System is stable, issues cause no significant cost | Zero transition risk | Current debt remains |
+| **Add controls** | Risk concentrates at a protectable point | Quick risk reduction, small scope | May retain hard-to-change architecture |
+| **Refactor in place** | Contracts and architecture still fit, issues lie in structure | Incremental improvement, leverages running system | Needs tests and remains bound by platform |
+| **Replace adapter/library** | One dependency or integration is the bottleneck | Narrow root-cause fix | API and operational compatibility |
+| **Replace one business slice** | A clear capability or flow can be isolated | Learn in small scope, gradually shrink dependence | Must maintain boundary between two systems |
+| **Strangler migration** | Traffic can route piece by piece to a new implementation | Phased cutover, scoped rollback | Routing, data, and observability complexity |
+| **Full rewrite** | Systemic platform/architecture constraints make smaller options unviable | Coordinated model and platform overhaul | Very high scope, cost, timeline, and risk |
 
-**Không có lựa chọn nào luôn tốt nhất.** Mức độ phù hợp phụ thuộc khả năng cô lập, yêu cầu thời gian, rủi ro dữ liệu, năng lực nhóm và chi phí duy trì hai phiên bản.
+**No option is universally best.** Suitability depends on isolatability, timeline requirements, data risk, team capability, and the cost of running two versions.
 
-### Ma trận quyết định gợi ý
+### Suggested Decision Matrix
 
-| Bằng chứng | Phương án nên xem xét trước |
+| Evidence | Option to Consider First |
 | --- | --- |
-| Vấn đề nhỏ, ít thay đổi, không có tác động đáng kể | Giữ nguyên, theo dõi |
-| Lỗi bảo mật có thể cô lập và vá ngay | Vá/contain trước, lập kế hoạch nâng cấp hoặc thay thế |
-| Logic trùng lặp trong vài module có cùng hợp đồng | Refactor và gom trách nhiệm |
-| Một thư viện hoặc giao thức cũ chặn nâng cấp | Thay adapter hoặc capability bị ảnh hưởng |
-| Một luồng có ranh giới rõ, consumer kiểm soát được | Thay từng lát cắt và chuyển dần traffic |
-| Mọi module bị khóa bởi mô hình dữ liệu/giao thức không thể đáp ứng yêu cầu bắt buộc | Đánh giá chương trình thay thế rộng hơn, có thể full rewrite |
+| Minor issue, rarely changes, no notable impact | Keep as-is, monitor |
+| Isolatable security flaw needing immediate patch | Patch/contain first, plan upgrade or replacement |
+| Duplicated logic across a few modules sharing a contract | Refactor and consolidate responsibility |
+| Legacy library or protocol blocking upgrades | Replace affected adapter or capability |
+| Clear-boundary flow with controllable consumers | Replace slice by slice and shift traffic |
+| All modules blocked by a data model/protocol unable to meet mandatory requirements | Evaluate broader replacement program, possibly full rewrite |
 
-Ma trận chỉ giúp **đặt câu hỏi**, không thay thế đánh giá chi phí và rủi ro. Ví dụ một thành phần nhỏ nhưng xử lý thanh toán có thể cần ưu tiên hơn một module lớn ít ảnh hưởng.
+The matrix helps **frame questions**, not replace cost and risk evaluation. For example, a small component handling payments may take priority over a large, low-impact module.
 
-## 8. Tính chi phí vòng đời, không chỉ chi phí viết mã mới
+## 8. Calculate Lifecycle Cost, Not Just New-Code Writing Cost
 
-Một dự án viết lại thường có những khoản chi phí bị bỏ sót:
+A rewrite project routinely overlooks major cost items:
 
-- **Khám phá:** đọc mã, phỏng vấn, phân tích dữ liệu và tìm consumer chưa được tài liệu hóa.
-- **Đặc tả:** thống nhất quy tắc, lỗi, tính tương thích và hành vi cần thay đổi.
-- **Xây dựng:** thiết kế, implementation, test, security review và tài liệu.
-- **Tích hợp:** API, database, queue, file format, identity, monitoring và đối tác.
-- **Di trú dữ liệu:** chuyển đổi schema, làm sạch dữ liệu, backfill, đối soát và xử lý dữ liệu lỗi.
-- **Vận hành song song:** hạ tầng, giám sát, hỗ trợ và đồng bộ trong giai đoạn chuyển đổi.
-- **Cutover:** chuyển traffic, điều phối phiên bản, xử lý request đang chạy và rollback.
-- **Đào tạo và chuyển giao:** người vận hành, hỗ trợ khách hàng, nhóm phát triển và đối tác.
-- **Ngừng hệ thống cũ:** lưu trữ dữ liệu, đáp ứng audit, gỡ credential và hạ tầng.
+- **Discovery:** reading code, interviewing, analyzing data, finding undocumented consumers.
+- **Specification:** agreeing on rules, errors, compatibility, and behavioral changes.
+- **Construction:** design, implementation, testing, security reviews, and documentation.
+- **Integration:** APIs, databases, queues, file formats, identity, monitoring, and partners.
+- **Data migration:** schema conversion, data cleansing, backfills, reconciliation, and bad-data handling.
+- **Parallel operation:** infrastructure, monitoring, support, and synchronization during transition.
+- **Cutover:** traffic shifting, version coordination, in-flight requests, and rollbacks.
+- **Training and handoff:** operators, customer support, developers, and partners.
+- **Decommissioning:** data archiving, audit compliance, revoking credentials, and tearing down infra.
 
-Chi phí tiếp tục dùng hệ thống cũ cũng cần được tính:
+Ongoing costs of keeping the old system must also be counted:
 
-- Công bảo trì và xử lý lỗi.
-- Hạ tầng, license và chi phí hỗ trợ.
-- Tốc độ đưa tính năng mới ra thị trường.
-- Tổn thất từ sự cố hoặc giới hạn không thể đáp ứng.
-- Chi phí cơ hội do nhóm phải dành thời gian né tránh cấu trúc cũ.
+- Maintenance and bug-fixing effort.
+- Infrastructure, licensing, and support costs.
+- Time-to-market for new features.
+- Losses from incidents or unmet constraints.
+- Opportunity cost of engineers working around old structures.
 
-### Mô hình so sánh đơn giản
+### Simple Comparison Model
 
-Có thể so sánh hai phương án theo cùng một khoảng thời gian:
+Compare two options over the same time horizon:
 
 ~~~text
-Tổng chi phí phương án
-  = chi phí triển khai ban đầu
-  + chi phí vận hành trong kỳ
-  + chi phí thay đổi/bảo trì trong kỳ
-  + chi phí sự cố và rủi ro kỳ vọng
-  + chi phí chuyển đổi và kết thúc vòng đời
+Total option cost
+  = initial implementation cost
+  + operational cost over the period
+  + change/maintenance cost over the period
+  + expected incident and risk cost
+  + transition and end-of-life cost
 ~~~
 
-Đây là **khung liệt kê**, không phải công thức cho phép cộng chính xác mọi loại rủi ro. Xác suất sự cố, mức thiệt hại và thời gian dự báo thường không chắc chắn. Nên dùng khoảng ước lượng, kịch bản và giả định được công bố thay vì tạo ra một con số ROI giả chính xác.
+This is an **accounting checklist**, not a formula letting you precisely sum every risk category. Incident probabilities, damage sizes, and schedules carry uncertainty. Publish ranges, scenarios, and stated assumptions instead of fabricating false-precision ROI numbers.
 
-### Ví dụ ước lượng minh họa
+### Illustrative Estimation Example
 
-Giả sử nhóm ước lượng:
+Suppose the team estimates:
 
-| Khoản mục | Tiếp tục cải tiến hệ thống cũ | Thay một capability |
+| Item | Continue Improving Old System | Replace One Capability |
 | --- | ---: | ---: |
-| Công ban đầu | 20 ngày công | 55 ngày công |
-| Công bảo trì liên quan trong 12 tháng | 35 ngày công | 15 ngày công |
-| Công tích hợp/chuyển đổi | 5 ngày công | 20 ngày công |
-| Tổng công ước lượng | 60 ngày công | 90 ngày công |
+| Initial effort | 20 person-days | 55 person-days |
+| Related maintenance over 12 months | 35 person-days | 15 person-days |
+| Integration/transition effort | 5 person-days | 20 person-days |
+| Total estimated effort | 60 person-days | 90 person-days |
 
-Trong kịch bản này, thay capability tốn nhiều công hơn trong 12 tháng đầu. Nó chỉ đáng chọn nếu lợi ích bổ sung — chẳng hạn đáp ứng yêu cầu bảo mật bắt buộc, giảm thời gian phát triển về sau hoặc loại bỏ rủi ro không thể chấp nhận — đủ lớn so với chênh lệch. Nếu yêu cầu chỉ là giảm một số lần sửa lặp, cải tiến tại chỗ có thể hợp lý hơn.
+In this scenario, replacing the capability costs more in the first 12 months. It pays off only if additional gains — such as meeting mandatory security requirements, speeding up future delivery, or eliminating unacceptable risks — outweigh the difference. If the goal is merely trimming a few repetitive edits, improving in place may make more sense.
 
-Các con số chỉ là **ví dụ lập luận**. Ước lượng thực tế cần tách công kỹ thuật, lịch chờ, chi phí hạ tầng, hỗ trợ và bất định; không cộng trùng cùng một khoản giữa nhiều nhóm.
+These figures are **reasoning examples**. Real estimates must separate engineering work, wait time, infra costs, support, and uncertainty without double-counting across teams.
 
-## 9. Ví dụ Java: thay một capability qua facade
+## 9. Java Example: Replacing One Capability Behind a Facade
 
-Giả sử nhóm chưa muốn thay toàn bộ ứng dụng hóa đơn. Họ chỉ muốn thay **bộ tính giá** vì quy tắc giảm giá cũ khó thay đổi. Một cách giảm rủi ro là đặt một hợp đồng ổn định ở ranh giới, rồi có thể định tuyến giữa implementation cũ và mới.
+Suppose the team does not want to replace the entire invoicing application yet. They only want to replace the **pricing engine** because legacy discount rules are hard to edit. One way to lower risk is placing a stable contract at the boundary so traffic can route between old and new implementations.
 
-### 9.1. Định nghĩa hợp đồng chung
+### 9.1. Define the Shared Contract
 
 ~~~java
 import java.math.BigDecimal;
@@ -379,9 +379,9 @@ public interface PricingEngine {
 }
 ~~~
 
-Hợp đồng này chỉ là ví dụ tối giản. Dự án thực tế cần quyết định rõ currency, scale, thuế, rounding, nullability, lỗi và phiên bản chính sách. Không nên dùng một `BigDecimal` trần nếu nhiều loại tiền tệ hoặc quy tắc làm tròn khác nhau có thể xuất hiện.
+This contract is a minimal illustration. Real projects must explicitly define currency, scale, tax, rounding, nullability, errors, and policy versions. Do not use a bare `BigDecimal` when multiple currencies or rounding rules can apply.
 
-### 9.2. Adapter cho hệ thống cũ
+### 9.2. Adapter for the Legacy System
 
 ~~~java
 import java.util.Objects;
@@ -405,9 +405,9 @@ public final class LegacyPricingAdapter implements PricingEngine {
 }
 ~~~
 
-Adapter giúp phần ứng dụng gọi theo **một hợp đồng mới**, trong khi implementation cũ vẫn được sử dụng. Nó cũng tạo một vị trí để kiểm soát chuyển đổi tham số và exception.
+The adapter lets callers invoke the **new contract** while still running the legacy implementation underneath. It also provides a single place to manage parameter and exception translation.
 
-### 9.3. Implementation mới
+### 9.3. New Implementation
 
 ~~~java
 import java.math.BigDecimal;
@@ -437,9 +437,9 @@ public final class ReplacementPricingEngine implements PricingEngine {
 }
 ~~~
 
-Implementation mới minh họa cách đưa quy tắc vào một thành phần riêng, nhưng **không nên giả định nó đã đúng chỉ vì code rõ hơn**. Nó cần acceptance tests dựa trên chính sách đã được phê duyệt, bao gồm thứ tự giảm giá, làm tròn, dữ liệu thiếu và giới hạn tiền.
+The new implementation shows the rules isolated in a dedicated component, yet **do not assume it is right simply because the code looks cleaner**. It requires acceptance tests grounded in approved policy, covering discount order, rounding, missing data, and monetary limits.
 
-### 9.4. Định tuyến có kiểm soát
+### 9.4. Controlled Routing
 
 ~~~java
 import java.util.Objects;
@@ -469,11 +469,11 @@ public final class PricingRouter implements PricingEngine {
 }
 ~~~
 
-Router minh họa cách chuyển **một tập yêu cầu có kiểm soát** sang implementation mới. Predicate trong ví dụ có thể đại diện cho feature flag hoặc cohort đã được xác định; trong hệ thống thật, cấu hình cần ổn định, có audit và không thay đổi tùy tiện giữa các bước của cùng một giao dịch.
+The router illustrates shifting **a controlled set of requests** to the new implementation. The predicate here can represent a feature flag or defined cohort; in real systems, configuration must be stable, audited, and not flip arbitrarily mid-transaction.
 
-Nếu checkout dùng engine mới nhưng hóa đơn cuối cùng dùng engine cũ cho cùng một đơn, kết quả có thể lệch. Vì vậy cần quyết định **phiên bản chính sách nào gắn với một đơn hàng** và lưu thông tin cần thiết để các bước sau dùng cùng hợp đồng.
+If checkout uses the new engine while final invoicing uses the old engine for the same order, totals can diverge. Decide **which policy version binds to an order** and persist what is needed so downstream steps honor the same contract.
 
-### 9.5. Kiểm thử hợp đồng giữa hai implementation
+### 9.5. Contract Testing Across Both Implementations
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -502,15 +502,15 @@ class PricingEngineContractTest {
 }
 ~~~
 
-Test này chỉ có giá trị nếu `85.00` đã được **chủ sở hữu nghiệp vụ xác nhận**. Nếu nó chỉ được sao chép từ hệ thống cũ, test có thể giữ lại một bug. Cần có thêm ca giá trị biên, dữ liệu không hợp lệ, rounding, coupon và quy tắc thay đổi theo thời điểm.
+This test has value only if `85.00` has been **confirmed by the business owner**. If copied blindly from the old system, the test may perpetuate a bug. Add cases for boundaries, invalid data, rounding, coupons, and time-varying rules.
 
-**Không so sánh hai implementation bằng equality duy nhất rồi kết luận đúng.** Hai bên có thể cùng sai. Hãy dùng acceptance tests độc lập, và chỉ chạy shadow comparison khi thao tác tính toán thuần, xác định và không tạo tác dụng phụ.
+**Never conclude correctness solely from equality between two implementations.** Both can be wrong. Use independent acceptance tests, and run shadow comparisons only when operations are pure, deterministic, and side-effect-free.
 
-## 10. Strangler migration: chuyển từng phần thay vì cắt một lần
+## 10. Strangler Migration: Migrate Incrementally Instead of One Cutover
 
-**Strangler pattern** là cách thay thế dần một hệ thống bằng cách đưa một lớp định tuyến/facade vào trước hệ thống cũ, rồi chuyển từng capability hoặc luồng sang hệ thống mới. Hệ thống cũ tiếp tục phục vụ phần chưa thay thế.
+The **Strangler pattern** gradually replaces a system by placing a routing/facade layer in front of the old system, then shifting capabilities or flows one by one to the new system. The old system continues serving unmigrated parts.
 
-Một trình tự khái niệm:
+A conceptual layout:
 
 ~~~text
                 Client / Consumer
@@ -530,229 +530,229 @@ Một trình tự khái niệm:
                  Reconciliation
 ~~~
 
-Sơ đồ này chỉ mô tả ý tưởng. Trong hệ thống thật, không nên để cả hai bên **cùng ghi một nguồn dữ liệu** mà không có quy tắc sở hữu rõ. Cần xác định hệ thống nào là source of truth, cách phát sự kiện, xử lý retry và đối soát.
+This diagram illustrates only the idea. In real systems, never let both sides **write to the same data store** without clear ownership rules. Define which system is the source of truth, how events are emitted, how retries work, and how reconciliation runs.
 
-### Các bước chuyển đổi
+### Transition Steps
 
-1. **Đặt facade hoặc ranh giới định tuyến.** Consumer không gọi trực tiếp vào mọi chi tiết của implementation cũ.
-2. **Chọn một capability nhỏ.** Phạm vi có thể đo, có owner và có hợp đồng rõ.
-3. **Đặc tả hành vi.** Dùng characterization/contract/acceptance tests để phân biệt hành vi cần giữ và hành vi cần sửa.
-4. **Xây implementation mới và adapter.** Không thay đổi tất cả consumer cùng lúc nếu có thể tránh.
-5. **Chạy kiểm tra song song ở chế độ an toàn.** Chỉ so sánh output nếu tính toán không có side effects; không gửi hai lệnh thanh toán hoặc hai lần ghi dữ liệu thật.
-6. **Chuyển một cohort nhỏ.** Theo dõi lỗi, latency, kết quả nghiệp vụ và khả năng rollback.
-7. **Mở rộng dần.** Chỉ tăng phạm vi khi bằng chứng cho thấy hành vi và vận hành đạt yêu cầu.
-8. **Ngừng đường cũ.** Xác minh consumer đã chuyển, dữ liệu đã đối soát và quy trình hỗ trợ không còn phụ thuộc trước khi decommission.
+1. **Place a facade or routing boundary.** Consumers stop calling internal details of the old implementation directly.
+2. **Choose a small capability.** Measurable scope with an owner and clear contract.
+3. **Specify behavior.** Use characterization/contract/acceptance tests to separate behaviors to keep from bugs to fix.
+4. **Build the new implementation and adapters.** Avoid changing all consumers simultaneously if possible.
+5. **Run safe parallel checks.** Compare outputs only on side-effect-free calculations; never send duplicate payment commands or live DB writes.
+6. **Migrate a small cohort.** Monitor errors, latency, business outcomes, and rollback readiness.
+7. **Expand gradually.** Widen scope only when evidence confirms behavioral and operational health.
+8. **Retire the old path.** Verify consumers migrated, data reconciled, and support workflows no longer depend on it before decommissioning.
 
-### Những rủi ro cần kiểm soát
+### Risks to Control
 
-- **Routing không nhất quán:** một giao dịch đi qua hai engine khác nhau ở các bước.
-- **Dual write:** hai hệ thống ghi cùng một dữ liệu và tạo trạng thái lệch.
-- **Event ordering:** sự kiện đến trễ hoặc lặp khiến trạng thái mới bị ghi đè.
-- **Migration dữ liệu:** bản ghi cũ thiếu trường, giá trị không hợp lệ hoặc có quy tắc mặc định khác.
-- **Rollback giả định:** ứng dụng cũ không đọc được dữ liệu đã được hệ thống mới ghi theo schema mới.
-- **Quan sát thiếu:** nhóm không biết cohort nào gặp lỗi và lỗi bắt đầu từ phiên bản nào.
+- **Inconsistent routing:** one transaction hits different engines across steps.
+- **Dual write:** two systems write the same data and drift out of sync.
+- **Event ordering:** late or duplicate events overwrite fresher state.
+- **Data migration:** legacy rows miss fields, hold invalid values, or followed different default rules.
+- **Illusory rollback:** old application cannot read data written by the new system under a new schema.
+- **Blind observability:** team cannot tell which cohort fails or which version introduced a defect.
 
-Strangler giảm quy mô mỗi bước, nhưng **tăng thời gian vận hành hai hệ thống và số ranh giới cần quản lý**. Nếu không thể kiểm soát routing, dữ liệu và ownership, cách chuyển đổi này có thể tốn kém hơn một phương án nâng cấp trực tiếp.
+Strangler reduces blast radius per step, yet **extends the period of operating two systems and increases boundaries to manage**. Without tight control over routing, data, and ownership, it can cost more than a direct upgrade.
 
-## 11. Migration dữ liệu và tương thích ngược
+## 11. Data Migration and Backward Compatibility
 
-Viết lại thường thay đổi mô hình dữ liệu. Đây là phần có thể nguy hiểm hơn việc viết service mới.
+Rewrites frequently alter the data model. This part can be riskier than writing the new service.
 
-Một chiến lược phổ biến là **expand–migrate–contract**:
+A common strategy is **expand–migrate–contract**:
 
-1. **Expand:** thêm cấu trúc mới theo cách phiên bản cũ vẫn hoạt động, chẳng hạn cột mới nullable hoặc bảng mới.
-2. **Migrate:** backfill/chuyển dữ liệu, đối soát số lượng và giá trị, theo dõi lỗi.
-3. **Switch:** chuyển consumer/producer theo cohort hoặc theo capability.
-4. **Contract:** chỉ bỏ cấu trúc cũ sau khi xác minh không còn consumer cần nó và phiên bản cũ đã được ngừng an toàn.
+1. **Expand:** add new structures while keeping the old version working, such as new nullable columns or new tables.
+2. **Migrate:** backfill/transform data, reconcile counts and totals, monitor errors.
+3. **Switch:** move consumers/producers by cohort or capability.
+4. **Contract:** drop old structures only after verifying zero consumers need them and the old version is safely shut down.
 
-Ví dụ, nếu hệ thống cũ lưu trạng thái đơn hàng bằng số nguyên còn hệ thống mới dùng enum/string, cần một **mapping tường minh**. Không nên dựa vào thứ tự enum hoặc giả định mọi giá trị cũ đều thuộc tập hợp mới.
+For instance, if the old system stores order status as integers while the new uses enums/strings, define an **explicit mapping**. Never rely on enum ordinals or assume every legacy value belongs to the new set.
 
-### Những câu hỏi về dữ liệu
+### Data Questions to Answer
 
-- Có bao nhiêu bản ghi và phân bố giá trị ra sao?
-- Có bản ghi null, sai định dạng hoặc giá trị không còn được hỗ trợ không?
-- Có thể chuyển đổi lặp lại an toàn (idempotent) không?
-- Làm sao phát hiện bản ghi đã chuyển một phần?
-- Nếu backfill dừng giữa chừng, có thể tiếp tục không?
-- Có cần giữ lịch sử, audit hoặc khả năng đối soát không?
-- Phiên bản ứng dụng cũ có thể đọc/ghi trong giai đoạn chuyển đổi không?
-- Khi rollback, dữ liệu mới có thể được đọc bởi hệ thống cũ không?
+- How many rows exist and how are values distributed?
+- Are there null, malformed, or deprecated values?
+- Can transformation re-run safely (idempotently)?
+- How are partially migrated records detected?
+- If a backfill stops mid-way, can it resume?
+- Must history, audit trails, or reconcilability be preserved?
+- Can the old application read/write during the transition?
+- On rollback, can new data be read by the old system?
 
-**Rollback ứng dụng không tự động rollback dữ liệu.** Nếu schema hoặc dữ liệu mới không tương thích ngược, có thể cần forward fix hoặc kế hoạch phục hồi riêng. Phải thử diễn tập migration và khôi phục với dữ liệu đại diện trước khi chuyển production.
+**Rolling back code does not automatically roll back data.** If new schemas or records are not backward-compatible, you need forward fixes or dedicated recovery plans. Rehearse migration and recovery on representative data before production cutover.
 
-## 12. Kiểm soát rollout, rollback và tác dụng phụ
+## 12. Control Rollout, Rollback, and Side Effects
 
-Một kế hoạch chuyển đổi cần xác định:
+A transition plan must define:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Element | Question to Answer |
 | --- | --- |
-| **Cohort** | Người dùng, tenant hoặc luồng nào chuyển trước? |
-| **Feature flag** | Ai được bật/tắt, flag có ổn định và audit được không? |
-| **Routing** | Một request/giao dịch có luôn dùng cùng phiên bản logic không? |
-| **Data ownership** | Hệ thống nào là nguồn dữ liệu có thẩm quyền? |
-| **Idempotency** | Retry hoặc gửi lại có tạo tác dụng phụ trùng không? |
-| **Monitoring** | Theo dõi metric, trace và lỗi nào để quyết định tiếp tục/dừng? |
-| **Rollback** | Có thể quay lại code cũ với dữ liệu hiện tại không? |
-| **Forward recovery** | Nếu không rollback an toàn, kế hoạch sửa tiến tới là gì? |
-| **Communication** | Ai cần biết thời điểm thay đổi, lỗi và giới hạn hỗ trợ? |
+| **Cohort** | Which users, tenants, or flows move first? |
+| **Feature flag** | Who controls toggling, is the flag sticky and auditable? |
+| **Routing** | Does one request/transaction always use the same logic version? |
+| **Data ownership** | Which system is the authoritative data source? |
+| **Idempotency** | Do retries or replays cause duplicate side effects? |
+| **Monitoring** | Which metrics, traces, and errors govern continue/stop decisions? |
+| **Rollback** | Can we revert to old code with existing data? |
+| **Forward recovery** | If rollback is unsafe, what is the fix-forward plan? |
+| **Communication** | Who needs to know change windows, failures, and support limits? |
 
-### Không dùng shadow mode tùy tiện
+### Do Not Use Shadow Mode Recklessly
 
-Shadow execution có thể hữu ích khi hệ thống mới chỉ **tính toán kết quả** và không tạo side effects. Ví dụ, chạy engine cũ để phục vụ request và chạy engine mới ở chế độ chỉ tính, sau đó so sánh giá trị.
+Shadow execution helps when the new system only **computes results** without side effects. For example, run the old engine to serve requests and run the new engine in compute-only mode, comparing outputs.
 
-Không được nhân đôi:
+Never duplicate:
 
-- Lệnh thanh toán hoặc hoàn tiền.
-- Email, SMS hoặc thông báo tới người dùng.
-- Ghi dữ liệu nghiệp vụ mà không có cơ chế phân biệt.
-- Lệnh gọi đối tác có tác dụng phụ.
+- Payment or refund commands.
+- Emails, SMS, or user notifications.
+- Business data writes lacking isolation.
+- External partner calls with side effects.
 
-Nếu cần kiểm tra hành vi có side effects, hãy dùng môi trường giả lập, adapter ghi nhận lệnh, hoặc dữ liệu thử được cô lập. Khi so sánh, phải che dữ liệu nhạy cảm và xác định rõ output nào được lưu.
+To test side-effecting behavior, use simulated environments, recording adapters, or isolated test data. Mask sensitive fields when comparing and specify exactly which outputs get stored.
 
-### Rollback cần được thử, không chỉ viết trong kế hoạch
+### Rollbacks Must Be Tested, Not Merely Written in Plans
 
-Một kế hoạch “có thể tắt feature flag” chưa đủ nếu hệ thống mới đã ghi dữ liệu mà hệ thống cũ không đọc được. Cần kiểm tra:
+A plan claiming "we can turn off the feature flag" fails if the new system wrote data the old system cannot read. Verify:
 
-- Tắt routing có đưa traffic về hệ thống cũ an toàn không?
-- Dữ liệu đã ghi trong thời gian cohort có tương thích không?
-- Có request đang chạy hoặc message trong queue chưa xử lý không?
-- Có giao dịch cần đối soát trước khi quay lại không?
-- Có thể giữ nguyên lịch sử và audit không?
+- Does disabling routing safely send traffic back to the old system?
+- Is data written during the cohort window compatible?
+- Are there in-flight requests or queued messages not yet processed?
+- Must transactions be reconciled before reverting?
+- Are history and audit trails preserved?
 
-Với hệ thống giao dịch, đôi khi **forward recovery** an toàn hơn rollback. Quyết định phải dựa trên trạng thái dữ liệu thực tế và hợp đồng giữa các phiên bản.
+For transactional systems, **forward recovery** is sometimes safer than rollback. Base the decision on real data state and inter-version contracts.
 
-## 13. Đánh giá kết quả sau khi thay thế
+## 13. Evaluate Outcomes After Replacement
 
-Sau khi chuyển một capability, cần kiểm chứng cả ba lớp:
+After migrating a capability, verify across all three layers:
 
-### 13.1. Cấu trúc và khả năng thay đổi
+### 13.1. Structure and Changeability
 
-- Có giảm số nơi sở hữu cùng một quy tắc không?
-- Consumer có phụ thuộc vào interface ổn định thay vì chi tiết nội bộ không?
-- Số module bị ảnh hưởng bởi một thay đổi cùng loại có giảm không?
-- Nhóm có thể kiểm thử capability mới độc lập hơn không?
+- Did the number of places owning the same rule shrink?
+- Do consumers depend on stable interfaces instead of internal details?
+- Did the number of modules touched by a similar change decrease?
+- Can the team test the new capability more independently?
 
-### 13.2. Hành vi và tương thích
+### 13.2. Behavior and Compatibility
 
-- Acceptance/contract tests có đạt trên các đầu vào và trạng thái đã xác nhận không?
-- Có khác biệt nào giữa hệ thống cũ và mới? Khác biệt nào là sửa bug được phê duyệt?
-- Dữ liệu trước và sau migration có được đối soát?
-- Consumer cũ, API version cũ và job nền có còn hoạt động?
+- Do acceptance/contract tests pass on confirmed inputs and states?
+- What differences exist between old and new systems? Which are approved bug fixes?
+- Was data reconciled before and after migration?
+- Do legacy consumers, older API versions, and background jobs still work?
 
-### 13.3. Vận hành và chi phí thực tế
+### 13.3. Operations and Actual Cost
 
-- Latency, error rate, throughput và chi phí hạ tầng có thay đổi không?
-- Sự cố và thời gian phục hồi có giảm trong kỳ quan sát đủ ý nghĩa không?
-- Thời gian thực hiện những thay đổi tương tự có giảm không?
-- Chi phí vận hành hai hệ thống có được loại bỏ sau decommission không?
-- Có phát sinh loại lỗi mới hoặc điểm tập trung rủi ro mới không?
+- Did latency, error rate, throughput, and infrastructure cost shift?
+- Did incidents and recovery times drop over a meaningful observation window?
+- Did lead time for similar changes improve?
+- Was the cost of running two systems eliminated after decommissioning?
+- Did new failure modes or new risk concentrations emerge?
 
-### Ví dụ bảng theo dõi trước–sau
+### Example Before–After Tracking Table
 
-| Chỉ số minh họa | Trước chuyển đổi | Sau chuyển đổi | Cách diễn giải |
+| Illustrative Metric | Before Transition | After Transition | Interpretation |
 | --- | ---: | ---: | --- |
-| Vị trí triển khai chính sách | 3 | 1 | Cải thiện cấu trúc đã quan sát |
-| Số module cần sửa cho thay đổi cùng loại | 4 | 2 | Chỉ báo sớm về phạm vi thay đổi |
-| Trung vị thời gian PR cùng loại | 8 giờ | 5 giờ | Cần kiểm tra độ khó và thời gian chờ có tương đương |
-| Lỗi hồi quy được ghi nhận | 2/18 thay đổi | 1/20 thay đổi | Mẫu nhỏ, chưa đủ kết luận dài hạn |
-| p95 latency | 180 ms | 195 ms | Cần điều tra tác động hiệu năng |
-| Chi phí hạ tầng trong giai đoạn chạy song song | 1 đơn vị | 1,6 đơn vị | Chi phí chuyển đổi đang tăng tạm thời |
+| Locations implementing the policy | 3 | 1 | Observed structural improvement |
+| Modules edited per similar change | 4 | 2 | Early indicator of narrower change scope |
+| Median PR time for similar changes | 8 hours | 5 hours | Verify task difficulty and wait times are comparable |
+| Recorded regression defects | 2/18 changes | 1/20 changes | Small sample, insufficient for long-term conclusion |
+| p95 latency | 180 ms | 195 ms | Investigate performance impact |
+| Infrastructure cost during parallel run | 1 unit | 1.6 units | Transitional cost temporarily higher |
 
-Các số liệu chỉ là ví dụ minh họa. Không nên tuyên bố thành công chỉ vì một số cột tốt hơn. Có thể cấu trúc và thời gian PR đã cải thiện, trong khi latency tăng và chi phí vận hành song song chưa giảm. Báo cáo phải ghi **phạm vi, mẫu số, khoảng quan sát và rủi ro còn lại**.
+Numbers are illustrative examples. Never declare success just because some columns improved. Structure and PR speed may improve while latency rises and parallel-run costs remain high. Reports must state **scope, denominators, observation window, and residual risks**.
 
-## 14. Viết quyết định kỹ thuật có thể xem lại
+## 14. Write a Reviewable Technical Decision
 
-Một quyết định viết lại hoặc thay thế capability nên được lưu bằng ADR hoặc tài liệu quyết định có cấu trúc:
+A rewrite or capability-replacement decision should be captured in an ADR or structured decision record:
 
 ~~~text
-Tiêu đề:
-  Thay thế capability tính giá
+Title:
+  Replace pricing calculation capability
 
-Bối cảnh:
-  Quy tắc giảm giá nằm ở ba module.
-  Các thay đổi cùng loại thường phải sửa nhiều điểm.
-  Hợp đồng hiện tại và consumer đã được kiểm kê.
+Context:
+  Discount rules are duplicated across three modules.
+  Changes of the same kind typically edit multiple places.
+  Current contracts and consumers have been inventoried.
 
-Vấn đề có bằng chứng:
-  <PR/incident/metric/test đã xác minh>
+Evidenced Problems:
+  <verified PRs/incidents/metrics/tests>
 
-Phương án:
-  A. Giữ nguyên và thêm kiểm soát
-  B. Refactor tại chỗ
-  C. Thay capability qua facade
-  D. Viết lại toàn bộ
+Options:
+  A. Keep as-is and add controls
+  B. Refactor in place
+  C. Replace capability behind facade
+  D. Full rewrite
 
-Quyết định:
-  <phương án được chọn và lý do>
+Decision:
+  <chosen option and rationale>
 
-Chi phí/rủi ro:
-  <ước lượng, giả định, bất định, migration, vận hành>
+Costs/Risks:
+  <estimates, assumptions, uncertainties, migration, operations>
 
-Bảo toàn hành vi:
+Behavior Preservation:
   <contract tests, characterization tests, acceptance tests>
 
-Rollout/rollback:
-  <cohort, data ownership, quan sát, điều kiện dừng>
+Rollout/Rollback:
+  <cohort, data ownership, monitoring, stop conditions>
 
-Tiêu chí đánh giá:
-  <baseline, kỳ quan sát, chỉ số, owner>
+Evaluation Criteria:
+  <baseline, observation window, metrics, owner>
 
-Rủi ro còn lại:
-  <những điều chưa được giải quyết>
+Residual Risks:
+  <what remains unresolved>
 ~~~
 
-Đây là **mẫu minh họa**, không phải ADR đã được phê duyệt. Một quyết định tốt cũng ghi rõ **vì sao không chọn** các phương án khác, để người bảo trì sau này hiểu những đánh đổi đã được cân nhắc.
+This is an **illustrative template**, not an approved ADR. A good decision also records **why alternative options were rejected**, so future maintainers understand the trade-offs considered.
 
-## 15. Những sai lầm thường gặp khi quyết định viết lại
+## 15. Common Mistakes When Deciding on Rewrites
 
-| Sai lầm | Hệ quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Viết lại vì công nghệ mới hấp dẫn | Chi phí lớn nhưng vấn đề gốc vẫn còn | Nêu vấn đề và lợi ích đo được trước |
-| Chỉ đọc tài liệu, không truy vết consumer | Bỏ sót hành vi ngầm và hợp đồng cũ | Kiểm kê caller, dữ liệu, log và vận hành |
-| Sao chép mọi output cũ thành expected | Giữ cả bug cũ | Phân biệt characterization với acceptance |
-| Bỏ test vì hệ thống mới “đơn giản hơn” | Mất bằng chứng cho các đường quan trọng | Viết test theo hợp đồng trước và trong chuyển đổi |
-| Thay nhiều module cùng lúc | Khó xác định nguyên nhân khi lỗi | Chia theo capability và ranh giới có thể kiểm soát |
-| Chạy song song hai hệ thống có side effects | Thanh toán/ghi dữ liệu trùng | Chỉ shadow logic thuần hoặc dùng adapter giả lập |
-| Coi feature flag là rollback đầy đủ | Dữ liệu mới có thể không tương thích hệ thống cũ | Diễn tập cả code path và data compatibility |
-| Đánh giá bằng số dòng hoặc điểm complexity | Tối ưu hình thức, bỏ sót chi phí thật | Theo dõi thay đổi, sự cố và chi phí vận hành |
-| Không có kế hoạch ngừng hệ thống cũ | Duy trì hai hệ thống vô thời hạn | Định nghĩa tiêu chí decommission từ đầu |
+| Rewriting for attractive new tech | High cost while root problems remain | State problems and measurable gains first |
+| Reading docs only without tracing consumers | Misses implicit behaviors and old contracts | Inventory callers, data, logs, and operations |
+| Copying all old outputs as expected values | Preserves legacy bugs | Separate characterization from acceptance |
+| Skipping tests because new system is "simpler" | Loses verification on critical paths | Write contract tests before and during migration |
+| Swapping multiple modules at once | Hard to pinpoint failure causes | Split by capability and controllable boundaries |
+| Running two side-effecting systems in parallel | Duplicate payments or DB writes | Shadow pure logic only or use simulated adapters |
+| Treating a feature flag as full rollback | New data may be incompatible with old code | Rehearse both code paths and data compatibility |
+| Judging by line count or complexity score | Cosmetic optimization, misses real costs | Track changes, incidents, and operational costs |
+| Lacking a legacy retirement plan | Maintaining two systems indefinitely | Define decommission criteria upfront |
 
-## 16. Bài tập tình huống
+## 16. Case Study Exercise
 
-Một doanh nghiệp đang dùng hệ thống quản lý đơn hàng đã tồn tại 9 năm. Nhóm đề xuất viết lại toàn bộ vì:
+An enterprise runs a 9-year-old order management system. The team proposes a full rewrite because:
 
-- Build phụ thuộc vào một JDK cũ.
-- Logic tính phí và kiểm tra trạng thái đơn bị lặp ở nhiều module.
-- Các PR liên quan tới đơn hàng thường mất nhiều vòng review.
-- Có một sự cố hóa đơn sai sau khi thay đổi ngưỡng miễn phí.
-- Một số đối tác vẫn gọi API phiên bản cũ.
+- Builds depend on an old JDK.
+- Shipping fee and order-status validation logic are duplicated across modules.
+- Order-related PRs usually require many review rounds.
+- An incorrect-invoice incident occurred after changing the free-shipping threshold.
+- Several partners still call an old API version.
 
-Nhóm đưa ra ước lượng sơ bộ: viết lại toàn bộ mất 8 tháng; refactor và nâng cấp từng phần mất 4 tháng; chưa có danh sách đầy đủ consumer, dữ liệu lịch sử và quy tắc lỗi của API cũ.
+The team gives rough estimates: full rewrite takes 8 months; incremental refactoring and upgrades take 4 months; full consumer inventories, historical data profiles, and legacy API error rules are not yet documented.
 
-**Câu hỏi A.** Những bằng chứng nào hiện có hỗ trợ việc xử lý hệ thống? Những thông tin nào còn thiếu để quyết định viết lại toàn bộ?
+**Question A.** Which pieces of existing evidence support taking action on the system? What information is missing to justify a full rewrite?
 
-**Câu hỏi B.** Hãy đề xuất ít nhất ba phương án, bao gồm một phương án không viết lại toàn bộ.
+**Question B.** Propose at least three options, including one that avoids a full rewrite.
 
-**Câu hỏi C.** Vì sao characterization tests cần được phân biệt với acceptance tests trong trường hợp này?
+**Question C.** Why must characterization tests be separated from acceptance tests in this scenario?
 
-**Câu hỏi D.** Nếu thay capability tính phí trước, cần kiểm soát những rủi ro nào khi hệ thống cũ và mới cùng tồn tại?
+**Question D.** If replacing the pricing capability first, which risks must be controlled while old and new systems coexist?
 
-**Câu hỏi E.** Hãy viết một kết luận tạm thời có thể trình bày với người ra quyết định mà không khẳng định quá mức bằng chứng hiện có.
+**Question E.** Write an interim conclusion you can present to decision-makers without overclaiming beyond available evidence.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**A.** Có bằng chứng về nền tảng cũ, logic lặp, chi phí review và sự cố hóa đơn. Nhưng chưa biết JDK cũ có thể nâng cấp tại chỗ không, sự cố xuất phát chính xác từ điểm lặp nào, API consumer nào còn hoạt động, dữ liệu lịch sử có dạng gì, mức sử dụng và chi phí vận hành của từng module ra sao. Cần thu thập thêm trước khi chọn phạm vi thay thế.
+**A.** Evidence exists for the aging platform, duplicated logic, review cost, and invoice incident. Yet we do not know whether the old JDK can be upgraded in place, exactly which duplicate site caused the incident, which API consumers remain active, what shapes historical data takes, or usage and operational cost per module. Gather those before choosing replacement scope.
 
-**B.** Có thể cân nhắc: (1) nâng JDK và dependency trước, đồng thời thêm kiểm soát; (2) refactor chính sách tính phí và trạng thái đơn theo từng module; (3) thay capability tính phí qua facade/strangler; (4) viết lại toàn bộ nếu đánh giá chứng minh kiến trúc/nền tảng hiện tại không thể đáp ứng yêu cầu bắt buộc với chi phí hợp lý.
+**B.** Consider: (1) upgrade JDK and dependencies first while adding controls; (2) refactor fee and order-status policies module by module; (3) replace the pricing capability behind a facade/strangler; (4) full rewrite only if assessment proves current architecture/platform cannot meet mandatory requirements at reasonable cost.
 
-**C.** Characterization tests giúp ghi nhận những gì hệ thống cũ đang làm, kể cả hành vi chưa được tài liệu hóa. Acceptance tests xác định hành vi cần đạt theo chính sách đã được xác nhận. Nếu chỉ sao chép kết quả cũ, nhóm có thể giữ bug hóa đơn sai; nếu chỉ viết test theo tài liệu thiếu, có thể bỏ sót hợp đồng mà đối tác đang sử dụng.
+**C.** Characterization tests record what the legacy system currently does, including undocumented behavior. Acceptance tests define required behavior per confirmed policy. Copying old outputs blindly could preserve the invoice bug; testing solely against incomplete docs could break contracts partners rely on.
 
-**D.** Cần thống nhất routing theo đơn, phiên bản chính sách được lưu, source of truth, migration dữ liệu, tính idempotent, không dual-write tùy tiện, đối soát output, feature flag, telemetry, điều kiện dừng và khả năng rollback/forward recovery.
+**D.** Agree on per-order routing, persisted policy version, source of truth, data migration, idempotency, no ad-hoc dual-writes, output reconciliation, feature flags, telemetry, stop conditions, and rollback/forward-recovery capability.
 
-**E.** Ví dụ: “Bằng chứng hiện tại cho thấy chi phí thay đổi và rủi ro tính phí lệch đáng được xử lý. Chưa đủ dữ liệu để kết luận cần viết lại toàn bộ vì chưa kiểm kê consumer, dữ liệu và khả năng nâng cấp nền tảng. Đề xuất thực hiện một spike có giới hạn: nâng JDK ở module ít phụ thuộc, đặc tả chính sách tính phí bằng acceptance tests và thử thay capability qua facade. Sau khi đo chi phí, kiểm tra tương thích và đánh giá rollout, nhóm sẽ quyết định phạm vi thay thế tiếp theo.”
+**E.** Example: "Current evidence shows change costs and inconsistent-pricing risks warrant intervention. Data is insufficient to conclude a full rewrite is needed because consumers, data shapes, and platform upgradability are uninventoried. We propose a bounded spike: upgrade the JDK in a low-dependency module, specify pricing policy with acceptance tests, and pilot replacing the capability behind a facade. After measuring costs, compatibility, and rollout results, the team will decide the next replacement scope."
 
-## Ghi nhớ
+## Key Takeaways
 
-**Viết lại hệ thống hiện hữu là một quyết định về chi phí và rủi ro vòng đời, không phải cuộc thi giữa công nghệ cũ và mới.** Trước khi chọn, hãy xác định vấn đề thực tế, tìm cơ chế gây ra chi phí, khám phá hợp đồng và hành vi ngầm, rồi so sánh giữ nguyên, bổ sung kiểm soát, refactor, thay từng capability và viết lại toàn bộ.
+**Rewriting an existing system is a lifecycle cost and risk decision, not a contest between old and new technology.** Before choosing, identify real problems, locate cost-driving mechanisms, uncover contracts and implicit behaviors, and compare keeping as-is, adding controls, refactoring, replacing individual capabilities, and rewriting from scratch.
 
-Nếu thay thế, cần bảo toàn những hành vi đã xác nhận, chủ động quyết định những bug cần sửa, kiểm thử tại ranh giới, quản lý dữ liệu và consumer, rollout theo phạm vi có thể quan sát, đồng thời diễn tập rollback hoặc forward recovery. **Một quyết định tốt nêu rõ điều đã biết, giả định, chi phí, rủi ro còn lại và bằng chứng sẽ dùng để đánh giá kết quả.**
+If replacing, preserve confirmed behaviors, intentionally decide which bugs to fix, test at boundaries, govern data and consumers, roll out within observable scopes, and rehearse rollback or forward recovery. **A good decision clearly states what is known, assumptions, costs, residual risks, and the evidence that will evaluate outcomes.**

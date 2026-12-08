@@ -1,12 +1,12 @@
-# Giới hạn quy mô
+# Scale Limits
 
-## 1. Giới hạn quy mô trong DSL là gì?
+## 1. What are scale limits in a DSL?
 
-Một DSL (*Domain-Specific Language*) có thể được dùng để mô tả cấu hình, biểu thức, quy tắc, workflow, truy vấn hoặc chương trình chạy trong một ứng dụng. Khi số lượng người dùng, chương trình, dữ liệu và execution tăng lên, hệ thống cần kiểm soát lượng tài nguyên mà mỗi hoạt động có thể tiêu thụ.
+A DSL (*Domain-Specific Language*) may express configurations, expressions, rules, workflows, queries, or programs executed inside an application. As users, programs, data volumes, and executions scale up, the system must control how many resources each activity can consume.
 
-**Giới hạn quy mô (*scale limits*)** là tập hợp các ngưỡng và chính sách giới hạn kích thước, độ phức tạp, tốc độ, mức đồng thời và mức tiêu thụ tài nguyên của DSL toolchain và runtime. Mục tiêu là giữ cho hệ thống có thể dự đoán, công bằng, an toàn và duy trì chất lượng dịch vụ khi tải tăng hoặc khi một chương trình có hành vi bất thường.
+**Scale limits** are the set of thresholds and policies bounding size, complexity, rate, concurrency, and resource consumption across the DSL toolchain and runtime. The goal is to keep the system predictable, fair, safe, and able to sustain service quality as load rises or when a program behaves abnormally.
 
-Một DSL có thể đặt giới hạn ở nhiều giai đoạn:
+A DSL can enforce limits across multiple stages:
 
 ~~~text
 Source input
@@ -27,91 +27,91 @@ Data access and external calls
 Result serialization
 ~~~
 
-Mỗi giai đoạn có loại chi phí và giới hạn riêng. Ví dụ:
-- Source quá lớn có thể làm parser tiêu thụ nhiều memory.
-- Expression lồng quá sâu có thể làm tăng stack usage.
-- Vòng lặp không có điều kiện dừng có thể chiếm CPU vô hạn.
-- Một rule có thể tạo hàng triệu activation.
-- Một workflow có thể mở quá nhiều nhánh song song.
-- Một DSL program có thể gọi service bên ngoài liên tục.
-- Kết quả quá lớn có thể làm cạn memory hoặc băng thông.
+Each stage incurs distinct costs and requires specific limits. For example:
+- Oversized source can drive high parser memory consumption.
+- Deeply nested expressions can exhaust stack depth.
+- Unbounded loops can consume CPU indefinitely.
+- A rule can trigger millions of activations.
+- A workflow can fork too many parallel branches.
+- A DSL program can hammer external services continuously.
+- Oversized outputs can exhaust memory or network bandwidth.
 
-Giới hạn quy mô không chỉ là cấu hình một con số tối đa. Một thiết kế tốt cần định nghĩa giới hạn áp dụng ở đâu, cách đo, phạm vi tính quota, hành vi khi chạm ngưỡng, cách giải phóng tài nguyên và cách quan sát việc sử dụng.
+Scale limits go beyond configuring a single maximum number. A solid design defines where limits apply, how usage is measured, quota scope, breach behavior, resource cleanup, and usage observability.
 
-## 2. Các chiều quy mô cần kiểm soát
+## 2. Scale dimensions to control
 
-Có thể chia scale limits thành các nhóm:
+Scale limits span several categories:
 
-| Chiều quy mô | Ví dụ giới hạn | Rủi ro nếu không kiểm soát |
+| Dimension | Example Limits | Risk if Uncontrolled |
 |---|---|---|
-| Source size | Số byte, ký tự, file, dòng | Parser và editor quá tải |
-| Syntax/model complexity | Token, AST node, nesting depth | Compile chậm, stack overflow |
-| Compilation | Thời gian, memory, số module | Build queue bị nghẽn |
-| Evaluation | Instruction count, CPU time, deadline | Một chương trình chiếm CPU quá lâu |
-| Memory | Heap, stack, object count | Out-of-memory |
-| Iteration | Loop count, recursion depth | Vòng lặp vô hạn |
-| Data size | Collection size, payload, result size | Memory và serialization tăng đột biến |
-| Concurrency | Execution, thread, task đang chạy | Saturation và starvation |
-| External resources | HTTP, database, filesystem, plugin calls | Cạn connection hoặc quota downstream |
-| Throughput | Request per second, operation rate | Quá tải hệ thống |
-| Queueing | Queue depth, wait time | Latency tăng và backlog không giới hạn |
-| Tenant usage | Quota theo tenant/project | Một tenant ảnh hưởng tenant khác |
+| Source size | Bytes, characters, files, lines | Parser and editor overload |
+| Syntax/model complexity | Tokens, AST nodes, nesting depth | Slow compiles, stack overflows |
+| Compilation | Duration, memory, module count | Build queue stalls |
+| Evaluation | Instruction count, CPU time, deadlines | Runaway program monopolizes CPU |
+| Memory | Heap, stack, object counts | Out-of-memory errors |
+| Iteration | Loop counts, recursion depth | Infinite loops |
+| Data size | Collection size, payloads, results | Sudden memory and serialization spikes |
+| Concurrency | Running executions, threads, tasks | Saturation and starvation |
+| External resources | HTTP, database, filesystem, plugin calls | Exhausted connections or downstream quotas |
+| Throughput | Requests per second, operation rates | System overload |
+| Queueing | Queue depth, wait time | Rising latency and unbounded backlogs |
+| Tenant usage | Per-tenant/project quotas | Noisy neighbors impacting other tenants |
 
-Không phải mọi DSL đều cần mọi giới hạn. Một DSL chỉ dùng để validate file cấu hình có profile khác với DSL cho phép chạy workflow, gọi API hoặc xử lý tập dữ liệu lớn.
+Not every DSL needs every limit. A configuration-validation DSL requires a different limit profile from a DSL running workflows, calling APIs, or querying large datasets.
 
-### 2.1. Giới hạn theo từng lớp
+### 2.1. Layered limits
 
-Nên tách:
-- **Editor limits:** giữ giao diện phản hồi nhanh khi người dùng đang gõ.
-- **Parser/compiler limits:** ngăn source hoặc model quá lớn làm cạn tài nguyên build.
-- **Runtime limits:** giới hạn một execution.
-- **Service limits:** giới hạn tổng tải trên một process hoặc cluster.
-- **Tenant limits:** bảo đảm một tenant không chiếm hết capacity.
-- **Platform limits:** bảo vệ hạ tầng và các service dùng chung.
+Separate limits by layer:
+- **Editor limits:** keep UIs responsive while users type.
+- **Parser/compiler limits:** prevent huge sources or models from exhausting build capacity.
+- **Runtime limits:** bound individual executions.
+- **Service limits:** bound aggregate load per process or cluster.
+- **Tenant limits:** prevent any tenant from exhausting shared capacity.
+- **Platform limits:** protect infrastructure and shared services.
 
-Một giới hạn ở lớp runtime không thể bảo vệ parser nếu source đã làm parser cạn memory trước khi execution bắt đầu. Mỗi giai đoạn cần ngưỡng phù hợp.
+A runtime limit cannot protect the parser if huge source exhausts memory before execution starts. Every stage needs appropriate bounds.
 
-## 3. Hard limits, soft limits, quotas và budgets
+## 3. Hard limits, soft limits, quotas, and budgets
 
-Các loại giới hạn khác nhau về mục đích và hành vi.
+Limit types serve distinct purposes and behaviors.
 
-### 3.1. Hard limit
+### 3.1. Hard limits
 
-Hard limit là ngưỡng không được vượt qua. Khi chạm giới hạn, hệ thống từ chối thao tác, dừng execution hoặc yêu cầu chia nhỏ công việc.
+A hard limit is an uncrossable ceiling. Upon breach, the system rejects the operation, halts execution, or requires splitting the work.
 
-Ví dụ:
-- Source file tối đa 2 MB.
-- Recursion depth tối đa 100.
-- Một execution tối đa 10 giây CPU.
-- Một tenant tối đa 50 execution đồng thời.
+Examples:
+- Max source file size: 2 MB.
+- Max recursion depth: 100.
+- Max CPU per execution: 10 seconds.
+- Max concurrent executions per tenant: 50.
 
-Hard limit bảo vệ tài nguyên nhưng có thể làm gián đoạn công việc hợp lệ nếu ngưỡng quá thấp.
+Hard limits protect resources, though overly tight thresholds can interrupt legitimate work.
 
-### 3.2. Soft limit và warning threshold
+### 3.2. Soft limits and warning thresholds
 
-Soft limit là ngưỡng cảnh báo hoặc kích hoạt hành vi giảm tải trước hard limit.
+A soft limit triggers warnings or load-shedding signals ahead of the hard limit.
 
-Ví dụ:
-- Cảnh báo khi execution dùng 80% memory budget.
-- Hiển thị warning khi process graph có hơn 500 node.
-- Gợi ý pagination khi query trả hơn 1.000 record.
-- Cảnh báo tenant dùng 80% quota ngày.
+Examples:
+- Warn when execution reaches 80% of its memory budget.
+- Display a warning when a process graph exceeds 500 nodes.
+- Suggest pagination when a query returns over 1,000 records.
+- Alert tenants at 80% of daily quota.
 
-Soft limit không nhất thiết dừng operation. Nó giúp người dùng và operator có thời gian điều chỉnh.
+Soft limits do not necessarily abort operations; they give users and operators room to adjust.
 
-### 3.3. Quota
+### 3.3. Quotas
 
-Quota giới hạn lượng tài nguyên được phép tiêu thụ trong một phạm vi hoặc khoảng thời gian:
-- 10.000 execution mỗi ngày.
-- 100.000 external API calls mỗi tháng.
-- 5 GB artifact storage mỗi project.
-- 500.000 rule evaluations mỗi giờ.
+Quotas cap cumulative resource consumption over a scope or time window:
+- 10,000 executions per day.
+- 100,000 external API calls per month.
+- 5 GB of artifact storage per project.
+- 500,000 rule evaluations per hour.
 
-Quota thường được tính cộng dồn và có chu kỳ reset hoặc refill.
+Quotas accumulate over time and follow reset or refill cycles.
 
-### 3.4. Budget
+### 3.4. Budgets
 
-Budget là ngân sách tài nguyên dành cho một execution hoặc một đơn vị công việc. Budget có thể gồm nhiều loại chi phí:
+A budget allocates a resource allowance to one execution or unit of work across multiple cost types:
 
 ~~~text
 Execution budget
@@ -123,236 +123,236 @@ Execution budget
   result size:     5 MB
 ~~~
 
-Khi một loại budget cạn, runtime có thể dừng execution ngay cả khi các budget khác còn dư.
+Exhausting any single budget dimension halts execution even if other allowances remain.
 
-### 3.5. Rate limit
+### 3.5. Rate limits
 
-Rate limit giới hạn tốc độ request hoặc operation trong một cửa sổ thời gian. Nó khác quota tổng: một client có thể còn quota tháng nhưng vẫn bị giới hạn burst trong một giây.
+Rate limits cap request or operation frequency within a short time window. Unlike aggregate quotas, a client with remaining monthly quota can still hit per-second burst limits.
 
-### 3.6. Concurrency limit
+### 3.6. Concurrency limits
 
-Concurrency limit giới hạn số hoạt động đang chạy đồng thời. Nó không giới hạn tổng số hoạt động có thể chạy trong ngày, mà kiểm soát capacity tại một thời điểm.
+Concurrency limits cap simultaneous active operations—controlling instantaneous capacity rather than cumulative daily totals.
 
-### 3.7. Phân biệt các khái niệm
+### 3.7. Distinguishing limit mechanisms
 
-| Cơ chế | Đo cái gì? | Phạm vi điển hình |
+| Mechanism | What It Measures | Typical Scope |
 |---|---|---|
-| Hard limit | Ngưỡng tối đa | Một file, execution hoặc request |
-| Soft limit | Ngưỡng cảnh báo | Một execution hoặc tenant |
-| Quota | Tổng lượng được dùng | Tenant/project theo kỳ |
-| Budget | Chi phí của một đơn vị công việc | Một execution/job |
-| Rate limit | Tốc độ | Principal, tenant hoặc endpoint |
-| Concurrency limit | Số hoạt động đang chạy | Worker, tenant hoặc cluster |
+| Hard limit | Maximum ceiling | Single file, execution, or request |
+| Soft limit | Warning threshold | Single execution or tenant |
+| Quota | Cumulative usage | Tenant/project per period |
+| Budget | Cost of one unit of work | Single execution/job |
+| Rate limit | Operation frequency | Principal, tenant, or endpoint |
+| Concurrency limit | Simultaneous active work | Worker, tenant, or cluster |
 
-Một hệ thống thường kết hợp các cơ chế này. Ví dụ một tenant có quota 100.000 execution mỗi ngày, rate limit 20 request mỗi giây và concurrency limit 10 execution.
+Systems typically combine them—for example, giving a tenant a 100,000/day quota, a 20 req/sec rate limit, and a 10-execution concurrency cap.
 
-## 4. Giới hạn source và đầu vào
+## 4. Source and input limits
 
-Giới hạn đầu vào là lớp bảo vệ đầu tiên vì parser và compiler phải xử lý dữ liệu trước khi biết semantics đầy đủ.
+Input limits form the first line of defense because parsers and compilers process raw data before knowing full semantics.
 
 ### 4.1. Source size
 
-Có thể giới hạn:
-- Byte size của mỗi file.
-- Tổng byte size của project.
-- Số file được import.
-- Số dòng hoặc ký tự.
-- Kích thước một literal.
-- Kích thước comment hoặc metadata.
-- Tổng kích thước nội dung được include.
+Bound:
+- Byte size per file.
+- Total project byte size.
+- Imported file count.
+- Line or character counts.
+- Single literal size.
+- Comment or metadata size.
+- Total resolved size across includes.
 
-Cần phân biệt byte size với số ký tự. UTF-8 dùng số byte khác nhau cho các ký tự Unicode; một file có 1 MB không nhất thiết có một triệu ký tự.
+Distinguish byte size from character count: UTF-8 encodes Unicode characters in varying byte widths, so a 1 MB file does not guarantee one million characters.
 
-### 4.2. File count và include depth
+### 4.2. File counts and include depth
 
-Một DSL cho phép include/import file cần giới hạn:
-- Số file import trực tiếp.
-- Tổng số file trong dependency graph.
-- Độ sâu include.
-- Kích thước tổng source sau khi resolve include.
-- Số lần một module được tham chiếu.
-- Số vòng dependency.
+DSLs supporting includes/imports should bound:
+- Direct import count.
+- Total files in the dependency graph.
+- Include nesting depth.
+- Total expanded source size.
+- Reference fan-in per module.
+- Dependency cycle count.
 
-Nếu không có giới hạn, một project có thể tạo graph include rất lớn hoặc chuỗi import sâu làm tăng thời gian compile.
+Without limits, a project can construct huge include graphs or deep import chains that stall compilation.
 
-### 4.3. Token và AST size
+### 4.3. Token and AST size
 
-Parser có thể giới hạn:
-- Tổng token.
-- Số AST node.
-- Số child trên một node.
-- Độ sâu cây.
-- Số declaration.
-- Số expression.
-- Số annotation hoặc metadata entries.
+Parsers can cap:
+- Total tokens.
+- AST node count.
+- Children per node.
+- Tree depth.
+- Declaration count.
+- Expression count.
+- Annotations or metadata entries.
 
-AST node count thường là chỉ số hữu ích hơn source length khi dự đoán memory và semantic analysis cost, nhưng không phải node nào cũng có chi phí bằng nhau.
+AST node count often predicts memory and semantic analysis cost better than raw source length, though not all nodes carry equal cost.
 
 ### 4.4. Nesting depth
 
-Ví dụ một expression có thể lồng nhiều tầng:
+Expressions can nest deeply:
 
 ~~~text
 ((((((((value))))))))
 ~~~
 
-Hoặc object literal có nhiều cấp. Nesting depth lớn có thể gây stack overflow trong parser, visitor hoặc serializer đệ quy.
+Or object literals can stack many levels. Deep nesting risks stack overflows in recursive parsers, visitors, or serializers.
 
-Nên có giới hạn nesting riêng cho:
+Enforce separate nesting limits for:
 - Parentheses.
 - Object/array literals.
 - Blocks.
 - Function calls.
 - Type declarations.
-- Import/include graph.
-- Nested workflow/subprocess.
+- Import/include graphs.
+- Nested workflows/subprocesses.
 
 ### 4.5. Literal size
 
-Một string hoặc binary literal cực lớn có thể chiếm memory ngay khi parser tạo token hoặc AST node. Nên giới hạn:
+Giant string or binary literals consume memory immediately during tokenization and AST construction. Cap:
 - String length.
-- Numeric literal digits.
-- Binary/encoded data size.
+- Numeric literal digit counts.
+- Binary/encoded literal size.
 - Regex pattern length.
 - Inline document size.
 
-Với dữ liệu lớn, nên dùng external reference hoặc file upload có streaming thay vì nhúng trực tiếp vào DSL source.
+For large payloads, use external references or streaming uploads instead of embedding data directly in DSL source.
 
-### 4.6. Input validation trước parsing
+### 4.6. Pre-parse input validation
 
-Có thể kiểm tra byte limit, encoding và file count trước khi khởi tạo parser. Không nên đọc toàn bộ input vào memory rồi mới kiểm tra kích thước nếu nguồn có thể rất lớn.
+Check byte limits, encodings, and file counts before initializing the parser. Never buffer the entire untrusted input into memory before checking size.
 
-## 5. Giới hạn compilation và semantic analysis
+## 5. Compilation and semantic analysis limits
 
-Compile phase có thể tiêu thụ CPU và memory để parse, resolve symbols, infer types, build dependency graph và generate artifacts.
+Compilation consumes CPU and memory for parsing, symbol resolution, type inference, dependency graphing, and artifact generation.
 
 ### 5.1. Compilation time
 
-Có thể đặt deadline cho:
-- Parse.
+Set deadlines per phase:
+- Parsing.
 - Name resolution.
 - Type checking.
 - Dependency analysis.
 - Optimization.
 - Code generation.
 
-Nên đo từng phase để biết bottleneck. Một tổng timeout duy nhất có thể dừng compilation nhưng không giải thích phase nào tốn thời gian.
+Time phases individually to locate bottlenecks; a single overall timeout aborts builds without showing which stage dragged.
 
 ### 5.2. Module graph size
 
-Một project DSL có thể chứa nhiều module và dependency. Giới hạn nên xét:
-- Số module.
-- Số dependency edges.
+Multi-module DSL projects need limits on:
+- Module count.
+- Dependency edge count.
 - Dependency depth.
-- Số symbol.
-- Số reference.
-- Số generated artifact.
-- Số lần generic/type instantiation nếu có.
+- Symbol count.
+- Reference count.
+- Generated artifact count.
+- Generic/type instantiations where supported.
 
-### 5.3. Cycle và recursive definitions
+### 5.3. Cycles and recursive definitions
 
-Một số dependency cycle là hợp lệ, một số không. Ví dụ function recursion có thể được hỗ trợ, nhưng import cycle có thể bị cấm.
+Some cycles are valid while others are illegal—function recursion may be allowed, whereas import cycles may be forbidden.
 
-Cần phân loại cycle theo semantics:
-- Import cycle.
-- Type reference cycle.
-- Function call cycle.
-- Data dependency cycle.
-- Workflow cycle.
+Classify cycles by semantics:
+- Import cycles.
+- Type reference cycles.
+- Function call cycles.
+- Data dependency cycles.
+- Workflow cycles.
 
-Không nên dùng một quy tắc cycle chung cho mọi graph.
+Do not apply one blanket cycle rule across all graphs.
 
 ### 5.4. Complexity budgets
 
-Compiler có thể giới hạn số phép so sánh, số bước type inference, số lần overload resolution hoặc số node phải tối ưu. Một expression có rất nhiều overload candidate có thể tốn thời gian lớn dù source không dài.
+Compilers can cap comparisons, type-inference steps, overload resolution candidates, or optimizer nodes. Dense overload candidates can blow up compile time even on short source.
 
 ### 5.5. Incremental compilation
 
-Khi một file thay đổi, compiler có thể chỉ phân tích lại module bị ảnh hưởng. Incremental compilation giảm latency nhưng cần dependency tracking chính xác và invalidation đúng.
+When one file changes, recompile only affected modules. Incremental compilation lowers latency while demanding accurate dependency tracking and invalidation.
 
-Cache compile result cần gắn với:
+Compile cache entries must key on:
 - Source content hash.
 - Compiler version.
 - DSL language version.
 - Dependency versions.
 - Compilation options.
-- Relevant environment configuration.
+- Relevant environment settings.
 
 ### 5.6. Compile cache limits
 
-Cache cũng tiêu thụ memory và disk. Cần giới hạn:
-- Tổng cache size.
-- Số entry.
-- TTL hoặc eviction policy.
-- Kích thước một entry.
-- Số compilation đồng thời.
+Caches consume memory and disk. Cap:
+- Total cache size.
+- Entry count.
+- TTL or eviction policy.
+- Max single entry size.
+- Concurrent compilations.
 
-Cache không được giữ artifact lỗi thời hoặc dùng lẫn kết quả giữa tenant có policy khác nhau.
+Caches must never return stale artifacts or mix outputs across tenants with differing policies.
 
-## 6. Giới hạn độ phức tạp của biểu thức
+## 6. Expression complexity limits
 
-Không phải mọi expression có cùng chi phí. Một biểu thức đơn giản có thể được đánh giá nhanh, trong khi biểu thức chứa nhiều phép biến đổi, regex hoặc truy vấn lồng nhau có thể tốn tài nguyên đáng kể.
+Expressions vary widely in cost: simple arithmetic runs fast, whereas transforms, regexes, or nested queries consume substantial resources.
 
-### 6.1. Expression node count
+### 6.1. Expression node counts
 
-Có thể giới hạn số node trong một expression hoặc tổng expression nodes trong một program.
+Bound nodes per expression or total expression nodes per program.
 
 ### 6.2. Call depth
 
-Function hoặc operation call có thể lồng nhau. Cần giới hạn call depth và phát hiện recursion cycle nếu ngôn ngữ không hỗ trợ recursion an toàn.
+Function or operation calls can nest deeply. Cap call depth and detect recursion cycles when safe recursion is unsupported.
 
 ### 6.3. Recursion depth
 
-Nếu DSL cho phép recursive function, giới hạn recursion depth hoặc dùng execution budget để tránh stack growth không kiểm soát.
+When recursion is permitted, cap recursion depth or enforce execution budgets to avoid unbounded host stack growth.
 
-Có thể dùng iterative evaluation hoặc explicit stack để giảm phụ thuộc vào call stack của host runtime.
+Iterative evaluation or explicit stacks decouple DSL recursion from host runtime call stacks.
 
 ### 6.4. Regex complexity
 
-Regex có thể có worst-case runtime rất lớn với một số pattern và input. Cần:
-- Giới hạn pattern length.
-- Giới hạn input length.
-- Dùng engine có timeout hoặc complexity guarantees phù hợp.
-- Tránh cho phép feature nguy hiểm nếu không cần.
-- Không chạy regex không giới hạn trên request thread.
+Regexes can suffer exponential worst-case runtime on certain patterns and inputs:
+- Cap pattern length.
+- Cap input length.
+- Use regex engines with timeouts or linear-time guarantees.
+- Disable hazardous regex features unless needed.
+- Never run unbounded user regexes on critical request threads.
 
-### 6.5. Sorting và aggregation
+### 6.5. Sorting and aggregation
 
-Sorting thường có chi phí tăng theo số phần tử; aggregation có thể tạo intermediate collection lớn. Nên giới hạn input cardinality, số group và kích thước intermediate result.
+Sorting scales superlinearly; aggregations allocate large intermediate collections. Cap input cardinality, group counts, and intermediate result sizes.
 
 ### 6.6. Query complexity
 
-Nếu DSL hỗ trợ query, cần kiểm soát:
-- Join count.
+For query DSLs, bound:
+- Join counts.
 - Join fan-out.
-- Scan size.
-- Nested query depth.
-- Sort và group-by.
-- Result rows.
+- Scan sizes.
+- Subquery nesting depth.
+- Sort and group-by operations.
+- Result row counts.
 - Query execution time.
-- Query plan cost nếu database hỗ trợ.
+- Query plan cost where databases expose it.
 
-Một câu query ngắn vẫn có thể scan hàng tỷ record. Source length không phải thước đo đủ cho runtime cost.
+A tiny query can still scan billions of rows—source length alone never bounds runtime cost.
 
-## 7. Giới hạn runtime evaluation
+## 7. Runtime evaluation limits
 
-Runtime cần kiểm soát lượng công việc mà một chương trình được phép thực hiện.
+The runtime must cap how much work a program may perform.
 
-### 7.1. Wall-clock timeout
+### 7.1. Wall-clock timeouts
 
-Wall-clock timeout giới hạn thời gian thực tế từ lúc bắt đầu đến khi kết thúc, bao gồm thời gian chờ I/O và scheduler.
+Wall-clock timeouts cap total elapsed time from start to finish, including I/O waits and scheduling delays.
 
-Ví dụ một execution có deadline 30 giây. Khi deadline hết, runtime yêu cầu hủy các task đang chạy và trả trạng thái timeout.
+For instance, when a 30-second execution deadline expires, the runtime cancels running tasks and reports timeout.
 
 ### 7.2. CPU time
 
-CPU time đo thời gian processor thực sự dành cho execution. Nó khác wall-clock time: chương trình có thể chờ network 20 giây nhưng chỉ dùng CPU vài millisecond.
+CPU time measures actual processor execution time, distinct from wall-clock time: a program waiting 20 seconds on the network may burn only milliseconds of CPU.
 
-CPU budget hữu ích để phát hiện computation quá nặng mà không nhầm với I/O latency.
+CPU budgets catch compute-heavy loops without misattributing I/O waits.
 
-### 7.3. Instruction/fuel budget
+### 7.3. Instruction/fuel budgets
 
-Một interpreter có thể đếm số instruction hoặc evaluation steps:
+Interpreters can meter instructions or evaluation steps:
 
 ~~~text
 remainingFuel = initialFuel
@@ -364,43 +364,43 @@ before each instruction:
         stop with RESOURCE_LIMIT_EXCEEDED
 ~~~
 
-Fuel model giúp giới hạn computation độc lập với tốc độ máy. Tuy nhiên, instruction có chi phí khác nhau; một operation native có thể tốn nhiều CPU hơn một instruction đơn giản.
+Fuel models bound computation independently of host hardware speed. Keep in mind that operations vary in cost—native host calls burn far more CPU than simple arithmetic instructions.
 
-### 7.4. Per-operation cost
+### 7.4. Per-operation costs
 
-Operation có thể khai báo cost hoặc budget riêng:
-- String transformation.
-- Regex match.
-- Database query.
-- Network request.
+Operations can carry explicit costs or budgets:
+- String transformations.
+- Regex matches.
+- Database queries.
+- Network calls.
 - Image/document processing.
-- Graph traversal.
+- Graph traversals.
 
-Một phép gọi external service cần tính cả latency, retry và response processing.
+External calls must account for latency, retries, and response processing.
 
 ### 7.5. Cooperative cancellation
 
-Runtime cần cho phép execution kiểm tra cancellation/deadline tại các điểm an toàn. Nếu operation native chạy lâu mà không hỗ trợ interruption, timeout bên ngoài không đảm bảo tài nguyên được giải phóng ngay.
+Runtimes must poll cancellation/deadlines at safe checkpoints. Long-running native calls ignoring interruption prevent external timeouts from reclaiming resources promptly.
 
 ### 7.6. Cancellation propagation
 
-Khi execution bị hủy, cancellation cần lan tới:
+When an execution cancels, propagate cancellation to:
 - Child tasks.
 - Async operations.
 - Database queries.
 - HTTP requests.
-- Workflow timers nếu có thể hủy.
+- Workflow timers where cancelable.
 - Temporary resources.
 
-Không nên chỉ trả timeout cho client trong khi background operation vẫn chạy vô thời hạn.
+Never simply return a timeout error to the client while leaving background work running indefinitely.
 
-## 8. Giới hạn vòng lặp và số lần thực thi
+## 8. Loop and execution-count limits
 
-Vòng lặp là nguồn tiêu thụ CPU và memory phổ biến.
+Loops are a primary driver of CPU and memory exhaustion.
 
 ### 8.1. Maximum iterations
 
-Có thể giới hạn số lần lặp của một loop:
+Bound iterations per loop:
 
 ~~~text
 for each item in items
@@ -410,260 +410,260 @@ for each item in items
 }
 ~~~
 
-Cú pháp minh họa. Nếu vượt ngưỡng, runtime phải trả diagnostic hoặc execution error có vị trí source phù hợp.
+This syntax is illustrative. On breach, emit a diagnostic or runtime error pointing to the offending source location.
 
 ### 8.2. Nested loops
 
-Hai vòng lặp mỗi vòng 10.000 lần có thể tạo tới 100 triệu lần lặp. Vì vậy cần xét tổng work budget, không chỉ giới hạn riêng từng loop.
+Two nested loops of 10,000 iterations each execute 100 million iterations. Enforce aggregate work budgets alongside per-loop bounds.
 
 ### 8.3. Unbounded while loops
 
-Một vòng lặp while phụ thuộc dữ liệu runtime có thể không kết thúc. Nên kết hợp:
-- Loop iteration limit.
-- Execution deadline.
-- Fuel budget.
-- Cancellation.
-- Static warning khi điều kiện không có dấu hiệu tiến triển nếu phân tích được.
+Data-driven `while` loops may never terminate. Combine:
+- Loop iteration caps.
+- Execution deadlines.
+- Fuel budgets.
+- Cancellation checks.
+- Static warnings when conditions show no progress where analyzable.
 
 ### 8.4. Retry loops
 
-Retry khác loop nghiệp vụ. Cần giới hạn:
+Retries differ from business loops. Bound:
 - Maximum attempts.
 - Total retry duration.
-- Backoff.
+- Backoff intervals.
 - Jitter.
 - Retryable error classes.
-- Idempotency.
-- Retry budget theo request hoặc tenant.
+- Idempotency guarantees.
+- Per-request or per-tenant retry budgets.
 
-Nếu nhiều tầng cùng retry, số lần gọi downstream có thể nhân lên. Cần có một retry budget tổng.
+Multi-layer retries multiply downstream calls; enforce a global retry budget.
 
-### 8.5. Rule firing và workflow transitions
+### 8.5. Rule firings and workflow transitions
 
-Rule engine có thể fire lặp; workflow có thể tạo transition liên tục. Cần giới hạn:
+Rule engines can refire endlessly; workflows can loop across transitions. Cap:
 - Maximum rule firings.
 - Maximum transitions per instance.
-- Maximum event reprocessing.
+- Maximum event reprocessing counts.
 - Maximum retries per task.
 - Maximum loop iterations per workflow run.
 
 ### 8.6. Infinite-loop detection
 
-Có thể phát hiện một số loop không tiến triển, chẳng hạn state không đổi sau mỗi iteration. Tuy nhiên, static detection không thể chứng minh mọi loop sẽ kết thúc. Runtime budget vẫn cần thiết.
+Engines can detect trivial non-progressing loops (such as identical state across iterations), yet static analysis cannot prove termination in general. Runtime budgets remain essential.
 
-## 9. Giới hạn memory và object allocation
+## 9. Memory and object-allocation limits
 
-Memory limit bảo vệ runtime khỏi một execution hoặc tenant chiếm toàn bộ heap.
+Memory limits stop single executions or tenants from exhausting heap.
 
-### 9.1. Per-execution memory budget
+### 9.1. Per-execution memory budgets
 
-Có thể giới hạn:
-- Tổng allocated bytes.
-- Số object.
-- Collection size.
-- Buffer size.
-- AST hoặc runtime object retention.
+Cap:
+- Total allocated bytes.
+- Object counts.
+- Collection sizes.
+- Buffer sizes.
+- AST or runtime object retention.
 - Maximum stack depth.
 
-Nếu nhiều execution dùng chung process heap, cần có cơ chế accounting hoặc isolation đủ tin cậy. Một counter ở mức DSL không thể tự đo chính xác mọi allocation của host code.
+When executions share one process heap, accounting or isolation is challenging: DSL-level counters cannot accurately track allocations made inside arbitrary host code.
 
 ### 9.2. Collection limits
 
-Các collection có thể phát triển rất nhanh:
-- Array/list length.
+Collections grow rapidly:
+- Array/list lengths.
 - Map entries.
 - Set elements.
 - Group-by buckets.
 - Result rows.
 - Queue messages.
-- Workflow child instances.
+- Child workflow instances.
 
-Nên giới hạn cardinality và có API pagination/streaming cho dữ liệu lớn.
+Bound collection cardinalities and provide pagination/streaming APIs for large datasets.
 
-### 9.3. String và buffer limits
+### 9.3. String and buffer limits
 
-String concatenation lặp có thể tạo nhiều intermediate objects. Binary buffer có thể giữ memory ngoài heap. Cần giới hạn cả logical length và byte allocation.
+Repeated string concatenation creates intermediate allocations; binary buffers pin off-heap memory. Cap both logical lengths and byte allocations.
 
 ### 9.4. Stack depth
 
-Deep recursion hoặc nested evaluation có thể gây stack overflow. Giới hạn call depth và nesting depth nên được áp dụng trước khi host runtime gặp lỗi nghiêm trọng.
+Deep recursion or nested evaluation causes stack overflows. Enforce call-depth and nesting-depth checks before hitting host runtime stack errors.
 
-### 9.5. Memory reservation và accounting
+### 9.5. Memory reservation and accounting
 
-Nếu runtime hỗ trợ, có thể reserve budget trước một operation lớn. Với native operation không thể đo chính xác, có thể dùng estimate cộng với hard process/container memory limit.
+Where supported, reserve budget ahead of large operations. For unmeasured native calls, combine estimates with hard process/container memory caps.
 
 ### 9.6. Memory release
 
-Khi execution kết thúc hoặc bị hủy, runtime cần:
-- Giải phóng reference tới context.
-- Hủy child tasks.
-- Đóng stream.
-- Trả buffer về pool.
-- Release semaphore/connection.
-- Xóa temporary artifacts theo lifecycle.
+Upon execution completion or cancellation:
+- Release context references.
+- Cancel child tasks.
+- Close streams.
+- Return pooled buffers.
+- Release semaphores and connections.
+- Clean up temporary artifacts per lifecycle.
 
-Không giữ execution context lâu hơn cần thiết chỉ vì trace hoặc cache.
+Never retain whole execution contexts longer than necessary just for traces or caches.
 
-## 10. Giới hạn dữ liệu và payload
+## 10. Data and payload limits
 
-Kích thước dữ liệu có thể lớn hơn source nhiều lần.
+Data payloads can dwarf source code size by orders of magnitude.
 
-### 10.1. Input payload
+### 10.1. Input payloads
 
-API hoặc workflow input nên có:
-- Maximum body size.
-- Maximum field length.
-- Maximum array length.
-- Maximum nesting depth.
-- Maximum file count.
-- Maximum upload size.
+API or workflow inputs should cap:
+- Max body size.
+- Max field length.
+- Max array length.
+- Max nesting depth.
+- Max file count.
+- Max upload size.
 
 ### 10.2. Result size
 
-Một query hoặc expression có thể trả collection rất lớn. Cần giới hạn:
-- Tổng response bytes.
-- Số result items.
-- Một item tối đa bao nhiêu bytes.
-- Số nested levels.
-- Serialization time.
+Queries or expressions can produce huge collections. Cap:
+- Total response bytes.
+- Result item counts.
+- Max bytes per item.
+- Nesting depth.
+- Serialization duration.
 
-Nếu kết quả vượt ngưỡng, có thể yêu cầu pagination, streaming hoặc lưu artifact rồi trả reference.
+When results exceed limits, require pagination, streaming, or writing an artifact and returning a reference.
 
 ### 10.3. Intermediate data
 
-Một pipeline có thể tạo intermediate dataset lớn hơn input. Chỉ giới hạn input và output cuối chưa đủ. Cần budget cho:
-- Intermediate collection.
-- Join result.
-- Sort buffer.
-- Temporary file.
-- Materialized view.
+Pipelines can create intermediate sets far larger than inputs or final outputs. Budget:
+- Intermediate collections.
+- Join outputs.
+- Sort buffers.
+- Temporary files.
+- Materialized views.
 - Aggregation state.
 
 ### 10.4. Streaming
 
-Streaming xử lý dữ liệu theo chunk thay vì giữ toàn bộ trong memory. Cần quy định:
+Streaming processes chunks incrementally instead of buffering everything in memory. Define:
 - Chunk size.
-- Maximum stream duration.
-- Backpressure.
-- Cancellation.
-- Maximum total bytes.
-- Idle timeout.
-- Error behavior sau khi đã gửi một phần kết quả.
+- Max stream duration.
+- Backpressure rules.
+- Cancellation behavior.
+- Max total bytes.
+- Idle timeouts.
+- Error handling after partial output has already been sent.
 
 ### 10.5. Compression
 
-Compressed payload nhỏ có thể bung ra rất lớn. Cần giới hạn cả compressed size và decompressed size để tránh compression bomb.
+Small compressed payloads can inflate enormously. Cap both compressed and decompressed sizes to defeat compression bombs.
 
-## 11. Concurrency và parallelism limits
+## 11. Concurrency and parallelism limits
 
-Concurrency controls số công việc đồng thời, trong khi parallelism là số công việc thực sự chạy song song.
+Concurrency bounds simultaneous in-flight operations; parallelism bounds simultaneous hardware execution.
 
 ### 11.1. Per-execution parallelism
 
-Một DSL workflow có thể fork nhiều nhánh. Cần giới hạn số child task đồng thời để tránh một instance tạo hàng nghìn worker.
+A DSL workflow can fork parallel branches. Cap concurrent child tasks per instance so one workflow cannot spawn thousands of workers.
 
 ### 11.2. Global concurrency
 
-Runtime có thể đặt giới hạn tổng execution đang chạy. Khi đạt ngưỡng, request mới có thể được queue, rejected hoặc shed theo policy.
+Runtimes cap total concurrent executions. Beyond threshold, queue, reject, or shed new requests per policy.
 
 ### 11.3. Per-tenant concurrency
 
-Quota theo tenant ngăn một khách hàng chiếm toàn bộ worker pool.
+Per-tenant concurrency caps stop one customer from exhausting shared worker pools.
 
-Ví dụ:
-- Global: 500 execution đồng thời.
-- Tenant A: tối đa 20.
-- Tenant B: tối đa 50.
-- Background jobs: tối đa 100 trong pool riêng.
+Example:
+- Global: 500 concurrent executions.
+- Tenant A: max 20.
+- Tenant B: max 50.
+- Background jobs: max 100 in a separate pool.
 
-Các con số chỉ là minh họa; giới hạn thực tế cần dựa trên capacity và service objective.
+Numbers are illustrative; choose limits from real capacity and service objectives.
 
-### 11.4. Thread và task creation
+### 11.4. Thread and task creation
 
-Không nên cho DSL program tạo thread tùy ý. Runtime nên quản lý task thông qua bounded executor hoặc scheduler có queue limit.
+Never let DSL programs spawn OS threads directly. Route tasks through bounded executors or schedulers with bounded queues.
 
 ### 11.5. Fan-out
 
-Một operation gọi nhiều child operation có thể tạo fan-out lớn. Nếu mỗi tầng nhân số child, tổng request downstream tăng theo cấp số nhân.
+Operations spawning child operations amplify load. Multiplying fan-out across layers explodes downstream traffic exponentially.
 
-Cần giới hạn:
+Cap:
 - Fan-out per node.
 - Total child tasks.
 - Maximum workflow depth.
 - Total downstream calls.
 - Maximum parallel branches.
 
-### 11.6. Deadlock và resource contention
+### 11.6. Deadlocks and resource contention
 
-Concurrency cao có thể tạo lock contention hoặc deadlock. Runtime cần timeout, lock ordering hoặc cơ chế concurrency control phù hợp. Chỉ tăng thread count không giải quyết được contention.
+High concurrency invites lock contention and deadlocks. Use timeouts, strict lock ordering, and proper concurrency control—adding threads alone never solves contention.
 
-## 12. Giới hạn external calls và tài nguyên dùng chung
+## 12. Limits on external calls and shared resources
 
-DSL có thể gọi database, HTTP service, filesystem, message broker hoặc plugin. Đây là các tài nguyên có capacity độc lập.
+DSLs interact with databases, HTTP services, filesystems, message brokers, and plugins—each carrying independent capacity limits.
 
 ### 12.1. Network calls
 
-Cần giới hạn:
-- Số outbound calls mỗi execution.
-- Số calls đồng thời.
+Cap:
+- Outbound calls per execution.
+- Concurrent calls.
 - Request/response bytes.
-- Connect timeout.
-- Read timeout.
-- Total deadline.
-- Retry count.
-- Allowed destinations.
+- Connect timeouts.
+- Read timeouts.
+- Total deadlines.
+- Retry counts.
+- Allowed destination allowlists.
 
 ### 12.2. Database operations
 
-Cần giới hạn:
-- Query count.
-- Query duration.
-- Rows scanned/returned nếu đo được.
+Cap:
+- Query counts.
+- Query durations.
+- Rows scanned/returned where measurable.
 - Connection pool usage.
-- Transaction duration.
-- Lock wait.
-- Batch size.
-- Write volume.
+- Transaction durations.
+- Lock wait times.
+- Batch sizes.
+- Write volumes.
 
-Không nên cho DSL tùy ý tạo connection mới hoặc chạy query không giới hạn.
+Never let DSLs open arbitrary new database connections or run unbounded queries.
 
 ### 12.3. Filesystem
 
-Có thể giới hạn:
-- Root directories được phép.
-- Số file mở đồng thời.
-- Tổng bytes đọc/ghi.
-- File size.
-- Temporary storage.
+Cap:
+- Permitted root directories.
+- Simultaneously open files.
+- Total bytes read/written.
+- Single file sizes.
+- Temporary storage usage.
 - Directory traversal depth.
-- Operation count.
+- Operation counts.
 
-### 12.4. Plugin và host operations
+### 12.4. Plugins and host operations
 
-Mỗi plugin operation nên có:
+Each plugin operation needs:
 - Timeout.
 - Concurrency cap.
-- Input/output size.
-- Resource cost.
-- Permission requirement.
+- Input/output size limits.
+- Resource cost accounting.
+- Permission checks.
 - Retry policy.
 - Cancellation support.
 
-Một plugin chậm hoặc lỗi không nên giữ worker của toàn runtime vô thời hạn.
+One slow or failing plugin must never block runtime worker threads indefinitely.
 
-### 12.5. Circuit breaker
+### 12.5. Circuit breakers
 
-Circuit breaker tạm ngừng gọi downstream khi lỗi vượt ngưỡng. Nó giúp tránh tiếp tục gửi request đến dependency đang suy giảm.
+Circuit breakers halt calls to failing dependencies once error rates cross thresholds, protecting degraded downstreams.
 
-Circuit breaker không thay thế timeout, retry budget hoặc rate limit. Cần xác định state closed/open/half-open và cách phục hồi.
+Circuit breakers complement—but do not replace—timeouts, retry budgets, and rate limits. Define closed/open/half-open states and recovery rules clearly.
 
-## 13. Rate limiting và quota management
+## 13. Rate limiting and quota management
 
-Rate limiting bảo vệ service trước burst và giữ fairness giữa client.
+Rate limiting shields services from bursts and preserves fairness across clients.
 
 ### 13.1. Token bucket
 
-Token bucket cho phép burst trong giới hạn bucket và refill theo tốc độ xác định.
+Token buckets allow bursts up to bucket capacity while refilling at a steady rate:
 
 ~~~text
 bucket capacity = 100 tokens
@@ -679,19 +679,19 @@ each request:
 
 ### 13.2. Leaky bucket
 
-Leaky bucket xử lý request theo tốc độ tương đối ổn định, giúp làm phẳng burst. Phù hợp khi downstream cần throughput đều.
+Leaky buckets smooth traffic into a steady outflow rate, suited for downstreams needing uniform throughput.
 
 ### 13.3. Fixed window
 
-Fixed window đếm request trong từng cửa sổ thời gian. Đơn giản nhưng có thể tạo burst ở ranh giới giữa hai cửa sổ.
+Fixed windows count requests per time bucket—simple, though susceptible to double-rate bursts across window boundaries.
 
 ### 13.4. Sliding window
 
-Sliding window tính lượng request trong một khoảng thời gian trượt. Kết quả mượt hơn nhưng có thể tốn state hoặc compute hơn.
+Sliding windows measure requests over a rolling interval—smoother than fixed windows at higher state or compute cost.
 
 ### 13.5. Rate limit dimensions
 
-Có thể áp dụng theo:
+Apply rate limits by:
 - Principal.
 - API key.
 - Tenant.
@@ -702,50 +702,50 @@ Có thể áp dụng theo:
 - IP/network zone.
 - Global service.
 
-Cần tránh dùng IP đơn lẻ làm identity duy nhất trong hệ thống có proxy hoặc NAT.
+Avoid relying solely on raw IP addresses behind proxies or NAT.
 
 ### 13.6. Quota accounting
 
-Quota cần xác định:
-- Đơn vị đo.
-- Chu kỳ reset.
-- Thời điểm ghi nhận usage.
-- Có tính request thất bại không.
-- Có refund quota khi cancel không.
-- Cách xử lý race khi nhiều worker cùng consume.
-- Cách xử lý quota update hoặc rollover.
+Define quota rules explicitly:
+- Measurement units.
+- Reset intervals.
+- Time of deduction.
+- Whether failed requests count.
+- Whether canceled work refunds quota.
+- Race handling under concurrent consumption.
+- Rollover or mid-cycle quota updates.
 
 ### 13.7. Atomic quota consumption
 
-Nếu hai request đồng thời cùng đọc còn một token rồi đều được phép, quota có thể bị vượt. Quota consumption cần atomic hoặc dùng reservation/lease phù hợp.
+If two concurrent requests read one remaining token and both proceed, quotas leak. Make consumption atomic or use explicit reservations/leases.
 
-## 14. Giới hạn theo tenant và fairness
+## 14. Per-tenant limits and fairness
 
-Multi-tenancy làm cho scale limits trở thành vấn đề công bằng và isolation.
+Multi-tenancy makes scale limits an issue of isolation and fairness.
 
-### 14.1. Tenant budget
+### 14.1. Tenant budgets
 
-Mỗi tenant có thể có:
-- Execution count.
-- CPU budget.
-- Memory budget.
+Per-tenant limits cover:
+- Execution counts.
+- CPU budgets.
+- Memory budgets.
 - Concurrent jobs.
-- API call quota.
-- Storage quota.
-- Workflow instance quota.
-- External integration quota.
+- API call quotas.
+- Storage quotas.
+- Workflow instance quotas.
+- External integration quotas.
 
 ### 14.2. Fair scheduling
 
-Một scheduler có thể chia worker theo tenant hoặc dùng weighted fair queueing. Mục tiêu là tránh một tenant có queue lớn chiếm hết capacity.
+Schedulers can allocate workers per tenant or use weighted fair queueing so one tenant's backlog cannot starve others.
 
-### 14.3. Noisy neighbor
+### 14.3. Noisy neighbors
 
-Noisy neighbor xảy ra khi một tenant hoặc program tiêu thụ tài nguyên quá lớn và làm latency của tenant khác tăng.
+Noisy neighbors arise when one tenant or program overconsumes shared resources, degrading latency for other tenants.
 
-Biện pháp:
-- Per-tenant concurrency cap.
-- Separate queues hoặc pools.
+Defenses:
+- Per-tenant concurrency caps.
+- Separate queues or worker pools.
 - Resource accounting.
 - Fair scheduling.
 - Per-tenant rate limits.
@@ -754,117 +754,115 @@ Biện pháp:
 
 ### 14.4. Tiered limits
 
-Có thể có tier khác nhau theo subscription hoặc workload class. Cần công bố rõ quota, burst, concurrency và behavior khi vượt ngưỡng.
+Service tiers may define different quotas, burst capacities, concurrency caps, and over-limit behaviors. Publish tier rules explicitly.
 
-### 14.5. Quota không phải security boundary duy nhất
+### 14.5. Quotas are not the sole security boundary
 
-Tenant quota giúp phân bổ capacity, nhưng không thay thế tenant authorization và data isolation. Một tenant không được đọc dữ liệu tenant khác dù còn quota.
+Quotas manage capacity, never replacing authorization and data isolation. A tenant with remaining quota must still be blocked from accessing another tenant's data.
 
-## 15. Backpressure, queue limits và overload control
+## 15. Backpressure, queue limits, and overload control
 
-Khi tốc độ tạo việc lớn hơn tốc độ xử lý, queue sẽ tăng. Queue không giới hạn có thể làm memory cạn và latency tăng vô hạn.
+When arrivals outpace processing capacity, queues grow. Unbounded queues exhaust memory and drive latency toward infinity.
 
-### 15.1. Bounded queue
+### 15.1. Bounded queues
 
-Queue nên có giới hạn:
-- Số item.
-- Tổng bytes.
-- Thời gian chờ tối đa.
-- Số item theo tenant.
+Bound queues by:
+- Item count.
+- Total bytes.
+- Max wait time.
+- Items per tenant.
 - Priority class.
 
-Khi queue đầy, hệ thống cần từ chối, shed load hoặc chuyển sang durable storage nếu phù hợp.
+When full, reject new work, shed load, or spill to durable storage if appropriate.
 
 ### 15.2. Backpressure
 
-Backpressure truyền tín hiệu ngược về producer rằng consumer đang quá tải. Producer có thể giảm tốc độ, pause hoặc chỉ gửi thêm khi có demand.
+Backpressure signals producers to slow down when consumers saturate—throttling, pausing, or switching to demand-driven pulls.
 
-Với streaming DSL, backpressure cần được propagate qua từng stage để tránh buffer vô hạn giữa các bước.
+In streaming DSLs, propagate backpressure end-to-end across every stage to prevent unbounded intermediate buffers.
 
 ### 15.3. Load shedding
 
-Load shedding loại bỏ công việc có thể trì hoãn hoặc ít ưu tiên khi hệ thống quá tải. Policy cần rõ:
-- Loại workload được giữ.
-- Loại workload bị từ chối.
-- Có retry được không.
-- Có thông báo client không.
-- Có ưu tiên job đã bắt đầu không.
+Load shedding drops deferrable or low-priority work during overload. Define explicitly:
+- Protected workloads.
+- Sheddable workloads.
+- Retryability.
+- Client error signaling.
+- Whether in-flight jobs take priority over queued arrivals.
 
 ### 15.4. Admission control
 
-Admission control quyết định có nhận một execution mới hay không dựa trên capacity hiện tại, tenant quota và workload estimate.
+Admission control decides whether to accept a new execution based on current capacity, tenant quota, and estimated cost—checking before allocating workers or heavy state.
 
-Nên kiểm tra trước khi cấp worker hoặc tạo tài nguyên lớn.
+### 15.5. Queue age and deadlines
 
-### 15.5. Queue age và deadline
+Low queue depth can still hide starved items waiting too long. Monitor queue age and deadline misses alongside queue length.
 
-Queue depth thấp vẫn có thể gây vấn đề nếu một item chờ quá lâu. Theo dõi queue age và deadline miss bên cạnh queue length.
+## 16. Hierarchical budgets and budget propagation
 
-## 16. Hierarchical budgets và truyền budget
-
-Một execution có thể tạo child task, gọi plugin hoặc gọi service khác. Nếu mỗi child nhận budget mới không giới hạn, tổng chi phí có thể vượt xa ngân sách ban đầu.
+An execution may spawn child tasks, invoke plugins, or call services. Granting every child a fresh unbounded budget exceeds the parent's initial allowance.
 
 ### 16.1. Budget inheritance
 
-Child execution nên nhận budget được chia từ parent hoặc dùng chung deadline. Ví dụ parent còn 10 giây thì child không được tự nhận timeout 60 giây.
+Children must inherit slices of the parent's remaining budget and share its deadline—if the parent has 10 seconds left, a child cannot claim a 60-second timeout.
 
 ### 16.2. Budget partitioning
 
-Có thể chia budget:
+Example split:
 - Parent orchestration: 20%.
 - Child tasks: 60%.
 - Serialization/finalization: 10%.
 - Safety reserve: 10%.
 
-Tỷ lệ chỉ là ví dụ. Phân bổ cần dựa vào workload và khả năng dự đoán.
+Percentages are illustrative; tune based on workload predictability.
 
-### 16.3. Aggregate budget
+### 16.3. Aggregate budgets
 
-Một execution có 10 child, mỗi child được phép gọi 10 external APIs. Nếu không có aggregate cap, tổng có thể lên tới 100 calls. Cần giới hạn cả per-child và per-execution.
+If an execution spawns 10 children and each may make 10 API calls, total calls reach 100 without an aggregate cap. Enforce both per-child and per-execution caps.
 
 ### 16.4. Deadline propagation
 
-Deadline nên được truyền qua HTTP headers, RPC metadata hoặc task context. Downstream cần biết còn bao nhiêu thời gian để tránh tiếp tục xử lý sau khi caller đã timeout.
+Propagate deadlines via HTTP headers, RPC metadata, or task contexts so downstreams stop work once the caller's deadline expires.
 
-### 16.5. Budget reservation
+### 16.5. Budget reservations
 
-Với operation tốn kém, có thể reserve quota trước khi chạy và settle theo usage thực tế sau đó. Reservation cần có expiry và cơ chế release khi execution bị hủy.
+For expensive operations, reserve quota before execution and settle against actual usage afterward—with expiry and cleanup on cancellation.
 
-## 17. Xử lý khi chạm giới hạn
+## 17. Handling limit breaches
 
-Một hệ thống cần behavior nhất quán khi limit bị vượt.
+Systems need consistent, predictable behavior when limits are exceeded.
 
-### 17.1. Reject trước khi chạy
+### 17.1. Pre-execution rejection
 
-Nếu có thể ước lượng trước, reject admission trước khi cấp tài nguyên. Ví dụ source vượt max size hoặc tenant hết quota.
+When costs can be verified upfront (oversized source, exhausted tenant quota), reject admission before allocating runtime resources.
 
-### 17.2. Stop trong khi chạy
+### 17.2. Mid-execution termination
 
-Nếu chỉ phát hiện khi runtime thực thi, cần dừng an toàn:
+When limits trip during execution, clean up safely:
 - Cancel child tasks.
-- Đóng stream và connection.
-- Rollback transaction nếu còn trong transaction boundary.
-- Ghi execution status.
-- Lưu diagnostic.
-- Release budget và semaphore.
+- Close streams and connections.
+- Roll back open transactions within boundaries.
+- Record execution status.
+- Emit diagnostics.
+- Release budgets and semaphores.
 
-### 17.3. Partial result
+### 17.3. Partial results
 
-Một số operation có thể trả partial result nếu semantics cho phép. Cần đánh dấu rõ kết quả chưa đầy đủ và không giả vờ thành success hoàn chỉnh.
+Some operations can return partial results if semantics allow—always marking outputs clearly as incomplete rather than mimicking full success.
 
 ### 17.4. Retry semantics
 
-Limit error có thể là:
-- Permanent: source quá lớn, recursion vượt hard limit.
-- Temporary: rate limit hoặc concurrency capacity tạm thời.
-- Tenant quota: chờ chu kỳ reset hoặc nâng quota.
-- Dependency overload: retry theo backoff nếu idempotent.
+Distinguish limit error types:
+- Permanent: oversized source, hard recursion depth breach.
+- Temporary: transient rate limit or concurrency cap.
+- Tenant quota: wait for reset or quota increase.
+- Dependency overload: retry with backoff if idempotent.
 
-Client cần phân biệt để không retry liên tục một lỗi permanent.
+Clear error classification stops clients from retrying permanent failures endlessly.
 
 ### 17.5. Error model
 
-Một error model có thể gồm:
+Example structured limit error:
 
 ~~~json
 {
@@ -879,15 +877,15 @@ Một error model có thể gồm:
 }
 ~~~
 
-Không nên trả thông tin nội bộ nhạy cảm như host memory layout hoặc tenant usage của khách hàng khác.
+Never leak internal host memory layouts or usage data belonging to other tenants.
 
-### 17.6. Source location
+### 17.6. Source locations
 
-Nếu limit liên quan một loop, expression hoặc operation cụ thể, diagnostic nên có source range để người phát triển biết vị trí gây tiêu thụ tài nguyên.
+When a limit trips in a specific loop, expression, or operation, attach source spans to diagnostics so authors locate the costly construct.
 
-## 18. Khai báo limits trong DSL và runtime configuration
+## 18. Declaring limits in DSL and runtime configs
 
-Có thể cho phép định nghĩa profile giới hạn:
+Limits can be organized into reusable profiles:
 
 ~~~text
 executionProfile "standard" {
@@ -904,23 +902,23 @@ executionProfile "standard" {
 }
 ~~~
 
-Cú pháp chỉ minh họa cách tổ chức. Một số giới hạn nên được quản trị ở platform/runtime config thay vì cho từng program tự tăng.
+This syntax illustrates profile structure. Enforce limits in platform/runtime configuration rather than letting user programs raise their own limits.
 
-### 18.1. Platform maximum
+### 18.1. Platform maximums
 
-Platform đặt absolute maximum mà tenant hoặc project không thể vượt. Đây là lớp bảo vệ hạ tầng.
+Platform-wide absolute ceilings cannot be exceeded by any tenant or project, protecting underlying infrastructure.
 
-### 18.2. Tenant profile
+### 18.2. Tenant profiles
 
-Tenant profile có thể đặt giới hạn thấp hơn platform maximum dựa trên plan, workload hoặc hợp đồng.
+Tenant profiles set caps at or below platform maximums per plan, workload, or contract.
 
-### 18.3. Program-level budget
+### 18.3. Program-level budgets
 
-Program có thể yêu cầu budget thấp hơn hoặc khai báo expected cost. Không nên cho source tự nâng giới hạn vượt policy của host.
+Programs may request tighter budgets or declare expected costs, never raising limits above host policy.
 
 ### 18.4. Precedence
 
-Cần quy định rõ giới hạn nào thắng khi nhiều lớp cùng cấu hình. Một mô hình an toàn:
+Clarify which limit wins across layers. A safe rule:
 
 ~~~text
 effective limit = minimum(
@@ -931,290 +929,289 @@ effective limit = minimum(
 )
 ~~~
 
-Đối với một số dimension, policy có thể dùng phép kết hợp khác; cần đặc tả tường minh.
+If specific dimensions combine differently, document those rules explicitly.
 
 ### 18.5. Versioning
 
-Limit profile cần version và được gắn vào execution record. Khi giới hạn thay đổi, cần biết execution cũ đã chạy theo profile nào.
+Version limit profiles and record the active version on execution logs so historical behavior remains auditable after limits change.
 
-## 19. Static analysis và ước lượng chi phí
+## 19. Static analysis and cost estimation
 
-Một số vấn đề có thể phát hiện trước khi runtime.
+Many scale hazards can be caught before runtime.
 
 ### 19.1. Static checks
 
-Có thể phát hiện:
-- Literal vượt kích thước.
-- Nesting quá sâu.
-- Import graph quá lớn.
-- Loop có bound tĩnh vượt ngưỡng.
-- Recursive call không được phép.
-- Query thiếu giới hạn.
-- Fan-out khai báo quá lớn.
-- Regex pattern vượt policy.
-- Operation không có timeout.
+Detect upfront:
+- Oversized literals.
+- Excessive nesting.
+- Oversized import graphs.
+- Static loop bounds exceeding limits.
+- Disallowed recursive calls.
+- Unbounded queries missing limits.
+- Excessive declared fan-out.
+- Prohibited regex patterns.
+- Operations missing timeouts.
 
 ### 19.2. Cost estimation
 
-Compiler có thể ước lượng:
+Compilers can estimate:
 - AST size.
-- Số lần lặp tối đa nếu bound tĩnh.
-- Số child task tối đa.
-- Số external calls.
-- Query cost estimate.
-- Kích thước output dự kiến.
+- Max loop iterations when statically bounded.
+- Max child tasks.
+- External call counts.
+- Query cost estimates.
+- Expected output sizes.
 
-Estimate không thay thế runtime metering vì dữ liệu thực tế và nhánh điều kiện có thể thay đổi.
+Static estimates complement—never replace—runtime metering because runtime data and branches vary.
 
-### 19.3. Complexity class
+### 19.3. Complexity classes
 
-Có thể phân tích một số construct theo độ phức tạp như O(n), O(n log n) hoặc O(n²). Tuy nhiên, DSL thường gọi host operation và external services nên không thể suy ra toàn bộ runtime cost chỉ từ syntax.
+Constructs can be classified as O(n), O(n log n), or O(n²), though host operations and external services prevent deducing full runtime cost solely from syntax.
 
-### 19.4. Static warning và runtime guard
+### 19.4. Static warnings and runtime guards
 
-Static analysis cảnh báo trước; runtime guard bảo vệ khi estimate sai hoặc input khác dự kiến. Cần dùng cả hai.
+Static checks warn early; runtime guards enforce hard bounds when estimates fail or inputs exceed expectations. Use both.
 
-## 20. Isolation và sandboxing
+## 20. Isolation and sandboxing
 
-Giới hạn quy mô là một phần của isolation.
+Scale limits work hand-in-hand with isolation.
 
 ### 20.1. Process isolation
 
-Chạy untrusted DSL program trong process riêng giúp giới hạn memory/CPU ở mức OS/container. Có thể dùng cgroup/job object hoặc container resource limits tùy nền tảng.
+Running untrusted DSL programs in separate processes enforces OS/container memory and CPU caps via cgroups, job objects, or container limits.
 
 ### 20.2. Runtime isolation
 
-Interpreter có thể có:
-- Instruction meter.
-- Memory quota.
-- Deadline.
+Interpreters provide:
+- Instruction metering.
+- Memory quotas.
+- Deadlines.
 - Capability restrictions.
-- Bounded executor.
-- Cancellation token.
+- Bounded executors.
+- Cancellation tokens.
 
 ### 20.3. Tenant isolation
 
-Có thể tách queue, worker pool hoặc runtime pool theo tenant class. Tách hoàn toàn tăng chi phí vận hành; chia sẻ hoàn toàn tăng nguy cơ noisy neighbor.
+Queues, worker pools, or runtime pools can be isolated by tenant tier—trading higher operational cost against noisy-neighbor exposure.
 
 ### 20.4. Defense in depth
 
-Nên kết hợp:
+Combine:
 - Input limits.
 - Static analysis.
-- Runtime budget.
+- Runtime budgets.
 - OS/container limits.
 - Network and filesystem restrictions.
-- Monitoring and alerting.
+- Monitoring and alerts.
 
-Một bộ đếm trong DSL runtime không thể bảo vệ process khỏi lỗi native code hoặc memory allocation ngoài cơ chế accounting.
+An internal DSL counter cannot protect the host process from buggy native code or uncounted allocations.
 
-## 21. Observability cho scale limits
+## 21. Observability for scale limits
 
-Không thể điều chỉnh giới hạn hợp lý nếu không biết tài nguyên được sử dụng ra sao.
+You cannot tune limits properly without observing real resource usage.
 
 ### 21.1. Usage metrics
 
-Có thể theo dõi:
+Track:
 - Source bytes.
-- Token/AST node count.
-- Compile duration.
+- Token/AST node counts.
+- Compile durations.
 - CPU time.
-- Wall-clock duration.
+- Wall-clock durations.
 - Peak memory.
 - Loop iterations.
-- External calls.
+- External call counts.
 - Result bytes.
 - Concurrent executions.
-- Queue depth và age.
+- Queue depth and age.
 - Quota consumption.
-- Limit exceeded count.
+- Limit-exceeded counts.
 
-### 21.2. Utilization ratio
+### 21.2. Utilization ratios
 
-Một metric hữu ích là tỷ lệ usage so với limit:
+Monitor actual usage relative to configured limits:
 
 ~~~text
 utilization = observed_usage / configured_limit
 ~~~
 
-Nếu nhiều execution thường xuyên dùng 95% budget, có thể limit quá thấp hoặc workload sắp tăng vượt capacity. Nếu mọi execution chỉ dùng 1%, limit có thể quá rộng, nhưng cần xem xét worst-case chứ không chỉ average.
+Frequent 95% utilization warns of tight limits or approaching saturation; uniform 1% utilization suggests generous headroom—check worst-case tails before lowering caps.
 
-### 21.3. Histograms và percentiles
+### 21.3. Histograms and percentiles
 
-Theo dõi p50, p95, p99 để thấy tail behavior. Average có thể che giấu một nhóm execution rất chậm.
+Track p50, p95, and p99 so averages never hide extreme outliers.
 
 ### 21.4. Limit events
 
-Mỗi lần chạm hard limit nên ghi event có:
+Emit structured events on hard-limit hits containing:
 - Execution ID.
 - Tenant/project.
 - Limit name.
-- Configured value.
+- Configured limit.
 - Observed value.
-- Source location nếu có.
+- Source location if available.
 - Workload profile version.
 - Cancellation outcome.
 
-Không ghi raw payload hoặc secret vào metric/log.
+Never log raw payloads or secrets in metrics or logs.
 
 ### 21.5. Cardinality
 
-Không nên dùng execution ID, raw user ID hoặc resource ID làm metric labels nếu số lượng lớn. Dùng trace/log cho chi tiết theo từng execution; metric nên dùng dimensions có cardinality kiểm soát.
+Keep high-cardinality execution IDs, user IDs, and resource IDs out of metric labels; record them in traces/logs and keep metric dimensions bounded.
 
 ### 21.6. Alerts
 
-Có thể cảnh báo:
-- Tenant thường xuyên chạm quota.
-- Queue age tăng.
-- Worker saturation.
-- Timeout rate tăng.
-- Memory gần platform maximum.
-- Downstream calls vượt budget.
-- Limit rejection tăng đột ngột.
+Alert on:
+- Tenants hitting quotas repeatedly.
+- Rising queue age.
+- Worker pool saturation.
+- Rising timeout rates.
+- Memory approaching platform maximums.
+- Downstream calls exceeding budgets.
+- Sudden spikes in limit rejections.
 
-## 22. Capacity planning và load testing
+## 22. Capacity planning and load testing
 
-Giới hạn cần dựa trên capacity thực tế và mục tiêu chất lượng dịch vụ.
+Base limits on measured capacity and service-level objectives.
 
-### 22.1. Workload profile
+### 22.1. Workload profiles
 
-Phân loại workload:
+Distinguish profiles:
 - Interactive editor evaluation.
-- Short synchronous request.
+- Short synchronous requests.
 - Background compilation.
-- Long-running workflow.
+- Long-running workflows.
 - Batch processing.
-- Streaming pipeline.
-- Untrusted user program.
+- Streaming pipelines.
+- Untrusted user programs.
 
-Mỗi profile có latency target và resource budget khác nhau.
+Each profile demands tailored latency targets and resource budgets.
 
 ### 22.2. Load testing
 
-Test cần mô phỏng:
+Simulate:
 - Typical load.
 - Peak load.
-- Burst.
+- Bursts.
 - Tenant skew.
-- Large input.
-- Worst-case graph.
-- Slow dependency.
-- Retry storm.
+- Large inputs.
+- Worst-case graphs.
+- Slow dependencies.
+- Retry storms.
 - Cancellation.
-- Recovery sau overload.
+- Post-overload recovery.
 
 ### 22.3. Stress testing
 
-Stress test tăng tải vượt capacity để xác định:
-- Điểm bắt đầu degradation.
-- Behavior của admission control.
+Push load past capacity to verify:
+- Degradation onset.
+- Admission control behavior.
 - Queue saturation.
 - Load shedding.
 - Recovery time.
-- Tác động tới tenant khác.
+- Cross-tenant impact.
 
 ### 22.4. Soak testing
 
-Soak test chạy tải ổn định trong thời gian dài để tìm:
-- Memory leak.
-- Queue growth.
-- Cache growth.
-- Resource handle leak.
+Run steady load for extended periods to uncover:
+- Memory leaks.
+- Unbounded queue growth.
+- Cache bloat.
+- Handle leaks.
 - Quota accounting drift.
-- Background task không kết thúc.
+- Hung background tasks.
 
 ### 22.5. Headroom
 
-Không nên đặt hard limits sát mức capacity tối đa của hạ tầng. Cần headroom cho burst, garbage collection, deployment, failover và workload variance.
+Never set hard limits flush against infrastructure ceilings. Reserve headroom for bursts, garbage collection, deployments, failovers, and workload variance.
 
-## 23. Testing giới hạn và hành vi biên
+## 23. Testing limits and boundary behavior
 
 ### 23.1. Boundary tests
 
-Với mỗi limit, test:
-- Ngay dưới ngưỡng.
-- Đúng bằng ngưỡng.
-- Vượt một đơn vị.
-- Input rỗng.
-- Input cực nhỏ.
-- Input malformed.
-- Unicode/multibyte.
-- Concurrent requests cùng consume quota.
+For every limit, test:
+- Just below threshold.
+- Exact threshold.
+- One unit above threshold.
+- Empty inputs.
+- Tiny inputs.
+- Malformed inputs.
+- Unicode/multibyte inputs.
+- Concurrent quota consumption.
 
 ### 23.2. Budget exhaustion tests
 
-Xác nhận khi budget cạn:
-- Execution dừng đúng.
-- Child tasks được cancel.
-- Resource được release.
-- Diagnostic đúng limit.
-- Không trả success giả.
-- Audit/usage accounting nhất quán.
+Verify on exhaustion:
+- Execution stops promptly.
+- Child tasks cancel.
+- Resources release.
+- Diagnostics name the exact limit.
+- Partial results never claim full success.
+- Audit and usage accounting stay consistent.
 
 ### 23.3. Quota race tests
 
-Nhiều request đồng thời cùng consume quota phải không vượt ngưỡng do race condition. Test cần chạy trên implementation storage thực tế hoặc một model concurrency phù hợp.
+Concurrent requests consuming quota must never overshoot limits via race conditions. Test against real storage or faithful concurrency models.
 
 ### 23.4. Tenant fairness tests
 
-Tạo một tenant tải rất cao và tenant khác tải thấp. Kiểm tra tenant tải thấp vẫn đạt service objective theo fairness policy.
+Pair a heavy-load tenant with a quiet tenant and verify the quiet tenant meets SLOs under fairness policies.
 
 ### 23.5. Dependency failure tests
 
-Mô phỏng downstream chậm, timeout, retry, circuit breaker open và cancellation. Xác nhận tổng external calls vẫn trong budget.
+Simulate slow downstreams, timeouts, retries, open circuit breakers, and cancellations, confirming aggregate external calls stay within budget.
 
 ### 23.6. Regression tests
 
-Khi đổi compiler/runtime version hoặc limit profile, chạy lại workload corpus để phát hiện thay đổi usage bất thường.
+Re-run workload corpora whenever compiler/runtime versions or limit profiles change to catch unexpected usage shifts.
 
-## 24. Những sai lầm thường gặp
+## 24. Common mistakes
 
-1. **Chỉ giới hạn source bytes:** source ngắn vẫn có thể tạo computation rất lớn.
-2. **Chỉ đặt timeout:** execution có thể tiêu thụ quá nhiều memory trước khi timeout.
-3. **Không giới hạn nesting:** parser hoặc visitor có thể stack overflow.
-4. **Giới hạn từng loop riêng lẻ:** nested loops vẫn tạo tổng work quá lớn.
-5. **Retry không có tổng budget:** nhiều tầng retry tạo amplification.
-6. **Queue không bounded:** backlog làm memory tăng vô hạn.
-7. **Không giới hạn fan-out:** một workflow tạo quá nhiều child tasks.
-8. **Dùng một quota toàn cục:** tenant lớn có thể làm tenant nhỏ bị ảnh hưởng.
-9. **Cache không có eviction:** cache trở thành nguồn memory leak.
-10. **Không truyền deadline:** downstream tiếp tục chạy sau khi caller timeout.
-11. **Chỉ đo average:** tail latency và worst-case bị che khuất.
-12. **Không tính decompressed size:** compressed payload nhỏ có thể bung ra rất lớn.
-13. **Cho program tự tăng budget:** người viết DSL có thể vượt platform policy.
-14. **Không phân biệt permanent và temporary limit errors:** client retry vô ích hoặc bỏ cuộc quá sớm.
-15. **Không release tài nguyên khi cancel:** timeout không giải phóng worker/connection.
-16. **Chỉ dựa vào runtime counter:** native/plugin code có thể tiêu thụ tài nguyên ngoài accounting.
-17. **Không test concurrency quota:** race condition làm vượt quota.
-18. **Không gắn profile version:** khó giải thích vì sao cùng program có behavior khác.
+1. **Capping only source bytes:** tiny source can trigger massive computation.
+2. **Relying solely on timeouts:** executions can exhaust memory before timing out.
+3. **Omitting nesting limits:** parsers and visitors hit stack overflows.
+4. **Capping only individual loops:** nested loops still multiply total work.
+5. **Retrying without an aggregate budget:** multi-layer retries amplify load.
+6. **Unbounded queues:** backlogs grow memory indefinitely.
+7. **Uncapped fan-out:** one workflow spawns massive child task trees.
+8. **Using one global quota:** noisy tenants starve smaller tenants.
+9. **Uncapped caches without eviction:** caches turn into memory leaks.
+10. **Not propagating deadlines:** downstreams keep burning resources after caller timeouts.
+11. **Measuring only averages:** tail latency and worst cases stay hidden.
+12. **Ignoring decompressed sizes:** small compressed inputs unpack into memory bombs.
+13. **Letting programs raise their own budgets:** DSL authors bypass host policy.
+14. **Blurring permanent and temporary limit errors:** clients retry hopelessly or quit prematurely.
+15. **Failing to release resources on cancellation:** timeouts leave workers and connections pinned.
+16. **Trusting only DSL-level counters:** native and plugin allocations escape accounting.
+17. **Skipping concurrent quota tests:** race conditions let clients exceed caps.
+18. **Omitting profile versions:** behavior changes become impossible to audit.
 
-## 25. Quy trình thiết kế giới hạn quy mô
+## 25. Workflow for designing scale limits
 
-Một quy trình triển khai có thể gồm:
+A systematic rollout:
 
-1. **Phân loại workload:** editor, compile, interactive runtime, batch, workflow và untrusted execution.
-2. **Lập resource model:** source bytes, AST nodes, CPU, memory, time, I/O, concurrency và storage.
-3. **Xác định scope:** per file, program, execution, principal, tenant, worker và cluster.
-4. **Chọn cơ chế:** hard limit, warning, quota, budget, rate limit và concurrency cap.
-5. **Đặt platform maximum:** bảo vệ capacity và security boundary.
-6. **Thiết kế tenant/workload profile:** phân bổ công bằng và phù hợp service tier.
-7. **Giới hạn parser/compiler:** source size, token, nesting, dependency graph và compile time.
-8. **Giới hạn runtime:** fuel, CPU, wall-clock, memory, loops, recursion và result size.
-9. **Giới hạn I/O:** network, database, filesystem, plugin, retry và fan-out.
-10. **Thiết kế queue/backpressure:** bounded queue, admission control, cancellation và load shedding.
-11. **Truyền budget:** child task dùng chung deadline và aggregate budget với parent.
-12. **Định nghĩa limit errors:** reason code, retryability, source range và cleanup behavior.
-13. **Thêm observability:** usage metrics, percentiles, limit events và alerts.
-14. **Capacity planning:** benchmark, stress, soak và headroom.
-15. **Kiểm thử biên:** threshold, race, tenant fairness, cancellation và dependency failure.
-16. **Version limit profiles:** gắn profile version vào compile/execution records.
-17. **Điều chỉnh theo dữ liệu:** thay đổi ngưỡng có kiểm soát và theo dõi tác động.
+1. **Classify workloads:** editor, compilation, interactive runtime, batch, workflow, and untrusted execution.
+2. **Build a resource model:** source bytes, AST nodes, CPU, memory, time, I/O, concurrency, and storage.
+3. **Define scopes:** per file, program, execution, principal, tenant, worker, and cluster.
+4. **Select mechanisms:** hard limits, warnings, quotas, budgets, rate limits, and concurrency caps.
+5. **Establish platform maximums:** protect capacity and security boundaries.
+6. **Design tenant/workload profiles:** allocate fairly across tiers.
+7. **Limit parser/compiler:** source size, tokens, nesting, dependency graphs, and compile time.
+8. **Limit runtime:** fuel, CPU, wall-clock, memory, loops, recursion, and result sizes.
+9. **Limit I/O:** network, database, filesystem, plugins, retries, and fan-out.
+10. **Design queues/backpressure:** bounded queues, admission control, cancellation, and load shedding.
+11. **Propagate budgets:** share deadlines and aggregate caps across child tasks.
+12. **Define limit errors:** reason codes, retryability, source spans, and cleanup guarantees.
+13. **Instrument observability:** usage metrics, percentiles, limit events, and alerts.
+14. **Plan capacity:** benchmarks, stress tests, soak tests, and headroom.
+15. **Test boundaries:** thresholds, races, fairness, cancellation, and dependency failures.
+16. **Version profiles:** bind profile versions to compile/execution records.
+17. **Tune from data:** adjust thresholds carefully and monitor impact.
 
-Bắt đầu với một profile an toàn, đo usage thực tế trên workload đại diện, rồi điều chỉnh ngưỡng dựa trên capacity và service objective. Không nên tăng mọi limit chỉ để loại bỏ lỗi quota; cần tìm nguyên nhân workload tăng và xác định hệ thống có đủ capacity hay không.
+Start with conservative safe profiles, measure real representative workloads, and tune limits against actual capacity and SLOs. Never blindly raise every cap merely to silence quota errors—investigate why usage grew and verify capacity first.
 
-## 26. Kết luận
+## 26. Conclusion
 
-Giới hạn quy mô trong DSL kiểm soát kích thước đầu vào, độ phức tạp của chương trình, chi phí compile/evaluation, memory, vòng lặp, dữ liệu, concurrency và tài nguyên bên ngoài. Một hệ thống bền vững kết hợp hard limits, warning thresholds, quotas, per-execution budgets, rate limits và concurrency controls ở đúng lớp.
+Scale limits in a DSL govern input sizes, program complexity, compile/evaluation costs, memory, loops, payloads, concurrency, and external resources. Resilient architectures layer hard limits, warning thresholds, quotas, per-execution budgets, rate limits, and concurrency caps at the appropriate boundaries.
 
-Giới hạn cần có scope, đơn vị đo, precedence, version và hành vi khi bị vượt. Runtime phải truyền deadline và budget xuống child tasks, cancel công việc đúng cách, release tài nguyên và trả diagnostics có thể giải thích. Per-tenant fairness, bounded queues, backpressure, observability và load testing giúp hệ thống duy trì chất lượng khi tải tăng. Khi scale limits được thiết kế từ parser đến runtime và platform, DSL có thể phục vụ workload lớn mà vẫn bảo vệ tính ổn định và công bằng của hệ thống.
-
+Every limit requires clear scope, units, precedence, versioning, and breach behavior. Runtimes must propagate deadlines and budgets into child tasks, cancel work cleanly, release resources, and emit actionable diagnostics. Per-tenant fairness, bounded queues, backpressure, observability, and load testing sustain service quality under heavy load—letting DSLs support demanding workloads safely and equitably.

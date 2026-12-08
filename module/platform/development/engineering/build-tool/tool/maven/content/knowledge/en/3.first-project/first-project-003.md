@@ -1,190 +1,190 @@
-# Chọn tọa độ, package và phiên bản cho dự án Maven mới
+# Choosing Coordinates, Package, and Version for a New Maven Project
 
-## 1. Mục tiêu: đặt tên đúng trước khi viết mã
+## 1. Objective: Naming Correctly Before Writing Code
 
-Khi bắt đầu một dự án Maven, các tên ban đầu không chỉ để hiển thị. Chúng quyết định cách Maven nhận diện artifact, tên file được đóng gói, nơi artifact nằm trong repository và cách mã Java được tổ chức. Đổi một tên sau khi dự án đã được nhiều người dùng có thể làm gián đoạn import, dependency hoặc quy trình phát hành.
+When starting a Maven project, initial names are not merely cosmetic. They determine how Maven identifies the artifact, the packaged filename, where the artifact resides in repositories, and how Java code is organized. Changing a name after a project already has consumers can break imports, dependencies, or release pipelines.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn **tọa độ Maven** gồm `groupId`, `artifactId` và `version` cho một dự án mới.
-- Phân biệt **Java package** (`package vn.acme.training.orders;`) với **Maven packaging** (`<packaging>jar</packaging>`).
-- Đặt tên package, thư mục mã nguồn và lớp Java khớp nhau.
-- Quyết định khi nào dùng `-SNAPSHOT` và khi nào tạo bản release.
-- Viết một `pom.xml` nhỏ, build JAR bằng Maven và tự kiểm chứng các lựa chọn đặt tên.
+- Choose **Maven coordinates** consisting of `groupId`, `artifactId`, and `version` for a new project.
+- Distinguish a **Java package** (`package vn.acme.training.orders;`) from **Maven packaging** (`<packaging>jar</packaging>`).
+- Keep package names, source directories, and Java classes aligned.
+- Decide when to use `-SNAPSHOT` and when to create a release version.
+- Write a small `pom.xml`, build a JAR with Maven, and verify your naming choices yourself.
 
-Ví dụ xuyên suốt: nhóm giả định **Acme** muốn làm ứng dụng console quản lý đơn hàng bằng Java 17. Đây là tên minh họa; với dự án thật, hãy dùng namespace được tổ chức cho phép.
+Running example: a hypothetical team **Acme** wants to build a console order-management application using Java 17. This is an illustrative name; for a real project, use a namespace authorized by your organization.
 
-## 2. Năm khái niệm dễ bị lẫn
+## 2. Five Concepts That Are Easy to Confuse
 
-| Thành phần | Ví dụ của dự án | Ý nghĩa thực tế |
+| Element | Project example | Practical meaning |
 | --- | --- | --- |
-| `groupId` | `vn.acme.training` | Namespace của nhóm/tổ chức phát hành artifact. |
-| `artifactId` | `order-console` | Tên riêng của artifact trong nhóm. |
-| `version` | `0.1.0-SNAPSHOT` | Phiên bản của artifact được tạo hoặc tiêu thụ. |
-| **Java package** | `vn.acme.training.orders` | Không gian tên của các lớp Java; xuất hiện trong khai báo `package` và đường dẫn source. |
-| **Maven packaging** | `jar` | Kiểu artifact và các binding mặc định khi đóng gói. |
+| `groupId` | `vn.acme.training` | Namespace of the group/organization publishing the artifact. |
+| `artifactId` | `order-console` | Unique name of the artifact within the group. |
+| `version` | `0.1.0-SNAPSHOT` | Version of the artifact being produced or consumed. |
+| **Java package** | `vn.acme.training.orders` | Namespace of Java classes; appears in the `package` declaration and source path. |
+| **Maven packaging** | `jar` | Artifact type and default lifecycle bindings during packaging. |
 
-Ba giá trị đầu tạo **GAV** (*Group, Artifact, Version*):
+The first three values form the **GAV** (*Group, Artifact, Version*):
 
 ```text
 vn.acme.training:order-console:0.1.0-SNAPSHOT
        groupId       artifactId         version
 ```
 
-GAV là cách gọi tắt khi cần nhận diện dependency. Khi phân biệt nhiều dạng đóng gói, Maven còn dùng `type` (thường là `jar`) và đôi khi `classifier`. Ví dụ thư viện phụ thuộc phổ biến nhất sử dụng `groupId`, `artifactId`, `version` và mặc định type `jar`.
+GAV is the shorthand used when identifying a dependency. To distinguish different packaging variants, Maven also uses `type` (usually `jar`) and sometimes `classifier`. Most common library dependencies use `groupId`, `artifactId`, `version`, and the default type `jar`.
 
-Điều quan trọng: **`groupId` không phải `package` của một lớp Java**, **`artifactId` không phải tên lớp `main`**, và **`version` của artifact không phải phiên bản JDK hay Maven**. Chúng có thể được đặt nhất quán để dễ hiểu nhưng phục vụ các mục đích khác nhau.
+Crucially: **`groupId` is not a Java class's `package`**, **`artifactId` is not the `main` class name**, and **the artifact `version` is not the JDK or Maven version**. They can be named consistently for clarity, but they serve different purposes.
 
-## 3. Chọn `groupId`: ai sở hữu không gian tên?
+## 3. Choosing `groupId`: Who Owns the Namespace?
 
-`groupId` phân nhóm artifact theo tổ chức, dự án hoặc sản phẩm. Quy ước phổ biến là đảo các thành phần của một domain bạn quản lý:
+`groupId` groups artifacts by organization, project, or product. The common convention is to reverse the segments of a domain you control:
 
 ```text
-Domain do tổ chức quản lý: training.acme.vn
-Namespace đề xuất:         vn.acme.training
+Domain managed by organization: training.acme.vn
+Suggested namespace:            vn.acme.training
 ```
 
-Ví dụ lựa chọn phù hợp:
+Examples of appropriate choices:
 
-- Công ty có namespace `vn.acme` và dự án phục vụ đào tạo: `vn.acme.training`.
-- Nhóm đã có namespace chung `com.company.platform`: module mới tiếp tục dùng namespace này nếu được đội ngũ duyệt.
-- Dự án cá nhân có domain riêng: chọn namespace dẫn xuất từ domain ấy, hoặc theo quy định của repository nơi định phát hành.
+- A company owns the `vn.acme` namespace and creates a project for training: `vn.acme.training`.
+- A team already shares `com.company.platform`: a new module continues using that namespace if approved by the team.
+- A personal project with its own domain: derive a namespace from that domain, or follow the rules of the repository where you intend to publish.
 
-**Lưu ý:** đoạn `vn.acme.training` chỉ là ví dụ giả định. Sở hữu domain/namespace cần phù hợp thực tế; tự đặt `org.apache.maven` hay `com.google` không biến bạn thành chủ sở hữu của namespace đó. Repository công khai có thể yêu cầu xác minh namespace khi phát hành. Một POM có thể dùng `groupId` bất kỳ trong build local, nhưng như vậy **không chứng minh quyền phát hành công khai** dưới `groupId` ấy.
+**Note:** `vn.acme.training` is only a hypothetical example. Domain/namespace ownership must reflect reality; arbitrarily putting `org.apache.maven` or `com.google` does not make you the owner of that namespace. Public repositories may require namespace verification before publishing. A POM can use any `groupId` in a local build, but doing so **does not grant public publishing rights** under that `groupId`.
 
-Các tiêu chí thực hành:
+Practical criteria:
 
-1. Dùng namespace ổn định và có chủ sở hữu rõ ràng.
-2. Nhất quán cách viết chữ thường và dấu chấm giữa các thành phần.
-3. Không gắn phiên bản, ngày tháng hoặc tên môi trường (`dev`, `prod`) vào `groupId` chỉ để phân biệt mỗi lần build; những thứ này có cơ chế riêng.
-4. Không đổi `groupId` tùy hứng khi artifact đã được dự án khác tham chiếu: thay đổi khiến người dùng phải cập nhật dependency coordinates.
+1. Use a stable namespace with clear ownership.
+2. Be consistent with lowercase letters and dot-separated segments.
+3. Do not embed versions, dates, or environment names (`dev`, `prod`) into `groupId` just to distinguish individual builds; those have separate mechanisms.
+4. Do not change `groupId` casually once other projects reference the artifact: changing it forces consumers to update dependency coordinates.
 
-`groupId` có thể trùng tiền tố Java package để dễ tìm mã nguồn, nhưng **Maven không bắt buộc** hai giá trị giống hệt nhau. Tránh dùng dấu gạch ngang trong các thành phần mà bạn cũng dự định tái sử dụng làm Java package, bởi Java package không chấp nhận dấu `-`.
+`groupId` may share a prefix with the Java package to make source code easy to locate, but **Maven does not require** the two values to be identical. Avoid hyphens in segments that you also plan to reuse as Java package segments, because Java packages do not allow `-`.
 
-## 4. Chọn `artifactId`: dự án tạo ra artifact gì?
+## 4. Choosing `artifactId`: What Artifact Does the Project Produce?
 
-`artifactId` là định danh của artifact bên trong `groupId`. Nó thường phản ánh **chức năng** hoặc **vai trò** của module, không nhất thiết phản ánh tên công ty.
+`artifactId` is the identifier of the artifact inside `groupId`. It usually reflects the **function** or **role** of the module, rather than the company name.
 
-| Mục đích | Gợi ý `artifactId` | Vì sao |
+| Purpose | Suggested `artifactId` | Why |
 | --- | --- | --- |
-| Ứng dụng console xử lý đơn hàng | `order-console` | Ngắn, chỉ rõ phạm vi và hình thức chạy. |
-| Thư viện quy tắc đơn hàng | `order-core` | Phân biệt thư viện dùng lại với ứng dụng. |
-| Adapter kết nối cơ sở dữ liệu | `order-persistence` | Mô tả trách nhiệm kỹ thuật của module. |
-| API của dịch vụ đơn hàng | `order-api` | Dễ nhận biết hợp đồng/API. |
+| Console app for handling orders | `order-console` | Short, clearly indicates scope and execution form. |
+| Order business rules library | `order-core` | Distinguishes a reusable library from an application. |
+| Database connection adapter | `order-persistence` | Describes the module's technical responsibility. |
+| Order service API | `order-api` | Clearly identifies contracts/API. |
 
-Quy ước tốt cho dự án mới: chữ thường, các từ ngăn cách bằng dấu gạch ngang, không khoảng trắng hoặc ký tự đặc biệt, tên đủ cụ thể để phân biệt với các module cùng nhóm. Maven không ép buộc mọi `artifactId` phải theo một kiểu đặt tên duy nhất; mục tiêu là nhất quán và dễ bảo trì.
+Good convention for a new project: lowercase, words separated by hyphens, no spaces or special characters, and specific enough to distinguish from sibling modules in the same group. Maven does not enforce a single naming style for every `artifactId`; the goal is consistency and maintainability.
 
-Trong ví dụ:
+In the example:
 
 ```xml
 <groupId>vn.acme.training</groupId>
 <artifactId>order-console</artifactId>
 ```
 
-`artifactId` này sẽ ảnh hưởng đến tên file JAR mặc định:
+This `artifactId` affects the default JAR filename:
 
 ```text
 target/order-console-0.1.0-SNAPSHOT.jar
 ```
 
-Tên file mặc định hình thành từ `artifactId` và `version`. Có thể tùy chỉnh `<finalName>` trong `<build>`, nhưng **đổi tên file không đổi GAV** mà Maven dùng để nhận diện artifact.
+The default filename is formed from `artifactId` and `version`. You can customize `<finalName>` inside `<build>`, but **changing the output filename does not change the GAV** Maven uses to identify the artifact.
 
-Phân biệt thêm:
+Further distinctions:
 
-- `<name>Order Console</name>`: tên mô tả có thể có khoảng trắng, dùng cho con người, báo cáo và trang dự án; **không thay thế** `artifactId`.
-- `<description>...`: phần mô tả văn bản, không thay đổi coordinates.
-- Java class `App` hoặc `OrderApplication`: tên lớp Java; không cần trùng `artifactId`.
+- `<name>Order Console</name>`: a human-readable descriptive name that may contain spaces, used for reports and project sites; it **does not replace** `artifactId`.
+- `<description>...`: descriptive prose; does not change coordinates.
+- Java class `App` or `OrderApplication`: a Java class name; does not need to match `artifactId`.
 
-## 5. Chọn Java `package`: mã nguồn thuộc không gian tên nào?
+## 5. Choosing the Java `package`: Which Namespace Does the Source Code Belong To?
 
-Từ khóa `package` của Java tổ chức lớp và tránh xung đột tên. Với ví dụ này, chọn base package:
+Java's `package` keyword organizes classes and prevents naming conflicts. For this example, choose the base package:
 
 ```java
 package vn.acme.training.orders;
 ```
 
-Tệp có package trên nên đặt tại:
+A file with that package should be placed at:
 
 ```text
 src/main/java/vn/acme/training/orders/App.java
 ```
 
-Đường dẫn tương ứng cấu trúc package giúp Maven và IDE tìm mã nguồn đúng quy ước. Tên file của lớp `public class App` phải là `App.java`.
+Matching the directory path to the package structure helps Maven and IDEs locate source files according to convention. The filename for `public class App` must be `App.java`.
 
-Quy tắc đặt tên Java package:
+Java package naming rules:
 
-- Dùng các thành phần viết thường, tách bằng dấu chấm: `vn.acme.training.orders`.
-- Mỗi thành phần phải là **Java identifier hợp lệ**; không có dấu gạch ngang, dấu cách hoặc ký tự mở đầu bằng chữ số. Tránh Java keywords (`class`, `package`, `int`...).
-- Ưu tiên tên dựa trên domain/namespace tổ chức sở hữu để giảm khả năng trùng.
-- Chọn theo **miền trách nhiệm mã nguồn**, không buộc phải sao chép nguyên `artifactId`. `order-console` là Maven artifactId hợp lệ nhưng `package vn.acme.training.order-console;` là cú pháp Java **sai**.
-- Khi tách package con, có thể dùng `vn.acme.training.orders.service`, `...model`, `...cli` theo nhu cầu. Dự án rất nhỏ chưa cần tự tạo nhiều tầng rỗng.
+- Use lowercase segments separated by dots: `vn.acme.training.orders`.
+- Each segment must be a **valid Java identifier**: no hyphens, spaces, or leading digits. Avoid Java keywords (`class`, `package`, `int`, etc.).
+- Prefer names derived from an organization-owned domain/namespace to reduce collisions.
+- Name packages by **source responsibility domain**, rather than copying `artifactId` verbatim. `order-console` is a valid Maven `artifactId`, whereas `package vn.acme.training.order-console;` is **invalid** Java syntax.
+- When splitting subpackages, you can use `vn.acme.training.orders.service`, `...model`, `...cli` as needed. Very small projects do not need many empty layers upfront.
 
-Một dự án có thể chứa nhiều Java package. Ngược lại, nhiều Maven module có thể có các Java package liên quan. Vì vậy **một Maven artifact không đồng nghĩa đúng một Java package**. Java package được dùng trong `import`, tên lớp đầy đủ (*fully qualified class name*) và cơ chế truy cập trong Java.
+One project can contain multiple Java packages. Conversely, multiple Maven modules can have related Java packages. Therefore, **one Maven artifact does not equate to exactly one Java package**. Java packages are used in `import` statements, *fully qualified class names*, and Java access control.
 
-Ví dụ hai lớp cùng tên trong package khác nhau vẫn khác danh tính:
+For example, two classes with the same simple name in different packages still have distinct identities:
 
 ```text
 vn.acme.training.orders.App
 vn.acme.training.billing.App
 ```
 
-Bạn cần đổi Java package khi trách nhiệm mã nguồn đổi hoặc khi sắp xếp lại API. Với thư viện đã công bố, đổi package public có thể làm người dùng phải sửa `import` và mã nguồn. Chỉ thay `groupId`/`artifactId` trong POM không tự động refactor package của các lớp.
+You change a Java package when source responsibilities shift or when reorganizing an API. For a published library, changing a public package can force consumers to update `import` statements and source code. Changing `groupId`/`artifactId` in the POM alone does not automatically refactor class packages.
 
-## 6. Chọn `packaging`: Maven phải tạo loại đầu ra nào?
+## 6. Choosing `packaging`: What Output Type Should Maven Produce?
 
-Trong Maven POM, `packaging` trả lời “dự án được build thành loại artifact nào?”. Đây **không phải** keyword `package` của Java:
+In a Maven POM, `packaging` answers "what kind of artifact is this project built into?". It is **not** Java's `package` keyword:
 
-| `<packaging>` | Dùng cho | Đầu ra/vai trò |
+| `<packaging>` | Used for | Output / Role |
 | --- | --- | --- |
-| `jar` | Thư viện Java, ứng dụng console hoặc một module JVM đóng gói JAR | Tạo file `.jar`, dùng các goal mặc định liên quan đến JAR. |
-| `war` | Ứng dụng web theo cấu trúc WAR truyền thống | Tạo file `.war`, có binding tương ứng với WAR. |
-| `pom` | POM cha, POM aggregator, BOM | Chủ yếu chứa metadata/cấu hình; không tự tạo JAR của mã Java. |
+| `jar` | Java libraries, console apps, or a JAR-packaged JVM module | Creates a `.jar` file, using default JAR-related goals. |
+| `war` | Traditional WAR-structured web applications | Creates a `.war` file, with WAR-specific bindings. |
+| `pom` | Parent POMs, aggregator POMs, BOMs | Primarily holds metadata/configuration; does not build a JAR of Java code by default. |
 
-Nếu bỏ `<packaging>`, Maven mặc định sử dụng `jar`. Với ứng dụng console đầu tiên, khai báo `<packaging>jar</packaging>` rõ ràng giúp người học thấy sự lựa chọn. Các packaging mở rộng có thể được plugin cung cấp; không nên đoán rằng Maven hỗ trợ mọi chuỗi tùy ý.
+If `<packaging>` is omitted, Maven defaults to `jar`. For a first console application, declaring `<packaging>jar</packaging>` explicitly makes the choice visible to learners. Additional packaging types may be provided by plugins; do not assume Maven supports arbitrary strings.
 
-**JAR không tự động có khả năng chạy bằng `java -jar`.** Cần entry point trong manifest (chẳng hạn `Main-Class`), và ứng dụng có dependency runtime bên ngoài còn cần cách cung cấp classpath/đóng gói phù hợp. Ở ví dụ bên dưới ta cấu hình Maven JAR Plugin để thêm `Main-Class`; lớp ứng dụng chỉ dùng JDK nên có thể chạy trực tiếp.
+**A JAR is not automatically runnable via `java -jar`.** It needs an entry point in the manifest (such as `Main-Class`), and an application with external runtime dependencies also needs an appropriate way to provide the classpath or packaging. In the example below, we configure the Maven JAR Plugin to add `Main-Class`; the application class only uses the JDK, so it can run directly.
 
-## 7. Chọn `version`: bản đang phát triển hay bản phát hành?
+## 7. Choosing `version`: Development Build or Release?
 
-`version` xác định một phiên bản của artifact: cùng `groupId` và `artifactId` nhưng khác `version` là **hai tọa độ khác nhau**. Maven không tự hiểu phiên bản ứng dụng như thông số biên dịch Java.
+`version` identifies a specific version of an artifact: the same `groupId` and `artifactId` with a different `version` are **two distinct coordinates**. Maven does not interpret the application version as a Java compilation setting.
 
-Với dự án mới, một quy ước dễ đọc là `MAJOR.MINOR.PATCH`:
+For a new project, a readable convention is `MAJOR.MINOR.PATCH`:
 
-| Ví dụ | Ý nghĩa theo quy ước nhóm |
+| Example | Meaning under team convention |
 | --- | --- |
-| `0.1.0-SNAPSHOT` | Bản phát triển đầu tiên đang thay đổi thường xuyên. |
-| `0.1.0` | Bản 0.1.0 ổn định theo mức cam kết của nhóm. |
-| `0.1.1` | Bản sửa lỗi tương thích theo quy ước nhóm. |
-| `0.2.0` | Bản thêm tính năng theo quy ước nhóm. |
-| `1.0.0` | Mốc API/sản phẩm ổn định do nhóm quyết định. |
-| `2.0.0` | Thường thể hiện thay đổi không tương thích nếu nhóm áp dụng Semantic Versioning. |
+| `0.1.0-SNAPSHOT` | Initial development build changing frequently. |
+| `0.1.0` | Stable `0.1.0` build according to the team's commitment level. |
+| `0.1.1` | Compatible bug-fix release per team convention. |
+| `0.2.0` | Feature-addition release per team convention. |
+| `1.0.0` | Stable API/product milestone decided by the team. |
+| `2.0.0` | Typically indicates breaking changes if the team follows Semantic Versioning. |
 
-**Đây là chính sách đặt phiên bản mà đội ngũ lựa chọn, không phải quy tắc Maven tự bảo đảm.** Maven cho phép nhiều dạng version/qualifier và có cơ chế so sánh phiên bản riêng. Không nên giả định Maven tự kiểm tra một thay đổi có phá tương thích API hay không.
+**This is a versioning policy chosen by the team, not a rule enforced automatically by Maven.** Maven allows many version/qualifier formats and has its own version comparison rules. Do not assume Maven automatically checks whether a change breaks API compatibility.
 
-### Snapshot khác release thế nào?
+### How Does a Snapshot Differ from a Release?
 
-`0.1.0-SNAPSHOT` là bản đang phát triển: một repository hỗ trợ snapshot có thể chứa các bản build liên tiếp của cùng version logic và metadata cập nhật để chọn bản phù hợp. Tại các kho remote, snapshot thường được gắn timestamp/build number để quản lý các lần xuất bản. Vì vậy kết quả resolve snapshot có thể đổi theo thời gian và chính sách cập nhật.
+`0.1.0-SNAPSHOT` is an in-development version: a snapshot-enabled repository can store successive builds of the same logical version and update metadata to select the appropriate one. In remote repositories, snapshots are often tagged with timestamps/build numbers to manage repeated publications. Consequently, resolving a snapshot can yield different artifacts over time depending on update policies.
 
-`0.1.0` (không có `-SNAPSHOT`) thường được coi là bản release. Thực hành tốt là **giữ release bất biến**: khi muốn sửa, tăng version rồi phát hành artifact mới.
+`0.1.0` (without `-SNAPSHOT`) is normally treated as a release. Good practice is to **keep releases immutable**: when you need to fix something, increment the version and publish a new artifact.
 
-Chọn chiến lược đơn giản cho dự án đầu tiên:
+A simple strategy for your first project:
 
-1. Trong giai đoạn làm thử và thay đổi liên tục: `0.1.0-SNAPSHOT`.
-2. Khi muốn chốt mốc dùng thử/đưa cho người dùng: build, test và phát hành `0.1.0` (không snapshot).
-3. Với thay đổi tiếp theo: chuyển sang `0.1.1-SNAPSHOT` hoặc `0.2.0-SNAPSHOT` tùy chính sách; không liên tục ghi đè release cũ.
-4. Nếu module đã là dependency của đội khác, công bố thay đổi version rõ ràng và thống nhất compatibility.
+1. While prototyping and changing code continuously: `0.1.0-SNAPSHOT`.
+2. When ready to freeze a milestone for testing or distribution: build, test, and release `0.1.0` (non-snapshot).
+3. For subsequent changes: move to `0.1.1-SNAPSHOT` or `0.2.0-SNAPSHOT` per policy; do not repeatedly overwrite an old release.
+4. If the module is already a dependency of another team, communicate version changes clearly and agree on compatibility rules.
 
-Không nhầm `version` của artifact với ba thứ sau:
+Do not confuse the artifact `version` with the following three things:
 
-- `mvn -version` hiển thị **phiên bản Maven** và JDK đang chạy Maven.
-- `<maven.compiler.release>17</maven.compiler.release>` chỉ định **mức Java API/bytecode** được compile (cần JDK tương thích).
-- `<modelVersion>4.0.0</modelVersion>` là **phiên bản mô hình POM**, không phải artifact version.
+- `mvn -version` shows the **Maven version** and the JDK running Maven.
+- `<maven.compiler.release>17</maven.compiler.release>` specifies the **Java API/bytecode level** compiled (requires a compatible JDK).
+- `<modelVersion>4.0.0</modelVersion>` is the **POM model version**, not the artifact version.
 
-Đừng dùng version động như `LATEST`/`RELEASE` hoặc khoảng version tùy tiện cho build cần tái lập; pin các dependency và plugin quan trọng theo chính sách dự án.
+Avoid dynamic versions such as `LATEST`/`RELEASE` or arbitrary version ranges for builds that must be reproducible; pin critical dependencies and plugins according to project policy.
 
-## 8. Ví dụ hoàn chỉnh: tạo dự án Java 17 từ năm lựa chọn
+## 8. Complete Example: Creating a Java 17 Project from the Five Choices
 
-Giả sử dự án là console app đơn giản không có thư viện ngoài. Chốt trước bộ tên:
+Suppose the project is a simple console app with no external libraries. Decide the naming set first:
 
 ```text
 groupId     = vn.acme.training
@@ -196,7 +196,7 @@ Java target = 17
 main class  = vn.acme.training.orders.App
 ```
 
-Cấu trúc thư mục:
+Directory layout:
 
 ```text
 order-console/
@@ -211,7 +211,7 @@ order-console/
                             └── App.java
 ```
 
-**File `pom.xml`** đặt ở gốc `order-console/`:
+**File `pom.xml`** placed at the root of `order-console/`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -256,7 +256,7 @@ order-console/
 </project>
 ```
 
-Cấu hình plugin ở trên đặt phiên bản cụ thể và cấu hình `Main-Class` để JAR có thể chạy bằng `java -jar`. Dự án không dùng thư viện bên ngoài nên chưa cần khai `<dependencies>`. Các plugin build vẫn có thể được Maven tải từ repository khi chạy lần đầu.
+The plugin configuration above pins specific versions and sets `Main-Class` so the JAR can be run with `java -jar`. Because the project uses no external libraries, `<dependencies>` is not needed yet. Maven may still download the build plugins from repositories on the first run.
 
 **File `src/main/java/vn/acme/training/orders/App.java`:**
 
@@ -265,7 +265,7 @@ package vn.acme.training.orders;
 
 public final class App {
     private App() {
-        // Không cần tạo instance cho ứng dụng console này.
+        // No instance needed for this console application.
     }
 
     public static void main(String[] args) {
@@ -274,112 +274,112 @@ public final class App {
 }
 ```
 
-Dòng `package` khớp với đường dẫn source. Tên `App` khớp với `App.java` và khớp đuôi của `<mainClass>` trong POM. Không cần đặt lớp là `OrderConsole` chỉ vì `artifactId` tên `order-console`.
+The `package` line matches the source path. The name `App` matches `App.java` and the end of `<mainClass>` in the POM. You do not need to name the class `OrderConsole` just because `artifactId` is `order-console`.
 
-### Build và chạy
+### Build and Run
 
-Yêu cầu: có JDK 17+ và Maven tương thích trong `PATH`. Kiểm tra:
+Prerequisites: JDK 17+ and a compatible Maven on `PATH`. Verify:
 
 ```bash
 java -version
 mvn -version
 ```
 
-Trong thư mục `order-console` có `pom.xml`, chạy:
+Inside the `order-console` directory containing `pom.xml`, run:
 
 ```bash
 mvn clean package
 java -jar target/order-console-0.1.0-SNAPSHOT.jar
 ```
 
-Khi Maven build thành công và bạn chạy dòng `java -jar`, **stdout của chương trình** là:
+When Maven builds successfully and you run the `java -jar` line, the **program stdout** is:
 
 ```text
 Order console ready
 ```
 
-Log Maven phụ thuộc môi trường, Maven/plugins/cache nên có thể khác; không coi toàn bộ log console là output cố định của `App.main`.
+Maven's build logs depend on the environment, Maven/plugins, and cache, so they may vary; do not treat the entire console log as fixed output of `App.main`.
 
-Mối liên hệ cần nhận ra:
+Relationships to recognize:
 
-1. Maven đọc `groupId`, `artifactId`, `version` và `packaging` từ POM.
-2. Compiler Plugin biên dịch lớp Java theo package; các file `.class` nằm dưới `target/classes/vn/acme/training/orders/`.
-3. JAR Plugin đóng gói file `target/order-console-0.1.0-SNAPSHOT.jar` và ghi `Main-Class: vn.acme.training.orders.App` vào manifest.
-4. `java -jar` đọc manifest để xác định điểm vào; chương trình in một dòng.
-5. Nếu chạy `mvn install`, Maven đưa artifact và metadata liên quan vào **local repository**, ví dụ `~/.m2/repository/vn/acme/training/order-console/0.1.0-SNAPSHOT/`. Đường dẫn repository dựa trên GAV, không dựa trên Java package `...orders`.
+1. Maven reads `groupId`, `artifactId`, `version`, and `packaging` from the POM.
+2. The Compiler Plugin compiles Java classes by package; `.class` files are placed under `target/classes/vn/acme/training/orders/`.
+3. The JAR Plugin packages `target/order-console-0.1.0-SNAPSHOT.jar` and writes `Main-Class: vn.acme.training.orders.App` into the manifest.
+4. `java -jar` reads the manifest to locate the entry point; the program prints one line.
+5. If you run `mvn install`, Maven places the artifact and related metadata into the **local repository**, e.g., `~/.m2/repository/vn/acme/training/order-console/0.1.0-SNAPSHOT/`. The repository path is based on GAV, not on the Java package `...orders`.
 
-### Kiểm chứng sau khi chọn tên
+### Verifying After Choosing Names
 
-- Mở `pom.xml`: GAV trùng giá trị dự định chưa?
-- Mở `App.java`: package, đường dẫn và public class có nhất quán chưa?
-- Kiểm tra tên file trong `target/`: `order-console-0.1.0-SNAPSHOT.jar` đã được tạo từ build hiện tại chưa?
-- Chạy `java -jar`: manifest có main class đúng và output khớp không?
-- Khi cần kiểm tra mô hình đã hợp nhất từ parent/config, dùng `mvn help:effective-pom`. Nếu dự án mới độc lập không có parent tùy chỉnh, nhiều giá trị vẫn được Maven bổ sung từ mặc định.
+- Open `pom.xml`: do the GAV values match what you intended?
+- Open `App.java`: are the package, path, and public class consistent?
+- Check the filename in `target/`: was `order-console-0.1.0-SNAPSHOT.jar` created from the current build?
+- Run `java -jar`: does the manifest have the right main class and matching output?
+- When you need to inspect the merged model from parent/config, use `mvn help:effective-pom`. Even for a standalone new project without a custom parent, Maven still fills in many default values.
 
-## 9. Quyết định đặt tên trong dự án nhiều module
+## 9. Naming Decisions in Multi-Module Projects
 
-Giả sử sau này hệ thống thêm thư viện core và ứng dụng API. Có thể giữ namespace tổ chức nhưng dùng `artifactId` khác:
+Suppose later the system adds a core library and an API application. You can keep the organization's namespace while using different `artifactId` values:
 
 | Module | `groupId` | `artifactId` | Java base package |
 | --- | --- | --- | --- |
-| Thư viện nghiệp vụ | `vn.acme.training` | `order-core` | `vn.acme.training.orders.core` |
-| API giao tiếp | `vn.acme.training` | `order-api` | `vn.acme.training.orders.api` |
-| Ứng dụng console | `vn.acme.training` | `order-console` | `vn.acme.training.orders.cli` |
+| Business logic library | `vn.acme.training` | `order-core` | `vn.acme.training.orders.core` |
+| Communication API | `vn.acme.training` | `order-api` | `vn.acme.training.orders.api` |
+| Console application | `vn.acme.training` | `order-console` | `vn.acme.training.orders.cli` |
 
-Đây là ví dụ **quy hoạch tên**, không yêu cầu bắt buộc phải tách module trong bài tập đầu tiên. Khi có parent POM/aggregator, mỗi module có POM riêng; `version` có thể được kế thừa từ parent tùy cách tổ chức. Không nhất thiết mỗi module có một `groupId` khác, và không cần đổi package chỉ để phản ánh tên file JAR.
+This is a **naming plan** example, not a requirement to split modules in the first exercise. When using a parent/aggregator POM, each module has its own POM; `version` can be inherited from the parent depending on how the project is structured. Each module does not need a different `groupId`, and packages do not need to change solely to mirror JAR filenames.
 
-Đối với **thư viện** có người khác dùng, tọa độ ổn định rất quan trọng: consumer sẽ khai phụ thuộc bằng `groupId/artifactId/version`. Với **ứng dụng** chỉ chạy nội bộ, bạn vẫn nên dùng quy ước nhất quán để dễ build, tra artifact và theo dõi release.
+For a **library** used by others, stable coordinates are crucial: consumers declare dependencies using `groupId/artifactId/version`. For an **internal application**, consistent conventions still make building, locating artifacts, and tracking releases much easier.
 
-## 10. Sai lầm phổ biến và cách sửa
+## 10. Common Mistakes and How to Fix Them
 
-### Sai lầm 1: dùng `artifactId` làm Java package nguyên xi
+### Mistake 1: Using `artifactId` Verbatim as the Java Package
 
-Sai:
+Wrong:
 
 ```java
 package vn.acme.training.order-console;
 ```
 
-Dấu `-` không hợp lệ trong Java identifier. Chọn `package vn.acme.training.orders;` hoặc `...orderconsole;`. Không cần đổi `artifactId=order-console` chỉ vì package phải viết khác.
+Hyphens (`-`) are invalid in Java identifiers. Choose `package vn.acme.training.orders;` or `...orderconsole;`. You do not need to change `artifactId=order-console` just because the package must be written differently.
 
-### Sai lầm 2: dùng một giá trị “version” cho mọi thứ
+### Mistake 2: Using One "version" Value for Everything
 
-`<version>0.1.0-SNAPSHOT</version>` là phiên bản **artifact**; `<maven.compiler.release>17</maven.compiler.release>` là mức **Java**. Thay app version không nâng Java, và nâng Java release không tự tăng app version.
+`<version>0.1.0-SNAPSHOT</version>` is the **artifact** version; `<maven.compiler.release>17</maven.compiler.release>` is the **Java** level. Changing the app version does not upgrade Java, and raising the Java release does not automatically bump the app version.
 
-### Sai lầm 3: nhầm tên hiển thị với tọa độ
+### Mistake 3: Confusing Display Name with Coordinates
 
-`<name>Order Console</name>` giúp con người đọc thông tin, nhưng dependency của project khác cần `<artifactId>order-console</artifactId>`. Sửa `name` không đổi coordinate hay tên file mặc định.
+`<name>Order Console</name>` helps humans read project info, but another project's dependency needs `<artifactId>order-console</artifactId>`. Editing `name` does not change coordinates or the default output filename.
 
-### Sai lầm 4: nghĩ `packaging=jar` tự tạo file chạy được
+### Mistake 4: Assuming `packaging=jar` Automatically Creates an Executable File
 
-JAR mặc định có thể là **library JAR**, không có `Main-Class`; khi đó `java -jar` có thể báo thiếu entry point. Ví dụ của bài có manifest và không có dependency runtime bên ngoài nên chạy được. Với ứng dụng lớn cần phụ thuộc, phải thiết kế classpath hoặc công cụ đóng gói thích hợp.
+A default JAR can be a **library JAR** without `Main-Class`; in that case `java -jar` can report a missing entry point. The lesson's example includes a manifest entry and has no external runtime dependencies, so it runs directly. Larger applications needing dependencies must design an appropriate classpath or packaging tool.
 
-### Sai lầm 5: phát hành lại cùng một release version
+### Mistake 5: Republishing the Same Release Version
 
-Việc ghi đè `1.0.0` ở remote repository có thể dẫn đến người dùng nhận artifact khác nhau với cùng tọa độ, gây mất khả năng tái lập build. Hãy tăng version khi phát hành thay đổi và giữ release bất biến theo chính sách repository.
+Overwriting `1.0.0` in a remote repository can cause consumers to receive different artifacts under identical coordinates, breaking build reproducibility. Increment the version when releasing changes and keep releases immutable per repository policy.
 
-### Sai lầm 6: đổi GAV rồi nghĩ Maven sẽ sửa toàn bộ mã nguồn
+### Mistake 6: Changing GAV and Expecting Maven to Refactor All Source Code
 
-Đổi `groupId`/`artifactId`/`version` trong POM không tự động sửa các `package`, `import` hoặc FQCN trong code. Ngược lại, đổi package bằng IDE refactor không tự đổi tọa độ artifact. Kiểm tra cả hai khi đổi tên dự án.
+Changing `groupId`/`artifactId`/`version` in the POM does not automatically update `package`, `import`, or FQCNs in code. Conversely, refactoring a package in an IDE does not automatically change artifact coordinates. Check both when renaming a project.
 
-### Sai lầm 7: chọn `groupId` không có quyền kiểm soát
+### Mistake 7: Picking a `groupId` You Do Not Control
 
-Sao chép namespace của tổ chức lớn từ bài hướng dẫn có thể chạy được local nhưng không phù hợp cho phát hành thật. Hãy dùng namespace thuộc dự án/tổ chức, hoặc namespace được kho artifact chấp nhận và xác minh.
+Copying a large organization's namespace from a tutorial may work locally, but is inappropriate for real publishing. Use a namespace belonging to your project/organization, or one accepted and verified by the artifact repository.
 
-## 11. Checklist trước khi tạo repository cho dự án mới
+## 11. Checklist Before Creating a Repository for a New Project
 
-1. **Ai là người sở hữu?** Chọn `groupId` ổn định theo namespace tổ chức.
-2. **Artifact làm gì?** Chọn `artifactId` cụ thể, dễ tìm, phân biệt với module khác.
-3. **Đã cần release chưa?** Chọn `0.1.0-SNAPSHOT` khi đang phát triển; bỏ `-SNAPSHOT` và phát hành version ổn định khi đã qua kiểm thử và được chấp thuận.
-4. **Java code thuộc miền nào?** Chọn base package hợp lệ, nhất quán, rồi đặt source đúng đường dẫn.
-5. **Build thành gì?** Chọn `jar` cho console/library thông thường, `war` cho dự án web tương ứng, `pom` cho parent/aggregator/BOM.
-6. **Java target bao nhiêu?** Khai `maven.compiler.release` theo baseline runtime và JDK đang dùng; đừng nhầm với artifact version.
-7. **Có cần `java -jar`?** Nếu có, cấu hình manifest và xử lý dependency runtime phù hợp.
-8. **Có người dùng artifact chưa?** Nếu có, cân nhắc tác động khi đổi GAV hoặc public Java package, và chuẩn hóa phiên bản/phát hành.
+1. **Who owns it?** Choose a stable `groupId` following your organization's namespace.
+2. **What does the artifact do?** Choose a specific, searchable `artifactId` distinct from other modules.
+3. **Ready to release yet?** Use `0.1.0-SNAPSHOT` during development; drop `-SNAPSHOT` and release a stable version once tested and approved.
+4. **Which domain does the Java code belong to?** Pick a valid, consistent base package and place sources under the matching path.
+5. **What will it build into?** Choose `jar` for typical console/library projects, `war` for applicable web projects, or `pom` for parent/aggregator/BOM projects.
+6. **What Java target?** Declare `maven.compiler.release` matching your runtime baseline and installed JDK; do not confuse it with the artifact version.
+7. **Need `java -jar`?** If yes, configure the manifest and handle runtime dependencies appropriately.
+8. **Any artifact consumers yet?** If so, weigh the impact of changing GAV or public Java packages, and standardize versioning/releases.
 
-Đối với dự án đầu tiên, cấu hình **`vn.acme.training:order-console:0.1.0-SNAPSHOT`**, Java package **`vn.acme.training.orders`**, packaging **`jar`** là một ví dụ nhất quán. Điều cần ghi nhớ là **GAV nhận diện artifact trong Maven repository; Java package nhận diện lớp; packaging quyết định loại đầu ra; Java release quyết định môi trường biên dịch**. Mỗi lựa chọn phục vụ một mục đích và cần được kiểm chứng riêng.
+For a first project, **`vn.acme.training:order-console:0.1.0-SNAPSHOT`**, Java package **`vn.acme.training.orders`**, and packaging **`jar`** form a consistent example. Keep in mind that **GAV identifies the artifact in Maven repositories; Java packages identify classes; packaging determines the output type; Java release determines the compilation target**. Each choice serves its own purpose and should be verified independently.
 
-## Tham khảo chính thức
+## Official References
 
 - [Apache Maven: POM Reference](https://maven.apache.org/pom.html)
 - [Apache Maven: Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)

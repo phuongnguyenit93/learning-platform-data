@@ -1,594 +1,594 @@
-# Lựa chọn dịch vụ thật, sandbox hoặc mô phỏng theo mục tiêu
+# Choosing Real Services, Sandboxes, or Simulation Based on Objectives
 
-**Chương:** Môi trường kiểm thử  
-**Phạm vi module:** `VALIDATION_TESTING_STRATEGY`
+**Chapter:** Test Environment  
+**Module Scope:** `VALIDATION_TESTING_STRATEGY`
 
-Một hệ thống phần mềm thường phụ thuộc vào nhiều dịch vụ: cơ sở dữ liệu, cổng thanh toán, dịch vụ định danh, email, vận chuyển, định tuyến, kho tệp hoặc API của đối tác. Khi kiểm thử, nhóm phải quyết định nên kết nối đến implementation thật trong môi trường kiểm thử, sử dụng sandbox do nhà cung cấp cung cấp hay thay thế phụ thuộc bằng mô phỏng.
+A software system typically depends on multiple services: databases, payment gateways, identity providers, email, shipping, routing, file storage, or partner APIs. When testing, the team must decide whether to connect to a real implementation in the test environment, use a vendor-provided sandbox, or replace the dependency with simulation.
 
-Không có một lựa chọn phù hợp cho mọi bài kiểm thử. Dịch vụ thật cung cấp bằng chứng gần với cách các thành phần thực sự phối hợp nhưng có thể chậm, khó cô lập và tạo tác dụng phụ. Sandbox cho phép kiểm tra giao thức với nhà cung cấp trong môi trường dành cho thử nghiệm, nhưng hành vi và dữ liệu có thể khác sản xuất. Mô phỏng giúp kiểm soát chính xác phản hồi và lỗi, song chỉ chứng minh hành vi đã được mô hình hóa.
+No single choice fits every test. Real services provide evidence close to how components actually collaborate, yet can be slow, hard to isolate, and cause side effects. Sandboxes allow checking provider protocols in an environment meant for testing, yet behavior and data may differ from production. Simulation gives precise control over responses and errors, yet proves only the behavior that has been modeled.
 
-Quyết định cần bắt đầu từ mục tiêu kiểm thử: nhóm muốn xác minh logic nghiệp vụ, hợp đồng giao tiếp, khả năng tích hợp, hành vi khi lỗi hay toàn bộ hành trình? Từ mục tiêu đó, nhóm chọn mức độ thực của từng phụ thuộc, xác định bằng chứng cần thu thập và ghi rõ giới hạn còn lại.
+Decisions must start from the test objective: does the team want to verify business logic, communication contracts, integration capability, failure behavior, or the entire journey? From that objective, the team selects the realism level for each dependency, identifies required evidence, and explicitly documents remaining limits.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt dịch vụ thật trong môi trường kiểm thử, sandbox và mô phỏng.
-- Chọn loại phụ thuộc phù hợp với câu hỏi và rủi ro cần xác minh.
-- Đánh giá mức độ trung thực của môi trường theo giao thức, dữ liệu, trạng thái và hành vi.
-- Kết hợp dịch vụ thật, sandbox và mô phỏng trong cùng một chiến lược kiểm thử.
-- Thiết kế dữ liệu, danh tính, cấu hình và cleanup an toàn.
-- Kiểm tra hợp đồng, lỗi, timeout, giới hạn tốc độ và tác dụng phụ.
-- Ghi rõ phạm vi bằng chứng, giới hạn và rủi ro còn lại trong báo cáo.
+- Distinguish real services in a test environment, sandboxes, and simulations.
+- Select the dependency type matching the question and risk to verify.
+- Evaluate environment fidelity across protocol, data, state, and behavior.
+- Combine real services, sandboxes, and simulations within one testing strategy.
+- Design safe data, identities, configuration, and cleanup.
+- Test contracts, errors, timeouts, rate limits, and side effects.
+- Clearly document evidence scope, limits, and residual risks in reports.
 
-## 1. Ba cách kết nối phụ thuộc
+## 1. Three Ways to Connect Dependencies
 
-### 1.1. Dịch vụ thật trong môi trường kiểm thử
+### 1.1. Real Services in the Test Environment
 
-Trong bài học này, **dịch vụ thật** là implementation thực tế của thành phần mà nhóm muốn kiểm tra, được triển khai hoặc cung cấp trong môi trường kiểm thử có kiểm soát. Ví dụ: ứng dụng kết nối đến instance PostgreSQL dành cho test, gọi dịch vụ định danh nội bộ đã triển khai ở môi trường staging hoặc gửi thông điệp đến message broker thật của môi trường tích hợp.
+In this lesson, a **real service** is an actual implementation of the component the team wants to test, deployed or provisioned inside a controlled test environment. For example: the application connects to a dedicated test PostgreSQL instance, calls an internal identity service deployed in staging, or publishes messages to a real message broker in the integration environment.
 
-Dịch vụ thật có thể cung cấp bằng chứng về:
+Real services can provide evidence on:
 
-- Giao tiếp thực giữa các thành phần và cấu hình đang dùng.
-- Cách xử lý dữ liệu, transaction, serialization và trạng thái.
-- Hành vi của hạ tầng như khóa, hàng đợi, cache hoặc cơ chế xác thực.
-- Tích hợp giữa phiên bản dịch vụ đang triển khai.
-- Các vấn đề chỉ xuất hiện khi nhiều thành phần hoạt động cùng nhau.
+- Actual communication between components and active configuration.
+- How data, transactions, serialization, and state are handled.
+- Infrastructure behaviors such as locking, queues, caches, or authentication mechanisms.
+- Integration between deployed service versions.
+- Issues that only emerge when multiple components operate together.
 
-Dịch vụ thật không đồng nghĩa với việc dùng dữ liệu hoặc endpoint sản xuất. Thông thường, nhóm nên dùng implementation thật trong môi trường riêng, có dữ liệu thử nghiệm và quyền hạn giới hạn. Kết nối trực tiếp môi trường sản xuất chỉ phù hợp với các hoạt động được phê duyệt và có kiểm soát riêng; một bài test thông thường không nên tạo giao dịch, gửi thông báo hoặc thay đổi dữ liệu thật ngoài ý muốn.
+A real service does not mean using production data or production endpoints. Typically, the team should use a real implementation in a separate environment with test data and restricted permissions. Connecting directly to production is suitable only for approved, separately controlled activities; a normal test should never create transactions, send notifications, or mutate real data unintentionally.
 
 ### 1.2. Sandbox
 
-Sandbox là môi trường thử nghiệm do nhà cung cấp hoặc đơn vị vận hành dịch vụ cung cấp. Nó thường mô phỏng một phần hoạt động của dịch vụ thật thông qua endpoint, tài khoản, dữ liệu và quy tắc riêng cho thử nghiệm.
+A sandbox is a testing environment provided by a vendor or service operator. It usually simulates part of the real service's operation via dedicated testing endpoints, accounts, data, and rules.
 
-Ví dụ:
+Examples:
 
-- Cổng thanh toán cung cấp tài khoản và thẻ thử nghiệm để tạo giao dịch giả lập.
-- Nhà cung cấp định danh cung cấp tenant thử nghiệm để kiểm tra đăng nhập và callback.
-- Dịch vụ vận chuyển cung cấp mã vận đơn thử nghiệm và trạng thái giao hàng giả lập.
-- API đối tác cung cấp endpoint thử nghiệm với dữ liệu mẫu và giới hạn gọi riêng.
+- A payment gateway provides test accounts and test cards to create simulated transactions.
+- An identity provider supplies a test tenant to verify login and callbacks.
+- A shipping service provides test tracking numbers and simulated delivery statuses.
+- A partner API offers a test endpoint with sample data and separate call limits.
 
-Sandbox có lợi thế là kiểm tra được giao thức và cách tích hợp với nhà cung cấp mà không tạo tác động trực tiếp lên dữ liệu hoặc giao dịch sản xuất. Tuy nhiên, sandbox có thể không có đầy đủ tính năng, tải, dữ liệu, cơ chế chống gian lận, giới hạn tốc độ hoặc cấu hình giống production. Vì vậy, kết quả sandbox không tự động chứng minh mọi hành vi sản xuất.
+Sandboxes have the advantage of verifying protocols and integration with vendors without directly impacting production data or transactions. However, sandboxes may lack full features, load, data, fraud prevention mechanisms, rate limits, or production-like configuration. Thus, sandbox results do not automatically prove all production behavior.
 
-### 1.3. Mô phỏng (simulation)
+### 1.3. Simulation
 
-Mô phỏng thay thế một phần hoặc toàn bộ hành vi của phụ thuộc bằng thành phần do nhóm kiểm soát. Các dạng phổ biến:
+Simulation replaces part or all of a dependency's behavior with a component controlled by the team. Common forms include:
 
-- **Stub:** trả về dữ liệu hoặc lỗi đã định trước.
-- **Fake:** implementation đơn giản có hành vi hoạt động, chẳng hạn repository trong bộ nhớ hoặc server giả lập giao thức.
-- **Mock:** ghi nhận và xác minh tương tác được kỳ vọng.
-- **Service virtualization:** mô phỏng một dịch vụ hoặc API ở mức giao thức, có thể cấu hình nhiều phản hồi, độ trễ và lỗi.
-- **Simulator:** mô hình hóa một hệ thống hoặc thiết bị phức tạp để kiểm tra hành vi trong các kịch bản xác định.
+- **Stub:** returns pre-defined data or errors.
+- **Fake:** a simplified working implementation, such as an in-memory repository or protocol-emulating server.
+- **Mock:** records and verifies expected interactions.
+- **Service virtualization:** simulates a service or API at the protocol level, configurable for multiple responses, latencies, and errors.
+- **Simulator:** models a complex system or device to test behavior under deterministic scenarios.
 
-Mô phỏng hữu ích khi cần điều khiển chính xác đầu vào, tái tạo lỗi hiếm, chạy nhanh hoặc tránh phụ thuộc vào mạng và trạng thái nhà cung cấp. Giới hạn chính là mô phỏng chỉ phản ánh những gì được xây dựng. Nếu mô hình sai hoặc quá đơn giản, test có thể đạt trong khi tích hợp thật vẫn lỗi.
+Simulation is useful when precise control over inputs is needed, to reproduce rare errors, run fast, or avoid network and vendor state dependencies. The main limitation is that simulation reflects only what was built. If the model is wrong or oversimplified, tests may pass while real integration still fails.
 
-### 1.4. So sánh nhanh
+### 1.4. Quick Comparison
 
-| Tiêu chí | Dịch vụ thật trong môi trường test | Sandbox | Mô phỏng |
+| Criterion | Real Service in Test Environment | Sandbox | Simulation |
 |---|---|---|---|
-| Mục tiêu phù hợp | Xác minh tích hợp và hành vi thực của thành phần | Xác minh giao tiếp với nhà cung cấp trong môi trường thử nghiệm | Xác minh logic và tình huống cần kiểm soát |
-| Mức kiểm soát dữ liệu | Phụ thuộc quyền quản trị môi trường | Theo khả năng nhà cung cấp | Cao, nếu nhóm kiểm soát mô hình |
-| Khả năng tái lập | Trung bình đến cao nếu môi trường ổn định | Thay đổi theo sandbox và nhà cung cấp | Thường cao |
-| Tính trung thực | Cao với implementation được triển khai | Gần hợp đồng thử nghiệm; có thể khác production | Giới hạn theo phạm vi mô hình |
-| Tốc độ | Phụ thuộc hạ tầng và số thành phần | Phụ thuộc dịch vụ nhà cung cấp | Thường nhanh |
-| Chi phí và giới hạn | Tài nguyên, vận hành và dữ liệu | Quota, tài khoản, giới hạn sandbox | Chi phí xây dựng và bảo trì mô hình |
-| Lỗi hiếm hoặc cực đoan | Khó tạo nếu phụ thuộc môi trường | Có thể không hỗ trợ | Dễ tạo nếu mô hình cho phép |
+| Suitable objective | Verify integration and actual component behavior | Verify vendor communication in a test environment | Verify logic and scenarios needing strict control |
+| Data control | Depends on environment admin permissions | According to vendor capabilities | High, if the team controls the model |
+| Reproducibility | Medium to high if environment is stable | Varies by sandbox and vendor | Usually high |
+| Fidelity | High for the deployed implementation | Close to test contract; may differ from production | Limited to modeled scope |
+| Speed | Depends on infrastructure and component count | Depends on vendor service | Usually fast |
+| Cost and limits | Compute, operations, and data | Quotas, accounts, sandbox limits | Model build and maintenance cost |
+| Rare or extreme errors | Hard to trigger if environment-dependent | May be unsupported | Easy to trigger if model supports them |
 
-Ba lựa chọn không loại trừ nhau. Một bộ kiểm thử có thể dùng mô phỏng cho unit test, dịch vụ thật cho integration test nội bộ và sandbox cho contract/integration test với nhà cung cấp.
+The three options are not mutually exclusive. A test suite can use simulation for unit tests, real services for internal integration tests, and sandboxes for vendor contract/integration tests.
 
-## 2. Bắt đầu từ mục tiêu kiểm thử
+## 2. Starting from the Test Objective
 
-Trước khi chọn loại dịch vụ, hãy viết câu hỏi mà test cần trả lời. Cùng một phụ thuộc có thể cần nhiều cách kiểm tra tùy mục tiêu.
+Before choosing a service type, write down the question the test needs to answer. The same dependency may require multiple testing approaches depending on the objective.
 
-Ví dụ với cổng thanh toán:
+Example with a payment gateway:
 
-- Logic đơn hàng có xử lý đúng khi thanh toán được duyệt hoặc từ chối không? Dùng stub trong unit test.
-- Adapter có tạo request đúng, xác thực đúng và phân tích response đúng không? Dùng contract test và sandbox.
-- Cấu hình ứng dụng, mạng, secret và dịch vụ thanh toán có kết nối được trong môi trường tích hợp không? Dùng sandbox hoặc dịch vụ thật phù hợp.
-- Luồng mua hàng có cập nhật đơn hàng, giao dịch và thông báo đúng không? Dùng một hành trình E2E đại diện với các thành phần đã chọn.
-- Hệ thống xử lý thế nào khi nhà cung cấp timeout sau khi đã nhận giao dịch? Dùng mô phỏng có kiểm soát để tạo tình huống khó tái hiện, sau đó kiểm tra các cơ chế đối soát và idempotency ở ranh giới phù hợp.
+- Does order logic handle payment approval or decline properly? Use a stub in unit tests.
+- Does the adapter build valid requests, authenticate properly, and parse responses accurately? Use contract tests and a sandbox.
+- Can application configuration, network, secrets, and payment service connect in the integration environment? Use a sandbox or suitable real service.
+- Does the purchase flow update orders, transactions, and notifications properly? Use a representative E2E journey with chosen components.
+- How does the system behave when the vendor times out after receiving the transaction? Use controlled simulation to create the hard-to-reproduce scenario, then verify reconciliation and idempotency mechanisms at appropriate boundaries.
 
-### 2.1. Các câu hỏi cần xác định
+### 2.1. Questions to Define
 
-1. **Hành vi nào cần chứng minh?** Quy tắc nghiệp vụ, cấu trúc request, transaction, tích hợp, khả năng phục hồi hay hành trình người dùng?
-2. **Phụ thuộc nào tạo ra hành vi?** Một thư viện, một dịch vụ nội bộ, nhà cung cấp bên ngoài hay nhiều hệ thống phối hợp?
-3. **Đặc tính nào quan trọng?** Giao thức, dữ liệu, độ trễ, trạng thái, bảo mật, tải, tính đồng thời hoặc tác dụng phụ?
-4. **Có thể kiểm soát điều kiện không?** Nhóm có thể tạo dữ liệu, ép lỗi, đặt thời gian hoặc giới hạn tốc độ không?
-5. **Mức độ thực cần thiết là bao nhiêu?** Test có cần implementation thật hay chỉ cần hợp đồng được xác minh?
-6. **Hậu quả nếu test bỏ sót là gì?** Lỗi có ảnh hưởng tiền, dữ liệu, quyền truy cập, nghĩa vụ hoặc hoạt động chính không?
-7. **Bằng chứng nào đủ để kết luận?** Log, trace, trạng thái đọc lại, payload, sự kiện hay kết quả người dùng nhìn thấy?
+1. **What behavior needs to be proven?** Business rules, request structure, transactions, integration, resilience, or user journeys?
+2. **Which dependency produces that behavior?** A library, an internal service, an external vendor, or multiple coordinating systems?
+3. **Which traits matter?** Protocol, data, latency, state, security, load, concurrency, or side effects?
+4. **Can conditions be controlled?** Can the team create data, force errors, set time, or limit rate?
+5. **What level of realism is required?** Does the test need the real implementation or only a verified contract?
+6. **What is the consequence if the test misses something?** Does a defect impact money, data, access permissions, obligations, or core operations?
+7. **What evidence suffices to draw a conclusion?** Logs, traces, read-back state, payloads, events, or user-visible results?
 
-### 2.2. Chọn theo câu hỏi, không theo sự tiện lợi của công cụ
+### 2.2. Choose by Question, Not Tool Convenience
 
-Một sandbox dễ dùng không có nghĩa mọi test đều phải gọi sandbox. Một mock nhanh không có nghĩa nó đủ để xác minh tích hợp. Hãy chọn mức độ thực dựa trên thuộc tính cần kiểm tra và ghi rõ điều test không chứng minh.
+An easy-to-use sandbox does not mean every test should call the sandbox. A fast mock does not mean it suffices to verify integration. Choose the level of realism based on the attribute being tested and explicitly state what the test does not prove.
 
-## 3. Đánh giá mức độ trung thực của môi trường
+## 3. Evaluating Environment Fidelity
 
-Không nên chỉ hỏi “dịch vụ này là thật hay giả?”. Mức độ trung thực có nhiều chiều và có thể khác nhau giữa các môi trường.
+Do not simply ask, "Is this service real or fake?" Fidelity has multiple dimensions and can vary across environments.
 
-### 3.1. Trung thực về giao thức và hợp đồng
+### 3.1. Protocol and Contract Fidelity
 
-Kiểm tra xem endpoint, method, header, schema, kiểu dữ liệu, mã phản hồi và quy tắc lỗi có tương thích với dịch vụ mà ứng dụng sẽ sử dụng hay không.
+Check whether endpoints, methods, headers, schemas, data types, status codes, and error rules match the service the application will use.
 
-Sandbox thường được thiết kế để tương thích với một phần hợp đồng của nhà cung cấp. Mô phỏng tự xây dựng cần được đối chiếu với tài liệu hoặc contract test. Dịch vụ thật trong môi trường test có thể dùng cùng implementation nhưng vẫn có cấu hình endpoint, chứng thư hoặc gateway khác production.
+Sandboxes are usually designed to match part of a vendor's contract. Self-built simulations must be checked against documentation or contract tests. Real services in test environments may run the exact same implementation yet still have different endpoints, certificates, or gateways from production.
 
-### 3.2. Trung thực về dữ liệu và trạng thái
+### 3.2. Data and State Fidelity
 
-Một dịch vụ có thể trả response đúng định dạng nhưng không mô phỏng được vòng đời dữ liệu thực. Ví dụ, sandbox thanh toán có thể trả “approved” nhưng không mô phỏng đầy đủ đối soát, hoàn tiền, tranh chấp hoặc trạng thái đến muộn.
+A service may return well-formatted responses without simulating a realistic data lifecycle. For instance, a payment sandbox may return "approved" yet fail to fully simulate settlement, refunds, disputes, or delayed states.
 
-Hãy xem xét:
+Consider:
 
-- Dữ liệu có đủ các trạng thái và quan hệ cần kiểm tra không?
-- Có thể tạo, đọc, cập nhật và xóa dữ liệu theo vòng đời thực không?
-- Dữ liệu có được lưu giữa các lần gọi hay chỉ là response cố định?
-- Có hỗ trợ callback, sự kiện lặp và sự kiện sai thứ tự không?
-- Cơ chế reset hoặc dọn dẹp có làm thay đổi trạng thái dùng chung không?
+- Does the data have all required states and relationships?
+- Can data be created, read, updated, and deleted following a real lifecycle?
+- Is data persisted across calls or merely a static response?
+- Are callbacks, duplicate events, and out-of-order events supported?
+- Do reset or cleanup mechanisms alter shared state?
 
-### 3.3. Trung thực về lỗi và độ trễ
+### 3.3. Error and Latency Fidelity
 
-Một số lỗi khó tạo trong dịch vụ thật: timeout đúng thời điểm, mất kết nối sau khi server commit, phản hồi không hợp lệ, quota bị vượt hoặc dịch vụ trả kết quả không xác định. Mô phỏng có thể tạo chính xác các tình huống đó.
+Some errors are hard to reproduce in real services: timing out at an exact moment, dropping a connection after server commit, invalid responses, exceeded quotas, or indeterminate results. Simulation can reproduce those scenarios precisely.
 
-Tuy nhiên, mô phỏng độ trễ không chứng minh được hệ thống thật có cùng phân bố độ trễ. Dùng mô phỏng để xác minh cách ứng dụng phản ứng; dùng đo lường trên môi trường thật hoặc sandbox phù hợp để hiểu hiệu năng và độ trễ thực tế.
+However, simulating latency does not prove the real system shares the same latency distribution. Use simulation to verify how the application reacts; use measurements in a real environment or suitable sandbox to understand actual performance and latency.
 
-### 3.4. Trung thực về bảo mật và danh tính
+### 3.4. Security and Identity Fidelity
 
-Sandbox có thể dùng chứng thư, tài khoản, quyền và cơ chế xác thực riêng. Một mock có thể trả về “đã xác thực” mà không kiểm tra chữ ký, token hoặc cấu hình TLS.
+Sandboxes may use dedicated certificates, accounts, permissions, and authentication mechanisms. A mock might return "authenticated" without verifying signatures, tokens, or TLS configuration.
 
-Nếu mục tiêu là xác minh xác thực, phân quyền, chữ ký, mã hóa hoặc quản lý khóa, cần kiểm tra ranh giới thực bằng implementation và cấu hình đủ tương đồng. Mô phỏng chỉ phù hợp cho các nhánh logic cần kiểm soát; không thay thế bằng chứng về cơ chế bảo mật thực tế.
+If the objective is verifying authentication, authorization, signatures, encryption, or key management, test the real boundary using sufficiently similar implementation and configuration. Simulation suits only controlled logic branches; it cannot replace evidence of actual security mechanisms.
 
-### 3.5. Trung thực về tải và hành vi vận hành
+### 3.5. Load and Operational Fidelity
 
-Sandbox thường có giới hạn tài nguyên và quota khác production. Mô phỏng không phản ánh đầy đủ tranh chấp CPU, bộ nhớ, mạng hoặc giới hạn của nhà cung cấp. Kiểm thử tải, năng lực và khả năng phục hồi cần môi trường có đặc tính gần với mục tiêu đánh giá, được thiết kế riêng để tránh gây ảnh hưởng ngoài ý muốn.
+Sandboxes typically have resource limits and quotas different from production. Simulation does not fully reflect CPU, memory, network contention, or vendor throttling. Load, capacity, and resilience testing require an environment with traits close to evaluation goals, specifically designed to avoid unintended impact.
 
-### 3.6. Ma trận đánh giá fidelity
+### 3.6. Fidelity Assessment Matrix
 
-| Chiều cần xác minh | Câu hỏi | Bằng chứng có thể cần |
+| Dimension to Verify | Question | Potentially Required Evidence |
 |---|---|---|
-| Giao thức | Request/response có đúng hợp đồng? | Contract test, payload đã làm sạch, schema validation |
-| Dữ liệu | Trạng thái và quan hệ có giống luồng thực? | Đọc lại dữ liệu, đối soát và kiểm tra vòng đời |
-| Lỗi | Timeout, retry, lỗi xác thực có được mô phỏng đúng? | Kịch bản lỗi, log và trạng thái cuối |
-| Bảo mật | Token, chữ ký và quyền có được kiểm tra thật? | Integration test với cấu hình và danh tính phù hợp |
-| Hiệu năng | Độ trễ và thông lượng có đại diện? | Đo trên môi trường có năng lực tương đồng |
-| Vận hành | Giám sát, quota, reset và cleanup có hoạt động? | Nhật ký vận hành, cảnh báo và kết quả dọn dẹp |
+| Protocol | Do requests/responses match the contract? | Contract tests, sanitized payloads, schema validation |
+| Data | Do state and relationships match real flows? | Data read-backs, reconciliation, and lifecycle checks |
+| Errors | Are timeouts, retries, and auth errors accurately modeled? | Fault scenarios, logs, and final state |
+| Security | Are tokens, signatures, and permissions really checked? | Integration tests with proper config and identities |
+| Performance | Are latency and throughput representative? | Measurements in an environment with equivalent capacity |
+| Operations | Do monitoring, quotas, resets, and cleanup work? | Operational logs, alerts, and cleanup results |
 
-## 4. Khi nào nên dùng dịch vụ thật?
+## 4. When to Use Real Services?
 
-Dịch vụ thật trong môi trường kiểm thử phù hợp khi mục tiêu cần xác minh hành vi của implementation đang triển khai hoặc đặc tính hạ tầng không thể được chứng minh bằng mô phỏng.
+Real services in a test environment fit when the objective requires verifying the behavior of the deployed implementation or infrastructure traits that cannot be proven via simulation.
 
-### 4.1. Xác minh tích hợp nội bộ
+### 4.1. Verifying Internal Integration
 
-Ví dụ:
+Examples:
 
-- Ứng dụng với cơ sở dữ liệu thật để kiểm tra SQL, migration, ràng buộc và transaction.
-- Dịch vụ đơn hàng với message broker thật để kiểm tra publish, consume và acknowledgement.
-- API với dịch vụ định danh nội bộ để kiểm tra token, role và cấu hình xác thực.
-- Ứng dụng với object storage để kiểm tra upload, download, quyền và metadata.
+- Application with a real database to check SQL, migrations, constraints, and transactions.
+- Order service with a real message broker to check publishing, consuming, and acknowledgements.
+- API with an internal identity service to check tokens, roles, and authentication config.
+- Application with object storage to check uploads, downloads, permissions, and metadata.
 
-Đây là những hành vi mà fake hoặc mock thường không đủ để chứng minh.
+These are behaviors that fakes or mocks are typically insufficient to prove.
 
-### 4.2. Kiểm tra đặc tính phụ thuộc implementation
+### 4.2. Checking Implementation-Dependent Traits
 
-Chọn dịch vụ thật khi thuộc tính cần kiểm tra gắn với cách implementation hoạt động: khóa dữ liệu, transaction isolation, retry broker, serialization, cache invalidation hoặc cấu hình bảo mật.
+Choose real services when the attribute under test depends on how the implementation works: data locking, transaction isolation, broker retries, serialization, cache invalidation, or security configuration.
 
-### 4.3. Xác minh triển khai và cấu hình môi trường
+### 4.3. Verifying Deployment and Environment Configuration
 
-Một integration test với dịch vụ thật có thể phát hiện sai endpoint, secret thiếu, chứng thư hết hạn, cấu hình mạng hoặc quyền dịch vụ. Các lỗi này thường không xuất hiện khi unit test dùng stub.
+An integration test against real services can catch wrong endpoints, missing secrets, expired certificates, network settings, or service permissions. These issues rarely appear in unit tests using stubs.
 
-### 4.4. Điều kiện cần có
+### 4.4. Prerequisites
 
-Trước khi dùng dịch vụ thật, hãy xác minh:
+Before using real services, verify:
 
-- Môi trường riêng và được quản lý.
-- Dữ liệu thử nghiệm có thể tạo và dọn dẹp.
-- Quyền truy cập tối thiểu và danh tính tách biệt.
-- Có giới hạn tài nguyên và cơ chế ngăn tác dụng phụ không mong muốn.
-- Có log, trace và khả năng truy vấn trạng thái.
-- Phiên bản và cấu hình của dịch vụ được ghi nhận.
-- Có cách xử lý khi dịch vụ không sẵn sàng.
+- The environment is separate and managed.
+- Test data can be created and cleaned up.
+- Least-privilege access and separate identities exist.
+- Resource limits and safeguards prevent unwanted side effects.
+- Logs, traces, and state queryability exist.
+- Service versions and configuration are recorded.
+- Procedures exist for handling service unavailability.
 
-### 4.5. Giới hạn
+### 4.5. Limitations
 
-Dịch vụ thật có thể chậm hoặc khó kiểm soát. Việc khởi tạo dữ liệu, chờ tác vụ nền và dọn dẹp có thể làm test tốn thời gian. Một số lỗi hiếm hoặc tình huống phá hoại khó tạo an toàn. Hãy dùng dịch vụ thật cho các test cần bằng chứng thực, không nhất thiết cho mọi biến thể dữ liệu.
+Real services can be slow or hard to control. Seeding data, waiting on background tasks, and cleaning up can make tests time-consuming. Some rare errors or destructive scenarios are hard to trigger safely. Use real services for tests requiring real evidence, not necessarily for every data permutation.
 
-## 5. Khi nào nên dùng sandbox?
+## 5. When to Use Sandboxes?
 
-Sandbox phù hợp khi cần xác minh tích hợp với nhà cung cấp nhưng không thể hoặc không nên gọi môi trường sản xuất.
+Sandboxes fit when verifying integration with a vendor is needed, yet calling production is impossible or undesirable.
 
-### 5.1. Xác minh luồng giao tiếp với đối tác
+### 5.1. Verifying Partner Communication Flows
 
-Sandbox có thể xác minh:
+Sandboxes can verify:
 
-- Endpoint và giao thức được cấu hình đúng.
-- Thông tin xác thực thử nghiệm hoạt động.
-- Request được nhà cung cấp chấp nhận theo hợp đồng.
-- Response được ánh xạ đúng sang mô hình nội bộ.
-- Callback hoặc webhook có thể được tiếp nhận.
-- Một số trạng thái thành công, từ chối và lỗi được mô phỏng theo quy ước nhà cung cấp.
+- Endpoints and protocols are configured properly.
+- Test authentication credentials work.
+- Requests are accepted by the vendor per contract.
+- Responses map accurately to internal models.
+- Callbacks or webhooks can be received.
+- Certain success, decline, and error states are simulated per vendor conventions.
 
-### 5.2. Kiểm tra vòng đời nghiệp vụ ở mức hỗ trợ
+### 5.2. Testing Supported Business Lifecycles
 
-Nếu sandbox hỗ trợ tạo giao dịch, truy vấn, hủy hoặc hoàn tiền thử nghiệm, nhóm có thể xác minh chuỗi tương tác giữa ứng dụng và nhà cung cấp. Cần đọc rõ các giới hạn: có trạng thái nào không được hỗ trợ, dữ liệu có bị reset, callback có tự động gửi hay phải kích hoạt thủ công?
+If a sandbox supports creating test transactions, querying, canceling, or refunding, the team can verify interaction sequences between the application and vendor. Read limitations carefully: which states are unsupported, is data periodically reset, and are callbacks sent automatically or triggered manually?
 
-### 5.3. Không giả định sandbox giống production
+### 5.3. Do Not Assume Sandbox Equals Production
 
-Khác biệt thường gặp:
+Common differences:
 
-- Phiên bản API hoặc tính năng được triển khai khác nhau.
-- Dữ liệu mẫu và trạng thái nghiệp vụ bị giới hạn.
-- Cơ chế xác thực hoặc chứng thư khác.
-- Không có hệ thống chống gian lận, đối soát hoặc giới hạn tải đầy đủ.
-- Độ trễ và tính sẵn sàng không đại diện cho production.
-- Webhook hoặc tác vụ nền chỉ được mô phỏng một phần.
+- Deployed API versions or features may differ.
+- Sample data and business states are limited.
+- Authentication mechanisms or certificates differ.
+- Full fraud detection, settlement, or load limits are absent.
+- Latency and availability do not represent production.
+- Webhooks or background tasks are only partially simulated.
 
-Nhóm nên duy trì contract test và một số kiểm tra định kỳ với sandbox để phát hiện thay đổi, đồng thời xác định những đặc tính phải được kiểm tra ở môi trường khác.
+Teams should maintain contract tests and periodic sandbox checks to catch changes, while identifying traits that must be verified in another environment.
 
-### 5.4. Quản lý tài khoản và quota
+### 5.4. Managing Accounts and Quotas
 
-Sandbox thường có giới hạn số request, số tài khoản, số giao dịch hoặc tốc độ. Hãy:
+Sandboxes often limit request counts, accounts, transaction counts, or rate. You should:
 
-- Dùng tài khoản thử nghiệm riêng theo nhóm hoặc môi trường.
-- Không chia sẻ credential trong mã nguồn hay log.
-- Theo dõi quota và giới hạn tốc độ.
-- Dùng dữ liệu có định danh để tránh xung đột.
-- Có cơ chế cleanup hoặc quy trình reset.
-- Phân biệt lỗi quota với lỗi sản phẩm.
+- Use dedicated test accounts per team or environment.
+- Never share credentials in source code or logs.
+- Monitor quotas and rate limits.
+- Use tagged data to avoid collisions.
+- Maintain cleanup mechanisms or reset workflows.
+- Distinguish quota errors from product defects.
 
-### 5.5. Khi sandbox không đủ
+### 5.5. When a Sandbox Is Not Enough
 
-Nếu sandbox không hỗ trợ một lỗi hiếm, có thể dùng mô phỏng để kiểm tra phản ứng của ứng dụng. Nếu cần xác minh hợp đồng hoặc trạng thái thực, phải có test khác trên sandbox hoặc dịch vụ thật. Không dùng kết quả mô phỏng để tuyên bố đã kiểm tra tính tương thích với nhà cung cấp.
+If a sandbox does not support a rare error, use simulation to verify how the application reacts. If contract or real state verification is needed, run another test against a sandbox or real service. Never use simulation results to claim vendor compatibility has been verified.
 
-## 6. Khi nào nên dùng mô phỏng?
+## 6. When to Use Simulation?
 
-Mô phỏng phù hợp khi cần điều khiển đầu vào và phản hồi, tái lập lỗi hoặc cô lập logic khỏi những phụ thuộc không thuộc mục tiêu của test.
+Simulation fits when you need control over inputs and responses, to reproduce errors, or to isolate logic from out-of-scope dependencies.
 
-### 6.1. Unit test cho quy tắc nghiệp vụ
+### 6.1. Unit Tests for Business Rules
 
-Stub hoặc fake giúp kiểm tra nhiều nhánh nhanh chóng:
+Stubs or fakes quickly verify many branches:
 
-- Dịch vụ trả thành công, từ chối hoặc lỗi.
-- Không có dữ liệu, dữ liệu thiếu hoặc dữ liệu không hợp lệ.
-- Độ trễ hoặc timeout được mô phỏng.
-- Giá trị thời gian hoặc ngẫu nhiên được cố định.
-- Một phụ thuộc phát sinh exception.
+- Service returns success, decline, or error.
+- Missing data, incomplete data, or invalid data.
+- Simulated latency or timeout.
+- Pinned time or random values.
+- A dependency throws an exception.
 
-Mục tiêu là xác minh logic phản ứng đúng với các kết quả có thể xảy ra theo hợp đồng.
+The goal is verifying logic reacts properly to possible outcomes under the contract.
 
-### 6.2. Tái tạo lỗi hiếm và tình huống cực đoan
+### 6.2. Reproducing Rare Errors and Edge Cases
 
-Ví dụ:
+Examples:
 
-- Dịch vụ đã xử lý yêu cầu nhưng phản hồi bị mất.
-- Callback đến lặp hoặc sai thứ tự.
-- Hàng đợi giao thông điệp chậm hoặc tạm ngừng.
-- Dịch vụ trả dữ liệu thiếu trường bắt buộc.
-- Đồng hồ vượt qua ranh giới ngày hoặc thời hạn.
-- Một hệ thống phụ thuộc trả về lỗi xác thực hoặc giới hạn tốc độ.
+- Service processed the request, but the response was lost.
+- Callbacks arrive duplicated or out of order.
+- Message queue delivers slowly or pauses temporarily.
+- Service returns data missing a required field.
+- Clock crosses a day boundary or deadline.
+- A dependent system returns authentication or rate-limit errors.
 
-Những tình huống này có thể khó tái tạo bằng dịch vụ thật. Mô phỏng giúp kiểm tra cơ chế retry, timeout, idempotency, rollback và phục hồi.
+These scenarios can be difficult to trigger with real services. Simulation enables verifying retries, timeouts, idempotency, rollbacks, and recovery mechanisms.
 
-### 6.3. Kiểm thử logic khi không cần kiểm tra giao thức
+### 6.3. Testing Logic Without Protocol Checks
 
-Nếu mục tiêu là xác minh rằng đơn hàng không được xác nhận khi thanh toán bị từ chối, một stub `PaymentGateway` là đủ cho unit test. Test không cần gửi HTTP đến nhà cung cấp vì giao thức không phải câu hỏi đang được kiểm tra.
+If the goal is verifying an order is not confirmed when payment is declined, a `PaymentGateway` stub suffices for unit tests. The test does not need to send HTTP calls to a vendor because protocol is not the question being tested.
 
-### 6.4. Kiểm soát chi phí và độ ổn định
+### 6.4. Controlling Cost and Stability
 
-Mô phỏng giúp tránh phí gọi API, giới hạn quota, dữ liệu dùng chung và biến động mạng. Nó đặc biệt hữu ích cho test chạy thường xuyên trong CI. Tuy nhiên, cần duy trì test hợp đồng và tích hợp để mô hình không trôi xa so với implementation thật.
+Simulation avoids API call fees, quota caps, shared data contention, and network flakiness. It is especially useful for tests running frequently in CI. Still, maintain contract and integration tests so models do not drift away from real implementations.
 
-### 6.5. Giới hạn của mô phỏng
+### 6.5. Limitations of Simulation
 
-- Mô phỏng có thể thiếu trường hợp hoặc mô hình sai hành vi.
-- Mock có thể khớp với giả định của consumer nhưng không khớp provider.
-- Fake trong bộ nhớ không chứng minh transaction hoặc concurrency của cơ sở dữ liệu thật.
-- Server mô phỏng không chứng minh chứng thư, TLS, DNS hoặc mạng thật.
-- Response cố định không phản ánh độ trễ, quota và tải thực tế.
+- Simulations may omit edge cases or model behavior inaccurately.
+- Mocks may match consumer assumptions while diverging from the provider.
+- In-memory fakes do not prove real database transactions or concurrency.
+- Simulated servers do not prove real certificates, TLS, DNS, or networking.
+- Static responses do not reflect real latency, quotas, or load.
 
-Vì vậy, mỗi mô phỏng cần có hợp đồng rõ và phạm vi sử dụng được ghi nhận.
+Therefore, every simulation needs a clear contract and documented usage scope.
 
-## 7. Kết hợp ba lựa chọn theo tầng kiểm thử
+## 7. Combining the Three Options Across Test Layers
 
-Một chiến lược cân bằng thường dùng mô phỏng ở tầng thấp, dịch vụ thật hoặc sandbox ở ranh giới tích hợp, và một số hành trình hệ thống đại diện.
+A balanced strategy typically uses simulation at lower layers, real services or sandboxes at integration boundaries, and several representative system journeys.
 
 ```mermaid
 flowchart TB
-    A[ Mục tiêu và rủi ro cần xác minh ] --> B[ Unit test ]
+    A[ Objectives and risks to verify ] --> B[ Unit test ]
     A --> C[ Contract / Integration test ]
     A --> D[ System / E2E test ]
-    B --> B1[ Stub, fake, clock và generator kiểm soát ]
-    C --> C1[ Adapter + dịch vụ thật hoặc sandbox ]
-    C --> C2[ Service virtualization cho lỗi có kiểm soát ]
-    D --> D1[ Môi trường tích hợp với phụ thuộc đại diện ]
-    B1 --> E[ Bằng chứng theo từng mục tiêu ]
+    B --> B1[ Stubs, fakes, controlled clock and generators ]
+    C --> C1[ Adapter + real service or sandbox ]
+    C --> C2[ Service virtualization for controlled errors ]
+    D --> D1[ Integrated environment with representative dependencies ]
+    B1 --> E[ Evidence per objective ]
     C1 --> E
     C2 --> E
     D1 --> E
 ```
 
-### 7.1. Unit test
+### 7.1. Unit Test
 
-Dùng stub/fake cho dịch vụ ngoài, đồng hồ cố định và nguồn ngẫu nhiên có thể điều khiển. Kiểm tra logic nhanh, nhiều nhánh và dữ liệu biên.
+Use stubs/fakes for external services, pinned clocks, and controllable random sources. Test logic quickly across branches and boundary values.
 
-### 7.2. Contract test
+### 7.2. Contract Test
 
-Kiểm tra consumer và provider thống nhất về schema, request, response, lỗi và phiên bản. Có thể dùng contract fixture, provider verification hoặc cơ chế do công cụ quản lý.
+Verify consumers and providers agree on schemas, requests, responses, errors, and versions. Use contract fixtures, provider verification, or tool-managed mechanisms.
 
-### 7.3. Integration test
+### 7.3. Integration Test
 
-Kết nối adapter với dịch vụ thật trong môi trường test hoặc sandbox để xác minh cấu hình, giao thức, dữ liệu và hành vi phụ thuộc. Dùng mô phỏng giao thức khi cần ép lỗi hoặc tạo điều kiện khó tái lập.
+Connect adapters to real services in test environments or sandboxes to verify configuration, protocols, data, and dependency behavior. Use protocol simulation when forcing errors or creating hard-to-reproduce conditions.
 
-### 7.4. System và E2E test
+### 7.4. System and E2E Tests
 
-Dùng các thành phần thật hoặc sandbox đại diện cho các hành trình quan trọng. Mô phỏng một số phụ thuộc không cần thiết cho mục tiêu hoặc không thể sử dụng ổn định, nhưng phải ghi rõ ranh giới.
+Use real components or representative sandboxes for critical journeys. Simulate dependencies unnecessary for the objective or impossible to use stably, while clearly documenting boundaries.
 
-### 7.5. Kiểm thử phi chức năng
+### 7.5. Non-Functional Testing
 
-Hiệu năng, tải, độ bền và phục hồi cần môi trường có đặc tính phù hợp. Sandbox có quota nhỏ hoặc mock phản hồi tức thời không phải bằng chứng đủ cho năng lực của dịch vụ thật. Cần chọn môi trường, tải và dữ liệu theo câu hỏi đo lường.
+Performance, load, endurance, and resilience require environments with matching traits. A low-quota sandbox or instant-response mock is insufficient evidence for real service capacity. Choose environments, load, and data according to measurement questions.
 
-## 8. Ma trận lựa chọn theo mục tiêu
+## 8. Selection Matrix by Objective
 
-Bảng sau là hướng dẫn bắt đầu. Quyết định cuối cùng cần xét hợp đồng, rủi ro và khả năng của môi trường cụ thể.
+The table below serves as a starting guide. Final decisions must consider contracts, risks, and specific environment capabilities.
 
-| Mục tiêu kiểm thử | Lựa chọn thường phù hợp | Lý do và lưu ý |
+| Test Objective | Typically Suitable Option | Rationale and Notes |
 |---|---|---|
-| Kiểm tra nhánh nghiệp vụ khi dịch vụ trả nhiều kết quả | Mô phỏng | Điều khiển chính xác phản hồi và chạy nhanh |
-| Kiểm tra phép tính dựa trên thời gian | Đồng hồ cố định/mô phỏng | Không phụ thuộc ngày và giờ thực |
-| Kiểm tra logic retry khi timeout | Mô phỏng lỗi | Tái tạo được thời điểm timeout và phản hồi không xác định |
-| Kiểm tra request/response theo API đối tác | Contract test và sandbox | Xác minh hợp đồng với nhà cung cấp |
-| Kiểm tra cấu hình kết nối và xác thực đối tác | Sandbox | Dùng endpoint và credential thử nghiệm |
-| Kiểm tra SQL, transaction và ràng buộc | Dịch vụ cơ sở dữ liệu thật trong môi trường test | Cần implementation có hành vi thực |
-| Kiểm tra message broker và acknowledgement | Broker thật trong môi trường tích hợp | Cần xác minh giao nhận và trạng thái thực |
-| Kiểm tra callback lặp hoặc sai thứ tự | Mô phỏng + integration test | Mô phỏng tạo sự kiện có kiểm soát; tích hợp xác minh xử lý thật |
-| Kiểm tra hành trình thanh toán đại diện | Sandbox và dịch vụ nội bộ thật | Xác minh phối hợp mà không tạo giao dịch thật |
-| Đo hiệu năng dịch vụ ngoài | Môi trường được phê duyệt có tính đại diện | Mock hoặc sandbox giới hạn không đại diện cho tải sản xuất |
-| Kiểm tra lỗi mất vùng hoặc phục hồi | Môi trường diễn tập riêng | Cần kiểm tra phụ thuộc và quy trình phục hồi thực tế |
+| Test business branches across multiple service outcomes | Simulation | Precise response control and fast execution |
+| Test time-based calculations | Pinned clock/simulation | Independent of wall-clock date and time |
+| Test retry logic on timeout | Error simulation | Reproduces exact timeout timing and indeterminate responses |
+| Test request/response against partner API | Contract test and sandbox | Verifies contract with vendor |
+| Test connection config and partner authentication | Sandbox | Uses test endpoints and credentials |
+| Test SQL, transactions, and constraints | Real database service in test environment | Needs implementation with real behavior |
+| Test message broker and acknowledgements | Real broker in integration environment | Must verify real delivery and state |
+| Test duplicate or out-of-order callbacks | Simulation + integration test | Simulation creates controlled events; integration verifies real handling |
+| Test representative payment journey | Sandbox and real internal services | Verifies coordination without creating real transactions |
+| Measure external service performance | Approved representative environment | Mocks or capped sandboxes do not represent production load |
+| Test regional outage or recovery | Dedicated drill environment | Must test real dependencies and recovery workflows |
 
-## 9. Ví dụ tổng hợp: tích hợp cổng thanh toán
+## 9. Comprehensive Example: Payment Gateway Integration
 
-Giả sử một ứng dụng thương mại điện tử cần tạo giao dịch, nhận callback và cập nhật trạng thái đơn hàng.
+Suppose an e-commerce application needs to create transactions, receive callbacks, and update order statuses.
 
-### 9.1. Phân rã câu hỏi kiểm thử
+### 9.1. Decomposing Test Questions
 
-| Câu hỏi | Mức kiểm tra phù hợp |
+| Question | Appropriate Check Level |
 |---|---|
-| Khi thanh toán được duyệt, logic đơn hàng có xác nhận đúng không? | Unit test với stub |
-| Khi thanh toán bị từ chối, đơn hàng có giữ trạng thái phù hợp không? | Unit test với stub |
-| Request có đúng số tiền, đơn vị tiền tệ và mã idempotency không? | Contract test |
-| Credential và endpoint thử nghiệm có hoạt động không? | Integration test với sandbox |
-| Callback hợp lệ có được xác minh và ánh xạ đúng không? | Sandbox/contract test và integration test |
-| Callback trùng đến đồng thời có tạo giao dịch trùng không? | Mô phỏng tình huống đồng thời kết hợp cơ sở dữ liệu thật trong môi trường test |
-| Người mua có hoàn tất hành trình thanh toán không? | E2E đại diện với sandbox |
+| When payment is approved, does order logic confirm properly? | Unit test with stub |
+| When payment is declined, does order retain proper state? | Unit test with stub |
+| Does the request have accurate amount, currency, and idempotency key? | Contract test |
+| Do test credentials and endpoint work? | Integration test with sandbox |
+| Are valid callbacks verified and mapped accurately? | Sandbox/contract test and integration test |
+| Do concurrent duplicate callbacks create duplicate transactions? | Concurrency simulation combined with real database in test environment |
+| Can the buyer complete the checkout journey? | Representative E2E with sandbox |
 
-### 9.2. Thiết kế các nhóm test
+### 9.2. Designing Test Groups
 
-**Nhóm A — Unit test với mô phỏng:**
+**Group A — Unit tests with simulation:**
 
-- Gateway trả approved.
-- Gateway trả declined.
-- Gateway ném timeout.
-- Gateway trả response không hợp lệ.
-- Callback trùng hoặc trạng thái không hợp lệ được chuyển vào logic xử lý.
+- Gateway returns approved.
+- Gateway returns declined.
+- Gateway throws timeout.
+- Gateway returns invalid response.
+- Duplicate callbacks or invalid states passed into handling logic.
 
-Nhóm này kiểm tra cách ứng dụng phản ứng với các kết quả đã biết. Nó không chứng minh request HTTP hoặc chữ ký callback đúng.
+This group tests how the application reacts to known outcomes. It does not prove HTTP requests or callback signatures are valid.
 
-**Nhóm B — Contract và sandbox:**
+**Group B — Contract and sandbox:**
 
-- Gửi request với trường bắt buộc và kiểu dữ liệu đúng.
-- Xác minh mã phản hồi và cấu trúc response.
-- Kiểm tra chữ ký hoặc cơ chế xác thực theo hướng dẫn nhà cung cấp.
-- Nhận callback thử nghiệm và xác minh payload.
-- Kiểm tra giới hạn và các trạng thái sandbox hỗ trợ.
+- Send requests with required fields and valid data types.
+- Verify response codes and response structure.
+- Check signatures or authentication per vendor guidelines.
+- Receive test callbacks and verify payloads.
+- Check sandbox-supported limits and states.
 
-Nhóm này cung cấp bằng chứng về tích hợp với nhà cung cấp trong phạm vi sandbox.
+This group provides evidence of vendor integration within sandbox scope.
 
-**Nhóm C — Integration với thành phần nội bộ thật:**
+**Group C — Integration with real internal components:**
 
-- Ghi giao dịch và đơn hàng trong transaction phù hợp.
-- Xử lý callback lặp với unique constraint hoặc cơ chế idempotency.
-- Xác minh cập nhật trạng thái và outbox/event.
-- Xác minh rollback hoặc trạng thái phục hồi khi lỗi giữa chừng.
+- Write transactions and orders within proper database transactions.
+- Handle duplicate callbacks via unique constraints or idempotency mechanisms.
+- Verify state updates and outbox/events.
+- Verify rollback or recovery state on mid-flight errors.
 
-Nhóm này kiểm tra các thuộc tính phụ thuộc vào cơ sở dữ liệu và thành phần thật.
+This group checks attributes depending on real databases and components.
 
-**Nhóm D — E2E đại diện:**
+**Group D — Representative E2E:**
 
-- Khách hàng tạo đơn hàng.
-- Ứng dụng gửi yêu cầu đến sandbox.
-- Sandbox trả kết quả thành công.
-- Ứng dụng nhận callback hoặc truy vấn trạng thái.
-- Đơn hàng hiển thị trạng thái phù hợp và có liên kết giao dịch.
+- Customer creates an order.
+- Application sends request to sandbox.
+- Sandbox returns success result.
+- Application receives callback or polls status.
+- Order displays appropriate status and links to the transaction.
 
-Nhóm này xác minh hành trình xuyên suốt. Không cần chạy mọi trường hợp timeout hoặc payload sai ở E2E nếu các trường hợp đó đã được kiểm tra chi tiết ở tầng khác.
+This group verifies the end-to-end journey. Running every timeout or malformed payload case in E2E is unnecessary if already tested thoroughly at lower layers.
 
-### 9.3. Bằng chứng và giới hạn
+### 9.3. Evidence and Limitations
 
-Báo cáo cần ghi rõ sandbox nào được dùng, phiên bản API, thời điểm chạy, tài khoản thử nghiệm, các trạng thái được hỗ trợ và những nhánh đã mô phỏng. Ví dụ, nếu sandbox không hỗ trợ callback đến sai thứ tự, nhóm có thể mô phỏng callback đó để kiểm tra logic và dùng integration test để xác minh trạng thái dữ liệu nội bộ. Không nên tuyên bố sandbox đã xác minh nhánh mà nó không hỗ trợ.
+Reports must specify which sandbox was used, API version, run timestamp, test account, supported states, and simulated branches. For example, if the sandbox does not support out-of-order callbacks, the team can simulate that callback to test logic and use integration tests to verify internal data states. Never claim the sandbox verified branches it does not support.
 
-## 10. Quản lý dữ liệu và trạng thái giữa các lần chạy
+## 10. Managing Data and State Across Runs
 
-Dịch vụ thật và sandbox thường lưu trạng thái qua nhiều request. Nếu test dùng chung tài khoản hoặc dữ liệu, các lần chạy có thể ảnh hưởng lẫn nhau.
+Real services and sandboxes often persist state across requests. If tests share accounts or data, runs can interfere with each other.
 
-### 10.1. Tạo dữ liệu có định danh
+### 10.1. Creating Identifiable Data
 
-Mỗi lần chạy nên có mã tương quan hoặc tiền tố riêng cho đơn hàng, giao dịch, người dùng và tài nguyên. Dữ liệu phải đủ để truy vết nhưng không chứa thông tin nhạy cảm không cần thiết.
+Each run should have a unique correlation ID or prefix for orders, transactions, users, and resources. Data should suffice for traceability without containing unnecessary sensitive information.
 
-### 10.2. Chuẩn bị và dọn dẹp
+### 10.2. Setup and Cleanup
 
-Xác định cách tạo dữ liệu trước test và cách dọn dẹp sau test. Nếu sandbox không hỗ trợ xóa, cần dùng dữ liệu có vòng đời hoặc quy trình reset. Tránh để test sau phụ thuộc trạng thái test trước.
+Define how data is created pre-test and cleaned up post-test. If a sandbox lacks deletion support, use ephemeral data or reset procedures. Avoid letting subsequent tests depend on prior tests' state.
 
-### 10.3. Xử lý callback và tác vụ bất đồng bộ
+### 10.3. Handling Asynchronous Callbacks and Tasks
 
-Nếu sandbox gửi webhook bất đồng bộ, test cần chờ điều kiện hoàn tất có thời hạn và xác minh mã tương quan. Không dùng một khoảng sleep cố định nếu có thể chờ trạng thái hoặc sự kiện quan sát được.
+If a sandbox sends asynchronous webhooks, tests must wait for completion conditions within bounded timeouts and verify correlation IDs. Avoid fixed sleep durations when observable states or events can be awaited.
 
-### 10.4. Tránh tác dụng phụ trùng lặp
+### 10.4. Avoiding Duplicate Side Effects
 
-Retry một test có thể tạo giao dịch, đơn hàng hoặc thông báo trùng. Trước khi chạy lại, xác minh trạng thái lần đầu và dùng idempotency key hoặc dữ liệu riêng. Với thao tác không thể lặp an toàn, không retry mù quáng.
+Retrying a test can create duplicate transactions, orders, or notifications. Before rerunning, check initial run state and use idempotency keys or isolated data. For operations unsafe to repeat, never retry blindly.
 
-## 11. An toàn, quyền truy cập và giới hạn sử dụng
+## 11. Safety, Access Control, and Usage Limits
 
-Kết nối dịch vụ thật hoặc sandbox vẫn cần kiểm soát an toàn. Môi trường thử nghiệm không có nghĩa là không có rủi ro.
+Connecting to real services or sandboxes still requires safety controls. A test environment does not imply zero risk.
 
-### 11.1. Tách biệt môi trường và danh tính
+### 11.1. Separating Environments and Identities
 
-- Dùng endpoint và credential riêng cho test.
-- Cấp quyền tối thiểu đủ cho kịch bản.
-- Không dùng tài khoản cá nhân hoặc tài khoản production trong fixture.
-- Xác minh cấu hình trước khi chạy thao tác có tác dụng phụ.
-- Dùng allowlist hoặc kiểm tra endpoint để ngăn gọi nhầm production.
+- Use separate endpoints and credentials for testing.
+- Grant least privilege sufficient for scenarios.
+- Never use personal or production accounts in fixtures.
+- Verify configuration before executing side-effect operations.
+- Use allowlists or endpoint checks to prevent accidentally calling production.
 
-### 11.2. Bảo vệ dữ liệu
+### 11.2. Protecting Data
 
-Không đưa dữ liệu cá nhân, thông tin thẻ, token hoặc bí mật vào mã nguồn, log hay báo cáo. Dùng dữ liệu tổng hợp hoặc đã được xử lý theo chính sách. Khi lưu request/response để chẩn đoán, loại bỏ trường nhạy cảm và giới hạn quyền truy cập artifact.
+Do not place personal data, card details, tokens, or secrets into source code, logs, or reports. Use synthetic or policy-processed data. When saving requests/responses for diagnostics, strip sensitive fields and restrict artifact access.
 
-### 11.3. Tuân thủ quota và giới hạn tốc độ
+### 11.3. Respecting Quotas and Rate Limits
 
-Sandbox có thể giới hạn số request, số giao dịch hoặc tốc độ. Cần theo dõi quota, dùng backoff khi phù hợp và tránh chạy song song vượt giới hạn. Nếu quota bị vượt, phân loại đây là vấn đề môi trường/nhà cung cấp thay vì tự động kết luận lỗi nghiệp vụ.
+Sandboxes may cap request counts, transactions, or rates. Track quotas, apply backoff where appropriate, and avoid parallel runs exceeding limits. If quota is exceeded, classify it as an environment/vendor issue rather than automatically concluding a business defect.
 
-### 11.4. Kiểm soát tác dụng phụ
+### 11.4. Controlling Side Effects
 
-Ngay cả sandbox cũng có thể gửi email thử nghiệm, tạo webhook, phát thông điệp hoặc tiêu thụ hạn mức. Hãy xác định tác dụng phụ và cách ngăn chúng lan ra người dùng thật. Với dịch vụ thật nội bộ, dùng namespace, tenant hoặc database riêng khi có thể.
+Even sandboxes can send test emails, trigger webhooks, emit messages, or consume quotas. Identify side effects and how to prevent them from reaching real users. For internal real services, use separate namespaces, tenants, or databases whenever possible.
 
-### 11.5. Quản lý chi phí
+### 11.5. Cost Management
 
-Theo dõi chi phí gọi API, tài nguyên cloud, thời gian runner và phí sandbox nếu có. Không chạy kiểm thử tải lên sandbox của nhà cung cấp nếu điều khoản hoặc giới hạn không cho phép. Kiểm thử tải cần được phối hợp và thực hiện trên môi trường được phê duyệt.
+Track API call charges, cloud resources, runner time, and sandbox fees if applicable. Never run load testing against a vendor's sandbox unless terms and limits permit. Load tests must be coordinated and run in approved environments.
 
-## 12. Phân loại lỗi theo nguồn phụ thuộc
+## 12. Classifying Failures by Dependency Source
 
-Khi test thất bại, cần xác định lỗi đến từ ứng dụng, adapter, dịch vụ thật, sandbox, mô phỏng hay môi trường chạy.
+When a test fails, determine whether the failure came from the application, adapter, real service, sandbox, simulation, or execution environment.
 
-### 12.1. Thu thập thông tin cần thiết
+### 12.1. Collecting Required Information
 
-- Mã lần chạy, phiên bản ứng dụng và mã test.
-- Loại phụ thuộc đang dùng: real, sandbox hay simulated.
-- Endpoint đã làm sạch, phiên bản API và cấu hình không nhạy cảm.
-- Request/response đã loại bỏ bí mật.
-- Mã tương quan, trace và timestamp.
-- Trạng thái dữ liệu trước và sau thao tác.
-- Thông tin quota, timeout, độ trễ và trạng thái dịch vụ.
-- Phiên bản mô hình mô phỏng hoặc fixture được sử dụng.
+- Run ID, application version, and test ID.
+- Dependency type used: real, sandbox, or simulated.
+- Sanitized endpoint, API version, and non-sensitive configuration.
+- Requests/responses stripped of secrets.
+- Correlation ID, trace, and timestamp.
+- Data state before and after the operation.
+- Quota, timeout, latency, and service status details.
+- Version of the simulation model or fixture used.
 
-### 12.2. Phân biệt các nhóm lỗi
+### 12.2. Distinguishing Failure Categories
 
-| Nhóm lỗi | Ví dụ | Hướng điều tra |
+| Failure Category | Example | Investigation Direction |
 |---|---|---|
-| Logic ứng dụng | Ánh xạ sai trạng thái callback | Kiểm tra quy tắc, unit test và dữ liệu đầu vào |
-| Adapter | Tạo sai header hoặc parse sai response | Kiểm tra request/response và contract test |
-| Dịch vụ thật nội bộ | Transaction hoặc cấu hình broker sai | Kiểm tra log dịch vụ, dữ liệu và hạ tầng |
-| Sandbox/nhà cung cấp | Quota, sandbox gián đoạn hoặc thay đổi dữ liệu mẫu | Kiểm tra trạng thái và tài liệu nhà cung cấp |
-| Mô phỏng | Stub hoặc fake không khớp hợp đồng | Đối chiếu mô hình với contract và implementation |
-| Môi trường test | DNS, credential, runner hoặc mạng lỗi | Kiểm tra cấu hình và khả năng kết nối |
+| Application logic | Wrong callback status mapping | Check rules, unit tests, and input data |
+| Adapter | Wrong header generated or response parsed poorly | Check requests/responses and contract tests |
+| Internal real service | Wrong transaction or broker config | Check service logs, data, and infrastructure |
+| Sandbox/vendor | Quota, sandbox outage, or changed sample data | Check vendor status and documentation |
+| Simulation | Stub or fake mismatches contract | Compare model against contract and implementation |
+| Test environment | DNS, credential, runner, or network failure | Check configuration and connectivity |
 
-Không nên tự động retry mọi lỗi. Nếu lỗi sản phẩm có thể tái hiện, cần giữ kết quả thất bại. Nếu dịch vụ thử nghiệm không sẵn sàng, có thể đánh dấu blocked hoặc infrastructure failure theo quy trình. Nếu mô phỏng sai, sửa mô hình và đánh giá lại các kết quả đã dựa trên nó.
+Do not automatically retry every failure. If a product defect is reproducible, keep the failing result. If a test service is unavailable, mark as blocked or infrastructure failure per process. If a simulation is wrong, fix the model and re-evaluate results built upon it.
 
-## 13. Quản lý thay đổi của sandbox và mô phỏng
+## 13. Managing Changes to Sandboxes and Simulations
 
-Sandbox, hợp đồng và mô hình mô phỏng có thể thay đổi theo thời gian. Nếu không quản lý phiên bản, test có thể thất bại hoặc đạt vì môi trường đã thay đổi mà nhóm không nhận biết.
+Sandboxes, contracts, and simulation models can change over time. Without version management, tests can fail or pass because the environment changed unnoticed.
 
-### 13.1. Theo dõi phiên bản và cấu hình
+### 13.1. Tracking Versions and Configuration
 
-Ghi phiên bản API, ngày cập nhật tài liệu, cấu hình endpoint, phiên bản image hoặc fixture mô phỏng. Khi nhà cung cấp thay đổi sandbox, chạy contract test và đánh giá tác động đến bộ test.
+Record API versions, documentation update dates, endpoint configuration, image versions, or simulation fixtures. When a vendor alters a sandbox, run contract tests and assess impact on test suites.
 
-### 13.2. Đồng bộ mô phỏng với hợp đồng
+### 13.2. Synchronizing Simulations with Contracts
 
-Mô hình cần được xem xét khi:
+Models must be reviewed when:
 
-- Schema request/response thay đổi.
-- Có mã lỗi hoặc trạng thái mới.
-- Trường bắt buộc hoặc quy tắc xác thực thay đổi.
-- Hành vi retry, timeout hoặc callback thay đổi.
-- Nhà cung cấp cập nhật phiên bản API.
+- Request/response schemas change.
+- New error codes or statuses are introduced.
+- Required fields or validation rules change.
+- Retry, timeout, or callback behavior changes.
+- Vendors update API versions.
 
-Nên có test xác minh mô hình phản ánh hợp đồng được phê duyệt. Không để mock trở thành nguồn sự thật duy nhất về hành vi của provider.
+Have tests verify that models reflect approved contracts. Never let mocks become the sole source of truth for provider behavior.
 
-### 13.3. Quản lý dữ liệu mô phỏng
+### 13.3. Managing Simulation Data
 
-Fixture cần có tên, mục đích và trạng thái rõ. Ví dụ: `payment-approved`, `payment-declined`, `payment-timeout-after-accept`. Tránh fixture mơ hồ hoặc thay đổi ngầm. Khi một lỗi lịch sử được mô phỏng, giữ lại trường hợp hồi quy có liên kết đến nguyên nhân.
+Fixtures must have clear names, purposes, and states—e.g., `payment-approved`, `payment-declined`, `payment-timeout-after-accept`. Avoid vague fixtures or silent edits. When a historical bug is simulated, retain a regression case linked to the root cause.
 
-### 13.4. Kiểm tra định kỳ với hệ thống thật
+### 13.4. Periodic Checks Against Real Systems
 
-Ngay cả khi phần lớn test dùng mô phỏng, vẫn cần một tập kiểm tra hợp đồng hoặc tích hợp định kỳ với sandbox/dịch vụ thật để phát hiện drift. Tần suất phụ thuộc mức độ thay đổi và hậu quả của sai lệch.
+Even when most tests use simulation, maintain periodic contract or integration checks against sandboxes/real services to detect drift. Frequency depends on change rate and mismatch severity.
 
-## 14. Quy trình quyết định và triển khai
+## 14. Decision and Implementation Workflow
 
-Nhóm có thể dùng quy trình sau cho mỗi phụ thuộc quan trọng:
+Teams can follow this workflow for each critical dependency:
 
-1. **Mô tả mục tiêu:** viết câu hỏi kiểm thử và kết quả cần chứng minh.
-2. **Phân tích rủi ro:** xác định hậu quả nếu bỏ sót, dữ liệu và tác dụng phụ liên quan.
-3. **Liệt kê đặc tính cần thực:** giao thức, trạng thái, bảo mật, hiệu năng, đồng thời hoặc vận hành.
-4. **Đánh giá lựa chọn:** dịch vụ thật, sandbox và mô phỏng có hỗ trợ đặc tính nào?
-5. **Chọn mức cho từng tầng:** không nhất thiết một phụ thuộc dùng cùng một lựa chọn trong mọi test.
-6. **Thiết kế dữ liệu và quyền:** chuẩn bị tài khoản, credential, namespace, quota và cleanup.
-7. **Viết test và oracle:** xác định kết quả quan sát được, bằng chứng và điều kiện thất bại.
-8. **Xác minh hợp đồng:** đối chiếu sandbox/mô phỏng với tài liệu và provider khi cần.
-9. **Chạy thử và phân loại lỗi:** bảo đảm có thể phân biệt lỗi sản phẩm, phụ thuộc và môi trường.
-10. **Ghi giới hạn:** nêu rõ thành phần thật, sandbox, mô phỏng và rủi ro chưa được kiểm tra.
-11. **Rà soát định kỳ:** cập nhật khi hợp đồng, nhà cung cấp, dữ liệu hoặc kiến trúc thay đổi.
+1. **Describe objective:** write down the test question and what needs to be proven.
+2. **Analyze risk:** identify consequences if missed, associated data, and side effects.
+3. **List traits requiring realism:** protocol, state, security, performance, concurrency, or operations.
+4. **Evaluate options:** which traits do real services, sandboxes, and simulations support?
+5. **Select level per layer:** a single dependency need not use the same option in every test.
+6. **Design data and permissions:** prepare accounts, credentials, namespaces, quotas, and cleanup.
+7. **Write tests and oracles:** define observable results, evidence, and failure criteria.
+8. **Verify contract:** reconcile sandboxes/simulations with documentation and providers as needed.
+9. **Dry-run and classify failures:** ensure product, dependency, and environment failures are distinguishable.
+10. **Document limits:** explicitly state real components, sandboxes, simulations, and untested risks.
+11. **Review periodically:** update when contracts, vendors, data, or architectures change.
 
-### 14.1. Mẫu quyết định cho một phụ thuộc
+### 14.1. Dependency Decision Template
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| Tên phụ thuộc | Dịch vụ hoặc thành phần cần kiểm tra |
-| Mục tiêu | Hành vi hoặc thuộc tính cần chứng minh |
-| Tầng kiểm thử | Unit, contract, integration, system hoặc E2E |
-| Lựa chọn | Real, sandbox hoặc simulated |
-| Lý do | Vì sao lựa chọn này đủ bằng chứng và phù hợp chi phí |
-| Dữ liệu/quyền | Nguồn dữ liệu, tài khoản, quyền và quota |
-| Bằng chứng | Log, trace, payload, trạng thái hoặc kết quả nghiệp vụ |
-| Giới hạn | Những hành vi chưa được kiểm tra |
-| Chủ sở hữu | Nhóm hoặc người duy trì cấu hình và mô hình |
-| Điều kiện rà soát | Thay đổi API, nhà cung cấp, kiến trúc hoặc mức rủi ro |
+| Dependency name | Service or component under test |
+| Objective | Behavior or attribute to prove |
+| Test layer | Unit, contract, integration, system, or E2E |
+| Choice | Real, sandbox, or simulated |
+| Rationale | Why this option gives sufficient evidence at appropriate cost |
+| Data/permissions | Data source, accounts, permissions, and quotas |
+| Evidence | Logs, traces, payloads, state, or business outcome |
+| Limitations | Behaviors not yet verified |
+| Owner | Team or individual maintaining configuration and models |
+| Review trigger | API, vendor, architecture, or risk level changes |
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-### 15.1. Dùng dịch vụ thật cho mọi test
+### 15.1. Using Real Services for Every Test
 
-Điều này có thể làm test chậm, tốn tài nguyên, phụ thuộc mạng và khó tạo lỗi hiếm. Hãy dùng dịch vụ thật ở nơi cần bằng chứng tích hợp; kiểm tra logic chi tiết bằng mô phỏng khi phù hợp.
+This can make tests slow, resource-heavy, network-dependent, and unable to easily trigger rare errors. Use real services where integration evidence is needed; test detailed logic with simulation where appropriate.
 
-### 15.2. Dùng mock cho mọi ranh giới
+### 15.2. Using Mocks for Every Boundary
 
-Test có thể đạt dù request sai, chứng thư lỗi hoặc provider thay đổi hợp đồng. Cần contract test và integration test với sandbox hoặc dịch vụ thật cho ranh giới quan trọng.
+Tests may pass despite malformed requests, broken certificates, or changed provider contracts. Maintain contract tests and integration tests against sandboxes or real services for critical boundaries.
 
-### 15.3. Coi sandbox tương đương production
+### 15.3. Treating Sandboxes as Equivalent to Production
 
-Sandbox có thể thiếu tính năng, dữ liệu, quota hoặc cơ chế bảo mật. Báo cáo cần nêu rõ giới hạn và không suy rộng kết quả ngoài phạm vi.
+Sandboxes may lack features, data, quotas, or security mechanisms. Reports must state limits and avoid extrapolating results beyond scope.
 
-### 15.4. Mô phỏng quá đơn giản
+### 15.4. Oversimplified Simulations
 
-Một stub chỉ trả `success` không phản ánh trạng thái, lỗi, callback, retry hoặc tác dụng phụ. Mô hình cần đủ cho mục tiêu và được đối chiếu với hợp đồng.
+A stub returning only `success` does not reflect states, errors, callbacks, retries, or side effects. Models must suffice for the objective and align with contracts.
 
-### 15.5. Không quản lý dữ liệu và trạng thái
+### 15.5. Failing to Manage Data and State
 
-Tài khoản hoặc dữ liệu dùng chung có thể làm test ảnh hưởng lẫn nhau. Tạo dữ liệu riêng, định danh theo lần chạy và cleanup có kiểm soát.
+Shared accounts or data cause tests to interfere with one another. Create isolated data tagged by run and perform controlled cleanup.
 
-### 15.6. Retry mà không kiểm tra tác dụng phụ
+### 15.6. Retrying Without Checking Side Effects
 
-Chạy lại có thể tạo giao dịch, gửi email hoặc phát thông điệp trùng. Xác minh idempotency và trạng thái trước khi thử lại.
+Reruns can create duplicate transactions, send duplicate emails, or emit duplicate messages. Verify idempotency and state before retrying.
 
-### 15.7. Không ghi rõ phạm vi đã kiểm tra
+### 15.7. Failing to State Tested Scope
 
-Nếu báo cáo chỉ ghi “tích hợp thanh toán đạt”, người đọc không biết test dùng sandbox hay mock, trạng thái nào được hỗ trợ và nhánh nào chưa kiểm tra. Ghi rõ loại phụ thuộc, phiên bản và giới hạn.
+If a report simply reads "payment integration passed," readers do not know whether tests used a sandbox or mock, which states were supported, or which branches went untested. Clearly record dependency type, version, and limitations.
 
-### 15.8. Không cập nhật mô phỏng khi hợp đồng thay đổi
+### 15.8. Failing to Update Simulations When Contracts Change
 
-Mock cũ có thể khiến test đạt trong khi provider không còn chấp nhận request. Liên kết mô phỏng với contract test và rà soát khi có thay đổi.
+Stale mocks can let tests pass while the provider rejects real requests. Link simulations to contract tests and review whenever changes occur.
 
-## 16. Danh sách rà soát khi lựa chọn dịch vụ
+## 16. Service Selection Review Checklist
 
-Trước khi quyết định dùng dịch vụ thật, sandbox hay mô phỏng, hãy kiểm tra:
+Before deciding to use a real service, sandbox, or simulation, check:
 
-- [ ] Mục tiêu kiểm thử và hành vi cần chứng minh được mô tả rõ.
-- [ ] Phụ thuộc và ranh giới hệ thống được xác định.
-- [ ] Các đặc tính cần thực được liệt kê: giao thức, dữ liệu, lỗi, bảo mật, tải hoặc vận hành.
-- [ ] Lựa chọn real/sandbox/simulated phù hợp với câu hỏi và rủi ro.
-- [ ] Mức độ trung thực và giới hạn của môi trường được hiểu rõ.
-- [ ] Dữ liệu, tài khoản, credential và quota được quản lý.
-- [ ] Có cơ chế ngăn gọi nhầm production hoặc tạo tác dụng phụ thật.
-- [ ] Test có thể tái lập và dọn dẹp trạng thái.
-- [ ] Contract/integration test bảo vệ ranh giới quan trọng.
-- [ ] Mô phỏng có hợp đồng và được cập nhật khi provider thay đổi.
-- [ ] Lỗi sản phẩm được phân biệt với lỗi sandbox, mô phỏng và môi trường.
-- [ ] Kết quả có bằng chứng và giới hạn được ghi rõ.
-- [ ] Có chủ sở hữu và chu kỳ rà soát cho từng phụ thuộc quan trọng.
+- [ ] Test objective and behavior to prove are clearly described.
+- [ ] Dependencies and system boundaries are identified.
+- [ ] Traits requiring realism are listed: protocol, data, errors, security, load, or operations.
+- [ ] Choice of real/sandbox/simulated aligns with the question and risk.
+- [ ] Environment fidelity and limitations are clearly understood.
+- [ ] Data, accounts, credentials, and quotas are managed.
+- [ ] Safeguards prevent accidentally calling production or causing real side effects.
+- [ ] Tests are reproducible and clean up state.
+- [ ] Contract/integration tests protect critical boundaries.
+- [ ] Simulations have contracts and are updated when providers change.
+- [ ] Product defects are distinguished from sandbox, simulation, and environment errors.
+- [ ] Results include evidence and explicitly documented limitations.
+- [ ] Owners and review cycles exist for each critical dependency.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Lựa chọn dịch vụ thật, sandbox hay mô phỏng phải dựa trên mục tiêu kiểm thử và rủi ro cần xác minh. Dịch vụ thật trong môi trường kiểm thử cung cấp bằng chứng về implementation, cấu hình và hành vi tích hợp; sandbox giúp kiểm tra giao tiếp với nhà cung cấp trong phạm vi thử nghiệm; mô phỏng cho phép điều khiển logic, dữ liệu và tình huống lỗi để test nhanh và tái lập.
+Choosing real services, sandboxes, or simulations must be grounded in test objectives and risks to verify. Real services in a test environment provide evidence on implementation, configuration, and integration behavior; sandboxes verify vendor communication within test boundaries; simulations enable precise control over logic, data, and error scenarios for fast, repeatable tests.
 
-Không lựa chọn nào tự bao phủ mọi khía cạnh. Một chiến lược hiệu quả kết hợp mô phỏng ở nơi cần kiểm soát, sandbox ở ranh giới đối tác và dịch vụ thật ở nơi cần xác minh implementation hoặc hạ tầng. Nhóm phải quản lý dữ liệu, quyền, quota và tác dụng phụ; duy trì contract test; đồng thời báo cáo chính xác phần đã kiểm tra và giới hạn còn lại. Nhờ đó, kết quả kiểm thử vừa có thể lặp lại vừa phản ánh đúng mức độ tin cậy mà môi trường thực sự cung cấp.
+No single option covers every aspect alone. An effective strategy combines simulation where control is needed, sandboxes at partner boundaries, and real services where implementation or infrastructure verification is required. Teams must manage data, permissions, quotas, and side effects; maintain contract tests; and report accurately what was tested alongside remaining limits. This ensures test results are both repeatable and true reflections of the confidence the environment actually provides.

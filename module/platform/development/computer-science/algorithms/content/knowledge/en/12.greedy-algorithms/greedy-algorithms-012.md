@@ -1,91 +1,91 @@
-# Phân biệt có chứng minh tối ưu với kinh nghiệm chọn tốt
+# Distinguishing Proved Optimality from Good Heuristics
 
-Trong thiết kế **thuật toán tham lam (greedy algorithms)**, chúng ta thường liên tục chọn một phương án có vẻ tốt nhất **ngay tại thời điểm hiện tại**: chọn công việc kết thúc sớm nhất, lấy đồng tiền mệnh giá lớn nhất, lấy vật có giá trị trên khối lượng cao nhất, hay chọn cạnh có trọng số nhỏ nhất.
+When designing **greedy algorithms**, we repeatedly pick an option that looks best **right at the current moment**: picking the earliest-finishing job, taking the largest coin denomination, picking the item with the highest value per unit weight, or choosing the lightest edge.
 
-Những quy tắc ấy có thể đơn giản, nhanh và đạt kết quả tốt trong nhiều thử nghiệm. Nhưng một chiến lược “có vẻ hợp lý”, “đã chạy đúng vài bộ dữ liệu” hoặc “luôn chọn phương án tốt nhất cục bộ” **không mặc nhiên tạo lời giải tối ưu toàn cục**. Cần phân biệt ba cấp độ kết luận:
+Such rules can be simple, fast, and perform well across many experiments. Yet a strategy that "sounds plausible," "passed several test datasets," or "always makes the locally best choice" **does not automatically produce a globally optimal solution**. Three conclusion levels must be distinguished:
 
-1. **Tối ưu có chứng minh:** với mọi đầu vào thỏa đúng các giả thiết, chiến lược trả về lời giải hợp lệ đạt đúng giá trị mục tiêu tối ưu.
-2. **Có bảo đảm gần tối ưu:** có chứng minh một tỷ lệ hoặc sai lệch so với tối ưu, nhưng không nhất thiết đạt tối ưu tuyệt đối.
-3. **Kinh nghiệm chọn tốt (heuristic):** được lựa chọn vì trực giác hoặc hiệu năng quan sát được; có thể hữu ích, nhưng chưa có bằng chứng đạt tối ưu hoặc một mức xấp xỉ cho toàn bộ lớp đầu vào đang xét.
+1. **Proved optimal:** for all inputs satisfying the exact assumptions, the strategy returns a valid solution achieving the exact optimal objective value.
+2. **Near-optimal with guarantee:** there is a proved ratio or bound relative to the optimum, though exact optimality is not always achieved.
+3. **Good heuristic:** chosen for intuition or observed empirical performance; can be useful, yet lacks a proof of optimality or an approximation guarantee across the entire input class under consideration.
 
-Bài học thuộc nhóm **Tham lam** trong Computer Science Algorithms. Trọng tâm không phải học thuộc các “mẹo tham lam”, mà là học cách **xác định điều kiện áp dụng, chứng minh hoặc bác bỏ quy tắc chọn**, tìm phản ví dụ nhỏ và diễn giải chính xác mức bảo đảm của kết quả.
+This lesson belongs to **Greedy Algorithms** in Computer Science Algorithms. The focus is not memorizing "greedy tricks," but learning how to **identify applicability conditions, prove or refute a selection rule**, construct small counterexamples, and accurately state the guarantee level of a result.
 
-## 1. Thế nào là một lời giải tối ưu?
+## 1. What Is an Optimal Solution?
 
-Một bài toán tối ưu hóa gồm:
+An optimization problem consists of:
 
-- **Đầu vào** và các ràng buộc hợp lệ.
-- **Tập phương án khả thi:** mọi lời giải thỏa tất cả điều kiện.
-- **Hàm mục tiêu:** giá trị muốn tối đa hóa hoặc tối thiểu hóa.
-- **Đáp án tối ưu:** một phương án khả thi không kém bất kỳ phương án khả thi nào theo hàm mục tiêu.
+- **Inputs** and validity constraints.
+- **Feasible solution set:** every solution satisfying all conditions.
+- **Objective function:** the quantity to maximize or minimize.
+- **Optimal answer:** a feasible solution no worse than any other feasible solution under the objective function.
 
-Ví dụ: cho những khoảng thời gian của công việc, mỗi công việc có thời gian bắt đầu và kết thúc, cần chọn **nhiều công việc không giao nhau nhất**. Một tập công việc không giao nhau là **khả thi**. Tập có số công việc lớn nhất trong mọi tập khả thi là **tối ưu**.
+For example: given time intervals for jobs, each with start and finish times, select **the maximum number of non-overlapping jobs**. A non-overlapping set of jobs is **feasible**. A set with the greatest number of jobs among all feasible sets is **optimal**.
 
-Nếu một thuật toán trả ra 4 công việc hợp lệ thì ta đã biết nó giải được **điều kiện khả thi**. Nhưng để tuyên bố tối ưu, cần chứng minh **không tồn tại** tập 5 công việc hợp lệ. “Tôi thử vài cách khác và chưa thấy 5” chưa đủ cho một chứng minh tổng quát.
+If an algorithm returns 4 valid jobs, we know it satisfied **feasibility**. Yet to claim optimality, we must prove **no valid set of 5 jobs exists**. "I tried a few other combinations and didn't see 5" is not a general proof.
 
-### Ba khái niệm không được đánh đồng
+### Three Concepts That Must Not Be Conflated
 
-**Tối ưu của kết quả** hỏi: phương án đạt giá trị mục tiêu tốt nhất hay không?
+**Optimality of the result** asks: does the solution achieve the best objective value?
 
-**Độ phức tạp của thuật toán** hỏi: cần bao nhiêu thời gian và bộ nhớ? Một thuật toán O(n log n) có thể cho kết quả sai; một thuật toán quy hoạch động O(n²) vẫn có thể tối ưu. Tốc độ nhanh không thay thế tính đúng đắn.
+**Algorithm complexity** asks: how much time and memory are needed? An O(n log n) algorithm can give wrong answers; an O(n²) dynamic programming algorithm can still be optimal. Speed does not replace correctness.
 
-**Bảo đảm trong trường hợp xấu nhất** hỏi: điều gì được cam kết với mọi đầu vào trong lớp đã mô tả? Thử nghiệm nhanh và đúng trên nhiều mảng chỉ cho bằng chứng thực nghiệm trên những mảng ấy, không phải khẳng định cho mọi mảng.
+**Worst-case guarantee** asks: what is promised across every input in the stated class? Running fast and accurately on many arrays only provides empirical evidence on those arrays, not a guarantee for all arrays.
 
-Với một bài **tối đa hóa** có giá trị tối ưu dương, một thuật toán gần đúng có thể có chứng minh `ALG >= OPT / c` với hằng số `c >= 1`. Đó là **bảo đảm xấp xỉ**, không phải tối ưu tuyệt đối trừ khi c=1 và giả thiết thích hợp. Với bài tối thiểu hóa, hướng bất đẳng thức thường thay đổi, chẳng hạn `ALG <= c * OPT`. Cần quy định rõ dấu và trường hợp OPT=0 trước khi sử dụng tỷ lệ.
+For a **maximization** problem with positive optimum, an approximation algorithm might carry a proof `ALG >= OPT / c` for constant `c >= 1`. That is an **approximation guarantee**, not exact optimality unless c=1 under appropriate assumptions. For minimization, inequality direction typically flips, e.g. `ALG <= c * OPT`. Specify signs and the `OPT=0` edge case before applying ratios.
 
-Một heuristic có thể **tình cờ trả lời giải tối ưu** trên một đầu vào. Điều đó không làm heuristic thành thuật toán tối ưu cho **mọi** đầu vào.
+A heuristic may **happen to return an optimal solution** on a given input. That does not turn the heuristic into an optimal algorithm for **all** inputs.
 
-## 2. Tư duy tham lam là gì và vì sao hấp dẫn?
+## 2. What Is Greedy Thinking and Why Is It Appealing?
 
-Thuật toán tham lam thường lặp lại những thao tác:
+A greedy algorithm typically repeats these steps:
 
-1. Quan sát các lựa chọn còn khả thi.
-2. Chọn một lựa chọn **tốt nhất theo quy tắc cục bộ**.
-3. Cố định lựa chọn hoặc một phần trạng thái.
-4. Thu hẹp bài toán và tiếp tục, thường không quay lui.
+1. Observe remaining feasible choices.
+2. Pick one choice that is **best under a local rule**.
+3. Commit to that choice or part of the state.
+4. Shrink the problem and continue, usually without backtracking.
 
-Ví dụ: chọn công việc có thời điểm kết thúc sớm nhất, sau đó chọn công việc tương thích tiếp theo cũng kết thúc sớm nhất.
+Example: pick the job with the earliest finish time, then pick the next compatible job that also finishes earliest.
 
-Một số lợi điểm của thiết kế tham lam:
-- Quy tắc đơn giản, thuận tiện cho sắp xếp rồi quét.
-- Có thể tiết kiệm thời gian và bộ nhớ so với liệt kê mọi phương án.
-- Có thể xử lý khối dữ liệu lớn khi phép chọn cục bộ rẻ.
-- Khi có cấu trúc toán học thích hợp, **bất biến** và **định lý đổi chỗ** cho phép chứng minh tối ưu ngắn gọn.
+Advantages of greedy design:
+- Simple rules, convenient for sort-then-scan patterns.
+- Can save time and memory compared to enumerating all options.
+- Handles large datasets when local selection is cheap.
+- With suitable mathematical structure, **invariants** and **exchange theorems** allow concise optimality proofs.
 
-Nhưng **quy tắc cục bộ** không chứa sẵn chứng minh về tác động của nó lên tương lai. Một quyết định hấp dẫn ngay bây giờ có thể làm mất nhiều lựa chọn tốt về sau. Chẳng hạn công việc dài bắt đầu sớm có thể chặn nhiều công việc ngắn, hoặc đồng tiền mệnh giá lớn nhất có thể khiến ta cần thêm nhiều đồng tiền nhỏ.
+However, a **local rule** carries no built-in proof of its impact on the future. A tempting decision now can destroy many good options later. For example, a long job starting early can block many short jobs, or the largest coin denomination can force using extra small coins.
 
-### Hai tính chất thường được xét
+### Two Commonly Examined Properties
 
-**Tính lựa chọn tham lam (greedy-choice property):** tồn tại một lời giải tối ưu có thể bắt đầu bằng lựa chọn mà quy tắc tham lam đưa ra. Ta phải chứng minh lựa chọn ấy **an toàn**, tức có thể cố định mà không mất khả năng đạt tối ưu.
+**Greedy-choice property:** there exists an optimal solution that can start with the choice produced by the greedy rule. We must prove that choice is **safe**, i.e., can be locked in without losing the ability to reach an optimum.
 
-**Cấu trúc con tối ưu (optimal substructure):** sau khi cố định lựa chọn an toàn, phần còn lại của một lời giải tối ưu có thể được giải như một bài toán con tối ưu tương ứng.
+**Optimal substructure:** after locking in the safe choice, the remainder of an optimal solution can be solved as an optimal corresponding subproblem.
 
-Cấu trúc con tối ưu **một mình** không đủ để chứng minh một quy tắc tham lam. Nhiều bài toán quy hoạch động có cấu trúc con tối ưu nhưng một lựa chọn cục bộ tùy ý vẫn sai. Cần chứng minh **quy tắc cục bộ cụ thể** là an toàn.
+Optimal substructure **alone** is insufficient to prove a greedy rule. Many dynamic programming problems have optimal substructure yet arbitrary local choices fail. You must prove the **specific local rule** is safe.
 
-## 3. Ví dụ tối ưu có chứng minh: chọn nhiều công việc không giao nhau nhất
+## 3. Example of Proved Optimality: Selecting Maximum Non-Overlapping Jobs
 
-### 3.1. Phát biểu chính xác
+### 3.1. Exact Problem Statement
 
-Có n công việc; mỗi công việc là một khoảng **nửa mở** `[start,end)` với `start < end`. Hai công việc có thể được chọn cùng nhau nếu **không có thời gian giao nhau**. Vì là đoạn nửa mở, công việc kết thúc lúc t và công việc khác bắt đầu lúc t là tương thích.
+Given n jobs; each job is a **half-open** interval `[start,end)` with `start < end`. Two jobs can be chosen together if they have **no overlapping time**. Because intervals are half-open, a job ending at t and another starting at t are compatible.
 
-Giả sử:
-- Mỗi công việc có **giá trị như nhau là 1**.
-- Không có ràng buộc thêm như nhân sự, nhóm, chi phí hay thời hạn phức tạp.
-- Mục tiêu là **tối đa số công việc** được chọn, không phải tổng thời lượng hay tổng tiền thưởng.
-- Cho phép sắp xếp lại các công việc theo thời gian kết thúc.
+Assume:
+- Every job has **equal value 1**.
+- No extra constraints such as staffing, groups, costs, or complex deadlines.
+- The objective is **maximizing the count of selected jobs**, not total duration or total bonus.
+- Reordering jobs by finish time is permitted.
 
-Đây là bài **interval scheduling** không trọng số. Với đúng các giả thiết này, quy tắc tham lam **chọn công việc kết thúc sớm nhất còn tương thích** là tối ưu.
+This is unweighted **interval scheduling**. Under these exact assumptions, the greedy rule **pick the earliest-finishing compatible job** is optimal.
 
-### 3.2. Thuật toán
+### 3.2. Algorithm
 
-1. Sắp các công việc theo **thời điểm kết thúc tăng dần**.
-2. Đặt thời điểm kết thúc công việc đã chọn gần nhất là `lastEnd` đủ nhỏ.
-3. Duyệt từ trái sang phải. Nếu `job.start >= lastEnd`, chọn công việc và cập nhật `lastEnd=job.end`. Nếu không, bỏ qua.
-4. Trả danh sách đã chọn.
+1. Sort jobs by **finish time ascending**.
+2. Initialize the latest finish time of a selected job `lastEnd` sufficiently small.
+3. Scan left to right. If `job.start >= lastEnd`, select the job and update `lastEnd=job.end`. Otherwise, skip.
+4. Return the selected list.
 
-Ví dụ:
+Example:
 
-| Công việc | Khoảng nửa mở |
+| Job | Half-open interval |
 | --- | --- |
 | A | [1,3) |
 | B | [2,5) |
@@ -96,75 +96,75 @@ Ví dụ:
 | G | [6,8) |
 | H | [8,10) |
 
-Thứ tự kết thúc là **A (3), C (4), B (5), E (6), D (7), G (8), F (9), H (10)**.
+Finish order is **A (3), C (4), B (5), E (6), D (7), G (8), F (9), H (10)**.
 
-Quét lần lượt:
-- Chọn **A [1,3)**; `lastEnd=3`.
-- Chọn **C [3,4)**; `lastEnd=4`.
-- B bắt đầu lúc 2, nhỏ hơn 4 → bỏ.
-- Chọn **E [4,6)**; `lastEnd=6`.
-- D bắt đầu lúc 0 → bỏ.
-- Chọn **G [6,8)**; `lastEnd=8`.
-- F bắt đầu lúc 5 → bỏ.
-- Chọn **H [8,10)**; `lastEnd=10`.
+Scan sequentially:
+- Select **A [1,3)**; `lastEnd=3`.
+- Select **C [3,4)**; `lastEnd=4`.
+- B starts at 2, less than 4 → skip.
+- Select **E [4,6)**; `lastEnd=6`.
+- D starts at 0 → skip.
+- Select **G [6,8)**; `lastEnd=8`.
+- F starts at 5 → skip.
+- Select **H [8,10)**; `lastEnd=10`.
 
-Thu được **[A,C,E,G,H]**, tổng **5 công việc**. Điều quan trọng: thuật toán không chỉ “chạy đúng ví dụ”, mà có **chứng minh tối ưu tổng quát** ở phần sau.
+We get **[A,C,E,G,H]**, totaling **5 jobs**. Importantly, the algorithm does not merely "work on the example"; it has a **general optimality proof** below.
 
-### 3.3. Chứng minh bằng lập luận đổi chỗ (exchange argument)
+### 3.3. Proof via Exchange Argument
 
-Xét tập các công việc còn khả thi tại một bước, sau thời điểm kết thúc đã cố định từ các bước trước. Gọi **g** là công việc tương thích **kết thúc sớm nhất** mà tham lam chọn.
+Consider the remaining feasible jobs at a step, after the finish time fixed by prior steps. Let **g** be the earliest-finishing compatible job chosen by greedy.
 
-Chọn một lời giải tối ưu **O** cho phần bài toán còn lại. Nếu O đã chứa g ở vị trí đầu, không cần sửa. Nếu không, gọi **o** là công việc bắt đầu đầu tiên theo thứ tự thời gian trong O.
+Pick an optimal solution **O** for the remaining problem. If O already has g in the first position, no edit is needed. Otherwise, let **o** be the chronologically first job in O.
 
-Vì g kết thúc sớm nhất trong mọi công việc còn tương thích:
+Because g finishes earliest among all compatible jobs:
 \[
 finish(g) \le finish(o).
 \]
 
-Ta thay **o bằng g** trong O. Tất cả công việc khác của O bắt đầu **không sớm hơn finish(o)** vì O khả thi, nên chúng cũng bắt đầu không sớm hơn finish(g). Như vậy chúng **vẫn tương thích** với g.
+Replace **o with g** in O. All other jobs in O start **no earlier than finish(o)** since O is feasible, so they also start no earlier than finish(g). Thus they **remain compatible** with g.
 
-Việc thay thế:
-- Không làm tăng số công việc được chọn: vẫn **đúng một** công việc thay cho một công việc.
-- Không phá tính khả thi.
-- Không làm giảm giá trị mục tiêu: mỗi công việc đều có trọng số 1, nên số công việc giữ nguyên.
+The replacement:
+- Does not change the selected count: still **one** job replacing one job.
+- Does not break feasibility.
+- Does not reduce the objective value: every job has weight 1, so the count is unchanged.
 
-Vì thế tồn tại **ít nhất một lời giải tối ưu** bắt đầu bằng **g**. Đây chính là **tính lựa chọn tham lam** được chứng minh, không phải giả định.
+Hence there exists **at least one optimal solution** starting with **g**. That is the **greedy-choice property** proved, not assumed.
 
-Sau khi chọn g, phần còn lại là bài toán cùng dạng chỉ trên các công việc có `start >= finish(g)`. Áp dụng lập luận tương tự một cách quy nạp, các lựa chọn tiếp theo cũng an toàn. Do đó toàn bộ thuật toán trả **số công việc tối đa**.
+After selecting g, the remainder is an identical problem on jobs with `start >= finish(g)`. Applying the same argument inductively, subsequent choices are also safe. Therefore the overall algorithm returns the **maximum job count**.
 
-**Chú ý:** chứng minh này không nói g xuất hiện trong *mọi* lời giải tối ưu; chỉ cần chứng minh có **một** lời giải tối ưu tương thích với lựa chọn g. Đó là đủ cho việc cố định lựa chọn tham lam.
+**Note:** this proof does not say g appears in *every* optimal solution; proving there is **one** optimal solution compatible with g suffices to lock in the greedy choice.
 
-### 3.4. Độ phức tạp
+### 3.4. Complexity
 
-Với n công việc:
-- Sắp theo thời gian kết thúc: **O(n log n)**.
-- Quét chọn tương thích: **O(n)**.
-- Tổng: **O(n log n)**; nếu đầu vào đã được đảm bảo sắp theo end, lượt quét chỉ O(n).
+For n jobs:
+- Sorting by finish time: **O(n log n)**.
+- Compatibility scan: **O(n)**.
+- Total: **O(n log n)**; if input is guaranteed already sorted by end, the scan is just O(n).
 
-Bộ nhớ tùy cách cài: nếu tạo danh sách các công việc được chọn, đầu ra tối đa O(n); nếu copy danh sách trước khi sort, bản sao cũng O(n). Không được gọi toàn bộ ví dụ là O(1) bộ nhớ chỉ vì phép lựa chọn quét cần vài biến.
+Memory depends on implementation: building a selected-jobs list takes up to O(n) output space; copying the list before sorting also takes O(n). Do not call the whole example O(1) space just because the scan check uses a couple of variables.
 
-## 4. Phản ví dụ: “chọn công việc ngắn nhất” không tối ưu
+## 4. Counterexample: "Shortest Job First" Is Not Optimal
 
-Một trực giác khác: **công việc càng ngắn càng ít chiếm thời gian**, nên cứ chọn công việc có **thời lượng nhỏ nhất** còn tương thích. Nghe hợp lý, nhưng sai với mục tiêu **tối đa số công việc không giao nhau**.
+Another intuition: **shorter jobs consume less time**, so pick the compatible job with the **smallest duration**. Sounds plausible, yet fails for **maximizing non-overlapping job count**.
 
-Chỉ cần ba công việc:
+Only three jobs are needed:
 
 ~~~text
-L = [0,3)   (độ dài 3)
-M = [3,6)   (độ dài 3)
-S = [2,4)   (độ dài 2)
+L = [0,3)   (length 3)
+M = [3,6)   (length 3)
+S = [2,4)   (length 2)
 ~~~
 
-Quy tắc **thời lượng ngắn nhất trước**:
-1. Chọn S vì độ dài 2 là nhỏ nhất.
-2. S giao với L trên [2,3) và giao với M trên [3,4).
-3. Không chọn thêm được L hoặc M. Kết quả **1** công việc.
+**Shortest duration first** rule:
+1. Pick S because length 2 is smallest.
+2. S overlaps L on [2,3) and M on [3,4).
+3. Neither L nor M can be added. Result **1** job.
 
-Nhưng chọn **L rồi M** hoàn toàn khả thi, vì L kết thúc tại 3 và M bắt đầu tại 3. Kết quả **2** công việc, lớn hơn 1.
+Yet picking **L then M** is completely feasible, since L ends at 3 and M starts at 3. Result **2** jobs, greater than 1.
 
-Vậy ví dụ này **bác bỏ mệnh đề** “chọn công việc ngắn nhất trước luôn tối ưu”. Chỉ cần **một phản ví dụ hợp lệ** là đủ để bác bỏ khẳng định với **mọi** đầu vào.
+Thus this example **refutes the claim** "shortest job first is always optimal." Just **one valid counterexample** suffices to disprove a claim for **all** inputs.
 
-### Phản ví dụ khác: chọn bắt đầu sớm nhất
+### Another Counterexample: Earliest Start First
 
 ~~~text
 X = [0,10)
@@ -173,177 +173,177 @@ Z = [2,3)
 W = [3,4)
 ~~~
 
-Chọn **bắt đầu sớm nhất** sẽ lấy X và chỉ được 1 công việc. Chọn Y, Z, W được **3 công việc**, tốt hơn. Bởi vậy “bắt đầu sớm” không tương đương “để lại nhiều cơ hội” — cần chứng minh một **thuộc tính có liên quan trực tiếp đến khả năng chọn tiếp**. Thời điểm **kết thúc sớm nhất** có thuộc tính ấy, còn thời điểm bắt đầu sớm nhất thì không.
+Picking **earliest start** takes X and gets only 1 job. Picking Y, Z, W gets **3 jobs**, which is better. Thus "starting early" does not equal "leaving more opportunities" — you must prove a **property directly tied to future selection ability**. **Earliest finish** has that property, whereas earliest start does not.
 
-### Vì sao hai heuristics có thể vẫn chạy tốt trên nhiều dữ liệu?
+### Why Can Two Heuristics Still Perform Well on Many Datasets?
 
-Nếu dữ liệu tình cờ có các công việc ngắn cũng kết thúc sớm, hai quy tắc có thể cho cùng kết quả. Một heuristic có thể thường đạt giá trị gần tối ưu trên phân bố dữ liệu quen thuộc. Điều đó là **thông tin thực nghiệm**, không khôi phục một chứng minh tổng quát đã bị phản ví dụ bác bỏ.
+If a dataset happens to have short jobs that also finish early, both rules may match. A heuristic may often approach optimal on familiar data distributions. That is **empirical observation**, not a restoration of a general proof refuted by a counterexample.
 
-Nếu thay đổi mục tiêu, ví dụ **tối thiểu tổng thời lượng của đúng k công việc**, hoặc thêm giới hạn số công việc cần chọn, phân tích phải thay đổi. Không thể dùng chứng minh của bài chọn **nhiều công việc nhất, không trọng số** cho một bài khác.
+If the objective changes—say **minimizing total duration of exactly k jobs**, or adding a job-count cap—the analysis must change. You cannot transfer a proof for **maximum unweighted count** to a different problem.
 
-## 5. Phản ví dụ kinh điển: đổi tiền bằng đồng lớn nhất trước
+## 5. Classic Counterexample: Coin Change by Largest Coin First
 
-Bài toán: có các đồng tiền với mệnh giá thuộc một tập số nguyên dương; được dùng mỗi mệnh giá **không giới hạn số lượng**. Với số tiền `amount`, cần dùng **ít đồng tiền nhất** để tạo đúng amount.
+Problem: given coin denominations in a positive integer set, with **unlimited supply** of each denomination. For target `amount`, use the **fewest coins** to sum exactly to `amount`.
 
-Một heuristic dễ nghĩ tới:
-1. Lấy mệnh giá lớn nhất không vượt số tiền còn thiếu.
-2. Trừ mệnh giá đó.
-3. Lặp lại đến khi đủ tiền hoặc không thể tiếp tục.
+An intuitive heuristic:
+1. Take the largest denomination not exceeding the remaining amount.
+2. Subtract that denomination.
+3. Repeat until the amount is met or no progress is possible.
 
-**Đây là quy tắc tham lam theo mệnh giá lớn nhất.** Nó có thể tối ưu trên một số hệ mệnh giá cụ thể, nhưng **không tối ưu cho mọi hệ mệnh giá**.
+**This is the largest-denomination-first greedy rule.** It can be optimal on specific coin systems, yet **is not optimal for all coin systems**.
 
-### Phản ví dụ tối thiểu, dễ kiểm tra
+### Minimal, Easy-to-Check Counterexample
 
 ~~~text
-Mệnh giá: [1,3,4]
-Số tiền:  6
+Coins:  [1,3,4]
+Amount: 6
 
-Greedy lớn nhất trước: 4 + 1 + 1 = 6 -> 3 đồng
-Phương án tốt hơn:     3 + 3     = 6 -> 2 đồng
+Largest-first greedy: 4 + 1 + 1 = 6 -> 3 coins
+Better plan:          3 + 3     = 6 -> 2 coins
 ~~~
 
-Chỉ với một bộ dữ liệu, ta đã chứng minh quy tắc “luôn lấy mệnh giá lớn nhất trước” **không có bảo đảm tối ưu tổng quát**.
+With just one dataset, we proved "always pick the largest coin first" **lacks a general optimality guarantee**.
 
-Có thể xác nhận 2 đồng là tối ưu: không có đồng nào trị giá 6, nên không thể trả bằng 1 đồng; hai đồng 3+3 tạo đúng 6. Vậy giá trị tối ưu là 2.
+We can confirm 2 coins is optimal: no coin has value 6, so 1 coin is impossible; two coins 3+3 equal 6. Thus the optimal value is 2.
 
-### Phản ví dụ không tìm ra nghiệm dù nghiệm tồn tại
+### Counterexample Failing to Find a Solution Even When One Exists
 
-Nếu mệnh giá là **[3,4]** và amount=6:
-- Chọn 4 đầu tiên để lại 2; không có đồng nào mệnh giá ≤2, heuristic báo không hoàn thành.
-- Nhưng **3+3=6** là phương án khả thi.
+If denominations are **[3,4]** and amount=6:
+- Picking 4 first leaves 2; no coin has denomination ≤2, so the heuristic reports failure.
+- Yet **3+3=6** is a feasible solution.
 
-Vì vậy greedy không chỉ có thể dùng **nhiều đồng hơn** mà còn có thể **thất bại trong việc tìm phương án có tồn tại**, khi hệ mệnh giá không có đồng 1 hoặc không có cấu trúc phù hợp.
+Thus greedy can not only use **more coins** but also **fail to find an existing solution** when the coin system lacks a 1-coin or suitable structure.
 
-### Vì sao không được suy diễn từ một hệ tiền quen thuộc?
+### Why Not Extrapolate from a Familiar Coin System?
 
-Nhiều hệ mệnh giá được thiết kế để phép lấy đồng lớn nhất trước hoạt động tốt, nhưng tính đúng cần phụ thuộc **tập mệnh giá và ràng buộc cụ thể**. Sự thành công trên một vài số tiền không chứng minh được tính đúng với mọi số tiền. Nếu bài cho một hệ mệnh giá bất kỳ, phải chứng minh hệ đó có thuộc tính cho phép greedy hoặc dùng phương pháp tổng quát khác.
+Many currency systems are designed so largest-first works well, yet correctness depends on the **specific denomination set and constraints**. Succeeding on a few amounts does not prove correctness for all amounts. Given an arbitrary coin system, you must prove the system has properties enabling greedy or use a general method.
 
-Một cách giải có bảo đảm tối ưu cho các số tiền nguyên không âm vừa phải là **quy hoạch động**:
+An approach with guaranteed optimality for moderate non-negative integer amounts is **dynamic programming**:
 
 \[
 dp[s] = 1 + \min_{c\in coins,\,c\le s} dp[s-c],
 \]
 
-với `dp[0]=0` và trạng thái không thể tạo có giá trị vô cùng. Công thức xét **mọi lựa chọn đồng tiền đầu tiên**, không cố định lựa chọn lớn nhất theo trực giác. Sau khi có `dp[amount]`, có thể lưu đồng đã chọn để khôi phục phương án.
+with `dp[0]=0` and unreachable states set to infinity. The recurrence inspects **every first-coin choice**, avoiding locking into the intuitive largest coin. Once `dp[amount]` is found, storing the chosen coin lets us reconstruct the plan.
 
-Độ phức tạp khi duyệt từng số tiền từ 1 đến amount là **O(amount × m)** với m mệnh giá, bộ nhớ O(amount). Đây là chi phí **giả đa thức (pseudo-polynomial)** theo giá trị số tiền; không nên nói nó đa thức theo số bit biểu diễn amount trong mọi trường hợp.
+Iterating over sums from 1 to `amount` takes **O(amount × m)** time with m denominations and O(amount) space. This is **pseudo-polynomial** in the numeric value of `amount`; never claim it is polynomial in the bit-length of `amount` in general.
 
-## 6. Cùng một nguyên tắc tham lam có thể đúng ở bài này, sai ở bài khác
+## 6. The Same Greedy Principle Can Work in One Problem and Fail in Another
 
-### 6.1. Fractional knapsack: chọn mật độ cao nhất là tối ưu
+### 6.1. Fractional Knapsack: Highest Density Is Optimal
 
-Bài có các vật với trọng lượng dương và giá trị không âm, giới hạn sức chứa W. **Được phép lấy một phần của mỗi vật** theo bất kỳ tỷ lệ nào từ 0 đến 1, và giá trị nhận được tỷ lệ tuyến tính với phần trọng lượng lấy. Mục tiêu là tối đa tổng giá trị.
+Items have positive weights and non-negative values, with capacity limit W. **Fractions of each item may be taken** in any ratio from 0 to 1, and gained value scales linearly with the fraction of weight taken. Objective is maximizing total value.
 
-Nếu sắp theo **mật độ giá trị `value/weight` giảm dần** rồi lấy nhiều nhất có thể theo thứ tự đó, lời giải là tối ưu.
+Sorting by **value density `value/weight` descending** and taking as much as possible in that order yields an optimal solution.
 
-**Lập luận đổi chỗ:** giả sử lời giải khả thi lấy một lượng dương từ vật mật độ thấp `d_low`, trong khi vật có mật độ cao hơn `d_high` vẫn còn có thể lấy thêm. Chuyển một lượng trọng lượng `epsilon` từ vật thấp sang vật cao sẽ tăng giá trị thêm `epsilon × (d_high - d_low) > 0`. Vậy trong một lời giải tối ưu không thể xảy ra tình huống bỏ trống cơ hội lấy mật độ cao mà lại lấy mật độ thấp hơn. Điều đó dẫn tới chiến lược chọn mật độ cao trước.
+**Exchange argument:** suppose a feasible solution takes a positive amount from a lower-density item `d_low`, while a higher-density item `d_high` still has room to be taken. Shifting `epsilon` weight from the lower item to the higher item increases value by `epsilon × (d_high - d_low) > 0`. Thus an optimal solution cannot pass up available higher-density mass to take lower-density mass. That leads directly to taking highest density first.
 
-Điều kiện **được phép chia nhỏ vật** là then chốt cho phép ta “đổi một lượng epsilon”. Nếu vật không thể chia, phép đổi có thể không hợp lệ.
+The condition that **items may be split** is critical to shifting `epsilon`. If items cannot be split, that swap may be invalid.
 
-### 6.2. 0/1 knapsack: quy tắc mật độ cao nhất có thể sai
+### 6.2. 0/1 Knapsack: Highest-Density Rule Can Fail
 
-Giả sử sức chứa W=50 và ba vật:
+Suppose capacity W=50 and three items:
 
-| Vật | Trọng lượng | Giá trị | Giá trị / trọng lượng |
+| Item | Weight | Value | Value / weight |
 | --- | ---: | ---: | ---: |
 | A | 10 | 60 | 6 |
 | B | 20 | 100 | 5 |
 | C | 30 | 120 | 4 |
 
-Với quy tắc “mật độ cao nhất trước” trong **0/1 knapsack**:
-- Chọn A (10,60) và B (20,100), tổng trọng lượng 30, giá trị 160.
-- C có trọng lượng 30, không thể thêm vào 20 chỗ còn lại.
-- Tổng chỉ **160**.
+Using "highest density first" in **0/1 knapsack**:
+- Pick A (10,60) and B (20,100), total weight 30, value 160.
+- C weighs 30, unable to fit in the remaining 20 capacity.
+- Total is only **160**.
 
-Nhưng chọn **B+C** có tổng trọng lượng 50 và tổng giá trị **220**, lớn hơn 160. Quy tắc tham lam theo mật độ **không tối ưu** cho bài 0/1 này.
+Yet picking **B+C** uses weight 50 and achieves total value **220**, greater than 160. The density greedy rule is **not optimal** for this 0/1 instance.
 
-Với **fractional knapsack**, có thể chọn A, B và **2/3 vật C**, dùng đủ 50 trọng lượng, đạt giá trị `60+100+80=240`; đây chính là ví dụ mà quy tắc mật độ cao nhất đúng nhờ được chia nhỏ vật.
+In **fractional knapsack**, we can take A, B, and **2/3 of C**, using all 50 weight for value `60+100+80=240`; that is the case where highest density works thanks to splittable items.
 
-Cùng tiêu chí “giá trị trên trọng lượng cao nhất”, nhưng **tập phương án khả thi khác nhau** làm tính đúng đắn đổi hoàn toàn. Vì thế không thể bỏ qua câu “được chia vật hay không” trong đề bài.
+With the exact same "highest value per weight" criterion, **different feasible solution sets** flip correctness completely. Therefore one must never overlook whether items are splittable in the specification.
 
-### 6.3. Các bài có điều kiện tiền đề tương tự
+### 6.3. Problems with Similar Preconditions
 
-Một số thuật toán nổi tiếng sử dụng lựa chọn cục bộ có chứng minh tối ưu **khi đúng tiền điều kiện**:
+Several famous algorithms rely on local choices with proved optimality **when preconditions hold**:
 
-- **Kruskal** chọn cạnh nhẹ nhất không tạo chu trình để xây cây khung nhỏ nhất trong đồ thị vô hướng có trọng số; chứng minh dựa trên tính chất lát cắt và phép đổi cạnh.
-- **Dijkstra** chọn đỉnh chưa chốt có khoảng cách tạm thời nhỏ nhất; bảo đảm đúng đường đi ngắn nhất khi trọng số cạnh **không âm** theo giả thiết chuẩn.
-- **Huffman** lặp lại việc ghép hai trọng số/tần suất nhỏ nhất để xây mã tiền tố có tổng độ dài có trọng số tối ưu trong mô hình phù hợp.
+- **Kruskal** picks the lightest acyclic edge to build a minimum spanning tree in an undirected weighted graph; proved via the cut property and edge exchange.
+- **Dijkstra** settles the unsettled vertex with smallest tentative distance; guaranteed optimal shortest paths when edge weights are **non-negative** under standard assumptions.
+- **Huffman** repeatedly merges the two smallest weights/frequencies to build a prefix code with optimal weighted length in the right model.
 
-Không được hiểu rằng mọi quy tắc “nhỏ nhất trước” đều đúng, hoặc điều kiện của một thuật toán này tự chuyển sang thuật toán khác. Trong mỗi bài phải xem **hàm mục tiêu, tập nghiệm khả thi và lập luận đổi chỗ/bất biến riêng**.
+Never think every "smallest first" rule is right, or that one algorithm's preconditions carry over automatically to another. In every problem, check the **objective function, feasible set, and specific exchange/invariant argument**.
 
-## 7. Cách chứng minh một thuật toán tham lam thực sự tối ưu
+## 7. How to Prove a Greedy Algorithm Is Truly Optimal
 
-Một khung suy luận hữu ích:
+A helpful reasoning framework:
 
-### Bước 1 — Định nghĩa chính xác dữ liệu, tính khả thi và mục tiêu
+### Step 1 — Define Inputs, Feasibility, and Objective Precisely
 
-Ghi rõ cách đánh chỉ số, có cho phép trùng, có cho phép chia nhỏ hay không, khoảng đóng hay nửa mở, mỗi lựa chọn có trọng số hay bằng nhau, và bài cần tối đa hay tối thiểu.
+State indexing, whether duplicates are allowed, whether splitting is allowed, closed vs. half-open intervals, weighted vs. equal choices, and whether the goal is min or max.
 
-Chỉ một thay đổi nhỏ trong hợp đồng có thể phá hỏng chứng minh. Với lịch công việc, “tối đa số công việc” và “tối đa tổng lợi ích” là hai mục tiêu khác nhau.
+A tiny contract change can shatter a proof. For job schedules, "most jobs" and "most total profit" are distinct objectives.
 
-### Bước 2 — Phát biểu quy tắc chọn dưới dạng toán học
+### Step 2 — State the Selection Rule Mathematically
 
-Ví dụ: “chọn công việc tương thích có **finish nhỏ nhất**”, không nói mơ hồ “chọn công việc tốt nhất”. Nếu có nhiều công việc cùng finish, phải quy định có thể chọn bất kỳ hay cần một quy tắc phá hòa cụ thể.
+For example: "pick the compatible job with the **smallest finish**," not a vague "pick the best job." If ties on finish occur, specify whether any tied job works or a specific tie-breaker is needed.
 
-Một quy tắc phải đủ rõ để áp dụng cho mọi trạng thái hợp lệ và được cài bằng điều kiện xác định.
+A rule must be crisp enough to apply at every valid state and implement deterministically.
 
-### Bước 3 — Phát biểu **bất biến** và bài toán còn lại
+### Step 3 — State the **Invariant** and Remaining Subproblem
 
-Sau khi chọn một phần của lời giải, điều gì được giữ đúng? Phần chưa chọn còn tạo một bài toán cùng loại không? Nếu có trạng thái đã chốt, mọi lựa chọn tiếp theo có bị hạn chế bằng điều kiện đơn giản nào không?
+After picking part of the solution, what stays true? Does the remaining unselected part form a problem of the same kind? Given fixed prior choices, are future choices constrained by a simple condition?
 
-Với chọn lịch, sau công việc kết thúc ở t, chỉ những công việc bắt đầu ở thời điểm ≥t mới được xem xét.
+For interval scheduling, after a job ending at t, only jobs starting at time ≥t remain eligible.
 
-### Bước 4 — Chứng minh greedy-choice property
+### Step 4 — Prove the Greedy-Choice Property
 
-Có thể dùng nhiều phương pháp:
+Multiple methods apply:
 
-**Lập luận đổi chỗ (exchange argument):** lấy một lời giải tối ưu bất kỳ, chứng minh có thể thay một lựa chọn của nó bằng lựa chọn greedy **mà không giảm giá trị mục tiêu và không phá khả thi**. Sau thay thế, tồn tại lời giải tối ưu có chung bước đầu với greedy.
+**Exchange argument:** take any optimal solution, prove one of its choices can be replaced with the greedy choice **without lowering objective value or breaking feasibility**. After replacement, an optimal solution exists sharing greedy's first step.
 
-**Phương pháp “luôn dẫn trước” (stays ahead):** chứng minh sau mỗi k bước, trạng thái greedy không kém bất kỳ phương án cạnh tranh nào theo một đại lượng phù hợp. Với lịch không trọng số, thời điểm kết thúc của công việc thứ k do greedy chọn không muộn hơn thời điểm kết thúc công việc thứ k của bất kỳ lịch khả thi có ít nhất k công việc. Từ đó suy ra không lịch nào chọn được nhiều công việc hơn greedy.
+**"Stays ahead" method:** prove that after every k steps, greedy's state is no worse than any competing plan under a suitable measure. For unweighted scheduling, greedy's k-th finish time is no later than the k-th finish time of any feasible schedule with at least k jobs. Hence no schedule can select more jobs than greedy.
 
-**Bất biến lát cắt/cấu trúc:** trong một số bài đồ thị, dùng tính chất lát cắt hoặc chu trình để chứng minh một lựa chọn có thể có trong nghiệm tối ưu.
+**Cut / structural invariant:** in some graph problems, use the cut or cycle property to show a choice can belong to an optimal solution.
 
-Một chứng minh phải nói rõ **vì sao không mất khả năng đạt tối ưu** khi cố định lựa chọn cục bộ. Câu “chọn nhỏ nhất nên tốt nhất” không phải chứng minh.
+A proof must explain **why optimality is never lost** when committing to the local choice. "Picking smallest is best" is not a proof.
 
-### Bước 5 — Giải bài toán con và chứng minh kết thúc
+### Step 5 — Solve the Subproblem and Prove Termination
 
-Khi đã chứng minh bước greedy an toàn, cần cho thấy bài toán còn lại có đúng dạng cần giải, thuật toán thu hẹp trạng thái và cuối cùng dừng. Kết hợp các bước an toàn theo quy nạp mới suy ra tính tối ưu toàn cục.
+Once the greedy step is proved safe, show the remaining problem has the same form, the algorithm shrinks state, and it eventually terminates. Combining safe steps by induction yields global optimality.
 
-### Bước 6 — Tìm phản ví dụ trước khi quá tin tưởng
+### Step 6 — Look for Counterexamples Before Trusting Too Soon
 
-Khi chưa tìm được chứng minh, hãy tìm những đầu vào nơi lựa chọn cục bộ **xung đột với tương lai**. Đặc biệt quan tâm:
-- Một lựa chọn dài chặn nhiều lựa chọn ngắn.
-- Lựa chọn lớn nhất trước để lại phần dư khó xử lý.
-- Lựa chọn theo tỷ lệ tốt nhưng kích thước không thể chia.
-- Có nhiều giá trị bằng nhau khiến quy tắc phá hòa ảnh hưởng kết quả.
-- Các ràng buộc bổ sung như trọng số, deadline, giới hạn số lượng.
+When no proof emerges, search for inputs where the local choice **conflicts with the future**. Watch out especially for:
+- One long choice blocking multiple short choices.
+- Largest-first leaving an awkward remainder.
+- Good ratio items whose sizes cannot be split.
+- Equal values where tie-breaking impacts the result.
+- Added constraints such as weights, deadlines, or count limits.
 
-Phản ví dụ không chỉ phát hiện sai; nó còn giúp tìm đúng **giả thiết cần thêm** hoặc một thuật toán khác thích hợp.
+Counterexamples do more than reveal bugs; they also pinpoint **missing assumptions** or a better algorithm.
 
-## 8. Kiểm thử có ích gì nếu không thay thế chứng minh?
+## 8. How Does Testing Help If It Does Not Replace Proof?
 
-**Kiểm thử** giúp phát hiện lỗi cài đặt, trường hợp biên, điều kiện so sánh sai và phản ví dụ của một phỏng đoán.
+**Testing** helps catch implementation bugs, edge cases, wrong comparison operators, and counterexamples to a conjecture.
 
-**Kiểm thử vét cạn trên dữ liệu nhỏ** có thể tìm ra phản ví dụ rất nhanh:
-1. Sinh mọi tập lịch nhỏ hoặc các mẫu ngẫu nhiên hợp lệ.
-2. Chạy thuật toán greedy cần kiểm tra.
-3. Dùng brute force để duyệt mọi tập con, tính đáp án tối ưu chuẩn.
-4. So sánh cả **tính khả thi** và **giá trị mục tiêu**.
-5. Khi khác nhau, rút gọn đầu vào để được phản ví dụ dễ hiểu.
+**Exhaustive testing on small inputs** can surface counterexamples quickly:
+1. Generate all small schedule sets or valid random samples.
+2. Run the candidate greedy algorithm.
+3. Use brute force over all subsets to compute the exact optimal answer.
+4. Compare both **feasibility** and **objective value**.
+5. When they differ, shrink the input down to a clear minimal counterexample.
 
-Với bài đổi tiền, dùng quy hoạch động làm oracle trên số tiền vừa phải; với lịch công việc, duyệt mọi tập con với n nhỏ là oracle hợp lý.
+For coin change, dynamic programming serves as an oracle on moderate amounts; for interval scheduling, enumerating subsets at small n is a reasonable oracle.
 
-Nhưng dù kiểm tra một triệu bộ dữ liệu đều đúng, điều đó cũng chỉ nói về **một triệu bộ dữ liệu đã thử**. Không chứng minh được một mệnh đề cho vô hạn đầu vào hoặc toàn bộ lớp đầu vào lớn. Khi viết báo cáo, phân biệt rõ “tested with no failures” và “proven optimal”.
+Yet passing even a million test cases only speaks for **those one million tested cases**. It proves nothing about infinitely many inputs or the entire large input class. In reports, clearly distinguish "tested with no failures" from "proved optimal."
 
-Mặt khác, một phản ví dụ nhỏ **đã đủ** bác bỏ khẳng định “mọi đầu vào đều tối ưu” nếu phản ví dụ thỏa tất cả tiền điều kiện của khẳng định ấy.
+On the other hand, one small counterexample **suffices** to refute "optimal on all inputs" as long as the counterexample satisfies every precondition of the claim.
 
-## 9. Java 17: phân biệt thuật toán có chứng minh và heuristic
+## 9. Java 17: Contrasting Proved Algorithms with Heuristics
 
-Chương trình hoàn chỉnh minh họa:
-- **Chọn lịch theo finish sớm nhất** trên khoảng nửa mở: có chứng minh tối ưu cho mục tiêu tối đa số công việc.
-- **Chọn thời lượng ngắn nhất trước**: heuristic có phản ví dụ ngay trên ba công việc.
-- **Đổi tiền bằng mệnh giá lớn nhất trước**: heuristic cho 3 đồng trên bộ [1,3,4], amount=6.
-- **Quy hoạch động** cho số đồng tối thiểu: tìm đúng đáp án 2 đồng [3,3] trên cùng đầu vào.
+This complete program illustrates:
+- **Earliest-finish scheduling** on half-open intervals: proved optimal for maximizing job count.
+- **Shortest-duration-first**: a heuristic with a counterexample of just three jobs.
+- **Largest-denomination-first coin change**: a heuristic using 3 coins on `[1,3,4]`, amount=6.
+- **Dynamic programming** for minimum coins: finds the true 2-coin answer `[3,3]` on the same input.
 
 ~~~java
 import java.util.ArrayList;
@@ -360,7 +360,7 @@ public class GreedyProofVsHeuristicDemo {
         }
     }
 
-    // Tối ưu khi mục tiêu là số khoảng nửa mở không giao tối đa.
+    // Optimal when maximizing the count of non-overlapping half-open intervals.
     static List<Interval> earliestFinish(List<Interval> input) {
         List<Interval> sorted = new ArrayList<>(input);
         sorted.sort(Comparator.comparingInt(Interval::end)
@@ -379,7 +379,7 @@ public class GreedyProofVsHeuristicDemo {
         return chosen;
     }
 
-    // Heuristic: chọn thời lượng ngắn nhất còn tương thích.
+    // Heuristic: pick the shortest compatible duration.
     static List<Interval> shortestFirst(List<Interval> input) {
         List<Interval> sorted = new ArrayList<>(input);
         sorted.sort(Comparator
@@ -421,7 +421,7 @@ public class GreedyProofVsHeuristicDemo {
         }
     }
 
-    // Heuristic: luôn chọn đồng lớn nhất không vượt số tiền còn lại.
+    // Heuristic: always pick largest coin not exceeding remaining amount.
     static List<Integer> greedyCoins(int[] coins, int amount) {
         validateCoins(coins, amount);
         int[] sorted = coins.clone();
@@ -439,7 +439,7 @@ public class GreedyProofVsHeuristicDemo {
         return remaining == 0 ? result : null;
     }
 
-    // Đáp án tối ưu bằng DP; amount không âm và đủ nhỏ để cấp mảng.
+    // Optimal DP answer; amount nonnegative and small enough for array allocation.
     static List<Integer> optimalCoinsDP(int[] coins, int amount) {
         validateCoins(coins, amount);
         if (amount == Integer.MAX_VALUE) {
@@ -511,14 +511,14 @@ public class GreedyProofVsHeuristicDemo {
 }
 ~~~
 
-Lưu thành tệp **GreedyProofVsHeuristicDemo.java**, chạy bằng **JDK 17 trở lên**:
+Save as **`GreedyProofVsHeuristicDemo.java`**, run with **JDK 17 or newer**:
 
 ~~~bash
 javac GreedyProofVsHeuristicDemo.java
 java GreedyProofVsHeuristicDemo
 ~~~
 
-**Đầu ra dự kiến chính xác:**
+**Exact expected output:**
 
 ~~~text
 schedule=[A, C, E, G, H] count=5
@@ -528,128 +528,128 @@ greedyCoins6=[4, 1, 1] count=3
 optimalCoins6=[3, 3] count=2
 ~~~
 
-### Đọc đúng kết quả
+### Reading the Results Correctly
 
-- Thuật toán **earliestFinish** sắp theo end, chọn **A,C,E,G,H**. Đây là một lời giải có **bảo đảm tối ưu** vì đã có chứng minh đổi chỗ cho lớp bài không trọng số, nửa mở và tương thích như phát biểu.
-- Heuristic **shortestFirst** chọn S trước vì độ dài 2 nhỏ hơn 3, rồi không còn khoảng nào không giao; nó chỉ lấy 1. Lựa chọn theo finish lấy L,M được 2.
-- Greedy tiền mệnh giá lớn trước cho **4+1+1** gồm 3 đồng, trong khi DP xét mọi lựa chọn hợp lệ cho **3+3** gồm 2 đồng.
-- Hàm `optimalCoinsDP` lưu `dp[sum]`: số đồng ít nhất để tạo sum, và `lastCoin[sum]` để truy ngược. Nó không dựa vào giả thiết hệ mệnh giá “chuẩn”.
-- `greedyCoins` có thể trả `null` khi không thể hoàn tất theo chiến lược đã chọn; điều đó **không chứng minh** bài toán không có lời giải (ví dụ coins=[3,4], amount=6).
-- `optimalCoinsDP` cũng có thể trả `null`, nhưng lúc ấy mọi trạng thái đã được DP kiểm tra theo công thức nên **không có cách đổi tiền hợp lệ** trong bài đổi tiền không giới hạn số lượng đồng.
-- `shortestFirst` kiểm tra giao với **tất cả** khoảng đã chọn vì thứ tự thời lượng không bảo đảm thứ tự thời gian. Với `earliestFinish`, thứ tự end tăng cho phép chỉ dùng `lastEnd` để kiểm tra.
-- Mã dùng `(long)end-start` khi so thời lượng để tránh tràn int ở các khoảng có mốc cực trị; dùng `Integer.MIN_VALUE` làm `lastEnd` là an toàn cho các khoảng có `start<end`.
+- **earliestFinish** sorts by end and selects **A,C,E,G,H**. This solution carries an **optimality guarantee** via the exchange proof for the unweighted, half-open, compatibility-based problem statement.
+- Heuristic **shortestFirst** picks S first because length 2 is less than 3, leaving no non-overlapping intervals; it gets only 1. Earliest finish takes L, M for 2.
+- Largest-coin-first greedy returns **4+1+1** (3 coins), whereas DP tests all valid choices and returns **3+3** (2 coins).
+- `optimalCoinsDP` stores `dp[sum]` (fewest coins for sum) and `lastCoin[sum]` to backtrack. It does not rely on a "canonical" coin system assumption.
+- `greedyCoins` can return `null` when its strategy gets stuck; that **does not prove** the problem has no solution (e.g., coins=[3,4], amount=6).
+- `optimalCoinsDP` can also return `null`, in which case DP has checked all states per the recurrence and **no valid coin change exists** in unbounded coin change.
+- `shortestFirst` checks overlap against **every** chosen interval because duration order does not ensure chronological order. With `earliestFinish`, ascending `end` order lets `lastEnd` suffice.
+- The code uses `(long)end-start` when comparing durations to avoid `int` overflow at extreme timestamps; using `Integer.MIN_VALUE` for `lastEnd` is safe for intervals with `start<end`.
 
-**Phạm vi ví dụ:** `Interval` không cho phép khoảng rỗng `start==end`, còn DP tiền sử dụng mệnh giá nguyên dương và số tiền nguyên không âm có thể cấp mảng được. Đây không phải thư viện sắp lịch có trọng số, không xử lý nhiều tài nguyên, và không tối ưu bộ nhớ cho số tiền rất lớn.
+**Example scope:** `Interval` disallows empty intervals `start==end`, while coin DP uses positive integer denominations and non-negative integer amounts small enough to allocate arrays. This is not a weighted scheduling library, does not handle multiple resources, and is not memory-optimized for huge amounts.
 
-## 10. So sánh độ phức tạp và độ bảo đảm
+## 10. Comparing Complexity and Guarantees
 
-| Cách giải | Mục tiêu | Độ phức tạp thông dụng | Bảo đảm về chất lượng |
+| Approach | Objective | Common complexity | Quality guarantee |
 | --- | --- | --- | --- |
-| Chọn công việc finish sớm nhất | Nhiều khoảng không giao nhất, cùng trọng số | O(n log n) gồm sort | **Tối ưu**, có chứng minh đổi chỗ |
-| Chọn công việc ngắn nhất trước | Cùng bài trên | O(n log n + n²) với cách kiểm tra mọi khoảng đã chọn trong ví dụ | **Không tối ưu** nói chung |
-| Đổi tiền greedy mệnh giá lớn trước | Ít đồng nhất, hệ mệnh giá bất kỳ | O(m log m + số đồng được chọn) với cách liệt kê đồng trong ví dụ | **Không tối ưu** nói chung; đôi khi không tìm được nghiệm |
-| Đổi tiền DP | Ít đồng nhất, mệnh giá nguyên dương | O(amount×m), O(amount) bộ nhớ | **Tối ưu** theo mô hình được phát biểu |
-| Fractional knapsack theo mật độ | Tổng giá trị lớn nhất, được chia vật | O(n log n) gồm sort | **Tối ưu** với giá trị tỷ lệ tuyến tính |
-| 0/1 knapsack theo mật độ | Tổng giá trị lớn nhất, không chia vật | O(n log n) theo greedy thông thường | **Không tối ưu** nói chung |
+| Earliest-finish job selection | Most non-overlapping intervals, equal weight | O(n log n) including sort | **Optimal**, proved via exchange |
+| Shortest-duration-first job selection | Same as above | O(n log n + n²) checking all chosen intervals as in demo | **Not optimal** in general |
+| Largest-coin-first greedy | Fewest coins, arbitrary system | O(m log m + coins chosen) when listing coins as in demo | **Not optimal** in general; sometimes misses solutions |
+| DP coin change | Fewest coins, positive integer denominations | O(amount×m), O(amount) space | **Optimal** under stated model |
+| Fractional knapsack by density | Max total value, splittable items | O(n log n) including sort | **Optimal** with linear value scaling |
+| 0/1 knapsack by density | Max total value, unsplittable items | O(n log n) for standard greedy | **Not optimal** in general |
 
-**Độ phức tạp tốt và tính tối ưu kết quả là hai tuyên bố độc lập.** Thuật toán sắp lịch greedy có cả thời gian tốt và bảo đảm tối ưu. Heuristic thời lượng ngắn có thể làm nhiều phép kiểm tra hơn mà còn cho kết quả kém. DP đổi tiền có thể tốn nhiều công việc hơn greedy nhưng cung cấp lời giải tối ưu cho miền số tiền phù hợp.
+**Good complexity and result optimality are independent claims.** Earliest-finish greedy scheduling has both strong runtime and an optimality guarantee. The shortest-duration heuristic can perform more checks while still producing worse answers. DP coin change does more work than greedy yet delivers optimal answers within the appropriate amount range.
 
-## 11. Các trường hợp biên và điều kiện tiền đề
+## 11. Edge Cases and Preconditions
 
-### 11.1. Lịch công việc
+### 11.1. Interval Scheduling
 
-- **Không có công việc:** lời giải tối ưu rỗng, giá trị 0.
-- **Một công việc hợp lệ:** chọn chính công việc ấy, giá trị 1.
-- **Hai công việc chạm biên:** [1,3) và [3,5) tương thích theo quy ước nửa mở.
-- **Công việc có end bằng nhau:** có thể phá hòa bằng start hoặc id; chứng minh vẫn dựa trên end nhỏ nhất, không nhất thiết duy nhất.
-- **Công việc có cùng khoảng:** chỉ chọn tối đa một trong các bản sao nếu khoảng không rỗng.
-- **Thời điểm âm:** vẫn hợp lệ nếu start<end, sort bằng `Integer.compare` để không tràn.
-- **Công việc có trọng số khác nhau:** không được áp dụng kết luận tối ưu của bài **đếm số công việc**. Cần xét bài weighted interval scheduling và các kỹ thuật tương ứng.
-- **Khoảng đóng:** nếu dùng [start,end] trong thời gian thực thì hai công việc chạm đầu mút **giao nhau**; điều kiện tương thích phải thay đổi.
+- **No jobs:** empty optimal solution, value 0.
+- **One valid job:** pick that job, value 1.
+- **Two boundary-touching jobs:** [1,3) and [3,5) are compatible under half-open intervals.
+- **Jobs with equal `end`:** ties can be broken by start or id; the proof still rests on minimum `end`, without requiring uniqueness.
+- **Identical intervals:** at most one copy can be chosen if non-empty.
+- **Negative timestamps:** still valid if `start<end`; sort with `Integer.compare` to avoid overflow.
+- **Jobs with different weights:** do not apply the **job-count** optimality result. Use weighted interval scheduling and its appropriate techniques.
+- **Closed intervals:** if `[start,end]` is used in real time, touching endpoints **overlap**; compatibility checks must change.
 
-### 11.2. Đổi tiền
+### 11.2. Coin Change
 
-- **amount=0:** không dùng đồng nào, tối ưu 0 đồng.
-- **Mệnh giá không dương:** không hợp lệ theo mô hình này; đồng 0 gây vòng lặp vô nghĩa cho greedy, mệnh giá âm phá trạng thái DP.
-- **Không có đồng 1:** có thể có số tiền không thể tạo, DP cần trạng thái không thể đạt tới.
-- **Mệnh giá trùng nhau:** không đổi tập phương án về giá trị nhưng có thể gây lặp trong xử lý; có thể loại trùng để tối ưu.
-- **Amount lớn:** DP `O(amount×m)` và O(amount) bộ nhớ có thể không phù hợp; phải chọn phương án theo ràng buộc đầu vào thực tế.
-- **Đồng tiền có giới hạn số lượng:** công thức DP không giới hạn số đồng cần thay đổi; không dùng nguyên công thức cho bounded coin change.
-- **Mục tiêu không phải số đồng:** nếu phí giao dịch/độ ưu tiên khác nhau, phải thay đổi hàm mục tiêu.
+- **amount=0:** use 0 coins, optimal is 0 coins.
+- **Non-positive denominations:** invalid in this model; 0-coins cause meaningless loops in greedy, negative denominations corrupt DP states.
+- **No 1-coin:** some amounts may be unreachable; DP needs an unreachable sentinel.
+- **Duplicate denominations:** do not change achievable values but cause redundant processing; deduplicating helps.
+- **Large amounts:** O(amount×m) DP and O(amount) memory may be impractical; pick a method matching actual input limits.
+- **Bounded coin counts:** the unbounded DP recurrence must change; never reuse it directly for bounded coin change.
+- **Non-count objectives:** if transaction fees or priorities differ, modify the objective function.
 
-### 11.3. Tính đúng của so sánh
+### 11.3. Correctness of Comparisons
 
-Đừng viết comparator `a.end-b.end` bằng int trong Java vì phép trừ có thể **tràn số**, đảo sai thứ tự. Dùng `Comparator.comparingInt(Interval::end)`, `Integer.compare` hoặc phép so sánh đúng kiểu.
+Never write a Java comparator `a.end-b.end` with `int` because subtraction can **overflow**, reversing order. Use `Comparator.comparingInt(Interval::end)`, `Integer.compare`, or type-safe comparisons.
 
-Khi cài thuật toán tham lam, các lỗi **`<` so với `<=`**, nhầm đoạn đóng/nửa mở, quên xử lý khóa bằng nhau, hoặc dùng thứ tự đầu vào chưa sắp có thể khiến một chiến lược **vốn đúng về mặt lý thuyết** bị cài sai.
+When implementing greedy algorithms, **`<` vs. `<=`** bugs, confusing closed/half-open intervals, forgetting tied keys, or using unsorted input order can break a strategy that is **theoretically sound**.
 
-Bởi vậy cần tách **chứng minh thuật toán trừu tượng** khỏi **chứng minh bản cài tuân thủ đúng quy tắc và tiền điều kiện**.
+Therefore separate **abstract algorithm proof** from **verifying the implementation obeys the exact rule and preconditions**.
 
-## 12. Tối ưu có chứng minh, xấp xỉ có chứng minh và heuristic thực nghiệm
+## 12. Proved Optimal, Proved Approximation, and Empirical Heuristic
 
-Có thể chia báo cáo kết quả thành ba loại:
+Result claims can be grouped into three tiers:
 
-| Mức khẳng định | Ví dụ phát biểu đúng | Điều cần có |
+| Claim tier | Valid example statement | Requirement |
 | --- | --- | --- |
-| **Tối ưu** | “Với lịch không trọng số và khoảng nửa mở, chọn finish sớm nhất đạt số công việc tối đa.” | Chứng minh tổng quát theo điều kiện cụ thể |
-| **Có bảo đảm xấp xỉ** | “Đối với lớp đầu vào xác định, giá trị của thuật toán không kém một tỷ lệ đã chứng minh so với tối ưu.” | Bất đẳng thức hoặc cận xấp xỉ áp dụng cho mọi đầu vào hợp lệ |
-| **Heuristic** | “Trên tập kiểm thử này, quy tắc thời lượng ngắn thường chọn được nhiều công việc.” | Dữ liệu thử nghiệm và giới hạn của kết luận; không suy diễn thành chứng minh |
+| **Optimal** | "For unweighted half-open scheduling, picking earliest finish achieves maximum job count." | General proof under stated conditions |
+| **Approximation guarantee** | "For the specified input class, the algorithm's value is within a proved ratio of optimal." | Inequality or approximation bound for all valid inputs |
+| **Heuristic** | "On this test suite, the shortest-duration rule often selects many jobs." | Experimental data and scope limits; do not extrapolate as proof |
 
-Một heuristic có thể được ưu tiên trong sản phẩm nếu đầu vào thực tế thuận lợi, yêu cầu thời gian chặt hoặc lời giải tối ưu quá tốn tài nguyên. Nhưng phải nói rõ **đánh đổi**, đặc biệt khi kết quả ảnh hưởng đến chi phí, công bằng hoặc độ tin cậy của hệ thống.
+A heuristic may be preferred in production when real inputs behave favorably, latency budgets are tight, or exact solvers are too expensive. However, **trade-offs** must be stated explicitly, especially when outcomes affect cost, fairness, or system reliability.
 
-Ngược lại, không nên bác bỏ mọi heuristic vì một phản ví dụ: phản ví dụ chỉ bác bỏ **bảo đảm tối ưu tổng quát**, không chứng minh chiến lược vô ích trên mọi phân bố. Một lựa chọn kỹ thuật tốt có thể kết hợp heuristic nhanh, kiểm tra khả thi, và nếu cần thì dùng thuật toán tối ưu để xác minh hay cải thiện đáp án.
+Conversely, do not discard every heuristic over one counterexample: a counterexample only refutes a **universal optimality guarantee**, not usefulness across every distribution. A solid engineering choice may combine a fast heuristic, feasibility validation, and—where needed—an exact algorithm to verify or refine the answer.
 
-## 13. Quy trình đánh giá một chiến lược greedy mới
+## 13. Process for Evaluating a New Greedy Strategy
 
-Khi gặp một đề chưa biết, hãy thử theo trình tự:
+When facing an unfamiliar problem, follow this sequence:
 
-1. **Viết bài toán bằng lời và công thức:** đầu vào, ràng buộc, mục tiêu, giá trị tối ưu cần đạt.
-2. **Đề xuất 2–3 quy tắc cục bộ** có liên quan đến mục tiêu: ví dụ finish sớm, start sớm, thời lượng ngắn.
-3. **Tìm đầu vào phân biệt các quy tắc**, nhất là trường hợp chúng chọn phần tử đầu tiên khác nhau.
-4. **Dùng brute force trên n nhỏ** để tìm optimum và kiểm tra các quy tắc. Khi gặp sai khác, tìm phản ví dụ nhỏ nhất có thể.
-5. **Với quy tắc còn triển vọng, phát biểu bất biến** và thử chứng minh phép chọn đầu không làm mất một nghiệm tối ưu.
-6. **Kiểm tra bài toán con và kết thúc:** sau khi chốt lựa chọn đầu, vấn đề còn lại có cùng cấu trúc và giảm kích thước không?
-7. **Phân tích thời gian, bộ nhớ và cài đặt:** sort trước theo khóa nào, xử lý hòa và các đầu mút ra sao, số học có tràn không?
-8. **Phát biểu đúng mức kết luận:** “tối ưu có chứng minh” chỉ khi có chứng minh đầy đủ; nếu chưa có, gọi đúng là heuristic hoặc kết quả thực nghiệm trên tập đã thử.
+1. **Write the problem in prose and formulas:** inputs, constraints, objective, target optimum.
+2. **Propose 2–3 local rules** relevant to the objective: e.g., earliest finish, earliest start, shortest duration.
+3. **Find inputs distinguishing the rules**, especially cases where they pick different first elements.
+4. **Use brute force for small n** to find the optimum and check each rule. On any discrepancy, shrink to the smallest counterexample.
+5. **For promising rules, state an invariant** and attempt to prove the first choice never loses an optimal solution.
+6. **Check subproblem and termination:** after locking in the first choice, does the remainder keep the same structure and shrink in size?
+7. **Analyze time, space, and implementation:** which key to sort by, tie-breaking, boundary handling, arithmetic overflow?
+8. **State the exact conclusion tier:** "proved optimal" only with a full proof; otherwise label it accurately as a heuristic or empirical result on tested data.
 
-Đây là quy trình nghiên cứu một phương án, không phải bản thân một chứng minh. Đặc biệt, “không tìm được phản ví dụ nhỏ” **không tương đương** “không tồn tại phản ví dụ”.
+This is a workflow for investigating a candidate approach, not a proof by itself. In particular, "found no small counterexample" is **not equivalent to** "no counterexample exists."
 
-## 14. Bài tập tự luyện có đáp án
+## 14. Self-Practice Exercises with Answers
 
-**Bài 1 — xác định quy tắc đúng.** Có các công việc [0,3), [3,6), [2,4). Muốn chọn nhiều công việc không giao nhau nhất, quy tắc thời lượng ngắn nhất chọn bao nhiêu? Có phương án tốt hơn không?
+**Exercise 1 — Identifying the right rule.** Given jobs [0,3), [3,6), [2,4). To pick the most non-overlapping jobs, how many does shortest-duration-first select? Is there a better plan?
 
-*Đáp án:* Chọn [2,4) được 1; chọn [0,3) và [3,6) được 2. Do vậy thời lượng ngắn nhất trước không bảo đảm tối ưu.
+*Answer:* Picking [2,4) gets 1; picking [0,3) and [3,6) gets 2. Thus shortest duration first does not guarantee optimality.
 
-**Bài 2 — phát biểu exchange argument.** Khi chọn công việc kết thúc sớm nhất g, tại sao có thể thay công việc đầu o của một lịch tối ưu bằng g?
+**Exercise 2 — Stating the exchange argument.** When picking the earliest-finishing job g, why can the first job o of an optimal schedule be replaced by g?
 
-*Đáp án:* Vì `finish(g)<=finish(o)`. Những công việc còn lại của lịch tối ưu bắt đầu sau finish(o), nên cũng bắt đầu sau finish(g), không mất tính khả thi. Số công việc được chọn không đổi.
+*Answer:* Because `finish(g)<=finish(o)`. Remaining jobs in the optimal schedule start after finish(o), so they also start after finish(g), preserving feasibility. Selected job count stays unchanged.
 
-**Bài 3 — đổi tiền.** Với mệnh giá [1,3,4] và số tiền 6, hãy viết lời giải greedy và lời giải tối ưu.
+**Exercise 3 — Coin change.** With denominations [1,3,4] and amount 6, write the greedy solution and the optimal solution.
 
-*Đáp án:* Greedy là 4+1+1, cần 3 đồng. Tối ưu là 3+3, cần 2 đồng. Phản ví dụ bác bỏ greedy cho hệ mệnh giá bất kỳ.
+*Answer:* Greedy is 4+1+1, taking 3 coins. Optimal is 3+3, taking 2 coins. This counterexample refutes greedy for arbitrary coin systems.
 
-**Bài 4 — điều kiện mô hình.** Vì sao quy tắc lấy vật theo mật độ giá trị có thể được chứng minh tối ưu trong fractional knapsack nhưng không trong 0/1 knapsack?
+**Exercise 4 — Model conditions.** Why can the value-density rule be proved optimal in fractional knapsack yet not in 0/1 knapsack?
 
-*Đáp án:* Fractional cho phép chuyển một lượng nhỏ trọng lượng giữa hai vật để cải thiện giá trị bằng lập luận đổi chỗ. 0/1 bắt buộc lấy cả vật, nên phép chuyển một phần có thể không hợp lệ; ví dụ W=50 với các vật (10,60), (20,100), (30,120) làm greedy chỉ được 160 thay vì 220.
+*Answer:* Fractional allows shifting a small weight between two items to improve value via an exchange argument. 0/1 requires taking whole items, making partial shifts invalid; e.g., W=50 with items (10,60), (20,100), (30,120) leaves greedy at 160 instead of 220.
 
-**Bài 5 — kiểm thử và chứng minh.** Bạn thử 10.000 mảng và một heuristic luôn cho kết quả trùng optimum. Có thể công bố “thuật toán tối ưu cho mọi đầu vào” không?
+**Exercise 5 — Testing vs. proof.** You test 10,000 arrays and a heuristic matches the optimum every time. Can you publish "optimal algorithm for all inputs"?
 
-*Đáp án:* Chưa. Kết luận hợp lệ là “trùng optimum trên 10.000 trường hợp đã thử”. Muốn chứng minh tổng quát, cần lập luận toán học cho mọi đầu vào thỏa tiền điều kiện. Một phản ví dụ hợp lệ đã đủ bác bỏ kết luận tổng quát nếu có.
+*Answer:* No. The valid claim is "matched the optimum on 10,000 tested cases." A general claim requires a mathematical proof for all inputs meeting the preconditions. One valid counterexample suffices to refute a general claim if one exists.
 
-**Bài 6 — thay đổi trọng số.** Nếu mỗi công việc mang một giá trị thưởng khác nhau và mục tiêu là tối đa tổng thưởng, chứng minh finish sớm nhất ở phần 3 có còn dùng được không?
+**Exercise 6 — Changing weights.** If each job carries a different bonus value and the goal is maximizing total bonus, can the earliest-finish proof in Section 3 still be used?
 
-*Đáp án:* Không. Bước đổi một công việc lấy một công việc khác giữ **số lượng** nhưng có thể giảm tổng thưởng. Bài có trọng số cần kỹ thuật phù hợp, chẳng hạn weighted interval scheduling bằng quy hoạch động.
+*Answer:* No. Swapping one job for another preserves **count** yet can lower total bonus. Weighted problems need appropriate methods, such as weighted interval scheduling via dynamic programming.
 
-**Bài 7 — xác định mức bảo đảm.** Một thuật toán có chứng minh luôn đạt ít nhất 90% OPT cho bài tối đa hóa với OPT dương. Nó có tối ưu không?
+**Exercise 7 — Identifying guarantee tier.** An algorithm is proved always to reach at least 90% of OPT on a maximization problem with positive OPT. Is it optimal?
 
-*Đáp án:* Không nhất thiết. Nó có **bảo đảm xấp xỉ** chứ không bảo đảm bằng đúng OPT. Nếu trên một đầu vào cụ thể nó đạt OPT, điều đó chỉ chứng minh tối ưu trên đầu vào ấy khi có cách kiểm chứng giá trị tối ưu.
+*Answer:* Not necessarily. It has an **approximation guarantee** rather than guaranteed equality to OPT. Even if it hits OPT on a specific input, that proves optimality only on that input when verified against the true optimum.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Tham lam** là một phương pháp chọn cục bộ; **tối ưu** là kết luận về giá trị toàn cục. Hai khái niệm không đồng nghĩa.
-- **Chứng minh tối ưu** cần chỉ ra tính **lựa chọn tham lam an toàn** và cấu trúc con cho phép lặp lựa chọn đó, thường bằng **exchange argument**, **stays-ahead** hoặc một bất biến đặc thù.
-- **Earliest finish** tối ưu cho **chọn nhiều khoảng không giao nhau nhất, không trọng số**; chọn **thời lượng ngắn nhất** hoặc **bắt đầu sớm nhất** không tối ưu nói chung.
-- **Đổi tiền lấy mệnh giá lớn nhất trước** có thể thất bại với hệ [1,3,4] và amount=6; **DP** tìm số đồng tối thiểu trong miền giá trị vừa phải.
-- **Fractional knapsack** cho phép chứng minh tham lam theo mật độ; **0/1 knapsack** không cho phép dùng nguyên chứng minh ấy.
-- **Một phản ví dụ hợp lệ** đủ bác bỏ bảo đảm tối ưu tổng quát; **nhiều kiểm thử đúng** không thay thế chứng minh.
-- Hãy công bố đúng mức: **tối ưu có chứng minh**, **xấp xỉ có bảo đảm**, hay **heuristic dựa trên kinh nghiệm**, cùng với các **tiền điều kiện** của kết luận.
+- **Greedy** is a local selection method; **optimal** is a statement about the global objective value. The two are not synonymous.
+- **Proving optimality** requires showing a **safe greedy choice** and subproblem structure allowing repeated choices, typically via **exchange argument**, **stays-ahead**, or a domain-specific invariant.
+- **Earliest finish** is optimal for **maximizing non-overlapping unweighted intervals**; **shortest duration** or **earliest start** is not optimal in general.
+- **Largest-coin-first change** can fail on `[1,3,4]` and amount=6; **DP** finds minimum coins in moderate ranges.
+- **Fractional knapsack** admits a density greedy proof; **0/1 knapsack** does not allow transferring that proof directly.
+- **One valid counterexample** refutes a universal optimality guarantee; **many passing tests** do not replace a proof.
+- State the exact tier: **proved optimal**, **proved approximation**, or **empirical heuristic**, together with the **preconditions** of the conclusion.

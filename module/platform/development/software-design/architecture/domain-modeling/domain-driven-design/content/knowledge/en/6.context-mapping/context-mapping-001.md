@@ -1,567 +1,567 @@
-# Bản đồ ngữ cảnh (Context Map) và các quan hệ phụ thuộc
+# Context Map and Dependency Relationships
 
-Trong Domain-Driven Design (DDD), mỗi **Bounded Context** xác định ranh giới mà bên trong đó một mô hình miền và ngôn ngữ chung có ý nghĩa nhất quán. Khi hệ thống có nhiều Bounded Context, các mô hình không tồn tại độc lập hoàn toàn: chúng có thể trao đổi dữ liệu, cung cấp năng lực, chia sẻ một phần mô hình hoặc phụ thuộc vào quyết định của nhau.
+In Domain-Driven Design (DDD), each **Bounded Context** defines a boundary within which a domain model and a shared language have consistent meaning. When a system has multiple Bounded Contexts, models do not exist in complete isolation: they may exchange data, provide capabilities, share part of a model, or depend on each other's decisions.
 
-**Context Map** là bản đồ mô tả các Bounded Context và mối quan hệ giữa chúng. Nó giúp đội phát triển nhìn thấy ai cung cấp thông tin hoặc năng lực cho ai, mô hình được trao đổi theo cách nào, nhóm nào có quyền quyết định và nơi nào cần cơ chế bảo vệ mô hình miền. Bản đồ này là công cụ của strategic design, đồng thời cung cấp căn cứ để thiết kế tích hợp và tổ chức cộng tác giữa các đội.
+A **Context Map** is a map that describes the Bounded Contexts and the relationships between them. It helps development teams see who provides information or capabilities to whom, how models are exchanged, which team holds decision-making authority, and where mechanisms are needed to protect the domain model. This map is a strategic design tool, while also providing a basis for designing integrations and organizing collaboration between teams.
 
-Một Context Map có ích khi trả lời được những câu hỏi:
+A Context Map is useful when it can answer these questions:
 
-- Có những Bounded Context nào trong phạm vi hệ thống?
-- Mỗi context chịu trách nhiệm cho phần nghiệp vụ nào?
-- Context nào cung cấp dữ liệu hoặc dịch vụ cho context nào?
-- Bên nào có ảnh hưởng đến mô hình, hợp đồng và lịch thay đổi?
-- Hai bên có dùng chung ngôn ngữ và mô hình hay cần chuyển đổi?
-- Quan hệ phụ thuộc có đang làm một nhóm bị chậm hoặc bị buộc phải thay đổi theo nhóm khác không?
-- Cần áp dụng cách cộng tác hoặc tích hợp nào để bảo vệ tính nhất quán của từng mô hình?
+- What Bounded Contexts exist within the scope of the system?
+- What part of the business domain is each context responsible for?
+- Which context provides data or services to which context?
+- Which party has influence over the model, contracts, and change schedule?
+- Do both parties share a common language and model, or is translation required?
+- Is a dependency causing one team to slow down or forcing it to change along with another team?
+- What collaboration or integration approach should be applied to protect the consistency of each model?
 
-## 1. Bounded Context và lý do cần Context Map
+## 1. Bounded Context and Why a Context Map Is Needed
 
-### 1.1. Bounded Context là ranh giới của mô hình
+### 1.1. A Bounded Context Is the Boundary of a Model
 
-Bounded Context là ranh giới trong đó một mô hình miền, thuật ngữ và quy tắc được định nghĩa nhất quán. Một thuật ngữ có thể mang ý nghĩa khác nhau ở những context khác nhau.
+A Bounded Context is a boundary within which a domain model, terminology, and rules are consistently defined. A term may carry different meanings in different contexts.
 
-Ví dụ trong thương mại điện tử:
+For example, in e-commerce:
 
-- Trong **Catalog Context**, Product mô tả sản phẩm được giới thiệu: tên, mô tả, hình ảnh, thuộc tính và danh mục.
-- Trong **Inventory Context**, sản phẩm được quan tâm dưới góc nhìn mã hàng, số lượng có thể bán, vị trí lưu kho và trạng thái giữ chỗ.
-- Trong **Ordering Context**, dòng hàng trong đơn cần thông tin sản phẩm tại thời điểm đặt hàng, số lượng, đơn giá đã chốt và các điều kiện liên quan.
-- Trong **Shipping Context**, hàng hóa được biểu diễn theo kiện, trọng lượng, kích thước, địa chỉ và yêu cầu giao nhận.
+- In the **Catalog Context**, `Product` describes the product being showcased: name, description, images, attributes, and category.
+- In the **Inventory Context**, a product is viewed in terms of SKU, sellable quantity, storage location, and reservation status.
+- In the **Ordering Context**, an order line item needs product information at the time of ordering, quantity, locked-in unit price, and related conditions.
+- In the **Shipping Context**, goods are represented by package, weight, dimensions, address, and delivery requirements.
 
-Cùng một sản phẩm vật lý có thể xuất hiện trong các mô hình này, nhưng mỗi context chỉ giữ những khái niệm và quy tắc cần thiết cho trách nhiệm của nó. Nếu cố gắng ép mọi nhóm dùng một mô hình Product duy nhất, thay đổi của kho có thể ảnh hưởng đến catalog, còn yêu cầu của vận chuyển có thể làm mô hình đặt hàng trở nên khó hiểu.
+The same physical product may appear across these models, but each context only retains the concepts and rules necessary for its responsibility. If every team is forced to use a single `Product` model, changes in inventory can affect the catalog, while shipping requirements can make the ordering model hard to understand.
 
-### 1.2. Context Map cho thấy quan hệ giữa các ranh giới
+### 1.2. Context Map Shows Relationships Between Boundaries
 
-Khi đã xác định các Bounded Context, đội cần hiểu cách chúng liên hệ với nhau. Context Map đặt các context lên cùng một bức tranh và biểu diễn quan hệ giữa chúng.
+Once Bounded Contexts have been identified, teams need to understand how they relate to one another. A Context Map places the contexts onto a single picture and represents the relationships between them.
 
-Context Map có thể ghi nhận:
+A Context Map can record:
 
-- **Ranh giới và quyền sở hữu:** tên context, trách nhiệm nghiệp vụ và đội sở hữu.
-- **Chiều phụ thuộc:** context upstream cung cấp năng lực hoặc thông tin; context downstream sử dụng và chịu ảnh hưởng.
-- **Kiểu quan hệ:** hai đội hợp tác, chia sẻ mô hình, một bên cung cấp cho bên kia, hoặc bên tiêu thụ phải thích nghi với mô hình bên cung cấp.
-- **Cách tích hợp:** API, sự kiện, batch, trao đổi tệp hoặc quy trình thủ công.
-- **Cách bảo vệ mô hình:** chuyển đổi dữ liệu, Published Language, Open Host Service hoặc Anti-Corruption Layer.
-- **Vấn đề cần cải thiện:** phụ thuộc chặt, thay đổi không đồng bộ, ngôn ngữ mơ hồ hoặc thiếu chủ sở hữu hợp đồng.
+- **Boundaries and ownership:** context name, business responsibility, and owning team.
+- **Dependency direction:** the upstream context provides capabilities or information; the downstream context consumes and is affected by them.
+- **Relationship pattern:** two teams collaborating, sharing a model, one party supplying another, or the consuming party having to adapt to the supplier's model.
+- **Integration mechanism:** API, events, batch, file exchange, or manual process.
+- **Model protection approach:** data translation, Published Language, Open Host Service, or Anti-Corruption Layer.
+- **Issues needing improvement:** tight coupling, unsynchronized changes, ambiguous language, or lack of contract ownership.
 
-Context Map không nhất thiết mô tả đầy đủ mọi thành phần kỹ thuật. Nó tập trung vào quan hệ giữa các mô hình và các nhóm chịu trách nhiệm. Chi tiết triển khai như topic, endpoint, database hay giao thức có thể được liên kết trong tài liệu kỹ thuật riêng.
+A Context Map does not necessarily describe every technical component in full detail. It focuses on the relationships between models and the teams responsible for them. Implementation details such as topics, endpoints, databases, or protocols can be linked in separate technical documentation.
 
-### 1.3. Context Map không phải sơ đồ phòng ban hay sơ đồ microservice
+### 1.3. A Context Map Is Not an Org Chart or Microservice Diagram
 
-Một phòng ban có thể sở hữu nhiều Bounded Context; một Bounded Context cũng có thể cần nhiều nhóm cùng tham gia. Tương tự, một Bounded Context có thể được triển khai bằng nhiều service, hoặc nhiều context có thể cùng tồn tại trong một ứng dụng.
+One department may own multiple Bounded Contexts; conversely, a single Bounded Context may require participation from multiple teams. Similarly, one Bounded Context may be deployed as multiple services, or multiple contexts may coexist within a single application.
 
-Do đó:
+Therefore:
 
-- Không suy ra Bounded Context chỉ từ cơ cấu tổ chức.
-- Không mặc định mỗi microservice là một Bounded Context.
-- Không vẽ một mũi tên chỉ vì hai service gọi API của nhau; cần hiểu quan hệ nghiệp vụ và quyền quyết định phía sau.
-- Không dùng Context Map để thay thế sơ đồ luồng dữ liệu, sơ đồ triển khai hoặc sơ đồ mạng.
+- Do not infer Bounded Contexts solely from organizational structure.
+- Do not assume every microservice is a Bounded Context.
+- Do not draw an arrow merely because two services call each other's APIs; understand the underlying business relationship and decision-making authority.
+- Do not use a Context Map to replace data flow diagrams, deployment diagrams, or network diagrams.
 
-Một sơ đồ kỹ thuật có thể cho biết hệ thống nào gọi hệ thống nào. Context Map cần giải thích thêm ý nghĩa nghiệp vụ, sự phụ thuộc về mô hình và cách các đội quản lý quan hệ đó.
+A technical diagram can show which system calls which system. A Context Map needs to additionally explain business meaning, model dependencies, and how teams manage those relationships.
 
-## 2. Upstream và Downstream
+## 2. Upstream and Downstream
 
-Upstream và downstream là hai vai trò tương đối trong một quan hệ giữa các context.
+Upstream and downstream are two relative roles in a relationship between contexts.
 
 ### Upstream
 
-**Upstream Context** là phía cung cấp năng lực, dữ liệu hoặc mô hình mà context khác phụ thuộc vào. Thay đổi trong upstream có thể ảnh hưởng đến downstream.
+An **Upstream Context** is the side that provides capabilities, data, or a model upon which another context depends. Changes in upstream can affect downstream.
 
-Ví dụ, Catalog Context công bố thông tin sản phẩm để Search Context lập chỉ mục. Trong quan hệ này, Catalog là upstream đối với Search.
+For example, the Catalog Context publishes product information so the Search Context can build indexes. In this relationship, Catalog is upstream relative to Search.
 
-Upstream thường chịu trách nhiệm:
+Upstream is typically responsible for:
 
-- Xác định và duy trì mô hình mà nó sở hữu.
-- Công bố hợp đồng hoặc cách trao đổi mà downstream có thể sử dụng.
-- Thông báo thay đổi có ảnh hưởng đến bên tiêu thụ.
-- Phối hợp kiểm thử và xử lý sự cố theo thỏa thuận giữa các bên.
+- Defining and maintaining the model it owns.
+- Publishing the contract or exchange mechanism that downstream can use.
+- Notifying changes that affect consumers.
+- Coordinating testing and incident handling according to the agreement between parties.
 
-Upstream không có nghĩa là bên quản lý cao hơn, quan trọng hơn hoặc có quyền điều khiển toàn bộ downstream. Đây chỉ là vai trò trong một quan hệ phụ thuộc cụ thể.
+Upstream does not mean a higher-ranking manager, a more important team, or having total control over downstream. It is simply a role within a specific dependency relationship.
 
 ### Downstream
 
-**Downstream Context** là phía tiêu thụ năng lực hoặc thông tin từ upstream. Nó phải xử lý ảnh hưởng khi upstream thay đổi, trừ khi hai bên có cơ chế phối hợp hoặc cách ly phù hợp.
+A **Downstream Context** is the side that consumes capabilities or information from upstream. It must handle the impact when upstream changes, unless both sides have appropriate coordination or isolation mechanisms.
 
-Ví dụ, Checkout Context sử dụng thông tin giá từ Pricing Context để tạo đơn hàng. Trong quan hệ này, Pricing là upstream và Checkout là downstream.
+For example, the Checkout Context uses pricing information from the Pricing Context to create an order. In this relationship, Pricing is upstream and Checkout is downstream.
 
-Downstream cần làm rõ:
+Downstream needs to clarify:
 
-- Dữ liệu hoặc hành vi nào thực sự cần từ upstream?
-- Nó phụ thuộc vào cấu trúc dữ liệu, thuật ngữ hay quy tắc nào?
-- Có thể chấp nhận độ trễ, dữ liệu thiếu hoặc thay đổi phiên bản đến mức nào?
-- Cần chuyển đổi mô hình bên ngoài sang mô hình nội bộ ra sao?
-- Ai chịu trách nhiệm khi hợp đồng thay đổi hoặc dữ liệu không hợp lệ?
+- What data or behavior is actually needed from upstream?
+- Which data structures, terms, or rules does it depend on?
+- What level of latency, missing data, or version changes can be tolerated?
+- How should the external model be translated into the internal model?
+- Who is responsible when the contract changes or data is invalid?
 
-### 2.1. Chiều quan hệ không đồng nghĩa với chiều dữ liệu
+### 2.1. Relationship Direction Is Not Equivalent to Data Flow Direction
 
-Một context có thể gửi dữ liệu ngược lại cho upstream, ví dụ gửi phản hồi, trạng thái hoặc kết quả xử lý. Vai trò upstream/downstream mô tả sự phụ thuộc về năng lực và quyền định hình mô hình, không đơn thuần mô tả hướng truyền thông điệp.
+A context can send data back to upstream, such as feedback, status, or processing results. The upstream/downstream roles describe dependency on capabilities and the authority to shape the model, not merely the direction of message transmission.
 
-Một quan hệ có thể có nhiều luồng dữ liệu, nhưng vẫn cần xác định rõ ai là bên cung cấp mô hình hoặc dịch vụ mà bên kia phụ thuộc. Nếu hai context thực sự cùng quyết định và phải phối hợp chặt, có thể xem xét Partnership thay vì cố gán một bên là chủ đạo.
+A relationship may involve multiple data flows, yet it is still necessary to clearly identify who provides the model or service that the other side depends on. If two contexts genuinely make decisions together and must coordinate closely, consider a Partnership instead of forcing one side to be labeled dominant.
 
-### 2.2. Một context có thể có nhiều vai trò
+### 2.2. A Context Can Hold Multiple Roles
 
-Vai trò upstream hoặc downstream được xác định theo từng cặp quan hệ. Một context có thể là upstream với context này, đồng thời là downstream với context khác.
+The upstream or downstream role is determined per relationship pair. A single context can be upstream relative to one context while being downstream relative to another.
 
-Ví dụ:
+For example:
 
-- Catalog là upstream đối với Search.
-- Catalog có thể là downstream đối với Supplier Integration nếu nó nhận thông tin sản phẩm từ nhà cung cấp.
-- Ordering có thể là downstream đối với Pricing và Inventory, nhưng lại là upstream đối với Fulfillment khi phát sự kiện đơn hàng đã xác nhận.
+- Catalog is upstream relative to Search.
+- Catalog can be downstream relative to Supplier Integration if it receives product information from suppliers.
+- Ordering can be downstream relative to Pricing and Inventory, yet upstream relative to Fulfillment when emitting order-confirmed events.
 
-Khi vẽ bản đồ, hãy ghi vai trò trên từng quan hệ thay vì gắn nhãn upstream/downstream cố định cho toàn bộ context.
+When drawing a map, record the role on each relationship instead of attaching a fixed upstream/downstream label to an entire context.
 
-## 3. Các pattern quan hệ giữa Bounded Context
+## 3. Bounded Context Relationship Patterns
 
-DDD cung cấp một số pattern để mô tả cách các nhóm và mô hình phối hợp. Pattern không phải nhãn trang trí; nó diễn tả quyền ảnh hưởng, cách chia sẻ tri thức và cách bảo vệ mô hình. Một quan hệ thực tế có thể kết hợp nhiều pattern ở những khía cạnh khác nhau.
+DDD provides several patterns to describe how teams and models collaborate. A pattern is not a decorative label; it expresses influence, how knowledge is shared, and how models are protected. A real-world relationship may combine multiple patterns across different dimensions.
 
-### 3.1. Partnership – Quan hệ đối tác
+### 3.1. Partnership
 
-Partnership xuất hiện khi hai nhóm phụ thuộc đáng kể vào nhau và cần cùng thành công. Không bên nào có thể đơn phương quyết định mọi thay đổi mà không gây ảnh hưởng nghiêm trọng đến bên còn lại.
+Partnership arises when two teams depend significantly on each other and need to succeed together. Neither side can unilaterally decide every change without severely impacting the other.
 
-Hai nhóm thường:
+The two teams typically:
 
-- Cùng lập kế hoạch cho những thay đổi có liên quan.
-- Thống nhất mục tiêu, ưu tiên và lịch phát hành.
-- Phối hợp kiểm thử tích hợp và xử lý sự cố.
-- Thảo luận sớm khi một bên muốn thay đổi mô hình hoặc hợp đồng.
+- Plan related changes together.
+- Align on goals, priorities, and release schedules.
+- Coordinate integration testing and incident handling.
+- Discuss early when either side wants to change a model or contract.
 
-Ví dụ: Pricing Context và Promotion Context cùng chịu trách nhiệm cho khả năng tính giá cuối cùng của một chiến dịch phức tạp. Một thay đổi về quy tắc cộng dồn ưu đãi có thể ảnh hưởng cả hai bên, vì vậy hai đội cần phối hợp thiết kế và phát hành.
+Example: The Pricing Context and Promotion Context jointly share responsibility for calculating the final price of a complex campaign. A change in promotion stacking rules can affect both sides, so both teams need to coordinate design and releases.
 
-Partnership phù hợp khi sự phụ thuộc hai chiều là thực chất và cả hai đội có khả năng cộng tác. Nếu chỉ gọi tên quan hệ là Partnership mà không có cơ chế phối hợp, lịch chung và trách nhiệm rõ ràng, hai đội vẫn có thể rơi vào tình trạng chờ đợi lẫn nhau.
+Partnership fits when two-way dependency is substantive and both teams are capable of collaborating. If a relationship is merely called a Partnership without coordination mechanisms, shared schedules, and clear responsibilities, the two teams can still end up waiting on each other.
 
-### 3.2. Shared Kernel – Nhân dùng chung
+### 3.2. Shared Kernel
 
-Shared Kernel là phần nhỏ của mô hình hoặc mã nguồn được hai Bounded Context cùng chia sẻ. Vì một thay đổi trong phần chung có thể ảnh hưởng cả hai context, các nhóm phải thống nhất quyền sở hữu và phối hợp thay đổi.
+A Shared Kernel is a small part of a model or codebase jointly shared by two Bounded Contexts. Because a change in the shared part can affect both contexts, teams must agree on ownership and coordinate changes.
 
-Shared Kernel có thể bao gồm:
+A Shared Kernel may include:
 
-- Một tập hợp khái niệm nghiệp vụ được hai bên hiểu giống nhau.
-- Một số kiểu dữ liệu hoặc value object ổn định.
-- Một phần mã nguồn được chia sẻ và có quy trình kiểm thử chung.
-- Một tập hợp quy tắc hoặc schema được quản lý cùng nhau.
+- A set of domain concepts understood identically by both sides.
+- A few stable data types or value objects.
+- A shared piece of source code with a shared testing process.
+- A set of rules or schemas managed together.
 
-Ví dụ: Ordering Context và Billing Context thống nhất chia sẻ một thư viện nhỏ chứa kiểu biểu diễn Money với quy tắc tiền tệ, độ chính xác và phép tính cơ bản. Các khái niệm về đơn hàng và hóa đơn vẫn thuộc mô hình riêng của từng context.
+Example: The Ordering Context and Billing Context agree to share a small library containing a `Money` representation with currency rules, precision, and basic arithmetic operations. Concepts of orders and invoices remain in each context's own model.
 
-Shared Kernel cần được giữ nhỏ và có kiểm soát:
+A Shared Kernel must be kept small and controlled:
 
-- Chỉ chia sẻ phần thực sự có cùng ý nghĩa nghiệp vụ.
-- Có người chịu trách nhiệm và quy trình phê duyệt thay đổi.
-- Kiểm thử tương thích cho tất cả context sử dụng.
-- Tránh đưa toàn bộ mô hình của một context vào thư viện chung.
+- Only share parts that truly have the same business meaning.
+- Have clear ownership and a change approval process.
+- Run compatibility tests for all consuming contexts.
+- Avoid putting an entire context's model into a shared library.
 
-Nếu hai nhóm không thể phối hợp lịch thay đổi, Shared Kernel dễ trở thành nguồn gây phụ thuộc và làm giảm khả năng phát triển độc lập.
+If two teams cannot coordinate change schedules, a Shared Kernel easily becomes a source of coupling and reduces independent development capability.
 
-### 3.3. Customer-Supplier – Khách hàng và nhà cung cấp
+### 3.3. Customer-Supplier
 
-Trong quan hệ Customer-Supplier, upstream đóng vai trò nhà cung cấp, downstream là khách hàng sử dụng năng lực của upstream. Downstream có thể đưa ra nhu cầu và ảnh hưởng đến ưu tiên của upstream thông qua một quan hệ làm việc rõ ràng.
+In a Customer-Supplier relationship, upstream acts as the supplier and downstream acts as the customer using upstream's capabilities. Downstream can voice its needs and influence upstream's priorities through a clear working relationship.
 
-Ví dụ: Reporting Context cần dữ liệu đơn hàng từ Ordering Context. Reporting là khách hàng của dữ liệu; Ordering là nhà cung cấp. Hai đội thống nhất những trường dữ liệu, sự kiện, độ trễ và lịch thay đổi mà Reporting cần.
+Example: The Reporting Context needs order data from the Ordering Context. Reporting is the customer of the data; Ordering is the supplier. The two teams agree on the fields, events, latency, and change schedule that Reporting needs.
 
-Quan hệ này thường có:
+This relationship typically includes:
 
-- Danh sách nhu cầu từ downstream.
-- Thỏa thuận về ưu tiên, thời hạn và chất lượng dịch vụ.
-- Hợp đồng dữ liệu hoặc API.
-- Cơ chế thông báo và quản lý phiên bản.
-- Quy trình phản hồi khi upstream không đáp ứng cam kết.
+- A list of needs from downstream.
+- Agreements on priorities, timelines, and service quality.
+- A data or API contract.
+- Notification and version management mechanisms.
+- A feedback process when upstream fails to meet commitments.
 
-Customer-Supplier phù hợp khi hai bên có thể thương lượng và upstream sẵn sàng tính đến nhu cầu downstream. Nếu upstream chỉ ưu tiên mục tiêu của mình và không đáp ứng nhu cầu của downstream, quan hệ có thể chuyển thành Conformist.
+Customer-Supplier works when both parties can negotiate and upstream is willing to consider downstream's needs. If upstream only prioritizes its own goals and does not accommodate downstream's needs, the relationship may turn into Conformist.
 
-### 3.4. Conformist – Tuân theo mô hình upstream
+### 3.4. Conformist
 
-Conformist xảy ra khi downstream chấp nhận mô hình và cách biểu diễn của upstream, không yêu cầu upstream thay đổi để phù hợp với nhu cầu riêng của mình. Downstream xây dựng mô hình dựa trên dữ liệu hoặc hợp đồng đã nhận.
+Conformist occurs when downstream adopts upstream's model and representation without asking upstream to change to suit its own needs. Downstream builds its model based on the received data or contract.
 
-Ví dụ: một ứng dụng nội bộ tiêu thụ API của nhà cung cấp vận chuyển. API chỉ cung cấp một mô hình trạng thái giao hàng cố định; ứng dụng nội bộ sử dụng trực tiếp các trạng thái đó vì không có khả năng thương lượng với nhà cung cấp.
+Example: An internal application consumes a shipping provider's API. The API only provides a fixed delivery status model; the internal application uses those statuses directly because it has no ability to negotiate with the provider.
 
-Ưu điểm:
+Benefits:
 
-- Tích hợp đơn giản hơn vì ít phải xây lớp chuyển đổi.
-- Giảm chi phí thiết kế và duy trì một mô hình trung gian.
-- Có thể phù hợp với bài toán generic hoặc năng lực bên ngoài không tạo khác biệt.
+- Simpler integration since little translation layer needs to be built.
+- Lower cost of designing and maintaining an intermediate model.
+- Can suit generic problems or external capabilities that are not differentiators.
 
-Rủi ro:
+Risks:
 
-- Mô hình của upstream có thể không phù hợp với ngôn ngữ nội bộ.
-- Thay đổi từ upstream có thể lan trực tiếp vào downstream.
-- Downstream có thể bị ràng buộc vào cách phân loại, trạng thái hoặc giả định của nhà cung cấp.
+- Upstream's model may not fit the internal language.
+- Changes from upstream can propagate directly into downstream.
+- Downstream may become locked into the provider's classifications, statuses, or assumptions.
 
-Conformist là một lựa chọn có chủ đích khi chi phí chuyển đổi lớn hơn lợi ích bảo vệ mô hình. Nếu mô hình upstream làm méo mó khái niệm cốt lõi của downstream, nên cân nhắc Anti-Corruption Layer.
+Conformist is a deliberate choice when the cost of translation exceeds the benefit of protecting the model. If upstream's model distorts downstream's core concepts, consider an Anti-Corruption Layer.
 
-### 3.5. Anti-Corruption Layer (ACL) – Lớp chống xâm nhập mô hình
+### 3.5. Anti-Corruption Layer (ACL)
 
-Anti-Corruption Layer là lớp chuyển đổi và bảo vệ mô hình nội bộ của downstream khỏi mô hình bên ngoài. Nó dịch thuật ngữ, cấu trúc dữ liệu và ý nghĩa nghiệp vụ từ upstream sang cách biểu diễn phù hợp với downstream.
+An Anti-Corruption Layer is a translation layer that protects downstream's internal model from an external model. It translates terminology, data structures, and business meaning from upstream into representations suited for downstream.
 
-Ví dụ: nhà cung cấp thanh toán trả về các trạng thái authorized, captured, voided, refunded cùng các mã lỗi riêng. Payment Integration Context chuyển đổi chúng thành các khái niệm nội bộ như PaymentAuthorized, PaymentSettled, PaymentCancelled hoặc RefundCompleted, theo đúng ý nghĩa mà miền thanh toán nội bộ cần.
+Example: A payment provider returns statuses `authorized`, `captured`, `voided`, `refunded` along with proprietary error codes. The Payment Integration Context translates them into internal concepts such as `PaymentAuthorized`, `PaymentSettled`, `PaymentCancelled`, or `RefundCompleted`, matching the exact meaning required by the internal payment domain.
 
-ACL có thể gồm:
+An ACL may include:
 
-- Adapter hoặc gateway để giao tiếp với hệ thống bên ngoài.
-- Translator để chuyển đổi schema, enum, mã lỗi và đơn vị đo.
-- Mapper để chuyển đổi giữa mô hình ngoài và mô hình nội bộ.
-- Quy tắc xử lý khác biệt ngữ nghĩa, thiếu dữ liệu và lỗi giao tiếp.
-- Kiểm thử hợp đồng để phát hiện thay đổi từ upstream.
+- Adapters or gateways to communicate with the external system.
+- Translators to convert schemas, enums, error codes, and units of measure.
+- Mappers to convert between external and internal models.
+- Rules to handle semantic differences, missing data, and communication errors.
+- Contract tests to detect changes from upstream.
 
-ACL không chỉ đổi tên trường JSON. Nó phải chuyển đổi ý nghĩa nghiệp vụ. Ví dụ, không nên ánh xạ trạng thái shipped của nhà vận chuyển thành Delivered nếu hàng mới rời kho.
+An ACL is not just renaming JSON fields. It must translate business meaning. For instance, a carrier's `shipped` status should not be mapped to `Delivered` if the goods have only just left the warehouse.
 
-ACL đặc biệt hữu ích khi:
+An ACL is especially useful when:
 
-- Upstream nằm ngoài quyền kiểm soát của tổ chức.
-- Mô hình upstream không phù hợp với ngôn ngữ nội bộ.
-- Mô hình nội bộ là core domain và cần được bảo vệ.
-- Nhà cung cấp có thể thay đổi schema, trạng thái hoặc cách diễn giải.
+- Upstream is outside the organization's control.
+- Upstream's model does not fit the internal language.
+- The internal model is a core domain and needs protection.
+- The provider may change schemas, statuses, or interpretations.
 
-ACL có chi phí phát triển và vận hành. Với một tích hợp đơn giản, ổn định và ít ảnh hưởng đến mô hình miền, lớp chuyển đổi lớn có thể không đáng giá. Hãy xây ACL ở nơi nó bảo vệ được tính nhất quán quan trọng.
+An ACL carries development and operational costs. For a simple, stable integration with minimal impact on the domain model, a large translation layer may not be worthwhile. Build an ACL where it protects critical consistency.
 
-### 3.6. Open Host Service (OHS) – Dịch vụ công khai
+### 3.6. Open Host Service (OHS)
 
-Open Host Service là một giao diện hoặc tập hợp dịch vụ được upstream thiết kế để nhiều context khác nhau có thể tích hợp theo cách nhất quán. Thay vì tạo một giao diện riêng cho từng khách hàng, upstream công bố một dịch vụ có chủ đích và được quản lý.
+An Open Host Service is an interface or set of services designed by upstream so that multiple different contexts can integrate in a consistent way. Rather than creating a custom interface for each client, upstream publishes an intentional, managed service.
 
-Ví dụ: Catalog Context cung cấp API truy vấn sản phẩm, API tra cứu danh mục và luồng sự kiện sản phẩm thay đổi cho Search, Recommendation và Ordering.
+Example: The Catalog Context provides a product query API, a category lookup API, and a product-change event stream for Search, Recommendation, and Ordering.
 
-Một OHS tốt cần:
+A good OHS needs:
 
-- Có hợp đồng rõ ràng, ổn định và được tài liệu hóa.
-- Xác định quyền truy cập, giới hạn tải và cam kết vận hành.
-- Có chính sách tương thích và quản lý phiên bản.
-- Cung cấp dữ liệu đúng với ngôn ngữ công khai mà upstream cam kết.
-- Hỗ trợ nhiều downstream mà không để mỗi bên phụ thuộc vào chi tiết nội bộ.
+- A clear, stable, and documented contract.
+- Defined access permissions, rate limits, and operational commitments.
+- Compatibility and version management policies.
+- Data provided in accordance with the published language committed by upstream.
+- Support for multiple downstreams without letting each depend on internal details.
 
-OHS là cách upstream mở cửa cho các context khác sử dụng năng lực của mình. Nó không bắt buộc phải là REST API; có thể là API đồng bộ, sự kiện, giao thức hoặc cơ chế truy cập khác phù hợp với nghiệp vụ.
+OHS is how upstream opens access for other contexts to use its capabilities. It does not have to be a REST API; it can be synchronous APIs, events, protocols, or other access mechanisms suited to the business domain.
 
-### 3.7. Published Language (PL) – Ngôn ngữ được công bố
+### 3.7. Published Language (PL)
 
-Published Language là một ngôn ngữ trao đổi được công bố để các context độc lập có thể hiểu và sử dụng. Nó thường được thể hiện qua schema, message format, thuật ngữ và quy tắc diễn giải.
+A Published Language is a published exchange language so independent contexts can understand and use it. It is typically expressed through schemas, message formats, terminology, and interpretation rules.
 
-Ví dụ: Ordering Context công bố sự kiện OrderConfirmed với schema có phiên bản, mã đơn, thời điểm xác nhận, các dòng hàng và thông tin giá đã chốt. Fulfillment Context và Customer Notification Context có thể tiêu thụ sự kiện đó mà không cần biết cấu trúc nội bộ của Ordering.
+Example: The Ordering Context publishes an `OrderConfirmed` event with a versioned schema, order ID, confirmation timestamp, order line items, and locked-in pricing information. The Fulfillment Context and Customer Notification Context can consume that event without knowing Ordering's internal structure.
 
-Published Language giúp:
+Published Language helps:
 
-- Giảm phụ thuộc vào mô hình nội bộ của upstream.
-- Cho phép nhiều downstream cùng hiểu một hợp đồng.
-- Quản lý phiên bản và thay đổi schema có chủ đích.
-- Tạo nền tảng cho kiểm thử hợp đồng và tích hợp bất đồng bộ.
+- Reduce dependency on upstream's internal model.
+- Enable multiple downstreams to understand the same contract.
+- Manage schema versions and changes intentionally.
+- Establish a foundation for contract testing and asynchronous integration.
 
-Published Language cần có ngữ nghĩa rõ. Một schema hợp lệ về cú pháp vẫn có thể gây hiểu nhầm nếu status, amount hoặc effectiveAt không có định nghĩa nghiệp vụ nhất quán.
+Published Language requires clear semantics. A syntactically valid schema can still cause misunderstandings if `status`, `amount`, or `effectiveAt` lack consistent business definitions.
 
-OHS và Published Language thường đi cùng nhau: OHS cung cấp dịch vụ công khai, còn PL định nghĩa ngôn ngữ dùng trong giao tiếp. Tuy vậy, chúng là hai ý tưởng khác nhau. OHS tập trung vào cách cung cấp dịch vụ; PL tập trung vào cách biểu diễn thông tin được trao đổi.
+OHS and Published Language often go together: OHS provides the public service, while PL defines the language used in communication. However, they are two distinct ideas. OHS focuses on how the service is delivered; PL focuses on how exchanged information is represented.
 
-### 3.8. Separate Ways – Phát triển riêng
+### 3.8. Separate Ways
 
-Separate Ways mô tả lựa chọn để hai context giải quyết nhu cầu của mình độc lập, không tích hợp trực tiếp. Điều này có thể hợp lý khi lợi ích tích hợp thấp hơn chi phí phối hợp và phụ thuộc.
+Separate Ways describes the choice to let two contexts solve their needs independently without direct integration. This can make sense when the benefit of integration is lower than the cost of coordination and dependency.
 
-Ví dụ: bộ phận nhân sự và hệ thống phân tích sản phẩm đều cần danh sách ngày nghỉ lễ, nhưng không có yêu cầu nghiệp vụ về một nguồn dữ liệu thời gian thực duy nhất. Mỗi bên có thể quản lý tập dữ liệu phù hợp với nhu cầu riêng, nếu sai khác không gây rủi ro đáng kể.
+Example: The HR department and the product analytics system both need a list of public holidays, but there is no business requirement for a single real-time data source. Each side can manage a dataset tailored to its own needs, provided discrepancies pose no significant risk.
 
-Separate Ways có thể giúp:
+Separate Ways can help:
 
-- Giảm phụ thuộc giữa các đội.
-- Cho phép mỗi context lựa chọn mô hình và nhịp thay đổi riêng.
-- Tránh tích hợp chỉ vì hai hệ thống có dữ liệu trông giống nhau.
+- Reduce dependencies between teams.
+- Allow each context to choose its own model and change cadence.
+- Avoid integrating merely because two systems hold similar-looking data.
 
-Đổi lại, có thể xuất hiện dữ liệu trùng lặp, quy tắc lặp lại hoặc kết quả không đồng nhất. Cần đánh giá chi phí sai khác, nhu cầu đồng bộ và rủi ro nghiệp vụ trước khi chọn.
+In return, duplicated data, repeated rules, or inconsistent results may occur. Evaluate discrepancy costs, synchronization needs, and business risks before choosing this option.
 
-### 3.9. So sánh các pattern
+### 3.9. Comparing the Patterns
 
-| Pattern | Quan hệ chính | Cách xử lý mô hình | Khi nên cân nhắc |
+| Pattern | Primary Relationship | Model Handling | When to Consider |
 |---|---|---|---|
-| Partnership | Hai đội phối hợp chặt và cùng chịu trách nhiệm thành công | Thỏa thuận thay đổi và phối hợp thiết kế | Phụ thuộc hai chiều, mục tiêu liên kết |
-| Shared Kernel | Hai context cùng sở hữu một phần nhỏ mô hình/mã | Chia sẻ có kiểm soát và kiểm thử chung | Có phần mô hình thật sự đồng nhất và hai đội cộng tác tốt |
-| Customer-Supplier | Upstream cung cấp, downstream có tiếng nói về nhu cầu | Hợp đồng và ưu tiên được thương lượng | Upstream có thể đáp ứng nhu cầu khách hàng nội bộ |
-| Conformist | Downstream chấp nhận mô hình upstream | Dùng trực tiếp mô hình được cung cấp | Không thể thương lượng và chi phí chuyển đổi không đáng kể |
-| Anti-Corruption Layer | Downstream bảo vệ mô hình của mình | Dịch và chuyển đổi ngữ nghĩa | Mô hình upstream không phù hợp hoặc có nguy cơ làm biến dạng miền |
-| Open Host Service | Upstream cung cấp giao diện dùng chung | Dịch vụ công khai và hợp đồng ổn định | Nhiều downstream cần truy cập cùng năng lực |
-| Published Language | Các bên trao đổi qua ngôn ngữ/schema công bố | Schema hoặc thông điệp có ngữ nghĩa và phiên bản | Cần giao tiếp độc lập qua API hoặc sự kiện |
-| Separate Ways | Hai context không tích hợp | Mỗi bên duy trì mô hình riêng | Giá trị tích hợp thấp hơn chi phí phụ thuộc |
+| Partnership | Two teams coordinate closely and share responsibility for success | Agree on changes and coordinate design | Two-way dependency, aligned goals |
+| Shared Kernel | Two contexts jointly own a small part of model/code | Controlled sharing and joint testing | A genuinely identical model part and good team collaboration |
+| Customer-Supplier | Upstream supplies, downstream has a voice regarding needs | Contracts and priorities are negotiated | Upstream can accommodate internal customer needs |
+| Conformist | Downstream accepts upstream's model | Directly use the provided model | Cannot negotiate and translation cost is negligible |
+| Anti-Corruption Layer | Downstream protects its own model | Translate and convert semantics | Upstream's model is unsuitable or risks distorting the domain |
+| Open Host Service | Upstream provides a shared interface | Public service and stable contract | Multiple downstreams need access to the same capability |
+| Published Language | Parties exchange via a published language/schema | Schemas or messages with semantics and versioning | Need independent communication via APIs or events |
+| Separate Ways | Two contexts do not integrate | Each side maintains its own model | Integration value is lower than dependency cost |
 
-Các pattern không loại trừ lẫn nhau. Ví dụ, một quan hệ Customer-Supplier có thể sử dụng OHS và PL ở phía cung cấp; downstream vẫn có thể dùng ACL để chuyển PL sang mô hình nội bộ. Một Shared Kernel có thể tồn tại giữa hai nhóm Partnership. Hãy ghi rõ pattern mô tả khía cạnh nào của quan hệ.
+The patterns are not mutually exclusive. For instance, a Customer-Supplier relationship can use OHS and PL on the provider side; downstream can still use an ACL to translate PL into its internal model. A Shared Kernel can exist between two Partnership teams. Explicitly document which aspect of the relationship each pattern describes.
 
-## 4. Cách đọc và vẽ Context Map
+## 4. How to Read and Draw a Context Map
 
-Không có một ký hiệu hình học bắt buộc duy nhất cho mọi Context Map. Điều quan trọng là bản đồ có legend, hướng phụ thuộc rõ ràng và tên pattern dễ hiểu. Nhóm cần thống nhất cách đọc mũi tên trước khi dùng bản đồ trong thảo luận.
+There is no single mandatory geometric notation for every Context Map. What matters is that the map has a legend, clear dependency directions, and understandable pattern names. Teams should agree on how to read arrows before using the map in discussions.
 
-Một quy ước đơn giản:
+A simple convention:
 
-- Mỗi hộp là một Bounded Context.
-- Mũi tên từ upstream đến downstream biểu diễn hướng phụ thuộc vào năng lực hoặc mô hình được cung cấp.
-- Nhãn trên mũi tên ghi pattern quan hệ.
-- Ghi tên đội sở hữu context nếu thông tin này có ích.
-- Có thể thêm ghi chú về API, event, schema hoặc cơ chế tích hợp, nhưng không để chi tiết kỹ thuật lấn át ý nghĩa nghiệp vụ.
+- Each box is a Bounded Context.
+- An arrow from upstream to downstream represents the direction of dependency on provided capabilities or models.
+- The label on the arrow states the relationship pattern.
+- Include the name of the team owning the context if helpful.
+- Notes on APIs, events, schemas, or integration mechanisms can be added, without letting technical details overshadow business meaning.
 
-Ví dụ sơ đồ:
+Example diagram:
 
 ~~~mermaid
 flowchart LR
-    Catalog["Catalog Context<br/>Đội Catalog"]
-    Search["Search Context<br/>Đội Discovery"]
-    Ordering["Ordering Context<br/>Đội Commerce"]
-    Pricing["Pricing Context<br/>Đội Pricing"]
-    Inventory["Inventory Context<br/>Đội Supply"]
-    Fulfillment["Fulfillment Context<br/>Đội Logistics"]
-    Payment["Payment Provider<br/>Bên ngoài"]
+    Catalog["Catalog Context<br/>Catalog Team"]
+    Search["Search Context<br/>Discovery Team"]
+    Ordering["Ordering Context<br/>Commerce Team"]
+    Pricing["Pricing Context<br/>Pricing Team"]
+    Inventory["Inventory Context<br/>Supply Team"]
+    Fulfillment["Fulfillment Context<br/>Logistics Team"]
+    Payment["Payment Provider<br/>External"]
 
     Catalog -->|"OHS + Published Language"| Search
     Pricing -->|"Customer-Supplier"| Ordering
     Inventory -->|"Published Language / Events"| Ordering
     Ordering -->|"Published Language: OrderConfirmed"| Fulfillment
-    Payment -->|"Conformist hoặc ACL ở phía tích hợp"| Ordering
+    Payment -->|"Conformist or ACL on integration side"| Ordering
 ~~~
 
-Sơ đồ này minh họa một số quan hệ có thể có. Nó không khẳng định mọi thương mại điện tử đều có cấu trúc như vậy. Khi áp dụng vào hệ thống thực, cần xác nhận chủ sở hữu, hợp đồng, chiều phụ thuộc và pattern qua trao đổi với các đội.
+This diagram illustrates some possible relationships. It does not claim every e-commerce system has this exact structure. When applying it to a real system, confirm owners, contracts, dependency directions, and patterns through discussions with the teams.
 
-### 4.1. Phân biệt chiều phụ thuộc và chiều thông điệp
+### 4.1. Distinguishing Dependency Direction from Message Direction
 
-Trong sơ đồ trên, Ordering tiêu thụ giá từ Pricing, nên Pricing là upstream đối với Ordering. Nhưng Ordering vẫn có thể gửi thông tin đơn hàng hoặc phản hồi về Pricing. Việc có thông điệp đi ngược chiều không tự động đảo vai trò upstream/downstream.
+In the diagram above, Ordering consumes prices from Pricing, so Pricing is upstream relative to Ordering. Yet Ordering may still send order information or feedback back to Pricing. Having messages flow in the opposite direction does not automatically reverse the upstream/downstream roles.
 
-Nếu một context vừa cung cấp vừa tiêu thụ các năng lực quan trọng của context khác, hãy vẽ các quan hệ riêng và giải thích rõ mỗi quan hệ. Đừng cố nén tất cả vào một mũi tên không có nghĩa rõ ràng.
+If one context both provides and consumes important capabilities of another context, draw separate relationships and explain each clearly. Avoid cramming everything into a single ambiguous arrow.
 
-### 4.2. Ghi chú quan hệ trên bản đồ
+### 4.2. Annotating Relationships on the Map
 
-Với mỗi đường nối, có thể ghi:
+For each connection, you can record:
 
-| Thông tin | Ví dụ |
+| Information | Example |
 |---|---|
 | Upstream | Pricing Context |
 | Downstream | Ordering Context |
-| Năng lực trao đổi | Tính giá cho giỏ hàng |
+| Exchanged capability | Price calculation for shopping cart |
 | Pattern | Customer-Supplier |
-| Giao diện | API Quote |
-| Ngôn ngữ trao đổi | Price Quote schema |
-| Quyền thay đổi | Pricing sở hữu quy tắc giá; hai đội thống nhất thay đổi hợp đồng |
-| Chất lượng dịch vụ | Thời gian phản hồi và tính sẵn sàng đã thỏa thuận |
-| Rủi ro | Thay đổi quy tắc làm đơn hàng tính lại giá |
-| Cơ chế kiểm soát | Contract test, versioning và thông báo thay đổi |
+| Interface | Quote API |
+| Exchange language | Price Quote schema |
+| Change authority | Pricing owns pricing rules; both teams align on contract changes |
+| Quality of service | Agreed response time and availability |
+| Risk | Rule changes cause orders to recalculate prices |
+| Control mechanism | Contract tests, versioning, and change notifications |
 
-Không phải Context Map nào cũng cần mọi cột. Hãy chọn thông tin đủ để nhóm hiểu quan hệ và quyết định việc cần làm tiếp theo.
+Not every Context Map needs every column. Choose enough information for teams to understand the relationship and decide on next steps.
 
-## 5. Quy trình xây dựng Context Map
+## 5. Process for Building a Context Map
 
-### Bước 1: Xác định mục tiêu và phạm vi bản đồ
+### Step 1: Define the Goal and Scope of the Map
 
-Làm rõ bản đồ phục vụ khám phá domain, thiết kế tích hợp, tái cấu trúc hay cải thiện phối hợp giữa các đội. Xác định sản phẩm, hệ thống, nhóm nghiệp vụ và khoảng thời gian nằm trong phạm vi.
+Clarify whether the map serves domain discovery, integration design, restructuring, or improving team collaboration. Define the products, systems, business groups, and timeframe within scope.
 
-Một bản đồ toàn doanh nghiệp có thể hữu ích cho chiến lược nhưng quá lớn để thảo luận chi tiết. Có thể tạo bản đồ tổng quan trước, sau đó tạo bản đồ con cho một hành trình hoặc khu vực nghiệp vụ.
+An enterprise-wide map can be useful for strategy but too large for detailed discussion. You can create an overview map first, then create sub-maps for a specific journey or business area.
 
-### Bước 2: Liệt kê các Bounded Context
+### Step 2: List the Bounded Contexts
 
-Với mỗi context, ghi tên, mục đích, ngôn ngữ quan trọng, trách nhiệm, chủ sở hữu và ranh giới. Nếu một nhóm đang dùng nhiều nghĩa cho cùng thuật ngữ, cần làm rõ trước khi kết luận context đã ổn định.
+For each context, record its name, purpose, key language, responsibilities, owner, and boundaries. If a team uses multiple meanings for the same term, clarify them before concluding that the context is stable.
 
-Không vội gộp hai context chỉ vì chúng dùng chung một cơ sở dữ liệu hoặc cùng một đối tượng dữ liệu. Cũng không vội tách context chỉ vì hai nhóm dùng công nghệ khác nhau.
+Do not rush to merge two contexts just because they share a database or a data object. Likewise, do not rush to split a context just because two teams use different technologies.
 
-### Bước 3: Tìm các phụ thuộc thực tế
+### Step 3: Find Actual Dependencies
 
-Hỏi từng đội:
+Ask each team:
 
-- Context nào cần dữ liệu hoặc quyết định từ context khác để hoàn thành trách nhiệm?
-- Dữ liệu được lấy theo yêu cầu, qua sự kiện, theo lịch hay thủ công?
-- Ai sở hữu định nghĩa và quy tắc của dữ liệu?
-- Nếu bên cung cấp thay đổi, bên tiêu thụ bị ảnh hưởng thế nào?
-- Có phụ thuộc ngầm qua bảng dữ liệu, báo cáo, tệp hoặc thao tác của nhân viên không?
+- Which context needs data or decisions from another context to fulfill its responsibilities?
+- Is data fetched on demand, via events, on a schedule, or manually?
+- Who owns the definitions and rules of the data?
+- If the provider changes, how is the consumer affected?
+- Are there hidden dependencies via database tables, reports, files, or staff operations?
 
-Quan sát luồng nghiệp vụ và các trường hợp sự cố để phát hiện phụ thuộc mà sơ đồ hệ thống có thể không thể hiện.
+Observe business flows and incident cases to uncover dependencies that system diagrams might not show.
 
-### Bước 4: Xác định upstream, downstream và quyền ảnh hưởng
+### Step 4: Identify Upstream, Downstream, and Influence
 
-Với mỗi cặp context, xác định bên cung cấp năng lực hoặc mô hình, bên tiêu thụ và ai có quyền quyết định thay đổi. Nếu hai bên cùng phụ thuộc và cần phối hợp, hãy ghi nhận sự cộng tác hai chiều.
+For each context pair, identify who provides the capability or model, who consumes it, and who has authority over change decisions. If both sides depend on each other and need coordination, record bidirectional collaboration.
 
-Đừng chỉ dựa vào hướng gọi API. Một context có thể gọi API của context khác nhưng thực tế lại là bên định hình hợp đồng hoặc sở hữu chính sách. Hãy hỏi ai kiểm soát mô hình và ai phải thích nghi khi có thay đổi.
+Do not rely solely on API call direction. A context may call another context's API while actually being the party that shapes the contract or owns the policy. Ask who controls the model and who must adapt when changes occur.
 
-### Bước 5: Chọn pattern mô tả quan hệ
+### Step 5: Choose Patterns to Describe Relationships
 
-Thảo luận cách hai bên làm việc:
+Discuss how the two sides work together:
 
-- Có phối hợp như Partnership không?
-- Có chia sẻ một phần mô hình như Shared Kernel không?
-- Downstream có thể thương lượng nhu cầu như Customer-Supplier không?
-- Downstream có buộc phải chấp nhận mô hình như Conformist không?
-- Có cần ACL để bảo vệ mô hình nội bộ không?
-- Upstream có nên công bố OHS và PL không?
-- Có thể chọn Separate Ways vì tích hợp không đáng giá không?
+- Do they coordinate like a Partnership?
+- Do they share part of a model like a Shared Kernel?
+- Can downstream negotiate needs like Customer-Supplier?
+- Is downstream forced to accept the model like Conformist?
+- Is an ACL needed to protect the internal model?
+- Should upstream publish an OHS and PL?
+- Can Separate Ways be chosen because integration is not worthwhile?
 
-Một quan hệ có thể có pattern cộng tác và pattern tích hợp khác nhau. Ví dụ, hai đội có quan hệ Customer-Supplier về ưu tiên nhưng trao đổi dữ liệu bằng Published Language.
+A single relationship can have different collaboration and integration patterns. For example, two teams may have a Customer-Supplier relationship for prioritization while exchanging data using a Published Language.
 
-### Bước 6: Ghi nhận cơ chế tích hợp và hợp đồng
+### Step 6: Document Integration Mechanisms and Contracts
 
-Với quan hệ cần tích hợp, ghi rõ giao diện, schema, sự kiện, tần suất, độ trễ, quyền truy cập, cách xử lý lỗi, tương thích ngược và quy trình thay đổi. Xác định dữ liệu nào là nguồn sự thật và context nào chịu trách nhiệm xác nhận ý nghĩa của dữ liệu.
+For relationships requiring integration, specify interfaces, schemas, events, frequency, latency, access permissions, error handling, backward compatibility, and change processes. Identify which data is the source of truth and which context is responsible for validating data meaning.
 
-### Bước 7: Đánh dấu rủi ro và điểm nghẽn
+### Step 7: Mark Risks and Bottlenecks
 
-Tìm các quan hệ có:
+Look for relationships with:
 
-- Phụ thuộc vào một nhóm upstream không có cam kết phản hồi.
-- Nhiều downstream cùng bị ảnh hưởng bởi thay đổi không báo trước.
-- Mô hình dùng chung quá lớn hoặc khó thay đổi.
-- Dữ liệu trao đổi thiếu ngữ nghĩa hoặc không có chủ sở hữu.
-- Một context phải hiểu trực tiếp mô hình nội bộ của context khác.
-- Tích hợp thủ công hoặc sao chép dữ liệu tạo sai khác khó kiểm soát.
+- Dependency on an upstream team without responsiveness commitments.
+- Multiple downstreams impacted together by unannounced changes.
+- A shared model that is too large or hard to change.
+- Exchanged data lacking clear semantics or an owner.
+- One context having to directly understand another context's internal model.
+- Manual integration or data duplication creating hard-to-control discrepancies.
 
-### Bước 8: Xác nhận với các đội và duy trì bản đồ
+### Step 8: Validate with Teams and Maintain the Map
 
-Đưa bản đồ cho chủ sở hữu context và các đội liên quan kiểm tra. Xác nhận tên, trách nhiệm, pattern, chiều phụ thuộc và hợp đồng. Ghi ngày cập nhật, người xác nhận và những điểm còn giả định.
+Present the map to context owners and relevant teams for verification. Confirm names, responsibilities, patterns, dependency directions, and contracts. Record the update date, verifier, and remaining assumptions.
 
-Context Map cần được cập nhật khi xuất hiện context mới, thay đổi quyền sở hữu, thay đổi mô hình, thay đổi nhà cung cấp hoặc khi một phụ thuộc được loại bỏ. Nếu bản đồ không còn phản ánh thực tế, nó sẽ dẫn đến quyết định kiến trúc sai.
+The Context Map needs to be updated when new contexts emerge, ownership changes, models change, providers change, or a dependency is removed. If the map no longer reflects reality, it will lead to flawed architectural decisions.
 
-## 6. Ví dụ phân tích một quan hệ cụ thể
+## 6. Example Analyzing a Specific Relationship
 
-Giả sử Ordering Context cần biết tồn kho khả dụng trước khi xác nhận đơn hàng.
+Suppose the Ordering Context needs to know available inventory before confirming an order.
 
-### 6.1. Mô tả nhu cầu nghiệp vụ
+### 6.1. Describe the Business Need
 
-Ordering cần biết liệu sản phẩm có thể được bán tại thời điểm khách đặt hàng. Inventory sở hữu thông tin số lượng, giữ chỗ, điều chỉnh và trạng thái hàng. Ordering không nên tự tính lại tồn kho từ các bảng nội bộ của Inventory.
+Ordering needs to know whether products can be sold at the time a customer places an order. Inventory owns quantity, reservation, adjustment, and stock status information. Ordering should not calculate inventory itself from Inventory's internal tables.
 
-### 6.2. Xác định vai trò
+### 6.2. Identify Roles
 
-- Inventory là upstream vì nó sở hữu năng lực và quy tắc tồn kho.
-- Ordering là downstream vì nó sử dụng kết quả để quyết định tiếp nhận đơn.
-- Hai bên cần thống nhất ý nghĩa của available, reserved và out of stock.
+- Inventory is upstream because it owns inventory capabilities and rules.
+- Ordering is downstream because it uses the result to decide whether to accept the order.
+- Both sides need to agree on the meanings of `available`, `reserved`, and `out of stock`.
 
-### 6.3. Chọn pattern
+### 6.3. Choose Patterns
 
-Nếu đội Ordering có thể thương lượng nhu cầu và Inventory cam kết cung cấp một hợp đồng phù hợp, quan hệ có thể là Customer-Supplier. Inventory có thể cung cấp một API kiểm tra và giữ chỗ tồn kho, hoặc công bố sự kiện qua Published Language.
+If the Ordering team can negotiate needs and Inventory commits to providing a suitable contract, the relationship can be Customer-Supplier. Inventory can provide an API for checking and reserving stock, or publish events via a Published Language.
 
-Nếu Inventory là hệ thống nhà cung cấp bên ngoài với mô hình khó thay đổi, Ordering có thể đặt một ACL ở ranh giới tích hợp để chuyển đổi trạng thái và thuật ngữ sang mô hình nội bộ.
+If Inventory is an external vendor system with a hard-to-change model, Ordering can place an ACL at the integration boundary to translate statuses and terms into its internal model.
 
-Nếu hai đội thường xuyên phải cùng thiết kế quy tắc giữ chỗ và xác nhận đơn, họ có thể cần một cơ chế Partnership cho những thay đổi liên quan. Pattern cộng tác này không nhất thiết thay thế hợp đồng OHS/PL dùng để tích hợp.
+If both teams frequently must jointly design reservation and order confirmation rules, they may need a Partnership mechanism for related changes. This collaboration pattern does not necessarily replace the OHS/PL contract used for integration.
 
-### 6.4. Làm rõ hợp đồng
+### 6.4. Clarify the Contract
 
-Một hợp đồng tồn kho cần làm rõ:
+An inventory contract needs to clarify:
 
-- availableQuantity là số lượng có thể bán hay số lượng vật lý trong kho?
-- Khi kiểm tra tồn kho, số lượng có được giữ chỗ ngay hay chỉ là kết quả tại một thời điểm?
-- Thời hạn giữ chỗ là bao lâu?
-- Điều gì xảy ra nếu hai khách hàng cùng đặt sản phẩm cuối cùng?
-- Khi yêu cầu giữ chỗ thất bại, Ordering nhận mã lỗi và thông tin nào?
-- Inventory có phát sự kiện khi giữ chỗ hết hạn hoặc bị hủy không?
-- Ordering xử lý ra sao nếu phản hồi đến trễ hoặc bị gửi lặp?
+- Is `availableQuantity` the sellable quantity or the physical quantity in the warehouse?
+- When checking inventory, is the quantity immediately reserved or is it only a point-in-time result?
+- How long does a reservation last?
+- What happens if two customers order the last item at the same time?
+- When a reservation request fails, what error codes and information does Ordering receive?
+- Does Inventory emit an event when a reservation expires or is cancelled?
+- How does Ordering handle delayed or duplicate responses?
 
-Những câu hỏi này cho thấy hợp đồng tích hợp phải mô tả ngữ nghĩa nghiệp vụ và vòng đời, không chỉ liệt kê trường dữ liệu.
+These questions show that an integration contract must describe business semantics and lifecycles, not merely list data fields.
 
-## 7. Dùng Context Map để nhận diện và cải thiện phụ thuộc
+## 7. Using Context Map to Identify and Improve Dependencies
 
-Context Map không chỉ ghi lại hiện trạng. Nó giúp đội nhìn thấy nơi cần thay đổi cách cộng tác hoặc ranh giới mô hình.
+A Context Map does not just document the current state. It helps teams see where collaboration or model boundaries need to change.
 
-### Phụ thuộc quá chặt
+### Overly Tight Coupling
 
-Nếu downstream truy cập trực tiếp database hoặc dùng các lớp nội bộ của upstream, thay đổi nội bộ có thể gây lỗi dây chuyền. Hãy cân nhắc một hợp đồng công khai, Published Language hoặc ACL tùy mức độ cần bảo vệ.
+If downstream accesses the database directly or uses upstream's internal classes, internal changes can cause cascading failures. Consider a public contract, Published Language, or ACL depending on the degree of protection needed.
 
-### Upstream trở thành nút thắt
+### Upstream Becomes a Bottleneck
 
-Nếu nhiều downstream phải chờ một đội upstream ưu tiên thay đổi, thời gian giao hàng của cả hệ thống có thể bị kéo dài. Hãy làm rõ nhu cầu, cam kết và quyền ưu tiên theo Customer-Supplier; nếu hai bên cùng phụ thuộc sâu, cân nhắc Partnership.
+If multiple downstreams must wait for one upstream team to prioritize changes, system-wide delivery time can stretch. Clarify needs, commitments, and prioritization under Customer-Supplier; if both sides depend deeply on each other, consider Partnership.
 
-### Shared Kernel mở rộng quá mức
+### Shared Kernel Grows Too Large
 
-Khi phần dùng chung chứa ngày càng nhiều khái niệm, mọi thay đổi đều cần nhiều đội phối hợp. Hãy xem lại khái niệm nào thật sự có cùng ý nghĩa, khái niệm nào nên thuộc mô hình riêng và phần nào nên được trao đổi qua hợp đồng.
+When the shared part contains more and more concepts, every change requires multi-team coordination. Review which concepts truly share the same meaning, which should belong to separate models, and what should be exchanged via contracts.
 
-### Mô hình bên ngoài làm biến dạng miền nội bộ
+### External Model Distorts Internal Domain
 
-Nếu downstream phải dùng trực tiếp mã trạng thái, thuật ngữ hoặc cấu trúc của nhà cung cấp, mô hình nội bộ dễ phản ánh giới hạn của bên ngoài. ACL có thể tạo lớp chuyển đổi có chủ đích.
+If downstream must directly use a vendor's status codes, terminology, or structures, the internal model easily reflects external constraints. An ACL can provide an intentional translation layer.
 
-### Tích hợp không tạo đủ giá trị
+### Integration Does Not Create Enough Value
 
-Hai context có thể cùng giữ một số dữ liệu nhưng không cần đồng bộ tức thời. Nếu chi phí tích hợp, vận hành và phối hợp lớn hơn lợi ích, Separate Ways có thể là lựa chọn hợp lý.
+Two contexts may hold some similar data without needing immediate synchronization. If integration, operational, and coordination costs exceed the benefits, Separate Ways can be a sensible choice.
 
-### Thiếu Published Language
+### Missing Published Language
 
-Nếu mỗi downstream tự diễn giải một schema không rõ nghĩa, cùng một trường có thể mang nhiều cách hiểu. Hãy công bố thuật ngữ, schema, quy tắc phiên bản và ví dụ hợp lệ.
+If each downstream independently interprets an ambiguous schema, the same field can take on multiple interpretations. Publish terminology, schemas, versioning rules, and valid examples.
 
-## 8. Tác động đến chiến lược đội ngũ và thiết kế hệ thống
+## 8. Impact on Team Strategy and System Design
 
-Các quan hệ trong Context Map phản ánh cách tổ chức cộng tác. Đây là một phần quan trọng của strategic design.
+Relationships in a Context Map reflect how collaboration is organized. This is a vital part of strategic design.
 
-- **Partnership** đòi hỏi mục tiêu và kế hoạch phối hợp giữa các đội.
-- **Shared Kernel** đòi hỏi cơ chế sở hữu và kiểm thử chung.
-- **Customer-Supplier** đòi hỏi quản lý nhu cầu, ưu tiên và cam kết dịch vụ.
-- **Conformist** đòi hỏi downstream chấp nhận mức độ phụ thuộc vào mô hình upstream.
-- **ACL** đòi hỏi downstream đầu tư vào chuyển đổi và bảo vệ mô hình của mình.
-- **OHS và PL** đòi hỏi upstream quản lý giao diện công khai và ngôn ngữ trao đổi.
-- **Separate Ways** đòi hỏi tổ chức chấp nhận một mức trùng lặp hoặc sai khác có kiểm soát.
+- **Partnership** requires aligned goals and coordinated planning across teams.
+- **Shared Kernel** requires shared ownership and joint testing mechanisms.
+- **Customer-Supplier** requires managing needs, priorities, and service commitments.
+- **Conformist** requires downstream to accept a degree of dependency on upstream's model.
+- **ACL** requires downstream to invest in translating and protecting its own model.
+- **OHS and PL** require upstream to manage public interfaces and exchange languages.
+- **Separate Ways** requires the organization to accept a controlled level of duplication or divergence.
 
-Từ đó, đội có thể xem xét:
+From there, teams can examine:
 
-- Ai sở hữu từng Bounded Context và hợp đồng tích hợp?
-- Đội nào có quyền quyết định thay đổi mô hình?
-- Những thay đổi nào cần phối hợp trước khi phát hành?
-- Context nào cần triển khai độc lập?
-- Context nào cần có chuyên gia miền tham gia thường xuyên?
-- Đội nào cần đầu tư vào kiểm thử hợp đồng, quan sát hệ thống và xử lý lỗi tích hợp?
+- Who owns each Bounded Context and integration contract?
+- Which team has decision-making authority over model changes?
+- Which changes require coordination before release?
+- Which contexts need independent deployment?
+- Which contexts need regular domain expert involvement?
+- Which teams need to invest in contract testing, observability, and integration error handling?
 
-Context Map cũng có thể giúp phát hiện rủi ro tổ chức: một đội phải hỗ trợ quá nhiều downstream, nhiều nhóm cùng sửa một mô hình, hoặc một năng lực quan trọng không có chủ sở hữu rõ ràng.
+A Context Map can also help uncover organizational risks: one team supporting too many downstreams, multiple teams editing the same model, or a critical capability lacking clear ownership.
 
-## 9. Các lỗi thường gặp khi lập Context Map
+## 9. Common Mistakes When Building a Context Map
 
-**Chỉ vẽ các hộp và đường nối.** Bản đồ không ghi rõ ý nghĩa, chiều phụ thuộc và pattern sẽ khó dùng để ra quyết định. Hãy ghi trách nhiệm và lý do của từng quan hệ.
+**Only drawing boxes and connecting lines.** A map without clear meanings, dependency directions, and patterns is hard to use for decision-making. Document the responsibilities and rationale of each relationship.
 
-**Nhầm upstream với hệ thống gửi request.** Hướng gọi API không luôn phản ánh quyền định hình mô hình. Xác định ai sở hữu năng lực và ai phải thích nghi khi hợp đồng thay đổi.
+**Confusing upstream with the system sending requests.** API call direction does not always reflect authority to shape the model. Identify who owns the capability and who must adapt when the contract changes.
 
-**Xem một context là upstream trong mọi quan hệ.** Vai trò upstream/downstream phụ thuộc vào cặp context và năng lực đang xét. Một context có thể có nhiều vai trò.
+**Treating one context as upstream in every relationship.** Upstream/downstream roles depend on the context pair and capability in question. A context can hold multiple roles.
 
-**Dùng một mô hình chung cho mọi context.** Từ ngữ giống nhau không chứng minh ý nghĩa giống nhau. Chia sẻ chỉ khi khái niệm thực sự có cùng ngữ nghĩa và lợi ích lớn hơn chi phí phối hợp.
+**Using a single shared model for all contexts.** Identical words do not prove identical meanings. Share only when concepts truly share semantics and the benefit outweighs coordination cost.
 
-**Tạo ACL cho mọi tích hợp.** ACL có giá trị khi cần bảo vệ mô hình hoặc chuyển đổi ngữ nghĩa. Dùng nó cho mọi trường hợp đơn giản sẽ làm tăng mã và chi phí vận hành.
+**Creating an ACL for every integration.** An ACL adds value when protecting a model or translating semantics is needed. Using it for every simple case increases code and operational overhead.
 
-**Coi OHS là một REST API.** OHS là dịch vụ công khai được thiết kế cho nhiều khách hàng. Cách triển khai có thể là API, sự kiện hoặc cơ chế khác.
+**Treating OHS as just a REST API.** OHS is a public service designed for multiple clients. Its implementation can be an API, events, or another mechanism.
 
-**Coi Published Language chỉ là schema.** Schema cần ngữ nghĩa, quy tắc tương thích và cách diễn giải. Nếu không, các bên vẫn có thể hiểu sai dù cấu trúc hợp lệ.
+**Treating Published Language as just a schema.** A schema needs semantics, compatibility rules, and interpretation guidelines. Otherwise, parties can still misunderstand each other despite valid structure.
 
-**Nhầm Shared Kernel với thư viện tiện ích dùng chung.** Shared Kernel là phần mô hình được các context cùng chia sẻ, vì vậy cần quản lý thay đổi và ý nghĩa nghiệp vụ. Một thư viện kỹ thuật chung không tự động là Shared Kernel.
+**Confusing Shared Kernel with a shared utility library.** A Shared Kernel is a model part shared by contexts, requiring change and business-meaning management. A shared technical library is not automatically a Shared Kernel.
 
-**Tích hợp mọi thứ vì có thể.** Mỗi tích hợp tạo thêm hợp đồng, vận hành và phụ thuộc. Hãy chứng minh giá trị trước khi nối hai context.
+**Integrating everything just because you can.** Every integration adds contracts, operations, and dependencies. Prove the value before connecting two contexts.
 
-**Không cập nhật bản đồ.** Context Map lỗi thời có thể làm người mới hiểu sai quyền sở hữu và đường phụ thuộc. Cần xác định người cập nhật và sự kiện kích hoạt việc xem lại.
+**Not updating the map.** An outdated Context Map can mislead newcomers about ownership and dependency paths. Identify who updates it and what events trigger a review.
 
-## 10. Mẫu ghi nhận Context Map
+## 10. Context Map Documentation Template
 
-Có thể bắt đầu với một bảng đơn giản:
+You can start with a simple table:
 
-| Upstream | Downstream | Năng lực hoặc thông tin | Pattern | Cơ chế trao đổi | Rủi ro / việc cần làm |
+| Upstream | Downstream | Capability or Information | Pattern | Exchange Mechanism | Risks / Action Items |
 |---|---|---|---|---|---|
-| Catalog | Search | Thông tin sản phẩm và danh mục | OHS + Published Language | API và sự kiện | Quản lý phiên bản schema |
-| Pricing | Ordering | Báo giá và điều kiện áp dụng | Customer-Supplier | API Quote | Xác định thời hạn hiệu lực của báo giá |
-| Inventory | Ordering | Khả năng giữ chỗ hàng | Customer-Supplier | API và sự kiện | Xử lý giữ chỗ đồng thời và hết hạn |
-| Ordering | Fulfillment | Đơn hàng đã xác nhận | Published Language | Domain Event | Quản lý sự kiện lặp và thứ tự |
-| Payment Provider | Payment Integration | Kết quả giao dịch thanh toán | Conformist + ACL | API bên ngoài | Chuyển đổi trạng thái và mã lỗi |
+| Catalog | Search | Product and category information | OHS + Published Language | API and events | Manage schema versioning |
+| Pricing | Ordering | Price quotes and applicable conditions | Customer-Supplier | Quote API | Define quote validity period |
+| Inventory | Ordering | Stock reservation capability | Customer-Supplier | API and events | Handle concurrent reservations and expiration |
+| Ordering | Fulfillment | Confirmed orders | Published Language | Domain Event | Manage duplicate events and ordering |
+| Payment Provider | Payment Integration | Payment transaction results | Conformist + ACL | External API | Translate statuses and error codes |
 
-Bảng này là ví dụ. Trong hệ thống thực, cần xác nhận từng quan hệ với người sở hữu context và ghi rõ nguồn của thông tin.
+This table is an example. In a real system, confirm each relationship with context owners and record the source of information.
 
-Mẫu tối thiểu cho một context:
+Minimal template for a context:
 
 ~~~text
 BOUNDED CONTEXT
-- Tên:
-- Mục đích nghiệp vụ:
-- Trách nhiệm:
-- Thuật ngữ quan trọng:
-- Đội / người sở hữu:
-- Phạm vi không bao gồm:
+- Name:
+- Business purpose:
+- Responsibilities:
+- Key terminology:
+- Owning team / person:
+- Out of scope:
 
-QUAN HỆ VỚI CONTEXT KHÁC
+RELATIONSHIPS WITH OTHER CONTEXTS
 - Upstream:
 - Downstream:
-- Năng lực hoặc dữ liệu trao đổi:
+- Exchanged capability or data:
 - Pattern:
-- Hợp đồng / ngôn ngữ trao đổi:
-- Cách chuyển đổi mô hình:
-- Quyền thay đổi và cơ chế phối hợp:
-- Rủi ro và vấn đề chưa giải quyết:
+- Contract / exchange language:
+- Model translation approach:
+- Change authority and coordination mechanism:
+- Unresolved risks and issues:
 
-QUẢN LÝ BẢN ĐỒ
-- Người xác nhận:
-- Ngày cập nhật:
-- Sự kiện cần xem xét lại:
+MAP MANAGEMENT
+- Verifier:
+- Updated date:
+- Review triggers:
 ~~~
 
-## 11. Tiêu chí tự kiểm tra
+## 11. Self-Check Criteria
 
-Trước khi dùng Context Map để định hướng thiết kế hoặc tổ chức đội ngũ, hãy tự hỏi:
+Before using a Context Map to guide design or team organization, ask yourself:
 
-- Mỗi hộp có thực sự đại diện cho một Bounded Context với mô hình và ngôn ngữ có ý nghĩa nhất quán không?
-- Trách nhiệm và chủ sở hữu của từng context đã rõ chưa?
-- Mỗi quan hệ có giải thích được năng lực hoặc mô hình mà downstream phụ thuộc không?
-- Vai trò upstream và downstream đã được xác định theo từng quan hệ chưa?
-- Đã phân biệt chiều phụ thuộc với chiều truyền dữ liệu hoặc request chưa?
-- Pattern được chọn có phản ánh cách các đội thực sự cộng tác và quyền ảnh hưởng không?
-- Hợp đồng trao đổi có ngữ nghĩa, phiên bản và quy tắc tương thích không?
-- Mô hình nội bộ có cần được bảo vệ bằng ACL không?
-- Việc chia sẻ Shared Kernel có thực sự đáng với chi phí phối hợp không?
-- Những phụ thuộc ngầm, điểm nghẽn và tích hợp thủ công đã được nhận diện chưa?
-- Bản đồ có legend, người xác nhận và ngày cập nhật không?
-- Đã xác định ai sẽ cập nhật bản đồ khi ranh giới hoặc quan hệ thay đổi chưa?
+- Does each box genuinely represent a Bounded Context with a consistent model and meaningful language?
+- Are the responsibilities and owners of each context clear?
+- Does each relationship explain the capability or model that downstream depends on?
+- Are upstream and downstream roles defined per relationship?
+- Has dependency direction been distinguished from data or request transmission direction?
+- Does the chosen pattern reflect how teams actually collaborate and their influence?
+- Do exchange contracts have semantics, versions, and compatibility rules?
+- Does the internal model need protection via an ACL?
+- Is sharing a Shared Kernel genuinely worth the coordination cost?
+- Have hidden dependencies, bottlenecks, and manual integrations been identified?
+- Does the map have a legend, verifier, and update date?
+- Has it been decided who will update the map when boundaries or relationships change?
 
-Context Map tốt giúp mọi người hiểu các mô hình miền liên hệ với nhau như thế nào và ai chịu trách nhiệm cho từng mối quan hệ. Khi các phụ thuộc được nhìn thấy rõ, đội có thể chọn cách cộng tác phù hợp, quản lý hợp đồng có chủ đích và bảo vệ ngôn ngữ riêng của mỗi Bounded Context trong toàn bộ hệ thống Domain-Driven Design.
+A good Context Map helps everyone understand how domain models relate to each other and who is responsible for each relationship. When dependencies are clearly visible, teams can choose appropriate collaboration methods, manage contracts intentionally, and protect the distinct language of each Bounded Context across the entire Domain-Driven Design system.

@@ -1,312 +1,312 @@
-# Đánh giá khi nền tảng đơn giản hơn Kubernetes đã đáp ứng đủ
+# Evaluating When a Simpler Platform Than Kubernetes Is Enough
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong một kiến trúc microservices, việc có nhiều dịch vụ độc lập không tự động đồng nghĩa phải triển khai bằng Kubernetes. Kubernetes giải quyết các bài toán điều phối container nhiều node, tái tạo replica, routing nội bộ, tài nguyên, cập nhật phiên bản và policy. Nhưng Kubernetes cũng là một hệ thống phân tán cần được cấu hình, bảo vệ, giám sát, nâng cấp và vận hành. Khi yêu cầu thực tế đơn giản, **nền tảng ít phức tạp hơn có thể mang lại độ tin cậy tương đương trong phạm vi mục tiêu, với tổng chi phí thấp hơn**.
+In a microservices architecture, having multiple independent services does not automatically require deploying on Kubernetes. Kubernetes solves multi-node container orchestration, replica recreation, internal routing, resource scheduling, versioned rollouts, and policy enforcement. Yet Kubernetes is also a distributed system that must be configured, secured, monitored, upgraded, and operated. When actual requirements are modest, **a simpler platform can deliver equivalent reliability within target bounds at lower total cost**.
 
-Bài này hướng dẫn cách quyết định giữa máy ảo (VM) và systemd, Docker Compose, PaaS, managed container/serverless platform và Kubernetes. Mục tiêu là chọn **nền tảng đơn giản nhất đáp ứng yêu cầu được chứng minh**, không chọn công cụ chỉ vì phổ biến hay muốn “chuẩn bị cho tương lai” một cách vô hạn.
+This lesson walks through deciding among virtual machines (VMs) with `systemd`, Docker Compose, PaaS, managed container/serverless platforms, and Kubernetes. The goal is choosing **the simplest platform that meets proven requirements**, rather than picking tools out of popularity or speculative "future-proofing."
 
-Bạn sẽ học cách:
+You will learn how to:
 
-1. Tách quyết định kiến trúc ứng dụng khỏi quyết định nền tảng triển khai.
-2. Định nghĩa SLO, RTO, RPO, traffic, khối lượng vận hành và ràng buộc compliance.
-3. So sánh phạm vi trách nhiệm giữa VM, Compose, PaaS, managed containers và Kubernetes.
-4. Xây bảng tiêu chí cứng, bảng chấm điểm có trọng số và mô hình Total Cost of Ownership (TCO).
-5. Thiết kế một hệ thống “đơn giản nhưng production-ready” với versioned deploy, rollback, secrets, observability và backup.
-6. Nhận diện tín hiệu tăng trưởng khiến Kubernetes thực sự có lợi ích đủ lớn.
-7. Lập ADR và lộ trình nâng cấp nền tảng theo bằng chứng thay vì cảm tính.
+1. Separate application architecture decisions from deployment platform decisions.
+2. Quantify SLOs, RTO, RPO, traffic, operational capacity, and compliance constraints.
+3. Compare responsibility boundaries across VMs, Compose, PaaS, managed containers, and Kubernetes.
+4. Build hard-constraint gates, weighted scoring matrices, and Total Cost of Ownership (TCO) models.
+5. Design a "simple yet production-ready" setup with versioned deploys, rollbacks, secrets, observability, and backups.
+6. Recognize concrete growth triggers that justify adopting Kubernetes.
+7. Write an ADR and an evidence-based platform evolution roadmap.
 
-Ví dụ sử dụng hệ thống đặt hàng gồm Order, Payment, Inventory, Notification, một API Gateway, database và message broker. Những con số, cấu hình và tên nhà cung cấp trong ví dụ mang tính minh họa; cần hiệu chỉnh theo hệ thống thật.
+Examples center on an ordering system with Order, Payment, Inventory, Notification, an API Gateway, a database, and a message broker. Figures, configs, and provider capabilities in examples are illustrative and must be calibrated to your real system.
 
-## 2. Container, microservices và orchestration là ba quyết định khác nhau
+## 2. Containers, Microservices, and Orchestration Are Three Separate Decisions
 
-**Container** đóng gói một ứng dụng và môi trường chạy của nó. **Microservices** là một kiểu phân chia hệ thống theo trách nhiệm nghiệp vụ, hợp đồng giao tiếp và vòng đời triển khai. **Orchestration** quản lý nơi chạy, số replica, restart, networking, rolling update, tài nguyên và các điều kiện phục hồi của workload.
+**Containers** package an application and its runtime environment. **Microservices** organize a system around business capabilities, service contracts, and independent deployment lifecycles. **Orchestration** manages placement, replica counts, restarts, networking, rolling updates, resources, and recovery.
 
-Có thể:
+Valid combinations include:
 
-- Chạy một monolith trong container.
-- Chạy nhiều microservices trên các VM với systemd.
-- Dùng Docker Compose cho vài container trên một máy.
-- Dùng PaaS để triển khai mỗi service riêng mà không quản trị node.
-- Dùng một managed container service để autoscale API và worker.
-- Dùng Kubernetes để điều phối nhiều loại workload theo policy.
-- Kết hợp các cách trên nếu ranh giới trách nhiệm rõ.
+- Running a monolith inside a container.
+- Running multiple microservices across VMs with `systemd`.
+- Running a few containers on one host with Docker Compose.
+- Deploying independent services on a PaaS without managing nodes.
+- Running APIs and workers on a managed container service with autoscaling.
+- Running Kubernetes to orchestrate diverse workloads under unified policies.
+- Combining approaches where responsibility boundaries are clear.
 
-Bảng dưới tách nhu cầu khỏi công cụ:
+Separating needs from tools:
 
-| Nhu cầu | Có thể giải quyết bằng nền tảng đơn giản? | Lưu ý |
+| Need | Solvable on a Simpler Platform? | Notes |
 |---|---|---|
-| Đóng gói Java service | Có, container/JAR | Không cần Kubernetes |
-| Restart khi process chết | Có, systemd/container runtime/PaaS | Không đồng nghĩa HA khi host chết |
-| HTTPS và domain | Có, reverse proxy/LB/PaaS | Cần bảo vệ TLS và certificate renewal |
-| Chạy 2–3 bản sao API | Có, nhiều VM hoặc managed replicas | Phải có load balancing và data consistency |
-| Deploy image theo version | Có, pipeline + registry | Pin digest và lưu release record |
-| Centralized logging | Có, agent hoặc provider logs | Cần retention, alert và quyền truy cập |
-| Autoscaling theo traffic | Nhiều managed platforms hỗ trợ | Kiểm quota, cold start, backpressure |
-| Multi-zone failover | Có thể qua managed platform | Phải xác minh failure domains thực tế |
-| Custom scheduling/policy nhiều workload | Khó hơn trên nền tảng đơn giản | Kubernetes có thể phù hợp |
-| Operators, CRDs và self-service platform | Cần nền tảng có extensibility | Kubernetes là lựa chọn đáng cân nhắc |
+| Packaging a Java service | Yes, container or JAR | Does not require Kubernetes |
+| Restarting on process crash | Yes, `systemd`, container runtime, or PaaS | Does not provide HA if the host dies |
+| HTTPS and custom domains | Yes, reverse proxy, LB, or PaaS | Must manage TLS and certificate renewal |
+| Running 2–3 API replicas | Yes, multiple VMs or managed replicas | Needs load balancing and data consistency |
+| Versioned image deployments | Yes, CI pipeline + registry | Pin digests and maintain release records |
+| Centralized logging | Yes, log agents or provider logs | Needs retention, alerts, and access controls |
+| Traffic autoscaling | Supported by many managed platforms | Verify quotas, cold starts, and backpressure |
+| Multi-zone failover | Available on managed platforms | Verify real failure-domain isolation |
+| Complex custom scheduling/policies across workloads | Harder on simpler platforms | Kubernetes may fit well |
+| Operators, CRDs, and internal self-service platforms | Requires extensible control plane | Strong case for Kubernetes |
 
-**Số microservice không phải thước đo đủ.** Tám API stateless, lưu lượng ổn định và database managed có thể dễ vận hành trên PaaS. Ba workload nhưng cần GPU scheduling, phân vùng mạng phức tạp và job phân tán có thể khiến orchestrator nâng cao trở nên hợp lý.
+**Service count alone is not a valid metric.** Eight stateless APIs with steady traffic and a managed database run comfortably on a PaaS. Three workloads requiring GPU scheduling, intricate network segmentation, and distributed jobs may justify an advanced orchestrator.
 
-## 3. Kubernetes thực sự giúp gì?
+## 3. What Does Kubernetes Actually Solve?
 
-Kubernetes có các primitives phổ biến:
+Common Kubernetes primitives:
 
-- §Deployment§ quản lý replica và rolling update.
-- §Service§, §EndpointSlice§ và Ingress/gateway component hỗ trợ discovery và routing.
-- §ConfigMap§, §Secret§, workload identity integration giúp phân phối cấu hình.
-- §Job§ và §CronJob§ cho một số tác vụ nền và định kỳ.
-- §HorizontalPodAutoscaler§ để scale theo metric phù hợp.
-- §PersistentVolume§ để kết nối workload với lưu trữ có vòng đời rõ.
-- RBAC, admission policies, quotas, scheduling rules và controllers cho quản trị.
-- Tính mở rộng qua custom resources/operators khi thực sự cần.
+- §Deployment§ manages replicas and rolling updates.
+- §Service§, §EndpointSlice§, and Ingress/Gateway components handle discovery and routing.
+- §ConfigMap§, §Secret§, and workload identity integrations distribute configs and credentials.
+- §Job§ and §CronJob§ execute finite and scheduled tasks.
+- §HorizontalPodAutoscaler§ scales replicas against supported metrics.
+- §PersistentVolume§ links stateful workloads to lifecycle-managed storage.
+- RBAC, admission policies, quotas, scheduling rules, and controllers enforce governance.
+- Extensibility via custom resources and operators when genuinely needed.
 
-Kubernetes **không tự giải quyết**:
+Kubernetes **does not automatically solve**:
 
-- Double charge, oversell hoặc retry không có idempotency.
-- Schema migration, backward compatibility giữa hai service.
-- Thiết kế database, backup/restore và tính toàn vẹn dữ liệu.
-- Deadlock ứng dụng, query chậm, timeout chain và retry storm.
-- SLA, on-call, incident response và trách nhiệm vận hành.
-- Business metrics xuyên services và tính đúng đắn của workflow.
-- Lỗi cấu hình secrets, IAM hoặc thiếu audit.
-- Khả năng phục hồi sau outage nếu mọi replica cùng phụ thuộc một DB lỗi.
+- Double charges, overselling, or retries lacking idempotency.
+- Schema migrations and backward compatibility across services.
+- Database design, backup/restore, and data integrity.
+- Application deadlocks, slow queries, timeout chains, or retry storms.
+- SLAs, on-call rotations, incident response, or operational ownership.
+- End-to-end business metrics and cross-service workflow correctness.
+- Misconfigured secrets, weak IAM, or missing audit logs.
+- Outage survival if every replica depends on one failed database.
 
-Một service không đúng về logic nghiệp vụ khi đặt trên Kubernetes vẫn không đúng. Nhiều replica còn có thể làm race condition rõ hơn. Trước khi chuyển nền tảng, phải xác định **bottleneck nằm ở orchestration hay ở thiết kế ứng dụng/dữ liệu**.
+A service with broken business logic stays broken on Kubernetes; extra replicas can even worsen race conditions. Before switching platforms, verify whether **the bottleneck is orchestration or application/data design**.
 
-## 4. Năm nhóm lựa chọn thực tế
+## 4. Five Practical Platform Tiers
 
-### 4.1. VM với systemd hoặc container runtime
+### 4.1. VMs with `systemd` or a Container Runtime
 
-Phù hợp khi chỉ có một hoặc vài service, traffic dự đoán được, team quen Linux, không cần autoscaling phức tạp. Một VM có thể chạy JAR Java, hoặc nhiều container. Systemd/container runtime xử lý restart và logs cơ bản.
+Fits a single or handful of services with predictable traffic, Linux-savvy engineers, and no complex autoscaling. A VM can run Java JARs directly or host containers; `systemd` or the container runtime handles restarts and basic logging.
 
-Điểm mạnh là ít lớp vận hành, dễ debug và chi phí tương đối dễ dự báo. Điểm yếu là OS patch, hardening, secret distribution, backup, provisioning và failover do đội sở hữu. **Một VM là single point of failure** nếu không có phương án dự phòng, dù service tự restart sau crash.
+Strengths: minimal moving parts, easy debugging, predictable bills. Weaknesses: the team owns OS patching, hardening, secret delivery, backups, provisioning, and failover. **A single VM is a single point of failure** without redundancy, even when processes auto-restart after crashes.
 
-### 4.2. Docker Compose trên một host
+### 4.2. Single-Host Docker Compose
 
-Compose khai báo services, volumes, networks, environment, restart policy và thứ tự khởi động. Nó hữu ích cho local/test và một số hệ thống nhỏ chấp nhận giới hạn một host.
+Compose declares services, volumes, networks, environments, restart policies, and startup dependencies. Ideal for local/test setups and small systems that accept single-host limits.
 
-Compose giúp tái tạo cấu hình, nhưng không tự có multi-node scheduling, failover cấp cluster hay autoscaling đa node như orchestration platform. §depends_on§ là cơ chế hỗ trợ startup; **không bảo đảm dependency luôn sẵn sau startup**. Backup volumes, secrets, rolling update, monitoring và host failure vẫn cần thiết kế.
+Compose ensures repeatable configuration, yet lacks multi-node scheduling, cluster failover, or multi-node autoscaling. §depends_on§ coordinates startup sequencing only; **it never guarantees a dependency stays healthy at runtime**. You still must engineer volume backups, secrets, rolling updates, monitoring, and host recovery.
 
-### 4.3. PaaS ứng dụng
+### 4.3. Application PaaS
 
-Một Platform as a Service có thể tiếp nhận source hoặc image rồi quản lý nhiều phần về runtime, deployment, SSL/TLS, routing, logs và scaling. Phù hợp với nhóm tập trung vào sản phẩm, không có platform team và workload tương thích với giới hạn provider.
+A Platform as a Service accepts source or container images and manages runtime execution, deployments, SSL/TLS, routing, logs, and scaling. Great for product-focused teams lacking platform engineers whose workloads fit provider constraints.
 
-Cần kiểm kỹ các ràng buộc: private network, runtime, background jobs, request timeouts, region, instance affinity, startup, secrets, quotas và chính sách giá. Không mặc định mọi PaaS có cùng mức độ HA hoặc kiểm soát bảo mật.
+Inspect limits carefully: private networking, supported runtimes, background jobs, request timeouts, regions, instance affinity, startup limits, secrets, quotas, and pricing curves. Never assume every PaaS offers identical HA or security isolation.
 
-### 4.4. Managed container/serverless container platform
+### 4.4. Managed Container / Serverless Container Platforms
 
-Đội cung cấp container image và cấu hình tài nguyên/concurrency; platform quản lý phần lớn hạ tầng. Hợp với HTTP API/worker stateless và traffic biến động, nhưng cần kiểm cold start, thời lượng job, persistent connections, egress và data locality. Ở tải liên tục cao, mô hình billing có thể khác đáng kể so với VM/cluster.
+Teams supply container images plus resource/concurrency limits while the platform manages underlying infrastructure. Well suited for stateless HTTP APIs and bursty workers, though you must evaluate cold starts, max job durations, persistent connections, egress costs, and data locality. Under steady high load, pricing may diverge sharply from VMs or clusters.
 
-### 4.5. Kubernetes tự quản hoặc managed Kubernetes
+### 4.5. Self-Managed or Managed Kubernetes
 
-Hợp khi có nhiều workload/team, policies phức tạp, yêu cầu scheduling, multi-zone, private networking, custom operators và khả năng mở rộng control plane. Managed Kubernetes giảm một số phần quản lý control plane, nhưng workload security, add-ons, networking, cost, upgrades và operations vẫn cần owner.
+Fits multi-team environments, complex policies, custom scheduling, multi-zone topologies, private networking, custom operators, and extensible control planes. Managed Kubernetes offloads portions of control-plane upkeep, yet workload security, add-ons, networking, cost control, upgrades, and day-2 operations still demand dedicated owners.
 
-Nhóm không có người phụ trách cluster phải tính cả học tập, runbook, incident, upgrade và bảo mật. Ngược lại, khi một Kubernetes platform dùng chung đã trưởng thành, chi phí biên để đưa thêm một service lên có thể nhỏ.
+Teams without cluster operators must budget for learning curves, runbooks, incidents, upgrades, and security. Conversely, once a shared Kubernetes platform matures, the marginal cost of onboarding another service drops substantially.
 
-## 5. Phân tích từ requirements, không từ tên công nghệ
+## 5. Analyze from Requirements, Not Technology Names
 
-Một cuộc đánh giá nên có bảng đầu vào:
+Start evaluations with a structured requirements table:
 
-| Nhóm yêu cầu | Câu hỏi cần trả lời | Bằng chứng |
+| Category | Questions to Answer | Evidence |
 |---|---|---|
-| Business | Người dùng cần điều gì, khi nào? | SLA/SLO, workflow |
-| Traffic | Trung bình/đỉnh, RPS, concurrency, growth? | Metrics, dự báo |
-| Reliability | Một host/zone lỗi có được phép downtime? | RTO/RPO, error budget |
-| Deployment | Tần suất deploy, yêu cầu canary/rollback? | Release history |
-| Workload | API, stream, queue worker, batch, GPU? | Diagram, process profile |
-| Data | Stateful data ở đâu, backup thế nào? | DB/storage inventory |
-| Networking | Internal routes, private connectivity, TLS? | Threat model |
-| Security | IAM, secret rotation, audit, tenant isolation? | Policy, test |
-| Compliance | Data region, retention, encryption? | Yêu cầu chính thức |
-| Team | Ai xử lý sự cố và nâng cấp hệ thống? | On-call, kỹ năng |
-| Finance | Infra bill, labor, incidents, tools? | TCO estimate |
-| Future | Điều kiện nào đổi quyết định? | Growth trigger |
+| Business | What do users need and when? | SLAs/SLOs, critical workflows |
+| Traffic | Average/peak RPS, concurrency, growth rate? | Metrics, forecasts |
+| Reliability | Can a host or zone failure cause downtime? | RTO/RPO, error budgets |
+| Deployment | Release cadence, canary/rollback needs? | Release history |
+| Workloads | APIs, streams, queue workers, batch, GPUs? | Architecture diagrams, process profiles |
+| Data | Where does state live; how is it backed up? | DB/storage inventory |
+| Networking | Internal routes, private links, TLS? | Threat model |
+| Security | IAM, secret rotation, audits, tenant isolation? | Policies, test results |
+| Compliance | Data residency, retention, encryption? | Formal mandates |
+| Team | Who handles incidents and upgrades? | On-call roster, skills |
+| Finance | Infra bills, engineering labor, incidents, tooling? | TCO model |
+| Future | What measurable threshold triggers a change? | Growth triggers |
 
-Tránh yêu cầu mơ hồ như “enterprise grade” hay “scalable”. Hãy đổi thành tiêu chí đo được, ví dụ “chịu 250 request/giây với P99 dưới 1 giây”, “mất một instance không làm mất hơn 1% giao dịch”, “khôi phục database trong 30 phút với mất dữ liệu tối đa 5 phút”.
+Replace vague labels like "enterprise grade" or "scalable" with measurable criteria: "sustain 250 req/s with P99 under 1 second," "losing one instance loses under 1% of in-flight transactions," or "restore the database within 30 minutes with at most 5 minutes of data loss."
 
-## 6. Phân biệt hard constraints và preference
+## 6. Hard Constraints vs. Weighted Preferences
 
-**Hard constraint** là điều kiện bắt buộc. Một nền tảng không đáp ứng thì phải bị loại hoặc có phương án bổ sung được kiểm chứng:
+**Hard constraints** are non-negotiable gates. Any option failing one is disqualified unless paired with a verified mitigation:
 
-- Region/dữ liệu không được ra khỏi phạm vi cho phép.
-- Bắt buộc hỗ trợ protocol/connection duration hoặc tài nguyên đặc biệt.
-- RTO/RPO và mức failover định lượng.
-- Private networking, identity, secrets và audit bắt buộc.
-- Quota đủ cho peak và khả năng xin nâng quota trong thời gian cần.
-- Đáp ứng chính sách mã hóa, backup, truy cập dữ liệu và compliance.
+- Data residency/region boundaries.
+- Mandatory protocol support, connection lifetimes, or specialized hardware.
+- Quantified RTO/RPO and failover requirements.
+- Mandatory private networking, identity federation, secrets, and audit trails.
+- Sufficient peak quotas and timely quota-increase SLAs.
+- Encryption, backup, data-access, and compliance mandates.
 
-**Preference** là mong muốn có thể so sánh bằng trọng số:
+**Preferences** are desirable tradeoffs scored with weights:
 
-- Đơn giản để onboard engineer.
-- Chi phí thấp hơn.
-- Thời gian deploy ngắn hơn.
-- Tính portable.
-- Dễ tích hợp với CI/CD hiện tại.
-- Dễ quan sát, debug và hỗ trợ incident.
-- Mức linh hoạt khi tương lai thay đổi.
+- Low onboarding friction for engineers.
+- Lower overall cost.
+- Faster deploy turnaround.
+- Portability.
+- Easy integration with existing CI/CD.
+- Ease of observability, debugging, and incident response.
+- Flexibility for future evolution.
 
-Đừng để lựa chọn điểm cao ở nhóm “dễ sử dụng” che một hard constraint không đạt. Cũng không dựng cluster phức tạp vì một tính năng chỉ có thể cần sau nhiều năm mà chưa có business case.
+Never let high "developer ergonomics" scores mask a failed hard constraint. Conversely, never build a complex cluster today for hypothetical capabilities years away without a business case.
 
-## 7. Khi nền tảng đơn giản đã đáp ứng đủ
+## 7. When a Simpler Platform Is Sufficient
 
-Các tín hiệu phổ biến:
+Common signs that simpler wins:
 
-1. Traffic hiện tại và peak đã được load-test trong giới hạn platform.
-2. P95/P99, error rate và business completion đạt SLO.
-3. HA/recovery phù hợp RTO/RPO với phương án được chọn.
-4. Ứng dụng có health checks, graceful shutdown, logging/metrics/alerts.
-5. Pipeline triển khai pin image/artifact version, smoke test và rollback.
-6. Database/queue có backup, restore, replication nếu cần.
-7. Secrets và quyền truy cập được quản lý, không hardcode.
-8. Security/compliance được kiểm tra trên môi trường thật.
-9. Nhóm có runbook và có thể xử lý sự cố trong nguồn lực hiện có.
-10. Tổng chi phí vận hành và incident thấp hơn hoặc tương đương giải pháp phức tạp.
+1. Current and peak traffic have passed load tests within platform limits.
+2. P95/P99 latency, error rates, and workflow completion meet SLOs.
+3. HA/recovery meets RTO/RPO under the chosen architecture.
+4. Apps implement proper health checks, graceful shutdown, and logging/metrics/alerts.
+5. Pipelines pin artifact/image versions, run smoke tests, and support fast rollbacks.
+6. Databases/queues have tested backups, restores, and replication where needed.
+7. Secrets and permissions are centrally managed with zero hardcoding.
+8. Security and compliance are verified in realistic environments.
+9. Runbooks exist and the current team can handle on-call incidents sustainably.
+10. Total operational and incident cost stays below or on par with complex alternatives.
 
-Một hệ thống 5 service, một region, database/queue managed, 200 RPS peak, vài deploy mỗi tuần và đội bốn người có thể phù hợp với managed containers. Đó là giả định; điều kiện “đủ” phải được chứng minh bằng load test, failure test và tổng chi phí.
+A 5-service system in one region using a managed DB and queue, peaking at 200 RPS, deploying a few times weekly with four engineers often thrives on managed containers. Still, "sufficient" is a hypothesis—prove it with load tests, failure tests, and TCO math.
 
-### 7.1. Không đánh đồng “đủ” với “không cần kỹ thuật vận hành”
+### 7.1. "Sufficient" Never Means "Zero Operational Engineering"
 
-Dù không dùng Kubernetes, vẫn phải quản lý TLS, network isolation, identity, secrets, backup, observability, deploy, rollback, quota và on-call. Lựa chọn đơn giản **giảm bề mặt vận hành**, không xóa trách nhiệm vận hành.
+Even without Kubernetes, you still own TLS, network isolation, identity, secrets, backups, observability, deployments, rollbacks, quotas, and on-call. Simpler platforms **shrink the operational surface**; they never erase operational responsibility.
 
-## 8. Khi Kubernetes bắt đầu có lợi ích rõ
+## 8. When Kubernetes Starts Paying Off Clearly
 
-Hãy cân nhắc Kubernetes khi có nhu cầu thực và lặp lại:
+Consider Kubernetes when concrete, recurring needs emerge:
 
-- Nhiều nhóm muốn self-service deployment theo tiêu chuẩn chung.
-- Khó quản lý scripts deploy riêng, policy và quyền của hàng chục workloads.
-- Cần custom scheduling, topology, GPU/device allocation hoặc jobs phức tạp.
-- Nhiều loại workload cùng dùng chung resource pool và policy.
-- Cần CRDs/operators, admission controls hoặc network policies vượt khả năng PaaS.
-- Provider quota, cost hoặc giới hạn runtime thực sự gây vấn đề đo được.
-- Multi-cluster hoặc multi-environment operation là yêu cầu kinh doanh hiện tại.
-- Đội platform đã có năng lực quản lý node, cluster, IAM, networking, add-ons và upgrades.
-- Cần chuẩn hóa phần mềm hạ tầng nhiều đội và đã có ROI ước lượng.
-- Managed platform không thể đáp ứng một hard constraint quan trọng.
+- Multiple teams require standardized self-service deployments.
+- Custom deploy scripts, policies, and permissions across dozens of workloads become unmanageable.
+- Workloads demand custom scheduling, topology controls, GPUs/devices, or intricate job pipelines.
+- Diverse workloads share compute pools and unified governance policies.
+- CRDs, operators, admission controls, or fine-grained network policies exceed PaaS capabilities.
+- Managed-platform quotas, costs, or runtime caps create measured bottlenecks.
+- Multi-cluster or multi-environment consistency is an active business requirement.
+- A platform team has capacity to manage nodes, clusters, IAM, networking, add-ons, and upgrades.
+- Cross-team platform standardization carries a validated ROI.
+- Managed platforms fail a critical hard constraint.
 
-Nếu chỉ có “microservices nhiều hơn năm” hoặc “công nghệ phổ biến trên thị trường”, chưa đủ bằng chứng.
+"We have more than five microservices" or "everyone uses it" is never valid proof.
 
-## 9. High availability phải được định lượng
+## 9. High Availability Must Be Quantified
 
-| Câu hỏi | Câu trả lời cần có |
+| Question | Required Answer |
 |---|---|
-| Downtime được phép? | SLO theo tháng/quý, error budget |
-| Lỗi nào phải chịu được? | Process, VM, node, zone, region |
-| RTO? | Bao lâu dịch vụ phải phục hồi |
-| RPO? | Bao nhiêu dữ liệu có thể mất |
-| Failover? | Tự động, bán tự động hay thủ công |
-| Dữ liệu lâu dài? | DB replication, backup, restore |
-| Routing? | LB health, DNS TTL, endpoint propagation |
-| Business correctness? | No duplicate charge, no lost orders |
+| Permitted downtime? | Monthly/quarterly SLO and error budget |
+| Which failures must be survived? | Process, VM, node, zone, or region |
+| RTO? | Maximum time to restore service |
+| RPO? | Maximum tolerable data loss |
+| Failover mode? | Automatic, semi-automatic, or manual |
+| Durable data? | DB replication, backups, restore verification |
+| Routing? | LB health checks, DNS TTL, endpoint propagation |
+| Business correctness? | Zero double charges, zero lost orders |
 
-**Một VM** có thể phù hợp nếu RTO cho phép restore/redeploy sau host failure. §Restart=always§ không bảo vệ khi máy chủ chết.
+**A single VM** works if RTO permits rebuilding/restoring after a host failure. `Restart=always` offers zero protection when the physical host dies.
 
-**Managed platform** có thể cung cấp multi-instance và failover, nhưng cần xác minh instances có nằm trên failure domains độc lập, hành vi khi lỗi và chi phí tính năng.
+**Managed platforms** can provide multi-instance failover, yet verify that instances span independent failure domains, observe failure behavior, and check pricing tiers.
 
-**Kubernetes** có khả năng phân bố Pod, nhưng ba Pod cùng một node/zone hoặc dùng một DB lỗi vẫn không đạt HA. Replica count không thay thế data architecture, topology và test.
+**Kubernetes** spreads Pods across nodes, yet three Pods on one node/zone—or all hitting one failing DB—still deliver zero HA. Replica counts never substitute for data architecture, topology, and fault testing.
 
-### 9.1. Fault test tối thiểu
+### 9.1. Minimal Fault Tests
 
-Thử trong môi trường cho phép: kill một instance; làm mất một VM/zone giả lập; DB timeout; ngắt broker tạm thời; deploy revision lỗi; thu hồi secret test; khởi động lại service khi có workflow đang xử lý. Đo số người/đơn bị ảnh hưởng, thời gian recovery và trạng thái nghiệp vụ cuối.
+In safe environments: kill an instance; simulate VM/zone loss; inject DB timeouts; pause the broker briefly; push a broken release; revoke a test secret; restart services mid-workflow. Measure affected orders/users, recovery duration, and final business state.
 
-## 10. Stateful data có thể là bài toán khó hơn orchestration
+## 10. Stateful Data Is Often Harder Than Orchestration
 
-Nhiều tổ chức có thể dùng PaaS cho API stateless nhưng database, cache, broker và object storage được quản lý riêng. Đây là kiến trúc hợp lý khi mục tiêu giảm công chăm sóc stateful infrastructure.
+Many teams deploy stateless APIs on a PaaS or container service while offloading databases, caches, brokers, and object storage to managed services—dramatically cutting stateful operations toil.
 
-Đặt các câu hỏi:
+Ask:
 
-1. Ai trực khi disk đầy, replication lag hoặc DB failover?
-2. Backup có test restore và RPO/RTO thật không?
-3. App có sử dụng session/local file gây khó horizontal scale không?
-4. Schema migration có backward compatibility khi rolling deploy không?
-5. Có thể đặt data trong đúng region, network và security policy không?
-6. Chi phí managed database so với tự vận hành thế nào nếu tính giờ kỹ sư và downtime?
-7. Có idempotency, transactional outbox và reconciliation cho cross-service workflows không?
+1. Who answers pages for full disks, replication lag, or DB failover?
+2. Are backups restore-tested against real RPO/RTO?
+3. Do apps rely on local sessions or local files blocking horizontal scaling?
+4. Are schema migrations backward-compatible across rolling deploys?
+5. Can data stay inside required regions, private networks, and security rules?
+6. How does managed DB pricing compare to self-hosting once engineering hours and downtime risks are included?
+7. Do cross-service workflows enforce idempotency, transactional outbox, and reconciliation?
 
-Đưa API lên Kubernetes không bắt buộc đưa PostgreSQL/Kafka vào cùng cluster. Một database được quản lý có thể làm giảm rủi ro nhiều hơn việc chọn một orchestrator phức tạp.
+Moving APIs to Kubernetes never forces moving PostgreSQL or Kafka into the same cluster. Using managed databases often reduces outage risk far more than picking a sophisticated orchestrator.
 
-## 11. Chi phí thực sự: Total Cost of Ownership
+## 11. True Cost: Total Cost of Ownership (TCO)
 
-Không chỉ so tiền VM với tiền cluster. Công thức mô hình:
+Compare more than VM bills against cluster bills:
 
-\[
+$$
 TCO = C_{compute} + C_{network} + C_{storage} + C_{managed} + C_{tooling} + C_{labor} + C_{incident} + C_{migration}
-\]
+$$
 
-Các khoản gồm:
+Cost components:
 
-- Compute, memory, idle capacity, autoscaling baseline.
-- Load balancer, public IP, NAT/egress, TLS/certificates.
-- Database/cache/broker/storage, backup, restore, DR environments.
-- Logs, metrics, traces, retention và alerting.
-- Registry, CI/CD, scanning, build runners.
-- Engineer hours cho patch, upgrade, networking, IAM và incidents.
-- On-call, training, runbook và maintenance.
-- Tổn thất do downtime, hiệu quả release bị chậm.
-- Migration và thời gian chạy hai hệ thống song song.
+- Compute, memory, idle headroom, autoscaling baseline.
+- Load balancers, public IPs, NAT/egress traffic, TLS/certificates.
+- Databases, caches, brokers, storage, backups, restores, DR environments.
+- Logs, metrics, traces, retention, and alerting.
+- Registries, CI/CD, security scanning, build runners.
+- Engineering hours for patching, upgrades, networking, IAM, and incidents.
+- On-call overhead, training, runbooks, and routine maintenance.
+- Downtime business losses and slowed feature delivery.
+- Migration effort and running dual platforms in parallel.
 
-### 11.1. Bảng so sánh giả định
+### 11.1. Illustrative Monthly Comparison
 
-| Khoản/tháng (đơn vị giả định) | Hai VM | Managed PaaS | Kubernetes mới |
+| Cost Category (illustrative units/month) | Two VMs | Managed PaaS | New Kubernetes |
 |---|---:|---:|---:|
-| Compute/network/storage | 550 | 800 | 700 |
-| Tooling/observability | 150 | 180 | 280 |
-| Công vận hành quy đổi | 650 | 280 | 1.750 |
-| Sự cố/bảo trì dự phòng | 220 | 140 | 450 |
-| **Tổng** | **1.570** | **1.400** | **3.180** |
+| Compute / network / storage | 550 | 800 | 700 |
+| Tooling / observability | 150 | 180 | 280 |
+| Operational labor equivalent | 650 | 280 | 1,750 |
+| Incident / maintenance reserve | 220 | 140 | 450 |
+| **Total** | **1,570** | **1,400** | **3,180** |
 
-Bảng chỉ minh họa cách cộng chi phí, **không phải báo giá hiện hành của nhà cung cấp**. K8s có thể tiết kiệm hơn khi có platform team dùng chung và resource pooling ở quy mô lớn; một PaaS có thể đắt hơn ở tải ổn định cao. Phải thay số thật và so cùng mức SLO.
+This illustrates cost accounting—**not real vendor pricing**. Kubernetes can turn cheaper at large scale with a shared platform team pooling resources, while PaaS can get pricey under constant heavy load. Plug in real numbers and compare equal SLOs.
 
-### 11.2. Sensitivity analysis
+### 11.2. Sensitivity Analysis
 
-Tính lại khi peak tăng gấp ba, số deploy/tuần tăng từ 3 lên 30, hoặc phải chịu outage cả một zone. Nếu đáp ứng yêu cầu mới buộc VM phải có nhiều host, LB, replicated data, automation và on-call bổ sung, TCO của VM có thể tăng đáng kể.
+Recalculate if peak traffic triples, deployments jump from 3 to 30 per week, or you must survive a full zone outage. If meeting stricter SLAs forces VMs to add multiple hosts, load balancers, replicated data, automation, and extra on-call staffing, VM TCO rises rapidly.
 
-Đừng lấy chi phí của một VM single-host để so với Kubernetes multi-zone trong khi mục tiêu HA khác nhau.
+Never compare the cost of a single non-HA VM against multi-zone Kubernetes when their availability targets differ.
 
-## 12. Ma trận quyết định có trọng số
+## 12. Weighted Decision Matrix
 
-Sau khi loại phương án không đáp ứng hard constraints, chấm mỗi tiêu chí §1–5§ và nhân trọng số.
+After filtering out options that fail hard constraints, score remaining criteria from §1–5§ and multiply by weights.
 
-| Tiêu chí | Trọng số minh họa |
+| Criterion | Illustrative Weight |
 |---|---:|
-| Đáp ứng SLO/recovery | 25 |
-| TCO theo 12 tháng | 20 |
-| Khả năng vận hành bằng đội hiện có | 20 |
-| Release/rollback và developer experience | 15 |
-| Security/compliance | 10 |
-| Growth/portability | 10 |
-| **Tổng** | **100** |
+| Meets SLO / recovery targets | 25 |
+| 12-month TCO | 20 |
+| Operability by existing team | 20 |
+| Release / rollback & developer experience | 15 |
+| Security / compliance | 10 |
+| Growth / portability | 10 |
+| **Total** | **100** |
 
-Ví dụ điểm cho một đội nhỏ chạy stateless services:
+Example scoring for a small team running stateless services:
 
-| Phương án | SLO | TCO | Operations | Release | Security | Growth | Tổng/500 |
+| Option | SLO | TCO | Operations | Release | Security | Growth | Total / 500 |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | VM + Compose | 3×25 | 4×20 | 3×20 | 2×15 | 3×10 | 2×10 | 295 |
 | Managed containers | 4×25 | 4×20 | 5×20 | 4×15 | 4×10 | 4×10 | 420 |
-| Kubernetes mới | 4×25 | 2×20 | 2×20 | 4×15 | 4×10 | 5×10 | 330 |
+| New Kubernetes | 4×25 | 2×20 | 2×20 | 4×15 | 4×10 | 5×10 | 330 |
 
-Bảng là giả định để luyện phương pháp; điểm phải có evidence, reviewer và sensitivity analysis. Nếu công ty đã có Kubernetes platform ổn định, điểm Operations/TCO có thể tăng. **Không biến bảng điểm thành công thức máy móc**.
+Scores here are hypothetical to illustrate the method; real evaluations demand evidence, peer review, and sensitivity checks. If your company already operates a mature Kubernetes platform, Operations and TCO scores for Kubernetes rise significantly. **Never turn a scoring table into a mechanical substitute for engineering judgment.**
 
-## 13. Thiết kế proof of concept để kiểm chứng
+## 13. Designing a Proof of Concept to Validate
 
-Thử nghiệm giới hạn trên một workload đại diện:
+Run a scoped PoC on a representative workload slice:
 
-1. Chọn API dùng database, worker dùng queue và một đường async nếu có.
-2. Đặt acceptance criteria: P99, error rate, workflow completion, startup time, RTO, secret isolation, rollback time.
-3. Dựng 1–2 phương án khả thi, cùng artifact và dataset.
-4. Bắn normal/peak/spike load với arrival rate phù hợp.
-5. Inject instance crash, dependency timeout, deploy lỗi và restart khi có in-flight work.
-6. Xác minh business invariants, không chỉ API 200.
-7. Đo giờ setup, số bước deploy/rollback, runbook và mức khó debug.
-8. Đọc bill/estimated cost, thêm labor và risk.
-9. Ghi kết quả vào ADR, nêu điểm chưa chắc và trigger review.
+1. Pick one DB-backed API, one queue worker, and an async path if applicable.
+2. Set acceptance criteria: P99 latency, error rate, workflow completion, boot time, RTO, secret isolation, and rollback duration.
+3. Stand up 1–2 viable platforms using identical artifacts and datasets.
+4. Drive normal, peak, and spike traffic at realistic arrival rates.
+5. Inject instance crashes, dependency timeouts, bad deploys, and restarts mid-flight.
+6. Verify business invariants—not just HTTP `200`s.
+7. Measure setup hours, deploy/rollback steps, runbook clarity, and debugging friction.
+8. Inspect real bills/estimates including engineering labor and risk.
+9. Document results, open uncertainties, and review triggers in an ADR.
 
-Không cần dựng full Kubernetes production chỉ để biết managed PaaS đang đáp ứng yêu cầu: PoC nên vừa đủ kiểm tra giả thuyết khác biệt.
+You do not need a full production Kubernetes cluster just to confirm a managed PaaS meets your targets—keep PoCs strictly large enough to test key differentiators.
 
-## 14. Ví dụ triển khai đơn giản bằng systemd
+## 14. Simple `systemd` Deployment Example
 
-Một API Java nội bộ, tải ổn định, không cần autoscaling có thể chạy dưới systemd:
+An internal Java API with steady traffic and no autoscaling needs can run cleanly under `systemd`:
 
 ~~~ini
 [Unit]
@@ -330,11 +330,11 @@ SuccessExitStatus=143
 WantedBy=multi-user.target
 ~~~
 
-Đây là cấu hình minh họa. Phải tạo account, artifact, quyền file, environment và phương án secret delivery; §EnvironmentFile§ không nên chứa secret rõ trong Git. Nếu JVM treo nhưng process không thoát, systemd §Restart=on-failure§ không tự biết được điều đó; có thể cần watchdog/health monitor phù hợp.
+This unit file is illustrative. Provision dedicated OS accounts, artifact deployment, file permissions, environment management, and secret delivery; §EnvironmentFile§ must never be stored with plaintext secrets in Git. If the JVM deadlocks without exiting, `systemd` §Restart=on-failure§ will not notice—pair with a watchdog or health monitor where needed.
 
-Kết hợp reverse proxy/TLS, firewall, DB managed, backup, metrics/logs, deploy script và rollback. Với một host, luôn ghi rõ RTO nếu máy chết. Nhu cầu HA cấp host yêu cầu thêm redundancy hoặc platform khác.
+Add a reverse proxy with TLS, firewall rules, a managed DB, backups, metrics/logs, and scripted rollbacks. For single-host setups, explicitly document RTO on host loss; host-level HA requires redundancy or another tier.
 
-## 15. Ví dụ Docker Compose một host
+## 15. Single-Host Docker Compose Example
 
 ~~~yaml
 services:
@@ -384,23 +384,23 @@ volumes:
   dbdata:
 ~~~
 
-**Điều kiện cần hiểu:**
+**Important caveats:**
 
-- Image §orders:1.4.0§ là ví dụ, image phải tồn tại thật.
-- §ORDERS_DB_PASSWORD_FILE§ là hợp đồng giả định của ứng dụng: Spring Boot không tự động biến mọi biến §*_PASSWORD_FILE§ thành password. Code/config cần đọc file và cấu hình DataSource đúng.
-- Healthcheck dùng §curl§, image thực phải có binary hoặc thay bằng healthcheck executable phù hợp.
-- §/readyz§ phải được app expose và phản ánh khả năng phục vụ.
-- Tệp secret không được commit, cần file permission và rotation; Compose file secrets không tự thay thế secret manager.
-- §dbdata§ là lưu trữ một host, cần backup/restore; volume không tự bảo đảm HA.
-- §depends_on§ hỗ trợ thứ tự startup, không bảo đảm service khác vẫn healthy trong runtime.
-- Bind §127.0.0.1§ nghĩa là API chỉ lắng nghe qua loopback host; muốn public phải có reverse proxy/TLS được cấu hình riêng.
-- Compose không tự cung cấp rolling update đa node. Nên có maintenance window hoặc một phương án chuyển traffic sang instance khác khi deploy.
+- Image §orders:1.4.0§ is illustrative; supply a real immutable image.
+- §ORDERS_DB_PASSWORD_FILE§ assumes explicit app contract: Spring Boot does not automatically convert arbitrary §*_PASSWORD_FILE§ env vars into DataSource passwords without explicit configuration/binding.
+- The healthcheck uses §curl§, so the image must include `curl` or another healthcheck binary.
+- §/readyz§ must be exposed by the app and reflect real readiness.
+- Never commit secret files; enforce file permissions and rotation—Compose file secrets do not replace a secret manager.
+- §dbdata§ is single-host storage needing separate backups/restore; volumes alone provide zero HA.
+- §depends_on§ coordinates startup order only; it does not keep dependencies healthy at runtime.
+- Binding §127.0.0.1§ exposes the API only on host loopback; external access requires a properly configured reverse proxy/TLS.
+- Compose lacks multi-node rolling updates. Plan maintenance windows or alternate-instance traffic shifting during deploys.
 
-### 15.1. Khi nào Compose không còn phù hợp?
+### 15.1. When Does Compose Stop Fitting?
 
-Khi một host failure không được phép gây downtime, cần tự động scale đa host, policy deployment nhiều team, isolation phức tạp hoặc scripts failover ngày càng tốn công, hãy đánh giá PaaS/managed containers/orchestrator. Đừng tự xây một control plane bằng nhiều script chỉ để tránh dùng dịch vụ managed phù hợp.
+When single-host outages cannot cause downtime, multi-host autoscaling is needed, multi-team deployment policies emerge, complex network isolation is required, or custom failover scripts grow brittle, evaluate PaaS, managed containers, or an orchestrator. Never cobble together a homegrown control plane out of bash scripts just to avoid a managed service.
 
-## 16. Ví dụ managed containers cho microservices
+## 16. Managed Containers for Microservices Example
 
 ~~~text
 External clients
@@ -420,40 +420,40 @@ Managed HTTPS ingress
 Managed queue --> Notification/Inventory workers
 ~~~
 
-Lợi ích tiềm năng: mỗi API deploy độc lập, health checks, scaling/traffic routing được quản lý và ít phải chăm sóc node. Cần PoC xác minh:
+Potential benefits: independent per-API deploys, managed health checks, traffic routing/scaling, and minimal node upkeep. Verify via PoC:
 
-- Region/zone distribution và failure recovery.
-- Secrets, workload identity và private network.
-- Cold start, max concurrency, job duration và request timeout.
-- Graceful shutdown khi có queue/message đang xử lý.
-- Per-service quota, rate limiting và egress cost.
-- Logging/tracing/metrics, RBAC và retention.
-- Deploy revision, traffic split/canary và rollback.
-- Chi phí ở workload ít tải, đều tải và spike.
+- Region/zone spread and failure recovery.
+- Secrets, workload identity, and private networking.
+- Cold starts, max concurrency, job duration caps, and request timeouts.
+- Graceful shutdown while draining queues/messages.
+- Per-service quotas, rate limits, and egress pricing.
+- Logging/tracing/metrics, RBAC, and retention.
+- Revision deploys, traffic splitting/canaries, and rollbacks.
+- Total cost across idle, steady, and spike profiles.
 
-Managed platform không thay transactional outbox, idempotency, state machine, schema migration hay reconciliation.
+Managed platforms never replace transactional outboxes, idempotency, state machines, schema migrations, or reconciliation.
 
-## 17. Production readiness không phụ thuộc Kubernetes
+## 17. Production Readiness Does Not Depend on Kubernetes
 
-| Năng lực | Bằng chứng cần có |
+| Capability | Required Evidence |
 |---|---|
-| Versioned artifact | Đọc được image digest/commit đang chạy |
-| CI/CD | Build/test/deploy không dựa vào lệnh bí mật trên máy cá nhân |
-| Config | Có source of truth và hiệu lực theo environment |
-| Secrets | Không hardcode, có scoped identity, rotation, audit |
-| HTTPS/network | Chỉ mở routes cần thiết, kiểm ingress/egress |
-| Health | Startup/readiness/liveness theo lifecycle |
-| Rollback | Diễn tập revert một release lỗi |
-| Backup/restore | Thử restore và đo RPO/RTO |
-| Monitoring | Logs, metrics, tracing, alerts, correlation |
-| Capacity | Load/spike test tại peak dự kiến |
-| Recovery | Fault test và runbook khi host/dependency mất |
-| Security update | Patch OS/runtime/base image có owner |
-| Compliance | Region, retention, encryption và audit kiểm chứng |
+| Versioned artifacts | Exact running image digest/commit is queryable |
+| CI/CD | Builds/tests/deploys run reproducibly without secret laptop scripts |
+| Configuration | Single source of truth, validated per environment |
+| Secrets | Zero hardcoding, scoped identities, rotation, audits |
+| HTTPS / network | Minimal open routes, enforced ingress/egress controls |
+| Health | Lifecycle-aligned startup, readiness, and liveness checks |
+| Rollback | Rehearsed rollback of a bad release |
+| Backup / restore | Tested restores with measured RPO/RTO |
+| Observability | Logs, metrics, distributed traces, alerts, correlation IDs |
+| Capacity | Load and spike tests verified at projected peak |
+| Recovery | Fault tests and runbooks for host and dependency outages |
+| Security updates | Assigned owner for OS, runtime, and base image patches |
+| Compliance | Verified region, retention, encryption, and audit controls |
 
-Một VM hoặc PaaS có đầy đủ năng lực này có thể production-ready cho phạm vi cụ thể. Ngược lại, một cluster Kubernetes chưa có backup, secrets, monitoring và incident process vẫn có thể không production-ready.
+A VM or PaaS setup fulfilling every row can be production-ready within its scope. Conversely, a Kubernetes cluster lacking backups, secrets management, observability, and incident workflows is not production-ready.
 
-## 18. CI/CD không cần phức tạp để an toàn
+## 18. CI/CD Can Be Simple and Still Safe
 
 ~~~mermaid
 flowchart TD
@@ -470,162 +470,162 @@ flowchart TD
     J -->|No| L[Rollback / stop rollout]
 ~~~
 
-Với VM/Compose, có thể dùng script deploy idempotent: tải image digest cụ thể, cấp cấu hình, chạy schema migration đã kiểm soát, cập nhật container, đợi readiness, smoke test, lưu release metadata và rollback nếu failure. Mỗi bước cần log, exit code rõ và tránh lộ token.
+On VM/Compose setups, idempotent deploy scripts pull pinned digests, inject configs, run controlled schema migrations, swap containers, wait for readiness, run smoke checks, log release metadata, and roll back on failure—with clear logs, exit codes, and secret redaction.
 
-Với PaaS, tận dụng revisioned deployments, traffic splitting/rollback nếu nền tảng hỗ trợ; vẫn phải chạy contract tests và theo dõi business outcomes. Không trộn thay platform với thay domain schema trong một release khó đảo ngược.
+On PaaS, leverage revisioned deploys and traffic splitting/rollbacks while still running contract tests and tracking business metrics. Never bundle platform migrations with irreversible domain schema changes in one release.
 
-## 19. Readiness, liveness và graceful shutdown
+## 19. Readiness, Liveness, and Graceful Shutdown
 
-Nền tảng đơn giản vẫn cần phân biệt:
+Even simple platforms must distinguish:
 
-- **Startup:** instance đã khởi tạo config, server và tài nguyên thiết yếu chưa?
-- **Readiness:** instance có nên nhận traffic mới không?
-- **Liveness:** tiến trình có treo không thể tự hồi phục và cần restart không?
-- **Shutdown:** khi bị dừng, có drain request/message và giữ idempotency không?
+- **Startup:** Have configs, servers, and required resources initialized?
+- **Readiness:** Should this instance receive new traffic?
+- **Liveness:** Is the process wedged beyond self-recovery and needing a restart?
+- **Shutdown:** On stop signals, does it drain in-flight requests/messages idempotently?
 
-Nếu API mất DB vài giây, restart toàn bộ fleet vì liveness kiểm DB có thể làm sự cố tệ hơn. Nếu một Pod/instance đang shutdown nhưng LB còn route, người dùng có thể nhận 502/503. Những vấn đề này hiện diện dù dùng Kubernetes hay managed platform.
+Restarting an entire fleet because a liveness check pings a briefly unavailable DB worsens outages everywhere. Letting a load balancer keep routing to a shutting-down instance causes `502`/`503` errors regardless of whether you run on Kubernetes or a PaaS.
 
-### 19.1. Health không bằng hoàn thành nghiệp vụ
+### 19.1. Health Checks Do Not Equal Business Completion
 
-Order API trả 202 Accepted và instance healthy nhưng Payment callback không về, Inventory event đang kẹt. Cần đo workflow completion, stuck paid orders, queue lag và compensation. **Green deployment không chứng minh toàn bộ quy trình đúng**.
+Order API can return `202 Accepted` and stay healthy while Payment callbacks stall or Inventory events backlog. Monitor end-to-end workflow completion, stuck paid orders, queue lag, and compensations. **A green deploy never guarantees healthy business workflows.**
 
-## 20. Scaling: đúng bottleneck trước khi đổi nền tảng
+## 20. Scaling: Fix the Real Bottleneck Before Switching Platforms
 
-Khi latency tăng và throughput không còn tăng, hãy phân rã:
+When latency climbs and throughput plateaus, decompose where time goes:
 
-- CPU/memory/throttling ở application.
-- DB connections, slow query, locks và I/O.
-- Queue lag và hot partitions.
-- Cache hit/miss, contention theo SKU/order.
-- PSP/vendor quotas và network latency.
-- Retry amplification, timeout budgets và request fan-out.
-- Load generator và arrival rate thực tế.
+- App CPU, memory, and throttling.
+- DB connections, slow queries, locks, and disk I/O.
+- Queue lag and hot partitions.
+- Cache hit/miss rates and hot SKU/order contention.
+- PSP/vendor quotas and network RTT.
+- Retry amplification, timeout budgets, and request fan-out.
+- Load-generator realism and arrival distributions.
 
-Nếu DB là bottleneck, chuyển API từ PaaS sang Kubernetes nhưng vẫn dùng cùng DB có thể không giúp. Thêm replica cũng có thể làm connection/lock pressure tăng.
+If the database is the bottleneck, moving APIs from PaaS to Kubernetes against the same DB helps nothing—adding replicas can even spike connection and lock contention.
 
-**Vertical scaling:** tăng tài nguyên instance, ít thay đổi nhưng có giới hạn và single-host risk.
+**Vertical scaling:** Bigger instances with minimal architecture change, bounded by hardware limits and single-host risk.
 
-**Horizontal scaling:** cần stateless runtime hoặc shared state, LB, idempotency, cache/data consistency và backend capacity.
+**Horizontal scaling:** Requires stateless runtimes or externalized state, load balancing, idempotency, cache/data consistency, and sufficient backend capacity.
 
-**Autoscaling:** phải đo từ lúc có quyết định scale đến lúc capacity usable; cold start và startup budget có thể khiến scale-out không kịp spike ngắn.
+**Autoscaling:** Measure total delay from scale trigger to ready capacity; slow cold starts can cause scale-out to miss short traffic spikes.
 
-## 21. Portability và vendor lock-in
+## 21. Portability and Vendor Lock-In
 
-Kubernetes có API chung nhưng ứng dụng vẫn có thể phụ thuộc vào cloud IAM, load balancer, storage classes, managed DB, DNS, networking và observability. Vì vậy “dùng YAML chuẩn” không đồng nghĩa chuyển cloud bằng một lệnh.
+Kubernetes offers a standard API, yet real apps still couple to cloud IAM, load balancers, storage classes, managed DBs, DNS, networking, and observability. Using "standard YAML" does not guarantee one-click cloud portability.
 
-PaaS cũng có phụ thuộc provider, nhưng container image, HTTP contracts, SQL interface và cấu hình tách biệt có thể giảm effort chuyển đổi. Để quản lý lock-in:
+PaaS platforms couple via provider specs too, yet standard container images, HTTP contracts, SQL interfaces, and externalized configs keep migration effort manageable. To control lock-in:
 
-1. Liệt kê cụ thể API/service độc quyền đang dùng.
-2. Ghi dữ liệu có export/backup theo định dạng phục hồi được không.
-3. Tách business logic khỏi adapter theo mức hợp lý.
-4. Tránh xây abstraction phức tạp cho một cuộc migration chưa có kế hoạch.
-5. Nếu multi-cloud thực sự là yêu cầu, chạy PoC chuyển ứng dụng và dữ liệu để đo effort.
+1. Inventory every proprietary API or managed service used.
+2. Verify data exports and backups use restorable open formats.
+3. Isolate business logic cleanly from infrastructure adapters.
+4. Avoid over-engineered abstraction layers for hypothetical unscheduled migrations.
+5. If multi-cloud is a genuine mandate, run a PoC migrating both app and data to measure effort.
 
-**Portability nên được đo bằng thời gian/chi phí chuyển**, không dùng như một nhãn marketing.
+**Measure portability by migration time and cost**, not marketing slogans.
 
-## 22. Đội ngũ là một phần của kiến trúc
+## 22. Team Capabilities Are Part of the Architecture
 
-Câu hỏi về staffing:
+Staffing questions to answer honestly:
 
-- Ai có thể restore database lúc nửa đêm?
-- Ai quản lý OS/cluster upgrades và security patches?
-- Ai kiểm gateway/ingress, DNS, certificates và networking?
-- Một engineer mới mất bao lâu để deploy và rollback?
-- Có đủ người trực on-call hay một người là single point of knowledge?
-- Có runbook đã diễn tập và quyền truy cập phù hợp?
-- Có thể phân biệt lỗi ứng dụng với lỗi hạ tầng qua traces/metrics không?
-- Công việc platform có làm chậm product development không?
+- Who can restore a corrupted database at 2 a.m.?
+- Who manages OS/cluster upgrades and security patches?
+- Who debugs gateways, ingresses, DNS, certificates, and networking?
+- How fast can a new engineer safely deploy and roll back?
+- Is on-call coverage sustainable, or does one person hold all tribal knowledge?
+- Are runbooks rehearsed and access permissions clearly scoped?
+- Can engineers separate app bugs from infra bugs via traces and metrics?
+- Is platform upkeep starving product feature delivery?
 
-Kubernetes không “xấu” vì khó; nó đòi hỏi kỹ năng và ownership tương ứng. Nếu tổ chức đã có platform team dùng chung, một workload mới có thể có vận hành tốt hơn trên cluster hiện tại. Nếu không có team, managed service có thể an toàn và kinh tế hơn.
+Kubernetes is not "bad" because it is complex—it demands corresponding skills and ownership. If your organization already runs a shared platform team, onboarding onto an existing cluster may beat rolling custom infra. Without a platform team, managed services are often safer and more economical.
 
-## 23. Cách đo rủi ro vận hành
+## 23. Comparing Operational Risk Across Platforms
 
-| Sự cố | VM/Compose | Managed platform | Kubernetes |
+| Failure Mode | VM / Compose | Managed Platform | Kubernetes |
 |---|---|---|---|
-| Host hỏng | Cần dự phòng/restore | Tùy provider/instance count | Cần topology và data layer đúng |
-| Process chết | systemd/runtime restart | Managed restart | Kubelet/controller restart |
-| Config sai | Script/release rollback | Revision/rollback tùy provider | Rollout/revert manifests |
-| DB lỗi | App phải degrade/retry | App phải degrade/retry | App phải degrade/retry |
-| Secrets lộ | Host/secret policy | IAM/secret integration | IAM/RBAC/secret management |
-| Network sai | Firewall/proxy | Provider networking | CNI/NetworkPolicy/Ingress |
-| Scale thiếu | Manual/automation | Quota/autoscaling | HPA/nodes/quotas |
-| Operator mistake | Scripts và file permissions | Console/API roles | Cluster permissions và controllers |
+| Host failure | Needs redundancy / restore plan | Depends on provider / instance count | Needs topology spread and durable data layer |
+| Process crash | `systemd` / runtime restart | Managed restart | Kubelet / controller restart |
+| Bad config | Scripted / release rollback | Revision rollback per provider | Rollout undo / manifest revert |
+| DB outage | App degrades / retries | App degrades / retries | App degrades / retries |
+| Secret leak | Host / secret permissions | IAM / secret integration | IAM / RBAC / secret management |
+| Network outage | Firewalls / proxies | Provider networking | CNI / `NetworkPolicy` / Ingress |
+| Scaling shortfall | Manual / scripts | Quotas / autoscaling | HPA / node autoscaler / quotas |
+| Operator error | Scripts and file permissions | Console / IAM roles | Cluster RBAC and controllers |
 
-Không nền tảng nào loại trừ common-mode failure. Ba replica dùng cùng credential bị revoke hoặc cùng DB hỏng vẫn có thể mất chức năng. Rủi ro phải được đánh giá ở **toàn bộ đường đi nghiệp vụ**, không chỉ một nền tảng.
+No platform eliminates common-mode failures. Three replicas sharing one revoked credential or one broken DB still fail together. Assess risk across **the entire business request path**, not just the compute host.
 
-## 24. Tín hiệu định lượng để nâng cấp nền tảng
+## 24. Quantitative Triggers to Revisit Platform Choice
 
-Nên định nghĩa trước các trigger, ví dụ:
+Pre-define concrete review triggers, such as:
 
-- P99 hoặc error budget vượt ngưỡng do **giới hạn platform đã xác nhận**.
-- Peak capacity thực vượt quota và không thể tăng theo SLA.
-- Chi phí managed platform tăng nhanh hơn TCO Kubernetes sau khi tính nhân sự.
-- Số nhóm/workloads tăng khiến scripts và policy khó kiểm soát.
-- Có yêu cầu scheduling/network/security mới platform không đáp ứng.
-- Tần suất release cao làm deployment hiện tại tạo lỗi thường xuyên.
-- MTTD/MTTR cao **do thiếu khả năng platform**, sau khi đã loại trừ observability ứng dụng.
-- Multi-region/multi-cluster là bắt buộc và có ngân sách vận hành.
-- Cần shared platform team/self-service có business case được duyệt.
+- P99 latency or error budgets breach due to **confirmed platform limits**.
+- Peak load outgrows provider quotas with no SLA-compliant increase path.
+- Managed platform bills exceed Kubernetes TCO even after accounting for staffing.
+- Growing teams and workloads make ad-hoc scripts and policies unsustainable.
+- Mandatory scheduling, network, or security requirements exceed PaaS capabilities.
+- High release velocity causes frequent deployment errors on current tooling.
+- High MTTD/MTTR traces to **missing platform capabilities** after fixing app observability.
+- Multi-region or multi-cluster deployment becomes mandatory with dedicated budget.
+- An approved business case justifies a shared internal self-service platform team.
 
-Ví dụ trigger trong ADR: “Đánh giá lại nếu traffic peak vượt 1.000 workflow/giây trong hai quý hoặc chi phí managed platform vượt 30% TCO dự báo sau tối ưu.” Các con số là giả định để minh họa cách viết.
+Sample ADR trigger: "Re-evaluate if peak traffic exceeds 1,000 workflows/second for two consecutive quarters or managed platform spend exceeds projected optimized Kubernetes TCO by 30%." Numbers are illustrative templates.
 
-**Trigger phải buộc nhóm thu dữ liệu**, không phải tự động ra lệnh “chuyển Kubernetes”.
+**Triggers mandate data collection and review**—not an automatic knee-jerk order to "migrate to Kubernetes."
 
-## 25. Lộ trình trưởng thành theo giai đoạn
+## 25. Staged Maturity Roadmap
 
-### Giai đoạn A — MVP có kỷ luật
+### Stage A — Disciplined MVP
 
-Một monolith hoặc vài API, managed DB, Compose/PaaS, versioned deployment, basic logs, auth, backup và SLO cơ bản. Ưu tiên xác thực sản phẩm.
+A monolith or a few APIs, managed DB, Compose/PaaS, versioned deployments, basic logging, authentication, backups, and baseline SLOs. Focus on validating the product.
 
-### Giai đoạn B — Production có trách nhiệm
+### Stage B — Responsible Production
 
-Thêm CI/CD, readiness/liveness, alerts, backups được diễn tập, rollback, secrets rotation, load test, incident runbook và on-call owner.
+Add CI/CD, readiness/liveness probes, actionable alerts, restore-tested backups, tested rollbacks, secret rotation, load testing, incident runbooks, and clear on-call ownership.
 
-### Giai đoạn C — Tăng service và traffic
+### Stage C — Growing Services and Traffic
 
-Managed replicas, queues, cache, connection budgets, idempotency, trace xuyên services, progressive delivery, data lifecycle và capacity planning.
+Add managed replicas, queues, caches, connection budgets, idempotency, distributed tracing, progressive delivery, data lifecycle management, and capacity planning.
 
-### Giai đoạn D — Platform engineering
+### Stage D — Platform Engineering
 
-Khi ROI rõ, chuẩn hóa deployment templates, IAM/policy, observability, cost management và self-service. Kubernetes có thể là công cụ của nền tảng này, nhưng không phải mục tiêu tự thân.
+Once ROI is proven, standardize deployment templates, IAM/policies, observability, FinOps, and self-service workflows. Kubernetes may power this platform—as a means, not an end.
 
-### Giai đoạn E — Điều phối nâng cao khi cần
+### Stage E — Advanced Orchestration When Needed
 
-Multi-cluster, custom operators, service mesh, advanced scheduling và cross-region governance. Chọn từng thành phần theo yêu cầu được đo, tránh tích lũy add-ons chỉ vì có sẵn.
+Adopt multi-cluster, custom operators, service meshes, advanced scheduling, and cross-region governance selectively based on measured need, avoiding unused add-on bloat.
 
-## 26. Nếu quyết định migrate lên Kubernetes
+## 26. If You Decide to Migrate to Kubernetes
 
-Không nên chuyển toàn bộ ứng dụng, database, CI/CD và schema trong một lần. Lộ trình giảm rủi ro:
+Never migrate every app, database, CI/CD pipeline, and schema in one big bang. De-risk incrementally:
 
-1. Ghi business case, hard constraints và baseline TCO/SLO.
-2. Chuẩn hóa image digest, config, secrets và health endpoints.
-3. Tách stateful data khỏi local filesystem và đánh giá managed DB.
-4. Thiết kế workload identity, ingress, egress, DNS, TLS và RBAC.
-5. Dựng platform nhỏ với monitoring, security policy, upgrades và backup.
-6. Chuyển một stateless service ít rủi ro trước.
-7. Dùng canary/traffic split theo khả năng ingress để so sánh cũ/mới.
-8. Kiểm tail latency, failure recovery, business workflow correctness và cost.
-9. Giữ rollback route, API/schema compatibility và dữ liệu nhất quán.
-10. Di chuyển service tiếp theo chỉ khi bằng chứng tốt.
-11. Đào tạo on-call, cập nhật incident runbook và platform ownership.
-12. Dừng/điều chỉnh nếu lợi ích không đạt kỳ vọng.
+1. Document the business case, hard constraints, and baseline TCO/SLOs.
+2. Standardize immutable image digests, externalized configs, secrets, and health probes.
+3. Decouple stateful data from local filesystems and evaluate managed DBs.
+4. Design workload identity, ingress, egress, DNS, TLS, and RBAC.
+5. Stand up a small cluster baseline with monitoring, security policies, upgrades, and backups.
+6. Migrate one low-risk stateless service first.
+7. Use canary traffic splitting where supported to compare old and new side by side.
+8. Validate tail latency, fault recovery, business workflow correctness, and cost.
+9. Preserve rollback paths, API/schema compatibility, and data consistency.
+10. Migrate subsequent services only when evidence looks solid.
+11. Train on-call staff, update incident runbooks, and clarify platform ownership.
+12. Pause or adjust if expected benefits fail to materialize.
 
-### 26.1. Những chi phí migration hay bị bỏ quên
+### 26.1. Commonly Overlooked Migration Costs
 
-- Secret delivery và rotation khác.
-- IAM/workload identity và audit.
-- Ingress routing, DNS, certificates và private network.
-- Migrations/transaction compatibility, workflow consistency.
-- Health probes và graceful shutdown thay đổi.
-- Retry, circuit breaker và connection pools khi có nhiều replica.
-- Logs/metrics/tracing và cost observability.
-- Upgrade policies, base images, supply chain.
-- Incident drills, training và documentation.
-- Hai hệ thống chạy song song, chi phí rollback và cutover.
+- New secret delivery and rotation mechanics.
+- Cloud IAM / workload identity federation and auditing.
+- Ingress routing, DNS, certificates, and private networking.
+- Migration/transaction compatibility and cross-service workflow consistency.
+- Altered health probe semantics and graceful shutdown timing.
+- Retries, circuit breakers, and connection pool scaling across more replicas.
+- Unified logs, metrics, tracing, and cost attribution.
+- Base image patching, cluster upgrades, and supply chain policies.
+- Incident drills, team training, and documentation updates.
+- Running dual platforms in parallel during cutover and rollback windows.
 
-Một migration “chạy được trên cluster” mới là bước đầu, chưa chứng minh hệ thống vận hành tốt hơn.
+Getting an app "running on a cluster" is only step one—not proof that the system operates better.
 
-## 27. Architecture Decision Record minh họa
+## 27. Illustrative Architecture Decision Record (ADR)
 
 ~~~markdown
 # ADR: Deployment platform for checkout microservices
@@ -668,107 +668,107 @@ Choose B for the current release.
 - Several teams need self-service platform operations
 ~~~
 
-Đây là **mẫu quyết định giả định**, không phải ADR đã được chấp thuận của dự án cụ thể. Một ADR tốt lưu được lý do, bằng chứng, tradeoffs, owner và điều kiện đánh giá lại. Nó giúp người đến sau không lặp tranh luận chỉ dựa vào sở thích công nghệ.
+This is a **hypothetical decision template**, not a pre-approved project ADR. Good ADRs capture rationale, evidence, tradeoffs, owners, and revisit triggers so future engineers do not re-litigate preferences without new facts.
 
-## 28. Tình huống tổng hợp: nền tảng nào cho cửa hàng trực tuyến?
+## 28. End-to-End Case Study: Which Platform for an Online Store?
 
-### 28.1. Giả định
+### 28.1. Assumptions
 
-Hệ thống có Order API, Payment API, Inventory API, Notification Worker và Admin API, managed relational DB, managed queue, một region. Peak 300 RPS; đội bốn engineers kiêm vận hành; 5 lần deploy/tuần; cần hai replica cho API quan trọng và rollback trong vài phút. Không có workload GPU hoặc scheduling đặc biệt.
+The store runs Order API, Payment API, Inventory API, Notification Worker, and Admin API, plus a managed relational DB and managed queue in one region. Peak load is 300 RPS; four engineers handle both dev and ops; five deploys per week; critical APIs need two replicas and rollbacks within minutes. No GPU or specialized scheduling workloads exist.
 
-### 28.2. Lựa chọn A — VM + Compose
+### 28.2. Option A — VM + Compose
 
-Dễ hiểu, tài nguyên ổn định, nhưng yêu cầu HA khiến phải có hai host, LB, deployment strategy, routing, secrets và failover automation. Cần kiểm RTO khi một host chết và đảm bảo database/queue durable.
+Easy to grasp with predictable costs, yet HA requires two hosts, an external LB, scripted deployment/routing, secret sync, and failover automation. Host-loss RTO and durable DB/queue integration need extra engineering.
 
-### 28.3. Lựa chọn B — Managed containers
+### 28.3. Option B — Managed Containers
 
-Có thể deploy độc lập, nhiều replicas, health routing và integrated IAM/secrets, nếu provider hỗ trợ. Nhóm tập trung vào code và workflows. Cần PoC xác nhận instance distribution, private network, cold start, quota, rollback và cost.
+Supports independent deploys, multi-instance replicas, health-based routing, and integrated IAM/secrets where supported by the provider. The four-person team focuses on code and workflows. Requires a PoC confirming zone spread, private networking, cold starts, quotas, rollbacks, and costs.
 
-### 28.4. Lựa chọn C — Managed Kubernetes
+### 28.4. Option C — Managed Kubernetes
 
-Đáp ứng nhiều nhu cầu điều phối, nhưng đội chưa có cluster owner. Phải trả thêm chi phí setup, network policies, ingress, node lifecycle, upgrades, observability và training.
+Handles complex orchestration cleanly, yet the team lacks a dedicated cluster owner. Setup, `NetworkPolicy`, ingress, node lifecycles, upgrades, observability, and training impose significant upfront and ongoing overhead.
 
-### 28.5. Kết quả giả định
+### 28.5. Hypothetical Outcome
 
-Nếu B đạt hard constraints, SLO, failure tests và có TCO thấp hơn, chọn B kèm ADR và trigger review. Nếu sau hai năm có 60 service, nhiều team, streaming/batch đặc thù và platform team, kết luận có thể chuyển về Kubernetes. **Quyết định đúng phụ thuộc thời điểm và bằng chứng**.
+If Option B passes all hard constraints, SLOs, and fault tests at lower TCO, select B with an ADR and clear revisit triggers. Two years later, with 60 services, multiple teams, specialized streaming/batch jobs, and a platform team, the evidence may swing toward Kubernetes. **The right choice depends on timing and measured evidence.**
 
-## 29. Những sai lầm thường gặp
+## 29. Common Mistakes
 
-1. “Đã dùng container thì phải lên Kubernetes.” Hai quyết định khác nhau.
-2. “Microservices bắt buộc cần cluster.” Số service không chứng minh yêu cầu orchestration.
-3. “Một VM rẻ nhất.” Bỏ qua labor, downtime, HA và backup.
-4. “Kubernetes tự đảm bảo HA.” DB, zone, ingress, data và policy vẫn có thể là single point of failure.
-5. “Managed Kubernetes không cần người vận hành.” Add-ons, IAM, nodes, cost và incidents vẫn cần owner.
-6. “Managed platform luôn an toàn/compliant.” Cần kiểm tính năng theo provider/region/tier và policy thật.
-7. “Chọn thứ có nhiều tính năng nhất.” Tính năng không dùng vẫn tăng độ phức tạp, cấu hình và trách nhiệm.
-8. “Kubernetes sẽ sửa performance.” Bottleneck DB/lock/PSP không biến mất.
-9. “Kubernetes đảm bảo portability.” Cloud add-ons và data layer vẫn gây lock-in.
-10. “Chỉ nhìn P95 API.” Bỏ qua async workflows, paid orders kẹt và tail latency.
-11. “Compose restart policy là HA.” Host failure vẫn làm ngừng tất cả container.
-12. “Bỏ qua CI/CD vì chỉ một máy.” Dễ deploy nhầm version, thiếu rollback và audit.
-13. “Di chuyển toàn bộ service một lượt.” Làm tăng blast radius và khó phân biệt lỗi.
-14. “Chuyển platform trước khi đo workload.” Không có bằng chứng lợi ích.
-15. “Đặt ngưỡng Kubernetes theo số service tùy ý.” Không phản ánh traffic, team, security và SLO.
-16. “Cứ ở nền tảng cũ mãi vì đơn giản.” Khi hard constraints thay đổi, cần đánh giá lại.
-17. “Giải quyết độ phức tạp scripts bằng thêm scripts.” Có thể nên chuyển sang managed service phù hợp.
-18. “Đặt tất cả workloads lên cùng một platform bằng mọi giá.” Cần chọn theo workload, nhưng cũng cân nhắc chi phí multi-platform.
+1. "If we use containers, we must use Kubernetes." Those are separate decisions.
+2. "Microservices require a cluster." Service count alone does not prove orchestration need.
+3. "One VM is cheapest." Ignores labor, downtime, HA, and backup costs.
+4. "Kubernetes guarantees HA automatically." DBs, zones, ingresses, data, and policies can still be single points of failure.
+5. "Managed Kubernetes needs no operators." Add-ons, IAM, nodes, costs, and incidents still need owners.
+6. "Managed platforms are always secure and compliant." Verify features per provider, region, tier, and policy.
+7. "Pick whatever has the most features." Unused features still add complexity, config surface, and liability.
+8. "Kubernetes will fix performance." DB, lock, and PSP bottlenecks remain unchanged.
+9. "Kubernetes guarantees portability." Cloud add-ons and data services still create lock-in.
+10. "Watch only API P95." Overlooks async workflows, stuck paid orders, and tail latency.
+11. "Compose restart policies provide HA." Host crashes still take down every container.
+12. "Skip CI/CD because it's one machine." Causes wrong-version deploys and missing rollbacks/audits.
+13. "Migrate all services at once." Maximizes blast radius and obscures root causes.
+14. "Switch platforms before profiling workloads." Yields no evidence of benefit.
+15. "Set arbitrary service-count rules for adopting Kubernetes." Ignores traffic, team capacity, security, and SLOs.
+16. "Stay on an outdated platform forever just for simplicity." Re-evaluate promptly when hard constraints shift.
+17. "Fix brittle deploy scripts by writing more scripts." Adopting an appropriate managed service may be cleaner.
+18. "Force every workload onto one platform at all costs." Fit platforms to workloads while weighing multi-platform overhead.
 
-## 30. Bài tập thực hành
+## 30. Practice Exercises
 
-### Bài A — Chọn nền tảng cho nhóm ba người
+### Exercise A — Choosing a Platform for a Three-Person Team
 
-Có bốn service, 50 RPS trung bình, 180 RPS peak, một region, DB managed, hai deploy/tuần. SLO cho phép maintenance window ngắn. Hãy so sánh VM+Compose, managed containers và Kubernetes theo hard constraints, TCO, recovery và on-call. Viết một đoạn ADR và ba trigger để review lại.
+Four services, 50 RPS average, 180 RPS peak, single region, managed DB, two deploys/week; SLO allows brief maintenance windows. Compare VM+Compose, managed containers, and Kubernetes across hard constraints, TCO, recovery, and on-call. Draft an ADR summary and three revisit triggers.
 
-### Bài B — Khi nào Kubernetes thắng?
+### Exercise B — When Does Kubernetes Win?
 
-Một công ty có 10 team và 70 workloads gồm API, stream processors, GPU jobs và CronJobs, yêu cầu network policy riêng. Có platform team, nhưng deployment hiện tại rải rác VM/PaaS khó quản trị. Lập business case gồm self-service, RBAC, policy, resource pooling, team cost và migration risk.
+A company has 10 teams and 70 workloads spanning APIs, stream processors, GPU jobs, and CronJobs with strict network policies. A platform team exists, yet deployments sprawl across inconsistent VMs and PaaS accounts. Build a business case covering self-service, RBAC, policies, resource pooling, team overhead, and migration risk.
 
-### Bài C — Tính TCO
+### Exercise C — Calculating TCO
 
-Giả sử:
-- VM: infra 600/tháng, vận hành 30 giờ × 35/giờ.
-- PaaS: infra 1.000/tháng, vận hành 8 giờ × 35/giờ.
-- K8s: infra 900/tháng, vận hành 45 giờ × 35/giờ, tools 200/tháng.
+Assume:
+- VM: infra 600/month, ops labor 30 hours × 35/hour.
+- PaaS: infra 1,000/month, ops labor 8 hours × 35/hour.
+- K8s: infra 900/month, ops labor 45 hours × 35/hour, tooling 200/month.
 
-Tính tổng, so sánh lại khi PaaS tăng 50% compute cost. Nếu một VM không đạt yêu cầu HA, tại sao không thể kết luận VM là tốt nhất dù giá nhỏ nhất?
+Compute monthly totals and re-evaluate if PaaS compute rises 50%. If a single VM fails HA requirements, why can you not pick it as "best" despite the lowest price?
 
-### Bài D — Fault test một VM
+### Exercise D — Fault-Testing a Single VM
 
-Owner nói “có §restart: unless-stopped§ nên không downtime”. Hãy lập test process crash, host failure, disk full, DB outage và deploy lỗi; nêu expected behavior và RTO. Thiết kế cải tiến tối thiểu để đạt HA cấp host.
+An owner claims "`restart: unless-stopped` gives zero downtime." Design tests for process crash, host failure, full disk, DB outage, and broken deploys, listing expected behavior and RTO. Propose minimal changes to achieve host-level HA.
 
-### Bài E — Tìm bottleneck thật
+### Exercise E — Finding the Real Bottleneck
 
-Managed platform P99 tốt ở 200 RPS nhưng trượt ở 400 RPS; CPU app còn thấp, DB connection pool đầy, retry tăng. Có cần Kubernetes không? Đề xuất điều tra transaction duration, query plan, pool budget, DB quota, retry amplification và thử lại.
+A managed platform hits P99 smoothly at 200 RPS yet fails at 400 RPS; app CPU stays low while DB connection pools saturate and retries spike. Do you need Kubernetes? Outline an investigation covering transaction duration, query plans, pool budgets, DB quotas, retry amplification, and re-testing.
 
-### Bài F — Migration có rollback
+### Exercise F — Migration with Rollback
 
-Order API từ PaaS sang Kubernetes vì policy mạng mới. Lập kế hoạch service identity, config/secrets, ingress, canary, event/schema compatibility, tracing, rollback traffic và đối soát payment side effects.
+Order API moves from PaaS to Kubernetes due to new network policy mandates. Plan service identity, configs/secrets, ingress, canary splitting, event/schema compatibility, tracing, traffic rollback, and payment side-effect reconciliation.
 
-### Bài G — Viết ma trận quyết định
+### Exercise G — Writing a Decision Matrix
 
-Với hệ thống do bạn tự chọn, tạo bảng hard constraints, trọng số, điểm từng lựa chọn và evidence. Thử thay đổi hai giả định (tăng SLO, tăng traffic hoặc giảm on-call staff) rồi giải thích vì sao quyết định thay đổi hoặc giữ nguyên.
+For a system of your choice, build a hard-constraints gate, weighted criteria table, scores, and supporting evidence. Flip two assumptions (stricter SLO, higher traffic, or smaller on-call staff) and explain whether the decision changes or holds.
 
-## 31. Checklist áp dụng vào dự án thật
+## 31. Project Adoption Checklist
 
-- [ ] Có mô tả workflow, SLO, RTO/RPO và failure domains.
-- [ ] Có số liệu traffic trung bình, peak, concurrency, growth và workload mix.
-- [ ] Phân loại stateless/stateful, API/worker/batch/stream/GPU.
-- [ ] Có hard constraints bảo mật, region, network, compliance và provider quota.
-- [ ] Đã đánh giá ít nhất một lựa chọn đơn giản.
-- [ ] Mỗi phương án đã được kiểm tra những yêu cầu bắt buộc.
-- [ ] Có PoC với load, restart, failover, deploy lỗi và rollback.
-- [ ] Không bỏ qua tính đúng đắn nghiệp vụ như no duplicate charge.
-- [ ] Có TCO gồm compute, tools, labor, on-call, incidents và migration.
-- [ ] Có owner cho patch, upgrade, secret rotation, backup, incident.
-- [ ] Artifact/image pin version, cấu hình theo môi trường và release record.
-- [ ] Có logs, metrics, traces, alerts và runbook dễ thực hiện.
-- [ ] DB/queue có durability, backup và restore được diễn tập.
-- [ ] Có security/IAM và network boundaries được kiểm thử.
-- [ ] Có ADR với tradeoffs, assumptions và trigger review.
-- [ ] Migration nếu có được chia giai đoạn, có rollback và data compatibility.
+- [ ] Workflows, SLOs, RTO/RPO, and failure domains are documented.
+- [ ] Average/peak traffic, concurrency, growth, and workload mix are quantified.
+- [ ] Components are classified as stateless/stateful and API/worker/batch/stream/GPU.
+- [ ] Security, residency, networking, compliance, and quota hard constraints are listed.
+- [ ] At least one simpler option has been seriously evaluated.
+- [ ] Every candidate option has been checked against all hard constraints.
+- [ ] PoC covers load, crashes, failover, broken deploys, and rollbacks.
+- [ ] Business invariants (such as zero double charges) are explicitly verified.
+- [ ] TCO includes compute, tooling, labor, on-call, incidents, and migration.
+- [ ] Owners are assigned for patching, upgrades, secret rotation, backups, and incidents.
+- [ ] Artifacts/images pin versions, separate environment configs, and keep release records.
+- [ ] Logs, metrics, traces, alerts, and actionable runbooks exist.
+- [ ] DBs/queues have durable storage and restore-tested backups.
+- [ ] Security/IAM and network boundaries are actively tested.
+- [ ] ADR records tradeoffs, assumptions, and quantitative revisit triggers.
+- [ ] Any migration is phased with tested rollbacks and data compatibility.
 
-## 32. Kết luận
+## 32. Conclusion
 
-Kubernetes là công cụ mạnh để điều phối workload nhiều node và hỗ trợ platform engineering, nhưng không phải đích đến bắt buộc của mọi hệ thống container hoặc microservices. VM, Docker Compose, PaaS và managed containers có thể là lựa chọn hợp lý khi đáp ứng được SLO, bảo mật, khôi phục, scale, triển khai và chi phí đã xác định.
+Kubernetes is a powerful engine for multi-node orchestration and platform engineering, yet it is not the mandatory destination for every containerized or microservices system. VMs, Docker Compose, PaaS, and managed container platforms remain completely sound choices whenever they satisfy your defined SLOs, security, recovery, scaling, deployment, and cost requirements.
 
-Quyết định tốt nhất được tạo từ **bằng chứng của workload và đội vận hành**: định nghĩa yêu cầu cứng; thử phương án đơn giản; đo TCO toàn phần; kiểm fault/recovery và kết quả nghiệp vụ; lưu ADR; đặt trigger rõ để đánh giá lại khi nhu cầu thật sự thay đổi. **Giữ kiến trúc đơn giản là một lựa chọn có kỷ luật, miễn là độ đúng và khả năng phục hồi đã cam kết vẫn được chứng minh.**
+Sound decisions come from **evidence about your workloads and operational team**: define hard constraints; test simpler options first; measure full TCO; verify fault recovery and business correctness; capture an ADR; and set explicit triggers to revisit when real needs evolve. **Keeping architecture simple is a disciplined engineering choice—as long as correctness and promised resilience remain proven.**

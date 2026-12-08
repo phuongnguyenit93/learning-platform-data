@@ -1,84 +1,84 @@
-# Mô hình hóa điều kiện một–một, giới hạn năng lực và cặp bị cấm
+# Modeling One-to-One Constraints, Capacity Limits, and Forbidden Pairs
 
-Trong **ghép cặp và phân công**, thuật toán chỉ đúng khi **mô hình ràng buộc đúng**. Cụm “một người một việc” có thể là *nhiều nhất một* hoặc *bắt buộc đúng một*; “năng lực 3” có thể nghĩa *làm tối đa 3 việc* chứ không phải *phải làm đủ 3*; một cặp người–việc có thể **được phép**, **bị cấm**, hoặc **không có trong danh sách ứng viên**. Nếu đánh đồng các trạng thái ấy, chương trình rất dễ trả một kết quả có số lượng lớn nhưng vi phạm quy tắc thực tế.
+In **matching and assignment**, an algorithm is only right when the **constraint model is right**. The phrase "one person, one job" can mean *at most one* or *strictly one*; "capacity 3" can mean *perform up to 3 jobs* rather than *must perform all 3*; a person–job pair can be **allowed**, **forbidden**, or **absent from the candidate list**. Conflating these states makes it easy for a program to return a large count that breaks real-world rules.
 
-Bài học thuộc nhóm **Ghép cặp và phân công** của Computer Science Algorithms, trình bày từ đặc tả bằng biến nhị phân đến đồ thị hai phía và mạng luồng. Trọng tâm là ba loại ràng buộc **một–một**, **giới hạn năng lực** và **cặp bị cấm**; cách kiểm tra tính khả thi khi cần đủ suất, chứng minh đúng và chứng chỉ lát cắt cực tiểu, cách phân biệt với bài có chi phí/quota tối thiểu, cùng chương trình **Java 17+** dùng Dinic với bộ kiểm thử độc lập.
+This lesson belongs to the **Matching and Assignment** group of Computer Science Algorithms, moving from binary-variable specifications to bipartite graphs and flow networks. It focuses on three constraint types — **one-to-one**, **capacity limits**, and **forbidden pairs** — how to check feasibility when quotas must be filled, correctness proofs and min-cut certificates, distinguishing problems with costs or minimum quotas, plus a **Java 17+** Dinic program with an independent test suite.
 
-## 1. Xác định tập người, tập việc và một “lượt phân công”
+## 1. Defining Workers, Tasks, and an "Assignment"
 
-Giả sử có tập người/nguồn lực `W={W0,…,W(L−1)}` và tập việc/đối tượng `T={T0,…,T(R−1)}`. Hai tập là **hai phía riêng biệt của đồ thị**; ID 0 bên W không phải cùng đỉnh với ID 0 bên T.
+Suppose we have a set of workers/resources `W={W0,…,W(L−1)}` and a set of tasks/objects `T={T0,…,T(R−1)}`. These are **two separate sides of a bipartite graph**; ID 0 in W is not the same vertex as ID 0 in T.
 
-Một **lượt phân công** là việc chọn một cặp `(Wi,Tj)`. Trong mô hình chính, **mỗi cặp phân biệt chỉ được chọn tối đa một lần**. Điều đó không nhất thiết có nghĩa một người chỉ được làm một việc: nếu năng lực của W0 là 2, có thể chọn `(W0,T0)` và `(W0,T1)`, nhưng không chọn `(W0,T0)` hai lần.
+An **assignment** selects a pair `(Wi,Tj)`. In the main model, **each distinct pair can be chosen at most once**. That does not necessarily mean a worker can do only one task: if W0 has capacity 2, both `(W0,T0)` and `(W0,T1)` can be chosen, though `(W0,T0)` cannot be chosen twice.
 
-Đầu tiên cần trả lời rõ:
+First answer clearly:
 
-- **Đơn vị đếm:** cặp người–việc, buổi làm, suất dịch vụ, giờ công hay đơn vị hàng hóa? Nếu cần nhiều giờ từ cùng cặp, biến nhị phân có thể không đủ.
-- **Nguồn lực:** người i được nhận tối đa mấy lượt? Việc j được nhận tối đa mấy người?
-- **Tính tương thích:** kỹ năng/điều kiện nào làm cặp đủ điều kiện?
-- **Quy tắc cấm:** cặp nào tuyệt đối không được chọn dù đủ kỹ năng?
-- **Mục tiêu:** tối đa số lượt, phải hoàn thành mọi lượt bắt buộc, tối thiểu chi phí hay tối đa điểm phù hợp?
+- **Counting unit:** person–task pair, shift, service slot, labor hour, or unit of goods? If multiple hours from the same pair are needed, binary variables may not suffice.
+- **Resource limits:** at most how many assignments can person i take? At most how many people can task j accept?
+- **Compatibility:** what skills/conditions qualify a pair?
+- **Prohibitions:** which pairs are strictly banned even if skilled?
+- **Objective:** maximize assignment count, fulfill all mandatory quotas, minimize cost, or maximize suitability score?
 
-Trong bài, khi chưa nói khác, mục tiêu là **tối đa số cặp hợp lệ** và năng lực là **giới hạn trên**.
+In this lesson, unless stated otherwise, the goal is to **maximize valid pairs** and capacities are **upper bounds**.
 
-## 2. Biến quyết định và ràng buộc toán học
+## 2. Decision Variables and Mathematical Constraints
 
-Đặt:
+Let:
 
 `x[i][j]∈{0,1}`
 
-với x=1 khi chọn cặp Wi–Tj; x=0 khi không chọn.
+with `x=1` when pair `Wi–Tj` is chosen; `x=0` otherwise.
 
-Gọi:
+Let:
 
-- `a[i]≥0`: số việc tối đa của người i.
-- `b[j]≥0`: số người tối đa cho việc j.
-- `compatible(i,j)`: cặp xuất hiện trong danh sách ứng viên.
-- `forbidden(i,j)`: cặp thuộc danh sách cấm.
+- `a[i]≥0`: maximum tasks for worker i.
+- `b[j]≥0`: maximum workers for task j.
+- `compatible(i,j)`: pair appears in the candidate list.
+- `forbidden(i,j)`: pair appears in the forbidden list.
 - `allowed(i,j)=compatible(i,j) AND NOT forbidden(i,j)`.
 
-Ràng buộc chính:
+Main constraints:
 
-`Σ_j x[i][j] ≤ a[i]` cho mọi người i.
+`Σ_j x[i][j] ≤ a[i]` for every worker i.
 
-`Σ_i x[i][j] ≤ b[j]` cho mọi việc j.
+`Σ_i x[i][j] ≤ b[j]` for every task j.
 
-`x[i][j] ≤ allowed(i,j)` cho mọi i,j.
+`x[i][j] ≤ allowed(i,j)` for all i, j.
 
 `x[i][j]∈{0,1}`.
 
-Hàm mục tiêu:
+Objective function:
 
 `maximize F=Σ_i Σ_j x[i][j]`.
 
-Chỉ ba nhóm ràng buộc này đã biểu diễn đúng **phân công hai phía với năng lực từng đỉnh và từng cặp tối đa một lần**. Nó thường được gọi là dạng **b-matching hai phía**. Khi mọi a[i]=b[j]=1, ta nhận được bài **matching một–một** quen thuộc.
+Just these three constraint groups accurately describe **bipartite assignment with per-vertex capacities and at-most-once per pair**. This is often called **bipartite b-matching**. When all `a[i]=b[j]=1`, we recover familiar **one-to-one matching**.
 
-### Giới hạn trên và nghĩa vụ chính xác khác nhau thế nào?
+### How Do Upper Bounds and Exact Obligations Differ?
 
-Nếu một người **được phép nhận tối đa** hai việc, điều kiện là `Σ_j x[i][j]≤2`. Người ấy nhận 0 hoặc 1 việc vẫn hợp lệ.
+If a person is **allowed to take at most** two tasks, the condition is `Σ_j x[i][j]≤2`. Taking 0 or 1 task remains valid.
 
-Nếu bắt buộc nhận **đúng** hai việc, điều kiện phải là `Σ_j x[i][j]=2`. Nếu chỉ yêu cầu ít nhất một việc nhưng không quá hai: `1≤Σ_j x[i][j]≤2`.
+If **exactly** two tasks are mandatory, the condition must be `Σ_j x[i][j]=2`. If at least one yet at most two is required: `1≤Σ_j x[i][j]≤2`.
 
-Tương tự, “mỗi việc **phải** có một người” là `Σ_i x[i][j]=1`, không phải chỉ `≤1`. Viết rõ từng dấu bằng/bất đẳng thức trước khi chọn thuật toán.
+Similarly, "every task **must** have one worker" is `Σ_i x[i][j]=1`, not just `≤1`. Write down every equality/inequality clearly before choosing an algorithm.
 
-**Sai lầm nguy hiểm:** chạy thuật toán tối đa số cặp rồi mặc định kết quả thỏa mọi yêu cầu “chính xác một” hoặc quota tối thiểu. Kết quả tối đa có thể vẫn **thiếu** người hoặc việc nếu dữ liệu không khả thi.
+**Dangerous mistake:** running a maximum-pair algorithm and assuming the result satisfies all "exact one" or minimum-quota requirements. The maximum result can still leave workers or tasks **short** if the data is infeasible.
 
-## 3. Một–một, bão hòa một phía và ghép hoàn hảo
+## 3. One-to-One, One-Sided Saturation, and Perfect Matching
 
-**Matching một–một**: mọi người và việc có năng lực tối đa 1. Mỗi đỉnh thuộc nhiều nhất một cạnh đã chọn.
+**One-to-one matching**: every worker and task has capacity at most 1. Each vertex belongs to at most one selected edge.
 
-- Nếu ghép được `k` cặp, có `2k` đỉnh được ghép.
-- Kích thước matching tối đa là `min(L,R)`.
-- **Matching bão hòa W**: mọi người có đúng một việc; số cặp bằng L.
-- **Matching bão hòa T**: mọi việc có đúng một người; số cặp bằng R.
-- **Perfect matching**: **mọi đỉnh của cả hai phía** được ghép; cần L=R và số cặp bằng L=R.
+- Matching `k` pairs matches `2k` vertices.
+- Maximum matching size is at most `min(L,R)`.
+- **W-saturating matching**: every worker has exactly one task; pair count equals L.
+- **T-saturating matching**: every task has exactly one worker; pair count equals R.
+- **Perfect matching**: **every vertex on both sides** is matched; requires `L=R` and pair count equal to `L=R`.
 
-Ví dụ L=3, R=5, chọn được 3 cặp khác người và khác việc: đó là matching bão hòa W, nhưng **không phải perfect matching** vì vẫn có hai đỉnh phía T chưa có cặp.
+For example, `L=3, R=5`, selecting 3 pairs with distinct workers and tasks: that is a W-saturating matching, yet **not a perfect matching** because two T vertices remain unmatched.
 
-Nếu L=R=3 nhưng chỉ ghép được 2 cặp vì một nhóm người cùng tranh một việc, đáp án 2 là **maximum matching** theo số cặp, song **không hoàn hảo**. “Tối ưu” không đồng nghĩa “đầy đủ”.
+If `L=R=3` yet only 2 pairs match because two workers contend for one task, the answer 2 is a **maximum matching** by pair count, yet **not perfect**. "Optimal" does not mean "complete".
 
-### Đường tăng cần thiết khi các lựa chọn ban đầu không tốt
+### Augmenting Paths Needed When Initial Choices Are Poor
 
-Xét W0,W1,W2 và T0,T1,T2, năng lực đều 1, với các cạnh:
+Consider W0,W1,W2 and T0,T1,T2, all capacities 1, with edges:
 
 ~~~text
 W0-T0, W0-T1
@@ -86,51 +86,51 @@ W1-T0
 W2-T1, W2-T2
 ~~~
 
-Greedy có thể chọn W0–T0 và W2–T1 (2 cặp). Nếu không cho sửa cặp đã chọn, W1 và T2 vẫn tự do nhưng không có cạnh trực tiếp.
+Greedy might pick W0–T0 and W2–T1 (2 pairs). Without revising existing pairs, W1 and T2 remain free with no direct edge between them.
 
-Một **đường tăng xen kẽ** cho phép đổi từ:
+An **alternating augmenting path** converts:
 
 `{W0–T0,W2–T1}`
 
-thành:
+into:
 
 `{W0–T1,W1–T0,W2–T2}`.
 
-Đáp án có 3 cặp, là một **perfect matching**. Vì thế việc tồn tại năng lực và cặp tương thích không có nghĩa thuật toán chọn tham lam “thấy trước lấy trước” tìm được maximum. Mạng luồng với **cung ngược dư** là một cách tổng quát để thực hiện đổi cặp an toàn.
+The answer has 3 pairs, a **perfect matching**. Thus having capacities and compatible edges does not mean a greedy "first-seen, first-taken" algorithm finds the maximum. A flow network with **backward residual arcs** provides a general way to perform re-pairing safely.
 
-## 4. Ba tầng năng lực phải tách biệt
+## 4. Three Capacity Layers Must Be Kept Separate
 
-Với người Wi năng lực `a[i]`, việc Tj năng lực `b[j]`, và một cặp hiệu lực được dùng tối đa một lần, ta có ba loại giới hạn khác nhau.
+Given worker `Wi` with capacity `a[i]`, task `Tj` with capacity `b[j]`, and at-most-once usage per valid pair, there are three distinct limit types:
 
-| Giới hạn | Diễn giải | Cung trong mạng luồng |
+| Limit | Meaning | Arc in Flow Network |
 | --- | --- | --- |
-| `a[i]` | Người i nhận tổng cộng không quá a[i] việc | nguồn → Wi |
-| `b[j]` | Việc j nhận tổng cộng không quá b[j] người | Tj → đích |
-| `1` trên cặp | Wi–Tj chỉ được chọn một lần | Wi → Tj khi được phép |
+| `a[i]` | Worker i receives at most `a[i]` tasks total | source → Wi |
+| `b[j]` | Task j receives at most `b[j]` workers total | Tj → sink |
+| `1` on pair | `Wi–Tj` can be chosen at most once | Wi → Tj when allowed |
 
-**Phản ví dụ cực quan trọng:** chỉ có một người W0 năng lực 3, một việc T0 năng lực 5, và chỉ có đúng cặp W0–T0. Số lượt tối đa trong mô hình **cặp nhị phân** là **1**, chứ không phải min(3,5)=3.
+**Crucial counterexample:** one worker W0 of capacity 3, one task T0 of capacity 5, and only one pair `W0–T0`. The maximum count in the **binary-pair** model is **1**, not `min(3,5)=3`.
 
-Nếu đề thực sự cho phép W0 làm ba **phiên độc lập** của cùng việc T0, hãy mô hình ba phiên khác nhau hoặc cho cung cặp capacity 3 rồi trả **lượng** được phân cho cặp, thay vì một biến x∈{0,1}. Hai mô hình phục vụ **hai bài toán khác nhau**.
+If the problem genuinely permits W0 to perform three **independent sessions** of the same task T0, either model three separate sessions or give the pair arc capacity 3 and output **quantity** assigned to the pair, instead of a binary variable `x∈{0,1}`. Those two models serve **two different problems**.
 
-### Cận trên dễ tính nhưng chưa đủ
+### Easy Upper Bound That Is Not Sufficient
 
-Gọi `P` là số **cặp hiệu lực phân biệt**. Mọi nghiệm hợp lệ đều thỏa:
+Let `P` be the number of **distinct valid pairs**. Every valid solution satisfies:
 
 `F ≤ min(Σ_i a[i], Σ_j b[j], P)`.
 
-Cận này có thể rất lỏng do năng lực tập trung vào những người và việc **không tương thích với nhau**. Không được lấy ba số rồi chọn giá trị nhỏ nhất làm đáp án mà bỏ qua hình dạng đồ thị.
+This bound can be very loose because capacities may sit on workers and tasks that are **incompatible with each other**. Do not simply take the minimum of the three numbers as the answer while ignoring the graph structure.
 
-## 5. Cặp bị cấm là ràng buộc cứng
+## 5. Forbidden Pairs Are Hard Constraints
 
-Một cặp có thể bị cấm do giấy phép, kỹ năng không đạt chuẩn, xung đột lợi ích, chính sách bảo mật, lịch trực, điều kiện an toàn hoặc quy định riêng.
+A pair may be forbidden due to licensing, lacking qualifications, conflicts of interest, security policies, shift schedules, safety rules, or special regulations.
 
-**Quy tắc chuẩn trong bài:**
+**Standard rule in this lesson:**
 
 `effectiveAllowed(i,j)=candidate(i,j) AND NOT forbidden(i,j)`.
 
-Chỉ các cặp có `effectiveAllowed=true` mới được tạo thành cạnh phân công.
+Only pairs with `effectiveAllowed=true` become assignment edges.
 
-Với đầu vào có:
+Given input:
 
 ~~~text
 Candidate: W0-T0, W0-T1, W1-T0, W1-T1
@@ -139,232 +139,232 @@ Forbidden: W0-T0, W1-T1
 Effective: W0-T1, W1-T0
 ~~~
 
-Kết quả hợp lệ có thể gồm 2 cặp W0–T1 và W1–T0. Không được chọn W0–T0 hay W1–T1, dù các cặp này xuất hiện trong candidate.
+A valid result can include the 2 pairs `W0–T1` and `W1–T0`. Neither `W0–T0` nor `W1–T1` may be picked, even though they appeared in candidates.
 
-### Không dùng “giá phạt cực lớn” thay lệnh cấm
+### Do Not Substitute a "Huge Penalty" for a Ban
 
-Nếu cặp Wi–Tj **bị cấm tuyệt đối**, đặt một chi phí phạt lớn nhưng hữu hạn **không bảo đảm nó không bao giờ được chọn**. Khi yêu cầu đủ việc mà không có phương án tốt hơn, thuật toán min-cost vẫn có thể chọn cặp bị cấm để thỏa điều kiện khác.
+If pair `Wi–Tj` is **strictly forbidden**, setting a large finite penalty **does not guarantee it will never be chosen**. When full coverage is required and no better option exists, a min-cost algorithm can still pick the forbidden pair to satisfy other constraints.
 
-Do đó:
+Therefore:
 
-- **Cấm cứng:** `x[i][j]=0` hoặc loại cạnh khỏi mạng.
-- **Ưu tiên mềm:** cặp vẫn hợp lệ nhưng nhận một **chi phí/điểm phạt**; khi ấy phải dùng thuật toán tối ưu chi phí/điểm tương ứng.
+- **Hard ban:** `x[i][j]=0` or omit the edge from the network.
+- **Soft preference:** the pair remains valid yet incurs a **cost/penalty**; use an appropriate cost/score optimization algorithm.
 
-**Đừng thay đổi hard constraint thành soft constraint chỉ để hệ thống luôn in được một lời giải.** Với dữ liệu bất khả thi, kết quả đúng là **báo bất khả thi**.
+**Do not relax a hard constraint into a soft constraint just so the system always prints a solution.** On infeasible data, the right outcome is to **report infeasibility**.
 
-### Chuẩn hóa và xử lý dòng trùng
+### Normalization and Duplicate Rows
 
-Trong Java, danh sách candidate và blacklist đều được chuẩn hóa bằng ma trận Boolean. Ba dòng cùng mô tả W0–T0 **không** tạo ba cặp riêng biệt. Blacklist có **quyền ưu tiên**: nếu một cặp vừa có trong candidate vừa bị cấm thì cặp ấy bị loại.
+In Java, both candidate and blacklist inputs are normalized into Boolean matrices. Three rows describing `W0–T0` **do not** create three separate pairs. The blacklist has **precedence**: if a pair appears in both candidate and forbidden lists, it is excluded.
 
-Quy ước **mặc định từ chối**: cặp không có trong candidate không được phép, ngay cả khi nó không có trong blacklist. Nếu nguồn dữ liệu thực tế dùng “mặc định cho phép trừ danh sách cấm”, phải chuyển đầu vào sang danh sách effective đúng quy định trước khi giải.
+**Default-deny convention:** a pair absent from candidates is disallowed, even if not in the blacklist. If a real data source uses "allow-by-default minus blacklist", convert the input to the effective list per spec before solving.
 
-## 6. Chuyển bài toán thành mạng luồng
+## 6. Converting the Problem to a Flow Network
 
-Tạo một mạng có hướng với bốn lớp:
+Build a four-layer directed network:
 
 ~~~text
             a[i]            1                 b[j]
 source s ----------> Wi ----------> Tj ----------------> sink t
 
-Chỉ tạo Wi -> Tj nếu cặp (Wi,Tj) được phép hiệu lực.
+Create Wi -> Tj only if pair (Wi,Tj) is effectively allowed.
 ~~~
 
-Chi tiết:
+Details:
 
-1. Tạo nguồn s và đích t riêng.
-2. Với mỗi người Wi, thêm cung `s→Wi` capacity `a[i]`.
-3. Với mỗi việc Tj, thêm cung `Tj→t` capacity `b[j]`.
-4. Với mỗi cặp effectiveAllowed(i,j), thêm cung `Wi→Tj` capacity **1**.
-5. Tìm **luồng cực đại** s→t.
-6. Chọn cặp Wi–Tj nếu luồng trên cung ấy bằng **1**.
+1. Create separate source s and sink t.
+2. For each worker Wi, add arc `s→Wi` with capacity `a[i]`.
+3. For each task Tj, add arc `Tj→t` with capacity `b[j]`.
+4. For each `effectiveAllowed(i,j)`, add arc `Wi→Tj` with capacity **1**.
+5. Find **maximum flow** `s→t`.
+6. Select pair `Wi–Tj` if flow on that arc equals **1**.
 
-### Vì sao mô hình đúng?
+### Why Is the Model Correct?
 
-Giả sử có một phương án chọn k cặp hợp lệ. Gửi 1 đơn vị theo đường `s→Wi→Tj→t` với mỗi cặp. Tổng từ một người không vượt a[i]; tổng vào một việc không vượt b[j]; mỗi cặp chỉ dùng một lần. Ta tạo được **luồng khả thi giá trị k**.
+Suppose a valid plan selects k pairs. Send 1 unit along `s→Wi→Tj→t` for each pair. Total out of a worker never exceeds `a[i]`; total into a task never exceeds `b[j]`; each pair is used at most once. This builds a **feasible flow of value k**.
 
-Ngược lại, mọi dung lượng đều nguyên, nên tồn tại **luồng cực đại nguyên**. Trên cung cặp capacity1, luồng là 0 hoặc 1. Chọn các cung cặp có luồng1 tạo ra đúng F cặp, không vượt quota mỗi phía và không chứa cặp cấm, do các cung cấm không tồn tại.
+Conversely, all capacities are integers, so an **integer maximum flow** exists. On capacity-1 pair arcs, flow is 0 or 1. Selecting pair arcs with flow 1 produces F pairs, respects both sides' quotas, and includes no forbidden pairs since forbidden arcs do not exist.
 
-Vì hai phép chuyển đổi bảo toàn số lượt:
+Because both conversions preserve assignment count:
 
 `maximumValidAssignments = maxFlow(s,t)`.
 
-Tính đúng này phụ thuộc **đơn vị luồng là một cặp**, **cung cặp cap1**, và tất cả ràng buộc cần thiết đã được biểu diễn. Nếu sau đó có thêm điều kiện thời gian/chi phí/quota tối thiểu, phải xét lại mô hình.
+This correctness relies on **one unit of flow = one pair**, **capacity-1 pair arcs**, and all required constraints being represented. If timing, costs, or minimum quotas are added later, the model must be revisited.
 
-### Cung ngược dư không phải một cặp mới
+### Backward Residual Arcs Are Not New Pairs
 
-Khi thuật toán đẩy luồng qua Wi→Tj, mạng dư có cung ngược Tj→Wi cho phép **hủy** phân công ấy để sửa thành phương án tốt hơn. Cung ngược dư chỉ biểu thị quyền **đổi quyết định đã đưa ra**, không phải cho phép phân công một cặp ngược chiều hay một cặp bị cấm.
+When pushing flow through `Wi→Tj`, the residual network gets a backward arc `Tj→Wi` allowing that assignment to be **canceled** to rearrange into a better plan. A backward residual arc represents only the right to **revise a prior choice**, never permission to assign a reversed pair or a forbidden pair.
 
-Đừng tự xóa các cung ngược dư vì sợ “đi ngược”; nếu làm vậy, thuật toán có thể kẹt ở kết quả tham lam dưới tối ưu.
+Never strip backward residual arcs out of fear of "going backward"; doing so traps the algorithm at suboptimal greedy choices.
 
-## 7. Hai ví dụ có giới hạn và cặp cấm
+## 7. Two Examples with Limits and Forbidden Pairs
 
-### Ví dụ A — năng lực hai phía khác 1
+### Example A — Partition Capacities Other Than 1
 
 ~~~text
-Người:
+Workers:
 W0 cap2, W1 cap1, W2 cap1
 
-Việc:
+Tasks:
 T0 cap1, T1 cap2, T2 cap1
 
-Cặp được phép:
+Allowed pairs:
 W0-T0, W0-T1
 W1-T1, W1-T2
 W2-T0, W2-T2
 ~~~
 
-Phương án hợp lệ:
+Valid plan:
 
 `{W0–T0, W0–T1, W1–T1, W2–T2}`.
 
-Ta có bốn cặp. W0 làm hai việc; T1 nhận hai người; các cặp đều phân biệt. Tổng năng lực phía người là 4 và phía việc cũng là 4, nên phương án đã đạt cận trên toàn cục: **tối ưu 4**.
+We have four pairs. W0 takes two tasks; T1 takes two workers; all pairs are distinct. Total worker capacity is 4 and total task capacity is 4, so the plan reaches the global upper bound: **optimal 4**.
 
-### Ví dụ B — năng lực tổng đủ nhưng cấu trúc cặp thiếu
+### Example B — Total Capacity Sufficient, Pair Structure Lacking
 
 ~~~text
-Người: W0 cap2, W1 cap1, W2 cap1
-Việc:  T0 cap3, T1 cap1
-Cặp được phép: W0-T0, W1-T0, W2-T0
+Workers: W0 cap2, W1 cap1, W2 cap1
+Tasks:   T0 cap3, T1 cap1
+Allowed pairs: W0-T0, W1-T0, W2-T0
 ~~~
 
-Tổng năng lực cả hai phía đều bằng 4. Nhưng chỉ có **ba cặp hiệu lực phân biệt** và T1 không nối với ai. Có thể chọn ba cặp cùng kết thúc ở T0, vì T0 cap3; không có cách giao lượt thứ tư. Do đó **F*=3**, không phải 4.
+Total capacity on both sides equals 4. However, there are only **three distinct effective pairs**, and T1 connects to nobody. All three pairs can end at T0 since T0 has capacity 3; no fourth assignment is possible. Hence **`F*=3`**, not 4.
 
-Người W0 còn một suất, T1 còn một suất, song không có cặp nối chúng. **Năng lực dư không sinh ra tính tương thích.**
+Worker W0 still has one slot left and T1 still has one slot left, yet no edge connects them. **Surplus capacity does not manufacture compatibility.**
 
-## 8. Kiểm tra “phải phân hết” và các loại quota
+## 8. Checking "Must Assign All" and Quota Variants
 
-### Chỉ giới hạn trên
+### Upper Bounds Only
 
-Nếu a[i], b[j] là năng lực **tối đa**, một phương án dùng ít hơn vẫn hợp lệ. Trong trường hợp này, F* là số cặp nhiều nhất có thể chọn.
+If `a[i]`, `b[j]` are **maximum** capacities, using fewer remains valid. In that case, `F*` is the largest number of pairs assignable.
 
-### Mọi người phải được giao đủ a[i] lượt
+### Everyone Must Receive Full `a[i]` Assignments
 
-Gọi `A=Σ_i a[i]`. Vì không người nào được vượt a[i], một nghiệm có F=A tự động khiến **mọi người đạt đúng quota a[i]**. Do đó:
+Let `A=Σ_i a[i]`. Because no worker can exceed `a[i]`, a solution with `F=A` automatically forces **every worker to hit exact quota `a[i]`**. Hence:
 
-- Nếu **maxflow F*=A**, điều kiện “mọi người làm đủ quota” khả thi.
-- Nếu **F*<A**, điều kiện ấy **bất khả thi** với candidate, blacklist và năng lực việc đã cho.
+- If **max flow `F*=A`**, "everyone gets full quota" is feasible.
+- If **`F*<A`**, it is **infeasible** given the candidates, blacklist, and task capacities.
 
-Ví dụ một người cap3 chỉ có một cặp cap1: F*=1 nên không thể thỏa yêu cầu giao **đúng 3 lượt**, dù vẫn có một phân công hợp lệ khi chỉ xét giới hạn trên.
+For instance, one worker of cap 3 with only one cap-1 pair has `F*=1`, failing the demand for **exactly 3 assignments**, even though a valid assignment exists under upper bounds alone.
 
-### Mọi việc cũng có quota tối thiểu
+### Tasks Also Having Minimum Quotas
 
-Nếu mỗi việc Tj phải có ít nhất d[j] người, chỉ kiểm tra số cặp lớn nhất chưa đủ. Thuật toán có thể dồn người vào những việc dễ ghép và bỏ một việc có ràng buộc tối thiểu.
+If each task Tj must receive at least `d[j]` workers, checking maximum pair count alone is insufficient. The algorithm may overload easy tasks and leave a minimum-constrained task short.
 
-Có thể chuyển bài thành **luồng có cận dưới**: mỗi cung có ℓ≤flow≤u, lấy phần ℓ làm luồng nền, giảm capacity còn u−ℓ, điều chỉnh cân bằng ở đỉnh và tìm **circulation khả thi** qua siêu nguồn/siêu đích. Với bài s→t, kỹ thuật thường thêm cung t→s để kiểm tra khả thi rồi tối ưu tiếp. **Chương trình Java ở mục 12 chỉ hỗ trợ giới hạn trên**, không âm thầm tuyên bố thỏa lower bounds.
+This reduces to **flow with lower bounds**: each arc has `ℓ≤flow≤u`, subtract `ℓ` as baseline flow, set residual capacity `u−ℓ`, balance vertex demands, and search for a **feasible circulation** via super-source/super-sink. For s→t problems, typically add arc t→s to check feasibility first and optimize further. **The Java program in section 12 supports only upper bounds** and never silently claims lower bounds are satisfied.
 
-### Nếu chỉ cần chính xác K cặp
+### If Exactly K Pairs Are Needed
 
-Khi **chỉ có giới hạn trên** và không có ràng buộc bắt buộc khác, tồn tại phương án chọn chính xác K cặp nếu và chỉ nếu **F*≥K**. Ta có thể lấy K cặp bất kỳ từ một nghiệm F* cặp: loại bớt chỉ giảm tải, không tạo vi phạm upper-bound.
+When **only upper bounds exist** and no other mandatory constraints apply, a plan choosing exact K pairs exists if and only if **`F*≥K`**. Any K pairs can be kept from an `F*`-pair solution: dropping pairs only reduces load without violating upper bounds.
 
-Nhưng nếu còn yêu cầu mỗi nhóm/công việc phải có một mức phân công tối thiểu, **không thể xóa tùy ý** cặp khỏi một nghiệm lớn hơn.
+However, if groups/tasks require minimum coverage, you **cannot arbitrarily delete** pairs from a larger solution.
 
-## 9. Điều kiện Hall mở rộng và lát cắt
+## 9. Generalized Hall's Condition and Cuts
 
-### Hall trong trường hợp một–một
+### Hall in the One-to-One Case
 
-Khi a[i]=b[j]=1, một matching bão hòa mọi người tồn tại khi và chỉ khi, với **mọi tập con U của người**:
+When `a[i]=b[j]=1`, a worker-saturating matching exists iff for **every subset U of workers**:
 
 `|N(U)| ≥ |U|`.
 
-N(U) là tập việc có cặp hiệu lực với ít nhất một người thuộc U. Tập việc được tính **sau khi loại những cặp bị cấm**.
+`N(U)` is the set of tasks having an effective pair with at least one worker in U, computed **after removing forbidden pairs**.
 
-Ví dụ W0 và W1 đều chỉ tương thích T0. Tập U={W0,W1} chỉ có một hàng xóm {T0}, nên **không thể giao đủ hai người**, dù từng người đều có ít nhất một lựa chọn.
+For instance, W0 and W1 are both compatible only with T0. Subset `U={W0,W1}` has only one neighbor `{T0}`, so **both cannot be assigned**, even though each individual has at least one option.
 
-### Năng lực >1 và cap1 theo cặp: Hall đơn giản chưa đủ
+### Capacities >1 and Pair Cap 1: Naive Hall Is Insufficient
 
-Công thức tùy tiện:
+The naive inequality:
 
 `Σ_{i∈U} a[i] ≤ Σ_{j∈N(U)} b[j]`
 
-chỉ là một điều kiện cần, chưa chắc đủ nếu một người không được chọn cùng một việc nhiều lần. Với một người cap3, một việc cap5 nhưng một cặp cap1, bất đẳng thức 3≤5 thỏa, song chỉ có một lượt phân công.
+is only a necessary condition, not sufficient when one worker cannot pick the same task multiple times. With one worker of cap 3, one task of cap 5, and pair cap 1, `3≤5` holds, yet only one assignment exists.
 
-Gọi `deg_U(j)` là **số người phân biệt thuộc U có cặp hiệu lực tới việc j**. Số lượt mà nhóm U có thể gửi vào Tj không vượt:
+Let `deg_U(j)` be the **number of distinct workers in U having an effective pair to task j**. The number of assignments group U can send into Tj cannot exceed:
 
 `min(b[j],deg_U(j))`.
 
-Để dùng hết mọi quota người a[i] trong **đúng mô hình cap1 mỗi cặp**, điều kiện **cần và đủ** là:
+To exhaust all worker quotas `a[i]` in the **exact cap-1-per-pair model**, the **necessary and sufficient** condition is:
 
 `∀U⊆W: Σ_{i∈U}a[i] ≤ Σ_j min(b[j],deg_U(j))`.
 
-Khi a[i]=b[j]=1, công thức trở về Hall vì mỗi việc đóng góp 1 nếu có ít nhất một hàng xóm ở U.
+When `a[i]=b[j]=1`, this collapses to Hall's condition because each task contributes 1 iff it has at least one neighbor in U.
 
-### Giải thích tính đủ bằng lát cắt cực tiểu
+### Explaining Sufficiency via Min Cut
 
-Trong mạng s→W→T→t, xét một lát cắt mà tập người U và tập việc H nằm phía nguồn. Dung lượng của nó là:
+In the `s→W→T→t` network, consider a cut where worker set U and task set H lie on the source side. Its capacity is:
 
 `cut(U,H)=Σ_{i∉U}a[i] + Σ_{j∉H}deg_U(j) + Σ_{j∈H}b[j]`.
 
-Thành phần thứ nhất là các cung s→người nằm phía đích; thành phần thứ hai là các cung cặp từ U đến việc phía đích, mỗi cung cap1; thành phần thứ ba là cung việc→t của những việc nằm phía nguồn.
+The first term sums `s→worker` arcs on the sink side; the second sums cap-1 pair arcs from U to tasks on the sink side; the third sums `task→t` arcs of tasks on the source side.
 
-Với U cố định, ta chọn phía cho mỗi việc j để đóng góp nhỏ hơn trong `b[j]` và `deg_U(j)`. Suy ra:
+For fixed U, choose each task j's side to pick the smaller contribution between `b[j]` and `deg_U(j)`. Thus:
 
 `minCut = min_{U⊆W}[Σ_{i∉U}a[i]+Σ_j min(b[j],deg_U(j))]`.
 
-Theo **định lý max-flow min-cut**, sử dụng hết A=Σa[i] suất phía người khả thi khi và chỉ khi mọi lát cắt có dung lượng ít nhất A. Biến đổi biểu thức trên cho đúng điều kiện Hall mở rộng.
+By the **max-flow min-cut theorem**, exhausting all `A=Σa[i]` worker slots is feasible iff every cut has capacity at least A. Rearranging that inequality yields the exact generalized Hall condition.
 
-**Phạm vi:** tính cần/đủ này chỉ nói về mạng hai phía với **capacity theo đỉnh**, **cặp hiệu lực cap1** và yêu cầu **bão hòa tất cả suất phía người**. Không áp dụng máy móc cho ràng buộc nhóm, thời gian, chi phí hay lower bounds tùy ý.
+**Scope:** this necessity/sufficiency characterizes bipartite networks with **vertex capacities**, **cap-1 effective pairs**, and **saturating all worker slots**. Do not apply it mechanically to group constraints, timing, costs, or arbitrary lower bounds.
 
-### Min cut là chứng chỉ giới hạn tối ưu
+### Min Cut as an Optimality Certificate
 
-Khi Dinic kết thúc, lấy S là các đỉnh còn tới được từ nguồn qua cung **dư dương**. Mọi cung gốc băng từ S ra phần còn lại đều bão hòa; tổng dung lượng lát cắt bằng max flow. Nếu F* thấp hơn số suất bắt buộc, min cut giúp chứng minh không thuật toán nào có thể tạo thêm cặp **mà vẫn giữ nguyên ràng buộc**.
+When Dinic terminates, let S be the vertices still reachable from source along **positive residual** arcs. Every original arc crossing from S to the complement is saturated; total cut capacity equals max flow. If `F*` falls short of mandatory slots, the min cut proves no algorithm can create more pairs **while respecting the constraints**.
 
-## 10. Dữ liệu thực tế, chi phí và các trường hợp không dùng trực tiếp max flow này
+## 10. Practical Data, Costs, and Cases Outside This Direct Max Flow
 
-### Chi phí và độ phù hợp
+### Costs and Suitability
 
-Nếu một cặp hợp lệ mang chi phí hoặc điểm:
+If valid pairs carry costs or scores:
 
-- Chỉ **tối đa số cặp**: bài toán ở đây.
-- Tối đa số cặp **trước**, rồi chọn nghiệm có điểm tốt nhất: cần tối ưu phụ trong các nghiệm F* cặp, thường dùng **min-cost max-flow** với chi phí phù hợp.
-- Tìm phân công hoàn chỉnh có chi phí nhỏ nhất khi mọi năng lực đều 1: có thể dùng bài **assignment/Hungarian**, với cặp cấm bị loại theo đúng quy tắc.
-- Tối đa **tổng điểm** bất kể số cặp: không chắc cùng nghiệm với tối đa số cặp.
+- Maximize **pair count only**: the problem here.
+- Maximize pair count **first**, then pick the best-scoring plan among them: requires secondary optimization among `F*`-pair solutions, typically via **min-cost max-flow** with suitable costs.
+- Minimum-cost full assignment when all capacities are 1: **assignment/Hungarian** can be used, excluding forbidden pairs appropriately.
+- Maximize **total score** regardless of pair count: not guaranteed to match maximum pair count.
 
-Max flow **không tự chọn người phù hợp nhất** nếu nhiều nghiệm cùng số cặp. Để có nghiệm tái lập, code duyệt ID theo thứ tự tăng; đó là quy tắc thực thi, **không phải tiêu chí tối ưu công bằng hay chi phí**.
+Max flow **does not automatically pick the best-fitting person** when multiple solutions share the same pair count. For reproducible results, the code iterates IDs in ascending order; that is an execution convention, **not a fairness or cost criterion**.
 
-### Ràng buộc tương tác nhiều biến
+### Multi-Variable Interacting Constraints
 
-Các điều kiện như “W0 và W1 không được cùng làm T0”, “phải chọn ít nhất một người mỗi phòng ban”, “W0 không thể nhận hai ca trùng giờ”, hoặc “giao T2 thì phải giao T1” có thể phụ thuộc **nhiều cặp đồng thời**. Một số cấu trúc quota nhóm có thể chuyển thành cung lớp trung gian, nhưng không phải mọi quy tắc đều là bài max flow tiêu chuẩn. Có thể cần **ILP/CP-SAT** hoặc mô hình thời gian/xung đột khác.
+Conditions like "W0 and W1 cannot both take T0", "pick at least one person per department", "W0 cannot take overlapping shifts", or "if T2 is assigned then T1 must be assigned" can couple **multiple pairs simultaneously**. Some group quota structures translate into intermediate layer arcs, yet not every rule reduces to standard max flow. **ILP/CP-SAT** or a specialized timing/conflict model may be needed.
 
-### Nhiều đơn vị trên cùng cặp
+### Multiple Units on the Same Pair
 
-Nếu W0 thực sự được làm nhiều phiên T0, cần đổi **đơn vị quyết định**. Hoặc tách T0 thành các phiên có ID riêng, hoặc đặt capacity Wi→Tj lớn hơn 1 và xuất lượng phân công. Đừng nhập ba dòng trùng cặp rồi ngầm xem là ba phiên nếu hợp đồng đầu vào đang quy định **mỗi cặp nhị phân**.
+If W0 truly can perform multiple sessions of T0, change the **decision unit**. Either split T0 into separate session IDs, or raise `Wi→Tj` capacity above 1 and output assigned quantities. Do not enter three duplicate lines for a pair and silently treat them as three sessions if the input contract specifies **binary pairs**.
 
-### Khả năng mở rộng dữ liệu
+### Data Scalability
 
-Ma trận Boolean L×R dễ hiểu, tự khử trùng và lọc cấm, nhưng tốn **O(LR) bộ nhớ**. Khi hai tập cực lớn và chỉ có ít cặp được phép, nên dùng **danh sách cạnh thưa và HashSet khóa (i,j)** để loại trùng/cấm. Phần mạng luồng vẫn giữ cùng ý nghĩa.
+An `L×R` Boolean matrix is easy to read, deduplicates automatically, and filters bans, yet uses **O(LR) memory**. When both sets are huge with very few allowed pairs, use **sparse edge lists and a `HashSet` keyed on `(i,j)`** to deduplicate/filter bans. The flow network keeps the exact same meaning.
 
-## 11. Dinic: tính max flow và đảo phân công cũ
+## 11. Dinic: Computing Max Flow and Revising Old Assignments
 
-**Dinic** là thuật toán luồng cực đại làm việc trên **mạng dư**:
+**Dinic** is a max-flow algorithm operating on the **residual network**:
 
-1. BFS từ nguồn, chỉ theo cung có residual>0, để gán **level** cho mỗi đỉnh.
-2. DFS theo các cung thỏa `level[v]=level[u]+1` để gửi luồng trên đồ thị lớp.
-3. Sau mỗi lần gửi Δ, cập nhật cung dư thuận và cung ngược.
-4. Tiếp tục gửi cho đến khi không còn luồng chặn trong level graph hiện tại; dựng lại level.
-5. Dừng khi BFS không còn tới được đích.
+1. BFS from source along arcs with `residual>0` to assign **levels** to vertices.
+2. DFS along arcs satisfying `level[v]=level[u]+1` to push flow in the level graph.
+3. After each push `Δ`, update forward and backward residual capacities.
+4. Keep pushing until no blocking flow remains in the current level graph; rebuild levels.
+5. Stop when BFS can no longer reach the sink.
 
-Với một cung gốc u→v dung lượng c đang dùng f, residual thuận là `c−f` và residual ngược là `f`. Nếu một đường tăng đi qua **cung ngược**, nó **hủy** một phần cặp/luồng trước đó để sắp lại chỗ.
+For an original arc `u→v` of capacity c carrying flow f, forward residual is `c−f` and backward residual is `f`. If an augmenting path uses a **backward arc**, it **cancels** part of an earlier pair/flow to rearrange slots.
 
-**Cách nhìn trong matching:** ban đầu W0 nhận T0. Sau đó W1 cần T0, nhưng W0 cũng làm được T1. Đường dư có thể đi `s→W1→T0→W0→T1→t`, trong đó T0→W0 là cung ngược dư, khiến W0 chuyển sang T1, W1 nhận T0. Không có cặp cấm nào được thêm.
+**Matching perspective:** initially W0 takes T0. Later W1 needs T0, while W0 can also do T1. A residual path `s→W1→T0→W0→T1→t` uses backward residual arc `T0→W0`, moving W0 to T1 and giving T0 to W1. No forbidden pair is added.
 
-Độ phức tạp tổng quát của Dinic là **O(N²M)** với N đỉnh và M cung gốc; mạng dư tốn **O(N+M)**. Với mạng phân công, `N=L+R+2`, `M=L+R+P`, P là số cặp hiệu lực.
+General Dinic complexity is **O(N²M)** with N vertices and M original arcs; the residual graph uses **O(N+M)** space. For the assignment network, `N=L+R+2` and `M=L+R+P`, where P is the number of effective pairs.
 
-Khi mọi năng lực đều bằng 1, **Hopcroft–Karp** là lựa chọn chuyên dụng cho bipartite maximum matching, có chặn thời gian **O(P√(L+R))**. Chương trình dùng Dinic vì nó minh họa rõ cách **giới hạn năng lực khác 1** trên cả hai phía.
+When all capacities equal 1, **Hopcroft–Karp** is specialized for bipartite maximum matching with time bound **O(P√(L+R))**. This program uses Dinic because it clearly demonstrates **capacities other than 1** on both sides.
 
-## 12. Java 17+ chạy độc lập: người, việc, capacity và blacklist
+## 12. Standalone Java 17+: Workers, Tasks, Capacities, and Blacklist
 
-Chương trình hoàn chỉnh dùng bốn lớp mạng, giữ riêng mỗi cung dư thuận/ngược, trả số phân công tối đa, các cặp đã chọn và dung lượng lát cắt cực tiểu. Nó còn kiểm tra tính hợp lệ của từng cặp, độ bão hòa nguồn lực và đối chiếu với thuật toán vét cạn độc lập trên bài nhỏ.
+The complete program uses a four-layer network, tracking forward/backward residual arcs separately, returning maximum assignments, chosen pairs, and minimum cut capacity. It also validates each pair, resource saturation, and cross-checks against an independent brute-force solver on small models.
 
-Quy ước:
+Conventions:
 
-- `candidatePairs` là **whitelist**, `forbiddenPairs` là blacklist có ưu tiên.
-- Đầu vào lặp cùng một cặp không tạo thêm công suất.
-- Một cặp được phép có capacity **1**.
-- Capacity người/việc là số nguyên **long không âm**.
-- `workerSlotsFilled` chỉ báo tổng số lượt đã giao có bằng **tổng năng lực người** hay không. Nó **không phải** quy tắc mọi bài toán phải thỏa.
-- Bảng in `pairs` theo ID người rồi ID việc tăng; đó chỉ là thứ tự hiển thị.
+- `candidatePairs` is a **whitelist**; `forbiddenPairs` is a overriding blacklist.
+- Duplicate input pairs do not add extra capacity.
+- Each allowed pair has capacity **1**.
+- Worker/task capacities are **non-negative `long`** integers.
+- `workerSlotsFilled` only reports whether total assignments equal **total worker capacity**. It is **not** a rule every problem must satisfy.
+- `pairs` are printed sorted by ascending worker ID then task ID; this is solely display order.
 
-**Lưu thành `AssignmentConstraintsDemo.java`:**
+**Save as `AssignmentConstraintsDemo.java`:**
 
 ~~~java
 import java.util.ArrayDeque;
@@ -616,15 +616,15 @@ public class AssignmentConstraintsDemo {
         int sink = source + 1;
         Dinic net = new Dinic(left + right + 2);
 
-        // Nguon -> nguoi.
+        // Source -> workers.
         for (int i = 0; i < left; i++)
             net.addArc(source, i, model.workers[i]);
 
-        // Viec -> dich.
+        // Tasks -> sink.
         for (int j = 0; j < right; j++)
             net.addArc(left + j, sink, model.tasks[j]);
 
-        // Nguoi -> viec: cap 1, chi khi hop le hieu luc.
+        // Workers -> tasks: cap 1, only when effectively allowed.
         Arc[][] pairArc = new Arc[left][right];
         for (int i = 0; i < left; i++)
             for (int j = 0; j < right; j++)
@@ -688,8 +688,8 @@ public class AssignmentConstraintsDemo {
             throw new AssertionError("Invalid assignment result");
     }
 
-    // Oracle doc lap: thu chon/khong chon tung cap.
-    // Chi dung voi toi da 4 nguoi va 4 viec.
+    // Independent oracle: try choosing/skipping each pair.
+    // Only for at most 4 workers and 4 tasks.
     private static int bruteChoose(
             List<Pair> options, int index, int[] usedW,
             int[] usedT, Model model) {
@@ -859,14 +859,14 @@ public class AssignmentConstraintsDemo {
 }
 ~~~
 
-**Biên dịch và chạy:**
+**Compile and run:**
 
 ~~~bash
 javac AssignmentConstraintsDemo.java
 java AssignmentConstraintsDemo
 ~~~
 
-**Đầu ra xác định:**
+**Deterministic output:**
 
 ~~~text
 oneToOne assigned=3 cut=3 eligible=5 blocked=0 pairs=[W0-T1, W1-T0, W2-T2] workerSlotsFilled=true
@@ -885,198 +885,198 @@ negativeCapacity=rejected
 crossCheck=PASS (300 models)
 ~~~
 
-### Đọc ý nghĩa đầu ra
+### Reading the Output
 
-- `assigned` là số cặp **khác nhau** đã chọn, tương đương giá trị max flow.
-- `cut` là dung lượng lát cắt tối thiểu dựng từ mạng dư; `assigned=cut` chứng nhận tối ưu khi luồng và cặp hợp lệ.
-- `eligible` đếm các cặp hiệu lực phân biệt; input candidate lặp không làm số này tăng.
-- `blocked` đếm **cặp phân biệt vừa có trong candidate vừa bị blacklist**. Dòng blacklist không có candidate tương ứng không tăng `blocked`.
-- `pairs` được in theo thứ tự ID người, rồi ID việc tăng dần; không đồng nghĩa thuật toán tối ưu một tiêu chí thứ tự từ điển.
-- `workerSlotsFilled` là `assigned=Σ a[i]`. **true không có nghĩa tất cả việc đã được giao**, nhất là khi các việc có quota lớn hơn nhu cầu người hoặc mô hình rỗng.
+- `assigned` is the number of **distinct** chosen pairs, equal to max flow value.
+- `cut` is the min-cut capacity built from the residual network; `assigned=cut` certifies optimality when flow and pairs are valid.
+- `eligible` counts distinct effective pairs; duplicate candidate lines do not increase this count.
+- `blocked` counts **distinct pairs present in both candidate and blacklist**. Blacklist entries with no matching candidate do not increment `blocked`.
+- `pairs` are printed sorted by ascending worker ID then task ID; this does not mean the algorithm optimizes lexicographic order.
+- `workerSlotsFilled` is `assigned == Σ a[i]`. **`true` does not mean every task was assigned**, especially if task quotas exceed worker demand or the model is empty.
 
-### Những ví dụ đáng chú ý
+### Notable Examples
 
-**oneToOne:** 3 người, 3 việc; tìm được 3 cặp dù một cách chọn greedy chỉ tìm 2. Đây là một perfect matching.
+**`oneToOne`:** 3 workers, 3 tasks; finds 3 pairs even though a greedy choice finds only 2. This is a perfect matching.
 
-**capacitated:** W0 nhận hai việc, T1 nhận hai người; bốn cặp đạt tổng capacity người và việc, không cặp nào lặp lại.
+**`capacitated`:** W0 takes two tasks, T1 takes two workers; four pairs hit total worker and task capacity without repeating any pair.
 
-**forbidden:** ứng viên ban đầu có cả bốn cặp nhưng hai cặp cấm đã bị loại, còn đúng W0–T1 và W1–T0. Chỉ so “số lượng=2” mà không xem cụ thể cặp được chọn là chưa đủ để kiểm tra tính hợp lệ.
+**`forbidden`:** initial candidates had all four pairs, yet two forbidden pairs were excluded, leaving `W0–T1` and `W1–T0`. Checking only `count=2` without inspecting chosen pairs is insufficient for validity.
 
-**pairOnce:** cùng một candidate xuất hiện ba lần nhưng cặp vẫn có capacity1. Dù hai phía có năng lực 3 và 5, tối ưu chỉ có 1.
+**`pairOnce`:** the same candidate appears three times, yet the pair still has capacity 1. Even with side capacities 3 and 5, optimum is only 1.
 
-**bottleneck:** năng lực tổng của hai phía đều bằng 4 nhưng chỉ có 3 cặp hiệu lực; thuật toán báo 3 và không “tự điền” cặp không tương thích.
+**`bottleneck`:** total capacity on both sides is 4, yet only 3 distinct effective pairs exist; the algorithm reports 3 and never "invents" incompatible pairs.
 
-**zeroCapacity:** W0 có năng lực 0 nhưng candidate W0–T0 vẫn có thể có trong danh sách kỹ năng; không có luồng đi qua W0. W1 cap2 nhận T0 và T1.
+**`zeroCapacity`:** W0 has capacity 0 even though `W0–T0` appears in skill candidates; zero flow crosses W0. W1 of cap 2 takes T0 and T1.
 
-**forbiddenOnly:** một candidate bị blacklist loại; không có cạnh người→việc hiệu lực, đáp án 0.
+**`forbiddenOnly`:** one candidate removed by blacklist; no effective worker→task edge exists, answer 0.
 
-**empty:** không có người, không có việc; kết quả rỗng. `workerSlotsFilled=true` đơn thuần do `0=0`.
+**`empty`:** no workers, no tasks; empty result. `workerSlotsFilled=true` merely because `0=0`.
 
-**bigCap:** năng lực 5 tỷ không tạo nhiều lượt giữa cùng một cặp Wi–Tj; đáp án vẫn chỉ là 1. Dùng `long` tránh tràn số ở dung lượng đầu vào.
+**`bigCap`:** capacity of 5 billion does not create multiple assignments on the same `Wi–Tj` pair; answer stays 1. Using `long` prevents input capacity overflow.
 
-**invalidPair/negativeCapacity:** không chấp nhận ID việc ngoài phạm vi hoặc năng lực âm.
+**`invalidPair`/`negativeCapacity`:** out-of-range task IDs and negative capacities are rejected.
 
-## 13. Kiểm chứng độc lập và tính hợp lệ
+## 13. Independent Verification and Validity
 
-Một con số tối ưu **không đủ** nếu danh sách cặp đã chọn vi phạm quy định. Chương trình kiểm tra đồng thời:
+An optimal number **is not enough** if the selected pair list breaks rules. The program simultaneously verifies:
 
-1. Mỗi cặp được chọn tồn tại trong `allowed` và chưa được chọn trước đó.
-2. Số lượt của người i ≤a[i]; số người của việc j ≤b[j].
-3. Số cặp được chọn bằng giá trị luồng.
-4. Mọi cung gốc thỏa `0≤flow≤capacity` và cung ngược có residual phản ánh lượng đã dùng.
-5. Bảo toàn luồng tại tất cả đỉnh trung gian.
-6. Từ mạng dư cuối cùng dựng một lát cắt có dung lượng **bằng đúng max flow**.
+1. Every selected pair exists in `allowed` and was not selected before.
+2. Assignment count of worker i `≤a[i]`; worker count of task j `≤b[j]`.
+3. Selected pair count equals flow value.
+4. Every original arc satisfies `0≤flow≤capacity` and backward residual reflects used flow.
+5. Flow conservation holds at all intermediate vertices.
+6. From the final residual network, a cut of capacity **exact max flow** is built.
 
-Bên cạnh đó, `bruteMaximum` dùng cách **chọn hoặc không chọn** từng cặp hiệu lực, thử các tổ hợp trong giới hạn capacity. Nó **không gọi Dinic**, nên là một phương pháp đối chứng độc lập cho mô hình nhỏ.
+Additionally, `bruteMaximum` decides **select or skip** for each effective pair, testing combinations within capacity limits. It **does not call Dinic**, providing an independent cross-check on small models.
 
-Chương trình sinh **300 mô hình** ngẫu nhiên bằng seed cố định, mỗi mô hình có 0..4 người, 0..4 việc, năng lực 0..3, candidate có thể trùng và blacklist có thể giao candidate. Nó so kết quả Dinic với brute-force và báo lỗi nếu khác nhau.
+The program generates **300 random models** using a fixed seed, each with 0..4 workers, 0..4 tasks, capacities 0..3, possibly duplicate candidates, and a blacklist that may overlap candidates. It compares Dinic against brute force and throws an error on mismatch.
 
-Với P cặp, vét cạn có thể cần **O(2^P)** phép thử; chỉ dùng cho unit test nhỏ. Mô hình ma trận Boolean tốn O(LR); mạng Dinic tốn O(N+M), nên bộ nhớ tổng của chương trình là **O(LR+N+M)**, không phải chỉ O(N+M).
+With P pairs, brute force can take **O(2^P)** checks; use only for small unit tests. The Boolean matrix takes `O(LR)` space; Dinic's network takes `O(N+M)`, so total memory of the program is **`O(LR+N+M)`**, not just `O(N+M)`.
 
-**Giới hạn mã:** hàm giải được gọi trên một mạng vừa tạo mới; không tái sử dụng trạng thái mạng dư đã bị thay đổi để tính một bài toán input khác. Nếu cần hỗ trợ điều kiện lower-bound, tổng điểm, độ công bằng hoặc ca trùng giờ, phải xây mô hình mở rộng.
+**Code boundary:** `solve` runs on a freshly constructed network; never reuse a mutated residual state for a different problem input. If lower bounds, scores, fairness, or overlapping shifts are needed, build an extended model.
 
-## 14. Trường hợp biên và phản ví dụ
+## 14. Edge Cases and Counterexamples
 
-| Dữ liệu | Cách xử lý đúng |
+| Input | Correct Handling |
 | --- | --- |
-| Không có người hoặc việc | Không có cặp; max flow 0. |
-| Một phía có capacity 0 | Không có luồng qua phía đó, dù candidate tương thích. |
-| Candidate rỗng | Không có cung người→việc, đáp án 0. |
-| Mọi candidate đều bị cấm | Sau lọc không còn cạnh hiệu lực, đáp án 0. |
-| Candidate xuất hiện trùng | Chỉ một cặp phân biệt với cap1. |
-| Một người cap3, một việc cap5, một cặp | Tối đa 1 nếu cap cặp=1. |
-| Nhiều người cùng tranh một việc cap1 | Tối đa một cặp vào việc đó. |
-| Việc cap2 có nhiều người tương thích | Có thể nhận hai người **khác nhau**. |
-| Người cap2 có nhiều việc tương thích | Có thể làm hai việc **khác nhau**. |
-| Người/việc đều có năng lực nhưng không có cạnh giữa chúng | Không thể tự sinh cặp mới. |
-| Có cặp vừa compatible vừa forbidden | Blacklist loại cạnh. |
-| Năng lực âm hoặc ID ngoài phạm vi | Báo lỗi dữ liệu; không tự sửa. |
-| Năng lực rất lớn | Dùng kiểu số phù hợp, cap cặp vẫn độc lập. |
-| Yêu cầu mọi người làm đủ nhưng F*<Σa | Báo không khả thi. |
-| Chỉ cần K cặp và F*≥K, không có minima | Có thể giữ K cặp bất kỳ từ nghiệm F*. |
-| Mô hình có chi phí và cặp cấm | Loại cặp cấm, rồi tối ưu chi phí trên các cặp hợp lệ. |
+| No workers or no tasks | No pairs; max flow 0. |
+| One side has capacity 0 | No flow passes that side, despite compatible candidates. |
+| Empty candidates | No worker→task arcs, answer 0. |
+| All candidates forbidden | Zero effective edges after filtering, answer 0. |
+| Duplicate candidate | Only one distinct pair with cap 1. |
+| One worker cap 3, one task cap 5, one pair | At most 1 when pair cap=1. |
+| Many workers contending for one cap-1 task | At most one pair into that task. |
+| Cap-2 task with many compatible workers | Can accept two **distinct** workers. |
+| Cap-2 worker with many compatible tasks | Can perform two **distinct** tasks. |
+| Both have capacity, no edge between them | Cannot invent new pairs. |
+| Pair both compatible and forbidden | Blacklist removes the edge. |
+| Negative capacity or out-of-range ID | Report input error; do not auto-fix. |
+| Huge capacities | Use wide integer type; pair cap remains independent. |
+| Require full worker quotas when `F*<Σa` | Report infeasible. |
+| Need exact K pairs with `F*≥K`, no minima | Keep any K pairs from an `F*` solution. |
+| Model has costs and forbidden pairs | Remove forbidden pairs, then optimize cost on valid pairs. |
 
-**Một–một không được đánh đồng với “mỗi cặp chỉ một lần” khi capacity theo đỉnh >1.** Trường hợp W0 nhận hai việc khác nhau vẫn thỏa tính duy nhất của từng cặp, nhưng không còn là matching một–một theo nghĩa mỗi người tối đa một việc.
+**Do not equate "one-to-one" with "each pair at most once" when vertex capacities >1.** W0 taking two distinct tasks satisfies per-pair uniqueness, yet is no longer one-to-one matching in the sense of one task per worker.
 
-## 15. Sai lầm thường gặp
+## 15. Common Pitfalls
 
-1. Dùng `≤1` khi đề yêu cầu `=1` cho mọi người hoặc mọi việc.
-2. Dùng `=1` khi đề chỉ yêu cầu tối đa một, biến bài khả thi thành bất khả thi.
-3. Cho một người cap3 làm ba lần **cùng một cặp**, dù cap cặp đang là 1.
-4. Cho rằng đáp án bằng min(tổng năng lực hai phía), bỏ qua cấu trúc tương thích.
-5. Thêm cạnh bị cấm với chi phí phạt lớn thay vì loại cạnh.
-6. Không ưu tiên blacklist khi có candidate trùng cặp cấm.
-7. Mặc định cặp không xuất hiện trong whitelist cũng hợp lệ.
-8. Không khử các bản ghi candidate lặp, làm tăng giả số cặp.
-9. Xem cung ngược **dư** như một phân công mới cho cặp cấm.
-10. Bỏ cung dư ngược, khiến thuật toán không đổi được lựa chọn cũ.
-11. Dùng greedy đơn giản rồi tuyên bố tối ưu toàn cục.
-12. Không kiểm tra ID người/việc, gây truy cập sai hoặc ghép đối tượng không tồn tại.
-13. Không kiểm tra capacity âm; âm không phải giới hạn hợp lệ.
-14. Nhầm quota tối thiểu với năng lực tối đa.
-15. Chỉ kiểm tra tổng F khi yêu cầu một việc cụ thể phải có ít nhất một người.
-16. Không kiểm tra cặp được chọn có thực sự allowed hay không.
-17. Không kiểm tra năng lực **cả hai phía** trên kết quả.
-18. Không kiểm tra trùng cùng một cặp sau khi rút nghiệm từ flow.
-19. Cho rằng max flow tối ưu điểm phù hợp hay chi phí, dù không dùng hàm chi phí.
-20. Dùng Hall một–một cho hệ capacity>1 mà không điều chỉnh cap cặp.
-21. Dùng tổng capacity hàng xóm thay cho `min(cap,deg_U)` và kết luận đủ.
-22. Xem toàn bộ ràng buộc nhóm/ca làm như những quota độc lập.
-23. Dùng kiểu int cho dung lượng hàng tỷ.
-24. Báo thuật toán và toàn bộ chương trình có O(N+M) bộ nhớ nhưng giữ ma trận L×R.
-25. Dùng brute-force 2^P như lời giải chính khi P lớn.
-26. Không phân biệt “workerSlotsFilled” với “mọi người nhận ít nhất một việc”.
-27. Coi nhiều nghiệm cùng số cặp là có cùng danh sách cặp, trong khi có thể có nhiều nghiệm tối ưu.
-28. Không kiểm tra chứng chỉ luồng/cắt để chứng minh số lượng tối đa.
-29. Không báo tính bất khả thi khi bắt buộc mọi người phải đạt đủ quota.
-30. Không làm rõ đơn vị công việc là cặp, phiên hay giờ công.
-31. Cho phép một cặp trùng trong candidate biểu thị nhiều suất mà không có ID phiên.
-32. Không xử lý mô hình rỗng, cap0 hoặc toàn cặp cấm.
-33. Thay hard constraint bằng soft preference mà không có quyết định chính sách.
-34. Tự cho rằng càng tăng capacity một phía thì luôn tăng được kết quả, dù không có cạnh hợp lệ.
-35. Xem số cặp lớn nhất như số công việc được bao phủ khi một việc có thể nhận nhiều người.
+1. Using `≤1` when the problem requires `=1` for every worker or task.
+2. Using `=1` when only at most one is required, turning a feasible problem infeasible.
+3. Letting a cap-3 worker take **the same pair** three times when pair cap is 1.
+4. Assuming the answer equals `min(sum of worker caps, sum of task caps)`, ignoring compatibility structure.
+5. Adding forbidden edges with a huge penalty instead of omitting them.
+6. Not giving blacklist precedence when candidates overlap forbidden pairs.
+7. Assuming pairs absent from the whitelist are valid by default.
+8. Failing to deduplicate candidate records, falsely inflating pair counts.
+9. Interpreting **backward residual** arcs as new assignments of forbidden pairs.
+10. Omitting backward residual arcs, preventing revising prior choices.
+11. Running simple greedy and claiming global optimality.
+12. Failing to validate worker/task IDs, causing bad accesses or matching nonexistent objects.
+13. Not rejecting negative capacities; negative is not a valid limit.
+14. Confusing minimum quotas with maximum capacities.
+15. Checking only total F when a specific task must get at least one worker.
+16. Failing to verify chosen pairs are actually `allowed`.
+17. Failing to verify **both sides'** capacities on the output.
+18. Failing to check for duplicate pairs after extracting from flow.
+19. Thinking max flow optimizes suitability scores or costs when no cost function exists.
+20. Applying one-to-one Hall directly to `capacity>1` systems without adjusting for pair cap.
+21. Using sum of neighbor capacities instead of `min(cap,deg_U)` and claiming sufficiency.
+22. Treating all group/shift rules as independent vertex quotas.
+23. Using `int` for capacities in the billions.
+24. Claiming the entire program uses `O(N+M)` memory while allocating an `L×R` matrix.
+25. Using `2^P` brute force as the main solver for large P.
+26. Confusing `workerSlotsFilled` with "everyone gets at least one task".
+27. Assuming multiple solutions of equal pair count share the same pair list, when multiple optima exist.
+28. Failing to verify the flow/cut certificate to prove maximality.
+29. Failing to report infeasibility when every worker must hit full quota.
+30. Leaving unclear whether the assignment unit is a pair, session, or labor hour.
+31. Letting duplicate candidate lines represent multiple slots without session IDs.
+32. Failing to handle empty models, cap 0, or all-forbidden pairs.
+33. Turning hard constraints into soft preferences without a policy decision.
+34. Assuming raising one side's capacity always raises the answer even without valid edges.
+35. Treating max pair count as covered tasks when a task can take multiple workers.
 
-## 16. Bài tập có lời giải
+## 16. Exercises with Solutions
 
-**Bài 1.** Mỗi người nhận không quá một việc được viết thế nào? **Đáp án:** `Σ_j x[i][j]≤1` cho mọi i.
+**Exercise 1.** How is "each worker receives at most one task" written? **Answer:** `Σ_j x[i][j]≤1` for all i.
 
-**Bài 2.** Mỗi người bắt buộc có đúng một việc thì sao? **Đáp án:** `Σ_j x[i][j]=1` cho mọi i, và phải kiểm tra tính khả thi.
+**Exercise 2.** What if each worker must receive exactly one task? **Answer:** `Σ_j x[i][j]=1` for all i, and feasibility must be checked.
 
-**Bài 3.** Hai người có thể cùng nhận T1 khi b[1]=2 không? **Đáp án:** có nếu là **hai người khác nhau**, cả hai cặp được phép và các quota phía người cũng thỏa.
+**Exercise 3.** Can two workers both take T1 when `b[1]=2`? **Answer:** yes, if they are **two distinct workers**, both pairs are allowed, and worker quotas also hold.
 
-**Bài 4.** W0 cap2 có thể ghép W0–T1 hai lần không? **Đáp án:** không khi mỗi cặp capacity1; W0 có thể ghép với hai **việc khác nhau**.
+**Exercise 4.** Can cap-2 W0 take `W0–T1` twice? **Answer:** no when each pair has capacity 1; W0 can match with two **distinct tasks**.
 
-**Bài 5.** Một candidate vừa nằm trong blacklist. Có được chọn không? **Đáp án:** không; cặp bị cấm tuyệt đối.
+**Exercise 5.** A candidate also appears in the blacklist. Can it be chosen? **Answer:** no; forbidden pairs are strictly excluded.
 
-**Bài 6.** Có nên thay lệnh cấm bằng chi phí 1 tỷ? **Đáp án:** không nếu cấm cứng; chi phí hữu hạn vẫn có thể bị thuật toán chọn khi thiếu phương án.
+**Exercise 6.** Should a ban be replaced by a cost of 1 billion? **Answer:** not for hard bans; finite cost can still be chosen when no alternative exists.
 
-**Bài 7.** Một người cap3, một việc cap5, chỉ một cặp hiệu lực. F* bằng bao nhiêu? **Đáp án:** 1 khi cap cặp=1.
+**Exercise 7.** One worker cap 3, one task cap 5, one effective pair. What is `F*`? **Answer:** 1 when pair cap=1.
 
-**Bài 8.** Ba người cap [2,1,1], hai việc cap [3,1], chỉ ba cặp người khác nhau tới T0. Tối ưu bao nhiêu? **Đáp án:** 3, không thể dùng T1 nếu không có cạnh hợp lệ.
+**Exercise 8.** Three workers with cap `[2,1,1]`, two tasks with cap `[3,1]`, only three distinct-worker pairs to T0. What is optimal? **Answer:** 3; T1 cannot be used without valid edges.
 
-**Bài 9.** Mạng phân công có các lớp nào? **Đáp án:** nguồn s, người W, việc T, đích t.
+**Exercise 9.** What layers does the assignment network have? **Answer:** source s, workers W, tasks T, sink t.
 
-**Bài 10.** Cung s→Wi có capacity gì? **Đáp án:** năng lực a[i] của người i.
+**Exercise 10.** What capacity does arc `s→Wi` have? **Answer:** worker i's capacity `a[i]`.
 
-**Bài 11.** Cung Wi→Tj có capacity gì trong mô hình nhị phân? **Đáp án:** 1 và chỉ tồn tại nếu cặp hiệu lực.
+**Exercise 11.** What capacity does arc `Wi→Tj` have in the binary model? **Answer:** 1, existing only when the pair is effectively allowed.
 
-**Bài 12.** Cung Tj→t có capacity gì? **Đáp án:** b[j] của việc j.
+**Exercise 12.** What capacity does arc `Tj→t` have? **Answer:** task j's capacity `b[j]`.
 
-**Bài 13.** Tại sao flow trên cung cặp 1 phải nhị phân? **Đáp án:** tính nguyên của max flow với dung lượng nguyên và capacity 1 trên cung cặp.
+**Exercise 13.** Why must flow on a cap-1 pair arc be binary? **Answer:** integrality of max flow with integer capacities and capacity 1 on pair arcs.
 
-**Bài 14.** Nguồn W và việc T cùng có ID 0, chúng có phải cùng một đỉnh không? **Đáp án:** không; hai tập đỉnh rời nhau.
+**Exercise 14.** Worker W and task T both have ID 0; are they the same vertex? **Answer:** no; they belong to disjoint vertex sets.
 
-**Bài 15.** Cung dư ngược dùng để làm gì? **Đáp án:** hoàn tác một phần quyết định cũ và đổi cặp theo đường tăng.
+**Exercise 15.** What are backward residual arcs used for? **Answer:** undoing part of an old choice and swapping pairs along augmenting paths.
 
-**Bài 16.** Nếu max flow bằng min cut và kết quả hợp lệ, điều đó chứng minh gì? **Đáp án:** không có cách phân công hợp lệ nào có nhiều cặp hơn.
+**Exercise 16.** If max flow equals min cut and the result is valid, what does that prove? **Answer:** no valid assignment can have more pairs.
 
-**Bài 17.** Mô hình chỉ có upper bounds, cần chính xác K cặp. Khi nào có nghiệm? **Đáp án:** khi F*≥K; có thể bỏ bớt cặp từ nghiệm tối đa.
+**Exercise 17.** In an upper-bounds-only model needing exact K pairs, when does a solution exist? **Answer:** when `F*≥K`; excess pairs can be dropped from a maximum solution.
 
-**Bài 18.** Tất cả người phải làm đủ a[i] lượt. Điều kiện kiểm tra sau max flow? **Đáp án:** `F*=Σ_i a[i]`.
+**Exercise 18.** All workers must fulfill `a[i]` assignments. What condition is checked after max flow? **Answer:** `F*=Σ_i a[i]`.
 
-**Bài 19.** Một việc có quota tối thiểu nhưng không có cặp hiệu lực, max flow lớn ở việc khác có giải quyết được không? **Đáp án:** không; yêu cầu tối thiểu riêng việc đó bất khả thi.
+**Exercise 19.** A task has a minimum quota but zero effective pairs; can high max flow on other tasks fix it? **Answer:** no; that specific task's minimum requirement is infeasible.
 
-**Bài 20.** Hall một–một phát biểu gì? **Đáp án:** mọi tập người U có ít nhất |U| việc khác nhau trong N(U).
+**Exercise 20.** What does one-to-one Hall state? **Answer:** every worker subset U has at least `|U|` distinct tasks in `N(U)`.
 
-**Bài 21.** Trong hệ capacity và cap cặp1, một việc Tj có thể nhận tối đa bao nhiêu lượt từ nhóm U? **Đáp án:** `min(b[j],deg_U(j))`.
+**Exercise 21.** In a capacitated system with pair cap 1, at most how many assignments can task Tj accept from group U? **Answer:** `min(b[j],deg_U(j))`.
 
-**Bài 22.** Vì sao chỉ dùng tổng capacity hàng xóm chưa đủ khi cap cặp1? **Đáp án:** một người không thể gửi nhiều đơn vị vào một việc qua đúng một cặp cap1.
+**Exercise 22.** Why is summing neighbor capacities insufficient when pair cap=1? **Answer:** one worker cannot send multiple units into one task over a single cap-1 pair.
 
-**Bài 23.** Một bài có điểm phù hợp từng cặp, Dinic cơ bản tự tối đa tổng điểm không? **Đáp án:** không; nó tối đa **số lượt** và cần bài tối ưu chi phí/điểm bổ sung.
+**Exercise 23.** If pairs carry suitability scores, does basic Dinic automatically maximize total score? **Answer:** no; it maximizes **assignment count** and needs an additional cost/score optimization model.
 
-**Bài 24.** Nếu muốn W0 làm nhiều phiên của một việc, cần sửa mô hình như thế nào? **Đáp án:** tách các phiên hoặc tăng capacity theo cặp và biểu diễn lượng, không giữ x nhị phân.
+**Exercise 24.** How should the model be modified if W0 can perform multiple sessions of one task? **Answer:** split sessions or raise pair capacity and track quantities, instead of keeping binary `x`.
 
-**Bài 25.** Vì sao candidate lặp ba lần không tạo ba cung? **Đáp án:** ba dòng chỉ nói về **một cặp thực thể phân biệt**, phải chuẩn hóa nếu hợp đồng cap cặp1.
+**Exercise 25.** Why don't three duplicate candidate rows create three arcs? **Answer:** three rows describe **one distinct entity pair**, which must be normalized under a cap-1-per-pair contract.
 
-**Bài 26.** Với model rỗng cả hai phía, F*=0 và workerSlotsFilled có giá trị gì? **Đáp án:** true theo 0=0; không suy ra có công việc thực tế hoàn thành.
+**Exercise 26.** With an empty model on both sides, `F*=0` and what is `workerSlotsFilled`? **Answer:** `true` since `0=0`; do not infer real tasks were completed.
 
-**Bài 27.** Một người capacity 0 vẫn tương thích với một việc; tại sao không thể nhận việc? **Đáp án:** cung nguồn→người có dung lượng 0.
+**Exercise 27.** A capacity-0 worker is still compatible with a task; why can they not take the task? **Answer:** the `source→worker` arc has capacity 0.
 
-**Bài 28.** Max flow và min-cost max-flow khác nhau ở đâu? **Đáp án:** max flow tối đa lượng; min-cost max-flow thêm mục tiêu cực tiểu chi phí trong các luồng thỏa lượng yêu cầu.
+**Exercise 28.** How do max flow and min-cost max-flow differ? **Answer:** max flow maximizes flow volume; min-cost max-flow adds minimizing total cost among flows meeting required volume.
 
-**Bài 29.** Tại sao dữ liệu blacklist phải được kiểm tra trên từng cặp kết quả thay vì chỉ nhìn F? **Đáp án:** một phương án chọn cặp cấm có thể có **cùng số cặp tối ưu** nhưng không hợp lệ.
+**Exercise 29.** Why must the blacklist be checked on every output pair instead of just checking `F`? **Answer:** a plan picking a forbidden pair could achieve **the same optimal count** while being invalid.
 
-**Bài 30.** Vì sao cần oracle brute-force cho input nhỏ? **Đáp án:** nó thử chọn/bỏ từng cặp bằng nguyên lý khác, giúp kiểm chứng giá trị tối ưu của Dinic.
+**Exercise 30.** Why use a brute-force oracle on small inputs? **Answer:** it tries selecting/skipping each pair by an independent principle, verifying Dinic's optimal value.
 
-## 17. Checklist giải bài và đánh giá kết quả
+## 17. Problem-Solving and Result-Evaluation Checklist
 
-1. **Xác định đơn vị** của một lượt phân công: cặp, phiên hay đơn vị liên tục.
-2. **Viết rõ từng quota**: tối đa, tối thiểu hay chính xác.
-3. **Phân biệt một–một với capacity >1** trên hai phía.
-4. **Lọc candidate và forbidden** theo quy tắc đã công bố; cấm cứng phải loại cạnh.
-5. **Khử dòng trùng** nếu một cặp chỉ được dùng một lần.
-6. **Kiểm tra năng lực không âm và ID hợp lệ**.
-7. **Xây mạng** s→người cap a, người→việc cap1 khi allowed, việc→t cap b.
-8. **Cho phép cung dư ngược** để đổi cặp và tìm nghiệm tối ưu.
-9. **Đọc nghiệm từ cung cặp**, không đếm các cung nguồn hoặc cung dư ngược như lượt.
-10. **Xác nhận mọi cặp đã chọn hợp lệ, không lặp, không bị cấm**.
-11. **Xác nhận năng lực từng người và việc không vượt giới hạn**.
-12. **So số cặp với max flow**, kiểm tra chứng chỉ maxflow=mincut.
-13. **Nếu phải dùng hết quota**, kiểm tra tính khả thi riêng, không chỉ in max flow.
-14. **Nếu có lower bounds hoặc điểm/cost**, chọn bài toán mở rộng đúng.
-15. **Thử input rỗng, cap0, candidate trùng, cặp cấm và nút thắt tương thích**.
-16. **Dùng brute-force trên input nhỏ** và quan sát độ phức tạp cho input lớn.
-17. **Đánh giá đúng tài nguyên:** ma trận L×R cộng mạng N đỉnh M cung.
-18. **Không tự nới lỏng cặp cấm** chỉ để tăng số lượng.
+1. **Identify the unit** of an assignment: pair, session, or continuous quantity.
+2. **State every quota explicitly**: maximum, minimum, or exact.
+3. **Distinguish one-to-one from capacity >1** on both sides.
+4. **Filter candidates and forbidden pairs** per stated precedence; hard bans must remove edges.
+5. **Deduplicate rows** if each pair can be used at most once.
+6. **Validate non-negative capacities and in-bounds IDs**.
+7. **Build the network:** `s→worker` cap `a`, `worker→task` cap 1 when allowed, `task→t` cap `b`.
+8. **Enable backward residual arcs** to revise pairs and reach global optimum.
+9. **Read the solution from pair arcs**, never counting source or backward residual arcs as assignments.
+10. **Verify every selected pair is valid, non-duplicate, and not forbidden**.
+11. **Verify no worker or task exceeds its capacity**.
+12. **Compare pair count against max flow**, checking the `maxflow=mincut` certificate.
+13. **If full quotas are required**, check feasibility explicitly instead of just printing max flow.
+14. **If lower bounds or scores/costs exist**, select the proper extended problem model.
+15. **Test empty input, cap 0, duplicate candidates, forbidden pairs, and compatibility bottlenecks**.
+16. **Use brute force on small inputs** and evaluate complexity for large inputs.
+17. **Account accurately for resources:** `L×R` matrix plus N-vertex M-arc network.
+18. **Never silently relax forbidden pairs** just to inflate counts.
 
-**Ghi nhớ:** một phương án phân công đúng cần cùng lúc thỏa **năng lực người**, **năng lực việc** và **cặp được phép**. Với mỗi cặp chỉ được dùng một lần, cạnh người→việc phải có **capacity 1**; cặp bị cấm **không được tạo cạnh**. Luồng cực đại cho **số lượt nhiều nhất**, lát cắt cực tiểu cho **chứng chỉ giới hạn**, còn các yêu cầu **giao đủ quota, chi phí hoặc công bằng** phải được đặt thành điều kiện/mục tiêu riêng.
+**Key takeaway:** a valid assignment must simultaneously satisfy **worker capacities**, **task capacities**, and **allowed pairs**. When each pair can be used at most once, worker→task edges must have **capacity 1**; forbidden pairs **must have no edge**. Max flow gives the **largest number of assignments**, min cut gives the **upper-bound certificate**, while **full-quota, cost, or fairness** requirements must be stated as explicit constraints or objectives.

@@ -1,400 +1,400 @@
 # Defense in depth
 
-Defense in depth là cách thiết kế bảo mật bằng nhiều lớp kiểm soát bổ trợ nhau để một lỗi đơn lẻ không lập tức dẫn tới mất dữ liệu hoặc chiếm quyền toàn hệ thống. Trong ứng dụng web, các lớp này trải từ thiết bị và trình duyệt, origin, cookie, giao thức HTTP, frontend, API, dịch vụ phía máy chủ cho tới giám sát và ứng phó sự cố.
+Defense in depth is the security design approach of using multiple mutually reinforcing control layers so that a single flaw does not immediately lead to data loss or full system compromise. In web applications, these layers span the device and browser, origin, cookies, HTTP protocol, frontend, APIs, server-side services, all the way to monitoring and incident response.
 
-Một ứng dụng không thể dựa vào một header, một thư viện hoặc một bước kiểm tra ở frontend để bảo vệ toàn bộ luồng. Same-Origin Policy (SOP) giới hạn khả năng đọc dữ liệu giữa các origin; CORS cho phép server mở một số response cho origin được chọn; cookie `SameSite` giảm một số request cross-site; CSRF token xác minh request thay đổi trạng thái; output encoding và CSP giảm nguy cơ XSS; kiểm tra phân quyền ở server giới hạn dữ liệu mà tài khoản có thể truy cập. Mỗi cơ chế xử lý một phần rủi ro và có giới hạn riêng.
+An application cannot rely on a single header, library, or frontend check to protect an entire workflow. The Same-Origin Policy (SOP) restricts data reads across origins; CORS lets servers open selected responses to chosen origins; `SameSite` cookies reduce certain cross-site requests; CSRF tokens verify state-changing requests; output encoding and CSP reduce XSS risk; server-side authorization limits the data an account can access. Each mechanism addresses part of the risk and has its own limitations.
 
-Trong phạm vi bảo mật ứng dụng web, defense in depth tập trung vào ranh giới trình duyệt, origin, cookie và ứng dụng. Mục tiêu là xác định lớp nào ngăn request, lớp nào giới hạn quyền đọc, lớp nào bảo vệ dữ liệu và lớp nào phát hiện hoặc giảm tác động khi một lớp thất bại.
+Within web application security, defense in depth focuses on browser, origin, cookie, and application boundaries. The goal is to determine which layer blocks requests, which restricts reading, which protects data, and which detects or limits impact when one layer fails.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích nguyên tắc defense in depth và lý do cần nhiều lớp kiểm soát độc lập.
-- Vẽ luồng dữ liệu và ranh giới tin cậy của một ứng dụng web.
-- Phân bổ kiểm soát phù hợp cho browser, edge, frontend, API, backend và vận hành.
-- Kết hợp SOP, CORS, cookie, CSRF, XSS, CSP, Trusted Types và kiểm tra phân quyền.
-- Thiết kế hành vi fail-safe, giới hạn blast radius và giảm quyền tối thiểu.
-- Xây dựng ma trận kiểm soát, kiểm thử lỗi từng lớp và xác minh lớp dự phòng.
-- Theo dõi hiệu lực kiểm soát, xử lý ngoại lệ và cải tiến kiến trúc theo rủi ro.
+- Explain the defense in depth principle and why multiple independent control layers are needed.
+- Diagram data flows and trust boundaries of a web application.
+- Allocate appropriate controls across browser, edge, frontend, API, backend, and operations.
+- Combine SOP, CORS, cookies, CSRF, XSS, CSP, Trusted Types, and authorization checks.
+- Design fail-safe behavior, blast radius containment, and least privilege.
+- Build a control matrix, test per-layer failures, and verify fallback layers.
+- Monitor control effectiveness, manage exceptions, and refine architecture by risk.
 
-## Defense in depth là gì?
+## What is defense in depth?
 
-Defense in depth sử dụng nhiều biện pháp có mục tiêu rõ ràng để bảo vệ tài sản trước các con đường tấn công khác nhau. Các lớp cần bổ trợ nhau, có phạm vi và giả định được ghi nhận. Nếu một lớp bị cấu hình sai, lớp khác vẫn có thể giảm khả năng khai thác hoặc giới hạn tác động.
+Defense in depth employs multiple targeted measures to protect assets against different attack paths. Layers should complement one another, with documented scopes and assumptions. If one layer is misconfigured, subsequent layers can still reduce exploitability or limit impact.
 
-Ví dụ, ứng dụng có thể dùng CSP để giới hạn nguồn script. Nếu một lỗi trong template vẫn tạo ra HTML nguy hiểm, CSP có thể ngăn một số payload thực thi. Tuy nhiên, nếu CSP có `unsafe-inline` rộng hoặc attacker có thể dùng script đã được allowlist, lớp này có thể thất bại. Output encoding đúng ngữ cảnh và Trusted Types tiếp tục giảm nguy cơ tạo sink nguy hiểm. Kiểm tra phân quyền ở server ngăn script chạy trong trình duyệt tự cấp thêm quyền truy cập dữ liệu. Audit log giúp phát hiện thao tác bất thường sau đó.
+For instance, an application might use CSP to restrict script sources. If a template bug still generates dangerous HTML, CSP may block some payloads from executing. However, if CSP permits broad `unsafe-inline` or an attacker can leverage an allowlisted script, that layer can fail. Contextual output encoding and Trusted Types further reduce the chance of creating dangerous sinks. Server-side authorization prevents scripts running in the browser from granting themselves extra data access. Audit logs help detect abnormal operations afterward.
 
-Defense in depth không có nghĩa là thêm thật nhiều công cụ. Một lớp chỉ có giá trị khi nó kiểm soát được một đường tấn công cụ thể, được cấu hình đúng, có thể kiểm chứng và không phụ thuộc hoàn toàn vào lớp đang bảo vệ. Hai middleware cùng dựa trên một giá trị header không đáng tin có thể cùng thất bại vì một giả định chung.
+Defense in depth does not mean adding as many tools as possible. A layer only adds value when it mitigates a concrete attack path, is properly configured, can be verified, and does not depend completely on the layer it backs up. Two middlewares relying on the same untrusted header value can both fail due to a shared assumption.
 
-### Các nguyên tắc thiết kế
+### Design principles
 
-- **Nhiều ranh giới:** kiểm soát ở trình duyệt, gateway, API và hệ thống dữ liệu.
-- **Độc lập tương đối:** lớp dự phòng không dựa hoàn toàn vào cùng một đầu vào hoặc thành phần dễ bị xâm phạm.
-- **Quyền tối thiểu:** mỗi origin, service, script và người dùng chỉ nhận quyền cần thiết.
-- **Fail-safe:** khi không thể xác minh quyền hoặc policy, hành động nhạy cảm phải bị từ chối an toàn.
-- **Giới hạn blast radius:** tách tenant, service, origin, secret và môi trường để sự cố không lan rộng.
-- **Quan sát được:** quyết định allow/deny có log và mã tương quan phù hợp.
-- **Có thể phục hồi:** có cách thu hồi phiên, tắt chức năng, thay mã và rollback.
+- **Multiple boundaries:** controls at browser, gateway, API, and data systems.
+- **Relative independence:** backup layers do not depend entirely on the same easily compromised input or component.
+- **Least privilege:** each origin, service, script, and user receives only necessary permissions.
+- **Fail-safe:** when identity, permission, or policy cannot be verified, sensitive actions must be denied safely.
+- **Blast radius containment:** isolate tenants, services, origins, secrets, and environments so incidents do not spread.
+- **Observability:** allow/deny decisions carry logs and appropriate correlation IDs.
+- **Recoverability:** ability to revoke sessions, disable features, rotate secrets, and roll back.
 
-## Mô hình lớp bảo vệ cho ứng dụng web
+## Layered defense model for web applications
 
-Một kiến trúc điển hình có thể nhìn theo các lớp sau:
+A typical architecture can be viewed across the following layers:
 
 ```mermaid
 flowchart TB
-    U[Người dùng và thiết bị] --> B[Trình duyệt và browser policy]
-    B --> E[DNS, TLS, CDN, WAF và reverse proxy]
-    E --> H[HTTP security headers và origin policy]
+    U[User and device] --> B[Browser and browser policies]
+    B --> E[DNS, TLS, CDN, WAF, and reverse proxy]
+    E --> H[HTTP security headers and origin policies]
     H --> F[Frontend: encoding, CSP, Trusted Types]
     F --> A[API gateway: routing, rate limit, authentication]
     A --> S[Backend: validation, authorization, CSRF]
-    S --> D[Dữ liệu và dịch vụ phụ thuộc]
-    E -. telemetry .-> M[Monitoring, audit và alert]
+    S --> D[Data and dependent services]
+    E -. telemetry .-> M[Monitoring, audit, and alerting]
     F -. telemetry .-> M
     A -. telemetry .-> M
     S -. audit .-> M
-    M --> I[Incident response và recovery]
+    M --> I[Incident response and recovery]
     I -. policy/config updates .-> E
     I -. revoke/feature flags .-> A
     I -. fixes .-> F
 ```
 
-Các lớp trong sơ đồ không nhất thiết là các máy chủ riêng biệt. Chúng là vị trí kiểm soát trong luồng xử lý. Một hệ thống nhỏ có thể triển khai nhiều lớp trong cùng một reverse proxy hoặc backend, nhưng vẫn cần tách rõ trách nhiệm và kiểm tra được quyết định của từng lớp.
+The layers in the diagram are not necessarily separate servers. They represent control points in the request flow. A small system may deploy multiple layers inside the same reverse proxy or backend, yet must still separate responsibilities clearly and verify each layer's decisions.
 
-| Lớp | Mục tiêu chính | Ví dụ kiểm soát |
+| Layer | Primary goal | Example controls |
 |---|---|---|
-| Thiết bị và trình duyệt | Giảm rủi ro từ môi trường chạy client | Browser update, extension policy, profile isolation, secure context |
-| DNS/TLS/edge | Bảo vệ kết nối và lọc lưu lượng sớm | HTTPS, HSTS, WAF, rate limit, DDoS protection |
-| HTTP/browser policy | Giới hạn tương tác giữa tài liệu và nguồn | SOP, CORS, CSP, COOP, COEP, CORP, security headers |
-| Frontend | Ngăn dữ liệu không tin cậy trở thành mã thực thi | Contextual output encoding, safe DOM APIs, Trusted Types, input handling |
-| API/gateway | Xác thực request và kiểm soát luồng | Authentication, rate limit, request size, route allowlist |
-| Backend/domain | Bảo vệ nghiệp vụ và dữ liệu | Authorization per object/action, CSRF validation, schema validation |
-| Data/service | Giới hạn quyền và tác động lan truyền | Least-privilege DB role, service identity, network segmentation |
-| Monitoring/response | Phát hiện, điều tra và giảm thiệt hại | Audit log, CSP reports, alert, token revoke, containment |
+| Device and browser | Reduce risks from client runtime environment | Browser updates, extension policies, profile isolation, secure context |
+| DNS/TLS/edge | Protect connections and filter traffic early | HTTPS, HSTS, WAF, rate limiting, DDoS protection |
+| HTTP/browser policy | Restrict interaction between documents and sources | SOP, CORS, CSP, COOP, COEP, CORP, security headers |
+| Frontend | Prevent untrusted data from becoming executable code | Contextual output encoding, safe DOM APIs, Trusted Types, input handling |
+| API/gateway | Authenticate requests and control traffic | Authentication, rate limits, request sizes, route allowlists |
+| Backend/domain | Protect business logic and data | Per-object/action authorization, CSRF validation, schema validation |
+| Data/service | Limit privileges and lateral impact | Least-privilege DB roles, service identity, network segmentation |
+| Monitoring/response | Detect, investigate, and contain damage | Audit logs, CSP reports, alerts, token revocation, containment |
 
-## Xác định tài sản và ranh giới tin cậy
+## Identifying assets and trust boundaries
 
-Trước khi chọn lớp kiểm soát, xác định điều gì cần bảo vệ và nơi dữ liệu đi qua. Tài sản có thể gồm session, token, hồ sơ người dùng, dữ liệu thanh toán, cấu hình quản trị, mã JavaScript, nội dung HTML, dữ liệu lưu trữ phía trình duyệt và khả năng thực hiện thao tác nghiệp vụ.
+Before choosing control layers, identify what needs protection and where data travels. Assets can include sessions, tokens, user profiles, payment data, admin settings, JavaScript code, HTML content, browser-stored data, and the ability to perform business actions.
 
-Các ranh giới thường gặp:
+Common boundaries:
 
-- Giữa Internet và edge gateway.
-- Giữa browser và server qua HTTPS.
-- Giữa origin chính và origin bên thứ ba.
-- Giữa trang cha và iframe.
-- Giữa frontend và API.
-- Giữa người dùng/tenant và tài nguyên nghiệp vụ.
-- Giữa API và service hoặc cơ sở dữ liệu.
-- Giữa môi trường production và pipeline build/deploy.
+- Between Internet and edge gateway.
+- Between browser and server over HTTPS.
+- Between primary origin and third-party origins.
+- Between parent page and iframes.
+- Between frontend and APIs.
+- Between users/tenants and business resources.
+- Between APIs and services or databases.
+- Between production environments and build/deploy pipelines.
 
-Với mỗi luồng, ghi rõ nguồn dữ liệu, đích, danh tính, quyền, dữ liệu nhạy cảm, cơ chế xác minh và điều kiện từ chối. Không xem một hostname là ranh giới đủ mạnh nếu nhiều ứng dụng không cùng mức tin cậy đang chia sẻ cookie domain, storage hoặc quyền truy cập.
+For each flow, document data source, destination, identity, permissions, sensitive data, verification mechanism, and denial conditions. Do not treat a hostname as a strong enough boundary if multiple applications with different trust levels share cookie domains, storage, or access permissions.
 
-### Ví dụ luồng cập nhật hồ sơ
+### Profile update flow example
 
-Người dùng nhập email mới trong trang tài khoản. Trình duyệt gửi request tới API, cookie phiên được đính kèm theo quy tắc cookie, CSRF token được gửi cùng request, backend xác minh session, token, quyền và dữ liệu đầu vào rồi cập nhật hồ sơ. Kết quả được ghi audit và frontend hiển thị thông báo.
+A user enters a new email on the account page. The browser sends a request to the API, the session cookie is attached per cookie rules, a CSRF token is sent with the request, and the backend verifies session, token, permissions, and input data before updating the profile. The outcome is audited and the frontend displays confirmation.
 
-Các lớp có vai trò khác nhau:
+Layers play distinct roles:
 
-1. HTTPS bảo vệ dữ liệu trên đường truyền.
-2. Cookie `Secure`, `HttpOnly`, `SameSite` giảm khả năng lộ cookie và một số request cross-site.
-3. CSRF token và kiểm tra nguồn request xác minh request thay đổi trạng thái.
-4. Authentication xác định người dùng.
-5. Authorization xác minh người dùng có quyền sửa đúng hồ sơ.
-6. Validation kiểm tra email theo quy tắc nghiệp vụ.
-7. Output encoding bảo vệ khi dữ liệu được hiển thị lại.
-8. Audit log ghi nhận thay đổi và mã tương quan.
+1. HTTPS protects data in transit.
+2. `Secure`, `HttpOnly`, and `SameSite` cookies reduce cookie exposure and certain cross-site requests.
+3. CSRF tokens and request source checks verify state-changing requests.
+4. Authentication establishes user identity.
+5. Authorization verifies the user is permitted to edit that exact profile.
+6. Validation checks the email against business rules.
+7. Output encoding protects when data is rendered back.
+8. Audit logs record the change and correlation ID.
 
-Nếu một lớp thất bại, các lớp khác vẫn có thể ngăn một phần hậu quả. Ví dụ, nếu request giả mạo vượt qua CSRF do lỗi cấu hình, kiểm tra quyền ở backend vẫn cần xác minh người dùng có quyền cập nhật tài nguyên cụ thể; nếu dữ liệu email chứa payload HTML, output encoding phải ngăn nó thực thi khi hiển thị.
+If one layer fails, other layers can still block part of the consequence. For example, if a forged request bypasses CSRF due to misconfiguration, backend authorization must still check whether the user has permission to update that specific resource; if the email field contains an HTML payload, output encoding must stop it from executing upon display.
 
-## Lớp trình duyệt và origin
+## Browser and origin layer
 
 ### Same-Origin Policy
 
-SOP giới hạn cách script từ origin này đọc DOM, storage và nhiều tài nguyên của origin khác. Origin web gồm scheme, host và port. Path không tham gia phép so sánh.
+SOP restricts how scripts from one origin read the DOM, storage, and many resources of another origin. A web origin consists of scheme, host, and port. Paths do not participate in comparisons.
 
-SOP là lớp cô lập quan trọng nhưng không chặn mọi request cross-origin. Form, image, navigation và một số request có thể được gửi dù script không được đọc response. Vì vậy, không dùng SOP làm biện pháp duy nhất chống CSRF hoặc bảo vệ thao tác thay đổi trạng thái.
+SOP is a vital isolation layer yet does not block all cross-origin requests. Forms, images, navigations, and certain requests can still be sent even if scripts cannot read responses. Therefore, never use SOP as the sole anti-CSRF defense or protection for state-changing actions.
 
-Kiểm thử lớp này bằng các trường hợp cùng origin, khác scheme, khác subdomain và khác port. Xác nhận trang khác origin không đọc được DOM hoặc storage riêng của ứng dụng, đồng thời các luồng cùng origin hợp lệ vẫn hoạt động.
+Test this layer with same-origin, different-scheme, different-subdomain, and different-port cases. Confirm cross-origin pages cannot read private DOM or storage while legitimate same-origin flows continue working.
 
 ### CORS
 
-CORS cho phép server công bố response nào có thể được JavaScript từ origin khác đọc. Allowlist cần so sánh origin đầy đủ, không dùng wildcard hoặc phép so chuỗi con cho dữ liệu nhạy cảm. Khi dùng credentials, server cần trả origin cụ thể và `Access-Control-Allow-Credentials: true`; `Access-Control-Allow-Origin: *` không hợp lệ cho response credentialed.
+CORS allows a server to declare which responses JavaScript from another origin may read. Allowlists must compare full origins, avoiding wildcards or substring matching for sensitive data. When using credentials, the server must return a specific origin and `Access-Control-Allow-Credentials: true`; `Access-Control-Allow-Origin: *` is invalid for credentialed responses.
 
-CORS không xác thực người dùng, không phân quyền tài nguyên và không tự ngăn request form cross-origin. Backend vẫn cần xác minh session, quyền và CSRF. Một request có thể tới server dù browser không expose response cho script gọi nó.
+CORS does not authenticate users, does not authorize resources, and does not automatically stop cross-origin form requests. Backends must still verify sessions, permissions, and CSRF. A request can reach the server even when the browser withholds the response from the calling script.
 
-### Cookie và session
+### Cookies and sessions
 
-Cookie phiên nên được cấu hình theo mục đích và phạm vi cần thiết. Các thuộc tính thường dùng:
+Session cookies should be configured for their exact purpose and scope. Common attributes:
 
-- `Secure`: chỉ gửi cookie qua kết nối bảo mật.
-- `HttpOnly`: ngăn JavaScript đọc cookie qua `document.cookie`.
-- `SameSite`: kiểm soát một số ngữ cảnh gửi cookie cross-site.
-- `Path` và `Domain`: giới hạn phạm vi request nhận cookie; tránh Domain quá rộng nếu không cần chia sẻ subdomain.
-- Tiền tố `__Host-`: yêu cầu `Secure`, `Path=/` và không có `Domain` trong các trình duyệt hỗ trợ.
+- `Secure`: sends the cookie only over secure connections.
+- `HttpOnly`: prevents JavaScript from reading the cookie via `document.cookie`.
+- `SameSite`: controls certain cross-site cookie-sending contexts.
+- `Path` and `Domain`: limit the scope of requests receiving the cookie; avoid overly broad Domains unless subdomain sharing is required.
+- `__Host-` prefix: requires `Secure`, `Path=/`, and no `Domain` in supporting browsers.
 
-`HttpOnly` không ngăn trình duyệt tự gửi cookie. `SameSite` không thay thế CSRF token, đặc biệt khi có subdomain cùng site hoặc tích hợp cross-site. Cookie không được cô lập theo port như origin, vì vậy không nên đặt ứng dụng có mức tin cậy khác nhau trên cùng host và giả định port tạo ra ranh giới cookie.
+`HttpOnly` does not stop browsers from automatically sending cookies. `SameSite` does not replace CSRF tokens, especially when same-site subdomains or cross-site integrations exist. Cookies are not isolated by port like origins, so avoid placing applications of differing trust levels on the same host assuming ports create a cookie boundary.
 
-### Fetch Metadata và navigation policy
+### Fetch Metadata and navigation policy
 
-Các header `Sec-Fetch-Site`, `Sec-Fetch-Mode` và `Sec-Fetch-Dest` cung cấp tín hiệu về ngữ cảnh request. Server có thể dùng chúng để từ chối một số request cross-site tới endpoint nhạy cảm, kết hợp với token và kiểm tra quyền. Đây là lớp bổ sung; client không phải trình duyệt có thể không gửi hoặc giả mạo header.
+Headers `Sec-Fetch-Site`, `Sec-Fetch-Mode`, and `Sec-Fetch-Dest` signal request context. Servers can use them to reject certain cross-site requests to sensitive endpoints, paired with tokens and permission checks. This is a supplemental layer; non-browser clients can omit or spoof headers.
 
-Với iframe, dùng `frame-ancestors` trong CSP hoặc `X-Frame-Options` tương thích để giới hạn nơi có thể nhúng ứng dụng. Nếu ứng dụng cần được nhúng, khai báo origin cụ thể và kiểm thử luồng đó. `frame-ancestors` có thể giới hạn chuỗi ancestor; `X-Frame-Options` có phạm vi và khả năng biểu đạt hẹp hơn, vì vậy cần chọn chính sách theo hỗ trợ trình duyệt.
+For iframes, use `frame-ancestors` in CSP or compatible `X-Frame-Options` to restrict where the app may be embedded. If embedding is needed, declare specific origins and test that flow. `frame-ancestors` can restrict the entire ancestor chain; `X-Frame-Options` has narrower scope and expressiveness, so pick policies based on browser support.
 
-## Lớp frontend: ngăn dữ liệu trở thành mã
+## Frontend layer: preventing data from becoming code
 
-Frontend thường xử lý dữ liệu đến từ URL, API, biểu mẫu, storage, postMessage và nội dung do người dùng tạo. Bất kỳ dữ liệu nào cũng cần được xem là không tin cậy cho tới khi được kiểm tra theo ngữ cảnh sử dụng.
+Frontends routinely handle data from URLs, APIs, forms, storage, postMessage, and user-generated content. Any data must be treated as untrusted until validated for its usage context.
 
 ### Contextual output encoding
 
-Mã hóa đầu ra theo ngữ cảnh là lớp phòng vệ chính chống XSS. Chuỗi được chèn vào HTML text, thuộc tính HTML, URL, CSS hoặc JavaScript cần cách xử lý khác nhau. Ưu tiên API DOM an toàn như `textContent`, thuộc tính DOM có kiểm soát và cơ chế template mặc định escape.
+Contextual output encoding is the primary defense against XSS. Strings inserted into HTML text, HTML attributes, URLs, CSS, or JavaScript require different handling. Prefer safe DOM APIs such as `textContent`, controlled DOM properties, and templating engines that auto-escape by default.
 
 ```js
 const message = apiResponse.message;
 const statusNode = document.querySelector("#status");
 
-// Hiển thị dữ liệu như văn bản, không phân tích chuỗi thành HTML.
+// Render data as text without parsing the string as HTML.
 statusNode.textContent = message;
 ```
 
-Tránh dùng `innerHTML`, `insertAdjacentHTML` hoặc API tương tự với chuỗi không tin cậy. Nếu cần rich HTML, dùng sanitizer được duy trì, cấu hình allowlist rõ ràng và kiểm thử payload theo ngữ cảnh. Validation đầu vào hữu ích cho nghiệp vụ nhưng không thay thế output encoding.
+Avoid `innerHTML`, `insertAdjacentHTML`, or similar APIs with untrusted strings. When rich HTML is needed, use a maintained sanitizer with an explicit allowlist and test payloads in context. Input validation helps business logic yet does not replace output encoding.
 
 ### Trusted Types
 
-Trusted Types giúp kiểm soát một số DOM sink nhạy cảm bằng cách yêu cầu dữ liệu đi qua policy tạo kiểu trusted. Khi được bật cùng CSP `require-trusted-types-for 'script'`, cơ chế này có thể giảm việc vô tình đưa chuỗi tùy ý vào sink như `innerHTML`.
+Trusted Types helps govern sensitive DOM sinks by requiring data to pass through policies producing typed values. When enabled alongside CSP `require-trusted-types-for 'script'`, it can curb accidental insertion of arbitrary strings into sinks like `innerHTML`.
 
-Trusted Types không tự sanitize dữ liệu. Một policy quá rộng có thể biến thành đường bỏ qua nếu nó chấp nhận mọi chuỗi. Tạo policy hẹp, dùng sanitizer đã được kiểm thử và rà soát các sink mới sau khi cập nhật framework hoặc thư viện.
+Trusted Types does not automatically sanitize data. An overly permissive policy can turn into a bypass if it accepts any string. Create narrow policies, use tested sanitizers, and audit new sinks after framework or library upgrades.
 
 ### Content Security Policy
 
-CSP giới hạn nguồn script, style, image, frame, worker, kết nối và các loại tài nguyên khác. Policy nên ưu tiên nonce hoặc hash cho script inline cần thiết, giới hạn host và tránh `unsafe-inline`/`unsafe-eval` nếu không có lý do được đánh giá.
+CSP restricts sources for scripts, styles, images, frames, workers, connections, and other resource types. Policies should prefer nonces or hashes for needed inline scripts, restrict hosts, and avoid `unsafe-inline`/`unsafe-eval` unless evaluated with strong justification.
 
-Ví dụ minh họa policy cơ bản; danh sách nguồn phải được điều chỉnh theo ứng dụng thực tế:
+Illustrative baseline policy; source lists must be tailored to the real application:
 
 ```http
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; script-src 'self' 'nonce-{RANDOM_PER_RESPONSE}'; connect-src 'self' https://api.example.test; img-src 'self' data:; style-src 'self'; upgrade-insecure-requests
 ```
 
-Nonce phải được tạo ngẫu nhiên cho từng response và dùng nhất quán trong header cùng các script được phép. Không dùng chuỗi placeholder cố định trong production. Trước khi enforce, có thể triển khai `Content-Security-Policy-Report-Only` để quan sát vi phạm và hoàn thiện policy. Report endpoint cần rate limit, giới hạn kích thước và xử lý nội dung như dữ liệu không tin cậy.
+Nonces must be randomly generated per response and applied consistently in headers and allowed scripts. Never use static placeholder strings in production. Before enforcing, deploy `Content-Security-Policy-Report-Only` to observe violations and refine the policy. Report endpoints need rate limits, size limits, and handling of contents as untrusted data.
 
-CSP là lớp giảm thiểu XSS và hạn chế tải mã từ nguồn ngoài; nó không thay thế sửa lỗi injection. Nếu script đã được allowlist hoặc có thể lấy nonce, CSP có thể không ngăn được payload.
+CSP is a mitigation layer for XSS and restricts loading external code; it does not replace fixing injection flaws. If a script is already allowlisted or can read the nonce, CSP may not stop payloads.
 
-## Lớp request và API
+## Request and API layer
 
 ### Authentication
 
-Xác thực xác định danh tính của principal. Dùng session hoặc token theo thiết kế, bảo vệ vòng đời credential, yêu cầu MFA/step-up cho thao tác nhạy cảm khi phù hợp và giới hạn thời hạn phiên. Không lưu secret trong JavaScript bundle hoặc log. Nếu dùng access token ở browser, đánh giá vị trí lưu, khả năng bị XSS đọc và cách revoke.
+Authentication establishes the principal's identity. Use sessions or tokens per design, protect credential lifecycles, require MFA/step-up for sensitive actions when appropriate, and bound session lifetimes. Never store secrets in JavaScript bundles or logs. When using access tokens in browsers, evaluate storage location, XSS exposure, and revocation methods.
 
-### Authorization tại server
+### Server-side authorization
 
-Authorization phải được kiểm tra trên từng request và từng tài nguyên. Không tin `userId`, `tenantId`, role hoặc quyền do frontend gửi lên. Server xác định principal từ credential đã xác thực rồi kiểm tra principal có quyền thực hiện action trên object cụ thể hay không.
+Authorization must be verified on every request and every resource. Never trust `userId`, `tenantId`, roles, or permissions sent up by the frontend. The server derives the principal from authenticated credentials and checks whether the principal has permission to perform the action on the specific object.
 
-Ví dụ: người dùng có quyền sửa hồ sơ của mình không đồng nghĩa họ có quyền sửa hồ sơ bất kỳ chỉ bằng cách đổi ID trong URL. Kiểm tra object-level authorization ở backend, không chỉ kiểm tra quyền truy cập trang.
+For example: a user having permission to edit their own profile does not mean they can edit any profile simply by changing an ID in the URL. Enforce object-level authorization on the backend, not just page access permissions.
 
 ### CSRF protection
 
-Với ứng dụng dùng cookie tự động gửi, các thao tác thay đổi trạng thái cần cơ chế chống CSRF phù hợp. Có thể kết hợp synchronizer token hoặc signed double-submit token, kiểm tra `Origin`/`Referer`, Fetch Metadata và `SameSite` cookie.
+For applications using auto-sent cookies, state-changing operations require appropriate anti-CSRF mechanisms. Combine synchronizer tokens or signed double-submit tokens, `Origin`/`Referer` checks, Fetch Metadata, and `SameSite` cookies.
 
-Không đặt thao tác thay đổi trạng thái qua GET. CORS không phải CSRF protection. Nếu token thiếu/sai hoặc nguồn request không hợp lệ, server phải từ chối trước khi thực hiện side effect. Kiểm thử bằng browser thật vì hành vi cookie phụ thuộc site, origin, navigation và browser policy.
+Never place state-changing actions behind GET. CORS is not CSRF protection. If tokens are missing/invalid or request origins are invalid, the server must reject before executing side effects. Test in real browsers because cookie behavior depends on site, origin, navigation, and browser policies.
 
-### Validation và giới hạn request
+### Request validation and limits
 
-Backend xác thực schema, kiểu dữ liệu, kích thước, định dạng và quy tắc nghiệp vụ. Giới hạn độ dài request, số lượng phần tử, upload size, thời gian xử lý và tốc độ để giảm rủi ro DoS hoặc abuse. Parse dữ liệu theo một quy tắc nhất quán; tránh các lớp hiểu khác nhau về URL, path, content type hoặc method override.
+Backends validate schemas, data types, sizes, formats, and business rules. Bound request lengths, element counts, upload sizes, processing times, and request rates to reduce DoS or abuse risks. Parse inputs with consistent rules; avoid layers interpreting URLs, paths, content types, or method overrides differently.
 
-Thông điệp lỗi công khai nên ổn định và không tiết lộ stack trace, câu SQL, đường dẫn nội bộ hoặc secret. Log chi tiết ở server với quyền truy cập và retention phù hợp.
+Public error messages should be consistent and never expose stack traces, SQL queries, internal paths, or secrets. Log details on the server with proper access control and retention.
 
-## Lớp hạ tầng và dịch vụ
+## Infrastructure and service layer
 
-### HTTPS, HSTS và security headers
+### HTTPS, HSTS, and security headers
 
-HTTPS bảo vệ tính bí mật và toàn vẹn của kết nối. HSTS yêu cầu trình duyệt dùng HTTPS cho host theo chính sách; chỉ bật `includeSubDomains` và preload khi toàn bộ subdomain đã sẵn sàng. HSTS không thay thế cookie `Secure` hoặc kiểm soát quyền.
+HTTPS protects connection confidentiality and integrity. HSTS instructs browsers to use HTTPS for the host per policy; enable `includeSubDomains` and preload only when all subdomains are ready. HSTS does not replace `Secure` cookies or access controls.
 
-Các header khác có thể gồm:
+Additional headers may include:
 
-| Header | Vai trò |
+| Header | Role |
 |---|---|
-| `Strict-Transport-Security` | Buộc trình duyệt dùng HTTPS theo thời hạn và phạm vi đã khai báo |
-| `Content-Security-Policy` | Giới hạn nguồn nội dung và hành vi tài liệu |
-| `X-Content-Type-Options: nosniff` | Ngăn một số kiểu MIME sniffing |
-| `Referrer-Policy` | Giới hạn thông tin URL được gửi trong Referer |
-| `Permissions-Policy` | Giới hạn một số API/capability của trình duyệt |
-| `Cross-Origin-Opener-Policy` | Kiểm soát quan hệ browsing context/opener |
-| `Cross-Origin-Embedder-Policy` | Kiểm soát tài nguyên cross-origin được nhúng |
-| `Cross-Origin-Resource-Policy` | Cho chủ tài nguyên giới hạn nơi có thể nhúng response |
+| `Strict-Transport-Security` | Forces browsers to use HTTPS for declared duration and scope |
+| `Content-Security-Policy` | Restricts content sources and document behavior |
+| `X-Content-Type-Options: nosniff` | Prevents certain types of MIME sniffing |
+| `Referrer-Policy` | Limits URL info sent in Referer |
+| `Permissions-Policy` | Restricts certain browser APIs/capabilities |
+| `Cross-Origin-Opener-Policy` | Controls browsing context/opener relationships |
+| `Cross-Origin-Embedder-Policy` | Controls embedded cross-origin resources |
+| `Cross-Origin-Resource-Policy` | Lets resource owners restrict where responses can be embedded |
 
-Header cần được gửi nhất quán trên các route, kể cả response lỗi và redirect nếu phù hợp. Kiểm tra ở edge và origin server để tránh proxy xóa hoặc ghi đè policy.
+Headers must be emitted consistently across routes, including error responses and redirects when appropriate. Verify at both edge and origin servers so proxies do not strip or overwrite policies.
 
-### WAF, rate limit và network segmentation
+### WAF, rate limiting, and network segmentation
 
-WAF có thể chặn một số mẫu request độc hại và giảm lưu lượng tự động, nhưng không hiểu đầy đủ mọi quy tắc nghiệp vụ. Không dựa vào WAF để thay thế validation, authorization hoặc output encoding. Rate limit nên dựa trên nhiều tín hiệu phù hợp như principal, route, API key, tenant và nguồn mạng, tránh gây khóa nhầm người dùng sau NAT.
+A WAF can block certain malicious request patterns and curb automated traffic, yet does not understand all business rules. Do not rely on a WAF to replace validation, authorization, or output encoding. Rate limits should incorporate appropriate signals such as principal, route, API key, tenant, and network source, avoiding locking out users behind shared NAT.
 
-Giới hạn giao tiếp giữa service và database. Dùng service identity, credential riêng cho từng service và quyền database tối thiểu. Nếu frontend/API bị xâm phạm, segmentation và quyền hẹp giúp hạn chế việc truy cập sang hệ thống không liên quan.
+Restrict communication between services and databases. Use service identities, distinct credentials per service, and least-privilege database permissions. If a frontend/API is compromised, segmentation and narrow permissions help contain lateral access to unrelated systems.
 
-### Supply chain và build pipeline
+### Supply chain and build pipelines
 
-Bundle frontend là artifact có thể thực thi trong origin của ứng dụng. Bảo vệ dependency, registry, build runner, signing/provenance và quyền deploy. Dùng lockfile, review dependency update, quét advisory và xác minh nguồn package. Tách secret production khỏi job build không cần quyền phát hành.
+Frontend bundles are artifacts that execute within the application's origin. Protect dependencies, registries, build runners, signing/provenance, and deployment permissions. Use lockfiles, review dependency updates, scan advisories, and verify package sources. Separate production secrets from build jobs that do not need release privileges.
 
-Với script CDN, ghim phiên bản và dùng Subresource Integrity khi phù hợp. Giữ CSP allowlist hẹp. Một package build bị xâm phạm cũng có thể chèn mã vào bundle, vì vậy dependency development không nằm ngoài mô hình đe dọa.
+For CDN scripts, pin versions and use Subresource Integrity when appropriate. Keep CSP allowlists narrow. A compromised build package can also inject code into bundles, so development dependencies are not outside the threat model.
 
-## Lớp dữ liệu và quyền tối thiểu
+## Data layer and least privilege
 
-Defense in depth tiếp tục ở backend và data layer:
+Defense in depth continues in the backend and data layer:
 
-- Tách quyền đọc/ghi theo service và chức năng.
-- Dùng tài khoản database riêng với quyền tối thiểu.
-- Giới hạn dữ liệu theo tenant ở truy vấn và tầng domain.
-- Mã hóa dữ liệu nhạy cảm khi lưu và truyền theo yêu cầu.
-- Quản lý secret trong secret manager, xoay vòng có kiểm soát.
-- Dùng transaction và idempotency cho thao tác có tác dụng phụ.
-- Ghi audit event cho thay đổi nhạy cảm.
+- Separate read/write permissions by service and function.
+- Use dedicated database accounts with least privilege.
+- Scope data by tenant in queries and domain layers.
+- Encrypt sensitive data at rest and in transit per requirements.
+- Manage secrets in a secret manager with controlled rotation.
+- Use transactions and idempotency for operations with side effects.
+- Record audit events for sensitive changes.
 
-Nếu API bị gọi trái phép, quyền database hẹp có thể ngăn service đọc hoặc sửa dữ liệu ngoài phạm vi. Tuy nhiên, nếu tất cả request đều dùng một tài khoản database có quyền cao, lỗi authorization ở ứng dụng có thể tạo blast radius lớn.
+If an API is called unauthorizedly, narrow database permissions can stop the service from reading or modifying out-of-scope data. Conversely, if all requests share a high-privilege database account, an application authorization bug can create a large blast radius.
 
-## Monitoring, detection và incident response
+## Monitoring, detection, and incident response
 
-Không lớp phòng vệ nào bảo đảm ngăn mọi cuộc tấn công. Giám sát giúp phát hiện khi một lớp bị vượt qua hoặc cấu hình sai.
+No defensive layer guarantees stopping every attack. Monitoring detects when a layer is bypassed or misconfigured.
 
-Theo dõi các sự kiện:
+Track events:
 
-- CORS allow/deny, origin mới, `Origin: null` và Fetch Metadata bất thường.
-- CSRF validation fail trên route thay đổi trạng thái.
-- CSP violation và Trusted Types violation.
-- Authentication failure, session reuse và hành vi truy cập tài nguyên bất thường.
-- Dependency advisory, thay đổi bundle/hash và lỗi service worker.
-- Thay đổi security header, allowlist, feature flag và cấu hình gateway.
-- Audit log cho thao tác quản trị và thay đổi dữ liệu nhạy cảm.
+- CORS allow/deny, new origins, `Origin: null`, and abnormal Fetch Metadata.
+- CSRF validation failures on state-changing routes.
+- CSP violations and Trusted Types violations.
+- Authentication failures, session reuse, and abnormal resource access behavior.
+- Dependency advisories, bundle/hash changes, and service worker errors.
+- Changes to security headers, allowlists, feature flags, and gateway configs.
+- Audit logs for administrative actions and sensitive data changes.
 
-Log cần có request ID, route template, decision code và principal pseudonymous khi phù hợp. Không ghi cookie, token, mật khẩu hoặc toàn bộ request body. CSP report và client telemetry phải được xem là dữ liệu không tin cậy, có giới hạn kích thước và rate limit.
+Logs should include request ID, route template, decision code, and pseudonymous principal when appropriate. Never log cookies, tokens, passwords, or full request bodies. CSP reports and client telemetry must be treated as untrusted data with size limits and rate limiting.
 
-Khi phát hiện sự cố, có thể thu hồi session/token, tắt route hoặc feature ở server, gỡ script bị xâm phạm, phát hành bundle/service worker sạch và xác minh request thực tế bị chặn. Giữ bằng chứng trước hoặc đồng thời với containment nếu không làm chậm hành động khẩn cấp. Chuẩn bị runbook và diễn tập định kỳ.
+When an incident is detected, revoke sessions/tokens, disable routes or features server-side, remove compromised scripts, publish clean bundles/service workers, and verify actual malicious requests are blocked. Preserve evidence before or alongside containment if it does not delay urgent action. Maintain runbooks and conduct periodic drills.
 
-## Kiểm soát phải hoạt động khi một lớp thất bại
+## Controls must hold when one layer fails
 
-Một kiến trúc có chiều sâu cần mô tả rõ lớp dự phòng cho từng kịch bản:
+A deep architecture should explicitly document the fallback layer for each scenario:
 
-| Kịch bản lỗi | Lớp đầu tiên có thể thất bại | Lớp tiếp theo cần giảm tác động |
+| Failure scenario | First layer that may fail | Next layer expected to limit impact |
 |---|---|---|
-| XSS trong trang hồ sơ | Output encoding hoặc sanitizer có lỗi | CSP/Trusted Types, quyền API tối thiểu, session revoke, audit |
-| CSRF request vượt qua browser policy | `SameSite` không chặn request | CSRF token, Origin/Fetch Metadata validation, authorization server-side |
-| CORS allowlist sai | CORS expose response cho origin ngoài dự kiến | Authentication, object-level authorization, data minimization, monitoring |
-| Token bị đọc bởi script | `HttpOnly` không áp dụng cho token lưu trong JS | TTL ngắn, refresh rotation, revoke/introspection, step-up auth |
-| Third-party script bị xâm phạm | CDN hoặc nhà cung cấp phân phối mã độc | SRI/version pinning, CSP, tắt tích hợp, token revoke, incident response |
-| API bị gọi trực tiếp | Frontend ẩn nút hoặc route | Backend authorization, schema validation, rate limit, audit |
-| Service worker giữ bundle cũ | CDN đã phát hành asset sạch nhưng worker còn cache | Worker version mới, cache namespace migration, server-side feature disable |
-| Gateway/WAF bỏ lọt request | Quy tắc lọc edge không nhận diện được | Validation, authorization và transaction control ở backend |
+| XSS on profile page | Flawed output encoding or sanitizer | CSP/Trusted Types, minimal API permissions, session revocation, auditing |
+| CSRF request bypasses browser policy | `SameSite` does not block request | CSRF token, Origin/Fetch Metadata validation, server-side authorization |
+| Misconfigured CORS allowlist | CORS exposes response to unexpected origin | Authentication, object-level authorization, data minimization, monitoring |
+| Token read by script | `HttpOnly` does not apply to JS-stored tokens | Short TTL, refresh rotation, revocation/introspection, step-up auth |
+| Compromised third-party script | CDN or vendor serves malicious code | SRI/version pinning, CSP, disable integration, token revocation, incident response |
+| API called directly | Frontend hides button or route | Backend authorization, schema validation, rate limits, auditing |
+| Service worker retains old bundle | CDN published clean assets yet worker keeps cache | New worker version, cache namespace migration, server-side feature disable |
+| Gateway/WAF misses request | Edge filtering rule fails to recognize attack | Backend validation, authorization, and transaction controls |
 
-Các lớp trong bảng không phải lúc nào cũng độc lập hoàn toàn. Ví dụ, CSP và Trusted Types đều phụ thuộc vào cấu hình frontend và có thể cùng bị suy yếu nếu policy được tạo quá rộng. Đánh giá giả định chung và tìm lớp bảo vệ ở ranh giới khác, đặc biệt là server authorization và quyền dữ liệu.
+Layers in the table are not always wholly independent. For example, CSP and Trusted Types both rely on frontend configuration and can both be weakened if policies are overly broad. Assess shared assumptions and find protective layers at other boundaries, particularly server authorization and data permissions.
 
-## Thiết kế fail-safe và giảm blast radius
+## Fail-safe design and blast radius reduction
 
-Khi không thể xác minh danh tính, quyền hoặc tính hợp lệ của request, hệ thống nên từ chối thao tác nhạy cảm. Không tự động mở quyền khi dịch vụ policy timeout hoặc token validation không khả dụng. Nếu ứng dụng cần chế độ suy giảm, chỉ cho phép chức năng ít rủi ro và ghi nhận rõ giới hạn.
+When identity, permissions, or request validity cannot be verified, the system should deny sensitive operations. Never fail open when a policy service times out or token validation is unavailable. If the application needs a degraded mode, permit only low-risk functionality and explicitly document limitations.
 
-Giảm blast radius bằng cách:
+Reduce blast radius by:
 
-- Tách origin cho nội dung không tin cậy, preview hoặc ứng dụng có mức tin cậy khác nhau.
-- Tránh chia sẻ cookie Domain rộng giữa subdomain không cùng mức tin cậy.
-- Dùng cookie host-only hoặc tiền tố `__Host-` khi phù hợp.
-- Tách tenant và kiểm tra quyền ở từng object.
-- Tách secret, service identity và quyền deploy theo môi trường.
-- Hạn chế quyền third-party script và loại bỏ tích hợp không còn cần.
-- Dùng feature flag server-side để tắt chức năng trong sự cố.
-- Giữ asset immutable có version để rollback có thể xác định.
+- Isolating origins for untrusted content, previews, or applications with different trust levels.
+- Avoiding broad cookie Domains shared across subdomains of unequal trust.
+- Using host-only cookies or the `__Host-` prefix when appropriate.
+- Isolating tenants and checking permissions per object.
+- Separating secrets, service identities, and deploy permissions per environment.
+- Limiting third-party script privileges and removing unused integrations.
+- Using server-side feature flags to disable features during incidents.
+- Maintaining versioned immutable assets so rollbacks are deterministic.
 
-Không tạo ngoại lệ bảo mật vĩnh viễn chỉ để một tích hợp hoạt động. Mọi ngoại lệ CORS, CSP, cookie hoặc frame policy cần có chủ sở hữu, mục đích, phạm vi, thời hạn và kiểm thử định kỳ.
+Never create permanent security exceptions just to make an integration work. Every CORS, CSP, cookie, or frame policy exception needs an owner, purpose, scope, expiration date, and periodic review.
 
-## Ma trận kiểm soát và bằng chứng
+## Control and evidence matrix
 
-Để đánh giá defense in depth, lập ma trận nối tài sản, đe dọa, kiểm soát, vị trí thực thi và bằng chứng kiểm thử.
+To evaluate defense in depth, build a matrix linking assets, threats, controls, enforcement points, and test evidence.
 
-| Tài sản/đe dọa | Kiểm soát chính | Kiểm soát bổ trợ | Bằng chứng xác minh |
+| Asset/threat | Primary control | Supplemental control | Verification evidence |
 |---|---|---|---|
-| Session cookie | Secure/HttpOnly/SameSite, server session | CSRF token, revoke, short session lifetime | Set-Cookie, browser storage, request cũ bị từ chối |
-| Dữ liệu API | Authentication và object authorization | CORS allowlist, rate limit, audit | Test IDOR, decision log, response không lộ dữ liệu |
-| DOM/XSS | Contextual output encoding | Sanitizer, Trusted Types, CSP | Payload test không thực thi, violation report |
-| Cross-origin embed | SOP, CORS và frame policy | COOP/COEP/CORP, sandbox | Browser test, response header, postMessage validation |
-| Thao tác thay đổi trạng thái | CSRF token và server authorization | SameSite, Origin, Fetch Metadata | Test thiếu/sai token, dữ liệu không đổi |
-| Third-party code | Dependency review và version pinning | SRI, CSP, vendor isolation, kill switch | Lockfile/SBOM, hash, bundle diff, CSP policy |
-| Sự cố đang diễn ra | Incident response và containment | Monitoring, feature flag, token revoke | Runbook, timeline, request bị chặn, recovery test |
+| Session cookie | Secure/HttpOnly/SameSite, server session | CSRF token, revocation, short session lifetime | Set-Cookie, browser storage, old requests rejected |
+| API data | Authentication and object authorization | CORS allowlist, rate limits, auditing | IDOR tests, decision logs, non-leaking responses |
+| DOM/XSS | Contextual output encoding | Sanitizer, Trusted Types, CSP | Test payloads do not execute, violation reports |
+| Cross-origin embed | SOP, CORS, and frame policy | COOP/COEP/CORP, sandboxing | Browser tests, response headers, postMessage validation |
+| State-changing actions | CSRF tokens and server authorization | SameSite, Origin, Fetch Metadata | Missing/invalid token tests, data unchanged |
+| Third-party code | Dependency review and version pinning | SRI, CSP, vendor isolation, kill switch | Lockfile/SBOM, hashes, bundle diffs, CSP policy |
+| Ongoing incident | Incident response and containment | Monitoring, feature flags, token revocation | Runbooks, timeline, blocked requests, recovery tests |
 
-Ma trận cần chỉ ra chủ sở hữu kiểm soát và tần suất kiểm tra. “Có header” hoặc “đã bật scanner” không phải bằng chứng đầy đủ; cần chứng minh header được gửi đúng route, scanner phát hiện đúng loại lỗi và quyết định server được thực thi.
+The matrix must specify control owners and testing cadence. "Header present" or "scanner enabled" is not sufficient evidence; prove headers appear on the right routes, scanners detect the right flaw classes, and server decisions are enforced.
 
-## Kiểm thử kiến trúc defense in depth
+## Testing a defense in depth architecture
 
-Kiểm thử không chỉ xác nhận từng lớp hoạt động riêng mà còn kiểm tra hành vi khi một lớp bị vô hiệu hóa trong môi trường lab.
+Testing verifies not only each layer individually, yet also system behavior when one layer is intentionally disabled in a lab environment.
 
-### Kiểm thử dương tính và âm tính
+### Positive and negative testing
 
-- Request cùng origin hợp lệ phải hoạt động.
-- Origin ngoài allowlist không được đọc response nhạy cảm.
-- Request thay đổi trạng thái thiếu/sai CSRF token phải bị từ chối.
-- Người dùng không có quyền không thể đọc hoặc sửa object bằng cách đổi ID.
-- Payload XSS được hiển thị như dữ liệu và không thực thi.
-- Script ngoài allowlist bị CSP chặn.
-- Message từ origin/window không tin cậy bị bỏ qua.
-- Session/token đã revoke không thể tiếp tục truy cập.
+- Valid same-origin requests must succeed.
+- Origins outside the allowlist must not read sensitive responses.
+- State-changing requests lacking/invalidating CSRF tokens must be rejected.
+- Unauthorized users cannot read or edit objects by swapping IDs.
+- XSS payloads render as data and do not execute.
+- Scripts outside the allowlist are blocked by CSP.
+- Messages from untrusted origins/windows are ignored.
+- Revoked sessions/tokens cannot continue accessing resources.
 
-### Kiểm thử lớp dự phòng
+### Testing fallback layers
 
-Trong môi trường thử nghiệm, mô phỏng một lớp bị lỗi có kiểm soát:
+In a test environment, simulate a single layer failing under controlled conditions:
 
-1. Tạm nới CORS ở lab để xác nhận backend vẫn kiểm tra authentication và authorization.
-2. Trong browser context lab mà cookie thực sự được gửi, mô phỏng cookie `SameSite=None` để xác nhận CSRF token và origin policy vẫn bảo vệ thao tác; ghi nhận riêng nếu chính sách chặn third-party cookie làm cookie không được gửi.
-3. Tắt CSP trong môi trường test để xác nhận output encoding vẫn ngăn payload XSS đã chọn.
-4. Gọi API trực tiếp, bỏ qua frontend để xác nhận server vẫn kiểm tra quyền và schema.
-5. Mô phỏng client giữ bundle cũ để xác nhận server-side feature flag có thể chặn thao tác nguy hiểm.
+1. Temporarily relax CORS in the lab to verify the backend still enforces authentication and authorization.
+2. In a lab browser context where cookies are actually sent, simulate `SameSite=None` cookies to verify CSRF tokens and origin policies still protect the action; note separately if third-party cookie blocking prevents the cookie from being sent.
+3. Disable CSP in the test environment to confirm output encoding still blocks selected XSS payloads.
+4. Call APIs directly, bypassing the frontend, to confirm the server still checks permissions and schemas.
+5. Simulate a client retaining an old bundle to verify server-side feature flags block dangerous operations.
 
-Chỉ thay đổi một lớp tại một thời điểm, dùng dữ liệu giả lập và khôi phục cấu hình ngay sau test. Không thử nghiệm bằng cách tắt bảo vệ trên production. Mục đích là chứng minh lớp dự phòng thực sự có tác dụng, không phải tìm cách duy trì trạng thái cấu hình yếu.
+Modify only one layer at a time, use synthetic data, and restore configurations immediately after testing. Never test by disabling protections in production. The goal is to prove backup layers genuinely work, not to justify keeping weak configurations.
 
-### Đánh giá kết quả
+### Evaluating results
 
-Với mỗi test, ghi lại:
+For each test, record:
 
-- Tài sản và đe dọa đang kiểm tra.
-- Lớp chính và lớp dự phòng được kỳ vọng.
-- Điều kiện test và cấu hình đã thay đổi.
-- Request/response, status và quyết định server.
-- Trạng thái dữ liệu trước/sau.
-- Log/audit event và mã tương quan.
-- Lớp nào không hoạt động, giả định chung nào gây lỗi và hành động khắc phục.
+- Asset and threat being tested.
+- Expected primary and backup layers.
+- Test conditions and modified configurations.
+- Request/response, status, and server decision.
+- Data state before/after.
+- Log/audit events and correlation IDs.
+- Which layer failed, what shared assumption caused it, and remediation actions.
 
-Một test đạt khi hành vi nguy hiểm bị ngăn hoặc tác động được giới hạn theo yêu cầu, trong khi luồng hợp lệ vẫn hoạt động. Nếu mọi request đều bị từ chối, đó không phải bằng chứng kiến trúc tốt; cần test cả trường hợp được phép.
+A test passes when dangerous behavior is prevented or impact is bounded as required, while legitimate flows continue working. Rejecting every request is not proof of good architecture; valid permitted cases must also be tested.
 
-## Lỗi thiết kế thường gặp
+## Common design mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why it is dangerous | How to improve |
 |---|---|---|
-| Chỉ dựa vào frontend | Người dùng có thể gọi API trực tiếp hoặc sửa JavaScript | Thực thi authorization và feature flag ở server |
-| Coi CORS là xác thực | CORS chủ yếu kiểm soát khả năng đọc response trong browser | Xác thực, phân quyền và CSRF độc lập |
-| Chỉ dùng SameSite chống CSRF | Subdomain cùng site hoặc cấu hình cookie có thể tạo đường request | Kết hợp token, Origin/Fetch Metadata và kiểm tra quyền |
-| CSP quá rộng | Script độc hại có thể nằm trong nguồn được phép | Nonce/hash, allowlist hẹp, Trusted Types và encoding |
-| Trusted Types policy nhận mọi chuỗi | Sink vẫn nhận dữ liệu nguy hiểm qua policy | Policy hẹp, sanitizer và test sink |
-| Cookie Domain quá rộng | Subdomain ít tin cậy có thể ảnh hưởng phạm vi cookie | Host-only/`__Host-` khi phù hợp, tách origin |
-| Một service dùng quyền database quá cao | Lỗi API có thể làm lộ nhiều dữ liệu | Least privilege và phân tách service/tenant |
-| Log lưu toàn bộ request | Token, cookie và dữ liệu cá nhân có thể bị lộ | Structured logging, allowlist trường và retention |
-| Không có đường revoke/rollback | Sự cố tiếp tục dù đã sửa code | Chuẩn bị token revoke, kill switch, asset version và runbook |
+| Relying solely on the frontend | Users can call APIs directly or alter JavaScript | Enforce authorization and feature flags on the server |
+| Treating CORS as authentication | CORS primarily governs browser response reads | Authenticate, authorize, and defend CSRF independently |
+| Using only SameSite for CSRF | Same-site subdomains or cookie configs can leave request paths open | Combine tokens, Origin/Fetch Metadata, and permission checks |
+| Overly broad CSP | Malicious scripts may sit inside allowed sources | Nonces/hashes, narrow allowlists, Trusted Types, and encoding |
+| Trusted Types policy accepting any string | Sinks still receive dangerous data through the policy | Narrow policies, sanitizers, and sink testing |
+| Overly broad cookie Domain | Less-trusted subdomains can affect cookie scope | Host-only/`__Host-` when appropriate, isolate origins |
+| Single service with excessive DB privileges | API flaws can expose broad data | Least privilege and service/tenant separation |
+| Logging full requests | Tokens, cookies, and personal data can leak | Structured logging, field allowlists, and retention |
+| Lacking revocation/rollback paths | Incidents persist even after code fixes | Prepare token revocation, kill switches, versioned assets, and runbooks |
 
-## Thực hành
+## Practice
 
-Thiết kế kiến trúc bảo vệ cho một ứng dụng quản lý hồ sơ có frontend, API và một portal đối tác. Ứng dụng dùng session cookie và cho phép portal đọc một endpoint public qua CORS.
+Design a protective architecture for a profile management application featuring a frontend, an API, and a partner portal. The application uses session cookies and allows the portal to read one public endpoint via CORS.
 
-Thực hiện:
+Carry out:
 
-1. Vẽ luồng browser → frontend → API → database và đánh dấu origin/trust boundary.
-2. Liệt kê tài sản: session, hồ sơ, email, bundle và dữ liệu public.
-3. Chọn cookie policy, CORS allowlist, CSRF token và Fetch Metadata policy.
-4. Xác định output encoding, CSP và Trusted Types cho dữ liệu hồ sơ.
-5. Định nghĩa authentication và object-level authorization ở backend.
-6. Bổ sung rate limit, audit log, alert và cơ chế revoke/feature disable.
-7. Lập ma trận test dương tính, âm tính và lớp dự phòng.
-8. Mô phỏng một lớp thất bại trong lab và chứng minh lớp tiếp theo giới hạn được tác động.
+1. Diagram the browser → frontend → API → database flow and mark origins/trust boundaries.
+2. List assets: sessions, profiles, emails, bundles, and public data.
+3. Choose cookie policies, CORS allowlist, CSRF tokens, and Fetch Metadata policies.
+4. Define output encoding, CSP, and Trusted Types for profile data.
+5. Define backend authentication and object-level authorization.
+6. Add rate limiting, audit logging, alerts, and revocation/feature-disable mechanisms.
+7. Build a test matrix covering positive, negative, and fallback layer tests.
+8. Simulate one layer failing in a lab and prove the next layer contains the impact.
 
-Viết báo cáo gồm sơ đồ, giả định tin cậy, kiểm soát chính/phụ, kết quả test, false positive, rủi ro còn lại và chủ sở hữu từng lớp. Dùng origin, tài khoản và dữ liệu giả lập; không thay đổi policy của production.
+Write a report covering diagrams, trust assumptions, primary/secondary controls, test results, false positives, residual risks, and owners for each layer. Use synthetic origins, accounts, and data; never alter production policies.
 
-## Ghi nhớ
+## Key takeaways
 
-- Defense in depth dùng nhiều lớp kiểm soát bổ trợ để một lỗi đơn lẻ không gây mất kiểm soát toàn hệ thống.
-- SOP, CORS, cookie, CSRF, CSP, Trusted Types và authorization giải quyết những vấn đề khác nhau.
-- Kiểm tra quyền và quy tắc nghiệp vụ phải được thực thi ở server, kể cả khi frontend đã ẩn chức năng.
-- Lớp dự phòng cần có giả định độc lập tương đối và được kiểm thử khi lớp chính thất bại.
-- Least privilege, segmentation và feature flag server-side giúp giới hạn blast radius.
-- Monitoring, audit, token revoke và incident response là một phần của kiến trúc bảo vệ.
-- Đánh giá bằng hành vi thực tế, trạng thái dữ liệu và bằng chứng trên cả luồng hợp lệ lẫn luồng bị từ chối.
+- Defense in depth uses multiple complementary control layers so a single flaw does not cause total loss of control.
+- SOP, CORS, cookies, CSRF, CSP, Trusted Types, and authorization solve distinct problems.
+- Permission checks and business rules must be enforced server-side, even when the frontend hides features.
+- Backup layers require relative independence in assumptions and must be tested when primary layers fail.
+- Least privilege, segmentation, and server-side feature flags help limit blast radius.
+- Monitoring, auditing, token revocation, and incident response are integral parts of the protective architecture.
+- Evaluate using actual behavior, data state, and evidence across both permitted and denied flows.

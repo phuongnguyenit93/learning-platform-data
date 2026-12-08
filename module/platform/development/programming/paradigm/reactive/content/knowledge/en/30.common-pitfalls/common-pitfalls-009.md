@@ -1,30 +1,30 @@
-# Đặt phục hồi lỗi sai vị trí làm kết thúc toàn bộ nguồn
+# Placing Error Recovery in the Wrong Scope Terminates the Entire Source
 
-Trong Reactor, một lỗi là tín hiệu kết thúc (*terminal signal*) của publisher. Khi `Flux` phát `onError`, publisher đó không tiếp tục phát các phần tử còn lại. Một lỗi xảy ra khi xử lý một phần tử trong `flatMap` có thể lan ra toàn bộ `Flux` nếu operator phục hồi được đặt ở sai tầng. Khi đó, một bản ghi lỗi có thể làm dừng cả batch, hủy các publisher con đang chạy và khiến những phần tử chưa được xử lý bị bỏ qua.
+In Reactor, an error is a terminal signal of a publisher. When a `Flux` emits `onError`, that publisher does not continue emitting remaining elements. An error occurring while processing one element inside `flatMap` can propagate across the entire `Flux` if the recovery operator is placed at the wrong layer. When that happens, a single bad record can halt the entire batch, cancel running inner publishers, and leave unprocessed elements skipped.
 
-Vấn đề thường gặp là đặt `onErrorResume` ở cuối pipeline trong khi mong muốn chỉ thay thế kết quả của một phần tử. `onErrorResume` ở ngoài `flatMap` nhìn thấy lỗi của toàn bộ chuỗi đã merge; khi nó chuyển sang publisher dự phòng, nguồn ban đầu đã kết thúc. Muốn cô lập lỗi theo từng phần tử, hãy đặt chính sách phục hồi bên trong publisher con được tạo cho phần tử đó.
+A common mistake is placing `onErrorResume` at the end of the pipeline when the goal is only to replace the result of a single element. An `onErrorResume` outside `flatMap` sees the error of the entire merged sequence; by the time it switches to a fallback publisher, the original source has already terminated. To isolate errors per element, place the recovery policy inside the inner publisher created for that element.
 
-Bài học thuộc chương **Lỗi thường gặp** của module `REACTIVE_PROGRAMMING`, nơi người học thực hành các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; đồng thời sử dụng `Mono`, `Flux`, operator, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.
+This lesson belongs to the **Common Pitfalls** chapter of the `REACTIVE_PROGRAMMING` module, where learners practice asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure, while working with `Mono`, `Flux`, operators, schedulers, error handling, and pipeline testing in the Java ecosystem.
 
-## 1. Lỗi là tín hiệu kết thúc của publisher
+## 1. Error Is a Terminal Signal of the Publisher
 
-Reactive Streams định nghĩa ba loại tín hiệu chính từ publisher đến subscriber:
+Reactive Streams defines three main signal types from publisher to subscriber:
 
-- `onNext(value)`: phát một phần tử dữ liệu.
-- `onComplete()`: kết thúc bình thường.
-- `onError(error)`: kết thúc do lỗi.
+- `onNext(value)`: emits a data element.
+- `onComplete()`: normal completion.
+- `onError(error)`: termination due to error.
 
-`onComplete` và `onError` là terminal signal. Sau khi một trong hai tín hiệu này được phát, publisher không được phát thêm `onNext` hoặc terminal signal thứ hai cho subscription đó.
+`onComplete` and `onError` are terminal signals. Once either signal is emitted, the publisher cannot emit any more `onNext` signals or a second terminal signal for that subscription.
 
-Điều này có nghĩa `onErrorResume` không thể yêu cầu publisher cũ tiếp tục từ đúng phần tử kế tiếp sau khi lỗi đã xảy ra. Operator này chuyển sang một publisher thay thế để hoàn thành phần downstream còn lại. Publisher ban đầu vẫn đã kết thúc.
+This means `onErrorResume` cannot tell the old publisher to resume from the very next element after an error occurred. The operator switches to a replacement publisher to finish the remaining downstream work. The original publisher has still terminated.
 
-Với `Mono`, phạm vi lỗi thường là một kết quả. Với `Flux`, phạm vi có thể là toàn bộ chuỗi nhiều phần tử hoặc chỉ một publisher con được tạo cho mỗi phần tử. Vị trí đặt operator quyết định phạm vi nào được phục hồi.
+With `Mono`, the error scope is usually a single result. With `Flux`, the scope may be the entire multi-element sequence or just one inner publisher created per element. Where you place the operator determines which scope recovers.
 
-## 2. Nhầm lẫn phổ biến: phục hồi ở ngoài `flatMap`
+## 2. Common Mistake: Recovering Outside `flatMap`
 
-Giả sử ứng dụng xử lý danh sách mã đơn hàng. Mỗi mã được gửi đến service để tải chi tiết. Một đơn hàng không tồn tại hoặc có dữ liệu không hợp lệ có thể được thay bằng kết quả `Rejected`, trong khi những đơn hàng còn lại vẫn cần xử lý.
+Suppose an application processes a list of order IDs. Each ID is sent to a service to load details. An order that does not exist or has invalid data can be replaced with a `Rejected` result, while the remaining orders still need to be processed.
 
-Đoạn code sau đặt phục hồi ở cuối pipeline:
+The following snippet places recovery at the end of the pipeline:
 
 ```java
 Flux<OrderResult> results = orderIds
@@ -34,20 +34,20 @@ Flux<OrderResult> results = orderIds
     );
 ```
 
-`onErrorResume` đang gắn với `Flux<OrderResult>` sau `flatMap`. Nếu bất kỳ publisher con nào phát lỗi, lỗi đó đi ra khỏi `flatMap` và kết thúc publisher kết quả. Operator phục hồi sau đó nhận lỗi của toàn bộ luồng và chuyển sang `Flux.just(...)`.
+`onErrorResume` is attached to the `Flux<OrderResult>` after `flatMap`. If any inner publisher emits an error, that error exits `flatMap` and terminates the resulting publisher. The recovery operator then receives an error for the whole stream and switches to `Flux.just(...)`.
 
-Hành vi này có thể gây ra các hệ quả:
+This behavior can cause several consequences:
 
-- Các phần tử nguồn chưa được xử lý có thể không được đưa vào mapper nữa.
-- Những publisher con còn hoạt động có thể bị hủy theo chính sách lỗi mặc định của `flatMap`.
-- Kết quả đã phát trước lỗi vẫn có thể đã đến downstream, nhưng publisher dự phòng không khôi phục các phần tử còn thiếu.
-- Kết quả fallback mang ý nghĩa “batch đã chuyển sang nhánh dự phòng”, không phải “chỉ riêng đơn hàng lỗi đã được thay thế”.
+- Unprocessed source elements may never be passed into the mapper.
+- Still-active inner publishers may be cancelled according to `flatMap`'s default error policy.
+- Results emitted before the error may already have reached downstream, yet the fallback publisher does not restore the missing elements.
+- The fallback result carries the meaning "the batch switched to a fallback branch," not "only the failing order was replaced."
 
-Nếu mục tiêu nghiệp vụ là cô lập lỗi từng đơn hàng, đây là vị trí phục hồi sai.
+If the business goal is per-order error isolation, this is the wrong placement for recovery.
 
-## 3. Phục hồi bên trong publisher con
+## 3. Recovering Inside the Inner Publisher
 
-Đặt `onErrorResume` bên trong mapper của `flatMap` để mỗi phần tử có chính sách lỗi riêng:
+Place `onErrorResume` inside the `flatMap` mapper so each element has its own error policy:
 
 ```java
 Flux<OrderResult> results = orderIds
@@ -64,9 +64,9 @@ Flux<OrderResult> results = orderIds
     );
 ```
 
-Mỗi lần mapper chạy, nó tạo một publisher con gắn với một `orderId`. Nếu publisher con đó phát lỗi thuộc nhóm đã chọn, `onErrorResume` thay thế chính publisher con bằng một `Mono` kết quả từ chối. Publisher con hoàn tất bình thường sau fallback, vì vậy `flatMap` có thể tiếp tục tiêu thụ các phần tử khác.
+Each time the mapper runs, it creates an inner publisher tied to one `orderId`. If that inner publisher emits an error matching one of the selected types, `onErrorResume` replaces just that inner publisher with a `Mono` containing the rejection result. The inner publisher completes normally after the fallback, so `flatMap` can continue consuming other elements.
 
-Phạm vi được cô lập như sau:
+The isolated scope looks like this:
 
 ```text
 Flux<OrderId>
@@ -83,11 +83,11 @@ Flux<OrderId>
      +-- order 104: success ------------> Success(104)
 ```
 
-Lỗi của order 102 được chuyển thành kết quả bình thường trong publisher con của nó. Nó không phát `onError` ra khỏi `flatMap`, nên không kết thúc toàn bộ luồng kết quả.
+Order 102's error is converted into a normal result inside its own inner publisher. It does not emit `onError` out of `flatMap`, so it does not terminate the entire result stream.
 
-### Chọn `flatMap` hay `concatMap`
+### Choosing `flatMap` or `concatMap`
 
-Ví dụ dùng `flatMap` để xử lý đồng thời tối đa tám đơn hàng. Thứ tự kết quả không được bảo đảm giống thứ tự đầu vào vì publisher con hoàn tất độc lập. Nếu nghiệp vụ yêu cầu giữ thứ tự, dùng `concatMap` để xử lý tuần tự hoặc `flatMapSequential` để chạy đồng thời nhưng phát kết quả theo thứ tự nguồn.
+The example uses `flatMap` to process up to eight orders concurrently. Output order is not guaranteed to match input order because inner publishers finish independently. If business rules require preserving order, use `concatMap` for sequential processing or `flatMapSequential` to run concurrently while emitting results in source order.
 
 ```java
 Flux<OrderResult> orderedResults = orderIds
@@ -99,24 +99,24 @@ Flux<OrderResult> orderedResults = orderIds
     );
 ```
 
-Điểm quyết định vị trí phục hồi không phụ thuộc vào operator merge được chọn: lỗi cần được xử lý bên trong publisher con trước khi nó thoát ra ranh giới kết hợp.
+The decision of where to place recovery does not depend on which flattening operator is chosen: errors must be handled inside the inner publisher before escaping the composition boundary.
 
-## 4. So sánh hai vị trí phục hồi
+## 4. Comparing the Two Recovery Positions
 
-| Cấu trúc | Phạm vi `onErrorResume` | Hành vi khi một phần tử lỗi |
+| Structure | `onErrorResume` Scope | Behavior When One Element Errors |
 |---|---|---|
-| `source.flatMap(this::process).onErrorResume(...)` | Toàn bộ luồng sau `flatMap`. | Publisher kết quả kết thúc lỗi; fallback thay thế phần còn lại của luồng. |
-| `source.flatMap(item -> process(item).onErrorResume(...))` | Publisher con của từng phần tử. | Chỉ publisher con lỗi được thay thế; luồng ngoài có thể tiếp tục. |
-| `source.concatMap(item -> process(item).onErrorResume(...))` | Publisher con của từng phần tử, xử lý tuần tự. | Phục hồi phần tử hiện tại rồi tiếp tục phần tử kế tiếp. |
-| `source.onErrorResume(...)` | Nguồn `source` trước các bước sau. | Lỗi của chính nguồn được thay bằng publisher khác; không khôi phục subscription nguồn cũ. |
+| `source.flatMap(this::process).onErrorResume(...)` | Entire stream after `flatMap`. | Resulting publisher terminates with error; fallback replaces the rest of the stream. |
+| `source.flatMap(item -> process(item).onErrorResume(...))` | Inner publisher of each element. | Only the failing inner publisher is replaced; outer stream can continue. |
+| `source.concatMap(item -> process(item).onErrorResume(...))` | Inner publisher of each element, processed sequentially. | Recovers current element and proceeds to the next element. |
+| `source.onErrorResume(...)` | Upstream `source` before subsequent steps. | Error of the source itself is replaced by another publisher; does not revive the old source subscription. |
 
-Đọc pipeline từ trong ra ngoài và xác định publisher nào sở hữu lỗi. Hỏi rõ: lỗi này có nghĩa toàn bộ use case thất bại, hay chỉ một phần tử không xử lý được? Chính sách phải được đặt tại ranh giới tương ứng.
+Read the pipeline from the inside out and determine which publisher owns the error. Ask explicitly: does this error mean the entire use case failed, or only that one element could not be processed? The policy must be placed at the corresponding boundary.
 
-## 5. Lỗi của nguồn và lỗi của từng phần tử là hai phạm vi khác nhau
+## 5. Source Errors and Per-Element Errors Are Two Distinct Scopes
 
-Đặt phục hồi trong publisher con chỉ bắt được lỗi phát ra từ publisher con. Nó không tự bắt lỗi của nguồn ngoài trước khi mapper được gọi.
+Placing recovery inside the inner publisher only catches errors emitted by the inner publisher. It does not automatically catch errors from the outer source before the mapper is called.
 
-Ví dụ nguồn đọc từ broker có thể lỗi kết nối trước khi phát phần tử mới. Lỗi đó là lỗi của `source`, không gắn với một `orderId` cụ thể:
+For example, a source reading from a broker may suffer a connection failure before emitting the next element. That error belongs to `source`, not to a specific `orderId`:
 
 ```java
 Flux<OrderResult> results = orderIds
@@ -128,32 +128,32 @@ Flux<OrderResult> results = orderIds
     );
 ```
 
-Ở đây có hai chính sách riêng:
+Here there are two separate policies:
 
-- `onErrorResume` bên trong `flatMap` xử lý lỗi của một lần `processOne`.
-- `onErrorResume` bên ngoài xử lý lỗi của nguồn hoặc lỗi không được phục hồi thoát ra từ các nhánh con.
+- The `onErrorResume` inside `flatMap` handles failures of a single `processOne`.
+- The outer `onErrorResume` handles errors from the source or unrecovered errors escaping inner branches.
 
-Việc có cả hai tầng không sai nếu chúng có ý nghĩa nghiệp vụ rõ ràng. Sai lầm nằm ở việc mong operator bên ngoài phục hồi một phần tử riêng lẻ trong khi nó chỉ nhìn thấy lỗi của toàn publisher.
+Having both layers is not wrong if they carry clear business meaning. The mistake is expecting the outer operator to recover an individual element when it only sees an error for the entire publisher.
 
-Một nguồn có thể phát vài phần tử rồi mới lỗi. Fallback bên ngoài sẽ thay phần còn lại sau thời điểm lỗi; nó không tự tạo lại nguồn ban đầu hoặc tiếp tục từ offset vừa dừng. Nếu cần resume từ checkpoint, hãy lưu checkpoint và tạo publisher mới bắt đầu từ vị trí đó.
+A source can emit several elements before failing. An outer fallback replaces the remainder after the failure point; it does not recreate the original source or resume from the offset where it stopped. If resuming from a checkpoint is required, persist the checkpoint and create a new publisher starting from that position.
 
-## 6. Lỗi đồng bộ khi tạo publisher con
+## 6. Synchronous Errors When Constructing the Inner Publisher
 
-Một mapper của `flatMap` có thể ném exception ngay trong lúc tạo publisher, trước khi trả về publisher con. Reactor bắt exception từ mapper và chuyển thành lỗi của operator `flatMap`. Một `onErrorResume` được gắn trên publisher con chỉ tồn tại nếu mapper đã trả publisher đó.
+A `flatMap` mapper can throw an exception right while constructing the publisher, before returning the inner publisher. Reactor catches exceptions thrown by the mapper and turns them into an error of the `flatMap` operator itself. An `onErrorResume` attached to the inner publisher only exists if the mapper actually returned that publisher.
 
-Ví dụ dễ bỏ sót:
+An easily missed example:
 
 ```java
 Flux<Result> results = inputs.flatMap(input -> {
-    validateShape(input); // Có thể ném exception ngay tại đây.
+    validateShape(input); // May throw an exception right here.
     return remoteService.process(input)
         .onErrorResume(this::recoverRemoteFailure);
 });
 ```
 
-Nếu `validateShape` ném exception, biểu thức trả publisher con chưa được tạo; `onErrorResume` bên trong không thể bắt lỗi đó.
+If `validateShape` throws an exception, the expression returning the inner publisher has not even been evaluated; the inner `onErrorResume` cannot catch that error.
 
-Nếu cần chuyển cả bước tạo publisher và lời gọi xử lý vào cùng phạm vi phục hồi, dùng `Mono.defer` hoặc `Flux.defer`:
+If you need both publisher construction and the processing call inside the same recovery scope, use `Mono.defer` or `Flux.defer`:
 
 ```java
 Flux<Result> results = inputs.flatMap(input ->
@@ -165,30 +165,30 @@ Flux<Result> results = inputs.flatMap(input ->
 );
 ```
 
-Supplier của `defer` chạy khi publisher con được subscribe. Exception đồng bộ từ `validateShape` được chuyển thành `onError` của publisher con và có thể được xử lý bởi `onErrorResume` cùng tầng.
+The `defer` supplier runs when the inner publisher is subscribed. A synchronous exception from `validateShape` is converted into an `onError` on the inner publisher and can be handled by `onErrorResume` at the same level.
 
-Không bọc mọi mapper bằng `defer` một cách máy móc. Dùng nó khi có logic có thể ném lỗi trong lúc tạo publisher và bạn muốn lỗi đó thuộc về phạm vi từng phần tử.
+Do not wrap every mapper mechanically in `defer`. Use it when logic can throw during publisher creation and you want that error scoped to the individual element.
 
-## 7. `onErrorResume`, `onErrorReturn`, `onErrorComplete` và `onErrorMap`
+## 7. `onErrorResume`, `onErrorReturn`, `onErrorComplete`, and `onErrorMap`
 
-Các operator xử lý lỗi có ngữ nghĩa khác nhau. Chọn theo kết quả mà downstream cần nhận.
+Error-handling operators have different semantics. Choose according to what downstream needs to receive.
 
-| Operator | Tác dụng | Lỗi có còn đi xuống downstream không? |
+| Operator | Effect | Does the Error Still Travel Downstream? |
 |---|---|---|
-| `onErrorResume` | Chuyển sang publisher thay thế. | Không nếu publisher thay thế hoàn tất bình thường; lỗi mới từ fallback vẫn có thể đi xuống. |
-| `onErrorReturn` | Phát một giá trị fallback rồi hoàn tất. | Không nếu fallback được phát thành công. |
-| `onErrorComplete` | Chuyển lỗi thành hoàn tất rỗng. | Không; downstream chỉ thấy complete. |
-| `onErrorMap` | Chuyển loại exception. | Có; vẫn là terminal error. |
-| `doOnError` | Quan sát lỗi để log/metric. | Có; lỗi tiếp tục đi xuống. |
+| `onErrorResume` | Switches to a replacement publisher. | No if the replacement publisher completes normally; new errors from the fallback can still travel downstream. |
+| `onErrorReturn` | Emits a fallback value and completes. | No if the fallback value is emitted successfully. |
+| `onErrorComplete` | Converts the error into an empty completion. | No; downstream only sees complete. |
+| `onErrorMap` | Transforms the exception type. | Yes; remains a terminal error. |
+| `doOnError` | Observes the error for logging/metrics. | Yes; the error continues downstream. |
 
-Ví dụ fallback giá trị đơn giản:
+Simple value fallback example:
 
 ```java
 Mono<Profile> profile = profileClient.findById(id)
     .onErrorReturn(Profile.anonymous());
 ```
 
-Ví dụ chuyển lỗi kỹ thuật thành lỗi ứng dụng:
+Example mapping a technical error to an application error:
 
 ```java
 Mono<Profile> profile = profileClient.findById(id)
@@ -196,19 +196,19 @@ Mono<Profile> profile = profileClient.findById(id)
         error -> new ProfileServiceUnavailableException(id, error));
 ```
 
-`onErrorMap` không phục hồi publisher. Nó thay exception rồi vẫn phát `onError`. Nếu đặt `onErrorMap` trong publisher con mà không có operator phục hồi tiếp theo, lỗi vẫn thoát ra `flatMap` và có thể kết thúc luồng ngoài.
+`onErrorMap` does not recover the publisher. It swaps the exception and still emits `onError`. If you put `onErrorMap` inside an inner publisher without a subsequent recovery operator, the error still escapes `flatMap` and can terminate the outer stream.
 
-### `onErrorComplete` bên trong và bên ngoài cũng khác nhau
+### Inner vs. Outer `onErrorComplete` Also Differ
 
-Nếu đặt `onErrorComplete` bên trong publisher con, lỗi của phần tử đó được chuyển thành complete cho publisher con. `flatMap` có thể tiếp tục với phần tử khác, nhưng downstream không nhận được kết quả cho phần tử lỗi.
+If placed inside the inner publisher, the element's error is turned into completion for that inner publisher. `flatMap` can continue with other elements, though downstream receives no output for the failing element.
 
-Nếu đặt `onErrorComplete` sau `flatMap`, lỗi của toàn bộ luồng được chuyển thành complete; phần tử nguồn còn lại không được tự động xử lý tiếp.
+If placed after `flatMap`, the entire stream's error is turned into completion; remaining source elements are not automatically processed.
 
-Chỉ bỏ qua lỗi khi nghiệp vụ cho phép. Với batch cần báo cáo từng phần tử, một kết quả `Rejected` thường tốt hơn việc im lặng bỏ mất phần tử.
+Only ignore errors when business rules permit it. For batches requiring per-element reporting, a `Rejected` result is usually better than silently dropping the element.
 
-## 8. `doOnError` chỉ quan sát, không phục hồi
+## 8. `doOnError` Only Observes; It Does Not Recover
 
-`doOnError` phù hợp để ghi log, tăng metric hoặc ghi nhận chẩn đoán. Nó không thay thế lỗi bằng kết quả khác:
+`doOnError` is suitable for logging, incrementing metrics, or recording diagnostics. It does not replace the error with another result:
 
 ```java
 Flux<Result> results = source
@@ -216,9 +216,9 @@ Flux<Result> results = source
     .doOnError(error -> log.error("Batch failed", error));
 ```
 
-Nếu `process` phát lỗi, `doOnError` chạy callback rồi lỗi tiếp tục xuống subscriber. Luồng vẫn kết thúc lỗi.
+If `process` emits an error, `doOnError` runs the callback and then the error continues to the subscriber. The stream still terminates with an error.
 
-Để log lỗi từng phần tử mà vẫn tiếp tục, đặt callback trong publisher con:
+To log per-element errors while continuing, put the callback inside the inner publisher:
 
 ```java
 Flux<Result> results = source.flatMap(item ->
@@ -232,21 +232,21 @@ Flux<Result> results = source.flatMap(item ->
 );
 ```
 
-Không ghi payload nhạy cảm hoặc dữ liệu cá nhân vào log. Dùng ID tương quan có kiểm soát và metric có cardinality phù hợp.
+Do not log sensitive payloads or personal data. Use controlled correlation IDs and metrics with bounded cardinality.
 
-## 9. `onErrorContinue` không phải giải pháp mặc định
+## 9. `onErrorContinue` Is Not a Safe Default Solution
 
-`onErrorContinue` có vẻ hấp dẫn vì tên gọi gợi ý bỏ qua phần tử lỗi và tiếp tục. Tuy nhiên, operator này có ngữ nghĩa phụ thuộc vào operator upstream hỗ trợ chế độ continue, và lỗi có thể được xử lý tại một điểm khác với nơi đặt nó. Nó không phải một cơ chế tổng quát để biến mọi lỗi trong pipeline thành lỗi từng phần tử.
+`onErrorContinue` looks tempting because its name suggests skipping failing elements and continuing. However, this operator has semantics that depend on upstream operators supporting continue mode, and errors can be handled at a different point than where the operator is placed. It is not a general mechanism for turning any pipeline failure into a per-element failure.
 
-Những rủi ro khi dùng `onErrorContinue` như chính sách mặc định:
+Risks of using `onErrorContinue` as a default policy:
 
-- Không phải mọi publisher hoặc operator đều hỗ trợ hành vi continue giống nhau.
-- Side effect có thể đã xảy ra một phần trước khi lỗi được phát.
-- Việc bỏ qua phần tử có thể làm mất dấu vết nghiệp vụ nếu không ghi nhận rõ.
-- Người đọc khó xác định chính xác phần tử nào bị bỏ và ở operator nào.
-- Lỗi từ nguồn hoặc một số lỗi terminal không thể được hiểu đơn giản như lỗi mapping của một phần tử.
+- Not all publishers or operators support continue behavior identically.
+- Side effects may already have occurred partially before the error was emitted.
+- Dropping an element can lose business auditability if not recorded explicitly.
+- Readers struggle to determine precisely which element was dropped and in which operator.
+- Source errors or certain terminal errors cannot simply be treated as a single-element mapping error.
 
-Với batch nghiệp vụ, cách rõ ràng hơn thường là đặt `onErrorResume` trong publisher con và trả về một kiểu kết quả biểu diễn thành công/thất bại:
+For business batches, a clearer approach is placing `onErrorResume` inside the inner publisher and returning a result type representing success/failure:
 
 ```java
 Flux<ItemOutcome> outcomes = items.flatMap(item ->
@@ -259,11 +259,11 @@ Flux<ItemOutcome> outcomes = items.flatMap(item ->
 );
 ```
 
-Kết quả thất bại trở thành dữ liệu có cấu trúc. Caller có thể đếm, lưu báo cáo, gửi lại các item được phép retry hoặc đưa lỗi vĩnh viễn vào DLQ.
+Failure outcomes become structured data. The caller can count them, store reports, resubmit retryable items, or send permanent failures to a DLQ.
 
-## 10. Khi nào dùng `flatMapDelayError`?
+## 10. When to Use `flatMapDelayError`
 
-Reactor có các operator trì hoãn phát lỗi như `flatMapDelayError`. Chúng cho phép các publisher con còn lại tiếp tục một phần công việc trước khi lỗi được truyền xuống downstream.
+Reactor provides error-delaying operators such as `flatMapDelayError`. They allow remaining inner publishers to continue some of their work before the error is propagated downstream.
 
 ```java
 Flux<Result> results = source.flatMapDelayError(
@@ -273,20 +273,20 @@ Flux<Result> results = source.flatMapDelayError(
 );
 ```
 
-Đây là chính sách khác với phục hồi lỗi từng phần tử:
+This is a different policy from per-element recovery:
 
-- `flatMapDelayError` trì hoãn việc phát terminal error trong khi các publisher con còn lại được phép hoàn tất theo semantics của operator.
-- Cuối cùng downstream vẫn nhận lỗi nếu có lỗi được giữ lại.
-- Nó không tự chuyển từng lỗi thành `Result.failure`.
-- Nó không bảo đảm nguồn vô hạn sẽ kết thúc để lỗi được phát.
+- `flatMapDelayError` delays emitting the terminal error while letting remaining inner publishers complete according to the operator's semantics.
+- Eventually downstream still receives an error if any errors were retained.
+- It does not automatically turn each error into `Result.failure`.
+- It does not guarantee an infinite source will end so the delayed error can be emitted.
 
-Dùng delay-error khi batch cần cho các công việc đang hoạt động có cơ hội hoàn tất trước khi báo lỗi tổng hợp. Dùng `onErrorResume` bên trong publisher con khi nghiệp vụ cần một kết quả riêng cho từng phần tử và muốn luồng ngoài hoàn tất bình thường.
+Use delay-error when a batch should give in-flight tasks a chance to finish before reporting a composite error. Use `onErrorResume` inside the inner publisher when business logic requires an individual outcome per element and expects the outer stream to complete normally.
 
-## 11. Đặt retry đúng phạm vi
+## 11. Scoping Retries Properly
 
-Retry cũng chịu ảnh hưởng của vị trí operator. Nếu đặt retry sau `flatMap`, lỗi của một publisher con có thể khiến toàn bộ nguồn được đăng ký lại. Với nguồn cold, các phần tử đã xử lý trước đó có thể được phát lại và tạo side effect trùng.
+Retry is also affected by operator placement. If retry is placed after `flatMap`, one inner publisher failing can cause the entire source to be re-subscribed. With cold sources, previously processed elements may be re-emitted and duplicate side effects.
 
-Không nên:
+Avoid:
 
 ```java
 Flux<Receipt> receipts = orderIds
@@ -294,9 +294,9 @@ Flux<Receipt> receipts = orderIds
     .retryWhen(Retry.max(2));
 ```
 
-Khi một publisher con lỗi, retry ở ngoài có thể đăng ký lại toàn bộ chuỗi nguồn. Nếu `createReceipt` đã ghi dữ liệu cho một số đơn hàng trước đó, những đơn hàng đó có thể được xử lý lại.
+When one inner publisher errors, an outer retry can re-subscribe to the whole source chain. If `createReceipt` already wrote data for earlier orders, those orders may be processed again.
 
-Nếu chỉ muốn retry thao tác của một phần tử, đặt retry bên trong publisher con:
+If you only want to retry a single element's operation, place retry inside the inner publisher:
 
 ```java
 Flux<Receipt> receipts = orderIds.flatMap(orderId ->
@@ -312,11 +312,11 @@ Flux<Receipt> receipts = orderIds.flatMap(orderId ->
 );
 ```
 
-Retry trong inner publisher chỉ đăng ký lại thao tác cho `orderId` đó. Tuy nhiên, nếu thao tác ghi đã thành công ở server nhưng response bị mất, retry vẫn có thể lặp side effect. Hãy dùng idempotency key hoặc thao tác vốn lũy đẳng.
+Retry inside the inner publisher re-subscribes only the operation for that `orderId`. Still, if the write already succeeded on the server while the response was lost, retry can repeat the side effect. Use idempotency keys or naturally idempotent operations.
 
-## 12. Không để fallback che giấu lỗi của chính fallback
+## 12. Do Not Let a Fallback Hide Errors of the Fallback Itself
 
-`onErrorResume` thay publisher lỗi bằng publisher mới. Nếu publisher fallback cũng lỗi, lỗi mới sẽ đi xuống downstream:
+`onErrorResume` replaces the failing publisher with a new one. If the fallback publisher also errors, the new error travels downstream:
 
 ```java
 Mono<Report> report = reportService.load(id)
@@ -325,21 +325,21 @@ Mono<Report> report = reportService.load(id)
     );
 ```
 
-Nếu `cache.load` phát lỗi, toàn bộ publisher `report` vẫn kết thúc lỗi. Không nên giả định có fallback đồng nghĩa mọi lỗi đã được phục hồi.
+If `cache.load` emits an error, the entire `report` publisher still terminates with an error. Never assume having a fallback means every error is recovered.
 
-Nếu cần phân biệt lỗi chính và lỗi fallback, có thể ánh xạ lỗi fallback thành một exception mang cả hai nguyên nhân hoặc ghi nhận lỗi gốc trước khi chuyển nhánh. Tránh lồng nhiều `onErrorResume` không có phân loại rõ ràng, vì điều đó làm mất khả năng hiểu nguồn lỗi.
+If you need to distinguish primary errors from fallback errors, you can map the fallback error into an exception carrying both causes or record the original error before switching branches. Avoid chaining multiple untyped `onErrorResume` operators, as that obscures where errors originated.
 
-Với publisher con, nếu fallback cho một item lỗi thì vẫn cần quyết định trường hợp audit hoặc ghi DLQ cũng lỗi. Có thể để lỗi audit thoát ra để dừng batch vì không thể bảo đảm ghi nhận thất bại; hoặc có một kênh vận hành khác để ghi nhận. Quyết định này phải phản ánh yêu cầu dữ liệu, không chỉ nhằm làm pipeline luôn xanh.
+For inner publishers, if a fallback for a failing item fails, you must still decide whether an audit or DLQ write failure should stop the batch—because the failure could not be durably recorded—or go to a separate operational channel. That decision must reflect data guarantees rather than merely keeping the pipeline green.
 
-## 13. Kiểu kết quả cho batch xử lý một phần
+## 13. Result Types for Partial-Failure Batches
 
-Một batch thường có ba loại kết quả:
+A batch typically has three outcome categories:
 
-1. Thành công: phần tử được xử lý và có giá trị đầu ra.
-2. Thất bại nghiệp vụ: phần tử không hợp lệ hoặc không được phép xử lý; cần ghi nhận nhưng không nhất thiết dừng batch.
-3. Thất bại hạ tầng: database/broker/service không khả dụng; có thể cần dừng batch, retry hoặc để hệ thống chạy lại từ checkpoint.
+1. Success: the element was processed and has an output value.
+2. Business failure: the element is invalid or disallowed; it must be recorded without necessarily stopping the batch.
+3. Infrastructure failure: database/broker/service unavailable; may require halting the batch, retrying, or letting the system resume from a checkpoint.
 
-Không nên gom tất cả vào một fallback rỗng. Hãy dùng kiểu kết quả rõ ràng:
+Do not collapse all of them into an empty fallback. Use an explicit result type:
 
 ```java
 sealed interface ItemOutcome {
@@ -354,7 +354,7 @@ sealed interface ItemOutcome {
 }
 ```
 
-Pipeline có thể xử lý lỗi nghiệp vụ thành `Rejected`, lỗi tạm thời đã retry hết thành `Deferred`, còn lỗi nghiêm trọng như nguồn bị mất kết nối có thể để phát ra ngoài để batch coordinator quyết định dừng:
+The pipeline can turn business errors into `Rejected`, exhausted transient errors into `Deferred`, and let severe failures such as a disconnected source propagate outward so the batch coordinator can decide to stop:
 
 ```java
 Flux<ItemOutcome> outcomes = items.flatMap(item ->
@@ -370,13 +370,13 @@ Flux<ItemOutcome> outcomes = items.flatMap(item ->
 );
 ```
 
-Ví dụ chỉ chuyển hai loại lỗi đã xác định thành dữ liệu. Những lỗi khác tiếp tục là terminal error và có thể kết thúc batch. Không nên bắt `Throwable` hoặc `Exception` chung rồi chuyển thành `Rejected`, vì lỗi lập trình và lỗi hệ thống nghiêm trọng có thể bị che giấu.
+This example converts only two explicitly identified error types into data. Other errors remain terminal errors and can end the batch. Avoid catching `Throwable` or generic `Exception` and turning it into `Rejected`, because programming bugs and severe system failures can be masked.
 
-## 14. Kiểm thử sự khác biệt bằng `StepVerifier`
+## 14. Testing the Difference with `StepVerifier`
 
-Kiểm thử là cách tốt để chứng minh phạm vi phục hồi đúng như mong muốn. Dùng `concatMap` trong ví dụ để thứ tự phát kết quả xác định, giúp test không phụ thuộc tốc độ hoàn tất publisher con.
+Testing is a reliable way to prove recovery scope matches intent. Use `concatMap` in deterministic examples so emission order does not depend on inner publisher completion speed.
 
-### Test phục hồi sai ở ngoài `flatMap`
+### Test Incorrect Recovery Outside `flatMap`
 
 ```java
 Flux<Integer> process(int value) {
@@ -395,9 +395,9 @@ StepVerifier.create(batch)
     .verifyComplete();
 ```
 
-Publisher nguồn đã phát phần tử 1. Khi phần tử 2 lỗi, `concatMap` phát lỗi ra ngoài và không xử lý phần tử 3. `onErrorResume` ngoài thay phần còn lại bằng `-1`. Test thể hiện rõ rằng phần tử 3 không được tự động tiếp tục.
+The source publisher emitted element 1. When element 2 failed, `concatMap` emitted an error outward and did not process element 3. The outer `onErrorResume` replaced the remainder with `-1`. The test clearly demonstrates that element 3 does not automatically continue.
 
-### Test phục hồi đúng bên trong publisher con
+### Test Correct Recovery Inside the Inner Publisher
 
 ```java
 Flux<Integer> batch = Flux.just(1, 2, 3)
@@ -410,9 +410,9 @@ StepVerifier.create(batch)
     .verifyComplete();
 ```
 
-Publisher con của phần tử 2 chuyển lỗi thành `-2` và hoàn tất. `concatMap` tiếp tục subscribe publisher con của phần tử 3. Test chứng minh chính sách phục hồi được áp dụng cho từng item.
+Element 2's inner publisher converts its error into `-2` and completes. `concatMap` proceeds to subscribe to element 3's inner publisher. The test proves recovery is applied per item.
 
-### Test lỗi nguồn vẫn có thể kết thúc luồng ngoài
+### Test That Source Errors Still Terminate the Outer Stream
 
 ```java
 Flux<Integer> source = Flux.concat(
@@ -430,11 +430,11 @@ StepVerifier.create(batch)
     .verify();
 ```
 
-Phục hồi bên trong mapper không bắt được lỗi của nguồn xảy ra sau các phần tử đã phát. Nếu muốn xử lý lỗi nguồn, cần một chính sách riêng ở tầng nguồn hoặc tầng coordinator.
+Recovery inside the mapper does not catch a source error occurring after emitted elements. If you want to handle source errors, you need a separate policy at the source or coordinator layer.
 
-## 15. Kiểm thử publisher con chạy đồng thời
+## 15. Testing Concurrent Inner Publishers
 
-Với `flatMap`, thứ tự kết quả không xác định. Không nên viết test giả định phần tử nào hoàn tất trước nếu thời gian inner publisher khác nhau. Hãy kiểm tra tập kết quả hoặc dùng `collectList()` rồi sắp xếp trong test khi thứ tự không thuộc hợp đồng.
+With `flatMap`, result order is non-deterministic. Do not write tests assuming which element finishes first when inner publisher durations differ. Check the result set or use `collectList()` and sort in the test when order is not part of the contract.
 
 ```java
 Flux<ItemOutcome> outcomes = items.flatMap(item ->
@@ -457,79 +457,79 @@ StepVerifier.create(outcomes.collectList())
     .verifyComplete();
 ```
 
-Đoạn mã dùng các factory/accessor minh họa của `ItemOutcome`; điều chỉnh theo kiểu kết quả thực tế. Test nên xác minh mọi item có một outcome tương ứng và không có item bị mất âm thầm.
+This snippet uses illustrative factories/accessors on `ItemOutcome`; adjust to match your actual result type. Tests should verify every item has a corresponding outcome and no item is silently lost.
 
-Các trường hợp nên có trong suite:
+Cases to include in the suite:
 
-- Một publisher con lỗi nghiệp vụ và được thay bằng outcome thất bại.
-- Một publisher con lỗi hạ tầng không được phục hồi và làm batch kết thúc theo chính sách.
-- Publisher fallback cũng lỗi; lỗi fallback phải được quan sát.
-- Lỗi đồng bộ trong mapper được bọc bằng `defer` và phục hồi đúng phạm vi.
-- Lỗi nguồn ngoài không bị nhầm thành lỗi của item.
-- Retry chỉ lặp publisher con tương ứng, không phát lại side effect của các item trước.
-- Cancellation từ downstream được truyền đến các publisher con đang chạy.
-- Số publisher con đồng thời không vượt giới hạn đã cấu hình.
+- An inner publisher hits a business failure and is replaced with a failure outcome.
+- An inner publisher hits an unrecovered infrastructure failure and ends the batch per policy.
+- The fallback publisher also fails; the fallback error must be observable.
+- A synchronous error in the mapper is wrapped with `defer` and recovered at the right scope.
+- An outer source error is not mistaken for an item error.
+- Retry repeats only the corresponding inner publisher without replaying side effects of earlier items.
+- Downstream cancellation propagates to active inner publishers.
+- Concurrent inner publishers do not exceed the configured bound.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common Design Pitfalls
 
-### Dùng một fallback chung cho toàn batch
+### Using One Shared Fallback for the Whole Batch
 
-Một `onErrorResume` cuối pipeline biến lỗi của một item thành fallback cấp batch. Caller mất thông tin item nào lỗi và các item còn lại có thể chưa được xử lý. Hãy dùng outcome theo item khi batch cần tiếp tục.
+An `onErrorResume` at the end of the pipeline turns a single item's failure into a batch-level fallback. The caller loses visibility into which item failed, and remaining items may go unprocessed. Use per-item outcomes when the batch must continue.
 
-### Bắt mọi exception rồi trả `Mono.empty()`
+### Catching Every Exception and Returning `Mono.empty()`
 
-Điều này biến lỗi lập trình, lỗi hạ tầng và lỗi nghiệp vụ thành trường hợp không có dữ liệu. Hãy bắt các loại lỗi có ý nghĩa cụ thể và ghi nhận đầy đủ.
+This turns programming bugs, infrastructure outages, and business errors into missing data. Catch specific meaningful exception types and record failures completely.
 
-### Nghĩ `doOnError` sẽ làm luồng tiếp tục
+### Assuming `doOnError` Keeps the Stream Going
 
-`doOnError` chỉ quan sát. Nếu cần phục hồi, dùng `onErrorResume`, `onErrorReturn` hoặc một operator có ngữ nghĩa tương ứng.
+`doOnError` only observes. If recovery is needed, use `onErrorResume`, `onErrorReturn`, or an operator with matching semantics.
 
-### Dùng `onErrorContinue` để bỏ qua mọi lỗi
+### Using `onErrorContinue` to Skip All Errors
 
-Hành vi phụ thuộc operator và có thể che giấu lỗi. Với xử lý theo item, biểu diễn lỗi thành outcome trong publisher con sẽ rõ ràng hơn.
+Behavior depends on upstream operators and can mask bugs. For per-item processing, modeling errors as explicit outcomes inside the inner publisher is clearer.
 
-### Đặt retry ngoài toàn bộ batch
+### Placing Retry Outside the Whole Batch
 
-Nguồn có thể bị đăng ký lại và các item đã xử lý có thể được phát lại. Đặt retry trong publisher con nếu chỉ thao tác item đó cần được thử lại, đồng thời bảo vệ side effect bằng idempotency.
+The source can be re-subscribed and already-processed items can be re-emitted. Place retry inside the inner publisher when only that item's operation should be retried, and protect side effects with idempotency.
 
-### Quên lỗi từ fallback hoặc audit
+### Forgetting Errors from Fallbacks or Audits
 
-Một nhánh phục hồi cũng có thể thất bại. Quyết định rõ lỗi audit/DLQ có được phép làm dừng batch hay cần một kênh ghi nhận riêng.
+A recovery branch can also fail. Explicitly decide whether audit/DLQ errors may halt the batch or require a separate recording channel.
 
-### Không phân biệt lỗi nguồn với lỗi item
+### Failing to Distinguish Source Errors from Item Errors
 
-Lỗi broker, lỗi đọc file hoặc lỗi truy vấn nguồn có thể xảy ra ngoài mapper. Cần một chính sách riêng cho lifecycle của nguồn và checkpoint.
+Broker failures, file read errors, or source query errors can occur outside the mapper. A separate policy is needed for source lifecycle and checkpointing.
 
-## 17. Quy trình xác định vị trí phục hồi
+## 17. Workflow for Locating the Right Recovery Scope
 
-Khi một luồng dừng sớm, hãy lần theo publisher sở hữu lỗi:
+When a stream stops prematurely, trace which publisher owns the error:
 
-1. Xác định operator đầu tiên phát `onError`.
-2. Xác định lỗi phát ra từ nguồn ngoài, mapper, publisher con hay operator downstream.
-3. Xác định phạm vi nghiệp vụ cần phục hồi: một giá trị, một item, một partition hay toàn batch.
-4. Đặt operator phục hồi bên trong publisher tương ứng với phạm vi đó.
-5. Chỉ chuyển lỗi đã phân loại thành fallback; để lỗi không thể phục hồi đi xuống tầng coordinator.
-6. Nếu retry, đặt nó quanh thao tác cần thử lại và bảo vệ side effect lặp.
-7. Kiểm thử bằng `StepVerifier` cả trường hợp item lỗi, lỗi nguồn và lỗi fallback.
-8. Kiểm tra cancellation, concurrency và việc ghi nhận item thất bại.
+1. Identify the first operator that emits `onError`.
+2. Determine whether the error comes from the outer source, the mapper, an inner publisher, or a downstream operator.
+3. Determine the business recovery scope: one value, one item, one partition, or the whole batch.
+4. Place the recovery operator inside the publisher corresponding to that scope.
+5. Convert only classified errors into fallbacks; let unrecoverable errors reach the coordinator layer.
+6. If retrying, place retry around the retryable operation and guard against duplicate side effects.
+7. Test item failures, source failures, and fallback failures with `StepVerifier`.
+8. Check cancellation, concurrency, and failure recording.
 
-Một câu hỏi hữu ích khi đọc pipeline là: “Nếu publisher này phát `onError`, phần nào của luồng đã kết thúc?” Trả lời được câu hỏi đó sẽ giúp đặt `onErrorResume` và `retryWhen` đúng phạm vi, tránh biến một lỗi cục bộ thành lỗi của toàn batch.
+A helpful question when reading a pipeline is: "If this publisher emits `onError`, which part of the stream has already terminated?" Answering that question guides placing `onErrorResume` and `retryWhen` in the right scope, avoiding turning a local failure into a failure of the entire batch.
 
-## 18. Checklist phục hồi lỗi theo đúng phạm vi
+## 18. Checklist for Properly Scoped Error Recovery
 
-- Hiểu `onError` là terminal signal của publisher hiện tại.
-- Không kỳ vọng `onErrorResume` bên ngoài `flatMap` tiếp tục nguồn đã kết thúc.
-- Đặt `onErrorResume` trong publisher con khi muốn cô lập lỗi từng phần tử.
-- Dùng `Mono.defer`/`Flux.defer` nếu logic tạo publisher có thể ném lỗi đồng bộ và cần được phục hồi theo item.
-- Xử lý lỗi của nguồn ngoài ở một tầng riêng.
-- Chọn `concatMap`, `flatMap` hoặc `flatMapSequential` theo yêu cầu thứ tự và concurrency.
-- Phân biệt phục hồi bằng fallback với chuyển đổi exception bằng `onErrorMap`.
-- Dùng `doOnError` để quan sát, không coi nó là cơ chế phục hồi.
-- Tránh dùng `onErrorContinue` như chính sách chung cho batch.
-- Dùng `flatMapDelayError` khi muốn trì hoãn lỗi tổng hợp, không nhầm nó với fallback từng item.
-- Đặt retry trong publisher con khi chỉ thao tác của item đó cần được thử lại.
-- Dùng idempotency cho thao tác có side effect có thể bị thực hiện lặp.
-- Giữ outcome thất bại có cấu trúc để có thể audit, retry hoặc đưa vào DLQ.
-- Kiểm thử item failure, source failure, fallback failure, retry và cancellation bằng `StepVerifier`.
+- Understand that `onError` is a terminal signal of the current publisher.
+- Do not expect `onErrorResume` outside `flatMap` to resume an already-terminated source.
+- Place `onErrorResume` inside the inner publisher when isolating per-element errors.
+- Use `Mono.defer`/`Flux.defer` if publisher-creation logic can throw synchronously and needs per-item recovery.
+- Handle outer source errors at a separate layer.
+- Choose `concatMap`, `flatMap`, or `flatMapSequential` based on ordering and concurrency requirements.
+- Distinguish fallback recovery from exception translation via `onErrorMap`.
+- Use `doOnError` for observation, not as a recovery mechanism.
+- Avoid using `onErrorContinue` as a general batch policy.
+- Use `flatMapDelayError` when delaying aggregate errors, without confusing it with per-item fallbacks.
+- Place retry inside the inner publisher when only that item's operation needs retrying.
+- Use idempotency for operations with side effects that may execute repeatedly.
+- Keep failure outcomes structured so they can be audited, retried, or sent to a DLQ.
+- Test item failures, source failures, fallback failures, retries, and cancellation with `StepVerifier`.
 
-Phục hồi lỗi đúng vị trí giúp một phần tử không hợp lệ không làm dừng những phần tử độc lập còn lại. Hãy xác định publisher nào sở hữu lỗi rồi đặt fallback hoặc retry bên trong đúng phạm vi đó. Lỗi nguồn và lỗi toàn batch vẫn cần được xử lý ở tầng điều phối tương ứng; việc phân biệt rõ các phạm vi này giúp pipeline reactive dễ dự đoán, dễ kiểm thử và không che giấu những sự cố cần được xử lý ở cấp hệ thống.
+Properly scoped error recovery prevents one invalid element from halting remaining independent elements. Identify which publisher owns each error and place fallbacks or retries inside that exact scope. Source errors and batch-wide failures still belong at the coordination layer; keeping these scopes distinct makes reactive pipelines predictable, testable, and free from hiding system-level failures.

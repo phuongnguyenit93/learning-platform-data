@@ -1,50 +1,50 @@
-# Xây dựng NDJSON hợp lệ và đọc lỗi của từng phần tử
+# Building Valid NDJSON and Reading Per-Item Errors
 
-Khi một ứng dụng cần lập chỉ mục, cập nhật hoặc xóa hàng trăm đến hàng triệu document, gửi một HTTP request riêng cho từng document thường tạo ra nhiều overhead mạng và điều phối. Elasticsearch cung cấp **Bulk API** để gom nhiều thao tác vào một request. Phần thân của request dùng định dạng **NDJSON (Newline Delimited JSON)**: mỗi dòng là một đối tượng JSON, trong đó dòng mô tả thao tác được ghép với dòng dữ liệu tương ứng khi cần.
+When an application needs to index, update, or delete hundreds to millions of documents, sending a separate HTTP request for each document typically creates significant network and coordination overhead. Elasticsearch provides the **Bulk API** to group multiple operations into a single request. The request body uses the **NDJSON (Newline Delimited JSON)** format: each line is a JSON object, where an operation descriptor line is paired with its corresponding data line when required.
 
-Bulk API có thể tăng thông lượng indexing, nhưng không phải một transaction nhiều document. Một batch có thể **thành công một phần**: document đầu tiên được ghi, document thứ hai lỗi mapping, document thứ ba vẫn tiếp tục được xử lý. Vì vậy, ứng dụng phải vừa xây dựng NDJSON đúng cú pháp, vừa đọc và xử lý **kết quả riêng của từng phần tử**.
+The Bulk API can increase indexing throughput, but it is not a multi-document transaction. A batch can **partially succeed**: the first document is written, the second fails mapping validation, and the third continues to be processed. Therefore, the application must both build syntactically valid NDJSON and read and handle **each item's individual result**.
 
-Bài học thuộc chương **Thao tác hàng loạt** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối Bulk API với mapping, ingest pipeline, shard, translog, refresh, bảo mật và tích hợp Java/Spring Data Elasticsearch; đồng thời cung cấp quy trình retry và đối soát để tránh mất hoặc ghi trùng dữ liệu.
+This lesson belongs to the **Bulk Operations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It connects the Bulk API with mappings, ingest pipelines, shards, the translog, refresh, security, and Java/Spring Data Elasticsearch integration, while providing retry and reconciliation workflows to prevent data loss or duplicate writes.
 
-## 1. Bulk API giải quyết vấn đề gì?
+## 1. What Problem Does the Bulk API Solve?
 
-Giả sử một dịch vụ đồng bộ 10.000 sản phẩm từ hệ thống giao dịch sang Elasticsearch. Nếu gọi `PUT /products/_doc/{id}` 10.000 lần, ứng dụng phải thực hiện nhiều vòng gửi/nhận HTTP, xử lý kết nối và điều phối request. Bulk API cho phép gửi nhiều thao tác trong một body:
+Suppose a service synchronizes 10,000 products from a transactional system to Elasticsearch. Calling `PUT /products/_doc/{id}` 10,000 times forces the application to perform thousands of HTTP round trips, connection handshakes, and request dispatches. The Bulk API allows sending multiple operations in a single body:
 
 ~~~text
-Một HTTP request /_bulk
+One HTTP request /_bulk
   ├── index document A
   ├── create document B
   ├── update document C
   ├── delete document D
   └── ...
 
-Một HTTP response
-  ├── kết quả thao tác A
-  ├── kết quả thao tác B
-  ├── lỗi thao tác C (nếu có)
-  ├── kết quả thao tác D
+One HTTP response
+  ├── result of operation A
+  ├── result of operation B
+  ├── error of operation C (if any)
+  ├── result of operation D
   └── ...
 ~~~
 
-| Lợi ích | Điều cần đánh đổi hoặc kiểm soát |
+| Benefit | Trade-off or control needed |
 | --- | --- |
-| Giảm số HTTP round trip | Request lớn hơn, cần giới hạn dung lượng và timeout |
-| Tăng throughput ghi | Có thể gây tải CPU, I/O, translog, merge và ingest pipeline |
-| Gửi nhiều loại thao tác trong một batch | Mỗi loại có cấu trúc NDJSON khác nhau |
-| Trả kết quả từng thao tác | Phải đọc từng phần tử, không chỉ nhìn HTTP status |
-| Phân phối công việc tới nhiều shard | Không có transaction nguyên tử giữa các document/shard |
+| Fewer HTTP round trips | Larger requests; size limits and timeouts must be bounded |
+| Higher write throughput | Can increase CPU, I/O, translog, merge, and ingest pipeline load |
+| Multiple operation types in one batch | Each type has a distinct NDJSON line structure |
+| Per-operation results returned | Must inspect each item rather than checking only the HTTP status |
+| Distributes work across shards | No atomic transaction across documents or shards |
 
-**Bulk không làm Elasticsearch ghi tất cả document trong một giao dịch ACID.** Mỗi thao tác được xử lý độc lập; lỗi của một thao tác không tự rollback những thao tác đã thành công trước hoặc sau nó.
+**Bulk does not make Elasticsearch write all documents in an ACID transaction.** Each operation is processed independently; a failure in one operation does not automatically roll back operations that succeeded before or after it.
 
-## 2. NDJSON là gì và vì sao định dạng này nghiêm ngặt?
+## 2. What Is NDJSON and Why Is Its Format Strict?
 
-**NDJSON** là định dạng trong đó mỗi dòng chứa một JSON object hoàn chỉnh, kết thúc bằng ký tự xuống dòng. Với Bulk API, các dòng được ghép theo cấu trúc:
+**NDJSON** is a format in which each line contains a complete JSON object, terminated by a newline character. For the Bulk API, lines are structured in pairs as follows:
 
-- **Dòng action/metadata:** chỉ ra loại thao tác và thông tin định tuyến như index, ID, routing.
-- **Dòng source/body:** chứa document hoặc nội dung cập nhật đối với các thao tác cần dữ liệu.
-- **Delete:** chỉ cần một dòng action, không có dòng source theo sau.
+- **Action/metadata line:** specifies the operation type and routing metadata such as index, ID, and routing.
+- **Source/body line:** contains the document or update payload for operations that require data.
+- **Delete:** requires only an action line, with no following source line.
 
-Ví dụ hai thao tác index:
+Example of two `index` operations:
 
 ~~~text
 {"index":{"_index":"products-bulk-lab","_id":"p-1"}}
@@ -53,27 +53,27 @@ Ví dụ hai thao tác index:
 {"name":"Bàn phím không dây","price":890000}
 ~~~
 
-**Mỗi dòng phải là một JSON object độc lập.** Đây không phải JSON array, cũng không phải một object lớn chứa danh sách document.
+**Each line must be a standalone JSON object.** This is neither a JSON array nor a single large object wrapping a list of documents.
 
-### 2.1. Các quy tắc bắt buộc
+### 2.1. Mandatory Rules
 
-| Quy tắc | Đúng | Sai |
+| Rule | Correct | Incorrect |
 | --- | --- | --- |
-| Mỗi dòng là JSON hoàn chỉnh | Một action object trên một dòng | Pretty-print một object thành nhiều dòng |
-| Action và source ghép đúng cặp | `index` + một source line | Thiếu source line hoặc chen một action khác vào giữa |
-| Không dùng dấu phẩy phân cách record | Dòng sau nối ngay sau newline | Thêm dấu phẩy cuối JSON object |
-| Không bọc toàn bộ trong array | Nhiều record NDJSON | `[ {...}, {...} ]` |
-| Kết thúc bằng newline | Dòng cuối cũng có ký tự xuống dòng | File kết thúc ngay sau dấu `}` mà không có newline |
-| Dùng đúng content type | `application/x-ndjson` | Gửi NDJSON nhưng khai báo content type không phù hợp |
-| Mã hóa văn bản | UTF-8, tránh BOM | Encoding không được hỗ trợ hoặc có BOM gây lỗi parser |
+| Each line is complete JSON | One action object per line | Pretty-printing an object across multiple lines |
+| Action and source properly paired | `index` + one source line | Missing source line or interleaving another action |
+| No commas separating records | Next line follows immediately after newline | Adding a trailing comma after a JSON object |
+| Do not wrap the body in an array | Multiple NDJSON records | `[ {...}, {...} ]` |
+| End with a newline | The final line also has a newline character | File ends right after `}` with no newline |
+| Use the proper content type | `application/x-ndjson` | Sending NDJSON with an inappropriate content type |
+| Text encoding | UTF-8, avoid BOM | Unsupported encoding or BOM causing parser errors |
 
-**Newline cuối body là bắt buộc.** Một lỗi thường gặp là tạo file có các dòng đúng nhưng không có ký tự newline ở cuối; request có thể bị từ chối hoặc thao tác cuối không được nhận như mong đợi. Khi sinh file NDJSON bằng chương trình, hãy chủ động ghi `\\n` sau record cuối.
+**A trailing newline at the end of the body is mandatory.** A common bug is generating a file with valid lines but omitting the final newline character; the request may be rejected or the last operation may not be parsed as expected. When generating NDJSON files programmatically, explicitly write `\n` after the final record.
 
-Trong một giá trị JSON string, ký tự xuống dòng thuộc nội dung phải được **escape** thành `\\n`; không đặt newline thật giữa hai dấu ngoặc kép vì nó sẽ phá ranh giới record.
+Inside a JSON string value, newline characters belonging to the content must be **escaped** as `\n`; do not place a literal newline between double quotes, as it breaks record boundaries.
 
-### 2.2. HTTP endpoint và Content-Type
+### 2.2. HTTP Endpoints and Content-Type
 
-Bulk API có hai dạng endpoint:
+The Bulk API has two endpoint forms:
 
 ~~~http
 POST /_bulk
@@ -82,7 +82,7 @@ Content-Type: application/x-ndjson
 ...
 ~~~
 
-Hoặc chỉ định index mặc định:
+Or specifying a default index:
 
 ~~~http
 POST /products-bulk-lab/_bulk
@@ -91,9 +91,9 @@ Content-Type: application/x-ndjson
 ...
 ~~~
 
-Với `/_bulk`, mỗi action thường phải khai báo `_index` trong metadata. Với `/{index}/_bulk`, index trên URL được dùng làm mặc định; action vẫn có thể chỉ rõ đích theo khả năng của API. Nếu batch gồm nhiều index, dùng endpoint toàn cluster và khai báo `_index` rõ ràng cho từng thao tác.
+With `/_bulk`, each action typically must declare `_index` in its metadata. With `/{index}/_bulk`, the index in the URL acts as the default; individual actions can still override the target as supported by the API. If a batch targets multiple indices, use the cluster-wide endpoint and declare `_index` explicitly for each operation.
 
-Khi gửi từ terminal bằng curl, dùng `--data-binary` để giữ nguyên byte/newline của file:
+When sending from a terminal with curl, use `--data-binary` to preserve exact bytes and newlines in the file:
 
 ~~~bash
 curl --request POST \
@@ -102,68 +102,68 @@ curl --request POST \
   "https://localhost:9200/_bulk"
 ~~~
 
-Ví dụ trên cần bổ sung xác thực và CA/TLS phù hợp môi trường. Trong PowerShell có thể gọi `curl.exe` tường minh nếu lệnh `curl` bị alias sang cmdlet khác. Khi dùng Kibana Dev Tools, giữ mỗi JSON object trên một dòng và không bọc toàn bộ body thành array.
+The example above requires adding authentication and CA/TLS settings appropriate for your environment. In PowerShell, invoke `curl.exe` explicitly if `curl` is aliased to another cmdlet. When using Kibana Dev Tools, keep each JSON object on a single line and do not wrap the body in an array.
 
-## 3. Bốn loại thao tác trong Bulk API
+## 3. Four Operation Types in the Bulk API
 
-Bulk API hỗ trợ các action chính sau:
+The Bulk API supports the following primary actions:
 
-| Action | Có source line tiếp theo? | Ý nghĩa |
+| Action | Has a following source line? | Meaning |
 | --- | --- | --- |
-| `index` | Có | Tạo document mới hoặc thay thế document cùng ID |
-| `create` | Có | Chỉ tạo nếu ID chưa tồn tại; nếu đã có sẽ xung đột |
-| `update` | Có | Cập nhật một phần, chạy script hoặc upsert theo cấu hình |
-| `delete` | Không | Xóa document theo ID |
+| `index` | Yes | Creates a new document or replaces an existing document with the same ID |
+| `create` | Yes | Creates only if the ID does not exist; conflicts if it already exists |
+| `update` | Yes | Performs a partial update, runs a script, or upserts per configuration |
+| `delete` | No | Deletes a document by ID |
 
-### 3.1. Index: tạo mới hoặc thay thế
+### 3.1. Index: Create or Replace
 
 ~~~text
 {"index":{"_index":"products-bulk-lab","_id":"p-1"}}
 {"name":"Tai nghe Bluetooth","price":1290000}
 ~~~
 
-Nếu `p-1` chưa tồn tại, thao tác tạo document. Nếu ID đã tồn tại, `index` **thay thế nội dung document** bằng source được gửi. Trường cũ không có trong source mới có thể không còn trong document sau thay thế.
+If `p-1` does not exist, the operation creates the document. If the ID already exists, `index` **replaces the document content** with the submitted source. Old fields omitted from the new source will no longer exist in the replaced document.
 
-Chọn `index` khi ứng dụng sở hữu **toàn bộ biểu diễn document** và muốn ghi trạng thái đầy đủ.
+Choose `index` when the application owns the **complete document representation** and wants to write the full state.
 
-### 3.2. Create: chỉ tạo nếu chưa tồn tại
+### 3.2. Create: Create Only If Absent
 
 ~~~text
 {"create":{"_index":"products-bulk-lab","_id":"p-2"}}
 {"name":"Bàn phím không dây","price":890000}
 ~~~
 
-Nếu ID đã tồn tại, thao tác trả lỗi xung đột, thường là **HTTP 409** với `version_conflict_engine_exception`. Đây là hành vi hữu ích khi muốn phát hiện dữ liệu trùng thay vì vô tình ghi đè.
+If the ID already exists, the operation returns a conflict error, typically **HTTP 409** with `version_conflict_engine_exception`. This behavior is useful when you want to detect duplicate data rather than accidentally overwriting it.
 
-### 3.3. Update: cập nhật một phần hoặc chạy script
+### 3.3. Update: Partial Update or Script Execution
 
 ~~~text
 {"update":{"_index":"products-bulk-lab","_id":"p-1"}}
 {"doc":{"price":1190000,"in_stock":true}}
 ~~~
 
-Body của `update` không phải document source trực tiếp; nó là object mô tả cập nhật, ví dụ `doc`, `script`, `upsert` hoặc `doc_as_upsert`.
+The `update` body is not a raw document source; it is an object describing the update, such as `doc`, `script`, `upsert`, or `doc_as_upsert`.
 
-Upsert bằng partial document:
+Upsert using a partial document:
 
 ~~~text
 {"update":{"_index":"products-bulk-lab","_id":"p-3"}}
 {"doc":{"name":"Loa Bluetooth mini","price":590000},"doc_as_upsert":true}
 ~~~
 
-Nếu document chưa tồn tại, Elasticsearch dùng nội dung `doc` để tạo; nếu đã tồn tại, nó cập nhật các trường được nêu. Có thể dùng script khi cần biến đổi theo giá trị hiện tại, nhưng phải đánh giá tính idempotent trước khi retry.
+If the document does not exist yet, Elasticsearch uses the contents of `doc` to create it; if it already exists, it updates the specified fields. A script can be used when transforming based on current values, but idempotency must be evaluated before retrying.
 
-### 3.4. Delete: chỉ có action line
+### 3.4. Delete: Action Line Only
 
 ~~~text
 {"delete":{"_index":"products-bulk-lab","_id":"p-old"}}
 ~~~
 
-Không thêm dòng JSON source sau action delete. Nếu thêm một dòng, Bulk parser có thể hiểu dòng đó là metadata của thao tác tiếp theo và làm lệch toàn bộ cặp action/body.
+Do not add a JSON source line after a `delete` action. If you add one, the Bulk parser may interpret that line as the metadata of the next operation and misalign every subsequent action/body pair.
 
-## 4. Action metadata: index, ID và các điều kiện ghi
+## 4. Action Metadata: Index, ID, and Write Conditions
 
-Một action metadata có thể chứa các thông tin để Elasticsearch xác định đích và điều kiện thực thi:
+Action metadata can contain information telling Elasticsearch the target and execution conditions:
 
 ~~~json
 {
@@ -175,20 +175,20 @@ Một action metadata có thể chứa các thông tin để Elasticsearch xác 
 }
 ~~~
 
-| Trường metadata | Mục đích |
+| Metadata field | Purpose |
 | --- | --- |
-| `_index` | Index đích của document |
-| `_id` | ID do ứng dụng chỉ định |
-| `routing` | Giá trị routing; phải khớp với cách document được ghi/định tuyến |
-| `if_seq_no` và `if_primary_term` | Điều kiện optimistic concurrency control trên các thao tác hỗ trợ |
-| `version`, `version_type` | Điều khiển version theo chế độ API hỗ trợ |
-| `retry_on_conflict` | Số lần retry khi update gặp version conflict trong phạm vi thao tác update hỗ trợ |
+| `_index` | Target index for the document |
+| `_id` | Application-specified document ID |
+| `routing` | Routing value; must match how the document was written/routed |
+| `if_seq_no` and `if_primary_term` | Optimistic concurrency control conditions on supported operations |
+| `version`, `version_type` | Version control according to supported API modes |
+| `retry_on_conflict` | Number of retries on update version conflict within supported update semantics |
 
-Không phải metadata nào cũng hợp lệ cho mọi action. Ví dụ, `retry_on_conflict` thuộc ngữ nghĩa update; hãy đối chiếu API và phiên bản đang dùng trước khi đưa tùy chọn vào từng loại action.
+Not all metadata fields are valid for every action. For example, `retry_on_conflict` belongs to update semantics; check the API documentation and your version before adding options to each action type.
 
-### 4.1. Dùng alias thay cho index vật lý
+### 4.1. Using an Alias Instead of a Physical Index
 
-Trong hệ thống dùng alias ghi như `products-write`, có thể gửi Bulk tới alias:
+In systems using a write alias such as `products-write`, Bulk requests can be sent to the alias:
 
 ~~~http
 POST /products-write/_bulk?require_alias=true
@@ -198,13 +198,13 @@ Content-Type: application/x-ndjson
 {"name":"Tai nghe mới","price":1490000}
 ~~~
 
-Tham số `require_alias=true` giúp từ chối trường hợp đích không phải alias ở những API hỗ trợ, tránh typo tạo/ghi nhầm index vật lý. Với endpoint `/_bulk` toàn cluster, cần chỉ rõ index hoặc alias trong metadata của từng action và dùng cơ chế bảo vệ tương ứng của API.
+The `require_alias=true` parameter rejects requests when the target is not an alias in supported APIs, preventing typos from accidentally creating or writing directly to a physical index. With the cluster-wide `/_bulk` endpoint, specify the index or alias in each action's metadata and apply the corresponding API safeguards.
 
-**Alias không đồng nghĩa write index tự rõ trong mọi tình huống.** Nếu alias trỏ nhiều index, phải có đúng một write index theo `is_write_index`; thao tác ghi qua alias phải định tuyến tới index được chỉ định. Alias filter và routing cũng cần được hiểu đúng trước khi dùng cho tenant.
+**An alias does not imply an unambiguous write index in every situation.** If an alias points to multiple indices, exactly one must be designated with `is_write_index`; writes through the alias route to that designated index. Alias filters and routing must also be clearly understood before using them for tenants.
 
-### 4.2. Custom routing
+### 4.2. Custom Routing
 
-Nếu document được index với `routing=tenant-a`, các thao tác update/delete/get tương ứng phải sử dụng cùng routing. Trong Bulk, routing nằm ở metadata từng action:
+If a document was indexed with `routing=tenant-a`, corresponding update, delete, and get operations must use the same routing. In Bulk, routing is placed in each action's metadata:
 
 ~~~text
 {"update":{"_index":"tenant-products","_id":"p-1","routing":"tenant-a"}}
@@ -212,11 +212,11 @@ Nếu document được index với `routing=tenant-a`, các thao tác update/de
 {"delete":{"_index":"tenant-products","_id":"p-2","routing":"tenant-a"}}
 ~~~
 
-Thiếu routing có thể khiến thao tác không tìm thấy document hoặc bị từ chối nếu mapping yêu cầu routing. **Routing không phải cơ chế phân quyền**; phải kiểm tra tenant ở tầng xác thực/ủy quyền độc lập.
+Omitting routing can cause the operation to miss the document or be rejected if the mapping requires routing. **Routing is not an authorization mechanism**; tenant isolation must be enforced independently at the authentication/authorization layer.
 
-## 5. Xây dựng một NDJSON batch hoàn chỉnh
+## 5. Building a Complete NDJSON Batch
 
-Ta dùng index thử nghiệm `products-bulk-lab`. Tạo mapping trước để tránh dynamic mapping đoán kiểu ngoài ý muốn:
+We use a test index `products-bulk-lab`. Create the mapping beforehand to avoid dynamic mapping inferring unexpected types:
 
 ~~~http
 PUT /products-bulk-lab
@@ -235,7 +235,7 @@ Content-Type: application/json
 }
 ~~~
 
-Sau đó gửi một batch trộn nhiều loại thao tác:
+Then send a batch mixing multiple operation types:
 
 ~~~http
 POST /_bulk
@@ -250,20 +250,20 @@ Content-Type: application/x-ndjson
 {"delete":{"_index":"products-bulk-lab","_id":"p-obsolete"}}
 ~~~
 
-Trong request thực tế, mỗi dòng ở trên phải kết thúc bằng newline, **bao gồm dòng cuối cùng**. Không thêm dấu phẩy giữa các record. Mỗi source line phải theo ngay sau action line tương ứng; delete không có source line.
+In an actual request, every line above must end with a newline, **including the final line**. Do not add commas between records. Each source line must immediately follow its action line; `delete` has no source line.
 
-Batch minh họa có:
+The illustrative batch contains:
 
-1. `index p-1`: tạo hoặc thay thế document.
-2. `create p-2`: tạo nếu chưa tồn tại.
-3. `update p-1`: cập nhật giá và trạng thái, giữ các trường khác.
-4. `delete p-obsolete`: xóa document theo ID; nếu không tồn tại, kết quả có thể báo `not_found`.
+1. `index p-1`: creates or replaces the document.
+2. `create p-2`: creates only if it does not already exist.
+3. `update p-1`: updates price and stock status, preserving other fields.
+4. `delete p-obsolete`: deletes the document by ID; if it does not exist, the result may report `not_found`.
 
-Lưu ý: ví dụ vừa `index p-1` rồi `update p-1` trong cùng batch nhằm minh họa cấu trúc. Trong production, nên thiết kế thứ tự và tính idempotent rõ ràng, đồng thời không dựa vào Bulk như một transaction nguyên tử.
+Note: performing `index p-1` followed by `update p-1` in the same batch illustrates structure. In production, establish clear ordering and idempotency guarantees, and do not rely on Bulk as an atomic transaction.
 
-### 5.1. Pretty-print JSON không phù hợp với NDJSON body
+### 5.1. Pretty-Printed JSON Is Not Valid for an NDJSON Body
 
-Đoạn sau là JSON object hợp lệ khi đứng riêng nhưng **không phải một action record NDJSON hợp lệ** nếu gửi nhiều dòng theo cách Bulk parser mong đợi:
+The following snippet is a valid standalone JSON object, but it is **not a valid NDJSON action record** when sent across multiple lines to the Bulk parser:
 
 ~~~text
 {
@@ -275,14 +275,14 @@ Lưu ý: ví dụ vừa `index p-1` rồi `update p-1` trong cùng batch nhằm 
 {"name":"Tai nghe"}
 ~~~
 
-Hãy serialize từng object thành **một dòng compact**:
+Serialize each object onto **a single compact line**:
 
 ~~~text
 {"index":{"_index":"products-bulk-lab","_id":"p-1"}}
 {"name":"Tai nghe"}
 ~~~
 
-Một lỗi khác là tạo body bằng JSON array:
+Another common mistake is building the body as a JSON array:
 
 ~~~json
 [
@@ -291,17 +291,17 @@ Một lỗi khác là tạo body bằng JSON array:
 ]
 ~~~
 
-Đây là JSON hợp lệ, nhưng **không phải định dạng body Bulk API**. Không gửi dấu ngoặc vuông và dấu phẩy array.
+This is valid JSON, but **not a valid Bulk API body format**. Do not send square brackets or array commas.
 
-## 6. Đọc cấu trúc Bulk response
+## 6. Reading the Bulk Response Structure
 
-Bulk response thường có ba phần quan trọng:
+A Bulk response generally contains three key parts:
 
-- **`took`**: thời gian Elasticsearch xử lý request, tính bằng millisecond.
-- **`errors`**: boolean cho biết có ít nhất một thao tác gặp lỗi hay không.
-- **`items`**: mảng kết quả, mỗi phần tử tương ứng với một thao tác trong request, giữ **thứ tự thao tác ban đầu**.
+- **`took`**: time Elasticsearch spent processing the request, in milliseconds.
+- **`errors`**: boolean indicating whether at least one operation encountered an error.
+- **`items`**: array of results, each corresponding to one operation in the request, preserving the **original operation order**.
 
-Ví dụ phản hồi giản lược có một thành công và một lỗi create trùng ID:
+Simplified example response with one success and one duplicate-ID `create` error:
 
 ~~~json
 {
@@ -331,37 +331,37 @@ Ví dụ phản hồi giản lược có một thành công và một lỗi crea
 }
 ~~~
 
-Response thực tế có thể kèm `_version`, `_seq_no`, `_primary_term`, `_shards`, `result`, `forced_refresh` và thông tin khác tùy action/phiên bản. Ví dụ trên chỉ giữ các trường cần để hiểu cách đọc.
+Actual responses may include `_version`, `_seq_no`, `_primary_term`, `_shards`, `result`, `forced_refresh`, and other fields depending on the action and version. The example above keeps only the fields needed to understand how to read it.
 
-### 6.1. errors=false không có nghĩa document nào cũng được tạo mới
+### 6.1. `errors=false` Does Not Mean Every Document Was Newly Created
 
-Một thao tác `index` có thể trả `result: "created"` khi tạo mới hoặc `result: "updated"` khi thay thế document có cùng ID. Update có thể trả `result: "updated"` hoặc `"noop"` nếu không có thay đổi. Delete có thể trả `"deleted"` hoặc `"not_found"` tùy tình trạng document.
+An `index` operation can return `result: "created"` when creating a new document or `result: "updated"` when replacing an existing document with the same ID. An `update` can return `result: "updated"` or `"noop"` if nothing changed. A `delete` can return `"deleted"` or `"not_found"` depending on document state.
 
-Vì vậy:
+Therefore:
 
-- `errors: false` nghĩa là không có item nào được báo lỗi theo response, không phải tất cả đều là thao tác tạo mới.
-- `status` là mã HTTP **của từng item**, không chỉ mã HTTP của request tổng thể.
-- `result` cho biết loại kết quả thao tác khi có.
-- `found` không phải trường chung cho mọi action; đọc đúng schema của từng loại response.
+- `errors: false` means no item reported an error in the response, not that all operations created new documents.
+- `status` is the HTTP status code **for each individual item**, not just the overall request's HTTP status.
+- `result` indicates the outcome type when present.
+- `found` is not a universal field across all actions; inspect the exact schema for each response type.
 
-### 6.2. Vì sao HTTP 200 vẫn có thể có lỗi?
+### 6.2. Why Can HTTP 200 Still Contain Errors?
 
-Một Bulk request được nhận và xử lý có thể trả **HTTP 200** dù một hoặc nhiều item thất bại. Ví dụ một document sai kiểu `price` có thể trả lỗi mapping 400, trong khi các item khác vẫn thành công.
+A Bulk request that is accepted and processed can return **HTTP 200** even when one or more items fail. For example, one document with an invalid `price` type can return a 400 mapping error while all other items succeed.
 
-**Không được viết logic chỉ kiểm tra HTTP 2xx rồi đánh dấu cả batch thành công.** Luôn đọc `errors` và duyệt `items`.
+**Never write logic that checks only for HTTP 2xx and marks the entire batch successful.** Always inspect `errors` and iterate through `items`.
 
-### 6.3. Đọc từng phần tử theo thứ tự
+### 6.3. Reading Each Item in Order
 
-Giả sử request gửi 4 thao tác:
+Suppose a request submits 4 operations:
 
-| Vị trí request | Action | Phản hồi cần kiểm tra |
+| Request position | Action | Response object to check |
 | ---: | --- | --- |
 | 0 | `index p-1` | `items[0].index` |
 | 1 | `create p-2` | `items[1].create` |
 | 2 | `update p-3` | `items[2].update` |
 | 3 | `delete p-4` | `items[3].delete` |
 
-Mỗi `items[i]` có key là action tương ứng. Một cách xử lý tổng quát:
+Each `items[i]` has a key matching its action. A general processing pattern:
 
 ~~~text
 for i from 0 to request_operations.length - 1:
@@ -375,44 +375,44 @@ for i from 0 to request_operations.length - 1:
         record success(submitted, action_result.result, action_result.status)
 ~~~
 
-**Giữ quan hệ giữa request và response** bằng vị trí, ID, index và loại action. Không chỉ ghép bằng `_id`, vì một batch có thể có ID trùng ở nhiều index hoặc có nhiều thao tác trên cùng document.
+**Maintain the correlation between request and response** using position, ID, index, and action type. Do not match solely by `_id`, because a single batch can touch the same ID across multiple indices or run multiple operations on the same document.
 
-## 7. Lỗi ở cấp request và lỗi ở cấp item
+## 7. Request-Level Errors vs. Item-Level Errors
 
-Đây là hai lớp lỗi cần xử lý riêng:
+These are two distinct error classes that must be handled separately:
 
-| Loại lỗi | Dấu hiệu | Có thể có `items[]`? | Cách xử lý |
+| Error class | Symptoms | Is `items[]` available? | How to handle |
 | --- | --- | --- | --- |
-| Request không được chấp nhận | HTTP 400/401/403/413/5xx, timeout hoặc lỗi kết nối | Có thể không có response item đáng tin cậy | Xử lý request, xác thực, định dạng, kích thước và retry có điều kiện |
-| Item operation thất bại | `errors: true`, item có `error` và `status` riêng | Có | Phân loại và chỉ xử lý các item lỗi |
-| Item không thay đổi hoặc không tìm thấy | `result: "noop"` hoặc `"not_found"` tùy action | Có | Đối chiếu nghiệp vụ; không tự coi mọi trường hợp là lỗi retry |
+| Request rejected | HTTP 400/401/403/413/5xx, timeout, or connection failure | May lack reliable item responses | Fix request, authentication, format, size, and apply conditional retry |
+| Item operation failed | `errors: true`, item has its own `error` and `status` | Yes | Classify and handle only the failed items |
+| Item unchanged or missing | `result: "noop"` or `"not_found"` depending on action | Yes | Reconcile against business rules; do not blindly treat all cases as retryable errors |
 
-Lỗi cú pháp NDJSON, JSON malformed hoặc thiếu cặp action/source có thể làm **toàn bộ request bị parser từ chối** trước khi xử lý như một batch hợp lệ. Ngược lại, một document có kiểu field không hợp lệ trong một action hợp lệ thường tạo **lỗi ở item tương ứng**. Đừng nhầm hai tình huống này.
+NDJSON syntax errors, malformed JSON, or unpaired action/source lines can cause the **entire request to be rejected by the parser** before it is processed as a valid batch. In contrast, a document with an invalid field type inside a valid action typically produces an **error on that specific item**. Do not confuse these two situations.
 
-### 7.1. Các nhóm item error phổ biến
+### 7.1. Common Item Error Groups
 
-| HTTP status / error type | Nguyên nhân thường gặp | Hành động gợi ý |
+| HTTP status / error type | Common cause | Suggested action |
 | --- | --- | --- |
-| 400 – `mapper_parsing_exception` | Giá trị không khớp mapping, ví dụ chuỗi ở field số | Sửa/chuẩn hóa dữ liệu hoặc mapping rồi gửi lại item |
-| 400 – `document_parsing_exception` | JSON/source hoặc nội dung document không phù hợp | Kiểm tra payload và schema |
-| 409 – `version_conflict_engine_exception` | `create` trùng ID, optimistic concurrency hoặc update xung đột | Đọc trạng thái hiện tại, hòa giải nghiệp vụ; không retry vô hạn |
-| 404 – `document_missing_exception` | Update yêu cầu document phải tồn tại nhưng ID không có | Kiểm tra ID, `upsert` hoặc chính sách tạo mới |
-| 429 – `es_rejected_execution_exception` | Thread pool/queue từ chối vì tải cao | Giảm tốc độ, chia batch, retry có backoff |
-| 401/403 | Thiếu xác thực hoặc privilege | Sửa credential/role; không retry liên tục |
-| 413 – Payload Too Large | Body vượt giới hạn request | Chia batch nhỏ hơn và kiểm tra giới hạn HTTP |
+| 400 – `mapper_parsing_exception` | Value does not match mapping, e.g., a string in a numeric field | Fix/normalize the data or mapping, then resend the item |
+| 400 – `document_parsing_exception` | Malformed JSON/source or invalid document content | Inspect the payload and schema |
+| 409 – `version_conflict_engine_exception` | Duplicate ID on `create`, optimistic concurrency mismatch, or update conflict | Read current state and reconcile per business logic; do not retry infinitely |
+| 404 – `document_missing_exception` | Update requires the document to exist, but the ID is absent | Verify the ID, `upsert` behavior, or creation policy |
+| 429 – `es_rejected_execution_exception` | Thread pool/queue rejected execution due to high load | Slow down, split batches, retry with backoff |
+| 401/403 | Missing authentication or privileges | Fix credentials/roles; do not retry continuously |
+| 413 – Payload Too Large | Body exceeds request size limit | Use smaller batches and check HTTP limits |
 
-Tên exception và status cụ thể phụ thuộc nguyên nhân và phiên bản. Hãy đọc cả `error.type`, `error.reason`, `error.caused_by` khi có; không chỉ phân loại theo status.
+Specific exception names and status codes depend on the root cause and version. Inspect `error.type`, `error.reason`, and `error.caused_by` when present; do not classify solely by status code.
 
-### 7.2. Một ví dụ mapping error
+### 7.2. A Mapping Error Example
 
-Giả sử mapping khai báo `price` là `long`, nhưng batch gửi:
+Suppose the mapping declares `price` as `long`, but the batch sends:
 
 ~~~text
 {"index":{"_index":"products-bulk-lab","_id":"p-invalid"}}
 {"name":"Sản phẩm lỗi","price":"không phải số"}
 ~~~
 
-Item tương ứng có thể trả dạng:
+The corresponding item may return:
 
 ~~~json
 {
@@ -428,34 +428,34 @@ Item tương ứng có thể trả dạng:
 }
 ~~~
 
-Không nên chỉ bỏ qua item này nếu `price` là dữ liệu nghiệp vụ bắt buộc. Cần đưa vào dead-letter queue hoặc bảng lỗi với thông tin đủ để sửa và phát lại; tránh log nguyên payload có PII hoặc secret.
+Do not simply discard this item if `price` is a required business field. Send it to a dead-letter queue or error table with enough context to fix and replay it; avoid logging raw payloads containing PII or secrets.
 
-## 8. Retry an toàn: chỉ gửi lại những gì cần thiết
+## 8. Safe Retries: Resend Only What Is Necessary
 
-Khi một batch có 100 thao tác và 5 item bị lỗi, **không nên gửi lại cả 100 item theo phản xạ**. 95 thao tác có thể đã thành công; gửi lại toàn batch có thể ghi đè dữ liệu mới, gây conflict hoặc thực thi script hai lần.
+When a batch of 100 operations has 5 failed items, **do not reflexively resend all 100 items**. The other 95 operations may have already succeeded; resending the full batch can overwrite newer data, trigger conflicts, or execute scripts twice.
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. Giữ lại danh sách thao tác gốc cùng index, ID, routing, action, version và dữ liệu cần thiết.
-2. Đọc response theo đúng thứ tự và trích riêng những item thất bại.
-3. Phân loại lỗi: permanent, conflict cần hòa giải, transient cần retry hoặc lỗi không rõ kết quả do mất kết nối.
-4. Chỉ xây dựng batch mới từ các item được phép retry sau khi đã sửa nguyên nhân.
-5. Dùng backoff và jitter để tránh nhiều worker retry đồng thời làm cluster quá tải.
-6. Giới hạn số lần retry; item vẫn lỗi sau ngưỡng phải được ghi nhận để xử lý thủ công hoặc dead-letter.
+1. Retain the original operation list along with index, ID, routing, action, version, and required data.
+2. Read the response in order and extract only the failed items.
+3. Classify each failure: permanent, conflict requiring reconciliation, transient requiring retry, or unknown outcome due to disconnect.
+4. Build a new batch containing only retry-eligible items after addressing the root cause.
+5. Apply backoff and jitter so multiple workers do not retry simultaneously and overload the cluster.
+6. Cap the retry count; items still failing past the threshold must be recorded for manual intervention or sent to a dead-letter queue.
 
-### 8.1. Phân loại retry
+### 8.1. Retry Classification
 
-| Tình huống | Retry ngay? | Lý do |
+| Scenario | Retry immediately? | Reason |
 | --- | --- | --- |
-| Mapping 400 | Không | Payload vẫn sai nếu không sửa |
-| Thiếu quyền 401/403 | Không | Cần sửa xác thực/ủy quyền |
-| Duplicate create 409 | Không mù quáng | Có thể document đã được tạo bởi lần trước hoặc nguồn khác |
-| Version conflict 409 | Chỉ sau khi đọc và hòa giải | Cần quyết định ghi đè, merge hay bỏ |
-| Rejected execution 429 | Có điều kiện | Giảm tốc độ và retry exponential backoff |
-| Service unavailable 503 | Có điều kiện | Chỉ retry khi hệ thống phục hồi và thao tác an toàn |
-| Timeout/mất kết nối sau khi gửi | Chưa biết kết quả | Có thể server đã thực hiện một phần hoặc toàn bộ batch |
+| Mapping 400 | No | The payload remains invalid unless fixed |
+| Missing permissions 401/403 | No | Authentication/authorization must be corrected |
+| Duplicate create 409 | Not blindly | The document may already have been created by a prior attempt or another source |
+| Version conflict 409 | Only after reading and reconciling | Need to decide whether to overwrite, merge, or discard |
+| Rejected execution 429 | Conditionally | Reduce rate and retry with exponential backoff |
+| Service unavailable 503 | Conditionally | Retry only once the system recovers and the operation is safe |
+| Timeout/disconnect after send | Unknown outcome | The server may have executed part or all of the batch |
 
-Ví dụ backoff:
+Backoff example:
 
 ~~~text
 delay = min(max_delay, base_delay * 2^attempt) + random_jitter
@@ -463,151 +463,151 @@ wait(delay)
 retry only eligible failed items
 ~~~
 
-Đây là pseudocode, không phải một giá trị cấu hình chung. Chọn `base_delay`, `max_delay`, số lần thử và concurrency dựa trên tải thực tế, giới hạn deadline của ứng dụng và phản hồi cluster.
+This is pseudocode, not a universal configuration value. Choose `base_delay`, `max_delay`, retry limits, and concurrency based on actual load, application deadlines, and cluster feedback.
 
-### 8.2. Mất kết nối: kết quả có thể không xác định
+### 8.2. Disconnects: Outcomes May Be Indeterminate
 
-Nếu client gửi Bulk request rồi mất kết nối trước khi nhận response, không thể suy ra toàn bộ thao tác chưa chạy. Elasticsearch có thể đã xử lý một phần hoặc toàn bộ request. Đây là **ambiguous outcome**.
+If the client sends a Bulk request and loses connection before receiving a response, you cannot infer that none of the operations ran. Elasticsearch may have processed part or all of the request. This is an **ambiguous outcome**.
 
-Ứng dụng cần thiết kế khả năng đối soát:
+The application must design for reconciliation:
 
-- Dùng `_id` ổn định từ hệ thống nguồn thay vì ID tự sinh nếu nghiệp vụ cho phép.
-- Ghi nhận batch ID, operation ID và trạng thái xử lý ở tầng ứng dụng.
-- Với cập nhật có thứ tự, dùng version hoặc optimistic concurrency control thích hợp.
-- Sau timeout, đọc/đối soát trạng thái trước khi phát lại các thao tác không idempotent.
+- Use a stable `_id` from the source system instead of an auto-generated ID whenever business rules allow.
+- Record batch ID, operation ID, and processing state at the application layer.
+- For ordered updates, use versioning or appropriate optimistic concurrency control.
+- After a timeout, read/reconcile state before replaying non-idempotent operations.
 
-### 8.3. Idempotency của từng action
+### 8.3. Idempotency by Action Type
 
-| Action | Khi gửi lại cùng payload | Rủi ro cần biết |
+| Action | When resending the same payload | Risks to know |
 | --- | --- | --- |
-| `index` với cùng ID | Thường đưa document về cùng source cuối nếu payload giống nhau | Có thể ghi đè một cập nhật mới hơn của hệ thống khác |
-| `create` với cùng ID | Lần đầu có thể tạo, lần sau có thể 409 | Conflict không tự chứng minh lần đầu thuộc đúng batch này |
-| `update` với `doc` cố định | Thường cập nhật về cùng các giá trị field được gửi | Có thể ghi đè dữ liệu mới hơn hoặc xung đột version |
-| `update` với script tăng số | Mỗi lần chạy có thể tăng thêm lần nữa | Không idempotent nếu không có khóa sự kiện/điều kiện |
-| `delete` | Document đã xóa thì lần sau có thể trả not found | Cần xác định not found là thành công theo nghiệp vụ hay cần báo |
+| `index` with same ID | Usually converges to the same final source if payload is identical | May overwrite a newer update from another system |
+| `create` with same ID | First attempt may create, subsequent attempt may return 409 | A conflict alone does not prove the first creation came from this specific batch |
+| `update` with fixed `doc` | Usually updates to the same submitted field values | May overwrite newer data or hit a version conflict |
+| `update` with increment script | Each execution can increment again | Not idempotent without an event key or guard condition |
+| `delete` | Once deleted, subsequent attempts may return not found | Decide whether not-found counts as business success or requires reporting |
 
-Ví dụ script:
+Script example:
 
 ~~~text
 {"update":{"_index":"products-bulk-lab","_id":"p-1"}}
 {"script":{"source":"ctx._source.view_count += params.inc","params":{"inc":1}}}
 ~~~
 
-Nếu retry cùng thao tác sau khi response bị mất, `view_count` có thể tăng hai lần. Với sự kiện tăng counter, cần idempotency key hoặc lưu trạng thái đã áp dụng sự kiện; không dựa vào Bulk tự chống trùng.
+If this operation is retried after a lost response, `view_count` may be incremented twice. For counter-increment events, use an idempotency key or store applied event state; do not rely on Bulk itself for deduplication.
 
-## 9. Kiểm soát cạnh tranh và thứ tự cập nhật
+## 9. Concurrency Control and Update Ordering
 
-Khi nhiều worker ghi cùng một document, có thể xuất hiện lost update hoặc version conflict. Bulk metadata hỗ trợ điều kiện optimistic concurrency cho những action phù hợp:
+When multiple workers write to the same document, lost updates or version conflicts can occur. Bulk metadata supports optimistic concurrency conditions for appropriate actions:
 
 ~~~text
 {"index":{"_index":"products-bulk-lab","_id":"p-1","if_seq_no":12,"if_primary_term":3}}
 {"name":"Tai nghe bản cập nhật","price":1250000}
 ~~~
 
-Thao tác chỉ được chấp nhận nếu sequence number và primary term hiện tại khớp điều kiện. Nếu document đã bị thay đổi, item có thể trả **409 conflict**. Ứng dụng cần đọc trạng thái mới, hợp nhất dữ liệu hoặc quyết định bỏ cập nhật theo quy tắc nghiệp vụ.
+The operation is accepted only if the current sequence number and primary term match the condition. If the document has already changed, the item may return **409 conflict**. The application must read the new state, merge data, or discard the update according to business rules.
 
-Một số lưu ý:
+Key notes:
 
-- **Không dùng version/sequence number cũ** sau khi một lần ghi khác đã thành công.
-- Với `update`, `retry_on_conflict` có thể yêu cầu Elasticsearch thử lại khi có xung đột trong phạm vi API hỗ trợ, nhưng không thay thế logic hòa giải nghiệp vụ.
-- Không giả định Bulk là transaction hoặc cung cấp snapshot nhất quán cho nhiều document.
-- Nếu nhiều thao tác trong cùng batch cùng nhắm một ID, hãy thiết kế thứ tự rõ ràng và kiểm thử. Đừng dùng thứ tự response để suy ra transaction isolation.
-- Nếu dữ liệu cần đồng bộ từ database nguồn, dùng outbox/CDC hoặc cơ chế phát lại có thứ tự phù hợp; Bulk chỉ là phương tiện vận chuyển thao tác sang Elasticsearch.
+- **Do not reuse stale version/sequence numbers** after another write has succeeded.
+- For `update`, `retry_on_conflict` can instruct Elasticsearch to retry on conflict within supported API semantics, but it does not replace business reconciliation logic.
+- Do not assume Bulk is a transaction or provides a consistent snapshot across multiple documents.
+- If multiple operations in the same batch target the same ID, design explicit ordering and test it. Do not infer transaction isolation from response order.
+- When syncing data from a source database, use an outbox/CDC pattern or ordered replay mechanism; Bulk is only the transport mechanism for delivering operations to Elasticsearch.
 
-## 10. Kích thước batch và hiệu năng
+## 10. Batch Size and Performance
 
-Batch lớn giúp giảm overhead request nhưng không có nghĩa **càng lớn càng tốt**. Một batch quá lớn có thể:
+Larger batches reduce per-request overhead, but **bigger is not always better**. An overly large batch can:
 
-- Chiếm nhiều bộ nhớ ở client, coordinating node và các node xử lý.
-- Tạo request/response lớn, tăng timeout và chi phí serialize/deserialize.
-- Dồn tải tới nhiều shard, làm thread pool queue tăng và phát sinh 429.
-- Kéo dài thời gian xử lý một request, khiến việc retry/đối soát khó hơn.
+- Consume excessive memory on the client, coordinating node, and processing nodes.
+- Produce large requests/responses, increasing timeouts and serialization/deserialization costs.
+- Funnel bursts of work to many shards, filling thread pool queues and causing 429 rejections.
+- Lengthen single-request duration, making retries and reconciliation harder.
 
-### 10.1. Chọn batch size theo byte
+### 10.1. Sizing Batches by Bytes
 
-Nên đo **kích thước NDJSON thực tế** thay vì chỉ đếm số document. 1.000 document có source vài trăm byte khác hoàn toàn 1.000 document chứa payload nhiều KB.
+Measure the **actual NDJSON byte size** rather than just counting documents. 1,000 documents of a few hundred bytes each behave completely differently from 1,000 documents carrying multi-kilobyte payloads.
 
-Quy trình khởi đầu:
+Starting workflow:
 
-1. Bắt đầu với batch ở mức **vài MB** để có baseline, nếu workload và giới hạn request cho phép.
-2. Tăng dần kích thước và concurrency từng bước.
-3. Quan sát throughput, p95/p99, CPU, heap, I/O, merge, queue/rejection và lỗi item.
-4. Dừng tăng khi throughput không cải thiện hoặc độ trễ/rejection tăng rõ rệt.
-5. Giữ kích thước dưới giới hạn request HTTP của cluster. Giới hạn mặc định và cách cấu hình có thể phụ thuộc phiên bản; kiểm tra `http.max_content_length` và hạ tầng proxy/load balancer.
+1. Start with batches of **a few MB** as a baseline, if workload and request limits permit.
+2. Increase batch size and concurrency incrementally.
+3. Observe throughput, p95/p99 latency, CPU, heap, I/O, merges, queue/rejections, and item errors.
+4. Stop increasing when throughput plateaus or latency/rejections rise noticeably.
+5. Stay well below the cluster's HTTP request limit. Default limits and configuration depend on version; check `http.max_content_length` as well as proxies and load balancers.
 
-Không có một con số batch tối ưu cho mọi cluster. **Kích thước theo byte, tốc độ gửi và số request đồng thời** cần được benchmark cùng nhau.
+There is no single optimal batch number for every cluster. **Byte size, send rate, and concurrent requests** must be benchmarked together.
 
-### 10.2. Giới hạn concurrency và xử lý 429
+### 10.2. Limiting Concurrency and Handling 429
 
-Gửi quá nhiều Bulk request đồng thời có thể làm write thread pool queue đầy. Khi node từ chối vì tải cao, response có thể chứa item 429 hoặc lỗi ở cấp request tùy điểm xảy ra. Ứng dụng nên:
+Sending too many concurrent Bulk requests can fill the write thread pool queue. When a node rejects work under load, the response may contain 429 item errors or request-level errors depending on where rejection occurs. The application should:
 
-- Giảm concurrency khi nhận 429/rejected execution.
-- Retry các item đủ điều kiện với exponential backoff + jitter.
-- Không retry ngay lập tức bằng một vòng lặp nóng.
-- Theo dõi thread pool/write queue và áp lực heap/CPU trên data node.
-- Tách workload bulk nặng khỏi tác vụ tương tác cần latency thấp nếu có thể.
+- Reduce concurrency when receiving 429/rejected execution errors.
+- Retry eligible items with exponential backoff + jitter.
+- Never retry immediately in a tight hot loop.
+- Monitor write thread-pool queues and heap/CPU pressure on data nodes.
+- Isolate heavy bulk workloads from latency-sensitive interactive tasks where possible.
 
-### 10.3. Refresh và ingest pipeline
+### 10.3. Refresh and Ingest Pipelines
 
-Bulk API hỗ trợ tham số `refresh`:
+The Bulk API supports the `refresh` parameter:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `refresh=false` hoặc bỏ qua | Không yêu cầu refresh đặc biệt cho request |
-| `refresh=wait_for` | Chờ một refresh làm các thay đổi của request có thể tìm kiếm được |
-| `refresh=true` | Yêu cầu refresh các shard liên quan ngay sau thao tác |
+| `refresh=false` or omitted | Does not request a special refresh for this request |
+| `refresh=wait_for` | Waits for a refresh to make the request's changes searchable |
+| `refresh=true` | Refreshes affected shards immediately after the operation |
 
-Với import lớn, thường không nên dùng `refresh=true` cho từng batch nếu không cần kết quả search tức thì. Có thể điều chỉnh refresh interval tạm thời theo kế hoạch và khôi phục sau khi nạp dữ liệu; luôn cân nhắc khả năng đọc và độ trễ người dùng.
+For large imports, avoid `refresh=true` on every batch unless immediate search visibility is required. You can adjust the refresh interval temporarily on a planned schedule and restore it after loading; always weigh read freshness and user latency.
 
-Nếu toàn bộ request cần chạy qua một ingest pipeline, Bulk API có tham số `pipeline` phù hợp; pipeline có thể làm tăng CPU và thời gian xử lý. Theo dõi ingest processor, lỗi parse và các field được tạo. Không coi Bulk chỉ là I/O: **mỗi document vẫn phải đi qua mapping, analyzer và pipeline liên quan**.
+If an entire request needs to pass through an ingest pipeline, the Bulk API provides a `pipeline` parameter; pipelines can increase CPU usage and processing time. Monitor ingest processors, parse errors, and generated fields. Do not treat Bulk as pure I/O: **every document still goes through mappings, analyzers, and relevant pipelines**.
 
-### 10.4. Đo hiệu năng sau batch
+### 10.4. Measuring Performance After a Batch
 
-Một số API quan sát:
+Useful monitoring APIs:
 
 ~~~http
-# Thống kê index và dung lượng
+# Index statistics and storage size
 GET /_cat/indices/products-bulk-lab?v
 
-# Thống kê indexing, refresh, merge và translog
+# Indexing, refresh, merge, and translog statistics
 GET /products-bulk-lab/_stats/indexing,refresh,merge,translog,store
 
-# Trạng thái shard
+# Shard status
 GET /_cat/shards/products-bulk-lab?v
 
-# Thống kê thread pool
+# Thread pool statistics
 GET /_cat/thread_pool/write?v
 ~~~
 
-Tên thread pool và trường thống kê có thể khác theo phiên bản hoặc cách triển khai. Dùng API Nodes Stats/Thread Pool Stats khi cần dữ liệu JSON có cấu trúc để giám sát tự động.
+Thread pool names and stat fields may vary by version or deployment type. Use the Nodes Stats/Thread Pool Stats APIs when structured JSON data is needed for automated monitoring.
 
-## 11. Những điểm đặc biệt khi làm việc với Data Stream
+## 11. Special Considerations When Working with Data Streams
 
-Data stream phù hợp với dữ liệu append-oriented như log, metric hoặc event theo thời gian. Khi ghi vào data stream, thao tác tạo document thường phải dùng **`create`**, vì data stream quản lý backing index và không cho phép ghi tùy ý như index thông thường.
+Data streams fit append-oriented data such as logs, metrics, or time-series events. When writing to a data stream, document creation generally must use **`create`**, because the data stream manages backing indices and does not allow arbitrary writes like a regular index.
 
-Ví dụ:
+Example:
 
 ~~~text
 {"create":{"_index":"logs-app-default"}}
 {"@timestamp":"2026-11-29T10:30:00Z","message":"request completed","status":200}
 ~~~
 
-Tên data stream là đích ở metadata; Elasticsearch xác định backing index ghi hiện tại. Không giả định có thể dùng `index` hoặc `update` trên data stream như một index CRUD thông thường. Nếu cần cập nhật document, cần hiểu rõ khả năng, ID, backing index và quy tắc của phiên bản/loại dữ liệu đang dùng.
+The data stream name is the target in metadata; Elasticsearch resolves the current write backing index. Do not assume `index` or `update` can be used on a data stream like a regular CRUD index. If document updates are ever required, understand the capabilities, IDs, backing indices, and rules of your specific version and data model.
 
-Data stream thường kết hợp index template, lifecycle và rollover. Bulk chỉ giúp gửi nhiều thao tác tạo event; nó không thay thế chính sách retention, rollover hoặc snapshot.
+Data streams are typically paired with index templates, lifecycle policies, and rollover. Bulk only helps send multiple event-creation operations; it does not replace retention, rollover, or snapshot policies.
 
-## 12. Tích hợp Bulk API trong Java và Spring Data Elasticsearch
+## 12. Integrating the Bulk API in Java and Spring Data Elasticsearch
 
 ### 12.1. Java API Client
 
-Với **Elasticsearch Java API Client**, ứng dụng tạo `BulkRequest` từ danh sách operation đã chuẩn hóa. Ví dụ khái niệm:
+With the **Elasticsearch Java API Client**, the application builds a `BulkRequest` from a list of normalized operations. Conceptual example:
 
 ~~~java
 BulkRequest.Builder bulk = new BulkRequest.Builder();
 
 bulk.operations(op -> op.index(idx -> idx
     .index("products-bulk-lab")
-    .id("p-1")
+    .id("p-501")
     .document(productDocument)
 ));
 
@@ -624,94 +624,94 @@ BulkResponse response = client.bulk(bulk.build());
 if (response.errors()) {
     for (BulkResponseItem item : response.items()) {
         if (item.error() != null) {
-            // Ghi nhận action, index, id, status và error.
+            // Record action, index, id, status, and error.
         }
     }
 }
 ~~~
 
-Đây là ví dụ theo kiểu builder của Java API Client; kiểu DTO, import và chữ ký cụ thể phụ thuộc phiên bản client. Trong mã thực tế, cần giữ mapping giữa **operation đầu vào và response item cùng vị trí**, kể cả khi hai thao tác có cùng ID. Đừng chỉ lưu `BulkResponse.errors()` rồi bỏ qua chi tiết `items()`.
+This follows the Java API Client builder style; exact DTO types, imports, and signatures depend on your client version. In production code, maintain a positional mapping between **each input operation and the response item at the same index**, even when two operations share the same ID. Do not just check `BulkResponse.errors()` and ignore the details in `items()`.
 
 ### 12.2. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp các abstraction như `ElasticsearchOperations` và các kiểu bulk operation để gửi nhiều document. API chính xác thay đổi theo phiên bản Spring Data/Elasticsearch client; có thể chọn:
+Spring Data Elasticsearch provides abstractions such as `ElasticsearchOperations` and bulk operation types for sending multiple documents. Exact APIs vary by Spring Data and Elasticsearch client version; you can choose:
 
-- **Bulk index** cho thao tác tạo/thay thế document.
-- **Bulk update** cho cập nhật từng phần.
-- **Bulk delete** cho danh sách ID.
-- Elasticsearch Java API Client trực tiếp khi cần điều khiển chi tiết action metadata hoặc phân loại response item.
+- **Bulk index** for create/replace document operations.
+- **Bulk update** for partial updates.
+- **Bulk delete** for a list of IDs.
+- The Elasticsearch Java API Client directly when fine-grained control over action metadata or item-level response classification is needed.
 
-Khi dùng repository, không mặc định gọi `saveAll` là tối ưu cho mọi workload hoặc tự đảm bảo xử lý retry item-level theo chính sách nghiệp vụ. Cần kiểm tra implementation và phản hồi của phiên bản đang dùng, đồng thời benchmark với dữ liệu thật.
+When using repositories, do not assume `saveAll` is optimal for every workload or that it automatically handles item-level retries according to business policy. Inspect the implementation and responses for your version, and benchmark with realistic data.
 
-### 12.3. Quy tắc ở tầng ứng dụng
+### 12.3. Application-Layer Rules
 
-Nên xây một lớp chịu trách nhiệm:
+Build a dedicated layer responsible for:
 
-1. Chuyển đổi DTO thành action/source đúng cấu trúc.
-2. Kiểm tra mapping/schema và xác thực dữ liệu trước khi gửi.
-3. Chia batch theo byte và giới hạn concurrency.
-4. Gắn ID ổn định, routing và điều kiện version nếu cần.
-5. Đọc từng item response và phân loại lỗi.
-6. Retry có kiểm soát hoặc đẩy item lỗi sang dead-letter queue.
-7. Ghi metric về số operation thành công, lỗi, retry, throughput và latency.
+1. Converting DTOs into properly structured action/source pairs.
+2. Validating data and checking schema/mapping compatibility before sending.
+3. Batching by byte size and limiting concurrency.
+4. Attaching stable IDs, routing, and version conditions when needed.
+5. Reading every item response and classifying errors.
+6. Performing controlled retries or routing failed items to a dead-letter queue.
+7. Emitting metrics for operation successes, failures, retries, throughput, and latency.
 
-## 13. Bảo mật và vận hành
+## 13. Security and Operations
 
-Bulk request có thể ghi/xóa nhiều document chỉ trong một lần gọi. Vì vậy quyền truy cập cần được cấp tối thiểu:
+A single Bulk request can write or delete many documents at once. Therefore, access permissions should follow least privilege:
 
-- Chỉ cấp quyền index/update/delete lên các index hoặc alias ứng dụng thực sự sử dụng.
-- Dùng alias ghi và `require_alias=true` ở nơi phù hợp để hạn chế ghi nhầm index vật lý.
-- Xác thực TLS, bảo vệ API key/credential và không ghi secret vào log.
-- Kiểm soát nguồn dữ liệu trước khi bulk: field lạ, payload quá lớn, nội dung độc hại hoặc dữ liệu nhạy cảm.
-- Lưu error summary có giới hạn; không log toàn bộ `_source` nếu có PII, token, địa chỉ riêng tư hoặc dữ liệu nhạy cảm.
-- Có dead-letter queue hoặc cơ chế lưu item lỗi để không mất dữ liệu khi batch thất bại một phần.
-- Theo dõi snapshot/restore độc lập; Bulk thành công không có nghĩa dữ liệu đã được sao lưu.
+- Grant index/update/delete privileges only on the indices or aliases the application actually uses.
+- Use write aliases and `require_alias=true` where appropriate to reduce accidental writes to physical indices.
+- Enforce TLS, protect API keys/credentials, and never log secrets.
+- Validate source data prior to bulk ingestion: unexpected fields, oversized payloads, malicious content, or sensitive fields.
+- Store bounded error summaries; avoid logging entire `_source` bodies if they contain PII, tokens, private addresses, or sensitive data.
+- Maintain a dead-letter queue or failed-item store so data is not lost on partial batch failures.
+- Manage snapshots and restores independently; a successful Bulk write does not mean the data is backed up.
 
-Một batch có cả index và delete cần được kiểm soát cẩn thận. Sai index, sai routing hoặc nhầm action có thể tác động tới nhiều document trước khi người vận hành kịp nhận ra. Với các thao tác có phạm vi lớn, hãy kiểm thử trên index lab, giới hạn quyền và thiết kế quy trình xác nhận ở tầng nghiệp vụ.
+A batch combining both index and delete actions requires careful control. A wrong index, incorrect routing, or mistaken action can affect many documents before an operator notices. For broad-scope operations, test on a lab index, restrict permissions, and design confirmation workflows at the business layer.
 
-## 14. Các lỗi thường gặp khi tạo NDJSON và xử lý response
+## 14. Common Mistakes When Building NDJSON and Handling Responses
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Thiếu newline cuối body | Parser có thể không nhận record cuối đúng cách | Luôn kết thúc file/body bằng newline |
-| Pretty-print một action thành nhiều dòng | Lệch ranh giới record NDJSON | Serialize mỗi JSON object thành một dòng |
-| Bọc body trong `[]` | Không đúng Bulk NDJSON | Gửi các record trực tiếp, không có array |
-| Thêm dấu phẩy giữa record | JSON line/parser không hợp lệ | Mỗi dòng là JSON độc lập, không có dấu phẩy nối |
-| Quên source line của `index`/`create`/`update` | Record tiếp theo bị hiểu sai action/body | Kiểm tra đúng số dòng theo loại action |
-| Thêm source line sau `delete` | Parser hiểu nhầm record | Delete chỉ có một action line |
-| Dùng `application/json` cho body NDJSON | Có thể bị từ chối hoặc xử lý sai content type | Dùng `application/x-ndjson` |
-| Chỉ kiểm tra HTTP 200 | Bỏ qua item lỗi | Kiểm tra `errors` và mọi phần tử `items` |
-| Retry toàn batch | Lặp thao tác đã thành công, ghi đè hoặc tăng counter hai lần | Chỉ retry item phù hợp |
-| Retry 400 mapping | Lặp lại lỗi không thể tự hết | Sửa dữ liệu/mapping trước |
-| Retry 429 liên tục không chờ | Làm queue và cluster quá tải hơn | Exponential backoff, jitter, giảm concurrency |
-| MGET/Bulk ghép chỉ theo ID | Nhầm ID giữa index hoặc nhiều action | Ghép theo thứ tự + index + ID + action |
-| Dùng routing không nhất quán | Không tìm được document hoặc thao tác sai shard | Lưu và gửi đúng routing |
-| Batch quá lớn | Timeout, 413, heap và độ trễ tăng | Chia theo byte và benchmark |
+| Missing trailing newline in body | Parser may fail to recognize the final record properly | Always end the file/body with a newline |
+| Pretty-printing an action across multiple lines | Breaks NDJSON record boundaries | Serialize every JSON object onto a single line |
+| Wrapping the body in `[]` | Invalid Bulk NDJSON | Send records directly without an enclosing array |
+| Adding commas between records | Invalid JSON line / parser failure | Each line is standalone JSON with no connecting commas |
+| Omitting the source line for `index`/`create`/`update` | Subsequent record is misinterpreted as action/body | Verify exact line count per action type |
+| Adding a source line after `delete` | Parser misaligns subsequent records | `delete` has only a single action line |
+| Using `application/json` for an NDJSON body | May be rejected or mishandled due to wrong content type | Use `application/x-ndjson` |
+| Checking only HTTP 200 | Failed items are silently ignored | Check `errors` and every element in `items` |
+| Retrying the entire batch | Repeats succeeded operations, overwrites data, or double-increments counters | Retry only eligible failed items |
+| Retrying 400 mapping errors | Repeats an error that cannot resolve itself | Fix the data or mapping first |
+| Retrying 429 continuously without delay | Worsens queue saturation and cluster overload | Use exponential backoff, jitter, and lower concurrency |
+| Correlating responses solely by ID | Mixes up identical IDs across indices or multiple actions | Match by position + index + ID + action |
+| Inconsistent routing | Document not found or routed to the wrong shard | Persist and send consistent routing |
+| Oversized batches | Timeouts, 413 errors, higher heap usage and latency | Cap by bytes and benchmark |
 
-## 15. Bài thực hành tổng hợp
+## 15. Comprehensive Practice Lab
 
-Thực hiện trên **cluster thử nghiệm** với index `products-bulk-lab`:
+Run this on a **test cluster** using the `products-bulk-lab` index:
 
-1. Tạo index và mapping như phần 5.1.
-2. Gửi batch gồm hai action `index`, một `create`, một `update` và một `delete`; kiểm tra từng item.
-3. Gửi lại action `create` với ID đã tồn tại. Quan sát lỗi 409 và giải thích vì sao `errors` của toàn batch trở thành `true`.
-4. Gửi một document có `price` là chuỗi không phải số. Xác định item nào lỗi mapping, các item còn lại có bị rollback hay không.
-5. Tạo một batch có một action `delete` nhưng cố tình thêm source line sau đó. Quan sát parser và sửa lại NDJSON.
-6. Tạo file NDJSON hợp lệ nhưng bỏ newline cuối cùng; kiểm tra lỗi. Sau đó thêm newline và thử lại.
-7. Viết chương trình giả lập đọc response: ghép từng `items[i]` với operation đầu vào, tách lỗi 400, 409, 429 và success.
-8. Chỉ retry item 429 với backoff. Không retry item mapping 400 cho đến khi sửa payload.
-9. Mô phỏng timeout sau khi gửi request nhưng trước khi nhận response. Xây cách đối soát ID và trạng thái để tránh chạy lại script tăng counter hai lần.
-10. Đo throughput với batch nhỏ và batch lớn hơn; ghi lại p95/p99, CPU, queue/rejection, dung lượng primary store và thời gian merge.
+1. Create the index and mapping as shown in Section 5.1.
+2. Send a batch containing two `index` actions, one `create`, one `update`, and one `delete`; inspect every item.
+3. Resend the `create` action with an already-existing ID. Observe the 409 error and explain why `errors` for the batch becomes `true`.
+4. Send a document whose `price` is a non-numeric string. Identify which item fails mapping and verify whether the remaining items are rolled back.
+5. Create a batch containing a `delete` action but intentionally add a source line after it. Observe the parser error and fix the NDJSON.
+6. Create a valid NDJSON file and remove the final newline; inspect the error. Then restore the newline and retry.
+7. Write a small program or mock script to parse responses: pair each `items[i]` with its input operation and separate 400, 409, 429, and success outcomes.
+8. Retry only the 429 items with backoff. Do not retry 400 mapping items until the payload is corrected.
+9. Simulate a timeout after sending a request but before receiving the response. Design ID and state reconciliation to avoid running a counter-increment script twice.
+10. Measure throughput with a smaller batch and a larger batch; record p95/p99 latency, CPU, queues/rejections, primary store size, and merge time.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Bulk API nhận NDJSON, không nhận JSON array.** Mỗi action là một JSON object trên một dòng; `index`, `create`, `update` có source/body line theo sau, còn `delete` chỉ có action line. Body phải có newline cuối và dùng `Content-Type: application/x-ndjson`.
+**The Bulk API accepts NDJSON, not a JSON array.** Each action is a JSON object on a single line; `index`, `create`, and `update` are followed by a source/body line, while `delete` has only an action line. The body must end with a trailing newline and use `Content-Type: application/x-ndjson`.
 
-**Đọc Bulk response ở cấp item là bắt buộc.** HTTP 200 không bảo đảm mọi operation thành công; kiểm tra `errors`, duyệt `items[]` theo thứ tự request, phân loại `status` và `error`. Bulk không rollback các thao tác thành công khi item khác thất bại.
+**Reading the Bulk response at the item level is mandatory.** HTTP 200 does not guarantee all operations succeeded; check `errors`, iterate through `items[]` in request order, and classify `status` and `error`. Bulk does not roll back succeeded operations when other items fail.
 
-Để triển khai bền vững, chia batch theo byte, giới hạn concurrency, retry có backoff và chỉ gửi lại những item an toàn. Thiết kế ID ổn định, routing và optimistic concurrency phù hợp; theo dõi mapping, ingest, refresh, translog và shard. Khi các nguyên tắc đó được áp dụng, Bulk API trở thành nền tảng hiệu quả để đồng bộ dữ liệu từ ứng dụng Java/Spring Data Elasticsearch mà vẫn kiểm soát được lỗi và tính đúng đắn của dữ liệu.
+For resilient execution, size batches by bytes, limit concurrency, retry with backoff, and resend only safe items. Design stable IDs, consistent routing, and appropriate optimistic concurrency; monitor mappings, ingest, refreshes, the translog, and shards. When these principles are applied, the Bulk API becomes an effective foundation for syncing data from Java/Spring Data Elasticsearch applications while maintaining error control and data correctness.
 
-### Tài liệu tham khảo
+### References
 
 - [Elasticsearch – Bulk API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-bulk)
 - [Elasticsearch – Index documents](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/index-document)

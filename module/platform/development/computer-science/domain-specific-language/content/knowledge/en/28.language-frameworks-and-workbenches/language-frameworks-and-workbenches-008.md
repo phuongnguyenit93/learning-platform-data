@@ -1,54 +1,54 @@
-# Khả năng mở rộng framework
+# Framework Extensibility
 
-## 1. Khả năng mở rộng framework là gì?
+## 1. What Is Framework Extensibility?
 
-Một framework cung cấp cấu trúc và quy tắc chung để xây dựng ứng dụng. Nó thường quản lý vòng đời, cấu hình, thành phần dùng chung, giao tiếp giữa module và các dịch vụ nền tảng. **Khả năng mở rộng framework (framework extensibility)** là khả năng bổ sung hành vi, thành phần hoặc tích hợp mới thông qua các điểm mở rộng đã được thiết kế, mà không phải sửa trực tiếp phần lõi cho từng yêu cầu.
+A framework provides a shared structure and set of conventions for building applications. It typically manages lifecycles, configuration, shared components, inter-module communication, and foundational services. **Framework extensibility** is the ability to add new behaviors, components, or integrations through designed extension points without modifying the core directly for every custom requirement.
 
-Trong một hệ thống DSL, framework và workbench có thể cung cấp:
+In a DSL system, the framework and workbench may provide:
 
-- Lexer, parser và semantic analyzer.
-- Editor hỗ trợ completion, hover, diagnostics và rename.
-- Code generator hoặc runtime.
-- Registry cho rule, validator và generator.
-- Giao diện plugin.
-- Công cụ cấu hình, build và debug.
-- Bộ quản lý project, workspace và tài nguyên.
+- Lexer, parser, and semantic analyzer.
+- Editors supporting completion, hover, diagnostics, and rename.
+- Code generators or runtimes.
+- Registries for rules, validators, and generators.
+- Plugin interfaces.
+- Configuration, build, and debugging tools.
+- Project, workspace, and resource managers.
 
-Một tổ chức có thể muốn thêm rule kiểm tra riêng, một backend sinh mã mới, một định dạng import/export hoặc một panel trong workbench. Nếu framework có extension point phù hợp, nhóm phát triển có thể bổ sung chức năng đó như một module độc lập.
+An organization may want to add custom validation rules, a new code-generation backend, an import/export format, or a custom workbench panel. If the framework exposes suitable extension points, the team can implement that functionality as an independent module.
 
-Ví dụ, một DSL mô tả workflow mặc định có thể hỗ trợ các node task, condition và transition. Một dự án muốn thêm node approval. Thay vì sửa parser và runtime lõi theo cách đặc thù cho dự án, framework có thể cung cấp API để đăng ký loại node mới, khai báo editor metadata, validator và runtime handler.
+For instance, a workflow DSL might support task, condition, and transition nodes out of the box. A project wants to add an approval node. Instead of patching the core parser and runtime in project-specific ways, the framework provides APIs to register new node kinds alongside editor metadata, validators, and runtime handlers.
 
-Khả năng mở rộng tốt cần cân bằng nhiều yếu tố:
+Sound extensibility balances multiple concerns:
 
-- Dễ bổ sung chức năng.
-- Hợp đồng API rõ ràng và ổn định.
-- Các extension tương tác được với nhau.
-- Kiểm soát dependency và phiên bản.
-- Cô lập lỗi và giới hạn quyền.
-- Hiệu năng và khả năng quan sát.
-- Khả năng kiểm thử và nâng cấp.
+- Ease of adding capabilities.
+- Clear, stable API contracts.
+- Interoperability among extensions.
+- Dependency and version control.
+- Fault isolation and permission boundaries.
+- Performance and observability.
+- Testability and upgradability.
 
-Một framework có nhiều plugin chưa chắc đã có kiến trúc mở rộng tốt. Điều quan trọng là extension được tích hợp theo quy tắc dự đoán được và không làm mất tính ổn định của hệ thống.
+Having many plugins does not automatically mean a framework has a good extension architecture. What matters is that extensions integrate predictably without compromising system stability.
 
-## 2. Framework, library, plugin và workbench
+## 2. Framework, Library, Plugin, and Workbench
 
-Các khái niệm này liên quan nhưng không đồng nghĩa.
+These concepts are related, not synonymous.
 
 ### 2.1 Library
 
-Library cung cấp hàm hoặc kiểu dữ liệu để ứng dụng chủ động gọi:
+A library provides functions or data types that an application actively calls:
 
 ~~~java
 String normalized = NameUtils.normalize(sourceName);
 ~~~
 
-Ứng dụng kiểm soát luồng thực thi và gọi library khi cần.
+The application controls execution flow and calls the library when needed.
 
 ### 2.2 Framework
 
-Framework thường kiểm soát vòng đời và gọi mã của ứng dụng tại những điểm đã định nghĩa. Đây là nguyên tắc inversion of control (IoC): framework điều phối, extension cung cấp hành vi.
+A framework typically controls the lifecycle and invokes application code at defined extension points. This is Inversion of Control (IoC): the framework orchestrates, and extensions supply behavior.
 
-Ví dụ:
+Example:
 
 ~~~text
 Framework starts
@@ -71,101 +71,101 @@ Run application
 
 ### 2.3 Plugin
 
-Plugin là module bổ sung được framework phát hiện và nạp theo một hợp đồng. Plugin có thể cung cấp command, validator, editor feature, generator hoặc adapter.
+A plugin is an add-on module discovered and loaded by the framework according to a contract. Plugins can contribute commands, validators, editor features, generators, or adapters.
 
-Plugin thường có metadata như:
+Plugins typically carry metadata such as:
 
 - Plugin ID.
 - Version.
-- Nhà cung cấp.
-- API version tương thích.
-- Dependency.
-- Capability được cung cấp.
-- Capability được yêu cầu.
-- Entry point hoặc provider class.
+- Vendor/provider.
+- Compatible API version.
+- Dependencies.
+- Provided capabilities.
+- Required capabilities.
+- Entry point or provider class.
 
 ### 2.4 Workbench
 
-Workbench là môi trường làm việc tích hợp các công cụ phát triển. Với DSL, workbench có thể gồm editor, project explorer, console, debugger, model view, property panel và plugin manager.
+A workbench is an environment integrating development tools. For a DSL, it can include editors, project explorers, consoles, debuggers, model views, property panels, and plugin managers.
 
-Framework mở rộng có thể cho phép plugin đóng góp:
+An extensible framework can allow plugins to contribute:
 
-- Editor command.
-- Menu hoặc toolbar action.
-- View hoặc panel.
+- Editor commands.
+- Menu or toolbar actions.
+- Views or panels.
 - Syntax highlighting.
 - Content assist.
-- Outline provider.
-- Debug adapter.
-- Project wizard.
+- Outline providers.
+- Debug adapters.
+- Project wizards.
 
-Một plugin có thể mở rộng cả phần xử lý ngôn ngữ lẫn trải nghiệm giao diện.
+A single plugin can extend both language processing and the visual user experience.
 
-## 3. Vì sao framework cần extension points?
+## 3. Why Frameworks Need Extension Points
 
-Nhu cầu của người dùng framework không giống nhau. Một DSL có thể được sử dụng trong nhiều ngành, nhóm phát triển và môi trường triển khai.
+Framework users have diverse needs. A single DSL may serve multiple industries, development teams, and deployment environments.
 
-Các biến thể có thể đến từ:
+Variations arise from:
 
-- Quy tắc nghiệp vụ của từng tổ chức.
-- Backend hoặc nền tảng triển khai.
-- Loại dữ liệu và schema.
-- Hệ thống xác thực hoặc lưu trữ.
-- Công cụ editor và quy trình phát triển.
-- Quy định bảo mật và kiểm toán.
-- Phiên bản ngôn ngữ hoặc runtime.
+- Organization-specific business rules.
+- Target backends or deployment platforms.
+- Data types and schemas.
+- Authentication or storage systems.
+- Editor tooling and development workflows.
+- Security and audit regulations.
+- Language or runtime versions.
 
-Nếu mọi yêu cầu đều phải thay đổi framework core, các nhánh triển khai sẽ nhanh chóng phân kỳ. Khi nâng cấp, nhóm phát triển phải hợp nhất nhiều thay đổi đặc thù và nguy cơ hồi quy tăng.
+If every requirement necessitated modifying framework core, deployment branches would rapidly diverge. Upgrades would force painful merges of custom changes and elevate regression risks.
 
-Extension points tạo ranh giới giữa phần ổn định và phần có thể thay thế hoặc bổ sung.
+Extension points establish a boundary between the stable core and replaceable or additive parts.
 
-### 3.1 Tách biệt trách nhiệm
+### 3.1 Separation of Responsibilities
 
-Core chịu trách nhiệm về các invariant và dịch vụ nền tảng. Extension chịu trách nhiệm về hành vi chuyên biệt.
+Core owns invariants and foundational services. Extensions own specialized behaviors.
 
-Ví dụ:
+Example:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Parser core | Xây dựng cấu trúc cú pháp theo grammar |
-| Semantic core | Phân giải tên, kiểu và model |
-| Domain validator | Kiểm tra chính sách riêng |
-| Code generator plugin | Sinh mã cho target cụ thể |
-| Editor plugin | Cung cấp panel hoặc lệnh riêng |
+| Parser core | Builds syntax structures from the grammar |
+| Semantic core | Resolves names, types, and models |
+| Domain validator | Enforces organization-specific policies |
+| Code generator plugin | Emits code for a specific target |
+| Editor plugin | Provides custom panels or commands |
 
-### 3.2 Giảm coupling
+### 3.2 Reducing Coupling
 
-Nếu core gọi trực tiếp class của từng dự án, core phụ thuộc vào chi tiết triển khai. Extension point đảo chiều phụ thuộc: core định nghĩa interface, plugin triển khai interface đó.
+If core directly calls project-specific classes, core depends on implementation details. Extension points invert the dependency: core defines interfaces, and plugins implement them.
 
-### 3.3 Tái sử dụng
+### 3.3 Reuse
 
-Một plugin có thể được dùng trong nhiều project nếu API và dependency tương thích. Nhóm phát triển không phải sao chép cùng logic vào từng ứng dụng.
+A plugin can be reused across multiple projects whenever APIs and dependencies are compatible. Teams avoid copying identical logic into every application.
 
-### 3.4 Cho phép cấu hình theo môi trường
+### 3.4 Environment-Specific Configuration
 
-Một framework có thể nạp bộ extension khác nhau cho development, testing và production. Ví dụ, workbench có debug tools nhưng runtime production chỉ nạp các extension cần thiết.
+A framework can load different plugin sets for development, testing, and production. For instance, the workbench loads debugging tools while the production runtime loads only required execution extensions.
 
-## 4. Thiết kế extension point
+## 4. Designing Extension Points
 
-Extension point là vị trí chính thức mà framework cho phép thành phần bên ngoài bổ sung hành vi.
+An extension point is an official location where the framework allows external components to contribute behavior.
 
-Một extension point cần trả lời:
+Every extension point must answer:
 
-- Ai được triển khai?
-- Framework gọi extension khi nào?
-- Dữ liệu đầu vào có cấu trúc gì?
-- Extension trả kết quả theo hợp đồng nào?
-- Có được thay đổi trạng thái không?
-- Có thể chạy đồng thời không?
-- Dependency giữa extension được khai báo ra sao?
-- Lỗi của extension được xử lý thế nào?
-- API có tương thích qua phiên bản không?
+- Who is allowed to implement it?
+- When does the framework invoke the extension?
+- What input data structure is supplied?
+- What return contract must the extension satisfy?
+- May it mutate state?
+- Can it execute concurrently?
+- How are dependencies between extensions declared?
+- How are extension errors handled?
+- Does the API preserve compatibility across versions?
 
-### 4.1 API hẹp và có mục đích
+### 4.1 Narrow, Purpose-Built APIs
 
-Không nên cung cấp toàn bộ object nội bộ của framework nếu extension chỉ cần một phần dữ liệu.
+Never expose the framework's internal objects wholesale if an extension needs only a slice of data.
 
-Ví dụ, validator chỉ cần semantic model, configuration snapshot và diagnostic sink:
+For example, a validator needs only the semantic model, a configuration snapshot, and a diagnostic sink:
 
 ~~~java
 public interface ModelValidator {
@@ -179,52 +179,52 @@ public interface ModelValidator {
 }
 ~~~
 
-API này thể hiện rõ mục đích. Validator không cần biết editor đang hiển thị tab nào hoặc parser lưu token trong cấu trúc nội bộ ra sao.
+This API states its purpose clearly. The validator does not need to know which editor tab is open or how the parser stores tokens internally.
 
-### 4.2 Hợp đồng hành vi
+### 4.2 Behavioral Contracts
 
-Interface chỉ mô tả chữ ký method. Hợp đồng còn cần quy định:
+An interface specifies only method signatures. The contract must also specify:
 
-- Method có thể được gọi nhiều lần không?
-- Có thể chạy song song trên nhiều project không?
-- Input có bất biến không?
-- Kết quả có được cache không?
-- Extension có cần hỗ trợ cancellation không?
-- Có giới hạn thời gian không?
-- Exception được xử lý thế nào?
+- Can methods be invoked multiple times?
+- Can they run concurrently across multiple projects?
+- Are inputs immutable?
+- Are results cached?
+- Must the extension support cancellation?
+- Are timeouts enforced?
+- How are exceptions handled?
 
-### 4.3 Extension point không phải hook tùy tiện
+### 4.3 Extension Points Are Not Arbitrary Hooks
 
-Một callback được gọi từ bất kỳ vị trí nào trong core có thể tạo coupling khó kiểm soát. Extension point nên có vị trí trong lifecycle, kiểu dữ liệu và semantics được công bố.
+Callbacks triggered from arbitrary spots inside core create unmanageable coupling. Extension points should have documented lifecycle positions, input/output types, and clear semantics.
 
-### 4.4 Stable contract
+### 4.4 Stable Contracts
 
-Core nên tránh yêu cầu plugin truy cập private field hoặc gọi method nội bộ không được hỗ trợ. Các chi tiết đó có thể thay đổi mà không báo trước, khiến plugin bị hỏng sau một bản nâng cấp.
+Core should never force plugins to inspect private fields or call unsupported internal methods. Internal details change without notice, breaking plugins on upgrades.
 
-## 5. Các kiểu extension point phổ biến
+## 5. Common Extension Point Patterns
 
-Framework có thể cung cấp nhiều cơ chế mở rộng.
+Frameworks can provide several extension mechanisms.
 
-| Kiểu | Mục đích | Ví dụ trong DSL workbench |
+| Pattern | Purpose | Example in a DSL Workbench |
 |---|---|---|
-| Interface implementation | Bổ sung một loại dịch vụ | Custom validator |
-| Provider/registry | Đăng ký nhiều implementation | Generator registry |
-| Event listener | Phản ứng với sự kiện | Document opened |
-| Lifecycle hook | Chạy ở giai đoạn cụ thể | Project startup |
-| Strategy | Thay thuật toán | Naming policy |
-| Adapter | Kết nối hệ thống khác | Database metadata provider |
-| Command contribution | Bổ sung hành động UI | Generate deployment plan |
-| View contribution | Bổ sung giao diện | Policy inspector |
-| Resource resolver | Tìm tài nguyên | Resolve imported schema |
-| Serializer/deserializer | Hỗ trợ format | YAML importer |
+| Interface implementation | Add a service implementation | Custom validator |
+| Provider/registry | Register multiple implementations | Generator registry |
+| Event listener | React to lifecycle or domain events | Document opened |
+| Lifecycle hook | Run at a specific lifecycle phase | Project startup |
+| Strategy | Swap an algorithm | Naming policy |
+| Adapter | Connect external systems | Database metadata provider |
+| Command contribution | Add UI actions | Generate deployment plan |
+| View contribution | Add UI views | Policy inspector |
+| Resource resolver | Locate external resources | Resolve imported schemas |
+| Serializer/deserializer | Support additional formats | YAML importer |
 
-Không nên dùng một cơ chế cho mọi tình huống. Strategy phù hợp khi chọn một thuật toán; event phù hợp khi nhiều thành phần cần phản ứng; registry phù hợp khi framework cần liệt kê và chọn provider.
+Avoid forcing one pattern onto every problem. Strategy fits choosing one algorithm; events fit broadcasting to multiple observers; registries fit discovering and selecting among providers.
 
-## 6. Plugin contract và metadata
+## 6. Plugin Contracts and Metadata
 
-Một plugin cần được mô tả đủ để host biết có thể nạp và sử dụng nó hay không.
+A plugin must describe itself sufficiently for the host to decide whether it can be loaded and used.
 
-Ví dụ manifest minh họa:
+Illustrative manifest:
 
 ~~~yaml
 plugin:
@@ -242,61 +242,61 @@ provides:
   - capability: java-generator
 ~~~
 
-Đây là cấu trúc ví dụ, không phải một chuẩn manifest chung.
+This is an example structure, not a universal manifest standard.
 
 ### 6.1 Plugin ID
 
-ID nên duy nhất, ổn định và có namespace. Không nên dùng tên hiển thị làm khóa vì tên có thể được dịch hoặc thay đổi.
+IDs must be unique, stable, and namespaced. Never use display names as keys, since titles may be translated or renamed.
 
-### 6.2 Plugin version
+### 6.2 Plugin Version
 
-Version của plugin mô tả vòng đời implementation. Nó khác version của extension API và version của DSL language.
+A plugin's version tracks the implementation lifecycle. It is distinct from the extension API version and the DSL language version.
 
-### 6.3 Capability
+### 6.3 Capabilities
 
-Capability mô tả chức năng plugin cung cấp hoặc cần. Host có thể kiểm tra capability thay vì phụ thuộc vào tên class cụ thể.
+Capabilities describe functionality a plugin supplies or requires. Hosts can verify capabilities instead of coupling to concrete class names.
 
-### 6.4 Dependency
+### 6.4 Dependencies
 
-Plugin có thể phụ thuộc vào:
+Plugins can depend on:
 
-- Core API.
-- Plugin khác.
-- Library bên ngoài.
-- Capability được host cung cấp.
+- Core APIs.
+- Other plugins.
+- External libraries.
+- Host-provided capabilities.
 
-Dependency cần có version range hoặc quy tắc tương thích rõ.
+Dependencies need explicit version ranges or compatibility rules.
 
-### 6.5 Metadata validation
+### 6.5 Metadata Validation
 
-Trước khi nạp plugin, host nên kiểm tra:
+Before loading a plugin, the host should verify:
 
-- Manifest hợp lệ.
-- ID không bị trùng.
-- Version tương thích.
-- Dependency đã có.
-- Capability không xung đột.
-- Entry point tồn tại.
-- Chữ ký hoặc nguồn phân phối được tin cậy nếu chính sách yêu cầu.
+- The manifest is valid.
+- IDs do not collide.
+- Versions are compatible.
+- Dependencies are satisfied.
+- Capabilities do not conflict.
+- Entry points exist.
+- Signatures or distribution sources are trusted if required by policy.
 
-## 7. Plugin discovery và registration
+## 7. Plugin Discovery and Registration
 
-Framework cần tìm các plugin có thể sử dụng và đăng ký chúng vào registry.
+Frameworks must locate usable plugins and register them in a registry.
 
-### 7.1 Đăng ký tường minh
+### 7.1 Explicit Registration
 
-Ứng dụng đăng ký trực tiếp:
+The application registers extensions directly:
 
 ~~~java
 registry.register(new FinanceValidator());
 registry.register(new JavaGenerator());
 ~~~
 
-Cách này dễ hiểu, phù hợp với ứng dụng có tập extension cố định. Tuy nhiên, host phải biết class của plugin tại thời điểm biên dịch hoặc cấu hình.
+This is straightforward and suits applications with a fixed extension set, though the host must know plugin classes at compile or configuration time.
 
-### 7.2 Service Provider Interface trong Java
+### 7.2 Java Service Provider Interface (SPI)
 
-Java ServiceLoader cho phép tìm implementation thông qua provider metadata.
+Java `ServiceLoader` discovers implementations via provider metadata.
 
 Interface:
 
@@ -329,23 +329,23 @@ ServiceLoader.load(GeneratorProvider.class)
     .forEach(generatorRegistry::register);
 ~~~
 
-Provider cần được khai báo theo cơ chế ServiceLoader tương ứng với classpath hoặc module path. Cần quản lý class loader và dependency để tránh nạp nhầm phiên bản.
+Providers must be declared according to `ServiceLoader` conventions for the classpath or module path. Manage class loaders and dependencies carefully to avoid loading wrong versions.
 
-### 7.3 Plugin directory
+### 7.3 Plugin Directories
 
-Một workbench có thể quét thư mục plugin. Mỗi plugin có manifest và artifact riêng. Host cần xác thực file, đọc metadata và kiểm tra dependency trước khi nạp class.
+A workbench can scan a plugin directory where each plugin ships its manifest and artifacts. The host validates files, reads metadata, and checks dependencies before loading classes.
 
-Không nên thực thi mã plugin ngay khi vừa phát hiện file. Discovery và activation nên là hai bước riêng.
+Never execute plugin code simply upon detecting a file. Discovery and activation must remain distinct phases.
 
-### 7.4 Explicit allowlist
+### 7.4 Explicit Allowlists
 
-Trong môi trường cần kiểm soát, host có thể chỉ nạp plugin nằm trong allowlist hoặc được quản trị viên phê duyệt. Đây là cách giảm rủi ro từ mã không tin cậy.
+In controlled environments, the host can load only plugins on an administrator-approved allowlist. This reduces exposure to untrusted code.
 
-## 8. Lifecycle của extension
+## 8. Extension Lifecycles
 
-Extension cần có vòng đời rõ để khởi tạo tài nguyên và giải phóng chúng.
+Extensions need clear lifecycles to initialize and release resources reliably.
 
-Một lifecycle khái quát:
+Conceptual lifecycle:
 
 ~~~text
 DISCOVERED
@@ -371,41 +371,41 @@ DISPOSED
 
 ### 8.1 Discovery
 
-Host tìm thấy plugin và đọc manifest. Ở giai đoạn này, plugin chưa nhất thiết được thực thi.
+The host locates plugins and reads manifests. At this point, plugin code does not execute.
 
 ### 8.2 Validation
 
-Host kiểm tra API version, dependency, capability và chính sách bảo mật.
+The host verifies API versions, dependencies, capabilities, and security policies.
 
 ### 8.3 Loading
 
-Host nạp class hoặc khởi tạo process plugin theo cơ chế triển khai.
+The host loads classes or starts plugin processes according to the deployment model.
 
 ### 8.4 Initialization
 
-Plugin nhận context được cấp và đăng ký contribution. Không nên cho plugin truy cập dịch vụ chưa sẵn sàng.
+The plugin receives its provisioned context and registers contributions. Do not let plugins access services that are not ready yet.
 
 ### 8.5 Activation
 
-Plugin bắt đầu nhận request, event hoặc command theo lifecycle.
+The plugin begins receiving requests, events, or commands per lifecycle rules.
 
 ### 8.6 Shutdown
 
-Host ngừng cấp công việc mới, yêu cầu task đang chạy kết thúc, giải phóng listener, thread, stream và tài nguyên.
+The host stops dispatching new work, waits for or cancels in-flight tasks, and releases listeners, threads, streams, and resources.
 
 ### 8.7 Failure
 
-Nếu plugin lỗi khi khởi tạo, host cần đánh dấu trạng thái lỗi và tiếp tục hoạt động nếu plugin đó không phải dependency bắt buộc.
+If a plugin fails during initialization, the host marks it failed and keeps running if the plugin is optional.
 
-## 9. Dependency injection và service registry
+## 9. Dependency Injection and Service Registries
 
-Plugin thường cần sử dụng dịch vụ do framework cung cấp như logger, project model, resource resolver hoặc configuration service.
+Plugins commonly need host services such as loggers, project models, resource resolvers, or configuration services.
 
-### 9.1 Dependency injection
+### 9.1 Dependency Injection
 
-Dependency injection (DI) cung cấp dependency từ bên ngoài thay vì để plugin tự tìm hoặc tự tạo mọi dịch vụ.
+Dependency injection (DI) supplies dependencies from outside rather than letting plugins locate or instantiate services themselves.
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class FinanceValidator implements ModelValidator {
@@ -419,15 +419,15 @@ public final class FinanceValidator implements ModelValidator {
 }
 ~~~
 
-Host tạo validator và truyền CurrencyCatalog tương ứng.
+The host instantiates the validator and injects the matching `CurrencyCatalog`.
 
-### 9.2 Constructor injection
+### 9.2 Constructor Injection
 
-Constructor injection giúp dependency rõ ràng, hỗ trợ test và bảo đảm object không hoạt động khi thiếu dependency bắt buộc.
+Constructor injection makes dependencies explicit, eases unit testing, and ensures objects cannot run missing required services.
 
-### 9.3 Service registry
+### 9.3 Service Registries
 
-Một service registry có thể cung cấp các capability:
+A service registry can expose scoped capabilities:
 
 ~~~java
 interface ExtensionContext {
@@ -439,11 +439,11 @@ interface ExtensionContext {
 }
 ~~~
 
-Context nên nhỏ và có quyền truy cập được kiểm soát. Không nên đưa toàn bộ application container vào plugin nếu plugin chỉ cần một vài dịch vụ.
+Contexts should be narrow with controlled access. Never hand the entire application container to a plugin that needs only a few services.
 
-### 9.4 Scope của dependency
+### 9.4 Dependency Scopes
 
-Dependency có thể tồn tại theo:
+Dependencies may exist at:
 
 - Application scope.
 - Workspace scope.
@@ -451,17 +451,17 @@ Dependency có thể tồn tại theo:
 - Document scope.
 - Request scope.
 
-Một parser service có thể dùng chung, trong khi document snapshot phải gắn với version cụ thể. Dùng sai scope có thể tạo dữ liệu cũ hoặc chia sẻ mutable state không an toàn.
+A parser service can be shared globally, whereas a document snapshot must bind to a specific version. Wrong scopes produce stale reads or unsafe shared mutable state.
 
-### 9.5 Dependency cycle
+### 9.5 Dependency Cycles
 
-Nếu plugin A cần B và B cần A, host có thể không khởi tạo được. Dependency graph cần phát hiện cycle và báo lỗi rõ. Tránh giải quyết bằng cách tạo object chưa hoàn chỉnh rồi để lỗi xuất hiện muộn.
+If plugin A requires B and B requires A, initialization may fail. The dependency graph must detect cycles and report clear errors rather than constructing half-initialized objects that fail later.
 
-## 10. Cấu hình extension
+## 10. Extension Configuration
 
-Plugin thường cần tham số riêng nhưng không nên đọc cấu hình tùy tiện từ mọi nguồn.
+Plugins often accept custom settings, yet should not read arbitrary configuration sources ad hoc.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 extensions:
@@ -475,45 +475,45 @@ extensions:
     packagePrefix: com.example.generated
 ~~~
 
-### 10.1 Schema cấu hình
+### 10.1 Configuration Schemas
 
-Mỗi plugin nên mô tả:
+Each plugin should document:
 
-- Key được hỗ trợ.
-- Kiểu dữ liệu.
-- Giá trị mặc định.
-- Khoảng giá trị hợp lệ.
-- Key bắt buộc.
-- Key đã deprecated.
-- Phạm vi áp dụng.
+- Supported keys.
+- Data types.
+- Default values.
+- Valid value ranges.
+- Required keys.
+- Deprecated keys.
+- Applicable scopes.
 
-### 10.2 Cấu hình không hợp lệ
+### 10.2 Invalid Configuration
 
-Host nên validate cấu hình trước khi kích hoạt plugin. Nếu maximumDiscountPercent là chuỗi không thể chuyển thành số, cần báo lỗi gắn với key và nguồn cấu hình.
+The host should validate settings before activating plugins. If `maximumDiscountPercent` is an unparseable string, emit an error pointing to the exact key and config source.
 
-### 10.3 Thứ tự ưu tiên
+### 10.3 Override Precedence
 
-Framework có thể đọc cấu hình từ default, application, workspace, project và command line. Thứ tự override phải được công bố và nhất quán.
+A framework may layer defaults, application configs, workspace settings, project settings, and CLI flags. Override precedence must be documented and consistent.
 
-### 10.4 Secret
+### 10.4 Secrets
 
-Mật khẩu, token và khóa riêng không nên lưu trong file cấu hình văn bản thông thường nếu có lựa chọn secret store phù hợp. Plugin chỉ nên nhận secret cần thiết và không log chúng.
+Passwords, tokens, and private keys should not live in plain-text config files when secret stores are available. Plugins should receive only needed secrets and never log them.
 
-### 10.5 Reload cấu hình
+### 10.5 Configuration Reloads
 
-Khi cấu hình thay đổi, host có thể:
+When settings change, the host can:
 
-- Cập nhật plugin đang hoạt động nếu API hỗ trợ.
-- Tạo instance mới rồi thay thế.
-- Yêu cầu restart workspace.
+- Update running plugins if supported by the API.
+- Instantiate a replacement instance.
+- Require a workspace restart.
 
-Việc reload phải xử lý task đang chạy và tài nguyên của instance cũ.
+Reloads must handle active tasks and clean up the previous instance's resources.
 
-## 11. Composition và thứ tự extension
+## 11. Composition and Extension Ordering
 
-Nhiều plugin có thể cùng đóng góp một loại chức năng. Framework cần định nghĩa cách kết hợp.
+Multiple plugins may contribute implementations for the same feature kind. The framework must define how they compose.
 
-Ví dụ nhiều validator:
+Multiple validators example:
 
 ~~~text
 Semantic model
@@ -527,13 +527,13 @@ Semantic model
 Diagnostic collector
 ~~~
 
-### 11.1 Independent composition
+### 11.1 Independent Composition
 
-Nếu validator chỉ đọc model và phát diagnostics, chúng có thể chạy độc lập. Host có thể chạy song song nếu contract cho phép.
+If validators only inspect the model and emit diagnostics, they can run independently—even in parallel if permitted by contract.
 
-### 11.2 Ordered composition
+### 11.2 Ordered Composition
 
-Một số extension cần thứ tự:
+Some extensions require explicit ordering:
 
 ~~~text
 Resolve imports
@@ -542,33 +542,33 @@ Resolve imports
     -> Run reporting rules
 ~~~
 
-Thứ tự nên được khai báo bằng dependency hoặc phase, không dựa vào thứ tự class được phát hiện ngẫu nhiên.
+Declare order via dependencies or phases rather than relying on accidental class discovery order.
 
 ### 11.3 Priority
 
-Priority có thể hữu ích cho command hoặc provider selection. Cần định nghĩa tie-breaker ổn định và cách xử lý hai extension có cùng priority.
+Priorities help order commands or select providers. Define deterministic tie-breakers and explicit handling when two extensions declare equal priority.
 
-### 11.4 Conflict
+### 11.4 Conflicts
 
-Hai plugin có thể đăng ký cùng command ID, generator cho cùng target hoặc contribution cùng vị trí. Host nên từ chối hoặc yêu cầu cấu hình chọn rõ, thay vì âm thầm chọn plugin được nạp cuối.
+Two plugins might register the same command ID, target generator, or UI slot. The host should reject conflicts or require explicit configuration rather than silently letting the last-loaded plugin win.
 
-### 11.5 Decorator và chain
+### 11.5 Decorators and Chains
 
-Một extension có thể bọc dịch vụ khác để thêm logging, caching hoặc validation. Chain cần tránh vòng lặp, xác định thứ tự và giữ hợp đồng đầu vào/đầu ra.
+An extension may wrap another service to add logging, caching, or validation. Chains must prevent cycles, define ordering, and preserve input/output contracts.
 
-## 12. Extension cho compiler và DSL runtime
+## 12. Extensions for Compilers and DSL Runtimes
 
-Trong DSL framework, các extension thường gắn với pipeline ngôn ngữ.
+In DSL frameworks, extensions frequently hook into the language pipeline.
 
-### 12.1 Custom validator
+### 12.1 Custom Validators
 
-Plugin nhận semantic model và tạo diagnostic theo chính sách riêng.
+Plugins inspect the semantic model and emit diagnostics enforcing custom policies.
 
-### 12.2 Code generator
+### 12.2 Code Generators
 
-Generator plugin chuyển IR sang target như Java, TypeScript, SQL hoặc workflow runtime.
+Generator plugins lower an IR into targets such as Java, TypeScript, SQL, or workflow runtimes.
 
-Một interface có thể là:
+Example interface:
 
 ~~~java
 public interface CodeGenerator {
@@ -581,44 +581,44 @@ public interface CodeGenerator {
 }
 ~~~
 
-### 12.3 Importer và exporter
+### 12.3 Importers and Exporters
 
-Plugin có thể hỗ trợ nhập dữ liệu từ JSON, YAML, XML hoặc xuất semantic model sang format khác.
+Plugins can import data from JSON, YAML, or XML, or export semantic models to external formats.
 
-### 12.4 Custom type provider
+### 12.4 Custom Type Providers
 
-Một module có thể bổ sung kiểu miền như Money, Duration hoặc CustomerId. Type provider cần đăng ký quy tắc parse, kiểm tra và biểu diễn target.
+Modules can introduce domain types like `Money`, `Duration`, or `CustomerId`. Type providers register parsing rules, validation checks, and target representations.
 
-### 12.5 Runtime adapter
+### 12.5 Runtime Adapters
 
-DSL có thể mô tả hành động trừu tượng. Adapter plugin kết nối hành động đó với database, message broker hoặc dịch vụ bên ngoài.
+DSLs often express abstract actions. Adapter plugins bridge those actions to databases, message brokers, or external APIs.
 
-### 12.6 Grammar extension
+### 12.6 Grammar Extensions
 
-Mở rộng grammar khó hơn mở rộng validator vì có thể tạo xung đột cú pháp và làm thay đổi cách parse chương trình cũ.
+Extending grammars is harder than extending validators because it risks syntactic conflicts and can break existing programs.
 
-Nếu hỗ trợ grammar extension, framework cần:
+If grammar extensions are permitted, the framework needs:
 
-- Namespace hoặc module grammar.
-- Quy tắc ưu tiên và xung đột.
-- Phiên bản grammar.
-- Kiểm tra ambiguity.
-- Cơ chế migration.
-- Giới hạn extension nào được phép thay đổi cú pháp lõi.
+- Grammar namespaces or modules.
+- Precedence and conflict rules.
+- Grammar versioning.
+- Ambiguity detection.
+- Migration paths.
+- Restrictions on which extensions may alter core syntax.
 
-Không nên cho mọi plugin tự thêm token và production vào grammar mà không có kiểm soát.
+Never allow arbitrary plugins to inject tokens and productions into the core grammar unchecked.
 
-## 13. Extension cho editor và workbench
+## 13. Extensions for Editors and Workbenches
 
-Workbench có thể cho phép plugin đóng góp chức năng giao diện.
+Workbenches let plugins contribute UI features.
 
-### 13.1 Command
+### 13.1 Commands
 
-Plugin đăng ký command có ID ổn định, tiêu đề, mô tả và handler. Command có thể xuất hiện trong command palette, menu hoặc shortcut.
+Plugins register commands with stable IDs, titles, descriptions, and handlers. Commands can surface in command palettes, menus, or keybindings.
 
-### 13.2 View và panel
+### 13.2 Views and Panels
 
-Ví dụ:
+Examples:
 
 - Policy inspector.
 - Schema explorer.
@@ -626,37 +626,37 @@ Ví dụ:
 - Dependency graph.
 - Runtime event viewer.
 
-View nên dùng API layout và lifecycle của workbench, không thao tác trực tiếp vào private UI state.
+Views should use workbench layout and lifecycle APIs rather than manipulating private UI state directly.
 
-### 13.3 Editor contribution
+### 13.3 Editor Contributions
 
-Plugin có thể cung cấp:
+Plugins can provide:
 
 - Syntax highlighting.
-- Completion provider.
-- Hover provider.
-- Code action.
-- Outline provider.
-- Formatter.
-- Debug configuration.
+- Completion providers.
+- Hover providers.
+- Code actions.
+- Outline providers.
+- Formatters.
+- Debug configurations.
 
-Nếu nhiều plugin cùng cung cấp completion, host cần định nghĩa cách hợp nhất, ranking và giới hạn thời gian.
+If multiple plugins supply completion items, the host must define merging, ranking, and timeouts.
 
-### 13.4 Context menu và toolbar
+### 13.4 Context Menus and Toolbars
 
-Contribution cần khai báo context hoặc điều kiện hiển thị. Không nên thêm mọi command vào mọi menu vì làm giao diện rối.
+Contributions must declare target contexts or visibility conditions. Avoid adding every command to every menu, which clutters the UI.
 
-### 13.5 UI thread
+### 13.5 UI Thread Discipline
 
-Plugin không nên thực hiện công việc nặng trực tiếp trên UI thread. Hãy chạy xử lý nền và chuyển kết quả về UI thread theo API workbench.
+Plugins must not run heavy computations on the UI thread. Offload heavy work to background threads and marshal results back via workbench APIs.
 
 ### 13.6 Accessibility
 
-View và command mới cần hỗ trợ keyboard navigation, focus, label và trạng thái phù hợp. Extension API nên cung cấp component hoặc pattern có accessibility sẵn.
+New views and commands must support keyboard navigation, focus order, accessible labels, and states. Extension APIs should offer accessible components and patterns.
 
-## 14. Event system và lifecycle hooks
+## 14. Event Systems and Lifecycle Hooks
 
-Framework có thể phát event khi trạng thái thay đổi:
+Frameworks can emit events on state transitions:
 
 - Workspace opened.
 - Project imported.
@@ -666,9 +666,9 @@ Framework có thể phát event khi trạng thái thay đổi:
 - Configuration changed.
 - Language server initialized.
 
-Plugin đăng ký listener để phản ứng.
+Plugins register listeners to react.
 
-### 14.1 Event listener
+### 14.1 Event Listeners
 
 ~~~java
 interface WorkspaceListener {
@@ -677,35 +677,35 @@ interface WorkspaceListener {
 }
 ~~~
 
-Host cần quản lý đăng ký và hủy đăng ký listener.
+The host must manage listener registration and unsubscription.
 
-### 14.2 Event payload
+### 14.2 Event Payloads
 
-Event nên mang snapshot hoặc dữ liệu bất biến đủ dùng. Nếu chỉ truyền reference đến mutable object, listener có thể nhìn thấy trạng thái khác nhau tùy thời điểm.
+Events should carry snapshots or immutable data. Passing references to mutable objects lets listeners observe inconsistent state over time.
 
-### 14.3 Synchronous và asynchronous event
+### 14.3 Synchronous vs. Asynchronous Events
 
-Synchronous listener chạy trong luồng phát event, có thể làm chậm hoặc gây lỗi cho caller. Asynchronous event giảm coupling thời gian nhưng có thể thay đổi thứ tự và semantics hoàn tất.
+Synchronous listeners run on the emitter's thread, risking delays or errors for the caller. Asynchronous events decouple timing, though they can alter ordering and completion semantics.
 
-Contract cần nêu:
+Contracts must clarify:
 
-- Listener có được phép chặn không?
-- Event có bảo đảm thứ tự không?
-- Exception được xử lý ra sao?
-- Có retry không?
-- Event có thể bị mất khi shutdown không?
+- May listeners block?
+- Is event ordering guaranteed?
+- How are exceptions handled?
+- Are retries performed?
+- Can events be dropped during shutdown?
 
-### 14.4 Unsubscribe
+### 14.4 Unsubscription
 
-Plugin phải hủy listener khi bị dispose. Nếu không, host có thể giữ reference đến plugin, gây memory leak hoặc gọi mã đã ngừng hoạt động.
+Plugins must unsubscribe listeners upon disposal. Otherwise, the host retains references to disposed plugins, leaking memory or invoking inactive code.
 
-## 15. Dependency và version compatibility
+## 15. Dependencies and Version Compatibility
 
-Extension API là hợp đồng giữa core và plugin. Khi API thay đổi, plugin cũ có thể không tương thích.
+Extension APIs are contracts between core and plugins. When APIs change, older plugins may lose compatibility.
 
-### 15.1 Các loại version
+### 15.1 Version Dimensions
 
-Cần phân biệt:
+Distinguish:
 
 - Framework version.
 - Extension API version.
@@ -715,106 +715,106 @@ Cần phân biệt:
 - Runtime version.
 - Workbench API version.
 
-Một plugin có thể tương thích với framework core nhưng không tương thích với workbench API hoặc schema mới.
+A plugin can be compatible with framework core yet incompatible with a newer workbench API or schema.
 
-### 15.2 Semantic versioning
+### 15.2 Semantic Versioning
 
-Nếu dự án dùng semantic versioning:
+When using semantic versioning:
 
-- MAJOR: thay đổi không tương thích.
-- MINOR: bổ sung tính năng tương thích ngược.
-- PATCH: sửa lỗi không thay đổi hợp đồng công khai.
+- MAJOR: incompatible API changes.
+- MINOR: backward-compatible feature additions.
+- PATCH: bug fixes not altering public contracts.
 
-Quy tắc này chỉ có ích nếu dự án định nghĩa rõ những gì được xem là public API.
+SemVer works only when the project explicitly defines what constitutes the public API.
 
-### 15.3 Version range
+### 15.3 Version Ranges
 
-Plugin manifest có thể khai báo:
+Plugin manifests can declare:
 
 ~~~text
 requires framework-api >= 3.2 and < 4.0
 ~~~
 
-Host kiểm tra version trước khi activation. Nếu không tương thích, cần thông báo plugin nào và dependency nào gây lỗi.
+The host checks versions prior to activation. On mismatch, error messages must identify the plugin, actual version, and required range.
 
-### 15.4 Capability negotiation
+### 15.4 Capability Negotiation
 
-Version number không phải lúc nào cũng đủ. Host có thể công bố capability như:
+Version numbers alone are not always enough. Hosts can advertise granular capabilities:
 
-- semantic-model-v2.
-- cancellation-support.
-- workspace-edit-v2.
-- streaming-generator.
+- `semantic-model-v2`.
+- `cancellation-support`.
+- `workspace-edit-v2`.
+- `streaming-generator`.
 
-Plugin khai báo capability cần và host kiểm tra trước khi chạy.
+Plugins declare required capabilities and the host verifies them before execution.
 
 ### 15.5 Deprecation
 
-Khi API cũ sắp bị loại bỏ:
+When retiring an old API:
 
-1. Đánh dấu deprecated.
-2. Cung cấp API thay thế.
-3. Nêu thời điểm dự kiến loại bỏ.
-4. Giữ giai đoạn chuyển đổi.
-5. Cung cấp migration guide.
-6. Phát cảnh báo cho plugin vẫn dùng API cũ.
+1. Mark it deprecated.
+2. Provide a replacement API.
+3. State the planned removal timeline.
+4. Maintain a transition period.
+5. Publish a migration guide.
+6. Emit warnings for plugins still calling the old API.
 
-### 15.6 Binary compatibility
+### 15.6 Binary Compatibility
 
-Trong Java, thay đổi constructor, method signature, visibility hoặc class hierarchy có thể làm plugin đã biên dịch không chạy được. Kiểm tra source compatibility chưa đủ; cần xem xét binary compatibility và dependency graph.
+In Java, changing constructors, method signatures, visibility, or class hierarchies can break precompiled plugins. Source compatibility is insufficient; verify binary compatibility and dependency graphs.
 
-## 16. Cô lập plugin và quản lý lỗi
+## 16. Plugin Isolation and Fault Management
 
-Một plugin lỗi không nên làm sập toàn bộ workbench nếu chức năng đó không phải thành phần bắt buộc.
+A failing plugin should not crash the entire workbench unless that plugin is an essential core dependency.
 
-### 16.1 Lỗi khởi tạo
+### 16.1 Initialization Errors
 
-Nếu plugin ném exception khi khởi tạo:
+If a plugin throws during initialization:
 
-- Đánh dấu plugin FAILED.
-- Ghi log ID và version.
-- Hiển thị thông báo có thể hành động.
-- Bỏ qua contribution của plugin đó.
-- Giữ các plugin độc lập hoạt động.
+- Mark the plugin `FAILED`.
+- Log its ID and version.
+- Display an actionable diagnostic.
+- Ignore contributions from that plugin.
+- Keep independent plugins operating.
 
-### 16.2 Lỗi khi xử lý request
+### 16.2 Request-Handling Errors
 
-Host cần đặt ranh giới exception quanh lời gọi extension. Không để exception tùy ý thoát qua giao thức LSP hoặc UI event loop.
+The host must wrap extension calls in exception boundaries. Never let arbitrary extension exceptions escape across LSP protocols or UI event loops.
 
-### 16.3 Timeout
+### 16.3 Timeouts
 
-Plugin xử lý request lâu có thể ảnh hưởng các plugin khác. Host có thể áp dụng timeout hoặc cancellation token, đặc biệt với request tương tác.
+Slow plugins degrade responsiveness for others. Enforce timeouts or cancellation tokens, especially for interactive requests.
 
-### 16.4 Circuit breaker
+### 16.4 Circuit Breakers
 
-Nếu một extension liên tục thất bại khi gọi dịch vụ ngoài, host có thể tạm ngừng gọi nó và chuyển sang trạng thái degraded. Circuit breaker cần chính sách reset và hiển thị rõ.
+If an extension repeatedly fails calling external services, the host can temporarily trip a circuit breaker into a degraded state. Circuit breakers need explicit reset policies and clear status visibility.
 
-### 16.5 ClassLoader isolation
+### 16.5 ClassLoader Isolation
 
-Trong JVM, class loader riêng có thể giúp cô lập dependency và namespace. Tuy nhiên, class loader không phải sandbox bảo mật hoàn chỉnh. Mã plugin trong cùng process vẫn có thể truy cập tài nguyên mà process được phép.
+On the JVM, separate class loaders isolate dependencies and namespaces. However, class loaders are not complete security sandboxes; code in the same process still shares process-level privileges.
 
-### 16.6 Process isolation
+### 16.6 Process Isolation
 
-Với plugin không đáng tin cậy, có thể chạy trong process riêng và giao tiếp qua RPC. Host có thể giới hạn quyền, thời gian và tài nguyên ở mức process hoặc container.
+Untrusted plugins can run in separate processes communicating via RPC. Hosts can enforce permissions, timeouts, and resource limits at the OS process or container boundary.
 
-## 17. Security và quyền của extension
+## 17. Extension Security and Permissions
 
-Plugin thường là mã có khả năng thực thi. Việc cài plugin tương đương đưa thêm mã vào môi trường làm việc.
+Plugins are typically executable code. Installing a plugin introduces foreign code into the working environment.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ nạp plugin từ nguồn được tin cậy.
-- Xác minh chữ ký hoặc checksum khi chính sách yêu cầu.
-- Kiểm tra dependency và nguồn phân phối.
-- Cấp quyền tối thiểu.
-- Giới hạn file, mạng và process access.
-- Không đưa secret không cần thiết vào context.
-- Ghi nhận plugin ID/version trong audit.
-- Có khả năng disable hoặc gỡ plugin.
+- Load plugins only from trusted sources.
+- Verify signatures or checksums when required by policy.
+- Inspect dependencies and distribution channels.
+- Apply least-privilege permissions.
+- Restrict filesystem, network, and process access.
+- Exclude unnecessary secrets from extension contexts.
+- Record plugin IDs/versions in audit logs.
+- Support disabling or uninstalling plugins cleanly.
 
-### 17.1 Capability-based access
+### 17.1 Capability-Based Access
 
-Thay vì cấp toàn quyền, host cung cấp capability cụ thể:
+Instead of granting blanket trust, hosts issue explicit capabilities:
 
 ~~~text
 Plugin A:
@@ -826,31 +826,31 @@ Plugin B:
   generate-artifacts
 ~~~
 
-Plugin chỉ nên có quyền cần cho chức năng đã khai báo.
+Plugins receive only permissions required for their declared functions.
 
-### 17.2 Trust boundary
+### 17.2 Trust Boundaries
 
-Một extension chạy cùng process với host có thể có quyền lớn. Không nên coi interface Java là ranh giới bảo mật. Nếu plugin không tin cậy, cần sandbox hoặc process isolation thực sự.
+In-process extensions run with broad access. Never treat Java interfaces as security boundaries. For untrusted plugins, enforce true sandboxing or process isolation.
 
-### 17.3 Supply chain
+### 17.3 Supply Chain
 
-Plugin có thể kéo theo dependency bắc cầu. Quản lý version, nguồn artifact, checksum và lỗ hổng dependency là một phần của bảo mật framework.
+Plugins pull transitive dependencies. Managing dependency versions, artifact provenance, checksums, and vulnerability tracking is part of framework security.
 
-### 17.4 Secret handling
+### 17.4 Secret Handling
 
-Không ghi token, mật khẩu hoặc credential vào log và diagnostic. Cấu hình plugin nên nhận secret thông qua secret provider hoặc handle được kiểm soát.
+Never write tokens, passwords, or credentials to logs or diagnostics. Plugins should obtain secrets via governed secret providers or scoped handles.
 
-## 18. Hiệu năng và tài nguyên
+## 18. Performance and Resource Management
 
-Extension tăng khả năng của framework nhưng cũng tăng chi phí khởi tạo và xử lý.
+Extensions expand framework capabilities while adding initialization and execution overhead.
 
-### 18.1 Lazy loading
+### 18.1 Lazy Loading
 
-Plugin chỉ được nạp khi capability cần thiết được sử dụng. Cách này giảm thời gian startup và bộ nhớ cho những plugin ít dùng.
+Load plugins only when their capabilities are invoked. This cuts startup latency and memory usage for rarely used plugins.
 
 ### 18.2 Caching
 
-Plugin có thể cache kết quả, nhưng cache key cần bao gồm:
+Plugins can cache results, provided cache keys include:
 
 - Input version.
 - Plugin version.
@@ -858,188 +858,188 @@ Plugin có thể cache kết quả, nhưng cache key cần bao gồm:
 - DSL/model version.
 - Dependency data.
 
-Nếu thiếu một yếu tố, cache có thể trả kết quả cũ.
+Omitting any factor causes stale cache hits.
 
-### 18.3 Incremental processing
+### 18.3 Incremental Processing
 
-Với editor, plugin nên xử lý phần thay đổi khi có thể thay vì quét toàn bộ workspace sau mỗi lần gõ.
+In editors, plugins should process only changed regions when possible instead of scanning the entire workspace on every keystroke.
 
-### 18.4 Thread safety
+### 18.4 Thread Safety
 
-Nếu một plugin instance được gọi đồng thời cho nhiều project, state bên trong phải thread-safe hoặc host cần tạo instance theo scope phù hợp.
+If a single plugin instance handles multiple projects concurrently, internal state must be thread-safe, or the host must instantiate plugins per appropriate scope.
 
-### 18.5 Resource quotas
+### 18.5 Resource Quotas
 
-Host có thể giới hạn:
+Hosts can cap:
 
-- Số worker.
-- Thời gian xử lý.
-- Bộ nhớ.
-- Số diagnostic.
-- Kích thước artifact.
-- Số request đến dịch vụ ngoài.
+- Worker thread counts.
+- Execution duration.
+- Memory consumption.
+- Diagnostic counts.
+- Artifact sizes.
+- External service request rates.
 
 ### 18.6 Backpressure
 
-Nếu extension tạo kết quả nhanh hơn consumer xử lý, queue có thể tăng vô hạn. Cần giới hạn queue hoặc điều tiết producer.
+If an extension produces items faster than consumers process them, queues can grow unboundedly. Bound queues or apply backpressure to producers.
 
-## 19. Extension và tính xác định
+## 19. Extensions and Determinism
 
-Kết quả framework không nên phụ thuộc ngẫu nhiên vào thứ tự nạp plugin hoặc thứ tự iteration của collection.
+Framework outputs must never depend arbitrarily on plugin load order or collection iteration order.
 
-### 19.1 Deterministic discovery
+### 19.1 Deterministic Discovery
 
-Nếu nhiều plugin cùng loại được phát hiện, host nên sắp xếp theo quy tắc xác định hoặc dùng priority được khai báo.
+When multiple plugins of the same kind are found, sort them deterministically or order by declared priority.
 
-### 19.2 Deterministic output
+### 19.2 Deterministic Output
 
-Generator plugin cần tạo output ổn định với cùng input và configuration. Tránh dùng timestamp, random hoặc iteration order không ổn định nếu không thuộc semantics.
+Generator plugins should produce identical outputs given identical inputs and configurations. Avoid timestamps, random values, or nondeterministic iteration orders unless required by semantics.
 
-### 19.3 Versioned configuration
+### 19.3 Versioned Configuration
 
-Kết quả còn phụ thuộc cấu hình. Cần ghi nhận version hoặc fingerprint của profile để có thể tái lập.
+Outputs also depend on settings. Record configuration profile versions or hashes for reproducibility.
 
-### 19.4 Không để plugin âm thầm override
+### 19.4 Avoid Silent Overrides
 
-Nếu hai plugin cùng cung cấp một capability mà host chỉ cho phép một provider, việc chọn provider cần rõ ràng và quan sát được.
+If two plugins supply the same single-provider capability, make provider selection explicit and observable rather than letting one silently overwrite the other.
 
-## 20. Kiểm thử extension
+## 20. Testing Extensions
 
-Extension cần được kiểm thử độc lập và trong môi trường host thực tế.
+Extensions must be tested both in isolation and inside a realistic host environment.
 
-### 20.1 Unit test
+### 20.1 Unit Tests
 
-Kiểm tra logic của plugin với dependency giả lập:
+Test plugin logic with mocked dependencies:
 
-- Input hợp lệ.
-- Input không hợp lệ.
-- Cấu hình biên.
-- Lỗi dịch vụ.
+- Valid inputs.
+- Invalid inputs.
+- Boundary configurations.
+- Service failures.
 - Cancellation.
-- Kết quả xác định.
+- Deterministic outputs.
 
-### 20.2 Contract test
+### 20.2 Contract Tests
 
-Contract test xác nhận plugin tuân theo API:
+Contract tests verify the plugin obeys extension APIs:
 
-- Descriptor hợp lệ.
-- Capability khai báo đúng.
-- Không sửa input bất biến.
-- Trả diagnostics theo schema.
-- Hỗ trợ lifecycle yêu cầu.
-- Xử lý cancellation.
+- Valid descriptor.
+- Accurate capability declarations.
+- Does not mutate immutable inputs.
+- Emits schema-compliant diagnostics.
+- Supports required lifecycle hooks.
+- Respects cancellation.
 
-### 20.3 Integration test
+### 20.3 Integration Tests
 
-Chạy plugin trong host thật hoặc host test:
+Run the plugin inside a real or test host:
 
 1. Discover.
 2. Validate manifest.
-3. Resolve dependency.
-4. Load và initialize.
-5. Đăng ký contribution.
-6. Thực thi một request.
-7. Dispose plugin.
+3. Resolve dependencies.
+4. Load and initialize.
+5. Register contributions.
+6. Execute a request.
+7. Dispose the plugin.
 
-### 20.4 Compatibility test
+### 20.4 Compatibility Tests
 
-Chạy plugin đã biên dịch với các phiên bản API được hỗ trợ. Kiểm tra cả binary compatibility nếu hệ sinh thái dùng plugin JAR.
+Run precompiled plugins against supported API versions. Verify binary compatibility when distributing plugin JARs.
 
-### 20.5 Failure isolation test
+### 20.5 Failure Isolation Tests
 
-Tạo plugin cố ý ném exception, timeout hoặc không giải phóng tài nguyên. Xác nhận host cô lập lỗi và plugin độc lập vẫn hoạt động.
+Create plugins that intentionally throw exceptions, time out, or leak handles. Verify the host isolates failures and unaffected plugins continue working.
 
-### 20.6 Security test
+### 20.6 Security Tests
 
-Kiểm tra quyền truy cập file, mạng, secret, class loading và giới hạn tài nguyên theo threat model của hệ thống.
+Verify file, network, secret, class-loading, and resource-quota enforcement against the system's threat model.
 
-### 20.7 UI test
+### 20.7 UI Tests
 
-Với workbench contribution, kiểm tra:
+For workbench contributions, test:
 
-- Command xuất hiện đúng context.
-- View được mở và dispose.
-- Không block UI thread.
-- Keyboard navigation.
-- Trạng thái khi plugin bị disable.
+- Commands appear in the right contexts.
+- Views open and dispose cleanly.
+- The UI thread is never blocked.
+- Keyboard navigation works.
+- Behavior when the plugin is disabled.
 
-## 21. Quản lý plugin trong workbench
+## 21. Managing Plugins in the Workbench
 
-Workbench thường cần giao diện quản lý extension.
+Workbenches typically provide a UI for managing extensions.
 
-Các chức năng có thể gồm:
+Features can include:
 
-- Danh sách plugin đã cài.
-- Nhà cung cấp và version.
-- Capability được cung cấp.
-- Dependency và trạng thái tương thích.
-- Enable/disable.
-- Update.
-- Uninstall.
-- Xem log hoặc lỗi khởi tạo.
-- Xem quyền được yêu cầu.
+- List of installed plugins.
+- Vendors and versions.
+- Provided capabilities.
+- Dependencies and compatibility status.
+- Enable/disable toggles.
+- Updates.
+- Uninstallation.
+- Viewing logs or initialization errors.
+- Inspecting requested permissions.
 
-### 21.1 Trạng thái plugin
+### 21.1 Plugin States
 
-Có thể hiển thị:
+Displayed states might include:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| Available | Đã phát hiện nhưng chưa nạp |
-| Enabled | Được cấu hình để sử dụng |
-| Active | Đang hoạt động |
-| Disabled | Bị tắt theo cấu hình |
-| Incompatible | Không tương thích API/dependency |
-| Failed | Lỗi khi load hoặc initialize |
-| Stopping | Đang dừng |
+| Available | Discovered but not yet loaded |
+| Enabled | Configured to be active |
+| Active | Currently running |
+| Disabled | Turned off by configuration |
+| Incompatible | Incompatible API or dependency |
+| Failed | Failed to load or initialize |
+| Stopping | Currently shutting down |
 
-Trạng thái này là mô hình UI minh họa.
+These states represent an illustrative UI model.
 
-### 21.2 Enable và disable
+### 21.2 Enabling and Disabling
 
-Disable plugin cần ngừng nhận công việc mới, hủy hoặc đợi task đang chạy, gỡ listener và giải phóng tài nguyên. Không nên chỉ ẩn contribution trên UI trong khi service vẫn hoạt động nền.
+Disabling a plugin must stop dispatching new work, cancel or wait for running tasks, detach listeners, and release resources. Never merely hide UI contributions while background services keep running.
 
-### 21.3 Update
+### 21.3 Updating
 
-Update plugin có thể yêu cầu restart workbench nếu class loader hoặc dependency đã được nạp. Cần hiển thị rõ khi nào update có hiệu lực.
+Updating a plugin may require restarting the workbench if class loaders or dependencies are already loaded. Communicate clearly when updates take effect.
 
-### 21.4 Uninstall
+### 21.4 Uninstalling
 
-Trước khi gỡ plugin, kiểm tra plugin khác có phụ thuộc vào nó không. Nếu có, cần cảnh báo hoặc yêu cầu gỡ dependency theo một thao tác có kiểm soát.
+Before removing a plugin, verify whether other plugins depend on it. If so, warn the user or uninstall dependents in a controlled operation.
 
-## 22. Migration và nâng cấp framework
+## 22. Framework Migration and Upgrades
 
-Framework cần chiến lược nâng cấp để plugin không bị hỏng bất ngờ.
+Frameworks need upgrade strategies so plugins do not break unexpectedly.
 
-### 22.1 Public API surface
+### 22.1 Public API Surface
 
-Chỉ công bố những interface và class cần thiết cho extension. Các package nội bộ không nên được xem là API ổn định.
+Expose only interfaces and classes intended for extensions. Internal packages must not be treated as stable APIs.
 
-### 22.2 Compatibility adapter
+### 22.2 Compatibility Adapters
 
-Khi API mới thay đổi cấu trúc, host có thể cung cấp adapter cho plugin cũ trong giai đoạn chuyển đổi.
+When newer APIs change structures, the host can provide adapters for older plugins during a transition window.
 
-### 22.3 Migration tool
+### 22.3 Migration Tools
 
-Có thể cung cấp công cụ:
+Tools can help by:
 
-- Tìm API deprecated.
-- Đổi package hoặc method.
-- Cập nhật manifest version.
-- Chuyển cấu hình cũ sang schema mới.
-- Kiểm tra dependency.
+- Locating deprecated APIs.
+- Rewriting package or method names.
+- Updating manifest versions.
+- Migrating old configurations to new schemas.
+- Checking dependencies.
 
-### 22.4 Không hỗ trợ vô thời hạn mọi API cũ
+### 22.4 Do Not Support Every Legacy API Indefinitely
 
-Duy trì compatibility có chi phí. Framework nên công bố thời gian hỗ trợ và chính sách loại bỏ rõ ràng để plugin developer có kế hoạch.
+Maintaining compatibility carries ongoing cost. Frameworks should publish clear support windows and removal policies so plugin authors can plan ahead.
 
-### 22.5 Migration theo capability
+### 22.5 Capability-Based Migration
 
-Nếu plugin chỉ dùng capability không thay đổi, host có thể tiếp tục hỗ trợ nó qua nhiều minor version. Capability negotiation giúp giảm phụ thuộc vào một version number duy nhất.
+If a plugin relies only on unchanged capabilities, the host can keep supporting it across multiple minor releases. Capability negotiation reduces coupling to a single version number.
 
-## 23. Ví dụ tổng hợp: mở rộng DSL workbench bằng plugin phê duyệt
+## 23. End-to-End Example: Extending a DSL Workbench with an Approval Plugin
 
-Giả sử framework có DSL workflow:
+Suppose a framework provides a workflow DSL:
 
 ~~~text
 workflow "Purchase"
@@ -1049,19 +1049,19 @@ workflow "Purchase"
   end Completed
 ~~~
 
-Một tổ chức muốn thêm node Approval và view theo dõi người phê duyệt.
+An organization wants to add an `Approval` node and a view tracking approvers.
 
-### 23.1 Các extension point cần dùng
+### 23.1 Extension Points Used
 
-- Grammar hoặc model extension để nhận diện node Approval.
-- Semantic validator để kiểm tra người phê duyệt.
-- Editor contribution để hiển thị property.
-- Runtime adapter để gửi yêu cầu phê duyệt.
-- View contribution để theo dõi trạng thái.
+- Grammar or model extension to recognize `Approval` nodes.
+- Semantic validator to verify approvers.
+- Editor contribution to display properties.
+- Runtime adapter to dispatch approval requests.
+- View contribution to monitor status.
 
-### 23.2 Model contribution
+### 23.2 Model Contribution
 
-Plugin cung cấp kiểu node:
+The plugin contributes the node kind:
 
 ~~~java
 public interface WorkflowNodeProvider {
@@ -1071,7 +1071,7 @@ public interface WorkflowNodeProvider {
 }
 ~~~
 
-Descriptor mô tả label, properties, icon hoặc editor metadata theo API của framework.
+The descriptor specifies labels, properties, icons, or editor metadata per framework APIs.
 
 ### 23.3 Validator
 
@@ -1103,130 +1103,130 @@ public final class ApprovalValidator implements ModelValidator {
 }
 ~~~
 
-Đây là API minh họa. Trong framework thực tế, node type có thể được tạo qua model factory hoặc extension schema thay vì class trực tiếp.
+This API is illustrative. In real frameworks, node types may be registered via model factories or extension schemas rather than direct classes.
 
-### 23.4 View contribution
+### 23.4 View Contribution
 
-Plugin đăng ký view Approval Monitor. View đọc trạng thái qua service được host cấp và không tự truy cập database bằng credential riêng nếu không cần.
+The plugin registers an Approval Monitor view. The view reads state from host-provided services rather than connecting to databases with its own credentials unless explicitly required.
 
 ### 23.5 Lifecycle
 
-Khi workbench mở project:
+When the workbench opens a project:
 
-1. Host kiểm tra plugin manifest.
-2. Resolve dependency đến workflow model API.
-3. Khởi tạo plugin.
-4. Đăng ký node provider, validator và view.
-5. Khi project đóng, hủy listener và giải phóng tài nguyên.
+1. Host validates the plugin manifest.
+2. Resolves dependencies on the workflow model API.
+3. Initializes the plugin.
+4. Registers the node provider, validator, and view.
+5. On project close, unsubscribes listeners and releases resources.
 
-### 23.6 Kiểm tra lỗi
+### 23.6 Fault Handling
 
-Nếu Approval Monitor không khởi tạo được, validator và node provider vẫn có thể hoạt động nếu chúng là contribution độc lập. Host hiển thị view ở trạng thái lỗi và ghi log nguyên nhân.
+If Approval Monitor fails to initialize, the validator and node provider can still operate if registered as independent contributions. The host shows the view in an error state and logs the cause.
 
-Ví dụ cho thấy một plugin có thể mở rộng nhiều lớp của workbench, nhưng mỗi contribution vẫn đi qua extension point và lifecycle rõ ràng.
+This example demonstrates how a single plugin can extend multiple workbench layers while routing every contribution through explicit extension points and lifecycles.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-### Công bố quá nhiều internal API
+### Exposing Too Many Internal APIs
 
-Plugin phụ thuộc vào chi tiết nội bộ khiến core khó thay đổi.
+Plugins couple to internal details, making core changes painful.
 
-**Cách khắc phục:** công bố API hẹp, có mục đích và tài liệu hóa hợp đồng.
+**Fix:** Expose narrow, purpose-built APIs with documented contracts.
 
-### Extension point không có lifecycle
+### Extension Points Without Lifecycles
 
-Plugin đăng ký listener hoặc thread nhưng không biết khi nào phải dừng.
+Plugins register listeners or threads without knowing when to stop them.
 
-**Cách khắc phục:** định nghĩa initialize, activate, deactivate và dispose.
+**Fix:** Define `initialize`, `activate`, `deactivate`, and `dispose` phases.
 
-### Nạp plugin trước khi kiểm tra dependency
+### Loading Plugins Before Checking Dependencies
 
-Plugin có thể crash vì thiếu service hoặc API version.
+Plugins crash due to missing services or mismatched API versions.
 
-**Cách khắc phục:** validate manifest và resolve dependency trước activation.
+**Fix:** Validate manifests and resolve dependencies prior to activation.
 
-### Dùng thứ tự discovery ngẫu nhiên
+### Nondeterministic Discovery Order
 
-Kết quả có thể khác giữa các lần chạy.
+Results vary across runs.
 
-**Cách khắc phục:** khai báo priority/dependency và có tie-breaker ổn định.
+**Fix:** Declare priorities/dependencies and enforce deterministic tie-breakers.
 
-### Cho plugin quyền quá rộng
+### Granting Overly Broad Plugin Permissions
 
-Plugin có thể đọc secret hoặc sửa file không liên quan.
+Plugins can read secrets or alter unrelated files.
 
-**Cách khắc phục:** capability-based access và process isolation khi cần.
+**Fix:** Enforce capability-based access and process isolation where needed.
 
-### Coi class loader là sandbox
+### Treating ClassLoaders as Sandboxes
 
-Class loader chỉ quản lý namespace và dependency, không phải ranh giới bảo mật hoàn chỉnh.
+Class loaders only isolate namespaces and dependencies, not OS privileges.
 
-**Cách khắc phục:** dùng process/container isolation cho mã không tin cậy.
+**Fix:** Use process or container isolation for untrusted code.
 
-### Không cô lập lỗi
+### Missing Fault Isolation
 
-Một plugin ném exception có thể làm sập event loop hoặc request handler.
+One throwing plugin crashes the event loop or request handler.
 
-**Cách khắc phục:** đặt error boundary và quản lý trạng thái FAILED.
+**Fix:** Add error boundaries and manage `FAILED` states.
 
-### Không có compatibility policy
+### Lacking Compatibility Policies
 
-API thay đổi làm plugin cũ hỏng mà không có cảnh báo.
+API changes break older plugins without warning.
 
-**Cách khắc phục:** versioning, capability negotiation, deprecation và migration guide.
+**Fix:** Use versioning, capability negotiation, deprecation, and migration guides.
 
-### Chạy công việc nặng trên UI thread
+### Blocking the UI Thread
 
-Workbench bị treo khi plugin phân tích project lớn.
+The workbench freezes while a plugin analyzes large projects.
 
-**Cách khắc phục:** background executor, cancellation và cập nhật UI qua API phù hợp.
+**Fix:** Use background executors, cancellation, and UI-safe update APIs.
 
-### Không dọn contribution khi disable
+### Not Cleaning Up Contributions on Disable
 
-Listener, command và view vẫn giữ reference đến plugin.
+Listeners, commands, and views retain references to disabled plugins.
 
-**Cách khắc phục:** quản lý subscription và disposal tập trung.
+**Fix:** Centralize subscription tracking and disposal.
 
-## 25. Quy trình thiết kế framework extensible
+## 25. Workflow for Designing an Extensible Framework
 
-Khi xây dựng framework hoặc workbench có thể mở rộng, có thể thực hiện:
+When building an extensible framework or workbench:
 
-1. **Xác định biến thể:** liệt kê phần nào cần thay đổi giữa dự án, tổ chức hoặc target.
-2. **Giữ invariant trong core:** các quy tắc cần luôn đúng thuộc phần lõi.
-3. **Chọn extension point:** interface, provider, event, strategy, adapter hoặc UI contribution.
-4. **Thiết kế contract:** input, output, lifecycle, concurrency, cancellation và error handling.
-5. **Định danh capability:** plugin ID, API version và dependency.
-6. **Xây registry/discovery:** tìm, validate và đăng ký extension theo quy tắc xác định.
-7. **Quản lý lifecycle:** load, initialize, activate, stop và dispose.
-8. **Cung cấp context tối thiểu:** dependency injection và quyền theo capability.
-9. **Định nghĩa composition:** thứ tự, priority và xử lý conflict.
-10. **Bảo vệ host:** timeout, cancellation, resource limits và error isolation.
-11. **Quản lý compatibility:** semantic versioning, capability negotiation và migration.
-12. **Tích hợp workbench:** command, view, editor contribution và accessibility.
-13. **Kiểm thử:** unit, contract, integration, compatibility, security và failure isolation.
-14. **Quan sát:** log, metrics và trạng thái plugin trong UI.
+1. **Identify variations:** list what varies across projects, organizations, or targets.
+2. **Keep invariants in core:** rules that must always hold stay in core.
+3. **Select extension points:** interfaces, providers, events, strategies, adapters, or UI contributions.
+4. **Design contracts:** inputs, outputs, lifecycles, concurrency, cancellation, and error handling.
+5. **Define capabilities:** plugin IDs, API versions, and dependencies.
+6. **Build discovery and registries:** find, validate, and register extensions deterministically.
+7. **Manage lifecycles:** load, initialize, activate, stop, and dispose.
+8. **Provide minimal contexts:** dependency injection and capability-scoped access.
+9. **Define composition:** ordering, priorities, and conflict resolution.
+10. **Protect the host:** timeouts, cancellation, resource limits, and fault isolation.
+11. **Manage compatibility:** semantic versioning, capability negotiation, and migrations.
+12. **Integrate with the workbench:** commands, views, editor contributions, and accessibility.
+13. **Test thoroughly:** unit, contract, integration, compatibility, security, and failure-isolation tests.
+14. **Observe:** logs, metrics, and plugin statuses in the UI.
 
-Hãy bắt đầu từ những extension point thực sự cần thiết. Một framework không cần plugin hóa mọi class; mở rộng quá mức có thể làm API phức tạp và khiến việc hiểu hệ thống khó hơn.
+Start with only the extension points genuinely needed. You do not need to make every class pluggable; over-extensibility complicates APIs and makes the system harder to understand.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. Khả năng mở rộng framework khác việc sửa trực tiếp core như thế nào?
-2. Phân biệt library, framework, plugin và workbench.
-3. Extension point cần quy định những phần nào của contract?
-4. Khi nào nên dùng interface, strategy, event listener hoặc adapter?
-5. Plugin manifest thường chứa metadata gì?
-6. Discovery, validation, loading và activation khác nhau ra sao?
-7. Dependency injection giúp plugin dễ kiểm thử như thế nào?
-8. Vì sao dependency cycle cần được phát hiện trước activation?
-9. Framework kết hợp nhiều validator hoặc generator theo quy tắc nào?
-10. Extension cho compiler khác extension cho UI workbench ở điểm nào?
-11. Vì sao class loader không phải sandbox bảo mật hoàn chỉnh?
-12. Capability-based access giúp giảm quyền plugin như thế nào?
-13. Semantic versioning và capability negotiation hỗ trợ compatibility ra sao?
-14. Khi disable plugin cần giải phóng những contribution nào?
-15. Những test nào giúp xác nhận plugin không làm sập host?
-16. Vì sao thứ tự nạp plugin cần xác định?
-17. Làm thế nào để plugin xử lý cancellation và task chạy lâu?
-18. Khi nào nên dùng process isolation cho plugin?
+1. How does framework extensibility differ from modifying core directly?
+2. Distinguish libraries, frameworks, plugins, and workbenches.
+3. What must an extension point contract specify?
+4. When should you use interfaces, strategies, event listeners, or adapters?
+5. What metadata does a plugin manifest typically contain?
+6. How do discovery, validation, loading, and activation differ?
+7. How does dependency injection improve plugin testability?
+8. Why must dependency cycles be detected prior to activation?
+9. By what rules can a framework compose multiple validators or generators?
+10. How do compiler extensions differ from workbench UI extensions?
+11. Why is a class loader not a complete security sandbox?
+12. How does capability-based access restrict plugin privileges?
+13. How do semantic versioning and capability negotiation support compatibility?
+14. What contributions must be released when disabling a plugin?
+15. What tests verify that a faulty plugin cannot crash the host?
+16. Why must plugin load order be deterministic?
+17. How should plugins handle cancellation and long-running tasks?
+18. When should process isolation be used for plugins?
 
-Khả năng mở rộng framework cho phép một nền tảng DSL phục vụ nhiều nhu cầu mà vẫn giữ phần lõi ổn định. Khi extension point, contract, lifecycle, dependency, quyền truy cập và compatibility được thiết kế rõ, plugin có thể bổ sung chức năng cho compiler và workbench mà không làm hệ thống trở nên khó dự đoán hoặc khó nâng cấp.
+Framework extensibility enables a DSL platform to serve diverse requirements while keeping its core stable. When extension points, contracts, lifecycles, dependencies, permissions, and compatibility are cleanly designed, plugins can enrich both compilers and workbenches without making the platform unpredictable or hard to upgrade.

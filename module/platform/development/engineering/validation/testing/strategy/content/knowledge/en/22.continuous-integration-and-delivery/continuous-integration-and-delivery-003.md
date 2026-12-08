@@ -1,616 +1,616 @@
-# Chạy kiểm tra rộng trên sản phẩm đã đóng gói và triển khai
+# Running Broad Checks on Packaged and Deployed Artifacts
 
-Trong module **VALIDATION_TESTING_STRATEGY**, kiểm thử trên mã nguồn và kiểm thử trên sản phẩm đã đóng gói, triển khai cung cấp những loại bằng chứng khác nhau. Một bộ kiểm thử chạy trực tiếp trong môi trường phát triển có thể xác nhận logic hoặc một số tương tác, nhưng chưa chứng minh gói phát hành được tạo đúng, cấu hình triển khai hoạt động, các dịch vụ phối hợp chính xác hay hệ thống vận hành ổn định sau khi cài đặt.
+Within **VALIDATION_TESTING_STRATEGY**, testing against source code and testing against packaged, deployed products provide different types of evidence. A test suite running directly in a development environment can confirm logic or selected interactions, yet it does not prove that the release package was built correctly, deployment configuration works, services coordinate properly, or the system operates stably once installed.
 
-**Kiểm tra rộng trên sản phẩm đã đóng gói và triển khai** là hoạt động xác minh bản dựng có thể phát hành trong hình thức gần với cách sản phẩm sẽ được phân phối và vận hành. Phạm vi có thể gồm kiểm tra tính toàn vẹn của artifact, cài đặt và cấu hình, smoke test, integration test, E2E, kiểm tra dữ liệu và migration, hiệu năng, bảo mật, khả năng phục hồi và giám sát. Mỗi nhóm kiểm tra trả lời một câu hỏi khác nhau; cần lựa chọn theo rủi ro và đặc điểm sản phẩm.
+**Running broad checks on packaged and deployed artifacts** is the practice of verifying a releasable build in a form closely matching how the product will be distributed and operated. Its scope may cover artifact integrity checks, installation and configuration, smoke tests, integration tests, E2E, data and migration checks, performance, security, resilience, and observability. Each check group answers a different question and must be chosen according to risk and product characteristics.
 
-Bài học này hướng dẫn cách tổ chức các kiểm tra sau khi đóng gói và sau triển khai trong CI/CD, quản lý artifact xuyên suốt các môi trường, xác định ma trận kiểm tra, thiết lập cổng chất lượng, xử lý lỗi và flaky test, cũng như sử dụng bằng chứng để quyết định promotion, rollback hoặc phát hành. Mục tiêu là xác nhận đúng sản phẩm sẽ được triển khai, trong cấu hình dự kiến, với các hành vi và thuộc tính chất lượng cần thiết.
+This lesson guides how to organize post-packaging and post-deployment checks in CI/CD, manage artifacts across environments, define check matrices, establish quality gates, handle failures and flaky tests, and use evidence to make promotion, rollback, or release decisions. The goal is to confirm the exact right product is deployed, in the expected configuration, with all required behaviors and quality attributes.
 
-## 1. Vì sao cần kiểm tra sản phẩm đã đóng gói và triển khai?
+## 1. Why Test Packaged and Deployed Artifacts?
 
-### 1.1. Mã nguồn đạt kiểm thử chưa đồng nghĩa gói phát hành đạt
+### 1.1. Passing Source Tests Does Not Guarantee a Passing Release Package
 
-Giữa mã nguồn và sản phẩm đang chạy có nhiều bước có thể tạo ra lỗi:
+Between source code and a running product, many steps can introduce defects:
 
-- Build có thể bỏ sót tài nguyên, file cấu hình hoặc dependency.
-- Đóng gói có thể đưa nhầm phiên bản thư viện hoặc thiếu file.
-- Image container có thể dùng base image, quyền hoặc entrypoint không phù hợp.
-- Cấu hình môi trường có thể sai endpoint, secret reference hoặc feature flag.
-- Migration có thể không tương thích với schema đang tồn tại.
-- Khởi động dịch vụ có thể thất bại do thứ tự phụ thuộc.
-- Gateway, DNS, TLS, routing hoặc service discovery có thể cấu hình sai.
-- Các dịch vụ có thể không tương thích về phiên bản hợp đồng.
-- Hành vi chỉ xuất hiện khi nhiều instance chạy đồng thời hoặc khi tải tăng.
+- Builds can omit resources, configuration files, or dependencies.
+- Packaging can pull in the wrong library version or drop files.
+- Container images can use an unsuitable base image, permissions, or entrypoint.
+- Environment configuration can have wrong endpoints, secret references, or feature flags.
+- Migrations can be incompatible with existing schemas.
+- Service startup can fail due to dependency ordering.
+- Gateways, DNS, TLS, routing, or service discovery can be misconfigured.
+- Services can have incompatible contract versions.
+- Behaviors may only surface when multiple instances run concurrently or under load.
 
-Unit test và component test thường chạy trong điều kiện kiểm soát. Chúng vẫn rất quan trọng, nhưng không thể thay thế việc kiểm tra artifact và hệ thống đã triển khai.
+Unit and component tests typically run under controlled conditions. They remain essential, but cannot replace verifying the packaged artifact and deployed system.
 
-### 1.2. Kiểm tra artifact và kiểm tra deployment là hai phạm vi liên quan
+### 1.2. Artifact Checks and Deployment Checks Are Related Scopes
 
-- **Kiểm tra artifact sau đóng gói:** xác nhận gói phát hành có đúng nội dung, phiên bản, dependency, cấu trúc và metadata.
-- **Kiểm tra sau triển khai:** xác nhận artifact được cài đặt hoặc triển khai đúng, dịch vụ khởi động, kết nối và thực hiện hành vi dự kiến trong môi trường.
-- **Kiểm tra sau promotion:** xác nhận cùng artifact được đưa sang môi trường tiếp theo với cấu hình phù hợp và không bị thay thế ngoài ý muốn.
+- **Post-packaging artifact checks:** confirm the release package has the right contents, version, dependencies, structure, and metadata.
+- **Post-deployment checks:** confirm the artifact is installed or deployed properly, services start, connect, and perform expected behavior in the environment.
+- **Post-promotion checks:** confirm the exact same artifact advances to the next environment with appropriate configuration and without unintended substitution.
 
-Ví dụ, một container image có thể được build thành công và vượt qua kiểm tra bảo mật cơ bản. Sau khi triển khai, dịch vụ vẫn có thể không kết nối được database vì secret hoặc network policy sai. Ngược lại, health endpoint có thể trả thành công nhưng API nghiệp vụ vẫn không xử lý đúng đơn hàng. Vì vậy, cần kiểm tra ở nhiều lớp.
+For example, a container image may build cleanly and pass basic security scans. Once deployed, the service may still fail to connect to the database due to a wrong secret or network policy. Conversely, a health endpoint might return success while a core business API still fails to process orders correctly. Checks are therefore required across multiple layers.
 
-### 1.3. Mục tiêu của kiểm tra rộng
+### 1.3. Objectives of Broad Verification
 
-Một chiến lược tốt giúp trả lời:
+A strong strategy answers:
 
-- Artifact có đúng phiên bản và có thể truy xuất nguồn gốc không?
-- Gói có đầy đủ, toàn vẹn và được tạo theo quy trình đáng tin cậy không?
-- Cài đặt, khởi động và cấu hình có thành công không?
-- Dịch vụ có kết nối đúng các phụ thuộc không?
-- Hành trình nghiệp vụ chính có hoạt động trong môi trường triển khai không?
-- Dữ liệu và migration có được xử lý an toàn không?
-- Các thuộc tính như hiệu năng, bảo mật, khả năng phục hồi có đạt mục tiêu không?
-- Hệ thống có thể quan sát, phát hiện lỗi và phục hồi không?
-- Có đủ bằng chứng để promotion hoặc phát hành không?
+- Does the artifact have the right version and full provenance?
+- Is the package complete, intact, and produced through a trusted process?
+- Do installation, startup, and configuration succeed?
+- Do services connect properly to dependencies?
+- Do key business journeys work in the deployed environment?
+- Are data and migrations handled safely?
+- Do quality attributes like performance, security, and resilience meet targets?
+- Can the system be observed, detect errors, and recover?
+- Is there sufficient evidence to promote or release?
 
-Không phải mọi bản dựng đều cần chạy toàn bộ kiểm thử dài. Phạm vi cần phân tầng: kiểm tra nhanh cho mọi artifact, kiểm tra tích hợp và hành trình cho môi trường phù hợp, kiểm tra sâu theo rủi ro trước các mốc phát hành.
+Not every build needs to run every long-running test. Scope should be tiered: fast checks for every artifact, integration and journey checks for appropriate environments, and deep risk-based checks before release milestones.
 
-## 2. Phân biệt các giai đoạn kiểm tra trong CI/CD
+## 2. Distinguishing Check Stages in CI/CD
 
-### 2.1. Từ mã nguồn đến artifact
+### 2.1. From Source Code to Artifact
 
-Một pipeline khái quát:
+A high-level pipeline:
 
 ~~~mermaid
 flowchart TD
-    A[Commit / Pull Request] --> B[Build và unit/component tests]
-    B --> C[Đóng gói artifact]
-    C --> D[Kiểm tra artifact và dependency]
-    D --> E[Triển khai môi trường kiểm thử]
-    E --> F[Smoke và deployment checks]
-    F --> G[Integration và API tests]
-    G --> H[E2E và kiểm tra nghiệp vụ]
-    H --> I[Non-functional checks theo rủi ro]
-    I --> J{Quality gates đạt?}
-    J -- Không --> K[Điều tra, sửa hoặc dừng promotion]
-    J -- Có --> L[Promotion cùng artifact]
+    A[Commit / Pull Request] --> B[Build and unit/component tests]
+    B --> C[Package artifact]
+    C --> D[Artifact and dependency checks]
+    D --> E[Deploy test environment]
+    E --> F[Smoke and deployment checks]
+    F --> G[Integration and API tests]
+    G --> H[E2E and business checks]
+    H --> I[Risk-based non-functional checks]
+    I --> J{Quality gates passed?}
+    J -- No --> K[Investigate, fix, or halt promotion]
+    J -- Yes --> L[Promote same artifact]
     L --> M[Post-deployment verification]
-    M --> N[Theo dõi và quyết định tiếp theo]
+    M --> N[Monitor and decide next steps]
 ~~~
 
-Thứ tự cụ thể phụ thuộc công nghệ và thời gian chạy. Các kiểm tra rẻ, nhanh nên chạy sớm; kiểm tra cần hạ tầng hoặc nhiều dịch vụ có thể chạy sau khi artifact được tạo và triển khai vào môi trường phù hợp.
+Exact sequencing depends on technology and runtime. Cheap, fast checks should run early; checks requiring infrastructure or multiple services can run once the artifact is built and deployed to an appropriate environment.
 
-### 2.2. Kiểm tra trước khi đóng gói
+### 2.2. Pre-Packaging Checks
 
-Các kiểm tra ở mã nguồn vẫn là nền tảng:
+Source-level checks remain the foundation:
 
-- Compile và static analysis.
-- Unit, component và contract tests.
-- Kiểm tra dependency, license và cấu hình.
-- Review thay đổi và test coverage theo rủi ro.
+- Compilation and static analysis.
+- Unit, component, and contract tests.
+- Dependency, license, and configuration checks.
+- Change reviews and risk-based test coverage.
 
-Mục tiêu là phát hiện lỗi sớm, trước khi tốn chi phí tạo và triển khai artifact. Tuy nhiên, kết quả ở giai đoạn này chưa xác nhận nội dung gói cuối cùng hoặc cách sản phẩm hoạt động sau triển khai.
+The goal is to catch bugs early before spending the cost to build and deploy artifacts. However, results here do not verify the final package contents or how the product behaves once deployed.
 
-### 2.3. Kiểm tra ngay sau đóng gói
+### 2.3. Immediate Post-Packaging Checks
 
-Sau khi build, kiểm tra:
+After building, verify:
 
-- Tên, phiên bản và mã định danh artifact.
-- Manifest, metadata và cấu trúc file.
-- Dependency được đóng gói và phiên bản thực tế.
-- Checksum hoặc chữ ký nếu quy trình yêu cầu.
-- SBOM và thông tin nguồn build.
-- File cấu hình mặc định và tài nguyên cần thiết.
-- Không chứa secret, file phát triển hoặc dữ liệu không được phép.
-- Artifact có thể được tải, giải nén hoặc khởi chạy trong môi trường kiểm tra.
+- Artifact name, version, and identifier.
+- Manifest, metadata, and file structure.
+- Packaged dependencies and actual resolved versions.
+- Checksums or signatures if required by process.
+- SBOM and build provenance details.
+- Default configuration files and required assets.
+- Absence of secrets, dev files, or unauthorized data.
+- Ability to fetch, unpack, or launch the artifact in a test environment.
 
-Đối với container, có thể kiểm tra image metadata, entrypoint, user chạy, package, layer và cấu hình mặc định. Đối với ứng dụng desktop hoặc mobile, cần kiểm tra package, chữ ký, manifest, quyền và tài nguyên đi kèm. Với thư viện, cần kiểm tra package, version, dependency và khả năng tiêu thụ từ repository.
+For containers, inspect image metadata, entrypoint, runtime user, packages, layers, and default configs. For desktop or mobile apps, verify packages, signatures, manifests, permissions, and bundled assets. For libraries, verify package structure, versioning, dependencies, and consumption from a repository.
 
-### 2.4. Kiểm tra sau triển khai
+### 2.4. Post-Deployment Checks
 
-Khi artifact đã được triển khai, xác minh:
+Once the artifact is deployed, verify:
 
-- Deployment hoàn tất và đúng phiên bản.
-- Instance hoặc pod sẵn sàng theo tiêu chí.
-- Cấu hình môi trường và secret reference hợp lệ.
-- Health và readiness checks phản ánh đúng trạng thái.
-- Kết nối database, cache, queue và dịch vụ phụ thuộc.
-- API hoặc giao diện có thể truy cập qua đường dẫn thực tế.
-- Log, metrics và tracing hoạt động.
-- Smoke test và các hành trình chính đạt.
-- Không có migration hoặc tác vụ nền bị kẹt.
+- Deployment completed and runs the right version.
+- Instances or pods are ready per criteria.
+- Environment configuration and secret references are valid.
+- Health and readiness checks reflect true status.
+- Connections to databases, caches, queues, and dependent services.
+- APIs or UIs are reachable via real routing paths.
+- Logging, metrics, and tracing are operational.
+- Smoke tests and primary journeys pass.
+- No migrations or background jobs are stuck.
 
-Health check chỉ là một phần bằng chứng. Một dịch vụ có thể trả `200 OK` ở endpoint health nhưng chức năng quan trọng vẫn lỗi. Cần phân biệt liveness, readiness và kiểm tra nghiệp vụ.
+Health checks are only partial evidence. A service may return `200 OK` on a health endpoint while critical functionality fails. Distinguish liveness, readiness, and business verification.
 
-## 3. Quản lý artifact xuyên suốt pipeline
+## 3. Managing Artifacts Across the Pipeline
 
-### 3.1. Build một lần, promotion cùng artifact
+### 3.1. Build Once, Promote the Same Artifact
 
-Một nguyên tắc quan trọng là tạo artifact từ một phiên bản mã xác định rồi đưa chính artifact đó qua các môi trường. Tránh build lại từ cùng commit cho từng môi trường nếu quá trình build có thể tạo ra nội dung khác nhau.
+A core principle is building an artifact from a defined code revision and promoting that exact artifact across environments. Avoid rebuilding from the same commit per environment if the build process could yield differing contents.
 
-Lợi ích:
+Benefits:
 
-- Giảm nguy cơ staging và production chạy artifact khác nhau.
-- Dễ truy vết từ kết quả kiểm thử về commit và build.
-- Có thể xác minh checksum hoặc digest xuyên suốt.
-- Dễ điều tra khi một phiên bản gây lỗi.
-- Hỗ trợ rollback về artifact đã biết.
+- Reduces risk of staging and production running different artifacts.
+- Simplifies tracing test results back to commits and builds.
+- Enables checksum or digest verification end-to-end.
+- Eases investigation when a release causes issues.
+- Supports rolling back to a known artifact.
 
-Cấu hình môi trường nên được quản lý riêng theo cơ chế an toàn. Không nhúng secret hoặc dữ liệu môi trường vào artifact chung nếu có thể cung cấp qua secret manager hoặc cấu hình triển khai.
+Environment configuration should be managed separately through secure mechanisms. Do not bake environment-specific secrets or data into a shared artifact when they can be injected via a secret manager or deployment config.
 
-### 3.2. Định danh và truy xuất nguồn gốc
+### 3.2. Identification and Traceability
 
-Mỗi artifact nên có định danh duy nhất, chẳng hạn:
+Each artifact should have a unique identifier, such as:
 
-- Commit SHA hoặc revision.
+- Commit SHA or revision.
 - Build ID.
-- Version hoặc release candidate.
+- Version or release candidate identifier.
 - Container image digest.
 - Package checksum.
-- Thời điểm build.
-- Phiên bản công cụ và dependency.
-- Metadata về quy trình build.
+- Build timestamp.
+- Tooling and dependency versions.
+- Build process metadata.
 
-Tag như `latest` không đủ để xác định chính xác artifact vì nó có thể trỏ sang nội dung khác theo thời gian. Với container, digest bất biến là cách tham chiếu chính xác hơn tag có thể thay đổi.
+Mutable tags like `latest` are insufficient to pinpoint an artifact because they can point to different contents over time. For containers, immutable digests are far more accurate than mutable tags.
 
-### 3.3. Kiểm tra tính toàn vẹn và nguồn gốc
+### 3.3. Integrity and Provenance Checks
 
-Tùy quy trình phát hành, kiểm tra:
+Depending on the release process, verify:
 
-- Checksum có khớp với artifact được lưu không?
-- Chữ ký có hợp lệ và thuộc danh tính được tin cậy không?
-- Artifact có được tạo bởi pipeline được phê duyệt không?
-- Build provenance có liên kết với source revision không?
-- Dependency có được lấy từ nguồn được phép không?
-- SBOM có được tạo và lưu cùng bản phát hành không?
+- Does the checksum match the stored artifact?
+- Is the signature valid and tied to a trusted identity?
+- Was the artifact built by an approved pipeline?
+- Does build provenance link back to the source revision?
+- Were dependencies fetched from authorized sources?
+- Is an SBOM generated and stored alongside the release?
 
-Checksum giúp phát hiện thay đổi nội dung; chữ ký và provenance giúp đánh giá nguồn gốc và tính xác thực. Chúng không thay thế kiểm thử chức năng, nhưng là bằng chứng quan trọng để bảo đảm đúng sản phẩm được kiểm tra và phát hành.
+Checksums detect content tampering; signatures and provenance establish origin and authenticity. They do not replace functional testing, but serve as crucial evidence that the exact product tested is the one released.
 
-### 3.4. Kiểm tra dependency và nội dung đóng gói
+### 3.4. Checking Dependencies and Packaged Contents
 
-Artifact có thể chứa dependency khác với những gì nhóm nghĩ đang dùng. Kiểm tra:
+An artifact may contain different dependencies than the team assumes. Check:
 
-- Phiên bản thực tế của thư viện và runtime.
-- Dependency bắc cầu.
-- Thành phần lỗi thời hoặc có lỗ hổng đã biết.
-- License và điều kiện phân phối.
-- Package không cần thiết hoặc không được phép.
-- File cấu hình, chứng thư mẫu hoặc secret vô tình bị đóng gói.
-- Tài nguyên và migration scripts cần cho triển khai.
+- Actual packaged library and runtime versions.
+- Transitive dependencies.
+- Outdated components or known vulnerabilities.
+- Licenses and distribution terms.
+- Unnecessary or unauthorized packages.
+- Configuration files, sample certificates, or accidentally bundled secrets.
+- Assets and migration scripts needed for deployment.
 
-Kết quả cần gắn với artifact digest hoặc package version. Nếu artifact được thay đổi sau khi quét, cần chạy lại các kiểm tra áp dụng cho nội dung mới.
+Results must bind to the artifact digest or package version. If an artifact is modified after scanning, re-run applicable checks against the new contents.
 
-## 4. Xác minh cài đặt, khởi động và cấu hình
+## 4. Verifying Installation, Startup, and Configuration
 
-### 4.1. Kiểm tra cài đặt hoặc triển khai
+### 4.1. Installation or Deployment Checks
 
-Với sản phẩm đã đóng gói, xác minh quy trình cài đặt hoặc triển khai trong môi trường mục tiêu:
+For packaged products, verify the installation or deployment process in the target environment:
 
-- Package được tải từ đúng repository.
-- Phiên bản và checksum đúng.
-- Cài đặt hoặc rollout hoàn tất.
-- Quyền file, user và thư mục phù hợp.
-- Cấu hình được nạp đúng nguồn.
-- Secret reference được phân giải thành công.
-- Dịch vụ khởi động theo thứ tự phụ thuộc cần thiết.
-- Upgrade từ phiên bản cũ được hỗ trợ.
-- Gỡ cài đặt hoặc rollback không làm hỏng dữ liệu ngoài dự kiến.
+- Package is pulled from the right repository.
+- Version and checksum match.
+- Installation or rollout completes.
+- File permissions, user, and directory settings are appropriate.
+- Configuration loads from the intended source.
+- Secret references resolve successfully.
+- Services start in the required dependency order.
+- Upgrades from previous versions are supported.
+- Uninstallation or rollback does not corrupt data unexpectedly.
 
-Một deployment có thể được đánh dấu hoàn tất bởi hệ thống điều phối dù ứng dụng chưa sẵn sàng phục vụ. Cần kiểm tra trạng thái thực của dịch vụ và các hành vi quan trọng.
+A deployment can be marked complete by an orchestrator even while the application is not ready to serve traffic. Check actual service status and critical behaviors.
 
-### 4.2. Liveness, readiness và startup checks
+### 4.2. Liveness, Readiness, and Startup Checks
 
-Ba khái niệm thường gặp:
+Three common concepts:
 
-- **Liveness:** tiến trình có còn hoạt động hay không; nếu thất bại liên tục, nền tảng có thể khởi động lại container hoặc instance.
-- **Readiness:** dịch vụ đã sẵn sàng nhận lưu lượng hay chưa; nếu chưa, cần tránh gửi request đến instance đó.
-- **Startup probe/check:** cho phép ứng dụng có thời gian khởi động ban đầu trước khi áp dụng các kiểm tra tiếp theo.
+- **Liveness:** whether the process is still alive; if it fails repeatedly, the platform may restart the container or instance.
+- **Readiness:** whether the service is ready to receive traffic; if not, traffic should avoid that instance.
+- **Startup probe/check:** grants the application initial startup time before subsequent checks take effect.
 
-Không nên đưa mọi phụ thuộc bên ngoài vào liveness check. Nếu dịch vụ thanh toán tạm thời không sẵn sàng, việc liên tục restart một dịch vụ vẫn có thể xử lý các chức năng khác có thể làm tình hình xấu hơn. Readiness cần phản ánh khả năng phục vụ các request mà dịch vụ được kỳ vọng xử lý.
+Do not put every external dependency into a liveness check. If a payment service is temporarily unavailable, repeatedly restarting a service that can still handle other capabilities can worsen the outage. Readiness should reflect the ability to serve the requests the service is expected to handle.
 
-### 4.3. Kiểm tra cấu hình theo môi trường
+### 4.3. Environment-Specific Configuration Checks
 
-So sánh các cấu hình có ảnh hưởng đến hành vi:
+Compare configuration parameters that affect behavior:
 
-- Endpoint và URL dịch vụ.
-- Database connection và pool.
-- Timeout, retry và circuit breaker.
-- Cache TTL và giới hạn bộ nhớ.
-- Queue, topic và consumer group.
-- Feature flag.
-- Locale, timezone và định dạng.
-- Logging, tracing và mức sampling.
-- TLS, certificate và chính sách xác thực.
-- Resource requests/limits và autoscaling.
+- Service endpoints and URLs.
+- Database connections and pools.
+- Timeouts, retries, and circuit breakers.
+- Cache TTLs and memory limits.
+- Queues, topics, and consumer groups.
+- Feature flags.
+- Locale, timezone, and formatting.
+- Logging, tracing, and sampling rates.
+- TLS, certificates, and authentication policies.
+- Resource requests/limits and autoscaling.
 
-Không đưa giá trị secret vào log hoặc báo cáo. Có thể kiểm tra nguồn secret, phiên bản secret hoặc trạng thái phân giải mà không tiết lộ nội dung.
+Never print secret values into logs or reports. You can verify secret source, secret version, or resolution status without exposing contents.
 
-### 4.4. Kiểm tra migration và tương thích dữ liệu
+### 4.4. Migration and Data Compatibility Checks
 
-Khi triển khai phiên bản mới, xác minh:
+When deploying a new version, verify:
 
-- Migration chạy đúng và có thể theo dõi.
-- Schema mới tương thích với ứng dụng trong giai đoạn chuyển tiếp.
-- Dữ liệu cũ được giữ nguyên ý nghĩa.
-- Migration có thể xử lý khối lượng dữ liệu dự kiến.
-- Rollback ứng dụng không làm schema ở trạng thái không tương thích.
-- Các job chuyển đổi dữ liệu không chạy trùng hoặc bỏ sót.
-- Có backup, checkpoint hoặc phương án phục hồi phù hợp.
+- Migrations run cleanly and are observable.
+- New schemas remain compatible with the application during transition.
+- Existing data retains its meaning.
+- Migrations handle expected data volumes.
+- Application rollback does not leave the schema incompatible.
+- Data backfill jobs neither double-process nor skip records.
+- Backups, checkpoints, or recovery options are in place.
 
-Với triển khai rolling hoặc blue-green, có thể tồn tại đồng thời hai phiên bản ứng dụng. Thiết kế schema theo hướng tương thích ngược và tiến (expand-and-contract) giúp giảm rủi ro khi phiên bản cũ và mới cùng truy cập dữ liệu.
+During rolling or blue-green deployments, two application versions may coexist simultaneously. Designing schemas with backward and forward compatibility (expand-and-contract) lowers risk while old and new versions access data concurrently.
 
-## 5. Chạy smoke test sau triển khai
+## 5. Running Post-Deployment Smoke Tests
 
-### 5.1. Mục tiêu của smoke test
+### 5.1. Goals of Smoke Testing
 
-Smoke test là tập kiểm tra ngắn, có thời gian chạy thấp nhằm xác nhận hệ thống đã triển khai có thể thực hiện các chức năng nền tảng. Nó trả lời câu hỏi “bản triển khai có đủ khỏe để tiếp tục kiểm tra sâu hoặc nhận lưu lượng không?”.
+A smoke test is a short, fast-running check suite verifying that a deployed system can perform foundational functions. It answers the question: "Is this deployment healthy enough for deeper testing or live traffic?"
 
-Smoke test thường bao gồm:
+Smoke tests typically cover:
 
-- Trang hoặc API chính có thể truy cập.
-- Xác thực hoặc tạo session hoạt động.
-- Một thao tác đọc quan trọng.
-- Một thao tác nghiệp vụ an toàn trong dữ liệu thử.
-- Kết nối đến các phụ thuộc thiết yếu.
-- Kiểm tra phiên bản đang chạy.
-- Xác nhận log hoặc trace được tạo.
+- Key pages or APIs are reachable.
+- Authentication or session creation works.
+- A critical read operation.
+- A safe business write operation using test data.
+- Connectivity to essential dependencies.
+- Verification of the running version.
+- Confirmation that logs or traces are emitted.
 
-Smoke test không cần bao phủ mọi nhánh. Một tập nhỏ nhưng đại diện cho các điểm chặn quan trọng sẽ có giá trị hơn một bộ lớn chạy chậm mà không rõ mục tiêu.
+Smoke tests need not cover every branch. A small, representative set targeting critical blockers is more valuable than a slow, unfocused suite.
 
-### 5.2. Phân biệt health check và smoke test
+### 5.2. Distinguishing Health Checks and Smoke Tests
 
-| Kiểm tra | Điều xác nhận | Giới hạn |
+| Check | What It Confirms | Limitations |
 |---|---|---|
-| Liveness | Tiến trình còn hoạt động | Không chứng minh có thể phục vụ nghiệp vụ |
-| Readiness | Instance sẵn sàng nhận lưu lượng theo tiêu chí cấu hình | Không chứng minh mọi hành trình đúng |
-| Smoke test | Một số chức năng cốt lõi hoạt động sau triển khai | Không bao phủ toàn bộ nghiệp vụ hoặc tải |
-| E2E suite | Hành trình xuyên thành phần trong kịch bản đã chọn | Có thể tốn thời gian và vẫn giới hạn theo dữ liệu/môi trường |
+| Liveness | Process is still running | Does not prove ability to serve business logic |
+| Readiness | Instance is ready to receive traffic per configured criteria | Does not prove all journeys work |
+| Smoke test | Selected core functions work after deployment | Does not cover full business logic or load |
+| E2E suite | Cross-component journeys under selected scenarios | Can be slow and still bounded by test data/env |
 
-Các kiểm tra bổ sung cho nhau và không nên dùng thay thế lẫn nhau.
+These checks complement each other and should not be used interchangeably.
 
-### 5.3. Thiết kế smoke test an toàn
+### 5.3. Designing Safe Smoke Tests
 
-Ưu tiên thao tác:
+Prefer operations that are:
 
-- Read-only khi có thể.
-- Dùng tài khoản hoặc tenant thử nghiệm.
-- Có dữ liệu nhận diện và dọn được.
-- Không gửi thông báo đến người dùng thật.
-- Không tạo giao dịch tài chính thật nếu chưa được phê duyệt.
-- Có timeout và điều kiện kết thúc rõ.
-- Có mã tương quan để điều tra.
+- Read-only whenever possible.
+- Executed with test accounts or test tenants.
+- Using identifiable and cleanable data.
+- Never sending notifications to real users.
+- Never generating real financial transactions without explicit approval.
+- Bounded by clear timeouts and termination conditions.
+- Tagged with correlation IDs for investigation.
 
-Nếu cần kiểm tra thao tác ghi, thiết kế dữ liệu riêng cho smoke test và xác minh tác dụng phụ. Không dùng một giao dịch thử có thể gây ảnh hưởng đến báo cáo hoặc dữ liệu thật.
+If write operations must be verified, design dedicated smoke test data and verify side effects. Never use a test transaction that could pollute real reports or production data.
 
-### 5.4. Ví dụ smoke test cho dịch vụ đơn hàng
+### 5.4. Example Smoke Test for an Order Service
 
-1. Gọi endpoint thông tin phiên bản và xác nhận build ID đúng.
-2. Kiểm tra readiness của dịch vụ.
-3. Đọc danh mục sản phẩm thử.
-4. Tạo một đơn hàng bằng tài khoản test nếu môi trường cho phép.
-5. Xác nhận đơn được lưu với trạng thái dự kiến.
-6. Kiểm tra log hoặc trace có correlation ID.
-7. Dọn dữ liệu test hoặc đánh dấu để cleanup theo quy trình.
+1. Call the version info endpoint and verify the expected build ID.
+2. Check service readiness.
+3. Read a test product catalog.
+4. Create an order with a test account if the environment permits.
+5. Verify the order persists in the expected state.
+6. Verify logs or traces contain the correlation ID.
+7. Clean up test data or mark it for scheduled cleanup.
 
-Nếu bước tạo đơn không được phép trong môi trường đó, thay bằng một hành động read-only hoặc kịch bản synthetic đã được phê duyệt.
+If order creation is disallowed in that environment, substitute an approved read-only action or synthetic scenario.
 
-## 6. Chạy kiểm thử tích hợp, API và hợp đồng
+## 6. Running Integration, API, and Contract Tests
 
-### 6.1. Xác minh ranh giới giữa các thành phần
+### 6.1. Verifying Component Boundaries
 
-Sau khi triển khai, kiểm tra các kết nối thực tế:
+After deployment, test real connections:
 
 - Service-to-service authentication.
-- API gateway và routing.
-- Database, cache và message broker.
-- Dịch vụ nội bộ và dịch vụ ngoài.
-- Webhook và callback.
-- Schema và phiên bản hợp đồng.
-- Timeout, retry và xử lý lỗi.
+- API gateway and routing.
+- Databases, caches, and message brokers.
+- Internal and external services.
+- Webhooks and callbacks.
+- Schemas and contract versions.
+- Timeouts, retries, and error handling.
 
-Kết quả từ unit test không xác nhận DNS, TLS, certificate, network policy hoặc secret trong môi trường triển khai. Cần có kiểm tra ở đúng ranh giới.
+Unit test results do not verify DNS, TLS, certificates, network policies, or secrets in the deployed environment. Checks must occur at the true boundaries.
 
-### 6.2. Kiểm tra contract trên artifact triển khai
+### 6.2. Running Contract Checks on Deployed Artifacts
 
-Có thể chạy contract tests hoặc provider verification đối với phiên bản thực sự đang chạy. Điều này giúp phát hiện sai lệch giữa hợp đồng đã kiểm tra trong pipeline và cấu hình serialization hoặc runtime của artifact.
+Contract tests or provider verification can run against the actual running instance. This catches mismatches between contracts tested earlier in the pipeline and the artifact's actual serialization or runtime configuration.
 
-Ghi lại:
+Record:
 
-- Provider và consumer version.
+- Provider and consumer versions.
 - Contract version.
-- Endpoint hoặc service được kiểm tra.
-- Các schema và trạng thái lỗi đã xác minh.
-- Thành phần nào được mô phỏng.
-- Kết quả và artifact digest.
+- Endpoints or services checked.
+- Verified schemas and error states.
+- Which components were mocked/stubbed.
+- Results and artifact digest.
 
-### 6.3. Kiểm tra bất đồng bộ và sự kiện
+### 6.3. Testing Asynchronous Flows and Events
 
-Với hệ thống event-driven, kiểm tra:
+For event-driven systems, verify:
 
-- Event được phát đúng schema và định danh.
-- Broker nhận và lưu event theo cấu hình.
-- Consumer xử lý và ghi trạng thái đúng.
-- Event lặp không tạo tác dụng phụ trùng.
-- Event đến trễ hoặc sai thứ tự được xử lý theo hợp đồng.
-- Retry và dead-letter queue hoạt động.
-- Có thể truy vết từ request đến event và kết quả xử lý.
+- Events are emitted with the right schema and identifiers.
+- Brokers accept and retain events per configuration.
+- Consumers process events and persist accurate state.
+- Duplicate events do not trigger duplicate side effects.
+- Late or out-of-order events are handled per contract.
+- Retries and dead-letter queues function properly.
+- End-to-end traceability from request to event to processing outcome.
 
-Một API có thể trả thành công ngay khi event được đưa vào queue, trong khi nghiệp vụ chưa hoàn tất. Kiểm thử cần phân biệt trạng thái accepted, queued, processed và completed theo hợp đồng.
+An API can return success as soon as an event is enqueued, before business processing completes. Tests must distinguish accepted, queued, processed, and completed states according to the contract.
 
-## 7. Chạy kiểm thử hệ thống và E2E trên bản triển khai
+## 7. Running System and E2E Tests on Deployments
 
-### 7.1. Chọn hành trình đại diện
+### 7.1. Selecting Representative Journeys
 
-Ưu tiên các hành trình:
+Prioritize journeys such as:
 
-- Đăng nhập và quản lý phiên.
-- Tìm kiếm hoặc đọc dữ liệu quan trọng.
-- Tạo, cập nhật và hoàn tất giao dịch.
-- Thanh toán, hủy hoặc hoàn tiền trong môi trường an toàn.
-- Quy trình phê duyệt hoặc phân quyền.
-- Tác vụ có xử lý bất đồng bộ.
-- Hành trình có nhiều dịch vụ hoặc hệ thống ngoài.
+- Login and session management.
+- Searching or reading critical data.
+- Creating, updating, and completing transactions.
+- Payment, cancellation, or refunds in a safe environment.
+- Approval workflows or authorization checks.
+- Flows involving asynchronous processing.
+- Journeys spanning multiple services or external systems.
 
-Mỗi hành trình cần tiền điều kiện, dữ liệu, bước thực hiện, kết quả cuối và nguồn bằng chứng. Không nên chỉ xác nhận giao diện hiển thị thành công; cần kiểm tra trạng thái nghiệp vụ tại nguồn có thẩm quyền.
+Each journey needs preconditions, test data, execution steps, final state assertions, and evidence sources. Do not only assert UI success messages; verify business state at the authoritative source.
 
-### 7.2. Phân biệt E2E dùng mock với E2E tích hợp thật
+### 7.2. Distinguishing Mocked E2E from Real-Integration E2E
 
-Một hành trình có thể chạy qua ứng dụng thật nhưng thay provider ngoài bằng mock. Điều đó vẫn hữu ích để xác minh logic nội bộ, song báo cáo cần nêu rõ ranh giới mô phỏng.
+A journey can run through the real application while substituting external providers with mocks. That remains useful for verifying internal logic, provided reports explicitly state the simulation boundaries.
 
-Với những tích hợp quan trọng, bổ sung contract test, sandbox test hoặc một kiểm tra được phê duyệt với endpoint thật. Không suy rộng kết quả mock thành bằng chứng tích hợp thật.
+For critical integrations, supplement with contract tests, sandbox tests, or approved checks against real endpoints. Never extrapolate mocked results as proof of real integration.
 
-### 7.3. Kiểm tra hồi quy theo phạm vi thay đổi
+### 7.3. Change-Scoped Regression Testing
 
-Không nhất thiết chạy mọi E2E sau mọi commit. Chọn theo:
+It is not always necessary to run every E2E test after every commit. Select based on:
 
-- Thành phần và dịch vụ bị thay đổi.
-- Hành trình phụ thuộc.
-- Lịch sử lỗi.
-- Mức độ ảnh hưởng dữ liệu và quyền.
-- Mức rủi ro của bản phát hành.
-- Chi phí và thời gian chạy.
+- Changed components and services.
+- Dependent journeys.
+- Defect history.
+- Impact on data and permissions.
+- Release risk level.
+- Cost and runtime.
 
-Một thay đổi thư viện dùng chung có thể yêu cầu mở rộng kiểm tra sang nhiều hành trình. Một thay đổi nội dung ít rủi ro có thể chỉ cần một tập kiểm tra nhỏ hơn.
+Changing a shared library may require expanding checks across multiple journeys. A low-risk content update may only need a smaller subset.
 
-## 8. Kiểm tra phi chức năng trên sản phẩm triển khai
+## 8. Non-Functional Checks on Deployed Artifacts
 
-### 8.1. Hiệu năng và khả năng mở rộng
+### 8.1. Performance and Scalability
 
-Kiểm tra theo mục tiêu vận hành:
+Test against operational targets:
 
-- Thời gian phản hồi theo percentile phù hợp.
+- Response times at appropriate percentiles.
 - Throughput.
-- Tỷ lệ lỗi và timeout.
-- CPU, RAM, I/O, connection và queue depth.
-- Hành vi autoscaling.
-- Thời gian warm-up và cache.
-- Hiệu năng với dữ liệu đại diện.
-- Tải ổn định, tải đỉnh và stress nếu cần.
+- Error and timeout rates.
+- CPU, RAM, I/O, connections, and queue depth.
+- Autoscaling behavior.
+- Warm-up times and caching.
+- Performance with representative data volumes.
+- Steady load, peak load, and stress tests as needed.
 
-Kết quả chỉ có ý nghĩa khi ghi hạ tầng, dữ liệu, mô hình tải và cấu hình. Không dùng mock cho phụ thuộc có chi phí latency quan trọng nếu mục tiêu là đo hiệu năng tích hợp thật.
+Results are only meaningful when infrastructure, data, load profiles, and configuration are recorded. Never mock dependencies with significant latency costs if the goal is measuring real integration performance.
 
-### 8.2. Bảo mật và cấu hình an toàn
+### 8.2. Security and Secure Configuration
 
-Tùy phạm vi được phê duyệt, kiểm tra:
+Within approved scope, verify:
 
-- Artifact và image có dependency dễ tổn thương không.
-- Cấu hình mặc định có an toàn không.
-- Endpoint, TLS và certificate đúng không.
-- Quyền của service account có tối thiểu không.
-- Secret có bị lộ trong image, log hoặc artifact không.
-- Authentication và authorization hoạt động đúng.
-- Header bảo mật và chính sách mạng phù hợp.
-- Audit event được ghi nhận theo yêu cầu.
+- Do artifacts and images contain vulnerable dependencies?
+- Are default configurations secure?
+- Are endpoints, TLS, and certificates valid?
+- Do service accounts follow least privilege?
+- Are secrets exposed in images, logs, or artifacts?
+- Do authentication and authorization work properly?
+- Are security headers and network policies appropriate?
+- Are audit events logged as required?
 
-Không thực hiện kiểm thử xâm nhập hoặc thao tác phá hoại trên môi trường không được cấp phép. Kiểm tra bảo mật cần theo phạm vi và quy trình của tổ chức.
+Never run penetration tests or destructive operations against unauthorized environments. Security checks must adhere to organizational scope and procedures.
 
-### 8.3. Khả năng phục hồi và chịu lỗi
+### 8.3. Resilience and Fault Tolerance
 
-Kiểm tra các tình huống như:
+Test scenarios such as:
 
-- Một instance bị dừng.
-- Database hoặc broker tạm thời không sẵn sàng.
-- Dịch vụ phụ thuộc timeout.
-- Mất kết nối mạng và kết nối lại.
-- Queue tăng tồn đọng.
-- Một node hoặc vùng bị lỗi nếu kiến trúc hỗ trợ.
-- Retry, circuit breaker và fallback.
-- Khôi phục sau restart hoặc triển khai lại.
+- Stopping an instance.
+- Temporary database or broker unavailability.
+- Dependent service timeouts.
+- Network drops and reconnections.
+- Queue backlog growth.
+- Node or zone failure if supported by the architecture.
+- Retries, circuit breakers, and fallbacks.
+- Recovery after restarts or redeployments.
 
-Cần quan sát cả thời gian phục hồi, dữ liệu cuối và tác dụng phụ. Hệ thống phục hồi nhưng tạo giao dịch trùng hoặc mất event vẫn là lỗi.
+Observe recovery time, final data integrity, and side effects. A system that recovers yet creates duplicate transactions or loses events is still broken.
 
-### 8.4. Khả năng truy cập và tương thích nền tảng
+### 8.4. Accessibility and Platform Compatibility
 
-Với giao diện web/mobile, kiểm tra trên artifact đã triển khai:
+For web/mobile UIs, test against the deployed artifact:
 
-- Hành trình bàn phím.
-- Focus và tên truy cập.
-- Trình đọc màn hình trên ma trận hỗ trợ.
-- Phóng to, reflow và tương phản.
-- Tương thích trình duyệt và thiết bị.
-- Nội dung đa phương tiện và thông báo lỗi.
+- Keyboard navigation journeys.
+- Focus management and accessible names.
+- Screen readers across the supported matrix.
+- Zoom, reflow, and contrast.
+- Browser and device compatibility.
+- Multimedia content and error messages.
 
-Một bản dựng có thể khác hành vi so với môi trường dev do minification, asset pipeline, CSP, routing hoặc cấu hình CDN. Vì vậy, cần kiểm tra đúng bản triển khai và URL người dùng thực sự truy cập.
+A deployed build can behave differently from dev due to minification, asset pipelines, CSP, routing, or CDN configuration. Therefore, test the actual deployment at the real URLs users visit.
 
-## 9. Thiết lập quality gates và quyết định promotion
+## 9. Establishing Quality Gates and Promotion Decisions
 
-### 9.1. Quality gate là gì?
+### 9.1. What Is a Quality Gate?
 
-Quality gate là điều kiện quyết định pipeline có thể tiếp tục, promotion hoặc phát hành hay không. Gate cần dựa trên rủi ro và tiêu chí đã thống nhất, không chỉ dựa vào một con số tổng hợp.
+A quality gate is a condition deciding whether a pipeline can proceed, promote, or release. Gates must be grounded in risk and agreed criteria rather than a single aggregate score.
 
-Ví dụ gate:
+Example gates:
 
-- Artifact đúng digest và provenance hợp lệ.
-- Không có lỗ hổng nghiêm trọng vượt ngưỡng chính sách.
-- Deployment và readiness đạt.
-- Smoke test bắt buộc đạt.
-- Contract test quan trọng đạt.
-- Hành trình nghiệp vụ cốt lõi đạt.
-- Migration hoàn tất và dữ liệu nhất quán.
-- Hiệu năng nằm trong ngưỡng đã xác định.
-- Không có lỗi chặn chưa được xử lý hoặc chấp nhận đúng thẩm quyền.
+- Verified artifact digest and valid provenance.
+- No critical vulnerabilities exceeding policy thresholds.
+- Deployment and readiness succeed.
+- Mandatory smoke tests pass.
+- Critical contract tests pass.
+- Core business journeys pass.
+- Migrations complete with consistent data.
+- Performance remains within defined thresholds.
+- No unresolved blocking defects or unapproved exceptions remain.
 
-### 9.2. Phân loại kết quả
+### 9.2. Classifying Outcomes
 
-| Trạng thái | Ý nghĩa | Hành động |
+| Status | Meaning | Action |
 |---|---|---|
-| Pass | Đáp ứng tiêu chí trong phạm vi chạy | Có thể tiếp tục nếu các gate khác đạt |
-| Fail | Có bằng chứng vi phạm tiêu chí | Dừng gate liên quan, điều tra và sửa |
-| Blocked | Không thể chạy do môi trường, quyền hoặc phụ thuộc | Khôi phục điều kiện hoặc quyết định theo quy trình |
-| Skipped | Không chạy theo thiết kế hoặc điều kiện | Ghi lý do và giới hạn bằng chứng |
-| Flaky / inconclusive | Kết quả không ổn định hoặc không đủ căn cứ | Điều tra, không tự động coi là pass |
-| Accepted risk | Có rủi ro đã được người có thẩm quyền chấp nhận | Ghi căn cứ, biện pháp và điều kiện xem xét |
+| Pass | Meets criteria within the executed scope | Can proceed if other gates pass |
+| Fail | Evidence of criteria violation | Halt the relevant gate, investigate, and fix |
+| Blocked | Cannot run due to environment, permissions, or dependencies | Restore conditions or escalate per process |
+| Skipped | Not executed by design or condition | Document reason and evidence gap |
+| Flaky / inconclusive | Unstable results or insufficient basis | Investigate; do not automatically treat as pass |
+| Accepted risk | Known risk accepted by authorized owner | Document rationale, mitigations, and review terms |
 
-Không nên đổi trạng thái blocked hoặc skipped thành pass chỉ để pipeline xanh. Một gate có thể được miễn trong trường hợp cụ thể, nhưng phải có người phê duyệt và hồ sơ.
+Never flip blocked or skipped statuses to pass simply to turn a pipeline green. A gate may be waived in specific cases, but only with authorized approval and a formal record.
 
-### 9.3. Gate theo giai đoạn
+### 9.3. Stage-Specific Gates
 
-Có thể thiết kế nhiều gate:
+Multiple gates can be structured:
 
-- **Artifact gate:** tính toàn vẹn, provenance, dependency và package contents.
-- **Deployment gate:** rollout, readiness, cấu hình và kết nối.
-- **Functional gate:** smoke, API, contract và E2E quan trọng.
-- **Non-functional gate:** hiệu năng, bảo mật, resilience và accessibility theo rủi ro.
-- **Release gate:** tổng hợp bằng chứng, lỗi còn mở và rủi ro được chấp nhận.
+- **Artifact gate:** integrity, provenance, dependencies, and package contents.
+- **Deployment gate:** rollout, readiness, configuration, and connectivity.
+- **Functional gate:** smoke, API, contract, and key E2E checks.
+- **Non-functional gate:** risk-based performance, security, resilience, and accessibility.
+- **Release gate:** aggregated evidence, open defects, and accepted risks.
 
-Các gate sớm ngăn artifact sai đi xa hơn; các gate sâu xác nhận hành vi trong môi trường gần thực tế.
+Early gates stop faulty artifacts from advancing further; deep gates confirm behavior in realistic environments.
 
-### 9.4. Quyết định promotion
+### 9.4. Promotion Decisions
 
-Trước khi promotion, xác nhận:
+Before promoting, confirm:
 
-- Đúng artifact digest được chọn.
-- Kết quả kiểm thử thuộc cùng artifact hoặc phiên bản đã xác định.
-- Cấu hình mục tiêu đã được review.
-- Migration và tương thích dữ liệu đã được đánh giá.
-- Các gate bắt buộc đạt hoặc có ngoại lệ được phê duyệt.
-- Rủi ro còn lại có chủ sở hữu và biện pháp theo dõi.
-- Kế hoạch rollback hoặc phục hồi đã rõ.
+- The exact right artifact digest is selected.
+- Test results belong to that exact artifact or identified version.
+- Target configuration has been reviewed.
+- Migrations and data compatibility have been assessed.
+- Mandatory gates passed or hold approved exceptions.
+- Remaining risks have owners and monitoring plans.
+- Rollback or recovery plans are clear.
 
-Không promotion chỉ dựa vào việc pipeline hoàn tất nếu một số kiểm tra quan trọng bị bỏ qua hoặc bị chặn.
+Never promote merely because a pipeline finished if critical checks were skipped or blocked.
 
-## 10. Triển khai theo chiến lược và xác minh sau phát hành
+## 10. Deployment Strategies and Post-Release Verification
 
-### 10.1. Rolling deployment
+### 10.1. Rolling Deployment
 
-Khi cập nhật từng instance, có thể tồn tại đồng thời phiên bản cũ và mới. Cần kiểm tra:
+When updating instances incrementally, old and new versions may coexist. Check:
 
-- Hai phiên bản có tương thích với schema và message không?
-- Load balancer chỉ gửi lưu lượng đến instance sẵn sàng không?
-- Session và cache có dùng chung đúng cách không?
-- Migration có hỗ trợ giai đoạn chuyển tiếp không?
-- Lỗi ở một phần rollout có được phát hiện và dừng không?
+- Are both versions compatible with schemas and messages?
+- Does the load balancer route traffic only to ready instances?
+- Are sessions and caches shared correctly?
+- Do migrations support the transition phase?
+- Are partial rollout errors detected and halted?
 
-### 10.2. Blue-green deployment
+### 10.2. Blue-Green Deployment
 
-Blue-green dùng hai môi trường triển khai, chuyển lưu lượng từ môi trường cũ sang môi trường mới sau khi xác minh.
+Blue-green uses two deployment environments, shifting traffic from the old environment to the new one after verification.
 
-Kiểm tra:
+Check:
 
-- Môi trường xanh có đúng artifact và cấu hình không?
-- Smoke và E2E có chạy trên đúng endpoint xanh không?
-- Dữ liệu và migration có tương thích với cả hai môi trường không?
-- Chuyển traffic có thể thực hiện và đảo ngược an toàn không?
-- Sau khi chuyển, có xác minh routing và phiên bản đang phục vụ không?
+- Does the green environment hold the right artifact and configuration?
+- Do smoke and E2E tests target the actual green endpoint?
+- Are data and migrations compatible with both environments?
+- Can traffic shifting be executed and reversed safely?
+- Post-switch, are routing and served version verified?
 
-### 10.3. Canary release
+### 10.3. Canary Release
 
-Canary đưa bản mới đến một phần lưu lượng hoặc nhóm người dùng trước khi mở rộng. Theo dõi:
+Canary exposes a new build to a slice of traffic or user cohort before scaling up. Monitor:
 
-- Tỷ lệ lỗi và timeout.
-- Latency và throughput.
-- Chỉ số nghiệp vụ quan trọng.
-- Tỷ lệ giao dịch thành công.
-- Crash, restart và tài nguyên.
-- Khác biệt giữa nhóm canary và nhóm đối chứng nếu có.
+- Error and timeout rates.
+- Latency and throughput.
+- Key business metrics.
+- Transaction success rate.
+- Crashes, restarts, and resource usage.
+- Differences between canary and baseline cohorts, if available.
 
-Cần xác định ngưỡng dừng và hành động tự động hoặc thủ công trước khi triển khai. Nếu chỉ theo dõi metrics kỹ thuật mà bỏ qua chỉ số nghiệp vụ, một lỗi như tính sai giá vẫn có thể không được phát hiện.
+Define stop thresholds and automated or manual actions before deploying. Monitoring only technical metrics while ignoring business metrics can let a pricing bug slip through undetected.
 
-### 10.4. Xác minh sau triển khai
+### 10.4. Post-Deployment Verification
 
-Sau khi rollout:
+After rollout:
 
-- Xác nhận đúng version hoặc digest đang phục vụ.
-- Chạy smoke test an toàn.
-- Kiểm tra log, metrics, trace và alert.
-- Quan sát lỗi và latency trong cửa sổ thời gian đã xác định.
-- Kiểm tra trạng thái migration và job nền.
-- Xác nhận các hành trình trọng yếu.
-- So sánh với baseline hoặc ngưỡng vận hành.
+- Confirm the exact version or digest serving traffic.
+- Run safe smoke tests.
+- Inspect logs, metrics, traces, and alerts.
+- Observe errors and latency over a defined observation window.
+- Check migration status and background jobs.
+- Verify critical journeys.
+- Compare against baselines or operational thresholds.
 
-Kết quả post-deployment cần liên kết với release ID và thời điểm triển khai.
+Post-deployment results must link to the release ID and deployment timestamp.
 
-### 10.5. Rollback và phục hồi
+### 10.5. Rollback and Recovery
 
-Nếu gate hoặc giám sát phát hiện vấn đề, xác định:
+If gates or monitoring detect an issue, determine:
 
-- Có thể rollback ứng dụng không?
-- Schema và dữ liệu có tương thích với phiên bản cũ không?
-- Có tác dụng phụ đã xảy ra cần đối soát không?
-- Có cần dừng consumer, scheduler hoặc traffic không?
-- Ai có quyền quyết định rollback?
-- Sau rollback cần chạy kiểm tra nào?
+- Can the application be rolled back?
+- Are schemas and data compatible with the previous version?
+- Have side effects occurred requiring reconciliation?
+- Must consumers, schedulers, or traffic be paused?
+- Who holds authority to trigger a rollback?
+- Which checks must run after rollback?
 
-Rollback mã không tự động hoàn tác dữ liệu hoặc giao dịch bên ngoài. Với migration phá vỡ tương thích hoặc giao dịch đã phát sinh, có thể cần forward fix, compensation hoặc quy trình phục hồi riêng.
+Rolling back code does not automatically undo data mutations or external transactions. For breaking migrations or committed transactions, a forward fix, compensation, or dedicated recovery procedure may be required.
 
-## 11. Quản lý lỗi, flaky test và thời gian chạy
+## 11. Managing Failures, Flaky Tests, and Execution Time
 
-### 11.1. Phân loại nguyên nhân thất bại
+### 11.1. Classifying Failure Causes
 
-Khi một kiểm tra sau triển khai thất bại, xác định nhóm nguyên nhân:
+When a post-deployment check fails, identify the cause category:
 
-- Artifact sai hoặc thiếu nội dung.
-- Lỗi ứng dụng.
-- Cấu hình hoặc secret sai.
-- Hạ tầng hoặc network không sẵn sàng.
-- Dữ liệu hoặc trạng thái tiền điều kiện sai.
-- Phụ thuộc bên ngoài lỗi.
-- Test script hoặc assertion sai.
-- Timeout do môi trường hoặc tải.
-- Flaky test không ổn định.
+- Wrong or incomplete artifact contents.
+- Application defect.
+- Wrong configuration or secret.
+- Infrastructure or network unavailability.
+- Invalid data or precondition state.
+- External dependency failure.
+- Broken test script or assertion.
+- Environment- or load-induced timeout.
+- Unstable flaky test.
 
-Không vội sửa assertion hoặc retry pipeline trước khi hiểu nguyên nhân. Việc chạy lại có thể tạo thêm tác dụng phụ hoặc che giấu lỗi thật.
+Do not rush to alter assertions or retry the pipeline before understanding the root cause. Re-runs can trigger extra side effects or mask genuine defects.
 
-### 11.2. Xử lý flaky test
+### 11.2. Handling Flaky Tests
 
-Với test không ổn định:
+For unstable tests:
 
-1. Ghi lần chạy, môi trường, artifact và dữ liệu.
-2. So sánh kết quả pass/fail trước đó.
-3. Xác định phụ thuộc thời gian, thứ tự, trạng thái chia sẻ hoặc concurrency.
-4. Kiểm tra log và trace.
-5. Tái hiện trong môi trường kiểm soát.
-6. Sửa nguyên nhân hoặc cô lập test khỏi gate phù hợp trong thời gian xử lý.
-7. Theo dõi số lần thất bại và điều kiện tái xuất hiện.
+1. Record the run, environment, artifact, and data.
+2. Compare prior pass/fail history.
+3. Identify timing, ordering, shared state, or concurrency dependencies.
+4. Inspect logs and traces.
+5. Reproduce in a controlled environment.
+6. Fix the root cause or isolate the test from relevant gates while resolving.
+7. Track failure frequency and recurrence conditions.
 
-Retry có thể hữu ích để phân loại lỗi tạm thời, nhưng không nên dùng retry vô hạn hoặc coi một lần pass sau retry là bằng chứng đủ. Báo cáo cần giữ lại lịch sử thất bại ban đầu.
+Retries can help classify transient errors, but avoid infinite retries or treating a pass after retry as sufficient proof. Reports must preserve initial failure history.
 
-### 11.3. Quản lý thời gian pipeline
+### 11.3. Managing Pipeline Duration
 
-Kiểm tra rộng có thể kéo dài pipeline. Tối ưu bằng cách:
+Broad checks can lengthen pipelines. Optimize by:
 
-- Chạy test nhanh ở mỗi thay đổi.
-- Chạy bộ sâu hơn theo component, risk hoặc release candidate.
-- Song song hóa các suite độc lập.
-- Dùng môi trường ephemeral khi phù hợp.
-- Tái sử dụng artifact và dependency cache an toàn.
-- Dùng test selection dựa trên phạm vi thay đổi.
-- Lưu kết quả để tránh chạy lại không cần thiết khi điều kiện không đổi.
+- Running fast checks on every change.
+- Running deeper suites by component, risk, or release candidate.
+- Parallelizing independent suites.
+- Using ephemeral environments where appropriate.
+- Safely reusing artifacts and dependency caches.
+- Using change-scoped test selection.
+- Caching results to skip redundant runs when conditions are unchanged.
 
-Không cắt bỏ kiểm tra rủi ro cao chỉ để đạt thời gian pipeline. Cần phân tầng và xác định gate nào bắt buộc ở từng mốc.
+Never strip out high-risk checks just to hit a pipeline time target. Tier checks and define which gates are mandatory at each milestone.
 
-## 12. Bằng chứng, báo cáo và truy vết
+## 12. Evidence, Reporting, and Traceability
 
-### 12.1. Thông tin cần lưu cho mỗi lần chạy
+### 12.1. Information to Store per Run
 
-- Release candidate, build ID và artifact digest.
-- Commit và nguồn build.
-- Môi trường, vùng và thời điểm.
-- Phiên bản dịch vụ và cấu hình liên quan.
-- Bộ kiểm thử, phiên bản test và dữ liệu.
-- Kết quả theo từng gate.
-- Log, report, trace, video hoặc artifact cần thiết.
-- Lỗi, trạng thái blocked/skipped và ngoại lệ.
-- Người phê duyệt và quyết định promotion.
+- Release candidate, build ID, and artifact digest.
+- Commit and build source.
+- Environment, region, and timestamp.
+- Service versions and relevant configuration.
+- Test suites, test versions, and datasets.
+- Outcomes per gate.
+- Logs, reports, traces, videos, or required artifacts.
+- Failures, blocked/skipped statuses, and exceptions.
+- Approvers and promotion decisions.
 
-Bằng chứng phải được bảo vệ theo chính sách. Không lưu secret, token hoặc dữ liệu cá nhân trong report không được kiểm soát.
+Evidence must be protected per policy. Never store secrets, tokens, or personal data in uncontrolled reports.
 
-### 12.2. Liên kết artifact với kết quả
+### 12.2. Linking Artifacts to Results
 
-Một chuỗi truy vết hữu ích:
+A useful traceability chain:
 
 ~~~text
 Source revision
@@ -622,97 +622,97 @@ Source revision
                         -> Promotion / release decision
 ~~~
 
-Nếu kết quả kiểm thử không gắn được với artifact cụ thể, nhóm khó chứng minh bản phát hành chính là bản đã được kiểm tra.
+If test results cannot be tied to a specific artifact, the team struggles to prove the released build was the one tested.
 
-### 12.3. Báo cáo kết quả có giới hạn rõ
+### 12.3. Reporting Results with Clear Limitations
 
-Một báo cáo nên nêu:
+A report should state:
 
-- Artifact nào đã được kiểm tra.
-- Môi trường và cấu hình.
-- Các nhóm kiểm thử đã chạy.
-- Nhóm nào không chạy hoặc bị chặn.
-- Kết quả và lỗi quan trọng.
-- Khác biệt so với production.
-- Rủi ro còn lại.
-- Quyết định tiếp theo và người chịu trách nhiệm.
+- Which artifact was tested.
+- Environment and configuration.
+- Which check groups ran.
+- Which groups did not run or were blocked.
+- Key results and defects.
+- Differences from production.
+- Remaining risks.
+- Next decision and accountable owner.
 
-Ví dụ:
+Example:
 
-> Release candidate có digest đã ghi nhận được triển khai lên staging. Artifact integrity, migration check, readiness, smoke, contract và các hành trình E2E cốt lõi đều đạt. Bộ kiểm thử tải chạy ở mức tải mục tiêu của staging nhưng hạ tầng có ít node hơn production; do đó kết quả chưa chứng minh năng lực tải tối đa của cụm production. Tích hợp thanh toán dùng sandbox, nên settlement production chưa được xác minh. Các giới hạn này đã được ghi vào hồ sơ release và có kiểm tra vận hành sau triển khai theo quy trình được duyệt.
+> The release candidate with the recorded digest was deployed to staging. Artifact integrity, migration checks, readiness, smoke, contract, and core E2E journeys all passed. The load test suite ran at staging's target load, though the infrastructure has fewer nodes than production; thus results do not prove maximum capacity of the production cluster. Payment integration used a sandbox, so production settlement remains unverified. These limitations are documented in the release record alongside approved post-deployment operational checks.
 
-## 13. Ví dụ tổng hợp: pipeline phát hành dịch vụ đơn hàng
+## 13. Comprehensive Example: Order Service Release Pipeline
 
-Giả sử sản phẩm gồm Web, Order API, Inventory, Payment, database và message broker.
+Suppose the product consists of Web, Order API, Inventory, Payment, a database, and a message broker.
 
-### 13.1. Các bước kiểm tra
+### 13.1. Check Steps
 
-| Giai đoạn | Kiểm tra | Bằng chứng |
+| Stage | Checks | Evidence |
 |---|---|---|
-| Build | Compile, unit, static analysis | Build report và test report |
-| Package | Image digest, SBOM, scan, nội dung package | Metadata, checksum và findings |
-| Deploy integration | Rollout, readiness, config và kết nối | Deployment status, health và log |
-| Smoke | Đọc catalog, tạo đơn test an toàn | Response, order ID và trạng thái |
-| Integration | Order–Inventory–Payment và event | Trace, event ID và bản ghi |
-| E2E | Đặt hàng, thanh toán sandbox, nhận xác nhận | Hành trình và kết quả cuối |
-| Non-functional | Load, timeout và retry theo rủi ro | Metrics và fault test report |
-| Promotion | Gate, digest và rủi ro còn lại | Release decision record |
-| Post-deploy | Version, synthetic check và monitoring | Release ID, metrics và alert |
+| Build | Compile, unit, static analysis | Build report and test report |
+| Package | Image digest, SBOM, scan, package contents | Metadata, checksum, and findings |
+| Deploy integration | Rollout, readiness, config, and connectivity | Deployment status, health, and logs |
+| Smoke | Read catalog, create safe test order | Response, order ID, and state |
+| Integration | Order–Inventory–Payment and events | Traces, event IDs, and records |
+| E2E | Place order, sandbox payment, receive confirmation | Journey and final state |
+| Non-functional | Load, timeout, and retry checks per risk | Metrics and fault test report |
+| Promotion | Gates, digest, and remaining risks | Release decision record |
+| Post-deploy | Version, synthetic checks, and monitoring | Release ID, metrics, and alerts |
 
-### 13.2. Một số điều kiện gate minh họa
+### 13.2. Illustrative Gate Conditions
 
-- Artifact digest được xác minh và đúng nguồn build.
-- Không có lỗ hổng nghiêm trọng chưa xử lý theo chính sách.
-- Migration hoàn tất và dữ liệu kiểm tra nhất quán.
-- Readiness và smoke test đạt.
-- Không có lỗi contract hoặc E2E chặn hành trình cốt lõi.
-- Các kiểm tra tải bắt buộc nằm trong ngưỡng đã thống nhất.
-- Lỗi blocked hoặc skipped có lý do và người chịu trách nhiệm.
-- Có kế hoạch rollback hoặc phục hồi phù hợp.
+- Artifact digest is verified and matches the approved build source.
+- No unresolved critical vulnerabilities per policy.
+- Migrations complete and test data is consistent.
+- Readiness and smoke tests pass.
+- No contract or E2E failures blocking core journeys.
+- Mandatory load tests stay within agreed thresholds.
+- Blocked or skipped failures have documented reasons and owners.
+- Appropriate rollback or recovery plan is in place.
 
-Ngưỡng cụ thể phải dựa trên yêu cầu vận hành và mức rủi ro của sản phẩm, không lấy ví dụ này làm chuẩn mặc định.
+Exact thresholds must stem from operational requirements and product risk rather than adopting this example as a default standard.
 
-### 13.3. Quyết định sau kiểm tra
+### 13.3. Post-Check Decisions
 
-Nếu tất cả gate bắt buộc đạt, artifact có thể được xem xét promotion theo quy trình. Nếu smoke thất bại do cấu hình, dừng promotion và sửa cấu hình hoặc artifact theo quy trình. Nếu E2E phát hiện đơn bị tạo trùng, điều tra idempotency và dữ liệu trước khi tiếp tục. Nếu tải staging không đại diện production, cần bổ sung bằng chứng hoặc ghi rõ rủi ro và người có thẩm quyền chấp nhận.
+If all mandatory gates pass, the artifact may be considered for promotion per process. If smoke fails due to configuration, halt promotion and fix the config or artifact per process. If E2E uncovers duplicate order creation, investigate idempotency and data before proceeding. If staging load does not represent production, gather supplemental evidence or explicitly record the risk for authorized acceptance.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Pitfalls
 
-1. **Chỉ kiểm tra mã nguồn:** bỏ qua package, dependency và cấu hình cuối cùng.
-2. **Build lại cho từng môi trường:** tạo nguy cơ các môi trường chạy artifact khác nhau.
-3. **Dùng tag thay cho định danh bất biến:** khó xác định chính xác image hoặc package đã kiểm tra.
-4. **Chỉ dựa vào health endpoint:** dịch vụ có thể sống nhưng chức năng nghiệp vụ lỗi.
-5. **Smoke test quá rộng:** biến smoke thành E2E suite dài và khó dùng làm gate nhanh.
-6. **Smoke test có tác dụng phụ không kiểm soát:** tạo giao dịch hoặc thông báo thật.
-7. **Bỏ qua migration và tương thích:** triển khai ứng dụng thành công nhưng dữ liệu hoặc phiên bản cũ bị ảnh hưởng.
-8. **Coi sandbox như provider production:** suy rộng kết quả vượt phạm vi.
-9. **Không kiểm tra cấu hình thực tế:** bỏ sót secret, timeout, routing hoặc feature flag sai.
-10. **Chỉ chạy kiểm thử chức năng:** bỏ qua hiệu năng, bảo mật, khả năng phục hồi và quan sát.
-11. **Retry để che flaky test:** làm pipeline xanh nhưng không giải quyết nguyên nhân.
-12. **Không ghi test bị bỏ qua:** báo cáo tạo ấn tượng rằng toàn bộ phạm vi đã được xác minh.
-13. **Không liên kết kết quả với artifact:** không chứng minh được bản phát hành chính là bản đã kiểm tra.
-14. **Rollback mà không xem xét dữ liệu:** mã cũ có thể không tương thích schema hoặc tác dụng phụ đã xảy ra.
+1. **Testing only source code:** overlooks packaging, dependencies, and final configuration.
+2. **Rebuilding per environment:** risks different environments running different artifacts.
+3. **Using tags instead of immutable identifiers:** makes it hard to pinpoint which image or package was tested.
+4. **Relying solely on health endpoints:** a service can be alive while business functionality is broken.
+5. **Overly broad smoke tests:** turns smoke into a slow E2E suite unsuitable as a fast gate.
+6. **Smoke tests with uncontrolled side effects:** generates real transactions or notifications.
+7. **Ignoring migrations and compatibility:** application deploys cleanly while data or older versions break.
+8. **Treating sandbox as production provider:** over-extrapolates test results beyond actual scope.
+9. **Not checking real configuration:** misses wrong secrets, timeouts, routing, or feature flags.
+10. **Running only functional tests:** neglects performance, security, resilience, and observability.
+11. **Retrying to mask flaky tests:** turns the pipeline green without fixing root causes.
+12. **Omission of skipped tests:** reports create a false impression of full scope verification.
+13. **Not linking results to artifacts:** cannot prove the released build was the one verified.
+14. **Rolling back without reviewing data:** older code may be incompatible with schema changes or committed side effects.
 
-## 15. Checklist chạy kiểm tra rộng trên sản phẩm đã đóng gói và triển khai
+## 15. Checklist for Running Broad Checks on Packaged and Deployed Artifacts
 
-- [ ] Đã xác định mục tiêu kiểm tra và rủi ro của artifact hoặc release.
-- [ ] Artifact có version, build ID và digest bất biến.
-- [ ] Nguồn build, checksum/chữ ký, provenance và SBOM được kiểm tra theo chính sách.
-- [ ] Dependency, package contents và secret được rà soát.
-- [ ] Cùng artifact được promotion qua các môi trường.
-- [ ] Cấu hình, secret reference, endpoint và feature flag được xác minh.
-- [ ] Cài đặt, startup, liveness và readiness đạt theo tiêu chí.
-- [ ] Migration và tương thích dữ liệu được kiểm tra.
-- [ ] Smoke test ngắn, an toàn và có dữ liệu nhận diện.
-- [ ] Contract và integration tests xác nhận các ranh giới quan trọng.
-- [ ] E2E kiểm tra hành trình nghiệp vụ ưu tiên trên bản triển khai.
-- [ ] Các kiểm tra phi chức năng được chọn theo rủi ro và mục tiêu vận hành.
-- [ ] Thành phần mock, sandbox và các giới hạn môi trường được ghi rõ.
-- [ ] Quality gates phân biệt pass, fail, blocked, skipped, flaky và accepted risk.
-- [ ] Lỗi được điều tra theo artifact, cấu hình, dữ liệu và môi trường.
-- [ ] Bằng chứng liên kết với commit, artifact digest, deployment và release.
-- [ ] Promotion có người chịu trách nhiệm và rủi ro còn lại được ghi nhận.
-- [ ] Post-deployment verification và giám sát được thực hiện.
-- [ ] Kế hoạch rollback hoặc phục hồi xét cả mã, schema và tác dụng phụ.
+- [ ] Verification goals and risks for the artifact or release are defined.
+- [ ] Artifact carries a version, build ID, and immutable digest.
+- [ ] Build origin, checksum/signature, provenance, and SBOM are checked per policy.
+- [ ] Dependencies, package contents, and secrets are reviewed.
+- [ ] The exact same artifact is promoted across environments.
+- [ ] Configuration, secret references, endpoints, and feature flags are verified.
+- [ ] Installation, startup, liveness, and readiness meet criteria.
+- [ ] Migrations and data compatibility are tested.
+- [ ] Smoke tests are short, safe, and use identifiable data.
+- [ ] Contract and integration tests confirm critical boundaries.
+- [ ] E2E verifies priority business journeys on the deployed build.
+- [ ] Non-functional checks are selected by risk and operational goals.
+- [ ] Mocked components, sandboxes, and environment limitations are explicitly documented.
+- [ ] Quality gates distinguish pass, fail, blocked, skipped, flaky, and accepted risk.
+- [ ] Failures are investigated across artifact, configuration, data, and environment.
+- [ ] Evidence links to commit, artifact digest, deployment, and release.
+- [ ] Promotion has an accountable owner and remaining risks are logged.
+- [ ] Post-deployment verification and monitoring are executed.
+- [ ] Rollback or recovery plans account for code, schemas, and side effects.
 
-Chạy kiểm tra rộng trên sản phẩm đã đóng gói và triển khai giúp xác nhận bản phát hành trong hình thức và điều kiện gần với cách nó sẽ được sử dụng. Khi artifact được truy vết xuyên suốt, các kiểm tra được phân tầng theo rủi ro và kết quả được gắn với bằng chứng cùng giới hạn rõ ràng, nhóm có cơ sở tốt hơn để promotion, phát hành và xử lý sự cố sau triển khai.
+Running broad checks on packaged and deployed artifacts verifies the release in a form and under conditions close to how it will be used. When artifacts are traced end-to-end, checks are tiered by risk, and results are paired with evidence and explicit limitations, teams gain a solid foundation for promotion, release, and post-deployment incident response.

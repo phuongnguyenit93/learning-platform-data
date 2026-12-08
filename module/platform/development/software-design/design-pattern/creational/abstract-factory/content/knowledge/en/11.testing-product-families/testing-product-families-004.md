@@ -1,53 +1,53 @@
-# Viết kiểm thử tham số hóa để chạy cùng hành vi client với nhiều factory
+# Writing Parameterized Tests to Run the Same Client Behavior Across Multiple Factories
 
-## 1. Mục tiêu: một bộ kiểm thử hành vi cho mọi họ sản phẩm
+## 1. Goal: One Behavioral Test Suite for Every Product Family
 
-Trong **Abstract Factory**, client làm việc qua các **abstract product** và nhận các sản phẩm từ một **abstract factory**. Nhiều **concrete factory** có thể tạo ra những họ đối tượng khác nhau nhưng vẫn thực hiện chung một hợp đồng. Vì thế, một kỳ vọng quan trọng là:
+In **Abstract Factory**, the client works through **abstract products** and receives products from an **abstract factory**. Multiple **concrete factories** can create different families of objects while still honoring a common contract. Therefore, a key expectation is:
 
-> Cùng một logic client phải hoạt động đúng với mọi concrete factory hợp lệ mà ứng dụng hỗ trợ.
+> The same client logic must work properly with every valid concrete factory that the application supports.
 
-Ví dụ, màn hình thanh toán có một nút xác nhận và một ô chọn đồng ý điều khoản. Ứng dụng hỗ trợ giao diện **Light** và **Dark**. Dù chọn họ giao diện nào, màn hình vẫn phải tuân theo quy tắc:
+For example, a checkout screen has a confirm button and a checkbox to accept terms. The application supports **Light** and **Dark** themes. Regardless of which UI family is chosen, the screen must obey these rules:
 
-- Khi người dùng **chưa đồng ý điều khoản**, không được xác nhận thanh toán.
-- Sau khi đồng ý, thao tác xác nhận được cho phép.
-- Nếu bỏ chọn lại, thao tác xác nhận phải tiếp tục bị từ chối.
-- Nút và ô chọn được hiển thị theo **cùng họ** sản phẩm.
+- When the user **has not accepted the terms**, payment confirmation must be disallowed.
+- After accepting, the confirm operation is permitted.
+- If unchecked again, the confirm operation must continue to be rejected.
+- The button and checkbox are rendered in the **same** product family.
 
-Viết hai bộ kiểm thử riêng gần như giống hệt nhau cho `LightFactory` và `DarkFactory` sẽ gây lặp mã và dễ bỏ sót trường hợp. **Kiểm thử tham số hóa** (*parameterized testing*) giúp diễn đạt một lần hành vi cần kiểm tra rồi chạy lại với nhiều bộ tham số factory.
+Writing two nearly identical test suites for `LightFactory` and `DarkFactory` duplicates code and easily misses cases. **Parameterized testing** lets you express the behavior to verify once and re-run it with multiple factory parameter sets.
 
-Bài này sử dụng **Java 17 và JUnit Jupiter 5**. `@ParameterizedTest` định nghĩa một phương thức kiểm thử được chạy nhiều lần; `@MethodSource` cấp dữ liệu, bao gồm cả đối tượng factory hoặc hàm tạo factory. Đây là một kỹ thuật kiểm thử Abstract Factory, **không phải thành phần bắt buộc của mẫu thiết kế**.
+This lesson uses **Java 17 and JUnit Jupiter 5**. `@ParameterizedTest` defines a test method executed multiple times; `@MethodSource` supplies the data, including factory instances or factory creation functions. This is a technique for testing Abstract Factory, **not a mandatory component of the design pattern**.
 
-## 2. Phân biệt hai điều cần kiểm tra
+## 2. Distinguishing Two Things to Verify
 
-Trước khi viết test, cần tách hai câu hỏi:
+Before writing tests, separate two questions:
 
-| Câu hỏi | Ví dụ | Cách kiểm tra |
+| Question | Example | How to Verify |
 | --- | --- | --- |
-| **Client có giữ nguyên quy tắc nghiệp vụ?** | Khi chưa đồng ý điều khoản thì `confirm()` phải báo lỗi, ở cả Light lẫn Dark | Chạy **cùng một test** với mọi factory |
-| **Mỗi factory có tạo đúng họ sản phẩm không?** | `LightFactory` phải cung cấp nút Light và ô chọn Light | Kiểm tra kết quả mang đặc trưng của từng họ hoặc viết contract test ở cấp factory |
+| **Does the client preserve business rules?** | When terms are not accepted, `confirm()` must throw an error in both Light and Dark | Run the **same test** with every factory |
+| **Does each factory create the right product family?** | `LightFactory` must supply a Light button and a Light checkbox | Check family-specific observable output or write factory-level contract tests |
 
-Hai nhóm kiểm tra bổ sung cho nhau. Nếu chỉ kiểm tra nút và ô chọn có đúng màu, ta chưa biết màn hình có áp dụng quy tắc thanh toán đúng không. Nếu chỉ kiểm tra điều kiện đồng ý, ta có thể bỏ sót lỗi `LightFactory` tạo nhầm `DarkCheckbox`.
+The two test groups complement each other. If you only check that the button and checkbox have the right colors, you do not yet know whether the screen enforces payment rules correctly. If you only check the acceptance condition, you might miss a bug where `LightFactory` mistakenly creates a `DarkCheckbox`.
 
-Một cách tổ chức hữu ích là **dùng chung một danh sách các factory** cho cả hai nhóm kiểm thử, nhưng phân biệt rõ phần kỳ vọng giống nhau và phần kỳ vọng tùy biến thể.
+A helpful way to organize this is to **share a single list of factories** across both test groups, while clearly distinguishing shared expectations from variant-specific expectations.
 
-## 3. Sơ đồ luồng kiểm thử tham số hóa
+## 3. Parameterized Testing Flow Diagram
 
 ```mermaid
 flowchart TD
-    SOURCE["MethodSource: tên biến thể, Supplier<UiFactory>, kỳ vọng"] --> RUNNER["JUnit chạy cùng phương thức test"]
-    RUNNER --> LIGHT["Lần chạy LightFactory"]
-    RUNNER --> DARK["Lần chạy DarkFactory"]
-    LIGHT --> CLIENT1["Tạo CheckoutScreen và kiểm tra hành vi"]
-    DARK --> CLIENT2["Tạo CheckoutScreen và kiểm tra hành vi"]
-    CLIENT1 --> RESULT["So sánh với cùng hợp đồng client"]
+    SOURCE["MethodSource: variant name, Supplier<UiFactory>, expected"] --> RUNNER["JUnit runs the same test method"]
+    RUNNER --> LIGHT["LightFactory run"]
+    RUNNER --> DARK["DarkFactory run"]
+    LIGHT --> CLIENT1["Create CheckoutScreen and test behavior"]
+    DARK --> CLIENT2["Create CheckoutScreen and test behavior"]
+    CLIENT1 --> RESULT["Compare against the same client contract"]
     CLIENT2 --> RESULT
 ```
 
-Ở đây, `Supplier<UiFactory>` là một hàm **tạo factory mới khi cần**. Dùng supplier thay vì chia sẻ sẵn một đối tượng factory có trạng thái giúp các lần chạy độc lập hơn; mỗi test cũng phải tạo một client mới để tránh việc trạng thái ô chọn còn sót lại từ test trước.
+Here, `Supplier<UiFactory>` is a function that **creates a new factory when needed**. Using a supplier instead of sharing a stateful factory instance keeps test runs more independent; each test must also create a new client so checkbox state from an earlier test does not leak over.
 
-## 4. Mã ứng dụng mẫu: hai factory, một client
+## 4. Sample Application Code: Two Factories, One Client
 
-Đặt mã sau trong `src/main/java/FactoryTestingDemo.java`. Để bài học độc lập và dễ chạy, tất cả kiểu đều là lớp hoặc interface lồng trong một lớp. Các sản phẩm chỉ mô phỏng widget bằng chuỗi; không có thanh toán thật.
+Place the following code in `src/main/java/FactoryTestingDemo.java`. To keep the lesson self-contained and easy to run, all types are nested classes or interfaces inside a single class. The products simply simulate widgets using strings; no real payments occur.
 
 ```java
 import java.util.Objects;
@@ -56,26 +56,26 @@ public final class FactoryTestingDemo {
 
     private FactoryTestingDemo() {}
 
-    // Abstract product: nút thanh toán.
+    // Abstract product: payment button.
     interface Button {
         String render();
         String click();
     }
 
-    // Abstract product: ô đồng ý điều khoản.
+    // Abstract product: terms acceptance checkbox.
     interface Checkbox {
         String render();
         void setChecked(boolean checked);
         boolean isChecked();
     }
 
-    // Abstract factory: một bộ sản phẩm giao diện tương thích.
+    // Abstract factory: a set of compatible UI products.
     interface UiFactory {
         Button createButton();
         Checkbox createCheckbox();
     }
 
-    // ===== Họ sản phẩm LIGHT =====
+    // ===== LIGHT product family =====
 
     static final class LightButton implements Button {
         @Override
@@ -120,7 +120,7 @@ public final class FactoryTestingDemo {
         }
     }
 
-    // ===== Họ sản phẩm DARK =====
+    // ===== DARK product family =====
 
     static final class DarkButton implements Button {
         @Override
@@ -165,7 +165,7 @@ public final class FactoryTestingDemo {
         }
     }
 
-    // ===== Client nghiệp vụ =====
+    // ===== Business client =====
 
     static final class CheckoutScreen {
         private final Button payButton;
@@ -192,7 +192,7 @@ public final class FactoryTestingDemo {
         String confirm() {
             if (!acceptTerms.isChecked()) {
                 throw new IllegalStateException(
-                    "Phải đồng ý điều khoản trước khi thanh toán"
+                    "Terms must be accepted before payment"
                 );
             }
             return payButton.click();
@@ -201,17 +201,17 @@ public final class FactoryTestingDemo {
 }
 ```
 
-Một vài điểm cần chú ý:
+A few points to note:
 
-- `CheckoutScreen` không nhắc đến `LightButton`, `DarkCheckbox` hoặc tên biến thể. Nó chỉ sử dụng `Button`, `Checkbox` và `UiFactory`.
-- Cả hai factory cung cấp đủ hai sản phẩm thuộc **cùng họ**. Đây là giả định mà bộ contract test cần kiểm chứng.
-- `Checkbox` có trạng thái được chọn hoặc bỏ chọn. Vì vậy, **không nên tái sử dụng cùng một `CheckoutScreen` giữa các test**.
-- Giá trị `"PAYMENT_REQUESTED"` chỉ biểu diễn một sự kiện giả lập. Trong hệ thống thực, có thể xác minh lời gọi tới một cổng thanh toán giả (*fake payment gateway*) thay vì gọi thanh toán thật.
-- `Objects.requireNonNull` giúp phát hiện sớm factory thiếu sản phẩm; việc kiểm thử đúng họ sản phẩm vẫn cần các assertion riêng.
+- `CheckoutScreen` does not mention `LightButton`, `DarkCheckbox`, or variant names. It uses only `Button`, `Checkbox`, and `UiFactory`.
+- Both factories supply both products from the **same family**. This is the assumption that the contract test suite must verify.
+- `Checkbox` holds checked or unchecked state. Therefore, **do not reuse the same `CheckoutScreen` across tests**.
+- The `"PAYMENT_REQUESTED"` value merely represents a simulated event. In a real system, you can verify calls to a *fake payment gateway* instead of triggering real payments.
+- `Objects.requireNonNull` catches factories missing a product early; verifying the right product family still requires separate assertions.
 
-## 5. Viết JUnit 5 @ParameterizedTest với @MethodSource
+## 5. Writing JUnit 5 @ParameterizedTest with @MethodSource
 
-Đặt mã dưới đây trong `src/test/java/FactoryTestingDemoTest.java`. Hai test dùng chung phương thức `factories()` để chạy cả Light và Dark.
+Place the code below in `src/test/java/FactoryTestingDemoTest.java`. Both tests share the `factories()` method to run against both Light and Dark.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -226,7 +226,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 public class FactoryTestingDemoTest {
 
-    // Mỗi bộ gồm tên biến thể, hàm tạo factory và nhãn họ kỳ vọng.
+    // Each tuple holds variant name, factory supplier, and expected family label.
     static Stream<Arguments> factories() {
         return Stream.of(
             Arguments.of(
@@ -244,7 +244,7 @@ public class FactoryTestingDemoTest {
         );
     }
 
-    @ParameterizedTest(name = "{0}: hành vi xác nhận thanh toán")
+    @ParameterizedTest(name = "{0}: payment confirmation behavior")
     @MethodSource("factories")
     void sameClientBehaviorForEveryFactory(
             String variant,
@@ -256,19 +256,19 @@ public class FactoryTestingDemoTest {
                 factorySupplier.get()
             );
 
-        // Chưa đồng ý: cấm xác nhận.
+        // Not accepted yet: confirmation forbidden.
         assertThrows(IllegalStateException.class, screen::confirm);
 
-        // Đồng ý: thao tác được cho phép ở mọi biến thể.
+        // Accepted: operation allowed across all variants.
         screen.acceptTerms(true);
         assertEquals("PAYMENT_REQUESTED", screen.confirm());
 
-        // Thu hồi đồng ý: lại phải từ chối.
+        // Acceptance revoked: must reject again.
         screen.acceptTerms(false);
         assertThrows(IllegalStateException.class, screen::confirm);
     }
 
-    @ParameterizedTest(name = "{0}: sản phẩm thuộc đúng họ")
+    @ParameterizedTest(name = "{0}: products belong to the right family")
     @MethodSource("factories")
     void productsFromFactoryRenderConsistentFamily(
             String variant,
@@ -297,30 +297,30 @@ public class FactoryTestingDemoTest {
 }
 ```
 
-### Vì sao chọn @MethodSource?
+### Why Choose @MethodSource?
 
-`@CsvSource` rất tiện cho chuỗi, số và các kiểu có thể chuyển đổi từ chuỗi. Nhưng ở bài toán này, test cần **một factory cụ thể hoặc một hàm có thể tạo factory**. `@MethodSource` cho phép trả về một `Stream<Arguments>` chứa `Supplier<UiFactory>`, đồng thời truyền kèm nhãn biến thể và giá trị kỳ vọng.
+`@CsvSource` is convenient for strings, numbers, and types convertible from strings. However, in this problem, the test needs **a concrete factory or a function that can construct a factory**. `@MethodSource` allows returning a `Stream<Arguments>` containing a `Supplier<UiFactory>`, while also passing along the variant label and expected value.
 
-`@ParameterizedTest(name = "{0}: ...")` hiển thị tên trường hợp bằng tham số đầu tiên. Điều này giúp biết ngay họ nào gây lỗi, chẳng hạn `dark: sản phẩm thuộc đúng họ`, thay vì chỉ nhìn thấy tên phương thức kiểm thử.
+`@ParameterizedTest(name = "{0}: ...")` displays the case name using the first parameter. This makes it immediately obvious which family failed, such as `dark: products belong to the right family`, rather than only seeing the test method name.
 
-Phương thức `factories()` ở đây là `static`, phù hợp với quy tắc mặc định của JUnit Jupiter: phương thức cung cấp dữ liệu nằm cùng lớp với test thường phải là static, trừ khi lớp test dùng vòng đời `PER_CLASS`.
+The `factories()` method here is `static`, matching JUnit Jupiter's default rule: a data provider method in the same test class usually must be static unless the test class uses the `PER_CLASS` lifecycle.
 
-Hai tham số `variant` và `expectedFamily` có vai trò khác nhau: `variant` tạo tên trường hợp dễ đọc; `expectedFamily` dùng cho assertion đặc trưng của họ. Trong phương thức kiểm tra **hành vi client**, chúng không quyết định logic kiểm tra — cùng quy tắc được áp dụng cho mọi factory.
+The two parameters `variant` and `expectedFamily` serve different purposes: `variant` gives a readable case name; `expectedFamily` is used for family-specific assertions. In the method testing **client behavior**, they do not alter test logic — the same rules apply to every factory.
 
-### Mỗi test thực sự được chạy mấy lần?
+### How Many Times Does Each Test Actually Run?
 
-Với hai dòng dữ liệu Light và Dark, JUnit tạo **bốn lượt chạy**:
+With two data rows for Light and Dark, JUnit creates **four test runs**:
 
-| Phương thức kiểm thử | Factory Light | Factory Dark |
+| Test Method | Light Factory | Dark Factory |
 | --- | --- | --- |
-| `sameClientBehaviorForEveryFactory` | 1 lượt | 1 lượt |
-| `productsFromFactoryRenderConsistentFamily` | 1 lượt | 1 lượt |
+| `sameClientBehaviorForEveryFactory` | 1 run | 1 run |
+| `productsFromFactoryRenderConsistentFamily` | 1 run | 1 run |
 
-Mỗi lượt gọi `factorySupplier.get()` để nhận factory mới, sau đó tạo một `CheckoutScreen` mới. Nhờ thế, trạng thái `Checkbox` không bị chia sẻ giữa các lượt kiểm thử.
+Each run invokes `factorySupplier.get()` to obtain a fresh factory, then creates a new `CheckoutScreen`. As a result, `Checkbox` state is never shared across test runs.
 
-## 6. Chạy ví dụ bằng Maven
+## 6. Running the Example with Maven
 
-Có thể đặt cấu trúc dự án như sau:
+You can structure the project as follows:
 
 ```text
 abstract-factory-tests/
@@ -330,7 +330,7 @@ abstract-factory-tests/
     └── test/java/FactoryTestingDemoTest.java
 ```
 
-Một `pom.xml` tối thiểu cho ví dụ Java 17 và JUnit 5:
+A minimal `pom.xml` for the Java 17 and JUnit 5 example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -374,42 +374,42 @@ Một `pom.xml` tối thiểu cho ví dụ Java 17 và JUnit 5:
 </project>
 ```
 
-Từ thư mục chứa `pom.xml`, chạy:
+From the directory containing `pom.xml`, run:
 
 ```bash
 mvn test
 ```
 
-Nếu các class được lưu đúng đường dẫn và môi trường có JDK 17/Maven, kết quả mong đợi là **4 lần chạy và 0 lỗi** (không tính các lượt kiểm thử khác nếu dự án có thêm test). Các phiên bản dependency ở trên là phiên bản ví dụ có thể cố định cho bài học; dự án thực tế có thể dùng phiên bản đã được kiểm chứng trong build của mình.
+If the classes are saved at the right paths and the environment has JDK 17/Maven, the expected result is **4 runs and 0 failures** (excluding other runs if the project has additional tests). The dependency versions above are fixed example versions for the lesson; a real project can use versions already verified in its build.
 
-> Hướng dẫn này mô tả cách chạy độc lập để người học thực hành. Việc soạn bài không bao gồm chạy Maven hoặc thực thi kiểm thử trong workspace học liệu.
+> This guide describes how to run the code standalone for learner practice. Authoring this lesson does not include executing Maven or running tests in the learning-material workspace.
 
-## 7. Cách phát hiện lỗi khi một factory trộn họ sản phẩm
+## 7. How to Catch Bugs When a Factory Mixes Product Families
 
-Giả sử có lỗi ở `DarkFactory`:
+Suppose there is a bug in `DarkFactory`:
 
 ```java
-// Phản ví dụ: thay đổi sai trong DarkFactory.
+// Counter-example: faulty change in DarkFactory.
 @Override
 public Checkbox createCheckbox() {
-    return new LightCheckbox(); // Sai họ.
+    return new LightCheckbox(); // Wrong family.
 }
 ```
 
-Khi đó:
+In that case:
 
-- `sameClientBehaviorForEveryFactory` **vẫn có thể PASS**, vì `LightCheckbox` cũng hỗ trợ chọn và bỏ chọn, và client vẫn chặn xác nhận khi chưa đồng ý.
-- `productsFromFactoryRenderConsistentFamily` với nhãn `Dark` sẽ **FAIL**, vì kết quả thực tế có `[Light/Checkbox:off]` thay vì `[Dark/Checkbox:off]`.
+- `sameClientBehaviorForEveryFactory` **can still PASS**, because `LightCheckbox` also supports checking and unchecking, and the client still blocks confirmation when terms are unaccepted.
+- `productsFromFactoryRenderConsistentFamily` labeled `Dark` will **FAIL**, because actual output contains `[Light/Checkbox:off]` instead of `[Dark/Checkbox:off]`.
 
-Từ đó thấy rõ **hai lớp bảo đảm**: test hành vi client chứng minh quy tắc nghiệp vụ không phụ thuộc biến thể; test hợp đồng họ sản phẩm giúp phát hiện việc factory tạo bộ đối tượng không nhất quán.
+This clearly illustrates **two layers of assurance**: client behavior tests prove business rules do not depend on the variant; product-family contract tests detect when a factory creates an inconsistent set of objects.
 
-Không cần ép test nghiệp vụ kiểm tra kiểu cụ thể qua `instanceof DarkCheckbox`. Làm vậy khiến test phụ thuộc quá sâu vào lớp triển khai. Trong ví dụ, chuỗi render là đầu ra quan sát được; ở hệ thống thực, có thể kiểm tra DOM, kiểu thông điệp, định dạng kết quả hoặc đặc tính tương thích mà sản phẩm cam kết cung cấp.
+There is no need to force business tests to check concrete types via `instanceof DarkCheckbox`. Doing so couples tests too tightly to implementation classes. In the example, rendered strings serve as observable output; in a real system, you can inspect the DOM, message types, output format, or compatibility properties promised by the products.
 
-Một lỗi khác: nếu `LightCheckbox.setChecked(true)` không cập nhật trạng thái, lượt test hành vi của Light sẽ FAIL ở bước xác nhận. Do đó, test tham số hóa có thể phát hiện các lỗi **có ảnh hưởng tới client**, dù nguyên nhân nằm trong concrete product.
+Another bug: if `LightCheckbox.setChecked(true)` fails to update state, Light's behavior run will FAIL at the confirmation step. Thus, parameterized tests can catch bugs **that impact the client**, even when the root cause lies inside a concrete product.
 
-## 8. Cách bổ sung factory mới mà không nhân bản test
+## 8. How to Add a New Factory Without Duplicating Tests
 
-Giả sử ứng dụng thêm họ **High Contrast** với `HighContrastButton`, `HighContrastCheckbox` và `HighContrastFactory` thực hiện các interface sẵn có. Khi các lớp này đã được triển khai, ta chỉ cần bổ sung vào `factories()`:
+Suppose the application adds a **High Contrast** family with `HighContrastButton`, `HighContrastCheckbox`, and `HighContrastFactory` implementing the existing interfaces. Once these classes are implemented, you only need to add an entry to `factories()`:
 
 ```java
 Arguments.of(
@@ -420,23 +420,23 @@ Arguments.of(
 )
 ```
 
-Đoạn trên là phần bổ sung **sau khi đã tạo** `HighContrastFactory`; nó không tự chạy với mã mẫu chỉ có Light/Dark. Hai phương thức test vẫn giữ nguyên, nhưng giờ mỗi phương thức chạy ba lượt.
+The snippet above is an addition **after creating** `HighContrastFactory`; it does not run by itself with sample code containing only Light/Dark. Both test methods remain unchanged, yet each method now executes three runs.
 
-Đây chính là giá trị của kiểm thử tham số hóa: **mở rộng ma trận biến thể mà không sao chép quy tắc kiểm thử**. Mỗi khi thêm concrete factory, nên xem việc bổ sung nó vào nguồn dữ liệu test là một phần của tiêu chí hoàn thành triển khai.
+That is the value of parameterized testing: **expanding the variant matrix without duplicating test rules**. Whenever a concrete factory is added, adding it to the test data source should be treated as part of the definition of done.
 
-Tuy nhiên, danh sách viết thủ công có thể bỏ sót factory mới. Với hệ thống có registry cấu hình, có thể tạo nguồn tham số từ **danh sách factory được đăng ký chính thức**, miễn là các đối tượng test không dùng hạ tầng bên ngoài một cách ngẫu nhiên. Với ứng dụng lớn, có thể đặt contract test trong lớp cơ sở hoặc utility riêng và để từng module provider tự đăng ký tập factory của nó.
+However, a manually maintained list can omit a new factory. For systems with a configuration registry, you can build the parameter source from the **officially registered factory list**, provided test objects do not hit external infrastructure unpredictably. In large applications, contract tests can live in a base class or dedicated utility while each provider module registers its own set of factories.
 
-## 9. Những tình huống dễ làm test thiếu tin cậy
+## 9. Situations That Make Tests Unreliable
 
-### 9.1. Chia sẻ trạng thái giữa các lượt chạy
+### 9.1. Sharing State Across Runs
 
-Sai lầm điển hình là một `static CheckoutScreen` được dùng cho mọi trường hợp. Nếu một lượt test đã bật `acceptTerms(true)`, lượt sau có thể khởi đầu trong trạng thái đã đồng ý, dẫn đến kết quả phụ thuộc thứ tự chạy.
+A classic mistake is using a `static CheckoutScreen` across all cases. If one test run calls `acceptTerms(true)`, the next run may start already accepted, leading to order-dependent results.
 
-**Cách xử lý:** khởi tạo client và mọi đối tượng có trạng thái **bên trong lượt test**. Nếu factory giữ cache hoặc trạng thái, dùng `Supplier<UiFactory>` để tạo factory mới cho mỗi lượt; thêm cleanup thích hợp khi client mở file, socket hoặc kết nối.
+**Fix:** instantiate the client and all stateful objects **inside each test run**. If a factory holds caches or state, use `Supplier<UiFactory>` to create a fresh factory per run; add proper cleanup when clients open files, sockets, or connections.
 
-### 9.2. Để test tự chọn factory theo tên chuỗi
+### 9.2. Letting the Test Pick the Factory by String Name
 
-Đoạn sau đặt lại logic lựa chọn vào test:
+The following re-implements selection logic inside the test:
 
 ```java
 UiFactory factory = variant.equals("light")
@@ -444,86 +444,86 @@ UiFactory factory = variant.equals("light")
     : new DarkFactory();
 ```
 
-Cách này thường trùng lặp với logic ứng dụng và có thể vô tình bỏ qua một biến thể. Nên chuyển trực tiếp `Supplier<UiFactory>` từ `@MethodSource`. Nếu mục tiêu là kiểm tra **bộ chọn factory**, hãy viết test riêng cho hàm chọn dựa trên cấu hình, bao gồm trường hợp không hợp lệ.
+This often duplicates application logic and can silently skip a variant. Pass `Supplier<UiFactory>` directly from `@MethodSource`. If the goal is to test the **factory selector**, write dedicated tests for the configuration-based selection function, including invalid cases.
 
-### 9.3. Một assertion chung không đủ để khẳng định đúng họ
+### 9.3. A Single Generic Assertion Is Not Enough to Confirm Family Correctness
 
-Nếu chỉ viết:
+If you only write:
 
 ```java
 assertEquals("PAYMENT_REQUESTED", screen.confirm());
 ```
 
-sau khi đã đồng ý, test vẫn có thể PASS ngay cả khi factory tạo nhầm checkbox khác họ. Cần bổ sung một phép kiểm có **giá trị quan sát được theo từng biến thể**, hoặc kiểm thử hợp đồng factory độc lập.
+after acceptance, the test can still PASS even if the factory creates a checkbox from the wrong family. You must add a check on **variant-specific observable values**, or test the factory contract independently.
 
-### 9.4. Kỳ vọng quá chặt vào chi tiết triển khai
+### 9.4. Over-Specifying Implementation Details
 
-Một test muốn bảo vệ quy tắc nghiệp vụ không nên kiểm tra tất cả class name, lệnh `new`, số lần gọi constructor hay chi tiết CSS không nằm trong hợp đồng. Có thể đổi cách render giao diện mà nghiệp vụ vẫn đúng. Hãy tách rõ:
+A test protecting business rules should not check every class name, `new` call, constructor invocation count, or CSS detail outside the contract. UI rendering can change while business behavior remains correct. Clearly separate:
 
-- Test **hành vi chung của client**: quy tắc nào phải giữ nguyên?
-- Test **hợp đồng product family**: kết quả nào phải cùng định dạng/họ?
-- Test **chi tiết component**: giao diện hay thuật toán render của từng sản phẩm có đúng không?
+- **Shared client behavior tests:** which rules must remain invariant?
+- **Product family contract tests:** which output must match the family/format?
+- **Component detail tests:** is the appearance or rendering algorithm of an individual product right?
 
-### 9.5. Dùng chung môi trường thật trong unit test
+### 9.5. Using Real Shared Environments in Unit Tests
 
-Nếu factory trả về các SDK gọi storage, queue hoặc dịch vụ thanh toán, chạy cùng test với nhiều factory có thể gây tác dụng phụ, tốn chi phí và tạo lỗi không ổn định do mạng. Khi đó nên dùng **in-memory fake** hoặc các adapter kiểm thử trong unit test; test tích hợp cho từng nhà cung cấp cần tài nguyên và cơ chế dọn dẹp riêng.
+If factories return SDKs calling storage, queues, or payment services, running the same test across multiple factories can cause side effects, incur costs, and introduce network flakiness. In such cases, use **in-memory fakes** or test adapters in unit tests; per-provider integration tests need separate resources and cleanup.
 
-## 10. Mở rộng kỹ thuật kiểm thử: từ ví dụ đến sản phẩm thực
+## 10. Scaling Testing Techniques: From Example to Production
 
-### 10.1. Test contract cho mỗi họ sản phẩm
+### 10.1. Contract Tests per Product Family
 
-Đối với các abstract product phức tạp, có thể viết một bộ contract test chung cho từng interface:
+For complex abstract products, you can write a shared contract suite for each interface:
 
-| Contract | Câu hỏi cần kiểm chứng |
+| Contract | Question to Verify |
 | --- | --- |
-| `Button` | Khi click, có phát đúng sự kiện hoặc yêu cầu được mô tả không? |
-| `Checkbox` | Trạng thái chọn/bỏ chọn có tuân theo hợp đồng không? |
-| `UiFactory` | Có tạo đủ sản phẩm không null và thuộc cùng họ không? |
-| `CheckoutScreen` | Có giữ đúng quy tắc nghiệp vụ với mọi factory không? |
+| `Button` | On click, does it emit the documented event or request? |
+| `Checkbox` | Does checked/unchecked state follow the contract? |
+| `UiFactory` | Does it create all non-null products belonging to the same family? |
+| `CheckoutScreen` | Does it uphold business rules across every factory? |
 
-Đây là các cấp độ khác nhau. Không nên để một test tích hợp duy nhất gánh hết mọi loại lỗi, vì khi FAIL sẽ khó khoanh vùng nguyên nhân.
+These are distinct levels. Avoid making a single integration test shoulder every kind of failure, as pinpointing the root cause becomes difficult when it fails.
 
-### 10.2. Kiểm thử theo bảng trường hợp
+### 10.2. Table-Driven Case Testing
 
-Với client có nhiều trạng thái hoặc hành vi, có thể lập ma trận:
+For clients with multiple states or actions, you can build a matrix:
 
-| Factory | Trạng thái đồng ý | Hành động | Kỳ vọng |
+| Factory | Terms Acceptance State | Action | Expected |
 | --- | --- | --- | --- |
-| Light | Chưa đồng ý | Xác nhận | Bị từ chối |
-| Light | Đã đồng ý | Xác nhận | Được phép |
-| Dark | Chưa đồng ý | Xác nhận | Bị từ chối |
-| Dark | Đã đồng ý | Xác nhận | Được phép |
+| Light | Not accepted | Confirm | Rejected |
+| Light | Accepted | Confirm | Allowed |
+| Dark | Not accepted | Confirm | Rejected |
+| Dark | Accepted | Confirm | Allowed |
 
-Các dòng trong bảng có thể được tạo bằng cách kết hợp danh sách factory với tập trạng thái. Tuy nhiên, **không cần tạo mọi tổ hợp** nếu nhiều trường hợp không bổ sung giá trị kiểm thử; ưu tiên những bất biến và đường đi nghiệp vụ quan trọng.
+Rows in the table can be generated by combining the factory list with the set of states. However, **you do not need every combination** if many cases add no testing value; prioritize important invariants and business paths.
 
-### 10.3. Thông báo lỗi dễ đọc
+### 10.3. Readable Failure Messages
 
-Để biết test hỏng ở biến thể nào, đặt tên trường hợp với `@ParameterizedTest(name = "{0}: ...")`. Nếu test có nhiều điều kiện cùng một lượt và lỗi khó hiểu, có thể dùng `assertAll(...)` hoặc thông báo assertion mang tên biến thể. Tránh quá nhiều assertion không liên quan trong một test khiến việc xác định nguyên nhân trở nên khó khăn.
+To tell which variant failed, name cases using `@ParameterizedTest(name = "{0}: ...")`. If a test checks multiple conditions in one run and failures are hard to read, use `assertAll(...)` or include the variant name in assertion messages. Avoid packing too many unrelated assertions into one test, which makes root-cause analysis harder.
 
-### 10.4. Test factory không thay cho kiểm thử tương tác thật
+### 10.4. Factory Tests Do Not Replace Real Interaction Testing
 
-Test được viết với các concrete product đơn giản không chứng minh giao diện người dùng thật hoạt động với chuột, bàn phím, accessibility hay môi trường trình duyệt. Cũng như vậy, fake adapter của cloud không thể chứng minh SDK thật đã xác thực và truyền dữ liệu đúng. Mỗi dự án cần bổ sung integration/UI test ở ranh giới phù hợp.
+Tests written with simple concrete products do not prove that a real user interface works with mouse, keyboard, accessibility, or browser environments. Likewise, cloud fake adapters do not prove the real SDK authenticates and transmits data properly. Every project needs integration/UI tests at appropriate boundaries.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Một ứng dụng xuất báo cáo hỗ trợ hai họ:
+A report-export application supports two families:
 
-- `HtmlReportFactory` tạo `TextRenderer` và `TableRenderer` dùng HTML.
-- `MarkdownReportFactory` tạo `TextRenderer` và `TableRenderer` dùng Markdown.
+- `HtmlReportFactory` creates `TextRenderer` and `TableRenderer` using HTML.
+- `MarkdownReportFactory` creates `TextRenderer` and `TableRenderer` using Markdown.
 
-Lớp `ReportClient` nhận `ReportFactory` và xây cùng một báo cáo bán hàng ở mọi định dạng.
+The `ReportClient` class takes a `ReportFactory` and builds the same sales report in any format.
 
-Hãy thực hiện các bước:
+Complete these steps:
 
-1. Định nghĩa interface `ReportFactory` và hai abstract product cần thiết.
-2. Viết `@MethodSource` cung cấp tên biến thể, `Supplier<ReportFactory>` và một vài kỳ vọng về định dạng.
-3. Viết **một** `@ParameterizedTest` xác nhận cả hai factory giữ nguyên tiêu đề, số hàng dữ liệu và tổng doanh thu trong báo cáo.
-4. Viết **một** `@ParameterizedTest` khác xác nhận văn bản và bảng đều thuộc đúng định dạng của factory được chọn.
-5. Cố tình sửa `MarkdownReportFactory` để trả về `HtmlTableRenderer`. Dự đoán test nào phải FAIL, giải thích lý do.
-6. Khi thêm `PdfReportFactory`, chỉ ra phần nào của bộ kiểm thử cần bổ sung và phần nào có thể dùng lại; chú ý PDF không thể được so sánh như chuỗi văn bản thông thường.
+1. Define the `ReportFactory` interface and the two required abstract products.
+2. Write `@MethodSource` supplying variant names, `Supplier<ReportFactory>`, and some format expectations.
+3. Write **one** `@ParameterizedTest` verifying both factories preserve the title, data row count, and total revenue in the report.
+4. Write another `@ParameterizedTest` verifying that both text and table match the format of the selected factory.
+5. Intentionally modify `MarkdownReportFactory` to return `HtmlTableRenderer`. Predict which test must FAIL and explain why.
+6. When adding `PdfReportFactory`, identify which parts of the test suite need additions and which parts can be reused; note that PDF cannot be compared like plain text strings.
 
-**Tự đánh giá:** nếu một factory mới được thêm vào nguồn tham số, cả bộ kiểm tra hành vi client có chạy với factory đó mà không sửa nội dung từng phương thức test không? Nếu có, cấu trúc kiểm thử đã đi đúng hướng.
+**Self-check:** if a new factory is added to the parameter source, does the entire client behavior suite run with that factory without editing the bodies of individual test methods? If yes, your test structure is on the right track.
 
 ---
 
-**Ghi nhớ:** trong Abstract Factory, các concrete factory **khác cách tạo ra cả họ sản phẩm**, còn client phụ thuộc vào **hợp đồng chung**. Kiểm thử tham số hóa bằng `@ParameterizedTest` và `@MethodSource` cho phép tái sử dụng cùng các kịch bản hành vi trên nhiều factory, đồng thời vẫn kiểm tra được kết quả đặc trưng để phát hiện các sản phẩm bị trộn họ.
+**Key takeaway:** in Abstract Factory, concrete factories **differ in how they create an entire product family**, while the client depends on a **shared contract**. Parameterized testing with `@ParameterizedTest` and `@MethodSource` enables reusing the same behavioral scenarios across multiple factories while still verifying family-specific outcomes to catch mixed-family products.

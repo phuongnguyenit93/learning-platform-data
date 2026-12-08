@@ -1,70 +1,70 @@
-# Credit approval: bảo vệ quy trình phê duyệt tín dụng
+# Credit approval: Protecting the credit approval workflow
 
-## 1. Phê duyệt là một quyết định nghiệp vụ có điều kiện
+## 1. Approval is a conditional business decision
 
-Trong chương **Credit Rules** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**, bài học này xem xét cách bảo vệ quy trình phê duyệt tín dụng khỏi lạm dụng logic. Trọng tâm là tính đúng đắn của hệ thống phần mềm: ai được quyết định, quyết định dựa trên dữ liệu nào, trạng thái nào cho phép quyết định và cách giữ các điều kiện đó khi có yêu cầu đồng thời hoặc gửi lại.
+In the **Credit Rules** chapter of module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**, this lesson examines how to protect the credit approval workflow from logic abuse. The focus is software system correctness: who may decide, which data the decision relies on, which states permit a decision, and how to uphold those conditions under concurrent requests or retries.
 
-Một API `POST /credit-applications/{id}/approve` có thể xác thực người gọi và nhận JSON hợp lệ nhưng vẫn không an toàn. Người gọi có thể duyệt hồ sơ ngoài phạm vi quản lý, tự duyệt hồ sơ mình tạo, dùng quyết định đã lỗi thời hoặc chạy song song nhiều yêu cầu để vượt hạn mức.
+An API `POST /credit-applications/{id}/approve` may authenticate the caller and accept valid JSON yet remain insecure. Callers might approve applications outside their managed scope, self-approve applications they created, act on stale decisions, or run parallel requests to exceed credit limits.
 
-Điểm cần bảo vệ không chỉ là trường `status = APPROVED`. Đó là quan hệ giữa **hồ sơ bất biến tại thời điểm xét duyệt, người có thẩm quyền, chính sách áp dụng, nguồn hạn mức và bằng chứng của quyết định**.
+What needs protection is not just the field `status = APPROVED`. It is the relationship among **the immutable application at review time, the authorized decision-maker, the applicable policy, the credit limit source, and decision evidence**.
 
-Các mức tiền, số người duyệt và điều kiện trong bài chỉ minh họa quy tắc của một sản phẩm giả định. Đây không phải tiêu chí đánh giá tín dụng hay quy định pháp lý để áp dụng cho một tổ chức thực tế.
+Monetary amounts, approver counts, and conditions in this lesson illustrate rules for a hypothetical product. They are not real-world credit underwriting criteria or legal regulations for an actual institution.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Biểu diễn quy trình phê duyệt bằng state machine và business invariants.
-- Kiểm tra quyền trên từng hồ sơ và tách trách nhiệm lập, duyệt, giải ngân.
-- Ràng buộc quyết định với đúng phiên bản dữ liệu và chính sách.
-- Dùng transaction, khóa và idempotency để ngăn vượt hạn mức, duyệt trùng.
-- Thiết kế kiểm thử tấn công vào trình tự, dữ liệu, quyền và thời điểm xử lý.
+- Express an approval workflow using state machines and business invariants.
+- Enforce per-application authorization and separate maker, checker, and disbursement duties.
+- Bind decisions to exact data and policy versions.
+- Use transactions, locks, and idempotency to prevent limit overruns and duplicate approvals.
+- Design tests attacking ordering, data, permissions, and processing timing.
 
-## 2. Tình huống: hai hồ sơ đều có vẻ hợp lệ
+## 2. Scenario: two applications both appear valid
 
-Giả sử khách hàng có hạn mức nội bộ `100.000.000 VND`, dư nợ đã sử dụng `30.000.000 VND` và chưa có khoản giữ chỗ. Hai hồ sơ A và B cùng xin `50.000.000 VND`.
+Suppose a customer has an internal limit of `100,000,000 VND`, used balance `30,000,000 VND`, and no existing reservations. Two applications A and B both request `50,000,000 VND`.
 
-Nếu từng yêu cầu chỉ đọc dữ liệu rồi kiểm tra độc lập:
+If each request simply reads data and checks independently:
 
 ```text
-Yêu cầu A: còn 70 triệu → đủ cho 50 triệu → duyệt.
-Yêu cầu B: còn 70 triệu → đủ cho 50 triệu → duyệt.
-Kết quả: 30 + 50 + 50 = 130 triệu, vượt hạn mức 100 triệu.
+Request A: 70M remaining → enough for 50M → approve.
+Request B: 70M remaining → enough for 50M → approve.
+Result: 30 + 50 + 50 = 130M, exceeding the 100M limit.
 ```
 
-Không có truy vấn SQL bị chèn mã và không có chữ ký token nào bị giả mạo. Lỗ hổng nằm ở việc một điều kiện nghiệp vụ được kiểm tra trên dữ liệu chưa được bảo vệ trước thay đổi đồng thời.
+No SQL was injected and no token signature was forged. The vulnerability lies in checking a business condition on data unprotected against concurrent modification.
 
-Một lỗi khác có thể xảy ra ngay cả khi chỉ có một người dùng:
+Another bug can occur even with a single user:
 
-1. Nhân viên xem hồ sơ xin `20.000.000 VND` ở phiên bản 7.
-2. Một đường cập nhật khác sửa số tiền thành `80.000.000 VND`.
-3. Nhân viên bấm duyệt trên màn hình cũ.
-4. Backend duyệt hồ sơ hiện tại mà không kiểm tra phiên bản đã được xem.
+1. Staff views an application requesting `20,000,000 VND` at version 7.
+2. Another update path changes the amount to `80,000,000 VND`.
+3. Staff clicks approve on the stale screen.
+4. The backend approves the current application without verifying the version that was viewed.
 
-Khi đó hệ thống ghi nhận sự đồng ý cho một nội dung mà người duyệt chưa thực sự xem. Vì vậy, kiểm soát đồng thời phải bao gồm cả **phiên bản hồ sơ** và **nguồn lực dùng chung giữa các hồ sơ**.
+The system then records consent for content the approver never actually saw. Therefore, concurrency control must cover both **application version** and **resources shared across applications**.
 
-## 3. Xác định dữ liệu và ranh giới tin cậy
+## 3. Defining data and trust boundaries
 
-Một mô hình tối thiểu có thể gồm:
+A minimal model may include:
 
-| Thành phần | Vai trò trong quyết định |
+| Component | Role in the decision |
 | --- | --- |
-| `CreditApplication` | Hồ sơ, khách hàng, tổ chức, đơn vị phụ trách, trạng thái và phiên bản điều khiển đồng thời |
-| `SubmittedRevision` | Bản nội dung đã nộp: số tiền, tiền tệ, kỳ hạn, sản phẩm, tài liệu và các điều khoản cần phê duyệt |
-| `ApprovalPolicy` | Quy tắc thẩm quyền, điều kiện xét duyệt, số người duyệt và thời hạn hiệu lực |
-| `ApprovalVote` | Ý kiến của một người duyệt trên một revision và ngữ cảnh chính sách cụ thể |
-| `CreditLimit` | Hạn mức, dư nợ sử dụng và tổng giữ chỗ trong cùng phạm vi khách hàng, tiền tệ |
-| `LimitReservation` | Phần hạn mức được giữ cho một quyết định đã hoàn tất phê duyệt |
-| `Decision` | Kết quả cuối cùng và bằng chứng đi kèm |
-| `IdempotencyRecord` | Dấu vết xử lý một lệnh để trả lại cùng kết quả khi gửi lại |
-| `OutboxEvent` | Sự kiện được lưu cùng transaction để các hệ thống khác nhận sau commit |
+| `CreditApplication` | Application, customer, organization, owning unit, state, and concurrency-control version |
+| `SubmittedRevision` | Submitted content: amount, currency, tenor, product, documents, and terms needing approval |
+| `ApprovalPolicy` | Authority rules, review criteria, approver counts, and validity window |
+| `ApprovalVote` | One approver's decision on a specific revision and policy context |
+| `CreditLimit` | Credit limit, used balance, and total reserved within customer and currency scope |
+| `LimitReservation` | Portion of limit reserved for a completed approval decision |
+| `Decision` | Final outcome and accompanying evidence |
+| `IdempotencyRecord` | Command processing trail to return the same result on retries |
+| `OutboxEvent` | Event persisted in the same transaction for downstream systems to receive after commit |
 
-Phải phân biệt `revision` với `version`:
+Distinguish `revision` from `version`:
 
-- `revision` định danh nội dung nghiệp vụ đã nộp. Nội dung revision đã nộp phải bất biến.
-- `version` thay đổi khi aggregate hồ sơ thay đổi, chẳng hạn nhận thêm phiếu duyệt hoặc chuyển trạng thái. Nó giúp phát hiện màn hình hay yêu cầu đã cũ.
+- `revision` identifies the submitted business content. Submitted revision content must be immutable.
+- `version` increments when the application aggregate changes, such as receiving another vote or changing state. It detects stale screens or requests.
 
-Frontend có thể gửi `applicationId`, `expectedVersion`, `expectedRevision`, lựa chọn duyệt và khóa idempotency. Backend phải tự lấy số tiền, khách hàng, tổ chức, phạm vi xử lý và người lập từ dữ liệu có thẩm quyền.
+The frontend may send `applicationId`, `expectedVersion`, `expectedRevision`, the approval choice, and an idempotency key. The backend must retrieve amount, customer, organization, processing scope, and creator from authoritative data.
 
-Không nhận các giá trị như sau làm căn cứ quyết định:
+Never accept values like these as basis for a decision:
 
 ```json
 {
@@ -76,25 +76,25 @@ Không nhận các giá trị như sau làm căn cứ quyết định:
 }
 ```
 
-Nếu nghiệp vụ cho phép phê duyệt một số tiền khác số tiền đề nghị, phải mô hình hóa rõ phần đề xuất và các điều khoản được duyệt. Những người duyệt tiếp theo phải cùng phê duyệt một bộ điều khoản bất biến; không được âm thầm sửa số tiền trong lúc gom chữ ký.
+If the business permits approving a different amount than requested, explicitly model proposed terms versus approved terms. Subsequent approvers must approve the same immutable set of terms; never silently alter the amount while collecting signatures.
 
-## 4. Viết invariants trước khi viết endpoint
+## 4. Write invariants before writing endpoints
 
-Invariant là điều kiện hệ thống phải duy trì qua mọi đường thay đổi dữ liệu, gồm API công khai, công cụ quản trị, xử lý hàng loạt và tác vụ nền.
+Invariants are conditions the system must preserve across all data mutation paths, including public APIs, admin tools, batch jobs, and background tasks.
 
-| Mã | Điều kiện cần giữ | Cách triển khai điển hình |
+| ID | Condition to preserve | Typical enforcement |
 | --- | --- | --- |
-| I1 | Chỉ trạng thái cho phép mới nhận phiếu duyệt | State machine và kiểm tra trong transaction |
-| I2 | Người duyệt có quyền với đúng hồ sơ, sản phẩm, đơn vị và mức tiền | Kiểm tra quyền theo đối tượng bằng dữ liệu phía server |
-| I3 | Người lập không tự duyệt; một người không được tính thành nhiều người duyệt | So sánh danh tính cá nhân chuẩn hóa, kiểm tra tách nhiệm vụ |
-| I4 | Mỗi phiếu duyệt gắn với một revision và ngữ cảnh chính sách xác định | Bản nộp bất biến, lưu định danh và dấu vết đầu vào |
-| I5 | Tổng dư nợ sử dụng và giữ chỗ không vượt hạn mức được kiểm soát | Khóa nguồn hạn mức chung và cập nhật nguyên tử |
-| I6 | Mỗi revision chỉ có một quyết định cuối cùng | Khóa hồ sơ và unique constraint cho quyết định |
-| I7 | Gửi lại cùng lệnh không tạo thêm phiếu, quyết định hay giữ chỗ | Idempotency kết hợp ràng buộc dữ liệu |
-| I8 | Quyết định, giữ chỗ, audit và sự kiện tương ứng cùng tồn tại hoặc cùng rollback | Transaction và transactional outbox |
-| I9 | Giải ngân chỉ tiêu thụ một phê duyệt còn hiệu lực và đúng điều khoản | Kiểm tra tại dịch vụ giải ngân, không chỉ tại giao diện duyệt |
+| I1 | Only permitted states may accept approval votes | State machine and checks inside the transaction |
+| I2 | Approver is authorized for the exact application, product, unit, and amount tier | Object-level authorization using server-side data |
+| I3 | Creator does not self-approve; one person never counts as multiple approvers | Compare canonical individual identities, enforce segregation of duties |
+| I4 | Each vote binds to a specific revision and policy context | Immutable submission, store identifiers and input trails |
+| I5 | Total used balance plus reservations never exceeds controlled limit | Lock shared limit source and update atomically |
+| I6 | Each revision has at most one final decision | Lock application and enforce unique constraint on decision |
+| I7 | Retrying the same command creates no extra votes, decisions, or holds | Idempotency combined with data constraints |
+| I8 | Decision, reservation, audit, and corresponding event commit or roll back together | Transactions and transactional outbox |
+| I9 | Disbursement consumes only a valid approval matching exact terms | Check in disbursement service, not only approval UI |
 
-Với mô hình đơn giản trong bài:
+In this lesson's simple model:
 
 ```text
 available = limit - used - reserved
@@ -103,72 +103,72 @@ available = limit - used - reserved
 0 <= reserved
 used + reserved <= limit
 
-Khi phê duyệt cuối cùng số tiền X:
+On final approval of amount X:
     reserved' = reserved + X
     used' = used
 
-Khi giải ngân X từ khoản đã giữ:
+On disbursing X from the held amount:
     reserved' = reserved - X
     used' = used + X
 ```
 
-Số tiền phải dùng kiểu số chính xác như số nguyên theo đơn vị nhỏ nhất hoặc kiểu thập phân với scale cố định. Cấm số âm, số không nếu sản phẩm không cho phép, tiền tệ không khớp và giá trị ngoài miền hỗ trợ. Không dùng `float` hoặc `double` cho phép tính hạn mức.
+Monetary values must use exact numeric types such as integers in minor units or fixed-scale decimals. Reject negative values, zero if disallowed by the product, currency mismatches, and out-of-range amounts. Never use `float` or `double` for credit limit arithmetic.
 
-Nếu một hạn mức tổng bao phủ nhiều tiền tệ, sản phẩm hoặc pháp nhân, công thức trên chưa đủ. Hệ thống cần quy tắc quy đổi và phạm vi cộng gộp rõ ràng, đồng thời bảo vệ nguồn hạn mức tổng đó. Khóa theo từng loại tiền không tự ngăn được vượt hạn mức tổng đa tiền tệ.
+If an overarching limit spans multiple currencies, products, or legal entities, the formula above is insufficient. The system needs explicit FX conversion and aggregation rules while protecting that shared overarching limit. Locking per currency alone does not prevent exceeding a multi-currency aggregate limit.
 
-## 5. Dùng state machine để chặn bỏ qua bước
+## 5. Use a state machine to block step skipping
 
-Một quy trình minh họa:
+An illustrative workflow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> SUBMITTED: Nộp revision bất biến
-    SUBMITTED --> IN_REVIEW: Bắt đầu xét duyệt
-    SUBMITTED --> CANCELLED: Hủy hợp lệ
-    IN_REVIEW --> IN_REVIEW: Ghi phiếu, chưa đủ điều kiện
-    IN_REVIEW --> APPROVED: Đủ phiếu và giữ được hạn mức
-    IN_REVIEW --> REJECTED: Quyết định từ chối hợp lệ
-    IN_REVIEW --> CANCELLED: Hủy hợp lệ
-    IN_REVIEW --> EXPIRED: Quá hạn xét duyệt
-    APPROVED --> EXPIRED: Hết hiệu lực, chưa giải ngân
-    APPROVED --> CANCELLED: Thu hồi hợp lệ, chưa giải ngân
+    DRAFT --> SUBMITTED: Submit immutable revision
+    SUBMITTED --> IN_REVIEW: Start review
+    SUBMITTED --> CANCELLED: Valid cancellation
+    IN_REVIEW --> IN_REVIEW: Record vote, criteria not yet met
+    IN_REVIEW --> APPROVED: Sufficient votes and limit reserved
+    IN_REVIEW --> REJECTED: Valid rejection decision
+    IN_REVIEW --> CANCELLED: Valid cancellation
+    IN_REVIEW --> EXPIRED: Review timed out
+    APPROVED --> EXPIRED: Expired before disbursement
+    APPROVED --> CANCELLED: Valid revocation before disbursement
 ```
 
-Trong ví dụ này, `APPROVED` nghĩa là quyết định phê duyệt đã hoàn tất và có khoản giữ chỗ hiệu lực. Nó chưa có nghĩa tiền đã được giải ngân. Trạng thái của khoản giải ngân và vòng đời khoản vay nên được mô hình hóa riêng.
+In this example, `APPROVED` means the approval decision is complete and an active limit reservation exists. It does not yet mean funds have been disbursed. Disbursement state and loan lifecycle should be modeled separately.
 
-Mỗi mũi tên phải có điều kiện và người được thực hiện. Một endpoint tổng quát nhận `{"status":"APPROVED"}` thường làm mất ngữ nghĩa của lệnh và dễ bỏ qua kiểm tra. Nên dùng các lệnh rõ nghĩa như `submit`, `start-review`, `record-approval`, `reject`, `cancel`.
+Each transition arrow must define preconditions and permitted actors. A generic endpoint accepting `{"status":"APPROVED"}` blurs command semantics and easily skips checks. Prefer explicit commands such as `submit`, `start-review`, `record-approval`, `reject`, `cancel`.
 
-Những điểm cần chốt trong state machine:
+Key points to lock down in the state machine:
 
-- Không được duyệt trực tiếp từ `DRAFT`, `CANCELLED`, `REJECTED` hoặc `EXPIRED`.
-- Trong thời gian xét duyệt, dữ liệu của revision đã nộp không được sửa tại chỗ.
-- Muốn thay đổi điều khoản phải hủy hoặc kết thúc lượt xét duyệt cũ rồi tạo revision mới theo quy trình. Phiếu cũ không tự chuyển sang revision mới.
-- Phiếu đầu tiên chưa đủ điều kiện chỉ giữ trạng thái `IN_REVIEW`; không phát sự kiện phê duyệt cuối cùng.
-- Sau khi giải ngân, không được chuyển phê duyệt thành hủy để giải phóng hạn mức đã tiêu thụ. Phải xử lý theo vòng đời dư nợ tương ứng.
+- Never approve directly from `DRAFT`, `CANCELLED`, `REJECTED`, or `EXPIRED`.
+- During review, submitted revision data must never be edited in place.
+- Changing terms requires canceling or closing the old review round and creating a new revision per workflow. Old votes do not carry over to a new revision.
+- An initial vote that does not yet satisfy the plan keeps state `IN_REVIEW`; do not emit a final approval event.
+- After disbursement, never transition an approval to cancelled to release consumed limit. Handle it via the debt lifecycle instead.
 
-Nếu giải ngân và tác vụ hết hạn chạy cùng lúc, cả hai phải phối hợp trên cùng bản ghi phê duyệt hoặc reservation. Chỉ một bên được chuyển khoản giữ chỗ đang hoạt động thành đã tiêu thụ hoặc đã giải phóng.
+If disbursement and an expiration task run concurrently, both must coordinate on the same approval or reservation record. Only one side may transition an active reservation to consumed or released.
 
-## 6. Quyền duyệt phải gắn với đối tượng và trách nhiệm
+## 6. Approval permissions must bind to objects and duties
 
-### 6.1. Vai trò chỉ là một phần của điều kiện
+### 6.1. Roles are only part of the condition
 
-`hasRole("CREDIT_APPROVER")` không đủ để quyết định một hồ sơ cụ thể. Một người có vai trò này vẫn có thể không được duyệt vì:
+`hasRole("CREDIT_APPROVER")` is not enough to decide a specific application. A user with that role may still lack authority because:
 
-- Hồ sơ thuộc tổ chức, chi nhánh hoặc danh mục khách hàng khác.
-- Sản phẩm nằm ngoài phạm vi được giao.
-- Số tiền vượt mức thẩm quyền của người đó.
-- Người đó chính là người lập hồ sơ hoặc thuộc quan hệ bị cấm tự phê duyệt.
-- Quyền đã bị thu hồi hoặc ủy quyền đã hết hiệu lực.
-- Hồ sơ cần một người duyệt thuộc cấp khác hoặc một bộ phận kiểm soát riêng.
+- The application belongs to another organization, branch, or customer portfolio.
+- The product is outside their assigned scope.
+- The amount exceeds their approval authority tier.
+- They are the application's creator or share a relationship barred from self-approval.
+- Their permissions were revoked or delegation expired.
+- The application requires an approver from another tier or a separate control unit.
 
-Lấy `tenantId`, `branchId` và thông tin người lập từ bản ghi đã xác thực. Không dùng `tenantId` trong request body để xác lập quyền. Việc tìm hồ sơ trong đúng tenant nên là một phần của truy vấn và vẫn cần kiểm tra các điều kiện còn lại.
+Obtain `tenantId`, `branchId`, and creator info from verified records. Never use `tenantId` from the request body to establish authority. Filtering applications by tenant should be part of the query while still checking all remaining conditions.
 
-Danh sách công việc có thể giúp người dùng tìm hồ sơ nhưng không thay thế kiểm tra quyền khi ghi quyết định. Việc đoán được ID hoặc từng xem được hồ sơ không tạo ra quyền duyệt.
+Work queues help users locate applications but do not replace authorization checks when recording a decision. Guessing an ID or previously viewing an application does not confer approval permission.
 
-### 6.2. Maker-checker và nhiều người duyệt
+### 6.2. Maker-checker and multiple approvers
 
-Maker-checker yêu cầu người tạo hoặc chuẩn bị hồ sơ không được tự thực hiện phần kiểm tra độc lập. Với quy tắc cần hai người duyệt:
+Maker-checker requires the creator or preparer not to perform the independent check themselves. For a two-approver rule:
 
 ```text
 makerPrincipal != approver1Principal
@@ -176,15 +176,15 @@ makerPrincipal != approver2Principal
 approver1Principal != approver2Principal
 ```
 
-Ở đây `principal` đại diện cho danh tính cá nhân ổn định. Nếu một người có hai tài khoản hoặc hai vai trò, hệ thống không được tính họ thành hai người độc lập. Cơ chế ủy quyền cũng phải lưu người thực hiện và người được đại diện; chính sách phải chỉ rõ các quan hệ nào không đáp ứng yêu cầu độc lập.
+Here `principal` represents a stable individual identity. If one person holds two accounts or two roles, the system must not count them as two independent approvers. Delegation mechanisms must record both actor and delegator; policies must define which relationships fail independence checks.
 
-Không chỉ đếm `COUNT(votes) >= 2`. Cần kiểm tra từng phiếu còn hiệu lực, cùng revision, cùng ngữ cảnh quyết định, người duyệt khác nhau và đúng nhóm thẩm quyền được yêu cầu. Khi chính sách yêu cầu hai nhóm khác nhau, hai người trong cùng nhóm không thể thay thế nhau chỉ vì đủ số lượng.
+Do not merely count `COUNT(votes) >= 2`. Verify each vote is active, on the same revision, within the same decision context, from distinct individuals, and in the required authority groups. When policy requires two different groups, two people from the same group cannot substitute simply by meeting headcount.
 
-Một quyền quản trị hệ thống rộng cũng không tự động là quyền phê duyệt nghiệp vụ. Nếu cần ngoại lệ, thiết kế lệnh ngoại lệ riêng, yêu cầu thẩm quyền và bằng chứng rõ ràng; không thêm cờ `skipApprovalChecks` vào endpoint thông thường.
+Broad system admin privileges do not automatically confer business approval authority. If exceptions are needed, design a dedicated exception command requiring explicit authority and evidence; never add a `skipApprovalChecks` flag to ordinary endpoints.
 
-## 7. Ràng buộc quyết định với dữ liệu đã được xem
+## 7. Binding decisions to the viewed data
 
-Một phiếu duyệt có thể lưu các trường như:
+An approval vote can store fields such as:
 
 ```text
 application_id, submitted_revision_id, decision_context_id
@@ -193,63 +193,63 @@ outcome, reason_code, decided_at
 policy_version, evidence_snapshot_id
 ```
 
-`decision_context_id` định danh tập điều khoản và chính sách dùng để xét duyệt. Nếu cần lưu hash để phát hiện sai khác, phải xác định cách chuẩn hóa dữ liệu trước khi băm. Hash không thay thế bản dữ liệu gốc, quyền truy cập hay kiểm soát thay đổi.
+`decision_context_id` identifies the set of terms and policy used for review. If storing hashes to detect tampering, define canonical serialization before hashing. Hashes do not replace source data, access control, or change management.
 
-Request ghi phiếu nên mang `expectedVersion` và `expectedRevision` do giao diện vừa đọc. Backend so sánh chúng với trạng thái đang bị khóa. Nếu không còn khớp, dừng lệnh và yêu cầu tải lại dữ liệu; không tự đổi yêu cầu thành duyệt phiên bản mới.
+Vote requests should carry `expectedVersion` and `expectedRevision` just read by the UI. The backend compares them against the locked state. If mismatched, abort the command and prompt a reload; never silently upgrade the request into approving a newer version.
 
-### 7.1. Chính sách nào có hiệu lực khi quyết định?
+### 7.1. Which policy takes effect at decision time?
 
-Phải quy định rõ chính sách được chốt tại lúc nộp hay phải theo phiên bản hiện hành khi duyệt. Một lựa chọn minh họa trong bài:
+Clearly specify whether policy is locked at submission or must follow the current version at approval time. One illustrative choice in this lesson:
 
-1. Mỗi lượt xét duyệt gắn với một phiên bản chính sách bất biến.
-2. Một bản ghi điều khiển quyết định phiên bản đó còn được phép dùng để ra quyết định mới hay đã bị vô hiệu hóa.
-3. Nếu thay đổi bắt buộc yêu cầu xét duyệt lại, hệ thống tạo ngữ cảnh mới và vô hiệu các phiếu cũ đối với lượt quyết định mới.
+1. Each review round binds to an immutable policy version.
+2. A control record determines whether that version remains usable for new decisions or has been invalidated.
+3. If a mandatory change requires re-review, the system creates a new context and invalidates old votes for the new decision round.
 
-Việc lưu `policy_version` chỉ phục vụ truy vết nếu backend không thực sự thực thi nội dung của phiên bản đó. Cũng không được bỏ qua một chặn nghiệp vụ đang có hiệu lực chỉ vì hồ sơ đã dùng phiên bản cũ.
+Storing `policy_version` is merely decorative if the backend does not actually enforce that version's rules. Nor should an active business block be bypassed simply because an application started under an older version.
 
-### 7.2. Kiểm tra phải có ranh giới nhất quán
+### 7.2. Checks require a consistent boundary
 
-TOCTOU xảy ra khi kiểm tra một điều kiện rồi sử dụng kết quả sau khi điều kiện đã thay đổi. Ví dụ: đọc khách hàng chưa bị khóa ở ngoài transaction, sau đó phê duyệt dù khách hàng vừa bị khóa trước lúc commit.
+TOCTOU occurs when checking a condition and then using the result after the condition changed. Example: reading an unblocked customer outside a transaction, then approving even though the customer was blocked right before commit.
 
-Đối với dữ liệu nội bộ cần bảo đảm đến thời điểm commit, đường duyệt và đường thay đổi dữ liệu đó phải phối hợp bằng khóa, kiểm tra phiên bản có tính nguyên tử hoặc mức cô lập thích hợp. Trong thiết kế dùng khóa, các bản ghi kiểm soát chính sách, quyền và điều kiện khách hàng được bảo vệ cùng các bản ghi ra quyết định; đường thu hồi quyền hay đặt chặn phải dùng giao thức khóa tương ứng.
+For internal data that must hold through commit, approval and data-mutation paths must coordinate via locking, atomic version checks, or appropriate isolation levels. In a lock-based design, policy, permission, and customer status control records are protected alongside decision records; revocation or blocking paths must use the corresponding lock protocol.
 
-Đọc lại dữ liệu nhiều lần nhưng không có cơ chế phối hợp vẫn có khe thời gian giữa lần đọc cuối và commit. Cần xác định điểm tuần tự hóa: một thao tác thu hồi quyền có hiệu lực trước thì phải chặn quyết định sau nó; nếu quyết định đã commit trước thì audit phải thể hiện đúng thứ tự đó.
+Re-reading data multiple times without coordination still leaves a gap between the final read and commit. Define the linearization point: a permission revocation taking effect earlier must block decisions after it; if the decision committed earlier, the audit must reflect that order.
 
-Với dữ liệu từ dịch vụ bên ngoài, transaction cục bộ không thể giữ cho thế giới bên ngoài bất biến. Có thể thu thập trước một snapshot hoặc chứng thư có phiên bản và thời hạn rồi xác minh lại độ mới trong transaction. Nếu chính sách yêu cầu một bảo đảm mạnh hơn, phải có giao thức được dịch vụ nguồn hỗ trợ. Lỗi hoặc hết hạn bằng chứng không được tự biến thành kết quả đủ điều kiện.
+For data from external services, local transactions cannot keep the outside world immutable. Collect a versioned, time-bounded snapshot or attestation beforehand and re-verify freshness inside the transaction. If policy demands stronger guarantees, use a protocol supported by the source service. Stale or failed evidence must never default to eligible.
 
-## 8. Transaction: hoàn tất quyết định và giữ hạn mức cùng nhau
+## 8. Transactions: finalizing decisions and reserving limits together
 
-### 8.1. Khóa đúng nguồn lực dùng chung
+### 8.1. Locking the right shared resource
 
-Chỉ khóa hàng `CreditApplication` ngăn hai request cùng thay đổi một hồ sơ. Nó chưa ngăn hai hồ sơ khác nhau tiêu thụ cùng nguồn hạn mức.
+Locking only the `CreditApplication` row stops two requests from mutating the same application simultaneously. It does not prevent two different applications from consuming the same credit limit.
 
-Với hạn mức theo `(tenant_id, customer_id, currency)`, mọi thao tác làm thay đổi hạn mức, dư nợ hoặc giữ chỗ phải phối hợp trên cùng bản ghi hạn mức của phạm vi đó. Nếu một thao tác liên quan nhiều hạn mức, phải khóa đầy đủ theo thứ tự xác định.
+With limits scoped by `(tenant_id, customer_id, currency)`, every operation modifying limit, used balance, or holds must coordinate on that scope's limit record. If an operation spans multiple limits, lock all of them in a deterministic order.
 
-Ví dụ thứ tự khóa chung cho các đường nghiệp vụ có giao nhau:
+Example shared lock ordering across intersecting business paths:
 
 ```text
-Bản ghi kiểm soát chính sách/quyền/khách hàng
-    → Hạn mức theo khóa đã sắp xếp
-    → Hồ sơ theo ID đã sắp xếp
-    → Phiếu và reservation liên quan
+Policy/permission/customer control records
+    → Credit limits in sorted key order
+    → Applications in sorted ID order
+    → Related votes and reservations
 ```
 
-Đây là lựa chọn thiết kế minh họa; mọi đường duyệt, hủy, giải ngân, hết hạn và điều chỉnh hạn mức phải thống nhất thứ tự phù hợp. Có thể đọc trước định danh để xác định hàng cần khóa, nhưng sau khi khóa vẫn phải kiểm tra hồ sơ thuộc đúng nguồn hạn mức đó. Không đổi khách hàng hoặc tiền tệ của revision đã nộp.
+This is an illustrative design choice; all approval, cancellation, disbursement, expiration, and limit-adjustment paths must share a consistent order. You may pre-read identifiers to locate rows to lock, but after locking, verify the application still belongs to that exact limit source. Never alter the customer or currency of a submitted revision.
 
-### 8.2. Luồng xử lý minh họa
+### 8.2. Illustrative processing flow
 
-Đoạn sau là **mã giả Java**, mô tả ranh giới transaction và các điều kiện; các hàm là hợp đồng nghiệp vụ, không phải API thư viện có sẵn:
+The following is **Java pseudocode** showing transaction boundaries and preconditions; functions represent business contracts, not off-the-shelf library APIs:
 
 ```java
 DecisionResponse recordApproval(Actor actor, ApproveCommand command) {
     return transactions.required(() -> {
-        // Chỉ một transaction được sở hữu khóa này trong phạm vi đã định.
+        // Only one transaction may claim this key within the defined scope.
         var key = idempotency.claimOrLock(
             actor.tenantId(), actor.id(), "RECORD_CREDIT_APPROVAL",
             command.idempotencyKey());
         key.requireSameFingerprint(fingerprint(command));
 
-        // Vẫn kiểm tra quyền truy cập khi trả lại kết quả đã hoàn tất.
+        // Still verify access permissions when returning a completed outcome.
         if (key.isCompleted()) {
             authorization.requireReceiptAccess(actor, key.resourceId());
             return key.savedResponse();
@@ -280,7 +280,7 @@ DecisionResponse recordApproval(Actor actor, ApproveCommand command) {
             return key.complete(DecisionResponse.voteRecorded(app));
         }
 
-        // Chỉ lần đủ điều kiện cuối cùng mới giữ hạn mức.
+        // Only the final qualifying vote reserves the credit limit.
         limit.reserveOrThrow(revision.amount(), revision.currency());
         reservations.insertUniqueActive(app, revision);
         var decision = decisions.insertUniqueApproval(app, context);
@@ -292,19 +292,19 @@ DecisionResponse recordApproval(Actor actor, ApproveCommand command) {
 }
 ```
 
-Các hợp đồng quan trọng của ví dụ:
+Key contracts in the example:
 
-- `claimOrLock` dùng unique constraint và cơ chế chờ hoặc khóa tương ứng. Kiểm tra khóa có tồn tại rồi mới chèn mà không có ràng buộc duy nhất vẫn bị race condition.
-- `lockDecisionContext` phải bảo vệ các điều kiện nội bộ cần giữ nhất quán, không chỉ trả về dữ liệu đã đọc từ cache.
-- `approvalPlan.isSatisfied` kiểm tra toàn bộ tổ hợp phiếu hợp lệ theo chính sách, gồm tính độc lập và ngữ cảnh, không chỉ đếm phiếu.
-- `reserveOrThrow` kiểm tra và cập nhật nguồn hạn mức trong cùng transaction.
-- Mọi ghi dữ liệu trong ví dụ dùng cùng transaction cục bộ. Nếu giữ hạn mức thất bại, phiếu vừa ghi trong lần gọi này cũng rollback.
+- `claimOrLock` uses a unique constraint and appropriate waiting or locking. Checking if a key exists before inserting without a unique constraint still suffers from race conditions.
+- `lockDecisionContext` must protect internal conditions requiring consistency, not merely return cached reads.
+- `approvalPlan.isSatisfied` evaluates the full combination of valid votes per policy, including independence and context, not just vote count.
+- `reserveOrThrow` checks and updates the limit source within the same transaction.
+- All writes in the example share one local transaction. If limit reservation fails, the vote inserted during this call rolls back too.
 
-Ví dụ chọn rollback cả phiếu cuối khi không giữ được hạn mức. Những phiếu đã commit từ trước vẫn tồn tại, nhưng hồ sơ tiếp tục `IN_REVIEW`. Nếu sản phẩm cần lưu sự đồng ý dù chưa có hạn mức, phải tạo trạng thái chờ riêng và cấm giải ngân từ trạng thái đó.
+The example chooses to roll back the final vote if the limit cannot be reserved. Previously committed votes remain, while the application stays `IN_REVIEW`. If a product needs to record consent even without available limit, create a separate waiting state and forbid disbursement from that state.
 
-### 8.3. Cập nhật hạn mức có điều kiện
+### 8.3. Conditional limit updates
 
-Một lớp bảo vệ có thể là câu lệnh SQL tương đương sau, chạy trong transaction đang xử lý quyết định:
+One defensive layer is an equivalent SQL statement running inside the decision transaction:
 
 ```sql
 UPDATE credit_limit
@@ -317,13 +317,13 @@ WHERE tenant_id = :tenant_id
   AND limit_amount - used - reserved >= :amount;
 ```
 
-Phải yêu cầu số hàng cập nhật bằng **1**. Nếu bằng 0, không tiếp tục tạo quyết định `APPROVED`; rollback hoặc trả lỗi nghiệp vụ theo hợp đồng. Câu lệnh này chưa thay thế các kiểm tra trạng thái, quyền, revision và tính duy nhất của quyết định.
+Require affected row count to equal **1**. If 0, do not proceed to create an `APPROVED` decision; roll back or return a business error per contract. This statement does not replace state, permission, revision, or decision-uniqueness checks.
 
-Trong ví dụ hai hồ sơ xin 50 triệu, transaction đầu giữ 50 triệu, khiến phần còn lại thành 20 triệu. Transaction sau phải thấy kết quả đó và thất bại khi xin thêm 50 triệu. Chọn mức cô lập và cơ chế retry phù hợp với cơ sở dữ liệu; không giả định mọi cơ sở dữ liệu xử lý khóa và tranh chấp giống nhau.
+In the two-applications-requesting-50M example, the first transaction reserves 50M, leaving 20M remaining. The second transaction must observe that update and fail when requesting another 50M. Choose an isolation level and retry mechanism suited to your database; do not assume all databases handle locking and contention identically.
 
-### 8.4. Ràng buộc ở tầng dữ liệu
+### 8.4. Data-layer constraints
 
-Một số ràng buộc hữu ích:
+Useful constraints include:
 
 ```text
 Decision:
@@ -340,17 +340,17 @@ IdempotencyRecord:
     UNIQUE(tenant_id, actor_id, operation, idempotency_key)
 ```
 
-Các khóa trên giả định ID hồ sơ và ID quyết định duy nhất toàn hệ thống. Nếu ID chỉ duy nhất trong từng tenant, phải thêm `tenant_id` vào khóa và quan hệ tham chiếu tương ứng.
+These keys assume application IDs and decision IDs are globally unique. If IDs are only unique per tenant, include `tenant_id` in keys and foreign-key references accordingly.
 
-Thêm các check constraint cho miền số tiền, `used >= 0`, `reserved >= 0` và giới hạn tổng nếu mô hình dữ liệu cho phép. Không dùng check constraint trên một hàng để giả vờ bảo vệ tổng của nhiều hàng. Các bất biến liên quan nhiều hồ sơ vẫn cần transaction và nguồn lực đồng bộ dùng chung.
+Add check constraints for amount domains, `used >= 0`, `reserved >= 0`, and total caps if the data model permits. Do not use a single-row check constraint to pretend to protect sums across multiple rows. Invariants spanning multiple applications still require transactions and shared synchronization points.
 
-Nếu kiến trúc cho phép hạn mức giảm xuống dưới dư nợ hiện tại, phải có mô hình trạng thái vượt hạn mức riêng và quy tắc chặn cấp thêm. Không thể vừa cho phép hành vi đó vừa tuyên bố `used + reserved <= limit` luôn đúng.
+If the architecture allows a limit to drop below current usage, provide a separate over-limit state model and rules blocking new issuance. You cannot both permit that behavior and claim `used + reserved <= limit` always holds.
 
-## 9. Idempotency: gửi lại không tạo thêm quyết định
+## 9. Idempotency: retries do not create duplicate decisions
 
-Mất phản hồi không có nghĩa thao tác thất bại. Server có thể commit xong nhưng kết nối bị ngắt trước khi client nhận kết quả.
+A lost response does not mean the operation failed. The server may commit while the connection drops before the client receives the response.
 
-Ví dụ request:
+Example request:
 
 ```http
 POST /credit-applications/app-482/approval-votes
@@ -365,143 +365,143 @@ Content-Type: application/json
 }
 ```
 
-Khóa được đặt trong phạm vi tenant, người gọi và loại lệnh. Fingerprint phải bao gồm ID hồ sơ, revision, version mong đợi và những trường ảnh hưởng đến ý nghĩa quyết định, được chuẩn hóa theo cách nhất quán.
+Keys are scoped by tenant, caller, and command type. The fingerprint must include application ID, revision, expected version, and fields affecting decision meaning, normalized consistently.
 
-| Tình huống | Hành vi cần có |
+| Scenario | Required behavior |
 | --- | --- |
-| Cùng khóa, cùng payload, lần trước đã commit | Sau kiểm tra quyền truy cập hiện tại, trả lại kết quả đã lưu |
-| Cùng khóa, payload khác | Từ chối vì xung đột khóa; không thực hiện lệnh mới |
-| Hai request cùng khóa đến đồng thời | Chỉ một request sở hữu lượt thực thi; request kia chờ hoặc nhận trạng thái đang xử lý theo hợp đồng |
-| Lần trước rollback hoàn toàn | Không có hiệu ứng đã commit; có thể thử lại theo hợp đồng retry |
-| Khóa khác nhưng cùng một người duyệt cùng revision | Ràng buộc phiếu và chính sách vẫn ngăn tính thêm phiếu |
-| Khóa khác sau khi hồ sơ đã được duyệt | Kiểm tra trạng thái và unique decision ngăn tạo quyết định mới |
+| Same key, same payload, prior commit succeeded | After verifying current access permission, return stored result |
+| Same key, different payload | Reject for key conflict; do not execute new command |
+| Two concurrent requests with same key | Only one claims execution; the other waits or receives in-progress status per contract |
+| Prior attempt rolled back completely | No committed effect exists; may retry per retry contract |
+| Different key but same person voting on same revision | Vote constraints and policy still block extra vote |
+| Different key after application already approved | State checks and unique decision prevent creating a new decision |
 
-Tra cứu kết quả idempotent đã hoàn tất phải diễn ra trước kiểm tra version của một lệnh mới. Nếu đã commit rồi mà lần gửi lại vẫn kiểm tra version cũ trước, client có thể nhận xung đột dù thao tác ban đầu đã thành công.
+Lookup of a completed idempotent outcome must occur before checking `expectedVersion` for a new command. Checking the stale version first after commit could give the client a conflict even though the original operation succeeded.
 
-Không coi khóa idempotency là quyền truy cập. Kẻ biết khóa vẫn phải được xác thực và có quyền xem biên nhận tương ứng. Nếu quyền đã bị thu hồi, hệ thống có thể từ chối trả nội dung; tính idempotent vẫn yêu cầu không thực hiện lại hiệu ứng nghiệp vụ.
+Do not treat an idempotency key as access authorization. Someone who learns a key must still authenticate and hold permission to view the receipt. If permission was revoked, the system may refuse returning the contents; idempotency still requires not re-executing the business effect.
 
-Idempotency cũng không thay thế bảo vệ ở tầng dữ liệu. Bản ghi khóa có thể hết thời hạn lưu, nhưng quyết định và reservation không được tạo lại chỉ vì khóa cũ đã bị dọn. Cần quy tắc lưu trữ và xử lý retry lâu ngày phù hợp với vòng đời hồ sơ.
+Idempotency also does not replace data-layer protection. Key records may expire per retention policy, yet decisions and reservations must not be recreated merely because an old key was purged. Define retention and long-term retry rules fitting the application lifecycle.
 
-## 10. Phê duyệt, thông báo và giải ngân
+## 10. Approval, notifications, and disbursement
 
-### 10.1. Không phát sự kiện trước khi commit
+### 10.1. Never emit events before commit
 
-Nếu gửi `CreditApproved` ra message broker trước khi transaction commit, bên nhận có thể bắt đầu giải ngân trong khi transaction sau đó rollback. Nếu commit rồi mới gửi mà không có outbox, tiến trình có thể chết giữa hai bước và mất sự kiện.
+If `CreditApproved` is published to a message broker before transaction commit, consumers might start disbursing while the transaction later rolls back. Publishing after commit without an outbox risks crashing in between and losing the event.
 
-Transactional outbox lưu sự kiện cùng transaction với quyết định và giữ hạn mức. Worker gửi sự kiện sau commit, có thể gửi lại khi lỗi. Bên nhận phải khử trùng theo `eventId` hoặc định danh quyết định phù hợp; outbox không tự bảo đảm thông điệp chỉ được giao một lần.
+A transactional outbox stores the event in the same transaction as the decision and limit hold. A worker publishes after commit and may retry on error. Consumers must deduplicate by `eventId` or an appropriate decision identifier; an outbox does not by itself guarantee exactly-once delivery.
 
-Chỉ phát `CreditApproved` khi có quyết định cuối. Sự kiện về phiếu duyệt trung gian cần tên và hợp đồng riêng, tránh để bên nhận hiểu nhầm một phiếu là quyết định cuối cùng.
+Emit `CreditApproved` only upon a final decision. Events for intermediate approval votes need distinct names and contracts so consumers never mistake one vote for a final decision.
 
-### 10.2. Giải ngân phải kiểm tra lại điều kiện của chính nó
+### 10.2. Disbursement must re-verify its own preconditions
 
-Trước khi giải ngân, dịch vụ phải xác nhận:
+Before disbursing, the service must confirm:
 
-- Quyết định đúng khách hàng, revision, số tiền, tiền tệ và điều khoản được phép.
-- Phê duyệt chưa hết hạn, chưa bị thu hồi và không bị tiêu thụ quá phạm vi cho phép.
-- Reservation đang hoạt động và thuộc đúng quyết định.
-- Các điều kiện bắt buộc tại lúc giải ngân vẫn đáp ứng theo chính sách sản phẩm.
+- The decision matches the customer, revision, amount, currency, and permitted terms.
+- Approval has not expired, been revoked, or been consumed beyond allowed scope.
+- The reservation is active and belongs to the right decision.
+- Required disbursement-time conditions remain satisfied per product policy.
 
-Với ví dụ giải ngân một lần toàn bộ, chuyển `reserved → used` và đánh dấu reservation đã tiêu thụ phải nguyên tử. Với giải ngân từng phần, cần theo dõi số tiền còn được rút và khử trùng từng lần rút; một cờ boolean `disbursed` là không đủ.
+For single full disbursement, transitioning `reserved → used` and marking the reservation consumed must be atomic. For partial disbursements, track remaining drawable amount and deduplicate each drawdown; a boolean `disbursed` flag is insufficient.
 
-Nếu hạn mức và quyết định nằm ở hai dịch vụ hoặc hai cơ sở dữ liệu, không thể bao chúng trong transaction cục bộ như mã giả ở trên. Một hướng thiết kế là tạo reservation có token và thời hạn bằng lệnh idempotent, sau đó hoàn tất quyết định bằng giao thức phục hồi rõ ràng. Có thể cần trạng thái `PENDING_RESERVATION`; chỉ công bố `APPROVED` khi điều kiện cam kết đã được đáp ứng.
+If credit limits and decisions reside in two services or databases, a single local transaction cannot span them like the pseudocode above. One design pattern creates a tokenized, time-bounded reservation via an idempotent command, then finalizes the decision with an explicit recovery protocol. A `PENDING_RESERVATION` state may be required; publish `APPROVED` only once commitment conditions are met.
 
-Khi timeout ở dịch vụ giữ hạn mức, phải tra cứu kết quả theo định danh lệnh thay vì mặc định rằng giữ chỗ chưa xảy ra. Cơ chế bù hoặc hết hạn reservation phải tránh giải phóng một khoản mà quyết định hoặc giải ngân đang sử dụng.
+When the limit-reservation service times out, query outcome by command identifier rather than assuming no hold occurred. Reservation compensation or expiry must avoid releasing funds currently used by a decision or disbursement.
 
-## 11. Các đường tấn công logic thường gặp
+## 11. Common logic-attack vectors
 
-| Cách lạm dụng | Sai sót trong hệ thống | Kiểm soát cần có |
+| Abuse method | System flaw | Required control |
 | --- | --- | --- |
-| Đổi ID thành hồ sơ của chi nhánh khác | Chỉ kiểm tra vai trò chung | Quyền theo đối tượng và phạm vi dữ liệu |
-| Gọi endpoint duyệt khi chưa nộp hồ sơ | Chỉ ẩn nút trên giao diện | Kiểm tra transition ở backend |
-| Chèn `status`, `approvedAmount`, `requiredApprovals` vào payload | Mass assignment lên entity | DTO lệnh giới hạn trường và dữ liệu có thẩm quyền từ server |
-| Duyệt hồ sơ do chính mình lập | So sánh thiếu người lập hoặc bỏ qua tài khoản phụ | Tách nhiệm vụ theo danh tính chuẩn hóa |
-| Gửi hai phiếu bằng hai vai trò của cùng người | Đếm vai trò hoặc số hàng phiếu | Người duyệt độc lập và unique theo principal |
-| Sửa số tiền sau khi người duyệt đã xem | Quyết định không gắn revision | Bản nộp bất biến và kiểm tra version |
-| Chạy song song nhiều hồ sơ để vượt hạn mức | Mỗi hồ sơ tự kiểm tra phần còn lại | Khóa hoặc cập nhật nguyên tử trên hạn mức chung |
-| Chia nhỏ yêu cầu để né cấp duyệt cao hơn | Chính sách chỉ xem từng hồ sơ | Nếu chính sách yêu cầu cộng gộp, kiểm tra cả nhóm nghĩa vụ liên quan |
-| Gửi lại sau timeout để nhận nhiều giữ chỗ | Không khử trùng và thiếu unique constraint | Idempotency cùng ràng buộc quyết định, reservation |
-| Hủy phê duyệt đồng thời với giải ngân | Hai đường cùng cho mình quyền dùng reservation | Chuyển trạng thái reservation có điều kiện và nguyên tử |
-| Dùng công cụ quản trị để đổi trạng thái trực tiếp | Đường nội bộ bỏ qua service nghiệp vụ | Dùng chung lệnh nghiệp vụ và giới hạn quyền sửa dữ liệu |
+| Swap ID to another branch's application | Checking only generic role | Object-level and data-scope authorization |
+| Call approve endpoint before submission | Hiding UI button only | Validate state transitions on backend |
+| Inject `status`, `approvedAmount`, `requiredApprovals` into payload | Mass assignment onto entity | Field-restricted command DTO and server-authoritative data |
+| Self-approve one's own application | Incomplete creator check or ignoring secondary accounts | Segregation of duties by canonical identity |
+| Submit two votes using two roles of the same person | Counting roles or vote rows | Independent approvers and uniqueness by principal |
+| Edit amount after approver reviewed | Decision not bound to revision | Immutable submissions and version checks |
+| Run parallel applications to exceed limit | Each application checks remaining independently | Lock or atomically update shared limit |
+| Split requests to dodge higher approval tier | Policy inspects only one application at a time | If policy requires aggregation, check the full group of related obligations |
+| Retry after timeout to get multiple holds | Missing deduplication and unique constraints | Idempotency plus decision and reservation constraints |
+| Cancel approval concurrently with disbursement | Both paths assume rights to the reservation | Conditional, atomic reservation state transitions |
+| Use admin tools to mutate status directly | Internal path bypasses business service | Share business commands and restrict direct data edits |
 
-Đối với hành vi chia nhỏ hồ sơ, không thể tự giả định mọi khoản của một khách hàng phải được cộng vào cùng một ngưỡng duyệt. Phải xác định quy tắc nhóm theo sản phẩm, nghĩa vụ, thời gian hoặc quan hệ liên quan từ chính sách thực tế, rồi bảo vệ phép cộng gộp tương ứng.
+For splitting applications, do not automatically assume every obligation of a customer belongs to the same approval threshold. Derive grouping rules by product, obligation, timeframe, or relationship from real policy, then protect the corresponding aggregation.
 
-## 12. Kiểm thử theo hành vi tấn công
+## 12. Attack-oriented testing
 
-Kiểm thử cần xác nhận dữ liệu sau xử lý, không chỉ mã HTTP. Một response lỗi vẫn có thể đi kèm phiếu đã lưu hoặc giữ chỗ bị rò rỉ nếu ranh giới transaction sai.
+Tests must verify post-processing data, not just HTTP status codes. An error response can still accompany a saved vote or leaked hold if transaction boundaries are wrong.
 
-### 12.1. Quyền, trình tự và tính toàn vẹn
+### 12.1. Permissions, ordering, and integrity
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Result to confirm |
 | --- | --- |
-| Người duyệt đúng vai trò nhưng sai tenant hoặc chi nhánh | Không ghi phiếu, quyết định hay reservation; không lộ dữ liệu ngoài quyền |
-| Người lập duyệt qua tài khoản phụ cùng danh tính | Không được tính là người duyệt độc lập |
-| Duyệt từ `DRAFT`, `CANCELLED`, `REJECTED` hoặc `EXPIRED` | Không chuyển trạng thái, không giữ hạn mức |
-| Gửi thêm `approvedAmount` hoặc `requiredApprovals` | Không thay đổi điều khoản hay kế hoạch duyệt do server xác định |
-| Duyệt với revision hoặc version đã cũ | Không tự duyệt dữ liệu mới; yêu cầu tải lại |
-| Thay đổi chính sách làm mất hiệu lực ngữ cảnh cũ | Không sử dụng phiếu cũ để hoàn tất quyết định mới |
-| Bằng chứng bắt buộc hết hạn hoặc không lấy được | Không mặc định đủ điều kiện |
-| Chỉ có phiếu đầu trong kế hoạch hai người | Vẫn `IN_REVIEW`, không có quyết định hoặc sự kiện phê duyệt cuối |
-| Hai người cùng nhóm trong khi cần hai nhóm khác nhau | Không đạt kế hoạch duyệt |
+| Approver has right role but wrong tenant or branch | No vote, decision, or reservation recorded; no unauthorized data leaked |
+| Creator approves via secondary account of same person | Not counted as an independent approver |
+| Approve from `DRAFT`, `CANCELLED`, `REJECTED`, or `EXPIRED` | No state transition, no limit hold |
+| Inject `approvedAmount` or `requiredApprovals` | Does not alter server-determined terms or approval plan |
+| Approve with stale revision or version | Does not auto-approve new data; prompts reload |
+| Policy change invalidates old context | Old votes cannot finalize a new decision |
+| Mandatory evidence expired or unavailable | Never defaults to eligible |
+| Only first vote in a two-person plan | Remains `IN_REVIEW`, no decision or final approval event |
+| Two people from same group when two distinct groups required | Does not satisfy approval plan |
 
-### 12.2. Đồng thời, retry và rollback
+### 12.2. Concurrency, retries, and rollbacks
 
-**Thử nghiệm hạn mức dùng chung:**
+**Shared-limit test:**
 
 ```text
 Given:
     limit = 100, used = 30, reserved = 0
-    A và B cùng nguồn hạn mức, mỗi hồ sơ xin 50
-    Cả hai đều đủ điều kiện khác để hoàn tất phê duyệt
+    A and B share the limit source, each requesting 50
+    Both meet all other criteria to finalize approval
 
 When:
-    Hai transaction bắt đầu cạnh tranh tại bước giữ hạn mức
+    Two transactions start contending at the limit-reservation step
 
 Then:
-    Chỉ một hồ sơ được APPROVED
+    Only one application becomes APPROVED
     used = 30, reserved = 50
-    Chỉ một reservation mới và một quyết định phê duyệt cuối
+    Only one new reservation and one final approval decision
     used + reserved <= limit
 ```
 
-Dùng barrier hoặc cơ chế điều phối để ép hai transaction thực sự cạnh tranh; không dựa vào `sleep` ngẫu nhiên. Chạy trên cơ sở dữ liệu mục tiêu hoặc môi trường có ngữ nghĩa transaction tương ứng, vì mock repository không chứng minh được hành vi khóa.
+Use barriers or coordination mechanisms to force true contention between two transactions; never rely on random `sleep` calls. Run against the target database or an environment with equivalent transaction semantics, as mocked repositories do not prove locking behavior.
 
-Các trường hợp cần bổ sung:
+Additional cases to include:
 
-- Hai request cùng khóa idempotency tạo đúng một hiệu ứng và trả cùng biên nhận đã commit theo hợp đồng.
-- Cùng khóa nhưng đổi hồ sơ hoặc đổi nội dung trả xung đột, không ghi thêm dữ liệu.
-- Hai khóa khác nhau từ cùng một người không tạo hai phiếu hợp lệ.
-- Giả lập mất kết nối sau commit rồi gửi lại: trả kết quả cũ, không tăng `reserved` lần nữa.
-- Gây lỗi sau khi giữ hạn mức nhưng trước khi ghi outbox: toàn bộ lần xử lý rollback, không còn reservation mồ côi.
-- Hai người duyệt đồng thời cùng `expectedVersion`: một lệnh có thể nhận xung đột; sau khi tải lại và gửi một lệnh mới, hệ thống vẫn chỉ hoàn tất quyết định một lần.
-- Thu hồi quyền hoặc đặt chặn khách hàng cạnh tranh với phê duyệt: kết quả tuân theo điểm tuần tự hóa đã thiết kế.
-- Giải ngân cạnh tranh với hết hạn: reservation chỉ được tiêu thụ hoặc giải phóng một lần, không vừa chuyển thành dư nợ vừa hoàn trả khả dụng.
-- Outbox gửi lại cùng sự kiện: bên nhận không giải ngân hay tạo nghĩa vụ hai lần.
+- Two requests with the same idempotency key produce exactly one effect and return the same committed receipt per contract.
+- Same key with swapped application or changed content returns conflict, writing no extra data.
+- Two different keys from the same person do not create two valid votes.
+- Simulate lost connection after commit then retry: returns old result without increasing `reserved` again.
+- Inject failure after reserving limit but before writing outbox: entire operation rolls back, leaving no orphan reservation.
+- Two approvers concurrently submit the same `expectedVersion`: one may get a conflict; after reloading and submitting a new command, the decision still finalizes only once.
+- Permission revocation or customer freeze racing approval: outcome obeys the designed linearization point.
+- Disbursement racing expiration: reservation is consumed or released only once, never both converted to debt and restored to available.
+- Outbox redelivering the same event: consumer neither disburses nor creates obligations twice.
 
-Với mô hình phức tạp, có thể sinh chuỗi lệnh hợp lệ và bất hợp lệ như nộp, duyệt, duyệt lại, hủy, hết hạn, giải ngân. Sau mỗi chuỗi, đối chiếu invariant về số quyết định, tính hợp lệ của phiếu và phương trình hạn mức.
+For complex models, generate valid and invalid command sequences such as submit, approve, re-approve, cancel, expire, and disburse. After each sequence, verify invariants on decision counts, vote validity, and limit equations.
 
-## 13. Audit và khả năng giải thích quyết định
+## 13. Auditing and decision explainability
 
-Một quyết định phải có đủ bằng chứng để trả lời: ai thực hiện, trên hồ sơ nào, bản nội dung nào, theo chính sách nào, dựa trên bằng chứng gì và đã làm thay đổi hạn mức ra sao.
+A decision must carry sufficient evidence to answer: who acted, on which application, which revision, under which policy, based on what evidence, and how the credit limit changed.
 
-Audit nên ghi định danh quyết định, revision, ngữ cảnh, actor thực tế, danh tính chuẩn hóa, quan hệ ủy quyền nếu có, thời gian do server tạo, lý do, trạng thái trước/sau, reservation liên quan và correlation ID. Tránh đưa toàn bộ hồ sơ nhạy cảm hoặc token xác thực vào log vận hành.
+Audits should record decision ID, revision, context, actual actor, canonical identity, delegation relationship if any, server-generated timestamp, reason, before/after state, linked reservation, and correlation ID. Avoid dumping sensitive full dossiers or auth tokens into operational logs.
 
-Audit nghiệp vụ của thao tác thành công phải commit cùng quyết định. Sự kiện từ chối vì sai quyền hoặc điều kiện có thể cần kênh nhật ký bảo mật riêng để không biến mất cùng transaction rollback; kênh này không được tạo tác dụng phụ phê duyệt.
+Business audits of successful operations must commit alongside the decision. Rejections due to unauthorized access or failed preconditions may need a separate security logging channel so they do not vanish on transaction rollback; this channel must create no approval side effects.
 
-Giới hạn quyền sửa/xóa audit, theo dõi truy cập và áp dụng cơ chế lưu trữ phù hợp với yêu cầu hệ thống. Một dòng log ghi “approved” không chứng minh rằng quyết định đã thực sự commit.
+Restrict audit edit/delete permissions, monitor access, and apply retention matching system requirements. A log line saying "approved" does not prove a decision actually committed.
 
-Các tín hiệu vận hành hữu ích gồm số lần xung đột version, yêu cầu duyệt chéo phạm vi, tự duyệt bị chặn, tái sử dụng khóa với payload khác, reservation quá hạn và chênh lệch giữa tổng reservation chi tiết với bộ đếm hạn mức. Nếu đối soát phát hiện lệch, cần có quy trình khôi phục bằng lệnh có kiểm soát; không tự sửa `reserved = 0` để làm sạch cảnh báo.
+Useful operational signals include version conflict counts, cross-scope approval attempts, blocked self-approvals, key reuse with different payloads, overdue reservations, and mismatches between detailed reservation sums and limit counters. When reconciliation finds drift, use controlled remediation commands; never manually reset `reserved = 0` just to silence alerts.
 
-## 14. Tự kiểm tra thiết kế
+## 14. Design self-check
 
-Trước khi coi luồng phê duyệt đã đủ an toàn, hãy trả lời được:
+Before considering an approval flow adequately secured, verify you can answer:
 
-1. Endpoint đang thực thi một lệnh nghiệp vụ hay chỉ thay giá trị `status`?
-2. Người duyệt có quyền với hồ sơ cụ thể và độc lập với người lập không?
-3. Có chứng minh được người duyệt đã chấp thuận đúng revision và điều khoản không?
-4. Khi có nhiều phiếu, tất cả có cùng ngữ cảnh còn hiệu lực và đáp ứng đúng tổ hợp thẩm quyền không?
-5. Hai hồ sơ khác nhau có tranh chấp trên cùng nguồn hạn mức được bảo vệ không?
-6. Nếu mất phản hồi sau commit, gửi lại có trả đúng kết quả mà không giữ thêm hạn mức không?
-7. Nếu lỗi ở bất kỳ bước ghi nào, quyết định, reservation, audit và outbox có cùng rollback không?
-8. Khi hủy, hết hạn và giải ngân chạy đồng thời, ai có quyền chuyển reservation và cơ chế nào bảo đảm chỉ một kết quả?
+1. Is the endpoint executing a business command or merely mutating a `status` value?
+2. Is the approver authorized for the specific application and independent of the creator?
+3. Can you prove the approver consented to the exact revision and terms?
+4. With multiple votes, do all belong to the same valid context and satisfy the exact authority combination?
+5. Are two distinct applications contending on the same shared limit protected?
+6. If response delivery fails after commit, does retrying return the right outcome without reserving more limit?
+7. If any write step fails, do decision, reservation, audit, and outbox roll back together?
+8. When cancel, expire, and disburse run concurrently, who has authority to transition the reservation and what ensures a single outcome?
 
-Một quy trình phê duyệt đáng tin cậy phải duy trì các điều kiện này trên mọi đường ghi dữ liệu. Giao diện xác nhận, xác thực đăng nhập và kiểm tra vai trò chỉ hỗ trợ một phần; tính đúng đắn cuối cùng nằm ở mô hình trạng thái, quyền theo đối tượng, dữ liệu bất biến và cơ chế commit nhất quán.
+A trustworthy approval workflow maintains these conditions across every data-write path. Confirmation dialogs, login authentication, and role checks provide only partial coverage; ultimate correctness rests on the state machine, object-level authorization, immutable data, and consistent commit mechanics.

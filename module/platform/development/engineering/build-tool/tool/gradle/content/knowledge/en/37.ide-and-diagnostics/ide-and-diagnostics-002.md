@@ -1,18 +1,18 @@
-# Chọn Gradle JVM và cơ chế build, chạy test trong IDE
+# Choosing the Gradle JVM and Build/Test Execution Mechanisms in the IDE
 
-Một dự án Gradle có thể chạy `./gradlew test` thành công trên terminal nhưng lại báo lỗi khi mở trong IntelliJ IDEA: IDE dùng **JDK khác** để chạy Gradle, chọn compiler riêng của IDE thay vì Gradle, hoặc chạy JUnit trực tiếp thay cho `Test` task được cấu hình trong `build.gradle.kts`. Ngược lại, có khi nút Run ở IDE chạy được nhưng CI thất bại, vì IDE đã “giúp” tạo classpath/generate source/VM options mà Gradle build thực tế chưa khai báo.
+A Gradle project can run `./gradlew test` successfully in the terminal yet fail when opened in IntelliJ IDEA: the IDE uses a **different JDK** to run Gradle, chooses its own IDE compiler instead of Gradle, or runs JUnit directly instead of the `Test` task configured in `build.gradle.kts`. Conversely, sometimes the Run button in the IDE works while CI fails, because the IDE "helped" by constructing a classpath, generating sources, or passing VM options that the Gradle build has not actually declared.
 
-Bài thuộc phần **IDE và chẩn đoán** của chủ đề *Build Tool Gradle*, tập trung vào câu hỏi **“Chọn Gradle JVM và cơ chế build, chạy test trong IDE”**. Nội dung dùng **IntelliJ IDEA** làm ví dụ chính (phù hợp với Java 17 + Gradle Kotlin DSL), rồi đối chiếu ngắn với **Eclipse Buildship** và **VS Code**. Sau bài, bạn có thể phân biệt Gradle version, Gradle Client JVM, Gradle Daemon JVM, IDE Project SDK, Java Toolchain, Test JVM và JRE của Run configuration; chọn đúng giữa Gradle builder/test runner và runner của IDE; đối chiếu stdout, test reports, task graph và xử lý các lỗi môi trường phổ biến.
+This lesson belongs to the **IDE and Diagnostics** section of the *Gradle Build Tool* topic, focusing on **"Choosing the Gradle JVM and build/test execution mechanisms in the IDE"**. The content uses **IntelliJ IDEA** as the primary example (suited for Java 17 + Gradle Kotlin DSL), then compares briefly with **Eclipse Buildship** and **VS Code**. After this lesson, you will be able to distinguish the Gradle version, Gradle Client JVM, Gradle Daemon JVM, IDE Project SDK, Java Toolchain, Test JVM, and Run configuration JRE; choose properly between the Gradle builder/test runner and the IDE's own runner; compare stdout, test reports, and task graphs; and troubleshoot common environment issues.
 
-Các bước IDE tham chiếu IntelliJ IDEA 2026.x và Gradle 9.x (tài liệu Gradle hiện hành 9.9.0, phát hành 07/11/2026). Giao diện có thể đổi theo edition/phiên bản; luôn ưu tiên tên tùy chọn và ý nghĩa hơn vị trí pixel trong ảnh.
+The IDE steps reference IntelliJ IDEA 2026.x and Gradle 9.x (current Gradle documentation 9.9.0, released 2026-11-07). UI layouts may vary by edition or version; always prioritize option names and semantics over exact pixel positions in screenshots.
 
-## 1. Sơ đồ: trong một dự án có thể tồn tại nhiều JVM
+## 1. Diagram: Multiple JVMs Can Exist Within a Single Project
 
 ~~~text
 IntelliJ IDEA process
   ├─ IDE runtime (JetBrains Runtime)
   ├─ Project SDK / Module SDK
-  │    └─ phục vụ editor, code insight, một số IDE run configs
+  │    └─ serves editor, code insight, and some IDE run configs
   └─ Gradle integration (Tooling API)
        └─ Gradle Client JVM / Gradle JVM selection
             └─ Gradle Daemon JVM
@@ -22,32 +22,32 @@ IntelliJ IDEA process
                  └─ Application run task: Java launcher JDK 17
 
 Terminal:
-  JAVA_HOME / java trên PATH
+  JAVA_HOME / java on PATH
        └─ ./gradlew launcher
-            └─ Gradle Daemon JVM theo cấu hình build
+            └─ Gradle Daemon JVM per build configuration
                  ├─ JavaCompile ...
                  ├─ Test ...
                  └─ run ...
 ~~~
 
-**Gradle Wrapper** lại là một yếu tố khác: nó quyết định **Gradle distribution/version**, không quyết định duy nhất Java version. Một build có thể dùng Gradle 9.9 trên **Gradle Daemon JDK 21**, nhưng vẫn compile và chạy tests trên **Java 17 toolchain**. IDE Project SDK có thể là JDK 17, JDK 21 hoặc một lựa chọn khác, nhưng task compilation thuộc Gradle sẽ dùng toolchain nếu build script khai báo đúng.
+The **Gradle Wrapper** is yet another factor: it determines the **Gradle distribution/version**, not exclusively the Java version. A build can use Gradle 9.9 on a **Gradle Daemon JDK 21**, while still compiling and running tests on a **Java 17 toolchain**. The IDE Project SDK may be JDK 17, JDK 21, or another choice, but Gradle compilation tasks will use the toolchain if the build script declares it properly.
 
-### Sáu khái niệm không được đánh đồng
+### Six Concepts Not to Equate
 
-| Thành phần | Ai/đâu cấu hình? | Dùng để làm gì? | Có quyết định JavaCompile khi toolchain đã set? |
+| Component | Who/Where Configured? | What Is It Used For? | Does It Determine JavaCompile When Toolchain Is Set? |
 | --- | --- | --- | --- |
-| **IDE runtime** | IntelliJ/JBR installation | Chạy giao diện IDE và các plugin IDE | Không |
-| **Project/Module SDK** | Project Structure / Gradle import model | IDE indexing, language level, IDE compiler / run configurations | Không chắc; khi build Gradle được ủy quyền, toolchain Gradle ưu tiên |
-| **Gradle distribution** | `gradle-wrapper.properties` / IDE Distribution | Phiên bản Gradle engine/API/plugins | Không, đây không phải JDK |
-| **Gradle Client JVM** | Shell `JAVA_HOME`/`PATH`, IDE Tooling API | Khởi động launcher/client kết nối Daemon | Không |
-| **Gradle Daemon JVM** | IDE Gradle JVM, `org.gradle.java.home`, Daemon JVM criteria | Thực thi Gradle scripts và plugin code | Không khi Java toolchain riêng đã được xác định |
-| **Java toolchain / Test launcher** | `java.toolchain`, `tasks.test.javaLauncher` | `javac`, Javadoc, forked Java tests/JavaExec | Có |
+| **IDE runtime** | IntelliJ/JBR installation | Running the IDE UI and IDE plugins | No |
+| **Project/Module SDK** | Project Structure / Gradle import model | IDE indexing, language level, IDE compiler / run configurations | Not necessarily; when Gradle build is delegated, the Gradle toolchain takes precedence |
+| **Gradle distribution** | `gradle-wrapper.properties` / IDE Distribution | Version of Gradle engine/API/plugins | No, this is not a JDK |
+| **Gradle Client JVM** | Shell `JAVA_HOME`/`PATH`, IDE Tooling API | Starting the launcher/client connecting to the Daemon | No |
+| **Gradle Daemon JVM** | IDE Gradle JVM, `org.gradle.java.home`, Daemon JVM criteria | Executing Gradle scripts and plugin code | No when a separate Java toolchain is specified |
+| **Java toolchain / Test launcher** | `java.toolchain`, `tasks.test.javaLauncher` | `javac`, Javadoc, forked Java tests/JavaExec | Yes |
 
-Một **Run configuration JRE/JDK** của IntelliJ còn là tầng thứ bảy khi bạn chọn chạy ứng dụng trực tiếp bằng IDEA, không qua Gradle `run`. Nó có thể khác JVM chạy trong `./gradlew run`.
+An IntelliJ **Run configuration JRE/JDK** forms a seventh layer when you choose to run the application directly with IDEA rather than through Gradle `run`. It can differ from the JVM used in `./gradlew run`.
 
-## 2. Đặt một chuẩn so sánh: terminal dùng Wrapper
+## 2. Establishing a Comparison Baseline: Terminal Using the Wrapper
 
-Trước khi chỉnh IDE, ở **root project** chạy:
+Before changing IDE settings, run at the **project root**:
 
 ~~~bash
 java -version
@@ -65,20 +65,20 @@ java -version
 .\gradlew.bat test
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `java -version`: JDK/JRE shell đang tìm trên `PATH`, **chưa chắc là Gradle Daemon JVM**.
-- `./gradlew --version`: Gradle version và thông tin Java dùng cho launcher/daemon tùy phiên bản. Ở Gradle mới, output có thể hiển thị **Launcher JVM** và **Daemon JVM** riêng.
-- `javaToolchains`: Gradle liệt kê JDKs nhận diện được và paths tương ứng, giúp kiểm tra JDK 17 có sẵn không.
-- `test`: chạy **Gradle Test task** với dependency graph và task configuration thật, chuẩn tốt để đối chiếu với IDE.
+- `java -version`: The JDK/JRE the shell finds on `PATH`, **not necessarily the Gradle Daemon JVM**.
+- `./gradlew --version`: Gradle version and Java info used for the launcher/daemon depending on version. In newer Gradle releases, output may display **Launcher JVM** and **Daemon JVM** separately.
+- `javaToolchains`: Gradle lists detected JDKs and their paths, helping verify whether JDK 17 is available.
+- `test`: runs the **Gradle Test task** with the real dependency graph and task configuration, an ideal baseline for comparing against the IDE.
 
-**Không dùng `gradle --version` thay `./gradlew --version`** nếu mục tiêu là kiểm tra version dự án đã pin. Lệnh `gradle` trên `PATH` có thể trỏ một Gradle installation khác hoàn toàn.
+**Do not use `gradle --version` instead of `./gradlew --version`** if the goal is to inspect the pinned project version. A `gradle` command on `PATH` may point to a completely different Gradle installation.
 
-Để giảm nhiễu khi so sánh, ghi nhận: Wrapper distribution URL, `JAVA_HOME` của terminal, JDK mà IDE Gradle JVM chọn, project `java.toolchain`, và runner hiện tại (`Gradle` hay `IntelliJ IDEA`).
+To reduce noise during comparison, record: the Wrapper distribution URL, terminal `JAVA_HOME`, the JDK selected by the IDE Gradle JVM, project `java.toolchain`, and the current runner (`Gradle` or `IntelliJ IDEA`).
 
-## 3. Gradle JVM KHÁC Java Toolchain
+## 3. Gradle JVM DIFFERS from Java Toolchain
 
-Ví dụ trong `build.gradle.kts`:
+For example, in `build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -92,23 +92,23 @@ java {
 }
 ~~~
 
-Gradle khi cấu hình Java tasks sẽ tìm Java 17 toolchain để compile/test/Javadoc theo plugin semantics. **Đây không phải lệnh buộc Gradle Daemon chạy bằng Java 17**. Nếu Daemon đang chạy JDK 21 nhưng Gradle hỗ trợ Java 21, `compileJava` vẫn có thể dùng `javac` JDK 17.
+When configuring Java tasks, Gradle will look for a Java 17 toolchain to compile/test/Javadoc according to plugin semantics. **This does not force the Gradle Daemon to run on Java 17.** If the Daemon is running on JDK 21 and Gradle supports Java 21, `compileJava` can still use `javac` from JDK 17.
 
-Ngược lại, nếu bạn chỉ thay **Gradle JVM** trong IDE thành JDK 17 mà **không khai báo Java toolchain**, project chưa có bảo đảm tất cả machines/CI sẽ compile và chạy tests bằng đúng JDK 17. Khi có nhiều Java installations, IDE/CLI khác nhau có thể tạo hành vi khác nhau.
+Conversely, if you only change the **Gradle JVM** in the IDE to JDK 17 **without declaring a Java toolchain**, the project has no guarantee that all machines and CI will compile and run tests with JDK 17. When multiple Java installations exist, different IDEs/CLIs can exhibit different behavior.
 
-### Quy tắc thực hành
+### Practical Rules
 
-- **Gradle JVM/Daemon JVM** phải tương thích **phiên bản Gradle Wrapper** và plugins chạy trong buildscript.
-- **Java toolchain** phải phù hợp target Java API/compiler/runtime mà dự án yêu cầu.
-- **IDE Project SDK** nên align với toolchain về code insight/language level khi khả thi, nhưng không thay thế cấu hình toolchain được version-control.
-- **IDE runner JRE** phải được chọn riêng nếu bạn cố tình chạy `main()`/JUnit **không qua Gradle**.
-- Nếu muốn phát hành bytecode dành cho Java cũ hơn JDK toolchain, dùng `options.release` để kiểm soát Java API/classfile thay vì chỉ `sourceCompatibility/targetCompatibility`.
+- **Gradle JVM/Daemon JVM** must be compatible with the **Gradle Wrapper version** and plugins running in the buildscript.
+- **Java toolchain** must match the target Java API/compiler/runtime required by the project.
+- **IDE Project SDK** should align with the toolchain for code insight and language level when practical, though it does not replace version-controlled toolchain configuration.
+- **IDE runner JRE** must be chosen explicitly if you intentionally run `main()`/JUnit **without Gradle**.
+- If you want to emit bytecode targeting an older Java version than the toolchain JDK, use `options.release` to control Java API/classfile compatibility rather than relying solely on `sourceCompatibility/targetCompatibility`.
 
-### Chú ý Gradle 9.x
+### Note on Gradle 9.x
 
-Gradle 9.0 trở lên yêu cầu **JVM 17+ cho Gradle Daemon**. Gradle Wrapper launcher và một số Tooling API clients có thể có runtime compatibility khác; xem [Gradle Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) theo chính phiên bản Wrapper. Không suy rằng “mới hơn luôn tốt hơn”: JDK vừa phát hành có thể chưa được bản Gradle cũ hỗ trợ để **chạy Daemon**, dù đã hỗ trợ làm **toolchain**.
+Gradle 9.0 and later require **JVM 17+ for the Gradle Daemon**. The Gradle Wrapper launcher and certain Tooling API clients may have different runtime compatibility; consult the [Gradle Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) for your exact Wrapper version. Do not assume "newer is always better": a newly released JDK might not yet be supported by an older Gradle version to **run the Daemon**, even if it is already supported as a **toolchain**.
 
-Ví dụ thực tế hợp lệ khi compatibility matrix cho phép:
+Valid real-world example when allowed by the compatibility matrix:
 
 ~~~text
 IDE Project SDK          = JDK 17
@@ -119,120 +119,120 @@ Test.javaLauncher        = JDK 17
 Application :run         = JDK 17
 ~~~
 
-Không phải tất cả các trường phải bằng nhau, nhưng cần **giải thích vì sao khác nhau** và kiểm thử cùng các phiên bản bạn hỗ trợ.
+Not every field must be equal, but you need to be able to **explain why they differ** and test against all supported versions.
 
-## 4. Chọn Gradle distribution: dùng Wrapper chứ không dùng IDE cài sẵn
+## 4. Choosing the Gradle Distribution: Use the Wrapper, Not the IDE Bundled Version
 
-Trong IntelliJ IDEA, mở:
+In IntelliJ IDEA, open:
 
 **Settings/Preferences → Build, Execution, Deployment → Build Tools → Gradle**.
 
-Ở phần **Distribution / Use Gradle from**, ưu tiên lựa chọn **Gradle Wrapper** hoặc **`gradle-wrapper.properties` file** (tên hiển thị tùy phiên bản). Điều này để IDE dùng version ghi trong:
+Under **Distribution / Use Gradle from**, prefer **Gradle Wrapper** or **`gradle-wrapper.properties` file** (the exact label varies by version). This instructs the IDE to use the version recorded in:
 
 ~~~text
 gradle/wrapper/gradle-wrapper.properties
 ~~~
 
-Một mẫu minh họa về nội dung thuộc tính:
+An illustrative property snippet:
 
 ~~~properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-9.9.0-bin.zip
 ~~~
 
-Đây là **mảnh properties minh họa**; không phải toàn bộ file được tạo bởi Wrapper. Các dòng chứa backslash trong URL là cách properties escape dấu hai chấm, không phải URL bắt đầu bằng `https\://` ở trình duyệt. Khi bootstrap project mới, dùng Gradle `wrapper` task tạo files đúng chuẩn thay vì tự viết JAR/sha.
+This is an **illustrative properties fragment**, not the full file generated by the Wrapper. The backslash in the URL is properties escaping for the colon, not a URL starting with `https\://` in a browser. When bootstrapping a new project, use the Gradle `wrapper` task to generate proper files instead of writing the JAR/sha manually.
 
-Nếu dùng **Specified location** trong IDE, nó có thể dùng một Gradle khác với Wrapper của repository, gây sai API/plugin compatibility. Chỉ dùng lựa chọn này khi có lý do được tài liệu hóa (ví dụ thử upgrade/điều tra).
+Using **Specified location** in the IDE may use a different Gradle version than the repository Wrapper, causing API or plugin compatibility mismatches. Only use that option for documented reasons (such as testing an upgrade or investigating an issue).
 
-### Kiểm tra phiên bản trong IDE
+### Checking the Version Inside the IDE
 
-Trong IntelliJ IDEA:
-1. Mở Gradle tool window, chọn project đúng.
-2. Chạy task `help` hoặc `--version` qua Gradle run configuration/IDE Gradle terminal phù hợp.
-3. So với `./gradlew --version` từ terminal tại cùng root.
-4. Nếu lệch, kiểm tra linked project và **Distribution**, không vội sửa `JAVA_HOME`.
+In IntelliJ IDEA:
+1. Open the Gradle tool window and select the right project.
+2. Run the `help` task or `--version` via an appropriate Gradle run configuration or IDE Gradle terminal.
+3. Compare with `./gradlew --version` from a terminal at the same root.
+4. If they diverge, check the linked project and **Distribution** before rushing to edit `JAVA_HOME`.
 
-**Đổi Wrapper version ≠ đổi Gradle JVM.** Một cái là Gradle engine, cái kia là Java runtime để chạy Gradle.
+**Changing the Wrapper version ≠ changing the Gradle JVM.** One is the Gradle engine; the other is the Java runtime running Gradle.
 
-## 5. Cấu hình Gradle JVM trong IntelliJ IDEA
+## 5. Configuring the Gradle JVM in IntelliJ IDEA
 
-Theo tài liệu JetBrains, vào:
+Per JetBrains documentation, go to:
 
 **Settings/Preferences → Build, Execution, Deployment → Build Tools → Gradle**.
 
-Với **Gradle projects** có nhiều linked builds, chọn đúng project trước. Tìm trường **Gradle JVM** (hoặc Gradle JVM Criteria khi Daemon JVM toolchain support được bật).
+For **Gradle projects** with multiple linked builds, select the target project first. Locate **Gradle JVM** (or Gradle JVM Criteria when Daemon JVM toolchain support is enabled).
 
-Chọn JDK đang cài phù hợp với Gradle Wrapper; ví dụ JDK 17 để dễ đồng nhất với dự án Java 17, hoặc JDK 21 nếu Gradle version và plugins hỗ trợ và tổ chức đã chọn chuẩn JDK 21 cho build process.
+Select an installed JDK compatible with the Gradle Wrapper; for example, JDK 17 to align cleanly with a Java 17 project, or JDK 21 if the Gradle version and plugins support it and the organization has standardized on JDK 21 for the build process.
 
-Sau khi đổi:
-1. Apply/OK.
-2. **Reload/Sync Gradle Project** từ Gradle tool window.
-3. Chạy một task nhẹ, như `help` hoặc diagnostic `showGradleRuntime` trong ví dụ.
-4. Quan sát Gradle version/JVM trên console và so CLI.
+After changing it:
+1. Click Apply/OK.
+2. **Reload/Sync Gradle Project** from the Gradle tool window.
+3. Run a lightweight task, such as `help` or the diagnostic `showGradleRuntime` in our example.
+4. Observe the Gradle version/JVM in the console and compare with the CLI.
 
-**Không cho rằng IDE Project SDK = Gradle JVM** trong mọi trường hợp. JetBrains có thể dùng Project SDK làm giá trị mặc định, nhưng người dùng/Gradle JVM criteria/build properties có thể override.
+**Do not assume IDE Project SDK = Gradle JVM** in all cases. JetBrains may default to the Project SDK, but user settings, Gradle JVM criteria, or build properties can override it.
 
-### IDE Project SDK nằm ở đâu?
+### Where Is the IDE Project SDK?
 
-Thường trong **File → Project Structure → Project → SDK**. Đây là lựa chọn cho code insight và IDE project model, và có thể ảnh hưởng direct IDEA compile/run. Khi Gradle build script khai báo Java toolchain, source/target model sẽ được IDE import theo Gradle; đừng sửa IDE language level thủ công rồi tưởng đã thay đổi compiler Gradle ở CI.
+Typically under **File → Project Structure → Project → SDK**. This controls code insight and the IDE project model, and can affect direct IDEA compilation/execution. When a Gradle build script declares a Java toolchain, the source/target model is imported by the IDE from Gradle; do not edit the IDE language level manually and assume you changed the Gradle compiler in CI.
 
-### Ưu tiên xem trong settings khi chọn JVM
+### What to Check in Settings When Selecting a JVM
 
-Ở phiên bản JetBrains hiện tại, **Gradle JVM** là lựa chọn cho JVM dùng khi IDE import và chạy tasks. **Gradle JVM Criteria** hiện khi Daemon JVM toolchain support được bật. Ngoài ra Gradle có tiêu chí daemon riêng ở `gradle/gradle-daemon-jvm.properties`. Khi cả hai cơ chế tồn tại, đừng tự suy ra chỉ từ một dropdown rằng Daemon chắc chắn chạy JVM đó; hãy quan sát actual output/daemon JVM và đọc quy tắc Gradle/IDE phiên bản đang dùng.
+In current JetBrains versions, **Gradle JVM** selects the JVM used when the IDE imports and runs tasks. **Gradle JVM Criteria** appears when Daemon JVM toolchain support is enabled. Additionally, Gradle has its own daemon criteria in `gradle/gradle-daemon-jvm.properties`. When both mechanisms exist, do not infer solely from one dropdown which JVM the Daemon will actually run; observe the actual output/daemon JVM and read the rules for your active Gradle and IDE versions.
 
-## 6. Daemon JVM selection: `JAVA_HOME`, `org.gradle.java.home` và criteria
+## 6. Daemon JVM Selection: `JAVA_HOME`, `org.gradle.java.home`, and Criteria
 
-Không có Daemon JVM criteria riêng, Gradle thường dùng JVM từ launcher/shell hoặc thiết lập explicit như:
+Without specific Daemon JVM criteria, Gradle typically uses the JVM from the launcher/shell or an explicit setting such as:
 
 ~~~properties
-# gradle.properties (mảnh, máy cục bộ):
+# gradle.properties (fragment, local machine):
 org.gradle.java.home=/absolute/path/to/jdk-17
 ~~~
 
-**Không commit đường dẫn tuyệt đối phụ thuộc máy** (`C:\Program Files\...` hay `/Users/...`) vào shared project `gradle.properties`. Nó có thể khiến CI/đồng đội lỗi dù JDK đã được cài ở path khác.
+**Do not commit machine-dependent absolute paths** (`C:\Program Files\...` or `/Users/...`) into a shared project `gradle.properties`. It can break CI or teammates' builds even when the JDK is installed at another path.
 
-Ở Gradle mới, Daemon JVM criteria có thể được tạo bằng:
+In modern Gradle, Daemon JVM criteria can be generated with:
 
 ~~~bash
 ./gradlew updateDaemonJvm --jvm-version=17
 ~~~
 
-Lệnh tạo/cập nhật:
+This command creates or updates:
 
 ~~~text
 gradle/gradle-daemon-jvm.properties
 ~~~
 
-với JVM version criteria và có thể có vendor/URL metadata. **Nếu file criteria đã được cung cấp**, Gradle tài liệu hóa rằng daemon criteria **ưu tiên hơn `JAVA_HOME` và `org.gradle.java.home`** để chọn Daemon. Bạn có thể commit file này theo project khi đã thống nhất và cấu hình provisioning/availability hợp lý. Nếu JDK không có sẵn và auto-provisioning chưa được cấu hình, lệnh build có thể fail thay vì tự tải.
+with JVM version criteria and optionally vendor/URL metadata. **When the criteria file is provided**, Gradle documents that daemon criteria **take precedence over `JAVA_HOME` and `org.gradle.java.home`** for selecting the Daemon. You can commit this file per project once agreed upon with appropriate provisioning/availability configured. If the JDK is unavailable and auto-provisioning is not configured, the build will fail rather than downloading it automatically.
 
-Để kiểm tra **Daemon thực sự dùng Java nào**:
+To check **which Java the Daemon actually uses**:
 
 ~~~bash
 ./gradlew --version
 ./gradlew showGradleRuntime
 ~~~
 
-Lệnh thứ hai chỉ chạy được khi bạn đã thêm diagnostic task ở phần ví dụ. Đừng dựa vào `java -version` ngoài terminal như nguồn duy nhất.
+The second command only works once you add the diagnostic task shown in the example section. Do not rely on `java -version` in the terminal as the sole source of truth.
 
-### Gradle client và Gradle daemon
+### Gradle Client and Gradle Daemon
 
-Gradle client là process do Wrapper/Tooling API khởi động; Gradle Daemon là process chạy build scripts/tasks và tái dùng state giữa invocations. Gradle có thể giữ **nhiều Daemons** nếu yêu cầu Java version/JVM args khác nhau. Vì vậy thấy nhiều Java processes không tự chứng minh có leak.
+The Gradle client is the process launched by the Wrapper or Tooling API; the Gradle Daemon is the process executing build scripts and tasks and reusing state across invocations. Gradle can keep **multiple Daemons** running if different Java versions or JVM arguments are requested. Therefore, seeing multiple Java processes does not by itself prove a leak.
 
-Thử:
+Try:
 
 ~~~bash
 ./gradlew --status
 ./gradlew --stop
 ~~~
 
-`--status` xem Daemons; `--stop` dừng daemons do phiên bản Gradle tương ứng quản lý, phù hợp khi điều tra daemon stale, nhưng **không phải bước đầu bắt buộc mỗi khi IDE Gradle Sync lỗi**. Dừng Daemon không sửa configuration sai và có thể làm lần build sau chậm hơn.
+`--status` inspects Daemons; `--stop` stops daemons managed by that Gradle version, which is useful when investigating a stale daemon, but **is not a mandatory first step every time IDE Gradle Sync fails**. Stopping the Daemon does not fix an invalid configuration and may make the next build slower.
 
-## 7. Ví dụ hoàn chỉnh: Java 17 + JUnit + Gradle Test task
+## 7. Complete Example: Java 17 + JUnit + Gradle Test Task
 
-Mục tiêu của ví dụ là có **một dự án tự chạy được**, và một test thể hiện sự khác biệt giữa:
-- Chạy `Gradle Test task`: áp dụng `tasks.test.systemProperty`.
-- Chạy **IntelliJ IDEA JUnit runner**: có thể không áp dụng system properties/filters/fork options của Gradle `Test` task khi IDE runner tự khởi động JVM.
+The goal of this example is to have **a self-contained runnable project** and a test demonstrating the difference between:
+- Running the `Gradle Test task`: applies `tasks.test.systemProperty`.
+- Running the **IntelliJ IDEA JUnit runner**: may not apply system properties, filters, or fork options of the Gradle `Test` task when the IDE runner launches the JVM itself.
 
-### 7.1. Cây thư mục
+### 7.1. Directory Tree
 
 ~~~text
 ide-gradle-jvm-demo/
@@ -253,7 +253,7 @@ ide-gradle-jvm-demo/
         └── GradleTestPolicyTest.java
 ~~~
 
-Yêu cầu: Gradle Wrapper tương thích Java 17 và JDK 17 đã cài/được toolchain provisioning. Maven Central cần truy cập để tải JUnit lần đầu. Cấu trúc package/path phải đúng, không bỏ Wrapper JAR khỏi VCS.
+Requirements: a Java 17-compatible Gradle Wrapper and JDK 17 installed or provided via toolchain provisioning. Maven Central access is needed to download JUnit on the first run. Package/path structure must match, and do not omit the Wrapper JAR from VCS.
 
 ### 7.2. `settings.gradle.kts`
 
@@ -261,7 +261,7 @@ Yêu cầu: Gradle Wrapper tương thích Java 17 và JDK 17 đã cài/được 
 rootProject.name = "ide-gradle-jvm-demo"
 ~~~
 
-### 7.3. `build.gradle.kts` — đầy đủ
+### 7.3. `build.gradle.kts` — Complete
 
 ~~~kotlin
 plugins {
@@ -294,7 +294,7 @@ application {
 tasks.test {
     useJUnitPlatform()
 
-    // Chính Gradle Test task truyền VM property vào forked test JVM.
+    // The Gradle Test task itself passes this VM property to the forked test JVM.
     systemProperty("demo.test.mode", "gradle-runner")
 
     testLogging {
@@ -302,7 +302,7 @@ tasks.test {
     }
 }
 
-// Diagnostic task: cố ý không cacheable, chỉ in Daemon runtime.
+// Diagnostic task: intentionally non-cacheable, prints only Daemon runtime.
 tasks.register("showGradleRuntime") {
     doLast {
         println("Daemon Java feature: " + Runtime.version().feature())
@@ -311,15 +311,15 @@ tasks.register("showGradleRuntime") {
 }
 ~~~
 
-**Giải thích các lựa chọn:**
+**Explanation of choices:**
 
-- `application` tạo Java plugin và `run` task để khởi chạy main class.
-- Java toolchain yêu cầu JDK 17 cho Java tasks. Nếu IDE Gradle JVM/Daemon khác JDK17 nhưng Gradle hỗ trợ, Java compiler/test worker vẫn theo toolchain khi build được cấu hình đúng.
-- JUnit BOM pin version các artifacts cùng nền tảng; `junit-jupiter` và `junit-platform-launcher` đủ để Gradle phát hiện/chạy JUnit 5 tests.
-- `useJUnitPlatform()` là cấu hình thuộc **Gradle Test task**.
-- `systemProperty("demo.test.mode", "gradle-runner")` chỉ định **Java system property trong test worker JVM** do Gradle khởi tạo, không nhất thiết có trong JVM của IDEA JUnit runner.
-- `testLogging` chỉ làm console hiển thị pass/fail/skipped events; không thay assertion.
-- `showGradleRuntime` in thông tin **Gradle Daemon JVM**, không phải Java toolchain. Task này không có output file nên là diagnostic task chạy khi gọi, không nên cố cache nó.
+- `application` applies the Java plugin and provides the `run` task to launch the main class.
+- The Java toolchain requires JDK 17 for Java tasks. Even if the IDE Gradle JVM/Daemon differs from JDK 17 (while supported by Gradle), the Java compiler and test worker still follow the toolchain when the build is configured properly.
+- The JUnit BOM pins versions across artifacts of the platform; `junit-jupiter` and `junit-platform-launcher` are sufficient for Gradle to discover and run JUnit 5 tests.
+- `useJUnitPlatform()` is a configuration belonging to the **Gradle Test task**.
+- `systemProperty("demo.test.mode", "gradle-runner")` specifies a **Java system property in the test worker JVM** launched by Gradle, which is not necessarily present in the IDEA JUnit runner's JVM.
+- `testLogging` only displays pass/fail/skipped events in the console; it does not alter assertions.
+- `showGradleRuntime` prints information about the **Gradle Daemon JVM**, not the Java toolchain. This task has no output file, so it is a diagnostic task that runs when invoked and should not be made cacheable.
 
 ### 7.4. `src/main/java/demo/app/Calculator.java`
 
@@ -397,9 +397,9 @@ public final class GradleTestPolicyTest {
 }
 ~~~
 
-Bài test này là một **thử nghiệm có chủ đích**: nó yêu cầu property do **Gradle Test task** cung cấp. Trong lệnh Gradle CLI và IDE khi `Run tests using: Gradle`, property được truyền vào test worker. Nếu IDE chạy JUnit trực tiếp mà không truyền `-Ddemo.test.mode=gradle-runner`, test này có thể fail. Đó **không phải bug Java code**, mà là hai runner có contract khác nhau. Bạn có thể cấu hình VM options tương đương cho IDEA runner, nhưng với dự án phụ thuộc vào nhiều Gradle-specific test settings, dùng Gradle runner thường an toàn hơn.
+This test is an **intentional experiment**: it expects a property supplied by the **Gradle Test task**. In Gradle CLI runs and in the IDE with `Run tests using: Gradle`, the property is passed into the test worker. If the IDE runs JUnit directly without passing `-Ddemo.test.mode=gradle-runner`, this test will fail. That is **not a Java code bug**, but a difference in contract between the two runners. You can configure equivalent VM options on the IDEA runner, though for projects relying heavily on Gradle-specific test settings, using the Gradle runner is generally safer.
 
-### 7.8. Chạy bằng Gradle CLI
+### 7.8. Running via Gradle CLI
 
 Bash:
 
@@ -417,13 +417,13 @@ PowerShell:
 .\gradlew.bat showGradleRuntime --quiet
 ~~~
 
-**Stdout của Java Main**:
+**Java Main stdout**:
 
 ~~~text
 2 + 3 = 5
 ~~~
 
-Với Gradle `test`, **ba tests** trong hai classes phải PASS, với điều kiện dependency resolution/JDK thành công. Output console có thể hiển thị:
+With Gradle `test`, **three tests** across two classes should PASS, assuming dependency resolution and JDK setup succeed. Console output may show:
 
 ~~~text
 CalculatorTest > addsTwoIntegers() PASSED
@@ -431,16 +431,16 @@ CalculatorTest > addsNegativeInteger() PASSED
 GradleTestPolicyTest > receivesGradleTestConfiguration() PASSED
 ~~~
 
-Đây là **dạng test logging minh họa**, thứ tự và formatting do Gradle/JUnit phiên bản chọn; không so sánh các dòng log byte-for-byte. `showGradleRuntime` in:
+This is an **illustrative test logging format**; ordering and formatting depend on the Gradle/JUnit version, so do not compare log lines byte-for-byte. `showGradleRuntime` prints:
 
 ~~~text
 Daemon Java feature: <actual integer>
 Daemon Java home: <actual JDK path>
 ~~~
 
-Hai dòng này **chỉ là mẫu có phần biến đổi**, không phải stdout cố định: feature có thể là 17, 21 hoặc một version được Gradle hỗ trợ; Java home là path máy đang dùng. Không bịa một đường dẫn Windows/macOS/CI cụ thể.
+These two lines are **patterns with variable parts**, not fixed stdout: feature may be 17, 21, or another Gradle-supported version; Java home is the path used on your machine. Do not fabricate a specific Windows/macOS/CI path.
 
-### 7.9. Chạy một test class hoặc method
+### 7.9. Running a Single Test Class or Method
 
 ~~~bash
 ./gradlew test --tests "demo.app.CalculatorTest"
@@ -448,19 +448,19 @@ Hai dòng này **chỉ là mẫu có phần biến đổi**, không phải stdou
 ./gradlew test --tests "*GradleTestPolicyTest"
 ~~~
 
-Đây là Gradle **test filtering**, không phải shell invocation của IntelliJ IDEA. Khi chạy một method qua gutter với **Gradle runner**, IDE thường tạo một Gradle test run configuration tương đương với filter phù hợp.
+This is Gradle **test filtering**, not an IntelliJ IDEA shell invocation. When running a method via the gutter with the **Gradle runner**, the IDE typically creates an equivalent Gradle test run configuration with the corresponding filter.
 
-Gradle cũng có:
+Gradle also provides:
 
 ~~~bash
 ./gradlew test --rerun-tasks
 ~~~
 
-để ép thực thi tasks và bỏ up-to-date checks; dùng khi điều tra, không áp dụng mọi lần chạy vì làm mất incremental optimization. Từ Gradle 9.9, filtering đã được cải tiến cho JUnit Platform tests có cấu trúc đặc biệt, nhưng vẫn nên kiểm chứng test list/rerun theo framework bạn dùng.
+to force tasks to execute and bypass up-to-date checks; use it during investigation, not on every run, since it defeats incremental optimization. As of Gradle 9.9, filtering has been improved for JUnit Platform tests with special structures, though you should still verify test listing/reruns for your specific framework.
 
-### 7.10. Reports và cache outcomes
+### 7.10. Reports and Cache Outcomes
 
-Sau `test`:
+After `test`:
 
 ~~~text
 build/reports/tests/test/index.html
@@ -468,250 +468,250 @@ build/test-results/test/TEST-demo.app.CalculatorTest.xml
 build/test-results/test/TEST-demo.app.GradleTestPolicyTest.xml
 ~~~
 
-Đây là **đường dẫn Gradle Test task dự kiến**. IDEA JUnit runner có cửa sổ test UI và có thể có result files riêng; nó **không mặc nhiên** ghi đúng vào `build/test-results/test` theo Gradle Test task contract.
+These are the **expected Gradle Test task paths**. The IDEA JUnit runner has its own test UI and may produce separate result files; it does **not automatically** write to `build/test-results/test` per the Gradle Test task contract.
 
-Với lần chạy thứ hai không đổi:
+On a second unchanged run:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-`test` có thể `UP-TO-DATE` hoặc `FROM-CACHE` (nếu cache phù hợp), nên nó **không nhất thiết rerun test methods**. Nhưng khi nhấp gutter “Run test” trong IntelliJ và dùng Gradle runner, IDE có tính năng **Run as test** để yêu cầu test run lại mặc dù Gradle task có thể otherwise up-to-date. Đừng nhầm một test task skipped với “IDE không phát hiện test”.
+`test` may report `UP-TO-DATE` or `FROM-CACHE` (if caching applies), so it **does not necessarily re-execute test methods**. However, when clicking the gutter "Run test" icon in IntelliJ using the Gradle runner, the IDE has a **Run as test** feature to request that the test run again even though the Gradle task would otherwise be up-to-date. Do not confuse a skipped test task with "the IDE did not discover tests".
 
-## 8. Import dự án trong IntelliJ IDEA đúng cách
+## 8. Importing the Project Properly in IntelliJ IDEA
 
-Để IDE nhận **Gradle model**:
+For the IDE to pick up the **Gradle model**:
 
-1. Chọn **File → Open** và trỏ tới thư mục chứa `settings.gradle.kts` (hoặc chọn file build script/Gradle project hợp lệ).
-2. Chấp nhận **Load/Import as Gradle Project** khi IDE hỏi. Với untrusted project, chỉ bật execution sau khi xem nguồn build scripts, vì Gradle scripts/plugins là mã thực thi.
-3. Mở **Gradle tool window**; kiểm tra thấy root project `ide-gradle-jvm-demo` và các tasks.
-4. Mở Gradle settings, chọn **Distribution = Wrapper** và **Gradle JVM** phù hợp.
-5. Mở **File → Project Structure** để kiểm tra Project SDK/Module SDK và language level được import.
-6. **Sync/Reload Gradle Project** khi `settings.gradle.kts`, `build.gradle.kts` hoặc version catalog thay đổi.
-7. Chạy `:test` và `:run` trực tiếp từ Gradle tool window làm baseline trước khi chuyển sang gutter tests.
+1. Choose **File → Open** and point to the directory containing `settings.gradle.kts` (or select a valid build script/Gradle project).
+2. Accept **Load/Import as Gradle Project** when prompted by the IDE. For an untrusted project, only enable execution after inspecting build scripts, since Gradle scripts and plugins are executable code.
+3. Open the **Gradle tool window**; verify the root project `ide-gradle-jvm-demo` and its tasks are listed.
+4. Open Gradle settings and choose **Distribution = Wrapper** and an appropriate **Gradle JVM**.
+5. Open **File → Project Structure** to inspect the imported Project SDK/Module SDK and language level.
+6. **Sync/Reload Gradle Project** whenever `settings.gradle.kts`, `build.gradle.kts`, or the version catalog changes.
+7. Run `:test` and `:run` directly from the Gradle tool window as a baseline before switching to gutter tests.
 
-**IntelliJ “Sync Gradle Project” không phải `./gradlew build`**. Sync import lại project structure/dependencies/source sets/task models; nó có thể đánh giá scripts và resolve dependencies, nhưng không hứa compile/test tất cả source. Muốn full verification, gọi Gradle `build`/`test` task.
+**IntelliJ "Sync Gradle Project" is not `./gradlew build`.** Sync re-imports the project structure, dependencies, source sets, and task models; it may evaluate scripts and resolve dependencies, but it does not promise to compile or test all sources. For full verification, invoke the Gradle `build`/`test` task.
 
-### Không sửa IDE model thay cho Gradle scripts
+### Do Not Edit the IDE Model Instead of Gradle Scripts
 
-Một lỗi phổ biến: thêm một library thủ công vào **Project Structure → Libraries** để editor hết đỏ, nhưng `./gradlew test` và CI vẫn fail vì dependency không nằm trong `dependencies { }`. Hoặc sửa IDE source root nhưng không khai báo `sourceSets`/generated sources, khiến CI không compile được.
+A common mistake is manually adding a library under **Project Structure → Libraries** to clear red highlights in the editor, while `./gradlew test` and CI continue to fail because the dependency is missing from `dependencies { }`. Or editing an IDE source root without declaring `sourceSets`/generated sources, causing CI compilation to fail.
 
-**Source of truth** cho source sets, dependencies, test settings, compiler flags và toolchains phải là Gradle build logic version-controlled. IDE import/sync để phản ánh, không thay thế nó.
+The **source of truth** for source sets, dependencies, test settings, compiler flags, and toolchains must be version-controlled Gradle build logic. IDE import/sync reflects it rather than replacing it.
 
-## 9. Hai lựa chọn khác nhau: Build và Test trong IntelliJ
+## 9. Two Separate Settings: Building and Testing in IntelliJ
 
-Trong **Settings/Preferences → Build, Execution, Deployment → Build Tools → Gradle**, IntelliJ có hai lựa chọn độc lập cho linked project:
+In **Settings/Preferences → Build, Execution, Deployment → Build Tools → Gradle**, IntelliJ offers two independent choices for a linked project:
 
-1. **Build and run using:** `Gradle` hoặc `IntelliJ IDEA`.
-2. **Run tests using:** `Gradle`, `IntelliJ IDEA` hoặc `Choose per test` (tùy phiên bản).
+1. **Build and run using:** `Gradle` or `IntelliJ IDEA`.
+2. **Run tests using:** `Gradle`, `IntelliJ IDEA`, or `Choose per test` (depending on version).
 
-Chúng không phải một công tắc duy nhất. Đổi builder sang IDEA **không tự động bắt buộc** đổi test runner sang IDEA; JetBrains tài liệu hóa rằng `Run tests using` vẫn có thể lựa chọn riêng.
+These are not a single switch. Switching the builder to IDEA **does not automatically force** the test runner to IDEA; JetBrains documents that `Run tests using` remains independently configurable.
 
-| Build and run using | Run tests using | Điểm mạnh | Rủi ro/điều cần kiểm tra |
+| Build and run using | Run tests using | Strengths | Risks / What to Check |
 | --- | --- | --- | --- |
-| **Gradle** | **Gradle** | Gần nhất với CI và CLI; giữ Gradle task graph, codegen, test flags, reports | Có thể cần Gradle configuration/daemon overhead |
-| **IntelliJ IDEA** | **IntelliJ IDEA** | Có thể phản hồi nhanh khi chạy/debug từng test Java thuần | Bỏ qua một số Gradle build/test task configuration và transforms |
-| **Gradle** | **IntelliJ IDEA** | Build theo Gradle nhưng chạy JUnit trực tiếp | Test worker options/system properties/filter của Gradle có thể không được áp dụng |
-| **IntelliJ IDEA** | **Gradle** | Editor/build local nhanh nhưng tests theo Gradle | Compiler/build outputs của hai hệ thống có thể khác; nên kiểm tra generated sources |
-| **Gradle** | **Choose per test** | Cho phép chọn test runner cho từng test | IDE có thể nhớ runner riêng từng test, khó so kết quả nếu không ghi nhận |
+| **Gradle** | **Gradle** | Closest to CI and CLI; preserves Gradle task graph, codegen, test flags, and reports | May incur Gradle configuration/daemon overhead |
+| **IntelliJ IDEA** | **IntelliJ IDEA** | Fast feedback when running/debugging pure Java unit tests | Bypasses some Gradle build/test task configuration and transforms |
+| **Gradle** | **IntelliJ IDEA** | Builds via Gradle but runs JUnit directly | Gradle test worker options, system properties, and filters may not be applied |
+| **IntelliJ IDEA** | **Gradle** | Fast local editor/build but tests run via Gradle | Compiler/build outputs of the two systems can differ; verify generated sources |
+| **Gradle** | **Choose per test** | Allows selecting the test runner per test | The IDE can remember a specific runner per test, making comparisons tricky if untracked |
 
-**Khuyến nghị mặc định cho dự án lớn có codegen, annotation processors, test flags, custom test suites hoặc CI quan trọng:** `Build and run using: Gradle` và `Run tests using: Gradle`. Với Java thuần nhỏ, IDEA builder/runner có thể tiện khi debug nhanh, nhưng chạy lại `./gradlew test`/`build` trước commit hoặc khi có divergence.
+**Default recommendation for large projects with codegen, annotation processors, test flags, custom test suites, or strict CI parity:** `Build and run using: Gradle` and `Run tests using: Gradle`. For small pure-Java projects, the IDEA builder/runner can be convenient for rapid debugging, but re-run `./gradlew test`/`build` before committing or when divergence appears.
 
-## 10. “Build Project” không nhất thiết tương đương Gradle `build`
+## 10. "Build Project" Is Not Necessarily Equivalent to Gradle `build`
 
-Trong IntelliJ, **Build → Build Project** (thường `Ctrl+F9` trên Windows/Linux) nhằm compile project. Khi chọn delegated Gradle, JetBrains mô tả hành vi thường chỉ yêu cầu các tasks như `classes` và `testClasses`, **không tương đương full Gradle `build`** vốn bao gồm kiểm thử/packaging theo lifecycle plugin.
+In IntelliJ, **Build → Build Project** (commonly `Ctrl+F9` on Windows/Linux) is intended to compile the project. When delegated to Gradle, JetBrains describes its behavior as typically invoking tasks such as `classes` and `testClasses`, **which is not equivalent to a full Gradle `build`** that includes verification and packaging per lifecycle plugins.
 
-Ví dụ với demo:
+For example, in our demo:
 
 ~~~text
 Build → Build Project
-  -> compile classes / test classes (tùy source sets & settings)
+  -> compile classes / test classes (depending on source sets & settings)
 
 Gradle tool window → Tasks → build → build
   -> check + assemble lifecycle
-  -> test task, jar/distribution tasks theo plugin wiring
+  -> test task, jar/distribution tasks per plugin wiring
 ~~~
 
-Nếu muốn **đảm bảo tests chạy**, gọi `:test` từ Gradle tool window hoặc terminal. Nếu muốn **artifact distribution**, gọi `:distZip`; một lần `Build Project` không hứa ZIP được tạo.
+To **ensure tests run**, invoke `:test` from the Gradle tool window or terminal. To **produce the distribution artifact**, invoke `:distZip`; a `Build Project` run does not guarantee a ZIP is created.
 
-**IDE build success ≠ CI build success** khi hai cơ chế chọn tasks khác nhau. Luôn ghi lại đúng task name bạn đã chạy.
+**IDE build success ≠ CI build success** when the two mechanisms select different tasks. Always record the exact task name you ran.
 
-## 11. Khi nào chọn IntelliJ IDEA compiler thay Gradle?
+## 11. When to Choose the IntelliJ IDEA Compiler Over Gradle?
 
-IntelliJ IDEA có incremental compilation, đôi khi nhanh khi chỉ sửa vài Java source files. Điều này tiện cho vòng edit–run–debug ngắn khi Gradle build graph phức tạp. Nhưng JetBrains cũng cảnh báo IDEA compiler không hỗ trợ đầy đủ mọi xử lý của Gradle project.
+IntelliJ IDEA has incremental compilation, which can be faster when editing just a few Java source files. This is convenient for tight edit–run–debug loops when the Gradle build graph is complex. However, JetBrains also warns that the IDEA compiler does not fully support every processing step of a Gradle project.
 
-Đặc biệt dễ khác nhau khi:
-- Generated Java sources từ OpenAPI/Protobuf/annotation processing/plugin-specific tasks.
-- Custom bytecode weaving, resource filtering hoặc packaging.
-- Toolchains/compiler args/`--release`/module path khác IDE defaults.
-- Gradle custom source sets hoặc feature variants.
-- Kotlin Symbol Processing, mixed language build hoặc plugins cần setup trước compile.
-- Test resources được tạo bởi Gradle tasks, Test workers cần system properties/environment/working directory.
-- Build uses complex dependency resolution/variant-aware selection.
+Differences are especially likely with:
+- Generated Java sources from OpenAPI/Protobuf/annotation processing/plugin-specific tasks.
+- Custom bytecode weaving, resource filtering, or packaging.
+- Toolchains, compiler args, `--release`, or module path differing from IDE defaults.
+- Custom Gradle source sets or feature variants.
+- Kotlin Symbol Processing, mixed-language builds, or plugins requiring pre-compile setup.
+- Test resources generated by Gradle tasks, or Test workers needing system properties, environment variables, or working directory.
+- Builds using complex dependency resolution or variant-aware selection.
 
-**Cách kiểm chứng:** chạy cùng một class/test bằng hai runner, so command line JVM, classpath, generated resources, system properties, Gradle test report và actual output. Nếu kết quả khác, đừng cố bắt CI giống IDE một cách thủ công; hãy sửa Gradle model và chọn Gradle delegation khi cần fidelity.
+**How to verify:** run the same class or test with both runners and compare the JVM command line, classpath, generated resources, system properties, Gradle test report, and actual output. If results differ, do not try to force CI to match the IDE manually; fix the Gradle model and choose Gradle delegation when fidelity is required.
 
-## 12. “Run tests using: Gradle” hoạt động thế nào?
+## 12. How Does "Run tests using: Gradle" Work?
 
-Khi người dùng nhấp **Run/Debug Test** ở gutter/context menu, IDE tạo/ dùng một **Gradle Test run configuration** (hoặc JUnit config nếu đang chọn IDEA runner).
+When the user clicks **Run/Debug Test** in the gutter or context menu, the IDE creates or uses a **Gradle Test run configuration** (or a JUnit config if the IDEA runner is selected).
 
-Với Gradle runner:
-- Gradle vẫn xử lý test task/source set/classpath.
-- `tasks.test { useJUnitPlatform(); systemProperty(...); jvmArgs(...); environment(...); maxParallelForks; filter ... }` được áp dụng theo Task contract.
-- Test reports trong `build/reports/tests` và `build/test-results` được Gradle tạo khi task chạy.
-- Gradle caching/up-to-date mechanisms có thể hoạt động.
-- IDE có thể hiển thị test tree, debug, rerun failed tests và reports.
+With the Gradle runner:
+- Gradle still handles the test task, source set, and classpath.
+- `tasks.test { useJUnitPlatform(); systemProperty(...); jvmArgs(...); environment(...); maxParallelForks; filter ... }` is applied per the Task contract.
+- Test reports under `build/reports/tests` and `build/test-results` are generated by Gradle when the task runs.
+- Gradle caching and up-to-date mechanisms can operate.
+- The IDE can render the test tree, attach the debugger, rerun failed tests, and show reports.
 
-Tài liệu JetBrains lưu ý **Run as test** trong Gradle run configuration: khi test được trigger từ gutter, nó thường được đặt để **chạy lại test tasks dù chúng otherwise up-to-date** và hiển thị test results trong Run tool window. Trong khi bấm một Gradle task không có Run-as-test option có thể cho thấy `UP-TO-DATE` và không có lần chạy assertion mới.
+JetBrains documentation notes **Run as test** in Gradle run configurations: when a test is triggered from the gutter, it is typically configured to **re-run test tasks even if they are otherwise up-to-date** and show test results in the Run tool window. In contrast, clicking a Gradle task without the Run-as-test option may show `UP-TO-DATE` without executing new assertions.
 
-Đừng kết luận “Gradle runner luôn chậm”: Gradle có daemon, configuration cache, build cache và task-level incremental optimizations. Đo thời gian **cold vs warm** trên project của bạn.
+Do not conclude "the Gradle runner is always slow": Gradle has the daemon, configuration cache, build cache, and task-level incremental optimizations. Measure **cold vs. warm** timings on your own project.
 
-## 13. “Run tests using: IntelliJ IDEA” có gì khác?
+## 13. How Does "Run tests using: IntelliJ IDEA" Differ?
 
-Khi IDE dùng JUnit runner riêng:
-- IDE trực tiếp khởi động JUnit JVM/classpath từ project model/run configuration của nó.
-- Các IntelliJ **VM options**, environment variables, working directory, JRE/test runner options có hiệu lực.
-- Gradle `Test` task actions, `systemProperty`, `filter`, `maxParallelForks` và các custom dependencies **không mặc nhiên** được thực thi giống chạy task Gradle.
-- Một test class nhỏ có thể chạy rất nhanh và debug trực tiếp, hữu ích khi chỉ xử lý một bug trong code thuần Java.
+When the IDE uses its own JUnit runner:
+- The IDE directly launches the JUnit JVM and classpath from its project model and run configuration.
+- IntelliJ **VM options**, environment variables, working directory, and JRE/test runner options take effect.
+- Gradle `Test` task actions, `systemProperty`, `filter`, `maxParallelForks`, and custom dependencies **are not automatically** executed as they would be in the Gradle task.
+- A small test class can start very quickly and debug directly, which is helpful when tracking down a bug in pure Java code.
 
-Trong demo, `GradleTestPolicyTest` đòi `demo.test.mode=gradle-runner`. Với Gradle runner, Gradle `test` đã cấu hình property đó. Với IDEA JUnit runner chưa được cấu hình property tương đương, assertion sẽ thất bại. Bạn có thể thêm VM option trong IDEA test run config:
+In the demo, `GradleTestPolicyTest` requires `demo.test.mode=gradle-runner`. With the Gradle runner, Gradle `test` sets that property. With the IDEA JUnit runner lacking an equivalent property configuration, the assertion fails. You can add the VM option in the IDEA test run configuration:
 
 ~~~text
 -Ddemo.test.mode=gradle-runner
 ~~~
 
-nhưng đây chỉ chữa **một thuộc tính**; nếu build có nhiều generated resources/Gradle test suites, cách ít sai hơn thường là dùng Gradle runner.
+but this only fixes **one property**; if the build has generated resources or Gradle test suites, the less error-prone option is usually the Gradle runner.
 
-### Choose per test và IDE nhớ lựa chọn
+### Choose Per Test and Runner Stickiness
 
-Tùy phiên bản IntelliJ, `Choose per test` cho chọn Gradle hoặc JUnit runner cho từng test. JetBrains ghi rõ IDE **nhớ runner đã chọn** trong run configuration. Vì vậy bạn đổi global default rồi chạy lại một test vẫn thấy runner cũ là điều có thể xảy ra.
+Depending on the IntelliJ version, `Choose per test` lets you pick the Gradle or JUnit runner per test. JetBrains notes that the IDE **remembers the chosen runner** in the run configuration. Therefore, changing the global default and re-running a test may still use the old runner.
 
-Cách xử lý:
-1. Mở **Run/Debug Configurations** của test đó và xem type `Gradle` hay `JUnit`.
-2. Chỉnh run configuration hoặc xóa temporary/saved config liên quan để IDE cho chọn lại.
-3. Chạy qua **Gradle tool window** với task filter để đối chiếu.
-4. Ghi nhận runner đang dùng trước khi kết luận “IDE không áp dụng setting mới”.
+How to resolve:
+1. Open **Run/Debug Configurations** for that test and check whether the type is `Gradle` or `JUnit`.
+2. Edit the run configuration or delete the related temporary/saved config so the IDE prompts or picks the new default.
+3. Run via the **Gradle tool window** with a task filter to compare.
+4. Note which runner is active before concluding "the IDE ignored my new setting".
 
-## 14. Cách chạy test từ IntelliJ IDEA
+## 14. How to Run Tests from IntelliJ IDEA
 
-### Chạy toàn bộ tests như CLI
+### Running All Tests Like the CLI
 
-Trong **Gradle tool window**:
-- Chọn root project đúng.
-- Mở `Tasks → verification → test` nếu IDE nhóm tasks theo category.
-- Double-click `test` hoặc tạo Gradle Run Configuration với Tasks/Arguments là `test`.
+In the **Gradle tool window**:
+- Select the proper root project.
+- Expand `Tasks → verification → test` if the IDE groups tasks by category.
+- Double-click `test` or create a Gradle Run Configuration with Tasks/Arguments set to `test`.
 
-Tương đương CLI:
+CLI equivalent:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-### Chạy một test class
+### Running One Test Class
 
-Mở `CalculatorTest.java`, click gutter icon tại class/test method, chọn **Run CalculatorTest**. Khi `Run tests using: Gradle`, IDE chọn Gradle runner và truyền test filter tương ứng.
+Open `CalculatorTest.java`, click the gutter icon next to the class or test method, and choose **Run CalculatorTest**. When `Run tests using: Gradle` is set, the IDE selects the Gradle runner and passes the corresponding test filter.
 
-Tương đương CLI:
+CLI equivalent:
 
 ~~~bash
 ./gradlew test --tests "demo.app.CalculatorTest"
 ~~~
 
-### Chạy một test method
+### Running One Test Method
 
 ~~~bash
 ./gradlew test --tests "demo.app.CalculatorTest.addsTwoIntegers"
 ~~~
 
-Trong IntelliJ, chọn gutter ở method `addsTwoIntegers`. Các parameterized/nested/dynamic tests có thể có naming/filter differences; Gradle 9.9 cải thiện việc match JUnit Platform non-method tests, nhưng không phải mọi third-party engine dùng cùng format.
+In IntelliJ, click the gutter icon on the `addsTwoIntegers` method. Parameterized, nested, and dynamic tests may have naming and filter differences; Gradle 9.9 improves matching for JUnit Platform non-method tests, though not every third-party engine uses the same format.
 
-### Run as test: trạng thái UP-TO-DATE
+### Run as Test: The UP-TO-DATE State
 
-Nếu một Gradle `test` task được gọi từ Gradle tool window và đã `UP-TO-DATE`, IDE có thể không mở JUnit results mới. Khi cần thực sự chạy lại assertion:
-- Dùng gutter test action (Run as test).
-- Chỉnh `Run as test` trong Gradle Run Configuration nếu IDE hỗ trợ.
-- Hoặc dùng `./gradlew test --rerun-tasks` để buộc Gradle tasks chạy lại (chú ý nó rerun cả dependencies, không chỉ mỗi test).
+If a Gradle `test` task is invoked from the Gradle tool window and is already `UP-TO-DATE`, the IDE may not open fresh JUnit results. When you actually need assertions to re-run:
+- Use the gutter test action (Run as test).
+- Enable `Run as test` in the Gradle Run Configuration if supported by your IDE.
+- Or use `./gradlew test --rerun-tasks` to force Gradle tasks to re-execute (note that it reruns upstream dependencies too, not only tests).
 
-**Không dùng `clean test` như giải pháp mặc định** cho mọi lần chạy: xóa outputs làm mất tối ưu và có thể che task configuration bug.
+**Do not use `clean test` as a default habit** for every run: deleting outputs discards optimization and can mask task configuration bugs.
 
-## 15. Chạy và debug ứng dụng Java trong IDE
+## 15. Running and Debugging a Java Application in the IDE
 
-Với demo:
+For the demo:
 
 ~~~bash
 ./gradlew run --quiet
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 2 + 3 = 5
 ~~~
 
-Nếu `Build and run using: Gradle`, IntelliJ run action có thể delegate việc build/run cho Gradle. Nếu chọn IDEA, IDE sẽ dùng own compiler/runtime classpath theo run configuration.
+If `Build and run using: Gradle` is selected, the IntelliJ run action can delegate building and running to Gradle. If IDEA is chosen, the IDE uses its own compiler and runtime classpath per the run configuration.
 
-Khi chạy **Main** trực tiếp bằng IDEA, xem:
+When running **Main** directly with IDEA, check:
 - **Main class**: `demo.app.Main`.
-- **Module/classpath**: đúng source set/module.
-- **JRE**: JDK17 hoặc compatible JDK.
-- **Program arguments**: command line args cho `String[] args`.
-- **VM options**: Java flags như `-Dapp.mode=...`.
-- **Environment variables**: variables cho Java process.
-- **Working directory**: đường dẫn tương đối mà ứng dụng đọc files.
+- **Module/classpath**: correct source set/module.
+- **JRE**: JDK 17 or a compatible JDK.
+- **Program arguments**: command-line args for `String[] args`.
+- **VM options**: Java flags such as `-Dapp.mode=...`.
+- **Environment variables**: variables for the Java process.
+- **Working directory**: base path for relative file reads by the application.
 
-Đừng nhầm các thuộc tính ở IDE Run Configuration với Gradle `application` plugin configuration. Nếu app cần một `-D` flag cả trong CI/local/IDE, nên thiết kế tập trung trong Gradle tasks hoặc một documented run profile. Gán tùy ý trong IDEA mà không ghi lại khiến `./gradlew run` không tái hiện hành vi.
+Do not confuse settings in an IDE Run Configuration with the Gradle `application` plugin configuration. If the app needs a `-D` flag across CI, local runs, and the IDE, model it centrally in Gradle tasks or a documented run profile. Setting flags ad hoc in IDEA without documenting them leaves `./gradlew run` unable to reproduce the behavior.
 
-### Debug Gradle build script khác Debug Java application
+### Debugging Gradle Build Scripts vs. Debugging Java Applications
 
-Có **hai loại debug**:
-1. **Debug application/test JVM**: breakpoint trong `Calculator`/`Main`/JUnit classes.
-2. **Debug Gradle build logic**: breakpoint trong Kotlin DSL/plugin/task configuration/action, là một process/lifecycle khác.
+There are **two kinds of debugging**:
+1. **Debugging the application/test JVM**: breakpoints in `Calculator`, `Main`, or JUnit classes.
+2. **Debugging Gradle build logic**: breakpoints in Kotlin DSL, plugins, task configuration, or actions—which run in a different process and lifecycle.
 
-JetBrains có Gradle Run/Debug configuration với tùy chọn debug Gradle scripts/forked tasks. Không cho rằng breakpoint trong `build.gradle.kts` sẽ được hit chỉ vì bạn đang Debug JUnit test, hoặc breakpoint Java test sẽ hit khi bạn chỉ debug Gradle Daemon startup.
+JetBrains provides a Gradle Run/Debug configuration with options to debug Gradle scripts and forked tasks. Do not expect a breakpoint in `build.gradle.kts` to be hit simply because you are debugging a JUnit test, or a Java test breakpoint to hit when you are only debugging Gradle Daemon startup.
 
-## 16. IDE Gradle Sync: có thể fail trước khi compile Java
+## 16. IDE Gradle Sync: Can Fail Before Compiling Java
 
-Khi mở project, IDE chạy Gradle import/sync. Nó cần:
-- JDK có thể chạy Gradle Daemon.
-- Gradle Wrapper distribution có thể tải/đã cache.
-- Có thể resolve plugins, repositories, dependencies cần thiết cho model.
-- Build scripts/settings files hợp lệ.
-- Toolchain detection/provisioning phù hợp project requirements.
-- Network/proxy/certificate đúng nếu chưa cache dependencies.
+When opening a project, the IDE runs Gradle import/sync. It requires:
+- A JDK capable of running the Gradle Daemon.
+- The Gradle Wrapper distribution downloadable or already cached.
+- Ability to resolve plugins, repositories, and dependencies needed for the model.
+- Valid build scripts and settings files.
+- Toolchain detection/provisioning matching project requirements.
+- Correct network, proxy, and certificates if dependencies are not cached.
 
-Vì vậy error `Gradle project sync failed` không nhất thiết là Java syntax error. Đọc **lỗi đầu tiên trong Gradle Sync output**, không chỉ popup tổng quát.
+Therefore, a `Gradle project sync failed` error is not necessarily a Java syntax error. Read the **first error in the Gradle Sync output**, not just the generic summary popup.
 
-### Một lộ trình chuẩn khi sync fail
+### A Standard Procedure When Sync Fails
 
-1. Mở terminal tại **cùng root** và chạy `./gradlew help --stacktrace`.
-2. Nếu CLI fail: lỗi thuộc Gradle build/plugin/repos/JDK chung, sửa tại Gradle scripts/environment.
-3. Nếu CLI pass nhưng IDE fail: kiểm tra **IDE Gradle JVM**, Distribution Wrapper, offline mode, settings của linked Gradle project, proxy/env của IDE.
-4. Trong IDE, **Reload/Sync Gradle Project** và xem full logs.
-5. Không xóa `~/.gradle/caches`, `.idea` hoặc gradle wrappers bừa bãi khi chưa biết lỗi; các thao tác đó có thể gây downloads dài và mất cấu hình cục bộ.
-6. Với untrusted repository, xem mã Gradle scripts/plugins trước khi cho IDE sync vì Gradle import **thực thi build logic**.
+1. Open a terminal at the **same root** and run `./gradlew help --stacktrace`.
+2. If the CLI fails: the issue lies in the Gradle build, plugins, repos, or JDK generally—fix it in the Gradle scripts or environment.
+3. If the CLI passes but the IDE fails: check the **IDE Gradle JVM**, Wrapper Distribution, offline mode, linked Gradle project settings, and IDE proxy/environment.
+4. In the IDE, **Reload/Sync Gradle Project** and inspect the full logs.
+5. Do not delete `~/.gradle/caches`, `.idea`, or gradle wrappers indiscriminately before knowing the error; doing so can trigger long downloads and wipe local configuration.
+6. For untrusted repositories, inspect Gradle scripts and plugins before allowing IDE sync, as Gradle import **executes build logic**.
 
-### Offline mode
+### Offline Mode
 
-IDE Gradle tool window có chế độ **Toggle Offline Mode**. Nếu bật mà dependency/plugin/toolchain cần tải chưa tồn tại trong cache, project sync/test có thể fail dù Internet hoạt động. Tắt offline và re-import nếu phù hợp, hoặc bảo đảm toàn bộ dependencies đã có trong cache khi workflow bắt buộc offline.
+The IDE Gradle tool window has a **Toggle Offline Mode** option. When enabled, if a required dependency, plugin, or toolchain is not yet in the cache, project sync or tests can fail even with working Internet access. Disable offline mode and re-import if appropriate, or ensure all dependencies are cached when an offline workflow is mandatory.
 
-## 17. Cách kiểm chứng JDK nào thực sự dùng
+## 17. How to Verify Which JDK Is Actually Used
 
-Không dựa vào một dòng `java -version` trong IDE terminal. Dùng các điểm quan sát:
+Do not rely on a single `java -version` call in the IDE terminal. Use these observation points:
 
-| Điều muốn biết | Kiểm tra |
+| What You Want to Know | Where to Check |
 | --- | --- |
-| JDK của terminal `java` | `java -version`, `echo $JAVA_HOME` hoặc `$env:JAVA_HOME` |
+| JDK of terminal `java` | `java -version`, `echo $JAVA_HOME` or `$env:JAVA_HOME` |
 | Gradle distribution | `./gradlew --version`, Wrapper properties |
-| Gradle Daemon JDK | `./gradlew --version` và `showGradleRuntime` |
+| Gradle Daemon JDK | `./gradlew --version` and `showGradleRuntime` |
 | Gradle discovered toolchains | `./gradlew javaToolchains` |
 | Compiler target | `java.toolchain`, `options.release`, compile task args/bytecode |
-| Gradle Test worker JVM | `tasks.test.javaLauncher`/toolchain, test worker output nếu cần |
+| Gradle Test worker JVM | `tasks.test.javaLauncher`/toolchain, test worker output if needed |
 | IntelliJ JUnit JVM | Test Run Configuration → JRE/VM options |
 | IntelliJ application JVM | Application Run Configuration → JRE |
 
-### Java test JVM diagnostic (mảnh tùy chọn)
+### Java Test JVM Diagnostic (Optional Snippet)
 
-Bạn có thể thêm một JUnit test riêng để in version khi chạy:
+You can add a dedicated JUnit test to print the version at runtime:
 
 ~~~java
 @Test
@@ -722,9 +722,9 @@ void printsTestRuntime() {
 }
 ~~~
 
-Đây là **mảnh method**, cần import `org.junit.jupiter.api.Test` và đặt trong test class. Output version là **giá trị máy đang chạy**, không thể ấn định trước. Khi chạy bằng Gradle, Gradle thường capture stdout vào report (và muốn hiển thị console cần cấu hình `testLogging.showStandardStreams`).
+This is a **method fragment**; it requires importing `org.junit.jupiter.api.Test` and placing inside a test class. The version printed is the **actual runtime value on the executing machine** and cannot be hardcoded in advance. When run via Gradle, Gradle normally captures stdout into the report (to display it on the console, configure `testLogging.showStandardStreams`).
 
-Mảnh Gradle Kotlin DSL bổ sung:
+Additional Gradle Kotlin DSL fragment:
 
 ~~~kotlin
 tasks.test {
@@ -734,13 +734,13 @@ tasks.test {
 }
 ~~~
 
-Đây là **mảnh cấu hình ghép vào tasks.test block hiện có**, không thay thế `useJUnitPlatform()` và `systemProperty(...)`.
+This is a **configuration fragment to merge into the existing `tasks.test` block**, not a replacement for `useJUnitPlatform()` and `systemProperty(...)`.
 
-## 18. Test runtime phải được khai báo rõ trong Gradle
+## 18. Test Runtime Must Be Declared Explicitly in Gradle
 
-Một dự án khác có thể muốn compile trên JDK17 nhưng **chạy tests trên JDK21** để kiểm thử tương thích. Không nên làm bằng cách đổi IDE Gradle JVM tùy hứng.
+Another project might compile on JDK 17 yet **run tests on JDK 21** for compatibility testing. This should not be done by arbitrarily changing the IDE Gradle JVM.
 
-Mảnh cấu hình Gradle Kotlin DSL cho test JavaLauncher riêng:
+Gradle Kotlin DSL configuration fragment for a separate test `JavaLauncher`:
 
 ~~~kotlin
 tasks.test {
@@ -752,105 +752,105 @@ tasks.test {
 }
 ~~~
 
-Đây là **mảnh biến thể**, không thuộc demo runnable mặc định, vì nó cần JDK21 available/provisioning. Giữ phần `useJUnitPlatform()` và test dependencies hiện có.
+This is a **variant fragment**, not part of the default runnable demo, because it requires JDK 21 to be available or provisioned. Keep `useJUnitPlatform()` and the existing test dependencies intact.
 
-Theo cơ chế Gradle Java toolchains:
-- `java.toolchain=17` cho Java compile tasks theo project.
-- `tasks.test.javaLauncher=21` có thể dùng JDK21 fork test worker cho task này.
-- `--release 17` (nếu thêm) dùng JDK toolchain compile nhưng giới hạn Java APIs/bytecode target cho compatibility.
-- IDEA JUnit runner trực tiếp có JRE riêng; nó không tự bắt buộc dùng Test.javaLauncher như Gradle runner.
+Per Gradle Java toolchain semantics:
+- `java.toolchain=17` applies to Java compile tasks across the project.
+- `tasks.test.javaLauncher=21` forks a JDK 21 test worker for that task.
+- `--release 17` (if added) compiles using the toolchain JDK while restricting Java APIs and bytecode target for compatibility.
+- The direct IDEA JUnit runner has its own JRE; it does not automatically enforce `Test.javaLauncher` like the Gradle runner does.
 
-**Không suy rằng “IDE Gradle JVM là 21” đồng nghĩa tests chạy bằng 21**. Chỉ rõ JavaLauncher hoặc toolchain và kiểm chứng tại test worker.
+**Do not infer that "IDE Gradle JVM is 21" means tests run on 21.** Specify `javaLauncher` or toolchain explicitly and verify inside the test worker.
 
-## 19. JUnit 5 và test discovery trong IDE
+## 19. JUnit 5 and Test Discovery in the IDE
 
-Nếu test source tồn tại nhưng Gradle `test` báo zero tests:
-1. `src/test/java` đã đúng source set?
-2. Có `testImplementation("org.junit.jupiter:junit-jupiter")`?
-3. Có `testRuntimeOnly("org.junit.platform:junit-platform-launcher")` phù hợp Gradle version?
-4. Có `tasks.test { useJUnitPlatform() }`?
-5. Test class/method có `@Test` import từ Jupiter?
-6. `--tests` filter có đúng fully qualified class/method?
-7. IDE có import Gradle model sau khi build script thay đổi?
-8. IDE runner đang chạy Gradle hay JUnit trực tiếp?
-9. Có plugin custom test suite tạo task `integrationTest` riêng không?
+If test sources exist but Gradle `test` reports zero tests:
+1. Is `src/test/java` configured as the proper source set?
+2. Is `testImplementation("org.junit.jupiter:junit-jupiter")` declared?
+3. Is `testRuntimeOnly("org.junit.platform:junit-platform-launcher")` compatible with your Gradle version?
+4. Is `tasks.test { useJUnitPlatform() }` present?
+5. Do test classes/methods use `@Test` imported from Jupiter?
+6. Does the `--tests` filter use the correct fully qualified class/method name?
+7. Has the IDE re-imported the Gradle model after build script changes?
+8. Is the IDE runner using Gradle or JUnit directly?
+9. Does a custom test suite plugin define a separate `integrationTest` task?
 
-### Đừng giả định mọi test đều thuộc `:test`
+### Do Not Assume Every Test Belongs to `:test`
 
-Java `test` task là default test suite. Nếu dự án tạo custom test suites, chẳng hạn `integrationTest` qua JVM Test Suite plugin, chúng có thể có **task khác** và source sets khác. Chọn IDE run configuration đúng suite, hoặc gọi:
+The Java `test` task is the default test suite. If a project defines custom test suites, such as `integrationTest` via the JVM Test Suite plugin, they can have a **different task** and separate source sets. Select the IDE run configuration for the right suite, or run:
 
 ~~~bash
 ./gradlew integrationTest
 ~~~
 
-**Lệnh trên là minh họa**, chỉ chạy khi build đã đăng ký task `integrationTest`. Không tự sinh task chỉ từ tên trong README.
+**The command above is illustrative**; only run it if the build registers an `integrationTest` task. Do not invent tasks solely from names mentioned in a README.
 
-### Parameterized/nested tests và filter
+### Parameterized/Nested Tests and Filters
 
-Với JUnit Jupiter, nested/parameterized tests có display names không trùng hoàn toàn tên Java method. Trong Gradle, dùng `--tests` phù hợp tên class/method mà test engine cung cấp. Nếu filter không tìm thấy tests, Gradle có thể fail với “No tests found for given includes”; không nên tắt validation chỉ để “pass xanh”.
+In JUnit Jupiter, nested and parameterized tests have display names that do not match plain Java method names identically. In Gradle, use `--tests` matching the class/method name exposed by the test engine. If a filter finds no tests, Gradle may fail with "No tests found for given includes"; do not disable validation just to get a "green pass".
 
-## 20. IDE test runner và CI: chọn chuẩn phù hợp
+## 20. IDE Test Runner vs. CI: Choosing the Right Standard
 
-**Khi cần tương đương CI**, ưu tiên **Gradle runner**:
-- Test worker uses `Test` task JVM/classpath.
-- Gradle passes test system properties/environment/JVM arguments.
-- Dependencies/preprocessing tasks có thể chạy qua Gradle task graph.
-- Reports và cache behavior giống Gradle CLI theo các inputs tương ứng.
+**When CI parity is required**, prefer the **Gradle runner**:
+- The test worker uses the `Test` task JVM and classpath.
+- Gradle passes test system properties, environment variables, and JVM arguments.
+- Dependent and preprocessing tasks execute via the Gradle task graph.
+- Reports and caching behavior match the Gradle CLI for the same inputs.
 
-**Khi debug một Java unit test nhỏ**, IDEA runner có thể nhanh và tiện:
-- Fast feedback, test UI/breakpoints.
-- Không cần chạy toàn bộ Gradle task graph trong một số trường hợp.
-- Có thể tương tác với IDEA coverage/testing tools.
+**When debugging a small Java unit test**, the IDEA runner can be fast and convenient:
+- Fast feedback, test UI, and breakpoints.
+- No need to evaluate the entire Gradle task graph in certain cases.
+- Integrates with IDEA coverage and testing tools.
 
-Nhưng không dùng `IntelliJ IDEA runner PASS` làm bằng chứng thay `./gradlew test PASS` trong pipeline. Khi hai runner khác nhau, task model do Gradle khai báo mới là chuẩn để kiểm tra release.
+However, do not treat `IntelliJ IDEA runner PASS` as a substitute for `./gradlew test PASS` in a pipeline. When the two runners differ, the task model declared by Gradle is the standard for release verification.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Tình huống | Runner nên dùng |
+| Scenario | Recommended Runner |
 | --- | --- |
-| Codegen/annotation processor trước compile | Gradle build/test |
-| Test cần `systemProperty`/`environment` trong Test task | Gradle |
-| Custom test suite và Gradle test filters | Gradle |
-| Test Java thuần, debugging method nhanh | IntelliJ IDEA có thể phù hợp |
-| Có lỗi “works in IDE, fails on CI” | Chạy lại bằng Gradle CLI/IDE Gradle |
-| Kiểm tra task output/cache correctness | Gradle |
-| Kiểm tra IDE JUnit UI/coverage features | IntelliJ IDEA |
-| Muốn test toàn bộ project trước merge | `./gradlew build`/CI equivalent |
+| Codegen or annotation processor before compilation | Gradle build/test |
+| Test needs `systemProperty`/`environment` from `Test` task | Gradle |
+| Custom test suites and Gradle test filters | Gradle |
+| Pure Java test, rapid method debugging | IntelliJ IDEA may be suitable |
+| "Works in IDE, fails on CI" issue | Re-run with Gradle CLI / IDE Gradle runner |
+| Checking task output/cache correctness | Gradle |
+| Using IDE JUnit UI/coverage features | IntelliJ IDEA |
+| Testing the whole project before merge | `./gradlew build`/CI equivalent |
 
-## 21. Configuration Cache, Build Cache và IDE sync không phải một thứ
+## 21. Configuration Cache, Build Cache, and IDE Sync Are Not the Same Thing
 
-| Cơ chế | Điều được tối ưu | Hành vi liên quan IDE |
+| Mechanism | What It Optimizes | IDE-Related Behavior |
 | --- | --- | --- |
-| IDE indexing/caches | Symbols/navigation/editor models | Không chứng minh Gradle tasks up-to-date |
-| IDE Gradle sync | Nhập model từ Gradle | Có thể resolve dependencies mà không build/test |
-| Gradle Configuration Cache | Cấu hình/task graph state | IDE Gradle task invocations có thể dùng khi tương thích |
-| Gradle Build Cache | Cacheable task outputs | Có thể phục hồi compile/test outputs |
-| Gradle up-to-date checks | Skip task nếu inputs/outputs không đổi | Bấm Gradle task có thể báo `UP-TO-DATE` |
-| IntelliJ compiler incremental state | Compile IDE modules | Không đồng nghĩa Gradle Build Cache |
+| IDE indexing/caches | Symbols, navigation, editor models | Does not prove Gradle tasks are up-to-date |
+| IDE Gradle sync | Importing the model from Gradle | Can resolve dependencies without building or testing |
+| Gradle Configuration Cache | Configuration and task graph state | IDE Gradle task invocations can use it when compatible |
+| Gradle Build Cache | Cacheable task outputs | Can restore compile/test outputs |
+| Gradle up-to-date checks | Skips task when inputs/outputs are unchanged | Clicking a Gradle task may report `UP-TO-DATE` |
+| IntelliJ compiler incremental state | Compiles IDE modules | Not equivalent to the Gradle Build Cache |
 
-Nếu vừa đổi source/build script, Gradle CI pass nhưng IDE red code:
-- Reload Gradle model.
-- Đảm bảo IDE chọn đúng linked project/source set.
-- Kiểm tra Gradle JVM/toolchain model.
-- Đợi IDE indexing hoàn tất.
-- Chỉ **sau khi có bằng chứng cache IDE corrupted** mới cân nhắc invalidate IDE caches.
+If you just edited sources or build scripts, Gradle CI passes, but the IDE shows red code:
+- Reload the Gradle model.
+- Ensure the IDE selects the right linked project and source set.
+- Check the Gradle JVM and toolchain model.
+- Wait for IDE indexing to complete.
+- Only **after finding evidence of corrupted IDE caches** should you consider invalidating IDE caches.
 
-Không xóa Gradle dependency caches chỉ vì một type đang được IDE highlight đỏ; điều đó thường không đúng lớp lỗi.
+Do not delete Gradle dependency caches simply because the IDE highlights a type in red; that is usually the wrong layer.
 
-## 22. Dùng IntelliJ Gradle Run Configuration để tái lập CLI
+## 22. Using an IntelliJ Gradle Run Configuration to Reproduce the CLI
 
-Thay vì dựa hoàn toàn vào gutter, tạo **Gradle Run/Debug Configuration** với:
-- **Gradle project**: root/link đúng.
-- **Tasks/arguments**: `test --tests "demo.app.CalculatorTest"` hoặc `run`.
-- **Environment variables**: nếu build/test task thật sự cần.
-- **Gradle VM options / Gradle arguments**: theo yêu cầu version IDE.
-- **Run as test** khi muốn test tasks được execute lại và hiển thị results.
+Instead of relying solely on the gutter, create a **Gradle Run/Debug Configuration** with:
+- **Gradle project**: the proper root/linked project.
+- **Tasks/arguments**: `test --tests "demo.app.CalculatorTest"` or `run`.
+- **Environment variables**: if actually required by the build or test task.
+- **Gradle VM options / Gradle arguments**: per your IDE version's fields.
+- **Run as test** when you want test tasks to re-execute and display results.
 
-Lưu ý **Gradle JVM trong project settings** khác **VM options của Test worker**. Một flag `-Ddemo.test.mode=gradle-runner` truyền vào **Gradle Daemon** chưa chắc được forward tới test fork. Trong demo, đúng nơi là `tasks.test { systemProperty(...) }`.
+Note that the **Gradle JVM in project settings** differs from **Test worker VM options**. Passing `-Ddemo.test.mode=gradle-runner` to the **Gradle Daemon** does not automatically forward it to the forked test JVM. In the demo, the right place is `tasks.test { systemProperty(...) }`.
 
-Khi cần ghi đè test worker property từ command line, thiết kế build script để đọc Gradle project property bằng Provider và forward vào `systemProperty`, thay vì giả định `-D` của client/daemon sẽ tự xuất hiện trong forked JVM.
+When a test worker property needs to be overridden from the command line, design the build script to read a Gradle project property via `Provider` and forward it into `systemProperty`, rather than assuming a `-D` flag on the client or daemon will appear in the forked JVM.
 
-### Ví dụ biến thể cho Test task
+### Variant Example for the Test Task
 
 ~~~kotlin
 tasks.test {
@@ -860,69 +860,69 @@ tasks.test {
 }
 ~~~
 
-Đây là **mảnh thay thế** dòng `systemProperty` cố định trong demo, không paste thêm song song. Khi đó:
+This is a **replacement fragment** for the hardcoded `systemProperty` line in the demo—do not paste both side by side. With it:
 
 ~~~bash
 ./gradlew test -PtestMode=gradle-runner
 ~~~
 
-giữ behavior. Nếu muốn task inputs/cache correctness khi Gradle project property đổi, Gradle `Test` task input properties được cấu hình từ `systemProperty`; thử thay value và kiểm chứng task reruns/outputs. Với các thiết kế phức tạp, hãy nối managed Provider/Task inputs rõ và tránh eager reads không cần thiết.
+preserves the behavior. To keep task inputs and caching accurate when the Gradle project property changes, the Gradle `Test` task input properties are tracked via `systemProperty`; try changing the value and verifying task reruns/outputs. For complex designs, wire managed `Provider`/Task inputs cleanly and avoid unnecessary eager reads.
 
-## 23. Eclipse Buildship và VS Code: nguyên tắc vẫn như nhau
+## 23. Eclipse Buildship and VS Code: The Same Principles Apply
 
 ### Eclipse + Buildship
 
-Theo Gradle Toolchains docs, ở Eclipse:
+Per Gradle Toolchains documentation, in Eclipse:
 
 **Preferences → Gradle → Gradle JDK**.
 
-Chọn JDK tương thích Gradle Wrapper/Daemon, đồng thời để Gradle Java toolchain khai báo phiên bản compiler/test JVM. Eclipse workspace JRE/installed JREs và Gradle JDK là **các lựa chọn khác nhau**. Sync/refresh Gradle project để Buildship cập nhật classpath/source sets.
+Choose a JDK compatible with the Gradle Wrapper/Daemon, while letting the Gradle Java toolchain declare the compiler/test JVM version. Eclipse workspace JREs / installed JREs and Gradle JDK are **separate settings**. Sync/refresh the Gradle project so Buildship updates classpaths and source sets.
 
-Chạy JUnit bằng Eclipse UI có thể dùng Eclipse test runner riêng, không hoàn toàn cùng semantics với `Gradle Test` task. Để đối chiếu lỗi CI, gọi Gradle task qua Gradle Tasks view/Wrapper CLI với project root đúng.
+Running JUnit from the Eclipse UI may use Eclipse's own test runner, which does not share identical semantics with the `Gradle Test` task. To reproduce CI failures, invoke the Gradle task via the Gradle Tasks view or Wrapper CLI at the proper project root.
 
 ### VS Code + Gradle for Java
 
-Extension **Gradle for Java** cung cấp Gradle Projects view, xem tasks/dependencies và chạy Gradle tasks trong VS Code. Java Test Runner/Java extension có thể chạy JUnit bằng runner của Java extension thay vì Gradle `test` task. Vì vậy:
-- Khi muốn tái lập CI, chạy `./gradlew test` trong terminal hoặc chọn `test` từ Gradle Tasks view.
-- Khi dùng Java Test Runner để debug nhanh, kiểm tra classpath/JRE/VM options của runner nếu kết quả khác Gradle.
-- Đừng mặc định Java extension "Test Explorer PASS" đồng nghĩa Gradle `test` task đã chạy với đúng `Test` options.
+The **Gradle for Java** extension provides the Gradle Projects view, letting you inspect tasks/dependencies and run Gradle tasks inside VS Code. The Java Test Runner / Java extension can run JUnit using the Java extension's runner instead of the Gradle `test` task. Therefore:
+- To reproduce CI, run `./gradlew test` in the terminal or pick `test` from the Gradle Tasks view.
+- When using the Java Test Runner for fast debugging, check the runner's classpath, JRE, and VM options if results differ from Gradle.
+- Do not assume Java extension "Test Explorer PASS" means the Gradle `test` task ran with all `Test` options applied.
 
-IDE menus/extensions thay đổi theo phiên bản; nguyên tắc **Gradle runtime, Java toolchain, test runner và project source of truth** không đổi.
+IDE menus and extensions evolve across versions; the principles of **Gradle runtime, Java toolchain, test runner, and project source of truth** remain unchanged.
 
-## 24. Chẩn đoán lỗi thường gặp
+## 24. Diagnosing Common Errors
 
-| Triệu chứng | Gợi ý nguyên nhân | Kiểm tra/sửa |
+| Symptom | Likely Cause | Check / Fix |
 | --- | --- | --- |
-| IntelliJ Gradle import lỗi “Unsupported class file major version” | Daemon JDK và Gradle/plugin version không tương thích | `./gradlew --version`, Gradle Compatibility Matrix, IDE Gradle JVM |
-| “Gradle requires Java 17 or later” | Gradle 9.x Daemon JVM quá cũ | Chọn Gradle JVM/Daemon JDK17+ phù hợp, kiểm tra criteria |
-| CLI pass, IDE sync fail | Khác Gradle JVM, offline mode, proxy, linked build | Compare IDE settings vs terminal, reload model |
-| IDE pass, CLI/CI test fail | IDE JUnit runner không dùng Gradle `Test` options | Chọn Run tests using Gradle, xem `tasks.test` |
-| `GradleTestPolicyTest` fail ở IDE | Thiếu `demo.test.mode` của Gradle Test task | Dùng Gradle runner hoặc cấu hình IDEA JUnit VM option |
-| `Run tests using Gradle` đổi nhưng test vẫn JUnit | IDE nhớ run config cũ | Inspect/delete/recreate test run configuration |
-| `Build Project` xanh nhưng `./gradlew build` đỏ | IDE chỉ compile hoặc chọn builder riêng | Chạy đúng Gradle `build`/`test` tasks |
-| JUnit test 0 discovered | `useJUnitPlatform`/engine/launcher/source path sai | Gradle `test --info`, dependency setup |
-| `No tests found for given includes` | `--tests` filter sai class/method/suite | Dùng FQCN/đúng test task |
-| Java 17 code IDE đỏ dù Gradle compile được | IDE Project SDK/language level/model chưa sync | Project Structure + Reload Gradle |
-| “No matching toolchains found” | JDK 17 không có/provisioning chưa setup | `javaToolchains`, JDK install/configuration |
-| Two Gradle Daemons với Java khác | Gradle runtime/JVM args khác nhau | `./gradlew --status`, xem daemon criteria |
-| Test chạy bằng JDK21 dù Gradle JVM17 | Test.javaLauncher/toolchain chọn JDK21 | Kiểm tra `tasks.test.javaLauncher` |
-| `run` cho output khác IDEA Main | Run configuration JRE/args/env/working directory khác | So `./gradlew run` vs IDEA VM options |
-| Test Gradle `UP-TO-DATE`, không thấy chạy assertions | Lần trước inputs/outputs không đổi | Gutter Run as test, `--rerun-tasks` khi cần |
-| Gradle build classpath thiếu thư viện nhưng IDE editor thấy | Dependency chỉ thêm trong IDE model | Khai báo trong `dependencies`, sync |
-| Test pass khi JUnit trực tiếp, Gradle Test fail | Gradle filter/systemProp/fork settings hoặc generated task | Đọc Test task config/reports |
-| Gradle sync chậm | Network/caches/plugins/configuration task work | `--info`, wrapper, offline/proxy/cache, build scripts |
-| “Could not resolve plugin” khi import | Plugin repository/network/offline | `pluginManagement.repositories`, proxy, reload |
-| `Kotlin DSL script compilation error` trong IDE | Wrapper/embedded Kotlin/API version lệch | Dùng Wrapper, sync, bỏ local Gradle override |
-| “Permission denied gradlew” trên Linux | Wrapper executable bit thiếu | `chmod +x gradlew` và commit mode |
-| IDE build không tạo generated source | IntelliJ compiler bỏ qua Gradle generator task | Delegate build to Gradle; register generator outputs properly |
-| Breakpoint trong test không hit | Debug sai process/test runner | Debug test worker/Application, không chỉ Gradle script |
-| Gradle console không in println test | Gradle Test capture stdout | `testLogging.showStandardStreams=true` khi cần |
-| Chỉ mở thư mục `src` thay root | Không import Gradle model | Open root có `settings.gradle.kts` |
-| IntelliJ “offline mode” bật | Dependency/plugin chưa có cache | Tắt offline hoặc provision cache hợp lệ |
+| IntelliJ Gradle import error "Unsupported class file major version" | Incompatible Daemon JDK and Gradle/plugin version | `./gradlew --version`, Gradle Compatibility Matrix, IDE Gradle JVM |
+| "Gradle requires Java 17 or later" | Gradle 9.x Daemon JVM is too old | Select a suitable Gradle JVM/Daemon JDK 17+, check criteria |
+| CLI passes, IDE sync fails | Different Gradle JVM, offline mode, proxy, linked build | Compare IDE settings vs. terminal, reload model |
+| IDE passes, CLI/CI tests fail | IDE JUnit runner skips Gradle `Test` options | Select Run tests using Gradle, inspect `tasks.test` |
+| `GradleTestPolicyTest` fails in IDE | Missing `demo.test.mode` from Gradle Test task | Use Gradle runner or configure IDEA JUnit VM option |
+| Changed `Run tests using Gradle` but test still uses JUnit | IDE remembers the old run config | Inspect/delete/recreate test run configuration |
+| `Build Project` is green but `./gradlew build` is red | IDE only compiled or used its own builder | Run the proper Gradle `build`/`test` tasks |
+| 0 JUnit tests discovered | Wrong `useJUnitPlatform`/engine/launcher/source path | Gradle `test --info`, dependency setup |
+| `No tests found for given includes` | `--tests` filter has wrong class/method/suite | Use FQCN / proper test task |
+| Java 17 code red in IDE though Gradle compiles | IDE Project SDK/language level/model not synced | Project Structure + Reload Gradle |
+| "No matching toolchains found" | JDK 17 missing / provisioning unconfigured | `javaToolchains`, JDK installation/configuration |
+| Two Gradle Daemons with different Java | Different Gradle runtime/JVM args | `./gradlew --status`, inspect daemon criteria |
+| Test runs on JDK 21 despite Gradle JVM 17 | `Test.javaLauncher`/toolchain selects JDK 21 | Check `tasks.test.javaLauncher` |
+| `run` prints different output from IDEA Main | Different Run config JRE/args/env/working directory | Compare `./gradlew run` vs. IDEA VM options |
+| Gradle test is `UP-TO-DATE`, assertions don't appear to run | Inputs/outputs unchanged from previous run | Gutter Run as test, or `--rerun-tasks` when needed |
+| Gradle build classpath lacks library seen by IDE editor | Dependency added only in IDE model | Declare in `dependencies`, sync |
+| Test passes with direct JUnit, Gradle Test fails | Gradle filter/systemProp/fork settings or generated task | Read Test task config/reports |
+| Slow Gradle sync | Network/caches/plugins/configuration-time work | `--info`, wrapper, offline/proxy/cache, build scripts |
+| "Could not resolve plugin" during import | Plugin repository/network/offline | `pluginManagement.repositories`, proxy, reload |
+| `Kotlin DSL script compilation error` in IDE | Mismatched Wrapper/embedded Kotlin/API version | Use Wrapper, sync, remove local Gradle override |
+| "Permission denied gradlew" on Linux | Missing executable bit on Wrapper script | `chmod +x gradlew` and commit mode |
+| IDE build skips generated sources | IntelliJ compiler ignores Gradle generator task | Delegate build to Gradle; register generator outputs properly |
+| Breakpoint in test not hit | Debugging wrong process/test runner | Debug test worker/Application, not just Gradle script |
+| Gradle console omits test `println` | Gradle Test captures stdout | `testLogging.showStandardStreams=true` when needed |
+| Opened `src` folder instead of root | Failed to import Gradle model | Open root containing `settings.gradle.kts` |
+| IntelliJ "offline mode" enabled | Dependency/plugin not yet cached | Disable offline or provision valid cache |
 
-## 25. Quy trình xử lý lỗi IDE vs CLI từng bước
+## 25. Step-by-Step Procedure for IDE vs. CLI Issues
 
-**Bước 1 — Chốt baseline:** ở project root chạy:
+**Step 1 — Establish the baseline:** at the project root run:
 
 ~~~bash
 ./gradlew --version
@@ -930,149 +930,149 @@ IDE menus/extensions thay đổi theo phiên bản; nguyên tắc **Gradle runti
 ./gradlew clean test --stacktrace
 ~~~
 
-Nếu CLI fail, sửa Gradle scripts/dependency/JDK trước; không đổ lỗi IDE.
+If the CLI fails, fix the Gradle scripts, dependencies, or JDK first; do not blame the IDE.
 
-**Bước 2 — Chốt Gradle version:** IDE Distribution phải là Wrapper, không phải một Gradle installation ngẫu nhiên.
+**Step 2 — Verify the Gradle version:** the IDE Distribution must be the Wrapper, not an arbitrary Gradle installation.
 
-**Bước 3 — Chốt JVMs:** so IDE Gradle JVM, terminal JAVA_HOME, Gradle Daemon criteria và project Java toolchain. Đừng sửa 4 thứ cùng lúc; thay một biến rồi kiểm tra.
+**Step 3 — Verify JVMs:** compare IDE Gradle JVM, terminal `JAVA_HOME`, Gradle Daemon criteria, and the project Java toolchain. Do not change all four at once; change one variable and re-test.
 
-**Bước 4 — Chốt task:** `Build Project` có thể chỉ compile; `:build`/`:test` từ Gradle tool window là phép so công bằng với CLI.
+**Step 4 — Verify the task:** `Build Project` may only compile; `:build`/`:test` from the Gradle tool window is the fair comparison against the CLI.
 
-**Bước 5 — Chốt runner:** nhìn Run Configuration type Gradle hay JUnit. Chọn Gradle runner khi test cần Gradle task configuration.
+**Step 5 — Verify the runner:** check whether the Run Configuration type is `Gradle` or `JUnit`. Pick the Gradle runner when tests rely on Gradle task configuration.
 
-**Bước 6 — Chốt environment:** debug app/tests với JRE, `-D` flags, program args, env variables, working directory và test framework options.
+**Step 6 — Verify the environment:** debug apps/tests checking JRE, `-D` flags, program args, environment variables, working directory, and test framework options.
 
-**Bước 7 — Chốt outputs/reports:** xem `build/reports/tests/test/index.html`, `build/test-results/test`, Java compiler outputs; IDEA JUnit report không thay Gradle report.
+**Step 7 — Verify outputs/reports:** check `build/reports/tests/test/index.html`, `build/test-results/test`, and Java compiler outputs; an IDEA JUnit report does not replace a Gradle report.
 
-**Bước 8 — Chốt caches:** nếu chỉ IDE hiển thị stale model, reload Gradle trước; không xóa cache directories hàng loạt. Nếu task `UP-TO-DATE`, đó không nhất thiết là lỗi.
+**Step 8 — Verify caches:** if only the IDE shows a stale model, reload Gradle first; do not bulk-delete cache directories. If a task reports `UP-TO-DATE`, that is not necessarily an error.
 
-**Bước 9 — Regression:** chạy lại `./gradlew build`/CI equivalent sau khi chỉnh. Nếu chỉ chuyển IDEA runner để “pass”, chưa giải quyết mismatch của Gradle build.
+**Step 9 — Regression check:** re-run `./gradlew build` or its CI equivalent after making edits. Switching to the IDEA runner just to "turn it green" does not resolve a mismatch in the Gradle build.
 
-## 26. Bài tập thực hành
+## 26. Practice Exercises
 
-### Bài A — So sánh JVM của Gradle và toolchain
+### Exercise A — Comparing Gradle JVM and Toolchain
 
-1. Từ terminal: `java -version`, `./gradlew --version`, `./gradlew javaToolchains`.
-2. Chạy `./gradlew showGradleRuntime --quiet`.
-3. Ghi Daemon JVM feature/home và Java17 toolchain availability.
-4. Trong IntelliJ, đặt Gradle JVM một JDK khác **vẫn tương thích Wrapper**, reload, chạy diagnostic task.
-5. Giải thích vì sao `java.toolchain=17` của buildscript vẫn là contract cho JavaCompile ngay cả khi Daemon JDK thay đổi.
+1. In the terminal: `java -version`, `./gradlew --version`, `./gradlew javaToolchains`.
+2. Run `./gradlew showGradleRuntime --quiet`.
+3. Note the Daemon JVM feature/home and Java 17 toolchain availability.
+4. In IntelliJ, set Gradle JVM to another JDK **that is still compatible with the Wrapper**, reload, and run the diagnostic task.
+5. Explain why `java.toolchain=17` in the buildscript remains the contract for `JavaCompile` even when the Daemon JDK changes.
 
-Không đổi phiên bản Java ngẫu nhiên nếu Gradle Wrapper không hỗ trợ; tham chiếu compatibility matrix.
+Do not pick an arbitrary Java version unsupported by the Gradle Wrapper; consult the compatibility matrix.
 
-### Bài B — So sánh hai test runners
+### Exercise B — Comparing the Two Test Runners
 
-1. Chọn **Run tests using: Gradle**.
-2. Chạy `GradleTestPolicyTest.receivesGradleTestConfiguration` từ gutter.
-3. Kiểm tra pass và Gradle test results.
-4. Chuyển sang **Run tests using: IntelliJ IDEA**, bảo đảm run configuration được tạo lại nếu IDE nhớ runner cũ.
-5. Chạy lại test khi chưa đặt JVM property; giải thích vì sao nó có thể fail do `demo.test.mode` không được Gradle Test task chuyển vào IDE JVM.
-6. Thêm `-Ddemo.test.mode=gradle-runner` trong IDEA JUnit run configuration rồi so sánh kết quả.
+1. Select **Run tests using: Gradle**.
+2. Run `GradleTestPolicyTest.receivesGradleTestConfiguration` from the gutter.
+3. Verify it passes and inspect the Gradle test results.
+4. Switch to **Run tests using: IntelliJ IDEA**, ensuring the run configuration is recreated if the IDE remembers the old runner.
+5. Re-run the test without setting the JVM property; explain why it fails due to `demo.test.mode` not being passed by the Gradle Test task into the IDE JVM.
+6. Add `-Ddemo.test.mode=gradle-runner` to the IDEA JUnit run configuration and compare results.
 
-### Bài C — Build Project không đồng nghĩa build
+### Exercise C — Build Project Is Not `build`
 
-1. Thực hiện **Build → Build Project**.
-2. Kiểm tra tasks IDE/Gradle đã chạy.
-3. Chạy `./gradlew build`.
-4. So sự hiện diện của test reports, JAR/distribution, và giải thích sự khác biệt về lifecycle.
+1. Execute **Build → Build Project**.
+2. Check which IDE/Gradle tasks ran.
+3. Run `./gradlew build`.
+4. Compare the presence of test reports and JAR/distribution artifacts, and explain the lifecycle difference.
 
-### Bài D — Chạy một test
+### Exercise D — Running a Single Test
 
 ~~~bash
 ./gradlew test --tests "demo.app.CalculatorTest.addsTwoIntegers"
 ~~~
 
-Giải thích vì sao test `addsNegativeInteger` không được chọn. Sau đó dùng gutter method và xem IDE chọn runner nào.
+Explain why `addsNegativeInteger` is not selected. Then use the gutter icon on the method and observe which runner the IDE uses.
 
-### Bài E — Test JVM khác Daemon JVM
+### Exercise E — Test JVM Different from Daemon JVM
 
-Với JDK21 được cài:
-1. Giữ `java.toolchain=17`.
-2. Tùy biến `tasks.test.javaLauncher` thành JDK21 theo ví dụ ở phần 18.
-3. Chạy `javaToolchains`/test runtime diagnostic.
-4. Giải thích vì sao việc đổi IDE Gradle JVM **không thay thế** dòng cấu hình Test.javaLauncher.
+With JDK 21 installed:
+1. Keep `java.toolchain=17`.
+2. Customize `tasks.test.javaLauncher` to JDK 21 following Section 18.
+3. Run `javaToolchains` and the test runtime diagnostic.
+4. Explain why changing the IDE Gradle JVM **does not replace** configuring `Test.javaLauncher`.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**1. Gradle Wrapper pin gì?** Gradle distribution/version; không đồng nghĩa Java compiler version.
+**1. What does the Gradle Wrapper pin?** The Gradle distribution/version; not the Java compiler version.
 
-**2. IDE Project SDK có luôn là Gradle Daemon JVM không?** Không; còn Gradle JVM setting/Daemon criteria và JVM selection rules.
+**2. Is the IDE Project SDK always the Gradle Daemon JVM?** No; there are also the Gradle JVM setting, Daemon criteria, and JVM selection rules.
 
-**3. Java toolchain=17 có bắt Daemon dùng Java17?** Không; nó cấu hình compiler/test/Javadoc toolchains theo Gradle Java plugin.
+**3. Does `java.toolchain=17` force the Daemon to use Java 17?** No; it configures compiler/test/Javadoc toolchains per the Gradle Java plugin.
 
-**4. Gradle 9.x yêu cầu JVM gì để chạy Daemon?** JVM17 trở lên trong dải support của đúng Gradle version.
+**4. What JVM does Gradle 9.x require to run the Daemon?** JVM 17 or higher within the supported range of that exact Gradle version.
 
-**5. `java -version` có đủ xác định Gradle Daemon JVM?** Không; dùng `./gradlew --version`/diagnostic task và xem Daemon criteria.
+**5. Is `java -version` enough to determine the Gradle Daemon JVM?** No; use `./gradlew --version` / a diagnostic task and check Daemon criteria.
 
-**6. IDE chọn Specified Gradle installation có thể khác Wrapper không?** Có, vì override distribution nguồn từ repository.
+**6. Can selecting a Specified Gradle installation in the IDE differ from the Wrapper?** Yes, because it overrides the distribution specified by the repository.
 
-**7. Khi thay `build.gradle.kts`, nên làm gì trong IntelliJ?** Reload/Sync Gradle Project để IDE import model mới.
+**7. When changing `build.gradle.kts`, what should you do in IntelliJ?** Reload/Sync Gradle Project so the IDE imports the updated model.
 
-**8. Build → Build Project có tự chạy JUnit tests và distribution không?** Không mặc định; thường phục vụ compilation, cần Gradle `test`/`build` cho full lifecycle.
+**8. Does Build → Build Project automatically run JUnit tests and distribution tasks?** Not by default; it generally handles compilation, while Gradle `test`/`build` is needed for the full lifecycle.
 
-**9. `Run tests using: IntelliJ IDEA` có áp dụng mọi cấu hình Gradle `tasks.test` không?** Không bảo đảm; JUnit runner là process/test config khác.
+**9. Does `Run tests using: IntelliJ IDEA` apply all Gradle `tasks.test` settings?** Not guaranteed; the JUnit runner uses a separate process/test configuration.
 
-**10. Test policy trong demo cần JVM property nào?** `demo.test.mode=gradle-runner`, được Gradle `Test` task truyền vào worker.
+**10. Which JVM property does the policy test in the demo require?** `demo.test.mode=gradle-runner`, passed to the worker by the Gradle `Test` task.
 
-**11. Chạy method qua CLI thế nào?** `./gradlew test --tests "demo.app.CalculatorTest.addsTwoIntegers"`.
+**11. How do you run a single method via the CLI?** `./gradlew test --tests "demo.app.CalculatorTest.addsTwoIntegers"`.
 
-**12. Vì sao IDE có thể run test lại dù Gradle task up-to-date?** IntelliJ Gradle Run-as-test option có thể ép rerun để hiển thị test results.
+**12. Why might the IDE re-run a test even when the Gradle task is up-to-date?** IntelliJ's Gradle Run-as-test option can force a rerun to show test results.
 
-**13. `--rerun-tasks` là cách sửa IDE/Gradle mismatch không?** Không; nó ép task execution, không sửa runner/JVM config khác nhau.
+**13. Is `--rerun-tasks` a fix for IDE/Gradle mismatches?** No; it forces task execution without fixing differing runner/JVM configurations.
 
-**14. Daemon JVM criteria có thể lưu ở đâu?** `gradle/gradle-daemon-jvm.properties`, tạo bằng `updateDaemonJvm`.
+**14. Where can Daemon JVM criteria be stored?** `gradle/gradle-daemon-jvm.properties`, created via `updateDaemonJvm`.
 
-**15. Khi criteria được áp dụng, `JAVA_HOME` có còn luôn quyết định Daemon?** Không; criteria có precedence theo Gradle docs.
+**15. When criteria are applied, does `JAVA_HOME` still always govern the Daemon?** No; criteria take precedence according to Gradle docs.
 
-**16. Chạy tests Gradle có thể sinh reports ở đâu?** `build/reports/tests/test` và `build/test-results/test` theo Test task defaults.
+**16. Where does running Gradle tests generate reports?** `build/reports/tests/test` and `build/test-results/test` per Test task defaults.
 
-**17. Test runner khác có thể ảnh hưởng coverage/debug không?** Có; runner tích hợp khác nhau và cần so generated reports/options.
+**17. Can a different test runner affect coverage or debugging?** Yes; runner integrations differ, so compare generated reports and options.
 
-**18. Eclipse Buildship chọn Gradle JDK ở đâu?** Preferences → Gradle → Gradle JDK.
+**18. Where does Eclipse Buildship choose the Gradle JDK?** Preferences → Gradle → Gradle JDK.
 
-**19. VS Code Java Test Runner PASS có chứng minh Gradle `test` PASS?** Không; cần chạy Gradle task thật.
+**19. Does VS Code Java Test Runner PASS prove Gradle `test` PASSES?** No; you must run the actual Gradle task.
 
-**20. Chuẩn để đối chiếu với CI là gì?** Cùng Wrapper, Gradle tasks, Java toolchain/test launcher và environment inputs.
+**20. What is the standard for matching CI?** Same Wrapper, Gradle tasks, Java toolchain/test launcher, and environment inputs.
 
-## 28. Checklist trước khi commit hoặc hỗ trợ người khác
+## 28. Pre-Commit / Support Checklist
 
-- [ ] Gradle project được import từ root có `settings.gradle.kts`/Wrapper.
-- [ ] IDE Distribution ưu tiên Wrapper; `./gradlew --version` nhất quán với IDE.
-- [ ] Gradle JVM tương thích Wrapper và plugin versions.
-- [ ] Project SDK được đặt phù hợp IDE indexing/source language level.
-- [ ] Gradle Client/Daemon JVM không bị nhầm với Java toolchain.
-- [ ] `java.toolchain` khai báo compiler/test JDK phù hợp trong Gradle buildscript.
-- [ ] Nếu dùng Daemon criteria, file `gradle-daemon-jvm.properties` và provisioning đã được review.
-- [ ] Không commit absolute `org.gradle.java.home` machine-specific.
-- [ ] Java toolchain JDK có sẵn (`javaToolchains`) hoặc auto-provisioning hợp lệ.
-- [ ] Build and run using Gradle khi cần compiler/task graph fidelity.
-- [ ] Run tests using Gradle khi cần `Test` task system properties, filters, fork settings.
-- [ ] Đã xem Run Configuration type Gradle/JUnit; IDEA có thể nhớ runner theo test.
-- [ ] `Build Project` không bị coi là tương đương `./gradlew build`.
-- [ ] `testImplementation`, JUnit engine/launcher và `useJUnitPlatform` đầy đủ.
-- [ ] Tests có assertions thực; thử ít nhất một test fail có chủ đích.
-- [ ] Test reports/Gradle task outcomes được xem đúng nguồn.
-- [ ] Debug Java test worker/application khác debug Gradle scripts.
-- [ ] IDE Gradle sync đã cập nhật model sau thay đổi build scripts.
-- [ ] IDE offline mode/proxy được kiểm tra nếu dependency resolution fail.
-- [ ] Không xóa Gradle caches/IDE caches bừa bãi để che nguyên nhân.
-- [ ] Đã chạy `./gradlew test`/`build` trước khi kết luận mã nguồn ổn.
-- [ ] CI dùng Wrapper và JDK/toolchain tương ứng, không phụ thuộc IDE local defaults.
+- [ ] Gradle project imported from root containing `settings.gradle.kts`/Wrapper.
+- [ ] IDE Distribution prefers Wrapper; `./gradlew --version` matches the IDE.
+- [ ] Gradle JVM is compatible with the Wrapper and plugin versions.
+- [ ] Project SDK is set appropriately for IDE indexing and source language level.
+- [ ] Gradle Client/Daemon JVM is not confused with the Java toolchain.
+- [ ] `java.toolchain` declares the proper compiler/test JDK in the Gradle buildscript.
+- [ ] If using Daemon criteria, `gradle-daemon-jvm.properties` and provisioning are reviewed.
+- [ ] No machine-specific absolute `org.gradle.java.home` paths committed.
+- [ ] Java toolchain JDK is available (`javaToolchains`) or auto-provisioning is valid.
+- [ ] Build and run using Gradle enabled when compiler/task graph fidelity is needed.
+- [ ] Run tests using Gradle enabled when `Test` task system properties, filters, or fork settings are needed.
+- [ ] Checked Run Configuration type (`Gradle` vs. `JUnit`), noting IDEA can remember runners per test.
+- [ ] `Build Project` is not treated as equivalent to `./gradlew build`.
+- [ ] `testImplementation`, JUnit engine/launcher, and `useJUnitPlatform` are complete.
+- [ ] Tests contain real assertions; tested at least one intentional failure.
+- [ ] Test reports and Gradle task outcomes are checked at the proper source.
+- [ ] Debugging Java test workers/apps is distinguished from debugging Gradle scripts.
+- [ ] IDE Gradle sync has refreshed the model after build script edits.
+- [ ] IDE offline mode and proxy settings checked if dependency resolution fails.
+- [ ] Gradle caches and IDE caches are not wiped indiscriminately to hide root causes.
+- [ ] `./gradlew test`/`build` executed before concluding the source code is healthy.
+- [ ] CI uses the Wrapper and matching JDK/toolchain without relying on local IDE defaults.
 
-## 29. Tài liệu tham khảo chính thức
+## 29. Official References
 
 - [JetBrains — Gradle Settings](https://www.jetbrains.com/help/idea/gradle-settings.html): Gradle JVM, Distribution, Build and run using, Run tests using.
-- [JetBrains — Gradle Projects](https://www.jetbrains.com/help/idea/work-with-gradle-projects.html): import/sync project, delegate build to IDEA, build vs project model.
-- [JetBrains — Testing in Gradle](https://www.jetbrains.com/help/idea/work-with-tests-in-gradle.html): Gradle vs IDEA test runner, Choose per test, gutter tests, reports.
+- [JetBrains — Gradle Projects](https://www.jetbrains.com/help/idea/work-with-gradle-projects.html): import/sync project, delegate build to IDEA, build vs. project model.
+- [JetBrains — Testing in Gradle](https://www.jetbrains.com/help/idea/work-with-tests-in-gradle.html): Gradle vs. IDEA test runner, Choose per test, gutter tests, reports.
 - [JetBrains — Gradle Run/Debug Configuration](https://www.jetbrains.com/help/idea/run-debug-gradle.html): Run as test, task/debug options.
-- [JetBrains — Build Actions Overview](https://www.jetbrains.com/help/idea/build-overview.html): Build Project vs Gradle `build` lifecycle.
+- [JetBrains — Build Actions Overview](https://www.jetbrains.com/help/idea/build-overview.html): Build Project vs. Gradle `build` lifecycle.
 - [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): Java compiler/test launcher, IDE Gradle JVM setup, toolchain detection.
-- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): client vs daemon, Daemon JVM criteria, `updateDaemonJvm` and precedence.
+- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): client vs. daemon, Daemon JVM criteria, `updateDaemonJvm` and precedence.
 - [Gradle — Build Environment](https://docs.gradle.org/current/userguide/build_environment.html): `org.gradle.java.home`, Gradle Java environment and properties.
 - [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): supported JVM/Gradle combinations.
 - [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): JUnit Platform, test filtering, reports.
 - [Gradle — Command Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): `--tests`/`--rerun-tasks`, debugging task execution.
 - [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): distribution pinning and wrapper validation.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration reuse, Gradle task execution vs cache.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration reuse, Gradle task execution vs. cache.
 - [Eclipse Buildship — Gradle Integration for Eclipse](https://github.com/eclipse-buildship/buildship): Gradle project import and task support.
-- [VS Code — Gradle for Java](https://github.com/microsoft/vscode-gradle): Gradle tasks, dependency views and IDE integration.
+- [VS Code — Gradle for Java](https://github.com/microsoft/vscode-gradle): Gradle tasks, dependency views, and IDE integration.

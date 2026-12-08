@@ -1,10 +1,10 @@
-# Chọn tệp bằng include, exclude và pattern trong Gradle
+# Selecting Files Using include, exclude, and Patterns in Gradle
 
-## 1. Bài học giải quyết vấn đề gì?
+## 1. What Problem Does This Lesson Solve?
 
-Trong một dự án Java/Gradle, thư mục nguồn thường không chỉ chứa những file bạn muốn biên dịch, sao chép hoặc đóng gói. Nó có thể chứa cả tài liệu, file nháp, bản sao lưu, cấu hình theo môi trường, hình ảnh và những file chỉ phục vụ máy lập trình viên. Gradle cung cấp cơ chế **lọc tập tin** bằng `include`, `exclude` và các **Ant-style patterns** (mẫu đường dẫn kiểu Ant), thường được dùng với `Copy`, `Sync`, `FileTree`, `ProcessResources`, `Jar` và một số task khác.
+In a Java/Gradle project, source directories rarely contain only the files you want to compile, copy, or package. They may also contain documentation, drafts, backups, environment-specific configs, images, and developer-only files. Gradle provides **file filtering** via `include`, `exclude`, and **Ant-style patterns**, commonly used with `Copy`, `Sync`, `FileTree`, `ProcessResources`, `Jar`, and several other tasks.
 
-Ví dụ, nếu có:
+For example, if you have:
 
 ~~~text
 assets/
@@ -24,7 +24,7 @@ assets/
     └── cache.tmp
 ~~~
 
-Và yêu cầu: “Sao chép `.md`, `.svg`, `.json`, nhưng bỏ các thư mục `draft`, `old` và các tệp `test-*.json`”, bạn có thể khai báo:
+And the requirement is: "Copy `.md`, `.svg`, and `.json`, but omit the `draft` and `old` directories as well as `test-*.json` files", you can declare:
 
 ~~~kotlin
 tasks.register<Copy>("copySelectedAssets") {
@@ -37,7 +37,7 @@ tasks.register<Copy>("copySelectedAssets") {
 }
 ~~~
 
-Lệnh `gradle copySelectedAssets` sẽ sao chép **ba file phù hợp** sang `build/selected-assets`, giữ cấu trúc tương đối:
+Running `gradle copySelectedAssets` will copy **the three matching files** to `build/selected-assets`, preserving relative structure:
 
 ~~~text
 build/selected-assets/
@@ -46,15 +46,15 @@ build/selected-assets/
 └── images/logo.svg
 ~~~
 
-Đây là **lọc file tại thời điểm chọn nguồn**; nó không chỉnh sửa file gốc. Không nên nhầm với việc **lọc nội dung bên trong file** bằng `filter(...)`, với `exclude` trong dependency resolution, hay với các quy tắc bỏ qua file của Git.
+This is **file filtering at source selection time**; it does not modify the original files. Do not confuse it with **filtering content inside files** using `filter(...)`, with `exclude` in dependency resolution, or with Git's file ignore rules.
 
-Mục tiêu bài học: hiểu chính xác các mẫu `*`, `?`, `**`, biết file được xét tương đối từ đâu, sử dụng `include`/`exclude` ở đúng phạm vi, viết Gradle Groovy/Kotlin DSL chạy được, và kiểm tra kết quả thay vì đoán.
+Lesson goals: understand `*`, `?`, and `**` patterns accurately, know what root paths are matched relative to, apply `include`/`exclude` in the right scope, write runnable Gradle Groovy/Kotlin DSL, and verify actual results rather than guessing.
 
-## 2. Những API nào hỗ trợ chọn file?
+## 2. Which APIs Support File Selection?
 
-### 2.1. CopySpec — khai báo sao chép
+### 2.1. `CopySpec` — Copy Specification
 
-Khi dùng `Copy` hoặc `Sync`, Gradle xây dựng một **CopySpec** gồm nguồn `from(...)`, đích `into(...)` và các bộ lọc. Nhiều API này kế thừa `PatternFilterable`, nơi định nghĩa `include(...)` và `exclude(...)`.
+When using `Copy` or `Sync`, Gradle builds a **`CopySpec`** consisting of `from(...)` sources, `into(...)` destinations, and filters. Many of these APIs extend `PatternFilterable`, which defines `include(...)` and `exclude(...)`.
 
 ~~~kotlin
 tasks.register<Copy>("copyDocuments") {
@@ -65,11 +65,11 @@ tasks.register<Copy>("copyDocuments") {
 }
 ~~~
 
-Trong ví dụ, mọi pattern được áp dụng lên các đường dẫn **bên dưới nguồn `documents`**. Kết quả được chép xuống build directory tương đối với gốc nguồn, trừ khi bạn cấu hình đổi đường dẫn đích.
+In this example, all patterns are applied to paths **under the `documents` source**. Results are copied into the build directory relative to the source root, unless you configure destination path transformations.
 
-### 2.2. FileTree — tập file có cấu trúc thư mục
+### 2.2. `FileTree` — File Collection with Directory Structure
 
-`fileTree(...)` tạo một **FileTree** từ một thư mục và hỗ trợ lọc:
+`fileTree(...)` creates a **`FileTree`** from a directory and supports filtering:
 
 ~~~kotlin
 val markdownFiles = fileTree("documents") {
@@ -78,28 +78,28 @@ val markdownFiles = fileTree("documents") {
 }
 ~~~
 
-`markdownFiles` không phải một `List<String>` hay một chuỗi đường dẫn đơn. Nó là một file tree, có thể truyền vào `from(markdownFiles)` hoặc làm nguồn của những task khác. Mẫu lựa chọn sẽ được áp dụng khi Gradle xử lý file tree.
+`markdownFiles` is not a `List<String>` or a single path string. It is a file tree that can be passed to `from(markdownFiles)` or used as a source for other tasks. Selection patterns are applied when Gradle processes the file tree.
 
-### 2.3. Resources, source sets và archive task
+### 2.3. Resources, Source Sets, and Archive Tasks
 
-Java plugin có source set như `main`, `test`, các task `processResources` và `jar`. Bạn có thể chọn tài nguyên cần sao chép vào classpath hoặc nội dung cần đóng gói.
+The Java plugin has source sets such as `main` and `test`, along with tasks like `processResources` and `jar`. You can select which resources are copied onto the classpath or packaged into archives.
 
-Các task như `ProcessResources` và `Jar` dùng nguyên lý chọn file tương tự nhưng **không đồng nghĩa cùng phạm vi**. Lọc ở `sourceSets.main.resources` ảnh hưởng tới tập resource nguồn; lọc ở `processResources` ảnh hưởng tới copy task xử lý resource; lọc ở `jar` tác động lên nội dung được xét cho JAR. Chọn tầng đúng theo mục đích và đừng giả định lọc tại một nơi là thay đổi vĩnh viễn file gốc.
+Tasks like `ProcessResources` and `Jar` use similar file selection principles, yet **they do not operate at the same scope**. Filtering on `sourceSets.main.resources` affects the source resource set; filtering on `processResources` affects the resource-processing copy task; filtering on `jar` affects the entries considered for the JAR. Choose the right layer for your goal and do not assume filtering at one layer permanently alters the source files.
 
-## 3. Quy tắc include/exclude — phần phải nhớ
+## 3. Include/Exclude Rules — The Must-Know Core
 
-Gradle dùng logic tương đương:
+Gradle applies logic equivalent to:
 
-> File được chọn khi nó khớp **ít nhất một include** (nếu có include), và **không khớp bất kỳ exclude nào**.
+> A file is selected if it matches **at least one include** (when includes are specified) and **does not match any exclude**.
 
-Cụ thể:
+Specifically:
 
-1. **Không khai báo `include`:** Mặc định chọn mọi file trong phạm vi nguồn phù hợp, trừ các loại trừ khác áp dụng (bao gồm những default excludes của cơ chế file tree nếu có).
-2. **Có một hay nhiều `include`:** Chỉ file khớp **ít nhất một** include pattern/spec mới là ứng viên. Nhiều include có quan hệ **OR**, không phải AND.
-3. **Có một hay nhiều `exclude`:** File khớp **bất kỳ** exclude pattern/spec đều bị loại. Nhiều exclude cũng theo logic **OR** giữa các điều kiện loại trừ.
-4. **Vừa khớp include vừa khớp exclude:** **Exclude thắng**. Thứ tự viết `include` trước hay sau `exclude` không phải quy tắc “lệnh cuối thắng”.
+1. **No `include` declared:** By default, all files in the source scope are candidates, subject to any other applicable exclusions (including default excludes of the file tree mechanism, if any).
+2. **One or more `include` rules:** Only files matching **at least one** include pattern/spec are candidates. Multiple includes have an **OR** relationship, not AND.
+3. **One or more `exclude` rules:** Files matching **any** exclude pattern/spec are dropped. Multiple excludes also follow **OR** logic across exclusion conditions.
+4. **Matches both an include and an exclude:** **Exclude wins**. Writing `include` before or after `exclude` is not a "last call wins" rule.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 from("assets") {
@@ -108,13 +108,13 @@ from("assets") {
 }
 ~~~
 
-- `config/app.json`: khớp include `**/*.json` và không khớp exclude → được chọn.
-- `config/test-debug.json`: khớp include, nhưng cũng khớp `**/test-*.json` → **bị loại**.
-- `docs/guide.md`: khớp `**/*.md` và không bị exclude → được chọn.
-- `docs/draft/notes.md`: khớp include nhưng bị `**/draft/**` loại.
-- `images/logo.svg`: không khớp include nào → không được chọn.
+- `config/app.json`: matches include `**/*.json` and matches no exclude → selected.
+- `config/test-debug.json`: matches include, but also matches `**/test-*.json` → **excluded**.
+- `docs/guide.md`: matches `**/*.md` and is not excluded → selected.
+- `docs/draft/notes.md`: matches include but excluded by `**/draft/**`.
+- `images/logo.svg`: matches no include → not selected.
 
-**Cách đọc như logic Boolean:**
+**Reading this as Boolean logic:**
 
 ~~~text
 selected(file) =
@@ -123,37 +123,37 @@ selected(file) =
     NOT matchesAnyExclude(file)
 ~~~
 
-Cần nhớ thêm: cơ chế duyệt file tree có thể áp dụng **default excludes** cho một số loại file (ví dụ các tệp hệ thống kiểm soát phiên bản theo danh sách mặc định của Ant). Vì vậy “không khai báo include/exclude” không nên được hiểu là bảo đảm mọi file ẩn và mọi file metadata đều xuất hiện trong mọi API/ngữ cảnh.
+Note also: file tree traversal can apply **default excludes** for certain files (such as version-control metadata files per Ant's default exclude list). Therefore, "no `include`/`exclude` declared" should not be taken as a guarantee that every hidden or metadata file will appear in every API or context.
 
-## 4. Ant-style pattern: *, ?, ** có nghĩa gì?
+## 4. Ant-Style Patterns: What Do `*`, `?`, and `**` Mean?
 
-Các chuỗi truyền cho `include("...")`, `exclude("...")` không phải biểu thức chính quy Java (`java.util.regex`). Chúng là **Ant-style path patterns**.
+Strings passed to `include("...")` and `exclude("...")` are not Java regular expressions (`java.util.regex`). They are **Ant-style path patterns**.
 
-| Ký hiệu | Ý nghĩa | Ví dụ điển hình |
+| Symbol | Meaning | Typical example |
 | --- | --- | --- |
-| `*` | Khớp 0 hoặc nhiều ký tự **trong một phần đường dẫn**; không băng qua dấu phân cách thư mục | `*.json` trong một thư mục, `test-*.json` |
-| `?` | Khớp đúng một ký tự **trong một phần đường dẫn** | `data?.csv` khớp `data1.csv` |
-| `**` | Khớp nhiều cấp thư mục/đường dẫn, kể cả không cấp nào, theo cú pháp Ant | `**/*.md`, `**/private/**` |
-| `/` | Ngăn cách các thành phần đường dẫn trong pattern | `config/*.json` |
-| Đường dẫn thư mục kết thúc `/` | Trong mẫu Ant, hậu tố `**` được suy ra | `docs/` tương đương ý định chọn cả cây dưới docs |
+| `*` | Matches 0 or more characters **within a single path segment**; does not cross directory separators | `*.json` in one folder, `test-*.json` |
+| `?` | Matches exactly one character **within a single path segment** | `data?.csv` matches `data1.csv` |
+| `**` | Matches zero or more directory/path levels, per Ant syntax | `**/*.md`, `**/private/**` |
+| `/` | Separates path segments in patterns | `config/*.json` |
+| Directory path ending in `/` | In Ant patterns, a trailing `**` is implied | `docs/` is equivalent to intending to select the whole tree under `docs` |
 
-**Khác biệt thường gây lỗi:**
+**Common pitfalls:**
 
-- `*.properties`: thường xét tệp `.properties` trực tiếp tại gốc phạm vi matching.
-- `**/*.properties`: xét `.properties` cả ở gốc **và** các thư mục con.
-- `config/*.json`: chỉ những JSON ở ngay dưới `config`, không tự phủ `config/nested/file.json`.
-- `config/**/*.json`: bao gồm JSON dưới `config` ở cả cấp trực tiếp và cấp lồng.
-- `**/private/**`: loại các đường dẫn nằm dưới thư mục tên `private` ở bất kỳ độ sâu nào.
-- `**/*.tmp`: loại các file đuôi `.tmp` ở mọi cấp, nhưng **không** loại file `.tmp.bak` chỉ vì nó có chuỗi `.tmp` trong tên.
-- `report-?.txt` khớp `report-1.txt` nhưng không khớp `report-12.txt`.
+- `*.properties`: matches `.properties` files directly at the matching scope root.
+- `**/*.properties`: matches `.properties` at the root **and** in subdirectories.
+- `config/*.json`: only JSON files directly under `config`, not `config/nested/file.json`.
+- `config/**/*.json`: includes JSON files under `config` at both direct and nested levels.
+- `**/private/**`: excludes paths under any directory named `private` at any depth.
+- `**/*.tmp`: excludes `.tmp` files at any depth, but **does not** exclude `.tmp.bak` merely because `.tmp` appears in the name.
+- `report-?.txt` matches `report-1.txt` but does not match `report-12.txt`.
 
-Không thay `**/*.md` bằng `.*\.md$` rồi mong Gradle hiểu như regex. Nếu thật sự cần điều kiện phức tạp dựa trên tên/kích thước/nội dung, sử dụng `include(Spec<FileTreeElement>)`/`exclude(Spec<FileTreeElement>)` hoặc API lọc phù hợp (mục 11).
+Do not replace `**/*.md` with `.*\.md$` expecting Gradle to interpret it as regex. If you truly need complex conditions based on filename, size, or content, use `include(Spec<FileTreeElement>)`/`exclude(Spec<FileTreeElement>)` or an appropriate filtering API (section 10).
 
-### 4.1. Dấu phân cách và tính phân biệt chữ hoa/thường
+### 4.1. Separators and Case Sensitivity
 
-Trong pattern Ant của Gradle, nên dùng dấu `/` cho thư mục **kể cả trên Windows** để script nhất quán. API cũng hỗ trợ dấu `\` làm separator trong pattern; nhưng trong chuỗi Kotlin/Groovy, ký tự backslash lại liên quan escape của ngôn ngữ, nên dùng `/` đơn giản hơn.
+In Gradle Ant patterns, use `/` for directories **even on Windows** to keep scripts consistent. The API also supports `\` as a pattern separator, but in Kotlin/Groovy strings backslash interacts with language escaping, so `/` is simpler.
 
-Ở `Copy`/`CopySpec`, property `caseSensitive` mặc định là `true`. Ví dụ file `README.MD` có thể không khớp `**/*.md` nếu phân biệt chữ hoa. Khi thực sự cần không phân biệt hoa/thường, có thể cấu hình Kotlin DSL:
+In `Copy`/`CopySpec`, the `caseSensitive` property defaults to `true`. For instance, `README.MD` may not match `**/*.md` when case sensitivity is enabled. When case-insensitive matching is genuinely needed, you can configure it in Kotlin DSL:
 
 ~~~kotlin
 tasks.register<Copy>("copyMarkdownAnyCase") {
@@ -164,13 +164,13 @@ tasks.register<Copy>("copyMarkdownAnyCase") {
 }
 ~~~
 
-Đoạn này là ví dụ chọn file cho Copy task: muốn thử thì tạo thư mục `documents` và các file `.md`/`.MD`. Mặc định nên đặt extension nhất quán để tránh kết quả khác nhau do case matching hoặc hệ thống file.
+This is a file selection example for a `Copy` task: to test it, create a `documents` directory with `.md`/`.MD` files. By default, keep file extensions consistent to avoid differing results due to case matching or filesystems.
 
-## 5. Pattern được tính tương đối từ đâu?
+## 5. What Are Patterns Evaluated Relative To?
 
-Đây là lỗi xuất hiện thường xuyên nhất: đặt đúng pattern nhưng **sai gốc để match**.
+This is the single most frequent mistake: writing the right pattern against **the wrong matching root**.
 
-Xét:
+Consider:
 
 ~~~text
 my-project/
@@ -182,7 +182,7 @@ my-project/
         └── guide.md
 ~~~
 
-Ví dụ đúng:
+Correct example:
 
 ~~~kotlin
 tasks.register<Copy>("copyJson") {
@@ -192,9 +192,9 @@ tasks.register<Copy>("copyJson") {
 }
 ~~~
 
-Gradle lấy `input` làm gốc nguồn, nên file có **relative path** `config/app.json`. Pattern `config/*.json` khớp.
+Gradle uses `input` as the source root, so the file has the **relative path** `config/app.json`. The pattern `config/*.json` matches.
 
-Ví dụ sai về mục đích:
+Example that fails its intent:
 
 ~~~kotlin
 tasks.register<Copy>("copyJsonWrong") {
@@ -204,9 +204,9 @@ tasks.register<Copy>("copyJsonWrong") {
 }
 ~~~
 
-Khi `from("input")` đã xác định gốc, relative path **không** còn tiền tố `input/`. Vì vậy `input/config/*.json` không khớp `config/app.json`; trong điều kiện nguồn trên, task không sao chép file JSON mong muốn.
+Once `from("input")` sets the root, the relative path **no longer** has the `input/` prefix. Thus `input/config/*.json` does not match `config/app.json`; with the source layout above, the task copies none of the intended JSON files.
 
-**Đổi gốc nguồn thì pattern phải đổi tương ứng:**
+**Change the source root and the pattern must change accordingly:**
 
 ~~~kotlin
 tasks.register<Copy>("copyJsonFromRoot") {
@@ -216,9 +216,9 @@ tasks.register<Copy>("copyJsonFromRoot") {
 }
 ~~~
 
-Lúc này nguồn là toàn project directory và pattern phải có tiền tố `input/`. Tuy nhiên, quét cả project có thể vô tình xét thêm file không liên quan; hãy ưu tiên gốc nguồn hẹp nhất đáp ứng yêu cầu.
+Here the source is the entire project directory, so the pattern must include the `input/` prefix. However, scanning the entire project may accidentally evaluate unrelated files; prefer the narrowest source root that satisfies the requirement.
 
-### 5.1. Nguồn thư mục không mặc định tự xuất hiện ở đích
+### 5.1. The Source Directory Name Is Not Automatically Preserved at the Destination
 
 ~~~kotlin
 tasks.register<Copy>("copyDocs") {
@@ -227,7 +227,7 @@ tasks.register<Copy>("copyDocs") {
 }
 ~~~
 
-File `input/docs/guide.md` được đặt thành `build/output/guide.md`, **không phải** `build/output/docs/guide.md`, vì `docs` là một phần của đường dẫn nguồn `from`. Nếu muốn giữ thư mục `docs` trong đích:
+`input/docs/guide.md` is placed at `build/output/guide.md`, **not** `build/output/docs/guide.md`, because `docs` is part of the `from` source path. To keep the `docs` directory at the destination:
 
 ~~~kotlin
 tasks.register<Copy>("copyDocsWithFolder") {
@@ -238,13 +238,13 @@ tasks.register<Copy>("copyDocsWithFolder") {
 }
 ~~~
 
-Khi đó đường dẫn tương đối `docs/guide.md` được giữ trong `build/output-with-docs/docs/guide.md`.
+Then the relative path `docs/guide.md` is preserved at `build/output-with-docs/docs/guide.md`.
 
-### 5.2. Phân biệt đường dẫn tương đối của Gradle và cwd
+### 5.2. Distinguishing Gradle Relative Paths from CWD
 
-`file("input")`, `from("input")` trong project script được giải quyết tương đối với **project directory**, không nhất thiết là thư mục shell hiện tại. Tránh tự dùng `new File("input")` hoặc `File("input")` ở nơi Gradle không quản lý đường dẫn nếu code phụ thuộc cwd. Trong build logic hiện đại, ưu tiên `layout.projectDirectory.dir("input")` và `layout.buildDirectory.dir("...")`.
+`file("input")` and `from("input")` in a project script are resolved relative to the **project directory**, not necessarily the current shell directory. Avoid calling `new File("input")` or `File("input")` where Gradle does not manage path resolution if code depends on CWD. In modern build logic, prefer `layout.projectDirectory.dir("input")` and `layout.buildDirectory.dir("...")`.
 
-## 6. Chọn file trong Copy task — Kotlin DSL và Groovy DSL
+## 6. Selecting Files in a `Copy` Task — Kotlin DSL and Groovy DSL
 
 ### 6.1. Kotlin DSL
 
@@ -259,9 +259,9 @@ tasks.register<Copy>("copyConfigs") {
 }
 ~~~
 
-Đây là đoạn cấu hình task, không tạo các file nguồn. Nếu `src/config` tồn tại, chỉ property/YAML phù hợp được sao chép, bỏ mọi file trong các thư mục `local` và các bản sao lưu `.bak`. Tên file và độ sâu được giữ tương đối với `src/config`.
+This is a task configuration snippet; it does not create the source files. If `src/config` exists, only matching properties/YAML files are copied, omitting files inside `local` folders and `.bak` backups. Filenames and depth are preserved relative to `src/config`.
 
-### 6.2. Groovy DSL tương đương
+### 6.2. Groovy DSL Equivalent
 
 ~~~groovy
 tasks.register('copyConfigs', Copy) {
@@ -274,9 +274,9 @@ tasks.register('copyConfigs', Copy) {
 }
 ~~~
 
-Ý nghĩa giống Kotlin DSL. Khác biệt chủ yếu là cú pháp Groovy cho chuỗi và gọi phương thức. Không sao chép `include '**/*.properties'` vào `build.gradle.kts`: Kotlin DSL cần `include("**/*.properties")`.
+The semantics match the Kotlin DSL version. The differences are mainly Groovy syntax for strings and method calls. Do not paste `include '**/*.properties'` into `build.gradle.kts`: Kotlin DSL requires `include("**/*.properties")`.
 
-### 6.3. Nhiều include/exclude gọi riêng vẫn là cộng dồn
+### 6.3. Multiple Separate `include`/`exclude` Calls Are Additive
 
 ~~~kotlin
 tasks.register<Copy>("copyTexts") {
@@ -289,11 +289,11 @@ tasks.register<Copy>("copyTexts") {
 }
 ~~~
 
-Hai `include` tạo một tập lựa chọn **OR**, không phải file phải vừa kết thúc `.txt` vừa `.md`. Hai `exclude` gộp lại để loại file khớp **một trong hai**. Nếu muốn **thay thế** toàn bộ patterns có sẵn, API `setIncludes(...)`/`setExcludes(...)` có ngữ nghĩa khác với lời gọi `include(...)`/`exclude(...)` cộng dồn.
+The two `include` calls form an **OR** selection set, not a requirement that a file end in both `.txt` and `.md`. The two `exclude` calls combine to exclude files matching **either** rule. If you want to **replace** existing patterns instead of appending, `setIncludes(...)`/`setExcludes(...)` have different semantics from additive `include(...)`/`exclude(...)` calls.
 
-### 6.4. Lọc ở Copy task hay ở từng nguồn from?
+### 6.4. Filtering at the `Copy` Task Level vs. Per `from` Source
 
-Tất cả nguồn bị lọc:
+All sources are filtered:
 
 ~~~kotlin
 tasks.register<Copy>("copyAllFiltered") {
@@ -304,7 +304,7 @@ tasks.register<Copy>("copyAllFiltered") {
 }
 ~~~
 
-Chỉ lọc nguồn thứ nhất:
+Only the first source is filtered:
 
 ~~~kotlin
 tasks.register<Copy>("copyTwoSources") {
@@ -316,15 +316,15 @@ tasks.register<Copy>("copyTwoSources") {
 }
 ~~~
 
-Trong ví dụ thứ hai, `from("assets")` có child CopySpec lọc Markdown, nhưng `from("documents")` không nhận bộ lọc riêng của child spec kia. Vì vậy **không suy ra tất cả nguồn đều chỉ còn Markdown**.
+In the second example, `from("assets")` has a child `CopySpec` filtering for Markdown, while `from("documents")` does not inherit that sibling child spec's filter. Therefore, **do not infer that all sources are restricted to Markdown**.
 
-Nếu áp dụng `include("**/*.md")` tại **cấp task**, filter được áp lên các nguồn thuộc task. Nếu đặt trong `from(...) { }`, filter chỉ dành cho nhánh CopySpec đó; các exclude chung ở cấp cha vẫn có thể áp dụng xuống dưới.
+Applying `include("**/*.md")` at the **task level** applies the filter across the task's sources. Placing it inside `from(...) { }` scopes the filter to that `CopySpec` branch; shared excludes at the parent level still cascade downward.
 
-## 7. Bài thực hành hoàn chỉnh: Java 17 + lọc assets và resources
+## 7. Complete Hands-On Lab: Java 17 + Filtering Assets and Resources
 
-Bài này có thể tạo lại từ đầu bằng **JDK 17**, một bản Gradle tương thích (hoặc Gradle Wrapper đã chuẩn bị). Không dùng thư viện bên ngoài: chỉ cần Gradle built-in Application plugin và Java Standard Library.
+This lab can be built from scratch using **JDK 17** and a compatible Gradle installation (or a prepared Gradle Wrapper). No external libraries are needed: only Gradle's built-in Application plugin and the Java Standard Library.
 
-### 7.1. Tạo cây thư mục chính xác
+### 7.1. Create the Exact Directory Tree
 
 ~~~text
 file-pattern-lab/
@@ -363,7 +363,7 @@ file-pattern-lab/
                     └── notes.md
 ~~~
 
-Hãy tạo đúng các thư mục và file ở cây trên. Nội dung của các file asset (`.json`, `.md`, `.svg`, `.tmp`) có thể là văn bản ngắn đúng định dạng hoặc nội dung mẫu vì task Copy chỉ cần chọn và sao chép chúng, **không parse JSON/SVG**. Riêng `src/main/resources/app.properties` cần nội dung chính xác:
+Create the exact directories and files shown above. The asset files (`.json`, `.md`, `.svg`, `.tmp`) can contain short valid text or placeholder content because the `Copy` task only selects and copies them **without parsing JSON/SVG**. Specifically, `src/main/resources/app.properties` needs exact content:
 
 ~~~properties
 app.name=resource-demo
@@ -399,13 +399,13 @@ environment=prod
 Usage information
 ~~~
 
-### 7.2. settings.gradle.kts
+### 7.2. `settings.gradle.kts`
 
 ~~~kotlin
 rootProject.name = "file-pattern-lab"
 ~~~
 
-### 7.3. build.gradle.kts — mã hoàn chỉnh
+### 7.3. `build.gradle.kts` — Complete Code
 
 ~~~kotlin
 import org.gradle.language.jvm.tasks.ProcessResources
@@ -424,17 +424,17 @@ application {
     mainClass.set("demo.Main")
 }
 
-// Chỉ đóng tài nguyên cần thiết vào runtime classpath.
+// Package only needed resources onto the runtime classpath.
 tasks.named<ProcessResources>("processResources") {
     include("**/*.properties", "public/**/*.txt", "docs/**/*.md")
     exclude("**/private/**", "**/*.tmp", "env/prod.properties")
     includeEmptyDirs = false
 }
 
-// Sao chép tập asset theo pattern từ một nguồn riêng.
+// Copy a filtered set of assets from a separate source.
 tasks.register<Copy>("copySelectedAssets") {
     group = "learning"
-    description = "Chọn .md/.svg/.json, bỏ draft, old và test JSON"
+    description = "Select .md/.svg/.json, excluding draft, old, and test JSON"
 
     from("assets") {
         include("**/*.md", "**/*.svg", "**/*.json")
@@ -446,18 +446,18 @@ tasks.register<Copy>("copySelectedAssets") {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `plugins { id("application") }` cung cấp Java/Application tasks, gồm `processResources` và `run`.
-2. `tasks.named<ProcessResources>("processResources")` cấu hình **task resource processing đã có**, không tạo một task cùng tên khác.
-3. `include("**/*.properties", "public/**/*.txt", "docs/**/*.md")` cho phép property file ở mọi cấp, TXT trong `public` và Markdown trong `docs`.
-4. `exclude("**/private/**", "**/*.tmp", "env/prod.properties")` loại file ở thư mục `private`, file tạm và cấu hình production. **Exclude thắng** dù `prod.properties` đã khớp include `**/*.properties`.
-5. `copySelectedAssets` là task riêng dùng `Copy` để lọc thư mục `assets` và ghi vào `build/selected-assets`.
-6. `includeEmptyDirs = false` tránh sao chép thư mục rỗng do các bộ lọc tạo ra; mặc định Copy task thường cho phép thư mục rỗng.
+1. `plugins { id("application") }` provides Java/Application tasks, including `processResources` and `run`.
+2. `tasks.named<ProcessResources>("processResources")` configures the **existing resource processing task** rather than creating another task of the same name.
+3. `include("**/*.properties", "public/**/*.txt", "docs/**/*.md")` allows properties files at any level, TXT files under `public`, and Markdown files under `docs`.
+4. `exclude("**/private/**", "**/*.tmp", "env/prod.properties")` excludes files inside `private` folders, temporary files, and the production config. **Exclude wins** even though `prod.properties` matched `**/*.properties`.
+5. `copySelectedAssets` is a separate `Copy` task that filters `assets` and writes to `build/selected-assets`.
+6. `includeEmptyDirs = false` avoids copying empty directories left behind by filtering; by default, a `Copy` task includes empty directories.
 
-### 7.4. Main.java — Java 17 đọc đúng các tài nguyên được giữ lại
+### 7.4. `Main.java` — Java 17 Reading Only the Retained Resources
 
-Tạo `src/main/java/demo/Main.java`:
+Create `src/main/java/demo/Main.java`:
 
 ~~~java
 package demo;
@@ -494,17 +494,17 @@ public final class Main {
 }
 ~~~
 
-Đây là mã Java hợp lệ cho **Java 17**. Khi dùng Application plugin, Gradle xử lý resource theo `processResources` trước khi ứng dụng được chạy qua `run`; ứng dụng kiểm tra resource trên **runtime classpath đã được xử lý**, không phải quét trực tiếp thư mục nguồn `src/main/resources`.
+This is valid **Java 17** code. With the Application plugin, Gradle processes resources via `processResources` before launching the app via `run`; the application checks resources on the **processed runtime classpath**, rather than scanning `src/main/resources` directly.
 
-### 7.5. Chạy task lọc assets
+### 7.5. Running the Asset-Filtering Task
 
-Tại thư mục `file-pattern-lab`:
+From the `file-pattern-lab` directory:
 
 ~~~bash
 gradle --console=plain copySelectedAssets
 ~~~
 
-Các file dự kiến ở đầu ra (không có `draft`, `old`, `test-debug.json`, `cache.tmp` và `notes.txt`):
+Expected output files (excluding `draft`, `old`, `test-debug.json`, `cache.tmp`, and `notes.txt`):
 
 ~~~text
 build/selected-assets/config/app.json
@@ -512,28 +512,28 @@ build/selected-assets/docs/guide.md
 build/selected-assets/images/logo.svg
 ~~~
 
-**Đây là danh sách file dự kiến, không phải stdout cố định của Gradle.** Log Gradle có thể có `UP-TO-DATE` hoặc những task status khác tùy trạng thái build. Trên macOS/Linux có thể xác minh bằng:
+**This is the expected file list, not fixed Gradle stdout.** Gradle logs may show `UP-TO-DATE` or other task states depending on build status. On macOS/Linux you can verify with:
 
 ~~~bash
 find build/selected-assets -type f | sort
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-ChildItem build/selected-assets -Recurse -File |
     ForEach-Object { $_.FullName }
 ~~~
 
-Đường dẫn tuyệt đối trên Windows khác danh sách relative path bên trên; đối chiếu ba đường dẫn con trong thư mục `selected-assets`.
+Absolute paths on Windows differ from the relative path list above; compare the three child paths inside `selected-assets`.
 
-### 7.6. Chạy Java qua Gradle và dự đoán output
+### 7.6. Running Java via Gradle and Predicting Output
 
 ~~~bash
 gradle --quiet run
 ~~~
 
-Trong trạng thái nguồn như mục 7.1, **stdout do chương trình Java tạo ra** là:
+With the source state from section 7.1, the **stdout produced by the Java program** is:
 
 ~~~text
 App=resource-demo
@@ -543,23 +543,23 @@ Prod resource=false
 Private resource=false
 ~~~
 
-Vì sao?
+Why?
 
-- `app.properties` khớp `**/*.properties` nên có trên classpath.
-- `env/dev.properties` cũng khớp và không bị exclude.
-- `docs/manual.md` khớp `docs/**/*.md`.
-- `env/prod.properties` khớp include nhưng bị `exclude("env/prod.properties")` loại.
-- `docs/private/notes.md` khớp include nhưng bị `exclude("**/private/**")` loại.
+- `app.properties` matches `**/*.properties`, so it is on the classpath.
+- `env/dev.properties` also matches and is not excluded.
+- `docs/manual.md` matches `docs/**/*.md`.
+- `env/prod.properties` matches include, but is excluded by `exclude("env/prod.properties")`.
+- `docs/private/notes.md` matches include, but is excluded by `exclude("**/private/**")`.
 
-`Main.class.getResource(...)` trả về URL nếu resource có trên classpath và `null` nếu không. Đừng lẫn với việc các file bị loại vẫn **tồn tại ở thư mục nguồn**: Gradle chỉ bỏ chúng khỏi tập được xử lý cho đích.
+`Main.class.getResource(...)` returns a URL if the resource exists on the classpath and `null` otherwise. Do not confuse this with the fact that excluded files **still exist in the source directory**: Gradle simply omits them from the set processed to the destination.
 
-### 7.7. Kiểm tra thư mục resources do Gradle tạo
+### 7.7. Inspecting the Gradle-Generated Resources Directory
 
 ~~~bash
 gradle --console=plain processResources
 ~~~
 
-Sau khi task thực thi, kiểm tra:
+After the task runs, check:
 
 ~~~text
 build/resources/main/app.properties
@@ -568,13 +568,13 @@ build/resources/main/docs/manual.md
 build/resources/main/public/help.txt
 ~~~
 
-Không nên có `build/resources/main/env/prod.properties` hoặc `build/resources/main/docs/private/notes.md` do lần xử lý này.
+Neither `build/resources/main/env/prod.properties` nor `build/resources/main/docs/private/notes.md` should be produced by this run.
 
-**Lưu ý khi lặp lại thí nghiệm:** Nếu bạn đã chạy build với cấu hình lọc khác trước đó, đích có thể chứa output cũ tùy task/trạng thái và cơ chế cleanup. Để kiểm tra trên trạng thái sạch mà không phải tự xóa thủ công, chạy `gradle clean processResources` hoặc `gradle clean run` với plugin Java/Application đã áp dụng. `clean` xóa **build directory** của project, không được dùng trên thư mục nguồn có dữ liệu cần giữ.
+**Note when repeating the experiment:** If you previously ran a build with different filter rules, the destination may still hold old outputs depending on the task/state and cleanup behavior. To test from a clean state without deleting files manually, run `gradle clean processResources` or `gradle clean run` with the Java/Application plugin applied. `clean` deletes the project's **build directory**; never use it on source directories containing data you need to keep.
 
-### 7.8. Sử dụng Gradle Wrapper
+### 7.8. Using the Gradle Wrapper
 
-Nếu dự án đã có `gradlew`/`gradlew.bat`, nên dùng Wrapper thay lệnh `gradle`:
+If the project already includes `gradlew`/`gradlew.bat`, prefer the Wrapper over `gradle`:
 
 ~~~bash
 # macOS / Linux
@@ -586,11 +586,11 @@ gradlew.bat clean copySelectedAssets
 gradlew.bat --quiet run
 ~~~
 
-Nếu chưa có Wrapper, có thể tạo bằng `gradle wrapper` khi đã cài Gradle tương thích. Để chạy bằng Java 17, máy/CI cần cung cấp Java toolchain phù hợp; cấu hình `languageVersion.set(JavaLanguageVersion.of(17))` không tự cam kết đã có JDK 17.
+If no Wrapper exists yet, you can generate it with `gradle wrapper` when a compatible Gradle is installed. To run with Java 17, the machine/CI must provide a matching Java toolchain; setting `languageVersion.set(JavaLanguageVersion.of(17))` does not guarantee JDK 17 is already installed.
 
-## 8. Lọc trực tiếp một FileTree
+## 8. Filtering a `FileTree` Directly
 
-### 8.1. Chọn Markdown trong một cây thư mục
+### 8.1. Selecting Markdown Files in a Directory Tree
 
 ~~~kotlin
 val docs = fileTree("assets") {
@@ -605,11 +605,11 @@ tasks.register<Copy>("copyDocsOnly") {
 }
 ~~~
 
-Đặt đoạn này vào `build.gradle.kts` của project ở mục 7. Khi chạy `gradle copyDocsOnly`, chỉ `assets/docs/guide.md` được sao chép theo lựa chọn đó, với relative path `docs/guide.md` dưới `build/docs-only`. `assets/docs/draft/notes.md` bị loại.
+Add this snippet to `build.gradle.kts` from the section 7 project. When running `gradle copyDocsOnly`, only `assets/docs/guide.md` is copied under that selection, with relative path `docs/guide.md` inside `build/docs-only`. `assets/docs/draft/notes.md` is excluded.
 
-`fileTree("assets")` giúp một bộ chọn file được **tái sử dụng** nếu nhiều task cùng cần tập Markdown đó. Nó không phải `file("assets")` đơn lẻ; `FileTree` chứa nhiều file có cấu trúc phân cấp. Nếu muốn thêm một lớp lọc khác mà không sửa tree gốc, dùng `matching { ... }`.
+`fileTree("assets")` lets a file selector be **reused** if multiple tasks need the same set of Markdown files. It is not a single `file("assets")`; `FileTree` holds multiple files with hierarchical structure. To add another filtering layer without modifying the original tree, use `matching { ... }`.
 
-### 8.2. `matching { }` trên FileTree đã có
+### 8.2. `matching { }` on an Existing `FileTree`
 
 ~~~kotlin
 val allAssets = fileTree("assets")
@@ -625,25 +625,25 @@ tasks.register<Copy>("copyFilteredTree") {
 }
 ~~~
 
-`matching` tạo góc nhìn FileTree được lọc; bạn có thể truyền vào task khác. Nó không xóa file trong `assets`. Nếu thêm nhiều bộ lọc ở các tầng khác nhau, file phải đáp ứng cả những ràng buộc thực sự đã được áp dụng; một include ở tầng sau không “hồi sinh” file bị loại bởi tầng nguồn trước đó.
+`matching` creates a filtered `FileTree` view that you can pass to other tasks. It does not delete files in `assets`. If multiple filters are layered across levels, a file must satisfy all constraints actually applied; a later `include` does not "resurrect" a file excluded by an earlier source layer.
 
-### 8.3. FileCollection khác FileTree thế nào?
+### 8.3. How Does `FileCollection` Differ from `FileTree`?
 
-| Kiểu | Điểm chính | Khi nào dùng |
+| Type | Key point | When to use |
 | --- | --- | --- |
-| `FileCollection` | Tập các file/directory; không tự mang cây đường dẫn matching giống FileTree | Classpath, inputs từ nhiều file, dependency artifacts |
-| `FileTree` | Tập file có cấu trúc cây và hỗ trợ `matching`/`include`/`exclude` | Duyệt, copy, lọc cây nguồn |
-| `CopySpec` | Đặc tả nguồn, đích, lọc, biến đổi khi sao chép | `Copy`, `Sync`, archive/processing |
-| `SourceDirectorySet` | Khai báo thư mục nguồn và pattern của source set | Java source/resources |
-| `PatternFilterable` | Giao diện chung của tập pattern/spec include/exclude | Các API hỗ trợ Ant-style filter |
+| `FileCollection` | Set of files/directories; does not inherently carry a matching path tree like `FileTree` | Classpaths, multi-file inputs, dependency artifacts |
+| `FileTree` | Set of files with tree structure supporting `matching`/`include`/`exclude` | Traversing, copying, filtering source trees |
+| `CopySpec` | Specification of sources, destination, filters, and transformations for copying | `Copy`, `Sync`, archive/processing tasks |
+| `SourceDirectorySet` | Declares source directories and patterns of a source set | Java sources/resources |
+| `PatternFilterable` | Common interface for `include`/`exclude` pattern/spec sets | APIs supporting Ant-style filters |
 
-Khi bạn biến `fileTree(...).files` thành tập các `File` cụ thể quá sớm, có thể mất tính lười của việc duyệt tập file và khó theo dõi quan hệ source/output. Ưu tiên giữ `FileTree`/`Provider` rồi nối vào task.
+Turning `fileTree(...).files` into a concrete set of `File` objects too early can lose lazy traversal and make source/output tracking harder. Prefer keeping `FileTree`/`Provider` and wiring them directly into tasks.
 
-## 9. Source sets và processResources: chọn tài nguyên Java
+## 9. Source Sets and `processResources`: Selecting Java Resources
 
-### 9.1. SourceDirectorySet lọc tập resource nguồn
+### 9.1. `SourceDirectorySet` Filters the Source Resource Set
 
-Ví dụ Java plugin với Kotlin DSL:
+Java plugin example in Kotlin DSL:
 
 ~~~kotlin
 plugins {
@@ -661,13 +661,13 @@ sourceSets {
 }
 ~~~
 
-Đây là **một phương án riêng**, không ghép nguyên vào ví dụ hoàn chỉnh ở mục 7 nếu bạn vẫn muốn `docs/manual.md` nằm trên classpath: đoạn này chỉ chọn `.properties` và `.json` cho resources.
+This is an **alternative configuration**; do not paste it verbatim into the complete example in section 7 if you still want `docs/manual.md` on the classpath: this snippet selects only `.properties` and `.json` files for resources.
 
-Các pattern của `resources` trong source set xác định **tập nguồn** được coi là resource của source set đó; Java plugin dùng tập ấy để xử lý resources. Nếu loại một file ở tầng source set, thêm `include` ở `processResources` **không tự đưa file đã loại trở lại**.
+Patterns on `resources` in a source set define **the source set** considered to be resources for that source set; the Java plugin uses that set when processing resources. If a file is excluded at the source set level, adding `include` on `processResources` **will not bring the excluded file back**.
 
-### 9.2. ProcessResources lọc lúc sao chép vào classpath
+### 9.2. `ProcessResources` Filters When Copying to the Classpath
 
-Ở project đã có Java plugin:
+In a project with the Java plugin applied:
 
 ~~~kotlin
 import org.gradle.language.jvm.tasks.ProcessResources
@@ -678,21 +678,21 @@ tasks.named<ProcessResources>("processResources") {
 }
 ~~~
 
-Task này dựa trên CopySpec nên dùng cùng quy tắc include/exclude. Nó đưa những resource hợp lệ từ nguồn `main.resources` vào đích của `processResources` (mặc định trong `build/resources/main`).
+This task is backed by `CopySpec`, so it uses the same `include`/`exclude` rules. It copies eligible resources from `main.resources` to the `processResources` destination (by default under `build/resources/main`).
 
-**Mục đích học:** nếu muốn loại tài nguyên từ runtime classpath, bộ lọc ở đúng giai đoạn xử lý resource có thể phù hợp. Nếu muốn định nghĩa ngay từ đầu tập nguồn hợp lệ cho nhiều task/plugin, cân nhắc lọc ở source set. Không nên tạo hai bộ lọc mâu thuẫn ở hai tầng chỉ để “đảm bảo chắc chắn”.
+**Study note:** if you want to omit resources from the runtime classpath, filtering at the resource-processing stage may fit well. If you want to define the valid source set upfront for multiple tasks/plugins, consider filtering at the source set level. Avoid creating conflicting filters at both layers "just to be extra sure".
 
-### 9.3. Package/class không quyết định pattern của resource
+### 9.3. Packages/Classes Do Not Dictate Resource Patterns
 
-Trong Java, `demo.Main` dùng package `demo` và Java classpath. Còn resource `docs/manual.md` nằm trong cây `src/main/resources`, không bắt buộc có package Java tương ứng. Khi gọi `Main.class.getResource("/docs/manual.md")`, dấu `/` đầu là đường dẫn tuyệt đối trong classpath; nó **khác** với cách định nghĩa source-relative pattern `docs/**/*.md` trong Gradle.
+In Java, `demo.Main` uses package `demo` and the Java classpath. Meanwhile, resource `docs/manual.md` lives inside `src/main/resources` and does not require a corresponding Java package. When calling `Main.class.getResource("/docs/manual.md")`, the leading `/` is an absolute path within the classpath; it is **different** from the source-relative pattern `docs/**/*.md` in Gradle.
 
-Cũng không nên áp dụng `include("**/*.properties")` lên `src/main/java` rồi nghĩ Java compiler tự hiểu đó là resource filter. Các task/source set khác nhau có trách nhiệm khác nhau.
+Likewise, do not apply `include("**/*.properties")` to `src/main/java` expecting the Java compiler to treat it as a resource filter. Different tasks and source sets have distinct responsibilities.
 
-## 10. PatternFilterable và điều kiện lọc phức tạp bằng Spec
+## 10. `PatternFilterable` and Complex Filtering Conditions Using `Spec`
 
-### 10.1. Khi glob chưa đủ
+### 10.1. When Globs Are Not Enough
 
-Có lúc yêu cầu không thể biểu diễn gọn bằng `*`, `?`, `**`, ví dụ bỏ các file tên `draft.md` bất kể vị trí, hoặc chọn file dựa trên metadata của `FileTreeElement`.
+Sometimes a requirement cannot be expressed cleanly with `*`, `?`, and `**`—such as excluding files named `draft.md` regardless of location, or selecting files based on `FileTreeElement` metadata.
 
 Kotlin DSL:
 
@@ -710,9 +710,9 @@ tasks.register<Copy>("copyReadableDocs") {
 }
 ~~~
 
-`exclude { ... }` nhận một **predicate**: trả về `true` nghĩa là **loại** file. Ví dụ này không cần đọc nội dung file, chỉ dựa tên. Với ví dụ thư mục `assets/docs` ở mục 7, file `draft/notes.md` **không** bị loại bởi điều kiện tên `draft.md`; nếu mục đích là bỏ cả thư mục draft, hãy dùng `exclude("**/draft/**")` thay vì predicate tên file.
+`exclude { ... }` accepts a **predicate**: returning `true` means **exclude** the file. This example does not need to read file contents—only the name. With the `assets/docs` layout in section 7, `draft/notes.md` is **not** excluded by checking `details.name == "draft.md"`; if the intent is to omit the entire `draft` directory, use `exclude("**/draft/**")` rather than a filename predicate.
 
-Groovy DSL tương đương:
+Groovy DSL equivalent:
 
 ~~~groovy
 import org.gradle.api.file.FileTreeElement
@@ -728,9 +728,9 @@ tasks.register('copyReadableDocs', Copy) {
 }
 ~~~
 
-### 10.2. Predicate include có quan hệ OR với include pattern
+### 10.2. An `include` Predicate Has an OR Relationship with `include` Patterns
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 tasks.register<Copy>("chooseByRule") {
@@ -745,25 +745,25 @@ tasks.register<Copy>("chooseByRule") {
 }
 ~~~
 
-Cơ chế: file khớp **một trong hai include** sẽ là ứng viên; nếu nằm trong `draft` thì vẫn bị loại. Không hiểu lời gọi `include { ... }` như “bộ lọc AND phụ thêm” lên `include("**/*.md")`; các include cùng tầng về cơ bản tạo tập hợp hợp nhất.
+Mechanism: a file matching **either `include`** becomes a candidate; if it is inside `draft`, it is still excluded. Do not interpret `include { ... }` as an "additional AND filter" on top of `include("**/*.md")`; includes at the same level essentially form a union.
 
-Nếu bạn cần hai điều kiện **đồng thời** (ví dụ vừa `.md` vừa tên không bắt đầu `draft`), nên sử dụng **một include Spec** kiểm tra cả hai, hoặc dùng include cho extension kết hợp exclude cho các trường hợp không mong muốn.
+If you need two conditions **simultaneously** (such as `.md` and name not starting with `draft`), use **a single `include` Spec** checking both, or combine `include` for the extension with `exclude` for unwanted cases.
 
-### 10.3. Cân nhắc hiệu năng và caching
+### 10.3. Performance and Caching Considerations
 
-Predicate đọc toàn bộ **nội dung từng file** (ví dụ `readText()`) trong khi quét có thể tốn thời gian và gây nhiều I/O trong build. Với điều kiện đơn giản, pattern chuỗi thường dễ hiểu và hiệu quả hơn.
+A predicate that reads the **entire contents of every file** (e.g. `readText()`) during traversal can be slow and cause heavy I/O during builds. For simple conditions, string patterns are usually clearer and faster.
 
-Khi task phải thật sự biến đổi **nội dung** file, cân nhắc `filter(...)`/`expand(...)` của CopySpec hoặc custom task có input/output rõ. Đừng tự viết vòng lặp `File.walkTopDown()` ngay ở top-level build script để copy xong rồi mới “dọn” file; như vậy tách công việc ra khỏi cơ chế theo dõi task của Gradle.
+When a task truly needs to transform file **contents**, consider `CopySpec`'s `filter(...)`/`expand(...)` or a custom task with explicit inputs/outputs. Do not write a `File.walkTopDown()` loop at the top level of the build script to copy and then "clean up" files; that pulls the work outside Gradle's task tracking mechanism.
 
-## 11. Copy và Sync: vì sao kết quả đôi khi vẫn còn file cũ?
+## 11. `Copy` and `Sync`: Why Do Old Files Sometimes Remain in the Destination?
 
-### 11.1. Copy không đồng nghĩa đồng bộ đích
+### 11.1. `Copy` Does Not Synchronize the Destination
 
-Giả sử lần 1 bạn copy `config/a.json` và `config/b.json`. Lần 2 thay include để chỉ lấy `a.json`. Một `Copy` task không nhất thiết xóa mọi file không còn thuộc nguồn/selection trong thư mục đích. Vì vậy `b.json` có thể vẫn tồn tại từ lần trước ở đích.
+Suppose run 1 copies `config/a.json` and `config/b.json`. On run 2, you change `include` to select only `a.json`. A `Copy` task does not necessarily delete every file in the destination directory that is no longer in the source/selection. Thus `b.json` may still remain from the previous run.
 
-Điều đó **không chứng minh** pattern đã chọn sai. Để kiểm tra kết quả trên trạng thái sạch, dùng một thư mục đích dành riêng trong `layout.buildDirectory`, hoặc chạy `clean` trước khi kiểm tra.
+That **does not prove** your selection pattern is wrong. To check results from a clean state, use a dedicated destination directory under `layout.buildDirectory`, or run `clean` before verifying.
 
-### 11.2. Sync đồng bộ đích theo nguồn được chọn
+### 11.2. `Sync` Synchronizes the Destination to Match Selected Sources
 
 ~~~kotlin
 tasks.register<Sync>("syncSelectedDocs") {
@@ -776,19 +776,19 @@ tasks.register<Sync>("syncSelectedDocs") {
 }
 ~~~
 
-Về nguyên tắc, `Sync` sao chép các file nguồn được chọn **và loại bỏ nội dung thừa ở đích** để đồng bộ, chịu ảnh hưởng của cấu hình preserve và hành vi task. Điều này có thể **xóa file** nằm trong thư mục đích nếu không còn thuộc tập nguồn. Đó là lý do phải dùng **thư mục đích riêng do build quản lý**, tuyệt đối không trỏ `Sync` vào source directory hay thư mục chứa dữ liệu quan trọng.
+In principle, `Sync` copies the selected source files **and removes extra contents at the destination** to synchronize it, subject to preserve settings and task behavior. This can **delete files** inside the destination directory if they are no longer part of the source set. That is why you must use a **dedicated destination directory managed by the build** and never point `Sync` at a source directory or a folder containing important data.
 
-Nếu tập nguồn rỗng, hành vi xử lý đích còn phụ thuộc quy tắc task/version như `skipWhenSourceIsEmpty`. Đừng tự suy ra “Sync với nguồn rỗng chắc chắn xóa sạch đích” trong mọi cấu hình. Khi mục tiêu chỉ là **chọn file để copy** và không cần đồng bộ/xóa file cũ, `Copy` đơn giản và an toàn hơn.
+If the source set is empty, destination handling also depends on task/version rules such as `skipWhenSourceIsEmpty`. Do not automatically assume "Sync with empty sources always wipes the destination" across every configuration. When the goal is simply **selecting files to copy** without syncing or deleting stale files, `Copy` is simpler and safer.
 
-### 11.3. IncludeEmptyDirs và duplicatesStrategy
+### 11.3. `includeEmptyDirs` and `duplicatesStrategy`
 
-- `includeEmptyDirs = false` ngăn các thư mục trống được đưa vào output copy theo lựa chọn phù hợp. Nó **không phải** thao tác xóa file hay xóa thư mục của nguồn.
-- Nếu nhiều `from(...)` chứa các file có cùng đường dẫn đích, đó là **duplicate destination**. Pattern không tự chọn “file mới nhất”. Cần cấu hình `duplicatesStrategy` phù hợp (`INCLUDE`, `EXCLUDE`, `FAIL`, v.v.), hoặc tổ chức lại nguồn/`into` để không đụng tên. Cân nhắc `DuplicatesStrategy.FAIL` nếu trùng file là lỗi logic đáng phát hiện sớm.
-- `CopySpec.rename(...)` đổi tên file ở đích, không đổi filter include/exclude ở nguồn. Nếu muốn lọc theo tên mới, phải hiểu rõ thứ tự các bước và chọn phương pháp phù hợp; mặc định nên match theo **tên/relative path nguồn**.
+- `includeEmptyDirs = false` prevents empty directories from being included in the copy output where applicable. It is **not** an operation that deletes source files or source directories.
+- If multiple `from(...)` sources contain files mapping to the same destination path, that is a **duplicate destination**. Patterns do not automatically pick "the newest file". Configure an appropriate `duplicatesStrategy` (`INCLUDE`, `EXCLUDE`, `FAIL`, etc.), or reorganize sources/`into` so paths do not collide. Consider `DuplicatesStrategy.FAIL` when duplicate files represent a logic bug worth catching early.
+- `CopySpec.rename(...)` renames files at the destination; it does not change source `include`/`exclude` filters. If you want to filter based on renamed names, understand the step ordering and pick an appropriate approach; by default, match against **source names/relative paths**.
 
-## 12. Khi cần đóng gói vào ZIP hoặc JAR
+## 12. When Packaging into ZIP or JAR
 
-### 12.1. Lọc nội dung một archive tùy chỉnh
+### 12.1. Filtering Contents of a Custom Archive
 
 ~~~kotlin
 tasks.register<Zip>("zipGuides") {
@@ -801,11 +801,11 @@ tasks.register<Zip>("zipGuides") {
 }
 ~~~
 
-Task `Zip` cũng chấp nhận CopySpec nên các mẫu lựa chọn tương tự. Thí nghiệm trên dự kiến nén `docs/guide.md` và `images/logo.svg` (không có nội dung `draft`/`old`) vào `build/archives/guides.zip`.
+The `Zip` task also accepts `CopySpec`, so selection patterns work similarly. The experiment above is expected to archive `docs/guide.md` and `images/logo.svg` (without `draft`/`old` contents) into `build/archives/guides.zip`.
 
-Không coi đoạn này là JAR Java có thể chạy: `Zip` chỉ tạo ZIP chứa các file được chọn. Nếu dùng `Jar` của Java plugin, cần chú ý rằng lọc tại archive có thể làm mất class hoặc resource quan trọng; hãy áp dụng tại phạm vi phù hợp và kiểm tra nội dung bằng công cụ liệt kê archive.
+Do not treat this snippet as a runnable Java JAR: `Zip` merely creates a ZIP of the selected files. If using the Java plugin's `Jar`, note that filtering at the archive level can drop essential classes or resources; apply filters at the right scope and inspect archive contents using an archive listing tool.
 
-### 12.2. zipTree để chọn một phần file trong archive
+### 12.2. `zipTree` to Select a Subset of Files Inside an Archive
 
 ~~~kotlin
 tasks.register<Copy>("extractDocs") {
@@ -817,42 +817,42 @@ tasks.register<Copy>("extractDocs") {
 }
 ~~~
 
-Đây là **đoạn minh họa**, chỉ chạy khi đã có file `incoming/docs-bundle.zip` hợp lệ. `zipTree(...)` xem nội dung ZIP dưới dạng file tree để áp dụng pattern, không phải tải file từ network. Cần bảo đảm archive đến từ nguồn tin cậy và đường dẫn đích được quản lý an toàn.
+This is an **illustrative snippet** that runs only when a valid `incoming/docs-bundle.zip` file exists. `zipTree(...)` exposes ZIP contents as a file tree so patterns can be applied; it does not download files over the network. Ensure the archive comes from a trusted source and that the destination path is safely managed.
 
-Trong trường hợp unpack tùy biến đường dẫn, Gradle có thể dùng `eachFile { ... }` hoặc `rename(...)` để biến đổi đường dẫn đích; đây là **bước khác** so với file selection. Đừng dùng `include` để mong tự động “bỏ thư mục cha” khi chép: muốn thay đổi layout đích, hãy dùng CopySpec/`into`/`eachFile`.
+When unpacking with custom path layouts, Gradle can use `eachFile { ... }` or `rename(...)` to transform destination paths; that is a **separate step** from file selection. Do not use `include` expecting it to automatically "strip parent directories" during copying: to change the destination layout, use `CopySpec`/`into`/`eachFile`.
 
-## 13. Tránh nhầm với các cơ chế lọc khác
+## 13. Avoiding Confusion with Other Filtering Mechanisms
 
-| Cơ chế | Đang chọn cái gì? | Ví dụ |
+| Mechanism | What is it selecting? | Example |
 | --- | --- | --- |
-| `CopySpec.include/exclude` | File/relative path được copy/process/package | `include("**/*.md")` |
-| `FileTree.matching` | Tập file trong file tree | `fileTree("src").matching { exclude("**/*.tmp") }` |
-| `SourceDirectorySet.include/exclude` | File nguồn thuộc source set | `sourceSets.main.resources` |
-| `filter(...)` hoặc `expand(...)` | **Nội dung bên trong file được copy** | Thay giá trị trong template text |
-| `dependencies { ... }` và dependency exclusions | **Module/artifact dependency** trong dependency graph, không phải file paths | `exclude(group = "...", module = "...")` |
-| `.gitignore` | File Git nên bỏ qua khi theo dõi thay đổi | `build/`, `*.log` |
-| `onlyIf { ... }` của task | **Toàn bộ task có được chạy không** | Bỏ qua task theo điều kiện |
-| Gradle `--exclude-task` | **Task** bị loại khỏi execution graph | `gradle build -x test` |
+| `CopySpec.include/exclude` | Files/relative paths to copy/process/package | `include("**/*.md")` |
+| `FileTree.matching` | Set of files in a file tree | `fileTree("src").matching { exclude("**/*.tmp") }` |
+| `SourceDirectorySet.include/exclude` | Source files belonging to a source set | `sourceSets.main.resources` |
+| `filter(...)` or `expand(...)` | **Content inside copied files** | Substituting values in template text |
+| `dependencies { ... }` and dependency exclusions | **Module/artifact dependencies** in the dependency graph, not file paths | `exclude(group = "...", module = "...")` |
+| `.gitignore` | Files Git should ignore when tracking changes | `build/`, `*.log` |
+| Task's `onlyIf { ... }` | **Whether the whole task runs** | Conditionally skipping a task |
+| Gradle `--exclude-task` | **Tasks** excluded from the execution graph | `gradle build -x test` |
 
-Một file bị `.gitignore` bỏ qua **vẫn có thể** được Gradle copy nếu nó tồn tại và phù hợp filter. Ngược lại, file được Git theo dõi vẫn có thể bị Gradle `exclude` khỏi bản đóng gói. Chúng giải quyết những bài toán khác nhau.
+A file ignored by `.gitignore` **can still** be copied by Gradle if it exists and matches the filter. Conversely, a Git-tracked file can still be excluded by Gradle from a package. They solve different problems.
 
-Không dùng `-x test` với mục đích loại file `Test.java`. `-x` loại **task**, không phải tên file. Nếu muốn thay đổi file nào thuộc một task, dùng bộ lọc của source set/task tương ứng.
+Do not use `-x test` trying to exclude `Test.java`. `-x` excludes a **task**, not a filename. To change which files belong to a task, use the filter on the corresponding source set or task.
 
-## 14. Những lỗi phổ biến và cách sửa
+## 14. Common Mistakes and How to Fix Them
 
-### Lỗi 1. `*.txt` không lấy file trong thư mục con
+### Mistake 1. `*.txt` Does Not Pick Up Files in Subdirectories
 
 ~~~kotlin
 include("*.txt")
 ~~~
 
-Với nguồn `assets`, đây là mẫu không đệ quy. Nếu bạn muốn cả `assets/a.txt` và `assets/docs/a.txt`, dùng:
+With source `assets`, this pattern is non-recursive. If you want both `assets/a.txt` and `assets/docs/a.txt`, use:
 
 ~~~kotlin
 include("**/*.txt")
 ~~~
 
-### Lỗi 2. Viết thêm tên thư mục đã nằm trong from
+### Mistake 2. Including the Directory Name Already Specified in `from`
 
 ~~~kotlin
 from("assets") {
@@ -860,7 +860,7 @@ from("assets") {
 }
 ~~~
 
-Nếu file thực tế là `assets/docs/guide.md`, relative path cần match là `docs/guide.md`. Sửa thành:
+If the real file is `assets/docs/guide.md`, the relative path to match is `docs/guide.md`. Fix to:
 
 ~~~kotlin
 from("assets") {
@@ -868,7 +868,7 @@ from("assets") {
 }
 ~~~
 
-### Lỗi 3. Nghĩ exclude được include “ghi đè” lại
+### Mistake 3. Thinking `include` Can "Override" an `exclude`
 
 ~~~kotlin
 include("**/*.json")
@@ -876,67 +876,67 @@ exclude("**/private/**")
 include("private/config.json")
 ~~~
 
-`private/config.json` vẫn bị loại vì `exclude` thắng; đổi thứ tự không thay đổi điều đó. Nếu thật sự cần một file ngoại lệ, hãy thiết kế lại bộ lọc hoặc tách thành child specs với phạm vi được tính toán rõ ràng; không trông đợi include cuối tự hồi sinh file bị exclude trước.
+`private/config.json` is still excluded because `exclude` wins; changing the order does not alter that. If you truly need an exception for one file, redesign the filter or split into child specs with clearly scoped rules; do not expect a trailing `include` to revive an excluded file.
 
-### Lỗi 4. Dùng regex thay Ant glob
+### Mistake 4. Using Regex Instead of an Ant Glob
 
 ~~~kotlin
 include(".*\\.json$")
 ~~~
 
-Đây là biểu thức regex quen thuộc nhưng không được `include(String)` diễn giải như regex. Sửa thành `include("**/*.json")` hoặc dùng predicate phù hợp.
+This is a familiar regex, but `include(String)` does not interpret it as regex. Fix to `include("**/*.json")` or use an appropriate predicate.
 
-### Lỗi 5. Nhầm dấu `?` với một chuỗi bất kỳ
+### Mistake 5. Confusing `?` with an Arbitrary String
 
-`data?.csv` chỉ khớp đúng **một ký tự** ở vị trí dấu hỏi. Nó không khớp `data.csv` (không có ký tự) hoặc `data12.csv` (hai ký tự). Nếu muốn mọi hậu tố, dùng `data*.csv`.
+`data?.csv` matches exactly **one character** at the question mark's position. It does not match `data.csv` (zero characters) or `data12.csv` (two characters). For any suffix, use `data*.csv`.
 
-### Lỗi 6. Không để ý chữ hoa/chữ thường
+### Mistake 6. Overlooking Case Sensitivity
 
-`readme.MD` và `readme.md` có thể không cùng kết quả với `include("**/*.md")` vì case sensitivity. Kiểm tra tên file thực tế; với Copy task có thể đặt `isCaseSensitive = false` khi có yêu cầu rõ.
+`readme.MD` and `readme.md` may not yield the same match with `include("**/*.md")` due to case sensitivity. Check actual filenames; on `Copy` tasks you can set `isCaseSensitive = false` when explicitly required.
 
-### Lỗi 7. Lọc sai tầng
+### Mistake 7. Filtering at the Wrong Layer
 
-Lọc `sourceSets.main.resources` có thể khiến resource biến mất từ nguồn đầu vào của `processResources`. Thêm include ở `processResources` không tự tái tạo file bị loại trước đó. Trước khi sửa, xác định bộ lọc nằm ở source set, Copy/ProcessResources hay Jar.
+Filtering `sourceSets.main.resources` can remove resources from `processResources`'s inputs. Adding `include` on `processResources` will not recreate files excluded earlier. Before editing, check whether the filter is on the source set, `Copy`/`ProcessResources`, or `Jar`.
 
-### Lỗi 8. Nhìn thư mục đích có file cũ và kết luận sai
+### Mistake 8. Seeing Old Files in the Destination and Drawing the Wrong Conclusion
 
-`Copy` không phải đồng bộ/xóa các file dư ở đích. Thử `gradle clean <task>` khi đích thuộc build directory hoặc dùng đích riêng mới. Chỉ cân nhắc `Sync` nếu hiểu rõ tác động xóa file.
+`Copy` does not sync or delete leftover files at the destination. Try `gradle clean <task>` when the destination is in the build directory, or use a fresh separate destination. Only consider `Sync` if you understand its deletion impact.
 
-### Lỗi 9. Không kiểm tra duplicate destination
+### Mistake 9. Failing to Check for Duplicate Destinations
 
-Hai nguồn có thể chứa cùng `config/app.properties`. Nếu chúng được copy vào chung một đích, cần chính sách rõ ràng; chỉ dùng `include` không tự giải quyết xung đột. Kiểm tra task error và cấu hình `duplicatesStrategy` hoặc thay đổi layout đích.
+Two sources may both contain `config/app.properties`. If copied to the same destination, a clear policy is required; `include` alone does not resolve conflicts. Check task errors and configure `duplicatesStrategy` or adjust the destination layout.
 
-### Lỗi 10. Không xác định đúng output
+### Mistake 10. Misidentifying the Output Path
 
 ~~~kotlin
 from("assets/docs")
 into(layout.buildDirectory.dir("output"))
 ~~~
 
-`guide.md` sẽ nằm trực tiếp trong `build/output/guide.md`, không tự có thư mục `docs` ở giữa. Đổi `from("assets") { include("docs/**") }` khi cần giữ tiền tố `docs`.
+`guide.md` will be placed directly at `build/output/guide.md`, without a `docs` directory in between. Change to `from("assets") { include("docs/**") }` when you need to keep the `docs` prefix.
 
-### Lỗi 11. Copy được file nhưng không có trên runtime classpath
+### Mistake 11. Files Copied Successfully, Yet Missing from the Runtime Classpath
 
-Task `copySelectedAssets` của bài thực hành sao chép tới `build/selected-assets`, không tự đưa thư mục này vào Java runtime classpath. Nếu ứng dụng cần đọc tài nguyên như classpath resource, hãy cấu hình source sets hoặc `processResources`/phân phối ứng dụng thích hợp. Việc file tồn tại dưới `build/` không đồng nghĩa `Class.getResource(...)` tìm thấy nó.
+The lab's `copySelectedAssets` task copies to `build/selected-assets`, which does not automatically add that directory to the Java runtime classpath. If your application needs to load resources as classpath resources, configure source sets, `processResources`, or application distribution appropriately. A file existing under `build/` does not mean `Class.getResource(...)` will find it.
 
-### Lỗi 12. Dùng exclude như biện pháp bảo mật duy nhất
+### Mistake 12. Relying on `exclude` as the Sole Security Control
 
-`exclude("**/secrets/**")` giúp tránh một số file bị copy, nhưng **không** đảm bảo bí mật không bị build khác/plugin khác đóng gói hoặc log. Bí mật nên được giữ bên ngoài thư mục nguồn được đóng gói, cấp từ môi trường/CI hoặc cơ chế credential phù hợp. Kiểm tra artifact cuối trước khi xuất bản.
+`exclude("**/secrets/**")` helps prevent certain files from being copied, but **does not** guarantee secrets won't be packaged or logged by another build step or plugin. Secrets should stay outside packaged source directories and be supplied via environment/CI or proper credential mechanisms. Inspect final artifacts before publishing.
 
-## 15. Cách kiểm tra kết quả có hệ thống
+## 15. How to Verify Results Systematically
 
-Đối với yêu cầu chọn file, hãy xác minh theo hai lớp: **tập nguồn được chọn** và **artifact/output thật**.
+For file selection requirements, verify at two levels: **the selected source set** and **the actual artifact/output**.
 
-1. Viết ra **gốc nguồn**: ví dụ `assets` hay `src/main/resources`.
-2. Liệt kê một vài **relative paths** tiêu biểu: `config/app.json`, `docs/draft/notes.md`.
-3. Áp dụng quy tắc OR giữa include, sau đó loại theo OR giữa exclude.
-4. Chạy task với đích riêng trong `build` để không nhầm file cũ.
-5. Dùng `find`, PowerShell `Get-ChildItem`, hoặc trình duyệt file để kiểm tra **file thực tế**; đừng coi output task Gradle là danh sách file đã copy.
-6. Với Java resources, kiểm tra `build/resources/main` và chạy chương trình dùng `getResource`.
-7. Với ZIP/JAR, kiểm tra **bên trong archive**, không chỉ kiểm tra sự tồn tại của file archive.
-8. Khi thay filter, chạy lại trên trạng thái sạch nếu cần so sánh chính xác, nhưng không dùng các lệnh dọn dẹp trên thư mục không thuộc build.
+1. Write down the **source root**: e.g. `assets` or `src/main/resources`.
+2. List a few representative **relative paths**: `config/app.json`, `docs/draft/notes.md`.
+3. Apply OR logic across includes, then eliminate matches using OR logic across excludes.
+4. Run the task targeting a dedicated destination under `build` so stale files don't mislead you.
+5. Use `find`, PowerShell `Get-ChildItem`, or a file browser to inspect **actual files**; do not treat Gradle's task log as a list of copied files.
+6. For Java resources, check `build/resources/main` and run a program using `getResource`.
+7. For ZIP/JAR, inspect **inside the archive**, not merely whether the archive file exists.
+8. When changing filters, re-run from a clean state if exact comparison is needed, but never run cleanup commands on non-build directories.
 
-Lệnh thường dùng:
+Common commands:
 
 ~~~bash
 gradle --console=plain tasks --all
@@ -946,15 +946,15 @@ gradle --quiet run
 gradle --console=plain clean copySelectedAssets processResources
 ~~~
 
-Với Gradle Wrapper đã được lưu trong project, thay `gradle` bằng `./gradlew` hoặc `gradlew.bat`. `--dry-run` có thể giúp xem task được lên lịch nhưng **không chạy action**, nên không xác minh được file nào đã được sao chép. `--info` giúp xem task status và một số chi tiết nhưng không thay thế việc kiểm tra thư mục đích.
+When the Gradle Wrapper is stored in the project, replace `gradle` with `./gradlew` or `gradlew.bat`. `--dry-run` shows scheduled tasks but **does not execute actions**, so it cannot verify which files were copied. `--info` shows task statuses and extra details, but does not replace inspecting the destination directory.
 
-Để tránh nondeterministic output, không nên kiểm tra danh sách file theo đúng thứ tự duyệt của `FileTree` khi chưa sắp xếp. Đường dẫn và trạng thái chính xác quan trọng hơn thứ tự log.
+To avoid nondeterministic output, do not assert against `FileTree` traversal order without sorting first. Accurate paths and states matter more than log order.
 
-## 16. Bài tập và đáp án
+## 16. Exercises and Answers
 
-### Bài 1. Phân biệt * và **
+### Exercise 1. Distinguishing `*` and `**`
 
-Cho file:
+Given files:
 
 ~~~text
 data/a.csv
@@ -962,43 +962,43 @@ data/archive/b.csv
 data/archive/old/c.csv
 ~~~
 
-Nguồn là `from("data")`. `include("*.csv")` và `include("**/*.csv")` khác nhau thế nào?
+The source is `from("data")`. How do `include("*.csv")` and `include("**/*.csv")` differ?
 
-**Đáp án:** `*.csv` chọn `a.csv` ở cấp gốc nguồn; `**/*.csv` chọn `a.csv`, `archive/b.csv`, `archive/old/c.csv`.
+**Answer:** `*.csv` selects `a.csv` at the source root level; `**/*.csv` selects `a.csv`, `archive/b.csv`, and `archive/old/c.csv`.
 
-### Bài 2. Exclude có thắng include không?
+### Exercise 2. Does `exclude` Beat `include`?
 
 ~~~kotlin
 include("**/*.json")
 exclude("**/private/**")
 ~~~
 
-File `private/config.json` có được chọn không?
+Is `private/config.json` selected?
 
-**Đáp án:** Không. File khớp `**/*.json` nhưng cũng khớp exclude, nên bị loại.
+**Answer:** No. The file matches `**/*.json` but also matches the exclude, so it is dropped.
 
-### Bài 3. Hai include có phải điều kiện AND không?
+### Exercise 3. Are Two `include` Calls an AND Condition?
 
 ~~~kotlin
 include("**/*.md")
 include("**/*.txt")
 ~~~
 
-Một file cần đồng thời có hai extension mới được chọn?
+Must a file have both extensions to be selected?
 
-**Đáp án:** Không. Các include được thêm có ý nghĩa OR. File khớp một trong hai là ứng viên (sau đó vẫn xét excludes).
+**Answer:** No. Added includes have OR semantics. A file matching either one is a candidate (subject to excludes afterward).
 
-### Bài 4. Tìm lỗi gốc pattern
+### Exercise 4. Spot the Pattern Root Error
 
-Nguồn `from("assets")`, file `assets/docs/guide.md`. Pattern `include("assets/docs/*.md")` có đúng không?
+Source `from("assets")`, file `assets/docs/guide.md`. Is `include("assets/docs/*.md")` right?
 
-**Đáp án:** Không. Relative path tại nguồn `assets` là `docs/guide.md`, nên dùng `include("docs/*.md")` hoặc `include("docs/**/*.md")` nếu có thư mục con.
+**Answer:** No. The relative path under source `assets` is `docs/guide.md`, so use `include("docs/*.md")`, or `include("docs/**/*.md")` if subdirectories exist.
 
-### Bài 5. Chọn toàn bộ YAML trừ local
+### Exercise 5. Select All YAML Except `local`
 
-Hãy viết Kotlin DSL Copy task lấy mọi file `.yaml` từ `configs` nhưng loại thư mục `local` ở bất kỳ cấp nào, sao chép đến `build/yaml`.
+Write a Kotlin DSL `Copy` task that takes all `.yaml` files from `configs`, excludes any `local` directory at any depth, and copies to `build/yaml`.
 
-**Đáp án:**
+**Answer:**
 
 ~~~kotlin
 tasks.register<Copy>("copyYaml") {
@@ -1011,66 +1011,66 @@ tasks.register<Copy>("copyYaml") {
 }
 ~~~
 
-### Bài 6. Vì sao vẫn còn file đã bị exclude?
+### Exercise 6. Why Is an Excluded File Still Present?
 
-Bạn thay pattern để bỏ `b.json`, nhưng `build/output/b.json` vẫn tồn tại sau `Copy`. Đâu là khả năng cần kiểm tra trước?
+You update the pattern to omit `b.json`, yet `build/output/b.json` still exists after `Copy`. What should you check first?
 
-**Đáp án:** Đó có thể là file cũ ở thư mục đích; `Copy` không có ngữ nghĩa đồng bộ xóa file dư. Chạy trên đích sạch, hoặc dùng `Sync` vào thư mục riêng nếu bạn cần đồng bộ (và đã hiểu rủi ro xóa).
+**Answer:** It may be a stale file in the destination directory; `Copy` does not have sync semantics to delete leftover files. Run against a clean destination, or use `Sync` with a dedicated directory if synchronization is needed (and you understand the deletion risk).
 
-### Bài 7. Tác động lên Java resources
+### Exercise 7. Impact on Java Resources
 
-`processResources` có:
+`processResources` has:
 
 ~~~kotlin
 include("**/*.properties")
 exclude("env/prod.properties")
 ~~~
 
-Cho `src/main/resources/env/prod.properties` và `env/dev.properties`. File nào còn trong output?
+Given `src/main/resources/env/prod.properties` and `env/dev.properties`, which file remains in the output?
 
-**Đáp án:** `env/dev.properties` được chọn; `env/prod.properties` bị loại dù khớp include. Cả hai file **vẫn tồn tại ở source directory**.
+**Answer:** `env/dev.properties` is selected; `env/prod.properties` is excluded despite matching include. Both files **still exist in the source directory**.
 
-### Bài 8. Điều kiện phức tạp
+### Exercise 8. Complex Condition
 
-Bạn chỉ muốn chọn Markdown nhưng bỏ mọi file có tên bắt đầu `draft-` ở bất kỳ thư mục nào. Hãy dùng pattern.
+You want to select only Markdown files while excluding any file whose name starts with `draft-` in any directory. Write the patterns.
 
-**Đáp án:**
+**Answer:**
 
 ~~~kotlin
 include("**/*.md")
 exclude("**/draft-*.md")
 ~~~
 
-Ví dụ `docs/guide.md` được giữ, `docs/draft-v2.md` bị loại. Nếu muốn bỏ cả thư mục tên `draft`, cần thêm `exclude("**/draft/**")`.
+For example, `docs/guide.md` is kept while `docs/draft-v2.md` is excluded. If you also want to exclude any directory named `draft`, add `exclude("**/draft/**")`.
 
-### Bài 9. Giữ thư mục cha trong output
+### Exercise 9. Keeping the Parent Directory in Output
 
-Với `from("input/docs")`, đích `build/output`, bạn muốn output là `build/output/docs/guide.md` thay vì `build/output/guide.md`. Cần làm gì?
+With `from("input/docs")` and destination `build/output`, you want the output to be `build/output/docs/guide.md` instead of `build/output/guide.md`. What should you do?
 
-**Đáp án:** Đổi nguồn thành `from("input") { include("docs/**") }` hoặc dùng cấu hình `into("docs")` trong một child CopySpec phù hợp. Tên thư mục nằm trong `from` không tự được giữ ở đích.
+**Answer:** Change the source to `from("input") { include("docs/**") }` or configure `into("docs")` in an appropriate child `CopySpec`. A directory name inside `from` is not automatically preserved at the destination.
 
-### Bài 10. Lọc nội dung và lọc file
+### Exercise 10. Content Filtering vs. File Filtering
 
-Muốn thay chuỗi `@version@` bên trong file `app.properties` bằng phiên bản project, chỉ dùng `include("**/*.properties")` có đủ không?
+To replace `@version@` inside `app.properties` with the project version, is `include("**/*.properties")` alone enough?
 
-**Đáp án:** Không. `include` chỉ quyết định file có được chọn, không thay nội dung. Cần dùng `expand(...)`, `filter(...)` hoặc cơ chế resource processing phù hợp; đồng thời khai báo đầu vào thay đổi như project version để Gradle theo dõi đúng.
+**Answer:** No. `include` only decides whether the file is selected, not how content is transformed. You need `expand(...)`, `filter(...)`, or an appropriate resource processing mechanism, while also declaring changing inputs such as project version so Gradle tracks them properly.
 
-## 17. Tóm tắt
+## 17. Summary
 
-- **`include` và `exclude` là bộ lọc file theo relative path**, không phải lệnh sửa/xóa file gốc.
-- **Không có include → mặc định xét mọi file hợp lệ; có nhiều include → OR; có nhiều exclude → OR; exclude thắng nếu trùng.**
-- **`*` và `?` áp dụng trong một phần đường dẫn; `**` biểu diễn nhiều cấp**; `**/*.ext` phù hợp cho chọn file đệ quy.
-- **Pattern được tính từ gốc phù hợp** của `from(...)` hoặc `fileTree(...)`. Tránh thêm lại tiền tố nguồn.
-- **CopySpec ở cấp task ảnh hưởng nhiều nguồn; child CopySpec trong `from { }` chỉ ảnh hưởng nhánh nguồn đó.**
-- **`FileTree`, `Copy`, `Sync`, `ProcessResources`, source sets và archive tasks** có thể dùng pattern, nhưng tác động ở những tầng khác nhau.
-- **Copy không tự bảo đảm xóa file cũ; Sync có khả năng xóa dữ liệu đích**, nên chỉ dùng đích riêng do build quản lý.
-- Với Java 17, tài nguyên cần được giữ trong `processResources`/runtime classpath thì `Class.getResource(...)` mới đọc được chúng như classpath resources.
-- Khi đưa artifact ra ngoài, **kiểm tra nội dung output thật**, đặc biệt với cấu hình riêng và dữ liệu nhạy cảm.
+- **`include` and `exclude` are relative-path file filters**, not commands that edit or delete source files.
+- **No include → all eligible files by default; multiple includes → OR; multiple excludes → OR; exclude wins on conflict.**
+- **`*` and `?` apply within a single path segment; `**` matches multiple levels**; `**/*.ext` is suitable for recursive file selection.
+- **Patterns are evaluated from the appropriate root** of `from(...)` or `fileTree(...)`. Avoid repeating the source prefix.
+- **Task-level `CopySpec` affects multiple sources; a child `CopySpec` inside `from { }` affects only that source branch.**
+- **`FileTree`, `Copy`, `Sync`, `ProcessResources`, source sets, and archive tasks** can all use patterns, but they act at different layers.
+- **`Copy` does not guarantee stale files are removed; `Sync` can delete destination data**, so use `Sync` only on dedicated build-managed directories.
+- With Java 17, resources must be retained in `processResources`/runtime classpath for `Class.getResource(...)` to load them as classpath resources.
+- Before distributing artifacts, **inspect actual output contents**, especially for environment-specific configs and sensitive data.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Gradle User Manual — Working With Files](https://docs.gradle.org/current/userguide/working_with_files.html) — Copy, FileTree, Sync và lọc file.
-- [Gradle PatternFilterable API](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/util/PatternFilterable.html) — ý nghĩa pattern, include/exclude và predicates.
-- [Gradle FileTree API](https://docs.gradle.org/current/javadoc/org/gradle/api/file/FileTree.html) — `matching` và file trees.
-- [Gradle Copy DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.Copy.html) — CopySpec, case sensitivity, empty directories và duplicates.
-- [Gradle ProcessResources DSL](https://docs.gradle.org/current/dsl/org.gradle.language.jvm.tasks.ProcessResources.html) — resource filtering và copy actions.
+- [Gradle User Manual — Working With Files](https://docs.gradle.org/current/userguide/working_with_files.html) — `Copy`, `FileTree`, `Sync`, and file filtering.
+- [Gradle PatternFilterable API](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/util/PatternFilterable.html) — pattern semantics, include/exclude, and predicates.
+- [Gradle FileTree API](https://docs.gradle.org/current/javadoc/org/gradle/api/file/FileTree.html) — `matching` and file trees.
+- [Gradle Copy DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.Copy.html) — `CopySpec`, case sensitivity, empty directories, and duplicates.
+- [Gradle ProcessResources DSL](https://docs.gradle.org/current/dsl/org.gradle.language.jvm.tasks.ProcessResources.html) — resource filtering and copy actions.

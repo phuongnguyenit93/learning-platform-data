@@ -1,161 +1,161 @@
-# Quyền đọc object sau khi upload
+# Object Read Permissions After Upload
 
-Upload thành công chỉ chứng minh server đã nhận hoặc lưu một file. Nó không tự động cấp quyền đọc file cho mọi người biết được file ID, đường dẫn hoặc object key. Trong API bảo mật, quyền upload, xem metadata, preview, download, chia sẻ và xóa phải được xác định riêng theo principal, tenant, object, trạng thái file và mục đích nghiệp vụ.
+A successful upload only proves that the server received or stored a file. It does not automatically grant read permission to everyone who knows the file ID, path, or object key. In secure APIs, permissions for uploading, viewing metadata, previewing, downloading, sharing, and deleting must each be defined explicitly by principal, tenant, object, file state, and business purpose.
 
-Lỗi phổ biến là endpoint upload kiểm tra đăng nhập nhưng các đường đọc phía sau chỉ nhận file ID rồi trả nội dung từ object storage. Người dùng có thể thay ID để đọc file của người khác (IDOR/BOLA), truy cập file tenant khác, dùng thumbnail/export endpoint bỏ qua kiểm tra hoặc chia sẻ signed URL quá rộng. Cần áp dụng object-level authorization cho toàn bộ vòng đời file và mọi đường truy cập, kể cả khi dữ liệu được phục vụ qua CDN, object storage hoặc background worker.
+A common flaw is authenticating the upload endpoint while downstream read paths accept a file ID and return bytes straight from object storage. Users can swap IDs to read another user's files (IDOR/BOLA), access another tenant's files, bypass checks through thumbnail/export endpoints, or share overly broad signed URLs. Object-level authorization must be enforced across the entire file lifecycle and every access path, even when content is served through a CDN, object storage, or background workers.
 
-## 1. Xác định tài sản và ranh giới quyền đọc
+## 1. Identifying Assets and Read Permission Boundaries
 
-Một file thường có nhiều thành phần liên quan:
+A file typically involves several related components:
 
-- **File record:** metadata trong database như file ID, uploader, tenant, trạng thái, phân loại dữ liệu và thời điểm tạo.
-- **Object bytes:** nội dung thực tế trong filesystem, object storage hoặc storage service.
-- **Derived objects:** thumbnail, preview, bản chuyển đổi PDF, OCR text, transcript, checksum hoặc metadata được trích xuất.
-- **Access capability:** signed URL, download token hoặc quyền chia sẻ tạm thời.
-- **Processing artifacts:** file tạm, bản quarantine, bản scan, export và dữ liệu do background job tạo ra.
+- **File record:** database metadata such as file ID, uploader, tenant, state, data classification, and creation timestamp.
+- **Object bytes:** actual contents in the filesystem, object storage, or storage service.
+- **Derived objects:** thumbnails, previews, PDF conversions, OCR text, transcripts, checksums, or extracted metadata.
+- **Access capabilities:** signed URLs, download tokens, or temporary sharing grants.
+- **Processing artifacts:** temporary files, quarantined copies, scan copies, exports, and data produced by background jobs.
 
-Quyền đọc phải bao phủ mọi thành phần có thể tiết lộ nội dung gốc hoặc thông tin nhạy cảm. Nếu endpoint download kiểm tra owner nhưng thumbnail URL công khai, người dùng vẫn có thể đọc một phần nội dung. Nếu file gốc được bảo vệ nhưng OCR text trong search index không có ACL tương ứng, dữ liệu vẫn bị lộ.
+Read permissions must cover every component capable of disclosing original content or sensitive information. If the download endpoint verifies ownership yet the thumbnail URL is public, users can still read partial content. If the original file is protected yet OCR text in a search index lacks matching ACLs, data is still exposed.
 
-### 1.1. Các câu hỏi cần trả lời
+### 1.1. Questions That Must Be Answered
 
-Với mỗi file, hệ thống phải biết:
+For every file, the system must know:
 
-1. Ai đã upload file?
-2. File thuộc tenant, workspace, project, case hoặc object nghiệp vụ nào?
-3. Ai được xem metadata và ai được đọc nội dung?
-4. Có nhóm, role hoặc người được chia sẻ quyền đọc không?
-5. File đã qua kiểm tra bảo mật và ở trạng thái được phép đọc chưa?
-6. File có bị xóa, thu hồi, quarantine hoặc hết hạn không?
-7. Signed URL hoặc cache nào đã được tạo?
-8. Preview, thumbnail, OCR và export có kế thừa cùng policy không?
-9. Khi owner, membership hoặc ACL thay đổi, quyền đọc được cập nhật thế nào?
-10. Ai đã đọc, chia sẻ hoặc tải file và sự kiện đó được audit ở đâu?
+1. Who uploaded the file?
+2. Which tenant, workspace, project, case, or business object does the file belong to?
+3. Who is allowed to view metadata and who is allowed to read contents?
+4. Are there groups, roles, or users granted shared read access?
+5. Has the file passed security checks and entered a readable state?
+6. Has the file been deleted, revoked, quarantined, or expired?
+7. Which signed URLs or caches have been created?
+8. Do previews, thumbnails, OCR, and exports inherit the same policy?
+9. When owners, memberships, or ACLs change, how is read access updated?
+10. Who read, shared, or downloaded the file, and where is that event audited?
 
-Không thể trả lời những câu hỏi này chỉ bằng cách kiểm tra file ID có tồn tại trong storage.
+These questions cannot be answered merely by checking whether a file ID exists in storage.
 
-## 2. Tách quyền upload khỏi quyền đọc
+## 2. Separating Upload Permissions from Read Permissions
 
-Upload và read là các action khác nhau. Nhân viên có thể được phép gửi chứng từ vào hồ sơ nhưng chỉ người phụ trách hồ sơ mới được xem chứng từ đó. Một người dùng có thể upload avatar của chính họ nhưng không được xem file riêng tư của người dùng khác.
+Uploading and reading are distinct actions. An employee may be allowed to submit supporting documents into a case while only the case handler may view them. A user may upload their own avatar without being allowed to read another user's private files.
 
-Một policy có thể biểu diễn theo principal, action và resource:
+A policy can be modeled by principal, action, and resource:
 
-| Thành phần | Ví dụ |
+| Component | Examples |
 |---|---|
 | Principal | User, service account, support operator |
-| Action | upload, read_metadata, preview, download, share, delete |
-| Resource | File record và object bytes |
-| Context | Tenant, workspace, project, owner, trạng thái file, classification |
-| Decision | allow hoặc deny kèm policy/version |
+| Action | `upload`, `read_metadata`, `preview`, `download`, `share`, `delete` |
+| Resource | File record and object bytes |
+| Context | Tenant, workspace, project, owner, file state, classification |
+| Decision | `allow` or `deny` accompanied by policy/version |
 
-Không suy luận quyền đọc chỉ vì:
+Never infer read permission merely because:
 
-- Người dùng đã đăng nhập.
-- Người dùng là người upload.
-- Người dùng biết file ID.
-- Người dùng thuộc cùng tổ chức nhưng không thuộc cùng tenant/project.
-- File nằm trong bucket hoặc prefix mà client có thể đoán.
-- Frontend đã hiển thị nút download.
+- The user is authenticated.
+- The user is the uploader.
+- The user knows the file ID.
+- The user belongs to the same organization but not the same tenant/project.
+- The file resides in a bucket or prefix the client can guess.
+- The frontend displays a download button.
 
-Các điều kiện này có thể là dữ kiện đầu vào của policy, nhưng không tự tạo ra quyền đọc.
+These facts may serve as policy inputs, but they do not independently grant read access.
 
-### 2.1. Uploader không phải lúc nào cũng là reader
+### 2.1. The Uploader Is Not Always a Reader
 
-Quy tắc đơn giản “uploader được đọc file” có thể phù hợp với ứng dụng cá nhân, nhưng không phù hợp với mọi nghiệp vụ:
+A naive "uploader can read the file" rule may fit personal apps, but fails in many business workflows:
 
-- Nhân viên upload hóa đơn vào hồ sơ khách hàng; nhóm kế toán được đọc theo assignment.
-- Người dùng upload tài liệu vào ticket; agent được đọc theo quyền ticket.
-- Service account tạo file export; chỉ requester và operator được phép đọc kết quả.
-- Một người rời workspace; file vẫn thuộc workspace và người còn quyền có thể tiếp tục đọc.
-- File được upload nhầm; uploader có thể cần quyền yêu cầu xóa nhưng không được tự cấp quyền cho người khác.
+- Staff upload invoices into customer records; the accounting team reads them per assignment.
+- Users upload documents to support tickets; agents read them per ticket permissions.
+- A service account generates an export file; only the requester and authorized operators may read the result.
+- A person leaves a workspace; the file remains owned by the workspace and remaining authorized members can continue reading it.
+- A file was uploaded by mistake; the uploader might be allowed to request deletion without gaining permission to share it with others.
 
-Thiết kế quyền cần dựa trên chủ sở hữu nghiệp vụ của resource và quan hệ truy cập, không chỉ dựa vào người tạo bản ghi.
+Permission design must rely on the business owner of the resource and access relationships, not solely on whoever created the record.
 
-### 2.2. Quyền metadata và quyền nội dung
+### 2.2. Metadata Permissions vs. Content Permissions
 
-Metadata có thể tự nó là dữ liệu nhạy cảm: tên file, tên khách hàng, kích thước, loại tài liệu, thời gian tạo, người upload, trạng thái xử lý hoặc quan hệ với hồ sơ.
+Metadata itself can be sensitive: filename, customer name, size, document type, creation time, uploader, processing status, or case association.
 
-Có thể tách quyền:
+Permissions can be separated into:
 
-- **file:read-metadata:** xem tên, loại, kích thước và trạng thái được phép.
-- **file:preview:** xem preview hoặc rendition.
-- **file:download:** lấy bytes gốc.
-- **file:share:** tạo hoặc thay đổi quyền chia sẻ.
-- **file:delete:** xóa hoặc yêu cầu xóa.
+- **file:read-metadata:** view permitted name, type, size, and status.
+- **file:preview:** view previews or renditions.
+- **file:download:** retrieve original bytes.
+- **file:share:** create or modify sharing grants.
+- **file:delete:** delete or request deletion.
 
-Một user có thể được xem file tồn tại nhưng không được tải nội dung, hoặc được xem preview đã che dữ liệu nhưng không được download bản gốc. Không trả toàn bộ metadata chỉ vì user không được đọc bytes.
+A user might be permitted to see that a file exists without downloading its bytes, or view a redacted preview without downloading the original. Never return full metadata simply because the user is denied byte access.
 
-## 3. Xây dựng policy theo tenant, owner và ACL
+## 3. Building Policies Around Tenant, Owner, and ACLs
 
-Một mô hình quyền đọc thực tế thường kết hợp nhiều quan hệ:
+A realistic read authorization model combines multiple relationships:
 
-1. **Tenant boundary:** file thuộc tenant nào; principal có membership hợp lệ không?
-2. **Parent resource:** file gắn với project, case, order, message hoặc record nào?
-3. **Owner/uploader:** principal có quan hệ owner hoặc uploader được policy công nhận không?
-4. **Role/assignment:** principal có role hoặc assignment phù hợp trong parent resource không?
-5. **Explicit ACL/share grant:** file có được chia sẻ cho user/group cụ thể không?
-6. **Classification:** file có thuộc nhóm confidential, restricted hoặc legal hold không?
-7. **Lifecycle state:** file có ở trạng thái AVAILABLE và chưa bị thu hồi/xóa không?
-8. **Purpose/context:** action có hợp lệ với mục đích, session hoặc workflow hiện tại không?
+1. **Tenant boundary:** which tenant owns the file; does the principal hold an active membership?
+2. **Parent resource:** which project, case, order, message, or record is the file attached to?
+3. **Owner/uploader:** does the principal hold an owner or uploader relationship recognized by policy?
+4. **Role/assignment:** does the principal hold an appropriate role or assignment on the parent resource?
+5. **Explicit ACL/share grant:** has the file been shared with a specific user or group?
+6. **Classification:** is the file marked confidential, restricted, or under legal hold?
+7. **Lifecycle state:** is the file `AVAILABLE` and neither revoked nor deleted?
+8. **Purpose/context:** is the action valid for the current purpose, session, or workflow?
 
-Ví dụ policy:
+Example policies:
 
-- User chỉ đọc file khi cùng tenant, có quyền đọc parent project và file ở trạng thái AVAILABLE.
-- Người được chia sẻ trực tiếp có thể đọc nếu grant còn hiệu lực, đúng action và không vượt tenant boundary.
-- Support operator chỉ đọc khi có quyền hỗ trợ phù hợp, lý do truy cập và audit theo quy trình.
-- Service account chỉ đọc file phục vụ job được cấp scope và resource cụ thể.
+- A user may read a file only within the same tenant, with read permission on the parent project, while the file is `AVAILABLE`.
+- Direct share recipients may read only if the grant is active, matches the action, and does not cross tenant boundaries.
+- Support operators may read only with appropriate support authorization, an access reason, and mandatory auditing.
+- Service accounts may read only files scoped to an authorized job and specific resource.
 
-Không cộng dồn quyền một cách tùy tiện. Nếu ACL cấp read nhưng tenant membership đã bị thu hồi, policy cần xác định rõ tenant boundary có ưu tiên deny hay không. Với dữ liệu tenant, thường nên coi tenant isolation là điều kiện bắt buộc trước mọi grant khác.
+Never accumulate permissions haphazardly. If an ACL grants read access but tenant membership has been revoked, the policy must explicitly state whether the tenant boundary takes precedence to deny access. For tenant-isolated data, treat tenant isolation as a mandatory prerequisite before any other grant.
 
-### 3.1. Quy tắc deny-by-default
+### 3.1. Deny-by-Default Rule
 
-Khi thiếu owner, tenant, parent resource, trạng thái hoặc policy không xác định, mặc định từ chối đọc. Không dùng logic “nếu không tìm thấy ACL thì cho phép uploader hoặc user đăng nhập”.
+When owner, tenant, parent resource, state, or policy is missing or indeterminate, deny read access by default. Never use fallback logic like "if no ACL is found, allow the uploader or any logged-in user."
 
-Decision function nên nhận principal đã xác thực, action, file record và context đáng tin cậy. Không lấy role hoặc tenant từ request body rồi dùng trực tiếp để ra quyết định.
+Decision functions must take verified authenticated principals, actions, file records, and trusted context. Never read roles or tenants directly from request bodies to make authorization decisions.
 
-### 3.2. Tránh quyền kế thừa quá rộng
+### 3.2. Avoid Overly Broad Inherited Permissions
 
-Nếu file gắn với project, có thể kế thừa quyền từ project. Nhưng cần xác định:
+If files attach to a project, permissions may inherit from the project. However, clarify:
 
-- Thành viên project có được đọc mọi file hay chỉ file trong folder/label được cấp?
-- Guest có quyền đọc project có được đọc file restricted không?
-- File được chuyển sang project khác có giữ ACL cũ không?
-- Khi user bị remove khỏi project, quyền đọc file và derived objects bị thu hồi lúc nào?
-- File được share riêng có còn truy cập được khi project membership mất không?
+- Can project members read every file, or only files in permitted folders/labels?
+- Can guests with project read access view restricted files?
+- When a file moves to another project, does it retain old ACLs?
+- When a user is removed from a project, when is access to files and derived objects revoked?
+- Does a directly shared file remain accessible after project membership is lost?
 
-Quy tắc kế thừa phải được ghi rõ và kiểm thử. Không để một endpoint dùng quyền project còn endpoint khác chỉ kiểm tra uploader.
+Inheritance rules must be documented and tested. Never let one endpoint enforce project permissions while another checks only the uploader.
 
-## 4. Bảo vệ mọi đường đọc file
+## 4. Protecting Every File Read Path
 
-Không chỉ endpoint download mới cần authorization. Inventory tất cả đường có thể trả bytes hoặc metadata:
+Download endpoints are not the only paths needing authorization. Inventory every route capable of returning bytes or metadata:
 
-| Đường truy cập | Quyền cần kiểm tra |
+| Access Path | Permissions to Check |
 |---|---|
-| GET file metadata | read_metadata, tenant và trạng thái |
-| GET file content/download | download, tenant, parent/ACL và AVAILABLE |
-| GET thumbnail/preview | preview, rendition state và AVAILABLE |
-| PDF render/page image | preview hoặc permission riêng |
-| OCR/transcript/text extraction | read_content hoặc quyền dữ liệu tương đương |
-| Export archive/ZIP | quyền đọc từng file và quyền export |
-| Search result/snippet | quyền đọc metadata/nội dung được trích |
-| Share link creation | share |
-| Signed URL issuance | download/preview tại thời điểm cấp |
-| Re-download qua CDN | Cache policy phải giữ đúng quyền |
-| Background job đọc file | workload identity và authorization theo resource |
-| Admin/support access | quyền đặc biệt, purpose và audit |
+| `GET` file metadata | `read_metadata`, tenant, and state |
+| `GET` file content/download | `download`, tenant, parent/ACL, and `AVAILABLE` |
+| `GET` thumbnail/preview | `preview`, rendition state, and `AVAILABLE` |
+| PDF render/page images | `preview` or dedicated permission |
+| OCR/transcript/text extraction | `read_content` or equivalent data permission |
+| Export archive/ZIP | Read permission on each file and export permission |
+| Search results/snippets | Read permission on extracted metadata/content |
+| Share link creation | `share` |
+| Signed URL issuance | `download`/`preview` at issuance time |
+| Re-download via CDN | Cache policy must preserve authorization |
+| Background jobs reading files | Workload identity and per-resource authorization |
+| Admin/support access | Privileged permission, purpose, and audit |
 
-Một lỗi thường gặp là controller download kiểm tra permission nhưng thumbnail được lưu ở URL public hoặc route khác không gọi cùng service authorization. Hãy tập trung policy trong service dùng chung hoặc lớp authorization mà tất cả đường đọc đều gọi đến.
+A common mistake is checking permissions in the download controller while storing thumbnails at public URLs or exposing another route that skips the shared authorization service. Centralize policy inside a shared service or authorization layer invoked by every read path.
 
-### 4.1. Không tin file ID hoặc object key do client gửi
+### 4.1. Never Trust Client-Supplied File IDs or Object Keys
 
-File ID là selector để tìm resource, không phải credential. UUID ngẫu nhiên giảm khả năng đoán nhưng không thay thế authorization.
+File IDs are resource selectors, not credentials. Random UUIDs reduce guessability but do not replace authorization.
 
-Object key như đường dẫn lưu trữ không nên được client tự chọn hoặc tự quyết định. Lưu storage key nội bộ trong database; client chỉ nhận opaque file ID. Khi xử lý request, server tìm file record theo ID, kiểm tra quyền rồi mới lấy storage key từ record đã xác minh.
+Object keys acting as storage paths must never be chosen or dictated by clients. Store internal storage keys in the database; expose only opaque file IDs to clients. When handling requests, the server looks up the file record by ID, verifies permissions, and only then retrieves the storage key from the verified record.
 
-Không cho client gửi trực tiếp bucket name, storage path hoặc filesystem path. Tránh nối path từ user input; điều đó có thể gây path traversal, đọc nhầm file hoặc truy cập prefix ngoài phạm vi.
+Never allow clients to supply bucket names, storage paths, or filesystem paths directly. Avoid building paths from user input; doing so can introduce path traversal, reading wrong files, or accessing out-of-scope prefixes.
 
-## 5. Vòng đời file và trạng thái được phép đọc
+## 5. File Lifecycle and Readable States
 
-File vừa upload không nhất thiết an toàn để đọc ngay. Một luồng phổ biến:
+Newly uploaded files are not necessarily safe to read immediately. A common flow:
 
 ~~~mermaid
 flowchart TD
@@ -169,34 +169,34 @@ flowchart TD
     H --> I[UNAVAILABLE / DELETED]
 ~~~
 
-Có thể dùng các trạng thái:
+Possible states:
 
-| Trạng thái | Ý nghĩa | Cho phép user đọc nội dung? |
+| State | Meaning | User Content Read Allowed? |
 |---|---|---|
-| PENDING_UPLOAD | Đang chờ client upload | Không |
-| QUARANTINED | Đã nhận bytes, đang cách ly | Chỉ scanner/processor được cấp quyền |
-| SCANNING | Đang kiểm tra malware/format | Chỉ worker được cấp quyền |
-| AVAILABLE | Đã đạt kiểm tra và sẵn sàng | Có, sau object authorization |
-| REJECTED | Không đạt policy | Không |
-| REVOKED | Quyền hoặc file đã bị thu hồi | Không |
-| DELETE_PENDING | Đang xử lý xóa | Thường từ chối đọc mới |
-| DELETED | Đã xóa hoặc không còn khả dụng | Không |
+| `PENDING_UPLOAD` | Waiting for client upload | No |
+| `QUARANTINED` | Bytes received, isolated | Authorized scanners/processors only |
+| `SCANNING` | Undergoing malware/format inspection | Authorized workers only |
+| `AVAILABLE` | Passed checks and ready | Yes, after object authorization |
+| `REJECTED` | Failed policy | No |
+| `REVOKED` | Access or file has been revoked | No |
+| `DELETE_PENDING` | Deletion in progress | Usually reject new reads |
+| `DELETED` | Deleted or no longer available | No |
 
-Không dựa vào extension hoặc Content-Type do client gửi để đánh dấu file an toàn. Scanner cần đọc bytes thực tế, kiểm tra định dạng và giới hạn parser. Nếu xử lý bất đồng bộ, chỉ chuyển sang AVAILABLE sau khi tất cả bước bắt buộc thành công.
+Never rely on client-sent extensions or `Content-Type` headers to mark a file safe. Scanners must inspect actual bytes, verify formats, and enforce parser limits. With asynchronous processing, transition to `AVAILABLE` only after all mandatory steps succeed.
 
-### 5.1. Tách storage quarantine và storage phục vụ
+### 5.1. Separating Quarantine Storage from Serving Storage
 
-Có thể lưu file chưa kiểm tra trong bucket/prefix riêng tư dành cho quarantine. Chỉ scanner/worker có quyền đọc vùng đó. Khi file đạt kiểm tra, chuyển hoặc promote sang vùng lưu trữ dành cho nội dung khả dụng.
+Store uninspected files in a private bucket/prefix dedicated to quarantine. Only scanners/workers may read that zone. Once checks pass, move or promote the file into serving storage for available content.
 
-Không đặt file quarantine vào public bucket hoặc tạo signed URL cho user trong lúc đang scan. Nếu cần cho uploader xem tiến trình, trả metadata trạng thái thay vì bytes.
+Never place quarantined files in public buckets or issue user signed URLs while scanning is in progress. If uploaders need progress visibility, return status metadata rather than bytes.
 
-### 5.2. Xử lý thất bại và retry
+### 5.2. Handling Failures and Retries
 
-Nếu scanner timeout, parser lỗi hoặc job chưa hoàn tất, file phải tiếp tục ở trạng thái chưa khả dụng. Retry cần idempotent và không tạo nhiều bản ghi file/ACL. Nếu một file đã bị REJECTED hoặc REVOKED, retry job cũ không được tự đưa nó trở lại AVAILABLE nếu chưa có quyết định mới được phê duyệt.
+If a scanner times out, a parser errors, or a job has not completed, the file must remain unavailable. Retries must be idempotent and avoid duplicating file records or ACLs. If a file is already `REJECTED` or `REVOKED`, retrying an old job must never revert it to `AVAILABLE` without a newly approved decision.
 
-## 6. Thiết kế API đọc file
+## 6. Designing File Read APIs
 
-Một API có thể dùng các route riêng:
+An API can expose distinct routes:
 
 ~~~http
 GET /api/files/{fileId}
@@ -206,34 +206,34 @@ POST /api/files/{fileId}/share
 DELETE /api/files/{fileId}
 ~~~
 
-Mỗi operation cần permission riêng. Ví dụ:
+Each operation requires its own permission checks. Example:
 
-| Operation | Kiểm tra chính |
+| Operation | Primary Checks |
 |---|---|
-| GET /files/{id} | read_metadata, tenant và trạng thái |
-| GET /files/{id}/content | download, tenant, parent/ACL và AVAILABLE |
-| GET /files/{id}/preview | preview, rendition state và AVAILABLE |
-| POST /files/{id}/share | share, recipient policy, expiry và audit |
-| DELETE /files/{id} | delete, owner/role, legal hold và workflow |
+| `GET /files/{id}` | `read_metadata`, tenant, and state |
+| `GET /files/{id}/content` | `download`, tenant, parent/ACL, and `AVAILABLE` |
+| `GET /files/{id}/preview` | `preview`, rendition state, and `AVAILABLE` |
+| `POST /files/{id}/share` | `share`, recipient policy, expiry, and audit |
+| `DELETE /files/{id}` | `delete`, owner/role, legal hold, and workflow |
 
-Không dựa vào việc frontend ẩn route hoặc nút. Người dùng có thể gọi trực tiếp method/path nếu biết endpoint.
+Do not rely on the frontend hiding routes or buttons. Users can call methods/paths directly once they know the endpoints.
 
-### 6.1. Trình tự xử lý download
+### 6.1. Download Execution Sequence
 
-Một luồng server-side nên:
+A server-side flow should:
 
-1. Xác thực principal từ session/token.
-2. Tìm file record theo file ID trong phạm vi tenant hoặc catalog phù hợp.
-3. Kiểm tra trạng thái file là AVAILABLE.
-4. Kiểm tra action file:download.
-5. Kiểm tra parent resource, owner, membership hoặc ACL.
-6. Lấy storage key từ record đã xác minh.
-7. Đọc object qua storage identity riêng của service.
-8. Trả stream với headers an toàn và audit outcome.
+1. Authenticate the principal from the session/token.
+2. Look up the file record by file ID within the appropriate tenant or catalog scope.
+3. Verify the file state is `AVAILABLE`.
+4. Verify the `file:download` action.
+5. Verify parent resource, owner, membership, or ACLs.
+6. Retrieve the storage key from the verified record.
+7. Read the object using the service's own storage identity.
+8. Stream the response with safe headers and audit the outcome.
 
-Không lấy object bytes trước rồi mới kiểm tra quyền. Điều này có thể gây lãng phí tài nguyên, tạo side channel hoặc vô tình ghi nội dung vào cache/log trước khi quyết định deny.
+Never fetch object bytes before checking permissions. Doing so wastes resources, creates side channels, or risks accidentally caching/logging content before an access denial.
 
-### 6.2. Ví dụ Spring service
+### 6.2. Spring Service Example
 
 ~~~java
 public DownloadResult download(
@@ -263,13 +263,13 @@ public DownloadResult download(
 }
 ~~~
 
-Đây là ví dụ cấu trúc. Trong hệ thống multi-tenant, repository nên giới hạn theo tenant context đã xác minh hoặc authorization service phải kiểm tra tenant trước khi truy cập bytes. Việc trả 404 cho file không tồn tại hoặc file ngoài phạm vi có thể giúp giảm enumeration; chọn status theo hợp đồng API và giữ hành vi nhất quán.
+This is a structural example. In multi-tenant systems, repositories should scope queries by the verified tenant context or the authorization service must check tenant before accessing bytes. Returning `404` for both nonexistent and out-of-scope files can help reduce enumeration; pick status codes per API contract and keep behavior consistent.
 
-### 6.3. Không chỉ dùng annotation ở controller
+### 6.3. Do Not Rely Solely on Controller Annotations
 
-Annotation như PreAuthorize có thể bảo vệ function-level permission, nhưng thường không đủ để kiểm tra quan hệ cụ thể giữa principal và file. Object policy cần nhận file record và context của nó.
+Annotations such as `@PreAuthorize` can enforce function-level permissions, but are rarely sufficient to check specific relationships between a principal and a file. Object policies need the file record and its context.
 
-Có thể dùng cả hai lớp:
+Both layers can be combined:
 
 ~~~java
 @PreAuthorize("hasAuthority('file:download')")
@@ -277,130 +277,130 @@ Có thể dùng cả hai lớp:
 public ResponseEntity<StreamingResponseBody> download(
         @PathVariable UUID fileId,
         Authentication authentication) {
-    // Service vẫn kiểm tra object, tenant, trạng thái và ACL.
+    // Service still verifies object, tenant, state, and ACLs.
 }
 ~~~
 
-Annotation chỉ là lớp đầu; service/repository phải thực thi object-level authorization. Background job hoặc internal caller có thể gọi service mà không đi qua controller, nên policy không nên chỉ nằm ở web layer.
+Annotations are only the first layer; services/repositories must enforce object-level authorization. Background jobs or internal callers may invoke services without going through controllers, so policies must not live solely in the web layer.
 
-## 7. Bảo vệ object storage và storage key
+## 7. Protecting Object Storage and Storage Keys
 
-Object storage nên được cấu hình private-by-default:
+Object storage should be configured as private-by-default:
 
-- Bucket/container không public; block public access ở cấp account/bucket nếu nền tảng hỗ trợ.
-- Service dùng workload identity/role có quyền tối thiểu trên đúng bucket và prefix.
-- Client không nhận credential storage có quyền list/read toàn bucket.
-- Storage key được sinh ở server, không dùng nguyên filename do client gửi làm key.
-- Tách prefix hoặc bucket theo môi trường và mục đích; không coi prefix là authorization duy nhất.
-- Không cho client ghi đè object của user khác bằng key đoán được.
-- Versioning, retention và deletion policy phù hợp với nghiệp vụ.
-- Log truy cập storage ở mức đủ để điều tra, không ghi credential.
+- Buckets/containers must not be public; enable account/bucket-level public access blocks where supported.
+- Services use least-privilege workload identities/roles scoped to exact buckets and prefixes.
+- Clients never receive storage credentials capable of listing or reading whole buckets.
+- Storage keys are server-generated; never use raw client filenames as keys.
+- Separate prefixes or buckets by environment and purpose; never treat prefixes as sole authorization.
+- Prevent clients from overwriting another user's objects via predictable keys.
+- Apply versioning, retention, and deletion policies aligned with business needs.
+- Log storage accesses sufficiently for investigation without recording credentials.
 
-Một bucket private vẫn có thể bị lộ nếu API cấp signed URL quá rộng hoặc IAM role của service có quyền đọc toàn bộ dữ liệu. Hãy giới hạn cả API policy lẫn quyền storage.
+A private bucket can still leak data if APIs issue overly broad signed URLs or service IAM roles have read access across all data. Constrain both API policies and storage permissions.
 
-### 7.1. Server-side mapping
+### 7.1. Server-Side Mapping
 
-Mô hình nên là:
+The model should be:
 
-- Client gửi file ID.
-- Database map file ID sang tenant, parent, status, ACL và storage key.
-- Authorization service ra quyết định.
-- Storage client dùng service identity để đọc object key nội bộ.
+- Client sends the file ID.
+- Database maps the file ID to tenant, parent, state, ACLs, and storage key.
+- Authorization service renders a decision.
+- Storage client uses its service identity to read the internal object key.
 
-Không để client gửi bucket/key rồi backend chỉ kiểm tra bucket name. Không dùng storage key bí mật như cơ chế phân quyền.
+Never let clients send bucket/key pairs and have the backend validate only the bucket name. Never treat secret storage keys as an authorization mechanism.
 
-## 8. Signed URL và download token
+## 8. Signed URLs and Download Tokens
 
-Signed URL thường là bearer capability: bất kỳ ai có URL còn hiệu lực đều có thể dùng nó trong phạm vi method/object/expiry đã ký. Người nhận URL không nhất thiết phải đăng nhập lại với API.
+Signed URLs are typically bearer capabilities: anyone holding a valid URL can exercise it within the signed method/object/expiry bounds. Recipients do not necessarily need to re-authenticate with the API.
 
-Vì vậy, chỉ phát hành signed URL sau khi server xác thực principal và kiểm tra đầy đủ quyền đọc file. URL phải gắn với đúng object, method, thời hạn và các điều kiện cần thiết.
+Accordingly, issue signed URLs only after authenticating the principal and thoroughly checking file read permissions. URLs must bind strictly to the right object, method, lifetime, and required conditions.
 
-### 8.1. Quy tắc khi phát hành signed URL
+### 8.1. Rules for Issuing Signed URLs
 
-- Kiểm tra file:download hoặc file:preview trước khi ký.
-- Chỉ ký đúng object key/version đã được xác minh.
-- Giới hạn method (ví dụ GET), thời hạn ngắn và response disposition/content type nếu storage hỗ trợ.
-- Không ký quyền list bucket, ghi object hoặc đọc prefix rộng.
-- Không để client tự cung cấp bucket/key trong yêu cầu ký.
-- Không log URL đầy đủ vì query string thường chứa chữ ký/token.
-- Không đưa URL vào analytics, referrer hoặc thông báo có thể bị chia sẻ ngoài ý muốn.
-- Ghi audit ai yêu cầu URL, file nào, action và thời hạn.
+- Verify `file:download` or `file:preview` before signing.
+- Sign strictly for the verified object key/version.
+- Restrict HTTP method (e.g., `GET`), short lifetime, and response disposition/content type if supported by storage.
+- Never sign permissions to list buckets, write objects, or read broad prefixes.
+- Never let clients supply bucket/key values in signing requests.
+- Never log full URLs since query strings usually contain signatures/tokens.
+- Exclude URLs from analytics, referrers, or notifications that could be unintentionally shared.
+- Audit who requested the URL, which file, which action, and its expiration.
 
-Signed URL có thể được dùng lại cho đến khi hết hạn trong nhiều hệ thống object storage. Không gọi nó là single-use nếu nền tảng không bảo đảm điều đó. Nếu cần one-time download, cần một gateway/token service kiểm soát trạng thái sử dụng hoặc cơ chế tương đương.
+In many object storage platforms, signed URLs can be reused until expiry. Do not describe them as single-use unless the platform enforces that guarantee. If one-time downloads are needed, use a stateful gateway/token service or equivalent mechanism.
 
-### 8.2. Thu hồi quyền sau khi đã phát hành URL
+### 8.2. Revoking Access After Issuing URLs
 
-Thu hồi ACL trong database không nhất thiết vô hiệu hóa ngay signed URL đã phát hành. URL có thể tiếp tục hoạt động tới expiry, tùy nền tảng và cách ký.
+Revoking an ACL in the database does not necessarily invalidate already-issued signed URLs. URLs may remain valid until expiry depending on the platform and signing scheme.
 
-Nếu cần thu hồi tức thời:
+If immediate revocation is required:
 
-- Phục vụ download qua application/proxy để kiểm tra quyền ở mỗi request.
-- Dùng token ngắn hạn có thể revoke/introspect ở gateway.
-- Dùng object version/key rotation hoặc policy thu hồi ở storage nếu nền tảng hỗ trợ và đã đánh giá tác động.
-- Giảm TTL để thu hẹp khoảng thời gian rủi ro.
+- Proxy downloads through the application/gateway to enforce permissions on every request.
+- Use short-lived tokens that can be revoked/introspected at the gateway.
+- Rotate object versions/keys or apply storage revocation policies if supported and evaluated for impact.
+- Reduce TTLs to narrow the exposure window.
 
-Phải mô tả rõ trade-off giữa hiệu năng, chi phí và khả năng revoke. Không hứa rằng xóa ACL sẽ vô hiệu hóa mọi URL đã gửi đi.
+Document trade-offs between performance, cost, and revocation clearly. Never promise that deleting an ACL immediately invalidates all distributed URLs.
 
-## 9. CDN, cache và preview
+## 9. CDNs, Caching, and Previews
 
-CDN có thể lưu bytes hoặc preview sau lần đọc đầu tiên. Nếu cache key không phân biệt quyền truy cập, một user được phép có thể làm nóng cache rồi user khác đọc cùng object qua cache mà không đi qua authorization.
+CDNs may cache bytes or previews after the first read. If cache keys fail to distinguish access permissions, one authorized user can warm the cache so another user reads the same object from cache without passing authorization.
 
-Với file riêng tư:
+For private files:
 
-- Dùng private cache policy hoặc không cache ở shared cache nếu không thể bảo đảm authorization.
-- Nếu dùng CDN signed URL/cookie, giới hạn resource, method và expiry.
-- Đảm bảo cache key chứa các yếu tố xác thực capability cần thiết; không loại bỏ query signature khỏi cache key một cách sai lệch.
-- Không cache response theo user mà thiếu partitioning phù hợp.
-- Dùng Cache-Control: private, no-store cho nội dung rất nhạy cảm khi cần.
-- Khi ACL hoặc file state thay đổi, có quy trình purge/invalidate cache và signed capability theo thiết kế.
-- Tránh trả header CORS hoặc cache metadata khiến response của origin/user này bị tái sử dụng cho origin/user khác.
+- Use private cache policies or disable shared caching if authorization cannot be guaranteed.
+- When using CDN signed URLs/cookies, scope resources, methods, and expirations tightly.
+- Ensure cache keys include all capability-authenticating components; never mistakenly strip query signatures from cache keys.
+- Never cache per-user responses without proper partitioning.
+- Use `Cache-Control: private, no-store` for highly sensitive content where needed.
+- Have procedures to purge/invalidate caches and signed capabilities when ACLs or file states change.
+- Avoid CORS headers or cache metadata that allow one origin/user's cached response to be reused by another.
 
-### 9.1. Preview và thumbnail cũng là dữ liệu
+### 9.1. Previews and Thumbnails Are Also Data
 
-Thumbnail có thể vẫn lộ khuôn mặt, số chứng từ, nội dung trang đầu hoặc thông tin cá nhân. OCR text có thể chứa gần như toàn bộ nội dung. Các derived object phải có ACL và lifecycle phù hợp với file gốc.
+Thumbnails can still expose faces, document numbers, first-page content, or personal data. OCR text can contain virtually the entire document. Derived objects must carry ACLs and lifecycles matching the original file.
 
-Nếu preview được tạo từ file đã bị revoke hoặc xóa, phải ngăn việc tiếp tục truy cập rendition còn sót. Có thể dùng cùng file ID và authorization service, hoặc lưu quan hệ parent-child và kiểm tra trạng thái/ACL của parent mỗi lần đọc.
+If a preview was generated before the original file was revoked or deleted, block access to any leftover renditions. Either share the same file ID and authorization service, or store parent-child links and verify the parent's state and ACL on every read.
 
-## 10. Chia sẻ file và quyền truy cập được ủy quyền
+## 10. File Sharing and Delegated Access
 
-Nếu nghiệp vụ cần chia sẻ file, mô hình hóa share grant rõ ràng thay vì biến file thành public.
+If business requirements include file sharing, model share grants explicitly rather than making files public.
 
-Một grant có thể gồm:
+A grant can include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| file_id | Resource được chia sẻ |
-| grantee_type/id | User, group hoặc integration nhận quyền |
-| actions | read, preview hoặc download |
-| expires_at | Thời điểm hết hạn |
-| created_by | Principal cấp quyền |
-| revoked_at | Thời điểm thu hồi |
-| constraints | Password, domain, purpose hoặc download limit nếu có |
+| `file_id` | Shared resource |
+| `grantee_type`/`id` | User, group, or integration receiving access |
+| `actions` | `read`, `preview`, or `download` |
+| `expires_at` | Expiration timestamp |
+| `created_by` | Granting principal |
+| `revoked_at` | Revocation timestamp |
+| `constraints` | Password, domain, purpose, or download limit if applicable |
 
-### 10.1. Kiểm soát người cấp quyền
+### 10.1. Controlling Who May Grant Access
 
-Người tạo share phải có file:share hoặc quyền tương ứng. Không phải ai có file:read cũng được phép chia sẻ tiếp. Cần ngăn người nhận cấp lại quyền nếu policy không cho phép (delegation/reshare).
+Share creators must hold `file:share` or equivalent permission. Not everyone with `file:read` should be permitted to re-share. Prevent recipients from re-delegating permissions unless policy permits resharing.
 
-### 10.2. Link chia sẻ công khai
+### 10.2. Public Share Links
 
-Nếu nghiệp vụ bắt buộc link không cần đăng nhập:
+If unauthenticated share links are strictly required by business rules:
 
-- Coi link là secret bearer capability.
-- Sinh token ngẫu nhiên đủ mạnh, không dùng file ID làm token.
-- Lưu hash/token reference phía server nếu cần revoke.
-- Giới hạn action, file, expiry và có thể giới hạn download count.
-- Không cho phép list hoặc duyệt file khác.
-- Có thể yêu cầu password hoặc xác minh recipient theo mức nhạy cảm.
-- Thu hồi được link và audit việc tạo/truy cập.
-- Không để token xuất hiện trong log, referrer hoặc analytics.
+- Treat links as secret bearer capabilities.
+- Generate cryptographically strong random tokens; never use the file ID as the token.
+- Store hashed/token references server-side to support revocation.
+- Limit actions, file scope, expiry, and optionally download counts.
+- Disallow listing or browsing other files.
+- Require passwords or recipient verification commensurate with sensitivity.
+- Support link revocation and audit creation/access events.
+- Prevent tokens from leaking into logs, referrers, or analytics.
 
-Link share không nên mặc định là vĩnh viễn. Với dữ liệu nhạy cảm, ưu tiên xác thực recipient và grant theo danh tính.
+Share links should never be permanent by default. For sensitive data, prefer authenticated recipients and identity-bound grants.
 
-## 11. Tenant isolation và truy cập qua parent resource
+## 11. Tenant Isolation and Access Through Parent Resources
 
-File thường gắn với parent resource như project, case, order, message hoặc workspace. Kiểm tra quyền nên theo quan hệ đã lưu, không theo tenant ID do client gửi.
+Files are often attached to parent resources such as projects, cases, orders, messages, or workspaces. Check permissions via stored relationships rather than client-supplied tenant IDs.
 
-Ví dụ truy vấn:
+Example query:
 
 ~~~sql
 SELECT f.*
@@ -414,101 +414,101 @@ WHERE f.id = :fileId
   AND f.status = 'AVAILABLE';
 ~~~
 
-Truy vấn minh họa cần được điều chỉnh theo schema và role thực tế. Điểm quan trọng là ràng buộc file, parent, tenant và principal trong cùng quyết định. Nếu lấy file record theo ID toàn cục rồi chỉ kiểm tra tenant ở một nhánh code khác, dễ phát sinh lỗi bỏ sót.
+Adapt this illustrative query to your actual schema and roles. The key is binding file, parent, tenant, and principal within a single authorization decision. Fetching a record by global ID and checking tenant in a separate code branch makes omissions easy.
 
-Kiểm tra tenant cho tất cả đường đọc: metadata, content, preview, download, export, search, signed URL và background job. Không giả định file đã thuộc project thì mọi member đều được đọc nếu project có tài liệu restricted.
+Enforce tenant checks across all read paths: metadata, content, preview, download, export, search, signed URLs, and background jobs. Never assume every project member can read every file in a project if the project holds restricted documents.
 
-## 12. Background jobs, export và service identity
+## 12. Background Jobs, Exports, and Service Identities
 
-File thường được đọc bởi scanner, OCR worker, thumbnail service, archive exporter hoặc integration. Những service này cần quyền riêng và scope tối thiểu.
+Files are frequently read by scanners, OCR workers, thumbnail services, archive exporters, or integrations. These services need dedicated, least-privilege identities.
 
-- Worker chỉ đọc bucket/prefix và trạng thái file cần cho job.
-- Message/job payload chỉ mang file ID và correlation ID; không tin storage key hoặc tenant do message producer tự khai báo nếu chưa xác minh.
-- Worker xác minh file còn tồn tại, đúng tenant, đúng trạng thái và job còn hiệu lực trước khi đọc.
-- Quyền của requester có thể cần được kiểm tra lại lúc job chạy, nhất là job export có thể chờ lâu trong queue.
-- Nếu workflow cần snapshot quyền tại thời điểm yêu cầu, lưu policy decision/version, thời điểm, requester và lý do; định nghĩa rõ khi nào quyết định bị vô hiệu.
-- Output export phải có owner, tenant, expiry và ACL riêng; không tự động public vì được tạo bởi service account.
-- Khi requester bị thu hồi quyền trước khi tải export, download service phải áp dụng policy đã định nghĩa và audit.
+- Workers may read only the buckets/prefixes and file states needed for their jobs.
+- Message/job payloads should carry only file IDs and correlation IDs; never trust storage keys or tenants declared by message producers without verification.
+- Workers must verify file existence, tenant, state, and job validity before reading.
+- Requester permissions may need re-evaluation when jobs execute, especially for export jobs queued for a long time.
+- If a workflow snapshots permissions at request time, persist policy decision/version, timestamp, requester, and reason; define clearly when that decision becomes invalid.
+- Export outputs must carry their own owner, tenant, expiry, and ACL; never make them public simply because a service account created them.
+- If the requester's permissions are revoked before downloading an export, the download service must enforce the defined policy and audit the event.
 
-Service account có thể cần đọc file để xử lý, nhưng điều đó không đồng nghĩa mọi người dùng có quyền đọc kết quả. Phân biệt quyền của worker với quyền của requester.
+A service account needing read access for processing does not mean all users may read the output. Separate worker permissions from requester permissions.
 
-## 13. Đồng bộ ACL, thu hồi và race condition
+## 13. ACL Synchronization, Revocation, and Race Conditions
 
-Một số lỗi xuất hiện khi quyền thay đổi giữa lúc kiểm tra và lúc trả bytes:
+Bugs arise when permissions change between verification and byte delivery:
 
-- User bị remove khỏi project nhưng signed URL cũ vẫn hoạt động.
-- File bị revoke sau authorization check nhưng trước khi storage read hoàn tất.
-- ACL được cập nhật trong database nhưng CDN vẫn phục vụ bản cache.
-- Thumbnail được tạo trước khi file bị xóa và endpoint rendition không kiểm tra parent state.
-- Job export bắt đầu khi user có quyền nhưng hoàn tất sau khi quyền đã bị thu hồi.
+- A user is removed from a project yet an existing signed URL keeps working.
+- A file is revoked after the authorization check but before storage reads finish.
+- An ACL updates in the database while the CDN continues serving a cached copy.
+- A thumbnail was generated before file deletion and the rendition endpoint skips parent state checks.
+- An export job starts while the user had permission but finishes after permission was revoked.
 
-Xác định yêu cầu nhất quán cho từng loại dữ liệu. Với nội dung nhạy cảm, nên kiểm tra quyền ngay trước khi stream hoặc cấp capability và giảm thời gian giữa decision với read. Có thể dùng transaction/version check, short-lived grant, storage key versioning hoặc proxy download để kiểm soát tốt hơn.
+Define consistency requirements per data classification. For sensitive content, verify permissions right before streaming or issuing capabilities and minimize the gap between decision and read. Use transaction/version checks, short-lived grants, storage key versioning, or proxied downloads for tighter control.
 
-Không phải mọi hệ thống đều có thể thu hồi bytes đã tải về. Sau khi user hợp lệ đã download file, hệ thống không thể đảm bảo xóa bản sao trên thiết bị của họ. Cần phân biệt thu hồi quyền truy cập tiếp theo với thu hồi bản sao đã được tải.
+Not all systems can revoke already-downloaded bytes. Once an authorized user downloads a file, the system cannot guarantee deletion of copies on their device. Distinguish revoking future access from recalling previously downloaded copies.
 
-### 13.1. File bị xóa
+### 13.1. Deleted Files
 
-Xóa file cần bao gồm:
+Deleting a file should cover:
 
-- File record và trạng thái truy cập.
-- Object gốc trong storage theo retention policy.
-- Thumbnail/preview/OCR/derived object.
-- Cache/CDN và signed capability theo khả năng nền tảng.
-- Export/archive có chứa file.
-- Search index, backup hoặc replica theo retention/legal hold.
+- File records and access states.
+- Original objects in storage per retention policy.
+- Thumbnails/previews/OCR/derived objects.
+- Caches/CDNs and signed capabilities as supported by platforms.
+- Exports/archives containing the file.
+- Search indexes, backups, or replicas per retention/legal hold.
 
-Nếu phải giữ bản gốc vì legal hold, trạng thái nghiệp vụ có thể là unavailable cho user nhưng retained trong vùng lưu trữ hạn chế. Không dùng một cờ deleted đơn giản rồi bỏ quên derived data.
+If an original must be retained under legal hold, mark its business state unavailable to users while holding it in restricted storage. Never flip a simple `deleted` flag while leaving derived data exposed.
 
-## 14. Audit và giám sát quyền đọc
+## 14. Auditing and Monitoring Read Permissions
 
-Ghi sự kiện truy cập để có thể điều tra việc lộ file:
+Record access events to investigate potential file leaks:
 
 - Principal/client/service identity.
-- Tenant và parent resource.
-- File ID và action (metadata, preview, download, share, delete).
-- Kết quả allow/deny và policy reason code.
-- Request ID, timestamp, source context phù hợp.
-- Signed URL issued: expiry, scope và identifier, không ghi URL/chữ ký đầy đủ.
-- Download bytes/range hoặc số lần truy cập nếu nghiệp vụ cần.
-- Admin/support access và purpose code.
-- ACL change, share create/revoke và file state transition.
+- Tenant and parent resource.
+- File ID and action (`metadata`, `preview`, `download`, `share`, `delete`).
+- `allow`/`deny` outcome and policy reason code.
+- Request ID, timestamp, and relevant source context.
+- Signed URLs issued: expiry, scope, and identifier, without full URLs/signatures.
+- Downloaded bytes/ranges or access counts where needed by business rules.
+- Admin/support accesses and purpose codes.
+- ACL changes, share creations/revocations, and file state transitions.
 
-Không log file content, raw signed URL, access token, cookie hoặc secret storage. Tên file và metadata cũng có thể nhạy cảm; redact hoặc phân loại theo policy.
+Never log file contents, raw signed URLs, access tokens, cookies, or storage secrets. Filenames and metadata can also be sensitive; redact or classify per policy.
 
-Theo dõi bất thường như một user tải nhiều file ngoài pattern, một tenant liên tục dò file ID, nhiều lần 403/404, signed URL được sử dụng từ nhiều nguồn khác nhau hoặc truy cập file sau khi membership đã bị thu hồi.
+Monitor anomalies such as a user downloading atypical volumes of files, a tenant probing sequential file IDs, spikes in `403`/`404` responses, signed URLs accessed from disparate sources, or file accesses after membership revocation.
 
-## 15. Kiểm thử bảo mật quyền đọc sau upload
+## 15. Security Testing for Post-Upload Read Permissions
 
-Dùng hai user, hai tenant, nhiều role và file fixture khác nhau. Kiểm thử tất cả route đọc, không chỉ download.
+Test with two users, two tenants, multiple roles, and varied file fixtures. Test all read routes, not just download.
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Group | Scenario | Expected Result |
 |---|---|---|
-| Anonymous | Không credential gọi metadata/content | Từ chối nếu file không public |
-| Uploader | Uploader đọc file của mình | Chỉ được nếu policy cho phép và file AVAILABLE |
-| Other user | User B dùng file ID của User A | Không đọc được |
-| Cross-tenant | User tenant B dùng ID file tenant A | Từ chối, không lộ bytes/metadata ngoài policy |
-| Same project | Member project đọc file restricted | Chỉ được nếu role/ACL cho phép |
-| ACL grant | User được share file với read | Được đọc trong phạm vi và thời hạn grant |
-| ACL revoked | Thu hồi grant rồi gọi lại | Request mới bị từ chối |
-| Metadata vs content | Có read_metadata nhưng không có download | Metadata được giới hạn; bytes bị từ chối |
-| Preview bypass | Gọi thumbnail/preview trực tiếp | Áp dụng cùng object/tenant policy |
-| OCR/search | Truy vấn extracted text hoặc snippet | Không lộ nội dung ngoài ACL file |
-| Quarantine | Đọc trước khi scan xong | Không có đường đọc user-facing |
-| Rejected file | File scan thất bại | Không được preview/download |
-| Storage key tampering | Client gửi bucket/key/path khác | Server bỏ qua hoặc từ chối; không truy cập object khác |
-| Signed URL | User không có quyền yêu cầu URL | Không phát hành capability |
-| Signed URL expiry | Dùng URL sau expiry | Storage/proxy từ chối |
-| Signed URL revocation | Thu hồi ACL sau khi URL đã cấp | Hành vi phù hợp với cam kết revoke và TTL |
-| CDN cache | User A làm nóng cache, User B thử cùng URL | Không nhận bytes nếu không có capability/quyền |
-| Delete | File bị xóa/revoke nhưng thumbnail còn | Không truy cập được rendition |
-| Background job | Worker đọc file của tenant khác | Workload policy từ chối |
-| Export | Export chứa file ngoài quyền requester | Không tạo hoặc không cho tải output trái phép |
-| Race condition | ACL bị thu hồi trong lúc tạo link/job | Quy tắc nhất quán, không cấp quyền mới ngoài policy |
-| Audit | Đọc thành công và bị từ chối | Có event phù hợp, không log secret hoặc nội dung |
+| Anonymous | Uncredentialed request for metadata/content | Denied unless file is explicitly public |
+| Uploader | Uploader reads own file | Permitted only if policy allows and file is `AVAILABLE` |
+| Other user | User B uses User A's file ID | Access denied |
+| Cross-tenant | Tenant B user uses Tenant A's file ID | Denied without leaking bytes/metadata beyond policy |
+| Same project | Project member reads restricted file | Permitted only if role/ACL allows |
+| ACL grant | User granted file `read` share | Readable within grant scope and expiry |
+| ACL revoked | Revoke grant then retry | New requests denied |
+| Metadata vs. content | Has `read_metadata` but lacks `download` | Scoped metadata returned; bytes denied |
+| Preview bypass | Call thumbnail/preview directly | Same object/tenant policy enforced |
+| OCR/search | Query extracted text or snippets | No content leaked beyond file ACL |
+| Quarantine | Read before scan completes | No user-facing read path available |
+| Rejected file | File failed scan | Cannot be previewed or downloaded |
+| Storage key tampering | Client sends alternative bucket/key/path | Ignored or rejected by server; no access to other objects |
+| Signed URL | Unauthorized user requests URL | Capability not issued |
+| Signed URL expiry | Use URL after expiration | Rejected by storage/proxy |
+| Signed URL revocation | Revoke ACL after URL issuance | Behavior matches documented revocation and TTL guarantees |
+| CDN cache | User A warms cache; User B tries same URL | No bytes served without capability/permission |
+| Delete | File deleted/revoked while thumbnail remains | Rendition inaccessible |
+| Background job | Worker attempts cross-tenant read | Denied by workload policy |
+| Export | Export includes files beyond requester's permissions | Unauthorized output neither built nor downloadable |
+| Race condition | ACL revoked while generating link/job | Consistent rules; no unauthorized grants issued |
+| Audit | Permitted and denied reads | Appropriate events recorded without secrets or bytes |
 
-### 15.1. Kiểm tra IDOR/BOLA trên toàn bộ route
+### 15.1. Testing IDOR/BOLA Across Every Route
 
-Thay file ID của User A bằng file ID của User B ở từng endpoint:
+Substitute User A's file ID with User B's file ID on every endpoint:
 
 ~~~text
 GET /api/files/{fileId}
@@ -517,33 +517,33 @@ GET /api/files/{fileId}/preview
 GET /api/files/{fileId}/download-url
 ~~~
 
-Nếu một route trả bytes hoặc metadata trong khi route khác từ chối, đó là dấu hiệu policy không được dùng thống nhất. Kiểm tra cả ID trong path, query, body, nested resource và batch request.
+If one route returns bytes or metadata while another rejects, policies are inconsistently applied. Check IDs in paths, query parameters, bodies, nested resources, and batch requests.
 
-### 15.2. Kiểm thử signed URL và cache
+### 15.2. Testing Signed URLs and Caching
 
-- Xác minh URL chỉ cho đúng method/object và hết hạn đúng lúc.
-- Thử URL với object ID/key khác; chữ ký không được áp dụng cho object khác.
-- Kiểm tra signed URL có bị log hoặc xuất hiện trong referrer không.
-- Sau khi revoke, xác minh đúng hành vi đã cam kết; nếu URL vẫn sống tới expiry, TTL phải nằm trong giới hạn chấp nhận được.
-- Gọi cùng resource qua CDN bằng hai principal khác nhau và xác minh cache không làm rò rỉ bytes.
-- Kiểm tra preview, range request và content disposition theo policy.
+- Verify URLs permit only the intended method/object and expire on schedule.
+- Attempt using the URL against another object ID/key; signatures must not apply elsewhere.
+- Check that signed URLs do not leak into logs or referrers.
+- After revocation, verify documented behavior; if URLs stay live until expiry, ensure TTLs stay within acceptable bounds.
+- Fetch the same resource via CDN under two different principals and verify caches never leak bytes.
+- Verify previews, range requests, and content dispositions follow policy.
 
-## 16. Checklist trước khi phát hành
+## 16. Pre-Release Checklist
 
-- [ ] Upload permission và read/download permission được mô hình hóa riêng.
-- [ ] Mỗi file có file ID ổn định, tenant, parent, owner và classification.
-- [ ] File ID/object key không được coi là credential.
-- [ ] Storage bucket/container private-by-default; client không có quyền list/read trực tiếp ngoài policy.
-- [ ] File chưa scan hoặc chưa đạt validation nằm trong quarantine và không thể đọc qua user-facing route.
-- [ ] Mọi đường metadata, content, preview, thumbnail, OCR, search, export và signed URL đều có authorization.
-- [ ] Policy kiểm tra tenant, parent membership, owner/ACL, action và lifecycle state.
-- [ ] Derived object kế thừa hoặc kiểm tra lại quyền của file gốc.
-- [ ] Signed URL chỉ được cấp sau authorization, giới hạn object/method/expiry và được coi là bearer capability.
-- [ ] Có thiết kế revoke rõ ràng cho signed URL, CDN cache và share grant.
-- [ ] CDN/shared cache không phục vụ bytes riêng tư cho principal khác.
-- [ ] Background worker dùng workload identity và scope tối thiểu; requester được kiểm tra theo policy.
-- [ ] Delete/revoke xử lý cả preview, thumbnail, OCR, export và cache theo retention policy.
-- [ ] Audit ghi principal, tenant, file, action và outcome; không ghi bytes/token/signed URL.
-- [ ] Có test IDOR/BOLA, cross-tenant, ACL revoke, preview bypass, signed URL, cache và race condition.
+- [ ] Upload permissions and read/download permissions are modeled separately.
+- [ ] Every file has a stable file ID, tenant, parent, owner, and classification.
+- [ ] File IDs and object keys are never treated as credentials.
+- [ ] Storage buckets/containers are private-by-default; clients lack direct list/read access outside policy.
+- [ ] Unscanned or unvalidated files remain in quarantine with no user-facing read paths.
+- [ ] All paths for metadata, content, preview, thumbnail, OCR, search, export, and signed URLs enforce authorization.
+- [ ] Policies verify tenant, parent membership, owner/ACL, action, and lifecycle state.
+- [ ] Derived objects inherit or re-verify the original file's permissions.
+- [ ] Signed URLs are issued only post-authorization, scoped to object/method/expiry, and treated as bearer capabilities.
+- [ ] Clear revocation designs exist for signed URLs, CDN caches, and share grants.
+- [ ] CDNs/shared caches never serve private bytes to unauthorized principals.
+- [ ] Background workers use least-privilege workload identities; requesters are verified per policy.
+- [ ] Deletes/revocations handle previews, thumbnails, OCR, exports, and caches per retention policy.
+- [ ] Audits log principal, tenant, file, action, and outcome without bytes/tokens/signed URLs.
+- [ ] Tests cover IDOR/BOLA, cross-tenant access, ACL revocation, preview bypasses, signed URLs, caching, and race conditions.
 
-Quyền đọc file phải được quyết định ở server dựa trên principal, tenant, parent resource, ACL, action và trạng thái file. Mọi đường có thể tiết lộ bytes hoặc metadata—từ download, preview, OCR đến export và signed URL—đều phải tuân theo cùng policy. Storage private, signed URL ngắn hạn, cache có phân vùng và background worker với quyền tối thiểu giúp giảm rủi ro, nhưng không thay thế object-level authorization.
+File read permissions must be decided server-side based on principal, tenant, parent resource, ACLs, action, and file state. Every path capable of disclosing bytes or metadata—from downloads, previews, and OCR to exports and signed URLs—must enforce the same policy. Private storage, short-lived signed URLs, partitioned caching, and least-privilege background workers reduce risk, but never replace object-level authorization.

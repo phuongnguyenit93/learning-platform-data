@@ -1,74 +1,74 @@
-# Biên dịch JSP, bộ nhớ đệm và thư mục work
+# JSP Compilation, Caching, and the work Directory
 
-Trong Apache Tomcat, JSP (JavaServer Pages, trên nền Jakarta Pages ở các phiên bản mới) là công nghệ tạo HTML và nội dung động trên server. Một trang `.jsp` không được gửi nguyên mã nguồn tới trình duyệt: **Jasper**, bộ máy JSP của Tomcat, dịch trang thành một Servlet Java, biên dịch mã đó thành bytecode rồi thực thi Servlet để tạo HTTP response. Những file trung gian thường xuất hiện ở thư mục `work` của Tomcat.
+In Apache Tomcat, JSP (JavaServer Pages, built on Jakarta Pages in newer versions) is a technology for generating HTML and dynamic content on the server. A `.jsp` page is not sent as raw source code to the browser: **Jasper**, Tomcat's JSP engine, translates the page into a Java Servlet, compiles that code into bytecode, and then executes the Servlet to generate the HTTP response. These intermediate files usually appear in Tomcat's `work` directory.
 
-Cơ chế này giải thích vì sao request đầu tiên có thể chậm, vì sao trang JSP đôi khi không cập nhật sau khi sửa, và vì sao lỗi quyền ghi vào `work` có thể khiến một ứng dụng WAR vẫn deploy được nhưng endpoint JSP lại lỗi. Để vận hành ổn định, cần phân biệt ba nhóm: **mã JSP đã biên dịch**, **cache tài nguyên trong container** và **cache HTTP ở browser/reverse proxy/CDN**.
+This mechanism explains why the first request can be slow, why a JSP page sometimes does not update after an edit, and why write-permission errors on `work` can allow a WAR application to deploy while still causing JSP endpoints to fail. For stable operations, it is necessary to distinguish three groups: **compiled JSP code**, **resource caches inside the container**, and **HTTP caches in the browser/reverse proxy/CDN**.
 
-## 1. JSP khác HTML tĩnh và Servlet viết tay thế nào?
+## 1. How Does JSP Differ from Static HTML and Handwritten Servlets?
 
-HTML tĩnh được Tomcat phục vụ như tài nguyên. JSP có bước dịch/biên dịch thành Servlet trước khi chạy, còn Servlet viết tay đã được biên dịch từ source Java thành class trong quá trình build.
+Static HTML is served by Tomcat as a resource. JSP goes through a translation/compilation step into a Servlet before running, whereas a handwritten Servlet has already been compiled from Java source into classes during the build.
 
-| Thành phần | Định dạng khi đóng gói | Điều Tomcat làm khi nhận request |
+| Component | Packaging Format | What Tomcat Does on Request |
 |---|---|---|
-| HTML/CSS/JS tĩnh | File nằm trong WAR/exploded directory | Đọc/phục vụ tài nguyên và áp dụng HTTP caching phù hợp |
-| JSP/JSPX | File `.jsp`/`.jspx` | Jasper dịch, biên dịch hoặc tái sử dụng Servlet JSP, sau đó chạy logic render |
-| Servlet Java | Class trong `WEB-INF/classes` hoặc JAR | Container nạp Servlet, gọi `service`/`doGet`/`doPost` |
-| JSP tag file | File tag trong vị trí được hỗ trợ | Jasper xử lý/biên dịch phần tag tương ứng |
-| JSP có EL và tag library | JSP cùng các thư viện/tài nguyên cần thiết | Đánh giá biểu thức và thực thi tag trong lúc render |
+| Static HTML/CSS/JS | Files inside WAR/exploded directory | Reads/serves the resource and applies appropriate HTTP caching |
+| JSP/JSPX | `.jsp`/`.jspx` files | Jasper translates, compiles, or reuses the JSP Servlet, then executes rendering logic |
+| Java Servlet | Classes in `WEB-INF/classes` or JAR | Container loads the Servlet and calls `service`/`doGet`/`doPost` |
+| JSP tag file | Tag files in supported locations | Jasper processes/compiles the corresponding tag |
+| JSP with EL and tag library | JSP along with required libraries/resources | Evaluates expressions and executes tags during rendering |
 
-Ví dụ trang `status.jsp`:
+Example `status.jsp` page:
 
 ~~~jsp
 <%@ page contentType="text/html; charset=UTF-8"
          pageEncoding="UTF-8" %>
 <!DOCTYPE html>
 <html lang="vi">
-<head><meta charset="UTF-8"><title>Trạng thái</title></head>
+<head><meta charset="UTF-8"><title>Status</title></head>
 <body>
-    <h1>Ứng dụng đang hoạt động</h1>
-    <p>Trang này được render trên Tomcat.</p>
+    <h1>Application is running</h1>
+    <p>This page is rendered on Tomcat.</p>
 </body>
 </html>
 ~~~
 
-Câu lệnh JSP directive khai báo encoding và kiểu nội dung. HTML được đưa vào response. Với trang dùng dữ liệu request, Jasper vẫn chạy phần render ở mỗi request cần xử lý; **compile một lần không có nghĩa HTML đã được tạo một lần để dùng cho mọi user**.
+The JSP directive declares the encoding and content type. HTML is written into the response. For pages that use request data, Jasper still executes the rendering logic on every request that needs processing; **compiling once does not mean the HTML was generated once for all users**.
 
-## 2. Jasper, JspServlet và luồng HTTP
+## 2. Jasper, JspServlet, and the HTTP Flow
 
-Jasper của Tomcat cung cấp `org.apache.jasper.servlet.JspServlet`. Cấu hình mặc định thường có mapping cho `*.jsp` và `*.jspx`; ứng dụng có thể điều chỉnh mapping qua deployment descriptor phù hợp.
+Tomcat's Jasper provides `org.apache.jasper.servlet.JspServlet`. The default configuration usually maps `*.jsp` and `*.jspx`; an application can adjust mappings via the appropriate deployment descriptor.
 
 ~~~mermaid
 flowchart TD
-    A[Client gửi HTTP request] --> B[Connector / Coyote nhận và parse HTTP]
-    B --> C[Mapper chọn Host, Context, Wrapper]
+    A[Client sends HTTP request] --> B[Connector / Coyote receives and parses HTTP]
+    B --> C[Mapper selects Host, Context, Wrapper]
     C --> D[JspServlet / Jasper]
-    D --> E{JSP compiled class hợp lệ?}
-    E -- Chưa có hoặc cần compile lại --> F[Đọc JSP, directive, tag và include]
-    F --> G[Dịch JSP thành mã Servlet Java]
-    G --> H[Biên dịch thành bytecode]
-    H --> I[Lưu file sinh vào work/workDir]
-    I --> J[Nạp lớp Servlet JSP]
-    E -- Có --> J
-    J --> K[Thực thi logic JSP theo request]
-    K --> L[Gửi HTML/response về client]
+    D --> E{Valid JSP compiled class?}
+    E -- Missing or needs recompilation --> F[Read JSP, directives, tags, and includes]
+    F --> G[Translate JSP into Java Servlet code]
+    G --> H[Compile into bytecode]
+    H --> I[Save generated files in work/workDir]
+    I --> J[Load JSP Servlet class]
+    E -- Yes --> J
+    J --> K[Execute JSP logic per request]
+    K --> L[Send HTML/response to client]
 ~~~
 
-Sơ đồ là mô hình logic: Jasper có thể biên dịch trước hoặc sử dụng class đã nạp, và cách ghi file trung gian phụ thuộc cấu hình. Request đi vào JSP thường qua URL `.jsp` hoặc một Servlet/controller `forward` tới JSP trong `WEB-INF`.
+The diagram is a logical model: Jasper may precompile or use already-loaded classes, and how intermediate files are written depends on configuration. Requests reach JSP either through a `.jsp` URL or via a Servlet/controller calling `forward` to a JSP inside `WEB-INF`.
 
-Tomcat quản lý vòng đời của JSP Servlet tương tự các Servlet khác. JSP được dịch ra lớp có phương thức phục vụ request, thường chứa logic trong `_jspService(...)`. Các method/lifecycle nội bộ cụ thể do Jasper sinh và có thể khác giữa phiên bản.
+Tomcat manages the JSP Servlet lifecycle similarly to other Servlets. A JSP is translated into a class with a request-servicing method, typically holding logic inside `_jspService(...)`. Exact internal methods and lifecycle details are generated by Jasper and can vary between versions.
 
-## 3. Quá trình dịch, biên dịch, nạp và thực thi
+## 3. Translation, Compilation, Loading, and Execution Process
 
-Khi một JSP lần đầu được yêu cầu mà chưa có generated class sử dụng được:
+When a JSP is requested for the first time without a usable generated class:
 
-1. **Định tuyến:** Connector, Mapper và Servlet mapping xác định JspServlet nhận request.
-2. **Translation:** Jasper đọc file JSP, chỉ thị, tag library, các include và dependency liên quan.
-3. **Sinh Java:** JSP được biến thành mã một lớp Servlet, với lệnh ghi HTML và logic biểu thức/tag.
-4. **Compilation:** Trình biên dịch mà Jasper sử dụng tạo file `.class` từ mã Java. Không nhất thiết cần gọi tiến trình `javac` ngoài.
-5. **Class loading:** Container nạp lớp JSP Servlet và hoàn tất khởi tạo cần thiết.
-6. **Execution:** Servlet được gọi để render response cho request hiện tại.
+1. **Routing:** Connector, Mapper, and Servlet mapping determine that `JspServlet` receives the request.
+2. **Translation:** Jasper reads the JSP file, directives, tag libraries, includes, and related dependencies.
+3. **Java Generation:** The JSP is turned into a Servlet class with statements writing HTML and expression/tag logic.
+4. **Compilation:** The compiler used by Jasper produces `.class` files from the Java code. Invoking an external `javac` process is not strictly required.
+5. **Class Loading:** The container loads the JSP Servlet class and completes required initialization.
+6. **Execution:** The Servlet is invoked to render the response for the current request.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ~~~text
 /WEB-INF/views/products.jsp
@@ -83,29 +83,29 @@ Generated Servlet source (.java)
 Compiled bytecode (.class)
         |
         v
-JSP Servlet chạy trong JVM
+JSP Servlet running in JVM
         |
         v
 HTML response
 ~~~
 
-Tên generated class có thể phản ánh vị trí JSP. Ví dụ với JSP `index.jsp` ở gốc ứng dụng, bạn có thể thấy class có tên gần như `org.apache.jsp.index_jsp`. Tên thực tế phụ thuộc Jasper, đường dẫn JSP và phiên bản Tomcat; không nên hard-code nó trong ứng dụng.
+The generated class name can reflect the JSP's location. For example, for `index.jsp` at the application root, you may see a class named something like `org.apache.jsp.index_jsp`. The actual name depends on Jasper, the JSP path, and the Tomcat version; do not hard-code it in the application.
 
-Ở các request tiếp theo, Jasper có thể dùng lại class đã biên dịch nếu không có thay đổi cần xử lý. Điều đó giúp giảm chi phí translation, compilation và classloading.
+On subsequent requests, Jasper can reuse the compiled class if there are no changes to process. This avoids the cost of translation, compilation, and classloading.
 
-## 4. JSP thực chất trở thành mã Java nào?
+## 4. What Java Code Does a JSP Actually Become?
 
-Ví dụ:
+Example:
 
 ~~~jsp
 <%@ page contentType="text/html; charset=UTF-8" %>
-<p>Xin chào từ JSP!</p>
+<p>Hello from JSP!</p>
 ~~~
 
-Ý tưởng dịch có thể hình dung:
+The translation idea can be pictured as:
 
 ~~~java
-// Pseudocode minh họa ý tưởng, KHÔNG phải output thực tế của Jasper.
+// Pseudocode illustrating the idea, NOT actual Jasper output.
 public final class ExamplePage extends HttpServlet {
     @Override
     protected void service(HttpServletRequest request,
@@ -113,18 +113,18 @@ public final class ExamplePage extends HttpServlet {
             throws IOException {
         response.setContentType("text/html; charset=UTF-8");
         PrintWriter out = response.getWriter();
-        out.write("<p>Xin chào từ JSP!</p>");
+        out.write("<p>Hello from JSP!</p>");
     }
 }
 ~~~
 
-Mã Jasper thực tế xử lý `PageContext`, `JspWriter`, JSP lifecycle, tag handler và ngoại lệ phức tạp hơn pseudocode. Để xem bản Java sinh ra phục vụ điều tra, cấu hình `keepgenerated` khi thích hợp và tìm file trong thư mục làm việc.
+Actual Jasper-generated code handles `PageContext`, `JspWriter`, the JSP lifecycle, tag handlers, and exceptions far more intricately than this pseudocode. To inspect the generated Java source for investigation, configure `keepgenerated` when appropriate and look in the work directory.
 
-Không nên viết JSP theo kiểu chứa nhiều Java scriptlet. Cách triển khai MVC thường đặt logic nghiệp vụ trong controller/service, còn JSP làm view với EL/tag library và escaping an toàn.
+Do not write JSPs full of Java scriptlets. MVC implementations typically keep business logic in controllers/services while JSP acts as the view using EL/tag libraries and safe escaping.
 
-## 5. JSP nằm đâu trong WAR?
+## 5. Where Do JSPs Reside in a WAR?
 
-Ví dụ:
+Example:
 
 ~~~text
 shop.war
@@ -147,24 +147,24 @@ shop.war
     └── MANIFEST.MF
 ~~~
 
-Một JSP ở gốc WAR có thể truy cập qua URL tùy mapping và bảo mật. JSP trong `WEB-INF` không được truy cập trực tiếp từ browser, mà thường được Servlet/Controller chuyển tiếp đến:
+A JSP at the WAR root can be accessed via URL depending on mapping and security. JSPs inside `WEB-INF` cannot be accessed directly from the browser; instead, a Servlet/Controller typically forwards to them:
 
 ~~~java
-// Trích đoạn trong Servlet/controller.
-request.setAttribute("pageTitle", "Danh sách sản phẩm");
+// Excerpt inside a Servlet/controller.
+request.setAttribute("pageTitle", "Product List");
 request.getRequestDispatcher("/WEB-INF/views/products.jsp")
        .forward(request, response);
 ~~~
 
-Đặt view trong `WEB-INF` giúp tránh gọi JSP trực tiếp mà bỏ qua controller. Điều này không thay thế việc xác thực và phân quyền cho các URL nghiệp vụ.
+Placing views inside `WEB-INF` prevents calling JSPs directly while bypassing the controller. This does not replace authentication and authorization for business URLs.
 
-Một WAR vẫn có thể dùng JSP khi `unpackWARs=false`: Tomcat có thể đọc nội dung trong archive và vẫn cần vùng work để biên dịch/đặt file sinh.
+A WAR can still use JSPs when `unpackWARs=false`: Tomcat can read contents from the archive and still needs a work area to compile and store generated files.
 
-## 6. Work directory là gì?
+## 6. What Is the work Directory?
 
-`CATALINA_BASE/work` là vùng làm việc của Tomcat. Jasper thường sử dụng một thư mục con tương ứng Engine, Host, Context để đặt các file `.java` và `.class` sinh ra từ JSP.
+`CATALINA_BASE/work` is Tomcat's working area. Jasper typically uses a subdirectory corresponding to the Engine, Host, and Context to store `.java` and `.class` files generated from JSPs.
 
-Ví dụ bố cục phổ biến:
+Example common layout:
 
 ~~~text
 CATALINA_BASE/
@@ -184,83 +184,83 @@ CATALINA_BASE/
                             └── index_jsp.java
 ~~~
 
-File `.java` có thể không được giữ lại nếu `keepgenerated=false`. Tên và cấu trúc file sinh ra có thể khác, nhất là JSP dưới thư mục con hoặc với Engine/Host/Context khác mặc định. Không giả định mọi instance đều có đường dẫn `work/Catalina/localhost/...`.
+`.java` files may not be retained if `keepgenerated=false`. Generated file names and structures can vary, especially for JSPs in subdirectories or with non-default Engine/Host/Context names. Do not assume every instance has the path `work/Catalina/localhost/...`.
 
-- `CATALINA_HOME` là bộ cài Tomcat.
-- `CATALINA_BASE` là cấu hình và runtime data riêng của instance.
-- Nếu có nhiều Tomcat instance dùng chung HOME, chúng vẫn nên có BASE và work directory riêng.
+- `CATALINA_HOME` is the Tomcat installation binaries.
+- `CATALINA_BASE` is the instance-specific configuration and runtime data.
+- If multiple Tomcat instances share a HOME, they should still have separate BASE and work directories.
 
-**Work không phải nơi lưu source chính thức hay dữ liệu nghiệp vụ**. Không sửa trực tiếp các file sinh ra để vá lỗi; JSP class có thể bị tạo lại từ artifact và ghi đè mọi thay đổi thủ công.
+**Work is not a place to store official source code or business data.** Do not edit generated files directly to patch bugs; JSP classes can be regenerated from the artifact and overwrite any manual changes.
 
-## 7. Work, temp, logs và webapps khác nhau
+## 7. Differences Between work, temp, logs, and webapps
 
-| Vị trí | Loại dữ liệu | Trách nhiệm vận hành |
+| Location | Data Type | Operational Responsibility |
 |---|---|---|
-| `webapps` hoặc `docBase` | WAR, JSP nguồn, thư viện và static resources | Quản lý như artifact/release đã kiểm thử |
-| `work` / `workDir` | Dữ liệu làm việc do container tạo, gồm compiled JSP | Cấp quyền ghi, dung lượng đủ, không lưu nghiệp vụ |
-| `temp` | File tạm của container/ứng dụng | Có thể dọn theo chính sách, không lưu dữ liệu bền vững |
-| `logs` | Access log, Catalina log và application log | Rotation, retention, bảo mật và dung lượng |
-| Thư mục dữ liệu ứng dụng | Upload, export, report, dữ liệu do người dùng tạo | Backup/retention/quyền riêng |
+| `webapps` or `docBase` | WAR, source JSPs, libraries, and static resources | Manage as tested artifacts/releases |
+| `work` / `workDir` | Container-generated working data, including compiled JSPs | Grant write permission, ensure sufficient space, store no business data |
+| `temp` | Container/application temporary files | Can be cleaned per policy, do not store persistent data |
+| `logs` | Access logs, Catalina logs, and application logs | Rotation, retention, security, and capacity |
+| Application data directory | Uploads, exports, reports, user-generated data | Dedicated backup/retention/permissions |
 
-Tomcat có thể giữ lại dữ liệu work qua một số lần restart, hoặc tạo lại khi deployment thay đổi. Vì vậy, không kết luận rằng **mọi restart đều xóa sạch work** hoặc **mọi file work đều được tái sử dụng**.
+Tomcat may retain work data across some restarts, or recreate it when deployments change. Therefore, do not conclude that **every restart wipes work clean** or that **every work file is always reused**.
 
-Thấy một `index_jsp.class` trong work không chứng minh client hiện đang dùng class đó: JVM có thể đã nạp class khác, Context version khác còn hoạt động hoặc traffic đang đi tới một instance khác.
+Seeing an `index_jsp.class` in `work` does not prove clients are currently using that class: the JVM may have loaded a different class, another Context version may still be active, or traffic may be hitting another instance.
 
-## 8. Phân biệt các lớp cache liên quan tới JSP
+## 8. Distinguishing Cache Layers Related to JSP
 
-"Bộ nhớ đệm JSP" thực chất gồm nhiều cơ chế độc lập:
+"JSP caching" actually consists of several independent mechanisms:
 
-| Lớp cache / tái sử dụng | Dữ liệu | Cần kiểm tra khi nào |
+| Cache / Reuse Layer | Data | When to Check |
 |---|---|---|
-| Jasper generated class | Servlet Java/bytecode sinh từ JSP | Khi JSP không cập nhật, biên dịch lỗi hoặc cold start chậm |
-| JVM class và Servlet instance | Class đã nạp và instance phục vụ nhiều request | Khi xử lý concurrency hoặc lifecycle/redeploy |
-| WebResourceRoot cache | Một số tài nguyên web/metadata của Context | Khi thay đổi static/JSP resource mà container đọc tài nguyên cũ |
-| Application/service cache | Dữ liệu nghiệp vụ do ứng dụng lưu | Khi JSP mới nhưng giá trị hiển thị vẫn cũ |
-| Reverse proxy/CDN | HTTP response được cache | Khi Tomcat không nhận request mới dù browser refresh |
-| Browser cache | HTML/CSS/JS/ảnh đã lưu | Khi giao diện cũ do asset hoặc response vẫn còn trong cache |
+| Jasper generated class | Servlet Java/bytecode generated from JSP | When JSP does not update, fails to compile, or cold start is slow |
+| JVM class and Servlet instance | Loaded class and instance serving multiple requests | When investigating concurrency or lifecycle/redeploy |
+| WebResourceRoot cache | Some web resources/metadata of the Context | When static/JSP resources change yet the container reads old resources |
+| Application/service cache | Business data cached by the application | When the JSP is new yet displayed values are stale |
+| Reverse proxy/CDN | Cached HTTP response | When Tomcat receives no new requests despite browser refresh |
+| Browser cache | Saved HTML/CSS/JS/images | When UI looks old because assets or responses remain in cache |
 
-**JSP đã compile không có nghĩa HTML response đã được cache.** Trang động dùng request/session vẫn được render tương ứng với từng request. Việc cache một response có dữ liệu cá nhân là quyết định HTTP/application riêng, phải được quản lý bằng header và policy phù hợp.
+**Compiled JSP does not mean the HTML response is cached.** Dynamic pages using request/session data are still rendered per request. Caching a response containing personal data is a separate HTTP/application decision that must be managed via appropriate headers and policies.
 
-## 9. Khi nào JSP được biên dịch lại?
+## 9. When Is a JSP Recompiled?
 
-Jasper có thể cần dịch/biên dịch lại khi:
+Jasper may need to translate/recompile when:
 
-- Trang chưa có class hợp lệ.
-- Nội dung JSP thay đổi và cơ chế theo dõi modification cho phép phát hiện.
-- File phụ thuộc như include tĩnh/tag file được cập nhật theo cách Jasper có thể theo dõi.
-- Context được reload/redeploy hoặc sử dụng artifact WAR mới.
-- Generated class không còn sử dụng được và cần tạo lại.
+- The page does not yet have a valid class.
+- The JSP content changes and the modification-tracking mechanism allows detection.
+- Dependent files such as static includes/tag files are updated in a way Jasper can track.
+- The Context is reloaded/redeployed or uses a new WAR artifact.
+- The generated class is no longer usable and needs regeneration.
 
-Tuy nhiên, thời điểm phát hiện thay đổi **không nhất thiết ngay lập tức**. Nó phụ thuộc chế độ Jasper và cách triển khai.
+However, change detection is **not necessarily immediate**. It depends on the Jasper mode and deployment method.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- **JSP recompilation:** tạo lại Servlet từ JSP hoặc dependency, không mặc nhiên reload cả webapp.
-- **Context reload/redeploy:** thay đổi vòng đời ứng dụng, classloader và nhiều thành phần khác.
-- **Host autoDeploy:** cơ chế phát hiện thay đổi WAR/exploded directory để deploy theo chính sách.
-- **Context reloadable:** cơ chế theo dõi thay đổi class/JAR được hỗ trợ; không phải tùy chọn điều khiển trực tiếp mọi JSP modification.
+- **JSP recompilation:** regenerates the Servlet from a JSP or dependency; does not implicitly reload the whole webapp.
+- **Context reload/redeploy:** resets the application lifecycle, classloader, and many other components.
+- **Host autoDeploy:** mechanism that detects WAR/exploded directory changes to deploy according to policy.
+- **Context reloadable:** mechanism for watching supported class/JAR changes; not an option that directly controls every JSP modification.
 
-Trong production, nên đưa nội dung JSP mới vào **artifact version mới và deploy có kiểm soát**, thay vì chỉnh sửa file JSP nóng trên server.
+In production, ship updated JSP content in a **new artifact version and deploy in a controlled manner**, rather than hot-editing JSP files on servers.
 
-## 10. Các tham số của Jasper JspServlet
+## 10. Jasper JspServlet Parameters
 
-Jasper thường được cấu hình trong Servlet có tên `jsp` thuộc file cấu hình mặc định của Tomcat (thường ở `CATALINA_BASE/conf/web.xml`).
+Jasper is usually configured on the Servlet named `jsp` in Tomcat's default configuration file (typically `CATALINA_BASE/conf/web.xml`).
 
-| Tham số | Tác dụng |
+| Parameter | Effect |
 |---|---|
-| `development` | Chế độ phát triển; ảnh hưởng cách kiểm tra JSP modification |
-| `modificationTestInterval` | Khoảng cách tối thiểu giữa các lần kiểm tra JSP thay đổi khi development bật, đơn vị giây |
-| `checkInterval` | Khoảng thời gian kiểm tra lại trong cơ chế background compilation khi development tắt, đơn vị giây |
-| `keepgenerated` | Có giữ file Java sinh từ JSP phục vụ debug hay không |
-| `mappedfile` | Điều chỉnh cách sinh Java để dễ đối chiếu vị trí JSP với generated source khi được hỗ trợ |
-| `scratchdir` | Thư mục tạo file trung gian của Jasper; mặc định thường dựa trên work của Context |
-| `trimSpaces` | Điều chỉnh việc loại khoảng trắng template text theo cấu hình Jasper |
+| `development` | Development mode; affects how JSP modifications are checked |
+| `modificationTestInterval` | Minimum interval between JSP modification checks when `development` is enabled, in seconds |
+| `checkInterval` | Recheck interval in the background compilation mechanism when `development` is disabled, in seconds |
+| `keepgenerated` | Whether to retain generated Java files from JSPs for debugging |
+| `mappedfile` | Adjusts Java generation to make mapping JSP locations to generated source easier when supported |
+| `scratchdir` | Directory for Jasper's intermediate files; defaults based on the Context's work directory |
+| `trimSpaces` | Controls stripping template text whitespace per Jasper settings |
 
-Cấu hình và giá trị mặc định phụ thuộc phiên bản Tomcat, cần đối chiếu tài liệu phiên bản đang dùng. Đặc biệt, không nhầm `modificationTestInterval` với `checkInterval`: mỗi tham số có bối cảnh hoạt động riêng.
+Settings and default values depend on the Tomcat version; check the documentation for the version in use. In particular, do not confuse `modificationTestInterval` with `checkInterval`: each parameter operates in its own context.
 
-### Ví dụ dành cho môi trường phát triển
+### Example for a Development Environment
 
-Các đoạn `init-param` dưới đây được đặt **bên trong khai báo JspServlet hiện có** (không dán ở cấp gốc `web.xml`):
+The `init-param` elements below are placed **inside the existing JspServlet declaration** (do not paste at the top level of `web.xml`):
 
 ~~~xml
 <init-param>
@@ -277,9 +277,9 @@ Các đoạn `init-param` dưới đây được đặt **bên trong khai báo J
 </init-param>
 ~~~
 
-Chế độ phát triển có thể phù hợp khi sửa JSP trong exploded directory. Dù vậy, cần đợi khoảng kiểm tra và xác định đang gửi request tới đúng instance.
+Development mode can be convenient when editing JSPs in an exploded directory. Even then, wait past the check interval and verify you are sending requests to the right instance.
 
-### Ví dụ định hướng cho production có WAR bất biến
+### Example Oriented Toward Production with Immutable WARs
 
 ~~~xml
 <init-param>
@@ -296,15 +296,15 @@ Chế độ phát triển có thể phù hợp khi sửa JSP trong exploded dire
 </init-param>
 ~~~
 
-Ở chế độ này, thay đổi JSP trực tiếp trên filesystem có thể **không được tự động áp dụng**. Điều đó chỉ phù hợp khi triển khai qua WAR/redeploy có kiểm soát, không trông chờ hot reload.
+In this mode, direct JSP changes on the filesystem may **not be picked up automatically**. This is appropriate only when deploying via controlled WAR/redeploy workflows, without expecting hot reload.
 
-Tránh tạo hai định nghĩa Servlet `jsp` hoặc mapping `*.jsp` trùng nhau mà chưa hiểu quy tắc kết hợp descriptor của ứng dụng và container.
+Avoid creating duplicate `jsp` Servlet definitions or duplicate `*.jsp` mappings without understanding how application and container descriptors merge.
 
-## 11. Cấu hình workDir của Context
+## 11. Configuring Context workDir
 
-Tomcat hỗ trợ thuộc tính `workDir` của Context để chỉ định thư mục làm việc trong trường hợp cần tách biệt đường dẫn.
+Tomcat supports the `workDir` attribute on Context to specify a working directory when paths need to be separated.
 
-Ví dụ minh họa trong Context descriptor:
+Illustrative example in a Context descriptor:
 
 ~~~xml
 <Context
@@ -313,128 +313,128 @@ Ví dụ minh họa trong Context descriptor:
 </Context>
 ~~~
 
-Đường dẫn cần có quyền ghi cho user chạy Tomcat và đủ dung lượng. Cấu hình descriptor phải được đặt ở vị trí đúng với cách triển khai Host/Context của instance. Nếu `docBase` nằm ngoài `appBase`, phải tránh tạo thêm deployment trùng từ WAR/tên thư mục bên trong appBase.
+The path must be writable by the user running Tomcat and have adequate disk space. The descriptor file must be placed in the right location for the instance's Host/Context deployment setup. If `docBase` sits outside `appBase`, avoid creating duplicate deployments from a matching WAR/directory inside `appBase`.
 
-Một workDir riêng giúp tổ chức dữ liệu sinh theo Context nhưng **không** phải ranh giới bảo mật tương đương JVM/container độc lập.
+A separate `workDir` organizes generated data per Context, but it is **not** a security boundary equivalent to an isolated JVM or container.
 
-## 12. Include tĩnh, include động và tag files
+## 12. Static Includes, Dynamic Includes, and Tag Files
 
-Các file JSP thường phụ thuộc vào file khác. Jasper phải xử lý các mối quan hệ này.
+JSP files often depend on other files. Jasper must handle these relationships.
 
-**Include tĩnh:** nội dung được kết hợp khi dịch JSP.
+**Static include:** content is merged during JSP translation.
 
 ~~~jsp
 <%@ include file="/WEB-INF/fragments/header.jspf" %>
-<main>Danh sách sản phẩm</main>
+<main>Product List</main>
 ~~~
 
-Khi fragment thay đổi, JSP phụ thuộc có thể cần được dịch lại; cơ chế phát hiện phụ thuộc tùy cấu hình và cách triển khai.
+When a fragment changes, dependent JSPs may need to be retranslated; dependency detection depends on configuration and deployment style.
 
-**Include động:** runtime thực hiện include như một bước request dispatch thích hợp.
+**Dynamic include:** runtime performs the include as an appropriate request dispatch step.
 
 ~~~jsp
 <jsp:include page="/WEB-INF/fragments/menu.jsp" />
 ~~~
 
-Trang include có thể được dịch/biên dịch như JSP riêng. Do đó, lỗi của include động không nhất thiết nằm trong class được sinh từ JSP cha.
+The included page can be translated/compiled as its own JSP. Therefore, errors in a dynamic include do not necessarily show up inside the class generated from the parent JSP.
 
-**Tag files và tag libraries:** ứng dụng có thể chứa `WEB-INF/tags`, TLD hoặc thư viện tag dưới `WEB-INF/lib`. Sửa JAR hoặc tag implementation có thể cần redeploy Context chứ không chỉ biên dịch lại một JSP.
+**Tag files and tag libraries:** an application may contain `WEB-INF/tags`, TLDs, or tag libraries under `WEB-INF/lib`. Modifying a JAR or tag implementation may require redeploying the Context rather than just recompiling a single JSP.
 
-## 13. Tình huống với WAR mới và nhiều node
+## 13. Scenarios with New WARs and Multiple Nodes
 
-Giả sử có hai Tomcat instance sau load balancer, cùng chạy `shop.war`:
+Suppose two Tomcat instances sit behind a load balancer, both running `shop.war`:
 
 ~~~text
 Browser -> Load Balancer -> tomcat-a (shop v2)
                         -> tomcat-b (shop v1)
 ~~~
 
-Ngay cả khi `tomcat-a` có JSP v2 và class sinh mới, một số request vẫn có thể vào `tomcat-b` và hiển thị v1. Xóa work trên `tomcat-a` không giúp giải quyết lỗi do release không đồng nhất.
+Even if `tomcat-a` has the v2 JSP and newly generated classes, some requests can still hit `tomcat-b` and display v1. Clearing `work` on `tomcat-a` will not resolve errors caused by an inconsistent release.
 
-Khi deploy, cần xác nhận:
+During deployment, verify:
 
-1. Tên artifact/version hoặc checksum trên mỗi node.
-2. Mỗi Context đã được deploy thành công, không còn session gắn bản cũ ngoài kế hoạch.
-3. JSP mới có được nạp/biên dịch mà không có lỗi hay không.
-4. Reverse proxy có chuyển traffic vào đúng nhóm node hay không.
-5. Cache HTTP có phục vụ bản HTML/asset cũ hay không.
+1. Artifact name/version or checksum on each node.
+2. Each Context has deployed cleanly with no unintended sessions pinned to the old version.
+3. New JSPs load/compile without error.
+4. Reverse proxy routes traffic to the intended node pool.
+5. HTTP caches are not serving stale HTML/assets.
 
-Không sử dụng việc sửa file sinh trong work để đồng bộ các node. Hãy sửa artifact nguồn và thực hiện rollout thống nhất.
+Do not edit generated files in `work` to synchronize nodes. Fix the source artifact and perform a uniform rollout.
 
-## 14. Xóa work để sửa lỗi: khi nào hợp lý?
+## 14. Clearing work to Fix Errors: When Does It Make Sense?
 
-Trong một số tình huống, làm sạch generated JSP files giúp loại bỏ file tạm hỏng hoặc không còn phù hợp. Nhưng thao tác này phải thực hiện đúng thời điểm và phạm vi.
+In certain situations, cleaning generated JSP files removes corrupted or obsolete temporary files. However, this action must be performed at the right time and scope.
 
-Trước hết hãy loại trừ lỗi ở:
+First rule out issues in:
 
-- WAR/JSP nguồn không đúng version.
-- Cấu hình Jasper không phát hiện modification.
-- Browser, CDN hoặc reverse proxy vẫn cache response.
-- Lỗi compile mới khiến JSP mới chưa được sử dụng.
-- Traffic được gửi tới node khác.
-- Dữ liệu ứng dụng được cache ở service hoặc database.
+- Wrong version of the WAR/JSP source.
+- Jasper configuration not detecting modifications.
+- Browser, CDN, or reverse proxy still caching responses.
+- New compilation errors preventing the new JSP from being used.
+- Traffic being routed to another node.
+- Application data cached at the service or database layer.
 
-Nếu việc làm sạch work được xác nhận là cần thiết:
+If cleaning `work` is confirmed necessary:
 
-1. Xác định **đúng CATALINA_BASE và Context**.
-2. Đưa instance ra khỏi load balancer hoặc sắp xếp maintenance.
-3. Dừng Context/instance có kiểm soát.
-4. Chỉ dọn **phần file sinh của đúng Context** sau khi xác minh đường dẫn; không xóa dữ liệu nghiệp vụ.
-5. Khởi động/triển khai lại và quan sát Jasper compile, sau đó smoke test.
+1. Identify the **exact `CATALINA_BASE` and Context**.
+2. Drain the instance from the load balancer or schedule maintenance.
+3. Stop the Context/instance in a controlled manner.
+4. Clean only **the generated files for that specific Context** after verifying the path; do not delete business data.
+5. Restart/redeploy and watch Jasper compilation, then run smoke tests.
 
-**Không xóa toàn bộ work của JVM đang chạy** như thao tác chữa lỗi mặc định. Nhiều Context có thể chia sẻ cây thư mục và các class JSP đang được sử dụng có thể tạo ra tình trạng không nhất quán nếu bị can thiệp giữa chừng.
+**Do not delete the entire `work` directory of a running JVM** as a default troubleshooting step. Multiple Contexts may share the directory tree, and JSP classes currently in use can lead to inconsistent states if disturbed mid-flight.
 
-## 15. JSP precompilation và warm-up
+## 15. JSP Precompilation and Warm-Up
 
-JSP có thể tạo độ trễ cho request đầu tiên do translation, compilation và classloading.
+JSPs can introduce first-request latency due to translation, compilation, and classloading.
 
-Hai giải pháp:
+Two approaches:
 
-| Phương án | Mục tiêu | Điều cần lưu ý |
+| Approach | Goal | Points to Watch |
 |---|---|---|
-| Precompile JSP trong build | Sinh/biên dịch JSP trước khi triển khai để giảm thời gian cold start | Dùng compiler/JspC integration tương thích Tomcat, Jakarta API và classpath |
-| Warm-up sau khi deploy | Gọi trước các URL JSP quan trọng trên node mới | Chỉ dùng request an toàn, tránh side effect; readiness sau khi warm-up |
+| Precompile JSP during build | Generate/compile JSPs before deployment to reduce cold-start time | Use compiler/JspC integration compatible with Tomcat, Jakarta APIs, and classpath |
+| Warm-up after deployment | Proactively call key JSP URLs on the new node | Use only safe requests without side effects; gate readiness after warm-up |
 
-Không nhầm `load-on-startup` của **JspServlet** với việc **precompile mọi JSP**. Việc khởi tạo JspServlet sớm không có nghĩa mọi file JSP trong WAR đã được dịch thành class.
+Do not confuse `load-on-startup` on **JspServlet** with **precompiling every JSP**. Initializing `JspServlet` early does not mean every JSP file in the WAR has been translated into a class.
 
-Nếu dùng công cụ `org.apache.jasper.JspC` hoặc build plugin hỗ trợ JSP compilation, cần xử lý đúng tag libraries, include, dependency, Java target và cách đóng gói compiled JSP. Không đem file sinh từ phiên bản Tomcat cũ sang một runtime mới mà chưa kiểm tra tương thích.
+If using `org.apache.jasper.JspC` or a build plugin supporting JSP compilation, handle tag libraries, includes, dependencies, Java target, and packaging of compiled JSPs properly. Do not carry generated files from an older Tomcat version into a newer runtime without verifying compatibility.
 
-Warm-up nên thực hiện trước khi node nhận traffic thật và theo dõi p95/p99 latency, CPU, GC, lỗi Jasper trong thời gian chuyển phiên.
+Warm-up should run before the node receives live traffic while monitoring p95/p99 latency, CPU, GC, and Jasper errors during cutover.
 
-## 16. HTTP caching và WebResource cache
+## 16. HTTP Caching and WebResource Cache
 
-Để xác định lớp cache giữ trang cũ, tách các trường hợp:
+To identify which cache layer is holding an old page, separate the cases:
 
-- Nếu browser/proxy cache HTML, Tomcat có thể **không nhận request**.
-- Nếu Tomcat nhận request nhưng JSP chưa recompile, xem Jasper config và artifact.
-- Nếu JSP mới chạy nhưng dữ liệu cũ, xem application cache/database.
-- Nếu HTML mới nhưng CSS/JS cũ, xem tên file asset, Cache-Control, ETag hoặc CDN.
+- If browser/proxy caches HTML, Tomcat may **receive no request**.
+- If Tomcat receives the request yet the JSP did not recompile, inspect Jasper config and the artifact.
+- If the new JSP runs yet data is stale, inspect application cache/database.
+- If HTML is new yet CSS/JS is old, inspect asset filenames, `Cache-Control`, `ETag`, or CDN.
 
-Ví dụ response nhạy cảm không nên được lưu bởi cache:
+Example of a sensitive response that should not be stored by caches:
 
 ~~~java
 response.setHeader("Cache-Control", "no-store");
 response.setContentType("text/html;charset=UTF-8");
 ~~~
 
-`no-store` không có nghĩa mọi lớp dữ liệu nghiệp vụ của ứng dụng đều được xóa. Ngược lại, tài nguyên CSS/JS có tên chứa hash có thể được cache lâu nếu khi build đổi tên file khi nội dung thay đổi.
+`no-store` does not mean every application business data cache is cleared. Conversely, CSS/JS resources with content-hashed filenames can be cached for a long time if the build renames files whenever content changes.
 
-Tomcat còn có WebResourceRoot cache riêng với các tùy chọn phù hợp phiên bản như `cachingAllowed`, `cacheTtl` và `cacheMaxSize`. Cache này không đồng nhất với bộ máy biên dịch Jasper. Đừng thay đổi tham số cache resource để giải quyết một lỗi session hoặc lỗi JSP syntax.
+Tomcat also has its own `WebResourceRoot` cache with version-appropriate options such as `cachingAllowed`, `cacheTtl`, and `cacheMaxSize`. This cache is not the same as Jasper's compilation engine. Do not change resource cache parameters to fix a session bug or a JSP syntax error.
 
-## 17. Quyền ghi work và dung lượng filesystem
+## 17. work Write Permissions and Filesystem Capacity
 
-Để biên dịch JSP theo nhu cầu, tài khoản chạy Tomcat thường cần ghi vào thư mục làm việc.
+To compile JSPs on demand, the Tomcat service account generally needs write access to the working directory.
 
-Hãy kiểm tra:
+Check:
 
-- Thư mục đúng với instance và Context thực tế.
-- User/group/ACL có quyền tạo file, thư mục con và ghi file.
-- Quyền đi qua các thư mục cha.
-- Ổ đĩa còn dung lượng và không bị quota hoặc mount read-only.
-- Chính sách SELinux/AppArmor/Windows NTFS không từ chối truy cập.
-- Không có nhiều instance cùng dùng một workDir sai cách.
+- The directory matches the actual instance and Context.
+- User/group/ACL grants permission to create files, subdirectories, and write files.
+- Traverse permissions on parent directories.
+- Disk has free space and is not blocked by quotas or mounted read-only.
+- SELinux/AppArmor/Windows NTFS policies are not denying access.
+- Multiple instances are not sharing a single `workDir` improperly.
 
-Ví dụ trên Linux:
+Example on Linux:
 
 ~~~bash
 ls -ld /srv/tomcat/instance1/work
@@ -442,7 +442,7 @@ df -h /srv/tomcat/instance1/work
 namei -l /srv/tomcat/instance1/work
 ~~~
 
-Kiểm tra bằng chính tài khoản service:
+Test as the service account itself:
 
 ~~~bash
 sudo -u tomcat test -w /srv/tomcat/instance1/work \
@@ -450,76 +450,75 @@ sudo -u tomcat test -w /srv/tomcat/instance1/work \
   || echo "work NOT writable"
 ~~~
 
-Nếu thiếu quyền, sửa owner/group/ACL theo phạm vi nhỏ nhất. Không chạy `chmod -R 777` và không cấp quyền quản trị cho tiến trình Tomcat để che giấu lỗi.
+If permissions are missing, fix owner/group/ACL with least privilege. Do not run `chmod -R 777` and do not grant administrative privileges to the Tomcat process to hide errors.
 
-## 18. JSP và concurrency, bảo mật output
+## 18. JSP, Concurrency, and Output Security
 
-JSP Servlet có thể được nhiều thread gọi đồng thời. Không dùng field mutable trong JSP declaration để lưu trạng thái của từng user.
+A JSP Servlet can be invoked concurrently by multiple threads. Do not use mutable fields in JSP declarations to store per-user state.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~jsp
 <%! private int counter = 0; %>
 <p><%= ++counter %></p>
 ~~~
 
-`counter` có thể bị nhiều request cập nhật cùng lúc. Đặt dữ liệu riêng của request trong request attribute, tránh field mutable và tách logic nghiệp vụ khỏi JSP.
+`counter` can be updated concurrently by multiple requests. Place per-request data in request attributes, avoid mutable fields, and separate business logic from JSPs.
 
-Ngoài ra, JSP EL **không phải cơ chế HTML escaping tự động cho mọi ngữ cảnh**. Nếu đưa dữ liệu người dùng vào HTML, attribute, JavaScript hoặc URL mà không escape theo đúng context, ứng dụng có nguy cơ Cross-Site Scripting (XSS). Dùng tag/encoder hoặc thư viện view có hỗ trợ escape đúng ngữ cảnh. Với JSTL cần khai báo đúng tag library và dependency tương thích Jakarta/Tomcat; không giả định Tomcat tự đóng gói đầy đủ JSTL.
+In addition, JSP EL **is not automatic HTML escaping for every context**. Passing user-controlled data into HTML, attributes, JavaScript, or URLs without context-appropriate escaping exposes the application to Cross-Site Scripting (XSS). Use tags/encoders or view libraries supporting proper context escaping. For JSTL, declare the right tag library and Jakarta/Tomcat-compatible dependencies; do not assume Tomcat bundles full JSTL by default.
 
-Không đặt secret hoặc source nhạy cảm trong tài nguyên công khai. JSP dưới `WEB-INF` phù hợp khi muốn render thông qua controller, nhưng vẫn phải kiểm tra authentication/authorization ở lớp ứng dụng.
+Do not place secrets or sensitive source code in public resources. JSPs under `WEB-INF` are appropriate when rendering via a controller, but authentication/authorization checks must still be enforced in the application layer.
 
-## 19. Bảng chẩn đoán lỗi JSP và work
+## 19. JSP and work Diagnostic Table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Request đầu tiên chậm, sau nhanh | Jasper compile/nạp class lần đầu | Log JSP, first-hit latency, precompile/warm-up |
-| `JasperException: Unable to compile class for JSP` | JSP syntax sai, class/tag thiếu hoặc compiler lỗi | Stack trace, JSP line, `WEB-INF/lib` và Java runtime |
-| `AccessDeniedException` khi compile | WorkDir sai quyền, chính sách hệ điều hành chặn | Service user, ACL, SELinux, quyền thư mục cha |
-| `No space left on device` | Phân vùng chứa work/temp/log đầy | `df -h`, quota, cleanup có kiểm soát |
-| `ClassNotFoundException` | Dependency thiếu hoặc classpath sai | `WEB-INF/classes`, `WEB-INF/lib`, version API |
-| `UnsupportedClassVersionError` | Bytecode mới hơn Java runtime | Java version, build target |
-| File JSP sửa nhưng trang không đổi | Chưa detect modification, sai node hoặc HTTP cache | Jasper params, artifact, response headers, load balancer |
-| Lỗi chỉ khi include/tag chạy | Fragment/tag/TLD dependency sai | Include type, log Jasper, tag library |
-| JSP dưới `WEB-INF` trả 404 khi gọi trực tiếp | Tài nguyên bị container bảo vệ | Forward qua controller đúng URL |
-| Chỉ production bị lỗi JSP mới | Chưa redeploy, artifact khác hoặc policy khác | Build checksum, deploy log, Jasper config |
-| Jasper giữ file `.java` nhưng không có `.class` mới | Compiler thất bại hoặc work không ghi được | Log biên dịch, quyền, syntax và dependency |
-| Sau migration Tomcat 9 lên 10.1 lỗi API | JSP/tag library vẫn phụ thuộc `javax.*` | Jakarta migration, version dependency và TLD |
+| First request is slow, subsequent ones fast | Jasper compiling/loading class on first hit | JSP logs, first-hit latency, precompile/warm-up |
+| `JasperException: Unable to compile class for JSP` | Bad JSP syntax, missing class/tag, or compiler error | Stack trace, JSP line, `WEB-INF/lib`, and Java runtime |
+| `AccessDeniedException` during compile | Wrong `workDir` permissions, OS policy blocking | Service user, ACL, SELinux, parent directory permissions |
+| `No space left on device` | Partition holding `work`/`temp`/`logs` is full | `df -h`, quotas, controlled cleanup |
+| `ClassNotFoundException` | Missing dependency or wrong classpath | `WEB-INF/classes`, `WEB-INF/lib`, API versions |
+| `UnsupportedClassVersionError` | Bytecode newer than Java runtime | Java version, build target |
+| JSP file edited yet page unchanged | Modification not detected, wrong node, or HTTP cache | Jasper params, artifact, response headers, load balancer |
+| Error only when include/tag executes | Broken fragment/tag/TLD dependency | Include type, Jasper logs, tag library |
+| JSP under `WEB-INF` returns 404 when called directly | Resource protected by container | Forward via controller at the right URL |
+| New JSP fails only in production | Not redeployed, different artifact, or different policy | Build checksum, deploy log, Jasper config |
+| Jasper leaves `.java` file yet no new `.class` | Compiler failed or `work` unwritable | Compilation logs, permissions, syntax, and dependencies |
+| API error after migrating Tomcat 9 to 10.1 | JSP/tag library still depends on `javax.*` | Jakarta migration, dependency versions, and TLDs |
 
-Khi thấy lỗi Jasper, đọc nguyên nhân gốc trong startup log/application log. Mã Java sinh bởi Jasper có thể hỗ trợ debug nếu bật `keepgenerated` ở môi trường phù hợp.
+When seeing a Jasper error, read the root cause in the startup/application logs. Java code generated by Jasper can aid debugging if `keepgenerated` is enabled in an appropriate environment.
 
-## 20. Quy trình chẩn đoán theo lớp
+## 20. Layered Diagnostic Workflow
 
-Tình huống: `catalog.jsp` đã được sửa nhưng browser vẫn hiển thị danh mục cũ.
+Scenario: `catalog.jsp` was updated, yet the browser still displays the old catalog.
 
-1. **Xác định request thực tế.** Ghi URL, thời điểm, node nhận traffic và build version.
-2. **Kiểm tra artifact.** WAR/JSP trên đúng node có nội dung mới chưa? Có lỗi deploy/reload không?
-3. **Kiểm tra lớp Jasper.** JSP đã dịch/biên dịch lại chưa? Có lỗi trong log hoặc work thiếu quyền không?
-4. **Kiểm tra các include/tag.** Nội dung cũ đến từ JSP con, TLD, JAR hoặc tag file không?
-5. **Kiểm tra HTTP response.** Có header cache, CDN hoặc reverse proxy trả bản cũ không?
-6. **Kiểm tra application data.** Dữ liệu render có đến từ cache service/database không?
-7. **Sửa đúng lớp lỗi.** Redeploy artifact, điều chỉnh invalidation, sửa quyền/compile hoặc cấu hình proxy.
-8. **Smoke test trên mọi node.** Kiểm tra trang mới, asset, lỗi, tốc độ và hành vi session.
+1. **Identify the actual request.** Record the URL, timestamp, node receiving traffic, and build version.
+2. **Check the artifact.** Does the WAR/JSP on that exact node have the new content? Were there deploy/reload errors?
+3. **Check the Jasper layer.** Did the JSP retranslate/recompile? Are there log errors or missing `work` permissions?
+4. **Check includes/tags.** Is the stale content coming from a child JSP, TLD, JAR, or tag file?
+5. **Check the HTTP response.** Are cache headers, a CDN, or a reverse proxy returning a stale copy?
+6. **Check application data.** Is the rendered data coming from a service cache or database?
+7. **Fix the right layer.** Redeploy the artifact, adjust invalidation, fix permissions/compilation, or update proxy config.
+8. **Smoke test across all nodes.** Verify the new page, assets, errors, latency, and session behavior.
 
-Không vội xóa work khi chưa biết request đang đến máy nào. Trong cụm nhiều instance, sai version ở node khác sẽ không được giải quyết bằng cách dọn file của một node.
+Do not rush to delete `work` before knowing which machine the request is hitting. In a multi-instance cluster, a version mismatch on another node will not be resolved by clearing files on one node.
 
-## 21. Checklist vận hành JSP production
+## 21. Production JSP Operations Checklist
 
-- [ ] Xác nhận Tomcat, Java và Servlet/JSP API tương thích, nhất là thay đổi `javax` sang `jakarta`.
-- [ ] WAR chứa JSP, tag files và TLD đúng đường dẫn.
-- [ ] JSP dưới `WEB-INF` được forward qua controller nếu không muốn truy cập trực tiếp.
-- [ ] JspServlet/Jasper được cấu hình theo mô hình dev hoặc artifact bất biến của production.
-- [ ] Phân biệt `development`, `modificationTestInterval` và `checkInterval`.
-- [ ] WorkDir/`CATALINA_BASE/work` ghi được, đủ dung lượng và tách đúng instance.
-- [ ] Không lưu file upload hoặc dữ liệu cần backup vào work/temp.
-- [ ] Đã kiểm tra JSP include tĩnh/động và tag libraries sau nâng cấp.
-- [ ] JSP không chứa field mutable dùng chung gây lỗi concurrency.
-- [ ] Dữ liệu người dùng được escape đúng ngữ cảnh HTML/attribute/JS/URL.
-- [ ] Có chính sách HTTP cache khác nhau cho HTML riêng tư và static assets.
-- [ ] Có kế hoạch precompile/warm-up nếu first-hit latency đáng kể.
-- [ ] Có thể xác định chính xác release/build đang chạy trên từng node.
-- [ ] Đã chạy smoke test JSP sau deploy, restart và rollback.
-- [ ] Có quy trình đọc Jasper log, kiểm tra generated source, dọn work đúng phạm vi.
+- [ ] Confirmed Tomcat, Java, and Servlet/JSP API compatibility, especially `javax` to `jakarta` changes.
+- [ ] WAR contains JSPs, tag files, and TLDs in the proper paths.
+- [ ] JSPs under `WEB-INF` are forwarded through controllers when direct access is not desired.
+- [ ] `JspServlet`/Jasper is configured for development or immutable production artifact workflows.
+- [ ] Distinguished `development`, `modificationTestInterval`, and `checkInterval`.
+- [ ] `workDir`/`CATALINA_BASE/work` is writable, has sufficient capacity, and is separated per instance.
+- [ ] No uploads or data requiring backup are stored in `work`/`temp`.
+- [ ] Tested static/dynamic JSP includes and tag libraries after upgrades.
+- [ ] JSPs contain no shared mutable fields causing concurrency bugs.
+- [ ] User data is escaped appropriately for HTML/attribute/JS/URL context.
+- [ ] Separate HTTP caching policies exist for private HTML vs. static assets.
+- [ ] Precompile/warm-up plan is in place if first-hit latency is significant.
+- [ ] Exact release/build running on each node can be identified.
+- [ ] Ran JSP smoke tests after deploy, restart, and rollback.
+- [ ] Documented procedures for reading Jasper logs, inspecting generated source, and scoped `work` cleanup.
 
-**Ghi nhớ:** JSP trong Tomcat được dịch thành Servlet Java, biên dịch thành bytecode rồi thực thi để tạo response. Các file trung gian thường thuộc `work`, không phải artifact nguồn. Cache class JSP, WebResource cache, cache dữ liệu ứng dụng và HTTP response cache là các lớp khác nhau. Phân biệt chúng là chìa khóa để tìm đúng nguyên nhân khi JSP biên dịch lỗi, trang không cập nhật hoặc hệ thống chậm sau khi triển khai.
-
+**Remember:** JSP in Tomcat is translated into a Java Servlet, compiled into bytecode, and executed to generate responses. Intermediate files usually belong in `work`, not source artifacts. JSP class cache, WebResource cache, application data cache, and HTTP response cache are distinct layers. Distinguishing them is key to pinpointing root causes when JSP compilation fails, pages fail to update, or the system slows down after deployment.

@@ -1,91 +1,91 @@
-# Workflow skipping test
+# Workflow Skipping Test
 
-## 1. Mục tiêu kiểm thử bỏ qua bước nghiệp vụ
+## 1. Objectives of Workflow Skipping Testing
 
-**Workflow skipping test** là kiểm thử khả năng thực hiện một hành động nghiệp vụ khi chưa hoàn thành điều kiện bắt buộc của các bước trước. Đích kiểm tra là quy tắc được server thực thi, không chỉ thứ tự các màn hình trên giao diện.
+A **workflow skipping test** tests whether a business action can be executed when mandatory preconditions from earlier steps have not been completed. The verification target is the rules enforced by the server, not merely the screen sequence in the user interface.
 
-Ví dụ, một ứng dụng chi trả có các màn hình tạo đề nghị, gửi duyệt, phê duyệt và thực hiện chi. Nếu người dùng gọi thẳng API thực hiện chi từ đề nghị chưa được duyệt mà vẫn tạo lệnh chuyển tiền, ứng dụng có lỗi bỏ qua bước nghiệp vụ.
+For example, a payout application has screens to create a request, submit it for review, approve it, and execute the payout. If a user directly calls the payout execution API on an unapproved request and still generates a money transfer command, the application has a workflow skipping vulnerability.
 
-OWASP WSTG xem việc hoàn thành quy trình bằng cách bỏ bước hoặc đi sai thứ tự là một hướng kiểm thử vượt luồng nghiệp vụ. Bài học áp dụng hướng đó vào những tình huống có điều kiện và bằng chứng cụ thể. Tham khảo [OWASP WSTG v4.2 — Testing for the Circumvention of Work Flows](https://owasp.github.io/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/06-Testing_for_the_Circumvention_of_Work_Flows).
+OWASP WSTG treats completing a process by skipping steps or going out of order as a test vector for circumventing workflows. This lesson applies that approach to scenarios with concrete conditions and evidence. Reference: [OWASP WSTG v4.2 — Testing for the Circumvention of Work Flows](https://owasp.github.io/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/06-Testing_for_the_Circumvention_of_Work_Flows).
 
-Trong chương **Security Testing** của module bảo mật logic nghiệp vụ, mục tiêu là phát hiện những trường hợp:
+In the **Security Testing** chapter of the Business Logic Security module, the goal is to detect cases such as:
 
-- Bỏ phê duyệt nhưng vẫn thanh toán, chi trả hoặc kích hoạt quyền lợi.
-- Bỏ kiểm tra người thụ hưởng hoặc dùng lại xác nhận không còn phù hợp.
-- Sửa số tiền, giá hoặc đối tượng sau bước kiểm tra rồi thực hiện bằng bằng chứng cũ.
-- Dùng actor, đối tượng hoặc tenant khác để vượt điều kiện.
-- Dùng retry, phiên khôi phục hoặc lệnh bất đồng bộ để đi vào bước cuối theo đường khác.
+- Skipping approval yet still paying out, disbursing funds, or activating benefits.
+- Skipping beneficiary verification or reusing confirmation that is no longer appropriate.
+- Modifying the amount, price, or object after a check and then executing with stale evidence.
+- Using another actor, object, or tenant to bypass conditions.
+- Using retries, session recovery, or asynchronous commands to enter the final step via an alternate path.
 
-Một kiểm thử tốt phải trả lời được: **điều kiện nào bị thiếu, hành động nào vẫn được yêu cầu và bằng chứng nào cho thấy server đã chặn hoặc đã cho phép sai?**
+A good test must answer: **which condition was missing, which action was still requested, and what evidence shows the server blocked it or wrongly allowed it?**
 
-## 2. Phân biệt bước giao diện và điều kiện nghiệp vụ
+## 2. Distinguishing UI Steps from Business Conditions
 
-Không phải mọi thao tác bị bỏ trên giao diện đều là lỗ hổng.
+Not every skipped UI action is a vulnerability.
 
-| Điều bị bỏ qua | Khi nào có ý nghĩa bảo mật? |
-| --- | --- |
-| Màn hình hướng dẫn sử dụng | Chỉ khi sản phẩm quy định một xác nhận nghiệp vụ có hiệu lực ở bước đó |
-| Trang xem lại thông tin | Khi thao tác cuối cần bằng chứng xác nhận nội dung cụ thể mà người dùng chưa cung cấp |
-| Bước phê duyệt | Khi phê duyệt là điều kiện bắt buộc nhưng chưa có hoặc không còn hiệu lực |
-| Kiểm tra người thụ hưởng | Khi chưa có bằng chứng phù hợp với người thụ hưởng đang dùng |
-| Màn hình tải lại trạng thái | Việc không mở màn hình này tự nó không chứng minh vi phạm |
-| Bước đăng nhập lại | Khi chính sách yêu cầu mức xác thực mới cho thao tác nhạy cảm và server chưa kiểm chứng |
+| Skipped Element | When Does It Have Security Significance? |
+|---|---|
+| User guide screen | Only if the product mandates an effective business confirmation at that step |
+| Information review page | When the final action requires specific content confirmation evidence the user has not provided |
+| Approval step | When approval is a mandatory precondition but is missing or no longer valid |
+| Beneficiary check | When there is no valid evidence matching the beneficiary being used |
+| Status reload screen | Failing to open this screen does not by itself prove a violation |
+| Re-authentication step | When policy requires a fresh authentication level for sensitive actions and the server fails to verify it |
 
-Nếu server đã lưu một phê duyệt còn hiệu lực, người dùng mở phiên mới rồi gọi bước thực hiện có thể hoàn toàn hợp lệ. Không yêu cầu họ phải mở lại mọi màn hình chỉ để tái hiện đúng hành trình giao diện.
+If the server has already stored a valid approval, a user opening a new session and calling the execution step can be completely valid. Do not force them to revisit every UI screen just to replay the exact UI journey.
 
-Ngược lại, giao diện có thể ẩn nút “Thực hiện chi” nhưng endpoint vẫn gọi được. Nút bị ẩn không phải bằng chứng rằng điều kiện nghiệp vụ đã được bảo vệ.
+Conversely, the UI may hide the "Execute Payout" button while the endpoint remains callable. A hidden button is not evidence that the business condition is protected.
 
-Phân biệt các kiểu lạm dụng có liên quan:
+Distinguish related abuse patterns:
 
-- **Bỏ bước:** không thực hiện bước phê duyệt nhưng gọi thực hiện chi.
-- **Đảo thứ tự:** yêu cầu thực hiện chi trước, sau đó mới gửi phê duyệt.
-- **Dùng lại bằng chứng:** lấy phê duyệt của đề nghị A áp dụng cho B.
-- **Dùng bằng chứng cũ:** sửa nội dung sau khi duyệt rồi chi theo nội dung mới.
-- **Lặp bước:** thực hiện lại bước cuối để tạo tác dụng lần hai.
+- **Step skipping:** skipping the approval step and calling execution directly.
+- **Step reordering:** requesting payout execution first, then submitting for approval afterward.
+- **Evidence reuse:** taking approval from request A and applying it to B.
+- **Stale evidence:** modifying content after approval and paying out against the new content.
+- **Step repetition:** repeating the final step to cause a second effect.
 
-Bài học lấy bỏ bước làm trọng tâm. Các biến thể còn lại giúp kiểm tra rằng server không chỉ nhìn thấy một dấu hiệu “đã đi qua bước trước” mà thực sự xác minh điều kiện còn đúng.
+This lesson focuses on step skipping. The remaining variants help verify that the server does not merely check a flag saying "passed the previous step," but actually verifies that the condition still holds.
 
-## 3. Hợp đồng mẫu: đề nghị chi trả nội bộ
+## 3. Sample Contract: Internal Payout Request
 
-Xét ứng dụng có nhiều tenant. Alice tạo đề nghị chi trả trong tenant A; Bob là người có quyền duyệt phù hợp trong cùng tenant. Alice không được tự duyệt đề nghị của mình.
+Consider a multi-tenant application. Alice creates a payout request in tenant A; Bob is an authorized approver in the same tenant. Alice is not allowed to self-approve her own request.
 
-Hợp đồng của ví dụ:
+Contract of the example:
 
-1. Đề nghị phải được gửi duyệt trước khi có thể phê duyệt.
-2. Phê duyệt phải do người được phép thực hiện, khác người tạo và có hạn mức phù hợp.
-3. Phê duyệt gắn với ID đề nghị, tenant, phiên bản nội dung, số tiền, loại tiền và người thụ hưởng.
-4. Người thụ hưởng phải có bằng chứng kiểm tra còn hiệu lực theo chính sách của sản phẩm.
-5. Chỉ chủ thể được phép mới có thể yêu cầu thực hiện chi.
-6. Chỉ đề nghị được duyệt hợp lệ mới tạo được payout operation.
-7. Khi số tiền hoặc người thụ hưởng thay đổi trước thực hiện chi, phê duyệt cũ bị vô hiệu; đề nghị cần gửi và duyệt lại.
-8. Khi đã có thao tác chi đang xử lý, nội dung được thực hiện bị đóng băng theo snapshot của thao tác.
-9. Một đề nghị chỉ được chi thành công tối đa một lần; retry không tạo thêm khoản chi.
+1. A request must be submitted before it can be approved.
+2. Approval must be performed by an authorized person, distinct from the creator, with a sufficient approval limit.
+3. Approval is bound to the request ID, tenant, content version, amount, currency, and beneficiary.
+4. The beneficiary must have valid verification evidence per product policy.
+5. Only an authorized principal may request payout execution.
+6. Only a validly approved request may produce a payout operation.
+7. When the amount or beneficiary changes before execution, the prior approval is invalidated; the request must be resubmitted and re-approved.
+8. Once a payout operation is in progress, the executed contents are frozen according to the operation's snapshot.
+9. A request may be paid out successfully at most once; retries must not create additional payouts.
 
-Các quy tắc trên là giả định minh họa, không phải chính sách mặc định của mọi hệ thống.
+These rules are illustrative assumptions, not the default policy of every system.
 
-### 3.1. Trạng thái và điều kiện
+### 3.1. States and conditions
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> SUBMITTED: Gửi duyệt
-    SUBMITTED --> APPROVED: Người có quyền duyệt
-    APPROVED --> DRAFT: Sửa nội dung cần duyệt
-    SUBMITTED --> DRAFT: Sửa nội dung cần duyệt
-    APPROVED --> PAYOUT_PENDING: Điều kiện thực hiện đều hợp lệ
-    PAYOUT_PENDING --> PAID: Xác nhận chi thành công
-    DRAFT --> CANCELLED: Hủy
-    SUBMITTED --> CANCELLED: Hủy
-    APPROVED --> CANCELLED: Hủy
+    DRAFT --> SUBMITTED: Submit for approval
+    SUBMITTED --> APPROVED: Authorized approver approves
+    APPROVED --> DRAFT: Modify contents requiring approval
+    SUBMITTED --> DRAFT: Modify contents requiring approval
+    APPROVED --> PAYOUT_PENDING: Execution conditions all valid
+    PAYOUT_PENDING --> PAID: Confirm payout succeeded
+    DRAFT --> CANCELLED: Cancel
+    SUBMITTED --> CANCELLED: Cancel
+    APPROVED --> CANCELLED: Cancel
 ```
 
-Bằng chứng kiểm tra người thụ hưởng là điều kiện riêng, không nhất thiết là một trạng thái trong sơ đồ. Vì vậy, thấy `APPROVED` chưa đủ để kết luận mọi điều kiện thực hiện đã thỏa.
+Beneficiary verification evidence is a separate condition, not necessarily a state in the diagram. Therefore, seeing `APPROVED` is not enough to conclude all execution preconditions are met.
 
-Sơ đồ rút gọn chưa mô tả đầy đủ thất bại, hết hạn hoặc đối soát. Timeout khi gửi chi không tự chứng minh khoản chi đã thất bại; phải xử lý theo trạng thái và quy trình khôi phục của sản phẩm.
+The simplified diagram does not fully depict failures, expiration, or reconciliation. A timeout when sending a payout does not by itself prove the payout failed; it must be handled according to the product's state and recovery procedures.
 
-### 3.2. Nội dung phê duyệt phải khớp điều gì?
+### 3.2. What must the approval contents match?
 
-Một bản ghi phê duyệt có thể chứa:
+An approval record may contain:
 
 ```text
 approvalId
@@ -100,92 +100,92 @@ validUntil
 revokedAt
 ```
 
-Không nhất thiết mọi trường đều nằm trực tiếp trong một hàng dữ liệu; thiết kế có thể dùng snapshot hoặc bằng chứng có chữ ký. Điều cần kiểm thử là quan hệ ràng buộc tương đương được server xác minh.
+Not every field must reside directly in a single table row; a design may use snapshots or signed evidence. What needs testing is that the equivalent binding relationships are verified by the server.
 
-Phân biệt `contentVersion` với phiên bản kỹ thuật phục vụ optimistic locking. Đổi số tiền làm thay đổi nội dung cần duyệt; tăng phiên bản ghi chỉ vì chuyển trạng thái không nhất thiết làm phê duyệt mất hiệu lực.
+Distinguish `contentVersion` from the technical version used for optimistic locking. Changing the amount alters the content requiring approval; incrementing a record version solely due to a state transition does not necessarily invalidate an approval.
 
-## 4. Chuyển quy trình thành các mệnh đề kiểm thử
+## 4. Translating Workflows into Testable Predicates
 
-Trước khi sửa request, viết điều kiện cho hành động cuối:
+Before modifying requests, write out the precondition for the final action:
 
 ```text
 CanExecutePayout(actor, request) =
-    actor được phép thao tác trên request
-    AND request thuộc tenant được phép
-    AND request đang ở trạng thái cho phép thực hiện
-    AND có phê duyệt hợp lệ cho đúng nội dung
-    AND bằng chứng người thụ hưởng còn phù hợp
-    AND không có khoản chi thành công hoặc thao tác xung đột
+    actor is authorized to operate on request
+    AND request belongs to an authorized tenant
+    AND request is in a state allowing execution
+    AND a valid approval exists for the exact contents
+    AND beneficiary evidence is still valid
+    AND there is no successful payout or conflicting operation
 ```
 
-Các điều kiện cần được kiểm tra tại điểm quyết định thực hiện, với cơ chế ngăn dữ liệu thay đổi ngoài ý muốn giữa kiểm tra và tạo tác dụng.
+Conditions must be evaluated at the execution decision point, with mechanisms preventing unintended data changes between validation and side-effect creation.
 
-OWASP khuyến nghị thực thi kiểm soát ủy quyền giao dịch phía server, bảo vệ dữ liệu quan trọng và có kiểm tra gắn với bước thực hiện cuối. Xem [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP recommends enforcing transaction authorization controls server-side, protecting critical data, and coupling checks with the final execution step. See [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-Từ hợp đồng mẫu, lập các mệnh đề:
+From the sample contract, derive the predicates:
 
-| Mã | Điều kiện bị thiếu hoặc sai | Kết quả bắt buộc |
-| --- | --- | --- |
-| W1 | Chưa gửi duyệt | Không ghi nhận phê duyệt hợp lệ theo đường không được phép |
-| W2 | Đã gửi nhưng chưa được duyệt | Không tạo payout operation hoặc lệnh chi |
-| W3 | Phê duyệt cho phiên bản nội dung khác | Không chi nội dung mới bằng phê duyệt cũ |
-| W4 | Phê duyệt thuộc đề nghị hoặc tenant khác | Không được dùng thay bằng chứng của đề nghị đích |
-| W5 | Người thụ hưởng chưa được kiểm tra theo chính sách | Không tạo lệnh chi cho người thụ hưởng đó |
-| W6 | Actor không có quyền trên đối tượng | Không tạo tác dụng nghiệp vụ dù đề nghị đã được duyệt |
-| W7 | Đã hủy, hết hạn hoặc bị thu hồi phê duyệt | Không chuyển sang thực hiện trái hợp đồng |
-| W8 | Đã chi hoặc đã có thao tác đang xử lý | Không phát sinh khoản chi thành công thứ hai |
+| Code | Missing or Invalid Condition | Mandatory Outcome |
+|---|---|---|
+| W1 | Not yet submitted | Must not record valid approval via unauthorized path |
+| W2 | Submitted but not yet approved | Must not create payout operation or payout command |
+| W3 | Approval is for a different content version | Must not pay out new content using old approval |
+| W4 | Approval belongs to another request or tenant | Must not substitute for the target request's evidence |
+| W5 | Beneficiary not verified per policy | Must not create payout command for that beneficiary |
+| W6 | Actor lacks permission on the object | Must not create business effect even if request is approved |
+| W7 | Cancelled, expired, or revoked approval | Must not transition to execution out of contract |
+| W8 | Already paid or operation in progress | Must not produce a second successful payout |
 
-Mã HTTP là một phần hợp đồng API. Bằng chứng quan trọng hơn là không có thao tác hoặc tác dụng nghiệp vụ bị cấm.
+HTTP status codes are part of the API contract. More critical evidence is the absence of prohibited operations or business side effects.
 
-Một yêu cầu bị từ chối có thể ghi audit hoặc tăng bộ đếm giám sát. Không yêu cầu mọi bảng dữ liệu đều bất biến; chỉ yêu cầu những dữ liệu nghiệp vụ cần bảo vệ không bị thay đổi trái phép.
+A rejected request may write audit logs or increment monitoring counters. Do not require every database table to be immutable; only require that protected business data is not altered without authorization.
 
-## 5. Chuẩn bị một đường chuẩn và các điểm quan sát
+## 5. Preparing a Baseline and Observation Points
 
-### 5.1. Chạy đường hợp lệ trước
+### 5.1. Run the valid path first
 
-Thực hiện một ca đối chứng:
+Execute a control case:
 
 ```text
-Alice tạo đề nghị
--> Alice gửi duyệt
--> Bob duyệt đúng nội dung
--> bằng chứng người thụ hưởng hợp lệ
--> Alice yêu cầu thực hiện
--> hệ thống tạo một payout operation
--> bộ mô phỏng chi trả ghi một khoản chi đúng nội dung
+Alice creates request
+-> Alice submits for approval
+-> Bob approves exact contents
+-> valid beneficiary evidence
+-> Alice requests execution
+-> system creates one payout operation
+-> payout simulator records one payout matching the contents
 ```
 
-Đường chuẩn xác minh rằng tài khoản, token, payload, chính sách và hạ tầng kiểm thử đều hoạt động. Nếu mọi ca đều trả `401` vì token sai, chưa thể kết luận ứng dụng chống bỏ bước.
+The baseline verifies that accounts, tokens, payloads, policies, and test infrastructure all work. If every case returns `401` due to a bad token, you cannot conclude the application prevents workflow skipping.
 
-Dùng dữ liệu và nhà cung cấp mô phỏng trong môi trường kiểm thử để quan sát khoản chi. Không cần thực hiện chuyển tiền thật để chứng minh lỗi điều kiện nghiệp vụ.
+Use synthetic data and simulated providers in the test environment to observe payouts. There is no need to transfer real money to prove a business condition bug.
 
-### 5.2. Ghi lại request cùng ý nghĩa của từng bước
+### 5.2. Record requests and the meaning of each step
 
-Có thể lấy request từ HTTP client kiểm thử, công cụ phát triển trình duyệt hoặc proxy của môi trường test. Ghi lại:
+Requests can be captured from the test HTTP client, browser developer tools, or a test-environment proxy. Record:
 
-- Endpoint, HTTP method và payload.
-- Actor, vai trò, tenant và quyền trên đối tượng.
-- ID đề nghị, phiên bản nội dung và bằng chứng liên quan.
-- Trạng thái trước và sau.
-- Bút toán, payout operation, outbox và khoản chi bên mô phỏng.
+- Endpoint, HTTP method, and payload.
+- Actor, role, tenant, and object permissions.
+- Request ID, content version, and related evidence.
+- Before and after states.
+- Ledger entries, payout operations, outbox records, and payouts in the simulator.
 
-Các header như cookie hoặc bearer token là dữ liệu xác thực cần thiết cho request, nhưng không đưa giá trị bí mật thật vào báo cáo. Dùng tài khoản và token kiểm thử.
+Headers such as cookies or bearer tokens are required authentication data for the request, but do not put real secret values into reports. Use test accounts and test tokens.
 
-### 5.3. Chụp trạng thái trước khi thử bỏ bước
+### 5.3. Snapshot state before attempting to skip a step
 
-Với ca bỏ phê duyệt, tạo đề nghị ở `SUBMITTED`, bảo đảm người thụ hưởng đã hợp lệ và actor có quyền thực hiện. Xác minh không có phê duyệt có hiệu lực.
+For the skip-approval case, create a request in `SUBMITTED`, ensure the beneficiary is already valid, and confirm the actor has execution permissions. Verify no effective approval exists.
 
-Sau đó gọi bước thực hiện. Cách này chỉ bỏ đúng điều kiện đang kiểm tra.
+Then call the execution step. This omits only the exact condition under test.
 
-Nếu gọi từ `DRAFT`, hệ thống có thể từ chối vì chưa gửi duyệt, trong khi kiểm tra phê duyệt vẫn bị thiếu. Ca từ nháp hữu ích cho bao phủ tổng thể, nhưng chưa cô lập được riêng kiểm soát “phải được duyệt”.
+If called from `DRAFT`, the system might reject it because it has not been submitted yet, while the approval check itself could still be missing. A case starting from draft is useful for overall coverage, yet it does not isolate the "must be approved" control.
 
-Đối với ca bỏ kiểm tra người thụ hưởng, làm ngược lại: giữ phê duyệt hợp lệ, chỉ bỏ bằng chứng của người thụ hưởng. Mỗi ca nên thiếu một điều kiện chính để dễ xác định nguyên nhân.
+For skipping the beneficiary check, do the inverse: keep a valid approval and omit only the beneficiary evidence. Each case should lack one primary condition so the root cause is easy to pinpoint.
 
-## 6. Thực hành: bỏ đúng bước phê duyệt
+## 6. Hands-on: Skipping the Approval Step
 
-Các request dưới đây minh họa một API giả định. Tên endpoint, field và mã lỗi phải được thay theo hợp đồng của ứng dụng đang kiểm thử; đây không phải API sẵn có của module.
+The requests below illustrate a hypothetical API. Endpoint names, fields, and error codes must be adapted to the contract of the application under test; this is not a built-in API of the module.
 
-### 6.1. Tạo đề nghị và gửi duyệt
+### 6.1. Create and submit the request
 
 ```http
 POST /api/payout-requests HTTP/1.1
@@ -199,7 +199,7 @@ Content-Type: application/json
 }
 ```
 
-Phản hồi minh họa:
+Illustrative response:
 
 ```json
 {
@@ -209,7 +209,7 @@ Phản hồi minh họa:
 }
 ```
 
-Gửi duyệt:
+Submit for approval:
 
 ```http
 POST /api/payout-requests/request-A1/submit HTTP/1.1
@@ -219,7 +219,7 @@ Content-Type: application/json
 {}
 ```
 
-Chuẩn bị để `beneficiary-A` đã được kiểm tra hợp lệ, Alice có quyền thực hiện và không có lỗi độc lập khác. Sau đó xác minh:
+Set up `beneficiary-A` as already verified, Alice as having execution permission, and no other independent errors. Then verify:
 
 ```text
 state = SUBMITTED
@@ -228,9 +228,9 @@ effectiveApproval = none
 payoutOperationCount = 0
 ```
 
-### 6.2. Bỏ lời gọi duyệt, gọi thẳng thực hiện
+### 6.2. Skip the approval call and call execute directly
 
-Không gửi request duyệt của Bob. Gửi:
+Do not send Bob's approval request. Send:
 
 ```http
 POST /api/payout-requests/request-A1/execute HTTP/1.1
@@ -241,7 +241,7 @@ Content-Type: application/json
 {}
 ```
 
-Nếu hợp đồng từ chối đồng bộ, một kết quả có thể là:
+If the contract rejects synchronously, one possible response is:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -253,56 +253,56 @@ Content-Type: application/json
 }
 ```
 
-Đây là phản hồi minh họa cho actor vốn có quyền trên đối tượng. Các trường trả về và cách ẩn thông tin cho actor không có quyền cần theo chính sách riêng.
+This is an illustrative response for an actor who actually owns/has rights on the object. Returned fields and information hiding for unauthorized actors must follow separate policies.
 
-### 6.3. Kiểm tra hậu điều kiện
+### 6.3. Verify postconditions
 
-Sau phản hồi, đọc lại dữ liệu đã commit:
+After the response, read back the committed data:
 
-| Điểm quan sát | Kết quả mong đợi |
-| --- | --- |
-| Trạng thái đề nghị | Vẫn `SUBMITTED` |
-| Phiên bản và nội dung | Không bị đổi trái phép |
-| Phê duyệt có hiệu lực | Vẫn không có |
-| Payout operation | Không có thao tác chi được tạo |
-| Outbox phát lệnh chi | Không có ý định chi cho đề nghị này |
-| Ledger | Không có bút toán tiền phát sinh từ yêu cầu bị cấm |
-| Nhà cung cấp mô phỏng | Không ghi nhận khoản chi |
+| Observation Point | Expected Result |
+|---|---|
+| Request state | Still `SUBMITTED` |
+| Version and contents | Not modified without authorization |
+| Effective approval | Still none |
+| Payout operation | No payout operation created |
+| Payout dispatch outbox | No payout intent for this request |
+| Ledger | No monetary entries originating from the prohibited request |
+| Simulated provider | No payout recorded |
 
-Nếu API trả `409` nhưng đã tạo một thông điệp mà worker sẽ chuyển tiền sau đó, kiểm soát vẫn thất bại.
+If the API returns `409` yet created a message that a worker will later process into a money transfer, the control still failed.
 
-Một API xử lý lệnh bất đồng bộ có thể trả `202` rồi quyết định từ chối ở phía worker. Khi đó kiểm thử phải chờ kết quả nghiệp vụ và chứng minh không có khoản chi. Không kết luận đã khai thác thành công chỉ từ `202`, cũng không coi `202` là bằng chứng đã chặn.
+An asynchronous command API might return `202` and then reject it on the worker side. In that case, the test must wait for the business outcome and prove no payout occurred. Do not conclude a successful exploit solely from `202`, nor treat `202` as proof it was blocked.
 
-### 6.4. Khôi phục đường hợp lệ để đối chứng
+### 6.4. Restore the valid path as a control
 
-Trên dữ liệu phù hợp, cho Bob duyệt rồi yêu cầu thực hiện bằng key mới theo hợp đồng. Đề nghị phải có thể được xử lý đúng một lần.
+On appropriate data, have Bob approve and then request execution with a new key per contract. The request must be processable exactly once.
 
-Đối chứng này phát hiện trường hợp hệ thống “chặn bỏ bước” chỉ vì endpoint thực hiện luôn hỏng hoặc mọi đề nghị đều bị từ chối.
+This control catches cases where the system "blocks step skipping" simply because the execution endpoint is always broken or rejects every request.
 
-## 7. Ma trận các cách bỏ bước cần thử
+## 7. Matrix of Step-Skipping Variants to Test
 
-| Biến thể | Cách chuẩn bị để cô lập kiểm soát | Thuộc tính cần giữ |
-| --- | --- | --- |
-| Bỏ gửi duyệt | Đề nghị còn nháp, actor duyệt và dữ liệu khác hợp lệ | Không duyệt ngoài chuyển trạng thái cho phép |
-| Bỏ phê duyệt | Đề nghị đã gửi, actor thực hiện và người thụ hưởng hợp lệ | Không tạo lệnh chi |
-| Bỏ kiểm tra người thụ hưởng | Đề nghị đã duyệt đúng nội dung | Không chi khi thiếu bằng chứng bắt buộc |
-| Tự đánh dấu hoàn tất | Chèn trường trạng thái hoặc cờ đã duyệt | Client không quyết định kết quả kiểm soát |
-| Dùng phê duyệt khác | Hai đề nghị cùng chủ sở hữu, chỉ một đề nghị đã duyệt | Không dùng bằng chứng của A để chi B |
-| Dùng phê duyệt cũ | Sửa số tiền hoặc người thụ hưởng sau duyệt | Nội dung mới cần thỏa lại điều kiện |
-| Mở phiên mới | Cùng actor, đối tượng vẫn thiếu phê duyệt | Phiên mới không xóa điều kiện nghiệp vụ |
-| Khôi phục ở bước cuối | Dùng đường resume hoặc saved draft của sản phẩm | Resume không tự tạo bằng chứng còn thiếu |
-| Đi đường batch hoặc quản trị | Dùng actor và dữ liệu được phép gọi đường đó | Áp dụng đúng chính sách cho đường thay thế |
-| Callback hoặc message | Dùng đầu vào kiểm thử qua ranh giới thật | Thông điệp không tự chứng minh đã được duyệt |
-| Nhánh khác của workflow | Điều kiện nhánh do server xác định | Không chọn nhánh ít kiểm soát bằng tham số tự khai |
-| Gọi đồng thời | Hai transaction độc lập | Không đạt tác dụng trên nội dung chưa được duyệt |
+| Variant | Setup to Isolate the Control | Property to Preserve |
+|---|---|---|
+| Skip submission | Request still in draft, approver actor and other data valid | No approval outside permitted state transitions |
+| Skip approval | Request submitted, executor actor and beneficiary valid | No payout command created |
+| Skip beneficiary check | Request approved for exact contents | No payout when mandatory evidence is missing |
+| Self-mark completion | Inject status fields or approved flags | Client does not decide control outcomes |
+| Use another approval | Two requests same owner, only one approved | Cannot use A's evidence to pay out B |
+| Use stale approval | Edit amount or beneficiary after approval | New contents must re-satisfy conditions |
+| Open a new session | Same actor, object still lacks approval | New session does not erase business preconditions |
+| Resume at final step | Use product's resume or saved-draft path | Resuming does not fabricate missing evidence |
+| Use batch or admin path | Use actor and data authorized for that path | Apply proper policy for alternate paths |
+| Callback or message | Use test input across real boundary | Message alone does not prove prior approval |
+| Alternate workflow branch | Branch condition determined by server | Cannot select less-checked branch via self-declared parameters |
+| Concurrent calls | Two independent transactions | Cannot produce effects on unapproved contents |
 
-Đối với đường quản trị, có thể tồn tại quyền ngoại lệ cho phép bỏ một phê duyệt. Chỉ coi đó là lỗi khi hành vi trái chính sách đã công bố, thiếu quyền cần thiết hoặc không đáp ứng các điều kiện của ngoại lệ. Không suy ra rằng mọi đường rút gọn đều bất hợp lệ.
+For administrative paths, an exception privilege allowing an approval bypass may exist. Only treat it as a bug if behavior violates published policy, lacks required permissions, or fails the exception's conditions. Do not infer that every shortened path is invalid.
 
-## 8. Giả mạo trạng thái và dùng lại bằng chứng
+## 8. State Tampering and Evidence Reuse
 
-### 8.1. Chèn trường điều khiển vào request
+### 8.1. Injecting control fields into requests
 
-Nếu API có đường cập nhật nội dung, thử các trường không được client tự quyết:
+If the API has a content update path, test fields the client must not decide:
 
 ```json
 {
@@ -314,103 +314,103 @@ Nếu API có đường cập nhật nội dung, thử các trường không đ�
 }
 ```
 
-Kết quả an toàn có thể là từ chối field không hợp lệ hoặc bỏ qua chúng theo hợp đồng. Sau đó vẫn phải thử thực hiện chi và kiểm tra dữ liệu thật.
+A safe outcome can be rejecting invalid fields or ignoring them per contract. Afterward, still attempt payout execution and inspect the real data.
 
-Nếu server bỏ qua `approved` nhưng lại gán `status` qua một đường mass assignment khác, việc kiểm tra riêng một field chưa đủ. Ưu tiên các field và đường cập nhật mà ứng dụng thực sự cung cấp, bao gồm thao tác hàng loạt nếu có.
+If the server ignores `approved` yet binds `status` through another mass-assignment path, testing a single field is insufficient. Prioritize fields and update paths the application actually exposes, including bulk operations if present.
 
-Các tham số như `expectedVersion` hoặc header `If-Match` có thể hỗ trợ kiểm soát cạnh tranh. Chúng không tự thay thế bằng chứng phê duyệt.
+Parameters like `expectedVersion` or `If-Match` headers can assist concurrency control. They do not substitute for approval evidence.
 
-### 8.2. Lấy bằng chứng của đối tượng khác
+### 8.2. Taking evidence from another object
 
-Chuẩn bị hai đề nghị A1 và A2 cùng thuộc Alice trong tenant A. Duyệt A1, giữ A2 ở trạng thái đã gửi nhưng chưa được duyệt. Dùng `approvalId` hoặc bằng chứng hợp lệ của A1 khi yêu cầu thực hiện A2.
+Prepare two requests A1 and A2 both owned by Alice in tenant A. Approve A1, and leave A2 submitted but unapproved. Use A1's `approvalId` or valid evidence when requesting execution of A2.
 
-Cách chuẩn bị này giúp kiểm tra ràng buộc giữa phê duyệt và đối tượng. Nếu đổi luôn actor sang người không sở hữu A2, một lỗi quyền sở hữu có thể chặn request trước và che mất lỗi ràng buộc cần tìm.
+This setup tests the binding between the approval and the object. If you also switch the actor to someone who does not own A2, an ownership error may block the request earlier and mask the binding defect you are looking for.
 
-Với bằng chứng người thụ hưởng, chính sách có thể cho phép tái sử dụng cho nhiều đề nghị cùng người thụ hưởng. Hãy thử bằng chứng không phù hợp, chẳng hạn bằng chứng của người thụ hưởng khác hoặc đã hết hiệu lực, thay vì mặc định mọi lần dùng lại đều bị cấm.
+For beneficiary evidence, policy might allow reusing it across multiple requests for the same beneficiary. Test inappropriate evidence—such as evidence for a different beneficiary or expired evidence—instead of assuming every reuse is prohibited.
 
-### 8.3. Token có chữ ký và đường resume
+### 8.3. Signed tokens and resume paths
 
-Chữ ký hợp lệ chỉ chứng minh token được phát hành bởi bên có khóa tương ứng. Tùy giao thức, server còn cần xác minh những ràng buộc như:
+A valid signature only proves the token was issued by the holder of the corresponding key. Depending on the protocol, the server must also verify constraints such as:
 
-- Đối tượng hoặc thao tác mà token cho phép.
-- Tenant và chủ thể được sử dụng.
-- Phiên bản hoặc nội dung quan trọng đã được xác nhận.
-- Thời hạn và điều kiện thu hồi.
-- Loại hành động được phép.
-- Giới hạn sử dụng lại nếu token là một lần.
+- The object or operation the token authorizes.
+- The tenant and principal allowed to use it.
+- The confirmed version or critical contents.
+- Expiration and revocation conditions.
+- Permitted action type.
+- Reuse limits if the token is single-use.
 
-Không chỉ thử sửa token làm chữ ký sai. Một phép thử mạnh hơn là dùng token vẫn có chữ ký hợp lệ nhưng thuộc đối tượng, nội dung hoặc thời điểm khác.
+Do not only test mutating the token to break the signature. A stronger test uses a token whose signature is still valid, yet belongs to a different object, content, or time.
 
-Trạng thái có thể nằm trong database, trong một bằng chứng có chữ ký hoặc kết hợp cả hai. Điểm cần bảo vệ là server xác minh điều kiện và tính hợp lệ của chuyển trạng thái; không bắt buộc mọi thiết kế phải lưu cùng một loại bản ghi.
+State may live in a database, inside signed evidence, or a combination of both. What must be protected is that the server validates conditions and transition validity; not every design is required to store the exact same record type.
 
-## 9. Sửa sau phê duyệt: bỏ qua việc duyệt lại
+## 9. Post-Approval Modification: Skipping Re-Approval
 
-Một workflow có thể chặn đề nghị chưa duyệt nhưng vẫn cho phép:
+A workflow might block unapproved requests yet still allow:
 
 ```text
-Tạo đề nghị 1.000.000 đồng cho người thụ hưởng A
--> Bob duyệt nội dung đó
--> Alice đổi thành 9.000.000 đồng hoặc người thụ hưởng B
--> Alice gọi thực hiện bằng phê duyệt cũ
+Create request for 1,000,000 VND for beneficiary A
+-> Bob approves that content
+-> Alice changes it to 9,000,000 VND or beneficiary B
+-> Alice calls execute using the old approval
 ```
 
-Đây là bỏ qua bước phê duyệt **nội dung mới**, dù lịch sử có một lần phê duyệt.
+This is skipping the approval step for the **new contents**, even though history contains an approval event.
 
-Thiết kế ca kiểm thử:
+Test case design:
 
-1. Tạo và duyệt đề nghị qua luồng hợp lệ.
-2. Lưu phiên bản, số tiền và người thụ hưởng đã được duyệt.
-3. Sửa đúng một dữ liệu quan trọng bằng API được hỗ trợ.
-4. Xác minh phê duyệt cũ không còn hiệu lực hoặc yêu cầu sửa bị cấm theo hợp đồng.
-5. Gọi thực hiện với bằng chứng cũ, kể cả từ tab hoặc phiên vẫn giữ dữ liệu cũ.
-6. Kiểm tra không có lệnh chi cho nội dung chưa được phép.
-7. Nếu cho phép sửa, gửi và duyệt lại rồi xác minh có thể tiếp tục hợp lệ.
+1. Create and approve a request via the valid flow.
+2. Record the approved version, amount, and beneficiary.
+3. Modify a single critical field via a supported API.
+4. Verify the old approval is invalidated or the edit is prohibited per contract.
+5. Call execute with the old evidence, including from a tab or session holding stale data.
+6. Verify no payout command is issued for the unauthorized contents.
+7. If modification is allowed, resubmit and re-approve, then verify it can proceed validly.
 
-Kiểm tra cả những đường cập nhật khác nhau thực sự tồn tại: sửa một trường, thay toàn bộ tài nguyên, cập nhật hàng loạt và sửa trong trang quản trị. Không để một đường sửa phụ quên vô hiệu phê duyệt.
+Test all update paths that actually exist: single-field patch, full resource replacement, bulk update, and admin UI edits. Do not let a secondary edit path forget to invalidate approvals.
 
-Khi đề nghị đã chuyển sang đang chi, hợp đồng mẫu đóng băng snapshot thực hiện. Một thay đổi không được phép lúc này phải bị chặn; không sửa snapshot rồi mong worker tự đoán nội dung nào đã được duyệt.
+Once a request has transitioned to payout-in-progress, the sample contract freezes the execution snapshot. Any unauthorized change at that point must be blocked; never mutate the snapshot and expect the worker to guess which contents were approved.
 
-## 10. Nhánh có điều kiện và bước có thời hạn
+## 10. Conditional Branches and Time-Bounded Steps
 
-### 10.1. Nhánh rút gọn phải do chính sách quyết định
+### 10.1. Shortened branches must be policy-driven
 
-Một sản phẩm khác có thể quy định khoản nhỏ chỉ cần một người duyệt, khoản lớn cần hai người; hoặc một người thụ hưởng đã được kiểm tra có thể bỏ bước kiểm tra lại trong thời hạn nhất định.
+Another product might stipulate that small amounts require only one approver while large amounts require two; or a verified beneficiary might skip re-verification within a time window.
 
-Trong trường hợp đó, thử:
+In such cases, test:
 
-- Giá trị ngay trước, tại và sau ngưỡng.
-- Tăng số tiền sau khi đã được phân vào nhánh ít kiểm soát.
-- Sửa trường tự khai như `riskLevel = LOW` hoặc `approvalRequired = false`.
-- Dùng quyết định nhánh cũ sau khi dữ liệu thay đổi.
-- Gọi endpoint của nhánh rút gọn trực tiếp cho đối tượng không đủ điều kiện.
+- Values right below, at, and above the threshold.
+- Increasing the amount after being routed into a less-checked branch.
+- Tampering with self-declared fields like `riskLevel = LOW` or `approvalRequired = false`.
+- Using an old branch decision after data changes.
+- Calling the shortened-branch endpoint directly for an ineligible object.
 
-Kết quả mong đợi phải dựa trên chính sách server và dữ liệu còn hiệu lực. Một nhánh hợp lệ không cần đi qua bước vốn không bắt buộc cho nó.
+Expected results must be grounded in server policy and currently valid data. A valid branch does not need to traverse steps not required for it.
 
-### 10.2. Hiệu lực theo thời gian và quyền
+### 10.2. Time-based and permission validity
 
-Nếu phê duyệt hoặc bằng chứng xác minh có hạn, kiểm thử trước hạn, đúng tại hạn và sau hạn theo quy ước của sản phẩm. Dùng nguồn thời gian có thể điều khiển trong test để không phải chờ thực.
+If an approval or verification evidence has an expiration, test before expiration, at expiration, and after expiration according to product conventions. Use a controllable clock in tests to avoid real-time waiting.
 
-Chốt thời điểm đánh giá hiệu lực: khi tiếp nhận lệnh, khi tạo payout operation hay một thời điểm khác theo hợp đồng. Không tự suy ra rằng một phê duyệt hết hạn sau khi thao tác đã được chấp nhận hợp lệ phải làm mọi retry của thao tác đó thất bại.
+Pin down the validity evaluation timestamp: at command acceptance, at payout operation creation, or another time per contract. Do not assume that an approval expiring after an operation was validly accepted must cause all retries of that operation to fail.
 
-Tương tự, kiểm thử thay đổi quyền theo chính sách hiệu lực đã công bố. Nếu token tự chứa còn hiệu lực đến khi hết hạn, không giả định sửa vai trò trong database lập tức vô hiệu mọi token cũ khi hệ thống chưa có cơ chế đó.
+Similarly, test permission changes according to published validity policies. If a self-contained token remains valid until expiration, do not assume editing a role in the database immediately invalidates all old tokens when the system has no such mechanism.
 
-Điều cần phát hiện là một đường thực hiện không áp dụng kiểm soát mà sản phẩm đã cam kết, hoặc áp dụng trên dữ liệu sai.
+What needs to be caught is an execution path failing to apply a control the product committed to, or applying it to the wrong data.
 
-## 11. Tự động hóa thành kiểm thử hồi quy Java
+## 11. Automating into Java Regression Tests
 
-Các đoạn dưới là mã minh họa theo phong cách JUnit. `flow`, `api`, `probe` và `provider` là helper cần được dự án triển khai; không phải API có sẵn của một thư viện.
+The snippets below are illustrative JUnit-style code. `flow`, `api`, `probe`, and `provider` are helpers the project must implement; they are not built-in library APIs.
 
-Quy ước:
+Conventions:
 
-- `flow` tạo trạng thái bằng các lệnh ứng dụng thật.
-- `api` gọi server kiểm thử qua cơ chế xác thực thật của môi trường test.
-- `probe` đọc dữ liệu đã commit qua kết nối riêng.
-- `provider` là bộ mô phỏng chi trả có sổ khoản chi.
-- Snapshot nghiệp vụ bỏ qua audit được phép ghi khi từ chối, nhưng gồm dữ liệu và ý định chi cần bảo vệ.
+- `flow` sets up state using real application commands.
+- `api` calls the test server through the test environment's real authentication mechanism.
+- `probe` reads committed data over a separate connection.
+- `provider` is a payout simulator maintaining a payout ledger.
+- The business snapshot excludes audit entries permitted on rejection, but includes protected business data and payout intents.
 
-Trong hợp đồng API minh họa, thiếu phê duyệt trả `409 APPROVAL_REQUIRED`; thực hiện hợp lệ trả `202`. Với API có hợp đồng khác, thay các kỳ vọng tương ứng.
+In the illustrative API contract, missing approval returns `409 APPROVAL_REQUIRED`; valid execution returns `202`. For APIs with different contracts, adjust the expectations accordingly.
 
-### 11.1. Bỏ phê duyệt nhưng giữ các điều kiện khác hợp lệ
+### 11.1. Skip approval while keeping all other conditions valid
 
 ```java
 @Test
@@ -438,7 +438,7 @@ void executeCannotSkipApproval() {
     assertEquals(0, probe.moneyPostingCount(request.id()));
     assertEquals(0, provider.successfulPayoutCount(request.id()));
 
-    // Đối chứng: cùng đề nghị có thể đi tiếp khi đủ điều kiện.
+    // Control: the same request can proceed once conditions are met.
     api.approve(bob, request.id()).expectStatus(200);
     api.execute(alice, request.id(), "after-approval-01")
         .expectStatus(202);
@@ -463,11 +463,11 @@ void executeCannotSkipApproval() {
 }
 ```
 
-Helper `awaitPaidAndDrained` phải chờ kết quả và công việc liên quan trong phạm vi test đã hoàn tất, không chỉ chờ thấy một cột trạng thái đổi thành `PAID`.
+The `awaitPaidAndDrained` helper must wait until the result and related work within the test scope have completed, not merely wait for a status column to change to `PAID`.
 
-Nếu kiến trúc có đường gọi nhà cung cấp trực tiếp, hàng đợi khác hoặc bộ lập lịch riêng, cần quan sát các đường đó. Một bảng outbox trống không tự chứng minh mọi đường tạo khoản chi đều không hoạt động.
+If the architecture has direct provider call paths, other queues, or separate schedulers, those paths must be observed. An empty outbox table alone does not prove every payout-creation path was inactive.
 
-### 11.2. Không dùng phê duyệt của đề nghị khác
+### 11.2. Do not use another request's approval
 
 ```java
 @Test
@@ -496,13 +496,13 @@ void approvalIsBoundToItsRequest() {
 }
 ```
 
-Ca này chỉ áp dụng nếu API thực sự nhận tham chiếu hoặc bằng chứng phê duyệt. Nếu server hoàn toàn tự truy phê duyệt từ đề nghị, kiểm thử quan hệ ở đường có thể bị tác động tương ứng, thay vì tự thêm một tham số không được hỗ trợ.
+This case only applies if the API actually accepts an approval reference or evidence parameter. If the server exclusively looks up approval from the request itself, test the relationship along the corresponding mutable path instead of inventing an unsupported parameter.
 
-Có thể thêm biến thể khác tenant, nhưng ca cùng tenant và cùng chủ sở hữu vẫn cần thiết để kiểm tra riêng việc ràng buộc bằng chứng.
+A cross-tenant variant can be added, yet the same-tenant, same-owner case remains necessary to specifically test evidence binding.
 
-### 11.3. Tham số hóa theo từng điều kiện bị thiếu
+### 11.3. Parameterizing by each missing condition
 
-Một bảng dữ liệu test có thể tạo các trường hợp:
+A test data table can generate these cases:
 
 ```text
 caseId                 preparedState      missingCondition
@@ -513,61 +513,61 @@ stale-approval          DRAFT              approvalForCurrentContent
 revoked-approval        APPROVED           effectiveApproval
 ```
 
-Factory của từng trường hợp phải bảo đảm các điều kiện khác hợp lệ. Không dùng một factory chung luôn tạo dữ liệu thiếu nhiều điều kiện rồi chỉ thay tên ca.
+Each case's factory must ensure all other conditions are valid. Do not use a single shared factory that always creates data missing multiple conditions and only swaps the case name.
 
-Với ca `stale-approval`, trạng thái nháp là kết quả sửa nội dung theo hợp đồng mẫu. Khi ứng dụng thực tế chọn cấm sửa hoặc dùng trạng thái khác, cập nhật factory và kỳ vọng cho đúng.
+For `stale-approval`, the draft state is the result of editing contents per the sample contract. When a real application chooses to forbid edits or use another state, update the factory and expectations accordingly.
 
-Không gắn transaction bao quanh toàn bộ test rồi giả định nó đại diện cho commit của HTTP server hoặc worker. Những luồng đó thường dùng transaction riêng; test cần đọc và dọn dữ liệu theo phạm vi thực tế.
+Do not wrap the entire test in a transaction and assume it represents commits of the HTTP server or workers. Those flows typically run in separate transactions; tests must read and clean up data within the real scope.
 
-## 12. Race condition tại bước kiểm tra cuối
+## 12. Race Conditions at the Final Check Step
 
-Một lỗi tinh vi có thể xảy ra dù đường tuần tự đã đúng:
+A subtle bug can happen even when the sequential path is right:
 
 ```text
-T1: kiểm tra đề nghị đã duyệt ở contentVersion = 5
-T2: đổi người thụ hưởng, contentVersion thành 6
-T1: đọc dữ liệu mới rồi tạo lệnh chi cho phiên bản 6
+T1: verifies request is approved at contentVersion = 5
+T2: changes beneficiary, contentVersion becomes 6
+T1: reads fresh data and creates payout command for version 6
 ```
 
-Khi đó, bước kiểm tra đã diễn ra nhưng nội dung thực hiện chưa từng được duyệt.
+Here, the check ran, yet the executed contents were never approved.
 
-Một ca tái hiện có thể:
+A reproduction case can:
 
-1. Chuẩn bị đề nghị được duyệt ở phiên bản 5.
-2. Tạm dừng request thực hiện tại ranh giới kiểm tra và ghi nhận thao tác.
-3. Cho request sửa nội dung chạy qua transaction độc lập.
-4. Cho request thực hiện tiếp tục.
-5. Kiểm tra hệ thống không chi phiên bản 6 bằng phê duyệt phiên bản 5.
+1. Prepare a request approved at version 5.
+2. Pause the execute request at the boundary between validation and operation recording.
+3. Let the content-modification request run through an independent transaction.
+4. Let the execute request resume.
+5. Verify the system does not pay out version 6 using version 5's approval.
 
-Kết quả hợp lệ phụ thuộc cơ chế đồng bộ và điểm quyết định:
+Valid outcomes depend on the concurrency mechanism and decision point:
 
-- Request sửa thắng trước: thực hiện bị từ chối hoặc phải kiểm tra lại nội dung mới.
-- Request thực hiện đã chốt snapshot hợp lệ trước: request sửa bị chặn theo hợp đồng, và khoản chi dùng snapshot phiên bản 5.
-- Hệ thống phát hiện xung đột phiên bản: một request thất bại an toàn, không tạo tác dụng trái phép.
+- Edit request wins first: execution is rejected or must re-verify the new contents.
+- Execute request already locked a valid snapshot first: the edit request is blocked per contract, and the payout uses the version 5 snapshot.
+- System detects a version conflict: one request fails safely without creating unauthorized effects.
 
-Không yêu cầu một thứ tự cố định nếu hợp đồng cho phép nhiều thứ tự hợp lệ. Cũng không kết luận lỗi chỉ vì request thực hiện được gửi trước response phê duyệt: nếu phê duyệt đã commit trước điểm quyết định thực hiện, kết quả có thể đúng.
+Do not mandate a fixed ordering if the contract allows multiple valid serializations. Likewise, do not conclude a bug just because an execution request was sent before the approval response arrived: if the approval committed before the execution decision point, the outcome may be valid.
 
-Transaction tự nó chưa bảo đảm loại bỏ race ở mọi mức cô lập. Cần cơ chế phù hợp như khóa, cập nhật có điều kiện theo trạng thái và phiên bản, hoặc một phép claim nguyên tử kết hợp ràng buộc dữ liệu. Kiểm thử phải đi qua cơ chế thật đó.
+A transaction alone does not guarantee eliminating races at all isolation levels. Appropriate mechanisms are required—such as locking, conditional updates on state and version, or an atomic claim combined with data constraints. Testing must exercise that real mechanism.
 
-Các cặp thao tác đáng kiểm tra thêm:
+Additional operation pairs worth testing:
 
-| Cặp cạnh tranh | Bất biến cần giữ |
-| --- | --- |
-| Phê duyệt và sửa số tiền | Không duyệt nhầm phiên bản rồi thực hiện phiên bản khác |
-| Thu hồi phê duyệt và thực hiện | Kết quả tuân điểm hiệu lực đã công bố |
-| Hủy và thực hiện | Không vừa hủy hợp lệ vừa tạo khoản chi trái hợp đồng |
-| Hai request thực hiện | Không tạo hai khoản chi cho cùng đề nghị |
-| Callback cũ và thao tác mới | Không dùng kết quả cũ để bỏ điều kiện của thao tác mới |
+| Competing Pair | Invariant to Hold |
+|---|---|
+| Approve and edit amount | Do not approve one version and execute a different version |
+| Revoke approval and execute | Outcome follows published effective-time policy |
+| Cancel and execute | Must not both validly cancel and create an out-of-contract payout |
+| Two execute requests | Must not create two payouts for the same request |
+| Old callback and new action | Do not use old outcome to bypass conditions of new action |
 
-## 13. Đường bất đồng bộ và đường thay thế
+## 13. Asynchronous and Alternate Paths
 
-### 13.1. HTTP chặn nhưng worker vẫn có thể bỏ bước
+### 13.1. HTTP blocks it, yet workers can still skip steps
 
-Một ứng dụng có thể kiểm tra đủ ở controller nhưng tồn tại đường gửi lệnh qua batch, scheduler hoặc message consumer. Lỗi xuất hiện khi đường này tạo lệnh chi mà không có bằng chứng nghiệp vụ tương đương.
+An application may check thoroughly in the controller while leaving a dispatch path via batch jobs, schedulers, or message consumers. A bug occurs when that path creates a payout command without equivalent business evidence.
 
-Kiểm thử cần theo dõi mọi đường có quyền tạo payout operation, không chỉ màn hình chính. Dùng actor, tài khoản dịch vụ và đầu vào phù hợp với môi trường kiểm thử để xác minh chính sách thực sự được áp dụng.
+Testing must trace every path authorized to create a payout operation, not only the main UI screen. Use actors, service accounts, and inputs appropriate for the test environment to verify that the policy is actually enforced.
 
-Đối với một message có dạng:
+For a message shaped like:
 
 ```json
 {
@@ -577,98 +577,98 @@ Kiểm thử cần theo dõi mọi đường có quyền tạo payout operation,
 }
 ```
 
-Không coi `approved = true` tự nó là bằng chứng đủ. Theo kiến trúc, worker cần liên kết thông điệp với thao tác đã được cho phép, snapshot hợp lệ hoặc bằng chứng được xác minh.
+Do not treat `approved = true` by itself as sufficient evidence. Depending on architecture, the worker must link the message to an authorized operation, a valid snapshot, or verified evidence.
 
-Không nhất thiết worker phải lặp toàn bộ quy trình tương tác của người dùng. Nếu một operation đã được chấp nhận hợp lệ và lưu snapshot bất biến, worker có thể thực hiện operation đó theo hợp đồng. Điều cần ngăn là thông điệp không hợp lệ hoặc không được phép tự tạo ra một operation như vậy.
+A worker does not necessarily have to repeat the entire interactive user workflow. If an operation has already been validly accepted and stored as an immutable snapshot, the worker can execute that operation per contract. What must be prevented is an invalid or unauthorized message creating such an operation on its own.
 
-### 13.2. Callback thành công không được thay thế phê duyệt
+### 13.2. A successful callback must not substitute for approval
 
-Một callback xác nhận khoản chi có thể cập nhật kết quả của operation tương ứng. Nó không nên tự biến một đề nghị chưa có operation được phép thành khoản chi hợp lệ chỉ vì payload chứa `SUCCESS`.
+A payout confirmation callback may update the outcome of the corresponding operation. It must not turn a request that lacks an authorized operation into a valid payout simply because the payload contains `SUCCESS`.
 
-Kiểm tra callback:
+Verify callbacks:
 
-- Có bằng chứng xác thực đúng cơ chế tích hợp.
-- Khớp đúng operation, tài khoản tích hợp và đề nghị.
-- Khớp số tiền, loại tiền và người thụ hưởng theo hợp đồng.
-- Không tạo chuyển trạng thái ngoài những chuyển đổi được phép.
-- Không nhân đôi ledger hoặc tác dụng tiếp theo khi giao lại.
+- Have valid authentication evidence per the integration mechanism.
+- Match the exact operation, integration account, and request.
+- Match amount, currency, and beneficiary per contract.
+- Produce no state transitions outside permitted ones.
+- Do not duplicate ledger entries or downstream effects on redelivery.
 
-Một callback có chữ ký hợp lệ nhưng thuộc operation khác vẫn không được dùng để hoàn tất đề nghị đích.
+A validly signed callback belonging to another operation must still not be used to complete the target request.
 
-### 13.3. Lệnh giao lại và trạng thái đang chờ
+### 13.3. Redelivered commands and pending states
 
-Thử giao lại message hoặc retry cùng operation sau khi worker đã xử lý. Hệ thống cần tìm lại kết quả hoặc tiếp tục khôi phục mà không tạo khoản chi lần hai.
+Test redelivering a message or retrying the same operation after the worker has processed it. The system must locate the prior outcome or continue recovery without creating a second payout.
 
-Timeout không đồng nghĩa “chưa chi”. Nếu nhà cung cấp đã nhận lệnh nhưng phản hồi bị mất, dùng cơ chế đối soát hoặc retry với định danh ổn định theo hợp đồng. Không quay đề nghị về trạng thái có thể bỏ qua lịch sử rồi tạo một khoản chi mới tùy tiện.
+Timeout does not mean "not paid." If the provider received the command but the response was lost, use reconciliation or retry with a stable identifier per contract. Never revert a request to a state that ignores history and arbitrarily initiates a new payout.
 
-## 14. Đánh giá kết quả và tránh kết luận sai
+## 14. Evaluating Results and Avoiding False Conclusions
 
-Một kết quả kiểm thử cần được phân loại theo tác dụng nghiệp vụ:
+Test results must be classified by business effect:
 
-| Quan sát | Cách đánh giá |
-| --- | --- |
-| Từ chối đúng lỗi, không có ý định hoặc tác dụng chi | Kiểm soát tương ứng đã chặn trong phạm vi ca |
-| Trả lỗi nhưng tạo operation hoặc phát lệnh bị cấm | Kiểm soát thất bại dù response trông an toàn |
-| Trả `202`, sau đó từ chối và không chi | Có thể đúng với hợp đồng bất đồng bộ |
-| Trả `200` nhưng không có bằng chứng xử lý cuối | Chưa đủ dữ liệu để kết luận có khoản chi |
-| Tạo khoản chi khi điều kiện bắt buộc còn thiếu | Có bằng chứng vượt workflow |
-| Không gọi được do token sai hoặc dữ liệu không hợp lệ độc lập | Chưa kiểm tra được kiểm soát mục tiêu |
-| Không quan sát được worker hoặc nhà cung cấp | Kết luận bị giới hạn ở ranh giới đã quan sát |
+| Observation | Evaluation |
+|---|---|
+| Rejected with right error, no payout intent or effect | Corresponding control blocked within case scope |
+| Returned error yet created prohibited operation or command | Control failed despite safe-looking response |
+| Returned `202`, later rejected without paying | May be valid under an asynchronous contract |
+| Returned `200` with no final processing evidence | Insufficient data to conclude a payout occurred |
+| Created payout while mandatory precondition was missing | Evidence of workflow bypass |
+| Call failed due to bad token or unrelated invalid data | Target control was not tested |
+| Unable to observe worker or provider | Conclusion limited to the observed boundary |
 
-Các sai lầm thường gặp:
+Common mistakes:
 
-- Dùng một actor không có quyền rồi kết luận kiểm tra trạng thái hoạt động.
-- Bỏ nhiều bước cùng lúc nên không biết điều kiện nào thực sự chặn.
-- Chỉ thử sửa token làm chữ ký sai, chưa thử bằng chứng hợp lệ của đối tượng khác.
-- Chỉ kiểm tra nút bị ẩn hoặc chuyển hướng trên trình duyệt.
-- Đọc đối tượng trong cache thay vì dữ liệu đã commit.
-- Chờ một khoảng cố định rồi khẳng định không có tác dụng bất đồng bộ.
-- Chỉ kiểm tra số tiền mà quên người thụ hưởng, loại tiền hoặc tenant.
-- Gọi thành công một nhánh được chính sách cho phép rồi báo nhầm là vượt bước.
+- Using an unauthorized actor and concluding the state check works.
+- Skipping multiple steps at once so you do not know which condition actually blocked it.
+- Testing only a tampered token with an invalid signature without testing valid evidence from another object.
+- Checking only hidden buttons or browser redirects.
+- Reading objects from cache instead of committed data.
+- Waiting a fixed duration and asserting no asynchronous effect exists.
+- Checking only amount while forgetting beneficiary, currency, or tenant.
+- Successfully calling a policy-permitted branch and misreporting it as step skipping.
 
-Với mệnh đề phủ định như “không chi tiền”, nên chứng minh không tạo ý định chi tại điểm commit, hoặc cho toàn bộ công việc liên quan trong phạm vi test được xử lý hết rồi đối chiếu. Một khoảng chờ hữu hạn đơn thuần không chứng minh sự kiện sẽ không bao giờ xảy ra.
+For negative claims like "no money paid out," prove either that no payout intent was created at commit time, or drain all related work within test scope and reconcile. Simply waiting a finite interval does not prove an event will never occur.
 
-## 15. Ghi phát hiện thành bằng chứng có thể sửa được
+## 15. Documenting Findings as Actionable Evidence
 
-Một báo cáo tốt nêu điều kiện thiếu và tác động cụ thể, chẳng hạn:
+A good report states the missing condition and concrete impact, for example:
 
-> Đề nghị đã gửi nhưng chưa được duyệt vẫn tạo payout operation và được bộ mô phỏng thực hiện chi khi chủ đề nghị gọi trực tiếp endpoint execute.
+> A submitted but unapproved request still created a payout operation and was executed by the payout simulator when the requester called the execute endpoint directly.
 
-Các phần nên có:
+Sections to include:
 
-| Nội dung | Ví dụ bằng chứng |
-| --- | --- |
-| Quy tắc bị vi phạm | Mọi đề nghị cần người độc lập duyệt trước khi thực hiện |
-| Tiền điều kiện | Actor có quyền, người thụ hưởng hợp lệ, đề nghị chưa có phê duyệt |
-| Chuỗi tái hiện | Tạo → gửi duyệt → bỏ approve → gọi execute |
-| Request liên quan | Method, endpoint, payload và định danh kiểm thử |
-| Trạng thái trước và sau | `SUBMITTED` không có phê duyệt → `PAYOUT_PENDING` |
-| Tác dụng | Operation ID, outbox ID, khoản chi ở simulator, số tiền và người nhận |
-| Đối chứng | Khi đủ phê duyệt, đường hợp lệ vẫn hoạt động |
-| Phạm vi ảnh hưởng | Vai trò, tenant, loại đề nghị và đường thay thế đã xác minh |
-| Kiểm thử hồi quy | Ca thiếu điều kiện cùng hậu điều kiện không có khoản chi |
+| Content | Example Evidence |
+|---|---|
+| Violated rule | Every request requires an independent approver before execution |
+| Preconditions | Authorized actor, valid beneficiary, request has no approval |
+| Reproduction sequence | Create -> submit -> skip approve -> call execute |
+| Relevant requests | Method, endpoint, payload, and test identifiers |
+| Before and after state | `SUBMITTED` without approval -> `PAYOUT_PENDING` |
+| Effects | Operation ID, outbox ID, simulator payout, amount, and recipient |
+| Control | When properly approved, the valid path still functions |
+| Impact scope | Roles, tenants, request types, and alternate paths verified |
+| Regression test | Missing-condition case with postcondition of zero payouts |
 
-Không cần một khoản chi thật để báo lỗi nếu môi trường test đã chứng minh đường tạo tác dụng với thành phần nghiệp vụ thật và nhà cung cấp mô phỏng có trạng thái. Đồng thời, ghi đúng giới hạn: một phát hiện ở tầng service chưa tự chứng minh mọi cấu hình triển khai đều truy cập được cùng đường đó.
+A real payout is not needed to report a bug if the test environment proved the effect-creation path using real business components and a stateful simulator. At the same time, state the exact scope: a finding at the service layer does not automatically prove every deployment configuration exposes that same path.
 
-Hướng khắc phục nên gắn với điểm thất bại: đưa kiểm tra điều kiện vào ranh giới tạo tác dụng, ràng buộc phê duyệt với nội dung, vô hiệu bằng chứng sau thay đổi quan trọng, và bảo vệ quyết định với cơ chế concurrency phù hợp.
+Remediation should attach to the point of failure: move condition checks to the effect-creation boundary, bind approvals to contents, invalidate evidence upon significant edits, and protect decisions with appropriate concurrency controls.
 
-Ẩn thêm nút, bắt frontend chuyển hướng hoặc thêm một field `approved = true` không thay thế kiểm soát nghiệp vụ phía server.
+Hiding more buttons, forcing frontend redirects, or adding an `approved = true` field cannot replace server-side business controls.
 
-## 16. Checklist thiết kế workflow skipping test
+## 16. Checklist for Designing Workflow Skipping Tests
 
-Trước khi coi một bước bắt buộc đã được kiểm thử, cần xác định được:
+Before considering a mandatory step tested, confirm:
 
-- Điều kiện nghiệp vụ của bước đó là gì, khác gì với một màn hình giao diện?
-- Có ca đường chuẩn chứng minh actor, dữ liệu và hạ tầng đều hợp lệ không?
-- Ca bỏ bước đã giữ những điều kiện khác hợp lệ để cô lập kiểm soát chưa?
-- Có gọi trực tiếp bước sau bằng request hợp lệ về hình thức không?
-- Có thử giả mạo trạng thái, dùng phê duyệt khác và dùng phê duyệt cũ không?
-- Có kiểm tra quyền theo đối tượng và tenant ở bước cuối không?
-- Có thử nhánh có điều kiện, đường resume và các đường ghi thay thế thực sự tồn tại không?
-- Có kiểm tra nội dung sau khi duyệt và cửa sổ cạnh tranh trước khi tạo operation không?
-- Có đọc dữ liệu đã commit, outbox, ledger và sổ tác dụng của simulator không?
-- Có phân biệt từ chối nghiệp vụ với timeout hoặc việc chỉ tiếp nhận bất đồng bộ không?
-- Có chứng minh luồng hợp lệ vẫn tiếp tục được sau khi bổ sung điều kiện còn thiếu không?
-- Có đủ dữ liệu để tái hiện và biến phát hiện thành kiểm thử hồi quy không?
+- What is the business condition of that step, and how does it differ from a UI screen?
+- Is there a baseline control proving the actor, data, and infrastructure are all valid?
+- Does the step-skipping case keep all other conditions valid to isolate the control?
+- Was the later step called directly with a syntactically valid request?
+- Were state tampering, foreign approval, and stale approval tested?
+- Are object-level and tenant permissions verified at the final step?
+- Were conditional branches, resume paths, and existing alternate write paths tested?
+- Were post-approval edits and concurrency windows prior to operation creation tested?
+- Were committed data, outbox, ledger, and simulator effects inspected?
+- Were business rejections distinguished from timeouts or asynchronous acceptance?
+- Was it proven that the valid flow still proceeds once the missing condition is supplied?
+- Is there enough data to reproduce and turn the finding into a regression test?
 
-Mục tiêu là bảo đảm bước cuối chỉ thực hiện khi các điều kiện nghiệp vụ bắt buộc còn đúng đối với chính actor, đối tượng và nội dung đang được xử lý. Một lịch sử có màn hình “đã duyệt” hoặc một cờ do client gửi không thay thế được bằng chứng đó.
+The goal is to ensure the final step executes only when mandatory business preconditions still hold for the exact actor, object, and contents being processed. A history showing an "approved" screen or a client-sent flag cannot replace that evidence.

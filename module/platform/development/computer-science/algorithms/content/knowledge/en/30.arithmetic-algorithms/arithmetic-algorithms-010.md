@@ -1,69 +1,69 @@
-# Phân tích thừa số bằng chia thử
+# Prime Factorization by Trial Division
 
-**Phân tích thừa số nguyên tố (prime factorization)** là biểu diễn một số nguyên có trị tuyệt đối lớn hơn 1 thành tích các **số nguyên tố** kèm **số mũ**. Cách trực quan nhất để tìm các thừa số ấy là **chia thử (trial division)**: thử các ước khả dĩ từ nhỏ đến lớn, cứ gặp ước nào chia hết thì chia liên tiếp để rút hết số mũ, sau đó tiếp tục cho tới khi phần còn lại không thể có ước nhỏ hơn căn bậc hai của nó.
+**Prime factorization** expresses an integer with absolute value greater than `1` as a product of **prime numbers** with **exponents**. The most direct method to find these factors is **trial division**: test candidate divisors from smallest to largest, dividing repeatedly whenever a divisor divides evenly to extract its full exponent, and continuing until the remaining value can have no divisor smaller than its square root.
 
-Bài học thuộc nhóm **Thuật toán số học** của Computer Science Algorithms. Ta sẽ làm rõ định nghĩa và trường hợp biên, đi từ phép chia thử ngây thơ tới cách tối ưu bằng **căn bậc hai**, giải thích tại sao chỉ thử 2 rồi các số lẻ là đủ, chứng minh tính đúng và độ phức tạp, xử lý **số âm, 0, 1, số nguyên tố lớn, lũy thừa và các giới hạn của kiểu `long` trong Java**, tính số lượng ước từ kết quả phân tích, và triển khai một chương trình **Java 17+ hoàn chỉnh** có kết quả mẫu và kiểm thử độc lập.
+This lesson belongs to **Number-Theoretic Algorithms** under Computer Science Algorithms. We clarify definitions and edge cases, progress from naive trial division to the **square-root** optimization, explain why testing `2` and then odd numbers suffices, prove correctness and complexity, handle **negative numbers, `0`, `1`, large primes, powers, and Java `long` limits**, compute the divisor count from the factorization, and build a **complete Java 17+ program** with sample output and independent verification.
 
-## 1. Định nghĩa, ký hiệu và định lý cơ bản
+## 1. Definition, Notation, and Fundamental Theorem
 
-**Số nguyên tố** là số nguyên `p>1` chỉ có hai ước dương: 1 và chính nó. Ví dụ 2, 3, 5, 7, 11, 13 là nguyên tố; 1 **không** phải số nguyên tố; 4=2×2 và 9=3×3 là hợp số.
+A **prime number** is an integer `p>1` with exactly two positive divisors: `1` and itself. Examples: `2, 3, 5, 7, 11, 13` are prime; `1` is **not** prime; `4=2×2` and `9=3×3` are composite.
 
-Với số nguyên dương `n>1`, **định lý cơ bản của số học** khẳng định tồn tại cách viết:
+For any integer `n>1`, the **Fundamental Theorem of Arithmetic** guarantees a representation:
 
 `n = p₁^e₁ · p₂^e₂ · … · pₖ^eₖ`,
 
-trong đó:
+where:
 
-- `p₁<p₂<…<pₖ` là các số nguyên tố **phân biệt**.
-- `eᵢ≥1` là số mũ nguyên.
-- Bộ cặp `(pᵢ,eᵢ)` là **duy nhất** nếu bỏ qua thứ tự các thừa số.
+- `p₁<p₂<…<pₖ` are **distinct** prime numbers.
+- `eᵢ≥1` are integer exponents.
+- The list of pairs `(pᵢ,eᵢ)` is **unique** up to the order of factors.
 
-**Ví dụ:**
+**Example:**
 
 `360 = 2³ · 3² · 5`.
 
-Ta có ba **thừa số nguyên tố phân biệt** 2, 3, 5; nhưng số thừa số nguyên tố **tính cả lặp** là `3+2+1=6`.
+There are three **distinct prime factors** `2, 3, 5`; the total number of prime factors **counting multiplicity** is `3+2+1=6`.
 
-Các khái niệm không nên đánh đồng:
+Distinguish these notions clearly:
 
-| Yêu cầu | Với n=360 | Cách biểu diễn |
+| Requirement | For `n=360` | Representation |
 | --- | --- | --- |
-| Tập số nguyên tố phân biệt | 2, 3, 5 | `[2,3,5]` |
-| Phân tích kèm số mũ | 2³·3²·5 | `[(2,3),(3,2),(5,1)]` |
-| Danh sách có lặp | 2,2,2,3,3,5 | `[2,2,2,3,3,5]` |
-| Ước nguyên tố nhỏ nhất | 2 | Một số |
-| Ước nguyên tố lớn nhất | 5 | Một số |
-| Tổng số ước dương | 24 | Tính từ các số mũ |
+| Set of distinct primes | `2, 3, 5` | `[2,3,5]` |
+| Factorization with exponents | `2³·3²·5` | `[(2,3),(3,2),(5,1)]` |
+| List with multiplicity | `2,2,2,3,3,5` | `[2,2,2,3,3,5]` |
+| Smallest prime factor | `2` | Single integer |
+| Largest prime factor | `5` | Single integer |
+| Total positive divisors | `24` | Computed from exponents |
 
-Chương trình Java sẽ lưu dạng **cặp số nguyên tố/số mũ**, được sắp theo thứ tự nguyên tố tăng dần. Đây là cách gọn hơn danh sách lặp và thuận tiện cho nhiều bài toán số học tiếp theo.
+The Java program stores **prime–exponent pairs** sorted in ascending prime order. This is more compact than a flat repeated list and convenient for downstream arithmetic problems.
 
-### Với số nguyên âm
+### Negative Integers
 
-Ta có thể viết:
+We can write:
 
 `n = (−1) · p₁^e₁ · … · pₖ^eₖ`
 
-khi `n<−1`. Dấu `−1` là **đơn vị (unit)**, **không** phải nguyên tố; nó chỉ ghi nhận dấu âm. Ví dụ:
+when `n<−1`. Here `−1` is a **unit**, **not** a prime; it simply records the negative sign. For example:
 
 `−360 = −1 · 2³ · 3² · 5`.
 
-Chương trình biểu diễn dấu dưới dạng cặp `(-1,1)` đứng đầu, sau đó là các thừa số nguyên tố **dương** tăng dần. Các công thức đếm **ước dương của |n|** sẽ **bỏ qua** cặp −1.
+The program represents the sign as a leading pair `(-1,1)`, followed by ascending **positive** prime factors. Formulas counting **positive divisors of `|n|`** will **skip** the `−1` pair.
 
-## 2. Những trường hợp đặc biệt phải chốt trước
+## 2. Special Cases to Establish Upfront
 
-- **`n=0`:** 0 chia hết cho mọi số nguyên dương khác 0, nên **không có một biểu diễn hữu hạn thành tích các số nguyên tố theo định lý trên**. Chương trình chủ động **từ chối 0** bằng `IllegalArgumentException`. Không trả danh sách rỗng rồi ngầm coi 0=1.
-- **`n=1`:** tích rỗng của các số nguyên tố bằng 1. Chương trình trả **danh sách cặp rỗng** và khi in hiển thị `1`. Số ước dương của 1 là 1.
-- **`n=−1`:** trả một cặp `(−1,1)`, tức chỉ có dấu, không có thừa số nguyên tố dương. Số ước dương của |−1| cũng là 1.
-- **`n=2`:** chỉ có một thừa số nguyên tố 2 với số mũ 1.
-- **`n=p` là nguyên tố:** phân tích là `p¹`; không được tự thêm 1 như một thừa số nguyên tố.
-- **`n=p^e` là lũy thừa nguyên tố:** chỉ có một cặp `(p,e)`, ví dụ `49=7²`.
-- **Số âm ngoài −1:** tách −1 trước khi xử lý trị tuyệt đối, nhưng phải cảnh giác giá trị nhỏ nhất của kiểu số nguyên có dấu.
+- **`n=0`:** `0` is divisible by every nonzero integer, so it **has no finite prime factorization under the theorem above**. The program explicitly **rejects `0`** with `IllegalArgumentException`. Never return an empty list and implicitly treat `0=1`.
+- **`n=1`:** the empty product of primes equals `1`. The program returns an **empty list of pairs** and prints `1`. The number of positive divisors of `1` is `1`.
+- **`n=−1`:** returns one pair `(−1,1)`, i.e., sign only, with no positive prime factors. The number of positive divisors of `|−1|` is also `1`.
+- **`n=2`:** has a single prime factor `2` with exponent `1`.
+- **`n=p` prime:** factorization is `p¹`; never include `1` as a prime factor.
+- **`n=p^e` prime power:** has just one pair `(p,e)`, e.g., `49=7²`.
+- **Negative numbers other than `−1`:** extract `−1` before working on the magnitude, while guarding against the minimum signed integer value.
 
-**Quy ước đầu ra:** với `n>0`, tích của các số được in phải đúng bằng n; với `n<0`, tích kể cả −1 phải đúng bằng n. Mọi thừa số khác −1 đều phải thực sự là **số nguyên tố**.
+**Output contract:** for `n>0`, the product of printed terms must equal `n`; for `n<0`, the product including `−1` must equal `n`. Every factor other than `−1` must be genuinely **prime**.
 
-## 3. Từ phương pháp ngây thơ tới chia thử có dừng sớm
+## 3. From Naive Search to Early-Stopping Trial Division
 
-Phương pháp chia thử cơ bản nhất là thử các số từ 2 tới n:
+The simplest trial division tests all integers from `2` to `n`:
 
 ~~~text
 FACTORS_SLOW(n), n >= 2:
@@ -80,19 +80,19 @@ FACTORS_SLOW(n), n >= 2:
     return factorization
 ~~~
 
-Trong đoạn giả mã trên, `n` là **phần còn lại đang được phân tích**, thay đổi sau mỗi phép chia. Cách làm đúng nhưng có thể rất chậm khi n là **số nguyên tố**: nếu n không có ước nào từ 2 tới n−1, vòng ngoài phải đi qua gần n giá trị. Đây không phải cách cài đặt nên dùng cho dữ liệu lớn.
+In the pseudocode above, `n` is the **remaining unfactored value**, shrinking after each division. This works but is very slow when `n` is **prime**: if `n` has no divisors from `2` to `n−1`, the outer loop checks nearly `n` values. Never use this for large inputs.
 
-### Vì sao có thể dừng ở căn bậc hai?
+### Why Can We Stop at the Square Root?
 
-Nếu một số nguyên dương `r>1` là hợp số, tồn tại `r=a·b` với `1<a≤b<r`. Khi ấy:
+If a positive integer `r>1` is composite, then `r=a·b` with `1<a≤b<r`. Hence:
 
-`a² ≤ a·b=r`, nên `a≤√r`.
+`a² ≤ a·b=r`, so `a≤√r`.
 
-Vì thế **mọi hợp số r đều có ít nhất một ước không tầm thường không vượt √r**. Nếu đã kiểm tra tất cả ước khả dĩ tới căn bậc hai mà không tìm được ước nào, **r là số nguyên tố**.
+Therefore **every composite `r` has at least one nontrivial divisor not exceeding `√r`**. Once all candidates up to `√r` are tested with no match, **`r` is prime**.
 
-Khi phân tích, `r` liên tục giảm sau khi chia ra các thừa số nhỏ. Ta có thể dùng **căn bậc hai của chính phần còn lại hiện tại**, thay vì luôn dùng căn bậc hai của n ban đầu.
+During factorization, `r` shrinks as small factors are divided out. We can compare against **the square root of the current remaining `r`**, rather than keeping the square root of the original `n`.
 
-Giả mã cải tiến:
+Improved pseudocode:
 
 ~~~text
 FACTORS_SQRT(n), n >= 2:
@@ -114,20 +114,20 @@ FACTORS_SQRT(n), n >= 2:
     return result
 ~~~
 
-**Lưu ý:** với `n>0` và `d>0`, điều kiện `d <= n / d` dùng phép chia nguyên, tương đương `d² <= n` nhưng **không cần nhân d·d**.
+**Note:** for `n>0` and `d>0`, `d <= n / d` uses integer division, equivalent to `d² <= n` **without multiplying `d·d`**.
 
-Ví dụ khi n ban đầu là 97 (nguyên tố), chỉ cần thử d=2,3,…,9. Khi d=10, `10>97/10=9`, dừng và ghi lại 97. Không cần thử mọi d tới 97.
+For example, when initial `n=97` (prime), we only test `d=2,3,…,9`. At `d=10`, `10>97/10=9`, so the loop stops and records `97`. We never test up to `97`.
 
-## 4. Tối ưu thực hành: lấy 2 trước, sau đó chỉ thử số lẻ
+## 4. Practical Optimization: Handle 2 First, Then Odds Only
 
-Mọi số chẵn lớn hơn 2 đều có ước nguyên tố 2. Vì vậy ta có thể:
+Every even integer greater than `2` is divisible by `2`. So we can:
 
-1. Chia hết các thừa số 2.
-2. Phần còn lại giờ là **số lẻ**.
-3. Chỉ thử các ước lẻ `3,5,7,9,11,…` cho tới khi `d>r/d`.
-4. Nếu `r>1`, đưa r vào kết quả như một nguyên tố cuối.
+1. Divide out all factors of `2`.
+2. The remaining value is now **odd**.
+3. Test only odd divisors `3,5,7,9,11,…` while `d<=r/d`.
+4. If `r>1`, append `r` as the final prime factor.
 
-Giả mã được dùng trong Java:
+Pseudocode used in Java:
 
 ~~~text
 FACTOR_BY_TRIAL_DIVISION(value):
@@ -161,56 +161,56 @@ FACTOR_BY_TRIAL_DIVISION(value):
     return result
 ~~~
 
-### Tại sao chỉ thử số lẻ sau 2 là đủ?
+### Why Is Testing Only Odd Numbers After 2 Sufficient?
 
-Sau khi đã chia hết các thừa số 2, phần còn lại r **không chia hết cho 2**. Vì vậy không có số chẵn nào có thể là ước của r. Nếu r còn là hợp số thì nó có một ước nguyên tố **lẻ** không vượt √r, và vòng `d=3,5,7,…` sẽ gặp ước đó.
+After dividing out all factors of `2`, the remaining `r` is **not divisible by 2**. Hence no even integer can divide `r`. If `r` is still composite, it has an **odd** prime factor not exceeding `√r`, which the loop `d=3,5,7,…` will hit.
 
-Chương trình vẫn thử một số **ước lẻ hợp số** như 9 hoặc 15. Đây là sự đánh đổi để mã đơn giản. Những số ấy **không thể được ghi thành thừa số nguyên tố**: nếu một hợp số d chia r, một ước nguyên tố nhỏ hơn của d cũng phải chia r, trái với việc đã rút hết các ước nhỏ hơn trước đó. Do vậy mọi d được thêm vào danh sách thực sự là nguyên tố.
+The program still tests some **odd composites** such as `9` or `15`. That is a trade-off for simple code. Such numbers **can never be recorded as prime factors**: if a composite `d` divided `r`, a smaller prime factor of `d` would also divide `r`, contradicting the fact that all smaller factors were already divided out. Thus every recorded `d` is guaranteed prime.
 
-### Chia hết theo số mũ
+### Dividing Out Full Exponents
 
-Phải dùng vòng **while**, không chỉ một lần `if`:
+You must use a **`while` loop**, not a single `if`:
 
 ~~~text
 n = 360
-chia 2: 360 -> 180 -> 90 -> 45   (2 xuất hiện 3 lần)
-chia 3: 45 -> 15 -> 5             (3 xuất hiện 2 lần)
-phần còn lại 5 là nguyên tố       (5 xuất hiện 1 lần)
+divide by 2: 360 -> 180 -> 90 -> 45   (2 occurs 3 times)
+divide by 3: 45 -> 15 -> 5            (3 occurs 2 times)
+remaining 5 is prime                  (5 occurs 1 time)
 ~~~
 
-Kết quả:
+Result:
 
 `360 = 2³ · 3² · 5`.
 
-Nếu chỉ chia mỗi ước một lần, thuật toán sẽ sai trên `8=2³`, `36=2²·3²` và mọi số có thừa số lặp.
+Dividing each divisor only once fails on `8=2³`, `36=2²·3²`, and every integer with repeated factors.
 
-## 5. Chứng minh tính đúng bằng bất biến
+## 5. Correctness Proof by Invariant
 
-Đặt N là trị tuyệt đối ban đầu (N≥2) và r là phần **chưa phân tích**. Gọi `F` là danh sách các cặp số nguyên tố đã ghi. Bất biến quan trọng:
+Let `N` be the initial magnitude (`N≥2`) and `r` be the **unfactored remainder**. Let `F` be the list of recorded prime–exponent pairs. Key invariant:
 
 `N = (Π_{(p,e)∈F} p^e) · r`,
 
-với `r≥1`.
+with `r≥1`.
 
-**Khởi tạo:** F rỗng, r=N, đẳng thức đúng.
+**Initialization:** `F` is empty, `r=N`, equality holds.
 
-**Sau khi chia một ước d:** nếu r chia hết cho d, thay r bằng r/d và tăng số mũ của d lên 1. Tích bên phải không đổi. Khi chia hết d, r không còn chia hết cho d và danh sách ghi chính xác số mũ tối đa của d trong r trước đó.
+**After dividing by a divisor `d`:** if `r` is divisible by `d`, replace `r` with `r/d` and increment `d`'s exponent by `1`. The right-hand product stays unchanged. Once `r` is no longer divisible by `d`, the list holds the exact maximum exponent of `d` in the prior `r`.
 
-**Tính nguyên tố và thứ tự:** các ước được xét tăng dần; sau khi rút hết 2, chỉ cần xét số lẻ. Nếu d là hợp số mà chia phần còn lại, một nguyên tố q<d chia d cũng phải chia r; nhưng mọi nguyên tố nhỏ hơn d đã được xét và rút hết, mâu thuẫn. Do đó mọi ước d được ghi nhận là nguyên tố. Các d tăng dần nên danh sách thừa số nguyên tố cũng tăng dần.
+**Primality and order:** divisors are tested in ascending order; after removing `2`, only odd candidates are checked. If a composite `d` divided `r`, some prime `q<d` dividing `d` would also divide `r`; however, all primes smaller than `d` were already tested and removed, a contradiction. Hence every recorded `d` is prime, and ascending `d` ensures an ascending list of prime factors.
 
-**Điều kiện dừng:** khi `d>r/d`, tức `d²>r`, nếu r>1 mà r là hợp số thì r phải có một ước nguyên tố q≤√r<d. Ước q ấy đã được xét và loại hết trước đó, mâu thuẫn. Vì thế **r>1 lúc kết thúc là nguyên tố**. Ghi `(r,1)` sẽ hoàn thành phân tích, vẫn giữ bất biến.
+**Termination:** when `d>r/d`, meaning `d²>r`, if `r>1` were composite it would have a prime divisor `q≤√r<d`. That `q` would already have been tested and divided out, a contradiction. Therefore **`r>1` at loop exit is prime**. Appending `(r,1)` completes the factorization while preserving the invariant.
 
-**Kết luận:** kết quả chỉ chứa các nguyên tố (ngoại trừ −1 ghi dấu âm), tất cả số mũ chính xác và tích của chúng tái tạo n. Theo tính duy nhất của phân tích nguyên tố, kết quả là lời giải đúng.
+**Conclusion:** the output contains only primes (aside from `−1` for sign), all exponents are exact, and their product reconstructs `n`. By unique prime factorization, the result is exact.
 
-### Vì sao r có thể giảm mạnh và giúp dừng sớm?
+### Why Can `r` Shrink Rapidly and Stop Early?
 
-Với N=360, sau khi rút hết 2 và 3, r chỉ còn 5. Ở đầu vòng d=3, phép thử `3≤5/3` đã sai, nên ta không thử 5 trong vòng nữa; 5 được xác nhận nguyên tố ở bước cuối.
+For `N=360`, after dividing out `2` and `3`, `r` drops to `5`. Entering `d=3`'s next step (at `d=5`? Actually at `d=5`, `5<=5/5` is `5<=1`), `5<=5/5` is immediately false, so `5` is not tested in the loop; `5` is recorded as prime at the end.
 
-Nếu N là một số nguyên tố lớn, r không giảm chút nào và vòng thử tiếp tục tới √N — đây mới là tình huống xấu với trial division.
+If `N` is a large prime, `r` never shrinks and the loop runs all the way to `√N` — the worst case for trial division.
 
-## 6. Điều kiện d² ≤ r có thể tràn số
+## 6. Overflow Hazard in `d² ≤ r`
 
-Đoạn mã thường thấy:
+Common code:
 
 ~~~java
 for (long d = 3; d * d <= remaining; d += 2) {
@@ -218,9 +218,9 @@ for (long d = 3; d * d <= remaining; d += 2) {
 }
 ~~~
 
-có thể sai khi `d*d` vượt giới hạn của `long`. Trong Java, tràn số nguyên không tự ném ngoại lệ; kết quả có thể âm hoặc không còn đại diện cho giá trị toán học. Một vòng lặp dựa vào tích bị tràn có nguy cơ chạy sai/không dừng đúng.
+can fail when `d*d` exceeds `long` range. In Java, integer overflow does not throw by default; the wrapped value can turn negative or stop representing the true product, breaking loop termination.
 
-Khi `remaining>0`, viết:
+When `remaining>0`, write:
 
 ~~~java
 for (long d = 3; d <= remaining / d; d += 2) {
@@ -228,187 +228,187 @@ for (long d = 3; d <= remaining / d; d += 2) {
 }
 ~~~
 
-Cách này tránh nhân hai số gần căn của một số lớn. Vì d luôn dương, phép chia `remaining/d` không chia cho 0. Đây là phép thử **hoàn toàn bằng số nguyên**, không phụ thuộc `Math.sqrt` dạng `double`.
+This avoids squaring large values near the square root. Because `d` is always positive, `remaining/d` never divides by zero. It is **pure integer arithmetic**, independent of `double` `Math.sqrt`.
 
-### Cẩn thận với căn số thực
+### Beware of Floating-Point Square Roots
 
-`Math.sqrt((double)remaining)` có thể hữu ích để ước lượng, nhưng `double` không biểu diễn chính xác mọi số nguyên 64 bit gần `Long.MAX_VALUE`. Nếu dùng căn làm biên quyết định cuối cùng mà không có kiểm tra nguyên chính xác, có thể bỏ lỡ một ước ở vùng biên do làm tròn. Điều kiện `d<=remaining/d` là phương án đơn giản, dễ chứng minh.
+`Math.sqrt((double)remaining)` can help estimate, yet `double` cannot represent every 64-bit integer near `Long.MAX_VALUE` exactly. Using `Math.sqrt` as the hard loop bound without exact integer verification can miss a divisor right on the boundary due to rounding. `d<=remaining/d` is simple and easy to prove.
 
-### Giới hạn riêng của vòng d+=2
+### Bounds on `d+=2`
 
-Trong thuật toán này, `remaining≤Long.MAX_VALUE` và d không cần vượt căn của remaining (khoảng 3,04 tỷ với số lớn nhất). Vì d nhỏ hơn rất nhiều `Long.MAX_VALUE`, thao tác `d+=2` không tràn kiểu `long` trong phạm vi input của chương trình.
+In this algorithm, `remaining≤Long.MAX_VALUE` and `d` never needs to exceed its square root (about `3.04` billion for the largest `long`). Because `d` is vastly smaller than `Long.MAX_VALUE`, `d+=2` never overflows `long` within the program's domain.
 
-## 7. Số nguyên âm và bẫy Long.MIN_VALUE
+## 7. Negative Integers and the `Long.MIN_VALUE` Trap
 
-Java `long` là số nguyên có dấu 64 bit:
+Java `long` is a signed 64-bit integer:
 
 - `Long.MAX_VALUE = 9 223 372 036 854 775 807`.
 - `Long.MIN_VALUE = −9 223 372 036 854 775 808 = −2^63`.
 
-Bẫy nghiêm trọng: `Math.abs(Long.MIN_VALUE)` **vẫn bằng Long.MIN_VALUE** do `2^63` không thể biểu diễn bằng số dương kiểu `long`. Nếu dùng `remaining=Math.abs(value)` mà không kiểm tra giá trị này, phần còn lại vẫn âm và mọi giả thiết về phép chia/căn sẽ sai.
+Serious trap: `Math.abs(Long.MIN_VALUE)` **still equals `Long.MIN_VALUE`** because `2^63` cannot be represented as a positive `long`. Calling `remaining=Math.abs(value)` without guarding this edge case leaves `remaining` negative, breaking every division and root assumption.
 
-Chương trình giải quyết rõ ràng:
+The program handles this cleanly:
 
-1. Nếu n=0, từ chối.
-2. Nếu n<0, thêm cặp `(−1,1)`.
-3. Nếu n=`Long.MIN_VALUE`, thêm trực tiếp cặp `(2,63)` vì biết chắc `−2^63`; **không** tính `-n` hoặc `Math.abs(n)`.
-4. Với những số âm khác, lấy `−n` an toàn và tiếp tục chia thử.
-5. Với số dương, dùng nguyên giá trị.
+1. If `n=0`, reject.
+2. If `n<0`, append `(−1,1)`.
+3. If `n=Long.MIN_VALUE`, append `(2,63)` directly since `−2^63` is known; **never** compute `-n` or `Math.abs(n)`.
+4. For other negative inputs, safely take `−n` and run trial division.
+5. For positive inputs, use the value directly.
 
-Ví dụ đầu ra:
+Example output:
 
 `−9 223 372 036 854 775 808 = −1 · 2^63`.
 
-**−1 không phải nguyên tố**; nó là đơn vị mô tả dấu. Với n=−1, kết quả chỉ có dấu `−1`, không có cặp nguyên tố dương.
+**`−1` is not prime**; it is a sign unit. For `n=−1`, the result contains only `(−1,1)` with no positive prime pairs.
 
-### Nếu bài chỉ yêu cầu n≥2?
+### What If a Problem Only Allows `n≥2`?
 
-Có thể bỏ nhánh xử lý số âm và 0, nhưng hãy **kiểm tra và thông báo hợp đồng đầu vào**. Việc tự phân tích giá trị âm khi đề yêu cầu số dương hoặc tự trả kết quả cho 0 có thể tạo cách hiểu không thống nhất. Demo hỗ trợ toàn miền `long` trừ 0 để làm rõ các tình huống biên.
+You can omit negative handling, provided you **validate and document the input contract**. Silently factoring negative values when the spec requires positive inputs, or returning a result for `0`, creates inconsistent behavior. The demo supports the entire nonzero `long` range to illustrate all boundary cases.
 
-## 8. Tính phức tạp của chia thử
+## 8. Complexity of Trial Division
 
-Gọi N=|n| đối với n khác 0. Sau khi rút hết 2, thuật toán thử các số lẻ từ 3 tới khoảng √N, nhưng phần còn lại có thể giảm nên nhiều lần dừng sớm.
+Let `N=|n|` for nonzero `n`. After removing `2`, the algorithm tests odd candidates from `3` up to `√N`, though shrinking `r` often triggers early exit.
 
-### Thời gian xấu nhất
+### Worst-Case Time
 
-Nếu N là số nguyên tố lớn, không có phép chia thành công trước khi d vượt √N. Số ứng viên lẻ cần thử xấp xỉ √N/2, nên số phép kiểm tra chia dư:
+If `N` is a large prime, no division succeeds before `d` passes `√N`. Roughly `√N/2` odd candidates are tested, giving remainder-check count:
 
 `O(√N)`.
 
-Đối với một họ số nguyên tố lớn, việc thử gần √N là không thể tránh trong phiên bản chia thử đơn giản này, do đó cận này phản ánh trường hợp xấu. Các lần chia thành công của một số mũ chỉ có thể xảy ra O(log N) lần, vì mỗi lần chia bởi ít nhất 2 khiến r giảm ít nhất một nửa. Cận tổng vẫn:
+For a family of large primes, testing nearly `√N` divisors is unavoidable in basic trial division, so this bound reflects the true worst case. Successful divisions by prime factors can happen at most `O(log N)` times, because each division by `≥2` halves `r`. Total time remains:
 
-`O(√N + log N) = O(√N)` với N≥2.
+`O(√N + log N) = O(√N)` for `N≥2`.
 
-**Không phải O(log N) cho mọi số:** lũy thừa của 2 thường rất nhanh, nhưng một số nguyên tố lớn có thể buộc kiểm tra hàng triệu hoặc hàng tỷ ứng viên.
+**Not `O(log N)` for all inputs:** powers of `2` finish rapidly, whereas a large prime forces checking millions or billions of candidates.
 
-### Bộ nhớ
+### Space
 
-- Một cặp `(p,e)` cho mỗi **nguyên tố phân biệt**; số cặp tối đa O(log N).
-- Nếu chỉ muốn xác định một ước hoặc kiểm tra tính nguyên tố, có thể dùng O(1) bộ nhớ phụ.
-- Mã Java dùng `ArrayList<Factor>` để lưu kết quả ⇒ **O(k)** không gian đầu ra, k là số nguyên tố phân biệt của |n|, và k≤log₂N.
-- Công đoạn `verify` dùng thêm `BigInteger` để tái tạo tích cho mục đích kiểm thử; đó là **bộ nhớ của kiểm tra**, không phải bắt buộc trong thuật toán factorize cơ bản.
+- One `(p,e)` pair per **distinct prime**; at most `O(log N)` pairs.
+- If only finding one factor or testing primality, auxiliary space is `O(1)`.
+- The Java code uses `ArrayList<Factor>` for output ⇒ **`O(k)`** output space, where `k` is the distinct prime count of `|n|`, `k≤log₂N`.
+- The `verify` helper uses `BigInteger` to reconstruct the product for testing; that is **validation memory**, not part of the core `factorize` algorithm.
 
-### Vì sao không nên thử một nguyên tố gần 2^63?
+### Why Not Trial-Divide a Prime Near `2^63`?
 
-`√(2^63−1)` xấp xỉ 3,04 tỷ. Nếu một số `long` gần giới hạn này là nguyên tố, trial division thử 2 rồi khoảng **1,5 tỷ số lẻ**. Đây là chi phí thực tế rất lớn; không nên tự tin gọi thuật toán là “nhanh” chỉ vì nó dùng O(√N).
+`√(2^63−1)` is roughly `3.04` billion. If a `long` near this limit is prime, trial division tests `2` and roughly **1.5 billion odd integers**. That practical cost is massive; never assume an algorithm is "fast" merely because it says `O(√N)`.
 
-Ngược lại, số `Long.MAX_VALUE` có nhiều ước nhỏ nên chương trình có thể rút hết các ước tương đối sớm. Một số **lớn** không nhất thiết khó như một **số lớn không có ước nhỏ**.
+Conversely, `Long.MAX_VALUE` itself has several small factors, so the algorithm finishes relatively quickly on it. A **large** number is not always as hard as a **large number with no small factors**.
 
-### So sánh với phương pháp khác
+### Comparison with Other Methods
 
-| Bối cảnh | Phương pháp thích hợp | Giới hạn/cân nhắc |
+| Context | Suitable method | Limits / trade-offs |
 | --- | --- | --- |
-| Một số vừa/nhỏ, cần đơn giản | Chia thử 2 rồi số lẻ | Ít mã, O(√N) xấu nhất |
-| Cần lọc ước nhanh hơn chút | Thử 2,3 rồi các dạng 6k±1 | Giảm ứng viên, vẫn O(√N) |
-| Nhiều số trong phạm vi 1..M | **Sàng ước nguyên tố nhỏ nhất SPF** | Tiền xử lý và bộ nhớ O(M), phân tích từng số nhanh |
-| Cần danh sách số nguyên tố để chia nhiều lần | Sàng Eratosthenes tới √N | Chỉ chia thử các số nguyên tố, có chi phí sàng |
-| Chỉ cần kiểm tra nguyên tố của số lớn | Miller–Rabin với cơ sở phù hợp | Bài toán primality khác bài factorization |
-| Phân tích hợp số lớn gần 64 bit với ước lớn | Pollard's rho kết hợp kiểm tra nguyên tố | Phức tạp hơn, thường tốt hơn chia thử cho semiprime lớn |
-| Số nguyên tùy ý vượt long | `BigInteger` và thuật toán phù hợp | Thử hết ước bằng BigInteger có thể cực chậm |
+| Single small/medium integer, simplicity | Trial division: `2` then odds | Compact code, `O(√N)` worst case |
+| Slightly faster candidate filtering | Check `2,3` then `6k±1` | Fewer candidates, still `O(√N)` |
+| Many integers in `1..M` | **SPF (smallest prime factor) sieve** | `O(M)` preprocessing and space, fast per-query factorization |
+| Prime list needed to divide many inputs | Sieve of Eratosthenes to `√N` | Tests primes only, pays sieve cost |
+| Only primality check for huge integer | Miller–Rabin with right bases | Primality is a different problem from factorization |
+| Factoring huge ~64-bit composites with large factors | Pollard's rho + primality test | More complex, much faster for large semiprimes |
+| Arbitrary integers beyond `long` | `BigInteger` + advanced algorithms | Trial division on `BigInteger` can be extremely slow |
 
-**6k±1 chỉ là bộ lọc ứng viên**, không có nghĩa mọi số dạng 6k±1 đều nguyên tố. Ví dụ 25=6·4+1 vẫn là hợp số.
+**`6k±1` is merely a candidate filter**, not a primality criterion: `25=6·4+1` is still composite.
 
-## 9. Tối ưu thêm nhưng không làm phức tạp bài toán
+## 9. Small Optimizations Without Overcomplicating
 
-### 9.1. Cập nhật giới hạn theo phần còn lại
+### 9.1. Tighten the Bound to Remaining `r`
 
-Luôn dùng `d <= remaining/d`, không cố định theo `n ban đầu`. Khi r đã bị rút bởi ước nhỏ, biên √r giảm và vòng kết thúc sớm hơn.
+Always check `d <= remaining/d`, never fix the bound to `original n`. Once `r` shrinks after small factors are removed, `√r` drops and the loop terminates sooner.
 
-### 9.2. Bỏ các số chẵn sau khi xử lý 2
+### 9.2. Skip Even Numbers After Removing `2`
 
-Điều này gần như giảm một nửa số ứng viên khi phần còn lại là nguyên tố lớn. Thuật toán vẫn chính xác vì không có ước chẵn nào cần xét sau khi đã chia hết 2.
+This roughly halves the candidates when the remaining factor is a large prime. Correctness holds because no even divisor can remain after dividing out all `2`s.
 
-### 9.3. Bỏ bội của 2 và 3
+### 9.3. Skip Multiples of `2` and `3`
 
-Sau khi rút hết 2 và 3, số nguyên tố p>3 phải có dạng `6k−1` hoặc `6k+1`. Có thể thử d=5,7,11,13,17,19,… thay vì mọi số lẻ. Không làm thay đổi cận O(√N) nhưng giảm phép kiểm tra.
+After extracting `2` and `3`, any prime `p>3` has the form `6k−1` or `6k+1`. You can test `d=5,7,11,13,17,19,…` instead of all odd integers. This leaves `O(√N)` unchanged asymptotically while reducing checks.
 
-**Lưu ý:** nếu bỏ sai một ứng viên hoặc đặt bước nhảy không đúng, có thể tạo bug khó phát hiện. Mã Java chính dùng **d+=2** để ưu tiên khả năng kiểm chứng.
+**Note:** messing up a candidate or step increment introduces subtle bugs. The main Java code uses **`d+=2`** to prioritize clarity and verifiability.
 
-### 9.4. Không cần sàng nguyên tố cho một số nhỏ
+### 9.4. Skip Sieving for a Single Small Input
 
-Chạy sàng toàn bộ tới √N chỉ để phân tích một số n tương đối nhỏ có thể tốn thêm công đoạn không cần thiết. Nhưng khi phân tích **rất nhiều số** cùng phạm vi, sàng SPF hoặc một danh sách prime dùng lại có thể đem lại lợi ích lớn.
+Running a full sieve up to `√N` just to factorize one small `n` adds unnecessary overhead. When factoring **many numbers** in the same range, SPF or a reusable prime list pays off.
 
-## 10. Những ứng dụng của phân tích thừa số
+## 10. Applications of Prime Factorization
 
-### 10.1. Đếm số ước dương
+### 10.1. Counting Positive Divisors
 
-Nếu `n=p₁^e₁···pₖ^eₖ`, mỗi ước dương chọn số mũ của pᵢ trong `0..eᵢ`, độc lập giữa các p. Do đó:
+If `n=p₁^e₁···pₖ^eₖ`, each positive divisor picks an exponent for `pᵢ` independently from `0..eᵢ`. Thus:
 
-`τ(n)=Πᵢ(eᵢ+1)` với n≥1.
+`τ(n)=Πᵢ(eᵢ+1)` for `n≥1`.
 
-Ví dụ:
+Example:
 
-`360 = 2³·3²·5¹` nên:
+`360 = 2³·3²·5¹` gives:
 
 `τ(360)=(3+1)(2+1)(1+1)=4·3·2=24`.
 
-Chương trình Java có hàm `positiveDivisorCount`, dùng `Math.multiplyExact` và **bỏ qua cặp dấu −1**. Với n=±1, kết quả là 1; với n=`Long.MIN_VALUE`, |n|=2^63 nên có **64 ước dương**.
+The Java program provides `positiveDivisorCount`, using `Math.multiplyExact` and **skipping the `−1` sign pair**. For `n=±1`, the result is `1`; for `n=Long.MIN_VALUE`, `|n|=2^63` has **64 positive divisors**.
 
-**Chú ý:** đây là số ước dương của |n|. Nếu bài hỏi toàn bộ ước nguyên âm và dương của n≠0, số lượng theo quy ước thông thường bằng `2τ(|n|)`.
+**Note:** this counts positive divisors of `|n|`. If a problem asks for all positive and negative integer divisors of `n≠0`, the standard count is `2τ(|n|)`.
 
-### 10.2. Tổng các ước dương
+### 10.2. Sum of Positive Divisors
 
-Với n≥1:
+For `n≥1`:
 
 `σ(n)=Πᵢ (1+pᵢ+...+pᵢ^{eᵢ})`.
 
-Ví dụ:
+Example:
 
 `σ(360)=(1+2+4+8)(1+3+9)(1+5)=15·13·6=1170`.
 
-Công thức hình học tương đương:
+Equivalent geometric series formula:
 
 `1+p+...+p^e=(p^{e+1}−1)/(p−1)`.
 
-Khi triển khai cho n lớn, sản phẩm và `p^{e+1}` có thể vượt `long`; dùng `BigInteger` nếu yêu cầu tính chính xác ngoài phạm vi kiểu nguyên gốc.
+For large `n`, the product and `p^{e+1}` can overflow `long`; use `BigInteger` when exact results exceed native integer width.
 
-### 10.3. Hàm Euler phi
+### 10.3. Euler's Totient Function
 
-Với n≥1:
+For `n≥1`:
 
 `φ(n)=n Π_{p|n}(1−1/p)`,
 
-trong đó tích trên các **số nguyên tố phân biệt**. Với 360:
+where the product runs over **distinct primes**. For `360`:
 
 `φ(360)=360·(1−1/2)·(1−1/3)·(1−1/5)=96`.
 
-Khi tính bằng số nguyên, dùng `φ = φ / p * (p−1)` cho từng thừa số nguyên tố phân biệt, với lưu ý chia đúng thứ tự để tránh sai do chia nguyên và kiểm soát tràn khi nhân.
+In integer arithmetic, compute `φ = φ / p * (p−1)` for each distinct prime factor, dividing before multiplying to keep exactness while watching multiplication overflow.
 
-### 10.4. GCD/LCM từ số mũ
+### 10.4. GCD / LCM from Exponents
 
-Nếu:
+If:
 
 `a=Πp^{α_p}`, `b=Πp^{β_p}`,
 
-thì:
+then:
 
 `gcd(a,b)=Πp^{min(α_p,β_p)}`,
 
 `lcm(a,b)=Πp^{max(α_p,β_p)}`.
 
-Phân tích thừa số hữu ích khi đã có kết quả cho nhiều phép tính tiếp theo; nhưng nếu **chỉ cần gcd** của hai số, thuật toán Euclid thường đơn giản và nhanh hơn.
+Factorization helps when results are reused across many operations; if **only `gcd`** of two numbers is needed, Euclid's algorithm is simpler and faster.
 
-### 10.5. Kiểm tra số chính phương và lũy thừa
+### 10.5. Checking Perfect Squares and `k`-th Powers
 
-Một số nguyên dương là **chính phương** khi và chỉ khi mọi số mũ trong phân tích nguyên tố đều **chẵn**. Ví dụ `36=2²·3²` là chính phương, còn `72=2³·3²` không phải.
+A positive integer is a **perfect square** if and only if every exponent in its prime factorization is **even**. For example, `36=2²·3²` is a square, whereas `72=2³·3²` is not.
 
-Tương tự, để n≥2 là lũy thừa bậc k của một số nguyên dương, mọi số mũ nguyên tố của n phải chia hết cho k. Đây là một ứng dụng trực tiếp của tính duy nhất phân tích nguyên tố.
+Similarly, `n≥2` is a `k`-th power of a positive integer iff every prime exponent is divisible by `k`. This is a direct consequence of unique prime factorization.
 
-## 11. Java 17+: chương trình đầy đủ, an toàn với số nguyên có dấu
+## 11. Java 17+: Complete Program, Safe with Signed Integers
 
-Chương trình dưới đây:
+The program below:
 
-- Nhận `long` khác 0, kể cả số âm và hai cực trị `Long.MIN_VALUE`, `Long.MAX_VALUE`.
-- Trả `List<Factor>`, mỗi Factor có `prime` và `exponent`.
-- Tách dấu `−1` (không coi đó là prime), xử lý `Long.MIN_VALUE` mà không gọi `Math.abs`.
-- Chia 2 trước, chỉ thử các số lẻ sau đó.
-- Dừng theo `d <= remaining/d` để không nhân `d*d` có thể tràn.
-- Gộp các lần chia hết liên tiếp thành **số mũ**.
-- Tính `positiveDivisorCount` theo tích `(e+1)`.
-- Có hàm `verify` tái tạo tích bằng `BigInteger` và kiểm tra tính nguyên tố của từng thừa số để phát hiện lỗi.
-- Dùng `slowFactorize` thử **từng số từ 2 đến phần còn lại** làm oracle độc lập trên miền nhỏ, và chạy **500 trường hợp ngẫu nhiên** cùng bộ ví dụ xác định.
+- Accepts any nonzero `long`, including negatives and both extremes `Long.MIN_VALUE`, `Long.MAX_VALUE`.
+- Returns `List<Factor>`, each `Factor` holding `prime` and `exponent`.
+- Separates sign `−1` (never treating it as prime), handling `Long.MIN_VALUE` without `Math.abs`.
+- Extracts `2` first, then tests odd divisors only.
+- Stops via `d <= remaining/d` to avoid overflowing `d*d`.
+- Groups repeated divisions into **exponents**.
+- Computes `positiveDivisorCount` as the product of `(e+1)`.
+- Includes `verify` to reconstruct the product with `BigInteger` and check primality of each factor.
+- Uses `slowFactorize` testing **every integer from `2` to `remaining`** as an independent oracle on small inputs, running **500 random cases** alongside deterministic examples.
 
-**Lưu tệp: `TrialDivisionFactorizationDemo.java`**
+**Save as: `TrialDivisionFactorizationDemo.java`**
 
 ~~~java
 import java.math.BigInteger;
@@ -627,16 +627,16 @@ public class TrialDivisionFactorizationDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
-Dùng **JDK 17 trở lên**; lưu mã nguồn theo UTF-8:
+Requires **JDK 17 or later**; save source as UTF-8:
 
 ~~~bash
 javac -encoding UTF-8 TrialDivisionFactorizationDemo.java
 java TrialDivisionFactorizationDemo
 ~~~
 
-**Đầu ra dự kiến chính xác:**
+**Exact expected output:**
 
 ~~~text
 1 = 1; divisors=1
@@ -657,221 +657,221 @@ zero=rejected
 randomCheck=PASS (500 values)
 ~~~
 
-### Giải thích chi tiết đầu ra
+### Detailed Output Explanation
 
-**1 và −1:** không có thừa số nguyên tố dương; 1 được biểu diễn bằng tích rỗng, −1 chỉ có cặp dấu.
+**`1` and `−1`:** no positive prime factors; `1` is represented by the empty product, `−1` only has the sign pair.
 
-**2, 12, 360:** kiểm tra khả năng rút lũy thừa của 2, kết hợp nhiều số nguyên tố và số mũ; 360 có đúng 24 ước dương.
+**`2, 12, 360`:** tests extracting powers of `2`, combining multiple primes and exponents; `360` has exactly `24` positive divisors.
 
-**97, 999983, 1000000007:** nguyên tố; sau khi thử ước tới căn của phần còn lại mà không chia được, thuật toán ghi nguyên phần còn lại với số mũ 1.
+**`97, 999983, 1000000007`:** primes; after testing divisors up to the square root of the remaining value with no match, the algorithm records the remaining value with exponent `1`.
 
-**−360:** dấu âm đứng riêng và **không** làm thay đổi số ước dương của |n|.
+**`−360`:** negative sign sits separately and **does not** alter the positive divisor count of `|n|`.
 
-**49 và 999966000289:** số chính phương của một nguyên tố, thuật toán gộp hai lần xuất hiện thành `p²`, không lưu hai cặp trùng `(p,1)`.
+**`49` and `999966000289`:** squares of primes; the algorithm merges both occurrences into `p²` rather than emitting two duplicate `(p,1)` pairs.
 
-**1000000000000:** `10^12=2^12·5^12`, nên số ước dương bằng `13·13=169`.
+**`1000000000000`:** `10^12=2^12·5^12`, so positive divisor count is `13·13=169`.
 
-**Long.MAX_VALUE:** thuật toán không cần gọi căn số thực; kết quả là `7²·73·127·337·92737·649657`, với số ước dương `3·2^5=96`.
+**`Long.MAX_VALUE`:** requires no floating-point square root; result is `7²·73·127·337·92737·649657`, with positive divisor count `3·2^5=96`.
 
-**Long.MIN_VALUE:** xử lý riêng `−2^63`, tránh `Math.abs` tràn; số ước dương của `2^63` là 64.
+**`Long.MIN_VALUE`:** handled explicitly as `−2^63`, avoiding `Math.abs` overflow; `2^63` has `64` positive divisors.
 
-**zero:** n=0 được từ chối có chủ đích; không được coi là số có một phân tích thừa số hữu hạn.
+**`zero`:** `n=0` is deliberately rejected; never treated as having a finite prime factorization.
 
-**randomCheck:** sinh **500 giá trị khác 0** trong khoảng [−100000,100000], thay mẫu 0 bằng 1. Kết quả của phiên bản tối ưu được so với `slowFactorize` (thử toàn bộ d từ 2 tới phần còn lại) và được kiểm tra thêm bằng `BigInteger`: tích các thừa số tái tạo giá trị gốc, mỗi thừa số dương là nguyên tố, thứ tự tăng đúng, dấu âm đúng. Dòng PASS chỉ được in khi tất cả test đều vượt qua.
+**`randomCheck`:** generates **500 nonzero values** in `[−100000,100000]`, replacing `0` with `1`. Output from the optimized algorithm is compared against `slowFactorize` (testing every `d` from `2` to `remaining`) and further verified with `BigInteger`: the product reconstructs the original integer, each positive factor is prime, order is ascending, and sign matches. `PASS` is printed only when all tests succeed.
 
-## 12. Hiểu vì sao oracle kiểm thử là độc lập
+## 12. Why the Test Oracle Is Independent
 
-Một cách dễ sai là viết hai hàm “fast” và “reference” nhưng cùng sao chép điều kiện chia thử tới √n. Nếu cả hai cùng nhầm điều kiện dừng, chương trình vẫn có thể báo PASS giả.
+A common trap is writing both "fast" and "reference" functions by copying the same `√n` loop condition. If both share an off-by-one stopping bug, tests can falsely report `PASS`.
 
-Trong demo:
+In the demo:
 
-- **Fast:** rút hết 2, sau đó chỉ kiểm tra số lẻ với điều kiện `d<=remaining/d`.
-- **Slow oracle:** thử **từng d liên tiếp từ 2 tới remaining**, không dùng cận căn và không bỏ số chẵn.
-- **Product validation:** dùng `BigInteger` tính lại `Π p^e`, không tin vào phép chia của thuật toán fast.
-- **Prime validation:** dùng `isPrimeSlow` độc lập với danh sách đã tìm, thử mọi d từ 2 tới căn nguyên bằng điều kiện an toàn.
-- **Output validation:** `List<Factor>.equals` so cả thừa số và số mũ, nên phát hiện cả trường hợp đúng tích nhưng số mũ hoặc thứ tự sai.
+- **Fast:** divides out `2`, then tests odd divisors using `d<=remaining/d`.
+- **Slow oracle:** tests **every consecutive `d` from `2` to `remaining`**, without square-root bounds or skipping evens.
+- **Product validation:** recomputes `Π p^e` via `BigInteger`, independent of the fast divisions.
+- **Prime validation:** uses `isPrimeSlow` independently of the factor list, checking every `d` up to integer square root safely.
+- **Output validation:** `List<Factor>.equals` compares both primes and exponents, catching errors where the product matches yet exponents or order are wrong.
 
-Đây là các hướng kiểm chứng **tách rời** đủ mạnh để phát hiện nhiều lỗi thông dụng, dù không thay thế chứng minh toán học cho mọi input `long`.
+These **decoupled** checks catch most common bugs, though finite testing does not replace mathematical proof for all `long` inputs.
 
-**Lưu ý phạm vi:** `slowFactorize` chỉ dùng được cho |n|≤100000 để tránh chạy quá lâu; nó không nên được gọi cho n cực lớn hay số nguyên tố gần `Long.MAX_VALUE`. Hàm `verify` có bước kiểm tra nguyên tố thử ước, nên cũng là mã **demo/validation**, không phải một bước bắt buộc cho thuật toán phân tích nhanh trong production.
+**Scope note:** `slowFactorize` is usable only for `|n|≤100000` to avoid long runtimes; never call it on huge `n` or primes near `Long.MAX_VALUE`. `verify` also runs trial division to confirm primality, so it belongs to **demo/validation** code rather than production fast-factorization hot paths.
 
-## 13. Những ví dụ phản chứng về tối ưu và độ phức tạp
+## 13. Counterexamples on Optimization and Complexity
 
-### 13.1. Chỉ chia một lần mỗi ước
+### 13.1. Dividing Only Once per Divisor
 
 ~~~text
 n = 72 = 2^3 * 3^2
-Sai: lấy 2 một lần -> n=36, tăng d -> bỏ qua 2 còn lại
-Đúng: while n%2==0 -> 72->36->18->9; exponent(2)=3
-Tiếp: 9->3->1; exponent(3)=2
+Wrong: divide 2 once -> n=36, increment d -> misses remaining 2s
+Right: while n%2==0 -> 72->36->18->9; exponent(2)=3
+Next:  9->3->1; exponent(3)=2
 ~~~
 
-Nếu dùng `if` thay `while`, có thể sinh danh sách không đầy đủ hoặc đưa phần còn lại hợp số vào đáp án.
+Using `if` instead of `while` leaves an incomplete factorization or emits composite remainders.
 
-### 13.2. Không thử ước lớn hơn căn sau khi r thay đổi
+### 13.2. Not Testing Divisors Above the Square Root After `r` Shrinks
 
 ~~~text
 n=21
-d=2: không chia hết
-d=3: chia hết 21/3=7
-Sau đó d=5, nhưng 5>7/5, dừng
-Phần còn lại 7>1 -> ghi (7,1)
+d=2: not divisible
+d=3: divides 21/3=7
+Next d=5, but 5>7/5, stop
+Remaining 7>1 -> record (7,1)
 ~~~
 
-Không cần thử d=7, vì sau khi loại mọi ước ≤√7, phần còn lại 7 chắc chắn là nguyên tố.
+There is no need to test `d=7`, because once all divisors `≤√7` are eliminated, the remaining `7` is guaranteed prime.
 
-### 13.3. Phân tích một nguyên tố lớn có thể rất chậm
+### 13.3. Factoring a Large Prime Can Be Very Slow
 
-Với một nguyên tố N≈10^12, số ứng viên lẻ dưới √N có thể xấp xỉ **500.000**. Với một nguyên tố cỡ 10^18, có thể lên tới **hàng trăm triệu ứng viên hoặc hơn**. Điều này giải thích vì sao trial division thích hợp cho cơ sở thuật toán và số nhỏ/vừa, nhưng không phải một giải pháp mặc định để phân tích mọi số nguyên 64 bit trong điều kiện thời gian chặt.
+For a prime `N≈10^12`, there are roughly **500,000** odd candidates below `√N`. For a prime around `10^18`, there can be **hundreds of millions of candidates or more**. This explains why trial division is great for fundamentals and small/medium inputs, but is not a default solution for arbitrary 64-bit factorization under tight time limits.
 
-### 13.4. Một số lớn có thể dễ phân tích
+### 13.4. A Large Number Can Still Be Easy to Factor
 
-`N=10^12=2^12·5^12`: chỉ cần rút 2 liên tục, sau đó rút 5 liên tục, phần còn lại thành 1. Mặc dù N có 13 chữ số, thuật toán rất nhanh vì có các ước nhỏ lặp lại nhiều lần.
+`N=10^12=2^12·5^12`: simply divide out `2` repeatedly, then `5` repeatedly, leaving `1`. Although `N` has 13 digits, trial division finishes rapidly because it has small repeated factors.
 
-**Kết luận:** độ khó không chỉ phụ thuộc **số chữ số của N**, mà phụ thuộc **kích thước và phân bố các ước nguyên tố**.
+**Conclusion:** difficulty depends not only on **the digit count of `N`**, but on **the size and distribution of its prime factors**.
 
-## 14. Các lỗi thường gặp
+## 14. Common Pitfalls
 
-1. Coi 1 là nguyên tố và thêm `(1,1)` vào kết quả.
-2. Cho n=0 trả danh sách rỗng mà không xác định ngữ nghĩa.
-3. Không xử lý n âm nhưng vẫn tính modulo/chia như số dương.
-4. Dùng `Math.abs(Long.MIN_VALUE)` và nghĩ đã nhận số dương.
-5. Dùng `int` cho giá trị đầu vào có thể vượt 2,1 tỷ.
-6. Dùng `d*d<=n` trên `long` mà bỏ qua tràn số.
-7. Dùng `Math.sqrt` như biên quyết định tuyệt đối mà không kiểm tra sai số gần giới hạn.
-8. Thử từ d=2 tới n thay vì d≤√n, làm số nguyên tố lớn chạy quá lâu.
-9. Luôn dùng √N ban đầu dù phần còn lại đã giảm mạnh.
-10. Chỉ chia mỗi ước một lần bằng `if` thay vì `while`.
-11. Không gộp lặp vào số mũ, khiến danh sách cặp có nhiều `(p,1)` trùng nhau.
-12. Quên thêm phần còn lại `r>1` sau vòng lặp.
-13. Thêm r=1 thành một thừa số nguyên tố.
-14. Cho rằng “chỉ thử số lẻ” được phép bỏ thử 2 ngay cả khi n chẵn.
-15. Chạy d+=2 từ d=2, vô tình thử toàn số chẵn và bỏ mọi số lẻ.
-16. Tin rằng một ước hợp số như 9 được ghi thành nguyên tố khi các ước nhỏ hơn đã rút hết.
-17. Chỉ dùng `d<n/d` thay vì `d<=n/d` và bỏ sót ước bằng căn với số chính phương.
-18. Dùng so sánh d≤n/d khi d=0 hoặc r âm, trái điều kiện áp dụng.
-19. Không xem số nguyên tố lớn là trường hợp xấu của trial division.
-20. Coi O(√N) là nhanh cho mọi số N gần 2^63.
-21. Ghi −1 là “số nguyên tố” thay vì đơn vị dấu.
-22. Tính số ước bằng tổng số mũ thay vì tích `(e+1)`.
-23. Quên bỏ thừa số dấu −1 khi tính số ước dương.
-24. Đếm số ước của 1 thành 0 thay vì 1.
-25. Tính tổng ước hoặc lũy thừa bằng `long` khi kết quả có thể tràn.
-26. Đếm thử một số lớn bằng oracle vét cạn O(n) trong hệ thống production.
-27. Không đối chiếu tích nguyên tố với giá trị đầu vào sau khi phân tích.
-28. Không xác minh từng thừa số được trả là nguyên tố khi xây bộ kiểm thử.
-29. Nhầm “số thừa số phân biệt” với “tổng số thừa số tính cả lặp”.
-30. Bỏ qua số chính phương `p²` trong test, khiến sai điều kiện dừng ít bị phát hiện.
-31. Không thử `n=1`, `n=−1`, `n=0`, `Long.MIN_VALUE`, `Long.MAX_VALUE`.
-32. Giả định phân tích thừa số lớn luôn là kiểm tra nguyên tố nhanh.
-33. Xóa phần tử lặp mà không giữ số mũ.
-34. Lưu kết quả dưới dạng ký tự hoặc `double` làm mất tính chính xác của phép chia.
-35. Quên rằng sàng SPF có tiền xử lý và bộ nhớ, không miễn phí cho một truy vấn.
-36. Chỉ kiểm tra ví dụ n=12 hoặc n=360 mà bỏ qua nguyên tố lớn và số lẻ chính phương.
-37. Dùng một biến d không tăng sau khi r không còn chia hết d, dẫn tới vòng lặp vô hạn.
-38. Gộp không đúng thừa số âm và làm kết quả tích có dấu sai.
-39. Dùng điều kiện `d<=original/d` nhưng liên tục chia r: không làm sai tính đúng, nhưng mất tối ưu dừng sớm theo r.
-40. Suy ra “mọi số dạng 6k±1 đều là nguyên tố”, dù 25, 35, 49 là phản ví dụ.
+1. Treating `1` as prime and appending `(1,1)`.
+2. Returning an empty list for `n=0` without defining semantics.
+3. Ignoring negative `n` and running modulo/division as if positive.
+4. Calling `Math.abs(Long.MIN_VALUE)` and assuming a positive value was returned.
+5. Using `int` for inputs that can exceed `2.1` billion.
+6. Writing `d*d<=n` on `long`, ignoring overflow.
+7. Relying on `Math.sqrt` as an exact boundary check without rounding verification.
+8. Testing `d=2` to `n` instead of `d≤√n`, making large primes crawl.
+9. Keeping `√N` fixed to the initial input even after `r` shrinks.
+10. Dividing once per divisor with `if` instead of `while`.
+11. Not grouping repeated factors into exponents, emitting duplicate `(p,1)` pairs.
+12. Forgetting to append `r>1` after the loop ends.
+13. Appending `r=1` as a prime factor.
+14. Misreading "only test odd divisors" as permission to skip `2` on even inputs.
+15. Running `d+=2` starting from `d=2`, testing only evens and missing all odds.
+16. Thinking a composite divisor like `9` could slip in as prime after smaller factors were removed.
+17. Writing `d<n/d` instead of `d<=n/d`, missing the square-root divisor of a perfect square.
+18. Using `d≤n/d` when `d=0` or `r` is negative, violating preconditions.
+19. Failing to recognize large primes as the worst case of trial division.
+20. Calling `O(√N)` fast for arbitrary `N` near `2^63`.
+21. Labeling `−1` a "prime" rather than a sign unit.
+22. Summing exponents instead of multiplying `(e+1)` for divisor count.
+23. Forgetting to skip the `−1` pair when counting positive divisors.
+24. Counting the divisors of `1` as `0` instead of `1`.
+25. Computing divisor sum or powers in `long` when results can overflow.
+26. Running an `O(n)` brute-force oracle on large inputs in production.
+27. Not verifying that the product of factors equals the original input.
+28. Not verifying that every emitted factor is genuinely prime in tests.
+29. Confusing "distinct prime factors" with "total prime factors with multiplicity."
+30. Omitting prime squares `p²` in tests, letting stopping-condition bugs hide.
+31. Skipping `n=1`, `n=−1`, `n=0`, `Long.MIN_VALUE`, `Long.MAX_VALUE`.
+32. Assuming large-integer factorization is always a fast primality test.
+33. Deduplicating prime factors while discarding exponents.
+34. Storing results as characters or `double`, losing integer division exactness.
+35. Forgetting that an SPF sieve has preprocessing and memory costs, not free for a single query.
+36. Testing only `n=12` or `n=360`, skipping large primes and odd squares.
+37. Failing to increment `d` when `r` is not divisible by `d`, causing an infinite loop.
+38. Mishandling negative sign factors, flipping the reconstructed product's sign.
+39. Using `d<=original/d` while dividing `r`: preserves correctness, yet forfeits early termination as `r` shrinks.
+40. Inferring "every `6k±1` is prime," overlooking counterexamples like `25, 35, 49`.
 
-## 15. Bài tập có lời giải
+## 15. Exercises with Answers
 
-**Bài 1.** Phân tích 12. **Đáp án:** `12=2²·3`.
+**Exercise 1.** Factorize `12`. **Answer:** `12=2²·3`.
 
-**Bài 2.** Phân tích 18. **Đáp án:** `18=2·3²`.
+**Exercise 2.** Factorize `18`. **Answer:** `18=2·3²`.
 
-**Bài 3.** Phân tích 36. **Đáp án:** `36=2²·3²`.
+**Exercise 3.** Factorize `36`. **Answer:** `36=2²·3²`.
 
-**Bài 4.** Phân tích 72. **Đáp án:** `72=2³·3²`.
+**Exercise 4.** Factorize `72`. **Answer:** `72=2³·3²`.
 
-**Bài 5.** Phân tích 360. **Đáp án:** `360=2³·3²·5`.
+**Exercise 5.** Factorize `360`. **Answer:** `360=2³·3²·5`.
 
-**Bài 6.** Phân tích 1000. **Đáp án:** `1000=2³·5³`.
+**Exercise 6.** Factorize `1000`. **Answer:** `1000=2³·5³`.
 
-**Bài 7.** Phân tích 97. **Đáp án:** `97` là nguyên tố, kết quả `97¹`.
+**Exercise 7.** Factorize `97`. **Answer:** `97` is prime, result `97¹`.
 
-**Bài 8.** Phân tích 49. **Đáp án:** `49=7²`. Phải thử d=7 tại đúng biên căn.
+**Exercise 8.** Factorize `49`. **Answer:** `49=7²`. Must test `d=7` right at the square-root boundary.
 
-**Bài 9.** Phân tích 121. **Đáp án:** `121=11²`.
+**Exercise 9.** Factorize `121`. **Answer:** `121=11²`.
 
-**Bài 10.** Phân tích 2^10. **Đáp án:** chỉ có `(2,10)`.
+**Exercise 10.** Factorize `2^10`. **Answer:** only `(2,10)`.
 
-**Bài 11.** Phân tích −360. **Đáp án:** `−1·2³·3²·5`; −1 không phải nguyên tố.
+**Exercise 11.** Factorize `−360`. **Answer:** `−1·2³·3²·5`; `−1` is not prime.
 
-**Bài 12.** Phân tích 1. **Đáp án:** tích rỗng, in `1`; số ước dương là 1.
+**Exercise 12.** Factorize `1`. **Answer:** empty product, prints `1`; positive divisor count is `1`.
 
-**Bài 13.** N=0 có một phân tích nguyên tố hữu hạn chuẩn không? **Đáp án:** không; trong bài n=0 bị từ chối.
+**Exercise 13.** Does `N=0` have a standard finite prime factorization? **Answer:** no; `n=0` is rejected in this lesson.
 
-**Bài 14.** Vì sao mọi hợp số N đều có ước không vượt √N? **Đáp án:** nếu N=a·b với 1<a≤b, thì a²≤N.
+**Exercise 14.** Why does every composite `N` have a divisor `≤√N`? **Answer:** if `N=a·b` with `1<a≤b`, then `a²≤N`.
 
-**Bài 15.** Vì sao sau khi rút hết 2 chỉ thử các số lẻ? **Đáp án:** phần còn lại không còn chia hết cho 2; mọi thừa số nguyên tố tiếp theo đều lẻ.
+**Exercise 15.** After dividing out all `2`s, why test only odd numbers? **Answer:** the remainder is no longer divisible by `2`, so any remaining prime factors must be odd.
 
-**Bài 16.** Vì sao phải chia lặp lại một ước? **Đáp án:** để lấy đủ số mũ, chẳng hạn 8=2³.
+**Exercise 16.** Why divide by each divisor repeatedly? **Answer:** to extract its full exponent, e.g., `8=2³`.
 
-**Bài 17.** Khi d>remaining/d và remaining>1, kết luận gì? **Đáp án:** phần còn lại là nguyên tố.
+**Exercise 17.** When `d>remaining/d` and `remaining>1`, what can we conclude? **Answer:** the remaining value is prime.
 
-**Bài 18.** Nếu còn r=1 sau khi chia, có thêm (1,1) không? **Đáp án:** không; 1 không phải nguyên tố.
+**Exercise 18.** If `r=1` remains after division, do we append `(1,1)`? **Answer:** no; `1` is not prime.
 
-**Bài 19.** Với N=360, số nguyên tố phân biệt là bao nhiêu? **Đáp án:** 3 (2,3,5).
+**Exercise 19.** For `N=360`, how many distinct primes are there? **Answer:** `3` (`2,3,5`).
 
-**Bài 20.** Với N=360, tổng số thừa số nguyên tố tính lặp? **Đáp án:** 3+2+1=6.
+**Exercise 20.** For `N=360`, how many total prime factors counting multiplicity? **Answer:** `3+2+1=6`.
 
-**Bài 21.** Với N=360, số ước dương? **Đáp án:** `(3+1)(2+1)(1+1)=24`.
+**Exercise 21.** For `N=360`, how many positive divisors? **Answer:** `(3+1)(2+1)(1+1)=24`.
 
-**Bài 22.** Với N=360, tổng các ước dương? **Đáp án:** 1170.
+**Exercise 22.** For `N=360`, what is the sum of positive divisors? **Answer:** `1170`.
 
-**Bài 23.** Với N=360, φ(N)? **Đáp án:** 96.
+**Exercise 23.** For `N=360`, what is `φ(N)`? **Answer:** `96`.
 
-**Bài 24.** Với N=10^12, phân tích nguyên tố và số ước dương? **Đáp án:** `2¹²·5¹²`, `(12+1)^2=169`.
+**Exercise 24.** For `N=10^12`, what is the prime factorization and positive divisor count? **Answer:** `2¹²·5¹²`, `(12+1)^2=169`.
 
-**Bài 25.** `Long.MIN_VALUE` bằng −2^63, phân tích thế nào? **Đáp án:** `−1·2^63`.
+**Exercise 25.** `Long.MIN_VALUE` equals `−2^63`; how is it factored? **Answer:** `−1·2^63`.
 
-**Bài 26.** Vì sao `Math.abs(Long.MIN_VALUE)` sai cho việc lấy trị tuyệt đối dương? **Đáp án:** +2^63 không biểu diễn được trong long có dấu.
+**Exercise 26.** Why does `Math.abs(Long.MIN_VALUE)` fail to produce a positive magnitude? **Answer:** `+2^63` is not representable in signed `long`.
 
-**Bài 27.** Vì sao `d*d<=n` có thể nguy hiểm trên long? **Đáp án:** d*d có thể tràn số và biến điều kiện dừng thành sai.
+**Exercise 27.** Why can `d*d<=n` be dangerous in `long`? **Answer:** `d*d` can overflow and corrupt the loop stopping condition.
 
-**Bài 28.** Viết điều kiện dừng tránh tràn khi n,d>0. **Đáp án:** `d<=n/d`.
+**Exercise 28.** Write the overflow-safe stopping condition when `n,d>0`. **Answer:** `d<=n/d`.
 
-**Bài 29.** Trial division tốt nhất để phân tích một nguyên tố gần 2^63 có nên dùng production không? **Đáp án:** thường không; vòng thử có thể phải duyệt cực nhiều ứng viên tới căn.
+**Exercise 29.** Should basic trial division be used in production to factor primes near `2^63`? **Answer:** usually no; the loop would have to check huge numbers of candidates up to the square root.
 
-**Bài 30.** Một số `n=p^e` có bao nhiêu ước dương? **Đáp án:** `e+1`.
+**Exercise 30.** How many positive divisors does `n=p^e` have? **Answer:** `e+1`.
 
-**Bài 31.** Dấu hiệu từ phân tích nguyên tố để nhận biết chính phương? **Đáp án:** mọi số mũ đều chẵn.
+**Exercise 31.** How can you recognize a perfect square from prime factorization? **Answer:** every prime exponent is even.
 
-**Bài 32.** Với N=72, có phải chính phương không? **Đáp án:** không vì số mũ của 2 là 3 lẻ.
+**Exercise 32.** Is `N=72` a perfect square? **Answer:** no, because the exponent of `2` is `3`, which is odd.
 
-**Bài 33.** Nếu cần gcd(a,b) duy nhất, có nên bắt buộc phân tích a,b? **Đáp án:** không; thuật toán Euclid thường nhanh và đơn giản hơn.
+**Exercise 33.** If only `gcd(a,b)` is needed, should you factorize `a,b`? **Answer:** no; Euclid's algorithm is usually much faster and simpler.
 
-**Bài 34.** Khi phải phân tích mọi số tới M, tiền xử lý nào hữu ích? **Đáp án:** sàng **smallest prime factor (SPF)**.
+**Exercise 34.** When factoring every integer up to `M`, what preprocessing helps? **Answer:** a **smallest prime factor (SPF)** sieve.
 
-**Bài 35.** Tại sao 25 có dạng 6k+1 mà không phải nguyên tố? **Đáp án:** 25=5²; dạng 6k±1 chỉ là điều kiện cần cho nguyên tố >3.
+**Exercise 35.** Why is `25` of the form `6k+1` yet not prime? **Answer:** `25=5²`; `6k±1` is only a necessary condition for primes `>3`.
 
-**Bài 36.** Vì sao test nên dùng oracle thử hết d trên các n nhỏ? **Đáp án:** phương pháp độc lập khác tiêu chí dừng/nhảy số lẻ, giúp bắt lỗi của bản tối ưu.
+**Exercise 36.** Why should tests use an oracle trying all `d` on small `n`? **Answer:** an independent method without square-root stopping or odd-skipping catches bugs in the optimized code.
 
-## 16. Checklist giải bài chia thử
+## 16. Trial Division Checklist
 
-1. Đã xác định n thuộc **số nguyên dương** hay cho phép cả số âm?
-2. Đã quy ước rõ **0 không có phân tích nguyên tố hữu hạn**?
-3. Đã xác nhận **1 không phải nguyên tố** và dùng tích rỗng đúng?
-4. Với số âm, đã biểu diễn dấu `−1` riêng và không đếm nó là nguyên tố?
-5. Với `Long.MIN_VALUE`, đã tránh `Math.abs` hoặc `-n` trực tiếp?
-6. Đã dùng `long`/`BigInteger` tương ứng với phạm vi đầu vào?
-7. Đã chia hết **toàn bộ số mũ của 2** trước khi thử số lẻ?
-8. Đã tăng d theo **2** khi thử `3,5,7,…`?
-9. Đã dùng vòng `while` để rút hết một ước, thay vì chia một lần?
-10. Đã lưu đúng cặp `(p,e)` với e≥1, không tạo hai cặp cho cùng p?
-11. Đã cập nhật **remaining** sau mỗi phép chia?
-12. Đã kiểm tra `d <= remaining/d` thay vì `d*d<=remaining` có thể tràn?
-13. Đã ghi **remaining>1** làm nguyên tố cuối?
-14. Có bỏ hoàn toàn **remaining=1** ở cuối?
-15. Có giữ các nguyên tố trong kết quả theo thứ tự tăng dần?
-16. Đã thử n nguyên tố, n là chính phương, n là lũy thừa của 2?
-17. Đã thử n=1, −1, 0, Long.MIN_VALUE và Long.MAX_VALUE?
-18. Đã xác minh tích các thừa số bằng input ban đầu?
-19. Đã kiểm tra từng thừa số dương trả về thực sự là nguyên tố?
-20. Nếu cần số ước dương, đã tính `Π(e+1)` và bỏ qua dấu âm?
-21. Đã đánh giá trường hợp xấu **O(√N)** thay vì suy đoán từ số chữ số?
-22. Nếu đầu vào nhiều hoặc n rất lớn, đã cân nhắc SPF/sàng/Miller–Rabin/Pollard rho phù hợp?
-23. Đã phân biệt độ phức tạp của **thuật toán factorize** với mã kiểm thử `verify`/oracle?
-24. Đã dùng kết quả phân tích đúng định dạng mà đề yêu cầu: danh sách nguyên tố, cặp số mũ hay tích in ra?
+1. Did you clarify whether `n` must be **positive** or negatives are allowed?
+2. Did you establish that **`0` has no finite prime factorization**?
+3. Did you confirm **`1` is not prime** and handle the empty product properly?
+4. For negative inputs, did you represent sign `−1` separately without counting it as prime?
+5. For `Long.MIN_VALUE`, did you avoid calling `Math.abs` or `-n` directly?
+6. Did you pick `long` or `BigInteger` matching the input domain?
+7. Did you divide out **all powers of `2`** before trying odd divisors?
+8. Did you increment `d` by **`2`** when checking `3,5,7,…`?
+9. Did you use a `while` loop to extract the full exponent rather than dividing once?
+10. Did you store `(p,e)` pairs with `e≥1`, never creating duplicate pairs for the same `p`?
+11. Did you update **`remaining`** after every division?
+12. Did you check `d <= remaining/d` instead of overflow-prone `d*d<=remaining`?
+13. Did you record **`remaining>1`** as the final prime factor?
+14. Did you omit **`remaining=1`** at the end?
+15. Are prime factors kept in ascending order?
+16. Did you test primes, perfect squares, and powers of `2`?
+17. Did you test `n=1, −1, 0, Long.MIN_VALUE`, and `Long.MAX_VALUE`?
+18. Did you verify that the product of factors equals the original input?
+19. Did you verify that every returned positive factor is genuinely prime?
+20. If counting positive divisors, did you compute `Π(e+1)` while ignoring the negative sign?
+21. Did you account for worst-case **`O(√N)`** instead of guessing from digit count?
+22. For many queries or huge `n`, did you consider SPF, sieves, Miller–Rabin, or Pollard rho?
+23. Did you separate the complexity of **`factorize`** from validation/`verify` test code?
+24. Did you return the exact format requested: prime list, exponent pairs, or formatted product?
 
-**Ghi nhớ:** chia thử thành công nhờ một lập luận ngắn nhưng rất mạnh: **mỗi hợp số đều có ước không vượt căn bậc hai**. Khi rút hết thừa số 2 rồi thử các số lẻ tới `d>remaining/d`, mọi phần còn lại lớn hơn 1 chắc chắn là nguyên tố. Độ đúng dựa vào **chia hết số mũ, cập nhật phần còn lại và bất biến tích**, còn độ an toàn Java phụ thuộc kiểm soát **0, 1, số âm, Long.MIN_VALUE và tràn số trong điều kiện dừng**. Đây là phương pháp nền tảng, rất phù hợp cho số nhỏ/vừa; với số lớn khó phân tích hoặc nhiều truy vấn, hãy chọn thuật toán/sàng nâng cao phù hợp.
+**Key takeaway:** trial division works thanks to a short yet powerful theorem: **every composite number has a divisor not exceeding its square root**. By extracting all factors of `2` and testing odd candidates up to `d>remaining/d`, any remaining value greater than `1` is guaranteed prime. Correctness rests on **full exponent extraction, updating `remaining`, and the product invariant**, while Java safety rests on guarding **`0`, `1`, negatives, `Long.MIN_VALUE`, and overflow in the stopping condition**. This is a foundational method ideal for small/medium integers; for huge hard-to-factor numbers or high query volumes, select an appropriate advanced sieve or factorization algorithm.

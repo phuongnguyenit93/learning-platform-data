@@ -1,115 +1,115 @@
 # Broken Function Level Authorization
 
-## 1. BFLA là gì?
+## 1. What is BFLA?
 
-**Broken Function Level Authorization (BFLA)** xảy ra khi API không kiểm tra đầy đủ quyền gọi một chức năng. Người dùng đã đăng nhập có thể gọi chức năng dành cho vai trò hoặc nhóm quyền khác, chẳng hạn user thường gọi endpoint quản trị, nhân viên hỗ trợ tự hoàn tiền, hoặc một service account gọi thao tác chỉ dành cho hệ thống thanh toán.
+**Broken Function Level Authorization (BFLA)** occurs when an API does not adequately check permissions to invoke a function. A logged-in user can invoke functions intended for another role or permission group—for example, a regular user calling an administrative endpoint, a support agent issuing refunds on their own, or a service account invoking an operation meant only for the payment system.
 
-Ví dụ, giao diện chỉ hiển thị nút “Khóa tài khoản” cho quản trị viên. Một user thường có thể mở Developer Tools, gửi request trực tiếp đến `POST /api/admin/users/42/disable` và thử xem server có thực hiện hay không. Nếu backend chỉ kiểm tra người gọi đã đăng nhập, chức năng vẫn có thể bị gọi dù giao diện đã ẩn nút.
+For example, the UI only displays the “Disable account” button to administrators. A regular user can open Developer Tools, send a request directly to `POST /api/admin/users/42/disable`, and see whether the server executes it. If the backend only checks that the caller is logged in, the function can still be invoked even though the UI hid the button.
 
-BFLA là lỗi phân quyền ở **mức chức năng**. Nó khác với BOLA/IDOR, vốn xảy ra khi caller được phép gọi một loại chức năng nhưng có thể thao tác lên đối tượng không thuộc phạm vi của mình. Một endpoint có thể mắc cả hai lỗi: user thường gọi được chức năng quản trị (BFLA), rồi thay ID để tác động tài khoản của tenant khác (BOLA).
+BFLA is an authorization flaw at the **function level**. It differs from BOLA/IDOR, which occurs when a caller is allowed to invoke a type of function but can operate on objects outside their scope. A single endpoint can suffer from both flaws: a regular user can invoke an administrative function (BFLA), and then change the ID to affect an account belonging to another tenant (BOLA).
 
-| Câu hỏi | Kiểu kiểm soát | Ví dụ lỗi |
+| Question | Control type | Flaw example |
 |---|---|---|
-| Ai được gọi chức năng này? | Function-level authorization | User thường gọi `POST /admin/users`. |
-| Caller được thao tác trên đối tượng nào? | Object-level authorization | User A đọc đơn hàng của user B. |
-| Caller được đọc hoặc sửa trường nào? | Property-level authorization | User tự gửi `role: ADMIN` trong JSON. |
+| Who is allowed to call this function? | Function-level authorization | A regular user calls `POST /admin/users`. |
+| Which objects can the caller operate on? | Object-level authorization | User A reads User B's order. |
+| Which fields can the caller read or modify? | Property-level authorization | A user submits `role: ADMIN` in JSON. |
 
-Xác thực (authentication) chỉ xác định danh tính hoặc credential của caller. Nó không tự cấp quyền cho mọi chức năng. Mỗi request cần được kiểm tra quyền phù hợp với hành động mà endpoint thực hiện.
+Authentication only verifies the caller's identity or credentials. It does not automatically grant permission to every function. Every request must be checked for the permissions appropriate to the action the endpoint performs.
 
-## 2. Vì sao BFLA thường xuất hiện?
+## 2. Why does BFLA commonly occur?
 
-Các nguyên nhân phổ biến gồm:
+Common causes include:
 
-- **Chỉ kiểm tra đăng nhập:** mọi principal đã xác thực đều được phép vào `/api/**`, dù có endpoint quản trị hoặc thao tác nhạy cảm.
-- **Dựa vào giao diện:** ẩn nút, route hoặc menu theo role nhưng backend không có kiểm tra tương ứng.
-- **Phân quyền theo URL không đầy đủ:** chỉ bảo vệ `/admin/**`, trong khi cùng chức năng có alias, route phiên bản cũ, endpoint mobile hoặc RPC khác.
-- **Bỏ sót HTTP method:** `GET` được bảo vệ nhưng `POST`, `PATCH`, `DELETE`, endpoint bulk hoặc endpoint export không được áp dụng cùng chính sách.
-- **Vai trò quá rộng:** một role như `USER` hoặc `STAFF` được cấp nhiều quyền hơn nhu cầu thực tế; mọi nhân viên nội bộ đều có quyền quản trị.
-- **Tin dữ liệu do client gửi:** server nhận `role`, `isAdmin`, `permissions` hoặc header tự khai báo làm căn cứ cấp quyền.
-- **Quên kiểm tra ở luồng phụ:** GraphQL resolver, WebSocket, batch job, file upload/download, webhook hoặc endpoint nội bộ không đi qua bộ lọc phân quyền chính.
-- **Chính sách không đồng nhất:** controller kiểm tra quyền nhưng service khác được gọi trực tiếp từ một endpoint khác mà không có kiểm soát tương đương.
-- **Thay đổi hệ thống nhưng quên cập nhật quyền:** chức năng mới, route mới hoặc vai trò mới được triển khai mà không có policy và test tương ứng.
+- **Checking login only:** every authenticated principal is allowed into `/api/**`, even when there are administrative endpoints or sensitive operations.
+- **Relying on the UI:** hiding buttons, routes, or menus by role, while the backend has no corresponding check.
+- **Incomplete URL-based authorization:** protecting only `/admin/**`, while the same function has aliases, legacy version routes, mobile endpoints, or other RPCs.
+- **Missing HTTP methods:** `GET` is protected, while `POST`, `PATCH`, `DELETE`, bulk endpoints, or export endpoints do not have the same policy applied.
+- **Overly broad roles:** a role such as `USER` or `STAFF` is granted more permissions than actually needed; every internal employee has administrative privileges.
+- **Trusting client-supplied data:** the server accepts `role`, `isAdmin`, `permissions`, or self-declared headers as the basis for granting permissions.
+- **Forgetting checks on secondary flows:** GraphQL resolvers, WebSockets, batch jobs, file upload/download, webhooks, or internal endpoints do not pass through the main authorization filter.
+- **Inconsistent policies:** a controller checks permissions, while a service is called directly from another endpoint without equivalent controls.
+- **System changes without updating permissions:** new features, new routes, or new roles are deployed without corresponding policies and tests.
 
-Attacker thường không cần đoán mật khẩu hoặc vượt qua đăng nhập. Họ sử dụng một tài khoản hợp lệ, khám phá endpoint và thử gọi chức năng vượt quyền bằng cách sửa URL, method, body hoặc gọi API trực tiếp.
+Attackers often do not need to guess passwords or bypass login. They use a valid account, discover endpoints, and attempt to invoke functions beyond their permissions by modifying the URL, method, body, or calling the API directly.
 
-## 3. Lập danh mục chức năng và quyền cần có
+## 3. Cataloging functions and required permissions
 
-Trước khi viết rule, cần biết API cung cấp những hành động nào và ai có trách nhiệm thực hiện chúng. Đừng chỉ phân loại theo nhóm URL hoặc tên role.
+Before writing rules, you need to know which actions the API provides and who is responsible for performing them. Do not classify solely by URL group or role name.
 
-Với từng endpoint, ghi nhận:
+For each endpoint, record:
 
-1. Hành động nghiệp vụ thực tế mà endpoint kích hoạt.
-2. Các nhóm principal có thể gọi hành động đó: người dùng, nhân viên, quản trị viên, service account hoặc hệ thống tích hợp.
-3. Quyền tối thiểu cần có và các điều kiện bổ sung như tenant, trạng thái nghiệp vụ, thời gian hoặc bước phê duyệt.
-4. Tác dụng phụ và mức độ ảnh hưởng nếu chức năng bị gọi trái phép.
-5. Tất cả đường vào chức năng: REST route, GraphQL mutation, RPC, job, webhook hoặc giao diện quản trị.
+1. The actual business action that the endpoint triggers.
+2. Which principal groups may invoke that action: users, staff, administrators, service accounts, or integrated systems.
+3. The minimum required permissions and additional conditions such as tenant, business state, time, or approval steps.
+4. Side effects and impact severity if the function is invoked without authorization.
+5. All entry points to the function: REST routes, GraphQL mutations, RPCs, jobs, webhooks, or administrative interfaces.
 
-Ví dụ danh mục permission cho hệ thống quản lý đơn hàng:
+Example permission catalog for an order management system:
 
-| Permission | Ý nghĩa | Principal có thể được cấp |
+| Permission | Meaning | Principals that may be granted it |
 |---|---|---|
-| `order:read` | Tra cứu đơn hàng theo phạm vi được phép. | Customer, support, order-service. |
-| `order:create` | Tạo đơn hàng. | Customer, checkout-service. |
-| `order:cancel` | Yêu cầu hủy đơn. | Customer, support theo chính sách. |
-| `order:refund` | Khởi tạo hoàn tiền. | Finance, payment-service. |
-| `order:approve` | Phê duyệt đơn hoặc ngoại lệ. | Supervisor. |
-| `user:role:assign` | Gán hoặc thu hồi role của user. | Identity administrator. |
-| `audit:read` | Tra cứu audit event. | Security auditor. |
+| `order:read` | Look up orders within permitted scope. | Customer, support, order-service. |
+| `order:create` | Create an order. | Customer, checkout-service. |
+| `order:cancel` | Request order cancellation. | Customer, support per policy. |
+| `order:refund` | Initiate a refund. | Finance, payment-service. |
+| `order:approve` | Approve an order or exception. | Supervisor. |
+| `user:role:assign` | Assign or revoke a user's role. | Identity administrator. |
+| `audit:read` | Query audit events. | Security auditor. |
 
-Permission nên biểu diễn một hành động cụ thể, có tên nhất quán và dễ kiểm kê. Tránh một quyền tổng quát như `admin` nếu nó gom cả đọc dữ liệu, hoàn tiền, cấp quyền và xóa tài khoản. Chia quyền theo chức năng giúp giảm tác động khi một tài khoản bị chiếm.
+Permissions should represent a specific action, have consistent naming, and be easy to inventory. Avoid an umbrella permission like `admin` if it bundles reading data, issuing refunds, granting permissions, and deleting accounts. Splitting permissions by function helps limit the impact when an account is compromised.
 
-### Ma trận quyền mẫu
+### Sample permission matrix
 
-| Chức năng | Customer | Support | Supervisor | Finance | Security admin |
+| Function | Customer | Support | Supervisor | Finance | Security admin |
 |---|---:|---:|---:|---:|---:|
-| Đọc đơn của chính mình | Có | Có theo nhiệm vụ | Có theo nhiệm vụ | Có theo nhiệm vụ | Theo policy kiểm toán |
-| Tạo đơn | Có | Không mặc định | Không mặc định | Không mặc định | Không mặc định |
-| Hủy đơn | Có trong điều kiện | Có trong phạm vi hỗ trợ | Có | Không mặc định | Không mặc định |
-| Hoàn tiền | Không | Không mặc định | Theo hạn mức | Có | Không mặc định |
-| Phê duyệt ngoại lệ | Không | Không | Có | Theo quy trình | Không mặc định |
-| Gán role | Không | Không | Không | Không | Có |
+| Read own order | Yes | Yes, per task | Yes, per task | Yes, per task | Per audit policy |
+| Create order | Yes | No by default | No by default | No by default | No by default |
+| Cancel order | Yes, under conditions | Yes, within support scope | Yes | No by default | No by default |
+| Refund | No | No by default | Within limit | Yes | No by default |
+| Approve exception | No | No | Yes | Per workflow | No by default |
+| Assign role | No | No | No | No | Yes |
 
-Ma trận chỉ là ví dụ. Quyền thật phải xuất phát từ quy trình nghiệp vụ, phân tách nhiệm vụ (separation of duties), hạn mức và trách nhiệm của từng nhóm. Có thể yêu cầu hai người khác nhau tạo và phê duyệt một giao dịch giá trị cao.
+The matrix is only an example. Actual permissions must come from business workflows, separation of duties, limits, and the responsibilities of each group. You may require two different people to create and approve a high-value transaction.
 
-## 4. Chọn mô hình phân quyền phù hợp
+## 4. Choosing an appropriate authorization model
 
-### RBAC: phân quyền theo vai trò
+### RBAC: Role-Based Access Control
 
-Role-Based Access Control (RBAC) gán permission cho role, sau đó gán role cho principal. Ví dụ role `FINANCE_OPERATOR` có `payment:read` và `payment:refund`; role `SUPPORT_AGENT` có `order:read` và `order:cancel` trong phạm vi công việc.
+Role-Based Access Control (RBAC) assigns permissions to roles, then assigns roles to principals. For example, the `FINANCE_OPERATOR` role has `payment:read` and `payment:refund`; the `SUPPORT_AGENT` role has `order:read` and `order:cancel` within work scope.
 
-RBAC dễ quản lý khi tổ chức có nhóm công việc ổn định. Tuy nhiên, role có thể phình to nếu mọi ngoại lệ đều tạo role mới. Hãy đặt tên role theo trách nhiệm, giữ permission nhỏ và rà soát việc gán role định kỳ.
+RBAC is easy to manage when an organization has stable job groups. However, roles can bloat if every exception creates a new role. Name roles by responsibility, keep permissions granular, and review role assignments periodically.
 
-### ABAC: phân quyền theo thuộc tính
+### ABAC: Attribute-Based Access Control
 
-Attribute-Based Access Control (ABAC) xét thuộc tính của principal, request, resource và môi trường. Ví dụ, nhân viên chỉ được hoàn tiền khi:
+Attribute-Based Access Control (ABAC) evaluates attributes of the principal, request, resource, and environment. For example, an employee can only issue a refund when:
 
-- Có permission `payment:refund`.
-- Đơn thuộc khu vực/đơn vị mà nhân viên phụ trách.
-- Số tiền không vượt hạn mức được giao.
-- Đơn đang ở trạng thái cho phép hoàn tiền.
-- Request đến từ phiên hoặc thiết bị đáp ứng mức bảo đảm theo policy.
+- They have the `payment:refund` permission.
+- The order belongs to the region/unit the employee is responsible for.
+- The amount does not exceed the assigned limit.
+- The order is in a state that allows refunds.
+- The request comes from a session or device meeting the assurance level required by policy.
 
-ABAC phù hợp với quy tắc có điều kiện, nhưng policy cần được quản lý tập trung, kiểm thử và giải thích được lý do cho phép/từ chối.
+ABAC fits conditional rules well, but policies must be centrally managed, tested, and able to explain why access was allowed or denied.
 
-### ReBAC: phân quyền theo quan hệ
+### ReBAC: Relationship-Based Access Control
 
-Relationship-Based Access Control (ReBAC) dựa vào quan hệ giữa principal và tài nguyên hoặc nhóm tài nguyên. Ví dụ, một user là thành viên của project, chủ sở hữu workspace hoặc người được ủy quyền quản lý một tài khoản. ReBAC thường phối hợp với RBAC/ABAC thay vì thay thế tất cả.
+Relationship-Based Access Control (ReBAC) relies on relationships between a principal and a resource or group of resources. For example, a user is a project member, workspace owner, or an authorized delegate managing an account. ReBAC is typically combined with RBAC/ABAC rather than replacing everything.
 
-### Kết hợp các mô hình
+### Combining models
 
-Một quyết định có thể gồm nhiều điều kiện: principal có permission chức năng, quan hệ với tenant hợp lệ, resource đang ở trạng thái phù hợp và giao dịch nằm trong hạn mức. Mặc định từ chối nếu thiếu thông tin, không tìm thấy policy hoặc policy engine gặp lỗi. Không biến lỗi kiểm tra quyền thành trạng thái “cho phép tạm thời”.
+A decision can involve multiple conditions: the principal has the functional permission, has a valid relationship with the tenant, the resource is in an appropriate state, and the transaction is within limits. Deny by default if information is missing, no policy is found, or the policy engine encounters an error. Do not turn an authorization check failure into a “temporary allow” state.
 
-## 5. Thiết kế kiểm tra quyền ở backend
+## 5. Designing backend authorization checks
 
-### Bảo vệ theo chức năng, không theo giao diện
+### Protect by function, not by UI
 
-Mọi endpoint nhạy cảm phải có kiểm tra ở server. Giao diện có thể ẩn chức năng để cải thiện trải nghiệm, nhưng backend vẫn phải từ chối caller không có quyền. Không tin role, permission hoặc cờ `isAdmin` trong query, body, cookie không được bảo vệ hay header do client tự đặt.
+Every sensitive endpoint must have server-side checks. The UI may hide functions to improve user experience, but the backend must still reject unauthorized callers. Do not trust roles, permissions, or `isAdmin` flags in query parameters, request bodies, unprotected cookies, or client-supplied headers.
 
-Nếu quyền được đưa vào JWT, chỉ sử dụng claim sau khi xác minh chữ ký, issuer, audience, thời hạn và các thuộc tính cần thiết. Cần cân nhắc độ trễ thu hồi quyền: token sống lâu có thể giữ permission cũ sau khi người dùng bị hạ quyền. Với hành động nhạy cảm, có thể tra policy hiện tại hoặc dùng token ngắn hạn và cơ chế thu hồi phù hợp.
+If permissions are placed inside a JWT, only use claims after verifying the signature, issuer, audience, expiration, and required attributes. Consider permission revocation delay: long-lived tokens can retain old permissions after a user is downgraded. For sensitive actions, you can look up the current policy or use short-lived tokens with appropriate revocation mechanisms.
 
-### Kiểm tra quyền theo hành động cụ thể
+### Checking permissions by specific action
 
-Ví dụ với Spring Security:
+Example with Spring Security:
 
 ```java
 @Configuration
@@ -127,7 +127,7 @@ public class SecurityConfig {
 }
 ```
 
-Rule ở filter chain yêu cầu danh tính cho API và từ chối route chưa được khai báo. Kiểm tra quyền chức năng chi tiết được đặt tại method/service tương ứng:
+The filter chain rule requires an identity for the API and denies undeclared routes. Detailed function-level permission checks are placed on the corresponding method/service:
 
 ```java
 @RestController
@@ -147,67 +147,67 @@ public class UserAdminController {
 }
 ```
 
-`hasAuthority` so khớp permission cụ thể. `hasRole("ADMIN")` trong Spring thường áp dụng tiền tố `ROLE_`; cần thống nhất cách biểu diễn role và authority để tránh nhầm lẫn. Trong hệ thống lớn, có thể gọi policy service thay vì viết nhiều biểu thức role trực tiếp.
+`hasAuthority` matches a specific permission. `hasRole("ADMIN")` in Spring usually applies the `ROLE_` prefix; standardize how roles and authorities are represented to avoid confusion. In large systems, you can call a policy service instead of writing many role expressions directly.
 
-Đừng chỉ bảo vệ controller nếu cùng service có thể được gọi từ nhiều entry point. Có thể đặt kiểm tra method-level ở application service để bảo vệ các đường gọi nội bộ, nhưng phải hiểu cơ chế proxy của Spring: self-invocation (một method trong cùng bean gọi trực tiếp method được bảo vệ) có thể không đi qua proxy và không kích hoạt method security như mong đợi. Thiết kế service boundary rõ ràng và kiểm thử đường gọi thật.
+Do not protect only the controller if the same service can be called from multiple entry points. You can place method-level checks on the application service to protect internal call paths, but you must understand Spring's proxy mechanism: self-invocation (one method in the same bean directly calling a protected method) may bypass the proxy and fail to trigger method security as expected. Design clear service boundaries and test real call paths.
 
-### Kiểm tra ở nhiều lớp
+### Multi-layer checks
 
-- **Gateway/filter chain:** chặn request chưa xác thực, giới hạn route và áp dụng policy tổng quát.
-- **Controller/application service:** kiểm tra permission cho hành động cụ thể.
-- **Domain service:** bảo đảm quy tắc nghiệp vụ, trạng thái và phân tách nhiệm vụ.
-- **Data access:** kiểm tra phạm vi tenant/object khi thao tác dữ liệu; không dựa vào kiểm tra ở một nhánh controller duy nhất.
+- **Gateway/filter chain:** block unauthenticated requests, restrict routes, and apply general policies.
+- **Controller/application service:** check permissions for the specific action.
+- **Domain service:** enforce business rules, state, and separation of duties.
+- **Data access:** enforce tenant/object scope when operating on data; do not rely on a check in a single controller branch.
 
-Không cần nhân bản mọi rule ở mọi lớp. Mỗi lớp phải có trách nhiệm rõ và không có đường vào thay thế bỏ qua kiểm tra cốt lõi.
+There is no need to duplicate every rule at every layer. Each layer must have clear responsibilities, and there must be no alternative entry point bypassing core checks.
 
-## 6. Bảo vệ endpoint quản trị và chức năng nhạy cảm
+## 6. Protecting administrative endpoints and sensitive functions
 
-Endpoint quản trị thường có tác động lớn: tạo/xóa user, gán role, thay đổi cấu hình, xem audit log, export dữ liệu, hoàn tiền, điều chỉnh số dư hoặc mở khóa tài khoản. Hãy:
+Administrative endpoints often have high impact: creating/deleting users, assigning roles, changing configuration, viewing audit logs, exporting data, issuing refunds, adjusting balances, or unlocking accounts. You should:
 
-- Tách permission theo từng hành động như `user:read`, `user:disable`, `user:role:assign`, `config:update` thay vì cấp một quyền quản trị tổng quát.
-- Dùng xác thực mạnh và xác thực tăng cường cho hành động có hậu quả cao; cân nhắc step-up authentication hoặc phê duyệt độc lập.
-- Áp dụng hạn mức, dual control và separation of duties cho giao dịch lớn hoặc thay đổi quyền nhạy cảm.
-- Giới hạn tài khoản service theo đúng chức năng và audience; không cấp quyền tương tác người dùng nếu workload không cần.
-- Có thể tách admin API về network/hostname riêng để giảm bề mặt tấn công, nhưng vẫn phải xác thực và phân quyền tại server.
-- Ghi audit event cho hành động quản trị, người thực hiện, đối tượng, kết quả và lý do; không ghi token hoặc secret.
+- Split permissions by action such as `user:read`, `user:disable`, `user:role:assign`, and `config:update` instead of granting a broad administrative permission.
+- Use strong authentication and strengthened authentication for high-consequence actions; consider step-up authentication or independent approval.
+- Apply limits, dual control, and separation of duties for large transactions or sensitive permission changes.
+- Restrict service accounts to their exact functions and audience; do not grant interactive user permissions if the workload does not need them.
+- Optionally separate admin APIs onto a dedicated network/hostname to reduce attack surface, while still enforcing server-side authentication and authorization.
+- Record audit events for administrative actions, actor, target, outcome, and reason; do not log tokens or secrets.
 
-Không dùng việc đổi URL sang `/internal`, IP allowlist hoặc VPN làm cơ chế phân quyền duy nhất. Các lớp mạng có thể bổ sung kiểm soát, nhưng endpoint vẫn cần kiểm tra principal và permission.
+Do not use changing a URL to `/internal`, an IP allowlist, or a VPN as the sole authorization mechanism. Network layers can provide supplemental controls, but endpoints still need to check the principal and permissions.
 
-## 7. Kiểm tra mọi đường vào cùng một chức năng
+## 7. Checking all entry points to the same function
 
-BFLA thường tồn tại vì cùng một hành động được cung cấp qua nhiều giao thức hoặc route. Lập danh sách và áp dụng cùng policy cho:
+BFLA often exists because the same action is exposed across multiple protocols or routes. Inventory and apply the same policy to:
 
-- REST endpoint với từng HTTP method và API version.
-- GraphQL query/mutation và từng resolver; không chỉ bảo vệ endpoint `/graphql` ở mức đăng nhập.
-- gRPC/RPC method và message handler.
-- WebSocket message/action sau khi kết nối đã được thiết lập; xác thực handshake không thay thế phân quyền từng action.
-- Bulk endpoint, import/export, file upload/download và thao tác bất đồng bộ.
-- Webhook, callback, scheduled job và consumer nhận message.
-- Endpoint mobile/legacy hoặc route tương thích ngược còn được duy trì.
+- REST endpoints across every HTTP method and API version.
+- GraphQL queries/mutations and individual resolvers; do not protect the `/graphql` endpoint only at login level.
+- gRPC/RPC methods and message handlers.
+- WebSocket messages/actions after the connection is established; handshake authentication does not replace per-action authorization.
+- Bulk endpoints, import/export, file upload/download, and asynchronous operations.
+- Webhooks, callbacks, scheduled jobs, and message consumers.
+- Mobile/legacy endpoints or backward-compatibility routes that are still maintained.
 
-Ví dụ, nếu `POST /api/users/{id}/disable` được bảo vệ nhưng GraphQL mutation `disableUser(id)` không kiểm tra permission tương đương, attacker vẫn có thể gọi chức năng qua GraphQL. Tốt nhất các entry point gọi cùng application service có guard thống nhất.
+For example, if `POST /api/users/{id}/disable` is protected but the GraphQL mutation `disableUser(id)` does not check the equivalent permission, an attacker can still invoke the function via GraphQL. Preferably, all entry points call the same application service with a unified guard.
 
-Với background job, principal có thể là service identity hoặc workload identity thay vì user. Vẫn cần quyền riêng cho job, giới hạn tenant và hành động, xác minh nguồn message và tránh sử dụng một tài khoản hệ thống có quyền toàn cục cho mọi tác vụ.
+For background jobs, the principal may be a service identity or workload identity rather than a user. Dedicated permissions for the job, tenant and action limits, message source verification, and avoiding a single global-privilege system account for every task are still necessary.
 
-## 8. Các lỗi triển khai cần tránh
+## 8. Implementation anti-patterns to avoid
 
-| Anti-pattern | Vì sao nguy hiểm | Cách sửa |
+| Anti-pattern | Why it is dangerous | Remediation |
 |---|---|---|
-| Chỉ kiểm tra `authenticated()` | Mọi user đã đăng nhập có thể gọi chức năng nhạy cảm. | Kiểm tra permission theo hành động. |
-| Ẩn nút admin ở frontend | Request trực tiếp vẫn đến backend. | Bảo vệ endpoint tại server. |
-| Dùng một role `ADMIN` cho mọi quyền | Quyền quá rộng, tăng tác động khi tài khoản bị chiếm. | Tách permission và giới hạn role theo trách nhiệm. |
-| Đọc role từ request body/header | Caller tự nâng quyền. | Lấy principal từ security context hoặc identity provider đã xác minh. |
-| Chỉ bảo vệ một route | Alias, version cũ hoặc giao thức khác có thể bỏ qua. | Kiểm kê mọi entry point và dùng policy chung. |
-| Chỉ kiểm tra ở gateway | Service có thể bị gọi trực tiếp hoặc từ job nội bộ. | Kiểm tra ở application/service boundary và hạn chế network path. |
-| Policy engine lỗi thì cho phép | Lỗi hạ tầng trở thành bypass quyền. | Fail closed và theo dõi lỗi policy. |
-| Không test quyền bị từ chối | Regression có thể mở lại chức năng cho user thường. | Viết test âm cho từng permission/endpoint. |
-| Cấp role lâu dài không rà soát | Quyền tích tụ theo thời gian và sau chuyển vị trí. | Có thời hạn, recertification và quy trình thu hồi role. |
+| Checking only `authenticated()` | Any logged-in user can invoke sensitive functions. | Check permissions per action. |
+| Hiding admin buttons on the frontend | Direct requests still reach the backend. | Protect endpoints on the server. |
+| Using a single `ADMIN` role for all permissions | Overly broad privileges, increasing blast radius on account compromise. | Split permissions and scope roles by responsibility. |
+| Reading roles from request body/headers | Callers can escalate their own privileges. | Obtain the principal from a verified security context or identity provider. |
+| Protecting only one route | Aliases, legacy versions, or other protocols can bypass it. | Inventory all entry points and apply a shared policy. |
+| Checking only at the gateway | Services can be called directly or from internal jobs. | Enforce checks at the application/service boundary and restrict network paths. |
+| Allowing access when the policy engine fails | Infrastructure errors become authorization bypasses. | Fail closed and monitor policy errors. |
+| Not testing denied permissions | Regressions can reopen functions to regular users. | Write negative tests for every permission/endpoint. |
+| Granting long-lived roles without review | Privileges accumulate over time and after role transfers. | Enforce expiration, recertification, and role revocation workflows. |
 
-## 9. Kiểm thử BFLA
+## 9. Testing for BFLA
 
-Kiểm thử phải gọi API trực tiếp bằng các principal có quyền khác nhau. Không chỉ xác minh giao diện ẩn/hiện nút. Với mỗi endpoint, tạo ma trận gồm anonymous, user thường, role liên quan, supervisor, admin và service account.
+Tests must call the API directly using principals with different permissions. Do not verify only whether the UI hides/shows buttons. For each endpoint, build a matrix covering anonymous, regular user, relevant roles, supervisor, admin, and service accounts.
 
-Ví dụ test âm với Spring Security MockMvc:
+Example negative test with Spring Security MockMvc:
 
 ```java
 @WebMvcTest(UserAdminController.class)
@@ -231,59 +231,59 @@ class UserAdminAuthorizationTest {
 }
 ```
 
-Đây là ví dụ minh họa; cần cấu hình test slice, bean và security filter phù hợp phiên bản Spring Security của dự án. Kiểm tra `verifyNoInteractions` giúp xác nhận request bị từ chối trước khi service tạo tác dụng phụ.
+This is an illustrative example; configure test slices, beans, and security filters according to the project's Spring Security version. Checking `verifyNoInteractions` confirms the request is rejected before the service produces side effects.
 
-Ma trận kiểm thử gợi ý:
+Suggested test matrix:
 
 | Principal | `GET /api/admin/audit` | `POST /api/users/{id}/disable` | `POST /api/payments/{id}/refund` |
 |---|---:|---:|---:|
 | Anonymous | 401 | 401 | 401 |
 | Customer | 403 | 403 | 403 |
-| Support | Theo policy | 403 | 403 |
-| Security auditor | Có | 403 | 403 |
-| Identity administrator | Theo policy | Có | 403 |
-| Finance operator | Theo policy | 403 | Có trong hạn mức |
+| Support | Per policy | 403 | 403 |
+| Security auditor | Yes | 403 | 403 |
+| Identity administrator | Per policy | Yes | 403 |
+| Finance operator | Per policy | 403 | Yes within limit |
 
-Các status code trong bảng là ví dụ cho API phân biệt chưa xác thực (`401`) với đã xác thực nhưng không có quyền (`403`). Một số hệ thống trả `404` cho tài nguyên/chức năng cần che giấu sự tồn tại; cần nhất quán và không để response vô tình tiết lộ dữ liệu.
+The status codes in the table are examples for APIs that distinguish unauthenticated (`401`) from authenticated without permission (`403`). Some systems return `404` for resources/functions whose existence should be hidden; remain consistent and ensure responses do not inadvertently leak data.
 
-Ngoài ma trận role, hãy thử:
+Beyond the role matrix, test:
 
-- Gọi cùng chức năng qua route alias, API version cũ, HTTP method khác và endpoint bulk.
-- Sửa body, query, header, `X-HTTP-Method-Override` nếu hệ thống hỗ trợ và các trường role/permission.
-- Gọi GraphQL mutation, RPC method, WebSocket action hoặc job tương đương.
-- Dùng token thiếu scope, token hết hạn, token có permission cũ sau khi role bị thu hồi.
-- Gọi trực tiếp service bỏ qua gateway trong môi trường kiểm thử được phép.
-- Kiểm tra request bị từ chối không tạo audit side effect sai, không gửi email, không hoàn tiền và không thay đổi trạng thái.
-- Kiểm tra policy engine hoặc identity provider không sẵn sàng thì hệ thống từ chối an toàn.
+- Calling the same function via route aliases, legacy API versions, different HTTP methods, and bulk endpoints.
+- Modifying the body, query, headers, `X-HTTP-Method-Override` if supported, and role/permission fields.
+- Calling equivalent GraphQL mutations, RPC methods, WebSocket actions, or jobs.
+- Using tokens missing scopes, expired tokens, and tokens retaining old permissions after role revocation.
+- Calling the service directly bypassing the gateway in an authorized test environment.
+- Verifying rejected requests produce no erroneous audit side effects, send no emails, issue no refunds, and alter no state.
+- Verifying that when the policy engine or identity provider is unavailable, the system denies access safely.
 
-## 10. Giám sát và quản trị quyền
+## 10. Monitoring and permission governance
 
-Audit log nên ghi nhận principal, loại principal, permission được yêu cầu, endpoint/action, resource identifier ở mức phù hợp, tenant, quyết định allow/deny, policy version, request ID, thời điểm và lý do từ chối có kiểm soát. Không ghi access token, API key, password hoặc dữ liệu nhạy cảm không cần thiết.
+Audit logs should record the principal, principal type, required permission, endpoint/action, appropriate-level resource identifier, tenant, allow/deny decision, policy version, request ID, timestamp, and controlled denial reason. Do not log access tokens, API keys, passwords, or unnecessary sensitive data.
 
-Các tín hiệu cần theo dõi:
+Signals to monitor:
 
-- Một user thường xuyên gọi endpoint quản trị hoặc nhận nhiều `403` liên tiếp.
-- Principal gọi chức năng hiếm khi dùng, ngoài giờ hoặc từ nguồn bất thường.
-- Service account gọi endpoint ngoài danh sách chức năng đã khai báo.
-- Tăng đột biến thao tác hoàn tiền, export, gán role, khóa user hoặc thay đổi cấu hình.
-- Permission/role được cấp mới, nâng quyền, không sử dụng lâu ngày hoặc không được thu hồi khi nhân sự chuyển nhiệm vụ.
-- Một route mới được triển khai nhưng chưa có policy hoặc test quyền tương ứng.
+- A user frequently calling administrative endpoints or receiving consecutive `403` responses.
+- A principal invoking rarely used functions, outside business hours, or from unusual sources.
+- A service account calling endpoints outside its declared function list.
+- Spikes in refunds, exports, role assignments, user lockouts, or configuration changes.
+- Newly granted permissions/roles, privilege escalations, long-unused permissions, or roles not revoked when staff change duties.
+- A new route deployed without corresponding policy or permission tests.
 
-Quản trị quyền cần có quy trình cấp, phê duyệt, rà soát và thu hồi. Áp dụng least privilege, thời hạn cho quyền đặc biệt (just-in-time access) và recertification định kỳ. Khi người dùng đổi vai trò hoặc rời tổ chức, thu hồi role, session/token và các credential liên quan theo SLA đã xác định.
+Permission governance requires processes for granting, approving, reviewing, and revoking access. Apply least privilege, time-bound special permissions (just-in-time access), and periodic recertification. When users change roles or leave the organization, revoke roles, sessions/tokens, and related credentials within defined SLAs.
 
-## 11. Checklist cho mỗi chức năng API
+## 11. Checklist for each API function
 
-- [ ] Đã mô tả rõ hành động nghiệp vụ và mức độ nhạy cảm của chức năng?
-- [ ] Đã xác định principal nào được phép gọi và permission cụ thể cần có?
-- [ ] Server kiểm tra quyền trên mọi request, không phụ thuộc frontend hoặc network location?
-- [ ] Quyền được lấy từ identity đã xác minh, không lấy từ body/header do client tự khai báo?
-- [ ] Đã kiểm kê REST, HTTP method, API version, GraphQL/RPC, WebSocket, job và route thay thế?
-- [ ] Các entry point dùng policy thống nhất và không có đường gọi service bỏ qua guard?
-- [ ] Có kiểm tra object/tenant/property riêng khi chức năng tác động dữ liệu cụ thể?
-- [ ] Chính sách mặc định từ chối và xử lý lỗi policy theo fail-closed?
-- [ ] Chức năng nhạy cảm có hạn mức, step-up authentication hoặc dual control khi cần?
-- [ ] Có test cho anonymous, user thường, role đúng, role sai, service account và quyền đã thu hồi?
-- [ ] Request bị từ chối không tạo tác dụng phụ?
-- [ ] Có audit log, cảnh báo và quy trình rà soát/thu hồi quyền?
+- [ ] Are the business action and sensitivity level of the function clearly described?
+- [ ] Are authorized principals and specific required permissions identified?
+- [ ] Does the server check permissions on every request without relying on the frontend or network location?
+- [ ] Are permissions derived from a verified identity rather than client-declared body/headers?
+- [ ] Have REST, HTTP methods, API versions, GraphQL/RPC, WebSockets, jobs, and alternative routes been inventoried?
+- [ ] Do all entry points use a unified policy with no service call paths bypassing guards?
+- [ ] Are separate object/tenant/property checks enforced when the function acts on specific data?
+- [ ] Does the policy deny by default and handle policy errors fail-closed?
+- [ ] Do sensitive functions enforce limits, step-up authentication, or dual control where needed?
+- [ ] Are there tests for anonymous, regular user, valid role, wrong role, service account, and revoked permissions?
+- [ ] Do rejected requests produce no side effects?
+- [ ] Are audit logs, alerts, and permission review/revocation processes in place?
 
-BFLA được ngăn chặn khi mỗi chức năng có permission rõ ràng và backend thực thi policy trên mọi đường vào. Role chỉ là cách nhóm quyền; quyết định cuối cùng cần xét hành động, danh tính đã xác minh và điều kiện nghiệp vụ. Khi kết hợp function-level authorization với kiểm tra object/property, least privilege, test âm và audit, API giảm được nguy cơ một tài khoản hợp lệ sử dụng chức năng vượt quá trách nhiệm được giao.
+BFLA is prevented when each function has clear permissions and the backend enforces policies across all entry points. Roles are merely a way to group permissions; the final decision must consider the action, verified identity, and business conditions. Combining function-level authorization with object/property checks, least privilege, negative tests, and auditing reduces the risk of a valid account using functions beyond its assigned responsibilities.

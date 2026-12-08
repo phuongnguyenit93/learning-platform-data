@@ -1,63 +1,63 @@
-# Decompression bomb và giới hạn dữ liệu sau giải nén
+# Decompression Bombs and Post-Decompression Data Limits
 
-## 1. Bài toán: payload nhỏ trên mạng, dữ liệu khổng lồ trong bộ nhớ
+## 1. Problem: Small Payload on the Wire, Massive Data in Memory
 
-Trong chương **Bảo vệ giao thức** của module **RUNTIME_NETWORK_ENGINE_NETTY**, bảo vệ một client/server bất đồng bộ không dừng ở TLS, xác thực hay giới hạn kích thước frame trên đường truyền. Một payload đã được nén có thể nhỏ khi đi qua TCP, HTTP hoặc WebSocket nhưng **phình ra rất lớn khi được giải nén**. Nếu ứng dụng tin rằng “request chỉ có vài kilobyte” và cho giải nén tự do, kẻ tấn công có thể tiêu thụ CPU, bộ nhớ, thời gian xử lý và làm nghẽn các Channel khác.
+In the **Protocol Protection** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module, securing an asynchronous client/server does not stop at TLS, authentication, or wire frame size limits. A compressed payload can be small while traveling over TCP, HTTP, or WebSocket yet **expand enormously when decompressed**. If an application trusts that "the request is only a few kilobytes" and decompresses freely, an attacker can exhaust CPU, memory, processing time, and stall other Channels.
 
-Ví dụ: client gửi một body nén 32 KiB chứa chuỗi dữ liệu lặp lại. Sau giải nén, body có thể lớn hàng chục MiB hoặc hơn, tùy nội dung và thuật toán. Nếu server cấp phát đầu ra theo kích thước không được xác minh hoặc cứ giải nén cho đến khi hết dữ liệu, một lượng traffic nhỏ vẫn có thể tạo áp lực lớn lên heap và garbage collector. Đây là nhóm tấn công **decompression bomb**, thường gọi là *zip bomb* khi nhắc đến tệp lưu trữ, nhưng cũng xuất hiện trong các luồng gzip, deflate và giao thức hỗ trợ compression.
+For example: a client sends a 32 KiB compressed body containing repeating data sequences. After decompression, the body can grow to tens of MiB or more, depending on content and algorithm. If the server allocates output based on an unverified size or keeps decompressing until the stream ends, a small amount of traffic can still put heavy pressure on the heap and garbage collector. This is the **decompression bomb** attack class, often called a *zip bomb* when referring to archive files, yet also appearing in gzip, deflate, and compression-enabled protocol streams.
 
-Trên Netty, sự cố còn lan rộng vì một **EventLoop** có thể phục vụ nhiều Channel. Nếu handler giải nén hoặc parse dữ liệu lớn trực tiếp trên EventLoop, chỉ một request chậm cũng làm nhiều kết nối khác tăng độ trễ.
+On Netty, the blast radius widens because one **EventLoop** can serve many Channels. If a handler decompresses or parses large data directly on the EventLoop, just one slow request increases latency for many other connections.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt kích thước nén, kích thước đã giải nén và chi phí CPU của một request.
-2. Đặt hạn mức **trước, trong và sau** giải nén, kể cả trường hợp không có Content-Length đáng tin.
-3. Bố trí handler/codec Netty để tránh cấp phát không giới hạn và tránh chặn EventLoop.
-4. Xử lý oversize, dữ liệu hỏng và quá tải với phản hồi rõ ràng, không rò rỉ ByteBuf.
-5. Kiểm thử bomb bằng dữ liệu sinh có kiểm soát và theo dõi các dấu hiệu DoS.
+1. Distinguish compressed size, decompressed size, and CPU cost of a request.
+2. Enforce limits **before, during, and after** decompression, even when there is no reliable Content-Length.
+3. Arrange Netty handlers/codecs to avoid unbounded allocations and avoid blocking the EventLoop.
+4. Handle oversize inputs, corrupted data, and overload with clear responses and zero ByteBuf leaks.
+5. Test bombs with controlled generated payloads and monitor DoS indicators.
 
-## 2. Decompression bomb hoạt động như thế nào?
+## 2. How Does a Decompression Bomb Work?
 
-Một chuỗi ký tự lặp lại, dãy byte bằng không, dữ liệu có cấu trúc lặp hoặc tệp lưu trữ chứa nhiều lớp lồng nhau có thể đạt tỷ lệ nén rất cao. Một bộ giải nén thông thường không biết ngân sách bộ nhớ của ứng dụng: nó tiếp tục tạo dữ liệu đầu ra cho đến khi hoàn tất hoặc gặp lỗi.
+A repeating string, runs of zero bytes, repetitive structured data, or archive files with multiple nested layers can achieve very high compression ratios. A typical decompressor does not know the application's memory budget: it keeps generating output until completion or error.
 
-| Thuộc tính | Ký hiệu | Ý nghĩa |
+| Property | Symbol | Meaning |
 | --- | --- | --- |
-| Kích thước nhận từ mạng | C | Tổng byte payload nén thực tế đã nhận; không nhất thiết bằng Content-Length khai báo |
-| Kích thước sau giải nén | D | Tổng byte đầu ra thực tế mà decoder đã tạo ra, có thể khác xa C |
-| Tỷ lệ phình | R = D / C | Chỉ có ý nghĩa khi C > 0; giá trị lớn là tín hiệu cần hạn chế |
-| Chi phí giải nén | CPU/time | Phụ thuộc dữ liệu, thuật toán, implementation và tải hiện tại |
-| Mức sử dụng bộ nhớ | M | Gồm input buffer, output buffer, decoder state, object sau parse và các request đồng thời |
+| Wire received size | C | Total actual compressed payload bytes received; not necessarily equal to declared Content-Length |
+| Decompressed size | D | Total actual output bytes produced by the decoder; can differ greatly from C |
+| Expansion ratio | R = D / C | Meaningful only when C > 0; large values signal the need to constrain |
+| Decompression cost | CPU/time | Depends on data, algorithm, implementation, and current load |
+| Memory usage | M | Includes input buffer, output buffer, decoder state, parsed objects, and concurrent requests |
 
-Giả sử server cho phép body nén tối đa 64 KiB nhưng không giới hạn đầu ra. Một payload 8 KiB giải nén thành 8 MiB đã có tỷ lệ phình khoảng 1.024 lần. Nếu 200 request tương tự cùng được xử lý, chỉ các mảng đầu ra lý thuyết đã có thể đạt khoảng 1,6 GiB; chưa tính decoder, parse tree, backlog Netty và các object nghiệp vụ.
+Suppose a server allows a compressed body up to 64 KiB without capping output. An 8 KiB payload decompressing to 8 MiB already has an expansion ratio of about 1,024x. If 200 similar requests are processed concurrently, theoretical output arrays alone could reach roughly 1.6 GiB—not counting decoders, parse trees, Netty backlogs, and business objects.
 
-Bomb không nhất thiết cần kích thước đầu ra khổng lồ trong một lần đọc. Kẻ tấn công có thể tạo **nhiều request vừa phải**, nhiều entry của archive hoặc các lớp nén lồng nhau để tích lũy chi phí. Ngoài cạn heap, hệ thống còn có thể gặp **CPU saturation, GC pause, thời gian chờ executor tăng, pool downstream bị chiếm và EventLoop bị bỏ đói**.
+Bombs do not require massive output in a single read. Attackers can send **many moderate requests**, many archive entries, or nested compression layers to accumulate cost. Beyond heap exhaustion, systems can suffer **CPU saturation, GC pauses, rising executor wait times, exhausted downstream pools, and EventLoop starvation**.
 
-Những điều không nên giả định:
+Things you must not assume:
 
-- **Content-Length** của HTTP thường nói về số byte của representation đang truyền; khi có Content-Encoding: gzip, nó không cho biết D.
-- **Giới hạn TCP frame, WebSocket frame hoặc HTTP chunk** chỉ giới hạn một đơn vị dữ liệu tại tầng tương ứng, không tự bảo đảm giới hạn **thông điệp sau giải nén**.
-- **CRC/checksum** của gzip phát hiện lỗi dữ liệu, không chứng minh payload an toàn hoặc đáng tin.
-- Một **tỷ lệ nén thấp** không đảm bảo chi phí CPU thấp, nhất là khi có nhiều lớp xử lý, parser phức tạp hoặc các request đồng thời.
-- TLS bảo vệ đường truyền; TLS **không** giải quyết giới hạn dữ liệu ở tầng nén ứng dụng.
+- HTTP **Content-Length** typically describes bytes of the transmitted representation; when Content-Encoding: gzip is present, it does not tell you D.
+- **TCP frame, WebSocket frame, or HTTP chunk limits** only bound one data unit at that respective layer and do not guarantee a bound on the **decompressed message**.
+- Gzip **CRC/checksum** detects data corruption, not whether a payload is safe or trustworthy.
+- A **low compression ratio** does not guarantee low CPU cost, especially with multiple processing layers, complex parsers, or concurrent requests.
+- TLS protects the transport; TLS does **not** solve data limits at the application compression layer.
 
-## 3. Đặt nhiều hạn mức độc lập
+## 3. Setting Multiple Independent Limits
 
-Không có một con số maxFrameLength duy nhất bảo vệ được toàn bộ đường xử lý. Phải định nghĩa nhiều ngân sách, tốt nhất theo endpoint, loại payload, principal và khả năng hệ thống.
+No single maxFrameLength value protects the entire processing path. Define multiple budgets, ideally tailored by endpoint, payload type, principal, and system capacity.
 
-| Giới hạn | Ví dụ minh họa | Chặn điều gì? |
+| Limit | Illustrative Example | What It Blocks |
 | --- | --- | --- |
-| **Max compressed bytes** | 64 KiB/request | Body nén hoặc dữ liệu đầu vào quá lớn trước khi cấp phát/giải nén |
-| **Max decompressed bytes** | 1 MiB/request | Dữ liệu đầu ra quá lớn bất kể tỷ lệ nén |
-| **Max expansion ratio** | 100:1 | Payload có độ khuếch đại bất thường, ngay cả khi D chưa chạm hạn mức tuyệt đối |
-| **Max concurrent inflations** | 4 task/server instance | Số phép giải nén sử dụng CPU/RAM cùng lúc |
-| **Max queued inflations** | 32 task/server instance | Số body nén tồn đọng khi worker bận |
-| **Deadline / CPU budget** | Phụ thuộc SLO | Công việc quá lâu, request bị treo hoặc decoder tiêu CPU bất thường |
-| **Parser limits** | Độ sâu JSON, số field/list item, kích thước chuỗi | Bùng nổ đối tượng sau khi D đã bị giới hạn |
-| **Archive limits** | Số entry, tổng kích thước giải nén, độ sâu lồng nhau | Bomb ở ZIP/TAR/định dạng nhiều file và recursion |
+| **Max compressed bytes** | 64 KiB/request | Oversized compressed body or input before allocation/decompression |
+| **Max decompressed bytes** | 1 MiB/request | Oversized output regardless of compression ratio |
+| **Max expansion ratio** | 100:1 | Payloads with abnormal amplification, even before D hits the absolute cap |
+| **Max concurrent inflations** | 4 tasks/server instance | Concurrent decompressions consuming CPU/RAM |
+| **Max queued inflations** | 32 tasks/server instance | Pending compressed bodies while workers are busy |
+| **Deadline / CPU budget** | Depends on SLO | Overly long work, hung requests, or CPU-heavy decoders |
+| **Parser limits** | JSON depth, field/list item count, string size | Object explosion after D is already capped |
+| **Archive limits** | Entry count, total extracted size, nesting depth | Bombs in ZIP/TAR/multi-file formats and recursion |
 
-Các con số trên chỉ minh họa cách đặt ngân sách, **không phải chuẩn áp dụng cho mọi dịch vụ**. Chẳng hạn log text có thể đạt tỷ lệ nén cao một cách hợp lệ; giới hạn 100:1 có thể gây false positive. Cần đo tải thật, cấu hình theo endpoint và có cơ chế trả lỗi/ngoại lệ rõ ràng, không bí mật tăng vô hạn hạn mức.
+These numbers only illustrate how to budget; **they are not universal standards for every service**. For example, text logs can legitimately achieve high compression ratios, so a 100:1 limit might cause false positives. Measure real load, configure per endpoint, and provide clear error/exception handling rather than silently raising limits indefinitely.
 
-Một phép kiểm tra an toàn theo từng chunk đầu ra:
+A safe check per output chunk:
 
 ~~~text
 compressedTotal <= MAX_COMPRESSED
@@ -67,43 +67,43 @@ activeDecompressions <= MAX_ACTIVE
 queuedDecompressions <= MAX_QUEUED
 ~~~
 
-Tránh tràn số ở phép cộng/nhân bằng cách dùng long, kiểm tra số còn lại trước khi cộng hoặc dùng phép chia an toàn. Đối với stream, tỷ lệ đo trên vài byte đầu có thể rất lớn hoặc nhiễu; nên kết hợp ratio với giới hạn tuyệt đối và định nghĩa rõ cửa sổ đo. Nếu một request có **C = 0**, không chia D/C: đó là đầu vào rỗng hoặc sai định dạng theo chính sách giao thức.
+Avoid integer overflow in additions/multiplications by using long, checking remaining allowance before adding, or using safe division. For streams, ratios measured over the first few bytes can be skewed or noisy; combine ratios with absolute limits and clearly define measurement windows. If a request has **C = 0**, never divide D/C: treat it as empty or malformed input per protocol policy.
 
-**Thứ tự áp dụng rất quan trọng:** từ chối input vượt max compressed càng sớm càng tốt; bộ giải nén phải kiểm soát số byte đầu ra khi tạo chúng; bộ parser tiếp tục có giới hạn riêng sau khi giải nén.
+**Application order matters greatly:** reject inputs exceeding max compressed bytes as early as possible; the decompressor must bound output bytes as it produces them; downstream parsers continue enforcing their own limits after decompression.
 
-## 4. Vị trí kiểm soát trong pipeline Netty
+## 4. Placement of Controls in the Netty Pipeline
 
-Đối với request HTTP nén gzip, luồng xử lý có thể được bố trí như sau:
+For gzip-compressed HTTP requests, the processing flow can be arranged as follows:
 
 ~~~mermaid
 flowchart TD
     A[Socket + TLS / SslHandler] --> B[HttpServerCodec]
-    B --> C{Header và encoding hợp lệ?}
-    C -- Không --> X[Trả lỗi và đóng/thoát theo chính sách]
-    C -- Có --> D[Giới hạn byte nén thực nhận]
-    D --> E[Admission: worker và queue có chỗ?]
-    E -- Không --> Y[503 / giảm tốc]
-    E -- Có --> F[Giải nén có giới hạn output, ratio, thời gian]
-    F --> G{Đủ hạn mức?}
-    G -- Không --> Z[413 / hủy tài nguyên]
-    G -- Có --> H[Parse với limit + validate schema]
+    B --> C{Valid headers and encoding?}
+    C -- No --> X[Return error and close/exit per policy]
+    C -- Yes --> D[Limit actual received compressed bytes]
+    D --> E[Admission: room in worker and queue?]
+    E -- No --> Y[503 / throttle]
+    E -- Yes --> F[Decompress with output, ratio, and time limits]
+    F --> G{Within budget?}
+    G -- No --> Z[413 / release resources]
+    G -- Yes --> H[Parse with limits + validate schema]
     H --> I[Business handler]
     I --> J[Response]
 ~~~
 
-Có hai kiểu triển khai chính:
+There are two main implementation styles:
 
-**A. Tập hợp body nén có hạn mức rồi đưa sang worker.** Phù hợp khi body nén được phép khá nhỏ. Netty HttpObjectAggregator giới hạn kích thước body **đang ở dạng nén**, sau đó code giải nén từng chunk trong executor và kiểm tra số byte đầu ra trước khi ghi vào buffer. Dễ hiểu, dễ test, nhưng vẫn dùng bộ nhớ để giữ toàn bộ body nén và không phù hợp upload lớn.
+**A. Aggregate bounded compressed body, then offload to a worker.** Suitable when allowed compressed bodies are fairly small. Netty HttpObjectAggregator bounds the body **while still compressed**, then code decompresses chunk by chunk on an executor and checks output byte counts before writing into buffers. Easy to reason about and test, though it holds the whole compressed body in memory and is unsuitable for large uploads.
 
-**B. Streaming thực sự.** Đếm compressed bytes trên luồng inbound, giải nén từng phần bằng decoder có khả năng hạn chế kích thước output trước khi cấp phát, đồng thời theo dõi decompressed bytes và đẩy dữ liệu vào parser incremental có hạn mức. Đây là cách phù hợp cho payload lớn/luồng dài, nhưng khó bảo đảm ownership, thứ tự và flow control hơn.
+**B. True streaming.** Count compressed bytes on the inbound stream, decompress incrementally with a decoder capable of bounding output size before allocation, track decompressed bytes, and push data into a bounded incremental parser. This fits large payloads/long streams, though ownership, ordering, and flow control are harder to get right.
 
-Một pipeline có **HttpContentDecompressor → HttpObjectAggregator** chỉ giới hạn body sau khi đã đi qua decompressor; decoder có thể đã cấp phát output đáng kể trước khi aggregator từ chối. Ngược lại, chỉ đặt **HttpObjectAggregator trước decompressor** giới hạn C nhưng không giới hạn D. Nếu thiết kế streaming bằng các handler riêng, cần bảo vệ **cả C và D** và xem xét giới hạn output ngay bên trong decompressor. Không mặc định rằng thêm một handler “đếm sau giải nén” sẽ ngăn mọi allocation trước đó.
+A pipeline ordered **HttpContentDecompressor → HttpObjectAggregator** only caps the body after it passes through the decompressor; the decoder may already have allocated substantial output before the aggregator rejects it. Conversely, placing **HttpObjectAggregator before the decompressor** alone bounds C but not D. If designing streaming with separate handlers, protect **both C and D** and consider bounding output directly inside the decompressor. Do not assume adding a "post-decompression counter" handler prevents all prior allocations.
 
-## 5. Ví dụ HTTP gzip với giới hạn chặt, chạy ngoài EventLoop
+## 5. HTTP Gzip Example with Strict Limits Off the EventLoop
 
-Giả sử endpoint demo chỉ nhận request HTTP/1.1 có **Content-Encoding: gzip**, tối đa 64 KiB dữ liệu nén, giải nén tối đa 1 MiB và tỷ lệ tối đa 100:1. Ví dụ sử dụng Netty 4.x, Java chuẩn và một ThreadPoolExecutor hữu hạn. Luồng minh họa đóng kết nối sau phản hồi và **chỉ nhận một request đang xử lý trên mỗi Channel**; khi xây dựng HTTP keep-alive/pipelining hoặc HTTP/2, cần xử lý nhiều request/stream riêng.
+Suppose a demo endpoint accepts only HTTP/1.1 requests with **Content-Encoding: gzip**, up to 64 KiB compressed data, up to 1 MiB decompressed, and at most a 100:1 ratio. The example uses Netty 4.x, standard Java, and a bounded ThreadPoolExecutor. The demo closes the connection after responding and **accepts only one in-flight request per Channel**; when building HTTP keep-alive/pipelining or HTTP/2, handle multiple requests/streams separately.
 
-### 5.1. Cấu hình pipeline và worker ở cấp ứng dụng
+### 5.1. Pipeline and Application-Level Worker Configuration
 
 ~~~java
 import io.netty.channel.ChannelPipeline;
@@ -121,22 +121,22 @@ ThreadPoolExecutor inflationPool = new ThreadPoolExecutor(
     new ThreadPoolExecutor.AbortPolicy()
 );
 
-// Trong ChannelInitializer.initChannel(), sau SslHandler khi dùng TLS:
+// Inside ChannelInitializer.initChannel(), after SslHandler when using TLS:
 ChannelPipeline p = ch.pipeline();
 p.addLast("httpCodec", new HttpServerCodec(4096, 8192, 8192));
 p.addLast("compressedAggregator",
     new HttpObjectAggregator(MAX_COMPRESSED, true));
 p.addLast("gzipGuard", new SafeGzipHandler(inflationPool));
 
-// Pool tạo một lần tại cấp server, shutdown khi dừng ứng dụng,
-// sau khi ngừng nhận kết nối và xử lý/hủy các tác vụ còn tồn đọng.
+// Pool is created once at server scope and shut down at app stop,
+// after stopping incoming connections and draining/canceling remaining tasks.
 ~~~
 
-Trong pipeline này **không đặt HttpContentDecompressor phía trước aggregator**. Body vẫn ở dạng nén khi Netty áp dụng MAX_COMPRESSED. HttpObjectAggregator còn có thể từ chối body quá lớn hoặc Expect header không hợp lệ; pipeline production cần cơ chế exceptionCaught phù hợp để giải phóng tài nguyên và phản hồi/đóng kết nối. Đối với hệ thống phải reject client chưa xác thực trước khi nhận body, cần thêm tầng kiểm tra header, rate limit và admission trước bước aggregate.
+In this pipeline, **HttpContentDecompressor is not placed ahead of the aggregator**. The body remains compressed while Netty enforces MAX_COMPRESSED. HttpObjectAggregator can also reject oversized bodies or invalid Expect headers; production pipelines need appropriate exceptionCaught handling to release resources and respond/close connections. For systems that must reject unauthenticated clients before receiving bodies, add header checks, rate limits, and admission before aggregation.
 
-### 5.2. Handler chuyển dữ liệu sở hữu riêng sang worker
+### 5.2. Handler Transferring Owned Data to Workers
 
-Handler chỉ copy tối đa MAX_COMPRESSED byte rồi submit sang pool. SimpleChannelInboundHandler tự release FullHttpRequest sau channelRead0; **không giữ ByteBuf của request** cho callback chạy muộn.
+The handler copies at most MAX_COMPRESSED bytes and submits to the pool. SimpleChannelInboundHandler auto-releases FullHttpRequest after channelRead0; **never retain the request ByteBuf** for a late-running callback.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -156,7 +156,7 @@ public final class SafeGzipHandler
 
     private static final int MAX_COMPRESSED = 64 * 1024;
     private final Executor inflationPool;
-    private boolean inFlight; // Chỉ truy cập trên EventLoop của Channel.
+    private boolean inFlight; // Accessed only on the Channel's EventLoop.
 
     public SafeGzipHandler(Executor inflationPool) {
         this.inflationPool = inflationPool;
@@ -191,7 +191,7 @@ public final class SafeGzipHandler
             return;
         }
 
-        // Sở hữu độc lập với FullHttpRequest được auto-release.
+        // Ownership independent from auto-released FullHttpRequest.
         byte[] compressed = new byte[compressedSize];
         req.content().getBytes(req.content().readerIndex(), compressed);
         inFlight = true;
@@ -202,8 +202,8 @@ public final class SafeGzipHandler
                 String json;
                 try {
                     byte[] decoded = SafeGzip.inflate(compressed);
-                    // Phần parse/business thật cũng chạy trong worker,
-                    // với các giới hạn cấu trúc và schema riêng.
+                    // Real parsing/business logic also runs on worker,
+                    // with its own structural and schema limits.
                     status = HttpResponseStatus.OK;
                     json = "{\"decodedBytes\":" + decoded.length + "}";
                 } catch (SafeGzip.LimitExceeded ex) {
@@ -225,7 +225,7 @@ public final class SafeGzipHandler
                         replyAndClose(ctx, resultStatus, resultJson);
                     });
                 } catch (RejectedExecutionException ignored) {
-                    // EventLoop đã shutdown; xử lý cleanup qua lifecycle.
+                    // EventLoop already shut down; cleanup handled via lifecycle.
                 }
             });
         } catch (RejectedExecutionException rejected) {
@@ -253,11 +253,11 @@ public final class SafeGzipHandler
 }
 ~~~
 
-**Lưu ý khi vận dụng:** đoạn code minh họa chính sách *gzip-only*. Endpoint bình thường có thể chấp nhận **identity** (không nén) và **gzip**, nhưng phải quyết định rõ cho từng loại; không lặng lẽ coi Content-Encoding không hỗ trợ là identity. Nếu có nhiều giá trị Content-Encoding hoặc nhiều lớp nén, cần định nghĩa cách giải mã và áp dụng hạn mức **cho từng bước cùng tổng đầu ra**. Handler demo gửi một phản hồi rồi đóng Channel; nếu client pipelining gửi request thứ hai khi request đầu còn chạy, handler đóng để từ chối, vì vậy ví dụ chưa phải bộ triển khai HTTP/1.1 pipelining production.
+**Application notes:** this snippet illustrates a *gzip-only* policy. Typical endpoints may accept **identity** (uncompressed) and **gzip**, yet must decide explicitly for each; never silently treat an unsupported Content-Encoding as identity. If there are multiple Content-Encoding values or nested compression layers, define decoding steps and enforce limits **per step as well as total output**. The demo handler sends one response then closes the Channel; if a pipelining client sends a second request while the first is running, the handler closes to reject it, so this example is not a production HTTP/1.1 pipelining implementation.
 
-### 5.3. Giải nén tăng dần và kiểm tra **trước khi ghi output**
+### 5.3. Incremental Decompression Checking **Before Writing Output**
 
-SafeGzip.inflate() dưới đây được gọi **chỉ trên worker**. Nó đọc GZIP theo các mảnh 8 KiB, đếm đầu ra thực và từ chối **trước khi ghi mảnh vượt ngân sách** vào ByteArrayOutputStream. Việc đọc đến EOF còn giúp GZIPInputStream kiểm tra cấu trúc/checksum của stream.
+SafeGzip.inflate() below is called **only on a worker**. It reads GZIP in 8 KiB chunks, counts actual output, and rejects **before writing a chunk that exceeds budget** into ByteArrayOutputStream. Reading through EOF also allows GZIPInputStream to validate stream structure/checksums.
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -297,7 +297,7 @@ public final class SafeGzip {
                 if (nextTotal > MAX_EXPANDED || nextTotal > ratioLimit) {
                     throw new LimitExceeded("Expanded budget exceeded");
                 }
-                out.write(chunk, 0, n); // Chỉ cấp phát sau khi kiểm tra.
+                out.write(chunk, 0, n); // Allocate only after check.
                 total = (int) nextTotal;
             }
             return out.toByteArray();
@@ -306,15 +306,15 @@ public final class SafeGzip {
 }
 ~~~
 
-Ví dụ trên giới hạn mảng đầu ra trước khi tăng trưởng vượt hạn mức, nhưng **không phải hard real-time CPU limiter**: mỗi lần gzip.read() vẫn phải thực hiện công việc giải nén, và ByteArrayOutputStream có thể cấp phát dư capacity theo chiến lược tăng kích thước. Vì input nén đã bị giới hạn, output bị giới hạn và số worker/queue hữu hạn, nguy cơ được khoanh vùng tốt hơn. Với payload lớn, cần API giải nén streaming có giới hạn buffer và kiểm soát output chặt hơn thay vì trả cả byte[].
+The example above caps the output array before growing past the threshold, yet **is not a hard real-time CPU limiter**: each gzip.read() still performs decompression work, and ByteArrayOutputStream can over-allocate capacity due to its growth strategy. Because compressed input is bounded, output is bounded, and workers/queues are bounded, the risk is better contained. For large payloads, use streaming decompression APIs with bounded buffers and tighter output control instead of returning a full byte[].
 
-**Không đưa gzip.read() vào EventLoop**, kể cả dữ liệu đầu vào nhỏ. Không dùng CompletableFuture.join() trên EventLoop để chờ worker. Cấu hình timeout tổng không tự dừng một GZIPInputStream.read() đang chiếm CPU: phải kết hợp input/output budget, mức song song hữu hạn, deadline, điều phối/cancel theo khả năng decoder và cô lập tài nguyên cho tác vụ không thể hủy an toàn.
+**Never run gzip.read() on the EventLoop**, even for small inputs. Do not call CompletableFuture.join() on the EventLoop to wait for a worker. Setting a total timeout does not automatically stop a CPU-bound GZIPInputStream.read(): combine input/output budgets, bounded concurrency, deadlines, cancellation where the decoder supports it, and resource isolation for tasks that cannot be safely canceled.
 
-## 6. Vì sao cần giới hạn tại nhiều vị trí?
+## 6. Why Must Limits Be Placed at Multiple Locations?
 
-Một decoder có thể giải phóng dữ liệu thành nhiều message; kiểm tra size từng message không đủ nếu **tổng kích thước** của một logical request lớn. Ngược lại, bộ đếm tổng sau decoder cũng có thể phát hiện quá muộn nếu decoder đã tạo một buffer lớn ngay trong một lần gọi.
+A decoder can emit data as multiple messages; checking per-message size is insufficient if the **total size** of one logical request is large. Conversely, a total counter after the decoder can trigger too late if the decoder already allocated a huge buffer in a single call.
 
-Với streaming, cần thống nhất vòng đời một request:
+For streaming, unify the lifecycle of a request:
 
 ~~~text
 HTTP request headers
@@ -326,148 +326,148 @@ HTTP request headers
   -> LastHttpContent / completion: validate final state and release budget
 ~~~
 
-**Đếm tổng byte thực nhận** và không chỉ tin vào Content-Length, vì Transfer-Encoding: chunked có thể không khai báo độ dài trước. Với HTTP/1.1, các body được phân định theo từng request; với HTTP/2, logical request nằm trên từng stream, nhiều stream có thể hoạt động đồng thời trên cùng connection. Bộ đếm phải gắn đúng **request/stream**, không dùng một biến currentRequestBytes chung trên parent TCP Channel.
+**Count actual received bytes** rather than trusting Content-Length alone, since Transfer-Encoding: chunked may not declare a length upfront. In HTTP/1.1, bodies are delimited per request; in HTTP/2, logical requests reside on individual streams and many streams can run concurrently over the same connection. Counters must be bound to the right **request/stream**, not a single shared currentRequestBytes variable on the parent TCP Channel.
 
-Một cách bố trí tham khảo khi dùng Netty HttpContentDecompressor:
+Reference layout when using Netty HttpContentDecompressor:
 
 ~~~text
 HttpServerCodec
-  -> compressed-byte counter (trước giải nén)
+  -> compressed-byte counter (before decompression)
   -> HttpContentDecompressor
-  -> expanded-byte counter (sau giải nén)
-  -> HttpObjectAggregator (giới hạn sau giải nén)
-  -> handler nghiệp vụ
+  -> expanded-byte counter (after decompression)
+  -> HttpObjectAggregator (post-decompression limit)
+  -> business handler
 ~~~
 
-Sơ đồ này cung cấp các lớp kiểm tra kích thước, nhưng chưa đủ để tuyên bố có **hard allocation cap**: HttpContentDecompressor có thể tạo đầu ra trước khi expanded-byte counter được gọi. Nếu yêu cầu giới hạn bộ nhớ chặt ở mức decoder, cần dùng hoặc tự xây bộ giải nén hỗ trợ **remaining output budget**, output chunk hữu hạn, và kiểm tra hạn mức *trong vòng lặp giải nén*, cộng với flow control và kiểm soát concurrent tasks. Đừng chỉ thêm một counter phía cuối pipeline rồi xem như mọi rủi ro đã được loại bỏ.
+This layout provides size-checking layers, yet is not enough to claim a **hard allocation cap**: HttpContentDecompressor may produce output before the expanded-byte counter runs. If strict decoder-level memory limits are required, use or build a decompressor supporting a **remaining output budget**, bounded output chunks, and limit checks *inside the decompression loop*, paired with flow control and concurrent-task limits. Do not merely tack a counter onto the end of the pipeline and assume all risk is gone.
 
-Ở các giao thức khác, cơ chế theo dõi phải bao trùm **toàn bộ thông điệp logic**, không dừng ở một frame. Ví dụ, WebSocket cho phép một message chia thành frame đầu và các continuation frame; với permessage-deflate, giới hạn phải tính byte sau giải nén của **cả message**. Netty có cơ chế xử lý compression extension nhưng cấu hình mặc định không có nghĩa đã đáp ứng chính sách tài nguyên riêng của ứng dụng.
+In other protocols, tracking must cover the **entire logical message**, not stop at one frame. For example, WebSocket allows splitting one message into an initial frame and continuation frames; with permessage-deflate, limits must count decompressed bytes of the **whole message**. Netty handles compression extensions, yet default settings do not guarantee satisfaction of your application's resource policies.
 
-## 7. ByteBuf, ownership và áp lực hàng đợi
+## 7. ByteBuf, Ownership, and Queue Pressure
 
-Netty dùng ByteBuf/ReferenceCounted để quản lý bộ nhớ. Khi chuyển công việc giải nén sang executor, một lỗi nghiêm trọng là giữ lại ByteBuf inbound sau khi handler đã tự động release nó. Khi worker đọc, ByteBuf có thể đã bị giải phóng hoặc bị tái sử dụng.
+Netty uses ByteBuf/ReferenceCounted to manage memory. When offloading decompression to an executor, a severe bug is keeping an inbound ByteBuf after the handler has auto-released it. When the worker reads it, the ByteBuf may already be freed or reused.
 
-Hai mô hình sở hữu thường dùng:
+Two common ownership models:
 
-1. **Copy byte[] đã giới hạn kích thước** trước khi offload, như SafeGzipHandler. Worker sở hữu dữ liệu riêng, dễ hủy và không phụ thuộc vào vòng đời FullHttpRequest. Chi phí là một bản copy nén có hạn mức.
-2. **retain()/release() có chủ sở hữu rõ ràng** khi thật sự cần zero-copy. Phải bảo đảm release ở nhánh xử lý thành công, lỗi, từ chối queue, cancel và shutdown; không dùng ByteBuf mutable đồng thời trên nhiều luồng nếu chưa có hợp đồng thread safety.
+1. **Copy a size-bounded byte[]** before offloading, as in SafeGzipHandler. The worker owns its own data, is easy to cancel, and does not depend on FullHttpRequest's lifecycle. The cost is one bounded compressed copy.
+2. **retain()/release() with explicit ownership** when zero-copy is genuinely needed. Ensure release on success, error, queue rejection, cancel, and shutdown paths; never access a mutable ByteBuf concurrently across threads without a thread-safety contract.
 
-**Chặn queue vô hạn là bắt buộc.** Nếu mỗi request giữ 64 KiB input và có 10.000 request chờ worker, chỉ queue input đã có thể chiếm hàng trăm MiB. Trong ví dụ, 4 worker và queue tối đa 32 task giúp ước lượng input được giữ bởi các tác vụ này ở mức tối đa 36 × 64 KiB, chưa kể output của tối đa 4 worker, decoder state, các buffer inbound và metadata. Đây mới là một phần ngân sách tổng: số Channel, pending writes, pipeline, TLS buffer và các pool khác cũng phải được tính.
+**Bounding queues is mandatory.** If each request holds 64 KiB of input and 10,000 requests wait for workers, input queues alone can occupy hundreds of MiB. In the example, 4 workers and a max queue of 32 tasks keep retained input from these tasks bounded around 36 × 64 KiB, before counting output of up to 4 workers, decoder state, inbound buffers, and metadata. That is only part of the total budget: Channel counts, pending writes, pipelines, TLS buffers, and other pools must also be accounted for.
 
-Tránh RejectedExecutionHandler loại **CallerRunsPolicy** nếu submit từ EventLoop: khi pool đầy, chính EventLoop sẽ chạy đoạn giải nén. Với AbortPolicy, handler nhận RejectedExecutionException rồi trả server_busy/503 hoặc từ chối có kiểm soát. Hạn chế số Channel/request đồng thời và áp dụng rate limit theo principal/IP phù hợp để tránh một client monopolize quota.
+Avoid **CallerRunsPolicy** when submitting from the EventLoop: when the pool fills, the EventLoop itself runs decompression. With AbortPolicy, the handler catches RejectedExecutionException and returns server_busy/503 or a controlled rejection. Cap concurrent Channels/requests and enforce per-principal/IP rate limits to stop one client from monopolizing quotas.
 
-Khi dùng ChannelConfig.setAutoRead(false) hoặc kiểm tra Channel.isWritable(), cần hiểu chúng là **flow control**, không thay cho giới hạn byte giải nén. Dừng đọc không làm biến mất dữ liệu đã nằm trong kernel/Netty buffer, và write watermarks chỉ phản ánh pressure outbound ở những điểm cụ thể.
+When using ChannelConfig.setAutoRead(false) or checking Channel.isWritable(), understand they are **flow control**, not replacements for decompressed byte limits. Stopping reads does not discard data already buffered in kernel/Netty buffers, and write watermarks only reflect outbound pressure at specific points.
 
-## 8. Không chỉ gzip: WebSocket, archive và dữ liệu có cấu trúc
+## 8. Not Just Gzip: WebSocket, Archives, and Structured Data
 
 ### 8.1. WebSocket permessage-deflate
 
-Với WebSocket, compression có thể được thỏa thuận bằng extension, và một thông điệp có thể phân mảnh thành nhiều frame. Giới hạn kích thước một frame nén không đảm bảo kích thước sau giải nén của **toàn message**. Cần:
+In WebSocket, compression may be negotiated via an extension, and a message can fragment across multiple frames. Capping one compressed frame size does not bound the decompressed size of the **entire message**. You must:
 
-- Kiểm tra extension được phép thương lượng và policy của server; cân nhắc tắt compression với loại message không cần thiết hoặc client không đáng tin.
-- Giới hạn tổng byte nén và byte sau giải nén theo một logical message, xuyên các continuation frame.
-- Giới hạn số message đồng thời/in-flight và thời gian hoàn tất message; không giữ fragment vô hạn khi peer gửi chậm.
-- Chú ý context takeover có thể tăng hiệu quả nén và ảnh hưởng trạng thái compressor/decompressor giữa các message; cân nhắc cấu hình no-context-takeover nếu phù hợp giao thức và yêu cầu bảo mật.
-- Parse text/JSON sau giải nén với giới hạn riêng; xác thực nội dung và tránh xử lý CPU nặng trên EventLoop.
+- Check negotiated extensions and server policy; consider disabling compression for unnecessary message types or untrusted clients.
+- Limit total compressed and decompressed bytes per logical message across continuation frames.
+- Limit concurrent/in-flight messages and message completion time; do not hold fragments indefinitely when a peer sends slowly.
+- Note that context takeover can improve compression efficiency while affecting compressor/decompressor state across messages; consider no-context-takeover if appropriate for protocol and security needs.
+- Parse text/JSON after decompression with separate limits; validate content and avoid heavy CPU work on the EventLoop.
 
-### 8.2. ZIP, tar và các gói đính kèm
+### 8.2. ZIP, Tar, and Attachment Packages
 
-Một ZIP có thể chứa hàng nghìn file nhỏ, entry cực lớn, nhiều lớp archive lồng nhau hoặc metadata khai kích thước không đúng. Chỉ kiểm tra kích thước ZIP đầu vào và tin trường uncompressedSize trong entry là chưa đủ. Khi giải nén archive, nên giới hạn **tổng byte thực giải nén qua mọi entry**, số file, kích thước từng entry, độ sâu lồng nhau, thời gian và tỷ lệ phình; reject entry bất thường.
+A ZIP can contain thousands of tiny files, huge entries, nested archives, or falsified uncompressedSize metadata. Checking only the input ZIP size and trusting the entry's uncompressedSize field is insufficient. When extracting archives, limit **total actual extracted bytes across all entries**, file count, per-entry size, nesting depth, time, and expansion ratio; reject abnormal entries.
 
-Ngoài decompression bomb, việc ghi file đã giải nén xuống đĩa phải ngăn **path traversal** (đường dẫn thoát khỏi thư mục đích), symlink hoặc tên tệp đụng nhau. Đây là lớp bảo vệ bổ sung, không làm thay đổi nguyên tắc giới hạn tài nguyên.
+Besides decompression bombs, writing extracted files to disk must prevent **path traversal** (paths escaping the destination directory), symlinks, or colliding filenames. This is an additional defense layer and does not alter resource-limiting principles.
 
-### 8.3. Parser sau giải nén cũng có thể bị tấn công
+### 8.3. Post-Decompression Parsers Can Also Be Attacked
 
-Ngay cả khi D <= 1 MiB, JSON/XML/Protobuf hoặc schema ứng dụng có thể tạo nhiều object, nesting sâu, chuỗi rất dài hoặc phép xử lý có chi phí phi tuyến. Áp dụng giới hạn độ sâu, số phần tử, độ dài chuỗi, kích thước collection, quyền truy cập và số thao tác downstream. Không trả thẳng toàn bộ payload lỗi vào log hoặc response.
+Even when D <= 1 MiB, JSON/XML/Protobuf or application schemas can create many objects, deep nesting, huge strings, or non-linear processing costs. Enforce depth, element count, string length, collection size, access permissions, and downstream operation limits. Never echo entire malformed payloads into logs or responses.
 
-## 9. Xử lý lỗi, timeout và quan sát hệ thống
+## 9. Error Handling, Timeouts, and System Observability
 
-| Tình huống | Phản hồi đề xuất | Tài nguyên cần dọn |
+| Scenario | Recommended Response | Resources to Clean Up |
 | --- | --- | --- |
-| Byte nén vượt hạn mức | 413 Payload Too Large (hoặc mã tương đương của protocol) | Release inbound, hủy luồng body hoặc đóng Channel theo policy |
-| Byte sau giải nén hoặc ratio vượt hạn mức | 413 Payload Too Large | Dừng decoder sớm, release output đã giữ, không parse tiếp |
-| Gzip hỏng hoặc encoding không hỗ trợ | 400 Bad Request / 415 Unsupported Media Type | Đóng/hoàn tất decoder và request state |
-| Executor queue đầy | 503 Service Unavailable / mã retryable thích hợp | Không để task bị giữ ngoài queue, không chạy blocking trên EventLoop |
-| Deadline hết hạn | Timeout theo hợp đồng API | Đánh dấu request completed một lần, hủy khi có thể và bỏ kết quả muộn |
-| Client ngắt kết nối | Không còn phản hồi trên Channel cũ | Release ByteBuf, dọn timeout/queue, kết thúc trace |
+| Compressed bytes over limit | 413 Payload Too Large (or protocol equivalent) | Release inbound, abort body stream or close Channel per policy |
+| Decompressed bytes or ratio over limit | 413 Payload Too Large | Stop decoder early, release held output, stop parsing |
+| Corrupted gzip or unsupported encoding | 400 Bad Request / 415 Unsupported Media Type | Close/complete decoder and request state |
+| Executor queue full | 503 Service Unavailable / appropriate retryable code | Do not hold tasks outside queue, never run blocking work on EventLoop |
+| Deadline expired | Timeout per API contract | Mark request completed once, cancel if possible, drop late results |
+| Client disconnected | No response on old Channel | Release ByteBuf, clean timeouts/queues, close trace |
 
-Khi một worker hoàn tất sau timeout hoặc sau khi Channel đã đóng, callback trở về EventLoop phải kiểm tra **request generation, trạng thái pending và Channel còn active** trước khi gửi response. Một Future bị cancel không bảo đảm lập tức dừng một decoder blocking; hạn mức thực thi và cleanup của worker phải tồn tại độc lập.
+When a worker finishes after a timeout or after the Channel has closed, the callback returning to the EventLoop must check **request generation, pending state, and whether the Channel is still active** before sending a response. Canceling a Future does not guarantee immediately stopping a blocking decoder; worker execution caps and cleanup must exist independently.
 
-Đừng ghi toàn bộ nội dung payload vào log để “điều tra zip bomb”. Ghi các trường an toàn như requestId, IP/tenant đã xử lý theo chính sách, encoding, C, D đã quan sát, ratio, nguyên nhân từ chối, thời gian decode và số task đang chờ. Giới hạn cardinality của nhãn metric, không dùng raw URL/query hay user input tùy ý làm nhãn.
+Do not log full payload contents to "investigate zip bombs". Log safe fields such as requestId, policy-compliant IP/tenant, encoding, observed C and D, ratio, rejection reason, decode duration, and queued task count. Limit metric label cardinality, and never use raw URL/query or arbitrary user input as labels.
 
-Các metric hữu ích:
+Useful metrics:
 
-- compressed_body_bytes và decompressed_body_bytes theo histogram;
-- expansion_ratio, decompression_duration và số lần vượt mỗi ngưỡng;
+- compressed_body_bytes and decompressed_body_bytes histograms;
+- expansion_ratio, decompression_duration, and counts exceeding each threshold;
 - active_inflations, queued_inflations, rejected_inflations;
-- số request 413/400/415/503;
-- event_loop_lag, heap usage, GC pauses và outbound pending bytes;
-- lượng request bị hủy hoặc lỗi sau khi client disconnect.
+- counts of 413/400/415/503 responses;
+- event_loop_lag, heap usage, GC pauses, and outbound pending bytes;
+- requests canceled or failed after client disconnect.
 
-Một đợt DoS có thể làm tăng queue wait và event loop lag trước khi xảy ra OOM. Theo dõi **cả CPU lẫn backlog** để phát hiện sớm.
+A DoS attack can drive up queue wait times and event loop lag before OOM occurs. Monitor **both CPU and backlogs** to detect early.
 
-## 10. Các lỗi triển khai phổ biến
+## 10. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ kiểm tra Content-Length | Không biết D; không chặn chunked/metadata sai | Đếm byte thực nhận và byte sau giải nén |
-| Chỉ cấu hình maxChunkSize hoặc WebSocket maxFrameSize | Một logical message vẫn rất lớn | Đặt quota theo toàn request/message sau giải nén |
-| Chỉ đặt HttpObjectAggregator trước decompressor | Body nén nhỏ nhưng D không giới hạn | Đặt budget output trong lúc giải nén |
-| Chỉ đặt counter sau decompressor | Decoder có thể đã allocate lớn trước khi counter chạy | Hạn chế output trong decoder, streaming buffer hữu hạn |
-| GZIPInputStream.read trên EventLoop | Mọi Channel chung EventLoop bị chậm | Offload sang pool hữu hạn và xử lý async |
-| Sử dụng queue vô hạn | Request nhỏ tích lũy thành OOM | Admission control, queue bound, rejection |
-| Dùng CallerRunsPolicy | EventLoop chạy task giải nén khi worker đầy | AbortPolicy hoặc policy không chặn EventLoop |
-| Tin ZIP metadata là kích thước thật | Có thể bị khai sai hoặc nested bomb | Đếm byte đã giải nén, giới hạn entry/depth/tổng |
-| Retain ByteBuf sai hoặc quên release | Use-after-release hoặc rò rỉ direct memory | Copy bounded input hoặc retain/release theo ownership |
-| Timeout nhưng vẫn parse/gửi response | CPU và memory tiếp tục bị tiêu thụ | Deadline + trạng thái request + hủy/bỏ late result |
+| Checking only Content-Length | D is unknown; misses chunked/spoofed metadata | Count actual received bytes and decompressed bytes |
+| Configuring only maxChunkSize or WebSocket maxFrameSize | One logical message can still be huge | Enforce per-request/message post-decompression quotas |
+| Placing HttpObjectAggregator only before decompressor | Small compressed body, unbounded D | Enforce output budget during decompression |
+| Placing counter only after decompressor | Decoder may allocate heavily before counter runs | Bound output inside decoder with finite streaming buffers |
+| Running GZIPInputStream.read on EventLoop | All Channels sharing the EventLoop slow down | Offload to bounded pool and process asynchronously |
+| Using unbounded queues | Small requests accumulate into OOM | Admission control, queue bounds, rejection |
+| Using CallerRunsPolicy | EventLoop runs decompression when workers are full | AbortPolicy or policy that never blocks EventLoop |
+| Trusting ZIP metadata as true size | Can be falsified or hide nested bombs | Count actual extracted bytes, bound entries/depth/total |
+| Mishandling ByteBuf retain or forgetting release | Use-after-release or direct memory leaks | Copy bounded input or retain/release by ownership |
+| Timing out yet continuing to parse/send response | CPU and memory continue being consumed | Deadlines + request state + cancel/drop late results |
 
-## 11. Kiểm thử bằng EmbeddedChannel và test tích hợp
+## 11. Testing with EmbeddedChannel and Integration Tests
 
-**EmbeddedChannel** phù hợp để kiểm tra pipeline, phân loại lỗi và ownership ByteBuf ở mức handler. Với code offload sang executor thật, có thể dùng một executor giả điều khiển được hoặc latch/Future để xác minh thời điểm callback về EventLoop; dùng runPendingTasks() của EmbeddedChannel khi phù hợp. Không đánh giá tính đúng đắn chủ yếu dựa trên Thread.sleep().
+**EmbeddedChannel** is suitable for testing pipelines, error classification, and ByteBuf ownership at the handler level. For code offloading to a real executor, use a controllable fake executor or latch/Future to verify when callbacks return to the EventLoop; use EmbeddedChannel's runPendingTasks() when appropriate. Never rely primarily on Thread.sleep() for correctness.
 
-Các ca quan trọng:
+Key test cases:
 
-1. **Payload bình thường:** gzip nhỏ, D dưới cả max output và max ratio; response OK, body chính xác.
-2. **Giới hạn C:** body nén vượt 64 KiB hoặc Transfer-Encoding: chunked tăng dần vượt max; request bị từ chối trước khi worker giải nén.
-3. **Giới hạn D:** gzip có kích thước nén nhỏ nhưng giải nén lớn hơn 1 MiB; decoder dừng trước khi ghi chunk vượt ngưỡng.
-4. **Giới hạn ratio:** body nén rất hiệu quả tạo D dưới 1 MiB nhưng vượt tỷ lệ 100:1; nhận lỗi theo chính sách.
-5. **Đúng biên:** D bằng đúng hạn mức được chấp nhận; D lớn hơn 1 byte bị từ chối.
-6. **Dữ liệu hỏng:** header gzip lỗi, CRC sai, stream thiếu footer, payload rỗng; trả lỗi phù hợp, không lộ exception nội bộ.
-7. **Encoding không hỗ trợ:** identity hoặc encoding lồng nhau tại endpoint gzip-only; trả 415, không giải mã nhầm.
-8. **Pool đầy:** active worker và queue bị chiếm; task mới bị reject, EventLoop vẫn phản hồi, không xuất hiện CallerRunsPolicy.
-9. **Disconnect/timeout:** client đóng trong khi worker đang inflate; không ghi response muộn, không giữ buffer/tracing span vô hạn.
-10. **Nhiều request song song:** hạn mức inflight toàn hệ thống được tuân thủ; không bị OOM do queue hoặc output đang sống.
-11. **WebSocket fragmented:** tổng D của một message vượt giới hạn dù từng frame nhỏ; không bỏ qua continuation frame.
-12. **Archive lồng nhau và parser sâu:** giới hạn tổng extracted bytes, entry count, nesting và parser depth hoạt động độc lập.
+1. **Normal payload:** small gzip, D below both max output and max ratio; OK response, accurate body.
+2. **Limit C:** compressed body over 64 KiB or Transfer-Encoding: chunked growing past max; rejected before worker decompression.
+3. **Limit D:** small compressed gzip expanding over 1 MiB; decoder stops before writing chunk beyond threshold.
+4. **Ratio limit:** highly compressible body with D under 1 MiB yet exceeding 100:1; error returned per policy.
+5. **Exact boundary:** D equal to limit accepted; D 1 byte over rejected.
+6. **Corrupted data:** bad gzip header, wrong CRC, stream missing footer, empty payload; appropriate error returned without leaking internal exceptions.
+7. **Unsupported encoding:** identity or nested encodings on gzip-only endpoint; returns 415 without misdecoding.
+8. **Full pool:** active workers and queue occupied; new tasks rejected, EventLoop stays responsive, no CallerRunsPolicy execution.
+9. **Disconnect/timeout:** client closes while worker is inflating; no late response written, no indefinitely held buffers/tracing spans.
+10. **Multiple concurrent requests:** global inflight cap respected; no OOM from queues or live outputs.
+11. **Fragmented WebSocket:** total D of one message exceeds limit even when each frame is small; continuation frames not bypassed.
+12. **Nested archives and deep parsers:** total extracted bytes, entry count, nesting, and parser depth limits all operate independently.
 
-Để tạo dữ liệu kiểm thử, có thể nén lặp nhiều ký tự hoặc byte 0 trong bộ nhớ **với kích thước đã biết và nằm trong môi trường test cô lập**, rồi kiểm tra kết quả từ chối mà không cần tạo file bomb khổng lồ trên đĩa. Test hiệu năng cuối cùng cần server thực, nhiều Channel, đo heap/direct memory, CPU và EventLoop latency để đánh giá mức tải phục hồi của hệ thống.
+To generate test data, compress repeated characters or zero bytes in memory **at known sizes inside an isolated test environment** and verify rejection without creating massive bomb files on disk. Final performance tests need a real server, many Channels, and measurements of heap/direct memory, CPU, and EventLoop latency to evaluate recovery under load.
 
-### Bài tập tình huống
+### Scenario Exercise
 
-Một server Netty nhận HTTP POST chứa gzip JSON cho chức năng nhập lô sản phẩm. Doanh nghiệp cho phép tối đa 128 KiB dữ liệu nén, 2 MiB dữ liệu giải nén và 20 tác vụ giải nén đồng thời; khách hàng có thể mở nhiều kết nối.
+A Netty server receives HTTP POST requests carrying gzipped JSON for batch product import. Business requirements allow at most 128 KiB compressed data, 2 MiB decompressed data, and 20 concurrent decompression tasks; clients may open multiple connections.
 
-Hãy thiết kế luồng nhận request sao cho:
+Design the request ingestion flow so that:
 
-- Mọi byte nén đều được đếm, kể cả HTTP chunked và các request không có Content-Length;
-- Đầu ra gzip bị giới hạn **ngay trong lúc decoder tạo dữ liệu**;
-- Parse JSON có giới hạn depth, số item và độ dài chuỗi;
-- Worker pool và queue có hạn mức toàn cục; EventLoop không phải gọi gzip.read();
-- Có cơ chế ứng xử khi client ngắt kết nối, queue đầy, gzip hỏng, output vượt giới hạn;
-- Có metric theo dõi C, D, tỷ lệ phình, thời gian giải nén, số reject và event loop lag.
+- Every compressed byte is counted, including HTTP chunked and requests without Content-Length;
+- Gzip output is bounded **while the decoder is producing data**;
+- JSON parsing limits depth, item count, and string length;
+- Worker pool and queue have global caps; the EventLoop never calls gzip.read();
+- Handling exists for client disconnect, full queue, corrupted gzip, and output over limit;
+- Metrics track C, D, expansion ratio, decompression time, rejections, and event loop lag.
 
-**Tiêu chí đạt:** request hợp lệ được xử lý; payload vượt bất kỳ ngưỡng nào bị chặn có kiểm soát; không có nhánh giải nén chạy trên EventLoop; mỗi ByteBuf và task có vòng đời rõ ràng; test concurrency không tạo queue/output không giới hạn.
+**Passing criteria:** valid requests are processed; payloads exceeding any threshold are blocked in a controlled manner; no decompression branch runs on the EventLoop; every ByteBuf and task has an explicit lifecycle; concurrency tests do not create unbounded queues or outputs.
 
-## 12. Checklist trước khi đưa vào production
+## 12. Production Readiness Checklist
 
-- Đã xác định mọi nơi có giải nén: HTTP, WebSocket extension, custom codec, file đính kèm, nested archive?
-- Giới hạn byte nén dựa trên **dữ liệu thực nhận**, độc lập với Content-Length?
-- Có giới hạn byte sau giải nén, tỷ lệ phình và output allocation **trước khi vượt ngưỡng**?
-- Có giới hạn tổng message qua nhiều HTTP chunk/WebSocket continuation frame?
-- Decoder CPU nặng được chạy trên executor có concurrency/queue hữu hạn?
-- Có timeout, cancellation và cleanup khi request lỗi, bị từ chối hoặc Channel đóng?
-- Có giới hạn JSON/XML/schema và số file/độ sâu archive sau giải nén?
-- Có quản lý đúng ByteBuf reference counting, tránh chuyển buffer auto-release sang worker?
-- Có phản hồi 400/413/415/503 phù hợp, logging có cấu trúc và không lộ payload nhạy cảm?
-- Đã thử dữ liệu hợp lệ, đúng biên, oversized, ratio cực cao, malformed, queue đầy và nhiều Channel đồng thời?
+- Identified all decompression points: HTTP, WebSocket extensions, custom codecs, attachments, nested archives?
+- Compressed byte limits based on **actual received data**, independent of Content-Length?
+- Limits on decompressed bytes, expansion ratio, and output allocation **before exceeding thresholds**?
+- Total message limits across multiple HTTP chunks/WebSocket continuation frames?
+- CPU-heavy decoders run on executors with bounded concurrency/queues?
+- Timeouts, cancellation, and cleanup when requests fail, are rejected, or Channels close?
+- Limits on JSON/XML/schemas and archive file counts/depth after decompression?
+- Proper ByteBuf reference-counting management, avoiding passing auto-released buffers to workers?
+- Appropriate 400/413/415/503 responses, structured logging, and no sensitive payload leakage?
+- Tested valid, exact-boundary, oversized, extreme-ratio, malformed, full-queue, and multi-Channel concurrent traffic?
 
-Đối với Netty, bảo vệ khỏi decompression bomb là sự phối hợp của **giới hạn đầu vào, giới hạn đầu ra ngay tại decoder, giới hạn chi phí đồng thời và kiểm soát tầng parse nghiệp vụ**. Tách giải nén khỏi EventLoop giúp bảo vệ khả năng phản hồi mạng; các ngân sách tài nguyên và kiểm thử ranh giới mới là phần quyết định liệu một payload nén có thể làm cạn hệ thống hay không.
+For Netty, defending against decompression bombs requires coordinating **input limits, decoder-level output limits, concurrency cost limits, and business parser controls**. Moving decompression off the EventLoop protects network responsiveness; resource budgets and boundary tests determine whether a compressed payload can exhaust the system.

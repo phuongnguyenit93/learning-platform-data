@@ -1,51 +1,51 @@
-# Phân biệt tạo mới với khôi phục đối tượng từ dữ liệu đã lưu
+# Distinguishing Creation from Reconstitution of Persisted Objects
 
-Trong Domain-Driven Design (DDD), một Entity hoặc Aggregate có thể xuất hiện trong bộ nhớ theo hai con đường khác nhau: được tạo mới vì một sự kiện nghiệp vụ vừa phát sinh, hoặc được khôi phục từ dữ liệu đã tồn tại để tiếp tục xử lý. Hai con đường này có thể tạo ra cùng một kiểu đối tượng trong chương trình, nhưng ý nghĩa nghiệp vụ và trách nhiệm của chúng không giống nhau.
+In Domain-Driven Design (DDD), an Entity or Aggregate can come into existence in memory through two different paths: being newly created because a business event just occurred, or being reconstituted from existing stored data to continue processing. These two paths may produce the same object type in code, but their business meanings and responsibilities are not the same.
 
-Khi tạo mới, hệ thống bắt đầu một vòng đời mới. Nó cấp identity, áp dụng điều kiện khởi tạo, đặt trạng thái ban đầu và có thể ghi nhận một sự kiện như OrderPlaced. Khi khôi phục, hệ thống đang dựng lại một đối tượng đã tồn tại. Identity, trạng thái, thời điểm và các dữ liệu đã lưu phải được giữ nguyên. Việc khôi phục không được giả vờ rằng một nghiệp vụ mới vừa xảy ra.
+During creation, the system starts a new lifecycle. It assigns an identity, applies initialization conditions, sets the initial state, and may record an event like OrderPlaced. During reconstitution, the system is rebuilding an already existing object. Identity, state, timestamps, and saved data must be preserved. Reconstitution must not pretend that a new business event has just occurred.
 
-Phân biệt rõ **creation** và **reconstitution** giúp tránh lỗi phát event lặp, gửi thông báo ngoài ý muốn, ghi đè trạng thái cũ bằng giá trị mặc định hoặc áp dụng sai quy tắc hiện tại lên dữ liệu lịch sử. Đây là một phần quan trọng khi thiết kế Entity, Aggregate, Factory, Repository và vòng đời của domain object.
+Clearly distinguishing **creation** and **reconstitution** helps prevent bugs such as duplicate event publishing, unintended notifications, overwriting historical state with default values, or wrongly applying current rules to historical data. This is a crucial part of designing Entities, Aggregates, Factories, Repositories, and the lifecycle of domain objects.
 
-## 1. Hai tình huống, hai ý nghĩa
+## 1. Two situations, two meanings
 
-Hãy xét một đơn hàng trực tuyến.
+Consider an online order.
 
-Khách hàng gửi yêu cầu đặt hàng lần đầu. Hệ thống cần kiểm tra thông tin, tạo OrderId, khởi tạo đơn ở trạng thái ban đầu và ghi nhận việc đặt hàng. Đây là **tạo mới**.
+A customer submits an order request for the first time. The system must validate the information, generate an OrderId, initialize the order in its initial state, and record that the order was placed. This is **creation**.
 
-Một giờ sau, nhân viên mở màn hình chi tiết đơn. Ứng dụng đọc bản ghi đã lưu và dựng lại đối tượng Order để hiển thị hoặc thực hiện hành động tiếp theo. Đây là **khôi phục**.
+An hour later, a staff member opens the order details screen. The application reads the saved record and rebuilds the Order object to display or perform the next action. This is **reconstitution**.
 
-| Khía cạnh | Tạo mới (Creation) | Khôi phục (Reconstitution) |
+| Aspect | Creation | Reconstitution |
 |---|---|---|
-| Ý nghĩa | Bắt đầu một thực thể hoặc aggregate mới | Dựng lại thực thể đã tồn tại |
-| Identity | Tạo identity mới theo quy tắc | Giữ nguyên identity đã lưu |
-| Trạng thái | Khởi tạo trạng thái ban đầu hợp lệ | Khôi phục trạng thái hiện có |
-| Thời điểm | Ghi nhận thời điểm tạo mới | Giữ nguyên thời điểm lịch sử |
-| Giá trị mặc định | Có thể áp dụng default nghiệp vụ | Không thay thế dữ liệu đã lưu bằng default mới |
-| Kiểm tra | Kiểm tra điều kiện để bắt đầu nghiệp vụ | Kiểm tra tính toàn vẹn của dữ liệu được khôi phục |
-| Domain Event | Có thể tạo event phản ánh nghiệp vụ mới | Không phát lại event chỉ vì tải đối tượng |
-| Side effect | Có thể khởi tạo quy trình sau commit | Không tự gửi email, thu tiền hoặc gọi dịch vụ ngoài |
-| Nơi điều phối | Factory hoặc hành vi tạo mới của domain, được gọi từ application use case | Repository hoặc persistence mapper |
+| Meaning | Start a new entity or aggregate | Rebuild an already existing entity |
+| Identity | Generate a new identity according to rules | Preserve the saved identity |
+| State | Initialize a valid initial state | Restore the existing state |
+| Timestamp | Record the creation timestamp | Preserve the historical timestamp |
+| Default values | Can apply business defaults | Do not replace saved data with new defaults |
+| Validation | Check conditions to start the business operation | Check integrity of the reconstituted data |
+| Domain Event | Can create events reflecting new business activity | Do not re-emit events just because the object was loaded |
+| Side effects | Can initiate post-commit workflows | Do not send emails, collect payments, or call external services |
+| Where orchestrated | Factory or domain creation behavior, called from application use case | Repository or persistence mapper |
 
-Cả hai có thể trả về một object cùng class Order, nhưng không nên dùng chung một đường khởi tạo khiến ý nghĩa của chúng bị trộn lẫn.
+Both can return an object of the same Order class, yet they should not share a single initialization path that mixes their meanings.
 
-## 2. Tạo mới là một hành vi nghiệp vụ
+## 2. Creation is a business behavior
 
-Tạo mới không đơn giản là gọi constructor và gán vài field. Trong nhiều domain, việc bắt đầu một đối tượng phải thỏa các điều kiện nghiệp vụ.
+Creation is not simply calling a constructor and assigning a few fields. In many domains, starting an object must satisfy business conditions.
 
-Ví dụ, để đặt một đơn hàng, doanh nghiệp có thể yêu cầu:
+For instance, to place an order, the business may require:
 
-- Có khách hàng hợp lệ.
-- Có ít nhất một dòng hàng.
-- Số lượng của từng dòng lớn hơn 0.
-- Giá được xác định theo chính sách áp dụng tại thời điểm đặt.
-- Địa chỉ giao hàng đáp ứng yêu cầu của phương thức vận chuyển.
-- Đơn được tạo trong phạm vi kênh bán hàng được phép.
+- A valid customer.
+- At least one order line.
+- Each line's quantity greater than 0.
+- Price determined according to the policy in effect at placement time.
+- Delivery address meeting shipping method requirements.
+- Order created within an allowed sales channel.
 
-Các điều kiện này không nhất thiết đều nằm trong constructor. Một số cần dữ liệu từ hệ thống khác hoặc cần application service điều phối trước khi gọi factory. Tuy nhiên, domain model phải bảo vệ các invariant thuộc phạm vi của nó.
+These conditions do not all have to reside inside the constructor. Some require data from other systems or need the application service to coordinate before calling the factory. However, the domain model must protect the invariants within its scope.
 
-### Tạo identity mới
+### Creating a new identity
 
-Identity phải duy nhất và ổn định trong phạm vi bounded context. Factory có thể nhận identity đã được application cấp hoặc tự tạo identity tùy thiết kế.
+Identity must be unique and stable within the bounded context. Depending on the design, the factory can receive an identity assigned by the application or generate one itself.
 
     public record OrderId(UUID value) {
         public OrderId {
@@ -57,11 +57,11 @@ Identity phải duy nhất và ổn định trong phạm vi bounded context. Fac
         }
     }
 
-Không nên dùng email, tên khách hàng hoặc thời điểm tạo làm identity nếu các giá trị đó có thể thay đổi hoặc không bảo đảm duy nhất.
+Do not use email, customer name, or creation timestamp as an identity if those values can change or do not guarantee uniqueness.
 
-### Khởi tạo trạng thái hợp lệ
+### Initializing a valid state
 
-Một đơn hàng mới thường bắt đầu ở DRAFT hoặc PLACED, tùy ngôn ngữ và quy trình của doanh nghiệp. Factory nên tạo đối tượng ở một trạng thái có ý nghĩa, không để caller tự gán các field để lắp ráp một trạng thái tùy ý.
+A new order typically starts in DRAFT or PLACED, depending on the business language and workflow. The factory should create the object in a meaningful state rather than letting callers assign fields to assemble an arbitrary state.
 
     public static Order draft(
             OrderId id,
@@ -79,22 +79,22 @@ Một đơn hàng mới thường bắt đầu ở DRAFT hoặc PLACED, tùy ng�
         );
     }
 
-Nếu việc tạo đơn đã đồng nghĩa với việc khách hàng gửi đơn chính thức, factory có thể mang tên place(...) và tạo trạng thái tương ứng. Tên factory nên diễn đạt đúng hành vi nghiệp vụ thay vì tên kỹ thuật chung chung như createObject().
+If creating an order already means the customer is officially submitting it, the factory can be named place(...) and create the corresponding state. Factory names should express the exact business behavior instead of generic technical names like createObject().
 
-## 3. Factory giúp bảo vệ điều kiện tạo mới
+## 3. Factory helps protect creation conditions
 
-Factory là nơi phù hợp để tập trung quy tắc khởi tạo khi việc tạo object cần nhiều dữ liệu, nhiều bước kiểm tra hoặc một ý nghĩa nghiệp vụ cụ thể.
+A Factory is the right place to centralize initialization rules when object creation requires significant data, multiple checks, or a specific business meaning.
 
-Factory có thể là:
+A Factory can be:
 
-- Constructor khi quy tắc khởi tạo đơn giản.
-- Static factory method trên Entity hoặc Aggregate.
-- Một Domain Factory riêng khi việc tạo cần phối hợp nhiều đối tượng hoặc có thuật toán phức tạp.
-- Application service điều phối dữ liệu cần thiết rồi gọi factory của domain.
+- A Constructor when initialization rules are simple.
+- A Static factory method on an Entity or Aggregate.
+- A separate Domain Factory when creation needs to coordinate multiple objects or involves complex algorithms.
+- An application service orchestrating required data before calling a domain factory.
 
-Không phải lúc nào cũng cần tạo một class OrderFactory. Nếu một static factory method trên Order diễn đạt đủ rõ, một class riêng có thể chỉ làm tăng số lượng abstraction.
+You do not always need to create an OrderFactory class. If a static factory method on Order expresses it clearly enough, a separate class may only increase the number of abstractions.
 
-### Ví dụ factory đặt đơn
+### Example of an order placement factory
 
     public static Order place(
             OrderId id,
@@ -124,29 +124,29 @@ Không phải lúc nào cũng cần tạo một class OrderFactory. Nếu một 
         );
     }
 
-Factory trên kiểm tra điều kiện để bắt đầu một đơn hàng. Các điều kiện như khách hàng có đang được phép mua hay giá có còn hiệu lực có thể cần application service hoặc domain policy phối hợp trước khi gọi factory.
+The factory above checks conditions to start an order. Conditions such as whether the customer is permitted to buy or whether prices are still valid may require the application service or a domain policy to coordinate before calling the factory.
 
-Không nên nhồi mọi truy vấn database hoặc HTTP call vào factory. Factory thuộc domain nên tập trung vào việc tạo một mô hình hợp lệ từ dữ liệu và chính sách đã được cung cấp.
+Do not cram all database queries or HTTP calls into the factory. A domain factory should focus on creating a valid model from supplied data and policies.
 
-## 4. Khôi phục là dựng lại trạng thái đã tồn tại
+## 4. Reconstitution is rebuilding an existing state
 
-Reconstitution là quá trình chuyển dữ liệu đã lưu thành một domain object có thể tiếp tục được sử dụng. Mục tiêu là tái tạo đúng identity và trạng thái trước khi lưu.
+Reconstitution is the process of turning saved data into a domain object that can continue to be used. The goal is to accurately reproduce the identity and state prior to saving.
 
-Một đơn hàng được khôi phục cần giữ:
+A reconstituted order needs to retain:
 
-- OrderId đã tồn tại.
-- Khách hàng và các dòng hàng đã được ghi nhận.
-- Trạng thái hiện tại.
-- Thời điểm tạo, xác nhận, hủy hoặc hoàn tất.
-- Các giá trị nghiệp vụ đã chốt, chẳng hạn đơn giá tại thời điểm đặt.
-- Version hoặc metadata cần cho optimistic concurrency.
-- Các dữ liệu cần thiết khác để tiếp tục bảo vệ invariant.
+- Existing OrderId.
+- Recorded customer and order lines.
+- Current state.
+- Timestamps for creation, confirmation, cancellation, or completion.
+- Locked-in business values, such as unit price at placement time.
+- Version or metadata required for optimistic concurrency.
+- Other necessary data to continue protecting invariants.
 
-Không được tạo identity mới, đặt lại trạng thái thành DRAFT, thay thời điểm tạo bằng thời điểm hiện tại hoặc tính lại giá theo bảng giá hôm nay nếu nghiệp vụ yêu cầu giữ nguyên giá lịch sử.
+You must not generate a new identity, reset the state to DRAFT, replace the creation timestamp with the current time, or recalculate prices using today's price list if the business requires preserving historical prices.
 
-### Ví dụ snapshot
+### Snapshot example
 
-Một persistence mapper có thể chuyển dữ liệu đã lưu thành snapshot:
+A persistence mapper can convert saved data into a snapshot:
 
     public record OrderSnapshot(
             UUID id,
@@ -159,9 +159,9 @@ Một persistence mapper có thể chuyển dữ liệu đã lưu thành snapsho
     ) {
     }
 
-Snapshot là biểu diễn dữ liệu cần để dựng lại aggregate. Nó không nhất thiết phải trùng cấu trúc bảng database; có thể được tạo từ nhiều bảng hoặc nhiều bản ghi.
+A snapshot is a data representation needed to rebuild the aggregate. It does not have to match the database table structure; it can be assembled from multiple tables or records.
 
-### Khôi phục không phải tạo mới lần nữa
+### Reconstituting is not creating anew
 
     static Order reconstitute(OrderSnapshot snapshot) {
         validatePersistedSnapshot(snapshot);
@@ -179,102 +179,102 @@ Snapshot là biểu diễn dữ liệu cần để dựng lại aggregate. Nó k
         );
     }
 
-Phương thức reconstitute khôi phục các giá trị đã lưu. Nó không gọi place(), không tạo OrderId mới và không phát OrderPlaced.
+The reconstitute method restores the saved values. It does not call place(), does not generate a new OrderId, and does not emit OrderPlaced.
 
-Trong một số codebase, phương thức này có thể là package-private hoặc chỉ được gọi bởi repository mapper. Điều đó giúp hạn chế việc application code tùy ý dựng lại aggregate từ dữ liệu không đáng tin cậy.
+In some codebases, this method can be package-private or only callable by repository mappers. That helps prevent application code from arbitrarily reconstructing aggregates from untrusted data.
 
-## 5. Không áp dụng default mới lên dữ liệu đã lưu
+## 5. Do not apply new defaults to saved data
 
-Default có ý nghĩa trong lúc tạo mới. Khi khôi phục, dữ liệu đã lưu là nguồn để tái tạo trạng thái.
+Defaults make sense during creation. During reconstitution, saved data is the source to reconstruct state.
 
-Ví dụ, giả sử phiên bản đầu của hệ thống tạo đơn với currency là VND. Sau này doanh nghiệp hỗ trợ nhiều loại tiền và default mới của hệ thống là USD.
+For example, suppose the first version of the system created orders with currency VND. Later, the business supports multiple currencies and the system's new default is USD.
 
-Nếu mapper khôi phục một đơn cũ mà field currency bị thiếu rồi tự gán default hiện tại USD, đơn hàng lịch sử có thể bị diễn giải sai. Giá trị mặc định mới không thể thay thế ý nghĩa của dữ liệu tại thời điểm tạo.
+If the mapper reconstitutes an old order missing the currency field and automatically assigns the current default USD, the historical order could be misinterpreted. A new default value cannot replace the meaning of the data at the time it was created.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Default nghiệp vụ lúc tạo:** giá trị được chọn khi một entity mới bắt đầu.
-- **Giá trị persisted:** dữ liệu đã được ghi nhận cho entity hiện có.
-- **Migration/backfill:** thay đổi dữ liệu cũ theo một quyết định có chủ đích.
-- **Fallback khi đọc:** cách xử lý có kiểm soát khi dữ liệu cũ thiếu field hoặc chưa có phiên bản mới.
+- **Business default at creation:** value chosen when a new entity starts.
+- **Persisted value:** data already recorded for an existing entity.
+- **Migration/backfill:** modifying old data based on an intentional decision.
+- **Read fallback:** controlled handling when old data lacks a field or predates a new version.
 
-Nếu dữ liệu lịch sử thiếu field do schema cũ, hãy dùng migration hoặc một quy tắc tương thích được xác định rõ. Không nên để một default ngầm trong constructor âm thầm thay đổi ý nghĩa của dữ liệu.
+If historical data lacks a field due to an older schema, use a migration or a clearly defined compatibility rule. Do not let an implicit default in a constructor silently alter the meaning of data.
 
-## 6. Kiểm tra dữ liệu khi reconstitution
+## 6. Validating data during reconstitution
 
-Khôi phục không có nghĩa là tin mọi byte trong database đều hợp lệ. Dữ liệu có thể bị hỏng, thiếu field, sai kiểu, bị ghi bởi phiên bản cũ hoặc chịu ảnh hưởng của một bug trước đây.
+Reconstitution does not mean trusting every byte in the database to be valid. Data can be corrupted, missing fields, wrong type, written by an older version, or affected by a past bug.
 
-Tuy nhiên, cần phân biệt kiểm tra tính toàn vẹn với kiểm tra điều kiện để tạo mới.
+However, distinguish integrity checks from conditions for new creation.
 
 ### Structural integrity
 
-Các điều kiện cấu trúc cơ bản thường phải được kiểm tra:
+Basic structural conditions usually must be verified:
 
-- Identity không được null.
-- Trạng thái phải ánh xạ được hoặc có cách xử lý phiên bản cũ.
-- Các trường bắt buộc theo schema phải hiện diện.
-- Collection và value object phải được dựng đúng kiểu.
-- Version không được có giá trị bất hợp lý.
-- Quan hệ dữ liệu cần thiết phải được tải đầy đủ theo aggregate mapping.
+- Identity must not be null.
+- State must be mappable or have old-version handling.
+- Schema-required fields must be present.
+- Collections and value objects must be constructed with the correct types.
+- Version must not have an unreasonable value.
+- Required data relationships must be fully loaded according to aggregate mapping.
 
-Nếu snapshot không thể biểu diễn một aggregate có ý nghĩa, repository nên báo lỗi dữ liệu hoặc lỗi khôi phục rõ ràng. Không nên tự động thay bằng một object mới.
+If a snapshot cannot represent a meaningful aggregate, the repository should raise a clear data or reconstitution error. Do not automatically substitute a new object.
 
-### Invariant và dữ liệu lịch sử
+### Invariants and historical data
 
-Có những invariant phải đúng ở mọi thời điểm, chẳng hạn identity tồn tại hoặc số lượng không âm. Nhưng một số quy tắc nghiệp vụ thay đổi theo thời gian.
+There are invariants that must hold at all times, such as identity existing or quantity being non-negative. However, some business rules change over time.
 
-Ví dụ, năm trước doanh nghiệp cho phép một loại đơn có cách xử lý đặc biệt. Chính sách hiện tại đã bỏ loại đó. Khi khôi phục đơn cũ, không nên từ chối tải chỉ vì đơn không thỏa quy tắc dành cho đơn mới ngày hôm nay.
+For example, last year the business allowed an order type with special handling. Current policy has discontinued that type. When reconstituting an old order, do not refuse to load it merely because it does not satisfy rules intended for today's new orders.
 
-Cần xác định:
+Determine:
 
-- Invariant nào phải đúng với mọi dữ liệu ở mọi phiên bản?
-- Quy tắc nào chỉ áp dụng cho giao dịch mới kể từ một ngày hiệu lực?
-- Dữ liệu cũ có cần migration hay chỉ cần được giữ để đọc?
-- Có hành vi nào bị cấm với dữ liệu lịch sử nhưng vẫn cần cho phép tra cứu?
-- Khi một entity cũ được thay đổi, những quy tắc hiện tại nào được áp dụng?
+- Which invariants must hold for all data across all versions?
+- Which rules apply only to new transactions starting from an effective date?
+- Does old data need migration or just to be kept readable?
+- Are any behaviors forbidden for historical data that still must remain queryable?
+- When an old entity is modified, which current rules apply?
 
-Không có một câu trả lời chung cho mọi domain. Chính sách tương thích dữ liệu cần được làm rõ với chuyên gia nghiệp vụ.
+There is no single answer for every domain. Data compatibility policies need to be clarified with domain experts.
 
-## 7. Không phát lại Domain Event khi khôi phục
+## 7. Do not re-emit Domain Events on reconstitution
 
-Đây là một khác biệt quan trọng giữa creation và reconstitution.
+This is a critical difference between creation and reconstitution.
 
-Khi một đơn hàng mới được đặt, OrderPlaced có thể là sự kiện nghiệp vụ cần được ghi nhận. Các consumer có thể dùng event để bắt đầu fulfillment, gửi thông báo hoặc cập nhật read model.
+When a new order is placed, OrderPlaced may be a business event that needs to be recorded. Consumers may use the event to initiate fulfillment, send notifications, or update read models.
 
-Khi repository tải lại đơn hàng để hiển thị, việc phát OrderPlaced lần nữa sẽ khiến các consumer hiểu nhầm rằng khách hàng vừa đặt một đơn mới.
+When the repository reloads an order for display, emitting OrderPlaced again will mislead consumers into thinking the customer just placed a new order.
 
-| Hoạt động | Có nên phát creation event? | Lý do |
+| Activity | Should creation event be emitted? | Reason |
 |---|---|---|
-| Tạo đơn mới bằng hành vi place() | Có thể có | Một sự kiện nghiệp vụ mới thực sự xảy ra |
-| Tải đơn từ database | Không | Chỉ khôi phục trạng thái đã tồn tại |
-| Refresh Aggregate | Không | Không có nghiệp vụ mới chỉ vì đọc lại |
-| Khôi phục từ snapshot | Không | Snapshot là trạng thái đã ghi nhận |
-| Replay event để dựng state | Không phát lại ra broker | Event đang được dùng làm input để tái dựng |
-| Thực hiện hành vi mới như cancel() | Có thể có | Một sự kiện mới xảy ra nếu hành vi thành công |
+| Creating a new order via place() | Possibly yes | A new business event actually occurred |
+| Loading an order from database | No | Only restoring existing state |
+| Refreshing Aggregate | No | No new business activity just from re-reading |
+| Reconstituting from snapshot | No | Snapshot is already recorded state |
+| Replaying events to rebuild state | Do not re-publish to broker | Events are being used as input to rebuild state |
+| Performing a new behavior like cancel() | Possibly yes | A new event occurs if the behavior succeeds |
 
-Domain Event có thể được lưu trong bộ nhớ của aggregate hoặc application unit of work. Repository/publisher chỉ chuyển event ra ngoài khi transaction chứa thay đổi tương ứng commit thành công.
+Domain Events can be stored in memory on the aggregate or application unit of work. The repository/publisher only sends events externally when the transaction containing the corresponding changes commits successfully.
 
-Không nên đặt logic phát event trong constructor chung được gọi cả khi tạo mới và khôi phục.
+Do not place event-emitting logic inside a shared constructor called by both creation and reconstitution.
 
-## 8. Tránh side effect khi khôi phục
+## 8. Avoid side effects during reconstitution
 
-Constructor hoặc mapper không nên tự thực hiện các hành động bên ngoài như:
+A constructor or mapper should not perform external actions such as:
 
-- Gửi email hoặc SMS.
-- Gọi payment provider.
-- Gửi request đến hệ thống vận chuyển.
-- Publish message lên broker.
-- Ghi audit event với ý nghĩa "đối tượng vừa được tạo".
-- Tạo reservation hoặc cấp phát tài nguyên.
-- Tự động lưu lại entity chỉ vì nó vừa được load.
+- Sending emails or SMS.
+- Calling a payment provider.
+- Sending requests to a shipping system.
+- Publishing messages to a broker.
+- Writing an audit event meaning "object was just created".
+- Creating reservations or allocating resources.
+- Automatically re-saving the entity just because it was loaded.
 
-Các thao tác trên có thể xảy ra khi một hành vi nghiệp vụ thành công, nhưng không phải là tác dụng phụ của việc dựng object.
+The operations above can happen when a business behavior succeeds, not as a side effect of constructing an object.
 
-Một quy tắc thực tế là: **đọc dữ liệu và khôi phục object phải không làm thay đổi thế giới bên ngoài**. Nếu việc load một đơn hàng khiến hệ thống gửi thêm email hoặc thu tiền lần nữa, ranh giới giữa persistence và nghiệp vụ đã bị phá vỡ.
+A practical rule is: **reading data and reconstituting objects must not mutate the outside world**. If loading an order causes the system to send another email or charge money again, the boundary between persistence and business logic has been broken.
 
-## 9. Repository chịu trách nhiệm khôi phục Aggregate
+## 9. Repository is responsible for reconstituting the Aggregate
 
-Repository cung cấp giao diện truy cập Aggregate theo ngôn ngữ domain. Khi gọi findById, caller mong nhận được Aggregate đã được khôi phục đầy đủ để tiếp tục làm việc.
+A Repository provides an interface for accessing Aggregates in domain language. When calling findById, the caller expects a fully reconstituted Aggregate ready for further work.
 
     public interface OrderRepository {
         Optional<Order> findById(OrderId id);
@@ -282,47 +282,47 @@ Repository cung cấp giao diện truy cập Aggregate theo ngôn ngữ domain. 
         void save(Order order);
     }
 
-Implementation thuộc Infrastructure có thể:
+The Infrastructure implementation can:
 
-1. Đọc bản ghi order.
-2. Đọc các dòng hàng thuộc aggregate.
-3. Chuyển dữ liệu persistence thành snapshot hoặc trực tiếp mapping.
-4. Gọi cơ chế reconstitution.
-5. Trả Aggregate về application layer.
+1. Read the order record.
+2. Read the order lines belonging to the aggregate.
+3. Convert persistence data into a snapshot or map directly.
+4. Call the reconstitution mechanism.
+5. Return the Aggregate to the application layer.
 
-Repository che giấu chi tiết database và cách dữ liệu được phân tán qua bảng. Domain model không cần biết dùng JPA, JDBC, document database hay một cơ chế lưu trữ khác.
+The repository hides database details and how data is distributed across tables. The domain model does not need to know whether JPA, JDBC, a document database, or another storage mechanism is used.
 
-### Phân biệt repository và factory
+### Distinguishing repository and factory
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Domain Factory | Tạo đối tượng mới từ dữ liệu và điều kiện nghiệp vụ |
-| Repository | Tìm, lưu và khôi phục Aggregate đã tồn tại |
-| Persistence Mapper | Chuyển đổi giữa record/snapshot và domain object |
-| Application Service | Điều phối use case, gọi factory hoặc repository theo tình huống |
+| Domain Factory | Create new objects from data and business conditions |
+| Repository | Find, save, and reconstitute existing Aggregates |
+| Persistence Mapper | Convert between records/snapshots and domain objects |
+| Application Service | Orchestrate use cases, calling factory or repository depending on the situation |
 
-Repository không nên giả vờ rằng dữ liệu tìm thấy là một đối tượng mới. Factory không nên tải một entity đã tồn tại chỉ để gọi constructor như thể nó vừa được tạo.
+A repository should not pretend that found data is a new object. A factory should not load an existing entity just to call a constructor as if it were newly created.
 
-## 10. ORM và constructor của Entity
+## 10. ORM and Entity constructors
 
-Một số ORM cần constructor không tham số hoặc dùng reflection để khôi phục object. Cơ chế đó là chi tiết persistence, nhưng có thể ảnh hưởng đến cách tổ chức domain model.
+Some ORMs require a no-argument constructor or use reflection to reconstitute objects. That mechanism is a persistence detail, yet it can affect how the domain model is organized.
 
-Cần lưu ý:
+Note that:
 
-- ORM có thể khởi tạo object rồi gán field theo mapping.
-- Constructor không tham số không đồng nghĩa với factory tạo mới về mặt nghiệp vụ.
-- Setter public để ORM dùng có thể vô tình cho phép application sửa trạng thái tùy ý.
-- Annotation persistence đặt trực tiếp trên entity có thể làm domain phụ thuộc framework.
-- Lazy loading có thể khiến object được khôi phục chưa có đủ dữ liệu để thực hiện một số hành vi.
-- Callback như PostLoad không nên phát Domain Event hoặc gọi dịch vụ bên ngoài.
+- An ORM may instantiate an object and then set fields via mapping.
+- A no-argument constructor is not equivalent to a business creation factory.
+- Public setters exposed for ORM usage can accidentally allow the application to mutate state arbitrarily.
+- Persistence annotations placed directly on an entity can make the domain depend on a framework.
+- Lazy loading can leave a reconstituted object without enough data to execute certain behaviors.
+- Callbacks such as PostLoad must not emit Domain Events or call external services.
 
-Có thể dùng persistence model riêng rồi map sang domain model để giữ ranh giới rõ hơn. Với dự án nhỏ hoặc mô hình đơn giản, dùng ORM trực tiếp trên domain object cũng có thể là lựa chọn thực tế, nhưng cần kiểm soát các tác động đến constructor, field access và lifecycle callback.
+You can use a separate persistence model and map to the domain model to keep boundaries clearer. For small projects or simple models, using an ORM directly on domain objects can also be a pragmatic choice, provided you control impacts on constructors, field access, and lifecycle callbacks.
 
-Không nên ép một kiến trúc phức tạp chỉ để tránh mọi annotation. Điều cần bảo vệ là quy tắc nghiệp vụ không bị ORM điều khiển và reconstitution không tạo side effect.
+Do not force a complex architecture just to avoid every annotation. What must be protected is that business rules are not dictated by the ORM and reconstitution produces no side effects.
 
-## 11. Ví dụ hoàn chỉnh: Creation và Reconstitution trong một Aggregate
+## 11. Complete example: Creation and Reconstitution in one Aggregate
 
-Đoạn mã dưới đây minh họa hai đường vào riêng biệt. Constructor nội bộ nhận toàn bộ trạng thái; factory nghiệp vụ và phương thức khôi phục quyết định cách sử dụng constructor đó.
+The code below illustrates two separate entry points. An internal constructor receives the complete state; the business factory and reconstitution method decide how that constructor is used.
 
     public final class Order {
         private final OrderId id;
@@ -432,20 +432,20 @@ Không nên ép một kiến trúc phức tạp chỉ để tránh mọi annotat
         }
     }
 
-Ví dụ có một số điểm cần chú ý:
+Several points to note in the example:
 
-- place() tạo identity mới và khởi tạo trạng thái nghiệp vụ.
-- place() ghi nhận OrderPlaced vì một hành vi mới vừa xảy ra.
-- reconstitute() dùng identity, status, timestamp và version đã lưu.
-- reconstitute() không tạo event và không gọi dịch vụ ngoài.
-- validatePersistedSnapshot() kiểm tra dữ liệu khôi phục có cấu trúc tối thiểu hợp lệ.
-- Constructor không public để caller không tùy ý dựng Aggregate từ một tổ hợp field bất kỳ.
+- place() generates a new identity and initializes business state.
+- place() records OrderPlaced because a new behavior just occurred.
+- reconstitute() uses the saved identity, status, timestamp, and version.
+- reconstitute() creates no events and calls no external services.
+- validatePersistedSnapshot() checks that reconstituted data has minimally valid structure.
+- The constructor is non-public so callers cannot arbitrarily construct an Aggregate from an arbitrary combination of fields.
 
-Trong hệ thống thực tế, domainEvents nên dùng một kiểu DomainEvent cụ thể; event cần được lưu/publish theo transaction và có thể cần metadata như event ID, occurredAt, correlation ID.
+In a real system, domainEvents should use a concrete DomainEvent type; events must be stored/published according to transactions and may need metadata such as event ID, occurredAt, and correlation ID.
 
-## 12. Khôi phục từ dữ liệu nhiều bảng
+## 12. Reconstitution from multi-table data
 
-Một Aggregate không nhất thiết được lưu trong một bảng. Ví dụ Order có thể được lưu trong:
+An Aggregate is not necessarily stored in a single table. For example, Order might be stored across:
 
     orders
       id
@@ -462,7 +462,7 @@ Một Aggregate không nhất thiết được lưu trong một bảng. Ví dụ
       quantity
       unit_price
 
-Khi khôi phục, repository cần tải phần dữ liệu thuộc Aggregate boundary và dựng lại một Order hoàn chỉnh.
+When reconstituting, the repository needs to load all data within the Aggregate boundary and rebuild a complete Order.
 
     public Optional<Order> findById(OrderId id) {
         return orderJpaRepository.findById(id.value())
@@ -477,21 +477,21 @@ Khi khôi phục, repository cần tải phần dữ liệu thuộc Aggregate bo
                 });
     }
 
-Nếu OrderLine là thành phần bên trong Aggregate, repository không nên trả từng line cho application để application tự ghép lại và bỏ qua invariant của Order.
+If OrderLine is an internal component of the Aggregate, the repository should not return individual lines to the application for the application to stitch together while bypassing Order's invariants.
 
-Cũng cần cân nhắc lazy loading. Nếu một hành vi của Order cần toàn bộ line để kiểm tra tổng số lượng, repository phải bảo đảm dữ liệu cần thiết đã được tải trong phạm vi unit of work phù hợp. Không nên để Aggregate thực hiện hành vi khi các thành phần cần thiết chưa được khôi phục đầy đủ.
+Lazy loading should also be considered. If an Order behavior needs all lines to check total quantity, the repository must ensure the required data is already loaded within an appropriate unit of work. Do not let an Aggregate execute behaviors when required components have not been fully reconstituted.
 
-## 13. Reconstitution và Event Sourcing
+## 13. Reconstitution and Event Sourcing
 
-Khôi phục từ snapshot/database và tái dựng từ event là hai cách khác nhau để tạo lại trạng thái của một Aggregate đã tồn tại.
+Reconstituting from a snapshot/database and rebuilding from events are two different ways to recreate the state of an existing Aggregate.
 
-### Khôi phục từ snapshot hoặc relational database
+### Reconstituting from a snapshot or relational database
 
-Repository đọc trạng thái hiện tại đã lưu và mapping thành Aggregate. Đây là cách phổ biến trong hệ thống dùng state-based persistence.
+The repository reads the saved current state and maps it into an Aggregate. This is the common approach in systems using state-based persistence.
 
-### Tái dựng từ event stream
+### Rebuilding from an event stream
 
-Với Event Sourcing, trạng thái hiện tại được tính bằng cách áp dụng lần lượt các event đã lưu lên một Aggregate mới hoặc một state ban đầu.
+With Event Sourcing, the current state is computed by sequentially applying saved events onto a fresh Aggregate or an initial state.
 
     OrderPlaced
         ↓
@@ -503,109 +503,109 @@ Với Event Sourcing, trạng thái hiện tại được tính bằng cách áp
         ↓
     ShipmentCompleted
 
-Khi replay event, handler dùng event để dựng lại state. Việc replay không được phát lại những event tương tự ra broker hoặc gọi side effect như gửi email. Event đang là dữ liệu đầu vào của quá trình tái dựng, không phải một nghiệp vụ mới vừa xảy ra.
+When replaying events, handlers use events to rebuild state. Replaying must not re-publish those same events to a broker or invoke side effects such as sending emails. Events are inputs to the reconstruction process, not newly occurring business actions.
 
-Nếu có snapshot để giảm thời gian replay, hệ thống khôi phục snapshot trước rồi áp dụng các event tiếp theo. Snapshot và event stream cần có version/schema compatibility rõ ràng.
+If snapshots exist to reduce replay time, the system restores the snapshot first and then applies subsequent events. Snapshots and event streams need clear version/schema compatibility.
 
-Không phải hệ thống DDD nào cũng cần Event Sourcing. Domain Event có thể được dùng để tích hợp và audit trong khi trạng thái hiện tại vẫn được lưu trong bảng thông thường.
+Not every DDD system needs Event Sourcing. Domain Events can be used for integration and auditing while current state remains stored in regular tables.
 
-## 14. Dữ liệu cũ và thay đổi mô hình
+## 14. Legacy data and model changes
 
-Domain model có thể thay đổi theo thời gian. Một snapshot được lưu bởi phiên bản phần mềm cũ có thể không chứa field mới hoặc dùng tên trạng thái đã được thay đổi.
+A domain model can evolve over time. A snapshot saved by an older software version might not contain new fields or might use a renamed status.
 
-Ví dụ, phiên bản cũ dùng SUBMITTED, phiên bản mới dùng PLACED. Khi khôi phục, mapper cần biết cách ánh xạ giá trị cũ sang mô hình hiện tại nếu hai giá trị có cùng ý nghĩa nghiệp vụ.
+For instance, an old version used SUBMITTED, while the new version uses PLACED. When reconstituting, the mapper needs to know how to map the old value to the current model if both values share the same business meaning.
 
-Có thể dùng:
+You can use:
 
-- Database migration để cập nhật dữ liệu trước khi ứng dụng mới đọc.
-- Mapper tương thích ngược để đọc schema cũ.
-- Snapshot version để chọn logic chuyển đổi.
-- Adapter cho dữ liệu lịch sử khi chưa thể migration toàn bộ.
-- Quy trình sửa dữ liệu có kiểm soát và audit.
+- Database migrations to update data before the new application reads it.
+- Backward-compatible mappers to read old schemas.
+- Snapshot versions to select conversion logic.
+- Adapters for historical data when full migration is not yet possible.
+- Controlled and audited data repair procedures.
 
-Không nên dùng enum mapping trực tiếp cho dữ liệu lịch sử nếu có khả năng giá trị cũ không còn tồn tại; cần xử lý lỗi hoặc mapping version rõ ràng. Tương tự, không nên tự điền giá trị mới mà không xác định ý nghĩa nghiệp vụ.
+Do not use direct enum mapping for historical data if there is a chance an old value no longer exists; handle errors or version mapping explicitly. Similarly, do not fill in new values without defining their business meaning.
 
-Migration là một thay đổi dữ liệu có chủ đích. Reconstitution là quá trình đọc và dựng lại dữ liệu đã được chấp nhận. Không nên âm thầm biến reconstitution thành migration.
+Migration is an intentional data modification. Reconstitution is reading and rebuilding previously accepted data. Do not silently turn reconstitution into migration.
 
-## 15. Quy tắc nào được kiểm tra ở mỗi đường?
+## 15. Which rules are checked on each path?
 
-Có thể chia việc kiểm tra thành các lớp trách nhiệm:
+Checks can be divided into layers of responsibility:
 
-| Kiểm tra | Khi tạo mới | Khi khôi phục |
+| Check | On Creation | On Reconstitution |
 |---|---|---|
-| Identity | Tạo identity mới hoặc xác nhận identity được cấp hợp lệ | Bảo toàn identity đã lưu |
-| Required fields | Kiểm tra dữ liệu đầu vào và điều kiện tạo | Kiểm tra snapshot có đủ dữ liệu cần thiết |
-| Business preconditions | Kiểm tra điều kiện để bắt đầu nghiệp vụ | Không chạy lại như thể nghiệp vụ đang được bắt đầu |
-| Initial state | Thiết lập trạng thái ban đầu | Khôi phục trạng thái hiện có |
-| Current invariants | Bảo vệ các invariant khi tạo và thay đổi | Kiểm tra các invariant cấu trúc cần luôn đúng; xử lý dữ liệu lịch sử theo chính sách |
-| Defaults | Áp dụng default nghiệp vụ hiện hành | Giữ dữ liệu đã lưu; không áp dụng default mới một cách ngầm định |
-| Domain events | Có thể tạo event cho nghiệp vụ vừa xảy ra | Không phát event creation khi chỉ load |
-| External side effects | Chỉ thực hiện theo use case và sau commit thích hợp | Không thực hiện do load |
-| Version | Khởi tạo version ban đầu | Khôi phục version để kiểm soát concurrency |
+| Identity | Generate new identity or verify valid assigned identity | Preserve saved identity |
+| Required fields | Check input data and creation conditions | Check that snapshot has all necessary data |
+| Business preconditions | Check conditions to begin business operation | Do not re-run as if the operation is just starting |
+| Initial state | Establish initial state | Restore existing state |
+| Current invariants | Protect invariants on creation and mutation | Check structural invariants that must always hold; handle historical data by policy |
+| Defaults | Apply current business defaults | Keep saved data; do not implicitly apply new defaults |
+| Domain events | Can create events for newly occurred business action | Do not emit creation events merely on load |
+| External side effects | Perform only per use case and after appropriate commit | Do not perform due to loading |
+| Version | Initialize starting version | Restore version for concurrency control |
 
-Bảng này không có nghĩa bỏ qua mọi invariant khi khôi phục. Một Aggregate không được phép tồn tại trong trạng thái cấu trúc không thể biểu diễn. Nhưng quy tắc chỉ áp dụng cho giao dịch mới không nên tự động dùng để từ chối toàn bộ dữ liệu lịch sử.
+This table does not mean skipping all invariants on reconstitution. An Aggregate must never exist in a structurally unrepresentable state. However, rules applying only to new transactions should not automatically reject all historical data.
 
-## 16. Những lỗi dễ gặp
+## 16. Common pitfalls
 
-### Gọi factory tạo mới khi load dữ liệu
+### Calling the creation factory when loading data
 
-Repository đọc bản ghi cũ nhưng gọi Order.place(...). Kết quả có thể tạo ID mới, đặt lại trạng thái hoặc phát OrderPlaced thêm lần nữa.
+The repository reads an old record but calls Order.place(...). As a result, it may generate a new ID, reset the state, or emit OrderPlaced again.
 
-### Dùng constructor chung với default
+### Using a shared constructor with defaults
 
-Constructor tự đặt status là DRAFT, createdAt là thời điểm hiện tại hoặc currency theo cấu hình mới. Khi khôi phục, những default đó ghi đè ý nghĩa dữ liệu lịch sử.
+The constructor sets status to DRAFT, createdAt to current time, or currency to the latest configuration. During reconstitution, those defaults overwrite the meaning of historical data.
 
-### Phát event trong constructor
+### Emitting events inside the constructor
 
-Constructor được gọi cả khi tạo mới và khôi phục. Nếu nó phát event, mọi lần load có thể kích hoạt consumer như thể nghiệp vụ mới xảy ra.
+A constructor is called during both creation and reconstitution. If it emits events, every load can trigger consumers as if a new business action occurred.
 
-### Gọi API hoặc gửi thông báo trong quá trình load
+### Calling APIs or sending notifications during loading
 
-Đọc một Aggregate không nên thu tiền, gửi email hoặc tạo shipment. Side effect cần được gắn với hành vi nghiệp vụ và quản lý theo transaction/workflow.
+Reading an Aggregate should not charge money, send emails, or create shipments. Side effects need to be tied to business behaviors and managed through transactions/workflows.
 
-### Khôi phục object một phần
+### Partially reconstituting an object
 
-Repository chỉ tải root nhưng bỏ qua child entity cần thiết cho invariant. Aggregate có vẻ hợp lệ nhưng khi hành vi chạy lại thiếu dữ liệu hoặc lazy loading phát sinh lỗi ngoài dự kiến.
+The repository loads only the root while omitting child entities required for invariants. The Aggregate looks valid, but when behavior executes, data is missing or lazy loading causes unexpected errors.
 
-### Áp quy tắc mới lên mọi dữ liệu lịch sử
+### Applying new rules to all historical data
 
-Một chính sách mới có thể khiến dữ liệu cũ không còn thỏa điều kiện tạo giao dịch. Cần phân biệt quy tắc bất biến xuyên thời gian với chính sách có hiệu lực theo giai đoạn.
+A new policy may make old data no longer satisfy transaction creation conditions. Distinguish timeless invariants from period-specific policies.
 
-### Tự sửa dữ liệu sai trong constructor
+### Silently fixing bad data in the constructor
 
-Nếu snapshot có dữ liệu bất thường, constructor âm thầm đổi giá trị để object "hợp lệ" có thể che giấu lỗi và làm mất bằng chứng. Hãy báo lỗi rõ hoặc dùng một quy trình migration/repair có kiểm soát.
+If a snapshot has anomalous data, having the constructor silently alter values so the object looks "valid" can hide bugs and destroy evidence. Report errors clearly or use a controlled migration/repair process.
 
-### Cho phép application tự dựng Aggregate tùy ý
+### Allowing the application to construct Aggregates arbitrarily
 
-Nếu constructor hoặc setter mở công khai, nhiều use case có thể tạo ra những tổ hợp trạng thái không hợp lệ. Hãy giới hạn đường tạo và khôi phục ở factory/repository phù hợp.
+If constructors or setters are public, various use cases can create invalid state combinations. Restrict creation and reconstitution paths to appropriate factories/repositories.
 
-## 17. Kiểm thử creation và reconstitution riêng biệt
+## 17. Testing creation and reconstitution separately
 
-Hai đường khởi tạo có mục tiêu kiểm thử khác nhau. Không nên dùng một test constructor duy nhất để kết luận cả hai đều đúng.
+The two initialization paths have different testing goals. Do not rely on a single constructor test to conclude both are correct.
 
-### Kiểm thử tạo mới
+### Testing creation
 
-- Identity được tạo đúng và không trùng theo cơ chế đã chọn.
-- Trạng thái ban đầu đúng.
-- Required fields được kiểm tra.
-- Điều kiện nghiệp vụ để bắt đầu được thực thi.
-- Default nghiệp vụ được áp dụng đúng thời điểm.
-- Event được tạo khi hành vi nghiệp vụ tương ứng xảy ra.
-- Không thể tạo object ở trạng thái khởi đầu không hợp lệ.
+- Identity is generated properly and without duplicates per the chosen mechanism.
+- Initial state is correct.
+- Required fields are validated.
+- Business preconditions to start are enforced.
+- Business defaults are applied at the right time.
+- Events are created when the corresponding business behavior occurs.
+- Cannot create the object in an invalid starting state.
 
-### Kiểm thử khôi phục
+### Testing reconstitution
 
-- Identity được giữ nguyên.
-- Trạng thái và timestamp được khôi phục chính xác.
-- Version được bảo toàn.
-- Child entities và value objects được dựng đầy đủ.
-- Không phát lại event tạo mới.
-- Không gửi email, gọi API hoặc thực hiện side effect.
-- Dữ liệu thiếu hoặc hỏng được xử lý rõ ràng.
-- Snapshot cũ được mapping theo chính sách tương thích.
-- Việc khôi phục không tự áp dụng default mới.
+- Identity is preserved.
+- State and timestamps are accurately restored.
+- Version is preserved.
+- Child entities and value objects are completely reconstructed.
+- Creation events are not re-emitted.
+- No emails are sent, APIs called, or side effects performed.
+- Missing or corrupted data is handled explicitly.
+- Old snapshots are mapped according to compatibility policy.
+- Reconstitution does not automatically apply new defaults.
 
-Ví dụ test:
+Test example:
 
     class OrderReconstitutionTest {
 
@@ -632,31 +632,31 @@ Ví dụ test:
         }
     }
 
-Ví dụ test cần được điều chỉnh theo constructor và kiểu dữ liệu thực tế. Ngoài unit test, có thể cần repository integration test để xác nhận mapper tải đủ dữ liệu từ database và không phát side effect khi đọc.
+Test examples must be adapted to actual constructors and data types. Besides unit tests, repository integration tests may be needed to verify the mapper loads complete data from the database and emits no side effects on read.
 
-## 18. Checklist thiết kế
+## 18. Design checklist
 
-Trước khi hoàn thiện đường tạo mới và khôi phục, hãy kiểm tra:
+Before finalizing creation and reconstitution paths, verify:
 
-- Đã phân biệt rõ use case tạo mới với use case đọc Aggregate chưa?
-- Factory có diễn đạt đúng hành vi nghiệp vụ khởi tạo không?
-- Identity mới được tạo theo quy tắc của bounded context chưa?
-- Trạng thái ban đầu và các precondition đã được xác định chưa?
-- Repository có giữ nguyên identity, status, timestamp và version khi khôi phục không?
-- Reconstitution có tách khỏi factory tạo mới không?
-- Constructor có vô tình áp default mới lên dữ liệu đã lưu không?
-- Domain Event có chỉ được tạo khi nghiệp vụ mới thực sự xảy ra không?
-- Load/refresh có tránh side effect bên ngoài không?
-- Aggregate có được khôi phục đầy đủ trong boundary cần thiết không?
-- Dữ liệu lịch sử và schema version cũ có chính sách tương thích không?
-- Invariant nào phải đúng mọi thời điểm và quy tắc nào chỉ áp dụng cho giao dịch mới đã được phân biệt chưa?
-- Lỗi dữ liệu hỏng có được phát hiện và báo rõ không?
-- Creation test và reconstitution test có được viết riêng không?
+- Are use cases creating new Aggregates clearly separated from use cases reading Aggregates?
+- Does the factory express the exact business initialization behavior?
+- Is a new identity generated according to bounded context rules?
+- Are initial state and preconditions defined?
+- Does the repository preserve identity, status, timestamps, and version on reconstitution?
+- Is reconstitution separated from the creation factory?
+- Does the constructor accidentally apply new defaults to saved data?
+- Are Domain Events created only when a new business action truly happens?
+- Do load/refresh operations avoid external side effects?
+- Is the Aggregate fully reconstituted within the required boundary?
+- Do historical data and old schema versions have a compatibility policy?
+- Are invariants that hold at all times distinguished from rules applying only to new transactions?
+- Is corrupted data detected and clearly reported?
+- Are creation tests and reconstitution tests written separately?
 
-## 19. Kết luận
+## 19. Conclusion
 
-Tạo mới và khôi phục đều tạo ra một domain object trong bộ nhớ, nhưng chỉ tạo mới mới bắt đầu một vòng đời nghiệp vụ. Creation phải thiết lập identity, trạng thái ban đầu và các điều kiện để nghiệp vụ bắt đầu. Reconstitution phải bảo toàn identity, trạng thái, thời điểm và version đã tồn tại để đối tượng có thể tiếp tục hoạt động.
+Creation and reconstitution both produce a domain object in memory, yet only creation starts a new business lifecycle. Creation must establish identity, initial state, and conditions for the business operation to begin. Reconstitution must preserve existing identity, state, timestamps, and version so the object can continue operating.
 
-Khi tách hai đường này, Factory chịu trách nhiệm tạo đối tượng mới theo quy tắc domain; Repository và mapper chịu trách nhiệm khôi phục đối tượng đã lưu. Việc đọc dữ liệu không phát lại creation event, không áp dụng default mới và không kích hoạt side effect.
+When separating these two paths, the Factory is responsible for creating new objects according to domain rules; the Repository and mapper are responsible for reconstituting saved objects. Reading data does not re-emit creation events, does not apply new defaults, and does not trigger side effects.
 
-Sự phân biệt này giữ cho vòng đời Entity nhất quán, giúp Aggregate bảo vệ invariant và khiến persistence trở thành một chi tiết có thể thay đổi mà không làm sai lệch ý nghĩa nghiệp vụ.
+This distinction keeps Entity lifecycles consistent, enables Aggregates to protect invariants, and makes persistence an interchangeable detail without distorting business meaning.

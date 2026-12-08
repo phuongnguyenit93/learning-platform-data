@@ -1,40 +1,40 @@
-# Biểu diễn kết quả thất bại bằng kiểu trả về hoặc ngoại lệ
+# Representing Failure Outcomes with Return Types or Exceptions
 
-Trong ứng dụng MVC, một thao tác có thể thành công hoặc thất bại vì nhiều lý do: dữ liệu biểu mẫu không hợp lệ, tài nguyên không tồn tại, người dùng không đủ quyền, trạng thái hiện tại không cho phép thao tác, hoặc hệ thống lưu trữ gặp sự cố. Cách biểu diễn thất bại ảnh hưởng trực tiếp đến cách Controller phản hồi, cách Service điều phối nghiệp vụ, cách transaction kết thúc và cách người dùng hiểu điều gì đã xảy ra.
+In an MVC application, an operation can succeed or fail for many reasons: invalid form data, a missing resource, insufficient user permissions, a current state that disallows the operation, or a storage system failure. How failures are represented directly affects how the Controller responds, how the Service orchestrates business logic, how transactions finish, and how users understand what happened.
 
-Hai cách thường dùng là trả về một kiểu dữ liệu biểu diễn cả thành công lẫn thất bại (Result/Either) hoặc ném ngoại lệ (exception). Không có một cách duy nhất phù hợp với mọi tình huống. Hãy chọn dựa trên ý nghĩa của thất bại, khả năng người gọi xử lý nó và ranh giới giữa nghiệp vụ với lỗi kỹ thuật.
+Two common approaches are returning a data type that represents both success and failure (Result/Either) or throwing an exception. Neither approach fits every situation on its own. Choose based on the meaning of the failure, the caller's ability to handle it, and the boundary between business outcomes and technical errors.
 
-## 1. Thất bại là một phần của hợp đồng xử lý
+## 1. Failure Is Part of the Processing Contract
 
-Một phương thức thường được viết như thể nó luôn trả về dữ liệu:
+A method is often written as if it always returns data:
 
 ~~~java
 OrderReceipt submitOrder(SubmitOrderCommand command);
 ~~~
 
-Nhưng thực tế thao tác có thể không tạo được biên nhận. Đơn hàng có thể không tồn tại, đã bị hủy, thiếu hàng hoặc người dùng không được phép gửi. Nếu hợp đồng chỉ mô tả kiểu thành công, người gọi phải tìm hiểu thêm bằng cách đọc tài liệu, bắt ngoại lệ hoặc kiểm tra giá trị đặc biệt.
+In practice, however, the operation might fail to produce a receipt. The order might not exist, might already be cancelled, might lack inventory, or the user might not be allowed to submit it. If the contract only describes the success type, the caller must learn the rest by reading documentation, catching exceptions, or checking special sentinel values.
 
-Một hợp đồng rõ ràng cần trả lời:
+A clear contract should answer:
 
-- Những điều kiện nào có thể khiến thao tác thất bại?
-- Người gọi có thể dự đoán và xử lý từng loại thất bại không?
-- Thất bại có phải kết quả bình thường của nghiệp vụ không?
-- Có cần hủy transaction hay hoàn tác thay đổi không?
-- Thất bại cần được ánh xạ thành mã HTTP hoặc thông báo nào?
-- Chi tiết nào được phép hiển thị cho người dùng?
+- Which conditions can cause the operation to fail?
+- Can the caller anticipate and handle each failure type?
+- Is the failure a normal business outcome?
+- Does the transaction need to be aborted or changes rolled back?
+- Which HTTP code or message should the failure map to?
+- Which details may be displayed to the user?
 
-Ví dụ, “không đủ hàng” là một kết quả nghiệp vụ có thể dự đoán khi gửi đơn. “Không kết nối được cơ sở dữ liệu” là lỗi hạ tầng khiến ứng dụng không thể hoàn tất thao tác. Cả hai đều làm thao tác thất bại, nhưng cách xử lý và thông báo không giống nhau.
+For example, "insufficient stock" is a predictable business outcome when submitting an order. "Unable to connect to the database" is an infrastructure error that prevents the application from completing the operation. Both cause the operation to fail, yet their handling and messaging are not the same.
 
-## 2. Hai cách biểu diễn chính
+## 2. Two Primary Representations
 
-### 2.1. Kiểu trả về biểu diễn thành công hoặc thất bại
+### 2.1. A Return Type Representing Success or Failure
 
-Một kiểu kết quả (Result, Either hoặc Outcome) chứa một trong hai nhánh:
+A result type (Result, Either, or Outcome) holds one of two branches:
 
-- Nhánh thành công chứa dữ liệu cần trả về.
-- Nhánh thất bại chứa mã lỗi hoặc thông tin lỗi có cấu trúc.
+- The success branch holds the returned value.
+- The failure branch holds an error code or structured error information.
 
-Ví dụ về hợp đồng:
+Contract example:
 
 ~~~text
 Result<OrderReceipt, OrderError>
@@ -42,99 +42,99 @@ Result<OrderReceipt, OrderError>
     | Failure(OrderError)
 ~~~
 
-Người gọi phải xử lý cả hai nhánh trước khi tiếp tục. Thất bại được thể hiện ngay trong kiểu trả về, nên có thể đọc chữ ký phương thức để biết thao tác có thể bị từ chối vì những lý do nào.
+The caller must handle both branches before proceeding. Failure is expressed right in the return type, so reading the method signature reveals the reasons why the operation may be rejected.
 
-### 2.2. Ngoại lệ
+### 2.2. Exceptions
 
-Ngoại lệ biểu diễn một tình huống khiến luồng thực thi thông thường không thể tiếp tục theo cách hiện tại. Phương thức ném ngoại lệ; luồng gọi gần nhất có khối catch phù hợp sẽ xử lý, hoặc ngoại lệ đi lên ranh giới framework.
+An exception represents a situation where normal execution flow cannot continue in the current manner. The method throws an exception; the nearest call frame with a matching catch block handles it, or the exception propagates up to the framework boundary.
 
-Ví dụ:
+Example:
 
 ~~~java
 Order order = repository.findById(orderId)
     .orElseThrow(() -> new OrderNotFoundException(orderId));
 ~~~
 
-Nếu đơn hàng không tồn tại, phương thức không trả về một Order rỗng. Nó ném ngoại lệ để báo rằng luồng xử lý hiện tại không thể tiếp tục theo cách đã yêu cầu.
+If the order does not exist, the method does not return an empty Order. It throws an exception to signal that the current flow cannot proceed as requested.
 
-### 2.3. So sánh
+### 2.3. Comparison
 
-| Tiêu chí | Kiểu Result | Exception |
+| Criterion | Result Type | Exception |
 |---|---|---|
-| Vị trí biểu diễn lỗi | Trong giá trị trả về | Trong luồng điều khiển |
-| Khả năng nhìn thấy từ chữ ký | Rõ nếu kiểu lỗi được khai báo | Runtime exception thường không hiện trong chữ ký |
-| Cách xử lý | Người gọi kiểm tra hoặc fold/map các nhánh | Catch tại nơi có thể xử lý hoặc để lan tới boundary |
-| Phù hợp | Từ chối nghiệp vụ dự kiến, validation, kết quả có nhiều nhánh | Lỗi bất thường, lỗi hạ tầng, vi phạm invariant hoặc không thể tiếp tục |
-| Nguy cơ | Quên kiểm tra nhánh thất bại, lồng nhiều Result | Bắt quá rộng, dùng exception làm luồng điều khiển thường xuyên |
-| Tích hợp MVC | Controller ánh xạ Result sang response | Exception handler ánh xạ ngoại lệ sang response |
+| Where failure is represented | In the return value | In control flow |
+| Visibility from signature | Explicit if the error type is declared | Runtime exceptions usually do not appear in the signature |
+| How it is handled | Caller inspects or folds/maps branches | Caught where handleable or propagated to a boundary |
+| Well suited for | Expected business rejections, validation, multi-branch outcomes | Abnormal errors, infrastructure failures, invariant violations, or uncontinuable flows |
+| Risks | Forgetting to check failure branch, deeply nested Results | Catching too broadly, using exceptions for routine control flow |
+| MVC integration | Controller maps Result to a response | Exception handler maps exceptions to responses |
 
-Result làm cho thất bại trở thành một phần tường minh của hợp đồng. Exception giúp tách luồng thành công khỏi luồng lỗi và cho phép framework xử lý tập trung. Cả hai đều cần quy ước rõ ràng.
+Result makes failure an explicit part of the contract. Exceptions separate the success path from the error path and enable centralized framework handling. Both require clear conventions.
 
-## 3. Phân loại thất bại trước khi chọn cách biểu diễn
+## 3. Classify Failures Before Choosing a Representation
 
-Không nên quyết định dùng Result hay Exception chỉ dựa vào tên lỗi. Hãy xem lỗi có phải một kết quả dự kiến của thao tác hay không và ai có thể xử lý nó.
+Do not decide between Result and Exception based solely on an error name. Look at whether the failure is an expected outcome of the operation and who can handle it.
 
-### 3.1. Lỗi đầu vào (input validation)
+### 3.1. Input Errors (Input Validation)
 
-Ví dụ:
+Examples:
 
-- Trường bắt buộc bị bỏ trống.
-- Email sai định dạng.
-- Số lượng nhỏ hơn hoặc bằng 0.
-- Ngày kết thúc đứng trước ngày bắt đầu.
+- A required field is left blank.
+- An email is malformed.
+- A quantity is less than or equal to 0.
+- An end date precedes a start date.
 
-Đây là các lỗi thường có thể dự đoán trước khi chạy nghiệp vụ. Với biểu mẫu MVC, framework thường cung cấp cơ chế validation và BindingResult để trả lại form cùng thông báo theo từng trường. Với API, có thể trả cấu trúc lỗi validation có mã và danh sách trường không hợp lệ.
+These errors are usually predictable before running business logic. For MVC forms, frameworks typically provide validation and `BindingResult` to return the form with per-field messages. For APIs, a structured validation error containing codes and a list of invalid fields can be returned.
 
-### 3.2. Từ chối theo quy tắc nghiệp vụ
+### 3.2. Business Rule Rejections
 
-Ví dụ:
+Examples:
 
-- Đơn hàng không thể gửi vì đang ở trạng thái đã hủy.
-- Không đủ tồn kho để giữ số lượng yêu cầu.
-- Người dùng không thể đặt thêm chỗ vì đã đạt giới hạn.
-- Yêu cầu nghỉ phép không thể duyệt vì đã được xử lý.
+- An order cannot be submitted because it is in a cancelled state.
+- Insufficient inventory to reserve the requested quantity.
+- A user cannot make more reservations because they reached the limit.
+- A leave request cannot be approved because it has already been processed.
 
-Những kết quả này thường là một phần bình thường của nghiệp vụ. Result với kiểu lỗi cụ thể có thể làm hợp đồng dễ hiểu và giúp Controller chọn phản hồi tương ứng. Một số dự án dùng domain exception cho các trường hợp này; điều đó vẫn có thể phù hợp nếu quy ước nhất quán và exception được xử lý tại boundary.
+These outcomes are often a normal part of business logic. A Result with a specific error type can make the contract easy to understand and help the Controller select the corresponding response. Some projects use domain exceptions for these cases; that can still work well if conventions are consistent and exceptions are handled at the boundary.
 
-### 3.3. Không tìm thấy hoặc không có quyền
+### 3.3. Not Found or Unauthorized
 
-Không tìm thấy tài nguyên có thể là kết quả dự kiến của truy vấn, hoặc là lỗi khiến một ca sử dụng không thể tiếp tục. Việc dùng Result hay Exception phụ thuộc vào hợp đồng của Service.
+A missing resource may be an expected query outcome or an error preventing a use case from continuing. Using Result or Exception depends on the Service's contract.
 
-Không có quyền thường cần được xử lý ở ranh giới bảo mật. Có thể trả một kiểu lỗi truy cập trong Result hoặc ném AccessDeniedException để cơ chế bảo mật/ControllerAdvice ánh xạ. Không được bỏ qua kiểm tra quyền chỉ vì giao diện đã ẩn nút thao tác.
+Lack of authorization usually needs to be handled at the security boundary. An access error type can be returned in a Result, or `AccessDeniedException` can be thrown so the security mechanism or `ControllerAdvice` maps it. Never skip permission checks just because the UI hid the action button.
 
-### 3.4. Lỗi kỹ thuật hoặc lỗi hệ thống
+### 3.4. Technical or System Errors
 
-Ví dụ:
+Examples:
 
-- Cơ sở dữ liệu mất kết nối.
-- Timeout khi gọi dịch vụ bên ngoài.
-- Không thể đọc tệp do lỗi thiết bị.
-- Cấu hình bắt buộc bị thiếu.
-- Lỗi lập trình như NullPointerException.
+- Database connection lost.
+- Timeout when calling an external service.
+- Unable to read a file due to a device error.
+- Required configuration missing.
+- Programming bugs such as `NullPointerException`.
 
-Những lỗi này thường không phải kết quả nghiệp vụ mà người dùng có thể giải quyết bằng cách sửa một trường biểu mẫu. Chúng thường được biểu diễn bằng exception, giữ nguyên nguyên nhân (cause), được log ở boundary và ánh xạ thành phản hồi lỗi chung phù hợp.
+These errors are generally not business outcomes that a user can resolve by editing a form field. They are typically represented as exceptions, preserving the cause, logged at the boundary, and mapped to an appropriate generic error response.
 
-### 3.5. Bảng định hướng
+### 3.5. Guidance Table
 
-| Tình huống | Cách biểu diễn thường phù hợp | Hành động của ứng dụng |
+| Scenario | Typically Appropriate Representation | Application Action |
 |---|---|---|
-| Form thiếu trường bắt buộc | Validation result/BindingResult | Hiển thị lỗi cạnh trường |
-| Đơn hàng thiếu hàng | Result hoặc domain exception theo quy ước | Thông báo không đủ hàng |
-| Đơn hàng không tồn tại | Result hoặc NotFoundException | Trả 404 hoặc trang không tìm thấy |
-| Phiên bản dữ liệu đã cũ | Conflict result hoặc exception chuyên biệt | Trả 409/412, yêu cầu tải lại |
-| Người dùng không có quyền | Security exception hoặc typed error | Trả 403 hoặc 404 theo chính sách |
-| Cơ sở dữ liệu mất kết nối | Exception | Log, trả 5xx và thông báo chung |
-| Lỗi lập trình ngoài dự kiến | Exception | Ghi nhận lỗi, trả 500 |
+| Form missing required field | Validation result / `BindingResult` | Display error next to field |
+| Order out of stock | Result or domain exception per convention | Notify insufficient stock |
+| Order does not exist | Result or `NotFoundException` | Return 404 or not-found page |
+| Stale data version | Conflict result or dedicated exception | Return 409/412, ask to reload |
+| User lacks permission | Security exception or typed error | Return 403 or 404 per policy |
+| Database disconnected | Exception | Log, return 5xx and generic message |
+| Unexpected programming bug | Exception | Record error, return 500 |
 
-Bảng chỉ là định hướng. Điều quan trọng là cùng một loại thất bại cần có cách biểu diễn và ánh xạ nhất quán trong toàn ứng dụng.
+This table is only a guide. What matters is that the same kind of failure has a consistent representation and mapping across the entire application.
 
-## 4. Thiết kế kiểu Result có kiểu lỗi rõ ràng
+## 4. Designing a Result Type with Clear Error Types
 
-Một Result hữu ích khi nó mô tả được các nhánh hợp lệ của một thao tác. Không nên chỉ trả boolean vì người gọi sẽ không biết tại sao thao tác thất bại.
+A Result is useful when it describes the valid branches of an operation. Do not merely return a boolean, because the caller will not know why the operation failed.
 
-### 4.1. Ví dụ kiểu Result trong Java
+### 4.1. Example Result Type in Java
 
-Java không có kiểu Result tổng quát trong thư viện chuẩn. Có thể định nghĩa bằng sealed interface và record (Java 17 trở lên):
+Java does not have a general-purpose Result type in its standard library. One can be defined using a sealed interface and records (Java 17 and later):
 
 ~~~java
 import java.util.function.Function;
@@ -175,11 +175,11 @@ public sealed interface Result<T, E>
 }
 ~~~
 
-Đây là một cách triển khai minh họa. Trong dự án thực tế, nên đặt các kiểu này ở package dùng chung phù hợp hoặc dùng thư viện Result đã được dự án lựa chọn. Không cần tự xây một framework functional phức tạp nếu ứng dụng chỉ có vài trường hợp.
+This is an illustrative implementation. In a real project, place these types in an appropriate shared package or use a Result library chosen by the team. There is no need to build a complex functional framework if the application only has a few cases.
 
-### 4.2. Khai báo kiểu lỗi của nghiệp vụ
+### 4.2. Declaring Business Error Types
 
-Nếu lỗi cần mang dữ liệu như mã tài nguyên hoặc danh sách mặt hàng thiếu, có thể dùng sealed hierarchy với từng record mô tả một trường hợp:
+If an error needs to carry data such as a resource ID or a list of short items, you can use a sealed hierarchy with each record describing one case:
 
 ~~~java
 public sealed interface OrderError
@@ -202,11 +202,11 @@ public record InsufficientStock(List<StockShortage> items)
         implements OrderError {}
 ~~~
 
-Mỗi kiểu top-level public trong ví dụ được đặt ở file Java riêng; các import như UUID và List được lược bớt để tập trung vào cấu trúc. Dữ liệu lỗi nên vừa đủ để tầng gọi quyết định phản hồi. Không đưa thông tin nhạy cảm hoặc chi tiết nội bộ như câu SQL, mật khẩu hay token vào error object.
+Each public top-level type in the example belongs in its own Java file; imports such as `UUID` and `List` are omitted to focus on structure. Error data should be just enough for the calling layer to decide on a response. Do not put sensitive information or internal details such as SQL statements, passwords, or tokens into error objects.
 
-### 4.3. Service trả Result
+### 4.3. Service Returning Result
 
-Ví dụ Service thực hiện thao tác gửi đơn:
+Example of a Service performing order submission:
 
 ~~~java
 @Transactional
@@ -247,13 +247,13 @@ public Result<OrderReceipt, OrderError> submit(
 }
 ~~~
 
-Ví dụ trên tập trung vào cấu trúc hợp đồng; các kiểu policy, inventory và domain model là thành phần của ứng dụng. Trong ví dụ, reserveIfAvailable được giả định là thao tác nguyên tử: hoặc giữ đủ số lượng cho toàn bộ đơn, hoặc trả danh sách mặt hàng thiếu mà không giữ một phần. Nếu kho hàng nằm ở một dịch vụ riêng, không thể giả định transaction cơ sở dữ liệu của đơn hàng bao trùm dịch vụ đó; cần thiết kế quy trình phối hợp và bù trừ phù hợp.
+The example focuses on contract structure; the policy, inventory, and domain model types are application components. Here, `reserveIfAvailable` is assumed to be an atomic operation: either it reserves enough quantity for the whole order, or it returns the list of short items without partially reserving. If inventory lives in a separate service, you cannot assume the order's database transaction spans that service; an appropriate coordination and compensation workflow must be designed.
 
-Lỗi cơ sở dữ liệu hoặc timeout không bị chuyển thành OrderError trong ví dụ này. Chúng tiếp tục được ném lên dưới dạng exception để boundary xử lý như lỗi kỹ thuật.
+Database errors or timeouts are not turned into `OrderError` in this example. They continue to propagate upward as exceptions for the boundary to handle as technical errors.
 
-### 4.4. Người gọi phải xử lý cả hai nhánh
+### 4.4. The Caller Must Handle Both Branches
 
-Controller có thể dùng fold để ánh xạ kết quả sang HTTP response:
+The Controller can use `fold` to map the outcome to an HTTP response:
 
 ~~~java
 @PostMapping("/{id}/submit")
@@ -289,17 +289,17 @@ private ResponseEntity<?> mapOrderError(OrderError error) {
 }
 ~~~
 
-Đoạn mã dùng sealed hierarchy để minh họa việc xử lý đầy đủ các trường hợp. Trong dự án thực tế, có thể đặt logic ánh xạ trong một mapper riêng hoặc dùng ControllerAdvice để tránh lặp lại ở nhiều endpoint.
+The snippet uses a sealed hierarchy to illustrate exhaustive handling of cases. In a real project, mapping logic can be placed in a dedicated mapper or handled via `ControllerAdvice` to avoid repetition across endpoints.
 
-Nếu Result có nhiều loại lỗi và nhiều Controller cần cùng cách ánh xạ, hãy định nghĩa error code ổn định và một thành phần chuyển đổi dùng chung. Không nên để từng Controller tự diễn giải cùng một lỗi theo cách khác nhau.
+If Result has many error types and multiple Controllers need the same mapping, define stable error codes and a shared converter component. Do not let individual Controllers interpret the same error differently.
 
-## 5. Dùng Exception cho luồng lỗi không thể tiếp tục
+## 5. Using Exceptions for Uncontinuable Error Flows
 
-Exception phù hợp khi thao tác không thể hoàn thành theo luồng bình thường và nơi gọi không cần xử lý từng trường hợp ngay tại dòng gọi.
+Exceptions are suitable when an operation cannot complete along the normal flow and the call site does not need to handle every case directly at the call line.
 
-### 5.1. Tạo ngoại lệ có ý nghĩa
+### 5.1. Creating Meaningful Exceptions
 
-Nên dùng tên ngoại lệ mô tả vấn đề và giữ nguyên dữ liệu cần thiết:
+Use exception names that describe the problem and preserve necessary data:
 
 ~~~java
 public class OrderNotFoundException extends RuntimeException {
@@ -317,9 +317,9 @@ public class OrderNotFoundException extends RuntimeException {
 }
 ~~~
 
-Không nên dùng một RuntimeException chung cho mọi lỗi nếu ứng dụng cần phân biệt cách xử lý. Ngoại lệ chuyên biệt giúp handler chọn đúng mã HTTP và log phù hợp.
+Do not use a single generic `RuntimeException` for every error if the application needs to distinguish handling behavior. Specific exceptions help handlers choose the right HTTP status code and appropriate logging.
 
-### 5.2. Ném ngoại lệ từ Service
+### 5.2. Throwing Exceptions from a Service
 
 ~~~java
 @Transactional
@@ -336,22 +336,22 @@ public OrderReceipt submit(UUID orderId, UserId actor) {
 }
 ~~~
 
-Khi đơn hàng không tồn tại hoặc không thể tiếp tục, exception đi lên khỏi Service. Controller không cần bao quanh từng dòng bằng try/catch nếu ứng dụng có cơ chế xử lý lỗi tập trung.
+When an order does not exist or cannot continue, the exception propagates out of the Service. The Controller does not need to wrap every line in `try/catch` if the application has centralized error handling.
 
-### 5.3. Checked và unchecked exception
+### 5.3. Checked and Unchecked Exceptions
 
-Java phân biệt:
+Java distinguishes:
 
-- **Checked exception:** kế thừa Exception nhưng không kế thừa RuntimeException. Caller phải catch hoặc khai báo throws.
-- **Unchecked exception:** kế thừa RuntimeException hoặc Error. Caller không bị buộc phải khai báo trong chữ ký; Error thường dành cho tình huống nghiêm trọng của JVM và không nên dùng làm lỗi nghiệp vụ của ứng dụng.
+- **Checked exceptions:** extend `Exception` without extending `RuntimeException`. Callers must catch them or declare `throws`.
+- **Unchecked exceptions:** extend `RuntimeException` or `Error`. Callers are not forced to declare them in method signatures; `Error` is typically reserved for severe JVM conditions and should not be used for application business errors.
 
-Checked exception có ích khi caller có thể và cần xử lý một tình huống phục hồi cụ thể, chẳng hạn một API thư viện báo lỗi đọc tệp mà caller có thể yêu cầu chọn tệp khác. Unchecked exception thường được dùng cho lỗi nghiệp vụ được quy ước xử lý tại boundary, lỗi trạng thái không hợp lệ hoặc lỗi kỹ thuật trong nhiều ứng dụng Java.
+Checked exceptions are useful when the caller can and should handle a specific recoverable condition, such as a library API reporting a file-read error where the caller can prompt for another file. Unchecked exceptions are commonly used in many Java applications for business errors conventionally handled at the boundary, invalid state errors, or technical failures.
 
-Không nên chọn checked hay unchecked chỉ theo việc muốn tránh viết try/catch. Hãy xem ai có thể xử lý lỗi, xử lý ở đâu và hợp đồng nào rõ nhất.
+Do not choose checked vs. unchecked just to avoid writing `try/catch`. Consider who can handle the error, where it is handled, and which contract is clearest.
 
-### 5.4. Giữ nguyên nguyên nhân của lỗi
+### 5.4. Preserving the Error Cause
 
-Khi chuyển một exception cấp thấp thành exception có ý nghĩa hơn, hãy giữ cause:
+When translating a low-level exception into a more meaningful exception, preserve the `cause`:
 
 ~~~java
 try {
@@ -364,27 +364,27 @@ try {
 }
 ~~~
 
-Giữ cause giúp log và chẩn đoán tìm được nguyên nhân gốc. Không nên đưa nội dung exception cấp thấp trực tiếp ra giao diện vì có thể chứa URL nội bộ, SQL, thông tin xác thực hoặc dữ liệu nhạy cảm.
+Preserving `cause` helps logs and diagnostics trace the root reason. Never expose low-level exception messages directly in the UI because they may contain internal URLs, SQL, credentials, or sensitive data.
 
-## 6. Ranh giới giữa Result và Exception trong MVC
+## 6. Boundary Between Result and Exception in MVC
 
-Một quy tắc hữu ích là biểu diễn những thất bại nghiệp vụ có thể dự đoán trong hợp đồng của ca sử dụng; để lỗi kỹ thuật hoặc tình huống không thể tiếp tục đi theo exception đến boundary phù hợp. Nhưng ứng dụng cần thống nhất, không nên mỗi Service chọn cách riêng mà không có lý do.
+A helpful rule is to represent predictable business failures in the use case's contract, while letting technical failures or uncontinuable situations travel as exceptions to the appropriate boundary. However, the application must be consistent—each Service should not pick a different style arbitrarily without reason.
 
-### 6.1. Controller không nên xử lý lỗi theo cách tùy tiện
+### 6.1. Controllers Should Not Handle Errors Arbitrarily
 
-Controller nên tập trung vào:
+The Controller should focus on:
 
-- Bind và kiểm tra request.
-- Lấy danh tính đã xác thực.
-- Gọi ca sử dụng.
-- Ánh xạ kết quả nghiệp vụ sang View hoặc HTTP response.
-- Đưa thông tin lỗi phù hợp vào giao diện.
+- Binding and validating the request.
+- Obtaining the authenticated identity.
+- Calling the use case.
+- Mapping the business outcome to a View or HTTP response.
+- Passing appropriate error information to the interface.
 
-Nếu Service trả Result, Controller hoặc một adapter ánh xạ cả nhánh thành công và thất bại. Nếu Service ném exception, ControllerAdvice hoặc cơ chế xử lý chung có thể chuyển exception thành response.
+If the Service returns a Result, the Controller or an adapter maps both success and failure branches. If the Service throws exceptions, `ControllerAdvice` or a shared handler can convert exceptions into responses.
 
-### 6.2. Xử lý exception tập trung với @ControllerAdvice
+### 6.2. Centralized Exception Handling with `@ControllerAdvice`
 
-Spring MVC hỗ trợ xử lý ngoại lệ toàn cục bằng @ControllerAdvice:
+Spring MVC supports global exception handling with `@ControllerAdvice`:
 
 ~~~java
 @RestControllerAdvice
@@ -396,9 +396,9 @@ public class ApiExceptionHandler {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.NOT_FOUND,
-            "Không tìm thấy đơn hàng được yêu cầu."
+            "The requested order was not found."
         );
-        problem.setTitle("Không tìm thấy tài nguyên");
+        problem.setTitle("Resource not found");
         problem.setProperty("code", "ORDER_NOT_FOUND");
 
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
@@ -411,9 +411,9 @@ public class ApiExceptionHandler {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.SERVICE_UNAVAILABLE,
-            "Dịch vụ thanh toán hiện chưa khả dụng. Vui lòng thử lại sau."
+            "Payment service is currently unavailable. Please try again later."
         );
-        problem.setTitle("Dịch vụ tạm thời không khả dụng");
+        problem.setTitle("Service temporarily unavailable");
         problem.setProperty("code", "PAYMENT_UNAVAILABLE");
 
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
@@ -422,13 +422,13 @@ public class ApiExceptionHandler {
 }
 ~~~
 
-Ví dụ dùng ProblemDetail trong Spring Framework 6+. Với ứng dụng server-rendered, có thể dùng @ControllerAdvice trả ModelAndView hoặc tên View lỗi. Với API, @RestControllerAdvice phù hợp khi muốn trả JSON.
+This example uses `ProblemDetail` in Spring Framework 6+. For server-rendered applications, `@ControllerAdvice` can return `ModelAndView` or an error View name. For APIs, `@RestControllerAdvice` fits when returning JSON.
 
-Handler nên ánh xạ các loại lỗi đã biết một cách cụ thể. Không nên bắt mọi Exception rồi trả 400 Bad Request, vì lỗi database hoặc lỗi lập trình không phải lỗi request của người dùng.
+Handlers should map known error types specifically. Do not catch all `Exception` instances and return `400 Bad Request`, because database errors or programming bugs are not user request errors.
 
-### 6.3. Validation của biểu mẫu
+### 6.3. Form Validation
 
-Với form server-rendered, Spring MVC có thể bind và validate dữ liệu:
+For server-rendered forms, Spring MVC can bind and validate data:
 
 ~~~java
 @PostMapping("/orders")
@@ -454,44 +454,44 @@ public String create(
 }
 ~~~
 
-BindingResult cần đặt ngay sau tham số được validate để Spring gắn lỗi binding/validation vào đúng đối tượng. Khi có lỗi trường, trả lại cùng View để người dùng sửa và giữ các giá trị đã nhập.
+`BindingResult` must be placed right after the validated parameter so Spring attaches binding/validation errors to the right object. When field errors occur, return the same View so users can fix them while preserving entered values.
 
-Nếu Service trả Result cho lỗi nghiệp vụ, Controller có thể hiển thị thông báo tổng quát hoặc gắn lỗi vào trường liên quan nếu có ánh xạ rõ. Không nên giả lập lỗi validation trường cho một lỗi hạ tầng.
+If the Service returns a Result for a business error, the Controller can display a general message or attach the error to the relevant field if a clear mapping exists. Do not simulate a field validation error for an infrastructure failure.
 
-### 6.4. Dùng cùng Service cho HTML và API
+### 6.4. Sharing the Same Service Between HTML and API
 
-Một Service có thể được gọi bởi Controller HTML và Controller API. Service không nên trả chuỗi thông báo đã dịch hoặc mã HTTP vì đó là trách nhiệm trình bày/giao thức.
+A Service can be called by both an HTML Controller and an API Controller. The Service should not return localized message strings or HTTP status codes, because those are presentation/protocol responsibilities.
 
-Ví dụ Service trả OrderError ổn định. Controller HTML chuyển thành thông điệp theo Locale; Controller API chuyển thành mã lỗi và ProblemDetail. Cùng một kết quả nghiệp vụ có thể có cách trình bày khác nhau nhưng giữ nguyên ý nghĩa.
+For example, the Service returns a stable `OrderError`. The HTML Controller translates it into a message according to `Locale`; the API Controller converts it into an error code and `ProblemDetail`. The same business outcome can have different presentations while preserving the same meaning.
 
-## 7. Ánh xạ thất bại sang HTTP response
+## 7. Mapping Failures to HTTP Responses
 
-HTTP status code là một phần hợp đồng giữa máy chủ và client. Không ánh xạ mọi lỗi thành một mã duy nhất.
+HTTP status codes are part of the contract between server and client. Do not map every error to a single status code.
 
-| Loại thất bại | Status thường dùng | Ghi chú |
+| Failure Type | Common Status | Notes |
 |---|---:|---|
-| Request sai cú pháp hoặc tham số không hợp lệ | 400 | Ví dụ kiểu dữ liệu không thể bind |
-| Nội dung đúng cú pháp nhưng không đạt validation | 422 hoặc 400 theo hợp đồng | Cần nhất quán giữa API |
-| Chưa xác thực | 401 | Client cần xác thực |
-| Đã xác thực nhưng không đủ quyền | 403 | Có thể dùng 404 nếu chính sách cần che giấu tài nguyên |
-| Không tìm thấy tài nguyên | 404 | Không nhầm với danh sách rỗng |
-| Xung đột trạng thái hoặc version | 409 | Ví dụ dữ liệu đã được cập nhật |
-| HTTP precondition không thỏa mãn | 412 | Ví dụ If-Match không khớp |
-| Giới hạn tần suất bị vượt | 429 | Có thể kèm Retry-After |
-| Lỗi hệ thống tạm thời | 503 | Có thể thử lại theo chính sách |
-| Lỗi máy chủ không dự kiến | 500 | Không tiết lộ chi tiết nội bộ |
+| Malformed request or invalid parameter | 400 | For example, data type that cannot bind |
+| Syntactically valid content failing validation | 422 or 400 per contract | Must be consistent across the API |
+| Unauthenticated | 401 | Client needs to authenticate |
+| Authenticated but insufficient permissions | 403 | Can use 404 if policy requires hiding the resource |
+| Resource not found | 404 | Do not confuse with an empty list |
+| State or version conflict | 409 | For example, data was already updated |
+| HTTP precondition not met | 412 | For example, `If-Match` mismatch |
+| Rate limit exceeded | 429 | May include `Retry-After` |
+| Temporary system failure | 503 | Retryable per policy |
+| Unexpected server error | 500 | Do not expose internal details |
 
-Một lỗi nghiệp vụ không tự động tương ứng với một status code cố định. Hãy xem semantics của HTTP và hợp đồng API. Ví dụ, thiếu tồn kho có thể được mô hình hóa là 409 do xung đột trạng thái tài nguyên hoặc 422 do không thể xử lý nội dung theo quy tắc nghiệp vụ. Quan trọng là chọn nhất quán và tài liệu hóa.
+A business error does not automatically correspond to a single fixed status code. Consider HTTP semantics and the API contract. For example, insufficient stock could be modeled as `409` due to a resource state conflict or `422` because the content cannot be processed under business rules. What matters is choosing consistently and documenting it.
 
-## 8. Transaction khi dùng Result hoặc Exception
+## 8. Transactions When Using Result or Exception
 
-Đây là khác biệt kỹ thuật quan trọng trong Spring: transaction không tự động rollback chỉ vì một phương thức trả về Result.failure.
+This is an important technical distinction in Spring: a transaction does not automatically roll back merely because a method returns `Result.failure`.
 
-### 8.1. Exception và rollback
+### 8.1. Exceptions and Rollback
 
-Theo mặc định, Spring transaction thường rollback khi có RuntimeException hoặc Error đi ra khỏi phương thức transactional. Checked exception không tự động kích hoạt rollback theo mặc định, trừ khi cấu hình rollbackFor hoặc chính sách khác.
+By default, Spring transactions typically roll back when a `RuntimeException` or `Error` exits a transactional method. Checked exceptions do not automatically trigger rollback by default unless `rollbackFor` or another policy is configured.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -505,11 +505,11 @@ public void transfer(Account from, Account to, Money amount) {
 }
 ~~~
 
-Nếu ngoại lệ unchecked thoát khỏi transaction boundary, transaction được rollback theo cấu hình mặc định. Nếu ngoại lệ bị bắt và không được ném tiếp, Spring có thể xem phương thức kết thúc bình thường và commit, trừ khi transaction đã được đánh dấu rollback-only.
+If an unchecked exception escapes the transaction boundary, the transaction rolls back under default settings. If the exception is caught and not rethrown, Spring may treat the method as completing normally and commit, unless the transaction has already been marked rollback-only.
 
-### 8.2. Result.failure không tự rollback
+### 8.2. `Result.failure` Does Not Automatically Roll Back
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -523,16 +523,16 @@ public Result<Receipt, TransferError> transfer(Command command) {
 }
 ~~~
 
-Nếu debit đã ghi thay đổi rồi phương thức trả Failure bình thường, Spring có thể commit transaction. Điều đó có thể để lại trạng thái dở dang.
+If `debit` already wrote changes and the method returns Failure normally, Spring can commit the transaction. That can leave partial state behind.
 
-Thiết kế an toàn hơn:
+Safer design:
 
-- Kiểm tra mọi điều kiện có thể kiểm tra trước khi ghi.
-- Thực hiện các cập nhật nguyên tử trong transaction.
-- Nếu một bước thất bại sau khi đã ghi, đánh dấu rollback-only hoặc ném một exception nội bộ để transaction rollback.
-- Không trả Result.failure như thể không có thay đổi nếu dữ liệu đã được ghi một phần.
+- Check all checkable conditions before writing.
+- Perform atomic updates inside the transaction.
+- If a step fails after writes occurred, mark rollback-only or throw an internal exception so the transaction rolls back.
+- Do not return `Result.failure` as if nothing changed if data was partially written.
 
-Ví dụ minh họa kiểm tra trước:
+Example illustrating pre-checks:
 
 ~~~java
 @Transactional
@@ -555,27 +555,27 @@ public Result<Receipt, TransferError> transfer(Command command) {
 }
 ~~~
 
-Trong thực tế, các điều kiện có thể thay đổi đồng thời giữa lúc kiểm tra và lúc ghi. Cần kết hợp locking, version hoặc cập nhật có điều kiện để giữ tính nguyên tử. Ví dụ trên chỉ minh họa thứ tự kiểm tra trước khi thay đổi.
+In practice, conditions can change concurrently between checking and writing. Combine locking, versioning, or conditional updates to preserve atomicity. The example above only illustrates the ordering of checking before mutating.
 
-### 8.3. Khi dùng checked exception
+### 8.3. When Using Checked Exceptions
 
-Nếu phương thức transactional ném checked exception và nghiệp vụ yêu cầu rollback, có thể cấu hình:
+If a transactional method throws a checked exception and business logic requires rollback, configure:
 
 ~~~java
 @Transactional(rollbackFor = PaymentRejectedException.class)
 public PaymentReceipt charge(PaymentCommand command)
         throws PaymentRejectedException {
     accountRepository.debit(command.accountId(), command.amount());
-    paymentLedger.record(command); // Có thể ném checked PaymentRejectedException
+    paymentLedger.record(command); // May throw checked PaymentRejectedException
     return new PaymentReceipt(command.paymentId());
 }
 ~~~
 
-Hãy khai báo chính xác loại exception cần rollback. Không nên bật rollback cho mọi Throwable một cách tùy tiện nếu ứng dụng có quy ước khác.
+Declare the exact exception types that require rollback. Do not arbitrarily enable rollback for all `Throwable` if the application follows different conventions.
 
-## 9. Không che giấu lỗi và không biến lỗi kỹ thuật thành lỗi nghiệp vụ
+## 9. Do Not Hide Errors or Turn Technical Errors into Business Errors
 
-Một lỗi phổ biến là bắt exception quá rộng rồi trả một giá trị mặc định:
+A common mistake is catching exceptions too broadly and returning a default value:
 
 ~~~java
 public Order findOrder(UUID id) {
@@ -587,9 +587,9 @@ public Order findOrder(UUID id) {
 }
 ~~~
 
-Cách này khiến “không tìm thấy đơn hàng”, “database mất kết nối” và “lỗi lập trình” đều trở thành null. Caller không thể biết điều gì đã xảy ra và có thể tiếp tục với dữ liệu sai.
+This turns "order not found", "database disconnected", and "programming bug" all into `null`. The caller cannot tell what happened and may continue with wrong data.
 
-Một cách rõ ràng hơn:
+A clearer approach:
 
 ~~~java
 public Optional<Order> findOrder(UUID id) {
@@ -597,62 +597,62 @@ public Optional<Order> findOrder(UUID id) {
 }
 ~~~
 
-Optional phù hợp khi việc không có kết quả là một phần bình thường của truy vấn. Nếu một ca sử dụng yêu cầu tài nguyên bắt buộc phải tồn tại, có thể chuyển thành typed Result hoặc NotFoundException tại application boundary.
+`Optional` fits when absence is a normal outcome of a query. If a use case requires the resource to exist, it can be converted into a typed Result or `NotFoundException` at the application boundary.
 
-Các nguyên tắc cần giữ:
+Principles to maintain:
 
-- Không catch Exception chỉ để trả null hoặc danh sách rỗng.
-- Không log rồi nuốt exception nếu caller cần biết thao tác thất bại.
-- Không chuyển mọi lỗi kỹ thuật thành “dữ liệu không hợp lệ”.
-- Không trả thông báo nội bộ hoặc stack trace cho client.
-- Khi wrap exception, giữ cause.
-- Chỉ catch tại nơi có thể phục hồi, bổ sung ngữ cảnh hoặc chuyển đổi hợp đồng.
+- Do not catch `Exception` just to return `null` or an empty list.
+- Do not log and swallow an exception if the caller needs to know the operation failed.
+- Do not turn every technical error into "invalid data".
+- Do not return internal messages or stack traces to the client.
+- When wrapping exceptions, preserve `cause`.
+- Only catch where you can recover, add context, or translate contracts.
 
-## 10. Thiết kế mã lỗi và thông điệp cho người dùng
+## 10. Designing Error Codes and User Messages
 
-Mã lỗi nên ổn định và không phụ thuộc câu chữ đã dịch. Ví dụ:
+Error codes should be stable and independent of translated wording. Example:
 
-| Error code | Ý nghĩa | Thông điệp tiếng Việt |
+| Error code | Meaning | User Message |
 |---|---|---|
-| ORDER_NOT_FOUND | Không tìm thấy đơn | Không tìm thấy đơn hàng |
-| INVALID_ORDER_STATE | Trạng thái không cho phép | Đơn hàng hiện không thể thực hiện thao tác này |
-| INSUFFICIENT_STOCK | Không đủ tồn kho | Số lượng yêu cầu hiện không còn đủ |
-| STALE_VERSION | Dữ liệu đã thay đổi | Dữ liệu vừa được cập nhật. Hãy tải lại trước khi lưu |
-| VALIDATION_FAILED | Dữ liệu đầu vào không hợp lệ | Vui lòng kiểm tra các trường được đánh dấu |
-| INTERNAL_ERROR | Lỗi không dự kiến | Hệ thống chưa thể xử lý yêu cầu |
+| ORDER_NOT_FOUND | Order not found | Order was not found |
+| INVALID_ORDER_STATE | State does not allow action | This order cannot perform this action right now |
+| INSUFFICIENT_STOCK | Insufficient inventory | The requested quantity is currently unavailable |
+| STALE_VERSION | Data changed | The data was recently updated. Please reload before saving |
+| VALIDATION_FAILED | Invalid input data | Please check the highlighted fields |
+| INTERNAL_ERROR | Unexpected error | The system could not process the request |
 
-Mã lỗi dùng cho client hoặc log có thể được lưu trong enum hoặc error object. Thông điệp hiển thị nên nằm trong message bundle để hỗ trợ nhiều Locale.
+Error codes for clients or logs can be stored in an enum or error object. Display messages should live in a message bundle to support multiple Locales.
 
-Không đưa thông tin nhạy cảm vào message. Ví dụ, thay vì nói “Tài khoản này tồn tại nhưng thuộc tổ chức X”, có thể dùng thông báo chung nếu việc tiết lộ đó tạo rủi ro bảo mật.
+Do not include sensitive information in messages. For example, instead of saying "This account exists but belongs to organization X", use a generic message if revealing that creates a security risk.
 
-## 11. Logging, tracing và quan sát lỗi
+## 11. Logging, Tracing, and Error Observability
 
-Không phải mọi thất bại đều cần log ở cùng mức độ:
+Not every failure needs to be logged at the same level:
 
-- Validation do người dùng nhập sai thường không cần ghi stack trace ở mức ERROR.
-- Từ chối nghiệp vụ có thể được ghi nhận ở mức INFO hoặc audit nếu có yêu cầu.
-- Timeout, mất kết nối hoặc lỗi hạ tầng cần log đủ ngữ cảnh để điều tra.
-- Lỗi lập trình không dự kiến cần stack trace ở boundary và cảnh báo phù hợp.
+- Validation errors caused by user input mistakes usually do not need stack traces logged at `ERROR`.
+- Business rejections can be recorded at `INFO` or in audit logs if required.
+- Timeouts, disconnections, or infrastructure failures need enough context logged for investigation.
+- Unexpected programming bugs need stack traces at the boundary and appropriate alerts.
 
-Nên tránh log cùng một exception ở mọi tầng. Nếu Repository, Service, Controller và exception handler đều log cùng lỗi, một sự cố sẽ tạo nhiều bản ghi trùng. Thường log đầy đủ tại boundary xử lý cuối cùng, còn các tầng dưới bổ sung context bằng cách wrap hoặc gắn correlation ID.
+Avoid logging the same exception at every layer. If Repository, Service, Controller, and the exception handler all log the same error, one incident creates multiple duplicate records. Usually log thoroughly at the final handling boundary, while lower layers add context by wrapping or attaching a correlation ID.
 
-Không log password, access token, session cookie, dữ liệu thẻ hoặc toàn bộ payload có thông tin cá nhân nếu không có nhu cầu và chính sách bảo vệ phù hợp.
+Do not log passwords, access tokens, session cookies, card data, or full payloads containing personal information unless there is a genuine need and an appropriate protection policy.
 
-## 12. Kiểm thử Result và Exception
+## 12. Testing Result and Exception
 
-Mỗi cách biểu diễn cần được kiểm thử ở nơi có trách nhiệm.
+Each representation should be tested where it holds responsibility.
 
-### 12.1. Kiểm thử Result
+### 12.1. Testing Result
 
-Với Service trả Result, kiểm tra từng nhánh:
+For a Service returning Result, test each branch:
 
-- Thành công trả dữ liệu đúng.
-- Mỗi loại lỗi nghiệp vụ trả error code đúng.
-- Không ghi dữ liệu khi thất bại.
-- Người gọi xử lý đủ các nhánh.
-- Không chuyển lỗi kỹ thuật thành Result nghiệp vụ nếu không có chủ đích.
+- Success returns the expected data.
+- Each business error type returns the right error code.
+- No data is written upon failure.
+- The caller handles all branches.
+- Technical failures are not turned into business Results unintentionally.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -665,97 +665,96 @@ void submitReturnsInsufficientStockWhenInventoryIsLow() {
 }
 ~~~
 
-Trong test thực tế, cần cấu hình fixture và mock inventory để xác định rõ tồn kho thấp. Nếu dùng Result sealed hierarchy, có thể kiểm tra bằng fold hoặc helper assertion riêng.
+In real tests, configure fixtures and mock inventory to clearly establish low stock. When using a sealed Result hierarchy, you can assert using `fold` or dedicated assertion helpers.
 
-### 12.2. Kiểm thử Exception
+### 12.2. Testing Exceptions
 
-Kiểm tra:
+Verify:
 
-- Đúng loại exception được ném.
-- Exception giữ cause khi wrap lỗi kỹ thuật.
-- Transaction rollback theo cấu hình.
-- Exception handler ánh xạ đúng HTTP status và error code.
-- Phản hồi không chứa stack trace hoặc dữ liệu nhạy cảm.
+- The right exception type is thrown.
+- The exception preserves `cause` when wrapping technical errors.
+- The transaction rolls back per configuration.
+- The exception handler maps to the right HTTP status and error code.
+- Responses do not contain stack traces or sensitive data.
 
-Ví dụ:
+Example:
 
 ~~~java
 assertThatThrownBy(() -> service.submit(missingOrderId, userId))
     .isInstanceOf(OrderNotFoundException.class);
 ~~~
 
-### 12.3. Kiểm thử MVC boundary
+### 12.3. Testing the MVC Boundary
 
-Với Spring MVC, dùng MockMvc hoặc công cụ tích hợp tương đương để xác nhận:
+With Spring MVC, use `MockMvc` or an equivalent integration tool to verify:
 
-- Request sai định dạng trả 400.
-- Validation lỗi trả lại form hoặc response validation theo hợp đồng.
-- NotFoundException trả 404.
-- Conflict trả 409.
-- Lỗi kỹ thuật không bị ánh xạ nhầm thành 400.
-- Trang HTML hiển thị thông báo phù hợp Locale.
-- API trả JSON error contract ổn định.
+- Malformed requests return 400.
+- Validation failures return the form or validation response per contract.
+- `NotFoundException` returns 404.
+- Conflicts return 409.
+- Technical failures are not mistakenly mapped to 400.
+- HTML pages display messages matching the Locale.
+- APIs return a stable JSON error contract.
 
-### 12.4. Kiểm thử transaction
+### 12.4. Testing Transactions
 
-Với lỗi sau khi đã có thao tác ghi, xác nhận transaction rollback và dữ liệu không ở trạng thái một phần. Đây là kiểm thử tích hợp cần database hoặc môi trường persistence thực tế; unit test chỉ xác nhận Result.failure chưa chứng minh transaction đã rollback.
+For errors occurring after a write operation, confirm the transaction rolls back and data is not left in a partial state. This is an integration test requiring a real database or persistence environment; a unit test checking only `Result.failure` does not prove the transaction rolled back.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-### Dùng boolean để biểu diễn mọi thất bại
+### Using Booleans to Represent All Failures
 
-Boolean chỉ nói thành công hay thất bại, không cho biết nguyên nhân. Nếu caller cần phản hồi khác nhau, hãy dùng typed Result hoặc exception chuyên biệt.
+A boolean only states success or failure, not the cause. If the caller needs to respond differently, use a typed Result or dedicated exception.
 
-### Dùng null làm tín hiệu lỗi
+### Using `null` as an Error Signal
 
-Null dễ làm mất thông tin và gây NullPointerException ở nơi khác. Dùng Optional cho kết quả có thể vắng mặt hoặc Result/Exception cho thất bại có ý nghĩa.
+`null` easily loses information and causes `NullPointerException` elsewhere. Use `Optional` for queries that may have no result, or Result/Exception for meaningful failures.
 
-### Dùng exception cho mọi nhánh nghiệp vụ thông thường
+### Using Exceptions for Every Routine Business Branch
 
-Nếu một thao tác thường xuyên bị từ chối do điều kiện dự kiến, dùng exception làm luồng điều khiển có thể khiến mã khó đọc và tạo nhiều stack trace không cần thiết. Cân nhắc Result cho những kết quả từ chối mà caller cần xử lý trực tiếp.
+If an operation is frequently rejected due to an expected condition, using exceptions as control flow can make code harder to read and generate many unnecessary stack traces. Consider Result for rejections the caller needs to handle directly.
 
-### Trả Result nhưng caller bỏ qua nhánh thất bại
+### Returning Result but Letting the Caller Ignore the Failure Branch
 
-Result chỉ hữu ích nếu caller buộc phải hoặc có quy ước xử lý cả hai nhánh. Dùng fold, match hoặc helper rõ ràng; không gọi lấy value mà không kiểm tra.
+Result is only useful if callers are forced or conventionally required to handle both branches. Use `fold`, `match`, or clear helpers; do not extract the value without checking.
 
-### Catch quá rộng và nuốt lỗi
+### Catching Too Broadly and Swallowing Errors
 
-Bắt mọi Exception rồi trả dữ liệu mặc định che giấu lỗi hệ thống và làm sai nghiệp vụ. Chỉ catch lỗi mà tầng hiện tại có thể xử lý hoặc chuyển đổi.
+Catching all `Exception` instances and returning default data hides system errors and corrupts business logic. Only catch errors the current layer can handle or translate.
 
-### Ánh xạ mọi exception thành 400
+### Mapping Every Exception to 400
 
-Lỗi database, lỗi cấu hình và bug không phải lỗi đầu vào. Hãy phân loại lỗi và ánh xạ status code theo ý nghĩa HTTP.
+Database errors, configuration errors, and bugs are not input errors. Classify errors and map status codes according to HTTP semantics.
 
-### Trả thông điệp kỹ thuật trực tiếp cho người dùng
+### Returning Technical Messages Directly to Users
 
-Stack trace, tên bảng, câu SQL và URL nội bộ có thể làm lộ thông tin. Dùng mã lỗi ổn định và thông điệp đã được kiểm soát.
+Stack traces, table names, SQL statements, and internal URLs can leak information. Use stable error codes and controlled messages.
 
-### Trả Failure sau khi đã ghi một phần dữ liệu
+### Returning Failure After Partial Writes
 
-Result.failure không tự rollback transaction. Hãy kiểm tra trước khi ghi, dùng cập nhật nguyên tử hoặc đánh dấu rollback khi một bước thất bại sau khi đã thay đổi dữ liệu.
+`Result.failure` does not roll back transactions automatically. Check before writing, use atomic updates, or mark rollback when a step fails after modifying data.
 
-## 14. Quy trình chọn cách biểu diễn thất bại
+## 14. Process for Choosing a Failure Representation
 
-Trước khi thiết kế chữ ký Service hoặc Controller, hãy đặt các câu hỏi:
+Before designing a Service or Controller signature, ask:
 
-1. Thất bại có phải kết quả bình thường, có thể dự đoán của nghiệp vụ không?
-2. Caller có cần xử lý từng loại thất bại ngay tại nơi gọi không?
-3. Có tập mã lỗi ổn định và hữu hạn hay không?
-4. Thất bại có cần làm transaction rollback không?
-5. Framework đã có cơ chế exception hoặc validation phù hợp chưa?
-6. Có cần cùng một Service phục vụ HTML và API không?
-7. Thông tin lỗi nào được phép đưa ra ngoài?
-8. Các module khác có thể hiểu và xử lý hợp đồng này mà không phụ thuộc chi tiết triển khai không?
+1. Is the failure a normal, predictable outcome of the business logic?
+2. Does the caller need to handle each failure type right at the call site?
+3. Is there a finite, stable set of error codes?
+4. Must the failure trigger a transaction rollback?
+5. Does the framework already have an appropriate exception or validation mechanism?
+6. Does the same Service need to serve both HTML and API?
+7. What error information is allowed to be exposed externally?
+8. Can other modules understand and handle this contract without depending on implementation details?
 
-Gợi ý lựa chọn:
+Selection guidelines:
 
-- Dùng **Result** khi thất bại là nhánh nghiệp vụ dự kiến và caller cần quyết định cách tiếp tục.
-- Dùng **Exception** khi luồng không thể tiếp tục, lỗi kỹ thuật phát sinh hoặc framework đã có boundary xử lý tập trung.
-- Dùng **Optional** khi chỉ cần biểu diễn một truy vấn có thể không có kết quả, không cần mô tả nhiều loại lỗi.
-- Dùng **BindingResult/validation result** cho lỗi binding và validation của biểu mẫu.
-- Không trộn nhiều kiểu cho cùng một loại lỗi nếu không có ranh giới rõ ràng.
+- Use **Result** when failure is an expected business branch and the caller needs to decide how to proceed.
+- Use **Exception** when execution cannot continue, technical errors occur, or the framework already has a centralized handling boundary.
+- Use **Optional** when you only need to represent a query that may have no result, without describing multiple error types.
+- Use **BindingResult/validation result** for form binding and validation errors.
+- Do not mix multiple representations for the same kind of error without clear boundaries.
 
-## Kết luận
+## Conclusion
 
-Kiểu Result và Exception là hai công cụ bổ sung để biểu diễn thất bại trong ứng dụng MVC. Result làm rõ những nhánh nghiệp vụ dự kiến trong hợp đồng của Service và buộc tầng gọi lựa chọn cách phản hồi. Exception phù hợp với luồng không thể tiếp tục, lỗi kỹ thuật hoặc tình huống cần được xử lý tại boundary chung. Controller ánh xạ thất bại thành View hoặc HTTP response; Service và Model giữ quy tắc nghiệp vụ; transaction phải được thiết kế để không commit dữ liệu dở dang. Khi chọn đúng cách biểu diễn và xử lý nhất quán, ứng dụng dễ kiểm thử, dễ quan sát và phản hồi lỗi rõ ràng hơn.
-
+Result types and Exceptions are two complementary tools for representing failures in MVC applications. Result makes expected business branches explicit in a Service's contract and requires the calling layer to choose how to respond. Exceptions fit uncontinuable flows, technical errors, or situations meant to be handled at a shared boundary. Controllers map failures to Views or HTTP responses; Services and Models enforce business rules; and transactions must be designed so partial data is never committed. When the right representation is chosen and handled consistently, the application becomes easier to test, observe, and clearer in its error reporting.

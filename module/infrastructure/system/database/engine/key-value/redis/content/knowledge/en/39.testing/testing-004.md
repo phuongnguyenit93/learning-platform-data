@@ -1,89 +1,89 @@
-# Kiểm thử TTL, đồng hồ và các điều kiện thời gian
+# Testing TTLs, Clocks, and Time-Based Conditions
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Kiểm thử**, bài này trình bày cách kiểm chứng thời hạn dữ liệu Redis mà không biến test thành chuỗi sleep khó đoán. Trọng tâm là phân biệt đồng hồ nào quyết định hành vi, chọn assertion phù hợp với độ trễ thực tế và thử các ranh giới của chính sách thời gian.
+In the **Testing** chapter, this lesson covers how to verify Redis data expiration without turning tests into unpredictable chains of sleeps. The focus is distinguishing which clock governs each behavior, choosing assertions tolerant of real-world latency, and testing the boundaries of time-based policies.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt đồng hồ nghiệp vụ của Java, thời gian server Redis và thời gian đo chờ của test.
-- Kiểm tra việc đặt TTL, giữ TTL, gia hạn và bỏ TTL như các hành vi khác nhau.
-- Dùng clock cố định cho logic nghiệp vụ và Redis thật cho semantics hết hạn.
-- Poll điều kiện với deadline mà không che lỗi kết nối hoặc tự làm mới key.
-- Thiết kế test cho ranh giới bằng thời hạn, hết hạn, retry và đọc replica.
-- Chẩn đoán test thời gian không ổn định dựa trên bằng chứng.
+- Distinguish Java business clocks, Redis server time, and test wait-measurement clocks.
+- Test setting TTLs, preserving TTLs, refreshing TTLs, and removing TTLs as distinct behaviors.
+- Use a fixed clock for business logic and real Redis for expiration semantics.
+- Poll conditions with a deadline without masking connection errors or accidentally refreshing keys.
+- Design tests for exact-deadline boundaries, expiration, retries, and replica reads.
+- Diagnose flaky time-dependent tests using evidence.
 
-Ví dụ Java dùng Java 17 trở lên, JUnit Jupiter và Lettuce. Những phần có `PEXPIRETIME` hoặc tùy chọn `EXPIRE NX/XX/GT/LT` yêu cầu Redis 7.0 trở lên; các lệnh TTL cơ bản có phạm vi phiên bản rộng hơn. Bộ dependency client và hạ tầng test cần tương thích với bản Redis được chọn.
+Java examples use Java 17 or later, JUnit Jupiter, and Lettuce. Parts using `PEXPIRETIME` or `EXPIRE NX/XX/GT/LT` options require Redis 7.0 or later; basic TTL commands have broader version support. Client dependencies and test infrastructure must be compatible with the chosen Redis version.
 
-## 1. Trước tiên, định nghĩa hợp đồng thời gian
+## 1. First, Define the Time Contract
 
-“Key hết hạn sau 5 phút” có thể mang nhiều nghĩa:
+"Key expires after 5 minutes" can mean several things:
 
-| Hợp đồng | Thời điểm bắt đầu hoặc kết thúc |
+| Contract | Start or End Reference |
 |---|---|
-| TTL cố định sau ghi | Năm phút tính từ lần ghi được chấp nhận |
-| Sliding expiration | Mỗi hoạt động hợp lệ gia hạn lại một khoảng |
-| Hạn tuyệt đối | Không còn hợp lệ tại một Instant đã được xác định |
-| Idle timeout | Hết hạn nếu không có hoạt động trong một khoảng |
-| Giữ tối thiểu/tối đa | Có giới hạn về thời gian tồn tại theo policy |
-| Cleanup dự phòng | Dọn dữ liệu không còn cần, không nhất thiết là điều kiện nghiệp vụ |
+| Fixed TTL after write | Five minutes from when the write was accepted |
+| Sliding expiration | Each valid access extends the lifetime by an interval |
+| Absolute deadline | No longer valid at a determined `Instant` |
+| Idle timeout | Expires if there is no activity for an interval |
+| Minimum/maximum retention | Bounds on lifetime per policy |
+| Safety-net cleanup | Cleans unneeded data, not necessarily a business validity rule |
 
-Một OTP có hạn tuyệt đối khác một cache được gia hạn khi truy cập. Một marker chống trùng không nên tự được kéo dài hoặc rút ngắn ngoài hợp đồng chỉ vì retry.
+An OTP with an absolute deadline differs from a cache refreshed on access. A deduplication marker should not be silently extended or shortened outside contract simply because of a retry.
 
-Trước khi viết test, cần quyết định ranh giới:
+Before writing tests, decide the boundary:
 
 ```text
-now < expiresAt  -> còn hợp lệ
-now >= expiresAt -> hết hạn
+now < expiresAt  -> still valid
+now >= expiresAt -> expired
 ```
 
-Đây là một quy tắc thiết kế ví dụ. Nếu nghiệp vụ chọn quy tắc khác, ghi rõ và test đúng quy tắc đó. Đừng để dấu `<` hay `<=` được quyết định ngẫu nhiên bởi lần đầu viết code.
+This is an example design rule. If business requirements choose a different rule, document it explicitly and test that exact rule. Do not leave `<` versus `<=` up to chance on the first implementation.
 
-## 2. Ba loại đồng hồ không thể thay thế nhau
+## 2. Three Non-Interchangeable Clocks
 
 ```mermaid
 flowchart TD
-    A[Logic nghiệp vụ Java] --> B[Clock hoặc Instant do ứng dụng sử dụng]
-    C[Redis TTL và timestamp hết hạn] --> D[Thời gian server Redis]
-    E[Deadline và đo khoảng chờ test] --> F[Đồng hồ đơn điệu trong tiến trình]
-    B --> G[Unit test bằng Clock.fixed hoặc clock điều khiển]
-    D --> H[Integration test với Redis thật]
-    F --> I[Polling và ngân sách chờ]
+    A[Java business logic] --> B[Clock or Instant used by application]
+    C[Redis TTL and expiration timestamps] --> D[Redis server time]
+    E[Test deadlines and wait durations] --> F[In-process monotonic clock]
+    B --> G[Unit tests with Clock.fixed or controlled clock]
+    D --> H[Integration tests with real Redis]
+    F --> I[Polling and wait budgets]
 ```
 
-### 2.1. Clock nghiệp vụ
+### 2.1. Business Clock
 
-Một service quyết định token còn hợp lệ bằng `Instant.now(clock)`. Inject `Clock` cho phép thay thời gian trong unit test mà không chờ thật. Java cung cấp `Clock.fixed`, `Clock.offset` và các lựa chọn clock khác; xem [Java Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html).
+A service decides whether a token is still valid using `Instant.now(clock)`. Injecting `Clock` lets unit tests shift time without waiting in real time. Java provides `Clock.fixed`, `Clock.offset`, and other clock options; see [Java Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html).
 
-Thay clock của service không làm đồng hồ hệ điều hành hoặc Redis container thay đổi. Một key có TTL 10 giây vẫn có TTL theo server dù test dịch clock Java một giờ.
+Changing the service's clock does not alter the OS clock or the Redis container's clock. A key with a 10-second TTL still follows server time even if the test shifts the Java clock forward by an hour.
 
-### 2.2. Đồng hồ Redis
+### 2.2. Redis Clock
 
-Redis quản lý thông tin hết hạn dựa trên thời gian của server, với timestamp hết hạn được lưu theo semantics của hệ thống. Thời gian còn trôi khi Redis không hoạt động; việc tải dữ liệu cũ trở lại không mặc định bắt đầu TTL từ đầu. Xem [EXPIRE: thời gian và persistence](https://redis.io/docs/latest/commands/expire/).
+Redis manages expiration based on server time, with expiration timestamps stored per system semantics. Time continues to elapse while Redis is offline; reloading old data does not restart TTLs from scratch by default. See [EXPIRE: time and persistence](https://redis.io/docs/latest/commands/expire/).
 
-Không chỉnh đồng hồ của máy dùng chung để ép test hết hạn. Hành động đó ảnh hưởng TLS, log, các dịch vụ khác và dữ liệu đang có. Nếu cần kiểm tra clock skew hoặc clock jump ở cấp hạ tầng, phải dùng môi trường riêng và một kế hoạch thử chuyên biệt.
+Do not alter the system clock of a shared machine to force key expiration in tests. Doing so affects TLS, logs, other services, and existing data. If you need to test infrastructure-level clock skew or clock jumps, use an isolated environment and a dedicated test plan.
 
-### 2.3. Đồng hồ đo thời gian chờ
+### 2.3. Wait-Measurement Clock
 
-Dùng `System.nanoTime()` để đo khoảng thời gian hoặc deadline trong JVM. Nó không phải Unix timestamp và không được gửi trực tiếp vào EXPIREAT/PEXPIREAT. Dùng hiệu hai lần đọc để đo khoảng chờ, không chuyển nanoTime thành ngày giờ.
+Use `System.nanoTime()` to measure elapsed intervals or deadlines inside the JVM. It is not a Unix timestamp and must never be sent directly to `EXPIREAT`/`PEXPIREAT`. Use the difference between two readings to measure wait duration; never convert `nanoTime` into calendar dates.
 
-`System.currentTimeMillis()` và `Instant` phục vụ thời gian lịch/epoch; chúng có thể chịu điều chỉnh đồng hồ. Semantics của các phương thức được mô tả tại [Java System](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html).
+`System.currentTimeMillis()` and `Instant` represent wall-clock/epoch time and are subject to clock adjustments. Method semantics are described in [Java System](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html).
 
-## 3. Tách unit test policy khỏi integration test Redis
+## 3. Separate Policy Unit Tests from Redis Integration Tests
 
-| Lớp kiểm thử | Mục tiêu | Không chứng minh được |
+| Test Layer | Goal | What It Does Not Prove |
 |---|---|---|
-| Unit test với Clock | Quy tắc trước/đúng/sau hạn, tính Duration, rounding | Redis có nhận đúng TTL hoặc xóa key không |
-| Integration test với Redis | Lệnh, đơn vị, TTL retention và kết quả đọc hết hạn | Mọi policy của ứng dụng đúng với clock khác nhau |
-| Test hệ thống/topology | Replica, restart, failover, nhiều tầng cache | Mọi lần chạy có cùng latency hoặc event timing |
+| Unit test with `Clock` | Before/at/after deadline rules, `Duration` math, rounding | Whether Redis receives the right TTL or deletes the key |
+| Integration test with Redis | Commands, units, TTL retention, and read results upon expiry | That all app policies hold across varied clock states |
+| System/topology test | Replicas, restarts, failover, multi-tier caching | Consistent latency or event timing across every run |
 
-Đừng bắt toàn bộ unit test chờ Redis thật chỉ để thử một dấu so sánh thời gian. Cũng đừng dùng mock Redis tự viết trả `null` sau một timer rồi kết luận đã kiểm chứng expiration của Redis.
+Do not force all unit tests to wait on real Redis just to test a time-comparison operator. Likewise, do not build a custom mock Redis returning `null` after a timer and conclude Redis expiration was verified.
 
-Một test có thể pass vì mock đã mô phỏng đúng điều mà implementation đang giả định sai. Dùng mỗi lớp cho đúng câu hỏi.
+A test can pass because the mock simulates the exact flawed assumption the implementation makes. Use each layer for the right question.
 
-## 4. Unit test ranh giới bằng Clock.fixed
+## 4. Boundary Unit Tests with Clock.fixed
 
-### 4.1. Policy nhỏ có clock rõ ràng
+### 4.1. Small Policy with an Explicit Clock
 
 ```java
 import java.time.Clock;
@@ -109,9 +109,9 @@ public final class ExpiryPolicy {
 }
 ```
 
-Policy này coi đúng thời điểm bằng hạn là hết hạn. `remaining` không tự quyết định thao tác Redis: một Duration bằng zero cần được tầng gọi xử lý theo hợp đồng, không mặc định gửi sang mọi lệnh TTL với cùng ý nghĩa.
+This policy treats the exact deadline instant as expired. `remaining` does not unilaterally decide Redis operations: a zero `Duration` must be handled by the caller per contract rather than passed blindly to every TTL command with identical meaning.
 
-### 4.2. Ba điểm kiểm tra không cần sleep
+### 4.2. Three Checkpoints Without Sleeping
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -153,55 +153,55 @@ class ExpiryPolicyTest {
 }
 ```
 
-Mốc năm 2030 chỉ là dữ liệu logic cố định, không được dùng làm hạn ghi Redis trong test thời gian thực. Kiểm tra nanosecond ở lớp Java không có nghĩa Redis cũng hỗ trợ đúng độ phân giải đó cho TTL.
+The year 2030 timestamp is just fixed logical data, not a deadline to write to Redis in real-time tests. Testing nanosecond precision in Java does not imply Redis supports nanosecond TTL resolution.
 
-### 4.3. Kiểm thử chuyển đổi đơn vị
+### 4.3. Testing Unit Conversions
 
-Các trường hợp cần quyết định rõ khi đổi Duration thành TTL:
+Edge cases to decide explicitly when converting `Duration` to TTL:
 
 ```text
 Duration.ZERO
-Duration âm
-1 nanosecond hoặc 500 microsecond
+negative Duration
+1 nanosecond or 500 microseconds
 999 milliseconds
 1 second
-thời hạn rất lớn gây overflow khi toMillis
+very large durations causing overflow in toMillis
 ```
 
-`Duration.toSeconds()` có thể làm phần dưới một giây thành zero. Nếu code gửi giá trị đó vào EXPIRE, kết quả có thể khác hoàn toàn việc giữ key trong gần một giây.
+`Duration.toSeconds()` truncates sub-second fractions to zero. Passing that value to `EXPIRE` can behave completely differently from keeping a key for nearly a second.
 
-Có thể chọn từ chối độ chính xác nhỏ hơn 1 ms, làm tròn theo một quy tắc công bố hoặc không cache nếu thời gian còn lại quá ngắn. Mỗi lựa chọn có hệ quả nghiệp vụ riêng. Với token không được sống quá hạn, làm tròn lên cũng cần được cân nhắc thay vì chỉ chọn cho test dễ pass.
+You may choose to reject sub-millisecond precision, round according to a published rule, or skip caching when remaining time is too short. Each choice has business consequences. For tokens that must never outlive their deadline, rounding up must be carefully evaluated rather than chosen just to make tests pass easily.
 
-## 5. TTL và PTTL trả lời điều gì?
+## 5. What Do TTL and PTTL Report?
 
-| Kết quả | Ý nghĩa trong Redis hiện đại |
+| Result | Meaning in Modern Redis |
 |---|---|
-| `TTL >= 0` | Thời gian còn lại theo đơn vị giây của lệnh |
-| `PTTL >= 0` | Thời gian còn lại theo mili giây |
-| `-1` | Key tồn tại và không có expiration |
-| `-2` | Key không tồn tại theo quan sát của lệnh |
+| `TTL >= 0` | Remaining time in the command's seconds unit |
+| `PTTL >= 0` | Remaining time in milliseconds |
+| `-1` | Key exists and has no expiration |
+| `-2` | Key does not exist as observed by the command |
 
-Tham chiếu [TTL](https://redis.io/docs/latest/commands/ttl/) và [PTTL](https://redis.io/docs/latest/commands/pttl/).
+See [TTL](https://redis.io/docs/latest/commands/ttl/) and [PTTL](https://redis.io/docs/latest/commands/pttl/).
 
-Không gộp mọi số âm thành “hết hạn”: `-1` có thể chính là lỗi quên đặt TTL. Cũng không dùng TTL đơn vị giây để assert một khoảng vài mili giây. Một kết quả gần zero cần được hiểu theo độ phân giải lệnh và mốc lấy mẫu.
+Do not lump all negative numbers together as "expired": `-1` can indicate a bug where TTL was forgotten. Nor should you use second-granularity `TTL` to assert a few milliseconds' span. Near-zero results must be interpreted in light of command resolution and sampling instant.
 
-Một phép đo PTTL là một quan sát tại thời điểm Redis xử lý lệnh đó. Khi kết quả tới Java, nó đã chịu một phần độ trễ phản hồi. Không mặc định đó là số milliseconds còn lại tính từ đúng lúc dòng assertion chạy.
+A `PTTL` measurement is an observation at the moment Redis processed that command. By the time the result arrives in Java, some response latency has elapsed. Do not treat it as the exact remaining milliseconds at the instant the assertion line executes.
 
-## 6. Kiểm tra TTL được gán đúng trước khi chờ hết hạn
+## 6. Verify TTL Attachment Before Waiting for Expiration
 
-### 6.1. Ghi giá trị và TTL cùng thao tác
+### 6.1. Write Value and TTL in One Operation
 
 ```java
 commands.set(key, "payload", SetArgs.Builder.px(30_000));
 ```
 
-`commands` là Lettuce `RedisCommands<String, String>` đã kết nối. Lệnh SET có tùy chọn expiration để tránh cửa sổ ghi xong nhưng chưa kịp đặt TTL ở một lệnh riêng. Xem [SET](https://redis.io/docs/latest/commands/set/).
+`commands` is a connected Lettuce `RedisCommands<String, String>`. `SET` includes expiration options to avoid a window where a key is written without its TTL from a separate command. See [SET](https://redis.io/docs/latest/commands/set/).
 
-Nếu cần dữ liệu kiểu khác và không có lệnh đơn phù hợp, phải thiết kế script/transaction hoặc policy phục hồi theo bất biến tương ứng. Pipeline một lệnh ghi rồi EXPIRE chỉ tối ưu cách gửi; không tự bảo vệ mọi cửa sổ lỗi của một thao tác nghiệp vụ.
+For other data types lacking a single combined command, design a script/transaction or recovery policy aligned with the invariant. Pipelining a write followed by `EXPIRE` only optimizes transport; it does not automatically protect against all failure windows of a business operation.
 
-### 6.2. Assertion bằng khoảng và thời gian đã trôi
+### 6.2. Range Assertions Accounting for Elapsed Time
 
-Một helper minh họa cho Redis thử nghiệm ổn định, không có writer cạnh tranh:
+An illustrative helper for a stable test Redis with no competing writers:
 
 ```java
 long configuredMillis = 30_000;
@@ -221,19 +221,19 @@ assertTrue(observedMillis <= configuredMillis,
     "TTL unexpectedly increased: " + observedMillis);
 ```
 
-Khoảng đo bắt đầu trước SET và kết thúc sau PTTL, nên dùng nó làm biên thực dụng cho chi phí client/network trong ví dụ. Dư địa 100 ms chỉ minh họa; cần chốt theo mục tiêu test, độ chính xác và môi trường. Giả định đồng hồ server ổn định là một điều kiện của phép kiểm tra này.
+The measurement window starts before `SET` and ends after `PTTL`, providing a practical bound for client/network overhead in the example. The 100 ms slack is illustrative; tune it for the test goal, precision, and environment. A stable server clock is an assumption of this check.
 
-Nếu JVM bị dừng lâu đến mức TTL đã hết, test có thể báo lỗi vì môi trường không còn đáp ứng cửa sổ quan sát. Cần ghi elapsed, command latency và PTTL để phân biệt với lỗi chuyển giây thành mili giây. Không âm thầm đổi kết quả đó thành PASS.
+If the JVM pauses long enough that the TTL expires, the test should fail because the environment violated the observation window. Log elapsed time, command latency, and `PTTL` to distinguish this from a seconds-vs-milliseconds conversion bug. Never silently turn such a result into a PASS.
 
-### 6.3. Vì sao kiểm tra gán TTL và kiểm tra biến mất nên tách?
+### 6.3. Why Should Verifying TTL Attachment and Verifying Disappearance Be Separate?
 
-Một test chỉ chờ `GET == null` có thể pass khi code không ghi gì hoặc ghi TTL quá ngắn. Vì vậy cần kiểm tra setup và giá trị ban đầu, đồng thời có test riêng cho TTL policy.
+A test that only waits for `GET == null` can pass if the code wrote nothing or wrote an overly short TTL. Therefore, verify setup and initial value, and have dedicated tests for TTL policy.
 
-Ngược lại, PTTL đúng lúc đầu chưa chứng minh một thao tác cập nhật sau đó không xóa TTL. Bộ test cần theo dõi các trạng thái chuyển tiếp quan trọng.
+Conversely, a correct initial `PTTL` does not prove a subsequent update will not erase the TTL. The suite must cover important state transitions.
 
-## 7. Poll điều kiện, không đoán một lần sleep
+## 7. Poll Conditions Instead of Guessing a Single Sleep
 
-### 7.1. Cách dễ không ổn định
+### 7.1. The Brittle Approach
 
 ```java
 commands.set(key, "payload", SetArgs.Builder.px(200));
@@ -241,11 +241,11 @@ Thread.sleep(200);
 assertNull(commands.get(key));
 ```
 
-Một điểm lấy mẫu đúng biên rất nhạy với việc bắt đầu tính hạn, lập lịch và thời gian tới server. Tăng sleep lên nhiều giây khiến test chậm hơn nhưng chưa chỉ ra hợp đồng nó đang kiểm tra.
+Sampling right at the boundary is sensitive to when expiration tracking starts, OS scheduling, and transit time to the server. Increasing the sleep to several seconds slows the suite down without clarifying the contract being checked.
 
-### 7.2. Awaitility với giới hạn rõ
+### 7.2. Bounded Polling with Awaitility
 
-Giả định test đã có namespace riêng, connection trực tiếp tới primary Redis thật, không có writer gia hạn và command timeout ngắn hơn ngân sách chờ phù hợp:
+Assuming the test has its own namespace, a direct connection to real primary Redis, no refreshing writers, and a command timeout shorter than the wait budget:
 
 ```java
 import io.lettuce.core.SetArgs;
@@ -273,13 +273,13 @@ static void assertEventuallyExpires(
 }
 ```
 
-Awaitility là test dependency riêng; sử dụng phiên bản phù hợp bộ dependency dự án. Các khả năng poll/deadline được mô tả tại [Awaitility Usage](https://github.com/awaitility/awaitility/wiki/Usage).
+Awaitility is a separate test dependency; use a version compatible with your project's dependency set. Polling and deadline options are described in [Awaitility Usage](https://github.com/awaitility/awaitility/wiki/Usage).
 
-Điều test này chứng minh: key đã tồn tại, có hạn và trở nên không còn đọc được trong cửa sổ quan sát cho phép. Nó không chứng minh thời điểm xóa chính xác là 2.000 ms, cũng không tự kiểm chứng giới hạn “không mất trước hạn” ở mọi thời điểm.
+What this test proves: the key existed, had an expiration, and became unreadable within the allowed observation window. It does not prove deletion happened at exactly 2,000 ms, nor does it automatically verify "not lost prematurely" at every prior instant.
 
-### 7.3. Không nuốt lỗi thành kết quả mong muốn
+### 7.3. Do Not Swallow Errors as the Desired Outcome
 
-Không viết predicate như:
+Do not write a predicate such as:
 
 ```java
 try {
@@ -289,55 +289,55 @@ try {
 }
 ```
 
-Redis mất kết nối không phải bằng chứng key hết hạn. Không dùng cấu hình ignore mọi exception để làm một test expiration xanh khi thực tế không đọc được dữ liệu.
+A disconnected Redis is not proof that a key expired. Do not configure broad exception-ignoring rules that make an expiration test green when data could not actually be read.
 
-Một lệnh trong predicate bị chặn lâu cũng tiêu tốn ngân sách. `atMost` không phải quyền rollback hoặc cơ chế chắc chắn dừng mọi I/O bên dưới; cần phối hợp command timeout và lifecycle test. Khi timeout, lưu quan sát cuối cùng và lý do lỗi thay vì chỉ báo “đợi quá lâu”.
+A slow or blocked command inside a predicate also consumes budget. `atMost` is not a rollback right or a guarantee to abort underlying I/O; coordinate command timeouts with test lifecycles. On timeout, record the last observed state and failure reason rather than merely reporting "waited too long".
 
-## 8. Probe có thể làm thay đổi chính điều đang kiểm tra
+## 8. Probes Can Mutate the Very Condition Under Test
 
-### 8.1. Đọc qua service có time-to-idle
+### 8.1. Reading Through a Time-to-Idle Service
 
-Nếu service dùng GETEX để đọc và gia hạn TTL, gọi service liên tục để “đợi hết hạn” lại làm thời hạn kéo dài:
+If a service uses `GETEX` to read and extend TTL, repeatedly calling the service to "wait for expiration" keeps extending the lifetime:
 
 ```text
-test poll readWithRefresh(key)
-    -> mỗi poll đặt lại expiration
-    -> key không hết hạn
+test polls readWithRefresh(key)
+    -> each poll resets the expiration
+    -> key never expires
 ```
 
-Để quan sát policy không gia hạn, dùng một đường probe không đổi expiration như GET/PTTL trực tiếp theo mục tiêu. Nếu mục tiêu là kiểm tra gia hạn, ghi rõ hành động refresh và kiểm tra deadline mới.
+To observe a non-refreshing policy, use a side-effect-free probe such as direct `GET`/`PTTL` as appropriate. When testing renewal itself, make the refresh action explicit and check the updated deadline.
 
-GETEX có thể thay đổi expiration theo tùy chọn; nó không giống GET thuần về tác động. Xem [GETEX](https://redis.io/docs/latest/commands/getex/).
+`GETEX` can alter expiration depending on its options; it does not have the same side-effect profile as plain `GET`. See [GETEX](https://redis.io/docs/latest/commands/getex/).
 
-### 8.2. GET có thể kích hoạt passive expiration
+### 8.2. GET Can Trigger Passive Expiration
 
-Một GET tới key đã qua hạn có thể góp phần kích hoạt xử lý hết hạn thụ động. Điều đó phù hợp khi kiểm tra khả năng truy cập logic của key.
+A `GET` on an already-expired key helps trigger passive expiration. That is appropriate when testing logical accessibility of the key.
 
-Nhưng nếu mục tiêu là đo active expiration hoặc event khi không có lượt đọc, polling GET/PTTL trên chính key làm thay đổi điều kiện thử nghiệm. Cần một thiết kế quan sát khác và mô tả đúng hành vi cần đo.
+However, if the goal is to measure active background expiration or events without reads, polling `GET`/`PTTL` on that key alters the experimental conditions. Design an alternative observation mechanism and accurately describe the behavior being measured.
 
-Redis có cả xử lý hết hạn khi truy cập và cơ chế nền. Xem phần expiration tại [EXPIRE](https://redis.io/docs/latest/commands/expire/).
+Redis combines access-time expiration with background mechanisms. See the expiration notes in [EXPIRE](https://redis.io/docs/latest/commands/expire/).
 
-## 9. Kiểm thử giữ, xóa và thay đổi expiration
+## 9. Testing Preservation, Removal, and Modification of Expiration
 
-### 9.1. Mỗi cập nhật có semantics riêng
+### 9.1. Every Update Has Specific Semantics
 
-Một ma trận cần xem xét:
+A matrix to consider:
 
-| Thao tác | Điều cần kiểm chứng |
+| Operation | What to Verify |
 |---|---|
-| SET thường ghi đè key | TTL trước đó có thể bị xóa theo semantics SET |
-| SET với KEEPTTL | Giữ deadline thay vì bắt đầu lại TTL |
-| SET kèm EX/PX mới | Đặt expiration mới cùng giá trị |
-| HSET cập nhật field hoặc INCR | Không tự coi là một lần reset TTL toàn key |
-| PERSIST | Bỏ expiration |
-| EXPIRE/PEXPIRE mới | Đặt lại expiration theo policy |
-| RENAME | Xem expiration theo key được chuyển/thay thế |
+| Plain `SET` overwriting a key | Previous TTL may be cleared per `SET` semantics |
+| `SET` with `KEEPTTL` | Preserves existing deadline instead of restarting TTL |
+| `SET` with new `EX`/`PX` | Sets a new expiration along with the value |
+| `HSET` updating a field or `INCR` | Does not automatically reset the whole-key TTL |
+| `PERSIST` | Removes expiration |
+| New `EXPIRE`/`PEXPIRE` | Updates expiration per policy |
+| `RENAME` | Check expiration transfer/overwrite per key behavior |
 
-Không đoán rằng “bất kỳ ghi nào cũng gia hạn” hoặc “bất kỳ ghi nào cũng giữ TTL”. Xem [SET](https://redis.io/docs/latest/commands/set/), [PERSIST](https://redis.io/docs/latest/commands/persist/) và [EXPIRE](https://redis.io/docs/latest/commands/expire/).
+Never assume "every write extends TTL" or "every write preserves TTL". See [SET](https://redis.io/docs/latest/commands/set/), [PERSIST](https://redis.io/docs/latest/commands/persist/), and [EXPIRE](https://redis.io/docs/latest/commands/expire/).
 
-### 9.2. PEXPIRETIME giúp kiểm tra deadline tuyệt đối
+### 9.2. PEXPIRETIME Helps Verify Absolute Deadlines
 
-Trên Redis 7.0 trở lên:
+On Redis 7.0 or later:
 
 ```text
 SET demo:ttl:keep v1 PX 30000
@@ -346,150 +346,150 @@ SET demo:ttl:keep v2 KEEPTTL
 PEXPIRETIME demo:ttl:keep
 ```
 
-Ghi lại deadline đầu và so deadline sau. Khi key chưa hết hạn và không có writer khác, KEEPTTL cần giữ timestamp tương ứng; không cần sleep để kiểm tra “còn nguyên 30 giây”.
+Record the initial deadline and compare it with the later one. While the key has not expired and no other writer intervenes, `KEEPTTL` must retain the matching timestamp; there is no need to sleep just to prove "30 seconds remained intact".
 
-`PEXPIRETIME` trả timestamp hết hạn theo mili giây thay vì thời gian còn lại. Xem [PEXPIRETIME](https://redis.io/docs/latest/commands/pexpiretime/).
+`PEXPIRETIME` returns the expiration timestamp in milliseconds rather than remaining duration. See [PEXPIRETIME](https://redis.io/docs/latest/commands/pexpiretime/).
 
-Nếu gọi SET thường, kiểm tra trạng thái không có expiration bằng `PTTL == -1` hoặc kết quả tương ứng, rồi cleanup key ngay theo ownership. Không để test no-TTL tạo dữ liệu rác vô hạn khi thất bại.
+When calling plain `SET`, verify the non-expiring state with `PTTL == -1` or equivalent, and clean up the key immediately under ownership. Never let no-TTL tests leave unbounded garbage data behind on failure.
 
-### 9.3. NX, XX, GT và LT của EXPIRE
+### 9.3. NX, XX, GT, and LT Options on EXPIRE
 
-Các tùy chọn này có từ Redis 7.0 cho họ lệnh tương ứng:
+These options were introduced in Redis 7.0 for the corresponding command family:
 
-- NX: chỉ gán khi key chưa có expiration.
-- XX: chỉ gán khi key đã có expiration.
-- GT/LT: so deadline mới theo quy tắc greater/less tương ứng; key không có expiration có cách xử lý như thời hạn vô hạn theo tài liệu.
+- `NX`: sets expiry only when the key has no expiration.
+- `XX`: sets expiry only when the key already has an expiration.
+- `GT`/`LT`: compares the new deadline under greater-than/less-than rules; keys with no expiration are treated as having infinite lifetime per the documentation.
 
-Test cần assert cả kết quả lệnh và expiration sau thao tác. Một kết quả false/0 không tự phân biệt mọi lý do nếu key đã biến mất trong lúc thử; dữ liệu ban đầu và phạm vi cạnh tranh phải rõ. Xem [PEXPIRE options](https://redis.io/docs/latest/commands/pexpire/).
+Tests should assert both the command return value and the resulting expiration afterward. A false/0 return alone does not distinguish all causes if the key vanished mid-test; initial data and concurrency scope must be clear. See [PEXPIRE options](https://redis.io/docs/latest/commands/pexpire/).
 
-## 10. Zero, số âm và thời hạn tuyệt đối
+## 10. Zero, Negative Values, and Absolute Deadlines
 
-### 10.1. Không phải mọi lệnh có cùng cách xử lý zero
+### 10.1. Not Every Command Handles Zero the Same Way
 
-`EXPIRE` hoặc `PEXPIRE` với hạn không dương có semantics xóa theo lệnh; SET với một giá trị expiration không hợp lệ có thể trả lỗi. Vì vậy, không chuyển một Duration bằng zero vào mọi API rồi giả định “zero nghĩa không cache” sẽ được diễn giải nhất quán.
+`EXPIRE` or `PEXPIRE` with a non-positive lifetime deletes according to command semantics; `SET` with an invalid expiration value can return an error. Therefore, do not pass a zero `Duration` into every API assuming "zero means do not cache" is interpreted consistently.
 
-Test policy nên kiểm tra rằng ứng dụng chọn đúng đường: không ghi, xóa dữ liệu cũ, trả lỗi cấu hình hoặc một hành vi đã công bố. Sau đó integration test kiểm chứng lệnh được chọn có semantics đúng.
+Policy tests should verify the application chooses the intended path: skip writing, delete stale data, throw a configuration error, or apply another published behavior. Integration tests then verify the chosen command matches those semantics.
 
-### 10.2. Relative TTL và absolute deadline
+### 10.2. Relative TTL vs. Absolute Deadline
 
-| Cách | Dữ liệu gửi tới Redis | Rủi ro cần thử |
+| Approach | Data Sent to Redis | Risks to Test |
 |---|---|---|
-| EX/PX | Khoảng thời gian từ lúc server thực hiện lệnh | Retry có thể bắt đầu lại hạn |
-| EXAT/PXAT hoặc EXPIREAT/PEXPIREAT | Timestamp epoch | Clock skew, đơn vị và thời hạn đã qua |
+| `EX`/`PX` | Duration from when the server executes the command | Retries can restart the expiration window |
+| `EXAT`/`PXAT` or `EXPIREAT`/`PEXPIREAT` | Epoch timestamp | Clock skew, units, and already-elapsed deadlines |
 
-Một token phải hết hạn ở `expiresAt` có thể không được phép sống thêm một khoảng đầy đủ ở mỗi lần retry. Nếu producer timeout rồi thử lại SET PX 5 phút, lần sau có thể kéo dài deadline so với ý định ban đầu.
+A token meant to expire at `expiresAt` might not be allowed to live a full extra window on every retry. If a producer times out and retries `SET PX 5 minutes`, the second attempt can push the deadline further out than intended.
 
-Khi dùng thời hạn tuyệt đối, kiểm tra timestamp cùng đơn vị. Không đưa epoch seconds vào tham số milliseconds hoặc dùng LocalDateTime không có timezone làm một Instant ngầm định. Semantics lệnh tuyệt đối được mô tả tại [PEXPIREAT](https://redis.io/docs/latest/commands/pexpireat/).
+When using absolute deadlines, verify consistent timestamp units. Never pass epoch seconds into a millisecond parameter or treat a timezone-less `LocalDateTime` as an implicit `Instant`. Absolute command semantics are documented at [PEXPIREAT](https://redis.io/docs/latest/commands/pexpireat/).
 
-### 10.3. Quan sát clock server khi cần
+### 10.3. Observing the Server Clock When Needed
 
-`TIME` trả thời gian server. Có thể dùng nó để hiểu chênh lệch môi trường hoặc xây dữ liệu thử dựa trên server, nhưng một lần network call không phải phép đo clock skew chính xác tuyệt đối: request/response cũng có độ trễ.
+`TIME` returns the server's clock. It can help inspect environment skew or construct server-relative test inputs, but a single network call is not an exact clock-skew measurement: the request and response also incur latency.
 
-Không so `serverTime - Instant.now()` tại một điểm rồi kết luận mọi key đều hết hạn lệch đúng số đó. Xem [TIME](https://redis.io/docs/latest/commands/time/).
+Do not compute `serverTime - Instant.now()` at one point and assume every key expires shifted by that exact offset. See [TIME](https://redis.io/docs/latest/commands/time/).
 
-## 11. Các điều kiện thời gian ngoài TTL cơ bản
+## 11. Time Conditions Beyond Basic TTL
 
-### 11.1. Replica và failover
+### 11.1. Replicas and Failover
 
-Replication mặc định bất đồng bộ. Một bài test đọc replica có thể quan sát dữ liệu/TTL khác thời điểm với primary, đồng thời expiration có cơ chế phối hợp riêng trong replication.
+Replication is asynchronous by default. A test reading from a replica can observe data/TTL at a different instant than the primary, while expiration itself has specific coordination mechanics in replication.
 
-Bắt đầu test TTL cơ bản với đường primary đã biết. Nếu mục tiêu là replica/failover, tách thành test topology, ghi rõ nơi ghi, nơi đọc và mức nhất quán được chấp nhận. Xem [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
+Start basic TTL tests against a known primary path. If the objective involves replicas or failover, isolate that into a topology test specifying where writes happen, where reads happen, and what consistency level is acceptable. See [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
 
-Một GET replica thiếu dữ liệu ngay sau SET không tự chứng minh TTL quá ngắn; replica có thể chưa nhận lần tạo key.
+A `GET` on a replica returning missing immediately after `SET` does not prove the TTL was too short; the replica may simply not have received the key creation yet.
 
-### 11.2. Redis restart và persistence
+### 11.2. Redis Restart and Persistence
 
-Timestamp hết hạn không mặc định bắt đầu lại từ lúc Redis khởi động. Test khôi phục cần phân biệt key đã qua hạn trong lúc dừng với key mất vì không được lưu theo cấu hình.
+Expiration timestamps do not restart from zero when Redis boots. Recovery tests must distinguish keys that expired while the server was stopped from keys lost because persistence was not configured to retain them.
 
-Không dùng cùng một assertion “key không còn” để kết luận persistence đúng: cần có key có hạn đủ dài và key không hạn làm mẫu đối chứng theo mục tiêu. Môi trường restart phải chuyên dụng, tránh làm ảnh hưởng suite khác.
+Do not use a single "key is gone" assertion to conclude persistence works: include both long-lived keys and non-expiring control keys as dictated by the test goal. Restart environments must be dedicated so they do not disrupt other suites.
 
-### 11.3. Cache nhiều tầng
+### 11.3. Multi-Tier Caching
 
-Redis đã hết TTL nhưng JVM hoặc HTTP cache có thể vẫn trả dữ liệu. Nếu hợp đồng là độ mới người dùng nhìn thấy, cần test toàn đường đọc và policy của từng tầng.
+Even when a Redis TTL expires, a JVM-local or HTTP cache might still serve stale data. If the contract is user-visible freshness, test the full read path and each tier's policy.
 
-Nếu chỉ kiểm tra expiration Redis, không gọi một service trả dữ liệu từ L1 cache mà không biết nguồn. Kết quả “vẫn còn” lúc đó chưa chỉ ra Redis không xóa key.
+If you are only testing Redis expiration, do not call a service that serves from an L1 cache without visibility into the source. A "still present" result in that case does not mean Redis failed to expire the key.
 
-### 11.4. Lease và khóa có TTL
+### 11.4. Leases and Locks with TTL
 
-Một lease hết hạn cho phép worker khác có quyền, nhưng không tự dừng worker cũ. Test cần mô phỏng worker cũ tiếp tục sau deadline, không chỉ kiểm tra lock key biến mất.
+An expired lease lets another worker acquire the lock, but it does not stop the old worker automatically. Tests should simulate the old worker continuing past its deadline, not merely assert that the lock key disappeared.
 
-Khi giải phóng lease, kiểm tra owner token; nếu TTL đã hết và owner mới tạo key, worker cũ không được DEL vô điều kiện. Tính đúng của tác động cần idempotency/version/fencing thích hợp tại đích, không được suy từ TTL một mình.
+When releasing a lease, check the owner token; if TTL expired and a new owner created the key, the old worker must never issue an unconditional `DEL`. Correctness of downstream side effects requires idempotency, versioning, or fencing at the target rather than relying on TTL alone.
 
-## 12. Expired event không phải timer chính xác
+## 12. Expired Events Are Not Exact Timers
 
-Có ba mốc khác nhau:
-
-```text
-key đã qua deadline logic
-    -> Redis phát hiện/xử lý expiration
-    -> subscriber nhận event
-```
-
-Event có thể tới sau mốc logic; kết nối subscriber còn có thể gián đoạn. Nếu test yêu cầu key không được đọc sau hạn, assert đường đọc. Nếu yêu cầu listener phản ứng, kiểm tra cả cấu hình notifications, kết nối và hành vi listener.
-
-Không dùng EXPIRE 0 để thay cho mọi test expired event: lệnh với hạn không dương có thể gây sự kiện xóa thay vì expiration theo semantics lệnh. Xem [EXPIRE](https://redis.io/docs/latest/commands/expire/).
-
-Keyspace notifications sử dụng cơ chế Pub/Sub và không phải nhật ký bền để giao lại mọi thông báo. Không coi event đến đúng mili giây là một cam kết cho workflow nghiệp vụ. Xem [Redis keyspace notifications](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/).
-
-Khi kiểm tra event trên Redis Cluster, cần hiểu node nào phát event và subscriber đang nghe node nào. Một connection duy nhất không tự chứng minh đã theo dõi mọi node.
-
-## 13. Reactive virtual time và timeout không thay thời gian server
-
-`StepVerifier.withVirtualTime` có thể kiểm tra các operator thời gian dùng scheduler thích hợp trong Reactor, chẳng hạn delay hoặc retry backoff được dựng đúng cách. Nó không tăng tốc clock của Redis thật.
+There are three distinct milestones:
 
 ```text
-virtual time tiến thêm 1 giờ
-    -> operator Java dùng virtual scheduler có thể tiến
-    -> key Redis PX 60000 vẫn dựa vào thời gian thật của server
+key passes logical deadline
+    -> Redis detects/processes expiration
+    -> subscriber receives event
 ```
 
-Nếu một test reactive kết hợp virtual delay với Redis thật rồi kỳ vọng key đã hết TTL, nó đang trộn hai miền thời gian. Tách policy/operator test bằng virtual time và TTL integration test bằng server thực. Xem [Reactor Testing](https://projectreactor.io/docs/core/release/reference/testing.html).
+Events can arrive after the logical deadline; subscriber connections can also drop. If tests require keys to be unreadable after expiration, assert the read path. If tests require listener reactions, check notification settings, connectivity, and listener behavior.
 
-Tương tự, command timeout của client hoặc timeout request không phải TTL của key. Khi một SET timeout, kết quả ghi có thể chưa rõ; không suy từ caller hết thời gian rằng Redis không có key hoặc không có expiration.
+Do not use `EXPIRE 0` as a stand-in for every expired-event test: non-positive expirations can emit deletion events rather than expiration events per command semantics. See [EXPIRE](https://redis.io/docs/latest/commands/expire/).
 
-## 14. Chẩn đoán test thời gian không ổn định
+Keyspace notifications rely on Pub/Sub and are not a durable log guaranteed to redeliver all events. Do not treat millisecond-accurate event arrival as a guarantee for business workflows. See [Redis keyspace notifications](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/).
 
-| Triệu chứng | Kiểm tra trước |
+When testing events on Redis Cluster, know which node emits the event and which node the subscriber listens to. A single connection does not automatically monitor every node.
+
+## 13. Reactive Virtual Time and Timeouts Do Not Shift Server Time
+
+`StepVerifier.withVirtualTime` can test time-based Reactor operators configured with appropriate schedulers, such as properly wired delays or retry backoffs. It does not accelerate a real Redis server's clock.
+
+```text
+virtual time advances by 1 hour
+    -> Java operators using the virtual scheduler advance
+    -> Redis key with PX 60000 still follows real server time
+```
+
+If a reactive test mixes virtual delays with real Redis and expects a key's TTL to have expired, it is conflating two time domains. Separate operator/policy tests using virtual time from TTL integration tests against a real server. See [Reactor Testing](https://projectreactor.io/docs/core/release/reference/testing.html).
+
+Similarly, a client command timeout or request timeout is not a key's TTL. When a `SET` times out, the write outcome may be unknown; do not infer from caller expiration that Redis has no key or no TTL.
+
+## 14. Diagnosing Flaky Time Tests
+
+| Symptom | What to Check First |
 |---|---|
-| PTTL bằng -1 | Có quên expiration, SET ghi đè hoặc PERSIST không? |
-| PTTL bằng -2 ngay sau setup | Setup có thành công, TTL quá ngắn, sai route/key hay cleanup cạnh tranh? |
-| TTL dài hơn expected | Sai đơn vị, retry/reset hoặc đọc đang gia hạn? |
-| Key không hết hạn trong test | Có writer, GETEX, session access hoặc scheduler làm mới không? |
-| Chỉ lỗi khi CI tải cao | Command latency, JVM pause, CPU, poll deadline và kích thước cửa sổ |
-| Event đến trễ nhưng GET đã thiếu | Có đang nhầm mốc logic với thời điểm notification? |
-| Virtual time tiến nhưng Redis chưa hết | Clock virtual chỉ tác động ở JVM/operator tương ứng |
-| Chỉ lỗi sau restart | Persistence, timestamp tuyệt đối và clock môi trường |
+| `PTTL` equals `-1` | Was expiration omitted, overwritten by `SET`, or cleared by `PERSIST`? |
+| `PTTL` equals `-2` right after setup | Did setup succeed, was TTL too short, wrong route/key, or competing cleanup? |
+| TTL longer than expected | Wrong unit, retry/reset, or read path refreshing TTL? |
+| Key never expires in test | Background writer, `GETEX`, session access, or scheduler refreshing it? |
+| Fails only under high CI load | Command latency, JVM pauses, CPU starvation, poll deadline, and window size |
+| Event arrives late while `GET` already misses | Confusing logical deadline with notification delivery time? |
+| Virtual time advances while Redis key persists | Virtual clock only affects the JVM/operator layer |
+| Fails only after restart | Persistence config, absolute timestamps, and environment clocks |
 
-Thông tin chẩn đoán nên gồm key namespace an toàn, TTL cấu hình, command thực, route, thời gian monotonic đã trôi, PTTL hoặc deadline quan sát cuối, lỗi kết nối và phiên bản Redis/client.
+Diagnostics should capture the safe key namespace, configured TTL, exact command, route, elapsed monotonic time, last observed `PTTL` or deadline, connection errors, and Redis/client versions.
 
-Không sửa flakiness chỉ bằng tăng sleep liên tục. Hãy tìm assertion đang đòi điều gì, clock nào làm chủ và khoảng trễ nào chưa được tính. Tăng deadline có thể phù hợp khi môi trường cần biên lớn hơn, nhưng phải giữ mục tiêu kiểm thử có ý nghĩa.
+Do not fix flakiness merely by bumping sleeps repeatedly. Identify what the assertion demands, which clock governs it, and which delays were unaccounted for. Increasing deadlines can be appropriate when an environment needs wider bounds, while keeping the test objective meaningful.
 
-## 15. Bài thực hành và tiêu chí hoàn tất
+## 15. Practice Exercises and Completion Criteria
 
-Trên Redis thử nghiệm có namespace riêng:
+Against a test Redis with a dedicated namespace:
 
-1. Viết unit test trước/đúng/sau deadline bằng Clock.fixed, không sleep.
-2. Thử chuyển các Duration dưới một giây sang giây/mili giây và công bố policy rounding.
-3. Ghi key bằng SET PX, đo PTTL bằng khoảng có tính elapsed.
-4. Chờ hết hạn bằng polling có deadline và giữ lỗi kết nối là lỗi.
-5. Ghi đè bằng SET thường, SET KEEPTTL và SET PX; kiểm tra sự khác nhau.
-6. Thử PERSIST và trạng thái key không có TTL, rồi cleanup đúng key.
-7. Dùng GETEX để thấy một probe có thể tự làm mới hạn; đổi sang GET khi cần quan sát không refresh.
-8. Với Redis 7+, dùng PEXPIRETIME để kiểm tra giữ deadline và EXPIRE conditions.
-9. Mô tả một test expired event riêng, giải thích tại sao nó không đồng nghĩa test khả năng đọc sau hạn.
-10. Ghi một kế hoạch topology test cho replica/restart nếu hợp đồng hệ thống cần.
+1. Write unit tests for before/at/after deadline using `Clock.fixed` with no sleeps.
+2. Test converting sub-second `Duration` values to seconds/milliseconds and document the rounding policy.
+3. Write a key using `SET PX` and check `PTTL` with a range accounting for elapsed time.
+4. Poll for expiration with a bounded deadline while keeping connection errors as failures.
+5. Overwrite using plain `SET`, `SET KEEPTTL`, and `SET PX`; verify the differences.
+6. Test `PERSIST` and a key without TTL, then clean up the key explicitly.
+7. Use `GETEX` to observe how a probe can refresh TTL; switch to `GET` when observing without refresh.
+8. On Redis 7+, use `PEXPIRETIME` to verify deadline preservation and `EXPIRE` conditional flags.
+9. Outline a separate expired-event test and explain why it is not equivalent to testing post-expiry read behavior.
+10. Draft a topology test plan for replicas/restarts if system contracts require it.
 
-Hồ sơ test thời gian nên trả lời:
+A time-test checklist should answer:
 
 ```text
-Hành vi cần kiểm tra và ranh giới bằng hạn?
-Clock nghiệp vụ, clock Redis và clock đo chờ nằm ở đâu?
-Đơn vị, độ phân giải và policy rounding?
-Probe có làm đổi TTL hoặc kích hoạt expiration không?
-Kết quả -1/-2 được phân biệt thế nào?
-Deadline, poll interval và command timeout được phối hợp ra sao?
-Có writer/refresh/replica/cache khác trong đường đọc không?
-Cleanup và dữ liệu đối chứng nào bảo đảm kết luận có ý nghĩa?
+What behavior and deadline boundary are being tested?
+Where do the business clock, Redis clock, and wait-measurement clock live?
+What are the units, resolution, and rounding policy?
+Can the probe mutate TTL or trigger expiration?
+How are -1 and -2 distinguished?
+How are deadline, poll interval, and command timeout coordinated?
+Are other writers, refreshes, replicas, or caches in the read path?
+What cleanup and control data ensure the conclusion is meaningful?
 ```
 
-Một test tốt không cần đoán Redis sẽ phản hồi đúng một mili giây đã chọn. Nó cần chứng minh policy thời gian đúng, lệnh được gửi với semantics đúng và kết quả quan sát nằm trong hợp đồng đã định, với các miền đồng hồ được phân biệt rõ.
+A good test does not need to predict that Redis will respond at one chosen millisecond. It needs to prove the timing policy is right, commands are sent with the right semantics, and observed outcomes stay within the defined contract with clock domains kept clearly apart.

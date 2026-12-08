@@ -1,368 +1,368 @@
-# XSS incident: điều tra và ứng phó sự cố thực thi script ngoài ý muốn trong browser
+# XSS incident: investigating and responding to unintended script execution in the browser
 
-## 1. Mục tiêu của bài học
+## 1. Lesson objectives
 
-Cross-Site Scripting (XSS) xảy ra khi dữ liệu do người dùng hoặc nguồn không đáng tin kiểm soát được đưa vào trang theo cách khiến browser diễn giải dữ liệu đó thành mã có thể thực thi. Khi XSS xuất hiện trong một ứng dụng đang vận hành, nhóm kỹ thuật cần xử lý như một sự cố bảo mật: xác minh tín hiệu, xác định phạm vi, hạn chế tác động, sửa nguyên nhân và kiểm tra toàn bộ đường đi của dữ liệu.
+Cross-Site Scripting (XSS) occurs when data controlled by a user or untrusted source is inserted into a page in a way that causes the browser to interpret that data as executable code. When XSS appears in a running application, the engineering team must treat it as a security incident: verify the signal, determine the scope, limit impact, fix the root cause, and inspect the entire data path.
 
-Ứng phó sự cố XSS cần hiểu ranh giới giữa browser, origin và ứng dụng web. Script chạy trong origin của ứng dụng có thể tương tác với DOM, đọc dữ liệu mà JavaScript được phép truy cập và gửi request cùng origin dưới quyền của người đang mở trang. Cookie có thuộc tính **HttpOnly** không thể bị đọc qua **document.cookie**, nhưng XSS vẫn có thể thực hiện hành động bằng session của người dùng thông qua request mà browser tự đính kèm cookie. Vì vậy, chỉ bật HttpOnly hoặc chặn một chuỗi payload chưa đủ để kết luận sự cố đã được xử lý.
+Responding to an XSS incident requires understanding the boundaries between the browser, origin, and web application. A script running in the application's origin can interact with the DOM, read data that JavaScript is allowed to access, and send same-origin requests with the privileges of the user who currently has the page open. Cookies with the **HttpOnly** attribute cannot be read via **document.cookie**, but XSS can still perform actions using the user's session through requests to which the browser automatically attaches cookies. Therefore, merely enabling HttpOnly or blocking a single payload string is not enough to conclude that the incident has been resolved.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cảnh báo XSS, lỗ hổng có thể khai thác và sự cố đã bị khai thác.
-- Phân loại reflected XSS, stored XSS và DOM-based XSS để chọn hướng điều tra.
-- Thu thập bằng chứng browser và server mà không làm lộ session, token hoặc dữ liệu cá nhân.
-- Đánh giá người dùng, route, dữ liệu và hành động có thể bị ảnh hưởng.
-- Cô lập điểm phát sinh XSS, thu hồi credential khi cần và phối hợp khắc phục.
-- Sửa nguyên nhân bằng output encoding theo ngữ cảnh, sanitization có kiểm soát, Trusted Types và Content Security Policy (CSP).
-- Kiểm chứng bản sửa trên các browser và luồng nghiệp vụ liên quan trước khi khôi phục đầy đủ dịch vụ.
+- Distinguish between an XSS alert, an exploitable vulnerability, and an exploited incident.
+- Classify reflected XSS, stored XSS, and DOM-based XSS to choose the investigation direction.
+- Collect browser and server evidence without exposing sessions, tokens, or personal data.
+- Assess users, routes, data, and actions that may be affected.
+- Isolate the source of the XSS, revoke credentials when necessary, and coordinate remediation.
+- Fix the root cause using contextual output encoding, controlled sanitization, Trusted Types, and Content Security Policy (CSP).
+- Verify the fix across relevant browsers and business flows before fully restoring service.
 
-## 2. Khi nào một cảnh báo trở thành XSS incident?
+## 2. When does an alert become an XSS incident?
 
-Không phải mọi CSP violation hay chuỗi đáng ngờ trong query string đều chứng minh XSS đã thực thi. Một incident cần được phân loại dựa trên bằng chứng và tác động.
+Not every CSP violation or suspicious string in a query string proves that XSS has executed. An incident must be classified based on evidence and impact.
 
-| Mức bằng chứng | Dấu hiệu | Cách xử lý |
+| Evidence level | Indicators | How to handle |
 | --- | --- | --- |
-| Tín hiệu cần điều tra | CSP report, WAF alert, chuỗi HTML bất thường, phản ánh giao diện lạ | Tạo case, lưu thời điểm và route, kiểm tra nguồn phát sinh |
-| Lỗ hổng được xác nhận | Dữ liệu không tin cậy đi tới một execution sink mà không được xử lý phù hợp; test có kiểm soát chứng minh script có thể chạy | Đánh giá mức độ nghiêm trọng và lập kế hoạch khắc phục khẩn cấp |
-| Khai thác có khả năng đã xảy ra | Có request, DOM hoặc telemetry phù hợp với hành vi thực thi; nhiều người dùng hoặc tài khoản bị ảnh hưởng | Kích hoạt quy trình incident response, bảo toàn bằng chứng và containment |
-| Khai thác được xác nhận | Bằng chứng đáng tin cho thấy script ngoài ý muốn đã chạy hoặc dữ liệu/hành động đã bị truy cập trái phép | Xử lý như sự cố bảo mật; đánh giá credential, dữ liệu và nghĩa vụ thông báo |
+| Signal requiring investigation | CSP report, WAF alert, unusual HTML string, report of strange UI behavior | Create a case, record the timestamp and route, and check the source of origin |
+| Confirmed vulnerability | Untrusted data reaches an execution sink without appropriate handling; a controlled test proves script can execute | Assess severity and plan urgent remediation |
+| Likely exploitation | Requests, DOM, or telemetry consistent with execution behavior; multiple users or accounts affected | Trigger the incident response process, preserve evidence, and perform containment |
+| Confirmed exploitation | Credible evidence shows unintended script executed or data/actions were accessed without authorization | Handle as a security incident; evaluate credentials, data, and notification obligations |
 
-Một CSP report có thể xuất hiện do script hợp lệ bị chặn, extension của browser, lỗi cấu hình hoặc nội dung do ứng dụng tạo ra. Report thường thiếu ngữ cảnh để xác định người dùng có bị tấn công hay không. Ngược lại, không có CSP report cũng không chứng minh ứng dụng không có XSS: policy có thể chưa được bật, report endpoint có thể lỗi hoặc browser không gửi báo cáo.
+A CSP report can appear because a legitimate script was blocked, a browser extension intervened, a misconfiguration occurred, or content was generated by the application. Reports often lack context to determine whether a user was attacked. Conversely, the absence of CSP reports does not prove the application has no XSS: the policy may not be enabled, the report endpoint may be broken, or the browser may not send reports.
 
-Trong suốt quá trình, hãy ghi rõ mức tin cậy của từng kết luận: **confirmed**, **likely**, **possible** hoặc **not observed**. Không biến một giả thuyết thành sự thật chỉ vì nó phù hợp với một log riêng lẻ.
+Throughout the process, explicitly record the confidence level of each conclusion: **confirmed**, **likely**, **possible**, or **not observed**. Do not turn a hypothesis into fact just because it fits an isolated log.
 
-## 3. Các dạng XSS và ý nghĩa khi điều tra
+## 3. XSS types and their significance during investigation
 
 ### 3.1 Reflected XSS
 
-Reflected XSS thường xuất hiện khi dữ liệu từ request như query parameter, path, header hoặc form được đưa trở lại response mà không được encode theo đúng ngữ cảnh. Sự cố có thể chỉ ảnh hưởng người mở một URL được chuẩn bị đặc biệt, nhưng vẫn có thể lan rộng qua email, tin nhắn, quảng cáo hoặc trang bên ngoài dẫn người dùng tới URL đó.
+Reflected XSS typically occurs when data from a request—such as a query parameter, path, header, or form—is returned in the response without context-appropriate encoding. The incident may affect only users who open a specially crafted URL, yet it can still spread via email, messaging, ads, or external pages directing users to that URL.
 
-Điểm cần truy vết:
+Points to trace:
 
-- Parameter hoặc trường request nào chứa dữ liệu đầu vào.
-- Route và template nào đưa dữ liệu đó vào response.
-- Dữ liệu được đặt trong text node, HTML attribute, JavaScript, URL hay CSS context.
-- Có redirect, cache hoặc link rút gọn làm thay đổi đường đi hay không.
-- Những người dùng nào đã truy cập URL hoặc route trong khoảng thời gian liên quan.
+- Which parameter or request field contains the input data.
+- Which route and template place that data into the response.
+- Whether the data is placed in a text node, HTML attribute, JavaScript, URL, or CSS context.
+- Whether redirects, caches, or URL shorteners alter the path.
+- Which users accessed the URL or route during the relevant time window.
 
 ### 3.2 Stored XSS
 
-Stored XSS xảy ra khi dữ liệu không tin cậy được lưu lại, sau đó được render trong trang của một hoặc nhiều người dùng. Nguồn dữ liệu thường là bình luận, hồ sơ, tên hiển thị, nội dung hỗ trợ, mô tả sản phẩm, nội dung rich text hoặc dữ liệu đồng bộ từ hệ thống khác.
+Stored XSS occurs when untrusted data is persisted and subsequently rendered in a page for one or more users. Common data sources include comments, profiles, display names, support content, product descriptions, rich text content, or data synchronized from other systems.
 
-Stored XSS có thể ảnh hưởng người xem khác với người gửi dữ liệu ban đầu. Một bản ghi có thể được render ở nhiều vị trí như trang chi tiết, kết quả tìm kiếm, dashboard quản trị, email preview hoặc màn hình moderation. Vì vậy, sửa một template đang hiển thị chưa chắc đã loại bỏ mọi đường khai thác.
+Stored XSS can affect viewers other than the user who originally submitted the data. A single record may be rendered in multiple places such as detail pages, search results, admin dashboards, email previews, or moderation screens. Therefore, fixing one visible template does not guarantee all exploitation paths have been eliminated.
 
-Điểm cần truy vết:
+Points to trace:
 
-- Bản ghi, bảng dữ liệu, object storage hoặc nguồn đồng bộ chứa nội dung.
-- Tài khoản và thời điểm tạo hoặc sửa dữ liệu.
-- Tất cả màn hình, API và tác vụ nền có thể render lại nội dung đó.
-- Cache CDN, cache ứng dụng, search index và bản export có thể giữ bản sao.
-- Người dùng hoặc nhóm quyền nào đã xem nội dung bị ảnh hưởng.
+- The record, database table, object storage, or sync source containing the content.
+- The account and timestamp when the data was created or modified.
+- All screens, APIs, and background jobs that may re-render that content.
+- CDN caches, application caches, search indexes, and exports that may hold copies.
+- Which users or privilege groups viewed the affected content.
 
 ### 3.3 DOM-based XSS
 
-DOM-based XSS xảy ra khi JavaScript phía client đọc dữ liệu không tin cậy rồi đưa dữ liệu đó vào một DOM sink nguy hiểm. Dữ liệu có thể đến từ **location**, **postMessage**, fragment URL, storage, dữ liệu API hoặc một component khác.
+DOM-based XSS occurs when client-side JavaScript reads untrusted data and passes it into a dangerous DOM sink. The data may come from **location**, **postMessage**, the URL fragment, storage, API data, or another component.
 
-Điểm cần truy vết:
+Points to trace:
 
-- Source phía client, chẳng hạn **location.search**, **location.hash** hoặc **event.data**.
-- Sink như **innerHTML**, **outerHTML**, **insertAdjacentHTML**, **document.write**, **eval** hoặc API có thể diễn giải chuỗi thành mã.
-- Các hàm trung gian có decode, nối chuỗi hoặc chuyển đổi dữ liệu.
-- Bundle JavaScript, source map và phiên bản asset thực tế mà browser tải.
-- Service worker hoặc cache có thể tiếp tục phân phối bundle cũ sau khi deploy.
+- Client-side sources, such as **location.search**, **location.hash**, or **event.data**.
+- Sinks such as **innerHTML**, **outerHTML**, **insertAdjacentHTML**, **document.write**, **eval**, or APIs that can interpret strings as code.
+- Intermediate functions that decode, concatenate, or transform the data.
+- The JavaScript bundle, source maps, and actual asset version loaded by the browser.
+- Service workers or caches that may continue serving an old bundle after deployment.
 
-### 3.4 XSS qua nội dung rich text và template
+### 3.4 XSS via rich text content and templates
 
-Ứng dụng có thể chủ động hỗ trợ HTML trong nội dung do người dùng nhập. Khi đó, bài toán là xác định một tập con HTML an toàn và bảo đảm mọi nơi render đều tuân theo cùng policy. Sanitization chỉ ở một màn hình không đủ nếu nội dung còn được render ở email, admin console hoặc ứng dụng khác.
+An application may intentionally support HTML in user-entered content. In that case, the problem is defining a safe subset of HTML and ensuring every rendering location enforces the same policy. Sanitization on a single screen is insufficient if the content is also rendered in email, an admin console, or another application.
 
-Hãy phân biệt dữ liệu cần hiển thị như văn bản với dữ liệu cần hỗ trợ markup. Nếu nghiệp vụ chỉ cần văn bản thuần, hãy giữ dữ liệu ở dạng text và dùng API như **textContent**. Chỉ dùng sanitizer khi thực sự cần cho phép HTML.
+Distinguish between data that should be displayed as plain text and data that needs markup support. If business requirements only need plain text, keep the data as text and use an API such as **textContent**. Only use a sanitizer when HTML must genuinely be permitted.
 
-## 4. Nguyên tắc ứng phó
+## 4. Response principles
 
-1. **Ưu tiên giảm tác động:** nếu có đường khai thác đang hoạt động, cô lập chức năng bị ảnh hưởng càng sớm càng tốt.
-2. **Giữ bằng chứng:** ghi nhận log, request ID, phiên bản ứng dụng và cấu hình policy trước khi thay đổi làm mất dấu vết.
-3. **Không phát tán payload:** không mở URL đáng ngờ trong browser đang đăng nhập tài khoản thật; không sao chép payload vào ticket, chat hoặc hệ thống có thể tự render HTML.
-4. **Giới hạn quyền truy cập:** chỉ người tham gia điều tra cần thiết được xem bằng chứng có dữ liệu nhạy cảm.
-5. **Đánh giá theo tác động thực tế:** xem xét quyền của người dùng, dữ liệu họ truy cập và hành động mà script có thể thực hiện.
-6. **Sửa nguyên nhân:** xác định source, transformation và sink; không chỉ chặn một chuỗi đã quan sát.
-7. **Kiểm chứng trước khi đóng incident:** chạy regression trên các đường render và browser liên quan, đồng thời theo dõi tín hiệu sau phục hồi.
+1. **Prioritize impact reduction:** if an active exploitation path exists, isolate the affected functionality as soon as possible.
+2. **Preserve evidence:** capture logs, request IDs, application versions, and policy configurations before making changes that erase traces.
+3. **Do not spread the payload:** do not open suspicious URLs in a browser signed into a real account; do not copy payloads into tickets, chats, or systems that might automatically render HTML.
+4. **Restrict access:** only necessary investigation personnel should view evidence containing sensitive data.
+5. **Assess by actual impact:** examine user privileges, accessible data, and actions that the script could perform.
+6. **Fix the root cause:** identify the source, transformation, and sink; do not merely block one observed string.
+7. **Verify before closing the incident:** run regression tests across relevant rendering paths and browsers, and monitor post-recovery signals.
 
-Không dùng tài khoản production hoặc dữ liệu khách hàng để thử lại payload. Việc xác minh khả năng thực thi nên diễn ra trong staging hoặc môi trường cô lập với dữ liệu giả, tài khoản ít quyền và một marker vô hại có thể quan sát được.
+Do not use production accounts or customer data to re-test payloads. Execution verification should take place in staging or an isolated environment using dummy data, low-privilege accounts, and an observable harmless marker.
 
-## 5. Vòng đời xử lý XSS incident
+## 5. XSS incident handling lifecycle
 
 ~~~mermaid
 flowchart TD
-    A["Nhận tín hiệu"] --> B["Ghi nhận và bảo toàn bằng chứng"]
-    B --> C["Xác minh an toàn"]
-    C --> D{"Có XSS hoặc nguy cơ khai thác?"}
-    D -->|Chưa đủ bằng chứng| E["Tiếp tục điều tra và theo dõi"]
-    D -->|Có| F["Phân loại và đánh giá tác động"]
+    A["Receive signal"] --> B["Log and preserve evidence"]
+    B --> C["Verify safely"]
+    C --> D{"XSS or exploitation risk present?"}
+    D -->|Insufficient evidence| E["Continue investigating and monitoring"]
+    D -->|Yes| F["Classify and assess impact"]
     F --> G["Containment"]
-    G --> H["Tìm source, đường đi và sink"]
-    H --> I["Sửa nguyên nhân và xử lý dữ liệu bị ảnh hưởng"]
-    I --> J["Kiểm thử bảo mật và regression"]
-    J --> K{"Đạt tiêu chí phục hồi?"}
-    K -->|Chưa| I
-    K -->|Đạt| L["Khôi phục có giám sát"]
-    L --> M["Theo dõi, tổng kết và cải tiến"]
+    G --> H["Find source, path, and sink"]
+    H --> I["Fix root cause and remediate affected data"]
+    I --> J["Security and regression testing"]
+    J --> K{"Recovery criteria met?"}
+    K -->|Not yet| I
+    K -->|Met| L["Monitored recovery"]
+    L --> M["Monitor, review, and improve"]
 ~~~
 
-Các bước có thể diễn ra song song khi có nhiều nhóm tham gia. Tuy nhiên, mọi thay đổi khẩn cấp cần có người chịu trách nhiệm, thời điểm thực hiện và bằng chứng xác nhận hiệu quả.
+Steps can run in parallel when multiple teams are involved. However, every emergency change must have an accountable owner, an execution timestamp, and verification evidence confirming effectiveness.
 
-## 6. Nhận tín hiệu và tạo hồ sơ incident
+## 6. Receiving signals and creating an incident record
 
-Nguồn phát hiện thường gặp:
+Common detection sources:
 
-- CSP violation report hoặc cảnh báo từ Reporting API.
-- WAF, reverse proxy hoặc hệ thống phát hiện request bất thường.
-- Báo cáo của người dùng về popup, nội dung lạ, redirect hoặc thao tác không mong muốn.
-- Telemetry client ghi nhận lỗi JavaScript, thay đổi DOM hoặc route bất thường.
-- Hệ thống hỗ trợ khách hàng nhận phản ánh nhiều tài khoản có cùng biểu hiện.
-- Kiểm thử bảo mật, bug bounty hoặc rà soát code phát hiện source-to-sink flow nguy hiểm.
-- Dấu hiệu account takeover, thao tác trái phép hoặc request cùng origin bất thường sau khi người dùng xem một trang cụ thể.
+- CSP violation reports or alerts from the Reporting API.
+- WAF, reverse proxy, or anomalous request detection systems.
+- User reports of popups, strange content, redirects, or unintended actions.
+- Client telemetry recording JavaScript errors, DOM changes, or unusual routes.
+- Customer support systems receiving reports of multiple accounts experiencing the same symptom.
+- Security testing, bug bounty reports, or code reviews uncovering a dangerous source-to-sink flow.
+- Signs of account takeover, unauthorized actions, or unusual same-origin requests after a user views a specific page.
 
-Khi tạo hồ sơ, ghi tối thiểu:
+When creating the record, document at minimum:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Incident ID | Mã theo quy trình nội bộ |
-| First observed / last observed | Thời điểm đầu và cuối theo UTC |
-| Detection source | CSP, WAF, user report, monitoring hoặc security test |
-| Affected service and route | Tên ứng dụng, host và route liên quan |
-| Environment | Production, staging, browser/version nếu biết |
-| Build and asset version | Release ID, commit hoặc hash bundle |
+| Incident ID | Identifier per internal process |
+| First observed / last observed | First and last timestamps in UTC |
+| Detection source | CSP, WAF, user report, monitoring, or security test |
+| Affected service and route | Application name, host, and related route |
+| Environment | Production, staging, browser/version if known |
+| Build and asset version | Release ID, commit, or bundle hash |
 | Request correlation | Request ID, trace ID, edge log ID |
-| Initial classification | Reflected, stored, DOM-based hoặc chưa rõ |
-| Evidence confidence | Confirmed, likely, possible hoặc not observed |
-| Incident owner | Người điều phối và nhóm xử lý |
+| Initial classification | Reflected, stored, DOM-based, or unknown |
+| Evidence confidence | Confirmed, likely, possible, or not observed |
+| Incident owner | Coordinator and handling team |
 
-Không đưa raw cookie, Authorization header, access token, mật khẩu, nội dung cá nhân hoặc toàn bộ URL có query nhạy cảm vào hồ sơ chung. Thay bằng giá trị đã redact, hash hoặc ID tham chiếu tới kho bằng chứng có kiểm soát.
+Do not put raw cookies, Authorization headers, access tokens, passwords, personal information, or full URLs containing sensitive queries into a general ticket. Replace them with redacted values, hashes, or reference IDs pointing to a controlled evidence vault.
 
-## 7. Xác minh an toàn và tái hiện
+## 7. Safe verification and reproduction
 
-Mục tiêu của bước xác minh là trả lời ba câu hỏi: dữ liệu nào bị kiểm soát, dữ liệu đi tới đâu và browser có diễn giải dữ liệu thành hành vi thực thi hay không.
+The goal of the verification step is to answer three questions: what data is controlled, where does the data go, and does the browser interpret the data as executable behavior.
 
-### 7.1 Chuẩn bị môi trường
+### 7.1 Preparing the environment
 
-- Dùng staging hoặc bản sao cô lập có cấu hình gần production.
-- Dùng tài khoản test ít quyền, dữ liệu giả và browser profile sạch.
-- Ghi lại browser/version, URL, release ID, feature flag và CSP hiện hành.
-- Tắt extension không cần thiết để giảm nhiễu; ghi nhận nếu extension là một phần của kịch bản.
-- Không mở liên kết đáng ngờ trong session production.
-- Dùng request ID và marker thử nghiệm riêng để liên kết log browser với log server.
+- Use staging or an isolated replica configured closely to production.
+- Use a low-privilege test account, dummy data, and a clean browser profile.
+- Record the browser/version, URL, release ID, feature flags, and current CSP.
+- Disable unnecessary extensions to reduce noise; record if an extension is part of the scenario.
+- Do not open suspicious links in a production session.
+- Use dedicated request IDs and test markers to correlate browser logs with server logs.
 
-### 7.2 Tái hiện có kiểm soát
+### 7.2 Controlled reproduction
 
-1. Bắt đầu từ route hoặc dữ liệu được báo cáo; không thử hàng loạt payload không liên quan.
-2. Xác định nguồn dữ liệu: query, form, record lưu trữ, message event, URL fragment hoặc API response.
-3. Theo dõi dữ liệu qua các bước decode, template, component và helper.
-4. Xác định sink cuối cùng và ngữ cảnh HTML/attribute/JavaScript/URL/CSS.
-5. Trong lab, dùng một marker vô hại để chứng minh browser đã xử lý dữ liệu ngoài ý muốn. Marker chỉ nên ghi một giá trị cố định vào DOM hoặc console, không gửi dữ liệu ra ngoài, không đọc storage và không thực hiện hành động tài khoản.
-6. Lưu video, screenshot hoặc trace đã loại bỏ credential; ghi rõ điều kiện để tái hiện.
-7. Lặp lại trên route hoặc browser khác chỉ khi có giả thuyết cụ thể về phạm vi.
+1. Start from the reported route or data; do not test batches of unrelated payloads.
+2. Identify the data source: query, form, stored record, message event, URL fragment, or API response.
+3. Trace the data through decoding, templates, components, and helpers.
+4. Identify the final sink and the HTML/attribute/JavaScript/URL/CSS context.
+5. In the lab, use a harmless marker to prove the browser processed unintended data. The marker should only write a fixed value to the DOM or console, send no data externally, read no storage, and perform no account actions.
+6. Save videos, screenshots, or traces with credentials removed; document the exact reproduction conditions.
+7. Repeat on other routes or browsers only when there is a specific hypothesis about scope.
 
-Ví dụ marker trong một trang lab do nhóm kiểm soát:
+Example marker in a lab page controlled by the team:
 
 ~~~javascript
 document.documentElement.dataset.xssProbe = "confirmed";
 ~~~
 
-Marker này chỉ phù hợp để chứng minh JavaScript đã thực thi trong môi trường thử nghiệm. Nó không phải payload để thử trên người dùng hoặc hệ thống bên ngoài.
+This marker is only suitable for proving JavaScript execution in a test environment. It is not a payload to test against users or external systems.
 
-### 7.3 Phân biệt lỗi hiển thị với thực thi script
+### 7.3 Distinguishing display bugs from script execution
 
-Một chuỗi như **&lt;script&gt;** xuất hiện trên trang có thể chỉ là văn bản đã được encode đúng. Ngược lại, XSS có thể xảy ra qua event handler, URL scheme, SVG, template hoặc DOM API mà không có thẻ script rõ ràng. Vì vậy:
+A string like **&lt;script&gt;** appearing on a page may simply be properly encoded text. Conversely, XSS can occur via event handlers, URL schemes, SVG, templates, or DOM APIs without an obvious script tag. Therefore:
 
-- Kiểm tra DOM cuối cùng trong browser, không chỉ response HTML.
-- Xác định node và thuộc tính mà dữ liệu đã đi vào.
-- Quan sát CSP console/report nhưng không xem report là bằng chứng duy nhất.
-- Kiểm tra cả navigation ban đầu lẫn thao tác client sau khi trang tải.
-- Xác minh bằng marker vô hại trong lab thay vì đánh giá qua hình thức chuỗi.
+- Inspect the final DOM in the browser, not just the HTML response.
+- Identify the node and attribute into which the data landed.
+- Observe the CSP console/reports, but do not treat reports as the sole proof.
+- Check both initial navigation and client-side interactions after page load.
+- Verify using a harmless marker in the lab rather than judging by string appearance.
 
-## 8. Phân loại mức độ nghiêm trọng
+## 8. Severity classification
 
-Mức độ phải phản ánh khả năng khai thác và hậu quả. Một XSS chỉ xuất hiện trong trang nội bộ vẫn có thể nghiêm trọng nếu người dùng có quyền quản trị truy cập trang đó.
+Severity must reflect exploitability and impact. An XSS occurring only on an internal page can still be critical if privileged administrators access that page.
 
-| Mức | Tiêu chí tham khảo | Hành động |
+| Level | Reference criteria | Action |
 | --- | --- | --- |
-| Critical | Có khai thác đang diễn ra; ảnh hưởng tài khoản quản trị hoặc dữ liệu nhạy cảm diện rộng; có bằng chứng thao tác trái phép hoặc chiếm quyền | Kích hoạt incident khẩn cấp, containment ngay, xem xét thu hồi session/token theo phạm vi |
-| High | XSS stored hoặc reflected có thể tiếp cận nhiều người dùng; ảnh hưởng luồng xác thực, thanh toán, quản trị hoặc dữ liệu quan trọng | Ưu tiên hotfix, hạn chế chức năng và theo dõi sát |
-| Medium | Cần điều kiện truy cập hoặc tương tác đáng kể; phạm vi hẹp nhưng có thể ảnh hưởng dữ liệu hoặc hành động của người dùng | Lập kế hoạch sửa ưu tiên, kiểm soát đường truy cập và xác minh phạm vi |
-| Low | Đường render có rủi ro nhưng chưa chứng minh được thực thi hoặc tác động thấp trong điều kiện hiện tại | Ghi nhận, khắc phục theo quy trình và tăng kiểm thử |
+| Critical | Active exploitation underway; affects admin accounts or widespread sensitive data; evidence of unauthorized actions or account takeover | Trigger emergency incident response, immediate containment, consider scoped session/token revocation |
+| High | Stored or reflected XSS reachable by many users; affects authentication, payment, administration, or critical data flows | Prioritize hotfix, restrict functionality, and monitor closely |
+| Medium | Requires significant access conditions or user interaction; narrow scope but can affect user data or actions | Schedule prioritized fix, control access paths, and verify scope |
+| Low | Risky rendering path without proven execution or low impact under current conditions | Log, remediate through standard workflow, and increase testing |
 
-Khi đánh giá, cân nhắc:
+When assessing, consider:
 
-- **Khả năng tiếp cận:** route public hay nội bộ; cần đăng nhập hay không; có yêu cầu quyền đặc biệt không.
-- **Mức tương tác:** nạn nhân phải mở link, xem record hay chỉ cần tải trang.
-- **Phạm vi người dùng:** một tài khoản, một nhóm, toàn bộ khách hàng hay người quản trị.
-- **Quyền của origin:** dữ liệu JavaScript có thể đọc, API có thể gọi và hành động có thể thực hiện.
-- **Loại dữ liệu:** thông tin cá nhân, dữ liệu tài chính, nội dung riêng tư hoặc dữ liệu quản trị.
-- **Khả năng duy trì:** stored content, cache, bundle cũ hoặc service worker có thể tiếp tục phát tán.
-- **Bằng chứng khai thác:** request, telemetry, báo cáo người dùng và dấu hiệu hành động bất thường có liên quan.
+- **Reachability:** public or internal route; requires login or not; requires special privileges or not.
+- **Interaction level:** victim must open a link, view a record, or merely load the page.
+- **User scope:** a single account, a group, all customers, or administrators.
+- **Origin privileges:** data JavaScript can read, APIs it can call, and actions it can execute.
+- **Data type:** personal information, financial data, private content, or administrative data.
+- **Persistence:** stored content, caches, old bundles, or service workers that may continue propagating.
+- **Exploitation evidence:** related requests, telemetry, user reports, and signs of anomalous activity.
 
-Không hạ mức độ chỉ vì cookie session có **HttpOnly**. Thuộc tính này giảm khả năng đọc trực tiếp cookie, nhưng script cùng origin vẫn có thể gọi endpoint bằng session của browser và đọc response mà ứng dụng cho phép.
+Do not downgrade severity simply because the session cookie has **HttpOnly**. That attribute reduces direct cookie reading, but same-origin scripts can still call endpoints using the browser's session and read responses permitted by the application.
 
-## 9. Xác định phạm vi ảnh hưởng
+## 9. Determining impact scope
 
-Phạm vi cần bao gồm cả đường dữ liệu và nhóm người dùng.
+Scope must encompass both data paths and user groups.
 
-### 9.1 Phạm vi kỹ thuật
+### 9.1 Technical scope
 
-- Route, template, component và API có liên quan.
-- Source đầu vào và sink thực thi.
-- Phiên bản frontend/backend bị ảnh hưởng.
-- Subdomain, origin hoặc ứng dụng nhúng cùng xử lý dữ liệu.
-- Các bản sao dữ liệu trong cache, search index, export, email preview và hệ thống đồng bộ.
-- Browser/version và cấu hình CSP/Trusted Types.
-- Thời gian lỗ hổng bắt đầu tồn tại và thời điểm bản sửa có hiệu lực thực tế.
+- Related routes, templates, components, and APIs.
+- Input sources and execution sinks.
+- Affected frontend/backend versions.
+- Subdomains, origins, or embedded applications processing the same data.
+- Copies of data in caches, search indexes, exports, email previews, and sync systems.
+- Browser/versions and CSP/Trusted Types configurations.
+- When the vulnerability was introduced and when the fix actually takes effect.
 
-### 9.2 Phạm vi người dùng và dữ liệu
+### 9.2 User and data scope
 
-- Ai có thể tạo nội dung gây lỗi và ai có thể xem nội dung đó.
-- Tài khoản nào truy cập route hoặc record trong khoảng thời gian liên quan.
-- Nhóm quyền nào có thể thực hiện hành động nhạy cảm trên cùng origin.
-- Dữ liệu nào được hiển thị trong DOM hoặc trả về qua API.
-- Có dấu hiệu đọc dữ liệu, thay đổi cấu hình, tạo giao dịch hoặc thao tác trái phép hay không.
+- Who can create the faulty content and who can view it.
+- Which accounts accessed the route or record during the relevant time window.
+- Which privilege groups can perform sensitive actions on the same origin.
+- What data is displayed in the DOM or returned via APIs.
+- Whether there are signs of data exfiltration, configuration changes, transaction creation, or unauthorized actions.
 
-Đối chiếu access log với thời gian, route, request ID và tài khoản đã pseudonymize. Một log cho thấy người dùng mở trang không chứng minh họ đã bị khai thác; cần kết hợp với dữ liệu browser, CSP, hành vi API và bằng chứng khác.
+Correlate access logs by timestamp, route, request ID, and pseudonymized accounts. A log showing a user opened a page does not prove they were exploited; combine it with browser data, CSP reports, API behavior, and other evidence.
 
-### 9.3 Lập bảng phạm vi
+### 9.3 Building a scope table
 
-| Thành phần | Câu hỏi | Bằng chứng |
+| Component | Question | Evidence |
 | --- | --- | --- |
-| Entry point | Dữ liệu đi vào qua đâu? | Request, form, record ID, event source |
-| Transformation | Có decode, nối chuỗi hoặc template nào? | Code path, build/source map |
-| Sink | Dữ liệu được diễn giải ở đâu? | DOM snapshot đã sanitize, trace, code location |
-| Audience | Ai có thể kích hoạt hoặc xem? | ACL, role, access log |
-| Persistence | Dữ liệu còn ở đâu sau deploy? | Database, cache, search index, object store |
-| Exposure | Dữ liệu/hành động nào có thể bị truy cập? | API inventory, permission map, audit log |
+| Entry point | Where does data enter? | Request, form, record ID, event source |
+| Transformation | What decoding, concatenation, or templates exist? | Code path, build/source map |
+| Sink | Where is the data interpreted? | Sanitized DOM snapshot, trace, code location |
+| Audience | Who can trigger or view it? | ACL, role, access log |
+| Persistence | Where does the data remain after deployment? | Database, cache, search index, object store |
+| Exposure | What data/actions can be accessed? | API inventory, permission map, audit log |
 
-## 10. Bảo toàn bằng chứng
+## 10. Preserving evidence
 
-Bằng chứng có thể biến mất khi cache bị purge, record bị xóa, bundle được deploy lại hoặc log hết retention. Trước khi containment làm thay đổi trạng thái hệ thống, hãy lưu những dữ liệu cần thiết theo quy trình incident response.
+Evidence can disappear when caches are purged, records are deleted, bundles are redeployed, or logs expire retention. Before containment alters system state, save necessary data according to the incident response procedure.
 
-### 10.1 Bằng chứng nên thu thập
+### 10.1 Evidence to collect
 
-- Request/response metadata: timestamp UTC, method, route, status, request ID và header đã redact.
-- CSP report: directive bị vi phạm, blocked URI đã làm sạch, document URI đã bỏ query nhạy cảm, source file và line/column nếu có.
-- Browser evidence: screenshot, console output, DOM snapshot đã loại bỏ dữ liệu cá nhân, browser/version và profile state.
-- Server evidence: application log, access log, audit event, release ID và feature flag.
-- Code evidence: commit, source file, dependency version, bundle hash và cấu hình build.
-- Data evidence: record ID, thời điểm tạo/sửa, nguồn đồng bộ và các bản sao cần xử lý.
-- Timeline: thời điểm phát hiện, xác minh, containment, deploy, revoke credential và phục hồi.
+- Request/response metadata: UTC timestamp, method, route, status, request ID, and redacted headers.
+- CSP reports: violated directive, cleaned blocked URI, document URI with sensitive queries stripped, source file, and line/column if available.
+- Browser evidence: screenshots, console output, DOM snapshots stripped of personal data, browser/version, and profile state.
+- Server evidence: application logs, access logs, audit events, release ID, and feature flags.
+- Code evidence: commits, source files, dependency versions, bundle hashes, and build configuration.
+- Data evidence: record IDs, creation/modification timestamps, sync sources, and copies requiring remediation.
+- Timeline: timestamps of detection, verification, containment, deployment, credential revocation, and recovery.
 
-### 10.2 Xử lý dữ liệu nhạy cảm
+### 10.2 Handling sensitive data
 
-- Không lưu raw **Cookie**, **Set-Cookie**, **Authorization**, access token, refresh token hoặc password.
-- Không gửi HAR/trace chưa kiểm tra qua ticket hoặc chat thông thường; các file này có thể chứa header và response nhạy cảm.
-- Redact query parameter, form value và nội dung DOM có thông tin cá nhân.
-- Giữ bản gốc trong kho bằng chứng có phân quyền, audit access và thời hạn lưu rõ ràng nếu quy trình yêu cầu.
-- Ghi hash hoặc ID tham chiếu để xác minh tính toàn vẹn mà không nhân bản dữ liệu nhạy cảm.
-- Không chạy lại request đã ghi nhận nếu request có thể tạo giao dịch hoặc thay đổi trạng thái.
+- Do not store raw **Cookie**, **Set-Cookie**, **Authorization**, access tokens, refresh tokens, or passwords.
+- Do not send uninspected HAR/trace files through regular tickets or chats; these files can contain sensitive headers and responses.
+- Redact query parameters, form values, and DOM contents containing personal information.
+- Keep originals in an access-controlled evidence vault with access auditing and a clear retention period if required by procedure.
+- Record hashes or reference IDs to verify integrity without duplicating sensitive data.
+- Do not replay captured requests if they could create transactions or mutate state.
 
-### 10.3 Mẫu timeline
+### 10.3 Timeline template
 
-| Thời điểm UTC | Sự kiện | Người thực hiện | Bằng chứng/ID | Kết quả |
+| UTC Time | Event | Actor | Evidence/ID | Outcome |
 | --- | --- | --- | --- | --- |
-| 09:10 | Nhận CSP alert | On-call | Alert ID | Mở incident |
-| 09:18 | Xác nhận route liên quan | Security | Request ID đã redact | Cần containment |
-| 09:25 | Tắt chức năng render rich text | Application team | Change ID | Giảm bề mặt ảnh hưởng |
-| 10:05 | Deploy bản sửa | Release owner | Build ID | Chờ regression |
-| 10:40 | Hoàn tất kiểm thử | QA/Security | Test run ID | Đủ điều kiện phục hồi |
+| 09:10 | Received CSP alert | On-call | Alert ID | Opened incident |
+| 09:18 | Confirmed affected route | Security | Redacted request ID | Containment required |
+| 09:25 | Disabled rich text rendering | Application team | Change ID | Reduced impact surface |
+| 10:05 | Deployed fix | Release owner | Build ID | Awaiting regression |
+| 10:40 | Completed testing | QA/Security | Test run ID | Ready for recovery |
 
-Các thời điểm trên chỉ minh họa cách ghi timeline, không phải SLA hoặc thời gian chuẩn cho mọi tổ chức.
+The timestamps above only illustrate how to record a timeline, not SLAs or standard response times for every organization.
 
-## 11. Containment: hạn chế tác động trước khi sửa triệt để
+## 11. Containment: limiting impact before permanent remediation
 
-Containment phải phù hợp với đường khai thác và tác động kinh doanh. Chọn thay đổi nhỏ nhất có thể chặn đường khai thác đã xác nhận, sau đó kiểm tra ngay hiệu quả và side effect.
+Containment must match the exploitation path and business impact. Choose the smallest change capable of blocking the confirmed exploitation path, then immediately verify its effectiveness and side effects.
 
-Các biện pháp có thể áp dụng:
+Applicable measures:
 
-1. Tạm tắt chức năng rich text, preview, widget hoặc route đang render dữ liệu không tin cậy.
-2. Chuyển nội dung đáng ngờ sang chế độ text-only hoặc tạm ẩn record bị ảnh hưởng.
-3. Chặn quyền truy cập vào route hoặc record bằng authorization ở server.
-4. Tắt endpoint hoặc integration đang đưa dữ liệu không tin cậy vào sink nguy hiểm.
-5. Áp dụng CSP khẩn cấp nếu policy đã được kiểm thử và có thể triển khai an toàn; theo dõi violation và lỗi chức năng sau thay đổi.
-6. Purge cache hoặc search index sau khi đã bảo toàn bằng chứng và có danh sách đối tượng cần làm mới.
-7. Thu hồi session/token hoặc yêu cầu xác thực lại với nhóm tài khoản có khả năng bị ảnh hưởng.
+1. Temporarily disable rich text features, previews, widgets, or routes rendering untrusted data.
+2. Switch suspicious content to text-only mode or temporarily hide affected records.
+3. Block access to the route or record via server-side authorization.
+4. Disable endpoints or integrations feeding untrusted data into dangerous sinks.
+5. Apply an emergency CSP if the policy has been tested and can be safely deployed; monitor violations and functional errors after the change.
+6. Purge caches or search indexes after preserving evidence and compiling the list of objects needing refresh.
+7. Revoke sessions/tokens or require re-authentication for potentially affected account groups.
 
-### 11.1 Khi nào cần thu hồi session hoặc token?
+### 11.1 When should sessions or tokens be revoked?
 
-Đánh giá việc revoke dựa trên dữ liệu và quyền mà XSS có thể truy cập:
+Evaluate revocation based on the data and privileges XSS could access:
 
-- Nếu script có thể chạy trong trang xác thực hoặc khu vực có dữ liệu nhạy cảm, xem xét session của người đã truy cập route trong khoảng thời gian bị ảnh hưởng.
-- Nếu ứng dụng lưu access token trong **localStorage** hoặc **sessionStorage**, đánh giá khả năng token đã bị đọc và thu hồi token liên quan.
-- Nếu session dùng cookie **HttpOnly**, vẫn đánh giá hành động trái phép qua request cùng origin; không mặc định rằng cookie đã bị đánh cắp.
-- Nếu có bằng chứng truy cập tài khoản quản trị, xem xét rotate credential, revoke session và kiểm tra audit log của tài khoản đó.
-- Tránh reset credential diện rộng khi chưa có phạm vi hoặc căn cứ; phối hợp với owner xác thực để chọn nhóm bị ảnh hưởng và thông báo phù hợp.
+- If scripts could run on authenticated pages or areas with sensitive data, review sessions of users who accessed the route during the affected window.
+- If the application stores access tokens in **localStorage** or **sessionStorage**, assess the likelihood that tokens were read and revoke the relevant tokens.
+- If sessions use **HttpOnly** cookies, still assess unauthorized actions via same-origin requests; do not assume cookies were stolen by default.
+- If there is evidence of administrative account access, consider rotating credentials, revoking sessions, and auditing that account's logs.
+- Avoid broad credential resets without scope or justification; coordinate with the authentication owner to select affected groups and appropriate notifications.
 
-### 11.2 Vì sao WAF hoặc blocklist không phải bản sửa cuối?
+### 11.2 Why WAFs or blocklists are not final fixes
 
-WAF có thể giảm lưu lượng khai thác đã biết trong lúc nhóm triển khai containment. Tuy nhiên, XSS phụ thuộc vào ngữ cảnh. Cùng một ký tự có thể an toàn trong text node nhưng nguy hiểm trong JavaScript hoặc URL context. Kẻ tấn công cũng có thể thay đổi encoding, cấu trúc hoặc đường đi dữ liệu. Hãy xem rule WAF là lớp giảm thiểu tạm thời; bản sửa phải xử lý đúng source-to-sink flow trong ứng dụng.
+A WAF can reduce known exploitation traffic while the team deploys containment. However, XSS is context-dependent. The same character may be safe in a text node yet dangerous in a JavaScript or URL context. Attackers can also vary encodings, structures, or data paths. Treat WAF rules as a temporary mitigation layer; the fix must properly address the source-to-sink flow in the application.
 
-## 12. Điều tra nguyên nhân gốc
+## 12. Root cause investigation
 
-Một XSS incident thường có nhiều lớp nguyên nhân. Điều tra cần trả lời vì sao dữ liệu không tin cậy được chấp nhận, vì sao nó đến sink, vì sao kiểm soát hiện tại không ngăn được và vì sao hệ thống không phát hiện sớm hơn.
+An XSS incident typically has multiple layers of causes. The investigation must answer why untrusted data was accepted, why it reached the sink, why existing controls failed to prevent it, and why the system did not detect it sooner.
 
-### 12.1 Truy vết source-to-sink
+### 12.1 Tracing source-to-sink
 
-1. Xác định input đầu tiên và ranh giới tin cậy.
-2. Theo dõi mọi bước parse, decode, normalize, concatenate và serialize.
-3. Ghi lại ngữ cảnh cuối cùng mà browser diễn giải dữ liệu.
-4. Xác định encoding hoặc sanitizer đã chạy ở đâu và có đúng ngữ cảnh hay không.
-5. Kiểm tra đường render phụ như admin view, mobile webview, email preview và export.
-6. Đối chiếu code đang chạy với commit và asset mà người dùng thực sự tải.
+1. Identify the initial input and trust boundary.
+2. Follow every parsing, decoding, normalization, concatenation, and serialization step.
+3. Record the final context in which the browser interprets the data.
+4. Identify where encoding or sanitization ran and whether it matched the context.
+5. Inspect secondary rendering paths such as admin views, mobile webviews, email previews, and exports.
+6. Match running code against commits and assets actually loaded by users.
 
-### 12.2 Các nguyên nhân thường gặp
+### 12.2 Common root causes
 
-| Nguyên nhân | Dấu hiệu | Hướng khắc phục |
+| Cause | Indicator | Remediation direction |
 | --- | --- | --- |
-| Output không được encode | Template chèn trực tiếp input vào HTML | Dùng auto-escaping và encoding đúng context |
-| Encode sai context | HTML escaping được dùng trong JavaScript hoặc URL context | Chuyển dữ liệu qua API an toàn; encode theo đúng context |
-| Dùng DOM sink nguy hiểm | **innerHTML**, **document.write**, **eval** nhận dữ liệu không tin cậy | Dùng **textContent**, DOM API an toàn hoặc sanitizer có policy |
-| Sanitizer cấu hình rộng | Cho phép event handler, URL scheme hoặc tag không cần thiết | Dùng allowlist tối thiểu và cập nhật sanitizer |
-| Nhiều nơi render cùng dữ liệu | Trang người dùng đã sửa nhưng admin view vẫn lỗi | Kiểm kê tất cả consumer và tái kiểm thử |
-| Decode hoặc double-encode không nhất quán | Một layer decode sau khi layer khác đã sanitize | Chuẩn hóa data flow và chỉ xử lý tại ranh giới phù hợp |
-| Thư viện hoặc component cũ | Component tự tạo HTML hoặc dùng API deprecated | Nâng cấp, thay thế và thêm regression |
-| CSP yếu hoặc không có | Script inline hoặc eval vẫn được phép | Triển khai CSP nonce/hash và loại bỏ unsafe directive |
-| Thiếu kiểm soát khi tích hợp | Dữ liệu từ hệ thống ngoài được coi là đáng tin | Đặt lại trust boundary và validate/encode tại nơi sử dụng |
+| Unencoded output | Template directly inserts input into HTML | Use auto-escaping and context-appropriate encoding |
+| Wrong context encoding | HTML escaping used in JavaScript or URL context | Pass data via safe APIs; encode for the exact context |
+| Dangerous DOM sink used | **innerHTML**, **document.write**, **eval** receive untrusted data | Use **textContent**, safe DOM APIs, or a policy-enforced sanitizer |
+| Overly permissive sanitizer config | Allows unnecessary event handlers, URL schemes, or tags | Use a minimal allowlist and keep the sanitizer updated |
+| Multiple rendering locations for same data | User page fixed but admin view still vulnerable | Inventory all consumers and re-test |
+| Inconsistent decoding or double-encoding | One layer decodes after another layer sanitized | Standardize data flow and process only at appropriate boundaries |
+| Outdated library or component | Component manually constructs HTML or uses deprecated APIs | Upgrade, replace, and add regression tests |
+| Weak or missing CSP | Inline scripts or eval still permitted | Deploy nonce/hash CSP and remove unsafe directives |
+| Missing integration controls | Data from external systems treated as trusted | Re-establish trust boundaries and validate/encode at point of use |
 
-### 12.3 Xác định phạm vi sửa
+### 12.3 Scoping the fix
 
-Không dừng ở dòng code được báo cáo. Tìm các call site dùng chung helper, component, template hoặc sanitizer. Một helper unsafe có thể tạo ra nhiều lỗ hổng cùng lúc; ngược lại, một lỗi riêng lẻ có thể có nhiều consumer. Mỗi finding cần gắn với source, sink, context và test case tương ứng.
+Do not stop at the reported line of code. Search for call sites sharing the same helper, component, template, or sanitizer. An unsafe helper can create multiple vulnerabilities simultaneously; conversely, a single bug may have multiple consumers. Each finding should be linked to its source, sink, context, and corresponding test case.
 
-## 13. Khắc phục XSS đúng cách
+## 13. Remediating XSS properly
 
-### 13.1 Ưu tiên hiển thị text bằng API an toàn
+### 13.1 Prefer displaying text via safe APIs
 
-Khi nghiệp vụ chỉ cần hiển thị văn bản, không parse dữ liệu thành HTML.
+When the business requirement only needs text display, do not parse data as HTML.
 
 ~~~javascript
-// Không an toàn: browser phân tích chuỗi thành markup.
+// Unsafe: browser parses the string as markup.
 messageContainer.innerHTML = userSuppliedMessage;
 
-// An toàn hơn cho nội dung text thuần.
+// Safer for plain text content.
 messageContainer.textContent = userSuppliedMessage;
 ~~~
 
-**textContent** khiến browser hiển thị ký tự như văn bản. Cách này đơn giản hơn việc cố gắng loại bỏ các chuỗi có vẻ nguy hiểm.
+**textContent** makes the browser display characters literally as text. This approach is simpler than trying to strip strings that look dangerous.
 
-### 13.2 Encode theo đúng output context
+### 13.2 Encode according to the output context
 
-HTML text, HTML attribute, JavaScript, URL và CSS có quy tắc diễn giải khác nhau. Một hàm escape tổng quát không thể thay thế mọi loại encoding.
+HTML text, HTML attributes, JavaScript, URLs, and CSS follow different interpretation rules. A generic escape function cannot replace every type of encoding.
 
-- Trong HTML text node, dùng template engine có auto-escaping hoặc HTML text encoding.
-- Trong HTML attribute, đặt giá trị vào attribute được quote và dùng cơ chế encoding phù hợp.
-- Trong JavaScript, tránh nối input vào source code; truyền dữ liệu qua JSON serialization hoặc DOM API.
-- Trong URL, parse URL và allowlist scheme/host cần thiết; không chỉ encode chuỗi rồi tin rằng URL an toàn.
-- Trong CSS, tránh chèn input vào stylesheet hoặc style expression; dùng class và giá trị enum đã kiểm soát.
+- In HTML text nodes, use a template engine with auto-escaping or HTML text encoding.
+- In HTML attributes, place values inside quoted attributes and use the appropriate encoding mechanism.
+- In JavaScript, avoid concatenating input into source code; pass data through JSON serialization or DOM APIs.
+- In URLs, parse the URL and allowlist required schemes/hosts; do not just encode the string and assume the URL is safe.
+- In CSS, avoid inserting input into stylesheets or style expressions; use classes and controlled enum values.
 
-Không dùng output encoding để biến HTML rich text thành an toàn. Nếu phải hỗ trợ markup, dùng sanitizer có allowlist được review.
+Do not use output encoding to make rich-text HTML safe. If markup must be supported, use a reviewed allowlist-based sanitizer.
 
-### 13.3 Sanitize HTML khi nghiệp vụ thật sự cần rich text
+### 13.3 Sanitize HTML when rich text is genuinely required
 
-Chỉ cho phép các tag, attribute và URL scheme mà sản phẩm cần. Ví dụ dưới đây minh họa cách dùng DOMPurify với profile HTML cơ bản:
+Only allow tags, attributes, and URL schemes that the product requires. The example below illustrates using DOMPurify with the basic HTML profile:
 
 ~~~javascript
 import DOMPurify from "dompurify";
@@ -376,22 +376,22 @@ function renderRichText(container, untrustedHtml) {
 }
 ~~~
 
-Đây là ví dụ nền tảng, không phải cấu hình dùng được cho mọi sản phẩm. Trước khi áp dụng, hãy:
+This is a baseline example, not a universal configuration for every product. Before applying it:
 
-- Xác định tag, attribute và protocol thật sự cần.
-- Không bật SVG, MathML hoặc custom element nếu không có nhu cầu đã đánh giá.
-- Kiểm tra URL trong **href** và **src**, đặc biệt scheme và destination.
-- Cập nhật sanitizer khi có bản vá bảo mật.
-- Kiểm thử HTML malformed, nested element và mutation XSS trên browser mục tiêu.
-- Dùng cùng một policy cho mọi nơi render nội dung đó.
+- Identify the tags, attributes, and protocols actually needed.
+- Do not enable SVG, MathML, or custom elements unless there is an evaluated need.
+- Inspect URLs in **href** and **src**, especially schemes and destinations.
+- Update the sanitizer whenever security patches are released.
+- Test malformed HTML, nested elements, and mutation XSS on target browsers.
+- Enforce the exact same policy wherever that content is rendered.
 
-Không sanitize bằng regex hoặc danh sách chuỗi thủ công. HTML là một ngôn ngữ có parser và quy tắc phục hồi markup phức tạp; regex đơn giản không mô hình hóa đầy đủ cách browser tạo DOM.
+Do not sanitize using regex or manual string lists. HTML is a language with a complex parser and markup recovery rules; simple regexes cannot fully model how browsers build the DOM.
 
-### 13.4 Dùng Trusted Types để kiểm soát DOM sink
+### 13.4 Use Trusted Types to control DOM sinks
 
-Trusted Types giúp browser áp dụng policy cho một số sink nhận chuỗi có thể dẫn tới XSS. Nó không tự sanitize dữ liệu. Ứng dụng cần tạo policy có logic an toàn và giới hạn nơi được phép tạo **TrustedHTML**, **TrustedScript** hoặc **TrustedScriptURL**.
+Trusted Types enable the browser to enforce a policy on certain sinks that accept strings capable of leading to XSS. They do not sanitize data automatically. The application must create policies with safe logic and restrict where **TrustedHTML**, **TrustedScript**, or **TrustedScriptURL** can be created.
 
-Ví dụ policy chỉ dành cho rich text đã qua sanitizer:
+Example policy strictly for sanitized rich text:
 
 ~~~javascript
 const richTextPolicy = trustedTypes.createPolicy("app-rich-text", {
@@ -405,41 +405,41 @@ const richTextPolicy = trustedTypes.createPolicy("app-rich-text", {
 container.innerHTML = richTextPolicy.createHTML(untrustedHtml);
 ~~~
 
-Policy phải có tên được cho phép trong CSP **trusted-types**. Tránh tạo policy tổng quát trả nguyên input hoặc cấp quyền tạo Trusted Type cho mọi module. Nên bắt đầu bằng chế độ kiểm kê sink, sửa dần call site và sau đó enforce.
+The policy name must be allowed in the CSP **trusted-types** directive. Avoid creating a generic pass-through policy that returns raw input or granting Trusted Type creation privileges to every module. Start by inventorying sinks, gradually fixing call sites, and then enforcing.
 
-Ví dụ header khi ứng dụng đã sẵn sàng:
+Example header when the application is ready:
 
 ~~~http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-rich-text
 ~~~
 
-Kiểm tra browser support và hành vi fallback trước khi bật trên toàn bộ người dùng. Nếu policy không được hỗ trợ ở một browser mục tiêu, ứng dụng vẫn phải có output handling an toàn độc lập.
+Check browser support and fallback behavior before enabling for all users. If the policy is unsupported in a target browser, the application must still maintain independent safe output handling.
 
-### 13.5 Tăng cường CSP
+### 13.5 Strengthen CSP
 
-CSP là lớp phòng thủ bổ sung giúp giới hạn nguồn script và giảm khả năng thực thi khi có lỗi injection. Một policy mẫu có nonce:
+CSP is an additional defense layer that restricts script sources and reduces execution likelihood when injection bugs occur. A sample nonce-based policy:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; script-src 'nonce-{RANDOM_PER_RESPONSE}' 'strict-dynamic'; require-trusted-types-for 'script'; trusted-types app-rich-text
 ~~~
 
-Giá trị **{RANDOM_PER_RESPONSE}** phải được tạo ngẫu nhiên đủ mạnh cho từng response HTML và phải khớp với nonce trên script hợp lệ. Ví dụ trên cần được điều chỉnh theo kiến trúc, browser support, script loader và các nguồn tài nguyên thực tế của ứng dụng.
+The value **{RANDOM_PER_RESPONSE}** must be generated with sufficient cryptographic randomness per HTML response and match the nonce on legitimate scripts. The example above must be tailored to the application's architecture, browser support, script loaders, and actual resource origins.
 
-Khi triển khai:
+When deploying:
 
-- Loại bỏ **unsafe-inline** và **unsafe-eval** khi có thể.
-- Dùng nonce hoặc hash cho script hợp lệ.
-- Đặt **object-src 'none'** và **base-uri 'none'** nếu tương thích.
-- Dùng **frame-ancestors** để kiểm soát embedding theo threat model.
-- Bắt đầu bằng **Content-Security-Policy-Report-Only** khi cần đo compatibility, sau đó chuyển sang enforce theo kế hoạch.
-- Cấu hình endpoint report có kiểm soát origin, rate limit và chống spam phù hợp; tránh log dữ liệu nhạy cảm.
-- Theo dõi lỗi chức năng sau khi enforce, không chỉ đếm số violation.
+- Remove **unsafe-inline** and **unsafe-eval** whenever possible.
+- Use nonces or hashes for legitimate scripts.
+- Set **object-src 'none'** and **base-uri 'none'** if compatible.
+- Use **frame-ancestors** to control embedding per the threat model.
+- Start with **Content-Security-Policy-Report-Only** when compatibility measurement is needed, then transition to enforcement per plan.
+- Configure the report endpoint with origin controls, rate limiting, and anti-spam measures; avoid logging sensitive data.
+- Monitor functional errors after enforcement, not just violation counts.
 
-CSP không thay thế output encoding, sanitization hoặc authorization. Nếu attacker có thể thực thi script qua một nguồn được allowlist, policy rộng hoặc nonce bị lộ, XSS vẫn có thể xảy ra.
+CSP does not replace output encoding, sanitization, or authorization. If an attacker can execute script via an allowlisted source, an overly broad policy, or a leaked nonce, XSS can still occur.
 
-### 13.6 Kiểm tra URL và dữ liệu từ message
+### 13.6 Validate URLs and message data
 
-Với URL do người dùng cung cấp, parse bằng URL API và kiểm tra scheme/host theo allowlist:
+For user-supplied URLs, parse using the URL API and validate scheme/host against an allowlist:
 
 ~~~javascript
 function getAllowedLink(rawValue) {
@@ -466,95 +466,95 @@ function getAllowedLink(rawValue) {
 }
 ~~~
 
-Danh sách host trong ví dụ là dữ liệu minh họa; sản phẩm cần định nghĩa allowlist của chính mình. Nếu chỉ cho phép link nội bộ, hãy giới hạn thêm origin và tránh redirect endpoint có thể chuyển sang host không tin cậy.
+The host list in the example is illustrative data; each product must define its own allowlist. If only internal links are permitted, restrict the origin further and avoid redirect endpoints that could forward to untrusted hosts.
 
-Với **postMessage**, luôn kiểm tra **event.origin**, định dạng và schema của **event.data**; chỉ gửi tới target origin cụ thể thay vì wildcard khi có thể. Không đưa message data trực tiếp vào **innerHTML**, **eval** hoặc navigation mà chưa kiểm tra.
+With **postMessage**, always validate **event.origin**, format, and schema of **event.data**; send only to a specific target origin rather than a wildcard whenever possible. Do not pass message data directly into **innerHTML**, **eval**, or navigation without validation.
 
-## 14. Xử lý dữ liệu đã bị lưu hoặc phân phối
+## 14. Handling already-stored or distributed data
 
-Với stored XSS, sửa code không tự động làm sạch nội dung đã lưu. Lập danh sách record bị ảnh hưởng và mọi bản sao của chúng.
+For stored XSS, fixing the code does not automatically clean already-saved content. Compile a list of affected records and all their copies.
 
-Quy trình đề xuất:
+Recommended procedure:
 
-1. Xác định record ID, owner, thời điểm tạo/sửa và nguồn nhập.
-2. Bảo toàn bản gốc trong kho bằng chứng có kiểm soát nếu cần điều tra.
-3. Xác định policy xử lý: sanitize lại, chuyển thành text, ẩn hoặc xóa theo quy trình dữ liệu.
-4. Kiểm tra mọi consumer của record, bao gồm admin, search, export, email preview và API.
-5. Làm mới cache, search index, CDN và nội dung đã render sau khi xử lý dữ liệu.
-6. Ghi lại record đã xử lý, phiên bản sanitizer/policy và kết quả xác minh.
+1. Identify the record ID, owner, creation/modification timestamps, and input source.
+2. Preserve the original in a controlled evidence vault if needed for investigation.
+3. Determine the remediation policy: re-sanitize, convert to plain text, hide, or delete per data governance procedures.
+4. Check all consumers of the record, including admin views, search, exports, email previews, and APIs.
+5. Refresh caches, search indexes, CDNs, and pre-rendered content after remediating the data.
+6. Log the remediated records, sanitizer/policy version, and verification results.
 
-Không tự động sửa hàng loạt bằng một regex chung. Với nội dung rich text, dùng sanitizer đã review; với dữ liệu không cần markup, chuyển sang text thuần. Kiểm tra thủ công mẫu đại diện và chạy regression trước khi xử lý toàn bộ tập dữ liệu.
+Do not perform bulk automated fixes using a generic regex. For rich text content, use a reviewed sanitizer; for data not requiring markup, convert to plain text. Manually inspect representative samples and run regression tests before processing the entire dataset.
 
-## 15. Kiểm thử sau khi sửa
+## 15. Post-fix testing
 
-Bản sửa chỉ đạt khi source-to-sink flow đã được xử lý và các luồng hợp lệ vẫn hoạt động. Dùng test case tái hiện incident làm regression bắt buộc.
+A fix is acceptable only when the source-to-sink flow is resolved and legitimate flows continue working. Make incident reproduction test cases mandatory regression tests.
 
-| Nhóm kiểm thử | Kịch bản | Kết quả mong đợi |
+| Test category | Scenario | Expected outcome |
 | --- | --- | --- |
-| Reflected | Input xuất hiện trong HTML response | Hiển thị như text hoặc được xử lý đúng context; không thực thi |
-| Stored | Nội dung đã lưu được xem bởi user khác | Không thực thi ở mọi màn hình render |
-| DOM-based | URL fragment/query đi vào DOM | Không đến unsafe sink; marker không chạy |
-| Attribute | Input chứa dấu quote hoặc ký tự điều khiển | Không thoát khỏi attribute context |
-| URL | Link có scheme hoặc host ngoài allowlist | Bị từ chối hoặc hiển thị như text |
-| Rich text | HTML hợp lệ theo allowlist | Markup cần thiết vẫn hiển thị |
-| Rich text | Event handler, script hoặc URL nguy hiểm | Bị loại bỏ theo policy |
-| Trusted Types | Code ghi chuỗi trực tiếp vào protected sink | Bị browser chặn trong chế độ enforce |
-| CSP | Script ngoài policy | Bị chặn và report theo cấu hình |
-| Session | Trang có XSS đã sửa được mở bằng tài khoản test | Không có hành vi trái phép; session flow hợp lệ vẫn hoạt động |
-| Admin | Admin view, moderation và preview | Không còn đường render dễ bị khai thác |
-| Cache | Trang/asset sau deploy và purge | Browser nhận đúng bản đã sửa |
-| Browser | Các browser/version nằm trong support matrix | Kết quả nhất quán theo policy hỗ trợ |
+| Reflected | Input appears in HTML response | Displayed as text or handled properly for context; no execution |
+| Stored | Saved content viewed by another user | No execution across any rendering screen |
+| DOM-based | URL fragment/query enters DOM | Never reaches unsafe sink; marker does not run |
+| Attribute | Input contains quotes or control characters | Does not break out of attribute context |
+| URL | Link has scheme or host outside allowlist | Rejected or displayed as plain text |
+| Rich text | Valid HTML per allowlist | Required markup still renders |
+| Rich text | Event handler, script, or dangerous URL | Stripped according to policy |
+| Trusted Types | Code writes string directly to protected sink | Blocked by browser in enforce mode |
+| CSP | Script outside policy | Blocked and reported per configuration |
+| Session | Fixed XSS page opened by test account | No unauthorized behavior; valid session flows still work |
+| Admin | Admin view, moderation, and preview | No remaining exploitable rendering path |
+| Cache | Pages/assets after deploy and purge | Browser receives the fixed version |
+| Browser | Browsers/versions in support matrix | Consistent results per supported policy |
 
-### 15.1 Kiểm thử negative và positive
+### 15.1 Negative and positive testing
 
-- Negative test chứng minh dữ liệu độc hại không được diễn giải thành script.
-- Positive test chứng minh nội dung hợp lệ vẫn hiển thị và chức năng không bị phá vỡ.
-- Test encoding nhiều lần để phát hiện decode không nhất quán.
-- Test nội dung malformed và nested markup để đánh giá parser/sanitizer.
-- Test đường render phụ và quyền khác nhau, không chỉ route đầu tiên được báo cáo.
+- Negative tests prove malicious data is not interpreted as script.
+- Positive tests prove valid content still renders and functionality is not broken.
+- Test multiple layers of encoding to catch inconsistent decoding.
+- Test malformed content and nested markup to evaluate parsers/sanitizers.
+- Test secondary rendering paths and different privilege levels, not just the initially reported route.
 
-Không chỉ assert rằng một chuỗi không xuất hiện trong HTML. Hãy kiểm tra DOM cuối cùng, browser console, request thực tế và hành vi marker trong lab.
+Do not merely assert that a string does not appear in HTML. Inspect the final DOM, browser console, actual requests, and marker behavior in the lab.
 
-### 15.2 Kiểm tra deploy và cache
+### 15.2 Checking deployment and cache
 
-Sau khi deploy:
+After deployment:
 
-- Xác minh release ID và bundle hash được phục vụ ở edge.
-- Kiểm tra CDN, reverse proxy và application cache.
-- Kiểm tra service worker có giữ bundle cũ hay không; xác minh quy trình update và client đang hoạt động.
-- Mở trang trong profile sạch và một profile đã dùng trước đó để phát hiện cache cũ.
-- Kiểm tra CSP header trên response thực tế của từng route, kể cả error page và redirect.
+- Verify the release ID and bundle hash served at the edge.
+- Check CDN, reverse proxy, and application caches.
+- Check whether a service worker retains an old bundle; verify update flows and active clients.
+- Open the page in both a clean profile and a previously used profile to detect stale caches.
+- Inspect the CSP header on actual responses for each route, including error pages and redirects.
 
-## 16. Phục hồi dịch vụ có giám sát
+## 16. Monitored service recovery
 
-Chỉ khôi phục chức năng đã bị tắt khi đáp ứng tiêu chí đã thống nhất:
+Restore disabled functionality only when agreed criteria are satisfied:
 
-- Nguyên nhân gốc đã được xác định và bản sửa đã được review.
-- Regression tái hiện incident đã PASS.
-- Các đường render dùng chung đã được kiểm tra.
-- Dữ liệu stored bị ảnh hưởng đã được xử lý hoặc có biện pháp kiểm soát rõ ràng.
-- Cache và asset cũ đã được xử lý.
-- CSP/Trusted Types policy có hiệu lực đúng trên response thực tế.
-- Credential/session đã được revoke hoặc rotate khi đánh giá tác động yêu cầu.
-- Monitoring và người chịu trách nhiệm theo dõi sau deploy đã sẵn sàng.
+- Root cause has been identified and the fix has been reviewed.
+- Incident reproduction regression tests PASS.
+- Shared rendering paths have been verified.
+- Affected stored data has been remediated or has clear controls in place.
+- Stale caches and assets have been cleared.
+- CSP/Trusted Types policies are properly enforced on actual responses.
+- Credentials/sessions have been revoked or rotated where required by impact assessment.
+- Monitoring and post-deploy on-call owners are ready.
 
-Khôi phục theo giai đoạn nếu thay đổi ảnh hưởng nhiều người dùng. Theo dõi error rate, CSP violation, JavaScript exception, tỷ lệ đăng nhập, luồng nghiệp vụ và báo cáo hỗ trợ. Nếu xuất hiện regression hoặc dấu hiệu khai thác mới, quay lại containment và cập nhật incident timeline.
+Restore in phases if the change affects many users. Monitor error rates, CSP violations, JavaScript exceptions, login rates, business flows, and support reports. If regressions or new exploitation indicators appear, return to containment and update the incident timeline.
 
-## 17. Giám sát sau incident
+## 17. Post-incident monitoring
 
-Theo dõi cả tín hiệu bảo mật và sức khỏe ứng dụng:
+Monitor both security signals and application health:
 
-| Tín hiệu | Cách diễn giải |
+| Signal | Interpretation |
 | --- | --- |
-| CSP violation theo route/directive | Phát hiện script hoặc resource ngoài policy; cần phân loại false positive và nguồn hợp lệ |
-| Request bất thường sau khi xem route | Có thể là dấu hiệu hành động cùng origin; cần correlation và kiểm tra nghiệp vụ |
-| Tỷ lệ lỗi JavaScript tăng | Có thể policy hoặc bản sửa làm hỏng chức năng |
-| Nhiều tài khoản xem cùng record đáng ngờ | Hữu ích để đánh giá phạm vi stored XSS |
-| Bundle version không đồng nhất | Có thể còn client đang chạy asset cũ |
-| Session revoke hoặc re-auth bất thường | Theo dõi tác động của containment và dấu hiệu account compromise |
-| User report tiếp diễn | Có thể còn cache, consumer hoặc dữ liệu chưa được xử lý |
+| CSP violations by route/directive | Detects out-of-policy scripts or resources; requires triaging false positives and legitimate sources |
+| Unusual requests after viewing a route | Possible sign of same-origin actions; requires correlation and business logic review |
+| Spike in JavaScript error rate | Policy or fix may have broken functionality |
+| Multiple accounts viewing same suspicious record | Useful for scoping stored XSS impact |
+| Inconsistent bundle versions | Clients may still be running stale assets |
+| Unusual session revocations or re-auth | Monitor containment impact and signs of account compromise |
+| Ongoing user reports | Unresolved caches, consumers, or data may remain |
 
-### 17.1 Mẫu event bảo mật đã giảm dữ liệu
+### 17.1 Data-minimized security event example
 
 ~~~json
 {
@@ -572,117 +572,117 @@ Theo dõi cả tín hiệu bảo mật và sức khỏe ứng dụng:
 }
 ~~~
 
-Schema trên chỉ là ví dụ. Không đưa raw URL query, cookie, token, nội dung form hoặc DOM chứa dữ liệu người dùng vào telemetry. Dùng route template, pseudonymous identifier và request ID đã được kiểm soát để liên kết sự kiện.
+The schema above is an example only. Do not include raw URL queries, cookies, tokens, form contents, or DOM containing user data in telemetry. Use route templates, pseudonymous identifiers, and controlled request IDs to correlate events.
 
-### 17.2 Tương quan sự kiện
+### 17.2 Event correlation
 
-Khi điều tra, ghép CSP report với request log, release ID, route, browser và audit event theo timestamp/request ID. Xác định sai lệch clock giữa browser, edge và server. Tránh kết luận dựa trên IP đơn lẻ vì IP có thể dùng chung hoặc thay đổi.
+During investigation, correlate CSP reports with request logs, release IDs, routes, browsers, and audit events by timestamp/request ID. Account for clock skew between browser, edge, and server. Avoid drawing conclusions based on a single IP because IPs can be shared or dynamic.
 
-## 18. Giao tiếp và điều phối
+## 18. Communication and coordination
 
-Incident owner chịu trách nhiệm giữ timeline và quyết định mức độ. Các nhóm thường tham gia:
+The incident owner is responsible for maintaining the timeline and deciding severity. Typical participating teams:
 
-- **Security:** phân loại, threat model, phạm vi, bằng chứng và tiêu chí đóng incident.
-- **Application/frontend:** truy vết source-to-sink, sửa component/template và cung cấp build.
-- **Platform/operations:** containment ở edge, cache, deploy, CSP header và log retention.
-- **QA:** regression, browser matrix và kiểm tra chức năng.
-- **Identity/support:** revoke session/token, đánh giá tài khoản và hỗ trợ người dùng bị ảnh hưởng.
-- **Product/legal/privacy:** đánh giá tác động khách hàng, thông báo và nghĩa vụ theo quy trình tổ chức.
+- **Security:** classification, threat model, scope, evidence, and incident closure criteria.
+- **Application/frontend:** source-to-sink tracing, component/template fixes, and delivering builds.
+- **Platform/operations:** edge containment, caching, deployment, CSP headers, and log retention.
+- **QA:** regression testing, browser matrix, and functional verification.
+- **Identity/support:** revoking sessions/tokens, evaluating accounts, and assisting affected users.
+- **Product/legal/privacy:** assessing customer impact, notifications, and obligations per organizational procedures.
 
-Mỗi cập nhật nên nêu sự kiện đã xác minh, điều chưa biết, phạm vi hiện tại, hành động đang thực hiện và người phụ trách tiếp theo. Không chia sẻ payload có thể thực thi hoặc credential trong kênh giao tiếp rộng.
+Each update should state verified facts, unknowns, current scope, ongoing actions, and next owners. Do not share executable payloads or credentials in broad communication channels.
 
-## 19. Báo cáo sau sự cố
+## 19. Post-incident report
 
-Post-incident review tập trung vào cách hệ thống và quy trình đã hoạt động. Báo cáo nên có:
+The post-incident review focuses on how the system and processes performed. The report should include:
 
-1. Tóm tắt sự cố và tác động đã xác nhận.
-2. Timeline từ tín hiệu đầu tiên đến khi phục hồi.
-3. Root cause: source, transformation, sink và kiểm soát bị thiếu.
-4. Phạm vi người dùng, dữ liệu, route, browser và phiên bản bị ảnh hưởng.
-5. Biện pháp containment, remediation và credential action.
-6. Kết quả regression và bằng chứng phục hồi.
-7. Các điểm phát hiện chậm, log thiếu hoặc quy trình gây khó khăn.
-8. Action item có owner, deadline và tiêu chí hoàn thành.
+1. Incident summary and confirmed impact.
+2. Timeline from first signal to recovery.
+3. Root cause: source, transformation, sink, and missing controls.
+4. Scope of affected users, data, routes, browsers, and versions.
+5. Containment measures, remediation, and credential actions.
+6. Regression results and recovery evidence.
+7. Detection delays, missing logs, or process friction points.
+8. Action items with owners, deadlines, and completion criteria.
 
-Tránh báo cáo chỉ ghi “đã escape input” hoặc “đã bật CSP”. Hãy chỉ rõ context nào được sửa, call site nào được kiểm tra, test nào chứng minh bản sửa và dữ liệu nào đã được xử lý.
+Avoid writing only "escaped input" or "enabled CSP" in the report. Specify which context was fixed, which call sites were audited, which tests prove the fix, and what data was remediated.
 
-## 20. Những sai lầm thường gặp
+## 20. Common mistakes
 
-| Sai lầm | Hệ quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Coi CSP report là bằng chứng khai thác | Phân loại sai mức độ | Correlate với browser, server và hành vi thực tế |
-| Chỉ tìm chuỗi **&lt;script&gt;** | Bỏ sót event handler, URL, DOM sink và template | Truy vết source-to-sink theo context |
-| Chỉ sửa một trang | Stored XSS vẫn tồn tại ở admin hoặc preview | Kiểm kê mọi consumer của dữ liệu |
-| Dùng regex để sanitize HTML | Bỏ sót parser behavior và mutation XSS | Dùng sanitizer chuyên dụng với allowlist |
-| Chỉ bật HttpOnly | XSS vẫn có thể thực hiện request bằng session | Sửa XSS và đánh giá hành động cùng origin |
-| Chỉ dựa vào WAF | Payload biến thể có thể đi qua | Sửa code tại source/sink |
-| Deploy nhưng không purge cache | Client tiếp tục tải nội dung hoặc bundle cũ | Kiểm tra CDN, cache và service worker |
-| Gửi HAR/trace nguyên bản vào ticket | Làm lộ cookie hoặc dữ liệu cá nhân | Redact và lưu bằng chứng trong kho có kiểm soát |
-| Đóng incident ngay sau hotfix | Có thể còn record, route hoặc credential bị ảnh hưởng | Chỉ đóng khi đạt tiêu chí phục hồi và theo dõi |
+| Treating CSP reports as proof of exploitation | Misclassified severity | Correlate with browser, server, and actual behavior |
+| Searching only for **&lt;script&gt;** strings | Misses event handlers, URLs, DOM sinks, and templates | Trace source-to-sink by context |
+| Fixing only one page | Stored XSS persists in admin or preview views | Inventory all data consumers |
+| Using regex to sanitize HTML | Misses parser behavior and mutation XSS | Use a dedicated sanitizer with an allowlist |
+| Only enabling HttpOnly | XSS can still send requests using the session | Fix XSS and assess same-origin actions |
+| Relying solely on WAF | Payload variants can bypass rules | Fix code at source/sink |
+| Deploying without purging caches | Clients keep loading stale content or bundles | Check CDN, caches, and service workers |
+| Sending raw HAR/traces in tickets | Exposes cookies or personal data | Redact and store evidence in a controlled vault |
+| Closing incident right after hotfix | Affected records, routes, or credentials may remain | Close only when recovery criteria and monitoring are met |
 
-## 21. Checklist xử lý XSS incident
+## 21. XSS incident handling checklist
 
-### Tiếp nhận và xác minh
+### Intake and verification
 
-- [ ] Có incident ID, owner và timestamp UTC.
-- [ ] Đã ghi route, release ID, browser/version và nguồn phát hiện.
-- [ ] Đã phân biệt cảnh báo với bằng chứng thực thi.
-- [ ] Việc tái hiện dùng staging, dữ liệu giả và tài khoản test.
-- [ ] Không mở payload đáng ngờ trong session production.
+- [ ] Incident ID, owner, and UTC timestamps established.
+- [ ] Route, release ID, browser/version, and detection source recorded.
+- [ ] Alerts distinguished from execution evidence.
+- [ ] Reproduction uses staging, dummy data, and test accounts.
+- [ ] Suspicious payloads not opened in production sessions.
 
-### Phạm vi và bằng chứng
+### Scope and evidence
 
-- [ ] Đã xác định source, transformation, sink và output context.
-- [ ] Đã phân loại reflected, stored, DOM-based hoặc dạng phù hợp.
-- [ ] Đã kiểm tra route, component, admin view và consumer liên quan.
-- [ ] Đã đánh giá người dùng, quyền, dữ liệu và hành động có thể bị ảnh hưởng.
-- [ ] Log, screenshot, HAR/trace và DOM snapshot đã được redact.
-- [ ] Timeline và thay đổi containment có request/change ID.
+- [ ] Source, transformation, sink, and output context identified.
+- [ ] Classified as reflected, stored, DOM-based, or appropriate type.
+- [ ] Related routes, components, admin views, and consumers checked.
+- [ ] Potentially affected users, privileges, data, and actions assessed.
+- [ ] Logs, screenshots, HAR/traces, and DOM snapshots redacted.
+- [ ] Timeline and containment changes include request/change IDs.
 
-### Containment và remediation
+### Containment and remediation
 
-- [ ] Đã giảm bề mặt khai thác bằng biện pháp phù hợp.
-- [ ] Đã đánh giá session/token và quyết định revoke có căn cứ.
-- [ ] Đã sửa nguyên nhân bằng API an toàn, encoding đúng context hoặc sanitizer phù hợp.
-- [ ] Trusted Types/CSP được cấu hình và kiểm thử theo support matrix.
-- [ ] Không dùng regex hoặc blocklist làm biện pháp sửa cuối.
-- [ ] Stored content, cache, search index và asset cũ đã được xử lý.
+- [ ] Exploitation surface reduced with appropriate measures.
+- [ ] Sessions/tokens evaluated and revocation decisions justified.
+- [ ] Root cause fixed using safe APIs, context-appropriate encoding, or proper sanitizer.
+- [ ] Trusted Types/CSP configured and tested per support matrix.
+- [ ] Regex or blocklists not used as final fixes.
+- [ ] Stored content, caches, search indexes, and stale assets remediated.
 
-### Phục hồi và theo dõi
+### Recovery and monitoring
 
-- [ ] Regression tái hiện incident đã PASS.
-- [ ] Positive test xác nhận nội dung hợp lệ vẫn hoạt động.
-- [ ] Browser, route và quyền liên quan đã được kiểm tra.
-- [ ] Response header và bundle thực tế sau deploy đã được xác minh.
-- [ ] Monitoring và người trực theo dõi sau phục hồi đã được xác định.
-- [ ] Báo cáo sau sự cố có action item, owner và deadline.
+- [ ] Incident reproduction regression tests PASS.
+- [ ] Positive tests confirm valid content still works.
+- [ ] Relevant browsers, routes, and privilege levels verified.
+- [ ] Actual post-deploy response headers and bundles verified.
+- [ ] Post-recovery monitoring and on-call owners designated.
+- [ ] Post-incident report includes action items, owners, and deadlines.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. Vì sao một CSP violation chưa đủ để kết luận đã xảy ra XSS?
-2. Reflected, stored và DOM-based XSS khác nhau ở nguồn dữ liệu và đường thực thi như thế nào?
-3. Vì sao XSS có thể thực hiện hành động bằng session dù cookie có HttpOnly?
-4. Khi điều tra stored XSS, vì sao cần kiểm tra admin view, search index và email preview?
-5. Những bằng chứng nào có thể chứa credential dù chúng trông như file debug thông thường?
-6. Vì sao nên xác minh trong staging bằng marker vô hại?
-7. Khi nào cần revoke session hoặc token sau một XSS incident?
-8. Vì sao WAF rule không thay thế việc sửa source-to-sink flow?
-9. Khi nào dùng textContent, khi nào cần sanitizer?
-10. Trusted Types kiểm soát điều gì và vì sao nó không tự sanitize dữ liệu?
-11. CSP nonce cần được tạo và gắn vào response như thế nào?
-12. Vì sao sửa code chưa đủ nếu dữ liệu stored hoặc bundle cũ vẫn được phân phối?
-13. Những tiêu chí nào phải đạt trước khi khôi phục chức năng?
-14. Làm thế nào để theo dõi sự cố sau deploy mà không ghi raw cookie hoặc token vào log?
+1. Why is a CSP violation alone insufficient to conclude that XSS occurred?
+2. How do reflected, stored, and DOM-based XSS differ in data source and execution path?
+3. Why can XSS perform actions using a session even when cookies have HttpOnly?
+4. When investigating stored XSS, why must admin views, search indexes, and email previews be checked?
+5. Which pieces of evidence might contain credentials even though they look like ordinary debug files?
+6. Why should verification be performed in staging using a harmless marker?
+7. When is it necessary to revoke sessions or tokens after an XSS incident?
+8. Why do WAF rules not replace fixing the source-to-sink flow?
+9. When should textContent be used versus when is a sanitizer needed?
+10. What does Trusted Types control, and why does it not sanitize data automatically?
+11. How must a CSP nonce be generated and attached to responses?
+12. Why is fixing the code insufficient if stored data or old bundles are still being served?
+13. What criteria must be met before restoring functionality?
+14. How can an incident be monitored post-deploy without writing raw cookies or tokens into logs?
 
-## 23. Tổng kết
+## 23. Summary
 
-XSS incident là sự cố tại ranh giới giữa dữ liệu không tin cậy và cách browser diễn giải nội dung trong origin của ứng dụng. Quy trình xử lý cần đi từ tín hiệu đến xác minh, phân loại, đánh giá phạm vi, containment, sửa nguyên nhân và phục hồi có giám sát. Reflected, stored và DOM-based XSS có đường đi khác nhau nên cần điều tra source-to-sink cụ thể.
+An XSS incident is an incident at the boundary between untrusted data and how the browser interprets content within the application's origin. The handling workflow must progress from signal intake to verification, classification, scope assessment, containment, root cause remediation, and monitored recovery. Reflected, stored, and DOM-based XSS follow different paths and require specific source-to-sink investigation.
 
-Trong quá trình xử lý, bảo toàn bằng chứng nhưng phải redact credential và dữ liệu cá nhân. Đánh giá cả khả năng đọc dữ liệu lẫn khả năng thực hiện hành động cùng origin; HttpOnly giảm khả năng đọc cookie nhưng không vô hiệu hóa XSS. Sửa lỗi bằng API DOM an toàn, output encoding đúng context hoặc sanitizer có allowlist; dùng Trusted Types và CSP như lớp phòng thủ bổ sung. Với stored XSS, xử lý cả record và bản sao trong cache, search index hoặc các consumer khác.
+During handling, preserve evidence while redacting credentials and personal data. Assess both the ability to read data and the ability to perform same-origin actions; HttpOnly reduces cookie reading but does not neutralize XSS. Fix bugs using safe DOM APIs, context-appropriate output encoding, or allowlist-based sanitizers; use Trusted Types and CSP as additional defense layers. For stored XSS, remediate both records and copies in caches, search indexes, or other consumers.
 
-Chỉ phục hồi khi regression chứng minh đường khai thác đã bị chặn, chức năng hợp lệ vẫn hoạt động, dữ liệu bị ảnh hưởng đã được xử lý và monitoring đã sẵn sàng. Post-incident review cần chuyển nguyên nhân và khoảng trống phát hiện thành action item có người phụ trách.
+Recover only when regression tests prove the exploitation path is blocked, legitimate functionality still works, affected data has been handled, and monitoring is ready. Post-incident reviews must turn root causes and detection gaps into assigned action items with owners.
 
-## 24. Tài liệu tham khảo
+## 24. References
 
 - [OWASP: Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html)
 - [OWASP: DOM Based XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html)

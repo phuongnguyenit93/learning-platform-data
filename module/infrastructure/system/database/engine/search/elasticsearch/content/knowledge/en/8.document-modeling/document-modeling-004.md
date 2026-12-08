@@ -1,76 +1,76 @@
-# Join field, quan hệ cha-con và chi phí truy vấn
+# Join Fields, Parent-Child Relationships, and Query Costs
 
-## 1. Bài toán: khi nào một document cần liên hệ với document khác?
+## 1. The Problem: When Does One Document Need to Reference Another?
 
-Trong chương **Mô hình tài liệu** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, chúng ta tìm hiểu cách mô hình hóa dữ liệu liên quan trong một hệ thống tìm kiếm document. Elasticsearch được tối ưu cho việc **lập chỉ mục và truy vấn các document**, từ tìm kiếm toàn văn qua analyzer và Query DSL, xếp hạng relevance scoring đến aggregation, vector search và vận hành shard phân tán. Cơ chế **`join` field** là một ngoại lệ có chủ đích: nó cho phép biểu diễn **quan hệ cha-con (parent-child)** giữa các document nằm trong **cùng một index**.
+In the **Document Modeling** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, we examine how to model related data inside a document search system. Elasticsearch is optimized for **indexing and querying documents**, spanning full-text search with analyzers and Query DSL, relevance ranking, aggregations, vector search, and distributed shard operations. The **`join` field** mechanism is a deliberate exception: it allows representing **parent-child relationships** between documents stored in **the same index**.
 
-Giả sử hệ thống thương mại điện tử có:
+Suppose an e-commerce platform has:
 
-- Một **sản phẩm** với `title`, `category`, `brand`, `price`.
-- Hàng nghìn **đánh giá** cho sản phẩm đó, mỗi đánh giá có `review_text`, `rating` và `created_at`.
-- Sản phẩm ít thay đổi, nhưng đánh giá được bổ sung, sửa hoặc xóa thường xuyên.
+- A **product** with `title`, `category`, `brand`, and `price`.
+- Thousands of **reviews** for that product, each having `review_text`, `rating`, and `created_at`.
+- Products change rarely, whereas reviews are added, edited, or deleted frequently.
 
-Nhu cầu nghiệp vụ là: “Tìm sản phẩm có đánh giá nhắc đến *chống ồn*” hoặc “Tìm tất cả đánh giá của sản phẩm thuộc danh mục `audio`”. Nếu nhúng toàn bộ đánh giá vào một JSON sản phẩm, mỗi lần sửa một đánh giá có thể khiến phải lập chỉ mục lại document gốc cùng danh sách đánh giá. Tách đánh giá thành document độc lập giúp cập nhật từng đánh giá, nhưng khi tìm xuyên qua quan hệ sẽ phát sinh chi phí join.
+Business requirements: "Find products that have a review mentioning *noise cancelling*" or "Find all reviews of products in the `audio` category." If you embed every review into one product JSON document, editing a single review can force re-indexing the root document along with the entire review list. Splitting reviews into independent documents lets each review update individually, but querying across the relationship incurs join overhead.
 
-Elasticsearch hỗ trợ phương án này qua trường mapping loại `join`. Tuy nhiên, **join không tương đương SQL JOIN**: nó bị giới hạn bởi index, shard, routing và có chi phí bộ nhớ/CPU cao. Với nhiều hệ thống, **denormalization** hoặc `nested` hiệu quả hơn.
+Elasticsearch supports this pattern via the `join` mapping field type. However, **`join` is not equivalent to a SQL JOIN**: it is constrained by index, shard, and routing rules and carries high memory/CPU cost. For many systems, **denormalization** or `nested` is more efficient.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **object**, **nested**, **join field** và **document tách riêng nhưng denormalized**.
-2. Tạo mapping `join` và index document cha-con với `routing` đúng.
-3. Dùng `has_child`, `has_parent` và `parent_id` để thực hiện các truy vấn cơ bản.
-4. Phân tích cách **global ordinals**, số lượng con, shard và refresh ảnh hưởng tới hiệu năng.
-5. Nhận diện giới hạn về cập nhật, xóa, nhất quán, tính điểm relevance và aggregation.
-6. Chọn mô hình dữ liệu dựa trên tỷ lệ đọc/ghi, số lượng con, tần suất cập nhật và SLA.
+1. Explain the differences between **object**, **nested**, **join field**, and **separate denormalized documents**.
+2. Create a `join` mapping and index parent-child documents with proper `routing`.
+3. Use `has_child`, `has_parent`, and `parent_id` for basic relational queries.
+4. Analyze how **global ordinals**, child counts, shards, and refreshes affect performance.
+5. Identify limitations around updates, deletes, consistency, relevance scoring, and aggregations.
+6. Select a data model based on read/write ratio, child count, update frequency, and SLAs.
 
-> **Phạm vi:** bài dùng ví dụ quan hệ một cấp `product → review` trên một Elasticsearch index. Các cú pháp REST minh họa cho những phiên bản Elasticsearch hỗ trợ `join` field. Trước khi đưa vào production, cần xác minh mapping và client thực tế.
+> **Scope:** This lesson uses a single-level `product → review` relationship in one Elasticsearch index. REST examples illustrate versions of Elasticsearch that support the `join` field. Always verify against your actual mapping and client before deploying to production.
 
-## 2. Elasticsearch không vận hành như cơ sở dữ liệu quan hệ
+## 2. Elasticsearch Does Not Operate Like a Relational Database
 
-Trong cơ sở dữ liệu quan hệ, có thể dùng các bảng riêng và một khóa ngoại:
+In a relational database, you can use separate tables and a foreign key:
 
 ```sql
 SELECT DISTINCT p.id, p.name
 FROM products p
 JOIN reviews r ON r.product_id = p.id
-WHERE r.review_text LIKE '%chống ồn%';
+WHERE r.review_text LIKE '%noise cancelling%';
 ```
 
-Đoạn SQL trên chỉ nhằm minh họa phép kết hợp giữa các bảng; trong ứng dụng thật có thể dùng full-text search hoặc điều kiện truy vấn khác. Elasticsearch không có cùng cơ chế khóa ngoại, transaction nhiều hàng và SQL JOIN tổng quát để nối tùy ý những tập dữ liệu ở các index.
+That SQL snippet merely illustrates joining two tables; a real app would use full-text search or other predicates. Elasticsearch lacks foreign keys, multi-row transactions, and general-purpose SQL JOINs across arbitrary datasets in different indices.
 
-Một quan hệ trong Elasticsearch có thể được biểu diễn theo nhiều cách:
+A relationship in Elasticsearch can be modeled in several ways:
 
-| Mô hình | Cách lưu | Khi nào đáng cân nhắc |
-| --- | --- | --- |
-| **Denormalized document** | Sao chép một số dữ liệu liên quan vào document cần tìm kiếm | Đọc nhiều, dữ liệu nhân bản ít thay đổi |
-| **Object** | Thuộc tính JSON lồng nhau trong document gốc | Trường hợp một object hoặc không cần bảo toàn quan hệ từng phần tử mảng |
-| **Nested** | Danh sách object được lưu bằng các Lucene document ẩn cùng block với document gốc | Cần truy vấn đúng từng phần tử mảng; nhóm con cập nhật tương đối ít |
-| **Parent-child qua join field** | Cha và con là **các Elasticsearch document riêng** trong **cùng index và shard** | Số con lớn, con thay đổi thường xuyên, cần truy vấn qua quan hệ |
-| **Index riêng + ghép ở ứng dụng** | Cha và con ở index khác nhau; ứng dụng truy vấn rồi ghép theo ID | Có ranh giới hệ thống rõ và số lượng kết quả ghép được kiểm soát |
+| Model | How Data Is Stored | When Worth Considering |
+|---|---|---|
+| **Denormalized document** | Copies related data into the searchable document | Read-heavy workloads where duplicated data changes rarely |
+| **Object** | Nested JSON properties inside the root document | Single objects or cases where per-element correlation is unneeded |
+| **Nested** | Object list stored as hidden Lucene documents in the same block as root | Must query individual array elements accurately; children change infrequently |
+| **Parent-child via `join` field** | Parent and child are **separate Elasticsearch documents** in **the same index and shard** | Large child counts, frequent independent child updates, cross-relation queries needed |
+| **Separate indices + app-side join** | Parent and child in different indices; app queries and merges by ID | Clear system boundaries and bounded result sizes to merge |
 
-Điểm quan trọng: cơ chế `join` là **một chiến lược mô hình hóa phục vụ tìm kiếm**, không biến Elasticsearch thành hệ quản trị quan hệ. Nên bắt đầu từ kiểu truy vấn thực tế rồi mới quyết định schema.
+Key insight: the `join` mechanism is **a search-oriented modeling strategy**, not a way to turn Elasticsearch into an RDBMS. Start from real query patterns before choosing a schema.
 
-## 3. Join field là gì?
+## 3. What Is a Join Field?
 
-`join` là một **kiểu field trong Elasticsearch mapping** cho phép khai báo một hoặc nhiều quan hệ cha-con giữa các **loại document logic** trong một index.
+`join` is a **field type in an Elasticsearch mapping** that declares one or more parent-child relationships between **logical document types** inside a single index.
 
-Ví dụ quan hệ:
+Example relationship:
 
 ```text
-product (cha)
-  ├── review r-201 (con)
-  ├── review r-202 (con)
-  └── review r-203 (con)
+product (parent)
+  ├── review r-201 (child)
+  ├── review r-202 (child)
+  └── review r-203 (child)
 ```
 
-Một document `product` và các document `review` được lưu bằng `_id` riêng. Trường `relation` chứa tên vai trò của document:
+A `product` document and `review` documents are stored under separate `_id`s. The `relation` field holds the document's role:
 
-- Document cha: `"relation": "product"`.
-- Document con: `"relation": {"name": "review", "parent": "p-101"}`.
+- Parent document: `"relation": "product"`.
+- Child document: `"relation": {"name": "review", "parent": "p-101"}`.
 
-Quan hệ được định nghĩa trong mapping:
+The relationship is declared in the mapping:
 
 ```json
 {
@@ -83,37 +83,37 @@ Quan hệ được định nghĩa trong mapping:
 }
 ```
 
-Bên trong index, Elasticsearch sử dụng những cấu trúc bổ sung để truy vấn theo ID cha. Một số trường nội bộ có dạng `relation#product` được dùng để lưu thông tin định danh cha trong quan hệ. Người dùng chủ yếu tương tác qua `relation` và Query DSL liên quan.
+Internally, Elasticsearch uses auxiliary structures to query by parent ID. Internal fields such as `relation#product` store parent identifiers for the relationship. Users primarily interact via `relation` and the corresponding Query DSL.
 
-### 3.1. Các ràng buộc thiết kế quan trọng
+### 3.1. Critical Design Constraints
 
-1. **Cha và con phải nằm trong cùng index.** Không dùng `join` field để nối trực tiếp index A với index B, càng không nối tùy ý qua nhiều cluster.
-2. **Cha và con phải được định tuyến về cùng shard.** Mọi thao tác ghi con cần `routing` thích hợp, thường là `_id` của cha cấp gốc.
-3. **Một index chỉ có một join field** trong mapping, dù field ấy có thể mô tả nhiều quan hệ.
-4. **Một document chỉ có một parent trong một quan hệ join**; một parent có thể có nhiều child.
-5. **Không có khóa ngoại và cascade delete tự động** như RDBMS. Ứng dụng chịu trách nhiệm toàn vẹn quan hệ và quy trình xóa/cập nhật.
-6. Elasticsearch hỗ trợ mở rộng cấu trúc quan hệ ở mức hạn chế, nhưng việc thêm nhiều cấp cha-con thường gây chi phí lớn và không phải lựa chọn mặc định.
+1. **Parent and child must live in the same index.** You cannot use a `join` field to join index A directly with index B, much less across clusters.
+2. **Parent and child must be routed to the same shard.** Every child write requires appropriate `routing`, typically the root ancestor's `_id`.
+3. **An index can have only one `join` field** in its mapping, though that field can define multiple relations.
+4. **A document can have only one parent in a join relation**; one parent can have many children.
+5. **No foreign keys or automatic cascade deletes** like an RDBMS. The application is responsible for referential integrity and cleanup/update workflows.
+6. Elasticsearch supports limited multi-level extensions, but adding multiple parent-child levels incurs high cost and is not a default choice.
 
-### 3.2. Tại sao cùng shard là bắt buộc?
+### 3.2. Why Is Same-Shard Placement Mandatory?
 
-Elasticsearch phân phối mỗi index thành nhiều primary shard. Nếu cha nằm ở shard 0 còn con ở shard 2, một phép truy vấn quan hệ có thể phải nối dữ liệu phân tán giữa các shard, trái với cơ chế join mà Elasticsearch hỗ trợ.
+Elasticsearch distributes each index across multiple primary shards. If a parent lands on shard 0 while its child lands on shard 2, a join query would require distributed cross-shard joining, which Elasticsearch's join mechanism does not perform.
 
 ```mermaid
 flowchart TB
-    R["routing = p-101"] --> H["Tính shard đích"]
+    R["routing = p-101"] --> H["Compute target shard"]
     H --> S0["Shard A"]
     P["Product p-101"] --> S0
     C1["Review r-201"] --> S0
     C2["Review r-202"] --> S0
-    S0 --> J["Join có thể xử lý trong phạm vi shard"]
-    S1["Shard B: sản phẩm khác"] -. "Không tự join xuyên shard" .-> J
+    S0 --> J["Join executes within shard scope"]
+    S1["Shard B: other products"] -. "No automatic cross-shard join" .-> J
 ```
 
-Sơ đồ chỉ mô tả quan hệ logic. Vị trí shard cụ thể phụ thuộc cấu hình routing và số primary shard. Dấu hiệu quan trọng là **cùng routing key phải đưa cha và con về cùng shard group**. Replica shard được sao chép theo shard group; điều này không làm thay đổi yêu cầu routing.
+The diagram shows logical placement. Actual shard assignment depends on the routing hash and primary shard count. The rule is that **the same routing key must place parent and children in the same shard group**. Replica shards mirror each shard group and do not alter the routing requirement.
 
-## 4. Tạo index có join mapping
+## 4. Creating an Index with a Join Mapping
 
-Ví dụ sau dành cho một index thử nghiệm tên `catalog-join-lab`. Ta khai báo `2` primary shard để thấy rõ tác dụng của routing; cấu hình replica có thể thay đổi theo số data node đang chạy.
+The following example creates a test index named `catalog-join-lab`. We configure `2` primary shards so routing behavior is observable; replica count can be adjusted for your number of running data nodes.
 
 ```http
 PUT /catalog-join-lab
@@ -142,68 +142,68 @@ PUT /catalog-join-lab
 }
 ```
 
-Đây là mapping **tường minh**, tránh việc kiểu field thay đổi do payload đầu tiên:
+This is an **explicit** mapping, preventing field types from shifting based on the first payload:
 
-- `title` và `review_text` là `text` để dùng analyzer và tìm kiếm toàn văn.
-- `category` là `keyword` để filter/aggregation chính xác.
-- `price` là `long` (đơn vị tiền nguyên), `rating` là số nguyên nhỏ, `created_at` là ngày.
-- `relation` xác định vai trò `product` hoặc `review`; nó không phải kiểu `nested`.
-- `dynamic: "strict"` từ chối field ngoài mapping, giúp nhận diện lỗi ingest của lab.
+- `title` and `review_text` are `text` for analysis and full-text search.
+- `category` is `keyword` for exact filtering and aggregations.
+- `price` is `long` (integer currency units), `rating` is a small integer, and `created_at` is a date.
+- `relation` defines the `product` or `review` role; it is not `nested`.
+- `dynamic: "strict"` rejects unmapped fields, catching lab ingest mistakes early.
 
-**Lưu ý:** `number_of_replicas: 0` chỉ đơn giản hóa môi trường một node. Nếu thực nghiệm failover hoặc production, phải thiết kế replica và cơ chế sao lưu phù hợp. Replica **không phải snapshot**.
+**Note:** `number_of_replicas: 0` merely simplifies a single-node lab. For failover tests or production, design appropriate replicas and backup procedures. Replicas **are not snapshots**.
 
-### 4.1. Đọc lại mapping
+### 4.1. Inspecting the Mapping
 
 ```http
 GET /catalog-join-lab/_mapping
 ```
 
-Kỳ vọng có `relation.type = "join"` và `relation.relations.product = "review"`. Nếu index đã tồn tại với mapping khác, lệnh `PUT /catalog-join-lab` sẽ thất bại; không ghi đè index có dữ liệu để tiếp tục bài lab.
+Expect `relation.type = "join"` and `relation.relations.product = "review"`. If the index already exists with a different mapping, `PUT /catalog-join-lab` will fail; do not overwrite an index holding existing data to run the lab.
 
-## 5. Ghi document cha
+## 5. Indexing Parent Documents
 
-Document cha sử dụng tên quan hệ dưới dạng chuỗi:
+Parent documents specify the relation name as a string:
 
 ```http
 PUT /catalog-join-lab/_doc/p-101?routing=p-101&refresh=wait_for
 {
   "relation": "product",
-  "title": "Tai nghe Bluetooth chống ồn",
+  "title": "Noise-Cancelling Bluetooth Headphones",
   "category": "audio",
   "price": 1490000,
   "created_at": "2026-11-01"
 }
 ```
 
-Tạo sản phẩm thứ hai:
+Create a second product:
 
 ```http
 PUT /catalog-join-lab/_doc/p-102?routing=p-102&refresh=wait_for
 {
   "relation": "product",
-  "title": "Bàn phím cơ không dây",
+  "title": "Wireless Mechanical Keyboard",
   "category": "accessories",
   "price": 890000,
   "created_at": "2026-11-02"
 }
 ```
 
-Ta truyền `routing` tường minh cho cả cha để làm rõ sự nhất quán. Với quan hệ đơn cấp này, `routing` của con sẽ là `_id` của cha.
+We pass `routing` explicitly on parents as well to keep consistency clear. In this single-level relation, a child's `routing` equals its parent's `_id`.
 
-Nếu không có routing tường minh trên cha, Elasticsearch thông thường sử dụng `_id` để chọn shard. Tuy vậy, trong ứng dụng thực, cấu hình routing nhất quán sẽ dễ kiểm tra hơn, nhất là khi cơ chế ghi phức tạp hoặc có nhiều cấp quan hệ.
+Without explicit routing on the parent, Elasticsearch defaults to using `_id` to pick the shard. Still, in real applications, consistent explicit routing is easier to audit, especially when write pipelines are complex or multi-level relations exist.
 
-### 5.1. Kiểm tra document cha
+### 5.1. Inspecting Parent Documents
 
 ```http
 GET /catalog-join-lab/_doc/p-101?routing=p-101
 GET /catalog-join-lab/_doc/p-102?routing=p-102
 ```
 
-Đáp ứng của Index/Get API có `_id`, `_index`, `_source`, và có thể có `_routing` trong metadata. Nếu cần tìm hiểu shard thực sự chứa document, có thể kết hợp routing và truy vấn shard, nhưng không nên phụ thuộc mã shard cố định giữa các cluster có cấu hình khác nhau.
+The Index/Get API response includes `_id`, `_index`, `_source`, and metadata such as `_routing`. If you need to see which shard holds a document, you can inspect shard routing, though code should never depend on fixed shard numbers across clusters with different configurations.
 
-## 6. Ghi document con và quy tắc routing
+## 6. Indexing Child Documents and Routing Rules
 
-Document con khai báo cả **tên loại con** và **ID cha** trong field `relation`:
+Child documents declare both the **child type name** and the **parent ID** inside the `relation` field:
 
 ```http
 PUT /catalog-join-lab/_doc/r-201?routing=p-101&refresh=wait_for
@@ -212,13 +212,13 @@ PUT /catalog-join-lab/_doc/r-201?routing=p-101&refresh=wait_for
     "name": "review",
     "parent": "p-101"
   },
-  "review_text": "Khử tiếng ồn tốt khi đi tàu điện",
+  "review_text": "Great noise cancelling on the metro",
   "rating": 5,
   "created_at": "2026-11-10"
 }
 ```
 
-Thêm hai đánh giá khác:
+Add two more reviews:
 
 ```http
 PUT /catalog-join-lab/_doc/r-202?routing=p-101&refresh=wait_for
@@ -227,7 +227,7 @@ PUT /catalog-join-lab/_doc/r-202?routing=p-101&refresh=wait_for
     "name": "review",
     "parent": "p-101"
   },
-  "review_text": "Âm thanh rõ, pin tốt, đeo hơi nóng",
+  "review_text": "Clear sound, good battery, slightly warm to wear",
   "rating": 4,
   "created_at": "2026-11-12"
 }
@@ -238,54 +238,54 @@ PUT /catalog-join-lab/_doc/r-203?routing=p-102&refresh=wait_for
     "name": "review",
     "parent": "p-102"
   },
-  "review_text": "Bàn phím gõ êm và kết nối ổn định",
+  "review_text": "Smooth typing and stable wireless connection",
   "rating": 5,
   "created_at": "2026-11-15"
 }
 ```
 
-Điều cần nhớ:
+Remember:
 
-- Với `r-201` và `r-202`, `routing=p-101` để cả hai nằm cùng shard với `p-101`.
-- Với `r-203`, `routing=p-102` để cùng shard với `p-102`.
-- `relation.parent` xác định **ID cha logic**; `routing` xác định **shard vật lý**.
-- Cả hai cần thống nhất. Elasticsearch không bảo đảm mọi sai sót về ID cha/routing sẽ được phát hiện như một ràng buộc khóa ngoại của RDBMS.
+- For `r-201` and `r-202`, `routing=p-101` places both on the same shard as `p-101`.
+- For `r-203`, `routing=p-102` co-locates it with `p-102`.
+- `relation.parent` identifies the **logical parent ID**; `routing` determines the **physical shard**.
+- Both must agree. Elasticsearch does not enforce parent ID/routing consistency the way an RDBMS enforces foreign key constraints.
 
-### 6.1. Đọc, cập nhật, xóa con cần routing
+### 6.1. Reading, Updating, and Deleting Children Require Routing
 
-Lấy document con:
+Fetch a child document:
 
 ```http
 GET /catalog-join-lab/_doc/r-201?routing=p-101
 ```
 
-Cập nhật phần nội dung đánh giá:
+Update the review content:
 
 ```http
 POST /catalog-join-lab/_update/r-201?routing=p-101&refresh=wait_for
 {
   "doc": {
     "rating": 4,
-    "review_text": "Chống ồn tốt nhưng hơi nóng khi đeo lâu"
+    "review_text": "Good noise cancelling but gets slightly warm over long sessions"
   }
 }
 ```
 
-Không có request nào ở trên phải gửi lại toàn bộ danh sách đánh giá của sản phẩm. Đây là ưu điểm của document con độc lập. Dù vậy, **cập nhật document Lucene vẫn là một quá trình tạo phiên bản/ghi lại dữ liệu nội bộ**, không có nghĩa Elasticsearch sửa vài byte tại chỗ.
+None of these requests had to resend the product's entire review list. That is the core advantage of independent child documents. Even so, **updating a Lucene document still creates a new internal version and re-indexes it**, rather than modifying a few bytes in place.
 
-Xóa một đánh giá:
+Delete a review:
 
 ```http
 DELETE /catalog-join-lab/_doc/r-203?routing=p-102&refresh=wait_for
 ```
 
-Nếu bạn muốn làm tiếp các bài tập cần `r-203`, hãy tạo lại document bằng request ở trên. Với lab truy vấn dưới đây, ta chỉ cần `r-201` và `r-202` để minh họa quan hệ `product → review`.
+If you need `r-203` for later exercises, recreate it with the request above. For the query labs below, we only need `r-201` and `r-202` to demonstrate the `product → review` relationship.
 
-**Không xóa cha trước khi xử lý con** nếu hệ thống cần toàn vẹn quan hệ. Elasticsearch không tự cascade delete toàn bộ document con khi một parent bị xóa. Quy trình xóa cần thực hiện theo thiết kế nghiệp vụ và có kiểm tra lỗi.
+**Do not delete a parent before handling its children** if your system requires referential integrity. Elasticsearch does not cascade-delete child documents when a parent is removed. Deletion workflows must follow business rules and handle errors explicitly.
 
-### 6.2. Lỗi routing là lỗi có ảnh hưởng trực tiếp tới kết quả
+### 6.2. Routing Errors Directly Corrupt Query Results
 
-Giả sử request tạo `r-204` thiếu `routing`:
+Suppose a request tries to create `r-204` without `routing`:
 
 ```http
 PUT /catalog-join-lab/_doc/r-204
@@ -294,12 +294,12 @@ PUT /catalog-join-lab/_doc/r-204
     "name": "review",
     "parent": "p-101"
   },
-  "review_text": "Đánh giá mới",
+  "review_text": "New review",
   "rating": 4
 }
 ```
 
-Request dành cho child như trên sẽ bị từ chối vì yêu cầu giá trị routing. Tình huống nguy hiểm hơn là truyền **routing khác với routing của cha**:
+A child write without routing like this will be rejected because a routing value is required. A more dangerous scenario is passing **a different routing value than the parent's**:
 
 ```http
 PUT /catalog-join-lab/_doc/r-205?routing=p-102
@@ -308,18 +308,18 @@ PUT /catalog-join-lab/_doc/r-205?routing=p-102
     "name": "review",
     "parent": "p-101"
   },
-  "review_text": "Dữ liệu bị gắn routing sai",
+  "review_text": "Data indexed with wrong routing",
   "rating": 4
 }
 ```
 
-Vì `routing=p-102` không đại diện cho `p-101`, child có thể nằm trên shard không chứa parent của nó; hành vi join sẽ sai hoặc không thấy quan hệ cần tìm. Với một số phép băm, hai khóa routing khác nhau vẫn có thể tình cờ trỏ cùng shard, nên **không dựa vào việc thử một request và thấy nó có vẻ chạy để kết luận routing đúng**. Ứng dụng phải dùng routing key được quy ước từ đầu.
+Because `routing=p-102` does not match `p-101`, the child can end up on a shard that does not contain its parent; join behavior breaks or misses the link. With hashing, two different routing keys can occasionally collide on the same shard by coincidence, so **never rely on a single test request appearing to work as proof that routing is correct**. Applications must enforce the canonical routing key from the start.
 
-Khi phát hiện document đã ghi sai routing, cần xử lý qua thao tác đọc/xóa/ghi lại có kiểm soát hoặc quy trình tái lập chỉ mục đúng; `_routing` không phải thuộc tính có thể tùy ý chỉnh “tại chỗ”.
+If you discover documents indexed with wrong routing, fix them through a controlled read/delete/re-index workflow or full reindex; `_routing` cannot be arbitrarily edited "in place."
 
-## 7. Truy vấn `has_child`: tìm cha theo dữ liệu con
+## 7. `has_child` Query: Finding Parents from Child Data
 
-Câu hỏi nghiệp vụ: “Những sản phẩm nào có **ít nhất một đánh giá** chứa cụm ‘chống ồn’?”
+Business question: "Which products have **at least one review** containing the phrase 'noise cancelling'?"
 
 ```http
 GET /catalog-join-lab/_search
@@ -329,7 +329,7 @@ GET /catalog-join-lab/_search
       "type": "review",
       "query": {
         "match": {
-          "review_text": "chống ồn"
+          "review_text": "noise cancelling"
         }
       },
       "score_mode": "none"
@@ -338,18 +338,18 @@ GET /catalog-join-lab/_search
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `type: "review"` chỉ rõ **loại child**.
-- `query` được chạy đối với **document con**.
-- `has_child` chuyển kết quả khớp sang **document cha** tương ứng để trả về.
-- `score_mode: "none"` bỏ qua điểm relevance của child khi tính điểm parent từ nhánh join; phù hợp nếu chỉ quan tâm điều kiện có/không.
+- `type: "review"` specifies the **child type**.
+- `query` runs against **child documents**.
+- `has_child` maps matching children back to their corresponding **parent documents** to return.
+- `score_mode: "none"` ignores child relevance scores when scoring parents from the join branch; appropriate when only existence matters.
 
-Với dữ liệu mẫu còn tồn tại sau mục 6, sản phẩm `p-101` sẽ phù hợp nếu analyzer nhận diện các từ trong câu đánh giá và query như mong đợi.
+With the sample data remaining after section 6, product `p-101` matches if the analyzer and query tokenize the review words as expected.
 
-### 7.1. Kết hợp điều kiện trên parent và child
+### 7.1. Combining Conditions on Parent and Child
 
-Một cửa hàng chỉ muốn sản phẩm thuộc danh mục `audio` và có review chứa “chống ồn”:
+A store wants only products in the `audio` category that have a review mentioning "noise cancelling":
 
 ```http
 GET /catalog-join-lab/_search
@@ -363,7 +363,7 @@ GET /catalog-join-lab/_search
             "type": "review",
             "query": {
               "match": {
-                "review_text": "chống ồn"
+                "review_text": "noise cancelling"
               }
             },
             "score_mode": "none"
@@ -375,11 +375,11 @@ GET /catalog-join-lab/_search
 }
 ```
 
-`bool.filter` có thể phù hợp khi điều kiện là tiêu chí cứng không cần ảnh hưởng tới `_score`. Dùng `filter` **không làm chi phí join biến mất**; nó chỉ thay đổi cách điều kiện đóng góp vào điểm relevance và có thể cho phép một số tối ưu phù hợp.
+`bool.filter` works well for hard criteria that should not affect `_score`. Using `filter` **does not eliminate join cost**; it only prevents the clause from contributing to relevance scoring and may enable certain optimizations.
 
-### 7.2. Ngưỡng số lượng child khớp
+### 7.2. Thresholds on Matching Child Counts
 
-`has_child` hỗ trợ các giới hạn như `min_children` và `max_children` để yêu cầu số document con khớp nằm trong một phạm vi:
+`has_child` supports bounds like `min_children` and `max_children` to require the number of matching child documents to fall within a range:
 
 ```http
 GET /catalog-join-lab/_search
@@ -401,11 +401,11 @@ GET /catalog-join-lab/_search
 }
 ```
 
-Ví dụ này tìm parent có ít nhất hai review `rating >= 4`, **không phải** tổng số review của sản phẩm bất kể điều kiện truy vấn. Các ngưỡng có thể tăng công việc phải đếm/đối chiếu child; cần đo trên dữ liệu thực.
+This example finds parents with at least two reviews having `rating >= 4`, **not** total reviews regardless of query criteria. Thresholds add counting/matching work across children and should be benchmarked on realistic data.
 
-### 7.3. Lấy một số child khớp bằng `inner_hits`
+### 7.3. Fetching Sample Matching Children via `inner_hits`
 
-Nếu muốn giao diện hiển thị “vì sao sản phẩm này được chọn”, có thể lấy một số review khớp:
+If the UI wants to show "why this product matched," fetch a few matching reviews:
 
 ```http
 GET /catalog-join-lab/_search
@@ -416,7 +416,7 @@ GET /catalog-join-lab/_search
       "type": "review",
       "query": {
         "match": {
-          "review_text": "chống ồn"
+          "review_text": "noise cancelling"
         }
       },
       "score_mode": "none",
@@ -429,21 +429,21 @@ GET /catalog-join-lab/_search
 }
 ```
 
-`inner_hits` giúp truy vết child phù hợp nhưng gây thêm chi phí lấy dữ liệu, phân trang và serialization. Nên giới hạn `size` và các trường `_source` cần trả về. Không đưa toàn bộ hàng nghìn child của một parent vào mỗi hit của trang kết quả.
+`inner_hits` helps surface matching children but adds fetch, pagination, and serialization cost. Cap `size` and filter returned `_source` fields. Never fetch thousands of children per parent hit on a search results page.
 
-## 8. Điểm relevance khi tìm cha từ con
+## 8. Relevance Scoring When Searching Parents from Children
 
-Với `has_child`, score của document cha phụ thuộc `score_mode`:
+With `has_child`, the parent document's score depends on `score_mode`:
 
-| `score_mode` | Ý nghĩa khái quát |
-| --- | --- |
-| `none` | Không dùng điểm child làm điểm parent từ nhánh join |
-| `avg` | Tính trung bình điểm các child khớp |
-| `max` | Dùng điểm child cao nhất |
-| `min` | Dùng điểm child thấp nhất |
-| `sum` | Cộng điểm các child khớp |
+| `score_mode` | General Meaning |
+|---|---|
+| `none` | Do not use child scores in parent score from the join branch |
+| `avg` | Average score of matching children |
+| `max` | Highest matching child score |
+| `min` | Lowest matching child score |
+| `sum` | Sum of matching child scores |
 
-Ví dụ chọn điểm review cao nhất:
+Example using the highest review score:
 
 ```http
 GET /catalog-join-lab/_search
@@ -453,7 +453,7 @@ GET /catalog-join-lab/_search
       "type": "review",
       "query": {
         "match": {
-          "review_text": "chống ồn"
+          "review_text": "noise cancelling"
         }
       },
       "score_mode": "max"
@@ -462,13 +462,13 @@ GET /catalog-join-lab/_search
 }
 ```
 
-Khi đó parent có thể nhận tín hiệu relevance từ child. Tuy nhiên, điểm BM25 của từng review còn phụ thuộc analyzer, độ dài trường, thống kê thuật ngữ và shard. Không thể kết luận review điểm cao hơn đồng nghĩa đánh giá tốt hơn về mặt nghiệp vụ; `_score` phản ánh **độ khớp truy vấn**, không phải chất lượng sao.
+The parent receives relevance signals from children. However, each review's BM25 score depends on analyzers, field length, term statistics, and shard distribution. A higher review `_score` does not mean a higher star rating; `_score` reflects **text match relevance**, not product quality.
 
-Nếu muốn xếp sản phẩm theo điểm tìm kiếm của `title` kết hợp một số tín hiệu review, cần thiết kế chiến lược Query DSL/boost/reranking rõ ràng và kiểm tra bằng bộ dữ liệu đánh giá. Chọn `sum` có thể làm sản phẩm có rất nhiều review được lợi thế hơn sản phẩm ít review ngay cả khi độ phù hợp trung bình không tốt.
+If you want to rank products by `title` match plus review signals, design an explicit Query DSL/boost/reranking strategy and test it on an evaluation dataset. Choosing `sum` can unfairly favor products with huge numbers of reviews even when average relevance is weak.
 
-## 9. Truy vấn `has_parent`: tìm con theo dữ liệu cha
+## 9. `has_parent` Query: Finding Children from Parent Data
 
-Chiều ngược lại: “Lấy các đánh giá thuộc những sản phẩm có `category = audio`”.
+The reverse direction: "Retrieve reviews belonging to products with `category = audio`."
 
 ```http
 GET /catalog-join-lab/_search
@@ -487,18 +487,18 @@ GET /catalog-join-lab/_search
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `parent_type` nêu tên loại parent trong join relation.
-- `query` áp dụng lên document cha.
-- Kết quả trả về là **document con** có cha khớp điều kiện.
-- `score: false` không truyền điểm relevance của parent vào score của child. Nếu thật sự cần điểm của parent tham gia scoring, có thể cân nhắc `score: true` và đo chi phí.
+- `parent_type` names the parent role in the join relation.
+- `query` runs against parent documents.
+- Returned hits are **child documents** whose parent matches the query.
+- `score: false` prevents parent relevance scores from propagating to children. If parent relevance is genuinely needed, evaluate `score: true` and measure its cost.
 
-Đây là truy vấn hữu ích khi giao diện làm việc với **review** nhưng cần lọc theo thuộc tính của **product**.
+This query is useful when the UI works with **reviews** but needs to filter by **product** attributes.
 
-### 9.1. Kết hợp điều kiện trên con và cha
+### 9.1. Combining Conditions on Child and Parent
 
-Ví dụ lấy review đánh giá ít nhất 4 sao nhưng chỉ của sản phẩm danh mục audio:
+For example, fetching reviews rated at least 4 stars for products in the `audio` category:
 
 ```http
 GET /catalog-join-lab/_search
@@ -530,15 +530,15 @@ GET /catalog-join-lab/_search
 }
 ```
 
-Khi kết quả nhiều, cần phân trang, sort ổn định và cân nhắc điều kiện lọc theo child như `created_at` để hạn chế dữ liệu đọc.
+When results are large, apply pagination, stable sorting, and child-level filters such as `created_at` to bound scanned data.
 
-### 9.2. Giới hạn của `has_parent`
+### 9.2. Limitations of `has_parent`
 
-Nếu có rất nhiều parent phù hợp với điều kiện, việc liên hệ đến các child có thể tốn tài nguyên. Vì thế, một ứng dụng thường xuyên lọc review theo `category` nên cân nhắc **lưu thêm category vào review** (denormalization) thay cho `has_parent` ở mọi truy vấn. Khi thay đổi category của sản phẩm, ứng dụng cần đồng bộ lại các review tương ứng — đây là đánh đổi giữa **chi phí đọc** và **chi phí cập nhật dữ liệu nhân bản**.
+If many parents match the condition, mapping across to all their children can be resource-intensive. An application that frequently filters reviews by `category` should consider **copying `category` onto each review** (denormalization) instead of running `has_parent` on every query. When a product changes category, the pipeline must update its reviews—the classic trade-off between **read cost** and **duplicated-data update cost**.
 
-## 10. Truy vấn `parent_id`: tìm con của một cha cụ thể
+## 10. `parent_id` Query: Finding Children of a Specific Parent
 
-Nếu đã biết `_id` của sản phẩm, không cần full-text join để tìm review:
+If you already know the product's `_id`, you do not need a join query to find its reviews:
 
 ```http
 GET /catalog-join-lab/_search
@@ -552,9 +552,9 @@ GET /catalog-join-lab/_search
 }
 ```
 
-`parent_id` là kiểu truy vấn chuyên dụng để tìm các child thuộc một parent ID cụ thể, với `type` là **tên loại child**.
+`parent_id` is a dedicated query type for finding children of a specific parent ID, where `type` is the **child type name**.
 
-Có thể giới hạn một shard theo routing khi truy vấn:
+You can restrict the search to a single shard using routing:
 
 ```http
 GET /catalog-join-lab/_search?routing=p-101
@@ -568,21 +568,21 @@ GET /catalog-join-lab/_search?routing=p-101
 }
 ```
 
-Vì các child của `p-101` được ghi với `routing=p-101`, việc truyền cùng routing lúc search có thể tránh fan-out tới shard không liên quan. Đây là tối ưu hữu ích khi ứng dụng đã biết ID cha, nhưng routing **không phải cơ chế phân quyền** và không thay thế kiểm tra quyền truy cập document.
+Because `p-101`'s children were indexed with `routing=p-101`, passing the same routing at search time avoids fanning out to unrelated shards. This is a useful optimization when the parent ID is known, though routing **is not an access-control mechanism** and never replaces document authorization checks.
 
-### 10.1. Có thể dùng một trường `parent_id` thông thường thay vì join?
+### 10.1. Can You Use a Regular `parent_id` Keyword Field Instead of `join`?
 
-Có. Một thiết kế không dùng join có thể lưu review như:
+Yes. A design without `join` can store reviews like:
 
 ```json
 {
   "product_id": "p-101",
-  "review_text": "Chống ồn tốt",
+  "review_text": "Good noise cancelling",
   "rating": 4
 }
 ```
 
-Với `product_id` mapping `keyword`, ứng dụng truy vấn trực tiếp:
+With `product_id` mapped as `keyword`, the application queries directly:
 
 ```http
 GET /reviews-denorm/_search
@@ -595,36 +595,36 @@ GET /reviews-denorm/_search
 }
 ```
 
-Ví dụ này giả định index `reviews-denorm` đã được tạo và nạp dữ liệu. Đây **không phải** truy vấn join và thường đơn giản hơn khi chỉ cần “lấy review theo ID sản phẩm”; nếu còn cần lọc theo thuộc tính parent, ứng dụng có thể sao chép các thuộc tính đó vào child hoặc thực hiện hai bước lấy dữ liệu.
+This assumes `reviews-denorm` has been created and populated. It is **not** a join query and is usually simpler when you only need "reviews by product ID"; if filtering by parent attributes is also required, you can copy those attributes onto child documents or issue a two-step lookup.
 
-## 11. Join và global ordinals: cơ chế tạo chi phí
+## 11. Joins and Global Ordinals: Where the Cost Comes From
 
-Một phần chi phí đặc trưng của parent-child đến từ **global ordinals**. Lucene tổ chức thuật ngữ theo từng segment; để xử lý join hiệu quả, Elasticsearch cần ánh xạ định danh cha qua các segment của shard.
+A signature cost of parent-child relationships comes from **global ordinals**. Lucene organizes terms per segment; to execute joins efficiently, Elasticsearch maps parent IDs across all segments of a shard.
 
-Có thể hình dung:
+Conceptually:
 
 ```text
-Lucene segment A: parent IDs → ordinal cục bộ
-Lucene segment B: parent IDs → ordinal cục bộ
+Lucene segment A: parent IDs → local ordinals
+Lucene segment B: parent IDs → local ordinals
                     |
                     v
-      Global ordinal mapping theo shard
+      Per-shard global ordinal mapping
                     |
                     v
         has_child / has_parent join
 ```
 
-**Global ordinals sử dụng bộ nhớ và CPU** để xây dựng/duy trì cấu trúc tra cứu. Join field thường xây dựng chúng theo cách **eager** (chủ động) sau refresh để giảm việc trả giá ở truy vấn đầu tiên; cấu hình `eager_global_ordinals` ảnh hưởng thời điểm thanh toán chi phí này.
+**Global ordinals consume memory and CPU** to build and maintain lookup structures. Join fields typically build them **eagerly** on refresh to avoid paying that cost on the first query; the `eager_global_ordinals` setting controls when this work happens.
 
-### 11.1. Vì sao refresh có thể trở nên đắt?
+### 11.1. Why Can Refresh Become Expensive?
 
-Sau một đợt indexing hoặc cập nhật child, một lần refresh có thể khiến các cấu trúc cần thiết được xây lại để phản ánh các segment mới. Nếu có nhiều parent ID khác nhau, số segment và lượng thay đổi lớn, quá trình này có thể tiêu tốn bộ nhớ/CPU, làm tăng thời gian refresh và ảnh hưởng độ trễ các request cạnh tranh tài nguyên.
+After an indexing batch or child updates, a refresh can force rebuilding structures to reflect newly created segments. When there are many distinct parent IDs, many segments, and high churn, this work consumes memory/CPU, lengthens refresh times, and degrades latency for concurrent requests.
 
-Không nên nghĩ mỗi document mới tự động tạo một global ordinal duy nhất theo quy trình đơn giản; implementation phụ thuộc segment, cache và phiên bản. Điều cần quan sát là **mối liên hệ giữa tốc độ cập nhật, refresh, fielddata/global ordinals và latency**.
+Do not assume every new document simply appends one ordinal in a trivial manner; internal behavior depends on segments, caches, and version. What matters is observing **the interplay among update rate, refresh, fielddata/global ordinals, and latency**.
 
-### 11.2. Eager và lazy global ordinals
+### 11.2. Eager vs. Lazy Global Ordinals
 
-Có thể khai báo rõ cấu hình trên join field khi tạo index:
+You can explicitly configure this setting on the `join` field at index creation:
 
 ```http
 PUT /catalog-join-ordinals-lab
@@ -643,18 +643,18 @@ PUT /catalog-join-ordinals-lab
 }
 ```
 
-Với eager, hệ thống thường trả chi phí xây dựng tại thời điểm refresh, giúp tránh dồn toàn bộ chi phí đó vào truy vấn join đầu tiên sau thay đổi. Nếu tắt eager ở cấu hình phù hợp, truy vấn đầu tiên cần join có thể phải xây ordinals và gặp độ trễ đột biến.
+With eager loading, the system pays the build cost during refresh, avoiding latency spikes on the first join query after data changes. If eager is disabled where supported, the first join query after changes may have to build ordinals and experience a latency spike.
 
-| Chọn cách xây ordinals | Ưu điểm | Đánh đổi |
-| --- | --- | --- |
-| **Eager** | Giảm khả năng truy vấn join đầu tiên phải tự xây ordinals | Tăng công việc refresh và bộ nhớ/cpu khi index thay đổi |
-| **Lazy** | Giảm phần việc eager tại refresh | Query đầu sau thay đổi có thể chậm, độ trễ khó ổn định |
+| Ordinal Strategy | Advantage | Trade-off |
+|---|---|---|
+| **Eager** | Reduces risk of the first join query paying the build cost | Increases refresh work and memory/CPU on index changes |
+| **Lazy** | Reduces eager work at refresh time | First query after changes can be slow; tail latency less predictable |
 
-Không có một thiết lập tốt nhất cho mọi workload. Nếu số parent lớn, tỷ lệ cập nhật cao và truy vấn join thường xuyên, hãy thử cả hai trên bản Elasticsearch thực tế và đo **refresh time, p95/p99 latency, heap, fielddata và throughput**.
+No single setting fits every workload. When parent counts are large, write rates are high, and join queries are frequent, test both on your actual Elasticsearch version and measure **refresh time, p95/p99 latency, heap, fielddata, and throughput**.
 
-### 11.3. Quan sát chi phí trên cluster
+### 11.3. Observing Cluster Costs
 
-Các API có thể dùng trong lab:
+APIs you can inspect in the lab:
 
 ```http
 GET /_nodes/stats/indices/fielddata,segments,search,refresh?pretty
@@ -662,84 +662,84 @@ GET /catalog-join-lab/_stats/search,refresh,segments,fielddata?pretty
 GET /_cat/shards/catalog-join-lab?v
 ```
 
-Một số thống kê là bộ đếm tích lũy từ khi node khởi động. Cần lấy **chênh lệch giữa hai mốc đo** để đánh giá tác động hiện tại. Cũng cần theo dõi heap sau GC, disk I/O và số lượng shard/segment, không chỉ fielddata memory.
+Many stats are cumulative counters since node startup. Compute **deltas between two timestamps** to measure current impact. Also monitor heap after GC, disk I/O, and shard/segment counts—not just fielddata memory.
 
-### 11.4. Global ordinals không biến join thành phép toán rẻ
+### 11.4. Global Ordinals Do Not Make Joins Cheap
 
-Đã xây ordinals không có nghĩa phép join tương đương lọc `term` đơn giản. Elasticsearch vẫn phải tìm child/parent phù hợp, chuyển từ kết quả tập con sang tập cha/con, kết hợp score và có thể fetch `inner_hits`. Số lượng child khớp càng lớn, công việc liên quan càng có thể tốn kém.
+Having prebuilt ordinals does not make a join as cheap as a simple `term` filter. Elasticsearch still evaluates matching children/parents, maps hits across the relationship, combines scores, and potentially fetches `inner_hits`. As the number of matching children grows, join work scales up accordingly.
 
-## 12. Số lượng parent, child và shard ảnh hưởng ra sao?
+## 12. How Parent Counts, Child Counts, and Shards Affect Performance
 
-Một chỉ số quan trọng là **tỷ lệ child trên parent** và mức phân bố không đều giữa các parent.
+Key metrics are the **child-to-parent ratio** and skew across parents.
 
-| Đặc điểm dữ liệu | Tác động có thể có |
-| --- | --- |
-| Rất nhiều child dưới một parent | Nhiều lần ghi/tìm tập child của cùng routing key có thể tập trung vào một shard |
-| Nhiều parent IDs | Cấu trúc định danh cha và global ordinals có thể lớn hơn |
-| Child thay đổi thường xuyên | Refresh, segment lifecycle và xây ordinals tốn thêm tài nguyên |
-| Truy vấn `has_child` trên tập child lớn | Nhiều document cần xét và ánh xạ sang parent |
-| Truy vấn `has_parent` với nhiều parent khớp | Nhiều document con tiềm năng được chọn |
-| `inner_hits` lấy nhiều child cho mỗi parent | Tăng fetch, memory và kích thước response |
-| Quá nhiều shard nhỏ | Tăng metadata/coordination/heap overhead |
-| Routing key quá tập trung | Shard nóng, độ lệch tải giữa data node |
+| Data Characteristic | Potential Impact |
+|---|---|
+| Very many children under one parent | Writes and lookups for that routing key concentrate on one shard |
+| Many parent IDs | Parent identifier structures and global ordinals grow larger |
+| Frequently updated children | Refreshes, segment merges, and ordinal rebuilds consume more resources |
+| `has_child` matching large child sets | Many documents evaluated and mapped to parents |
+| `has_parent` matching many parents | Many candidate child documents selected |
+| `inner_hits` returning many children per parent | Increases fetch, memory, and response payload size |
+| Too many small shards | Increases metadata, coordination, and heap overhead |
+| Skewed routing keys | Hot shards and uneven load across data nodes |
 
-### 12.1. Routing hotspot
+### 12.1. Routing Hotspots
 
-Nếu một sản phẩm nổi tiếng có hàng triệu review và tất cả phải cùng shard với parent, **không thể tùy ý rải child của parent đó qua nhiều shard** mà vẫn dùng join field đúng cách.
+If one popular product accumulates millions of reviews and all of them must share the parent's shard, **you cannot arbitrarily spread that parent's children across multiple shards** and still use `join` properly.
 
-Đây là đánh đổi căn bản của parent-child trong Elasticsearch. Khi một quan hệ cực lớn và nóng, cần cân nhắc mô hình khác, ví dụ một index review độc lập partition theo nhu cầu hoặc pipeline tổng hợp dữ liệu phục vụ search mà không cần join trực tiếp.
+This is a fundamental trade-off of parent-child in Elasticsearch. When a relationship grows huge and hot, consider an alternative model—such as a standalone review index partitioned as needed or an aggregation pipeline that avoids runtime joins.
 
-Không nên tăng số primary shard vô hạn với kỳ vọng giải quyết hotspot của một parent; một routing key cụ thể vẫn chỉ hướng đến một shard tại một thời điểm trong mô hình này.
+Never increase primary shard counts indefinitely hoping to fix a single parent's hotspot; in this model, a single routing key still targets one shard at a time.
 
-### 12.2. Replica giúp gì?
+### 12.2. How Do Replicas Help?
 
-Replica cho phép các bản sao shard phục vụ đọc và hỗ trợ sẵn sàng khi node lỗi. Tuy nhiên, **tất cả document liên quan của một shard group được sao chép cùng nhau**; replica không thay đổi ranh giới join theo shard.
+Replicas provide redundant shard copies for high availability and read scaling. However, **all related documents in a shard group are replicated together**; replicas do not change per-shard join boundaries.
 
-Khi lượng query cao, replica có thể giúp phân tải đọc nếu coordinator chọn được bản sao tương ứng. Tác dụng thực tế phụ thuộc tài nguyên node, routing truy vấn, cache, shard placement và loại tải.
+Under heavy query load, replicas help distribute reads when the coordinator selects available copies. Actual gains depend on node resources, query routing, caching, shard placement, and workload shape.
 
-## 13. Khi nào `has_child`/`has_parent` đặc biệt đắt?
+## 13. When Are `has_child`/`has_parent` Especially Expensive?
 
-Các trường hợp cần thận trọng:
+Watch out for these scenarios:
 
-1. **Nhiều child phù hợp:** một từ khóa phổ biến trong `review_text` tạo lượng match lớn.
-2. **Nhiều parent được xét:** điều kiện parent quá rộng, sau đó phải tìm các child liên quan.
-3. **Nhiều tầng join:** ví dụ `product → review → comment` tăng số tầng chuyển đổi và chi phí.
-4. **Truy vấn lồng với scoring/inner_hits:** vừa lọc vừa tính điểm và fetch nhiều document.
-5. **Refresh thường xuyên:** có nhiều segment mới và global ordinals cần cập nhật.
-6. **Nguồn lực heap thấp:** fielddata/ordinals, cache và collector cạnh tranh bộ nhớ.
-7. **Quét nhiều index/shard:** phạm vi search rộng làm coordinator thực thi nhiều shard work.
+1. **Many matching children:** a common word in `review_text` produces huge match sets.
+2. **Many candidate parents:** a broad parent filter requires scanning many associated children.
+3. **Multi-level joins:** e.g., `product → review → comment` multiplies traversal steps and cost.
+4. **Nested queries with scoring and `inner_hits`:** combining filtering, scoring, and multi-document fetches.
+5. **Frequent refreshes:** generating constant new segments and global ordinal rebuilds.
+6. **Tight heap budgets:** fielddata/ordinals, caches, and collectors compete for memory.
+7. **Scanning many indices/shards:** broad search scopes force the coordinator to fan out heavily.
 
-Elasticsearch có thiết lập `search.allow_expensive_queries` để kiểm soát một số loại truy vấn đắt tiền. Khi thiết lập không cho phép expensive queries, các truy vấn join như `has_child` hoặc `has_parent` có thể bị từ chối. Không nên tắt cơ chế bảo vệ trên production chỉ để làm truy vấn vốn quá đắt chạy được; cần xem lại dữ liệu, API và yêu cầu nghiệp vụ.
+Elasticsearch provides `search.allow_expensive_queries` to block certain costly queries. When disabled, join queries such as `has_child` and `has_parent` can be rejected. Do not disable safety guardrails in production just to let slow queries run; revisit the data model, API, and business requirements instead.
 
-### 13.1. Lấy dữ liệu trước hay sau khi join?
+### 13.1. Pre-Compute Signals Instead of Joining at Read Time?
 
-Nếu UI chỉ cần biết “sản phẩm nào có review thỏa điều kiện”, `has_child` có thể hữu ích. Nhưng nếu UI lại cần tất cả child, thông tin parent phong phú và nhiều phép tổng hợp, tổ hợp nhiều join và inner hits có thể tăng đáng kể công việc.
+If the UI only needs to know "which products have reviews meeting X," `has_child` can help. But if the UI wants all children, rich parent details, and multiple aggregations, combining joins with `inner_hits` amplifies cost.
 
-Một phương án thường rẻ hơn là **lưu các tín hiệu tổng hợp** lên parent:
+A cheaper pattern is **storing pre-computed summary signals** on the parent:
 
 ```json
 {
   "product_id": "p-101",
-  "title": "Tai nghe Bluetooth chống ồn",
+  "title": "Noise-Cancelling Bluetooth Headphones",
   "review_count": 1200,
   "average_rating": 4.4,
   "has_noise_cancelling_reviews": true
 }
 ```
 
-Nếu chỉ cần filter `review_count` và `average_rating`, việc cập nhật các trường tổng hợp theo pipeline có thể giúp tránh join lúc đọc. Phải xây cơ chế đồng bộ, xử lý kết quả cuối cùng có thể trễ và đảm bảo tiêu chí tính toán rõ ràng.
+If you only filter on `review_count` and `average_rating`, updating summary fields via an ingest/sync pipeline eliminates read-time joins. You must build a sync pipeline, handle eventual consistency lag, and define clear calculation rules.
 
-## 14. So sánh `nested` với `join` và denormalization
+## 14. Comparing `nested`, `join`, and Denormalization
 
-Cả `nested` và `join` đều có thể giữ mối quan hệ giữa phần dữ liệu gốc và các phần liên quan, nhưng **mô hình cập nhật và chi phí truy vấn rất khác**.
+Both `nested` and `join` preserve links between root data and related items, but **their update models and query costs differ sharply**.
 
-### 14.1. Document `nested`
+### 14.1. `nested` Documents
 
-Một sản phẩm có vài biến thể:
+A product with a few variants:
 
 ```json
 {
-  "title": "Áo khoác thể thao",
+  "title": "Sports Jacket",
   "variants": [
     {"color": "red", "size": "L"},
     {"color": "blue", "size": "S"}
@@ -747,49 +747,49 @@ Một sản phẩm có vài biến thể:
 }
 ```
 
-Nếu cần bảo toàn quan hệ cặp `color + size` của từng biến thể, mapping `nested` giúp tìm trên từng phần tử mà không ghép chéo thuộc tính. Nhưng các nested object gắn chặt với root document; cập nhật một phần tử có thể dẫn đến việc lập chỉ mục lại toàn bộ document gốc và các nested document.
+When preserving `color + size` pairs per variant, `nested` lets queries match per element without cross-object leaks. However, nested objects are tightly bound to the root document; updating one element typically re-indexes the entire root document and its nested documents.
 
-### 14.2. Document cha-con
+### 14.2. Parent-Child Documents
 
-Với `join`, sản phẩm và mỗi review là một document riêng. Cập nhật review `r-201` không yêu cầu gửi lại toàn bộ nội dung của sản phẩm `p-101` hay các review khác.
+With `join`, the product and each review are separate documents. Updating review `r-201` does not require resending `p-101` or its other reviews.
 
-Đổi lại, truy vấn từ review đến sản phẩm cần `has_child` hoặc `has_parent`, chịu các giới hạn routing và global ordinals.
+In exchange, querying from reviews to products requires `has_child` or `has_parent`, subject to routing and global ordinal costs.
 
-### 14.3. Document denormalized
+### 14.3. Denormalized Documents
 
-Một index chỉ chứa review có thể sao chép thông tin sản phẩm:
+A review-only index can copy product fields:
 
 ```json
 {
   "review_id": "r-201",
   "product_id": "p-101",
   "product_category": "audio",
-  "product_title": "Tai nghe Bluetooth chống ồn",
-  "review_text": "Chống ồn tốt",
+  "product_title": "Noise-Cancelling Bluetooth Headphones",
+  "review_text": "Good noise cancelling",
   "rating": 4
 }
 ```
 
-Khi tìm review theo `product_category`, ứng dụng chỉ cần một `term` filter, không phải `has_parent`. Nếu sản phẩm đổi danh mục, cần cập nhật các review mang thông tin nhân bản, hoặc chấp nhận nhất quán cuối cùng theo quy tắc nghiệp vụ.
+When filtering reviews by `product_category`, the application uses a simple `term` filter instead of `has_parent`. If a product changes category, all affected reviews carrying that copy must be updated—or eventual consistency accepted per business rules.
 
-### 14.4. Bảng quyết định
+### 14.4. Decision Matrix
 
-| Tiêu chí | `nested` | `join` parent-child | Denormalized |
-| --- | --- | --- | --- |
-| Đơn vị cập nhật | Thường phải reindex root document khi thay đổi nested | Cha và con là document độc lập | Mỗi document độc lập; cập nhật thông tin nhân bản có thể fan-out |
-| Quan hệ | Trong một root document | Trong một index và một shard | Quan hệ logic qua ID/field được sao chép |
-| Truy vấn liên quan | `nested query` | `has_child`, `has_parent`, `parent_id` | Query/filter trực tiếp |
-| Chi phí query | Có thêm xử lý nested nhưng thường thuận hơn join giữa document độc lập | Tốn join/global ordinals, có thể đắt | Thường nhanh và đơn giản cho mẫu đọc đã định |
-| Khối lượng con lớn | Root document có thể quá lớn/đắt khi cập nhật | Đáng cân nhắc nếu child đông và cập nhật riêng | Tùy thiết kế phân tách và đồng bộ |
-| Dữ liệu cha thường thay đổi | Root reindex khi thay đổi | Parent update độc lập | Có thể phải cập nhật nhiều document đã sao chép |
-| Hạn chế về routing | Không cần routing riêng cho từng nested object | Bắt buộc cha-con cùng shard bằng routing | Tùy mô hình index và routing lựa chọn |
-| Toàn vẹn tham chiếu | Nested nằm trong root | Ứng dụng tự quản lý parent/child | Ứng dụng tự quản lý dữ liệu nhân bản |
+| Criterion | `nested` | `join` Parent-Child | Denormalized |
+|---|---|---|---|
+| Update unit | Usually re-indexes root document on nested changes | Parent and child are independent documents | Each document is independent; updating copied data fans out |
+| Relationship scope | Inside one root document | Inside one index and one shard | Logical link via copied IDs/fields |
+| Relational queries | `nested` query | `has_child`, `has_parent`, `parent_id` | Direct queries/filters |
+| Query cost | Adds nested overhead, generally lighter than joining separate docs | Expensive join/global ordinals | Usually fast and simple for targeted read patterns |
+| High child volume | Root document grows too large/expensive to update | Worth considering if children are numerous and updated separately | Depends on split and sync strategy |
+| Parent changes often | Root re-indexes on change | Parent updates independently | May require updating many copied child documents |
+| Routing constraints | No per-nested-object routing needed | Mandatory same-shard routing for parent and children | Depends on index and routing design |
+| Referential integrity | Nested lives inside root | Application manages parent/child lifecycle | Application manages duplicated data |
 
-**Lựa chọn thường được ưu tiên:** nếu có thể biểu diễn truy vấn hiệu quả bằng denormalization hoặc nested mà chi phí cập nhật chấp nhận được, hãy chọn cách đơn giản đó. Parent-child nên là **lựa chọn có lý do cụ thể**, không phải mặc định vì dữ liệu có quan hệ.
+**Preferred default:** if queries can be served cleanly via denormalization or `nested` with acceptable update cost, choose that simpler option. Parent-child should be **a deliberate, justified choice**, not a default reflex just because data is relational.
 
-## 15. Quan hệ nhiều loại con và nhiều cấp: được hỗ trợ nhưng cần hạn chế
+## 15. Multiple Child Types and Multi-Level Hierarchies: Supported but Restricted
 
-Một join field có thể chứa nhiều loại con cùng chung một parent:
+A single `join` field can map multiple child types under one parent:
 
 ```http
 PUT /catalog-multi-child-lab
@@ -807,7 +807,7 @@ PUT /catalog-multi-child-lab
 }
 ```
 
-Cấu hình trên mô tả:
+This configuration models:
 
 ```text
 product
@@ -815,93 +815,93 @@ product
   └── question
 ```
 
-Mỗi child vẫn phải có tên loại tương ứng và routing tới shard của product.
+Each child still uses its own type name and routes to the product's shard.
 
-Elasticsearch còn có thể biểu diễn chuỗi quan hệ nhiều tầng trong cùng một join field. Tuy nhiên, **khuyến nghị thực tế là tránh nhiều cấp join**: mỗi tầng thêm công việc tra cứu, quản lý routing phức tạp và tăng áp lực tài nguyên. Với nhiều tầng, routing của con phải bảo đảm cùng shard với **tổ tiên gốc**, không chỉ nhìn ID của cha trực tiếp.
+Elasticsearch can also model multi-level hierarchies within a single `join` field. However, **practical guidance is to avoid multi-level joins**: every extra level adds lookup work, complicates routing, and strains resources. With multiple levels, every descendant must route to the **root ancestor's** shard, not merely its immediate parent's ID.
 
-Nếu nghiệp vụ bắt đầu có mô hình `product → review → reply → reaction` nhiều tầng, hãy cân nhắc cách thiết kế lại: lưu reply trong index độc lập, denormalize một phần, chỉ số tổng hợp hoặc chuyển phần dữ liệu giao dịch sang cơ sở dữ liệu phù hợp.
+If requirements start resembling `product → review → reply → reaction`, redesign: store replies in a separate index, partially denormalize, maintain summary counts, or keep transactional relationships in a dedicated database.
 
-## 16. Cập nhật, xóa, toàn vẹn dữ liệu và vòng đời index
+## 16. Updates, Deletes, Data Integrity, and Index Lifecycle
 
-### 16.1. Elasticsearch không có cascade delete theo quan hệ join
+### 16.1. Elasticsearch Has No Cascade Delete for Joins
 
-Xóa document cha không tự động xóa mọi document con. Nếu con vẫn còn, ứng dụng có thể có **orphan documents**: review tham chiếu parent ID không còn tồn tại.
+Deleting a parent document does not delete its children. Leaving children behind creates **orphan documents**: reviews referencing a nonexistent parent ID.
 
-Quy trình ứng dụng có thể gồm:
+Application deletion flow typically involves:
 
-1. Đánh dấu parent không còn hiển thị hoặc chuyển trạng thái nghiệp vụ.
-2. Tìm các child bằng `parent_id` và routing theo parent ID.
-3. Xóa/ẩn/cập nhật child theo batch có kiểm tra item errors.
-4. Xóa parent sau khi các bước cần thiết đã hoàn thành.
-5. Chạy kiểm tra đối soát để phát hiện child không còn parent khi pipeline bị lỗi giữa chừng.
+1. Mark the parent hidden or transition its business status.
+2. Query children using `parent_id` and parent routing.
+3. Batch-delete, hide, or update children while checking per-item errors.
+4. Delete the parent once child cleanup succeeds.
+5. Run reconciliation jobs to detect orphaned children left by mid-flight pipeline failures.
 
-Không có transaction ACID toàn bộ các thao tác này; cần thiết kế idempotency, retry và xử lý lỗi từng batch. Nếu dữ liệu phải có ràng buộc giao dịch mạnh, nguồn sự thật nên nằm ở CSDL nghiệp vụ thích hợp.
+There is no cross-document ACID transaction covering these steps; design for idempotency, retries, and partial-batch errors. If strict transactional integrity is mandatory, keep the source of truth in an appropriate operational database.
 
-### 16.2. Cập nhật parent không tự cập nhật child
+### 16.2. Updating a Parent Does Not Auto-Update Children
 
-Nếu `p-101.category` đổi từ `audio` sang `office`, các truy vấn `has_parent` có thể nhìn thấy giá trị mới sau refresh. Nhưng nếu ứng dụng đã **sao chép** category vào child để tăng tốc query, những giá trị sao chép **không tự thay đổi**; pipeline ứng dụng phải cập nhật.
+If `p-101.category` changes from `audio` to `office`, `has_parent` queries see the new value after refresh. However, if you **copied** `category` onto child documents for faster queries, those copies **do not update automatically**; the sync pipeline must update them.
 
-Đây là sự đánh đổi giữa join và denormalization. Đừng trộn hai mô hình mà không xác định rõ trường nào là source-of-truth và quy trình đồng bộ của chúng.
+This is the fundamental trade-off between `join` and denormalization. Never mix both models without clearly defining the source of truth and its synchronization pipeline.
 
-### 16.3. Thay đổi quan hệ có thể đòi hỏi di chuyển document
+### 16.3. Changing a Child's Parent May Require Moving the Document
 
-Muốn chuyển một child từ parent `p-101` sang `p-102`, không thể chỉ đổi chuỗi `relation.parent` mà bỏ qua routing. Vì shard của hai parent có thể khác nhau, cần xử lý việc di chuyển document bằng các thao tác kiểm soát, ví dụ đọc dữ liệu cũ, xóa với routing cũ rồi index document mới với routing mới và quan hệ đúng.
+Moving a child from parent `p-101` to `p-102` cannot be done by merely editing `relation.parent` and ignoring routing. Because the two parents can live on different shards, you must move the document in controlled steps: read the old record, delete it using the old routing, and index the new document using the new routing and parent link.
 
-Nếu quy trình bị lỗi giữa chừng, có thể xuất hiện mất hoặc trùng dữ liệu tạm thời. Cần cơ chế bù trừ/đối soát tùy nghiệp vụ. Không xem thay đổi parent là một thao tác cập nhật trường đơn giản.
+Failures mid-way can cause temporary missing or duplicate records. Implement compensation or reconciliation as needed. Never treat reparenting as a simple field update.
 
-### 16.4. Nâng cấp mapping và reindex
+### 16.4. Mapping Upgrades and Reindexing
 
-Một số thay đổi schema join có thể được hỗ trợ trong giới hạn nhất định, nhưng thay đổi cấu trúc dữ liệu cha-con lớn, đổi tên loại quan hệ hoặc đổi quy tắc routing thường nên được xem là **migration** có kế hoạch.
+Minor schema additions may work in place, but major parent-child restructures, relation renames, or routing changes should be planned as formal **migrations**.
 
-Phương án an toàn về vận hành:
+Operationally safe approach:
 
-- Tạo index phiên bản mới với mapping và số shard được thiết kế lại.
-- Chuyển dữ liệu cha, con và routing đúng; cần xác minh ID/quan hệ sau chuyển.
-- Kiểm tra số lượng, phân phối shard, tìm kiếm có `has_child`/`has_parent` và p95 latency.
-- Đồng bộ các thay đổi phát sinh khi reindex; không mặc định quá trình reindex một lần sẽ bắt kịp tất cả lượt ghi mới.
-- Chuyển alias khi dữ liệu và truy vấn đã được xác minh.
+- Create a new index version with revised mappings and shard counts.
+- Migrate parents, children, and exact routing; verify IDs and relations afterward.
+- Validate counts, shard distribution, `has_child`/`has_parent` queries, and p95 latency.
+- Catch up concurrent changes written during reindex; never assume a single pass captures live traffic.
+- Swap aliases only after data and queries are verified.
 
-**Rủi ro quan trọng:** khi reindex document join, phải đặc biệt chú ý bảo toàn **`_routing`** và field quan hệ. Một tập document trông đầy đủ trong `_source` vẫn có thể tìm kiếm sai nếu con được phân phối không cùng shard với cha.
+**Critical risk:** when reindexing `join` documents, take extreme care to preserve **`_routing`** and the `relation` field. Documents whose `_source` looks complete will still fail join queries if children land on a different shard than their parent.
 
-## 17. Chi phí truy vấn: phương pháp đo thay vì phỏng đoán
+## 17. Query Costs: Measure Instead of Guessing
 
-Có thể mô hình hóa thô thời gian của một query parent-child:
+Roughly model the latency of a parent-child query as:
 
 ```text
-Độ trễ phía client
- ≈ network + queue + query trên shard
-   + xử lý join / ordinals + fetch + merge + serialization
+Client latency
+ ≈ network + queue + per-shard query
+   + join / ordinals work + fetch + merge + serialization
 ```
 
-Đây chỉ là mô hình quan sát; nhiều phần có thể chạy song song. Điều cần làm là đo trên workload có **số parent, số child và cách phân bố giống thực tế**.
+This is an observational breakdown; many stages run in parallel. Measure against workloads with **realistic parent counts, child counts, and skew**.
 
-### 17.1. Bộ câu hỏi benchmark có ý nghĩa
+### 17.1. Meaningful Benchmark Queries
 
-Hãy chuẩn bị các loại truy vấn tương đương về nghiệp vụ:
+Prepare functionally equivalent queries across models:
 
-1. `has_child` tìm product từ review.
-2. `has_parent` tìm review theo category của product.
-3. `parent_id` tìm review theo product ID.
-4. `term` trên field `product_category` ở index review denormalized.
-5. `nested query` trên document giả lập nếu tỷ lệ child đủ nhỏ cho nested.
+1. `has_child` finding products from reviews.
+2. `has_parent` finding reviews by product category.
+3. `parent_id` finding reviews by product ID.
+4. `term` on `product_category` in a denormalized review index.
+5. `nested` query on an equivalent document if child counts are small enough for `nested`.
 
-Khi đo, phải ghi lại cả **chi phí cập nhật** dữ liệu, vì nếu chỉ đo latency đọc, denormalization thường có lợi thế rõ nhưng không phản ánh fan-out khi parent thay đổi.
+Measure **update costs** alongside read latency—benchmarking reads alone favors denormalization while hiding fan-out overhead when parents change.
 
-### 17.2. Các chỉ số phải thu thập
+### 17.2. Metrics to Collect
 
-| Chỉ số | Giải thích |
-| --- | --- |
-| p50, p95, p99 latency phía client | Trải nghiệm truy vấn thường lệ và đuôi trễ |
-| `took` của Elasticsearch | Thời gian xử lý theo phản hồi server; khác latency end-to-end |
-| Heap used / GC pause | Join/global ordinals và collector có gây memory pressure không? |
-| Fielddata/global ordinal memory | Cấu trúc liên quan tới join có lớn không? |
-| Refresh time/count | Khi child cập nhật liên tục, refresh có trở nên tốn kém không? |
-| Search thread pool / rejected requests | Có hiện tượng hàng đợi hoặc từ chối vì quá tải không? |
-| Shard count và routing skew | Có shard nóng do một parent có quá nhiều child không? |
-| Disk I/O, CPU và segment count | Indexing/merge hay query đang chiếm tài nguyên? |
-| Lỗi item khi ghi và độ trễ đồng bộ | Phương án denormalized có tạo chi phí cập nhật hoặc không nhất quán? |
+| Metric | Explanation |
+|---|---|
+| Client p50, p95, p99 latency | Typical and tail query experience |
+| Elasticsearch `took` | Server-side processing time; differs from end-to-end latency |
+| Heap used / GC pauses | Do joins/global ordinals and collectors cause memory pressure? |
+| Fielddata / global ordinal memory | How large are join-related structures? |
+| Refresh time / count | Does continuous child ingestion make refreshes costly? |
+| Search thread pool / rejected requests | Are queues backing up or requests dropping under load? |
+| Shard count and routing skew | Is a parent with huge child counts creating hot shards? |
+| Disk I/O, CPU, and segment count | Are indexing/merges or queries dominating resources? |
+| Write item errors and sync lag | Does denormalization introduce update overhead or staleness? |
 
-Ví dụ API quan sát:
+Observation API examples:
 
 ```http
 GET /_cat/nodes?v&h=name,heap.percent,ram.percent,cpu
@@ -910,7 +910,7 @@ GET /_nodes/stats/indices/search,fielddata,refresh,segments?pretty
 GET /catalog-join-lab/_stats/search,refresh,segments,fielddata?pretty
 ```
 
-Với các truy vấn chậm, có thể sử dụng Search Profile trong lab:
+For slow queries, use the Search Profile API in the lab:
 
 ```http
 GET /catalog-join-lab/_search
@@ -921,7 +921,7 @@ GET /catalog-join-lab/_search
       "type": "review",
       "query": {
         "match": {
-          "review_text": "chống ồn"
+          "review_text": "noise cancelling"
         }
       },
       "score_mode": "none"
@@ -930,28 +930,28 @@ GET /catalog-join-lab/_search
 }
 ```
 
-`profile` có overhead và phản ánh chủ yếu phần thực thi query trên shard, không đo trọn mọi chi phí end-to-end như network, queue hoặc fetch. Vì vậy phải kết hợp với latency client, node stats và tải I/O.
+`profile` adds overhead and primarily measures shard-level query execution—not full end-to-end costs like network, queuing, or fetch. Always pair it with client latency, node stats, and I/O metrics.
 
-### 17.3. Không tối ưu dựa trên ba document lab
+### 17.3. Do Not Optimize Based on Three Lab Documents
 
-Ba document có thể cho kết quả rất nhanh với cả join và nested vì mọi thứ đều vừa bộ nhớ và dữ liệu quá nhỏ. Khi muốn đưa ra quyết định thiết kế, hãy tạo dữ liệu với:
+Three documents run instantaneously with both `join` and `nested` because everything fits in memory and data is tiny. Before making architectural decisions, generate test data with:
 
-- Nhiều mức `child / parent` khác nhau (ví dụ hàng chục, hàng trăm, hàng nghìn).
-- Một vài parent cực lớn bên cạnh nhiều parent nhỏ (skew thực tế).
-- Tỷ lệ ghi/đọc đúng workload; đo ngay sau refresh và sau giai đoạn ổn định.
-- Số primary shard, data node và replica tương tự môi trường dự kiến.
-- Cùng analyzer, kích thước document, body query và kích thước trả về.
-- Tải đồng thời từ client, không chỉ request tuần tự một luồng.
+- Varying `child / parent` ratios (dozens, hundreds, thousands).
+- A few massive parents alongside many small ones (realistic skew).
+- Production-like read/write ratios; measure immediately after refresh and at steady state.
+- Primary shard, data node, and replica counts matching the target environment.
+- Identical analyzers, document sizes, query bodies, and payload sizes.
+- Concurrent client traffic rather than single-threaded sequential calls.
 
-Giữ cấu hình nhất quán rồi so sánh phương án theo nhiều lần đo, tránh lấy một lần nhanh nhất làm chuẩn.
+Hold configurations steady and compare across multiple runs rather than taking the single fastest run as your baseline.
 
-## 18. Bài lab: kiểm chứng ba hướng truy vấn
+## 18. Lab: Verifying All Three Query Directions
 
-Để bài thực hành có kết quả nhất quán, hãy dùng dữ liệu đã tạo ở mục 5 và 6, gồm `p-101`, `p-102`, `r-201` và `r-202`; `r-203` có thể đã bị xóa ở ví dụ trước.
+To keep lab results consistent, use the data created in sections 5 and 6 (`p-101`, `p-102`, `r-201`, and `r-202`; `r-203` may have been deleted earlier).
 
-### Bài tập A — Tìm sản phẩm theo đánh giá
+### Exercise A — Find Products by Review Content
 
-Chạy:
+Run:
 
 ```http
 GET /catalog-join-lab/_search
@@ -961,7 +961,7 @@ GET /catalog-join-lab/_search
       "type": "review",
       "query": {
         "match": {
-          "review_text": "chống ồn"
+          "review_text": "noise cancelling"
         }
       },
       "score_mode": "none"
@@ -970,9 +970,9 @@ GET /catalog-join-lab/_search
 }
 ```
 
-**Quan sát:** danh sách `hits.hits` trả về **product**, kiểm tra `_id`, `_source.relation` và các field parent. Thử thêm `inner_hits` để xem review nào đã khớp.
+**Observe:** `hits.hits` returns **products**; inspect `_id`, `_source.relation`, and parent fields. Try adding `inner_hits` to see which reviews matched.
 
-### Bài tập B — Tìm đánh giá theo danh mục sản phẩm
+### Exercise B — Find Reviews by Product Category
 
 ```http
 GET /catalog-join-lab/_search
@@ -991,9 +991,9 @@ GET /catalog-join-lab/_search
 }
 ```
 
-**Quan sát:** danh sách trả về là **review** của các product thuộc `audio`. Khi lọc category là `accessories`, nếu `r-203` đã bị xóa thì không còn review ở tập mẫu tương ứng.
+**Observe:** returned hits are **reviews** of products in `audio`. If you filter category `accessories` and `r-203` was deleted, no sample reviews match.
 
-### Bài tập C — Tìm child theo ID cha
+### Exercise C — Find Children by Parent ID
 
 ```http
 GET /catalog-join-lab/_search?routing=p-101
@@ -1007,64 +1007,64 @@ GET /catalog-join-lab/_search?routing=p-101
 }
 ```
 
-**Quan sát:** `r-201`, `r-202` thuộc parent `p-101`; ghi lại `_routing` và kết quả khi bỏ tham số `routing` ở URL. Cả hai cách vẫn có thể tìm được document, nhưng cách có routing giúp giới hạn shard đích trong tình huống thích hợp.
+**Observe:** `r-201` and `r-202` belong to `p-101`; check `_routing` and compare results when omitting the `routing` query parameter. Both return the documents, while passing `routing` restricts execution to the target shard.
 
-### Bài tập D — Đếm số review theo product
+### Exercise D — Count Reviews per Product
 
-Tìm hiểu cách dùng **`children aggregation`** (khi được phiên bản hỗ trợ phù hợp) để đi từ bucket parent sang dữ liệu child, hoặc cân nhắc duy trì `review_count` trên document product ở bước ingest. Đo cả chi phí tính toán lúc query và chi phí cập nhật số đếm.
+Explore using the **`children` aggregation** (where supported by your version) to step from parent buckets into child documents, or consider maintaining `review_count` on product documents during ingest. Measure both query-time computation cost and ingest update cost.
 
-Lưu ý: aggregation liên quan parent-child không phải join tùy ý giữa hai index. Một số query/aggregation có thể dùng field nội bộ `relation#product` hoặc các cơ chế chuyên dụng; phải đọc mapping và kiểm chứng bằng ví dụ thực tế.
+Note: parent-child aggregations are not arbitrary joins across two indices. Some queries/aggregations leverage internal fields like `relation#product` or dedicated mechanisms; verify mappings and test with real examples.
 
-### Bài tập E — Điều tra routing
+### Exercise E — Investigating Routing
 
-Giả sử một child có `relation.parent = "p-101"` nhưng được gửi với `routing=p-102`. Hãy giải thích vì sao:
+Suppose a child has `relation.parent = "p-101"` but was indexed with `routing=p-102`. Explain why:
 
-- Không thể tin kết quả `has_child` sẽ đúng.
-- Query giới hạn `routing=p-101` có thể bỏ sót child.
-- Chỉ nhìn `_source` chưa đủ xác minh nơi document được phân bố.
-- Sửa lỗi cần kiểm soát cả ID cha, routing và thao tác di chuyển dữ liệu.
+- `has_child` results cannot be trusted.
+- A query scoped with `routing=p-101` can miss the child.
+- Inspecting `_source` alone does not verify where the document is physically placed.
+- Fixing the issue requires checking parent ID, routing, and relocating the document.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
-| --- | --- | --- |
-| Cho rằng Elasticsearch có SQL JOIN tổng quát | Thiết kế tìm kiếm xuyên index không chạy được như kỳ vọng | Dùng mô hình document/denormalization hoặc join field đúng giới hạn |
-| Đặt cha và con ở hai index khác nhau | Không thể dùng cùng join field để liên hệ | Chuyển vào một index hoặc ghép ở ứng dụng |
-| Ghi child không có routing | Request có thể bị từ chối; child không được định tuyến đúng | Luôn gắn routing theo quy tắc parent/root ancestor |
-| Ghi child với routing của parent khác | Quan hệ không được truy vấn chính xác | Validate parent ID và routing, sửa dữ liệu sai |
-| Quên refresh trước khi search trong lab | Vừa ghi xong chưa thấy document | Dùng `refresh=wait_for` có kiểm soát |
-| Tìm cha bằng `has_parent` | Nhận sai loại document đầu ra | `has_child` trả parent; `has_parent` trả child |
-| Nhầm `parent_id` với field keyword tùy ý | Query không hiểu quan hệ như dự kiến | Chọn đúng `type` child và ID parent theo mapping |
-| Dùng `inner_hits` không giới hạn | Response lớn, fetch/heap/latency tăng | Giới hạn `size` và `_source` |
-| Tăng shard để rải child của cùng parent | Routing key vẫn tập trung một shard | Cân nhắc tách mô hình hoặc làm việc với hot parent |
-| Xóa parent rồi cho rằng child tự xóa | Dữ liệu mồ côi | Thiết kế cleanup/cascade ở ứng dụng |
-| Chỉ nhìn `took` của request nhỏ | Bỏ qua skew, GC, ordinals và tải concurrent | Benchmark với dữ liệu đủ lớn và metrics đầy đủ |
-| Dùng join cho mọi quan hệ | Tăng chi phí khi denormalization/nested đủ dùng | Thiết kế từ query patterns, đo chi phí đọc và ghi |
-| Reindex mà không bảo toàn routing | Parent/child ở shard khác nhau | Tái lập chỉ mục có kiểm soát và kiểm tra routing |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Assuming Elasticsearch has general SQL JOINs | Cross-index search designs fail to work as expected | Use document modeling/denormalization or `join` within its limits |
+| Putting parents and children in two different indices | Cannot link them via a `join` field | Put them in the same index or join at the application layer |
+| Indexing a child without routing | Request rejected or child misrouted | Always supply routing matching the parent/root ancestor |
+| Indexing a child with another parent's routing | Relationship queries miss or behave inaccurately | Validate parent ID and routing; fix misrouted documents |
+| Forgetting refresh before searching in the lab | Newly written documents are invisible | Use `refresh=wait_for` deliberately |
+| Searching for parents using `has_parent` | Returns the wrong document type | `has_child` returns parents; `has_parent` returns children |
+| Confusing `parent_id` with an arbitrary keyword field | Query does not match the intended relation | Specify the mapped child `type` and parent ID |
+| Using unbounded `inner_hits` | Bloated responses; fetch/heap/latency spikes | Cap `size` and filter `_source` |
+| Increasing shard count to spread one parent's children | Same routing key still targets one shard | Re-model or handle hot parents separately |
+| Deleting a parent assuming children auto-delete | Orphaned documents remain | Implement application-level cleanup/cascade |
+| Looking only at `took` on tiny requests | Misses skew, GC, ordinals, and concurrency effects | Benchmark with realistic scale and full metrics |
+| Using `join` for every relationship | Pays join cost where denormalization/nested suffices | Design from query patterns, measure read and write costs |
+| Reindexing without preserving routing | Parents and children land on different shards | Reindex carefully and verify routing |
 
-## 20. Tích hợp Java và Spring Data Elasticsearch
+## 20. Java and Spring Data Elasticsearch Integration
 
-Trong Java/Spring Boot, nên đặt yêu cầu routing thành **hợp đồng bắt buộc** của tầng ghi dữ liệu. Dù dùng Elasticsearch Java API Client, Spring Data Elasticsearch hay gọi HTTP trực tiếp, logic ứng dụng cần bảo đảm:
+In Java/Spring Boot, enforce routing as a **strict contract** in the write layer. Whether using the Elasticsearch Java API Client, Spring Data Elasticsearch, or direct HTTP calls, application logic must ensure:
 
-1. **Mapping join được tạo trước khi ingest** và cùng tên quan hệ với dữ liệu gửi đi.
-2. Parent và child có ID ổn định, không lẫn `productId` và `reviewId`.
-3. Tất cả thao tác với child đều truyền routing key đúng, kể cả Get/Update/Delete/Bulk.
-4. Với Bulk API, kiểm tra `errors` và từng item; HTTP 200 không chứng minh mọi child đã được ghi.
-5. Kiểm tra search response, lỗi shard, timeout và áp lực tài nguyên khi gọi `has_child`/`has_parent`.
-6. Duy trì cơ chế xóa con, sửa quan hệ và đối soát orphan ở tầng nghiệp vụ.
+1. **The `join` mapping is created prior to ingest** with relation names matching the payloads.
+2. Parents and children use stable IDs without mixing `productId` and `reviewId`.
+3. All child operations pass the right routing key—including Get, Update, Delete, and Bulk.
+4. For the Bulk API, inspect `errors` and each item status; HTTP 200 does not prove every child succeeded.
+5. Handle search responses, shard failures, timeouts, and resource pressure when invoking `has_child`/`has_parent`.
+6. Maintain child cleanup, reparenting, and orphan reconciliation workflows at the business layer.
 
-Mã giả ở tầng service:
+Service-layer pseudocode:
 
 ```java
 void indexReview(Review review) {
     String productId = review.productId();
     String reviewId = review.id();
 
-    // Builder/API cụ thể phụ thuộc Elasticsearch Java Client version.
+    // Exact builder/API depends on Elasticsearch Java Client version.
     index(
         "catalog-join-lab",
         reviewId,
-        productId, // _routing: bắt buộc để child cùng shard với parent
+        productId, // _routing: mandatory so child shares shard with parent
         Map.of(
             "relation", Map.of(
                 "name", "review",
@@ -1077,45 +1077,45 @@ void indexReview(Review review) {
 }
 ```
 
-Đây là **mã giả minh họa hợp đồng routing**, không phải một hàm từ SDK có sẵn. Khi viết code thực, dùng builder tương ứng với phiên bản client, cấu hình TLS/credential phù hợp, kiểm tra response và áp dụng timeout/retry. Nếu dùng annotation hoặc kiểu `JoinField` trong Spring Data Elasticsearch, cần xác minh cách cấu hình routing của entity theo phiên bản thư viện đang cài.
+This is **pseudocode illustrating the routing contract**, not a ready-made SDK method. In real code, use your client version's builders, configure TLS/credentials properly, inspect responses, and apply timeouts/retries. If using annotations or `JoinField` in Spring Data Elasticsearch, verify how entity routing is configured in your installed library version.
 
-Trong các bài học tiếp theo, việc tối ưu Query DSL, relevance scoring và aggregation sẽ hiệu quả hơn khi đã chọn đúng cấu trúc document. Vector search cũng cần thiết kế riêng: không giả định một truy vấn kNN qua nhiều child sẽ có semantics hoặc chi phí giống tìm kiếm từ khóa trên parent-child.
+In upcoming lessons, optimizing Query DSL, relevance scoring, and aggregations becomes far cleaner once the right document structure is chosen. Vector search also requires dedicated design: never assume a kNN query across children shares the same semantics or cost profile as keyword parent-child search.
 
-## 21. Câu hỏi tự kiểm tra và quyết định thiết kế
+## 21. Self-Check Questions and Design Decisions
 
-### Câu hỏi 1 — Tại sao phải cùng shard?
+### Question 1 — Why Same-Shard Placement?
 
-Một product có `_id = p-101` trên shard A. Vì sao con cần dùng `routing=p-101`? Nếu con bị định tuyến sang shard B, Elasticsearch có thể join chéo shard tự động như SQL không?
+A product has `_id = p-101` on shard A. Why must its child use `routing=p-101`? If the child lands on shard B, can Elasticsearch automatically execute a cross-shard SQL-style join?
 
-### Câu hỏi 2 — Chọn nested hay parent-child?
+### Question 2 — Choosing `nested` or Parent-Child?
 
-Một sản phẩm có 5 biến thể màu/kích thước được cập nhật vài lần mỗi tháng. Một sản phẩm khác có 200.000 review được thêm liên tục. Trong mỗi trường hợp, mô hình nào đáng thử trước và vì sao?
+One product has 5 color/size variants updated a few times per month. Another product has 200,000 reviews added continuously. For each case, which model should you evaluate first and why?
 
-### Câu hỏi 3 — Chuyển câu hỏi nghiệp vụ thành Query DSL
+### Question 3 — Translating Business Questions to Query DSL
 
-Viết truy vấn cho ba nhu cầu:
+Write queries for three needs:
 
-1. Tìm **product** có review nhắc đến “bluetooth”.
-2. Tìm **review** của product thuộc `category = audio`.
-3. Tìm các review có parent `p-101`.
+1. Find **products** with a review mentioning "bluetooth".
+2. Find **reviews** of products with `category = audio`.
+3. Find reviews whose parent is `p-101`.
 
-Giải thích loại document được trả về bởi `has_child`, `has_parent` và `parent_id`.
+Explain which document type is returned by `has_child`, `has_parent`, and `parent_id`.
 
-### Câu hỏi 4 — Đọc hiểu chi phí
+### Question 4 — Understanding Cost
 
-Một cluster có tốc độ ingest review cao và nhiều truy vấn `has_child`. Sau mỗi refresh, p95 tăng rõ. Global ordinals có thể liên quan như thế nào? Cần đo những chỉ số gì trước khi điều chỉnh `eager_global_ordinals`?
+A cluster has high review ingest throughput and heavy `has_child` query volume. After every refresh, p95 latency spikes noticeably. How might global ordinals be involved? Which metrics should you measure before tuning `eager_global_ordinals`?
 
-### Câu hỏi 5 — Dữ liệu mồ côi
+### Question 5 — Orphaned Data
 
-Một product đã bị xóa nhưng review của nó vẫn còn. Elasticsearch có tự xóa review không? Ứng dụng nên thiết kế quy trình xóa và đối soát như thế nào khi một Bulk request bị lỗi một phần?
+A product was deleted, yet its reviews remain. Does Elasticsearch automatically delete the reviews? How should the application design its deletion and reconciliation workflows when a Bulk request partially fails?
 
-### Bài tập quyết định
+### Decision Exercise
 
-Một đội phát triển cần cả hai tính năng:
+A team needs two features:
 
-- **Trang tìm sản phẩm:** ưu tiên tốc độ tìm kiếm, lọc theo danh mục và độ nổi bật; có thể sử dụng số review/trung bình rating được cập nhật định kỳ.
-- **Trang quản trị review:** liên tục sửa/xóa từng review, tìm review theo ID sản phẩm, một số báo cáo cần lọc theo danh mục sản phẩm.
+- **Product search page:** prioritizes search speed, category filters, and popularity; can use periodically updated `review_count` and `average_rating`.
+- **Review admin page:** continuously edits/deletes individual reviews, looks up reviews by product ID, and filters some reports by product category.
 
-Hãy so sánh ba phương án: (A) nhúng review như nested vào product, (B) dùng join field, (C) tách review thành index riêng và sao chép các thuộc tính parent cần lọc. Lập bảng đánh giá các yếu tố: chi phí ghi, độ trễ query, số lượng con, consistency, routing, khả năng mở rộng và vận hành. Sau đó chọn phương án dựa trên **mức tải và SLA dự kiến**, không chọn chỉ vì cú pháp query ngắn.
+Compare three options: (A) embed reviews as `nested` inside products, (B) use a `join` field, (C) split reviews into a separate index and copy parent attributes needed for filtering. Build a comparison table covering write cost, query latency, child volume, consistency, routing, scalability, and operations. Choose an approach based on **expected load and SLAs**, not merely query syntax brevity.
 
-**Ghi nhớ:** `join` field cho phép document cha và con tồn tại độc lập trong **cùng index, cùng shard**, giúp cập nhật child riêng mà không phải lập chỉ mục lại toàn bộ document cha. Đổi lại, `has_child`, `has_parent` và các cấu trúc global ordinals tạo thêm chi phí truy vấn, bộ nhớ và vận hành. Hãy ưu tiên mô hình dữ liệu đáp ứng query pattern với chi phí tổng thể thấp nhất; chỉ dùng parent-child khi lợi ích cập nhật độc lập thực sự lớn hơn chi phí join và routing.
+**Takeaway:** A `join` field allows parent and child documents to live independently inside **the same index and same shard**, enabling isolated child updates without re-indexing the whole parent. In return, `has_child`, `has_parent`, and global ordinal structures add query, memory, and operational overhead. Favor the data model that satisfies query patterns at the lowest overall cost; use parent-child only when independent child update savings clearly outweigh join and routing costs.

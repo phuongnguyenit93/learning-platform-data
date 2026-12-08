@@ -1,25 +1,25 @@
-# Bổ sung quy tắc chuyển trạng thái và xử lý lỗi nghiệp vụ
+# Adding State Transition Rules and Business Error Handling
 
-Trong hệ thống đơn hàng, việc thay đổi một trường `status` có vẻ đơn giản, nhưng mỗi chuyển đổi trạng thái đều mang ý nghĩa nghiệp vụ. Một đơn hàng đã giao không thể quay lại trạng thái chờ thanh toán; một đơn đã hủy không nên được xử lý giao hàng; một yêu cầu thanh toán lặp không được tạo ra hai lần ghi nhận tiền. Nếu các quy tắc này chỉ nằm trong controller hoặc được rải rác trong nhiều service, các đường gọi khác nhau có thể tạo ra trạng thái không hợp lệ.
+In an order system, changing a `status` field looks simple, yet every state transition carries business meaning. A delivered order cannot revert to awaiting payment; a cancelled order should not be shipped; a duplicate payment request must not record money twice. If these rules sit only in controllers or are scattered across multiple services, different call paths can produce invalid states.
 
-Khi bổ sung quy tắc chuyển trạng thái và xử lý lỗi nghiệp vụ, cần làm rõ ba điều: **trạng thái nào tồn tại, chuyển đổi nào được phép, và hệ thống phải phản hồi thế nào khi một thao tác không hợp lệ**. Trong kiến trúc phân tầng, domain model bảo vệ bất biến và chuyển trạng thái; application service điều phối use case và giao dịch; presentation ánh xạ lỗi thành phản hồi phù hợp; tầng hạ tầng xử lý lỗi kỹ thuật từ database hoặc hệ thống ngoài.
+When adding state transition rules and business error handling, three things must be clarified: **which states exist, which transitions are allowed, and how the system should respond when an operation is invalid**. In a layered architecture, the domain model protects invariants and state transitions; the application service orchestrates use cases and transactions; presentation maps errors into appropriate responses; and the infrastructure layer handles technical errors from databases or external systems.
 
-## 1. Mô hình hóa vòng đời đơn hàng
+## 1. Model the order lifecycle
 
-Trước khi viết `if` hoặc `switch`, hãy mô tả vòng đời đơn hàng bằng các trạng thái có ý nghĩa. Ví dụ một quy trình bán hàng cơ bản:
+Before writing `if` or `switch`, describe the order lifecycle with meaningful states. Example of a basic sales workflow:
 
-| Trạng thái hiện tại | Sự kiện/command | Trạng thái tiếp theo | Điều kiện chính |
+| Current status | Event/command | Next status | Key condition |
 |---|---|---|---|
-| `DRAFT` | Gửi đơn (`submit`) | `PENDING_PAYMENT` | Đơn có ít nhất một dòng hàng và dữ liệu giao hàng hợp lệ |
-| `PENDING_PAYMENT` | Thanh toán thành công | `CONFIRMED` | Kết quả thanh toán hợp lệ cho đúng đơn và đúng số tiền |
-| `PENDING_PAYMENT` | Thanh toán bị từ chối | `PAYMENT_FAILED` | Kết quả từ cổng thanh toán xác nhận thất bại |
-| `PAYMENT_FAILED` | Thử thanh toán lại | `PENDING_PAYMENT` | Đơn vẫn còn hiệu lực và chưa vượt giới hạn thử |
-| `DRAFT`, `PENDING_PAYMENT`, `PAYMENT_FAILED` | Hủy đơn | `CANCELLED` | Đơn chưa bắt đầu xử lý giao hàng |
-| `CONFIRMED` | Bắt đầu chuẩn bị | `PREPARING` | Kho xác nhận có thể thực hiện đơn |
-| `PREPARING` | Giao cho vận chuyển | `SHIPPED` | Có thông tin bàn giao/vận đơn hợp lệ |
-| `SHIPPED` | Xác nhận hoàn tất | `COMPLETED` | Có bằng chứng giao hàng theo chính sách |
+| `DRAFT` | Submit order (`submit`) | `PENDING_PAYMENT` | Order has at least one line and valid shipping details |
+| `PENDING_PAYMENT` | Payment succeeded | `CONFIRMED` | Valid payment result matching the right order and amount |
+| `PENDING_PAYMENT` | Payment declined | `PAYMENT_FAILED` | Result from payment gateway confirms failure |
+| `PAYMENT_FAILED` | Retry payment | `PENDING_PAYMENT` | Order is still valid and has not exceeded retry limits |
+| `DRAFT`, `PENDING_PAYMENT`, `PAYMENT_FAILED` | Cancel order | `CANCELLED` | Order has not started delivery processing |
+| `CONFIRMED` | Start preparation | `PREPARING` | Warehouse confirms it can fulfill the order |
+| `PREPARING` | Hand over for shipping | `SHIPPED` | Valid handover/tracking information exists |
+| `SHIPPED` | Confirm completion | `COMPLETED` | Delivery proof exists per policy |
 
-Các trạng thái và điều kiện trong bảng là ví dụ. Một hệ thống có thể có thêm `ON_HOLD`, `PARTIALLY_FULFILLED`, `RETURN_REQUESTED` hoặc các trạng thái khác. Hãy chọn trạng thái theo quy trình thật và tránh thêm trạng thái chỉ để biểu diễn một chi tiết kỹ thuật tạm thời.
+The statuses and conditions in the table are examples. A system may also have `ON_HOLD`, `PARTIALLY_FULFILLED`, `RETURN_REQUESTED`, or other states. Choose states based on the actual workflow and avoid adding states merely to represent a temporary technical detail.
 
 ```mermaid
 stateDiagram-v2
@@ -38,27 +38,27 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Sơ đồ cho thấy các đường chuyển đổi được hỗ trợ. Không có mũi tên từ `COMPLETED` quay lại `PREPARING`, cũng không có đường từ `CANCELLED` sang `CONFIRMED`. Nếu nghiệp vụ cần sửa một đơn đã hoàn tất, hãy mô hình hóa quy trình điều chỉnh/hoàn trả riêng thay vì âm thầm đưa đơn về trạng thái cũ.
+The diagram shows the supported transition paths. There is no arrow from `COMPLETED` back to `PREPARING`, nor from `CANCELLED` to `CONFIRMED`. If the business needs to adjust a completed order, model a separate adjustment/return workflow rather than silently reverting the order to an older state.
 
-## 2. Phân biệt trạng thái đơn hàng với trạng thái thanh toán
+## 2. Distinguish order status from payment status
 
-Không nên ép mọi khía cạnh của quy trình vào một enum `OrderStatus`. Vòng đời đơn hàng và vòng đời thanh toán có liên quan nhưng không đồng nhất. Ví dụ, đơn hàng có thể đã bị hủy trong khi khoản thanh toán đang ở trạng thái chờ hoàn tiền; sau đó hoàn tiền thành công hoặc thất bại.
+Do not force every aspect of the workflow into a single `OrderStatus` enum. The order lifecycle and payment lifecycle are related, but not identical. For example, an order may already be cancelled while the payment is awaiting refund; later the refund succeeds or fails.
 
-Có thể mô hình hóa riêng:
+They can be modeled separately:
 
-| Order status | Payment status | Ý nghĩa |
+| Order status | Payment status | Meaning |
 |---|---|---|
-| `PENDING_PAYMENT` | `PENDING` | Đơn đang chờ thanh toán |
-| `CONFIRMED` | `CAPTURED` | Thanh toán đã được ghi nhận, đơn có thể xử lý |
-| `CANCELLED` | `NOT_PAID` | Đơn bị hủy trước khi thu tiền |
-| `CANCELLED` | `REFUND_PENDING` | Đơn đã hủy, quy trình hoàn tiền đang diễn ra |
-| `CANCELLED` | `REFUNDED` | Đơn đã hủy và tiền đã được hoàn |
+| `PENDING_PAYMENT` | `PENDING` | Order is awaiting payment |
+| `CONFIRMED` | `CAPTURED` | Payment has been captured; order can proceed |
+| `CANCELLED` | `NOT_PAID` | Order was cancelled before collecting payment |
+| `CANCELLED` | `REFUND_PENDING` | Order is cancelled; refund workflow is in progress |
+| `CANCELLED` | `REFUNDED` | Order is cancelled and money has been refunded |
 
-Tách hai state machine giúp tránh tạo ra enum khổng lồ như `CANCELLED_BUT_REFUND_PENDING`, `CANCELLED_AND_REFUNDED`, `PAID_AND_PREPARING`. Tuy nhiên, các trạng thái vẫn cần được phối hợp bằng quy tắc rõ ràng: chỉ đơn đủ điều kiện mới được xác nhận; không được bắt đầu chuẩn bị khi thanh toán chưa đáp ứng chính sách; hoàn tiền không được thực hiện hai lần.
+Separating the two state machines avoids creating bloated enums such as `CANCELLED_BUT_REFUND_PENDING`, `CANCELLED_AND_REFUNDED`, or `PAID_AND_PREPARING`. However, the states still need to be coordinated with explicit rules: only eligible orders can be confirmed; preparation must not start before payment meets policy; a refund must never be executed twice.
 
-## 3. Bảo vệ chuyển trạng thái trong domain model
+## 3. Protect state transitions in the domain model
 
-Trạng thái là một phần của mô hình nghiệp vụ. Không nên để controller hoặc application service gán trực tiếp `order.status = SHIPPED` sau khi nhận một request. Hãy cung cấp các phương thức biểu diễn hành động có ý nghĩa, để aggregate tự kiểm tra trạng thái hiện tại và điều kiện chuyển đổi.
+State is part of the business model. Controllers or application services should not assign `order.status = SHIPPED` directly after receiving a request. Provide methods expressing meaningful actions so the aggregate checks its own current state and transition conditions.
 
 ```java
 public enum OrderStatus {
@@ -83,7 +83,7 @@ public class Order {
         requireStatus(OrderStatus.DRAFT, "ORDER_CANNOT_BE_SUBMITTED");
         if (lines.isEmpty()) {
             throw new BusinessRuleViolation(
-                    "ORDER_EMPTY", "Đơn hàng phải có ít nhất một sản phẩm");
+                    "ORDER_EMPTY", "Order must have at least one product");
         }
         status = OrderStatus.PENDING_PAYMENT;
     }
@@ -130,7 +130,7 @@ public class Order {
                 && status != OrderStatus.PAYMENT_FAILED) {
             throw new BusinessRuleViolation(
                     "ORDER_CANNOT_BE_CANCELLED",
-                    "Đơn hàng không còn ở giai đoạn được phép hủy trực tiếp");
+                    "Order is no longer in a stage eligible for direct cancellation");
         }
         status = OrderStatus.CANCELLED;
     }
@@ -138,21 +138,21 @@ public class Order {
     private void requireStatus(OrderStatus expected, String code) {
         if (status != expected) {
             throw new BusinessRuleViolation(
-                    code, "Thao tác không hợp lệ với trạng thái hiện tại: " + status);
+                    code, "Operation is invalid for current status: " + status);
         }
     }
 }
 ```
 
-Đây là mã minh họa; constructor, getter, persistence mapping và các kiểu ID được lược bỏ. Điểm quan trọng là chỉ các phương thức nghiệp vụ mới thay đổi trạng thái. Mọi caller như REST controller, message handler hoặc tác vụ nền đều phải đi qua cùng quy tắc của aggregate.
+This is illustrative code; constructors, getters, persistence mapping, and ID types are omitted. The key point is that only business methods change state. Every caller — whether a REST controller, message handler, or background task — must pass through the same aggregate rules.
 
-Không nhất thiết phải dùng một framework state machine. Với quy trình có số trạng thái vừa phải, enum và phương thức chuyển đổi rõ ràng thường đủ dễ hiểu. Khi quy trình có nhiều nhánh, sự kiện, thời hạn và hành động bù trừ, có thể cân nhắc bảng chuyển trạng thái, policy riêng hoặc thư viện state machine. Công cụ không thay thế việc định nghĩa đúng quy tắc.
+Using a state machine framework is not mandatory. For workflows with a moderate number of states, an enum and explicit transition methods are usually clear enough. When workflows involve many branches, events, deadlines, and compensating actions, consider a transition table, dedicated policy, or state machine library. Tools do not replace defining the rules properly.
 
-## 4. Tách điều kiện chuyển trạng thái khỏi chi tiết giao thức
+## 4. Separate transition conditions from protocol details
 
-Controller chỉ nên xác nhận request có cấu trúc hợp lệ, xác thực người gọi và chuyển command cho use case. Nó không nên tự kiểm tra `status == PENDING_PAYMENT` rồi gán `CONFIRMED`, bởi một endpoint khác hoặc message consumer có thể bỏ qua cùng quy tắc.
+A controller should only validate that the request is structurally valid, authenticate the caller, and pass a command to the use case. It should not check `status == PENDING_PAYMENT` and assign `CONFIRMED` itself, because another endpoint or message consumer might bypass those same rules.
 
-Application service điều phối việc tải aggregate, gọi hành vi domain và lưu thay đổi:
+The application service orchestrates loading aggregates, invoking domain behavior, and saving changes:
 
 ```java
 @Service
@@ -175,11 +175,11 @@ class ConfirmPaymentService {
         if (!payment.matches(command.orderId(), command.amount(), command.currency())) {
             throw new BusinessRuleViolation(
                     "PAYMENT_DETAILS_MISMATCH",
-                    "Thông tin thanh toán không khớp với đơn hàng");
+                    "Payment details do not match the order");
         }
 
         if (payment.isAlreadyConfirmed()) {
-            return; // Callback lặp: xử lý idempotent nếu cùng kết quả đã xác nhận.
+            return; // Duplicate callback: handle idempotently if already confirmed with same outcome.
         }
 
         var order = orders.findById(command.orderId())
@@ -194,26 +194,26 @@ class ConfirmPaymentService {
 }
 ```
 
-Ví dụ giả định callback đã được xác thực chữ ký ở adapter hoặc tầng bảo mật phù hợp. Việc kiểm tra `providerReference`, đơn hàng, số tiền và tiền tệ giúp tránh áp dụng một callback hợp lệ về mặt chữ ký cho nhầm đơn. Nhánh idempotent cần so sánh kết quả đã lưu với callback mới; nếu callback lặp có nội dung khác, phải báo xung đột hoặc đưa vào quy trình điều tra, không được bỏ qua một cách mù quáng.
+The example assumes the callback signature was already verified in an adapter or appropriate security layer. Checking `providerReference`, order ID, amount, and currency prevents applying a valid-signature callback to the wrong order. The idempotent branch must compare the stored result against the new callback; if a duplicate callback carries different contents, raise a conflict or escalate for investigation rather than silently ignoring it.
 
-## 5. Phân loại lỗi trước khi xử lý
+## 5. Classify errors before handling them
 
-Không phải mọi lỗi đều là lỗi nghiệp vụ. Cần phân loại để tầng gọi biết nên sửa dữ liệu, thông báo người dùng, thử lại hay báo sự cố kỹ thuật.
+Not every error is a business error. Categorization is needed so calling layers know whether to fix data, notify the user, retry, or report a technical incident.
 
-| Nhóm lỗi | Ví dụ | Nơi thường phát sinh | Cách xử lý điển hình |
+| Error category | Example | Where it typically arises | Typical handling |
 |---|---|---|---|
-| Lỗi cấu trúc/validation đầu vào | Thiếu mã sản phẩm, số lượng âm, ngày sai định dạng | Presentation/API boundary | Trả lỗi validation, thường là HTTP `400` |
-| Lỗi nghiệp vụ | Đơn đã giao không thể hủy, thiếu tồn kho, thanh toán bị từ chối | Domain hoặc application policy | Trả mã lỗi nghiệp vụ ổn định và thông điệp phù hợp |
-| Không tìm thấy tài nguyên | Không có đơn hàng với ID được yêu cầu | Application/repository result | Thường ánh xạ HTTP `404` |
-| Xung đột trạng thái hoặc đồng thời | Hai request cùng chuyển trạng thái, version đã thay đổi | Domain check hoặc persistence concurrency | Thường trả HTTP `409`, yêu cầu client tải lại hoặc xử lý lại theo use case |
-| Lỗi kỹ thuật tạm thời | Database timeout, cache unavailable, API đối tác tạm lỗi | Infrastructure | Retry có giới hạn nếu thao tác an toàn; có thể trả `503` |
-| Lỗi kỹ thuật không dự kiến | Bug, mapping sai, null ngoài dự kiến | Bất kỳ tầng nào | Ghi log có correlation ID, trả lỗi tổng quát `500` |
+| Input structure / validation error | Missing product ID, negative quantity, malformed date | Presentation/API boundary | Return validation error, typically HTTP `400` |
+| Business error | Delivered order cannot be cancelled, insufficient stock, payment declined | Domain or application policy | Return a stable business error code and appropriate message |
+| Resource not found | No order exists with requested ID | Application/repository result | Typically mapped to HTTP `404` |
+| State or concurrency conflict | Two requests transition status together, version changed | Domain check or persistence concurrency | Typically return HTTP `409`, asking client to reload or retry per use case |
+| Transient technical error | Database timeout, cache unavailable, partner API temporary failure | Infrastructure | Bounded retry if the operation is safe; may return `503` |
+| Unexpected technical error | Bug, broken mapping, unexpected null | Any layer | Log with correlation ID, return generic `500` error |
 
-Validation đầu vào và quy tắc nghiệp vụ khác nhau. `@Valid` có thể kiểm tra số lượng là số dương hoặc trường bắt buộc có mặt. Nhưng điều kiện “đơn chưa bắt đầu chuẩn bị mới được hủy” phụ thuộc trạng thái hiện tại và phải được kiểm tra trong domain/use case. Một request có cú pháp đúng vẫn có thể không hợp lệ về nghiệp vụ.
+Input validation and business rules differ. `@Valid` can check that quantity is positive or required fields are present. However, the condition "an order can only be cancelled before preparation begins" depends on current state and must be checked in the domain/use case. A syntactically valid request can still be invalid in business terms.
 
-## 6. Dùng lỗi nghiệp vụ có mã ổn định
+## 6. Use business errors with stable codes
 
-Lỗi nghiệp vụ nên có mã máy đọc được để client, log và kiểm thử không phải phân tích chuỗi thông báo tiếng Việt. Có thể dùng một exception chung mang error code, hoặc các exception riêng cho từng trường hợp. Ví dụ:
+Business errors should carry machine-readable codes so clients, logs, and tests do not have to parse human-readable message strings. You can use a shared exception carrying an error code, or specific exceptions per case. For example:
 
 ```java
 public class BusinessRuleViolation extends RuntimeException {
@@ -230,13 +230,13 @@ public class BusinessRuleViolation extends RuntimeException {
 }
 ```
 
-Mã như `ORDER_CANNOT_BE_CANCELLED`, `ORDER_EMPTY` hoặc `PAYMENT_DETAILS_MISMATCH` là một phần hợp đồng lỗi của API nếu được trả cho client. Hãy đặt tên ổn định, tránh đổi mã chỉ vì câu thông báo được biên tập lại. Không đưa dữ liệu nội bộ, SQL, stack trace hoặc thông tin bí mật vào message.
+Codes such as `ORDER_CANNOT_BE_CANCELLED`, `ORDER_EMPTY`, or `PAYMENT_DETAILS_MISMATCH` are part of the API error contract when returned to clients. Keep names stable and avoid changing codes merely because message wording is edited. Never include internal data, SQL, stack traces, or secrets in messages.
 
-Một số hệ thống thích dùng result type thay cho exception đối với kết quả từ chối nghiệp vụ thường xuyên. Cách đó cũng hợp lệ nếu hợp đồng rõ ràng, ví dụ `Either<BusinessError, OrderResult>` hoặc một kiểu kết quả có `success` và `errorCode`. Điều quan trọng là không biến lỗi nghiệp vụ dự kiến thành `NullPointerException`, `IllegalStateException` chung chung hoặc một chuỗi khó phân biệt.
+Some systems prefer result types over exceptions for frequent business rejections. That approach is also valid when the contract is clear, such as `Either<BusinessError, OrderResult>` or a result type with `success` and `errorCode`. What matters is not turning expected business failures into `NullPointerException`, generic `IllegalStateException`, or hard-to-distinguish strings.
 
-## 7. Ánh xạ lỗi thành phản hồi HTTP
+## 7. Map errors to HTTP responses
 
-Presentation chịu trách nhiệm chuyển lỗi ứng dụng thành giao thức HTTP. Với Spring, có thể dùng `@RestControllerAdvice` và `ProblemDetail`:
+Presentation is responsible for translating application errors into the HTTP protocol. With Spring, you can use `@RestControllerAdvice` and `ProblemDetail`:
 
 ```java
 @RestControllerAdvice
@@ -245,8 +245,8 @@ class ApiExceptionHandler {
     @ExceptionHandler(OrderNotFoundException.class)
     ProblemDetail handleNotFound(OrderNotFoundException ex) {
         var problem = ProblemDetail.forStatus(HttpStatus.NOT_FOUND);
-        problem.setTitle("Không tìm thấy đơn hàng");
-        problem.setDetail("Đơn hàng được yêu cầu không tồn tại hoặc không khả dụng");
+        problem.setTitle("Order not found");
+        problem.setDetail("The requested order does not exist or is unavailable");
         problem.setProperty("code", "ORDER_NOT_FOUND");
         return problem;
     }
@@ -254,7 +254,7 @@ class ApiExceptionHandler {
     @ExceptionHandler(BusinessRuleViolation.class)
     ProblemDetail handleBusinessRule(BusinessRuleViolation ex) {
         var problem = ProblemDetail.forStatus(HttpStatus.CONFLICT);
-        problem.setTitle("Không thể thực hiện thao tác");
+        problem.setTitle("Operation cannot be performed");
         problem.setDetail(ex.getMessage());
         problem.setProperty("code", ex.code());
         return problem;
@@ -263,22 +263,22 @@ class ApiExceptionHandler {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     ProblemDetail handleValidation(MethodArgumentNotValidException ex) {
         var problem = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
-        problem.setTitle("Dữ liệu yêu cầu không hợp lệ");
+        problem.setTitle("Invalid request data");
         problem.setProperty("code", "REQUEST_VALIDATION_FAILED");
         return problem;
     }
 }
 ```
 
-Ví dụ minh họa cách ánh xạ; không phải mọi lỗi nghiệp vụ đều bắt buộc là `409`. Lỗi phụ thuộc quy tắc và hợp đồng API: một hành động xung đột với trạng thái hiện tại thường phù hợp `409 Conflict`; dữ liệu đầu vào đúng cú pháp nhưng không đáp ứng điều kiện miền có thể được API quy ước là `422 Unprocessable Content`. Hãy chọn nhất quán và ghi rõ trong hợp đồng. `404` cũng cần cân nhắc chính sách bảo mật: một số hệ thống trả cùng phản hồi cho tài nguyên không tồn tại và tài nguyên người gọi không được phép xem để tránh tiết lộ sự tồn tại.
+The example illustrates mapping; not every business error has to be `409`. Status codes depend on the rule and API contract: an action conflicting with current state typically fits `409 Conflict`; syntactically valid input failing domain conditions may be documented by the API as `422 Unprocessable Content`. Choose consistently and document it clearly in the contract. `404` also warrants security consideration: some systems return the same response for non-existent resources and unauthorized resources to avoid leaking resource existence.
 
-Không nên bắt mọi `Exception` rồi trả `400`, vì lỗi database hoặc bug phía server không phải lỗi người dùng. Lỗi kỹ thuật cần được ghi log ở phía server với stack trace và correlation ID; phản hồi client chỉ nên chứa thông tin an toàn và mã theo dõi nếu cần.
+Do not catch every `Exception` and return `400`, because database failures or server bugs are not user errors. Technical errors must be logged server-side with stack trace and correlation ID; client responses should contain only safe information and a tracking ID if needed.
 
-## 8. Bảo đảm chuyển trạng thái đúng khi có request đồng thời
+## 8. Guarantee correct state transitions under concurrent requests
 
-Kiểm tra trạng thái trong Java rồi lưu không đủ để ngăn hai request đồng thời. Ví dụ, hai nhân viên cùng mở một đơn `CONFIRMED`; cả hai đều đọc trạng thái đó, một người bắt đầu chuẩn bị, người còn lại cũng thực hiện cùng thao tác. Nếu không có kiểm soát đồng thời, cả hai có thể cùng ghi đè hoặc phát sinh tác dụng phụ lặp.
+Checking status in Java and then saving is not enough to stop two concurrent requests. For instance, two staff members open a `CONFIRMED` order at the same time; both read that status, one starts preparation, and the other performs the same action. Without concurrency control, both may overwrite each other or trigger duplicate side effects.
 
-Một lựa chọn phổ biến với JPA là optimistic locking bằng `@Version`:
+A common option with JPA is optimistic locking using `@Version`:
 
 ```java
 @Entity
@@ -294,17 +294,17 @@ class OrderEntity {
 }
 ```
 
-Khi cập nhật, ORM kiểm tra version đã đọc. Nếu một transaction khác cập nhật trước, thao tác sau có thể thất bại với optimistic locking exception. Application có thể chuyển lỗi đó thành xung đột nghiệp vụ, thường là HTTP `409`, để client tải trạng thái mới và quyết định lại.
+When updating, the ORM checks the version that was read. If another transaction updated first, the later operation can fail with an optimistic locking exception. Application can translate that failure into a business conflict, typically HTTP `409`, so the client reloads the fresh state and decides again.
 
-Không nên tự động retry mù quáng một command có tác dụng phụ bên ngoài. Retry có thể hợp lý nếu chỉ chạy lại thao tác database thuần, logic có thể tính lại từ trạng thái mới và không tạo tác dụng phụ trùng. Với thanh toán, gửi email hoặc tạo vận đơn, cần idempotency key, ghi nhận kết quả và phối hợp bằng outbox/saga hoặc quy trình tương ứng.
+Do not blindly auto-retry a command that has external side effects. Retrying can make sense when re-running pure database operations where logic can recompute from the fresh state without duplicate side effects. For payments, sending emails, or creating shipping labels, use idempotency keys, record outcomes, and coordinate via outbox/saga or an equivalent workflow.
 
-Ngoài optimistic locking, có thể dùng pessimistic lock hoặc cập nhật có điều kiện ở database cho các điểm tranh chấp cao. Chọn giải pháp dựa trên tần suất xung đột, throughput và khả năng xử lý khi xung đột xảy ra. Ràng buộc database như unique constraint vẫn cần thiết để bảo vệ dữ liệu trước các đường ghi khác nhau.
+Beyond optimistic locking, pessimistic locks or conditional database updates can be used for high-contention hotspots. Choose based on conflict frequency, throughput, and conflict-handling capability. Database constraints such as unique constraints remain necessary to protect data across multiple write paths.
 
-## 9. Xử lý sự kiện và tác dụng phụ sau chuyển trạng thái
+## 9. Handle events and side effects after state transitions
 
-Khi đơn chuyển từ `PENDING_PAYMENT` sang `CONFIRMED`, hệ thống có thể cần gửi thông báo, cập nhật kho hoặc phát sự kiện cho hệ thống vận chuyển. Không nên để domain entity tự gửi HTTP hoặc email. Domain có thể biểu đạt sự kiện nghiệp vụ; application điều phối việc ghi thay đổi và phát sự kiện; adapter thực hiện giao tiếp bên ngoài.
+When an order transitions from `PENDING_PAYMENT` to `CONFIRMED`, the system may need to send notifications, update inventory, or emit an event to the shipping system. Domain entities should not send HTTP requests or emails themselves. Domain can express business events; application coordinates persisting changes and publishing events; adapters perform external communication.
 
-Nếu cần bảo đảm trạng thái đơn và thông điệp được ghi cùng nhau, transactional outbox là một lựa chọn:
+When you need to ensure order status and messages are recorded together, the transactional outbox is one option:
 
 ```mermaid
 sequenceDiagram
@@ -315,24 +315,24 @@ sequenceDiagram
     participant C as Consumer
 
     A->>DB: Update order + insert outbox event
-    DB-->>A: Commit cùng transaction
-    O->>DB: Đọc outbox chưa gửi
+    DB-->>A: Commit in same transaction
+    O->>DB: Read unsent outbox
     O->>MQ: Publish event
     MQ-->>O: Acknowledge
-    O->>DB: Đánh dấu đã gửi
+    O->>DB: Mark as sent
     MQ->>C: Deliver event
-    C->>C: Xử lý idempotent
+    C->>C: Process idempotently
 ```
 
-Transaction database ghi trạng thái đơn và bản ghi outbox trong cùng commit. Dispatcher có thể gửi lại nếu gặp lỗi, do đó consumer phải idempotent và message nên có event ID duy nhất. Outbox không tạo ra giao dịch nguyên tử xuyên database và broker; nó giúp không mất sự kiện giữa commit dữ liệu và thao tác publish, với mô hình giao ít nhất một lần.
+The database transaction writes the order state and outbox record in the same commit. The dispatcher may resend if it encounters errors, so consumers must be idempotent and messages should have unique event IDs. Outbox does not create an atomic transaction spanning database and broker; it prevents losing events between data commit and publishing, with at-least-once delivery semantics.
 
-Với tác dụng phụ không quan trọng hoặc có thể tái tạo, `@TransactionalEventListener(phase = AFTER_COMMIT)` có thể đủ để chạy sau khi transaction commit. Tuy nhiên, listener trong cùng tiến trình vẫn có thể mất sự kiện nếu tiến trình dừng sau commit nhưng trước khi xử lý xong. Hãy dùng outbox khi yêu cầu độ tin cậy cần được bảo đảm qua restart.
+For non-critical or reproducible side effects, `@TransactionalEventListener(phase = AFTER_COMMIT)` may be sufficient to run after the transaction commits. However, in-process listeners can still lose events if the process stops after commit before completing execution. Use an outbox when reliability must survive restarts.
 
-## 10. Kiểm thử quy tắc chuyển trạng thái
+## 10. Test state transition rules
 
-Mỗi chuyển đổi nên có test cho cả trường hợp được phép và bị từ chối. Một bảng test có thể được xây dựng trực tiếp từ state transition table:
+Every transition should have tests for both allowed and rejected cases. A test table can be built directly from the state transition table:
 
-| Trạng thái hiện tại | Thao tác | Kết quả mong đợi |
+| Current status | Action | Expected result |
 |---|---|---|
 | `DRAFT` | `submit()` | `PENDING_PAYMENT` |
 | `PENDING_PAYMENT` | `paymentSucceeded()` | `CONFIRMED` |
@@ -341,10 +341,10 @@ Mỗi chuyển đổi nên có test cho cả trường hợp được phép và 
 | `CONFIRMED` | `startPreparation()` | `PREPARING` |
 | `PREPARING` | `dispatch()` | `SHIPPED` |
 | `SHIPPED` | `complete()` | `COMPLETED` |
-| `COMPLETED` | `cancel()` | Lỗi `ORDER_CANNOT_BE_CANCELLED` |
-| `CANCELLED` | `paymentSucceeded()` | Lỗi `PAYMENT_RESULT_NOT_EXPECTED` |
+| `COMPLETED` | `cancel()` | Error `ORDER_CANNOT_BE_CANCELLED` |
+| `CANCELLED` | `paymentSucceeded()` | Error `PAYMENT_RESULT_NOT_EXPECTED` |
 
-Ví dụ unit test domain:
+Example domain unit test:
 
 ```java
 class OrderStateTransitionTest {
@@ -362,27 +362,27 @@ class OrderStateTransitionTest {
 }
 ```
 
-Ngoài unit test, cần có:
+In addition to unit tests, include:
 
-- Application test chứng minh lỗi domain không làm gọi payment/refund/inventory port ngoài ý muốn.
-- Integration test chứng minh trạng thái và version được lưu đúng, rollback khi transaction thất bại.
-- Concurrency test cho hai command cạnh tranh cùng một đơn hàng.
-- API test xác nhận mã HTTP và error code ổn định.
-- Callback/idempotency test chứng minh cùng một thông báo thanh toán được giao lại không tạo tác dụng phụ trùng.
-- Outbox test chứng minh event được ghi cùng transaction và dispatcher có thể retry.
+- Application tests proving domain errors do not trigger unintended calls to payment/refund/inventory ports.
+- Integration tests proving status and version are persisted correctly, and rolled back when a transaction fails.
+- Concurrency tests for two competing commands targeting the same order.
+- API tests confirming stable HTTP status codes and error codes.
+- Callback/idempotency tests proving redelivered payment notifications do not create duplicate side effects.
+- Outbox tests proving events are written in the same transaction and the dispatcher can retry.
 
-## 11. Checklist review khi bổ sung quy tắc
+## 11. Review checklist when adding rules
 
-Trước khi hoàn thành một thay đổi liên quan trạng thái đơn hàng, hãy kiểm tra:
+Before completing a change involving order state, verify:
 
-1. Tất cả trạng thái có ý nghĩa nghiệp vụ và có tên rõ ràng chưa?
-2. Các chuyển đổi hợp lệ và bất hợp lệ đã được liệt kê chưa?
-3. Bất biến có được bảo vệ trong domain model thay vì chỉ kiểm tra ở controller không?
-4. Trạng thái đơn, thanh toán, giao hàng và hoàn tiền có bị gộp thành một enum khó quản lý không?
-5. Lỗi nghiệp vụ có mã ổn định, thông điệp an toàn và cách ánh xạ HTTP nhất quán không?
-6. Lỗi kỹ thuật có được phân biệt với lỗi nghiệp vụ và xử lý retry/timeout đúng không?
-7. Transaction có bao quanh các thay đổi dữ liệu cần cùng commit không? Tác dụng phụ ngoài database đã có cơ chế phối hợp chưa?
-8. Hai request đồng thời hoặc callback lặp có thể đưa đơn vào trạng thái sai hay gây tác dụng phụ trùng không?
-9. Test đã bao phủ chuyển đổi hợp lệ, chuyển đổi bị cấm, rollback, xung đột và idempotency chưa?
+1. Do all statuses have clear business meaning and clear names?
+2. Are both valid and invalid transitions listed?
+3. Are invariants protected in the domain model rather than checked only in controllers?
+4. Are order, payment, shipping, and refund states prevented from being merged into an unmanageable single enum?
+5. Do business errors have stable codes, safe messages, and consistent HTTP mappings?
+6. Are technical errors distinguished from business errors, with proper retry/timeout handling?
+7. Do transactions wrap data changes that must commit together? Do non-database side effects have a coordination mechanism?
+8. Could two concurrent requests or duplicate callbacks put an order into an invalid state or cause duplicate side effects?
+9. Do tests cover valid transitions, forbidden transitions, rollbacks, conflicts, and idempotency?
 
-Một mô hình trạng thái tốt không chỉ ngăn thao tác sai; nó còn làm rõ quy trình cho người phát triển, vận hành và người sử dụng API. Khi quy tắc được bảo vệ tại domain, application service điều phối giao dịch, lỗi được phân loại và ánh xạ nhất quán, hệ thống đơn hàng có thể phát triển thêm chức năng mà không làm các đường xử lý khác nhau tạo ra trạng thái mâu thuẫn.
+A well-designed state model does more than prevent invalid operations; it clarifies the workflow for developers, operators, and API consumers. When rules are protected in the domain, application services orchestrate transactions, and errors are classified and mapped consistently, the order system can evolve with new features without different processing paths creating contradictory states.

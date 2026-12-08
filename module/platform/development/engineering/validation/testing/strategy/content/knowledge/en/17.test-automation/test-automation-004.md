@@ -1,388 +1,388 @@
-# Chọn tầng tự động hóa phù hợp với hành vi cần kiểm chứng
+# Selecting the Right Automation Layer for the Behavior to Verify
 
-Tự động hóa kiểm thử giúp nhóm kiểm tra phần mềm lặp lại nhanh hơn, tạo phản hồi nhất quán và giảm công sức xác minh thủ công. Tuy nhiên, không phải mọi hành vi đều nên được tự động hóa ở cùng một tầng. Một quy tắc tính toán có thể được kiểm tra nhanh và rõ ràng ở cấp hàm; một hợp đồng giữa hai dịch vụ cần được xác nhận tại ranh giới giao tiếp; một luồng nghiệp vụ quan trọng cần được kiểm tra khi nhiều thành phần phối hợp; còn khả năng người dùng tìm thấy và hiểu một chức năng có thể cần quan sát trực tiếp.
+Test automation helps teams verify software repeatedly and faster, generate consistent feedback, and reduce manual verification effort. However, not every behavior should be automated at the same layer. A calculation rule can be checked quickly and clearly at the function level; a contract between two services needs verification at the communication boundary; a critical business flow needs checking when multiple components coordinate; while whether users can find and understand a feature may require direct observation.
 
-Chọn tầng tự động hóa phù hợp nghĩa là đặt kiểm tra ở nơi có thể xác nhận hành vi cần bảo vệ với tín hiệu đáng tin cậy, tốc độ phản hồi hợp lý và chi phí duy trì chấp nhận được. Quyết định này nên xuất phát từ hành vi, rủi ro và ranh giới của hệ thống, không chỉ từ công cụ hoặc framework mà nhóm đang sử dụng.
+Selecting the right automation layer means placing checks where the behavior to protect can be verified with reliable signals, reasonable feedback speed, and acceptable maintenance cost. This decision should stem from system behavior, risk, and boundaries—not merely from whichever tool or framework the team happens to use.
 
-## 1. Phân biệt hành vi cần kiểm chứng, loại kiểm thử và tầng tự động hóa
+## 1. Distinguishing Behavior to Verify, Test Type, and Automation Layer
 
-Ba khái niệm này có liên quan nhưng không đồng nghĩa.
+These three concepts are related but not synonymous.
 
-- **Hành vi cần kiểm chứng** là điều hệ thống phải làm hoặc không được làm trong một tình huống cụ thể. Ví dụ: đơn hàng không được ghi nhận thanh toán hai lần khi cùng một yêu cầu được gửi lại.
-- **Loại kiểm thử** mô tả mục tiêu hoặc đặc tính đang được kiểm tra, chẳng hạn kiểm thử chức năng, bảo mật, hiệu năng, khả năng phục hồi hoặc khả năng tương thích.
-- **Tầng tự động hóa** là nơi kiểm tra được thực hiện và ranh giới mà nó quan sát, chẳng hạn unit, component, API, contract, integration hoặc end-to-end.
+- **Behavior to verify** is what the system must or must not do in a specific situation. Example: an order must not record payment twice when the same request is resent.
+- **Test type** describes the objective or attribute being tested, such as functional, security, performance, resilience, or compatibility testing.
+- **Automation layer** is where the check is executed and the boundary it observes, such as unit, component, API, contract, integration, or end-to-end.
 
-Một hành vi có thể được kiểm tra bằng nhiều loại test ở nhiều tầng. Ví dụ, quy tắc phân quyền có thể được kiểm tra bằng unit test cho hàm quyết định quyền, API test để xác nhận yêu cầu trái phép bị từ chối và E2E test cho luồng người dùng có vai trò khác nhau. Mỗi tầng cung cấp một loại bằng chứng riêng; không nhất thiết phải lặp nguyên vẹn cùng một assertion ở mọi tầng.
+One behavior can be checked with multiple test types across multiple layers. For instance, an authorization rule can be checked via unit tests for the permission decision function, API tests to confirm unauthorized requests are rejected, and E2E tests for user flows with different roles. Each layer supplies distinct evidence; there is no need to duplicate the exact same assertion across every layer.
 
-### Xác định hành vi trước khi chọn công cụ
+### Defining Behavior Before Selecting Tools
 
-Hãy mô tả hành vi theo cấu trúc:
+Describe behavior in a structured way:
 
-1. Điều kiện ban đầu và vai trò liên quan.
-2. Hành động hoặc sự kiện kích hoạt.
-3. Kết quả mong đợi có thể quan sát.
-4. Trạng thái và tác dụng phụ phải được giữ.
-5. Các tình huống lỗi, biên hoặc bất thường có ý nghĩa.
+1. Initial conditions and roles involved.
+2. Triggering action or event.
+3. Observable expected result.
+4. State and side effects that must hold.
+5. Meaningful error, boundary, or abnormal situations.
 
-Ví dụ: “Khi một khách hàng gửi yêu cầu thanh toán với mã idempotency đã dùng trước đó và cùng nội dung, hệ thống trả lại kết quả của giao dịch đã tạo, không tạo thêm giao dịch hoặc trừ tiền lần nữa.” Hành vi này gợi ý kiểm tra logic khóa ở tầng đơn vị, tính duy nhất và giao dịch ở tầng tích hợp, cùng một số kịch bản API hoặc E2E để xác nhận luồng thực tế.
+Example: "When a customer submits a payment request with a previously used idempotency key and the same payload, the system returns the result of the already-created transaction without creating an extra transaction or charging again." This behavior suggests testing locking logic at the unit layer, uniqueness and transactions at the integration layer, along with selected API or E2E scenarios to verify the actual flow.
 
-Nếu mô tả chỉ là “kiểm thử thanh toán” thì chưa đủ để chọn tầng. Cần làm rõ đang xác nhận phép tính, hợp đồng với cổng thanh toán, trạng thái đơn hàng, trải nghiệm người dùng hay khả năng phục hồi khi timeout.
+A description like "test payment" is insufficient for choosing a layer. Clarify whether you are verifying arithmetic, the payment gateway contract, order status, user experience, or timeout resilience.
 
-## 2. Các tầng tự động hóa thường dùng
+## 2. Common Automation Layers
 
-Các tầng dưới đây mô tả phạm vi quan sát phổ biến. Tên gọi và ranh giới có thể khác giữa các tổ chức; điều quan trọng là thống nhất test đang kiểm tra gì, phụ thuộc nào được thay thế và bằng chứng nào được tạo ra.
+The layers below describe common observation scopes. Naming and boundaries vary across organizations; what matters is agreeing on what a test checks, which dependencies are replaced, and what evidence is produced.
 
-### Unit test
+### Unit Test
 
-Unit test kiểm tra một đơn vị nhỏ của mã, thường là hàm, phương thức hoặc lớp, trong phạm vi các phụ thuộc được kiểm soát. Nó phù hợp với quy tắc tính toán, chuyển đổi dữ liệu, quyết định nghiệp vụ và các trường hợp biên có đầu vào/đầu ra rõ.
+Unit tests verify a small unit of code—typically a function, method, or class—within controlled dependencies. They fit calculation rules, data transformations, business decisions, and boundary cases with clear inputs/outputs.
 
-Ưu điểm:
+Strengths:
 
-- Thường chạy nhanh và dễ chạy trên máy cá nhân.
-- Khi thất bại, phạm vi điều tra tương đối nhỏ.
-- Dễ tạo nhiều dữ liệu biên và tổ hợp điều kiện.
-- Có thể chạy thường xuyên trong quá trình phát triển và pull request.
+- Typically fast and easy to run locally.
+- When failing, the investigation scope is relatively small.
+- Easy to construct many boundary inputs and condition combinations.
+- Can run frequently during development and on pull requests.
 
-Giới hạn:
+Limitations:
 
-- Không tự chứng minh rằng các thành phần thật giao tiếp đúng.
-- Mock quá nhiều có thể khiến test xác nhận cách mã được viết thay vì hành vi cần giữ.
-- Có thể bỏ sót lỗi cấu hình, serialization, giao dịch hoặc phụ thuộc môi trường.
+- Does not prove by itself that real components communicate properly.
+- Excessive mocking can make tests verify how code is written rather than the behavior to preserve.
+- Can miss configuration, serialization, transaction, or environment dependency bugs.
 
-Unit test phù hợp khi hành vi có thể xác nhận ở một ranh giới nhỏ mà không cần dựng toàn bộ hệ thống. Không nên ép một luồng phân tán phức tạp thành unit test bằng cách mô phỏng mọi phụ thuộc rồi kết luận tích hợp đã an toàn.
+Unit tests fit when behavior can be verified at a small boundary without standing up the entire system. Do not force a complex distributed flow into a unit test by mocking every dependency and concluding integration is safe.
 
-### Component test
+### Component Test
 
-Component test kiểm tra một thành phần có ý nghĩa như module nghiệp vụ, service hoặc giao diện UI, thường thông qua giao diện công khai của thành phần. Các phụ thuộc bên ngoài có thể được thay thế có kiểm soát, trong khi phần lớn logic của thành phần chạy thật.
+Component tests verify a meaningful component such as a business module, service, or UI component, typically through its public interface. External dependencies may be replaced in a controlled manner while most internal component logic runs for real.
 
-Ví dụ, kiểm tra component giỏ hàng có thể xác nhận việc thêm sản phẩm, thay đổi số lượng, áp dụng mã giảm giá và hiển thị tổng tiền bằng dữ liệu kiểm soát. Test có thể chạy thành phần giao diện hoặc service cùng các thành phần nội bộ thật, nhưng không cần triển khai toàn bộ hệ thống.
+For example, testing a shopping cart component can verify adding items, changing quantities, applying discount codes, and displaying totals with controlled data. Tests can run the UI or service component with real internal parts without deploying the whole system.
 
-Component test hữu ích khi logic trải qua nhiều lớp nội bộ nhưng vẫn có thể cô lập thành phần. Nó thường tạo độ tin cậy cao hơn unit test cho tương tác nội bộ, với chi phí và thời gian ở mức trung gian.
+Component tests are useful when logic spans multiple internal layers while the component remains isolatable. They generally provide higher confidence in internal interactions than unit tests at moderate cost and runtime.
 
-### API test
+### API Test
 
-API test gửi yêu cầu qua giao diện lập trình công khai và kiểm tra phản hồi, trạng thái dữ liệu hoặc tác dụng phụ. Nó phù hợp với hợp đồng request/response, quy tắc nghiệp vụ tại ranh giới dịch vụ, xác thực, phân quyền, dữ liệu đầu vào, lỗi và tính lặp an toàn.
+API tests send requests through the public programmatic interface and verify responses, data state, or side effects. They suit request/response contracts, service-boundary business rules, authentication, authorization, input validation, errors, and idempotency.
 
-API test thường ổn định và dễ chẩn đoán hơn kiểm thử giao diện trình duyệt vì không phụ thuộc vào bố cục, animation hoặc selector. Tuy nhiên, nó không xác nhận đầy đủ người dùng có thể tìm thấy và hiểu các thao tác trên giao diện.
+API tests are generally more stable and easier to diagnose than browser UI tests because they do not depend on layout, animations, or selectors. However, they do not fully confirm that users can find and understand actions in the UI.
 
-### Contract test
+### Contract Test
 
-Contract test xác nhận provider và consumer tuân thủ kỳ vọng tại ranh giới giao tiếp. Nó phù hợp khi nhiều nhóm phát triển dịch vụ độc lập, khi tích hợp đối tác hoặc khi thay đổi schema và phiên bản có thể gây lỗi tương thích.
+Contract tests verify that provider and consumer adhere to expectations at the communication boundary. They fit when independent teams develop services, when integrating partners, or when schema and version changes risk breaking compatibility.
 
-Contract test có thể chạy nhanh hơn integration test đầy đủ vì chỉ xác minh các tương tác được định nghĩa. Tuy nhiên, nó không thay thế kiểm tra mạng, cấu hình, xác thực thật, giao dịch dữ liệu hoặc các lỗi chỉ xuất hiện khi các dịch vụ phối hợp trong môi trường thực.
+Contract tests can run faster than full integration tests because they verify only defined interactions. However, they do not replace checking real networking, configuration, authentication, data transactions, or bugs appearing only when services coordinate in real environments.
 
-### Integration test
+### Integration Test
 
-Integration test xác nhận hai hay nhiều thành phần thực sự phối hợp qua ranh giới như cơ sở dữ liệu, hàng đợi, cache, API hoặc dịch vụ phụ thuộc. Nó phù hợp với giao dịch, serialization, migration, retry, timeout, xử lý đồng thời, thứ tự sự kiện và tính nhất quán dữ liệu.
+Integration tests verify that two or more real components coordinate across boundaries such as databases, queues, caches, APIs, or dependent services. They suit transactions, serialization, migrations, retries, timeouts, concurrency, event ordering, and data consistency.
 
-Integration test có thể dùng dịch vụ phụ trợ thật trong container hoặc môi trường chuyên biệt. Nếu thay thế một phụ thuộc, cần nêu rõ test đang xác nhận logic consumer hay giao tiếp thật với provider. Một test dùng fake database không chứng minh truy vấn hoạt động đúng trên hệ quản trị cơ sở dữ liệu mục tiêu.
+Integration tests may use real backing services in containers or dedicated environments. If replacing a dependency, explicitly state whether the test verifies consumer logic or real communication with the provider. A test using a fake database does not prove queries work properly on the target DBMS.
 
-### System test và end-to-end test
+### System Test and End-to-End Test
 
-System test kiểm tra hệ thống như một tổng thể theo các yêu cầu chức năng hoặc phi chức năng. E2E test kiểm tra một luồng hoàn chỉnh qua nhiều thành phần từ điểm bắt đầu đến kết quả nghiệp vụ có ý nghĩa, thường từ góc nhìn người dùng hoặc hệ thống gọi.
+System tests check the system as a whole against functional or non-functional requirements. E2E tests check a complete flow across multiple components from start to meaningful business outcome, usually from a user or calling system perspective.
 
-E2E phù hợp với một số luồng quan trọng như đăng nhập, tạo đơn, thanh toán, phê duyệt hoặc hoàn tất quy trình. Nó có thể phát hiện lỗi cấu hình và tương tác mà test ở tầng thấp không thấy. Tuy nhiên, E2E thường chậm hơn, phụ thuộc môi trường và dữ liệu nhiều hơn, đồng thời khó định vị nguyên nhân khi thất bại.
+E2E suits key flows like login, order creation, checkout, approval, or workflow completion. It can uncover configuration and interaction bugs unseen by lower-layer tests. However, E2E is typically slower, more sensitive to environment and data issues, and harder to localize when failing.
 
-Không nên biến mọi biến thể đầu vào thành E2E. Những quy tắc tính toán hoặc trường hợp biên có thể được kiểm tra sâu hơn và nhanh hơn ở unit/API; E2E nên giữ cho những hành trình quan trọng cần bằng chứng xuyên suốt.
+Do not turn every input variation into an E2E test. Calculation rules or boundary cases can be tested deeper and faster at unit/API layers; reserve E2E for critical journeys requiring end-to-end evidence.
 
-### Kiểm thử giao diện và trình duyệt
+### UI and Browser Testing
 
-UI test tự động thao tác qua giao diện người dùng, chẳng hạn nhập liệu, nhấn nút, điều hướng và xác nhận nội dung. Nó phù hợp với các tương tác quan trọng mà API không thể xác nhận, như trạng thái hiển thị, điều hướng, phản hồi thông báo và hành vi trên trình duyệt được hỗ trợ.
+UI tests automate actions through the user interface, such as entering text, clicking buttons, navigating, and verifying content. They suit critical interactions APIs cannot confirm, such as visible states, navigation, notification feedback, and behavior across supported browsers.
 
-UI test dễ bị ảnh hưởng bởi thay đổi bố cục, selector, thời gian tải, animation và khác biệt thiết bị. Nên dùng locator có ngữ nghĩa, chờ điều kiện thực tế, giữ kịch bản ngắn và chỉ tự động hóa những hành vi có tiêu chí quan sát rõ.
+UI tests are sensitive to layout changes, selectors, load times, animations, and device differences. Use semantic locators, wait on real conditions, keep scenarios short, and automate only behaviors with clear observable criteria.
 
-### Kiểm thử thủ công và thăm dò
+### Manual and Exploratory Testing
 
-Không phải mọi hành vi đều có thể được mô tả đầy đủ trước. Kiểm thử thăm dò, đánh giá khả năng sử dụng, kiểm tra nội dung và một số đánh giá chuyên môn cần con người quan sát, đặt giả thuyết và thích ứng theo kết quả. Tự động hóa có thể hỗ trợ chuẩn bị dữ liệu, ghi nhận bằng chứng và hồi quy các quy tắc rõ ràng, nhưng không thay thế toàn bộ phán đoán của con người.
+Not all behavior can be specified fully upfront. Exploratory testing, usability evaluation, content inspection, and certain expert reviews require human observation, hypothesis building, and adaptation to results. Automation can assist with data setup, evidence capture, and regression of clear rules, but does not replace all human judgment.
 
-## 3. Dùng mô hình kim tự tháp kiểm thử như một nguyên tắc tham khảo
+## 3. Using the Test Pyramid as a Guiding Principle
 
-Kim tự tháp kiểm thử (test pyramid) là mô hình gợi ý phân bổ nhiều kiểm thử nhỏ, nhanh ở tầng dưới, ít kiểm thử tích hợp ở giữa và một tập kiểm thử hệ thống/E2E có chọn lọc ở tầng trên.
+The test pyramid is a model suggesting many small, fast checks at the bottom layer, fewer integration checks in the middle, and a selective set of system/E2E checks at the top layer.
 
 ```mermaid
 flowchart TB
-    A[Ít E2E / System test<br/>Luồng nghiệp vụ trọng yếu] --> B[Một lượng vừa phải<br/>API / Contract / Integration]
-    B --> C[Nhiều Unit / Component test<br/>Quy tắc, nhánh và dữ liệu biên]
+    A[Few E2E / System tests<br/>Critical business flows] --> B[Moderate amount<br/>API / Contract / Integration]
+    B --> C[Many Unit / Component tests<br/>Rules, branches, and boundary data]
 ```
 
-Mô hình này giúp tạo phản hồi nhanh và giảm chi phí bảo trì. Khi phần lớn quy tắc được kiểm tra ở tầng nhỏ, nhóm có thể phát hiện và định vị lỗi sớm. Các tầng cao xác nhận những tương tác không thể được chứng minh đầy đủ bằng test cô lập.
+This model delivers fast feedback and lowers maintenance cost. When most rules are checked at small layers, teams detect and localize bugs early. Higher layers confirm interactions that cannot be fully proven by isolated tests.
 
-Tuy nhiên, kim tự tháp không phải tỷ lệ bắt buộc cho mọi sản phẩm. Một hệ thống tích hợp nhiều dịch vụ có thể cần nhiều contract và integration test. Một sản phẩm UI có thể cần nhiều component test. Một thiết bị nhúng hoặc hệ thống phụ thuộc phần cứng có thể cần kiểm tra ở môi trường chuyên biệt. Hình dạng bộ test phải xuất phát từ kiến trúc, rủi ro và cách hệ thống được sử dụng.
+However, the pyramid is not a mandatory ratio for every product. A system integrating many services may need more contract and integration tests. A UI-heavy product may need more component tests. Embedded devices or hardware-dependent systems may require checks in specialized environments. Suite shape must reflect architecture, risk, and how the system is used.
 
-### Tránh mô hình kim tự tháp ngược
+### Avoiding the Inverted Pyramid
 
-Nếu phần lớn kiểm tra là E2E/UI, nhóm có thể gặp:
+If most checks are E2E/UI, teams may encounter:
 
-- Pipeline dài và phản hồi chậm.
-- Lỗi khó định vị vì nhiều thành phần cùng tham gia.
-- Chi phí dữ liệu, tài khoản và môi trường cao.
-- Test dễ hỏng do thay đổi giao diện hoặc timing.
-- Nhiều kiểm tra trùng lặp cùng một quy tắc ở tầng cao.
+- Long pipelines and slow feedback.
+- Hard-to-localize failures because many components participate.
+- High costs for data, accounts, and environments.
+- Brittle tests due to UI or timing changes.
+- Duplicate checks of the same rule at high layers.
 
-Điều này không có nghĩa phải giảm E2E bằng mọi giá. Nếu một rủi ro chỉ có thể được xác nhận qua luồng thật, cần giữ test đó và đầu tư làm nó ổn định. Mục tiêu là chọn đúng số lượng và vị trí kiểm tra, không ép bộ test khớp một hình minh họa.
+This does not mean cutting E2E at all costs. If a risk can only be confirmed via a real flow, keep that test and invest in stabilizing it. The goal is choosing the right count and placement of checks, not forcing a suite to match an illustration.
 
-## 4. Tiêu chí chọn tầng tự động hóa
+## 4. Criteria for Selecting Automation Layers
 
-Khi chọn tầng, hãy đánh giá ít nhất sáu yếu tố.
+When choosing a layer, evaluate at least six factors.
 
-### Ranh giới quan sát được
+### Observable Boundary
 
-Hỏi hành vi có thể được xác nhận ở ranh giới nhỏ nào. Nếu quy tắc có đầu vào và đầu ra rõ, unit test thường đủ. Nếu cần xác nhận serialization hoặc giao tiếp giữa hai dịch vụ, chọn contract hoặc integration. Nếu cần xác nhận nhiều bước của người dùng và trạng thái cuối, một E2E có thể phù hợp.
+Ask what is the smallest boundary where behavior can be verified. If a rule has clear inputs and outputs, unit tests usually suffice. If serialization or communication between two services must be verified, pick contract or integration. If multiple user steps and final states need confirmation, an E2E test may fit.
 
-### Mức độ rủi ro và hậu quả
+### Risk Level and Consequence
 
-Rủi ro cao có thể cần nhiều lớp kiểm soát. Ví dụ, phân quyền dữ liệu cần test logic chính sách, API âm tính và một số luồng E2E theo vai trò. Không nhất thiết nhân bản mọi trường hợp ở mọi tầng; mỗi test phải bảo vệ một giả định hoặc ranh giới khác nhau.
+High risks may warrant layered controls. For example, data authorization needs policy logic tests, negative API tests, and some role-based E2E flows. You do not need to clone every case across every layer; each test should guard a distinct assumption or boundary.
 
-### Tốc độ phản hồi và chi phí thực thi
+### Feedback Speed and Execution Cost
 
-Kiểm thử chạy thường xuyên nên có thời gian phản hồi phù hợp. Unit test thường rẻ để chạy trên mỗi thay đổi; E2E hoặc kiểm thử tải lớn có thể chạy sau hợp nhất hoặc theo lịch. Tuy nhiên, nếu lỗi có hậu quả cao và chỉ được phát hiện ở tầng cao, chi phí chạy chậm hơn có thể được chấp nhận.
+Frequently run checks need appropriate feedback times. Unit tests are usually cheap to run on every change; heavy E2E or load tests can run post-merge or on a schedule. However, if a high-consequence defect is only detectable at a high layer, slower execution cost may be acceptable.
 
-### Độ ổn định và khả năng chẩn đoán
+### Stability and Diagnosability
 
-Một test chỉ có giá trị khi kết quả đáng tin cậy. Nếu test phụ thuộc quá nhiều vào timing, dữ liệu dùng chung hoặc dịch vụ bên ngoài, hãy cân nhắc chuyển phần logic có thể cô lập xuống tầng thấp hơn và giữ một số kiểm tra tích hợp thật để xác nhận ranh giới.
+A test is valuable only when its results are trustworthy. If a test relies heavily on timing, shared data, or external services, consider moving isolatable logic to lower layers while keeping a few real integration checks to confirm boundaries.
 
-### Khả năng mô phỏng phụ thuộc
+### Ability to Simulate Dependencies
 
-Mock, stub và fake giúp kiểm soát đầu vào và tạo tình huống lỗi, nhưng cũng có thể che giấu sai lệch với phụ thuộc thật. Cần xác định chính xác điều gì được thay thế và bằng chứng nào vẫn cần được kiểm tra với thành phần thật.
+Mocks, stubs, and fakes help control inputs and trigger error cases, yet can mask mismatches with real dependencies. Specify precisely what is substituted and what evidence still must be verified against real components.
 
-### Chi phí bảo trì
+### Maintenance Cost
 
-Xem xét độ nhạy với thay đổi giao diện, schema, cấu hình, dữ liệu và môi trường. Test càng gần chi tiết triển khai không ổn định càng dễ phải sửa khi tái cấu trúc. Ưu tiên kiểm tra hợp đồng và hành vi quan sát được, đồng thời giữ test cấu trúc nội bộ ở nơi chúng mang lại giá trị rõ ràng.
+Consider sensitivity to UI, schema, configuration, data, and environment changes. The closer a test sits to unstable implementation details, the more often it breaks during refactoring. Prefer checking contracts and observable behavior, keeping internal structural tests only where they provide clear value.
 
-## 5. Ma trận gợi ý chọn tầng theo hành vi
+## 5. Layer Selection Matrix by Behavior
 
-Bảng sau là hướng dẫn ban đầu. Một hành vi có thể cần kết hợp nhiều tầng nếu mỗi tầng xác nhận một rủi ro khác nhau.
+The table below serves as an initial guide. One behavior may combine multiple layers if each verifies a different risk.
 
-| Hành vi cần kiểm chứng | Tầng thường phù hợp | Tầng bổ sung khi cần | Lý do |
+| Behavior to Verify | Typical Primary Layer | Supplemental Layer When Needed | Rationale |
 |---|---|---|---|
-| Công thức tính giá, thuế, chiết khấu | Unit | API / integration cho dữ liệu và giao dịch | Nhiều trường hợp biên, phản hồi nhanh, dễ định vị |
-| Quy tắc chuyển trạng thái đơn hàng | Unit / component | API / integration | Kiểm tra bảng trạng thái và tác dụng phụ |
-| Validation request và mã lỗi API | API | Contract | Xác nhận hành vi công khai và tương thích |
-| Schema request/response giữa hai dịch vụ | Contract | Integration | Kiểm tra kỳ vọng provider/consumer |
-| Ghi dữ liệu qua ORM vào database thật | Integration | API | Xác nhận mapping, transaction và constraint thực tế |
-| Xử lý webhook trùng hoặc đến trễ | Integration | E2E có chọn lọc | Kiểm tra retry, idempotency và trạng thái phân tán |
-| Phân quyền theo tenant | Unit cho policy | API / security / E2E | Kiểm tra cả quyết định quyền và ranh giới truy cập thật |
-| Người dùng hoàn tất quy trình đặt hàng | E2E | Component / API | Xác nhận luồng xuyên hệ thống |
-| Nhãn, thông báo và trạng thái giao diện | Component / UI | Usability testing | Kiểm tra hiển thị và khả năng tương tác |
-| Hành vi trên trình duyệt/thiết bị hỗ trợ | UI / compatibility | E2E | Cần xác nhận trên môi trường mục tiêu |
-| Thời gian phản hồi của API dưới tải | Performance/API | System | Đo hiệu năng tại ranh giới chịu tải |
-| Khôi phục khi database hoặc dịch vụ phụ thuộc lỗi | Integration / resilience | System / E2E | Kiểm tra tác động qua nhiều thành phần |
-| Người dùng có tìm thấy chức năng không | Đánh giá với người dùng | UI test cho hồi quy rõ ràng | Khả năng tìm thấy cần quan sát hành vi thực |
+| Pricing, tax, discount formulas | Unit | API / integration for data and transactions | Many boundary cases, fast feedback, easy localization |
+| Order state transition rules | Unit / component | API / integration | Verifies state table and side effects |
+| API request validation and error codes | API | Contract | Verifies public behavior and compatibility |
+| Request/response schema between two services | Contract | Integration | Checks provider/consumer expectations |
+| Writing data via ORM into real database | Integration | API | Verifies real mapping, transactions, and constraints |
+| Handling duplicate or delayed webhooks | Integration | Selective E2E | Checks retries, idempotency, and distributed state |
+| Tenant-based authorization | Unit for policy | API / security / E2E | Verifies both permission decision and real access boundary |
+| User completing checkout process | E2E | Component / API | Verifies cross-system flow |
+| UI labels, messages, and states | Component / UI | Usability testing | Verifies rendering and interactivity |
+| Behavior on supported browsers/devices | UI / compatibility | E2E | Requires confirmation on target environments |
+| API response time under load | Performance/API | System | Measures performance at load-bearing boundary |
+| Recovery when database or dependent service fails | Integration / resilience | System / E2E | Verifies multi-component impact |
+| Whether users can discover a feature | User evaluation | UI test for clear regressions | Discoverability requires observing real behavior |
 
-## 6. Quy trình quyết định tầng tự động hóa
+## 6. Decision Process for Automation Layers
 
-Có thể dùng quy trình sau cho từng hành vi hoặc rủi ro:
+Use the following workflow for each behavior or risk:
 
-1. **Mô tả hành vi:** nêu điều kiện, hành động, kết quả và bất biến cần giữ.
-2. **Xác định ranh giới:** tìm thành phần hoặc giao diện nhỏ nhất có thể quan sát hành vi.
-3. **Đánh giá rủi ro:** xác định hậu quả, khả năng xảy ra và nhóm người dùng bị ảnh hưởng.
-4. **Chọn tầng chính:** đặt test ở tầng có thể kiểm tra hành vi với độ tin cậy cao và chi phí phù hợp.
-5. **Xác định bằng chứng còn thiếu:** xem test ở tầng chính có bỏ qua tương tác, cấu hình hoặc môi trường quan trọng nào không.
-6. **Bổ sung tầng khác có mục đích:** thêm contract, integration hoặc E2E chỉ khi nó xác nhận một giả định khác có giá trị.
-7. **Chọn thời điểm chạy:** test nhanh chạy thường xuyên; test nặng chạy ở mốc phù hợp với rủi ro và thời gian phản hồi.
-8. **Đánh giá tính ổn định:** xác minh dữ liệu độc lập, điều kiện lặp lại và khả năng chẩn đoán.
-9. **Rà soát sau thay đổi:** khi kiến trúc hoặc hành vi đổi, xem test còn nằm đúng tầng và có còn bằng chứng cần thiết không.
+1. **Describe the behavior:** state conditions, actions, outcomes, and invariants to preserve.
+2. **Identify the boundary:** find the smallest component or interface where behavior is observable.
+3. **Assess risk:** determine impact, likelihood, and affected user groups.
+4. **Select the primary layer:** place the test at the layer offering high reliability and reasonable cost.
+5. **Identify missing evidence:** examine whether primary-layer tests miss critical interactions, configurations, or environments.
+6. **Add another layer purposefully:** add contract, integration, or E2E only when it validates a distinct valuable assumption.
+7. **Choose execution timing:** fast checks run frequently; heavy checks run at points matching risk and feedback needs.
+8. **Evaluate stability:** verify independent data, repeatable conditions, and diagnosability.
+9. **Review after changes:** when architecture or behavior shifts, verify tests remain at the right layer with needed evidence.
 
 ```mermaid
 flowchart TD
-    A[Mô tả hành vi và rủi ro] --> B{Có thể kiểm tra tại đơn vị nhỏ?}
-    B -->|Có| C[Unit / Component]
-    B -->|Không| D{Hành vi nằm ở ranh giới dịch vụ?}
-    D -->|Có| E[API / Contract / Integration]
-    D -->|Không| F{Cần xác nhận luồng hoàn chỉnh?}
-    F -->|Có| G[System / E2E]
-    F -->|Không| H[Đánh giá thủ công / chuyên gia / người dùng]
-    C --> I[Kiểm tra bằng chứng còn thiếu]
+    A[Describe behavior and risk] --> B{Can be checked at small unit?}
+    B -->|Yes| C[Unit / Component]
+    B -->|No| D{Is behavior at service boundary?}
+    D -->|Yes| E[API / Contract / Integration]
+    D -->|No| F{Need to confirm complete flow?}
+    F -->|Yes| G[System / E2E]
+    F -->|No| H[Manual / expert / user evaluation]
+    C --> I[Check missing evidence]
     E --> I
     G --> I
     H --> I
-    I --> J{Có rủi ro khác chưa được xác nhận?}
-    J -->|Có| K[Bổ sung tầng hoặc phương pháp có mục đích]
-    J -->|Không| L[Đặt lịch chạy và theo dõi]
+    I --> J{Are other risks unverified?}
+    J -->|Yes| K[Add purposeful layer or method]
+    J -->|No| L[Schedule execution and monitor]
     K --> L
 ```
 
-Quy trình này không phải cây quyết định cứng. Một luồng có thể cần unit test và E2E cùng lúc; một hành vi có thể không phù hợp với tự động hóa hoàn toàn. Cần giải thích vì sao mỗi tầng được chọn và bằng chứng nó bổ sung.
+This process is not a rigid decision tree. A flow may need both unit tests and E2E simultaneously; a behavior may not fit full automation. Be able to explain why each layer was chosen and what evidence it adds.
 
-## 7. Thiết kế test ở tầng thấp mà vẫn bảo vệ hành vi
+## 7. Designing Lower-Layer Tests That Still Protect Behavior
 
-Đặt nhiều kiểm thử ở tầng thấp chỉ hữu ích khi chúng xác nhận hành vi có ý nghĩa. Test không nên khóa chặt mọi chi tiết nội bộ khiến việc tái cấu trúc hợp lý trở nên tốn kém.
+Placing many checks at lower layers helps only when they verify meaningful behavior. Tests must not lock down every internal detail so tightly that valid refactoring becomes expensive.
 
-### Kiểm tra qua đầu vào và đầu ra có ý nghĩa
+### Checking Through Meaningful Inputs and Outputs
 
-Với một quy tắc nghiệp vụ, ưu tiên kiểm tra kết quả theo hợp đồng của đơn vị. Ví dụ, hàm tính phí giao hàng nên được kiểm tra bằng khu vực, trọng lượng và tổng đơn; assertion xác nhận phí và lỗi theo chính sách. Không cần xác nhận mọi lời gọi hàm nội bộ nếu thứ tự gọi không thuộc yêu cầu.
+For a business rule, prioritize testing outcomes via the unit's contract. For example, a shipping fee function should be tested by zone, weight, and order total; assertions verify fees and errors per policy. No need to assert every internal helper call if call ordering is not a requirement.
 
-### Dùng test double đúng mục đích
+### Using Test Doubles Purposefully
 
-Các test double gồm:
+Test doubles include:
 
-- **Dummy:** đối tượng truyền vào nhưng không được sử dụng trong test.
-- **Stub:** cung cấp phản hồi đã định trước.
-- **Fake:** triển khai đơn giản nhưng có hành vi hoạt động, ví dụ repository trong bộ nhớ.
-- **Mock:** ghi nhận tương tác để xác nhận lời gọi hoặc tham số cụ thể.
+- **Dummy:** an object passed in but unused in the test.
+- **Stub:** supplies predefined responses.
+- **Fake:** simplified working implementation, e.g., an in-memory repository.
+- **Mock:** records interactions to assert specific calls or arguments.
 
-Dùng stub để mô phỏng timeout hoặc lỗi của dịch vụ thanh toán có thể hữu ích cho unit/component test. Dùng fake repository có thể giúp kiểm tra quy tắc nghiệp vụ nhanh. Nhưng cần có integration test với database thật để xác nhận truy vấn, transaction và constraint.
+Using stubs to simulate payment gateway timeouts or errors is useful for unit/component tests. Using fake repositories accelerates business rule testing. Yet integration tests with a real database remain necessary to verify queries, transactions, and constraints.
 
-Mock nên được dùng khi tương tác đó là một phần của hợp đồng cần xác nhận, chẳng hạn bảo đảm một giao dịch không được gửi hai lần. Tránh mock mọi lớp và xác nhận thứ tự gọi nội bộ nếu điều đó không ảnh hưởng đến hành vi bên ngoài.
+Mocks should be used when the interaction itself is part of the contract to assert, such as ensuring a transaction is not sent twice. Avoid mocking every class and asserting internal call sequences if they do not affect external behavior.
 
-### Tránh kiểm thử triển khai thay vì hành vi
+### Avoiding Testing Implementation Instead of Behavior
 
-Một test kiểm tra tên phương thức helper hoặc cấu trúc biến riêng có thể thất bại khi tái cấu trúc dù kết quả nghiệp vụ không đổi. Khi test tập trung vào hành vi quan sát được, nhóm có thể thay đổi cách triển khai mà vẫn giữ được bảo vệ cần thiết.
+A test checking private helper names or internal variable layouts can fail during refactoring even when business outcomes stay identical. When tests focus on observable behavior, teams can evolve implementation while keeping necessary protection.
 
-## 8. Chọn tầng cho các hành vi xuyên dịch vụ
+## 8. Selecting Layers for Cross-Service Behaviors
 
-Hệ thống nhiều dịch vụ thường có lỗi ở ranh giới: schema không tương thích, timeout, retry, sự kiện trùng, quyền không được truyền đúng hoặc dữ liệu cập nhật không nhất quán. Không thể giải quyết các rủi ro này chỉ bằng unit test.
+Multi-service systems commonly fail at boundaries: incompatible schemas, timeouts, retries, duplicate events, mispropagated permissions, or inconsistent data updates. These risks cannot be solved solely by unit tests.
 
-### Bắt đầu từ hợp đồng
+### Start from Contracts
 
-Nếu provider và consumer phát triển độc lập, contract test giúp xác nhận các tương tác quan trọng trước khi triển khai chung. Nó phù hợp để kiểm tra trường bắt buộc, kiểu dữ liệu, mã lỗi, giá trị enum và các kỳ vọng mà consumer thực sự sử dụng.
+When provider and consumer evolve independently, contract tests verify critical interactions before joint deployment. They suit checking required fields, data types, error codes, enum values, and expectations consumers actually rely on.
 
-### Bổ sung integration cho hành vi thực
+### Supplement with Integration for Real Behavior
 
-Integration test nên xác nhận những điều contract test không chứng minh, chẳng hạn:
+Integration tests should verify what contract tests do not prove, such as:
 
-- Serialization/deserialization thực tế.
-- Transaction và ràng buộc database.
-- Giao nhận message và acknowledgement.
-- Retry, timeout và xử lý đồng thời.
-- Cấu hình xác thực, mạng và chứng thư.
-- Cache, nhất quán dữ liệu và xử lý sự kiện đến trễ.
+- Actual serialization/deserialization.
+- Database transactions and constraints.
+- Message delivery and acknowledgement.
+- Retries, timeouts, and concurrency.
+- Authentication, networking, and certificate configuration.
+- Caching, data consistency, and delayed event handling.
 
-### Giữ E2E cho luồng quan trọng
+### Reserve E2E for Critical Flows
 
-Một số E2E xác nhận rằng các dịch vụ được triển khai và cấu hình đúng để hoàn thành nghiệp vụ. Chẳng hạn, khách hàng tạo đơn, thanh toán và nhận trạng thái xác nhận. E2E nên kiểm tra kết quả nghiệp vụ và những điểm tương tác chính, không cần lặp mọi biến thể dữ liệu đã được kiểm tra sâu ở tầng thấp.
+Selected E2E tests confirm services are deployed and configured properly to complete business tasks—for instance, a customer placing an order, paying, and receiving confirmation status. E2E should check business outcomes and key interaction points without repeating every data variant already tested deeply at lower layers.
 
-## 9. Chọn tầng cho giao diện người dùng
+## 9. Selecting Layers for the User Interface
 
-UI là nơi nhiều nhóm có xu hướng tự động hóa quá nhiều vì mọi hành vi đều có thể được thao tác bằng trình duyệt. Tuy nhiên, một thay đổi bố cục nhỏ có thể làm hỏng nhiều test dù logic nghiệp vụ không đổi.
+The UI is where many teams over-automate because every behavior can be driven via a browser. Yet a minor layout tweak can break many tests even when business logic has not changed.
 
-### Ưu tiên component test cho logic giao diện
+### Prefer Component Tests for UI Logic
 
-Component test phù hợp với trạng thái hiển thị, validation, thông báo, điều kiện enable/disable và tương tác cục bộ. Nó thường chạy nhanh hơn trình duyệt E2E và dễ kiểm tra nhiều trạng thái.
+Component tests suit display states, validation, messages, enable/disable conditions, and local interactions. They typically run faster than browser E2E and easily test many states.
 
-### Dùng UI/E2E cho hành trình cần xác nhận thực
+### Use UI/E2E for Journeys Needing Real Confirmation
 
-Giữ test trình duyệt cho luồng quan trọng như đăng nhập, tìm kiếm, đặt hàng, gửi biểu mẫu và phê duyệt. Dùng locator theo role, label hoặc accessible name thay vì selector phụ thuộc cấu trúc CSS khi có thể. Chờ trạng thái hoặc điều kiện thực tế thay vì dùng thời gian ngủ cố định.
+Keep browser tests for critical flows like login, search, checkout, form submission, and approval. Use locators by role, label, or accessible name instead of CSS structure selectors wherever possible. Wait on real states or conditions rather than fixed sleep durations.
 
-### Không tự động hóa phán đoán khả dụng
+### Do Not Automate Usability Judgments
 
-Test có thể xác nhận nút tồn tại, có nhãn truy cập và thông báo xuất hiện. Nhưng nó không thể tự kết luận người dùng có hiểu nhãn, tìm thấy chức năng hoặc cảm thấy tự tin hay không. Các câu hỏi đó cần đánh giá với người dùng đại diện hoặc chuyên gia phù hợp.
+Tests can confirm a button exists, carries an accessible label, and displays a message. They cannot conclude whether users understand the label, find the feature, or feel confident. Those questions require evaluation with representative users or appropriate specialists.
 
-## 10. Xác định thời điểm chạy theo tầng
+## 10. Determining Execution Timing by Layer
 
-Tầng tự động hóa và thời điểm chạy là hai quyết định liên quan nhưng khác nhau. Một test API có thể chạy trên mỗi pull request nếu nhanh; một integration test cần database có thể chạy ở pull request hoặc sau hợp nhất tùy thời gian và độ ổn định; một E2E dài có thể chạy theo lịch hoặc trước phát hành.
+Automation layer and execution timing are related but distinct decisions. An API test can run on every pull request if fast; a database-backed integration test can run on pull requests or post-merge depending on duration and stability; a long E2E suite can run on a schedule or pre-release.
 
-| Thời điểm | Tầng thường phù hợp | Mục tiêu |
+| Timing | Typically Suitable Layers | Goal |
 |---|---|---|
-| Khi lập trình | Unit, component nhỏ, lint và kiểm tra kiểu | Phản hồi nhanh ngay tại nơi tạo thay đổi |
-| Pull request | Unit, component, contract, API và integration quan trọng | Ngăn lỗi mới đi vào nhánh chính |
-| Sau hợp nhất | Integration rộng, E2E cốt lõi | Xác nhận tương tác giữa các thay đổi đã tích hợp |
-| Theo lịch | Hồi quy rộng, trình duyệt, cấu hình và kiểm thử dài | Tìm lỗi phụ thuộc môi trường hoặc tổ hợp ít chạy |
-| Trước phát hành | E2E trọng yếu, hiệu năng, bảo mật và phục hồi | Xác nhận điều kiện phát hành và rủi ro còn lại |
-| Sau phát hành | Smoke test, synthetic monitoring và kiểm tra nghiệp vụ | Xác nhận hệ thống thực tế đang hoạt động |
+| During coding | Unit, small component, lint, and type checks | Rapid feedback right where changes occur |
+| Pull request | Unit, component, contract, API, and key integration | Prevent new defects from entering main branch |
+| Post-merge | Broad integration, core E2E | Verify interactions across integrated changes |
+| Scheduled | Broad regression, browsers, configs, and long tests | Find environment-dependent or rare-combination bugs |
+| Pre-release | Critical E2E, performance, security, and recovery | Verify release criteria and residual risk |
+| Post-release | Smoke tests, synthetic monitoring, and business checks | Confirm the live system operates properly |
 
-Không nên chuyển một test sang chạy muộn chỉ vì nó chậm nếu test đó bảo vệ rủi ro cần chặn trước hợp nhất. Hãy xem có thể làm test nhanh hơn, chia nhỏ hoặc chuyển phần logic xuống tầng thấp mà vẫn giữ kiểm tra ranh giới cần thiết không.
+Do not defer a test to a later stage merely because it is slow if it guards a risk that must block merges. Examine whether it can be sped up, split, or have isolatable logic moved to lower layers while retaining needed boundary checks.
 
-## 11. Ví dụ tổng hợp: tự động hóa quy trình đặt hàng
+## 11. Comprehensive Example: Automating an Order Checkout Workflow
 
-Giả sử một ứng dụng thương mại điện tử cho phép khách hàng chọn sản phẩm, áp dụng mã giảm giá, thanh toán và theo dõi đơn hàng. Nhóm xác định các hành vi quan trọng và phân bổ tầng như sau:
+Suppose an e-commerce app lets customers select products, apply discount codes, pay, and track orders. The team identifies key behaviors and allocates layers as follows:
 
-| Hành vi | Tầng chính | Kiểm tra bổ sung | Lý do chọn |
+| Behavior | Primary Layer | Supplemental Checks | Rationale |
 |---|---|---|---|
-| Tính tổng tiền và thuế đúng | Unit | API với dữ liệu đại diện | Nhiều tổ hợp và giá trị biên, cần phản hồi nhanh |
-| Mã giảm giá chỉ dùng khi đủ điều kiện | Unit / component | API | Quy tắc quyết định và thông báo lỗi |
-| API tạo đơn từ chối dữ liệu không hợp lệ | API | Contract | Hợp đồng đầu vào và mã lỗi công khai |
-| Dịch vụ đơn hàng tương thích với cổng thanh toán | Contract | Integration | Provider/consumer có thể phát triển độc lập |
-| Thanh toán được ghi nhận một lần khi retry | Integration | E2E cho luồng thanh toán chính | Cần kiểm tra khóa idempotency, transaction và trạng thái |
-| Webhook đến trễ không làm trạng thái quay lùi | Integration | Một kịch bản E2E có kiểm soát | Lỗi phụ thuộc thứ tự và xử lý sự kiện |
-| Người dùng hoàn tất mua hàng | E2E | Component cho từng trạng thái giao diện | Xác nhận hành trình chính xuyên hệ thống |
-| Người dùng hiểu đơn đang chờ hay đã thanh toán | Đánh giá khả năng sử dụng | UI test kiểm tra trạng thái và thông báo | Cần cả hành vi thực và kiểm tra hồi quy giao diện |
+| Calculate total and tax accurately | Unit | API with representative data | Many combinations and boundaries; needs fast feedback |
+| Apply coupon only when eligible | Unit / component | API | Decision rules and error messages |
+| Create-order API rejects invalid data | API | Contract | Public input contract and error codes |
+| Order service compatible with payment gateway | Contract | Integration | Provider/consumer may develop independently |
+| Payment recorded once on retry | Integration | E2E for main payment flow | Requires checking idempotency keys, transactions, and state |
+| Late webhook does not regress state | Integration | One controlled E2E scenario | Order-dependent and event-handling bugs |
+| User completes purchase | E2E | Component for individual UI states | Confirms key cross-system journey |
+| User understands pending vs. paid order | Usability evaluation | UI test checking status and messages | Needs both real behavior and UI regression check |
 
-### Xác định các test cụ thể
+### Defining Specific Tests
 
-**Unit:** kiểm tra hàm tính tổng tiền với giá trị biên, thuế, chiết khấu, tiền tệ và làm tròn. Kiểm tra điều kiện mã giảm giá hết hạn, vượt giới hạn hoặc không áp dụng cho sản phẩm.
+**Unit:** test total calculation functions with boundary values, taxes, discounts, currencies, and rounding. Test coupon expiry, usage limits, or product ineligibility.
 
-**Component:** kiểm tra giỏ hàng cập nhật số lượng, hiển thị lỗi, tính lại tổng tiền và khóa nút thanh toán khi dữ liệu không hợp lệ.
+**Component:** test cart updating quantities, showing errors, recalculating totals, and disabling the checkout button on invalid input.
 
-**API:** gửi request tạo đơn hợp lệ, thiếu trường, sai kiểu, không đủ quyền và mã idempotency đã sử dụng. Xác nhận mã trạng thái, body, dữ liệu lưu và lỗi theo hợp đồng.
+**API:** send valid create-order requests, missing fields, wrong types, insufficient permissions, and reused idempotency keys. Verify status codes, bodies, persisted data, and contract errors.
 
-**Contract:** xác nhận provider thanh toán và dịch vụ đơn hàng thống nhất schema, mã lỗi, đơn vị tiền tệ, trạng thái và cách truyền mã tham chiếu.
+**Contract:** verify payment provider and order service agree on schemas, error codes, currency units, statuses, and reference ID passing.
 
-**Integration:** dùng database và hàng đợi thật trong môi trường kiểm thử để gửi webhook trùng, trễ, sai thứ tự; mô phỏng timeout sau khi provider đã xử lý và xác nhận không tạo giao dịch trùng.
+**Integration:** use real databases and queues in the test environment to send duplicate, delayed, or out-of-order webhooks; simulate timeout after provider processing and confirm no duplicate transaction is created.
 
-**E2E:** chạy một số hành trình trọng yếu từ chọn sản phẩm đến nhận trạng thái cuối. Không cần tạo E2E cho mọi tổ hợp thuế hoặc mã giảm giá vì chúng đã được kiểm tra sâu ở tầng thấp.
+**E2E:** run a few critical journeys from selecting products to receiving final status. Do not build E2E tests for every tax or coupon combination already tested deeply at lower layers.
 
-**Đánh giá với người dùng:** quan sát người dùng mới hoàn thành mua hàng và giải thích trạng thái thanh toán. Nếu họ hiểu sai thông báo, sửa nội dung và kiểm tra lại với người dùng phù hợp.
+**User evaluation:** observe new users completing checkout and explaining payment status. If they misinterpret messages, revise copy and re-evaluate with appropriate users.
 
-### Bằng chứng cần có trước phát hành
+### Evidence Needed Before Release
 
-- Các quy tắc tính toán và điều kiện nghiệp vụ quan trọng có unit/component test đạt.
-- Hợp đồng giữa dịch vụ đơn hàng và thanh toán được xác minh.
-- Các rủi ro retry, webhook và trạng thái dữ liệu có integration test đáng tin cậy.
-- Luồng mua hàng cốt lõi có E2E đạt trên môi trường phù hợp.
-- Các vấn đề khả dụng quan trọng được đánh giá và có hành động xử lý.
-- Rủi ro chưa thể kiểm chứng đầy đủ được ghi nhận và chấp nhận đúng thẩm quyền.
+- Critical calculation rules and business conditions pass unit/component tests.
+- Contracts between order and payment services are verified.
+- Retry, webhook, and data-state risks have reliable integration tests.
+- Core purchase flow passes E2E in an appropriate environment.
+- Critical usability issues are evaluated with action items.
+- Risks that cannot be fully verified are documented and accepted by proper authority.
 
-## 12. Đánh giá chất lượng của lựa chọn tầng
+## 12. Evaluating Layer Selection Quality
 
-Sau khi triển khai bộ test, nhóm cần xem quyết định chọn tầng có tạo ra bằng chứng mong muốn hay không. Một số chỉ số và câu hỏi có thể hỗ trợ:
+After deploying the suite, teams should examine whether layer choices deliver expected evidence. Signals and questions to help:
 
-| Tín hiệu | Câu hỏi cần xem xét |
+| Signal | Questions to Consider |
 |---|---|
-| Thời gian phản hồi theo tầng | Tầng nào đang làm chậm vòng phát triển? |
-| Tỷ lệ flaky | Test ở tầng nào dễ bị ảnh hưởng bởi dữ liệu hoặc môi trường? |
-| Khả năng định vị lỗi | Khi fail, có biết thành phần hoặc hợp đồng gây vấn đề không? |
-| Lỗi lọt | Có loại lỗi nào chỉ xuất hiện sau khi tích hợp hoặc phát hành? |
-| Test trùng lặp | Có nhiều test cùng xác nhận một hành vi mà không thêm bằng chứng không? |
-| Chi phí bảo trì | Tầng nào thường xuyên phải sửa do thay đổi không liên quan đến hành vi? |
-| Độ bao phủ rủi ro | Rủi ro quan trọng có test phù hợp và kết quả đáng tin cậy chưa? |
+| Feedback time by layer | Which layer is slowing down the development cycle? |
+| Flaky rate | Which layer's tests are sensitive to data or environment issues? |
+| Fault localization | On failure, can we tell which component or contract caused the issue? |
+| Escaped defects | Are certain defects appearing only after integration or release? |
+| Duplicate tests | Are multiple tests confirming the same behavior without adding evidence? |
+| Maintenance cost | Which layer frequently requires fixes due to behavior-unrelated changes? |
+| Risk coverage | Do critical risks have suitable tests with reliable results? |
 
-Nếu lỗi thường lọt từ ranh giới dịch vụ, có thể cần tăng contract hoặc integration test. Nếu E2E thường thất bại do selector nhưng component test đã đủ bảo vệ logic, hãy giảm phụ thuộc vào UI ở những trường hợp không cần trình duyệt. Nếu unit test quá nhiều mock và không phát hiện sai lệch tích hợp, cần thêm test với phụ thuộc thật ở ranh giới quan trọng.
+If bugs frequently escape at service boundaries, increase contract or integration tests. If E2E frequently breaks on selectors while component tests already protect the logic, reduce UI reliance where browsers are unnecessary. If unit tests over-mock and miss integration mismatches, add tests with real dependencies at critical boundaries.
 
-Không nên đặt mục tiêu tỷ lệ test cố định như 70% unit, 20% integration và 10% E2E cho mọi hệ thống. Tỷ lệ phù hợp phụ thuộc kiến trúc, rủi ro, công nghệ và cách sử dụng sản phẩm. Theo dõi xu hướng và bằng chứng có giá trị hơn việc ép một hình dạng bộ test.
+Do not set fixed test ratios like 70% unit, 20% integration, and 10% E2E for every system. Appropriate proportions depend on architecture, risk, technology, and product usage. Tracking trends and evidence matters more than forcing a suite shape.
 
-## 13. Những sai lầm thường gặp khi chọn tầng
+## 13. Common Pitfalls When Selecting Layers
 
-- **Chọn tầng theo công cụ có sẵn:** framework quen thuộc không phải lý do đủ để đặt mọi kiểm tra ở tầng đó.
-- **Đẩy mọi thứ lên E2E:** làm phản hồi chậm, tăng chi phí và khiến lỗi khó định vị.
-- **Chỉ dùng unit test:** có thể bỏ sót serialization, cấu hình, giao tiếp và trạng thái phân tán.
-- **Mock toàn bộ phụ thuộc:** test có thể chỉ chứng minh các mock hoạt động theo giả định của người viết.
-- **Lặp lại cùng assertion ở mọi tầng:** tăng thời gian và bảo trì mà không tạo thêm bằng chứng đáng kể.
-- **Đặt test quá sát chi tiết triển khai:** tái cấu trúc làm hỏng test dù hành vi công khai không đổi.
-- **Dùng E2E để kiểm tra mọi dữ liệu biên:** các trường hợp đó thường hiệu quả hơn ở unit hoặc API.
-- **Bỏ qua test thủ công hoặc đánh giá người dùng:** không phải mọi thuộc tính đều có tiêu chí tự động hóa đầy đủ.
-- **Không xét thời điểm chạy:** test phù hợp nhưng chạy quá muộn có thể không hỗ trợ quyết định cần thiết.
-- **Không rà soát lại khi kiến trúc thay đổi:** ranh giới và tầng phù hợp có thể đổi theo hệ thống.
+- **Choosing layers by available tools:** a familiar framework is not enough reason to put every check at that layer.
+- **Pushing everything to E2E:** slows feedback, increases cost, and hinders fault localization.
+- **Using only unit tests:** can miss serialization, configuration, communication, and distributed state bugs.
+- **Mocking all dependencies:** tests may merely prove mocks behave according to the author's assumptions.
+- **Repeating identical assertions at every layer:** increases runtime and maintenance without adding meaningful evidence.
+- **Coupling tests tightly to implementation details:** refactoring breaks tests even when public behavior is unchanged.
+- **Using E2E for all boundary data:** those cases are usually more effective at unit or API layers.
+- **Ignoring manual tests or user evaluations:** not every attribute has complete automated criteria.
+- **Ignoring execution timing:** a well-placed test run too late may fail to inform needed decisions.
+- **Failing to re-evaluate when architecture changes:** boundaries and suitable layers shift alongside the system.
 
-## 14. Danh sách kiểm tra trước khi tự động hóa một hành vi
+## 14. Checklist Before Automating a Behavior
 
-**Mục tiêu**
+**Objective**
 
-- Hành vi cần bảo vệ đã được mô tả rõ bằng điều kiện, hành động và kết quả chưa?
-- Rủi ro và hậu quả nếu hành vi sai đã được xác định chưa?
-- Assertion có phân biệt được kết quả đúng với kết quả sai không?
+- Is the behavior to protect clearly described by conditions, actions, and outcomes?
+- Have the risks and consequences of wrong behavior been identified?
+- Do assertions distinguish valid outcomes from invalid ones?
 
-**Tầng kiểm thử**
+**Testing Layer**
 
-- Ranh giới nhỏ nhất có thể xác nhận hành vi một cách đáng tin cậy là gì?
-- Có cần kiểm tra hợp đồng, tích hợp thật hoặc luồng người dùng hoàn chỉnh không?
-- Mỗi tầng bổ sung có đang bảo vệ một giả định khác nhau không?
-- Có phần nào phù hợp hơn với đánh giá thủ công hoặc người dùng đại diện không?
+- What is the smallest boundary that can reliably verify the behavior?
+- Are contract, real integration, or full user-flow checks needed?
+- Does each additional layer protect a distinct assumption?
+- Are any parts better suited for manual or representative-user evaluation?
 
-**Phụ thuộc và dữ liệu**
+**Dependencies and Data**
 
-- Phụ thuộc nào chạy thật, phụ thuộc nào được thay bằng stub/fake/mock?
-- Việc thay thế có che khuất rủi ro giao tiếp hoặc cấu hình nào không?
-- Dữ liệu có độc lập, có thể tái tạo và an toàn khi chạy song song không?
-- Test có phụ thuộc vào thời gian, thứ tự hoặc trạng thái bên ngoài không?
+- Which dependencies run for real, and which use stubs/fakes/mocks?
+- Do substitutions obscure any communication or configuration risks?
+- Is data independent, reproducible, and parallel-safe?
+- Does the test depend on time, order, or external state?
 
-**Vận hành và bảo trì**
+**Operations and Maintenance**
 
-- Thời gian chạy và thời điểm thực thi có phù hợp với vòng phản hồi không?
-- Khi thất bại, log và thông tin có đủ để chẩn đoán không?
-- Test có ổn định và dễ cập nhật khi yêu cầu thay đổi không?
-- Có người sở hữu và tiêu chí loại bỏ hoặc thay thế test lỗi thời không?
+- Do runtime and execution timing fit the feedback loop?
+- On failure, are logs and information sufficient for diagnosis?
+- Is the test stable and easy to update when requirements change?
+- Is there an owner and criteria to retire or replace obsolete tests?
 
-## Kết luận
+## Conclusion
 
-Chọn tầng tự động hóa phù hợp bắt đầu từ hành vi và rủi ro cần kiểm chứng. Unit và component test thường phù hợp với quy tắc và trạng thái cục bộ; API và contract test bảo vệ hành vi tại ranh giới; integration test xác nhận tương tác thật giữa các thành phần; system và E2E test bảo vệ những luồng nghiệp vụ xuyên suốt; đánh giá thủ công và với người dùng vẫn cần thiết cho các thuộc tính đòi hỏi quan sát và phán đoán. Kết hợp các tầng có mục đích, chọn thời điểm chạy phù hợp và đánh giá chất lượng bằng bằng chứng giúp bộ tự động hóa phản hồi nhanh, đáng tin cậy và có chi phí duy trì hợp lý.
+Selecting the right automation layer starts from the behavior and risk to verify. Unit and component tests suit local rules and state; API and contract tests guard boundary behavior; integration tests confirm real component interactions; system and E2E tests protect cross-cutting business flows; manual and user evaluations remain essential for attributes requiring observation and judgment. Combining layers purposefully, picking appropriate execution timing, and assessing quality via evidence keeps automation fast, reliable, and affordable to maintain.

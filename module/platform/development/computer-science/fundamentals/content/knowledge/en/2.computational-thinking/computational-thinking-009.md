@@ -1,117 +1,117 @@
-# Tư duy bất biến: điều gì phải đúng trước, trong và sau mỗi bước
+# Invariant Thinking: What Must Hold Before, During, and After Every Step
 
-## 1. Tại sao phải quan tâm đến điều luôn đúng?
+## 1. Why Care About What Always Holds?
 
-Giả sử cần viết chương trình tính tổng điểm của một danh sách. Sau khi chạy, chương trình in ra một con số. Làm sao biết con số đó đúng với **mọi** danh sách hợp lệ, thay vì chỉ đúng với vài dữ liệu đã thử?
+Suppose we need a program to sum scores in a list. After running, it prints a number. How do we know that number is right for **every** valid list, rather than only for the few test inputs we tried?
 
-Một cách là không chỉ xem kết quả cuối cùng, mà còn xác định **điều gì phải đúng về trạng thái của chương trình tại những thời điểm quan trọng**. Chẳng hạn, sau khi xử lý đúng **i** phần tử đầu tiên, biến **tong** phải bằng tổng của chính **i** phần tử ấy. Nếu điều này đúng ở khởi đầu, vẫn đúng sau mỗi lần xử lý phần tử tiếp theo và vòng lặp cuối cùng đã xử lý hết danh sách, ta có cơ sở chặt chẽ để kết luận kết quả đúng.
+One way is not just checking the final output, but identifying **what must hold about the program's state at key checkpoints**. For example, after processing the first **i** elements, variable **tong** must equal the sum of those exact **i** elements. If that holds initially, stays true after each next element, and the loop eventually processes the whole list, we have rigorous grounds to conclude the output is right.
 
-Cách suy nghĩ đó gọi là **tư duy bất biến**. Trong chương *Tư duy tính toán* của nền tảng khoa học máy tính, bất biến là công cụ nối việc phân rã vấn đề, lập luận logic, thiết kế thuật toán, chọn cấu trúc dữ liệu và kiểm chứng chương trình. Nó cũng xuất hiện khi bảo vệ trạng thái của cơ sở dữ liệu, lập trình nhiều luồng và thiết kế các dịch vụ mạng.
+That way of thinking is **invariant thinking**. In the *Computational Thinking* chapter of computer science fundamentals, invariants connect problem decomposition, logical reasoning, algorithm design, data structure selection, and program verification. They also appear when protecting database state, writing multi-threaded code, and designing network services.
 
-Một **bất biến (invariant)** là một tính chất được yêu cầu tiếp tục đúng qua những phép biến đổi trạng thái được phép, tại **các thời điểm hoặc ranh giới đã xác định**. Bất biến không có nghĩa mọi biến đều giữ nguyên giá trị: biến đếm có thể tăng, danh sách có thể được sửa và bản ghi có thể chuyển trạng thái, nhưng một quan hệ giữa các giá trị vẫn được duy trì.
+An **invariant** is a property required to stay true across allowed state transformations, at **defined points or boundaries**. An invariant does not mean every variable stays constant: counters can increase, lists can mutate, and records can transition states, yet a specific relationship among values is preserved.
 
-Ví dụ:
+Examples:
 
-| Trạng thái có thể thay đổi | Điều phải tiếp tục đúng |
+| State That Can Change | What Must Continue to Hold |
 | --- | --- |
-| Số phần tử đã duyệt tăng dần | Tổng tích lũy bằng tổng các phần tử đã duyệt |
-| Hai ranh giới tìm kiếm tiến gần nhau | Mọi vị trí còn có thể chứa đáp án nằm trong khoảng đang xét |
-| Ngăn xếp được thêm hoặc lấy phần tử | Kích thước công bố khớp số phần tử thực có |
-| Kho hàng bị trừ khi có đơn | Tồn kho không âm, với điều kiện dữ liệu và thao tác được kiểm soát đúng |
-| Giao dịch chuyển tiền thay đổi hai số dư | Tổng tiền trong phạm vi giao dịch không đổi nếu không có phí hay nguồn tiền khác |
+| Count of visited elements increases | Accumulated total equals sum of visited elements |
+| Two search bounds move closer | Every index that could still hold the answer stays inside the range |
+| Elements pushed to or popped from a stack | Reported size matches actual element count |
+| Inventory decremented on orders | Stock stays non-negative, assuming proper data and operation controls |
+| Transfer updates two account balances | Total money within transaction scope stays unchanged if no fees or external sources exist |
 
-Điều quan trọng là nêu rõ **phạm vi, giả định và thời điểm kiểm tra**. Một quan hệ có thể đúng ở đầu và cuối một giao dịch nhưng tạm thời chưa đúng giữa hai câu lệnh nội bộ. Nếu nhiều tác vụ có thể quan sát trạng thái giữa chừng, việc bảo toàn bất biến cần thêm cơ chế đồng bộ hoặc giao dịch.
+Crucially, specify **scope, assumptions, and checkpoints**. A relationship may hold at the start and end of a transaction while temporarily failing between two internal statements. If concurrent tasks can observe intermediate state, preserving invariants requires synchronization or transactions.
 
-## 2. Ba loại câu hỏi: trước, trong và sau
+## 2. Three Questions: Before, During, and After
 
-Để lý giải một đoạn chương trình, hãy phân biệt ba nhóm phát biểu.
+To reason about a piece of code, distinguish three kinds of assertions.
 
-**Điều kiện trước (precondition)** mô tả những gì phải đúng **trước khi** thực hiện thao tác. Ví dụ: danh sách đã được sắp xếp tăng không giảm nếu muốn dùng tìm kiếm nhị phân.
+**Precondition** describes what must hold **before** executing an operation. Example: a list is sorted in non-decreasing order before running binary search.
 
-**Bất biến (invariant)** mô tả những gì phải giữ đúng ở những ranh giới lặp lại hoặc qua các chuyển trạng thái hợp lệ. Ví dụ: tất cả phần tử bên trái ranh giới **lo** đã được chứng minh nhỏ hơn giá trị cần tìm.
+**Invariant** describes what must remain true at recurring boundaries or across valid state transitions. Example: every element to the left of **lo** has been proved smaller than the target value.
 
-**Điều kiện sau (postcondition)** mô tả những gì phải đúng **sau khi** thao tác kết thúc thành công. Ví dụ: hàm tìm kiếm trả về vị trí xuất hiện đầu tiên của giá trị cần tìm, hoặc trả về dấu hiệu không tìm thấy.
+**Postcondition** describes what must hold **after** the operation completes normally. Example: a search function returns the first occurrence index of the target value, or returns a not-found marker.
 
-Một cách hình dung:
+One way to visualize this:
 
 ~~~text
-          Điều kiện trước P
-                  |
-            Khởi tạo trạng thái
-                  |
-           +--------------+
-           | Bất biến I   | <-----+
-           | đang đúng    |       |
-           +--------------+       |
-                  |                |
-           Kiểm tra điều kiện B    |
-             /          \          |
-         B đúng       B sai        |
-            |            |         |
-         Thực hiện     I và không B|
-         một bước         |         |
-            |         Suy ra Q     |
-            +-- duy trì I ---------+
+          Precondition P
+                |
+         Initialize state
+                |
+         +---------------+
+         | Invariant I   | <-----+
+         | holds         |       |
+         +---------------+       |
+                |                |
+         Check condition B       |
+           /          \          |
+       B true       B false      |
+          |            |         |
+       Execute     I and not B   |
+       one step        |         |
+          |        Implies Q     |
+          +-- preserve I --------+
 ~~~
 
-Trong lập luận về vòng lặp, bất biến thường phải đúng trước lần kiểm tra điều kiện đầu tiên và sau khi hoàn tất **mỗi lần thực hiện thân vòng lặp**. Nó không nhất thiết đúng sau *từng câu lệnh riêng lẻ bên trong thân vòng lặp*. Nếu cần điều kiện đúng ở từng bước trung gian, phải chọn phát biểu phù hợp hoặc tổ chức thao tác thành những bước nguyên tử.
+When reasoning about a loop, the invariant must usually hold right before the first condition check and after **every complete iteration of the loop body**. It need not hold after *every single internal line inside the loop body*. If conditions must hold at intermediate lines, either choose a stronger statement or organize updates into atomic steps.
 
-### Cách viết hợp đồng theo logic
+### Writing contracts logically
 
-Ký pháp Hoare viết:
+Hoare notation writes:
 
 \[
 \{P\}\ C\ \{Q\}
 \]
 
-Trong đó:
+Where:
 
-- **P** là điều kiện trước.
-- **C** là đoạn chương trình hoặc thao tác.
-- **Q** là điều kiện sau.
+- **P** is the precondition.
+- **C** is the program fragment or operation.
+- **Q** is the postcondition.
 
-Phát biểu này thường được hiểu theo nghĩa **đúng đắn từng phần (partial correctness)**: nếu **P** đúng lúc bắt đầu và **C** kết thúc bình thường, thì **Q** phải đúng. Chỉ riêng phát biểu này **chưa bảo đảm chương trình sẽ kết thúc**. Để chứng minh đúng đắn toàn phần, cần chứng minh thêm tính kết thúc và xác định cách xử lý các đường lỗi hay ngoại lệ nếu chúng nằm trong hợp đồng.
+This statement is normally read as **partial correctness**: if **P** holds at start and **C** terminates normally, then **Q** must hold. This statement alone **does not guarantee the program terminates**. To prove total correctness, also prove termination and specify error/exception paths if included in the contract.
 
-Ví dụ với phép tăng biến nguyên:
+Example with integer increment:
 
 \[
 \{x \ge 0\}\quad x := x+1\quad\{x > 0\}
 \]
 
-Trong mô hình số nguyên toán học, phát biểu đúng. Nếu sử dụng kiểu số nguyên có giới hạn và phép cộng có thể tràn số, ta phải bổ sung giả định hoặc chỉ rõ quy tắc tràn số của ngôn ngữ. **Một lập luận đúng về mặt toán học chỉ áp dụng cho chương trình thực khi mô hình toán học khớp với cách chương trình thực thi.**
+In mathematical integers, this holds. If using bounded integers where addition can overflow, you must add assumptions or specify the language's overflow behavior. **A mathematically valid proof applies to real code only when the mathematical model matches actual execution semantics.**
 
-## 3. Bốn bước chứng minh một bất biến vòng lặp
+## 3. Four Steps to Prove a Loop Invariant
 
-Với vòng lặp dạng:
+For a loop of the form:
 
 ~~~text
-khởi tạo
-while điều_kiện:
-    một_bước_cập_nhật
-kết_thúc
+initialize
+while condition:
+    update_step
+finish
 ~~~
 
-Hãy tìm phát biểu **I** đủ mạnh để chứng minh kết quả mong muốn và kiểm tra bốn câu hỏi:
+Find a statement **I** strong enough to imply the desired result and check four questions:
 
-1. **Khởi tạo (initialization):** Vì sao **I** đúng ngay trước lần kiểm tra điều kiện đầu tiên?
-2. **Duy trì (maintenance):** Nếu **I** đúng khi bắt đầu một vòng và điều kiện lặp còn đúng, vì sao thực hiện xong thân vòng sẽ khiến **I** vẫn đúng?
-3. **Kết thúc và suy ra kết quả (termination/postcondition):** Khi điều kiện lặp sai, **I** kết hợp với thông tin “vòng lặp đã dừng” có đủ suy ra điều kiện sau **Q** không?
-4. **Chắc chắn dừng (progress):** Có đại lượng nào không âm, giảm nghiêm ngặt sau mỗi vòng và không thể giảm mãi hay không? Hoặc có lập luận khác bảo đảm số vòng hữu hạn?
+1. **Initialization:** Why does **I** hold right before the first loop condition check?
+2. **Maintenance:** Assuming **I** holds at the start of an iteration and the loop condition is true, why does executing the loop body leave **I** still true?
+3. **Termination and postcondition:** When the loop condition becomes false, do **I** plus “the loop stopped” suffice to deduce postcondition **Q**?
+4. **Guaranteed termination (progress):** Is there a non-negative quantity that strictly decreases each iteration and cannot decrease forever? Or another argument guaranteeing finitely many iterations?
 
-Ba bước đầu là trọng tâm của **bảo toàn tính đúng**; bước thứ tư bảo đảm **không mắc kẹt mãi**. Một vòng lặp có thể giữ bất biến hoàn hảo nhưng vẫn chạy vô hạn.
+The first three steps establish **correctness preservation**; the fourth ensures we **do not loop forever**. A loop can preserve an invariant flawlessly yet run indefinitely.
 
-Quy tắc vòng lặp trong logic Hoare, ở mức khái niệm, là:
+Conceptually, the Hoare loop rule is:
 
 \[
 \frac{\{I \land B\}\ C\ \{I\}}
 {\{I\}\ \mathrm{while}\ B\ \mathrm{do}\ C\ \{I\land\neg B\}}
 \]
 
-Đọc bằng lời: nếu từ trạng thái thỏa **I** và điều kiện lặp **B**, thân vòng **C** luôn bảo toàn **I**, thì khi vòng lặp kết thúc, ta có **I** và **B** sai. Kết hợp phát biểu đó với tiền điều kiện, hậu điều kiện và chứng minh dừng để đánh giá toàn bộ thuật toán.
+Read aloud: if starting from a state satisfying **I** and loop condition **B**, loop body **C** always preserves **I**, then upon loop exit we know **I** holds and **B** is false. Combine that with preconditions, postconditions, and a termination proof to verify the whole algorithm.
 
-## 4. Ví dụ nền tảng: tính tổng một danh sách
+## 4. Foundational Example: Summing a List
 
-Xét hàm Python sau:
+Consider this Python function:
 
 ~~~python
 def tong_day(a: list[int]) -> int:
@@ -125,15 +125,15 @@ def tong_day(a: list[int]) -> int:
     return tong
 ~~~
 
-**Đặc tả:**
+**Specification:**
 
-- Đầu vào: danh sách hữu hạn **a** gồm các số nguyên.
-- Đầu ra: tổng của tất cả phần tử trong **a**, bằng 0 nếu danh sách rỗng.
-- Mô hình: dùng số nguyên Python; các phép cộng có ngữ nghĩa số nguyên chính xác, giả sử không có thay đổi đồng thời lên danh sách trong khi tính.
+- Input: finite list **a** of integers.
+- Output: sum of all elements in **a**, equal to 0 if the list is empty.
+- Model: Python integers; addition has exact integer semantics, assuming no concurrent modifications to the list during computation.
 
-### 4.1. Đặt bất biến
+### 4.1. Stating the invariant
 
-Gọi **n = len(a)**. Ở đầu mỗi lần kiểm tra điều kiện vòng lặp, yêu cầu:
+Let **n = len(a)**. At the start of each loop condition check, require:
 
 \[
 I:\quad 0 \le i \le n
@@ -141,40 +141,40 @@ I:\quad 0 \le i \le n
 \text{tong}=\sum_{k=0}^{i-1} a[k]
 \]
 
-Quy ước tổng trên tập chỉ số rỗng bằng 0. Bất biến có **hai phần**: giới hạn của chỉ số và quan hệ giữa tổng với đoạn đã xử lý. Nếu chỉ nói “**tong** là một số nguyên” thì quá yếu để chứng minh kết quả.
+By convention, a sum over an empty index range is 0. The invariant has **two parts**: index bounds and the relation between `tong` and the processed prefix. Saying only “**tong** is an integer” is far too weak to prove the result.
 
-### 4.2. Kiểm tra bốn bước
+### 4.2. Checking the four steps
 
-**Khởi tạo:** khi **i = 0**, chưa xử lý phần tử nào và **tong = 0**, nên đúng bằng tổng rỗng. Đồng thời **0 ≤ i ≤ n**.
+**Initialization:** when **i = 0**, zero elements have been processed and **tong = 0**, matching the empty sum. Also **0 ≤ i ≤ n**.
 
-**Duy trì:** giả sử bất biến đúng và **i < n**. Trước cập nhật, **tong** là tổng của các phần tử ở vị trí từ 0 đến **i − 1**. Lệnh cộng thêm **a[i]** tạo tổng của **i + 1** phần tử đầu. Sau khi tăng **i** lên 1, quan hệ trong bất biến vẫn đúng theo chỉ số mới. Giới hạn **i ≤ n** cũng được giữ vì giá trị cũ nhỏ hơn **n**.
+**Maintenance:** assume the invariant holds and **i < n**. Before updating, **tong** equals the sum of elements at indices 0 through **i − 1**. Adding **a[i]** produces the sum of the first **i + 1** elements. After incrementing **i** by 1, the invariant relation holds for the new index. Bound **i ≤ n** also holds since the old value was strictly less than **n**.
 
-**Khi dừng:** điều kiện **i < n** sai, nhưng bất biến vẫn cho **i ≤ n**. Suy ra **i = n**, và:
+**On exit:** condition **i < n** is false, while the invariant still gives **i ≤ n**. Thus **i = n**, and:
 
 \[
 \text{tong}=\sum_{k=0}^{n-1} a[k]
 \]
 
-Đây chính là điều kiện sau.
+This is precisely the postcondition.
 
-**Chắc chắn dừng:** đặt đại lượng **V = n − i**. Khi vòng lặp còn chạy, **V** là một số nguyên dương. Mỗi vòng, **i** tăng đúng 1 nên **V** giảm đúng 1; nó không thể giảm mãi trong các số nguyên không âm. Vòng lặp vì thế kết thúc sau tối đa **n** lần thực hiện thân vòng.
+**Guaranteed termination:** set **V = n − i**. While the loop runs, **V** is a positive integer. Each iteration increments **i** by 1, so **V** decreases by 1; it cannot decrease forever among non-negative integers. The loop therefore terminates after at most **n** body executions.
 
-### 4.3. Theo dõi trạng thái cụ thể
+### 4.3. Tracing concrete state
 
-Với **a = [4, -1, 7]**:
+With **a = [4, -1, 7]**:
 
-| Thời điểm tại đầu vòng | i | tong | Đoạn đã xử lý | Kiểm tra bất biến |
+| Checkpoint at Loop Start | i | tong | Processed Prefix | Invariant Check |
 | --- | ---: | ---: | --- | --- |
-| Ban đầu | 0 | 0 | [] | Tổng rỗng bằng 0 |
-| Sau vòng 1 | 1 | 4 | [4] | Tổng bằng 4 |
-| Sau vòng 2 | 2 | 3 | [4, -1] | Tổng bằng 3 |
-| Sau vòng 3 | 3 | 10 | [4, -1, 7] | Tổng bằng 10 |
+| Start | 0 | 0 | [] | Empty sum equals 0 |
+| After iter 1 | 1 | 4 | [4] | Sum equals 4 |
+| After iter 2 | 2 | 3 | [4, -1] | Sum equals 3 |
+| After iter 3 | 3 | 10 | [4, -1, 7] | Sum equals 10 |
 
-Khi **i = 3**, điều kiện **i < 3** sai và hàm trả về **10**. Bảng là một ví dụ giúp hiểu cơ chế; **chứng minh bốn bước mới giải thích được vì sao mọi danh sách thỏa giả định đều đúng**.
+When **i = 3**, `i < 3` is false and the function returns **10**. The table illustrates the mechanism; **the four-step proof explains why every list satisfying the assumptions is handled correctly**.
 
-### 4.4. Thử nghiệm bằng assertion
+### 4.4. Experimenting with assertions
 
-Có thể thêm một phép kiểm tra trong phiên bản học tập:
+We can add runtime checks in an instructional version:
 
 ~~~python
 def tong_day_co_kiem_tra(a: list[int]) -> int:
@@ -190,13 +190,13 @@ def tong_day_co_kiem_tra(a: list[int]) -> int:
     return tong
 ~~~
 
-Các assertion giúp **phát hiện vi phạm trong những lần chạy cụ thể**, nhưng không thay thế chứng minh với mọi đầu vào. Việc tính lại tổng trong mỗi vòng còn tạo thêm chi phí; không nên coi phiên bản này là phương án tối ưu cho sản phẩm.
+Assertions help **catch violations during specific runs**, though they do not replace a proof for all inputs. Recomputing the prefix sum every iteration also adds overhead; do not treat this version as optimal for production.
 
-## 5. Ví dụ quan trọng: bất biến của tìm kiếm nhị phân
+## 5. Key Example: Invariant of Binary Search
 
-Tìm kiếm nhị phân cho thấy tư duy bất biến giúp xử lý chính xác **ranh giới** và tránh lỗi lệch một đơn vị.
+Binary search shows how invariant thinking handles **boundaries** accurately and prevents off-by-one errors.
 
-Giả sử danh sách **a** đã sắp xếp theo thứ tự **không giảm**. Ta muốn tìm **vị trí đầu tiên có giá trị lớn hơn hoặc bằng x**. Nếu mọi phần tử nhỏ hơn **x**, kết quả là **n = len(a)**; kết quả này thường gọi là **lower bound**.
+Suppose list **a** is sorted in **non-decreasing** order. We want **the first index with value greater than or equal to x**. If every element is smaller than **x**, the result is **n = len(a)**; this is commonly called **lower bound**.
 
 ~~~python
 def lower_bound(a: list[int], x: int) -> int:
@@ -213,9 +213,9 @@ def lower_bound(a: list[int], x: int) -> int:
     return lo
 ~~~
 
-### 5.1. Bất biến về hai vùng đã loại trừ
+### 5.1. Invariant of two excluded regions
 
-Dùng khoảng tìm kiếm nửa mở **[lo, hi)**. Ở đầu mỗi vòng, giữ:
+Use the half-open search interval **[lo, hi)**. At the start of every iteration, maintain:
 
 \[
 0 \le lo \le hi \le n
@@ -229,52 +229,52 @@ Dùng khoảng tìm kiếm nửa mở **[lo, hi)**. Ở đầu mỗi vòng, gi�
 \forall k\ge hi,\ k<n:\ a[k]\ge x
 \]
 
-Nghĩa là:
+Meaning:
 
-- Mọi phần tử **bên trái lo** chắc chắn nhỏ hơn **x**.
-- Mọi phần tử **từ hi đến cuối** chắc chắn lớn hơn hoặc bằng **x**.
-- Khoảng **[lo, hi)** là vùng chưa được phân loại.
+- Every element **to the left of lo** is strictly smaller than **x**.
+- Every element **from hi to the end** is greater than or equal to **x**.
+- Interval **[lo, hi)** is the unclassified region.
 
-Đây là một bất biến về **sự phân hoạch**: ta đã chứng minh đặc tính của hai vùng, còn vùng giữa thu hẹp qua từng bước. Việc danh sách có thứ tự không giảm là **điều kiện trước**, giúp suy ra tính chất cả một vùng từ việc kiểm tra phần tử tại **mid**.
+This is a **partition invariant**: we have established properties for the two outer regions while the middle region shrinks step by step. Non-decreasing order is the **precondition** allowing us to deduce properties of an entire segment from checking **mid**.
 
-### 5.2. Chứng minh mỗi nhánh cập nhật
+### 5.2. Proving each update branch
 
-**Khởi tạo:** **lo = 0**, **hi = n**. Hai vùng bên ngoài đều rỗng nên các mệnh đề “mọi phần tử trong vùng…” đúng một cách hiển nhiên. Giới hạn cũng đúng.
+**Initialization:** **lo = 0**, **hi = n**. Both outer regions are empty, so “every element in the region…” statements hold trivially. Bounds also hold.
 
-**Nhánh a[mid] < x:** do danh sách không giảm, tất cả phần tử từ **lo** đến **mid** đều nhỏ hơn **x**. Vì vùng trước **lo** cũng đã nhỏ hơn **x**, ta có thể chuyển **lo = mid + 1** mà không loại mất vị trí hợp lệ. Vùng từ **hi** trở đi không thay đổi.
+**Branch a[mid] < x:** since the list is non-decreasing, all elements from **lo** to **mid** are smaller than **x**. Because everything before **lo** was already smaller than **x**, we can move **lo = mid + 1** without excluding any valid answer. The region from **hi** onward is unchanged.
 
-**Nhánh a[mid] ≥ x:** do danh sách không giảm, mọi phần tử từ **mid** đến **hi − 1** đều lớn hơn hoặc bằng **x**. Kết hợp với vùng từ **hi** trở đi, ta có thể chuyển **hi = mid** mà không loại mất vị trí nhỏ hơn **x** nào chưa được phân loại.
+**Branch a[mid] ≥ x:** since the list is non-decreasing, all elements from **mid** to **hi − 1** are greater than or equal to **x**. Combined with the region from **hi** onward, we can set **hi = mid** without losing any unclassified index smaller than **x**.
 
-**Kết thúc:** khi **lo = hi**, khoảng chưa phân loại rỗng. Mọi phần tử trước **lo** nhỏ hơn **x**, mọi phần tử từ **lo** trở đi lớn hơn hoặc bằng **x**. Vậy **lo** chính là vị trí đầu tiên thỏa điều kiện, hoặc bằng **n** nếu không có phần tử nào thỏa.
+**Termination:** when **lo = hi**, the unclassified interval is empty. All elements before **lo** are `< x`, and all from **lo** onward are `≥ x`. Hence **lo** is the first index meeting the condition, or **n** if none qualify.
 
-**Tính dừng:** với **lo < hi**, chỉ số **mid** thỏa **lo ≤ mid < hi**. Cả hai nhánh đều làm độ dài **hi − lo** giảm ít nhất 1. Độ dài là số nguyên không âm nên vòng lặp kết thúc; thời gian tìm kiếm là **O(log n)** với mô hình truy cập chỉ số mảng hiệu quả.
+**Guaranteed termination:** when **lo < hi**, **mid** satisfies **lo ≤ mid < hi**. Both branches reduce length **hi − lo** by at least 1. Because length is a non-negative integer, the loop terminates; search time is **O(log n)** assuming efficient array indexing.
 
-### 5.3. Đi từng bước với dữ liệu có phần tử trùng
+### 5.3. Stepping through data with duplicates
 
-Với **a = [1, 3, 3, 3, 8, 10]**, tìm **x = 3**:
+With **a = [1, 3, 3, 3, 8, 10]**, searching for **x = 3**:
 
-| Bước | lo | hi | mid | a[mid] | Quyết định |
+| Step | lo | hi | mid | a[mid] | Decision |
 | --- | ---: | ---: | ---: | ---: | --- |
 | 1 | 0 | 6 | 3 | 3 | hi = 3 |
 | 2 | 0 | 3 | 1 | 3 | hi = 1 |
 | 3 | 0 | 1 | 0 | 1 | lo = 1 |
-| Kết thúc | 1 | 1 | — | — | Trả về 1 |
+| Exit | 1 | 1 | — | — | Return 1 |
 
-Vị trí **1** là nơi giá trị 3 xuất hiện lần đầu. Hàm không nhất thiết trả về một phần tử bất kỳ bằng **x**: bất biến đã xác định rõ ý nghĩa của kết quả.
+Index **1** is where 3 first appears. The function does not return just any arbitrary element equal to **x**: the invariant pinpoints the exact meaning of the output.
 
-Nếu cần một hàm tìm phần tử bằng **x**, có thể dùng kết quả **p = lower_bound(a, x)** rồi kiểm tra **p < n** và **a[p] == x**. Nếu đúng, trả về **p**; ngược lại trả về **-1**. Điều kiện **p < n** phải được kiểm tra trước khi đọc **a[p]** để tránh truy cập vượt giới hạn.
+If you need a function finding an element equal to **x**, use **p = lower_bound(a, x)** and then check **p < n** and **a[p] == x**. If true, return **p**; otherwise return **-1**. Check **p < n** before reading **a[p]** to prevent out-of-bounds access.
 
-### 5.4. Một lỗi rất điển hình
+### 5.4. A very classic bug
 
-Nếu ở nhánh **a[mid] ≥ x** lại cập nhật **hi = mid − 1** trong thuật toán dùng khoảng **[lo, hi)**, ta có thể loại bỏ chính vị trí **mid** vốn là đáp án đầu tiên. Cách sửa không phải “thử thay các dấu đến khi ví dụ chạy đúng”, mà là **quay lại phát biểu bất biến**: phải giữ tất cả vị trí chưa được loại trừ một cách hợp lệ trong khoảng đang xét.
+If in branch **a[mid] ≥ x** you instead set **hi = mid − 1** while using interval **[lo, hi)**, you can discard **mid** itself even when it is the very first answer. The fix is not “tweaking inequalities until a sample passes,” but **returning to the invariant**: keep every index not legitimately ruled out inside the active interval.
 
-Vì vậy, trước khi viết tìm kiếm nhị phân, hãy quyết định rõ dùng **[lo, hi)** hay **[lo, hi]**, kết quả muốn tìm là gì và mỗi nhánh có quyền loại trừ vùng nào.
+Therefore, before writing binary search, decide clearly whether you are using **[lo, hi)** or **[lo, hi]**, what result you want, and which region each branch may discard.
 
-## 6. Ví dụ toán học: thuật toán Euclid tìm ước chung lớn nhất
+## 6. Mathematical Example: Euclid's Algorithm for Greatest Common Divisor
 
-Bất biến không nhất thiết chỉ mô tả một chỉ số hay một vùng dữ liệu. Nó có thể là một **đại lượng toán học được bảo toàn**.
+An invariant need not describe just an index or a data slice. It can be a **conserved mathematical quantity**.
 
-Với hai số nguyên không âm **a**, **b**, không đồng thời bằng 0, thuật toán Euclid:
+For two non-negative integers **a**, **b**, not both 0, Euclid's algorithm:
 
 ~~~python
 def ucln(a: int, b: int) -> int:
@@ -286,36 +286,36 @@ def ucln(a: int, b: int) -> int:
     return a
 ~~~
 
-Gọi **a₀**, **b₀** là các giá trị đầu vào. Bất biến là:
+Let **a₀**, **b₀** be the initial input values. The invariant is:
 
 \[
 \gcd(a,b)=\gcd(a_0,b_0)
 \]
 
-Đi kèm điều kiện **a ≥ 0**, **b ≥ 0**.
+Accompanied by **a ≥ 0**, **b ≥ 0**.
 
-Lý do phép biến đổi giữ bất biến là đẳng thức:
+The transformation preserves the invariant because of the identity:
 
 \[
-\gcd(a,b)=\gcd(b,a\bmod b)\quad\text{khi }b>0
+\gcd(a,b)=\gcd(b,a\bmod b)\quad\text{when }b>0
 \]
 
-Mỗi ước chung của **a** và **b** cũng chia hết phần dư **a mod b**, và chiều ngược lại cũng đúng. Do đó tập ước chung lớn nhất không đổi.
+Every common divisor of **a** and **b** also divides remainder **a mod b**, and the converse holds too. Thus the greatest common divisor does not change.
 
-Khi kết thúc, **b = 0**; theo quy ước với **a > 0**, **gcd(a, 0) = a**. Kết hợp với bất biến suy ra giá trị trả về là **gcd(a₀, b₀)**. Nếu ban đầu **a = 0, b > 0**, thuật toán vẫn xử lý đúng và kết thúc với **a = b₀**.
+At termination, **b = 0**; by convention for **a > 0**, **gcd(a, 0) = a**. Combined with the invariant, the return value equals **gcd(a₀, b₀)**. If initially **a = 0, b > 0**, the algorithm still handles it cleanly and ends with **a = b₀**.
 
-**Lập luận dừng:** khi **b > 0**, số dư mới luôn thỏa **0 ≤ a mod b < b**. Vì vậy thành phần **b** giảm nghiêm ngặt qua mỗi vòng mà vẫn không âm. Đây là **hàm biến thiên để chứng minh dừng (ranking function/loop variant)**, khác với bất biến: đại lượng chứng minh dừng cần **thay đổi theo hướng tiến tới kết thúc**.
+**Termination argument:** when **b > 0**, the new remainder always satisfies **0 ≤ a mod b < b**. Thus **b** strictly decreases every iteration while staying non-negative. This is a **ranking function / loop variant**, distinct from an invariant: a termination measure must **change monotonically toward the exit**.
 
-## 7. Bất biến của cấu trúc dữ liệu
+## 7. Invariants of Data Structures
 
-Trong một cấu trúc dữ liệu, bất biến giúp bảo đảm các phương thức thao tác không làm hỏng cách biểu diễn nội bộ.
+In a data structure, invariants ensure operations never corrupt internal representation.
 
-Giả sử xây dựng một **ngăn xếp (stack)** có hai thuộc tính:
+Suppose we build a **stack** with two attributes:
 
-- **items**: danh sách chứa các phần tử theo thứ tự đưa vào.
-- **size**: số phần tử mà cấu trúc công bố.
+- **items**: list storing elements in insertion order.
+- **size**: count reported by the structure.
 
-Bất biến biểu diễn có thể là:
+The representation invariant can be:
 
 \[
 \text{size}=\operatorname{len}(\text{items})
@@ -334,7 +334,7 @@ class Stack:
 
     def pop(self):
         if self._size == 0:
-            raise IndexError("stack rong")
+            raise IndexError("empty stack")
         value = self._items.pop()
         self._size -= 1
         return value
@@ -343,34 +343,34 @@ class Stack:
         return self._size
 ~~~
 
-Phân tích:
+Analysis:
 
-1. **Khởi tạo:** danh sách rỗng, kích thước bằng 0 nên bất biến đúng.
-2. **push:** danh sách dài thêm 1 và **size** tăng 1, bất biến được khôi phục sau khi phương thức hoàn tất.
-3. **pop:** điều kiện trước là ngăn xếp không rỗng. Danh sách ngắn đi 1 và **size** giảm 1; bất biến vẫn đúng sau khi phương thức trả về bình thường.
-4. **Quan sát từ bên ngoài:** nếu chỉ tương tác qua các phương thức và không sửa trực tiếp thuộc tính nội bộ, người dùng có thể dựa vào bất biến sau mỗi lời gọi thành công.
+1. **Initialization:** empty list, size 0, so the invariant holds.
+2. **push:** list grows by 1 and **size** increases by 1; invariant is restored once the method completes.
+3. **pop:** precondition is non-empty stack. List shrinks by 1 and **size** decreases by 1; invariant holds upon normal return.
+4. **External observation:** if callers interact only via methods and do not touch internal attributes directly, they can rely on the invariant after every successful call.
 
-Ví dụ này còn minh họa một **ranh giới bất biến**. Ngay sau lệnh thêm phần tử nhưng trước khi tăng **size**, quan hệ **size = len(items)** tạm thời chưa đúng. Với đối tượng chỉ được dùng tuần tự, điều này có thể chấp nhận nếu không có mã bên ngoài quan sát trạng thái giữa chừng và không có lỗi khiến hàm dừng ở đó. Nếu các thao tác có thể bị ngắt, ném ngoại lệ hoặc truy cập đồng thời, cần xem lại thiết kế.
+This example also illustrates an **invariant boundary**. Right after appending the item yet before incrementing **size**, `size = len(items)` temporarily fails to hold. In sequential usage this is acceptable if no external code observes mid-method state and no error aborts midway. If calls can be interrupted, raise exceptions, or run concurrently, revisit the design.
 
-Trong Python, các thuộc tính có dấu gạch dưới đầu tên chỉ biểu thị quy ước dùng nội bộ, **không phải cơ chế kiểm soát truy cập tuyệt đối**. Đây là ví dụ giáo dục; nếu cần dùng đồng thời, phải xác định cơ chế đồng bộ và hợp đồng lỗi cụ thể.
+In Python, leading-underscore attributes signal internal convention, **not strict access enforcement**. This is an instructional example; concurrent use would require explicit synchronization and error contracts.
 
-Các cấu trúc khác cũng có bất biến riêng:
+Other data structures have their own invariants:
 
-| Cấu trúc dữ liệu | Bất biến thường gặp | Nếu bị phá vỡ |
+| Data Structure | Common Invariant | If Broken |
 | --- | --- | --- |
-| Cây tìm kiếm nhị phân | Khóa ở cây con trái nhỏ hơn nút và khóa ở cây con phải lớn hơn nút, theo quy tắc xử lý trùng đã chọn | Tìm kiếm có thể bỏ qua khóa cần tìm |
-| Min-heap | Khóa ở mỗi nút cha không lớn hơn khóa các nút con | Lấy phần tử ở gốc không còn bảo đảm nhỏ nhất |
-| Hàng đợi vòng | Các chỉ số đầu/cuối nằm trong giới hạn vùng lưu trữ và quy ước đếm phần tử nhất quán | Ghi đè dữ liệu, đọc vị trí rỗng |
-| Bảng băm | Mỗi khóa có thể được tìm lại theo quy tắc băm, va chạm và so sánh khóa | Có phần tử tồn tại nhưng truy vấn không tìm thấy |
-| Đồ thị | Các cạnh và đỉnh tuân thủ mô hình lựa chọn, ví dụ hai chiều thì quan hệ kề đối xứng | Thuật toán có thể duyệt thiếu hoặc đếm sai cạnh |
+| Binary search tree | Left subtree keys smaller than node and right subtree keys larger, per chosen duplicate convention | Searches may miss existing keys |
+| Min-heap | Every parent key is no larger than its children's keys | Root element is no longer guaranteed minimum |
+| Circular queue | Head/tail indices stay within buffer bounds and count matches convention | Overwriting data or reading empty slots |
+| Hash table | Every key remains locatable under hashing, collision, and equality rules | Existing item missed by lookup |
+| Graph | Edges and vertices match chosen model, e.g., undirected adjacency is symmetric | Traversals skip paths or miscount edges |
 
-**Lưu ý:** từng cấu trúc có nhiều biến thể. Chẳng hạn, cây tìm kiếm có thể cho phép khóa trùng theo một quy ước nhất quán. Bất biến phải khớp **đúng biến thể được triển khai**.
+**Note:** each structure has variants. For example, a search tree might permit duplicate keys under a consistent convention. The invariant must match **the exact variant implemented**.
 
-## 8. Bất biến của thuật toán sắp xếp
+## 8. Invariants of Sorting Algorithms
 
-Một dạng bất biến hữu ích là “**một phần công việc đã đúng**”.
+A useful invariant pattern is “**part of the work is already right**.”
 
-Với insertion sort, sau khi hoàn tất bước xử lý vị trí **i − 1**, đoạn đầu **a[0:i]** phải được sắp xếp không giảm và chứa đúng các phần tử ban đầu thuộc đoạn ấy, chỉ có thứ tự thay đổi.
+In insertion sort, after finishing the step for position **i − 1**, the prefix **a[0:i]** must be sorted non-decreasingly and contain the exact original elements of that prefix, only reordered.
 
 ~~~python
 def insertion_sort(a: list[int]) -> None:
@@ -385,54 +385,54 @@ def insertion_sort(a: list[int]) -> None:
         a[j + 1] = key
 ~~~
 
-**Bất biến vòng ngoài:** trước khi xử lý **a[i]**, đoạn **a[0:i]** đã được sắp xếp và là một hoán vị của đoạn đầu tương ứng lúc bắt đầu.
+**Outer loop invariant:** before processing **a[i]**, prefix **a[0:i]** is sorted and is a permutation of the original prefix.
 
-- Khởi tạo: với **i = 1**, đoạn một phần tử luôn được sắp xếp.
-- Duy trì: lấy **key**, dời các phần tử lớn hơn sang phải rồi chèn **key** vào đúng vị trí. Đoạn có **i + 1** phần tử trở nên có thứ tự mà không thêm hoặc mất giá trị.
-- Kết thúc: khi đã xử lý đến cuối danh sách, toàn bộ danh sách được sắp xếp.
+- Initialization: at **i = 1**, a one-element slice is always sorted.
+- Maintenance: save **key**, shift larger elements right, then insert **key** in its slot. The **i + 1** prefix becomes ordered without adding or losing values.
+- Termination: once the end of the list is processed, the entire list is sorted.
 
-Ở vòng trong, có thể dùng một bất biến tinh hơn: các phần tử đã dịch sang phải đều lớn hơn **key**, giữ nguyên thứ tự tương đối; chúng tạo khoảng trống để chèn **key**. Các phép gán trung gian có thể tạo ra bản sao của phần tử hoặc tạm thời làm mất **key** khỏi mảng; **key** đang được giữ trong biến riêng. Vì vậy bất biến “toàn mảng là một hoán vị tại mọi câu lệnh” không đúng theo nghĩa quan sát chỉ riêng mảng ở mọi thời điểm. Phát biểu đúng phải xét cả biến **key** và ranh giới kiểm tra.
+In the inner loop, a finer invariant applies: elements shifted right are all larger than **key**, keeping relative order; they open a gap for **key**. Intermediate assignments duplicate an element or temporarily remove **key** from the array while **key** lives in a separate variable. Thus “the entire array is a permutation after every statement” is false if looking only at the array at every line. The true statement must account for **key** and checkpoint boundaries.
 
-Ví dụ này cho thấy: **bất biến đủ mạnh** cần mô tả cả đặc tính đã hoàn thành và thông tin cần thiết để khôi phục kết quả sau các bước trung gian.
+This shows: a **sufficiently strong invariant** must describe both completed work and information needed to restore consistency after intermediate steps.
 
-## 9. Khi có nhiều bước cập nhật: giao dịch và tính nguyên tử
+## 9. Multiple Update Steps: Transactions and Atomicity
 
-Bất biến không chỉ dành cho các vòng lặp. Trong một hệ thống quản lý số dư, giả sử chuyển số tiền **t > 0** từ tài khoản **A** sang tài khoản **B**, không thu phí và không tạo hoặc hủy tiền. Điều kiện trước có thể là:
+Invariants are not only for loops. In a balance system, suppose transferring amount **t > 0** from account **A** to account **B**, with no fees and no money created or destroyed. Preconditions can be:
 
 \[
 A\ge t,\quad B\ge0,\quad t>0
 \]
 
-Điều kiện sau mong muốn là:
+Desired postconditions:
 
 \[
 A'=A-t,\qquad B'=B+t
 \]
 
-và bất biến bảo toàn tổng:
+and the sum-conservation invariant:
 
 \[
 A'+B'=A+B
 \]
 
-Một triển khai ngây thơ:
+A naive implementation:
 
 ~~~text
-1. Trừ t khỏi A
-2. Cộng t vào B
+1. Subtract t from A
+2. Add t to B
 ~~~
 
-Nếu hệ thống dừng sau bước 1, tổng số dư được ghi nhận chỉ còn **A + B − t**. Nếu một tác vụ khác đọc dữ liệu giữa hai bước, nó có thể thấy trạng thái trung gian. Điều kiện “bảo toàn tổng” **không đúng sau từng thao tác ghi riêng lẻ**, mặc dù đúng sau khi cả hai bước hoàn tất.
+If the system halts after step 1, recorded total balance drops to **A + B − t**. If another task reads between the two steps, it observes an inconsistent intermediate state. “Sum conservation” **fails after individual writes**, even though it holds once both complete.
 
-Để bảo vệ bất biến ở ranh giới **giao dịch đã hoàn tất (committed transaction)**, cần đặt các cập nhật liên quan trong một giao dịch có tính nguyên tử và xử lý lỗi bằng rollback khi thích hợp. Đồng thời cần thiết kế kiểm tra số dư, khóa/điều kiện cập nhật và mức cô lập phù hợp để các giao dịch đồng thời không cùng chi tiêu một số tiền.
+To protect invariants at the **committed transaction** boundary, place related updates in an atomic transaction and roll back on errors where appropriate. Also design balance checks, update locks/conditions, and suitable isolation levels so concurrent transactions cannot spend the same funds twice.
 
-Không nên hiểu rằng cứ dùng một câu lệnh **COMMIT** là mọi lỗi nghiệp vụ tự được ngăn chặn. Giao dịch cần ràng buộc dữ liệu, điều kiện hợp lệ và cách xử lý cạnh tranh đúng với hệ quản trị cơ sở dữ liệu đang sử dụng.
+Do not assume simply running **COMMIT** automatically prevents every business bug. Transactions need data constraints, validity checks, and proper concurrency handling matching the database engine used.
 
-### Ví dụ tồn kho dưới tải đồng thời
+### Inventory example under concurrent load
 
-Giả sử tồn kho **stock ≥ 0** là bất biến. Hai yêu cầu mua hàng cùng đọc **stock = 1** rồi đều xác nhận “còn hàng” và cùng trừ 1 có thể dẫn đến kết quả không hợp lệ nếu kiểm tra và cập nhật được tách rời mà thiếu đồng bộ.
+Suppose **stock ≥ 0** is an invariant. Two purchase requests both read **stock = 1**, both confirm “in stock,” and both subtract 1, producing an invalid result if checking and updating are split without synchronization.
 
-Một hướng triển khai trong cơ sở dữ liệu quan hệ là **cập nhật có điều kiện trong một lệnh nguyên tử**:
+One relational database approach is a **conditional update in a single atomic statement**:
 
 ~~~sql
 UPDATE products
@@ -441,166 +441,166 @@ WHERE id = :id
   AND stock >= :quantity;
 ~~~
 
-Ứng dụng phải bảo đảm **quantity** là số nguyên dương hợp lệ, sau đó kiểm tra **số hàng thực sự được cập nhật**. Nếu cập nhật 0 hàng thì đơn không được coi là đã trừ tồn kho thành công. Khả năng duy trì bất biến phụ thuộc vào ngữ nghĩa nguyên tử của lệnh cập nhật, cơ chế tranh chấp, ràng buộc dữ liệu và các đường ghi khác của hệ thống. Có thể thêm ràng buộc **CHECK (stock >= 0)** để bảo vệ dữ liệu ở tầng CSDL.
+The application must ensure **quantity** is a valid positive integer, then inspect **the actual number of updated rows**. If 0 rows were updated, the order did not successfully deduct stock. Preserving the invariant depends on atomic update semantics, locking/contention behavior, data constraints, and all other write paths in the system. Adding **CHECK (stock >= 0)** protects data at the database layer as well.
 
-Trong hệ thống có nhiều dịch vụ hoặc nhiều cơ sở dữ liệu, một giao dịch cục bộ thường không bao trùm mọi thành phần. Khi đó cần định nghĩa bất biến ở mức nào phải đúng ngay, điều kiện nào có thể đạt được sau khi xử lý bù, và cách theo dõi trạng thái tạm thời.
+In systems spanning multiple services or databases, a local transaction cannot usually cover every component. Then you must define which invariants hold immediately, which hold eventually via compensation, and how intermediate states are tracked.
 
-## 10. Bất biến trong máy trạng thái và ứng dụng mạng
+## 10. Invariants in State Machines and Networked Applications
 
-Nhiều chương trình thực tế được hiểu rõ hơn qua **máy trạng thái (state machine)**, tức tập trạng thái được phép và các chuyển tiếp giữa chúng.
+Many real programs are clearer through **state machines**, i.e., allowed states and transitions between them.
 
-Ví dụ một đơn hàng có các trạng thái:
+For example, an order's states:
 
 ~~~text
-CREATED --thanh toán hợp lệ--> PAID
-   |                           |
-   +----hủy hợp lệ----------> CANCELLED
-                              
-PAID --bắt đầu xử lý--> PROCESSING
-PROCESSING --giao thành công--> COMPLETED
+CREATED --valid payment--> PAID
+   |                        |
+   +----valid cancel-----> CANCELLED
+
+PAID --start processing--> PROCESSING
+PROCESSING --delivered--> COMPLETED
 ~~~
 
-Đây là sơ đồ rút gọn; trong hệ thống thực phải xác định rõ các trường hợp hủy, hoàn tiền, giao thất bại và thử lại. Một bất biến nghiệp vụ có thể là:
+This is an abridged diagram; a real system must also specify cancellations, refunds, failed deliveries, and retries. A business invariant could be:
 
-> Nếu trạng thái là COMPLETED thì đơn phải có bằng chứng thanh toán hợp lệ và xác nhận giao thành công.
+> If status is COMPLETED, the order must have valid payment evidence and delivery confirmation.
 
-Có thể biểu diễn:
+Expressed as:
 
 \[
 status=COMPLETED \implies paidAt\ne null\ \land\ deliveredAt\ne null
 \]
 
-Để duy trì bất biến, **mọi** thao tác có thể tạo trạng thái **COMPLETED** đều phải kiểm tra hoặc bảo đảm hai điều kiện đi kèm. Việc chỉ kiểm tra ở giao diện người dùng là không đủ nếu còn API, tác vụ nền hay công cụ quản trị có quyền cập nhật trực tiếp.
+To maintain the invariant, **every** operation capable of setting **COMPLETED** must verify or enforce those two accompanying conditions. Checking only in the UI is insufficient if APIs, background jobs, or admin tools can update directly.
 
-Trong mạng phân tán, các thông điệp có thể trễ, bị gửi lại hoặc đến không theo thứ tự mong đợi. Tư duy bất biến giúp thiết kế thao tác **idempotent** (lặp lại cùng một yêu cầu không tạo thêm tác dụng nghiệp vụ ngoài tác dụng lần đầu theo hợp đồng), ví dụ ghi nhận mã giao dịch duy nhất để tránh trừ tiền hai lần. Nhưng tính idempotent phải được thiết kế qua dữ liệu bền vững và điều kiện cạnh tranh; chỉ ghi chú “nếu đã xử lý thì bỏ qua” trong mã không đủ bảo vệ trước hai yêu cầu tới cùng lúc.
+In distributed networks, messages can be delayed, resent, or arrive out of order. Invariant thinking helps design **idempotent** operations (repeating the same request creates no extra business effect beyond the first execution per contract), e.g., recording a unique transaction key to avoid charging twice. Yet idempotency must be backed by durable storage and concurrency controls; writing “if already processed, skip” in application code alone cannot stop two simultaneous requests.
 
-### Bất biến an toàn và yêu cầu tiến triển
+### Safety invariants vs. liveness requirements
 
-Phân biệt hai kiểu đặc tính:
+Distinguish two property classes:
 
-| Kiểu | Câu hỏi | Ví dụ |
+| Class | Question | Example |
 | --- | --- | --- |
-| **Safety (an toàn)** | Điều xấu có bao giờ xảy ra không? | Không ghi nhận số lượng tồn kho âm |
-| **Liveness (tiến triển)** | Điều tốt có cuối cùng xảy ra không, với các giả định phù hợp? | Một yêu cầu hợp lệ cuối cùng nhận được kết quả hoặc phản hồi lỗi |
+| **Safety** | Does anything bad ever happen? | Never record negative inventory counts |
+| **Liveness** | Does something good eventually happen, given appropriate assumptions? | A valid request eventually receives a result or error response |
 
-Bất biến thường dùng để chứng minh **safety**. Để chứng minh **liveness**, cần lập luận về tiến triển, lịch thực thi, điều kiện mạng và khả năng hệ thống phục hồi. Một dịch vụ giữ dữ liệu luôn hợp lệ nhưng không trả lời bất kỳ yêu cầu nào có thể thỏa nhiều bất biến an toàn mà vẫn không đạt mục tiêu vận hành.
+Invariants typically prove **safety**. Proving **liveness** requires reasoning about progress, execution scheduling, network conditions, and system recovery. A service that keeps data strictly valid by refusing every request satisfies many safety invariants yet fails its operational purpose.
 
-## 11. Mô hình hóa trạng thái trước khi viết mã
+## 11. Modeling State Before Writing Code
 
-Muốn tìm bất biến đúng, trước hết cần xác định **trạng thái** và **phép biến đổi**. Một khuôn mẫu hữu ích:
+To find the right invariant, first identify **state** and **transitions**. A useful template:
 
 ~~~text
-Trạng thái S:
-    những biến và dữ liệu quyết định bước xử lý tiếp theo
+State S:
+    variables and data determining the next processing step
 
-Điều kiện trước P(S):
-    giả định của đầu vào và môi trường
+Precondition P(S):
+    assumptions on input and environment
 
-Phép chuyển T(S):
-    cách mỗi bước cập nhật trạng thái
+Transition T(S):
+    how each step updates state
 
-Bất biến I(S):
-    thuộc tính cần đúng ở các ranh giới xác định
+Invariant I(S):
+    property that must hold at defined boundaries
 
-Điều kiện sau Q(S):
-    thuộc tính cần đúng khi hoàn tất
+Postcondition Q(S):
+    property that must hold upon completion
 
-Đại lượng tiến triển V(S):
-    giá trị hỗ trợ chứng minh quá trình kết thúc
+Progress measure V(S):
+    value supporting the termination argument
 ~~~
 
-Để chuyển từ yêu cầu tiếng Việt sang phát biểu logic, hãy làm theo trình tự:
+To turn natural-language requirements into logical statements, follow these steps:
 
-1. **Chọn đơn vị bước:** một lần lặp, một lời gọi phương thức, một câu lệnh giao dịch hay một chuyển trạng thái nghiệp vụ?
-2. **Viết điều kiện trước:** đầu vào được phép là gì? Có cần sắp xếp, không rỗng, số không âm, quyền truy cập hay sự độc quyền sửa dữ liệu không?
-3. **Viết kết quả mong muốn:** sau khi hoàn tất cần trả về giá trị nào, thay đổi phần nào, bảo toàn phần nào?
-4. **Nhận diện thông tin đã biết ở một bước bất kỳ:** đã xử lý bao nhiêu phần tử, vùng nào đã được phân loại, phần nào đã được sắp xếp hoặc đại lượng nào được bảo toàn?
-5. **Đề xuất bất biến:** phát biểu tính chất đó bằng lời rõ ràng, rồi viết thành quan hệ toán học nếu có ích.
-6. **Thử ba phép kiểm tra:** đúng ban đầu, đúng sau mọi nhánh cập nhật, đủ suy ra kết quả khi kết thúc?
-7. **Chứng minh tiến triển và xét lỗi:** có thể chạy mãi không? Nếu bước thất bại hoặc bị ngắt, ranh giới nào vẫn cần giữ bất biến?
-8. **Dùng ví dụ phản chứng:** tìm đầu vào hoặc trạng thái khiến phát biểu sai; sửa phát biểu hoặc thuật toán cho phù hợp.
+1. **Choose the step unit:** one loop iteration, one method call, one transaction statement, or one domain state transition?
+2. **Write preconditions:** what inputs are permitted? Sortedness, non-emptiness, non-negativity, permissions, or exclusive write access?
+3. **Write desired outputs:** upon completion, what value is returned, what mutates, what is preserved?
+4. **Identify what is known at an arbitrary step:** how many items are processed, which region is classified, which prefix is sorted, or which quantity is conserved?
+5. **Propose an invariant:** state the property clearly in prose, then write it mathematically if helpful.
+6. **Run three checks:** true at start, true after every update branch, strong enough to imply output on exit?
+7. **Prove progress and examine failures:** can it run forever? If a step fails or aborts, which boundary still keeps the invariant?
+8. **Use counterexamples:** hunt for inputs or states breaking the statement; refine the statement or algorithm accordingly.
 
-### Sáu dạng bất biến thường gặp
+### Six common invariant forms
 
-| Dạng bất biến | Câu hỏi dẫn đường | Ví dụ |
+| Form | Guiding Question | Example |
 | --- | --- | --- |
-| **Tích lũy** | Kết quả hiện tại đã tính chính xác trên phần nào? | Tổng của tiền tố đã xử lý |
-| **Phân hoạch** | Phần nào chắc chắn thỏa hoặc không thỏa điều kiện? | Các vùng bên trái/phải trong tìm kiếm nhị phân |
-| **Bảo toàn** | Đại lượng nào không đổi khi chuyển trạng thái? | Ước chung lớn nhất trong thuật toán Euclid |
-| **Thứ tự** | Cấu trúc nào luôn có quan hệ sắp xếp? | Tính chất heap hoặc tiền tố có thứ tự |
-| **Giới hạn** | Chỉ số, kích thước, số lượng phải nằm trong miền nào? | 0 ≤ i ≤ n, tồn kho không âm |
-| **Quan hệ giữa dữ liệu** | Những trường dữ liệu phải nhất quán ra sao? | size = len(items), đơn COMPLETED có thời điểm giao |
+| **Accumulation** | Over what portion is the current result already exact? | Sum of the processed prefix |
+| **Partition** | Which regions definitely pass or fail a condition? | Left/right regions in binary search |
+| **Conservation** | What quantity remains unchanged across transitions? | Greatest common divisor in Euclid's algorithm |
+| **Ordering** | Which structure always maintains an ordering relation? | Heap property or sorted prefix |
+| **Bounds** | Within what domain must indices, sizes, or counts stay? | `0 ≤ i ≤ n`, non-negative stock |
+| **Data consistency** | Which fields must agree with each other? | `size = len(items)`, `COMPLETED` order has delivery timestamp |
 
-Trong một chứng minh hữu ích, các dạng này thường phải **kết hợp**. Ví dụ tìm kiếm nhị phân vừa cần giới hạn chỉ số, vừa cần phân hoạch và điều kiện đầu vào có thứ tự.
+In a real proof, these forms often **combine**. For instance, binary search needs index bounds, partitioning, and sorted-input preconditions simultaneously.
 
-## 12. Bất biến mạnh, bất biến yếu và bất biến sai
+## 12. Strong, Weak, and False Invariants
 
-Không phải phát biểu nào có vẻ đúng cũng đủ sức chứng minh chương trình.
+Not every plausible statement is strong enough to prove a program right.
 
-**Bất biến quá yếu:** “**tong ≥ 0**” không thể giúp chứng minh tổng chính xác; thậm chí còn sai nếu danh sách chứa số âm. “**i ≤ n**” tuy hữu ích nhưng không nói biến **tong** đã tính được gì.
+**Too weak:** “**tong ≥ 0**” cannot prove the sum is accurate; it is even false if the list holds negative numbers. “**i ≤ n**” is useful yet says nothing about what **tong** has computed.
 
-**Bất biến quá mạnh hoặc sai:** “**tong** luôn bằng tổng cả danh sách” sai trong các vòng lặp đầu, trừ vài dữ liệu đặc biệt. Một phát biểu hữu ích phải đúng ngay từ đầu và được bảo toàn.
+**Too strong or false:** “**tong** always equals the sum of the whole list” is false during early iterations except on special inputs. A useful statement must hold right from initialization and be preserved.
 
-**Điều kiện sau bị dùng nhầm làm bất biến:** “sau vòng lặp, toàn bộ mảng đã sắp xếp” là điều kiện sau của sắp xếp, không phải bất biến đúng trước mọi vòng. Bất biến phù hợp hơn là “tiền tố đã xử lý được sắp xếp”.
+**Confusing postcondition with invariant:** “after the loop, the entire array is sorted” is the postcondition of sorting, not an invariant true before every iteration. A suitable invariant is “the processed prefix is sorted.”
 
-**Bất biến chưa đủ tính quy nạp:** một tính chất có thể đúng ở vài trạng thái quan sát được nhưng không tự suy ra nó đúng sau mọi chuyển tiếp. Để là **bất biến quy nạp (inductive invariant)**, nó cần thỏa hai điều kiện: đúng ở trạng thái khởi tạo; nếu đúng trước một bước hợp lệ thì vẫn đúng sau bước đó. Có khi phải bổ sung quan hệ khác để biến một ý tưởng thành bất biến đủ mạnh cho chứng minh.
+**Not inductive:** a property might hold at a few observed states yet not automatically stay true after every transition. To be an **inductive invariant**, it must satisfy two rules: hold at initialization; if true before a valid step, remain true after that step. Sometimes extra relationships must be added to turn an idea into an invariant strong enough for proof.
 
-**Quên giả định:** tìm kiếm nhị phân phụ thuộc mảng được sắp xếp theo đúng quy tắc so sánh. Nếu một tác vụ khác sửa dữ liệu trong lúc tìm, hoặc trình so sánh không nhất quán, lập luận có thể không còn áp dụng.
+**Forgetting assumptions:** binary search relies on the array being sorted under the exact comparison rule. If another task mutates data mid-search, or the comparator is inconsistent, the argument breaks down.
 
-**Không định rõ thời điểm kiểm tra:** bất biến của đối tượng có thể đúng sau các phương thức công khai nhưng sai trong vài câu lệnh nội bộ. Điều này có thể phù hợp trong chương trình tuần tự, nhưng là nguy cơ nếu có reentrancy, callback, ngoại lệ hoặc truy cập đồng thời.
+**Leaving checkpoints unspecified:** an object invariant may hold after public methods yet break across internal lines. That can be fine in sequential code, but dangerous under reentrancy, callbacks, exceptions, or concurrent access.
 
-## 13. Liên hệ với hiệu năng, hệ điều hành và tính đồng thời
+## 13. Connections to Performance, Operating Systems, and Concurrency
 
-Tư duy bất biến chủ yếu phục vụ **tính đúng**, nhưng cũng dẫn đến cách hiểu hiệu năng và tài nguyên:
+Invariant thinking primarily serves **correctness**, yet also illuminates performance and resource usage:
 
-- **Độ phức tạp thuật toán:** bất biến cho biết sau mỗi bước đã đạt tiến triển gì; đại lượng giảm hoặc tăng thường giúp đếm số vòng, từ đó thiết lập cận thời gian.
-- **Bộ nhớ:** giới hạn chỉ số, kích thước hàng đợi và quan hệ giữa các vùng dữ liệu hỗ trợ tránh truy cập sai và chiếm dụng tài nguyên vượt quy định.
-- **Đa luồng:** hai bước cập nhật riêng lẻ có thể bị xen kẽ với thao tác của luồng khác. Cần khóa, phép toán nguyên tử, cấu trúc dữ liệu concurrent hoặc cơ chế giao dịch để bảo toàn các bất biến cần quan sát.
-- **Hệ điều hành:** các cấu trúc quản lý tiến trình, bộ nhớ và hệ thống tệp đều có quan hệ trạng thái cần bảo toàn; lỗi ở một chuyển trạng thái có thể làm hỏng tài nguyên hoặc cách ly.
-- **Mạng:** yêu cầu bị gửi lại, timeout và việc nhận phản hồi muộn tạo thêm các chuyển trạng thái phải được thiết kế. Tính bất biến giúp phát hiện lỗi ghi nhận trùng hoặc chuyển sai trạng thái.
-- **Cơ sở dữ liệu:** khóa chính, khóa ngoại, ràng buộc kiểm tra và giao dịch là những công cụ thực thi một phần các bất biến dữ liệu ở phạm vi phù hợp.
+- **Algorithm complexity:** invariants show how much progress each step achieves; decreasing or increasing quantities often count iterations, establishing time bounds.
+- **Memory:** index bounds, queue capacities, and region relationships prevent out-of-bounds access and excessive resource usage.
+- **Multithreading:** two separate update steps can interleave with another thread's operations. Locks, atomic operations, concurrent structures, or transactions are needed to preserve observable invariants.
+- **Operating systems:** process, memory, and filesystem management structures rely on state invariants; a bug in one transition can corrupt resources or isolation.
+- **Networking:** resent requests, timeouts, and late responses introduce transitions that must be modeled. Invariants expose duplicate recording or illegal state jumps.
+- **Databases:** primary keys, foreign keys, check constraints, and transactions enforce parts of data invariants at the appropriate scope.
 
-Lập trình tuần tự thường xem một bước cập nhật là một chuỗi lệnh được thực hiện theo thứ tự. Với lập trình đồng thời, cần bổ sung **mô hình xen kẽ**: một luồng có thể quan sát trạng thái trước hoặc sau những thao tác nào? Tính nguyên tử, quan hệ *happens-before*, các quy tắc truy cập bộ nhớ và cơ chế khóa quyết định có thể suy ra điều gì.
+Sequential programming treats an update step as a sequence of statements executed in order. Concurrent programming must add an **interleaving model**: before or after which operations can another thread observe state? Atomicity, *happens-before* relations, memory-model rules, and locking dictate what can be guaranteed.
 
-Ví dụ tăng một biến đếm dùng chung:
+Example of incrementing a shared counter:
 
 ~~~text
-Giá trị ban đầu: count = 0
+Initial value: count = 0
 
-Luồng A đọc count: 0
-Luồng B đọc count: 0
-Luồng A ghi count = 1
-Luồng B ghi count = 1
+Thread A reads count: 0
+Thread B reads count: 0
+Thread A writes count = 1
+Thread B writes count = 1
 
-Kết quả: count = 1, dù hai lần tăng đã được yêu cầu.
+Result: count = 1, even though two increments were requested.
 ~~~
 
-Bất biến “**count** bằng tổng số lần tăng đã hoàn tất” bị vi phạm nếu cả hai lần tăng được coi là hoàn tất nhưng một lần cập nhật bị mất. Cần phép tăng nguyên tử hoặc đồng bộ thích hợp. Trong vài ngôn ngữ, truy cập dữ liệu chia sẻ thiếu đồng bộ còn có thể dẫn tới hành vi không xác định theo mô hình bộ nhớ của ngôn ngữ; không nên mặc định mọi cách xen kẽ đều hợp lệ hoặc có thể dự đoán.
+The invariant “**count** equals the total number of completed increments” is violated if both increments are treated as complete while one update is lost. Atomic increments or proper synchronization are required. In some languages, unsynchronized shared-memory access can even trigger undefined behavior under the language memory model; never assume every interleaving is valid or predictable.
 
-## 14. Kiểm thử hỗ trợ kiểm chứng bất biến thế nào?
+## 14. How Does Testing Support Verifying Invariants?
 
-**Chứng minh** và **kiểm thử** bổ sung cho nhau:
+**Proofs** and **tests** complement each other:
 
-- Chứng minh cho thấy vì sao kết luận đúng với mọi đầu vào thỏa giả định trong một mô hình.
-- Kiểm thử tìm những phản ví dụ khi cài đặt thực tế, giả định hoặc mô hình có lỗi.
-- Kiểm tra lúc chạy giúp phát hiện sớm trạng thái sai, nhưng chỉ quan sát những đường thực thi đã xảy ra.
+- Proofs show why conclusions hold for all inputs satisfying assumptions within a model.
+- Tests uncover counterexamples when the actual implementation, assumptions, or model contain defects.
+- Runtime checks catch bad states early, though they observe only executed paths.
 
-Một bộ kiểm thử có ý nghĩa nên xét:
+A meaningful test suite should cover:
 
-| Nhóm trường hợp | Ví dụ | Điều có thể phát hiện |
+| Category | Example | What It Can Catch |
 | --- | --- | --- |
-| Biên rỗng | Danh sách [] | Khởi tạo bất biến, tổng rỗng, phạm vi chỉ số |
-| Một phần tử | [5] | Lỗi thiếu hoặc thừa một vòng |
-| Giá trị đặc biệt | Số âm, số 0, giá trị lặp | Giả định sai về dấu hoặc tính duy nhất |
-| Ở đầu/cuối miền | Phần tử cần tìm ở chỉ số 0 hoặc n − 1 | Lỗi cập nhật lo/hi |
-| Không có kết quả | Tìm giá trị không xuất hiện | Hậu điều kiện khi thất bại |
-| Dữ liệu lớn | Danh sách dài, nhiều mục trùng | Tiến triển, hiệu năng và giới hạn tài nguyên |
-| Lỗi giữa chừng | Thiết bị/DB thất bại, mất kết nối | Khôi phục và bảo toàn bất biến ở ranh giới lỗi |
-| Đồng thời | Hai yêu cầu cập nhật cùng bản ghi | Bất biến bị phá do tranh chấp |
+| Empty boundary | List `[]` | Invariant initialization, empty sum, index bounds |
+| Single element | `[5]` | Off-by-one loop errors |
+| Special values | Negatives, zero, duplicates | Wrong sign or uniqueness assumptions |
+| Domain extremes | Target at index 0 or `n − 1` | Bugs updating `lo`/`hi` |
+| Missing target | Searching absent value | Postcondition on failure |
+| Large inputs | Long lists, many duplicates | Progress, performance, and resource limits |
+| Mid-way failures | Disk/DB failure, lost connection | Recovery and invariant preservation on error |
+| Concurrency | Two requests updating one record | Invariant broken by race conditions |
 
-### Kiểm thử thuộc tính
+### Property-based testing
 
-Thay vì chỉ so một vài đầu ra cố định, có thể kiểm tra **thuộc tính chung**. Ví dụ:
+Instead of checking only a few fixed outputs, verify **general properties**. Example:
 
 ~~~python
 def kiem_tra_lower_bound(a: list[int], x: int) -> None:
@@ -611,19 +611,19 @@ def kiem_tra_lower_bound(a: list[int], x: int) -> None:
     assert all(v >= x for v in a[p:])
 ~~~
 
-Đây chính là **điều kiện sau** của thuật toán. Công cụ kiểm thử dựa trên thuộc tính có thể sinh nhiều danh sách đã sắp xếp và nhiều giá trị **x** để thử. Tuy nhiên, hàng nghìn đầu vào chạy thành công vẫn không có nghĩa chứng minh được mọi trường hợp.
+This is literally the algorithm's **postcondition**. Property-based testing tools can generate many sorted lists and many **x** values to test. Even so, thousands of passing runs do not constitute a formal proof of every case.
 
-Có thể áp dụng các phép thử **metamorphic** khi khó xác định trực tiếp kết quả: chẳng hạn, thêm một giá trị nhỏ hơn **x** vào đầu danh sách đã sắp xếp sẽ làm chỉ số lower bound tăng 1, nếu thêm phần tử vẫn giữ dữ liệu có thứ tự. Quan hệ giữa các đầu ra cũng giúp phát hiện sai lệch.
+**Metamorphic** tests can help when direct expected results are hard to compute: for instance, prepending a value smaller than **x** to a sorted list increases the lower-bound index by 1, provided the list remains sorted. Relationships across outputs catch discrepancies effectively too.
 
-### Đặt assertion ở đâu?
+### Where to place assertions?
 
-Trong lúc phát triển, assertion phù hợp để kiểm tra điều kiện lập trình viên tin chắc phải đúng: giới hạn chỉ số, quan hệ kích thước, trạng thái chỉ có thể chuyển theo quy tắc. Với đầu vào không tin cậy từ bên ngoài, cần **kiểm tra và xử lý lỗi rõ ràng**, không dựa hoàn toàn vào assertion. Một số môi trường có thể tắt assertion khi tối ưu hóa hoặc chạy sản phẩm.
+During development, assertions suit conditions the programmer is certain must hold: index bounds, size consistency, state-transition rules. For untrusted external inputs, use **explicit validation and error handling**, never relying solely on assertions. Some runtimes disable assertions in optimized or production builds.
 
-## 15. Bài tập vận dụng có hướng dẫn
+## 15. Guided Practice Exercises
 
-### Bài 1. Đếm số phần tử chẵn
+### Exercise 1. Counting even elements
 
-Viết hàm duyệt danh sách và trả về số phần tử chẵn. Hãy nêu điều kiện trước, bất biến, điều kiện sau và đại lượng chứng minh dừng.
+Write a function traversing a list and returning the count of even numbers. State the precondition, invariant, postcondition, and termination measure.
 
 ~~~python
 def dem_chan(a: list[int]) -> int:
@@ -635,11 +635,11 @@ def dem_chan(a: list[int]) -> int:
     return dem
 ~~~
 
-**Gợi ý lời giải:** tại đầu mỗi vòng, **0 ≤ i ≤ n** và **dem** bằng số phần tử chẵn trong **a[0:i]**. Hai nhánh đều giữ quan hệ này: nếu phần tử đang xét chẵn thì số đếm tăng 1, nếu lẻ thì giữ nguyên; **i** luôn tăng 1. Khi **i = n**, kết quả chính xác. Đại lượng **n − i** giảm đến 0.
+**Solution hint:** at the start of every iteration, **0 ≤ i ≤ n** and **dem** equals the number of even elements in **a[0:i]**. Both branches maintain this relation: if the current element is even, the count increases by 1; if odd, it stays unchanged; **i** always increments by 1. At **i = n**, the result is exact. Quantity **n − i** drops to 0.
 
-### Bài 2. Tìm giá trị lớn nhất
+### Exercise 2. Finding the maximum value
 
-Hàm dưới đây được thiết kế cho danh sách **không rỗng**:
+The function below is designed for a **non-empty** list:
 
 ~~~python
 def gia_tri_lon_nhat(a: list[int]) -> int:
@@ -652,11 +652,11 @@ def gia_tri_lon_nhat(a: list[int]) -> int:
     return lon_nhat
 ~~~
 
-**Gợi ý lời giải:** bất biến tại đầu vòng là **1 ≤ i ≤ n** và **lon_nhat = max(a[0:i])**. Điều kiện trước **n ≥ 1** là bắt buộc vì hàm đọc **a[0]**. Khi dừng, **i = n** nên trả về giá trị lớn nhất của toàn bộ danh sách.
+**Solution hint:** the loop-start invariant is **1 ≤ i ≤ n** and **lon_nhat = max(a[0:i])**. Precondition **n ≥ 1** is mandatory because the function reads **a[0]**. On exit, **i = n**, returning the maximum of the whole list.
 
-### Bài 3. Phát hiện lỗi trong vòng lặp
+### Exercise 3. Spotting a loop bug
 
-Xét biến thể sai của bài tính tổng:
+Consider a buggy variant of list summing:
 
 ~~~python
 i = 0
@@ -666,47 +666,47 @@ while i < len(a):
     tong += a[i]
 ~~~
 
-**Câu hỏi:** Bất biến ở ví dụ tính tổng bị phá tại đâu? Đầu vào nhỏ nhất nào khiến lỗi lộ rõ?
+**Question:** Where does the summing invariant break? What is the smallest input exposing the bug?
 
-**Gợi ý lời giải:** tăng **i** trước khi đọc phần tử khiến **a[0]** bị bỏ qua; với danh sách một phần tử, truy cập **a[1]** vượt giới hạn. Lỗi không được sửa chỉ bằng cách thay dấu ở điều kiện vòng lặp: cần quyết định lại ranh giới “đã xử lý” và đảm bảo phép đọc đúng chỉ số cũ.
+**Solution hint:** incrementing **i** before reading the element skips **a[0]**; on a one-element list, accessing **a[1]** goes out of bounds. The bug is not fixed merely by changing `<` to `<=` or tweaking the condition: redefine the “processed” boundary and ensure reads use the old index.
 
-### Bài 4. Bất biến ở một ứng dụng bán hàng
+### Exercise 4. Invariant in a retail app
 
-Thiết kế quy tắc cho trạng thái “đơn hàng đã hoàn tất”. Đơn hàng có các trường **status**, **paidAt**, **deliveredAt** và **refundedAt**.
+Design rules for the “completed order” state. An order has fields **status**, **paidAt**, **deliveredAt**, and **refundedAt**.
 
-Hãy tự xác định:
+Determine:
 
-1. Trạng thái nào được phép chuyển sang **COMPLETED**?
-2. Điều kiện nào bắt buộc đúng trước khi chuyển?
-3. Nếu hoàn tiền sau khi giao, bất biến “COMPLETED luôn là đã thanh toán và chưa hoàn tiền” có còn phù hợp không?
-4. Nên thay đổi bất biến hay mô hình trạng thái như thế nào để phản ánh đúng nghiệp vụ?
+1. Which states are allowed to transition to **COMPLETED**?
+2. Which conditions must hold before transitioning?
+3. If refunded after delivery, does the invariant “COMPLETED always means paid and not refunded” still fit?
+4. How should the invariant or state model change to reflect the domain accurately?
 
-**Gợi ý:** “Đã từng thanh toán” khác với “hiện không bị hoàn tiền”. Khi nghiệp vụ có hoàn tiền, cần phân biệt **lịch sử sự kiện** với **trạng thái hiện tại**. Tránh đưa một bất biến tưởng hợp lý nhưng không còn đúng sau các chuyển trạng thái mà nghiệp vụ cho phép.
+**Hint:** “Has been paid” differs from “not currently refunded.” When refunds exist, distinguish **event history** from **current state**. Avoid asserting a plausible-sounding invariant that breaks under valid business transitions.
 
-### Bài 5. Đúng đắn và kết thúc là hai việc khác nhau
+### Exercise 5. Correctness and termination are two different things
 
 ~~~python
 while True:
     assert 0 <= dem
 ~~~
 
-Vòng lặp có thể giữ phát biểu **dem ≥ 0** mãi mãi nếu **dem** không đổi. Nhưng nó không đạt mục tiêu tính toán có điểm kết thúc. Hãy giải thích vì sao **bảo toàn bất biến** chưa đủ, rồi đề xuất một đại lượng tiến triển cho vòng lặp đếm từ 0 đến **n**.
+A loop can preserve **dem ≥ 0** forever if **dem** never changes. Yet it fails to achieve a terminating computation. Explain why **preserving an invariant** is not enough, and propose a progress measure for a loop counting from 0 up to **n**.
 
-**Gợi ý:** với **dem** tăng mỗi vòng đến **n**, đại lượng **n − dem** giảm nghiêm ngặt và bị chặn dưới bởi 0. Phải đồng thời bảo đảm bước cập nhật thực sự xảy ra và điều kiện dừng phù hợp.
+**Hint:** with **dem** increasing each iteration toward **n**, **n − dem** strictly decreases and is bounded below by 0. You must simultaneously ensure the update actually occurs and a matching stopping condition exists.
 
-## 16. Checklist khi tự chứng minh một thuật toán
+## 16. Checklist When Proving an Algorithm Yourself
 
-Trước khi tin một vòng lặp hoặc quy trình cập nhật trạng thái là đúng, hãy tự trả lời:
+Before trusting a loop or state-update process, ask yourself:
 
-1. **Tôi đã nói rõ đầu vào hợp lệ, môi trường và ranh giới kiểm tra chưa?**
-2. **Bất biến của tôi có đúng ở thời điểm khởi tạo không?**
-3. **Tôi đã xem đủ mọi nhánh, kể cả nhánh lỗi, nhánh bỏ qua và cập nhật đặc biệt chưa?**
-4. **Nếu bất biến đúng trước bước, tôi có giải thích được vì sao nó đúng sau bước không?**
-5. **Khi dừng, bất biến kết hợp với điều kiện dừng có suy ra đúng kết quả yêu cầu không?**
-6. **Tại sao quá trình không lặp mãi?**
-7. **Lập luận có còn đúng khi dữ liệu rỗng, chỉ một phần tử, trùng lặp, âm hoặc ở biên không?**
-8. **Có rủi ro từ tràn số, số thực, ngoại lệ, dữ liệu bị sửa đồng thời hoặc yêu cầu mạng đến lại không?**
-9. **Nếu có nhiều thay đổi liên tiếp, khi nào người khác được phép quan sát trạng thái?**
-10. **Tôi đã có phép kiểm thử đủ sức tìm phản ví dụ cho những giả định quan trọng chưa?**
+1. **Have I stated valid inputs, environment, and checkpoints clearly?**
+2. **Does my invariant hold at initialization?**
+3. **Have I checked every branch, including error, skip, and special updates?**
+4. **If the invariant holds before a step, can I explain why it holds after?**
+5. **At exit, does the invariant plus stopping condition imply the required output?**
+6. **Why can the process not loop forever?**
+7. **Does the reasoning still hold on empty, single-element, duplicate, negative, or boundary inputs?**
+8. **Are there risks from overflow, floats, exceptions, concurrent mutations, or retried network requests?**
+9. **If multiple consecutive changes happen, when may others observe state?**
+10. **Do I have tests strong enough to uncover counterexamples to key assumptions?**
 
-Tư duy bất biến biến câu hỏi mơ hồ “chương trình này có vẻ đúng không?” thành các nghĩa vụ cụ thể: **đúng lúc bắt đầu, được bảo toàn qua mỗi bước hợp lệ, đủ để suy ra kết quả khi dừng và có lý do chắc chắn sẽ dừng**. Từ phép cộng trên một danh sách đến hệ thống giao dịch và dịch vụ nhiều luồng, cách lập luận này giúp biến thuật toán từ một chuỗi lệnh thành một quy trình có thể giải thích, kiểm chứng và bảo trì.
+Invariant thinking turns the vague question “does this program look right?” into concrete obligations: **true at the start, preserved across every valid step, strong enough to deduce the result on exit, and guaranteed to stop**. From summing a list to database transactions and multi-threaded services, this reasoning turns an algorithm from a sequence of statements into a process that can be explained, verified, and maintained.

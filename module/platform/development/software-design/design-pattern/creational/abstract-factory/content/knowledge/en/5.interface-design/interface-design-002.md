@@ -1,55 +1,55 @@
-# Thiết kế factory interface với kiểu trả về là product interface
+# Designing Factory Interfaces with Product Interface Return Types
 
-## Mục tiêu của bài học
+## Lesson Objectives
 
-Trong mẫu thiết kế **Abstract Factory** thuộc nhóm *Creational Design Patterns*, client cần tạo ra các **họ đối tượng có liên quan** mà không biết lớp triển khai cụ thể. Điểm quyết định trong thiết kế API là: **các phương thức của factory interface trả về product interface**, để client làm việc qua một hợp đồng ổn định.
+In the **Abstract Factory** pattern from the *Creational Design Patterns* group, clients need to create **families of related objects** without knowing their concrete implementation classes. The decisive point in API design is: **factory interface methods return product interfaces**, so clients work through a stable contract.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **factory interface**, **product interface**, **concrete factory** và **concrete product**.
-- Khai báo các phương thức factory với kiểu trả về là abstraction phù hợp, thay vì tên lớp cụ thể hoặc `Object`.
-- Thiết kế một họ sản phẩm có các phương thức nhất quán; thay cả họ chỉ bằng cách thay factory.
-- Nhận diện những lỗi làm rò rỉ implementation và những thay đổi interface gây ảnh hưởng tới tất cả factory.
+- Distinguish **factory interface**, **product interface**, **concrete factory**, and **concrete product**.
+- Declare factory methods with appropriate abstraction return types instead of concrete class names or `Object`.
+- Design a product family with consistent methods; swap the entire family simply by swapping the factory.
+- Spot mistakes that leak implementation details and interface changes that affect all factories.
 
-## 1. Hai tầng abstraction trong Abstract Factory
+## 1. Two Layers of Abstraction in Abstract Factory
 
-Xét ứng dụng cần chuyển giao diện giữa hai chế độ **Light** và **Dark**. Mỗi chế độ cung cấp một bộ sản phẩm tương thích: `Button` và `Checkbox`.
+Consider an application that switches its UI between **Light** and **Dark** modes. Each mode provides a compatible suite of products: `Button` and `Checkbox`.
 
-Trong thiết kế này có **hai loại interface với hai trách nhiệm khác nhau**:
+This design has **two kinds of interfaces with two different responsibilities**:
 
-| Thành phần | Vai trò | Câu hỏi cần trả lời |
+| Component | Role | Question to answer |
 |---|---|---|
-| **Product interface** (`Button`, `Checkbox`) | Quy định hành vi mà client sử dụng trên từng sản phẩm | “Một nút/ô chọn làm được gì?” |
-| **Factory interface** (`UiFactory`) | Quy định các loại sản phẩm mà một factory có thể cung cấp | “Làm sao yêu cầu một nút hoặc ô chọn thuộc cùng họ?” |
-| **Concrete product** (`LightButton`, `DarkCheckbox`, ...) | Cài đặt hành vi của product interface cho một biến thể | “Nút/ô chọn Light hoặc Dark hoạt động ra sao?” |
-| **Concrete factory** (`LightUiFactory`, `DarkUiFactory`) | Tạo các concrete product **thuộc cùng một họ** | “Ở chế độ Dark cần trả về những đối tượng nào?” |
+| **Product interface** (`Button`, `Checkbox`) | Defines the behavior that clients use on each product | “What can a button/checkbox do?” |
+| **Factory interface** (`UiFactory`) | Defines the product types a factory can supply | “How do I request a button or checkbox from the same family?” |
+| **Concrete product** (`LightButton`, `DarkCheckbox`, ...) | Implements the product interface behavior for one variant | “How does a Light or Dark button/checkbox behave?” |
+| **Concrete factory** (`LightUiFactory`, `DarkUiFactory`) | Creates concrete products **belonging to the same family** | “Which objects should be returned in Dark mode?” |
 
-Mối quan hệ cần giữ:
+The relationships to preserve:
 
 ```mermaid
 flowchart TB
-    C["Client chỉ biết UiFactory, Button, Checkbox"]
-    C -->|"gọi createButton(), createCheckbox()"| A["UiFactory (factory interface)"]
-    A -. "triển khai" .-> L["LightUiFactory"]
-    A -. "triển khai" .-> D["DarkUiFactory"]
+    C["Client knows only UiFactory, Button, Checkbox"]
+    C -->|"calls createButton(), createCheckbox()"| A["UiFactory (factory interface)"]
+    A -. "implements" .-> L["LightUiFactory"]
+    A -. "implements" .-> D["DarkUiFactory"]
     L --> LB["LightButton implements Button"]
     L --> LC["LightCheckbox implements Checkbox"]
     D --> DB["DarkButton implements Button"]
     D --> DC["DarkCheckbox implements Checkbox"]
 ```
 
-Client gọi `UiFactory.createButton(...)` và nhận **`Button`**. Factory Light có thể tạo `LightButton`, còn factory Dark tạo `DarkButton`. Cả hai đều có cùng API `Button` nên client không cần biết tên lớp nào đã được dùng.
+The client calls `UiFactory.createButton(...)` and receives a **`Button`**. The Light factory can create `LightButton`, while the Dark factory creates `DarkButton`. Both share the same `Button` API, so the client does not need to know which class was used.
 
-Đây là hai ranh giới quan trọng:
+These are the two key boundaries:
 
-1. **Ranh giới tạo đối tượng:** client phụ thuộc `UiFactory`, còn việc lựa chọn concrete product nằm trong concrete factory.
-2. **Ranh giới sử dụng đối tượng:** client phụ thuộc `Button`/`Checkbox`, còn chi tiết hiển thị và triển khai nằm trong concrete product.
+1. **Object-creation boundary:** the client depends on `UiFactory`, while choosing concrete products stays inside concrete factories.
+2. **Object-usage boundary:** the client depends on `Button`/`Checkbox`, while rendering and implementation details stay inside concrete products.
 
-Nếu chỉ trừu tượng hóa bước tạo nhưng trả về lớp cụ thể, client vẫn bị phụ thuộc vào implementation ở bước sử dụng.
+If you only abstract the creation step while still returning concrete classes, the client remains coupled to implementations at the usage step.
 
-## 2. Viết factory interface trả về product interface
+## 2. Writing a Factory Interface That Returns Product Interfaces
 
-Trước hết, xác định hành vi client thực sự cần ở từng sản phẩm:
+First, identify the behavior the client actually needs from each product:
 
 ```java
 interface Button {
@@ -61,9 +61,9 @@ interface Checkbox {
 }
 ```
 
-Hai product interface cùng có `render()` trong ví dụ vì cả hai cần được biểu diễn, nhưng **không có yêu cầu mọi product interface phải có cùng phương thức**. Trong hệ thống thật, `Button` có thể có hành vi click, còn `Checkbox` có hành vi kiểm tra trạng thái riêng. Mỗi interface nên mô tả đúng vai trò của loại sản phẩm đó.
+Both product interfaces happen to have `render()` in this example because both need to be represented, but **there is no requirement that every product interface share the same methods**. In a real system, `Button` may have click behavior while `Checkbox` has its own state-checking behavior. Each interface should describe the exact role of that product type.
 
-Tiếp theo, khai báo **factory interface**:
+Next, declare the **factory interface**:
 
 ```java
 interface UiFactory {
@@ -72,42 +72,42 @@ interface UiFactory {
 }
 ```
 
-Hãy chú ý **kiểu trả về**:
+Pay attention to the **return types**:
 
-- `createButton(...)` trả về **`Button`**, không phải `LightButton` hoặc `DarkButton`.
-- `createCheckbox(...)` trả về **`Checkbox`**, không phải `LightCheckbox` hoặc `DarkCheckbox`.
-- `UiFactory` không có tham số `theme` ở từng phương thức: **concrete factory được chọn** đã quyết định họ Light hay Dark.
+- `createButton(...)` returns **`Button`**, not `LightButton` or `DarkButton`.
+- `createCheckbox(...)` returns **`Checkbox`**, not `LightCheckbox` or `DarkCheckbox`.
+- `UiFactory` has no `theme` parameter on each method: **the chosen concrete factory** already determines the Light or Dark family.
 
-Mỗi phương thức thể hiện rõ *loại sản phẩm* và *đầu vào để xây dựng sản phẩm*. Client có thể gọi factory một cách an toàn ở thời điểm biên dịch: Java biết `createButton()` trả về `Button` và những hành vi nào có sẵn trên `Button`.
+Each method clearly states the *product type* and the *inputs needed to build the product*. Clients can call the factory safely at compile time: Java knows `createButton()` returns `Button` and which behaviors are available on `Button`.
 
-### Vì sao không trả về concrete class?
+### Why Not Return Concrete Classes?
 
-Thiết kế sau làm hỏng mục tiêu thay thế họ sản phẩm:
+The following design defeats the goal of substituting product families:
 
 ```java
-// Thiết kế không nên dùng cho abstract factory đa họ:
+// Design to avoid for multi-family abstract factories:
 interface BadUiFactory {
     LightButton createButton(String label);
     LightCheckbox createCheckbox(boolean checked);
 }
 ```
 
-Khi chuyển sang họ Dark, client vẫn nhìn thấy `LightButton` và `LightCheckbox` trong API. Nhà phát triển có thể bị buộc sửa kiểu dữ liệu, ép kiểu hoặc thay đổi logic client dù chỉ muốn đổi theme.
+When switching to the Dark family, the client still sees `LightButton` and `LightCheckbox` in the API. Developers may be forced to change types, cast, or alter client logic just to change the theme.
 
-Trả về `Object` cũng không giải quyết vấn đề:
+Returning `Object` does not solve the problem either:
 
 ```java
-// Cũng không nên dùng:
+// Also avoid:
 interface WeakUiFactory {
     Object createButton(String label);
 }
 ```
 
-Với `Object`, client mất các phương thức chuyên biệt của sản phẩm, phải kiểm tra kiểu hoặc ép kiểu; lỗi có thể chỉ xuất hiện lúc chạy. **Product interface là abstraction vừa đủ:** giấu lớp cụ thể nhưng vẫn giữ hợp đồng rõ ràng.
+With `Object`, the client loses product-specific methods and must perform type checks or casts; errors may only surface at runtime. **Product interfaces are the just-right abstraction:** they hide concrete classes while preserving a clear contract.
 
-## 3. Ví dụ Java hoàn chỉnh: một interface, hai họ sản phẩm
+## 3. Complete Java Example: One Interface, Two Product Families
 
-Toàn bộ đoạn sau có thể đặt trong file **`Demo.java`**, sử dụng Java 17 trở lên. Để tập trung vào thiết kế interface, phương thức `render()` trả về chuỗi mô phỏng giao diện; ví dụ không phụ thuộc thư viện GUI.
+All of the following code can be placed in **`Demo.java`**, using Java 17 or higher. To keep the focus on interface design, `render()` returns a string simulating the UI; the example does not depend on any GUI library.
 
 ```java
 import java.util.Objects;
@@ -121,13 +121,13 @@ interface Checkbox {
     String render();
 }
 
-// Abstract factory: mọi kiểu trả về đều là product interface
+// Abstract factory: every return type is a product interface
 interface UiFactory {
     Button createButton(String label);
     Checkbox createCheckbox(boolean checked);
 }
 
-// Họ Light
+// Light family
 record LightButton(String label) implements Button {
     LightButton {
         Objects.requireNonNull(label, "label");
@@ -158,7 +158,7 @@ final class LightUiFactory implements UiFactory {
     }
 }
 
-// Họ Dark
+// Dark family
 record DarkButton(String label) implements Button {
     DarkButton {
         Objects.requireNonNull(label, "label");
@@ -189,7 +189,7 @@ final class DarkUiFactory implements UiFactory {
     }
 }
 
-// Client chỉ phụ thuộc abstraction
+// Client depends only on abstractions
 final class SettingsScreen {
     private final UiFactory factory;
 
@@ -198,7 +198,7 @@ final class SettingsScreen {
     }
 
     void show() {
-        Button save = factory.createButton("Lưu");
+        Button save = factory.createButton("Luu");
         Checkbox notifications = factory.createCheckbox(true);
         System.out.println(save.render());
         System.out.println(notifications.render());
@@ -207,7 +207,7 @@ final class SettingsScreen {
 
 public class Demo {
     public static void main(String[] args) {
-        // Thành phần khởi tạo ứng dụng chọn concrete factory.
+        // Application initialization selects the concrete factory.
         UiFactory light = new LightUiFactory();
         UiFactory dark = new DarkUiFactory();
 
@@ -217,91 +217,91 @@ public class Demo {
 }
 ```
 
-Kết quả minh họa:
+Sample output:
 
 ```text
-[Light] Button: Lưu
+[Light] Button: Luu
 [Light] Checkbox: checked
-[Dark] Button: Lưu
+[Dark] Button: Luu
 [Dark] Checkbox: checked
 ```
 
-Có thể quan sát ba điểm:
+Three observations stand out:
 
-1. **`SettingsScreen` không chứa `new LightButton(...)`, `new DarkButton(...)` hoặc bất cứ ép kiểu nào.** Client chỉ làm việc qua `UiFactory`, `Button` và `Checkbox`.
-2. **Hai concrete factory triển khai cùng một contract.** Mỗi factory trả về cả `Button` lẫn `Checkbox` thuộc đúng họ của mình.
-3. **Đổi nguyên họ bằng một đối tượng factory.** Trong ứng dụng thực tế, thành phần khởi tạo (*composition root*) có thể chọn `new LightUiFactory()` hay `new DarkUiFactory()` theo cấu hình rồi truyền vào các client.
+1. **`SettingsScreen` contains no `new LightButton(...)`, `new DarkButton(...)`, or any casts.** The client works solely through `UiFactory`, `Button`, and `Checkbox`.
+2. **Both concrete factories implement the exact same contract.** Each factory returns both a `Button` and a `Checkbox` belonging to its own family.
+3. **Swap the entire family with a single factory object.** In a real application, the startup component (*composition root*) can choose `new LightUiFactory()` or `new DarkUiFactory()` based on configuration and pass it to clients.
 
-Trong Java, phương thức ghi đè có thể dùng **kiểu trả về hiệp biến** (*covariant return type*), chẳng hạn concrete factory khai báo `LightButton createButton(...)`. Điều này hợp lệ nếu `LightButton` implements `Button`; tuy nhiên khi client giữ tham chiếu kiểu `UiFactory`, kiểu trả về mà client nhìn thấy vẫn là `Button`. Trong thiết kế mẫu ở trên, các concrete factory cũng khai báo trực tiếp kiểu trả về là product interface để nhất quán.
+In Java, overriding methods may use **covariant return types**, such as a concrete factory declaring `LightButton createButton(...)`. That is valid if `LightButton` implements `Button`; however, when the client holds a `UiFactory` reference, the return type visible to the client is still `Button`. In the reference design above, concrete factories also declare product interfaces directly as return types for consistency.
 
-## 4. Quy trình thiết kế interface từ yêu cầu
+## 4. Process for Designing Interfaces from Requirements
 
-Không nên bắt đầu bằng việc liệt kê tên các lớp đã có. Hãy đi từ cách client sử dụng sản phẩm.
+Do not start by listing existing class names. Start from how the client uses the products.
 
-### Bước 1 — Xác định các loại sản phẩm client cần
+### Step 1 — Identify the Product Types the Client Needs
 
-Ví dụ, màn hình cài đặt cần `Button` và `Checkbox`. Đây là **hai loại sản phẩm**, không phải hai biến thể Light/Dark. Đặt mỗi loại trong một abstraction riêng khi hành vi của chúng khác nhau.
+For example, the settings screen needs `Button` and `Checkbox`. These are **two product types**, not two Light/Dark variants. Place each type in its own abstraction when their behaviors differ.
 
-**Câu hỏi:** Nếu thay Light bằng Dark, thao tác nào của client phải giữ nguyên? Những thao tác đó là ứng viên cho phương thức trong product interface.
+**Question:** If Light is replaced by Dark, which client operations must stay the same? Those operations are candidates for methods on the product interface.
 
-### Bước 2 — Thiết kế product interface đủ dùng
+### Step 2 — Design Sufficient Product Interfaces
 
-Nếu client chỉ cần `render()`, interface trong ví dụ đã đủ. Với ứng dụng có tương tác thực, có thể cần bổ sung hành vi chung phù hợp như `setEnabled(boolean)` cho `Button`. Không nên đưa phương thức chỉ tồn tại ở `DarkButton` vào interface chung chỉ để một lớp sử dụng.
+If the client only needs `render()`, the interfaces in the example are enough. In an application with real interaction, common behaviors such as `setEnabled(boolean)` may be needed on `Button`. Do not put a method that exists only on `DarkButton` into the shared interface just for one class.
 
-Một product interface tốt:
+A good product interface:
 
-- Mô tả **hành vi công khai** mà client cần, không lộ chi tiết widget toolkit, CSS class hay constructor.
-- Có quy ước nhất quán về tham số, kiểu trả về, trạng thái và lỗi.
-- Cho phép nhiều concrete product khác nhau cùng đáp ứng một contract có ý nghĩa.
+- Describes the **public behavior** the client needs, without exposing widget toolkit details, CSS classes, or constructors.
+- Has consistent conventions for parameters, return types, state, and errors.
+- Lets multiple distinct concrete products fulfill a meaningful contract.
 
-Nếu hai kiểu chỉ tình cờ có một phương thức cùng tên nhưng ý nghĩa khác nhau, không nên ép chúng vào cùng product interface.
+If two types merely happen to share a method name with different meanings, do not force them into the same product interface.
 
-### Bước 3 — Thiết kế factory interface theo **loại sản phẩm**
+### Step 3 — Design the Factory Interface by **Product Type**
 
-Mỗi phương thức trả về **đúng abstract product** tương ứng:
+Each method returns the **corresponding abstract product**:
 
-| Phương thức factory | Kiểu trả về tốt | Trách nhiệm |
+| Factory method | Good return type | Responsibility |
 |---|---|---|
-| `createButton(String label)` | `Button` | Yêu cầu một nút phù hợp với họ đã chọn |
-| `createCheckbox(boolean checked)` | `Checkbox` | Yêu cầu một ô chọn phù hợp với họ đã chọn |
-| `createDialog(String title)`, nếu hệ thống thật cần | `Dialog` | Yêu cầu hộp thoại cùng họ, khi product interface `Dialog` đã được xác định |
+| `createButton(String label)` | `Button` | Requests a button matching the selected family |
+| `createCheckbox(boolean checked)` | `Checkbox` | Requests a checkbox matching the selected family |
+| `createDialog(String title)`, if the real system needs it | `Dialog` | Requests a dialog from the same family, once the `Dialog` product interface is defined |
 
-Đặt tên `create...` phù hợp khi API diễn tả việc yêu cầu sản phẩm. Tên gọi **không tự bảo đảm mỗi lần đều cấp phát mới**: nếu implementation dùng lại hoặc cache, tài liệu API cần nói rõ chính sách vòng đời, khả năng chia sẻ trạng thái và chủ sở hữu tài nguyên.
+Naming methods `create...` fits when the API expresses requesting a product. The name **does not by itself guarantee a fresh allocation every time**: if an implementation reuses or caches instances, the API documentation must state the lifecycle policy, state sharing, and resource ownership.
 
-Tránh phương thức mơ hồ như `Object create(String type)`: chuỗi `type` và kiểu trả về `Object` khiến việc kiểm tra hợp đồng kém rõ ràng và dễ phát sinh ép kiểu.
+Avoid vague methods like `Object create(String type)`: the `type` string and `Object` return type weaken compile-time contract checking and invite casting.
 
-### Bước 4 — Ràng buộc tính nhất quán của họ sản phẩm
+### Step 4 — Enforce Product Family Consistency
 
-`LightUiFactory` phải tạo `LightButton` và `LightCheckbox`; `DarkUiFactory` phải tạo `DarkButton` và `DarkCheckbox`. Một factory trả `LightButton` nhưng `DarkCheckbox` có thể vẫn **đúng kiểu Java**, nhưng **sai cam kết về họ sản phẩm**.
+`LightUiFactory` must create `LightButton` and `LightCheckbox`; `DarkUiFactory` must create `DarkButton` and `DarkCheckbox`. A factory returning `LightButton` with `DarkCheckbox` can still be **type-valid in Java**, yet **violate the product family guarantee**.
 
-Điều này rất quan trọng: compiler kiểm tra rằng `LightButton` là `Button`, nhưng không tự biết quy tắc nghiệp vụ “mọi sản phẩm của factory này phải thuộc họ Light”. Cần quy ước rõ và kiểm thử ở concrete factory.
+This is crucial: the compiler checks that `LightButton` is a `Button`, but it cannot automatically know the business rule “every product from this factory must belong to the Light family.” Clear conventions and tests on concrete factories are required.
 
-### Bước 5 — Đưa quyết định chọn họ ra ngoài client
+### Step 5 — Move Family Selection Outside the Client
 
-Client nhận `UiFactory` qua constructor, dependency injection hoặc tham số. Đừng để client tự gọi `new LightUiFactory()` ở giữa logic nghiệp vụ nếu nhu cầu là có thể thay đổi họ sản phẩm.
+The client receives `UiFactory` via constructor, dependency injection, or method parameter. Do not let the client call `new LightUiFactory()` in the middle of business logic if the requirement is to support switching product families.
 
-Khi cần thêm `HighContrastUiFactory`, phần sử dụng sản phẩm có thể giữ nguyên nếu factory mới tuân theo `UiFactory` và các product interface hiện có.
+When `HighContrastUiFactory` needs to be added, product-consuming code can remain untouched as long as the new factory conforms to `UiFactory` and the existing product interfaces.
 
-## 5. Lợi ích và giới hạn của kiểu trả về là interface
+## 5. Benefits and Limitations of Interface Return Types
 
-**Giảm phụ thuộc:** Client cần import và hiểu `UiFactory`, `Button`, `Checkbox`, thay vì phụ thuộc tất cả concrete product.
+**Reduced coupling:** Clients only need to import and understand `UiFactory`, `Button`, and `Checkbox`, rather than depending on all concrete products.
 
-**Thay thế implementation:** Cùng một đoạn code sử dụng `Button` có thể hoạt động với họ Light, Dark hoặc một họ khác miễn là hành vi mà interface cam kết được đáp ứng.
+**Swappable implementations:** The same code using `Button` works with Light, Dark, or another family as long as the behavior promised by the interface is fulfilled.
 
-**Dễ kiểm thử client:** Test có thể truyền một factory giả (*fake/stub*) trả về những product đơn giản, thay vì cần thư viện giao diện hay cấu hình theme thật. Nhờ đó có thể kiểm tra cách client sử dụng contract.
+**Easier client testing:** Tests can pass a fake/stub factory returning simple products instead of requiring a real UI toolkit or theme setup. This verifies how the client uses the contract.
 
-**Phù hợp với Dependency Inversion Principle:** Phần sử dụng sản phẩm và phần cài đặt factory cùng phụ thuộc vào abstraction. Tuy nhiên, chỉ “dùng interface” chưa đủ; các phương thức, ý nghĩa hành vi và quản lý trạng thái vẫn phải nhất quán.
+**Aligns with the Dependency Inversion Principle:** Both product-consuming code and factory implementations depend on abstractions. However, merely “using interfaces” is not enough; methods, behavioral semantics, and state management must remain consistent.
 
-Có hai giới hạn cần nhận thức:
+There are two limitations to keep in mind:
 
-- **Thêm họ sản phẩm mới** (ví dụ `HighContrastUiFactory`) thường thuận lợi: triển khai các phương thức hiện có của `UiFactory`.
-- **Thêm một loại sản phẩm mới** (ví dụ thêm `createSlider()` vào `UiFactory`) khiến **mọi concrete factory** triển khai interface đó phải bổ sung phương thức, trừ khi hợp đồng được tách hoặc phát triển theo một chiến lược tương thích thích hợp. Vì vậy, chỉ đưa vào factory interface các loại sản phẩm thực sự thuộc cùng nhóm nhu cầu client.
+- **Adding a new product family** (such as `HighContrastUiFactory`) is straightforward: implement the existing methods of `UiFactory`.
+- **Adding a new product type** (such as adding `createSlider()` to `UiFactory`) forces **every concrete factory** implementing that interface to add the method, unless contracts are split or evolved using a suitable compatibility strategy. Therefore, only include product types in a factory interface that genuinely belong to the same client need group.
 
-Nếu một phần client chỉ dùng `Button`, còn phần khác cần bộ UI rộng hơn, có thể cân nhắc tách interface theo nhu cầu thực tế (*Interface Segregation Principle*) thay vì tạo một factory khổng lồ chứa mọi sản phẩm tùy chọn.
+If some clients only use `Button` while others need a broader UI suite, consider splitting interfaces by actual usage (*Interface Segregation Principle*) rather than building one giant factory full of optional products.
 
-## 6. Phân biệt ba thiết kế dễ bị nhầm
+## 6. Distinguishing Three Easily Confused Designs
 
-### Factory interface trả về product interface
+### Factory Interface Returning Product Interfaces
 
 ```java
 interface UiFactory {
@@ -309,9 +309,9 @@ interface UiFactory {
 }
 ```
 
-Đây là trọng tâm bài: client có contract rõ ràng cho cả việc tạo (`UiFactory`) và việc dùng sản phẩm (`Button`).
+This is the focus of the lesson: the client has a clear contract for both creation (`UiFactory`) and product usage (`Button`).
 
-### Factory method trả về một concrete product
+### Factory Method Returning a Concrete Product
 
 ```java
 final class DirectButtonFactory {
@@ -321,9 +321,9 @@ final class DirectButtonFactory {
 }
 ```
 
-Đoạn này có thể hợp lý trong code không yêu cầu thay thế họ sản phẩm, nhưng nó không tạo abstraction cho một client muốn dùng nhiều họ Light/Dark. Tên hàm “factory” một mình không làm nó trở thành **Abstract Factory**.
+This can be reasonable in code that does not require swapping product families, but it does not create an abstraction for a client wanting multiple Light/Dark families. Calling a method “factory” alone does not make it **Abstract Factory**.
 
-### Một factory chung trả về `Object` theo chuỗi
+### A Generic Factory Returning `Object` by String
 
 ```java
 interface GenericObjectFactory {
@@ -331,36 +331,35 @@ interface GenericObjectFactory {
 }
 ```
 
-Kiểu này thường ép client biết tên và kiểu runtime của sản phẩm. Nếu không có lý do thực sự cần cơ chế sản phẩm động (như plugin registry), nên ưu tiên những phương thức có kiểu trả về product interface tường minh.
+This style typically forces the client to know runtime names and types of products. Unless dynamic product lookup is genuinely required (such as a plugin registry), prefer methods with explicit product interface return types.
 
-Cũng cần phân biệt **Abstract Factory** với **Factory Method**: Factory Method tập trung vào phương thức tạo một loại sản phẩm có thể được lớp con cài đặt khác nhau; Abstract Factory tập hợp các phương thức tạo **một họ sản phẩm liên quan**. Trên thực tế, concrete factory có thể sử dụng factory methods nội bộ; hai pattern không loại trừ nhau.
+Also distinguish **Abstract Factory** from **Factory Method**: Factory Method focuses on a creation method for a single product type that subclasses can implement differently; Abstract Factory groups creation methods for **a family of related products**. In practice, concrete factories may use factory methods internally; the two patterns are not mutually exclusive.
 
-## 7. Những lỗi thường gặp khi định nghĩa contract
+## 7. Common Contract Definition Mistakes
 
-| Lỗi | Tác động | Cách xử lý |
+| Mistake | Impact | Fix |
 |---|---|---|
-| Factory interface trả về `LightButton`/`DarkButton` | API gắn chặt vào một họ | Trả về `Button` |
-| Factory trả về `Object` hoặc bắt client ép kiểu | Mất hợp đồng sản phẩm khi biên dịch | Có product interface riêng cho mỗi loại |
-| Đưa `theme` vào từng lời gọi của factory đã được chọn theo theme | Client vẫn phải quyết định biến thể mỗi lần | Chọn concrete factory tại composition root |
-| Client kiểm tra `instanceof DarkButton` để sử dụng tính năng cần thiết | Logic client phụ thuộc loại concrete product | Thiết kế hành vi thích hợp trên abstraction hoặc tách capability |
-| Concrete factory vô tình phối trộn họ Light/Dark | Kiểu trả về vẫn hợp lệ nhưng sản phẩm không tương thích | Kiểm tra nhất quán họ sản phẩm trong factory |
-| Product interface quá rộng, chứa hành vi chỉ một biến thể hỗ trợ | Implementation phải ném lỗi hoặc cài đặt giả | Tách các contract theo vai trò/capability |
-| Thêm mọi loại sản phẩm vào một factory interface lớn | Mỗi factory mới phải cài đặt nhiều chức năng không cần | Chia interface theo nhóm sản phẩm có liên quan |
-| Không mô tả ý nghĩa trả về `null`, lỗi hay chia sẻ instance | Client không biết cách xử lý và quản lý vòng đời | Quy định rõ contract; ưu tiên kết quả không `null` hoặc lỗi có chủ đích |
+| Factory interface returns `LightButton`/`DarkButton` | API is tightly coupled to one family | Return `Button` |
+| Factory returns `Object` or forces client casts | Loses compile-time product contract | Define a separate product interface per type |
+| Passing `theme` into every call of an already-themed factory | Client still has to choose the variant each time | Select the concrete factory at the composition root |
+| Client checks `instanceof DarkButton` to use a needed feature | Client logic depends on concrete product type | Model proper behavior on the abstraction or separate capabilities |
+| Concrete factory accidentally mixes Light/Dark families | Return types compile, but products are incompatible | Test family consistency inside the factory |
+| Product interface is too broad, containing behavior supported by only one variant | Implementations must throw errors or stub methods | Split contracts by role/capability |
+| Adding every product type to one huge factory interface | Every new factory must implement unnecessary methods | Split interfaces by related product groups |
+| Not documenting `null` returns, errors, or instance sharing | Clients do not know how to handle results or manage lifecycles | Specify the contract clearly; prefer non-null results or intentional errors |
 
-**Quy tắc thực dụng:** nếu phần code sử dụng factory phải biết `LightButton`, `DarkButton` hoặc ép kiểu sản phẩm để hoàn thành tác vụ bình thường, hãy kiểm tra lại thiết kế của product interface trước khi bổ sung thêm điều kiện cho client.
+**Pragmatic rule:** if factory-consuming code has to know `LightButton`, `DarkButton`, or cast products to complete a normal task, revisit the product interface design before adding conditionals to the client.
 
-## 8. Tự đánh giá một thiết kế factory interface
+## 8. Self-Evaluating a Factory Interface Design
 
-Giả sử yêu cầu bổ sung **họ giao diện High Contrast**. Hãy kiểm tra:
+Suppose a requirement asks to add a **High Contrast UI family**. Check:
 
-1. Client có đang giữ biến kiểu `UiFactory` và các biến sản phẩm kiểu `Button`/`Checkbox` không?
-2. Có thể viết `HighContrastUiFactory implements UiFactory` mà không sửa `SettingsScreen` không?
-3. Từng phương thức của concrete factory mới có trả về sản phẩm thuộc đúng họ High Contrast không?
-4. Client có hoạt động dựa trên hành vi công khai của product interface, không ép kiểu hoặc gọi API của lớp concrete không?
-5. Quy tắc đầu vào, giá trị `null`, ngoại lệ và vòng đời của sản phẩm có nhất quán giữa các implementation không?
+1. Does the client hold factory references as `UiFactory` and product references as `Button`/`Checkbox`?
+2. Can `HighContrastUiFactory implements UiFactory` be written without modifying `SettingsScreen`?
+3. Does every method of the new concrete factory return products belonging to the High Contrast family?
+4. Does the client rely solely on public behavior of the product interfaces, without casting or calling concrete class APIs?
+5. Are input rules, `null` handling, exceptions, and product lifecycles consistent across implementations?
 
-Một cách kiểm thử hiệu quả là dùng **cùng một bộ bài kiểm tra contract** cho mỗi concrete factory: tạo từng loại sản phẩm, xác minh có thể sử dụng hành vi từ product interface, xác minh thuộc đúng họ và kiểm tra các tình huống đầu vào không hợp lệ. Kiểm thử client riêng bằng fake factory để khẳng định client không phụ thuộc theme cụ thể.
+An effective testing strategy is to run the **same contract test suite** against every concrete factory: create each product type, verify that the product interface behaviors work, verify family membership, and test invalid inputs. Test the client separately with a fake factory to confirm it does not depend on any specific theme.
 
-**Ghi nhớ:** trong Abstract Factory, **factory interface mô tả cách yêu cầu các loại sản phẩm**, còn **product interface mô tả cách client sử dụng từng loại**. Khi mọi phương thức factory trả về đúng product interface và mỗi concrete factory tạo một họ nhất quán, hệ thống có thể thay implementation mà không buộc client thay đổi cách sử dụng sản phẩm.
-
+**Takeaway:** in Abstract Factory, **the factory interface describes how to request product types**, while **product interfaces describe how clients use each type**. When every factory method returns the proper product interface and each concrete factory produces a consistent family, the system can swap implementations without forcing clients to change how they use products.

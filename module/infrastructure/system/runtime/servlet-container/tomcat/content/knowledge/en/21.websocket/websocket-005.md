@@ -1,31 +1,31 @@
-# Giới hạn kích thước thông điệp và bộ đệm
+# Message Size Limits and Buffers
 
-WebSocket cho phép trình duyệt và máy chủ trao đổi dữ liệu hai chiều trên một kết nối lâu dài. Với Apache Tomcat, sau khi HTTP request được nâng cấp thành WebSocket, một `Session` WebSocket có thể nhận nhiều thông điệp text hoặc binary mà không cần tạo HTTP request mới. Chính khả năng truyền liên tục đó tạo ra rủi ro: một client gửi thông điệp quá lớn, nhiều client gửi đồng thời hoặc một client nhận dữ liệu quá chậm có thể gây áp lực **heap, buffer, thread, CPU, đường truyền và hàng đợi gửi** trên toàn JVM.
+WebSocket allows browsers and servers to exchange data bidirectionally over a long-lived connection. With Apache Tomcat, once an HTTP request is upgraded to WebSocket, a WebSocket `Session` can receive many text or binary messages without creating new HTTP requests. That very continuous transmission capability creates risk: one client sending an oversized message, many clients sending concurrently, or one client reading too slowly can pressure **heap, buffers, threads, CPU, bandwidth, and send queues** across the entire JVM.
 
-Để vận hành ổn định, cần phân biệt rõ **WebSocket frame**, **WebSocket message**, **bộ đệm của implementation**, **giới hạn nghiệp vụ** và **backpressure**. Giới hạn `Content-Length` hoặc `maxPostSize` của HTTP Connector **không phải** cơ chế giới hạn payload WebSocket sau khi kết nối đã upgrade. Bài học này trình bày cách thiết kế quota, dùng Jakarta WebSocket API trong Tomcat, nhận dữ liệu phân mảnh mà không gom toàn bộ vào RAM, xử lý message quá lớn, giám sát và kiểm thử trên staging.
+To operate reliably, clearly distinguish **WebSocket frame**, **WebSocket message**, **implementation buffer**, **business limits**, and **backpressure**. HTTP Connector limits such as `Content-Length` or `maxPostSize` are **not** mechanisms for limiting WebSocket payloads after a connection has upgraded. This lesson covers how to design quotas, use the Jakarta WebSocket API in Tomcat, receive fragmented data without buffering everything in RAM, handle oversized messages, monitor, and test on staging.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Phân biệt HTTP Upgrade, frame, message, fragmentation và buffer.
-2. Hiểu vì sao một message nhỏ về mặt nghiệp vụ vẫn có thể tạo chi phí bộ nhớ lớn ở runtime.
-3. Thiết lập mặc định và cấu hình theo từng `jakarta.websocket.Session`.
-4. Biết phạm vi bảo vệ của `@OnMessage(maxMessageSize = ...)`, whole-message handler và partial-message handler.
-5. Tự giới hạn dung lượng tích lũy khi nhận message phân mảnh/streaming.
-6. Xử lý tình huống đóng kết nối bằng close code thích hợp, đặc biệt `1009`.
-7. Kiểm soát hàng đợi gửi, client chậm, nén WebSocket và số kết nối đồng thời.
-8. Tạo bài kiểm thử và dashboard theo dõi memory, close reasons, throughput và lỗi production.
+1. Distinguish HTTP Upgrade, frame, message, fragmentation, and buffer.
+2. Understand why a small message at the business level can still incur large memory costs at runtime.
+3. Set defaults and configure per-`jakarta.websocket.Session` limits.
+4. Know the protection scope of `@OnMessage(maxMessageSize = ...)`, whole-message handlers, and partial-message handlers.
+5. Manually limit accumulated size when receiving fragmented/streaming messages.
+6. Handle closing connections with an appropriate close code, especially `1009`.
+7. Control outbound queues, slow clients, WebSocket compression, and concurrent connection counts.
+8. Create tests and dashboards tracking memory, close reasons, throughput, and production errors.
 
-Phạm vi là Tomcat làm servlet container cho ứng dụng Java. Cú pháp dùng namespace `jakarta.websocket.*`, phù hợp với các Tomcat dựa trên Jakarta WebSocket API. Với Tomcat 9/Java EE WebSocket API, import thường là `javax.websocket.*`; không trộn hai namespace trong cùng ứng dụng.
+The scope is Tomcat acting as a servlet container for Java applications. Syntax uses the `jakarta.websocket.*` namespace, appropriate for Tomcat versions based on the Jakarta WebSocket API. For Tomcat 9/Java EE WebSocket API, imports are typically `javax.websocket.*`; do not mix the two namespaces in the same application.
 
-## 2. Một WebSocket message không đồng nghĩa một WebSocket frame
+## 2. A WebSocket message is not synonymous with a WebSocket frame
 
-WebSocket có cấu trúc dữ liệu hai tầng:
+WebSocket has a two-tier data structure:
 
-- **Frame:** đơn vị truyền qua WebSocket protocol, chứa opcode, metadata và một phần payload. Frame đầu có thể khai báo chưa phải phần cuối.
-- **Message:** đơn vị text hoặc binary mà ứng dụng xử lý. Một message có thể nằm trong **một frame hoặc nhiều frame phân mảnh**.
-- **Control frame:** ping, pong và close; có giới hạn và quy tắc riêng theo protocol, không phải một message ứng dụng lớn.
+- **Frame:** the transmission unit over the WebSocket protocol, containing opcode, metadata, and part of the payload. The first frame can declare it is not the final part.
+- **Message:** the text or binary unit processed by the application. A message may reside in **one frame or multiple fragmented frames**.
+- **Control frame:** ping, pong, and close; subject to separate protocol limits and rules, not a large application message.
 
 ```mermaid
 flowchart LR
@@ -35,46 +35,46 @@ flowchart LR
     F1 --> T[Tomcat WebSocket parser]
     F2 --> T
     F3 --> T
-    T --> H[Ứng dụng nhận 1 logical message]
+    T --> H[Application receives 1 logical message]
 ```
 
-**Ví dụ:** ứng dụng cho phép tối đa 128 KiB mỗi message. Client có thể gửi 10 frame, mỗi frame nhỏ hơn 128 KiB, nhưng tổng payload của **một message** vượt ngưỡng. Nếu chỉ kiểm tra kích thước từng frame, hệ thống vẫn có thể nhận dữ liệu vượt hạn mức.
+**Example:** an application allows at most 128 KiB per message. A client can send 10 frames, each smaller than 128 KiB, yet the total payload of **one message** exceeds the threshold. If you only check the size of individual frames, the system can still accept data exceeding the limit.
 
-Ngược lại, nhiều message riêng biệt trên cùng kết nối không cần được cộng thành một “message khổng lồ”; nhưng vẫn cần **rate limit, lưu lượng và memory budget theo kết nối/thời gian**.
+Conversely, multiple separate messages on the same connection do not need to be summed into one "giant message"; however, **rate limits, bandwidth, and per-connection/time memory budgets** are still needed.
 
-## 3. Whole message, partial message và streaming
+## 3. Whole messages, partial messages, and streaming
 
-Jakarta WebSocket cho phép xử lý dữ liệu theo nhiều cách:
+Jakarta WebSocket allows processing data in multiple ways:
 
-| Cách xử lý | API minh họa | Đặc tính bộ nhớ |
+| Handling style | Illustrative API | Memory characteristics |
 |---|---|---|
-| Nhận text toàn bộ | `@OnMessage void receive(String text)` | Runtime phải cung cấp nội dung text hoàn chỉnh cho callback |
-| Nhận binary toàn bộ | `@OnMessage void receive(ByteBuffer data)` | Có thể cần buffer đủ lớn để chứa message |
-| Nhận text từng phần | `@OnMessage void receive(String part, boolean last)` | App có thể xử lý tăng dần thay vì nối mọi phần |
-| Nhận binary từng phần | `@OnMessage void receive(ByteBuffer part, boolean last)` | App có thể kiểm tra quota và tiêu thụ từng chunk |
-| Nhận qua Reader/InputStream | Các handler streaming nếu runtime hỗ trợ theo API | Tránh tự vật chất hóa cả message nhưng cần đóng/tiêu thụ stream đúng vòng đời |
+| Receive whole text | `@OnMessage void receive(String text)` | Runtime must provide the complete text content to the callback |
+| Receive whole binary | `@OnMessage void receive(ByteBuffer data)` | May need a buffer large enough to hold the message |
+| Receive partial text | `@OnMessage void receive(String part, boolean last)` | App can process incrementally instead of concatenating everything |
+| Receive partial binary | `@OnMessage void receive(ByteBuffer part, boolean last)` | App can check quota and consume each chunk |
+| Receive via Reader/InputStream | Streaming handlers if supported by runtime per API | Avoids materializing the whole message itself, but stream must be closed/consumed per lifecycle |
 
-**Whole handler** thuận tiện cho chat hoặc command nhỏ, nhưng không phù hợp với payload không có giới hạn rõ ràng. **Partial/streaming handler** hỗ trợ dữ liệu lớn hơn theo từng phần, nhưng **không tự đảm bảo không có OOM**: nếu ứng dụng nối String, ghi vào một `ByteArrayOutputStream` tăng vô hạn hoặc giữ tất cả chunk trong list, chi phí vẫn tương đương whole message.
+**Whole handlers** are convenient for chat or small commands, but unsuitable for payloads without clear bounds. **Partial/streaming handlers** support larger data incrementally, yet **do not automatically guarantee no OOM**: if the application concatenates Strings, writes into an unbounded `ByteArrayOutputStream`, or keeps all chunks in a list, the cost equals a whole message.
 
-Một hạn mức an toàn cần được thực thi **trên tổng message sau khi nhận các phần**, đồng thời giới hạn mức phát sinh tài nguyên tạm.
+A safe limit must be enforced **on the total message across received parts**, while also capping temporary resource generation.
 
-## 4. Các loại giới hạn cần phân biệt
+## 4. Types of limits to distinguish
 
-| Giới hạn | Ý nghĩa | Nơi thường thực thi |
+| Limit | Meaning | Where typically enforced |
 |---|---|---|
-| Kích thước payload mỗi **frame** | Byte trong một frame riêng | WebSocket protocol parser/implementation |
-| Kích thước payload mỗi **message** | Tổng nội dung qua các frame của cùng message | Endpoint/container quota và app logic |
-| **Text message buffer** | Lượng text runtime có thể buffer để xử lý | `Session`/`WebSocketContainer` |
-| **Binary message buffer** | Lượng binary runtime có thể buffer | `Session`/`WebSocketContainer` |
-| Số message/giây | Chống client gửi quá nhiều message nhỏ | App, gateway, quota logic |
-| Tổng byte/giây hoặc phút | Chống lạm dụng băng thông và CPU | App/network policy |
-| Số connection | Hạn mức session đồng thời | Tomcat, proxy, application, infrastructure |
-| Outbound queue/in-flight bytes | Chống client chậm giữ quá nhiều dữ liệu đang chờ gửi | Application send queue, remote endpoint policy |
-| Độ lớn sau **decompression** | Chống message nén nhỏ nhưng giải nén rất lớn | Runtime/app quota và extension policy |
+| Payload size per **frame** | Bytes within a single frame | WebSocket protocol parser/implementation |
+| Payload size per **message** | Total content across frames of the same message | Endpoint/container quota and app logic |
+| **Text message buffer** | Amount of text the runtime can buffer for processing | `Session`/`WebSocketContainer` |
+| **Binary message buffer** | Amount of binary data the runtime can buffer | `Session`/`WebSocketContainer` |
+| Messages/second | Prevents clients from sending too many small messages | App, gateway, quota logic |
+| Total bytes/second or minute | Prevents bandwidth and CPU abuse | App/network policy |
+| Connection count | Concurrent session quota | Tomcat, proxy, application, infrastructure |
+| Outbound queue/in-flight bytes | Prevents slow clients from holding excessive queued data | Application send queue, remote endpoint policy |
+| Size after **decompression** | Prevents small compressed messages inflating massively | Runtime/app quota and extension policy |
 
-Một biến đặt tên `maxMessageSize` trong ứng dụng có thể là **số byte**, còn một API khác giới hạn **số đơn vị ký tự** hoặc kích thước buffer. Luôn ghi rõ đơn vị, loại dữ liệu và thời điểm kiểm tra, không suy ra rằng các giới hạn là tương đương.
+A variable named `maxMessageSize` in an application might represent **bytes**, whereas another API limits **character units** or buffer size. Always document units, data types, and check timing; never assume limits are equivalent.
 
-## 5. Vòng đời nhận message qua Tomcat
+## 5. Message receive lifecycle through Tomcat
 
 ```mermaid
 sequenceDiagram
@@ -83,38 +83,38 @@ sequenceDiagram
     participant T as Tomcat WebSocket runtime
     participant A as Endpoint @OnMessage
     C->>P: wss://... handshake
-    P->>T: Upgrade hoặc protocol tương ứng
-    T-->>C: Thiết lập WebSocket
+    P->>T: Upgrade or corresponding protocol
+    T-->>C: Establish WebSocket
     C->>T: Frame / continuation frames
-    Note over T: Parse, kiểm tra protocol, áp buffer/limit hỗ trợ
-    T->>A: Whole message hoặc các partial chunks
-    Note over A: Quota, validation, xử lý nghiệp vụ
-    A-->>C: Response / close nếu cần
+    Note over T: Parse, validate protocol, apply supported buffers/limits
+    T->>A: Whole message or partial chunks
+    Note over A: Quota, validation, business processing
+    A-->>C: Response / close if needed
 ```
 
-Khi dùng HTTP/1.1, bắt tay WebSocket thường qua HTTP Upgrade với phản hồi `101 Switching Protocols`. Các trường hợp WebSocket chạy qua HTTP/2 dùng cơ chế khác theo hỗ trợ của từng proxy/Connector; không giả định mọi WebSocket luôn có response 101 trên mọi hop.
+When using HTTP/1.1, the WebSocket handshake usually goes through HTTP Upgrade with a `101 Switching Protocols` response. WebSocket over HTTP/2 uses a different mechanism per each proxy/Connector's support; do not assume every WebSocket always has a 101 response at every hop.
 
-Sau khi WebSocket được thiết lập, các khung dữ liệu được xử lý bởi **WebSocket parser**, không phải logic HTTP body của Servlet POST. Do đó, giảm `maxPostSize` từ 2 MiB xuống 1 MiB **không có nghĩa WebSocket message bị giới hạn ở 1 MiB**.
+Once WebSocket is established, data frames are processed by the **WebSocket parser**, not Servlet POST HTTP body logic. Therefore, lowering `maxPostSize` from 2 MiB to 1 MiB **does not mean WebSocket messages are limited to 1 MiB**.
 
-## 6. Đặt hạn mức theo nghiệp vụ trước khi cấu hình
+## 6. Define business quotas before configuring
 
-Hãy xác định loại message mà ứng dụng thực sự cần:
+Identify the message types the application actually needs:
 
-| Loại message ví dụ | Hạn mức gợi ý cho lab | Lý do |
+| Example message type | Suggested lab quota | Rationale |
 |---|---:|---|
-| Heartbeat/command | 1–4 KiB | Payload thường là status hoặc một ít metadata |
-| Chat text thông thường | 16–64 KiB | Giới hạn tránh chat message khổng lồ |
-| Event JSON | 32–128 KiB | Cần cân bằng số event và kích thước schema |
-| Binary telemetry | 64–256 KiB | Có thể cần stream theo các batch nhỏ |
-| Tệp lớn, ảnh, video | Không gửi một message lớn tùy ý | Nên cân nhắc HTTP upload/object storage theo chunk |
+| Heartbeat/command | 1–4 KiB | Payload is usually status or minimal metadata |
+| Regular chat text | 16–64 KiB | Limit prevents giant chat messages |
+| JSON event | 32–128 KiB | Balance event count and schema size |
+| Binary telemetry | 64–256 KiB | May need streaming in small batches |
+| Large files, images, video | Do not send arbitrarily huge single messages | Consider chunked HTTP upload/object storage |
 
-Đây chỉ là **giá trị thiết kế minh họa**, không phải mặc định hay lời khuyên cố định của Tomcat. Hạn mức đúng phụ thuộc mobile clients, phiên bản schema, số kết nối, memory headroom, phân phối kích thước thực tế và SLA.
+These are merely **illustrative design values**, not Tomcat defaults or fixed prescriptions. Proper quotas depend on mobile clients, schema versions, connection counts, memory headroom, actual size distributions, and SLAs.
 
-Cần viết rõ: “một event JSON tối đa 65.536 **byte UTF-8 sau giải nén**”, thay vì câu mơ hồ “text buffer bằng 64 KB”.
+Specify clearly: “a JSON event up to 65,536 **UTF-8 bytes after decompression**,” rather than a vague statement like “text buffer equals 64 KB.”
 
-## 7. Đặt mặc định bằng `ServerContainer`
+## 7. Setting defaults via `ServerContainer`
 
-Với Jakarta WebSocket server, Tomcat cung cấp `ServerContainer` cho web application trong Servlet context. Có thể cấu hình default buffer sizes trong giai đoạn khởi tạo theo API hỗ trợ:
+With Jakarta WebSocket server, Tomcat exposes `ServerContainer` for the web application in the Servlet context. Default buffer sizes can be configured during initialization per supported APIs:
 
 ```java
 import jakarta.servlet.ServletContextEvent;
@@ -140,19 +140,19 @@ public final class WebSocketDefaults implements ServletContextListener {
 }
 ```
 
-Trong ví dụ, đơn vị buffer là **số nguyên do API sử dụng**, thường diễn đạt theo kích thước byte cho binary và độ dài text buffering theo cơ chế implementation. Timeout `120_000L` là **mili giây**. Kiểm tra Java language level: pattern matching trong `instanceof` yêu cầu JDK phù hợp; trên JDK cũ dùng cast truyền thống.
+In the example, buffer units are **the integers used by the API**, typically expressed as byte size for binary and text buffering length per implementation mechanics. Timeout `120_000L` is in **milliseconds**. Check Java language level: pattern matching in `instanceof` requires a compatible JDK; on older JDKs use a traditional cast.
 
-Lưu ý quan trọng:
+Important notes:
 
-- Các giá trị được chọn để minh họa; đừng đặt ngưỡng production mà không đo traffic.
-- `ServerContainer` được lấy từ ServletContext sau khi container thiết lập WebSocket integration; phải cấu hình ở thời điểm hợp lệ của quá trình khởi tạo ứng dụng.
-- Nếu ứng dụng/framework đã thiết lập default hoặc per-session limit, cần xác định **thứ tự hiệu lực**.
-- API buffer **không phải bộ giới hạn duy nhất** cho mọi kiểu streaming, số lượng message hay outbound queue.
-- Nếu dùng Tomcat 9, namespace attribute/API tương ứng thường là `javax.websocket.server.ServerContainer`.
+- The chosen values are for illustration; never set production thresholds without measuring traffic.
+- `ServerContainer` is retrieved from ServletContext after the container initializes WebSocket integration; configure it at a valid stage of application startup.
+- If the application/framework already sets default or per-session limits, determine **precedence order**.
+- Buffer APIs are **not the sole limiter** for all streaming styles, message counts, or outbound queues.
+- If using Tomcat 9, the corresponding attribute/API namespace is typically `javax.websocket.server.ServerContainer`.
 
-## 8. Cấu hình per-session trong `@OnOpen`
+## 8. Per-session configuration in `@OnOpen`
 
-Khi cần chính sách khác nhau giữa endpoint hoặc loại phiên, có thể đặt limit trên từng `Session`:
+When different policies are needed across endpoints or session types, limits can be set on each `Session`:
 
 ```java
 import jakarta.websocket.OnOpen;
@@ -171,18 +171,18 @@ public class EventsEndpoint {
 }
 ```
 
-Phân biệt các dòng:
+Distinguish each line:
 
-- `setMaxTextMessageBufferSize`: giới hạn kích thước **buffer text** của runtime cho session.
-- `setMaxBinaryMessageBufferSize`: giới hạn **buffer binary**.
-- `setMaxIdleTimeout`: thời gian session không hoạt động trước khi bị timeout theo container; không phải message-size limit.
-- `setSendTimeout` trên AsyncRemote: giới hạn thời gian gửi bất đồng bộ nếu runtime hỗ trợ, không phải số byte trong hàng đợi.
+- `setMaxTextMessageBufferSize`: limits the runtime's **text buffer** size for the session.
+- `setMaxBinaryMessageBufferSize`: limits the **binary buffer**.
+- `setMaxIdleTimeout`: inactivity duration before the session times out per container; not a message-size limit.
+- `setSendTimeout` on AsyncRemote: limits asynchronous send duration if supported by runtime, not the number of queued bytes.
 
-Với một số endpoint, whole-message handler có thể bị từ chối khi nội dung vượt khả năng buffer; với partial/streaming handler, cần xây hạn mức **tổng message** rõ ràng. Không coi cấu hình buffer là một “firewall” đảm bảo chặn mọi loại payload bất thường.
+For some endpoints, whole-message handlers may reject content exceeding buffer capacity; for partial/streaming handlers, build an explicit **total message** limit. Never treat buffer configuration as a “firewall” guaranteed to block every abnormal payload.
 
-## 9. Giới hạn qua annotation `@OnMessage(maxMessageSize)`
+## 9. Limiting via `@OnMessage(maxMessageSize)` annotation
 
-Jakarta WebSocket có thuộc tính `maxMessageSize` cho handler được annotate. Ví dụ endpoint nhận JSON command nhỏ:
+Jakarta WebSocket has a `maxMessageSize` attribute for annotated handlers. Example endpoint receiving small JSON commands:
 
 ```java
 import jakarta.websocket.OnMessage;
@@ -194,27 +194,27 @@ public class CommandsEndpoint {
 
     @OnMessage(maxMessageSize = MAX_MESSAGE_SIZE)
     public void onCommand(String json) {
-        // Parse và validate JSON sau khi runtime chấp nhận message.
-        // Không log toàn bộ payload và không làm việc nặng trên I/O thread.
+        // Parse and validate JSON after runtime accepts the message.
+        // Do not log full payloads and do not run heavy work on the I/O thread.
     }
 }
 ```
 
-Điểm cần hiểu:
+Points to understand:
 
-1. `maxMessageSize` là metadata của **handler**; container xử lý theo hợp đồng API và kiểu handler đang dùng.
-2. Hành vi từ chối và close thực tế có thể phụ thuộc provider/Tomcat version, đặc biệt với các kiểu partial/stream handler.
-3. Giới hạn buffer mặc định và `maxMessageSize` có thể là hai cơ chế khác nhau. Test toàn bộ đường thực tế.
-4. Không dùng riêng annotation để giới hạn **rate**, số connection, tổng dữ liệu/ngày, độ sâu JSON hoặc chi phí xử lý.
-5. Trường hợp gửi thông điệp lớn liên tục vẫn có thể làm cạn CPU/bandwidth dù mỗi message nhỏ hơn ngưỡng.
+1. `maxMessageSize` is **handler** metadata; the container handles it per the API contract and handler style in use.
+2. Actual rejection and close behavior may depend on the provider/Tomcat version, especially with partial/stream handler types.
+3. Default buffer limits and `maxMessageSize` can be two distinct mechanisms. Test the full real path.
+4. Do not rely on the annotation alone to limit **rate**, connection count, total daily data, JSON depth, or processing cost.
+5. Continuous sending of large messages can still exhaust CPU/bandwidth even when each message is below the threshold.
 
-Với workload quan trọng, hãy định nghĩa **quota ở lớp nghiệp vụ**, dùng annotation/buffer như lớp kiểm soát bổ sung và thực hiện negative tests.
+For critical workloads, define **business-layer quotas**, use annotations/buffers as an additional control layer, and run negative tests.
 
-## 10. Text: byte UTF-8 khác `String.length()`
+## 10. Text: UTF-8 bytes differ from `String.length()`
 
-WebSocket text truyền dữ liệu theo UTF-8, trong khi Java `String.length()` trả về số **UTF-16 code units**. Chúng không đồng nhất với số byte trên wire hoặc số ký tự người dùng nhìn thấy.
+WebSocket text transmits data in UTF-8, whereas Java `String.length()` returns the number of **UTF-16 code units**. They are not identical to bytes on the wire or user-perceived character count.
 
-Ví dụ:
+Example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -228,14 +228,14 @@ System.out.println("UTF-16 units=" + utf16Units);
 System.out.println("UTF-8 bytes=" + utf8Bytes);
 ```
 
-Vì vậy:
+Therefore:
 
-- Nếu chính sách là **64 KiB byte UTF-8**, đừng chỉ kiểm tra `text.length() <= 65_536`.
-- Nếu chính sách là **số ký tự hoặc độ dài giao diện**, hãy dùng tiêu chí riêng; số code points cũng khác số grapheme clusters mà người dùng thấy.
-- Khi đã nhận cả `String` trong whole-message handler, ứng dụng **đã trả một chi phí cấp phát**. Chỉ kiểm tra sau đó không bảo vệ được mọi cấp phát trước callback.
-- Nếu dùng partial text chunks và đo byte bằng cách mã hóa lại từng phần, phải xác định chính sách đối với ký tự Unicode có thể được giao qua các ranh giới chunk; không coi `String.length()` là byte size.
+- If the policy is **64 KiB UTF-8 bytes**, do not merely check `text.length() <= 65_536`.
+- If the policy is **character count or UI length**, use dedicated criteria; code points also differ from user-visible grapheme clusters.
+- Once a full `String` is received in a whole-message handler, the application **has already paid an allocation cost**. Checking afterward does not prevent all pre-callback allocations.
+- If using partial text chunks and measuring bytes by re-encoding each chunk, define policy for Unicode characters that might span chunk boundaries; never equate `String.length()` with byte size.
 
-Ví dụ ở tầng ứng dụng cho một message nhỏ:
+Application-layer check example for a small message:
 
 ```java
 private static final int MAX_UTF8_BYTES = 64 * 1024;
@@ -245,13 +245,13 @@ private boolean withinLimit(String text) {
 }
 ```
 
-Đoạn này tiện để **kiểm tra thêm sau khi đã có String**, nhưng tạo thêm một byte array để đếm. Với traffic lớn, cân nhắc bộ đếm UTF-8 có giới hạn hoặc xử lý streaming phù hợp để giảm cấp phát và luôn giữ container buffer limit hợp lý.
+This snippet is convenient as an **extra check once you already have a String**, though it allocates a temporary byte array to count. Under high traffic, consider a bounded UTF-8 counter or appropriate streaming, and always maintain sensible container buffer limits.
 
-## 11. Binary: giới hạn tổng số byte của từng message
+## 11. Binary: limiting total bytes per message
 
-Với binary message, `ByteBuffer.remaining()` cho biết số byte còn đọc được trong chunk hiện tại. Nếu dùng partial handler, cần cộng dồn byte từ **các phần thuộc cùng logical message**, sau đó reset ở phần cuối.
+For binary messages, `ByteBuffer.remaining()` gives the readable bytes in the current chunk. When using a partial handler, accumulate bytes across **parts belonging to the same logical message**, then reset on the final part.
 
-Ví dụ endpoint xử lý chunk mà không gom toàn bộ message vào RAM:
+Example endpoint processing chunks without buffering the whole message in RAM:
 
 ```java
 import jakarta.websocket.CloseReason;
@@ -272,7 +272,7 @@ public class BinaryStreamEndpoint {
             throws IOException {
         int chunkBytes = chunk.remaining();
 
-        // Phép so sánh dạng trừ tránh overflow khi cộng trước.
+        // Subtraction comparison avoids overflow when adding first.
         if (chunkBytes > MAX_BYTES_PER_MESSAGE - receivedInCurrentMessage) {
             receivedInCurrentMessage = 0L;
             session.close(new CloseReason(
@@ -283,8 +283,8 @@ public class BinaryStreamEndpoint {
 
         receivedInCurrentMessage += chunkBytes;
 
-        // Xử lý có giới hạn: stream tới storage được kiểm soát
-        // hoặc parse chunk. Không lưu mọi chunk trong một list.
+        // Bounded processing: stream to controlled storage
+        // or parse chunk. Never keep all chunks in a list.
         processChunk(chunk);
 
         if (last) {
@@ -293,40 +293,40 @@ public class BinaryStreamEndpoint {
     }
 
     private void processChunk(ByteBuffer chunk) {
-        // Chỉ minh họa vị trí xử lý; implement với quota I/O thực tế.
+        // Placeholder illustrating processing site; implement with real I/O quotas.
     }
 
     @OnClose
     public void onClose(Session session, CloseReason reason) {
         receivedInCurrentMessage = 0L;
-        // Cleanup temporary files / resources nếu có.
+        // Clean up temporary files / resources if any.
     }
 }
 ```
 
-Đoạn mã minh họa giả định một endpoint instance được gắn với một kết nối theo cách triển khai tiêu chuẩn và các callback message không thao tác đồng thời lên state này. Nếu dùng `Configurator` tái sử dụng endpoint instance, executor riêng hoặc cơ chế concurrency không chuẩn, phải đồng bộ trạng thái **theo session**, không dùng một field global.
+The illustrative snippet assumes one endpoint instance is bound per connection per standard deployment and message callbacks do not concurrently mutate this state. If using a `Configurator` that reuses endpoint instances, a custom executor, or non-standard concurrency, synchronize state **per session**, never via a global field.
 
-**Không biến `processChunk` thành nơi ghi dữ liệu không giới hạn.** Nếu ghi file tạm cần quota disk, quota theo user, quyền truy cập, checksum, cleanup khi disconnect, transaction/commit cuối message và logic xử lý phần bị bỏ dở. Kích thước message nhỏ hơn giới hạn WebSocket vẫn có thể không hợp lệ về mặt nghiệp vụ.
+**Do not turn `processChunk` into an unbounded data sink.** Writing temporary files requires disk quotas, per-user quotas, access permissions, checksums, disconnect cleanup, end-of-message transaction/commit, and abandoned-partial cleanup logic. A message smaller than the WebSocket limit can still be invalid at the business level.
 
-## 12. Đừng đánh đồng fragment với application chunk
+## 12. Do not equate protocol fragments with application chunks
 
-Fragmentation là chức năng ở **protocol** WebSocket. Khi container gọi `@OnMessage(ByteBuffer part, boolean last)`, chunk được chuyển tới app dựa trên cách implementation phân phối message; không bắt buộc chunk callback khớp chính xác từng frame TCP hoặc WebSocket frame mà client gửi.
+Fragmentation is a feature at the WebSocket **protocol** level. When the container invokes `@OnMessage(ByteBuffer part, boolean last)`, chunks are delivered to the app based on how the implementation dispatches messages; callback chunks do not necessarily align one-to-one with TCP segments or WebSocket frames sent by the client.
 
-Do đó:
+Therefore:
 
-- Không dựa vào “mỗi phần đúng 16 KiB” để tính limit.
-- Không tính `last=true` là message riêng; nó đánh dấu hoàn tất **message đang nhận**.
-- Không reset bộ đếm khi thấy một chunk mới; reset sau khi message hoàn tất hoặc bị hủy/đóng.
-- Với nhiều message liên tiếp, counter/temporary state phải được khởi tạo lại rõ ràng.
-- Với message text, parser phải kiểm tra UTF-8 hợp lệ; app không nên tự coi mọi chuỗi byte là text mà chưa giải mã chuẩn.
+- Do not assume “each part is exactly 16 KiB” to calculate limits.
+- Do not treat `last=true` as a separate message; it marks completion of the **message currently being received**.
+- Do not reset the counter upon seeing a new chunk; reset after the message completes or is aborted/closed.
+- Across consecutive messages, counters/temporary state must be cleanly reinitialized.
+- For text messages, the parser must verify valid UTF-8; the app should not treat arbitrary byte sequences as text without proper decoding.
 
-Nếu ứng dụng cần chunking ở mức business (ví dụ upload một tệp lớn qua **nhiều WebSocket messages**), cần **application protocol** có upload ID, sequence number, tổng quota, checksum, timeout và cơ chế khôi phục. Không dựa vào WebSocket fragmentation để xây cơ chế resume giữa các connection.
+If the application needs business-level chunking (such as uploading a large file across **multiple WebSocket messages**), design an **application protocol** with upload ID, sequence number, total quota, checksum, timeout, and recovery mechanism. Do not rely on WebSocket fragmentation to build resume across connections.
 
-## 13. Message quá lớn: close code 1009
+## 13. Oversized messages: close code 1009
 
-WebSocket Close frame có **status code** thể hiện lý do đóng. `1009` (“Message Too Big”) thường phù hợp khi endpoint nhận message vượt khả năng/quota.
+WebSocket Close frames carry a **status code** indicating the close reason. `1009` (“Message Too Big”) is usually appropriate when an endpoint receives a message exceeding capacity/quota.
 
-Ví dụ đóng session có kiểm soát:
+Example of controlled session closing:
 
 ```java
 import jakarta.websocket.CloseReason;
@@ -342,19 +342,19 @@ public void rejectTooLarge(Session session) throws IOException {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `1009` biểu đạt thông điệp vượt giới hạn; không bảo đảm client luôn nhận close frame nếu socket đã bị lỗi hay cắt ngay ở proxy/runtime.
-- `1008` thường liên quan policy violation rộng hơn; chọn code phản ánh nguyên nhân thực tế.
-- `1006` là mã dành để **báo cáo đóng bất thường tại client/runtime**, không được gửi như Close frame trên wire.
-- Không nhét dữ liệu nhạy cảm, nội dung payload hoặc stack trace vào close reason; Close frame có giới hạn kích thước.
-- Tomcat có thể tự chấm dứt connection trước khi callback ứng dụng được gọi nếu bộ đệm/protocol limit bị vượt; phải giám sát `@OnError` và log của runtime.
+- `1009` expresses that the message exceeded limits; there is no guarantee the client always receives the close frame if the socket already errored or was severed by proxy/runtime.
+- `1008` typically covers broader policy violations; pick a code reflecting the actual cause.
+- `1006` is reserved for **reporting abnormal closure locally at client/runtime**, and must not be sent as a Close frame on the wire.
+- Do not embed sensitive data, payload contents, or stack traces in the close reason; Close frames have size limits.
+- Tomcat may terminate the connection itself before invoking application callbacks if buffer/protocol limits are exceeded; monitor `@OnError` and runtime logs.
 
-Ứng dụng nên thống nhất mã lỗi **trong application protocol** nếu client cần hiển thị thông báo chi tiết trước khi đóng, nhưng không gửi lượng dữ liệu khổng lồ hoặc phản hồi dài vào một connection đang quá tải.
+Applications should agree on error codes **within the application protocol** if clients need to show detailed notices before closing, without pushing huge payloads or long responses into an already overloaded connection.
 
-## 14. `@OnError`, `@OnClose` và cleanup
+## 14. `@OnError`, `@OnClose`, and cleanup
 
-Khi một connection lỗi hoặc bị đóng, cần giải phóng state thuộc session:
+When a connection errors or closes, per-session state must be released:
 
 ```java
 import jakarta.websocket.CloseReason;
@@ -364,24 +364,24 @@ import jakarta.websocket.Session;
 
 @OnClose
 public void onClose(Session session, CloseReason reason) {
-    // Xóa mapping user → session, hủy task, dọn buffer/file tạm.
-    // Metric close code; không log session token hoặc payload.
+    // Remove user → session mapping, cancel tasks, clean up buffers/temp files.
+    // Record close code metric; do not log session tokens or payloads.
 }
 
 @OnError
 public void onError(Session session, Throwable error) {
-    // Ghi exception category và correlation ID đủ để điều tra.
-    // Không in toàn bộ nội dung message.
+    // Log exception category and correlation ID sufficient for investigation.
+    // Do not print full message contents.
 }
 ```
 
-Các callback minh họa nằm trong endpoint class đang sử dụng, không phải một file Java độc lập. Tùy lỗi parser, network, memory pressure và thời điểm đóng, thứ tự/số lần callback có thể khác nhau. Cleanup quan trọng phải **idempotent** để chạy lại không gây lỗi.
+The illustrative callbacks live inside the active endpoint class, not a standalone Java file. Depending on parser errors, network conditions, memory pressure, and close timing, callback order/count may vary. Critical cleanup must be **idempotent** so running it twice causes no errors.
 
-Một kết nối bị ngắt khi đang nhận partial message có thể để lại file upload tạm, transaction hoặc buffer chưa được flush. Nên có cơ chế dọn theo TTL/quota bên ngoài callback để tránh rác khi process crash hoặc callback không chạy vì lỗi nghiêm trọng.
+A connection severed mid-partial-message can leave behind temp upload files, transactions, or unflushed buffers. Have TTL/quota cleanup outside callbacks to avoid garbage if the process crashes or callbacks do not run on fatal errors.
 
-## 15. Input buffer khác outbound queue
+## 15. Input buffers differ from outbound queues
 
-Giới hạn nhận message giải quyết **chiều client → server**. Nhưng một vấn đề khác là **server → client**: Tomcat hoặc ứng dụng tạo thông điệp nhanh hơn client đọc chúng. Các lời gọi gửi bất đồng bộ có thể làm tăng lượng dữ liệu đang chờ hoặc tạo áp lực tài nguyên.
+Message receive limits address the **client → server direction**. Another issue is **server → client**: Tomcat or the application produces messages faster than the client reads them. Asynchronous send calls can inflate queued data or create resource pressure.
 
 ```mermaid
 flowchart LR
@@ -391,24 +391,24 @@ flowchart LR
     Q --> M[Memory growth if unbounded]
 ```
 
-Đây là hiện tượng **backpressure**: tốc độ sản xuất vượt quá tốc độ tiêu thụ.
+This is **backpressure**: production rate exceeds consumption rate.
 
-Một giới hạn `setMaxTextMessageBufferSize` **không nhất thiết giới hạn hàng đợi gửi** của ứng dụng hoặc của các call `AsyncRemote.sendText`. Tương tự, `setSendTimeout` giúp chấm dứt gửi chậm/hỏng theo chính sách implementation nhưng không phải quota memory queue.
+Setting `setMaxTextMessageBufferSize` **does not limit the application's send queue** or queued `AsyncRemote.sendText` calls. Similarly, `setSendTimeout` helps terminate slow/broken sends per implementation policy, not act as a queue memory quota.
 
-Các hệ thống broadcast hoặc push notification phải có chiến lược loại bỏ client chậm, gộp/dropped events có kiểm soát, giới hạn in-flight bytes và đặt timeout.
+Broadcast or push notification systems must have strategies to drop slow clients, coalesce/drop events cleanly, cap in-flight bytes, and set timeouts.
 
-## 16. Chính sách chống client chậm
+## 16. Policies against slow clients
 
-Có bốn chiến lược thường dùng:
+Four common strategies:
 
-| Chính sách | Phù hợp với | Đánh đổi |
+| Policy | Suitable for | Trade-off |
 |---|---|---|
-| Giới hạn **một send đang chờ** mỗi session | Telemetry đơn giản, không được phép chồng send | Bỏ qua/gộp event mới khi bận |
-| Queue bounded theo số message và byte | Thông điệp cần phát theo thứ tự | Cần xử lý khi đầy và kiểm soát kích thước từng item |
-| Gộp trạng thái mới nhất (coalescing) | Giá hiện tại, progress, dashboard | Mất một số trạng thái trung gian |
-| Đóng client chậm theo policy | Realtime nhiều client, tránh một client kéo cả server | Client phải reconnect và phục hồi state |
+| Limit to **one pending send** per session | Simple telemetry where overlapping sends are forbidden | Drops/coalesces new events while busy |
+| Queue bounded by message count and bytes | Messages requiring ordered delivery | Must handle full-queue condition and per-item sizing |
+| Coalesce latest state | Current prices, progress, dashboards | Loses intermediate states |
+| Close slow client per policy | Multi-client real-time feeds, preventing one client dragging down the server | Client must reconnect and recover state |
 
-Ví dụ giới hạn **một lần gửi bất đồng bộ đang hoạt động** với dữ liệu có thể bỏ qua (không dùng cho giao dịch cần delivery guarantee):
+Example limiting to **one active asynchronous send** for droppable data (do not use for transactions requiring delivery guarantees):
 
 ```java
 import jakarta.websocket.Session;
@@ -422,14 +422,14 @@ public final class LossyTelemetrySender {
             return false;
         }
         if (!inFlight.compareAndSet(false, true)) {
-            return false; // Event này bị bỏ theo chính sách lossy.
+            return false; // Event dropped per lossy policy.
         }
 
         try {
             session.getAsyncRemote().sendText(event, result -> {
                 inFlight.set(false);
                 if (!result.isOK()) {
-                    // Ghi metric lỗi; cleanup/close theo lifecycle phù hợp.
+                    // Record error metric; cleanup/close per appropriate lifecycle.
                 }
             });
             return true;
@@ -441,11 +441,11 @@ public final class LossyTelemetrySender {
 }
 ```
 
-**Một instance `LossyTelemetrySender` cần thuộc một WebSocket session** nếu dùng kiểu này. Nếu được chia sẻ toàn cục, client A có thể vô tình chặn client B. Trong trường hợp cần đảm bảo không mất message, dùng hàng đợi có quota và persistent broker/ack/retry phù hợp thay vì bỏ event.
+**One `LossyTelemetrySender` instance must belong to one WebSocket session** if used this way. If shared globally, client A could inadvertently block client B. Where zero message loss is required, use a bounded queue and an appropriate persistent broker/ack/retry mechanism instead of dropping events.
 
-## 17. Ước lượng memory budget theo số kết nối
+## 17. Estimating memory budget by connection count
 
-Đặt buffer rất lớn cho mọi session có thể tạo áp lực heap nếu hàng nghìn kết nối cùng tồn tại. Một mô hình ước lượng thô:
+Setting huge buffers for every session can strain the heap when thousands of connections coexist. A rough estimation model:
 
 ```text
 Potential memory ≈
@@ -455,77 +455,77 @@ Potential memory ≈
   + runtime/protocol/TLS overhead
 ```
 
-Ví dụ minh họa:
+Illustrative example:
 
-- 10.000 kết nối WebSocket đang mở.
-- Mỗi kết nối được **giả định** giữ trung bình 128 KiB các buffer/working state.
-- Chỉ phần đó tương đương khoảng 1,22 GiB, **chưa tính** object Java, heap của business app, outbound queue, TLS/IO và GC overhead.
+- 10,000 open WebSocket connections.
+- Each connection is **assumed** to hold on average 128 KiB of buffers/working state.
+- That portion alone equals about 1.22 GiB, **before counting** Java objects, business app heap, outbound queues, TLS/IO, and GC overhead.
 
-**Đây không phải cam kết Tomcat cấp sẵn toàn bộ buffer tối đa cho từng connection.** Runtime có thể cấp phát theo nhu cầu, tái sử dụng, giải phóng hoặc giữ nhiều vùng nhớ khác nhau. Dùng profiler/heap dump/JFR, chỉ số active session và test tải thực tế để hiệu chỉnh ngân sách.
+**This is not a guarantee that Tomcat pre-allocates the full max buffer per connection.** The runtime may allocate on demand, reuse, release, or hold various memory regions. Use profilers/heap dumps/JFR, active session counts, and real load tests to calibrate the budget.
 
-Mục tiêu là chọn cặp tham số **kích thước buffer × số connection** đủ nhỏ để hệ thống có headroom ngay cả khi nhiều client gửi song song.
+The goal is picking a **buffer size × connection count** pair small enough that the system retains headroom even when many clients send simultaneously.
 
-## 18. Compression và rủi ro “nhỏ trên wire, lớn sau giải nén”
+## 18. Compression and the “small on wire, huge when decompressed” risk
 
-WebSocket có thể dùng extension như `permessage-deflate` để nén dữ liệu. Payload nhỏ trên wire có thể giải nén thành dữ liệu lớn hơn đáng kể, làm tăng CPU và bộ nhớ.
+WebSocket can use extensions such as `permessage-deflate` to compress data. A small payload on the wire can decompress into vastly larger data, increasing CPU and memory usage.
 
-Ví dụ về điều cần phân biệt:
+Example of what to distinguish:
 
-| Kích thước | Ý nghĩa |
+| Size | Meaning |
 |---|---|
-| 5 KiB compressed bytes | Dung lượng mạng của payload sau nén |
-| 500 KiB uncompressed content | Dữ liệu cần giải mã/xử lý sau giải nén |
-| 1 MiB parsed JSON objects | Chi phí memory object graph có thể vượt kích thước text |
+| 5 KiB compressed bytes | Network size of payload after compression |
+| 500 KiB uncompressed content | Data needing decoding/processing after decompression |
+| 1 MiB parsed JSON objects | Object-graph memory cost can exceed text size |
 
-Một limit đặt tại proxy chỉ theo số byte đã nén có thể **không tương đương** hạn mức message sau giải nén ở ứng dụng. Tùy phiên bản Tomcat/extension, việc giải nén và buffer có thể diễn ra trước `@OnMessage`.
+A limit placed at the proxy solely on compressed bytes may **not match** the uncompressed message limit at the application. Depending on Tomcat/extension version, decompression and buffering can happen before `@OnMessage`.
 
-Các biện pháp phòng vệ:
+Defensive measures:
 
-1. Chỉ bật compression nếu có lợi ích đo được cho workload.
-2. Giới hạn payload **sau giải nén** theo khả năng WebSocket implementation và app logic.
-3. Dùng quota CPU/thời gian xử lý, số concurrent messages và heap headroom.
-4. Kiểm thử payload có khả năng nén cao trên staging, không dùng traffic phá hoại.
-5. Với schema JSON sâu, cần giới hạn độ sâu/cấu trúc khi parse, không chỉ tổng byte.
-6. Đánh giá khả năng rò dữ liệu do nén trong các thông điệp trộn secret và dữ liệu attacker kiểm soát theo threat model.
+1. Enable compression only when there is a measurable benefit for the workload.
+2. Cap **decompressed** payloads per WebSocket implementation and app logic capabilities.
+3. Apply CPU/processing-time quotas, concurrent message limits, and heap headroom.
+4. Test highly compressible payloads on staging, never using destructive traffic.
+5. For deep JSON schemas, limit nesting depth/structure during parsing, not just total bytes.
+6. Evaluate compression side-channel data leakage risk in messages mixing secrets with attacker-controlled data per your threat model.
 
-Nếu extension không cần thiết, tắt negotiation bằng cách cấu hình endpoint/server phù hợp, sau khi kiểm thử tương thích client và phiên bản Tomcat.
+If the extension is unnecessary, disable negotiation via appropriate endpoint/server configuration after testing client compatibility and Tomcat version behavior.
 
-## 19. CPU và độ sâu JSON cũng là một loại “kích thước”
+## 19. CPU and JSON depth are also a form of “size”
 
-Một JSON message 40 KiB có thể chứa cấu trúc lồng quá sâu, mảng lớn hoặc dữ liệu gây chi phí parse/validation cao. Ngược lại, một binary message nhỏ có thể yêu cầu giải nén/giải mã phức tạp ở tầng nghiệp vụ.
+A 40 KiB JSON message can contain deeply nested structures, large arrays, or data causing high parse/validation cost. Conversely, a small binary message may trigger expensive business-layer decompression/decoding.
 
-Quy tắc thiết kế:
+Design rules:
 
-- Giới hạn **số byte** và **độ sâu/độ phức tạp** của dữ liệu sau parse.
-- Chỉ cho phép message type/schema đã định nghĩa; từ chối payload không hợp lệ sớm.
-- Áp authentication/authorization cho hành động được yêu cầu, không chỉ bảo vệ handshake.
-- Đặt quota theo user/tenant, connection và thời gian.
-- Tránh thao tác blocking lâu trực tiếp trong thread xử lý I/O.
-- Không cấp phát array theo chiều dài hoặc count do client tự khai báo khi chưa kiểm tra.
-- Đối với lệnh phát dữ liệu lớn, trả job ID qua WebSocket và thực hiện upload/download theo HTTP/object storage có quota.
+- Limit both **byte count** and post-parse **depth/complexity**.
+- Allow only defined message types/schemas; reject invalid payloads early.
+- Apply authentication/authorization to requested actions, not just handshake protection.
+- Set quotas per user/tenant, connection, and time window.
+- Avoid long blocking operations directly on I/O threads.
+- Never allocate arrays based on unvalidated client-supplied lengths or counts.
+- For large data transfer commands, return a job ID over WebSocket and perform uploads/downloads over quota-enforced HTTP/object storage.
 
-Một giới hạn WebSocket 1 MiB không đảm bảo một JSON 1 MiB luôn rẻ để xử lý.
+A 1 MiB WebSocket limit does not guarantee a 1 MiB JSON payload is cheap to process.
 
-## 20. Các tham số HTTP Connector không thay thế hạn mức WebSocket
+## 20. HTTP Connector parameters do not replace WebSocket quotas
 
-Trong Tomcat có những thuộc tính HTTP quen thuộc, nhưng phạm vi của chúng khác nhau:
+Tomcat has familiar HTTP attributes, but their scopes differ:
 
-| Cấu hình | Phạm vi đúng | Không nên hiểu thành |
+| Configuration | Proper scope | Must not be mistaken for |
 |---|---|---|
-| `maxHttpRequestHeaderSize` | Kích thước header HTTP, bao gồm request handshake | Max WebSocket message |
-| `maxPostSize` | Giới hạn có ngữ nghĩa đặc thù khi Tomcat parse form parameters | Giới hạn mọi message WebSocket |
-| `maxSwallowSize` | Cách Tomcat xử lý một số trường hợp HTTP body còn lại | Giới hạn frame sau Upgrade |
-| `connectionTimeout` | Một số trạng thái chờ của HTTP Connector | Quy tắc timeout cho từng WebSocket message |
-| `maxConnections` | Khả năng nhận connection theo Connector | Quota message byte/session |
-| `maxThreads` | Số thread xử lý theo Executor/Connector cấu hình | Backpressure và buffer per WebSocket session |
+| `maxHttpRequestHeaderSize` | HTTP header size, including handshake request | Max WebSocket message |
+| `maxPostSize` | Limit with specific semantics when Tomcat parses form parameters | Limit on all WebSocket messages |
+| `maxSwallowSize` | How Tomcat handles certain remaining HTTP body cases | Frame limit after Upgrade |
+| `connectionTimeout` | Certain HTTP Connector wait states | Timeout rule for individual WebSocket messages |
+| `maxConnections` | Connection acceptance capacity at Connector | Per-session message byte quota |
+| `maxThreads` | Processing threads per Executor/Connector config | Backpressure and per-WebSocket-session buffers |
 
-WebSocket sử dụng cùng các tài nguyên hệ thống với Connector/Tomcat, nhưng **sau khi protocol được upgrade** thì message framing không còn là HTTP POST body. Dùng đúng WebSocket API và chính sách app để hạn chế payload.
+WebSocket shares system resources with the Connector/Tomcat, yet **once the protocol upgrades**, message framing is no longer an HTTP POST body. Use proper WebSocket APIs and app policies to bound payloads.
 
-Tomcat có thể có các thuộc tính cấu hình riêng của implementation cho buffer/timeout và WebSocket extension; các property name/mặc định có thể thay đổi theo nhánh. Không copy một property từ tài liệu Tomcat khác phiên bản mà không xác minh bằng API, log và bài test thực tế.
+Tomcat may expose implementation-specific properties for buffers/timeouts and WebSocket extensions; property names/defaults can change across branches. Never copy a property from another Tomcat version's documentation without verifying via API, logs, and actual tests.
 
-## 21. Reverse proxy và load balancer: giới hạn ở hop nào?
+## 21. Reverse proxy and load balancer: limits at which hop?
 
-Một topology production thường là:
+A typical production topology is:
 
 ```mermaid
 flowchart LR
@@ -534,16 +534,16 @@ flowchart LR
     T --> A[Endpoint /ws]
 ```
 
-Những điểm cần làm rõ:
+Points to clarify:
 
-- Proxy có thể giới hạn **kích thước HTTP Upgrade request** và header.
-- Sau khi tunnel WebSocket được tạo qua HTTP/1.1, `client_max_body_size` của Nginx **không phải** quota đáng tin cậy cho từng WebSocket message.
-- Proxy có thể đặt timeout idle/read/write của đường tunnel và giới hạn tổng connection.
-- Có dịch vụ gateway/WAF hỗ trợ các WebSocket message/frame quota riêng; phải xác minh semantics thực và sự tương thích với backend.
-- Nếu backend dùng thêm TLS, cần bảo vệ kết nối proxy–Tomcat theo topology.
-- Khi scale nhiều Tomcat node, cần thiết kế routing/sticky hoặc pub/sub cho trạng thái connection và broadcast.
+- Proxies can limit the **HTTP Upgrade request size** and headers.
+- Once the WebSocket tunnel is established over HTTP/1.1, Nginx's `client_max_body_size` is **not** a reliable per-WebSocket-message quota.
+- Proxies can impose tunnel idle/read/write timeouts and total connection caps.
+- Some gateways/WAFs support dedicated WebSocket message/frame quotas; verify real semantics and backend compatibility.
+- If the backend also uses TLS, protect the proxy–Tomcat link per topology.
+- When scaling multiple Tomcat nodes, design routing/stickiness or pub/sub for connection state and broadcasting.
 
-Ví dụ Nginx hỗ trợ HTTP/1.1 Upgrade, với `map` được khai báo trong context `http`:
+Nginx example supporting HTTP/1.1 Upgrade, with `map` declared in the `http` context:
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -572,100 +572,100 @@ server {
 }
 ```
 
-Đây là minh họa một proxy và backend trên cùng host. Không sử dụng loopback khi proxy và Tomcat ở khác máy. Ngoài ra cần trusted `X-Forwarded-*`, chính sách Origin, authentication, TLS, timeout, connection limit và cấu hình streaming theo ứng dụng. `proxy_read_timeout` **không giới hạn kích thước message**; nó liên quan thời gian chờ dữ liệu từ upstream trên kết nối.
+This illustrates a proxy and backend on the same host. Do not use loopback when the proxy and Tomcat are on separate machines. Additionally, configure trusted `X-Forwarded-*`, Origin policy, authentication, TLS, timeouts, connection limits, and application streaming settings. `proxy_read_timeout` **does not limit message size**; it governs waiting for upstream data on the connection.
 
-## 22. Idle timeout, ping/pong và connection lâu sống
+## 22. Idle timeouts, ping/pong, and long-lived connections
 
-WebSocket có kết nối lâu dài, vì vậy timeout là một phần của resource budget:
+WebSocket maintains long-lived connections, so timeouts are part of the resource budget:
 
-- `Session.setMaxIdleTimeout(long)`: thời gian inactivity theo container; giá trị theo **mili giây**.
-- Ping/Pong: các control frame để kiểm tra tính sống và giữ kết nối theo thiết kế.
-- Proxy idle timeout: có thể đóng tunnel nếu không nhận dữ liệu trong khoảng nhất định.
-- Client reconnect: có thể tạo bão kết nối nếu nhiều client đồng thời reconnect mà không có backoff.
+- `Session.setMaxIdleTimeout(long)`: container inactivity duration; value in **milliseconds**.
+- Ping/Pong: control frames to check liveness and keep connections alive per design.
+- Proxy idle timeout: can close the tunnel if no data arrives within a configured window.
+- Client reconnect: can trigger connection storms if many clients reconnect simultaneously without backoff.
 
-Ví dụ ứng dụng dùng heartbeat mỗi 30 giây, idle timeout ứng dụng/proxy phù hợp có thể cần lớn hơn chu kỳ heartbeat và độ trễ mạng. Không suy ra một công thức cố định cho mọi topology.
+For example, if an app uses a 30-second heartbeat, appropriate app/proxy idle timeouts may need to exceed the heartbeat period plus network latency. Do not assume one fixed formula fits every topology.
 
-Timeout nhỏ quá gây disconnect ngẫu nhiên; timeout quá lớn giữ connection/queue không hoạt động và tăng tiêu thụ bộ nhớ. Test với mobile network, sleep/wake browser, failover và load balancer thực tế.
+Too small a timeout causes spurious disconnects; too large a timeout retains inactive connections/queues and raises memory consumption. Test on real mobile networks, browser sleep/wake, failovers, and load balancers.
 
-## 23. Chặn lạm dụng số lượng message nhỏ
+## 23. Blocking small-message flood abuse
 
-Giới hạn 64 KiB/message sẽ không bảo vệ được server nếu một client gửi **10.000 message 1 KiB mỗi giây**. Vì vậy cần thêm:
+A 64 KiB/message cap will not protect the server if a client sends **10,000 1 KiB messages per second**. Also add:
 
-1. Message rate per connection (ví dụ token bucket).
-2. Tổng byte inbound theo một cửa sổ thời gian.
-3. Quota user/tenant across connections.
-4. Giới hạn connection/user/IP theo threat model, tránh khóa nhầm nhiều user sau NAT.
-5. Timeout parse và số tác vụ xử lý đồng thời.
-6. Bounded work queue, thread pool và database connection pool.
-7. Cơ chế phản hồi theo application protocol và close connection khi vi phạm nghiêm trọng.
+1. Per-connection message rate limit (e.g., token bucket).
+2. Total inbound bytes over a time window.
+3. Per-user/tenant quota across connections.
+4. Per-user/IP connection limits per threat model, avoiding locking out many users behind NAT.
+5. Parsing timeouts and concurrent processing limits.
+6. Bounded work queues, thread pools, and database connection pools.
+7. Application-protocol error responses and closing connections on severe violations.
 
-Không đồng nhất connection count với người dùng duy nhất: một user có thể mở nhiều tab và nhiều WebSocket; một IP NAT có thể chứa rất nhiều user thật.
+Do not equate connection count with unique users: one user can open many tabs and WebSockets; one NAT IP can mask many legitimate users.
 
-Nếu yêu cầu phân phối sự kiện đáng tin cậy, dùng message broker/ack/durable queue thay vì chỉ tăng outbound buffer khi client không kịp đọc.
+If reliable event delivery is required, use a message broker/ack/durable queue rather than just growing outbound buffers when clients fall behind.
 
-## 24. Quan sát trong production
+## 24. Production observability
 
-Các metric hữu ích theo endpoint, version và node:
+Useful metrics by endpoint, version, and node:
 
-| Metric | Mục tiêu |
+| Metric | Purpose |
 |---|---|
-| Active WebSocket connections | Kiểm soát connection quota và xu hướng tải |
-| Incoming messages/sec, bytes/sec | Nhận diện traffic tăng đột biến |
-| Message size p50/p95/p99 và histogram | Chọn ngưỡng dựa trên dữ liệu |
-| Rejected/closed-too-big count, close code `1009` | Phát hiện payload vượt quota |
-| Invalid payload / schema failure count | Tách lỗi protocol với lỗi nghiệp vụ |
-| Outbound queued messages/bytes | Cảnh báo client chậm và nguy cơ OOM |
-| Async send latency và timeout | Đánh giá backpressure |
-| WebSocket error count theo nguyên nhân | Phát hiện parser/IO/implementation error |
-| Heap, Metaspace, direct memory và GC | Quan sát áp lực JVM |
-| Active connections theo node | Phân bổ LB và phát hiện node không đều |
+| Active WebSocket connections | Control connection quotas and load trends |
+| Incoming messages/sec, bytes/sec | Detect traffic spikes |
+| Message size p50/p95/p99 and histogram | Choose thresholds based on data |
+| Rejected/closed-too-big count, close code `1009` | Detect payloads exceeding quota |
+| Invalid payload / schema failure count | Separate protocol errors from business errors |
+| Outbound queued messages/bytes | Alert on slow clients and OOM risk |
+| Async send latency and timeouts | Assess backpressure |
+| WebSocket error count by cause | Detect parser/IO/implementation errors |
+| Heap, Metaspace, direct memory, and GC | Observe JVM pressure |
+| Active connections per node | LB distribution and detecting imbalanced nodes |
 
-Không dùng WebSocket session ID hoặc user ID làm metric label có cardinality không giới hạn. Không log nguyên payload, session cookie, bearer token, thông tin cá nhân hoặc khóa truy cập.
+Never use WebSocket session IDs or user IDs as unbounded-cardinality metric labels. Never log raw payloads, session cookies, bearer tokens, personal data, or access keys.
 
-Một WebSocket `1009` được ghi ở runtime có thể chưa từng đi vào `@OnMessage`; kết hợp log container, application event và log reverse proxy theo correlation ID để điều tra đúng tầng.
+A WebSocket `1009` recorded by the runtime may never have entered `@OnMessage`; correlate container logs, application events, and reverse proxy logs by correlation ID to investigate the right layer.
 
-## 25. Bảng triệu chứng và hướng xử lý
+## 25. Symptom and resolution table
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible cause | Check |
 |---|---|---|
-| Client bị đóng khi gửi message lớn | Vượt buffer, annotation limit hoặc quota app | Close code `1009`, Tomcat log, kích thước sau decode |
-| Mỗi frame nhỏ nhưng message vẫn lỗi | Tổng message sau fragmentation vượt giới hạn | Tổng byte của một logical message |
-| Gửi text có emoji thường bị reject bất ngờ | Nhầm UTF-16 units với UTF-8 byte hoặc parser limit khác | Đơn vị chính sách và cấu trúc Unicode |
-| Heap tăng khi upload qua WebSocket | Whole handler hoặc app gom tất cả chunks | Heap histogram, allocation, partial handler |
-| Heap tăng dù message inbound nhỏ | Outbound queue không giới hạn, client chậm | Queue bytes, send latency, websocket connection |
-| Chỉ fail khi bật compression | Kích thước sau giải nén hoặc CPU pressure | Negotiated extensions và inflate ratio |
-| Proxy trả 413 trước khi WebSocket mở | HTTP handshake/request ở proxy bị chặn | HTTP request, header/body, chưa phải WS data |
-| Proxy đóng sau 60 giây | Idle/read timeout khác heartbeat | Proxy timeout, Ping/Pong, network path |
-| Người dùng A làm node quá tải | Quota theo connection nhưng không theo user/tenant | Number of tabs, per-principal traffic |
-| `@OnMessage` không được gọi | Parser hoặc buffer đã từ chối trước callback | `@OnError`, close reason và Tomcat log |
-| Binary stream giữ file tạm sau disconnect | Cleanup chưa thực hiện, process crash | TTL cleanup, temp quota và ownership |
-| Lỗi khi nâng version Tomcat | Default/protocol property/implementation thay đổi | Release notes và regression suite |
+| Client closed when sending large message | Exceeded buffer, annotation limit, or app quota | Close code `1009`, Tomcat logs, post-decode size |
+| Each frame is small yet message fails | Total message across fragments exceeded limit | Total bytes of one logical message |
+| Sending text with emoji rejected unexpectedly | Confusing UTF-16 units with UTF-8 bytes or other parser limit | Policy units and Unicode structure |
+| Heap grows when uploading over WebSocket | Whole handler or app buffering all chunks | Heap histogram, allocations, partial handler |
+| Heap grows despite small inbound messages | Unbounded outbound queue, slow clients | Queue bytes, send latency, websocket connections |
+| Fails only when compression enabled | Decompressed size or CPU pressure | Negotiated extensions and inflate ratio |
+| Proxy returns 413 before WebSocket opens | HTTP handshake/request blocked at proxy | HTTP request, headers/body, not yet WS data |
+| Proxy closes after 60 seconds | Idle/read timeout differs from heartbeat | Proxy timeout, Ping/Pong, network path |
+| User A overloads a node | Per-connection quota without per-user/tenant quota | Number of tabs, per-principal traffic |
+| `@OnMessage` never called | Parser or buffer rejected prior to callback | `@OnError`, close reason, and Tomcat logs |
+| Binary stream leaves temp files after disconnect | Cleanup missed, process crash | TTL cleanup, temp quota, and ownership |
+| Errors after upgrading Tomcat version | Defaults/protocol properties/implementation changed | Release notes and regression suite |
 
-Không chẩn đoán chỉ từ thông báo “WebSocket disconnected”. Phải xác định message đang gửi, close code, HTTP Upgrade status, node nhận, proxy timeout và áp lực tài nguyên theo thời điểm.
+Never diagnose solely from a “WebSocket disconnected” message. Determine the message being sent, close code, HTTP Upgrade status, receiving node, proxy timeout, and resource pressure at that timestamp.
 
-## 26. Bài thực hành 1: kiểm tra message-size threshold
+## 26. Lab 1: testing message-size thresholds
 
-Dựng một ứng dụng staging riêng, ví dụ `wss://staging.example.internal/ws/commands`, với `@OnMessage(maxMessageSize = 64L * 1024L)` và text buffer được cấu hình thích hợp.
+Set up a dedicated staging application, e.g., `wss://staging.example.internal/ws/commands`, with `@OnMessage(maxMessageSize = 64L * 1024L)` and appropriately configured text buffers.
 
-Các bước:
+Steps:
 
-1. Tạo kết nối WebSocket hợp lệ và xác minh handshake thành công.
-2. Gửi payload text rất nhỏ (1 KiB), xác nhận endpoint xử lý.
-3. Tăng dần tới gần ngưỡng đã xác định; ghi lại loại dữ liệu, byte UTF-8 và response.
-4. Gửi payload vừa vượt ngưỡng **trên staging có giới hạn tài nguyên**, kiểm tra close code/lỗi được runtime báo.
-5. Lặp lại với ký tự Unicode đa byte để xác minh đơn vị đo byte/ký tự.
-6. Gửi cùng tổng message bằng nhiều fragment với client/test harness hỗ trợ fragmentation; xác nhận tổng hạn mức được áp.
-7. Kiểm tra ứng dụng và Tomcat log, số active connections và heap.
-8. Đảm bảo không có raw payload/session token được log.
-9. Tinh chỉnh ngưỡng và chạy lại test cho mỗi thay đổi Tomcat/WebSocket implementation.
+1. Establish a valid WebSocket connection and verify the handshake succeeds.
+2. Send a very small text payload (1 KiB) and confirm the endpoint processes it.
+3. Gradually increase near the defined threshold; record data type, UTF-8 bytes, and response.
+4. Send a payload just above the threshold **on resource-capped staging**, and verify the close code/error reported by the runtime.
+5. Repeat with multi-byte Unicode characters to verify byte/character units.
+6. Send the same total message across multiple fragments using a fragmentation-capable client/test harness; verify the total limit is enforced.
+7. Check application and Tomcat logs, active connection count, and heap.
+8. Ensure no raw payloads/session tokens are logged.
+9. Tune thresholds and re-run tests for any Tomcat/WebSocket implementation change.
 
-Ví dụ browser JavaScript chỉ dùng với endpoint thử nghiệm:
+Browser JavaScript example strictly for a test endpoint:
 
 ```javascript
 const socket = new WebSocket("wss://staging.example.internal/ws/commands");
 
 socket.addEventListener("open", () => {
-  socket.send("x".repeat(1024)); // Payload lab nhỏ, có kiểm soát.
+  socket.send("x".repeat(1024)); // Small, controlled lab payload.
 });
 
 socket.addEventListener("close", event => {
@@ -674,80 +674,79 @@ socket.addEventListener("close", event => {
 });
 ```
 
-Browser API không cho bạn trực tiếp quyết định fragmentation của WebSocket frame. Để test phân mảnh, cần công cụ client/harness cho phép kiểm soát frame ở môi trường lab đã được cho phép. Không chạy stress test hay malformed traffic trên production.
+Browser APIs do not let you directly control WebSocket frame fragmentation. To test fragmentation, use a client/test harness that allows frame-level control in an authorized lab environment. Never run stress tests or malformed traffic against production.
 
-## 27. Bài thực hành 2: kiểm tra client chậm và outbound backpressure
+## 27. Lab 2: testing slow clients and outbound backpressure
 
-Mục tiêu: chứng minh inbound buffer limit **không ngăn** memory tăng khi gửi nhiều data ra client chậm.
+Objective: prove inbound buffer limits **do not prevent** memory growth when sending lots of data to slow clients.
 
-1. Tạo một endpoint staging phát telemetry với tốc độ nhỏ và có thể tăng dần có kiểm soát.
-2. Đo send latency, số in-flight messages, queue bytes và heap khi client đọc bình thường.
-3. Mô phỏng client chậm trong mạng lab; **không** gửi vào hệ thống thật.
-4. Quan sát độ dài outbound queue nếu code đang enqueue mọi event.
-5. Thêm policy queue bounded hoặc chỉ một in-flight send cho dữ liệu được phép bỏ.
-6. Nếu đầy, áp dụng drop/coalesce/close có chủ đích theo nghiệp vụ.
-7. Đo lại memory, GC và latency; xác nhận không còn tăng liên tục.
-8. Với dữ liệu phải giao đảm bảo, thay queue vô hạn bằng durable broker/ack/reconnect protocol phù hợp.
+1. Create a staging endpoint emitting telemetry at a small, controllably scalable rate.
+2. Measure send latency, in-flight messages, queue bytes, and heap with normal-reading clients.
+3. Simulate a slow client in a lab network; **never** target real systems.
+4. Observe outbound queue length if the code enqueues every event.
+5. Add a bounded queue policy or single in-flight send for droppable data.
+6. When full, apply intentional drop/coalesce/close per business rules.
+7. Re-measure memory, GC, and latency; verify they no longer grow continuously.
+8. For guaranteed-delivery data, replace unbounded queues with an appropriate durable broker/ack/reconnect protocol.
 
-Bài test phải có giới hạn đồng thời, thời gian chạy và dung lượng traffic. Nếu thấy node đạt ngưỡng cảnh báo, dừng thử nghiệm và kiểm tra cleanup các connection.
+Tests must enforce concurrency limits, duration caps, and traffic bounds. If a node hits alert thresholds, stop the test and verify connection cleanup.
 
-## 28. Quy trình triển khai giới hạn trong production
+## 28. Production rollout workflow for limits
 
-Một quy trình thay đổi hạn mức nên có:
+A limit-change workflow should include:
 
-1. **Khảo sát traffic:** đo phân phối kích thước text/binary message, số connection và outbound queue.
-2. **Phân loại endpoint:** chat, notifications, telemetry, upload không nhất thiết dùng cùng quota.
-3. **Chọn số liệu:** byte sau decode, độ dài text, message count/rate, in-flight bytes và heap budget.
-4. **Thiết lập policy:** limit per message, rate per connection, user quota, timeout, close code/error contract.
-5. **Cấu hình Tomcat/API:** default buffer và per-session/handler limit ở thời điểm đúng.
-6. **Bổ sung kiểm tra app:** quota cho partial/streaming, schema validation và tổng byte công việc.
-7. **Kiểm thử staging:** thông điệp sát ngưỡng, Unicode, binary fragmentation, compression, slow consumer.
-8. **Kiểm thử proxy:** WSS Upgrade, idle timeout và connection routing qua load balancer.
-9. **Rollout từng node:** quan sát close 1009, lỗi client, heap, send latency và tỷ lệ reconnect.
-10. **Rollback và truyền thông:** nếu có client hợp lệ bị chặn, điều chỉnh policy qua release an toàn; tránh mở giới hạn vô hạn để chữa tạm.
+1. **Traffic survey:** measure text/binary message size distributions, connection counts, and outbound queues.
+2. **Endpoint classification:** chat, notifications, telemetry, and uploads do not necessarily share quotas.
+3. **Metric selection:** post-decode bytes, text length, message count/rate, in-flight bytes, and heap budget.
+4. **Policy definition:** per-message limit, per-connection rate, user quota, timeout, close code/error contract.
+5. **Tomcat/API configuration:** default buffers and per-session/handler limits at the right lifecycle phase.
+6. **App-level checks:** quotas for partial/streaming, schema validation, and total work bytes.
+7. **Staging tests:** boundary payloads, Unicode, binary fragmentation, compression, slow consumers.
+8. **Proxy tests:** WSS Upgrade, idle timeouts, and connection routing via load balancer.
+9. **Node-by-node rollout:** monitor 1009 closes, client errors, heap, send latency, and reconnect rates.
+10. **Rollback and communication:** if legitimate clients are blocked, adjust policies via safe release; avoid opening unlimited caps as a quick fix.
 
-Nếu có breaking change (ví dụ client cũ từng gửi JSON 5 MiB), cần nâng client protocol hoặc cung cấp upload endpoint có quota rõ thay vì cho phép payload lớn vô thời hạn.
+If there is a breaking change (e.g., older clients used to send 5 MiB JSON), upgrade client protocols or provide a quota-enforced upload endpoint rather than permitting unbounded payloads indefinitely.
 
-## 29. Checklist production
+## 29. Production checklist
 
-- [ ] Mọi endpoint có định nghĩa rõ kích thước message tối đa, đơn vị đo và hành vi reject.
-- [ ] Đã phân biệt frame/fragment với logical message; không chỉ giới hạn mỗi chunk.
-- [ ] Text UTF-8 bytes và Java `String.length()` không bị coi là cùng đơn vị.
-- [ ] `ServerContainer` default buffers phù hợp với loại workload và Tomcat version.
-- [ ] Session hoặc `@OnMessage(maxMessageSize)` được cấu hình nơi hỗ trợ.
-- [ ] Partial/stream handlers **cộng tổng** byte của message và cleanup khi bất thường.
-- [ ] Không giữ String/ByteBuffer/array/file tạm tăng vô hạn khi xử lý message.
-- [ ] Message quá lớn được xử lý với close reason phù hợp, thường `1009`.
-- [ ] Có giới hạn inbound rate/byte theo connection và user/tenant, không chỉ size/message.
-- [ ] Có outbound bounded queue, timeout và chính sách client chậm/backpressure.
-- [ ] Compression/`permessage-deflate` được đánh giá về inflate ratio, CPU và heap.
-- [ ] JSON/parser có quota về nesting, complexity và số object.
-- [ ] Proxy/WebSocket tunnel không bị hiểu nhầm `client_max_body_size` là message limit.
-- [ ] Đã kiểm thử WebSocket Upgrade, `wss://`, heartbeat và proxy idle timeout.
-- [ ] Có monitoring connection count, message-size histogram, `1009`, send errors và queue bytes.
-- [ ] Có test staging cho boundary, Unicode, fragmentation, compression và slow consumers.
-- [ ] Log không chứa raw payload, cookie, access token hoặc secret.
-- [ ] Có runbook rollback và xác minh sau mỗi lần nâng cấp Tomcat/Java/runtime.
+- [ ] Every endpoint clearly defines maximum message size, measurement units, and rejection behavior.
+- [ ] Frame/fragment is distinguished from logical message; limits do not check only single chunks.
+- [ ] Text UTF-8 bytes and Java `String.length()` are not treated as identical units.
+- [ ] `ServerContainer` default buffers fit the workload type and Tomcat version.
+- [ ] Session or `@OnMessage(maxMessageSize)` is configured where supported.
+- [ ] Partial/stream handlers **sum total** message bytes and clean up on abnormal events.
+- [ ] No unbounded growth of Strings/ByteBuffers/arrays/temp files when processing messages.
+- [ ] Oversized messages are handled with an appropriate close reason, usually `1009`.
+- [ ] Inbound rate/byte limits exist per connection and user/tenant, not just size/message.
+- [ ] Outbound bounded queues, timeouts, and slow-client/backpressure policies are in place.
+- [ ] Compression/`permessage-deflate` is evaluated for inflate ratio, CPU, and heap.
+- [ ] JSON/parsers enforce quotas on nesting, complexity, and object counts.
+- [ ] Proxy/WebSocket tunnels do not mistake `client_max_body_size` for a message limit.
+- [ ] Tested WebSocket Upgrade, `wss://`, heartbeats, and proxy idle timeouts.
+- [ ] Monitoring tracks connection count, message-size histograms, `1009`, send errors, and queue bytes.
+- [ ] Staging tests cover boundaries, Unicode, fragmentation, compression, and slow consumers.
+- [ ] Logs contain no raw payloads, cookies, access tokens, or secrets.
+- [ ] Have a rollback runbook and verify after every Tomcat/Java/runtime upgrade.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-check questions
 
-1. WebSocket frame và message khác nhau như thế nào? Vì sao một message có thể vượt limit dù mỗi frame nhỏ?
-2. Whole-message handler tạo áp lực bộ nhớ khác partial-message handler ra sao?
-3. `Session.setMaxTextMessageBufferSize` có tự bảo vệ mọi giới hạn inbound/outbound không?
-4. `ServerContainer.setDefaultMaxBinaryMessageBufferSize` nên được gọi ở giai đoạn nào?
-5. `@OnMessage(maxMessageSize)` giải quyết trường hợp nào, và tại sao vẫn cần quota nghiệp vụ?
-6. `String.length()` có phải số byte UTF-8 của text message không?
-7. Với partial binary message, nên cộng byte và reset bộ đếm khi nào?
-8. Close code `1009` có nghĩa gì? Vì sao không gửi `1006` trên wire?
-9. Vì sao một client chậm có thể gây OOM dù không gửi message inbound quá lớn?
-10. `AsyncRemote.setSendTimeout` khác outbound queue-size limit như thế nào?
-11. Tại sao payload nén nhỏ không đồng nghĩa chi phí memory nhỏ sau giải nén?
-12. Vì sao `maxPostSize` và `client_max_body_size` không giới hạn WebSocket message sau Upgrade?
-13. Cần đo những metric nào khi tăng WebSocket connections lên nhiều nghìn?
-14. Khi nào nên chuyển việc upload file lớn từ WebSocket sang HTTP/object storage?
-15. Hãy thiết kế một lab kiểm thử message lớn/fragmentation và backpressure không gây ảnh hưởng production.
+1. How do a WebSocket frame and a message differ? Why can a message exceed the limit even if each frame is small?
+2. How does a whole-message handler create memory pressure differently from a partial-message handler?
+3. Does `Session.setMaxTextMessageBufferSize` automatically protect all inbound/outbound limits?
+4. At which phase should `ServerContainer.setDefaultMaxBinaryMessageBufferSize` be called?
+5. What scenario does `@OnMessage(maxMessageSize)` address, and why are business quotas still needed?
+6. Is `String.length()` the UTF-8 byte count of a text message?
+7. For partial binary messages, when should bytes be summed and the counter reset?
+8. What does close code `1009` mean? Why must `1006` not be sent on the wire?
+9. Why can a slow client cause OOM even without sending oversized inbound messages?
+10. How does `AsyncRemote.setSendTimeout` differ from an outbound queue-size limit?
+11. Why does a small compressed payload not equate to low memory cost after decompression?
+12. Why do `maxPostSize` and `client_max_body_size` not cap WebSocket messages after Upgrade?
+13. Which metrics should be measured when scaling WebSocket connections to many thousands?
+14. When should large file uploads move from WebSocket to HTTP/object storage?
+15. Design a lab testing large messages/fragmentation and backpressure without impacting production.
 
-## 31. Kết luận
+## 31. Conclusion
 
-Trong Tomcat, việc giới hạn WebSocket không thể thu gọn thành một tham số `bufferSize`. **Message** có thể gồm nhiều **frame**, và app có thể nhận **whole**, **partial** hoặc **streaming** data. Vì vậy cần kết hợp buffer defaults, handler limit, tổng quota theo message, giới hạn tốc độ, số kết nối và khả năng xử lý client chậm. Cần phân biệt byte UTF-8, dữ liệu sau giải nén, chi phí object Java và outbound queue. Những giới hạn HTTP như `maxPostSize` không thay thế WebSocket quota sau handshake. Khi dùng monitoring, close code `1009`, bounded queues, cleanup, kiểm thử staging và rollout có kiểm soát, hệ thống WebSocket trên Tomcat sẽ có ranh giới tài nguyên rõ ràng và bền vững hơn khi lưu lượng tăng trong production.
-
+In Tomcat, limiting WebSocket cannot be reduced to a single `bufferSize` parameter. A **message** can span multiple **frames**, and apps can receive **whole**, **partial**, or **streaming** data. Therefore you must combine default buffers, handler limits, total per-message quotas, rate limits, connection caps, and slow-client handling. Distinguish UTF-8 bytes, post-decompression data, Java object costs, and outbound queues. HTTP limits like `maxPostSize` do not replace WebSocket quotas after handshake. With monitoring, close code `1009`, bounded queues, cleanup, staging tests, and controlled rollouts, WebSocket systems on Tomcat achieve explicit resource boundaries and greater resilience as production traffic scales.

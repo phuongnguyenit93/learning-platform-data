@@ -1,99 +1,99 @@
-# So sánh an toàn kiểu giữa DSL nội bộ và DSL bên ngoài
+# Comparing Type Safety Between Internal and External DSLs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích an toàn kiểu (type safety) và phân biệt nó với kiểm tra cú pháp, kiểm tra kiểu tĩnh và xác thực quy tắc nghiệp vụ.
-- Mô tả cách DSL nội bộ (internal hoặc embedded DSL) tận dụng hệ thống kiểu của ngôn ngữ chủ.
-- Mô tả cách DSL bên ngoài (external DSL) xây dựng hệ thống kiểu và bộ kiểm tra ngữ nghĩa riêng.
-- So sánh thời điểm phát hiện lỗi, khả năng diễn đạt, chất lượng thông báo lỗi, công cụ và chi phí triển khai của hai cách tiếp cận.
-- Nhận diện những trường hợp một DSL trông có vẻ an toàn kiểu nhưng vẫn có thể nhận dữ liệu sai hoặc gây lỗi khi chạy.
-- Lựa chọn chiến lược kiểm tra kiểu phù hợp với miền, người dùng và môi trường thực thi.
+- Explain type safety and distinguish it from syntax checking, static type checking, and business rule validation.
+- Describe how an internal (or embedded) DSL leverages the host language's type system.
+- Describe how an external DSL builds its own type system and semantic checker.
+- Compare error detection timing, expressiveness, error message quality, tooling, and implementation cost between the two approaches.
+- Identify cases where a DSL appears type-safe yet can still accept invalid data or fail at runtime.
+- Choose a type-checking strategy suited to the domain, users, and execution environment.
 
-## 1. Bối cảnh: DSL nội bộ và DSL bên ngoài
+## 1. Context: Internal DSLs and External DSLs
 
-Ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL) cung cấp cách diễn đạt phù hợp với một lĩnh vực hoặc nhóm tác vụ. Khi thiết kế DSL, nhóm cần quyết định ngôn ngữ sẽ dựa trên cú pháp của một ngôn ngữ lập trình có sẵn hay có cú pháp độc lập.
+A Domain-Specific Language (DSL) provides expressions tailored to a field or group of tasks. When designing a DSL, a team must decide whether the language will be based on the syntax of an existing programming language or have independent syntax.
 
-**DSL nội bộ (internal DSL hoặc embedded DSL)** được xây dựng bên trong một ngôn ngữ chủ. Nó tận dụng hàm, đối tượng, kiểu dữ liệu, generic, toán tử và các cơ chế của ngôn ngữ chủ để tạo ra cách diễn đạt chuyên biệt. Ví dụ, Gradle Kotlin DSL dùng Kotlin để mô tả cấu hình build; LINQ trong C# cho phép biểu diễn truy vấn bằng các cấu trúc của C#.
+An **internal DSL (or embedded DSL)** is built inside a host language. It leverages functions, objects, data types, generics, operators, and mechanisms of the host language to create specialized expressions. For example, Gradle Kotlin DSL uses Kotlin to describe build configurations; LINQ in C# lets queries be expressed using C# constructs.
 
-**DSL bên ngoài (external DSL)** có cú pháp riêng, tách biệt với cú pháp của ngôn ngữ lập trình chủ. Một công cụ chuyên biệt đọc và xử lý ngôn ngữ đó. SQL, CSS và regex là những ví dụ quen thuộc. Một DSL bên ngoài thường cần grammar, parser và bộ xử lý ngữ nghĩa hoặc runtime tương ứng.
+An **external DSL** has its own syntax, separate from the syntax of a host programming language. A dedicated tool reads and processes that language. SQL, CSS, and regex are familiar examples. An external DSL typically requires a grammar, parser, and corresponding semantic processor or runtime.
 
-Hai cách tiếp cận khác nhau ở nơi cú pháp được định nghĩa và nơi chương trình được kiểm tra. Sự khác biệt này ảnh hưởng đến an toàn kiểu, nhưng không quyết định trước DSL nào an toàn hơn. DSL nội bộ có thể tận dụng hệ kiểu mạnh của ngôn ngữ chủ; DSL bên ngoài có thể tự xây dựng hệ kiểu tĩnh rất chặt chẽ. Ngược lại, cả hai đều có thể được thiết kế lỏng lẻo và chỉ phát hiện lỗi khi chạy.
+The two approaches differ in where syntax is defined and where programs are checked. This difference affects type safety, yet does not predetermine which DSL is safer. An internal DSL can leverage a strong type system in its host language; an external DSL can build a very strict static type system of its own. Conversely, both can be designed loosely and catch errors only at runtime.
 
-## 2. An toàn kiểu là gì?
+## 2. What Is Type Safety?
 
-An toàn kiểu (type safety) là mức độ mà một ngôn ngữ hoặc hệ thống ngăn chương trình thực hiện những thao tác không hợp lệ đối với kiểu dữ liệu. Ví dụ, cộng hai số nguyên có thể hợp lệ; lấy độ dài của một chuỗi có thể hợp lệ; nhưng gọi thao tác chỉ dành cho số nguyên trên một giá trị là đối tượng đơn hàng cần bị từ chối nếu không có quy tắc chuyển đổi thích hợp.
+Type safety is the degree to which a language or system prevents programs from performing invalid operations on data types. For example, adding two integers may be valid; taking the length of a string may be valid; however, invoking an integer-only operation on an order object value must be rejected unless appropriate conversion rules exist.
 
-Trong thực tế, an toàn kiểu không chỉ là việc khai báo biến có kiểu. Một hệ thống an toàn kiểu cần bảo đảm các biểu thức được tạo ra và xử lý theo các quy tắc kiểu đã xác định. Tùy ngôn ngữ, việc kiểm tra có thể diễn ra trước khi chạy, trong khi chạy hoặc kết hợp cả hai.
+In practice, type safety is not merely declaring variables with types. A type-safe system must ensure expressions are constructed and processed according to defined typing rules. Depending on the language, checking can happen before execution, during execution, or a combination of both.
 
-### 2.1. Kiểm tra kiểu tĩnh và kiểm tra kiểu động
+### 2.1. Static Type Checking and Dynamic Type Checking
 
-- **Kiểm tra kiểu tĩnh (static type checking):** hệ thống kiểm tra kiểu trước khi thực thi, thường trong quá trình biên dịch hoặc phân tích chương trình. Lỗi không tương thích kiểu có thể được phát hiện sớm.
-- **Kiểm tra kiểu động (dynamic type checking):** hệ thống kiểm tra kiểu khi biểu thức được thực thi. Một chương trình có thể được chấp nhận trước khi chạy nhưng phát sinh lỗi kiểu ở một nhánh hoặc dữ liệu cụ thể.
+- **Static type checking:** the system checks types prior to execution, typically during compilation or program analysis. Type-mismatch errors can be detected early.
+- **Dynamic type checking:** the system checks types when expressions are executed. A program may be accepted before running yet raise a type error on a specific branch or input.
 
-Kiểm tra tĩnh giúp phát hiện nhiều lỗi sớm và hỗ trợ công cụ phát triển. Kiểm tra động linh hoạt hơn khi kiểu chỉ biết được từ dữ liệu thực tế, nhưng một số lỗi chỉ xuất hiện khi chương trình chạy đến trường hợp liên quan.
+Static checking helps catch many errors early and supports development tooling. Dynamic checking is more flexible when types are only known from actual data, though some errors only surface when the program reaches the relevant case.
 
-Một DSL có thể kết hợp hai cách. Chẳng hạn, trình biên dịch có thể kiểm tra kiểu của biểu thức đã biết, còn runtime tiếp tục xác thực dữ liệu nhận từ tệp hoặc dịch vụ bên ngoài.
+A DSL can combine both approaches. For example, the compiler can check types of known expressions, while the runtime continues validating data received from external files or services.
 
-### 2.2. Cú pháp đúng không đồng nghĩa với kiểu đúng
+### 2.2. Valid Syntax Does Not Mean Valid Types
 
-Cú pháp (syntax) quy định cấu trúc nào được phép viết. Kiểm tra cú pháp trả lời câu hỏi: chuỗi đầu vào có tuân theo grammar hay không?
+Syntax specifies which constructs may be written. Syntax checking answers the question: does the input string follow the grammar?
 
-Kiểm tra kiểu trả lời câu hỏi: các giá trị và thao tác trong cấu trúc đó có tương thích với nhau hay không?
+Type checking answers the question: are the values and operations in that construct compatible with each other?
 
-Ví dụ, một grammar có thể chấp nhận biểu thức:
+For example, a grammar might accept the expression:
 
 ~~~text
 total + "free"
 ~~~
 
-Biểu thức này có thể đúng cú pháp nếu grammar cho phép phép cộng giữa hai biểu thức bất kỳ. Tuy nhiên, nếu total có kiểu số và "free" có kiểu chuỗi, bộ kiểm tra kiểu có thể từ chối vì phép cộng không được định nghĩa cho cặp kiểu đó.
+This expression can be syntactically valid if the grammar permits addition between any two expressions. However, if `total` has a numeric type and `"free"` has a string type, the type checker can reject it because addition is not defined for that pair of types.
 
-Parser thành công chỉ chứng minh đầu vào có cấu trúc hợp lệ. Nó chưa chứng minh biểu thức có ý nghĩa hoặc có thể thực thi an toàn.
+A successful parse only proves the input has a valid structure. It does not prove the expression makes sense or can execute safely.
 
-### 2.3. Kiểu đúng không đồng nghĩa với đúng nghiệp vụ
+### 2.3. Valid Types Do Not Mean Valid Business Logic
 
-Một biểu thức có thể hoàn toàn hợp lệ về kiểu nhưng vẫn vi phạm quy tắc miền. Ví dụ, phép trừ hai giá trị tiền có cùng kiểu Money có thể hợp lệ về kiểu, nhưng số tiền hoàn lại có thể lớn hơn số tiền đã thu. Tương tự, một giá trị ngày có thể đúng kiểu Date nhưng nằm ngoài khoảng thời gian mà nghiệp vụ cho phép.
+An expression can be completely valid in terms of types yet still violate domain rules. For example, subtracting two monetary values of the same `Money` type may be type-valid, yet the refund amount could exceed the amount collected. Similarly, a date value may have the right `Date` type yet fall outside the range permitted by business policy.
 
-Vì vậy, cần phân biệt ít nhất bốn lớp kiểm tra:
+Therefore, at least four layers of checking should be distinguished:
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ lỗi |
+| Checking Layer | Question | Example Error |
 |---|---|---|
-| Cú pháp | Cấu trúc có đúng grammar không? | Thiếu dấu đóng ngoặc |
-| Phân giải tên | Tên có tồn tại trong ngữ cảnh không? | Tham chiếu trường order.prcie không tồn tại |
-| Kiểu và ngữ nghĩa tĩnh | Các toán hạng và thao tác có tương thích không? | Cộng Money với Customer |
-| Quy tắc miền và runtime | Giá trị cụ thể có hợp lệ trong tình huống thực tế không? | Hoàn tiền vượt số tiền đã thu |
+| Syntax | Does the structure match the grammar? | Missing closing brace |
+| Name resolution | Does the name exist in context? | Referencing non-existent field `order.prcie` |
+| Types and static semantics | Are operands and operations compatible? | Adding `Money` and `Customer` |
+| Domain rules and runtime | Is the concrete value valid in the real scenario? | Refund exceeds collected amount |
 
-Một DSL tốt xác định rõ lớp nào được kiểm tra ở thời điểm nào và trả về lỗi đủ cụ thể để người viết sửa.
+A good DSL defines which layer is checked at which time and returns errors specific enough for the author to fix.
 
-### 2.4. Vì sao an toàn kiểu quan trọng với DSL?
+### 2.4. Why Does Type Safety Matter for DSLs?
 
-DSL thường được dùng để mô tả quy tắc, truy vấn, cấu hình hoặc quy trình. Một biểu thức sai kiểu có thể làm cấu hình thất bại, tạo kết quả sai hoặc gây lỗi trong lúc xử lý dữ liệu thật.
+DSLs are commonly used to describe rules, queries, configurations, or workflows. A mistyped expression can cause configuration failures, produce incorrect results, or trigger errors while processing live data.
 
-An toàn kiểu có thể:
+Type safety can:
 
-- Phát hiện sớm những phép toán không có ý nghĩa.
-- Ngăn truy cập thuộc tính không tồn tại hoặc gọi thao tác trên sai loại đối tượng.
-- Giảm lỗi do nhầm đơn vị, trạng thái hoặc loại dữ liệu.
-- Hỗ trợ tự hoàn thành, điều hướng và tái cấu trúc trong IDE.
-- Làm rõ hợp đồng giữa người viết DSL và bộ máy thực thi.
+- Catch nonsensical operations early.
+- Prevent accessing non-existent properties or invoking operations on the wrong object kind.
+- Reduce bugs caused by mixing up units, states, or data kinds.
+- Support autocompletion, navigation, and refactoring in IDEs.
+- Clarify the contract between DSL authors and the execution engine.
 
-Mức độ an toàn cần phù hợp với hậu quả của lỗi. DSL cấu hình màu sắc có thể chấp nhận một số lỗi được phát hiện lúc tải cấu hình; DSL điều khiển thanh toán, quyền truy cập hoặc quy trình sản xuất cần xác thực chặt hơn.
+The level of safety should match the consequences of an error. A color configuration DSL may tolerate some errors caught when loading configuration; a DSL controlling payments, access permissions, or production workflows needs stricter validation.
 
-## 3. An toàn kiểu trong DSL nội bộ
+## 3. Type Safety in Internal DSLs
 
-### 3.1. DSL nội bộ tận dụng hệ kiểu của ngôn ngữ chủ
+### 3.1. Internal DSLs Leverage the Host Language's Type System
 
-Vì DSL nội bộ được biểu diễn bằng mã của một ngôn ngữ lập trình, trình biên dịch hoặc bộ kiểm tra kiểu của ngôn ngữ chủ có thể kiểm tra nhiều biểu thức. Nếu API DSL được thiết kế với kiểu cụ thể, người dùng có thể nhận lỗi ngay khi biên dịch.
+Because an internal DSL is expressed as code in a programming language, the host language's compiler or type checker can check many expressions. If the DSL API is designed with concrete types, users can receive errors right at compile time.
 
-Ví dụ, một DSL truy vấn nhúng trong Kotlin có thể cung cấp các hàm và kiểu biểu thức. Một DSL trong Java có thể dùng generic và interface để giới hạn các phép toán hợp lệ. C# có thể dùng kiểu, extension method và expression tree để xây dựng truy vấn.
+For example, a query DSL embedded in Kotlin can provide typed functions and expression types. A DSL in Java can use generics and interfaces to restrict valid operations. C# can use types, extension methods, and expression trees to build queries.
 
-Lợi thế lớn là nhóm không phải xây dựng toàn bộ hệ thống kiểu từ đầu. Hệ kiểu, compiler, IDE, công cụ refactor và thư viện của ngôn ngữ chủ đã có sẵn.
+The major advantage is that the team does not have to build an entire type system from scratch. The host language's type system, compiler, IDE, refactoring tools, and libraries already exist.
 
-### 3.2. Ví dụ: biểu thức có kiểu trong DSL nhúng
+### 3.2. Example: Typed Expressions in an Embedded DSL
 
-Giả sử DSL cần biểu diễn biểu thức số nguyên. Ta có thể mô hình hóa biểu thức với tham số kiểu:
+Suppose a DSL needs to represent integer expressions. We can model expressions with a type parameter:
 
 ~~~kotlin
 sealed interface Expr<T>
@@ -110,9 +110,9 @@ fun add(left: Expr<Int>, right: Expr<Int>): Expr<Int> =
     Add(left, right)
 ~~~
 
-Ở đây, Expr<Int> biểu diễn một biểu thức tạo ra số nguyên; Expr<String> biểu diễn một biểu thức tạo ra chuỗi. Hàm add chỉ nhận hai biểu thức số nguyên. Khi lập trình viên cố truyền TextLiteral vào vị trí yêu cầu Expr<Int>, trình biên dịch Kotlin có thể báo lỗi trước khi chương trình chạy.
+Here, `Expr<Int>` represents an expression yielding an integer; `Expr<String>` represents an expression yielding a string. The `add` function only accepts two integer expressions. When a programmer tries to pass a `TextLiteral` where `Expr<Int>` is required, the Kotlin compiler can report an error before the program runs.
 
-Ví dụ cách sử dụng:
+Example usage:
 
 ~~~kotlin
 val price = IntLiteral(120)
@@ -120,19 +120,19 @@ val quantity = IntLiteral(3)
 val total = add(price, quantity)
 ~~~
 
-Lời gọi dưới đây sẽ không thỏa kiểu tham số của hàm:
+The call below will not satisfy the function's parameter types:
 
 ~~~kotlin
 val invalid = add(IntLiteral(120), TextLiteral("three"))
 ~~~
 
-Các đoạn mã trên minh họa ý tưởng thiết kế kiểu, không phải một thư viện DSL hoàn chỉnh. Điểm quan trọng là chữ ký API thể hiện ràng buộc miền ở ngay trong hệ kiểu của ngôn ngữ chủ.
+The snippets above illustrate type design ideas, not a complete DSL library. The key point is that API signatures express domain constraints directly within the host language's type system.
 
-### 3.3. Dùng kiểu riêng để phân biệt khái niệm nghiệp vụ
+### 3.3. Using Dedicated Types to Distinguish Business Concepts
 
-Một lỗi thường gặp là dùng cùng một kiểu nguyên thủy cho nhiều khái niệm khác nhau. Ví dụ, mã khách hàng và mã đơn hàng đều được biểu diễn bằng String. Trình biên dịch không thể phân biệt hai giá trị nếu API chỉ yêu cầu String.
+A common mistake is using the same primitive type for different concepts. For example, customer IDs and order IDs are both represented as `String`. The compiler cannot distinguish the two values if the API only requires `String`.
 
-DSL nội bộ có thể tạo kiểu riêng:
+An internal DSL can create dedicated types:
 
 ~~~kotlin
 @JvmInline
@@ -149,13 +149,13 @@ data class Order(
 fun loadOrder(id: OrderId): Order = TODO()
 ~~~
 
-Khi dùng CustomerId ở nơi cần OrderId, lỗi kiểu có thể được phát hiện lúc biên dịch. Cách làm này giúp phân biệt hai khái niệm ngay cả khi cách lưu trữ bên dưới đều là chuỗi.
+When using `CustomerId` where `OrderId` is needed, a type error can be caught at compile time. This approach distinguishes two concepts even when the underlying storage representation is a string for both.
 
-Có thể mở rộng ý tưởng với kiểu Money, Percentage, EmailAddress, PositiveQuantity hoặc kiểu trạng thái riêng. Các kiểu chuyên biệt làm cho chữ ký DSL phản ánh từ vựng miền và giảm việc nhầm lẫn giữa những giá trị có cùng dạng vật lý.
+The idea can be extended with `Money`, `Percentage`, `EmailAddress`, `PositiveQuantity`, or dedicated state types. Specialized types make DSL signatures reflect domain vocabulary and reduce mix-ups between values sharing the same physical form.
 
-### 3.4. Mã hóa trạng thái hợp lệ bằng kiểu
+### 3.4. Encoding Valid States Using Types
 
-Một số DSL nội bộ có thể dùng kiểu tổng quát hoặc kiểu trạng thái để giới hạn trình tự thao tác. Ví dụ, API mô tả quy trình có thể phân biệt đơn hàng ở trạng thái nháp và đơn hàng đã xác nhận:
+Some internal DSLs can use generic types or state types to restrict the sequence of operations. For example, a workflow API can distinguish a draft order from a confirmed order:
 
 ~~~kotlin
 sealed interface OrderStage
@@ -170,15 +170,15 @@ fun confirm(order: Order<Draft>): Order<Confirmed> =
     Order(order.id)
 ~~~
 
-Chữ ký của confirm cho biết thao tác nhận một đơn hàng nháp và trả về một đơn hàng đã xác nhận. Một API được thiết kế đầy đủ có thể không cung cấp thao tác chỉ dành cho trạng thái đã xác nhận trên Order<Draft>.
+The signature of `confirm` indicates that the operation takes a draft order and returns a confirmed order. A fully designed API might not expose confirmed-only operations on `Order<Draft>`.
 
-Đây là kỹ thuật thường được gọi là kiểu trạng thái (typestate). Nó đưa một phần quy tắc chuyển trạng thái vào hệ thống kiểu để compiler có thể kiểm tra.
+This technique is commonly called **typestate**. It puts part of the state-transition rules into the type system so the compiler can check them.
 
-Tuy nhiên, typestate không tự xác minh mọi điều kiện nghiệp vụ. Ví dụ, đơn hàng có thể chỉ được xác nhận khi còn hàng và phương thức thanh toán hợp lệ. Những điều kiện phụ thuộc dữ liệu thực tế vẫn cần được kiểm tra trong runtime hoặc một lớp xác thực khác.
+However, typestate does not automatically verify every business condition. For example, an order may only be confirmed when stock is available and the payment method is valid. Conditions that depend on live data still need to be checked at runtime or in another validation layer.
 
-### 3.5. Generic và kiểu biểu thức giúp ràng buộc phép toán
+### 3.5. Generics and Expression Types Help Constrain Operations
 
-Generic cho phép API biểu diễn quan hệ giữa kiểu đầu vào và đầu ra. Ví dụ, một hàm lọc có thể nhận một biểu thức boolean và một tập phần tử kiểu T, rồi trả về một tập phần tử cùng kiểu T.
+Generics allow an API to express relationships between input and output types. For example, a filter function can accept a boolean expression and a collection of elements of type `T`, and return a collection of elements of the same type `T`.
 
 ~~~kotlin
 data class Field<T>(val name: String)
@@ -188,60 +188,60 @@ fun <T> greaterThan(field: Field<Int>, value: Int): Predicate<T> =
     Predicate("$field > $value")
 ~~~
 
-Đây chỉ là phác thảo ý tưởng. Trong một DSL thực tế, chữ ký nên thể hiện rõ kiểu của đối tượng chứa trường, kiểu giá trị của trường và kiểu kết quả. Generic tốt giúp loại bỏ nhiều tổ hợp sai ngay tại API.
+This is only a sketch of the idea. In a real DSL, signatures should clearly express the type of the object containing the field, the field's value type, and the result type. Well-designed generics eliminate many invalid combinations right at the API level.
 
-Người thiết kế cũng có thể dùng sealed class, interface, variance, extension function, type inference hoặc các kiểu đánh dấu (marker types) để giới hạn cấu trúc hợp lệ.
+Designers can also use sealed classes, interfaces, variance, extension functions, type inference, or marker types to restrict valid structures.
 
-### 3.6. Ưu điểm của an toàn kiểu trong DSL nội bộ
+### 3.6. Advantages of Type Safety in Internal DSLs
 
-- **Tái sử dụng compiler:** nhiều lỗi kiểu được phát hiện bằng công cụ sẵn có của ngôn ngữ chủ.
-- **Phản hồi sớm:** lỗi có thể xuất hiện ngay trong IDE hoặc khi biên dịch.
-- **Tự hoàn thành và điều hướng:** IDE hiểu kiểu của biểu thức nên có thể gợi ý trường, hàm và phương thức phù hợp.
-- **Tái cấu trúc an toàn hơn:** đổi tên kiểu hoặc hàm DSL có thể được công cụ hỗ trợ tìm và sửa các nơi sử dụng.
-- **Tận dụng thư viện:** DSL có thể dùng hệ kiểu, generic, collection và abstraction của ngôn ngữ chủ.
-- **Chi phí triển khai thấp hơn:** nhóm có thể tập trung vào API miền thay vì viết parser và type checker độc lập.
+- **Reusing the compiler:** many type errors are caught by the host language's existing tools.
+- **Early feedback:** errors can appear right in the IDE or during compilation.
+- **Autocompletion and navigation:** the IDE understands expression types and can suggest matching fields, functions, and methods.
+- **Safer refactoring:** renaming DSL types or functions can be assisted by tools finding and updating call sites.
+- **Leveraging libraries:** the DSL can use the host language's type system, generics, collections, and abstractions.
+- **Lower implementation cost:** teams can focus on the domain API instead of writing a standalone parser and type checker.
 
-### 3.7. Giới hạn và rủi ro của DSL nội bộ
+### 3.7. Limitations and Risks of Internal DSLs
 
-DSL nội bộ không tự động an toàn chỉ vì ngôn ngữ chủ có hệ kiểu mạnh.
+An internal DSL is not automatically safe simply because the host language has a strong type system.
 
-**API quá tổng quát:** nếu mọi giá trị được nhận dưới dạng Any, Object, dynamic hoặc một kiểu chung, compiler không còn đủ thông tin để kiểm tra các thao tác miền.
+**Overly generic APIs:** if every value is accepted as `Any`, `Object`, `dynamic`, or a generic catch-all type, the compiler no longer has enough information to verify domain operations.
 
 ~~~kotlin
 fun setValue(target: Any, value: Any) {
-    // Kiểm tra tính tương thích có thể bị đẩy sang runtime.
+    // Compatibility checking may be pushed to runtime.
 }
 ~~~
 
-**Ép kiểu không an toàn:** các phép ép kiểu thủ công, unchecked cast, reflection hoặc truy cập dữ liệu không có kiểu có thể phá vỡ bảo đảm mà API tạo ra.
+**Unsafe casts:** manual casts, unchecked casts, reflection, or untyped data access can break guarantees created by the API.
 
-**Dữ liệu bên ngoài:** giá trị đọc từ JSON, CSV, cơ sở dữ liệu hoặc HTTP thường cần được parse và xác thực. Việc một đối tượng trong mã có kiểu Order không chứng minh dữ liệu đầu vào ban đầu đã là một đơn hàng hợp lệ.
+**External data:** values read from JSON, CSV, databases, or HTTP usually must be parsed and validated. Having an object in code with type `Order` does not prove the original input data was a valid order.
 
-**Ràng buộc miền không được mã hóa:** API có thể cho phép cộng hai Money nhưng không kiểm tra đơn vị tiền tệ; có thể cho phép đặt số lượng âm nếu chỉ dùng Int; hoặc cho phép gọi thao tác trên trạng thái không hợp lệ nếu kiểu quá rộng.
+**Unencoded domain constraints:** an API might allow adding two `Money` values without checking currency units; might allow negative quantities if only `Int` is used; or might allow invoking operations in an invalid state if types are too broad.
 
-**Thông báo lỗi mang tính kỹ thuật:** lỗi compiler có thể nói về generic, overload hoặc kiểu tham số, trong khi người dùng DSL cần biết rằng “số lượng phải lớn hơn 0”.
+**Technical error messages:** compiler errors may talk about generics, overloads, or parameter types, whereas DSL users need to know that “quantity must be greater than 0”.
 
-**Cú pháp bị giới hạn bởi ngôn ngữ chủ:** nếu ngôn ngữ chủ không cho phép một cách diễn đạt phù hợp, DSL có thể khó đọc hoặc cần nhiều dấu ngoặc và lời gọi hàm. Điều này không trực tiếp làm giảm an toàn kiểu, nhưng có thể làm API khó dùng và khuyến khích người viết đi vòng qua các cơ chế kiểm tra.
+**Syntax constrained by the host language:** if the host language does not permit a suitable expression style, the DSL can become hard to read or require many parentheses and function calls. This does not directly reduce type safety, but can make the API awkward and encourage authors to work around checks.
 
-## 4. An toàn kiểu trong DSL bên ngoài
+## 4. Type Safety in External DSLs
 
-### 4.1. DSL bên ngoài cần tự định nghĩa quá trình kiểm tra
+### 4.1. External DSLs Must Define Their Own Checking Process
 
-DSL bên ngoài có cú pháp riêng nên compiler của ngôn ngữ chủ không trực tiếp hiểu nội dung DSL. Một công cụ xử lý thường cần các giai đoạn:
+An external DSL has its own syntax, so the host language's compiler does not directly understand DSL content. A processing tool typically needs these stages:
 
-1. Đọc chuỗi nguồn.
-2. Phân tích từ vựng và cú pháp.
-3. Tạo cây cú pháp trừu tượng (Abstract Syntax Tree, AST).
-4. Phân giải tên và phạm vi.
-5. Kiểm tra kiểu và ngữ nghĩa tĩnh.
-6. Diễn giải, sinh mã hoặc tạo kế hoạch thực thi.
-7. Kiểm tra điều kiện phụ thuộc dữ liệu thực tế trong runtime.
+1. Read source strings.
+2. Perform lexical and syntactic analysis.
+3. Build an Abstract Syntax Tree (AST).
+4. Resolve names and scopes.
+5. Check types and static semantics.
+6. Interpret, generate code, or create an execution plan.
+7. Check conditions depending on actual data at runtime.
 
-Parser có thể xác nhận rằng biểu thức tuân theo grammar, nhưng bộ kiểm tra kiểu cần hiểu kiểu của từng biểu thức và quy tắc của từng toán tử. Đây là trách nhiệm mà nhóm phát triển DSL bên ngoài phải thiết kế và triển khai.
+The parser can confirm that an expression conforms to the grammar, yet the type checker must understand the type of each expression and the rules of each operator. This is a responsibility the external DSL development team must design and implement.
 
-### 4.2. Ví dụ: kiểm tra kiểu cho một DSL biểu thức
+### 4.2. Example: Type Checking for an Expression DSL
 
-Giả sử một DSL bên ngoài cho phép viết:
+Suppose an external DSL allows writing:
 
 ~~~text
 let quantity = 3
@@ -249,9 +249,9 @@ let unitPrice = 120
 let total = quantity * unitPrice
 ~~~
 
-Parser có thể tạo AST gồm các khai báo biến và phép nhân. Bộ kiểm tra kiểu xác định quantity và unitPrice là số nguyên, phép nhân hai số nguyên trả về số nguyên, nên biểu thức cuối cùng hợp lệ.
+The parser can create an AST containing variable declarations and a multiplication. The type checker determines that `quantity` and `unitPrice` are integers, and multiplying two integers yields an integer, so the final expression is valid.
 
-Nếu người viết đổi thành:
+If the author changes it to:
 
 ~~~text
 let quantity = 3
@@ -259,9 +259,9 @@ let unitPrice = "one hundred twenty"
 let total = quantity * unitPrice
 ~~~
 
-Grammar vẫn có thể chấp nhận chuỗi này. Tuy nhiên, type checker cần xác định phép nhân giữa Int và String không được hỗ trợ, rồi báo lỗi tại biểu thức nhân.
+The grammar may still accept this text. However, the type checker must determine that multiplying `Int` and `String` is unsupported, and report an error at the multiplication expression.
 
-Thông báo hữu ích có thể là:
+A helpful message could be:
 
 ~~~text
 Type error at line 3:
@@ -270,26 +270,26 @@ Expected: numeric operand
 Found: String for unitPrice
 ~~~
 
-Thông báo này đòi hỏi công cụ phải giữ vị trí nguồn trong AST và biết kiểu của từng biến. Parser đơn thuần không cung cấp đầy đủ thông tin đó.
+This message requires the tool to preserve source locations in the AST and know the type of each variable. A parser alone does not provide all of that information.
 
-### 4.3. Xây dựng hệ kiểu riêng
+### 4.3. Building a Custom Type System
 
-Một DSL bên ngoài có thể chọn hệ kiểu phù hợp với miền:
+An external DSL can choose a type system suited to the domain:
 
-- **Kiểu nguyên thủy:** số nguyên, số thực, chuỗi, boolean, ngày giờ.
-- **Kiểu miền:** đơn hàng, khách hàng, tiền, địa chỉ, sản phẩm.
-- **Kiểu tổng hợp:** danh sách, tập hợp, bản ghi, tùy chọn, kết quả.
-- **Kiểu liệt kê:** trạng thái đơn hàng, loại thanh toán, mức ưu tiên.
-- **Kiểu hàm:** kiểu đầu vào và kiểu kết quả của một biểu thức hoặc hành động.
-- **Kiểu tham số hóa:** ví dụ List<Order> hoặc Option<Customer>.
+- **Primitive types:** integers, floating-point numbers, strings, booleans, dates/times.
+- **Domain types:** order, customer, money, address, product.
+- **Composite types:** lists, sets, records, optionals, results.
+- **Enumerated types:** order status, payment type, priority level.
+- **Function types:** input types and result type of an expression or action.
+- **Parameterized types:** for example `List<Order>` or `Option<Customer>`.
 
-Hệ kiểu cần định nghĩa phép gán, chuyển kiểu, tương thích giữa các kiểu, suy luận kiểu và cách xử lý giá trị thiếu. Không nhất thiết phải hỗ trợ toàn bộ tính năng của một ngôn ngữ đa dụng; chỉ cần đủ cho tác vụ trong miền.
+The type system must define assignment, type conversions, type compatibility, type inference, and missing-value handling. It does not need to support every feature of a general-purpose language; only what is needed for tasks in the domain.
 
-### 4.4. Kiểm tra kiểu trên AST
+### 4.4. Type Checking on the AST
 
-Một cách triển khai phổ biến là gắn kiểu vào mỗi nút AST sau khi phân tích. Ví dụ, AST cho phép cộng có thể gồm hai nút con. Bộ kiểm tra đệ quy xác định kiểu của từng nút con rồi tra quy tắc phép cộng.
+A common implementation approach is attaching types to each AST node after parsing. For example, an AST for addition may have two child nodes. A recursive checker determines the type of each child node and looks up the rule for addition.
 
-Có thể mô tả quy tắc đơn giản:
+A simple rule can be described as:
 
 ~~~text
 type(42) = Int
@@ -298,87 +298,87 @@ type(left + right) = Int
     if type(left) = Int and type(right) = Int
 ~~~
 
-Nếu một điều kiện không thỏa, checker tạo lỗi kiểu và không cho biểu thức đi tiếp đến giai đoạn thực thi.
+If a condition is not satisfied, the checker produces a type error and prevents the expression from proceeding to the execution stage.
 
-Trong DSL phức tạp hơn, type checker có thể cần môi trường kiểu (type environment), bảng ký hiệu (symbol table), phạm vi tên, kiểu tham số hóa và quy tắc suy luận. Một số DSL dùng type checker một lượt; DSL khác cần nhiều lượt để giải quyết tham chiếu hoặc phụ thuộc.
+In more complex DSLs, the type checker may need a type environment, symbol table, name scopes, parameterized types, and inference rules. Some DSLs use a single-pass type checker; others need multiple passes to resolve references or dependencies.
 
-### 4.5. Kiểm tra theo schema và ngữ cảnh
+### 4.5. Checking Against Schema and Context
 
-DSL truy vấn hoặc cấu hình thường phụ thuộc vào schema bên ngoài. Ví dụ, biểu thức order.total chỉ hợp lệ nếu schema hiện tại có đối tượng order và trường total với kiểu đã biết.
+Query or configuration DSLs often depend on an external schema. For example, the expression `order.total` is only valid if the current schema has an `order` object and a `total` field with a known type.
 
-Type checker cần được cung cấp thông tin schema hoặc mô hình miền. Nếu schema thay đổi, kết quả kiểm tra cũng có thể thay đổi. Vì vậy, cần xác định phiên bản schema, cách nạp metadata và thời điểm kiểm tra.
+The type checker must be supplied with schema or domain model information. If the schema changes, checking results may change too. Therefore, schema versions, metadata loading, and checking timing must be defined.
 
-Một DSL truy vấn có thể kiểm tra:
+A query DSL may check:
 
-- Tên bảng, đối tượng hoặc trường có tồn tại không.
-- Kiểu của trường là gì.
-- Phép so sánh có tương thích không.
-- Hàm có nhận đúng số lượng và kiểu đối số không.
-- Giá trị kết quả có phù hợp với ngữ cảnh sử dụng không.
+- Whether the table, object, or field name exists.
+- What the field's type is.
+- Whether the comparison is compatible.
+- Whether functions receive the right count and types of arguments.
+- Whether the result value fits the usage context.
 
-Ví dụ, nếu order.createdAt có kiểu DateTime, so sánh nó với một chuỗi tùy ý cần bị từ chối hoặc yêu cầu chuyển đổi rõ ràng. Nếu hệ thống tự chuyển chuỗi thành ngày, quy tắc chuyển đổi và lỗi parse phải được định nghĩa.
+For example, if `order.createdAt` has type `DateTime`, comparing it to an arbitrary string must be rejected or require an explicit conversion. If the system automatically converts strings to dates, conversion rules and parse errors must be defined.
 
-### 4.6. Các mức an toàn kiểu mà DSL bên ngoài có thể cung cấp
+### 4.6. Levels of Type Safety an External DSL Can Provide
 
-DSL bên ngoài không bắt buộc phải là ngôn ngữ động. Nhóm có thể chọn một trong các chiến lược:
+An external DSL is not required to be a dynamically typed language. Teams can choose one of these strategies:
 
-| Chiến lược | Hành vi |
+| Strategy | Behavior |
 |---|---|
-| Không có kiểm tra kiểu riêng | Parser chỉ tạo cấu trúc; nhiều lỗi chỉ xuất hiện khi thực thi |
-| Kiểm tra kiểu động | Kiểm tra kiểu khi đánh giá biểu thức |
-| Kiểm tra kiểu tĩnh | Phân tích và từ chối biểu thức sai kiểu trước khi thực thi |
-| Kiểm tra tĩnh kết hợp runtime | Kiểm tra phần biết trước; xác thực thêm dữ liệu và điều kiện thực tế khi chạy |
-| Kiểu theo schema | Kiểm tra biểu thức dựa trên schema hoặc metadata của môi trường đích |
+| No separate type checking | Parser only builds structure; many errors appear only at execution |
+| Dynamic type checking | Checks types when evaluating expressions |
+| Static type checking | Analyzes and rejects mistyped expressions before execution |
+| Static combined with runtime checking | Checks what is known ahead of time; validates live data and conditions at runtime |
+| Schema-driven types | Checks expressions against a target environment's schema or metadata |
 
-Ví dụ, một DSL quy tắc có thể kiểm tra kiểu của biểu thức ngay khi lưu quy tắc, nhưng vẫn phải kiểm tra dữ liệu đơn hàng thực tế khi áp dụng quy tắc.
+For example, a rule DSL can type-check expressions right when a rule is saved, yet still must validate actual order data when applying the rule.
 
-### 4.7. Ưu điểm của an toàn kiểu trong DSL bên ngoài
+### 4.7. Advantages of Type Safety in External DSLs
 
-- **Tự do thiết kế hệ kiểu:** ngôn ngữ có thể chọn khái niệm kiểu gần với miền và không bị giới hạn bởi ngôn ngữ chủ.
-- **Cú pháp phù hợp người dùng:** có thể thiết kế từ khóa và cấu trúc dễ đọc với chuyên gia miền.
-- **Thông báo lỗi theo miền:** công cụ có thể giải thích lỗi bằng thuật ngữ nghiệp vụ, vị trí nguồn và gợi ý sửa.
-- **Phân tích độc lập môi trường:** cùng một DSL có thể được kiểm tra trên nhiều nền tảng nếu quy tắc kiểu được đặc tả nhất quán.
-- **Có thể kiểm tra trước khi chạy:** công cụ có thể từ chối cấu hình hoặc quy tắc sai kiểu trước khi đưa vào vận hành.
-- **Có thể hỗ trợ nhiều giao diện:** cùng một AST và mô hình kiểu có thể được dùng bởi trình soạn thảo văn bản, giao diện trực quan hoặc API.
+- **Freedom to design the type system:** the language can select type concepts close to the domain without being constrained by a host language.
+- **User-friendly syntax:** keywords and constructs can be designed for readability by domain experts.
+- **Domain-aligned error messages:** tools can explain errors using business terminology, source locations, and fix suggestions.
+- **Environment-independent analysis:** the same DSL can be checked across multiple platforms if typing rules are specified consistently.
+- **Pre-execution checking:** tools can reject mistyped configurations or rules before deployment to operations.
+- **Supporting multiple interfaces:** the same AST and type model can be used by a text editor, visual interface, or API.
 
-### 4.8. Chi phí và rủi ro
+### 4.8. Costs and Risks
 
-**Phải tự xây dựng và duy trì type checker:** nhóm cần đặc tả quy tắc, xử lý lỗi, kiểm thử các trường hợp biên và giữ hành vi nhất quán qua các phiên bản.
+**Must build and maintain the type checker yourself:** the team must specify rules, handle errors, test edge cases, and keep behavior consistent across versions.
 
-**Parser không thay thế type checker:** một grammar chặt chẽ vẫn có thể chấp nhận biểu thức không hợp lệ về kiểu hoặc nghiệp vụ.
+**A parser does not replace a type checker:** a strict grammar can still accept expressions that are invalid in type or business logic.
 
-**Thông tin schema có thể lỗi thời:** một biểu thức hợp lệ với schema cũ có thể sai với schema mới. Công cụ cần phát hiện sai khác phiên bản hoặc xác minh lại trước khi thực thi.
+**Schema information can become stale:** an expression valid against an old schema may be wrong under a new schema. Tools must detect version mismatches or re-verify before execution.
 
-**Khả năng mở rộng của hệ kiểu:** khi thêm generic, overload, suy luận kiểu, hàm bậc cao hoặc kiểu tùy chọn, độ phức tạp của checker tăng lên. Nếu ngôn ngữ phát triển thiếu kiểm soát, thông báo lỗi có thể khó hiểu và hiệu năng phân tích giảm.
+**Scalability of the type system:** adding generics, overloads, type inference, higher-order functions, or optional types increases checker complexity. If the language grows without control, error messages can become cryptic and analysis performance can degrade.
 
-**Khác biệt giữa kiểm tra tĩnh và dữ liệu thực tế:** checker chỉ có thể chứng minh những điều mà mô hình kiểu và thông tin đầu vào cho phép. Nó không thể biết trước mọi giá trị từ dịch vụ bên ngoài hoặc mọi điều kiện môi trường.
+**Gap between static checks and live data:** the checker can only prove what the type model and available input information allow. It cannot foresee every value from external services or every environmental condition.
 
-## 5. So sánh trực tiếp DSL nội bộ và DSL bên ngoài
+## 5. Direct Comparison of Internal and External DSLs
 
-| Tiêu chí | DSL nội bộ | DSL bên ngoài |
+| Criterion | Internal DSL | External DSL |
 |---|---|---|
-| Nơi định nghĩa cú pháp | Cú pháp của ngôn ngữ chủ và API DSL | Grammar riêng |
-| Nơi kiểm tra kiểu | Chủ yếu qua compiler/type checker của ngôn ngữ chủ và kiểm tra bổ sung của thư viện | Type checker riêng của công cụ DSL |
-| Chi phí ban đầu | Thường thấp hơn nếu ngôn ngữ chủ phù hợp | Cao hơn do cần parser, AST và checker |
-| Khả năng kiểm tra tĩnh | Tận dụng hệ kiểu của ngôn ngữ chủ; phụ thuộc chất lượng API | Có thể xây dựng kiểm tra tĩnh riêng với mức độ tùy chọn |
-| Mức tự do của hệ kiểu | Bị giới hạn hoặc định hình bởi ngôn ngữ chủ | Có thể thiết kế sát miền |
-| Thông báo lỗi | Có thể là lỗi compiler mang tính kỹ thuật | Có thể tùy biến theo ngôn ngữ và nghiệp vụ |
-| IDE và refactor | Thường tận dụng công cụ của ngôn ngữ chủ | Cần tích hợp language server hoặc plugin nếu muốn trải nghiệm tương đương |
-| Dữ liệu ngoài | Vẫn cần parse và xác thực tại ranh giới | Parser và checker thường xử lý dữ liệu nguồn DSL; dữ liệu miền vẫn cần xác thực |
-| Khả năng dùng cho chuyên gia không lập trình | Phụ thuộc mức quen thuộc với ngôn ngữ chủ | Có thể thiết kế cú pháp riêng dễ tiếp cận hơn |
-| Khả năng triển khai đa nền tảng | Phụ thuộc runtime và hệ sinh thái ngôn ngữ chủ | Có thể độc lập hơn nếu có nhiều backend |
-| Kiểm soát phiên bản | Gắn với API và phiên bản ngôn ngữ chủ | Nhóm quản lý grammar, hệ kiểu và runtime của DSL |
-| Rủi ro chính | API quá tổng quát hoặc lạm dụng escape hatch | Checker thiếu chính xác, lỗi khó hiểu hoặc schema lỗi thời |
+| Where syntax is defined | Host language syntax and DSL API | Dedicated grammar |
+| Where type checking happens | Primarily via the host language's compiler/type checker and additional library checks | Dedicated type checker in the DSL tool |
+| Initial cost | Often lower if host language is suitable | Higher due to needing parser, AST, and checker |
+| Static checking capability | Leverages host type system; depends on API quality | Can build custom static checking to a chosen degree |
+| Freedom of type system | Constrained or shaped by the host language | Can be designed close to the domain |
+| Error messages | May be technical compiler errors | Can be tailored to the language and business domain |
+| IDE and refactoring | Usually leverages host-language tooling | Requires language server or plugin integration for a comparable experience |
+| External data | Still needs parsing and validation at boundaries | Parser and checker typically handle DSL source data; domain data still needs validation |
+| Usability for non-programmer experts | Depends on familiarity with the host language | Can design dedicated, more approachable syntax |
+| Cross-platform deployment | Depends on host runtime and ecosystem | Can be more independent if multiple backends exist |
+| Version control | Tied to host language API and versions | Team manages the DSL's grammar, type system, and runtime |
+| Key risks | Overly generic APIs or abuse of escape hatches | Inaccurate checker, cryptic errors, or stale schemas |
 
-Không nên hiểu bảng này như quy tắc tuyệt đối. Một DSL nội bộ có thể xây dựng validator riêng và thông báo lỗi thân thiện; một DSL bên ngoài có thể chỉ kiểm tra kiểu động. Mức an toàn thực tế phụ thuộc vào cách triển khai, không chỉ phụ thuộc nhãn internal hay external.
+This table should not be read as an absolute rule. An internal DSL can build custom validators and friendly error messages; an external DSL can perform only dynamic type checking. Actual safety depends on implementation, not merely on the internal or external label.
 
-## 6. Cùng một bài toán qua hai cách triển khai
+## 6. The Same Problem Through Two Implementations
 
-Giả sử miền bán hàng có quy tắc: chỉ được áp dụng giảm giá theo phần trăm cho một đơn hàng khi phần trăm nằm trong khoảng từ 0 đến 100.
+Suppose the sales domain has a rule: a percentage discount may only be applied to an order when the percentage is within the range 0 to 100.
 
-### 6.1. Biểu diễn bằng DSL nội bộ
+### 6.1. Expressed as an Internal DSL
 
-Một API nhúng có thể định nghĩa các kiểu riêng:
+An embedded API can define dedicated types:
 
 ~~~kotlin
 @JvmInline
@@ -397,73 +397,73 @@ fun applyDiscount(
     orderId: OrderId,
     percentage: Percentage
 ) {
-    // Gửi yêu cầu áp dụng giảm giá.
+    // Submit request to apply discount.
 }
 
 val discount = Percentage.of(15)
 applyDiscount(OrderId("ORD-100"), discount)
 ~~~
 
-Kiểu Percentage không cho phép tạo giá trị thông qua constructor công khai; hàm tạo kiểm tra phạm vi. Hàm applyDiscount yêu cầu đúng OrderId và Percentage, do đó không nhận nhầm một chuỗi tùy ý hoặc một kiểu số chưa được xác thực.
+The `Percentage` type disallows constructing values via a public constructor; the factory function checks the range. The `applyDiscount` function strictly requires `OrderId` and `Percentage`, so it will not mistakenly accept an arbitrary string or an unvalidated numeric type.
 
-Tuy nhiên, ví dụ này vẫn có thể cần kiểm tra thêm: đơn hàng có tồn tại không, đơn hàng có được phép giảm giá không, người gọi có quyền không và chương trình có thể kết nối đến dịch vụ hay không. Hệ kiểu giải quyết một phần hợp đồng, còn các điều kiện phụ thuộc trạng thái thực tế vẫn cần xử lý.
+However, this example may still need additional checks: does the order exist, is the order eligible for discounts, does the caller have permission, and can the program reach the service? The type system settles part of the contract, while state-dependent conditions still must be handled.
 
-### 6.2. Biểu diễn bằng DSL bên ngoài
+### 6.2. Expressed as an External DSL
 
-Một cú pháp bên ngoài có thể cho phép:
+An external syntax might allow:
 
 ~~~text
 discount order "ORD-100" by 15 percent
 ~~~
 
-Parser xác nhận cấu trúc câu lệnh. Sau đó, bộ phân giải tên xác định order và kiểu của đối tượng; type checker xác nhận 15 percent có kiểu Percentage và toán hạng phù hợp; validator kiểm tra giá trị nằm trong phạm vi 0 đến 100. Cuối cùng, runtime tìm đơn hàng và xác minh quy tắc nghiệp vụ còn lại.
+The parser confirms the statement structure. Next, the name resolver identifies `order` and the object's type; the type checker verifies that `15 percent` has type `Percentage` and operands match; the validator checks that the value lies within 0 to 100. Finally, the runtime looks up the order and verifies remaining business rules.
 
-Nếu người viết nhập:
+If the author enters:
 
 ~~~text
 discount order "ORD-100" by "fifteen" percent
 ~~~
 
-parser có thể vẫn đọc được chuỗi, nhưng checker cần báo rằng giá trị phần trăm phải là số. Nếu nhập 150 percent, kiểu vẫn là Percentage về mặt cấu trúc, nhưng kiểm tra miền cần từ chối vì giá trị nằm ngoài phạm vi.
+the parser may still read the text, yet the checker must report that the percentage value must be a number. If `150 percent` is entered, the type is structurally still `Percentage`, yet domain validation must reject it because the value is out of range.
 
-### 6.3. So sánh các bảo đảm
+### 6.3. Comparing Guarantees
 
-| Trường hợp | DSL nội bộ | DSL bên ngoài |
+| Case | Internal DSL | External DSL |
 |---|---|---|
-| Truyền chuỗi vào vị trí yêu cầu phần trăm | Compiler có thể từ chối nếu API dùng kiểu Percentage | Type checker riêng cần phát hiện |
-| Giá trị phần trăm ngoài phạm vi | Constructor hoặc factory phải kiểm tra | Validator hoặc kiểu miền cần kiểm tra |
-| Mã đơn hàng không hợp lệ | Cần parse/validate khi tạo OrderId hoặc khi truy cập dữ liệu | Cần kiểm tra cú pháp literal và xác thực ID |
-| Đơn hàng không tồn tại | Runtime phải kiểm tra | Runtime phải kiểm tra |
-| Đơn hàng đã giao nên không được giảm giá | Quy tắc miền/runtime phải kiểm tra | Quy tắc miền/runtime phải kiểm tra |
+| Passing a string where a percentage is required | Compiler can reject if API uses `Percentage` type | Dedicated type checker must detect |
+| Out-of-range percentage value | Constructor or factory must check | Validator or domain type must check |
+| Invalid order ID | Must parse/validate when constructing `OrderId` or accessing data | Must check literal syntax and validate ID |
+| Non-existent order | Runtime must check | Runtime must check |
+| Already-shipped order cannot be discounted | Domain/runtime rule must check | Domain/runtime rule must check |
 
-Hai cách triển khai có thể đạt mức bảo đảm tương đương nếu cùng định nghĩa kiểu, quy tắc và kiểm tra dữ liệu. Khác biệt nằm ở công cụ và nơi các quy tắc được biểu diễn.
+Both implementations can achieve equivalent guarantees if they define the same types, rules, and data validations. Differences lie in tooling and where rules are expressed.
 
-## 7. Những nguyên tắc thiết kế để tăng an toàn kiểu
+## 7. Design Principles to Increase Type Safety
 
-### 7.1. Mô hình hóa kiểu theo khái niệm miền
+### 7.1. Model Types After Domain Concepts
 
-Tránh dùng một kiểu chung cho những giá trị có ý nghĩa khác nhau. Ví dụ, OrderId, CustomerId và ProductId nên là các kiểu riêng nếu việc tráo đổi chúng có thể gây lỗi.
+Avoid using one general type for values with different meanings. For example, `OrderId`, `CustomerId`, and `ProductId` should be distinct types if swapping them could cause bugs.
 
-Tương tự, có thể dùng kiểu Money thay cho Double, kiểu Percentage thay cho số thực bất kỳ, kiểu EmailAddress thay cho chuỗi chưa xác thực và kiểu trạng thái riêng cho các giai đoạn quy trình.
+Similarly, you can use `Money` instead of `Double`, `Percentage` instead of an arbitrary floating-point number, `EmailAddress` instead of an unvalidated string, and dedicated state types for workflow stages.
 
-### 7.2. Ưu tiên biểu diễn chỉ các trạng thái hợp lệ
+### 7.2. Prefer Representing Only Valid States
 
-Nếu miền có một tập trạng thái hữu hạn, hãy dùng enum hoặc kiểu đại diện rõ. Nếu chỉ một số thao tác được phép ở từng trạng thái, cân nhắc typestate hoặc API tách theo trạng thái.
+If the domain has a finite set of states, use enums or explicit representative types. If only certain operations are permitted in each state, consider typestate or state-separated APIs.
 
-Đối với DSL bên ngoài, có thể định nghĩa kiểu liệt kê và quy tắc chuyển trạng thái trong type checker. Một biểu thức gọi hành động chỉ hợp lệ khi trạng thái nguồn phù hợp.
+For external DSLs, enumerated types and state-transition rules can be defined in the type checker. An expression invoking an action is only valid when the source state matches.
 
-### 7.3. Giảm kiểu quá rộng và ép kiểu tùy tiện
+### 7.3. Minimize Overly Broad Types and Arbitrary Casts
 
-Các kiểu như Any, Object, dynamic, chuỗi tự do hoặc bản đồ key-value không có schema làm mất thông tin mà checker cần. Nếu phải dùng chúng ở ranh giới hệ thống, hãy chuyển đổi sớm sang kiểu miền đã xác thực.
+Types like `Any`, `Object`, `dynamic`, free-form strings, or schemaless key-value maps discard information the checker needs. If you must use them at system boundaries, convert early into validated domain types.
 
-Không nên dùng ép kiểu để làm im lặng lỗi compiler mà không chứng minh được dữ liệu thực sự đúng kiểu.
+Do not use casts to silence compiler errors without proving the data actually has the right type.
 
-### 7.4. Tách parse, type check và validate miền
+### 7.4. Separate Parsing, Type Checking, and Domain Validation
 
-Thiết kế pipeline rõ ràng giúp lỗi được báo đúng nguyên nhân:
+Designing a clear pipeline helps report errors with accurate root causes:
 
 ~~~text
-Nguồn DSL
+DSL Source
    |
    v
 Parser
@@ -472,208 +472,208 @@ Parser
 AST
    |
    v
-Phân giải tên và kiểu
+Name and type resolution
    |
    v
-Kiểm tra quy tắc miền
+Domain rule checking
    |
    v
-Kế hoạch thực thi / mã đích
+Execution plan / target code
    |
    v
-Runtime validation và thực thi
+Runtime validation and execution
 ~~~
 
-Với DSL nội bộ, một phần pipeline được compiler của ngôn ngữ chủ đảm nhiệm. Nhưng parse dữ liệu, kiểm tra giá trị miền và thực thi vẫn có thể cần các lớp riêng.
+With an internal DSL, part of the pipeline is handled by the host language's compiler. Still, parsing input data, validating domain values, and execution may require separate layers.
 
-### 7.5. Xác thực tại ranh giới dữ liệu
+### 7.5. Validate at Data Boundaries
 
-Dữ liệu từ tệp, người dùng, API, message queue hoặc cơ sở dữ liệu có thể sai định dạng hoặc vi phạm quy tắc. Không nên coi dữ liệu bên ngoài là hợp lệ chỉ vì sau khi parse nó được gán vào một kiểu rộng.
+Data from files, users, APIs, message queues, or databases can be malformed or violate rules. Do not treat external data as valid merely because after parsing it gets assigned to a broad type.
 
-Một cách làm là dùng kiểu chưa xác thực ở ranh giới, sau đó chuyển sang kiểu đã xác thực chỉ khi tất cả điều kiện cần thiết đã đạt. Ví dụ, chuỗi đầu vào được parse thành OrderId; sau đó hệ thống có thể kiểm tra định dạng hoặc xác nhận mã có tồn tại tùy yêu cầu.
+One approach is using unvalidated types at the boundary, then converting to validated types only once all necessary conditions pass. For example, an input string is parsed into `OrderId`; the system can then check format or confirm the ID exists depending on requirements.
 
-### 7.6. Đặc tả quy tắc kiểu bằng ví dụ
+### 7.6. Specify Typing Rules with Examples
 
-Với mỗi phép toán DSL, nên ghi:
+For every DSL operation, document:
 
-- Kiểu đầu vào được chấp nhận.
-- Kiểu kết quả.
-- Quy tắc chuyển kiểu hoặc ép kiểu.
-- Cách xử lý null hoặc giá trị thiếu.
-- Điều kiện lỗi và thông báo tương ứng.
-- Các trường hợp hợp lệ và không hợp lệ.
+- Accepted input types.
+- Result type.
+- Type conversion or coercion rules.
+- Handling of null or missing values.
+- Error conditions and corresponding messages.
+- Valid and invalid cases.
 
-Ví dụ, phép so sánh Date với Date có thể hợp lệ; Date với String cần chuyển đổi rõ ràng; Money với Money chỉ được so sánh nếu đơn vị tiền tệ tương thích.
+For example, comparing `Date` with `Date` may be valid; `Date` with `String` requires explicit conversion; `Money` with `Money` may only be compared if currency units are compatible.
 
-### 7.7. Làm cho lỗi có thể hành động
+### 7.7. Make Errors Actionable
 
-Một thông báo tốt nên nêu vị trí, biểu thức, kiểu mong đợi, kiểu thực tế và hướng sửa. Với DSL hướng đến chuyên gia nghiệp vụ, nên diễn đạt bằng từ vựng miền.
+A good message should state location, expression, expected type, actual type, and how to fix it. For DSLs aimed at business experts, express errors in domain vocabulary.
 
-Ví dụ:
+Example:
 
 ~~~text
-Không thể so sánh Tổng tiền với Ngày tạo đơn.
-Tổng tiền có kiểu Money; Ngày tạo đơn có kiểu DateTime.
-Hãy chọn một trường tiền tệ hoặc so sánh ngày với một giá trị ngày.
+Cannot compare Order Total with Order Creation Date.
+Order Total has type Money; Order Creation Date has type DateTime.
+Please choose a monetary field or compare the date with a date value.
 ~~~
 
-Thông báo lỗi rõ giúp người dùng sửa đúng nguyên nhân và giảm nhu cầu hiểu chi tiết nội bộ của compiler.
+Clear error messages help users fix the real cause and reduce the need to understand internal compiler details.
 
-## 8. Kiểm thử an toàn kiểu
+## 8. Testing Type Safety
 
-### 8.1. Kiểm thử các biểu thức hợp lệ
+### 8.1. Testing Valid Expressions
 
-Với mỗi kiểu và toán tử, cần có trường hợp chứng minh các tổ hợp hợp lệ được chấp nhận. Ví dụ:
+For each type and operator, include cases proving valid combinations are accepted. For example:
 
-- Int + Int trả về Int.
-- Money + Money trả về Money nếu cùng đơn vị.
-- Date < Date trả về Boolean.
-- Trường tồn tại được truy cập trong đúng ngữ cảnh.
+- `Int + Int` returns `Int`.
+- `Money + Money` returns `Money` if units match.
+- `Date < Date` returns `Boolean`.
+- An existing field is accessed in the right context.
 
-### 8.2. Kiểm thử các biểu thức sai kiểu
+### 8.2. Testing Mistyped Expressions
 
-Tạo trường hợp âm để xác nhận checker từ chối các tổ hợp không hợp lệ:
+Create negative cases to verify the checker rejects invalid combinations:
 
-- Int + String.
-- Money * Customer.
-- Truy cập trường không tồn tại.
-- Gọi hàm với sai số lượng đối số.
-- Truyền CustomerId vào tham số yêu cầu OrderId.
-- So sánh giá trị có kiểu không tương thích.
+- `Int + String`.
+- `Money * Customer`.
+- Accessing a non-existent field.
+- Calling a function with the wrong number of arguments.
+- Passing `CustomerId` to a parameter expecting `OrderId`.
+- Comparing values of incompatible types.
 
-Với DSL nội bộ, các trường hợp này có thể được kiểm tra bằng test biên dịch hoặc test xác nhận đoạn mã không biên dịch. Với DSL bên ngoài, kiểm thử parser và type checker cần xác nhận cả loại lỗi lẫn vị trí nguồn.
+For internal DSLs, these cases can be tested via compile tests or tests verifying snippets fail to compile. For external DSLs, parser and type-checker tests should verify both the error type and source location.
 
-### 8.3. Kiểm thử quy tắc miền và dữ liệu runtime
+### 8.3. Testing Domain Rules and Runtime Data
 
-Kiểm tra kiểu không thay thế kiểm thử nghiệp vụ. Cần thử:
+Type checking does not replace business testing. You must test:
 
-- Giá trị biên như 0, số âm, giới hạn lớn nhất.
-- Giá trị thiếu hoặc null.
-- Đơn vị không tương thích.
-- Trạng thái không cho phép thao tác.
-- Dữ liệu schema thay đổi.
-- Tài nguyên không tồn tại hoặc không còn truy cập được.
-- Lỗi từ dịch vụ bên ngoài.
+- Boundary values such as 0, negative numbers, and maximum limits.
+- Missing or null values.
+- Incompatible units.
+- States that disallow operations.
+- Schema data changes.
+- Non-existent or unreachable resources.
+- Errors from external services.
 
-### 8.4. Kiểm thử tính nhất quán giữa phiên bản
+### 8.4. Testing Cross-Version Consistency
 
-Khi thay đổi hệ kiểu hoặc schema, hãy kiểm tra các DSL source cũ. Nếu một biểu thức trước đây hợp lệ nay bị từ chối, cần xác định đó là thay đổi có chủ đích hay lỗi tương thích.
+When changing the type system or schema, test old DSL sources. If an expression previously valid is now rejected, determine whether that is an intentional change or a compatibility regression.
 
-Đối với DSL nội bộ, thay đổi chữ ký API có thể làm mã người dùng không biên dịch. Đối với DSL bên ngoài, thay đổi grammar hoặc type checker có thể làm tệp cấu hình cũ không còn hợp lệ. Cần ghi rõ quy tắc chuyển đổi và phiên bản áp dụng.
+For internal DSLs, changing API signatures can break compilation of user code. For external DSLs, changing the grammar or type checker can render old configuration files invalid. Migration rules and applicable versions must be clearly documented.
 
-## 9. Khi nào nên chọn DSL nội bộ hoặc DSL bên ngoài?
+## 9. When Should You Choose an Internal or External DSL?
 
-### 9.1. DSL nội bộ thường phù hợp khi
+### 9.1. Internal DSLs Are Usually Suitable When
 
-- Người viết DSL là lập trình viên quen với ngôn ngữ chủ.
-- Hệ sinh thái hiện có cung cấp hệ kiểu và công cụ phát triển tốt.
-- Tác vụ miền có thể diễn đạt rõ bằng API, hàm hoặc builder.
-- Việc tái sử dụng kiểu, thư viện và compiler quan trọng.
-- Nhóm muốn giảm chi phí xây dựng parser và công cụ riêng.
+- DSL authors are programmers familiar with the host language.
+- The existing ecosystem offers a good type system and development tools.
+- Domain tasks can be expressed clearly via APIs, functions, or builders.
+- Reusing types, libraries, and the compiler is important.
+- The team wants to reduce the cost of building a custom parser and tools.
 
-Nếu cần mức an toàn cao, hãy thiết kế API với kiểu miền, generic, sealed type hoặc typestate; tránh API nhận mọi giá trị dưới dạng kiểu chung.
+If high safety is required, design APIs using domain types, generics, sealed types, or typestate; avoid APIs accepting every value under a generic catch-all type.
 
-### 9.2. DSL bên ngoài thường phù hợp khi
+### 9.2. External DSLs Are Usually Suitable When
 
-- Người dùng cần cú pháp riêng, dễ đọc theo nghiệp vụ.
-- DSL phải được viết hoặc chỉnh sửa bởi người không quen ngôn ngữ lập trình chủ.
-- Cú pháp cần ổn định và độc lập với ngôn ngữ triển khai.
-- Cần hỗ trợ nhiều runtime hoặc nhiều backend.
-- Ngôn ngữ cần các cấu trúc không thể diễn đạt thuận tiện bằng cú pháp của ngôn ngữ chủ.
+- Users need dedicated syntax readable in business terms.
+- The DSL must be written or edited by people unfamiliar with the host programming language.
+- Syntax must remain stable and independent of implementation languages.
+- Multiple runtimes or multiple backends must be supported.
+- The language needs constructs that cannot be conveniently expressed in the host language's syntax.
 
-Nếu cần an toàn kiểu, hãy coi type checker là thành phần cốt lõi của công cụ DSL. Đặc tả hệ kiểu, schema, kiểm tra ngữ nghĩa, thông báo lỗi và tương thích phiên bản ngay từ đầu.
+If type safety is required, treat the type checker as a core component of the DSL tooling. Specify the type system, schema, semantic checks, error messages, and version compatibility from the outset.
 
-### 9.3. Kết hợp hai cách tiếp cận
+### 9.3. Combining Both Approaches
 
-Một hệ thống có thể dùng DSL bên ngoài để người dùng mô tả quy tắc, sau đó phân tích thành AST hoặc mô hình có kiểu trong một ngôn ngữ đa dụng. Phần thực thi có thể được xây dựng bằng Kotlin, Java, C# hoặc ngôn ngữ khác.
+A system can use an external DSL for users to describe rules, then parse into an AST or typed model in a general-purpose language. Execution can be built in Kotlin, Java, C#, or another language.
 
-Ngược lại, một DSL nội bộ có thể đọc cấu hình bên ngoài, parse thành dữ liệu rồi chuyển thành các kiểu miền đã xác thực. Đây là cách thường gặp khi muốn có cú pháp cấu hình thuận tiện nhưng vẫn giữ API thực thi có kiểu.
+Conversely, an internal DSL can read external configuration, parse it into data, and convert it into validated domain types. This is common when convenient configuration syntax is desired while keeping a typed execution API.
 
-Ranh giới quan trọng là không để dữ liệu chưa xác thực đi sâu vào phần xử lý chỉ vì nó đã được parse thành một cấu trúc tổng quát.
+The important boundary is preventing unvalidated data from flowing deep into processing logic merely because it was parsed into a generic structure.
 
-## 10. Quy trình ra quyết định
+## 10. Decision Process
 
-Khi lựa chọn cách triển khai, nhóm có thể đi qua các câu hỏi sau:
+When choosing an implementation approach, the team can walk through these questions:
 
-1. Ai là người viết và bảo trì DSL: lập trình viên hay chuyên gia miền?
-2. Ngôn ngữ chủ có hệ kiểu đủ biểu đạt các khái niệm của miền không?
-3. Người dùng có cần cú pháp riêng hoặc cú pháp gần ngôn ngữ nghiệp vụ không?
-4. Lỗi nào cần phát hiện trước khi chạy và lỗi nào phụ thuộc dữ liệu thực tế?
-5. Schema và metadata có sẵn tại thời điểm kiểm tra không?
-6. Mức độ nghiêm ngặt của kiểu cần thiết đến đâu?
-7. Có cần IDE, tự hoàn thành, refactor và thông báo lỗi theo miền không?
-8. Ai sẽ xây dựng và bảo trì parser, type checker hoặc API DSL?
-9. DSL có cần chạy trên nhiều nền tảng hoặc phiên bản không?
-10. Chi phí duy trì hệ kiểu có tương xứng với lợi ích giảm lỗi không?
+1. Who will write and maintain the DSL: programmers or domain experts?
+2. Does the host language have a type system expressive enough for the domain's concepts?
+3. Do users need custom syntax or syntax close to business language?
+4. Which errors must be caught before running and which depend on live data?
+5. Are schemas and metadata available at checking time?
+6. How strict does typing need to be?
+7. Are IDE support, autocompletion, refactoring, and domain error messages required?
+8. Who will build and maintain the parser, type checker, or DSL API?
+9. Does the DSL need to run across multiple platforms or versions?
+10. Is the cost of maintaining the type system justified by the error-reduction benefits?
 
-Có thể ghi lại quyết định bằng một bảng ngắn:
+The decision can be recorded in a short table:
 
-| Yếu tố | Lựa chọn hoặc yêu cầu |
+| Factor | Choice or Requirement |
 |---|---|
-| Người dùng chính | Lập trình viên / chuyên gia miền / cả hai |
-| Cách triển khai | Nội bộ / bên ngoài / kết hợp |
-| Mức kiểm tra | Tĩnh / động / tĩnh kết hợp runtime |
-| Kiểu miền | Nguyên thủy / kiểu riêng / kiểu tham số hóa |
-| Schema | Cố định / theo phiên bản / tải động |
-| Thời điểm xác thực | Khi biên dịch, khi lưu, khi triển khai, khi chạy |
-| Thông báo lỗi | Kỹ thuật / theo miền / kết hợp |
-| Tương thích | Chính sách phiên bản và di chuyển |
+| Primary users | Programmers / domain experts / both |
+| Implementation approach | Internal / external / hybrid |
+| Checking level | Static / dynamic / static combined with runtime |
+| Domain types | Primitives / dedicated types / parameterized types |
+| Schema | Fixed / versioned / dynamically loaded |
+| Validation timing | Compile time, save time, deploy time, runtime |
+| Error messages | Technical / domain-oriented / combined |
+| Compatibility | Versioning and migration policy |
 
-## 11. Những hiểu lầm thường gặp
+## 11. Common Misconceptions
 
-### “DSL nội bộ luôn an toàn kiểu vì dùng ngôn ngữ có kiểu tĩnh”
+### “Internal DSLs Are Always Type-Safe Because They Use a Statically Typed Language”
 
-Không chính xác. Nếu API dùng Any, Object, dynamic, ép kiểu không an toàn hoặc chỉ kiểm tra dữ liệu lúc chạy, nhiều lỗi vẫn có thể lọt qua compiler. An toàn kiểu phụ thuộc vào cách thiết kế API và các ranh giới dữ liệu.
+Incorrect. If the API uses `Any`, `Object`, `dynamic`, unsafe casts, or only checks data at runtime, many errors can still slip past the compiler. Type safety depends on API design and data boundaries.
 
-### “DSL bên ngoài không thể kiểm tra kiểu tĩnh”
+### “External DSLs Cannot Do Static Type Checking”
 
-Không chính xác. DSL bên ngoài có thể có grammar, AST, hệ kiểu và type checker riêng. Nhiều công cụ có thể từ chối biểu thức sai kiểu trước khi thực thi.
+Incorrect. External DSLs can have their own grammar, AST, type system, and type checker. Many tools can reject mistyped expressions before execution.
 
-### “Parser chấp nhận nghĩa là biểu thức hợp lệ”
+### “The Parser Accepting Means the Expression Is Valid”
 
-Không chính xác. Parser chủ yếu kiểm tra cấu trúc. Tên có tồn tại, kiểu có tương thích và quy tắc miền có hợp lệ hay không là các bước phân tích khác.
+Incorrect. The parser primarily checks structure. Whether names exist, types are compatible, and domain rules are valid belong to other analysis steps.
 
-### “Nếu compiler không báo lỗi thì nghiệp vụ chắc chắn đúng”
+### “If the Compiler Reports No Errors, Business Logic Is Guaranteed Correct”
 
-Không chính xác. Compiler kiểm tra những điều được mã hóa trong hệ kiểu và API. Nó không tự biết một đơn hàng có thực sự tồn tại, người dùng có quyền thao tác hay chính sách hiện tại có cho phép giao dịch hay không.
+Incorrect. The compiler checks what is encoded in the type system and API. It does not automatically know whether an order actually exists, whether the user has permission to act, or whether current policy permits the transaction.
 
-### “Kiểu càng phức tạp thì càng an toàn”
+### “More Complex Types Always Mean Safer”
 
-Không nhất thiết. Hệ kiểu quá phức tạp có thể khó học, khó bảo trì và tạo thông báo lỗi khó hiểu. Mục tiêu là mã hóa những khác biệt có ý nghĩa và ngăn các thao tác sai phổ biến, với chi phí hợp lý.
+Not necessarily. An overly complex type system can be hard to learn, hard to maintain, and produce confusing error messages. The goal is encoding meaningful distinctions and preventing common misuse at reasonable cost.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-### Bài 1: Phân biệt các lớp kiểm tra
+### Exercise 1: Distinguishing Checking Layers
 
-Một DSL có câu lệnh:
+A DSL has the statement:
 
 ~~~text
 set order.total = "one hundred"
 ~~~
 
-Hãy giải thích parser, type checker và validator nghiệp vụ sẽ kiểm tra những gì. Nêu trường hợp câu lệnh đúng cú pháp nhưng sai kiểu.
+Explain what the parser, type checker, and business validator will check. Identify why this statement can be syntactically valid yet mistyped.
 
-### Bài 2: Thiết kế kiểu miền
+### Exercise 2: Designing Domain Types
 
-Một hệ thống có CustomerId, OrderId và ProductId, nhưng hiện đều dùng chuỗi. Hãy đề xuất kiểu riêng cho ba khái niệm và mô tả một lỗi mà compiler có thể ngăn khi API yêu cầu đúng kiểu.
+A system has `CustomerId`, `OrderId`, and `ProductId`, yet currently all use strings. Propose dedicated types for the three concepts and describe one bug the compiler can prevent when APIs require exact types.
 
-### Bài 3: So sánh hai cách triển khai
+### Exercise 3: Comparing Two Implementations
 
-Hãy biểu diễn một điều kiện lọc đơn hàng theo hai cách:
+Express an order-filtering condition in two ways:
 
-- Một API DSL nhúng trong Kotlin, Java hoặc C#.
-- Một cú pháp DSL bên ngoài do bạn tự thiết kế.
+- An embedded DSL API in Kotlin, Java, or C#.
+- An external DSL syntax of your own design.
 
-Chỉ ra ở đâu diễn ra kiểm tra kiểu, ai chịu trách nhiệm triển khai checker và thông báo lỗi có thể khác nhau thế nào.
+Point out where type checking occurs, who is responsible for implementing the checker, and how error messages may differ.
 
-### Bài 4: Tìm giới hạn của kiểm tra tĩnh
+### Exercise 4: Finding Limits of Static Checking
 
-Một DSL chỉ cho phép hủy đơn hàng có trạng thái PENDING. Biểu thức được kiểm tra kiểu hợp lệ, nhưng khi chạy đơn hàng đã chuyển sang SHIPPED. Giải thích vì sao lỗi này không thể được loại bỏ chỉ bằng kiểm tra kiểu tĩnh và đề xuất bước xác thực cần thiết.
+A DSL only allows cancelling orders in the `PENDING` state. The expression passes type checking, yet at runtime the order has already transitioned to `SHIPPED`. Explain why this error cannot be eliminated by static type checking alone and propose the required validation step.
 
-### Bài 5: Lập chiến lược an toàn kiểu
+### Exercise 5: Planning a Type-Safety Strategy
 
-Một nhóm muốn cho chuyên viên nghiệp vụ viết quy tắc giá bằng tệp văn bản. Hãy đề xuất pipeline từ parser đến runtime, các kiểu miền cần có, cách kiểm tra giá trị phần trăm và cách báo lỗi. Nêu thêm cách quản lý phiên bản khi tên trường trong schema thay đổi.
+A team wants to let business specialists write pricing rules in text files. Propose a pipeline from parser to runtime, the domain types needed, how to check percentage values, and how to report errors. Also state how to manage versioning when field names in the schema change.
 
-## Kết luận
+## Conclusion
 
-An toàn kiểu là khả năng ngăn các thao tác không hợp lệ đối với kiểu dữ liệu. DSL nội bộ có thể tận dụng compiler và hệ kiểu của ngôn ngữ chủ, đặc biệt khi API dùng kiểu miền, generic và kiểu trạng thái một cách có chủ đích. DSL bên ngoài có thể xây dựng hệ kiểu và type checker riêng để kiểm tra AST, schema và quy tắc của miền trước khi thực thi. Cả hai cách đều cần xác thực dữ liệu đầu vào và điều kiện nghiệp vụ phụ thuộc runtime. Vì vậy, mức an toàn thực tế được quyết định bởi các quy tắc được đặc tả, cách triển khai checker, chất lượng thông báo lỗi và quy trình kiểm thử, chứ không chỉ bởi việc DSL là nội bộ hay bên ngoài.
+Type safety is the ability to prevent invalid operations on data types. Internal DSLs can leverage the host language's compiler and type system, especially when APIs purposefully use domain types, generics, and typestate. External DSLs can build custom type systems and type checkers to validate ASTs, schemas, and domain rules prior to execution. Both approaches still need validation of input data and runtime-dependent business conditions. Therefore, actual safety is determined by specified rules, checker implementation, error message quality, and testing processes—not merely by whether a DSL is internal or external.

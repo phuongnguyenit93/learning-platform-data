@@ -1,13 +1,13 @@
-# WAITAOF: điều kiện hỗ trợ và phạm vi xác nhận
+# WAITAOF: Prerequisites and Scope of Confirmation
 
-## 1. Bài toán: khi Redis trả OK, dữ liệu đã được lưu bền đến đâu?
+## 1. The Problem: When Redis Returns OK, How Durable Is the Data?
 
-Trong một hệ thống Java dùng Redis làm cache, bộ đếm, trạng thái phiên, Redis Streams hoặc nguồn dữ liệu khóa–giá trị, thao tác như **SET**, **HSET**, **INCR** và **XADD** thường hoàn thành rất nhanh. Một lệnh ghi được Redis primary trả thành công chỉ xác nhận rằng thao tác đã được xử lý theo ngữ nghĩa của lệnh. **Nó không mặc nhiên xác nhận dữ liệu đã được fsync xuống AOF của primary hoặc replica**.
+In a Java system using Redis as a cache, counter, session store, Redis Streams broker, or key-value store, operations like **SET**, **HSET**, **INCR**, and **XADD** usually finish very fast. A write command returning success from the Redis primary only confirms that the operation was processed according to command semantics. **It does not by default confirm that the data has been fsynced to the AOF of the primary or replicas.**
 
-Ví dụ, ứng dụng gửi:
+For example, the application sends:
 
 ~~~text
-Client Java                  Redis primary                 Redis replica
+Java Client                  Redis primary                 Redis replica
     |                           |                               |
     |----- SET order:42 paid -->|                               |
     |<---------- OK ------------|                               |
@@ -15,9 +15,9 @@ Client Java                  Redis primary                 Redis replica
     |                           |--- append/fsync AOF ...        |--- fsync ...
 ~~~
 
-Nếu primary mất nguồn ngay sau phản hồi OK, dữ liệu có thể chưa đến replica hoặc chưa được đồng bộ ra thiết bị lưu trữ. Tương tự, replica đã nhận lệnh không nhất thiết đã **fsync** lệnh đó xuống AOF của chính nó.
+If the primary loses power right after returning OK, the data may not have reached a replica yet or may not have been synced to storage. Likewise, a replica receiving the command has not necessarily **fsynced** that command to its own AOF.
 
-**WAITAOF** là lệnh Redis cho phép ứng dụng yêu cầu **chờ xác nhận AOF fsync** đối với những lệnh ghi trước đó trên **cùng connection**, từ Redis primary hiện tại và/hoặc một số replica. Lệnh giúp tăng mức độ an toàn dữ liệu thực tế nhưng **không phải giao thức đồng thuận**, không biến Redis thành hệ thống nhất quán mạnh và không tạo transaction bền vững với SQL hay dịch vụ thanh toán.
+**WAITAOF** is a Redis command allowing an application to request **waiting for AOF fsync confirmation** for prior write commands on **the same connection**, from the current Redis primary and/or a specified number of replicas. It increases practical data safety yet **is not a consensus protocol**, does not turn Redis into a strongly consistent system, and does not create durable cross-system transactions with SQL or payment services.
 
 ~~~mermaid
 sequenceDiagram
@@ -28,148 +28,148 @@ sequenceDiagram
     P-->>J: OK
     P->>R: Replicate write
     J->>P: WAITAOF 1 1 2000
-    Note over P: Chờ fsync local đạt offset cần thiết
-    Note over R: Chờ replica fsync offset cần thiết
-    R-->>P: Báo offset AOF đã fsync
-    P-->>J: [1,1] nếu cả hai đạt
+    Note over P: Wait for local fsync to reach required offset
+    Note over R: Wait for replica to fsync required offset
+    R-->>P: Report fsynced AOF offset
+    P-->>J: [1,1] if both meet target
 ~~~
 
-Trong bài này, **menuLevel1: Nhân bản** đặt WAITAOF vào mối quan hệ giữa **replication**, **AOF persistence**, **failover** và tính đúng đắn của ứng dụng Java.
+In this lesson, **menuLevel1: Replication** places `WAITAOF` in context with **replication**, **AOF persistence**, **failover**, and Java application correctness.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Nêu **phiên bản, cấu hình AOF, quyền lệnh và vai trò node** cần thiết để sử dụng WAITAOF.
-2. Đọc đúng cú pháp **WAITAOF numlocal numreplicas timeout** và phản hồi **hai số nguyên**.
-3. Giải thích vì sao **SET rồi WAITAOF phải nằm trên cùng Redis connection**.
-4. Phân biệt **WAIT xác nhận replication** với **WAITAOF xác nhận AOF fsync**.
-5. Đánh giá **timeout, thiếu replica, MULTI/EXEC, Lua, Cluster và failover** mà không hứa quá mức.
-6. Triển khai mẫu với **redis-cli** và **Java Jedis**, kiểm tra phản hồi theo ngưỡng đã yêu cầu.
-7. Thiết kế telemetry, retry/idempotency và phương án phục hồi phù hợp với RPO/RTO.
+1. State the **Redis version, AOF configuration, command permissions, and node role** required to use `WAITAOF`.
+2. Read the exact syntax **WAITAOF numlocal numreplicas timeout** and its **two-integer** reply.
+3. Explain why **SET and WAITAOF must share the exact same Redis connection**.
+4. Distinguish **WAIT confirming replication** from **WAITAOF confirming AOF fsync**.
+5. Evaluate **timeouts, missing replicas, MULTI/EXEC, Lua, Cluster, and failover** without overpromising.
+6. Implement examples with **redis-cli** and **Java Jedis**, checking replies against required thresholds.
+7. Design telemetry, retry/idempotency, and recovery plans aligned with RPO/RTO.
 
-## 2. Điều kiện tiên quyết và tính khả dụng
+## 2. Prerequisites and Availability
 
-### 2.1. Redis phải hỗ trợ lệnh WAITAOF
+### 2.1. Redis Must Support the WAITAOF Command
 
-**WAITAOF được Redis Open Source giới thiệu từ phiên bản 7.2.0.** Một server Redis cũ hơn có thể trả lỗi unknown command. Client Redis CLI mới không làm cho server cũ tự hỗ trợ lệnh.
+**WAITAOF was introduced in Redis Open Source 7.2.0.** An older Redis server will return an unknown command error. A newer `redis-cli` client does not make an older server support the command.
 
-Kiểm tra trên đúng endpoint mà ứng dụng sử dụng:
+Verify on the exact endpoint your application uses:
 
 ~~~bash
 redis-cli -p 6379 INFO server
 redis-cli -p 6379 COMMAND INFO WAITAOF
 ~~~
 
-Kết quả **COMMAND INFO** giúp xác định server có biết lệnh, nhưng không chứng minh AOF của primary/replica đã bật hoặc topology đã đủ replica. Các môi trường managed/proxy có thể áp dụng quyền, route và hỗ trợ lệnh khác nhau; cần kiểm tra trực tiếp dịch vụ/phiên bản được triển khai.
+`COMMAND INFO` verifies whether the server knows the command, yet does not prove AOF is enabled on primary/replicas or that the topology has enough replicas. Managed/proxy environments may apply different permissions, routing, and command support; check your actual deployed service/version directly.
 
-### 2.2. WAITAOF phải được gọi trên primary
+### 2.2. WAITAOF Must Be Called on the Primary
 
-Theo ngữ nghĩa Redis, **WAITAOF không được dùng trên replica instance**. Replica có nhiệm vụ nhận và xác nhận AOF fsync với primary; ứng dụng chờ thông qua primary cho luồng ghi tương ứng.
+Per Redis semantics, **WAITAOF cannot be used on a replica instance**. Replicas are responsible for receiving and confirming AOF fsyncs to the primary; applications wait through the primary for the corresponding write stream.
 
 ~~~bash
 redis-cli -p 6379 INFO replication
 ~~~
 
-Trong kết quả, kiểm tra **role:master** (tức primary ở cách gọi hiện đại) và các thông tin replica liên quan. Nếu client chỉ kết nối tới một replica read-only, không cố gọi WAITAOF ở replica rồi coi đó là xác nhận đối với một ghi thực hiện trên primary khác.
+In the output, check for **role:master** (i.e., primary in modern terminology) and associated replica info. If a client connects only to a read-only replica, never try calling `WAITAOF` on the replica expecting confirmation for a write executed on another primary.
 
-Trong Redis Cluster, cần kết nối/route tới **primary sở hữu hash slot của key đang ghi**. Các kết nối qua proxy hoặc service endpoint phải duy trì được ngữ nghĩa **cùng connection và cùng ngữ cảnh lệnh ghi** mà WAITAOF yêu cầu.
+In Redis Cluster, connect/route to the **primary owning the hash slot of the written key**. Connections via proxies or service endpoints must preserve the **same connection and write-command context** required by `WAITAOF`.
 
-### 2.3. Local acknowledgment yêu cầu AOF local đang bật
+### 2.3. Local Acknowledgement Requires Local AOF Enabled
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ~~~conf
 appendonly yes
 appendfsync everysec
 ~~~
 
-Nếu muốn yêu cầu **numlocal=1**, Redis primary phải bật **AOF**. Nếu local AOF bị tắt, **WAITAOF 1 ...** không hợp lệ và có thể trả lỗi. Bật RDB snapshot (**save**) không thay thế AOF khi mục tiêu là xác nhận local fsync bằng WAITAOF.
+If you want to request **numlocal=1**, the Redis primary must have **AOF** enabled. If local AOF is disabled, **WAITAOF 1 ...** is invalid and may return an error. Enabling RDB snapshots (**save**) does not substitute for AOF when confirming local fsync via `WAITAOF`.
 
-Một số biến thể hợp lệ về mục tiêu xác nhận:
+Valid confirmation target combinations:
 
-| Mục tiêu | Tham số minh họa | Điều kiện cần |
+| Target | Illustrative Arguments | Prerequisite |
 | --- | --- | --- |
-| Chỉ chờ AOF local | **WAITAOF 1 0 2000** | Primary bật AOF |
-| Chỉ chờ AOF của một replica | **WAITAOF 0 1 2000** | Có replica nhận ghi và fsync AOF |
-| Chờ local và một replica | **WAITAOF 1 1 2000** | Primary và ít nhất một replica có AOF hoạt động |
-| Chờ local và hai replica | **WAITAOF 1 2 3000** | Primary và ít nhất hai replica có khả năng xác nhận |
+| Wait only for local AOF | **WAITAOF 1 0 2000** | Primary has AOF enabled |
+| Wait only for one replica's AOF | **WAITAOF 0 1 2000** | A replica receives writes and fsyncs AOF |
+| Wait for local and one replica | **WAITAOF 1 1 2000** | Primary and at least one replica have active AOF |
+| Wait for local and two replicas | **WAITAOF 1 2 3000** | Primary and at least two replicas can confirm |
 
-Việc yêu cầu **numlocal=0** chỉ **bỏ điều kiện bắt buộc fsync local**, không có nghĩa Redis chủ động ngăn local fsync hoặc phản hồi local luôn bằng 0. Nếu AOF local đã fsync, kết quả trả về vẫn có thể ghi nhận số xác nhận local tương ứng.
+Specifying **numlocal=0** merely **omits the mandatory local fsync condition**; it does not make Redis prevent local fsync or force the local return count to 0. If local AOF has fsynced, the returned result may still report the local confirmation count.
 
-### 2.4. Replica phải có AOF để cung cấp fsync acknowledgment
+### 2.4. Replicas Must Have AOF to Provide Fsync Acknowledgements
 
-Replica có thể nhận và áp dụng replication stream trong RAM nhưng **không bật appendonly**. Khi đó, replica ấy không thể được xem là một bản sao đã **fsync AOF** đáp ứng mục tiêu WAITAOF.
+A replica can receive and apply the replication stream in RAM **without `appendonly` enabled**. In that case, the replica cannot count as having **fsynced AOF** toward `WAITAOF`'s target.
 
-Nên xác minh trên **từng node dự kiến dùng để xác nhận**:
+Verify on **every node expected to contribute confirmations**:
 
 ~~~bash
-# Trên primary:
+# On primary:
 redis-cli -p 6379 CONFIG GET appendonly
 redis-cli -p 6379 INFO replication
 redis-cli -p 6379 INFO persistence
 
-# Trên replica (đúng endpoint replica, nếu có quyền):
+# On replica (exact replica endpoint, if authorized):
 redis-cli -p 6380 CONFIG GET appendonly
 redis-cli -p 6380 INFO replication
 redis-cli -p 6380 INFO persistence
 ~~~
 
-Port **6380** chỉ là ví dụ cho replica lab. Không được suy ra replica bật AOF chỉ vì primary bật AOF; cấu hình và trạng thái I/O của mỗi node có thể khác.
+Port **6380** is only a lab replica example. Never infer that a replica has AOF enabled merely because the primary does; each node's configuration and I/O state can differ.
 
-### 2.5. ACL và môi trường triển khai
+### 2.5. ACLs and Deployment Environments
 
-Theo tài liệu Redis, WAITAOF thuộc các nhóm ACL gồm **@slow, @blocking, @connection**. Hệ thống áp dụng quyền tối thiểu có thể cần cho phép đúng lệnh **+waitaof** theo cơ chế ACL tương ứng, thay vì cấp toàn bộ quyền quản trị.
+Per Redis documentation, `WAITAOF` belongs to ACL categories including **@slow, @blocking, @connection**. Systems enforcing least privilege may need to explicitly permit **+waitaof** under ACL rules rather than granting full administrative rights.
 
-Cần kiểm tra:
+Check:
 
-- Server thực sự hỗ trợ Redis **7.2+** hoặc dịch vụ tương thích.
-- Kết nối có quyền **SET/HSET/XADD** cần thiết và **WAITAOF**.
-- AOF ở những node được yêu cầu hoạt động, không bị lỗi ghi/fsync.
-- Topology có đủ replica **online và theo kịp luồng ghi**.
-- **Timeout phía client** đủ dài so với timeout mong đợi của lệnh chặn.
+- Server genuinely supports Redis **7.2+** or compatible service.
+- Connection has permissions for required **SET/HSET/XADD** and **WAITAOF**.
+- AOF on required nodes is active with no write/fsync errors.
+- Topology has enough replicas **online and caught up with the write stream**.
+- **Client-side timeout** is longer than the blocking command's expected timeout.
 
-Nếu thiếu một trong các điều kiện, **không được coi phản hồi WAITAOF thấp hơn ngưỡng như một lần ghi chắc chắn chưa xảy ra**.
+If any prerequisite is missing, **never treat a below-target `WAITAOF` reply as proof that the write never occurred**.
 
-## 3. Cú pháp WAITAOF và cách đọc kết quả
+## 3. WAITAOF Syntax and Reading the Result
 
-### 3.1. Cú pháp chính thức
+### 3.1. Official Syntax
 
 ~~~text
 WAITAOF numlocal numreplicas timeout
 ~~~
 
-| Đối số | Giá trị | Ý nghĩa |
+| Argument | Value | Meaning |
 | --- | --- | --- |
-| **numlocal** | **0 hoặc 1** | Yêu cầu local primary đã fsync AOF hay không |
-| **numreplicas** | Số nguyên không âm | Số replica tối thiểu phải xác nhận AOF fsync |
-| **timeout** | Số nguyên không âm, **mili giây** | Thời gian chờ tối đa; **0 là chờ vô hạn** |
+| **numlocal** | **0 or 1** | Whether local primary must fsync AOF |
+| **numreplicas** | Non-negative integer | Minimum replicas required to confirm AOF fsync |
+| **timeout** | Non-negative integer, **milliseconds** | Maximum wait time; **0 means wait indefinitely** |
 
-Ví dụ:
+Example:
 
 ~~~text
 WAITAOF 1 1 2000
 ~~~
 
-Yêu cầu: đợi **local primary** và **ít nhất một replica** đã fsync toàn bộ những lệnh ghi trước đó trên **connection hiện tại**, hoặc trả lời khi hết **2.000 ms**.
+Meaning: wait for **local primary** and **at least one replica** to fsync all preceding write commands on the **current connection**, or reply after **2,000 ms**.
 
-Không nhầm timeout **2000** là 2000 giây hoặc 2 phút. Trong các lệnh Redis khác như **BLPOP**, timeout có thể theo đơn vị giây; **WAITAOF dùng mili giây**.
+Do not mistake timeout **2000** for 2,000 seconds or 2 minutes. In other Redis commands like **BLPOP**, timeouts may be in seconds; **WAITAOF uses milliseconds**.
 
-### 3.2. Phản hồi luôn chứa hai số nguyên
+### 3.2. Reply Always Contains Two Integers
 
-WAITAOF trả một **array gồm hai integer** (trong RESP2 và RESP3):
+`WAITAOF` returns a **two-integer array** (in RESP2 and RESP3):
 
 ~~~text
 1) (integer) <localCount>
 2) (integer) <replicaCount>
 ~~~
 
-Trong đó:
+Where:
 
-- **localCount**: 0 hoặc 1, thể hiện primary local đã fsync các ghi thuộc phạm vi connection tới AOF hay chưa.
-- **replicaCount**: số replica đã xác nhận fsync AOF tới offset phù hợp.
+- **localCount**: 0 or 1, indicating whether the local primary has fsynced the connection-scoped writes to AOF.
+- **replicaCount**: number of replicas that confirmed AOF fsync up to the matching offset.
 
-Điều kiện ứng dụng được phép công bố “đã đạt mức xác nhận yêu cầu”:
+Condition under which the app may declare "requested confirmation level achieved":
 
 \[
 \text{localCount} \geq \text{numlocal}
@@ -177,87 +177,87 @@ Trong đó:
 \text{replicaCount} \geq \text{numreplicas}
 \]
 
-Ví dụ yêu cầu **WAITAOF 1 2 1500**:
+Example requesting **WAITAOF 1 2 1500**:
 
-| Phản hồi | Đạt mục tiêu? | Diễn giải |
+| Reply | Target Met? | Interpretation |
 | --- | --- | --- |
-| **[1,2]** | **Có** | Local và ít nhất hai replica đã báo fsync |
-| **[1,3]** | **Có** | Có nhiều replica xác nhận hơn mức yêu cầu |
-| **[1,1]** | **Không** | Local đạt, chỉ một replica xác nhận |
-| **[0,2]** | **Không** | Hai replica đạt, local chưa đạt |
-| **[0,0]** | **Không** | Chưa có các xác nhận cần thiết tại thời điểm phản hồi |
+| **[1,2]** | **Yes** | Local and at least two replicas reported fsync |
+| **[1,3]** | **Yes** | More replicas confirmed than requested |
+| **[1,1]** | **No** | Local achieved, only one replica confirmed |
+| **[0,2]** | **No** | Two replicas achieved, local not yet achieved |
+| **[0,0]** | **No** | Neither required confirmation achieved at reply time |
 
-**WAITAOF không trả boolean SUCCESS/FAILED để thay ứng dụng đánh giá ngưỡng.** Ngay cả khi timeout, nó vẫn trả những số đếm xác nhận hiện có; timeout không làm dữ liệu đã ghi bị rollback.
+**`WAITAOF` does not return a `SUCCESS`/`FAILED` boolean to evaluate thresholds for the application.** Even on timeout, it returns whatever confirmation counts exist at that moment; timeout never rolls back written data.
 
-### 3.3. Một số trường hợp thử nhanh
+### 3.3. Quick Trial Cases
 
 ~~~text
 SET lab:wa:example "v1"
 WAITAOF 1 0 2000
-=> thường [1,0] nếu AOF local hoạt động đúng
+=> usually [1,0] if local AOF works properly
 
 WAITAOF 1 1 2000
-=> [1,1] nếu có replica AOF xác nhận kịp
-=> [1,0] cũng có thể xảy ra khi không có replica đủ điều kiện
+=> [1,1] if a replica confirms AOF in time
+=> [1,0] can also occur when no eligible replica confirms
 ~~~
 
-**Hai lệnh SET và WAITAOF phải chạy trên cùng connection.** Đây là các dòng minh họa trong một phiên **redis-cli tương tác duy nhất**, không phải hai lời gọi redis-cli độc lập được khởi tạo nối tiếp từ shell.
+**Both `SET` and `WAITAOF` must run on the exact same connection.** These lines illustrate a **single interactive `redis-cli` session**, not two independent `redis-cli` shell invocations executed sequentially.
 
-### 3.4. Hết timeout không có nghĩa thao tác ghi thất bại
+### 3.4. Timeout Does Not Mean the Write Operation Failed
 
 ~~~text
 T0: SET lab:wa:order:42 paid -> OK
 T1: WAITAOF 1 1 500
-T2: primary đã fsync nhưng replica chưa kịp
-T3: 500 ms hết hạn -> [1,0]
-T4: replica có thể fsync sau đó
+T2: primary fsynced but replica hasn't yet
+T3: 500 ms expires -> [1,0]
+T4: replica may fsync afterward
 ~~~
 
-Tại T3, ứng dụng chỉ biết mục tiêu **local + 1 replica chưa được xác nhận đủ trong thời gian chờ**. Nó không biết rằng SET đã bị đảo ngược (vì Redis không rollback SET như vậy), cũng không thể suy ra replica **vĩnh viễn** sẽ không nhận dữ liệu.
+At T3, the application knows only that the **local + 1 replica target was not confirmed within the wait window**. It does not know that `SET` was undone (Redis does not roll back `SET` like that), nor can it conclude the replica will **never** receive the data.
 
-Thiết kế API nên có trạng thái riêng như **ACK_LEVEL_NOT_MET** hoặc **UNCERTAIN_DURABILITY**, rồi kiểm tra lại bằng cơ chế thích hợp thay vì lặp ghi không idempotent.
+API design should include a dedicated state such as **ACK_LEVEL_NOT_MET** or **UNCERTAIN_DURABILITY**, then verify/reconcile appropriately instead of repeating non-idempotent writes.
 
-### 3.5. Timeout bằng 0 có nghĩa chờ vô hạn
+### 3.5. Timeout 0 Means Wait Indefinitely
 
 ~~~text
 WAITAOF 1 1 0
 ~~~
 
-Nếu replica cần thiết không thể cung cấp AOF fsync, request có thể **chờ vô hạn** theo ngữ nghĩa Redis, trừ khi client disconnect hoặc điều kiện khác chấm dứt. Trong API Java/HTTP production, thường nên đặt **timeout hữu hạn** và chính sách cancellation rõ ràng.
+If required replicas cannot supply AOF fsync, the request can **wait indefinitely** per Redis semantics unless the client disconnects or another condition terminates it. In production Java/HTTP APIs, always use a **finite timeout** and clear cancellation policy.
 
-Đặc biệt, dùng timeout Redis 2 giây trong khi client command timeout chỉ 500 ms có thể khiến **client timeout trước khi Redis trả kết quả**, làm tăng số tình huống chưa biết mức xác nhận thực tế.
+In particular, setting Redis timeout to 2 seconds while client command timeout is only 500 ms causes the **client to time out before Redis replies**, increasing ambiguous outcomes.
 
-## 4. Phạm vi xác nhận theo connection và replication offset
+## 4. Per-Connection Confirmation Scope and Replication Offset
 
-### 4.1. Vì sao phải dùng cùng connection?
+### 4.1. Why Must You Use the Same Connection?
 
-Redis ghi nhớ một **replication offset liên quan những lệnh ghi gần nhất do mỗi client connection thực hiện**. Khi WAITAOF được gọi, Redis dùng mốc đó để xác định local và các replica nào đã fsync một offset bằng hoặc vượt mốc cần xác nhận.
+Redis remembers a **replication offset associated with the latest writes performed by each client connection**. When `WAITAOF` is invoked, Redis uses that marker to check whether local storage and which replicas have fsynced an offset greater than or equal to the required position.
 
 ~~~mermaid
 flowchart LR
     C["Connection A"] --> W["SET key=v1"]
-    W --> O["Redis ghi nhận offset ghi của A"]
-    O --> B["WAITAOF trên A"]
-    B --> P["Kiểm tra offset local đã fsync"]
-    B --> R["Kiểm tra offset replica đã fsync"]
+    W --> O["Redis records write offset for A"]
+    O --> B["WAITAOF on A"]
+    B --> P["Check local fsynced offset"]
+    B --> R["Check replica fsynced offsets"]
     P --> D["[localCount, replicaCount]"]
     R --> D
 ~~~
 
-Điểm quan trọng là **WAITAOF không kiểm tra một key bất kỳ theo tên, không đọc lại giá trị key và không kiểm tra mọi thao tác ghi của tất cả client trong hệ thống**. Nó xác nhận những lệnh ghi **thuộc ngữ cảnh connection gọi lệnh**, đến mốc mà Redis đã theo dõi.
+Crucially, **`WAITAOF` does not inspect any key by name, re-read key values, or wait on writes from all other clients in the system**. It confirms writes **belonging to the calling connection's context**, up to the offset Redis tracked for it.
 
-### 4.2. Mẫu đúng và sai
+### 4.2. Right vs. Wrong Patterns
 
-Mẫu **đúng** trong cùng một kết nối:
+**Right** pattern on a single connection:
 
 ~~~text
 Connection A:
     SET lab:wa:order:42 paid
     WAITAOF 1 1 2000
-    -> kiểm tra [local, replicas]
+    -> check [local, replicas]
 ~~~
 
-Mẫu **sai**:
+**Wrong** pattern:
 
 ~~~text
 Connection A:
@@ -267,19 +267,19 @@ Connection B:
     WAITAOF 1 1 2000
 ~~~
 
-Connection B không mang cùng mốc ghi của A. Dù B trả một số xác nhận nào đó, kết quả **không phải bằng chứng được thiết kế để xác nhận chính lệnh SET trên A**.
+Connection B does not carry A's write marker. Even if B returns non-zero counts, the result **is not designed to confirm the `SET` issued on A**.
 
-Tương tự, hai lần chạy sau từ shell **không giữ cùng kết nối**:
+Similarly, two separate shell runs **do not share the same connection**:
 
 ~~~bash
-# CỐ Ý MINH HỌA CÁCH SAI: hai process redis-cli khác nhau.
+# INTENTIONALLY SHOWING WRONG WAY: two different redis-cli processes.
 redis-cli -p 6379 SET lab:wa:order:42 paid
 redis-cli -p 6379 WAITAOF 1 1 2000
 ~~~
 
-Hãy dùng một phiên **redis-cli tương tác** hoặc một **client Java giữ connection chuyên dụng** cho cả thao tác ghi và WAITAOF.
+Use an **interactive `redis-cli` session** or a **Java client pinning a dedicated connection** for both the write and `WAITAOF`.
 
-### 4.3. Nhiều lệnh ghi liên tiếp trên cùng connection
+### 4.3. Multiple Consecutive Writes on the Same Connection
 
 ~~~text
 Connection A:
@@ -289,24 +289,24 @@ Connection A:
     WAITAOF 1 1 2500
 ~~~
 
-Nếu những lệnh ghi hợp lệ đã thực hiện trên cùng primary, WAITAOF nhằm chờ các xác nhận AOF fsync đến mốc chứa **toàn bộ các lệnh ghi trước đó của connection A**, không cần gọi WAITAOF sau từng lệnh.
+If those valid writes executed on the same primary, `WAITAOF` waits for AOF fsync confirmations up to the offset covering **all preceding writes on connection A**, without needing to call `WAITAOF` after each command.
 
-Nhưng **ba lệnh trên không trở thành transaction nguyên tử** chỉ vì chúng được gửi trước một WAITAOF. Giữa các lệnh có thể có cập nhật từ client khác, và nếu một lệnh lỗi runtime thì những ghi khác vẫn có thể thành công.
+However, **those three commands do not become an atomic transaction** merely by preceding one `WAITAOF`. Updates from other clients can interleave between them, and if one command fails at runtime, the others may still succeed.
 
-Khi ba bước phải giữ cùng một bất biến nghiệp vụ, cân nhắc **lệnh nguyên tử, MULTI/EXEC hoặc Lua/Function** trước, rồi gọi WAITAOF sau khi thao tác hợp lệ hoàn tất.
+When three steps must preserve a business invariant together, consider an **atomic command, `MULTI`/`EXEC`, or Lua/Function** first, then call `WAITAOF` after the valid operation completes.
 
-### 4.4. Chia connection trong Java có thể làm mất ranh giới xác nhận
+### 4.4. Splitting Connections in Java Breaks the Confirmation Boundary
 
-Một số Java client/pool có thể cấp connection khác nhau cho hai lời gọi API. Ví dụ:
+Some Java clients/pools can assign different connections across two API calls. Example:
 
 ~~~text
 repository.saveOrder()  -> borrow connection #12 -> HSET -> release
 durability.waitForAof() -> borrow connection #03 -> WAITAOF
 ~~~
 
-Dù hai thao tác dùng cùng Redis hostname, chúng **không** thuộc cùng connection. Không thiết kế một helper WAITAOF không nhận ngữ cảnh connection rồi giả định nó có thể xác nhận mọi lệnh trước đó do các service khác phát ra.
+Even if both operations hit the same Redis hostname, they **do not** share the same connection. Never design a `WAITAOF` helper without connection context assuming it confirms writes made elsewhere by other services.
 
-Nên thực thi:
+Instead, structure it as:
 
 ~~~text
 borrow dedicated connection
@@ -316,242 +316,242 @@ borrow dedicated connection
 release connection
 ~~~
 
-Nếu dùng transaction, giữ độc quyền connection từ **MULTI đến EXEC rồi WAITAOF**. Với Redis Cluster, còn cần đúng connection/router của **primary slot tương ứng**.
+When using transactions, hold the connection exclusively from **`MULTI` through `EXEC` and `WAITAOF`**. With Redis Cluster, also use the exact connection/router for **that slot's primary**.
 
-### 4.5. WAITAOF không tự xác nhận thao tác đã thực sự thành công
+### 4.5. WAITAOF Does Not Confirm the Write Operation Actually Succeeded
 
-Nếu client gửi một lệnh **HSET sai kiểu** và Redis trả WRONGTYPE, sau đó gọi WAITAOF, phản hồi fsync không biến lệnh lỗi thành một thay đổi thành công. Ứng dụng phải kiểm tra:
+If a client sends a **mismatched-type `HSET`** and Redis returns `WRONGTYPE`, and then calls `WAITAOF`, the fsync reply does not turn the failed command into a valid change. The application must verify:
 
-1. **Lệnh ghi** có phản hồi hợp lệ và đạt điều kiện nghiệp vụ?
-2. **WAITAOF** có đạt ngưỡng local/replica đã yêu cầu?
-3. Có cần kiểm tra thêm **dữ liệu/commit ở hệ ngoài Redis**?
+1. Did the **write command** return a valid reply meeting business rules?
+2. Did **`WAITAOF`** meet the requested local/replica counts?
+3. Do **external data/commits outside Redis** also need checking?
 
-Phải thỏa cả ba nhóm điều kiện tương ứng với hợp đồng nghiệp vụ. Một WAITAOF [1,1] không thể thay cho việc kiểm tra nội dung mà application vừa cố ghi.
+All three checks must align with the business contract. A `WAITAOF` `[1,1]` reply cannot substitute for validating the write itself.
 
-## 5. WAIT và WAITAOF khác nhau ở điểm nào?
+## 5. How Do WAIT and WAITAOF Differ?
 
-### 5.1. WAIT chờ replica nhận dữ liệu, WAITAOF chờ AOF fsync
+### 5.1. WAIT Waits for Replica Receipt; WAITAOF Waits for AOF fsync
 
-Redis có lệnh **WAIT** từ các phiên bản cũ:
+Redis has offered **WAIT** since earlier versions:
 
 ~~~text
 WAIT numreplicas timeout
 ~~~
 
-**WAIT** chờ số replica xác nhận đã nhận/áp dụng replication stream đến offset ghi liên quan connection. Nó không yêu cầu replica đã **fsync AOF** tới đĩa.
+**WAIT** waits for a number of replicas to confirm they received/applied the replication stream up to the connection's write offset. It does not require replicas to have **fsynced AOF** to disk.
 
-**WAITAOF** chờ local và/hoặc replica xác nhận **AOF fsync** đến offset tương ứng:
+**WAITAOF** waits for local and/or replicas to confirm **AOF fsync** up to the corresponding offset:
 
 ~~~text
 WAITAOF numlocal numreplicas timeout
 ~~~
 
-| Tiêu chí | **WAIT** | **WAITAOF** |
+| Criterion | **WAIT** | **WAITAOF** |
 | --- | --- | --- |
-| Phiên bản Redis Open Source | Từ **3.0.0** | Từ **7.2.0** |
-| Mục tiêu chính | Tăng xác nhận bản ghi đã được **replica nhận** | Tăng xác nhận bản ghi đã được **AOF fsync** |
-| Tham số local | Không có | **numlocal 0/1** |
-| Tham số replica | Số replica cần ACK replication | Số replica cần ACK AOF fsync |
-| Cần AOF? | **Không** để chờ replication receipt | **Có** trên các node cần xác nhận fsync |
-| Kết quả | Một số nguyên: replica count | Hai số nguyên: **[local, replica]** |
-| Timeout 0 | Chờ vô hạn | Chờ vô hạn |
-| Gắn với connection? | Có | Có |
-| Biến Redis thành strongly consistent? | **Không** | **Không** |
+| Redis Open Source version | Since **3.0.0** | Since **7.2.0** |
+| Primary goal | Increase confidence writes were **received by replicas** | Increase confidence writes were **AOF fsynced** |
+| Local parameter | None | **numlocal 0/1** |
+| Replica parameter | Number of replicas to ACK replication | Number of replicas to ACK AOF fsync |
+| Requires AOF? | **No** for replication receipt wait | **Yes** on nodes needing fsync confirmation |
+| Return value | Single integer: replica count | Two integers: **[local, replica]** |
+| Timeout 0 | Wait indefinitely | Wait indefinitely |
+| Scoped to connection? | Yes | Yes |
+| Makes Redis strongly consistent? | **No** | **No** |
 
-### 5.2. Một replica ACK cho WAIT vẫn có thể mất dữ liệu
+### 5.2. A Replica ACK for WAIT Can Still Lose Data
 
-Ví dụ:
+Example:
 
 ~~~text
 Primary SET event:1 accepted
-Replica nhận và áp dụng trong RAM
+Replica receives and applies in RAM
 WAIT 1 1000 -> 1
-Replica chưa fsync AOF
-Mất điện đồng thời -> không chắc AOF replica còn bản ghi
+Replica has not fsynced AOF yet
+Simultaneous power loss -> no guarantee replica AOF holds the record
 ~~~
 
-Với WAITAOF, nếu replica được yêu cầu có AOF và xác nhận fsync, kết quả cho biết **mức lưu bền bổ sung** mà WAIT không xác nhận. Tất nhiên, nếu toàn bộ hạ tầng lưu trữ hỏng hoặc failover chọn replica chưa có dữ liệu, vẫn có thể mất cập nhật.
+With `WAITAOF`, if required replicas have AOF enabled and confirm fsync, the result indicates **additional persistence durability** that `WAIT` does not verify. Of course, if all storage hardware fails or failover selects a replica lacking the data, updates can still be lost.
 
-### 5.3. Hai lệnh không thay thế nhau trong mọi cấu hình
+### 5.3. The Two Commands Are Not Interchangeable in Every Configuration
 
-Nếu Redis primary **không bật AOF**, bạn vẫn có thể dùng **WAIT** để đợi replica ACK replication; nhưng **WAITAOF numlocal=1** là không hợp lệ.
+If the Redis primary **has AOF disabled**, you can still use **WAIT** to wait for replica replication ACKs; however, **WAITAOF numlocal=1** is invalid.
 
-Nếu một replica có replication link ổn định nhưng AOF của replica bị tắt, WAIT có thể báo ACK; **WAITAOF không thể coi replica đó đã fsync AOF**.
+If a replica has a healthy replication link yet its own AOF is disabled, `WAIT` can count its ACK, whereas **WAITAOF cannot count that replica as having fsynced AOF**.
 
-Với Redis chỉ dùng **RDB snapshots**, WAITAOF không phải lệnh “chờ snapshot tiếp theo thành công”. Muốn kiểm tra RDB phải dùng cơ chế quan sát **BGSAVE/LASTSAVE/INFO persistence** phù hợp, không giả mạo xác nhận RDB bằng WAITAOF.
+For Redis running only **RDB snapshots**, `WAITAOF` is not a command to "wait for the next snapshot to succeed." Checking RDB requires inspecting **`BGSAVE`/`LASTSAVE`/`INFO persistence`** appropriately—never simulate RDB confirmation via `WAITAOF`.
 
-### 5.4. Có nên gọi WAIT rồi WAITAOF liên tiếp?
+### 5.4. Should You Call WAIT and Then WAITAOF Sequentially?
 
-Trong một số hệ thống, WAITAOF đã là yêu cầu mạnh hơn tại các node có AOF. Gọi cả hai lệnh có thể giúp đo **replication ACK** và **fsync ACK** riêng rẽ, nhưng cũng tăng thời gian chờ và độ phức tạp.
+In some setups, `WAITAOF` is already a stricter check across AOF-enabled nodes. Calling both can measure **replication ACK** and **fsync ACK** separately, though it adds wait time and complexity.
 
-Nên chọn dựa trên mục tiêu:
+Choose based on goal:
 
-- Cần biết dữ liệu đã đến một số replica: **WAIT**.
-- Cần biết local/replica đã fsync AOF: **WAITAOF**.
-- Cần cả metric trung gian lẫn cuối: có thể gọi cả hai theo chính sách, **giữ cùng connection** và đo latency.
+- Need to know data reached some replicas: **WAIT**.
+- Need to know local/replicas fsynced AOF: **WAITAOF**.
+- Need both intermediate and final metrics: call both per policy, **keeping the same connection**, and measure latency.
 
-Không suy ra nếu **WAIT trả 2** thì **WAITAOF replicaCount chắc chắn cũng là 2 ngay lúc đó**; replica có thể chưa fsync.
+Never deduce that if **`WAIT` returned 2**, **`WAITAOF` replicaCount is definitely 2 immediately**; replicas may not have fsynced yet.
 
-## 6. Fsync, appendfsync và thời gian chờ thực tế
+## 6. Fsync, appendfsync, and Realistic Wait Times
 
-### 6.1. BA chế độ appendfsync
+### 6.1. Three appendfsync Modes
 
-Redis AOF có các chính sách thường gặp:
+Redis AOF supports common policies:
 
 ~~~conf
 appendonly yes
 appendfsync always
 
-# Hoặc:
+# Or:
 # appendfsync everysec
 # appendfsync no
 ~~~
 
-| Chính sách | Hành vi cơ bản | Ảnh hưởng khi gọi WAITAOF |
+| Policy | Basic Behavior | Impact When Calling WAITAOF |
 | --- | --- | --- |
-| **always** | Redis yêu cầu đồng bộ AOF rất thường xuyên khi ghi | Có thể ACK fsync gần thời điểm ghi hơn, nhưng tăng chi phí latency/disk |
-| **everysec** | Redis chủ động fsync định kỳ, thường khoảng mỗi giây | WAITAOF có thể phải chờ chu kỳ fsync tiếp theo |
-| **no** | Không chủ động fsync theo mỗi ghi/giây như hai chính sách trên; nhường quyết định cho OS/cơ chế triển khai | Không nên kỳ vọng WAITAOF đạt ngưỡng với thời hạn ngắn; kiểm tra trên version/config thực |
+| **always** | Redis requests very frequent AOF sync on writes | May ACK fsync closer to write time, at higher latency/disk cost |
+| **everysec** | Redis proactively fsyncs periodically, roughly every second | `WAITAOF` may wait until the next fsync cycle |
+| **no** | Does not proactively fsync per write/second like the other two; leaves flushing to OS/implementation | Do not expect `WAITAOF` to meet targets under tight timeouts; test on actual version/config |
 
-**WAITAOF không tự đổi appendfsync thành always** và không được xem như phép màu để ép mọi hệ thống đĩa ngay lập tức hoàn thành. Khi chính sách fsync chậm hoặc storage nghẽn, lệnh có thể chờ đến timeout.
+**`WAITAOF` does not automatically switch `appendfsync` to `always`** and is not magic forcing slow disks to finish instantaneously. When fsync policy is slow or storage is saturated, the command can wait until timeout.
 
-### 6.2. Ví dụ chọn timeout thực tế
+### 6.2. Realistic Timeout Selection Example
 
-Một ứng dụng muốn chờ local và một replica có AOF:
+An app wants to wait for local plus one AOF-enabled replica:
 
 ~~~text
 Redis appendfsync:  everysec
 WAITAOF:           1 1 2500
-Client timeout:    lớn hơn tổng thời gian vận hành dự kiến
-HTTP deadline:     phù hợp với ngân sách p99 của endpoint
+Client timeout:    greater than total expected operation time
+HTTP deadline:     aligned with endpoint p99 budget
 ~~~
 
-**2.500 ms chỉ là thông số minh họa**, không phải giá trị mặc định được khuyến nghị. Nếu disk p99 fsync vượt 2.500 ms hoặc replica lag, ngưỡng thường xuyên không đạt. Nếu đặt deadline 20 giây cho mọi request checkout chỉ để đợi AOF, trải nghiệm có thể tệ và giảm số kết nối sẵn sàng.
+**2,500 ms is purely illustrative**, not a recommended universal default. If disk p99 fsync exceeds 2,500 ms or replicas lag, targets will frequently be missed. Setting a 20-second deadline on every checkout request just to wait on AOF can degrade UX and exhaust connection pools.
 
-Hãy benchmark theo **số replica, throughput ghi, kích thước payload, fsync mode, network RTT, topology và loại ổ đĩa**. Có thể cấp mức xác nhận khác nhau cho cache không quan trọng và trạng thái nghiệp vụ cần bền.
+Benchmark across **replica count, write throughput, payload size, fsync mode, network RTT, topology, and disk type**. You can apply different confirmation levels for non-critical caches versus critical business state.
 
-### 6.3. WAITAOF chặn client đang gọi, không chặn toàn Redis như BGSAVE đồng bộ
+### 6.3. WAITAOF Blocks the Calling Client, Not All of Redis Like Sync BGSAVE
 
-WAITAOF là một **blocking command** theo nghĩa connection đang gọi có thể phải đợi đủ xác nhận. Redis vẫn phục vụ request từ các connection khác theo cơ chế bình thường; lệnh chờ không phải một mutex khóa toàn bộ dataset.
+`WAITAOF` is a **blocking command** in the sense that the calling connection may wait until confirmations arrive. Redis keeps serving requests from other connections normally; waiting does not acquire a global dataset mutex.
 
-Nhưng nếu quá nhiều request đồng thời gọi WAITAOF:
+However, if too many concurrent requests call `WAITAOF`:
 
-- Số connection đang chờ tăng, chiếm slot trong connection pool.
-- Độ trễ end-to-end có thể tăng.
-- Khi replica chậm, nhiều request cùng đợi đến timeout.
-- Ứng dụng Java có thể bị thread starvation nếu dùng client đồng bộ và pool quá nhỏ.
+- Waiting connections accumulate, consuming pool slots.
+- End-to-end latency rises.
+- When replicas slow down, many requests wait until timeout together.
+- Java apps can suffer thread starvation with synchronous clients and small pools.
 
-Không dùng **timeout=0** cho endpoint web không có cơ chế hủy và không chấp nhận chờ vô hạn.
+Never use **timeout=0** on web endpoints lacking cancellation and unable to tolerate indefinite waits.
 
-### 6.4. Fsync acknowledgment khác tính bền vững tuyệt đối của thiết bị
+### 6.4. Fsync Acknowledgement Differs from Absolute Hardware Immunity
 
-Fsync acknowledgment thể hiện Redis/hệ điều hành xác nhận đã đồng bộ đến offset tương ứng theo giao thức. Nó **không** thể loại trừ mọi tình huống lỗi như firmware/controller nói sai, mất cùng lúc nhiều thiết bị, corruption, filesystem hỏng, xóa nhầm hoặc failover chọn node không có offset đó.
+An fsync acknowledgement reflects Redis/the OS confirming synchronization up to that offset per protocol. It **cannot** rule out every failure mode such as lying disk controllers/firmware, simultaneous multi-drive failure, corruption, filesystem damage, accidental deletion, or failover electing a node lacking that offset.
 
-Vì thế WAITAOF cải thiện độ tin cậy trong các kịch bản được thiết kế nhưng **không phải bằng chứng RPO=0 cho mọi dạng sự cố**.
+Hence `WAITAOF` improves reliability in designed scenarios yet **is not proof of RPO=0 across every failure type**.
 
-### 6.5. Đừng quên chi phí của quá trình AOF rewrite
+### 6.5. Remember the Cost of AOF Rewrite
 
-**BGREWRITEAOF** có thể tạo base AOF mới và các phần incremental theo thiết kế Redis hiện đại. Trong lúc rewrite, vẫn có cập nhật mới và I/O, khiến độ trễ fsync, độ trễ replica và memory/disk pressure tăng.
+**BGREWRITEAOF** can produce a new base AOF and incremental files in modern Redis designs. During rewrites, concurrent updates and I/O continue, increasing fsync latency, replica lag, and memory/disk pressure.
 
-Theo dõi thêm **INFO persistence**, disk free và các metric fsync để phân biệt “không có replica” với “replica có nhưng chưa fsync vì disk đang quá tải”.
+Monitor **INFO persistence**, free disk space, and fsync metrics to distinguish "no replicas available" from "replica exists but hasn't fsynced due to overloaded disk."
 
-## 7. WAITAOF trong topology replication: xác nhận được gì và chưa được gì?
+## 7. WAITAOF in Replication Topology: What Is Confirmed and What Is Not?
 
-### 7.1. Replication bất đồng bộ là điểm xuất phát
+### 7.1. Asynchronous Replication Is the Starting Point
 
-Redis replication thông thường là **asynchronous**. Khi primary xử lý SET, nó không nhất thiết phải chờ mọi replica trước khi trả OK. Replica theo dõi luồng replication và báo tiến độ đã xử lý; với WAITAOF, Redis còn có tiến độ đã **fsync AOF**.
+Redis replication is normally **asynchronous**. When the primary processes `SET`, it does not inherently wait for every replica before returning OK. Replicas track the replication stream and report processed progress; with `WAITAOF`, Redis also tracks **AOF fsynced** progress.
 
 ~~~mermaid
 flowchart TB
-    C["Java: SET + WAITAOF 1 2 2000"] --> P["Primary / AOF local"]
+    C["Java: SET + WAITAOF 1 2 2000"] --> P["Primary / local AOF"]
     P --> R1["Replica A / AOF"]
     P --> R2["Replica B / AOF"]
     P --> R3["Replica C / AOF"]
-    R1 --> A["A xác nhận offset đã fsync"]
-    R2 --> B["B xác nhận offset đã fsync"]
-    R3 --> D["C có thể chậm/chưa xác nhận"]
-    A --> E["Primary đếm 2 replica đạt yêu cầu"]
+    R1 --> A["A confirms fsynced offset"]
+    R2 --> B["B confirms fsynced offset"]
+    R3 --> D["C may lag / not yet confirm"]
+    A --> E["Primary counts 2 replicas meeting target"]
     B --> E
-    E --> F["Trả [1,2] nếu local cũng đạt"]
+    E --> F["Returns [1,2] if local also meets target"]
 ~~~
 
-Yêu cầu **numreplicas=2** không đồng nghĩa phải chờ **mọi replica** nếu cụm có ba replica và đã có hai replica xác nhận. Đây là yêu cầu **số lượng**, không phải danh sách đích có tên cụ thể.
+Requesting **numreplicas=2** does not mean waiting for **every replica** if the cluster has three replicas and two already confirmed. It is a **count** requirement, not a named list of specific targets.
 
-### 7.2. Không xác nhận replica được chọn trong failover
+### 7.2. Does Not Pin Which Replica Is Promoted on Failover
 
-Giả sử primary P có ba replica A, B, C:
+Suppose primary P has three replicas A, B, and C:
 
 ~~~text
-P ghi event-42.
-A và B đã fsync AOF.
-C đang chậm, chưa nhận hoặc chưa fsync.
+P writes event-42.
+A and B fsync AOF.
+C lags behind, hasn't received or hasn't fsynced yet.
 WAITAOF 1 2 2000 -> [1,2].
 
-Sự cố sau đó làm P/A/B không khả dụng;
-chỉ C còn khả dụng và được cân nhắc promote.
+A subsequent failure makes P/A/B unavailable;
+only C remains available and is considered for promotion.
 ~~~
 
-Lệnh WAITAOF đã **đạt yêu cầu xác nhận** tại thời điểm nó trả lời. Tuy nhiên, nó **không ra lệnh cho cơ chế failover chỉ được promote một replica trong A/B**, và cũng không tạo cam kết đồng thuận về bản ghi. Nếu một replica chưa có event được promote trong điều kiện cụ thể, dữ liệu vừa xác nhận ở các node khác có thể không xuất hiện trên primary mới.
+`WAITAOF` **met its confirmation requirement** when it replied. However, it **does not instruct failover to promote only A or B**, nor create a consensus commitment on the record. If a replica lacking the event is promoted under specific conditions, data confirmed on the other nodes may be absent on the new primary.
 
-Các cơ chế lựa chọn leader, quorum và tính sống của Cluster/Sentinel có quy tắc riêng; **WAITAOF không thay thế các quy tắc đó**.
+Leader election, quorum, and liveness rules in Cluster/Sentinel follow their own logic; **`WAITAOF` does not replace those rules**.
 
-### 7.3. Một ACK local không bảo vệ trước mất node/volume
+### 7.3. Local ACK Alone Does Not Protect Against Node/Volume Loss
 
 ~~~text
 SET event-43 -> OK
 WAITAOF 1 0 2000 -> [1,0]
-Primary bị hỏng ổ hoàn toàn và không có replica/backup
+Primary suffers total disk loss with no replicas/backups
 ~~~
 
-Tại thời điểm WAITAOF trả [1,0], Redis đã có xác nhận AOF fsync tại local. Nhưng khi **cả thiết bị chứa dữ liệu** bị mất, không còn file nào để phục hồi. Cần **replication, backup độc lập và DR** theo yêu cầu.
+When `WAITAOF` returned `[1,0]`, Redis had local AOF fsync confirmation. Yet when **the entire storage device** is lost, no file remains for recovery. **Replication, independent backups, and DR** remain necessary as required.
 
-Tương tự, replica AOF có thể cùng bị ảnh hưởng nếu lưu trên cùng rack, vùng điện hoặc hệ lưu trữ dùng chung. Số ACK không nói cho ứng dụng biết tính độc lập vật lý của các failure domain.
+Similarly, replica AOFs can be affected together if hosted on the same rack, power zone, or shared storage array. ACK counts do not tell the application about the physical independence of failure domains.
 
-### 7.4. WAIT/WAITAOF không sao lưu một lịch sử trước lỗi logic
+### 7.4. WAIT/WAITAOF Do Not Preserve Pre-Bug History
 
-Nếu một ứng dụng có bug:
+If an application has a bug:
 
 ~~~text
 SET balance:42 100
 WAITAOF 1 2 2000 -> [1,2]
-DEL balance:42      -- lỗi ứng dụng/người vận hành
+DEL balance:42      -- application/operator mistake
 WAITAOF 1 2 2000 -> [1,2]
 ~~~
 
-Lần WAITAOF thứ hai có thể xác nhận rằng **thao tác xóa sai đã được fsync** trên nhiều node. Nó không giữ một phiên bản trước đó để bạn hồi phục tùy ý.
+The second `WAITAOF` confirms that **the erroneous deletion was fsynced** across multiple nodes. It does not preserve an earlier version for arbitrary rollback.
 
-Vì vậy, **replication + AOF acknowledgment không thay cho backup có retention**, quyền xóa hạn chế và khả năng dựng lại từ nguồn có thẩm quyền.
+Therefore, **replication + AOF acknowledgements do not replace backups with retention**, restricted delete permissions, and ability to rebuild from an authoritative source.
 
-### 7.5. Cân nhắc số replica yêu cầu theo mức sẵn sàng
+### 7.5. Weighing Required Replica Counts Against Availability
 
-| Chính sách | Lợi ích | Đánh đổi |
+| Policy | Benefit | Trade-Off |
 | --- | --- | --- |
-| **1 local, 0 replica** | Không phụ thuộc replica | Mất primary/disk có thể mất dữ liệu nếu không có bản khác |
-| **0 local, 1 replica** | Cần bản fsync ở ít nhất một replica | Primary không bắt buộc fsync, replica có thể không sẵn |
-| **1 local, 1 replica** | Có thêm một node fsync ngoài primary | Latency/tỷ lệ timeout chịu phụ thuộc replica |
-| **1 local, 2 replicas** | Nhiều bản fsync hơn | Có thể giảm availability của điều kiện ACK khi một replica chậm |
+| **1 local, 0 replicas** | Independent of replicas | Primary/disk loss can lose data if no other copy |
+| **0 local, 1 replica** | Requires fsync copy on at least one replica | Primary not required to fsync; replica may be unavailable |
+| **1 local, 1 replica** | Adds a remote fsync node beyond primary | Latency/timeout rate depends on replica |
+| **1 local, 2 replicas** | More fsynced copies | Can reduce ACK target availability if one replica lags |
 
-Chọn ngưỡng theo **SLO**, mục tiêu dữ liệu và số replica thật sự đang phục vụ. Không yêu cầu hai replica ở một cụm thực tế chỉ có một replica rồi xem timeout thường trực là lỗi của Redis.
+Choose thresholds per **SLO**, data goals, and how many replicas are actually serving. Never demand two replicas in a deployment that only has one replica and blame Redis for constant timeouts.
 
-### 7.6. Khi replica đã fsync, dữ liệu vẫn có thể chưa đồng bộ với SQL
+### 7.6. When Replicas Have Fsynced, Data May Still Diverge from SQL
 
-Một quy trình:
+A workflow:
 
 ~~~text
 Redis SET reservation:42 confirmed
 WAITAOF 1 1 2000 -> [1,1]
-SQL INSERT reservation -> lỗi
+SQL INSERT reservation -> fails
 ~~~
 
-Kết quả WAITAOF chỉ nói về **AOF fsync của những ghi Redis liên quan**. Nó không làm SQL transaction thành công, không rollback Redis và không hứa sẽ có một event được xử lý bởi hệ thống khác.
+The `WAITAOF` reply speaks solely to **AOF fsync of the Redis writes**. It does not make the SQL transaction succeed, roll back Redis, or guarantee another system processes an event.
 
-Khi cần cập nhật xuyên Redis và SQL/payment, dùng **transactional outbox/inbox, idempotency, state machine và đối soát** ở nguồn có thẩm quyền.
+When updating across Redis and SQL/payments, use **transactional outbox/inbox, idempotency, state machines, and reconciliation** at the authoritative source.
 
-## 8. MULTI/EXEC, WATCH và Lua: đặt WAITAOF ở đâu?
+## 8. MULTI/EXEC, WATCH, and Lua: Where Does WAITAOF Belong?
 
-### 8.1. Đặt WAITAOF sau EXEC trên cùng connection
+### 8.1. Place WAITAOF After EXEC on the Same Connection
 
-Nếu cần nhiều lệnh Redis được thực thi theo transaction:
+If multiple Redis commands must run as a transaction:
 
 ~~~text
 Connection A:
@@ -562,18 +562,18 @@ Connection A:
     WAITAOF 1 1 2000
 ~~~
 
-Đây là cách phân tách rõ:
+This gives clean separation:
 
-1. **MULTI/EXEC** tạo phạm vi các lệnh được Redis xếp rồi thực thi liền nhau.
-2. **Đánh giá kết quả EXEC** để xác định các lệnh cần thiết có thành công không.
-3. **WAITAOF sau EXEC**, trên cùng connection, chờ các xác nhận fsync cần thiết.
-4. **Đánh giá cặp count** trước khi quyết định mức bảo đảm trả cho caller.
+1. **`MULTI`/`EXEC`** groups commands to be queued and executed contiguously by Redis.
+2. **Inspect `EXEC` results** to verify required commands succeeded.
+3. **`WAITAOF` after `EXEC`**, on the same connection, waits for the required fsync confirmations.
+4. **Evaluate both counts** before deciding the guarantee level returned to the caller.
 
-Nếu EXEC gặp lỗi runtime như WRONGTYPE trong một phần tử kết quả, những lệnh khác **vẫn có thể đã chạy**. WAITAOF không rollback hay biến những lệnh lỗi thành thành công. Cần xử lý nguyên tắc an toàn nghiệp vụ riêng.
+If `EXEC` hits a runtime error like `WRONGTYPE` in one element, the other commands **may still have executed**. `WAITAOF` does not roll back or turn failed commands into successes. Handle business safety rules separately.
 
-### 8.2. WAITAOF ở bên trong MULTI không phải barrier blocking
+### 8.2. WAITAOF Inside MULTI Is Not a Blocking Barrier
 
-Mẫu dễ gây nhầm:
+Misleading pattern:
 
 ~~~text
 MULTI
@@ -582,29 +582,29 @@ WAITAOF 1 1 2000
 EXEC
 ~~~
 
-Trong ngữ cảnh **MULTI/EXEC** không cho phép blocking theo cách thông thường, **WAITAOF không chờ đủ ngưỡng** mà trả ngay số count hiện có lúc chạy. Nó **không** có nghĩa sau EXEC mọi thao tác đã đạt local + replica AOF fsync.
+Inside **`MULTI`/`EXEC`**, where blocking in the normal sense is disallowed, **`WAITAOF` does not wait for the target** and immediately returns whatever counts exist when executed. It **does not** mean that after `EXEC`, every operation achieved local + replica AOF fsync.
 
-Do đó, khi cần chờ thực sự, hãy dùng **WAITAOF sau EXEC**, không đặt nó trong danh sách command queue chỉ để giảm số round trip.
+Thus, when genuine waiting is needed, place **`WAITAOF` after `EXEC`**, rather than queuing it inside the transaction just to save a round trip.
 
-### 8.3. Lua script/Redis Functions cũng không phải nơi chờ fsync
+### 8.3. Lua Scripts and Redis Functions Are Not Places to Block on Fsync Either
 
-Theo tài liệu Redis, khi WAITAOF được gọi trong **context không cho phép blocking**, chẳng hạn script, nó **không chờ** mà chỉ trả số xác nhận tại thời điểm đó.
+Per Redis documentation, when `WAITAOF` is invoked in a **non-blocking context**, such as a script, it **does not block** and only returns current confirmation counts immediately.
 
-Mẫu hợp lý:
+Sensible pattern:
 
 ~~~text
 Connection A:
-    EVAL <script kiểm tra điều kiện và ghi> ...
-    // kiểm tra script trả kết quả nghiệp vụ đúng
+    EVAL <script checking conditions and writing> ...
+    // verify script returned valid business outcome
     WAITAOF 1 1 2000
-    // kiểm tra số xác nhận local/replicas
+    // verify local/replica confirmation counts
 ~~~
 
-Một script Redis thường chạy nguyên tử đối với các lệnh Redis khác trên cùng server, nhưng **lỗi runtime không tự rollback tất cả ghi đã thực hiện trước lỗi**. WAITAOF chỉ thêm khả năng đợi xác nhận log, không sửa ngữ nghĩa đó.
+A Redis script executes atomically with respect to other Redis commands on that server, yet **runtime errors do not automatically roll back writes executed prior to the error**. `WAITAOF` only adds log confirmation waiting; it does not alter script atomicity semantics.
 
-### 8.4. WATCH và optimistic locking
+### 8.4. WATCH and Optimistic Locking
 
-Với **WATCH**, ứng dụng đọc dữ liệu rồi ra quyết định ở client:
+With **WATCH**, the app reads data and decides client-side:
 
 ~~~text
 WATCH stock:{42}
@@ -613,112 +613,112 @@ if stock >= requested:
     MULTI
     DECRBY stock:{42} requested
     EXEC
-    nếu EXEC commit thành công:
+    if EXEC committed successfully:
         WAITAOF 1 1 2000
 else:
     UNWATCH
 ~~~
 
-Hai điều cần nhớ:
+Two things to remember:
 
-- **WATCH + GET + EXEC phải dùng cùng connection**.
-- **EXEC abort** không giống **WAITAOF timeout**: abort nghĩa là transaction có giám sát không được commit, còn timeout WAITAOF thường xảy ra **sau khi lệnh ghi đã thực thi** nhưng chưa xác nhận đủ mức fsync.
+- **`WATCH` + `GET` + `EXEC` must use the same connection**.
+- **`EXEC` abort** differs from **`WAITAOF` timeout**: abort means the watched transaction did not commit, whereas `WAITAOF` timeout occurs **after writes executed** without confirming sufficient fsyncs.
 
-Nếu chỉ cần kiểm tra stock rồi trừ trong một bước, một Lua script ngắn có thể đơn giản hơn WATCH với nhiều round trip; sau đó vẫn có thể gọi WAITAOF trên connection dùng thực thi script.
+If you only need to check and decrement stock in one step, a short Lua script can be simpler than `WATCH` with multiple round trips; afterward you can still call `WAITAOF` on the connection that executed the script.
 
-### 8.5. Giới hạn với module/script propagation đặc biệt
+### 8.5. Limits with Special Module/Script Propagation
 
-Redis có khả năng để một số **module hoặc Lua script tạo thay đổi chỉ được propagate tới AOF mà không có luồng replication tương ứng**. Tài liệu WAITAOF nêu các trường hợp dùng cơ chế module propagation đặc biệt hoặc **redis.set_repl** như tình huống **không tương thích với cách WAITAOF hiện được triển khai**, có thể dẫn đến hành vi không đúng.
+Redis allows certain **modules or Lua scripts to produce changes propagated only to AOF without a matching replication stream**. `WAITAOF` documentation calls out special module propagation or **`redis.set_repl`** as **incompatible with how `WAITAOF` is currently implemented**, potentially leading to incorrect behavior.
 
-Vì vậy:
+Therefore:
 
-1. Nếu ứng dụng dùng module Redis hoặc script **điều chỉnh propagation**, không mặc định WAITAOF áp dụng chính xác như lệnh SET thông thường.
-2. Kiểm thử trên đúng module/script/phiên bản Redis, đánh giá các cảnh báo tương thích.
-3. Với yêu cầu durability quan trọng, ưu tiên hành vi ghi chuẩn được Redis hỗ trợ chính thức.
+1. If an app uses Redis modules or scripts that **alter propagation**, do not assume `WAITAOF` behaves just like a standard `SET`.
+2. Test against the exact module/script/Redis version and review compatibility warnings.
+3. For critical durability, prefer standard write behavior officially supported by Redis.
 
-Không tự tạo script AOF-only rồi dùng WAITAOF làm chứng cứ rằng replica đã fsync đầy đủ luồng ghi tương ứng.
+Never write an AOF-only script and use `WAITAOF` as evidence that replicas fsynced the corresponding writes.
 
-## 9. Redis Cluster: ranh giới của một shard, không phải toàn cụm
+## 9. Redis Cluster: Single-Shard Scope, Not Cluster-Wide
 
-### 9.1. Mỗi lệnh ghi một key thuộc một hash slot
+### 9.1. Each Key Write Belongs to One Hash Slot
 
-Redis Cluster có **16.384 hash slot**. Khi Java thực hiện:
+Redis Cluster has **16,384 hash slots**. When Java executes:
 
 ~~~text
 SET order:{42}:status paid
 SET order:{43}:status paid
 ~~~
 
-hai key với hash tag khác nhau **có thể thuộc các slot/master khác nhau**. Một lệnh WAITAOF trên một connection đến primary của slot 42 **không tự xác nhận ghi trên primary khác của slot 43**.
+two keys with different hash tags **can belong to different slots/masters**. Calling `WAITAOF` on a connection to slot 42's primary **does not confirm the write on slot 43's other primary**.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Java Redis Cluster"] --> B["SET order:{42}:status"]
+    A["Java Redis Cluster App"] --> B["SET order:{42}:status"]
     A --> C["SET order:{43}:status"]
     B --> P1["Primary shard 1"]
     C --> P2["Primary shard 2"]
-    P1 --> W1["WAITAOF cho stream ghi tại shard 1"]
-    P2 --> W2["WAITAOF cho stream ghi tại shard 2"]
-    W1 --> R["Tổng hợp kết quả từng shard ở ứng dụng"]
+    P1 --> W1["WAITAOF for write stream on shard 1"]
+    P2 --> W2["WAITAOF for write stream on shard 2"]
+    W1 --> R["Aggregate per-shard results in application"]
     W2 --> R
 ~~~
 
-Đây là **hai xác nhận riêng**, không phải một transaction atomic toàn cụm. Nếu shard 1 đạt ngưỡng và shard 2 timeout, một nửa thao tác liên shard có thể đã chạy hoặc được fsync, nửa còn lại không chắc trạng thái.
+These are **two separate confirmations**, not one cluster-wide atomic transaction. If shard 1 meets its target and shard 2 times out, half of the cross-shard operation may have applied or fsynced while the other half remains uncertain.
 
-### 9.2. Không tự động coi cluster-aware client bảo đảm same-connection cho WAITAOF
+### 9.2. Never Automatically Assume a Cluster-Aware Client Preserves Same-Connection for WAITAOF
 
-Một client Redis Cluster-aware có thể định tuyến **SET keyA** tới node A, sau đó **WAITAOF** không chứa tên key lại đi qua một route/connection khác theo API thư viện. Do WAITAOF phụ thuộc **ngữ cảnh connection của thao tác ghi**, thiết kế phải xác nhận được:
+A Cluster-aware Redis client can route **`SET keyA`** to node A, yet a keyless **`WAITAOF`** may take a different route/connection depending on library APIs. Because `WAITAOF` relies on **the write operation's connection context**, the design must confirm:
 
-- Command ghi đi tới primary nào, connection nào?
-- Lời gọi WAITAOF được thực hiện trên **chính connection primary** đó hay không?
-- Khi có MOVED/ASK, client có giữ được mốc ghi cần đợi không?
-- Driver/proxy có tự tách connection hoặc multiplex request từ nhiều caller không?
+- Which primary and connection did the write command use?
+- Was `WAITAOF` executed on **that exact primary connection**?
+- On `MOVED`/`ASK`, did the client preserve the write marker it intends to wait on?
+- Does any driver/proxy split connections or multiplex requests from multiple callers?
 
-Nếu API cấp cao không bảo đảm điều này, cần dùng **kết nối dành riêng tới node sở hữu slot**, hoặc một API có hỗ trợ rõ ràng ngữ nghĩa WAITAOF trong Cluster theo phiên bản đang dùng.
+If high-level APIs do not guarantee this, use a **dedicated connection to the slot-owning node**, or an API explicitly supporting `WAITAOF` Cluster semantics in your version.
 
-### 9.3. Hash tag giải quyết cùng slot, không giải quyết mọi bài toán durability
+### 9.3. Hash Tags Solve Co-Location, Not All Durability Problems
 
 ~~~text
 order:{concert-42}:stock
 order:{concert-42}:reservation
 ~~~
 
-Hai key dùng cùng hash tag **{concert-42}** nên có thể nằm cùng slot, cho phép một transaction/script multi-key hợp lệ. Sau khi commit, bạn có thể yêu cầu WAITAOF cho **primary xử lý slot đó**, nếu giữ đúng connection.
+Both keys share the **`{concert-42}`** hash tag and land in the same slot, permitting valid multi-key transactions/scripts. After commit, you can invoke `WAITAOF` on **that slot's primary**, provided the exact connection is preserved.
 
-Nhưng đưa mọi order vào **{all}** để dễ giao dịch có thể tạo **hot slot** và dồn I/O/fdatasync liên quan vào một master; cần cân nhắc phân bố tải và giới hạn độ lớn phạm vi atomic.
+Putting every order into **`{all}`** just for easy transactions creates a **hot slot** and funnels all I/O and fdatasync work onto one master; balance load distribution against atomic scope size.
 
-### 9.4. Resharding và failover giữa SET và WAITAOF
+### 9.4. Resharding and Failover Between SET and WAITAOF
 
-Trong Redis Cluster, chủ sở hữu slot có thể đổi khi resharding hoặc failover. Nếu connection bị ngắt sau khi SET nhưng trước WAITAOF:
+In Redis Cluster, slot ownership can change during resharding or failover. If a connection drops after `SET` but before `WAITAOF`:
 
 ~~~text
-SET -> primary A trả OK
-primary A hoặc network gặp sự cố
-client reconnect đến primary B
-WAITAOF trên connection mới
+SET -> primary A returns OK
+primary A or network fails
+client reconnects to primary B
+WAITAOF on new connection
 ~~~
 
-WAITAOF trên B **không tự tái tạo ngữ cảnh offset của SET trước đó trên A**. Kết quả ghi đã xảy ra hay chưa bền vững lúc mất kết nối có thể phải được xác minh bằng request ID, bản ghi nghiệp vụ hoặc quy trình đối soát.
+`WAITAOF` on B **does not reconstruct the offset context of the prior `SET` on A**. Whether the write applied or survived durability during the disconnect must be verified via request IDs, business records, or reconciliation.
 
-Đừng viết **catch (Exception) { redis.set(...); redis.waitAOF(...); }** rồi coi retry là an toàn cho lệnh INCR, XADD * hoặc trừ stock không có idempotency.
+Never write **`catch (Exception) { redis.set(...); redis.waitAOF(...); }`** treating retries as safe for `INCR`, `XADD *`, or stock decrements lacking idempotency.
 
-### 9.5. Không có quorum toàn Cluster chỉ từ một mảng [1,N]
+### 9.5. No Cluster-Wide Quorum from a Single [1,N] Array
 
-Phản hồi **[1,2]** có nghĩa **một local primary và hai replica tương ứng của ngữ cảnh ghi đã xác nhận fsync**. Nó **không** nghĩa tất cả primary trong Redis Cluster đã fsync hoặc toàn cụm đã biểu quyết chấp thuận một transaction toàn hệ thống.
+A reply of **`[1,2]`** means **one local primary and two replicas associated with that write's context confirmed fsync**. It does **not** mean every primary in Redis Cluster fsynced or the whole cluster voted to commit a system-wide transaction.
 
-Khi transaction thực sự xuyên nhiều shard hoặc hệ ngoài Redis cần tính nhất quán mạnh, sử dụng cơ chế nghiệp vụ/DB thích hợp: transactional outbox, idempotency, reconcile, hoặc hệ thống có hỗ trợ atomic commit/phối hợp đa node cần thiết.
+When transactions truly span multiple shards or external systems needing strong consistency, use proper DB/business mechanisms: transactional outbox, idempotency, reconciliation, or systems supporting required multi-node atomic commits.
 
-## 10. Java với Jedis: ghi và đợi WAITAOF trên một connection
+## 10. Java with Jedis: Writing and Waiting on WAITAOF Over One Connection
 
-### 10.1. Vì sao chọn một connection Jedis trực tiếp trong ví dụ?
+### 10.1. Why Choose a Direct Jedis Connection in the Example?
 
-Trong Java có thể dùng Lettuce hoặc Jedis. Ví dụ sau dùng **Jedis 7.5.x** vì API **waitAOF(long numLocal, long numReplicas, long timeout)** được cung cấp trực tiếp và trả về **KeyValue<Long, Long>**.
+In Java you can use Lettuce or Jedis. The following example uses **Jedis 7.5.x** because **`waitAOF(long numLocal, long numReplicas, long timeout)`** is provided directly and returns **`KeyValue<Long, Long>`**.
 
-**Jedis instance** trong ví dụ giữ một **connection đơn** trong phạm vi khối try-with-resources. Điều này minh họa rõ yêu cầu **SET và WAITAOF dùng chính cùng connection**.
+The **`Jedis` instance** in the example holds a **single connection** within a try-with-resources block. This clearly illustrates the requirement that **`SET` and `WAITAOF` share the exact same connection**.
 
-Không dùng chung một Jedis instance đơn giữa nhiều thread mà không có cơ chế đồng bộ; trong ứng dụng nhiều request, quản lý pool/lease connection theo vòng đời thao tác, đảm bảo không chuyển connection giữa write và WAITAOF.
+Do not share a single `Jedis` instance across threads without synchronization; in concurrent apps, manage pool/connection leases for the operation's lifecycle so connections never switch between write and `WAITAOF`.
 
-### 10.2. Ví dụ độc lập: yêu cầu fsync local
+### 10.2. Standalone Example: Requiring Local Fsync
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -730,7 +730,7 @@ public final class RedisWaitAofExample {
     private RedisWaitAofExample() {}
 
     public static void main(String[] args) {
-        // Lab Redis primary tại localhost:6385, AOF đã bật.
+        // Lab Redis primary at localhost:6385, AOF enabled.
         // connect timeout = 3000 ms; socket read timeout = 5000 ms.
         try (Jedis jedis = new Jedis("127.0.0.1", 6385, 3000, 5000)) {
             String reply = jedis.set(KEY, "accepted");
@@ -738,7 +738,7 @@ public final class RedisWaitAofExample {
                 throw new IllegalStateException("SET was not accepted");
             }
 
-            // Cùng đối tượng Jedis = cùng connection của lời gọi SET.
+            // Same Jedis object = same connection as SET call.
             KeyValue<Long, Long> ack = jedis.waitAOF(1, 0, 2500);
             long local = ack.getKey();
             long replicas = ack.getValue();
@@ -749,7 +749,7 @@ public final class RedisWaitAofExample {
             if (local >= 1) {
                 System.out.println("Required local AOF fsync confirmed");
             } else {
-                // KHÔNG kết luận SET bị rollback / chưa thực thi.
+                // Do NOT conclude SET rolled back / never executed.
                 System.err.println("Required fsync level not confirmed");
             }
         }
@@ -757,46 +757,46 @@ public final class RedisWaitAofExample {
 }
 ~~~
 
-Với Redis **7.2+** và AOF local hoạt động tốt, phản hồi thường là **[1,0]**. Ví dụ cần Jedis có phương thức **waitAOF**, một server Redis lab đúng port, không cần replica vì **numreplicas=0**.
+With Redis **7.2+** and local AOF working well, the reply is normally **`[1,0]`**. The example requires a Jedis version featuring **`waitAOF`**, a lab Redis server on that port, and needs no replicas since **`numreplicas=0`**.
 
-Nếu timeout phía Redis là 2.500 ms, client socket read timeout được đặt lớn hơn để giảm khả năng client tự ngắt quá sớm. Mức 5.000 ms chỉ phù hợp minh họa; production còn phải tính network RTT, pool wait, deadline HTTP và khả năng hủy lệnh.
+With a 2,500 ms Redis timeout, the client socket read timeout is set higher to reduce premature client disconnects. 5,000 ms is illustrative only; production must factor in network RTT, pool wait, HTTP deadlines, and command cancellation.
 
-### 10.3. Đợi local và một replica
+### 10.3. Waiting for Local and One Replica
 
-Khi lab có replica bật AOF:
+When the lab has an AOF-enabled replica:
 
 ~~~java
-// Nằm trên CÙNG Jedis connection đã thực hiện lệnh ghi.
+// On the SAME Jedis connection that executed the write command.
 KeyValue<Long, Long> ack = jedis.waitAOF(1, 1, 2500);
 long local = ack.getKey();
 long replicas = ack.getValue();
 
 boolean levelReached = local >= 1 && replicas >= 1;
 if (!levelReached) {
-    // Bản ghi vẫn có thể đã thực thi trong Redis.
-    // Chuyển sang quy trình xác minh/đối soát phù hợp.
+    // Write may still have executed in Redis.
+    // Route to appropriate verification/reconciliation flow.
 }
 ~~~
 
-**Không** coi giá trị **getValue()** là value của Redis key vừa SET. Ở đây **KeyValue** là cặp kết quả thống kê WAITAOF: **getKey() = local count, getValue() = replica count**.
+**Never** mistake **`getValue()`** for the value of the Redis key just set. Here **`KeyValue`** is the `WAITAOF` count pair: **`getKey()` = local count, `getValue()` = replica count**.
 
-### 10.4. Kết quả cần được biểu diễn thành các trạng thái khác nhau
+### 10.4. Results Must Be Modeled as Distinct States
 
-Một ứng dụng nên phân biệt:
+An application should distinguish:
 
-| Trạng thái | Dữ liệu đã biết |
+| Status | Known Facts |
 | --- | --- |
-| **WRITE_REJECTED** | Lệnh ghi trả lỗi hoặc không được chấp nhận theo hợp đồng |
-| **WRITE_APPLIED_ACK_MET** | Ghi được chấp nhận và WAITAOF đạt ngưỡng yêu cầu |
-| **WRITE_APPLIED_ACK_SHORT** | Ghi được chấp nhận nhưng WAITAOF trả count chưa đủ |
-| **WRITE_OUTCOME_UNKNOWN** | Mất kết nối/timeout khi gửi hoặc nhận kết quả ghi; chưa biết có commit không |
-| **DURABILITY_OUTCOME_UNKNOWN** | Ghi đã được chấp nhận nhưng client mất phản hồi WAITAOF |
+| **WRITE_REJECTED** | Write command returned an error or failed contract |
+| **WRITE_APPLIED_ACK_MET** | Write accepted and WAITAOF met required thresholds |
+| **WRITE_APPLIED_ACK_SHORT** | Write accepted yet WAITAOF returned insufficient counts |
+| **WRITE_OUTCOME_UNKNOWN** | Disconnect/timeout sending or receiving write reply; commit unknown |
+| **DURABILITY_OUTCOME_UNKNOWN** | Write accepted yet client lost WAITAOF reply |
 
-Nếu **WRITE_APPLIED_ACK_SHORT**, không tự gọi lại **INCR** hay **XADD \***, vì những thao tác này có thể tạo tác động thứ hai. Nếu **DURABILITY_OUTCOME_UNKNOWN**, kết quả fsync có thể đã đạt sau khi client không nhận được reply.
+On **WRITE_APPLIED_ACK_SHORT**, never automatically re-run **`INCR`** or **`XADD *`**, as those can create duplicate effects. On **DURABILITY_OUTCOME_UNKNOWN**, fsync may still have succeeded after the client missed the reply.
 
-### 10.5. Với connection pool, phải pin physical connection
+### 10.5. With Connection Pools, Pin the Physical Connection
 
-Mẫu an toàn về mặt cấu trúc:
+Structurally sound pattern:
 
 ~~~text
 try (resource = pool.borrowConnection()) {
@@ -806,44 +806,44 @@ try (resource = pool.borrowConnection()) {
 }
 ~~~
 
-**Không nên** triển khai hai service method độc lập dùng pool với giả định:
+**Do not** implement two independent pool-using service methods assuming:
 
 ~~~text
-orderRepository.saveRedis()     // pool có thể cấp connection A
-durabilityService.waitForAof()  // pool có thể cấp connection B
+orderRepository.saveRedis()     // pool may hand out connection A
+durabilityService.waitForAof()  // pool may hand out connection B
 ~~~
 
-Ngay cả khi hostname giống nhau, đó không phải bảo đảm về connection context. Nếu dùng **Lettuce**, cần một API/đường raw command hỗ trợ WAITAOF trên **StatefulRedisConnection đã ghi** theo phiên bản, bảo đảm decoding response hai phần và routing đúng primary. Không tự bịa một phương thức Lettuce chỉ vì tên lệnh có trong Redis.
+Even with identical hostnames, connection context is not preserved. If using **Lettuce**, verify raw command APIs supporting `WAITAOF` on the **written `StatefulRedisConnection`** for your version, ensuring two-integer response decoding and accurate primary routing. Never invent a Lettuce method name solely from the Redis command name.
 
-### 10.6. Không đặt WAITAOF trong một pipeline không đọc kết quả
+### 10.6. Do Not Pipeline WAITAOF Without Reading Results
 
-Có thể giảm RTT bằng cách gửi những lệnh theo thứ tự trên connection, nhưng **phải đọc và kiểm tra**:
+You can reduce RTT by sending commands sequentially over a connection, yet **must read and inspect** replies:
 
 ~~~text
 SET key value -> response OK
 WAITAOF 1 1 2500 -> response [1,N]
 ~~~
 
-Nếu ứng dụng fire-and-forget toàn bộ, nó không biết liệu lệnh ghi đã trả WRONGTYPE/READONLY, liệu WAITAOF báo thiếu replica, hoặc connection đã bị mất sau khi thực hiện ghi hay không. **Pipeline không thay thế hợp đồng xác nhận mức độ lưu bền**.
+If an app fire-and-forgets everything, it will not know whether the write returned `WRONGTYPE`/`READONLY`, `WAITAOF` fell short on replicas, or the connection dropped right after writing. **Pipelining does not replace durability confirmation contracts.**
 
-## 11. Thực hành redis-cli: xác nhận AOF local
+## 11. redis-cli Practice: Confirming Local AOF
 
-### 11.1. Chuẩn bị Redis lab độc lập
+### 11.1. Prepare an Isolated Lab Redis
 
-Bài lab không thay đổi Redis production. Dùng một Redis container **7.2+** cô lập và chỉ tạo key **lab:wa:**:
+This lab does not touch production Redis. Run an isolated Redis **7.2+** container and use only **`lab:wa:`** keys:
 
 ~~~bash
-# Ví dụ Docker trên Bash/WSL, dùng port localhost 6385.
-# Chỉ chạy khi tên container và cổng chưa có ứng dụng khác sử dụng.
+# Docker example on Bash/WSL using localhost port 6385.
+# Run only if container name and port are unused by other apps.
 docker run -d --name lab-waitaof-primary \
   -p 127.0.0.1:6385:6379 \
   redis:7.4 redis-server \
   --appendonly yes --appendfsync everysec --save ""
 ~~~
 
-Docker image/phiên bản phải được đội vận hành cho phép. Container không có volume riêng trong ví dụ; **xóa container sẽ xóa dữ liệu trong writable layer của nó**, nên chỉ dùng dữ liệu lab.
+Docker images/versions must be approved by your operations team. This container has no mounted volume in the example; **removing the container deletes data in its writable layer**, so use lab data only.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker exec lab-waitaof-primary redis-cli PING
@@ -853,17 +853,17 @@ docker exec lab-waitaof-primary redis-cli INFO persistence
 docker exec lab-waitaof-primary redis-cli INFO replication
 ~~~
 
-Kỳ vọng: PONG, AOF bật và role primary. Không tiếp tục nếu Redis báo **unknown command WAITAOF**, AOF local không bật hoặc container không khởi động.
+Expected: `PONG`, AOF enabled, and primary role. Do not proceed if Redis reports **`unknown command WAITAOF`**, local AOF is off, or the container fails to start.
 
-### 11.2. Dùng redis-cli tương tác để giữ nguyên connection
+### 11.2. Use Interactive redis-cli to Preserve the Connection
 
-Mở **một** phiên CLI:
+Open **one** CLI session:
 
 ~~~bash
 docker exec -it lab-waitaof-primary redis-cli
 ~~~
 
-Bên trong phiên đó, gõ theo thứ tự:
+Inside that session, type in sequence:
 
 ~~~text
 SET lab:wa:order:1 accepted
@@ -871,67 +871,67 @@ WAITAOF 1 0 2000
 GET lab:wa:order:1
 ~~~
 
-Nếu local AOF có khả năng fsync kịp, WAITAOF trả hai dòng tương ứng **[1,0]**; GET trả **accepted**. Phản hồi GET không chứng minh file AOF bền, còn cặp [1,0] xác nhận mức fsync theo ngữ nghĩa WAITAOF.
+If local AOF fsyncs in time, `WAITAOF` returns two lines matching **`[1,0]`**; `GET` returns **accepted**. `GET` does not prove the AOF file is durable, whereas `[1,0]` confirms fsync per `WAITAOF` semantics.
 
-**Cảnh báo quan trọng:** không chạy SET bằng một lệnh docker exec ... redis-cli SET ... rồi chạy WAITAOF bằng một lệnh docker exec ... redis-cli WAITAOF ... khác, vì hai process CLI dùng hai **connection khác nhau**.
+**Important warning:** do not run `SET` via one `docker exec ... redis-cli SET ...` and `WAITAOF` via another `docker exec ... redis-cli WAITAOF ...`, because two CLI processes use two **separate connections**.
 
-### 11.3. Không có replica, yêu cầu một replica sẽ không đạt
+### 11.3. Without Replicas, Requiring One Replica Will Fail
 
-Trong **cùng phiên redis-cli tương tác**, thử:
+In **the same interactive `redis-cli` session**, try:
 
 ~~~text
 SET lab:wa:order:2 accepted
 WAITAOF 1 1 500
 ~~~
 
-Trên primary không có replica, kết quả có thể là **[1,0]** nếu local đã fsync khi trả về. Dù local đạt, **replicaCount=0** nên mục tiêu **1 local + 1 replica** chưa đạt.
+On a primary with no replicas, the result may be **`[1,0]`** if local fsynced before returning. Even though local succeeded, **`replicaCount=0`** means the **1 local + 1 replica** target was not met.
 
-Quan sát: Redis vẫn giữ giá trị order:2 trong RAM. Việc WAITAOF không đạt mức ACK không làm Redis tự xóa key.
+Observe: Redis still keeps `order:2` in RAM. `WAITAOF` missing its ACK target does not delete keys automatically.
 
-### 11.4. Kiểm chứng timeout=0 có nguy cơ chờ vô hạn
+### 11.4. Verify That timeout=0 Risks Indefinite Waiting
 
-Không chạy **WAITAOF 1 1 0** trên primary không có replica trong phiên CLI dùng chung với các bài lab khác: nó có thể **chờ không có giới hạn thời gian**. Chỉ thử trong môi trường tách biệt khi đã có phương án hủy kết nối hoặc bổ sung replica phù hợp.
+Never run **`WAITAOF 1 1 0`** on a primary with no replicas inside a CLI session shared with other lab tasks: it can **wait indefinitely**. Only test it in an isolated setup with a cancellation plan or an eligible replica attached.
 
-### 11.5. Phân biệt AOF và RDB bằng một instance khác
+### 11.5. Distinguish AOF and RDB with Another Instance
 
-Nếu chỉ dùng RDB mà không bật AOF, ví dụ:
+If using only RDB without AOF, e.g.:
 
 ~~~conf
 save 60 1
 appendonly no
 ~~~
 
-thì **WAITAOF 1 0 2000 không hợp lệ** vì numlocal=1 yêu cầu AOF local. Điều đó không có nghĩa instance không có dữ liệu trong RAM hay không thể BGSAVE; nó chỉ thiếu cơ chế AOF fsync mà WAITAOF dùng để xác nhận.
+then **`WAITAOF 1 0 2000` is invalid** because `numlocal=1` requires local AOF. That does not mean the instance holds no RAM data or cannot `BGSAVE`; it simply lacks the local AOF fsync mechanism `WAITAOF` confirms.
 
-Không thay đổi **appendonly no** trên primary đang chạy có dữ liệu nghiệp vụ chỉ để tạo lỗi minh họa; dùng một container Redis thứ hai nếu muốn thử điều kiện này.
+Never toggle **`appendonly no`** on a running primary holding real business data just to reproduce this error; use a separate Redis container to test it.
 
-### 11.6. Ghi lại quan sát
+### 11.6. Record Observations
 
-| Bài thử | Kỳ vọng | Phải kiểm tra |
+| Test Case | Expected | Must Verify |
 | --- | --- | --- |
-| **SET + WAITAOF 1 0 2000** | Thường [1,0] | Cùng connection, local AOF bật |
-| **SET + WAITAOF 1 1 500** khi không có replica | Mục tiêu không đạt, replica count 0 | Không tự rollback SET |
-| **WAITAOF 1 0 ...** với AOF local off | Redis error | Không ép lỗi thành [0,0] |
-| **WAITAOF ... 0** khi thiếu replica | Có thể chờ vô hạn | Dùng timeout/cancellation |
-| **WAITAOF trong MULTI** | Không chờ như khi gọi độc lập | Dời lệnh sau EXEC |
+| **SET + WAITAOF 1 0 2000** | Usually [1,0] | Same connection, local AOF enabled |
+| **SET + WAITAOF 1 1 500** with no replicas | Target unmet, replica count 0 | SET is not rolled back |
+| **WAITAOF 1 0 ...** with local AOF off | Redis error | Never coerce error to [0,0] |
+| **WAITAOF ... 0** lacking replicas | Can wait forever | Use timeouts/cancellation |
+| **WAITAOF inside MULTI** | Does not block like standalone call | Move command after EXEC |
 
-Không lấy một kết quả lab trên container cục bộ làm cam kết độ trễ fsync của Redis Cloud, Cluster production hay disk khác.
+Do not extrapolate lab timing on a local container as an fsync latency promise for Redis Cloud, production Cluster, or different disks.
 
-## 12. Thực hành mở rộng: primary và một replica cùng bật AOF
+## 12. Extended Practice: Primary and One Replica Both Running AOF
 
-### 12.1. Tạo mạng Docker dành riêng cho lab
+### 12.1. Create a Dedicated Lab Docker Network
 
-Giữ container **lab-waitaof-primary** của mục 11 và tạo một **Docker network cô lập** để replica tìm thấy primary qua DNS nội bộ:
+Keep the **lab-waitaof-primary** container from Section 11 and create an **isolated Docker network** so the replica resolves the primary via internal DNS:
 
 ~~~bash
-# Chỉ chạy khi những tên Docker dưới đây chưa bị môi trường khác sử dụng.
+# Run only if these Docker names are not used by another environment.
 docker network create lab-waitaof-net
 docker network connect lab-waitaof-net lab-waitaof-primary
 ~~~
 
-Không cần mở port của replica cho máy ngoài để phục vụ bài lab; ta sẽ dùng docker exec kết nối trực tiếp vào container.
+There is no need to expose the replica's port to the host for this lab; we will use `docker exec` directly into the container.
 
-### 12.2. Khởi động replica có AOF
+### 12.2. Start an AOF-Enabled Replica
 
 ~~~bash
 docker run -d --name lab-waitaof-replica \
@@ -941,9 +941,9 @@ docker run -d --name lab-waitaof-replica \
   --appendonly yes --appendfsync everysec --save ""
 ~~~
 
-Đây là mô hình **một primary và một replica** cho môi trường học, không có Sentinel hoặc tự động failover. Nếu replica chưa bắt kịp hoặc full sync chưa xong, WAITAOF có thể timeout và đó là điều cần quan sát.
+This is a **one primary, one replica** learning setup without Sentinel or automatic failover. If the replica has not caught up or full sync is still running, `WAITAOF` can time out—which is worth observing.
 
-Kiểm tra cả hai node:
+Inspect both nodes:
 
 ~~~bash
 docker exec lab-waitaof-primary redis-cli INFO replication
@@ -953,47 +953,47 @@ docker exec lab-waitaof-replica redis-cli CONFIG GET appendonly
 docker exec lab-waitaof-replica redis-cli INFO persistence
 ~~~
 
-Đợi replica báo **role:slave** (tên trường Redis) và **master_link_status:up**, primary hiển thị một replica online trong INFO replication; không giả định chỉ cần container đã ở trạng thái running là replication đã sẵn sàng.
+Wait for the replica to report **role:slave** (Redis field name) and **master_link_status:up**, and the primary to show one online replica in `INFO replication`; never assume a running container means replication is ready.
 
-### 12.3. Xác nhận local và replica
+### 12.3. Confirming Local and Replica
 
-Mở một phiên **redis-cli tương tác** trên primary:
+Open an **interactive `redis-cli`** session on the primary:
 
 ~~~bash
 docker exec -it lab-waitaof-primary redis-cli
 ~~~
 
-Gõ:
+Type:
 
 ~~~text
 SET lab:wa:order:3 accepted
 WAITAOF 1 1 3000
 ~~~
 
-Khi cả primary và replica đã fsync offset ghi trước thời hạn, phản hồi kỳ vọng **[1,1]**. Nếu nhận **[1,0]**, có thể replica chưa nhận/chưa fsync kịp, AOF lỗi hoặc replication chưa sẵn sàng. Đối chiếu INFO replication và INFO persistence thay vì gửi lại SET một cách mù quáng.
+Once both primary and replica fsync the write offset before deadline, expected output is **`[1,1]`**. If you see **`[1,0]`**, the replica may not have received/fsynced in time, AOF errored, or replication is not ready. Check `INFO replication` and `INFO persistence` instead of blindly resending `SET`.
 
-### 12.4. Mô phỏng ngưỡng không thể đạt
+### 12.4. Simulating an Unattainable Threshold
 
-Trong **chính phiên primary còn mở**, thử:
+Inside **the same open primary session**, try:
 
 ~~~text
 SET lab:wa:order:4 accepted
 WAITAOF 1 2 700
 ~~~
 
-Lab chỉ có một replica. Vì yêu cầu **2 replicas**, ngưỡng không thể đạt trong topology hiện tại, nên sau timeout cặp trả về thường gần **[1,1]** khi primary và replica đều đã fsync. Dù có bao nhiêu local/replica xác nhận, **replicaCount < 2** vẫn là mức chưa đạt.
+The lab has only one replica. Because **2 replicas** are requested, the target cannot be reached in this topology, so after timeout the returned pair is typically **`[1,1]`** once primary and replica fsync. Regardless of local/replica confirmations, **`replicaCount < 2`** remains unmet.
 
-Sau đó, bạn có thể đọc:
+Next, you can read:
 
 ~~~text
 GET lab:wa:order:4
 ~~~
 
-Đa số trường hợp key vẫn tồn tại; **timeout WAITAOF không tự xóa hay rollback lệnh SET**.
+In most cases the key still exists; **`WAITAOF` timeout does not delete or roll back `SET`**.
 
-### 12.5. Phân biệt WAIT và WAITAOF ngay trong lab
+### 12.5. Distinguishing WAIT and WAITAOF Directly in the Lab
 
-Gõ trên primary:
+Type on primary:
 
 ~~~text
 SET lab:wa:order:5 accepted
@@ -1001,149 +1001,149 @@ WAIT 1 1000
 WAITAOF 1 1 3000
 ~~~
 
-**WAIT** trả **một số** replica đã ACK replication, còn WAITAOF trả **hai số**, trong đó số replica là số đã ACK **AOF fsync**. Dù đôi khi cả hai đều nhanh với dữ liệu nhỏ, thông tin xác nhận của chúng khác nhau.
+**`WAIT`** returns **one number** for replicas that ACKed replication, whereas `WAITAOF` returns **two numbers**, where the replica count is those that ACKed **AOF fsync**. Even when both complete fast on small writes, their confirmation semantics differ.
 
-Nếu một replica không bật AOF, WAIT vẫn có thể đạt một replica nhưng WAITAOF không thể tính replica đó là đã fsync AOF. Để quan sát trường hợp này, cần **một replica lab khác được tạo với cấu hình AOF off**; không nên tắt AOF của replica đang mang dữ liệu quan trọng.
+If a replica disables AOF, `WAIT` can still reach 1 replica while `WAITAOF` cannot count that replica as having fsynced AOF. To observe that case, spin up **another lab replica configured with AOF off**; never turn off AOF on a replica holding important data.
 
-### 12.6. Đừng thử failover thật mà không có bản sao dữ liệu cần giữ
+### 12.6. Never Test Real Failover Without Copies of Important Data
 
-Nếu muốn làm bài nâng cao mô phỏng sự cố:
+For advanced failure-simulation practice:
 
-- Chỉ dùng **key lab**, không có dữ liệu người dùng.
-- Ghi nhận thời điểm SET/WAITAOF, kết quả ACK và offset trước sự cố.
-- Làm rõ **docker stop/restart** thường khác mô phỏng mất điện đột ngột.
-- Không tự promote một replica rồi tuyên bố failover đảm bảo không mất dữ liệu từ một lần thử may mắn.
-- Đọc lại cả primary/replica khi trở lại, đối chiếu những request ID đã xác nhận.
+- Use **lab keys only**, with zero user data.
+- Record `SET`/`WAITAOF` timestamps, ACK counts, and offsets before the fault.
+- Note that **`docker stop/restart`** generally differs from sudden power loss.
+- Never promote a replica and declare failover lossless from one lucky test run.
+- Re-read both primary/replica upon recovery and reconcile confirmed request IDs.
 
-Mục tiêu là **kiểm chứng ranh giới đảm bảo**, không cố tạo dữ liệu bị lỗi hoặc phá file AOF để chứng minh một phỏng đoán.
+The goal is to **verify guarantee boundaries**, not corrupt data or break AOF files just to prove a hunch.
 
-### 12.7. Dọn lab đúng phạm vi
+### 12.7. Clean Up Within Lab Scope
 
-Sau khi hoàn thành và đóng phiên redis-cli tương tác:
+After finishing and closing the interactive `redis-cli` session:
 
 ~~~bash
-# Chỉ xóa hai container và network tạo riêng cho bài học này.
+# Remove only the two containers and network created for this lesson.
 docker rm -f lab-waitaof-replica lab-waitaof-primary
 docker network rm lab-waitaof-net
 ~~~
 
-Không dùng FLUSHALL/FLUSHDB trên Redis dùng chung. Nếu Docker báo network đang có endpoint khác, xác định quyền sở hữu trước khi xóa; không cưỡng chế xóa những container không thuộc lab.
+Never run `FLUSHALL`/`FLUSHDB` on shared Redis instances. If Docker reports other endpoints attached to the network, verify ownership before deleting; never force-remove containers outside the lab.
 
-### 12.8. Kết quả kỳ vọng tổng hợp
+### 12.8. Summary of Expected Outcomes
 
-| Bài thử | Đủ điều kiện? | Kỳ vọng |
+| Test | Prerequisites Met? | Expected |
 | --- | --- | --- |
-| Local AOF, không replica, **WAITAOF 1 0 2000** | Có local AOF | Thường **[1,0]** |
-| Không replica, **WAITAOF 1 1 500** | Thiếu replica | Mục tiêu không đạt |
-| Một replica AOF online, **WAITAOF 1 1 3000** | Local + replica đúng cấu hình | Thường **[1,1]** |
-| Một replica, yêu cầu **WAITAOF 1 2 700** | Thiếu số replica | Mục tiêu không đạt |
-| AOF local off, **WAITAOF 1 0 ...** | Thiếu điều kiện bắt buộc | Redis error |
-| Gọi WAITAOF ở replica | Sai vai trò | Redis error |
+| Local AOF, no replica, **WAITAOF 1 0 2000** | Local AOF exists | Usually **[1,0]** |
+| No replica, **WAITAOF 1 1 500** | Missing replica | Target unmet |
+| One AOF replica online, **WAITAOF 1 1 3000** | Local + replica properly configured | Usually **[1,1]** |
+| One replica, requesting **WAITAOF 1 2 700** | Insufficient replicas | Target unmet |
+| Local AOF off, **WAITAOF 1 0 ...** | Missing mandatory prerequisite | Redis error |
+| Calling WAITAOF on replica | Wrong role | Redis error |
 
-Các phản hồi cụ thể có thể thay đổi theo fsync timing và tải. **Bài thực hành chỉ có giá trị khi phân tích số count thực tế, không học thuộc một mảng rồi coi là luôn đúng.**
+Exact responses vary with fsync timing and load. **Practice is only valuable when analyzing actual returned counts, not memorizing one array expecting it to hold always.**
 
-## 13. Sự cố và tính đúng đắn: đừng đồng nhất ACK với an toàn nghiệp vụ
+## 13. Failures and Correctness: Never Equate ACKs with Business Safety
 
-### 13.1. Ghi thành công nhưng WAITAOF không đủ ACK
+### 13.1. Write Succeeds Yet WAITAOF Lacks ACKs
 
-Tình huống:
+Scenario:
 
 ~~~text
 INCR bookings:accepted -> 51
 WAITAOF 1 1 1000 -> [1,0]
 ~~~
 
-Nếu HTTP server coi [1,0] là “booking failed, hãy retry request từ đầu”, client có thể thực hiện **INCR lần hai**, làm số lượng booking tăng 52. WAITAOF không hoàn tác INCR và không tạo tính idempotent.
+If the HTTP server treats `[1,0]` as "booking failed, retry request from scratch," the client may run **`INCR` a second time**, pushing bookings to 52. `WAITAOF` does not undo `INCR` and provides no idempotency.
 
-Nên định nghĩa **request ID** ổn định và một cơ chế ghi kết quả nguyên tử với thao tác nghiệp vụ:
+Define a stable **request ID** and atomic result storage with the business operation:
 
 ~~~text
 requestId=booking-abc
-    -> kiểm tra requestId có kết quả cũ không
-    -> cập nhật trạng thái một lần theo quy tắc nghiệp vụ
-    -> lưu marker/kết quả cùng phạm vi atomic thích hợp
-    -> WAITAOF chờ xác nhận log
-    -> nếu ACK chưa đủ, trả trạng thái cần đối soát
+    -> check if requestId already has a stored result
+    -> update state once per business rules
+    -> store marker/result in same atomic scope
+    -> WAITAOF waits for log confirmations
+    -> if ACKs fall short, return reconciliation-needed status
 ~~~
 
-Nếu operation đã được thực hiện nhưng ACK chưa đủ, lần retry cần **tra cứu trạng thái đã xử lý** thay vì tái thực hiện side effect.
+If the operation ran yet ACKs fell short, retries should **look up the already processed state** rather than re-executing side effects.
 
-### 13.2. Nếu client mất kết nối trước khi nhận SET reply
+### 13.2. Client Disconnects Before Receiving SET Reply
 
 ~~~text
-Client gửi SET/INCR
-Redis có thể đã thực hiện
-Network mất trước khi client nhận reply
-Client reconnect
+Client sends SET/INCR
+Redis may have executed it
+Network drops before client receives reply
+Client reconnects
 ~~~
 
-Trong trường hợp này, **chưa xác định** thao tác ghi có xảy ra hay không. WAITAOF trên connection mới không phải cách xác nhận mốc ghi của connection đã mất. Với **SET cố định** có thể cân nhắc idempotent retry theo hợp đồng, nhưng **INCR, LPUSH, XADD *** và các lệnh trừ stock phải có biện pháp chống trùng.
+In this case, it is **unknown** whether the write ran. Calling `WAITAOF` on the new connection cannot confirm the lost connection's write offset. With a **fixed `SET`**, idempotent retry might be considered per contract, whereas **`INCR`, `LPUSH`, `XADD *`**, and stock decrements require deduplication.
 
-### 13.3. Nếu client mất kết nối sau khi nhận SET nhưng trong WAITAOF
+### 13.3. Client Disconnects After Receiving SET Reply, During WAITAOF
 
 ~~~text
 SET -> OK
-WAITAOF đã gửi
-Client timeout/ngắt kết nối
+WAITAOF sent
+Client times out / disconnects
 ~~~
 
-SET đã được primary xác nhận; nhưng ứng dụng không biết WAITAOF đã đạt ngưỡng trước/sau khi ngắt hay chưa. Nó không thể gán “chắc chắn chưa fsync” từ việc không nhận được phản hồi.
+`SET` was confirmed by the primary, yet the app does not know whether `WAITAOF` met its target before or after disconnect. It cannot label it "definitely not fsynced" merely because no reply arrived.
 
-Chính sách thường phù hợp:
+Appropriate policies typically:
 
-- Ghi nhận **WRITE_APPLIED_DURABILITY_UNKNOWN**.
-- Tránh retry nguyên thao tác ghi không idempotent.
-- Với dữ liệu quan trọng, tra cứu request ID và nguồn sự thật/chuỗi log được thiết kế để đối soát.
-- Nếu vẫn trên connection sống và có thể gọi WAITAOF lại, phải xác nhận đúng phạm vi offset/connection; khi đã reconnect thì không được tự suy diễn cùng ngữ cảnh.
+- Record **WRITE_APPLIED_DURABILITY_UNKNOWN**.
+- Avoid retrying raw non-idempotent write operations.
+- For critical data, inspect request IDs and the authoritative source/log designed for reconciliation.
+- If still on a live connection and calling `WAITAOF` again, verify the offset/connection scope; once reconnected, never assume the same context carries over.
 
-### 13.4. Sự cố sau khi WAITAOF đạt [1,1]
+### 13.4. Failures Even After WAITAOF Returns [1,1]
 
-Ngay cả khi **WAITAOF 1 1** trả **[1,1]**:
+Even when **WAITAOF 1 1** returns **[1,1]**:
 
-- Disk của primary và replica có thể cùng hỏng hoặc bị xóa.
-- Một hệ failover có thể chọn node khác chưa có bản ghi.
-- Replication/persistence trên node khác không nằm trong số ACK có thể khác trạng thái.
-- Lệnh ghi sai vẫn được fsync đầy đủ.
-- Dữ liệu SQL hoặc API ngoài Redis chưa chắc đã được cập nhật.
+- Primary and replica disks can fail or be wiped together.
+- Failover might elect a third node lacking the record.
+- Replication/persistence on uncounted nodes may diverge.
+- A buggy write command is still fsynced faithfully.
+- SQL databases or external APIs are not guaranteed updated.
 
-Đây là lý do phải **xác định failure model** khi công bố mức an toàn dữ liệu. “Ít nhất một replica đã fsync” là một khẳng định có kiểm chứng; “không thể mất dữ liệu” là khẳng định khác và không được suy ra chỉ từ một WAITAOF.
+This is why you must **define a failure model** when stating data-safety levels. "At least one replica fsynced" is a verifiable claim; "data loss is impossible" is a different claim that cannot be deduced from `WAITAOF` alone.
 
-### 13.5. Không coi ACK của replica là backup
+### 13.5. Never Treat Replica ACKs as Backups
 
-Replica mang trạng thái đang hoạt động, bao gồm cả thao tác xóa nhầm được propagate. AOF replica có thể ghi nhận lỗi logic đó. Backup cần **retention, bản sao độc lập, quy trình restore, quyền hạn và kịch bản phục hồi** riêng.
+Replicas mirror active state, including propagated accidental deletions. Replica AOFs faithfully log that logical bug. Backups require **retention, independent copies, restore procedures, restricted permissions, and recovery drills**.
 
-Khi Redis là cache có thể rebuild từ database, WAITAOF có thể không cần thiết cho mọi thao tác cache. Khi Redis là nguồn dữ liệu quan trọng, WAITAOF có thể được dùng như một **mức xác nhận bổ sung**, không thay thiết kế backup và kế hoạch khôi phục.
+When Redis is a cache rebuildable from a database, `WAITAOF` may be unnecessary on every cache write. When Redis holds critical data, `WAITAOF` serves as an **additional confirmation tier**, not a replacement for backups and recovery plans.
 
-### 13.6. Bảng quyết định khi mất phản hồi hoặc thiếu ACK
+### 13.6. Decision Table for Lost Replies or Insufficient ACKs
 
-| Trường hợp | Có thể biết chắc | Không được suy diễn | Việc nên làm |
+| Case | Known for Certain | Must Not Infer | What to Do |
 | --- | --- | --- | --- |
-| SET trả OK, WAITAOF đạt ngưỡng | Redis đã xử lý SET, các node báo fsync đủ ngưỡng | Không thể mất trong mọi failover/đĩa | Trả ACK level theo hợp đồng, ghi metric |
-| SET trả OK, WAITAOF chưa đạt | SET đã được xử lý | SET đã rollback hoặc replica sẽ không bao giờ có | Trạng thái ACK ngắn, đối soát |
-| SET response mất | Chưa đủ bằng chứng để xác định | SET chắc chắn không thực thi | Kiểm tra request ID/nguồn sự thật |
-| WAITAOF response mất | Lệnh ghi có thể đã được xác nhận trước đó | WAITAOF chắc chắn không đạt | Đối soát, không retry ghi mù |
-| Redis báo lỗi WAITAOF | Chưa có mức fsync xác nhận từ lệnh này | Mọi ghi trước đó đều hỏng | Kiểm tra config, ACL, role, server log |
-| Redis failover sau ACK | Đã có số node fsync theo phản hồi | Node mới chắc chắn có offset đó | Kiểm tra replica được chọn, đối soát và DR |
-| SQL commit thất bại sau WAITAOF | Redis đã có mức fsync tương ứng | SQL cũng đã commit | Bù trừ/state machine/outbox |
+| SET returns OK, WAITAOF meets target | Redis processed SET; nodes reported target fsync | Immune to all failovers/disk losses | Return contract ACK level, record metric |
+| SET returns OK, WAITAOF below target | SET was processed | SET rolled back or replica will never get it | Short-ACK status, reconcile |
+| SET reply lost | Insufficient evidence to decide | SET definitely did not execute | Check request ID / source of truth |
+| WAITAOF reply lost | Write may already be confirmed earlier | WAITAOF definitely failed | Reconcile, do not blindly retry write |
+| Redis returns WAITAOF error | No fsync level confirmed by this call | Prior writes all corrupted | Check config, ACLs, role, server logs |
+| Redis failover after ACK | Reported node count fsynced | New primary definitely holds offset | Inspect promoted replica, reconcile and DR |
+| SQL commit fails after WAITAOF | Redis met corresponding fsync level | SQL also committed | Compensate / state machine / outbox |
 
-### 13.7. Không xác nhận durability bằng cách đọc GET ở replica
+### 13.7. Do Not Verify Durability by Reading GET on a Replica
 
-Ngay cả nếu **GET** từ replica trả giá trị vừa ghi, điều đó chỉ thể hiện replica đang phục vụ trạng thái đó ở thời điểm đọc. Nó **không chứng minh AOF đã fsync**. Tương tự, nếu primary đã nhận SET nhưng replica GET chưa thấy, điều này chưa đủ kết luận AOF local chưa fsync.
+Even if **`GET`** on a replica returns the newly written value, that only shows the replica serves that state at read time. It **does not prove AOF was fsynced**. Likewise, if primary accepted `SET` yet replica `GET` misses it, that alone does not prove local AOF failed to fsync.
 
-Khi cần xác nhận cụ thể về AOF fsync, dùng **WAITAOF** đúng phạm vi và kiểm tra count; khi cần đọc nhất quán với cơ chế nghiệp vụ, phải thiết kế chính sách đọc/phân phối riêng.
+When specifically confirming AOF fsync, use **`WAITAOF`** in proper scope and inspect counts; when business logic needs consistent reads, design separate read/distribution policies.
 
-## 14. Quan sát, hiệu năng, kiểm thử và chẩn đoán
+## 14. Observability, Performance, Testing, and Diagnostics
 
-### 14.1. Theo dõi đủ ba lớp: ghi, replication và AOF fsync
+### 14.1. Monitor All Three Layers: Writes, Replication, and AOF Fsync
 
-Một hệ thống báo “WAITAOF chậm” chưa đủ để biết lỗi nằm ở đâu:
+"WAITAOF is slow" does not reveal where the bottleneck lies:
 
-1. **Lớp ứng dụng:** Java có nhận SET/EXEC thành công không? Có giữ đúng connection không? Timeout của Jedis có phù hợp không?
-2. **Lớp replication:** có đủ replica online, đã bắt kịp luồng ghi và network ổn định không?
-3. **Lớp persistence:** AOF đã bật ở node yêu cầu chưa, disk còn trống không, fsync có bị trễ hoặc thất bại không?
+1. **Application layer:** did Java receive `SET`/`EXEC` success? Was the connection preserved? Are Jedis timeouts aligned?
+2. **Replication layer:** are enough replicas online, caught up with the write stream, and over stable networking?
+3. **Persistence layer:** is AOF enabled on required nodes, does disk have free space, and are fsyncs lagging or failing?
 
 ~~~bash
-# Chỉ quan sát trên instance/endpoint có quyền.
+# Inspect only on instances/endpoints where authorized.
 redis-cli -p 6379 INFO server
 redis-cli -p 6379 INFO replication
 redis-cli -p 6379 INFO persistence
@@ -1155,204 +1155,204 @@ redis-cli -p 6379 CONFIG GET appendfsync
 redis-cli -p 6379 SLOWLOG GET 10
 ~~~
 
-Những lệnh trên có thể bị giới hạn trong dịch vụ managed hoặc ACL. Nếu không có quyền, dùng dashboard/telemetry được phép; không tự nâng quyền cho một client ứng dụng chỉ để quan sát.
+These commands may be restricted in managed services or ACLs. If unauthorized, use approved dashboards/telemetry rather than elevating application client permissions just to observe.
 
-### 14.2. Những metric Redis hữu ích
+### 14.2. Useful Redis Metrics
 
-| Nhóm | Chỉ số/công cụ thường gặp | Mục đích |
+| Group | Common Metric / Tool | Purpose |
 | --- | --- | --- |
-| Role và topology | **INFO replication** / role, connected_slaves | Xác nhận primary, số replica đang gắn |
-| Offset | **master_repl_offset**, offset của replica | Xác định độ trễ replication sơ bộ |
-| AOF đang bật | **aof_enabled**, CONFIG GET appendonly | Kiểm tra điều kiện local/replica AOF |
-| Lỗi ghi AOF | **aof_last_write_status** | Phát hiện vấn đề persistence |
-| Fsync chậm | **aof_delayed_fsync** và chỉ số fsync phù hợp phiên bản | Phát hiện quá tải disk/fsync |
-| Rewrite | **aof_rewrite_in_progress**, aof_last_bgrewrite_status | Kiểm tra tải và lỗi AOF rewrite |
-| Bộ nhớ/buffer | **INFO memory**, **INFO clients** | Phát hiện nhiều client chờ hoặc quá tải |
-| Lệnh chậm | **SLOWLOG**, **LATENCY** nếu cấu hình | Bổ trợ phân tích chậm tại server |
-| Lỗi Java | Timeout/connection exception, reply parsing error | Chẩn đoán thành công một phần |
+| Role and topology | **INFO replication** / role, connected_slaves | Confirm primary and attached replica counts |
+| Offset | **master_repl_offset**, replica offsets | Gauge approximate replication lag |
+| AOF active | **aof_enabled**, CONFIG GET appendonly | Verify local/replica AOF prerequisite |
+| AOF write errors | **aof_last_write_status** | Detect persistence errors |
+| Slow fsync | **aof_delayed_fsync** and version-specific fsync stats | Detect disk/fsync saturation |
+| Rewrite | **aof_rewrite_in_progress**, aof_last_bgrewrite_status | Monitor AOF rewrite load and errors |
+| Memory/buffers | **INFO memory**, **INFO clients** | Detect accumulating waiting clients or overload |
+| Slow commands | **SLOWLOG**, **LATENCY** if configured | Assist server-side latency analysis |
+| Java errors | Timeout/connection exceptions, reply parse errors | Diagnose partial successes |
 
-Tên trường và độ chính xác của metric phụ thuộc **phiên bản Redis** và hạ tầng. Một số số liệu từ INFO thể hiện tình trạng node hiện tại chứ không đại diện cho toàn Redis Cluster.
+Exact field names and precision depend on **Redis version** and infrastructure. Some `INFO` values describe only the local node rather than all of Redis Cluster.
 
-### 14.3. Metric ứng dụng phải tự thu thập
+### 14.3. Application Metrics to Collect Yourself
 
-Các chỉ số có ý nghĩa trực tiếp cho SLO:
+Metrics directly tied to SLOs:
 
-| Metric | Ví dụ label nên dùng |
+| Metric | Suggested Labels |
 | --- | --- |
 | **WAITAOF latency p50/p95/p99** | requiredLocal, requiredReplicas, service, node |
-| **ACK_MET rate** | Chính sách xác nhận, endpoint |
-| **ACK_SHORT rate** | Local thiếu/replica thiếu, timeout bucket |
+| **ACK_MET rate** | Confirmation policy, endpoint |
+| **ACK_SHORT rate** | Local shortfall / replica shortfall, timeout bucket |
 | **WAITAOF error rate** | unknown-command, NOPERM, AOF-off, replica-target, network |
-| **Unknown outcome rate** | Sau SET, sau WAITAOF |
-| **Replica count returned** | 0/1/2/3..., không chỉ true/false |
+| **Unknown outcome rate** | Post-SET, post-WAITAOF |
+| **Replica count returned** | 0/1/2/3..., not merely true/false |
 | **Number of blocked connections** | Pool/worker role, slot primary |
 | **AOF fsync latency / disk utilization** | Node/disk/failure domain |
-| **Reconciliation pending** | Request ID cần xác minh, tuổi tồn đọng |
+| **Reconciliation pending** | Request IDs awaiting verification, backlog age |
 
-Không ghi trực tiếp **giá trị key nhạy cảm, token hay request body** vào metric label: nhãn có cardinality quá lớn và có thể gây lộ dữ liệu. Với request ID dùng log/tracing được bảo vệ, không dùng làm label Prometheus.
+Never emit **sensitive key values, tokens, or request bodies** directly into metric labels: high cardinality explodes memory and risks data leaks. Put request IDs in protected logs/traces, not Prometheus labels.
 
-### 14.4. Phân loại lỗi thường gặp
+### 14.4. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| **ERR unknown command WAITAOF** | Server cũ hơn 7.2 hoặc endpoint không hỗ trợ | Kiểm tra Redis version/provider |
-| **NOPERM/NOAUTH** | ACL thiếu quyền | Cấp đúng quyền lệnh và xác thực |
-| **WAITAOF ở replica báo lỗi** | Kết nối vào read-only replica | Dùng primary đúng slot/endpoint |
-| **numlocal=1 nhưng appendonly off** | Primary không bật AOF | Điều chỉnh chính sách vận hành ở môi trường được phép; không tự toggle dữ liệu thật |
-| **replicaCount luôn 0** | Không có replica, AOF replica off, link lỗi hoặc không fsync | INFO replication/persistence ở cả hai |
-| **localCount=0 khi cần local** | AOF chưa fsync, lỗi disk hoặc command chưa xác nhận | Kiểm tra fsync/disk/AOF, thời hạn chờ |
-| **[1,0] sau thời hạn** | Local đạt, replica chưa đạt | Không retry nguyên thao tác ghi; đối soát |
-| **WAITAOF trong MULTI trả ngay** | Context không cho phép blocking | Dời lệnh ra sau EXEC |
-| **Java nhận ACK nhưng không đúng write** | Hai thao tác không dùng cùng connection/node | Pin connection của primary đã ghi |
-| **WAITAOF timeout nhưng GET thấy key** | Ghi đã áp dụng, mức fsync chưa đủ | Phân biệt applied với durability level |
-| **Client timeout trước Redis timeout** | soTimeout/deadline quá ngắn | Căn chỉnh timeout với budget API |
-| **Latency cao trong rewrite** | Disk I/O/fork/CoW hoặc replica lag | Theo dõi rewrite và disk, benchmark |
-| **MOVED/ASK giữa lệnh ghi và đợi** | Slot di chuyển/topology đổi | Cluster-aware routing, idempotency, không suy offset |
-| **ACK đủ nhưng sau failover thiếu dữ liệu** | Replica được chọn chưa có ghi hoặc lỗi hạ tầng | Điều tra failure model, bù trừ/DR |
+| **ERR unknown command WAITAOF** | Server older than 7.2 or unsupported endpoint | Check Redis version/provider |
+| **NOPERM/NOAUTH** | Missing ACL permission | Grant proper command permissions and authenticate |
+| **WAITAOF on replica errors** | Connected to read-only replica | Use primary for exact slot/endpoint |
+| **numlocal=1 while appendonly off** | Primary has AOF disabled | Adjust operational config in authorized environments; never toggle on live prod data carelessly |
+| **replicaCount always 0** | No replicas, replica AOF off, broken link, or no fsync | Check INFO replication/persistence on both |
+| **localCount=0 when local required** | AOF not fsynced yet, disk error, or command unconfirmed | Check fsync/disk/AOF and timeout |
+| **[1,0] after timeout** | Local achieved, replica fell short | Do not retry raw write; reconcile |
+| **WAITAOF inside MULTI returns immediately** | Context forbids blocking | Move command after EXEC |
+| **Java gets ACK for wrong write** | Two calls didn't share connection/node | Pin connection of primary that wrote |
+| **WAITAOF times out yet GET sees key** | Write applied, fsync target unmet | Separate applied state from durability level |
+| **Client times out before Redis timeout** | `soTimeout`/deadline too short | Align timeouts with API budget |
+| **High latency during rewrite** | Disk I/O/fork/CoW or replica lag | Monitor rewrites and disk; benchmark |
+| **MOVED/ASK between write and wait** | Slot migrated / topology changed | Cluster-aware routing, idempotency; never assume offset |
+| **ACK target met yet failover loses data** | Elected replica lacked write or infra failed | Review failure model, compensate/DR |
 
-### 14.5. Một kế hoạch benchmark hợp lệ
+### 14.5. A Valid Benchmark Plan
 
-Benchmark nên chạy trên lab cùng phiên bản và storage gần production:
+Run benchmarks in a lab matching production Redis version and similar storage:
 
-1. Chọn cùng số lệnh **SET/HSET/INCR**, payload size và write rate.
-2. Đo baseline không WAITAOF.
-3. Đo **WAITAOF 1 0** với local AOF everysec.
-4. Đo **WAITAOF 1 1** với một replica AOF.
-5. Tăng số replica yêu cầu khi topology thực sự có đủ replica.
-6. Lặp ở các mức tải ghi thấp/trung bình/cao, khi AOF rewrite chạy và khi replica có lag.
-7. Thu p50/p95/p99, ACK_SHORT, timeout, disk I/O, replica lag và số connection chờ.
-8. Diễn tập failover có kiểm soát và đối soát các request ID đã được báo ACK.
+1. Pick representative **SET/HSET/INCR** mixes, payload sizes, and write rates.
+2. Measure baseline without `WAITAOF`.
+3. Measure **`WAITAOF 1 0`** with local AOF `everysec`.
+4. Measure **`WAITAOF 1 1`** with one AOF-enabled replica.
+5. Increase required replicas only when topology actually provides them.
+6. Repeat at low/medium/high write loads, during AOF rewrites, and under replica lag.
+7. Collect p50/p95/p99, `ACK_SHORT`, timeouts, disk I/O, replica lag, and waiting connections.
+8. Run controlled failover drills and reconcile reported ACKed request IDs.
 
-Không lấy **ops/s Redis benchmark không WAITAOF** làm throughput kỳ vọng của API checkout đang chờ local và hai replica fsync; mỗi chính sách có chi phí và đường chờ khác nhau.
+Never take **unconfirmed `redis-benchmark` ops/s without `WAITAOF`** as expected throughput for a checkout API waiting on local and two-replica fsyncs; each policy carries distinct wait paths and costs.
 
-### 14.6. Chọn chính sách cho từng workload
+### 14.6. Choosing Policies per Workload
 
-| Workload | WAITAOF có đáng cân nhắc? | Ghi chú |
+| Workload | Worth Considering WAITAOF? | Notes |
 | --- | --- | --- |
-| **Cache-aside**, có database nguồn | Thường không cần mỗi SET cache | Có thể rebuild khi mất cache |
-| **Session ngắn**, có thể login lại | Tùy trải nghiệm và RPO | Cân nhắc latency/availability |
-| **Counter telemetry không quan trọng** | Thường không cần cho mỗi INCR | Có thể batch/aggregation |
-| **Thay đổi trạng thái đặt chỗ** | Có thể cần mức ACK cao hơn | Vẫn phải có idempotency và nguồn sự thật |
-| **Redis Streams sự kiện quan trọng** | Có thể cần fsync ACK theo nhóm yêu cầu | XADD retry cần dedupe, consumer idempotent |
-| **Khóa phân tán ngắn** | Không tự giải quyết bài toán lock | Lease/fencing/failover là bài toán riêng |
-| **Thanh toán/tài chính** | Không dùng như đảm bảo duy nhất | Database transaction, outbox, idempotency |
+| **Cache-aside** backed by database | Usually unnecessary per cache SET | Can rebuild on cache loss |
+| **Short sessions**, user can re-login | Depends on UX and RPO | Weigh latency vs. availability |
+| **Non-critical telemetry counters** | Rarely needed per INCR | Can batch or aggregate |
+| **Reservation state changes** | May warrant higher ACK tier | Still needs idempotency and source of truth |
+| **Critical Redis Streams events** | May warrant fsync ACK per group needs | `XADD` retries need dedup; consumers must be idempotent |
+| **Short-lived distributed locks** | Does not solve lock safety alone | Leases/fencing/failover are separate problems |
+| **Payments / financial ledgers** | Never use as sole guarantee | Database transactions, outbox, idempotency |
 
-Nếu không chấp nhận tăng thời gian chờ hoặc giảm availability khi replica hỏng, cần thiết kế **trạng thái pending hoặc thực hiện bất đồng bộ** thay vì ép mọi request HTTP phải đợi rất lâu.
+If added wait latency or reduced availability during replica outages is unacceptable, design **pending states or asynchronous processing** rather than forcing every HTTP request to block indefinitely.
 
-## 15. Checklist, câu hỏi tự kiểm tra và tài liệu tham khảo
+## 15. Checklist, Self-Check Questions, and References
 
-### 15.1. Checklist triển khai WAITAOF
+### 15.1. WAITAOF Implementation Checklist
 
-| Câu hỏi | Điều kiện cần xác nhận |
+| Question | Condition to Verify |
 | --- | --- |
-| Server hỗ trợ chưa? | **Redis 7.2+**, endpoint hỗ trợ WAITAOF |
-| Client có quyền không? | ACL cho lệnh ghi và WAITAOF |
-| Node hiện tại là gì? | **Primary** sở hữu phạm vi ghi |
-| Local AOF bật chưa? | Bắt buộc nếu **numlocal=1** |
-| Replica AOF hoạt động không? | Tối thiểu **numreplicas** replica có khả năng fsync |
-| Ghi và WAITAOF cùng connection chứ? | Pin physical connection và ngữ cảnh offset |
-| Có transaction/script không? | Đặt WAITAOF **sau EXEC/EVAL**, không chờ bên trong |
-| Redis Cluster? | Đúng primary slot, không tuyên bố ACK toàn Cluster |
-| Timeout hợp lý? | Redis timeout, soTimeout, HTTP deadline, p99 storage |
-| Đọc phản hồi đúng? | **localCount >= numlocal** và **replicaCount >= numreplicas** |
-| Không đạt thì sao? | Trả ACK_SHORT/pending; không rollback tưởng tượng |
-| Mất response thì sao? | Unknown outcome + request ID và đối soát |
-| Retry thao tác ghi có an toàn? | INCR/XADD/decrement phải được dedupe đúng |
-| Failover ảnh hưởng thế nào? | Xem topology, replica được promote, RPO và DR |
-| Có backup riêng không? | AOF/replication ACK không thay snapshot/history |
-| Có kiểm thử thực chưa? | Sự cố, fsync lag, replica offline, resharding |
-| Có quan sát latency và lỗi không? | Metrics ACK level, disk, replica, blocked connections |
+| Does the server support it? | **Redis 7.2+**, endpoint supports WAITAOF |
+| Does the client have permission? | ACLs for write commands and WAITAOF |
+| What is the target node? | **Primary** owning the write scope |
+| Is local AOF enabled? | Mandatory when **numlocal=1** |
+| Is replica AOF active? | At least **numreplicas** replicas capable of fsync |
+| Do write and WAITAOF share connection? | Pin physical connection and offset context |
+| Any transactions/scripts? | Place WAITAOF **after EXEC/EVAL**, never wait inside |
+| Redis Cluster? | Exact slot primary; never claim Cluster-wide ACK |
+| Timeouts aligned? | Redis timeout, `soTimeout`, HTTP deadline, p99 storage |
+| Parsing reply accurately? | **localCount >= numlocal** and **replicaCount >= numreplicas** |
+| What when target unmet? | Return `ACK_SHORT`/pending; never invent rollback |
+| What when reply is lost? | Unknown outcome + request ID and reconciliation |
+| Are write retries safe? | `INCR`/`XADD`/decrements properly deduplicated |
+| How does failover interact? | Review topology, promoted replica, RPO, and DR |
+| Independent backups exist? | AOF/replication ACKs do not replace snapshots/history |
+| Tested under real faults? | Crashes, fsync lag, offline replicas, resharding |
+| Latency and errors monitored? | Metrics for ACK levels, disk, replicas, blocked connections |
 
-### 15.2. Những nhầm lẫn nguy hiểm
+### 15.2. Dangerous Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Wrong Belief | Accurate Understanding |
 | --- | --- |
-| “SET OK nghĩa là AOF đã fsync.” | SET ACK không tự chứng minh fsync, cần thêm chính sách/xác nhận. |
-| “WAIT và WAITAOF là hai tên của một lệnh.” | WAIT đợi replication ACK; WAITAOF đợi AOF fsync ACK. |
-| “WAITAOF chỉ trả một boolean.” | Trả **mảng hai số nguyên** local/replica. |
-| “numlocal=0 làm local tuyệt đối không fsync.” | Chỉ bỏ điều kiện local bắt buộc, không cấm fsync. |
-| “numreplicas=2 nghĩa là hai replica cụ thể A và B.” | Là yêu cầu số lượng, không lựa chọn danh tính. |
-| “WAITAOF 1 0 dùng được khi chỉ bật RDB.” | numlocal=1 cần local AOF. |
-| “Redis replica cũng có thể gọi WAITAOF thay primary.” | Lệnh không dùng trên replica instance. |
-| “timeout=0 nghĩa là không chờ.” | **0 nghĩa là chờ vô hạn**. |
-| “WAITAOF [1,0] sau timeout nghĩa là SET đã rollback.” | Ghi có thể đã áp dụng; replica chưa xác nhận đủ. |
-| “Dùng hai redis-cli liên tiếp vẫn là một connection.” | Mỗi process CLI thường tạo connection mới. |
-| “WAITAOF bên trong MULTI đợi đến khi đủ ACK.” | Không block trong transaction hoặc script. |
-| “WAITAOF làm MULTI có rollback runtime.” | Không thay đổi ngữ nghĩa lỗi transaction. |
-| “WAITAOF [1,2] là quorum của toàn Redis Cluster.” | Chỉ liên quan primary/replica của ngữ cảnh connection ghi. |
-| “Replica đã fsync thì failover chắc chắn chọn đúng replica.” | WAITAOF không quyết định bầu chọn/promotion. |
-| “ACK đủ có nghĩa dữ liệu SQL/payment đã commit.” | Chỉ xác nhận AOF Redis, không xác nhận hệ khác. |
-| “ACK đủ thay thế backup.” | Xóa nhầm và mất cùng failure domain vẫn cần backup/DR. |
-| “Timeout WAITAOF thì cứ retry INCR.” | Có nguy cơ double processing, cần idempotency. |
-| “Client Cluster-aware luôn pin WAITAOF đúng connection.” | Phải xác minh API routing và connection context. |
+| "`SET OK` means AOF fsynced." | `SET` ACK does not prove fsync; needs explicit policy/confirmation. |
+| "`WAIT` and `WAITAOF` are two names for one command." | `WAIT` waits for replication ACKs; `WAITAOF` waits for AOF fsync ACKs. |
+| "`WAITAOF` returns a single boolean." | Returns a **two-integer array** `[local, replica]`. |
+| "`numlocal=0` prevents local fsync completely." | Only drops the mandatory local check; does not forbid fsync. |
+| "`numreplicas=2` means two specific replicas A and B." | It is a count requirement, not named identity selection. |
+| "`WAITAOF 1 0` works with RDB-only persistence." | `numlocal=1` requires local AOF. |
+| "Redis replicas can also call `WAITAOF` instead of primary." | Cannot be used on replica instances. |
+| "`timeout=0` means do not wait." | **0 means wait indefinitely**. |
+| "`WAITAOF [1,0]` after timeout means `SET` rolled back." | Write may have applied; replicas fell short of confirmation. |
+| "Two consecutive `redis-cli` commands share one connection." | Each CLI process normally opens a new connection. |
+| "`WAITAOF` inside `MULTI` waits for ACKs." | Does not block inside transactions or scripts. |
+| "`WAITAOF` gives `MULTI` runtime rollback." | Does not alter transaction error semantics. |
+| "`WAITAOF [1,2]` is a cluster-wide quorum in Redis Cluster." | Scoped strictly to the write connection's primary/replicas. |
+| "If a replica fsynced, failover will definitely pick it." | `WAITAOF` does not govern election/promotion. |
+| "Meeting ACKs means SQL/payment data also committed." | Confirms Redis AOF only, not external systems. |
+| "Meeting ACKs replaces backups." | Accidental deletes and shared-domain losses still need backups/DR. |
+| "On `WAITAOF` timeout, just retry `INCR`." | Risks double processing; requires idempotency. |
+| "Cluster-aware clients always pin `WAITAOF` to the right connection." | Must verify API routing and connection context. |
 
-### 15.3. Câu hỏi tự kiểm tra
+### 15.3. Self-Check Questions
 
-1. **WAITAOF** xuất hiện từ phiên bản Redis Open Source nào?
-2. Cú pháp WAITAOF có mấy đối số? Đơn vị của timeout là gì?
-3. Vì sao **numlocal=1** không dùng được khi primary chỉ bật RDB?
-4. WAITAOF có gọi được trên replica không?
-5. **WAITAOF 1 2 2500** yêu cầu điều gì?
-6. Phản hồi **[1,1]** có đạt mục tiêu của câu 5 không?
-7. Nếu **WAITAOF 0 1** trả **[1,1]**, có bất thường không?
-8. Vì sao SET trên connection A và WAITAOF trên B không xác nhận đúng mốc ghi của A?
-9. **WAIT 1 2000** khác **WAITAOF 0 1 2000** ở đâu?
-10. Khi WAITAOF hết timeout và trả **[1,0]**, có thể kết luận SET chưa chạy không?
-11. Vì sao không gọi WAITAOF trong **MULTI** rồi coi là chờ fsync?
-12. Nếu Lua script có lệnh ghi, nên đặt WAITAOF ở đâu?
-13. AOF **appendfsync everysec** tác động thời gian WAITAOF như thế nào?
-14. Khi một replica có replication link tốt nhưng AOF tắt, WAIT có thể đạt không? WAITAOF thì sao?
-15. Vì sao WAITAOF trên một primary slot không xác nhận những ghi trên primary slot khác?
-16. Nếu primary được ACK bởi hai replica nhưng failover chọn replica thứ ba, điều gì có thể xảy ra?
-17. Vì sao WAITAOF không giải quyết bài toán **INCR bị retry sau timeout**?
-18. Trong Jedis, phải đọc hai trường nào từ **KeyValue<Long,Long>**?
-19. Những thông số nào nên monitor để phân biệt disk fsync chậm với thiếu replica?
-20. Hãy thiết kế cơ chế trả lời HTTP khi Redis đã xử lý ghi nhưng WAITAOF không đủ ACK.
+1. Which Redis Open Source version introduced **WAITAOF**?
+2. How many arguments does `WAITAOF` take? What unit is `timeout`?
+3. Why cannot **numlocal=1** be used when the primary runs only RDB?
+4. Can `WAITAOF` be invoked on a replica?
+5. What does **WAITAOF 1 2 2500** require?
+6. Does a **[1,1]** reply meet the target of question 5?
+7. If **WAITAOF 0 1** returns **[1,1]**, is that abnormal?
+8. Why does `SET` on connection A and `WAITAOF` on B fail to confirm A's write offset?
+9. How does **WAIT 1 2000** differ from **WAITAOF 0 1 2000**?
+10. When `WAITAOF` times out and returns **[1,0]**, can you conclude `SET` never ran?
+11. Why should you not call `WAITAOF` inside **`MULTI`** expecting it to wait on fsync?
+12. If a Lua script runs writes, where should `WAITAOF` be placed?
+13. How does AOF **`appendfsync everysec`** affect `WAITAOF` duration?
+14. When a replica has a healthy replication link yet AOF disabled, can `WAIT` succeed? What about `WAITAOF`?
+15. Why does `WAITAOF` on one slot's primary not confirm writes on another slot's primary?
+16. If a primary was ACKed by two replicas yet failover elects a third replica, what can happen?
+17. Why does `WAITAOF` not solve **`INCR` retried after timeout**?
+18. In Jedis, which two fields must be read from **`KeyValue<Long,Long>`**?
+19. Which metrics should be monitored to distinguish slow disk fsync from missing replicas?
+20. Design an HTTP response strategy when Redis processed the write yet `WAITAOF` returned insufficient ACKs.
 
-### 15.4. Gợi ý trả lời ngắn
+### 15.4. Short Answer Key
 
 1. **Redis 7.2.0**.
-2. Ba: **numlocal**, **numreplicas**, **timeout**; timeout là **mili giây**.
-3. Vì local AOF bị tắt, không có cơ chế AOF fsync local để xác nhận.
-4. **Không**, dùng trên primary.
-5. Local primary và tối thiểu hai replica đã fsync đến offset ghi của connection trong 2.500 ms.
-6. **Không**, thiếu một replica.
-7. **Không**; numlocal=0 chỉ bỏ yêu cầu local, local vẫn có thể fsync và được báo 1.
-8. WAITAOF dựa trên offset ghi theo **connection**.
-9. WAIT xác nhận replica nhận replication; WAITAOF xác nhận replica **fsync AOF**.
-10. **Không**; ghi đã trả OK vẫn có thể đã được áp dụng.
-11. Context không cho phép blocking; WAITAOF chỉ trả count hiện có.
-12. **Sau EVAL/EVALSHA/FCALL** trên connection ghi, khi kết quả script hợp lệ.
-13. Có thể phải đợi chu kỳ fsync tiếp theo; latency phụ thuộc I/O/tải.
-14. WAIT có thể đạt ACK replication; WAITAOF không tính replica chưa fsync AOF.
-15. Vì mỗi primary có luồng ghi/connection offset riêng; không có transaction toàn Cluster.
-16. Node mới có thể không có cập nhật được xác nhận ở hai node kia.
-17. WAITAOF không gắn nghiệp vụ với request ID và không tạo idempotency.
-18. **getKey() = localCount**, **getValue() = replicaCount**.
-19. INFO replication, INFO persistence, AOF status/fsync, disk latency, offset và ACK_SHORT.
-20. Trạng thái **ghi đã áp dụng nhưng mức durability chưa xác nhận**, kèm request ID và đường kiểm tra/đối soát; không retry lệnh không idempotent.
+2. Three: **numlocal**, **numreplicas**, **timeout**; timeout is in **milliseconds**.
+3. Because local AOF is disabled; there is no local AOF fsync to confirm.
+4. **No**, use on primary.
+5. Local primary and at least two replicas fsynced up to the connection's write offset within 2,500 ms.
+6. **No**, one replica short.
+7. **No**; `numlocal=0` only omits the local requirement—local may still fsync and report 1.
+8. `WAITAOF` tracks write offsets per **connection**.
+9. `WAIT` confirms replicas received replication; `WAITAOF` confirms replicas **fsynced AOF**.
+10. **No**; the write that returned OK may still have been applied.
+11. Non-blocking context; `WAITAOF` returns current counts immediately.
+12. **After `EVAL`/`EVALSHA`/`FCALL`** on the write connection, once script output is verified valid.
+13. May wait for the next fsync cycle; latency depends on I/O and load.
+14. `WAIT` can achieve replication ACK; `WAITAOF` does not count a replica without AOF fsync.
+15. Each primary has its own write stream/connection offset; no Cluster-wide transaction exists.
+16. The new node may lack updates confirmed on the other two nodes.
+17. `WAITAOF` does not link business operations to request IDs and provides no idempotency.
+18. **`getKey()` = localCount**, **`getValue()` = replicaCount**.
+19. `INFO replication`, `INFO persistence`, AOF status/fsync, disk latency, offsets, and `ACK_SHORT`.
+20. Status indicating **write applied with unconfirmed durability level**, paired with request ID and verification/reconciliation path; never retry non-idempotent commands.
 
-### 15.5. Bài tập thiết kế
+### 15.5. Design Exercise
 
-Hệ thống Java nhận **POST /reservations** có **requestId**, **concertId**, **quantity**. Redis Cluster giữ tồn kho và trạng thái đặt chỗ; mỗi primary có một hoặc hai replica. Yêu cầu: mọi lệnh trừ tồn kho hợp lệ phải được xử lý tối đa một lần, không giảm kho dưới 0 và khi có thể thì chỉ trả **CONFIRMED** nếu WAITAOF đạt **local=1, replicaCount>=1**.
+A Java system receives **POST /reservations** with **requestId**, **concertId**, and **quantity**. Redis Cluster holds inventory and booking state; each primary has one or two replicas. Requirements: every valid stock decrement must process at most once, stock must never drop below 0, and when possible return **CONFIRMED** only if `WAITAOF` reaches **local=1, replicaCount>=1**.
 
-Hãy mô tả:
+Describe:
 
-1. Key design/hash tag để tồn kho và idempotency marker nằm trong cùng một slot khi cần transaction.
-2. Lua/Redis Function hoặc WATCH/MULTI/EXEC để kiểm tra và trừ kho.
-3. Cách **giữ nguyên connection** từ thao tác ghi đến WAITAOF ở primary đúng slot.
-4. Cấu hình AOF của primary và replica, thời hạn chờ, deadline HTTP.
-5. Trạng thái trả về khi lệnh ghi hợp lệ nhưng chỉ đạt **[1,0]** hoặc mất response.
-6. Thử nghiệm failover khi replica được promote không thuộc nhóm đã ACK.
-7. Metrics, phương án rollback nghiệp vụ/bù trừ và cơ chế backup/DR độc lập.
+1. Key design / hash tags so inventory and the idempotency marker share the same slot when needed for transactions.
+2. Lua/Redis Function or `WATCH`/`MULTI`/`EXEC` to check and decrement stock.
+3. How to **preserve the exact connection** from the write through `WAITAOF` on that slot's primary.
+4. Primary and replica AOF settings, timeouts, and HTTP deadlines.
+5. Return states when a valid write achieves only **[1,0]** or loses its reply.
+6. Failover testing when the promoted replica was not among the ACKed group.
+7. Metrics, business rollback/compensation approach, and independent backup/DR mechanisms.
 
-Không thể đạt mức đúng đắn đã yêu cầu nếu chỉ ghép **INCR + WAITAOF** mà không có request ID hoặc nếu ứng dụng cố biến hai primary độc lập thành một transaction bằng cách chờ hai lần WAITAOF rồi gọi đó là atomic.
+The required correctness cannot be achieved merely by pairing **`INCR` + `WAITAOF`** without a request ID, nor by attempting to treat two independent primaries as a single transaction by calling `WAITAOF` twice and calling it atomic.
 
-### 15.6. Tài liệu tham khảo chính thức
+### 15.6. Official References
 
-- [Redis WAITAOF — cú pháp, điều kiện sử dụng, return counts và giới hạn](https://redis.io/docs/latest/commands/waitaof/)
-- [Redis WAIT — xác nhận replication và phạm vi connection](https://redis.io/docs/latest/commands/wait/)
-- [Redis Persistence — AOF, fsync và rewrite](https://redis.io/docs/latest/management/persistence/)
-- [Jedis ServerCommands — waitAOF API và kiểu kết quả](https://javadoc.io/static/redis.clients/jedis/7.5.3/redis/clients/jedis/commands/ServerCommands.html)
+- [Redis WAITAOF — syntax, usage conditions, return counts, and limits](https://redis.io/docs/latest/commands/waitaof/)
+- [Redis WAIT — replication confirmation and connection scope](https://redis.io/docs/latest/commands/wait/)
+- [Redis Persistence — AOF, fsync, and rewrite](https://redis.io/docs/latest/management/persistence/)
+- [Jedis ServerCommands — waitAOF API and result types](https://javadoc.io/static/redis.clients/jedis/7.5.3/redis/clients/jedis/commands/ServerCommands.html)
 
-**Kết luận:** **WAITAOF là cơ chế chờ xác nhận rằng những lệnh ghi trước đó trên cùng Redis connection đã được fsync vào AOF của local primary và/hoặc đủ số replica**. Lệnh chỉ dùng khi phiên bản, vai trò node, AOF, quyền truy cập và routing phù hợp. Ứng dụng phải đọc **hai số count**, phân biệt timeout với ghi thất bại, đặt WAITAOF **sau** EXEC/EVAL thay vì bên trong context không cho phép blocking và không coi [1,N] là cam kết không mất dữ liệu qua mọi failover. Khi kết hợp Redis replication với Java, hãy giữ connection đúng ngữ cảnh, dùng request ID/idempotency, quan sát AOF/replica lag và duy trì backup/DR độc lập.
+**Conclusion:** **`WAITAOF` waits for confirmation that prior writes on the same Redis connection have been fsynced to the AOF of the local primary and/or a sufficient number of replicas**. Use it only when Redis version, node role, AOF, ACL permissions, and routing prerequisites hold. Applications must read **both counts**, distinguish timeout from failed writes, invoke `WAITAOF` **after** `EXEC`/`EVAL` rather than inside non-blocking contexts, and never treat `[1,N]` as a zero-data-loss promise across every failover. When pairing Redis replication with Java, preserve connection context, use request IDs/idempotency, monitor AOF/replica lag, and maintain independent backups and DR.

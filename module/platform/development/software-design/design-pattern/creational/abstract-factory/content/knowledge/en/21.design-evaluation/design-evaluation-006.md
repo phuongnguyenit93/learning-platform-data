@@ -1,79 +1,79 @@
-# Tổng hợp quyết định thiết kế, chi phí mở rộng và hướng bảo trì phù hợp
+# Synthesizing Design Decisions, Extension Costs, and Suitable Maintenance Approaches
 
-Khi học **Abstract Factory**, việc viết được interface factory và các concrete factory mới chỉ là bước đầu. Quyết định quan trọng hơn là **có nên áp dụng mẫu này trong hệ thống đang thiết kế không**, cần đặt ranh giới họ sản phẩm ở đâu, chi phí mở rộng theo thời gian ra sao và đội phát triển sẽ bảo trì các hợp đồng tương thích như thế nào.
+When learning **Abstract Factory**, being able to write a factory interface and concrete factories is only the first step. More important decisions are **whether to apply this pattern in the system being designed**, where to place product-family boundaries, what extension costs look like over time, and how the development team will maintain compatibility contracts.
 
-Abstract Factory có ích khi client cần tạo **nhiều loại sản phẩm liên quan** mà các biến thể của chúng phải được lựa chọn **đồng bộ theo cùng một họ**. Mẫu thiết kế giúp tập trung việc chọn họ, nhưng cũng làm tăng số abstraction, concrete factory, cách cấu hình và bài kiểm thử cần quản lý.
+Abstract Factory is useful when a client needs to create **multiple related product types** whose variants must be selected **synchronously from the same family**. The pattern centralizes family selection, but also increases the number of abstractions, concrete factories, configuration steps, and tests to manage.
 
-Bài **Đánh giá thiết kế** này tổng hợp một cách ra quyết định thực tế: phân tích yêu cầu, lập ma trận sản phẩm, đánh giá hai chiều mở rộng, lựa chọn mức trừu tượng phù hợp, thiết kế vòng đời, xây dựng chiến lược kiểm thử và lên kế hoạch bảo trì khi các họ sản phẩm thay đổi.
+This **Design Evaluation** lesson synthesizes a practical decision-making approach: analyzing requirements, building a product matrix, evaluating both extension axes, choosing the right level of abstraction, designing lifecycles, building a testing strategy, and planning maintenance as product families evolve.
 
-## 1. Đừng bắt đầu từ tên mẫu thiết kế
+## 1. Do Not Start from the Pattern Name
 
-Trước khi quyết định dùng Abstract Factory, hãy trả lời các câu hỏi về **nhu cầu của hệ thống**:
+Before deciding to use Abstract Factory, answer questions about **the system's needs**:
 
-1. Client cần **những loại đối tượng nào** để hoàn thành một tác vụ? Chúng có những interface độc lập nào?
-2. Những loại đối tượng ấy có **phải thay đổi cùng nhau** khi chọn một biến thể, nhà cung cấp, nền tảng hoặc giao thức không?
-3. Nếu vô tình lấy sản phẩm từ hai họ khác nhau, chương trình sẽ lỗi kiểu dữ liệu, sai ngữ nghĩa, sai cấu hình hay vẫn hoạt động bình thường?
-4. Trong tương lai, hệ thống dễ **thêm họ mới** hay **thêm loại sản phẩm mới** hơn?
-5. Có cần cô lập logic client khỏi lớp cụ thể để kiểm thử, thay thế hoặc cấu hình theo môi trường/tenant không?
-6. Phạm vi chọn factory là một ứng dụng, một màn hình, một request, một giao dịch hay một phiên làm việc?
+1. **Which object types** does the client need to complete a task? Which independent interfaces do they have?
+2. Must those object types **vary together** when selecting a variant, provider, platform, or protocol?
+3. If products are accidentally taken from two different families, will the program fail with a type error, semantic error, configuration error, or keep working normally?
+4. In the future, is the system more likely to **add new families** or **add new product types**?
+5. Is it necessary to isolate client logic from concrete classes for testing, substitution, or configuration by environment/tenant?
+6. Is the scope for selecting a factory an entire application, a screen, a request, a transaction, or a session?
 
-Nếu chỉ có một interface với nhiều implementation thay thế, **Simple Factory**, Factory Method hoặc dependency injection có thể đủ. Nếu nhiều sản phẩm không cần chia sẻ một trục biến thể, mỗi dependency có thể được quản lý độc lập. **Abstract Factory đáng cân nhắc nhất khi có yêu cầu tạo cả một bộ sản phẩm tương thích.**
+If there is only one interface with multiple interchangeable implementations, **Simple Factory**, Factory Method, or dependency injection may suffice. If multiple products do not need to share a single variation axis, each dependency can be managed independently. **Abstract Factory is most worth considering when there is a requirement to create an entire compatible product set.**
 
-### Ví dụ xuyên suốt: xuất báo cáo lên hai dịch vụ lưu trữ
+### Running Example: Exporting Reports to Two Storage Services
 
-Một ứng dụng xuất báo cáo cần:
+A report-export application needs:
 
-- `FileUploader`: tải nội dung báo cáo lên một dịch vụ.
-- `ShareLinkGenerator`: tạo đường dẫn truy cập tới file đã tải lên.
+- `FileUploader`: uploads report content to a service.
+- `ShareLinkGenerator`: generates an access link to the uploaded file.
 
-Ứng dụng hỗ trợ **Cloud A** và **Cloud B**. Mã định danh file do Cloud A cấp không thể được Cloud B dùng để tạo đường dẫn. Đây là ràng buộc **tương thích ngữ nghĩa**: dù cả hai sản phẩm giao tiếp qua những interface Java hợp lệ, chúng phải cùng nhà cung cấp, đúng tài khoản và đúng môi trường.
+The application supports **Cloud A** and **Cloud B**. A file identifier issued by Cloud A cannot be used by Cloud B to generate a link. This is a **semantic compatibility** constraint: even though both products communicate through valid Java interfaces, they must belong to the same provider, account, and environment.
 
-Ma trận sản phẩm:
+Product matrix:
 
-| Loại sản phẩm / Họ | Cloud A | Cloud B |
+| Product Type / Family | Cloud A | Cloud B |
 | --- | --- | --- |
 | `FileUploader` | `CloudAUploader` | `CloudBUploader` |
 | `ShareLinkGenerator` | `CloudALinkGenerator` | `CloudBLinkGenerator` |
-| Quy ước chung | Mã file và tài khoản của A | Mã file và tài khoản của B |
+| Shared convention | File ID and account of A | File ID and account of B |
 
-Từ ma trận có thể xác định một `StorageFactory` gồm `createUploader()` và `createLinkGenerator()`. Client nhận **một** factory cho luồng xuất báo cáo, rồi tạo cả hai sản phẩm từ factory ấy.
+From the matrix, we can define a `StorageFactory` with `createUploader()` and `createLinkGenerator()`. The client receives **one** factory for the report-export flow, then creates both products from that factory.
 
-## 2. Đánh giá lợi ích và đánh đổi
+## 2. Evaluating Benefits and Trade-Offs
 
-| Tiêu chí | Lợi ích khi dùng Abstract Factory | Chi phí/rủi ro phải chấp nhận |
+| Criterion | Benefit of Using Abstract Factory | Cost / Risk to Accept |
 | --- | --- | --- |
-| **Tương thích họ sản phẩm** | Cùng một concrete factory cung cấp bộ sản phẩm được thiết kế để cộng tác | Concrete factory vẫn có thể triển khai sai; phải có hợp đồng và kiểm thử |
-| **Độc lập implementation** | Client phụ thuộc các interface; đổi họ bằng cách thay factory | Thêm lớp/interface và bước cấu hình dependency |
-| **Thêm họ mới** | Có thể bổ sung một concrete factory mà không sửa logic nghiệp vụ của client | Phải triển khai **đủ mọi loại sản phẩm** và đăng ký cách chọn họ |
-| **Thêm loại sản phẩm** | Hợp đồng chung biểu diễn rõ nhu cầu của client | Thường phải sửa abstract factory và **tất cả** concrete factory |
-| **Kiểm thử** | Inject factory giả lập hoặc chạy contract suite trên mọi họ | Ma trận kiểm thử tăng theo số họ và tương tác giữa sản phẩm |
-| **Bảo trì** | Tách quy trình nghiệp vụ khỏi cách tạo adapter | Nếu ranh giới họ sai, factory dễ phình thành nơi chứa mọi dependency |
-| **Vòng đời** | Một factory có thể giữ cấu hình hoặc ngữ cảnh chung | Phải quản lý ownership, thread safety và tài nguyên đúng phạm vi |
+| **Product-family compatibility** | The same concrete factory provides a product set designed to collaborate | Concrete factories can still be misimplemented; contracts and tests are required |
+| **Implementation independence** | Client depends on interfaces; swap families by changing the factory | More classes/interfaces and dependency configuration steps |
+| **Adding new families** | Can add a concrete factory without modifying client business logic | Must implement **all product types** and register family selection |
+| **Adding product types** | Shared contract explicitly expresses client needs | Usually requires editing the abstract factory and **all** concrete factories |
+| **Testing** | Inject fake factories or run a contract suite across all families | Test matrix grows with number of families and cross-product interactions |
+| **Maintenance** | Separates business workflow from adapter creation | If family boundaries are wrong, the factory easily bloats into a grab-bag of dependencies |
+| **Lifecycle** | A factory can hold shared configuration or context | Must manage ownership, thread safety, and resources in the right scope |
 
-Một quyết định tốt không phải là “dùng mẫu mạnh nhất”, mà là **lựa chọn giải quyết vấn đề thực tế với chi phí có thể duy trì**. Khi chỉ có một vai trò sản phẩm hoặc không có ràng buộc họ, tăng trừu tượng có thể làm mã khó đọc hơn mà không tạo ra lợi ích rõ ràng.
+A good decision is not "using the most powerful pattern," but **choosing a solution that solves the actual problem at a sustainable cost**. When there is only one product role or no family constraint, increasing abstraction can hurt readability without clear benefit.
 
-## 3. Hai chiều mở rộng: thêm họ và thêm loại sản phẩm
+## 3. Two Extension Axes: Adding Families and Adding Product Types
 
-Trong Abstract Factory, có hai trục thay đổi khác nhau:
+In Abstract Factory, there are two distinct axes of change:
 
-- **Thêm họ (*family*)**: Ví dụ thêm Cloud C, vẫn cần hai loại sản phẩm `FileUploader` và `ShareLinkGenerator`.
-- **Thêm loại sản phẩm (*product type*)**: Ví dụ bổ sung `FileDeleter` để xóa file, yêu cầu cả Cloud A và Cloud B đều cung cấp cách triển khai.
+- **Adding a family (*family*)**: For example, adding Cloud C still needs two product types: `FileUploader` and `ShareLinkGenerator`.
+- **Adding a product type (*product type*)**: For example, adding `FileDeleter` to delete files requires both Cloud A and Cloud B to provide implementations.
 
-Giả sử có **F họ** và **P loại sản phẩm**. Nếu mỗi cặp *(họ, loại)* cần một implementation riêng, ma trận có tối đa **F × P ô triển khai**. Đây là mô hình ước lượng để trao đổi phạm vi công việc, **không phải số lớp bắt buộc**: một lớp có thể dùng chung cho nhiều ô nếu hợp đồng và cấu hình cho phép, hoặc một ô cần nhiều lớp hỗ trợ.
+Suppose there are **F families** and **P product types**. If each *(family, type)* pair needs a distinct implementation, the matrix has at most **F × P implementation cells**. This is an estimation model for discussing scope of work, **not a mandatory class count**: one class may be shared across multiple cells if contracts and configs allow, or one cell may require multiple helper classes.
 
-| Thay đổi | Số ô sản phẩm cần xem xét bổ sung | Tác động thường gặp |
+| Change | Product Cells to Consider Adding | Typical Impact |
 | --- | ---: | --- |
-| Thêm một họ mới | **P** ô | Concrete factory mới, cấu hình chọn họ, kiểm thử toàn bộ loại sản phẩm |
-| Thêm một loại sản phẩm chung | **F** ô | Phương thức mới trong factory, cập nhật mọi concrete factory, kiểm thử và client liên quan |
-| Thêm một họ và một loại | **F + P + 1** ô so với ma trận cũ | Cả hai chiều thay đổi và các trường hợp tích hợp mới |
+| Add a new family | **P** cells | New concrete factory, family-selection config, testing all product types |
+| Add a shared product type | **F** cells | New method in factory, updating every concrete factory, affected tests and clients |
+| Add both a family and a type | **F + P + 1** cells over the old matrix | Both change axes plus new integration cases |
 
-Ví dụ ban đầu **2 họ × 2 loại = 4 ô**. Thêm Cloud C làm tăng lên **3 × 2 = 6 ô**; thêm `FileDeleter` khi có ba họ làm tăng lên **3 × 3 = 9 ô**.
+The initial example has **2 families × 2 types = 4 cells**. Adding Cloud C increases it to **3 × 2 = 6 cells**; adding `FileDeleter` with three families increases it to **3 × 3 = 9 cells**.
 
-**Lưu ý:** Không nên dùng con số ô làm thước đo duy nhất cho công sức thực hiện. Mỗi ô còn liên quan đến cấu hình, bộ kiểm thử hợp đồng, đặc tính API, quản lý lỗi, tài liệu và triển khai môi trường. Một adapter tưởng đơn giản có thể tốn nhiều công nếu nhà cung cấp có giao thức phức tạp.
+**Note:** Do not use cell count as the sole measure of implementation effort. Each cell also involves configuration, contract test suites, API characteristics, error management, documentation, and environment deployment. A seemingly simple adapter can take substantial work if a provider has a complex protocol.
 
-### Chi phí thay đổi interface
+### Cost of Changing Interfaces
 
-Nếu sửa:
+If you change:
 
 ```java
 interface StorageFactory {
@@ -82,7 +82,7 @@ interface StorageFactory {
 }
 ```
 
-thành:
+to:
 
 ```java
 interface StorageFactory {
@@ -92,15 +92,15 @@ interface StorageFactory {
 }
 ```
 
-thì mọi concrete factory trước đó phải đáp ứng phương thức mới. Với các lớp triển khai interface, **thêm abstract method là thay đổi hợp đồng ở mức mã nguồn** và có thể làm những implementation cũ không còn biên dịch khi build lại.
+then every prior concrete factory must fulfill the new method. For classes implementing an interface, **adding an abstract method is a source-level contract change** and can break compilation of older implementations on rebuild.
 
-Trong Java có thể dùng `default method` để tránh buộc sửa ngay mọi lớp trong một số tình huống, nhưng nếu phương thức mới mặc định ném `UnsupportedOperationException` trong khi client giả định mọi họ đều hỗ trợ xóa file thì **hợp đồng ngữ nghĩa vẫn bị phá vỡ**.
+In Java, a `default method` can avoid forcing immediate edits across every class in some situations, yet if the new default method throws `UnsupportedOperationException` while clients assume every family supports file deletion, **the semantic contract is still broken**.
 
-Nếu tính năng xóa chỉ áp dụng cho một số nhà cung cấp hoặc một luồng độc lập, hãy cân nhắc một capability riêng hay factory có phạm vi nhỏ hơn. **Không đưa sản phẩm vào abstract factory chung chỉ vì nó thuộc cùng lĩnh vực tên gọi.**
+If deletion applies only to certain providers or an independent flow, consider a separate capability or a smaller-scoped factory. **Do not put a product into a shared abstract factory merely because it falls under the same domain name.**
 
-## 4. Ví dụ Java: factory chịu trách nhiệm về họ, service điều phối nghiệp vụ
+## 4. Java Example: Factory Owns the Family, Service Orchestrates Business Logic
 
-Ví dụ dưới đây là chương trình **tự chứa**. Nó minh họa cách thiết kế không phụ thuộc vào nhà cung cấp trong lớp điều phối `ReportExportService`. Các adapter chỉ mô phỏng việc tải file và tạo link trong bộ nhớ; chúng **không truy cập dịch vụ cloud thật**.
+The example below is a **self-contained** program. It illustrates provider-independent design in the orchestrating class `ReportExportService`. The adapters only simulate uploading files and creating links in memory; they **do not access real cloud services**.
 
 ```java
 import java.util.Objects;
@@ -108,7 +108,7 @@ import java.util.Objects;
 public class DesignEvaluationDemo {
     enum Provider { CLOUD_A, CLOUD_B }
 
-    // Chứng từ giữ ngữ cảnh của nơi đã tải file.
+    // Receipt holding the context of where the file was uploaded.
     static final class UploadedFile {
         final Provider provider;
         final String account;
@@ -121,7 +121,7 @@ public class DesignEvaluationDemo {
         }
     }
 
-    // Hai loại sản phẩm phải thuộc cùng một họ.
+    // Two product types that must belong to the same family.
     interface FileUploader {
         UploadedFile upload(String reportId, String content);
     }
@@ -130,7 +130,7 @@ public class DesignEvaluationDemo {
         String createLink(UploadedFile file);
     }
 
-    // Abstract Factory: tạo hai loại sản phẩm cùng provider và account.
+    // Abstract Factory: creates two product types with the same provider and account.
     interface StorageFactory {
         FileUploader createUploader();
         ShareLinkGenerator createLinkGenerator();
@@ -233,7 +233,7 @@ public class DesignEvaluationDemo {
         }
     }
 
-    // Điều phối nghiệp vụ dùng abstraction, không biết các concrete class.
+    // Business orchestration uses abstractions, unaware of concrete classes.
     static final class ReportExportService {
         private final StorageFactory factory;
 
@@ -256,7 +256,7 @@ public class DesignEvaluationDemo {
         }
     }
 
-    // Composition root chọn một họ và ngữ cảnh trước khi chạy nghiệp vụ.
+    // Composition root selects one family and context before running business logic.
     static StorageFactory selectFactory(
             Provider provider, String account) {
         if (provider == Provider.CLOUD_A) {
@@ -281,7 +281,7 @@ public class DesignEvaluationDemo {
 }
 ```
 
-Lưu thành `DesignEvaluationDemo.java`, biên dịch và chạy với JDK:
+Save as `DesignEvaluationDemo.java`, compile, and run with the JDK:
 
 ```bash
 javac -encoding UTF-8 DesignEvaluationDemo.java
@@ -289,100 +289,100 @@ java DesignEvaluationDemo
 java DesignEvaluationDemo B
 ```
 
-Đầu ra dự kiến cho lần chạy thứ nhất:
+Expected output for the first run:
 
 ```text
 Cloud A: tải REPORT-001
 Đường dẫn: cloud-a://demo-account/A-REPORT-001
 ```
 
-Lần thứ hai dùng Cloud B:
+Second run using Cloud B:
 
 ```text
 Cloud B: tải REPORT-001
 Đường dẫn: cloud-b://demo-account/B-REPORT-001
 ```
 
-`cloud-a://` và `cloud-b://` chỉ là **chuỗi mô phỏng**, không phải URL chia sẻ hợp lệ của nhà cung cấp thật. Ví dụ có chủ đích tập trung vào ranh giới lớp, không mô phỏng xác thực, upload mạng hoặc phân quyền truy cập.
+`cloud-a://` and `cloud-b://` are only **simulated strings**, not valid share URLs of real providers. The example intentionally focuses on class boundaries and does not simulate authentication, network upload, or access control.
 
-### Đánh giá thiết kế của ví dụ
+### Design Evaluation of the Example
 
-- **Đúng vấn đề:** việc tạo link phải dựa trên file do bộ upload **cùng provider và account** tạo ra.
-- **Ranh giới rõ:** factory cung cấp bộ adapter và ngữ cảnh chung; `ReportExportService` quyết định xác thực đầu vào và trình tự upload → tạo link.
-- **Có điểm thay thế:** có thể thay `CloudAFactory` bằng `CloudBFactory` ở nơi lắp ghép mà không đổi code service.
-- **Có ràng buộc ngữ nghĩa:** `requireContext(...)` phát hiện tình huống trộn provider hoặc account. Interface chung tự nó không ngăn được lỗi này.
-- **Vẫn có chi phí:** thêm Cloud C cần adapter, factory mới, thay đổi điểm chọn và chạy lại bộ kiểm thử hợp đồng.
+- **Fits the problem:** link generation must rely on the file produced by the uploader of the **same provider and account**.
+- **Clear boundaries:** the factory provides the adapter set and shared context; `ReportExportService` handles input validation and the upload → link-generation sequence.
+- **Substitutability point:** `CloudAFactory` can be swapped with `CloudBFactory` at the wiring point without changing service code.
+- **Semantic constraint enforced:** `requireContext(...)` catches mixed providers or accounts. Shared interfaces alone do not prevent this error.
+- **Cost still exists:** adding Cloud C requires new adapters, a new factory, updating the selection point, and re-running the contract test suite.
 
-Điểm hạn chế của ví dụ: mỗi lần chạy chỉ xử lý một báo cáo và không cần lưu trạng thái. Trong hệ thống thật, nếu một báo cáo đã nằm trên Cloud A nhưng hôm sau cấu hình mặc định chuyển sang Cloud B, bước tạo lại link **phải dựa vào provider/account đã lưu trong chứng từ**, không được tùy tiện dùng factory mặc định mới. Đồng thời cần kiểm soát idempotency, quyền truy cập, retry và vòng đời tài nguyên theo hợp đồng dịch vụ thực tế.
+Limitation of the example: each run processes a single report and does not need persisted state. In a real system, if a report is already stored on Cloud A and the default configuration switches to Cloud B the next day, regenerating a link **must rely on the provider/account recorded on the receipt**, rather than arbitrarily using the new default factory. Idempotency, access permissions, retries, and resource lifecycles must also be controlled per real service contracts.
 
-## 5. Lựa chọn phạm vi factory: một “họ” là gì?
+## 5. Choosing Factory Scope: What Is a "Family"?
 
-Một rủi ro phổ biến khi áp dụng Abstract Factory là gom mọi dependency có liên quan về mặt tên gọi vào cùng một interface. **Họ sản phẩm phải được xác định bằng ràng buộc tương thích hoặc nhu cầu thay thế đồng bộ**, thay vì chỉ cùng thư mục, cùng module hoặc cùng công ty cung cấp.
+A common risk when applying Abstract Factory is lumping every dependency with a related name into one interface. **A product family must be defined by compatibility constraints or synchronous replacement needs**, rather than merely sharing a folder, module, or vendor.
 
-Trong bài toán Cloud:
+In the Cloud problem:
 
-| Dependency | Có nên đặt trong `StorageFactory`? | Lý do |
+| Dependency | Should It Be in `StorageFactory`? | Reason |
 | --- | --- | --- |
-| `FileUploader` | Có | Tạo file và trả về định danh theo cloud đã chọn |
-| `ShareLinkGenerator` | Có | Phải hiểu đúng định danh và ngữ cảnh từ uploader |
-| `ReportTemplateEngine` | Thường không | Việc dựng nội dung báo cáo có thể độc lập với cloud |
-| `AuditLogger` | Thường không | Ghi nhật ký có thể không phụ thuộc nhà cung cấp |
-| `FileDeleter` | Tùy hợp đồng | Nên chung họ nếu xóa file cùng hệ lưu trữ là trách nhiệm bắt buộc của mọi cloud |
-| `MetricReporter` | Thường không | Metric có thể là dịch vụ hạ tầng dùng chung |
+| `FileUploader` | Yes | Creates file and returns identifier specific to the chosen cloud |
+| `ShareLinkGenerator` | Yes | Must understand the identifier and context from the uploader |
+| `ReportTemplateEngine` | Usually no | Building report content can be independent of cloud storage |
+| `AuditLogger` | Usually no | Logging may not depend on the storage provider |
+| `FileDeleter` | Depends on contract | Should share the family if deleting files on the same storage is mandatory across all clouds |
+| `MetricReporter` | Usually no | Metrics can be a shared infrastructure service |
 
-Nếu `ReportTemplateEngine` có cả phiên bản cho Cloud A và Cloud B **chỉ do trùng tên**, việc đưa nó vào factory sẽ khiến mỗi concrete factory phải tạo thêm một sản phẩm không thực sự cần thay đổi đồng bộ.
+If `ReportTemplateEngine` has versions for Cloud A and Cloud B **only by naming coincidence**, placing it into the factory forces every concrete factory to create an extra product that does not actually need synchronized switching.
 
-### Khi nào nên tách thành các factory nhỏ?
+### When Should a Factory Be Split into Smaller Factories?
 
-Cân nhắc tách khi:
+Consider splitting when:
 
-- Các nhóm sản phẩm có **trục biến thể khác nhau**, chẳng hạn renderer theo Light/Dark nhưng storage theo Cloud A/B.
-- Một số loại sản phẩm chỉ được một phần họ hỗ trợ; interface chung bắt đầu chứa nhiều phương thức ném `UnsupportedOperationException`.
-- Các client khác nhau thường chỉ cần một nhóm nhỏ sản phẩm, trong khi factory trở thành “bảng dịch vụ” quá lớn.
-- Vòng đời và ngữ cảnh của sản phẩm khác nhau đáng kể, ví dụ connection theo giao dịch và client cấu hình bất biến dùng chung ứng dụng.
+- Product groups have **different axes of variation**, such as renderers varying by Light/Dark while storage varies by Cloud A/B.
+- Some product types are supported by only a subset of families; the shared interface starts accumulating methods that throw `UnsupportedOperationException`.
+- Different clients typically need only a small subset of products, while the factory grows into an oversized "service locator table."
+- Product lifecycles and contexts differ substantially, such as per-transaction connections versus an application-wide immutable config client.
 
-Tách nhỏ phải dựa trên **ranh giới nghiệp vụ và tính tương thích thực tế**, không phải áp dụng máy móc một interface cho mỗi phương thức.
+Splitting must be based on **business boundaries and actual compatibility**, not mechanically creating one interface per method.
 
-## 6. So sánh với các lựa chọn đơn giản hơn
+## 6. Comparison with Simpler Alternatives
 
-| Bối cảnh | Hướng lựa chọn phù hợp | Lý do |
+| Context | Suitable Choice | Reason |
 | --- | --- | --- |
-| Một loại sản phẩm có nhiều implementation, như `Parser` | Simple Factory, Factory Method hoặc DI | Chưa có bộ nhiều loại sản phẩm cùng họ |
-| Chỉ cần một instance được cấu hình sẵn trong cả ứng dụng | Inject trực tiếp abstraction | Không có nhu cầu tạo thêm ở client |
-| Hai hoặc nhiều loại sản phẩm phải cùng giao thức, nhà cung cấp hoặc chủ đề | Abstract Factory | Giữ lựa chọn biến thể nhất quán |
-| Một họ sản phẩm cần tạo từ các mẫu đã cấu hình phức tạp | Abstract Factory kết hợp Prototype | Factory quản lý họ; Prototype quản lý cơ chế sao chép |
-| Sản phẩm có cách lắp ghép cấu hình phức tạp nhưng không có nhiều họ | Builder hoặc một factory phù hợp | Vấn đề chính nằm ở quá trình xây dựng một sản phẩm |
-| Chỉ một nơi sử dụng, biến thể chưa chắc sẽ xuất hiện | Có thể tạo trực tiếp qua constructor | Trừu tượng hóa sớm làm tăng chi phí mà chưa có lợi ích rõ |
+| One product type with multiple implementations, such as `Parser` | Simple Factory, Factory Method, or DI | No set of multiple product types sharing a family yet |
+| Only one pre-configured instance needed across the whole application | Inject the abstraction directly | No need for creation on the client side |
+| Two or more product types must share protocol, provider, or theme | Abstract Factory | Keeps variant selection consistent |
+| A product family needs creation from complex pre-configured prototypes | Abstract Factory combined with Prototype | Factory manages the family; Prototype manages cloning |
+| A product has complex assembly/configuration without multiple families | Builder or a suitable factory | The main complexity lies in constructing one product |
+| Only one usage site, and variants may never appear | Instantiate directly via constructor | Premature abstraction adds cost without clear benefit |
 
-Các lựa chọn không nhất thiết loại trừ nhau. Ví dụ `selectFactory(...)` trong mã Java sử dụng điều kiện để chọn **concrete factory**, trong khi Abstract Factory quản lý **các sản phẩm của họ đã chọn**. Có thể dùng dependency injection container hoặc registry thay điểm chọn khi hệ thống cần cấu hình động, nhưng không nên coi công cụ DI là một sự thay thế tự động cho **hợp đồng tương thích giữa các sản phẩm**.
+These choices are not mutually exclusive. For instance, `selectFactory(...)` in the Java code uses conditionals to pick a **concrete factory**, while Abstract Factory manages **the products of the chosen family**. A dependency injection container or registry can replace the selection point when dynamic configuration is needed, but DI tools should not be treated as an automatic replacement for **compatibility contracts among products**.
 
-## 7. Đánh giá vòng đời, trạng thái và tài nguyên
+## 7. Evaluating Lifecycle, State, and Resources
 
-Một thiết kế hợp lý về cấu trúc lớp vẫn có thể gây lỗi nếu factory và sản phẩm giữ tài nguyên nhưng không xác định **ai sở hữu, ai đóng và đóng khi nào**.
+A design with sound class structure can still fail if factories and products hold resources without defining **who owns them, who closes them, and when**.
 
-### Những câu hỏi cần giải đáp
+### Questions to Answer
 
-1. Factory chỉ giữ cấu hình bất biến hay giữ HTTP client, connection pool, thread pool hoặc tài nguyên cần đóng?
-2. Sản phẩm được tạo mới mỗi lần gọi hay dùng chung? Nó có thread-safe không?
-3. Nếu một request tạo uploader và link generator, hai đối tượng có cần cùng phiên, tenant, account hay credential không?
-4. Factory có an toàn để dùng như singleton không, hay phải tạo theo request hoặc phiên làm việc?
-5. Nếu một bước khởi tạo sản phẩm thất bại sau khi đã mở tài nguyên, **ai dọn dẹp phần đã cấp phát**?
+1. Does the factory hold only immutable configuration, or does it hold an HTTP client, connection pool, thread pool, or closeable resources?
+2. Are products created fresh per call or shared? Are they thread-safe?
+3. If a request creates an uploader and a link generator, must both objects share the same session, tenant, account, or credentials?
+4. Is the factory safe to use as a singleton, or must it be created per request or session?
+5. If a product initialization step fails after opening resources, **who cleans up what was already allocated**?
 
-Nếu sản phẩm nắm giữ tài nguyên như stream hoặc connection, có thể cho sản phẩm triển khai `AutoCloseable` và để bên **sở hữu sản phẩm** sử dụng `try-with-resources`. Nếu factory sở hữu pool dùng chung, thành phần sở hữu factory phải đóng nó khi phạm vi sử dụng kết thúc. Không nên để mỗi request tự đóng pool dùng chung.
+If products hold resources like streams or connections, they can implement `AutoCloseable` so the **product owner** uses `try-with-resources`. If the factory owns a shared pool, the component owning the factory must close it when its scope ends. Individual requests should not close a shared pool.
 
-**Cùng class factory chưa chắc cùng ngữ cảnh.** Hai `CloudAFactory` được cấu hình cho account khác nhau có thể tạo ra hai sản phẩm không thể cộng tác, dù cả hai đều là sản phẩm “Cloud A”. Thiết kế phải thể hiện đúng ranh giới account, tenant, môi trường và phiên bản, không chỉ dựa trên tên concrete class.
+**Same factory class does not guarantee same context.** Two `CloudAFactory` instances configured for different accounts can produce two products that cannot collaborate, even though both are "Cloud A" products. The design must capture account, tenant, environment, and version boundaries accurately, not rely solely on concrete class names.
 
-## 8. Kiểm thử hợp đồng: điều kiện bắt buộc để thay họ an toàn
+## 8. Contract Testing: A Prerequisite for Safe Family Swapping
 
-Lợi ích thay factory chỉ đáng tin khi **mỗi concrete factory tuân thủ cùng một bộ hợp đồng**. Hãy tách hai lớp kiểm thử:
+The benefit of swapping factories is trustworthy only when **every concrete factory obeys the same contract suite**. Separate two layers of tests:
 
-1. **Contract tests cho họ sản phẩm:** xác minh mọi factory tạo đúng các loại sản phẩm, đồng nhất cấu hình cần thiết và hoàn thành các tương tác giữa sản phẩm.
-2. **Tests cho luồng nghiệp vụ:** xác minh service quyết định đúng thứ tự và xử lý lỗi, thường dùng test doubles cho dependency không phải đối tượng được tích hợp trong phép thử.
+1. **Contract tests for product families:** verify every factory creates the right product types, maintains required config consistency, and completes cross-product interactions.
+2. **Tests for business workflows:** verify the service determines the right sequence and handles errors, typically using test doubles for dependencies not under integration in that test.
 
-Ví dụ về **contract test đơn giản** sử dụng các class trong `DesignEvaluationDemo`:
+Example of a **simple contract test** using classes in `DesignEvaluationDemo`:
 
 ```java
-// Có thể đặt phương thức này bên trong DesignEvaluationDemo.
+// This method can be placed inside DesignEvaluationDemo.
 static void verifyFactory(StorageFactory factory) {
     FileUploader uploader = factory.createUploader();
     ShareLinkGenerator generator = factory.createLinkGenerator();
@@ -401,130 +401,130 @@ static void verifyAllFactories() {
 }
 ```
 
-Test trên kiểm tra được sự cộng tác trong **mô hình giả lập** của ví dụ; trong ứng dụng thật, cần bổ sung oracle kiểm tra link thực sự trỏ tới file đã upload, đúng quyền truy cập, đúng account và có thể truy cập theo chính sách. Không nên dùng cùng logic sai trong cả hai sản phẩm rồi kết luận “round-trip thành công là đủ”: cần dữ liệu chuẩn và nguồn kỳ vọng độc lập.
+The test above verifies collaboration in the example's **simulated model**; in a real application, add an oracle verifying that the link actually points to the uploaded file, has the right permissions, belongs to the right account, and is accessible under policy. Do not embed the same flawed logic in both products and conclude "round-trip succeeded so it is enough": independent golden data and expectations are required.
 
-### Ma trận kiểm thử bảo trì
+### Maintenance Test Matrix
 
-| Trường hợp | Kỳ vọng | Mục tiêu |
+| Case | Expectation | Target |
 | --- | --- | --- |
-| Upload A → tạo link bằng A cùng account | Thành công | Cặp sản phẩm đúng họ |
-| Upload B → tạo link bằng B cùng account | Thành công | Cặp sản phẩm đúng họ |
-| Upload A → tạo link bằng B | Từ chối theo hợp đồng ví dụ | Phát hiện trộn họ |
-| Upload A/account X → tạo link A/account Y | Từ chối | Phát hiện trộn ngữ cảnh |
-| Upload thất bại | Service không báo xuất báo cáo thành công | Điều phối lỗi |
-| Upload thành công nhưng tạo link thất bại | Có trạng thái phục hồi hoặc đối soát | Không mất dấu tài nguyên đã tạo |
-| Thêm Cloud C | Chạy lại contract suite trên toàn bộ loại sản phẩm | Hạn chế hồi quy khi mở rộng |
+| Upload A → create link with A, same account | Succeeds | Product pair of the same family |
+| Upload B → create link with B, same account | Succeeds | Product pair of the same family |
+| Upload A → create link with B | Rejected per example contract | Detects family mixing |
+| Upload A/account X → create link A/account Y | Rejected | Detects context mixing |
+| Upload fails | Service does not report export success | Error orchestration |
+| Upload succeeds but link creation fails | Recovery or reconciliation state exists | No orphaned created resources |
+| Add Cloud C | Re-run contract suite across all product types | Limits regressions when extending |
 
-Trong một hệ thống có yêu cầu tương thích chéo hoặc hỗ trợ chia sẻ giữa account, ma trận phải được điều chỉnh **theo quy định nghiệp vụ đã công bố**. Mẫu Abstract Factory không tự quy định rằng mọi tổ hợp khác họ luôn bị cấm.
+In a system requiring cross-compatibility or cross-account sharing, the matrix must be adjusted **according to published business rules**. The Abstract Factory pattern does not dictate that cross-family combinations are always forbidden.
 
-## 9. Chiến lược bảo trì khi các yêu cầu thay đổi
+## 9. Maintenance Strategy When Requirements Change
 
-### Tình huống A: Thêm một concrete family
+### Scenario A: Adding a Concrete Family
 
-Giả sử bổ sung Cloud C. Quy trình hợp lý:
+Suppose Cloud C is added. Reasonable workflow:
 
-1. Xác định hợp đồng chung mà Cloud C phải đáp ứng: upload, tạo link, định danh, account, quyền truy cập.
-2. Viết `CloudCUploader` và `CloudCLinkGenerator` cùng ngữ cảnh.
-3. Tạo `CloudCFactory` triển khai đầy đủ `StorageFactory`.
-4. Bổ sung cách chọn/đăng ký Cloud C tại điểm lắp ghép, kèm cấu hình và kiểm tra tính hợp lệ.
-5. Chạy contract suite chung, các bài test đặc thù Cloud C và kiểm thử luồng xuất báo cáo.
-6. Cập nhật tài liệu giới hạn của provider, vận hành, cấu hình và quy trình đối soát lỗi.
+1. Define the shared contract Cloud C must satisfy: upload, link creation, identifier, account, access permissions.
+2. Implement `CloudCUploader` and `CloudCLinkGenerator` sharing context.
+3. Create `CloudCFactory` implementing `StorageFactory` completely.
+4. Add selection/registration of Cloud C at the wiring point, along with configuration and validation.
+5. Run the shared contract suite, Cloud C–specific tests, and report-export flow tests.
+6. Update documentation on provider limits, operations, configuration, and error reconciliation procedures.
 
-Client sử dụng abstraction có thể giữ nguyên, **nhưng** điểm đăng ký, cấu hình và môi trường vẫn cần được quản lý. Không nên khẳng định chỉ việc tạo một concrete factory mới là toàn hệ thống tự nhận ra provider mới.
+Clients using abstractions can remain unchanged, **yet** registration points, configuration, and environments still need management. Do not claim that merely creating a new concrete factory makes the entire system recognize the new provider automatically.
 
-### Tình huống B: Thêm loại sản phẩm chung
+### Scenario B: Adding a Shared Product Type
 
-Giả sử tất cả các cloud đều phải hỗ trợ `FileDeleter` để dọn dẹp file sau khi báo cáo hết hạn. Trước khi thêm `createDeleter()`, cần kiểm tra:
+Suppose all clouds must support `FileDeleter` to clean up files after reports expire. Before adding `createDeleter()`, check:
 
-- Mỗi provider **thực sự** có khả năng xóa tương đương theo hợp đồng không?
-- Xóa file có cùng ràng buộc provider/account với upload và tạo link không?
-- Nếu một nhà cung cấp xóa bất đồng bộ, interface chung có diễn đạt rõ trạng thái `PENDING`, `DONE`, `FAILED` không?
-- Những client nào cần sản phẩm xóa, và có thể mở rộng hợp đồng mà không làm client cũ hiểu sai không?
+- Does every provider **truly** offer equivalent deletion capability under the contract?
+- Does file deletion share the same provider/account constraints as upload and link generation?
+- If one provider deletes asynchronously, does the shared interface clearly express `PENDING`, `DONE`, `FAILED` states?
+- Which clients need the delete product, and can the contract be extended without confusing existing clients?
 
-Nếu câu trả lời phù hợp, mở rộng Abstract Factory và cập nhật từng concrete factory. Nếu không, cân nhắc một **capability interface riêng**, một tác vụ bảo trì độc lập hoặc thiết kế lại ranh giới factory thay vì đưa vào phương thức mặc định ném lỗi.
+If the answers align, extend the Abstract Factory and update each concrete factory. Otherwise, consider a **separate capability interface**, an independent maintenance job, or redesigning factory boundaries rather than adding default methods that throw errors.
 
-### Tình huống C: Thay đổi luồng nghiệp vụ
+### Scenario C: Changing Business Workflow
 
-Nếu ứng dụng cần kiểm tra quyền chia sẻ, lưu metadata hoặc gửi thông báo sau khi tạo link, thay đổi này thường thuộc **ReportExportService** hay các thành phần điều phối liên quan. Chỉ cần sửa factory nếu có một yêu cầu mới về **loại sản phẩm hoặc cách cấu hình sản phẩm**.
+If the application needs to verify sharing permissions, persist metadata, or send notifications after creating a link, that change usually belongs in **ReportExportService** or related orchestration components. Only modify the factory if there is a new requirement regarding **product types or product configuration**.
 
-Điều này giúp tránh việc concrete factory của Cloud A, B và C chứa ba bản sao quy trình nghiệp vụ khác nhau.
+This avoids having concrete factories for Cloud A, B, and C contain three duplicated copies of different business workflows.
 
-### Tình huống D: Chuyển đổi từ code cũ
+### Scenario D: Migrating from Legacy Code
 
-Một lộ trình chuyển đổi ít rủi ro:
+A low-risk migration path:
 
-1. **Ghi nhận hành vi hiện tại:** tên provider, các đối tượng liên quan, tài nguyên và quy tắc tương thích của từng cặp.
-2. **Tạo interface sản phẩm:** bao quanh các adapter hiện có, giữ nguyên hành vi đã được kiểm thử.
-3. **Tạo Abstract Factory:** mỗi concrete factory chỉ chịu trách nhiệm cấp các adapter thuộc cùng họ.
-4. **Dời điểm chọn biến thể:** gom những nhánh `if/switch` ở client về điểm cấu hình hoặc composition root.
-5. **Inject factory vào service:** để logic nghiệp vụ chỉ làm việc qua các abstraction và giữ nguyên trình tự xử lý cần thiết.
-6. **Chạy thử từng họ và chuyển dần:** bổ sung contract tests; khi được phép, chuyển từng luồng sang cơ chế mới, quan sát lỗi rồi loại bỏ nhánh khởi tạo cũ.
+1. **Document current behavior:** provider names, involved objects, resources, and compatibility rules for each pair.
+2. **Create product interfaces:** wrap existing adapters while preserving tested behavior.
+3. **Create the Abstract Factory:** each concrete factory is solely responsible for supplying adapters of the same family.
+4. **Move variant selection:** consolidate `if/switch` branches from clients into a configuration point or composition root.
+5. **Inject the factory into services:** so business logic works only through abstractions and preserves required execution order.
+6. **Test each family and migrate incrementally:** add contract tests; when approved, switch one flow at a time to the new mechanism, monitor errors, then remove legacy instantiation branches.
 
-Không nhất thiết refactor tất cả client trong một lần. Với hệ thống có nhiều provider hoặc môi trường, có thể chuyển đổi theo từng luồng, miễn là tránh trộn sản phẩm từ hai cách cấu hình trong cùng một giao dịch.
+You do not have to refactor all clients at once. In systems with multiple providers or environments, migration can proceed flow by flow, as long as products from two configuration paths are not mixed within the same transaction.
 
-## 10. Các dấu hiệu cần xem lại quyết định thiết kế
+## 10. Signals to Revisit the Design Decision
 
-| Dấu hiệu trong code hoặc vận hành | Nguyên nhân đáng kiểm tra | Hướng xử lý |
+| Signal in Code or Operations | Root Cause Worth Checking | Remediation |
 | --- | --- | --- |
-| Client thường xuyên ép kiểu về `CloudAUploader` | Interface sản phẩm thiếu hợp đồng cần thiết hoặc dùng sai abstraction | Xem lại khả năng chung, không đưa điều kiện provider tràn vào client |
-| Concrete factory có hàng chục phương thức tạo ít liên quan | Ranh giới họ sản phẩm quá rộng | Phân nhóm lại theo biến thể và tương tác thật |
-| Nhiều phương thức trả `null` hoặc ném `UnsupportedOperationException` | Không phải họ nào cũng hỗ trợ cùng capability | Xem lại hợp đồng chung, tách capability hoặc factory |
-| Thêm một loại sản phẩm làm sửa mọi factory và nhiều client | Chi phí mở rộng theo trục loại sản phẩm | Cân nhắc tính bắt buộc của loại mới và tách interface phù hợp |
-| Một factory dùng chung bị thay cấu hình khi đang có request | Phạm vi sống/cấu hình sai | Dùng factory bất biến hoặc scope theo tenant/request |
-| Bài test chỉ kiểm tra `instanceof` | Chưa kiểm tra tương thích ngữ nghĩa | Bổ sung integration/contract tests trên cặp sản phẩm |
-| Adapter cùng provider nhưng hoạt động trên account khác | Factory không bảo toàn ngữ cảnh | Ràng buộc account và kiểm tra trên kết quả |
-| Logic upload → tạo link nằm trong từng concrete factory | Trộn logic tạo sản phẩm với điều phối | Chuyển workflow về service |
-| Có nhiều lớp factory nhưng chỉ một sản phẩm đơn giản | Có thể đang trừu tượng hóa quá sớm | Đánh giá Simple Factory hoặc inject trực tiếp |
+| Client frequently casts to `CloudAUploader` | Product interface lacks required contract or wrong abstraction is used | Re-examine shared capabilities without letting provider conditionals leak into the client |
+| Concrete factory has dozens of loosely related creation methods | Product-family boundary is too broad | Regroup by actual variation and interaction |
+| Many methods return `null` or throw `UnsupportedOperationException` | Not every family supports the same capabilities | Revisit shared contract, split capabilities or factories |
+| Adding one product type forces edits to every factory and many clients | Extension cost along the product-type axis | Evaluate whether the new type is mandatory and split interfaces appropriately |
+| A shared factory has its config mutated during active requests | Wrong lifecycle/configuration scope | Use immutable factories or scope per tenant/request |
+| Tests check only `instanceof` | Semantic compatibility is untested | Add integration/contract tests across product pairs |
+| Same-provider adapters operate on different accounts | Factory does not preserve context | Enforce account constraints and verify on outputs |
+| Upload → link-generation logic lives inside each concrete factory | Mixing product creation with orchestration | Move workflow to the service |
+| Many factory classes exist for a single simple product | Possible premature abstraction | Evaluate Simple Factory or direct injection |
 
-**Không phải mọi dấu hiệu đều buộc phải refactor ngay.** Hãy dựa trên lỗi thực tế, mức thay đổi dự kiến, chi phí kiểm thử và mức ảnh hưởng tới client để chọn thứ tự xử lý.
+**Not every signal requires immediate refactoring.** Prioritize based on actual defects, expected change rate, testing cost, and impact on clients.
 
-## 11. Rubric đánh giá thiết kế trước khi triển khai
+## 11. Pre-Implementation Design Evaluation Rubric
 
-Có thể dùng bảng dưới đây như công cụ thảo luận trong buổi review. Chấm **0 = chưa đạt**, **1 = đạt một phần**, **2 = đạt rõ ràng** cho mỗi tiêu chí; điểm chỉ giúp nhóm nhìn thấy vấn đề, **không phải công thức tự động quyết định dùng pattern**.
+The table below can serve as a discussion aid in design reviews. Score **0 = not met**, **1 = partially met**, **2 = clearly met** for each criterion; scores help the team spot issues, **not serve as an automatic formula deciding pattern usage**.
 
-| Tiêu chí | 0 điểm | 1 điểm | 2 điểm |
+| Criterion | 0 Points | 1 Point | 2 Points |
 | --- | --- | --- | --- |
-| **Sự cần thiết của họ** | Các sản phẩm độc lập | Có liên quan nhưng chưa có ràng buộc rõ | Cần được chọn cùng biến thể để cộng tác đúng |
-| **Hợp đồng tương thích** | Chỉ có tên lớp/interface | Có mô tả nhưng thiếu trường hợp biên | Có bất biến ngữ nghĩa rõ, đo/kiểm thử được |
-| **Mức ổn định của loại sản phẩm** | Thường xuyên thêm/xóa loại | Một số loại còn thay đổi | Các loại chung tương đối ổn định |
-| **Nhu cầu thay thế họ** | Chỉ một biến thể, không có kế hoạch thay | Có nhu cầu dự kiến | Có nhiều họ đang dùng hoặc sẽ được hỗ trợ rõ ràng |
-| **Ranh giới trách nhiệm** | Factory chứa nghiệp vụ | Còn vài nhánh tạo phân tán | Tạo sản phẩm và workflow được tách nhất quán |
-| **Chiến lược kiểm thử** | Chỉ compile/kiểm tra kiểu | Có test từng implementation | Có contract/integration tests theo họ và ngữ cảnh |
-| **Ownership/vòng đời** | Không xác định | Có tài liệu nhưng chưa kiểm tra | Có scope, cấu hình và cơ chế đóng/thu hồi rõ ràng |
+| **Need for a family** | Products are independent | Related, but without clear constraints | Must be chosen in the same variant to collaborate properly |
+| **Compatibility contract** | Only class/interface names exist | Described, but missing edge cases | Clear semantic invariants, measurable/testable |
+| **Stability of product types** | Types are frequently added/removed | Some types still change | Shared types are relatively stable |
+| **Need to swap families** | Single variant, no plans to swap | Anticipated need | Multiple families in use or clearly planned |
+| **Responsibility boundaries** | Factory contains business logic | A few scattered creation branches remain | Product creation and workflow are cleanly separated |
+| **Testing strategy** | Compile/type checks only | Per-implementation tests exist | Contract/integration tests cover families and contexts |
+| **Ownership/lifecycle** | Undefined | Documented, not yet verified | Clear scope, configuration, and closing/cleanup mechanism |
 
-Sau khi chấm, hãy thảo luận những hàng được **0 hoặc 1**: có cần làm rõ hợp đồng, chọn phạm vi factory nhỏ hơn, thêm test hay dùng giải pháp đơn giản hơn không? Một dự án có thể quyết định **chưa dùng Abstract Factory** dù điểm các tiêu chí kỹ thuật tốt, nếu chi phí cấu trúc không tương xứng với nhu cầu.
+After scoring, discuss rows marked **0 or 1**: do contracts need clarification, should factory scope be narrowed, should tests be added, or would a simpler solution fit better? A project may decide **not to use Abstract Factory yet** even when technical criteria score well, if structural overhead does not justify the need.
 
-## 12. Một quyết định thiết kế mẫu có thể trình bày trong review
+## 12. Sample Design Decision Ready for Review
 
-**Bối cảnh:** Báo cáo được lưu trên Cloud A hoặc Cloud B. Uploader và LinkGenerator phải dùng cùng provider và account; ứng dụng cần hỗ trợ thêm provider theo thời gian.
+**Context:** Reports are stored on Cloud A or Cloud B. Uploader and LinkGenerator must use the same provider and account; the application needs to support additional providers over time.
 
-**Quyết định:** Dùng `StorageFactory` với hai phương thức tạo `FileUploader` và `ShareLinkGenerator`. Composition root chọn concrete factory theo cấu hình của tác vụ. `ReportExportService` điều phối kiểm tra đầu vào, upload và tạo link; chứng từ lưu provider/account cần thiết để xử lý lại về sau.
+**Decision:** Use `StorageFactory` with two creation methods for `FileUploader` and `ShareLinkGenerator`. The composition root selects a concrete factory from job configuration. `ReportExportService` orchestrates input validation, upload, and link generation; the receipt stores the provider/account needed for later reprocessing.
 
-**Lợi ích mong đợi:** Client không phụ thuộc lớp adapter cụ thể; các sản phẩm được cấp qua một factory cùng ngữ cảnh; thêm Cloud C có thể giữ nguyên logic service nếu hợp đồng chung không đổi.
+**Expected benefits:** Client does not depend on concrete adapter classes; products are supplied through one factory sharing context; adding Cloud C can leave service logic unchanged if the shared contract holds.
 
-**Đánh đổi:** Tăng abstraction và mã lắp ghép; thêm một loại sản phẩm vào factory sẽ ảnh hưởng mọi concrete factory; phải kiểm tra các adapter không trộn provider/account và cùng tuân thủ quy tắc lỗi.
+**Trade-offs:** Increases abstractions and wiring code; adding a product type to the factory affects all concrete factories; adapters must be tested not to mix providers/accounts and to follow uniform error rules.
 
-**Điều kiện chấp nhận:** Có contract tests cho ít nhất Cloud A và B; có bài test trộn họ/account; cấu hình factory được chọn rõ theo phạm vi; cách xử lý lỗi upload thành công nhưng tạo link thất bại được mô tả trong workflow.
+**Acceptance criteria:** Contract tests exist for at least Cloud A and B; family/account-mixing tests exist; factory configuration is clearly scoped; error handling when upload succeeds but link generation fails is specified in the workflow.
 
-**Khi xem xét lại:** Nếu về sau chỉ còn một provider, client không cần tạo nhiều loại sản phẩm hoặc các loại thay đổi độc lập, đánh giá việc thu gọn factory và loại bỏ các tầng trừu tượng không còn giá trị. Nếu xuất hiện các loại sản phẩm không được mọi provider hỗ trợ, xem lại ranh giới/capability thay vì thêm phương thức không thực hiện được.
+**When to revisit:** If only one provider remains later, the client no longer needs multiple product types, or types evolve independently, evaluate collapsing the factory and removing abstraction layers that no longer add value. If product types emerge that not every provider supports, revisit boundaries/capabilities rather than adding unimplementable methods.
 
-## 13. Bài tập tự đánh giá
+## 13. Self-Evaluation Exercise
 
-Một công ty triển khai công cụ thông báo với ba kênh: **Email**, **SMS** và **Push**. Mỗi kênh có một `MessageSender`. Đồng thời, một hệ thống phân tích chạy hai engine **Engine X** và **Engine Y**; mỗi engine cần một `QueryBuilder` và `ResultMapper` phải dùng chung dialect, quy tắc mapping và phiên bản schema.
+A company deploys a notification tool with three channels: **Email**, **SMS**, and **Push**. Each channel has a `MessageSender`. Meanwhile, an analytics system runs two engines, **Engine X** and **Engine Y**; each engine needs a `QueryBuilder` and a `ResultMapper` that must share dialect, mapping rules, and schema version.
 
-Hãy đánh giá:
+Evaluate:
 
-1. Trường hợp MessageSender nên ưu tiên Simple Factory/DI hay Abstract Factory? Tại sao?
-2. Trường hợp QueryBuilder + ResultMapper có tạo thành họ sản phẩm không? Những ràng buộc ngữ nghĩa nào cần kiểm tra?
-3. Nếu engine phân tích tăng từ 2 lên 4, nhưng vẫn chỉ có 2 loại sản phẩm, số ô ma trận thay đổi ra sao?
-4. Nếu cần thêm `SchemaValidator` cho mọi engine, chi phí thay đổi nằm ở trục nào? Cần kiểm chứng gì trước khi thêm phương thức vào factory?
-5. Nếu engine X và Y dùng chung một mapper thật sự độc lập với dialect, có nhất thiết tạo hai lớp mapper không?
-6. Nếu query builder phụ thuộc connection đang mở, cần mô tả ownership và vòng đời như thế nào?
+1. For `MessageSender`, should Simple Factory/DI or Abstract Factory be preferred? Why?
+2. Do `QueryBuilder + ResultMapper` form a product family? Which semantic constraints must be checked?
+3. If analytics engines grow from 2 to 4 while product types stay at 2, how does the matrix cell count change?
+4. If `SchemaValidator` must be added for every engine, on which axis does the change cost lie? What must be verified before adding the method to the factory?
+5. If Engine X and Engine Y share a single mapper that is genuinely dialect-independent, is it mandatory to create two mapper classes?
+6. If the query builder depends on an open connection, how should ownership and lifecycle be described?
 
-**Gợi ý:** Với một loại `MessageSender`, Simple Factory hoặc DI có thể đủ. Với `QueryBuilder` và `ResultMapper` cần chọn cùng engine/dialect, Abstract Factory đáng cân nhắc. Ma trận từ **2 × 2 = 4** lên **4 × 2 = 8 ô**; thêm một loại sản phẩm cho 4 engine tạo thành **4 × 3 = 12 ô**. Không phải mỗi ô bắt buộc là một class riêng nếu có triển khai dùng chung đúng hợp đồng. Cần kiểm tra schema, kiểu dữ liệu, đơn vị, quyền sở hữu connection và tính tương thích khi mapper đọc kết quả do builder tạo ra.
+**Hints:** For a single `MessageSender` type, Simple Factory or DI may suffice. For `QueryBuilder` and `ResultMapper` needing synchronized engine/dialect selection, Abstract Factory is worth considering. The matrix grows from **2 × 2 = 4** to **4 × 2 = 8 cells**; adding a product type across 4 engines creates **4 × 3 = 12 cells**. Each cell does not strictly require its own separate class if a shared implementation fulfills the contract. Check schemas, data types, units, connection ownership, and compatibility when the mapper reads results produced by the builder.
 
-## Tổng kết
+## Summary
 
-Đánh giá Abstract Factory cần nhìn đồng thời **ba yếu tố**: có thật sự tồn tại **họ sản phẩm phải cộng tác**, chi phí mở rộng theo **hai chiều họ và loại sản phẩm**, và khả năng duy trì **hợp đồng, vòng đời cùng kiểm thử** theo thời gian.
+Evaluating Abstract Factory requires examining **three factors** together: whether a **product family that must collaborate** genuinely exists, extension costs along **both family and product-type axes**, and the ability to maintain **contracts, lifecycles, and tests** over time.
 
-Hãy dùng Abstract Factory khi client cần đổi **cả một bộ sản phẩm tương thích** qua một interface ổn định. Đặt lựa chọn họ tại một điểm cấu hình, giữ workflow ở tầng điều phối, ghi rõ các bất biến ngữ nghĩa và chạy contract tests trên mỗi concrete factory. Khi hệ thống nhỏ hoặc chỉ có một loại sản phẩm độc lập, chọn giải pháp đơn giản hơn vẫn là một quyết định thiết kế hợp lý. Một mẫu thiết kế tốt là mẫu làm **thay đổi dự kiến dễ thực hiện hơn mà không chuyển gánh nặng sang các phần khác của hệ thống**.
+Use Abstract Factory when the client needs to swap **an entire set of compatible products** through a stable interface. Place family selection at one configuration point, keep workflows in an orchestration layer, state semantic invariants explicitly, and run contract tests on every concrete factory. When a system is small or has only one independent product type, choosing a simpler solution remains a sound design decision. A good design pattern is one that makes **expected changes easier to implement without shifting undue burden onto other parts of the system**.

@@ -1,1549 +1,1549 @@
-# Biến Sprint Review thành cổng nghiệm thu duy nhất
+# Turning the Sprint Review into the Sole Acceptance Gate
 
-## 1. Sai lầm điển hình: “Cứ để cuối Sprint khách hàng duyệt”
+## 1. Classic Mistake: “Just Let the Customer Sign Off at the End of the Sprint”
 
-Một Scrum Team xây dựng nền tảng học trực tuyến. Sprint kéo dài hai tuần; mục tiêu hiện tại là giúp người học đăng ký khóa miễn phí, nhận xác nhận chính xác và mở bài đầu tiên.
+A Scrum Team is building an online learning platform. Sprints last two weeks; the current objective is enabling learners to enroll in a free course, receive accurate confirmation, and open their first lesson.
 
-Ngày thứ tư, Developers đã tích hợp được luồng đăng ký qua giao diện, API và cơ sở dữ liệu, đồng thời kiểm thử những trường hợp quan trọng. Một đại diện nghiệp vụ có thể xem thử ngay để kiểm tra cách người học hiểu trạng thái xác nhận.
+On day four, Developers integrated the enrollment flow across UI, API, and database, and tested the critical cases. A business representative could test it immediately to verify whether learners understand the confirmation status.
 
-Thế nhưng nhóm nhận chỉ thị:
+Yet the team receives this directive:
 
-> “Đừng cho ai xem trước Sprint Review. Đến cuối Sprint khách hàng mới nghiệm thu. Chỉ sau khi được ký ở cuộc họp đó mới đánh dấu Done và cho phát hành.”
+> “Do not show anything before the Sprint Review. Wait until Sprint end for customer acceptance. Only after sign-off in that meeting can you mark items Done and allow release.”
 
-Tới ngày Review, khách hàng nhận ra thông báo “Đã xử lý” quá mơ hồ: người học không biết đã đăng ký thành công hay cần thử lại. Vấn đề đáng lẽ có thể được phát hiện từ ngày thứ tư nay phải chờ gần hết Sprint. Trong thời gian đó, nhiều câu chuyện khác tiếp tục sử dụng cùng giả định sai.
+By Review day, the customer realizes the message “Processed” is too vague: learners cannot tell whether enrollment succeeded or if they should retry. An issue catchable on day four waited nearly the whole Sprint. Meanwhile, several other stories continued using the same flawed assumption.
 
-Nhóm có thể còn gặp hai tác động:
+The team may suffer two further effects:
 
-1. **Giá trị bị giữ trong hàng chờ**: Increment đã đạt chuẩn chất lượng nhưng không được giao cho người dùng chỉ vì một buổi họp chưa diễn ra.
-2. **Chất lượng bị đánh đồng với sự đồng ý của người dự họp**: Một demo được khen vẫn có thể thiếu kiểm thử phân quyền, dữ liệu hoặc Definition of Done; ngược lại, một Increment đã Done không tự mất trạng thái đó vì một stakeholder muốn thêm tính năng mới.
+1. **Value trapped in queues:** An Increment already meeting quality standards cannot reach users simply because a meeting has not occurred yet.
+2. **Quality equated with attendee approval:** A praised demo can still lack authorization, data, or Definition of Done checks; conversely, a Done Increment does not lose Done status because a stakeholder wants a brand-new feature.
 
-Trong module **AGILE_DEVELOPMENT**, chủ đề **Sai lầm thường gặp** này giúp phân biệt ba việc thường bị trộn lẫn: **kiểm tra và thích ứng trong Sprint Review**, **xác nhận chất lượng của Increment theo Definition of Done**, và **phê duyệt phát hành/nghiệm thu theo quy tắc riêng nếu có**.
+In the **AGILE_DEVELOPMENT** module, this **Common Mistakes** topic distinguishes three routinely conflated things: **inspecting and adapting in Sprint Review**, **verifying Increment quality against the Definition of Done**, and **release approval / contractual acceptance under separate rules if applicable**.
 
-**Thông điệp trung tâm:** *Sprint Review không phải cổng kiểm tra cuối cùng quyết định phần mềm đã Done hay chưa, và cũng không được dùng làm cổng mặc định giữ giá trị đến cuối Sprint. Nó là cơ hội cộng tác, kiểm tra kết quả và điều chỉnh tương lai.*
+**Central message:** *Sprint Review is not a final inspection gate deciding whether software is Done, nor a default holding gate keeping value until Sprint end. It is an opportunity for collaboration, inspecting results, and adapting the future.*
 
-## 2. Sprint Review thực sự nhằm mục đích gì?
+## 2. What Is the Sprint Review Actually For?
 
-Theo **Scrum Guide 2020**, mục đích của **Sprint Review** là **kiểm tra kết quả của Sprint và xác định những điều chỉnh trong tương lai**. Scrum Team trình bày kết quả công việc của mình với stakeholders quan trọng và cùng thảo luận tiến độ hướng **Product Goal**.
+According to the **2020 Scrum Guide**, the purpose of the **Sprint Review** is **to inspect the outcome of the Sprint and determine future adaptations**. The Scrum Team presents the results of its work to key stakeholders and discusses progress toward the **Product Goal**.
 
-Buổi Review không chỉ là trình diễn một chiều. Những người tham gia có thể cùng bàn:
+The Review is not a one-way presentation. Participants collaborate on:
 
-- Phần nào của sản phẩm đã tiến triển và người dùng có thể làm gì?
-- Tình hình thị trường, hành vi người dùng hoặc điều kiện kinh doanh có gì mới?
-- Giả định nào đã được xác nhận hoặc bị phản bác?
-- Product Backlog nên được điều chỉnh ra sao để tăng giá trị?
-- Rủi ro và cơ hội nào đáng ưu tiên cho những Sprint tiếp theo?
+- Which parts of the product progressed and what can users now do?
+- What changed in the market, user behavior, or business environment?
+- Which assumptions were confirmed or disproven?
+- How should the Product Backlog be adjusted to increase value?
+- Which risks and opportunities deserve priority in coming Sprints?
 
-**Sprint Review là sự kiện làm việc để kiểm tra và thích ứng**, không phải sân khấu để Scrum Team báo cáo đạt bao nhiêu phần trăm hay buổi lễ xin chữ ký cho từng task.
+**Sprint Review is a working session to inspect and adapt**, not a stage for reporting completion percentages or collecting signatures per task.
 
-### 2.1. Ba ý chính của Sprint Review
+### 2.1. Three Core Ideas of Sprint Review
 
-| Ý chính | Diễn giải thực hành | Nếu bị hiểu sai |
+| Core Idea | Practical Meaning | When Misunderstood |
 | --- | --- | --- |
-| **Inspect** | Kiểm tra kết quả thực, tiến triển tới Product Goal và thông tin mới | Chỉ xem slide/tỷ lệ task mà không thử phần mềm |
-| **Collaborate** | Scrum Team và stakeholders cùng hiểu giá trị, bất định và lựa chọn | Chỉ một “người duyệt” phát biểu, những người khác nghe |
-| **Adapt** | Điều chỉnh Product Backlog hoặc hướng giải quyết khi có cơ sở | Dừng ở “đồng ý/không đồng ý”, không có quyết định sản phẩm |
+| **Inspect** | Inspect actual results, progress toward Product Goal, and new facts | Viewing slides/task % without trying real software |
+| **Collaborate** | Scrum Team and stakeholders explore value, uncertainty, and options together | One “approver” speaks while everyone else listens |
+| **Adapt** | Update Product Backlog or solution direction when warranted | Stopping at “approved/rejected” with no product decisions |
 
-### 2.2. Vị trí trong chu kỳ Scrum
+### 2.2. Position in the Scrum Cycle
 
-Sprint Review diễn ra **gần cuối Sprint**, trước **Sprint Retrospective**. Nó không phải sự kiện đầu tiên được phép xuất hiện phản hồi: việc làm rõ Product Backlog, trao đổi với Product Owner, cộng tác với stakeholders và kiểm thử có thể diễn ra trong cả Sprint.
+Sprint Review occurs **near the end of the Sprint**, before the **Sprint Retrospective**. It is not the first allowed moment for feedback: Product Backlog clarification, Product Owner dialogue, stakeholder collaboration, and testing can occur throughout the Sprint.
 
-**Scrum không yêu cầu chờ tới Sprint Review mới cho người dùng hoặc Product Owner xem Increment**.
+**Scrum does not require waiting until Sprint Review for users or the Product Owner to see an Increment.**
 
-### 2.3. Thời lượng không biến Review thành “hội đồng nghiệm thu”
+### 2.3. Timeboxes Do Not Make Review an “Acceptance Board”
 
-Với Sprint dài một tháng, Scrum Guide giới hạn Sprint Review trong tối đa **bốn giờ**; Sprint ngắn thường có buổi Review ngắn hơn. Timebox giúp buổi làm việc tập trung vào kiểm tra và thích ứng, **không tạo quyền phê duyệt pháp lý**.
+For a one-month Sprint, the Scrum Guide caps Sprint Review at **four hours**; shorter Sprints usually have shorter Reviews. Timeboxing keeps the working session focused on inspection and adaptation, **without granting legal sign-off powers**.
 
-Thời lượng, thành phần dự họp và mẫu biên bản có thể được điều chỉnh theo bối cảnh, nhưng không nên làm mất mục đích sự kiện.
+Duration, attendees, and note formats can adapt to context, provided the event’s purpose remains intact.
 
-## 3. Nguyên tắc thường bị bỏ qua: Sprint Review không phải cổng phát hành giá trị
+## 3. Often-Ignored Principle: Sprint Review Is Not a Gate to Releasing Value
 
-Scrum Guide nêu rõ: **một Increment có thể được giao cho stakeholders trước khi Sprint kết thúc, và Sprint Review không được xem như cổng để phát hành giá trị**.
+The Scrum Guide states explicitly: **an Increment may be delivered to stakeholders prior to the end of the Sprint, and the Sprint Review should never be considered a gate to releasing value**.
 
-Điều này có hai vế cần đọc cùng nhau:
+Two halves must be read together:
 
-1. **Không phải đợi cuối Sprint** mới có thể mang phần kết quả đạt chuẩn đến người dùng/stakeholders.
-2. **Không có nghĩa mọi Increment phải được đưa lên production ngay**; quy định về bảo mật, vận hành, dữ liệu, kiểm soát rollout hoặc hợp đồng vẫn có thể áp dụng.
+1. **No need to wait until Sprint end** to bring compliant results to users/stakeholders.
+2. **This does not mean every Increment must deploy to production immediately**; security, operations, data, rollout control, or contractual rules may still apply.
 
-### 3.1. “Có thể giao sớm” khác “bắt buộc phát hành mỗi ngày”
+### 3.1. “Can Deliver Early” Differs from “Must Release Daily”
 
-Ví dụ:
+Examples:
 
-- Một Increment đạt Definition of Done vào thứ Tư và hệ thống cho phép phát hành an toàn: nhóm **có thể giao trước Review**.
-- Increment đạt DoD nhưng rollout phụ thuộc một lịch vận hành đã duyệt: nhóm có thể **giữ trạng thái Done** và phát hành theo chính sách, không giả rằng Sprint Review là quyền duyệt duy nhất.
-- Một prototype chưa đạt DoD được đưa cho người dùng thử để học về giao diện: đó là **nguyên mẫu hoặc thử nghiệm có điều kiện**, không được trình bày như Increment Done.
+- An Increment meets Definition of Done on Wednesday and safe release conditions hold: the team **can deliver before Review**.
+- An Increment meets DoD, yet rollout depends on an approved maintenance window: the team **preserves Done status** and releases per policy, without pretending Sprint Review is the sole approval authority.
+- A prototype short of DoD is shown to learners to study UI comprehension: that is a **prototype or conditional trial**, never presented as a Done Increment.
 
-**Đừng biến câu “Review không phải release gate” thành lý do bỏ release policy.** Vấn đề là dùng sai mục đích Scrum Review để thay cho những quyết định có bản chất khác.
+**Do not twist “Review is not a release gate” into an excuse to ignore release policies.** The mistake is misusing Scrum Review to substitute for decisions of a different nature.
 
-### 3.2. Sơ đồ so sánh hai dòng công việc
+### 3.2. Diagram Comparing Two Workflows
 
 ~~~mermaid
 flowchart TD
-    subgraph Wrong["Sai lầm: Review là cổng duy nhất"]
-        A1["Phát triển và test"] --> B1["Chờ cuối Sprint"]
-        B1 --> C1["Sprint Review xin duyệt"]
-        C1 --> D1{"Có chữ ký?"}
-        D1 -->|"Có"| E1["Đánh dấu Done và cho giao"]
-        D1 -->|"Không"| F1["Để lại mọi việc và chờ chu kỳ sau"]
+    subgraph Wrong["Mistake: Review as the Sole Gate"]
+        A1["Develop and test"] --> B1["Wait for Sprint end"]
+        B1 --> C1["Sprint Review for approval"]
+        C1 --> D1{"Signed off?"}
+        D1 -->|"Yes"| E1["Mark Done and release"]
+        D1 -->|"No"| F1["Hold everything until next cycle"]
     end
-    subgraph Better["Phù hợp hơn: chất lượng, giao giá trị, học hỏi"]
-        A2["PBI được phát triển/tích hợp"] --> B2{"Đạt Definition of Done?"}
-        B2 -->|"Chưa"| C2["Tiếp tục hoàn thiện và kiểm chứng"]
+    subgraph Better["Better Fit: Quality, Value Delivery, Learning"]
+        A2["PBI developed/integrated"] --> B2{"Meets Definition of Done?"}
+        B2 -->|"Not yet"| C2["Continue finishing and verifying"]
         C2 --> A2
-        B2 -->|"Đạt"| D2["Increment Done"]
-        D2 --> E2["Giao/phát hành khi điều kiện áp dụng cho phép"]
+        B2 -->|"Yes"| D2["Done Increment"]
+        D2 --> E2["Deliver/release when applicable rules permit"]
         D2 --> F2["Sprint Review: inspect & adapt"]
-        E2 --> G2["Phản hồi từ sử dụng"]
+        E2 --> G2["Feedback from usage"]
         G2 --> F2
-        F2 --> H2["Điều chỉnh Product Backlog"]
+        F2 --> H2["Adapt Product Backlog"]
     end
 ~~~
 
-Nhánh “Đạt DoD” không miễn các **điều kiện release riêng**. Nhánh Review không nên thay cho kiểm thử, an toàn dữ liệu hoặc quyết định nghiệm thu hợp đồng.
+The “Meets DoD” branch does not waive separate **release conditions**. The Review branch must never replace testing, data safety, or contractual acceptance decisions.
 
-## 4. Definition of Done quyết định tính hoàn tất của Increment
+## 4. Definition of Done Determines Increment Completeness
 
-Trong Scrum, **Definition of Done (DoD)** là mô tả chính thức trạng thái của Increment khi nó đáp ứng các thước đo chất lượng cần thiết của sản phẩm. Đây là **commitment của Increment**.
+In Scrum, the **Definition of Done (DoD)** is a formal description of the state of the Increment when it meets the quality measures required for the product. It is the **commitment for the Increment**.
 
-Khi một Product Backlog Item đáp ứng DoD, nó có thể tạo thành một phần Increment. Nếu một PBI **không đáp ứng DoD**, nó không thể được phát hành hoặc thậm chí được giới thiệu tại Sprint Review như **một phần Increment đã Done**; PBI ấy quay lại Product Backlog để được xem xét trong tương lai.
+When a Product Backlog Item meets DoD, an Increment is born. If a PBI **does not meet DoD**, it cannot be released or even presented at Sprint Review as **a completed Increment**; it returns to the Product Backlog for future consideration.
 
-Điểm quan trọng: **người dự Sprint Review không được dùng lời khen hoặc chữ ký để biến công việc chưa đạt DoD thành Done**.
+Crucial point: **Sprint Review attendees cannot use praise or signatures to turn non-DoD work into Done.**
 
-### 4.1. Một DoD minh họa cho sản phẩm học trực tuyến
+### 4.1. Illustrative DoD for an Online Learning Product
 
-Tùy sản phẩm và chuẩn tổ chức, DoD có thể bao gồm:
+Depending on the product and organizational standards, DoD might include:
 
-- Mã đã được tích hợp và review theo chính sách.
-- Kiểm thử tự động và kiểm thử tích hợp phù hợp với rủi ro đạt.
-- Các quy tắc nghiệp vụ được xác minh qua ví dụ chấp nhận.
-- Quyền truy cập tài khoản và dữ liệu được kiểm chứng.
-- Migration dữ liệu (nếu có) được thử và có cơ chế khôi phục theo quyền.
-- Những lỗi nghiêm trọng thuộc phạm vi làm việc đã được xử lý tới tiêu chuẩn áp dụng.
-- Tài liệu vận hành, logging và khả năng quan sát cần thiết đã sẵn sàng.
-- Không còn điều kiện bắt buộc chưa được đáp ứng để công việc được gọi Done.
+- Code integrated and reviewed per policy.
+- Risk-appropriate automated and integration tests passing.
+- Business rules verified against acceptance examples.
+- Account and data access permissions verified.
+- Data migrations (if any) tested with authorized recovery mechanisms.
+- Critical defects within scope resolved to applicable standards.
+- Operational docs, logging, and required observability ready.
+- No remaining mandatory criteria left unmet for calling work Done.
 
-**Danh sách là ví dụ**, không phải một DoD Scrum áp dụng mọi sản phẩm. Nếu tổ chức có chuẩn áp dụng cho mọi Scrum Team, DoD phải tuân thủ ít nhất những chuẩn ấy. Nếu nhiều Scrum Teams cùng làm một sản phẩm, chúng cần **cùng định nghĩa và tuân thủ DoD chung**.
+**This list is illustrative**, not a universal Scrum DoD. If organizational standards apply across all Scrum Teams, DoD must meet at least those standards. If multiple Scrum Teams work on one product, they must **mutually define and comply with the same DoD**.
 
-### 4.2. Điều không nên nhét vào DoD chỉ để “có người duyệt”
+### 4.2. What Not to Stuff into DoD Just to Get “Sign-Off”
 
-Đôi khi nhóm đặt một bước “đã có chữ ký của khách hàng tại Sprint Review” vào DoD dù yêu cầu này không thuộc chất lượng sản phẩm hoặc chưa phải nghĩa vụ thực. Điều ấy:
+Teams sometimes put “customer signature at Sprint Review” into DoD even when it is neither product quality nor a real obligation. That:
 
-- Khiến DoD phụ thuộc **lịch của stakeholder**, không chỉ trạng thái Increment.
-- Tạo hàng chờ kể cả khi công việc kỹ thuật đã đạt chuẩn.
-- Làm méo throughput, Cycle Time và dự báo vì “Done” bị buộc theo lịch họp.
-- Khiến đội khó giao giá trị trước khi Review.
+- Ties DoD to **stakeholder meeting calendars**, not Increment state.
+- Creates queues even when engineering meets all standards.
+- Distorts throughput, Cycle Time, and forecasts because “Done” waits on meeting schedules.
+- Prevents delivering value before Review.
 
-Nếu cần **formal acceptance** theo hợp đồng, hãy quản lý rõ như một quy trình/điều kiện hợp đồng thay vì mặc định đánh đồng với mục đích của Sprint Review. Nếu một yêu cầu chấp thuận là kiểm soát bắt buộc trước một hành động cụ thể, cần tôn trọng nó **ở đúng cổng tương ứng**, không tự xóa.
+If **formal acceptance** is contractually required, manage it explicitly as a contractual procedure/criterion instead of conflating it with Sprint Review’s purpose. If an approval is a mandatory control before a specific action, respect it **at its proper gate** rather than deleting it unilaterally.
 
-### 4.3. Câu hỏi kiểm tra trạng thái
+### 4.3. Questions to Verify Status
 
-Trước khi gọi Done, hãy hỏi:
+Before calling Done, ask:
 
-> “Increment đã đáp ứng DoD của sản phẩm hay chưa?”
+> “Does the Increment meet the product’s Definition of Done?”
 
-Trước khi phát hành, hỏi tiếp:
+Before releasing, ask next:
 
-> “Điều kiện kỹ thuật, vận hành và thẩm quyền áp dụng cho đợt phát hành đã đáp ứng hay chưa?”
+> “Are applicable technical, operational, and authorization conditions for this release met?”
 
-Trước khi báo “đã nghiệm thu hợp đồng”, hỏi riêng:
+Before reporting “contractually accepted,” ask separately:
 
-> “Bằng chứng và thủ tục nghiệm thu theo hợp đồng đã hoàn tất bởi người có quyền chưa?”
+> “Have contractual acceptance evidence and procedures been completed by an authorized signatory?”
 
-Ba câu hỏi **không có cùng câu trả lời mặc định**.
+These three questions **do not share the same default answer**.
 
-## 5. Phân biệt acceptance criteria, DoD, release và nghiệm thu hợp đồng
+## 5. Distinguishing Acceptance Criteria, DoD, Release, and Contractual Acceptance
 
-Chỉ khi tách các khái niệm, nhóm mới có thể tổ chức phản hồi sớm mà vẫn minh bạch trách nhiệm.
+Only by separating these concepts can teams organize early feedback while keeping accountabilities transparent.
 
-| Khái niệm | Mục đích | Cách kiểm tra | Điều không nên suy ra |
+| Concept | Purpose | How Checked | What Not to Infer |
 | --- | --- | --- | --- |
-| **Acceptance criteria** | Làm rõ hành vi mong đợi của một PBI | Ví dụ nghiệp vụ, kiểm thử, trao đổi PO/Developers | Một test PBI xanh nghĩa mọi chất lượng đã đạt |
-| **Definition of Done** | Cam kết chất lượng cho Increment Scrum | Bằng chứng chất lượng áp dụng cho sản phẩm | Có chữ ký nghiệm thu pháp lý |
-| **Increment** | Phần sản phẩm có thể sử dụng, cộng với các Increment trước và đã được tích hợp | DoD, tính tương thích và sử dụng được | Bắt buộc đã lên production |
-| **Release authorization** | Kiểm soát lúc/tại đâu/cho ai triển khai | Gate vận hành, quyền, an toàn, rollout, rollback | DoD có thể được bỏ hoặc Review là cổng mặc định |
-| **Sprint Review** | Kiểm tra kết quả Sprint và điều chỉnh tương lai | Cộng tác về Increment, Product Goal, backlog, feedback | Tự động đồng nghĩa release sign-off |
-| **Contractual acceptance** | Chấp nhận nghĩa vụ theo tài liệu/thẩm quyền hợp đồng | Tiêu chí, chứng từ, chữ ký/quy trình áp dụng | Cứ demo được là được thanh toán |
-| **User outcome** | Đo người dùng có đạt kết quả mong muốn | Sử dụng thực, nghiên cứu, số liệu có ngữ cảnh | Phần mềm đã deploy là giá trị chắc chắn |
+| **Acceptance criteria** | Clarify expected behavior of a PBI | Business examples, tests, PO/Developer alignment | One passing PBI test means all quality is met |
+| **Definition of Done** | Quality commitment for a Scrum Increment | Applicable product quality evidence | Equals legal acceptance sign-off |
+| **Increment** | Usable product addition, integrated with prior Increments | DoD, compatibility, usability | Must already be in production |
+| **Release authorization** | Control when/where/to whom deployment exposes | Operational gates, permissions, safety, rollout, rollback | DoD can be skipped or Review is default gate |
+| **Sprint Review** | Inspect Sprint outcome and adapt the future | Collaborating on Increment, Product Goal, backlog, feedback | Automatically equals release sign-off |
+| **Contractual acceptance** | Accept obligations under contract docs/authority | Criteria, records, authorized signatures/procedures | Demoing automatically triggers payment |
+| **User outcome** | Measure whether users achieve desired results | Real usage, research, contextual metrics | Deployed software guarantees value |
 
-### 5.1. Ba phản ví dụ rõ ràng
+### 5.1. Three Clear Counter-Examples
 
-**Trường hợp A — Đã Done, chưa phát hành:** Increment đăng ký đã đạt DoD, nhưng đợt rollout cho người dùng thật phải chờ một gate bảo mật đã được lên lịch. Trạng thái chất lượng không vì thế trở thành “chưa Done”; phải quản lý sự chờ ở bước release, cùng rủi ro và người có quyền.
+**Case A — Done, Not Yet Released:** The enrollment Increment meets DoD, yet production rollout awaits a scheduled security gate. Quality status does not revert to “not Done”; manage the release wait, risks, and gate owners explicitly.
 
-**Trường hợp B — Đã demo, chưa Done:** Người học thấy một giao diện có nút đăng ký, nhưng backend chưa ngăn yêu cầu trùng và có lỗi phân quyền. Không thể gọi một phần Increment Done dù màn hình được khen.
+**Case B — Demoed, Not Done:** Learners see a UI with an enrollment button, yet the backend fails to block duplicate requests and has an authorization flaw. No Increment part is Done regardless of UI praise.
 
-**Trường hợp C — Đã giao và được khen, chưa nghiệm thu hợp đồng:** Stakeholder sử dụng thử thành công, nhưng mốc nghiệm thu yêu cầu kiểm thử dữ liệu, tài liệu và người ký được ủy quyền. Sprint Review không tự hoàn thành thủ tục ấy.
+**Case C — Delivered and Praised, Not Contractually Accepted:** Stakeholders test successfully, yet the contract milestone requires data-audit evidence, documentation, and an authorized signature. Sprint Review alone does not fulfill that procedure.
 
-### 5.2. Acceptance criteria không là cơ chế chấp thuận pháp lý mặc định
+### 5.2. Acceptance Criteria Are Not a Default Legal Sign-Off
 
-Trong cách làm user story, các tiêu chí chấp nhận cụ thể thường là một phần **Conversation/Confirmation** giúp Product Owner và Developers hiểu cùng một hành vi. Chúng không tự tạo quyền đổi hợp đồng hoặc tự động đáp ứng điều kiện nghiệm thu của một tổ chức.
+In user-story practice, concrete acceptance criteria act as **Conversation/Confirmation** helping Product Owner and Developers share behavioral understanding. They do not automatically create contract-amendment rights or fulfill formal procurement acceptance.
 
-Ngược lại, nếu hợp đồng quy định một hành vi cụ thể, nhóm cần có cách **truy vết nghĩa vụ đó tới ví dụ và bằng chứng kiểm chứng** phù hợp.
+Conversely, if a contract mandates specific behavior, trace those obligations to suitable **examples and verification evidence**.
 
-## 6. Hậu quả 1: hàng chờ review nhân tạo làm chậm dòng giá trị
+## 6. Consequence 1: Artificial Review Queues Slow the Flow of Value
 
-Đặt một cuộc họp cố định làm cổng duy nhất tạo ra **thời gian chờ dù phần mềm đã sẵn**. Tác động có thể thấy rõ trong Cycle Time, lead time từ Done tới sử dụng và thời gian phản hồi.
+Making one fixed meeting the sole gate creates **waiting time even when software is ready**. Impact shows in Cycle Time, Done-to-use lead time, and feedback latency.
 
-### 6.1. Ví dụ số học nhỏ
+### 6.1. Small Arithmetic Example
 
-Giả sử một PBI bắt đầu sáng thứ Hai, đạt DoD vào chiều thứ Tư, nhưng Sprint Review chỉ diễn ra thứ Sáu tuần sau.
+Suppose a PBI starts Monday morning, meets DoD Wednesday afternoon, yet Sprint Review sits on Friday of next week.
 
-Để tránh đếm sai, ta quy ước trong ví dụ:
+To avoid miscounting, define conventions in this example:
 
-- **Cycle Time theo workflow phát triển:** từ lúc bắt đầu PBI tới lúc đạt DoD; giả sử 3 ngày làm việc.
-- **Thời gian chờ release vì lịch Review:** thêm 7 ngày làm việc sau DoD.
-- **Thời gian từ bắt đầu tới có thể sử dụng:** \(3+7=10\) ngày làm việc, nếu không có công việc khác hoặc thời gian chồng lắp.
+- **Development workflow Cycle Time:** from PBI start to meeting DoD; assume 3 working days.
+- **Release waiting time due to Review schedule:** an extra 7 working days after DoD.
+- **Time from start to usable:** \(3+7=10\) working days, assuming no parallel steps or overlap.
 
-Nếu điều kiện release thực sự cho phép ngay sau DoD, việc giữ 7 ngày chỉ vì muốn đợi Review là **hàng chờ không cần thiết**.
+If real release rules permit shipping right after DoD, holding 7 days purely to wait for Review is **unnecessary queue wait**.
 
-Nhưng không nên cộng 7 ngày vào Cycle Time **nếu định nghĩa kết thúc của Cycle Time là DoD**. Nhóm cần dùng hai phép đo có ranh giới rõ để thấy chậm trễ phát sinh ở đâu.
+Yet do not add those 7 days into Cycle Time **if Cycle Time’s finish definition is DoD**. Use two cleanly bounded measurements to reveal where delay occurs.
 
-### 6.2. Biểu đồ giá trị bị giữ lại
+### 6.2. Chart of Held Value
 
 ~~~mermaid
 flowchart LR
-    A["PBI bắt đầu"] -->|"3 ngày"| B["Đạt DoD"]
-    B -->|"7 ngày chờ họp"| C["Sprint Review"]
-    C --> D["Có thể giao nếu đã đủ điều kiện"]
-    E["Phương án tốt hơn"] --> F["Đạt DoD"]
-    F -->|"Điều kiện release đã đáp ứng"| G["Giao giá trị sớm"]
-    G --> H["Phản hồi trước Review"]
-    H --> I["Sprint Review giàu dữ liệu hơn"]
+    A["PBI starts"] -->|"3 days"| B["Meets DoD"]
+    B -->|"7 days waiting for meeting"| C["Sprint Review"]
+    C --> D["Deliverable if conditions met"]
+    E["Better option"] --> F["Meets DoD"]
+    F -->|"Release rules satisfied"| G["Deliver value early"]
+    G --> H["Feedback before Review"]
+    H --> I["Richer data at Sprint Review"]
 ~~~
 
-**Thời gian ví dụ hoàn toàn giả định.** Nhiều trường hợp có lý do release hợp lệ ngoài Review; phải xác minh trước khi gọi một khoảng chờ là lãng phí.
+**All example durations are hypothetical.** Many cases have valid release controls outside Review; verify before labeling a wait as waste.
 
-### 6.3. Một hệ quả ít được nhìn thấy
+### 6.3. A Less Visible Side Effect
 
-Khi nhóm phải chờ cổng duyệt cuối Sprint, mọi người có thể cố “nhồi” nhiều thay đổi trước buổi Review. PR và kiểm thử dồn cuối kỳ, hàng chờ dài, lỗi tích hợp phát hiện muộn. Việc này đi ngược **phản hồi sớm và giao tăng dần** trong Agile.
+When forced to wait for an end-of-Sprint gate, people try to “cram” many changes before Review. PRs and testing bunch up at period end, queues lengthen, and integration bugs surface late—contradicting Agile’s **early feedback and incremental delivery**.
 
-## 7. Hậu quả 2: chuyển Sprint Review thành buổi xin phép khiến cộng tác kém đi
+## 7. Consequence 2: Turning Sprint Review Into a Permission Ceremony Hurts Collaboration
 
-Khi Review chỉ còn “được duyệt hay không”, các bên dễ rơi vào thế đối đầu:
+When Review becomes purely “pass or fail,” parties turn adversarial:
 
-- Developers muốn chứng minh mọi thứ đã xong để tránh bị bác.
-- Stakeholders có thể cảm thấy phải tìm lỗi vào phút cuối vì đây là **cơ hội duy nhất**.
-- Product Owner ngại nêu bất định vì có thể bị hiểu là chưa hoàn thành.
-- Những ý tưởng mới bị xem thành “lỗi nghiệm thu” thay vì cơ hội học hỏi.
-- Mọi người xem phản hồi như một bản án cho công việc đã làm, không phải dữ liệu để định hướng tương lai.
+- Developers try to prove everything is finished to avoid rejection.
+- Stakeholders feel pressured to hunt for flaws at the last minute because this is their **only chance**.
+- The Product Owner hesitates to mention uncertainty lest it look incomplete.
+- New ideas get treated as “acceptance failures” rather than learning opportunities.
+- Feedback feels like a verdict on past work instead of data shaping the future.
 
-### 7.1. Từ “bị chấm điểm” sang “cùng kiểm tra điều đã học”
+### 7.1. From “Being Graded” to “Jointly Inspecting Learning”
 
-| Câu hỏi chỉ nhằm duyệt | Câu hỏi hỗ trợ Review thật |
+| Gate-Only Question | Question Supporting Real Review |
 | --- | --- |
-| “Khách hàng có ký cho Done không?” | “Kết quả Done hiện tại giải quyết phần nào của Product Goal?” |
-| “Có lỗi nào để trả lại Sprint không?” | “Trong tình huống sử dụng thật, còn điều gì chưa hiểu đúng?” |
-| “Đã làm đủ 100% Sprint Backlog chưa?” | “Sprint Goal đã đạt tới mức nào và Increment thực sự cho phép điều gì?” |
-| “Có cần ép mọi người cam kết xong hết tuần sau?” | “Thông tin mới làm thứ tự Product Backlog thay đổi thế nào?” |
-| “Ai có trách nhiệm khiến stakeholder không thích?” | “Giả định về người dùng, dữ liệu hoặc ngữ cảnh nào cần thử tiếp?” |
+| “Will the customer sign off Done?” | “Which part of the Product Goal do current Done results solve?” |
+| “Are there bugs to reject the Sprint?” | “In real usage scenarios, what remains misunderstood?” |
+| “Did we hit 100% of Sprint Backlog?” | “How far did the Sprint Goal advance, and what does the Increment enable?” |
+| “Should everyone pledge to finish next week?” | “How do new facts reorder the Product Backlog?” |
+| “Who is to blame if stakeholders dislike it?” | “Which user, data, or context assumptions should we test next?” |
 
-### 7.2. Review không phải báo cáo tuần cho quản lý
+### 7.2. Review Is Not a Weekly Management Report
 
-Một buổi họp chỉ có số ticket, velocity, biểu đồ burndown và slide công việc không chứng minh giá trị đã được kiểm tra. Những số liệu có thể giúp thảo luận, nhưng cần **quan sát Increment và phản hồi bám Product Goal**.
+A meeting filled with ticket counts, velocity, burndown charts, and task slides proves no product value inspection. Metrics can inform conversation, yet **observing the Increment and Product Goal feedback** remain central.
 
-### 7.3. Kết thúc Review nên có hiểu biết và hướng đi
+### 7.3. End Review With Shared Insight and Direction
 
-Không nhất thiết phải tạo một “biên bản duyệt” cứng. Đầu ra có ích có thể gồm:
+A rigid “sign-off protocol” is unnecessary. Useful outputs include:
 
-- Điều đã học về giá trị và người dùng.
-- Vấn đề mới và rủi ro được nhận diện.
-- Những PBI cần làm rõ/thay thứ tự.
-- Giả thuyết hoặc thí nghiệm cần thực hiện.
-- Quyết định nào đã nằm trong quyền PO/nhóm và quyết định nào cần người có thẩm quyền khác.
+- Lessons learned about value and users.
+- Newly identified issues and risks.
+- PBIs needing clarification or reordering.
+- Hypotheses or experiments to run.
+- Which decisions lie within PO/team authority vs. needing other decision-makers.
 
-## 8. Hậu quả 3: trộn “lỗi” với “mong muốn mới” làm backlog rối
+## 8. Consequence 3: Mixing “Bugs” with “New Wishes” Clutters the Backlog
 
-Trong Review, stakeholder nói:
+During Review, a stakeholder says:
 
-> “Màn hình đăng ký nên gửi email xác nhận nữa.”
+> “The enrollment screen should send a confirmation email too.”
 
-Ý kiến này có thể là:
+This comment might be:
 
-1. **Lỗi so với tiêu chí đã có** nếu email là yêu cầu bắt buộc đã được làm rõ.
-2. **Sự chưa rõ phạm vi** nếu các bên từng dùng từ “xác nhận” nhưng chưa thống nhất kênh.
-3. **Cơ hội sản phẩm mới** nếu email là một khả năng bổ sung chưa nằm trong phạm vi.
-4. **Thay đổi hợp đồng** nếu thêm email làm thay nghĩa vụ, giá, mốc hoặc điều kiện nghiệm thu.
+1. **A defect against committed criteria** if email was an agreed mandatory requirement.
+2. **Scope ambiguity** if parties used “confirmation” without agreeing on channels.
+3. **A new product opportunity** if email is an unbuilt enhancement.
+4. **A contractual change** if adding email alters obligations, price, dates, or acceptance terms.
 
-Nếu nhóm gộp cả bốn vào “Review chưa pass”, họ đánh mất thông tin ra quyết định.
+Lumping all four into “Review failed” throws away decision-making clarity.
 
-### 8.1. Một bảng phân loại phản hồi
+### 8.1. Feedback Triage Table
 
-| Phản hồi | Câu hỏi phân loại | Hành động phù hợp |
+| Feedback | Classification Question | Appropriate Action |
 | --- | --- | --- |
-| Không thể đăng ký khi mạng chập chờn | Có vi phạm hành vi/DoD đã xác định? | Tái hiện, sửa lỗi, kiểm thử |
-| Nút mở bài khó tìm | Có phải vấn đề usability và giá trị? | Nghiên cứu, sửa trong phạm vi nếu phù hợp |
-| Muốn email xác nhận | Đã thuộc nghĩa vụ/tiêu chí chưa? | Làm rõ, ưu tiên hoặc trình change request |
-| Muốn gợi ý khóa bằng AI | Có là năng lực mới? | Kiểm chứng giá trị, quyền và phạm vi; chưa cam kết |
-| Thấy dữ liệu của tài khoản khác | Rủi ro phân quyền, dữ liệu | Bảo vệ người dùng, xử lý theo yêu cầu an toàn và quyền |
-| Muốn đổi ngày nghiệm thu | Ảnh hưởng mốc hợp đồng? | Đưa qua chủ thể có quyền quyết định |
+| Cannot enroll on flaky network | Violates agreed behavior/DoD? | Reproduce, fix, test |
+| Start-lesson button hard to find | Usability and value issue? | Research, fix in scope if appropriate |
+| Want confirmation email | Already part of criteria/obligations? | Clarify, prioritize, or raise change request |
+| Want AI course recommendations | New capability? | Validate value, permissions, scope; do not promise yet |
+| Sees another account’s data | Authorization/data risk | Protect users, handle per security/access rules |
+| Wants acceptance date moved | Affects contract milestone? | Route to authorized decision-maker |
 
-**Ghi phản hồi không có nghĩa nhận cam kết làm ngay.** Product Owner quản lý hiệu quả Product Backlog; nếu ràng buộc hợp đồng áp dụng, việc đổi nghĩa vụ phải qua thẩm quyền riêng.
+**Logging feedback never means committing to build immediately.** The Product Owner manages the Product Backlog effectively; where contracts bind, altering obligations follows dedicated authority.
 
-## 9. Hậu quả 4: lỗi chất lượng bị phát hiện muộn hoặc bị “ký cho qua”
+## 9. Consequence 4: Quality Bugs Surface Late or Get “Signed Through”
 
-Một nhóm lầm tưởng rằng “có khách hàng xem cuối Sprint” là đủ kiểm soát chất lượng. Nhưng Review không thay:
+Some teams assume “customer eyes at Sprint end” suffices for quality control. Yet Review cannot replace:
 
 - Unit/integration/contract tests.
-- Kiểm thử đồng thời và retry.
-- Kiểm thử phân quyền, bảo vệ dữ liệu.
-- Review mã và tích hợp liên tục.
-- Kiểm thử accessibility hoặc hiệu năng khi là tiêu chuẩn áp dụng.
-- Migration/rollback và khả năng vận hành khi cần.
+- Concurrency and retry testing.
+- Authorization and data-protection testing.
+- Code reviews and continuous integration.
+- Accessibility or performance checks when standards apply.
+- Migration/rollback and operability checks when needed.
 
-**Một buổi demo chủ yếu đi theo happy path rất khó phát hiện race condition, lộ dữ liệu hoặc vấn đề khi mạng lỗi.**
+**A happy-path demo rarely catches race conditions, data leaks, or network-failure bugs.**
 
-### 9.1. Ví dụ hỏng đăng ký khi retry
+### 9.1. Duplicate-Enrollment Retry Example
 
-Trong demo, người học bấm “Đăng ký” một lần và nhận trạng thái thành công. Nhưng ở mạng thật, client timeout rồi gửi lại yêu cầu. Hai request có thể tạo hai bản ghi đăng ký đang có hiệu lực nếu tính nhất quán chưa được bảo vệ.
+In a demo, a learner clicks “Enroll” once and sees success. On real networks, clients time out and retry. Two requests can create two active enrollment rows unless consistency is protected.
 
-Nếu DoD yêu cầu kiểm thử những trường hợp này mà chưa đạt, nhóm **không có Increment Done cho PBI đó**, dù khách hàng vỗ tay tại Review.
+If DoD requires verifying these cases and they fail, the team has **no Done Increment for that PBI**, even if the customer applauds at Review.
 
-### 9.2. Ba lớp phát hiện
+### 9.2. Three Detection Layers
 
-| Lớp | Phát hiện gì? | Ví dụ |
+| Layer | What It Detects | Examples |
 | --- | --- | --- |
-| **Tại mã/CI** | Sai quy tắc, regression, hợp đồng kỹ thuật | Unit/contract/integration tests |
-| **Tại tích hợp/DoD** | Luồng end-to-end và điều kiện chất lượng | Đăng ký không tạo trùng, phân quyền đúng |
-| **Tại phản hồi người dùng/Review** | Giả định giá trị, khả năng sử dụng, điều cần làm tiếp | Người học không hiểu trạng thái hoặc khó mở bài |
+| **Code/CI** | Broken logic, regressions, technical contracts | Unit/contract/integration tests |
+| **Integration/DoD** | End-to-end flows and quality conditions | Enrollment prevents duplicates, proper permissions |
+| **User feedback/Review** | Value assumptions, usability, next steps | Learners misread status or miss start button |
 
-Ba lớp **bổ sung nhau**, không thể thay thế đơn giản bằng một cổng duy nhất.
+These three layers **complement one another**; one gate cannot substitute for all three.
 
-## 10. Hậu quả 5: Product Owner trở thành “người ký Done”
+## 10. Consequence 5: The Product Owner Becomes a “Done Sign-Off Stamp”
 
-Trong Scrum, Product Owner chịu trách nhiệm **tối đa hóa giá trị sản phẩm** và **quản lý hiệu quả Product Backlog**. Product Owner không được định nghĩa như một “người phê duyệt cuối cùng” có thể bật/tắt trạng thái Done của Increment bằng cảm tính.
+In Scrum, the Product Owner is accountable for **maximizing product value** and **effective Product Backlog management**. The PO is not defined as a “final approver” flipping Increment Done status by whim.
 
-Developers chịu trách nhiệm tạo Increment **đáp ứng Definition of Done**. Scrum Master giúp Scrum Team hiểu và áp dụng Scrum hiệu quả. Stakeholders đóng góp phản hồi và thông tin giá trị.
+Developers are accountable for creating an Increment **meeting the Definition of Done**. The Scrum Master helps the Scrum Team understand and apply Scrum effectively. Stakeholders contribute feedback and value context.
 
-### 10.1. Phân biệt trách nhiệm
+### 10.1. Distinguishing Accountabilities
 
-| Chủ thể | Trách nhiệm liên quan | Không nên gán nhầm |
+| Actor | Relevant Accountability | Should Not Be Misassigned As |
 | --- | --- | --- |
-| **Developers** | Tạo Increment chất lượng, kiểm chứng DoD, thích ứng kế hoạch thực hiện | “Chỉ cần khách hàng thích là được coi Done” |
-| **Product Owner** | Product Goal, giá trị và Product Backlog; trao đổi với stakeholders | “Một mình ký thay mọi tiêu chuẩn an toàn/hợp đồng” |
-| **Scrum Master** | Hỗ trợ Scrum, gỡ trở ngại và cải tiến hiệu quả | “Chủ tịch hội đồng nghiệm thu” |
-| **Stakeholders** | Mang phản hồi, nhu cầu và bối cảnh kinh doanh | “Mọi lời góp ý là lệnh đổi scope” |
-| **Release/security/operations** | Điều kiện vận hành/an toàn trong quyền | “Chỉ cần tham gia Review là được phép bỏ gate” |
-| **Contract/procurement authority** | Thủ tục thay đổi và nghiệm thu theo hợp đồng nếu có | “Là Product Owner theo định nghĩa Scrum” |
+| **Developers** | Build quality Increments, verify DoD, adapt execution plan | “Customer liking it makes it Done” |
+| **Product Owner** | Product Goal, value, Product Backlog; stakeholder alignment | “Solely signs off instead of safety/contract standards” |
+| **Scrum Master** | Support Scrum, remove impediments, improve effectiveness | “Chair of the acceptance board” |
+| **Stakeholders** | Bring feedback, needs, business context | “Every suggestion is a scope order” |
+| **Release/security/ops** | Operational/safety gates within authority | “Attending Review waives mandatory gates” |
+| **Contract/procurement authority** | Formal contract changes and acceptance if applicable | “Is the Product Owner per Scrum” |
 
-### 10.2. Trường hợp PO chưa thể quyết định một thay đổi
+### 10.2. When the PO Lacks Authority for a Change
 
-Người dùng yêu cầu chức năng nằm ngoài SOW. PO có thể ủng hộ nó theo giá trị, nhưng **không nhất thiết có quyền sửa hợp đồng hoặc chi thêm ngân sách**. Việc cần làm là ghi phản hồi, phân tích tác động rồi chuyển đúng người phê duyệt.
+Users ask for a feature outside the SOW. The PO may support its value yet **lack authority to amend contracts or add budget**. Record the feedback, analyze impact, and route to the proper approver.
 
-### 10.3. Tránh cấu trúc “chỉ stakeholder mới được nói chuyện với Developer”
+### 10.3. Avoid “Only Stakeholders May Talk to Developers”
 
-Nếu mọi câu hỏi nhỏ phải đợi Review, Developers dễ xây theo giả định và làm lại. Hãy thiết kế cách cộng tác trong Sprint, đồng thời giữ Product Owner minh bạch về Product Backlog và những quyết định thuộc quyền mình.
+If every tiny question waits for Review, Developers build on guesses and redo work. Design healthy mid-Sprint collaboration while keeping Product Backlog decisions transparent with the Product Owner.
 
-## 11. Quy trình đúng hơn: hoàn tất chất lượng, giao khi được phép, học liên tục
+## 11. Better Workflow: Meet Quality, Deliver When Permitted, Learn Continuously
 
-Thay vì một cổng “đến Review mới được Done”, thiết kế **những đường trách nhiệm rõ**:
+Replace “Done only at Review” with **clear decision paths**:
 
 ~~~mermaid
 flowchart TD
-    A["Product Goal và PBI có giá trị"] --> B["Refinement: làm rõ hành vi và rủi ro"]
-    B --> C["Developers phát triển/tích hợp/test"]
-    C --> D{"Đạt Definition of Done?"}
-    D -->|"Chưa"| C
-    D -->|"Đạt"| E["Increment Done, có thể sử dụng"]
-    E --> F{"Điều kiện release áp dụng đã đáp ứng?"}
-    F -->|"Có"| G["Phát hành/giao theo chính sách"]
-    F -->|"Chưa"| H["Xử lý gate hoặc lịch release theo quyền"]
+    A["Product Goal and valuable PBI"] --> B["Refinement: clarify behavior and risks"]
+    B --> C["Developers build/integrate/test"]
+    C --> D{"Meets Definition of Done?"}
+    D -->|"Not yet"| C
+    D -->|"Yes"| E["Done, usable Increment"]
+    E --> F{"Applicable release conditions met?"}
+    F -->|"Yes"| G["Release/deliver per policy"]
+    F -->|"No"| H["Clear gate or scheduled release per authority"]
     H --> F
-    E --> I["Sprint Review: kiểm tra kết quả"]
-    G --> J["Phản hồi từ sử dụng thật"]
+    E --> I["Sprint Review: inspect outcomes"]
+    G --> J["Feedback from real usage"]
     J --> I
-    I --> K["Thích ứng Product Backlog"]
+    I --> K["Adapt Product Backlog"]
     K --> B
-    E --> L["Bằng chứng nghiệm thu nếu hợp đồng yêu cầu"]
-    L --> M["Thủ tục/đại diện có thẩm quyền"]
+    E --> L["Acceptance evidence if contract requires"]
+    L --> M["Authorized procedure/signatory"]
 ~~~
 
-**Chú ý:**
+**Note:**
 
-- Nhánh **release** và nhánh **Sprint Review** là hai quyết định khác mục đích.
-- Nhánh **nghiệm thu hợp đồng** không tự đi qua Review dù có thể dùng chung bằng chứng.
-- Phản hồi có thể đến **trước, trong hoặc sau Review**; người học không bị buộc phải đợi buổi họp cuối Sprint mới được nói.
-- Nếu có lỗi hoặc rủi ro an toàn đang xảy ra, phải xử lý theo mức độ và quyền; không chờ event định kỳ.
+- The **release** branch and **Sprint Review** branch serve different decisions.
+- The **contractual acceptance** branch does not automatically happen inside Review, even when reusing shared evidence.
+- Feedback can arrive **before, during, or after Review**; learners need not wait for Sprint-end meetings to speak.
+- Active defects or safety hazards must follow severity and authority channels immediately, never waiting for scheduled events.
 
-### 11.1. Các câu hỏi nên hỏi ngay khi PBI đạt DoD
+### 11.1. Questions to Ask Immediately When a PBI Meets DoD
 
-1. Phần này có sử dụng được và tích hợp với Increment trước không?
-2. Có nhu cầu phát hành hoặc giao sớm để học và tạo giá trị không?
-3. Điều kiện release hợp lệ nào còn chưa xong?
-4. Có thể thu phản hồi từ người được phép trên dữ liệu an toàn không?
-5. Có điều gì cần chia sẻ tại Sprint Review để thảo luận Product Goal?
+1. Is this usable and integrated with prior Increments?
+2. Is there value in delivering early to learn and benefit users?
+3. Which valid release conditions remain open?
+4. Can we gather feedback from authorized users on safe data?
+5. What should be brought to Sprint Review to discuss the Product Goal?
 
-### 11.2. Không mặc định release sớm luôn tốt hơn
+### 11.2. Do Not Assume Earlier Release Is Always Better
 
-Một thay đổi vào hệ thống thanh toán/đăng ký đang phục vụ nhiều người học có thể cần canary release, giám sát, hỗ trợ và rollback. Nếu tổ chức có lịch phát hành an toàn, cần phối hợp. **Agile khuyến khích giao giá trị sớm trong điều kiện an toàn**, không đòi “deploy bằng mọi giá”.
+A change touching billing or enrollment for thousands of learners may need canary rollout, monitoring, support readiness, and rollback plans. If safe release windows exist, coordinate with them. **Agile encourages early value delivery safely**, not “deploy recklessly.”
 
-## 12. Nhận phản hồi sớm trong Sprint không làm mất vai trò Sprint Review
+## 12. Early Mid-Sprint Feedback Does Not Make Sprint Review Pointless
 
-Có nhóm e ngại rằng nếu người dùng đã thử phần mềm vào giữa Sprint thì **cuối Sprint không còn gì để Review**. Đây là cách hiểu sai về giá trị của sự kiện.
+Some teams worry that if users try software mid-Sprint, **nothing remains for Sprint Review**. That misunderstands the event’s value.
 
-**Sprint Review không được tạo ra để giữ phản hồi trong một buổi duy nhất.** Nó giúp Scrum Team cùng các stakeholders quan trọng nhìn bức tranh kết quả Sprint, tiến bộ tới Product Goal và quyết định thích ứng.
+**Sprint Review was never designed to hoard feedback for a single meeting.** It gathers the Scrum Team and key stakeholders to view the overall Sprint outcome, Product Goal progress, and next adaptations.
 
-### 12.1. Những kênh phản hồi trước Sprint Review
+### 12.1. Feedback Channels Before Sprint Review
 
-| Kênh | Câu hỏi có thể giải quyết | Điều cần giữ |
+| Channel | Questions It Resolves | Guardrail to Keep |
 | --- | --- | --- |
-| **Refinement với người hiểu nghiệp vụ** | Acceptance examples đã rõ chưa? | PO giữ minh bạch Product Backlog và quyền quyết định |
-| **Three Amigos / trao đổi BA–Dev–Test** | Trường hợp lỗi, ranh giới và chất lượng nào còn thiếu? | Không biến thành gate duyệt mới |
-| **Prototype/usability test** | Người học hiểu giao diện và nhiệm vụ không? | Không gọi prototype là Increment Done |
-| **Early Increment preview** | Lát cắt Done có giải quyết đúng nhu cầu không? | Phân biệt preview, release và nghiệm thu |
-| **CI, contract tests, integration tests** | Những giả định kỹ thuật còn sai ở đâu? | Dùng test phù hợp rủi ro, không lấy xanh giả |
-| **Telemetry/feedback sau release** | Người dùng thật có đăng ký và mở bài được không? | Đảm bảo quyền dữ liệu và cách đo nhất quán |
-| **Hỏi đáp trực tiếp khi bị blocked** | Ai cần làm rõ API, dữ liệu hay điều kiện hợp đồng? | Không đợi đến Review mới gỡ blocker |
+| **Refinement with domain experts** | Are acceptance examples clear? | PO keeps Product Backlog transparent and ordered |
+| **Three Amigos / BA–Dev–Test sync** | Which failure modes, boundaries, and quality criteria are missing? | Never turn into a new approval gate |
+| **Prototype/usability test** | Do learners understand UI and tasks? | Never label prototypes as Done Increments |
+| **Early Increment preview** | Does a Done slice meet real needs? | Separate preview, release, and contractual acceptance |
+| **CI, contract tests, integration tests** | Which technical assumptions broke? | Test real risk, avoid green-wash mocks |
+| **Post-release telemetry/feedback** | Can real users enroll and open lessons? | Protect data privacy and keep metric definitions consistent |
+| **Direct Q&A when blocked** | Who clarifies API, data, or contract rules? | Clear blockers without waiting for Review |
 
-### 12.2. Một nhịp hai tuần minh họa
+### 12.2. Illustrative Two-Week Cadence
 
-| Ngày làm việc | Tình huống | Học hỏi hoặc hành động |
+| Working Day | Situation | Learning or Action |
 | --- | --- | --- |
-| **Ngày 1** | Sprint Planning và làm rõ Sprint Goal | Biết kết quả muốn có, rủi ro, kế hoạch đầu |
-| **Ngày 2–3** | Xây lát cắt đăng ký, chạy CI | Phát hiện contract API sai |
-| **Ngày 4** | Lát cắt đạt DoD và preview với người dùng được phép | Phát hiện trạng thái xác nhận khó hiểu |
-| **Ngày 5** | PO và Developers làm rõ ý nghĩa phản hồi | Sửa trong phạm vi hoặc ghi PBI tiếp theo |
-| **Ngày 6–8** | Kiểm thử retry, phân quyền, tích hợp và cải thiện | Giảm rủi ro chất lượng, có thể giao sớm nếu đủ điều kiện |
-| **Ngày 9** | Xem dữ liệu từ nhóm học thử | Biết tỷ lệ người đăng ký đã mở bài |
-| **Ngày 10** | Sprint Review, rồi Sprint Retrospective | Cộng tác về Product Goal, hướng Product Backlog và cải tiến |
+| **Day 1** | Sprint Planning & Sprint Goal alignment | Clarify desired outcomes, risks, initial plan |
+| **Days 2–3** | Build enrollment slice, run CI | Catch API contract mismatch early |
+| **Day 4** | Slice meets DoD and previews with authorized users | Spot confusing confirmation wording |
+| **Days 5** | PO and Developers clarify feedback meaning | Fix within scope or log next PBI |
+| **Days 6–8** | Test retries, permissions, integration, polish | Lower quality risk; ship early if rules allow |
+| **Day 9** | Review pilot learner data | Observe % of enrolled users starting lesson 1 |
+| **Day 10** | Sprint Review, then Sprint Retrospective | Align on Product Goal, Product Backlog, and team improvements |
 
-**Nhịp trên chỉ để minh họa**, không quy định một Sprint phải có đúng các hoạt động ở ngày cụ thể. Các sự kiện Scrum cần giữ mục đích và timebox thực tế.
+**This cadence is purely illustrative**, not a mandate tying activities to fixed days. Preserve Scrum event purposes and practical timeboxes.
 
-### 12.3. Điều gì được mang tới Review nếu phản hồi đã xảy ra?
+### 12.3. What Comes to Review When Feedback Already Happened?
 
-Thay vì chỉ diễn lại màn hình, nhóm có thể trình bày:
+Instead of just clicking through screens, the team can inspect:
 
-- Increment nào thực sự Done và đã được sử dụng bởi ai.
-- Phản hồi nào đã thu được, có những người dùng nào chưa đại diện.
-- Giả thuyết giá trị nào được củng cố hoặc bác bỏ.
-- Những thay đổi nào đã được xử lý an toàn, những thay đổi nào còn chờ.
-- Các lựa chọn tiếp theo và tác động tới Product Goal.
+- Which Increments are genuinely Done and used by whom.
+- What feedback emerged, and which user segments remain unrepresented.
+- Which value hypotheses were supported or disproven.
+- Which adjustments already landed safely vs. what remains open.
+- Next options and Product Goal impact.
 
-**Review có thể tốt hơn khi đã có phản hồi thật trước đó**, vì cuộc thảo luận dựa trên bằng chứng sử dụng thay vì chỉ suy đoán trên bản demo.
+**Review gets stronger when real prior feedback exists**, shifting debate from guesswork over demos to usage evidence.
 
-## 13. Thiết kế Sprint Review như buổi cộng tác, không phải hội đồng chấm điểm
+## 13. Designing Sprint Review as Collaboration, Not a Grading Panel
 
-Một buổi Review có thể có cấu trúc, nhưng cấu trúc phải phục vụ **inspect & adapt**. Không cần tấm bảng “Accepted/Rejected” cho từng story làm nội dung trung tâm.
+A Review can have structure, provided structure serves **inspect & adapt**. An “Accepted/Rejected” scorecard per story does not belong at the center.
 
-### 13.1. Mẫu agenda cho Sprint hai tuần
+### 13.1. Sample Agenda for a Two-Week Sprint
 
-Đây là **gợi ý 55 phút**, không phải Scrum Guide bắt buộc:
+This is a **55-minute suggestion**, not a Scrum Guide rule:
 
-| Phần | Thời lượng | Câu hỏi chính |
+| Segment | Duration | Core Question |
 | --- | ---: | --- |
-| Mở đầu: Product Goal và bối cảnh | 5 phút | Chúng ta đang theo đuổi điều gì? |
-| Sprint Goal và kết quả thật | 10 phút | Mục tiêu đạt tới mức nào? Increment nào Done? |
-| Dùng thử phần sản phẩm đã Done | 15 phút | Stakeholders thấy gì, muốn thử tình huống nào? |
-| Bằng chứng từ người dùng và vận hành | 10 phút | Điều nào đúng/sai so với giả thuyết? |
-| Thảo luận lựa chọn cho tương lai | 10 phút | Product Backlog nên thích ứng ra sao? |
-| Kết luận quyết định và việc còn cần xác minh | 5 phút | Ai phối hợp, rủi ro và dữ kiện nào còn thiếu? |
+| Opening: Product Goal & context | 5 min | What outcome are we pursuing? |
+| Sprint Goal & real results | 10 min | How far did the goal advance? Which Increments are Done? |
+| Hands-on trial of Done software | 15 min | What do stakeholders observe or want to test? |
+| Evidence from users & operations | 10 min | What matches or contradicts hypotheses? |
+| Discussing future options | 10 min | How should the Product Backlog adapt? |
+| Wrap-up: decisions & open checks | 5 min | Who coordinates next, and what risks/facts remain? |
 
-**Không phải mọi stakeholder đều phải dự toàn bộ hoạt động** nếu không liên quan. Quan trọng là những người có góc nhìn giúp ra quyết định sản phẩm cùng có mặt hoặc góp ý được.
+**Not every stakeholder must attend every minute** if irrelevant. What matters is gathering perspectives needed to make sound product decisions.
 
-### 13.2. Cách mở Review tốt hơn
+### 13.2. Better Ways to Open Review
 
-**Chưa tốt:**
+**Weak:**
 
-> “Sprint này làm 37/40 points, sau đây nhờ khách hàng nghiệm thu từng ticket để tính hiệu suất.”
+> “This Sprint we finished 37/40 points; please sign off each ticket so we can record team performance.”
 
-**Tốt hơn:**
+**Better:**
 
-> “Sprint Goal là giúp người học đăng ký khóa miễn phí và biết cách bắt đầu bài đầu tiên. Lát cắt đăng ký hiện đạt DoD và đã được thử với nhóm người học có quyền. Chúng ta sẽ xem hành vi, phản hồi, những điểm còn bất định và thảo luận thứ tự cần ưu tiên tiếp theo.”
+> “Our Sprint Goal was helping learners enroll in free courses and start their first lesson. The enrollment slice meets DoD and was tried by an authorized learner group. Let’s inspect behavior, feedback, open uncertainties, and discuss what to prioritize next.”
 
-Cách thứ hai đặt **giá trị và kết quả** làm trung tâm, thay vì biến Review thành phiên xử trạng thái task.
+The second opening puts **value and outcomes** front and center rather than grading task status.
 
-### 13.3. Chuẩn bị những bằng chứng thực sự giúp thảo luận
+### 13.3. Preparing Evidence That Fuels Real Discussion
 
-- Một hoặc vài hành trình người dùng **đã đạt DoD**.
-- Mục tiêu Sprint, Product Goal và phạm vi bản đang xem.
-- Một số tình huống sử dụng bất thường hoặc thất bại đáng chú ý.
-- Dữ liệu phản hồi có nguồn và giới hạn.
-- Những rủi ro hoặc phụ thuộc có thể ảnh hưởng Product Backlog.
-- Các câu hỏi đang cần stakeholder làm rõ hoặc lựa chọn.
+- One or more user journeys **meeting DoD**.
+- Sprint Goal, Product Goal, and scope of the inspected build.
+- Notable edge cases or failure behaviors.
+- Feedback data with explicit sources and limits.
+- Risks or dependencies affecting the Product Backlog.
+- Open questions needing stakeholder input or choice.
 
-**Không cần trình bày log hoặc chi tiết mã cho mọi người**, trừ khi chúng thực sự giúp quyết định. Thông tin cá nhân và dữ liệu nhạy cảm phải được bảo vệ.
+**Avoid dumping raw logs or code internals**, unless genuinely needed for a decision. Protect personal info and sensitive data.
 
-### 13.4. Không bỏ qua Sprint Goal
+### 13.4. Do Not Ignore the Sprint Goal
 
-Một Scrum Team có thể hoàn thành nhiều PBI nhưng **Sprint Goal không đạt** vì phần kết quả xuyên suốt chưa sử dụng được. Ngược lại, Sprint Goal có thể đạt dù một số PBI lựa chọn ban đầu được thương lượng lại trong Sprint.
+A Scrum Team can finish many PBIs yet **miss the Sprint Goal** if the coherent end-to-end capability remains unusable. Conversely, the Sprint Goal can succeed even if several initial PBIs were renegotiated mid-Sprint.
 
-Tại Review, cần minh bạch cả **mục tiêu đã đạt đến đâu** lẫn **Increment thực sự Done**. Không chỉ đọc danh sách ticket.
+At Review, show both **goal progress** and **genuinely Done Increments**—never just read a ticket list.
 
-## 14. Mô tả kết quả Review bằng ngôn ngữ quyết định, không phải dấu đóng duyệt
+## 14. Framing Review Outcomes in Decision Language, Not Sign-Off Stamps
 
-Nhóm có thể ghi lại kết quả ngắn:
+Teams can log concise outcomes:
 
-| Quan sát trong Review | Diễn giải | Hành động/đường quyết định |
+| Observation in Review | Interpretation | Action / Decision Path |
 | --- | --- | --- |
-| Người học không thấy nút mở bài | Vấn đề hành trình sử dụng | PO và Developers nghiên cứu/sắp backlog |
-| Increment đăng ký có lỗi phân quyền | Lỗ hổng chất lượng; DoD chưa đạt với PBI liên quan | Sửa/test, ứng cứu theo mức rủi ro |
-| Một stakeholder muốn gửi email mới | Nhu cầu chưa chắc thuộc phạm vi | Làm rõ giá trị và nghĩa vụ; quyết định quyền |
-| Dữ liệu cho thấy activation thấp | Giả thuyết giải pháp cần kiểm chứng | Đề xuất nghiên cứu/thiết kế cải tiến |
-| Khả năng báo cáo được yêu cầu trước mốc | Có dependency và nghĩa vụ | Rà soát forecast và thứ tự Product Backlog |
-| Hệ thống đã đạt DoD và release policy | Có thể giao phần giá trị | Quyết định release theo cơ chế được phép |
+| Learners miss the start-lesson button | Journey usability issue | PO & Developers research / order backlog |
+| Enrollment Increment has auth bug | Quality gap; related PBI misses DoD | Fix/test, respond per risk severity |
+| Stakeholder wants new email feature | Request may sit outside scope | Clarify value and obligations; check authority |
+| Data shows low activation | Solution hypothesis needs testing | Propose discovery/improvement design |
+| Reporting needed before milestone | New dependency & obligation | Review forecast and Product Backlog order |
+| System meets DoD & release policy | Value slice ready to ship | Decide release via authorized mechanism |
 
-### 14.1. Không cần chờ Review mới xử lý một vấn đề đã rõ
+### 14.1. Never Wait for Review to Fix a Clear Problem
 
-Nếu test phân quyền thất bại trong ngày thứ ba, phải điều tra/sửa ngay theo mức độ và rủi ro. **Không mang một sự cố dữ liệu đang gây hại tới cuối Sprint rồi hỏi stakeholder có “accept” không**.
+If authorization tests fail on day three, investigate and fix per severity immediately. **Never carry a harmful data flaw to Sprint end to ask stakeholders if they “accept” it.**
 
-### 14.2. Không nên cho Product Owner một “nút Accepted” thay toàn bộ chính sách
+### 14.2. Do Not Give the PO an “Accepted” Button Overriding All Policies
 
-Product Owner có thể xác nhận hiểu biết về hành vi nghiệp vụ, làm rõ giá trị và điều chỉnh Product Backlog. Nhưng **DoD cần bằng chứng chất lượng**, còn phê duyệt production hoặc hợp đồng theo người có thẩm quyền riêng. Một trường trạng thái “PO Accepted” có thể hữu ích cho việc phối hợp nếu được định nghĩa rõ, **không thay thế trạng thái Done**.
+The Product Owner confirms business intent, clarifies value, and orders the Product Backlog. Yet **DoD demands quality evidence**, while production or contract sign-offs obey separate authority. A “PO Accepted” workflow state can aid coordination if clearly defined, **without replacing Done**.
 
-### 14.3. Phân biệt việc quyết ngay với việc cần khảo sát
+### 14.3. Separate Immediate Decisions from Further Investigation
 
-Một phản hồi nhỏ có đủ dữ liệu có thể làm PO đổi thứ tự Product Backlog sau Review. Một đề nghị thay dữ liệu hoặc điều khoản hợp đồng có thể cần thời gian thẩm định. Buổi Review vẫn hữu ích nếu **xác định đúng câu hỏi, người quyết định và bước tiếp theo**, dù chưa thể ký mọi thứ ngay.
+Small feedback with clear data lets the PO reorder the backlog right after Review. Proposals altering data models or contract terms may need impact analysis. Review still succeeds when it **frames the right questions, decision owners, and next steps**, even if not everything signs off on the spot.
 
-## 15. Khi khách hàng có hợp đồng nghiệm thu: làm hai việc đúng bản chất
+## 15. When Customers Have Contractual Acceptance: Do Both Honestly
 
-Không phải mọi tổ chức có thể phát hành tự do. Đặc biệt trong dự án đấu thầu, mua sắm hoặc môi trường quản lý chặt, **nghiệm thu hợp đồng** có thể là nghĩa vụ bắt buộc với biên bản và người ký được ủy quyền.
+Not every organization ships freely. Especially in public tenders, procurement, or regulated environments, **contractual acceptance** can be a binding obligation requiring formal records and authorized signatories.
 
-Điều đó không làm Sprint Review trở thành **cổng nghiệm thu duy nhất** theo định nghĩa Scrum. Thay vào đó, cần phân biệt **vòng sản phẩm** với **vòng quản trị nghĩa vụ**.
+That does not turn Sprint Review into the **sole acceptance gate** by Scrum’s definition. Instead, separate the **product learning loop** from **obligation governance**.
 
-### 15.1. Hai vòng có thể dùng chung bằng chứng
+### 15.1. Two Loops Can Share Evidence
 
 ~~~mermaid
 flowchart TD
-    A["Product Backlog và Increment"] --> B["Đạt DoD"]
-    B --> C["Sprint Review: phản hồi, inspect, adapt"]
-    C --> D["Product Backlog được làm rõ/điều chỉnh"]
+    A["Product Backlog and Increment"] --> B["Meets DoD"]
+    B --> C["Sprint Review: feedback, inspect, adapt"]
+    C --> D["Product Backlog clarified/adapted"]
     D --> A
-    B --> E["Hồ sơ kiểm thử/bàn giao theo baseline"]
-    E --> F["Kiểm tra tiêu chí nghiệm thu hợp đồng"]
-    F --> G["Người có thẩm quyền quyết định"]
-    G --> H["Trạng thái nghiệm thu/thanh toán theo hợp đồng"]
-    B --> I["Đánh giá điều kiện release riêng"]
-    I --> J["Giao/phát hành nếu được phép"]
-    J --> K["Phản hồi từ sử dụng"]
+    B --> E["Test/handover records against baseline"]
+    E --> F["Verify contractual acceptance criteria"]
+    F --> G["Authorized signatory decides"]
+    G --> H["Contract acceptance / payment status"]
+    B --> I["Evaluate separate release rules"]
+    I --> J["Deliver/release if permitted"]
+    J --> K["Usage feedback"]
     K --> C
 ~~~
 
-Một biên bản Sprint Review có thể ghi **nhận xét và quyết định sản phẩm**, nhưng không nên tự biến thành văn bản “đã nghiệm thu theo hợp đồng” nếu chưa đủ điều kiện.
+Sprint Review notes can log **product observations and decisions**, yet must not masquerade as a formal “contract acceptance certificate” without meeting contractual terms.
 
-### 15.2. Ví dụ hợp đồng nền tảng học
+### 15.2. Learning-Platform Contract Example
 
-Giả sử hợp đồng quy định:
+Suppose a contract specifies:
 
-- H-01: Đăng ký khóa và xác nhận.
-- H-02: Mở bài đầu và quản lý quyền học.
-- H-03: Báo cáo tiến độ.
-- H-04: Kiểm thử bảo mật, tài liệu và hồ sơ bàn giao.
-- Mốc nghiệm thu cuối kỳ có **người ký theo thẩm quyền**.
+- H-01: Course enrollment and confirmation.
+- H-02: Opening lesson 1 and access control.
+- H-03: Progress reporting.
+- H-04: Security testing, documentation, and handover package.
+- Final acceptance milestone signed by **an authorized officer**.
 
-Nhóm có thể tổ chức Sprint Review mỗi hai tuần để học từ Increment. Nhưng khi tới mốc nghiệm thu, cần **kiểm tra đủ đầu ra, chứng cứ, tiêu chí, thủ tục và quyền ký**. Một Increment Done trong Sprint 1 không tự chứng minh H-01 đã được nghiệm thu theo hợp đồng, và một đề nghị bỏ H-03 ở Review không tự sửa baseline.
+The team can run two-week Sprint Reviews to learn from Increments. Yet at the acceptance milestone, **verify all deliverables, evidence, criteria, procedures, and signing authority**. A Done Increment in Sprint 1 does not automatically count as H-01 contractually accepted, nor does dropping H-03 in Review amend the baseline unilaterally.
 
-### 15.3. Product Owner khác người được quyền ký nghiệm thu
+### 15.3. Product Owner Differs from Contract Signatory
 
-Product Owner có thể ở phía khách hàng và làm việc rất sát nhóm mỗi ngày. Tuy nhiên, quyền ký biên bản nghiệm thu, thay SOW hoặc duyệt ngân sách là **quyền theo hợp đồng và tổ chức**, không tự đi kèm tên gọi Product Owner.
+A Product Owner may sit on the customer side and collaborate daily. Still, signing acceptance certificates, amending SOWs, or approving budgets are **contractual and organizational powers**, not automatically attached to the Product Owner title.
 
-Một cấu trúc phối hợp tốt sẽ:
+A healthy collaboration structure will:
 
-1. Cho PO đủ quyền **quản lý hiệu quả Product Backlog**.
-2. Cho Developers đủ điều kiện **giao Increment đạt DoD thường xuyên**.
-3. Tạo kênh rõ cho **thay đổi nghĩa vụ và nghiệm thu chính thức**.
-4. Không buộc người có quyền ký hợp đồng tham gia từng quyết định kỹ thuật hằng ngày.
-5. Không yêu cầu Scrum Review gánh mọi thủ tục pháp lý.
+1. Give the PO real authority for **effective Product Backlog management**.
+2. Enable Developers to **deliver DoD-compliant Increments frequently**.
+3. Establish clear channels for **scope amendments and formal acceptance**.
+4. Spare contract signatories from daily engineering micro-decisions.
+5. Spare Scrum Review from carrying legal paperwork duties.
 
-### 15.4. Nghiệm thu theo giai đoạn có thể tồn tại độc lập
+### 15.4. Phased Acceptance Can Coexist Independently
 
-Nếu hợp đồng **cho phép nghiệm thu từng phần**, nhóm có thể thiết kế các bộ bằng chứng phù hợp với Increment. Tuy nhiên việc nghiệm thu từng phần **chỉ có hiệu lực theo hợp đồng và người có quyền**, không vì một Sprint hoàn tất mà tự động phát sinh.
+If a contract **permits phased acceptance**, teams can package evidence matching Increments. Even then, partial acceptance **takes effect only through contractual terms and authorized signers**, never automatically because a Sprint finished.
 
-## 16. Khi có release gate bắt buộc: không xóa gate, không đổi tên nó thành Sprint Review
+## 16. When Mandatory Release Gates Exist: Don’t Delete the Gate, Don’t Rename It Sprint Review
 
-Một tổ chức quản lý tài chính, dữ liệu nhạy cảm hoặc hệ thống có yêu cầu vận hành cao có thể cần:
+Financial, sensitive-data, or high-reliability environments may require:
 
-- Security/privacy approval.
-- Change Advisory Board hoặc quy trình thay đổi vận hành.
-- Phê duyệt migration dữ liệu production.
-- Kiểm tra accessibility hoặc yêu cầu pháp lý chuyên ngành.
-- Lịch phát hành với kế hoạch rollback/incident.
-- Quyền triển khai ở môi trường production.
+- Security/privacy sign-off.
+- Change Advisory Board or operational change control.
+- Production data-migration approval.
+- Accessibility or sector-specific regulatory checks.
+- Release windows with rollback/incident plans.
+- Production deployment privileges.
 
-Những ràng buộc ấy có thể hoàn toàn chính đáng.
+Such controls can be entirely legitimate.
 
-### 16.1. Gate hợp lệ cần có tiêu chí và quyền rõ
+### 16.1. Valid Gates Need Clear Criteria and Authority
 
-| Câu hỏi | Mục đích |
+| Question | Purpose |
 | --- | --- |
-| **Kiểm soát rủi ro nào?** | Không tạo gate chỉ vì thói quen |
-| **Bằng chứng nào cần có?** | Test, đánh giá, migration, rollback, dữ liệu |
-| **Ai có quyền quyết định?** | Tránh người dự họp ký vượt quyền |
-| **Khi nào phải kiểm tra?** | Chuẩn bị sớm, không đợi sát ngày |
-| **Có phần nào tự động hóa hợp lệ?** | Giảm chờ không cần thiết |
-| **Khi chưa đạt thì sao?** | Rõ phương án sửa, rollback, hoãn và thông báo |
+| **Which risk does it control?** | Avoid keeping gates out of habit |
+| **What evidence is required?** | Tests, reviews, migrations, rollback, data checks |
+| **Who holds decision rights?** | Prevent attendees from signing beyond authority |
+| **When must checks start?** | Prepare early rather than last minute |
+| **What can validly automate?** | Cut unnecessary human waiting |
+| **What happens on failure?** | Clear fix, rollback, defer, and notice paths |
 
-### 16.2. Một Sprint Review có thể trùng lịch gate nhưng không đồng nhất
+### 16.2. A Release Gate Can Share a Calendar Day Without Being Identical
 
-Nếu doanh nghiệp cố định lịch hội đồng release vào thứ Sáu cuối Sprint, về mặt lịch **có thể trùng ngày Sprint Review**. Nhưng cần giữ mục đích và người quyết định riêng:
+If a company holds release boards on Sprint-end Fridays, scheduling **may align with Sprint Review**. Yet keep purposes and decision-makers distinct:
 
-- **Review:** Scrum Team và stakeholders inspect & adapt sản phẩm.
-- **Release gate:** Người có quyền kiểm chứng điều kiện phát hành.
+- **Review:** Scrum Team and stakeholders inspect & adapt the product.
+- **Release gate:** Authorized approvers verify release conditions.
 
-Có thể nối dữ liệu hoặc tổ chức sát nhau để giảm trùng lặp, nhưng **không biến ý kiến “thích/không thích demo” thành thay thế các kiểm soát an toàn**.
+Data can connect or sessions run adjacently to cut duplication, yet **never let “I liked/disliked the demo” replace safety controls**.
 
-### 16.3. Đẩy việc kiểm tra bắt buộc lên sớm
+### 16.3. Shift Mandatory Checks Earlier
 
-Đừng chờ cuối Sprint mới nộp tài liệu privacy, test phân quyền hay kế hoạch migration. Phối hợp chuyên gia và tự động hóa những phép kiểm tra được phép **ngay trong quá trình phát triển** giúp khi tới gate có đủ bằng chứng.
+Do not wait until Sprint end to submit privacy docs, permission tests, or migration plans. Engage specialists and automate eligible checks **during development** so evidence is ready when the gate arrives.
 
-### 16.4. Không gọi thời gian chờ release là thời gian Developers “chưa Done”
+### 16.4. Do Not Call Release Waiting “Developers Not Done”
 
-Nếu Increment đã đạt DoD nhưng còn chờ lịch release, hãy nói minh bạch:
+If an Increment meets DoD while awaiting a release slot, state transparently:
 
-> “Increment Done; chưa phát hành vì chờ gate bảo mật được quy định; ngày quyết định được theo dõi riêng.”
+> “Increment is Done; held from release pending scheduled security gate; decision date tracked separately.”
 
-Ngược lại, nếu DoD có những kiểm tra chất lượng bắt buộc chưa đạt, không được gọi Done rồi đổ phần thiếu vào gate.
+Conversely, if mandatory DoD quality checks fail, never mark Done and dump missing work onto the release gate.
 
-## 17. Khi nhiều Scrum Teams cùng phát triển một sản phẩm
+## 17. When Multiple Scrum Teams Build One Product
 
-Với nhiều Scrum Teams cùng một sản phẩm theo Scrum, các nhóm **cùng chia sẻ Product Goal, Product Backlog, Product Owner và Definition of Done**. Mỗi Scrum Team có Sprint Goal và Sprint Backlog riêng, nhưng những phần công việc phải tích hợp thành **Increment của cùng sản phẩm**.
+When multiple Scrum Teams share one product in Scrum, they **share one Product Goal, Product Backlog, Product Owner, and Definition of Done**. Each Scrum Team has its own Sprint Goal and Sprint Backlog, yet work must integrate into **one product Increment**.
 
-### 17.1. Sai lầm mở rộng: một “Super Sprint Review” ký tất cả các mảnh rời
+### 17.1. Scaling Mistake: A “Super Sprint Review” Signing Off Disconnected Pieces
 
-Giả sử:
+Suppose:
 
-- Team A làm giao diện đăng ký.
-- Team B làm API enrollment.
-- Team C làm ràng buộc database.
+- Team A builds enrollment UI.
+- Team B builds enrollment API.
+- Team C builds database constraints.
 
-Mỗi nhóm báo “Done 100%” tại một cuộc Review chung; khi ghép thật, luồng đăng ký trùng và quyền học sai. **Không có Increment của luồng ấy đạt DoD** dù từng nhóm đã hoàn thành các task cục bộ.
+Each team reports “100% Done” at a shared Review; when wired together, duplicates occur and permissions fail. **No Increment of that flow met DoD** despite every team closing local tasks.
 
-Một cuộc Review có đủ đại diện không làm **các thay đổi chưa được tích hợp** trở thành phần mềm sử dụng được.
+A large Review full of representatives cannot make **unintegrated changes** into usable software.
 
-### 17.2. Tổ chức tích hợp và phản hồi xuyên ranh giới
+### 17.2. Organizing Cross-Boundary Integration and Feedback
 
-Những thực hành hữu ích:
+Useful practices:
 
-- Cùng làm rõ acceptance examples và ranh giới dữ liệu sớm.
-- Giữ **một DoD chung** trong cùng sản phẩm.
-- Có CI/contract tests và nhịp tích hợp thường xuyên.
-- Làm rõ quyền sở hữu API, phản hồi khi thay đổi hợp đồng giữa consumer/provider.
-- Ghi dependency thật thay vì mặc định “bên kia chưa xong”.
-- Sử dụng Sprint Review để xem **kết quả tích hợp và Product Goal**, không chỉ các màn hình demo riêng.
+- Clarify acceptance examples and data boundaries together early.
+- Keep **one shared DoD** across the product.
+- Run CI/contract tests and frequent integration rhythms.
+- Clarify API ownership and contract-change notices between providers/consumers.
+- Track real dependencies rather than blaming “the other team isn’t ready.”
+- Use Sprint Review to inspect **integrated results and Product Goal**, not siloed screens.
 
-### 17.3. Product Backlog chung không đồng nghĩa buộc mọi nhóm cùng một Sprint Goal
+### 17.3. Shared Product Backlog Does Not Force One Identical Sprint Goal
 
-Nhiều Scrum Teams có Sprint Goals riêng nhưng căn chỉnh với Product Goal và Increment sản phẩm. Không nên áp một Sprint Goal toàn doanh nghiệp chỉ để tổ chức **một buổi nghiệm thu duy nhất**.
+Scrum Teams keep distinct Sprint Goals aligned with the Product Goal and product Increment. Avoid forcing a single company-wide Sprint Goal merely to run **one mega acceptance ceremony**.
 
-### 17.4. Scrum of Scrums là lựa chọn, không phải cổng duyệt mới
+### 17.4. Scrum of Scrums Is Optional, Not a New Approval Gate
 
-Nhóm có thể dùng đồng bộ liên nhóm hoặc Scrum of Scrums để giải quyết tích hợp, phụ thuộc và rủi ro. Đó là phương tiện bổ sung khi hữu ích, **không phải sự kiện Scrum bắt buộc** và cũng không phải nơi biến task thành Done qua chữ ký đại diện.
+Teams may use cross-team syncs or Scrum of Scrums to handle integration, dependencies, and risk. It is an optional coordination aid, **not a mandatory Scrum event** and never a place to stamp tasks Done via delegate signatures.
 
-## 18. Kanban: nhìn hàng chờ phê duyệt thay vì giấu nó trong cột Done
+## 18. Kanban: Expose Approval Queues Instead of Hiding Them in Done
 
-Kanban hỗ trợ trực quan hóa dòng công việc, giới hạn WIP và quản lý tuổi công việc. Nếu một quy trình có hàng chờ chấp thuận thật, nên **làm nó nhìn thấy được**.
+Kanban visualizes workflow, limits WIP, and manages item age. Where real approval queues exist, **make them visible**.
 
-### 18.1. Đừng gộp các trạng thái khác nghĩa
+### 18.1. Do Not Merge Different Meanings Into One State
 
-Một workflow có thể biểu diễn:
+A workflow might look like:
 
 ~~~text
-Ready -> Development -> Review code -> Test -> Done (DoD)
-                                               |
-                                               v
+Ready -> Development -> Code Review -> Test -> Done (DoD)
+                                                 |
+                                                 v
                              Ready for release -> Release gate -> Released
 
-Contract acceptance (nếu có) được quản lý theo quy trình riêng;
-không tự hiểu Released = Contract Accepted.
+Contract acceptance (if any) is tracked in its own process;
+never assume Released = Contract Accepted.
 ~~~
 
-Không nhất thiết mọi nhóm phải có đủ các cột trên. Cần chọn **ranh giới phù hợp cách đo** và các bước ra quyết định thật.
+Not every team needs all these columns. Choose **boundaries matching metrics** and genuine decision steps.
 
-### 18.2. Bốn flow metrics và một phép đo chờ riêng
+### 18.2. Four Flow Metrics Plus a Separate Wait Metric
 
-| Chỉ số | Mô tả | Khi sai lầm Review gate xuất hiện |
+| Metric | Description | When Review-Gate Mistake Appears |
 | --- | --- | --- |
-| **WIP** | Item đã bắt đầu nhưng chưa Done trong workflow | Có thể tăng vì item nằm chờ review cuối kỳ |
-| **Work Item Age** | Tuổi của item đang WIP | Item chờ lâu hiện rõ trước khi Done |
-| **Cycle Time** | Từ bắt đầu tới Done theo ranh giới đã định | Bị méo nếu “Done” đổi nghĩa từ đạt DoD sang có chữ ký |
-| **Throughput** | Số item Done trong kỳ | Bị dồn thành đợt mỗi khi kết thúc Sprint nếu duyệt tập trung |
-| **Done-to-release wait** | Thời gian từ đạt DoD tới release | Tách chờ phát hành khỏi thời gian phát triển |
+| **WIP** | Items started but not yet Done in workflow | Swells as items wait for Sprint-end review |
+| **Work Item Age** | Age of active WIP items | Long-waiting items stand out before Done |
+| **Cycle Time** | Start to Done under defined boundary | Distorts if “Done” shifts from DoD to signature |
+| **Throughput** | Items reaching Done per period | Spikes in batches at Sprint end if gate-held |
+| **Done-to-release wait** | Time from DoD to release | Isolates release waiting from build time |
 
-**Định nghĩa phải ổn định.** Nếu trước đó ghi Done sau release và giờ ghi Done theo DoD, không so trực tiếp Cycle Time/throughput hai giai đoạn mà không công bố thay đổi.
+**Keep definitions stable.** If Done previously meant post-release and now means DoD, do not compare Cycle Time/throughput directly across periods without disclosing the definition shift.
 
-### 18.3. Một ví dụ nhỏ về nhịp phê duyệt
+### 18.3. Small Example of Batch Approval Cadence
 
-Giả sử 8 Increment đủ điều kiện release tại các ngày làm việc khác nhau nhưng đều bị giữ tới cuộc Review cuối hai tuần. Mỗi Increment phải chờ thêm:
+Suppose 8 Increments become release-ready on different working days yet all wait until the biweekly Review. Extra wait days per Increment:
 
 ~~~text
-1, 2, 3, 4, 5, 6, 7, 8 ngày làm việc
+1, 2, 3, 4, 5, 6, 7, 8 working days
 ~~~
 
-Thời gian chờ trung bình:
+Mean wait time:
 
 \[
-\frac{1+2+3+4+5+6+7+8}{8}=\frac{36}{8}=4{,}5\ \text{ngày}
+\frac{1+2+3+4+5+6+7+8}{8}=\frac{36}{8}=4.5\ \text{days}
 \]
 
-Trung vị cũng là \((4+5)/2=4{,}5\) ngày. Đây là **ví dụ giả định để hiểu queue**, không phải đo thực của một Scrum Team.
+Median is also \((4+5)/2=4.5\) days. This is a **hypothetical example illustrating queues**, not empirical data from an actual Scrum Team.
 
-Nếu release policy không bắt buộc chờ Review, nhóm có thể thảo luận bỏ cổng giữ này. Nếu cần gate chính thức, hãy đo thời gian chờ, chuẩn bị bằng chứng sớm và cải tiến phần được phép.
+If release policy does not require waiting for Review, remove the holding gate. If a real formal gate is required, measure wait time, prepare evidence early, and streamline what sits within policy.
 
-### 18.4. Không tạo hiệu suất giả bằng cách đổi nhãn
+### 18.4. Never Fake Efficiency by Relabeling
 
-Nếu đang có 5 PBI chưa đạt DoD ở cột “Chờ khách hàng”, chuyển cả 5 sang “Done” để giảm WIP không làm phần mềm an toàn hơn. Hãy xem **điều kiện nào thực sự thiếu**. Ngược lại, nếu cả 5 đã đạt DoD và chỉ chờ hợp đồng, đừng giữ nhãn “Development” khiến dữ liệu phát triển không phản ánh sự thật.
+If 5 PBIs short of DoD sit in “Awaiting Customer,” flipping them to “Done” to shrink WIP does not make software safer. Inspect **which conditions actually remain unmet**. Conversely, if all 5 meet DoD and merely await contract sign-off, stop labeling them “Development” so engineering metrics stay truthful.
 
-## 19. XP và CI: chất lượng không nên đợi một buổi họp
+## 19. XP and CI: Quality Cannot Wait for a Meeting
 
-Một cách tránh biến Review thành cổng nghiệm thu chất lượng là **xây khả năng kiểm chứng liên tục trong công việc**. Những thực hành kỹ thuật liên quan tới XP và agile engineering hỗ trợ điều này.
+One way to avoid turning Review into a quality-acceptance gate is **building continuous verification into daily work**. XP and agile engineering practices support this.
 
-| Thực hành | Tác dụng | Không được diễn giải quá mức |
+| Practice | Effect | Do Not Over-Interpret |
 | --- | --- | --- |
-| **TDD** | Làm rõ hành vi bằng test trước/đồng thời phát triển | Unit test không thay mọi kiểm tra ranh giới |
-| **Continuous Integration** | Phát hiện xung đột sớm, giảm tích hợp muộn | Pipeline xanh không tự chứng minh người dùng đạt giá trị |
-| **Pair programming/review** | Chia sẻ hiểu biết, phát hiện giả định sai | Không thay phê duyệt security bắt buộc |
-| **Refactoring** | Giảm chi phí đổi hướng, giữ hành vi đã kiểm chứng | Không tự thay nghĩa vụ nghiệp vụ đã ký |
-| **Small releases** | Có cơ hội giao giá trị và học sớm | Không miễn DoD hoặc điều kiện rollout |
-| **Contract/integration tests** | Kiểm tra UI/API/DB và hệ thống phụ thuộc | Mock không chứng minh dịch vụ thật luôn đúng |
+| **TDD** | Clarifies behavior via tests before/during coding | Unit tests do not replace all boundary checks |
+| **Continuous Integration** | Catches conflicts early, avoids late integration | Green pipelines do not prove user value |
+| **Pair programming/review** | Spreads knowledge, catches wrong assumptions | Does not replace mandatory security sign-off |
+| **Refactoring** | Lowers cost of pivoting while preserving verified behavior | Does not alter signed business obligations |
+| **Small releases** | Enables early value and learning | Does not waive DoD or rollout rules |
+| **Contract/integration tests** | Verifies UI/API/DB and connected systems | Mocks do not prove real services behave identically |
 
-### 19.1. Test phải phản ánh rủi ro thật
+### 19.1. Tests Must Reflect Real Risk
 
-Ví dụ một lỗi đăng ký trùng phát sinh bởi hai request concurrent. Một test với **một request tuần tự** không chứng minh hệ thống tránh được race condition. Cần kiểm chứng tầng ranh giới thích hợp, có dữ liệu giả và khả năng tái hiện.
+For example, duplicate enrollment happens under two concurrent requests. A **sequential single-request** test fails to prove race-condition safety. Test at the proper boundary with representative data and reproducibility.
 
-### 19.2. CI thất bại giữa Sprint phải được xử lý ngay
+### 19.2. Mid-Sprint CI Failures Need Immediate Handling
 
-Nếu build chung đỏ, việc chờ tới Sprint Review mới hỏi stakeholder có nghiệm thu không chỉ trì hoãn phát hiện. Developers cần điều tra, sửa hoặc hoàn nguyên theo chính sách, rồi xác minh chất lượng. **Không xóa test khó chỉ để demo xanh**.
+When the shared build breaks, waiting for Sprint Review to ask if stakeholders still “accept” only delays diagnosis. Developers investigate, fix, or revert per policy, verifying quality promptly. **Never delete hard tests just to get a green demo.**
 
-### 19.3. Thay đổi nhỏ giảm độ lớn của phản hồi
+### 19.3. Small Changes Shrink Feedback Size
 
-PR nhỏ và tích hợp thường xuyên giúp reviewer và các test nhìn phạm vi thay đổi hẹp hơn. Khi phát hiện sai hợp đồng API, nhóm có thể sửa ở thời điểm còn ít phần phụ thuộc, thay vì tranh luận trong một buổi Review cuối kỳ.
+Small PRs and frequent integration narrow what reviewers and tests inspect. When an API contract mismatches, teams fix it while few dependents rely on it instead of arguing in a Sprint-end Review.
 
-## 20. Sử dụng Review để học về outcome, không chỉ chứng minh output
+## 20. Use Review to Learn About Outcomes, Not Just Prove Outputs
 
-Phần mềm có thể được giao đúng yêu cầu nhưng người học vẫn không hoàn tất hành trình. Ví dụ:
+Software can match specs yet learners still drop out of the journey. Example:
 
-- 100 người xem trang chi tiết khóa.
-- 60 người bắt đầu thao tác đăng ký.
-- 54 người đăng ký hợp lệ.
-- Chỉ 21 người mở bài đầu trong vòng 7 ngày.
+- 100 people view the course details page.
+- 60 start enrollment.
+- 54 complete valid enrollment.
+- Only 21 open lesson 1 within 7 days.
 
-Đây là **dữ liệu giả định**, cần định nghĩa cohort và nguồn sự kiện trước khi dùng thực tế.
+This is **hypothetical data**; define cohorts and event sources before real-world use.
 
-Tỷ lệ mở bài trong nhóm đã đăng ký:
+First-lesson activation rate among enrolled users:
 
 \[
-\frac{21}{54}\times100\%\approx38{,}9\%
+\frac{21}{54}\times100\%\approx38.9\%
 \]
 
-Số này có thể khiến Scrum Team đặt câu hỏi: người học không thấy nút mở bài, không có thời gian học hay nội dung không phù hợp?
+This prompts the Scrum Team to ask: do learners miss the open-lesson button, lack time, or find content mismatched?
 
-**Chưa thể khẳng định nguyên nhân từ tỷ lệ.** Cần nghiên cứu, phân nhóm và phân tích sự kiện. Nhưng đây chính là kiểu thông tin tạo giá trị cho Sprint Review: giúp điều chỉnh giả định về Product Goal và ưu tiên Product Backlog.
+**You cannot infer causes from a single rate.** Research, segment, and analyze events. Yet this is precisely the kind of evidence that makes Sprint Review valuable: testing Product Goal assumptions and adjusting Product Backlog priorities.
 
-### 20.1. Ba lớp tín hiệu nên đọc cùng nhau
+### 20.1. Three Signal Layers to Read Together
 
-| Lớp | Ví dụ chỉ số | Quyết định hỗ trợ |
+| Layer | Sample Metrics | Decision Supported |
 | --- | --- | --- |
-| **Delivery** | PBI Done, throughput, Cycle Time, Work Item Age | Luồng có đủ ổn định để giao? |
-| **Quality** | Defect, contract tests, permission failures, incident | Tốc độ có làm xấu chất lượng? |
-| **Outcome** | Task success, activation, thời gian mở bài, phản hồi | Người dùng đã thực sự nhận giá trị? |
+| **Delivery** | Done PBIs, throughput, Cycle Time, Work Item Age | Is flow steady enough to ship? |
+| **Quality** | Defects, contract tests, permission failures, incidents | Is speed harming quality? |
+| **Outcome** | Task success, activation, time-to-lesson, feedback | Are users truly receiving value? |
 
-Nếu chỉ đo delivery, Scrum Team có thể triển khai rất nhanh một hành trình ít ai sử dụng. Nếu chỉ xem outcome mà không biết chất lượng/dòng việc, khó chẩn đoán vấn đề.
+Measuring delivery alone can ship an unused journey very quickly. Watching outcomes without quality/flow makes root causes invisible.
 
-### 20.2. Review dựa trên dữ liệu không có nghĩa giám sát người dùng vô hạn
+### 20.2. Data-Driven Review Does Not Mean Unlimited Surveillance
 
-Khi theo dõi hành vi học tập, cần định nghĩa dữ liệu tối thiểu, quyền truy cập, cách lưu và cách tổng hợp. Không nên thu thông tin nhạy cảm hơn mức cần thiết chỉ để có biểu đồ trình bày tại Review.
+When tracking learning behavior, define minimal necessary data, access permissions, retention, and aggregation. Never collect sensitive data beyond need just to display charts at Review.
 
-### 20.3. Chất lượng feedback quan trọng hơn số người dự họp
+### 20.3. Feedback Quality Matters More Than Attendee Count
 
-Một đại diện có hiểu biết về hành trình người học, một Increment đúng phiên bản và vài quan sát cụ thể có thể hữu ích hơn nhiều người chỉ xem slide rồi bấm “Approved”. Kết hợp định tính và định lượng để hiểu **vì sao** người học hành động như vậy.
+One representative who understands the learner journey, a properly versioned Increment, and concrete observations beat a crowd skimming slides and clicking “Approved.” Combine quantitative and qualitative insight to learn **why** learners behave as they do.
 
-## 21. Học từ phản hồi âm: không “rollback” trạng thái Done bằng cảm tính
+## 21. Learning from Negative Feedback: Never “Roll Back” Done Status on Emotion
 
-Một stakeholder xem Increment đăng ký đã đạt DoD và nói:
+A stakeholder inspects an enrollment Increment meeting DoD and says:
 
-> “Tôi không thích vị trí nút này. Vậy Sprint này chưa Done.”
+> “I don’t like where this button sits. Therefore this Sprint is not Done.”
 
-Cần phân biệt:
+Distinguish four cases:
 
-1. **Nếu vị trí nút vi phạm tiêu chí chấp nhận/DoD đã xác định**, phải xem lại bằng chứng chất lượng; trạng thái Done trước đó có thể đã bị báo sai.
-2. **Nếu đây là phát hiện mới về usability**, có thể tạo/điều chỉnh PBI theo thứ tự ưu tiên; phát hiện mới **không tự xóa** thực tế rằng Increment đã đạt DoD theo chuẩn hiện hành.
-3. **Nếu phản hồi phản ánh rủi ro an toàn hoặc yêu cầu pháp lý bắt buộc**, cần xử lý theo trách nhiệm tương ứng; không dựa vào cách phân loại “chỉ là ý kiến” để bỏ qua.
-4. **Nếu đó là thay đổi đầu ra hợp đồng**, cần xác minh baseline và quyền phê duyệt.
+1. **If button placement violates defined acceptance criteria/DoD**, re-examine quality evidence; Done may have been reported falsely.
+2. **If this is a new usability insight**, create/reorder a PBI accordingly; new insights **do not erase** the fact that the Increment met current DoD.
+3. **If feedback exposes a safety risk or mandatory legal requirement**, handle under proper accountability; never dismiss it as “just an opinion.”
+4. **If it alters contractual deliverables**, verify baseline and approval authority.
 
-### 21.1. Tại sao “sửa Done về In Progress” có thể gây hại?
+### 21.1. Why Flipping “Done Back to In Progress” Hurts
 
-Nếu mỗi ý tưởng mới đều xóa trạng thái Done:
+If every new idea erases Done status:
 
-- Throughput không còn phản ánh những Increment đã hoàn tất thật.
-- Developers thiếu thông tin ổn định về chuẩn chất lượng.
-- Dự báo dựa trên dữ liệu Done trở nên thiếu tin cậy.
-- Khách hàng không phân biệt defect với học hỏi mới.
+- Throughput stops reflecting actually completed Increments.
+- Developers lose a stable quality bar.
+- Forecasts built on Done history break down.
+- Customers confuse defects with new discoveries.
 
-Nhưng chiều ngược lại cũng nguy hiểm: **không dùng DoD cũ như lá chắn để không sửa lỗi thật**. Khi phát hiện tiêu chuẩn thiếu hoặc sản phẩm có khiếm khuyết, cần xử lý theo mức độ và cập nhật cách kiểm chứng phù hợp.
+Yet the opposite extreme is equally dangerous: **never use an outdated DoD as a shield to ignore real defects**. When missing standards or flaws surface, handle them by severity and update verification criteria.
 
-### 21.2. Ví dụ diễn đạt sau Review
+### 21.2. Sample Post-Review Framing
 
-> “Lát cắt đăng ký đã đáp ứng DoD hiện hành. Trong buổi Review, chúng ta phát hiện người học khó tìm nút mở bài; đây là phản hồi về trải nghiệm cần được Product Owner xem xét trong Product Backlog. Nhóm cũng sẽ kiểm tra xem vấn đề có làm sai tiêu chí sử dụng đã thống nhất không. Không coi ý kiến mới là thủ tục nghiệm thu lại toàn bộ Sprint.”
+> “The enrollment slice met our current DoD. During Review, we observed learners struggle to locate the open-lesson button; that UX feedback will be weighed by the Product Owner in the Product Backlog. We will also double-check whether it breaks any agreed usability criteria. We are not treating new insights as a re-acceptance veto on the entire Sprint.”
 
-## 22. Nguyên tắc tổ chức khi có hai loại “acceptance”
+## 22. Organizational Principle When Two Kinds of “Acceptance” Exist
 
-Từ “acceptance” trong tiếng Anh có thể chỉ **xác nhận hành vi PBI** hoặc **nghiệm thu hợp đồng**. Trong nhiều dự án, chính một từ này làm các nhóm tưởng rằng mọi thứ phải chờ Sprint Review.
+The word “acceptance” in English can mean **verifying PBI behavior** or **contractual sign-off**. In many projects, that single word makes teams think everything must wait for Sprint Review.
 
-### 22.1. Cách đặt tên trạng thái rõ hơn
+### 22.1. Clearer Status Naming
 
-| Tên trạng thái | Ý nghĩa nên nêu rõ |
+| Status Name | Intended Meaning |
 | --- | --- |
-| **Acceptance criteria verified** | Hành vi PBI đã được kiểm tra theo ví dụ hiện tại |
-| **Done (DoD)** | Increment đạt toàn bộ chuẩn chất lượng đã xác định |
-| **Ready for release** | Đáp ứng điều kiện trước rollout theo chính sách |
-| **Released** | Đã triển khai/giao cho đối tượng được phép |
-| **Contract accepted** | Đã có quyết định nghiệm thu hợp đồng theo thẩm quyền |
-| **Outcome observed** | Có dữ liệu sử dụng/đánh giá về kết quả người dùng |
+| **Acceptance criteria verified** | PBI behavior checked against current examples |
+| **Done (DoD)** | Increment meets all defined quality standards |
+| **Ready for release** | Pre-rollout conditions met per policy |
+| **Released** | Deployed/exposed to authorized audience |
+| **Contract accepted** | Formal contract acceptance decided by authorized officer |
+| **Outcome observed** | Usage data/evaluation gathered on user results |
 
-Không cần bắt buộc mọi hệ thống ticket dùng đúng sáu nhãn. Chọn cách biểu diễn **trung thực và nhất quán** để không nhầm “PO Accepted” thành “đã được ký nghiệm thu hợp đồng”.
+Not every tracker needs all six labels. Choose **honest, consistent representations** so “PO Accepted” is never confused with “contractually signed off.”
 
-### 22.2. Khi khách hàng chỉ cho phép nghiệm thu vào cuối đợt
+### 22.2. When Contracts Mandate End-of-Phase Acceptance
 
-Một hợp đồng có thể quy định nghiệm thu cuối kỳ. Scrum Team vẫn có thể **xây Increment Done và thu phản hồi sớm** trong môi trường được phép. Nếu chính sách không cho phát hành trước nghiệm thu, hãy **quản lý release gate độc lập và đưa rủi ro chờ đợi vào kế hoạch**.
+A contract may require end-of-phase acceptance. The Scrum Team can still **build Done Increments and gather early feedback** in permitted environments. If policy blocks production release until acceptance, **manage the release gate separately and include wait risk in plans**.
 
-Trong trường hợp đó, không nên hứa người dùng production sẽ nhận phần mềm vào giữa Sprint nếu chưa đủ điều kiện. Nhưng cũng không nên đánh đồng **“chưa được phép release”** với **“Scrum Team không được học hỏi”**.
+In such cases, do not promise production users mid-Sprint delivery if conditions forbid it. Yet never equate **“not yet permitted to release”** with **“Scrum Team cannot learn.”**
 
-### 22.3. Những văn bản cần truy vết khi hợp đồng cứng
+### 22.3. Documents to Trace Under Rigid Contracts
 
-Có thể có SOW, acceptance plan, quy tắc dữ liệu, release policy, change-control procedure và người ký theo ủy quyền. Nhóm nên xác minh **bộ tài liệu thực sự áp dụng** với bên có quyền, không suy đoán rằng một biên bản cuộc họp đủ thay thế tất cả.
+Contracts may involve SOWs, acceptance plans, data rules, release policies, change-control procedures, and authorized signatories. Verify the **actual governing documents** with authorized owners rather than assuming meeting minutes replace them all.
 
-## 23. Khi một Sprint Review thất bại: cải tiến hệ thống thay vì tìm người để trách
+## 23. When a Sprint Review Goes Badly: Improve the System Instead of Blaming People
 
-“Review thất bại” đôi khi là cách gọi chủ quan. Một buổi Review có nhiều phản hồi khó nghe **không đồng nghĩa Sprint đã thất bại**; đó có thể là tín hiệu rất giá trị về giả định sản phẩm.
+A “failed Review” is often a subjective label. A Review packed with tough feedback **does not mean the Sprint failed**; it can deliver priceless truth about product assumptions.
 
-Tuy nhiên, nếu vấn đề lặp lại như “cứ tới Review mới phát hiện hành vi sai”, nhóm cần điều tra:
+However, if “we only discover wrong behavior at Review” keeps repeating, investigate:
 
-- Người dùng và PO có cơ hội trao đổi ví dụ nghiệp vụ trước khi xây không?
-- Developers có thử một lát cắt nhỏ trước khi thiết kế toàn bộ luồng?
-- Test chỉ kiểm tra happy path hay có timeout, retry và phân quyền?
-- DoD có đủ tiêu chuẩn rủi ro quan trọng?
-- CI có đáng tin hay thường phải rerun để xanh?
-- Hợp đồng/ủy quyền có tạo hàng chờ làm rõ lâu không?
-- Stakeholders có tham gia phản hồi thường xuyên được không?
-- Nhóm có sợ trình bày rủi ro sớm vì bị trừng phạt hoặc đánh giá không?
+- Do users and the PO discuss business examples before building?
+- Do Developers test small slices before designing full flows?
+- Do tests cover only happy paths or also timeouts, retries, and permissions?
+- Does DoD cover high-risk quality standards?
+- Is CI trustworthy or constantly rerun to look green?
+- Do contracts/approvals create long clarification queues?
+- Can stakeholders participate in feedback regularly?
+- Does the team fear raising risks early due to blame or grading?
 
-### 23.1. Phân tích nguyên nhân không đổ lỗi
+### 23.1. Blameless Root-Cause Analysis
 
-**Vấn đề minh họa:** Ba Sprint liên tiếp phát hiện sai trạng thái đăng ký chỉ vào Review.
+**Illustrative issue:** Three consecutive Sprints catch wrong enrollment states only at Review.
 
-| Câu hỏi “vì sao” | Giả thuyết cần kiểm chứng |
+| “Why” Question | Hypothesis to Verify |
 | --- | --- |
-| Vì sao phát hiện muộn? | Không có thử hành vi với người dùng trong Sprint |
-| Vì sao không thử trước? | Nhóm nghĩ chỉ Review mới được xem Increment |
-| Vì sao có chính sách ấy? | Nhầm Sprint Review với nghiệm thu hợp đồng |
-| Vì sao nhầm vẫn tồn tại? | Quyền và loại bằng chứng chưa được làm rõ |
-| Vì sao không được làm rõ? | Không có trao đổi giữa PO, contract manager và Developers về ranh giới |
+| Why caught late? | No mid-Sprint behavior checks with users |
+| Why not tested earlier? | Team believed only Review could view Increments |
+| Why did that policy exist? | Confused Sprint Review with contractual acceptance |
+| Why did confusion persist? | Authority and evidence types were never clarified |
+| Why unclarified? | No alignment among PO, contract manager, and Developers on boundaries |
 
-Đây là **chuỗi giả thuyết minh họa**, không phải kết luận khi chưa có dữ liệu. 5 Whys nên mở nhiều nhánh nếu có yếu tố kỹ thuật, nghiệp vụ và tổ chức cùng góp phần.
+This is an **illustrative hypothesis chain**, not proven fact without data. 5 Whys should branch across technical, business, and organizational factors.
 
-### 23.2. Một cải tiến có thể thử
+### 23.2. Improvement Experiment to Try
 
-Trong hai Sprint:
+Over two Sprints:
 
-1. Chọn một lát cắt có rủi ro sử dụng cao.
-2. Dùng acceptance examples và contract tests trước khi tích hợp lớn.
-3. Khi Increment đạt DoD, cho người dùng được phép preview sớm.
-4. Theo dõi thời gian Done-to-feedback, Done-to-release và lỗi phát hiện muộn.
-5. Giữ Sprint Review để trao đổi Product Goal, feedback và Product Backlog.
-6. Giữ gate hợp đồng/an toàn thật ở vị trí riêng với người quyết định rõ.
+1. Pick one high-usability-risk slice.
+2. Use acceptance examples and contract tests before heavy integration.
+3. Once the Increment meets DoD, invite authorized users to preview early.
+4. Track Done-to-feedback wait, Done-to-release wait, and late-caught defects.
+5. Keep Sprint Review focused on Product Goal, outcomes, and Product Backlog.
+6. Keep genuine contract/safety gates separate with clear decision-makers.
 
-**Đánh giá sau thử:** Nếu phản hồi đến sớm hơn nhưng lỗi production hoặc vi phạm quyền tăng, không được xem là cải tiến thành công. Cần đọc cùng guardrails chất lượng và an toàn.
+**Post-trial evaluation:** If feedback arrives sooner while production bugs or permission leaks rise, do not declare success. Evaluate alongside quality and safety guardrails.
 
-### 23.3. Cải tiến không chờ tới Retrospective nếu có nguy cơ ngay
+### 23.3. Improvements Need Not Wait for Retrospective When Immediate Harm Exists
 
-**Sprint Retrospective** là nơi Scrum Team xem cách nâng cao chất lượng và hiệu quả, nhưng một lỗi dữ liệu đang ảnh hưởng người dùng cần ứng cứu ngay. Review cũng không phải nơi duy nhất được phép nhận phản hồi an toàn.
+**Sprint Retrospective** is where the Scrum Team plans quality and effectiveness improvements, yet live data bugs harming users demand immediate action. Review is equally not the only safe moment for feedback.
 
-## 24. Case study xuyên suốt: đăng ký khóa học nhưng người học không mở được bài
+## 24. End-to-End Case Study: Course Enrollment Fails to Open the First Lesson
 
-### 24.1. Bối cảnh
+### 24.1. Context
 
-Một Scrum Team phát triển nền tảng học trực tuyến, dùng Sprint dài hai tuần. Product Goal của giai đoạn này:
+A Scrum Team builds an online learning platform using two-week Sprints. Product Goal:
 
-> “Người học mới có thể đăng ký một khóa miễn phí và bắt đầu bài đầu tiên thuận lợi, an toàn.”
+> “New learners can enroll in a free course and start lesson 1 smoothly and safely.”
 
-Nhóm có các PBI:
+PBIs:
 
-| PBI | Hành vi người dùng | Tiêu chí chất lượng quan trọng |
+| PBI | User Behavior | Key Quality Criteria |
 | --- | --- | --- |
-| **A — Đăng ký miễn phí** | Lưu đăng ký hợp lệ, xác nhận đúng trạng thái | Không tạo đăng ký Active trùng, xử lý timeout |
-| **B — Xem khóa đã đăng ký** | Xem danh sách theo tài khoản | Không lộ khóa của người khác |
-| **C — Mở bài đầu** | Truy cập nội dung sau đăng ký | Quyền học hợp lệ, kết quả UI/API nhất quán |
-| **D — Tiến độ học** | Lưu và khôi phục tiến độ | Không ghi đè âm thầm, kiểm thử tích hợp |
+| **A — Free enrollment** | Save valid enrollment, confirm accurate status | No duplicate Active rows, handle timeouts |
+| **B — View enrolled courses** | Account-scoped course list | Never expose another user’s courses |
+| **C — Open lesson 1** | Access content post-enrollment | Valid learning permissions, UI/API consistency |
+| **D — Learning progress** | Save and restore progress | No silent overwrites, integration tested |
 
-Một stakeholder đề xuất chính sách:
+A stakeholder proposes this policy:
 
-> “Chỉ được đánh dấu PBI Done sau khi tôi duyệt tất cả tại Sprint Review. Trước Review, chưa ai được xem phần mềm và không được phát hành.”
+> “PBIs can only be marked Done after I approve everything at Sprint Review. Before Review, nobody previews software and nothing ships.”
 
-Vấn đề không chỉ là một cuộc họp. Chính sách ấy biến **điểm học hỏi** thành **điểm nghẽn duy nhất**.
+The problem isn’t just one meeting. That policy turns a **learning moment** into a **single bottleneck**.
 
-### 24.2. Điều gì xảy ra theo dòng thời gian?
+### 24.2. What Happens Over the Timeline?
 
-| Thời điểm giả định | Sự kiện | Kết quả nếu giữ cổng Review |
+| Hypothetical Day | Event | Outcome Under Review Gate |
 | --- | --- | --- |
-| **Ngày 1** | Sprint Planning: mục tiêu đăng ký và mở bài | Kế hoạch có giá trị nhưng chưa rõ retry |
-| **Ngày 3** | API đăng ký và UI có lát cắt chạy được | Không được người dùng thử |
-| **Ngày 4** | A đạt DoD theo bằng chứng hiện có | Vẫn bị giữ trạng thái In Progress chờ chữ ký |
-| **Ngày 5** | Một Developer phát hiện timeout hiển thị mơ hồ | Muốn làm rõ nghiệp vụ nhưng được bảo “đợi Review” |
-| **Ngày 7** | B đạt DoD, C còn phụ thuộc API quyền | Không có phản hồi về hành trình tổng thể |
-| **Ngày 9** | Review chuẩn bị, nhiều item chờ báo cáo | Hàng chờ và áp lực cuối kỳ tăng |
-| **Ngày 10** | Stakeholder nhận ra người học khó tìm nút mở bài | Phản hồi tới muộn, các giả định đã lan sang D |
+| **Day 1** | Sprint Planning: enrollment & lesson-1 goal | Valuable plan, though retry rules unclear |
+| **Day 3** | Enrollment API and UI have a working slice | Users barred from testing |
+| **Day 4** | A meets DoD per current evidence | Still held In Progress awaiting signature |
+| **Day 5** | Developer notices ambiguous timeout UI | Wants business clarification, told “wait for Review” |
+| **Day 7** | B meets DoD; C awaits permission API | No feedback on full journey |
+| **Day 9** | Review prep; items pile up for showcase | Queues and end-of-cycle crunch spike |
+| **Day 10** | Stakeholder notices learners miss start-lesson button | Feedback arrives late; flawed assumptions already entered D |
 
-Số ngày và tình huống đều **giả định cho bài học**. Nếu có yêu cầu an toàn giới hạn quyền preview, nhóm phải chọn người được phép và dữ liệu an toàn, không bỏ kiểm soát.
+Days and events are **hypothetical for learning**. If security rules restrict previews, select authorized reviewers and safe data rather than abandoning controls.
 
-### 24.3. Phân tích bốn điểm sai
+### 24.3. Four Flaws Analyzed
 
-**Điểm sai 1 — Trạng thái Done bị xác định bởi lịch họp:** A đã đạt DoD nhưng vẫn bị đặt In Progress, khiến dữ liệu Cycle Time và throughput méo.
+**Flaw 1 — Done determined by meeting dates:** A met DoD yet stayed In Progress, skewing Cycle Time and throughput.
 
-**Điểm sai 2 — Không cho phản hồi trước Review:** Người học không có cơ hội làm rõ hành vi khi sửa còn rẻ.
+**Flaw 2 — Blocking feedback before Review:** Learners missed the chance to clarify behavior while fixes were cheap.
 
-**Điểm sai 3 — Coi mọi góp ý thành điều kiện nghiệm thu:** Yêu cầu “thêm email xác nhận” có thể là nhu cầu mới, không tự là defect của A.
+**Flaw 3 — Treating every suggestion as acceptance criteria:** “Add confirmation email” may be a new need, not an automatic defect in A.
 
-**Điểm sai 4 — Tưởng Review sẽ thay kiểm thử:** Nếu C còn sai quyền truy cập, không thể được “ký cho qua”.
+**Flaw 4 — Expecting Review to replace testing:** If C still leaks unauthorized access, no signature can make it safe.
 
-### 24.4. Tổ chức lại mà không thay Scrum
+### 24.4. Reorganizing Without Changing Scrum
 
-Nhóm và stakeholder thống nhất:
+Team and stakeholders agree:
 
-1. **DoD xác định Done** bằng bằng chứng chất lượng, không phải lịch của một buổi Review.
-2. **Developers, PO và người dùng được phép** trao đổi ví dụ và thử lát cắt ngay trong Sprint.
-3. Những Increment Done **có thể giao sớm** nếu release policy được đáp ứng; không cần chờ Review.
-4. Review cuối Sprint **kiểm tra kết quả và những điều học được**, không xin ký lại từng task.
-5. Phát hiện mới được phân loại thành lỗi, làm rõ, cải tiến hoặc thay đổi nghĩa vụ.
-6. Nghiệm thu hợp đồng (nếu có) dùng **bằng chứng và thẩm quyền riêng**.
-7. Sau Review, nhóm dùng feedback để làm rõ Product Backlog, không tự gọi mọi đề nghị là commitment trong Sprint tiếp theo.
+1. **DoD defines Done** via quality evidence, not a Review calendar date.
+2. **Developers, PO, and authorized users** align on examples and test slices mid-Sprint.
+3. Done Increments **can deliver early** when release policies pass, without waiting for Review.
+4. Sprint-end Review **inspects outcomes and learning**, rather than re-signing tasks.
+5. Discoveries get classified as defects, clarifications, improvements, or scope/contract changes.
+6. Contractual acceptance (if applicable) uses **dedicated evidence and signing authority**.
+7. Post-Review, feedback updates the Product Backlog without treating every wish as committed next-Sprint scope.
 
-### 24.5. Một kịch bản Gherkin kiểm chứng giá trị
+### 24.5. Gherkin Scenarios Verifying Value
 
 ~~~gherkin
-Tính năng: Người học đăng ký và bắt đầu khóa miễn phí
+Feature: Learners enroll and start a free course
 
-  Tình huống: Đăng ký hợp lệ và mở bài đầu
-    Cho trước người học đã đăng nhập
-    Và khóa "Java nhập môn" cho phép đăng ký miễn phí
-    Và người học chưa có đăng ký đang có hiệu lực
-    Khi người học đăng ký khóa
-    Thì hệ thống lưu đăng ký hợp lệ
-    Và giao diện hiển thị đúng trạng thái đã đăng ký
-    Và người học có thể mở bài đầu tiên theo quyền hợp lệ
+  Scenario: Valid enrollment and opening lesson 1
+    Given learner is logged in
+    And course "Intro Java" allows free enrollment
+    And learner has no active enrollment
+    When learner enrolls in the course
+    Then system stores a valid enrollment
+    And UI displays accurate enrolled status
+    And learner can open lesson 1 with valid permissions
 
-  Tình huống: Hai yêu cầu gần đồng thời
-    Cho trước người học chưa có đăng ký Active của khóa
-    Khi hai yêu cầu đăng ký được gửi gần đồng thời
-    Thì hệ thống không tạo hai đăng ký Active trùng nhau
-    Và phản hồi của mỗi yêu cầu tuân hợp đồng đã thống nhất
+  Scenario: Two near-simultaneous requests
+    Given learner has no Active enrollment for the course
+    When two enrollment requests arrive near-simultaneously
+    Then system does not create duplicate Active enrollments
+    And each response obeys the agreed contract
 
-  Tình huống: Kết quả lưu chưa chắc chắn sau timeout
-    Cho trước phản hồi đăng ký chưa tới client
-    Khi người học kiểm tra trạng thái của thao tác vừa gửi
-    Thì giao diện không báo chắc chắn thành công nếu chưa được xác minh
-    Và người học có thể xác định trạng thái hoặc thử lại an toàn
+  Scenario: Uncertain save outcome after timeout
+    Given enrollment response has not reached the client
+    When learner checks status of the submitted action
+    Then UI does not falsely confirm success before verification
+    And learner can check status or retry safely
 
-  Tình huống: Phân quyền tài khoản
-    Cho trước tài khoản A đã đăng nhập
-    Và đăng ký thuộc tài khoản B
-    Khi A cố truy cập đăng ký của B
-    Thì hệ thống từ chối theo chính sách phân quyền
-    Và không tiết lộ dữ liệu riêng của B
+  Scenario: Account authorization
+    Given account A is logged in
+    And an enrollment belongs to account B
+    When A attempts to access B's enrollment
+    Then system denies per authorization policy
+    And discloses none of B's private data
 ~~~
 
-Gherkin chỉ mô tả hành vi mong muốn. Kiểm thử đồng thời thật sự cần runner, dữ liệu thử và ranh giới DB/dịch vụ đại diện. **Một kịch bản Gherkin được viết chưa chứng minh đã đạt DoD**.
+Gherkin only describes expected behavior. Real concurrency tests require runners, test data, and representative DB/service boundaries. **Written Gherkin alone never proves DoD.**
 
-### 24.6. Một Sprint Review sau khi đã cải tiến
+### 24.6. Sprint Review After Improvement
 
-Thay vì để stakeholder duyệt task A, B, C, nhóm trình bày:
+Instead of having stakeholders approve tasks A, B, C, the team presents:
 
-> “Người học hiện có thể đăng ký và xem khóa đã đăng ký theo quyền. Các lát cắt A và B đã đạt DoD và được thử trên môi trường phù hợp. Lát cắt C chưa đạt DoD vì quyền mở bài còn lỗi trong trường hợp hủy đăng ký, nên không được giới thiệu như Increment Done. Từ thử nghiệm sử dụng, chúng tôi thấy xác nhận đăng ký đã rõ hơn nhưng đường dẫn mở bài còn khó tìm. Chúng ta sẽ thảo luận thứ tự Product Backlog để cải thiện hành trình này, đồng thời tiếp tục xử lý rủi ro phân quyền.”
+> “Learners can now enroll and view enrolled courses securely. Slices A and B met DoD and were tested in a permitted environment. Slice C did not meet DoD due to an authorization bug on unenrollment, so it is not presented as a Done Increment. From user trials, enrollment confirmation is clearer, though the path to lesson 1 remains hard to spot. Let’s discuss Product Backlog ordering to improve that journey while resolving the authorization risk.”
 
-Đây là một Review **minh bạch chất lượng và phục vụ quyết định sản phẩm**, không phải “đội đạt 75% điểm và xin duyệt 3/4 stories”.
+This Review delivers **quality transparency and product decisions**, rather than “we hit 75% points and need sign-off on 3/4 stories.”
 
-### 24.7. Kiểm tra hiệu quả sau thay đổi
+### 24.7. Verifying Effects After Change
 
-Nhóm nên xem:
+Watch whether:
 
-- Thời gian từ **DoD tới phản hồi đầu tiên** có giảm không?
-- Thời gian từ **DoD tới release** có giảm trong những trường hợp đủ điều kiện không?
-- Work Item Age và blocked time của các PBI còn dở có giảm?
-- Lỗi phân quyền, retry hoặc dữ liệu có tăng/giảm?
-- Người học thực sự bắt đầu bài đầu có tăng theo cách đo nhất quán?
-- Review có đưa ra những hiểu biết và quyết định backlog tốt hơn không?
+- **DoD-to-first-feedback** wait dropped?
+- **DoD-to-release** wait dropped where conditions allowed?
+- Work Item Age and blocked time on open PBIs fell?
+- Permission, retry, or data defects rose or fell?
+- Learners actually starting lesson 1 increased under consistent measurement?
+- Reviews produced sharper insights and backlog decisions?
 
-**Không cần một chỉ số duy nhất cho “Review tốt”.** Một thay đổi giảm chờ nhưng làm tăng lỗi dữ liệu không thể gọi là thành công.
+**No single metric captures a “good Review.”** Faster waits accompanied by rising data bugs cannot be called success.
 
-## 25. Tình huống đối lập: khi việc chờ nghiệm thu là nghĩa vụ thật
+## 25. Contrasting Case: When Waiting for Acceptance Is a Genuine Obligation
 
-Một đơn vị đào tạo khác thuê nhà cung cấp theo hợp đồng có điều kiện: **không được mở dữ liệu người học thật trước khi bên mua hoàn tất một thủ tục nghiệm thu an toàn**, và chỉ người được ủy quyền mới có thể ký.
+Another training provider hires a vendor under a contract stipulating: **real learner data cannot open until the buyer completes a formal security acceptance procedure**, signed only by an authorized officer.
 
-Nhóm phát triển vẫn dùng Scrum với Sprint hai tuần, nhưng việc release production còn gate bắt buộc.
+The team still runs two-week Scrum Sprints, yet production release carries a mandatory gate.
 
-### 25.1. Những gì nhóm không nên làm
+### 25.1. What the Team Must Not Do
 
-- Không tự nói “Scrum cấm gate nên cứ cho người học thật truy cập”.
-- Không bỏ kiểm tra quyền dữ liệu hoặc an toàn để đẩy nhanh feedback.
-- Không tự dùng dữ liệu thật ở môi trường preview trái quyền.
-- Không lấy sự đồng ý của một người dự Sprint Review thay chữ ký hợp đồng.
-- Không tự đánh dấu “contract accepted” chỉ vì Increment đạt DoD.
+- Never claim “Scrum bans gates so let real learners in anyway.”
+- Never skip data permissions or safety checks to speed up feedback.
+- Never copy real learner data into unauthorized preview environments.
+- Never substitute an attendee’s nod at Sprint Review for a contractual signature.
+- Never mark “contract accepted” merely because an Increment met DoD.
 
-### 25.2. Những gì nhóm vẫn có thể làm
+### 25.2. What the Team Can Still Do
 
-1. Chia nhu cầu thành các PBI có hành vi thật và tiêu chí rõ.
-2. Tích hợp, kiểm thử và đạt DoD liên tục trong môi trường cho phép.
-3. Nhận phản hồi từ **người dùng được phép với dữ liệu giả/đã được xử lý theo chính sách**.
-4. Duy trì Sprint Review để inspect & adapt.
-5. Chuẩn bị bằng chứng nghiệm thu và release gate ngay từ lúc phát triển.
-6. Theo dõi **hàng chờ nghiệm thu** và người có quyền, không gọi đó là lỗi của Developers.
-7. Chỉ release khi điều kiện có hiệu lực được đáp ứng.
+1. Slice needs into real-behavior PBIs with clear criteria.
+2. Integrate, test, and reach DoD continuously in permitted environments.
+3. Gather feedback from **authorized testers using synthetic/sanitized data per policy**.
+4. Keep Sprint Reviews focused on inspect & adapt.
+5. Prepare acceptance and release-gate evidence continuously during development.
+6. Track the **acceptance queue** and signatory clearly rather than blaming Developers.
+7. Release only once binding conditions are satisfied.
 
-### 25.3. Cách báo cáo không nhập nhằng
+### 25.3. Unambiguous Status Communication
 
-> “Lát cắt đăng ký đã đạt DoD và có thể sử dụng trong môi trường thử được phép. Release production hiện chưa được phê duyệt vì còn thủ tục nghiệm thu an toàn theo hợp đồng. Sprint Review tuần này vẫn diễn ra để kiểm tra kết quả, thu phản hồi trên dữ liệu an toàn và làm rõ Product Backlog; quyết định hợp đồng sẽ do chủ thể có quyền thực hiện theo thủ tục riêng.”
+> “The enrollment slice meets DoD and operates in the authorized test environment. Production release is pending contractual security acceptance. This week’s Sprint Review proceeds to inspect results, gather feedback on safe data, and refine the Product Backlog; formal contract decisions follow separately under authorized signers.”
 
-### 25.4. Câu hỏi quan trọng
+### 25.4. Essential Question
 
-**Chờ nghiệm thu có luôn là sai?** Không. Sai lầm của bài này là **biến Sprint Review thành cổng nghiệm thu duy nhất bất kể bản chất công việc và quyền**, không phải phản đối một gate hợp lệ. Cần nhận diện **cái gì thực sự phải chờ**, rồi cải thiện những phần không bắt buộc phải chờ.
+**Is waiting for acceptance always wrong?** No. This lesson’s mistake is **turning Sprint Review into the sole acceptance gate regardless of work nature and authority**, not opposing valid gates. Identify **what genuinely must wait**, then streamline everything else.
 
-## 26. Bài tập A: phân biệt Done, release, Review và nghiệm thu
+## 26. Exercise A: Separating Done, Release, Review, and Acceptance
 
-Với mỗi tình huống, xác định: **PBI/Increment có Done không? Có thể release không? Sprint Review nên làm gì? Có cần nghiệm thu chính thức không?**
+For each situation, determine: **Is the PBI/Increment Done? Can it release? What should Sprint Review do? Is formal acceptance needed?**
 
-### Tình huống
+### Scenarios
 
-| Mã | Dữ kiện |
+| Code | Facts |
 | --- | --- |
-| **A** | Luồng đăng ký đạt DoD, release policy đã đạt; Sprint Review còn ba ngày mới diễn ra |
-| **B** | UI mock chạy, nhưng test quyền dữ liệu và tích hợp chưa đạt |
-| **C** | Increment đạt DoD, nhưng gate bảo mật production chưa phê duyệt |
-| **D** | Stakeholder tại Review muốn có dashboard mới ngoài tiêu chí hiện tại |
-| **E** | Product Owner nói “accept” PBI, nhưng test chống đăng ký trùng thất bại |
-| **F** | Hợp đồng đòi người có thẩm quyền ký nghiệm thu theo giai đoạn; buổi Review vừa được tổ chức |
-| **G** | Increment đã release an toàn trước ngày Review và dữ liệu sử dụng cho thấy activation thấp |
-| **H** | Một PBI chưa đạt DoD, nhưng các Developers muốn demo như kết quả chính của Sprint |
+| **A** | Enrollment flow meets DoD, release policy satisfied; Sprint Review is three days away |
+| **B** | Mock UI runs, yet data permission and integration tests fail |
+| **C** | Increment meets DoD, yet production security gate approval is pending |
+| **D** | Stakeholder at Review asks for a new dashboard outside current criteria |
+| **E** | Product Owner says “accept” PBI, yet duplicate-enrollment test fails |
+| **F** | Contract demands authorized phased sign-off; Review just concluded |
+| **G** | Increment shipped safely before Review; usage data shows low activation |
+| **H** | A PBI misses DoD, yet Developers want to demo it as the main Sprint result |
 
-### Câu hỏi bổ sung
+### Follow-Up Questions
 
-1. Vì sao trong tình huống A không phải đợi Review mới được giao?
-2. Trong C và F, điều gì vẫn có thể được học trước khi có quyết định hợp đồng/release?
-3. Tình huống D là lỗi chất lượng hay phản hồi sản phẩm mới?
-4. Tình huống G cho thấy Sprint Review còn cần thiết không?
-5. Trong E, ai có trách nhiệm đưa PBI tới DoD?
+1. Why doesn’t scenario A have to wait for Review to deliver?
+2. In C and F, what can still be learned before contract/release sign-off?
+3. Is scenario D a quality defect or new product feedback?
+4. Does scenario G show Sprint Review is still needed?
+5. In E, who holds accountability for bringing the PBI to DoD?
 
-### Gợi ý lời giải
+### Suggested Solutions
 
-| Mã | Cách xử lý phù hợp |
+| Code | Appropriate Handling |
 | --- | --- |
-| **A** | **Done**, có thể release theo chính sách trước Review; Review vẫn kiểm tra kết quả và hướng tương lai |
-| **B** | **Chưa Done**; mock không thay Increment tích hợp; cần tiếp tục hoàn thiện và kiểm thử |
-| **C** | **Done nhưng chưa được release**; xử lý gate theo quyền, không nhập nó vào Sprint Review |
-| **D** | Ghi phản hồi, kiểm tra giá trị và phạm vi; có thể điều chỉnh Product Backlog hoặc gửi change request nếu cần |
-| **E** | **Chưa Done** vì test rủi ro bắt buộc chưa đạt; lời PO không thay bằng chứng DoD |
-| **F** | Review Scrum không tự là nghiệm thu hợp đồng; cần quy trình/đúng người ký |
-| **G** | Review vẫn cần để kiểm tra outcome, thảo luận activation thấp và thích ứng Product Backlog |
-| **H** | Không giới thiệu PBI đó tại Review như Increment Done; cần minh bạch tình trạng và xem lại Product Backlog |
+| **A** | **Done**, releasable per policy before Review; Review still inspects outcomes and future direction |
+| **B** | **Not Done**; mocks do not replace integrated Increments; continue finishing and testing |
+| **C** | **Done but unreleased**; process gate through proper authority without folding it into Sprint Review |
+| **D** | Log feedback, weigh value and scope; update Product Backlog or raise change request if needed |
+| **E** | **Not Done** because required risk test fails; PO words cannot replace DoD evidence |
+| **F** | Scrum Review is not contractual acceptance; use formal procedure/authorized signer |
+| **G** | Review remains essential to inspect low activation outcomes and adapt Product Backlog |
+| **H** | Do not present that PBI at Review as a Done Increment; be transparent and revisit Product Backlog |
 
-**Câu 1:** Scrum cho phép Increment được giao trước cuối Sprint và không xem Sprint Review là cổng release. Nếu release policy thực tế đã đáp ứng, không có lý do Scrum bắt buộc chờ.
+**Q1:** Scrum allows delivering Increments before Sprint end and never treats Sprint Review as a release gate. Once real release policies pass, Scrum imposes no wait.
 
-**Câu 2:** Có thể thử trên môi trường được phép, dùng dữ liệu an toàn, làm rõ hành vi, xem Increment đã đạt DoD và thu phản hồi; không tự phê duyệt phần bị ràng buộc.
+**Q2:** Test in permitted environments on safe data, clarify behavior, verify DoD Increments, and gather feedback—without self-approving restricted actions.
 
-**Câu 3:** Chưa đủ dữ kiện để gọi lỗi. Nếu dashboard không là tiêu chí hiện tại, có thể là cơ hội mới hoặc thay đổi hợp đồng; cần phân loại.
+**Q3:** Insufficient evidence to call it a defect. If dashboards weren’t in current criteria, it is likely a new opportunity or contract change; triage first.
 
-**Câu 4:** Có. Review không phải buổi “lần đầu được thấy phần mềm” mà là lúc cùng xem **kết quả và thông tin mới** để quyết định hướng sản phẩm.
+**Q4:** Yes. Review is not “first look at software” but a forum to inspect **outcomes and new facts** for product decisions.
 
-**Câu 5:** Developers chịu trách nhiệm tạo Increment đáp ứng DoD; PO cộng tác làm rõ giá trị/tiêu chí và quản lý Product Backlog.
+**Q5:** Developers are accountable for creating Increments meeting DoD; the PO collaborates on clarifying value/criteria and manages the Product Backlog.
 
-## 27. Bài tập B: tính thời gian bị giữ ở cổng Review
+## 27. Exercise B: Measuring Time Held at a Review Gate
 
-Một nhóm có 8 Increment hoặc lát cắt đã đạt DoD, đủ điều kiện được giao theo chính sách, nhưng vì **quy định nội bộ chưa có căn cứ rõ rằng phải đợi Sprint Review**, mỗi phần phải chờ thêm số ngày làm việc sau DoD:
+A team has 8 Increments/slices meeting DoD and eligible for policy-compliant delivery, yet due to an **ungrounded internal rule requiring waiting for Sprint Review**, each waits extra working days post-DoD:
 
 ~~~text
 1, 2, 3, 4, 5, 6, 7, 8
 ~~~
 
-Giả sử 8 phần **độc lập và không chồng lắp trong phép cộng thời gian chờ trên từng item**. Đây là dữ liệu giả định.
+Assume 8 **independent items with non-overlapping per-item wait addition**. Data is hypothetical.
 
-### Câu hỏi
+### Questions
 
-1. Tính tổng số **ngày-item chờ**.
-2. Tính trung bình và trung vị **Done-to-release wait**.
-3. Có thể kết luận đó là 36 ngày công nhân sự bị lãng phí không?
-4. Nếu bỏ cổng này và mọi phần được giao ngay sau DoD khi đủ điều kiện, thành phần thời gian chờ do cổng này còn bao nhiêu?
-5. Nếu Cycle Time trước đây được định nghĩa từ bắt đầu tới **DoD**, có được cộng thời gian chờ release vào để nói Cycle Time đã tăng không?
-6. Nếu release gate an toàn bắt buộc vẫn còn, nhóm cần đo riêng điều gì?
-7. Nêu hai guardrails khi thử giao sớm hơn.
-8. Vì sao chỉ nhìn số Increment được giao cuối Sprint có thể che vấn đề?
+1. Calculate total **item-days waited**.
+2. Calculate mean and median **Done-to-release wait**.
+3. Can you conclude 36 person-days of staff labor were wasted?
+4. If this artificial gate is removed and compliant items ship right after DoD, how much wait from this gate remains?
+5. If Cycle Time previously ended at **DoD**, should release wait be added to claim Cycle Time grew?
+6. If a mandatory safety gate stays, what should be measured separately?
+7. Name two guardrails when trialing earlier delivery.
+8. Why can watching only Sprint-end deliveries hide problems?
 
-### Lời giải
+### Solutions
 
-**Câu 1:**
-
-\[
-1+2+3+4+5+6+7+8=36\ \text{ngày-item chờ}
-\]
-
-Đây là **tổng thời gian chờ tính theo từng item**, không là 36 ngày trên lịch dự án và không tương đương 36 ngày công nhân sự.
-
-**Câu 2:**
+**Q1:**
 
 \[
-\text{Trung bình}=\frac{36}{8}=4{,}5\ \text{ngày/item}
+1+2+3+4+5+6+7+8=36\ \text{item-days waited}
 \]
 
-Trung vị \(=(4+5)/2=4{,}5\) ngày.
+This is **cumulative item wait time**, neither 36 calendar days nor 36 person-days of staff idleness.
 
-**Câu 3:** Không. Trong lúc một Increment chờ release, Developers có thể đang thực hiện PBI khác; thời gian chờ của item **khác** thời gian một nhân viên không làm việc.
+**Q2:**
 
-**Câu 4:** Nếu **chỉ riêng cổng giả tạo** gây ra phần chờ này và mọi điều kiện release khác đã được đáp ứng, thời gian chờ do cổng ấy về lý tưởng có thể giảm tới **0**. Không khẳng định tổng thời gian tới người dùng luôn bằng 0 vì còn triển khai, lịch vận hành hoặc phụ thuộc khác.
+\[
+\text{Mean}=\frac{36}{8}=4.5\ \text{days/item}
+\]
 
-**Câu 5:** Không, nếu cách đo Cycle Time vẫn dừng tại DoD. Phải báo **Done-to-release wait** hoặc lead time tới sử dụng riêng; muốn đổi workflow metric phải công bố định nghĩa và cẩn trọng khi so sánh lịch sử.
+Median \(=(4+5)/2=4.5\) days.
 
-**Câu 6:** Đo thời gian chuẩn bị bằng chứng, chờ quyết định có quyền, thời gian thực hiện rollout và nguyên nhân bị từ chối nếu có.
+**Q3:** No. While one Increment awaits release, Developers may build other PBIs; item queue time **differs** from staff sitting idle.
 
-**Câu 7:** Số lỗi nghiêm trọng sau phát hành, dữ liệu/phân quyền, tỷ lệ rollback, tính tin cậy của CI, khả năng phát hiện/khôi phục và điều kiện DoD; chọn guardrail theo rủi ro.
+**Q4:** If **only this artificial gate** caused that wait and all other release rules held, gate-induced wait ideally drops toward **0**. Total time-to-users still includes deployment, ops schedules, or dependencies.
 
-**Câu 8:** Nếu tất cả phần mềm bị giữ tới một ngày, biểu đồ delivery có thể thấy tăng đột biến vào cuối Sprint dù Increment đã sẵn trước đó. Cần tách **thời điểm Done** và **thời điểm giao**.
+**Q5:** No, if Cycle Time stops at DoD. Report **Done-to-release wait** or lead time-to-usage separately; if redefining a workflow metric, announce the shift before comparing history.
 
-## 28. Bài tập C: thiết kế một Sprint Review có ích cho Product Goal
+**Q6:** Measure evidence prep time, gate-decision wait, rollout time, and rejection reasons if any.
 
-Scrum Team có Sprint Goal:
+**Q7:** Post-release critical defects, data/permissions, rollback rate, CI reliability, detection/recovery capability, and DoD compliance; choose guardrails by risk.
 
-> “Người học đăng ký khóa miễn phí và mở được bài đầu với trạng thái đáng tin.”
+**Q8:** Holding all software until one day makes delivery charts spike at Sprint end even when Increments finished days earlier. Separate **Done timestamps** from **delivery timestamps**.
 
-Cuối Sprint:
+## 28. Exercise C: Designing a Sprint Review Useful for the Product Goal
 
-- PBI A đăng ký đã đạt DoD và được release theo quy trình.
-- PBI B danh sách khóa đã đăng ký đạt DoD nhưng chưa release vì lịch rollout.
-- PBI C mở bài đầu chưa đạt test phân quyền và do đó chưa Done.
-- User research của nhóm A cho thấy nhiều người không biết mở bài ở đâu.
-- Sponsor đề nghị thêm chứng chỉ điện tử vào sản phẩm.
-- Một khách hàng hợp đồng muốn ký nghiệm thu theo mẫu vào tuần sau.
+Scrum Team’s Sprint Goal:
 
-### Yêu cầu
+> “Learners enroll in free courses and open lesson 1 with reliable status.”
 
-1. Viết **mục đích của Sprint Review** trong một câu.
-2. Đề xuất một agenda khoảng 45–60 phút.
-3. Xác định nội dung nào có thể giới thiệu như **Increment Done**.
-4. Có nên trình bày PBI C như một phần Increment hoàn thành không?
-5. Phản hồi nghiên cứu và yêu cầu chứng chỉ được xử lý thế nào?
-6. Buổi Review có nên ký nghiệm thu hợp đồng ngay không?
-7. Viết ba câu hỏi giúp stakeholders bàn về **Product Goal**, không chỉ sở thích giao diện.
-8. Viết đoạn kết luận Review gồm thông tin mới, việc cần xem xét và quyền quyết định.
+At Sprint end:
 
-### Gợi ý lời giải
+- PBI A (enrollment) met DoD and released per process.
+- PBI B (enrolled course list) met DoD yet awaits rollout window.
+- PBI C (open lesson 1) failed authorization tests, thus not Done.
+- User research on A shows many learners cannot spot where to open lessons.
+- Sponsor proposes adding digital certificates.
+- A contract client wants formal phased sign-off next week.
 
-**Câu 1:** Sprint Review giúp Scrum Team và stakeholders **kiểm tra kết quả Sprint, tiến bộ hướng Product Goal và thích ứng kế hoạch sản phẩm**.
+### Tasks
 
-**Câu 2:** 5 phút bối cảnh/Product Goal; 10 phút kết quả Sprint Goal và Increment; 15 phút dùng thử A/B cùng phản hồi; 10 phút nghiên cứu và rủi ro từ C; 10 phút lựa chọn Product Backlog; 5 phút tóm tắt người cần quyết định.
+1. State the **purpose of Sprint Review** in one sentence.
+2. Propose a ~45–60 minute agenda.
+3. Identify what can be presented as a **Done Increment**.
+4. Should PBI C be presented as completed Increment work?
+5. How should research feedback and the certificate request be handled?
+6. Should contractual acceptance be signed during Review?
+7. Write three questions helping stakeholders discuss the **Product Goal**, not just UI tastes.
+8. Write a closing summary covering new facts, open checks, and decision authority.
 
-**Câu 3:** A và B đã đạt DoD; B chưa release nhưng vẫn Done theo Scrum. C không được giới thiệu như Increment Done.
+### Suggested Solutions
 
-**Câu 4:** Không. Có thể minh bạch rủi ro và việc chưa hoàn tất, nhưng không xem PBI C là phần Increment để yêu cầu stakeholders “accept” thay cho kiểm thử phân quyền.
+**Q1:** Sprint Review enables the Scrum Team and stakeholders to **inspect Sprint outcomes, progress toward the Product Goal, and adapt product plans**.
 
-**Câu 5:** Người dùng khó mở bài là vấn đề outcome/UX cần kiểm chứng; PO cân nhắc Product Backlog. Chứng chỉ điện tử có thể là nhu cầu mới, cần làm rõ giá trị/phạm vi và thủ tục thay đổi hợp đồng nếu tác động nghĩa vụ.
+**Q2:** 5 min context/Product Goal; 10 min Sprint Goal & Increment status; 15 min hands-on A/B feedback; 10 min research findings & C’s risk; 10 min Product Backlog options; 5 min decision-owner summary.
 
-**Câu 6:** Không mặc định. Nếu hợp đồng đòi mẫu và người có quyền ký, phải thực hiện theo quy trình riêng, có thể dùng một phần bằng chứng từ Increment đã Done.
+**Q3:** A and B met DoD; B is Done under Scrum even while awaiting release. C cannot be presented as a Done Increment.
 
-**Câu 7:** Ví dụ:
+**Q4:** No. Show risk and incomplete status transparently, never asking stakeholders to “accept” PBI C instead of passing permission tests.
 
-- Người học sau khi đăng ký có thể tự tìm và mở bài đầu trong điều kiện thực tế không?
-- Những tình huống chưa rõ trạng thái hoặc quyền làm giảm sự tin cậy?
-- Nếu chỉ cải thiện một phần của hành trình trong Sprint tới, điều gì có khả năng tạo giá trị lớn nhất?
+**Q5:** Difficulty finding lesson 1 is a UX/outcome issue needing validation; PO weighs Product Backlog order. Certificates are a new wish requiring value/scope checks and contract-change procedures if altering obligations.
 
-**Câu 8 — Đoạn kết minh họa:**
+**Q6:** Not automatically. If the contract mandates specific forms and signers, run that procedure separately, reusing Done Increment evidence where valid.
 
-> “Chúng ta đã có Increment đăng ký và danh sách khóa đạt DoD; đăng ký đã phát hành, còn danh sách khóa chờ lịch rollout theo chính sách. Luồng mở bài đầu chưa đạt DoD vì lỗi phân quyền. Phản hồi người học cho thấy cần ưu tiên làm rõ đường tới bài đầu; Product Owner sẽ cùng Developers phân tích và sắp thứ tự trong Product Backlog. Đề nghị chứng chỉ điện tử cần xác minh giá trị, phạm vi và quyền phê duyệt. Thủ tục nghiệm thu hợp đồng được xử lý ở mốc riêng theo người có thẩm quyền. Sprint Review không quyết định thay các gate đó.”
+**Q7:** Examples:
 
-## 29. Bài tập D: khi “được ký” nhưng vẫn còn lỗi dữ liệu
+- Can learners self-navigate from enrollment to lesson 1 under real conditions?
+- Which unclear statuses or permissions undermine learner trust?
+- If we improve only one journey step next Sprint, what yields the greatest value?
 
-Một nhóm có một hệ thống đăng ký khóa. Trong buổi Sprint Review:
+**Q8 — Sample Closing:**
 
-- Demo với một yêu cầu đăng ký thành công.
-- Product Owner nói “Accept”.
-- Stakeholder đề nghị đưa hệ thống cho 2.000 người học dùng ngay.
-- Nhưng Developers biết hai test quan trọng đang thất bại: **retry có thể tạo bản ghi Active trùng** và **tài khoản A xem được dữ liệu tài khoản B**.
-- DoD của sản phẩm yêu cầu test an toàn dữ liệu và phân quyền đạt.
-- Quy trình production còn yêu cầu release approval và phương án rollback.
+> “Enrollment and course-list Increments met DoD; enrollment is live while the course list awaits scheduled rollout. Opening lesson 1 missed DoD due to an authorization defect. Learner feedback flags unclear navigation to lesson 1; the Product Owner and Developers will analyze and order that in the Product Backlog. Digital certificates require value, scope, and approval review. Formal contract acceptance proceeds at its separate milestone with authorized signers. Sprint Review does not override those gates.”
 
-### Câu hỏi
+## 29. Exercise D: When “Signed Off” Still Has Data Bugs
 
-1. PBI có Done không? Giải thích từ DoD.
-2. Product Owner đã nói “Accept” có làm đổi tình trạng không?
-3. Có thể phát hành cho 2.000 người học ngay không?
-4. Phải làm gì nếu phát hiện đã có dữ liệu của người dùng thật bị ảnh hưởng?
-5. Cần kiểm thử lại ở những ranh giới nào?
-6. Nếu có người nói “chỉ cần đặt feature flag ẩn chức năng”, điều gì vẫn cần xét?
-7. Tại Review nên trình bày thế nào để không giấu vấn đề?
-8. Sau khi sửa, bằng chứng nào cho phép gọi Done và xem xét release?
+A team has a course enrollment system. During Sprint Review:
 
-### Gợi ý lời giải
+- A single happy-path enrollment demos cleanly.
+- The Product Owner says “Accept.”
+- Stakeholders urge opening immediately to 2,000 learners.
+- Yet Developers know two critical tests are failing: **retries can create duplicate Active rows** and **account A can view account B’s data**.
+- Product DoD requires data-safety and authorization tests to pass.
+- Production policy also requires release approval and a rollback plan.
 
-**Câu 1:** Không. Hai test bắt buộc chưa đạt nên PBI chưa đáp ứng DoD, không là Increment Done.
+### Questions
 
-**Câu 2:** Không. PO chịu trách nhiệm giá trị và Product Backlog, không có quyền bằng một lời nói thay đổi thực tế kiểm chứng và chuẩn chất lượng áp dụng.
+1. Is the PBI Done? Explain via DoD.
+2. Does the PO saying “Accept” change its status?
+3. Can it ship to 2,000 learners immediately?
+4. What if real user data is already discovered to be affected?
+5. Across which boundaries must re-testing run?
+6. If someone says “just hide it behind a feature flag,” what still needs checking?
+7. How should this be presented at Review without hiding issues?
+8. After fixing, what evidence allows calling Done and considering release?
 
-**Câu 3:** Không. Có nguy cơ dữ liệu và chưa đủ DoD/release gate; phải bảo vệ người học và xử lý đúng quyền trước.
+### Suggested Solutions
 
-**Câu 4:** Ứng cứu theo chính sách, ngăn tiếp tục gây hại, ghi nhận và bảo vệ bằng chứng phù hợp, phối hợp security/privacy/incident response theo quyền; không tự xóa dữ liệu production hoặc chờ Retrospective.
+**Q1:** No. Two mandatory tests fail, so the PBI misses DoD and is not a Done Increment.
 
-**Câu 5:** Kiểm thử tình huống đồng thời/retry ở API–DB, quyền truy cập theo danh tính trên API và giao diện, đồng thời kiểm tra hợp đồng và xử lý lỗi.
+**Q2:** No. The PO owns value and Product Backlog, lacking authority to erase verification facts or waive applicable quality standards verbally.
 
-**Câu 6:** Flag phải có khả năng bảo vệ đúng đường thực thi và không che dữ liệu sai; code/Increment và điều kiện release vẫn cần đáp ứng. Không coi feature flag là giấy miễn test.
+**Q3:** No. Active data risks and unmet DoD/release gates exist; protect learners and follow proper authorization first.
 
-**Câu 7:** Công bố trung thực phần hành vi đã kiểm chứng và phần **chưa Done**, rủi ro, hành động khắc phục và việc cần phối hợp. Không giới thiệu phần chưa đạt DoD như kết quả hoàn tất.
+**Q4:** Trigger incident policy, halt further harm, preserve evidence appropriately, and coordinate security/privacy/incident owners per authority—never wipe production data solo or wait for Retrospective.
 
-**Câu 8:** Test hồi quy và tích hợp thực sự đạt, kiểm chứng tính nhất quán/phân quyền, review và chứng cứ DoD đầy đủ; sau đó release approval và điều kiện vận hành theo chính sách.
+**Q5:** Test concurrency/retries across API–DB, identity-based access across API and UI, contracts, and error paths.
 
-## 30. Ba mươi ngộ nhận khiến Sprint Review bị biến thành cổng nghiệm thu
+**Q6:** Flags must genuinely guard execution paths without leaking bad data; code/Increment and release rules still apply. Never treat feature flags as test exemptions.
 
-**1. “Sprint Review chính là buổi khách hàng kiểm tra từng story để ký Done.”** Không. Mục đích của Review là kiểm tra kết quả Sprint và điều chỉnh tương lai. Done theo DoD, không theo cảm nhận từ một cuộc họp.
+**Q7:** Transparently share verified behavior alongside **not-Done** parts, risks, remediation actions, and needed coordination. Never present uncompliant work as finished.
 
-**2. “Increment chỉ có thể được giao sau Sprint Review.”** Sai. Scrum cho phép Increment được giao trước khi Sprint kết thúc và không xem Review là cổng phát hành giá trị.
+**Q8:** Passing regression/integration tests, verified consistency/authorization, peer reviews, full DoD evidence, then operational release approval per policy.
 
-**3. “Phần mềm đạt DoD thì bắt buộc phải deploy production ngay.”** Không. Release policy, dữ liệu và gate bắt buộc có thể áp dụng riêng; cần phân biệt Done với released.
+## 30. Thirty Misconceptions Turning Sprint Review Into an Acceptance Gate
 
-**4. “Khách hàng không thích giao diện mới thì mọi PBI trong Sprint mất trạng thái Done.”** Phản hồi mới có thể tạo công việc mới; nếu vi phạm tiêu chí/DoD thì phải xử lý sai sót thật. Không đánh đồng hai trường hợp.
+**1. “Sprint Review is where customers inspect each story to sign off Done.”** No. Review inspects Sprint outcomes and adapts the future. Done follows DoD, not meeting impressions.
 
-**5. “Product Owner là người duy nhất có quyền đóng dấu Done.”** Product Owner quản lý giá trị và Product Backlog; Increment Done theo Definition of Done do Developers bảo đảm.
+**2. “Increments can only be delivered after Sprint Review.”** False. Scrum permits delivering Increments before Sprint end and rejects treating Review as a value-release gate.
 
-**6. “Khách hàng ký đã đạt thì security test có thể chưa chạy.”** Không. Những kiểm tra bắt buộc không biến mất vì một buổi duyệt.
+**3. “Meeting DoD means mandatory immediate production deploy.”** No. Release policies, data safety, and formal gates still apply; separate Done from released.
 
-**7. “Để tới Review mới hỏi yêu cầu sẽ tiết kiệm cuộc họp.”** Có thể tiết kiệm giao tiếp trước mắt nhưng tăng làm lại và chờ đợi.
+**4. “If customers dislike a new UI, all Sprint PBIs lose Done status.”** New feedback generates new work; real violations of criteria/DoD require fixing genuine flaws. Do not conflate the two.
 
-**8. “Cho người dùng thử giữa Sprint sẽ làm Review mất ý nghĩa.”** Ngược lại, dữ liệu sử dụng sớm giúp Review có thêm thông tin để quyết định Product Backlog.
+**5. “The Product Owner is the sole stamp of Done.”** The PO manages value and Product Backlog; Developers uphold Increment compliance with DoD.
 
-**9. “Review chỉ cần demo happy path.”** Những luồng lỗi, quyền, dữ liệu và kết quả người dùng có thể quyết định giá trị và chất lượng.
+**6. “If the customer signed off, security tests can wait.”** No. Mandatory controls do not vanish after a sign-off meeting.
 
-**10. “Review thay hết kiểm thử tích hợp.”** Một demo không chứng minh tính đúng đắn của retry, race condition, migration hay phân quyền.
+**7. “Waiting until Review to clarify requirements saves meetings.”** It saves brief chat now while multiplying rework and queue time later.
 
-**11. “Story đã có acceptance criteria đạt thì chắc chắn Done.”** Còn phải đáp ứng toàn bộ Definition of Done áp dụng cho Increment.
+**8. “Letting users test mid-Sprint ruins Sprint Review.”** On the contrary, real usage data enriches Review for sharper Product Backlog decisions.
 
-**12. “Có DoD là đủ, không cần làm rõ hành vi của PBI.”** DoD là mức chất lượng chung; acceptance examples giúp hiểu hành vi cụ thể.
+**9. “Review only needs a happy-path demo.”** Failure paths, permissions, data safety, and real outcomes often determine value and quality.
 
-**13. “Sprint Review là nghiệm thu hợp đồng, nên tự động được thanh toán.”** Nghiệm thu và thanh toán theo điều khoản, bằng chứng và người có quyền.
+**10. “Review replaces integration testing.”** Demos rarely verify retries, race conditions, migrations, or authorization boundaries.
 
-**14. “Nếu hợp đồng bắt buộc nghiệm thu, Scrum không dùng được.”** Vẫn có thể tạo Increment Done và Review thường xuyên trong môi trường/quyền được phép; gate hợp đồng quản lý riêng.
+**11. “If a story passes acceptance criteria, it’s Done.”** It must still satisfy the full Increment Definition of Done.
 
-**15. “Không có chữ ký nghiệm thu thì mọi thứ vẫn phải để In Progress.”** Hãy phân biệt trạng thái chất lượng sản phẩm với trạng thái hợp đồng.
+**12. “Having DoD means no need to clarify PBI behavior.”** DoD sets shared quality bars; acceptance examples clarify specific behavior.
 
-**16. “Mọi feedback tại Review là một lỗi phải sửa miễn phí.”** Có thể là defect, làm rõ, ý tưởng mới hoặc thay đổi nghĩa vụ; cần phân loại.
+**13. “Sprint Review equals contractual acceptance, triggering payment.”** Acceptance and billing obey contract terms, evidence, and authorized officers.
 
-**17. “Mọi feedback mới đều là scope creep.”** Có phản hồi chỉ ra sai sót so với tiêu chí đã cam kết hoặc giúp làm rõ hành vi.
+**14. “If contracts mandate formal acceptance, Scrum cannot work.”** Teams still build Done Increments and run frequent Reviews on safe data/environments while managing contract gates explicitly.
 
-**18. “PO nghe xong đã đồng ý thì được đổi hợp đồng.”** Quyền thay nghĩa vụ thuộc chủ thể được ủy quyền theo quy trình.
+**15. “Without a sign-off signature, everything stays In Progress.”** Separate product quality status from contractual milestone status.
 
-**19. “Sprint Goal đạt là hợp đồng đã hoàn thành.”** Sprint Goal là commitment của Sprint Backlog, không thay tiêu chí nghiệm thu.
+**16. “Every piece of Review feedback is a free bug fix.”** It could be a defect, clarification, new idea, or scope change; classify properly.
 
-**20. “Ba nhóm báo Done phần UI/API/DB thì luồng người dùng đã Done.”** Nếu chưa tích hợp thành Increment đạt DoD, chưa được gọi Done cho kết quả sản phẩm.
+**17. “All new feedback is scope creep.”** Some feedback exposes misses against committed criteria or clarifies expected behavior.
 
-**21. “Nhiều nhóm phải có một Super Review mới được merge mã.”** Scrum không yêu cầu đợi buổi họp; cần CI, tích hợp và DoD chung khi cùng sản phẩm.
+**18. “If the PO agrees verbally, the contract changes.”** Amending obligations belongs to legally authorized representatives via proper channels.
 
-**22. “Scrum of Scrums là cấp duyệt Done giữa các nhóm.”** Đây là cơ chế phối hợp có thể chọn, không phải sự kiện/cổng nghiệm thu bắt buộc của Scrum.
+**19. “Hitting the Sprint Goal finishes the contract.”** Sprint Goal is a Sprint Backlog commitment, not contractual acceptance.
 
-**23. “Reviewer kỹ thuật và stakeholder nghiệp vụ là cùng một vai trò.”** Review mã/bảo mật và Sprint Review có mục đích, bằng chứng, thẩm quyền khác nhau.
+**20. “Three teams marked UI/API/DB Done, so the user flow is Done.”** Without integration into a DoD-compliant Increment, no finished product result exists.
 
-**24. “Một cột Approved đẹp là bằng chứng quá trình giao hàng nhanh.”** Cần xem hàng chờ, Work Item Age, Cycle Time, Done-to-release wait và chất lượng.
+**21. “Multiple teams need a Super Review before merging code.”** Scrum never requires holding merges for meetings; rely on CI, frequent integration, and shared DoD.
 
-**25. “Đổi nhãn In Progress thành Done sẽ giảm chờ.”** Số liệu đổi nhưng giá trị thực và điều kiện release không thay đổi.
+**22. “Scrum of Scrums is the inter-team Done approval tier.”** It is an optional coordination aid, never a mandatory Scrum approval gate.
 
-**26. “Chỉ cần đo số Increment release mỗi Sprint.”** Có thể bỏ qua mức sử dụng, lỗi và thời gian chờ của các phần đã Done sớm.
+**23. “Technical reviewers and business stakeholders play the same role.”** Code/security reviews and Sprint Reviews have distinct goals, evidence, and authority.
 
-**27. “Nếu người dùng chưa phàn nàn thì không có vấn đề.”** Có thể ít sử dụng, thiếu telemetry hoặc người dùng không có kênh phản hồi.
+**24. “A full Approved column proves fast delivery.”** Inspect queues, Work Item Age, Cycle Time, Done-to-release wait, and quality.
 
-**28. “Một người nói ‘không thích’ là đủ để kết luận giải pháp sai.”** Cần xem bối cảnh, người dùng đại diện, tiêu chí và thêm bằng chứng; vẫn tiếp nhận phản hồi nghiêm túc.
+**25. “Flipping In Progress to Done shrinks waiting.”** Numbers shift while real value and release readiness stay unchanged.
 
-**29. “Không cần Retrospective nếu Review đã có nhiều lỗi.”** Review tập trung sản phẩm/giá trị; Retrospective tập trung cải tiến cách Scrum Team làm việc.
+**26. “Only measure Increments released per Sprint.”** Misses adoption, defects, and waits on items Done early.
 
-**30. “Tổ chức Agile càng nhiều gate sẽ càng an toàn.”** Gate cần bảo vệ rủi ro thật và quyền rõ; gate không có bằng chứng có thể chỉ tạo hàng chờ.
+**27. “If users haven’t complained, there are no issues.”** Low usage, missing telemetry, or lacking feedback paths may hide pain.
 
-### 30.1. Nhận diện kiểu ngộ nhận theo triệu chứng
+**28. “One person saying ‘I dislike it’ proves the design failed.”** Examine context, representative users, criteria, and broader evidence while still taking input seriously.
 
-| Triệu chứng trong tổ chức | Ngộ nhận có thể đứng sau | Câu hỏi sửa cách hiểu |
+**29. “Skip Retrospective if Review surfaced lots of bugs.”** Review inspects product/value; Retrospective improves how the Scrum Team works.
+
+**30. “More Agile gates equal safer organizations.”** Gates must guard real risks with clear authority; ungrounded gates merely add queues.
+
+### 30.1. Spotting Underlying Misconceptions by Symptom
+
+| Organizational Symptom | Likely Misconceptions | Question to Reframe |
 | --- | --- | --- |
-| Tất cả ticket được Done vào một ngày cuối Sprint | 1, 2, 15, 25 | Done theo DoD hay theo lịch họp? |
-| Stakeholder chỉ gặp nhóm mỗi hai tuần | 7, 8, 27 | Có kênh học hỏi sớm nào phù hợp? |
-| Demo xanh nhưng có lỗi dữ liệu | 6, 9, 10, 11 | Bằng chứng DoD nào thực sự đạt? |
-| PO bị yêu cầu ký từng task | 5, 18, 23 | Quyền sản phẩm, kỹ thuật và hợp đồng phân biệt chưa? |
-| Góp ý mới làm cả Sprint bị “reject” | 4, 16, 17, 28 | Đây là defect hay khám phá mới? |
-| Nhiều nhóm có task Done nhưng luồng không chạy | 20, 21, 22 | Increment có tích hợp đạt DoD không? |
-| Release phải chờ “buổi demo” dù không có gate thật | 2, 3, 24, 30 | Điều kiện release cụ thể là gì? |
+| Every ticket hits Done on Sprint’s final day | 1, 2, 15, 25 | Is Done tied to DoD or meeting dates? |
+| Stakeholders see the team only biweekly | 7, 8, 27 | Which early learning channels fit? |
+| Green demos mask data bugs | 6, 9, 10, 11 | Which DoD evidence actually passed? |
+| PO forced to sign off every task | 5, 18, 23 | Are product, technical, and contract rights separated? |
+| New comments make whole Sprint “rejected” | 4, 16, 17, 28 | Is this a defect or a new discovery? |
+| Teams have Done tasks yet flow fails | 20, 21, 22 | Did Increments integrate to meet DoD? |
+| Releases wait for “demo day” with no real gate | 2, 3, 24, 30 | What concrete release rules apply? |
 
-## 31. Mẫu ghi chú Sprint Review ngắn, không biến thành biên bản nghiệm thu
+## 31. Concise Sprint Review Note Template (Not an Acceptance Certificate)
 
-Một mẫu có thể giúp Review tập trung đúng câu hỏi. Đây là **tài liệu tùy chọn**; không phải artifact Scrum bắt buộc và không thay biểu mẫu hợp đồng.
+A light template keeps Review focused on the right questions. This is **optional**, neither a mandatory Scrum artifact nor a contract form.
 
 ~~~text
-SPRINT REVIEW — GHI CHÚ HỌC HỎI VÀ THÍCH ỨNG
+SPRINT REVIEW — LEARNING AND ADAPTATION NOTES
 
 Product Goal:
   ...
 
-Sprint Goal của Scrum Team:
+Scrum Team Sprint Goal:
   ...
 
-Increment thực sự đạt DoD:
+Increments genuinely meeting DoD:
   - ...
 
-Những PBI chưa đạt DoD (không trình bày như Increment Done):
+PBIs not yet meeting DoD (not presented as Done Increments):
   - ...
 
-Những Increment đã giao/phát hành trước Review (nếu có):
-  - Phạm vi: ...
-  - Người dùng được phép: ...
-  - Bằng chứng phản hồi: ...
+Increments delivered/released before Review (if any):
+  - Scope: ...
+  - Authorized audience: ...
+  - Feedback evidence: ...
 
-Tiến bộ hướng Product Goal:
-  - Outcome quan sát: ...
-  - Điều chưa chắc: ...
+Progress toward Product Goal:
+  - Observed outcomes: ...
+  - Open uncertainties: ...
 
-Phản hồi của stakeholder:
-  - Quan sát: ...
-  - Bằng chứng hoặc ví dụ: ...
-  - Phân loại sơ bộ:
-      defect / làm rõ / ý tưởng mới / thay đổi nghĩa vụ
+Stakeholder feedback:
+  - Observations: ...
+  - Evidence or examples: ...
+  - Initial classification:
+      defect / clarification / new idea / obligation change
 
-Rủi ro và điều kiện release/contract acceptance:
+Release / contract acceptance risks and conditions:
   - ...
 
-Điều chỉnh Product Backlog cần cân nhắc:
+Product Backlog adaptations to consider:
   - ...
 
-Quyết định trong quyền hiện tại:
+Decisions within current authority:
   - ...
 
-Điều cần người có thẩm quyền khác quyết định:
+Matters needing other authorized decision-makers:
   - ...
 
-Người phối hợp và điểm kiểm tra tiếp:
+Collaborators and next checkpoint:
   - ...
 ~~~
 
-### 31.1. Ví dụ điền nhanh
+### 31.1. Quick Filled Example
 
-> **Product Goal:** Người học mới đăng ký và bắt đầu học thuận lợi.  
-> **Increment Done:** Đăng ký miễn phí, danh sách khóa theo tài khoản.  
-> **Released:** Đăng ký đã tới nhóm pilot được phép.  
-> **Chưa Done:** Mở bài đầu còn lỗi phân quyền.  
-> **Phản hồi:** Người học khó tìm đường mở bài, chưa rõ hướng dẫn.  
-> **Học hỏi:** Chuyển đổi từ đăng ký sang bắt đầu học là điểm rơi.  
-> **Cân nhắc backlog:** Cải thiện điều hướng, sửa và kiểm chứng quyền học.  
-> **Quyền:** Product Owner xem thứ tự PBI; security/release theo quy trình riêng.  
-> **Không kết luận:** Buổi Review này không đồng nghĩa hợp đồng đã được nghiệm thu.
+> **Product Goal:** New learners enroll and begin learning smoothly.  
+> **Done Increments:** Free enrollment, account-scoped course list.  
+> **Released:** Enrollment live to authorized pilot group.  
+> **Not Done:** Lesson 1 access still fails authorization checks.  
+> **Feedback:** Learners struggle finding lesson-1 entry, guidance unclear.  
+> **Learning:** Drop-off sits between enrollment and starting lesson 1.  
+> **Backlog consideration:** Improve navigation, fix and verify lesson permissions.  
+> **Authority:** PO orders PBIs; security/release follows dedicated process.  
+> **Non-conclusion:** This Review does not signify contractual acceptance.
 
-### 31.2. Không biến mẫu thành một bộ giấy tờ nặng nề
+### 31.2. Do Not Turn Templates Into Heavy Paperwork
 
-Nếu một Review 45 phút cần thêm nhiều giờ viết biên bản chỉ để sao chép trạng thái ticket, mẫu đã mất tác dụng. Ghi **đủ điều để tiếp tục hành động và truy vết quyết định cần thiết**, không lập hồ sơ chỉ vì hình thức.
+If a 45-minute Review triggers hours of copying ticket statuses into minutes, the template lost its purpose. Record **just enough to act and preserve needed decision traceability**, never bureaucracy for show.
 
-## 32. Mẫu chính sách tách DoD, release và nghiệm thu
+## 32. Sample Policy Separating DoD, Release, and Acceptance
 
-Nhóm có thể cùng stakeholders và những người có thẩm quyền liên quan viết thỏa thuận ngắn về ba quyết định.
+Teams, stakeholders, and authorized officers can draft a brief agreement across three decisions.
 
 ~~~text
-1. Trạng thái Done:
-   PBI được gọi Done khi đáp ứng Definition of Done của sản phẩm.
-   Không cần đợi Sprint Review mới ghi nhận bằng chứng đã đạt DoD.
+1. Done Status:
+   A PBI is Done when it meets the product's Definition of Done.
+   Recording DoD evidence does not wait for Sprint Review.
 
-2. Phản hồi sản phẩm:
-   Scrum Team có thể làm rõ nhu cầu và thu phản hồi thường xuyên
-   với người được phép, dùng môi trường và dữ liệu phù hợp.
+2. Product Feedback:
+   The Scrum Team may clarify needs and gather frequent feedback
+   with authorized users using suitable environments and data.
 
 3. Sprint Review:
-   Kiểm tra kết quả Sprint và Product Goal, thảo luận các thay đổi
-   có giá trị; không dùng như cổng release mặc định.
+   Inspects Sprint outcomes and Product Goal, discussing valuable
+   adaptations; never used as a default release gate.
 
 4. Release:
-   Quyết định giao/phát hành căn cứ vào Increment đạt DoD
-   và các điều kiện release được tổ chức phê duyệt.
+   Delivery/release decisions rest on DoD-compliant Increments
+   and organizationally approved release conditions.
 
-5. Nghiệm thu hợp đồng:
-   Thực hiện theo baseline, bằng chứng, hình thức và người ký
-   có thẩm quyền. Không mặc định Sprint Review là biên bản nghiệm thu.
+5. Contractual Acceptance:
+   Executed per baseline, evidence, formal process, and authorized
+   signatories. Sprint Review is never assumed to be formal sign-off.
 
-6. Phản hồi mới:
-   Phân loại defect, làm rõ, cơ hội mới, hoặc thay đổi nghĩa vụ;
-   ghi vào Product Backlog/decision log theo đúng quyền.
+6. New Feedback:
+   Classified into defect, clarification, new opportunity, or scope
+   change; routed to Product Backlog/decision log under proper authority.
 
-7. Rủi ro:
-   Khi có lỗi dữ liệu, an toàn hoặc chất lượng nghiêm trọng,
-   xử lý ngay theo chính sách; không đợi sự kiện định kỳ.
+7. Risks:
+   Severe data, safety, or quality flaws trigger immediate policy
+   response rather than waiting for scheduled events.
 ~~~
 
-### 32.1. Ai cần cùng xây chính sách?
+### 32.1. Who Should Co-Create the Policy?
 
-- Developers và Product Owner để xác định Done và kênh feedback.
-- Scrum Master để hỗ trợ Scrum đúng mục đích.
-- Đại diện người dùng/stakeholders để kênh feedback khả thi.
-- Vận hành/security/privacy nếu điều kiện release/dữ liệu liên quan.
-- Contract manager/procurement nếu có nghĩa vụ nghiệm thu và thay đổi hợp đồng.
+- Developers and Product Owner to define Done and feedback channels.
+- Scrum Master to keep Scrum aligned with its purpose.
+- User/stakeholder representatives to make feedback paths realistic.
+- Operations/security/privacy where release or data conditions apply.
+- Contract manager/procurement where formal acceptance and change control apply.
 
-**Không phải mọi bên đều cần ký vào cùng một tờ giấy.** Cần xác định quyền và quy trình phù hợp, tránh việc chính sách mới vô tình tạo thêm một “gate phê duyệt chính sách” cho từng PBI.
+**Not every party must sign one piece of paper.** Clarify real authority and processes without accidentally turning the new policy into a per-PBI approval bottleneck.
 
-### 32.2. Khi tổ chức có chuẩn DoD chung
+### 32.2. When Organizational DoD Standards Exist
 
-Không được hạ chuẩn bắt buộc ở cấp nhóm. Nếu nhiều Scrum Teams cùng sản phẩm, dùng một Definition of Done chung. Khi cần nâng chuẩn để khắc phục những lỗi lặp lại, nhóm cần đánh giá tác động, năng lực và chuẩn tổ chức áp dụng.
+Teams cannot dilute mandatory organizational standards. Multiple Scrum Teams on one product share one DoD. When raising standards to stop recurring flaws, evaluate impact, capability, and applicable company norms.
 
-### 32.3. Đừng tuyên bố “release tự động” nếu chưa có quyền
+### 32.3. Never Claim “Auto-Release” Without Authority
 
-Khả năng CI/CD tự động tốt có thể giúp giao thường xuyên, nhưng việc production release vẫn phải tuân chính sách. Một pipeline có nút deploy không đồng nghĩa Developers có quyền bỏ kiểm soát an toàn và dữ liệu.
+Strong CI/CD enables frequent delivery, yet production releases still obey policy. A deploy button in a pipeline does not authorize Developers to bypass safety or data controls.
 
-## 33. Kế hoạch cải tiến qua hai Sprint để bỏ cổng Review giả tạo
+## 33. Two-Sprint Improvement Plan to Remove an Artificial Review Gate
 
-Một thay đổi quy trình nên được xem như **thử nghiệm có giả thuyết**, không chỉ phát biểu “từ mai Review không cần duyệt nữa”.
+Treat process changes as **hypothesis-driven experiments**, not decrees that “from tomorrow Review skips sign-off.”
 
-### 33.1. Plan — xác định vấn đề và giả thuyết
+### 33.1. Plan — Frame Problem and Hypothesis
 
-**Vấn đề:** Nhiều Increment đã đạt DoD phải chờ tới cuối Sprint mới có phản hồi hoặc được giao, dù không có điều kiện release bắt buộc tương ứng.
+**Problem:** Many DoD-compliant Increments wait until Sprint end for feedback or release despite having no corresponding mandatory release gates.
 
-**Giả thuyết:** Nếu tách DoD khỏi Review, thu phản hồi trong Sprint và giữ gate có rủi ro thật ở quy trình riêng, thời gian tới feedback và release có thể giảm mà không làm tăng lỗi/vi phạm.
+**Hypothesis:** Separating DoD from Review, gathering mid-Sprint feedback, and routing genuine risk gates independently will shrink time-to-feedback and release without raising defects or policy breaches.
 
-**Baseline cần đo:** Done-to-feedback wait, Done-to-release wait, số item còn dở già đi, lỗi sau phát hành, quality gate, phản hồi Product Goal.
+**Baseline metrics:** Done-to-feedback wait, Done-to-release wait, aging open items, post-release defects, quality gate compliance, Product Goal feedback.
 
-### 33.2. Do — thử trong phạm vi được phép
+### 33.2. Do — Trial Within Permitted Scope
 
 Sprint 1:
 
-1. Thống nhất ý nghĩa DoD, release, Review và nghiệm thu với người liên quan.
-2. Chọn một dòng giá trị nhỏ và những user stories có thể thử sớm.
-3. Chuẩn bị acceptance examples, CI và dữ liệu test an toàn.
-4. Mời người dùng được phép preview **sau khi lát cắt đủ điều kiện**, không đợi buổi Review.
-5. Ghi phản hồi và phân loại; release theo chính sách.
-6. Review cuối Sprint tập trung Product Goal, kết quả và backlog.
+1. Align on DoD, release, Review, and contractual acceptance definitions with stakeholders.
+2. Pick one small value stream and user stories suitable for early trials.
+3. Prepare acceptance examples, CI, and safe test data.
+4. Invite authorized users to preview **once a slice qualifies**, without holding for Review.
+5. Log and triage feedback; release per policy.
+6. Focus Sprint-end Review on Product Goal, outcomes, and backlog.
 
 Sprint 2:
 
-1. Tiếp tục xem thời gian chờ và các điểm nghẽn.
-2. Cải thiện kênh phản hồi/điều kiện test đã lộ ra trong Sprint 1.
-3. Xem liệu có PBI bị giữ không cần thiết ở bước phê duyệt.
-4. Xem các trường hợp ngoại lệ cần quy trình an toàn/hợp đồng.
-5. Đánh giá kết quả theo cả tốc độ, chất lượng và outcome.
+1. Continue watching wait times and bottlenecks.
+2. Improve feedback channels/test conditions exposed in Sprint 1.
+3. Check whether any PBIs sit stuck at unnecessary approvals.
+4. Inspect exceptions requiring safety or contractual workflows.
+5. Evaluate results across speed, quality, and outcomes.
 
-**Không phải mọi tổ chức đều đủ dữ liệu sau hai Sprint để kết luận bền vững**. Mục tiêu trước mắt là học về cơ chế chờ, không báo ROI chắc chắn.
+**Two Sprints may not give enough data for permanent proof.** Immediate goal is learning queue dynamics, not claiming guaranteed ROI.
 
-### 33.3. Study — xem dữ liệu và những tác dụng phụ
+### 33.3. Study — Inspect Data and Side Effects
 
-Giả sử trước thử, thời gian chờ từ DoD tới feedback của 8 lát cắt là:
-
-~~~text
-1, 2, 3, 4, 5, 6, 7, 8 ngày làm việc
-~~~
-
-Sau thử với 8 lát cắt khác, cách ghi nhận nhất quán:
+Suppose pre-trial DoD-to-feedback wait across 8 slices was:
 
 ~~~text
-0, 0, 1, 1, 1, 2, 2, 3 ngày làm việc
+1, 2, 3, 4, 5, 6, 7, 8 working days
 ~~~
 
-| Metric minh họa | Trước | Sau |
+Post-trial across 8 different slices using identical recording rules:
+
+~~~text
+0, 0, 1, 1, 1, 2, 2, 3 working days
+~~~
+
+| Illustrative Metric | Before | After |
 | --- | ---: | ---: |
-| Số lát cắt | 8 | 8 |
-| Tổng ngày-item chờ feedback | 36 | 10 |
-| Trung bình | 4,5 ngày | 1,25 ngày |
-| Trung vị | 4,5 ngày | 1 ngày |
-| Lát cắt chờ quá 3 ngày | 5/8 | 0/8 |
+| Slice count | 8 | 8 |
+| Total item-days waiting feedback | 36 | 10 |
+| Mean | 4.5 days | 1.25 days |
+| Median | 4.5 days | 1 day |
+| Slices waiting >3 days | 5/8 | 0/8 |
 
-Kiểm tra:
+Check:
 
 \[
 0+0+1+1+1+2+2+3=10
 \quad;\quad
-\frac{10}{8}=1{,}25
+\frac{10}{8}=1.25
 \]
 
-**Dữ liệu hoàn toàn giả định.** Không thể chỉ từ hai mẫu nhỏ mà kết luận thay chính sách là nguyên nhân duy nhất. Loại công việc, độ khó, lịch stakeholder, điều kiện môi trường và sự cố giữa kỳ có thể khác. Phải xem thêm quality guardrails và Work Item Age của những item chưa đạt DoD.
+**Data is purely hypothetical.** Two tiny samples cannot prove policy change alone caused the shift: item types, complexity, stakeholder calendars, environments, and mid-cycle incidents may differ. Also check quality guardrails and Work Item Age of unfinished items.
 
-### 33.4. Guardrails cần thiết
+### 33.4. Essential Guardrails
 
-- Không có tăng bất thường lỗi dữ liệu/permission.
-- DoD không bị hạ hoặc ghi Done sai.
-- Release policy và hợp đồng được tôn trọng.
-- Người dùng được thử sản phẩm trong phạm vi quyền dữ liệu.
-- CI và môi trường test giữ độ tin cậy.
-- Thành viên không phải bù bằng làm thêm quá sức kéo dài.
-- Feedback thật có giúp Product Backlog hoặc Product Goal không?
+- No abnormal rise in data/permission defects.
+- DoD never diluted or falsely marked Done.
+- Release policies and contracts fully respected.
+- User trials operate strictly within data permissions.
+- CI and test environments stay reliable.
+- Team members do not sustain excessive overtime.
+- Real feedback meaningfully improves the Product Backlog or Product Goal.
 
-### 33.5. Act — quyết định giữ hoặc điều chỉnh
+### 33.5. Act — Decide to Keep or Adjust
 
-Nếu feedback đến sớm, chất lượng không xấu và Product Backlog được điều chỉnh có căn cứ, nhóm có thể đưa nguyên tắc vào working agreement và tiếp tục theo dõi.
+If feedback lands sooner without hurting quality and reshapes the Product Backlog thoughtfully, codify the approach in working agreements and keep monitoring.
 
-Nếu dữ liệu chỉ đẹp vì **các PBI khó vẫn nằm ở WIP**, cần xem Work Item Age và điều kiện phát hành, không vội tuyên bố thành công.
+If charts look green only because **hard PBIs sit stuck in WIP**, inspect Work Item Age and release hurdles rather than celebrating early.
 
-Nếu một gate bảo mật thật tạo chờ, mục tiêu cải tiến là **chuẩn bị bằng chứng và làm rõ quyền**, không xóa gate trái quy định.
+If a real security gate creates waiting, improve **evidence prep and authority clarity** instead of illegally bypassing the gate.
 
-## 34. Bộ câu hỏi nhanh để kiểm tra một “cổng Review” có đang sai mục đích
+## 34. Quick Diagnostic Questions for Misused “Review Gates”
 
-| Câu hỏi | Dấu hiệu của cách làm hợp lý | Dấu hiệu cần điều tra |
+| Question | Sign of Healthy Practice | Sign Needing Investigation |
 | --- | --- | --- |
-| **Ai quyết định Done?** | DoD và bằng chứng chất lượng | Người dự họp ký theo cảm tính |
-| **Increment Done có thể giao sớm?** | Có nếu đủ điều kiện release | Phải chờ buổi Review trong mọi trường hợp |
-| **Phản hồi có tới giữa Sprint?** | Có kênh an toàn và đúng người | Mọi câu hỏi đều bị dời tới Review |
-| **Review nói về gì?** | Product Goal, kết quả, dữ liệu, thích ứng | Đọc status và phê duyệt ticket |
-| **Phát hiện mới được xử lý sao?** | Phân loại và cập nhật Product Backlog | Gọi mọi ý kiến là lỗi nghiệm thu |
-| **Chất lượng được kiểm chứng khi nào?** | Tích hợp/test thường xuyên theo DoD | Chờ demo để “người dùng tự kiểm tra” |
-| **Release gate thực sự là gì?** | Điều kiện rủi ro và người quyết định rõ | Chỉ là lịch cuối Sprint, không có căn cứ |
-| **Contract acceptance có được phân biệt?** | Theo nghĩa vụ/thủ tục riêng | Sprint Review tự được coi là chữ ký |
-| **Metrics có trung thực?** | Tách DoD, release, feedback, acceptance | Một cột Done lẫn bốn ý nghĩa |
-| **Nhiều nhóm cùng sản phẩm?** | Có Increment tích hợp và DoD chung | Tổng các mảnh UI/API/DB được tính Done |
+| **Who decides Done?** | DoD and quality evidence | Attendees signing by gut feel |
+| **Can Done Increments ship early?** | Yes if release rules pass | Must wait for Review in all cases |
+| **Does feedback arrive mid-Sprint?** | Safe, direct channels exist | Every question deferred to Review |
+| **What happens in Review?** | Product Goal, results, data, adaptation | Status reading and ticket sign-off |
+| **How are new discoveries handled?** | Triaged and reflected in Product Backlog | Every comment called acceptance failure |
+| **When is quality verified?** | Continuous integration/testing per DoD | Demo expected to “let users catch bugs” |
+| **What are real release gates?** | Explicit risk rules and approvers | Purely Sprint-end habit without rationale |
+| **Is contractual acceptance separate?** | Handled via formal rules/procedures | Sprint Review treated as legal signature |
+| **Are metrics honest?** | DoD, release, feedback, acceptance separated | One Done column conflates four states |
+| **Multiple teams on one product?** | Integrated Increment and shared DoD | Separate UI/API/DB parts counted Done |
 
-Nếu phần lớn câu trả lời nằm ở cột phải, vấn đề có thể là **cấu trúc công việc, quyền, văn hóa và cách hiểu Scrum**, không chỉ tên cuộc họp.
+If most answers fall in the right-hand column, root causes likely sit in **work structure, decision rights, culture, and Scrum understanding**, not the meeting title.
 
-## 35. Checklist thực hành: Sprint Review không thành cổng nghiệm thu duy nhất
+## 35. Practice Checklist: Keeping Sprint Review from Becoming the Sole Acceptance Gate
 
-### A. Trước Sprint và trong refinement
+### A. Before Sprint and During Refinement
 
-1. **Product Goal:** Người học nào nhận giá trị, kết quả muốn đạt là gì?
-2. **Sprint Goal:** Có hướng Sprint rõ, không chỉ danh sách ticket?
-3. **Acceptance examples:** Hành vi bình thường và tình huống lỗi đã được trao đổi?
-4. **DoD:** Chất lượng cần đạt đã rõ và được áp dụng nhất quán?
-5. **Quyền:** PO, Developers, stakeholder, security/release và contract authority khác nhau ở đâu?
-6. **Hợp đồng:** Có nghĩa vụ, nghiệm thu hoặc release gate riêng cần chuẩn bị?
-7. **Kênh feedback:** Người dùng được phép thử sớm ở đâu, bằng dữ liệu nào?
-8. **Người liên quan:** Có thể hỏi trực tiếp khi cần làm rõ thay vì đợi Review?
+1. **Product Goal:** Which learners benefit, and what outcome is sought?
+2. **Sprint Goal:** Is there a clear Sprint direction beyond ticket lists?
+3. **Acceptance examples:** Were normal behaviors and failure cases discussed?
+4. **DoD:** Are quality bars clear and consistently applied?
+5. **Authority:** Are PO, Developer, stakeholder, security/release, and contract powers distinct?
+6. **Contracts:** Do specific acceptance or release obligations require advance prep?
+7. **Feedback channels:** Where and on what safe data can authorized users preview early?
+8. **Direct access:** Can clarifications happen immediately rather than waiting for Review?
 
-### B. Trong Sprint
+### B. During the Sprint
 
-9. **Vertical slice:** Đang xây hành vi có thể dùng thay vì từng tầng kỹ thuật rời?
-10. **CI/test:** Tích hợp và kiểm chứng diễn ra thường xuyên?
-11. **Blocker:** Có giải quyết phụ thuộc và lỗi ngay khi phát hiện?
-12. **Trạng thái Done:** Chỉ công nhận khi đạt DoD, không theo lịch họp?
-13. **Chưa Done:** Không giả rằng code xong là Increment?
-14. **Giao sớm:** Increment Done đủ điều kiện có thể tới người dùng trước Review?
-15. **An toàn:** Release policy và dữ liệu nhạy cảm vẫn được bảo vệ?
-16. **Feedback sớm:** Có thể thử với người dùng/đại diện được phép trong Sprint?
-17. **Phân loại phản hồi:** Lỗi, làm rõ, cơ hội mới hoặc thay đổi hợp đồng?
-18. **Không tự hứa:** Feedback mới chưa tự thành commitment hoặc thay scope?
+9. **Vertical slices:** Building usable end-to-end behavior instead of isolated technical layers?
+10. **CI/testing:** Integrating and verifying continuously?
+11. **Blockers:** Clearing dependencies and defects as soon as discovered?
+12. **Done state:** Marked only upon meeting DoD, never tied to meeting dates?
+13. **Not-Done honesty:** Never pretending code-complete equals an Increment?
+14. **Early delivery:** Eligible Done Increments reaching users before Review?
+15. **Safety:** Release policies and sensitive data strictly protected?
+16. **Early feedback:** Previewing with authorized users/representatives mid-Sprint?
+17. **Feedback triage:** Separating defects, clarifications, new wishes, and contract changes?
+18. **No premature promises:** New feedback not auto-converted into committed Sprint scope?
 
-### C. Tại Sprint Review
+### C. At the Sprint Review
 
-19. **Mục đích:** Cùng inspect kết quả và adapt hướng sản phẩm?
-20. **Kết quả:** Chỉ giới thiệu phần Increment thực sự đạt DoD như Done?
-21. **Tích hợp:** Với nhiều nhóm, xem sản phẩm tích hợp thay vì mảnh rời?
-22. **Progress:** Có thảo luận tiến độ hướng Product Goal?
-23. **Outcome:** Có xem dữ liệu sử dụng/quan sát với giới hạn rõ?
-24. **Không chấm điểm:** Review không biến thành phiên xin chữ ký từng task?
-25. **Không là release gate:** Không bắt mọi Increment chờ đến cuối Sprint nếu không có nghĩa vụ?
-26. **Không là nghiệm thu hợp đồng:** Thủ tục pháp lý được giữ riêng đúng quyền?
-27. **Thảo luận:** Stakeholders có cùng xem cơ hội/rủi ro và hướng tiếp theo?
-28. **Backlog:** Product Owner có thông tin để điều chỉnh thứ tự/làm rõ PBI?
-29. **Quyền:** Điều cần thay hợp đồng/security/release được đưa đúng người?
+19. **Purpose:** Jointly inspecting results and adapting product direction?
+20. **Results:** Presenting only DoD-compliant work as Done Increments?
+21. **Integration:** For multi-team products, inspecting integrated product rather than loose parts?
+22. **Progress:** Discussing advancement toward the Product Goal?
+23. **Outcomes:** Inspecting usage/observation data with explicit caveats?
+24. **No grading:** Avoiding per-task sign-off rituals?
+25. **Not a release gate:** Never holding compliant Increments unnecessarily until Sprint end?
+26. **Not contract acceptance:** Keeping legal procedures separate under proper authority?
+27. **Dialogue:** Exploring opportunities, risks, and next options with stakeholders?
+28. **Backlog:** Giving the Product Owner clear facts to reorder/refine PBIs?
+29. **Authority:** Routing contract/security/release changes to authorized owners?
 
-### D. Sau Sprint Review
+### D. After the Sprint Review
 
-30. **Phản hồi:** Các ghi chú có phân loại và người theo dõi thay vì “Accepted/Rejected” đơn giản?
-31. **Done vẫn rõ:** Không đổi trạng thái PBI chỉ vì có ý kiến mới không vi phạm tiêu chí?
-32. **Defect thật:** Nếu phát hiện sai DoD, có xử lý theo mức độ và rủi ro?
-33. **Release:** Tình trạng Done, ready-for-release, released được tách nếu cần?
-34. **Contract acceptance:** Có bằng chứng và người ký theo quy định thực?
-35. **Flow metrics:** Work Item Age, Cycle Time và Done-to-release wait có ranh giới đo?
-36. **Quality guardrail:** Giao sớm hơn có làm xấu dữ liệu, bảo mật hoặc vận hành?
-37. **Retrospective:** Nhóm có học cách giảm chờ và cải thiện chất lượng feedback?
-38. **Liên tục:** Không đợi Review kế tiếp mới giải quyết sự cố hoặc câu hỏi quan trọng?
+30. **Follow-through:** Notes triaged with owners rather than binary “Accepted/Rejected”?
+31. **Done stability:** Not reverting Done status merely because non-violating wishes arose?
+32. **True defects:** Addressing uncovered DoD gaps by severity and risk?
+33. **Release tracking:** Separating Done, ready-for-release, and released where helpful?
+34. **Contractual acceptance:** Executing formal evidence and authorized sign-offs separately?
+35. **Flow metrics:** Bounding Work Item Age, Cycle Time, and Done-to-release wait cleanly?
+36. **Quality guardrails:** Checking earlier delivery did not worsen data, security, or ops?
+37. **Retrospective:** Learning how to cut queues and improve feedback quality?
+38. **Continuity:** Resolving incidents or urgent questions immediately rather than waiting for next Review?
 
-## 36. Tổng kết: Review là nơi học và thích ứng, không phải chiếc khóa giữ Increment
+## 36. Summary: Review Is for Learning and Adaptation, Not Locking Up Increments
 
-Sprint Review có giá trị lớn khi Scrum Team và stakeholders dùng nó để **xem phần mềm thực sự đã tạo ra, hiểu tiến độ tới Product Goal, học từ sử dụng và xác định điều chỉnh tương lai**. Sự kiện này mất giá trị khi bị biến thành cuộc họp duy nhất có quyền cho phép mọi PBI Done, mọi Increment phát hành hoặc mọi đầu ra hợp đồng được nghiệm thu.
+Sprint Review creates immense value when the Scrum Team and stakeholders use it to **inspect actual software built, gauge Product Goal progress, learn from usage, and shape future adaptations**. It loses value when reduced to the sole meeting permitted to declare PBIs Done, release Increments, or sign off contractual deliverables.
 
-| Sai lầm | Cách làm đúng mục đích hơn |
+| Mistake | Purpose-Aligned Alternative |
 | --- | --- |
-| Chờ khách hàng ký tại Review mới đánh dấu Done | Xác minh Increment theo **Definition of Done** |
-| Không cho ai thử phần mềm trước cuối Sprint | Nhận feedback sớm qua kênh, dữ liệu và quyền được phép |
-| Gọi prototype/demo là Increment đã hoàn tất | Phân biệt prototype, task hoàn tất và Increment đạt DoD |
-| Lấy Review thay test và review kỹ thuật | Tích hợp, kiểm thử và xử lý rủi ro liên tục |
-| Dùng Review làm cổng release mặc định | Giao sớm nếu đủ điều kiện, quản lý gate thực sự riêng |
-| Dùng Review làm chữ ký nghiệm thu hợp đồng | Truy vết nghĩa vụ và thực hiện thủ tục theo thẩm quyền |
-| Coi mọi phản hồi là lỗi làm Sprint bị reject | Phân loại defect, làm rõ, cơ hội mới và thay đổi nghĩa vụ |
-| Chỉ xem task/points trong Review | Xem **Sprint Goal, Product Goal, Increment và outcome** |
-| Đo Done theo lịch họp | Tách **DoD, release, feedback và nghiệm thu** bằng dữ liệu rõ |
-| Che item chưa Done để có buổi Review đẹp | Minh bạch rủi ro, Work Item Age, DoD và hướng xử lý |
-| Chỉ nhóm kỹ thuật được nói, stakeholder chỉ duyệt | Cùng trao đổi về giá trị, giả định và lựa chọn tương lai |
-| Bỏ gate an toàn vì nghĩ “Agile không cần duyệt” | Giữ đúng gate thật, chuẩn bị bằng chứng sớm và giảm chờ hợp lệ |
+| Waiting for Review sign-off to mark Done | Verify Increments against **Definition of Done** |
+| Blocking user previews before Sprint end | Gather early feedback via authorized channels and safe data |
+| Calling prototypes/demos finished Increments | Separate prototypes, tasks, and DoD-compliant Increments |
+| Substituting Review for testing and code review | Integrate, test, and mitigate risks continuously |
+| Using Review as default release gate | Ship early when rules allow; run real gates separately |
+| Treating Review as legal contract sign-off | Trace obligations and execute formal sign-off by authority |
+| Treating all feedback as Sprint-rejection bugs | Triage defects, clarifications, new opportunities, and scope changes |
+| Reviewing only tasks/points at Review | Inspect **Sprint Goal, Product Goal, Increment, and outcomes** |
+| Tying Done to meeting calendars | Separate **DoD, release, feedback, and acceptance** with clear data |
+| Hiding unfinished items for a pretty Review | Expose risks, Work Item Age, DoD gaps, and next steps |
+| Team presents while stakeholders only grade | Co-explore value, assumptions, and future options |
+| Dropping safety gates as “un-Agile” | Keep valid gates, prep evidence early, remove artificial waits |
 
-**Ghi nhớ:** Một dòng công việc lành mạnh đi theo **Làm rõ nhu cầu → Phát triển và tích hợp → Kiểm chứng Definition of Done → Giao Increment khi các điều kiện áp dụng cho phép → Nhận phản hồi liên tục → Dùng Sprint Review để kiểm tra và thích ứng Product Backlog → Cải tiến trong Retrospective**. Nếu cần nghiệm thu hợp đồng hoặc phê duyệt an toàn, hãy đặt các quyết định ấy **đúng phạm vi và thẩm quyền**, không đồng nhất chúng với Scrum Review.
+**Remember:** A healthy flow follows **Clarify needs → Build and integrate → Verify Definition of Done → Deliver Increment when applicable policies allow → Gather continuous feedback → Use Sprint Review to inspect and adapt the Product Backlog → Improve in Retrospective**. Where contractual acceptance or safety approvals apply, place those decisions **within their proper scope and authority**, never conflating them with Scrum Review.
 
-Trong **AGILE_DEVELOPMENT**, **Scrum** cung cấp mục tiêu, trách nhiệm và sự kiện inspect/adapt; **Kanban** giúp thấy WIP, tuổi công việc và hàng chờ phê duyệt; **XP/CI** giúp chất lượng được kiểm chứng sớm; **user story và Product Backlog** giúp đối thoại và ưu tiên những lát cắt thật sự có giá trị. **Sprint Review không phải cổng nghiệm thu duy nhất; đó là một điểm cộng tác quan trọng trong vòng phản hồi liên tục để giao phần mềm tăng dần, an toàn và thích ứng với nhu cầu người dùng.**
+Within **AGILE_DEVELOPMENT**, **Scrum** provides goals, accountabilities, and inspect/adapt events; **Kanban** exposes WIP, item age, and approval queues; **XP/CI** verifies quality early; **user stories and Product Backlogs** focus dialogue on genuinely valuable slices. **Sprint Review is not the sole acceptance gate; it is a vital collaborative milestone inside a continuous feedback loop delivering safe, incremental, user-centered software.**

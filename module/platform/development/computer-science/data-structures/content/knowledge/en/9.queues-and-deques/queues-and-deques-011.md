@@ -1,28 +1,28 @@
-# Cài đặt ngăn xếp bằng hàng đợi và đánh đổi phép toán
+# Implementing a Stack Using Queues and Operation Trade-Offs
 
-Trong học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**, một cấu trúc dữ liệu không chỉ được nhận diện bằng cách lưu các phần tử trong bộ nhớ mà còn bằng **hợp đồng thao tác** mà nó cung cấp. Ta có thể mô phỏng một **ngăn xếp (stack)** chỉ bằng những thao tác của **hàng đợi (queue)**, nhưng phải chủ động trả chi phí để biến thứ tự **FIFO** thành **LIFO**.
+In **COMPUTER_SCIENCE_DATA_STRUCTURES**, a data structure is defined not only by how elements sit in memory, but by the **operation contract** it exposes. We can simulate a **stack** using only **queue** operations, provided we actively pay the cost to convert **FIFO** ordering into **LIFO** ordering.
 
-Bài học thuộc chương **Hàng đợi và deque**, tập trung vào hai cách đánh đổi:
+This lesson belongs to the **Queues and Deques** chapter and focuses on two trade-offs:
 
-- **`push` đắt, `pop` rẻ:** tổ chức lại hàng đợi ngay khi thêm phần tử để phần tử mới nằm ở đầu hàng đợi.
-- **`push` rẻ, `pop` đắt:** cứ đưa phần tử mới vào cuối hàng đợi, đến khi lấy ra mới chuyển các phần tử cũ ra phía sau.
+- **Costly `push`, cheap `pop`:** reorganize the queue immediately upon insertion so the newest element always sits at the front.
+- **Cheap `push`, costly `pop`:** simply append new elements to the back of the queue, rotating older elements behind on removal.
 
-Ta sẽ cài đặt bằng **một hàng đợi** và mô tả biến thể dùng **hai hàng đợi**, chứng minh tính đúng theo bất biến, lập bảng độ phức tạp thời gian/bộ nhớ, tính chi phí của các chuỗi thao tác và chọn chiến lược theo tải sử dụng. Cách tư duy này còn giúp hiểu các cấu trúc xây dựng từ mảng, danh sách liên kết, bảng băm, cây, heap và đồ thị.
+We will implement both using **one queue**, examine variants using **two queues**, prove correctness via invariants, tabulate time/space complexity, compute sequence costs, and choose strategies by workload. This mindset also illuminates structures built from arrays, linked lists, hash tables, trees, heaps, and graphs.
 
-## 1. Hai hợp đồng trừu tượng trái chiều: LIFO và FIFO
+## 1. Two Opposing Abstract Contracts: LIFO and FIFO
 
-### 1.1. Ngăn xếp (stack)
+### 1.1. Stack
 
-Stack tuân theo **LIFO — Last In, First Out**: phần tử được thêm sau cùng là phần tử được lấy ra đầu tiên. Các thao tác thường gặp:
+A stack obeys **LIFO — Last In, First Out**: the most recently added element is retrieved first. Common operations:
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 |---|---|
-| `push(x)` | Đưa `x` lên **đỉnh** ngăn xếp. |
-| `pop()` | Lấy ra và loại bỏ phần tử tại đỉnh. |
-| `top()` hoặc `peek()` | Đọc phần tử đỉnh mà không loại bỏ. |
-| `is_empty()` / `size()` | Kiểm tra rỗng hoặc số phần tử. |
+| `push(x)` | Place `x` on **top** of the stack. |
+| `pop()` | Retrieve and remove the top element. |
+| `top()` or `peek()` | Read the top element without removing it. |
+| `is_empty()` / `size()` | Check emptiness or element count. |
 
-Sau các lệnh:
+After executing:
 
 ```text
 push(A)
@@ -30,11 +30,11 @@ push(B)
 push(C)
 ```
 
-Ngăn xếp có thứ tự từ **đỉnh đến đáy** là:
+The stack ordered from **top to bottom** is:
 
 ```text
      ┌───┐
-top  │ C │  ← pop() phải trả C
+top  │ C │  ← pop() must return C
      ├───┤
      │ B │
      ├───┤
@@ -42,63 +42,63 @@ top  │ C │  ← pop() phải trả C
      └───┘
 ```
 
-`pop()` tiếp theo trả `B`, rồi `A`. Nếu stack rỗng, `pop()` và `top()` phải có hành vi được đặc tả, chẳng hạn ném ngoại lệ; không được âm thầm trả một giá trị có thể là phần tử hợp lệ.
+Subsequent `pop()` calls return `B`, then `A`. On an empty stack, `pop()` and `top()` must have a specified contract, such as raising an exception; never silently return a value that could be valid data.
 
-### 1.2. Hàng đợi (queue)
+### 1.2. Queue
 
-Queue tuân theo **FIFO — First In, First Out**: phần tử vào trước được lấy ra trước.
+A queue obeys **FIFO — First In, First Out**: the earliest-arriving element is retrieved first.
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 |---|---|
-| `enqueue(x)` | Thêm `x` vào **cuối** hàng đợi. |
-| `dequeue()` | Lấy và xóa phần tử ở **đầu** hàng đợi. |
-| `front()` hoặc `peek()` | Đọc phần tử đầu, không xóa. |
-| `is_empty()` / `size()` | Kiểm tra rỗng hoặc đếm phần tử. |
+| `enqueue(x)` | Add `x` to the **rear** of the queue. |
+| `dequeue()` | Retrieve and remove the element at the **front** of the queue. |
+| `front()` or `peek()` | Read the front element without removing it. |
+| `is_empty()` / `size()` | Check emptiness or count elements. |
 
-Ví dụ:
+Example:
 
 ```text
 enqueue(A), enqueue(B), enqueue(C)
 
-ĐẦU                                  CUỐI
+FRONT                                 REAR
  ↓                                     ↓
 [A] ─────────────────► [B] ─────────► [C]
 
-dequeue() trả A, không phải C.
+dequeue() returns A, not C.
 ```
 
-Như vậy, stack và queue **khác nhau về hợp đồng lấy phần tử**, dù đều có thể lưu cùng các giá trị. Nếu chỉ gọi `enqueue` khi thêm và `dequeue` khi lấy, ta thu được queue chứ **không phải stack**.
+Thus stacks and queues **differ in their retrieval contract**, even though both can store identical values. Simply calling `enqueue` to insert and `dequeue` to remove produces a queue, **not a stack**.
 
-### 1.3. Đặc tả bài toán
+### 1.3. Problem Specification
 
-Yêu cầu: xây một đối tượng hỗ trợ `push`, `pop`, `top`, `size` bằng cách dùng một hoặc hai queue làm nơi lưu các phần tử. Trong các thuật toán chính, ta chỉ sử dụng **thao tác hàng đợi ở hai đầu**:
+Goal: build an object supporting `push`, `pop`, `top`, and `size` backed by one or two queues. In the main algorithms, we use strictly **queue end operations**:
 
-- Thêm vào cuối: `enqueue`.
-- Lấy/xóa ở đầu: `dequeue`.
-- Đọc ở đầu: `front`.
-- Hỏi số phần tử: `size`.
+- Insert at rear: `enqueue`.
+- Remove at front: `dequeue`.
+- Read at front: `front`.
+- Query element count: `size`.
 
-Ta **không** giả định queue hỗ trợ lấy trực tiếp phần tử ở cuối, truy cập theo chỉ số bất kỳ hay xóa ở đuôi. Nếu dùng những chức năng đó của một `deque` cụ thể, bài toán không còn bị giới hạn bởi giao diện queue thuần túy.
+We do **not** assume the queue supports popping from the rear, indexing arbitrary positions, or deleting from the back. Using those features of a `deque` bypasses the pure-queue interface constraint.
 
-## 2. Giả định để phân tích Big-O
+## 2. Assumptions for Big-O Analysis
 
-Các lập luận dưới đây dùng mô hình queue mà:
+The analyses below assume a queue model where:
 
-- `enqueue` vào cuối có thời gian **O(1)**; nếu queue được cài bằng mảng động, đây có thể là **O(1) khấu hao** khi tăng dung lượng theo chiến lược phù hợp.
-- `dequeue` từ đầu và `front` của queue có **O(1)** trong cài đặt phù hợp, chẳng hạn danh sách liên kết có `head/tail` hoặc bộ đệm vòng.
-- `size` và kiểm tra rỗng có O(1), bằng cách duy trì bộ đếm.
-- Một phần tử được truyền hoặc chuyển giữa các queue có chi phí O(1) cho **tham chiếu/giá trị kích thước cố định**; không tính sao chép sâu đối tượng phức tạp.
-- `n` là số phần tử trong **stack tại thời điểm thao tác**; với `push`, ta nêu rõ đang tính trước hay sau khi thêm.
+- Rear `enqueue` takes **O(1)** time; if backed by a dynamic array, this may be **amortized O(1)** under an appropriate growth strategy.
+- Front `dequeue` and `front` take **O(1)** in a suitable implementation such as a head/tail linked list or circular buffer.
+- `size` and emptiness checks run in O(1) via a maintained counter.
+- Moving or passing an element between queues costs O(1) for **fixed-size values or references**, excluding deep copies of complex objects.
+- `n` denotes the number of elements in the **stack at the time of the operation**; for `push`, we specify whether before or after insertion.
 
-Nếu dùng một mảng Python thông thường với `pop(0)` để mô phỏng `dequeue`, việc xóa đầu phải dịch phần tử và có thể tốn **O(n)**. Khi đó, bảng độ phức tạp bên dưới không còn áp dụng. Ta sẽ sử dụng `collections.deque`, vốn hỗ trợ thao tác hai đầu hiệu quả, nhưng chỉ gọi `append` ở đuôi và `popleft` ở đầu để mô phỏng giao diện queue.
+If an ordinary Python list with `pop(0)` were used for `dequeue`, front removal shifts elements and costs **O(n)**, invalidating the tables below. We will use `collections.deque` (which supports efficient double-ended operations) while restricting ourselves strictly to `append` at the back and `popleft` at the front to model the pure queue interface.
 
-## 3. Chiến lược A: một queue, `push` đắt và `pop` rẻ
+## 3. Strategy A: One Queue, Costly `push` and Cheap `pop`
 
-**Ý tưởng:** luôn giữ phần tử **đỉnh stack ở đầu queue**. Khi đó `pop` chỉ cần `dequeue`, còn `top` chỉ cần `front`.
+**Idea:** always keep the **stack top at the front of the queue**. Then `pop` is just `dequeue`, and `top` is just `front`.
 
-### 3.1. Bất biến
+### 3.1. Invariant
 
-Giả sử thứ tự stack từ đỉnh đến đáy là `[s_n, s_{n-1}, ..., s_1]`. Bất biến của queue nội bộ là:
+Suppose stack order from top to bottom is `[s_n, s_{n-1}, ..., s_1]`. The internal queue invariant is:
 
 ```text
 front → [s_n, s_(n-1), ..., s_1] → rear
@@ -106,41 +106,41 @@ front → [s_n, s_(n-1), ..., s_1] → rear
        stack top
 ```
 
-Phần tử mới nhất luôn nằm ở **front**. Để bảo toàn bất biến khi `push(x)`, ta làm:
+The newest element always sits at **front**. To preserve this invariant on `push(x)`:
 
-1. `enqueue(x)` vào cuối queue.
-2. Gọi `dequeue` rồi `enqueue` lại **`n` lần**, với `n` là số phần tử *trước* khi thêm.
-3. Sau khi xoay `n` phần tử cũ ra phía sau, `x` đứng ở đầu queue.
+1. `enqueue(x)` at the rear of the queue.
+2. Call `dequeue` followed by `enqueue` **`n` times**, where `n` is the element count *before* adding `x`.
+3. After rotating all `n` older elements behind it, `x` lands at the front.
 
-### 3.2. Mô phỏng từng bước
+### 3.2. Step-by-Step Trace
 
-Stack hiện có `A` ở đáy, `B` ở đỉnh; queue nội bộ là `[B, A]`, theo thứ tự đầu → cuối.
+Suppose the stack holds `A` at the bottom and `B` on top; the internal queue is `[B, A]` from front to rear.
 
 ```text
-Trước push(C):
+Before push(C):
 front [B, A] rear
 
 enqueue(C):
 front [B, A, C] rear
 
-Xoay phần tử cũ thứ nhất: dequeue(B), enqueue(B)
+Rotate 1st old item: dequeue(B), enqueue(B)
 front [A, C, B] rear
 
-Xoay phần tử cũ thứ hai: dequeue(A), enqueue(A)
+Rotate 2nd old item: dequeue(A), enqueue(A)
 front [C, B, A] rear
 
-Sau push(C):
+After push(C):
 front [C, B, A] rear
       ↑
-   top stack
+   stack top
 
 pop() = dequeue() → C
-Còn lại: [B, A].
+Remaining: [B, A].
 ```
 
-Chính việc xoay **các phần tử cũ** làm đảo vai trò của hai đầu queue trong cách biểu diễn stack, không phải vì queue tự trở thành LIFO.
+Rotating **the existing elements** reverses the logical roles of the two queue ends in this stack representation; the queue itself did not become LIFO.
 
-### 3.3. Mã giả
+### 3.3. Pseudocode
 
 ```text
 push(x):
@@ -150,43 +150,43 @@ push(x):
         queue.enqueue(queue.dequeue())
 
 pop():
-    if queue.empty(): báo lỗi
+    if queue.empty(): signal error
     return queue.dequeue()
 
 top():
-    if queue.empty(): báo lỗi
+    if queue.empty(): signal error
     return queue.front()
 ```
 
-### 3.4. Python có thể chạy
+### 3.4. Runnable Python Code
 
 ```python
 from collections import deque
 
 
 class StackPushCostly:
-    """Một FIFO queue. Đỉnh stack luôn ở đầu queue."""
+    """One FIFO queue. Stack top is always at the front of the queue."""
 
     def __init__(self) -> None:
         self._q = deque()
 
     def push(self, value) -> None:
         old_size = len(self._q)
-        self._q.append(value)  # enqueue vào cuối.
+        self._q.append(value)  # enqueue at rear.
 
-        # Đưa từng phần tử cũ từ đầu về cuối.
+        # Rotate each existing element from front to rear.
         for _ in range(old_size):
             self._q.append(self._q.popleft())
 
     def pop(self):
         if not self._q:
-            raise IndexError("pop từ stack rỗng")
+            raise IndexError("pop from empty stack")
         return self._q.popleft()
 
     def top(self):
         if not self._q:
-            raise IndexError("top của stack rỗng")
-        return self._q[0]  # Chỉ peek phần tử đầu queue.
+            raise IndexError("top of empty stack")
+        return self._q[0]  # Only peeks the front queue element.
 
     def __len__(self) -> int:
         return len(self._q)
@@ -204,42 +204,42 @@ assert stack.pop() == "A"
 assert len(stack) == 0
 ```
 
-`deque` của Python có thêm thao tác ở đuôi như `pop()`, nhưng ví dụ cố ý **không sử dụng** nó. `_q[0]` chỉ có vai trò **front/peek**, thao tác được cho phép của queue.
+Python's `deque` has a rear `pop()` method, yet this example deliberately **avoids using it**. `_q[0]` acts strictly as queue **front/peek**, an allowed queue operation.
 
-### 3.5. Chứng minh bất biến bằng quy nạp
+### 3.5. Proof of Invariant by Induction
 
-- **Cơ sở:** stack rỗng thì queue rỗng, bất biến đúng. `push(A)` đưa `A` vào queue; không phải xoay phần tử nào, nên `A` ở đầu.
-- **Giả thiết:** trước `push(x)`, queue theo thứ tự đầu → cuối biểu diễn chính xác stack từ đỉnh → đáy.
-- **Bước quy nạp:** thêm `x` vào cuối queue, rồi lần lượt chuyển `n` phần tử cũ từ đầu xuống cuối. Thứ tự tương đối giữa các phần tử cũ không đổi, nhưng `x` được đưa ra đầu. Queue trở thành `[x, s_n, ..., s_1]`, đúng thứ tự stack mới.
-- **Lấy phần tử:** `pop` xóa phần tử đầu, tức đỉnh stack. Phần còn lại vẫn theo đúng thứ tự đỉnh → đáy.
+- **Base case:** an empty stack corresponds to an empty queue; the invariant holds. `push(A)` puts `A` in the queue with zero rotations, leaving `A` at the front.
+- **Inductive hypothesis:** prior to `push(x)`, the queue from front to rear accurately reflects the stack from top to bottom.
+- **Inductive step:** appending `x` at the rear and moving `n` older items from front to rear preserves their relative order while placing `x` at the front. The queue becomes `[x, s_n, ..., s_1]`, matching the new stack order.
+- **Removal:** `pop` removes the front element—the stack top. Remaining items stay in top-to-bottom order.
 
-Do đó, mọi chuỗi `push/pop/top` hợp lệ bảo toàn LIFO.
+Therefore, any valid sequence of `push/pop/top` preserves LIFO.
 
-### 3.6. Chi phí của chiến lược A
+### 3.6. Cost of Strategy A
 
-Giả sử trước `push` có `n` phần tử:
+Assume `n` elements exist before `push`:
 
-- Một lần `enqueue(x)` và `n` cặp `dequeue/enqueue` → **Θ(n + 1)** thao tác queue.
-- `pop()` → một `dequeue` → **O(1)**.
-- `top()` → một `front` → **O(1)**.
+- One `enqueue(x)` plus `n` `dequeue/enqueue` pairs → **Θ(n + 1)** queue operations.
+- `pop()` → one `dequeue` → **O(1)**.
+- `top()` → one `front` → **O(1)**.
 - `size()` → **O(1)**.
-- **Bộ nhớ toàn cấu trúc:** O(n) cho một queue có n phần tử; vùng nhớ phụ ngoài queue chỉ O(1).
+- **Total structural memory:** O(n) for one queue holding n items; extra space beyond the queue is O(1).
 
-Nếu `m` lần `push` liên tiếp từ rỗng, số lần chuyển các phần tử cũ là:
+With `m` consecutive `push` calls starting from empty, total rotations of older elements equal:
 
 \[
 0 + 1 + 2 + \cdots + (m-1) = \frac{m(m-1)}{2} = \Theta(m^2).
 \]
 
-Vì thế, dù `pop` nhanh, **xây stack bằng rất nhiều lần `push` theo chiến lược này có thể tốn Θ(m²) thời gian**. Không được gọi `push` là O(1) khấu hao chỉ vì queue nền có `enqueue` O(1) khấu hao.
+Hence, despite fast `pop`, **building a stack via many `push` calls under this strategy can take Θ(m²) time**. Do not call `push` amortized O(1) just because the underlying queue has amortized O(1) `enqueue`.
 
-## 4. Chiến lược B: một queue, `push` rẻ và `pop` đắt
+## 4. Strategy B: One Queue, Cheap `push` and Costly `pop`
 
-**Ý tưởng ngược lại:** không tổ chức lại queue khi thêm. Phần tử mới cứ vào cuối queue như bình thường. Khi `pop`, ta chuyển `n-1` phần tử cũ ở đầu xuống cuối, để phần tử **mới nhất** trở thành đầu queue rồi lấy ra.
+**Opposite idea:** do not reorganize the queue on insertion. New elements simply enter at the rear as usual. On `pop`, rotate the first `n-1` older elements to the rear so the **newest** element reaches the front and is dequeued.
 
-### 4.1. Bất biến
+### 4.1. Invariant
 
-Queue giữ các phần tử theo **thứ tự thêm vào, cũ nhất ở đầu và mới nhất ở cuối**:
+The queue stores elements in **insertion order, oldest at front and newest at rear**:
 
 ```text
 front → [s_1, s_2, ..., s_n] → rear
@@ -247,48 +247,48 @@ front → [s_1, s_2, ..., s_n] → rear
                            stack top
 ```
 
-Với `push(x)`, chỉ `enqueue(x)`. Với `pop` khi có `n` phần tử:
+For `push(x)`, simply `enqueue(x)`. For `pop` when `n` elements exist:
 
-1. Lặp `n-1` lần: `enqueue(dequeue())`, để đưa các phần tử cũ ra sau.
-2. Phần tử mới nhất `s_n` lúc này đứng đầu.
-3. `dequeue()` và trả về `s_n`.
-4. Các phần tử còn lại trở về thứ tự cũ nhất → mới nhất.
+1. Repeat `n-1` times: `enqueue(dequeue())` to move older items behind.
+2. The newest item `s_n` now stands at the front.
+3. `dequeue()` and return `s_n`.
+4. Remaining items return to oldest → newest order.
 
-### 4.2. Theo dõi một lần `pop`
+### 4.2. Tracing a `pop`
 
 ```text
-Sau push(A), push(B), push(C):
+After push(A), push(B), push(C):
 front [A, B, C] rear
 
 pop():
-  Chuyển A về cuối → [B, C, A]
-  Chuyển B về cuối → [C, A, B]
-  Lấy phần tử đầu C → trả C
+  Move A to rear → [B, C, A]
+  Move B to rear → [C, A, B]
+  Remove front C → returns C
 
-Queue còn [A, B]:
-  A ở đầu, B ở cuối; B là đỉnh stack mới.
+Queue remains [A, B]:
+  A at front, B at rear; B is the new stack top.
 ```
 
-Điều quan trọng là chỉ xoay **`n-1` phần tử**, không phải `n`. Xoay cả `n` lần sẽ đưa queue về đúng trạng thái ban đầu, khiến `dequeue` lấy phần tử **cũ nhất** và vi phạm LIFO.
+Crucially, rotate **`n-1` items**, not `n`. Rotating `n` times returns the queue to its starting state, causing `dequeue` to take the **oldest** element and break LIFO.
 
-### 4.3. `top` sẽ có giá bao nhiêu?
+### 4.3. What Does `top` Cost?
 
-Trong bất biến này, đỉnh stack nằm ở **cuối queue**, nhưng queue thuần túy chỉ có `front` để xem phần tử đầu. Có hai lựa chọn:
+Under this invariant, the stack top sits at the **rear of the queue**, while a pure queue only provides `front` inspection. There are two choices:
 
-**Không giữ thông tin phụ:** để xem đỉnh, có thể duyệt vòng bằng `n` cặp `dequeue/enqueue` và ghi lại giá trị ở lần cuối. Queue sau đủ `n` vòng trở lại thứ tự ban đầu; thời gian của `top` là **O(n)**.
+**Without auxiliary state:** to read the top, cycle through `n` `dequeue/enqueue` pairs and record the last value seen. After `n` rotations the queue returns to its original order; `top` takes **O(n)** time.
 
-**Giữ một biến `_top`:** sau mỗi `push(x)` đặt `_top = x`. Trong `pop`, phần tử cũ cuối cùng được xoay trong `n-1` bước chính là đỉnh mới, nên cập nhật `_top` bằng phần tử chuyển ở bước cuối. Khi stack trở thành rỗng, đánh dấu trạng thái rỗng. Như vậy, `top` trở thành **O(1)**, chỉ tốn thêm O(1) bộ nhớ cho một tham chiếu.
+**Keeping a `_top` variable:** after each `push(x)`, set `_top = x`. During `pop`, the last item rotated in the `n-1` steps becomes the new top, so update `_top` to that final moved item. When the stack empties, mark it empty. This makes `top` **O(1)** at the cost of O(1) extra space for one reference.
 
-Điểm đánh đổi: biến `_top` là **metadata cần được duy trì chính xác**. Nếu quên cập nhật sau `pop`, giá trị trả về của `top` sai dù queue vẫn chứa đúng các phần tử.
+Trade-off: `_top` is **metadata that must stay in sync**. Forgetting to update it after `pop` causes `top` to return stale values even when the queue holds the right elements.
 
-### 4.4. Python với metadata `_top`
+### 4.4. Python with `_top` Metadata
 
 ```python
 from collections import deque
 
 
 class StackPopCostly:
-    """Một FIFO queue. Đỉnh stack là phần tử thêm cuối cùng."""
+    """One FIFO queue. Stack top is the most recently added element."""
 
     def __init__(self) -> None:
         self._q = deque()
@@ -300,13 +300,13 @@ class StackPopCostly:
 
     def pop(self):
         if not self._q:
-            raise IndexError("pop từ stack rỗng")
+            raise IndexError("pop from empty stack")
 
-        # Chuyển tất cả phần tử trừ phần tử mới nhất.
+        # Rotate all elements except the newest one.
         for _ in range(len(self._q) - 1):
             moved = self._q.popleft()
             self._q.append(moved)
-            self._top = moved  # Lần chuyển cuối là đỉnh mới.
+            self._top = moved  # Last moved element becomes the new top.
 
         result = self._q.popleft()
 
@@ -316,7 +316,7 @@ class StackPopCostly:
 
     def top(self):
         if not self._q:
-            raise IndexError("top của stack rỗng")
+            raise IndexError("top of empty stack")
         return self._top
 
     def __len__(self) -> int:
@@ -336,44 +336,44 @@ assert stack.pop() == "A"
 assert len(stack) == 0
 ```
 
-Có thể `push(None)`, vì `None` là giá trị Python hợp lệ. Do đó, hàm `top` kiểm tra **queue có rỗng hay không**, không dùng `_top is None` để quyết định stack rỗng. Đây là một invariant API quan trọng.
+Calling `push(None)` is permitted since `None` is a valid Python value. Thus `top` checks **whether the queue is empty**, never testing `_top is None` to infer emptiness. This is an important API invariant.
 
-### 4.5. Chứng minh tính đúng
+### 4.5. Proof of Correctness
 
-- Ban đầu queue rỗng, stack rỗng.
-- Mỗi `push(x)` thêm `x` vào cuối, nên queue tiếp tục lưu các phần tử theo thứ tự **cũ nhất → mới nhất**. `x` là đỉnh stack.
-- Khi `pop`, việc luân chuyển `n-1` phần tử đầu xuống cuối bảo toàn thứ tự tương đối của chúng. Phần tử `s_n` mới nhất trở thành đầu và bị lấy ra. Queue còn lại đúng thứ tự `[s_1, ..., s_{n-1}]`.
-- Biến `_top` được cập nhật thành phần tử cuối trong nhóm còn lại, tức `s_{n-1}`. Nếu không còn phần tử, stack được đánh dấu rỗng.
+- Initially the queue and stack are empty.
+- Each `push(x)` appends `x` to the rear, keeping the queue in **oldest → newest** order with `x` as the stack top.
+- On `pop`, rotating the first `n-1` items to the rear preserves their relative order. The newest item `s_n` reaches the front and is dequeued. The remaining queue holds `[s_1, ..., s_{n-1}]` in order.
+- `_top` updates to the last item rotated among remaining items, namely `s_{n-1}`. If none remain, the stack is marked empty.
 
-Do đó, phần tử trả về mỗi lần `pop` đúng là phần tử được `push` gần nhất trong số các phần tử còn tồn tại.
+Hence every `pop` returns the most recently pushed surviving element.
 
-### 4.6. Chi phí của chiến lược B
+### 4.6. Cost of Strategy B
 
-Giả sử trước `pop` có `n > 0` phần tử:
+Assume `n > 0` elements before `pop`:
 
-- `push(x)`: một `enqueue` và một phép gán metadata → **O(1)** với giả định thao tác queue nền O(1).
-- `pop()`: `n-1` lần chuyển qua đầu/đuôi, cộng một `dequeue` → **Θ(n)**.
-- `top()`: **O(1)** khi lưu `_top`; **O(n)** nếu chỉ dùng thao tác FIFO và không lưu thông tin đỉnh.
+- `push(x)`: one `enqueue` and one metadata assignment → **O(1)** assuming O(1) queue operations.
+- `pop()`: `n-1` front-to-rear transfers plus one `dequeue` → **Θ(n)**.
+- `top()`: **O(1)** when storing `_top`; **O(n)** using pure FIFO calls without top metadata.
 - `size()`: O(1).
-- Bộ nhớ: O(n) cho queue, thêm O(1) metadata.
+- Space: O(n) for the queue, plus O(1) metadata.
 
-Nếu đẩy `m` phần tử rồi lấy ra hết `m` phần tử, chi phí `pop` trải qua các kích thước `m, m-1, ..., 1`:
+Pushing `m` items and then popping all `m` items runs `pop` at sizes `m, m-1, ..., 1`:
 
 \[
 m+(m-1)+\cdots+1=\frac{m(m+1)}{2}=\Theta(m^2).
 \]
 
-Vì thế, chiến lược B **không bảo đảm `pop` O(1) khấu hao** trong chuỗi nhiều lần lấy ra. Nó chỉ chuyển phần công từ `push` sang `pop`.
+Thus Strategy B **does not guarantee amortized O(1) `pop`** across multiple removals. It merely shifts work from `push` to `pop`.
 
-## 5. Biến thể dùng hai hàng đợi
+## 5. Variants Using Two Queues
 
-Có thể dùng **hai queue**, ký hiệu `primary` và `helper`. Ý tưởng vẫn là chuyển dữ liệu để mô phỏng thứ tự LIFO, nhưng thay vì xoay dữ liệu trong cùng một queue, ta chuyển các phần tử giữa hai queue.
+We can also use **two queues**, labeled `primary` and `helper`. The idea remains reordering items to emulate LIFO, except instead of rotating within one queue, items move between two queues.
 
-Đối với cả hai biến thể, chỉ có `primary` chứa trạng thái stack hoàn chỉnh **sau khi mỗi thao tác kết thúc**; `helper` trở lại rỗng. Việc **hoán đổi hai biến tham chiếu queue** là O(1); nó không sao chép toàn bộ phần tử.
+In both variants, only `primary` holds the complete stack state **after each operation finishes**; `helper` returns to empty. **Swapping two queue references** is O(1); it does not copy elements.
 
-### 5.1. Hai queue, `push` đắt
+### 5.1. Two Queues, Costly `push`
 
-Giữ queue chính theo thứ tự **đỉnh → đáy**:
+Maintain `primary` in **top → bottom** order:
 
 ```text
 push(x):
@@ -383,37 +383,37 @@ push(x):
     swap(primary, helper)
 
 pop():
-    if primary.empty(): báo lỗi
+    if primary.empty(): signal error
     return primary.dequeue()
 
 top():
-    if primary.empty(): báo lỗi
+    if primary.empty(): signal error
     return primary.front()
 ```
 
-Ví dụ `primary = [B, A]`, gọi `push(C)`:
+Example with `primary = [B, A]`, calling `push(C)`:
 
 ```text
 helper ← [C]
-Chuyển B từ primary sang helper → [C, B]
-Chuyển A từ primary sang helper → [C, B, A]
-Đổi primary ↔ helper
+Move B from primary to helper → [C, B]
+Move A from primary to helper → [C, B, A]
+Swap primary ↔ helper
 
 primary = [C, B, A], helper = [].
 ```
 
-`push` tốn **Θ(n+1)** khi có `n` phần tử trước đó; `pop` và `top` O(1). Đó là cùng kiểu đánh đổi với chiến lược một queue, `push` đắt.
+`push` takes **Θ(n+1)** when `n` elements exist; `pop` and `top` are O(1). This has the same trade-off as the one-queue costly-`push` strategy.
 
-### 5.2. Hai queue, `pop` đắt
+### 5.2. Two Queues, Costly `pop`
 
-Giữ queue chính theo thứ tự **đáy → đỉnh**:
+Maintain `primary` in **bottom → top** order:
 
 ```text
 push(x):
     primary.enqueue(x)
 
 pop():
-    if primary.empty(): báo lỗi
+    if primary.empty(): signal error
     while primary.size() > 1:
         helper.enqueue(primary.dequeue())
     result = primary.dequeue()
@@ -421,7 +421,7 @@ pop():
     return result
 ```
 
-Ví dụ `primary = [A, B, C]`. Khi `pop`:
+Example with `primary = [A, B, C]`. On `pop`:
 
 ```text
 helper ← [A], primary = [B, C]
@@ -431,45 +431,45 @@ swap(primary, helper)
 primary = [A, B], helper = [].
 ```
 
-`push` O(1); `pop` Θ(n). Trong phiên bản cơ bản, `top` có thể mất O(n) khi chỉ truy cập được đầu queue. Có thể duy trì một biến `_top` tương tự phiên bản một queue, cập nhật nó bằng phần tử chuyển cuối cùng khi `pop`, để `top` O(1).
+`push` is O(1); `pop` is Θ(n). In the basic version, `top` can cost O(n) when only queue-front reads exist. Maintaining `_top` updated to the last transferred item during `pop` brings `top` to O(1), just like the one-queue version.
 
-### 5.3. Thực tế dùng hai queue có khác gì một queue?
+### 5.3. How Do Two Queues Differ in Practice from One Queue?
 
-- **Một queue:** chuyển phần tử từ đầu về cuối của chính nó, tận dụng khả năng FIFO để xoay vị trí.
-- **Hai queue:** chuyển sang queue tạm; cuối thao tác đổi vai trò hai queue.
-- **Cùng bất biến LIFO:** một chiến lược chuẩn bị vị trí đỉnh khi đẩy, chiến lược kia chuẩn bị khi lấy.
-- **Chi phí bộ nhớ:** tổng số phần tử logic vẫn `n`. Nhưng hai queue cần hai đối tượng chứa; queue phụ có thể phải sử dụng **O(n) sức chứa phụ** ở một số thời điểm. Toàn bộ bộ nhớ vẫn O(n), với hệ số và bộ nhớ đỉnh có thể khác.
-- **Hạn chế capacity:** nếu queue có dung lượng cố định, queue tạm phải đủ lớn để chứa các phần tử chuyển sang; nếu không, thao tác có thể thất bại. Không được ngầm giả định cả hai queue luôn mở rộng vô hạn.
+- **One queue:** moves items from its own front to its own rear, leveraging FIFO rotation.
+- **Two queues:** moves items into a temporary queue, then swaps roles at the end.
+- **Same LIFO invariant:** one strategy prepares the top during push; the other prepares it during pop.
+- **Memory cost:** logical element count remains `n`. Two queues require two container objects, and `helper` may allocate **O(n) temporary capacity** at times. Total space stays O(n), with different constant factors and peak memory.
+- **Capacity limits:** if queues have fixed capacity, `helper` must be large enough to hold transferred elements; otherwise operations can fail. Never assume both queues grow without bound implicitly.
 
-## 6. Bảng so sánh độ phức tạp
+## 6. Complexity Comparison Table
 
-Ký hiệu `n` là số phần tử hiện có ngay trước thao tác. Trong bảng, queue hỗ trợ `enqueue/dequeue/front/size` trong O(1), còn chi phí cấp phát bộ nhớ của queue nền có thể gây độ trễ riêng theo triển khai.
+Let `n` denote current element count right before the operation. The table assumes queues support `enqueue/dequeue/front/size` in O(1), while underlying allocation latencies depend on implementation.
 
-| Cài đặt stack bằng queue | `push` | `pop` | `top` | Bộ nhớ |
+| Stack implemented via queues | `push` | `pop` | `top` | Space |
 |---|---:|---:|---:|---:|
-| **Một queue, xoay khi `push`** | O(n+1) | O(1) | O(1) | O(n), thêm O(1) trạng thái điều khiển |
-| **Một queue, xoay khi `pop`; có `_top`** | O(1) | O(n) | O(1) | O(n), thêm O(1) metadata |
-| **Một queue, xoay khi `pop`; không có `_top`** | O(1) | O(n) | O(n) nếu chỉ có FIFO front | O(n) |
-| **Hai queue, chuyển khi `push`** | O(n+1) | O(1) | O(1) | O(n) tổng, queue phụ có thể cần O(n) |
-| **Hai queue, chuyển khi `pop`; có `_top`** | O(1) | O(n) | O(1) | O(n) tổng, queue phụ có thể cần O(n) |
-| **Stack xây trực tiếp bằng mảng động hoặc deque** | Thường O(1) khấu hao hoặc O(1) tùy cài đặt | Thường O(1) ở cuối | O(1) | O(n) |
+| **One queue, rotate on `push`** | O(n+1) | O(1) | O(1) | O(n), plus O(1) control state |
+| **One queue, rotate on `pop`; with `_top`** | O(1) | O(n) | O(1) | O(n), plus O(1) metadata |
+| **One queue, rotate on `pop`; without `_top`** | O(1) | O(n) | O(n) with pure FIFO front only | O(n) |
+| **Two queues, transfer on `push`** | O(n+1) | O(1) | O(1) | O(n) total; helper may need O(n) |
+| **Two queues, transfer on `pop`; with `_top`** | O(1) | O(n) | O(1) | O(n) total; helper may need O(n) |
+| **Stack built directly with dynamic array or deque** | Typically amortized O(1) or O(1) by design | Typically O(1) at rear | O(1) | O(n) |
 
-**Điểm quan trọng:** dùng `deque.append` rồi `deque.pop` trực tiếp ở **cùng một đầu** là cách triển khai stack thông thường rất hiệu quả trong Python. Nhưng nó **dùng quyền truy cập hai đầu của deque**, không phải một cài đặt bị ràng buộc chỉ được sử dụng các thao tác của queue FIFO. Bài tập này nhằm hiểu khả năng mô phỏng một giao diện trừu tượng bằng giao diện khác và chi phí phải trả.
+**Key point:** calling `deque.append` and `deque.pop` directly at the **same end** is a very efficient idiomatic stack in Python. However, that **uses the double-ended access of a deque**, not an implementation restricted to FIFO queue operations. This exercise explores emulating one abstract interface via another and the resulting cost.
 
-Cụm “O(1) `enqueue`” trong mô hình có thể là O(1) **khấu hao** với queue dùng mảng động; không đồng nghĩa mọi lần thêm trong runtime đều không có cấp phát lại. Nếu queue nền dùng `list.pop(0)`, việc `dequeue` có thể là O(n), khiến tổng chi phí còn cao hơn bảng.
+"O(1) `enqueue`" in the model can mean **amortized** O(1) for dynamic-array queues; it does not mean every runtime insertion avoids reallocation. If the backing queue used `list.pop(0)`, `dequeue` would be O(n), pushing total cost even higher than the table.
 
-## 7. Tổng chi phí theo khối lượng công việc
+## 7. Total Cost by Workload
 
-Không có phương án “đắt `push`” hay “đắt `pop`” nào luôn tốt hơn trong mọi tình huống. Hãy xem **loại thao tác nào xuất hiện thường xuyên và kích thước stack thường lớn bao nhiêu**.
+Neither "costly `push`" nor "costly `pop`" dominates across all workloads. Check **which operation occurs more frequently and how large the stack typically gets**.
 
-### 7.1. Phân tích theo chuỗi
+### 7.1. Sequence Analysis
 
-Gọi `P` là số lần `push`, `R` là số lần `pop`, và `N` là số phần tử lớn nhất trong stack trong suốt chuỗi. Với mô hình trên:
+Let `P` be the number of `push` calls, `R` the number of `pop` calls, and `N` the maximum stack size during the sequence. Under the model above:
 
-- **Xoay khi `push`:** tổng chi phí có cận O(PN + R), không tính `top` nếu `top` đã O(1).
-- **Xoay khi `pop`:** tổng chi phí có cận O(P + RN), không tính `top` nếu có metadata `_top`.
+- **Rotate on `push`:** total cost is bounded by O(PN + R), excluding `top` when `top` is O(1).
+- **Rotate on `pop`:** total cost is bounded by O(P + RN), excluding `top` when `_top` metadata is kept.
 
-Hai cận này dùng `N` cực đại để tiện so sánh; không phải dự đoán chính xác mọi chuỗi thao tác. Phân tích chặt hơn là cộng số phần tử trước **từng thao tác thực tế**:
+These bounds use peak `N` for quick comparison, not as tight predictions for every sequence. A tighter sum sums sizes immediately before **each actual call**:
 
 ```text
 Push-costly:
@@ -479,60 +479,60 @@ Pop-costly:
 T ≈ O(number_of_pushes) + Σ size_before_each_pop
 ```
 
-Nếu `size` thường nhỏ, cả hai cách có thể đủ nhanh. Nếu một loại thao tác luôn xảy ra khi stack chứa rất nhiều phần tử, chuyển chi phí sang loại còn lại có thể mang lại lợi ích lớn.
+If `size` stays small, either works well enough. If one operation type predominantly runs when the stack is huge, shifting cost to the other operation can save substantial work.
 
-### 7.2. Chỉ đẩy nhiều phần tử rồi đọc/lấy ít
+### 7.2. Many Pushes, Very Few Pops
 
-Giả sử `m` lần `push` liên tiếp từ rỗng, sau đó chỉ một lần `pop`:
+Suppose `m` consecutive pushes from empty, followed by just one `pop`:
 
-- **Push-costly:** `push` thứ `i` xoay `i-1` phần tử cũ; tổng Θ(m²).
-- **Pop-costly:** `m` lần `push` O(m) tổng, một lần `pop` O(m); tổng O(m).
+- **Push-costly:** the `i`-th `push` rotates `i-1` older elements; total Θ(m²).
+- **Pop-costly:** `m` pushes take O(m) total, one `pop` takes O(m); total O(m).
 
-Với workload chủ yếu **ghi thêm, rất ít lấy ra**, phương án `push` rẻ là một lựa chọn hợp lý nếu bị buộc chỉ dùng queue.
+For **write-heavy, rarely popped** workloads, keeping `push` cheap makes sense when forced to use only queues.
 
-### 7.3. Đẩy nhiều rồi lấy ra hết
+### 7.3. Push Many, Then Pop Everything
 
-Giả sử đẩy `m` phần tử rồi gọi `pop` `m` lần:
+Suppose pushing `m` items then calling `pop` `m` times:
 
-- **Push-costly:** tổng công tạo stack Θ(m²); các lần lấy ra O(m).
-- **Pop-costly:** tổng công thêm O(m); các lần lấy ra có chi phí `m+(m-1)+...+1` = Θ(m²).
+- **Push-costly:** building the stack costs Θ(m²); removals cost O(m).
+- **Pop-costly:** insertions cost O(m); removals cost `m+(m-1)+...+1` = Θ(m²).
 
-Cả hai có tổng chi phí **Θ(m²)** trong trường hợp này, chỉ khác **thời điểm phải trả công**. Chọn phương án cần xem đường xử lý nào yêu cầu phản hồi nhanh.
+Both incur **Θ(m²) total cost** here, differing only in **when the work occurs**. Choose based on which code path needs fast response time.
 
-### 7.4. Vì sao không thể tự gán O(1) khấu hao?
+### 7.4. Why We Cannot Simply Claim Amortized O(1)
 
-Mảng động tăng capacity theo hệ số có `append` O(1) khấu hao nhờ những lần sao chép O(n) xuất hiện **thưa dần**. Trong hai chiến lược stack bằng queue ở trên, nếu liên tục thực hiện phép toán đắt khi stack lớn, việc chuyển `n` phần tử có thể xuất hiện **rất thường xuyên**.
+A dynamic array growing geometrically gets amortized O(1) `append` because O(n) copies grow **increasingly sparse**. In both queue-based stack strategies above, repeatedly invoking the costly operation while the stack is large forces O(n) transfers **every single time**.
 
-Ví dụ, với `m` lần `push` liên tiếp của phương án đắt `push`, tổng công Θ(m²), nên bình quân theo `m` thao tác vẫn Θ(m), **không phải O(1) khấu hao**. Không được lấy độ phức tạp của queue nền rồi tự gán y nguyên cho giao diện stack đã mô phỏng.
+For example, `m` consecutive pushes in the push-costly strategy total Θ(m²), averaging Θ(m) per call—**not amortized O(1)**. Never inherit the backing queue's complexity directly onto the emulated stack interface.
 
-## 8. Tính đúng dưới các trường hợp biên
+## 8. Correctness on Edge Cases
 
-### 8.1. Stack rỗng
+### 8.1. Empty Stack
 
-Cả hai cài đặt `StackPushCostly` và `StackPopCostly` phải xử lý:
+Both `StackPushCostly` and `StackPopCostly` must handle:
 
 - `size() == 0`.
-- `pop()` trên stack rỗng: báo lỗi theo hợp đồng.
-- `top()` trên stack rỗng: báo lỗi theo hợp đồng.
+- `pop()` on empty stack: raise error per contract.
+- `top()` on empty stack: raise error per contract.
 
-Không được giả định `dequeue` trên queue rỗng tự trả một giá trị đặc biệt nếu API không cam kết như vậy. Ví dụ Python dùng `IndexError` nhất quán.
+Never assume `dequeue` on an empty queue returns a special sentinel unless the API specifies it. The Python examples consistently raise `IndexError`.
 
-### 8.2. Một phần tử
+### 8.2. Single Element
 
-Với queue có đúng một phần tử:
+With a one-element queue:
 
-- **Push-costly:** phần tử đó ở đầu, `pop` lấy thẳng.
-- **Pop-costly:** vòng lặp `range(n-1)` có `n-1 = 0` lần; `pop` lấy thẳng rồi đánh dấu rỗng.
+- **Push-costly:** that element sits at front; `pop` removes it directly.
+- **Pop-costly:** `range(n-1)` runs `n-1 = 0` iterations; `pop` removes it directly and marks empty.
 
-Đây là trường hợp quan trọng để kiểm tra lỗi lệch một đơn vị (*off-by-one*) trong thuật toán xoay.
+This is a key test case to catch off-by-one bugs in rotation loops.
 
-### 8.3. Các giá trị trùng nhau
+### 8.3. Duplicate Values
 
-Nếu gọi `push(7)` ba lần, stack phải chứa ba **lần xuất hiện** của 7. Hai lần `pop` đầu đều trả 7 nhưng không có nghĩa đã mất phần tử thứ ba. Các thuật toán xoay dựa trên **vị trí/thứ tự lần thêm**, không dựa trên sự khác nhau của giá trị.
+Calling `push(7)` three times places three distinct **occurrences** of 7 on the stack. Two pops returning 7 must leave the third 7 intact. Rotation algorithms depend on **position and insertion order**, never on distinctness of values.
 
-### 8.4. Giá trị `None` hoặc object khả biến
+### 8.4. `None` Values or Mutable Objects
 
-Một phần tử stack có thể là `None` hoặc một object khả biến. Không dùng `None` làm dấu hiệu rỗng nếu chưa kiểm tra `size`. Khi chuyển object qua queue, các thuật toán Python ở đây chuyển **tham chiếu**; chúng không tự tạo snapshot sâu:
+A stack element can be `None` or a mutable object. Never use `None` to signal empty without checking `size`. When rotating Python objects through a queue, these algorithms transfer **references**, not deep snapshots:
 
 ```python
 task = {"state": "waiting"}
@@ -543,17 +543,17 @@ task["state"] = "ready"
 assert stack.top()["state"] == "ready"
 ```
 
-Nếu ứng dụng cần lưu trạng thái tại lúc đẩy, phải có chính sách sao chép hoặc bất biến hóa giá trị. LIFO quy định **thứ tự lấy phần tử**, không bảo đảm dữ liệu bên trong phần tử không đổi.
+If an application needs state captured at push time, copy or freeze values explicitly. LIFO governs **retrieval order**, not immutability of element contents.
 
-### 8.5. Đồng thời và lỗi giữa thao tác
+### 8.5. Concurrency and Mid-Operation Errors
 
-Các bước xoay/di chuyển chỉ duy trì bất biến ở **cuối thao tác hoàn chỉnh**. Nếu hai luồng cùng gọi `push/pop` trên stack dùng chung mà không đồng bộ, những thao tác có thể xen kẽ khiến thứ tự sai; một queue nền an toàn luồng riêng lẻ không tự làm cả chuỗi xoay trở thành một thao tác nguyên tử.
+Rotation/transfer loops preserve invariants only at the **end of a complete operation**. If two threads invoke `push/pop` concurrently on a shared stack without synchronization, operations can interleave and corrupt order; a thread-safe backing queue alone does not make multi-step rotation atomic.
 
-Nếu một lần `enqueue` có thể thất bại do hết bộ nhớ hoặc đầy queue giữa quá trình, cài đặt phải định nghĩa cách khôi phục hoặc không để lộ trạng thái trung gian. Mã minh họa không cung cấp bảo đảm exception-safety/atomicity cho tất cả trường hợp của hệ thống sản xuất.
+If an `enqueue` can fail mid-transfer due to out-of-memory or full bounded queues, the implementation must define recovery so intermediate corrupted state is never exposed. These illustrative snippets do not provide production exception-safety or atomicity guarantees.
 
-## 9. Bộ kiểm tra hành vi bằng Python
+## 9. Behavioral Test Harness in Python
 
-Ta có thể chạy cùng một chuỗi thao tác trên hai cài đặt và so sánh với một `list` Python được sử dụng trực tiếp như stack tham chiếu. Phần này là **ví dụ kiểm thử**, không phải cơ sở thay cho chứng minh bất biến.
+We can drive both implementations with identical sequences and verify against a Python `list` acting directly as a reference stack. This is an **illustrative test**, not a substitute for invariant proofs.
 
 ```python
 def check_stack(StackClass):
@@ -575,13 +575,13 @@ def check_stack(StackClass):
 
     try:
         s.pop()
-        assert False, "Phải báo lỗi khi pop stack rỗng"
+        assert False, "Must raise error when popping empty stack"
     except IndexError:
         pass
 
     try:
         s.top()
-        assert False, "Phải báo lỗi khi top stack rỗng"
+        assert False, "Must raise error when topping empty stack"
     except IndexError:
         pass
 
@@ -590,120 +590,120 @@ check_stack(StackPushCostly)
 check_stack(StackPopCostly)
 ```
 
-Các trường hợp thử gồm stack rỗng, một phần tử, giá trị `None`, phần tử trùng và lấy ra theo thứ tự ngược lần thêm. Các kiểm thử bổ sung nên sinh những chuỗi `push/pop/top` ngẫu nhiên **hợp lệ**, kiểm tra invariant sau mỗi thao tác và đo hiệu năng với kích thước lớn.
+Test coverage includes empty stack, single element, `None`, duplicates, and reverse-insertion removal. Extended tests should generate randomized **valid** `push/pop/top` sequences, verify invariants after every step, and benchmark larger sizes.
 
-## 10. Khi nào nên dùng cách cài nào?
+## 10. When to Use Which Implementation
 
-### 10.1. Bài tập về giao diện và bất biến
+### 10.1. Exercises in Interfaces and Invariants
 
-Cài stack bằng queue là bài tập rất tốt về **ADT (abstract data type)**: cùng một hợp đồng LIFO nhưng nhiều cách biểu diễn nội bộ. Nó giúp rèn luyện:
+Implementing a stack with queues is an excellent **ADT (abstract data type)** exercise: one LIFO contract realized through multiple internal representations. It builds practice in:
 
-- Xây dựng bất biến mô tả quan hệ giữa trạng thái trong queue và stack.
-- Chứng minh các thao tác giữ invariant bằng quy nạp.
-- Phân tích thời gian không chỉ của một thao tác queue, mà của **số thao tác queue cần thực hiện**.
-- Chọn đánh đổi theo tải thực tế: thường xuyên `push` hay thường xuyên `pop`.
+- Formulating invariants relating internal queue state to abstract stack state.
+- Proving operations preserve invariants by induction.
+- Analyzing time not just per single queue operation, but by **how many queue operations execute**.
+- Choosing trade-offs by workload: `push`-heavy vs. `pop`-heavy.
 
-### 10.2. Hệ thống có nhiều thao tác `pop` yêu cầu phản hồi nhanh
+### 10.2. Read/Pop-Heavy Systems Needing Fast Response
 
-Nếu phần tử thường được đẩy ở mức tải vừa phải nhưng cần lấy đỉnh nhanh và thường xuyên, có thể chọn **`push` đắt, `pop` O(1)** trong ràng buộc chỉ dùng queue. Điều này chuyển phần việc chuẩn bị sang lúc ghi.
+If pushes occur at modest sizes while `pop` and `top` run frequently and demand fast response, **costly `push`, O(1) `pop`** makes sense under the queue-only constraint, front-loading work onto writes.
 
-Nhưng nếu một stack có hàng trăm nghìn phần tử và mỗi lần đẩy mới phải xoay cả queue, `push` có thể trở thành nút thắt. Hãy đánh giá số phần tử **tại thời điểm thao tác**, không chỉ tổng số lời gọi.
+However, if a stack holds hundreds of thousands of elements and each push rotates the entire queue, `push` becomes a bottleneck. Evaluate size **at the time of each operation**, not just total call counts.
 
-### 10.3. Hệ thống ghi rất nhiều, hiếm khi lấy
+### 10.3. Write-Heavy, Rarely Popped Systems
 
-Nếu `push` rất thường xuyên và `pop` hiếm, **`push` O(1), `pop` O(n)** có thể hợp lý hơn. Nếu cũng có nhiều `top`, lưu metadata `_top` giúp đọc đỉnh O(1), nhưng phải cập nhật biến này khi pop.
+If `push` is frequent and `pop` is rare, **O(1) `push`, O(n) `pop`** fits better. If `top` is also called often, keeping `_top` metadata gives O(1) top inspection, provided `pop` updates it properly.
 
-### 10.4. Khi được phép chọn cấu trúc trực tiếp
+### 10.4. When Direct Structures Are Allowed
 
-Trong phần lớn ứng dụng thực tế, nếu không có ràng buộc buộc dùng FIFO queue, ta thường cài stack bằng:
+In most real-world applications without an artificial FIFO-queue-only restriction, implement stacks directly using:
 
-- **Mảng động:** thêm cuối và xóa cuối, truy cập đỉnh theo chỉ số cuối; O(1) khấu hao khi thêm với chiến lược capacity phù hợp.
-- **Danh sách liên kết đơn:** thêm/xóa đầu bằng thay con trỏ, thường O(1) theo mô hình cấp phát nút phù hợp.
-- **Deque:** nếu API cho phép thao tác **cùng một đầu** (`append/pop`), có thể cài stack thuận tiện.
+- **Dynamic array:** append at back, pop at back, read top at last index; amortized O(1) appends under sound capacity strategies.
+- **Singly linked list:** push/pop at `head` by updating pointers, typically O(1) under simple node allocation models.
+- **Deque:** if API permits operating on **the same end** (`append/pop`), it serves as a convenient stack.
 
-Ví dụ Python:
+Python example:
 
 ```python
 from collections import deque
 
 stack = deque()
-stack.append("A")  # Đẩy lên đỉnh.
+stack.append("A")  # Push onto top.
 stack.append("B")
 assert stack[-1] == "B"
-assert stack.pop() == "B"  # Lấy ở chính đầu vừa thêm.
+assert stack.pop() == "B"  # Pop from the exact same end.
 ```
 
-Đây là **stack bằng deque**, không phải bài toán stack bằng **giao diện FIFO queue**: hai yêu cầu khác nhau. Không nên đánh đổi O(n) một cách không cần thiết khi cấu trúc trực tiếp đã đáp ứng hợp đồng và giới hạn hệ thống.
+That is a **stack built with a deque**, not the stack-using-**FIFO-queue-interface** problem: two distinct requirements. Never pay an unnecessary O(n) trade-off when a direct structure already satisfies the contract and system constraints.
 
-### 10.5. Liên hệ tới cấu trúc dữ liệu khác
+### 10.5. Connections to Other Data Structures
 
-- **Mảng và mảng động:** chọn chính sách capacity giúp `append` O(1) khấu hao, nhưng không tự giảm chi phí xoay `n` phần tử của thuật toán stack bằng queue.
-- **Danh sách liên kết:** một queue cài bằng linked list có `head/tail` hỗ trợ enqueue/dequeue O(1); một stack cài trực tiếp bằng linked list có thể thêm/xóa tại head O(1).
-- **Bảng băm:** tra cứu theo khóa nhanh không tự tạo ra thứ tự LIFO; nếu cần tra cứu ID đồng thời giữ stack, có thể cần thêm chỉ mục phụ và duy trì bất biến giữa các cấu trúc.
-- **Cây và heap:** ưu tiên theo khóa hay thứ tự tìm kiếm không đồng nghĩa thứ tự **lần thêm**. Heap lấy phần tử ưu tiên nhất, không phải phần tử mới nhất; cây tìm kiếm tổ chức theo khóa.
-- **Đồ thị:** thuật toán DFS thường dùng stack để giữ trạng thái duyệt sâu, trong khi BFS dùng queue để duyệt theo lớp. Thay thế stack bằng queue mà không mô phỏng LIFO sẽ **đổi thuật toán**, không chỉ đổi cách lưu trữ.
+- **Arrays and dynamic arrays:** capacity policies yield amortized O(1) `append`, yet do not remove the O(n) element-rotation cost of queue-emulated stacks.
+- **Linked lists:** a queue with `head/tail` gives O(1) enqueue/dequeue; a stack built directly with a linked list pushes/pops at `head` in O(1).
+- **Hash tables:** fast key lookup does not create LIFO ordering; if both key lookup and stack ordering are needed, maintain a secondary index and cross-structure invariants.
+- **Trees and heaps:** key ordering or priority is not **insertion-time** ordering. A heap pops the highest-priority item, not the newest; a search tree orders by keys.
+- **Graphs:** DFS typically uses a stack for deep exploration and backtracking, while BFS uses a queue for level-order exploration. Swapping stack for queue without emulating LIFO **changes the algorithm**, not just the storage.
 
-## 11. Các sai lầm thường gặp
+## 11. Common Mistakes
 
-1. **Dùng queue trực tiếp rồi gọi đó là stack.** Nếu `push = enqueue` và `pop = dequeue`, kết quả là FIFO, không phải LIFO.
-2. **Xoay sai số lần.** Với phiên bản đắt `push`, phải xoay đúng số phần tử cũ; với phiên bản đắt `pop`, phải xoay đúng `n-1` phần tử.
-3. **Nhầm đầu và cuối.** Nếu bất biến đỉnh ở đầu thì `pop` nhanh; nếu đỉnh ở cuối thì `push` nhanh nhưng `pop` phải chuyển dữ liệu.
-4. **Quên chi phí `top`.** Queue FIFO thường chỉ có `front`, không có `back`. Ở phiên bản đắt `pop`, muốn `top` O(1) cần metadata hoặc giao diện khác.
-5. **Giữ `_top` nhưng không cập nhật sau `pop`.** LIFO có thể đúng cho `pop` nhưng `top` trả sai phần tử.
-6. **Dùng `list.pop(0)` rồi gán chi phí O(1).** Python list phải dịch phần tử khi xóa đầu; hãy dùng queue thực sự hỗ trợ lấy đầu hiệu quả.
-7. **Gán độ phức tạp của queue nền cho cả stack.** Một lệnh `push` của stack có thể thực hiện hàng nghìn lần `enqueue/dequeue`.
-8. **Gọi phép toán đắt là O(1) khấu hao.** Chuỗi nhiều `push` hoặc nhiều `pop` có thể có tổng Θ(n²), nên không có bảo đảm như vậy.
-9. **Quên trường hợp rỗng hoặc một phần tử.** Lỗi lệch vòng lặp có thể khiến pop lấy nhầm hoặc cố dequeue từ queue rỗng.
-10. **Nhầm deque với FIFO-only queue.** Một deque cho phép thêm/lấy ở cả hai đầu; dùng trực tiếp `pop` ở đuôi là một khả năng ngoài các thao tác FIFO thuần.
-11. **Không tính bộ nhớ queue phụ.** Hai queue có thể cần chỗ cho gần toàn bộ `n` phần tử trong helper; dù tổng O(n), dung lượng giới hạn cần được xử lý.
-12. **Bỏ qua tính nguyên tử.** Xoay nhiều bước không tự an toàn trước thao tác đồng thời hoặc lỗi giữa chừng.
+1. **Using a queue directly and calling it a stack.** Setting `push = enqueue` and `pop = dequeue` yields FIFO, not LIFO.
+2. **Rotating the wrong number of times.** Costly-`push` must rotate `old_size` existing items; costly-`pop` must rotate `n-1` items.
+3. **Mixing up front and rear.** Keeping top at front makes `pop` fast; keeping top at rear makes `push` fast but forces `pop` to rotate data.
+4. **Forgetting the cost of `top`.** Pure FIFO queues usually have `front`, not `back`. In costly-`pop`, O(1) `top` requires extra metadata or a wider interface.
+5. **Tracking `_top` but forgetting to update it on `pop`.** `pop` may remain LIFO-correct while `top` returns stale values.
+6. **Using `list.pop(0)` and assuming O(1).** Python lists shift elements on index-0 removal; use a queue supporting efficient front removal.
+7. **Assigning the backing queue's complexity to the stack.** One stack `push` may perform thousands of `enqueue/dequeue` calls.
+8. **Calling the costly operation amortized O(1).** Repeated `push` or `pop` calls can total Θ(n²), offering no such amortized bound.
+9. **Forgetting empty or single-element cases.** Off-by-one loop bounds can pop the wrong element or dequeue from an empty queue.
+10. **Confusing deque with a FIFO-only queue.** A deque permits both ends; calling rear `pop` goes beyond pure FIFO queue operations.
+11. **Ignoring helper queue memory.** Two queues can require space for nearly all `n` items in `helper`; although O(n) overall, bounded capacity must be handled.
+12. **Ignoring atomicity.** Multi-step rotations are unsafe under concurrent calls or mid-operation failures.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1.** Có queue `[B, A]` theo thứ tự đầu → cuối và nó biểu diễn stack có `B` ở đỉnh. Với chiến lược đắt `push`, sau `push(C)` queue có thứ tự nào?
+**Question 1.** Queue `[B, A]` (front → rear) represents a stack with `B` on top. Under the costly-`push` strategy, what is the queue order after `push(C)`?
 
-**Đáp án:** `[C, B, A]`. Thêm `C` ở cuối rồi xoay hai phần tử cũ `B` và `A` xuống cuối, đưa `C` ra đầu.
+**Answer:** `[C, B, A]`. Append `C` at the rear, then rotate the two existing items `B` and `A` to the rear, bringing `C` to the front.
 
-**Câu 2.** Tại sao `pop` của chiến lược đắt `push` chỉ cần O(1)?
+**Question 2.** Why does `pop` in the costly-`push` strategy take only O(1)?
 
-**Đáp án:** Bất biến luôn đặt phần tử mới nhất ở `front` của queue. `dequeue` từ đầu trả đúng đỉnh stack trong O(1) theo giả định queue nền.
+**Answer:** The invariant keeps the newest element at the queue's `front`. `dequeue` from the front returns the stack top directly in O(1) under the backing queue assumptions.
 
-**Câu 3.** Chiến lược đắt `pop` có queue `[A, B, C, D]`, đầu ở trái. Khi gọi `pop`, phải xoay bao nhiêu phần tử và trả về gì?
+**Question 3.** The costly-`pop` strategy holds queue `[A, B, C, D]` with front on the left. When calling `pop`, how many elements rotate and what is returned?
 
-**Đáp án:** Xoay **3** phần tử đầu (`A, B, C`) xuống cuối; `D` trở thành đầu và bị lấy ra. Queue còn `[A, B, C]`.
+**Answer:** Rotate the first **3** elements (`A, B, C`) to the rear; `D` reaches the front and is dequeued. `[A, B, C]` remains.
 
-**Câu 4.** Với một FIFO queue thuần, `push` O(1) và `pop` O(n), liệu `top` mặc nhiên là O(1) không?
+**Question 4.** Using a pure FIFO queue with O(1) `push` and O(n) `pop`, is `top` automatically O(1)?
 
-**Đáp án:** Không. Đỉnh nằm ở cuối queue trong chiến lược này, còn API queue thuần chỉ peek đầu. Muốn `top` O(1) có thể duy trì biến `_top`, cập nhật sau mỗi lần `push/pop`.
+**Answer:** No. The top sits at the rear of the queue in this strategy, while a pure queue API only peeks the front. Maintaining a `_top` variable updated on `push/pop` achieves O(1) `top`.
 
-**Câu 5.** Với `m` lần `push` liên tiếp từ stack rỗng, vì sao chiến lược đắt `push` có thể mất Θ(m²)?
+**Question 5.** With `m` consecutive `push` calls from an empty stack, why can costly-`push` take Θ(m²)?
 
-**Đáp án:** Lần `push` thứ `i` phải xoay `i-1` phần tử; tổng số phần tử chuyển là `0+1+\cdots+(m-1)=m(m-1)/2=Θ(m²)`.
+**Answer:** The `i`-th `push` rotates `i-1` elements; total moves equal `0+1+\cdots+(m-1)=m(m-1)/2=Θ(m²)`.
 
-**Câu 6.** Với `m` lần `push` rồi `m` lần `pop`, chiến lược đắt `pop` có tổng thời gian bao nhiêu?
+**Question 6.** With `m` pushes followed by `m` pops, what is the total time of the costly-`pop` strategy?
 
-**Đáp án:** O(m) cho các lần thêm và Θ(m²) cho những lần lấy ra ở kích thước giảm từ `m` xuống 1; tổng Θ(m²).
+**Answer:** O(m) for insertions plus Θ(m²) for removals at sizes decreasing from `m` down to 1; total Θ(m²).
 
-**Câu 7.** Nếu code Python dùng `list.pop(0)` thay cho `deque.popleft()`, bảng chi phí có còn chính xác không?
+**Question 7.** If Python code uses `list.pop(0)` instead of `deque.popleft()`, does the complexity table still hold?
 
-**Đáp án:** Không. Xóa đầu của Python list cần dịch các phần tử còn lại, có thể O(n), làm thay đổi chi phí của từng thao tác nền và cả thuật toán mô phỏng.
+**Answer:** No. Front removal on a Python list shifts remaining items in O(n), changing both backing queue cost and the emulated stack's complexity.
 
-**Câu 8.** Tại sao hai queue không tự giúp cả `push` và `pop` đạt O(1) trong hai chiến lược được học?
+**Question 8.** Why don't two queues automatically make both `push` and `pop` O(1) in the two strategies studied?
 
-**Đáp án:** Chúng chỉ chuyển quá trình sắp xếp lại các phần tử sang một queue phụ. Một trong hai thao tác vẫn phải chuyển nhiều phần tử để bảo đảm LIFO. Đây là kết luận cho **các chiến lược đã mô tả**, không phải định lý phủ định mọi cấu trúc có thêm metadata hoặc thao tác khác.
+**Answer:** They only offload reordering into a helper queue. One of the two operations must still transfer multiple elements to enforce LIFO. This applies to the **strategies presented here**, not a theorem ruling out structures with extra metadata or different primitives.
 
-**Câu 9.** Vì sao BFS và DFS thường dùng queue và stack tương ứng?
+**Question 9.** Why do BFS and DFS typically use a queue and a stack respectively?
 
-**Đáp án:** Queue FIFO xử lý các đỉnh theo thứ tự vào trước, phù hợp duyệt từng lớp của BFS; stack LIFO lấy trạng thái mới nhất, phù hợp đi sâu và quay lui trong DFS. Thay đổi kỷ luật lấy phần tử có thể làm thay đổi thứ tự duyệt và hành vi thuật toán.
+**Answer:** A FIFO queue processes vertices in arrival order, matching BFS layer-by-layer traversal; a LIFO stack retrieves the newest state, matching DFS deep exploration and backtracking. Changing the retrieval discipline alters traversal order and algorithm behavior.
 
-**Câu 10.** Khi nào nên cài stack trực tiếp bằng deque thay vì mô phỏng bằng queue FIFO?
+**Question 10.** When should you implement a stack directly with a deque instead of emulating it with FIFO queues?
 
-**Đáp án:** Khi bài toán không bắt buộc chỉ dùng các thao tác FIFO. `deque.append/pop` ở cùng một đầu hỗ trợ LIFO một cách tự nhiên và thường tránh việc xoay O(n) phần tử.
+**Answer:** Whenever the problem does not forbid non-FIFO end operations. `deque.append/pop` at the same end implements LIFO naturally without O(n) element rotations.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Stack = LIFO**, còn **queue = FIFO**. Muốn mô phỏng stack chỉ bằng queue phải thay đổi vị trí các phần tử hoặc duy trì trạng thái hỗ trợ.
-- Với **một queue hoặc hai queue**, có thể chọn **`push` O(n), `pop` O(1), `top` O(1)** bằng cách đặt đỉnh stack ở đầu queue ngay sau khi đẩy.
-- Hoặc chọn **`push` O(1), `pop` O(n)** bằng cách giữ thứ tự thêm ở queue và xoay/chuyển `n-1` phần tử trước khi lấy đỉnh. `top` có thể O(1) nếu duy trì đúng metadata `_top`.
-- **Tổng chi phí phụ thuộc chuỗi thao tác**: nhiều lần thực hiện phép toán đắt ở kích thước lớn có thể dẫn đến Θ(m²); không nhầm chi phí khấu hao của queue nền với của stack được mô phỏng.
-- Khi không bị giới hạn giao diện, hãy cân nhắc **mảng động, danh sách liên kết hoặc deque trực tiếp** để đạt thao tác stack hiệu quả hơn, đồng thời xét bất biến, bộ nhớ, lỗi và đồng thời.
+- **Stack = LIFO**, while **queue = FIFO**. Simulating a stack using only queues requires rearranging elements or maintaining auxiliary state.
+- With **one queue or two queues**, you can pick **O(n) `push`, O(1) `pop`, O(1) `top`** by placing the stack top at the queue's front on every push.
+- Or pick **O(1) `push`, O(n) `pop`** by preserving insertion order and rotating/transferring `n-1` items before removing the top. `top` can be O(1) if `_top` metadata is maintained accurately.
+- **Total cost depends on operation sequences**: repeatedly running the costly operation at large sizes leads to Θ(m²); never conflate the backing queue's amortized cost with the emulated stack's cost.
+- When unconstrained by an artificial interface, consider **dynamic arrays, linked lists, or direct deques** for efficient stack operations, alongside invariants, memory, errors, and concurrency.

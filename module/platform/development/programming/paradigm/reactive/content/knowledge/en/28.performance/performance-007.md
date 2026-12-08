@@ -1,165 +1,165 @@
-# Bộ nhớ giữ bởi cache, replay, collect và groupBy
+# Memory Retained by cache, replay, collect, and groupBy
 
-Một pipeline reactive có thể xử lý dữ liệu theo từng tín hiệu, nhưng điều đó không có nghĩa toàn bộ pipeline luôn dùng ít bộ nhớ. Một số operator chủ động giữ phần tử để phát lại cho subscriber đến sau, chờ nguồn hoàn tất rồi mới tạo kết quả tổng hợp, hoặc duy trì nhiều nhóm và hàng đợi riêng. Nếu số phần tử, thời gian sống hoặc số khóa không có giới hạn, lượng bộ nhớ được giữ có thể tăng liên tục.
+A reactive pipeline can process data signal by signal, yet that does not mean every pipeline uses little memory. Certain operators actively retain elements to replay to later subscribers, wait for source completion before producing an aggregate result, or maintain multiple separate groups and queues. If element counts, lifetimes, or key counts are unbounded, retained memory can grow continuously.
 
-Trong Reactor, cache và replay lưu tín hiệu để subscriber đến sau có thể nhận lại dữ liệu. Các operator collect tích lũy phần tử thành một cấu trúc kết quả như List hoặc Map. groupBy tạo một publisher con cho mỗi khóa và phải quản lý các nhóm đang hoạt động cùng phần tử đang chờ trong từng nhóm. Những operator này hữu ích khi semantics của ứng dụng cần chúng, nhưng mỗi operator đặt ra một mô hình lưu giữ khác nhau.
+In Reactor, cache and replay store signals so late subscribers can receive past data. Collect operators accumulate elements into a result structure such as a List or Map. groupBy creates an inner publisher per key and must manage active groups along with waiting elements in each group. These operators are valuable when application semantics require them, though each introduces a distinct retention model.
 
-Bài học này giúp ước lượng bộ nhớ mà các operator giữ, chọn giới hạn theo số lượng hoặc thời gian, tránh tích lũy vô hạn và kiểm thử hành vi lưu giữ. Trọng tâm là hiệu năng và vòng đời của dữ liệu trong pipeline Reactor.
+This lesson helps estimate memory retained by these operators, choose count- or time-based bounds, avoid unbounded accumulation, and test retention behavior. The focus is performance and data lifecycle inside Reactor pipelines.
 
-## 1. Reactive không đồng nghĩa với không lưu dữ liệu
+## 1. Reactive does not mean zero data retention
 
-Reactive Streams điều tiết việc truyền phần tử bằng demand. Subscriber yêu cầu một số lượng phần tử; publisher không được phát vượt quá số lượng đã yêu cầu. Cơ chế này giúp phối hợp tốc độ giữa upstream và downstream.
+Reactive Streams regulates element flow using demand. A subscriber requests a number of elements; a publisher must not emit beyond the requested amount. This coordinates pace between upstream and downstream.
 
-Backpressure không tự xóa dữ liệu mà operator đã quyết định lưu. Một operator có thể:
+Backpressure does not automatically erase data an operator has chosen to retain. An operator may:
 
-- Giữ phần tử trong cache để phát lại.
-- Giữ các phần tử trong buffer cho đến khi downstream có demand.
-- Tích lũy tất cả phần tử để tạo một List hoặc Map.
-- Duy trì một queue cho mỗi nhóm do groupBy tạo ra.
-- Prefetch một lượng dữ liệu để tăng throughput.
+- Keep elements in a cache for replay.
+- Hold elements in a buffer until downstream signals demand.
+- Accumulate all elements to build a List or Map.
+- Maintain a queue for each group created by groupBy.
+- Prefetch an amount of data to sustain throughput.
 
-Vì vậy, cần phân biệt hai câu hỏi:
+Therefore, distinguish two questions:
 
-1. Downstream đang yêu cầu bao nhiêu phần tử?
-2. Các operator ở giữa đang giữ bao nhiêu phần tử hoặc object trong bộ nhớ?
+1. How many elements is downstream currently requesting?
+2. How many elements or objects are intermediate operators retaining in memory?
 
-Một subscriber có thể chỉ yêu cầu một phần tử, trong khi một operator phía trước đã giữ hàng trăm phần tử. Ngược lại, một publisher có thể phát dữ liệu nhanh nhưng downstream xử lý ngay và không tích lũy, nên bộ nhớ vẫn ổn định.
+A subscriber might request only one element while an earlier operator already holds hundreds. Conversely, a publisher may emit rapidly while downstream processes immediately without accumulating, keeping memory flat.
 
-## 2. Ước lượng chi phí bộ nhớ
+## 2. Estimating memory cost
 
-Không thể ước lượng chính xác chỉ bằng số phần tử. Mỗi phần tử có thể là một object nhỏ hoặc một object graph lớn chứa chuỗi, danh sách, byte array và tham chiếu đến nhiều object khác. Queue và cấu trúc dữ liệu cũng có overhead.
+Memory cost cannot be estimated accurately from element count alone. Each element may be a small object or a large object graph containing strings, lists, byte arrays, and references to many other objects. Queues and data structures also carry overhead.
 
-Một mô hình ước lượng đơn giản:
+A simple estimation model:
 
     memory ≈ retainedElements × averageRetainedSize
               + queueAndIndexOverhead
               + activeGroupAndSubscriptionOverhead
 
-Ví dụ, nếu một cache giữ 100.000 object và mỗi object cùng object graph chiếm trung bình 2 KiB, riêng dữ liệu đã vào khoảng 200 MiB, chưa tính queue, reference, header object, metadata và các bản sao do codec tạo ra.
+For example, if a cache holds 100,000 objects and each object plus its object graph occupies 2 KiB on average, raw data alone reaches roughly 200 MiB, excluding queues, references, object headers, metadata, and copies created by codecs.
 
-Đây chỉ là ước lượng. Kích thước thực tế cần đo bằng heap dump, Java Flight Recorder hoặc profiler. Một giới hạn theo số phần tử không phải giới hạn byte tuyệt đối: 1.000 object chứa payload 1 KiB khác rất nhiều so với 1.000 object chứa payload 1 MiB.
+This is only an estimate. Actual size should be measured using heap dumps, Java Flight Recorder, or a profiler. A cap on element count is not an absolute byte cap: 1,000 objects carrying 1 KiB payloads differ greatly from 1,000 objects carrying 1 MiB payloads.
 
-Khi thiết kế, hãy giới hạn ít nhất một trong các chiều sau:
+When designing, bound at least one of these dimensions:
 
-- Số phần tử được giữ.
-- Thời gian lưu giữ.
-- Kích thước payload.
-- Số nhóm hoặc khóa đang hoạt động.
-- Số subscription và tác vụ đồng thời.
+- Number of retained elements.
+- Retention duration.
+- Payload size.
+- Number of active groups or keys.
+- Number of concurrent subscriptions and tasks.
 
-Với dữ liệu lớn hoặc có kích thước biến động mạnh, thường cần kết hợp nhiều giới hạn.
+For large payloads or highly variable sizes, combining multiple bounds is often necessary.
 
-## 3. cache giữ tín hiệu để phát lại
+## 3. cache retains signals for replay
 
-Flux.cache biến publisher thành một nguồn hot có lưu giữ tín hiệu. Nguồn upstream được subscribe khi subscriber đầu tiên đăng ký; các tín hiệu nhận được được lưu lại và phát cho subscriber đến sau theo chính sách cache.
+Flux.cache turns a publisher into a hot source that stores signals. Upstream is subscribed to when the first subscriber registers; received signals are stored and replayed to subsequent subscribers per the cache policy.
 
-Ví dụ:
+Example:
 
     Flux<Event> cachedEvents =
         eventRepository.streamRecentEvents()
             .cache();
 
-Subscriber đầu tiên kích hoạt nguồn. Subscriber đăng ký sau có thể nhận lại những sự kiện đã được cache, kể cả các tín hiệu terminal mà cache lưu giữ.
+The first subscriber triggers the source. Later subscribers can receive cached events, including terminal signals stored by the cache.
 
-Điểm cần chú ý là cache không phải một buffer ngắn hạn mặc định. Với Flux.cache() không giới hạn history, tất cả phần tử được phát có thể được giữ lại trong thời gian cache còn được tham chiếu. Nếu nguồn là stream vô hạn, bộ nhớ có thể tăng theo tổng số phần tử đã phát.
+An important caveat is that cache is not a short-lived buffer by default. With unbounded-history Flux.cache(), every emitted element can remain retained for as long as the cache stays referenced. If the source is an infinite stream, memory grows with the total number of emitted elements.
 
-Ví dụ không phù hợp cho một stream dài hạn:
+Unsuitable example for a long-running stream:
 
     Flux<Metric> allMetrics =
         metricSource.liveMetrics()
             .cache();
 
-Nếu metricSource phát liên tục, cache không giới hạn sẽ giữ lịch sử ngày càng dài. Một subscriber mới còn có thể phải xử lý một lượng lịch sử rất lớn trước khi nhận dữ liệu mới.
+If metricSource emits continuously, an unbounded cache retains an ever-growing history. A new subscriber may also have to process a huge backlog of history before seeing fresh data.
 
-### 3.1. Giới hạn history theo số phần tử
+### 3.1. Bounding history by element count
 
-Nếu chỉ cần phát lại một số phần tử gần nhất, dùng cache có giới hạn history:
+If you only need to replay a recent slice of elements, use a history-bounded cache:
 
     Flux<Event> recentEvents =
         eventRepository.streamEvents()
             .cache(500);
 
-Cache giữ tối đa 500 phần tử gần nhất để phát lại cho subscriber đến sau. Giới hạn này phù hợp khi ứng dụng chỉ cần một cửa sổ lịch sử ngắn.
+The cache retains at most the 500 most recent elements for later subscribers. This bound fits cases where the application only needs a short history window.
 
-Giới hạn theo số lượng giúp chặn tăng trưởng do số phần tử, nhưng không giới hạn byte chính xác. Nếu mỗi Event chứa payload lớn, 500 phần tử vẫn có thể chiếm nhiều bộ nhớ.
+Count-based bounds stop growth by item count, but do not impose an exact byte bound. If each Event carries a huge payload, 500 items can still consume substantial memory.
 
-### 3.2. Giới hạn history theo thời gian
+### 3.2. Bounding history by time
 
-Có thể đặt TTL cho các tín hiệu cache:
+You can set a TTL for cached signals:
 
     Flux<Event> recentEvents =
         eventRepository.streamEvents()
             .cache(Duration.ofMinutes(2));
 
-Các tín hiệu được giữ theo chính sách thời gian của cache. TTL hữu ích khi subscriber đến muộn chỉ cần lịch sử gần đây.
+Signals are retained according to the cache's time policy. TTL helps when late subscribers only need recent history.
 
-TTL không đồng nghĩa với giới hạn số phần tử. Nếu nguồn phát một triệu sự kiện trong hai phút, cache theo thời gian vẫn có thể giữ một lượng rất lớn dữ liệu trong khoảng TTL đó.
+TTL does not equal a count limit. If a source emits one million events within two minutes, a time-bounded cache can still hold a massive volume of data inside that TTL window.
 
-TTL xác định thời điểm tín hiệu không còn hợp lệ để replay theo semantics của cache. Nó không bảo đảm heap giảm đúng thời điểm hết hạn: việc giải phóng tham chiếu và thu hồi bộ nhớ còn phụ thuộc cơ chế dọn dẹp của operator và garbage collector.
+TTL determines when signals are no longer valid for replay per cache semantics. It does not guarantee heap drops at the exact expiration instant: releasing references and reclaiming memory still depend on operator cleanup mechanics and the garbage collector.
 
-### 3.3. Kết hợp giới hạn số lượng và thời gian
+### 3.3. Combining count and time bounds
 
-Khi cần giới hạn cả độ dài lịch sử lẫn thời gian lưu, dùng overload cache có history và TTL:
+When you need to cap both history length and retention duration, use the cache overload accepting both history and TTL:
 
     Flux<Event> recentEvents =
         eventRepository.streamEvents()
             .cache(500, Duration.ofMinutes(2));
 
-Trong ví dụ, cache chỉ giữ tối đa 500 phần tử gần nhất và áp dụng TTL hai phút. Hai giới hạn bổ sung cho nhau:
+In this example, the cache holds at most the 500 most recent elements and applies a two-minute TTL. The two limits complement each other:
 
-- History cap giới hạn số phần tử được giữ.
-- TTL giới hạn thời gian phần tử cũ còn có thể được phát lại.
+- History cap limits the number of retained elements.
+- TTL limits how long old elements remain eligible for replay.
 
-Hãy kiểm tra overload có trong version reactor-core mà dự án đang dùng. Các overload và tùy chọn timer có thể khác nhau theo version.
+Check which overloads exist in your project's reactor-core version. Available overloads and timer options can vary across versions.
 
-## 4. Cache cả giá trị, empty và lỗi
+## 4. Caching values, empty completions, and errors alike
 
-Mono.cache cũng lưu kết quả terminal để những subscriber sau không phải gọi lại nguồn:
+Mono.cache also stores terminal results so subsequent subscribers avoid re-invoking the source:
 
     Mono<Product> cachedProduct =
         productClient.findById(productId)
             .cache();
 
-Mono có thể kết thúc bằng một giá trị, hoàn tất rỗng hoặc lỗi. Cache của Mono lưu tín hiệu kết thúc tương ứng; do đó lỗi cũng có thể được phát lại cho subscriber sau. Nếu lỗi là tạm thời, việc cache lỗi vô thời hạn có thể khiến các request tiếp theo tiếp tục nhận lỗi dù dịch vụ bên ngoài đã phục hồi.
+A Mono can terminate with a value, empty completion, or error. Mono's cache retains the corresponding terminal signal; consequently, errors can also be replayed to later subscribers. If an error is transient, caching errors indefinitely can keep serving errors to future requests even after the external service recovers.
 
-Hãy cân nhắc TTL hoặc chính sách cache riêng cho giá trị, empty và lỗi nếu version Reactor đang dùng hỗ trợ. Không cache lỗi tạm thời lâu như dữ liệu thành công nếu semantics nghiệp vụ không cho phép.
+Consider TTL or distinct policies for values, empty completions, and errors if supported by your Reactor version. Avoid caching transient errors as long as successful data if business semantics do not permit it.
 
-Một điểm khác là cache được gắn với instance publisher. Nếu mỗi lần gọi method đều tạo một Mono mới rồi cache trên instance đó, các lần gọi độc lập vẫn tạo cache độc lập:
+Another subtlety is that cache is tied to the publisher instance. If each method invocation creates a new Mono and caches on that instance, independent calls create separate caches:
 
     Mono<Product> find(String id) {
         return productClient.findById(id).cache();
     }
 
-Đoạn mã này không tạo một cache toàn cục theo id. Để chia sẻ kết quả giữa nhiều request, cần một nơi lưu trữ có key, giới hạn kích thước, TTL và chính sách invalidation rõ ràng. Không dùng một Map không giới hạn trong singleton service để thay thế cache chuyên dụng.
+This snippet does not create a global per-id cache. Sharing results across requests requires a keyed store with explicit size bounds, TTL, and invalidation policies. Never use an unbounded Map in a singleton service as a substitute for a proper cache.
 
-## 5. Vòng đời và cancellation của cache
+## 5. Lifecycle and cancellation of cache
 
-Cache thay đổi semantics của nguồn. Một publisher cold thông thường có thể thực hiện công việc riêng cho mỗi subscription. Sau khi thêm cache, upstream được chia sẻ và tín hiệu được lưu để phát lại.
+Cache alters source semantics. A typical cold publisher performs separate work per subscription. Once cache is added, upstream is shared and signals are retained for replay.
 
-Điều này có một số hệ quả:
+This brings several consequences:
 
-- Subscriber đầu tiên có thể kích hoạt kết nối upstream.
-- Subscriber đến sau có thể nhận dữ liệu đã phát trước đó.
-- Hủy một subscriber không đồng nghĩa cache bị xóa.
-- Cache có thể tiếp tục duy trì nguồn và lịch sử theo semantics của operator.
-- Lỗi và complete có thể được lưu để phát lại.
+- The first subscriber can trigger the upstream connection.
+- Later subscribers can receive previously emitted data.
+- Cancelling one subscriber does not clear the cache.
+- The cache may keep the source and history alive per operator semantics.
+- Errors and completions can be retained for replay.
 
-Không dùng cache như cơ chế quản lý vòng đời một kết nối streaming nếu ứng dụng cần dừng upstream khi không còn subscriber. Khi cần kết nối được chia sẻ trong lúc có subscriber và ngắt khi subscriber rời đi, xem xét publish().refCount() hoặc share() với semantics phù hợp.
+Do not use cache as a lifecycle manager for a streaming connection if the application needs upstream stopped when no subscribers remain. When you need a shared connection active while subscribers exist and disconnected when subscribers leave, consider publish().refCount() or share() with suitable semantics.
 
-share() không phát lại lịch sử cho subscriber đến sau như cache. Nó chia sẻ tín hiệu hiện tại giữa các subscriber đang kết nối. Hãy chọn theo yêu cầu:
+share() does not replay history to late subscribers as cache does. It shares live signals among currently connected subscribers. Choose according to requirements:
 
-| Nhu cầu | Operator gợi ý |
+| Requirement | Suggested operator |
 |---|---|
-| Lưu và phát lại lịch sử gần nhất | cache(history) hoặc replay(history) |
-| Chia sẻ tín hiệu hiện tại, không cần lịch sử | share() |
-| Kết nối khi đủ subscriber và ngắt khi số subscriber giảm dưới ngưỡng | publish().refCount(n) |
-| Điều khiển thủ công thời điểm kết nối | publish() hoặc replay() rồi gọi connect() |
+| Store and replay recent history | cache(history) or replay(history) |
+| Share live signals without history | share() |
+| Connect when enough subscribers arrive and disconnect below threshold | publish().refCount(n) |
+| Manually control connection timing | publish() or replay() then call connect() |
 
-## 6. replay và bộ đệm của ConnectableFlux
+## 6. replay and ConnectableFlux buffers
 
-replay tạo một ConnectableFlux có khả năng lưu các tín hiệu để subscriber đến sau nhận lại. Khác với cache, ConnectableFlux cho phép điều khiển lúc kết nối upstream bằng connect, autoConnect hoặc refCount.
+replay produces a ConnectableFlux capable of buffering signals for late subscribers. Unlike cache, ConnectableFlux lets you control when upstream connects via connect, autoConnect, or refCount.
 
-Ví dụ:
+Example:
 
     ConnectableFlux<Event> replayed =
         eventSource.events()
@@ -167,103 +167,103 @@ Ví dụ:
 
     replayed.connect();
 
-replay(100) giữ lịch sử tối đa 100 phần tử cho subscriber đến sau. Lệnh connect() bắt đầu kết nối nguồn. Ứng dụng có thể đăng ký subscriber trước hoặc sau thời điểm connect tùy semantics mong muốn.
+replay(100) keeps a history of at most 100 elements for late subscribers. Calling connect() initiates the source connection. Subscribers can register before or after connect depending on desired semantics.
 
-Có thể để publisher tự kết nối khi subscriber đầu tiên đến:
+To auto-connect once the first subscriber arrives:
 
     Flux<Event> sharedRecent =
         eventSource.events()
             .replay(100)
             .autoConnect(1);
 
-autoConnect(1) kết nối upstream khi có ít nhất một subscriber. Kết nối không tự ngắt chỉ vì subscriber cuối cùng rời đi; nếu cần quản lý số subscriber và disconnect, dùng refCount hoặc quản lý Disposable trả về từ connect.
+autoConnect(1) connects upstream when at least one subscriber arrives. The connection does not automatically disconnect when the last subscriber leaves; to manage subscriber counts and disconnection, use refCount or manage the Disposable returned by connect.
 
-### 6.1. Giới hạn replay theo số lượng
+### 6.1. Count-bounded replay
 
-replay(history) giới hạn số phần tử lịch sử được giữ. Đây là lựa chọn tốt khi chỉ cần một cửa sổ số lượng cố định, ví dụ 100 sự kiện gần nhất để subscriber mới đồng bộ trạng thái.
+replay(history) caps retained history items. This is a good choice when only a fixed-count window is needed, such as the last 100 events for a new subscriber to synchronize state.
 
-### 6.2. Replay không giới hạn
+### 6.2. Unbounded replay
 
-replay() không có giới hạn history có thể giữ toàn bộ tín hiệu để phát lại. Với nguồn vô hạn, đây là nguy cơ tăng trưởng heap tương tự cache không giới hạn.
+replay() without a history bound can retain all signals for replay. For infinite streams, this poses the same heap growth risk as unbounded cache.
 
-### 6.3. Replay theo thời gian
+### 6.3. Time-bounded replay
 
-Một số overload replay cho phép giới hạn lịch sử theo TTL. Chọn history cap kết hợp TTL nếu tải có thể tăng đột biến trong khoảng thời gian ngắn. Xác nhận API overload trong version Reactor của dự án.
+Some replay overloads allow bounding history by TTL. Combine a history cap with TTL if burst rates can spike sharply over short periods. Verify exact overloads in your project's Reactor version.
 
-## 7. cache và replay khác nhau ở điểm nào?
+## 7. How do cache and replay differ?
 
-Hai operator đều có thể lưu lịch sử và phát lại tín hiệu, nhưng mô hình điều khiển kết nối khác nhau:
+Both operators can store history and replay signals, yet their connection control models differ:
 
-| Đặc điểm | cache | replay |
+| Characteristic | cache | replay |
 |---|---|---|
-| Kiểu kết quả | Flux hoặc Mono đã cache | ConnectableFlux |
-| Bắt đầu upstream | Khi subscriber đầu tiên đăng ký | Khi gọi connect, autoConnect hoặc refCount |
-| Lưu lịch sử | Có | Có |
-| Điều khiển connection | Ít trực tiếp hơn | Có thể điều khiển rõ ràng |
-| Quản lý subscriber | Cache phục vụ các subscriber đến sau | Kết hợp connect/refCount/autoConnect |
-| Trường hợp phù hợp | Cache tín hiệu đơn giản theo instance | Multicast cần điều khiển kết nối và replay |
+| Return type | Cached Flux or Mono | ConnectableFlux |
+| Upstream start | When the first subscriber registers | When connect, autoConnect, or refCount is triggered |
+| Retains history | Yes | Yes |
+| Connection control | Less direct | Explicitly controllable |
+| Subscriber management | Cache serves late subscribers | Combined with connect/refCount/autoConnect |
+| Best suited for | Simple per-instance signal caching | Multicasting needing connection control and replay |
 
-Không chọn cache chỉ vì muốn chia sẻ publisher. Nếu chỉ cần multicast dữ liệu trực tiếp cho subscriber đang hoạt động, share có thể phù hợp hơn và không giữ lịch sử dài hạn.
+Do not pick cache just to share a publisher. If you only need to multicast live data to active subscribers, share may fit better without holding long-term history.
 
-## 8. collect tích lũy dữ liệu cho đến khi nguồn kết thúc
+## 8. collect accumulates data until the source terminates
 
-Các operator collect biến nhiều tín hiệu thành một kết quả tổng hợp. Chúng thường phải giữ dữ liệu trong bộ nhớ cho đến khi upstream complete.
+Collect operators fold multiple signals into one aggregate result. They generally must retain data in memory until upstream completes.
 
-Ví dụ collectList:
+Example with collectList:
 
     Mono<List<Order>> allOrders =
         orderRepository.findAll()
             .collectList();
 
-collectList giữ mọi Order được phát rồi chỉ phát List khi nguồn hoàn tất. Bộ nhớ tăng theo số lượng bản ghi.
+collectList holds every emitted Order and emits the List only when the source completes. Memory grows linearly with record count.
 
-Với nguồn hữu hạn và kích thước có giới hạn, collectList có thể phù hợp. Với bảng lớn hoặc stream vô hạn, nó có thể gây áp lực heap hoặc không bao giờ phát kết quả.
+For finite, bounded sources, collectList can be fine. For huge tables or infinite streams, it can cause heap pressure or never emit a result.
 
-Ví dụ nguy hiểm:
+Risky example:
 
     Mono<List<Metric>> allMetrics =
         metricSource.liveMetrics()
             .collectList();
 
-Nếu nguồn không complete, Mono này không phát danh sách. Trong lúc chờ, nó tiếp tục tích lũy phần tử.
+If the source never completes, this Mono never emits the list. While waiting, it keeps accumulating elements.
 
 ### 8.1. collectMap
 
-collectMap giữ một giá trị cho mỗi khóa:
+collectMap retains one value per key:
 
     Mono<Map<String, DeviceStatus>> statusByDevice =
         statusEvents.collectMap(DeviceStatus::deviceId);
 
-Bộ nhớ tăng theo số khóa duy nhất. Nếu khóa có cardinality lớn hoặc tăng liên tục, Map có thể lớn không giới hạn. Nếu nhiều phần tử có cùng key, giá trị sau có thể thay thế giá trị trước theo semantics của collectMap.
+Memory grows with the number of unique keys. If keys have high or continuously growing cardinality, the Map can grow without bound. When multiple elements share the same key, later values replace earlier ones per collectMap semantics.
 
 ### 8.2. collectMultimap
 
-collectMultimap giữ danh sách giá trị cho mỗi khóa:
+collectMultimap keeps a collection of values per key:
 
     Mono<Map<String, Collection<Event>>> eventsByTenant =
         events.collectMultimap(Event::tenantId);
 
-Khác collectMap, operator này giữ nhiều phần tử cho mỗi key. Tổng số phần tử vẫn được giữ trong bộ nhớ, nên chi phí tăng theo tổng số sự kiện chứ không chỉ số tenant.
+Unlike collectMap, this operator retains multiple elements per key. All elements remain in memory, so cost scales with total event count rather than just tenant count.
 
 ### 8.3. collectSortedList
 
-collectSortedList cần giữ các phần tử trước khi sắp xếp:
+collectSortedList must retain elements before sorting:
 
     Mono<List<Order>> sortedOrders =
         orders.collectSortedList(
             Comparator.comparing(Order::createdAt)
         );
 
-Chi phí bộ nhớ O(n) theo số phần tử, cùng chi phí CPU sắp xếp thường O(n log n). Không dùng cho stream không giới hạn. Nếu cần sắp xếp dữ liệu lớn, hãy để database sắp xếp theo index và đọc theo trang, hoặc dùng external sort/job có giới hạn tài nguyên.
+Memory cost is O(n) in element count, alongside typical O(n log n) sorting CPU cost. Never use it on unbounded streams. To sort large datasets, let the database sort via indexes and read in pages, or use a resource-bounded external sort/job.
 
-### 8.4. reduce không phải lúc nào cũng dùng bộ nhớ hằng số
+### 8.4. reduce does not always use constant memory
 
-reduce thường giữ một accumulator:
+reduce maintains an accumulator:
 
     Mono<Long> total =
         orderAmounts.reduce(0L, Long::sum);
 
-Accumulator là một số Long, nên bộ nhớ giữ gần như hằng số theo số phần tử. Nhưng nếu accumulator là List hoặc Map và mỗi bước thêm dữ liệu, nó vẫn tăng theo kích thước đầu vào:
+Here the accumulator is a Long, so memory stays nearly constant with element count. However, if the accumulator is a List or Map and each step appends data, it still grows with input size:
 
     Mono<List<Event>> accumulated =
         events.reduceWith(
@@ -274,20 +274,20 @@ Accumulator là một số Long, nên bộ nhớ giữ gần như hằng số th
             }
         );
 
-Đoạn mã này có bản chất tích lũy toàn bộ dữ liệu như collectList. reduceWith nhận supplier để tạo accumulator mới cho mỗi subscription; nếu dùng một object mutable được tạo sẵn làm seed cho nhiều subscription, các lần subscribe có nguy cơ dùng chung trạng thái. Đừng đánh giá chi phí chỉ dựa trên tên operator; hãy xem kích thước accumulator có tăng theo số phần tử hay không.
+This code fundamentally accumulates all data just like collectList. reduceWith accepts a supplier so each subscription gets a fresh accumulator; passing a pre-created mutable object as seed across subscriptions risks shared state across subscribes. Never judge cost by operator name alone; check whether the accumulator grows with element count.
 
-## 9. Giữ collect trong giới hạn
+## 9. Keeping collect within bounds
 
-Nếu cần tổng hợp một tập hữu hạn, hãy giới hạn nguồn trước khi collect:
+If you need to aggregate a finite subset, bound the source before collecting:
 
     Mono<List<Event>> firstThousand =
         eventSource.events()
             .take(1_000)
             .collectList();
 
-take(1_000) giới hạn tổng số phần tử đi vào collectList. Danh sách tối đa 1.000 phần tử, dù kích thước byte vẫn phụ thuộc payload từng Event.
+take(1_000) caps total elements entering collectList. The list holds at most 1,000 items, though byte size still depends on each Event's payload.
 
-Nếu cần tổng hợp theo batch, dùng buffer với kích thước hữu hạn:
+For batch aggregation, use a finitely sized buffer:
 
     Flux<BatchResult> batches =
         eventSource.events()
@@ -296,7 +296,7 @@ Nếu cần tổng hợp theo batch, dùng buffer với kích thước hữu h�
                 batchProcessor.process(batch)
             );
 
-Mỗi batch chứa tối đa 500 phần tử. concatMap xử lý từng batch theo thứ tự và chỉ chạy một inner publisher tại một thời điểm. Tuy nhiên, concatMap vẫn có thể prefetch các batch tiếp theo vào queue. Nếu muốn giới hạn prefetch xuống một batch, dùng overload có tham số prefetch:
+Each batch holds up to 500 elements. concatMap processes each batch sequentially, running only one inner publisher at a time. Nevertheless, concatMap can still prefetch upcoming batches into its queue. To limit prefetch to one batch, use the prefetch-parameterized overload:
 
     Flux<BatchResult> batches =
         eventSource.events()
@@ -306,9 +306,9 @@ Mỗi batch chứa tối đa 500 phần tử. concatMap xử lý từng batch th
                 1
             );
 
-Nếu dùng flatMap, nhiều batch có thể cùng được xử lý và tồn tại trong bộ nhớ; cần giới hạn concurrency, prefetch và tính tổng số phần tử đang chờ.
+If using flatMap, multiple batches may be processed and exist in memory simultaneously; bound concurrency and prefetch and calculate total waiting items.
 
-Với stream vô hạn, có thể dùng bufferTimeout để đóng batch khi đủ số lượng hoặc hết thời gian:
+For infinite streams, bufferTimeout can close batches on count or elapsed time:
 
     Flux<BatchResult> batches =
         eventSource.events()
@@ -319,19 +319,19 @@ Với stream vô hạn, có thể dùng bufferTimeout để đóng batch khi đ�
             .filter(batch -> !batch.isEmpty())
             .concatMap(batchProcessor::process, 1);
 
-Batch bị giới hạn theo số phần tử và thời gian, nhưng downstream vẫn phải xử lý đủ nhanh hoặc có chính sách khi quá tải. Buffer theo thời gian có thể phát các batch nhỏ khi nguồn chậm.
+Batches are bounded by count and duration, yet downstream must still keep up or enforce an overload policy. Time-based buffers may emit small batches when the source slows down.
 
-## 10. groupBy tạo nhóm và queue riêng
+## 10. groupBy creates separate groups and queues
 
-groupBy phân phối phần tử vào các GroupedFlux dựa trên khóa:
+groupBy routes elements into GroupedFlux streams by key:
 
     Flux<GroupedFlux<String, Event>> groups =
         eventSource.events()
             .groupBy(Event::tenantId);
 
-Mỗi GroupedFlux đại diện cho một khóa. Khi phần tử có key mới xuất hiện, group tương ứng được phát ra downstream. Những phần tử cùng key được chuyển vào cùng group.
+Each GroupedFlux represents one key. When a new key appears, its corresponding group is emitted downstream. Elements sharing the same key are routed into the same group.
 
-Ví dụ tổng hợp số sự kiện theo tenant:
+Example counting events per tenant:
 
     record TenantCount(String tenantId, long count) {}
 
@@ -346,66 +346,66 @@ Ví dụ tổng hợp số sự kiện theo tenant:
                 16
             );
 
-flatMap subscribe vào từng group và đếm số phần tử của group đó. Ví dụ phù hợp khi số tenant đồng thời được giới hạn và mọi group đều được tiêu thụ.
+flatMap subscribes to each group and counts its items. This works when concurrent tenant count is bounded and every group is consumed.
 
-group.count() chỉ phát kết quả khi group hoàn tất. Với một nguồn sự kiện vô hạn, các group thường vẫn mở nên count sẽ không phát cho đến khi nguồn kết thúc. Với luồng liên tục, hãy dùng cửa sổ thời gian/batch hoặc accumulator cập nhật dần nếu cần kết quả định kỳ.
+group.count() emits only when the group completes. On an infinite event source, groups typically stay open so count will not emit until the source ends. For continuous streams, use time/batch windows or incremental accumulators if periodic outputs are required.
 
-### 10.1. Bộ nhớ của groupBy
+### 10.1. Memory footprint of groupBy
 
-groupBy cần quản lý:
+groupBy must manage:
 
-- Metadata cho mỗi khóa và GroupedFlux.
-- Queue chứa phần tử đang chờ consumer của group.
-- Subscription và trạng thái terminal của từng group.
-- Các group đang được downstream xử lý.
+- Metadata for each key and GroupedFlux.
+- Queues holding elements awaiting each group's consumer.
+- Subscriptions and terminal states for each group.
+- Groups actively being processed downstream.
 
-Nếu nguồn có hàng triệu khóa khác nhau, số group có thể rất lớn. Nếu downstream xử lý chậm hoặc không subscribe vào group, phần tử có thể tích lũy trong queue và upstream có thể bị backpressure.
+If a source produces millions of distinct keys, group count can explode. If downstream consumes slowly or fails to subscribe to a group, elements accumulate in queues and upstream can face backpressure.
 
-groupBy không phải cache toàn bộ lịch sử theo cách cache làm, nhưng các queue và group đang hoạt động vẫn giữ tham chiếu đến dữ liệu. Vì vậy, số lượng khóa và tốc độ tiêu thụ nhóm là hai biến quan trọng đối với bộ nhớ.
+groupBy does not cache entire history the way cache does, yet active queues and groups still hold references to data. Consequently, key cardinality and group consumption pace are critical memory variables.
 
-### 10.2. Mỗi group cần được tiêu thụ
+### 10.2. Every group must be consumed
 
-GroupedFlux được phát ra cần được subscribe và tiêu thụ. Các group là unicast: không thiết kế để nhiều subscriber độc lập cùng đọc một group. Nếu một group không được drain, queue của nó có thể giữ phần tử và gây backpressure cho nguồn.
+Each emitted GroupedFlux must be subscribed to and consumed. Groups are unicast: they are not designed for multiple independent subscribers reading one group. If a group is left undrained, its queue can retain elements and stall upstream via backpressure.
 
-Hãy tránh tạo group rồi bỏ qua một số group mà không có chính sách rõ ràng. Nếu chỉ cần một số khóa, lọc theo key trước hoặc dùng chiến lược phân vùng khác thay vì mở hàng nghìn group rồi không tiêu thụ.
+Avoid creating groups and ignoring some without an explicit policy. If only certain keys are needed, filter by key beforehand or use another partitioning strategy instead of opening thousands of unconsumed groups.
 
-### 10.3. Concurrency của flatMap phải phù hợp với số group
+### 10.3. flatMap concurrency must match group count
 
-groupBy kết hợp với flatMap có một bẫy quan trọng. flatMap giới hạn số inner publisher được subscribe đồng thời. Nếu số group cần được tiêu thụ lớn hơn concurrency và các group chưa được subscribe tiếp tục giữ dữ liệu, nguồn có thể không tiến triển để hoàn tất.
+Combining groupBy with flatMap hides an important trap. flatMap caps how many inner publishers are subscribed concurrently. If the number of active groups needing consumption exceeds concurrency and unsubscribed groups continue receiving elements, the source may fail to make progress toward completion.
 
-Ví dụ, flatMap với concurrency 4 chỉ subscribe tối đa bốn group cùng lúc. Nếu nguồn tạo nhiều group hơn và các group còn lại cần được drain để upstream tiếp tục, pipeline có thể bị đình trệ.
+For example, flatMap with concurrency 4 subscribes to at most four groups at once. If the source emits more groups and the remaining groups must be drained for upstream to advance, the pipeline can deadlock/stall.
 
-Với groupBy, hãy bảo đảm:
+With groupBy, ensure:
 
-- Cardinality của key có giới hạn hợp lý.
-- Mọi group được tiêu thụ.
-- Concurrency đủ để xử lý các group đang hoạt động theo thiết kế.
-- Prefetch và queue được tính trong ngân sách bộ nhớ.
+- Key cardinality has a reasonable bound.
+- Every group is consumed.
+- Concurrency is sufficient to drain active groups by design.
+- Prefetch and queues fit inside the memory budget.
 
-Tăng concurrency có thể tăng số group được xử lý cùng lúc và tăng bộ nhớ. Nếu cardinality rất lớn hoặc không biết trước, groupBy có thể không phải operator phù hợp.
+Raising concurrency can process more groups simultaneously while raising memory usage. If cardinality is huge or unpredictable, groupBy may be the wrong operator.
 
-## 11. Khi nào nên tránh groupBy?
+## 11. When should groupBy be avoided?
 
-Không dùng groupBy chỉ để gom mọi bản ghi theo một trường có hàng triệu giá trị khác nhau. Một số lựa chọn khác:
+Do not use groupBy solely to group records on a field with millions of distinct values. Alternatives include:
 
-- Dùng truy vấn database có GROUP BY nếu phép tổng hợp có thể thực hiện ở database.
-- Dùng window hoặc buffer để xử lý theo batch hữu hạn.
-- Dùng partition key có cardinality giới hạn.
-- Dùng Map accumulator có giới hạn kích thước và chính sách eviction nếu chỉ cần aggregate state.
-- Đưa dữ liệu vào broker phân vùng theo key nếu cần xử lý lâu dài theo từng partition.
+- Using a database GROUP BY query if aggregation can run in the database.
+- Using window or buffer to process bounded batches.
+- Using a partition key with bounded cardinality.
+- Using a size-bounded Map accumulator with eviction if only aggregate state is needed.
+- Sending data to a key-partitioned broker when long-lived per-partition processing is needed.
 
-Ví dụ, nếu chỉ cần đếm số sự kiện theo tenant và tenant có cardinality rất lớn, có thể thực hiện aggregate ở database:
+For instance, if you only need event counts per tenant and tenant cardinality is very high, aggregate in the database:
 
     SELECT tenant_id, COUNT(*)
     FROM event_log
     WHERE created_at >= :since
     GROUP BY tenant_id;
 
-Database có thể dùng hash aggregate hoặc sort aggregate; nó cũng tiêu thụ tài nguyên, nhưng có thể tận dụng execution engine, index và giới hạn workload. So sánh chi phí thực tế thay vì mặc định rằng aggregate trong ứng dụng luôn nhẹ hơn.
+Databases can leverage hash or sort aggregation; they still consume resources, yet benefit from execution engines, indexes, and workload limits. Compare real costs rather than assuming in-application aggregation is always lighter.
 
-## 12. Tương tác giữa cache, collect và groupBy
+## 12. Interaction among cache, collect, and groupBy
 
-Rủi ro bộ nhớ tăng mạnh khi ghép nhiều operator giữ dữ liệu:
+Memory risk escalates sharply when chaining multiple data-retaining operators:
 
     Flux<List<Event>> result =
         source
@@ -415,44 +415,44 @@ Rủi ro bộ nhớ tăng mạnh khi ghép nhiều operator giữ dữ liệu:
                 group.collectList()
             );
 
-Pipeline minh họa này có nhiều lớp giữ dữ liệu:
+This illustrative pipeline stacks multiple retention layers:
 
-1. cache giữ lịch sử toàn bộ tín hiệu.
-2. groupBy tạo group và queue theo key.
-3. collectList giữ toàn bộ phần tử của từng group đến khi group hoàn tất.
+1. cache retains the entire signal history.
+2. groupBy creates per-key groups and queues.
+3. collectList retains every element of each group until the group completes.
 
-Nếu nguồn vô hạn, cache không giới hạn tiếp tục tăng. Các group có thể không hoàn tất cho đến khi upstream kết thúc, nên collectList bên trong mỗi group có thể không phát kết quả trong thời gian dài. Đây là cấu trúc đặc biệt nguy hiểm với nguồn liên tục.
+If the source is infinite, unbounded cache keeps growing. Groups may stay open until upstream ends, so collectList inside each group may never emit for a long time. This combination is especially hazardous on continuous streams.
 
-Hãy đặt câu hỏi cho từng operator:
+Ask for every operator:
 
-- Dữ liệu nào được giữ?
-- Giữ đến khi nào?
-- Có giới hạn theo số lượng, thời gian hoặc byte không?
-- Điều gì xảy ra khi subscriber hủy?
-- Operator có giữ nguồn mở hoặc giữ connection không?
-- Có thể xử lý theo batch hoặc aggregate sớm hơn không?
+- What data is being retained?
+- Until when is it retained?
+- Is there a count, time, or byte limit?
+- What happens when a subscriber cancels?
+- Does the operator hold the source or connections open?
+- Can batching or aggregation happen earlier?
 
-Không thêm cache trước groupBy chỉ để “phòng khi subscriber đến muộn” nếu không có yêu cầu replay rõ ràng. Không collect từng group nếu chỉ cần count hoặc sum; hãy dùng accumulator nhỏ.
+Never add cache before groupBy "just in case a subscriber arrives late" without a clear replay requirement. Never collect an entire group if you only need counts or sums; use a small accumulator instead.
 
-## 13. Các lựa chọn thay thế có giới hạn rõ
+## 13. Explicitly bounded alternatives
 
-| Yêu cầu | Operator/cách làm | Bộ nhớ được giữ |
+| Requirement | Operator/approach | Retained memory |
 |---|---|---|
-| Chỉ phát lại 100 phần tử gần nhất | cache(100) hoặc replay(100) | Tối đa 100 phần tử lịch sử, cộng overhead |
-| Chỉ giữ lịch sử trong hai phút | cache(Duration) hoặc replay theo TTL | Phụ thuộc tốc độ phát trong TTL |
-| Giữ số lượng và thời gian cùng lúc | cache(history, ttl) | Bị chặn bởi cả hai chiều |
-| Tổng hợp một trang hữu hạn | take(n).collectList() | Tối đa n phần tử |
-| Xử lý theo batch | buffer(n).concatMap(..., 1) | Batch đang xử lý và tối đa một batch prefetch |
-| Đếm số phần tử | count hoặc reduce với Long | Accumulator kích thước cố định |
-| Cộng tổng | reduce với số hoặc kiểu tổng hợp nhỏ | Accumulator kích thước cố định |
-| Nhóm theo khóa có cardinality nhỏ | groupBy với consumer cho mọi group | Metadata nhóm và queue đang chờ |
-| Nhóm theo cardinality rất lớn | Database aggregation hoặc partitioned processing | Phân tán theo tài nguyên được quản lý |
+| Replay only the last 100 items | cache(100) or replay(100) | At most 100 history items plus overhead |
+| Retain history for only two minutes | cache(Duration) or TTL-bounded replay | Depends on emission rate during TTL |
+| Bound both count and time | cache(history, ttl) | Bounded along both dimensions |
+| Collect a finite page | take(n).collectList() | At most n items |
+| Batch processing | buffer(n).concatMap(..., 1) | Active batch plus at most one prefetched batch |
+| Count elements | count or reduce with Long | Fixed-size accumulator |
+| Sum values | reduce with numeric or small summary type | Fixed-size accumulator |
+| Group by low-cardinality key | groupBy consuming every group | Group metadata and waiting queues |
+| Group by very high cardinality | Database aggregation or partitioned processing | Distributed across managed resources |
 
-Một operator không có giới hạn tham số không nhất thiết luôn sai. Nó có thể phù hợp với một tập dữ liệu hữu hạn đã được giới hạn bởi truy vấn hoặc nghiệp vụ. Điều quan trọng là giới hạn đó phải được chứng minh ở nguồn và được duy trì khi dữ liệu tăng.
+An operator without explicit numeric bounds is not automatically wrong. It can fit a finite dataset already bounded by query or business logic. What matters is proving that bound at the source and preserving it as data scales.
 
-## 14. Đọc và ghi dữ liệu theo luồng thay vì giữ lịch sử
+## 14. Streaming reads and writes instead of retaining history
 
-Nếu downstream chỉ cần xử lý mỗi phần tử một lần, hãy giữ pipeline dạng stream:
+When downstream only needs to process each element once, keep the pipeline streaming:
 
     Mono<Void> persistAll =
         eventRepository.streamPending()
@@ -461,9 +461,9 @@ Nếu downstream chỉ cần xử lý mỗi phần tử một lần, hãy giữ 
             )
             .then();
 
-concatMap xử lý từng event tuần tự trong subscription này. Pipeline không tạo một List chứa toàn bộ event.
+concatMap processes each event sequentially within this subscription. The pipeline never materializes a List holding all events.
 
-Nếu có thể xử lý song song, đặt concurrency có giới hạn:
+If parallel processing is allowed, set bounded concurrency:
 
     Mono<Void> persistConcurrently =
         eventRepository.streamPending()
@@ -475,15 +475,15 @@ Nếu có thể xử lý song song, đặt concurrency có giới hạn:
             )
             .then();
 
-Tối đa tám thao tác inner được subscribe đồng thời theo cấu hình flatMap. Hãy tính cả dữ liệu prefetch, request đang chờ và payload của từng event khi ước lượng bộ nhớ.
+At most eight inner operations are subscribed concurrently per flatMap configuration. Include prefetched data, waiting requests, and per-event payload size when estimating memory.
 
-Nếu việc lưu archive là side effect cần giữ thứ tự, dùng concatMap hoặc cơ chế sequence ở tầng lưu trữ. Không dùng flatMap chỉ để tăng tốc khi thứ tự là invariant nghiệp vụ.
+If archive persistence is an order-sensitive side effect, use concatMap or storage-level sequencing. Never switch to flatMap merely for speed when ordering is a business invariant.
 
-## 15. Kiểm thử semantics lưu giữ
+## 15. Testing retention semantics
 
-Test nên xác nhận phần tử được phát lại, giới hạn history, hành vi terminal và việc group được tiêu thụ đúng cách. Có thể dùng TestPublisher và StepVerifier.
+Tests should verify replayed elements, history bounds, terminal behavior, and proper group consumption. You can use TestPublisher and StepVerifier.
 
-Ví dụ cache chỉ giữ hai phần tử gần nhất:
+Example verifying cache retains only the last two elements:
 
     TestPublisher<Integer> source =
         TestPublisher.create();
@@ -501,9 +501,9 @@ Ví dụ cache chỉ giữ hai phần tử gần nhất:
         .expectNext(2, 3)
         .verifyComplete();
 
-Subscriber đầu tiên nhận đủ dữ liệu khi nguồn phát. Subscriber thứ hai chỉ nhận hai phần tử cuối được cache. Test này kiểm tra giới hạn history theo số lượng.
+The first subscriber receives all data as the source emits. The second subscriber receives only the last two cached elements. This test verifies the count-based history cap.
 
-Ví dụ collectList chỉ phát sau khi nguồn hoàn tất:
+Example verifying collectList emits only after source completion:
 
     TestPublisher<Integer> source =
         TestPublisher.create();
@@ -517,7 +517,7 @@ Ví dụ collectList chỉ phát sau khi nguồn hoàn tất:
         .expectNext(List.of(4, 5))
         .verifyComplete();
 
-Ví dụ groupBy với số khóa nhỏ và tất cả group đều được tiêu thụ:
+Example using groupBy with small key count and all groups consumed:
 
     record Event(String tenantId, int value) {}
     record GroupCount(String tenantId, long count) {}
@@ -546,67 +546,67 @@ Ví dụ groupBy với số khóa nhỏ và tất cả group đều được ti�
         .expectNext(Map.of("A", 2L, "B", 1L))
         .verifyComplete();
 
-flatMap có thể phát kết quả group theo thứ tự hoàn tất, nên test không giả định thứ tự A rồi B. Ở đây chỉ có hai group hữu hạn; collectMap tạo kết quả nhỏ để so sánh nội dung không phụ thuộc thứ tự.
+flatMap can emit group results in completion order, so the test does not assume order A then B. Here only two finite groups exist; collectMap builds a tiny result to compare contents order-independently.
 
-Test đơn vị không chứng minh heap luôn nằm dưới một số byte. Để đánh giá bộ nhớ, hãy chạy tải có kiểm soát với payload đại diện, đo heap sau warm-up, quan sát GC và kiểm tra heap dump khi có tăng trưởng bất thường.
+Unit tests do not prove heap stays below a byte budget. To evaluate memory, run controlled load with representative payloads, measure heap after warm-up, monitor GC, and inspect heap dumps if unexpected growth appears.
 
-## 16. Quan sát bộ nhớ và tìm nguồn giữ tham chiếu
+## 16. Observing memory and finding retention roots
 
-Khi heap tăng, hãy xác định object nào còn được giữ và đường tham chiếu từ GC root:
+When heap grows, identify which objects remain retained and the reference path from GC roots:
 
-- Cache hoặc replay buffer có đang giữ lịch sử dài không?
-- Có Mono<List<T>> hoặc collectList đang chờ nguồn complete không?
-- collectMap hoặc collectMultimap có cardinality tăng không?
-- groupBy có tạo quá nhiều group hoặc group không được drain không?
-- Có queue từ publishOn, flatMap, onBackpressureBuffer hoặc scheduler không?
-- Subscriber đã hủy nhưng một cache hoặc task chia sẻ vẫn giữ nguồn không?
-- Một singleton, static field hoặc closure có giữ publisher/cache lâu hơn dự kiến không?
+- Is a cache or replay buffer retaining long history?
+- Is a Mono<List<T>> or collectList waiting on a source that never completes?
+- Are collectMap or collectMultimap experiencing growing key cardinality?
+- Is groupBy creating too many groups or leaving groups undrained?
+- Are queues from publishOn, flatMap, onBackpressureBuffer, or schedulers filling up?
+- Did a subscriber cancel while a shared cache or task still holds the source alive?
+- Is a singleton, static field, or closure holding a publisher/cache longer than intended?
 
-Các công cụ như Java Flight Recorder, heap dump, Eclipse MAT hoặc profiler có thể chỉ ra object chiếm heap và đường giữ tham chiếu. Metric về số group, queue depth, số subscriber và tốc độ phát/tiêu thụ giúp phát hiện xu hướng trước khi heap cạn.
+Tools like Java Flight Recorder, heap dumps, Eclipse MAT, or profilers reveal heap-dominating objects and retention paths. Metrics for group count, queue depth, subscriber count, and emission/consumption rates help spot trends before heap exhaustion.
 
-Không suy luận rò rỉ bộ nhớ chỉ từ một lần heap tăng. JVM có thể giữ heap đã cấp phát sau GC để tái sử dụng. Hãy quan sát retained heap sau các chu kỳ GC và xem object có còn được tham chiếu bởi GC root hay không.
+Do not infer a memory leak from a single heap increase. The JVM may keep allocated heap after GC for reuse. Observe retained heap across GC cycles and check whether objects stay reachable from GC roots.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-**Dùng cache() không giới hạn cho stream vô hạn.** Lịch sử tăng theo tổng số tín hiệu. Chọn history cap, TTL hoặc không cache nếu không cần replay.
+**Using unbounded cache() on an infinite stream.** History grows with total emitted signals. Choose a history cap, TTL, or skip caching if replay is unnecessary.
 
-**Cho rằng TTL tự giới hạn số phần tử.** Tốc độ phát cao có thể tạo rất nhiều phần tử trong TTL. Kết hợp history cap khi cần.
+**Assuming TTL automatically bounds element count.** High emission rates can produce massive element counts within a TTL. Combine with a history cap when needed.
 
-**Dùng cache để chia sẻ mọi request.** Cache gắn với publisher instance; cần key, invalidation và TTL rõ nếu muốn cache kết quả theo nghiệp vụ.
+**Using cache to share across all requests.** Cache belongs to a publisher instance; use explicit keys, invalidation, and TTL for business-level result caching.
 
-**Quên cache cả lỗi.** Subscriber sau có thể nhận lại lỗi cũ. Chọn TTL hoặc chính sách khác nếu lỗi có thể tạm thời.
+**Forgetting that errors are cached too.** Later subscribers can keep receiving stale errors. Choose TTL or a different policy when errors may be transient.
 
-**Collect toàn bộ một nguồn không giới hạn.** collectList, collectMultimap và collectSortedList giữ dữ liệu đến terminal. Giới hạn nguồn hoặc xử lý theo batch.
+**Collecting an entire unbounded source.** collectList, collectMultimap, and collectSortedList retain data until termination. Bound the source or process in batches.
 
-**Cho rằng reduce luôn dùng O(1) bộ nhớ.** Kích thước phụ thuộc accumulator. Một accumulator List vẫn tăng theo số phần tử.
+**Assuming reduce always uses O(1) memory.** Memory depends on the accumulator. A List accumulator still grows with element count.
 
-**Dùng groupBy với cardinality không giới hạn.** Số group và queue có thể tăng mạnh. Cân nhắc aggregate tại database hoặc phân vùng khác.
+**Using groupBy with unbounded cardinality.** Group counts and queues can grow sharply. Consider database aggregation or alternative partitioning.
 
-**Không drain mọi GroupedFlux.** Group chưa được tiêu thụ có thể giữ queue và gây đình trệ upstream.
+**Failing to drain every GroupedFlux.** Unconsumed groups can retain queues and stall upstream.
 
-**Đặt flatMap concurrency thấp hơn số group cần drain.** Các group chưa được subscribe có thể làm pipeline không tiến triển. Chọn concurrency dựa trên cardinality và ngân sách bộ nhớ.
+**Setting flatMap concurrency lower than groups needing draining.** Unsubscribed groups can stall the pipeline. Size concurrency based on cardinality and memory budget.
 
-**Ghép cache, groupBy và collectList mà không tính tổng chi phí.** Mỗi operator giữ một lớp dữ liệu khác nhau; tổng retained heap có thể lớn hơn nhiều so với dự kiến.
+**Stacking cache, groupBy, and collectList without totaling cost.** Each operator retains another layer of data; total retained heap can far exceed expectations.
 
-**Nhầm backpressure với giới hạn heap.** Backpressure điều tiết demand; operator tích lũy vẫn có thể giữ dữ liệu theo chính sách riêng.
+**Confusing backpressure with a heap limit.** Backpressure throttles demand; accumulating operators can still retain data per their own policies.
 
-## 18. Checklist trước khi dùng operator giữ dữ liệu
+## 18. Checklist before using data-retaining operators
 
-Trước khi thêm cache, replay, collect hoặc groupBy, hãy trả lời:
+Before adding cache, replay, collect, or groupBy, answer:
 
-1. Subscriber đến sau có thực sự cần nhận lại lịch sử không?
-2. Cache/replay giữ tối đa bao nhiêu phần tử và trong bao lâu?
-3. Kích thước trung bình và lớn nhất của một phần tử là bao nhiêu?
-4. Cache có lưu cả lỗi hoặc empty signal không?
-5. Ai sở hữu publisher và cache tồn tại trong bao lâu?
-6. Nguồn có thể vô hạn hoặc phát với tốc độ đột biến không?
-7. collect có nhận nguồn hữu hạn với giới hạn đã biết không?
-8. Accumulator của reduce có tăng theo số phần tử không?
-9. groupBy có cardinality khóa tối đa bao nhiêu?
-10. Mọi group có được subscribe và drain không?
-11. flatMap concurrency và prefetch có phù hợp số group không?
-12. Có thể xử lý theo batch, window hoặc aggregate tại database không?
-13. Cancellation có giải phóng subscription và tài nguyên đúng cách không?
-14. Test đã xác nhận history cap, terminal signal, group consumption và hành vi khi tải lớn chưa?
+1. Do late subscribers genuinely need to receive past history?
+2. At most how many elements and for how long will cache/replay retain data?
+3. What are the average and maximum sizes of one element?
+4. Will cache also retain errors or empty signals?
+5. Who owns the publisher and how long does the cache live?
+6. Could the source be infinite or burst at sharp rates?
+7. Does collect receive a finite source with a known bound?
+8. Does reduce's accumulator grow with element count?
+9. What is groupBy's maximum key cardinality?
+10. Is every group subscribed to and drained?
+11. Do flatMap concurrency and prefetch match group count?
+12. Can processing use batches, windows, or database aggregation instead?
+13. Does cancellation properly release subscriptions and resources?
+14. Have tests verified history caps, terminal signals, group consumption, and high-load behavior?
 
-cache, replay, collect và groupBy đều có thể giữ tham chiếu đến dữ liệu sau khi phần tử đã đi qua một operator. Cache và replay giữ lịch sử cho subscriber đến sau; collect giữ accumulator đến khi nguồn kết thúc; groupBy giữ group cùng các phần tử đang chờ được tiêu thụ. Muốn pipeline Reactor có bộ nhớ ổn định, hãy xác định rõ thời gian sống và cardinality của dữ liệu, đặt giới hạn hữu hạn, tiêu thụ mọi group và tránh gom toàn bộ nguồn vô hạn vào một cấu trúc trong heap.
+cache, replay, collect, and groupBy can all retain references to data after elements pass through an operator. Cache and replay hold history for later subscribers; collect retains accumulators until source completion; groupBy holds groups plus waiting elements awaiting consumption. To keep memory stable in Reactor pipelines, explicitly define data lifetimes and cardinality, enforce finite bounds, consume every group, and avoid gathering unbounded sources into a single heap structure.

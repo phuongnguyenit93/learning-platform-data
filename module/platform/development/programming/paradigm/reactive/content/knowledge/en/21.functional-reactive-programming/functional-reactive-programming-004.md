@@ -1,40 +1,40 @@
-# Đồ thị phụ thuộc và lan truyền thay đổi
+# Dependency Graphs and Change Propagation
 
-Trong lập trình phản ứng hàm (Functional Reactive Programming – FRP), một giá trị có thể được định nghĩa từ các giá trị khác và tự cập nhật khi đầu vào thay đổi. Thay vì gọi từng hàm theo một chuỗi lệnh để tính lại giao diện hoặc trạng thái nghiệp vụ, ta mô tả quan hệ phụ thuộc giữa các giá trị. Hệ thống theo dõi các quan hệ đó, xác định phần nào bị ảnh hưởng khi đầu vào thay đổi và lan truyền kết quả mới tới những nơi đang quan sát.
+In Functional Reactive Programming (FRP), a value can be defined in terms of other values and automatically update when its inputs change. Instead of calling functions one by one in an imperative command sequence to recompute UI or business state, we describe dependency relationships among values. The system tracks those relationships, identifies which parts are affected when an input changes, and propagates the new results to observers.
 
-Đồ thị phụ thuộc là cấu trúc giúp mô tả và thực thi quan hệ này. Các nút biểu diễn nguồn dữ liệu hoặc giá trị được suy ra; cạnh có hướng biểu diễn một giá trị cần giá trị khác để tính toán. Khi một nút nguồn thay đổi, hệ thống đánh dấu hoặc tính lại các nút phụ thuộc theo một thứ tự hợp lệ. Cách tổ chức này giúp tránh tính lại toàn bộ trạng thái khi chỉ một đầu vào thay đổi, đồng thời làm rõ nơi cần xử lý tính nhất quán, vòng lặp phụ thuộc và vòng đời đăng ký.
+A dependency graph is the structure used to describe and execute these relationships. Nodes represent data sources or derived values; directed edges indicate that one value requires another value to be computed. When a source node changes, the system marks or recomputes dependent nodes in a valid order. This organization avoids recomputing the entire state when only one input changes, while clarifying where consistency, dependency cycles, and subscription lifecycles must be handled.
 
-Chủ đề này thuộc chương **Phản ứng hàm** của REACTIVE_PROGRAMMING. Module học các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; đồng thời thực hành Mono, Flux, kết hợp operator, scheduler, xử lý lỗi và kiểm thử pipeline trong Java. Đồ thị phụ thuộc bổ sung một góc nhìn quan trọng: cách các giá trị dẫn xuất được tính lại và cách thay đổi lan truyền trong một hệ thống reactive.
+This topic belongs to the **Functional Reactive** chapter of `REACTIVE_PROGRAMMING`. The module covers asynchronous event streams, the Publisher–Subscriber contract, and backpressure in Reactive Streams, alongside practicing Mono, Flux, operator composition, schedulers, error handling, and pipeline testing in Java. Dependency graphs add an important perspective: how derived values are recomputed and how changes propagate in a reactive system.
 
-## Đồ thị phụ thuộc biểu diễn điều gì?
+## What Does a Dependency Graph Represent?
 
-Một đồ thị phụ thuộc gồm các thành phần sau:
+A dependency graph consists of the following components:
 
-- **Nút nguồn (source node):** giá trị được đưa từ bên ngoài vào, chẳng hạn giá sản phẩm, số lượng, tỷ lệ thuế hoặc trạng thái người dùng.
-- **Nút dẫn xuất (derived node):** giá trị được tính từ một hoặc nhiều nút khác bằng một hàm, chẳng hạn thành tiền, thuế hoặc tổng hóa đơn.
-- **Cạnh phụ thuộc (dependency edge):** quan hệ có hướng từ giá trị đầu vào tới giá trị cần nó.
-- **Observer/consumer:** thành phần đăng ký để nhận giá trị mới khi nút mà nó quan tâm thay đổi.
+- **Source node:** a value supplied from outside, such as product price, quantity, tax rate, or user state.
+- **Derived node:** a value computed from one or more other nodes using a function, such as subtotal, tax, or invoice total.
+- **Dependency edge:** a directed relationship from an input value to the value that needs it.
+- **Observer/consumer:** a component that subscribes to receive new values when a node it cares about changes.
 
-Ví dụ, một hóa đơn có giá đơn vị, số lượng và tỷ lệ thuế:
+For example, an invoice has unit price, quantity, and tax rate:
 
 ```mermaid
 flowchart TD
-    P[Đơn giá] --> S[Thành tiền trước thuế]
-    Q[Số lượng] --> S
-    S --> T[Tiền thuế]
-    R[Tỷ lệ thuế] --> T
-    S --> G[Tổng thanh toán]
+    P[Unit price] --> S[Subtotal before tax]
+    Q[Quantity] --> S
+    S --> T[Tax amount]
+    R[Tax rate] --> T
+    S --> G[Total payment]
     T --> G
-    G --> O[Hiển thị hóa đơn]
+    G --> O[Invoice display]
 ```
 
-Trong đồ thị này, `thành tiền trước thuế` phụ thuộc vào đơn giá và số lượng. `tiền thuế` phụ thuộc vào thành tiền và tỷ lệ thuế. `tổng thanh toán` phụ thuộc vào thành tiền và tiền thuế. Khi đơn giá thay đổi, hệ thống có thể xác định các nút bị ảnh hưởng bằng cách đi theo cạnh từ `đơn giá`: thành tiền, tiền thuế, tổng thanh toán và phần hiển thị hóa đơn.
+In this graph, `Subtotal before tax` depends on unit price and quantity. `Tax amount` depends on subtotal and tax rate. `Total payment` depends on subtotal and tax amount. When unit price changes, the system can identify affected nodes by following edges from `Unit price`: subtotal, tax amount, total payment, and invoice display.
 
-Đồ thị cho biết quan hệ dữ liệu, không nhất thiết mô tả thread hoặc thời điểm thực thi. Một hệ thống có thể tính các nút đồng bộ, bất đồng bộ, theo kiểu push, pull hoặc kết hợp.
+The graph describes data relationships, not necessarily threads or execution timing. A system may compute nodes synchronously, asynchronously, push-based, pull-based, or via a hybrid approach.
 
-## Giá trị dẫn xuất nên được mô tả bằng hàm
+## Derived Values Should Be Described by Functions
 
-FRP khuyến khích biểu diễn giá trị dẫn xuất bằng hàm từ các đầu vào hiện tại. Ví dụ:
+FRP encourages expressing derived values as functions of current inputs. Example:
 
 ```java
 import java.math.BigDecimal;
@@ -62,103 +62,103 @@ final class InvoiceCalculator {
 }
 ```
 
-`calculate` là hàm thuần: cùng một `InvoiceInputs` sẽ cho cùng một `InvoiceView`, và hàm không sửa đầu vào hoặc tạo side effect bên ngoài. Tính thuần giúp hệ thống có thể tính lại nút dẫn xuất bất cứ khi nào đầu vào thay đổi mà không phải lo một lần tính trước đã âm thầm thay đổi trạng thái khác.
+`calculate` is a pure function: the same `InvoiceInputs` yields the same `InvoiceView`, and the function neither mutates its input nor produces external side effects. Purity allows the system to recompute a derived node whenever inputs change without worrying that an earlier calculation silently altered other state.
 
-Nếu một hàm dẫn xuất vừa tính giá trị vừa gửi email, ghi database hoặc sửa một biến toàn cục, việc tính lại có thể lặp side effect. Vì vậy, nên tách hai việc: tính giá trị dẫn xuất bằng hàm thuần, sau đó thực hiện side effect tại một ranh giới được quản lý rõ ràng.
+If a derivation function both computes a value and sends an email, writes to a database, or mutates a global variable, recomputation may repeat side effects. Therefore, separate the two: compute derived values with pure functions, then perform side effects at a clearly managed boundary.
 
-## Lan truyền thay đổi từ nút nguồn
+## Propagating Changes from a Source Node
 
-Khi `unitPrice` thay đổi, một hệ thống theo dõi đồ thị có thể thực hiện các bước khái quát sau:
+When `unitPrice` changes, a graph-tracking system can perform the following general steps:
 
-1. Cập nhật giá trị mới tại nút nguồn.
-2. Tìm các nút dẫn xuất có đường phụ thuộc từ nút nguồn đó.
-3. Đánh dấu các nút bị ảnh hưởng là cần tính lại, hoặc đưa chúng vào hàng đợi tính toán.
-4. Tính các nút theo thứ tự bảo đảm đầu vào của mỗi nút đã có giá trị mới.
-5. Công bố snapshot hoặc giá trị mới cho observer sau khi trạng thái liên quan đã ổn định theo chính sách của hệ thống.
+1. Update the new value at the source node.
+2. Find derived nodes reachable via dependency paths from that source node.
+3. Mark affected nodes as needing recomputation, or place them in a computation queue.
+4. Compute nodes in an order guaranteeing that each node's inputs already have their new values.
+5. Publish the new snapshot or values to observers once related state has stabilized according to system policy.
 
-Với đồ thị không có chu trình, thứ tự topo (topological order) là một thứ tự hợp lệ để tính các nút dẫn xuất: một nút chỉ được tính sau các nút mà nó phụ thuộc. Hệ thống không nhất thiết phải tính mọi nút trong đồ thị; nó có thể chỉ tính lại tập nút nằm trong vùng bị ảnh hưởng.
+For an acyclic graph, topological order is a valid evaluation order for derived nodes: a node is computed only after the nodes it depends on. The system does not necessarily have to recompute every node in the graph; it can recompute only the subset of nodes in the affected region.
 
 ```text
-Thay đổi đơn giá
+Unit price change
       |
       v
-Đánh dấu thành tiền cần tính lại
+Mark subtotal for recomputation
       |
       v
-Tính thành tiền mới
+Compute new subtotal
       |
-      +------> Tính tiền thuế mới
+      +------> Compute new tax amount
       |                  |
-      +------------------+----> Tính tổng thanh toán mới
+      +------------------+----> Compute new total payment
                                       |
                                       v
-                               Cập nhật phần hiển thị
+                               Update display
 ```
 
-Nếu nhiều nút cùng phụ thuộc vào một đầu vào, chúng tạo thành các nhánh. Các nhánh độc lập có thể được tính song song nếu hệ thống bảo đảm việc đọc đầu vào nhất quán và việc công bố kết quả không tạo trạng thái trung gian sai lệch.
+If multiple nodes depend on the same input, they form branches. Independent branches can be computed in parallel if the system ensures consistent input reads and prevents publishing misleading intermediate states.
 
-## Push, pull và mô hình kết hợp
+## Push, Pull, and Hybrid Models
 
-Đồ thị phụ thuộc có thể được thực thi theo nhiều chiến lược. Mỗi chiến lược cân bằng khác nhau giữa độ trễ, lượng tính toán và chi phí lưu trạng thái.
+A dependency graph can be executed using several strategies. Each strategy balances latency, computation volume, and state-tracking overhead differently.
 
-| Chiến lược | Cách hoạt động | Ưu điểm | Điểm cần cân nhắc |
+| Strategy | How It Works | Advantages | Considerations |
 |---|---|---|---|
-| Push (đẩy) | Khi nguồn thay đổi, thông báo lan xuống các nút phụ thuộc và kích hoạt tính toán | Giá trị dẫn xuất được cập nhật sớm; observer nhận thay đổi nhanh | Có thể tính những nhánh hiện không ai quan sát; nhiều thay đổi liên tiếp có thể gây nhiều lần tính |
-| Pull (kéo) | Khi consumer cần giá trị, hệ thống kiểm tra và tính lại các nút đã bị đánh dấu cũ | Tránh tính nhánh không được sử dụng | Consumer có thể phải chờ tính toán tại thời điểm đọc |
-| Push-pull | Thay đổi đẩy trạng thái invalidation xuống; giá trị chỉ được tính khi cần hoặc khi đến pha ổn định | Kết hợp tránh tính thừa với khả năng cập nhật có kiểm soát | Cần quản lý trạng thái dirty, cache và thứ tự tính toán |
+| Push | When a source changes, notifications propagate down to dependent nodes and trigger computation | Derived values update early; observers receive changes quickly | May compute branches with no active observers; rapid consecutive changes can trigger redundant computations |
+| Pull | When a consumer needs a value, the system checks and recomputes nodes marked stale | Avoids computing unused branches | Consumer may have to wait for computation at read time |
+| Push-pull | Changes push invalidation state downward; values are computed only on demand or at a stabilization phase | Combines avoiding redundant work with controlled updates | Requires managing dirty state, caching, and computation order |
 
-### Push: cập nhật ngay khi nguồn đổi
+### Push: update immediately when the source changes
 
-Trong mô hình push, thay đổi ở nút nguồn được truyền tới các nút dẫn xuất. Mỗi nút nhận thông báo có thể tính lại và tiếp tục thông báo cho các nút phía sau. Mô hình này phù hợp khi observer cần nhận giá trị mới nhanh và số nhánh phụ thuộc được kiểm soát.
+In the push model, changes at a source node are forwarded to derived nodes. Each notified node can recompute and notify downstream nodes. This model fits when observers need new values quickly and the number of dependent branches is bounded.
 
-Nếu nguồn phát một chuỗi thay đổi dày đặc, push eager có thể tính lại cùng một nút nhiều lần. Ví dụ, người dùng kéo thanh số lượng qua các giá trị 2, 3, 4, 5; nếu mỗi thay đổi đều kích hoạt tính toán và render, hệ thống có thể làm nhiều công việc mà cuối cùng chỉ giá trị 5 còn quan trọng.
+If a source emits a dense burst of changes, eager push can recompute the same node many times. For example, a user drags a quantity slider through values 2, 3, 4, 5; if every change triggers computation and rendering, the system may do extensive work when ultimately only value 5 matters.
 
-### Pull: chỉ tính khi có nhu cầu đọc
+### Pull: compute only on read demand
 
-Trong mô hình pull, khi nguồn thay đổi, hệ thống đánh dấu các nút dẫn xuất liên quan là stale/dirty. Khi observer yêu cầu giá trị, hệ thống mới tính lại các nút cần thiết. Nếu một nhánh không có consumer, nó có thể không bao giờ được tính.
+In the pull model, when a source changes, the system marks affected derived nodes as stale/dirty. Only when an observer requests a value does the system recompute the necessary nodes. If a branch has no consumer, it may never be computed.
 
-Pull phù hợp với các giá trị được truy vấn không thường xuyên hoặc đồ thị có nhiều nhánh ít được sử dụng. Đổi lại, lần đọc đầu tiên sau khi invalidation có thể phải trả chi phí tính toán.
+Pull suits values queried infrequently or graphs with many rarely used branches. In return, the first read after invalidation may incur the computation cost.
 
-### Push-pull: đánh dấu trước, tính khi ổn định
+### Push-pull: mark first, compute upon stabilization
 
-Một chiến lược kết hợp có thể đẩy tín hiệu invalidation ngay khi nguồn thay đổi, nhưng trì hoãn việc tính giá trị cho tới khi có demand hoặc tới cuối một transaction/batch. Nhờ đó, nhiều thay đổi liên quan có thể được gom lại thành một lần tính.
+A hybrid strategy pushes invalidation signals immediately when a source changes, but defers computing values until demand arises or until the end of a transaction/batch. As a result, multiple related changes can be coalesced into a single computation.
 
-Điểm quan trọng là invalidation và recomputation là hai việc khác nhau. Một nút có thể được đánh dấu dirty nhiều lần trong một batch nhưng chỉ cần tính lại một lần sau khi các đầu vào đã cập nhật xong.
+The key distinction is that invalidation and recomputation are separate concerns. A node may be marked dirty multiple times within a batch yet only need to be recomputed once after all inputs finish updating.
 
-## Tránh glitch khi nhiều đầu vào thay đổi
+## Avoiding Glitches When Multiple Inputs Change
 
-Glitch là giá trị trung gian không nhất quán xuất hiện khi các nhánh phụ thuộc được cập nhật ở những thời điểm khác nhau. Xét đồ thị:
+A glitch is an inconsistent intermediate value that appears when dependent branches update at different times. Consider the graph:
 
 ```mermaid
 flowchart TD
-    A[Đầu vào A] --> C[Nút C = A + B]
-    B[Đầu vào B] --> C
-    C --> D[Nút D = C * 2]
+    A[Input A] --> C[Node C = A + B]
+    B[Input B] --> C
+    C --> D[Node D = C * 2]
 ```
 
-Giả sử một thao tác nghiệp vụ cập nhật đồng thời cả A và B. Nếu hệ thống công bố A mới trước, nút C có thể được tính với A mới và B cũ. Sau đó B mới đến và C lại được tính lần nữa. Consumer quan sát D có thể nhận một giá trị trung gian không tương ứng với snapshot nghiệp vụ nào mà ứng dụng muốn công bố.
+Suppose a business operation updates both A and B simultaneously. If the system publishes the new A first, node C may be computed using the new A and the old B. Then the new B arrives and C is computed again. A consumer observing D might receive an intermediate value that corresponds to no intended business snapshot.
 
-Để tránh glitch, hệ thống có thể dùng một hoặc nhiều kỹ thuật:
+To avoid glitches, a system can use one or more techniques:
 
-- **Transaction/batch:** gom các cập nhật liên quan, áp dụng tất cả đầu vào rồi mới tính và công bố giá trị dẫn xuất.
-- **Pha ổn định:** đánh dấu các nút dirty trước, sau đó tính theo thứ tự topo sau khi tất cả thay đổi của lượt hiện tại đã được ghi nhận.
-- **Version/snapshot:** gắn phiên bản cho dữ liệu đầu vào và chỉ công bố kết quả khi các phụ thuộc được tính từ cùng một snapshot hợp lệ.
-- **Coalesce:** gộp nhiều invalidation liên tiếp để mỗi nút chỉ tính lại một lần trong một lượt xử lý.
+- **Transaction/batch:** group related updates, apply all inputs, and then compute and publish derived values.
+- **Stabilization phase:** mark dirty nodes first, then compute in topological order after all changes in the current turn have been recorded.
+- **Version/snapshot:** attach a version to input data and publish results only when dependencies are computed from the same valid snapshot.
+- **Coalesce:** merge consecutive invalidations so each node recomputes only once per processing turn.
 
-Chỉ tính theo thứ tự topo là chưa đủ nếu các đầu vào thay đổi trong những lượt riêng và kết quả trung gian vẫn được công bố. Cần một ranh giới transaction hoặc quy tắc ổn định xác định khi nào snapshot mới được xem là hoàn chỉnh.
+Evaluating in topological order alone is not enough if inputs change across separate turns and intermediate results are still published. A transaction boundary or stabilization rule is needed to determine when a new snapshot is considered complete.
 
-### Phân biệt glitch với kết quả cập nhật từng phần có chủ đích
+### Distinguishing a glitch from intentional partial updates
 
-Không phải mọi giá trị trung gian đều là lỗi. Một dashboard có thể chủ ý hiển thị mỗi thay đổi ngay khi nó đến. Khi đó, việc `price` cập nhật trước `quantity` là một trạng thái quan sát hợp lệ của hai stream độc lập. Glitch chỉ xuất hiện khi ứng dụng coi nhiều thay đổi là một cập nhật logic nguyên tử nhưng hệ thống lại công bố kết hợp cũ/mới như thể đó là một snapshot hoàn chỉnh.
+Not every intermediate value is a bug. A dashboard might intentionally display each change as soon as it arrives. In that case, `price` updating before `quantity` is a valid observed state of two independent streams. A glitch only occurs when the application treats multiple changes as one atomic logical update, yet the system publishes an old/new mix as though it were a complete snapshot.
 
-Hãy xác định semantics của đầu vào: mỗi trường thay đổi độc lập hay một nhóm trường được cập nhật như một transaction. Nếu cần tính nguyên tử, hãy truyền một object state mới chứa toàn bộ trường liên quan hoặc dùng cơ chế transaction/batch ở nguồn.
+Define input semantics clearly: do fields change independently, or is a group of fields updated as a transaction? If atomic calculation is required, emit a new state object containing all related fields or use a transaction/batch mechanism at the source.
 
-## Đồ thị phụ thuộc động
+## Dynamic Dependency Graphs
 
-Trong một số ứng dụng, tập phụ thuộc thay đổi theo dữ liệu. Ví dụ, giá trị thuế có thể phụ thuộc vào loại khách hàng: khách hàng trong nước dùng thuế suất A, khách hàng quốc tế dùng thuế suất B. Khi nhánh điều kiện đổi, đồ thị phụ thuộc hiệu lực cũng đổi.
+In some applications, the set of dependencies changes based on data. For example, a tax value may depend on customer type: domestic customers use tax rate A, while international customers use tax rate B. When the conditional branch changes, the effective dependency graph changes as well.
 
 ```text
-customerType ──> chọn nhánh thuế
+customerType ──> select tax branch
                     |
           ┌─────────┴─────────┐
           v                   v
@@ -168,51 +168,51 @@ customerType ──> chọn nhánh thuế
                 taxAmount
 ```
 
-Một hệ thống hỗ trợ dependency tracking động cần cập nhật cạnh khi nhánh thực thi thay đổi: bỏ đăng ký khỏi dependency cũ và đăng ký với dependency mới. Nếu vẫn giữ cạnh cũ, thay đổi ở nhánh không còn được dùng có thể kích hoạt tính toán thừa; nếu quên thêm cạnh mới, kết quả sẽ không cập nhật khi dependency mới thay đổi.
+A system supporting dynamic dependency tracking must update edges when the execution branch changes: unsubscribe from old dependencies and subscribe to new dependencies. If old edges remain, changes in an unused branch can trigger unnecessary recomputations; if new edges are omitted, the result will not update when the new dependency changes.
 
-Với đồ thị động, cần chú ý:
+With dynamic graphs, pay attention to:
 
-- Xóa dependency cũ khi nhánh không còn đọc nó.
-- Đăng ký dependency mới khi nhánh bắt đầu sử dụng nó.
-- Tránh rò rỉ listener/subscription của nhánh đã bị bỏ.
-- Xử lý thay đổi dependency trong cùng transaction để tránh công bố snapshot nửa cũ nửa mới.
-- Phát hiện chu trình mới có thể xuất hiện sau khi tái cấu trúc cạnh.
+- Removing old dependencies when a branch no longer reads them.
+- Registering new dependencies when a branch starts using them.
+- Avoiding listener/subscription leaks from discarded branches.
+- Handling dependency changes within the same transaction to avoid publishing half-old, half-new snapshots.
+- Detecting new cycles that may appear after edges are restructured.
 
-## Chu trình phụ thuộc và feedback loop
+## Dependency Cycles and Feedback Loops
 
-Đồ thị phụ thuộc dùng cho tính toán dẫn xuất thường được kỳ vọng là DAG (directed acyclic graph – đồ thị có hướng không chu trình). Khi A phụ thuộc B và B lại phụ thuộc A, không tồn tại thứ tự topo để tính mỗi nút một lần.
+Dependency graphs used for derived computations are normally expected to be DAGs (directed acyclic graphs). When A depends on B and B depends on A, no topological order exists to compute each node once.
 
 ```mermaid
 flowchart LR
-    A[Nút A] --> B[Nút B]
+    A[Node A] --> B[Node B]
     B --> A
 ```
 
-Chu trình có thể làm hệ thống tính lặp vô hạn, liên tục phát thay đổi hoặc không xác định được giá trị ban đầu. Nếu bài toán thực sự cần feedback, phải mô hình hóa nó rõ ràng bằng một quy tắc thời gian hoặc thuật toán hội tụ, chẳng hạn dùng giá trị ở bước trước, delay một tick, giới hạn số vòng lặp hoặc giải điểm bất động (fixed point) với điều kiện hội tụ.
+Cycles can cause infinite recomputation, continuous change emission, or undefined initial values. If a problem genuinely requires feedback, it must be modeled explicitly with a time rule or convergence algorithm, such as using the previous step's value, delaying by one tick, bounding iteration count, or solving for a fixed point with a convergence criterion.
 
-Không nên vô tình tạo chu trình bằng cách để một observer nhận giá trị dẫn xuất rồi ghi ngược vào chính nguồn mà nó phụ thuộc. Nếu cần chuẩn hóa đầu vào, hãy đặt quy tắc chuẩn hóa tại biên nhập dữ liệu hoặc tách state đầu vào và state dẫn xuất.
+Avoid accidentally creating cycles by having an observer receive a derived value and write back to the very source it depends on. If input normalization is needed, place normalization rules at the data ingestion boundary or separate input state from derived state.
 
-## Tính toán gia tăng và cache giá trị dẫn xuất
+## Incremental Computation and Caching Derived Values
 
-Khi một nút nguồn thay đổi, tính lại toàn bộ đồ thị có thể lãng phí. Incremental computation chỉ tính các nút nằm trong vùng phụ thuộc bị ảnh hưởng. Một nút dẫn xuất có thể giữ giá trị đã tính và trạng thái phiên bản của các dependency để biết cache còn hợp lệ hay không.
+When a source node changes, recomputing the entire graph can be wasteful. Incremental computation only recomputes nodes within the affected dependency region. A derived node can retain its computed value and dependency version state to check whether its cache is still valid.
 
-Ví dụ, nếu `shippingAddress` thay đổi nhưng tổng tiền chỉ phụ thuộc vào giá, số lượng và thuế suất, hệ thống không cần tính lại tổng tiền. Nó chỉ cần cập nhật nhánh giao hàng và những giá trị thực sự phụ thuộc vào địa chỉ.
+For example, if `shippingAddress` changes but the invoice total depends only on price, quantity, and tax rate, the system does not need to recompute the invoice total. It only needs to update the shipping branch and values that actually depend on the address.
 
-Các kỹ thuật thường gặp:
+Common techniques include:
 
-1. **Dirty marking:** đánh dấu các nút dẫn xuất bị ảnh hưởng là stale.
-2. **Memoization:** lưu kết quả của hàm thuần theo đầu vào hoặc phiên bản dependency.
-3. **Equality check:** nếu giá trị mới bằng giá trị cũ theo quy tắc so sánh, có thể ngăn lan truyền tiếp.
-4. **Coalescing:** gom nhiều thay đổi trước khi tính lại.
-5. **Subgraph recomputation:** chỉ duyệt vùng phụ thuộc từ những nguồn đã thay đổi tới observer cần cập nhật.
+1. **Dirty marking:** mark affected derived nodes as stale.
+2. **Memoization:** cache pure function results by input values or dependency versions.
+3. **Equality check:** if the new value equals the old value under comparison rules, further propagation can be halted.
+4. **Coalescing:** group multiple changes before recomputing.
+5. **Subgraph recomputation:** traverse only the dependent subgraph from changed sources to observers needing updates.
 
-Equality suppression cần dùng đúng ngữ nghĩa. Nếu hai object khác nhau về identity nhưng bằng nhau về giá trị, so sánh identity có thể làm phát thay đổi không cần thiết. Ngược lại, nếu comparator bỏ qua một field có ý nghĩa, hệ thống có thể không thông báo một thay đổi thực sự cần thiết.
+Equality suppression must use the right semantics. If two objects differ in identity yet are equal by value, identity comparison may emit unnecessary changes. Conversely, if a comparator ignores a meaningful field, the system may fail to notify about a genuinely needed change.
 
-Cache cũng cần vòng đời rõ ràng. Nếu graph giữ tham chiếu tới observer hoặc dependency không còn được sử dụng, các object có thể không được giải phóng. Khi consumer hủy đăng ký, hệ thống cần tháo listener/cạnh không còn cần thiết hoặc giữ chúng chỉ khi có chủ sở hữu lâu dài được xác định.
+Caches also require a clear lifecycle. If the graph retains references to observers or unused dependencies, objects may not be garbage collected. When a consumer unsubscribes, the system must remove unneeded listeners/edges or retain them only when a long-lived owner is explicitly defined.
 
-## Kết nối ý tưởng đồ thị với `Flux.combineLatest`
+## Connecting Graph Ideas with `Flux.combineLatest`
 
-Trong Reactor, `Flux.combineLatest` kết hợp các luồng thay đổi và tính một giá trị từ phần tử mới nhất của mỗi nguồn. Đây là cách hữu ích để biểu diễn một giá trị dẫn xuất từ nhiều event stream:
+In Reactor, `Flux.combineLatest` combines changing streams and computes a value from the latest element of each source. This is a useful way to express a value derived from multiple event streams:
 
 ```java
 import java.math.BigDecimal;
@@ -228,11 +228,11 @@ Flux<BigDecimal> subtotalChanges = Flux.combineLatest(
 );
 ```
 
-`combineLatest` đợi mỗi nguồn phát ít nhất một giá trị, sau đó mỗi lần một nguồn phát giá trị mới, nó kết hợp giá trị mới đó với giá trị gần nhất của nguồn còn lại. Kết quả là một stream các subtotal thay đổi theo đầu vào.
+`combineLatest` waits for each source to emit at least one value; thereafter, each time one source emits a new value, it combines that new value with the latest value from the other source. The result is a stream of subtotals changing with the inputs.
 
-Đây là phép kết hợp luồng sự kiện theo giá trị mới nhất, không phải một dependency graph FRP hoàn chỉnh. Nó không tự cung cấp transaction đa nguồn hoặc bảo đảm hai stream độc lập được cập nhật nguyên tử. Nếu `priceChanges` và `quantityChanges` là hai luồng riêng, thay đổi của một nguồn có thể tạo subtotal trung gian với giá trị mới của một bên và giá trị cũ của bên kia. Nếu nghiệp vụ yêu cầu snapshot nhất quán, hãy phát một object chứa cả `price` và `quantity` như một đơn vị cập nhật hoặc gom chúng qua cơ chế đồng bộ phù hợp.
+This is a latest-value stream combination operation, not a complete FRP dependency graph. It does not inherently provide multi-source transactions or guarantee that two independent streams update atomically. If `priceChanges` and `quantityChanges` are two separate streams, a change in one source can produce an intermediate subtotal with one side's new value and the other side's old value. If business logic requires a consistent snapshot, emit an object containing both `price` and `quantity` as one update unit or group them through an appropriate synchronization mechanism.
 
-Ví dụ dùng một stream state tổng hợp:
+Example using a unified state stream:
 
 ```java
 record InvoiceInputs(BigDecimal price, int quantity) {}
@@ -244,62 +244,62 @@ Flux<BigDecimal> subtotalChanges = inputChanges
         .multiply(BigDecimal.valueOf(input.quantity())));
 ```
 
-Mỗi phần tử `InvoiceInputs` là một snapshot hoàn chỉnh. Khi giá hoặc số lượng thay đổi, nguồn phát một object state mới. Downstream tính subtotal từ cùng snapshot nên không ghép hai phiên bản đầu vào khác nhau.
+Each `InvoiceInputs` element is a complete snapshot. When price or quantity changes, the source emits a new state object. Downstream computes the subtotal from the same snapshot and therefore never mixes two different input versions.
 
-## Phân biệt đồ thị giá trị với stream sự kiện
+## Distinguishing Value Graphs from Event Streams
 
-Một đồ thị FRP thường mô tả các giá trị thay đổi theo thời gian và quan hệ giữa chúng. Một stream sự kiện mô tả các lần phát xảy ra theo thời gian. Hai khái niệm có thể kết hợp nhưng không đồng nhất:
+An FRP graph typically describes time-varying values and the relationships among them. An event stream describes occurrences emitted over time. The two concepts can work together, but they are not identical:
 
-| Khía cạnh | Giá trị/behavior trong FRP | Event stream trong Reactive Streams |
+| Aspect | Value/Behavior in FRP | Event Stream in Reactive Streams |
 |---|---|---|
-| Ý nghĩa | Giá trị hiện tại và cách nó thay đổi theo thời gian | Chuỗi tín hiệu/phần tử được phát |
-| Truy vấn | Có thể đọc giá trị hiện tại tùy mô hình | Thường tiêu thụ các phần tử khi chúng được phát |
-| Quan hệ phụ thuộc | Có thể được theo dõi thành đồ thị giữa các giá trị dẫn xuất | Được mô tả bằng chuỗi operator và Publisher kết hợp |
-| Backpressure | Tùy hệ thống FRP và cơ chế cập nhật | Có hợp đồng demand của Reactive Streams nếu Publisher tuân thủ |
-| Tính nhất quán | Có thể hỗ trợ transaction, glitch-free propagation hoặc snapshot | Phụ thuộc cách ghép stream và chính sách đồng bộ được thiết kế |
+| Meaning | Current value and how it changes over time | Sequence of emitted signals/elements |
+| Querying | Can read current value depending on the model | Usually consumes elements as they are emitted |
+| Dependency relationships | Can be tracked as a graph among derived values | Described by operator chains and composed Publishers |
+| Backpressure | Depends on the FRP system and update mechanism | Has the Reactive Streams demand contract if the Publisher complies |
+| Consistency | May support transactions, glitch-free propagation, or snapshots | Depends on how streams are combined and designed synchronization policies |
 
-Reactor `Flux` là abstraction cho event stream theo Reactive Streams. Dùng `map`, `combineLatest`, `scan` hoặc `share` có thể mô phỏng một số quan hệ phụ thuộc, nhưng không tự tạo toàn bộ semantics của một FRP signal graph như dependency tracking động, transaction propagation hoặc glitch freedom.
+Reactor `Flux` is an event-stream abstraction under Reactive Streams. Using `map`, `combineLatest`, `scan`, or `share` can approximate some dependency relationships, but it does not automatically provide all the semantics of an FRP signal graph such as dynamic dependency tracking, transactional propagation, or glitch freedom.
 
-## Xử lý lỗi trong đồ thị phụ thuộc
+## Error Handling in a Dependency Graph
 
-Nếu một hàm tính nút dẫn xuất ném exception, hệ thống cần xác định lỗi ảnh hưởng tới đâu. Có thể:
+If a function computing a derived node throws an exception, the system must determine how far the error propagates. Options include:
 
-- Đánh dấu nút dẫn xuất ở trạng thái lỗi và truyền lỗi tới observer phụ thuộc.
-- Giữ giá trị gần nhất cùng metadata báo stale/error nếu giao diện cần tiếp tục hiển thị dữ liệu cũ.
-- Dùng giá trị fallback có ý nghĩa rõ ràng nếu nghiệp vụ cho phép.
-- Cô lập lỗi trong một nhánh để các nhánh độc lập vẫn hoạt động.
+- Mark the derived node in an error state and propagate the error to dependent observers.
+- Retain the most recent value along with metadata indicating stale/error if the UI needs to keep showing old data.
+- Use an explicit, meaningful fallback value if business rules permit.
+- Isolate errors within one branch so independent branches continue operating.
 
-Không nên thay lỗi bằng một giá trị mặc định mà consumer không thể phân biệt với dữ liệu hợp lệ. Ví dụ, nếu tính thuế thất bại, đặt thuế bằng 0 có thể khiến hóa đơn hiển thị tổng tiền sai mà không có cảnh báo.
+Do not replace an error with a default value that consumers cannot distinguish from valid data. For instance, if tax calculation fails, setting tax to 0 can make the invoice display an incorrect total with no warning.
 
-Với Reactor, lỗi trong một `map` thông thường là terminal error của subscription. Nếu từng phần tử hoặc từng nhánh cần được phục hồi độc lập, hãy cô lập chúng bằng inner Publisher và đặt `onErrorResume` đúng phạm vi. Nếu một stream nguồn phát lỗi terminal, các operator downstream không tự tiếp tục nhận phần tử mới từ chính subscription đã kết thúc.
+In Reactor, an error inside a regular `map` is a terminal error for the subscription. If individual elements or branches must recover independently, isolate them using an inner Publisher and place `onErrorResume` in the proper scope. If a source stream emits a terminal error, downstream operators do not automatically continue receiving new elements from that terminated subscription.
 
-## Vòng đời observer và dependency
+## Observer and Dependency Lifecycle
 
-Đăng ký observer thường tạo một quan hệ giữ tham chiếu giữa nguồn, nút dẫn xuất và consumer. Khi consumer không còn quan tâm, cần hủy đăng ký để tránh:
+Registering an observer creates reference links among sources, derived nodes, and consumers. When a consumer is no longer interested, it must unsubscribe to avoid:
 
-- Nguồn tiếp tục phát dữ liệu cho consumer đã rời màn hình.
-- Listener cũ giữ tham chiếu tới view hoặc service không còn dùng.
-- Các nhánh đồ thị tiếp tục tính toán dù không còn observer.
-- Nhiều lần subscribe tạo nhiều side effect hoặc listener trùng lặp.
+- Sources continuing to emit data to a consumer that has left the screen.
+- Old listeners holding references to views or services no longer in use.
+- Graph branches continuing to compute despite having no observers.
+- Multiple subscriptions creating duplicate side effects or duplicate listeners.
 
-Trong Reactor, subscription trả về `Disposable` cho phép hủy một subscription:
+In Reactor, subscribing returns a `Disposable` allowing cancellation of a subscription:
 
 ```java
 import reactor.core.Disposable;
 
 Disposable subscription = subtotalChanges.subscribe(this::renderSubtotal);
 
-// Khi màn hình hoặc thành phần không còn cần dữ liệu:
+// When the screen or component no longer needs the data:
 subscription.dispose();
 ```
 
-Hủy subscription ngừng việc tiêu thụ ở nhánh đó và truyền cancellation upstream theo hợp đồng của operator. Nếu stream được chia sẻ với consumer khác, cancellation của một consumer không nhất thiết hủy nguồn dùng chung khi vẫn còn consumer khác. Với dependency graph tự xây dựng, cần quản lý số observer và tháo cạnh/listener khi không còn chủ sở hữu.
+Disposing the subscription stops consumption on that branch and propagates cancellation upstream per operator contracts. If a stream is shared with other consumers, cancellation by one consumer does not necessarily cancel the shared source while other consumers remain. With a custom dependency graph, track observer counts and detach edges/listeners when no owners remain.
 
-## Kiểm thử lan truyền thay đổi
+## Testing Change Propagation
 
-Một test cho đồ thị phụ thuộc nên xác nhận không chỉ giá trị cuối, mà cả phạm vi cập nhật và các trạng thái trung gian có được phép xuất hiện hay không.
+A test for a dependency graph should verify not only final values, but also update scope and whether intermediate states are allowed to appear.
 
-### Kiểm thử hàm dẫn xuất thuần
+### Testing a pure derivation function
 
 ```java
 import java.math.BigDecimal;
@@ -324,9 +324,9 @@ class InvoiceCalculationTest {
 }
 ```
 
-Test này xác nhận hàm dẫn xuất thuần tính mọi giá trị từ cùng một snapshot đầu vào. Trong dự án thật, có thể chuẩn hóa scale của `BigDecimal` theo quy tắc tiền tệ và dùng comparator phù hợp nếu scale khác nhau nhưng giá trị số học tương đương.
+This test verifies that the pure derivation function computes all values from a single input snapshot. In a real project, `BigDecimal` scale can be normalized according to currency rules and an appropriate comparator used when scales differ but numeric values are equivalent.
 
-### Kiểm thử stream giá trị dẫn xuất
+### Testing a derived value stream
 
 ```java
 import java.math.BigDecimal;
@@ -353,50 +353,50 @@ class DerivedStreamTest {
 }
 ```
 
-Test dùng snapshot đầu vào hoàn chỉnh cho mỗi lần cập nhật, nên mỗi subtotal được tính từ một cặp giá và số lượng nhất quán. Với pipeline sử dụng nhiều stream độc lập qua `combineLatest`, cần test rõ giá trị đầu tiên, thứ tự cập nhật và những trạng thái trung gian có thể được phát.
+The test uses a complete input snapshot for each update, so each subtotal is computed from a consistent pair of price and quantity. For pipelines combining multiple independent streams via `combineLatest`, explicitly test the initial value, update order, and any intermediate states that may be emitted.
 
-### Kiểm thử batching và glitch
+### Testing batching and glitches
 
-Nếu hệ thống hỗ trợ transaction hoặc batch, hãy tạo test cập nhật nhiều nguồn trong cùng một transaction và xác nhận observer chỉ nhận snapshot sau khi transaction kết thúc. Nếu dùng virtual time hoặc scheduler riêng, điều khiển scheduler trong test để tránh phụ thuộc vào `Thread.sleep`.
+If the system supports transactions or batching, write tests that update multiple sources in the same transaction and verify that observers only receive a snapshot after the transaction ends. When using virtual time or custom schedulers, control schedulers in tests to avoid depending on `Thread.sleep`.
 
-Các trường hợp nên kiểm tra:
+Cases to verify:
 
-- Một nguồn thay đổi chỉ làm tính lại các nút dẫn xuất phụ thuộc vào nó.
-- Một nút có nhiều upstream chỉ công bố kết quả sau khi các đầu vào của transaction đã ổn định.
-- Nhiều invalidation trong cùng batch không khiến cùng nút bị tính lại dư thừa.
-- Dependency động được thêm và gỡ đúng khi nhánh điều kiện thay đổi.
-- Chu trình bị phát hiện hoặc được xử lý bằng quy tắc feedback đã định nghĩa.
-- Observer hủy đăng ký không còn nhận tín hiệu và không giữ tài nguyên không cần thiết.
-- Lỗi ở một nhánh được truyền hoặc phục hồi theo đúng phạm vi đã thiết kế.
+- Changing one source recomputes only derived nodes that depend on it.
+- A node with multiple upstreams publishes results only after transaction inputs stabilize.
+- Multiple invalidations in the same batch do not cause the same node to recompute redundantly.
+- Dynamic dependencies are added and removed properly when conditional branches change.
+- Cycles are detected or handled by defined feedback rules.
+- Unsubscribed observers stop receiving signals and do not hold unnecessary resources.
+- Errors in one branch propagate or recover within the designed scope.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-**Tính lại toàn bộ đồ thị khi một đầu vào thay đổi.** Cách này dễ triển khai nhưng tốn tài nguyên khi graph lớn. Theo dõi dependency và chỉ tính lại vùng bị ảnh hưởng nếu bài toán cần tối ưu.
+**Recomputing the whole graph when one input changes.** This is easy to implement but wasteful for large graphs. Track dependencies and recompute only affected regions when optimization is needed.
 
-**Dùng hàm dẫn xuất có side effect.** Tính lại có thể gọi side effect nhiều lần. Giữ hàm tính toán thuần và thực hiện side effect ở ranh giới riêng.
+**Using derivation functions with side effects.** Recomputation can invoke side effects multiple times. Keep computation functions pure and perform side effects at a separate boundary.
 
-**Cho rằng thứ tự topo tự động loại bỏ mọi glitch.** Nếu đầu vào thay đổi qua nhiều lượt và intermediate value được công bố ngay, consumer vẫn có thể thấy snapshot trộn cũ/mới. Cần transaction, pha ổn định hoặc versioning.
+**Assuming topological order automatically eliminates all glitches.** If inputs change across multiple turns and intermediate values are published immediately, consumers can still observe mixed old/new snapshots. Transactions, a stabilization phase, or versioning are required.
 
-**Nhầm `combineLatest` với transaction đa nguồn.** Nó kết hợp giá trị mới nhất khi từng stream phát; nó không bảo đảm các stream độc lập cập nhật nguyên tử.
+**Mistaking `combineLatest` for a multi-source transaction.** It combines the latest values whenever any stream emits; it does not ensure independent streams update atomically.
 
-**Không gỡ dependency động.** Listener hoặc cạnh cũ có thể gây tính toán thừa và giữ tham chiếu, dẫn đến rò rỉ bộ nhớ.
+**Failing to detach dynamic dependencies.** Stale listeners or edges can cause redundant computations and retain references, leading to memory leaks.
 
-**Để chu trình xuất hiện ngoài ý muốn.** Chu trình có thể gây cập nhật lặp hoặc không hội tụ. Dùng DAG cho giá trị dẫn xuất hoặc mô hình hóa feedback bằng quy tắc thời gian/hội tụ rõ ràng.
+**Allowing unintended cycles.** Cycles can cause infinite updates or non-convergence. Use a DAG for derived values or model feedback with explicit time/convergence rules.
 
-**Không giới hạn trạng thái và observer.** Cache, dependency và subscription có thể giữ dữ liệu lâu hơn cần thiết. Quản lý vòng đời và hủy đăng ký khi consumer rời đi.
+**Leaving state and observers unbounded.** Caches, dependencies, and subscriptions can hold data longer than necessary. Manage lifecycles and unsubscribe when consumers depart.
 
-**Nuốt lỗi tính toán bằng fallback mơ hồ.** Giá trị mặc định có thể trông hợp lệ dù kết quả thực tế không tính được. Giữ trạng thái lỗi hoặc metadata đủ rõ để consumer xử lý.
+**Swallowing computation errors with ambiguous fallbacks.** A default value can appear valid even though the actual result could not be computed. Preserve error state or metadata clear enough for consumers to handle.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Nút nguồn, nút dẫn xuất và cạnh phụ thuộc có vai trò gì trong đồ thị?
-2. Vì sao hàm tính giá trị dẫn xuất nên thuần và không có side effect?
-3. Mô hình push, pull và push-pull khác nhau thế nào về thời điểm tính toán?
-4. Glitch xảy ra như thế nào khi hai đầu vào cùng thay đổi nhưng các nhánh được cập nhật riêng?
-5. Vì sao thứ tự topo chưa đủ để bảo đảm snapshot nhất quán nếu hệ thống công bố giá trị trung gian?
-6. Khi nào cần dependency tracking động và điều gì xảy ra nếu không gỡ cạnh cũ?
-7. Vì sao chu trình phụ thuộc gây khó khăn cho việc tính giá trị dẫn xuất?
-8. `Flux.combineLatest` giúp kết hợp nhiều luồng thay đổi ra sao và vì sao nó không tự bảo đảm transaction đa nguồn?
-9. Khi observer hủy đăng ký, hệ thống cần giải phóng hoặc cập nhật những quan hệ nào?
+1. What roles do source nodes, derived nodes, and dependency edges play in a graph?
+2. Why should functions computing derived values be pure and free of side effects?
+3. How do push, pull, and push-pull models differ regarding computation timing?
+4. How do glitches occur when two inputs change together while branches update separately?
+5. Why is topological order alone insufficient to guarantee consistent snapshots if the system publishes intermediate values?
+6. When is dynamic dependency tracking needed, and what happens if old edges are not removed?
+7. Why do dependency cycles cause problems for computing derived values?
+8. How does `Flux.combineLatest` help combine multiple changing streams, and why does it not automatically guarantee multi-source transactions?
+9. When an observer unsubscribes, what relationships must the system release or update?
 
-Khi mô tả dữ liệu bằng đồ thị phụ thuộc, bạn có thể lần theo đường lan truyền từ nguồn tới giá trị dẫn xuất, chỉ tính lại phần bị ảnh hưởng và kiểm soát thời điểm công bố snapshot. Kết hợp hàm thuần, batching, dependency tracking và vòng đời observer giúp hệ thống reactive dễ dự đoán hơn khi nhiều giá trị thay đổi cùng lúc.
+By modeling data as a dependency graph, you can trace propagation paths from sources to derived values, recompute only affected parts, and control when snapshots are published. Combining pure functions, batching, dependency tracking, and observer lifecycles makes reactive systems more predictable when multiple values change simultaneously.

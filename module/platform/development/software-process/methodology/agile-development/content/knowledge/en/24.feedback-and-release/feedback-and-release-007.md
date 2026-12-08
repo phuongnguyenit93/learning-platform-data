@@ -1,328 +1,328 @@
-# Phối hợp hỗ trợ người dùng và vận hành sau bàn giao
+# Coordinating User Support and Post-Handover Operations
 
-## 1. Bàn giao phần mềm không phải là kết thúc việc tạo giá trị
+## 1. Software Handover Is Not the End of Value Creation
 
-Một nhóm phát triển có thể hoàn thành chức năng đăng ký khóa học, vượt qua kiểm thử tích hợp và mở tính năng cho học viên. Tuy nhiên, câu chuyện chưa dừng lại ở nút **Deploy** hoặc trạng thái **Done** trên bảng công việc:
+A development team may finish a course registration feature, pass integration testing, and open the capability to learners. Yet the story does not end at the **Deploy** button or the **Done** column on the board:
 
-- Một học viên gửi đăng ký, trình duyệt báo lỗi mạng nhưng hệ thống đã ghi nhận thành công. Người học không biết có nên thử lại.
-- Một số lớp học vừa hết chỗ, người dùng tiếp tục gửi yêu cầu và gọi bộ phận hỗ trợ vì thông báo khó hiểu.
-- Dịch vụ đăng ký hoạt động nhưng dashboard không hiển thị tỷ lệ lỗi; nhóm vận hành chỉ biết có vấn đề sau khi nhân viên hỗ trợ nhận nhiều cuộc gọi.
-- Một phiên bản mới thay đổi cấu trúc dữ liệu; rollback mã không tự khôi phục được những bản ghi đã chuyển.
-- Khách hàng đề xuất quy trình đăng ký hộ, trong khi Product Goal hiện tại tập trung vào đăng ký cá nhân.
+- A learner submits registration, the browser reports a network error, yet the system recorded success. The learner does not know whether to retry.
+- Some classes just ran out of seats; users keep resubmitting and calling support because the message is confusing.
+- The registration service runs, yet dashboards do not show the error rate; operations only finds out after support agents receive numerous calls.
+- A new version alters the data structure; rolling back code does not automatically restore migrated records.
+- Customers request a proxy-registration workflow, while the current Product Goal focuses on individual self-registration.
 
-Nếu Developers cho rằng **“đã bàn giao rồi, phần còn lại là của support”**, nhân viên hỗ trợ có thể thiếu thông tin để giúp người dùng, nhóm vận hành không thể xác định nguyên nhân và Product Owner không nhận được tín hiệu về giá trị thực tế. Phần mềm đã được đưa ra sử dụng nhưng **vòng phản hồi Agile bị đứt đoạn**.
+If Developers think **"we handed it over; the rest belongs to support,"** support agents may lack info to help users, operations cannot isolate root causes, and the Product Owner misses signals about real-world value. Software has been put into use, yet the **Agile feedback loop is broken**.
 
-**Phối hợp hỗ trợ người dùng và vận hành sau bàn giao** là việc tổ chức rõ trách nhiệm, luồng thông tin, bằng chứng và cách ứng phó để sản phẩm tiếp tục **đáng tin cậy, hữu ích và có khả năng cải tiến** khi được sử dụng thực tế.
+**Coordinating user support and post-handover operations** means clearly organizing responsibilities, information flows, evidence, and response paths so the product stays **reliable, useful, and improvable** in real usage.
 
-Trong module **AGILE_DEVELOPMENT**, đây là bước nối giữa:
+Within the **AGILE_DEVELOPMENT** module, this connects:
 
-- **Giao sản phẩm tăng dần:** Increment có thể sử dụng và đáp ứng chuẩn chất lượng.
-- **Phản hồi sớm:** hiểu hành vi người dùng và những hạn chế mới phát hiện.
-- **Backlog thích ứng:** Product Owner cân nhắc sửa lỗi, giảm rủi ro hoặc tạo khả năng mới.
-- **Scrum, Kanban và XP:** mục tiêu sản phẩm, quản lý dòng công việc, thực hành kiểm thử/tích hợp và cải tiến liên tục.
+- **Incremental delivery:** Increments that are usable and meet quality standards.
+- **Early feedback:** understanding user behavior and newly discovered limitations.
+- **Adaptive backlog:** the Product Owner weighs bug fixes, risk reduction, or new capabilities.
+- **Scrum, Kanban, and XP:** product goals, workflow management, testing/integration practices, and continuous improvement.
 
-> **Thông điệp chính:** Giá trị sản phẩm được kiểm nghiệm khi người dùng thực sự sử dụng. Hỗ trợ và vận hành không phải công đoạn phụ sau phát triển, mà là một phần của hệ thống học hỏi và cung cấp giá trị liên tục.
+> **Key message:** Product value is tested when real users actually use it. Support and operations are not post-development afterthoughts, but part of a continuous learning and value-delivery system.
 
-## 2. Phân biệt Increment, Done, bàn giao, triển khai, phát hành và kết quả
+## 2. Distinguishing Increment, Done, Handover, Deployment, Release, and Outcome
 
-Các từ “xong”, “bàn giao”, “release” và “người dùng đã nhận” dễ bị dùng thay thế nhau. Trong thực tế, chúng có thể là những mốc hoàn toàn khác:
+Words like "done," "handed over," "released," and "delivered to users" are easily used interchangeably. In practice, they can represent completely different milestones:
 
-| Khái niệm | Ý nghĩa | Điều chưa được tự động bảo đảm |
+| Concept | Meaning | What is not automatically guaranteed |
 | --- | --- | --- |
-| **Increment** | Phần sản phẩm tăng thêm đã tích hợp, có thể sử dụng và đáp ứng Definition of Done của Scrum Team khi áp dụng Scrum. | Không đồng nghĩa người dùng đã được mở quyền truy cập. |
-| **Definition of Done (DoD)** | Cam kết về trạng thái chất lượng của Increment trong Scrum. | Không tự thay thế toàn bộ quyết định phát hành hoặc nghĩa vụ vận hành. |
-| **Deployment** | Đưa phiên bản/cấu hình lên một môi trường đích. | Chưa chắc tính năng đã được kích hoạt hoặc chấp nhận bởi người dùng. |
-| **Release** | Đưa phiên bản hoặc khả năng đến một nhóm người sử dụng được xác định theo chính sách. | Không chứng minh người dùng đã nhận được giá trị kỳ vọng. |
-| **Bàn giao vận hành** | Chuyển giao hoặc xác nhận trách nhiệm, thông tin và khả năng hỗ trợ/vận hành giữa các bên. | Không làm biến mất trách nhiệm cộng tác của đội phát triển. |
-| **Go-live** | Mốc bắt đầu sử dụng trong môi trường thực tế đã định. | Không bảo đảm mọi tình huống thực đã được dự đoán. |
-| **Outcome** | Thay đổi thực tế trong kết quả hoặc hành vi của người dùng. | Không thể suy chỉ từ số ticket Done hoặc số lần deploy. |
+| **Increment** | An integrated, usable product addition meeting the Scrum Team's Definition of Done when applying Scrum. | Does not mean users have been granted access yet. |
+| **Definition of Done (DoD)** | Commitment to the quality state of an Increment in Scrum. | Does not replace full release decisions or operational obligations. |
+| **Deployment** | Placing a build/configuration into a target environment. | Feature is not necessarily enabled or accepted by users. |
+| **Release** | Making a version or capability available to a defined user group per policy. | Does not prove users received expected value. |
+| **Operational handover** | Transferring or confirming responsibilities, information, and support/ops capability across parties. | Does not eliminate the development team's collaborative accountability. |
+| **Go-live** | Milestone when real usage starts in a defined live environment. | Does not guarantee every real-world scenario was foreseen. |
+| **Outcome** | Observable change in user results or behavior. | Cannot be inferred solely from Done tickets or deploy counts. |
 
-### 2.1. Ví dụ về các mốc khác nhau
+### 2.1. Example of distinct milestones
 
-Một chức năng xem lịch sử đăng ký có thể trải qua các mốc:
+A registration-history viewing feature might pass through:
 
-1. Mã backend/frontend đã merge nhưng còn thiếu kiểm tra phân quyền: **chưa đạt DoD**, không phải Increment hoàn tất.
-2. Kiểm thử cần thiết, tích hợp và quyền truy cập đã đạt: có thể được xác nhận **Increment Done**.
-3. Phiên bản được triển khai lên production nhưng feature flag còn tắt: **đã deploy**, chưa mở tính năng.
-4. Feature flag bật cho 5% học viên đủ điều kiện: **đã release có giới hạn**.
-5. Người dùng trải nghiệm và xác nhận có thể tự tra cứu đăng ký: bắt đầu có **bằng chứng sử dụng**.
-6. Lượng cuộc gọi hỗ trợ về “đã đăng ký thành công chưa?” giảm: có thể là **tín hiệu outcome**, cần kiểm tra dữ liệu nền và các yếu tố khác.
+1. Backend/frontend code merged, yet permission checks missing: **not DoD**, not a completed Increment.
+2. Required tests, integration, and access controls pass: confirmed **Increment Done**.
+3. Build deployed to production with feature flag off: **deployed**, feature not yet opened.
+4. Feature flag turned on for 5% of eligible learners: **limited release**.
+5. Users try it and confirm they can check registrations themselves: **usage evidence** begins.
+6. Support calls asking "did my registration go through?" drop: potential **outcome signal**, requiring checks on baselines and confounders.
 
-Điều này không có nghĩa đội cần sáu trạng thái ticket cho mọi việc. Cần phân biệt **bằng ngôn ngữ và phép đo** để người quản lý, vận hành, support và Developers hiểu cùng một tình trạng.
+This does not mean a team needs six ticket columns for everything. Distinguish states **in language and measurement** so managers, operations, support, and Developers share one understanding.
 
-### 2.2. Scrum không yêu cầu chờ Sprint Review mới release
+### 2.2. Scrum does not require waiting for Sprint Review to release
 
-Theo Scrum Guide 2020, một Sprint có thể có nhiều Increment; khi Increment đáp ứng DoD, nó có thể được phát hành trước Sprint Review. **Sprint Review không phải cổng phê duyệt bắt buộc để phát hành**. Tuy nhiên, tổ chức vẫn có thể có những điều kiện phát hành, bảo mật, pháp lý hoặc vận hành phù hợp với sản phẩm.
+Per Scrum Guide 2020, a Sprint can have multiple Increments; once an Increment meets DoD, it can be released before the Sprint Review. **Sprint Review is not a mandatory release approval gate.** Organizations may still uphold release, security, legal, or operational conditions suited to the product.
 
-Nếu một PBI chưa đạt DoD, không nên gọi nó là Done chỉ vì đã qua buổi demo hay đã chuyển cho nhóm vận hành. Phải **minh bạch giới hạn**, tiếp tục xử lý hoặc thay đổi phạm vi tùy chọn theo thẩm quyền thích hợp mà không làm suy giảm chất lượng bắt buộc.
+If a PBI has not met DoD, never call it Done merely because it passed a demo or was handed to operations. **Be transparent about gaps**, finish the work, or adjust scope appropriately without lowering mandatory quality.
 
-### 2.3. “Bàn giao” không nên biến thành bức tường giữa các nhóm
+### 2.3. "Handover" must not become a wall between teams
 
-Một số tổ chức có đội phát triển và đội vận hành riêng; một số khác vận hành theo DevOps hoặc mô hình sản phẩm với trách nhiệm chạy dịch vụ nằm trong nhóm. Cả hai có thể làm việc hiệu quả nếu:
+Some organizations separate development and operations teams; others follow DevOps or product-team models running their own services. Both can succeed if:
 
-- Trách nhiệm sau phát hành được chỉ định rõ.
-- Người ứng cứu tiếp cận được chuyên môn của người xây hệ thống.
-- Những thay đổi phát hành có bằng chứng và thông tin liên lạc đủ dùng.
-- Support có thể chuyển tình huống không tự xử lý được tới đúng đầu mối.
-- Phản hồi sản phẩm quay về backlog và quyết định của Product Owner.
+- Post-release responsibilities are explicitly assigned.
+- Responders have access to the expertise of the people who built the system.
+- Release changes include sufficient evidence and communication.
+- Support can escalate unresolvable issues to the right owners.
+- Product feedback returns to the backlog and Product Owner decisions.
 
-**DevOps là định hướng cộng tác, tự động hóa và chia sẻ trách nhiệm**, không phải yêu cầu mọi đội phải dùng một sơ đồ tổ chức hoặc một chức danh mới. Điều quan trọng là tránh tình trạng **“build xong ném qua tường”**.
+**DevOps is an orientation toward collaboration, automation, and shared responsibility**, not a mandate for every team to adopt one org chart or job title. What matters is avoiding **"build and throw it over the wall."**
 
-## 3. Ai chịu trách nhiệm sau khi tính năng được mở cho người dùng?
+## 3. Who Is Accountable Once Users Gain Access?
 
-### 3.1. Trách nhiệm chung và quyền ra quyết định cụ thể
+### 3.1. Shared responsibility with concrete decision authority
 
-Hỗ trợ và vận hành là công việc nhiều chuyên môn. “Mọi người cùng chịu trách nhiệm” chỉ hữu ích khi các bên biết **ai tiếp nhận thông tin, ai quyết định, ai hành động và khi nào cần escalation**.
+Support and operations span multiple disciplines. "Everyone is responsible" only helps when everyone knows **who intakes issues, who decides, who acts, and when to escalate**.
 
-| Bên tham gia | Trách nhiệm đóng góp | Câu hỏi cần xác định rõ |
+| Participant | Contributing responsibility | Questions to define clearly |
 | --- | --- | --- |
-| **Product Owner / người quyết định sản phẩm** | Đánh giá phản hồi, ưu tiên Product Backlog và tối đa hóa giá trị sản phẩm trong Scrum. | Bug/cải tiến nào cần làm trước? Product Goal còn phù hợp? |
-| **Developers / nhóm tạo sản phẩm** | Hiểu logic, thiết kế và sửa lỗi; xây kiểm thử, quan sát, khả năng khôi phục; cung cấp thông tin vận hành. | Ai hiểu phiên bản phát hành, API, dữ liệu và cách tái hiện vấn đề? |
-| **Hỗ trợ người dùng (service desk/customer support)** | Tiếp nhận, xác minh tác động, hướng dẫn an toàn, thông báo và chuyển tuyến. | Cần hỏi người dùng thông tin gì mà không thu thập dữ liệu nhạy cảm quá mức? |
-| **Vận hành/SRE/on-call** | Giám sát dịch vụ, ứng cứu sự cố, điều phối triển khai/rollback, khôi phục và cải thiện độ tin cậy. | Ai được quyền tác động môi trường đang chạy? Khi nào gọi người có chuyên môn? |
-| **QA/quality engineering** | Tái hiện lỗi, xác định mức kiểm thử, hỗ trợ hồi quy và chất lượng bản sửa. | Kịch bản nào chưa được bao phủ? Bằng chứng nào cần để đóng lỗi? |
-| **Chuyên gia bảo mật/riêng tư** | Đánh giá và xử lý vấn đề liên quan truy cập, dữ liệu, nghĩa vụ an toàn. | Trường hợp nào phải dùng kênh ứng cứu bảo mật và thông báo theo quy định? |
-| **Scrum Master nếu dùng Scrum** | Hỗ trợ hiệu quả Scrum Team, phối hợp tháo gỡ trở ngại hệ thống. | Sự cố/phụ thuộc đang làm nhóm mất khả năng tạo giá trị ở đâu? |
-| **Chủ sở hữu đối tác/phụ thuộc** | Phối hợp sự cố hoặc thay đổi hợp đồng của dịch vụ liên quan. | Có đầu mối, thời gian phản hồi và bằng chứng giao tiếp không? |
-| **Người dùng/khách hàng** | Mô tả vấn đề và giá trị nhận được, xác minh tác vụ sau khi được hỗ trợ. | Trải nghiệm thực có đáp ứng kỳ vọng trong phạm vi đã công bố? |
+| **Product Owner / product decision-maker** | Evaluates feedback, orders the Product Backlog, and maximizes product value in Scrum. | Which bug/improvement comes first? Is the Product Goal still valid? |
+| **Developers / builders** | Understand logic, design, and fixes; build tests, observability, recoverability; supply operational info. | Who knows the released version, APIs, data, and how to reproduce issues? |
+| **User support (service desk / customer support)** | Intake, verify impact, provide safe guidance, communicate, and escalate. | What should we ask users without collecting excessive sensitive data? |
+| **Operations / SRE / on-call** | Monitor service, respond to incidents, coordinate deploys/rollbacks, recover, and improve reliability. | Who may modify live environments? When do we page specialists? |
+| **QA / quality engineering** | Reproduce defects, calibrate test scope, support regression and fix quality. | Which scenario lacked coverage? What evidence closes a bug? |
+| **Security / privacy specialists** | Assess and handle access, data, and safety obligations. | When must security incident channels and formal notices trigger? |
+| **Scrum Master (if Scrum)** | Supports Scrum Team effectiveness; helps clear systemic impediments. | Where are incidents/dependencies blocking the team's value delivery? |
+| **Partner / dependency owners** | Coordinate incidents or API contract changes in connected services. | Are contacts, response SLAs, and comms logs clear? |
+| **Users / customers** | Describe problems and value received; confirm tasks work post-support. | Does live experience match expectations in stated scope? |
 
-**Lưu ý:** trong Scrum Guide chỉ có các accountabilities chính thức **Product Owner, Scrum Master và Developers**; bảng mô tả các năng lực vận hành/hỗ trợ, không tự tạo thêm vai trò Scrum bắt buộc. Người thực hiện kiểm thử hoặc vận hành có thể thuộc nhóm Developers tùy cách tổ chức.
+**Note:** the Scrum Guide defines only three official accountabilities—**Product Owner, Scrum Master, and Developers**; this table describes operational/support capabilities rather than inventing extra mandatory Scrum roles. Testers or ops engineers may sit within Developers depending on team structure.
 
-### 3.2. Phân biệt service owner, incident commander và Product Owner
+### 3.2. Distinguishing service owner, incident commander, and Product Owner
 
-Trong một số tổ chức:
+In some organizations:
 
-- **Service owner** chịu trách nhiệm tổng thể về một dịch vụ ở góc độ vận hành/độ tin cậy.
-- **Incident commander/incident coordinator** điều phối một sự cố cụ thể, phân luồng thông tin và các hành động.
-- **Product Owner** quyết định thứ tự Product Backlog trong Scrum, hướng tới giá trị sản phẩm.
+- A **Service owner** holds overall accountability for a service's operational health and reliability.
+- An **Incident commander / coordinator** orchestrates a specific incident, directing comms and actions.
+- The **Product Owner** decides Product Backlog order in Scrum, driving product value.
 
-Đây là những **chức năng khác nhau**, không phải chức danh bắt buộc mọi đội phải có. Một người có thể đảm nhận nhiều chức năng nếu năng lực và thẩm quyền cho phép; khi sự cố lớn, tách người điều phối và người trực tiếp sửa có thể giúp giảm quá tải nhận thức.
+These are distinct **functions**, not mandatory job titles for every team. One person can cover several functions if capacity and authority permit; during major incidents, separating coordination from hands-on fixing reduces cognitive overload.
 
-### 3.3. Một ma trận quyết định gọn
+### 3.3. A compact decision matrix
 
-| Quyết định | Người/nhóm đóng vai trò chính | Ranh giới |
+| Decision | Primary role / group | Boundary |
 | --- | --- | --- |
-| Tiếp nhận phản ánh và xác minh ảnh hưởng người dùng | Support hoặc kênh tiếp nhận được giao | Bảo vệ dữ liệu và không yêu cầu người dùng tự thử thao tác nguy hiểm. |
-| Xác nhận mức nghiêm trọng của sự cố | Incident lead/on-call theo quy trình, tham vấn chuyên gia | Dùng tiêu chí mức ảnh hưởng, không tự hạ severity để báo cáo đẹp. |
-| Tạm dừng rollout hoặc rollback | Người có quyền vận hành/phát hành, theo quy trình sự cố | Phải xét tác động dữ liệu, side effects và nghĩa vụ thông báo. |
-| Chọn giải pháp kỹ thuật để sửa | Developers với người sở hữu chuyên môn và hệ thống | Tuân thủ an ninh, dữ liệu, test, DoD và quyền thay đổi. |
-| Sắp thứ tự sửa lỗi và cải tiến sản phẩm | Product Owner trong Scrum | Sự cố đang gây hại vẫn cần ứng cứu ngay theo quy trình, không đợi backlog grooming. |
-| Thông báo công khai hoặc cho đối tác | Người được giao trách nhiệm truyền thông | Tránh chia sẻ dữ liệu cá nhân hoặc thông tin chưa xác minh. |
-| Kết luận khôi phục dịch vụ | Incident lead/on-call với người có thẩm quyền | Cần bằng chứng dịch vụ trở lại trạng thái chấp nhận được. |
-| Hậu kiểm và đưa việc phòng ngừa vào backlog | Người điều phối cải tiến, Developers, PO và bên liên quan | Có owner cho hành động và điều kiện kiểm chứng hiệu quả. |
+| Intake reports and verify user impact | Support or assigned intake channel | Protect data; never ask users to retry dangerous actions. |
+| Confirm incident severity | Incident lead / on-call per policy, consulting specialists | Use impact criteria; never downplay severity to polish reports. |
+| Pause rollout or roll back | Authorized ops/release owner per incident policy | Account for data impacts, side effects, and notice duties. |
+| Choose technical fix | Developers with domain and system owners | Uphold security, data, tests, DoD, and change permissions. |
+| Order bug fixes and product improvements | Product Owner in Scrum | Active harm still triggers immediate incident response without waiting for grooming. |
+| Public or partner communication | Designated communications owner | Avoid sharing personal data or unverified claims. |
+| Declare service restored | Incident lead / on-call with authorized owner | Require evidence that service returned to acceptable state. |
+| Postmortem and preventive backlog items | Review facilitator, Developers, PO, stakeholders | Assign action owners and effectiveness checks. |
 
-Một ticket có thể có **một đầu mối theo dõi** nhưng nhiều người cùng thực hiện. Đầu mối không phải người chịu lỗi; họ giúp bảo đảm vấn đề không bị bỏ quên giữa các bộ phận.
+A ticket may have **one tracking owner** while multiple people execute. The owner is not a scapegoat; they ensure issues do not fall between teams.
 
-## 4. Thiết kế vòng phản hồi sau bàn giao
+## 4. Designing the Post-Handover Feedback Loop
 
-### 4.1. Từ người dùng tới quyết định sản phẩm
+### 4.1. From users to product decisions
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng / khách hàng"] --> CS["Kênh hỗ trợ và phản hồi"]
-    M["Telemetry / cảnh báo / vận hành"] --> T["Tiếp nhận, xác minh và phân loại"]
+    U["Users / customers"] --> CS["Support & feedback channels"]
+    M["Telemetry / alerts / ops"] --> T["Intake, verify, and triage"]
     CS --> T
-    T --> I{"Đang gây hại hoặc có sự cố?"}
-    I -- "Có" --> IR["Ứng cứu, bảo vệ người dùng, khôi phục"]
-    I -- "Không" --> B["Defect / cải tiến / yêu cầu / câu hỏi"]
-    IR --> R["Hậu kiểm và hành động phòng ngừa"]
-    B --> PO["Product Owner / backlog có thứ tự"]
+    T --> I{"Active harm or incident?"}
+    I -- "Yes" --> IR["Respond, protect users, recover"]
+    I -- "No" --> B["Defect / improvement / request / question"]
+    IR --> R["Post-incident review & prevention actions"]
+    B --> PO["Product Owner / ordered backlog"]
     R --> PO
-    PO --> DEV["Làm rõ, phát triển, kiểm chứng Increment"]
-    DEV --> REL["Bàn giao, triển khai, quan sát"]
+    PO --> DEV["Refine, build, verify Increment"]
+    DEV --> REL["Handover, deploy, observe"]
     REL --> M
     REL --> U
 ~~~
 
-Luồng này cho thấy hai đường quan trọng:
+This flow shows two vital tracks:
 
-1. **Vòng phản ứng nhanh khi dịch vụ đang gây hại:** ưu tiên hạn chế ảnh hưởng và khôi phục theo thẩm quyền.
-2. **Vòng học hỏi và ưu tiên sản phẩm:** đánh giá thông tin, làm rõ PBI, triển khai cải tiến và quan sát kết quả.
+1. **Fast response loop when the service is causing harm:** prioritize limiting impact and recovering per authority.
+2. **Product learning and prioritization loop:** evaluate info, refine PBIs, deliver improvements, and observe results.
 
-Không nên bắt người dùng chờ Product Owner sắp lại backlog trước khi nhóm xử lý một sự cố dữ liệu nghiêm trọng. Ngược lại, **một đề nghị tính năng mới** không tự động chen ngang mọi công việc chỉ vì được gửi qua đường hỗ trợ.
+Never force users to wait for the Product Owner to re-order the backlog before mitigating a severe data incident. Conversely, **a new feature request** should not jump ahead of everything simply because it entered via support.
 
-### 4.2. Kênh phản hồi khác nhau cho các mục đích khác nhau
+### 4.2. Different feedback channels serve different goals
 
-| Nguồn | Loại thông tin thường có | Rủi ro diễn giải |
+| Source | Typical information | Interpretation risk |
 | --- | --- | --- |
-| **Ticket hỗ trợ / chat / hotline** | Vấn đề cụ thể người dùng đang gặp. | Người liên hệ nhiều nhất chưa chắc đại diện toàn bộ người dùng. |
-| **Theo dõi dịch vụ (logs, metrics, traces)** | Lỗi, độ trễ, tần suất và hành vi hệ thống. | Một chỉ số máy chủ xanh không bảo đảm nghiệp vụ đúng. |
-| **Phỏng vấn và quan sát người dùng** | Hiểu nguyên nhân nhầm lẫn, nhu cầu chưa được đáp ứng. | Mẫu nhỏ, cần tránh đặt câu hỏi dẫn dắt. |
-| **Phân tích hành trình người dùng** | Tỷ lệ và nơi người dùng bỏ dở thao tác. | Cần định nghĩa sự kiện, bảo vệ riêng tư, xét yếu tố bên ngoài. |
-| **Incident và hậu kiểm** | Các điều kiện kỹ thuật/tổ chức gây gián đoạn. | Không suy mọi lỗi có một nguyên nhân hoặc một cá nhân. |
-| **Đối tác tích hợp** | Lỗi hợp đồng API, thời gian chờ, thay đổi ngoài hệ thống. | Dữ liệu và mức cam kết có thể khác giữa các bên. |
-| **Đề xuất từ nhân viên hỗ trợ** | Các lỗi lặp, câu hỏi thường gặp, chi phí xử lý thủ công. | Chưa chắc việc nào cũng cần tính năng mới; có thể sửa thông báo/tài liệu. |
+| **Support tickets / chat / hotline** | Specific problems users encounter. | Loudest reporters may not represent all users. |
+| **Service monitoring (logs, metrics, traces)** | Errors, latency, frequency, system behavior. | Green host metrics do not guarantee business correctness. |
+| **User interviews and observation** | Root reasons for confusion, unmet needs. | Small samples; avoid leading questions. |
+| **User journey analytics** | Drop-off rates and locations in tasks. | Requires clear events, privacy protection, and external context. |
+| **Incidents and postmortems** | Technical/organizational conditions causing outages. | Never reduce bugs to one cause or one individual. |
+| **Integration partners** | API contract errors, timeouts, external system shifts. | Data and SLAs may differ across parties. |
+| **Suggestions from support staff** | Recurring bugs, FAQs, manual-handling costs. | Not every issue needs a new feature; copy/docs fixes may suffice. |
 
-Nhóm nên kết hợp **bằng chứng định lượng và định tính**. Một lỗi hiếm nhưng có thể lộ dữ liệu cá nhân không thể bị bỏ qua chỉ vì ít ticket; một tính năng ít người phản hồi cũng chưa đủ để kết luận không có giá trị.
+Teams should combine **quantitative and qualitative evidence**. A rare bug exposing personal data cannot be ignored because ticket volume is low; a feature with few complaints is not automatically proven valuable.
 
-### 4.3. Đóng vòng phản hồi
+### 4.3. Closing the feedback loop
 
-Một vòng phản hồi chưa hoàn thành khi support chỉ tạo ticket rồi chờ. Nó cần có:
+A feedback loop is unfinished if support simply opens a ticket and waits. It needs:
 
-- **Biên nhận:** người dùng biết vấn đề đã được tiếp nhận và có mã tham chiếu nếu phù hợp.
-- **Trạng thái:** đang xác minh, cần thêm thông tin, đã khôi phục, đang phân tích lâu dài hoặc không nằm trong phạm vi hỗ trợ.
-- **Thông báo có căn cứ:** không hứa thời gian/giải pháp chưa được xác nhận.
-- **Kết quả kiểm chứng:** người dùng hoặc tín hiệu hệ thống cho biết tình huống có được giải quyết chưa.
-- **Tri thức lưu lại:** một lỗi lặp không buộc người dùng và nhân viên hỗ trợ bắt đầu từ số không.
-- **Phản hồi về quyết định:** với đề nghị cải tiến, biết rằng ý tưởng đã được ghi nhận, xem xét hoặc chưa được ưu tiên, không coi mọi yêu cầu là cam kết.
+- **Acknowledgment:** users know the issue was received, with a reference ID if suitable.
+- **Status:** investigating, needs more info, mitigated, long-term analysis, or out of support scope.
+- **Grounded updates:** never promise unverified timelines or fixes.
+- **Verification result:** user or system signals confirm whether the issue was resolved.
+- **Retained knowledge:** recurring bugs do not force users and agents to start from zero.
+- **Decision feedback:** for improvement ideas, explain whether recorded, under review, or not prioritized—without treating every request as a commitment.
 
-Khả năng **đóng vòng** vừa giúp người dùng tin cậy dịch vụ, vừa giảm mất thông tin khi chuyển tuyến.
+**Closing the loop** builds user trust while preventing information loss across handoffs.
 
-## 5. Chuẩn bị hỗ trợ và vận hành trước khi phát hành
+## 5. Preparing Support and Operations Before Release
 
-### 5.1. Release readiness là năng lực vận hành, không chỉ danh sách tài liệu
+### 5.1. Release readiness is operational capability, not a paperwork pile
 
-Một Increment đạt DoD cần được phát hành theo quy định phù hợp, nhưng nhóm vận hành cũng phải có khả năng **phát hiện, giải thích và xử lý** những điều xảy ra sau đó. Trước rollout, những bên liên quan có thể cùng xác nhận:
+A DoD-compliant Increment must be released per applicable rules, yet operations must also be able to **detect, explain, and handle** what happens afterward. Before rollout, stakeholders can verify:
 
-1. **Phạm vi:** thay đổi nào được phát hành, đối tượng nào được truy cập, điều gì ngoài phạm vi?
-2. **Người chịu trách nhiệm:** ai theo dõi rollout, ai xử lý kỹ thuật, ai liên hệ người dùng?
-3. **Điều kiện kiểm chứng:** smoke test, health checks, kiểm tra dữ liệu, quyền và khả năng sử dụng cần đạt.
-4. **Observability:** theo dõi tín hiệu nào, ngưỡng cảnh báo và người nhận cảnh báo?
-5. **Ứng cứu và khôi phục:** có cách tạm dừng, giảm phạm vi, rollback hoặc sửa dữ liệu an toàn không?
-6. **Thông tin hỗ trợ:** hướng dẫn thao tác, lỗi thường gặp, câu hỏi xác minh, kênh escalation.
-7. **Dữ liệu và quyền:** migration, backup, chính sách truy cập, thông tin nhạy cảm và quy định áp dụng.
-8. **Phụ thuộc:** đối tác, API, môi trường, thời điểm bảo trì hoặc nhóm khác cần được biết.
-9. **Bằng chứng:** những kiểm tra bắt buộc đã thực sự chạy và đạt.
-10. **Phương án theo dõi sau phát hành:** ai đánh giá tín hiệu, khi nào quyết định mở rộng hoặc dừng rollout?
+1. **Scope:** what changes are releasing, who gets access, what stays out of scope?
+2. **Accountable owners:** who watches rollout, handles technical fixes, and communicates with users?
+3. **Verification gates:** smoke tests, health checks, data checks, permissions, and usability pass.
+4. **Observability:** which signals, alert thresholds, and alert recipients are active?
+5. **Response & recovery:** can we pause, narrow scope, roll back, or repair data safely?
+6. **Support readiness:** usage guides, common errors, verification questions, escalation paths.
+7. **Data & permissions:** migrations, backups, access policies, sensitive data, applicable regulations.
+8. **Dependencies:** partners, APIs, environments, maintenance windows, or other teams notified.
+9. **Evidence:** mandatory checks actually ran and passed.
+10. **Post-release follow-up:** who reviews signals, when to expand or halt rollout?
 
-Không phải mọi thay đổi văn bản nhỏ đều cần họp phê duyệt đầy đủ. **Mức chuẩn bị cần tương xứng với rủi ro và hậu quả khi thất bại**; các kiểm soát bắt buộc vẫn phải tuân thủ.
+Not every tiny copy edit needs a full approval committee. **Preparation depth must match failure risk and consequences**, while mandatory controls always remain respected.
 
-### 5.2. Một bản bàn giao tối thiểu có thể tra cứu
+### 5.2. A minimal searchable handover package
 
-| Thành phần | Nội dung nên có | Vì sao cần |
+| Component | Recommended content | Why it is needed |
 | --- | --- | --- |
-| **Release note** | Khả năng thay đổi, phạm vi, hạn chế, tác động người dùng. | Support biết giải thích đúng. |
-| **Runbook** | Cách quan sát, xác minh, ứng cứu và escalation trong phạm vi cho phép. | Người trực hỗ trợ không phải đoán trong sự cố. |
-| **Sơ đồ phụ thuộc** | API, DB, queue, nhà cung cấp hoặc dịch vụ quan trọng. | Khoanh vùng nguyên nhân và tác động. |
-| **Dashboard/alert** | Đường dẫn/kênh tới tín hiệu đã được phân quyền phù hợp. | Phát hiện bất thường sớm. |
-| **Kịch bản smoke test** | Thao tác kiểm chứng quan trọng sau triển khai. | Phân biệt deploy thành công với luồng dùng được. |
-| **Kế hoạch khôi phục** | Điều kiện stop/rollback, người có quyền, giới hạn dữ liệu. | Giảm tác động khi rollout không như kỳ vọng. |
-| **Thông tin support** | Cách xác minh, vấn đề đã biết, workaround an toàn, đầu mối. | Giải quyết vấn đề thông thường nhanh. |
-| **Phiên bản và bằng chứng test** | Build ID, commit/version, kết quả kiểm chứng liên quan. | Truy vết thay đổi và tái hiện vấn đề. |
+| **Release notes** | Changed capabilities, scope, limits, user impact. | Support explains accurately. |
+| **Runbook** | How to observe, verify, mitigate, and escalate within authorized scope. | On-call staff do not guess during incidents. |
+| **Dependency map** | APIs, DBs, queues, vendors, critical services. | Isolates causes and blast radius. |
+| **Dashboards / alerts** | Links/channels to signals with proper access permissions. | Detects anomalies early. |
+| **Smoke test script** | Core post-deploy verification steps. | Separates successful deploy from working flow. |
+| **Recovery plan** | Stop/rollback rules, authorized owners, data limits. | Reduces harm if rollout goes poorly. |
+| **Support brief** | Verification steps, known issues, safe workarounds, contacts. | Resolves common issues rapidly. |
+| **Build & test evidence** | Build ID, commit/version, relevant verification results. | Traces changes and reproduces bugs. |
 
-Tài liệu **ngắn, đúng và dễ tìm** thường có giá trị hơn một bộ hồ sơ rất dài nhưng không được cập nhật. Với hệ thống rủi ro cao, mức truy vết và phê duyệt có thể cần sâu hơn.
+**Short, accurate, easy-to-find docs** beat massive stale binders. High-risk systems may require deeper traceability and formal approvals.
 
-### 5.3. Không bàn giao những thứ chưa có khả năng sử dụng thật
+### 5.3. Never hand over unusable capabilities
 
-Nếu endpoint đăng ký chỉ chạy trên máy một developer, chưa tích hợp dữ liệu thật hoặc chưa kiểm tra phân quyền thì việc tạo release note không biến nó thành chức năng sẵn sàng. Nhóm cần minh bạch rằng phần nào là **prototype/spike**, phần nào là **Increment đạt chuẩn** và phần nào thực sự được bật cho người dùng.
+If a registration endpoint runs only on one developer's laptop, lacks real data integration, or skips authorization checks, writing release notes does not make it production-ready. Be transparent about what is a **prototype/spike**, what is a **qualified Increment**, and what is actually turned on for users.
 
-Nếu có hạn chế đã được chấp nhận trong một bản phát hành, phải mô tả **phạm vi sử dụng an toàn**, mức rủi ro, người có thẩm quyền và cơ chế theo dõi; không thể “chấp nhận rủi ro” bằng cách lặng lẽ bỏ qua nghĩa vụ bảo mật hoặc pháp lý.
+If known limitations are accepted in a release, document **safe operating bounds**, risk levels, authorized signers, and monitoring—never "accept risk" by quietly ignoring security or legal obligations.
 
-## 6. Runbook: biến kiến thức phát triển thành khả năng hỗ trợ
+## 6. Runbooks: Turning Engineering Knowledge Into Support Capability
 
-### 6.1. Runbook khác tài liệu kiến trúc và FAQ
+### 6.1. How runbooks differ from architecture docs and FAQs
 
-- **FAQ/hướng dẫn người dùng** giải thích thao tác hoặc vấn đề thông thường theo ngôn ngữ người dùng.
-- **Runbook** hướng dẫn người hỗ trợ/vận hành quan sát và ứng phó với tình huống có quy trình rõ.
-- **Tài liệu kiến trúc** mô tả cấu trúc, hợp đồng và những quyết định kỹ thuật quan trọng.
-- **Hậu kiểm sự cố** ghi điều đã xảy ra và cải tiến về sau.
+- **User FAQ / guides** explain tasks or common issues in user language.
+- **Runbooks** guide support/operations through observing and responding to scenarios with clear procedures.
+- **Architecture docs** describe structure, contracts, and major technical decisions.
+- **Incident postmortems** record what happened and future preventions.
 
-Một runbook không nên là một chuỗi lệnh nguy hiểm để bất kỳ ai cũng thực thi. Nó cần nêu **điều kiện, quyền thực hiện, cách kiểm tra tác động và khi nào phải dừng để gọi chuyên gia**.
+A runbook should never be a list of dangerous commands anyone can execute blindly. It must state **preconditions, required permissions, how to check impact, and when to stop and escalate to specialists**.
 
-### 6.2. Mẫu runbook ngắn cho đăng ký khóa học
+### 6.2. Short sample runbook for course registration
 
 ~~~text
-Tên: Luồng đăng ký khóa miễn phí — tỷ lệ thất bại tăng
+Title: Free course registration flow — rising failure rate
 
-Mục đích:
-  Kiểm tra nhanh xem học viên có thể đăng ký hay không,
-  hạn chế tác động và chuyển tuyến đúng người.
+Purpose:
+  Quickly check whether learners can register,
+  limit impact, and escalate to the right owners.
 
-Phạm vi:
-  API đăng ký khóa miễn phí, giao diện web, DB đăng ký,
-  dịch vụ danh mục khóa học.
+Scope:
+  Free course registration API, web UI, registration DB,
+  course catalog service.
 
-Dấu hiệu kích hoạt:
-  Cảnh báo tỷ lệ lỗi vượt ngưỡng đã được cấu hình,
-  phát hiện dữ liệu sai, hoặc phản ánh lặp có bằng chứng.
+Trigger signals:
+  Error rate alert exceeds configured threshold,
+  corrupted data detected, or verified repeat reports.
 
-Kiểm tra an toàn:
-  1. Xác định thời điểm, phạm vi người dùng và phiên bản đang chạy.
-  2. Xem dashboard API, độ trễ và trạng thái phụ thuộc.
-  3. Kiểm tra log có correlation ID phù hợp, không yêu cầu
-     người dùng gửi mật khẩu hoặc dữ liệu cá nhân thừa.
-  4. Dùng tài khoản/dữ liệu test được phép cho smoke test.
-  5. Phân biệt từ chối hợp lệ do hết chỗ với lỗi 5xx hoặc dữ liệu sai.
+Safe checks:
+  1. Identify timestamp, affected user scope, and running build version.
+  2. Inspect API dashboard, latency, and dependency health.
+  3. Inspect logs via valid correlation ID; never ask users
+     for passwords or unnecessary personal data.
+  4. Run smoke test using authorized test account/data.
+  5. Separate valid full-capacity rejections from 5xx errors or bad data.
 
-Không thực hiện:
-  - Không sửa trực tiếp bản ghi học viên nếu không có quyền và quy trình.
-  - Không vô hiệu hóa kiểm tra phân quyền hay ràng buộc sức chứa.
-  - Không liên tục yêu cầu người dùng thử lại nếu có nguy cơ ghi trùng.
+Do NOT:
+  - Do not edit learner records directly without authority and procedure.
+  - Do not disable permission checks or capacity constraints.
+  - Do not repeatedly instruct users to retry if duplicate writes risk occurring.
 
 Escalation:
-  - Sự cố dữ liệu/riêng tư: kênh ứng cứu có thẩm quyền.
-  - Lỗi API/DB: người trực kỹ thuật và chủ sở hữu dịch vụ.
-  - Phụ thuộc danh mục: đầu mối tích hợp được chỉ định.
+  - Data / privacy incident: authorized incident response channel.
+  - API / DB errors: technical on-call and service owner.
+  - Catalog dependency: designated integration contact.
 
-Khôi phục:
-  Thực hiện theo runbook triển khai/rollback riêng;
-  yêu cầu xác minh dữ liệu trước khi đóng sự cố.
+Recovery:
+  Follow separate deploy/rollback runbook;
+  require data verification before closing incident.
 
-Điều kiện kết thúc:
-  Tín hiệu dịch vụ và kịch bản người dùng chính trở lại mức chấp nhận;
-  phạm vi bị ảnh hưởng được xác định và thông báo theo chính sách.
+Exit criteria:
+  Service signals and core user journeys return to acceptable levels;
+  affected scope identified and communicated per policy.
 ~~~
 
-Đây là **mẫu minh họa**, không phải runbook production đã được kiểm chứng. Runbook thật phải liên kết tới các dashboard, quyền và công cụ đúng của hệ thống, được thử trong môi trường phù hợp và giữ cập nhật.
+This is an **illustrative template**, not a battle-tested production runbook. Real runbooks link directly to live dashboards, permissions, and tools, get tested in suitable environments, and stay updated.
 
-### 6.3. Runbook tốt giúp người mới hỗ trợ đúng giới hạn
+### 6.3. Good runbooks help new responders act safely within bounds
 
-Một runbook nên trả lời:
+A runbook should answer:
 
-- **Tình huống nào áp dụng?** Dấu hiệu phải quan sát được.
-- **Người thực hiện cần quyền gì?** Nếu thiếu quyền, ai có thể giúp?
-- **Bước đầu nào an toàn?** Ưu tiên kiểm tra chỉ đọc, không tác động dữ liệu.
-- **Khi nào phải dừng?** Ví dụ nghi lộ dữ liệu, mất tính nhất quán hoặc thay đổi vượt quyền.
-- **Chứng cứ nào cần giữ?** Thời gian, version, correlation ID, tác động, kết quả test.
-- **Thế nào là khôi phục?** Không chỉ trang trạng thái xanh mà cả hành vi nghiệp vụ cần thiết.
-- **Khi nào cập nhật tài liệu?** Sau release lớn, sự cố hoặc phát hiện mới.
+- **When does it apply?** Observable trigger signals.
+- **What permissions are needed?** If lacking access, who can execute?
+- **What safe first steps exist?** Prioritize read-only checks that mutate no data.
+- **When must you stop?** E.g., suspected data leak, broken consistency, or out-of-scope edits.
+- **What evidence must be preserved?** Timestamps, version, correlation ID, impact, test results.
+- **What defines restored?** Not just green status pages, but core business behavior too.
+- **When is it updated?** After major releases, incidents, or new discoveries.
 
-Nếu một runbook thường xuyên thất bại vì lỗi thời, nó chính là một **vấn đề chất lượng vận hành**. Nhóm cần có người sở hữu và kiểm chứng định kỳ thay vì đổ lỗi cho người trực.
+If a runbook repeatedly fails because it is outdated, that is an **operational quality defect**. Assign ownership and periodic verification instead of blaming responders.
 
-## 7. Quan sát chất lượng dịch vụ sau bàn giao
+## 7. Observing Service Quality Post-Handover
 
-### 7.1. Cần nhìn cả kỹ thuật lẫn hành vi người dùng
+### 7.1. Watch both engineering and user behavior
 
-Một API trả HTTP 200 chưa chắc đăng ký được ghi đúng; một hệ thống không có lỗi 5xx vẫn có thể xác nhận vượt sức chứa. Chất lượng vận hành cần quan sát:
+An API returning HTTP 200 does not guarantee registration saved properly; zero 5xx errors can still overbook seats. Operational quality needs visibility across:
 
-| Nhóm tín hiệu | Ví dụ | Cách dùng cẩn trọng |
+| Signal group | Examples | Careful interpretation |
 | --- | --- | --- |
-| **Kỹ thuật** | Tỷ lệ lỗi server, độ trễ, bão hòa tài nguyên, độ ổn định DB, hàng đợi. | Không kết luận nghiệp vụ đúng chỉ từ CPU hoặc HTTP status. |
-| **Nghiệp vụ** | Yêu cầu đăng ký thành công, từ chối hợp lệ, dữ liệu trùng, vượt sức chứa. | Định nghĩa “thành công” phải phù hợp trạng thái dữ liệu cuối. |
-| **Trải nghiệm** | Học viên hoàn tất hành trình, hiểu xác nhận, số lần retry. | Cần phân biệt lỗi ứng dụng với người dùng tự hủy thao tác. |
-| **Hỗ trợ** | Số ticket cùng chủ đề, thời gian chờ, trường hợp phải chuyển tuyến. | Ticket nhiều có thể do nhu cầu tăng hoặc kênh báo lỗi dễ dùng hơn. |
-| **An toàn/riêng tư** | Sự kiện truy cập trái quyền, dấu hiệu lộ dữ liệu, hành vi bất thường. | Tuân thủ chính sách bảo mật và giới hạn người được xem dữ liệu. |
-| **Phát hành** | Thời điểm deploy, version, feature flag, tỷ lệ rollout. | Phải gắn lỗi với phạm vi người dùng và thay đổi thực tế. |
+| **Technical** | Server error rates, latency, resource saturation, DB health, queues. | Never infer business correctness solely from CPU or HTTP codes. |
+| **Business** | Successful registrations, valid rejections, duplicates, overbooking. | "Success" must match final database state. |
+| **Experience** | Learners completing flows, understanding confirmation, retry counts. | Separate app errors from intentional user cancellations. |
+| **Support** | Ticket counts by topic, wait times, escalation rates. | More tickets might reflect higher demand or an easier contact form. |
+| **Safety / privacy** | Unauthorized access events, leak indicators, abnormal behavior. | Follow security policies and restrict who views sensitive logs. |
+| **Release** | Deploy timestamps, versions, feature flags, rollout percentages. | Tie bugs to real user scopes and changes. |
 
-### 7.2. SLI, SLO và SLA
+### 7.2. SLIs, SLOs, and SLAs
 
-- **Service Level Indicator (SLI)** là cách đo một đặc tính dịch vụ, chẳng hạn tỷ lệ yêu cầu đăng ký hợp lệ có kết quả đúng trong thời gian được định nghĩa.
-- **Service Level Objective (SLO)** là mục tiêu cho SLI trong một cửa sổ thời gian được thống nhất.
-- **Service Level Agreement (SLA)** là thỏa thuận với nghĩa vụ hoặc hệ quả tương ứng; không phải mọi SLO nội bộ đều là SLA.
+- **Service Level Indicator (SLI):** measure of a service property, e.g., share of valid registration requests yielding accurate outcomes within defined time.
+- **Service Level Objective (SLO):** target for an SLI over an agreed window.
+- **Service Level Agreement (SLA):** agreement carrying explicit obligations or consequences; not every internal SLO is an SLA.
 
-Ví dụ minh họa: trong một cửa sổ quan sát, có **985** trong **1.000** lần đăng ký hợp lệ đạt định nghĩa thành công đã thống nhất:
-
-\[
-\text{Tỷ lệ thành công}=\frac{985}{1000}\times100\%=98{,}5\%.
-\]
-
-Con số này không cho biết mức **98,5%** có được chấp nhận hay không nếu chưa có SLO, mẫu đo, đối tượng, mức lỗi dữ liệu và rủi ro. Một lỗi lộ thông tin cá nhân hiếm gặp vẫn có thể nghiêm trọng hơn nhiều lỗi giao diện thông thường.
-
-### 7.3. Error budget và đánh đổi thay đổi
-
-Một số đội SRE dùng **error budget** để thảo luận mức sai lệch cho phép so với một SLO trong một cửa sổ đo.
-
-Ví dụ **thuần minh họa**: nếu SLO là **99,9%** số yêu cầu hợp lệ trong một tháng được xử lý đúng, phần chưa đạt mục tiêu tương ứng là **0,1%** theo chính định nghĩa SLI ấy. Với **100.000** yêu cầu thuộc tập tính toán:
+Illustrative example: in one observation window, **985** of **1,000** valid registrations met the agreed success definition:
 
 \[
-100.000\times(1-0{,}999)=100\ \text{yêu cầu}.
+\text{Success rate}=\frac{985}{1000}\times100\%=98.5\%.
 \]
 
-Đó **không phải giấy phép cố ý làm sai 100 đăng ký** hoặc bỏ quy định về dữ liệu/riêng tư. Error budget chỉ hữu ích khi SLI/SLO được định nghĩa cẩn thận, có chính sách sử dụng và không che giấu hậu quả mất dữ liệu hoặc vi phạm an toàn.
+This number alone does not tell whether **98.5%** is acceptable without knowing the SLO, sample, audience, data-error severity, and risks. One rare personal-data leak can outweigh many minor UI glitches.
 
-### 7.4. Log, metric, trace phải phục vụ điều tra mà vẫn bảo vệ người dùng
+### 7.3. Error budgets and change trade-offs
 
-Một log hữu ích có thể chứa:
+Some SRE teams use an **error budget** to discuss allowable deviation from an SLO within a window.
+
+**Purely illustrative** example: if the SLO is **99.9%** of valid monthly requests handled properly, allowed shortfall is **0.1%** under that exact SLI definition. With **100,000** qualifying requests:
+
+\[
+100,000\times(1-0.999)=100\ \text{requests}.
+\]
+
+That is **not a license to deliberately break 100 registrations** or ignore data/privacy rules. Error budgets help only when SLIs/SLOs are carefully defined, governed by policy, and never mask data loss or safety breaches.
+
+### 7.4. Logs, metrics, and traces must aid debugging while protecting users
+
+A useful log might contain:
 
 ~~~json
 {
@@ -337,1054 +337,1052 @@ Một log hữu ích có thể chứa:
 }
 ~~~
 
-Đây là **dữ liệu giả để minh họa**, không phải bản ghi người dùng thật. Log không nên chứa mật khẩu, token, chi tiết thanh toán hoặc thông tin cá nhân vượt mục đích. Cần phân quyền truy cập, giới hạn thời gian lưu, và quản lý correlation ID/định danh sao cho hỗ trợ điều tra mà không tạo rủi ro mới.
+This is **synthetic sample data**, not real user records. Logs must never hold passwords, tokens, payment details, or excessive personal info. Enforce access controls, retention limits, and correlation IDs supporting investigation without creating new risks.
 
-### 7.5. Alert phải dẫn đến hành động rõ
+### 7.5. Alerts must drive clear action
 
-Một cảnh báo tốt nên trả lời:
+A good alert answers:
 
-1. Điều kiện nào bị vi phạm và mức độ ảnh hưởng là gì?
-2. Người trực có thể kiểm tra/tác động an toàn những gì?
-3. Runbook và đầu mối escalation ở đâu?
-4. Mức khẩn cấp và cách thông báo ra sao?
-5. Khi nào cảnh báo được xem là đã khôi phục?
+1. Which condition broke and what is the impact severity?
+2. What can responders safely inspect or act on?
+3. Where are the runbook and escalation contacts?
+4. What is the urgency level and notification route?
+5. When is the alert considered resolved?
 
-Nếu mọi sự kiện nhỏ đều gọi người trực, **alert fatigue** khiến tín hiệu nghiêm trọng dễ bị bỏ sót. Nhóm nên đánh giá khả năng hành động và hậu quả thực tế của cảnh báo, không chỉ tăng số lượng dashboard.
+If every minor event pages on-call staff, **alert fatigue** causes severe signals to be missed. Evaluate alerts by actionability and real consequences, not by adding more dashboards.
 
-## 8. Tiếp nhận và phân loại yêu cầu hỗ trợ một cách nhất quán
+## 8. Consistent Intake and Classification of Support Requests
 
-### 8.1. Đường tiếp nhận nên đơn giản cho người dùng
+### 8.1. Intake paths should be simple for users
 
-Người dùng không cần biết nội bộ có bao nhiêu nhóm hay phân biệt bug/incident/change trước khi được giúp. Họ cần kênh rõ để gửi vấn đề, biết điều gì được yêu cầu và khi nào có thông tin tiếp theo.
+Users do not need to know internal team boundaries or classify bug vs. incident vs. change before getting help. They need a clear submission channel, clarity on required details, and timely expectations on next updates.
 
-Trong nội bộ, nhóm có thể phân loại:
+Internally, teams can classify:
 
-| Nhóm tình huống | Ví dụ | Phương án điều phối |
+| Situation group | Example | Routing approach |
 | --- | --- | --- |
-| **Câu hỏi/hướng dẫn** | “Làm sao xem khóa đã đăng ký?” | Hướng dẫn an toàn, cập nhật FAQ nếu câu hỏi lặp. |
-| **Service request** | Yêu cầu hỗ trợ thao tác nằm trong chính sách. | Theo quy trình hỗ trợ và quyền được giao. |
-| **Defect** | Trạng thái đã ghi nhận khác hành vi kỳ vọng. | Tái hiện, đánh giá rủi ro, lập kế hoạch sửa và test. |
-| **Incident** | Dịch vụ đang bị gián đoạn hoặc có dấu hiệu gây tác động cần ứng cứu. | Kích hoạt quy trình sự cố theo mức độ. |
-| **Security/privacy concern** | Có thể đọc hồ sơ của người khác. | Chuyển kênh bảo mật phù hợp, hạn chế việc phổ biến chi tiết. |
-| **Product feedback/feature request** | “Muốn có danh sách chờ cho lớp đầy.” | Làm rõ giá trị, đưa vào quá trình quyết định Product Backlog. |
-| **Problem / nguyên nhân lặp** | Nhiều incident cùng liên quan retry của API. | Phân tích nguyên nhân hệ thống và đối sách lâu dài. |
+| **Question / guidance** | "How do I see my enrolled courses?" | Safe guidance; update FAQ if recurring. |
+| **Service request** | Authorized operational assistance request. | Follow support workflows and assigned permissions. |
+| **Defect** | Recorded state differs from expected behavior. | Reproduce, assess risk, plan fix and tests. |
+| **Incident** | Service disrupted or causing harm needing response. | Activate incident workflow per severity. |
+| **Security / privacy concern** | Possible access to another user's profile. | Route to security channel; restrict detail sharing. |
+| **Product feedback / feature request** | "Want a waitlist for full classes." | Clarify value; enter Product Backlog ordering. |
+| **Problem / recurring root cause** | Multiple incidents tied to API retries. | Systemic root-cause analysis and durable countermeasure. |
 
-Các tên gọi tham khảo những cách làm quản lý dịch vụ phổ biến, **không phải nhãn bắt buộc của Scrum hay Kanban**. Một sự kiện có thể vừa là incident đang cần ứng cứu, vừa tạo defect và hành động phòng ngừa sau đó.
+Terms follow common service-management practice and **are not mandatory Scrum or Kanban labels**. One event can simultaneously be an active incident requiring mitigation, yield a defect, and drive preventive actions afterward.
 
-### 8.2. Mẫu ticket hỗ trợ đủ thông tin nhưng không xâm phạm riêng tư
+### 8.2. Support ticket template with enough info without invading privacy
 
 ~~~text
-Mã yêu cầu: SUP-EXAMPLE-017
-Kênh nhận: Hệ thống hỗ trợ
-Tác vụ: Học viên tự đăng ký khóa miễn phí
-Thời gian (kèm múi giờ): 2026-11-01 15:12 +07:00
-Triệu chứng: Sau khi xác nhận, trình duyệt báo lỗi mạng,
-             người học không rõ đã đăng ký thành công chưa
-Phạm vi: Một phản ánh đã xác minh; chưa biết có nhiều người bị ảnh hưởng
-Môi trường/phiên bản: Theo metadata hệ thống
+Ticket ID: SUP-EXAMPLE-017
+Channel: Support portal
+Task: Learner self-registering for free course
+Timestamp (with timezone): 2026-11-01 15:12 +07:00
+Symptom: After confirming, browser reported network error;
+         learner unsure if registration succeeded
+Scope: One verified report; unknown if broader population affected
+Environment / version: Per system metadata
 Correlation ID: example-request-42
-Tác động: Có nguy cơ người học gửi lại và gây nhầm lẫn
-Đã kiểm tra: Hướng dẫn tra trạng thái an toàn; chưa kết luận dữ liệu
-Mức độ ban đầu: Cần triage theo chính sách
-Đầu mối tiếp theo: Nhóm đăng ký / on-call theo lịch
-Thời điểm cập nhật tiếp: Theo thỏa thuận kênh hỗ trợ
+Impact: Risk of learner resubmitting and confusion
+Checked: Guided safe status check; data state not yet confirmed
+Initial severity: Needs triage per policy
+Next owner: Registration team / scheduled on-call
+Next update time: Per support channel agreement
 ~~~
 
-Đây là dữ liệu giả. Trong hệ thống thật **không yêu cầu người dùng gửi mật khẩu, mã OTP, token, thông tin thẻ hoặc toàn bộ hồ sơ** qua ticket thông thường. Dùng mã tham chiếu, quyền tra cứu và cơ chế xác minh danh tính được thiết kế phù hợp.
+This is synthetic data. In real systems **never ask users to send passwords, OTPs, tokens, card details, or full personal files** via ordinary tickets. Use reference IDs, authorized lookup tools, and proper identity verification.
 
-### 8.3. Ba câu hỏi trước khi chuyển tuyến
+### 8.3. Three questions before escalating
 
-1. **Người dùng đang muốn hoàn tất việc gì?** Không chỉ “nút bị lỗi”.
-2. **Có nguy cơ gây thêm hại khi họ thử lại không?** Ví dụ đăng ký trùng hoặc thanh toán lặp.
-3. **Đã có bằng chứng gì và còn điều nào chưa biết?** Thời gian, thông báo, trạng thái chính xác, dữ liệu và phạm vi ảnh hưởng.
+1. **What task was the user trying to complete?** Not just "button broke."
+2. **Does retrying risk extra harm?** E.g., duplicate enrollments or double charges.
+3. **What evidence exists and what remains unknown?** Timestamp, exact message, true state, data, and blast radius.
 
-Nếu có dấu hiệu sự cố an toàn hoặc dữ liệu, support cần **nâng cấp sớm**, không tiếp tục yêu cầu người dùng lặp thao tác cho đến khi biết an toàn.
+If safety or data integrity is suspect, support should **escalate early** rather than telling users to keep retrying until safety is confirmed.
 
-## 9. Triage và escalation: chuyển đúng vấn đề tới đúng người
+## 9. Triage and Escalation: Routing Issues to the Right People
 
-### 9.1. Severity khác priority
+### 9.1. Severity differs from priority
 
-- **Severity:** mức hậu quả đang xảy ra hoặc có khả năng xảy ra cho người dùng/dịch vụ.
-- **Urgency:** mức cấp bách theo thời gian; trì hoãn có thể làm ảnh hưởng lan rộng hay bỏ lỡ thời điểm quan trọng.
-- **Priority:** thứ tự hành động so với công việc khác, xét hậu quả, độ khẩn, phụ thuộc và giá trị.
+- **Severity:** level of actual or potential harm to users/service.
+- **Urgency:** time sensitivity; delay could widen impact or miss critical windows.
+- **Priority:** order of action relative to other work, weighing impact, urgency, dependencies, and value.
 
-Một lỗi giao diện nhỏ được báo trước buổi demo có thể cấp bách với việc trình diễn, nhưng không tự tương đương lỗi lộ dữ liệu. Một trường hợp ảnh hưởng ít người vẫn có severity cao nếu hậu quả an toàn nghiêm trọng.
+A minor UI typo reported right before a demo might feel urgent for presentation, yet does not equal a data leak. A bug affecting few people can still carry high severity if safety impact is grave.
 
-### 9.2. Ma trận mức độ minh họa, không phải chuẩn phổ quát
+### 9.2. Illustrative severity matrix, not a universal standard
 
-| Mức minh họa | Tín hiệu gợi ý | Phản ứng |
+| Illustrative level | Indicative signals | Response |
 | --- | --- | --- |
-| **Nghiêm trọng** | Rò rỉ dữ liệu, mất toàn vẹn dữ liệu, dịch vụ cốt lõi ngừng hoạt động diện rộng hoặc có nguy cơ gây hại đáng kể. | Kích hoạt ngay quy trình ứng cứu tương ứng; có điều phối, hạn chế tác động và truyền thông theo thẩm quyền. |
-| **Cao** | Chức năng quan trọng không dùng được đối với nhóm người dùng đáng kể, workaround khó hoặc nhiều giao dịch không chắc trạng thái. | Chuyển tuyến kỹ thuật sớm, giám sát ảnh hưởng, quyết định giảm tác động. |
-| **Trung bình** | Một chức năng phụ bị lỗi nhưng có workaround an toàn, phạm vi hạn chế. | Ghi nhận và xử lý theo chính sách hỗ trợ/ưu tiên, cập nhật người dùng. |
-| **Thấp** | Vấn đề hiển thị nhỏ hoặc câu hỏi sử dụng ít tác động. | Hỗ trợ/ghi nhận để cải tiến; không mặc định gọi incident. |
+| **Critical** | Data breach, integrity loss, core outage, or substantial harm risk. | Trigger immediate incident response; coordinate, contain impact, communicate per authority. |
+| **High** | Core feature unusable for sizable group, hard workaround, or many uncertain transactions. | Escalate technically early, monitor impact, decide containment. |
+| **Medium** | Secondary feature broken with safe workaround, limited scope. | Log and handle per support/priority policy; update user. |
+| **Low** | Minor visual glitch or low-impact usage question. | Support/log for improvement; do not default to incident. |
 
-Không có mốc số phút khôi phục, mức P1/P2 hoặc cam kết SLA **mặc định** từ bảng này. Tổ chức phải định nghĩa mức độ, quyền kích hoạt, nhịp cập nhật và thời gian đáp ứng dựa trên dịch vụ, hợp đồng, chính sách và nghĩa vụ thực.
+No universal minute targets, P1/P2 tiers, or SLAs are **prescribed** by this table. Organizations define tiers, triggers, update cadences, and response times based on service contracts, policies, and real duties.
 
-### 9.3. Escalation chức năng và escalation thẩm quyền
+### 9.3. Functional escalation vs. authority escalation
 
-**Escalation chức năng:** chuyển cho người/nhóm có chuyên môn cần thiết, chẳng hạn DB, API, IAM, nhà cung cấp.
+**Functional escalation:** routing to needed expertise—such as DB, API, IAM, or external vendors.
 
-**Escalation thẩm quyền:** xin quyết định vượt quyền xử lý, chẳng hạn cho phép dừng release, thay đổi cấu hình production, thông báo sự cố bảo mật hoặc tạm ngưng dịch vụ.
+**Authority escalation:** requesting decisions beyond one's mandate—such as halting a release, changing production config, issuing security notices, or suspending service.
 
-Hai đường này có thể xảy ra đồng thời. Không nên liên tục chuyển ticket theo cấp quản lý khi vấn đề cần chuyên gia kỹ thuật; cũng không được tự vượt quyền bảo mật chỉ vì biết cách thay đổi hệ thống.
+Both can happen concurrently. Do not keep bouncing tickets up management chains when technical specialists are needed; nor bypass security rules merely because someone knows how to edit production directly.
 
-### 9.4. Chuyển tuyến không được làm mất ngữ cảnh
+### 9.4. Escalation must preserve context
 
-Một bản handoff hỗ trợ nên chứa:
+A proper support handoff includes:
 
-- Tóm tắt **tình trạng và tác động**, phân biệt sự kiện đã xác minh với giả thuyết.
-- Khoảng thời gian và phiên bản/môi trường liên quan.
-- Các bước tái hiện an toàn hoặc correlation ID.
-- Những hành động đã thử và kết quả, tránh làm lặp thao tác nguy hiểm.
-- Người đầu mối và thời điểm cập nhật tiếp theo.
-- Các rủi ro về dữ liệu, quyền và người dùng đang bị ảnh hưởng.
+- Summary of **state and impact**, separating verified facts from hypotheses.
+- Timeframes and relevant build/environment versions.
+- Safe reproduction steps or correlation IDs.
+- Actions already tried and results, avoiding dangerous repeated steps.
+- Assigned tracking owner and next update time.
+- Known risks to data, permissions, and affected users.
 
-“Đã chuyển cho backend” mà không có bằng chứng và người theo dõi chỉ tạo thêm hàng đợi. Mục tiêu là **chuyển thông tin cần thiết để giải quyết**, không chỉ chuyển quyền sở hữu ticket.
+"Passed to backend" with zero evidence or owner merely builds another queue. The goal is **transferring information needed to resolve**, not dumping ticket ownership.
 
-## 10. Ứng cứu sự cố khi phần mềm đang gây tác động
+## 10. Incident Response When Software Causes Active Impact
 
-### 10.1. Ưu tiên hạn chế ảnh hưởng, không phải tìm người viết lỗi
+### 10.1. Prioritize limiting harm, not hunting who wrote the bug
 
-Khi dịch vụ đang gây hại, mục tiêu đầu tiên là **bảo vệ người dùng và khôi phục trạng thái chấp nhận được**. Phân tích nguyên nhân sâu có thể diễn ra song song nếu đủ năng lực, nhưng không được để việc tranh luận ai chịu lỗi trì hoãn biện pháp an toàn.
+When live service causes harm, the top goal is **protecting users and restoring acceptable state**. Deep root-cause analysis can run alongside if capacity allows, yet arguing about blame must never delay containment.
 
-Một vòng ứng cứu tham khảo:
+A reference response loop:
 
 ~~~mermaid
 flowchart TD
-    A["Alert / phản ánh có bằng chứng"] --> B["Đánh giá tác động và mức nghiêm trọng"]
-    B --> C{"Có incident cần ứng cứu?"}
-    C -- "Không" --> D["Theo luồng hỗ trợ / backlog"]
-    C -- "Có" --> E["Kích hoạt điều phối, người trực, kênh liên lạc"]
-    E --> F["Hạn chế ảnh hưởng: tạm dừng, giảm phạm vi, khôi phục an toàn"]
-    F --> G["Kiểm tra hành vi nghiệp vụ, dữ liệu và tín hiệu dịch vụ"]
-    G --> H{"Đã ổn định?"}
-    H -- "Chưa" --> F
-    H -- "Có" --> I["Cập nhật người dùng, kết thúc ứng cứu theo chính sách"]
-    I --> J["Hậu kiểm: nguyên nhân, phòng ngừa, backlog"]
-    J --> K["Kiểm chứng cải tiến trong các vòng sau"]
+    A["Alert / verified report"] --> B["Assess impact and severity"]
+    B --> C{"Incident needing response?"}
+    C -- "No" --> D["Follow support / backlog flow"]
+    C -- "Yes" --> E["Activate lead, on-call, comms channel"]
+    E --> F["Contain impact: pause, narrow scope, safe recovery"]
+    F --> G["Verify business behavior, data, and service signals"]
+    G --> H{"Stabilized?"}
+    H -- "Not yet" --> F
+    H -- "Yes" --> I["Update users; close response per policy"]
+    I --> J["Postmortem: causes, prevention, backlog"]
+    J --> K["Verify improvements in subsequent cycles"]
 ~~~
 
-Sơ đồ là định hướng chung. Khi sự cố liên quan dữ liệu cá nhân, tài chính hoặc hệ thống an toàn tính mạng, phải tuân thủ **quy trình ứng cứu chuyên biệt và thẩm quyền pháp lý/kỹ thuật áp dụng**.
+This diagram gives general direction. When incidents touch personal data, finance, or life-safety systems, follow **specialized incident procedures and applicable legal/technical authorities**.
 
-### 10.2. Những vai trò có thể tách ra trong sự cố lớn
+### 10.2. Roles that can separate during major incidents
 
-| Chức năng | Trách nhiệm trong lúc ứng cứu |
+| Function | Responsibility during response |
 | --- | --- |
-| **Điều phối sự cố** | Giữ tổng quan trạng thái, mức ảnh hưởng, người tham gia, quyết định và nhịp cập nhật. |
-| **Người xử lý kỹ thuật** | Kiểm chứng nguyên nhân, giảm tác động và triển khai giải pháp theo quyền được giao. |
-| **Người truyền thông** | Thông báo có căn cứ tới support, stakeholder và người dùng/đối tác cần biết. |
-| **Người ghi nhận sự kiện** | Timeline, thay đổi, dấu vết cần bảo toàn và việc còn mở. |
-| **Người phụ trách dữ liệu/bảo mật khi cần** | Đánh giá rủi ro, nghĩa vụ thông báo, bảo toàn bằng chứng và giảm thiểu tác hại. |
+| **Incident coordinator** | Maintains overview of status, impact, responders, decisions, and update cadence. |
+| **Technical responder** | Verifies causes, mitigates impact, and executes authorized fixes. |
+| **Communications lead** | Delivers grounded updates to support, stakeholders, and affected users/partners. |
+| **Scribe / timeline recorder** | Logs timeline, changes, preserved evidence, and open follow-ups. |
+| **Data / privacy lead when needed** | Assesses risks, notification duties, evidence preservation, and harm reduction. |
 
-Ở sự cố nhỏ, một số chức năng có thể do cùng một người đảm nhận; ở sự cố nghiêm trọng, việc tách giúp tránh người đang sửa hệ thống phải đồng thời trả lời tất cả cuộc gọi. **Không biến ma trận trên thành bộ role Agile chính thức.**
+In small incidents, one person may cover multiple functions; in major incidents, separation keeps engineers fixing the system from fielding constant status calls. **Never turn this matrix into formal Agile roles.**
 
-### 10.3. Quy trình giao tiếp trong sự cố
+### 10.3. Incident communication protocol
 
-Một bản cập nhật tốt trả lời:
+A strong update answers:
 
-1. **Điều gì đã được xác nhận?** Tránh khẳng định nguyên nhân khi chỉ có giả thuyết.
-2. **Ai/khả năng nào bị ảnh hưởng?** Nêu phạm vi có bằng chứng.
-3. **Đang làm gì để hạn chế tác động?** Không công bố chi tiết nhạy cảm.
-4. **Người dùng nên làm gì?** Đưa hướng dẫn an toàn, tránh yêu cầu retry có thể ghi trùng.
-5. **Khi nào cập nhật tiếp?** Chỉ cam kết thời điểm hoặc nhịp đã được đội điều phối thống nhất.
+1. **What is confirmed?** Avoid stating guesses about root cause as facts.
+2. **Who / which capabilities are affected?** State evidence-backed scope.
+3. **What is being done to contain impact?** Omit sensitive security details.
+4. **What should users do?** Give safe instructions; warn against risky retries that could duplicate data.
+5. **When is the next update?** Commit only to timestamps or cadences agreed by coordination.
 
-Không nên hứa “sẽ sửa hoàn toàn trước 15:00” khi chưa có căn cứ. Tốt hơn là nêu sự thật, công việc đang tiến hành và mốc **cập nhật thông tin** có thể giữ được.
+Avoid promising "fully fixed by 15:00" without basis. Better to state facts, active work, and a **next-update time** you can keep.
 
-### 10.4. Workaround, khôi phục tạm và sửa nguyên nhân
+### 10.4. Workaround, temporary mitigation, and permanent fix
 
-Ba việc khác nhau:
+Three distinct actions:
 
-- **Workaround:** cách giúp người dùng tiếp tục công việc trong phạm vi an toàn, không nhất thiết sửa nguyên nhân.
-- **Mitigation/khôi phục tạm:** giảm hoặc ngăn tác động đang xảy ra, như tắt tính năng gây lỗi nếu có cơ chế hợp lệ.
-- **Permanent fix:** xử lý nguyên nhân đã được kiểm chứng và ngăn vấn đề lặp lại.
+- **Workaround:** lets users safely finish tasks without necessarily fixing the root cause.
+- **Mitigation / temporary recovery:** reduces or stops active harm, such as disabling a faulty feature via valid controls.
+- **Permanent fix:** addresses verified root causes and prevents recurrence.
 
-Ví dụ, tạm dừng tạo đăng ký mới để tránh vượt sức chứa có thể là một **biện pháp bảo vệ dữ liệu**, nhưng cũng khiến người dùng không đăng ký được. Người có thẩm quyền phải cân nhắc và truyền thông tác động. Sau khi khôi phục, nhóm vẫn cần sửa, kiểm thử, đánh giá dữ liệu bị ảnh hưởng và giải quyết những trường hợp người dùng cần hỗ trợ.
+For example, pausing new registrations to prevent overbooking can be a **data-protection measure**, yet blocks users from enrolling. Authorized leads must weigh and communicate trade-offs. After restoration, the team still fixes, tests, reconciles affected records, and assists impacted users.
 
-### 10.5. Không kết thúc sự cố chỉ vì dashboard chuyển xanh
+### 10.5. Never close an incident merely because dashboards turn green
 
-Điều kiện khôi phục có thể bao gồm:
+Restoration criteria may include:
 
-- Tín hiệu lỗi/độ trễ về mức được chấp nhận.
-- Hành vi nghiệp vụ quan trọng hoạt động trên bản thực theo cách kiểm tra an toàn.
-- Dữ liệu đã ghi trong sự cố được đánh giá và có kế hoạch xử lý sai lệch.
-- Người dùng bị ảnh hưởng được hướng dẫn phù hợp.
-- Những thành phần phụ thuộc ổn định và không có dấu hiệu tái phát.
-- Các hành động theo dõi còn lại có người chịu trách nhiệm.
+- Error/latency signals back within acceptable levels.
+- Core business flows verified safely on live systems.
+- Records written during the outage assessed with a repair plan.
+- Affected users given appropriate guidance.
+- Dependencies stable with no relapse signs.
+- Remaining follow-up actions assigned to owners.
 
-**Service restoration** và **problem resolution** có thể tách thời điểm. Nhóm có thể kết thúc giai đoạn ứng cứu khi dịch vụ đã ổn định theo chính sách, trong khi defect và hành động phòng ngừa tiếp tục được quản lý minh bạch.
+**Service restoration** and **problem resolution** can happen at different times. Teams may end active incident response once service stabilizes per policy while managing defects and prevention transparently afterward.
 
-## 11. Hậu kiểm sự cố: học từ hệ thống thay vì tìm một người để đổ lỗi
+## 11. Incident Postmortems: Learning From the System Instead of Blaming One Person
 
-### 11.1. Vì sao cần post-incident review?
+### 11.1. Why run a post-incident review?
 
-Sau khi dịch vụ đã ổn định, câu hỏi không chỉ là **“ai đã sửa lỗi?”** mà còn:
+Once service stabilizes, ask not only **"who fixed it?"** but also:
 
-- Điều kiện nào khiến lỗi có thể xảy ra?
-- Vì sao chúng ta không phát hiện được từ thiết kế, kiểm thử hoặc CI?
-- Những tín hiệu nào đã có nhưng chưa ai thấy, hoặc đã thấy nhưng không thể hành động?
-- Vì sao quá trình ứng cứu mất nhiều thời gian?
-- Khâu nào khiến support hoặc người dùng không biết trạng thái thật?
-- Đối sách nào ngăn lỗi tái diễn, và làm sao biết đối sách có tác dụng?
+- Which conditions allowed the bug to happen?
+- Why did design, testing, or CI miss it?
+- Which signals existed unseen, or were seen yet unactionable?
+- Why did response take as long as it did?
+- Where did support or users lack accurate status visibility?
+- Which countermeasures prevent recurrence, and how will we verify they work?
 
-**Blameless postmortem/hậu kiểm không đổ lỗi** giúp nhóm nhìn vào hệ thống, công cụ, giao tiếp, áp lực công việc và điều kiện thực tế. Nó **không xóa accountability**: vẫn phải có người chịu trách nhiệm hành động, quyết định đúng thẩm quyền, khôi phục dữ liệu khi cần và thông báo theo nghĩa vụ.
+**Blameless postmortems** examine systems, tools, communication, workload pressures, and real conditions. They **do not erase accountability**: individuals remain accountable for action follow-through, authorized decisions, data recovery, and required notifications.
 
-### 11.2. Kết cấu một buổi hậu kiểm thực dụng
+### 11.2. Structure of a pragmatic review
 
-| Nội dung | Câu hỏi |
+| Section | Questions |
 | --- | --- |
-| **Tác động** | Ai bị ảnh hưởng, trong bao lâu, dữ liệu nào cần kiểm tra? |
-| **Timeline** | Tín hiệu bắt đầu khi nào, ai phát hiện, lúc nào phản ứng/khôi phục? |
-| **Hiện tượng quan sát** | Những log, metric, test hoặc phản hồi nào đáng tin? |
-| **Các yếu tố góp phần** | Code, API, dữ liệu, CI, runbook, chính sách, phụ thuộc, giao tiếp? |
-| **Điều đã làm tốt** | Cảnh báo nào hữu ích, biện pháp nào nhanh và an toàn? |
-| **Điều có thể cải thiện** | Tại sao phản hồi/khôi phục chậm hoặc thông tin chưa đầy đủ? |
-| **Hành động** | Làm gì, ai chịu trách nhiệm, cần quyền/phụ thuộc nào và kiểm chứng thế nào? |
-| **Theo dõi** | Khi nào xem kết quả, điều kiện để đóng hành động phòng ngừa? |
+| **Impact** | Who was affected, for how long, which records need auditing? |
+| **Timeline** | When did signals start, who noticed, when did response/recovery happen? |
+| **Observed facts** | Which logs, metrics, tests, or reports are reliable? |
+| **Contributing factors** | Code, APIs, data, CI, runbooks, policies, dependencies, comms? |
+| **What went well** | Which alerts helped, which actions were fast and safe? |
+| **What can improve** | Why was response/recovery slow or info incomplete? |
+| **Actions** | What to do, who owns it, what permissions/dependencies apply, how to verify? |
+| **Follow-up** | When to check results, exit criteria for preventive actions? |
 
-Với sự cố nhỏ, ghi vài mục có ý nghĩa là đủ; với sự cố nghiêm trọng, tổ chức có thể yêu cầu hồ sơ chi tiết hoặc bằng chứng pháp lý/bảo mật. Không dùng quy mô tài liệu như thước đo chất lượng học hỏi.
+For minor incidents, a few meaningful bullets suffice; for major incidents, organizations may require detailed records or legal/security artifacts. Never judge learning quality by document length.
 
-### 11.3. “Five Whys” chỉ là công cụ đặt câu hỏi
+### 11.3. "Five Whys" is only a questioning prompt
 
-Ví dụ về một chuỗi **giả thuyết chưa được kiểm chứng**:
+Example of an **unverified hypothesis chain**:
 
-1. Vì sao học viên gửi lại nhiều lần? Vì họ thấy timeout và không biết kết quả thật.
-2. Vì sao không biết kết quả? Vì giao diện không có cách tra cứu trạng thái yêu cầu trước.
-3. Vì sao trường hợp này chưa được xử lý? Vì ví dụ acceptance criteria chủ yếu xét phản hồi thành công thông thường.
-4. Vì sao refinement thiếu ví dụ timeout sau commit? Vì người hiểu nghiệp vụ và chuyên gia kiểm thử chưa trao đổi về giao dịch lặp.
-5. Vì sao điều đó không được phát hiện trước release? Vì CI thiếu test mô phỏng phản hồi bị mất sau khi DB đã lưu.
+1. Why did learners resubmit repeatedly? Because they saw timeouts and didn't know true outcomes.
+2. Why didn't they know outcomes? Because UI lacked a request-status lookup path.
+3. Why wasn't that handled? Because acceptance examples mostly covered normal success responses.
+4. Why did refinement miss post-commit timeouts? Because domain and testing experts hadn't discussed repeated transactions.
+5. Why wasn't it caught pre-release? Because CI lacked tests simulating lost responses after DB commit.
 
-Đây **không phải kết luận root cause** cho hệ thống thực tế. Nhóm phải xác minh qua log, mã, hợp đồng API, test và các bằng chứng khác. Nguyên nhân có thể **đa yếu tố**: idempotency, transaction, trạng thái giao diện, thời điểm rollout và cả dữ liệu test. Đừng dừng ở câu “người dùng nhấn hai lần” hoặc “developer bất cẩn”.
+This is **not a final root-cause verdict** for a real system. Verify against logs, code, API contracts, tests, and evidence. Causes are often **multi-factor**: idempotency, transactions, UI states, rollout timing, and test data. Never stop at "user clicked twice" or "developer was careless."
 
-### 11.4. Hành động phòng ngừa cần kiểm chứng được
+### 11.4. Preventive actions must be verifiable
 
-Một hành động như **“nâng cao ý thức kiểm thử”** khó biết khi nào hoàn tất. Những hành động có thể kiểm chứng hơn:
+An action like **"be more careful during testing"** is hard to verify. More verifiable actions:
 
-| Đối sách | Bằng chứng hoàn tất | Tín hiệu sau áp dụng |
+| Countermeasure | Completion evidence | Post-application signal |
 | --- | --- | --- |
-| Bổ sung tình huống retry sau timeout vào ví dụ đăng ký. | Acceptance criteria được làm rõ và nhất quán với nghiệp vụ. | Những PBI tương tự có kiểm tra tình huống lỗi mạng. |
-| Thêm integration test cho request lặp và trạng thái DB. | Test chạy trên bản tích hợp, chứng minh không tạo đăng ký trùng. | Ít lỗi dữ liệu tương tự xuất hiện sau phát hành. |
-| Thêm cách tra cứu trạng thái an toàn trên giao diện. | Học viên thử xác minh trạng thái thật mà không tạo request mới. | Ít yêu cầu hỗ trợ “đã đăng ký hay chưa?”. |
-| Bổ sung alert về bất nhất dữ liệu. | Cảnh báo được kiểm tra thử, người trực có runbook. | Thời gian từ phát hiện tới xử lý giảm. |
-| Cập nhật hướng dẫn support và đường escalation. | Support thử xử lý tình huống giả lập đúng giới hạn. | Giảm số lần chuyển tuyến thiếu thông tin. |
+| Add post-timeout retry case to registration examples. | Acceptance criteria clarified and aligned with business rules. | Similar PBIs include network-failure checks. |
+| Add integration test for repeated requests and DB state. | Test runs on integrated build, proving zero duplicate enrollments. | Fewer similar data bugs post-release. |
+| Add safe status-lookup view in UI. | Learners verify true status without issuing new requests. | Fewer "did I get registered?" support tickets. |
+| Add data-inconsistency alert. | Alert tested; on-call has runbook. | Time from detection to response drops. |
+| Update support guides and escalation path. | Support drills simulated scenarios within bounds. | Fewer context-free escalations. |
 
-Những tín hiệu trên cần được đo với **bối cảnh và dữ liệu tương đương**. Nếu số yêu cầu hỗ trợ giảm khi lượng học viên giảm, không thể quy toàn bộ tác dụng cho hướng dẫn mới.
+Measure those signals against **comparable context and volume**. If support volume drops only because fewer learners enrolled, do not credit the new guide entirely.
 
-## 12. Hỗ trợ người dùng hiệu quả: kiến thức, hướng dẫn và trải nghiệm
+## 12. Effective User Support: Knowledge, Guidance, and Experience
 
-### 12.1. Support giúp người dùng đạt kết quả, không chỉ đóng ticket
+### 12.1. Support helps users succeed, not just close tickets
 
-Một ticket có thể được đóng vì người dùng không phản hồi hoặc vì nhân viên gửi hướng dẫn, trong khi học viên vẫn không biết mình đã đăng ký thành công chưa. Do đó, chất lượng hỗ trợ cần xem:
+A ticket can close because the user stopped replying or an agent sent canned steps, while the learner still has no idea if they are registered. Thus support quality must assess:
 
-1. **Tác vụ người dùng có được giải quyết hoặc có workaround an toàn không?**
-2. **Họ có nhận được thông tin đúng và dễ hiểu không?**
-3. **Thông tin nhạy cảm có được bảo vệ không?**
-4. **Vấn đề có lặp lại hoặc phải chuyển tuyến quá nhiều lần không?**
-5. **Nguyên nhân sản phẩm có được phản ánh cho nhóm cải tiến không?**
+1. **Was the user's task resolved or given a safe workaround?**
+2. **Did they receive accurate, understandable info?**
+3. **Was sensitive info protected?**
+4. **Did issues recur or bounce across excessive escalations?**
+5. **Were product root causes fed back to the improvement team?**
 
-Hỗ trợ xuất sắc không chỉ là khả năng trả lời nhanh; đôi khi support cần chủ động nói “xin đừng gửi lại thao tác” nếu có nguy cơ ghi dữ liệu trùng, sau đó hướng dẫn cách tra trạng thái thật.
+Great support is not just fast replies; sometimes agents must proactively say "please do not submit again" when duplicates threaten, then guide users to check true status.
 
-### 12.2. Tổ chức tri thức theo hai lớp
+### 12.2. Two-tier knowledge organization
 
-| Lớp tri thức | Đối tượng | Nội dung phù hợp |
+| Knowledge tier | Audience | Suitable content |
 | --- | --- | --- |
-| **Hướng dẫn người dùng** | Học viên, giảng viên, người quản trị được phép. | Cách đăng ký, xem trạng thái, giải thích thông báo, các giới hạn rõ ràng. |
-| **Knowledge base nội bộ** | Support, kỹ thuật, vận hành theo quyền. | Cách xác minh, mã lỗi, runbook, escalation, hạn chế đã biết và cách kiểm chứng khôi phục. |
+| **User guides** | Learners, instructors, authorized admins. | How to register, check status, interpret notices, clear scope limits. |
+| **Internal knowledge base** | Support, engineering, ops per permissions. | Verification steps, error codes, runbooks, escalation, known limits, recovery verification. |
 
-Những lỗi phổ biến đáng đưa vào FAQ nếu:
+Common issues belong in FAQs when:
 
-- Có thể giải thích bằng ngôn ngữ người dùng.
-- Hướng dẫn **không yêu cầu bỏ kiểm soát an toàn**.
-- Vấn đề đủ lặp để tài liệu tạo giá trị.
-- Có người giữ tài liệu đúng khi sản phẩm thay đổi.
+- Explainable in plain user language.
+- Guidance **never requires bypassing safety controls**.
+- Recurring often enough that docs deliver value.
+- Someone maintains docs as the product evolves.
 
-Không biến FAQ thành cách né sửa một lỗi thật nghiêm trọng. Nếu người dùng phải thực hiện mười bước thủ công để bù một hành vi sản phẩm sai, nhóm nên xem đó là tín hiệu cải tiến sản phẩm.
+Never use FAQs to dodge fixing serious defects. If users must perform ten manual steps to work around broken product behavior, treat that as a product-improvement signal.
 
-### 12.3. Kịch bản hỗ trợ an toàn cho “không biết đã đăng ký thành công”
+### 12.3. Safe support script for "unsure if registration succeeded"
 
-Một luồng trao đổi tham khảo:
+A reference flow:
 
-1. Xác minh danh tính người liên hệ theo cơ chế hợp lệ, không hỏi mật khẩu/OTP.
-2. Hỏi **khóa học và khoảng thời gian thao tác**, tránh yêu cầu gửi toàn bộ hồ sơ cá nhân qua chat không bảo vệ.
-3. Dùng công cụ được phân quyền để **tra trạng thái đăng ký thực** trước khi đề nghị thử lại.
-4. Nếu đã có đăng ký hiệu lực, xác nhận trạng thái và chỉ dẫn cách người dùng tự xem trong sản phẩm.
-5. Nếu chưa có và dịch vụ đang ổn định, hướng dẫn thao tác lại theo quy trình được kiểm chứng.
-6. Nếu không thể xác định hoặc có nghi vấn dữ liệu sai, **dừng hướng dẫn retry**, chuyển người có chuyên môn cùng correlation ID an toàn.
-7. Cập nhật ticket, kết quả và phản hồi nếu phát hiện lỗi thông báo hoặc lỗi sản phẩm.
+1. Verify caller identity via valid mechanisms—never ask for passwords or OTPs.
+2. Ask for **course and approximate timestamp**, avoiding full personal records over unsecured chat.
+3. Use authorized tools to **check true registration state** before suggesting any retry.
+4. If a valid registration exists, confirm status and show how users can check it in-app.
+5. If none exists and service is healthy, guide re-submission via verified steps.
+6. If indeterminate or data looks corrupt, **stop advising retries**, and escalate to specialists with a safe correlation ID.
+7. Update ticket, outcome, and feed back if messaging or product defects emerge.
 
-Lưu ý: quy trình tra dữ liệu phải có **kiểm soát quyền và lưu dấu truy cập phù hợp**. Không lấy lý do “support cần hỗ trợ nhanh” để cấp quyền sửa mọi bản ghi cho mọi nhân viên.
+Note: status lookup requires **proper access controls and audit logging**. Never grant everyone edit rights to all database records just so "support can resolve faster."
 
-### 12.4. Giao tiếp không làm tăng lo lắng hoặc tạo cam kết giả
+### 12.4. Communicating without raising anxiety or making false promises
 
-Một câu trả lời hữu ích nên:
+A helpful reply should:
 
-- Thừa nhận **triệu chứng cụ thể** và vấn đề người dùng đang cố giải quyết.
-- Phân biệt **đã xác minh** với **đang điều tra**.
-- Nêu **bước an toàn tiếp theo**; không bắt người dùng lặp hành vi rủi ro.
-- Cho biết kênh và nhịp cập nhật đã được xác nhận.
-- Không hứa hoàn tiền, dữ liệu đã sửa hoặc thời hạn khắc phục nếu chưa có quyết định hợp lệ.
+- Acknowledge the **specific symptom** and goal the user tried to accomplish.
+- Distinguish **verified facts** from **active investigation**.
+- State the **safe next step**, never pushing risky repeat actions.
+- Give confirmed update channels and cadences.
+- Never promise refunds, repaired data, or fix ETAs without authorized decisions.
 
-Ví dụ minh họa:
+Illustrative example:
 
-> “Chúng tôi đã tiếp nhận trường hợp bạn không thấy kết quả sau khi xác nhận đăng ký. Trước khi thử lại, vui lòng kiểm tra mục Đăng ký của tôi; nếu trạng thái vẫn chưa rõ, hãy phản hồi theo mã yêu cầu hỗ trợ để nhóm xác minh. Không cần cung cấp mật khẩu hay mã xác thực.”
+> "We received your report about not seeing a result after confirming registration. Before trying again, please check 'My Registrations'; if status remains unclear, reply with your support ticket ID so our team can verify safely. No password or verification code is needed."
 
-Nếu giao diện chưa có mục “Đăng ký của tôi” thì **không được hướng dẫn như thể tính năng đã tồn tại**; thay bằng đường xác minh được hỗ trợ thật. Nội dung mẫu cần được kiểm tra với sản phẩm đang chạy.
+If the UI does not actually have a "My Registrations" section yet, **never instruct users as if it exists**; substitute the genuinely supported verification path. Sample scripts must be verified against the live product.
 
-### 12.5. Giảm gánh nặng support bằng cải tiến sản phẩm
+### 12.5. Reducing support load through product improvements
 
-Những phản ánh giống nhau có thể chỉ ra:
+Similar tickets often point to:
 
-- Thông báo quá chung chung.
-- Không có trang tra trạng thái sau lỗi mạng.
-- Hướng dẫn thiếu ví dụ trực quan.
-- Cơ chế retry không idempotent.
-- Trạng thái dữ liệu bị lệch giữa các dịch vụ.
-- Khả năng tiếp cận kém khiến một nhóm người dùng không hoàn tất tác vụ.
+- Overly vague messages.
+- No status-lookup page after network errors.
+- Guides lacking visual examples.
+- Non-idempotent retry handling.
+- Status drift between services.
+- Poor accessibility blocking a group from finishing tasks.
 
-Support và Product Owner nên cùng xem **chủ đề lặp, tác động và chi phí thao tác thủ công**. Sửa nguyên nhân trong sản phẩm có thể giúp người dùng hơn việc liên tục đào tạo nhân viên hỗ trợ về cùng một workaround.
+Support and the Product Owner should jointly inspect **recurring themes, impact, and manual-handling costs**. Fixing root causes in the product often helps users far more than repeatedly training agents on the same workaround.
 
-## 13. Đưa phản hồi vận hành trở lại Product Backlog
+## 13. Feeding Operational Feedback Back Into the Product Backlog
 
-### 13.1. Mọi phản ánh đều đáng lắng nghe, không phải mọi phản ánh đều là cam kết
+### 13.1. Every report deserves listening; not every report is a commitment
 
-Product Backlog trong Scrum là **danh sách nổi lên, có thứ tự** của những điều cần thiết để cải thiện sản phẩm; Product Owner chịu trách nhiệm quản lý và ordering. Sau bàn giao, backlog nên phản ánh những điều nhóm học được:
+In Scrum, the Product Backlog is an **emergent, ordered list** of what is needed to improve the product; the Product Owner manages and orders it. Post-handover, the backlog should reflect learnings:
 
-- Defect làm sai hành vi đã cam kết.
-- Các lỗi về độ tin cậy, bảo mật hoặc vận hành.
-- Nhu cầu cải thiện thông báo/hành trình người dùng.
-- Khả năng mới được đề xuất.
-- Công việc kỹ thuật làm giảm rủi ro hoặc mở khóa giá trị.
-- Thử nghiệm để kiểm chứng một giả định chưa chắc chắn.
+- Defects violating committed behavior.
+- Reliability, security, or operational gaps.
+- Needs to clarify messaging/user journeys.
+- Proposed new capabilities.
+- Engineering work reducing risk or unlocking value.
+- Experiments testing uncertain assumptions.
 
-Tuy nhiên, **tạo ticket không phải hứa thực hiện**. Product Owner có thể đề nghị làm rõ, đưa vào backlog ở thứ tự thích hợp, hoãn hoặc từ chối khi không phù hợp mục tiêu. Những nghĩa vụ ứng cứu đang gây hại vẫn đi theo cơ chế tương ứng, không đợi phiên refinement tiếp theo.
+However, **opening a ticket is not a promise to build**. The Product Owner may clarify, place it at an appropriate order, defer, or decline if misaligned with goals. Urgent active-harm responses still follow incident tracks without waiting for refinement.
 
-### 13.2. Phân biệt sửa lỗi, làm rõ và mở rộng phạm vi
+### 13.2. Distinguishing bug fixes, clarification, and scope expansion
 
-| Phản hồi | Cách hiểu ban đầu | Hướng xử lý |
+| Feedback | Initial framing | Handling approach |
 | --- | --- | --- |
-| Đăng ký có thể trùng dù quy tắc cấm | **Defect** về hành vi/nhất quán dữ liệu. | Đánh giá mức ảnh hưởng, sửa với test hồi quy, xem có cần incident response. |
-| Người dùng không hiểu “đăng ký đã ghi nhận” nghĩa là gì | Có thể là **vấn đề usability/thiếu làm rõ**; cần kiểm tra cam kết cũ. | Quan sát người dùng, xác định sửa lỗi hay PBI cải tiến. |
-| Muốn nhận SMS trước buổi học | **Đề nghị khả năng mới** nếu không thuộc phạm vi cũ. | Làm rõ giá trị, đồng ý nhận tin, chi phí, phụ thuộc; PO ordering. |
-| Cần khôi phục cảnh báo hỏng vì thay đổi cấu hình | **Cải tiến/defect vận hành**, có thể cấp bách. | Xử lý đúng rủi ro và bổ sung kiểm soát phát hành. |
-| Muốn tự xem trạng thái của bản ghi đã lưu sau timeout | Có thể là **cơ hội cải tiến và giảm rủi ro**. | Phân tích tần suất, tác động, lát cắt giá trị và bằng chứng. |
-| Muốn nhân viên sửa đăng ký của mọi học viên qua một nút | Nhu cầu nghiệp vụ **kèm rủi ro phân quyền**. | Không chấp nhận ngay; làm rõ thẩm quyền, audit và trường hợp sử dụng. |
+| Registration can duplicate despite rule | **Defect** in behavior/data consistency. | Assess impact, fix with regression tests, check if incident response needed. |
+| Users misunderstand "registration received" | Potential **usability/clarity gap**; check prior commitments. | Observe users; decide defect fix vs. improvement PBI. |
+| Want SMS reminders before class | **New capability request** if outside prior scope. | Clarify value, opt-in consent, cost, dependencies; PO orders. |
+| Restore broken alert from config change | **Operational defect/improvement**, possibly urgent. | Handle per risk and add release checks. |
+| Want self-service status check after timeout | **Improvement and risk-reduction opportunity**. | Assess frequency, impact, value slice, and evidence. |
+| Staff want one button to edit any learner's registration | Business need **with permission risk**. | Do not accept blindly; clarify authority, audit, and use cases. |
 
-Không nên định nghĩa defect chỉ dựa vào cảm giác của người gửi, cũng không nên gọi mọi yêu cầu khó là “scope creep”. Cần đối chiếu hành vi đã cam kết, ranh giới hiện tại, DoD, bằng chứng thực và tác động.
+Neither define defects solely by a sender's mood nor dismiss tough needs as "scope creep." Compare against committed behavior, current boundaries, DoD, real evidence, and impact.
 
-### 13.3. Từ ticket hỗ trợ sang PBI có giá trị
+### 13.3. Turning a support ticket into a valuable PBI
 
-Một phản ánh ban đầu:
+Initial report:
 
-> “Đăng ký bị treo, tôi phải gửi lại ba lần.”
+> "Registration hung; I had to submit three times."
 
-Sau khi làm rõ, có thể hình thành PBI:
+After clarification, a PBI emerges:
 
-**Tên:** Học viên xem được trạng thái đăng ký sau khi mất phản hồi mạng.
+**Title:** Learner views registration status after lost network response.
 
-**Vấn đề:** người học không biết request trước đã được lưu hay chưa, dễ lặp thao tác và phải nhờ hỗ trợ.
+**Problem:** learners cannot tell if prior request saved, tempting retries and support calls.
 
-**Giá trị kỳ vọng:** giúp học viên tự phục vụ, giảm tác động retry và giảm số ticket về trạng thái mơ hồ.
+**Expected value:** enables self-service, cuts retry impact, lowers status-confusion tickets.
 
-**Một số điều kiện chấp nhận:**
+**Some acceptance conditions:**
 
 ~~~gherkin
-Feature: Kiểm tra trạng thái đăng ký sau lỗi kết nối
+Feature: Check registration status after connection error
 
-  Scenario: Yêu cầu ban đầu đã được lưu nhưng mất phản hồi
-    Given học viên A đã có một đăng ký hiệu lực cho khóa X
-    And phản hồi của yêu cầu đăng ký bị gián đoạn
-    When A mở lại trang đăng ký của chính mình
-    Then A thấy trạng thái đăng ký đã ghi nhận đúng
-    And việc tải lại trang không tạo đăng ký hiệu lực thứ hai
+  Scenario: Initial request saved yet response was lost
+    Given learner A already has a valid registration for course X
+    And the registration request response was interrupted
+    When A reopens their own registration page
+    Then A sees the accurate recorded registration status
+    And reloading the page does not create a second valid registration
 
-  Scenario: Chưa có đăng ký hiệu lực
-    Given A chưa có đăng ký hiệu lực cho khóa X
-    When A kiểm tra trạng thái đăng ký của mình
-    Then hệ thống hiển thị trạng thái thật
-    And không tự báo thành công nếu chưa có dữ liệu xác nhận
+  Scenario: No valid registration exists yet
+    Given A has no valid registration for course X
+    When A checks their registration status
+    Then the system displays the true status
+    And does not falsely show success without confirmed data
 
-  Scenario: Người dùng khác cố xem trạng thái
-    Given B không có quyền xem đăng ký của A
-    When B yêu cầu trạng thái đăng ký của A
-    Then hệ thống từ chối truy cập
+  Scenario: Another user attempts to view status
+    Given B lacks permission to view A's registration
+    When B requests A's registration status
+    Then the system denies access
 ~~~
 
-Đây là **ví dụ học tập**, chưa phải test chạy được. Developers và người có thẩm quyền cần xác nhận quy tắc dữ liệu, retry và quyền truy cập trong hệ thống thật.
+This is a **learning example**, not runnable tests. Developers and authorized owners must verify exact data, retry, and permission rules in the real system.
 
-### 13.4. Product Owner sắp thứ tự dựa trên giá trị và rủi ro
+### 13.4. Product Owner orders based on value and risk
 
-Một đề nghị cải tiến có thể được đánh giá theo:
+An improvement proposal can be weighed by:
 
-1. **Tác động người dùng:** ai bị ảnh hưởng, họ không hoàn tất được tác vụ gì?
-2. **Mức nguy hiểm:** có mất dữ liệu, lộ thông tin hoặc giao dịch sai?
-3. **Chi phí trì hoãn:** mỗi kỳ chờ gây thêm công sức hỗ trợ, thiệt hại hoặc mất cơ hội gì?
-4. **Sự phù hợp Product Goal:** có tiến gần trạng thái sản phẩm đang hướng tới?
-5. **Năng lực và phụ thuộc:** làm trong một lát cắt có giá trị được không? Có rủi ro kỹ thuật chưa rõ?
-6. **Bằng chứng:** phản hồi định tính, dữ liệu sử dụng, tín hiệu sự cố có đủ tin cậy không?
+1. **User impact:** who is affected, what tasks are blocked?
+2. **Hazard level:** data loss, leaks, or wrong transactions?
+3. **Cost of delay:** what extra support load, harm, or missed opportunity accrues each cycle?
+4. **Product Goal alignment:** does it advance the target product state?
+5. **Capacity & dependencies:** can it ship as a valuable slice? Any unclear technical risks?
+6. **Evidence:** are qualitative feedback, usage data, and incident signals credible?
 
-Khi cần, Product Owner có thể dùng Cost of Delay, WSJF, RICE hoặc cách ưu tiên khác như **công cụ hỗ trợ quyết định**, không phải công thức Scrum bắt buộc. Không biến mỗi chỉ số thành lý do trì hoãn ứng cứu sự cố đang gây hại.
+When helpful, the Product Owner can use Cost of Delay, WSJF, RICE, or other methods as **decision aids**, never mandatory Scrum formulas. Never let a scoring sheet delay mitigating active harm.
 
-### 13.5. Theo dõi người dùng sau khi làm thay đổi
+### 13.5. Follow up with users after making changes
 
-Giả sử nhóm đã triển khai trang tra cứu trạng thái. Không chỉ đóng PBI vì mã đã merge:
+Suppose the team builds the status-lookup page. Do not close the PBI just because code merged:
 
-- Đã đáp ứng DoD và phát hành tới nhóm người dùng phù hợp chưa?
-- Có thể quan sát được số tình huống trạng thái mơ hồ giảm không?
-- Người dùng hiểu nội dung và có thao tác lại an toàn không?
-- Support có biết hướng dẫn mới và có runbook cập nhật chưa?
-- Có phát sinh lỗ hổng phân quyền hoặc tác động dữ liệu ngoài dự kiến không?
+- Has it met DoD and released to the right audience?
+- Can we observe fewer ambiguous-status incidents?
+- Do users understand copy and retry safely?
+- Does support have new guides and updated runbooks?
+- Did any permission holes or unexpected data effects emerge?
 
-Đây là **vòng học hỏi**, không phải cam kết rằng một thay đổi chắc chắn làm giảm số ticket. Cần so sánh theo lượng người dùng, mùa vụ và kênh hỗ trợ tương đương.
+This is a **learning loop**, not a guarantee that one fix automatically lowers tickets. Compare against equivalent user volume, seasonality, and support channels.
 
-## 14. Release và vận hành an toàn: mở rộng từng bước và có đường khôi phục
+## 14. Safe Release and Operations: Gradual Expansion With Recovery Paths
 
-### 14.1. Một thay đổi có thể được triển khai trước khi mở sử dụng
+### 14.1. A change can deploy before being enabled for use
 
-Để giảm rủi ro, nhóm có thể:
+To reduce risk, teams can:
 
-- Merge code tương thích với phiên bản hiện tại.
-- Dùng **feature flag** để tạm ẩn khả năng chưa hoàn tất.
-- Triển khai lên môi trường phù hợp và xác minh bản tích hợp.
-- Mở cho một nhóm nhỏ người dùng có thể quan sát.
-- Theo dõi tín hiệu chất lượng, dữ liệu và trải nghiệm.
-- Mở rộng khi các điều kiện đã thống nhất đạt; dừng nếu rủi ro tăng.
+- Merge code compatible with the current version.
+- Use **feature flags** to temporarily hide unfinished capabilities.
+- Deploy to suitable environments and verify integration.
+- Open to a small observable user cohort.
+- Monitor quality, data, and experience signals.
+- Expand when agreed conditions pass; stop if risks climb.
 
-Feature flag **không phải ranh giới bảo mật**: nếu người dùng không được phép truy cập API, phải có kiểm tra phân quyền ở server. Một tính năng chưa đáp ứng DoD vẫn **không được gọi Increment Done** chỉ vì mã đã ẩn sau flag.
+Feature flags **are not security boundaries**: if a user must not call an API, enforce server-side authorization. Unfinished work failing DoD **still cannot be called a Done Increment** merely because code sits behind a flag.
 
-### 14.2. Các chiến lược triển khai và giới hạn
+### 14.2. Deployment strategies and limits
 
-| Chiến lược | Tác dụng | Điều cần cẩn trọng |
+| Strategy | Effect | Caution |
 | --- | --- | --- |
-| **Canary** | Thử trên một phần nhỏ lưu lượng/người dùng. | Lỗi dữ liệu có thể không đảo ngược dù nhóm thử nhỏ. |
-| **Rolling deployment** | Thay phiên bản dần qua nhiều instance. | Các phiên bản cũ/mới có thể cùng hoạt động, cần tương thích. |
-| **Blue–green** | Chuyển giữa hai môi trường chạy phiên bản khác nhau. | Dữ liệu chung, session, message và migrations vẫn cần xử lý. |
-| **Feature flag** | Tách deploy khỏi thời điểm bật hành vi. | Cần chủ sở hữu, chính sách phân quyền và kế hoạch gỡ flag. |
-| **Rollback/revert** | Quay lại một phiên bản hoặc cấu hình an toàn theo quy trình. | Không tự hoàn tác dữ liệu, email, thanh toán hoặc side effects. |
-| **Forward fix** | Đưa thay đổi sửa nhỏ vào khi rollback không an toàn. | Cần đánh giá tác động, quyền và kiểm thử; không chọn chỉ vì nhanh. |
+| **Canary** | Test on a small slice of traffic/users. | Data bugs may be irreversible even in tiny cohorts. |
+| **Rolling deployment** | Gradually replace running instances. | Old/new versions coexist; compatibility required. |
+| **Blue–green** | Switch between two environments running distinct versions. | Shared DBs, sessions, messages, migrations still need care. |
+| **Feature flag** | Separate deploy from behavior activation. | Requires owner, auth policies, and cleanup plan. |
+| **Rollback / revert** | Return to a safe version/config per procedure. | Does not undo data, emails, payments, or external side effects. |
+| **Forward fix** | Ship a small fix when rollback is unsafe. | Requires impact review, authority, and tests; never pick solely for speed. |
 
-Không chiến lược nào phù hợp mọi hệ thống. Quyết định rollback hay forward fix cần dựa trên trạng thái dữ liệu, rủi ro, khả năng phục hồi và người có thẩm quyền.
+No strategy fits all systems. Rollback vs. forward fix depends on data state, risk, recoverability, and authorized decision-makers.
 
-### 14.3. Thay đổi dữ liệu cần kế hoạch riêng
+### 14.3. Data changes require dedicated plans
 
-Với schema hoặc hợp đồng API, có thể dùng cách **expand–migrate–contract**:
+For schemas or API contracts, **expand–migrate–contract** can help:
 
-1. Thêm khả năng/hợp đồng mới tương thích với phần đang chạy.
-2. Chuyển mã và dữ liệu từng bước, có quan sát và kiểm chứng.
-3. Chỉ bỏ cấu trúc cũ khi biết các thành phần phụ thuộc không còn sử dụng.
+1. Add new capabilities/contracts compatible with running code.
+2. Transition code and records incrementally with monitoring and verification.
+3. Drop old structures only once all dependents have migrated.
 
-Ví dụ, nếu nhóm đổi cấu trúc lưu trạng thái đăng ký, rollback code về phiên bản cũ sẽ có rủi ro nếu những bản ghi đã ghi theo schema mới không còn tương thích. Đội cần **kiểm tra migration/khôi phục bằng dữ liệu thử an toàn**, không coi “git revert” là phương án dữ liệu.
+For example, changing how registration status is stored makes rolling back code risky if new records break old builds. Teams must **test migrations/recovery on safe test data**, never treating `git revert` as a data recovery plan.
 
-### 14.4. Release readiness và exit criteria
+### 14.4. Release readiness and exit criteria
 
-Một cuộc trao đổi trước rollout có thể xét:
+A pre-rollout check might review:
 
-| Câu hỏi | Bằng chứng / quyết định |
+| Question | Evidence / decision |
 | --- | --- |
-| Increment đáp ứng DoD chưa? | Kiểm thử, review và chuẩn chất lượng đã thực sự đạt. |
-| Kịch bản nghiệp vụ quan trọng dùng được trên bản tích hợp chưa? | Smoke/E2E/contract/integration tests phù hợp. |
-| Những rủi ro nào còn tồn tại? | Danh sách rủi ro, phạm vi và người chịu trách nhiệm. |
-| Có ngưỡng dừng rollout không? | SLI/alert, điều kiện dữ liệu sai, quyền dừng được giao. |
-| Support đã nắm thay đổi chưa? | Release note, FAQ, runbook và đầu mối xác nhận. |
-| Có biết ai trực hỗ trợ khi triển khai? | Lịch trực, escalation, kênh liên lạc được xác nhận. |
-| Có khả năng khôi phục không? | Phương án rollback/forward fix, đánh giá migration/side effects. |
-| Sau khi release ai kiểm tra giá trị? | Product Owner, người dùng đại diện và phương pháp thu phản hồi. |
+| Does Increment meet DoD? | Tests, reviews, and quality standards actually passed. |
+| Do core business scenarios work on integrated build? | Suitable smoke/E2E/contract/integration tests. |
+| Which risks remain? | Risk list, scope, and accountable owners. |
+| Are rollout stop thresholds set? | SLIs/alerts, bad-data conditions, stop authority assigned. |
+| Is support briefed on changes? | Release notes, FAQs, runbooks, confirmed contacts. |
+| Is on-call coverage clear during deploy? | Roster, escalation, comms channels confirmed. |
+| Is recovery viable? | Rollback/forward fix plan; migration/side-effect assessment. |
+| Who checks post-release value? | Product Owner, representative users, feedback methods. |
 
-**Kiểm tra sẵn sàng không nhất thiết là hội đồng duyệt lớn**. Có thể tự động hóa các phép kiểm chứng và dùng người có thẩm quyền cho những quyết định rủi ro thực sự. Tổ chức phải giữ các yêu cầu bắt buộc theo chính sách/ngành.
+**Readiness checks need not be giant approval boards.** Automate repeatable checks and involve authorized humans for real risk decisions. Maintain mandatory industry/organizational controls.
 
-### 14.5. “Hypercare” có thể hữu ích nhưng không nên là chế độ chữa cháy mãi mãi
+### 14.5. "Hypercare" helps, yet must not become permanent firefighting
 
-Một số nhóm tăng cường theo dõi/hỗ trợ trong thời gian ngay sau một thay đổi lớn, đôi khi gọi là **hypercare**. Cách làm này có thể gồm:
+Some teams boost monitoring/support right after major changes—sometimes called **hypercare**. This can include:
 
-- Kênh phối hợp nhanh giữa support–Developers–on-call.
-- Dashboard và ngưỡng cảnh báo theo thay đổi.
-- Lịch theo dõi có người chịu trách nhiệm.
-- Tổng hợp câu hỏi người dùng để sửa tài liệu hoặc sản phẩm.
-- Tiêu chí chuyển về vận hành thông thường.
+- Fast comms channel linking support–Developers–on-call.
+- Change-specific dashboards and alert thresholds.
+- Assigned monitoring schedule.
+- Synthesizing user questions to fix docs or product.
+- Exit criteria to return to normal operations.
 
-Hypercare không phải sự kiện Scrum bắt buộc và **không thay thế chuẩn DoD**. Nếu mỗi lần release đều cần toàn bộ đội làm ngoài giờ trong thời gian dài, đó là tín hiệu cần cải thiện kỹ thuật, khả năng triển khai hoặc kiến trúc, không phải một trạng thái bình thường của Agile.
+Hypercare is not a mandatory Scrum event and **never replaces DoD**. If every release requires the whole team working overtime for weeks, that signals needed improvements in engineering, deployment, or architecture—not normal Agile operations.
 
-## 15. Tình huống xuyên suốt: lỗi mạng sau đăng ký trong ngày mở lớp
+## 15. End-to-End Scenario: Network Error After Registration on Class Opening Day
 
-### 15.1. Bối cảnh minh họa
+### 15.1. Illustrative context
 
-Nền tảng học trực tuyến đã mở luồng đăng ký khóa miễn phí cho học viên. Đội vừa phát hành bản có cải thiện thông báo và cơ chế gọi API.
+An online learning platform opened free-course enrollment to learners. The team just deployed an update improving notices and API calls.
 
-Trong thời gian mở đăng ký một lớp còn ít chỗ, một số học viên gửi yêu cầu nhưng thấy **“Không thể hoàn tất yêu cầu”**. Vài người thử lại, có người hỏi support có bị ghi hai lần hay không. Dashboard cho thấy độ trễ API tăng, nhưng chưa có bằng chứng rằng DB đã ghi trùng.
+During enrollment for a nearly full class, some learners submit requests and see **"Unable to complete request."** Several retry; some ask support if they were enrolled twice. Dashboards show rising API latency, without proof yet of duplicate DB records.
 
-**Dữ liệu và timeline sau đây hoàn toàn giả định để học tập.** Không được suy ra đây là sự cố đã xảy ra hoặc các con số là chuẩn cho một dịch vụ thực.
+**Data and timeline below are purely hypothetical for study.** Do not infer this was a real outage or treat figures as production benchmarks.
 
-### 15.2. Timeline quan sát ban đầu
+### 15.2. Initial observation timeline
 
-| Giờ địa phương minh họa (+07:00) | Sự kiện | Thông tin đã biết |
+| Illustrative local time (+07:00) | Event | Known facts |
 | --- | --- | --- |
-| **09:00** | Bắt đầu mở khả năng đăng ký cho nhóm học viên thử nghiệm. | Bản phát hành và phạm vi flag đã ghi nhận. |
-| **09:08** | Dashboard thấy độ trễ API tăng. | Chưa biết có sai dữ liệu. |
-| **09:11** | Support nhận ba ticket về thông báo lỗi sau khi bấm đăng ký. | Có phản ánh từ người dùng, chưa đại diện toàn bộ lưu lượng. |
-| **09:14** | On-call cùng Developers kiểm tra tín hiệu và phân loại sự cố. | Có request timeout; trạng thái DB của một số request chưa xác minh. |
-| **09:19** | Điều phối quyết định tạm dừng mở rộng rollout. | Hạn chế phạm vi bị ảnh hưởng theo quyền. |
-| **09:27** | Nhóm tìm được cách truy vết request bằng correlation ID. | Có trường hợp DB đã ghi thành công nhưng phản hồi HTTP không tới client. |
-| **09:35** | Support được cung cấp hướng dẫn tra trạng thái an toàn. | Không yêu cầu người dùng retry khi chưa xác minh. |
-| **09:47** | Nhóm xử lý nguyên nhân độ trễ theo quy trình kỹ thuật. | Cần kiểm chứng lại các kịch bản dữ liệu và retry. |
-| **10:10** | Các tín hiệu về mức chấp nhận; smoke test và kiểm tra dữ liệu đạt theo phạm vi đã xem. | Ứng cứu có thể chuyển sang giai đoạn theo dõi, chưa có kết luận toàn bộ hậu quả. |
-| **Ngày sau đó** | Nhóm tổ chức hậu kiểm và lập kế hoạch cải tiến. | Cần kiểm chứng nguyên nhân gốc và hành động phòng ngừa. |
+| **09:00** | Opened enrollment capability to pilot learner cohort. | Release build and flag scope logged. |
+| **09:08** | Dashboard shows API latency climbing. | Unknown whether data is wrong. |
+| **09:11** | Support receives three tickets about error notices after clicking Enroll. | User reports exist; not yet representative of all traffic. |
+| **09:14** | On-call and Developers inspect signals and classify incident. | Request timeouts observed; DB state of some requests unverified. |
+| **09:19** | Coordinator pauses rollout expansion. | Limits affected scope per authority. |
+| **09:27** | Team traces requests using correlation IDs. | Some cases succeeded in DB yet HTTP response never reached client. |
+| **09:35** | Support receives safe status-lookup guidance. | Advises users not to retry until verified. |
+| **09:47** | Team mitigates latency root cause via engineering workflow. | Must re-verify data and retry scenarios. |
+| **10:10** | Signals return acceptable; smoke and data checks pass in checked scope. | Response shifts to monitoring; full consequence audit still pending. |
+| **Next day** | Team holds postmortem and plans improvements. | Must verify root causes and preventive actions. |
 
-Timeline tạo ra **ngôn ngữ chung về sự kiện**. Không nên điền kết luận nguyên nhân vào những thời điểm chỉ mới có triệu chứng.
+Timelines build a **shared language of events**. Never insert assumed root causes at timestamps where only symptoms existed.
 
-### 15.3. Support xử lý như thế nào?
+### 15.3. How does support handle it?
 
-Khi tiếp nhận trường hợp, nhân viên hỗ trợ:
+Upon intake, support agents:
 
-1. Xác minh người yêu cầu theo cơ chế của sản phẩm.
-2. Ghi thời điểm, khóa học và mã correlation an toàn nếu có.
-3. Kiểm tra xem người học đã có đăng ký hiệu lực hay chưa qua công cụ **chỉ đọc theo quyền**.
-4. Nếu đã có bản ghi, xác nhận trạng thái; không tạo đăng ký mới.
-5. Nếu chưa có và hệ thống vẫn bất ổn, hướng dẫn người học **không thử lại** cho tới khi có thông báo an toàn.
-6. Nếu thấy hai bản ghi hoặc dấu hiệu sai dữ liệu, chuyển ngay theo chính sách sự cố dữ liệu.
-7. Cập nhật ticket và thời điểm có thông tin tiếp theo.
+1. Verify caller via product authentication mechanisms.
+2. Record timestamp, course, and safe correlation ID if available.
+3. Check whether a valid enrollment exists using **authorized read-only** tools.
+4. If recorded, confirm status; create no duplicate enrollment.
+5. If missing and system remains unstable, advise learner **not to retry** until safe notice arrives.
+6. If two records or corruption signs appear, escalate immediately under data-incident policy.
+7. Update ticket and next-update timing.
 
-Support **không tự sửa dữ liệu trực tiếp** để hoàn thành ticket nhanh. Với trường hợp cần sửa dữ liệu, phải có người có thẩm quyền, dấu vết và kế hoạch kiểm chứng.
+Support **never edits production data directly** just to close tickets fast. Data repairs require authorized owners, audit trails, and verification plans.
 
-### 15.4. On-call và Developers xử lý như thế nào?
+### 15.4. How do on-call and Developers handle it?
 
-Nhóm kỹ thuật:
+Engineering team:
 
-- Kiểm tra độ trễ, timeouts, phiên bản và phạm vi rollout.
-- Dùng correlation ID để đối chiếu yêu cầu với trạng thái cuối ở DB và thành phần phụ thuộc.
-- Xem liệu request lặp có tạo tác động trùng hay không; không chỉ nhìn status code.
-- Đánh giá có nên tạm dừng rollout/giảm lưu lượng hoặc khôi phục phiên bản.
-- Xác định cách sửa theo quyền được giao và kiểm tra rủi ro side effects.
-- Chạy lại những test bắt buộc về retry, concurrency và dữ liệu sau xử lý.
-- Cung cấp thông tin đã kiểm chứng cho support và người điều phối.
+- Inspects latency, timeouts, build versions, and rollout scope.
+- Uses correlation IDs to cross-check requests against final DB and dependency states.
+- Checks whether retried requests caused duplicate effects—never trusting status codes alone.
+- Evaluates pausing rollout, throttling traffic, or rolling back.
+- Implements authorized fixes and checks side-effect risks.
+- Re-runs mandatory retry, concurrency, and data tests post-fix.
+- Supplies verified facts to support and the coordinator.
 
-Khi nguyên nhân còn chưa rõ, nhóm phải **gọi đó là giả thuyết**. Không tự kết luận rằng timeout do “mạng học viên” chỉ vì máy chủ hiện vẫn hoạt động.
+While root cause stays uncertain, **label it a hypothesis**. Never blame timeouts on "learners' bad Wi-Fi" simply because servers are up.
 
-### 15.5. Product Owner và người điều phối xử lý như thế nào?
+### 15.5. How do Product Owner and coordinator handle it?
 
-**Người điều phối sự cố** bảo đảm tác động được đánh giá, có quyết định/nguồn thông tin nhất quán và việc ứng cứu không bị phân tán. **Product Owner** nắm ảnh hưởng tới giá trị sản phẩm, hỗ trợ làm rõ quy tắc nghiệp vụ và chuẩn bị quyết định thứ tự backlog cho những việc sửa/phòng ngừa.
+The **incident coordinator** ensures impact is assessed, comms/decisions stay unified, and mitigation stays focused. The **Product Owner** understands value impact, clarifies business rules, and prepares backlog ordering for fixes/prevention.
 
-Nếu sự cố đang gây hại, on-call phải ứng cứu theo **quy trình đã định**, không chờ Product Owner tổ chức một buổi refinement. Đồng thời, Product Owner không cần quyết định cấu hình DB cấp thấp nếu Developers/người vận hành có thẩm quyền và chuyên môn xử lý.
+During active harm, on-call executes **defined incident procedures**, without waiting for the Product Owner to schedule refinement. Likewise, the Product Owner need not micromanage low-level DB configs when Developers/ops hold expertise and authority.
 
-### 15.6. Sơ đồ xử lý lỗi mạng nhưng trạng thái ghi dữ liệu chưa rõ
+### 15.6. Flow for handling network errors when write state is unclear
 
 ~~~mermaid
 flowchart TD
-    A["Học viên gửi yêu cầu đăng ký"] --> B{"Có kết quả xác nhận rõ?"}
-    B -- "Có" --> C["Hiển thị đúng trạng thái thật"]
-    B -- "Không / timeout" --> D["Không tự suy rằng ghi dữ liệu thất bại"]
-    D --> E["Tra trạng thái bằng cơ chế an toàn / correlation ID"]
-    E --> F{"Trạng thái dữ liệu đã xác minh?"}
-    F -- "Đã đăng ký" --> G["Hiển thị đăng ký hiện có; không ghi thêm"]
-    F -- "Chưa đăng ký" --> H["Chỉ cho thử lại khi dịch vụ và chính sách an toàn cho phép"]
-    F -- "Không xác minh được" --> I["Chuyển tuyến hỗ trợ; không lặp thao tác rủi ro"]
-    H --> J["Kiểm tra idempotency và quyền ở server"]
+    A["Learner submits enrollment request"] --> B{"Clear confirmation received?"}
+    B -- "Yes" --> C["Display accurate true status"]
+    B -- "No / timeout" --> D["Do not assume write failed"]
+    D --> E["Look up status safely / via correlation ID"]
+    E --> F{"Data state verified?"}
+    F -- "Enrolled" --> G["Show existing enrollment; write nothing new"]
+    F -- "Not enrolled" --> H["Allow retry only when service and safety policy permit"]
+    F -- "Unverifiable" --> I["Escalate to support; avoid risky retries"]
+    H --> J["Enforce server-side idempotency and permissions"]
 ~~~
 
-Đây là **luồng tư duy**, không phải thuật toán production hoàn chỉnh. Để thực thi đúng, cần thiết kế giao dịch, idempotency, khả năng quan sát và quyền truy cập cụ thể.
+This is a **conceptual flow**, not a complete production algorithm. Execution requires proper transactions, idempotency, observability, and access control.
 
-### 15.7. Những kết quả phải xác minh trước khi khép lại
+### 15.7. Outcomes to verify before closing
 
-| Khía cạnh | Bằng chứng cần có |
+| Dimension | Required evidence |
 | --- | --- |
-| **Khôi phục dịch vụ** | Tỷ lệ lỗi/độ trễ và kịch bản đăng ký cốt lõi ở mức chấp nhận đã định. |
-| **Toàn vẹn dữ liệu** | Không có đăng ký trùng/vượt sức chứa trong phạm vi cần kiểm tra; trường hợp sai được xử lý đúng quy trình. |
-| **Quyền riêng tư** | Việc tra trạng thái không lộ bản ghi của người khác. |
-| **Truyền thông** | Người dùng bị ảnh hưởng có chỉ dẫn phù hợp; support biết trạng thái. |
-| **Dự phòng** | Test retry/concurrency được bổ sung và chạy đạt; alert/runbook được sửa nếu cần. |
-| **Giá trị sản phẩm** | Product Owner xem liệu người học có còn gặp khó trong việc tự xác nhận đăng ký hay không. |
+| **Service recovery** | Error/latency rates and core enrollment flow within defined acceptable bounds. |
+| **Data integrity** | Zero duplicate/over-capacity enrollments in checked scope; any bad records handled per policy. |
+| **Privacy** | Status lookup never exposes others' records. |
+| **Communication** | Affected users receive proper guidance; support knows status. |
+| **Prevention** | Retry/concurrency tests added and passing; alerts/runbooks updated if needed. |
+| **Product value** | Product Owner checks whether learners can still self-confirm enrollments smoothly. |
 
-Nếu dữ liệu không thể xác minh đầy đủ ngay, nhóm phải ghi **phạm vi chưa chắc chắn và người theo dõi**, không tuyên bố “mọi thứ đã được giải quyết” chỉ vì tốc độ API trở lại bình thường.
+If full data verification takes time, document **uncertain scope and assigned owner** rather than declaring "everything resolved" just because API latency normalized.
 
-### 15.8. Từ sự cố thành cơ hội cải tiến
+### 15.8. Turning incidents into improvements
 
-Một hậu kiểm có thể tạo các công việc:
+A postmortem can generate items:
 
-- **Defect/kiểm soát dữ liệu:** bảo đảm retry không ghi trùng trong mọi tình huống yêu cầu.
-- **Quality improvement:** thêm integration test mất phản hồi sau commit.
-- **Observability:** dashboard phân biệt timeout với trạng thái ghi dữ liệu thật.
-- **Runbook/support:** bổ sung bước tra cứu an toàn, thông báo người dùng khi trạng thái chưa rõ.
-- **Product improvement:** khả năng học viên tự xem trạng thái đăng ký không cần gọi nhân viên.
-- **Process improvement:** mời support và vận hành vào buổi làm rõ những thay đổi ảnh hưởng retry/rollout.
+- **Defect / data control:** ensure retries never double-write under any request pattern.
+- **Quality improvement:** add integration tests for dropped responses post-commit.
+- **Observability:** dashboards separating timeouts from true persistence outcomes.
+- **Runbook / support:** safe lookup steps, user notices when state is indeterminate.
+- **Product improvement:** self-service enrollment status view removing support calls.
+- **Process improvement:** include support and ops when refining retry/rollout-impacting changes.
 
-Không nên lập sáu ticket chỉ để có vẻ “đã hậu kiểm”. Mỗi hành động cần **lý do, chủ sở hữu, thứ tự/rủi ro, bằng chứng hoàn tất và cách kiểm tra tác dụng**.
+Do not spin up six tickets just to look "postmortem complete." Every action needs **rationale, owner, priority/risk, completion evidence, and effectiveness verification**.
 
-## 16. Thiết kế nhịp phối hợp hằng ngày và sau mỗi đợt phát hành
+## 16. Designing Daily and Post-Release Coordination Cadences
 
-### 16.1. Cộng tác theo sự kiện và rủi ro, không chỉ theo phòng ban
+### 16.1. Collaborate around events and risks, not just org silos
 
-Một hệ thống học hỏi hiệu quả cần các **đường trao đổi có chủ đích**:
+An effective learning system needs **intentional communication paths**:
 
-- **Khi đang có incident:** dùng kênh điều phối sự cố, người trực, đầu mối truyền thông và nhịp cập nhật phù hợp; ưu tiên khôi phục.
-- **Khi support gặp một vấn đề chưa rõ:** có cơ chế chuyển tuyến với dữ liệu tối thiểu, đúng quyền và thời điểm phản hồi.
-- **Khi chuẩn bị release:** Developers, support và vận hành xem thay đổi ảnh hưởng và khả năng giám sát/khôi phục.
-- **Khi nhiều phản ánh giống nhau:** Product Owner và nhóm liên quan đánh giá nguyên nhân, giá trị cải tiến và thứ tự backlog.
-- **Khi có thông tin mới về sản phẩm:** trao đổi với người dùng/stakeholder, cập nhật giả thuyết và điều kiện chấp nhận.
-- **Khi kết thúc sự cố hoặc đợt cải tiến:** kiểm tra bằng chứng để chọn đối sách có tác dụng.
+- **During active incidents:** incident channel, on-call, comms lead, regular updates; prioritize recovery.
+- **When support hits unclear issues:** escalation path with minimal authorized data and clear response times.
+- **When preparing releases:** Developers, support, and ops review impacts and monitoring/recovery readiness.
+- **When similar reports cluster:** Product Owner and team assess root causes, improvement value, and backlog order.
+- **When new product insights emerge:** align with users/stakeholders, update hypotheses and acceptance conditions.
+- **When closing incidents or improvements:** verify evidence that countermeasures worked.
 
-Không cần tạo sáu cuộc họp cố định nếu có thể xử lý bằng dashboard, ticket rõ bối cảnh hoặc trao đổi trực tiếp. Nhưng **việc không họp** không thể là lý do để thiếu người chịu trách nhiệm hay bỏ qua rủi ro.
+You do not need six recurring meetings when dashboards, clear tickets, or direct chat work. Yet **skipping meetings** must never leave ownership vague or risks neglected.
 
-### 16.2. Một bảng Kanban cho luồng hỗ trợ và khắc phục
+### 16.2. A Kanban board for support and remediation flow
 
 ~~~mermaid
 flowchart LR
-    A["Tiếp nhận"] --> B["Xác minh / triage"]
-    B --> C["Sẵn sàng xử lý"]
-    C --> D["Đang xử lý"]
-    D --> E["Kiểm chứng với hệ thống / người dùng"]
-    E --> F["Đã giải quyết / đóng vòng"]
-    E -. "Chưa đạt" .-> D
-    B -. "Sự cố khẩn" .-> G["Luồng incident riêng"]
-    G --> H["Khôi phục + hậu kiểm"]
+    A["Intake"] --> B["Verify / triage"]
+    B --> C["Ready to work"]
+    C --> D["In progress"]
+    D --> E["Verify with system / user"]
+    E --> F["Resolved / loop closed"]
+    E -. "Not passed" .-> D
+    B -. "Urgent incident" .-> G["Separate incident track"]
+    G --> H["Recover + postmortem"]
     H --> C
 ~~~
 
-Đây chỉ là một thiết kế tham khảo. Nếu dùng Kanban, nhóm cần định nghĩa:
+This is a reference layout only. If using Kanban, define:
 
-- **Started point:** ví dụ lúc một yêu cầu được nhận xử lý, không tính từ khi khách hàng tạo lần đầu nếu đang đo cycle time xử lý nội bộ.
-- **Finished point:** khi yêu cầu đã được xử lý và đóng vòng đúng chính sách, không chỉ khi người thực hiện trả lời “đã xong”.
-- **Explicit policies:** điều kiện vào/ra trạng thái, rework, blocked, chờ phản hồi và việc khẩn cấp.
-- **WIP control:** giới hạn lượng việc đang làm dở, ưu tiên hoàn tất hoặc xử lý blocker.
-- **Service Level Expectation (SLE):** kỳ vọng thời gian hoàn thành item với xác suất theo loại việc và dữ liệu phù hợp; không tự đồng nhất với SLA hợp đồng.
+- **Started point:** e.g., when picked up for handling, not customer submission time if measuring internal processing cycle time.
+- **Finished point:** when resolved and loop closed per policy, not merely when an agent replies "done."
+- **Explicit policies:** entry/exit criteria, rework, blocked items, awaiting user input, urgent expedite rules.
+- **WIP control:** limit active items; prioritize finishing or unblocking.
+- **Service Level Expectation (SLE):** probabilistic completion-time target per work type grounded in data; never equate blindly with contractual SLAs.
 
-Sự cố sản xuất nghiêm trọng có thể cần **luồng ứng cứu riêng** để không bị giữ trong hàng đợi công việc thông thường. Đồng thời cần minh bạch ảnh hưởng của việc ưu tiên khẩn đến những hạng mục khác.
+Severe production outages may need a **separate response track** so they never stall in ordinary queues, while keeping visible how urgent work displaces planned items.
 
-### 16.3. Phân tách hàng đợi mà không mất cái nhìn toàn hệ thống
+### 16.3. Separating queues without losing whole-system visibility
 
-Một tổ chức có thể có các bảng riêng:
+An organization may maintain distinct boards:
 
-| Luồng | Chủ yếu theo dõi | Liên kết cần giữ |
+| Stream | Primarily tracks | Links to preserve |
 | --- | --- | --- |
-| **Support requests** | Câu hỏi, xác minh, hướng dẫn, kết quả hỗ trợ. | Liên kết defect, incident, phản hồi sản phẩm khi cần. |
-| **Incidents** | Tác động, khôi phục, truyền thông và hậu kiểm. | Liên kết release/version, defect, problem và hành động phòng ngừa. |
-| **Product Backlog** | Cơ hội cải thiện sản phẩm có thứ tự. | Liên kết nguồn phản hồi, bằng chứng, rủi ro và Product Goal. |
-| **Engineering improvements** | Kiểm thử, observability, debt và khả năng bảo trì. | Thể hiện tác động đến sản phẩm, rủi ro và luồng công việc. |
+| **Support requests** | Questions, verification, guidance, resolution outcomes. | Links to defects, incidents, product feedback when relevant. |
+| **Incidents** | Impact, recovery, comms, postmortems. | Links to release/version, defects, problems, preventive actions. |
+| **Product Backlog** | Ordered product improvement opportunities. | Links to feedback sources, evidence, risks, Product Goal. |
+| **Engineering improvements** | Testing, observability, debt, maintainability. | Shows impact on product, risk, and workflow. |
 
-Không nhất thiết đưa mọi ticket support vào Product Backlog; không phải mọi lỗi triển khai đều cần tạo một PBI mới nếu đang có sự cố chưa được khôi phục. Nhưng các hệ thống phải có **khả năng truy ngược từ ảnh hưởng người dùng tới quyết định và thay đổi khắc phục** khi cần.
+Not every support ticket enters the Product Backlog; not every deploy glitch needs a new PBI while active recovery runs. Still, systems need **traceability from user impact to decisions and fixes** when needed.
 
-### 16.4. Nhịp xem xét minh họa
+### 16.4. Illustrative review cadences
 
-| Nhịp | Nội dung gợi ý | Kết quả mong muốn |
+| Cadence | Suggested focus | Desired output |
 | --- | --- | --- |
-| **Trong incident** | Tác động, điều đang làm, blockers, quyết định, nhịp cập nhật. | Một thông tin sự thật nhất quán, phản ứng an toàn. |
-| **Hằng ngày hoặc theo nhu cầu** | Ticket bị chặn, item già, lỗi lặp, tình trạng rollout. | Gỡ điểm nghẽn, không bỏ quên người dùng. |
-| **Sau release quan trọng** | Lỗi/độ trễ, dữ liệu, câu hỏi support, tín hiệu outcome. | Quyết định mở rộng, tạm dừng hoặc cải tiến. |
-| **Refinement/backlog review** | Các đề nghị mới và bằng chứng từ vận hành. | PBI rõ hơn, ordering có căn cứ. |
-| **Retrospective/kaizen** | Điều gì gây chờ, rework hoặc khó phối hợp? | Một vài thử nghiệm cải tiến có người theo dõi. |
-| **Hậu kiểm sự cố đáng kể** | Timeline, yếu tố góp phần, đối sách và bằng chứng. | Giảm khả năng tái diễn hoặc mức tác động. |
+| **During incidents** | Impact, active actions, blockers, decisions, update cadence. | One shared truth, safe response. |
+| **Daily or as needed** | Blocked tickets, aging items, recurring bugs, rollout health. | Clear bottlenecks; no neglected users. |
+| **Post-major release** | Errors/latency, data, support questions, outcome signals. | Expand, pause, or improve decisions. |
+| **Refinement / backlog review** | New proposals and operational evidence. | Sharper PBIs, grounded ordering. |
+| **Retrospective / kaizen** | What drives waiting, rework, or handoff friction? | One or two owned improvement experiments. |
+| **Major incident review** | Timeline, contributing factors, countermeasures, evidence. | Lower recurrence likelihood or impact. |
 
-Những nhịp này có thể đi cùng các sự kiện Scrum hoặc được tổ chức độc lập khi đội dùng Kanban. **Không chờ Sprint Review** mới thông báo sự cố đang ảnh hưởng người dùng.
+These cadences can align with Scrum events or run independently in Kanban. **Never wait for Sprint Review** to flag an incident harming users right now.
 
-## 17. Đo hiệu quả hỗ trợ và vận hành sau bàn giao
+## 17. Measuring Post-Handover Support and Operations Effectiveness
 
-### 17.1. Nhóm cần chỉ số cân bằng, không chỉ thời gian đóng ticket
+### 17.1. Balanced metrics, not just ticket-closing speed
 
-| Khía cạnh | Số đo/tín hiệu | Câu hỏi quyết định |
+| Dimension | Metrics / signals | Decision question |
 | --- | --- | --- |
-| **Kết quả người dùng** | Tỷ lệ hoàn tất tác vụ, mức tự phục vụ, trường hợp cần hỗ trợ. | Người dùng có nhận được giá trị dễ dàng hơn không? |
-| **Tiếp nhận hỗ trợ** | Thời gian tới phản hồi đầu tiên có ích, tỷ lệ yêu cầu thiếu thông tin. | Người dùng có được tiếp nhận rõ ràng, kịp thời không? |
-| **Giải quyết hỗ trợ** | Thời gian tới giải quyết, reopen, số lần chuyển tuyến, kết quả xác minh. | Có xử lý đúng vấn đề hay chỉ gửi câu trả lời nhanh? |
-| **Sự cố** | Thời gian phát hiện, thời gian khôi phục, phạm vi ảnh hưởng, tái phát, hậu quả dữ liệu. | Dịch vụ có được bảo vệ và khôi phục đáng tin cậy? |
-| **Độ tin cậy** | SLI/SLO thích hợp, tỷ lệ lỗi, độ trễ, dữ liệu bất nhất. | Sản phẩm hoạt động như đã cam kết trong điều kiện thực? |
-| **Dòng công việc** | WIP, throughput, work item age, cycle time của luồng đã định. | Hàng đợi hay phụ thuộc nào đang tạo thời gian chờ? |
-| **Chất lượng thay đổi** | Lỗi sau release, thời gian phát hiện regressions, khả năng rollback/khôi phục. | Có cải tiến nhanh mà vẫn giữ chất lượng không? |
-| **Học hỏi** | Hành động hậu kiểm hoàn tất và hiệu quả, các chủ đề lặp đã được xử lý. | Nguyên nhân hệ thống có thực sự thay đổi? |
-| **Sự bền vững** | Tần suất báo động đêm, quá tải trực, lượng việc khẩn chen ngang. | Đội có đang duy trì dịch vụ bằng cách hy sinh sức khỏe con người? |
+| **User outcomes** | Task completion rate, self-service rate, cases needing help. | Are users getting value more easily? |
+| **Support intake** | Time to first useful response, incomplete-info rate. | Are users acknowledged clearly and promptly? |
+| **Support resolution** | Time to resolve, reopen rate, escalation hops, verification outcome. | Did we solve the real issue or just send fast replies? |
+| **Incidents** | Time to detect, time to restore, blast radius, recurrence, data impact. | Is the service reliably protected and recovered? |
+| **Reliability** | Suitable SLIs/SLOs, error rates, latency, data inconsistencies. | Does the product perform as promised live? |
+| **Workflow** | WIP, throughput, work item age, cycle time of defined flow. | Which queues or dependencies add wait time? |
+| **Change quality** | Post-release defects, regression detection speed, rollback/recovery capability. | Are we improving fast while preserving quality? |
+| **Learning** | Completed and effective postmortem actions; recurring topics eliminated. | Did systemic causes actually change? |
+| **Sustainability** | Night-page frequency, on-call overload, interrupt-driven urgent work. | Is reliability sustained without burning out humans? |
 
-Số lượng ticket càng ít **không tự chứng minh** sản phẩm tốt hơn: có thể lượng người dùng giảm, kênh hỗ trợ khó tìm hoặc người dùng bỏ cuộc mà không gửi yêu cầu. Thời gian đóng ticket càng nhanh cũng có thể vì nhân viên chuyển “resolved” trước khi người dùng kiểm chứng.
+Fewer tickets **do not automatically prove** a better product: user volume may have dropped, contact links may be hidden, or frustrated users quit silently. Faster ticket close times can also happen when agents mark "resolved" before users verify.
 
-### 17.2. Phân biệt response time và resolution time
+### 17.2. Distinguish response time from resolution time
 
-**First response time** có thể đo thời gian từ lúc người dùng mở yêu cầu tới khi nhận phản hồi đầu tiên **có ích** theo định nghĩa. **Resolution time** đo tới mốc vấn đề được xử lý/đóng vòng theo chính sách.
+**First response time** measures time from user submission to the first **useful** response per definition. **Resolution time** measures until the issue is solved and loop closed per policy.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
-09:00  Học viên tạo ticket.
-09:08  Support xác nhận đã tiếp nhận, yêu cầu không gửi lại đăng ký.
-09:20  Support chuyển kỹ thuật với correlation ID.
-11:00  Nhóm kỹ thuật xác nhận đã sửa lỗi và kiểm chứng.
-11:15  Học viên được thông báo trạng thái thực.
+09:00  Learner opens ticket.
+09:08  Support confirms receipt, advises not to resubmit enrollment.
+09:20  Support escalates to engineering with correlation ID.
+11:00  Engineering confirms fix and verification.
+11:15  Learner notified of true status.
 ~~~
 
-Tùy quy ước:
+Depending on convention:
 
-- Phản hồi đầu tiên sau **8 phút**.
-- Giải quyết/đóng vòng sau **2 giờ 15 phút**, nếu chính sách coi 11:15 là mốc hoàn tất.
-- Nếu tổ chức coi mốc 11:00 là khôi phục dịch vụ, **thời gian khôi phục kỹ thuật** có thể khác thời gian đóng yêu cầu người dùng.
+- First response in **8 minutes**.
+- Resolved / loop closed in **2 hours 15 minutes**, if policy sets 11:15 as completion.
+- If the org treats 11:00 as technical recovery, **technical restore time** differs from user-ticket close time.
 
-Mỗi chỉ số cần nói rõ **mốc, lịch tính, múi giờ, loại yêu cầu và điều kiện tạm dừng tính thời gian nếu có**. Không tự lấy một con số rồi gọi đó là cam kết SLA cho mọi sự cố.
+Every metric must state **boundaries, business hours, timezone, request types, and pause rules if any**. Never quote one number as a universal SLA across all incidents.
 
-### 17.3. Một tỷ lệ hỗ trợ tự phục vụ giả định
+### 17.3. Hypothetical self-service support rate
 
-Giả sử trong một đợt mở lớp có **500 học viên** gặp nhu cầu tra cứu trạng thái đăng ký. Trong số đó, **420 người** hoàn thành qua giao diện mà không phải mở yêu cầu hỗ trợ (được xác định bằng sự kiện đo phù hợp và tôn trọng riêng tư):
+Suppose during one class launch, **500 learners** need to check enrollment status. Of those, **420** succeed in-app without opening a ticket (tracked via privacy-respecting events):
 
 \[
-\text{Tỷ lệ tự phục vụ minh họa}
+\text{Illustrative self-service rate}
 =\frac{420}{500}\times100\%
 =84\%.
 \]
 
-Đây là **bài toán số học**, không phải kết luận chất lượng của sản phẩm thật. Cần biết 500 là tập nào, sự kiện “tự phục vụ thành công” có chính xác hay không, người dùng có bỏ cuộc âm thầm không, và liệu giao diện có tạo hành vi không an toàn.
+This is an **arithmetic illustration**, not a quality verdict on a live product. Verify who the 500 represent, whether "self-service succeeded" fired accurately, whether users gave up silently, and whether UI triggered unsafe behaviors.
 
-### 17.4. Time to Detect và Time to Restore cần định nghĩa cụ thể
+### 17.4. Time to Detect and Time to Restore need concrete definitions
 
-Hai mốc thường hữu ích:
+Two helpful markers:
 
-- **Time to Detect/Acknowledge:** khoảng từ khi điều kiện sự cố bắt đầu hoặc từ tín hiệu đầu tiên tới khi có người/hệ thống phát hiện hoặc xác nhận, theo định nghĩa của đội.
-- **Time to Restore:** khoảng từ mốc sự cố đã chọn tới lúc dịch vụ trở về mức chấp nhận được, theo định nghĩa và bằng chứng kiểm chứng.
+- **Time to Detect / Acknowledge:** span from incident onset or first signal until a human/system detects or acknowledges it, per team definition.
+- **Time to Restore:** span from chosen incident start point until service returns to acceptable verified levels.
 
-Không nên trộn “thời gian từ khi alert gửi” với “thời gian từ khi người dùng bắt đầu bị ảnh hưởng” trong cùng một biểu đồ. Nếu không biết thời điểm lỗi thực sự bắt đầu, phải nói rõ mức bất định.
+Never mix "time since alert fired" with "time since users were first impacted" on one chart. Where exact start time is unknown, state the uncertainty.
 
-Một điểm trung bình có thể che các sự cố rất dài; nên xem **phân bố, độ nghiêm trọng và hậu quả**, không chỉ trung bình. Không dùng thời gian khôi phục để xếp hạng cá nhân trực sự cố, vì mức khó và phạm vi phụ thuộc khác nhau.
+Averages can hide severe long outages; inspect **distributions, severity, and impact**, not averages alone. Never use restore times to rank on-call individuals, since difficulty and dependencies vary wildly.
 
-### 17.5. Metrics không nên làm người dùng và người trực chịu rủi ro
+### 17.5. Metrics must never put users or responders at risk
 
-Những mục tiêu dễ gây hành vi sai:
+Perverse incentives to avoid:
 
-- Yêu cầu đóng mọi ticket trong 30 phút nên nhân viên đóng yêu cầu khi chưa xác minh.
-- Thưởng cho đội ít incident nên người làm ngại khai báo.
-- Đếm mọi alert như “sự cố” để chứng minh đội vận hành hoạt động tích cực.
-- Đếm số PBI tạo từ feedback mà không xét giá trị giải quyết.
-- Chỉ tối ưu uptime, bỏ qua lỗi dữ liệu trả HTTP 200.
-- Gây áp lực cho người trực phải rollback mọi thứ thật nhanh dù dữ liệu không tương thích.
+- Mandating 30-minute ticket closure, pushing agents to close unverified cases.
+- Rewarding zero-incident quarters, discouraging honest incident reporting.
+- Counting every alert as an "incident" to make ops look busy.
+- Counting backlog PBIs created from feedback regardless of value solved.
+- Optimizing uptime alone while ignoring silent data corruption returning HTTP 200.
+- Pressuring on-call staff to force fast rollbacks despite incompatible data.
 
-**Mục tiêu là giúp hệ thống an toàn và người dùng đạt kết quả**, không phải tạo bảng chỉ số đẹp mà che giấu vấn đề.
+**The goal is safe systems and successful users**, not polished charts hiding real issues.
 
-## 18. Liên hệ với Scrum, Kanban, XP, Lean và DevOps
+## 18. Connections to Scrum, Kanban, XP, Lean, and DevOps
 
-### 18.1. Scrum: Product Goal không dừng lại khi Increment được phát hành
+### 18.1. Scrum: Product Goal does not stop when an Increment releases
 
-Trong Scrum, Product Owner chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý Product Backlog; Developers tạo Increment đạt DoD; Scrum Master hỗ trợ hiệu quả Scrum Team.
+In Scrum, the Product Owner maximizes value and manages the Product Backlog; Developers create DoD-compliant Increments; the Scrum Master supports team effectiveness.
 
-Sau release:
+Post-release:
 
-- **Product Owner** dùng phản hồi support/vận hành để xem Product Goal và sắp thứ tự PBI.
-- **Developers** hỗ trợ hiểu hành vi, sửa defect, bổ sung test, monitoring và thiết kế khả năng khôi phục.
-- **Scrum Master** giúp tháo gỡ trở ngại giữa nhóm/đơn vị để công việc có chất lượng và minh bạch.
-- **Sprint Review** kiểm tra sản phẩm và bối cảnh để thích ứng backlog.
-- **Sprint Retrospective** cải thiện chất lượng và hiệu quả cách làm.
+- **Product Owner** uses support/ops feedback to revisit the Product Goal and order PBIs.
+- **Developers** help diagnose behavior, fix defects, add tests, monitoring, and recoverability.
+- **Scrum Master** helps remove cross-team impediments blocking quality and transparency.
+- **Sprint Review** inspects the product and context to adapt the backlog.
+- **Sprint Retrospective** improves quality and workflow effectiveness.
 
-Không được hiểu rằng Developers chỉ có trách nhiệm trong một Sprint, hoặc rằng sự cố chỉ được xử lý sau Sprint Review. **Ứng cứu vẫn phải theo chính sách vận hành phù hợp tại thời điểm xảy ra.**
+Never assume Developers' responsibility ends with one Sprint, or that incidents wait for Sprint Review. **Responses follow operational policy at the moment incidents occur.**
 
-### 18.2. Kanban: tối ưu dòng hỗ trợ và khắc phục
+### 18.2. Kanban: optimizing support and remediation flow
 
-Kanban giúp nhìn thấy **từ yêu cầu tới kết quả**, giới hạn WIP và nhận diện blocker trong review, kiểm chứng, hỗ trợ hoặc phối hợp liên nhóm. Một service desk có thể dùng Kanban ngay cả khi đội phát triển dùng Scrum.
+Kanban reveals work **from request to outcome**, limits WIP, and exposes blockers in review, verification, support, or cross-team handoffs. A service desk can apply Kanban even if product developers use Scrum.
 
-Điều quan trọng là:
+Essentials:
 
-- Định nghĩa workflow và mốc Started/Finished rõ.
-- Không làm biến mất item blocked khỏi số lượng việc dở dang.
-- Đặt policy cho yêu cầu khẩn và chuyển tuyến.
-- Phân biệt thời gian giải quyết support với cycle time phát triển PBI.
-- Sử dụng work item age và SLE để chú ý yêu cầu lâu bất thường.
+- Clear workflow definitions and Started/Finished boundaries.
+- Never hide blocked items outside WIP limits.
+- Explicit policies for urgent requests and escalations.
+- Distinguish support resolution time from PBI development cycle time.
+- Use work item age and SLEs to spotlight unusually stalled requests.
 
-Kanban **không bắt buộc Sprint hoặc Scrum Master**. Nó có thể bổ trợ Scrum mà không thay thế các accountabilities và commitments của Scrum.
+Kanban **does not require Sprints or a Scrum Master**. It complements Scrum without replacing Scrum's accountabilities and commitments.
 
-### 18.3. XP và kỹ thuật liên tục giúp vận hành dễ dàng hơn
+### 18.3. XP and continuous engineering ease operations
 
-Các thực hành **Extreme Programming** như TDD, CI, refactoring, pairing và thay đổi nhỏ giúp:
+**Extreme Programming** practices—TDD, CI, refactoring, pairing, small changes—help post-handover:
 
-| Thực hành | Giá trị sau bàn giao |
+| Practice | Post-handover value |
 | --- | --- |
-| **CI / kiểm thử hồi quy** | Phát hiện nhanh bản sửa sự cố có phá hành vi khác không. |
-| **TDD / test theo rủi ro** | Đưa lỗi đã gặp vào bộ kiểm chứng có thể chạy lại. |
-| **Pair programming / code review** | Chia sẻ hiểu biết về đường xử lý phức tạp; giảm phụ thuộc một người. |
-| **Refactoring có test bảo vệ** | Giảm chi phí sửa lỗi tương lai mà không đổi hành vi ngoài ý muốn. |
-| **Thay đổi nhỏ / nhánh ngắn** | Khoanh vùng ảnh hưởng và giảm xung đột khi sửa nhanh. |
+| **CI / regression testing** | Quickly detects whether incident fixes break other behaviors. |
+| **TDD / risk-based tests** | Captures encountered bugs in repeatable verification suites. |
+| **Pair programming / code review** | Spreads knowledge of tricky paths; reduces single-person bottlenecks. |
+| **Test-protected refactoring** | Lowers future bug-fix cost without unintended behavior shifts. |
+| **Small changes / short branches** | Contains blast radius and reduces merge conflicts during urgent fixes. |
 
-Không dùng lý do “cần sửa incident nhanh” để bỏ tất cả kiểm tra rồi tạo lỗi nghiêm trọng hơn. Khi cần quy trình thay đổi khẩn cấp, phải có **điều kiện, thẩm quyền và kiểm chứng** tương xứng.
+Never use "urgent incident fix" to skip all verification and cause a worse outage. Emergency change paths still require **appropriate conditions, authority, and verification**.
 
-### 18.4. Lean và DevOps: giảm thời gian chờ giữa các bộ phận
+### 18.4. Lean and DevOps: cutting wait time across departments
 
-Tư duy Lean nhìn toàn bộ dòng giá trị:
+Lean examines the entire value stream:
 
-- Nếu backend báo Done nhưng support phải sửa dữ liệu thủ công, giá trị chưa được giao trọn vẹn.
-- Nếu alert gửi cho một hộp thư không ai trực, tổ chức chưa có khả năng phản ứng.
-- Nếu mỗi lần lỗi lại phải họp tìm người chịu trách nhiệm, thời gian khôi phục tăng.
-- Nếu một workaround kéo dài cả năm, sản phẩm đang chuyển chi phí sang người dùng.
+- If backend calls it Done while support manually repairs records, full value was never delivered.
+- If alerts route to an unmonitored inbox, the organization lacks response capability.
+- If every bug sparks a meeting to hunt for owners, recovery slows down.
+- If a temporary workaround lasts a year, the product is externalizing cost onto users.
 
-DevOps nhấn mạnh cộng tác giữa phát triển/vận hành cùng các cơ chế tự động hóa, đo lường và trách nhiệm rõ. Nhóm có thể dùng **PDCA** để thử cải tiến luồng: giảm handoff, bổ sung runbook, tự động kiểm chứng deployment, thực hành incident drills hoặc cải thiện observability.
+DevOps emphasizes dev/ops collaboration, automation, measurement, and clear ownership. Teams can run **PDCA** experiments to improve flow: cut handoffs, add runbooks, automate deploy checks, drill incidents, or sharpen observability.
 
-### 18.5. Không đánh đồng phản hồi giá trị với phản hồi vận hành
+### 18.5. Do not equate value feedback with operational feedback
 
-Hai loại phản hồi bổ sung:
+Two complementary feedback types:
 
-| Phản hồi | Câu hỏi | Ví dụ |
+| Feedback | Question | Example |
 | --- | --- | --- |
-| **Product feedback** | Tính năng có giải quyết đúng nhu cầu không? | Học viên vẫn phải gọi nhân viên vì không hiểu trạng thái đăng ký. |
-| **Operational feedback** | Sản phẩm có vận hành đáng tin, có khả năng khôi phục không? | API timeout, ghi dữ liệu đúng nhưng không có cách tra cứu trạng thái sau khi mất phản hồi. |
+| **Product feedback** | Does the feature solve the right need? | Learners still call staff because they misunderstand enrollment status. |
+| **Operational feedback** | Does it run reliably and recover well? | API times out after saving data yet lacks status lookup on lost responses. |
 
-Một sản phẩm có thể rất ổn định nhưng ít người dùng; hoặc rất hữu ích nhưng dữ liệu thiếu tin cậy. **Phản hồi sau bàn giao cần phục vụ cả chất lượng vận hành lẫn kết quả sản phẩm**.
+A rock-solid system might see low adoption; a beloved feature might corrupt data. **Post-handover feedback must serve both operational quality and product outcomes.**
 
-## 19. Các phản mẫu thường gặp
+## 19. Common Anti-Patterns
 
-| Phản mẫu | Hậu quả | Cách cải thiện |
+| Anti-pattern | Consequence | Improvement |
 | --- | --- | --- |
-| **“Dev xong rồi, việc còn lại của support”** | Mất ngữ cảnh kỹ thuật, lỗi kéo dài. | Xác định đường phối hợp và trách nhiệm chất lượng sau release. |
-| **Không có người trực hoặc escalation rõ** | Ticket và alert bị bỏ quên. | Công bố owner, lịch trực, điều kiện chuyển tuyến và người dự phòng. |
-| **Runbook chỉ có vài lệnh không giải thích** | Người mới thực hiện nguy hiểm hoặc không biết khi nào dừng. | Bổ sung phạm vi, kiểm tra an toàn, quyền và điều kiện khôi phục. |
-| **Chỉ quan sát CPU và HTTP 200** | Lỗi nghiệp vụ/dữ liệu không được phát hiện. | Bổ sung tín hiệu hành trình người dùng và bất nhất dữ liệu. |
-| **Tất cả phản hồi đều chuyển cho Developers** | Tắc nghẽn kỹ thuật, câu hỏi đơn giản vẫn chờ. | Tạo kiến thức tự phục vụ, chính sách hỗ trợ và triage đúng. |
-| **Tất cả lỗi được đưa vào backlog chờ ưu tiên** | Incident đang gây hại không được xử lý kịp. | Phân luồng ứng cứu sự cố riêng với quản lý cải tiến. |
-| **Support tự sửa DB production để đóng ticket** | Mất audit, có thể phá dữ liệu và quyền. | Quy trình thay đổi dữ liệu theo thẩm quyền, có kiểm chứng và truy vết. |
-| **Cứ timeout thì khuyên người dùng thử lại liên tục** | Có thể tạo tác động trùng hoặc quá tải thêm. | Tra trạng thái thật, bảo vệ idempotency và đưa hướng dẫn an toàn. |
-| **Đóng incident khi alert xanh trở lại** | Dữ liệu sai hoặc người dùng bị ảnh hưởng chưa được giải quyết. | Kiểm chứng nghiệp vụ, dữ liệu và phạm vi tác động. |
-| **Thông báo phỏng đoán như sự thật** | Mất niềm tin, người dùng có thể làm sai theo hướng dẫn. | Phân biệt đã xác nhận với đang điều tra, cập nhật có căn cứ. |
-| **Đánh giá cá nhân theo số ticket/incident** | Che giấu lỗi, làm số liệu đẹp nhưng kết quả xấu. | Dùng metric cho cải tiến hệ thống và chất lượng thực. |
-| **Không cập nhật FAQ/runbook sau thay đổi** | Support hướng dẫn sai hoặc không hỗ trợ được. | Gắn cập nhật tài liệu vào release readiness và cải tiến. |
-| **Feature flag được coi là phân quyền** | Người dùng có thể gọi API trực tiếp, lộ dữ liệu. | Kiểm tra xác thực/phân quyền phía server. |
-| **Rollback Git được coi là phục hồi toàn bộ** | Side effects và dữ liệu đã ghi vẫn sai. | Đánh giá migration, idempotency, dữ liệu và kế hoạch khôi phục. |
-| **Mọi đề nghị tính năng mới đều được hứa ngay** | Product Goal mất trọng tâm, WIP tăng. | PO sắp thứ tự theo giá trị, rủi ro, phụ thuộc và bằng chứng. |
-| **Hậu kiểm để tìm người chịu tội** | Thành viên ngại báo rủi ro, nguyên nhân không được sửa. | Hậu kiểm hướng hệ thống, có owner và xác minh đối sách. |
-| **Hypercare mãi mãi** | Quá tải và phụ thuộc con người để giữ hệ thống chạy. | Cải thiện độ tin cậy, tri thức, tự động hóa và tiêu chí kết thúc. |
-| **Chỉ đo thời gian phản hồi đầu tiên** | Trả lời nhanh nhưng vấn đề người dùng chưa được giải quyết. | Theo dõi cả resolution, chất lượng hỗ trợ, outcome và tái mở ticket. |
-| **Dùng số cuộc gọi giảm để khẳng định thành công** | Có thể người dùng bỏ cuộc hoặc nhu cầu giảm. | Xem tỷ lệ tự phục vụ, tác vụ hoàn tất và dữ liệu nền. |
-| **Không phân biệt version/nhóm rollout** | Khó xác định tính năng nào gây lỗi. | Gắn tín hiệu với release version, cohort/flag và quyền truy cập phù hợp. |
+| **"Dev is done; support owns the rest"** | Lost technical context; lingering bugs. | Define post-release collaboration and quality ownership. |
+| **Missing on-call or escalation paths** | Tickets and alerts get dropped. | Publish owners, rosters, escalation rules, backups. |
+| **Runbooks with unexplained raw commands** | Risky mistakes by newcomers or missing stop cues. | Add scope, safe checks, permissions, recovery criteria. |
+| **Watching only CPU and HTTP 200** | Business/data errors go undetected. | Add user-journey signals and data-consistency checks. |
+| **Dumping all feedback onto Developers** | Engineering bottlenecks; simple queries stall. | Build self-service knowledge, support guides, proper triage. |
+| **Putting all bugs into backlog for grooming** | Active incidents keep harming users. | Separate urgent incident response from improvement planning. |
+| **Support directly editing production DB** | Lost audit trails; risk corrupting data/permissions. | Authorized data-change workflows with checks and logging. |
+| **Advising endless retries on timeouts** | Creates duplicate side effects or extra load. | Look up true status, enforce idempotency, give safe advice. |
+| **Closing incidents once alerts turn green** | Corrupted records or stranded users remain unresolved. | Verify business behavior, data integrity, and impact scope. |
+| **Publishing guesses as confirmed facts** | Erodes trust; misleads users into bad steps. | Separate verified facts from active investigation. |
+| **Grading individuals by ticket/incident counts** | Hides bugs; games numbers while quality drops. | Use metrics for systemic improvement and real quality. |
+| **Skipping FAQ/runbook updates after changes** | Support gives outdated advice or stalls. | Include doc updates in release readiness and improvements. |
+| **Treating feature flags as authorization** | Users call APIs directly, leaking data. | Enforce server-side authentication and authorization. |
+| **Assuming `git revert` is full recovery** | Side effects and new records stay broken. | Plan migrations, idempotency, data, and recovery explicitly. |
+| **Promising every feature suggestion at once** | Product Goal blurs; WIP explodes. | PO orders by value, risk, dependencies, evidence. |
+| **Blame-hunting postmortems** | Staff hide risks; systemic gaps persist. | System-focused reviews with owners and verified fixes. |
+| **Forever hypercare** | Burnout and heroics keeping fragile systems afloat. | Fix reliability, knowledge, automation, and exit criteria. |
+| **Measuring only first-response time** | Fast replies without solving user problems. | Track resolution, support quality, outcomes, reopens. |
+| **Claiming success from fewer support calls** | Users may have quit or lost contact paths. | Inspect self-service rates, task completion, baselines. |
+| **Omitting version/rollout tags in telemetry** | Hard to isolate which release caused bugs. | Tag signals with release version, cohort/flag securely. |
 
-## 20. Bài tập thực hành và hướng dẫn giải
+## 20. Practice Exercises and Solution Guides
 
-### Bài tập 1 — Phân biệt các mốc của một bản phát hành
+### Exercise 1 — Distinguish release milestones
 
-Cho tình huống:
+Given:
 
-1. PR đã merge vào mainline.
-2. Unit test và integration test đã đạt; Increment đáp ứng DoD.
-3. Mã mới đã deploy lên production nhưng feature flag đang tắt.
-4. Nhóm bật flag cho 10% học viên.
-5. Sau hai tuần, số học viên phải gọi hỗ trợ về trạng thái đăng ký giảm so với dữ liệu nền.
+1. PR merged to mainline.
+2. Unit and integration tests pass; Increment meets DoD.
+3. New code deployed to production with feature flag off.
+4. Team enables flag for 10% of learners.
+5. Two weeks later, status-related support calls drop vs. baseline.
 
-**Yêu cầu:** xác định đâu là **merge**, **Done/Increment**, **deployment**, **release** và **outcome**. Tại mốc nào support và on-call phải có thông tin thích hợp?
+**Task:** Identify **merge**, **Done/Increment**, **deployment**, **release**, and **outcome**. At which milestone should support and on-call have needed info?
 
-**Gợi ý:** năm mốc lần lượt gần tương ứng năm khái niệm trên. Support và on-call nên được chuẩn bị **trước khi khả năng được mở cho người dùng**, đồng thời cần có thông tin thay đổi khi deployment có thể tác động hệ thống. Outcome đòi hỏi đo và kiểm tra yếu tố ngoài sản phẩm; không suy từ việc bật flag.
+**Hint:** the five steps roughly correspond in order. Support and on-call should be prepared **before enabling access for users**, and alerted to deploy impacts too. Outcomes require measuring and checking confounders—never assume them solely from flipping a flag.
 
-### Bài tập 2 — Phân loại phản ánh
+### Exercise 2 — Classify incoming reports
 
-Một ngày, support nhận:
+One day, support receives:
 
-- A. “Tôi không tìm thấy danh sách khóa đã đăng ký.”
-- B. “Một học viên có thể xem hồ sơ người khác.”
-- C. “Tôi muốn nhận SMS nhắc lịch.”
-- D. “Đăng ký trả thành công nhưng DB không có bản ghi.”
-- E. “Dịch vụ đăng ký đang trả lỗi cho phần lớn học viên.”
-- F. “Sau bản nâng cấp, nhân viên không biết xử lý lỗi mới như thế nào.”
+- A. "I can't find my enrolled courses list."
+- B. "A learner can view someone else's profile."
+- C. "I want SMS class reminders."
+- D. "Enrollment showed success yet DB has no record."
+- E. "Enrollment service is throwing errors for most learners."
+- F. "After the upgrade, agents don't know how to handle the new error."
 
-**Yêu cầu:** phân loại sơ bộ và nêu đường xử lý. Trường hợp nào cần xem xét ứng cứu ngay thay vì chỉ tạo PBI?
+**Task:** Provide initial classification and routing. Which cases need immediate incident triage rather than just creating a PBI?
 
-**Gợi ý:** A có thể là câu hỏi hướng dẫn hoặc UX cần làm rõ; B là quan ngại bảo mật có thể nghiêm trọng; C là feature request; D là defect về toàn vẹn dữ liệu, cần đánh giá tác động; E là incident đang xảy ra; F là khoảng trống release readiness/knowledge transfer và có thể kéo theo cải tiến. B, D, E cần triage nghiêm trọng sớm theo chính sách.
+**Hint:** A is guidance or UX clarity; B is a potentially critical security concern; C is a feature request; D is a data-integrity defect needing impact checks; E is an active incident; F is a release-readiness/handover gap. B, D, and E require early severity triage per policy.
 
-### Bài tập 3 — Thiết kế runbook ngắn
+### Exercise 3 — Design a short runbook
 
-Nhóm sắp release chức năng đăng ký khóa miễn phí. Viết một runbook tối đa một trang cho triệu chứng **“Tỷ lệ timeout đăng ký tăng”**.
+The team is about to release free-course enrollment. Write a one-page-max runbook for **"Enrollment timeout rate spiking."**
 
-Runbook phải có:
+Include:
 
-1. Dấu hiệu kích hoạt và phạm vi.
-2. Ba phép kiểm tra ban đầu **chỉ đọc**.
-3. Người có quyền quyết định giảm phạm vi/rollback.
-4. Điều không được làm để tránh ghi dữ liệu trùng hoặc lộ riêng tư.
-5. Kênh escalation.
-6. Bằng chứng khôi phục và hướng dẫn support.
+1. Trigger signals and scope.
+2. Three **read-only** initial checks.
+3. Who holds authority to narrow scope / roll back.
+4. Prohibited actions to protect against duplicates or privacy leaks.
+5. Escalation channels.
+6. Recovery evidence and support guidance.
 
-**Gợi ý:** xem dashboard API, release version và trạng thái phụ thuộc; kiểm tra correlation ID theo quyền; không hướng dẫn retry vô hạn hay sửa DB thủ công; nếu mất nhất quán dữ liệu hoặc rủi ro riêng tư, chuyển kênh ứng cứu. Điều kiện khôi phục phải có hành vi đăng ký và dữ liệu đúng, không chỉ HTTP 200.
+**Hint:** check API dashboard, release version, dependency health; trace correlation IDs safely; forbid blind retries or direct DB edits; escalate on data/privacy risks. Exit criteria require working enrollment and accurate data, not just HTTP 200.
 
-### Bài tập 4 — Phản ứng với sự cố mất phản hồi sau commit
+### Exercise 4 — Responding to lost response post-commit
 
-Học viên A báo bấm “Đăng ký” thấy timeout, không rõ đã lưu chưa; sau đó bấm lại. Support nhìn thấy hai request cùng correlation context nhưng chưa xác nhận DB.
+Learner A clicks "Enroll," sees a timeout, and retries. Support sees two requests with the same correlation context, DB state unverified.
 
-**Yêu cầu:**
+**Task:**
 
-- Nêu điều support **không nên khuyên người dùng**.
-- Liệt kê bằng chứng cần lấy mà không yêu cầu mật khẩu/OTP.
-- Giải thích vì sao status code không đủ.
-- Đề xuất hai phép kiểm chứng kỹ thuật.
-- Nêu khi nào cần escalation sự cố dữ liệu.
+- State what support **must not advise**.
+- List evidence to gather without asking for passwords/OTPs.
+- Explain why status codes are insufficient.
+- Propose two technical verification checks.
+- State when to escalate a data incident.
 
-**Gợi ý:** không bảo thử lại liên tục. Cần thời điểm, khóa, correlation ID và trạng thái DB qua công cụ có quyền. Test retry/idempotency và transaction/constraint đồng thời. Nếu phát hiện đăng ký trùng, vượt sức chứa hoặc không xác minh được trạng thái có nguy cơ gây hại, chuyển tuyến phù hợp.
+**Hint:** forbid repeated retries. Gather timestamp, course, correlation ID, and DB state via authorized tools. Test retry/idempotency and concurrent transactions/constraints. Escalate if duplicate/over-capacity records or unverifiable harmful states emerge.
 
-### Bài tập 5 — Soạn bản cập nhật sự cố trung thực
+### Exercise 5 — Draft an honest incident update
 
-Tình huống: một số học viên không đăng ký được; nguyên nhân chưa rõ. Nhóm đã tạm dừng rollout và đang kiểm tra dữ liệu. Không có thời gian khôi phục đáng tin.
+Situation: some learners cannot enroll; cause unclear. Rollout paused; data checks underway. No reliable restore ETA exists.
 
-Hãy viết **bốn câu** để thông báo tới bộ phận hỗ trợ/người dùng với các phần: tình trạng đã biết, phạm vi và mức bất định, việc đang làm, hành động an toàn người dùng nên thực hiện cùng nhịp cập nhật.
+Write **four sentences** to support/users covering: known status, scope and uncertainty, active steps, safe user action plus update cadence.
 
-**Ví dụ tham khảo:**
+**Sample response:**
 
-> “Chúng tôi đang kiểm tra một số trường hợp đăng ký không nhận được kết quả rõ ràng sau khi gửi. Phạm vi ảnh hưởng vẫn đang được xác minh, vì vậy chưa thể xác nhận nguyên nhân hoặc thời gian khôi phục. Nhóm đã tạm dừng mở rộng tính năng và đang kiểm tra trạng thái dữ liệu để tránh đăng ký lặp. Nếu bạn gặp tình huống này, vui lòng không gửi liên tiếp nhiều yêu cầu và liên hệ kênh hỗ trợ chính thức để được hướng dẫn xác minh an toàn; thông tin tiếp theo sẽ được cập nhật theo nhịp do kênh hỗ trợ công bố.”
+> "We are investigating cases where learners did not receive a clear enrollment result after submitting. Affected scope is still being verified, so we cannot yet confirm the root cause or recovery time. The team has paused feature expansion and is auditing enrollment records to prevent duplicates. If you experienced this, please avoid submitting repeat requests and contact official support for safe verification; we will post updates on our support status schedule."
 
-Với sản phẩm thật, phải thay câu chữ và nhịp cập nhật theo bằng chứng, chính sách và người có thẩm quyền truyền thông.
+For live products, adjust wording and cadence to match verified evidence, policy, and communications authority.
 
-### Bài tập 6 — Đọc chỉ số hỗ trợ
+### Exercise 6 — Reading support metrics
 
-Một đợt phát hành có dữ liệu **minh họa**:
+A release has **illustrative** data:
 
-| Chỉ số | Trước cải tiến | Sau cải tiến |
+| Metric | Before improvement | After improvement |
 | --- | ---: | ---: |
-| Số học viên hoạt động | 2.000 | 3.000 |
-| Ticket về trạng thái đăng ký | 80 | 75 |
-| Ticket phải chuyển tuyến kỹ thuật | 32 | 15 |
-| Thời gian tới phản hồi đầu hữu ích (trung vị) | 18 phút | 8 phút |
-| Sự cố sai dữ liệu đã xác nhận | 1 | 2 |
+| Active learners | 2,000 | 3,000 |
+| Enrollment status tickets | 80 | 75 |
+| Tickets escalated to engineering | 32 | 15 |
+| Median time to useful first response | 18 min | 8 min |
+| Confirmed data-error incidents | 1 | 2 |
 
-**Câu hỏi:**
+**Questions:**
 
-1. Có thể kết luận chất lượng toàn diện tăng chỉ vì ticket giảm 80 xuống 75 không?
-2. Tính tỷ lệ ticket về trạng thái đăng ký trên một học viên hoạt động ở mỗi kỳ.
-3. Chỉ số nào gợi ý hỗ trợ hiệu quả hơn, chỉ số nào cần điều tra rủi ro?
-4. Cần thông tin gì trước khi so sánh?
+1. Can we conclude overall quality improved just because tickets fell from 80 to 75?
+2. Compute status tickets per active learner for each period.
+3. Which metrics suggest better support, and which signal risks to investigate?
+4. What context is needed before comparing?
 
-**Đáp án tham khảo:** tỷ lệ trước là **80/2.000 = 4%**, sau là **75/3.000 = 2,5%** theo định nghĩa đơn giản. Chuyển tuyến và phản hồi trung vị có vẻ cải thiện, nhưng **sự cố dữ liệu đã xác nhận tăng từ 1 lên 2** cần xem severity, cách ghi nhận, người dùng bị ảnh hưởng và trạng thái khắc phục. Không dùng tỷ lệ ticket thấp hơn để che một rủi ro dữ liệu nghiêm trọng.
+**Reference answer:** rate before = **80/2,000 = 4%**, after = **75/3,000 = 2.5%** by simple ratio. Escalations and median response improved, yet **confirmed data incidents doubled from 1 to 2**, requiring review of severity, logging, affected users, and remediation. Never use lower ticket rates to hide severe data risks.
 
-### Bài tập 7 — Đưa phản hồi support vào backlog có thứ tự
+### Exercise 7 — Prioritizing support feedback into the backlog
 
-Product Goal hiện tại là giúp học viên tự đăng ký khóa miễn phí đáng tin cậy. Có bốn đề nghị:
+Current Product Goal: learners reliably self-enroll in free courses. Four proposals:
 
-- A. Học viên tra được trạng thái sau timeout.
-- B. SMS quảng bá khóa học mới.
-- C. Sửa lỗi có thể ghi đăng ký trùng khi retry.
-- D. Thêm cảnh báo khi số đăng ký hiệu lực vượt sức chứa.
+- A. Learners check status post-timeout.
+- B. Promotional SMS for new courses.
+- C. Fix bug allowing duplicate enrollment on retries.
+- D. Add alert when valid enrollments exceed capacity.
 
-Hãy đề xuất thứ tự hoặc **cách nhóm ra quyết định** có giải thích:
+Propose ordering or **how the team decides**, explaining:
 
-- Việc nào thuộc phản ứng khẩn cấp nếu đang gây tác động?
-- Việc nào bảo vệ Product Goal rõ nhất?
-- Có phụ thuộc giữa sửa nguyên nhân và khả năng quan sát không?
-- Đề nghị nào có thể hoãn để kiểm chứng giá trị?
-- Ai chịu trách nhiệm ordering trong Scrum?
+- Which needs urgent action if causing active harm?
+- Which best protects the Product Goal?
+- Dependencies between root-cause fixes and observability?
+- Which can wait for value validation?
+- Who owns ordering in Scrum?
 
-**Gợi ý:** nếu C đang gây sai dữ liệu, cần ứng cứu và sửa theo rủi ro; D có thể hỗ trợ phát hiện nhưng không thay thế sửa nguyên nhân; A giúp người học tự xác minh, đóng góp trực tiếp Product Goal; B có thể hoãn/khám phá vì ít liên quan mục tiêu hiện hành. **Product Owner** chịu trách nhiệm ordering, với dữ liệu từ Developers, support và vận hành.
+**Hint:** if C corrupts data, prioritize mitigation and fix by risk; D aids detection without replacing the fix; A enables self-service matching the Product Goal; B can wait/explore due to weak alignment. **Product Owner** orders the backlog using input from Developers, support, and ops.
 
-### Bài tập 8 — Thiết kế một vòng cải tiến phối hợp
+### Exercise 8 — Design a collaborative improvement loop
 
-Tình huống: support thường chuyển ticket thiếu log và thời gian; Developers mất nhiều giờ hỏi lại; người dùng không nhận được cập nhật đều đặn. Nhóm muốn cải thiện trong hai tuần.
+Problem: support often escalates tickets missing logs and timestamps; Developers spend hours asking follow-ups; users miss regular updates. Improve within two weeks.
 
-Hãy lập thử nghiệm **Plan–Do–Check–Act (PDCA)**:
+Design a **Plan–Do–Check–Act (PDCA)** experiment:
 
-1. Giả thuyết nguyên nhân.
-2. Một thay đổi nhỏ về mẫu ticket, runbook hoặc đường escalation.
-3. Người phối hợp và giới hạn dữ liệu được phép thu thập.
-4. Hai chỉ số flow và một tín hiệu chất lượng.
-5. Điều kiện để giữ, sửa hoặc hoàn tác thử nghiệm.
+1. Root-cause hypothesis.
+2. One small change to ticket templates, runbooks, or escalation paths.
+3. Collaborators and limits on allowed data collection.
+4. Two flow metrics and one quality signal.
+5. Keep, adjust, or revert criteria.
 
-**Gợi ý:** thử mẫu ticket có timestamp, correlation ID và tác động; support được hướng dẫn bằng ví dụ có thể tái hiện; kỹ thuật cung cấp bảng mã lỗi an toàn. Theo dõi work item age, thời gian chờ phản hồi bổ sung, tỷ lệ ticket phải hỏi lại và chất lượng giải quyết. Không thu mật khẩu hoặc dữ liệu nhạy cảm chỉ để tăng tỷ lệ ticket “đủ thông tin”.
+**Hint:** test ticket template requiring timestamp, correlation ID, and impact; train support with reproducible examples; engineering supplies safe error-code tables. Track work item age, wait time for missing info, bounce-back rate, and resolution quality. Never collect passwords/sensitive PII just to boost "complete ticket" scores.
 
-### Bài tập 9 — Rollback có giải quyết mọi hậu quả không?
+### Exercise 9 — Does rollback fix every consequence?
 
-Một bản release thay đổi schema và đã gửi email thông báo cho một số học viên. Sau khi lỗi được phát hiện, nhóm muốn revert mã về bản cũ.
+A release altered schema and sent notification emails to some learners. After bugs appear, the team wants to revert code.
 
-**Yêu cầu:** nêu những điều có thể **không quay lại trạng thái cũ**; xác định kiểm tra trước và sau rollback; giải thích khi nào cần forward fix hoặc xử lý dữ liệu chuyên biệt.
+**Task:** list what might **not return to old state**; specify pre- and post-rollback checks; explain when forward fix or specialized data handling is required.
 
-**Gợi ý:** dữ liệu đã ghi theo schema mới, email đã gửi, message trong queue, token hoặc trạng thái hệ thống khác có thể tồn tại sau revert. Cần kiểm tra tương thích, tính nhất quán và quyền, thực hiện qua quy trình được phê duyệt, có kế hoạch theo dõi người dùng bị ảnh hưởng. Rollback code không phải công cụ xóa mọi side effects.
+**Hint:** new-schema records, sent emails, queued messages, tokens, or external states persist after code revert. Check compatibility, consistency, and permissions via approved procedures, with follow-up plans for affected users. Code rollback does not erase all side effects.
 
-### Bài tập 10 — Trách nhiệm và ranh giới sau bàn giao
+### Exercise 10 — Post-handover accountabilities and boundaries
 
-Nhóm gồm Product Owner, Developers, Scrum Master, QA, support và on-call. Hãy thảo luận:
+Team includes Product Owner, Developers, Scrum Master, QA, support, and on-call. Discuss:
 
-| Câu hỏi | Trách nhiệm chính cần làm rõ |
+| Question | Key accountability to clarify |
 | --- | --- |
-| Ai quyết định thay đổi thứ tự Product Backlog? | Product Owner trong Scrum. |
-| Ai chịu trách nhiệm tạo Increment đáp ứng DoD? | Developers, trong trách nhiệm chung của Scrum Team. |
-| Ai tiếp nhận và hướng dẫn người dùng theo chính sách? | Bộ phận/kênh support được giao. |
-| Ai điều phối ứng cứu sự cố đang xảy ra? | Người/đội được chỉ định trong chính sách incident response. |
-| Ai quyết định thay đổi production và xử lý dữ liệu nhạy cảm? | Người có thẩm quyền theo quyền hệ thống, quy trình và chuyên môn. |
-| Ai giúp Scrum Team tháo impediment và cải thiện cách làm? | Scrum Master hỗ trợ trong phạm vi Scrum. |
-| Ai có thể đề xuất test, cảnh báo hoặc FAQ tốt hơn? | Mọi người có thông tin liên quan; cần chủ sở hữu thực hiện và kiểm chứng. |
+| Who changes Product Backlog order? | Product Owner in Scrum. |
+| Who creates Increments meeting DoD? | Developers, within shared Scrum Team accountability. |
+| Who intakes and guides users per policy? | Assigned support channel/team. |
+| Who coordinates active incident response? | Designated lead/team under incident policy. |
+| Who approves production edits and sensitive data handling? | Authorized owners per system access, process, and expertise. |
+| Who helps Scrum Team remove impediments and improve? | Scrum Master within Scrum boundaries. |
+| Who can suggest better tests, alerts, or FAQs? | Anyone with relevant insight; needs an owner to execute and verify. |
 
-**Câu hỏi mở:** nếu support giải quyết vấn đề người dùng tốt nhưng bản thân sản phẩm tạo cùng một lỗi mỗi tuần, nhóm nên đánh giá thành công thế nào? Trả lời cần xét **kết quả người dùng, khả năng phòng ngừa và chi phí toàn hệ thống**, không chỉ số ticket đã đóng.
+**Open question:** if support resolves tickets nicely while the product still produces the same bug weekly, how should the team judge success? Weigh **user outcomes, prevention capability, and total system cost**, not closed ticket counts alone.
 
-## 21. Checklist trước và sau bàn giao
+## 21. Pre- and Post-Handover Checklist
 
-### Trước khi release
+### Before release
 
-- [ ] Phạm vi thay đổi, đối tượng nhận tính năng, hạn chế và rủi ro được làm rõ.
-- [ ] Increment đáp ứng DoD/chuẩn hoàn tất bắt buộc; kiểm chứng đã thực sự chạy và đạt.
-- [ ] Có người chịu trách nhiệm phát hành, theo dõi, hỗ trợ và đường escalation.
-- [ ] Các thay đổi API/schema, dữ liệu và phụ thuộc quan trọng được kiểm tra tương thích.
-- [ ] Có kế hoạch smoke test và bằng chứng bản tích hợp dùng được.
-- [ ] Có dashboard/alert đủ thông tin về sức khỏe dịch vụ và hành vi nghiệp vụ.
-- [ ] Những rủi ro dữ liệu, bảo mật, quyền và khả năng khôi phục đã được đánh giá phù hợp.
-- [ ] Support có release note, FAQ, thông tin lỗi thường gặp và hướng dẫn an toàn.
-- [ ] On-call có runbook, quyền được giao và người dự phòng cần thiết.
-- [ ] Có ngưỡng dừng/mở rộng rollout và người có quyền quyết định.
-- [ ] Có phương án rollback/forward fix/migration phù hợp với dữ liệu và side effects.
+- [ ] Change scope, target audience, limitations, and risks are clear.
+- [ ] Increment meets DoD / mandatory standards; verification actually ran and passed.
+- [ ] Release, monitoring, support, and escalation owners are assigned.
+- [ ] Critical API/schema, data, and dependency changes checked for compatibility.
+- [ ] Smoke tests and working integrated-build verification planned.
+- [ ] Dashboards/alerts cover both service health and business behaviors.
+- [ ] Data, security, permission, and recoverability risks assessed appropriately.
+- [ ] Support receives release notes, FAQs, common errors, and safe guidance.
+- [ ] On-call has runbooks, assigned permissions, and backups.
+- [ ] Rollout stop/expand thresholds and decision authorities are set.
+- [ ] Rollback / forward-fix / migration plans match data and side effects.
 
-### Khi người dùng bắt đầu sử dụng
+### When users start using it
 
-- [ ] Hệ thống và hành vi nghiệp vụ quan trọng được quan sát, không chỉ HTTP status.
-- [ ] Ticket hỗ trợ được tiếp nhận và có đầu mối theo dõi.
-- [ ] Những phản ánh về quyền riêng tư, mất dữ liệu hoặc gián đoạn được triage kịp thời.
-- [ ] Support không yêu cầu retry rủi ro hoặc dữ liệu nhạy cảm vượt cần thiết.
-- [ ] Những vấn đề không chắc trạng thái thật được chuyển tuyến với bằng chứng thích hợp.
-- [ ] Khi có incident, điều phối, giảm tác động và thông báo theo chính sách.
-- [ ] Không kết thúc incident khi còn chưa xác minh dữ liệu hoặc hành vi cốt lõi.
-- [ ] Đối tượng bị ảnh hưởng được hướng dẫn hoặc cập nhật có căn cứ.
+- [ ] System and core business behaviors monitored, not just HTTP statuses.
+- [ ] Support tickets logged with tracking owners.
+- [ ] Privacy, data-loss, or outage reports triaged promptly.
+- [ ] Support avoids advising risky retries or requesting excessive sensitive data.
+- [ ] Uncertain-state issues escalated with appropriate evidence.
+- [ ] Incidents coordinated, mitigated, and communicated per policy.
+- [ ] Incidents not closed before verifying data and core behavior.
+- [ ] Affected audiences receive grounded guidance or updates.
 
-### Sau khi dịch vụ ổn định
+### After service stabilizes
 
-- [ ] Các trường hợp cần sửa dữ liệu hoặc hỗ trợ riêng có owner và đường giải quyết.
-- [ ] Incident đáng kể có hậu kiểm, nguyên nhân được xem xét và hành động phòng ngừa.
-- [ ] Runbook/FAQ/alert/test được cập nhật nếu có bài học mới.
-- [ ] Defect, vấn đề vận hành và nhu cầu sản phẩm được phân loại nhất quán.
-- [ ] Product Owner được cung cấp bằng chứng để sắp thứ tự Product Backlog.
-- [ ] Có cách kiểm tra cải tiến làm giảm lỗi/chờ đợi mà không gây tác động phụ.
-- [ ] Các metric được đọc theo severity, bối cảnh, phạm vi người dùng và cách đo.
-- [ ] Người trực và đội hỗ trợ không phải bù đắp mãi cho lỗi hệ thống bằng quá tải.
-- [ ] Người dùng được phản hồi kết quả hoặc trạng thái khi phù hợp.
-- [ ] Product Goal và những giả thuyết giá trị được xem lại theo dữ liệu sử dụng thực.
+- [ ] Cases needing data repair or dedicated outreach have owners and resolution paths.
+- [ ] Significant incidents receive postmortems, cause analysis, and preventive actions.
+- [ ] Runbooks/FAQs/alerts/tests updated from new lessons.
+- [ ] Defects, operational issues, and product needs classified consistently.
+- [ ] Product Owner receives evidence to order the Product Backlog.
+- [ ] Improvements verified to reduce bugs/waits without side effects.
+- [ ] Metrics read alongside severity, context, user scope, and measurement rules.
+- [ ] On-call and support staff are not permanently compensating for broken systems via burnout.
+- [ ] Users receive outcome or status follow-ups where suitable.
+- [ ] Product Goal and value hypotheses revisited against live usage data.
 
-Checklist là **công cụ hướng dẫn đối thoại**, không phải biểu mẫu cố định cho mọi phiên bản. Những thay đổi rủi ro thấp có thể dùng luồng nhẹ hơn; những hệ thống có nghĩa vụ an toàn/tài chính/riêng tư phải giữ kiểm soát phù hợp.
+Checklists are **dialogue guides**, not rigid templates for every release. Low-risk changes can use lighter paths; systems with safety/financial/privacy obligations must keep proper controls.
 
-## 22. Tổng kết
+## 22. Summary
 
-Trong phát triển phần mềm Agile, **bàn giao không phải điểm kết thúc trách nhiệm tạo giá trị**. Một Increment có thể đã Done về mặt chất lượng, nhưng sản phẩm còn cần được **mở sử dụng, theo dõi, hỗ trợ, khôi phục khi gặp vấn đề và cải tiến từ phản hồi thực tế**.
+In Agile software development, **handover is not the end of value accountability**. An Increment may be Done in quality, yet the product still needs to be **opened to users, observed, supported, recovered when faults occur, and improved from real feedback**.
 
-Hỗ trợ và vận hành hiệu quả đòi hỏi:
+Effective support and operations require:
 
-1. **Minh bạch mốc và trách nhiệm:** phân biệt Increment, deploy, release, bàn giao, incident, defect và outcome; biết ai tiếp nhận, ai quyết định, ai hành động.
-2. **Chuẩn bị trước release:** release note, runbook, dashboard/alert, smoke test, quyền, kế hoạch khôi phục và thông tin cho support.
-3. **Phản ứng đúng khi có sự cố:** ưu tiên bảo vệ người dùng, dùng bằng chứng xác minh trạng thái dữ liệu, escalation theo thẩm quyền và truyền thông trung thực.
-4. **Giữ luồng phản hồi mở:** câu hỏi, lỗi, nhu cầu mới và bài học vận hành quay lại quá trình quyết định Product Backlog.
-5. **Cải tiến hệ thống:** xem xét nguyên nhân lặp, bổ sung test/quan sát, tối ưu flow và đo kết quả thực tế thay vì chỉ đếm ticket.
+1. **Clear milestones and accountability:** distinguish Increment, deploy, release, handover, incident, defect, and outcome; know who intakes, decides, and acts.
+2. **Pre-release readiness:** release notes, runbooks, dashboards/alerts, smoke tests, permissions, recovery plans, and support briefs.
+3. **Right incident reaction:** protect users first, verify data state with evidence, escalate per authority, and communicate honestly.
+4. **Open feedback flows:** questions, bugs, new needs, and operational lessons feed back into Product Backlog decisions.
+5. **Systemic improvement:** inspect recurring causes, add tests/observability, optimize flow, and measure real outcomes instead of just counting tickets.
 
-Scrum tạo cơ chế mục tiêu, Increment và kiểm tra–thích ứng; Kanban giúp quản lý luồng hỗ trợ, WIP và thời gian chờ; XP cung cấp thực hành kỹ thuật để sửa và tích hợp an toàn; Lean và DevOps giúp các bên **giảm khoảng cách giữa người xây, người vận hành và người nhận giá trị**.
+Scrum supplies goals, Increments, and inspect–adapt rhythms; Kanban manages support flow, WIP, and queues; XP provides engineering practices to fix and integrate safely; Lean and DevOps help teams **close the gap between builders, operators, and users receiving value**.
 
-**Sản phẩm chỉ thật sự tiến bộ khi nhóm tiếp tục học sau mỗi lần bàn giao:** người dùng gặp gì, hệ thống vận hành ra sao, những giả định nào đã sai và nên cải thiện điều gì tiếp theo.
+**A product truly advances only when the team keeps learning after every handover:** what users encounter, how systems behave live, which assumptions erred, and what to improve next.
 
-### Thuật ngữ chính
+### Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Increment** | Phần sản phẩm tăng thêm đã tích hợp, có thể sử dụng và đáp ứng DoD khi áp dụng Scrum. |
-| **Definition of Done (DoD)** | Cam kết về chuẩn chất lượng của Increment trong Scrum. |
-| **Deployment** | Đưa phiên bản/cấu hình vào môi trường đích. |
-| **Release** | Mở phiên bản hoặc khả năng cho đối tượng sử dụng được xác định. |
-| **Operational handover** | Bàn giao thông tin, trách nhiệm và khả năng hỗ trợ/vận hành phù hợp giữa các bên. |
-| **Go-live** | Mốc bắt đầu đưa khả năng vào sử dụng thực tế trong phạm vi đã định. |
-| **Outcome** | Thay đổi trong kết quả/hành vi người dùng, cần bằng chứng sử dụng. |
-| **Support ticket** | Ghi nhận một yêu cầu hoặc phản ánh cần theo dõi và đóng vòng. |
-| **Triage** | Xác minh, phân loại tác động và xác định đường xử lý phù hợp. |
-| **Severity / urgency / priority** | Mức hậu quả / mức cấp bách / thứ tự nên xử lý trong bối cảnh. |
-| **Escalation** | Chuyển vấn đề tới chuyên môn hoặc thẩm quyền cần thiết. |
-| **Incident** | Sự kiện gây hoặc có nguy cơ gây gián đoạn/tác động cần ứng cứu theo chính sách. |
-| **Incident commander / coordinator** | Chức năng điều phối phản ứng, thông tin và quyết định trong một sự cố. |
-| **Service owner** | Đầu mối chịu trách nhiệm về dịch vụ theo mô hình tổ chức vận hành. |
-| **On-call** | Người/nhóm được phân công phản ứng với tín hiệu hoặc sự cố theo lịch và quyền đã định. |
-| **Runbook** | Hướng dẫn vận hành/ứng cứu có điều kiện, quyền thực hiện và bước kiểm chứng rõ. |
-| **Knowledge base** | Nơi lưu hướng dẫn và tri thức phục vụ người dùng/nhân viên hỗ trợ theo quyền. |
-| **Workaround** | Giải pháp tạm giúp tiếp tục công việc an toàn khi nguyên nhân chưa được sửa hoàn toàn. |
-| **Mitigation** | Biện pháp giảm tác động của sự cố đang xảy ra. |
-| **Restoration / recovery** | Khôi phục trạng thái dịch vụ/dữ liệu chấp nhận được theo điều kiện đã định. |
-| **Problem management** | Điều tra và xử lý các nguyên nhân hệ thống gây sự cố hoặc lỗi lặp. |
-| **Defect** | Sai lệch giữa hành vi thực và điều được xác định là đúng trong bối cảnh. |
-| **Post-incident review** | Xem lại sự cố dựa trên bằng chứng để học và giảm khả năng/mức tác động tái diễn. |
-| **Observability** | Khả năng suy ra trạng thái hệ thống từ log, metric, trace và tín hiệu phù hợp. |
-| **SLI / SLO / SLA** | Chỉ số mức dịch vụ / mục tiêu mức dịch vụ / thỏa thuận mức dịch vụ. |
-| **Error budget** | Phần sai lệch cho phép theo một SLO và khung thời gian cụ thể, không phải miễn trừ an toàn. |
-| **Feature flag** | Cơ chế điều khiển việc bật/mở tính năng, không thay thế phân quyền. |
-| **Canary rollout** | Mở thay đổi có kiểm soát cho một phần nhỏ phạm vi để theo dõi trước khi mở rộng. |
-| **Rollback / forward fix** | Quay về phiên bản phù hợp / sửa tiến lên theo quyết định khôi phục an toàn. |
-| **Hypercare** | Giai đoạn hỗ trợ và giám sát tăng cường ngay sau thay đổi lớn khi phù hợp. |
-| **WIP / cycle time / work item age** | Các chỉ số công việc dở dang và thời gian theo workflow được định nghĩa. |
-| **Service Level Expectation (SLE)** | Kỳ vọng thời gian hoàn tất item với xác suất, dùng trong Kanban khi có dữ liệu/phương pháp phù hợp. |
-| **Product Backlog** | Danh sách nổi lên và được sắp thứ tự của điều cần thiết để cải thiện sản phẩm trong Scrum. |
-| **PDCA** | Plan–Do–Check–Act: lập kế hoạch, thử thay đổi, kiểm tra và điều chỉnh/chuẩn hóa. |
-
-
+| **Increment** | Integrated, usable product addition meeting DoD when using Scrum. |
+| **Definition of Done (DoD)** | Quality commitment for a Scrum Increment. |
+| **Deployment** | Placing a version/configuration into a target environment. |
+| **Release** | Opening a version or capability to a defined user audience. |
+| **Operational handover** | Aligning information, ownership, and support/ops capability across teams. |
+| **Go-live** | Milestone starting live usage within defined scope. |
+| **Outcome** | Observable change in user behavior/results requiring usage evidence. |
+| **Support ticket** | Recorded request or report needing tracking and loop closure. |
+| **Triage** | Verifying, classifying impact, and routing appropriately. |
+| **Severity / urgency / priority** | Consequence level / time sensitivity / execution order in context. |
+| **Escalation** | Routing to needed technical expertise or decision authority. |
+| **Incident** | Event causing or risking disruption/harm needing policy-driven response. |
+| **Incident commander / coordinator** | Function coordinating response, comms, and decisions in an incident. |
+| **Service owner** | Accountable lead for a service under operational org models. |
+| **On-call** | Person/group scheduled and authorized to respond to alerts or incidents. |
+| **Runbook** | Operational/response guide with explicit preconditions, permissions, and verification steps. |
+| **Knowledge base** | Repository of guides and knowledge for users/support per permissions. |
+| **Workaround** | Temporary safe way to continue tasks before root causes are fixed. |
+| **Mitigation** | Actions reducing harm of an active incident. |
+| **Restoration / recovery** | Returning service/data to an acceptable state per defined criteria. |
+| **Problem management** | Investigating and addressing systemic causes of recurring incidents or defects. |
+| **Defect** | Deviation between actual behavior and defined expected behavior. |
+| **Post-incident review** | Evidence-based review of an incident to learn and lower recurrence/impact. |
+| **Observability** | Ability to infer internal state from logs, metrics, traces, and signals. |
+| **SLI / SLO / SLA** | Service Level Indicator / Objective / Agreement. |
+| **Error budget** | Allowable shortfall under a specific SLO and window, never a safety exemption. |
+| **Feature flag** | Mechanism controlling feature enablement; never replaces authorization. |
+| **Canary rollout** | Controlled partial release to observe before expanding broadly. |
+| **Rollback / forward fix** | Reverting to compatible build / fixing forward safely. |
+| **Hypercare** | Heightened post-change support and monitoring period when appropriate. |
+| **WIP / cycle time / work item age** | Work-in-progress and timing metrics under a defined workflow. |
+| **Service Level Expectation (SLE)** | Probabilistic item completion expectation used in Kanban with proper data. |
+| **Product Backlog** | Emergent, ordered list of what is needed to improve the product in Scrum. |
+| **PDCA** | Plan–Do–Check–Act: plan, test change, verify, and adjust/standardize. |

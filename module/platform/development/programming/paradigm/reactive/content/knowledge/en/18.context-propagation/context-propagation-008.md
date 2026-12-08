@@ -1,16 +1,16 @@
-# Tránh rò rỉ ngữ cảnh giữa các yêu cầu dùng chung luồng
+# Avoiding context leakage across requests sharing streams
 
-## Vì sao dùng chung luồng có thể làm lẫn ngữ cảnh?
+## Why can sharing streams mix up context?
 
-Trong ứng dụng reactive, nhiều yêu cầu có thể đi qua cùng một pipeline hoặc cùng nghe một luồng sự kiện. Mỗi yêu cầu thường mang metadata riêng như `requestId`, `tenantId`, người dùng hiện tại, quyền truy cập, locale hoặc thông tin tracing. Nếu metadata này bị lưu trong biến mutable dùng chung, `ThreadLocal` không được quản lý đúng cách hoặc publisher đã chia sẻ một lần thực thi phụ thuộc vào request, dữ liệu của yêu cầu này có thể xuất hiện trong yêu cầu khác.
+In a reactive application, multiple requests may traverse the same pipeline or listen to the same event stream. Each request typically carries its own metadata such as `requestId`, `tenantId`, current user, access permissions, locale, or tracing information. If this metadata is stored in a shared mutable variable, an improperly managed `ThreadLocal`, or a publisher that shares a single request-dependent execution, data from one request can appear inside another request.
 
-Project Reactor cung cấp `Context` để gắn metadata với subscription. `Context` được truyền ngược từ subscriber về upstream và có thể được đọc bằng `deferContextual`. Mỗi subscription có context riêng, kể cả khi nhiều subscriber dùng cùng một publisher cold. Tuy nhiên, khi pipeline dùng `share()`, `publish().refCount(...)` hoặc một cơ chế multicast khác, nhiều subscriber có thể cùng dùng một subscription upstream. Subscription upstream dùng context của subscriber khởi tạo kết nối; context riêng của subscriber đến sau không tự thay thế context đã gắn với upstream đó.
+Project Reactor provides `Context` to attach metadata to a subscription. `Context` propagates upstream from the subscriber and can be read via `deferContextual`. Each subscription has its own context, even when multiple subscribers share the same cold publisher. However, when a pipeline uses `share()`, `publish().refCount(...)`, or another multicast mechanism, multiple subscribers may share a single upstream subscription. That upstream subscription uses the context of the subscriber that initiated the connection; contexts of subscribers joining later do not automatically replace the context already bound to that upstream.
 
-Đây là điểm cần đặc biệt chú ý khi một nguồn dùng chung đọc `tenantId` hoặc thông tin xác thực trước ranh giới chia sẻ. Nếu subscriber của tenant A khởi tạo kết nối, nguồn có thể được tạo với ngữ cảnh A; subscriber của tenant B tham gia sau đó vẫn nhận tín hiệu từ cùng nguồn upstream. Với dữ liệu đa tenant, lỗi này có thể trở thành rò rỉ dữ liệu giữa các yêu cầu.
+This requires special attention when a shared source reads `tenantId` or authentication info before the sharing boundary. If a subscriber for tenant A initiates the connection, the source may be created with context A; a subscriber for tenant B joining afterward still receives signals from that same upstream source. With multi-tenant data, this bug can become a cross-request data leak.
 
-## Context thuộc về subscription
+## Context belongs to a subscription
 
-`Context` là cấu trúc key-value bất biến được Reactor gắn với subscriber. Toán tử `contextWrite` tạo context mới cho phần upstream; `deferContextual` đọc `ContextView` tại thời điểm subscription. Context đi cùng subscription qua các ranh giới scheduler, vì vậy không phụ thuộc vào thread hiện tại như `ThreadLocal`.
+`Context` is an immutable key-value structure attached by Reactor to the subscriber. The `contextWrite` operator creates a new context for upstream; `deferContextual` reads `ContextView` at subscription time. Context travels with the subscription across scheduler boundaries, so it does not depend on the current thread like `ThreadLocal`.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -26,37 +26,37 @@ Mono<String> requestB = currentRequest
     .contextWrite(context -> context.put("requestId", "req-B"));
 ```
 
-Hai publisher dẫn xuất từ cùng `currentRequest` nhưng mỗi lần đăng ký có context riêng. Khi subscribe `requestA`, `deferContextual` đọc `req-A`; khi subscribe `requestB`, nó đọc `req-B`. Không cần tạo một biến `currentRequestId` toàn cục rồi thay đổi giá trị trước mỗi request.
+Both publishers derive from the same `currentRequest`, yet each subscription gets its own context. Subscribing to `requestA` makes `deferContextual` read `req-A`; subscribing to `requestB` makes it read `req-B`. There is no need to create a global `currentRequestId` variable and mutate it before each request.
 
-### contextWrite tác động về phía upstream
+### contextWrite acts upstream
 
-Context được truyền từ subscriber ngược về nguồn. Vì vậy, vị trí `contextWrite` trong chuỗi toán tử quan trọng:
+Context propagates from the subscriber backward toward the source. Therefore, the placement of `contextWrite` in the operator chain matters:
 
 ```java
 Mono<String> result = Mono.deferContextual(context ->
         Mono.just(context.get("tenantId")))
-    .map(tenantId -> "Đang xử lý tenant " + tenantId)
+    .map(tenantId -> "Processing tenant " + tenantId)
     .contextWrite(context -> context.put("tenantId", "tenant-A"));
 ```
 
-`contextWrite` nằm ở phía downstream của `deferContextual`, nên giá trị được thêm vào context trước khi subscription đi lên nguồn. Ngược lại, nếu đặt `contextWrite` ở phía upstream của một toán tử đọc context, toán tử đó không nhìn thấy giá trị được ghi ở phía sau nó. Khi debug, hãy lần theo hướng truyền context từ subscriber lên publisher thay vì đọc chuỗi mã theo hướng dữ liệu đi xuống.
+`contextWrite` sits downstream of `deferContextual`, so the value is added to the context before subscription travels up to the source. Conversely, placing `contextWrite` upstream of a context-reading operator leaves that operator unable to see values written after it. When debugging, trace context propagation from subscriber up to publisher rather than reading code downward along the data flow.
 
-Context bất biến ở cấp cấu trúc, nhưng giá trị được lưu bên trong vẫn có thể là object mutable. Tránh đặt `Map`, collection hoặc đối tượng request mutable vào Context rồi sửa đổi chúng từ nhiều nhánh. Nên lưu các giá trị metadata bất biến như chuỗi ID, enum, principal bất biến hoặc một object context chỉ đọc.
+Context is immutable structurally, yet values stored inside can still be mutable objects. Avoid putting mutable `Map`s, collections, or mutable request objects into Context and modifying them from multiple branches. Store immutable metadata values such as ID strings, enums, immutable principals, or read-only context objects.
 
-## Ranh giới share: một upstream không thể mang nhiều context request
+## The share boundary: one upstream cannot carry multiple request contexts
 
-`share()` cho phép nhiều subscriber đang hoạt động cùng nhận tín hiệu từ một subscription upstream. Điều đó giúp tránh chạy lại nguồn cold cho từng subscriber, nhưng cũng có nghĩa upstream chỉ được đăng ký một lần trong vòng đời kết nối đang chia sẻ. Context của subscriber làm phát sinh kết nối được dùng khi subscribe nguồn upstream; subscriber tham gia sau không thể yêu cầu nguồn đã chạy lại với context khác.
+`share()` allows multiple active subscribers to receive signals from a single upstream subscription. This avoids re-running a cold source for every subscriber, but it also means upstream is subscribed to only once during the lifetime of the shared connection. The context of the subscriber triggering the connection is used when subscribing upstream; later subscribers cannot cause the running source to re-execute with a different context.
 
 ```mermaid
 flowchart TD
     A["Subscriber A<br/>Context: tenant-A"] --> S["share / refCount"]
     B["Subscriber B<br/>Context: tenant-B"] --> S
-    S --> U["Một subscription upstream"]
-    U --> C["deferContextual ở upstream<br/>đọc context khởi tạo kết nối"]
-    C --> P["Nguồn phát sự kiện"]
+    S --> U["Single upstream subscription"]
+    U --> C["Upstream deferContextual<br/>reads connection-initiating context"]
+    C --> P["Event source"]
 ```
 
-Ví dụ sau có rủi ro nếu `eventClient.eventsForCurrentTenant()` đọc tenant từ Reactor Context bên trong nguồn:
+The following example carries risk if `eventClient.eventsForCurrentTenant()` reads tenant from Reactor Context inside the source:
 
 ```java
 Flux<Event> sharedTenantEvents = Flux.deferContextual(context ->
@@ -64,13 +64,13 @@ Flux<Event> sharedTenantEvents = Flux.deferContextual(context ->
     .share();
 ```
 
-Giả sử subscriber A với context `tenant-A` là bên đầu tiên làm nguồn kết nối. `deferContextual` tạo publisher cho tenant A. Khi subscriber B với context `tenant-B` tham gia cùng `sharedTenantEvents`, B vẫn nhận tín hiệu từ upstream đang chạy cho tenant A. Context B không làm `share()` tạo thêm một nguồn upstream riêng.
+Suppose subscriber A with context `tenant-A` is the first to trigger connection to the source. `deferContextual` creates a publisher for tenant A. When subscriber B with context `tenant-B` joins the same `sharedTenantEvents`, B still receives signals from the upstream running for tenant A. Context B does not cause `share()` to spin up a separate upstream source.
 
-Với nguồn có dữ liệu tenant hoặc quyền truy cập, không đặt việc lựa chọn tenant ở phía upstream của một publisher được chia sẻ giữa nhiều tenant. Hãy chọn một trong hai hướng: tạo nguồn riêng theo context của từng subscription, hoặc chia sẻ một nguồn trung lập với request rồi áp dụng logic phụ thuộc subscriber ở phía downstream. Nếu cần chia sẻ nguồn đã phân vùng, mỗi tenant phải có một publisher/connection riêng được quản lý theo khóa tenant.
+For sources containing tenant data or access permissions, do not place tenant selection upstream of a publisher shared across multiple tenants. Choose one of two approaches: create separate sources per subscription context, or share a request-neutral source and apply subscriber-dependent logic downstream. If partitioned sources must be shared, each tenant must have its own publisher/connection managed by tenant key.
 
-## Cách an toàn 1: tạo nguồn riêng theo từng subscription
+## Safe approach 1: create separate sources per subscription
 
-Nếu mỗi yêu cầu cần nguồn dữ liệu được lọc hoặc xác thực theo tenant riêng, tạo nguồn bên trong `deferContextual` và không dùng chung subscription upstream giữa các tenant:
+If each request needs a data source filtered or authenticated for a specific tenant, create the source inside `deferContextual` and do not share an upstream subscription across tenants:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -87,13 +87,13 @@ Flux<Event> tenantB = eventsForCurrentTenant
     .contextWrite(context -> context.put("tenantId", "tenant-B"));
 ```
 
-Mỗi subscription gọi supplier của `deferContextual` và tạo publisher nguồn dựa trên context của chính subscription đó. Tenant A và tenant B có nguồn upstream riêng. Cách này phù hợp khi client cần tenant để xác thực, định tuyến hoặc truy vấn dữ liệu.
+Each subscription invokes the `deferContextual` supplier and builds a source publisher based on that specific subscription's context. Tenant A and tenant B have separate upstream sources. This fits when the client requires the tenant for authentication, routing, or querying data.
 
-Nếu nguồn là một luồng dài hạn, hãy quản lý cancellation và cleanup riêng cho từng subscription. Khi request kết thúc hoặc subscriber hủy, adapter phải dừng listener hoặc request tương ứng. Không giữ subscription của một tenant trong singleton rồi thay đổi tenant hiện tại để phục vụ request tiếp theo.
+If the source is a long-lived stream, manage cancellation and cleanup separately for each subscription. When a request ends or a subscriber cancels, the adapter must stop the corresponding listener or request. Do not hold one tenant's subscription in a singleton and mutate the current tenant to serve subsequent requests.
 
-## Cách an toàn 2: chia sẻ nguồn trung lập, áp dụng context sau share
+## Safe approach 2: share a neutral source, apply context after share
 
-Đôi khi ứng dụng có một luồng sự kiện dùng chung không phụ thuộc vào request, chẳng hạn sự kiện công khai của hệ thống hoặc một nguồn nội bộ đã được phân quyền ở tầng hạ tầng. Có thể chia sẻ nguồn đó trước, sau đó áp dụng bộ lọc hoặc phép biến đổi theo Context của từng subscriber:
+Sometimes an application has a shared event stream that does not depend on individual requests, such as public system events or an internal stream already authorized at the infrastructure layer. You can share that source first, then apply per-subscriber Context filtering or transformations:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -113,30 +113,30 @@ Flux<Event> tenantBEvents = eventsForSubscriber
     .contextWrite(context -> context.put("tenantId", "tenant-B"));
 ```
 
-`transformDeferredContextual` áp dụng phép biến đổi khi có subscription và cung cấp context của subscriber cho phép biến đổi đó. Vì bộ lọc nằm sau `share()`, mỗi subscriber có thể lọc theo tenant riêng trong khi cùng nghe nguồn trung lập. Context của A và B không cần đi ngược vào subscription upstream đã chia sẻ.
+`transformDeferredContextual` applies a transformation at subscribe time and supplies the subscriber's context to that transformation. Because the filter lies after `share()`, each subscriber can filter by its own tenant while listening to the neutral source. Contexts A and B do not need to travel upstream into the shared subscription.
 
-Mẫu này chỉ phù hợp khi mọi subscriber được phép tiêu thụ nguồn trung lập và việc phân quyền ở downstream là ranh giới bảo mật được kiểm soát. Nếu sự kiện chứa dữ liệu bí mật mà subscriber không được phép nhìn thấy, không phát toàn bộ sự kiện đó vào một luồng dùng chung rồi dựa duy nhất vào bộ lọc ứng dụng. Hãy lọc hoặc phân vùng tại nguồn có thẩm quyền, chẳng hạn broker topic, truy vấn hoặc connection riêng theo tenant. Các toán tử quan sát, log và side effect đặt trước bộ lọc downstream cũng có thể nhìn thấy mọi sự kiện; cần đặt chúng sau bước phân quyền hoặc bảo đảm chúng không làm lộ dữ liệu.
+This pattern is appropriate only when every subscriber is permitted to consume the neutral source and downstream authorization is a controlled security boundary. If events contain confidential data that a subscriber is not permitted to see, do not emit all those events into a shared stream and rely solely on an application-level filter. Filter or partition at an authoritative source, such as separate broker topics, queries, or per-tenant connections. Observation operators, logs, and side effects placed before the downstream filter can also see every event; place them after the authorization step or ensure they do not expose data.
 
-## Không cache kết quả phụ thuộc Context ở phạm vi toàn cục
+## Do not cache Context-dependent results globally
 
-Một lỗi tinh vi khác xảy ra khi cache publisher đọc Context. `Mono.cache()` chia sẻ và lưu tín hiệu đã tính. Nếu một publisher cache toàn cục phụ thuộc vào `tenantId`, subscription đầu tiên có thể quyết định dữ liệu được tải và kết quả đó được phát lại cho subscriber khác:
+Another subtle bug occurs when caching a publisher that reads Context. `Mono.cache()` shares and stores computed signals. If a globally cached publisher depends on `tenantId`, the first subscription may determine what data gets loaded and that result is replayed to other subscribers:
 
 ```java
-// Rủi ro: một cache dùng chung cho nhiều tenant.
+// Risk: one shared cache across multiple tenants.
 Mono<TenantConfig> sharedConfig = Mono.deferContextual(context ->
         configClient.loadForTenant(context.get("tenantId")))
     .cache();
 ```
 
-Nếu tenant A subscribe trước, publisher có thể tải và cache cấu hình A. Tenant B subscribe sau có thể nhận lại tín hiệu đã cache mà không gọi `loadForTenant("tenant-B")`. Đây là rò rỉ dữ liệu dù `deferContextual` tự nó đọc đúng context của subscription đầu tiên.
+If tenant A subscribes first, the publisher may load and cache configuration A. Tenant B subscribing later may receive the cached signal without calling `loadForTenant("tenant-B")`. This is a data leak even though `deferContextual` itself correctly read the first subscription's context.
 
-Có ba cách tổ chức an toàn hơn:
+There are three safer ways to organize this:
 
-- Không cache publisher phụ thuộc Context ở phạm vi dùng chung; để mỗi subscription tải dữ liệu theo context của mình.
-- Cache theo khóa nghiệp vụ rõ ràng, chẳng hạn `tenantId`, bằng một cache có API lấy dữ liệu theo key và TTL/eviction phù hợp.
-- Tạo publisher cache trong phạm vi đã được phân vùng theo tenant, bảo đảm publisher không thể được dùng nhầm bởi tenant khác.
+- Do not cache Context-dependent publishers in a shared scope; let each subscription load data according to its own context.
+- Cache by an explicit business key, such as `tenantId`, using a cache with a key-based retrieval API and proper TTL/eviction.
+- Create cached publishers within a scope already partitioned by tenant, ensuring a publisher cannot be reused by the wrong tenant.
 
-Ví dụ, cache theo khóa tenant có thể được quản lý bởi một service chuyên trách:
+For example, caching by tenant key can be managed by a dedicated service:
 
 ```java
 Mono<TenantConfig> configFor(String tenantId) {
@@ -148,15 +148,15 @@ Mono<TenantConfig> currentConfig = Mono.deferContextual(context ->
     configFor(context.get("tenantId")));
 ```
 
-`tenantConfigCache` ở đây là cache ứng dụng có API lấy theo khóa; nó phải phân vùng key theo tenant, có TTL/eviction và không dùng một giá trị cache chung cho mọi tenant. `deferContextual` chỉ lấy khóa từ Context rồi gọi cache đúng phân vùng.
+Here, `tenantConfigCache` is an application cache with a key-based lookup API; it must partition keys by tenant, configure TTL/eviction, and never use a single cached value across all tenants. `deferContextual` simply retrieves the key from Context and queries the proper cache partition.
 
-## ThreadLocal và MDC không phải nguồn context đáng tin cậy
+## ThreadLocal and MDC are not reliable sources of context
 
-Trong mã imperative truyền thống, `ThreadLocal` thường được dùng để lưu request ID, người dùng hoặc tenant hiện tại. Cách này dựa vào giả định một request tiếp tục chạy trên cùng thread. Reactive pipeline có thể chuyển thread qua `publishOn`, `subscribeOn`, client bất đồng bộ hoặc callback từ event loop; một thread pool cũng được tái sử dụng cho nhiều request khác nhau.
+In traditional imperative code, `ThreadLocal` is commonly used to store request ID, current user, or tenant. This relies on the assumption that a request continues executing on the same thread. Reactive pipelines can switch threads via `publishOn`, `subscribeOn`, asynchronous clients, or event-loop callbacks; a thread pool is also reused across different requests.
 
-Nếu một request đặt `ThreadLocal` rồi không xóa trong mọi đường kết thúc, thread có thể được tái sử dụng cho request khác và mang theo giá trị cũ. Ngay cả khi luôn gọi `remove()`, việc chuyển thread vẫn khiến giá trị không tự đi theo subscription. Điều này có thể làm log gắn nhầm request ID hoặc code xác thực đọc nhầm tenant.
+If a request sets `ThreadLocal` and fails to remove it on every completion path, the thread may be reused by another request carrying stale values. Even when `remove()` is always called, thread switching still prevents the value from automatically following the subscription. This can cause logs to attach the wrong request ID or authorization code to read the wrong tenant.
 
-Ưu tiên Reactor `Context` cho metadata theo subscription:
+Prefer Reactor `Context` for per-subscription metadata:
 
 ```java
 Mono<Response> execute(Request request) {
@@ -169,11 +169,11 @@ Mono<Response> execute(Request request) {
 }
 ```
 
-Nếu thư viện logging hoặc thư viện imperative chỉ đọc MDC/ThreadLocal, dùng cơ chế bridge context propagation tương thích với phiên bản Reactor và thư viện đang cài. Cấu hình tự động hoặc hook toàn cục cần được bật có chủ đích và kiểm thử ở ranh giới thread. Không tự sao chép metadata vào một `ThreadLocal` tĩnh mà không có quy tắc khôi phục và xóa trong `finally`.
+If logging or imperative libraries only read MDC/ThreadLocal, use a context propagation bridge compatible with your installed Reactor and library versions. Automatic or global hook configuration should be enabled deliberately and tested across thread boundaries. Do not copy metadata into a static `ThreadLocal` without restore-and-remove rules inside `finally`.
 
-## Đặt context ở ranh giới request
+## Set context at the request boundary
 
-Trong ứng dụng web reactive, nên đưa metadata vào Context tại ranh giới tiếp nhận request, trước khi gọi các service downstream. Khi đó, các service có thể đọc cùng key mà không cần truyền tenant hoặc request ID qua mọi chữ ký phương thức:
+In reactive web applications, place metadata into Context at the request ingress boundary before invoking downstream services. That way, services can read the same keys without passing tenant or request ID through every method signature:
 
 ```java
 Mono<Receipt> handle(CreateOrderRequest request) {
@@ -193,13 +193,13 @@ Mono<Order> createOrder(CreateOrderRequest request) {
 }
 ```
 
-Ví dụ giả định `CreateOrderRequest` mang metadata đã được xác thực tại tầng tiếp nhận request. Không lấy `tenantId` từ một trường do client tùy ý gửi rồi xem đó là danh tính đã xác thực; tầng bảo mật phải xác minh principal và quyền truy cập trước khi ghi Context. Context giúp truyền metadata qua pipeline, không thay thế xác thực hoặc kiểm tra quyền ở tầng dữ liệu.
+The example assumes `CreateOrderRequest` carries metadata already verified at the request ingress layer. Do not take `tenantId` from an arbitrary client-supplied field and treat it as a verified identity; the security layer must verify the principal and access permissions before writing Context. Context helps carry metadata through the pipeline; it does not replace authentication or permission checks at the data layer.
 
-Giữ các key Context nhất quán bằng hằng số hoặc kiểu wrapper thay vì gõ chuỗi rải rác. Với ứng dụng lớn, có thể tạo helper đọc Context và trả lỗi rõ ràng khi thiếu key, tránh `get` một khóa không tồn tại rồi để lỗi khó hiểu xuất hiện sâu trong pipeline.
+Keep Context keys consistent using constants or wrapper types instead of scattering raw strings. In large applications, create helpers to read Context and return clear errors when a key is missing, avoiding `get` on a nonexistent key that triggers obscure errors deep inside the pipeline.
 
-## Kiểm thử việc cô lập Context giữa các subscription
+## Testing Context isolation between subscriptions
 
-Một publisher cold dùng `deferContextual` phải đọc context riêng của từng subscription:
+A cold publisher using `deferContextual` must read each subscription's own context:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -219,9 +219,9 @@ StepVerifier.create(tenantName.contextWrite(context ->
     .verifyComplete();
 ```
 
-Hai lần kiểm thử subscribe cùng một publisher nhưng mỗi lần nhận tenant tương ứng. Đây là kiểm tra cơ bản để phát hiện biến request hoặc tenant bị capture ở phạm vi assembly.
+Both test runs subscribe to the same publisher, yet each receives its corresponding tenant. This is a basic check to catch request or tenant variables captured at assembly time.
 
-Có thể kiểm thử riêng phép biến đổi theo Context bằng một nguồn hữu hạn, rồi bổ sung integration test với nguồn chia sẻ và hai subscriber hoạt động đồng thời:
+You can test Context-based transformations separately with a finite source, then add integration tests with a shared source and two concurrently active subscribers:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -245,26 +245,26 @@ StepVerifier.create(visible.contextWrite(context ->
     .verifyComplete();
 ```
 
-`eventA` và `eventB` trong đoạn mã là hai sự kiện mẫu có tenant tương ứng. Trong integration test, thay `Flux.just` bằng nguồn sự kiện dùng chung và giữ hai subscriber hoạt động đồng thời; phát sự kiện có tenant khác nhau rồi xác nhận A chỉ nhận sự kiện A, B chỉ nhận sự kiện B. Nên kiểm tra cả trường hợp subscriber đến muộn, một subscriber hủy và nguồn upstream tiếp tục phục vụ subscriber còn lại.
+`eventA` and `eventB` in the snippet are two sample events with matching tenants. In integration tests, replace `Flux.just` with the shared event source and keep two subscribers active concurrently; emit events for different tenants and confirm A receives only A events and B receives only B events. Also test late-joining subscribers, one subscriber cancelling while upstream continues serving the remaining subscriber.
 
-Đối với cache, hãy kiểm thử thứ tự subscription đảo nhau: A trước B và B trước A. Nếu kết quả của subscriber đầu ảnh hưởng đến subscriber thứ hai, publisher cache có thể đang giữ dữ liệu phụ thuộc Context ở phạm vi quá rộng. Với dữ liệu tenant, kiểm thử nên xác nhận cả giá trị trả về lẫn số lần gọi repository/client và khóa cache được sử dụng.
+For caches, test reversed subscription orders: A before B and B before A. If the first subscriber's outcome affects the second subscriber, the cached publisher may be holding Context-dependent data in too broad a scope. For tenant data, tests should verify return values as well as repository/client invocation counts and cache keys used.
 
-## Checklist tránh rò rỉ ngữ cảnh
+## Context leakage prevention checklist
 
-- Đưa `requestId`, `tenantId` và principal đã xác thực vào Reactor `Context` tại ranh giới request.
-- Dùng `deferContextual` hoặc `transformDeferredContextual` để đọc Context trong pipeline.
-- Xác định toán tử chia sẻ nằm ở đâu; mọi nguồn đọc Context phía upstream của `share` chỉ nhận context của subscription khởi tạo kết nối.
-- Không chia sẻ một nguồn đã được chọn tenant hoặc principal giữa nhiều tenant.
-- Nếu chia sẻ nguồn trung lập, đặt logic theo subscriber ở downstream và kiểm tra ranh giới bảo mật trước khi phát dữ liệu.
-- Không dùng cache toàn cục cho publisher phụ thuộc Context; cache theo tenant/request key và TTL rõ ràng.
-- Không dùng `ThreadLocal` hoặc MDC như nguồn dữ liệu nghiệp vụ trong pipeline chuyển thread; dùng bridge tương thích nếu cần tích hợp thư viện imperative.
-- Không đặt object mutable dùng chung trong Context; chỉ lưu metadata bất biến hoặc object chỉ đọc.
-- Kiểm thử nhiều subscription, thứ tự subscriber, cancellation, cache hit/miss và truy cập đồng thời.
+- Put `requestId`, `tenantId`, and the authenticated principal into Reactor `Context` at the request boundary.
+- Use `deferContextual` or `transformDeferredContextual` to read Context inside the pipeline.
+- Identify where sharing operators sit; any source reading Context upstream of `share` receives only the context of the subscription that initiated the connection.
+- Do not share a source already scoped to a specific tenant or principal across multiple tenants.
+- If sharing a neutral source, place per-subscriber logic downstream and verify security boundaries before emitting data.
+- Do not use a global cache for Context-dependent publishers; cache by tenant/request key with clear TTL.
+- Do not use `ThreadLocal` or MDC as a source of business data in pipelines switching threads; use a compatible bridge if integrating imperative libraries.
+- Do not place shared mutable objects in Context; store only immutable metadata or read-only objects.
+- Test multiple subscriptions, subscriber ordering, cancellation, cache hits/misses, and concurrent access.
 
-## Quy trình thiết kế luồng dùng chung an toàn
+## Safe shared-stream design workflow
 
-Trước khi chia sẻ một `Flux`, hãy xác định nguồn có phụ thuộc vào request, tenant hoặc quyền truy cập hay không. Nếu có, tạo nguồn theo từng subscription hoặc phân vùng nguồn theo khóa bảo mật. Nếu nguồn thực sự trung lập, có thể chia sẻ upstream rồi áp dụng phép biến đổi theo Context ở phía downstream. Đừng để một subscriber đầu tiên quyết định ngữ cảnh dữ liệu cho mọi subscriber tham gia sau.
+Before sharing a `Flux`, determine whether the source depends on request, tenant, or access permissions. If it does, create the source per subscription or partition sources by security key. If the source is genuinely neutral, you can share upstream and then apply Context-based transformations downstream. Never let the first subscriber dictate data context for all subsequent subscribers.
 
-Tiếp theo, kiểm tra các toán tử cache và trạng thái mutable được capture. Cache cần khóa phân vùng đúng; trạng thái request phải được tạo theo subscription; metadata phải đi theo Reactor Context thay vì thread hiện tại. Cuối cùng, kiểm thử hai yêu cầu khác tenant chạy đồng thời và đảo thứ tự đăng ký để phát hiện rò rỉ khó tái hiện.
+Next, check caching operators and captured mutable state. Caches need proper partition keys; request state must be created per subscription; metadata must travel via Reactor Context rather than the current thread. Finally, test two requests from different tenants running concurrently and reverse subscription order to uncover hard-to-reproduce leaks.
 
-Quản lý đúng Context giúp cùng một pipeline phục vụ nhiều request mà vẫn giữ được danh tính và dữ liệu của từng subscription. Khi kết hợp Context với ranh giới chia sẻ rõ ràng, cache được phân vùng và kiểm thử cô lập, ứng dụng Reactor có thể tận dụng luồng dùng chung mà không trộn ngữ cảnh giữa các yêu cầu.
+Proper Context management allows the same pipeline to serve many requests while preserving each subscription's identity and data. When combining Context with clear sharing boundaries, partitioned caches, and isolation tests, Reactor applications can leverage shared streams without mixing context between requests.

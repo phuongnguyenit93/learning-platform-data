@@ -1,347 +1,347 @@
-# Phân tích nguyên nhân của chậm trễ, lỗi và trở ngại lặp lại
+# Analyzing Root Causes of Delays, Defects, and Recurring Impediments
 
-## 1. Vì sao nhóm liên tục gặp lại cùng một vấn đề?
+## 1. Why Does a Team Keep Running Into the Same Problem?
 
-Một nhóm phát triển nền tảng học trực tuyến liên tiếp trải qua bốn Sprint có cùng câu chuyện:
+A team developing an online learning platform goes through four consecutive Sprints with the same story:
 
-- Nửa đầu Sprint, Developers bắt đầu nhiều user story; mọi người đều có việc làm.
-- Những ngày cuối Sprint, nhiều pull request chờ review hoặc môi trường kiểm thử tích hợp.
-- Một số bài kiểm thử thất bại không ổn định; nhóm chạy lại nhiều lần cho đến khi thấy xanh.
-- Chức năng đăng ký khóa học có lúc tạo bản ghi trùng khi người học bấm liên tiếp.
-- Sprint Retrospective lại kết luận: “Lần sau phải kiểm thử sớm hơn và phối hợp tốt hơn.”
+- In the first half of the Sprint, Developers start many user stories; everyone stays busy.
+- In the final days of the Sprint, many pull requests wait for review or the integration test environment.
+- Some tests fail intermittently; the team reruns them until they turn green.
+- Course enrollment occasionally creates duplicate records when learners click repeatedly.
+- The Sprint Retrospective concludes again: "Next time we must test earlier and coordinate better."
 
-Nhóm có tổ chức Retrospective, ghi nhiều ý kiến và gửi báo cáo đầy đủ, nhưng các vấn đề vẫn lặp lại. Vì sao?
+The team holds Retrospectives, captures plenty of feedback, and sends thorough reports, yet the problems keep recurring. Why?
 
-Vì **nhìn thấy triệu chứng chưa đồng nghĩa hiểu cơ chế tạo ra triệu chứng**. Nếu chỉ đề nghị mọi người “cẩn thận hơn”, “làm nhanh hơn” hoặc “đừng để dồn cuối Sprint”, nhóm có thể không thay đổi được chính sách kéo việc, hàng chờ review, dữ liệu kiểm thử và cách thiết kế luồng đăng ký—những điều kiện đang tạo lại vấn đề.
+Because **seeing a symptom is not the same as understanding the mechanism creating the symptom**. Simply urging everyone to "be more careful," "work faster," or "stop bunching at Sprint end" does not change pull policies, review queues, test data, or how the enrollment flow is designed—the very conditions recreating the problem.
 
-Trong chương **Cải tiến liên tục** thuộc module **AGILE_DEVELOPMENT**, chúng ta học cách **phân tích nguyên nhân của chậm trễ, lỗi và trở ngại lặp lại** để đưa ra những thay đổi hệ thống có thể kiểm chứng. Nội dung kết nối giá trị Agile (phản hồi sớm, giao tăng dần, thích ứng và cải tiến) với **user story, Product Backlog, Scrum, Kanban, XP** và đo lường dòng công việc.
+In the **Continuous Improvement** chapter of **AGILE_DEVELOPMENT**, we learn how to **analyze the causes of delays, defects, and recurring impediments** to introduce verifiable systemic changes. The material connects Agile values (early feedback, incremental delivery, adaptation, and improvement) with **user stories, Product Backlog, Scrum, Kanban, XP**, and workflow metrics.
 
-**Câu hỏi trung tâm:** *Điều gì trong cách thiết kế sản phẩm, kỹ thuật, dòng công việc hoặc phối hợp khiến kết quả không mong muốn tiếp tục xảy ra; có bằng chứng nào hỗ trợ giả thuyết ấy; và thay đổi nhỏ nào sẽ kiểm tra được nguyên nhân?*
+**Central question:** *What in our product design, engineering, workflow, or collaboration causes undesired outcomes to keep happening; what evidence supports that hypothesis; and what small change will test the cause?*
 
-## 2. Phân biệt triệu chứng, sự kiện, nguyên nhân và tác động
+## 2. Distinguishing Symptoms, Events, Causes, and Impacts
 
-Một cuộc điều tra tốt bắt đầu bằng cách gọi tên đúng loại thông tin.
+A good investigation starts by naming each type of information accurately.
 
-| Khái niệm | Ý nghĩa | Ví dụ trong nhóm nền tảng học |
-| --- | --- | --- |
-| **Sự kiện quan sát** | Điều đã xảy ra có thời điểm và bằng chứng | PR-42 được tạo thứ Hai, tới thứ Năm mới có review đầu tiên |
-| **Triệu chứng** | Dấu hiệu vấn đề có thể nhìn thấy | Công việc Done muộn và nhiều story chờ kiểm thử |
-| **Tác động** | Hậu quả lên người dùng, giá trị, chất lượng hoặc dòng công việc | Chậm cơ hội kiểm thử luồng đăng ký trước đợt khai giảng |
-| **Nguyên nhân trực tiếp** | Cơ chế gần nhất tạo ra sự kiện | PR chưa được review nên chưa thể tích hợp |
-| **Điều kiện góp phần** | Chính sách, cấu trúc, ràng buộc làm vấn đề dễ xảy ra hoặc nghiêm trọng hơn | Chỉ một người có quyền review, WIP cao, reviewer thường xuyên bị ngắt việc |
-| **Nguyên nhân hệ thống có thể cải tiến** | Điều kiện lặp lại có thể tác động để giảm xác suất/tác hại | Không có chính sách hỗ trợ review khi người phụ trách quá tải |
-| **Giả thuyết** | Cách giải thích chưa được xác nhận | “Nút nghẽn review là lý do chính khiến cycle time kéo dài” |
-| **Hành động khắc phục** | Thay đổi nhằm giảm tác động hiện tại hoặc ngăn lặp | Cùng review trước khi kéo thêm việc; đào tạo người review dự phòng |
+| Concept | Meaning | Example in Learning Platform Team |
+|---|---|---|
+| **Observed event** | Something that happened with a timestamp and evidence | PR-42 was opened Monday and got its first review on Thursday |
+| **Symptom** | Visible sign of a problem | Work reaches Done late and many stories wait for testing |
+| **Impact** | Consequence on users, value, quality, or workflow | Missed opportunity to verify enrollment flow before cohort launch |
+| **Direct cause** | Closest mechanism producing the event | PR was not reviewed yet so it could not be integrated |
+| **Contributing conditions** | Policies, structures, constraints making the issue likelier or worse | Only one person holds review rights, high WIP, reviewer often interrupted |
+| **Improvable systemic cause** | Recurring condition we can change to cut likelihood/harm | No review-backup policy when the owner is overloaded |
+| **Hypothesis** | Unconfirmed explanation | "The review bottleneck is the main reason cycle time stretches" |
+| **Corrective action** | Change to reduce current harm or prevent recurrence | Review together before pulling new work; train backup reviewers |
 
-**Triệu chứng không nhất thiết chỉ có một nguyên nhân.** Một PBI có thể chậm vì chờ review, dữ liệu thử thiếu, phụ thuộc nhà cung cấp và phạm vi được làm rõ muộn. Ngược lại, một nguyên nhân như **WIP quá cao** có thể góp phần tạo nhiều triệu chứng: review chậm, kiểm thử muộn, nhiều lỗi tích hợp và cảm giác “mọi người đều bận”.
+**A symptom does not necessarily have only one cause.** A PBI may be delayed by waiting on review, missing test data, vendor dependencies, and late scope clarification. Conversely, one cause such as **excessive WIP** can contribute to many symptoms: slow reviews, late testing, more integration bugs, and a sense that "everyone is busy."
 
-### 2.1. Một ví dụ về mô tả vấn đề đúng
+### 2.1. An Example of a Sound Problem Description
 
-**Mơ hồ và dễ đổ lỗi:** “Nhóm QA chậm nên chúng tôi không kịp Sprint.”
+**Vague and blame-prone:** "QA is slow so we missed the Sprint."
 
-**Cụ thể và có thể kiểm chứng hơn:**
+**More specific and verifiable:**
 
-> “Trong ba Sprint gần đây, nhiều PBI hoàn tất code nhưng chờ kiểm thử tích hợp từ hai đến năm ngày làm việc. Chỉ có một môi trường kiểm thử dùng chung; khi hai nhánh cùng thay dữ liệu, các bộ test ảnh hưởng lẫn nhau. Điều này làm cycle time tăng và khiến khả năng đạt Sprint Goal khó dự báo.”
+> "Over the past three Sprints, many PBIs finished coding yet waited two to five working days for integration testing. There is only one shared test environment; when two branches alter data concurrently, test suites interfere with each other. This raises cycle time and makes achieving the Sprint Goal unpredictable."
 
-Mô tả thứ hai nêu **bối cảnh, dấu hiệu và cơ chế cần điều tra** mà không quy kết rằng một cá nhân “làm việc kém”.
+The second description states **context, signs, and mechanisms to investigate** without accusing an individual of "performing poorly."
 
-### 2.2. Chậm trễ, lỗi và trở ngại không phải cùng một loại vấn đề
+### 2.2. Delays, Defects, and Impediments Are Not the Same Problem Type
 
-- **Chậm trễ:** Thời gian tới kết quả dài hơn kỳ vọng. Có thể do thời gian xử lý thật, hàng chờ, phụ thuộc hoặc thay đổi phạm vi.
-- **Lỗi (defect):** Hành vi thực tế không đáp ứng yêu cầu/chất lượng kỳ vọng đã xác định. Có thể phát hiện trước hoặc sau phát hành.
-- **Trở ngại (impediment/blocker):** Điều ngăn hoặc làm chậm khả năng tiến hành công việc, ví dụ thiếu quyền truy cập hoặc môi trường không sẵn.
-- **Sự cố (incident):** Một sự kiện ảnh hưởng đáng kể tới dịch vụ hoặc người dùng, cần ứng phó theo mức nghiêm trọng.
+- **Delay:** time to outcome exceeds expectation. May stem from actual processing time, queues, dependencies, or scope changes.
+- **Defect:** actual behavior fails defined requirements/quality expectations. Can be caught pre- or post-release.
+- **Impediment / blocker:** something stopping or slowing progress, such as missing access rights or an unavailable environment.
+- **Incident:** an event significantly affecting service or users, requiring severity-appropriate response.
 
-Ba loại có thể liên hệ: môi trường tích hợp thiếu ổn định gây trở ngại, làm phát hiện lỗi muộn, rồi kéo dài thời gian Done.
+The three can connect: an unstable integration environment creates an impediment, causing late defect detection, which extends time to Done.
 
-## 3. Tư duy hệ thống: thay câu “ai gây lỗi?” bằng “điều kiện nào cho phép lỗi xảy ra?”
+## 3. Systems Thinking: Replacing "Who Caused It?" with "What Conditions Allowed It?"
 
-**Tư duy hệ thống (systems thinking)** nhìn kết quả như sản phẩm của các tương tác giữa con người, quy trình, chính sách, công cụ, kiến trúc, dữ liệu và môi trường.
+**Systems thinking** views outcomes as products of interactions among people, processes, policies, tools, architecture, data, and environments.
 
-Một người review có thể làm việc rất có trách nhiệm nhưng vẫn thành nút nghẽn nếu:
+A reviewer can be deeply conscientious and still become a bottleneck if:
 
-1. Chỉ họ có quyền phê duyệt tất cả thay đổi.
-2. Nhiều PR lớn được gửi tới cùng lúc vào cuối Sprint.
-3. Họ còn trực hỗ trợ production và thường bị ngắt việc.
-4. Không có thỏa thuận về thời điểm review hoặc cơ chế người hỗ trợ.
+1. Only they hold approval rights for all changes.
+2. Many large PRs arrive simultaneously at Sprint end.
+3. They also handle production support and get interrupted often.
+4. There is no agreement on review timing or backup reviewers.
 
-Trong điều kiện ấy, khẩu hiệu “review nhanh lên” không thay đổi nguyên nhân tạo hàng chờ.
+Under those conditions, slogans like "review faster" do not alter what creates the queue.
 
-### 3.1. Nhiều tầng nguyên nhân
+### 3.1. Multiple Causal Layers
 
-| Tầng | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| **Kích hoạt gần nhất** | Điều gì trực tiếp dẫn tới thất bại? | Hai request ghi tiến độ cùng lúc |
-| **Cơ chế kỹ thuật** | Vì sao kích hoạt tạo ra kết quả sai? | Ghi đè trạng thái không kiểm tra version |
-| **Điều kiện tiềm ẩn** | Vì sao cơ chế sai tồn tại? | Không có kiểm thử đồng thời ở ranh giới DB |
-| **Điều kiện tổ chức** | Vì sao lỗ hổng không được phát hiện sớm? | Kiểm thử tích hợp dồn cuối Sprint, môi trường chung hay lỗi |
-| **Điều kiện phát hiện/giảm tác động** | Vì sao sự cố không được ngăn hoặc phát hiện kịp? | Thiếu log/alert và quy trình phản hồi phù hợp |
+| Layer | Question | Example |
+|---|---|---|
+| **Nearest trigger** | What directly led to the failure? | Two requests wrote progress concurrently |
+| **Technical mechanism** | Why did the trigger yield wrong results? | State overwrite without version checking |
+| **Latent condition** | Why did the faulty mechanism exist? | No concurrency tests at the DB boundary |
+| **Organizational condition** | Why wasn't the gap caught early? | Integration testing bunched at Sprint end; shared environment flaky |
+| **Detection / mitigation condition** | Why wasn't the incident prevented or caught promptly? | Lacked logs/alerts and suitable response workflow |
 
-Không phải cuộc điều tra nào cũng cần đi qua đủ năm tầng. **Mục đích là hiểu các yếu tố có thể hành động**, không đi tìm một câu trả lời sâu tới vô tận.
+Not every investigation needs to walk all five layers. **The goal is understanding actionable factors**, not chasing an infinitely deep answer.
 
-### 3.2. “Nguyên nhân gốc” thường không phải một điểm duy nhất
+### 3.2. "Root Cause" Is Usually Not a Single Point
 
-Thuật ngữ *root cause* hữu ích để nhấn mạnh việc đi qua triệu chứng, nhưng trong hệ thống phức tạp thường tồn tại **nhiều điều kiện cần hoặc góp phần**, không có một nguyên nhân duy nhất.
+The term *root cause* helps emphasize looking past symptoms, yet complex systems usually involve **multiple necessary or contributing conditions**, not one lone cause.
 
-Ví dụ lỗi đăng ký trùng có thể cần đồng thời:
+For example, a duplicate-enrollment bug might simultaneously require:
 
-- Hai yêu cầu gần đồng thời.
-- Logic kiểm tra tồn tại rồi mới ghi không nguyên tử.
-- Không có ràng buộc dữ liệu thích hợp.
-- Không có kiểm thử cạnh tranh đủ đại diện.
-- Cơ chế retry không được xác định rõ.
+- Two near-concurrent requests.
+- Non-atomic check-then-insert logic.
+- Missing database constraints.
+- Insufficiently representative concurrency tests.
+- Unspecified retry behavior.
 
-Khắc phục một yếu tố có thể giảm rủi ro, nhưng **không nên kết luận mọi vấn đề đã được loại bỏ** nếu các đường gây lỗi khác vẫn tồn tại.
+Fixing one factor may lower risk, yet **never conclude all issues are eliminated** while other failure paths remain.
 
-### 3.3. Sơ đồ quan hệ giúp thấy vòng lặp
+### 3.3. Relationship Diagrams Reveal Feedback Loops
 
 ~~~mermaid
 flowchart TD
-    A["Nhiều PBI được bắt đầu cùng lúc"] --> B["WIP và PR chờ review tăng"]
-    B --> C["Tích hợp và kiểm thử đến muộn"]
-    C --> D["Phát hiện lỗi khi gần hết Sprint"]
-    D --> E["Áp lực hoàn tất và sửa gấp"]
-    E --> F["Ít năng lực cải tiến pipeline và thiết kế"]
-    F --> G["Nút nghẽn/lỗi dễ tái diễn"]
+    A["Many PBIs started at once"] --> B["WIP and PRs awaiting review rise"]
+    B --> C["Integration and testing arrive late"]
+    C --> D["Defects found near Sprint end"]
+    D --> E["Pressure to finish and rush fixes"]
+    E --> F["Less capacity to improve pipeline and design"]
+    F --> G["Bottlenecks/defects likely to recur"]
     G --> E
-    H["Giới hạn WIP, cùng hoàn tất, sửa CI"] --> B
+    H["Limit WIP, swarm to finish, fix CI"] --> B
 ~~~
 
-Mũi tên chỉ **giả thuyết quan hệ cần kiểm chứng**, không phải chứng minh nhân quả chỉ từ sơ đồ. Một can thiệp vào WIP có thể tác động hàng chờ; nhóm vẫn cần đo và xem chất lượng để biết nó có hiệu quả thật không.
+Arrows indicate **causal hypotheses to test**, not proof merely from drawing a diagram. A WIP intervention can affect queues; the team must still measure and watch quality to see if it truly works.
 
-## 4. Khi nào cần phân tích sâu, khi nào cần xử lý ngay?
+## 4. When to Analyze Deeply vs. Act Immediately?
 
-Không phải mọi lỗi nhỏ đều cần một cuộc họp phân tích kéo dài. Ngược lại, vấn đề lặp lại hoặc hậu quả lớn không nên được đóng chỉ bằng lời “đã sửa”.
+Not every minor bug needs a long analysis meeting. Conversely, recurring issues or severe impacts should not be closed with a mere "fixed."
 
-| Trường hợp | Ưu tiên hành động | Phân tích phù hợp |
-| --- | --- | --- |
-| Sự cố production ảnh hưởng dữ liệu người học | Ngăn tác động, ứng cứu theo chính sách | Sau khi an toàn, điều tra cơ chế, phát hiện và yếu tố góp phần |
-| Lỗi hồi quy nhỏ, dễ tái hiện | Sửa, kiểm chứng, tích hợp | Ghi nguyên nhân nếu loại lỗi lặp lại; không nhất thiết tổ chức điều tra lớn |
-| PR thường xuyên chờ nhiều ngày | Quan sát luồng và giảm nguy cơ trễ hiện tại | Phân tích hàng chờ, WIP, quyền review và chính sách |
-| Kiểm thử CI flaky lặp lại | Khôi phục tín hiệu kiểm thử đáng tin | Tách mã, dữ liệu, thứ tự chạy, môi trường và phụ thuộc |
-| Công việc Blocked vì phê duyệt ngoài nhóm | Liên hệ đúng người có quyền, minh bạch rủi ro | Xem thời gian chờ, thời điểm yêu cầu phê duyệt và khả năng chuẩn bị sớm |
-| Một ngoại lệ đơn lẻ nhưng ít tác động | Ghi nhận và theo dõi phù hợp | Không cần suy ra nguyên nhân hệ thống từ một quan sát |
-| Near miss có nguy cơ lớn | Giữ bằng chứng và giảm rủi ro | Điều tra trước khi có sự cố thật, phù hợp yêu cầu an toàn |
+| Situation | Action Priority | Appropriate Analysis |
+|---|---|---|
+| Production incident affecting learner data | Contain impact, respond per policy | Once safe, investigate mechanism, detection, and contributing factors |
+| Minor, easily reproducible regression | Fix, verify, integrate | Log cause if recurring; large investigation unnecessary |
+| PRs routinely wait several days | Observe flow and lower current delay risk | Analyze queues, WIP, review rights, and policies |
+| Recurring flaky CI tests | Restore trustworthy test signal | Isolate code, data, run order, environment, and dependencies |
+| Work blocked awaiting external approval | Contact authorized owner, make risk visible | Inspect wait times, request timing, and earlier preparation |
+| Single low-impact anomaly | Record and monitor suitably | Do not infer systemic cause from one observation |
+| High-risk near miss | Preserve evidence and lower risk | Investigate before a real incident occurs, aligned with safety needs |
 
-### 4.1. Tách ứng cứu khỏi cải tiến phòng ngừa
+### 4.1. Separating Incident Response from Preventive Improvement
 
-Với sự cố ảnh hưởng đang diễn ra:
+For an active impactful incident:
 
-1. **Bảo vệ người dùng và dữ liệu trước:** Khoanh vùng tác động, tắt đường gây hại hoặc dùng biện pháp được phê duyệt.
-2. **Khôi phục dịch vụ an toàn:** Sửa, hoàn nguyên hoặc kích hoạt phương án dự phòng theo quyền hạn.
-3. **Ghi nhận dữ kiện:** Timeline, logs đã xử lý bảo mật, revision mã, trạng thái môi trường và kết quả.
-4. **Phân tích sau sự cố:** Những điều kiện nào tạo ra và khiến sự cố không được phát hiện sớm?
-5. **Cải tiến và kiểm chứng:** Có hành động, người theo dõi và bằng chứng hiệu quả.
+1. **Protect users and data first:** contain impact, disable harmful paths, or apply approved mitigations.
+2. **Restore service safely:** fix, roll back, or activate fallback within authority.
+3. **Record facts:** timeline, sanitized logs, code revisions, environment state, and outcomes.
+4. **Post-incident analysis:** what conditions created the incident and delayed early detection?
+5. **Improve and verify:** assign action, follower, and evidence of effectiveness.
 
-**Không chờ phân tích nguyên nhân đầy đủ mới ngăn thiệt hại đang xảy ra.** Nhưng cũng không dừng ở khắc phục tạm nếu rủi ro có thể lặp lại.
+**Never wait for full root-cause analysis before stopping ongoing harm.** Yet do not stop at a temporary patch if the risk can recur.
 
-### 4.2. Mức độ đầu tư điều tra cần tương xứng
+### 4.2. Investigation Investment Must Match Severity
 
-Một vấn đề nghiêm trọng về quyền dữ liệu có thể cần đánh giá liên chức năng và quy trình pháp lý/bảo mật. Một lỗi định dạng nhỏ có thể chỉ cần kiểm thử hồi quy và cải tiến review. **Độ nghiêm trọng, khả năng lặp và chi phí sai** nên quyết định mức phân tích.
+A serious data-authorization flaw may need cross-functional review and legal/security processes. A minor formatting bug may only need a regression test and review improvement. **Severity, recurrence likelihood, and cost of failure** should dictate analysis depth.
 
-## 5. Quy trình điều tra nguyên nhân từ dữ kiện đến cải tiến
+## 5. Investigation Workflow: From Facts to Improvement
 
-Một quy trình thực hành có thể gồm tám bước:
+A practical workflow can follow eight steps:
 
 ~~~mermaid
 flowchart TD
-    A["1. Định nghĩa vấn đề và tác động"] --> B["2. Bảo vệ dịch vụ nếu đang có nguy cơ"]
-    B --> C["3. Thu thập timeline và bằng chứng"]
-    C --> D["4. Phác họa luồng / cơ chế xảy ra"]
-    D --> E["5. Lập các giả thuyết nguyên nhân"]
-    E --> F["6. Kiểm chứng bằng dữ liệu và thử nghiệm phù hợp"]
-    F --> G{"Đủ cơ sở để chọn can thiệp?"}
-    G -->|"Chưa"| C
-    G -->|"Có"| H["7. Thử hành động cải tiến có chủ đích"]
-    H --> I["8. Theo dõi kết quả, guardrail và điều chỉnh"]
+    A["1. Define problem and impact"] --> B["2. Protect service if risk is active"]
+    B --> C["3. Gather timeline and evidence"]
+    C --> D["4. Map workflow / failure mechanism"]
+    D --> E["5. Form cause hypotheses"]
+    E --> F["6. Verify with suitable data and tests"]
+    F --> G{"Enough basis to pick intervention?"}
+    G -->|"Not yet"| C
+    G -->|"Yes"| H["7. Trial intentional improvement action"]
+    H --> I["8. Monitor outcomes, guardrails, and adjust"]
     I --> A
 ~~~
 
-### 5.1. Bước 1: Viết phát biểu vấn đề
+### 5.1. Step 1: Write a Problem Statement
 
-Nên có:
+Should include:
 
-- **Đối tượng/phạm vi:** Loại PBI, dịch vụ, người dùng hoặc luồng cụ thể.
-- **Khoảng thời gian:** Sprint, tuần, đợt phát hành hoặc thời điểm sự cố.
-- **Mức ảnh hưởng:** Chậm bao lâu, lỗi gì, có nguy cơ dữ liệu nào?
-- **Bằng chứng hiện có:** Bản ghi workflow, logs, test, ticket, phản hồi.
-- **Điều còn chưa biết:** Không cố viết sẵn nguyên nhân trước khi điều tra.
+- **Subject/scope:** specific PBI type, service, users, or flow.
+- **Timeframe:** Sprint, weeks, release window, or incident time.
+- **Impact:** how long delayed, what bug, what data risk?
+- **Existing evidence:** workflow logs, system logs, tests, tickets, feedback.
+- **Unknowns:** avoid pre-writing the cause before investigating.
 
-Ví dụ:
+Example:
 
-> “Trong bốn tuần, 5 trong 12 PBI đã Done có thời gian chờ review từ ba ngày làm việc trở lên; hai PBI còn dở đã vượt 10 ngày và đang ở cột Review. Chúng tôi muốn biết chính sách review, lượng PR đến cùng lúc hay chất lượng PR đang góp phần gây trễ.”
+> "Over four weeks, 5 of 12 Done PBIs waited three or more working days for review; two open PBIs exceeded 10 days and sit in the Review column. We want to learn whether review policy, concurrent PR arrivals, or PR quality is driving the delay."
 
-Những số này thuộc **ví dụ giả định**, không phải dữ liệu thực của nền tảng.
+These numbers are **hypothetical examples**, not real platform data.
 
-### 5.2. Bước 2: Xác định ranh giới và rủi ro
+### 5.2. Step 2: Identify Boundaries and Risks
 
-Nếu điều tra đăng ký trùng, cần biết người học nào có thể bị ảnh hưởng, giao dịch nào cần giữ, ai được quyền truy cập dữ liệu, và hành động khắc phục nào có thể làm hại thêm. **Không tự xóa dữ liệu production** chỉ vì phát hiện bản ghi trùng.
+When investigating duplicate enrollments, know which learners may be affected, which transactions must stay intact, who holds data-access rights, and what fixes could cause further harm. **Never manually delete production records** just because duplicates were spotted.
 
-### 5.3. Bước 3: Thu thập dữ kiện không chỉnh sửa cho khớp giả thuyết
+### 5.3. Step 3: Collect Facts Without Tailoring Them to Fit a Hypothesis
 
-Ưu tiên log có timestamp, báo cáo kiểm thử, revision mã, lịch sử trạng thái PBI, tài liệu quyết định và phỏng vấn người trực tiếp tham gia. Khi có mâu thuẫn, **ghi nhận mâu thuẫn**, không chọn ngay nguồn thuận tiện.
+Prefer timestamped logs, test reports, code revisions, PBI state histories, decision docs, and interviews with direct participants. When sources conflict, **record the conflict** rather than picking whichever is convenient.
 
-### 5.4. Bước 4: Mô hình hóa luồng hoặc cơ chế
+### 5.4. Step 4: Model the Flow or Mechanism
 
-Với chậm trễ, vẽ workflow và thời gian ở mỗi hàng chờ. Với lỗi dữ liệu, vẽ đường yêu cầu–dịch vụ–database và những bước đọc/ghi. Với blocker, vẽ chuỗi phụ thuộc và người có quyền quyết định.
+For delays, map the workflow and time spent in each queue. For data defects, trace the request–service–database path and read/write steps. For blockers, trace the dependency chain and decision authorities.
 
-### 5.5. Bước 5–6: Tạo và kiểm tra nhiều giả thuyết
+### 5.5. Steps 5–6: Generate and Test Multiple Hypotheses
 
-Mỗi giả thuyết cần dự đoán **dấu hiệu có thể kiểm tra**. Ví dụ “thiếu reviewer” dự đoán thời gian chờ tăng khi người có quyền nghỉ hoặc khi số PR đến cao; “PR quá lớn” dự đoán thời gian review tăng theo kích thước hoặc mức thay đổi có liên hệ, sau khi xét độ phức tạp.
+Each hypothesis must predict **checkable signs**. For example, "reviewer shortage" predicts wait times spike when authorized reviewers are away or PR arrival surges; "oversized PRs" predicts review time scales with size or churn after accounting for complexity.
 
-### 5.6. Bước 7–8: Thử cải tiến và đánh giá
+### 5.6. Steps 7–8: Trial Improvement and Evaluate
 
-Một hành động chỉ thành “cải tiến” khi có cách xem liệu nó **giảm vấn đề mà không tạo tác dụng phụ lớn**. Ghi tiêu chí thành công, guardrail, người phối hợp và điểm xem lại.
+An action becomes an "improvement" only when there is a way to see whether it **reduces the problem without large side effects**. Record success criteria, guardrails, collaborators, and the review point.
 
-## 6. Thu thập bằng chứng: timeline, workflow, log và lời kể
+## 6. Gathering Evidence: Timelines, Workflows, Logs, and Accounts
 
-Phân tích nguyên nhân không phải cuộc thi kể câu chuyện thuyết phục. Bằng chứng cần được **truy vết và diễn giải trong ngữ cảnh**.
+Causal analysis is not a contest for the most persuasive story. Evidence must be **traceable and interpreted in context**.
 
-### 6.1. Timeline một vấn đề chậm review
+### 6.1. Timeline of a Slow-Review Issue
 
-| Mốc minh họa | Sự kiện quan sát | Cần kiểm tra thêm |
-| --- | --- | --- |
-| Thứ Hai 09:00 | PR tạo, tự kiểm tra cơ bản đạt | Có đủ mô tả và điều kiện review chưa? |
-| Thứ Hai 10:00 | Pipeline xanh | Pipeline đã kiểm tra hợp đồng quan trọng nào? |
-| Thứ Ba 16:00 | Không có review; PR vẫn chờ | Reviewer có được thông báo? Có quyền hỗ trợ? |
-| Thứ Tư 14:00 | Reviewer chính xử lý incident production | Có phương án reviewer dự phòng? |
-| Thứ Năm 11:00 | Có review đầu tiên, phát hiện hợp đồng API chưa rõ | Có thể làm rõ sớm từ refinement không? |
-| Thứ Sáu 15:00 | PR sửa xong và hợp nhất | Kiểm tra sau merge có đạt không? |
+| Illustrative Time | Observed Event | Needs Further Checking |
+|---|---|---|
+| Mon 09:00 | PR created, basic self-checks pass | Are description and review prerequisites complete? |
+| Mon 10:00 | Pipeline green | Which key contracts did the pipeline check? |
+| Tue 16:00 | No review; PR still waiting | Was reviewer notified? Is backup allowed? |
+| Wed 14:00 | Primary reviewer handles production incident | Is there a backup reviewer plan? |
+| Thu 11:00 | First review arrives; discovers unclear API contract | Could this be clarified earlier in refinement? |
+| Fri 15:00 | PR updated and merged | Did post-merge checks pass? |
 
-Timeline giúp tách **thời gian chờ** khỏi **thời gian xử lý**, đồng thời chỉ ra các mốc có thể thử thay đổi. Nó chưa tự chứng minh “reviewer thiếu trách nhiệm”.
+A timeline separates **waiting time** from **processing time**, pointing to milestones where changes can be trialed. It does not by itself prove "the reviewer lacked responsibility."
 
-### 6.2. Bốn nguồn bằng chứng bổ sung nhau
+### 6.2. Four Complementary Evidence Sources
 
-| Nguồn | Mạnh ở đâu? | Hạn chế cần biết |
-| --- | --- | --- |
-| **Hệ thống quản lý công việc** | Trạng thái, người phối hợp, mốc bị chặn | Có thể cập nhật trễ hoặc thiếu chính xác |
-| **Repository / CI** | Revision, thời gian review, build/test | Không mô tả hết bối cảnh nghiệp vụ |
-| **Logs/metrics/traces** | Hành vi hệ thống, lỗi, độ trễ | Có thể thiếu sự kiện, sai múi giờ hoặc không đủ dữ liệu |
-| **Phỏng vấn/người chứng kiến** | Ngữ cảnh, quyết định và việc không được ghi tự động | Ký ức có thể thiếu, thiên lệch hồi tưởng |
+| Source | Where It Is Strong | Limitations to Know |
+|---|---|---|
+| **Work management system** | States, assignees, blocked markers | Updates may lag or lack precision |
+| **Repository / CI** | Revisions, review timing, builds/tests | Misses full business context |
+| **Logs / metrics / traces** | System behavior, errors, latency | May miss events, skew clocks, or lack retention |
+| **Interviews / witnesses** | Context, decisions, unlogged work | Memory fades; hindsight bias |
 
-Nên đối chiếu các nguồn, đồng thời tôn trọng quyền riêng tư và phạm vi truy cập được phép.
+Cross-check sources while respecting privacy and authorized access scopes.
 
-### 6.3. Dữ kiện, suy diễn và điều chưa biết
+### 6.3. Facts, Inferences, and Unknowns
 
-Mẫu ghi:
+Recording template:
 
 ~~~text
-Quan sát:
-  PR-42 chờ ba ngày làm việc trước review đầu tiên.
-  Reviewer chính xử lý sự cố production trong hai ngày.
+Observation:
+  PR-42 waited three working days before first review.
+  Primary reviewer handled a production incident for two days.
 
-Giả thuyết:
-  Thiếu phương án review dự phòng làm thời gian chờ kéo dài.
+Hypothesis:
+  Lack of a backup review plan extended waiting time.
 
-Bằng chứng cần thêm:
-  Dữ liệu các PR tương tự khi reviewer chính có mặt/vắng mặt.
-  Chính sách phân quyền review và lịch trực hỗ trợ.
+Additional evidence needed:
+  Data on similar PRs when primary reviewer is present vs. absent.
+  Review permission policies and support on-call schedule.
 
-Không được kết luận ngay:
-  "Reviewer chính quản lý thời gian kém."
+Must not conclude prematurely:
+  "Primary reviewer manages time poorly."
 ~~~
 
-**Việc phân biệt dữ kiện và giả thuyết là bước nền để điều tra không đổ lỗi.**
+**Separating facts from hypotheses is the bedrock of blameless investigation.**
 
-## 7. Phân tích chậm trễ bằng dòng công việc thay vì phần trăm task
+## 7. Analyzing Delays via Workflow Instead of Task Percentages
 
-Với một PBI, thời gian từ bắt đầu tới Done thường chứa cả **thời gian thực hiện, thời gian chờ, làm lại và chuyển giao**.
+For a PBI, elapsed time from start to Done typically includes **active work, waiting, rework, and handoffs**.
 
-Ví dụ một PBI có **Cycle Time 9 ngày làm việc** theo ranh giới nhóm đã thống nhất, gồm các khoảng **không chồng lắp**:
+Example of a PBI with a **9-working-day Cycle Time** under team-agreed boundaries, composed of **non-overlapping** intervals:
 
-| Khoảng trong luồng | Thời lượng | Đặc tính |
-| --- | ---: | --- |
-| Thiết kế và viết mã ban đầu | 2 ngày | Thực hiện |
-| Chờ review đầu tiên | 4 ngày | Hàng chờ |
-| Sửa phản hồi và kiểm thử tích hợp | 2 ngày | Thực hiện / kiểm chứng |
-| Chờ môi trường sau lỗi cấu hình | 1 ngày | Blocked |
-| **Tổng** | **9 ngày** | **2 + 4 + 2 + 1** |
+| Flow Segment | Duration | Nature |
+|---|---|---|
+| Initial design and coding | 2 days | Active work |
+| Waiting for first review | 4 days | Queue |
+| Addressing feedback and integration testing | 2 days | Active work / verification |
+| Waiting for environment after config error | 1 day | Blocked |
+| **Total** | **9 days** | **2 + 4 + 2 + 1** |
 
-Trong ví dụ này, **5/9 ngày** ở trạng thái chờ hoặc blocked. Con số **5/9 ≈ 55,6%** không chứng minh rằng “55,6% năng lực bị lãng phí”, vì thời gian chờ tính trên item không bằng thời gian nhàn rỗi của con người; nhưng nó giúp nhóm hỏi **liệu giảm review queue hoặc môi trường chờ có làm item Done sớm hơn không**.
+Here, **5/9 days** were spent waiting or blocked. The figure **5/9 ≈ 55.6%** does not prove "55.6% of staff capacity was wasted," because item wait time does not equal human idle time; rather, it prompts the team to ask **whether shrinking the review queue or environment wait would get items Done sooner**.
 
-### 7.1. Vẽ Value Stream Map đơn giản
+### 7.1. Drawing a Simple Value Stream Map
 
 ~~~mermaid
 flowchart LR
-    A["Bắt đầu PBI"] --> B["Phát triển: 2 ngày"]
-    B --> C["Chờ review: 4 ngày"]
-    C --> D["Sửa và kiểm thử: 2 ngày"]
-    D --> E["Chờ môi trường: 1 ngày"]
-    E --> F["Done: đạt tiêu chuẩn hoàn tất"]
+    A["Start PBI"] --> B["Development: 2 days"]
+    B --> C["Wait review: 4 days"]
+    C --> D["Fix & test: 2 days"]
+    D --> E["Wait environment: 1 day"]
+    E --> F["Done: meets completion standard"]
 ~~~
 
-Sơ đồ trên là **một trường hợp**, chưa thể đại diện mọi PBI. Cần xem nhiều item tương đồng và độ biến động của các bước để quyết định ưu tiên cải tiến.
+This diagram shows **one case**, not every PBI. Inspect multiple comparable items and step variability before deciding improvement priorities.
 
-### 7.2. Phân biệt hàng chờ với xử lý thật
+### 7.2. Distinguishing Queues from Actual Processing
 
-Nếu một PR chờ review ba ngày trong khi review thực tế mất 30 phút, tăng tốc thao tác đọc mã thêm 10% có thể ít tác động hơn **giảm số PR chờ và khả năng sẵn sàng của reviewer**.
+If a PR waits three days for review while actual review takes 30 minutes, reading code 10% faster matters far less than **cutting queued PRs and improving reviewer availability**.
 
-Ngược lại, nếu review mất ba ngày vì PR có hàng ngàn dòng thay đổi phức tạp, giải pháp không đơn thuần là “review sớm hơn”; có thể cần **chia lát cắt nhỏ, làm rõ hợp đồng và thêm kiểm thử**.
+Conversely, if review takes three days because a PR touches thousands of complex lines, the fix is not simply "review earlier"; it may require **smaller slices, clear contracts, and stronger tests**.
 
-### 7.3. Cách tránh đếm trùng thời gian
+### 7.3. Avoiding Double-Counting Time
 
-Nếu item vừa ở cột Review vừa được gắn nhãn Blocked do môi trường, cộng “3 ngày review + 3 ngày blocked” có thể **đếm cùng ba ngày hai lần**. Trước khi tính:
+If an item sits in Review while also tagged Blocked on environment, adding "3 days review + 3 days blocked" **double-counts those three days**. Before calculating:
 
-- Quy định trạng thái chính, nhãn phụ và cách cộng thời lượng.
-- Nêu ngày lịch hay ngày làm việc.
-- Chỉ cộng các khoảng không chồng lắp nếu muốn đối chiếu với tổng Cycle Time.
-- Có thể báo blocked time **như chiều phân tích riêng**, không ép nó cộng thành tổng nếu có chồng lắp.
+- Specify primary states, secondary tags, and summation rules.
+- State whether calendar or working days are used.
+- Only sum non-overlapping intervals if reconciling against total Cycle Time.
+- Report blocked time **as a separate analytical dimension**, rather than forcing overlaps into a sum.
 
-## 8. Dùng WIP, Work Item Age, Cycle Time và Throughput để đặt câu hỏi
+## 8. Using WIP, Work Item Age, Cycle Time, and Throughput to Ask Questions
 
-Trong Kanban, bốn flow metrics hỗ trợ nhìn nhiều mặt của vấn đề:
+In Kanban, four flow metrics illuminate different aspects of a problem:
 
-| Metric | Định nghĩa | Câu hỏi nguyên nhân có thể hỗ trợ |
-| --- | --- | --- |
-| **WIP** | Số item đã bắt đầu nhưng chưa Done tại thời điểm đo | Có quá nhiều việc cùng mở làm hàng chờ tăng không? |
-| **Work Item Age** | Thời gian đã trôi qua từ lúc bắt đầu của item còn dở | Item nào đang già và bị chặn ở công đoạn nào? |
-| **Cycle Time** | Thời gian từ bắt đầu đến Done của item hoàn tất | Phân bố thời gian hoàn tất có thay đổi không? |
-| **Throughput** | Số item Done trong một khoảng thời gian | Nhóm thực sự hoàn tất được bao nhiêu item? |
+| Metric | Definition | Causal Questions It Supports |
+|---|---|---|
+| **WIP** | Items started but not yet Done at measurement time | Are too many concurrent items inflating queues? |
+| **Work Item Age** | Elapsed time since start for unfinished items | Which items are aging and stalled at which stage? |
+| **Cycle Time** | Elapsed time from start to Done for finished items | Is completion-time distribution shifting? |
+| **Throughput** | Items Done in a time period | How many items is the team actually finishing? |
 
-**Các metric chỉ hữu ích khi ranh giới đo thống nhất.** Trong Scrum, một PBI chỉ được coi là Done khi đạt Definition of Done. Thay nhãn “code xong” thành Done để tăng throughput là làm sai dữ liệu, không phải cải tiến.
+**Metrics only help when measurement boundaries are consistent.** In Scrum, a PBI is Done only when it meets the Definition of Done. Relabeling "code complete" as Done to raise throughput falsifies data rather than improving anything.
 
-### 8.1. Một tập Cycle Time minh họa
+### 8.1. An Illustrative Cycle Time Dataset
 
-Giả sử có 12 user story tương đồng đã Done trong một giai đoạn, Cycle Time tính bằng **ngày làm việc**, xếp tăng dần:
+Suppose 12 comparable user stories reached Done in a period, with Cycle Time in **working days**, sorted ascending:
 
 ~~~text
 2, 3, 4, 4, 5, 6, 7, 8, 9, 11, 13, 18
 ~~~
 
-Ta có:
+We get:
 
-- **Tổng:** \(2+3+4+4+5+6+7+8+9+11+13+18=90\) ngày-item.
-- **Trung bình:** \(90/12=7{,}5\) ngày làm việc/item.
-- **Trung vị:** \((6+7)/2=6{,}5\) ngày.
-- **P85 theo nearest-rank:** Vị trí \(\lceil0{,}85\times12\rceil=11\), tương ứng **13 ngày**.
-- **P95 theo nearest-rank:** Vị trí \(\lceil0{,}95\times12\rceil=12\), tương ứng **18 ngày**.
+- **Sum:** \(2+3+4+4+5+6+7+8+9+11+13+18=90\) item-days.
+- **Mean:** \(90/12=7{,}5\) working days/item.
+- **Median:** \((6+7)/2=6{,}5\) days.
+- **Nearest-rank P85:** Position \(\lceil0{,}85\times12\rceil=11\), corresponding to **13 days**.
+- **Nearest-rank P95:** Position \(\lceil0{,}95\times12\rceil=12\), corresponding to **18 days**.
 
-Tập có **đuôi dài**: đa số item nhanh hơn 9 ngày nhưng có item mất 18 ngày. Nếu chỉ báo “trung bình 7,5”, nhóm có thể bỏ qua những item tồn lâu đáng điều tra.
+The set has a **long tail**: most items finish under 9 days, yet one took 18 days. Reporting only "7.5-day average" hides long-aging items worth investigating.
 
-Đây là **mẫu nhỏ để học phương pháp**, không đủ chứng minh phân bố ổn định hoặc áp ngưỡng P85 chính xác cho mọi công việc tương lai. Các thư viện thống kê có thể dùng phương pháp phân vị nội suy khác; cần công bố phương pháp nếu so sánh kết quả.
+This is **a small sample for learning the method**, insufficient to prove a stable distribution or enforce exact P85 thresholds for all future work. Statistical libraries may interpolate percentiles differently; disclose the method when comparing results.
 
-### 8.2. Work Item Age nhìn thấy vấn đề trước khi Done
+### 8.2. Work Item Age Spots Issues Before Done
 
-Hiện có 9 item WIP. Một vài item:
+Currently 9 items are in WIP. A few examples:
 
-| Item chưa Done | Age hiện tại | Bước đang ở | Hành động xem xét |
-| --- | ---: | --- | --- |
-| A — Đăng ký khóa miễn phí | 12 ngày | Blocked môi trường tích hợp | Xác minh phụ thuộc và cách gỡ chặn |
-| B — Lưu khóa yêu thích | 10 ngày | Chờ review | Xem hàng chờ, người review dự phòng |
-| C — Sửa nhãn trình độ | 3 ngày | Kiểm thử | Theo dõi bình thường theo bối cảnh |
-| D — Báo cáo nội bộ | 7 ngày | Đang phát triển | Làm rõ phạm vi và các phụ thuộc |
+| Open Item | Current Age | Current Step | Review Action |
+|---|---:|---|---|
+| A — Free-course enrollment | 12 days | Blocked on integration environment | Verify dependency and unblocking options |
+| B — Save favorite courses | 10 days | Awaiting review | Check queue, backup reviewer |
+| C — Edit difficulty label | 3 days | Testing | Monitor normally in context |
+| D — Internal report | 7 days | In development | Clarify scope and dependencies |
 
-**Không suy ra tuổi 10 ngày nghĩa là “90% hoàn thành”** nếu SLE tham khảo là 11 ngày. Tuổi công việc là thời gian đã trôi qua, không đo trực tiếp lượng mã còn lại hoặc xác suất trễ của một item riêng lẻ.
+**Never infer that age 10 days means "90% done"** against an 11-day reference SLE. Work item age measures elapsed time, not remaining code or individual item delay probability.
 
-### 8.3. Service Level Expectation không phải bằng chứng tuyệt đối
+### 8.3. Service Level Expectation Is Not Absolute Proof
 
-Nhóm có thể dùng phân bố lịch sử để đưa ra **Service Level Expectation (SLE)** cho loại item tương đồng, chẳng hạn “kỳ vọng khoảng 85% story hoàn tất không quá 13 ngày làm việc kể từ khi bắt đầu”. Với chỉ 12 quan sát, mức này cần được xem **rất thận trọng và tiếp tục kiểm chứng**.
+A team can use historical distribution to state a **Service Level Expectation (SLE)** for comparable items, e.g., "expect roughly 85% of stories to finish within 13 working days of starting." With only 12 observations, treat this level **very cautiously and continue verifying**.
 
-SLE khác **SLA** hợp đồng và không phải lời hứa mọi item sẽ xong trong 13 ngày. Item đã vượt mốc cần được xem trạng thái và rủi ro, **không áp phép trừ 13 − Age để đo thời gian còn lại**.
+SLE differs from a contractual **SLA** and is not a promise every item finishes in 13 days. Items exceeding the mark need status and risk checks, **not subtracting 13 − Age to estimate remaining time**.
 
-### 8.4. Little's Law giúp đặt giả thuyết hệ thống
+### 8.4. Little's Law Helps Form System Hypotheses
 
-Trong hệ thống đủ ổn định và đo nhất quán:
+In a sufficiently stable, consistently measured system:
 
 \[
 \overline{\text{WIP}}\approx
@@ -349,1024 +349,1023 @@ Trong hệ thống đủ ổn định và đo nhất quán:
 \overline{\text{Cycle Time}}
 \]
 
-Ví dụ độc lập: WIP trung bình 8 item, throughput trung bình 4 item/tuần có thể liên hệ với Cycle Time trung bình khoảng **2 tuần** theo giả định và điều kiện áp dụng. Công thức **không đưa ra P85 hoặc thời hạn chắc chắn**. Nó giúp đặt câu hỏi liệu quá nhiều WIP và hàng chờ có làm luồng chậm.
+Independent example: average WIP of 8 items and average throughput of 4 items/week relate to an average Cycle Time near **2 weeks** under applicable assumptions. The formula **gives neither P85 nor guaranteed deadlines**. It helps ask whether high WIP and queues are slowing flow.
 
-### 8.5. Biểu đồ nào giúp điều tra?
+### 8.5. Which Charts Help Investigate?
 
-- **Aging WIP Chart:** Item nào đã tồn lâu và nằm ở bước nào?
-- **Cycle Time Scatterplot:** Đuôi dài có tập trung vào loại item hoặc giai đoạn nào?
-- **Cumulative Flow Diagram:** Hàng chờ của công đoạn nào đang phình ra?
-- **Run Chart theo thời gian:** Sau thay đổi chính sách, xu hướng có đổi không?
-- **Blocked Time theo nguyên nhân:** Môi trường, dữ liệu, review, quyền truy cập hay bên ngoài?
+- **Aging WIP Chart:** Which items have aged long and at which step?
+- **Cycle Time Scatterplot:** Does the long tail cluster around certain item types or periods?
+- **Cumulative Flow Diagram:** Which stage's queue is widening?
+- **Run Chart over time:** After a policy change, did the trend shift?
+- **Blocked Time by cause:** Environment, data, review, access, or external?
 
-Biểu đồ là **cửa sổ điều tra**, không tự chỉ ra nguyên nhân. Cần xác minh cách cập nhật ticket, phân loại công việc và hành vi thật.
+Charts are **investigative windows**, never proving causation alone. Verify ticket hygiene, work classification, and actual behaviors.
 
-## 9. Phương pháp 5 Whys: hỏi “vì sao?” nhưng phải kiểm chứng
+## 9. The 5 Whys Method: Asking "Why?" While Verifying
 
-**5 Whys** là kỹ thuật đặt nhiều câu hỏi “Vì sao?” để đi từ triệu chứng tới cơ chế sâu hơn. Con số năm là **gợi ý**, không phải luật; có thể đủ sau ba câu hoặc cần nhiều nhánh. Nó hiệu quả khi câu trả lời dựa trên dữ kiện, nhưng dễ gây hại nếu biến thành cách hỏi “ai làm sai?”.
+**5 Whys** is a technique of asking "Why?" repeatedly to move from symptoms to deeper mechanisms. Five is a **rule of thumb**, not a law; three questions may suffice, or multiple branches may be needed. It works when answers rest on facts, yet causes harm if turned into asking "who messed up?".
 
-### 9.1. Ví dụ với PR chờ review
+### 9.1. Example with PRs Waiting for Review
 
-**Vấn đề:** Các PR liên quan đăng ký khóa thường chờ ba đến bốn ngày mới có review đầu tiên.
+**Problem:** PRs related to course enrollment regularly wait three to four days for first review.
 
-| Lần hỏi | Giả thuyết/câu trả lời cần kiểm tra | Bằng chứng cần xác minh |
-| --- | --- | --- |
-| **Vì sao 1?** | Vì PR nằm trong hàng chờ review | Timestamp tạo PR và review đầu |
-| **Vì sao 2?** | Vì reviewer có quyền phê duyệt chưa thể xử lý kịp | Quyền review, lịch trực, lượng PR đến |
-| **Vì sao 3?** | Vì nhiều PR đến cùng lúc và chỉ một reviewer cho mô-đun | Phân bố PR theo ngày, ma trận chuyên môn |
-| **Vì sao 4?** | Vì nhóm thường tích hợp dồn cuối Sprint và không có người review dự phòng | Lịch sử merge, chính sách phân quyền, việc chuyển giao |
-| **Vì sao 5?** | Vì thỏa thuận làm việc chưa quy định cách giảm WIP, chia PR và xử lý khi reviewer vắng | Working agreement, Retrospective, quy trình thực tế |
+| Iteration | Hypothesis / Answer to Check | Evidence to Verify |
+|---|---|---|
+| **Why 1?** | PRs sit in the review queue | PR creation and first-review timestamps |
+| **Why 2?** | Reviewer with approval rights cannot keep up | Review permissions, on-call schedule, PR arrival rate |
+| **Why 3?** | Many PRs arrive together and only one reviewer covers the module | Daily PR distribution, skill matrix |
+| **Why 4?** | Team integrates in batches near Sprint end with no backup reviewer | Merge history, permission policy, handoff practices |
+| **Why 5?** | Working agreements lack rules on limiting WIP, splitting PRs, and covering reviewer absence | Working agreement, Retrospectives, actual practices |
 
-Những câu trả lời trên là **giả thuyết minh họa**, không được coi là sự thật nếu chưa kiểm tra nguồn dữ liệu.
+These answers are **illustrative hypotheses**, never treated as fact before checking data sources.
 
-### 9.2. Đổi câu hỏi từ cá nhân sang điều kiện
+### 9.2. Shifting Questions from People to Conditions
 
-**Cách hỏi gây phòng vệ:** “Vì sao An không review nhanh hơn?”
+**Defensive question:** "Why didn't An review faster?"
 
-**Cách hỏi hữu ích hơn:** “Trong điều kiện nào PR phải chờ An, có thể giảm phụ thuộc và làm thay đổi nhỏ hơn bằng cách nào?”
+**More helpful question:** "Under what conditions do PRs wait on An, and how can we lower that dependency and make changes smaller?"
 
-Điều này không loại bỏ trách nhiệm nghề nghiệp; nó giúp nhóm nhìn thấy **cơ chế có thể thay đổi** thay vì dừng ở một phán xét về tính cách.
+This does not remove professional accountability; it lets the team see **changeable mechanisms** instead of stopping at a character judgment.
 
-### 9.3. Khi nào nên dừng chuỗi Whys?
+### 9.3. When to Stop a Whys Chain?
 
-Có thể dừng hoặc chuyển sang phương pháp khác khi:
+Stop or switch methods when:
 
-1. Đã thấy **một hoặc vài điều kiện kiểm soát được** có bằng chứng hỗ trợ.
-2. Câu trả lời tiếp theo bắt đầu **suy đoán thiếu dữ liệu**.
-3. Chuỗi đi tới điều quá chung như “con người luôn sai” mà không gợi ra hành động.
-4. Nguyên nhân rẽ nhánh: cần xem nhiều đường gây lỗi cùng lúc.
-5. Một ràng buộc ngoài nhóm cần được chuyển tới người có thẩm quyền.
+1. You reach **one or more controllable conditions** backed by evidence.
+2. Subsequent answers become **data-free speculation**.
+3. The chain reaches overly broad clichés like "humans always err" suggesting no action.
+4. Causes branch: multiple failure paths must be inspected concurrently.
+5. An external constraint must be routed to those with authority.
 
-### 9.4. Không ép chỉ một chuỗi tuyến tính
+### 9.4. Do Not Force Only One Linear Chain
 
-Nếu một lỗi đăng ký trùng do cả **giao dịch không nguyên tử** và **retry thiếu kiểm soát**, một chuỗi duy nhất có thể bỏ sót vấn đề. Hãy tạo hai nhánh giả thuyết và kiểm tra từng nhánh, hoặc dùng causal map/fishbone bên dưới.
+If a duplicate-enrollment bug stems from both **non-atomic transactions** and **uncontrolled retries**, one chain will miss half the problem. Create two hypothesis branches and test each, or use the causal map / fishbone below.
 
-## 10. Fishbone/Ishikawa: mở rộng những nhánh nguyên nhân có thể có
+## 10. Fishbone / Ishikawa: Expanding Possible Causal Branches
 
-Sơ đồ **xương cá (Ishikawa/Fishbone)** giúp nhóm phân loại những điều kiện có thể góp phần gây ra vấn đề. Nó là **công cụ brainstorming có cấu trúc**, không tự chứng minh các nguyên nhân đã nêu.
+An **Ishikawa (Fishbone)** diagram helps teams categorize conditions potentially contributing to a problem. It is **a structured brainstorming tool**, not proof of the listed causes.
 
-Ví dụ: **“Kiểm thử tích hợp liên tục đến muộn trong Sprint”**.
+Example: **"Integration testing consistently arrives late in the Sprint."**
 
-| Nhánh | Các yếu tố cần kiểm tra | Bằng chứng phù hợp |
-| --- | --- | --- |
-| **Quy trình / chính sách** | Test chỉ được mở sau khi “code xong”, không giới hạn WIP | Workflow thực tế, lịch sử ticket |
-| **Công cụ / tự động hóa** | Pipeline quá chậm, kết quả flaky, runner thiếu | CI logs, queue time, test report |
-| **Môi trường / dữ liệu** | Test data chung bị sửa, môi trường bị tranh chấp | Lịch sử reset dữ liệu, lỗi môi trường |
-| **Thiết kế / kiến trúc** | Thành phần kết nối chặt, hợp đồng API không được kiểm tra | Contract tests, phụ thuộc mô-đun |
-| **Thông tin / yêu cầu** | Acceptance criteria chưa rõ, tình huống lỗi bị bỏ sót | Lịch sử refinement, ví dụ nghiệp vụ |
-| **Năng lực / phối hợp** | Ít người biết tạo dữ liệu thử, thiếu reviewer dự phòng | Ma trận kỹ năng, lịch phụ thuộc |
-| **Ràng buộc / quản trị** | Phải chờ quyền truy cập hoặc phê duyệt ngoài nhóm | Thời gian phê duyệt, chính sách |
+| Branch | Factors to Inspect | Suitable Evidence |
+|---|---|---|
+| **Process / policy** | Tests only open after "coding done," no WIP limits | Actual workflow, ticket history |
+| **Tools / automation** | Pipeline too slow, flaky results, runner shortage | CI logs, queue times, test reports |
+| **Environment / data** | Shared test data mutated, environment contention | Data-reset history, environment errors |
+| **Design / architecture** | Tightly coupled components, unverified API contracts | Contract tests, module dependencies |
+| **Information / requirements** | Unclear acceptance criteria, error scenarios missed | Refinement history, business examples |
+| **Skills / collaboration** | Few know how to create test data, lack backup reviewers | Skill matrix, dependency logs |
+| **Governance / constraints** | Waiting on access rights or external approvals | Approval lead times, policies |
 
-### 10.1. Một bản đồ xương cá dạng văn bản
+### 10.1. A Text-Based Fishbone Map
 
 ~~~text
-                        [Công cụ / CI]
-                  runner thiếu, test flaky
+                        [Tools / CI]
+                  few runners, flaky tests
                                \
-   [Quy trình] ------------------\ 
-   test dồn cuối, WIP cao         \
-                                  > Kiểm thử tích hợp đến muộn
-   [Dữ liệu / môi trường] --------/
-   dữ liệu test dùng chung       /
-                              /
-                     [Yêu cầu / phối hợp]
-                     hợp đồng chưa rõ
+   [Process] -------------------\ 
+   late tests, high WIP          \
+                                  > Integration testing arrives late
+   [Data / environment] ---------/
+   shared test data             /
+                               /
+                     [Requirements / collaboration]
+                     unclear contracts
 ~~~
 
-Sau khi liệt kê, nhóm nên **chọn vài giả thuyết có tác động và có thể kiểm chứng**, không lập ngay một danh sách 30 hành động cải tiến thiếu nguồn lực.
+After listing possibilities, the team should **select a few high-impact, testable hypotheses**, rather than creating a list of 30 unresourced improvement items.
 
-### 10.2. Fishbone không phải danh sách lỗi con người
+### 10.2. Fishbone Is Not a List of Human Faults
 
-Không nên để nhánh “People” chỉ chứa “thiếu cẩn thận”, “lười review” hoặc “không có ý thức”. Nếu vấn đề liên quan kỹ năng, hãy tìm điều kiện cụ thể: **thiếu thời gian hướng dẫn, thiếu tài liệu hệ thống, quyền review quá tập trung hoặc lịch trực không có người dự phòng**.
+Never let a "People" branch contain only "carelessness," "lazy reviews," or "lack of discipline." If skill is involved, look for concrete conditions: **lack of mentoring time, missing system docs, concentrated review rights, or on-call schedules lacking backup**.
 
-## 11. Causal map: kiểm tra giả thuyết về quan hệ nhân quả
+## 11. Causal Map: Testing Causal Relationship Hypotheses
 
-**Causal map** thể hiện các điều kiện và mối quan hệ giả định, đặc biệt hữu ích khi nhiều yếu tố cùng ảnh hưởng.
+A **causal map** displays conditions and hypothesized relationships, especially helpful when multiple factors interact.
 
 ~~~mermaid
 flowchart LR
-    A["PBI quá lớn"] --> C["PR tới review muộn"]
-    B["Không giới hạn WIP"] --> D["Hàng chờ review dài"]
+    A["Oversized PBIs"] --> C["PRs reach review late"]
+    B["No WIP limits"] --> D["Long review queues"]
     C --> D
-    E["Quyền review tập trung"] --> D
-    F["Runner/test không ổn định"] --> G["Tích hợp bị lặp và chờ"]
-    D --> H["Cycle Time tăng"]
+    E["Concentrated review rights"] --> D
+    F["Unstable runners/tests"] --> G["Repeated integration and waiting"]
+    D --> H["Cycle Time rises"]
     G --> H
-    H --> I["Phản hồi sản phẩm đến muộn"]
-    J["Cùng chia nhỏ PBI và hỗ trợ review"] --> C
+    H --> I["Product feedback arrives late"]
+    J["Split PBIs together and assist reviews"] --> C
     J --> D
 ~~~
 
-Mỗi mũi tên nên được diễn đạt như **giả thuyết có thể kiểm tra**:
+Each arrow should be phrased as **a testable hypothesis**:
 
-- Nếu PR đến muộn vì PBI quá lớn, dữ liệu có thể cho thấy PR lớn hơn có thời gian từ bắt đầu PBI đến tạo PR dài hơn.
-- Nếu hàng chờ vì quyền review tập trung, thời gian chờ có thể tăng khi người có quyền vắng hoặc số PR đồng thời tăng.
-- Nếu CI flaky gây tích hợp lặp, cần thấy thất bại không ổn định và thời gian điều tra/nhắc chạy lại.
+- If PRs arrive late due to oversized PBIs, data should show larger PBIs take longer from PBI start to PR creation.
+- If queues stem from concentrated review rights, wait time should spike when the owner is away or concurrent PRs rise.
+- If flaky CI causes repeated integration, non-deterministic failures and rerun/investigation time should appear.
 
-**Tương quan không chứng minh nguyên nhân.** PR lớn có thể đi kèm độ phức tạp cao, nên kích thước PR có thể chỉ là một biểu hiện của loại công việc khó hơn. Cần so sánh trường hợp tương đồng, tìm bằng chứng bổ sung hoặc thử thay đổi có kiểm soát khi phù hợp.
+**Correlation does not prove causation.** Large PRs often reflect high complexity, so PR size may simply mirror harder work. Compare similar cases, seek corroborating evidence, or run controlled changes when appropriate.
 
-### 11.1. Phân biệt yếu tố kích hoạt và điều kiện tiềm ẩn
+### 11.1. Distinguishing Triggers from Latent Conditions
 
-Nếu reviewer nghỉ ốm một ngày và hàng chờ tăng, **việc nghỉ ốm không phải vấn đề cần “sửa”**. Điều kiện hệ thống đáng quan tâm là không có phương án phân quyền hoặc chia sẻ kiến thức khi người phụ trách vắng mặt.
+If a reviewer takes one sick day and the queue balloons, **taking sick leave is not the problem to "fix."** The systemic condition worth addressing is lacking permission distribution or knowledge sharing when the owner is absent.
 
-### 11.2. Tránh kể câu chuyện hợp lý nhưng không kiểm chứng
+### 11.2. Avoid Plausible-Sounding Yet Untestable Stories
 
-“Do văn hóa nhóm kém nên CI đỏ” là cách giải thích khó kiểm chứng và khó hành động. Có thể chuyển thành những giả thuyết cụ thể hơn:
+"CI is red because of poor team culture" is hard to test and act on. Convert it into concrete hypotheses:
 
-- Test flaky có bị rerun mà không ghi ticket xử lý?
-- Quy trình ứng cứu build chung đỏ có được thống nhất?
-- Có thời gian dành cho sửa môi trường test?
-- Một PR fail CI bao lâu trước khi được xử lý?
+- Are flaky tests rerun without logging fix tickets?
+- Is there an agreed recovery process when shared builds go red?
+- Is time allocated for fixing the test environment?
+- How long does a failing PR sit on CI before being addressed?
 
-## 12. Pareto giúp chọn nơi điều tra, không tự chỉ ra nguyên nhân
+## 12. Pareto Helps Pick Where to Investigate, Not Auto-Prove Causes
 
-**Pareto chart** xếp các loại vấn đề theo một đại lượng như **tần suất, thời gian bị chặn hoặc tác động**. Nó giúp chọn nơi tập trung, nhưng cần phân loại dữ liệu nhất quán.
+A **Pareto chart** ranks problem categories by a quantity such as **frequency, blocked hours, or impact**. It helps pick a focus area, provided data classification is consistent.
 
-Giả sử trong tháng có **30 lượt trở ngại** được ghi nhận, phân loại theo nguyên nhân gần nhất:
+Suppose **30 impediments** were logged in a month, grouped by nearest cause:
 
-| Nhóm trở ngại | Số lượt | Tỷ lệ | Lũy kế |
-| --- | ---: | ---: | ---: |
-| Kiểm thử CI flaky | 12 | 40,0% | 40,0% |
-| Chờ review | 8 | 26,7% | 66,7% |
-| Môi trường tích hợp không sẵn | 6 | 20,0% | 86,7% |
-| Yêu cầu/tiêu chí chấp nhận chưa rõ | 4 | 13,3% | 100,0% |
-| **Tổng** | **30** | **100,0%** | — |
+| Impediment Category | Count | Share | Cumulative |
+|---|---:|---:|---:|
+| Flaky CI tests | 12 | 40.0% | 40.0% |
+| Waiting for review | 8 | 26.7% | 66.7% |
+| Integration environment unavailable | 6 | 20.0% | 86.7% |
+| Unclear requirements / acceptance criteria | 4 | 13.3% | 100.0% |
+| **Total** | **30** | **100.0%** | — |
 
-Nếu mục tiêu là **giảm số lần gián đoạn**, xem CI flaky và review có thể đáng ưu tiên điều tra vì chúng chiếm **20/30 ≈ 66,7%** lượt trong mẫu.
+If the goal is **reducing interruption frequency**, inspecting flaky CI and reviews may deserve priority since they represent **20/30 ≈ 66.7%** of sample occurrences.
 
-Nhưng nếu **một sự cố bảo mật** ít xảy ra gây tác động nghiêm trọng, nó vẫn có thể có ưu tiên cao hơn 12 lần flaky nhỏ. **Tần suất không phải mức độ nghiêm trọng**.
+Yet if **one rare security incident** causes severe damage, it still outranks 12 minor flakes. **Frequency is not severity**.
 
-### 12.1. Đếm số lượt, số giờ và tác động là ba cách xếp khác nhau
+### 12.1. Count, Hours, and Impact Rank Differently
 
-Ví dụ:
+Example:
 
-- 12 lần flaky test, mỗi lần mất khoảng 5 phút điều tra.
-- 2 lần thiếu quyền dữ liệu, mỗi lần chặn cả nhóm hai ngày.
+- 12 flaky test runs, ~5 minutes each to check.
+- 2 missing data permissions, each blocking the whole team for two days.
 
-Nếu chỉ xếp **số lượt**, flaky sẽ đứng đầu. Nếu xếp **thời gian chặn** hoặc **rủi ro**, thiếu quyền có thể quan trọng hơn. Nên chọn đại lượng dựa vào **quyết định đang cần hỗ trợ**.
+Ranking by **count** puts flaky tests first. Ranking by **blocked hours** or **risk** makes missing permissions far more urgent. Choose the metric matching **the decision at hand**.
 
-### 12.2. Không mặc định quy tắc 80/20 là luật
+### 12.2. Do Not Treat 80/20 as a Rigid Law
 
-Không phải mọi dữ liệu đều tuân “20% nguyên nhân tạo 80% vấn đề”. Pareto là cách **nhìn sự tập trung trong dữ liệu**, không chứng minh một định luật cứng hoặc một nguyên nhân gốc duy nhất.
+Not all datasets obey "20% of causes drive 80% of issues." Pareto is a way to **spot concentration in data**, proving neither a hard law nor a single root cause.
 
-### 12.3. Chú ý điều kiện ghi nhận
+### 12.3. Watch Recording Bias
 
-Nếu Developers chỉ ghi lại trở ngại CI vì tool tự có ticket, còn chậm phê duyệt không ai ghi, bảng Pareto sẽ **thiên lệch về loại dễ thu thập**. Cần kiểm tra mức bao phủ dữ liệu trước khi dựa vào đó phân bổ nguồn lực.
+If Developers only log CI failures because tooling auto-creates tickets, while slow approvals go unlogged, the Pareto table will **bias toward what is easiest to capture**. Audit data coverage before allocating resources from it.
 
-## 13. Phân tích lỗi lặp lại khác với đếm bug
+## 13. Analyzing Recurring Defects Differs from Counting Bugs
 
-Một nhóm có thể ghi “tháng này 24 bug” nhưng chưa biết **loại lỗi nào, mức nghiêm trọng, ở bước nào có thể phát hiện sớm, và vì sao lỗi cùng loại lặp lại**.
+A team can log "24 bugs this month" without knowing **which types, how severe, where they could be caught earlier, and why the same kind keeps recurring**.
 
-### 13.1. Tách lỗi đã phát hiện và lỗi thoát ra môi trường sử dụng
+### 13.1. Separating Caught Defects from Escaped Defects
 
-| Loại tín hiệu | Câu hỏi | Điều cần cẩn trọng |
-| --- | --- | --- |
-| **Defect phát hiện trong kiểm thử** | Kiểm tra nào đang bắt được vấn đề? | Nhiều lỗi được phát hiện sớm không tự chứng minh chất lượng kém hơn |
-| **Defect sau phát hành** | Người dùng gặp lỗi nào mà kiểm chứng trước đó chưa phát hiện? | Thiếu quan sát có thể khiến số lỗi thấp giả |
-| **Defect tái mở** | Sửa trước đó chưa giải quyết đúng điều kiện nào? | Có thể là lỗi tương tự nhưng cơ chế khác |
-| **Regression** | Thay đổi mới phá hành vi đã đúng trước đây? | Cần xác minh phiên bản và hành vi nền |
-| **Incident/near miss** | Hậu quả hoặc nguy cơ có nghiêm trọng không? | Số lượng thấp không loại bỏ rủi ro cao |
-| **Flaky test** | Bằng chứng kiểm thử có đáng tin không? | Rerun tới khi xanh có thể che lỗi thật |
+| Signal Type | Question | Caution Needed |
+|---|---|---|
+| **Defects caught in testing** | Which checks are catching issues? | Catching more bugs early does not prove lower quality |
+| **Post-release defects** | Which bugs hit users undetected earlier? | Weak observability can create artificially low counts |
+| **Reopened defects** | Which condition did the previous fix miss? | May be similar symptoms from a different mechanism |
+| **Regression** | Did new changes break previously working behavior? | Verify version and baseline behavior |
+| **Incident / near miss** | Was harm or potential risk severe? | Low count never eliminates high risk |
+| **Flaky test** | Is test evidence reliable? | Rerunning until green can mask real bugs |
 
-Nên phân nhóm lỗi theo **hành vi và cơ chế** hơn là chỉ theo tên màn hình. Ví dụ “đăng ký trùng”, “ghi đè tiến độ”, “API trả thành công giả” đều có thể liên quan tính đúng đắn khi có cạnh tranh hoặc trạng thái không chắc chắn, nhưng chưa chắc cùng nguyên nhân.
+Group defects by **behavior and mechanism** rather than merely screen names. For instance, "duplicate enrollment," "overwritten progress," and "API false success" may all involve concurrency or uncertain state without sharing the exact same cause.
 
-### 13.2. Ba câu hỏi về lỗi đã xuất hiện nhiều lần
+### 13.2. Three Questions for Recurring Defects
 
-1. **Vì sao lỗi có thể được tạo ra?** Ví dụ logic read-then-write không nguyên tử, hợp đồng API không tương thích.
-2. **Vì sao lỗi không được phát hiện trước khi ảnh hưởng?** Ví dụ test chỉ có happy path, không có concurrency/contract test, logs thiếu.
-3. **Vì sao lỗi tiếp tục tái diễn sau lần sửa trước?** Ví dụ chỉ sửa giao diện, không xử lý ràng buộc ở tầng dữ liệu hoặc không bổ sung kiểm thử hồi quy.
+1. **How was the bug able to be created?** E.g., non-atomic read-then-write logic, incompatible API contracts.
+2. **Why wasn't it caught before impact?** E.g., happy-path-only tests, missing concurrency/contract tests, sparse logs.
+3. **Why did it recur after an earlier fix?** E.g., patched UI only without enforcing data-layer constraints or adding a regression test.
 
-Ba câu hỏi này thường tạo ra **nhiều lớp hành động bổ sung nhau**: sửa logic, thêm lưới kiểm thử và cải thiện phát hiện/ứng cứu.
+These three questions typically yield **complementary layers of action**: fixing logic, strengthening test nets, and improving detection/recovery.
 
-### 13.3. Kỷ luật XP hỗ trợ ngăn lỗi tái diễn
+### 13.3. XP Discipline Helps Prevent Recurrence
 
-- **TDD/kiểm thử tự động:** Viết ví dụ tái hiện và bảo vệ hành vi quan trọng.
-- **Continuous Integration:** Tích hợp thay đổi nhỏ để phát hiện xung đột gần thời điểm tạo.
-- **Refactoring:** Làm rõ trách nhiệm và giảm logic trùng khiến sửa một nơi mà quên nơi khác.
-- **Pair programming/review:** Chia sẻ hiểu biết về rủi ro và thiết kế.
-- **Simple design:** Tránh cấu trúc thừa làm khó sửa lỗi.
+- **TDD / automated testing:** codify reproducible examples and guard critical behavior.
+- **Continuous Integration:** integrate small changes to spot conflicts close to creation.
+- **Refactoring:** clarify responsibilities and cut duplicate logic where fixing one spot forgets another.
+- **Pair programming / review:** share understanding of risks and design.
+- **Simple design:** avoid needless complexity that makes bug-fixing error-prone.
 
-Không có một kỹ thuật nào tự bảo đảm hết lỗi. **Cần chọn kiểm tra đúng ranh giới có rủi ro**, ví dụ unit test không thay thế kiểm thử tính đồng thời ở database.
+No single technique guarantees zero bugs. **Place checks at the boundaries carrying risk**—unit tests do not replace database concurrency testing.
 
-## 14. Trở ngại lặp lại: nhìn cả phụ thuộc ngoài quyền của Developers
+## 14. Recurring Impediments: Look at Dependencies Beyond Developers' Control
 
-Nhiều blocker không xuất phát từ code:
+Many blockers do not originate in code:
 
-- Chờ quyền truy cập môi trường.
-- Chờ dữ liệu kiểm thử được phê duyệt.
-- Chờ nhà cung cấp sửa API.
-- Chờ người có thẩm quyền quyết định yêu cầu nghiệp vụ.
-- Chờ nhóm liên quan hoàn tất một thay đổi giao diện/hợp đồng.
-- Chờ môi trường tích hợp được khôi phục.
+- Waiting for environment access rights.
+- Waiting for test-data approval.
+- Waiting for a vendor to fix an API.
+- Waiting for an authorized person to decide business rules.
+- Waiting for a partner team to finish an interface/contract change.
+- Waiting for a shared integration environment to recover.
 
-### 14.1. Ghi blocker ở mức có thể hành động
+### 14.1. Logging Blockers at an Actionable Level
 
-Một bản ghi nên có:
+A record should contain:
 
-| Trường | Ví dụ |
-| --- | --- |
-| Item | STORY-18 — Đồng bộ tiến độ học |
-| Bắt đầu bị chặn | Thứ Ba, 09:30 |
-| Trở ngại | Chưa có môi trường kiểm thử tích hợp phiên bản database mới |
-| Tác động | Không xác minh được cập nhật đồng thời |
-| Người phối hợp | Developers, người phụ trách môi trường |
-| Hành động tiếp | Chuẩn bị dữ liệu giả và cấu hình môi trường theo quy trình |
-| Điểm xem lại | Khi môi trường có thể chạy test / cuộc phối hợp gần nhất |
-| Phương án thay thế | Spike cục bộ giảm bớt bất định, nhưng chưa tuyên bố tích hợp đã đạt |
+| Field | Example |
+|---|---|
+| Item | STORY-18 — Sync learning progress |
+| Blocked since | Tuesday, 09:30 |
+| Impediment | No integration test environment on the new database version |
+| Impact | Cannot verify concurrent updates |
+| Collaborators | Developers, environment maintainer |
+| Next action | Prepare mock data and configure environment per procedure |
+| Review point | When environment can run tests / next sync |
+| Fallback | Local spike reduces uncertainty, without claiming integration passed |
 
-**Người phối hợp không nhất thiết là người gây blocker.** Chỉ định giúp hành động có người theo dõi; không biến việc chia trách nhiệm thành đổ lỗi.
+**The collaborator is not necessarily who caused the blocker.** Assigning someone ensures follow-through; never turn task assignment into blame.
 
-### 14.2. Cần xử lý cả trước và sau điểm chặn
+### 14.2. Address Both Upstream and Downstream of the Blocker
 
-Nếu nhiều story chờ quyền dữ liệu vào cuối Sprint, cải tiến có thể không nằm ở “thúc người phê duyệt nhanh hơn” mà ở:
+If many stories wait on data permissions at Sprint end, improvement may lie less in "nagging approvers to go faster" and more in:
 
-- Nhận diện loại dữ liệu cần dùng ngay trong refinement.
-- Nộp yêu cầu phê duyệt sớm với thông tin đầy đủ.
-- Dùng dữ liệu giả ở những thử nghiệm không cần dữ liệu thật.
-- Ghi thời gian chờ và điều kiện khiến yêu cầu thường bị trả lại.
-- Điều chỉnh phụ thuộc hoặc thứ tự PBI theo rủi ro.
+- Identifying needed data types early.
+- Submitting approval requests sooner with complete details.
+- Using synthetic data for experiments not requiring real data.
+- Logging wait times and conditions causing rejections.
+- Adjusting dependencies or PBI order by risk.
 
-Nếu ràng buộc ngoài nhóm là bắt buộc, **không lách quy trình** để đạt tốc độ. Chọn thay đổi trong phần nhóm kiểm soát được và đưa rủi ro tới đúng thẩm quyền.
+When external constraints are mandatory, **never bypass processes** for speed. Change what lies within team control and escalate risks to the right authority.
 
-## 15. Tình huống sâu: lỗi đăng ký khóa học trùng liên tục tái xuất
+## 15. Deep Dive Case: Recurring Duplicate Course Enrollment Bug
 
-### 15.1. Phát biểu vấn đề
+### 15.1. Problem Statement
 
-Trong ví dụ giả định, ba lần trong bốn tuần, người học đăng ký khóa miễn phí gặp trạng thái **hai bản ghi đăng ký đang có hiệu lực** cho cùng một tài khoản và khóa. Nhóm từng sửa giao diện để vô hiệu hóa nút sau khi bấm, nhưng lỗi lại xuất hiện khi một client gửi lại yêu cầu sau timeout.
+In a hypothetical example, three times in four weeks learners enrolling in a free course ended up with **two active enrollment records** for the same account and course. The team previously updated the UI to disable the button after click, yet the bug returned when a client retried after timeout.
 
-Không nên kết luận ngay “người dùng bấm quá nhanh”. Người dùng có thể thao tác lặp, mạng có thể gửi lại hoặc một dịch vụ có thể retry. **Hệ thống phải xử lý những điều kiện nằm trong phạm vi yêu cầu tin cậy**, không coi hành vi mạng bình thường là lỗi đạo đức của người dùng.
+Never jump to "users click too fast." Users may repeat actions, networks may resend, or services may retry. **The system must handle predictable reliability conditions**, not treat normal network behavior as user misbehavior.
 
-### 15.2. Timeline sự kiện minh họa
+### 15.2. Illustrative Event Timeline
 
-| Thời điểm | Điều xảy ra | Bằng chứng có thể cần |
-| --- | --- | --- |
-| 10:00:00 | Người học gửi yêu cầu đăng ký khóa Java nhập môn | Request ID, tài khoản và khóa được truy vết an toàn |
-| 10:00:01 | Backend kiểm tra “chưa có đăng ký Active” | Log/tracing phù hợp, mã xử lý phiên bản đang chạy |
-| 10:00:02 | Client timeout trước khi nhận phản hồi | Log lỗi client và dịch vụ |
-| 10:00:03 | Client gửi lại yêu cầu đăng ký | Cùng khóa/tài khoản; có idempotency key không? |
-| 10:00:04 | Hai xử lý gần đồng thời đều vượt kiểm tra tồn tại | Kiểm thử tái hiện trên DB mục tiêu |
-| 10:00:05 | Hai bản ghi Active được tạo | Dữ liệu kiểm chứng, không tự thay đổi bản ghi thật |
-| 10:05:00 | Người học thấy kết quả không nhất quán và gửi yêu cầu hỗ trợ | Phản hồi và phạm vi ảnh hưởng |
+| Time | What Happened | Evidence Potentially Needed |
+|---|---|---|
+| 10:00:00 | Learner submits enrollment for Intro to Java | Traceable Request ID, account, and course safely logged |
+| 10:00:01 | Backend checks "no Active enrollment exists" | Relevant logs/tracing, running code revision |
+| 10:00:02 | Client times out before receiving response | Client and service error logs |
+| 10:00:03 | Client retries enrollment request | Same course/account; was there an idempotency key? |
+| 10:00:04 | Two near-concurrent handlers both pass existence check | Reproduction test on target DB |
+| 10:00:05 | Two Active records created | Verification data; never alter live records ad hoc |
+| 10:05:00 | Learner sees inconsistent state and files support request | Feedback and affected scope |
 
-**Timeline chỉ là một kịch bản cần kiểm chứng**, không phải kết luận mọi lỗi trùng đều xảy ra đúng thứ tự này. Trong hệ thống phân tán, đồng hồ và thứ tự log có thể không hoàn toàn chính xác; cần xét correlation ID và dữ liệu giao dịch.
+**A timeline is one scenario to verify**, not a claim every duplicate follows this exact sequence. In distributed systems, clocks and log order can drift; examine correlation IDs and transaction records.
 
-### 15.3. Phân tách các đường gây lỗi
+### 15.3. Separating Failure Paths
 
-Nhóm có thể lập các giả thuyết:
+The team can form hypotheses:
 
-| Giả thuyết | Dấu hiệu có thể xác minh | Không được kết luận trước |
-| --- | --- | --- |
-| Logic “đọc rồi ghi” không nguyên tử | Hai request đồng thời cùng đọc chưa tồn tại rồi cùng ghi | “Chắc do Developer viết sai có chủ ý” |
-| DB không có ràng buộc phù hợp | Có thể tạo hai bản ghi Active giống cặp tài khoản–khóa | “Cứ thêm unique index là xong mọi nghiệp vụ” |
-| Retry không có quy tắc idempotency | Một yêu cầu logic có thể tạo nhiều tác động khi gửi lại | “Cần cấm người học bấm lại” |
-| UI báo trạng thái sai khi timeout | Người dùng không biết lưu đã thành công hay chưa | “Đã sửa UI là hết nguy cơ dữ liệu” |
-| Kiểm thử chỉ có đường thành công | Test suite không bao phủ concurrent write/timeout | “Coverage cao thì không thể có lỗi này” |
-| Không có giám sát dữ liệu bất thường | Bản ghi trùng tồn tại lâu trước khi phát hiện | “Chưa nhận ticket thì không có vấn đề” |
+| Hypothesis | Verifiable Sign | Must Not Pre-Conclude |
+|---|---|---|
+| Non-atomic "check then insert" logic | Two concurrent requests both read absent then both insert | "Must be deliberate developer error" |
+| Missing DB constraint | Possible to insert two Active rows for same account–course | "Just slap on a unique index and every business rule is solved" |
+| Retries lack idempotency rules | One logical request produces multiple effects when resent | "We must forbid learners from clicking twice" |
+| UI reports wrong status on timeout | User cannot tell whether save succeeded | "Fixing UI eliminates data risk" |
+| Tests cover happy path only | Test suite omits concurrent writes / timeouts | "High coverage means this bug is impossible" |
+| No data-anomaly monitoring | Duplicate rows linger long before detection | "No tickets means no problem" |
 
-Các giả thuyết **không loại trừ nhau**. Hệ thống có thể cần kiểm soát nhiều tầng.
+Hypotheses are **not mutually exclusive**. The system may need layered controls.
 
-### 15.4. Kiểm thử tái hiện trước khi sửa
+### 15.4. Reproducing Tests Before Fixing
 
-Một kiểm thử có ích phải tái hiện được tình huống rủi ro trên môi trường phù hợp. Ví dụ:
+A useful test must reproduce the risky scenario in a suitable environment. Example:
 
 ~~~gherkin
-Tính năng: Không tạo đăng ký đang có hiệu lực trùng nhau
+Feature: Prevent duplicate active enrollments
 
-  Tình huống: Gửi hai yêu cầu đăng ký gần đồng thời
-    Cho trước người học đã đăng nhập hợp lệ
-    Và khóa "Java nhập môn" đang cho phép đăng ký miễn phí
-    Và người học chưa có đăng ký đang có hiệu lực
-    Khi hai yêu cầu đăng ký cùng khóa được gửi gần đồng thời
-    Thì hệ thống không tạo hai đăng ký đang có hiệu lực trùng nhau
-    Và mỗi yêu cầu nhận phản hồi tuân theo hợp đồng đã thống nhất
+  Scenario: Submitting two near-concurrent enrollment requests
+    Given a validly logged-in learner
+    And the course "Intro to Java" allows free enrollment
+    And the learner has no active enrollment
+    When two enrollment requests for the same course are sent nearly concurrently
+    Then the system does not create two duplicate active enrollments
+    And each request receives a response conforming to the agreed contract
 
-  Tình huống: Retry khi chưa chắc phản hồi đã tới client
-    Cho trước một yêu cầu đăng ký đã được server xử lý
-    Và phản hồi của yêu cầu đó không tới client
-    Khi client gửi lại cùng một thao tác theo chính sách retry
-    Thì hệ thống không tạo tác động đăng ký trùng
-    Và người học có cách xác định trạng thái cuối cùng phù hợp
+  Scenario: Retry when response delivery to client is uncertain
+    Given an enrollment request has been processed by the server
+    And its response did not reach the client
+    When the client resends the same operation under retry policy
+    Then the system creates no duplicate enrollment side effect
+    And the learner has a reliable way to determine final status
 
-  Tình huống: Dữ liệu của tài khoản khác không bị lộ
-    Cho trước tài khoản A đã đăng nhập
-    Và một đăng ký thuộc tài khoản B
-    Khi A cố xem hoặc sửa đăng ký của B
-    Thì hệ thống từ chối theo chính sách phân quyền
-    Và không tiết lộ dữ liệu của B
+  Scenario: Another account's data is not leaked
+    Given account A is logged in
+    And an enrollment belongs to account B
+    When A tries to view or modify B's enrollment
+    Then the system denies access per authorization policy
+    And leaks none of B's data
 ~~~
 
-Các bước Gherkin chỉ mô tả hành vi mong muốn. Muốn chạy cần bước kiểm thử, dữ liệu giả, môi trường và cách tạo yêu cầu gần đồng thời. **Hai yêu cầu chạy tuần tự hoàn toàn chưa chắc kiểm tra được race condition.**
+Gherkin steps only describe desired behavior. Execution requires test harness steps, mock data, environment setup, and near-concurrent request generation. **Two strictly sequential requests may fail to test a race condition.**
 
-### 15.5. Biện pháp ngăn lặp có thể kết hợp
+### 15.5. Combinable Prevention Measures
 
-1. **Quy tắc nghiệp vụ:** Thống nhất thế nào là “đăng ký đang có hiệu lực”, đăng ký lại sau khi hủy có hợp lệ không.
-2. **Tính nhất quán dữ liệu:** Dùng cơ chế giao dịch hoặc ràng buộc thích hợp ở tầng dữ liệu để bảo vệ bất biến; kiểm tra trên DB mục tiêu.
-3. **Idempotency/retry:** Xác định cách một thao tác logic lặp lại được xử lý, phân biệt retry thật và thao tác nghiệp vụ mới.
-4. **Hợp đồng API:** Trạng thái đã đăng ký, trùng, timeout và lỗi được diễn đạt nhất quán cho client.
-5. **Kiểm thử:** Bổ sung test đồng thời, integration và hồi quy; không chỉ unit test với mock.
-6. **Giám sát:** Phát hiện dữ liệu bất thường và tỷ lệ yêu cầu lỗi với quyền truy cập phù hợp.
-7. **Quy trình:** Sửa lỗi ở ranh giới hệ thống, không chỉ vô hiệu nút trong UI rồi đánh dấu vấn đề đã hết.
+1. **Business rules:** agree on what "active enrollment" means and whether re-enrolling after cancellation is valid.
+2. **Data consistency:** use appropriate transactions or data-layer constraints to protect invariants; verify on the target DB.
+3. **Idempotency / retry:** specify how repeated logical operations behave, distinguishing real retries from new business actions.
+4. **API contract:** express enrolled, duplicate, timeout, and error states consistently to clients.
+5. **Testing:** add concurrency, integration, and regression tests; do not rely solely on mocked unit tests.
+6. **Monitoring:** detect anomalous data and failed-request rates with proper access rights.
+7. **Process:** fix bugs at the system boundary, rather than merely disabling a UI button and marking the issue solved.
 
-**Không tự thêm ràng buộc unique hoặc xóa bản ghi production** khi chưa hiểu dữ liệu lịch sử, giao dịch đang diễn ra, cách hủy/đăng ký lại và chiến lược migration/khôi phục. Cần phối hợp người có thẩm quyền dữ liệu.
+**Never add unique constraints or delete production rows** before understanding historical data, live transactions, cancel/re-enroll rules, and migration/recovery plans. Coordinate with data authorities.
 
-### 15.6. Khi nào xem hành động đã hiệu quả?
+### 15.6. When Is an Action Considered Effective?
 
-Chưa đủ để nói “đã merge PR”. Cần bằng chứng:
+"PR merged" is not enough. Evidence needed:
 
-- Kiểm thử cạnh tranh và retry theo giả thuyết trước đó **không tái hiện hành vi sai** trên môi trường đủ đại diện.
-- Những luồng hợp lệ khác vẫn hoạt động và đạt **Definition of Done**.
-- Migration hoặc làm sạch dữ liệu được thực hiện đúng quyền và có kiểm chứng.
-- Sau rollout, giám sát không ghi nhận lỗi trùng cùng cơ chế trong phạm vi quan sát phù hợp.
-- Có kế hoạch tiếp tục theo dõi vì **không xuất hiện lỗi trong vài ngày không chứng minh rủi ro đã bằng 0**.
+- Concurrency and retry tests matching earlier hypotheses **no longer reproduce the fault** in a representative environment.
+- Other valid flows still work and meet **Definition of Done**.
+- Any migration or data cleanup followed authorization and passed verification.
+- Post-rollout monitoring records zero recurring duplicates from that mechanism over an adequate window.
+- Ongoing monitoring stays active because **zero bugs over a few days does not prove zero risk**.
 
-## 16. Phân biệt khắc phục tức thời, phòng ngừa và cải tiến cách phát hiện
+## 16. Separating Containment, Corrective, Preventive, and Detection Improvements
 
-Trong điều tra chất lượng, ba loại hành động thường bị gộp thành “đã sửa”.
+In quality investigations, distinct action types are often lumped under "fixed."
 
-| Loại hành động | Mục đích | Ví dụ đăng ký trùng |
-| --- | --- | --- |
-| **Containment/mitigation — Khoanh vùng, giảm tác động** | Bảo vệ người dùng và dừng tác động đang diễn ra | Tạm hạn chế luồng có lỗi theo quyền hạn, hỗ trợ người dùng bị ảnh hưởng |
-| **Corrective action — Khắc phục cơ chế gây lỗi** | Xử lý nguyên nhân tạo hành vi sai | Thêm tính nhất quán giao dịch và kiểm tra quy tắc Active phù hợp |
-| **Preventive action — Giảm khả năng tạo lại loại lỗi** | Cải thiện hệ thống phát triển, phát hiện hoặc chính sách | Test concurrent ở CI, checklist review cho thao tác ghi nhạy cảm |
-| **Detection/recovery improvement — Phát hiện, khôi phục** | Giảm thời gian lỗi tồn tại và tác hại khi lỗi xảy ra | Alert dữ liệu bất thường, truy vết request và runbook khôi phục |
+| Action Type | Purpose | Duplicate Enrollment Example |
+|---|---|---|
+| **Containment / mitigation** | Protect users and halt active harm | Temporarily throttle/guard faulty path per authority; assist affected users |
+| **Corrective action** | Fix the mechanism creating bad behavior | Add transactional consistency and proper Active-rule checks |
+| **Preventive action** | Lower likelihood of recreating bug class | Concurrent CI tests, review checklist for sensitive writes |
+| **Detection / recovery improvement** | Cut defect lifetime and impact if it occurs | Anomaly alerts, request tracing, and recovery runbooks |
 
-Không có một “hành động gốc” duy nhất phù hợp mọi sự cố. Một lỗi quyền dữ liệu có thể cần nhiều lớp kiểm soát độc lập.
+No single "root action" fits every incident. A data-authorization bug often needs multiple independent defense layers.
 
-### 16.1. Hành động yếu và hành động mạnh hơn
+### 16.1. Weak vs. Stronger Actions
 
-**Yếu:** “Nhắc mọi người cẩn thận hơn khi sửa phần đăng ký.”
+**Weak:** "Remind everyone to be more careful when touching enrollment."
 
-**Cụ thể hơn:** “Bổ sung integration test tái hiện hai request concurrent, xác nhận bất biến dữ liệu ở DB và yêu cầu kiểm tra đó trong CI trước khi tích hợp thay đổi liên quan đăng ký.”
+**Stronger:** "Add an integration test reproducing two concurrent requests, assert DB uniqueness invariants, and require that check in CI before integrating enrollment changes."
 
-**Chưa đủ nếu chỉ làm vậy:** Test có thể bỏ sót điều kiện chưa nghĩ tới; cần xem cả thiết kế giao dịch, observability, quyền dữ liệu và chính sách vận hành.
+**Still insufficient alone:** tests can miss unforeseen conditions; inspect transaction design, observability, data permissions, and operational policy too.
 
-### 16.2. Khôi phục build xanh không đồng nghĩa sửa nguyên nhân
+### 16.2. Turning a Build Green Does Not Equal Fixing the Cause
 
-Nếu CI đỏ vì flaky test, một lần rerun xanh có thể giúp biết lần chạy tiếp theo đã đạt, nhưng **không giải quyết vì sao kiểm thử không ổn định**. Nhóm cần điều tra dữ liệu dùng chung, phụ thuộc thời gian, thứ tự chạy, môi trường hoặc race condition.
+If CI goes red due to a flaky test, rerunning until green shows the next run passed, yet **never fixes why the test is unstable**. Investigate shared data, timing dependencies, run order, environments, or race conditions.
 
-Ngược lại, việc vội “quarantine” mọi test đang lỗi có thể che một rủi ro thực. Nếu phải cách ly kiểm thử theo chính sách để phục hồi dòng tích hợp, cần **ghi rõ phần bằng chứng thiếu, người theo dõi và điều kiện khôi phục kiểm tra**, không tuyên bố DoD đã đạt nếu kiểm tra bắt buộc còn chưa thỏa.
+Conversely, hastily "quarantining" failing tests can hide real risks. If a test must be quarantined per policy to unblock integration, **record the missing verification, assignee, and restoration criteria**, and never declare DoD met while mandatory checks remain skipped.
 
-## 17. Chọn biện pháp cải tiến có thể kiểm chứng
+## 17. Choosing Verifiable Improvement Measures
 
-Một hành động cải tiến tốt có:
+A solid improvement action specifies:
 
-- **Vấn đề rõ:** Điều không mong muốn đang lặp lại ở đâu?
-- **Cơ chế giả định:** Vì sao hành động có khả năng ảnh hưởng vấn đề?
-- **Phạm vi nhỏ và an toàn:** Có thể thử trước khi áp dụng rộng?
-- **Bằng chứng thành công:** Metric hoặc quan sát nào sẽ thay đổi?
-- **Guardrail:** Không được làm xấu chất lượng, an toàn hay outcome nào?
-- **Người phối hợp:** Ai có khả năng thực hiện và đúng quyền hạn?
-- **Điểm xem lại:** Khi nào quyết định giữ, điều chỉnh hoặc bỏ thử nghiệm?
+- **Clear problem:** where is the undesired behavior recurring?
+- **Hypothesized mechanism:** why is the action likely to help?
+- **Small, safe scope:** can it be trialed before wide rollout?
+- **Success evidence:** which metric or observation should change?
+- **Guardrails:** which quality, safety, or outcome must not worsen?
+- **Collaborators:** who has skills and proper authority?
+- **Review point:** when to decide whether to keep, adjust, or drop the trial?
 
-### 17.1. Một ma trận ưu tiên hành động
+### 17.1. An Action Prioritization Matrix
 
-| Biện pháp | Vấn đề nhắm tới | Tác động kỳ vọng | Chi phí/rủi ro cần xem |
-| --- | --- | --- | --- |
-| Giới hạn WIP tại phát triển | Hàng chờ review phình ra | Ít PR đồng thời, hoàn tất đều hơn | Cần chính sách kéo và hợp tác của nhóm |
-| Tạo reviewer dự phòng có hướng dẫn | Phụ thuộc một người | Giảm thời gian chờ khi có gián đoạn | Cần đào tạo, quyền review phù hợp |
-| Chia PR nhỏ hơn | Review khó hiểu, tích hợp muộn | Phản hồi nhanh hơn | Phải giữ lát cắt có nghĩa và kiểm thử |
-| Ổn định test data của CI | Flaky, rerun và chờ | Kết quả kiểm tra đáng tin hơn | Cần thay fixture/môi trường |
-| Thêm test hợp đồng API | Lỗi semantic khi frontend/backend ghép | Phát hiện sai khác sớm | Không thay thế mọi end-to-end test |
-| Xử lý ràng buộc đăng ký tại DB | Dữ liệu Active trùng | Bảo vệ bất biến quan trọng | Cần migration có kiểm chứng, khả năng khôi phục |
+| Intervention | Problem Targeted | Expected Impact | Cost / Risks to Watch |
+|---|---|---|---|
+| Cap WIP in development | Growing review queue | Fewer concurrent PRs, steadier completion | Needs pull policy and team cooperation |
+| Train backup reviewers with guidance | Single-person dependency | Shorter waits during disruptions | Requires training, proper review permissions |
+| Split smaller PRs | Hard reviews, late integration | Faster feedback | Must keep meaningful slices and tests |
+| Stabilize CI test data | Flakiness, reruns, waits | More reliable test results | Needs fixture/environment changes |
+| Add API contract tests | Semantic mismatches at UI–backend join | Earlier mismatch detection | Does not replace all end-to-end tests |
+| Enforce enrollment constraint at DB | Duplicate Active rows | Protects critical invariant | Needs verified migration and rollback plan |
 
-Nếu rủi ro là **mất dữ liệu hoặc truy cập trái phép**, mức độ nghiêm trọng có thể đòi xử lý ngay dù biện pháp tốn công hơn. Không ưu tiên chỉ bằng “dễ triển khai nhất”.
+When risk involves **data loss or unauthorized access**, severity may demand immediate action even if the fix is costly. Never prioritize solely by "easiest to implement."
 
-### 17.2. Đừng chọn quá nhiều hành động cùng lúc
+### 17.2. Do Not Pick Too Many Actions at Once
 
-Một Retrospective đưa ra 18 action items chưa chắc hữu ích bằng **một thay đổi có người thực hiện và đo được tác động**. Nhiều hành động đồng thời còn khiến nhóm khó biết yếu tố nào tạo khác biệt.
+A Retrospective yielding 18 action items is rarely better than **one change with active owners and measured impact**. Simultaneous changes also make it hard to tell what made the difference.
 
-Khi rủi ro bắt buộc đòi nhiều biện pháp cùng lúc, vẫn phải thực hiện đầy đủ; nhưng có thể phân biệt **biện pháp bảo vệ bắt buộc** với **thử nghiệm cải tiến quy trình** để đánh giá rõ.
+When mandatory risks require multiple controls at once, execute them fully; still distinguish **mandatory safeguards** from **process improvement experiments** for clear evaluation.
 
-## 18. PDSA/PDCA: từ giả thuyết nguyên nhân tới cải tiến có bằng chứng
+## 18. PDSA / PDCA: From Cause Hypothesis to Evidence-Backed Improvement
 
-Vòng **Plan–Do–Study–Act (PDSA)** hoặc cách gọi gần **Plan–Do–Check–Act (PDCA)** là khung học hỏi cải tiến hữu ích, không phải nghi lễ bắt buộc của Scrum.
+**Plan–Do–Study–Act (PDSA)** or its close cousin **Plan–Do–Check–Act (PDCA)** is a useful improvement learning cycle, not a mandatory Scrum ritual.
 
 ~~~mermaid
 flowchart LR
-    A["Plan: vấn đề, giả thuyết, phép đo, guardrail"] --> B["Do: thử thay đổi có giới hạn"]
-    B --> C["Study: đối chiếu dữ liệu, bối cảnh, tác dụng phụ"]
-    C --> D{"Kết quả có đủ hữu ích?"}
-    D -->|"Có"| E["Act: giữ/chia sẻ, rồi theo dõi"]
-    D -->|"Chưa"| F["Act: sửa giả thuyết hoặc cách thử"]
+    A["Plan: problem, hypothesis, metrics, guardrails"] --> B["Do: trial bounded change"]
+    B --> C["Study: compare data, context, side effects"]
+    C --> D{"Are results useful enough?"}
+    D -->|"Yes"| E["Act: keep/share, then monitor"]
+    D -->|"Not yet"| F["Act: revise hypothesis or trial"]
     E --> A
     F --> A
 ~~~
 
-### 18.1. Plan — Lập kế hoạch kiểm chứng
+### 18.1. Plan — Planning Verification
 
-**Vấn đề:** Review trở thành hàng chờ lớn, khiến user story hoàn tất muộn.
+**Problem:** review becomes a large queue, delaying user-story completion.
 
-**Giả thuyết:** Nếu nhóm giới hạn WIP ở phát triển và ưu tiên review những item gần Done, thời gian chờ review và Cycle Time sẽ giảm, không làm tăng lỗi bỏ sót.
+**Hypothesis:** if the team caps development WIP and prioritizes reviewing items near Done, review wait time and Cycle Time will drop without increasing escaped defects.
 
-**Thử nghiệm:** Trong hai Sprint, thử chính sách:
+**Experiment:** for two Sprints, trial the policy:
 
-1. Không kéo thêm một PBI nếu đang có item review cũ cần hỗ trợ và nhóm có khả năng giúp.
-2. Chia thay đổi thành PR nhỏ có mô tả mục đích, ví dụ hành vi và kiểm thử.
-3. Có reviewer dự phòng khi người phụ trách đang xử lý incident.
-4. Ghi timestamp review, WIP và blocker theo cùng định nghĩa trước/sau.
+1. Do not pull another PBI if an older item needs review help and the team has capacity to assist.
+2. Split changes into small PRs with clear purpose, behavior examples, and tests.
+3. Have a backup reviewer when the primary is handling an incident.
+4. Log review timestamps, WIP, and blockers using identical before/after definitions.
 
-**Metric chính:** Phân bố Cycle Time và thời gian chờ review của những PBI tương đồng.
+**Primary metrics:** Cycle Time distribution and review waiting time for comparable PBIs.
 
-**Guardrails:** Defect sau phát hành, review chất lượng thấp, DoD, mức quá tải và nhiệm vụ vận hành không được xấu đi.
+**Guardrails:** post-release defects, superficial reviews, DoD, overload, and operational duties must not degrade.
 
-### 18.2. Do — Thử trong phạm vi rõ
+### 18.2. Do — Testing Within a Clear Scope
 
-Nhóm thực hiện chính sách tại một luồng PBI tương đồng, đảm bảo người tham gia hiểu cách ghi trạng thái. Nếu giữa chừng có sự cố khẩn, cần ghi biến cố ấy thay vì ép dữ liệu “đẹp như dự kiến”.
+The team applies the policy to a stream of comparable PBIs, ensuring everyone understands state logging. If an urgent incident hits mid-trial, record the event rather than massaging data to "look as expected."
 
-### 18.3. Study — Đọc kết quả và giới hạn
+### 18.3. Study — Reading Results and Limitations
 
-Giả sử trước thử có 12 Cycle Time như ở mục 8:
+Suppose pre-trial data had the 12 Cycle Times from Section 8:
 
 ~~~text
-Trước:
+Before:
 2, 3, 4, 4, 5, 6, 7, 8, 9, 11, 13, 18
 ~~~
 
-Sau thử có 12 PBI khác, giả định cùng định nghĩa workflow và loại công việc tương tự:
+Post-trial there are 12 other PBIs, assuming identical workflow definitions and similar work types:
 
 ~~~text
-Sau:
+After:
 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 9, 12
 ~~~
 
-| Thước đo | Trước | Sau | Mức thay đổi quan sát |
-| --- | ---: | ---: | --- |
-| Số PBI Done | 12 | 12 | Không đổi trong mẫu |
-| Tổng ngày-item | 90 | 66 | Giảm 24 ngày-item |
-| Cycle Time trung bình | 7,5 ngày | 5,5 ngày | Giảm 2 ngày |
-| Cycle Time trung vị | 6,5 ngày | 5 ngày | Giảm 1,5 ngày |
-| P85 nearest-rank | 13 ngày | 9 ngày | Giảm 4 ngày |
-| P95 nearest-rank | 18 ngày | 12 ngày | Giảm 6 ngày |
+| Measure | Before | After | Observed Change |
+|---|---:|---:|---|
+| PBIs Done | 12 | 12 | Unchanged in sample |
+| Total item-days | 90 | 66 | Down 24 item-days |
+| Mean Cycle Time | 7.5 days | 5.5 days | Down 2 days |
+| Median Cycle Time | 6.5 days | 5 days | Down 1.5 days |
+| Nearest-rank P85 | 13 days | 9 days | Down 4 days |
+| Nearest-rank P95 | 18 days | 12 days | Down 6 days |
 
-**Kiểm tra phép tính sau thử:**
+**Verifying post-trial calculations:**
 
 \[
 2+3+3+4+4+5+5+6+6+7+9+12=66
 \]
 
 \[
-\text{Trung bình sau}=\frac{66}{12}=5{,}5
+\text{Post mean}=\frac{66}{12}=5{,}5
 \quad;\quad
-\text{Trung vị sau}=\frac{5+5}{2}=5
+\text{Post median}=\frac{5+5}{2}=5
 \]
 
-P85 nearest-rank sau thử ở vị trí \(\lceil0{,}85\times12\rceil=11\), giá trị **9**. P95 ở vị trí 12, giá trị **12**.
+Post-trial nearest-rank P85 sits at position \(\lceil0{,}85\times12\rceil=11\), value **9**. P95 sits at position 12, value **12**.
 
-**Đây là dữ liệu minh họa, không phải kết quả triển khai thực tế**. Dù các con số cải thiện, chưa đủ khẳng định chính sách WIP/review **gây ra** mức giảm: hai giai đoạn có thể khác độ khó PBI, nhân sự, sự cố vận hành hoặc cách chia việc. Cỡ mẫu 12 cũng nhỏ để suy ra phân vị tương lai ổn định.
+**These are illustrative figures, not live deployment results.** Even though numbers improved, they do not prove the WIP/review policy **caused** the drop: the two periods may differ in PBI difficulty, staffing, operational incidents, or splitting. A sample of 12 is also small for inferring stable future percentiles.
 
-### 18.4. Nhìn Work Item Age để tránh bỏ sót việc khó
+### 18.4. Watch Work Item Age to Catch Hard Work
 
-Chỉ dùng Cycle Time của item Done có thể **bỏ quên PBI còn dở rất lâu**. Sau thử, nhóm phải xem có item 20 ngày vẫn ở Review hay không; nếu có, thống kê của những item đã hoàn tất chưa phản ánh hết vấn đề.
+Using only Done items' Cycle Time can **hide PBIs stuck open for ages**. Post-trial, check whether a 20-day item is still sitting in Review; if so, stats on finished items paint an incomplete picture.
 
-### 18.5. Guardrails quyết định có nên duy trì
+### 18.5. Guardrails Decide Whether to Keep
 
-Nếu Cycle Time giảm nhưng sự cố dữ liệu sau phát hành tăng, nhóm **không được tuyên bố cải tiến toàn diện**. Cần xem cách review, test và áp lực công việc đã thay đổi ra sao.
+If Cycle Time drops while post-release data incidents rise, the team **cannot declare a holistic improvement**. Inspect how reviews, testing, and workload shifted.
 
-Nếu các kiểm tra chất lượng vẫn đạt và các item ít bị chặn hơn trong nhiều kỳ, nhóm có cơ sở mạnh hơn để giữ chính sách.
+If quality checks continue passing and fewer items stall across multiple periods, the team has stronger grounds to keep the policy.
 
-### 18.6. Act — Chuẩn hóa có điều kiện hoặc chỉnh lại giả thuyết
+### 18.6. Act — Conditional Standardization or Hypothesis Revision
 
-Kết quả tốt có thể dẫn tới việc đưa working agreement về review vào cách làm chung; đặt lịch xem lại sau vài Sprint. Kết quả chưa tốt có thể chỉ ra nút nghẽn chính là **test data và runner**, không phải review—khi đó điều chỉnh hướng cải tiến.
+Good results can lead to adding the review working agreement to shared practice, with a follow-up check in a few Sprints. Unfavorable results may point to **test data and runners** as the real bottleneck rather than reviews—pivot the improvement direction accordingly.
 
-**PDSA là vòng học, không phải con dấu chứng nhận thành công.**
+**PDSA is a learning loop, not a stamp certifying success.**
 
-## 19. Dùng dữ liệu theo thời gian mà không suy diễn quá mức
+## 19. Using Time-Series Data Without Over-Interpreting
 
-Nhóm thường so một tuần “trước” với một tuần “sau” rồi gọi là tác động chắc chắn. Trong dòng công việc, biến động tự nhiên có thể lớn.
+Teams often compare one "before" week against one "after" week and claim definite impact. In workflows, natural variation can be large.
 
-### 19.1. Run chart và sự thay đổi
+### 19.1. Run Charts and Change
 
-Một **run chart** cho thấy metric theo thời gian với cùng cách đo. Ví dụ median review wait của các tuần giả định:
+A **run chart** plots a metric over time under consistent measurement. Example hypothetical weekly median review wait times:
 
 ~~~text
-Tuần:                  1    2    3    4   |  5    6    7    8
-Chờ review (ngày):    2,5  3,0  2,0  3,5 | 1,8  1,5  1,2  1,4
-                                           ^ thử chính sách mới
+Week:                  1    2    3    4   |  5    6    7    8
+Review wait (days):   2.5  3.0  2.0  3.5 | 1.8  1.5  1.2  1.4
+                                           ^ new policy trial
 ~~~
 
-Đường số gợi ý một thay đổi sau tuần thứ tư, nhưng có thể có nguyên nhân khác: ít incident, thay reviewer, PBI nhỏ hơn. Cần xem bối cảnh và thêm số kỳ.
+The series suggests a shift after Week 4, though other causes may explain it: fewer incidents, reviewer changes, smaller PBIs. Examine context and gather more periods.
 
-Nếu dùng **control chart**, phải hiểu cách xác lập giới hạn kiểm soát và tính chất dữ liệu; không tự vẽ một ngưỡng tùy ý rồi gọi đó là chứng minh thống kê.
+If using a **control chart**, understand how control limits and data properties are established; never draw an arbitrary threshold and call it statistical proof.
 
-### 19.2. Điều gì làm hai giai đoạn không so sánh được?
+### 19.2. What Makes Two Periods Incomparable?
 
-- Trước là PBI lớn, sau chia rất nhỏ.
-- Trước có lỗi khẩn và migration, sau chủ yếu thay câu chữ.
-- Trước tính Done khi kiểm thử tích hợp xong, sau tính khi merge.
-- Trước đo ngày lịch, sau đo ngày làm việc.
-- Trước thiếu người review, sau có một nhóm khác hỗ trợ.
-- Trước ghi cả item Blocked vào WIP, sau chuyển chúng sang cột “Tạm dừng” nằm ngoài phạm vi đo.
+- Before had large PBIs; after split them tiny.
+- Before had urgent bugs and migrations; after was mostly copy tweaks.
+- Before defined Done at integration testing; after defined it at merge.
+- Before measured calendar days; after measured working days.
+- Before lacked reviewers; after another team helped.
+- Before counted Blocked items in WIP; after moved them to an "On Hold" column outside measurement scope.
 
-Không nhất thiết các giai đoạn phải hoàn toàn giống nhau, nhưng **phải nêu thay đổi** trước khi suy luận.
+Periods need not be identical, yet **changes must be disclosed** before drawing inferences.
 
-### 19.3. Cái gì là bằng chứng mạnh hơn?
+### 19.3. What Constitutes Stronger Evidence?
 
-Tùy vấn đề, bằng chứng có thể được củng cố bằng:
+Depending on the issue, evidence strengthens through:
 
-1. Có **cơ chế hợp lý và kiểm chứng trực tiếp**, ví dụ ràng buộc DB ngăn bản ghi Active trùng.
-2. Có **nhiều quan sát theo thời gian**, không chỉ một tuần.
-3. Loại item, định nghĩa đo và dữ liệu ổn định.
-4. Guardrail chất lượng không xấu đi.
-5. Có kiểm tra độc lập hoặc thử nghiệm có phân bổ phù hợp khi cần kết luận nhân quả.
-6. Có khả năng giải thích những trường hợp ngoại lệ và nguyên nhân còn lại.
+1. **Plausible mechanism and direct verification**, e.g., DB constraints preventing duplicate Active rows.
+2. **Multiple observations over time**, not just one week.
+3. Consistent item types, metric definitions, and stable data.
+4. Quality guardrails remaining intact.
+5. Independent checks or properly designed controlled trials when causal certainty is needed.
+6. Accounting for outliers and remaining causes.
 
-Không phải mọi cải tiến quy trình đều có thể A/B test ngẫu nhiên; khi đó **thừa nhận giới hạn kết luận** là một phần của tư duy khoa học, không phải lý do bỏ việc cải tiến.
+Not every process improvement allows randomized A/B testing; **acknowledging inference limits** is part of scientific thinking, not an excuse to abandon improvement.
 
-## 20. Sau sự cố: postmortem không đổ lỗi và trách nhiệm công bằng
+## 20. After an Incident: Blameless Postmortems and Fair Accountability
 
-Một cuộc **blameless postmortem** nhằm hiểu hệ thống và điều kiện quyết định của người tham gia trong bối cảnh thực, thay vì tìm ai để chỉ trích. Tinh thần không đổ lỗi giúp mọi người chia sẻ dữ kiện sớm và đầy đủ.
+A **blameless postmortem** seeks to understand the system and the conditions shaping participants' decisions in real context, rather than hunting for someone to scold. Blamelessness helps people share facts early and completely.
 
-### 20.1. Những câu hỏi giúp tạo môi trường học hỏi
+### 20.1. Questions Fostering a Learning Environment
 
-- Khi sự cố diễn ra, người xử lý **đã nhìn thấy thông tin gì**?
-- Quyết định lúc đó có vẻ hợp lý theo điều kiện và hướng dẫn nào?
-- Hệ thống có những cảnh báo nào? Cảnh báo nào thiếu hoặc gây nhiễu?
-- Những giả định nào không được kiểm chứng?
-- Điều kiện nào khiến sai lệch tồn tại lâu mà không ai nhận ra?
-- Nếu đặt một người có năng lực khác vào cùng điều kiện, lỗi có còn khả năng xảy ra?
-- Có biện pháp phòng ngừa/phát hiện nào thực tế và bền vững?
+- When the incident unfolded, **what information did responders see**?
+- Under what conditions and guidance did their decision make sense at the time?
+- What alerts existed? Which alerts were missing or noisy?
+- Which assumptions went unverified?
+- What allowed the discrepancy to persist unnoticed?
+- If another qualified person faced the exact same conditions, could the error still happen?
+- What practical, sustainable preventive or detection measures exist?
 
-### 20.2. Không đổ lỗi không đồng nghĩa không có trách nhiệm
+### 20.2. Blameless Does Not Mean Zero Accountability
 
-**Blameless** không có nghĩa làm ngơ hành vi cố ý gây hại, vi phạm nghiêm trọng hoặc che giấu thông tin. Những trường hợp ấy cần được xử lý theo quy định và quy trình phù hợp, tách khỏi mục tiêu học hỏi hệ thống.
+**Blameless** never means ignoring deliberate harm, gross negligence, or concealing information. Those cases belong in appropriate governance/HR procedures, separate from systemic learning.
 
-Với sai sót nghề nghiệp thông thường, mục tiêu là **cải thiện điều kiện làm việc, công cụ và chính sách** để giảm khả năng tái diễn, thay vì dừng ở “người đó phải tập trung hơn”.
+For ordinary professional errors, the goal is **improving working conditions, tools, and policies** to cut recurrence likelihood, rather than stopping at "that person must focus harder."
 
-### 20.3. Bảo vệ thông tin nhạy cảm
+### 20.3. Protecting Sensitive Information
 
-Postmortem có thể chứa request ID, thông tin tài khoản, sự cố dữ liệu hoặc cấu hình. Hãy dùng phạm vi truy cập thích hợp, loại bỏ định danh cá nhân khi không cần thiết và tránh đưa secret, mật khẩu hoặc dữ liệu người dùng vào báo cáo phổ biến rộng.
+Postmortems can reference request IDs, accounts, data faults, or configs. Apply appropriate access scopes, scrub unnecessary personal identifiers, and keep secrets, passwords, and user data out of broad reports.
 
-### 20.4. Không biến postmortem thành danh sách việc vô hạn
+### 20.4. Do Not Turn Postmortems into Endless Task Lists
 
-Một postmortem có thể ghi nhiều yếu tố góp phần nhưng nên chọn **một tập hành động có ưu tiên, người thực hiện, mốc đánh giá và cách xác minh**. Hành động cần theo dõi đến khi có bằng chứng, không đóng chỉ vì đã tạo ticket.
+A postmortem may identify many contributing factors, yet should select **a prioritized set of actions with owners, review dates, and verification methods**. Track actions until evidence arrives—do not close them simply because a ticket was created.
 
-## 21. Scrum: dùng Retrospective để cải tiến, không đợi tới cuối Sprint mới phản ứng
+## 21. Scrum: Using Retrospectives to Improve Without Waiting Until Sprint End to React
 
-**Sprint Retrospective** là sự kiện Scrum nhằm lập kế hoạch nâng cao chất lượng và hiệu quả. Scrum Team kiểm tra cách Sprint đã diễn ra xét về cá nhân, tương tác, quy trình, công cụ và Definition of Done. Những giả định gây sai lệch được nhận diện và tìm nguồn gốc; nhóm thảo luận các thay đổi hữu ích nhất để cải thiện hiệu quả.
+**Sprint Retrospective** is the Scrum event for planning ways to increase quality and effectiveness. The Scrum Team inspects how the Sprint went regarding individuals, interactions, processes, tools, and Definition of Done. Misleading assumptions are identified and traced; the team discusses the most helpful changes to improve effectiveness.
 
-### 21.1. Một nhịp cải tiến phù hợp Scrum
+### 21.1. An Improvement Rhythm Fitting Scrum
 
-| Thời điểm | Hành động có ích | Tránh hiểu sai |
-| --- | --- | --- |
-| **Sprint Planning** | Xem rủi ro tích hợp, năng lực và cách đạt DoD | Không ước lượng chỉ phần code rồi đẩy test sang cuối |
-| **Trong Sprint** | Xử lý build đỏ, gỡ blocker, điều chỉnh Sprint Backlog | Không chờ Retrospective nếu người dùng đang bị ảnh hưởng |
-| **Daily Scrum** | Developers kiểm tra tiến độ hướng Sprint Goal và phối hợp hành động | Không biến thành báo cáo tiến độ cho quản lý |
-| **Sprint Review** | Kiểm tra Increment và phản hồi stakeholder, điều chỉnh Product Backlog | Không giới thiệu PBI chưa đạt DoD như Increment |
-| **Sprint Retrospective** | Phân tích các điều kiện lặp lại và chọn cải tiến có tác động | Không chỉ ghi “phối hợp tốt hơn” rồi dừng |
+| Timing | Useful Action | Misconception to Avoid |
+|---|---|---|
+| **Sprint Planning** | Check integration risks, capacity, and how to meet DoD | Do not estimate coding alone and push testing to the end |
+| **During Sprint** | Fix red builds, unblock items, adapt Sprint Backlog | Never wait for Retrospective while users are harmed |
+| **Daily Scrum** | Developers inspect Sprint Goal progress and coordinate actions | Do not turn into a status report for management |
+| **Sprint Review** | Inspect Increment and stakeholder feedback; adapt Product Backlog | Never present PBIs missing DoD as an Increment |
+| **Sprint Retrospective** | Analyze recurring conditions and pick high-impact improvements | Do not stop after writing "collaborate better" |
 
-Scrum **không bắt buộc 5 Whys, fishbone, một template postmortem hay một số lượng action item cố định**. Scrum Team có thể chọn kỹ thuật thích hợp để phục vụ mục đích kiểm tra và thích ứng.
+Scrum **does not mandate 5 Whys, fishbones, a specific postmortem template, or a fixed action-item count**. The Scrum Team picks techniques fitting inspection and adaptation.
 
-### 21.2. Những trách nhiệm cần rõ
+### 21.2. Accountabilities to Keep Clear
 
-- **Developers:** Tạo Increment đáp ứng DoD, chủ động điều chỉnh kế hoạch và xử lý các trở ngại kỹ thuật trong khả năng.
-- **Product Owner:** Tối đa hóa giá trị và quản lý hiệu quả Product Backlog; cộng tác làm rõ tác động sản phẩm và ưu tiên những cải tiến cần thiết.
-- **Scrum Master:** Hỗ trợ Scrum Team áp dụng Scrum, cải thiện hiệu quả và thúc đẩy loại bỏ trở ngại; không phải “người truy tìm cá nhân gây lỗi”.
-- **Scrum Team:** Cùng kiểm tra cách làm và chọn cải tiến để nâng chất lượng, hiệu quả.
-- **Bên liên quan có thẩm quyền:** Tham gia khi hành động liên quan pháp lý, quyền dữ liệu, hợp đồng, bảo mật hoặc quyền vận hành.
+- **Developers:** build Increments meeting DoD, proactively adapt plans, and address technical impediments within reach.
+- **Product Owner:** maximize value and effectively manage the Product Backlog; collaborate on product impact and prioritize needed improvements.
+- **Scrum Master:** help the Scrum Team apply Scrum, raise effectiveness, and facilitate impediment removal—not act as "the person hunting down who broke things."
+- **Scrum Team:** jointly inspect ways of working and choose improvements to lift quality and effectiveness.
+- **Authorized stakeholders:** participate when actions touch legal, data rights, contracts, security, or operational authority.
 
-### 21.3. Cải tiến kỹ thuật có thể vào backlog thế nào?
+### 21.3. How Do Technical Improvements Enter the Backlog?
 
-Thay vì “refactor vì code xấu”, mô tả:
+Instead of "refactor because code is ugly," describe:
 
-> “Mỗi lần đổi hợp đồng API đăng ký, nhóm mất nhiều ngày kiểm tra lại giao diện vì không có contract test. Chúng ta muốn bổ sung kiểm tra hợp đồng tại ranh giới UI–API để phát hiện sai khác trong CI trước khi merge; sẽ theo dõi lỗi tích hợp thoát sang staging và thời gian chờ review.”
+> "Whenever the enrollment API contract changes, the team spends days re-verifying the UI because contract tests are missing. We want to add contract checks at the UI–API boundary to catch mismatches in CI pre-merge; we will track integration bugs escaping to staging and review wait times."
 
-Product Owner cần hiểu **tác động tới khả năng giao giá trị và rủi ro** để ưu tiên phù hợp. Developers giữ trách nhiệm lựa chọn cách thực hiện kỹ thuật.
+The Product Owner needs to understand **the impact on value delivery and risk** to order appropriately. Developers retain accountability for technical execution choices.
 
-### 21.4. Sprint Goal và DoD vẫn quan trọng khi cải tiến
+### 21.4. Sprint Goal and DoD Still Matter During Improvement
 
-Cải tiến không phải giấy phép bỏ Sprint Goal hoặc hạ DoD. Trong Sprint, chất lượng không được giảm. Khi việc điều tra phát hiện phạm vi phải thay đổi, Developers cần trao đổi với Product Owner. Nếu một PBI chưa đạt DoD, nó **không trở thành Increment Done** chỉ vì đã “sửa gần hết”.
+Improvement is no license to abandon the Sprint Goal or lower DoD. Mid-Sprint, quality must not drop. When investigation shows scope must change, Developers collaborate with the Product Owner. If a PBI misses DoD, it **does not become a Done Increment** just because it is "almost fixed."
 
-## 22. Kanban: cải tiến luồng bằng chính sách rõ và dữ liệu age/WIP
+## 22. Kanban: Improving Flow with Clear Policies and Age/WIP Data
 
-Kanban giúp nhóm thấy **công việc đang ở đâu, chờ bao lâu và bị chặn vì điều gì**. Nó hỗ trợ phân tích nguyên nhân về dòng công việc ngay cả khi nhóm đang dùng Scrum hoặc XP.
+Kanban helps teams see **where work sits, how long it waits, and why it is blocked**. It supports workflow causal analysis even when teams practice Scrum or XP.
 
-### 22.1. Trực quan hóa workflow
+### 22.1. Visualizing Workflow
 
-Một workflow minh họa:
+An illustrative workflow:
 
 ~~~text
 Ready -> Development -> Code Review -> Integration Test -> Done
              |                |                |
           WIP limit       WIP limit        WIP limit
 
-Blocked là trạng thái/nhãn rõ theo chính sách khi một item
-không thể tiến tiếp; item vẫn được tính là WIP nếu đã bắt đầu.
+Blocked is an explicit policy state/tag when an item
+cannot proceed; the item still counts toward WIP if started.
 ~~~
 
-**Không bắt buộc mọi nhóm phải có các cột này.** Nên chọn các bước thực sự có chính sách và hàng chờ có thể điều tra.
+**Teams are not required to use these exact columns.** Pick steps that have real policies and inspectable queues.
 
-### 22.2. Chính sách xử lý item già đi
+### 22.2. Policy for Aging Items
 
-Nhóm có thể thống nhất:
+Teams can agree:
 
-- Khi item tiến gần hoặc vượt **SLE** tham khảo, kiểm tra tuổi, bước hiện tại và lý do.
-- Ưu tiên gỡ blocker và cùng hoàn tất thay vì chỉ kéo item mới.
-- Xác định ai có thể giúp review, kiểm thử, dữ liệu hoặc ra quyết định.
-- Thông báo rủi ro cho bên cần biết, không tự hứa item sẽ Done sau một ngày.
-- Cập nhật nguyên nhân và bài học nếu vấn đề lặp lại.
+- When an item nears or exceeds the reference **SLE**, inspect its age, current step, and reason.
+- Prioritize unblocking and swarming to finish rather than pulling new items.
+- Identify who can help with review, testing, data, or decisions.
+- Communicate risks to stakeholders rather than promising an item will be Done tomorrow.
+- Log causes and lessons if the issue recurs.
 
-**SLE không phải lời hứa mọi item phải xong trước mốc**. Nó là công cụ dự báo/quan sát rủi ro theo một kỳ vọng xác định.
+**SLE is not a promise every item finishes before the mark.** It is a forecasting/risk-observing tool based on a defined expectation.
 
-### 22.3. Một thử nghiệm giảm WIP
+### 22.3. A WIP-Reduction Experiment
 
-Giả sử Review liên tục có 5–6 item đang chờ. Nhóm có thể thử chính sách **giới hạn 2 item trong Review** theo khả năng phục vụ, đồng thời ưu tiên hoàn tất công việc đã bắt đầu trước khi nhận thêm.
+Suppose Review persistently holds 5–6 waiting items. The team can trial a policy **capping Review at 2 items** matching service capacity, while prioritizing finishing started work before pulling more.
 
-Lưu ý:
+Notes:
 
-1. WIP limit chỉ có tác dụng khi mọi người **tôn trọng chính sách thực**, không chuyển nhãn để né con số.
-2. Nếu bottleneck nằm ở **môi trường tích hợp**, giảm WIP Review có thể ít tác dụng.
-3. Người review dự phòng cần hiểu mã và có quyền phù hợp.
-4. Đo kết quả theo thời gian cùng quality guardrails, không tuyên bố cải tiến sau một ngày.
+1. WIP limits only work when everyone **honors the real policy** rather than moving tags to dodge numbers.
+2. If the bottleneck is the **integration environment**, capping Review WIP alone may have little effect.
+3. Backup reviewers need codebase understanding and appropriate rights.
+4. Measure over time alongside quality guardrails; never declare victory after one day.
 
-### 22.4. Vì sao flow metrics không phải KPI cá nhân?
+### 22.4. Why Flow Metrics Are Not Individual KPIs
 
-Cycle Time dài có thể do yêu cầu bị đổi, môi trường chưa sẵn, dữ liệu cần phê duyệt hoặc hàng chờ review—những điều không nằm trong quyền một Developer. Dùng dữ liệu để **điều chỉnh dòng công việc cấp hệ thống**, không xếp hạng người làm.
+Long Cycle Time can come from requirement churn, unready environments, data approvals, or review queues—factors outside one Developer's control. Use data to **tune system-level flow**, never to rank individuals.
 
-## 23. XP: dùng kỹ thuật để loại bỏ điều kiện gây lỗi tái diễn
+## 23. XP: Using Engineering Practices to Remove Conditions Behind Recurring Bugs
 
-**Extreme Programming** đặc biệt có ích khi nguyên nhân liên quan **chất lượng mã, kiểm thử, tích hợp và khả năng thay đổi**.
+**Extreme Programming** helps especially when causes relate to **code quality, testing, integration, and changeability**.
 
-| Thực hành XP | Vấn đề thường hỗ trợ xử lý | Bằng chứng nên theo dõi |
-| --- | --- | --- |
-| **Test-Driven Development** | Quy tắc nghiệp vụ không được diễn đạt thành ví dụ kiểm tra | Test phản ánh yêu cầu và lỗi hồi quy |
-| **Continuous Integration** | Merge muộn, hợp đồng sai, build chung đỏ kéo dài | Thời gian phản hồi CI, trạng thái nhánh chung, lỗi tích hợp |
-| **Refactoring** | Logic trùng và phụ thuộc chặt khiến sửa một nơi phá nơi khác | Phạm vi tác động, kiểm thử, khả năng review |
-| **Pair programming** | Một người nắm giữ kiến thức trọng yếu, khó phát hiện giả định | Chia sẻ hiểu biết, giảm thời gian gỡ lỗi |
-| **Small releases** | Phản hồi người dùng đến muộn | Lát cắt đạt DoD, kết quả sử dụng và lỗi |
-| **Simple design** | Cấu trúc quá phức tạp làm việc đổi hướng tốn công | Thời gian thay đổi, số phụ thuộc không cần thiết |
+| XP Practice | Problems It Often Addresses | Evidence to Monitor |
+|---|---|---|
+| **Test-Driven Development** | Business rules not expressed as verifiable examples | Tests reflecting requirements and regression rates |
+| **Continuous Integration** | Late merges, broken contracts, long-red shared builds | CI feedback time, mainline health, integration bugs |
+| **Refactoring** | Duplicate logic and tight coupling causing fix-one-break-another | Blast radius, test coverage, reviewability |
+| **Pair programming** | Single-person knowledge silos, hidden assumptions | Shared understanding, reduced debugging time |
+| **Small releases** | Late user feedback | Slices meeting DoD, usage outcomes, and bugs |
+| **Simple design** | Overcomplicated structures making pivots costly | Change lead time, unnecessary dependencies |
 
-### 23.1. Kiểm thử không chỉ để “đèn xanh”
+### 23.1. Testing Is Not Just for a "Green Light"
 
-Một lỗi đăng ký trùng không thể được bảo vệ đầy đủ bằng unit test kiểm tra một yêu cầu đơn. Cần xem **ranh giới có nguy cơ**:
+A duplicate-enrollment bug cannot be fully prevented by unit tests checking single requests. Protect **risk boundaries**:
 
-- Test đồng thời tại DB hoặc dịch vụ.
-- Contract test giữa API và client khi đổi trạng thái.
-- Kiểm thử quyền truy cập tài khoản.
-- Kiểm thử retry/timeout.
-- Kiểm thử migration trên dữ liệu đại diện.
+- Concurrency tests at DB or service level.
+- Contract tests between API and client when states change.
+- Account authorization tests.
+- Retry/timeout tests.
+- Migration tests on representative data.
 
-Tuy nhiên, không nhất thiết mọi PBI phải chạy mọi loại test. **Chọn kiểm tra theo rủi ro và tiêu chuẩn chất lượng áp dụng**.
+Not every PBI must run every test type. **Select checks by risk and applicable quality standards.**
 
-### 23.2. Refactor để lỗi khó tái diễn hơn
+### 23.2. Refactoring to Make Recurrence Harder
 
-Nếu quy tắc đăng ký tồn tại ở UI, API A, API B và batch job với bốn cách khác nhau, sửa một nơi có thể còn lỗi ở nơi khác. Refactoring có kiểm thử giúp ranh giới nghiệp vụ rõ và giảm logic lặp.
+If enrollment rules live separately across UI, API A, API B, and a batch job in four forms, fixing one leaves bugs in the others. Test-backed refactoring clarifies business boundaries and removes duplicated logic.
 
-**Refactoring** nghĩa là cải thiện cấu trúc mà không chủ định đổi hành vi đã xác định. Nếu thay quy tắc “đăng ký lại sau hủy”, đó còn là **thay đổi hành vi** cần tiêu chí chấp nhận riêng.
+**Refactoring** means improving structure without intentionally altering defined behavior. Changing the rule for "re-enrolling after cancellation" is also a **behavior change** needing separate acceptance criteria.
 
-### 23.3. Build chung đỏ là tín hiệu cần xử lý sớm
+### 23.3. A Red Mainline Is a Signal to Act Early
 
-Khi build sau merge thất bại, nhóm nên điều tra, ưu tiên sửa hoặc hoàn nguyên theo chính sách và xác nhận trạng thái chung trước khi đẩy thêm nhiều thay đổi không liên quan. **Không giải quyết bằng cách xóa test khó hoặc hạ DoD để tạo biểu đồ xanh**.
+When post-merge builds fail, teams should investigate, prioritize fixing or reverting per policy, and restore shared health before pushing unrelated changes. **Never fix charts by deleting hard tests or weakening DoD.**
 
-## 24. Lean và A3: giải quyết vấn đề để tối ưu toàn dòng giá trị
+## 24. Lean and A3: Problem Solving to Optimize the Whole Value Stream
 
-Lean khuyến khích học hỏi, giảm chờ đợi, tránh làm lại và cải tiến liên tục. **A3 problem-solving** là một hình thức tổ chức thông tin vấn đề trên một trang/bản trình bày ngắn, không phải khuôn mẫu bắt buộc.
+Lean encourages learning, cutting waits, avoiding rework, and continuous improvement. **A3 problem-solving** organizes problem info on one concise page/presentation, not as a mandatory template.
 
-### 24.1. Một A3 rút gọn cho vấn đề review kéo dài
+### 24.1. Condensed A3 for Long Review Delays
 
-| Thành phần A3 | Nội dung minh họa |
-| --- | --- |
-| **Bối cảnh** | Nền tảng học cần giao cải tiến đăng ký theo các Sprint ngắn |
-| **Vấn đề** | Nhiều PBI chờ review ba đến bốn ngày trước khi tích hợp |
-| **Điều kiện hiện tại** | PR thường dồn cuối Sprint; reviewer có quyền bị phân tán |
-| **Mục tiêu** | Giảm thời gian chờ review mà không tăng lỗi hoặc hạ DoD |
-| **Phân tích nguyên nhân** | 5 Whys, timeline, WIP và phân bố review wait; giả thuyết về policy |
-| **Biện pháp thử** | Giới hạn WIP, PR nhỏ, reviewer dự phòng |
-| **Theo dõi** | Age, cycle time, throughput, lỗi sau phát hành, trạng thái review |
-| **Học hỏi** | Giữ, điều chỉnh hoặc bỏ biện pháp theo dữ liệu và phản hồi |
+| A3 Element | Illustrative Content |
+|---|---|
+| **Context** | Learning platform needs to ship enrollment improvements in short Sprints |
+| **Problem** | Many PBIs wait three to four days for review before integration |
+| **Current conditions** | PRs bunch at Sprint end; authorized reviewers are distracted |
+| **Goal** | Reduce review wait time without increasing bugs or lowering DoD |
+| **Cause analysis** | 5 Whys, timeline, WIP, and review-wait distribution; policy hypothesis |
+| **Countermeasures** | Limit WIP, smaller PRs, backup reviewers |
+| **Follow-up** | Age, cycle time, throughput, post-release bugs, review states |
+| **Learning** | Keep, adjust, or drop countermeasures based on data and feedback |
 
-### 24.2. Tránh tối ưu cục bộ
+### 24.2. Avoiding Local Optimization
 
-Giảm thời gian review bằng cách **không review nữa** có thể làm số liệu đẹp nhưng lỗi production tăng. Tương tự, một Developer “năng suất cao” mở nhiều PBI làm tăng WIP nhưng không giúp Increment Done nhanh hơn.
+Cutting review time by **skipping reviews** may look great on metrics while production bugs climb. Likewise, a "high-output" Developer opening many PBIs inflates WIP without getting Increments Done sooner.
 
-Lean hướng tới **kết quả của toàn dòng tạo giá trị**, không chỉ tốc độ từng công đoạn.
+Lean targets **whole-value-stream outcomes**, not individual stage speed.
 
-### 24.3. Cải tiến liên tục khác dự án cải tổ một lần
+### 24.3. Continuous Improvement Differs from One-Off Reorgs
 
-Một nhóm không cần chờ tái cấu trúc toàn bộ tổ chức mới có thể cải tiến. Có thể bắt đầu bằng một vấn đề có bằng chứng, một thử nghiệm nhỏ, một điểm xem lại và tiếp tục điều chỉnh. Nhưng nếu nguyên nhân nằm ở chính sách quyền hạn hoặc phụ thuộc liên nhóm, **cải tiến nhỏ cần được phối hợp với người có thẩm quyền**, không chỉ nhắc Developers “tự chủ”.
+A team need not wait for an organization-wide reorg to improve. Start with an evidence-backed problem, a small trial, a review point, and adapt. Still, when causes sit in permission policies or cross-team dependencies, **small improvements must partner with decision authorities**, rather than merely telling Developers to "be autonomous."
 
-## 25. Tổ chức một buổi phân tích nguyên nhân hiệu quả
+## 25. Facilitating an Effective Cause-Analysis Session
 
-Một buổi Retrospective hoặc workshop ngắn có thể theo cấu trúc **gợi ý 50 phút**. Đây không phải thời lượng bắt buộc của Scrum; thực tế cần điều chỉnh theo rủi ro, người tham gia và lượng bằng chứng.
+A short Retrospective or workshop can follow a **suggested 50-minute** structure. This is not a Scrum-mandated duration; adjust for risk, attendees, and evidence volume.
 
-| Phần | Thời gian minh họa | Mục đích |
-| --- | ---: | --- |
-| Mở đầu và nhắc mục đích không đổ lỗi | 5 phút | Thống nhất học để cải tiến |
-| Nhìn vấn đề, tác động và dữ liệu | 10 phút | Cùng hiểu điều gì đã xảy ra |
-| Lập timeline và giả thuyết | 10 phút | Tách quan sát khỏi suy đoán |
-| 5 Whys/fishbone/causal map | 10 phút | Xác định điều kiện đáng kiểm chứng |
-| Chọn biện pháp nhỏ và guardrail | 10 phút | Có quyết định thực tế |
-| Ghi người theo dõi và điểm xem lại | 5 phút | Không để action item bị quên |
+| Segment | Illustrative Duration | Purpose |
+|---|---:|---|
+| Open and remind of blameless goal | 5 min | Align on learning to improve |
+| Review problem, impact, and data | 10 min | Share understanding of what happened |
+| Build timeline and hypotheses | 10 min | Separate observations from guesses |
+| 5 Whys / fishbone / causal map | 10 min | Identify testable conditions |
+| Pick small action and guardrails | 10 min | Reach practical decisions |
+| Assign follower and review point | 5 min | Keep action items from being forgotten |
 
-### 25.1. Ai nên tham gia?
+### 25.1. Who Should Attend?
 
-Người hiểu vấn đề từ những góc nhìn cần thiết: Developers, kiểm thử, vận hành, Product Owner, người hiểu nghiệp vụ, người quản lý dữ liệu hoặc bên ngoài nhóm khi phù hợp. Không mời quá nhiều người chỉ để bảo đảm “có đủ cấp quản lý”; nhiều người có quyền lực có thể khiến thành viên ngại nêu vấn đề.
+People holding needed perspectives on the issue: Developers, testers, operations, Product Owner, domain experts, data stewards, or external partners when relevant. Do not pack the room just for "management representation"; too many authority figures can inhibit open reporting.
 
-### 25.2. Người điều phối nên làm gì?
+### 25.2. What Should the Facilitator Do?
 
-- Đề nghị người tham gia mô tả **sự kiện và bằng chứng** trước khi diễn giải.
-- Đảm bảo nhiều góc nhìn được lắng nghe, kể cả người trực tiếp xử lý sự cố.
-- Chuyển câu “ai làm sai?” thành “điều kiện nào gây rủi ro?”.
-- Dừng tranh luận khi thiếu dữ liệu và ghi hành động kiểm chứng.
-- Không ép cả nhóm đồng thuận giả nếu có các giả thuyết cạnh tranh.
-- Chọn ít hành động nhưng có tác động và người theo dõi.
-- Chuyển vấn đề vượt quyền tới đúng thẩm quyền.
+- Ask attendees to state **events and evidence** before interpreting.
+- Ensure multiple perspectives are heard, including those directly handling incidents.
+- Reframe "who messed up?" into "what conditions created risk?".
+- Pause speculation when data is missing and log a verification task.
+- Avoid forcing fake consensus when competing hypotheses exist.
+- Select few high-impact actions with clear followers.
+- Escalate issues beyond team reach to the proper authority.
 
-### 25.3. Thảo luận sâu không cần đợi họp chính thức
+### 25.3. Deep Discussions Do Not Need to Wait for Formal Meetings
 
-Nếu build đang đỏ hoặc người dùng đang gặp lỗi dữ liệu, nhóm cần phối hợp xử lý ngay theo mức ưu tiên. Retrospective giúp học hỏi định kỳ, nhưng **không phải cổng duy nhất để cải tiến**.
+If the build is red or users hit data corruption, coordinate immediately by priority. Retrospectives anchor periodic learning, yet are **not the sole gate to improvement**.
 
-## 26. Các lỗi thường gặp khi điều tra và cải tiến
+## 26. Common Mistakes in Investigation and Improvement
 
-**1. Dừng ở “người X làm sai”.** Cách kết luận này bỏ qua điều kiện hệ thống và làm người khác sợ báo lỗi.
+**1. Stopping at "person X made a mistake."** Ignores system conditions and discourages reporting bugs.
 
-**2. Coi mọi sự cố có đúng một nguyên nhân gốc.** Hệ thống có thể có nhiều điều kiện góp phần và nhiều lớp bảo vệ.
+**2. Assuming every incident has one single root cause.** Systems often involve multiple contributing conditions and defense gaps.
 
-**3. Mở 5 Whys nhưng không có dữ liệu.** Năm câu trả lời suy đoán vẫn không trở thành sự thật.
+**3. Running 5 Whys without data.** Five speculative answers do not equal truth.
 
-**4. Hỏi “vì sao?” cho tới lúc câu trả lời là “thiếu trách nhiệm”.** Cần chuyển sang cơ chế kiểm chứng và điều có thể cải tiến.
+**4. Asking "why?" until the answer is "lack of ownership."** Shift toward verifiable mechanisms and actionable conditions.
 
-**5. Fishbone liệt kê nhiều ý tưởng rồi gọi tất cả là nguyên nhân.** Đây mới là giả thuyết, chưa có bằng chứng.
+**5. Fishbone lists dozens of ideas and calls all of them causes.** They are hypotheses until backed by evidence.
 
-**6. Lấy biểu đồ Pareto làm bằng chứng nhân quả.** Tần suất phân loại chỉ cho biết loại nào được ghi nhiều.
+**6. Treating Pareto charts as causal proof.** Category frequency only reflects what was logged most often.
 
-**7. Ưu tiên vấn đề có tần suất cao mà bỏ rủi ro nghiêm trọng nhưng hiếm.** Mức tác động và ràng buộc an toàn rất quan trọng.
+**7. Prioritizing high-frequency minor issues over rare severe risks.** Impact and safety constraints matter deeply.
 
-**8. Tính thời gian blocked chồng lắp rồi cộng vào Cycle Time hai lần.** Cần xác định ranh giới đo.
+**8. Double-counting overlapping blocked time inside Cycle Time.** Define measurement boundaries.
 
-**9. Chỉ xem Cycle Time của item Done.** Work Item Age cho thấy item khó vẫn đang nằm trong WIP.
+**9. Looking only at Done items' Cycle Time.** Work Item Age exposes stalled items still in WIP.
 
-**10. Coi Work Item Age gần SLE là phần trăm hoàn thành.** Age không đo lượng việc còn lại.
+**10. Treating Work Item Age near SLE as percent complete.** Age never measures remaining work.
 
-**11. Dùng Little's Law để hứa ngày Done của một item.** Quan hệ trung bình không cho deadline cụ thể hoặc phân vị.
+**11. Using Little's Law to promise a specific item's Done date.** Average relationships yield neither exact deadlines nor percentiles.
 
-**12. So trước/sau khi định nghĩa Done đã thay đổi.** Kết quả không thể so sánh nguyên vẹn.
+**12. Comparing before/after when Done definitions changed.** Results are no longer directly comparable.
 
-**13. Chỉ nhìn trung bình và bỏ đuôi dài.** Một vài item cực chậm có thể chứa vấn đề quan trọng.
+**13. Watching only averages and ignoring the long tail.** A few very slow items may hold critical lessons.
 
-**14. Rerun CI đến khi xanh và gọi test flaky đã giải quyết.** Độ tin cậy tín hiệu vẫn bị tổn hại.
+**14. Rerunning CI until green and calling flaky tests solved.** Signal reliability remains damaged.
 
-**15. Sửa UI để tránh thao tác lặp nhưng không bảo vệ bất biến DB.** Lỗi có thể trở lại qua retry hoặc client khác.
+**15. Patching UI against double-clicks without protecting DB invariants.** Bugs return via retries or other clients.
 
-**16. Viết thêm unit test nhưng bỏ test tích hợp tại ranh giới gây lỗi.** Kiểm thử phải phản ánh cơ chế thật.
+**16. Adding unit tests while skipping integration tests at failure boundaries.** Tests must mirror actual mechanisms.
 
-**17. Phát hiện một lỗi dữ liệu rồi tự xóa production records.** Cần hiểu ý nghĩa dữ liệu, quyền quyết định và phương án khôi phục.
+**17. Finding bad data and deleting production rows ad hoc.** Understand data semantics, authority, and recovery first.
 
-**18. Hạ DoD để số item Done tăng.** Đó là thay đổi cách báo cáo, không phải cải tiến chất lượng.
+**18. Weakening DoD to boost Done counts.** That alters reporting, not quality.
 
-**19. Đặt quá nhiều action items sau Retrospective.** Không đủ năng lực theo dõi và học hỏi hiệu quả.
+**19. Creating too many Retrospective action items.** Lacks capacity to follow through and learn effectively.
 
-**20. Đóng action item khi tạo ticket hoặc merge PR.** Cần kiểm chứng vấn đề có giảm không.
+**20. Closing an action item upon ticket creation or PR merge.** Verify whether the underlying problem actually decreased.
 
-**21. Chọn biện pháp mà không có guardrail.** Cycle Time có thể giảm bằng cách bỏ kiểm thử, nhưng lỗi tăng.
+**21. Picking an intervention without guardrails.** Cycle Time can drop by skipping tests while defects climb.
 
-**22. Coi một mẫu nhỏ chứng minh quan hệ nhân quả.** Cần xem biến động, thay đổi loại công việc và bối cảnh.
+**22. Treating a small sample as causal proof.** Watch variance, work-type mix, and context.
 
-**23. Chờ Sprint Retrospective mới xử lý sự cố đang gây hại.** Ưu tiên ứng cứu và bảo vệ người dùng ngay.
+**23. Waiting for Sprint Retrospective to handle active harmful bugs.** Respond and protect users immediately.
 
-**24. Dùng biểu đồ lỗi để xếp hạng Developers.** Chỉ số hệ thống dễ méo và làm giảm sự minh bạch.
+**24. Using defect charts to rank Developers.** Metrics get gamed and transparency suffers.
 
-**25. Nhầm việc thiếu phê duyệt bắt buộc với “quan liêu nên bỏ qua”.** Ràng buộc pháp lý/bảo mật cần được xử lý đúng quyền; có thể cải tiến cách chuẩn bị và phối hợp.
+**25. Confusing mandatory approvals with "bureaucracy to skip."** Legal/security gates need proper authority; streamline preparation and coordination instead.
 
-**26. Chỉ cải tiến công đoạn dễ nhìn mà không xem toàn dòng.** Review nhanh hơn nhưng test dữ liệu vẫn nghẽn thì Increment chưa đến sớm hơn.
+**26. Optimizing only visible steps without checking end-to-end flow.** Faster reviews won't speed Increments if test environments remain jammed.
 
-**27. Không ghi giả định và quyết định.** Sprint sau lặp lại cùng tranh luận và thí nghiệm.
+**27. Failing to record assumptions and decisions.** Next Sprint repeats the same debates and trials.
 
-**28. Coi không có bug trong một tuần là không còn rủi ro.** Cần xét mức độ bao phủ kiểm chứng, thời gian quan sát và cơ chế phát hiện.
+**28. Treating one bug-free week as zero risk.** Consider test coverage, observation window, and detection capability.
 
-**29. Tuyên bố Scrum bắt buộc 5 Whys, Pareto hay một dashboard.** Scrum không quy định các kỹ thuật ấy; dùng khi phù hợp mục đích.
+**29. Claiming Scrum mandates 5 Whys, Pareto, or a specific dashboard.** Scrum prescribes none of those; use what fits the purpose.
 
-**30. Đồng nhất bận rộn cá nhân với cải tiến hiệu quả.** Nhiều việc bắt đầu có thể làm WIP và hàng chờ tăng; kết quả cần xem phần giá trị Done và outcome.
+**30. Equating individual busyness with effective improvement.** Starting too much raises WIP and queues; judge by Done value and outcomes.
 
-## 27. Bài tập tình huống A: Phân tích hàng chờ review và kiểm thử
+## 27. Case Exercise A: Analyzing Review and Testing Queues
 
-Một Scrum Team đang phát triển nền tảng học trực tuyến ghi nhận:
+A Scrum Team developing an online learning platform records:
 
-- Cycle Time của 12 user story tương đồng trước cải tiến:
+- Pre-improvement Cycle Times for 12 comparable user stories:
 
 ~~~text
-2, 3, 4, 4, 5, 6, 7, 8, 9, 11, 13, 18 (ngày làm việc)
+2, 3, 4, 4, 5, 6, 7, 8, 9, 11, 13, 18 (working days)
 ~~~
 
-- WIP hiện tại **9 item**, trong đó hai item chờ Review có Age **10 ngày** và **12 ngày**.
-- Một PBI từng mất 9 ngày, gồm **2 ngày phát triển + 4 ngày chờ review + 2 ngày sửa/test + 1 ngày chờ môi trường**, không chồng lắp.
-- Tháng trước có 30 lượt trở ngại: **12 CI flaky, 8 chờ review, 6 môi trường, 4 yêu cầu chưa rõ**.
-- Nhóm đề xuất “yêu cầu tất cả Developers tăng số giờ làm việc” để xử lý chậm trễ.
+- Current WIP is **9 items**, including two items in Review aged **10 days** and **12 days**.
+- One PBI took 9 days: **2 days coding + 4 days waiting review + 2 days fixing/testing + 1 day waiting environment**, non-overlapping.
+- Last month had 30 impediments: **12 flaky CI, 8 review wait, 6 environment, 4 unclear requirements**.
+- Someone proposes "requiring all Developers to work extra hours" to clear delays.
 
-### Câu hỏi
+### Questions
 
-1. Hãy viết phát biểu vấn đề **không đổ lỗi**, có phạm vi và bằng chứng.
-2. Cần phân biệt những **triệu chứng**, **điều kiện góp phần** và **giả thuyết nguyên nhân** nào?
-3. Tính Cycle Time **trung bình, trung vị, P85 và P95 nearest-rank** của 12 item.
-4. Với item 9 ngày, tỷ lệ **thời gian chờ hoặc blocked** là bao nhiêu? Vì sao không được gọi trực tiếp đó là tỷ lệ “năng lực nhân sự lãng phí”?
-5. Những trường hợp nào không được nhìn thấy nếu chỉ đo Cycle Time của item Done?
-6. Từ bảng Pareto, CI flaky và chờ review chiếm bao nhiêu phần trăm lượt? Có thể khẳng định đây là hai nguyên nhân có tác động lớn nhất không?
-7. Viết ít nhất **ba câu hỏi 5 Whys** và một cách kiểm chứng từng câu.
-8. Đề xuất **một thử nghiệm hai Sprint** có metric chính, guardrail và điểm xem lại.
-9. Vì sao phương án “tăng giờ làm việc” chưa giải quyết đủ vấn đề?
-10. Nếu kết quả sau cải tiến tốt hơn nhưng loại PBI đã thay đổi, nhóm nên nói kết luận như thế nào?
+1. Write a **blameless** problem statement with scope and evidence.
+2. What **symptoms**, **contributing conditions**, and **cause hypotheses** should be distinguished?
+3. Compute **mean, median, nearest-rank P85, and nearest-rank P95** Cycle Time for the 12 items.
+4. For the 9-day item, what share is **waiting or blocked time**? Why can't this directly be called "% wasted staff capacity"?
+5. Which cases become invisible if you measure only Done items' Cycle Time?
+6. From the Pareto counts, what percentage do flaky CI and review wait represent? Can you conclude these two have the largest overall impact?
+7. Write at least **three 5 Whys questions** and one way to verify each.
+8. Propose **a two-Sprint experiment** with primary metric, guardrails, and review point.
+9. Why does "working longer hours" fail to solve the issue adequately?
+10. If post-improvement metrics improve yet PBI types shifted, how should the team state its conclusion?
 
-### Gợi ý lời giải
+### Suggested Solutions
 
-**Câu 1:** 
+**Q1:**
 
-> “Trong giai đoạn quan sát, một số PBI của luồng đăng ký có Cycle Time dài, gồm các khoảng chờ review và môi trường. Hiện có hai item còn dở 10–12 ngày ở Review, trong khi nhiều trở ngại CI và review được ghi lặp lại. Nhóm cần xác minh chính sách WIP, review, dữ liệu test và phụ thuộc đang làm chậm khả năng đạt DoD.”
+> "During the observation window, several enrollment PBIs experienced long Cycle Times, including review and environment wait intervals. Currently two open items sit 10–12 days in Review, while CI and review impediments are logged repeatedly. The team needs to verify how WIP, review, test-data, and dependency policies are slowing progress toward DoD."
 
-**Câu 2:** Triệu chứng: item Done muộn, Age cao, test flaky. Điều kiện có thể góp phần: WIP 9, quyền review tập trung, môi trường không ổn định. Giả thuyết: chính sách kéo nhiều việc và thiếu reviewer dự phòng làm hàng chờ tăng. Các điều kiện cần **kiểm chứng**, không kết luận chỉ từ mô tả.
+**Q2:** Symptoms: late Done items, high Age, flaky tests. Possible contributing conditions: WIP 9, concentrated review rights, unstable environment. Hypotheses: high-pull policies and lack of backup reviewers expand queues. Conditions must be **verified**, not concluded solely from description.
 
-**Câu 3:** Tổng 90 ngày-item; trung bình **7,5 ngày**, trung vị **6,5 ngày**, P85 nearest-rank vị trí 11 là **13 ngày**, P95 vị trí 12 là **18 ngày**. Kết quả dựa trên mẫu nhỏ và phương pháp phân vị đã nêu.
+**Q3:** Sum 90 item-days; mean **7.5 days**, median **6.5 days**, nearest-rank P85 at position 11 is **13 days**, P95 at position 12 is **18 days**. Results rest on a small sample and the stated percentile method.
 
-**Câu 4:** Chờ review 4 ngày + chờ môi trường 1 ngày = **5/9 ≈ 55,6%** Cycle Time của item đó. Thời gian chờ của item **khác** thời gian con người nhàn rỗi; Developers có thể đang làm việc khác nhưng tạo thêm WIP. Không được quy đổi thẳng thành chi phí nhân sự.
+**Q4:** 4 days review wait + 1 day environment wait = **5/9 ≈ 55.6%** of that item's Cycle Time. Item wait time **differs** from human idle time; Developers may be working on other tasks while inflating WIP. Never convert it directly into staffing waste cost.
 
-**Câu 5:** Những item còn ở WIP, có thể đang già hoặc Blocked, không xuất hiện trong mẫu Cycle Time của item Done. Cần xem Work Item Age và trạng thái thật.
+**Q5:** Items still in WIP—possibly aging or Blocked—never appear in Done Cycle Time samples. Check Work Item Age and real statuses.
 
-**Câu 6:** \(12+8=20\) trong tổng 30, tức **66,7% lượt**. Không khẳng định tác động lớn nhất vì chưa biết số giờ chặn, mức nghiêm trọng, ảnh hưởng người dùng hoặc thiên lệch ghi nhận.
+**Q6:** \(12+8=20\) out of 30, or **66.7% of occurrences**. You cannot conclude largest impact without knowing blocked hours, severity, user impact, or logging bias.
 
-**Câu 7:** Ví dụ:
+**Q7:** Example:
 
-- Vì sao PR chờ? → Kiểm tra timestamp tạo và review.
-- Vì sao review không bắt đầu sớm? → Xem lượng PR, quyền reviewer và lịch gián đoạn.
-- Vì sao nhiều PR tới cùng lúc? → Kiểm tra WIP, cách chia PBI và mốc đẩy PR.
-- Vì sao CI phải rerun? → So test data, thời gian, thứ tự chạy và log môi trường.
+- Why do PRs wait? → Check creation and review timestamps.
+- Why don't reviews start earlier? → Inspect PR volume, reviewer permissions, interruption logs.
+- Why do many PRs arrive together? → Inspect WIP, PBI slicing, and PR push timing.
+- Why does CI require reruns? → Inspect test data, timing, run order, and environment logs.
 
-Không dừng ở “Developer thiếu cố gắng”.
+Do not stop at "Developers aren't trying hard enough."
 
-**Câu 8:** Thử giới hạn WIP, chia PR nhỏ và có reviewer dự phòng khi cần. Đo thời gian chờ review, Cycle Time và Age; theo dõi **lỗi hồi quy/DoD** làm guardrail; xem lại sau hai Sprint với định nghĩa đo nhất quán.
+**Q8:** Trial WIP limits, smaller PRs, and backup reviewers as needed. Measure review wait time, Cycle Time, and Age; watch **regressions/DoD** as guardrails; review after two Sprints using consistent measurement definitions.
 
-**Câu 9:** Nếu phần lớn thời gian nằm ở hàng chờ, kéo dài giờ làm có thể tăng mã mới chờ kiểm tra chứ không tăng năng lực review/test. Ngoài ra, nhịp quá tải kéo dài có thể tăng lỗi và giảm tính bền vững.
+**Q9:** If most delay sits in queues, longer hours may generate even more code awaiting checks without expanding review/test capacity. Sustained overload also raises errors and hurts sustainability.
 
-**Câu 10:** Nêu số liệu trước/sau là **quan sát có giới hạn**, loại PBI thay đổi khiến khó quy kết nhân quả. Cần phân nhóm tương đồng, xem WIP còn dở và chất lượng, rồi tiếp tục theo dõi hoặc thử cải tiến ở phạm vi rõ hơn.
+**Q10:** Present before/after numbers as **limited observations**, noting shifted PBI types make causal attribution difficult. Stratify comparable items, watch open WIP and quality, and keep monitoring or trial within clearer scope.
 
-## 28. Bài tập tình huống B: Lỗi đăng ký trùng đã “sửa” ba lần
+## 28. Case Exercise B: Duplicate Enrollment "Fixed" Three Times
 
-Một nhóm ba lần ghi nhận lỗi cùng tài khoản và khóa có hai đăng ký Active. Lần đầu sửa UI vô hiệu nút, lần hai thêm kiểm tra tồn tại trước khi lưu, lần ba lỗi lại xuất hiện khi client retry sau timeout.
+A team logs three occurrences of the same account and course having two Active enrollments. First they disabled the UI button, second they added an existence check before insert, and third the bug returned when a client retried after timeout.
 
-### Câu hỏi
+### Questions
 
-1. Vì sao sửa giao diện chưa đủ chứng minh nguyên nhân đã được loại bỏ?
-2. Kiểm tra tồn tại rồi mới ghi có rủi ro gì khi có hai request đồng thời?
-3. Nêu ba loại bằng chứng cần thu để xác minh race condition và retry.
-4. Viết một kịch bản kiểm thử hành vi có thể tái hiện lỗi.
-5. Chọn ít nhất một biện pháp ở tầng **dữ liệu**, **hợp đồng/API** và **kiểm thử/CI**.
-6. Nếu dữ liệu cũ đã có bản ghi trùng, việc tạo unique constraint ngay có rủi ro nào?
-7. Phân biệt containment, corrective và preventive action cho tình huống.
-8. Nếu test mới pass nhưng không có lỗi trong một tuần, có thể khẳng định lỗi không bao giờ tái diễn không?
-9. Làm sao tổ chức postmortem không đổ lỗi mà vẫn có trách nhiệm rõ?
-10. Metric/guardrail nào giúp theo dõi mức rủi ro sau khắc phục?
+1. Why was fixing the UI insufficient to prove the cause was eliminated?
+2. What risk does check-then-insert carry under two concurrent requests?
+3. Name three types of evidence needed to verify race conditions and retries.
+4. Write a behavior test scenario reproducing the bug.
+5. Choose at least one safeguard each at the **data**, **API/contract**, and **testing/CI** layers.
+6. If historical data already has duplicates, what risk comes from adding a unique constraint immediately?
+7. Distinguish containment, corrective, and preventive actions for this case.
+8. If new tests pass and zero bugs appear for one week, can you claim the bug can never recur?
+9. How do you run a blameless postmortem while keeping clear accountability?
+10. Which metrics/guardrails help monitor risk after the fix?
 
-### Gợi ý lời giải
+### Suggested Solutions
 
-**Câu 1:** Client khác, request retry hoặc lỗi mạng vẫn có thể gửi lặp. UI là một lớp trải nghiệm, không bảo vệ hoàn toàn tính nhất quán dữ liệu.
+**Q1:** Other clients, retries, or network faults can still resend requests. UI is a UX layer and cannot fully protect data consistency.
 
-**Câu 2:** Hai request có thể cùng đọc trạng thái “chưa tồn tại”, rồi cùng tạo bản ghi. Nếu không có cơ chế nguyên tử/ràng buộc phù hợp, kiểm tra đơn thuần không ngăn race condition.
+**Q2:** Two requests can both read "not found" and both insert rows. Without atomic/constraint mechanisms, plain checks fail against race conditions.
 
-**Câu 3:** Revision mã và cấu hình DB, timeline/request IDs an toàn, log thao tác ghi, thử nghiệm concurrent với dữ liệu giả, dấu hiệu retry/timeout từ client và kết quả dữ liệu sau giao dịch.
+**Q3:** Code revisions and DB configs, safe timeline/request IDs, write-operation logs, concurrent tests with mock data, client retry/timeout traces, and post-transaction DB state.
 
-**Câu 4:** Có thể dùng tình huống Gherkin ở mục 15: hai request gần đồng thời cùng khóa, cuối cùng không có hai bản ghi Active trùng và phản hồi đúng hợp đồng.
+**Q4:** Use the Gherkin scenario from Section 15: two near-concurrent requests for the same course end without duplicate Active rows, returning contract-compliant responses.
 
-**Câu 5:** Tầng dữ liệu: ràng buộc/giao dịch phù hợp bất biến. API: xác định idempotency/retry và trạng thái khi kết quả chưa chắc chắn. CI: chạy integration/concurrency test đủ đại diện cho đường ghi.
+**Q5:** Data layer: invariant-enforcing constraints/transactions. API: idempotency/retry rules and uncertain-outcome states. CI: representative integration/concurrency tests on the write path.
 
-**Câu 6:** Migration có thể thất bại hoặc phá dữ liệu lịch sử hợp lệ; cần xác minh nghiệp vụ, làm sạch có kiểm soát, backup/khôi phục theo chính sách và người có thẩm quyền.
+**Q6:** Migration may fail or break valid historical records; requires business verification, controlled cleanup, backups/recovery per policy and data authority.
 
-**Câu 7:** Containment là giảm tác động ngay; corrective là xử lý đường tạo dữ liệu trùng; preventive là test hồi quy, review và giám sát để loại lỗi tương tự hoặc phát hiện sớm.
+**Q7:** Containment cuts immediate harm; corrective fixes the duplicate-creation path; preventive adds regression tests, reviews, and monitoring to prevent or catch similar bugs early.
 
-**Câu 8:** Không. Test pass chứng minh các điều kiện đã kiểm tra đạt; một tuần không có báo cáo còn phụ thuộc lưu lượng và cơ chế quan sát. Theo dõi lâu hơn theo rủi ro.
+**Q8:** No. Passing tests prove covered conditions pass; one quiet week also depends on traffic and observability. Monitor longer per risk.
 
-**Câu 9:** Tập trung timeline và điều kiện kỹ thuật/tổ chức, hỏi thông tin người tham gia thấy khi quyết định, gán người theo dõi hành động và điểm kiểm chứng; xử lý hành vi cố ý/vi phạm nghiêm trọng bằng quy trình phù hợp riêng.
+**Q9:** Focus on timeline and technical/organizational conditions, ask what responders saw when deciding, assign action followers and verification points; handle intentional/severe violations via separate appropriate processes.
 
-**Câu 10:** Tỷ lệ/tần suất dữ liệu trùng được xác minh, lỗi đăng ký, lỗi retry/timeout, kết quả concurrency test, số incident và thời gian phát hiện/khôi phục. Không lấy “số bug được báo giảm” làm bằng chứng duy nhất.
+**Q10:** Verified duplicate-data rate/frequency, enrollment errors, retry/timeout failures, concurrency test results, incident count, and detection/recovery times. Never rely solely on "fewer reported bugs."
 
-## 29. Mẫu báo cáo phân tích nguyên nhân gọn trong một trang
+## 29. One-Page Root-Cause Analysis Report Template
 
-Mẫu dưới đây có thể dùng cho Retrospective hoặc postmortem. **Đây không phải artifact Scrum bắt buộc.**
+This template works for Retrospectives or postmortems. **It is not a mandatory Scrum artifact.**
 
 ~~~text
-Tên vấn đề:
+Issue name:
   ...
 
-Phạm vi và khoảng thời gian:
+Scope and timeframe:
   ...
 
-Ảnh hưởng tới người dùng, chất lượng, Sprint Goal hoặc dòng công việc:
+Impact on users, quality, Sprint Goal, or workflow:
   ...
 
-Điều đã xảy ra (timeline + nguồn bằng chứng):
+What happened (timeline + evidence sources):
   ...
 
-Điều quan sát được (facts):
+Observed facts:
   ...
 
-Giả thuyết nguyên nhân và điều kiện góp phần:
+Cause hypotheses and contributing conditions:
   - H1: ...
-    Bằng chứng ủng hộ: ...
-    Bằng chứng phản biện / còn thiếu: ...
+    Supporting evidence: ...
+    Counter-evidence / gaps: ...
   - H2: ...
-    Bằng chứng ủng hộ: ...
-    Bằng chứng phản biện / còn thiếu: ...
+    Supporting evidence: ...
+    Counter-evidence / gaps: ...
 
-Nguyên nhân/cơ chế đã xác minh và giới hạn kết luận:
+Verified causes/mechanisms and conclusion limits:
   ...
 
-Ứng cứu/giảm tác động đã thực hiện:
+Containment/mitigation taken:
   ...
 
-Hành động khắc phục hoặc phòng ngừa:
-  - Hành động: ...
-  - Người phối hợp / quyền quyết định: ...
-  - Mốc xem lại: ...
-  - Bằng chứng thành công: ...
-  - Guardrail chất lượng/an toàn: ...
+Corrective or preventive actions:
+  - Action: ...
+  - Collaborators / decision authority: ...
+  - Review point: ...
+  - Success evidence: ...
+  - Quality/safety guardrails: ...
 
-Điều chưa được giải quyết:
+Unresolved items:
   ...
 
-Tác động tới Product Backlog / Sprint Backlog / DoD:
+Impact on Product Backlog / Sprint Backlog / DoD:
   ...
 
-Quyết định tiếp theo và điều kiện xem lại:
+Next decision and review conditions:
   ...
 ~~~
 
-### 29.1. Ví dụ điền ngắn
+### 29.1. Short Filled Example
 
-> **Vấn đề:** PR của luồng đăng ký thường chờ review ba ngày.  
-> **Bằng chứng:** Timestamp PR trong ba Sprint; hàng chờ Review tăng khi có incident.  
-> **Giả thuyết:** PR đến dồn cuối Sprint và chỉ có một reviewer có quyền ở mô-đun.  
-> **Chưa chắc:** Kích thước PR và chất lượng acceptance criteria có thể là yếu tố khác.  
-> **Thử nghiệm:** Trong hai Sprint, giới hạn WIP và dùng reviewer dự phòng có hướng dẫn.  
-> **Bằng chứng cần quan sát:** Phân bố thời gian chờ Review, Cycle Time, Work Item Age, lỗi review bỏ sót.  
-> **Quyết định:** Giữ hoặc điều chỉnh chính sách theo kết quả và guardrail.
+> **Problem:** Enrollment PRs often wait three days for review.  
+> **Evidence:** PR timestamps across three Sprints; Review queue grows during incidents.  
+> **Hypothesis:** PRs arrive bunched at Sprint end and only one reviewer holds module approval rights.  
+> **Uncertain:** PR size and acceptance-criteria quality may also play a role.  
+> **Trial:** Over two Sprints, cap WIP and use a guided backup reviewer.  
+> **Evidence to watch:** Review wait distribution, Cycle Time, Work Item Age, missed review defects.  
+> **Decision:** Keep or adjust policy based on outcomes and guardrails.
 
-### 29.2. Báo cáo tốt phải phân biệt “đã làm” và “đã hiệu quả”
+### 29.2. Good Reports Distinguish "Done" from "Effective"
 
-Hai trường quan trọng khác nhau:
+Two distinct fields matter:
 
-- **Hành động đã thực hiện:** “Đã thêm contract test vào pipeline.”
-- **Hiệu quả được quan sát:** “Trong các đợt kiểm tra có thể so sánh, test phát hiện sai hợp đồng trước merge; thời gian điều tra giảm theo dữ liệu và không làm xấu chất lượng.”
+- **Action taken:** "Added contract tests to the pipeline."
+- **Observed effectiveness:** "Across comparable runs, tests caught contract mismatches pre-merge; investigation time dropped per data without hurting quality."
 
-Nếu chưa có dữ liệu sau can thiệp, hãy báo **“đã triển khai, đang theo dõi”**, không tuyên bố vấn đề đã được loại bỏ vĩnh viễn.
+Without post-change data, report **"deployed, monitoring"** rather than claiming the problem is permanently gone.
 
-## 30. Checklist phân tích nguyên nhân và cải tiến liên tục
+## 30. Root-Cause Analysis and Continuous Improvement Checklist
 
-### Trước khi điều tra
+### Before Investigating
 
-1. **Vấn đề:** Đã mô tả điều quan sát và tác động, không vội kết luận nguyên nhân?
-2. **Mức nghiêm trọng:** Có nguy cơ người dùng/dữ liệu cần ứng cứu ngay?
-3. **Phạm vi:** Luồng, loại PBI, dịch vụ và khoảng thời gian đã rõ?
-4. **Bằng chứng:** Có logs, timeline, test, dữ liệu workflow và người biết bối cảnh?
-5. **Quyền dữ liệu:** Việc thu thập/phân tích có đúng phạm vi được phép?
-6. **Lặp lại:** Có chứng cứ vấn đề tái diễn hoặc là một near miss nghiêm trọng?
+1. **Problem:** described observations and impact without jumping to causes?
+2. **Severity:** any user/data danger requiring immediate response?
+3. **Scope:** flow, PBI type, service, and timeframe clear?
+4. **Evidence:** logs, timeline, tests, workflow data, and context holders available?
+5. **Data rights:** collection/analysis within authorized scope?
+6. **Recurrence:** evidence of recurring issue or severe near miss?
 
-### Khi phân tích
+### During Analysis
 
-7. **Phân loại:** Triệu chứng, tác động, điều kiện góp phần và giả thuyết được tách rõ?
-8. **Tư duy hệ thống:** Có xem chính sách, dữ liệu, công cụ, kiến trúc và phụ thuộc?
-9. **Không đổ lỗi:** Câu hỏi tập trung vào điều kiện và cơ chế, không quy kết tính cách?
-10. **Timeline:** Có kiểm tra thứ tự sự kiện và nguồn dữ liệu mâu thuẫn?
-11. **Flow boundary:** Start, Done, ngày làm việc/ngày lịch và blocked time có thống nhất?
-12. **WIP:** Có xem những item đang dở, không chỉ thống kê item Done?
-13. **Metric:** SLE, Cycle Time, Throughput được diễn giải đúng nghĩa?
-14. **Nhiều giả thuyết:** Có tránh ép một chuỗi nguyên nhân duy nhất?
-15. **Kiểm chứng:** Mỗi giả thuyết quan trọng có dấu hiệu xác nhận hoặc bác bỏ?
-16. **Mức tác động:** Có xét severity và thời gian chặn, không chỉ số lần?
-17. **Ranh giới nhân quả:** Có phân biệt tương quan, diễn giải và kết luận có kiểm chứng?
+7. **Classification:** symptoms, impacts, contributing conditions, and hypotheses separated?
+8. **Systems thinking:** policies, data, tools, architecture, and dependencies examined?
+9. **Blameless:** questions target conditions and mechanisms rather than character?
+10. **Timeline:** event order and conflicting data sources checked?
+11. **Flow boundary:** Start, Done, working/calendar days, and blocked time consistent?
+12. **WIP:** in-progress items inspected, not just Done stats?
+13. **Metrics:** SLE, Cycle Time, Throughput interpreted accurately?
+14. **Multiple hypotheses:** avoided forcing one single causal chain?
+15. **Verification:** each key hypothesis has confirming or refuting signs?
+16. **Impact:** considered severity and blocked duration, not just counts?
+17. **Causal limits:** distinguished correlation, interpretation, and verified conclusions?
 
-### Khi chọn hành động
+### When Choosing Actions
 
-18. **Nguyên nhân có thể tác động:** Biện pháp nhắm đúng cơ chế hay chỉ nhắc “cẩn thận hơn”?
-19. **Ứng cứu và phòng ngừa:** Có phân biệt giảm tác động với sửa điều kiện lặp lại?
-20. **Ưu tiên:** Đã xét rủi ro an toàn, giá trị người dùng và chi phí cơ hội?
-21. **Thử nghiệm nhỏ:** Có phạm vi, thời gian và điều kiện dừng?
-22. **Guardrail:** Có bảo vệ DoD, chất lượng, quyền dữ liệu và nhịp bền vững?
-23. **Quyền quyết định:** Người liên quan và người có thẩm quyền đã rõ?
-24. **Product Backlog:** Công việc cải tiến có được diễn đạt bằng tác động và ưu tiên phù hợp?
+18. **Actionable causes:** interventions target real mechanisms rather than saying "be careful"?
+19. **Response vs. prevention:** separated immediate mitigation from fixing recurring conditions?
+20. **Priority:** weighed safety risk, user value, and opportunity cost?
+21. **Small trial:** has scope, timeframe, and stop criteria?
+22. **Guardrails:** protects DoD, quality, data rights, and sustainable pace?
+23. **Decision rights:** collaborators and authorities clear?
+24. **Product Backlog:** improvement work framed by impact and prioritized properly?
 
-### Khi đánh giá kết quả
+### When Evaluating Results
 
-25. **Theo dõi:** Có người chủ động nhìn số liệu sau thay đổi?
-26. **So sánh:** Loại công việc và định nghĩa đo trước/sau có tương đồng?
-27. **Mẫu và biến động:** Có tránh kết luận lớn từ vài item hoặc một tuần?
-28. **Công việc còn dở:** Work Item Age và Blocked Time có được xem cùng Cycle Time?
-29. **Chất lượng:** Tốc độ có cải thiện mà không tạo lỗi nghiêm trọng hơn?
-30. **Đã học gì:** Có ghi điều kiện khiến phải giữ, chỉnh hoặc bỏ biện pháp?
-31. **Chia sẻ:** Bài học cần thiết có tới người tham gia hoặc nhóm phụ thuộc?
-32. **Tính liên tục:** Có lịch xem lại để tránh vấn đề âm thầm tái xuất?
+25. **Follow-up:** someone actively inspects post-change data?
+26. **Comparability:** work types and measurement rules match before/after?
+27. **Sample and variance:** avoided big claims from a few items or one week?
+28. **Open work:** Work Item Age and Blocked Time checked alongside Cycle Time?
+29. **Quality:** speed improved without creating worse bugs?
+30. **Learning:** recorded conditions for keeping, adjusting, or dropping?
+31. **Sharing:** needed lessons reached participants or dependent teams?
+32. **Continuity:** scheduled reviews so issues do not quietly return?
 
-## 31. Tổng kết: phân tích nguyên nhân để thay đổi hệ thống, không chỉ sửa triệu chứng
+## 31. Summary: Analyzing Causes to Change the System, Not Just Patch Symptoms
 
-Chậm trễ, lỗi và trở ngại lặp lại là **tín hiệu để học về hệ thống làm việc**. Một nhóm Agile không cần một báo cáo dài cho mọi sự cố, nhưng cần khả năng biến các vấn đề quan trọng thành **bằng chứng, giả thuyết, can thiệp và phản hồi mới**.
+Delays, defects, and recurring impediments are **signals to learn about the working system**. An Agile team does not need a long report for every hiccup, yet must be able to turn key issues into **evidence, hypotheses, interventions, and fresh feedback**.
 
-| Phản ứng theo triệu chứng | Cải tiến theo nguyên nhân có bằng chứng |
-| --- | --- |
-| “Mọi người phải làm nhanh hơn.” | Xem hàng chờ, WIP, phụ thuộc, quyền review và luồng tới Done |
-| “QA cần kiểm thử kỹ hơn.” | Kiểm tra cách làm rõ yêu cầu, test data, CI, tích hợp và DoD |
-| “Lỗi do người dùng bấm nhiều lần.” | Kiểm tra retry, idempotency, giao dịch và ràng buộc dữ liệu |
-| “Đã sửa UI nên xong.” | Xác minh cơ chế gây lỗi ở API/DB và kiểm thử ngăn lặp |
-| “Chạy lại test tới khi xanh.” | Điều tra flaky test, môi trường và độ tin cậy của phản hồi |
-| “P85 của item Done đã giảm, vậy ổn.” | Xem cả Work Item Age của item còn dở và guardrail chất lượng |
-| “Retrospective ghi nhiều action là hiệu quả.” | Chọn biện pháp có người làm, metric và điểm xem lại |
-| “Không có incident mới nên rủi ro hết.” | Theo dõi mức bao phủ kiểm chứng, tải thực tế và tín hiệu vận hành |
-| “Chỉ có một nguyên nhân gốc.” | Cân nhắc nhiều điều kiện góp phần và các lớp bảo vệ |
-| “Đo để xếp hạng cá nhân.” | Đo để cải thiện dòng giá trị và quyết định cấp hệ thống |
+| Symptom-Based Reaction | Evidence-Based Causal Improvement |
+|---|---|
+| "Everyone must work faster." | Inspect queues, WIP, dependencies, review rights, and flow to Done |
+| "QA needs to test harder." | Inspect requirement clarity, test data, CI, integration, and DoD |
+| "Bug happened because users clicked repeatedly." | Inspect retries, idempotency, transactions, and data constraints |
+| "Fixed the UI, so it's done." | Verify failure mechanism at API/DB and add recurrence tests |
+| "Rerun tests until green." | Investigate flaky tests, environments, and feedback reliability |
+| "Done P85 dropped, so we're good." | Inspect Work Item Age of open items and quality guardrails too |
+| "Retro wrote many actions, so it worked." | Pick interventions with owners, metrics, and review points |
+| "No new incidents means zero risk." | Monitor verification coverage, real load, and operational signals |
+| "There is only one root cause." | Consider multiple contributing conditions and defense layers |
+| "Measure to rank individuals." | Measure to improve value flow and system-level decisions |
 
-**Ghi nhớ:** Quy trình hữu ích là **Quan sát vấn đề → Bảo vệ người dùng → Thu thập bằng chứng → Phân tích nhiều nguyên nhân có thể có → Kiểm chứng giả thuyết → Thử cải tiến → Theo dõi tác động và guardrails → Học tiếp**. Scrum cung cấp nhịp kiểm tra, thích ứng và trách nhiệm; Kanban giúp thấy WIP, tuổi công việc và hàng chờ; XP tạo vòng phản hồi kỹ thuật qua kiểm thử, CI và refactoring; Lean giúp loại lãng phí và tập trung vào giá trị toàn dòng. Khi nhóm phân tích nguyên nhân có căn cứ và không đổ lỗi, việc cải tiến liên tục sẽ chuyển từ khẩu hiệu trong Retrospective thành **khả năng giao phần mềm tăng dần an toàn, đáng tin và thích ứng tốt hơn qua mỗi vòng phản hồi**.
-
+**Remember:** A useful cycle is **Observe problem → Protect users → Gather evidence → Analyze multiple plausible causes → Verify hypotheses → Trial improvement → Monitor impacts and guardrails → Keep learning**. Scrum supplies inspect-and-adapt rhythm and accountabilities; Kanban exposes WIP, work item age, and queues; XP drives technical feedback via tests, CI, and refactoring; Lean cuts waste and focuses on end-to-end value. When teams analyze causes rigorously and without blame, continuous improvement moves from Retrospective slogans to **delivering safe, reliable incremental software that adapts better every loop**.

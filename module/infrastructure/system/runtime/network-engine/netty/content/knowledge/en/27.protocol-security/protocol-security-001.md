@@ -1,43 +1,43 @@
-# Mô hình đe dọa tại biên nhận dữ liệu mạng trong Netty
+# Threat Modeling at the Network Data Ingestion Boundary in Netty
 
-## 1. Vì sao biên mạng phải được xem là vùng dữ liệu không đáng tin?
+## 1. Why Must the Network Boundary Be Treated as Untrusted Data?
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, người học xây dựng client/server bất đồng bộ bằng Netty, hiểu `EventLoop`, `Channel`, pipeline handler, codec TCP/UDP, quản lý `ByteBuf`, reference counting, backpressure, TLS và kiểm thử bằng `EmbeddedChannel`. Một máy chủ có thể hoạt động đúng với client hợp lệ nhưng vẫn bị tấn công ngay tại thời điểm nhận bytes từ socket: trước khi bất cứ logic nghiệp vụ nào có cơ hội kiểm tra dữ liệu.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, learners build asynchronous clients/servers using Netty, understanding `EventLoop`, `Channel`, pipeline handlers, TCP/UDP codecs, `ByteBuf` management, reference counting, backpressure, TLS, and testing with `EmbeddedChannel`. A server can work properly with legitimate clients yet still be attacked right when receiving bytes from the socket: before any business logic has a chance to inspect the data.
 
-Ví dụ, một client TCP bình thường gửi frame dài 200 bytes theo giao thức độ dài cố định; kẻ tấn công có thể gửi một header khai báo frame dài 2 GiB, gửi từng byte thật chậm, gửi hàng triệu frame rỗng, cố tình tạo dữ liệu JSON lồng nhau quá sâu, hoặc gửi HTTP plaintext vào cổng TLS. Nếu chương trình đọc dữ liệu và cấp phát/parse theo giả định “client chắc chắn đúng giao thức”, kẻ tấn công có thể gây hết bộ nhớ, nghẽn `EventLoop` hoặc đi vào nhánh xử lý không được bảo vệ.
+For example, a normal TCP client sends a 200-byte frame under a fixed-length protocol; an attacker can send a header declaring a 2 GiB frame, send one byte very slowly, send millions of empty frames, craft deeply nested JSON data, or send plaintext HTTP to a TLS port. If the program reads data and allocates/parses under the assumption that "the client certainly follows the protocol", an attacker can exhaust memory, stall the `EventLoop`, or reach an unprotected code path.
 
-**Mô hình đe dọa (threat model)** là cách mô tả có hệ thống: ta muốn bảo vệ tài sản nào, ai có thể tác động vào hệ thống, dữ liệu đi qua những ranh giới tin cậy nào, điều gì có thể sai, rủi ro ở đâu và cần kiểm soát/kiểm thử ra sao.
+A **threat model** is a systematic way to describe: which assets we want to protect, who can interact with the system, which trust boundaries data crosses, what can go wrong, where risks lie, and how to control/test them.
 
-Trong bài này, **biên nhận dữ liệu mạng** là toàn bộ đoạn từ lúc endpoint công khai nhận TCP/UDP bytes hoặc HTTP/WebSocket requests đến lúc ứng dụng công nhận một message có cấu trúc, đã xác thực/ủy quyền phù hợp và được phép đi vào xử lý nghiệp vụ.
+In this lesson, the **network data ingestion boundary** spans everything from when a public endpoint receives TCP/UDP bytes or HTTP/WebSocket requests until the application recognizes a structured message that has been properly authenticated/authorized and is permitted to enter business processing.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Vẽ data-flow và đánh dấu ranh giới tin cậy của một Netty server.
-- Liệt kê tài sản, tác nhân, khả năng của attacker và các tình huống misuse cụ thể.
-- Dùng STRIDE kết hợp phân tích cạn tài nguyên để ưu tiên mối đe dọa.
-- Đặt kiểm soát **trước** khi decode/parse hoặc cấp phát lượng bộ nhớ lớn.
-- Thiết kế pipeline có giới hạn frame, timeout, quota, TLS, xác thực, kiểm soát tải và cleanup `ByteBuf`.
-- Kiểm thử input phân mảnh, frame lỗi, tốc độ bất thường, lỗi TLS và rò bộ nhớ bằng `EmbeddedChannel` kết hợp integration test.
+- Draw data flows and mark trust boundaries for a Netty server.
+- List assets, actors, attacker capabilities, and concrete misuse scenarios.
+- Use STRIDE combined with resource-exhaustion analysis to prioritize threats.
+- Place controls **before** decoding/parsing or allocating large amounts of memory.
+- Design pipelines with frame limits, timeouts, quotas, TLS, authentication, load control, and `ByteBuf` cleanup.
+- Test fragmented inputs, malformed frames, abnormal rates, TLS failures, and memory leaks using `EmbeddedChannel` combined with integration tests.
 
-## 2. Xác định phạm vi và giả định của mô hình
+## 2. Defining Scope and Model Assumptions
 
-Một threat model hữu ích luôn ghi rõ **phạm vi bảo vệ** thay vì chỉ đưa ra danh sách tấn công chung chung.
+A useful threat model always states the **protection scope** clearly rather than offering a generic list of attacks.
 
-### 2.1. Hệ thống ví dụ
+### 2.1. Example System
 
-Xét một server Netty phục vụ hai loại client:
+Consider a Netty server serving two types of clients:
 
-1. **TCP có TLS**: client gửi message nhị phân dạng length-prefixed, server giải mã, xác thực phiên và xử lý lệnh tra cứu/ghi trạng thái.
-2. **HTTPS/WSS**: trình duyệt kết nối qua TLS, thực hiện WebSocket Upgrade, gửi JSON event và nhận phản hồi theo thời gian thực.
+1. **TCP with TLS**: clients send length-prefixed binary messages; the server decrypts, authenticates sessions, and handles read/write state commands.
+2. **HTTPS/WSS**: browsers connect over TLS, perform a WebSocket Upgrade, send JSON events, and receive real-time responses.
 
-Một vài client có thể gửi dữ liệu từ mạng công khai; phía trước Netty có thể có load balancer hoặc reverse proxy. Server gọi authentication service, database và broker; kết quả được trả qua các channel tương ứng.
+Some clients may send data from the public network; a load balancer or reverse proxy may sit in front of Netty. The server calls an authentication service, database, and broker; results are returned over the corresponding channels.
 
 ```mermaid
 flowchart LR
-    A["Client / kẻ tấn công<br/>mạng không tin cậy"] --> B["LB / reverse proxy<br/>(nếu có)"]
-    B --> C["Socket TCP/UDP<br/>Netty Channel"]
+    A["Client / Attacker<br/>Untrusted network"] --> B["LB / reverse proxy<br/>(if present)"]
+    B --> C["TCP/UDP Socket<br/>Netty Channel"]
     C --> D["TLS / transport guard"]
-    D --> E["Framing, codec,<br/>giới hạn message"]
+    D --> E["Framing, codec,<br/>message limits"]
     E --> F["Validation + authn"]
     F --> G["Authorization +<br/>business handler"]
     G --> H["DB / broker / API"]
@@ -45,115 +45,115 @@ flowchart LR
     I --> A
 ```
 
-Sơ đồ biểu diễn luồng logic. Khi proxy terminate TLS, **ranh giới TLS nằm tại proxy**, không phải tại backend; giữa proxy và backend phải có chính sách mạng/TLS/xác thực riêng. Nếu proxy chuyển nguyên TLS end-to-end, backend Netty vẫn phải đặt `SslHandler` trước codec ứng dụng.
+The diagram shows the logical flow. When a proxy terminates TLS, the **TLS boundary sits at the proxy**, not at the backend; between proxy and backend there must be dedicated network/TLS/authentication policies. If the proxy passes TLS end-to-end unchanged, the Netty backend must still place `SslHandler` before application codecs.
 
-### 2.2. Tài sản cần bảo vệ
+### 2.2. Assets to Protect
 
-| Tài sản | Hệ quả nếu bị xâm phạm |
+| Asset | Consequence If Compromised |
 | --- | --- |
-| Tính sẵn sàng của `EventLoop`, worker pool và socket | Client hợp lệ mất kết nối, latency tăng hoặc outage |
-| Heap, direct memory, bộ đệm TLS, `ByteBuf` | Out-of-memory, rò bộ nhớ, GC pressure |
-| CPU cho TLS, framing, JSON parsing, giải nén | Starvation, nghẽn CPU, timeout hàng loạt |
-| Khóa riêng TLS, token, session và thông tin người dùng | Mất bí mật, giả mạo danh tính |
-| Tính toàn vẹn của command và trạng thái nghiệp vụ | Ghi sai dữ liệu, thực thi thao tác trái phép |
-| Giới hạn tải của database/broker/API phụ thuộc | Sự cố dây chuyền khi request chưa hợp lệ vẫn gọi downstream |
-| Nhật ký và telemetry | Mất khả năng điều tra, log injection, rò dữ liệu nhạy cảm |
+| Availability of `EventLoop`, worker pools, and sockets | Legitimate clients disconnect, latency spikes, or outage |
+| Heap, direct memory, TLS buffers, `ByteBuf` | Out-of-memory, memory leaks, GC pressure |
+| CPU for TLS, framing, JSON parsing, decompression | Starvation, CPU saturation, cascading timeouts |
+| TLS private keys, tokens, sessions, and user data | Confidentiality loss, identity spoofing |
+| Integrity of commands and business state | Corrupted data writes, unauthorized operations executed |
+| Load limits of dependent databases/brokers/APIs | Cascading failure when invalid requests still hit downstream |
+| Logs and telemetry | Loss of forensic capability, log injection, sensitive data leaks |
 
-### 2.3. Tác nhân và khả năng giả định
+### 2.3. Actors and Assumed Capabilities
 
-Một attacker từ Internet có thể:
+An attacker from the Internet can:
 
-- Mở/đóng nhiều kết nối, kiểm soát thời điểm gửi, phân mảnh bytes, gửi zero bytes trong khoảng dài hoặc gửi burst lớn.
-- Tạo header, length field, body, frame, JSON/CBOR/Protobuf field, WebSocket control data tùy ý.
-- Cố gửi bản tin không đúng protocol, bản tin lặp, không đúng thứ tự, hết hạn hoặc vượt giới hạn.
-- Cố đo thời gian phản hồi và gửi yêu cầu thất bại liên tục.
-- Giả mạo một số trường ở tầng ứng dụng như `Origin`, `X-Forwarded-For` hoặc session ID nếu chúng không được bảo vệ.
+- Open/close many connections, control send timing, fragment bytes, send zero bytes for long periods, or send large bursts.
+- Craft arbitrary headers, length fields, bodies, frames, JSON/CBOR/Protobuf fields, and WebSocket control data.
+- Attempt to send out-of-protocol messages, replayed messages, out-of-order messages, expired messages, or over-limit messages.
+- Measure response timings and continuously send failing requests.
+- Spoof certain application-layer fields such as `Origin`, `X-Forwarded-For`, or session IDs if unprotected.
 
-Không tự giả định attacker có private key server, quyền admin hoặc truy cập database. Nếu kịch bản có client đã đăng nhập nhưng bị xâm nhập, hãy thêm tác nhân **authenticated but malicious client**: TLS và đăng nhập không làm payload của client trở thành an toàn.
+Do not assume the attacker possesses the server private key, admin privileges, or database access. If a scenario involves a logged-in client that has been compromised, add the **authenticated but malicious client** actor: TLS and login do not make a client's payload safe.
 
-### 2.4. Các ranh giới tin cậy
+### 2.4. Trust Boundaries
 
 ```text
 UNTRUSTED NETWORK BYTES
-  → TLS authenticated transport?  (chưa chắc client đã được xác thực)
-  → valid protocol frame?         (chỉ cấu trúc hợp lệ)
-  → valid application message?    (chỉ cú pháp/ngữ nghĩa cơ bản)
-  → authenticated identity?       (ai đang gửi?)
-  → authorized operation?         (được làm gì?)
-  → accepted for business work?   (có quota/capacity?)
+  → TLS authenticated transport?  (does not imply client is authenticated)
+  → valid protocol frame?         (structural validity only)
+  → valid application message?    (basic syntax/semantics only)
+  → authenticated identity?       (who is sending?)
+  → authorized operation?         (what are they allowed to do?)
+  → accepted for business work?   (quota/capacity available?)
   → business side effects
 ```
 
-**Không được gộp các mốc này lại.** Chứng chỉ server hợp lệ cho client biết đang nói chuyện với server nào, nhưng **không tự xác thực người dùng client**. Một frame JSON hợp lệ không có nghĩa command được phép thực thi. Một session đã xác thực cũng không cho phép gửi vô hạn dữ liệu.
+**Do not collapse these milestones together.** A valid server certificate tells the client which server it is talking to, yet **does not automatically authenticate the client user**. A valid JSON frame does not mean the command is permitted to run. Even an authenticated session does not allow sending unlimited data.
 
-## 3. Phân tích theo STRIDE và mối đe dọa cạn tài nguyên
+## 3. Analysis Using STRIDE and Resource-Exhaustion Threats
 
-STRIDE là một cách gợi ý hỏi “điều gì có thể sai” tại mỗi thành phần/luồng dữ liệu:
+STRIDE is a structured prompt for asking "what can go wrong" at each component/data flow:
 
-| Nhóm | Tình huống ở biên Netty | Kiểm soát và bằng chứng cần có |
+| Category | Scenario at Netty Boundary | Required Controls and Evidence |
 | --- | --- | --- |
-| **Spoofing** — giả mạo | Giả session/token, tin IP trong header không đáng tin, giả địa chỉ nguồn UDP | TLS endpoint validation, mTLS khi cần, authn, chỉ tin header proxy từ nguồn được phép |
-| **Tampering** — sửa đổi | Payload bị sửa trên đường mạng, frame sai định dạng, dữ liệu bị diễn giải khác qua proxy | TLS, parser có quy tắc duy nhất, validation đầy đủ, kiểm thử end-to-end |
-| **Repudiation** — phủ nhận | Không xác định ai gửi lệnh, log bị chèn dòng hoặc thiếu request ID | Audit event tối thiểu, trace ID đáng tin, log có escaping/redaction |
-| **Information disclosure** — lộ thông tin | Trả stack trace, gửi thông báo chi tiết về certificate/token, vô tình echo secret | Phản hồi lỗi ổn định, giảm thông tin public, bảo vệ telemetry/log |
-| **Denial of service** — từ chối dịch vụ | Frame quá lớn, slowloris, JSON quá sâu, quá nhiều kết nối, CPU-heavy decoding, retry storm | Giới hạn byte/time/concurrency/rate, bounded queue, overload policy |
-| **Elevation of privilege** — nâng quyền | Dùng route/message type không kiểm tra quyền, coi kết nối TLS là client admin | Authentication + authorization ở từng command, phân tách session state |
+| **Spoofing** | Spoofing session/token, trusting IP in untrusted headers, spoofing UDP source address | TLS endpoint validation, mTLS when needed, authn, trust proxy headers only from permitted sources |
+| **Tampering** | Payload modified in transit, malformed frames, data interpreted differently across proxies | TLS, single-rule parsers, thorough validation, end-to-end tests |
+| **Repudiation** | Cannot determine who sent a command, log line injection, or missing request ID | Minimal audit events, trustworthy trace IDs, log escaping/redaction |
+| **Information disclosure** | Returning stack traces, sending detailed certificate/token errors, accidentally echoing secrets | Stable error responses, minimal public details, telemetry/log protection |
+| **Denial of service** | Oversized frames, slowloris, overly deep JSON, connection floods, CPU-heavy decoding, retry storms | Byte/time/concurrency/rate limits, bounded queues, overload policies |
+| **Elevation of privilege** | Using routes/message types without permission checks, treating TLS connections as admin clients | Per-command authentication + authorization, isolated session state |
 
-Trong dịch vụ mạng, **DoS còn cần tách theo tài nguyên**: bộ nhớ, CPU, file descriptor, thread, TLS handshake, inbound parser, outbound buffer, connection pool và các phụ thuộc. Cùng một payload có thể tạo chi phí nhỏ ở phía attacker nhưng chi phí rất lớn ở server.
+In network services, **DoS also needs to be broken down by resource**: memory, CPU, file descriptors, threads, TLS handshakes, inbound parsers, outbound buffers, connection pools, and dependencies. The same payload can cost very little on the attacker's side while costing far more on the server.
 
-### 3.1. Mẫu ghi nhận một mối đe dọa
+### 3.1. Template for Recording a Threat
 
-Ví dụ:
+Example:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
 | ID | `NET-IN-01` |
-| Entry point | TCP port nhận frame length-prefix |
-| Tài sản | Direct memory và tính sẵn sàng của EventLoop |
-| Attacker kiểm soát | 4 byte length header, tốc độ gửi body, số Channel |
-| Hành vi | Khai báo length rất lớn rồi không gửi body |
-| Hậu quả | Giữ trạng thái parse/kết nối, có thể gây cấp phát hoặc tốn CPU/bộ nhớ tùy implementation |
-| Kiểm soát | `LengthFieldBasedFrameDecoder` có maxFrameLength, deadline lắp frame, quota connection |
-| Kiểm thử | Header vượt max; fragment dở dang; 1.000 connection đồng thời |
-| Rủi ro còn lại | Burst của nhiều connection dưới từng quota, lệch thời gian do EventLoop lag |
+| Entry point | TCP port receiving length-prefixed frames |
+| Asset | Direct memory and EventLoop availability |
+| Attacker controls | 4-byte length header, body send rate, Channel count |
+| Behavior | Declares a huge length and then stops sending body |
+| Impact | Retains parse/connection state; can trigger allocations or CPU/memory cost depending on implementation |
+| Controls | `LengthFieldBasedFrameDecoder` with maxFrameLength, frame assembly deadline, connection quota |
+| Testing | Header above max; incomplete fragments; 1,000 concurrent connections |
+| Residual risk | Bursts across multiple connections below per-quota caps, timing drift due to EventLoop lag |
 
-Đây là tài liệu có thể review. Threat model không kết thúc khi đã vẽ sơ đồ; nó nên tạo thành **yêu cầu có thể kiểm tra được** và được cập nhật mỗi khi thêm protocol, encoder, proxy hoặc đường xử lý nghiệp vụ.
+This is a reviewable document. Threat modeling does not end when the diagram is drawn; it should produce **testable requirements** and be updated whenever a protocol, encoder, proxy, or business path is added.
 
-## 4. Nhận diện các điểm vào trong Netty
+## 4. Identifying Entry Points in Netty
 
-Không chỉ `channelRead()` mới là đầu vào:
+`channelRead()` is not the only input path:
 
-- `Bootstrap` / `ServerBootstrap` tiếp nhận Channel và cấu hình socket.
-- TLS handler đọc TLS record, thực hiện handshake, certificate validation và alert.
-- `ByteToMessageDecoder`/`MessageToMessageDecoder` dựng frame từ bytes.
-- HTTP decoder, WebSocket protocol handler và aggregator xử lý cú pháp riêng.
-- `IdleStateEvent`, close/reset, user event và scheduled task ảnh hưởng vòng đời.
-- Metadata từ proxy, thông tin peer, credential và header ứng dụng có thể thay đổi quyết định auth/routing.
-- UDP datagram cung cấp địa chỉ nguồn từ packet nhưng không bảo đảm nguồn thực sự đáng tin khi chưa có cơ chế xác thực thích hợp.
-- Kết quả async từ worker/downstream quay về `EventLoop` có thể mang dữ liệu do một nguồn ngoài kiểm soát.
+- `Bootstrap` / `ServerBootstrap` accepts Channels and configures socket options.
+- TLS handler reads TLS records, performs handshakes, certificate validation, and alerts.
+- `ByteToMessageDecoder`/`MessageToMessageDecoder` constructs frames from bytes.
+- HTTP decoders, WebSocket protocol handlers, and aggregators process their own syntax.
+- `IdleStateEvent`, close/reset, user events, and scheduled tasks affect lifecycle.
+- Proxy metadata, peer info, credentials, and application headers can alter auth/routing decisions.
+- UDP datagrams carry packet source addresses that do not guarantee trustworthy origin without proper authentication.
+- Async results returning from workers/downstream to the `EventLoop` may carry data controlled by an external source.
 
-Một sơ đồ pipeline giúp nhìn đúng thứ tự:
+A pipeline diagram clarifies the right order:
 
 ```text
 TCP bytes
-  -> [SslHandler nếu là TLS]
+  -> [SslHandler if TLS]
   -> [Frame length / HTTP decoder / WS frame decoder]
   -> [Size + syntax guard]
   -> [Authentication/session gate]
   -> [Authorization + per-identity quota]
-  -> [Business handler và downstream limits]
+  -> [Business handler and downstream limits]
 
 Outbound:
   Business response -> encoder -> TLS -> ChannelOutboundBuffer -> socket
 ```
 
-Với TLS, `SslHandler` phải giải mã trước khi decoder ứng dụng thấy plaintext. Nếu đặt một handler nghiệp vụ trước `SslHandler` trong luồng inbound, nó có thể nhận TLS record thô hoặc bỏ qua kiểm soát dự kiến. **Thứ tự handler là một phần của mô hình đe dọa**, không chỉ lựa chọn tổ chức code.
+With TLS, `SslHandler` must decrypt before application decoders see plaintext. If a business handler is placed before `SslHandler` on the inbound path, it may receive raw TLS records or bypass intended controls. **Handler ordering is part of the threat model**, not merely a code organization choice.
 
-## 5. Framing: chỉ tin một message sau khi đã xác định ranh giới hợp lệ
+## 5. Framing: Only Trust a Message After Valid Boundaries Are Established
 
-TCP là **luồng byte**, không phải luồng message. Một lần `channelRead` có thể chứa nửa frame, nhiều frame, hoặc phần cuối frame trước cộng đầu frame sau. Không được giả định “mỗi `ByteBuf` nhận được là một JSON request”.
+TCP is a **byte stream**, not a message stream. A single `channelRead` may contain half a frame, multiple frames, or the tail of a previous frame plus the start of the next. Never assume "each received `ByteBuf` is one JSON request".
 
-Ví dụ giao thức có 4 byte đầu là length không dấu ở thứ tự network byte order, tiếp theo là payload:
+Example protocol with a 4-byte unsigned length header in network byte order followed by payload:
 
 ```text
 +----------------------+---------------------------+
@@ -162,158 +162,158 @@ Ví dụ giao thức có 4 byte đầu là length không dấu ở thứ tự ne
   00 00 00 04            50 49 4e 47  ("PING")
 ```
 
-Rủi ro:
+Risks:
 
-1. **Length quá lớn:** parser tạo buffer theo giá trị do attacker chọn.
-2. **Length âm/tràn số:** cast hoặc cộng length không an toàn, tạo kích thước sai.
-3. **Truncated frame:** attacker tuyên bố có body nhưng không gửi đủ.
-4. **Frame chồng lấn/đồng bộ sai:** parser tự viết có thể đọc sai phần body hoặc tái sử dụng bytes.
-5. **Nhiều frame cực nhỏ:** overhead xử lý mỗi message lớn hơn lượng byte gửi.
+1. **Excessive length:** parser allocates a buffer using an attacker-chosen value.
+2. **Negative/overflowing length:** unsafe casting or length addition produces wrong sizes.
+3. **Truncated frame:** attacker claims a body exists but does not send enough bytes.
+4. **Overlapping/misaligned frames:** hand-rolled parsers may misread body segments or reuse bytes.
+5. **Many tiny frames:** per-message processing overhead outweighs the bytes sent.
 
-Để xử lý trường hợp cơ bản, sử dụng decoder có giới hạn frame:
+To handle the basic case, use a decoder with a frame limit:
 
 ```java
 import io.netty.handler.codec.LengthFieldBasedFrameDecoder;
 
-// Header length: 4 bytes, big-endian; giữ payload, bỏ 4 byte header.
-// maxFrameLength bao gồm cả phần header length (4 bytes).
+// Length header: 4 bytes, big-endian; keep payload, strip 4 header bytes.
+// maxFrameLength includes the length header itself (4 bytes).
 LengthFieldBasedFrameDecoder frameDecoder =
         new LengthFieldBasedFrameDecoder(
-                16 * 1024, // maxFrameLength: 16 KiB gồm 4 byte header
+                16 * 1024, // maxFrameLength: 16 KiB including 4-byte header
                 0,         // lengthFieldOffset
                 4,         // lengthFieldLength
                 0,         // lengthAdjustment
                 4,         // initialBytesToStrip
-                true);     // failFast với frame vượt ngưỡng
+                true);     // failFast on frames exceeding threshold
 ```
 
-Với cấu hình này, payload hữu hiệu tối đa là khoảng **16 KiB trừ 4 byte header**. Tham số `failFast=true` khiến decoder báo lỗi oversized sớm khi nhận diện được kích thước vượt giới hạn thay vì chờ đủ toàn bộ payload.
+With this setup, the effective maximum payload is about **16 KiB minus 4 header bytes**. Setting `failFast=true` makes the decoder report an oversized error immediately upon recognizing the declared size exceeds the limit rather than waiting for the entire payload.
 
-**Không lấy giới hạn trên từ trường client cung cấp.** Giới hạn phải được cấu hình phía server theo từng loại protocol và nhu cầu thực tế. Dù decoder sớm phát hiện frame dài quá mức, server vẫn cần chính sách đóng Channel sau lỗi thay vì cố giữ vô hạn luồng dữ liệu độc hại.
+**Never take the upper bound from a client-supplied field.** Limits must be configured server-side per protocol and real requirements. Even when the decoder catches oversized frames early, the server still needs a policy to close the Channel on error instead of keeping an unbounded stream of malicious data open.
 
-### 5.1. Max frame length không đủ để chống slowloris
+### 5.1. Max Frame Length Alone Does Not Stop Slowloris
 
-Attacker vẫn có thể gửi header khai báo 100 bytes rồi gửi mỗi vài giây một byte, giữ Channel lâu trong trạng thái frame chưa hoàn chỉnh. Một `ReadTimeoutHandler` chỉ theo dõi khoảng **không có dữ liệu đọc**, nên kẻ tấn công “nhỏ giọt” byte có thể né idle timeout.
+An attacker can still send a header declaring 100 bytes and then send one byte every few seconds, holding the Channel open for a long time with an incomplete frame. A `ReadTimeoutHandler` only tracks intervals with **no read data**, so a trickling attacker can evade the idle timeout.
 
-Kết hợp thêm:
+Combine additional controls:
 
-- **Deadline tuyệt đối cho frame**: từ byte đầu tiên của frame tới khi frame hoàn tất, tối đa khoảng thời gian chính sách.
-- **Tốc độ tối thiểu hợp lý** sau thời gian khởi động, có ngoại lệ cho mạng chậm hợp lệ.
-- **Giới hạn số connection chưa hoàn tất handshake/frame**, quota theo nguồn và toàn node.
-- **Rate limit message**, đặc biệt với frame rỗng hoặc rất nhỏ.
+- **Absolute deadline per frame**: from the first byte of the frame until frame completion, capped at a policy duration.
+- **Reasonable minimum throughput** after warmup, with exceptions for legitimately slow networks.
+- **Cap on connections with incomplete handshakes/frames**, with per-source and node-wide quotas.
+- **Message rate limits**, especially for empty or very small frames.
 
-Việc đo deadline tuyệt đối có thể cần một decoder tùy biến hoặc handler theo dõi trạng thái lắp frame; không nên tuyên bố `IdleStateHandler` tự giải quyết mọi loại slowloris.
+Measuring an absolute deadline may require a custom decoder or a handler tracking frame assembly state; do not claim `IdleStateHandler` solves every type of slowloris by itself.
 
-## 6. Sau framing vẫn còn nguy cơ từ nội dung payload
+## 6. Risks Remain in Payload Content After Framing
 
-Một message vừa đúng kích thước chưa có nghĩa parse an toàn:
+A message within size bounds is not automatically safe to parse:
 
-| Dạng dữ liệu | Cách tấn công | Kiểm soát |
+| Data Format | Attack Vector | Control |
 | --- | --- | --- |
-| UTF-8 | Byte sequence lỗi, overlong encoding, Unicode lạ làm hai phía so sánh khác nhau | Charset decoder báo lỗi, canonicalization được định nghĩa trong protocol |
-| JSON | Nesting rất sâu, nhiều field, string lớn, số quá lớn, duplicate keys | Max depth/field count/string length, strict parser, chính sách duplicate key |
-| Protobuf/CBOR | Field lặp, nested message sâu, varint sai, unknown fields quá nhiều | Size/depth/recursion limits, versioned schema, strict error handling |
-| Compressed data | Dữ liệu nén nhỏ phình hàng trăm MB khi giải nén | Giới hạn cả compressed bytes lẫn decompressed bytes và CPU |
-| HTTP | Header lớn, transfer encoding mơ hồ, request pipelining bất thường | Header/body limits, proxy/backend đồng nhất parser; không chấp nhận framing mâu thuẫn |
-| WebSocket | Frame/message quá lớn, fragmentation vô hạn, control frame sai quy tắc | Frame/message aggregate cap, UTF-8 validation, giới hạn fragment/time |
-| Binary file upload | File giả định dạng, metadata sai, nội dung không tương ứng | Streaming giới hạn, kiểm tra định dạng thật, tránh lưu toàn bộ vào RAM |
+| UTF-8 | Invalid byte sequences, overlong encodings, odd Unicode causing two sides to compare differently | Charset decoder reporting errors, canonicalization defined in protocol |
+| JSON | Very deep nesting, many fields, huge strings, huge numbers, duplicate keys | Max depth/field count/string length, strict parser, duplicate-key policy |
+| Protobuf/CBOR | Repeated fields, deep nested messages, malformed varints, excessive unknown fields | Size/depth/recursion limits, versioned schema, strict error handling |
+| Compressed data | Tiny compressed data expands to hundreds of MB on decompression | Limit both compressed bytes and decompressed bytes plus CPU |
+| HTTP | Large headers, ambiguous transfer encodings, abnormal request pipelining | Header/body limits, uniform proxy/backend parser; reject conflicting framing |
+| WebSocket | Oversized frames/messages, unbounded fragmentation, invalid control frames | Frame/message aggregate caps, UTF-8 validation, fragment/time limits |
+| Binary file upload | Spoofed format, false metadata, mismatched contents | Bounded streaming, true format inspection, avoid buffering whole file in RAM |
 
-### 6.1. Validate sớm nhưng theo nhiều tầng
+### 6.1. Validate Early Across Layers
 
-Thứ tự kiểm soát thường hợp lý:
+A sensible control order is usually:
 
 ```text
 max wire size
   -> frame syntax & length
-  -> decompression output cap (nếu có)
+  -> decompression output cap (if applicable)
   -> character encoding / schema validation
   -> authentication & session state
-  -> authorization theo command/object
-  -> nghiệp vụ / backend admission
+  -> per-command/object authorization
+  -> business logic / backend admission
 ```
 
-Nếu ứng dụng bắt buộc xác thực trước khi dùng CPU parse payload lớn, hãy thiết kế một **protocol authentication gate** chỉ chấp nhận những message xác thực nhỏ và có giới hạn riêng; không cho request dữ liệu lớn đi vào parser nghiệp vụ trước khi authn hoàn thành.
+If the application requires authentication before spending CPU parsing large payloads, design a **protocol authentication gate** that accepts only small auth messages with dedicated limits; do not let large data requests reach business parsers before authn completes.
 
-### 6.2. Giới hạn nén phải áp dụng sau giải nén
+### 6.2. Compression Limits Must Apply After Decompression
 
-Giả sử 5 KiB dữ liệu nén giải ra 50 MiB. Giới hạn frame nén 16 KiB vẫn không bảo vệ được bộ nhớ sau giải nén. Cần đặt **max decompressed bytes** ngay trong quá trình streaming giải nén, không giải toàn bộ rồi mới kiểm tra size.
+Suppose 5 KiB of compressed data inflates to 50 MiB. A 16 KiB compressed frame limit does not protect post-decompression memory. Enforce **max decompressed bytes** directly during streaming decompression rather than inflating everything first and checking size afterward.
 
-Với WebSocket per-message compression, kiểm soát negotiation và hành vi của `WebSocketFrameAggregator`/compression handler. Nếu hệ thống không cần nén, tắt extension có thể làm bề mặt tấn công và chi phí CPU nhỏ hơn.
+For WebSocket per-message compression, control negotiation and the behavior of `WebSocketFrameAggregator`/compression handlers. If the system does not need compression, disabling the extension shrinks both attack surface and CPU cost.
 
-## 7. TLS, xác thực và định danh ở biên
+## 7. TLS, Authentication, and Identity at the Boundary
 
-TLS bảo vệ tính bí mật/toàn vẹn khi cấu hình phù hợp, nhưng không thay mọi kiểm soát tầng ứng dụng.
+TLS protects confidentiality/integrity when configured properly, yet does not replace all application-layer controls.
 
-### 7.1. Server authentication không phải client authentication
+### 7.1. Server Authentication Is Not Client Authentication
 
-Khi client xác minh certificate server và hostname, client có cơ sở tin đang trao đổi với endpoint đúng. Tuy nhiên, **server chưa biết người gửi là ai**, trừ khi dùng mTLS hoặc cơ chế xác thực ứng dụng như token/session.
+When a client verifies the server certificate and hostname, the client has grounds to trust it is talking to the right endpoint. However, **the server still does not know who the sender is**, unless mTLS or an application auth mechanism like tokens/sessions is used.
 
-Với mTLS, server còn phải kiểm tra chứng chỉ client theo trust policy. Dù vậy, client đã xác thực vẫn có thể gửi frame quá lớn, command trái quyền hoặc request vượt quota.
+With mTLS, the server must still validate the client certificate against a trust policy. Even then, an authenticated client can still send oversized frames, unauthorized commands, or over-quota requests.
 
-### 7.2. Kịch bản giả mạo qua proxy
+### 7.2. Proxy Spoofing Scenarios
 
-Một lỗi phổ biến là tin mọi giá trị `X-Forwarded-For` hoặc `Forwarded` do request cung cấp để cấp quota/IP allowlist. Nếu endpoint trực tiếp nhận Internet, attacker có thể tự đặt header giả địa chỉ của một người dùng hợp lệ.
+A common flaw is trusting any `X-Forwarded-For` or `Forwarded` value supplied in a request for quotas/IP allowlists. If the endpoint is directly reachable from the Internet, an attacker can set headers spoofing a legitimate user's address.
 
-Chỉ tin metadata proxy khi:
+Trust proxy metadata only when:
 
-1. Kết nối đến từ proxy đã được kiểm soát bằng mạng, TLS/mTLS hoặc chính sách hạ tầng phù hợp.
-2. Proxy **loại bỏ hoặc ghi đè** header do client ngoài cung cấp trước khi thêm giá trị đáng tin.
-3. Ứng dụng chỉ sử dụng các hop trong danh sách proxy được tin cậy; không tự lấy phần tử đầu tiên rồi coi là danh tính.
+1. Connections arrive from a proxy controlled by network rules, TLS/mTLS, or appropriate infrastructure policy.
+2. The proxy **strips or overwrites** externally supplied headers before appending trusted values.
+3. The application uses only hops from a trusted proxy list; never blindly pick the first element and treat it as identity.
 
-Nếu dùng PROXY protocol ở tầng TCP, chỉ kích hoạt trên listener có trust boundary thích hợp. Không để Internet client tự gửi PROXY header và được công nhận địa chỉ tùy ý.
+If using the TCP PROXY protocol, enable it only on listeners with an appropriate trust boundary. Never let Internet clients send raw PROXY headers and claim arbitrary source addresses.
 
-### 7.3. WebSocket và Origin
+### 7.3. WebSocket and Origin
 
-Trình duyệt gửi `Origin` trong WebSocket handshake. Với ứng dụng sử dụng cookie/session, server nên kiểm tra Origin cho phép để giảm nguy cơ **Cross-Site WebSocket Hijacking**. Nhưng Origin có thể được giả bởi client không phải trình duyệt, nên **Origin không phải authentication**. Cần kiểm tra token/session và quyền truy cập mỗi command, và áp dụng giới hạn handshake, frame, message.
+Browsers send `Origin` during the WebSocket handshake. For apps using cookies/sessions, the server should validate allowed Origins to mitigate **Cross-Site WebSocket Hijacking**. However, Origin can be forged by non-browser clients, so **Origin is not authentication**. Validate tokens/sessions and per-command permissions, and enforce handshake, frame, and message limits.
 
-Với WebSocket trên HTTP, còn phải kiểm soát đường URL upgrade, header size, subprotocol được chọn và những extension được phép; không nhận tùy tiện một subprotocol mà ứng dụng không hiểu.
+For WebSocket over HTTP, also control the upgrade URL path, header sizes, selected subprotocol, and allowed extensions; never accept an arbitrary subprotocol the application does not understand.
 
-## 8. Mô hình tấn công từ chối dịch vụ theo tài nguyên
+## 8. Resource-Based Denial-of-Service Threat Model
 
-### 8.1. TCP, file descriptor và TLS handshake
+### 8.1. TCP, File Descriptors, and TLS Handshakes
 
-Nhiều kết nối mới có thể tiêu thụ:
+Many new connections can consume:
 
-- File descriptor, kernel socket buffer và trạng thái per-Channel.
-- TLS handshake CPU và trạng thái `SSLEngine`/native SSL engine.
-- Timer handshake/read/idle; việc lên lịch và hủy nhiều task cũng có chi phí.
+- File descriptors, kernel socket buffers, and per-Channel state.
+- TLS handshake CPU and `SSLEngine`/native SSL engine state.
+- Handshake/read/idle timers; scheduling and canceling many tasks also incurs cost.
 
-Nên giới hạn số Channel và handshake đang xử lý; ở tầng phù hợp có thể thêm rate limit theo IP/subnet hoặc token bucket toàn node. NAT có thể gom nhiều người dùng hợp lệ vào một IP, vì vậy giới hạn per-IP cứng cần cân nhắc nguy cơ false positive.
+Limit active Channels and in-flight handshakes; at the appropriate layer, add per-IP/subnet rate limits or node-wide token buckets. NAT can place many legitimate users behind one IP, so rigid per-IP caps must weigh false-positive risk.
 
-### 8.2. Parsing CPU và message flood
+### 8.2. Parsing CPU and Message Floods
 
-Một attacker có thể gửi rất nhiều frame đúng cấu trúc nhưng mỗi frame làm ứng dụng chạy JSON parser, regex phức tạp hoặc truy cập database. Ngay cả khi frame nhỏ, số lượt xử lý vẫn có thể làm CPU bão hòa.
+An attacker can send many structurally valid frames where each frame triggers JSON parsing, complex regexes, or database access. Even with small frames, high processing rates can saturate CPU.
 
-Biện pháp:
+Mitigations:
 
-- Giới hạn **message rate** và **CPU budget** theo connection/identity.
-- Tránh regex không có giới hạn có thể gây catastrophic backtracking.
-- Phân loại command và đặt concurrency cap cho nghiệp vụ nặng.
-- Không gọi blocking I/O trên `EventLoop`; chuyển sang executor hữu hạn với admission trước khi submit.
-- Với request cần nhiều bước, có deadline tổng thể và quota bộ nhớ cho state đang chờ.
+- Cap **message rate** and **CPU budget** per connection/identity.
+- Avoid unbounded regexes susceptible to catastrophic backtracking.
+- Classify commands and set concurrency caps for heavy operations.
+- Never run blocking I/O on the `EventLoop`; offload to bounded executors with admission checks before submission.
+- For multi-step requests, enforce an overall deadline and a memory quota for pending state.
 
-### 8.3. Outbound amplification và slow receivers
+### 8.3. Outbound Amplification and Slow Receivers
 
-Một request 20 bytes có thể kích hoạt response hàng MB hoặc fan-out đến nhiều client. Nếu server giữ outbound data vô hạn cho client đọc chậm, attacker có thể gây memory pressure bằng cách **không nhận** response.
+A 20-byte request can trigger a multi-MB response or fan-out to many clients. If the server buffers outbound data endlessly for slow-reading clients, an attacker can cause memory pressure simply by **not reading** responses.
 
-Áp dụng giới hạn response bytes, page size, per-session in-flight, `WriteBufferWaterMark` và `Channel.isWritable()`. Khi Channel unwritable, dừng producer, coalesce dữ liệu có thể thay thế, từ chối hoặc đóng phiên theo chính sách. **Watermark không phải hard cap**: ứng dụng vẫn có thể gọi `write()` và làm pending bytes tăng, nên phải có bounded queue/admission.
+Enforce response byte caps, page sizes, per-session in-flight limits, `WriteBufferWaterMark`, and `Channel.isWritable()`. When a Channel becomes unwritable, pause producers, coalesce replaceable data, reject, or close the session per policy. **Watermarks are not hard caps**: applications can still call `write()` and grow pending bytes, so bounded queues/admission are still required.
 
-### 8.4. Connection storm không chỉ do attacker
+### 8.4. Connection Storms Are Not Only Caused by Attackers
 
-Một đợt reconnect đồng thời sau outage cũng có thể gây tải giống DoS. Threat model cần xem **lỗi vận hành và tải bất thường không ác ý** là đầu vào gây hại: exponential backoff có jitter ở client, admission ở server và rate limit TLS/auth/replay vẫn quan trọng.
+A simultaneous reconnect wave after an outage can create DoS-like load. Threat models should treat **operational faults and non-malicious traffic spikes** as harmful inputs: exponential backoff with jitter on clients, server-side admission, and TLS/auth/replay rate limits remain vital.
 
-## 9. Xây dựng pipeline TCP/TLS có guard sớm
+## 9. Building a TCP/TLS Pipeline with Early Guards
 
-Ví dụ sau dùng Netty 4.1, giả định ứng dụng sử dụng giao thức TCP length-prefixed đã nêu:
+The following example uses Netty 4.1, assuming the length-prefixed TCP protocol shown earlier:
 
 ```text
 00 00 00 04 50 49 4e 47
 |--len---| |---PING---|
 ```
 
-Server cho phép đúng một command demo là `PING`, trả `PONG`; các command khác bị đóng kết nối. Đây là ví dụ **kiểm soát parsing** chứ không phải giao thức authentication/business production.
+The server allows exactly one demo command `PING`, replying `PONG`; any other command closes the connection. This illustrates **parsing control**, not a production authentication/business protocol.
 
-### 9.1. Handler nhận payload đã được đóng khung
+### 9.1. Handler Receiving Framed Payloads
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -328,8 +328,8 @@ public final class StrictPingHandler
 
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, ByteBuf frame) {
-        // LengthFieldBasedFrameDecoder đã bảo đảm frame <= configured max.
-        // Vẫn phải kiểm tra message grammar ở tầng ứng dụng.
+        // LengthFieldBasedFrameDecoder already guarantees frame <= configured max.
+        // Application-layer message grammar must still be validated.
         int i = frame.readerIndex();
         if (frame.readableBytes() != 4
                 || frame.getByte(i) != 'P'
@@ -340,30 +340,30 @@ public final class StrictPingHandler
             return;
         }
 
-        // Response dùng cùng format: length 4 bytes + ASCII payload.
+        // Response uses the same format: 4-byte length + ASCII payload.
         ByteBuf response = ctx.alloc().buffer(8);
         response.writeInt(4);
         response.writeCharSequence("PONG", StandardCharsets.US_ASCII);
 
-        // Outbound pipeline sở hữu response sau writeAndFlush.
+        // Outbound pipeline owns response after writeAndFlush.
         ctx.writeAndFlush(response)
                 .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
     }
 
     @Override
     public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-        // Ghi nhóm lỗi vào metric/log đã lọc ở lớp giám sát.
-        // Không gửi stack trace, chi tiết certificate hoặc parser nội bộ.
+        // Record error category in sanitized metrics/logs at monitoring layer.
+        // Never send stack traces, certificate details, or internal parser info.
         ctx.close();
     }
 }
 ```
 
-`SimpleChannelInboundHandler<ByteBuf>` mặc định **auto-release** inbound `ByteBuf` sau khi `channelRead0` hoàn tất. Mã trên chỉ đọc bytes trong callback; không lưu hoặc chuyển buffer inbound sang worker nên không cần `retain()`.
+`SimpleChannelInboundHandler<ByteBuf>` defaults to **auto-releasing** the inbound `ByteBuf` once `channelRead0` completes. The code above only reads bytes within the callback; it neither stores nor forwards the inbound buffer to workers, so `retain()` is unnecessary.
 
-Nếu chuyển chính buffer sang task bất đồng bộ, phải chuyển giao ownership đúng: `retain()` trước khi callback return, `release()` trong mọi đường complete/error/cancel mà task còn sở hữu. Nếu đã giao buffer/frame vào `ctx.write(...)`, phía caller không được release cùng reference một lần nữa.
+If passing the buffer itself to an async task, transfer ownership properly: call `retain()` before the callback returns, and `release()` on all completion/error/cancellation paths while the task still owns it. If the buffer/frame has already been handed to `ctx.write(...)`, the caller must not release the same reference again.
 
-### 9.2. ChannelInitializer đặt các lớp theo đúng thứ tự
+### 9.2. ChannelInitializer Placing Layers in Proper Order
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -383,7 +383,7 @@ public final class SecureTcpInitializer
 
     @Override
     protected void initChannel(SocketChannel ch) {
-        // SslContext tạo một lần khi khởi động; SslHandler mới cho mỗi Channel.
+        // SslContext created once at startup; new SslHandler per Channel.
         SslHandler ssl = tlsContext.newHandler(ch.alloc());
         ssl.setHandshakeTimeoutMillis(8_000);
 
@@ -396,17 +396,17 @@ public final class SecureTcpInitializer
 }
 ```
 
-Giả định `tlsContext` phía server đã được cấu hình certificate/private key phù hợp và client được yêu cầu xác minh certificate server. Các giá trị timeout/16 KiB chỉ là mẫu. Ở hệ thống thật, **thêm** authentication gate, per-channel rate limiter, authorization, business admission và error classification trước khi chấp nhận command nhạy cảm.
+Assume `tlsContext` on the server is configured with an appropriate certificate/private key and clients are required to verify the server certificate. The timeout and 16 KiB values are only examples. In a real system, **add** an authentication gate, per-channel rate limiter, authorization, business admission, and error classification before accepting sensitive commands.
 
-Nếu cổng là plaintext TCP do yêu cầu kiến trúc, không tự đặt `SslHandler` vào pipeline đó; nhưng phải ghi rõ mối đe dọa nghe lén/chỉnh sửa lưu lượng và cơ chế bảo vệ thay thế phù hợp. Không triển khai một listener “tự đoán” TLS/plaintext theo vài byte đầu nếu giao thức và trust boundary không cho phép, vì dễ tạo đường downgrade hoặc parser ambiguity.
+If a port uses plaintext TCP by architectural requirement, do not force `SslHandler` onto that pipeline; instead, document eavesdropping/tampering threats and suitable compensating controls. Do not implement a listener that "auto-guesses" TLS vs. plaintext from the first few bytes unless protocol and trust boundaries explicitly permit it, as that easily introduces downgrade paths or parser ambiguity.
 
-## 10. Đặt admission và quota trước business handler
+## 10. Placing Admission and Quotas Before Business Handlers
 
-Một pipeline chỉ có TLS + frame decoder vẫn dễ bị flood bằng vô số `PING` đúng cú pháp. Trước business handler phải có cơ chế **giới hạn chi phí theo nguồn**.
+A pipeline with only TLS + a frame decoder is still vulnerable to floods of syntactically valid `PING`s. Before the business handler, enforce **cost limits per source**.
 
-### 10.1. Ví dụ token bucket per-Channel trên EventLoop
+### 10.1. Per-Channel Token Bucket Example on the EventLoop
 
-Mẫu dưới đây cho phép burst tối đa 20 message, sau đó bổ sung 10 token/giây. Token bucket dùng đồng hồ đơn điệu; trạng thái thuộc một Channel và không được chia sẻ handler instance giữa nhiều Channel.
+The sample below permits bursts up to 20 messages, refilling at 10 tokens/second. The token bucket uses a monotonic clock; state belongs to a single Channel and the handler instance must not be shared across Channels.
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -432,22 +432,22 @@ public final class PerChannelRateGuard
                 tokens + elapsed / 1_000_000_000.0 * TOKENS_PER_SECOND);
 
         if (tokens < 1.0) {
-            // Đây là chính sách drop + close, không chuyển msg xuống handler.
+            // Drop + close policy; do not forward msg downstream.
             io.netty.util.ReferenceCountUtil.release(msg);
             ctx.close();
             return;
         }
         tokens -= 1.0;
-        ctx.fireChannelRead(msg); // Chuyển ownership cho handler tiếp theo.
+        ctx.fireChannelRead(msg); // Transfer ownership to next handler.
     }
 }
 ```
 
-Khi `PerChannelRateGuard` tự chặn một message và không gọi `ctx.fireChannelRead(msg)`, nó **phải release** nếu message là reference-counted. Khi chuyển xuống pipeline, nó không được release lại. Đây là lỗi hay gặp khi viết security handler.
+When `PerChannelRateGuard` intercepts a message and does not call `ctx.fireChannelRead(msg)`, it **must release** the message if reference-counted. When forwarding down the pipeline, it must not release again. This is a common mistake when writing security handlers.
 
-Một token bucket theo Channel **không ngăn** attacker tạo hàng nghìn Channel; cần quota/connection budget theo IP, identity, tenant và toàn node ở những tầng phù hợp. Trước khi xác thực, chỉ có thông tin nguồn mạng tương đối ít đáng tin; sau authn mới áp dụng quota mạnh hơn theo danh tính.
+A per-Channel token bucket **does not prevent** an attacker from opening thousands of Channels; you need connection budgets/quotas per IP, identity, tenant, and whole node at appropriate layers. Before authentication, only relatively untrusted network-source info is available; after authn, apply stronger identity-based quotas.
 
-### 10.2. Điểm chèn vào pipeline
+### 10.2. Pipeline Insertion Point
 
 ```java
 ch.pipeline()
@@ -458,94 +458,94 @@ ch.pipeline()
         .addLast("protocol", new StrictPingHandler());
 ```
 
-Ví dụ chưa có authentication vì giao thức PING public. Với giao thức nghiệp vụ, `rate` chỉ bảo vệ mức tối thiểu trước auth; một authentication/authorization handler phải đứng trước handler thao tác dữ liệu. Nếu nghiệp vụ cần CPU parser lớn, có thể kiểm soát byte và quota ngay từ nơi chuyển bytes sang message để tránh làm quá nhiều việc trước khi đếm token.
+The example omits authentication because the PING protocol is public. For business protocols, `rate` only provides baseline protection before auth; an authentication/authorization handler must precede data-manipulating handlers. If business logic uses a CPU-heavy parser, enforce byte and quota controls right where bytes become messages to avoid doing too much work before counting tokens.
 
-## 11. Đảm bảo giới hạn thời gian và trạng thái kết nối
+## 11. Enforcing Time and Connection-State Bounds
 
-Đối tượng của mô hình đe dọa không chỉ là bytes mà còn là **thời gian attacker buộc server giữ trạng thái**.
+Threat modeling targets not only bytes, but also **how long an attacker can force the server to hold state**.
 
-| Giai đoạn | Deadline/giới hạn đề xuất về nguyên tắc |
+| Stage | Recommended Principle for Deadlines/Limits |
 | --- | --- |
-| TCP accepted nhưng chưa TLS hoàn tất | Handshake timeout và quota handshake đang diễn ra |
-| Frame đang được lắp | Deadline tuyệt đối/throughput tối thiểu cho frame, max frame size |
-| Chưa authentication | Chỉ cho phép command xác thực, max attempts, timeout pre-auth |
-| Authentication in-flight | Concurrency cap, backend timeout, không block EventLoop |
-| Đã authenticated | Message rate, per-command authorization, per-session in-flight |
-| Business request đang xử lý | Worker queue bounded, deadline, cancellation rõ ràng |
-| Gửi response | Max bytes, `isWritable()`, outbound queue bounded, close khi quá hạn |
-| Ngắt kết nối | Hủy timers, giải phóng session state và reference-counted buffers |
+| TCP accepted, TLS incomplete | Handshake timeout and quota on in-flight handshakes |
+| Frame under assembly | Absolute deadline/minimum throughput for frame, max frame size |
+| Pre-authentication | Permit only auth commands, max attempts, pre-auth timeout |
+| Authentication in-flight | Concurrency cap, backend timeout, never block EventLoop |
+| Authenticated | Message rate, per-command authorization, per-session in-flight |
+| Business request processing | Bounded worker queue, clear deadline, clear cancellation |
+| Sending response | Max bytes, `isWritable()`, bounded outbound queue, close on expiry |
+| Disconnect | Cancel timers, release session state and reference-counted buffers |
 
-Ví dụ `IdleStateHandler`:
+`IdleStateHandler` example:
 
 ```java
 import io.netty.handler.timeout.IdleStateHandler;
 import java.util.concurrent.TimeUnit;
 
-// Ví dụ minh họa: đọc idle 15 giây khi đã bước vào giai đoạn phù hợp.
+// Illustrative example: 15-second read idle once inside an appropriate phase.
 ch.pipeline().addLast("idle",
         new IdleStateHandler(15, 0, 0, TimeUnit.SECONDS));
 ```
 
-Event `IdleStateEvent` chỉ phản ánh khoảng không có read/write; không chứng minh peer đã chết, và **không tự đóng Channel**. Ứng dụng phải quyết định xử lý event, đồng thời có absolute deadline với trường hợp slowloris nhỏ giọt byte.
+An `IdleStateEvent` only reflects a period without reads/writes; it does not prove the peer is dead and **does not close the Channel automatically**. The application must decide how to handle the event, alongside an absolute deadline for slowloris byte trickling.
 
-Một timeout hợp lệ còn có thể bị trễ khi `EventLoop` bị blocking. Vì vậy kiểm tra event-loop lag và tránh thao tác I/O đồng bộ trong handler là một phần của kiểm soát rủi ro.
+Valid timeouts can also fire late if the `EventLoop` is blocked. Monitoring event-loop lag and avoiding synchronous I/O in handlers is therefore part of risk control.
 
-## 12. Phản hồi lỗi an toàn ở các tầng
+## 12. Safe Error Responses Across Layers
 
-Không phải lúc nào server cũng có thể trả một response phong phú:
+The server cannot always return a rich error response:
 
-| Giai đoạn lỗi | Phản ứng an toàn thường dùng |
+| Failure Stage | Typical Safe Reaction |
 | --- | --- |
-| TCP listener quota hết | Đóng/từ chối kết nối, để client retry theo backoff |
-| TLS handshake thất bại | Để TLS engine xử lý alert khi có thể, đóng Channel; **không cố gửi HTTP JSON** |
-| Header/frame không hợp lệ | Từ chối/đóng theo protocol; tránh tiếp tục parse trên state hỏng |
-| Chưa xác thực gửi business command | Trả lỗi nhỏ có giới hạn hoặc đóng; tránh tiết lộ cấu trúc nội bộ |
-| Authenticated nhưng không đủ quyền | Trả lỗi quyền ổn định, audit sự kiện cần thiết |
-| Request vượt quota | Từ chối sớm, trả mã overload có backoff nếu protocol hỗ trợ |
-| Outbound bị nghẽn | Không xếp thêm response lỗi vô hạn; có thể đóng theo deadline |
+| TCP listener quota exhausted | Close/reject connection, let clients retry with backoff |
+| TLS handshake failure | Let TLS engine send alerts when possible, close Channel; **never try sending HTTP JSON** |
+| Invalid header/frame | Reject/close per protocol; avoid continuing to parse corrupted state |
+| Unauthenticated client sends business command | Return small bounded error or close; avoid exposing internal structure |
+| Authenticated yet insufficient permissions | Return stable permission error, audit event as needed |
+| Over-quota request | Reject early, return overload code with backoff hint if protocol supports |
+| Outbound congested | Do not enqueue error responses endlessly; close per deadline if needed |
 
-**Log:** đừng ghi raw payload tùy ý, credentials, private key hay stack trace trong response công khai. Dữ liệu do attacker kiểm soát có thể chứa xuống dòng, ký tự điều khiển hoặc trường lớn gây **log injection** và làm đầy ổ đĩa. Log ở dạng có cấu trúc, escape dữ liệu và giới hạn chiều dài.
+**Logs:** never log arbitrary raw payloads, credentials, private keys, or stack traces in public responses. Attacker-controlled data can contain newlines, control characters, or huge fields causing **log injection** and filling disks. Emit structured logs, escape data, and cap lengths.
 
-**Metric:** ưu tiên nhóm lý do ổn định như `oversized_frame`, `invalid_encoding`, `auth_failed`, `rate_limited`, `handshake_failed`. Không đưa nguyên message, IP tùy ý hoặc user ID vào nhãn metric có cardinality quá cao.
+**Metrics:** prefer stable reason buckets such as `oversized_frame`, `invalid_encoding`, `auth_failed`, `rate_limited`, `handshake_failed`. Never put whole messages, arbitrary IPs, or user IDs into high-cardinality metric labels.
 
-## 13. Threat modeling khác biệt cho TCP, WebSocket và UDP
+## 13. Distinct Threat Modeling for TCP, WebSocket, and UDP
 
-### 13.1. TCP thuần
+### 13.1. Raw TCP
 
-- Có thứ tự byte, nhưng không có ranh giới message; framing tự viết phải xử lý fragment/coalescing.
-- Không bảo mật nội dung khi không có TLS hoặc lớp bảo vệ tương đương phù hợp.
-- Attackers có thể mở nhiều connection, giữ frame dở dang và tạo backlog outbound.
-- Quota connection, frame deadline và buffering policy là thiết yếu.
+- Preserves byte order, but lacks message boundaries; custom framing must handle fragmentation/coalescing.
+- No content confidentiality without TLS or an equivalent suitable protection layer.
+- Attackers can open many connections, hold partial frames, and build outbound backlogs.
+- Connection quotas, frame deadlines, and buffering policies are essential.
 
-### 13.2. HTTP/HTTPS và WebSocket
+### 13.2. HTTP/HTTPS and WebSocket
 
-- Kiểm tra kích thước request line, header/body, path, content length và transfer encoding.
-- Khi có reverse proxy, kiểm tra cấu hình parser nhất quán để hạn chế **request smuggling** từ các diễn giải HTTP framing khác nhau.
-- Đối với WSS, quy trình TCP → TLS → HTTP Upgrade → WebSocket phải có deadline riêng; không bắt đầu message nghiệp vụ trước khi upgrade thành công.
-- Bắt buộc tôn trọng WebSocket frame/message limits, fragmentation, UTF-8 text validity, Ping/Pong/Close control frames và chính sách Origin với browser cookie authentication.
-- Compression và extension làm tăng bề mặt tấn công; chỉ cho phép những lựa chọn ứng dụng thật sự hỗ trợ.
+- Enforce limits on request line, headers/body, path, content length, and transfer encoding.
+- Behind reverse proxies, verify consistent parser settings to mitigate **request smuggling** from differing HTTP framing interpretations.
+- For WSS, TCP → TLS → HTTP Upgrade → WebSocket must each have deadlines; never start business messages before the upgrade succeeds.
+- Enforce WebSocket frame/message limits, fragmentation rules, UTF-8 text validity, Ping/Pong/Close control frames, and Origin policy when using browser cookie auth.
+- Compression and extensions expand the attack surface; enable only options the application genuinely supports.
 
-Một request WebSocket hợp lệ vẫn cần app authentication và authorization cho từng loại message. Origin header không chứng minh danh tính.
+A valid WebSocket request still needs app authentication and per-message-type authorization. The Origin header does not prove identity.
 
-### 13.3. UDP và datagram
+### 13.3. UDP and Datagrams
 
-UDP không bảo đảm thứ tự, không bảo đảm nhận, và địa chỉ nguồn có thể bị giả mạo trong nhiều môi trường. Attacker có thể lợi dụng service trả response lớn cho datagram nhỏ để gây **reflection/amplification** sang địa chỉ nạn nhân.
+UDP provides neither ordering nor delivery guarantees, and source addresses can be spoofed in many environments. Attackers can exploit services returning large responses to small datagrams to cause **reflection/amplification** against a victim address.
 
-Biện pháp:
+Mitigations:
 
-- Giới hạn datagram/message size, message rate và chi phí xử lý; không cấp phát tùy tiện theo field của datagram.
-- Không gửi response lớn tới nguồn chưa được xác minh theo cơ chế protocol phù hợp; cân nhắc challenge/cookie có xác thực và chống replay.
-- Giới hạn tỷ lệ bytes trả về so với bytes nhận trong giai đoạn trước xác minh.
-- Với dữ liệu nhạy cảm, cần giao thức bảo mật/xác thực thích hợp cho UDP; không lấy “đến từ IP X” làm xác nhận danh tính.
-- Nếu ứng dụng cần thứ tự hoặc delivery guarantee, tự thiết kế sequence, ACK/retry/budget; không tự suy ra từ UDP.
+- Cap datagram/message size, message rate, and processing cost; never allocate arbitrarily from datagram fields.
+- Never send large responses to sources not verified by an appropriate protocol mechanism; consider authenticated anti-replay challenges/cookies.
+- Cap the ratio of returned bytes to received bytes prior to verification.
+- For sensitive data, use proper secure/authenticated UDP protocols; never treat "came from IP X" as identity verification.
+- If the app needs ordering or delivery guarantees, design sequence numbers, ACKs/retries/budgets explicitly; never assume them from UDP.
 
-## 14. Đưa threat model thành yêu cầu kiểm thử
+## 14. Turning the Threat Model into Test Requirements
 
-Một threat model chỉ có giá trị nếu mỗi mối đe dọa quan trọng có ít nhất một **test case** hoặc bằng chứng kiểm soát.
+A threat model is only valuable if every major threat has at least one **test case** or control evidence.
 
-### 14.1. Kiểm thử framing bằng EmbeddedChannel
+### 14.1. Testing Framing with EmbeddedChannel
 
-Đoạn code sau kiểm tra message `PING` được gửi thành hai đoạn TCP khác nhau. `EmbeddedChannel` mô phỏng việc data được chia nhỏ mà không cần mở socket thật:
+The snippet below verifies a `PING` message sent across two separate TCP chunks. `EmbeddedChannel` simulates fragmented data without opening real sockets:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -585,7 +585,7 @@ class ProtocolBoundaryTest {
         assertEquals("PONG",
                 response.toString(java.nio.charset.StandardCharsets.US_ASCII));
 
-        response.release(); // Test sở hữu outbound buffer đã lấy ra.
+        response.release(); // Test owns the extracted outbound buffer.
         ch.finishAndReleaseAll();
     }
 
@@ -603,11 +603,11 @@ class ProtocolBoundaryTest {
 }
 ```
 
-Unit test chứng minh decoder không phụ thuộc một lần đọc = một message, validator không chấp nhận command khác và các buffer đã đọc được giải phóng. Nó **không** kiểm tra TLS, TCP congestion, broker, slowloris thực hoặc giới hạn toàn node.
+Unit tests prove the decoder does not depend on one read = one message, the validator rejects other commands, and read buffers are released. They do **not** test TLS, TCP congestion, brokers, real slowloris, or node-wide limits.
 
-### 14.2. Oversized frame
+### 14.2. Oversized Frame
 
-Với decoder `maxFrameLength = 64`, một header khai báo 1.000 bytes phải bị từ chối thay vì được cấp phát vô hạn:
+With `maxFrameLength = 64`, a header declaring 1,000 bytes must be rejected rather than causing unbounded allocation:
 
 ```java
 import io.netty.buffer.Unpooled;
@@ -640,153 +640,153 @@ class OversizedFrameTest {
 }
 ```
 
-Test này cần được điều chỉnh nếu pipeline có handler xử lý exception khác. Mục tiêu bất biến là oversized input bị phát hiện sớm, Channel không tiếp tục xử lý nghiệp vụ và không còn buffer do ứng dụng giữ.
+Adjust this test if the pipeline uses a different exception handler. The invariant is that oversized input is detected early, the Channel stops business processing, and no application-held buffers remain.
 
-### 14.3. Ma trận kiểm thử đe dọa
+### 14.3. Threat Test Matrix
 
-| Mối đe dọa | Cách tạo trong test | Kết quả mong đợi |
+| Threat | How to Trigger in Test | Expected Outcome |
 | --- | --- | --- |
-| Length vượt max | Header length rất lớn | Từ chối sớm, không cấp phát theo declared length |
-| Length âm/tràn | Dùng bit pattern biên như `0xFFFFFFFF` | Bị từ chối, không overflow/cấp phát sai |
-| Frame chưa hoàn chỉnh | Gửi header và vài byte, sau đó im lặng | Deadline/cleanup khi hết thời gian |
-| Slowloris nhỏ giọt | Gửi từng byte trước idle timeout | Absolute frame deadline hoặc throughput policy kích hoạt |
-| Nhiều frame nhỏ | Burst hàng nghìn PING | Rate limit/CPU budget hoạt động |
-| Fragmented TCP | Chia payload ở mọi vị trí | Chỉ phát message khi đủ frame |
-| Nhiều frame cùng một read | Nối hai frame hợp lệ | Decoder phát đúng hai message |
-| Payload encoding lỗi | UTF-8 không hợp lệ | Schema/encoding guard từ chối |
-| JSON nesting sâu | Tạo object lồng nhiều mức | Parser dừng ở max depth |
-| Compression bomb | Payload nén nhỏ nhưng giải nén lớn | Dừng giải nén ở output cap |
-| Request trước auth | Gửi command nghiệp vụ trước login | Không gọi business handler/downstream |
-| Token đúng nhưng thiếu quyền | Gửi command có quyền cao | Từ chối theo authorization |
-| Proxy header giả | Client tự gửi X-Forwarded-For | Không thay đổi danh tính tin cậy |
-| WebSocket Origin trái policy | Upgrade từ origin không cho phép | Handshake bị từ chối theo chính sách |
-| Client chậm đọc response | Tạm ngừng đọc TCP | Outbound bounded, bảo vệ EventLoop/memory |
-| Nhiều connection cùng mở | Load test từ nhiều IP/tenant | Connection/admission cap hoạt động |
-| Disconnect giữa async task | Đóng Channel khi worker đang chạy | Cleanup permit/timer/ByteBuf đúng một lần |
-| UDP spoof/reflection | Datagrams với nguồn giả lập trong môi trường test | Không khuếch đại response chưa xác minh |
+| Length over max | Huge length header | Rejected early, no allocation by declared length |
+| Negative/overflow length | Boundary bit patterns like `0xFFFFFFFF` | Rejected, no overflow/misallocation |
+| Incomplete frame | Send header and a few bytes, then go silent | Deadline/cleanup upon timeout |
+| Slowloris trickle | Send one byte before idle timeout | Absolute frame deadline or throughput policy triggers |
+| Many small frames | Burst thousands of PINGs | Rate limit/CPU budget engages |
+| Fragmented TCP | Split payload at every byte boundary | Emits message only when frame completes |
+| Multiple frames in one read | Concatenate two valid frames | Decoder emits exactly two messages |
+| Malformed payload encoding | Invalid UTF-8 | Rejected by schema/encoding guard |
+| Deep JSON nesting | Build deeply nested object | Parser stops at max depth |
+| Compression bomb | Small compressed payload with huge expansion | Decompression halts at output cap |
+| Pre-auth request | Send business command before login | Business handler/downstream never called |
+| Valid token, missing permission | Send high-privilege command | Rejected by authorization |
+| Spoofed proxy header | Client sends X-Forwarded-For | Does not alter trusted identity |
+| Disallowed WebSocket Origin | Upgrade from disallowed origin | Handshake rejected per policy |
+| Slow response reader | Pause TCP reading | Outbound bounded, protecting EventLoop/memory |
+| Many concurrent connections | Load test from many IPs/tenants | Connection/admission cap engages |
+| Disconnect mid-async task | Close Channel while worker runs | Permit/timer/ByteBuf cleaned up exactly once |
+| UDP spoof/reflection | Datagrams with simulated spoofed source in test env | No unverified response amplification |
 
-### 14.4. Fuzzing và property-based testing
+### 14.4. Fuzzing and Property-Based Testing
 
-Với binary protocol tự thiết kế, hãy fuzz các trường độ dài, flags, thứ tự frame, byte sai, số lượng fragment và thời gian giữa các fragment. Các **thuộc tính** nên kiểm tra:
+For custom binary protocols, fuzz length fields, flags, frame ordering, bad bytes, fragment counts, and inter-fragment timing. **Properties** to verify:
 
-1. Không một input tùy ý nào làm ứng dụng vượt giới hạn định nghĩa cho frame.
-2. Parser không vào vòng lặp vô hạn hoặc giữ CPU quá lâu cho một frame.
-3. Khi input bị từ chối, không xảy ra side effect nghiệp vụ.
-4. Không có double release, use-after-release hoặc memory leak của `ByteBuf`.
-5. Sau khi xử lý message hợp lệ và đủ authentication/authorization, output đúng schema.
-6. Những lỗi parse không làm hỏng trạng thái của các Channel khác dùng chung `EventLoop`.
+1. No arbitrary input makes the app exceed defined frame limits.
+2. The parser never enters an infinite loop or monopolizes CPU on one frame.
+3. When input is rejected, no business side effects occur.
+4. No double releases, use-after-releases, or `ByteBuf` memory leaks occur.
+5. After handling valid messages with proper authentication/authorization, outputs match schema.
+6. Parse errors never corrupt the state of other Channels sharing the `EventLoop`.
 
-Kết hợp unit test với integration test qua TCP/TLS thật và quan sát latency/resource usage. `EmbeddedChannel` rất hữu ích nhưng không thay thế kiểm thử socket, handshake, proxy parser differences hoặc kernel backpressure.
+Combine unit tests with integration tests over real TCP/TLS while observing latency/resource usage. `EmbeddedChannel` is very useful yet does not replace real socket testing, handshakes, proxy parser differentials, or kernel backpressure.
 
-## 15. Từ sơ đồ đe dọa đến chính sách production
+## 15. From Threat Diagram to Production Policy
 
-Giới hạn mẫu cho một dịch vụ TCP riêng (chỉ là **giả định để thực hành**, không phải cấu hình chuẩn):
+Sample limits for a custom TCP service (only **practice assumptions**, not standard configs):
 
-| Kiểm soát | Ví dụ ban đầu | Điểm cần đo/điều chỉnh |
+| Control | Initial Example | What to Measure/Tune |
 | --- | --- | --- |
-| Max wire frame | 16 KiB | Phân bố message size và overhead framing |
-| Max decompressed message | 64 KiB | Compression ratio, CPU và bộ nhớ |
-| TLS handshake timeout | 8 giây | RTT, event-loop lag, loại client |
-| Max in-flight pre-auth | 1 request/channel | Load auth, số client hợp lệ |
-| Message rate sau auth | 10 msg/s, burst 20 | Tần suất hợp lệ, cost/command |
-| Business in-flight/channel | 4 | Latency, memory và fairness |
-| Global backend concurrency | Theo capacity phụ thuộc | p95/p99 backend, reject rate |
+| Max wire frame | 16 KiB | Message size distribution and framing overhead |
+| Max decompressed message | 64 KiB | Compression ratio, CPU, and memory |
+| TLS handshake timeout | 8 seconds | RTT, event-loop lag, client types |
+| Max in-flight pre-auth | 1 request/channel | Auth load, legitimate client counts |
+| Post-auth message rate | 10 msg/s, burst 20 | Legitimate frequency, cost/command |
+| Business in-flight/channel | 4 | Latency, memory, and fairness |
+| Global backend concurrency | Per dependency capacity | Backend p95/p99, rejection rate |
 | Outbound watermark | Low 32 KiB, High 64 KiB | Slow receivers, queue budgets |
-| Frame assembly deadline | Theo payload và mạng mục tiêu | Slowloris vs mạng chậm hợp lệ |
-| Total active connections | Theo FD/CPU/direct memory | Load test, node headroom |
+| Frame assembly deadline | Per payload and target network | Slowloris vs. legitimately slow networks |
+| Total active connections | Per FD/CPU/direct memory | Load tests, node headroom |
 
-Đừng chỉ đặt một giới hạn lớn rồi coi như an toàn. Các giới hạn phải phối hợp để một attacker không chuyển áp lực từ decoder sang worker queue hoặc `ChannelOutboundBuffer`. Nên có quota **per connection, per identity/tenant và toàn node**.
+Do not just set one huge limit and assume safety. Limits must coordinate so an attacker cannot push pressure from the decoder into worker queues or `ChannelOutboundBuffer`. Have quotas **per connection, per identity/tenant, and node-wide**.
 
-### 15.1. Monitoring cần hỗ trợ điều tra
+### 15.1. Monitoring Needed for Investigation
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `active_channels` / `connection_rejected_total` | Quan sát áp lực tạo kết nối |
-| `tls_handshake_inflight` và `tls_handshake_failed_total` | Bảo vệ CPU/TLS state |
-| `frames_rejected_total{reason}` | Quá dài, encoding lỗi, message sai schema |
-| `preauth_attempts_total` | Nhận diện flood trước authentication |
-| `rate_limit_rejected_total{scope}` | Theo dõi per-channel, per-identity, global |
+| `active_channels` / `connection_rejected_total` | Observe connection creation pressure |
+| `tls_handshake_inflight` and `tls_handshake_failed_total` | Protect CPU/TLS state |
+| `frames_rejected_total{reason}` | Too long, bad encoding, schema violation |
+| `preauth_attempts_total` | Identify pre-authentication floods |
+| `rate_limit_rejected_total{scope}` | Track per-channel, per-identity, global |
 | `business_inflight` / `backend_rejected_total` | Downstream admission |
-| `channel_unwritable_seconds` / `outbound_pending_bytes` | Phát hiện phản hồi bị giữ lâu |
-| `event_loop_lag_seconds` | Phát hiện CPU/blocking ở handler |
-| `direct_memory_used_bytes` / leak warnings | Theo dõi bộ nhớ và reference counting |
-| `parser_failure_total{stage}` | Biết bước nào từ chối input |
+| `channel_unwritable_seconds` / `outbound_pending_bytes` | Detect responses held too long |
+| `event_loop_lag_seconds` | Detect CPU/blocking inside handlers |
+| `direct_memory_used_bytes` / leak warnings | Track memory and reference counting |
+| `parser_failure_total{stage}` | Identify which stage rejects input |
 
-Không biến metric thành một bề mặt DoS mới: giảm cardinality, lấy mẫu các lỗi cực nhiều, giới hạn tốc độ log và tránh đồng bộ ghi đĩa trên EventLoop.
+Do not turn metrics into a new DoS surface: keep cardinality low, sample high-volume errors, rate-limit logs, and avoid synchronous disk writes on the EventLoop.
 
-### 15.2. Phân loại ưu tiên rủi ro
+### 15.2. Risk Prioritization
 
-Ví dụ chấm thô **khả năng xảy ra (1–5) × tác động (1–5)** để sắp xếp công việc. Điểm số minh họa, không thay đánh giá theo dữ liệu tổ chức:
+Rough scoring example **likelihood (1–5) × impact (1–5)** to prioritize work. Scores are illustrative and do not replace organization-specific data assessments:
 
-| Threat ID | Kịch bản | Khả năng | Tác động | Ưu tiên minh họa |
+| Threat ID | Scenario | Likelihood | Impact | Illustrative Priority |
 | --- | --- | ---: | ---: | --- |
-| NET-IN-01 | Frame length quá lớn gây cạn memory | 4 | 5 | 20 |
-| NET-IN-02 | Flood frame nhỏ gây nghẽn EventLoop | 4 | 4 | 16 |
-| NET-IN-03 | Client gửi command nghiệp vụ trước auth | 3 | 5 | 15 |
-| NET-IN-04 | Header proxy giả làm bypass quota | 3 | 4 | 12 |
-| NET-IN-05 | Slowloris giữ frame chưa hoàn chỉnh | 4 | 4 | 16 |
-| NET-IN-06 | Slow receiver giữ outbound memory | 4 | 4 | 16 |
-| NET-IN-07 | UDP amplification từ datagram giả nguồn | 3 | 5 | 15 |
+| NET-IN-01 | Oversized frame length exhausts memory | 4 | 5 | 20 |
+| NET-IN-02 | Small-frame flood stalls EventLoop | 4 | 4 | 16 |
+| NET-IN-03 | Client sends business command before auth | 3 | 5 | 15 |
+| NET-IN-04 | Spoofed proxy header bypasses quota | 3 | 4 | 12 |
+| NET-IN-05 | Slowloris holds incomplete frame | 4 | 4 | 16 |
+| NET-IN-06 | Slow receiver retains outbound memory | 4 | 4 | 16 |
+| NET-IN-07 | UDP amplification from spoofed-source datagram | 3 | 5 | 15 |
 
-Sau khi triển khai kiểm soát, đánh giá lại **rủi ro còn lại** và gắn test/metric chứng minh hiệu quả. Mức ưu tiên phải được điều chỉnh khi architecture thay đổi (chẳng hạn thêm proxy, bật compression, tăng kích thước upload, thêm UDP endpoint).
+After deploying controls, reassess **residual risk** and attach tests/metrics proving effectiveness. Priorities must be updated when architecture changes (e.g., adding a proxy, enabling compression, raising upload size, adding a UDP endpoint).
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**Bài 1 — Vẽ threat model.** Thiết kế sơ đồ luồng dữ liệu cho server WSS nhận JSON chat, sử dụng TLS, authentication service và message broker. Đánh dấu mỗi ranh giới tin cậy; giải thích vì sao TLS handshake thành công chưa cho phép gửi lệnh “ban user”.
+**Exercise 1 — Draw a threat model.** Design a data-flow diagram for a WSS server receiving JSON chat, using TLS, an authentication service, and a message broker. Mark every trust boundary; explain why a successful TLS handshake does not permit sending a "ban user" command.
 
-**Bài 2 — Framing và memory.** Tạo `LengthFieldBasedFrameDecoder` với max 4 KiB, gửi một header khai báo 100 MiB, một frame hoàn chỉnh 16 bytes và một frame chỉ gửi 2/16 bytes rồi im lặng. Đề xuất test cho từng trường hợp, kể cả deadline tuyệt đối.
+**Exercise 2 — Framing and memory.** Create a `LengthFieldBasedFrameDecoder` with a 4 KiB max, send a header declaring 100 MiB, a complete 16-byte frame, and a frame sending only 2/16 bytes before going silent. Propose tests for each case, including an absolute deadline.
 
-**Bài 3 — Backpressure.** Một client gửi 200 request/giây, mỗi request tạo response 50 KiB nhưng client chỉ đọc 10 KiB/giây. Thiết kế quota admission, max response, bounded outbound queue và policy disconnect. Giải thích vì sao `isWritable()` không phải hard cap.
+**Exercise 3 — Backpressure.** A client sends 200 requests/second, each producing a 50 KiB response, yet the client reads only 10 KiB/second. Design admission quotas, max response size, bounded outbound queues, and disconnect policy. Explain why `isWritable()` is not a hard cap.
 
-**Bài 4 — ByteBuf lifecycle.** Viết một `ChannelInboundHandlerAdapter` loại bỏ message bị rate limit. Chứng minh phải release message khi drop, và không release khi đã chuyển ownership cho handler sau. Dùng `EmbeddedChannel.finishAndReleaseAll()` và leak detector trong test.
+**Exercise 4 — ByteBuf lifecycle.** Write a `ChannelInboundHandlerAdapter` that drops rate-limited messages. Demonstrate releasing the message when dropped, and not releasing when ownership is forwarded downstream. Use `EmbeddedChannel.finishAndReleaseAll()` and the leak detector in tests.
 
-**Bài 5 — Proxy trust.** Cấu hình server đằng sau reverse proxy và client ngoài gửi header `X-Forwarded-For: 127.0.0.1`. Mô tả cách không để attacker bypass allowlist/quota và cách xử lý khi direct backend port bị lộ.
+**Exercise 5 — Proxy trust.** Configure a server behind a reverse proxy where external clients send `X-Forwarded-For: 127.0.0.1`. Describe how to prevent attackers from bypassing allowlists/quotas and how to handle an exposed direct backend port.
 
-**Bài 6 — Auth + schema.** Thiết kế trạng thái `CONNECTED → TLS_READY → AUTHENTICATED → READY`, chỉ chấp nhận message xác thực tối đa 1 KiB trước AUTHENTICATED, và tất cả business commands phải có quota riêng. Viết các negative test cho command đi sai thứ tự.
+**Exercise 6 — Auth + schema.** Design states `CONNECTED → TLS_READY → AUTHENTICATED → READY`, accepting auth messages up to 1 KiB only before AUTHENTICATED, with dedicated quotas for all business commands. Write negative tests for out-of-order commands.
 
-**Bài 7 — UDP.** Giả định server UDP nhận 20-byte request rồi trả 20 KiB dữ liệu cho địa chỉ nguồn được khai báo. Phân tích amplification, trình bày cơ chế xác minh nguồn trước response lớn và giới hạn rate/byte.
+**Exercise 7 — UDP.** Suppose a UDP server receives a 20-byte request and replies with 20 KiB to the declared source address. Analyze amplification, present source verification before large responses, and set rate/byte limits.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Tại sao khái niệm “input không đáng tin” vẫn áp dụng với client đã xác thực?
-2. Vì sao `LengthFieldBasedFrameDecoder` cần maxFrameLength?
-3. Vì sao `ReadTimeoutHandler` đơn thuần không chống được slowloris gửi nhỏ giọt?
-4. Vì sao TLS server certificate không tự xác thực người dùng client?
-5. Khi một handler drop `ByteBuf` và không forward, ai phải release?
-6. Vì sao giới hạn compressed frame size chưa chống được decompression bomb?
-7. Vì sao không nên coi `X-Forwarded-For` là IP đáng tin khi không có trust boundary với proxy?
-8. Một request nhỏ tạo response lớn và client không đọc thì tài nguyên nào có nguy cơ bị giữ?
-9. Tại sao giới hạn per-Channel không đủ chống connection flood từ nhiều Channel?
-10. Threat model cần được cập nhật khi thay đổi thành phần nào trong pipeline?
+1. Why does the concept of "untrusted input" still apply to authenticated clients?
+2. Why does `LengthFieldBasedFrameDecoder` need `maxFrameLength`?
+3. Why does `ReadTimeoutHandler` alone fail to stop trickling slowloris attacks?
+4. Why does a TLS server certificate not authenticate the client user?
+5. When a handler drops a `ByteBuf` without forwarding it, who must release it?
+6. Why does capping compressed frame size fail to prevent decompression bombs?
+7. Why should `X-Forwarded-For` not be treated as a trusted IP without a proxy trust boundary?
+8. If a tiny request triggers a large response and the client stops reading, which resources risk being held?
+9. Why are per-Channel limits insufficient against connection floods across many Channels?
+10. Which pipeline changes require updating the threat model?
 
-**Gợi ý:** (1) danh tính hợp lệ không biến payload thành hợp lệ và không bảo đảm hành vi tốt; (2) tránh cấp phát/chờ vô hạn theo length do attacker chọn; (3) mỗi byte có thể làm mới idle timer; (4) đó là xác thực phía server, không phải client; (5) handler đang quyết định drop; (6) dữ liệu giải nén có thể lớn hơn nhiều; (7) header có thể bị giả; (8) outbound buffer, kernel send buffer và hàng đợi ứng dụng; (9) nhiều quota riêng cộng lại có thể vượt toàn node; (10) proxy, TLS, decoder, compression, auth, queue hoặc endpoint mới.
+**Hints:** (1) valid identity neither makes payloads valid nor guarantees benign behavior; (2) avoids unbounded allocation/waiting from attacker-chosen length; (3) each byte can reset the idle timer; (4) that authenticates the server, not the client; (5) the handler deciding to drop; (6) decompressed data can be much larger; (7) headers can be spoofed; (8) outbound buffers, kernel send buffers, and application queues; (9) many individual quotas combined can exceed node capacity; (10) proxy, TLS, decoder, compression, auth, queue, or new endpoint.
 
-## 17. Checklist review trước khi mở cổng dịch vụ
+## 17. Review Checklist Before Opening Service Ports
 
-- [ ] Đã xác định đối tượng attacker, entry points, tài sản và ranh giới tin cậy.
-- [ ] Có giới hạn kích thước ở **tầng đầu tiên** có thể biết message length; không cấp phát theo length chưa kiểm tra.
-- [ ] Có deadline cho handshake, lắp frame, xác thực và tác vụ nghiệp vụ.
-- [ ] Parser xử lý fragmentation/coalescing đúng; không tin một read là một message.
-- [ ] Có giới hạn nesting/field count/compression output phù hợp format.
-- [ ] TLS, SNI và certificate validation đúng; không dùng trust-all cho production.
-- [ ] Authentication và authorization được áp dụng trước command có side effect.
-- [ ] Header proxy hoặc địa chỉ UDP chỉ được tin theo cơ chế xác minh thích hợp.
-- [ ] Có quota connection, message rate, in-flight work, queue bytes và outbound backpressure.
-- [ ] Không có blocking I/O, `Semaphore.acquire()` hay `Future.sync()` trong EventLoop.
-- [ ] Mỗi đường drop/error/timeout/close đều có quy tắc ownership/release `ByteBuf`.
-- [ ] Lỗi public không lộ stack trace, token hay private key; log được giới hạn và lọc.
-- [ ] Có unit test decoder với input độc hại, fuzz/property tests và integration test thực.
-- [ ] Rủi ro còn lại, chủ sở hữu kiểm soát và metric giám sát đã được ghi nhận.
+- [ ] Identified attacker profiles, entry points, assets, and trust boundaries.
+- [ ] Size limits enforced at the **earliest layer** that can know message length; no allocation from unverified lengths.
+- [ ] Deadlines configured for handshakes, frame assembly, authentication, and business tasks.
+- [ ] Parsers handle fragmentation/coalescing properly; never assume one read equals one message.
+- [ ] Format-appropriate limits on nesting/field count/decompression output.
+- [ ] Proper TLS, SNI, and certificate validation; never use trust-all in production.
+- [ ] Authentication and authorization enforced before commands with side effects.
+- [ ] Proxy headers or UDP addresses trusted only via proper verification mechanisms.
+- [ ] Quotas for connections, message rates, in-flight work, queue bytes, and outbound backpressure.
+- [ ] No blocking I/O, `Semaphore.acquire()`, or `Future.sync()` on the EventLoop.
+- [ ] Every drop/error/timeout/close path has explicit `ByteBuf` ownership/release rules.
+- [ ] Public errors never leak stack traces, tokens, or private keys; logs are bounded and sanitized.
+- [ ] Unit tests for decoders with malicious inputs, fuzz/property tests, and real integration tests.
+- [ ] Residual risks, control owners, and monitoring metrics documented.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Mô hình đe dọa tại biên nhận dữ liệu mạng không phải một bảng “payload xấu” đơn lẻ, mà là quá trình nhận diện **dữ liệu chưa tin cậy đi qua những chuyển đổi và quyết định tin cậy nào** trước khi tới nghiệp vụ. Với Netty, những điểm chuyển đổi đó đặc biệt rõ ở `ChannelPipeline`: TCP/UDP socket, TLS, framing, decoding, validation, authentication, authorization và outbound.
+Threat modeling at the network data ingestion boundary is not a single list of "bad payloads", but the process of identifying **which transformations and trust decisions untrusted data crosses** before reaching business logic. With Netty, those transition points are especially clear in `ChannelPipeline`: TCP/UDP sockets, TLS, framing, decoding, validation, authentication, authorization, and outbound.
 
-Một thiết kế vững chắc áp dụng **giới hạn sớm và nhiều lớp**: kích thước frame, thời gian lắp message, chi phí parse, rate/concurrency, quyền truy cập và bộ nhớ pending. Đồng thời giữ `EventLoop` không bị chặn, quản lý `ByteBuf` đúng ownership, không tin header proxy/Origin thay cho danh tính, và không để response của client chậm tích tụ vô hạn.
+A solid design applies **early, multi-layered limits**: frame sizes, message assembly times, parsing costs, rates/concurrency, access permissions, and pending memory. At the same time, keep the `EventLoop` unblocked, manage `ByteBuf` ownership cleanly, never trust proxy/Origin headers as identity, and never let responses for slow clients pile up endlessly.
 
-Threat model chỉ hoàn thành khi các rủi ro được chuyển thành **kiểm soát có thể kiểm thử, metric có thể quan sát và quy trình cập nhật khi kiến trúc thay đổi**. Đây là nền tảng để triển khai TCP, HTTP/WebSocket và UDP bằng Netty an toàn trong điều kiện mạng công khai.
+A threat model is complete only when risks are converted into **testable controls, observable metrics, and a process to update as architecture evolves**. This is the foundation for deploying TCP, HTTP/WebSocket, and UDP safely with Netty on public networks.
 
-### Tài liệu tham khảo
+### References
 
 - [Netty 4.1 API — ChannelPipeline](https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html).
 - [Netty 4.1 API — ByteToMessageDecoder](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html).

@@ -1,40 +1,40 @@
-# Quản lý kết nối đăng ký, mất kết nối và đăng ký lại trong Redis Pub/Sub
+# Managing Subscription Connections, Disconnects, and Re-subscribing in Redis Pub/Sub
 
-## 1. Bài toán: subscriber không thể luôn trực tuyến
+## 1. The problem: subscribers cannot stay online forever
 
-Trong một nền tảng học trực tuyến sử dụng Redis, dịch vụ khóa học có thể phát thông báo **“đã có bài học mới”** để các dịch vụ WebSocket, API gateway hoặc cache invalidation nhận và cập nhật giao diện. Redis **Pub/Sub** là một cơ chế đơn giản để truyền thông điệp tới các kết nối **đang đăng ký** một channel.
+In an online learning platform backed by Redis, the course service may emit **"new lesson available"** notifications so WebSocket services, API gateways, or cache invalidators receive them and update views. Redis **Pub/Sub** is a straightforward mechanism for delivering messages to connections **actively subscribed** to a channel.
 
-Tuy nhiên, trong production, subscriber có thể:
+However, in production, a subscriber can:
 
-- Mất kết nối do mạng, proxy, firewall, idle timeout hoặc server restart.
-- Không còn kết nối sau Redis primary failover hoặc thay đổi topology Cluster.
-- Bị Redis ngắt vì consumer chậm, output buffer tăng hoặc server chịu tải.
-- Bị pod/container dừng, GC pause, CPU starvation hoặc deploy phiên bản mới.
-- Kết nối lại thành công nhưng **quên đăng ký lại** các channel.
-- Đăng ký lại được nhưng đã bỏ lỡ thông báo phát trong khoảng offline.
+- Lose connectivity due to network issues, proxies, firewalls, idle timeouts, or server restarts.
+- Drop its connection after a Redis primary failover or Cluster topology change.
+- Be disconnected by Redis because of slow consumption, growing output buffers, or server load.
+- Experience pod/container termination, GC pauses, CPU starvation, or rolling deployments.
+- Reconnect successfully yet **forget to re-subscribe** to channels.
+- Re-subscribe successfully yet miss notifications published during the offline window.
 
-Nếu chỉ viết một lần `SUBSCRIBE updates` lúc khởi động rồi coi là hoàn tất, ứng dụng có thể **âm thầm ngừng nhận sự kiện** sau khi kết nối mất và tái lập. Bài này giải thích cách thiết kế vòng đời subscriber, nhận diện ngắt kết nối, reconnect, resubscribe, đo tình trạng sức khỏe và lựa chọn cơ chế phục hồi khi thông điệp quan trọng.
+If you merely write `SUBSCRIBE updates` once at startup and treat it as done, the application can **silently stop receiving events** after a connection drops and recovers. This lesson explains how to design a subscriber lifecycle, detect disconnects, reconnect, resubscribe, measure health, and choose recovery strategies when messages matter.
 
-Bài thuộc chương **Pub/Sub và thông báo** của mô-đun Redis `DATABASE_ENGINE_KEY_VALUE_REDIS`, liên kết với connection management, Redis Cluster, Java client, persistence, Streams, TTL và chẩn đoán vận hành.
+This lesson belongs to the **Pub/Sub and Notifications** chapter of the Redis module `DATABASE_ENGINE_KEY_VALUE_REDIS`, linking with connection management, Redis Cluster, Java clients, persistence, Streams, TTLs, and operational diagnostics.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Giải thích semantics của `PUBLISH`, `SUBSCRIBE`, `PSUBSCRIBE`, `UNSUBSCRIBE` và trạng thái subscription trên **kết nối**.
-2. Phân biệt kết nối đang sống, đăng ký đã được xác nhận và ứng dụng đang xử lý callback bình thường.
-3. Hiểu Redis Pub/Sub là cơ chế **at-most-once ở mức phân phối Pub/Sub**, không lưu lịch sử và không replay khi client offline.
-4. Thiết kế vòng đời `CONNECT → SUBSCRIBE → ACTIVE → DISCONNECTED → RECONNECT → RESUBSCRIBE`.
-5. Dùng reconnect có exponential backoff, jitter, giới hạn tải và shutdown sạch.
-6. Viết Java/Jedis subscriber với connection chuyên dụng, xử lý lỗi, đăng ký lại và health check.
-7. Xử lý event gap bằng **reconciliation/snapshot/version** hoặc thay Pub/Sub bằng Redis Streams khi cần durability.
-8. Theo dõi trạng thái Redis Cluster, sharded Pub/Sub, số kết nối, backlog/output buffer và các lỗi thường gặp.
+1. Explain the semantics of `PUBLISH`, `SUBSCRIBE`, `PSUBSCRIBE`, `UNSUBSCRIBE`, and **connection-bound** subscription state.
+2. Distinguish a live connection, confirmed subscriptions, and normal application callback processing.
+3. Understand Redis Pub/Sub as **at-most-once at the Pub/Sub delivery level**, with no history storage or offline replay.
+4. Design the `CONNECT → SUBSCRIBE → ACTIVE → DISCONNECTED → RECONNECT → RESUBSCRIBE` lifecycle.
+5. Apply reconnects with exponential backoff, jitter, load capping, and clean shutdown.
+6. Write a Java/Jedis subscriber with a dedicated connection, error handling, re-subscription, and health checks.
+7. Handle event gaps via **reconciliation/snapshots/versions** or replace Pub/Sub with Redis Streams when durability is needed.
+8. Monitor Redis Cluster, sharded Pub/Sub, connection counts, backlogs/output buffers, and common failures.
 
-## 2. Pub/Sub hoạt động như thế nào?
+## 2. How does Pub/Sub work?
 
-Redis Pub/Sub gồm ba vai trò:
+Redis Pub/Sub involves three roles:
 
-- **Publisher:** gửi một message tới tên channel bằng `PUBLISH channel message`.
-- **Channel:** tên logic để phân phối thông điệp; **không phải Redis key dữ liệu**.
-- **Subscriber:** một Redis client đã thực hiện `SUBSCRIBE` hoặc `PSUBSCRIBE` trên kết nối còn hoạt động.
+- **Publisher:** sends a message to a channel name via `PUBLISH channel message`.
+- **Channel:** a logical name for routing messages; **not a Redis data key**.
+- **Subscriber:** a Redis client that issued `SUBSCRIBE` or `PSUBSCRIBE` on a live connection.
 
 ~~~mermaid
 flowchart LR
@@ -42,12 +42,12 @@ flowchart LR
     R --> S1["Subscriber A: WebSocket gateway"]
     R --> S2["Subscriber B: Cache invalidation"]
     R --> S3["Subscriber C: Metrics UI"]
-    D["Subscriber D: đang offline"] -. "Không nhận lại thông điệp cũ" .-> R
+    D["Subscriber D: offline"] -. "Does not receive old messages" .-> R
 ~~~
 
-Khi `PUBLISH` được thực thi, Redis gửi message tới những subscription phù hợp **đang tồn tại tại thời điểm đó**. Nó **không cất message vào một hàng đợi chờ người đăng ký về sau**.
+When `PUBLISH` runs, Redis delivers the message to matching subscriptions **existing at that instant**. It **does not place the message into a queue awaiting future subscribers**.
 
-### 2.1. Thí nghiệm với hai redis-cli
+### 2.1. Experiment with two redis-cli terminals
 
 **Terminal A – subscriber:**
 
@@ -55,7 +55,7 @@ Khi `PUBLISH` được thực thi, Redis gửi message tới những subscriptio
 SUBSCRIBE app:lab:lessons:updates
 ~~~
 
-`SUBSCRIBE` đưa kết nối vào trạng thái nhận message và trả phản hồi đăng ký. Terminal sẽ tiếp tục chờ dữ liệu; đó là trạng thái dự kiến, **không phải lệnh bị treo**.
+`SUBSCRIBE` switches the connection into message-receiving mode and returns a subscription reply. The terminal continues waiting for incoming data; this is expected behavior, **not a hung command**.
 
 **Terminal B – publisher:**
 
@@ -64,109 +64,109 @@ PUBLISH app:lab:lessons:updates "lesson-101:published"
 PUBLISH app:lab:lessons:updates "lesson-102:published"
 ~~~
 
-Terminal A có thể thấy hai thông điệp. Nếu Terminal A đóng kết nối **trước** khi Terminal B phát message, rồi A mở kết nối và subscribe lại, message đã phát **không tự được gửi lại**.
+Terminal A sees both messages. If Terminal A closes its connection **before** Terminal B publishes, and then A reopens and subscribes again, already-published messages **are not automatically resent**.
 
-### 2.2. PUBLISH trả số gì?
+### 2.2. What does PUBLISH return?
 
-`PUBLISH` thường trả **số subscriber client mà message được chuyển tới theo phạm vi lệnh và topology**, không phải:
+`PUBLISH` normally returns **the count of subscriber clients to which the message was delivered within command and topology scope**, not:
 
-- Số consumer đã xử lý nghiệp vụ xong.
-- Bằng chứng callback đã chạy thành công.
-- Một acknowledgement từ ứng dụng.
-- Số message được lưu bền.
-- Số request được retry an toàn.
+- The count of consumers that finished business processing.
+- Proof that callbacks executed successfully.
+- An application-level acknowledgment.
+- The count of durably persisted messages.
+- A count of safely retried requests.
 
-Số trả về của `PUBLISH` cần được diễn giải theo biến thể Pub/Sub và môi trường, nhất là Redis Cluster. Kể cả khi kết quả là số dương, publisher **không biết chắc** subscriber đã parse, xử lý hoặc ghi thành công vào hệ thống khác.
+The `PUBLISH` return count must be interpreted per Pub/Sub variant and environment, especially Redis Cluster. Even when positive, the publisher **cannot know for sure** whether subscribers parsed, processed, or persisted downstream state.
 
-## 3. Mô hình phân phối: at-most-once và không có replay
+## 3. Delivery model: at-most-once and no replay
 
-Redis Pub/Sub cổ điển cung cấp cơ chế **at-most-once delivery** ở mức giao thức: thông điệp được phân phối cho subscriber đang có subscription, nhưng không có cơ chế ghi bền, xác nhận xử lý, pending entries hay phát lại khi kết nối bị mất.
+Classic Redis Pub/Sub provides **at-most-once delivery** at the protocol layer: messages are delivered to active subscriptions, with no persistence, processing acknowledgments, pending lists, or replay across lost connections.
 
-Điều đó dẫn đến các tình huống:
+This leads to the following scenarios:
 
-| Tình huống | Kết quả có thể xảy ra |
+| Situation | Possible outcome |
 |---|---|
-| Publisher phát trước khi subscriber gửi `SUBSCRIBE` | Subscriber **không nhận** message cũ |
-| Subscriber đã gửi SUBSCRIBE nhưng kết nối mất trước khi nhận xác nhận | Không biết chắc subscription đã được thiết lập đến đâu |
-| Subscriber đang active rồi mạng bị đứt | Message phát trong khoảng offline có thể **mất vĩnh viễn** đối với subscriber đó |
-| Subscriber kết nối lại và SUBSCRIBE thành công | Chỉ tiếp tục nhận những message phù hợp **sau khi đăng ký** |
-| Callback nhận message rồi crash trước khi xử lý nghiệp vụ | Pub/Sub không tự retry event |
-| Publisher timeout sau `PUBLISH` | Publisher có thể không biết Redis đã phân phối chưa |
-| Subscriber cần xử lý lại sau nhiều ngày | Pub/Sub **không có lịch sử để đọc lại** |
-| Một service có 5 replica cùng SUBSCRIBE cùng channel | Mỗi replica đang subscribe đều có thể nhận bản sao; **không** phải work queue chia đều |
+| Publisher emits before subscriber sends `SUBSCRIBE` | Subscriber **misses** old messages |
+| Subscriber sends SUBSCRIBE but drops before ACK | Uncertain how far subscription setup progressed |
+| Subscriber is active then network breaks | Messages emitted while offline can be **permanently lost** for that subscriber |
+| Subscriber reconnects and SUBSCRIBEs successfully | Only receives matching messages **after re-subscribing** |
+| Callback receives message then crashes before business logic | Pub/Sub does not retry the event |
+| Publisher times out after `PUBLISH` | Publisher may not know whether Redis distributed it |
+| Subscriber needs to reprocess days later | Pub/Sub **has no history to re-read** |
+| A service runs 5 replicas all SUBSCRIBEd to one channel | Every subscribed replica can get a copy; **not** a load-balanced work queue |
 
-**At-most-once của Pub/Sub không có nghĩa là ứng dụng sẽ không bao giờ quan sát sự kiện trùng lặp.** Ví dụ một client đồng thời subscribe cùng channel qua `SUBSCRIBE` và một pattern `PSUBSCRIBE` khớp channel có thể nhận hai thông báo theo hai subscription. Ngoài ra publisher có thể gửi trùng do retry hoặc nhiều nguồn phát. Nếu xử lý lặp gây hậu quả, ứng dụng vẫn cần event ID và idempotency phù hợp.
+**Pub/Sub's at-most-once does not mean an application will never observe duplicate events.** For example, a client subscribed to both `SUBSCRIBE` on an exact channel and a matching `PSUBSCRIBE` pattern can receive two notifications across those two subscriptions. Publishers can also send duplicates due to retries or multiple emitters. Whenever duplicate execution causes harm, the application still needs event IDs and idempotency.
 
-### 3.1. Khác biệt với Redis Streams
+### 3.1. Differences from Redis Streams
 
-| Yêu cầu | Redis Pub/Sub | Redis Streams |
+| Requirement | Redis Pub/Sub | Redis Streams |
 |---|---|---|
-| Chuyển message tức thời tới client đang online | Phù hợp | Có thể dùng |
-| Lưu lịch sử message để đọc lại | **Không** | Có (trong retention của Stream) |
-| Consumer offline rồi đọc từ vị trí cũ | Không | Có thể dùng ID/cursor |
-| Consumer group chia việc giữa nhiều worker | Không | Có qua `XREADGROUP` |
-| Ack xử lý message | Không | Có `XACK` trong consumer group |
-| Theo dõi pending/reclaim | Không | Có cơ chế pending/claim |
-| Broadcast tới mỗi subscriber active | Có | Cần thiết kế consumer group/cursor phù hợp cho fan-out |
-| Phù hợp với cập nhật UI có thể tái dựng | Thường có | Có thể quá phức tạp |
-| Phù hợp với workflow không được bỏ sót | Không dùng Pub/Sub đơn thuần | Streams hoặc broker/DB có durability phù hợp |
+| Push messages immediately to online clients | Suitable | Usable |
+| Store message history for re-reading | **No** | Yes (within Stream retention) |
+| Offline consumer resumes from prior position | No | Yes via IDs/cursors |
+| Consumer group sharing work across workers | No | Yes via `XREADGROUP` |
+| Processing acknowledgment | No | `XACK` in consumer groups |
+| Pending tracking / reclaim | No | Pending/claim mechanisms |
+| Broadcast to every active subscriber | Yes | Requires separate consumer groups/cursors for fan-out |
+| Fits rebuildable UI updates | Often yes | May be unnecessarily complex |
+| Fits zero-loss workflows | Do not use Pub/Sub alone | Streams or durable broker/DB |
 
-Redis Streams cũng **không tự bảo đảm exactly-once end-to-end**: khi consumer crash, retry có thể xử lý lại; cần idempotency, retention và cấu hình persistence. Nhưng Streams cung cấp cơ chế đọc lại và acknowledgement mà Pub/Sub không có.
+Redis Streams also **do not guarantee end-to-end exactly-once automatically**: if a consumer crashes, retries can reprocess entries; idempotency, retention, and persistence configs are still required. Still, Streams provide replay and acknowledgment mechanisms that Pub/Sub lacks.
 
-**Nguyên tắc:** nếu mất một notification là chấp nhận được vì trạng thái có thể được lấy lại từ nguồn dữ liệu, Pub/Sub có thể hợp lý. Nếu mỗi event là công việc phải được xử lý, như thanh toán hoặc phát chứng chỉ, ưu tiên một message store/broker có replay và acknowledgement.
+**Rule of thumb:** if losing a notification is acceptable because state can be pulled from the source of truth, Pub/Sub can make sense. If every event is work that must run—such as payments or certificate issuance—prefer a message store/broker with replay and acknowledgments.
 
-## 4. Subscription là trạng thái của một kết nối
+## 4. Subscriptions are state tied to a connection
 
-### 4.1. Điều gì được lưu ở đâu?
+### 4.1. What is stored where?
 
-Subscription trong Redis Pub/Sub gắn với **client connection/session**. Không có Redis key đại diện cho “subscription của worker-1” để phục hồi sau reconnect.
+Subscriptions in Redis Pub/Sub live on the **client connection/session**. There is no Redis key representing "worker-1's subscription" to restore after reconnect.
 
-Ví dụ:
+Example:
 
 ~~~text
 Connection A:
   SUBSCRIBE lessons:updates users:presence
 
 Connection B:
-  Không SUBSCRIBE gì
+  No SUBSCRIBEs
 
-Khi connection A mất:
-  A không còn subscription trên Redis
-  B không tự thừa hưởng subscriptions của A
+When connection A drops:
+  A no longer has subscriptions on Redis
+  B does not automatically inherit A's subscriptions
 ~~~
 
-Vì vậy một socket mới không “tiếp tục” subscription cũ. Sau reconnect cần **gửi lại danh sách channel/pattern đang muốn theo dõi** và chờ các xác nhận đăng ký thích hợp.
+Thus a new socket does not "resume" old subscriptions. After reconnecting, you must **re-send the desired channel/pattern list** and wait for the corresponding subscription confirmations.
 
-### 4.2. Những thứ phải lưu ở ứng dụng
+### 4.2. What the application must track
 
-Ứng dụng nên quản lý riêng:
+The application should maintain separately:
 
-- **Desired subscriptions:** tập channel, pattern hoặc shard channel mà service *muốn* đăng ký, từ cấu hình hoặc state business.
-- **Active connection:** socket/client hiện đang subscribe.
-- **Acknowledged subscriptions:** các channel đã nhận confirmation từ Redis trên connection hiện tại.
-- **Generation/epoch:** lần kết nối thứ mấy, để bỏ callback/mã trạng thái đến từ kết nối cũ.
-- **Last message time:** thời điểm callback cuối, chỉ phục vụ metric; một channel ít traffic có thể im lặng hợp lệ.
-- **Last successful heartbeat:** chứng cứ riêng về đường kết nối nếu sử dụng PING/health protocol phù hợp.
-- **Reconciliation state:** snapshot version hoặc cursor ở nguồn dữ liệu có thẩm quyền nếu cần phát hiện khoảng mất message.
+- **Desired subscriptions:** the set of channels, patterns, or shard channels the service *wants* to listen to, from config or business state.
+- **Active connection:** the socket/client currently subscribed.
+- **Acknowledged subscriptions:** channels that have received confirmation from Redis on the current connection.
+- **Generation/epoch:** connection attempt counter, used to ignore callbacks/statuses arriving from an old connection.
+- **Last message time:** timestamp of the last callback, for metrics only; low-traffic channels can validly sit silent.
+- **Last successful heartbeat:** separate evidence of connection health if using `PING`/health protocols appropriately.
+- **Reconciliation state:** snapshot version or cursor in the authoritative data store when detecting message gaps is needed.
 
-Nếu thay đổi danh sách desired subscriptions khi runtime đang reconnect, bộ quản lý phải lấy snapshot danh sách mới sau khi kết nối được tái lập, tránh đăng ký lại một danh sách đã lỗi thời.
+If desired subscriptions change at runtime while reconnecting, the manager must read a fresh snapshot after re-establishing the connection so it does not re-subscribe to a stale list.
 
-### 4.3. Một connection subscribe có nên dùng để gọi GET/SET không?
+### 4.3. Should a subscribed connection execute GET/SET?
 
-Trong Redis Pub/Sub truyền thống, `SUBSCRIBE` đưa connection vào chế độ nhận luồng message liên tục. Với RESP2, các lệnh được phép khi client ở subscribed state bị hạn chế; RESP3 có thể cho phép gửi các lệnh khác trong subscribed state, nhưng điều đó **không có nghĩa nên dùng một connection cho mọi nghiệp vụ**.
+In traditional Redis Pub/Sub, `SUBSCRIBE` puts a connection into continuous message-stream mode. Under RESP2, commands permitted in the subscribed state are restricted; RESP3 may allow other commands while subscribed, yet that **does not mean one connection should serve all business operations**.
 
-Thiết kế Java thường nên dành:
+Java designs should generally dedicate:
 
-- Một **connection chuyên dụng** cho subscription và callback.
-- Một connection/connection pool riêng cho các lệnh `GET`, `SET`, `PUBLISH` và truy vấn nghiệp vụ.
-- Một luồng xử lý message hoặc queue nội bộ có giới hạn để không chặn network reader.
-- Một thành phần quản lý reconnect và readiness tách khỏi producer.
+- One **dedicated connection** for subscriptions and callbacks.
+- A separate connection / connection pool for `GET`, `SET`, `PUBLISH`, and business queries.
+- A message-processing thread or bounded internal queue so the network reader is never blocked.
+- A reconnect and readiness manager decoupled from producers.
 
-Không mượn connection subscription từ pool rồi trả về pool khi nó vẫn đang subscribed. Không gọi `GET` nặng hoặc thao tác blocking trong callback trên cùng connection nếu thư viện không hỗ trợ an toàn.
+Never borrow a subscriber connection from a pool and return it while still subscribed. Never run heavy `GET`s or blocking operations inside callbacks on the same connection unless the library explicitly supports it safely.
 
-## 5. Vòng đời kết nối subscriber
+## 5. Subscriber connection lifecycle
 
-### 5.1. State machine cơ bản
+### 5.1. Basic state machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -185,206 +185,205 @@ stateDiagram-v2
     STOPPING --> [*]
 ~~~
 
-Một subscriber thực tế có thể theo dõi thêm trạng thái `DEGRADED` nếu chỉ một phần subscriptions được ACK hoặc message handler bị quá tải.
+A real-world subscriber may also track a `DEGRADED` state if only a subset of subscriptions is ACKed or message handlers fall behind.
 
-| Trạng thái | Điều kiện và hành động cần có |
+| State | Condition and required actions |
 |---|---|
-| `DISCONNECTED` | Không có connection đang hoạt động |
-| `CONNECTING` | Mở socket, TLS, authentication, connect timeout |
-| `SUBSCRIBING` | Gửi SUBSCRIBE/PSUBSCRIBE/SSUBSCRIBE theo cấu hình |
-| `ACTIVE` | Đã nhận ACK cho toàn bộ subscription bắt buộc |
-| `BACKOFF` | Đóng connection hỏng, chờ trước retry |
-| `DEGRADED` (nếu dùng) | Connection còn nhưng thiếu subscription/handler không theo kịp |
-| `STOPPING` | Không tạo reconnect mới, giải phóng connection/worker |
+| `DISCONNECTED` | No active connection |
+| `CONNECTING` | Open socket, TLS, authentication, connect timeout |
+| `SUBSCRIBING` | Send configured SUBSCRIBE/PSUBSCRIBE/SSUBSCRIBE commands |
+| `ACTIVE` | Received ACKs for all mandatory subscriptions |
+| `BACKOFF` | Close broken connection, wait before retrying |
+| `DEGRADED` (optional) | Connection up but missing subscriptions or falling behind |
+| `STOPPING` | Stop scheduling reconnects, release connections/workers |
 
-Trạng thái **ACTIVE** nên dựa trên **ACK của Redis cho subscription cần thiết**, không chỉ sự kiện TCP connected. Một kết nối đã mở nhưng chưa hoàn thành `SUBSCRIBE` không chứng minh thông báo hiện tại sẽ đến.
+The **ACTIVE** state should depend on **Redis ACKs for required subscriptions**, not just the TCP connected event. An open socket that has not finished `SUBSCRIBE` does not guarantee current notifications will arrive.
 
-### 5.2. CONNECTING không chỉ là mở TCP
+### 5.2. CONNECTING is more than opening TCP
 
-Đối với Redis được bảo vệ bằng TLS/ACL, cần hoàn tất:
+For Redis protected by TLS/ACLs, complete:
 
 1. DNS/endpoint resolution.
-2. TCP connect trong timeout.
-3. TLS handshake và xác minh certificate/hostname theo chính sách.
-4. Xác thực Redis `AUTH` hoặc ACL credentials.
-5. Thiết lập client metadata nếu cần và được phép.
-6. Gửi subscription commands, nhận ACK.
+2. TCP connect within timeout.
+3. TLS handshake and certificate/hostname verification per policy.
+4. Redis `AUTH` or ACL credential authentication.
+5. Client metadata setup if needed and allowed.
+6. Issuing subscription commands and awaiting ACKs.
 
-Kết nối TCP thành công nhưng xác thực thất bại hoặc thiếu quyền channel không phải subscriber healthy. Ngược lại, một chứng chỉ sai không nên được “chữa” bằng cách tắt xác minh TLS.
+A TCP connection that fails authentication or lacks channel permissions is not a healthy subscriber. Conversely, never "fix" a bad certificate by disabling TLS verification.
 
-### 5.3. SUBSCRIBING phải chờ ACK
+### 5.3. SUBSCRIBING must wait for ACKs
 
-Redis gửi phản hồi theo loại `subscribe`/`psubscribe`/`ssubscribe` để báo việc đăng ký và số subscription trên connection (hình thức phản hồi phụ thuộc RESP/client). Nhiều thư viện Java chuyển chúng thành callback như `onSubscribe`.
+Redis emits replies of type `subscribe`/`psubscribe`/`ssubscribe` to confirm registration and the connection's subscription count (exact format depends on RESP/client). Many Java libraries surface these via callbacks like `onSubscribe`.
 
-Nếu service yêu cầu ba channel, state manager cần xác nhận cả ba đã được ACK trước khi báo **fully ready**. Nếu thêm channel động, cập nhật desired set và chờ ACK riêng cho channel mới.
+If a service requires three channels, the state manager must verify all three are ACKed before reporting **fully ready**. When adding channels dynamically, update the desired set and wait for ACKs on the newly added channels.
 
-Khi mạng đứt ngay trong SUBSCRIBING, không tự tin rằng subscription đã được tạo. Đóng connection cũ, mở connection mới và **gửi lại toàn bộ desired subscriptions**.
+If the network breaks mid-`SUBSCRIBING`, never assume subscriptions took effect. Close the old connection, open a new one, and **re-send the full desired subscription set**.
 
-### 5.4. ACTIVE không chứng minh không có message bị mất
+### 5.4. ACTIVE does not prove zero missed messages
 
-Khi connection ACTIVE, nó sẵn sàng nhận các message tương ứng; nhưng:
+When a connection is ACTIVE, it is ready to receive matching messages; however:
 
-- Callback có thể bị backlog và xử lý rất chậm.
-- Redis có thể đã cắt connection do output buffer.
-- Lỗi mạng có thể chưa được OS/client phát hiện ngay.
-- Một khoảng offline ngắn trong lần failover vừa qua vẫn có thể đã làm mất message.
+- Callbacks may be backlogged and processing slowly.
+- Redis may have just severed the connection due to output buffers.
+- A network drop might not yet be detected by the OS/client.
+- A brief offline window during a recent failover may already have caused missed messages.
 
-Vì vậy trạng thái health cần kết hợp **kết nối + subscription ACK + heartbeat/giám sát + handler throughput**. Quan trọng hơn: cần cơ chế tự phục hồi state sau gián đoạn đối với use case có yêu cầu consistency.
+Therefore, health state must combine **connectivity + subscription ACKs + heartbeats/monitoring + handler throughput**. More importantly, include state self-healing after interruptions for consistency-sensitive use cases.
 
-## 6. Mất kết nối xảy ra lúc nào và phát hiện ra sao?
+## 6. When do disconnects happen and how are they detected?
 
-### 6.1. Các nguyên nhân thường gặp
+### 6.1. Common causes
 
-| Nguyên nhân | Dấu hiệu có thể thấy | Điều cần làm |
+| Cause | Observable signs | Action needed |
 |---|---|---|
-| Redis restart | EOF, connection reset, reconnect fail tạm thời | Tạo kết nối mới và resubscribe |
-| Primary failover | Mất socket, redirect/topology đổi | Redis client thích hợp, discover node mới, resubscribe |
-| NAT/LB idle timeout | Kết nối im lặng lâu, sau đó timeout hoặc reset | Keepalive/heartbeat và idle timeout phù hợp |
-| Network partition | Không đọc được dữ liệu, socket treo trước khi timeout | Read/heartbeat timeout, retry có giới hạn |
-| Server output buffer đầy | Subscriber chậm, Redis chủ động đóng kết nối | Giảm tải callback, giới hạn queue, giám sát output buffers |
-| Pod shutdown/deploy | Subscriber thread bị dừng | Graceful shutdown; không kỳ vọng message trong thời gian offline |
-| ACL thay đổi | Lệnh subscribe bị từ chối | Sửa quyền channel theo nguyên tắc tối thiểu |
-| Quá nhiều connection/retry | Connection failures hoặc quá tải | Backoff, jitter, pool/connection budget |
-| Redis Cluster resharding | Shard channel đổi nơi phục vụ | Refresh topology, subscribe lại theo client hỗ trợ |
-| Message handler exception | Callback chết hoặc ngừng drain | Bao lỗi callback, metric, restart handler nếu cần |
+| Redis restart | EOF, connection reset, transient reconnect errors | Open new connection and resubscribe |
+| Primary failover | Socket drop, redirects/topology changes | Use cluster/sentinel-capable client, discover new node, resubscribe |
+| NAT/LB idle timeout | Connection silent long, then times out or resets | Configure appropriate keepalive/heartbeat and idle timeouts |
+| Network partition | No reads arriving, socket hangs until timeout | Read/heartbeat timeouts, bounded retries |
+| Server output buffer full | Slow subscriber; Redis actively closes connection | Trim callback work, bound queues, monitor output buffers |
+| Pod shutdown/deploy | Subscriber thread stopped | Graceful shutdown; don't expect messages while offline |
+| ACL change | Subscribe command rejected | Fix least-privilege channel permissions |
+| Excessive connections/retries | Connection failures or overload | Backoff, jitter, pool/connection budgets |
+| Redis Cluster resharding | Shard channel moves to another owner | Refresh topology, re-subscribe per client support |
+| Message handler exception | Callback dies or stops draining | Catch handler errors, emit metrics, restart handler if needed |
 
-### 6.2. “Không nhận message 5 phút” chưa chắc là mất kết nối
+### 6.2. "No messages for 5 minutes" does not mean disconnected
 
-Một channel chỉ phát thông báo khi khóa học có bài mới có thể không có traffic hàng giờ. **Im lặng không phải lỗi kết nối**.
+A channel that only emits when a course adds a lecture can legitimately stay silent for hours. **Silence is not a connection error**.
 
-Để phát hiện half-open connection, có thể dùng cơ chế được client Redis hỗ trợ:
+To detect half-open connections, use mechanisms supported by your Redis client:
 
-- TCP keepalive với cấu hình phù hợp.
-- Heartbeat `PING` trên subscribed connection theo semantics RESP/client đang dùng.
-- Theo dõi kết quả/callback heartbeat trong timeout riêng.
-- Kết hợp failure của socket read, write, TLS và các lỗi protocol.
-- Chủ động kiểm tra readiness theo trạng thái state machine, không theo số message đã thấy.
+- Properly tuned TCP keepalive.
+- Heartbeat `PING` on the subscribed connection per RESP/client semantics.
+- Tracking heartbeat replies/callbacks with a dedicated timeout.
+- Monitoring socket read/write, TLS, and protocol errors.
+- Checking readiness via the state machine, never via message arrival counts.
 
-`PING` có những hành vi phản hồi khác nhau trong Pub/Sub subscribed mode so với normal Redis command; hãy để client library điều phối nếu thư viện hỗ trợ, không viết chung một reader RESP2/RESP3 bằng cách giả định mọi reply đều có cùng shape.
+`PING` behaves differently in Pub/Sub subscribed mode than for normal Redis commands; let the client library coordinate it if supported rather than writing a naive RESP2/RESP3 reader assuming every reply has the same shape.
 
-Không bật heartbeat quá thường xuyên đến mức mỗi service instance gửi hàng nghìn lệnh/giây. Xác định timeout lớn hơn dao động bình thường của mạng và tình trạng Redis.
+Do not set heartbeats so aggressively that every service instance sends thousands of commands per second. Choose timeouts larger than normal network jitter and Redis latency spikes.
 
-### 6.3. Giới hạn output buffer của Pub/Sub
+### 6.3. Pub/Sub output buffer limits
 
-Một subscriber xử lý quá chậm vẫn có thể làm Redis gửi message nhanh hơn client đọc. Redis giữ dữ liệu đang chờ gửi ở **client output buffer**. Nếu vượt hard/soft limit cho Pub/Sub clients, Redis có thể ngắt kết nối để bảo vệ bộ nhớ server.
+A slow subscriber can still cause Redis to queue messages faster than the client reads them. Redis holds pending outbound data in the **client output buffer**. If soft/hard limits for Pub/Sub clients are exceeded, Redis disconnects the client to protect server memory.
 
-Đây là trường hợp nguy hiểm vì code có thể tự reconnect liên tục nhưng **mỗi lần lại bị cắt**, mất nhiều message hơn.
+This is treacherous because naive code keeps reconnecting only to be **cut off repeatedly**, losing even more messages.
 
-Các giải pháp:
+Solutions:
 
-1. Callback chỉ parse/validate tối thiểu, chuyển sang một queue/worker có **giới hạn**.
-2. Không chạy HTTP, SQL query chậm hoặc long-running task ngay trên callback network reader.
-3. Đo callback latency, queue length, số message bị từ chối do overflow.
-4. Scale downstream hoặc chọn Stream/queue nếu cần xử lý mọi event.
-5. Không đơn giản tăng output buffer limit vô hạn để che giấu thiết kế consumer chậm.
+1. Callbacks only do minimal parse/validation and push into a **bounded** queue/worker.
+2. Never run HTTP calls, slow SQL queries, or long-running tasks directly on the network reader callback.
+3. Measure callback latency, queue depth, and overflow drops.
+4. Scale downstream consumers or switch to Streams/queues if every event must be processed.
+5. Never simply raise output buffer limits infinitely to mask a slow consumer design.
 
-Thông số quản trị `client-output-buffer-limit pubsub` cần quyền quản trị và có thể khác theo phiên bản/bản phân phối. Không tự thay cấu hình production khi chưa đo và phê duyệt.
+Administrative settings like `client-output-buffer-limit pubsub` require admin privileges and vary by Redis version/distribution. Never alter production settings without measuring and approval.
 
-## 7. SUBSCRIBE, PSUBSCRIBE và đăng ký chồng nhau
+## 7. SUBSCRIBE, PSUBSCRIBE, and overlapping subscriptions
 
-### 7.1. Channel cụ thể
+### 7.1. Exact channels
 
 ~~~redis
 SUBSCRIBE app:lab:lessons:updates app:lab:users:presence
 ~~~
 
-Connection đó đăng ký hai channel. Có thể dùng `UNSUBSCRIBE channel` để bỏ một channel, hoặc `UNSUBSCRIBE` không argument để bỏ các đăng ký channel loại này theo semantics lệnh.
+The connection registers two channels. Use `UNSUBSCRIBE channel` to drop one, or `UNSUBSCRIBE` with no arguments to drop direct channel subscriptions per command semantics.
 
-### 7.2. Pattern subscription
+### 7.2. Pattern subscriptions
 
 ~~~redis
 PSUBSCRIBE app:lab:lessons:*
 ~~~
 
-`PSUBSCRIBE` dùng glob-style pattern để nhận các channel khớp, chẳng hạn `app:lab:lessons:updates` và `app:lab:lessons:comments`.
+`PSUBSCRIBE` uses glob-style patterns to match channels such as `app:lab:lessons:updates` and `app:lab:lessons:comments`.
 
-`PUNSUBSCRIBE` bỏ pattern subscription. Đối với service có hàng nghìn channel tenant-specific, pattern có thể đơn giản hóa việc đăng ký, nhưng phạm vi nhận message cũng rộng hơn. Cần quản lý ACL, parse đúng channel gốc và tránh subscribe tất cả tenant khi service chỉ được phép xử lý một tenant.
+`PUNSUBSCRIBE` removes pattern subscriptions. For services with thousands of tenant-specific channels, patterns simplify registration but widen listening scope. Enforce ACLs, parse the actual channel name, and avoid subscribing to all tenants when a service should only handle one.
 
-### 7.3. Một thông điệp có thể đến nhiều lần do subscription chồng nhau
+### 7.3. A message can arrive multiple times due to overlapping subscriptions
 
-Ví dụ một client có:
+Suppose one client runs:
 
 ~~~redis
 SUBSCRIBE app:lab:lessons:updates
 PSUBSCRIBE app:lab:lessons:*
 ~~~
 
-Khi publisher gửi lên `app:lab:lessons:updates`, client có thể nhận cả một thông báo theo `message` và một thông báo theo `pmessage`. Đó không phải Redis đã lưu/replay cùng message, mà do **hai subscription khác nhau cùng match**.
+When a publisher publishes to `app:lab:lessons:updates`, the client can receive both a `message` frame and a `pmessage` frame. That is not Redis storing and replaying the message—it is **two distinct subscriptions matching**.
 
-Nếu ứng dụng yêu cầu mỗi event xử lý tối đa một lần, tránh overlapping subscriptions hoặc dùng event ID để deduplicate ở tầng handler.
+If business logic requires processing each event at most once, avoid overlapping subscriptions or deduplicate by event ID in the handler.
 
-### 7.4. Channel không phải Redis key
+### 7.4. A channel is not a Redis key
 
-Tên channel như `app:lab:lessons:updates` không hiện ra như một key vì `PUBLISH` hoặc `SUBSCRIBE` không tạo Redis key dữ liệu. `TTL channel` hoặc `GET channel` không cho biết thời gian giữ Pub/Sub message. Không thể cài TTL cho chính subscription để tự replay hay xem danh sách message đã qua.
+A channel name like `app:lab:lessons:updates` does not appear as a key because `PUBLISH` and `SUBSCRIBE` create no Redis data key. `TTL channel` or `GET channel` will not reveal message retention. You cannot set a TTL on a subscription to trigger auto-replay or list past messages.
 
-Redis Pub/Sub thông thường cũng không bị tách riêng theo **database index** như key `SELECT 0` và `SELECT 1`. Không dùng database index làm ranh giới tenant của channel; dùng tên channel, ACL và authorization riêng.
+Standard Redis Pub/Sub is also not isolated by **database index** like keys under `SELECT 0` and `SELECT 1`. Never use database indices as tenant boundaries for channels; use channel naming, ACLs, and explicit authorization.
 
+## 8. Designing safe reconnect and resubscribe
 
-## 8. Thiết kế reconnect và resubscribe an toàn
+### 8.1. Reconnecting is not just calling SUBSCRIBE again
 
-### 8.1. Reconnect không phải chỉ gọi SUBSCRIBE lần nữa
+When a connection is broken, calling `SUBSCRIBE` on the stale connection object just produces repeated errors. The recovery flow should:
 
-Khi connection đã hỏng, gọi `SUBSCRIBE` trên object connection cũ có thể chỉ tạo ra lỗi lặp lại. Vòng phục hồi nên:
+1. Mark the **current connection generation inactive**.
+2. Ignore callbacks/ACKs arriving from old generations if the client distinguishes them.
+3. Safely close or discard the broken connection.
+4. Wait using **backoff with jitter**, avoiding simultaneous reconnects across all instances.
+5. Open a **brand-new connection**, authenticate, and negotiate TLS if configured.
+6. Read a fresh snapshot of current **desired subscriptions**.
+7. Send appropriate `SUBSCRIBE`/`PSUBSCRIBE`/`SSUBSCRIBE` commands.
+8. Wait for ACKs for the required list before marking `ACTIVE`.
+9. Trigger or finish **business resync** if state might have changed while offline.
+10. Resume heartbeat, callback, and network monitoring.
 
-1. Đánh dấu **connection generation hiện tại không còn active**.
-2. Dừng xử lý những callback/ACK đến từ generation cũ nếu client có cơ chế phân biệt.
-3. Đóng hoặc loại bỏ connection cũ một cách an toàn.
-4. Chờ **backoff có jitter**, tránh mọi instance reconnect cùng lúc.
-5. Tạo **connection hoàn toàn mới**, xác thực và thiết lập TLS nếu cần.
-6. Lấy snapshot **desired subscriptions** đang có hiệu lực.
-7. Gửi `SUBSCRIBE`/`PSUBSCRIBE`/`SSUBSCRIBE` thích hợp.
-8. Đợi ACK cho danh sách cần thiết rồi mới đánh dấu `ACTIVE`.
-9. Khởi động hoặc hoàn thành **resync nghiệp vụ** nếu state có thể đã thay đổi trong lúc offline.
-10. Tiếp tục theo dõi heartbeat, callback và trạng thái mạng.
+Re-sending `SUBSCRIBE` after reconnect never restores old messages. Resubscribing restores only the **future message path**.
 
-Việc gửi lại `SUBSCRIBE` sau reconnect không khôi phục message cũ. Resubscribe chỉ phục hồi **đường nhận message tương lai**.
+### 8.2. Why exponential backoff + jitter?
 
-### 8.2. Vì sao cần exponential backoff + jitter?
+Suppose a Redis primary restarts. If 2,000 pods immediately retry every 10 ms, the freshly restarted Redis faces a **retry storm**: hundreds of thousands of connect/auth/subscribe bursts in seconds, prolonging the outage.
 
-Giả sử Redis primary restart. Nếu 2.000 pod lập tức retry mỗi 10 ms, Redis mới khởi động phải xử lý một **retry storm**: hàng trăm nghìn lần kết nối/xác thực/subscribe trong thời gian ngắn. Nó có thể kéo dài sự cố.
-
-Một công thức backoff điển hình:
+A typical backoff formula:
 
 \[
 D_{\mathrm{cap}}(n)=\min(D_{\max}, D_0\times 2^n)
 \]
 
-Chọn full jitter:
+Choosing full jitter:
 
 \[
 D_{\mathrm{retry}} \sim \mathrm{Uniform}(0,D_{\mathrm{cap}}(n)).
 \]
 
-Ví dụ giả định `D0=250 ms`, `Dmax=30 s`:
+Example assuming `D0=250 ms`, `Dmax=30 s`:
 
-| Lần thất bại n | Trần thời gian trước jitter | Khoảng jitter |
+| Failure count n | Pre-jitter cap | Jitter range |
 |---:|---:|---:|
 | 0 | 250 ms | 0–250 ms |
 | 1 | 500 ms | 0–500 ms |
-| 2 | 1.000 ms | 0–1.000 ms |
-| 3 | 2.000 ms | 0–2.000 ms |
-| 4 | 4.000 ms | 0–4.000 ms |
-| 7 | 30.000 ms (capped) | 0–30.000 ms |
+| 2 | 1,000 ms | 0–1,000 ms |
+| 3 | 2,000 ms | 0–2,000 ms |
+| 4 | 4,000 ms | 0–4,000 ms |
+| 7 | 30,000 ms (capped) | 0–30,000 ms |
 
-Đây là **tham số tham khảo**, không phải cấu hình bắt buộc. Nên kiểm tra timeout thực tế, load balancer, số replica ứng dụng, Kubernetes liveness/readiness và mức tải Redis.
+These are **reference parameters**, not mandatory defaults. Tune against actual timeouts, load balancers, replica counts, Kubernetes liveness/readiness probes, and Redis capacity.
 
-Chú ý:
+Notes:
 
-- Đặt trần backoff để có cơ hội phục hồi khi hệ thống ổn định.
-- **Reset counter** sau một giai đoạn kết nối khỏe mạnh đủ dài, không chỉ sau vài mili giây connected.
-- Hạn chế logging stack trace trùng lặp ở mọi lần retry; có metric và log theo nhịp.
-- Phân biệt lỗi **có thể phục hồi** (network, failover) với lỗi **cấu hình** (sai password, TLS certificate, channel ACL). Lỗi cấu hình cần alert và xử lý, không chỉ spin retry.
-- Khi ứng dụng chuẩn bị shutdown, hủy lịch reconnect, không tạo connection mới.
+- Cap backoff so services recover promptly once Redis stabilizes.
+- **Reset the counter** only after a sustained healthy connected period, not after a few milliseconds of connection.
+- Avoid spamming identical stack traces on every retry; use metrics and rate-limited logs.
+- Separate **recoverable errors** (network, failover) from **configuration errors** (wrong password, bad TLS cert, channel ACL denial). Config errors need alerts and fixes, not endless retry loops.
+- When shutting down, cancel pending reconnect timers and open no new connections.
 
-### 8.3. Ranh giới retry trong một ứng dụng nhiều worker
+### 8.3. Retry boundaries in a multi-worker application
 
-Nếu nhiều thread phát hiện socket lỗi cùng lúc, không nên mỗi thread tự mở một subscriber connection mới. Chỉ nên có **một state machine/owner** quản lý một subscription group trên mỗi instance, hoặc cơ chế điều phối rõ ràng giữa các kết nối.
+If multiple threads detect a socket failure at once, each thread must not spawn a new subscriber connection. Have **one state machine/owner** per subscription group per instance, or explicit coordination across connections.
 
-Có thể đặt một cờ trạng thái `reconnecting` hoặc một single-thread executor phụ trách. Những thread còn lại ghi nhận trạng thái degraded, không tự đăng ký lại cùng group mà không có kế hoạch.
+Use a `reconnecting` state flag or a dedicated single-threaded supervisor executor. Other threads mark degraded state rather than blindly re-subscribing the same group.
 
 ### 8.4. Dynamic subscriptions
 
-Một WebSocket gateway có thể thay đổi danh sách channel theo các lớp mà người học tham gia:
+A WebSocket gateway might update its channel list as learners join or leave classes:
 
 ~~~text
 Desired at 10:00:
@@ -396,44 +395,44 @@ Desired at 10:05:
   app:tenant:t42:class:redis301
 ~~~
 
-Nếu disconnect lúc 10:03, rồi reconnect lúc 10:06, nó phải đăng ký theo **desired state lúc 10:06**, không lấy danh sách cũ từ lần subscribe đầu.
+If disconnected at 10:03 and reconnected at 10:06, it must subscribe to the **10:06 desired state**, not the stale initial list.
 
-Để tránh race:
+To prevent races:
 
-- Duy trì desired subscriptions trong cấu trúc được bảo vệ đồng thời.
-- Khi reconnect, đọc snapshot cấu hình và xác định version của desired set.
-- Chờ ACK, kiểm tra liệu desired set đã đổi trong quá trình đó chưa.
-- Áp dụng delta `SUBSCRIBE`/`UNSUBSCRIBE` còn thiếu sau khi kết nối mới ACTIVE.
-- Nếu subscription không còn quyền, gỡ subscription và ngừng đưa message ra người dùng dù callback cũ chưa hết.
+- Store desired subscriptions in a concurrency-safe structure.
+- On reconnect, snapshot the config and record the desired set's version.
+- After ACKs arrive, check whether the desired set changed in the meantime.
+- Apply any missing `SUBSCRIBE`/`UNSUBSCRIBE` delta once the new connection is ACTIVE.
+- If a subscription is no longer authorized, remove it and stop forwarding messages to users even if trailing callbacks arrive.
 
-### 8.5. Tránh vòng lặp subscribe duplicate
+### 8.5. Avoiding duplicate subscribe loops
 
-`SUBSCRIBE` lặp lại cùng channel trên **cùng một connection** không tạo thêm nhiều subscription độc lập cho chính channel đó theo cách người dùng có thể tưởng. Nhưng ứng dụng có thể mở **nhiều connection** và subscribe cùng channel, dẫn đến mỗi connection đều nhận bản sao message.
+Repeating `SUBSCRIBE` for the same channel on **the same connection** does not multiply independent subscriptions for that channel the way some expect. However, opening **multiple connections** subscribed to the same channel delivers a copy to every connection.
 
-Nếu hệ thống dùng một instance với nhiều worker threads, cần quyết định **một connection nhận rồi fan-out nội bộ** hay **mỗi worker subscribe riêng**. Cả hai có thể hợp lý nhưng có semantics và chi phí khác nhau.
+In an instance with multiple worker threads, decide explicitly between **one connection receiving and fanning out internally** vs. **each worker subscribing separately**. Both work, with different semantics and resource costs.
 
-## 9. Java/Jedis: subscriber chặn luồng và connection chuyên dụng
+## 9. Java/Jedis: thread-blocking subscribers and dedicated connections
 
-### 9.1. Vì sao subscribe thường là blocking call?
+### 9.1. Why is subscribe typically a blocking call?
 
-Ở Jedis, `jedis.subscribe(listener, channel)` thường **chặn luồng gọi** để đọc message và gọi callback đến khi unsubscribe hoặc connection bị đóng. Không gọi trực tiếp trong main thread của API server nếu cần khởi động và phục vụ request khác.
+In Jedis, `jedis.subscribe(listener, channel)` normally **blocks the calling thread** to read messages and invoke callbacks until unsubscribed or disconnected. Never invoke it directly on an API server's main startup/request thread.
 
-Mẫu kiến trúc:
+Architecture pattern:
 
 ~~~mermaid
 flowchart LR
-    A["Redis Pub/Sub connection"] --> B["Subscriber thread: read + callback nhanh"]
+    A["Redis Pub/Sub connection"] --> B["Subscriber thread: fast read + callback"]
     B --> C["Bounded in-process queue"]
     C --> D["Application worker"]
-    D --> E["Cập nhật UI/cache"]
-    X["Redis command pool"] --> F["GET/SET/PUBLISH nghiệp vụ"]
+    D --> E["Update UI / cache"]
+    X["Redis command pool"] --> F["Business GET/SET/PUBLISH"]
 ~~~
 
-Một callback chậm có thể cản trở việc đọc message mới, làm output buffer Redis tăng. Vì vậy handler trên network reader nên **ngắn và không blocking**; ví dụ chỉ parse metadata cần thiết rồi đẩy tới một queue có giới hạn.
+A slow callback stalls reading subsequent messages, causing Redis output buffers to grow. Keep network reader handlers **short and non-blocking**—for example, parsing essential metadata and pushing into a bounded queue.
 
-### 9.2. Ví dụ Jedis nhận message và ACK subscription
+### 9.2. Jedis example receiving messages and subscription ACKs
 
-Ví dụ giả định Redis lab chạy trên `127.0.0.1:6379`, Jedis version có API `JedisPubSub`:
+Example assumes a lab Redis at `127.0.0.1:6379` and a Jedis version supporting `JedisPubSub`:
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -462,17 +461,17 @@ public class SubscribeOnceDemo {
 }
 ~~~
 
-Trong một terminal khác, phát:
+In another terminal, publish:
 
 ~~~redis
 PUBLISH app:lab:lessons:updates "lesson-101:published"
 ~~~
 
-Ví dụ này chứng minh luồng callback nhưng **chưa phải production subscriber**, vì nó không có reconnect/backoff, không có bounded queue, không quản lý readiness hoặc shutdown.
+This example demonstrates callback flow but **is not a production subscriber**, lacking reconnect/backoff, bounded queues, readiness tracking, and clean shutdown.
 
-### 9.3. Ví dụ vòng reconnect có giới hạn
+### 9.3. Bounded reconnect loop example
 
-Đây là một ví dụ **minh họa phần cốt lõi** của Jedis reconnect loop trên một subscriber thread. Các version Jedis khác nhau có thể đổi exception type, callback và overload, vì vậy cần kiểm tra API phiên bản dự án khi triển khai.
+This example **illustrates the core mechanics** of a Jedis reconnect loop on a subscriber thread. Different Jedis versions may vary exception types, callbacks, and overloads, so verify against your project's dependency version.
 
 ~~~java
 import java.util.concurrent.ThreadLocalRandom;
@@ -500,7 +499,7 @@ public final class ReconnectingSubscriber implements Runnable {
                     @Override
                     public void onSubscribe(String channel, int count) {
                         if (CHANNEL.equals(channel)) {
-                            subscribed = true; // ACK cho generation này
+                            subscribed = true; // ACK for this generation
                         }
                     }
 
@@ -509,17 +508,17 @@ public final class ReconnectingSubscriber implements Runnable {
                         try {
                             handleFast(channel, message);
                         } catch (RuntimeException ex) {
-                            // Ghi metric/log theo chính sách, đừng làm chết reader.
+                            // Emit metrics/logs per policy; never kill the reader.
                             System.err.println("Handler error: "
                                 + ex.getClass().getSimpleName());
                         }
                     }
                 };
 
-                jedis.subscribe(listener, CHANNEL); // chặn tới khi kết thúc
+                jedis.subscribe(listener, CHANNEL); // blocks until exit
                 failures = 0;
             } catch (JedisException ex) {
-                // Mất kết nối/Redis error; phân loại lại nếu là ACL/config.
+                // Lost connection / Redis error; classify ACL/config failures separately.
                 System.err.println("Subscriber failure: "
                     + ex.getClass().getSimpleName());
                 failures = Math.min(failures + 1, 16);
@@ -545,7 +544,7 @@ public final class ReconnectingSubscriber implements Runnable {
     }
 
     private void handleFast(String channel, String message) {
-        // Production: validate, offer vào bounded queue; không gọi API chậm.
+        // Production: validate, offer to bounded queue; never call slow APIs.
         System.out.println(channel + ": " + message);
     }
 
@@ -555,40 +554,40 @@ public final class ReconnectingSubscriber implements Runnable {
 
     public void requestStop() {
         running = false;
-        // Cần đóng/unsubscribe active connection theo API Jedis sử dụng.
+        // Must close/unsubscribe active connection per Jedis API in use.
     }
 }
 ~~~
 
-**Giới hạn ví dụ**:
+**Limitations of this example**:
 
-1. `requestStop()` mới đổi flag; **nó chưa đủ đánh thức một luồng đang blocking trong `subscribe()`**. Production cần giữ reference listener/connection, gọi cơ chế `unsubscribe` hoặc đóng connection theo API Jedis version, join thread có timeout và shutdown sạch.
-2. Mẫu chỉ đăng ký **một channel tĩnh**. Với nhiều channel/pattern, cần ACK set, desired-state version và cập nhật động.
-3. Đoạn này chỉ xử lý runtime exception từ callback và Jedis; những lỗi bất thường khác cần policy riêng.
-4. Mẫu không có heartbeat/half-open detection, readiness timeout, bounded queue hoặc state resync.
-5. `failures=0` sau subscribe trả về **không chứng minh connection đã ổn định dài hạn**. Production nên reset backoff sau một khoảng ACTIVE khỏe mạnh hoặc số heartbeat thành công.
-6. In message ra stdout mỗi lần có thể gây quá tải. Thay bằng telemetry phù hợp và handler không chặn.
-7. Không dùng chung một `Jedis` instance đồng thời từ nhiều thread; dành connection subscribe riêng.
+1. `requestStop()` only flips a flag; **it is insufficient to wake a thread blocked inside `subscribe()`**. Production code must keep references to the listener/connection, invoke `unsubscribe` or close the connection per your Jedis API, join the thread with a timeout, and shut down cleanly.
+2. This sample subscribes to **a single static channel**. Multiple channels/patterns require ACK sets, desired-state versioning, and dynamic updates.
+3. It catches only runtime exceptions from callbacks and Jedis; other error classes need explicit policies.
+4. It omits heartbeats/half-open detection, readiness timeouts, bounded queues, and state resync.
+5. Resetting `failures=0` as soon as `subscribe` returns **does not prove long-term connection stability**. Production should reset backoff only after an extended healthy ACTIVE window or consecutive heartbeats.
+6. Printing every message to stdout can bottleneck I/O. Replace with structured telemetry and non-blocking handlers.
+7. Never share one `Jedis` instance concurrently across threads; isolate the subscriber connection.
 
-Trong một service thật, nên bọc logic thành **SubscriptionManager** có trạng thái, lifecycle start/stop, metrics, desired set, reconnect policy và callback delivery contract. Tách đơn giản ví dụ giúp thấy rõ các bước, nhưng không phải triển khai production hoàn chỉnh.
+In a real service, encapsulate this in a **`SubscriptionManager`** owning state, start/stop lifecycles, metrics, desired sets, retry policies, and callback contracts. Separating the core steps keeps the lesson clear without claiming production completeness.
 
-### 9.4. Ngắt kết nối sạch trong Java
+### 9.4. Clean disconnection in Java
 
-Khi service nhận tín hiệu shutdown:
+When a service receives a shutdown signal:
 
-1. Chuyển `running=false` và đánh dấu readiness false.
-2. Ngừng nhận request mới cần subscriber state hoặc route sang instance còn healthy.
-3. Gọi `UNSUBSCRIBE`/`PUNSUBSCRIBE` phù hợp, hoặc đóng connection dùng cho subscription theo API client.
-4. Chờ subscriber thread thoát có timeout; không giữ shutdown vô hạn.
-5. Xử lý phần việc đã nhận trong queue hoặc checkpoint theo chiến lược; Pub/Sub không hỗ trợ ACK.
-6. Đóng worker executor, metrics và tài nguyên liên quan.
-7. Không tự reconnect khi shutdown đang diễn ra.
+1. Set `running=false` and mark readiness false.
+2. Stop accepting new requests depending on subscriber state, or route away to healthy instances.
+3. Invoke `UNSUBSCRIBE`/`PUNSUBSCRIBE` appropriately, or close the subscriber connection per client API.
+4. Wait for the subscriber thread to exit with a timeout; never block shutdown forever.
+5. Drain or checkpoint already-queued work per strategy; Pub/Sub offers no ACK.
+6. Close worker executors, metrics, and related resources.
+7. Never trigger reconnects once shutdown is underway.
 
-Nếu yêu cầu “không bỏ sót task khi pod chết”, graceful shutdown Pub/Sub **không đủ**. Cần cơ chế durable queue/Stream.
+If the requirement is "never drop a task when a pod dies", graceful Pub/Sub shutdown **is not enough**. Use a durable queue/Stream.
 
-### 9.5. Publisher cần connection khác
+### 9.5. Publishers require a separate connection
 
-Trong Java/Jedis, một producer dùng `jedis.publish(channel, message)` trên connection bình thường, tách khỏi connection đang chạy `subscribe`:
+In Java/Jedis, a producer calls `jedis.publish(channel, message)` on a regular connection separate from the `subscribe` connection:
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -606,28 +605,28 @@ public class PublishDemo {
 }
 ~~~
 
-Số `recipients` không phải số consumer đã xử lý thành công. Nếu không có subscriber tại thời điểm phát, Pub/Sub không đệm message chờ người đến sau.
+`recipients` is not the count of consumers that completed processing. Without subscribers at publish time, Pub/Sub buffers nothing for latecomers.
 
-## 10. Reconnect thành công vẫn cần phục hồi trạng thái nghiệp vụ
+## 10. Successful reconnect still requires business state recovery
 
-### 10.1. Trạng thái hiện tại và event khác nhau
+### 10.1. Current state and events are different
 
-Giả sử WebSocket gateway cache `course:redis101:published=false`. Trong lúc gateway offline, dịch vụ xuất bản bài mới, cập nhật database rồi `PUBLISH` thông báo.
+Suppose a WebSocket gateway caches `course:redis101:published=false`. While the gateway is offline, the publishing service releases a new lesson, updates the database, and calls `PUBLISH`.
 
-Khi gateway reconnect và subscribe lại, **notification đó không được replay**, nên cache vẫn có thể giữ `published=false` vô hạn dù đường kết nối hiện đã khỏe mạnh.
+When the gateway reconnects and re-subscribes, **that notification is not replayed**, so the cache can remain stuck at `published=false` indefinitely even though the network link is now healthy.
 
-Do vậy mỗi use case cần trả lời: **điều gì phải đúng sau khi mất message?**
+Every use case must answer: **what must be true after missing a message?**
 
-- Nếu notification chỉ nhắc người dùng “có bài học mới” và người dùng sẽ tải danh sách từ API khi mở trang, mất message có thể chấp nhận được.
-- Nếu notification dùng để invalidate cache và stale data không được phép tồn tại lâu, cần TTL hợp lý và cơ chế resync sau disconnect.
-- Nếu event kích hoạt một công việc bắt buộc (cấp chứng chỉ/thanh toán), không nên chỉ dựa vào Pub/Sub.
+- If the notification only nudges users ("new lesson available") and opening the page fetches from the API, missing it may be acceptable.
+- If the notification invalidates a cache where stale data cannot linger, configure reasonable TTLs and resync after disconnects.
+- If the event triggers mandatory work (issuing certificates, billing), never rely on Pub/Sub alone.
 
-### 10.2. Snapshot + revision để reconcile
+### 10.2. Snapshot + revision for reconciliation
 
-Một mô hình dễ kiểm soát:
+A manageable pattern:
 
 ~~~text
-Nguồn sự thật (database/Redis state):
+Source of truth (database / Redis state):
   course:redis101:revision = 42
   course:redis101:published = true
 
@@ -635,35 +634,35 @@ Pub/Sub notification:
   {"eventId":"e-1042","courseId":"redis101","revision":42}
 ~~~
 
-Thông báo chỉ là **tín hiệu thay đổi**; ứng dụng dùng revision để xác minh dữ liệu và tải lại state khi cần.
+The notification is strictly a **change signal**; the application uses `revision` to verify data and reload state when needed.
 
-Ví dụ gateway đang giữ revision 40. Nó nhận event revision 42 mà chưa thấy 41:
+For instance, the gateway holds revision 40 and receives an event with revision 42 without seeing 41:
 
-- Có thể đã bỏ lỡ event 41 trong lúc mất kết nối.
-- Không được suy đoán state bằng cách cộng một delta không biết nguồn.
-- Nên **refresh state từ nguồn có thẩm quyền**, cập nhật lên revision mới nhất.
-- Có thể theo dõi gap count và đánh dấu việc resync.
+- Event 41 may have been missed during disconnection.
+- Never guess state by applying an unknown delta.
+- **Refresh state from the authoritative source**, advancing to the latest revision.
+- Track gap counts and record resyncs.
 
-Trường revision phải được cập nhật theo cơ chế nguyên tử/transaction phù hợp với nguồn state, chứ không chỉ tăng số phía producer rồi hy vọng mọi event tới subscriber đúng thứ tự.
+Revision fields must be updated atomically/transactionally with the source state—never incremented solely in producer memory hoping events arrive in order.
 
-### 10.3. Quy trình subscribe rồi snapshot
+### 10.3. Subscribe-then-snapshot sequence
 
-Một chiến lược khi khôi phục subscriber:
+A recovery sequence for subscribers:
 
-1. Kết nối Redis và **SUBSCRIBE**, đợi ACK.
-2. Bắt đầu **đệm sự kiện mới** trong queue ngắn có giới hạn.
-3. Đọc **snapshot + revision** từ nguồn sự thật.
-4. Áp dụng những notification có revision **lớn hơn snapshot revision**; nếu phát hiện gap hoặc queue overflow thì đọc snapshot lại.
-5. Đưa subscriber vào chế độ LIVE sau khi state đã được reconcile.
-6. Tiếp tục đối chiếu định kỳ phòng trường hợp mất thông báo mà không có event sau đó.
+1. Connect to Redis and **SUBSCRIBE**, waiting for the ACK.
+2. Begin **buffering incoming events** in a short bounded queue.
+3. Read **snapshot + revision** from the source of truth.
+4. Apply buffered notifications with revision **strictly greater than the snapshot revision**; if a gap or queue overflow occurs, re-read the snapshot.
+5. Transition the subscriber to LIVE mode once state is reconciled.
+6. Run periodic reconciliation in case an isolated notification was lost with no subsequent event.
 
-Tại sao không chỉ “snapshot rồi subscribe”? Vì có một **cửa sổ race**: thay đổi có thể xảy ra giữa lúc snapshot được đọc và lúc SUBSCRIBE có hiệu lực; subscriber có thể không thấy event đó.
+Why not "snapshot first, then subscribe"? Because of a **race window**: an update occurring between reading the snapshot and `SUBSCRIBE` taking effect would be missed completely.
 
-Cách “subscribe trước rồi snapshot” cùng đệm sự kiện giúp thu hẹp cửa sổ này, nhưng **không biến Pub/Sub thành broker durable**. Nếu connection lại mất ngay trong giai đoạn đệm hoặc nguồn snapshot không bảo đảm revision nhất quán, vẫn phải resync và có SLA stale state.
+"Subscribe first, then snapshot" with event buffering narrows that window, yet **does not turn Pub/Sub into a durable broker**. If the connection drops mid-buffering or the snapshot source doesn't expose consistent revisions, resyncs and bounded-staleness SLAs are still necessary.
 
-### 10.4. Không cần mọi event nếu chỉ cần state cuối cùng
+### 10.4. Not every event is needed when only final state matters
 
-Với cache invalidation hoặc giao diện “số người đang online”, có thể không cần lưu từng event nếu có thể đọc lại trạng thái chính xác. Một message chỉ báo:
+For cache invalidation or an "online users count" widget, you do not need every intermediate event if you can fetch exact current state. A message simply signals:
 
 ~~~json
 {
@@ -673,63 +672,63 @@ Với cache invalidation hoặc giao diện “số người đang online”, c�
 }
 ~~~
 
-Subscriber dùng ID/revision để tải state hiện tại; nhiều event gộp lại thành một refresh cũng có thể đủ. Khi hệ thống phát hàng nghìn update/giây, coalescing theo key giúp giảm tải. Nhưng không áp dụng cách này cho workflow mà **mỗi event phải được xử lý**.
+Subscribers use the ID/revision to load current state; coalescing multiple bursts into a single refresh suffices. Under thousands of updates/sec, per-key coalescing slashes load. Never apply this pattern to workflows where **every single event must execute**.
 
-## 11. Thứ tự sự kiện và xử lý trùng lặp
+## 11. Event ordering and duplicate handling
 
-### 11.1. Không mặc định thứ tự toàn cục
+### 11.1. Do not assume global ordering
 
-Trong một kết nối còn sống, message thường đến theo thứ tự Redis phân phối chúng trong dòng giao thức. Nhưng **không nên coi đó là một total order bền vững qua nhiều channel, nhiều publisher, reconnect hoặc failover**.
+On a single live connection, messages generally arrive in the order Redis delivered them in the protocol stream. However, **never treat that as durable total ordering across multiple channels, publishers, reconnects, or failovers**.
 
-Để xử lý state, nên có:
+For state processing, include:
 
-- `aggregateId`: ID đối tượng nguồn, ví dụ courseId.
-- `revision`: số phiên bản tăng đơn điệu **theo đối tượng**.
-- `eventId`: định danh sự kiện cho dedupe khi producer có thể phát lại.
-- `occurredAt`: metadata phục vụ hiển thị/quan sát; không dùng thay revision để xác định thứ tự nhân quả.
-- `schemaVersion`: giúp client phân biệt hợp đồng dữ liệu v1/v2.
+- `aggregateId`: source entity ID, e.g., `courseId`.
+- `revision`: monotonically increasing version **per entity**.
+- `eventId`: event identifier for deduplicating producer retries.
+- `occurredAt`: metadata for display/observability; never use instead of `revision` to establish causal order.
+- `schemaVersion`: lets clients handle v1/v2 data contracts.
 
-### 11.2. Callback xử lý lỗi
+### 11.2. Error-handling callbacks
 
-Nếu callback nhận message nhưng JSON payload hỏng hoặc handler ném exception, Pub/Sub **không có hàng đợi retry**. Thiết kế nên:
+If a callback receives corrupt JSON or a handler throws an exception, Pub/Sub **has no retry queue**. Design handlers to:
 
-1. Parse/validate payload dưới try/catch.
-2. Phân loại lỗi: malformed, unknown schema, unauthorized channel, downstream failure.
-3. Ghi metric và log không rò rỉ PII.
-4. Nếu cần, đánh dấu aggregate cần resync.
-5. Không làm chết subscriber reader chỉ vì một message xấu.
-6. Với công việc cần retry bền vững, đưa công việc vào Stream/queue trước khi ACK ở hệ thống durable tương ứng.
+1. Parse/validate payloads inside `try/catch`.
+2. Classify errors: malformed, unknown schema, unauthorized channel, downstream failure.
+3. Emit metrics and PII-safe logs.
+4. Mark affected aggregates for resync when appropriate.
+5. Never let one bad message kill the subscriber reader thread.
+6. For tasks needing durable retries, persist into a Stream/queue before ACKing in the respective durable system.
 
-### 11.3. Bounded queue và backpressure
+### 11.3. Bounded queues and backpressure
 
-Chuyển message từ callback sang worker qua bounded queue có hai lợi ích: callback nhanh, và hệ thống quan sát được khi backlog tăng.
+Handing messages from callbacks to workers via a bounded queue keeps callbacks fast and makes growing backlogs observable.
 
-Nhưng khi queue đầy, `offer()` có thể thất bại. Khi đó:
+When full, `offer()` fails. Handle this by:
 
-- Nếu notification chỉ invalidation state, có thể coalesce theo aggregate hoặc đánh dấu cần full resync.
-- Nếu event là công việc bắt buộc, **không nên coi việc bỏ event là phương án hợp lệ**; cần thay sang cơ chế durable.
-- Không tạo unbounded queue vô hạn khiến OutOfMemory trong Java và làm chậm toàn hệ thống.
-- Theo dõi queue utilization và dropped/coalesced count.
+- Coalescing per aggregate or flagging a full resync when notifications only invalidate state.
+- **Never treating dropped mandatory events as acceptable**; switch to a durable mechanism.
+- Never creating unbounded queues that trigger OutOfMemory errors in Java and stall the whole system.
+- Tracking queue utilization and dropped/coalesced counts.
 
-**Không dùng queue bộ nhớ trong Java để tuyên bố đảm bảo delivery.** Nếu JVM crash, queue đó cũng mất.
+**Never use an in-memory Java queue to claim delivery guarantees.** If the JVM crashes, that queue vanishes too.
 
-## 12. Redis Cluster và sharded Pub/Sub
+## 12. Redis Cluster and sharded Pub/Sub
 
-### 12.1. Global Pub/Sub trong Redis Cluster
+### 12.1. Global Pub/Sub in Redis Cluster
 
-Redis Cluster hỗ trợ Pub/Sub thông thường, nhưng cách các node truyền message và phạm vi trả về thống kê có thể khác môi trường standalone. Một application client không nên dựa vào việc đã subscribe ở node A để suy rằng topology/failover sẽ tự động giữ mọi subscription khi node A mất.
+Redis Cluster supports standard Pub/Sub, though cross-node message propagation and statistics scope differ from standalone deployments. An application client must not assume that subscribing on node A automatically keeps subscriptions intact across topology changes or failovers if node A fails.
 
-Cần:
+Ensure you:
 
-- Dùng Redis client library có hỗ trợ topology Redis Cluster khi cần.
-- Theo dõi connection đang đăng ký và node/endpoint tương ứng.
-- Sau reconnect/failover, xác minh các subscription ACK lại.
-- Thử trường hợp publisher ở node khác với subscriber.
-- Không coi một thống kê `PUBSUB NUMSUB` trên một node là số subscriber chắc chắn trên toàn cluster.
+- Use a Redis client library that supports Redis Cluster topology where needed.
+- Track active subscriber connections and their target nodes/endpoints.
+- Verify subscription ACKs return after reconnect/failover.
+- Test publishers running on different nodes from subscribers.
+- Never treat `PUBSUB NUMSUB` on one node as the cluster-wide subscriber count.
 
-### 12.2. Sharded Pub/Sub (Redis 7+ khi được hỗ trợ)
+### 12.2. Sharded Pub/Sub (Redis 7+ where supported)
 
-Sharded Pub/Sub có các lệnh chuyên biệt:
+Sharded Pub/Sub uses dedicated commands:
 
 ~~~redis
 SSUBSCRIBE app:lab:shard:events
@@ -737,26 +736,26 @@ SPUBLISH app:lab:shard:events "lesson-updated"
 SUNSUBSCRIBE app:lab:shard:events
 ~~~
 
-Tại Redis Cluster hỗ trợ sharded Pub/Sub, **shard channel** gắn với hash slot và trao đổi message giới hạn trong shard liên quan, thay vì phát tán Pub/Sub toàn cluster như mô hình thông thường.
+In a Redis Cluster supporting sharded Pub/Sub, a **shard channel** maps to a hash slot and exchanges messages strictly within that shard, avoiding cluster-wide Pub/Sub broadcast.
 
-Khác biệt:
+Comparison:
 
-| Thuộc tính | Pub/Sub thông thường | Sharded Pub/Sub |
+| Property | Standard Pub/Sub | Sharded Pub/Sub |
 |---|---|---|
-| Đăng ký | `SUBSCRIBE` | `SSUBSCRIBE` |
-| Phát | `PUBLISH` | `SPUBLISH` |
-| Bỏ đăng ký | `UNSUBSCRIBE` | `SUNSUBSCRIBE` |
-| Phạm vi trong Cluster | Cơ chế Pub/Sub thông thường của cluster | Giới hạn theo shard/slot |
-| Phục hồi khi disconnect | Phải resubscribe | **Cũng phải resubscribe** |
-| Replay khi offline | Không | Không |
-| Durability/ACK nghiệp vụ | Không | Không |
-| Yêu cầu client | Hỗ trợ global Pub/Sub | Hỗ trợ định tuyến shard channel theo topology |
+| Subscribe | `SUBSCRIBE` | `SSUBSCRIBE` |
+| Publish | `PUBLISH` | `SPUBLISH` |
+| Unsubscribe | `UNSUBSCRIBE` | `SUNSUBSCRIBE` |
+| Cluster scope | Cluster-wide Pub/Sub propagation | Scoped to shard/slot |
+| Recovery on disconnect | Must resubscribe | **Must also resubscribe** |
+| Offline replay | No | No |
+| Business durability/ACK | No | No |
+| Client requirement | Supports global Pub/Sub | Supports topology-based shard-channel routing |
 
-Sharded Pub/Sub có thể giảm traffic truyền Pub/Sub giữa các node trong Cluster cho workload phù hợp. Nhưng **không làm message trở nên durable**, không có consumer group và không khôi phục subscription tự động về mặt protocol.
+Sharded Pub/Sub can lower inter-node Pub/Sub traffic in Cluster for suitable workloads. However, **it does not make messages durable**, adds no consumer groups, and provides no automatic protocol-level subscription restoration.
 
-### 12.3. Hash tag và slot của shard channel
+### 12.3. Hash tags and shard channel slots
 
-Một cách đặt tên sharded channel:
+Sharded channel naming example:
 
 ~~~text
 app:tenant:{t42}:notifications
@@ -764,36 +763,35 @@ app:tenant:{t42}:presence
 app:tenant:{t77}:notifications
 ~~~
 
-Với hash tag `{t42}`, các channel liên quan tenant t42 có cùng hash slot. Điều này có thể hữu ích để định tuyến shard channel, nhưng **đừng dồn mọi tenant vào một hash tag** nếu làm hotspot.
+Using hash tag `{t42}`, channels for tenant `t42` map to the same hash slot. This helps route shard channels together, yet **never put all tenants under one hash tag** if it creates a hotspot.
 
-Khi resharding/failover, client hỗ trợ sharded Pub/Sub cần cập nhật topology và đăng ký ở node/shard phù hợp. Thử nghiệm phải bao gồm `SSUBSCRIBE`, `SPUBLISH`, đổi topology và xác minh ACK sau reconnect.
+Across resharding/failovers, clients supporting sharded Pub/Sub must refresh topology and register on the new node/shard. Testing must cover `SSUBSCRIBE`, `SPUBLISH`, topology changes, and ACK verification after reconnect.
 
-### 12.4. Không trộn hai kiểu subscription vì tên channel giống nhau
+### 12.4. Do not mix subscription modes on matching names
 
-`SUBSCRIBE`/`PUBLISH` và `SSUBSCRIBE`/`SPUBLISH` là **hai cơ chế riêng**. Không giả định publisher dùng `PUBLISH` sẽ được subscriber đăng ký bằng `SSUBSCRIBE` trên cùng tên channel nhận được, hay ngược lại.
+`SUBSCRIBE`/`PUBLISH` and `SSUBSCRIBE`/`SPUBLISH` are **two separate mechanisms**. Never assume a publisher using `PUBLISH` reaches a subscriber registered via `SSUBSCRIBE` on the same channel name, or vice versa.
 
-Trong thư viện Java, cần chọn API phù hợp và kiểm thử version Redis/Jedis; không tự chuyển từ global sang sharded Pub/Sub chỉ bằng thay một chuỗi tên channel.
+In Java libraries, select the proper API and verify your Redis/Jedis versions; never switch from global to sharded Pub/Sub merely by altering a channel string.
 
+## 13. Monitoring subscriptions and resilience
 
-## 13. Giám sát subscription và khả năng phục hồi
+### 13.1. Do not rely on PING alone
 
-### 13.1. Không chỉ xem PING
+A successful Redis `PING` on a **normal connection** only proves that endpoint responds on that connection; it does not prove the dedicated `SUBSCRIBE` connection is alive or has all channels registered.
 
-Một Redis `PING` thành công trên **connection thường** chỉ chứng minh endpoint có thể phản hồi kết nối đó; không chứng minh connection dành cho `SUBSCRIBE` đang còn sống hoặc đã đăng ký đủ channel.
+Monitor three layers:
 
-Cần ba lớp quan sát:
-
-| Lớp | Câu hỏi | Chỉ số/cách xác minh |
+| Layer | Question | Metrics / verification |
 |---|---|---|
-| Kết nối | Subscriber TCP/TLS/auth còn hoạt động? | Connection state, số reconnect, last heartbeat |
-| Subscription | Danh sách channel cần thiết đã ACK đủ? | Desired count, acknowledged count, generation |
-| Xử lý nghiệp vụ | Event đã đến handler và state còn đúng? | Handler errors, queue depth, reconcile status, revision lag |
+| Connection | Is the subscriber TCP/TLS/auth link alive? | Connection state, reconnect count, last heartbeat |
+| Subscription | Are all required channels ACKed? | Desired count, acknowledged count, generation |
+| Business processing | Are events reaching handlers and state staying fresh? | Handler errors, queue depth, reconcile status, revision lag |
 
-**Không nên xác định readiness chỉ bằng thời gian nhận message gần nhất** vì channel có thể im lặng bình thường.
+**Do not base readiness solely on time since the last received message**, as channels can legitimately be quiet.
 
-### 13.2. Các lệnh chẩn đoán Redis
+### 13.2. Redis diagnostic commands
 
-Với quyền ACL cho phép:
+Where ACL permissions allow:
 
 ~~~redis
 PUBSUB CHANNELS app:lab:*
@@ -805,65 +803,65 @@ INFO commandstats
 CLIENT LIST
 ~~~
 
-Ý nghĩa và giới hạn:
+Meanings and limitations:
 
-- `PUBSUB CHANNELS pattern` liệt kê channel đang có subscriber trực tiếp theo phạm vi của Redis/server. Nó **không nhất thiết cho thấy pattern-only subscriptions**.
-- `PUBSUB NUMSUB channel` cho số đăng ký trực tiếp theo channel; không phải ACK xử lý nghiệp vụ và **không tính pattern subscriptions như một cách cộng đơn giản**.
-- `PUBSUB NUMPAT` cho số pattern subscriptions tương ứng theo phạm vi server, **không phải số message đã được xử lý**.
-- `INFO clients` hỗ trợ quan sát số kết nối và một số thống kê Pub/Sub; trường cụ thể phụ thuộc Redis version.
-- `CLIENT LIST` có thể hiển thị client ở subscribed mode và thông tin buffer, tùy version.
-- Trên Redis Cluster, thống kê của một node/đường kết nối có thể **không đại diện toàn hệ thống**.
-- Với sharded Pub/Sub, kiểm tra các lệnh chuyên biệt như `PUBSUB SHARDCHANNELS` và `PUBSUB SHARDNUMSUB` nếu phiên bản hỗ trợ.
+- `PUBSUB CHANNELS pattern` lists channels with direct subscribers within Redis/server scope. It **does not necessarily reveal pattern-only subscriptions**.
+- `PUBSUB NUMSUB channel` returns direct subscription counts per channel; it is not a business ACK and **does not naively add pattern subscriptions**.
+- `PUBSUB NUMPAT` reports pattern subscription counts in server scope, **not processed message counts**.
+- `INFO clients` exposes client counts and Pub/Sub stats; exact fields depend on Redis version.
+- `CLIENT LIST` can show clients in subscribed mode and buffer info, depending on version.
+- On Redis Cluster, statistics from a single node/endpoint **may not represent the entire system**.
+- For sharded Pub/Sub, check dedicated commands like `PUBSUB SHARDCHANNELS` and `PUBSUB SHARDNUMSUB` where supported.
 
-Để nhận dạng connection trong lab, có thể đặt tên client **trước** khi bắt đầu subscribe bằng `CLIENT SETNAME lab-subscriber-1` nếu ACL cho phép. Không dùng tên chứa password, email hoặc thông tin nhạy cảm.
+To identify connections in a lab, name the client **before** subscribing via `CLIENT SETNAME lab-subscriber-1` if ACLs permit. Never put passwords, emails, or sensitive data in client names.
 
-### 13.3. Chỉ số nên thu ở Java
+### 13.3. Metrics to collect in Java
 
-| Metric gợi ý | Ý nghĩa | Cảnh báo ví dụ |
+| Suggested metric | Meaning | Example alert |
 |---|---|---|
-| `subscriber_connected` | Kết nối sống của instance | Mất kết nối quá thời gian cho phép |
-| `subscriber_subscription_ready` | ACK đủ desired subscriptions | Không ready sau reconnect |
-| `subscriber_reconnect_total` | Số lần reconnect | Tăng đột biến |
-| `subscriber_backoff_seconds` | Thời gian chờ retry | Liên tục sát trần |
-| `subscriber_disconnect_duration` | Tổng thời gian offline | Vượt stale-state SLA |
-| `subscriber_last_heartbeat_age` | Thời gian từ heartbeat thành công | Vượt timeout phù hợp |
-| `subscriber_message_received_total` | Message đã tới callback | Đo traffic, không phải delivery guarantee |
-| `subscriber_handler_error_total` | Parse/handler lỗi | Tăng bất thường |
-| `subscriber_queue_depth` | Backlog nội bộ | Sát capacity |
-| `subscriber_queue_overflow_total` | Message không được đưa vào worker queue | Giá trị dương nếu không có chính sách phục hồi |
-| `subscriber_reconcile_total` | Số lần resync state | Tăng sau disconnect |
-| `subscriber_revision_gap_total` | Sự kiện có revision nhảy khoảng | Tín hiệu mất cập nhật hoặc reorder |
-| `subscriber_unknown_schema_total` | Payload không tương thích | Lỗi rollout publisher/subscriber |
+| `subscriber_connected` | Live connection status of instance | Disconnected past threshold |
+| `subscriber_subscription_ready` | All desired subscriptions ACKed | Not ready after reconnect |
+| `subscriber_reconnect_total` | Number of reconnects | Sudden spike |
+| `subscriber_backoff_seconds` | Current retry wait duration | Repeatedly hitting cap |
+| `subscriber_disconnect_duration` | Total offline time | Exceeds stale-state SLA |
+| `subscriber_last_heartbeat_age` | Time since last successful heartbeat | Exceeds timeout |
+| `subscriber_message_received_total` | Messages reaching callbacks | Measures traffic, not delivery guarantee |
+| `subscriber_handler_error_total` | Parse/handler failures | Abnormal rise |
+| `subscriber_queue_depth` | Internal backlog | Approaching capacity |
+| `subscriber_queue_overflow_total` | Messages rejected by worker queue | Non-zero without recovery policy |
+| `subscriber_reconcile_total` | State resync runs | Increases after disconnects |
+| `subscriber_revision_gap_total` | Events showing skipped revisions | Signals lost updates or reordering |
+| `subscriber_unknown_schema_total` | Incompatible payloads | Publisher/subscriber rollout mismatch |
 
-Chỉ số từ Java không thay thế Redis metrics. Một handler có thể nhận callback rất nhanh nhưng downstream bị kẹt. Hãy đo p95/p99 của **callback enqueue**, **message processing** và **resync**, phân biệt chúng với Redis server latency.
+Java metrics do not replace Redis metrics. A callback might enqueue instantly while downstream stalls. Measure p95/p99 of **callback enqueue**, **message processing**, and **resync**, separate from Redis server latency.
 
-### 13.4. Readiness và liveness ở Kubernetes
+### 13.4. Kubernetes readiness and liveness
 
-- **Liveness:** process/event loop còn có thể hoạt động không? Không nên restart liên tục pod chỉ vì Redis đang failover tạm thời.
-- **Readiness:** service có đủ subscriptions và state để phục vụ chức năng phụ thuộc Pub/Sub không? Nếu chưa resync, có thể báo not ready hoặc degraded.
-- **Startup:** cho thời gian khởi động, DNS/TLS/auth và subscribe ACK hợp lý, tránh liveness giết pod trước khi connect lần đầu.
-- **Shutdown:** ngừng reconnect, unsubscribe/close và drain worker theo deadline.
+- **Liveness:** is the process/event loop still functional? Do not restart pods in a loop merely because Redis is undergoing a brief failover.
+- **Readiness:** does the service hold required subscriptions and state to serve Pub/Sub-dependent features? If not yet resynced, report not ready or degraded.
+- **Startup:** grant reasonable startup budgets for DNS/TLS/auth and subscribe ACKs so liveness doesn't kill pods during initial connect.
+- **Shutdown:** stop reconnects, unsubscribe/close, and drain workers within termination grace periods.
 
-Nếu toàn bộ hệ thống Redis gặp sự cố, việc tất cả subscriber pod cùng báo not ready có thể ảnh hưởng các chức năng khác không phụ thuộc Pub/Sub. Thiết kế **dependency-specific readiness** và fallback theo yêu cầu sản phẩm, không áp một quy tắc cứng cho mọi ứng dụng.
+If the entire Redis system has an outage, marking all subscriber pods not ready can take down unrelated features that don't rely on Pub/Sub. Design **dependency-specific readiness** and fallbacks per product needs rather than one rigid rule.
 
-### 13.5. Alert không chỉ dựa trên lượng message
+### 13.5. Alerts should not rely only on message volume
 
-Một channel gần như không có traffic không thể đặt alert “không có message trong 1 phút”. Nên alert khi:
+A low-traffic channel cannot alert on "no messages in 1 minute". Alert on:
 
-- Nhiều lần reconnect bất thường hoặc không có ACK trong timeout.
-- Heartbeat thất bại dù expected traffic thấp.
-- Queue overflow/handler errors tăng.
-- Revision từ nguồn sự thật tiến lên nhưng snapshot local bị stale quá SLA.
-- Redis báo output buffer hoặc số connection bất thường.
-- Sau failover có subset pod không thể resubscribe.
+- Frequent reconnects or missing ACKs within timeout.
+- Failed heartbeats even during low expected traffic.
+- Rising queue overflows or handler errors.
+- Source-of-truth revisions advancing while local snapshots stay stale past SLA.
+- Redis reporting abnormal output buffers or connection spikes.
+- Subsets of pods failing to resubscribe after failover.
 
-Cần phân biệt **đường truyền sống** với **trạng thái nghiệp vụ đã bắt kịp**.
+Always distinguish **a live transport link** from **caught-up business state**.
 
-## 14. Định dạng event, bảo mật và quản lý channel
+## 14. Event formats, security, and channel management
 
-### 14.1. Event envelope tối thiểu
+### 14.1. Minimal event envelope
 
-Một mẫu thông báo thay đổi trạng thái:
+State-change notification example:
 
 ~~~json
 {
@@ -877,15 +875,15 @@ Một mẫu thông báo thay đổi trạng thái:
 }
 ~~~
 
-Đây là **payload minh họa**, không phải thông điệp được gửi từ hệ thống thực.
+This is an **illustrative payload**, not a real message emitted by a live system.
 
-Các trường `eventId` và `revision` giúp phát hiện/giảm ảnh hưởng của duplicate và gap, nhưng **không làm Pub/Sub thành durable broker**. Timestamp giúp log/observability; không thay revision tăng đơn điệu trong việc khẳng định state mới hơn.
+`eventId` and `revision` help detect/mitigate duplicates and gaps, yet **do not make Pub/Sub a durable broker**. Timestamps aid logging/observability; never use them instead of monotonic revisions to determine fresher state.
 
-Nếu payload chứa user data, token hoặc PII, các service cùng channel có thể nhìn thấy. Nên truyền **ID và metadata tối thiểu**, sau đó service có quyền riêng mới truy vấn dữ liệu chi tiết qua nguồn được ủy quyền.
+If payloads carry user data, tokens, or PII, every service on that channel can see them. Transmit **minimal IDs and metadata**, letting authorized services fetch details from an authenticated source.
 
-### 14.2. Channel naming convention
+### 14.2. Channel naming conventions
 
-Ví dụ:
+Example:
 
 ~~~text
 app:<env>:<tenant>:<domain>:<event-family>
@@ -895,49 +893,49 @@ app:prod:t42:users:presence
 app:staging:t42:lessons:updates
 ~~~
 
-Cần thống nhất:
+Standardize:
 
-- Environment/tenant để tránh phát lẫn production và staging.
-- Domain và loại sự kiện, ví dụ `lessons:updates`.
-- Version khi thay semantics lớn, nếu cần.
-- Quy tắc payload schema và consumer compatibility.
-- Quyền pattern subscription: một `PSUBSCRIBE app:prod:*` quá rộng có thể nhận dữ liệu ngoài phạm vi service.
+- Environment/tenant to prevent cross-publishing between production and staging.
+- Domain and event family, e.g., `lessons:updates`.
+- Version when semantics break, if needed.
+- Payload schema and consumer compatibility rules.
+- Pattern subscription boundaries: an overly broad `PSUBSCRIBE app:prod:*` can expose data outside a service's scope.
 
-Tên channel **không phải một ranh giới an toàn tự đủ**. Phải quản lý Redis ACL (bao gồm quyền truy cập channel khi bản phân phối hỗ trợ), network segmentation và authorization khi người dùng cuối yêu cầu dữ liệu. Không để API public nhận trực tiếp tên channel do người dùng nhập rồi subscribe tùy ý.
+Channel names **are not a self-sufficient security boundary**. Enforce Redis ACLs (including channel permissions where supported), network segmentation, and end-user authorization on reads. Never let public APIs subscribe directly to arbitrary user-supplied channel names.
 
-### 14.3. ACL và kênh được phép
+### 14.3. ACLs and permitted channels
 
-Redis có cơ chế ACL cho command và, ở các phiên bản hỗ trợ, giới hạn channel pattern cho Pub/Sub. Các chỉ thị như `&pattern` có thể liên quan đến quyền channel trong cú pháp ACL.
+Redis supports ACLs for commands and, on supported versions, channel pattern restrictions for Pub/Sub. Directives like `&pattern` govern channel permissions in ACL syntax.
 
-Thay vì cấp quyền subscribe `*` cho toàn bộ service, nên cấp quyền tới những namespace cần thiết. Tuy nhiên, cách biểu diễn và hành vi ACL khác nhau theo Redis version, nên **kiểm thử thực tế** với đúng user, lệnh `SUBSCRIBE`/`PSUBSCRIBE`/`PUBLISH`/`SSUBSCRIBE` và tập channel.
+Instead of granting `*` subscribe access to all services, scope permissions to required namespaces. Because ACL expressions and behavior differ across Redis versions, **verify directly** using your target user, `SUBSCRIBE`/`PSUBSCRIBE`/`PUBLISH`/`SSUBSCRIBE` commands, and channel sets.
 
-Lỗi `NOPERM` khi subscribe thường cần xử lý cấu hình quyền; **retry mỗi 100 ms** không thể tự sửa credential hoặc ACL.
+`NOPERM` errors on subscribe normally require fixing permission config; **retrying every 100 ms** will never fix invalid credentials or ACLs.
 
-### 14.4. Bảo mật khi reconnect
+### 14.4. Security during reconnects
 
-Không ghi password, Redis URL chứa credential hoặc raw message nhạy cảm vào log reconnect. TLS certificate/hostname phải được xác minh; khi chứng chỉ hết hạn, cần alert cấu hình và sửa chứng chỉ, không tắt TLS để reconnect nhanh.
+Never log passwords, credentialed Redis URLs, or sensitive raw messages in reconnect logs. Verify TLS certificates and hostnames; when certificates expire, alert and rotate them instead of disabling TLS for faster reconnects.
 
-Không dùng Redis Pub/Sub làm đường truyền dữ liệu nhạy cảm tới mọi subscriber; đặc tính fan-out có thể tạo rủi ro lộ dữ liệu nếu subscription/ACL không được quản trị.
+Do not use Redis Pub/Sub to broadcast sensitive data indiscriminately; fan-out increases exposure risk if subscriptions/ACLs are misconfigured.
 
-## 15. Khi nào phải chuyển sang Streams hoặc broker bền vững?
+## 15. When must you switch to Streams or a durable broker?
 
-### 15.1. Checklist lựa chọn
+### 15.1. Selection checklist
 
-| Use case | Pub/Sub có đủ? | Vì sao |
+| Use case | Is Pub/Sub enough? | Why |
 |---|---|---|
-| Hiển thị “đang online” có heartbeat/TTL tái dựng | Thường đủ | State có thể refresh |
-| Live UI notification không bắt buộc | Thường đủ | Mất một sự kiện có thể chấp nhận |
-| Báo cache invalidation với TTL và periodic reconciliation | Có thể đủ | Stale state được giới hạn bằng TTL/resync |
-| Cập nhật trạng thái bắt buộc từng bước | Thường **không** | Offline làm mất event |
-| Cấp chứng chỉ đúng một lần cho mỗi hoàn thành | **Không** | Cần durable work queue/idempotency |
-| Gửi email phải retry nếu worker crash | **Không** | Không có ACK/pending |
-| Payment, audit trail hoặc ledger | **Không** | Cần nguồn dữ liệu và transaction có thẩm quyền |
-| Nhiều worker cần chia nhau xử lý mỗi task | **Không** | Pub/Sub broadcast cho các subscriber, không cân bằng công việc |
-| Nhiều consumer muốn tự replay lịch sử | **Không** | Không giữ message history |
+| "Online status" refreshed by heartbeats/TTLs | Usually yes | State can refresh |
+| Optional live UI notifications | Usually yes | Missing one event is tolerable |
+| Cache invalidation hints with TTL + periodic reconciliation | Can suffice | Staleness is bounded by TTL/resync |
+| Mandatory step-by-step status updates | Usually **no** | Offline gaps lose events |
+| Issuing a certificate once per completion | **No** | Needs durable work queue/idempotency |
+| Sending emails requiring retries on worker crash | **No** | No ACK/pending |
+| Payments, audit trails, or ledgers | **No** | Needs authoritative data store and transactions |
+| Multiple workers sharing tasks one-by-one | **No** | Pub/Sub broadcasts to all subscribers instead of balancing |
+| Multiple consumers needing independent history replay | **No** | Keeps no message history |
 
-### 15.2. Sử dụng Redis Streams có consumer group
+### 15.2. Using Redis Streams with consumer groups
 
-Ở một pipeline cần xử lý có thể khôi phục:
+In a recoverable pipeline:
 
 ~~~text
 Producer:
@@ -947,247 +945,247 @@ Workers:
   XREADGROUP GROUP lesson-workers worker-1 COUNT 10 BLOCK 5000
     STREAMS app:events:lessons >
 
-Sau xử lý nghiệp vụ thành công:
+After business processing succeeds:
   XACK app:events:lessons lesson-workers <entry-id>
 ~~~
 
-Các dòng trên là **mẫu quy trình**, không phải câu lệnh có thể copy-paste nguyên văn đầy đủ. Consumer group cần được tạo bằng `XGROUP CREATE` (nếu chưa có), và `XREADGROUP` phải dùng ID/cursor phù hợp. Pending entries, retry/reclaim (ví dụ `XAUTOCLAIM`), stream trimming và retention cần thiết kế riêng.
+These lines illustrate a **workflow pattern**, not complete copy-pasteable commands. Consumer groups must be created via `XGROUP CREATE` (if absent), and `XREADGROUP` must use appropriate IDs/cursors. Pending entries, retries/reclaiming (e.g., `XAUTOCLAIM`), stream trimming, and retention require dedicated design.
 
-Streams cung cấp history trong phạm vi được giữ lại, nhưng **không đảm bảo tự động exactly-once với database/email**. Cần quản lý idempotency, acknowledgements và nguồn giao dịch.
+Streams preserve history within retention bounds, yet **do not automatically give exactly-once across databases/email**. You must still manage idempotency, acknowledgments, and transactional sources.
 
-### 15.3. Kết hợp durable log và Pub/Sub cho thông báo nhanh
+### 15.3. Combining a durable log with Pub/Sub for fast notifications
 
-Một mô hình phù hợp với nhiều hệ thống:
+A pattern suited to many systems:
 
 ~~~mermaid
 flowchart LR
     P["Producer"] --> D[("Durable store / Redis Stream")]
-    D --> C["Consumer worker có retry + checkpoint"]
-    P --> R[("Redis Pub/Sub: tín hiệu nhanh")]
+    D --> C["Consumer worker with retry + checkpoint"]
+    P --> R[("Redis Pub/Sub: fast signal")]
     R --> U["UI/WebSocket subscribers"]
     U -->|"Reconnect: refresh snapshot"| D
 ~~~
 
-Ở đây Pub/Sub chỉ dùng để **đánh thức/đẩy nhanh cập nhật**, còn nguồn dữ liệu/stream lưu sự kiện hoặc state mà client có thể đọc lại. Cần thiết kế việc ghi dữ liệu và phát thông báo sao cho ứng dụng không nhầm “đã PUBLISH” với “đã commit transaction”.
+Here Pub/Sub only **wakes up / accelerates updates**, while the data store/Stream persists events or state that clients can re-read. Coordinate writes and notifications so the application never confuses "PUBLISHed" with "transaction committed".
 
-Một biến thể là chỉ phát một thông điệp `resourceId,revision` sau khi database transaction hoàn tất; subscriber luôn đọc state từ database. Nếu việc phát thông báo có thể mất và cần chắc chắn phát, cân nhắc transactional outbox hoặc một cơ chế đồng bộ durable.
+A variation emits only `resourceId,revision` after the database transaction commits; subscribers always fetch state from the database. If notification emission itself cannot be lost, consider a transactional outbox or durable synchronization mechanism.
 
-## 16. Kịch bản kiểm thử lỗi theo vòng đời kết nối
+## 16. Connection-lifecycle failure test scenarios
 
-Không chủ động ngắt Redis production. Mỗi tình huống dưới đây nên thực hiện trong **lab/staging riêng** với metric rõ ràng.
+Never intentionally take down production Redis. Run every scenario below in an **isolated lab/staging** environment with clear metrics.
 
-### 16.1. Subscriber online bình thường
+### 16.1. Normal online subscriber
 
-1. Mở Terminal A, chạy `SUBSCRIBE app:lab:lessons:updates`.
-2. Xác minh ACK.
-3. Mở Terminal B, chạy `PUBLISH` hai lần.
-4. Xác nhận A nhận hai message.
-5. Kiểm tra `PUBSUB NUMSUB` trên server phù hợp.
+1. Open Terminal A and run `SUBSCRIBE app:lab:lessons:updates`.
+2. Verify the ACK.
+3. Open Terminal B and run `PUBLISH` twice.
+4. Confirm A receives two messages.
+5. Check `PUBSUB NUMSUB` on the relevant server.
 
-**PASS:** connection healthy và subscription ACK được quan sát; không suy ra business handler đã xử lý từ `PUBLISH` recipient count.
+**PASS:** healthy connection and subscription ACKs observed; never infer business handler execution from `PUBLISH` recipient counts.
 
-### 16.2. Subscriber offline lúc publish
+### 16.2. Subscriber offline at publish time
 
-1. Đóng Terminal A hoặc unsubscribe.
-2. Terminal B phát message `offline-event`.
-3. Mở lại Terminal A và subscribe.
-4. B phát `online-event`.
+1. Close Terminal A or unsubscribe.
+2. Terminal B emits `offline-event`.
+3. Reopen Terminal A and subscribe.
+4. B emits `online-event`.
 
-**Kỳ vọng:** A **không thấy lại** `offline-event` tự động; A có thể thấy `online-event`. Đây là semantics Pub/Sub, không phải lỗi Redis.
+**Expectation:** A **does not receive** `offline-event` automatically; A receives `online-event`. This is Pub/Sub semantics, not a Redis bug.
 
-### 16.3. Redis restart hoặc failover ở lab
+### 16.3. Redis restart or failover in lab
 
-1. Chạy một subscriber Java với vòng reconnect và metrics.
-2. Xác nhận trạng thái ACTIVE và ACK.
-3. Restart Redis lab hoặc failover topology lab theo quy trình.
-4. Quan sát DISCONNECTED/BACKOFF/CONNECTING/SUBSCRIBING.
-5. Đợi ACK sau khi server trở lại.
-6. So sánh state với nguồn dữ liệu và chạy reconcile.
-7. Kiểm tra số lần retry, jitter, latency phục hồi và message bị mất.
+1. Run a Java subscriber with a reconnect loop and metrics.
+2. Verify ACTIVE state and ACKs.
+3. Restart lab Redis or trigger a lab failover per procedure.
+4. Observe DISCONNECTED/BACKOFF/CONNECTING/SUBSCRIBING transitions.
+5. Wait for ACKs after the server returns.
+6. Compare state with the data source and run reconciliation.
+7. Check retry counts, jitter, recovery latency, and missed messages.
 
-**PASS:** service tự tái đăng ký và state cuối phù hợp với chính sách sau resync. Không đặt tiêu chí PASS là “mọi notification trong lúc mất kết nối đã được replay” vì Pub/Sub không thể đáp ứng.
+**PASS:** service automatically re-subscribes and final state matches policy after resync. Never set PASS criteria as "every offline notification was replayed", as Pub/Sub cannot satisfy that.
 
-### 16.4. Publisher nhanh hơn consumer
+### 16.4. Publisher faster than consumer
 
-1. Chỉ ở lab, tạo producer phát message theo burst có giới hạn.
-2. Cho subscriber xử lý callback chậm có chủ đích.
-3. Quan sát Java queue depth, Redis output buffer và thời gian callback.
-4. Kiểm tra server có disconnect slow subscriber hay không theo cấu hình.
-5. Thay bằng bounded queue và kiểm tra chính sách overflow/resync.
+1. In lab only, run a producer emitting a bounded burst of messages.
+2. Intentionally add slow processing in the subscriber callback.
+3. Observe Java queue depth, Redis output buffers, and callback durations.
+4. Verify whether the server disconnects the slow subscriber per configuration.
+5. Switch to a bounded queue and verify overflow/resync policies.
 
-**PASS:** không gây hết RAM; hệ thống ghi nhận degradation và có cơ chế phục hồi. Với event phải xử lý đủ, phải đổi sang durable queue/Stream.
+**PASS:** no OOM crashes; the system detects degradation and recovers cleanly. For zero-loss events, move to a durable queue/Stream.
 
-### 16.5. Dynamic subscriptions và cleanup
+### 16.5. Dynamic subscriptions and cleanup
 
-1. Đăng ký channel A/B, nhận ACK.
-2. Thay desired subscriptions thành A/C.
-3. Bỏ B, đăng ký C và xác nhận ACK.
-4. Mô phỏng reconnect; kiểm tra chỉ A/C được đăng ký lại.
-5. Dừng service, hủy retry và đóng connection sạch.
+1. Subscribe to channels A/B and verify ACKs.
+2. Change desired subscriptions to A/C.
+3. Unsubscribe B, subscribe C, and verify ACKs.
+4. Simulate a reconnect; verify only A/C are re-subscribed.
+5. Stop the service, cancel retries, and close connections cleanly.
 
-**PASS:** desired state và acknowledged state khớp; không để lại kết nối/worker chạy sau shutdown.
+**PASS:** desired state matches acknowledged state; no dangling connections or workers remain after shutdown.
 
-### 16.6. Cluster và sharded Pub/Sub
+### 16.6. Cluster and sharded Pub/Sub
 
-1. Dựng Redis Cluster lab có hỗ trợ `SSUBSCRIBE`/`SPUBLISH`.
-2. Chọn shard channel có hash tag rõ ràng.
-3. Subscribe và publish qua client hiểu topology.
-4. Thử failover/resharding theo quy trình lab.
-5. Quan sát việc client refresh slot routing và ACK lại.
-6. Đối chiếu việc không tự replay message phát trong lúc mất connection.
+1. Set up a lab Redis Cluster supporting `SSUBSCRIBE`/`SPUBLISH`.
+2. Pick shard channels with clear hash tags.
+3. Subscribe and publish using a topology-aware client.
+4. Test failover/resharding per lab procedure.
+5. Observe the client refreshing slot routing and re-ACKing.
+6. Confirm missed offline messages are not auto-replayed.
 
-**PASS:** client phục hồi subscription trên shard hợp lệ, không nhầm global và sharded Pub/Sub.
+**PASS:** client restores subscriptions on the valid shard without mixing global and sharded Pub/Sub.
 
-## 17. Triệu chứng thường gặp và cách chẩn đoán
+## 17. Common symptoms and diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra/khắc phục |
+| Symptom | Possible cause | Check / resolution |
 |---|---|---|
-| Subscriber không nhận gì dù Redis PING OK | Chưa SUBSCRIBE, ACK thiếu, sai channel, ACL | Kiểm tra subscription ACK/desired set và channel name |
-| Subscriber nhận được lúc start nhưng ngừng sau deploy | Connection cũ mất, không có reconnect loop | Quản lý state và resubscribe sau khi tạo connection mới |
-| Reconnect liên tục sau mỗi vài giây | Idle timeout, network, output buffer hoặc lỗi ACL | Xem lỗi kết nối, buffer, TLS, retry metrics |
-| Message phát trong downtime không đến | Pub/Sub không replay | Reconcile snapshot hoặc dùng Streams |
-| PUBLISH trả 1 nhưng UI không đổi | Có recipient, không có xử lý được xác nhận | Check callback, queue, handler error, state |
-| Nhận một message hai lần | Channel và pattern overlap, nhiều connection, producer retry | Xem subscriptions và event ID/dedupe |
-| Callback exception làm subscriber chết | Không bao lỗi handler | Try/catch, metrics, resync, restart connection |
-| Queue ngày càng tăng | Worker chậm hơn message rate | Bounded queue, scale, coalesce hoặc durable queue |
-| Pod restart storm sau Redis failover | Không có exponential backoff/jitter | Thêm retry policy và startup/readiness thích hợp |
-| Không subscribe được sau ACL change | `NOPERM` do quyền channel | Cập nhật policy, không tăng retry rate |
-| Subscriber im lặng nhưng không có lỗi socket | Half-open connection / channel ít traffic | Heartbeat, phân biệt idle hợp lệ với network failure |
-| Redis memory tăng mạnh khi Pub/Sub burst | Output buffer tích tụ vì subscriber chậm | Client metrics, giới hạn buffer, xử lý nhanh |
-| Cache stale sau reconnect | Đã bỏ lỡ invalidation event | Snapshot/revision + periodic resync |
-| Redis Cluster đổi node, một số channel không nhận | Topology/slot route cũ | Redis Cluster-aware client, đăng ký lại |
-| SPUBLISH không tới SUBSCRIBE | Trộn global và shard Pub/Sub | Dùng cặp `SPUBLISH/SSUBSCRIBE` hoặc `PUBLISH/SUBSCRIBE` |
-| PUBSUB NUMSUB báo 0 dù có PSUBSCRIBE | NUMSUB không đếm pattern như direct subscriber | Kiểm tra pattern subscriptions |
-| Hai service dùng SELECT DB khác nhau vẫn nhận cùng channel | Channel không phân tách theo logical Redis DB | Namespace channel + ACL/tenant |
-| Shutdown treo ở subscribe() | Blocking call chưa được unsubscribe/close | Chủ động đóng connection, join thread có timeout |
+| Subscriber gets nothing while Redis PING is OK | Not SUBSCRIBEd, missing ACK, wrong channel, ACL | Verify subscription ACK / desired set and channel name |
+| Works at startup, stops after deploy | Old connection lost, no reconnect loop | Track state and resubscribe on new connection |
+| Reconnects repeatedly every few seconds | Idle timeout, network, output buffer, or ACL error | Inspect connection errors, buffers, TLS, retry metrics |
+| Messages sent during downtime never arrive | Pub/Sub has no replay | Reconcile snapshot or use Streams |
+| PUBLISH returns 1 yet UI doesn't update | Recipient counted, processing unconfirmed | Check callbacks, queues, handler errors, state |
+| Same message received twice | Channel & pattern overlap, multiple connections, producer retry | Audit subscriptions and event ID deduplication |
+| Callback exception kills subscriber | Uncaught handler exception | Wrap in try/catch, emit metrics, resync, restart connection |
+| Queue grows continuously | Worker slower than message rate | Bounded queue, scale, coalesce, or durable queue |
+| Pod restart storm after Redis failover | Missing exponential backoff/jitter | Add retry policy and proper startup/readiness |
+| Cannot subscribe after ACL change | `NOPERM` on channel permissions | Fix ACL policy; do not retry aggressively |
+| Subscriber silent with no socket error | Half-open connection / low-traffic channel | Heartbeats; distinguish normal idle from network drop |
+| Redis memory spikes during Pub/Sub burst | Output buffer buildup on slow subscribers | Client metrics, buffer limits, faster handling |
+| Cache stale after reconnect | Missed invalidation event | Snapshot/revision + periodic resync |
+| Cluster node changed, some channels silent | Stale topology/slot routing | Use Cluster-aware client and re-subscribe |
+| SPUBLISH doesn't reach SUBSCRIBE | Mixing global and shard Pub/Sub | Pair `SPUBLISH/SSUBSCRIBE` or `PUBLISH/SUBSCRIBE` |
+| PUBSUB NUMSUB says 0 despite PSUBSCRIBE | NUMSUB excludes pattern subscriptions | Inspect pattern subscriptions |
+| Services on different SELECT DBs share messages | Channels aren't scoped by logical Redis DB | Namespace channels + ACLs/tenants |
+| Shutdown hangs on subscribe() | Blocking call wasn't unsubscribed/closed | Explicitly close connection, join thread with timeout |
 
-## 18. Bài thực hành
+## 18. Practice exercises
 
-**Môi trường:** Redis local/staging, các channel `app:lab:...`. Dùng hai terminal cho publisher/subscriber; không ngắt Redis production hoặc thay cấu hình ACL/server chung.
+**Environment:** local/staging Redis with `app:lab:...` channels. Use two terminals for publisher/subscriber; never disrupt production Redis or alter shared server/ACL configs.
 
-### Bài 1 — Subscription ACK và message đến sau đăng ký
+### Exercise 1 — Subscription ACK and messages after subscribing
 
 ~~~redis
 SUBSCRIBE app:lab:lessons:updates
 ~~~
 
-Trong terminal khác:
+In another terminal:
 
 ~~~redis
 PUBLISH app:lab:lessons:updates "lesson-101:published"
 ~~~
 
-**Yêu cầu:** mô tả phản hồi subscribe và message, giải thích vì sao Terminal A phải duy trì kết nối để tiếp tục nhận.
+**Task:** describe the subscribe and message replies, and explain why Terminal A must keep the connection open to continue receiving.
 
-### Bài 2 — Message thất lạc trong lúc offline
+### Exercise 2 — Messages lost while offline
 
-Đóng Terminal A, phát `offline-event`, sau đó subscribe lại và phát `online-event`.
+Close Terminal A, publish `offline-event`, then re-subscribe and publish `online-event`.
 
-**Yêu cầu:** xác định message nào được nhận, vì sao không có replay và giải pháp thay thế nếu offline-event không được phép mất.
+**Task:** identify which message is received, why there is no replay, and alternatives if `offline-event` cannot be lost.
 
-### Bài 3 — Subscribe chồng với pattern
+### Exercise 3 — Overlapping channel and pattern subscriptions
 
 ~~~redis
 SUBSCRIBE app:lab:lessons:updates
 PSUBSCRIBE app:lab:lessons:*
 ~~~
 
-Phát một message tới channel updates.
+Publish one message to the `updates` channel.
 
-**Yêu cầu:** lý giải tại sao nhận message theo hai loại subscription có thể tạo callback trùng; đề xuất cách tránh overlapping hoặc dedupe bằng event ID.
+**Task:** explain why receiving across two subscription types can produce duplicate callbacks; propose ways to avoid overlaps or deduplicate via event ID.
 
-### Bài 4 — Reconnect với backoff
+### Exercise 4 — Reconnect with backoff
 
-Dùng Jedis subscriber demo, bổ sung supervisor để chạy trong một dedicated thread và quản lý thời gian retry. Mô phỏng Redis lab tạm dừng/ngắt kết nối.
+Take the Jedis subscriber demo, add a supervisor running on a dedicated thread with retry timing. Simulate pausing/disconnecting lab Redis.
 
-**Yêu cầu:** ghi timeline `DISCONNECTED→CONNECTING→SUBSCRIBING→ACTIVE`, số retry, tổng thời gian offline và cách tránh retry storm.
+**Task:** log the `DISCONNECTED→CONNECTING→SUBSCRIBING→ACTIVE` timeline, retry count, total offline time, and how retry storms are avoided.
 
-### Bài 5 — Half-open và idle channel
+### Exercise 5 — Half-open and idle channels
 
-Tạo một channel có rất ít sự kiện. Sau 10 phút không có message, xem connection có thực sự bị lỗi hay không.
+Create a very quiet channel. After 10 minutes without messages, verify whether the connection is actually broken.
 
-**Yêu cầu:** phân biệt dấu hiệu idle hợp lệ với mất kết nối; đề xuất heartbeat và timeout phù hợp client/version.
+**Task:** distinguish valid idle behavior from lost connectivity; recommend heartbeats and timeouts suited to your client/version.
 
-### Bài 6 — Bounded queue và callback exception
+### Exercise 6 — Bounded queue and callback exceptions
 
-Cho callback parse một message lỗi định dạng và nhận burst nhiều message. Đo queue capacity, handler error count và callback latency.
+Feed the callback a malformed message alongside a burst of messages. Measure queue capacity, handler error count, and callback latency.
 
-**Yêu cầu:** lý giải vì sao không nên chạy việc blocking trong Redis subscriber callback; nêu overflow strategy và các trường hợp phải chuyển sang Streams.
+**Task:** explain why blocking work must stay out of Redis subscriber callbacks; describe overflow policies and when to move to Streams.
 
-### Bài 7 — Snapshot/revision sau reconnect
+### Exercise 7 — Snapshot/revision after reconnect
 
-Subscriber đang giữ revision 40. Khi offline, state tăng lên revision 42; Pub/Sub chỉ có event trong khoảng đó và không replay sau reconnect.
+A subscriber holds revision 40. While offline, state advances to revision 42; Pub/Sub carried events in between with no replay on reconnect.
 
-**Yêu cầu:** thiết kế quy trình subscribe/ACK → buffer → snapshot v42 → bỏ hoặc áp dụng event theo revision; giải thích vì sao còn cần periodic reconciliation.
+**Task:** design the `subscribe/ACK → buffer → snapshot v42 → drop or apply events by revision` workflow; explain why periodic reconciliation is still needed.
 
-### Bài 8 — Redis Cluster và sharded Pub/Sub
+### Exercise 8 — Redis Cluster and sharded Pub/Sub
 
-Khi có Redis Cluster lab hỗ trợ, dùng `SSUBSCRIBE`/`SPUBLISH` trên shard channel, thử thay đổi node.
+On a Cluster lab supporting it, run `SSUBSCRIBE`/`SPUBLISH` on a shard channel and test node changes.
 
-**Yêu cầu:** giải thích định tuyến theo hash slot, sự khác nhau giữa global/sharded Pub/Sub và vì sao sharded mode vẫn không có ACK/replay.
+**Task:** explain hash-slot routing, differences between global and sharded Pub/Sub, and why sharded mode still lacks ACKs/replay.
 
-### Bài 9 — Chọn kiến trúc
+### Exercise 9 — Architecture selection
 
-Phân loại ba loại event: “user online”, “cache invalidated”, “send certificate exactly once”.
+Classify three event types: "user online", "cache invalidated", "send certificate exactly once".
 
-**Yêu cầu:** chọn Pub/Sub, Pub/Sub + state reconciliation, hoặc Stream/broker durable; nêu rõ điều kiện mất message, idempotency và nguồn dữ liệu có thẩm quyền.
+**Task:** choose Pub/Sub, Pub/Sub + state reconciliation, or durable Stream/broker; state lost-message tolerance, idempotency, and authoritative data sources.
 
-### Bài 10 — Checklist triển khai Java
+### Exercise 10 — Java implementation checklist
 
-Thiết kế `SubscriptionManager` với cấu hình channel, generation, desired/ACK set, retry policy, bounded queue, metrics, shutdown và readiness.
+Design `SubscriptionManager` with channel config, generation, desired/ACK sets, retry policy, bounded queue, metrics, shutdown, and readiness.
 
-**Yêu cầu:** giải thích connection nào dùng để subscribe, connection nào dùng cho command thường, cách ngừng blocking subscribe khi shutdown và cách kiểm thử failover.
+**Task:** explain which connection handles subscriptions, which handles normal commands, how to unblock `subscribe()` on shutdown, and how to test failover.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. Subscription Redis Pub/Sub gắn với một Redis key hay một connection?
-2. Subscriber kết nối lại có tự nhận message phát lúc offline không?
-3. Tại sao `PUBLISH` trả số dương không chứng minh handler hoàn tất?
-4. Vì sao Pub/Sub không thay thế một durable work queue khi cần ACK?
-5. Tại sao kết nối TCP thành công chưa đủ để báo subscription ready?
-6. `onSubscribe`/subscribe ACK có tác dụng gì trong state machine?
-7. Khi Redis failover, tại sao subscriber phải đăng ký lại trên connection mới?
-8. Exponential backoff + jitter giảm retry storm ra sao?
-9. Tại sao không nên reset retry counter ngay sau một kết nối sống vài mili giây?
-10. Desired subscriptions khác acknowledged subscriptions như thế nào?
-11. Tại sao dynamic subscriptions cần version hoặc reconcile desired set?
-12. Một callback chậm có thể khiến Redis cắt connection bằng cơ chế gì?
-13. Tại sao callback nên tránh thao tác HTTP/database blocking?
-14. Redis Pub/Sub at-most-once có loại trừ mọi duplicate ở ứng dụng không?
-15. `SUBSCRIBE` và `PSUBSCRIBE` đồng thời có thể gây tác động gì?
-16. Channel có TTL hoặc tách theo `SELECT` logical Redis database không?
-17. Vì sao không có message trong 5 phút chưa phải dấu hiệu connection lỗi?
-18. Sự khác nhau giữa liveness và readiness khi Redis đang failover?
-19. Vì sao `PUBSUB NUMSUB` không phải số message đã được xử lý?
-20. `SSUBSCRIBE`/`SPUBLISH` khác gì với Pub/Sub thông thường trong Cluster?
-21. Sharded Pub/Sub có giúp replay message khi subscriber offline không?
-22. Tại sao phải dùng cùng model/nguồn state có revision khi reconciliation?
-23. Vì sao đọc snapshot trước rồi mới subscribe có thể tạo race?
-24. Khi một event bị miss và không có event sau đó, làm thế nào phát hiện stale state?
-25. Use case nào phù hợp hơn với Redis Streams và consumer group?
-26. Vì sao consumer group có ACK vẫn cần idempotency ở nghiệp vụ?
-27. Lỗi `NOPERM` khi subscribe có nên được retry liên tục không?
-28. Thao tác shutdown nào cần làm để luồng Jedis subscribe() không treo?
-29. Redis Cluster topology đổi ảnh hưởng gì tới sharded channel subscription?
-30. Khi nào nên coalesce thông báo, khi nào không được bỏ một event nào?
+1. Is a Redis Pub/Sub subscription bound to a Redis key or to a connection?
+2. Does a reconnecting subscriber automatically receive messages emitted while offline?
+3. Why does a positive `PUBLISH` count not prove handlers finished?
+4. Why doesn't Pub/Sub replace a durable work queue when ACKs are required?
+5. Why isn't a successful TCP connection enough to declare subscriptions ready?
+6. What role does `onSubscribe`/subscribe ACK play in the state machine?
+7. During Redis failover, why must subscribers re-subscribe on the new connection?
+8. How do exponential backoff + jitter mitigate retry storms?
+9. Why shouldn't you reset retry counters right after a connection survives a few milliseconds?
+10. How do desired subscriptions differ from acknowledged subscriptions?
+11. Why do dynamic subscriptions need versioning or desired-set reconciliation?
+12. What Redis mechanism can cause a slow callback to get its connection dropped?
+13. Why should callbacks avoid blocking HTTP/database calls?
+14. Does Redis Pub/Sub at-most-once eliminate all duplicates in the application?
+15. What happens when `SUBSCRIBE` and `PSUBSCRIBE` are active simultaneously?
+16. Do channels have TTLs or isolation across `SELECT` logical Redis databases?
+17. Why isn't 5 minutes without messages proof of a broken connection?
+18. What is the difference between liveness and readiness during Redis failover?
+19. Why isn't `PUBSUB NUMSUB` the number of processed messages?
+20. How do `SSUBSCRIBE`/`SPUBLISH` differ from standard Pub/Sub in Cluster?
+21. Does Sharded Pub/Sub replay missed messages when a subscriber goes offline?
+22. Why must reconciliation use the same versioned state model/source?
+23. Why can reading a snapshot before subscribing create a race?
+24. If an event is missed with no follow-up events, how is stale state detected?
+25. Which use cases fit Redis Streams and consumer groups better?
+26. Why does a consumer group with ACKs still require business idempotency?
+27. Should `NOPERM` errors on subscribe be retried continuously?
+28. What shutdown action stops a blocking Jedis `subscribe()` thread from hanging?
+29. How do Redis Cluster topology changes affect sharded channel subscriptions?
+30. When should notifications be coalesced, and when must zero events be dropped?
 
-## 20. Tóm tắt và checklist ứng dụng production
+## 20. Summary and production application checklist
 
-| Điều cần bảo đảm | Cách thực hiện |
+| Guarantee needed | How to implement |
 |---|---|
-| Chỉ một chủ sở hữu connection subscription | Dedicated subscriber manager/thread |
-| Kết nối hỏng không làm service im lặng mãi | Detect EOF/exception/heartbeat và reconnect |
-| Không tạo retry storm | Exponential backoff + jitter + giới hạn và reset hợp lý |
-| Không “connected” khi chưa đăng ký đủ | Chờ subscribe ACK của desired channels |
-| Đăng ký lại sau reconnect | Reapply toàn bộ desired channel/pattern/shard channel |
-| Không lẫn connection subscriber với command pool | Dedicated connection và pool riêng |
-| Callback xử lý nhanh | Validate, enqueue bounded, worker riêng |
-| Không mất state vì bỏ lỡ notification | Snapshot + revision + periodic reconciliation |
-| Không hứa replay/ACK không tồn tại | Dùng Streams/broker durable nếu từng event quan trọng |
-| Chống duplicate ở tầng nghiệp vụ | Event ID, idempotency, tránh overlapping subscriptions |
-| Cluster/failover hoạt động | Client đúng topology, resubscribe và smoke test |
-| Bảo mật tenant/channel | ACL channel, namespace, authorization, TLS |
-| Vận hành có số đo | Reconnect count, ACK readiness, queue overflow, revision lag |
-| Shutdown sạch | Ngừng retry, unsubscribe/close, join thread có timeout |
+| Single owner per subscription connection | Dedicated subscriber manager/thread |
+| Broken connections don't silently hang service | Detect EOF/exceptions/heartbeats and reconnect |
+| No retry storms | Exponential backoff + jitter + caps and proper resets |
+| Never "connected" before full registration | Wait for subscribe ACKs on desired channels |
+| Re-register after reconnect | Reapply all desired channels/patterns/shard channels |
+| Never mix subscriber connection with command pool | Dedicated connection and separate pool |
+| Fast callbacks | Validate, enqueue bounded, separate workers |
+| No stale state from missed notifications | Snapshot + revision + periodic reconciliation |
+| Never promise non-existent replay/ACK | Use Streams/durable broker when every event matters |
+| Deduplicate at business layer | Event IDs, idempotency, avoid overlapping subscriptions |
+| Cluster/failover resilience | Topology-aware client, resubscribe, and smoke tests |
+| Tenant/channel security | Channel ACLs, namespaces, authorization, TLS |
+| Operational observability | Reconnect counts, ACK readiness, queue overflows, revision lag |
+| Clean shutdown | Stop retries, unsubscribe/close, join thread with timeout |
 
-**Ghi nhớ:** Redis Pub/Sub hoạt động theo **subscription của một kết nối đang sống**; khi connection mất, đăng ký cũng mất và thông điệp phát trong thời gian offline **không được replay**. Reconnect phải tạo connection hợp lệ, resubscribe và chờ ACK, với backoff/jitter để tránh quá tải. Đối với state có thể tái dựng, dùng snapshot/revision và reconciliation để sửa khoảng trống; đối với công việc không được bỏ sót, dùng Redis Streams hoặc durable broker phù hợp. Không nhầm một subscriber ACTIVE với dữ liệu đã đồng bộ, hay một `PUBLISH` thành công với xác nhận xử lý nghiệp vụ.
+**Remember:** Redis Pub/Sub operates on **subscriptions tied to a live connection**; when the connection drops, subscriptions vanish and messages published offline **are not replayed**. Reconnecting must open a valid connection, resubscribe, and wait for ACKs, using backoff/jitter to avoid overload. For rebuildable state, use snapshots/revisions and reconciliation to close gaps; for mandatory tasks, use Redis Streams or an appropriate durable broker. Never confuse an ACTIVE subscriber with synchronized data, or a successful `PUBLISH` with confirmed business execution.

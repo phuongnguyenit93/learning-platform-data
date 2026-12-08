@@ -1,14 +1,14 @@
-# Tương thích phiên bản và trường tùy chọn
+# Version Compatibility and Optional Fields
 
-Một giao thức mạng thường sống lâu hơn một lần phát hành ứng dụng. Trong cùng một hệ thống có thể đồng thời tồn tại client cũ chưa được nâng cấp, client mới hỗ trợ thêm tính năng, server đang rollout theo từng node và thiết bị chỉ có thể cập nhật theo chu kỳ dài. Nếu mỗi lần thêm một trường vào message đều buộc client và server nâng cấp cùng lúc, việc phát hành sẽ khó kiểm soát và dễ làm gián đoạn kết nối.
+A network protocol usually outlives a single application release. At the same time, an environment may contain older un-upgraded clients, newer clients supporting extra features, servers rolling out node by node, and devices on long update cycles. If adding any new field forced clients and servers to upgrade simultaneously, releases would become fragile and disrupt live connections.
 
-Thiết kế tương thích cần trả lời ba câu hỏi: **hai bên có thể dùng chung phiên bản wire protocol nào**, **một bên xử lý ra sao khi gặp field mà nó chưa biết**, và **tính năng mới chỉ được dùng khi nào**. Version negotiation chọn bộ quy tắc chung cho phiên; optional fields cho phép mở rộng message; capability negotiation xác định tính năng nào thực sự được phép sử dụng.
+Compatibility design must answer three questions: **which wire protocol version can both sides share**, **how should a peer behave when encountering an unknown field**, and **when may a new feature be used**. Version negotiation selects the shared rule set for the session; optional fields enable message expansion; capability negotiation determines which features are actually permitted.
 
-Bài thuộc chương **Giao thức ứng dụng** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Module tập trung xây dựng client/server bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và TCP/UDP; đồng thời quản lý ByteBuf, reference counting, backpressure, TLS và kiểm thử EmbeddedChannel. Nội dung tập trung vào cách tiến hóa wire protocol an toàn, tổ chức codec/handler trong Netty 4.x và kiểm thử nhiều thế hệ client/server.
+This lesson belongs to the **Application Protocols** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module. The module focuses on building asynchronous clients and servers with Netty, understanding EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP, while managing ByteBuf, reference counting, backpressure, TLS, and EmbeddedChannel testing. This lesson focuses on evolving wire protocols safely, structuring Netty 4.x codecs and handlers, and testing across multiple generations of clients and servers.
 
-## 1. Vì sao giao thức cần tương thích qua nhiều phiên bản?
+## 1. Why do protocols need multi-version compatibility?
 
-Giả sử server ban đầu nhận message DATA có hai trường `deviceId` và `payload`. Phiên bản sau muốn bổ sung `traceId` để liên kết log giữa các dịch vụ:
+Suppose a server initially receives DATA messages with two fields: `deviceId` and `payload`. A later release wants to add `traceId` to correlate logs across services:
 
 ~~~text
 Protocol v1:
@@ -23,107 +23,107 @@ Protocol v1.1:
                        optional
 ~~~
 
-Nếu client cũ không gửi `traceId`, server mới vẫn phải xử lý request theo quy tắc cũ. Nếu server cũ nhận thêm `traceId` từ client mới, nó cần biết cách bỏ qua trường đó an toàn hoặc client phải tránh gửi trường khi server chưa quảng bá khả năng hỗ trợ.
+When an old client omits `traceId`, the new server must still handle the request under the old rules. When an old server receives `traceId` from a new client, it must skip it safely—or the client must avoid sending the field unless the server advertised support.
 
-Các tình huống thường gặp:
+Common real-world scenarios:
 
-- Mobile client cập nhật chậm hơn server.
-- Thiết bị IoT có firmware không thể nâng cấp ngay.
-- Một cụm server đang rollout từng node, nên trong thời gian ngắn có nhiều phiên bản cùng phục vụ.
-- Client và server do hai nhóm phát triển độc lập.
-- Một tính năng mới chỉ khả dụng khi cả hai phía đã hỗ trợ.
-- Một message có trường tùy chọn mới, nhưng semantics cũ vẫn phải giữ nguyên.
+- Mobile clients update more slowly than servers.
+- IoT devices run firmware that cannot be upgraded immediately.
+- A server cluster rolls out node by node, temporarily serving multiple versions concurrently.
+- Clients and servers are built by independent teams.
+- A new feature is usable only once both sides support it.
+- A message carries a new optional field while preserving existing semantics.
 
-**Tương thích không có nghĩa mọi phiên bản đều hiểu mọi tính năng.** Mục tiêu là xác định được cặp phiên bản nào có thể giao tiếp, những phần nào có thể bỏ qua, và trường hợp nào phải từ chối kết nối thay vì diễn giải sai dữ liệu.
+**Compatibility does not mean every version understands every feature.** The goal is to establish which version pairs can communicate, what may be skipped, and when a connection must be rejected rather than misinterpreting data.
 
-## 2. Phân biệt backward compatibility và forward compatibility
+## 2. Backward compatibility vs. forward compatibility
 
-Hai thuật ngữ này đôi khi được dùng không thống nhất. Trong bài này, ta dùng định nghĩa theo góc nhìn reader:
+These terms are sometimes used inconsistently. Here we define them from the reader's perspective:
 
-- **Backward compatibility (tương thích ngược):** implementation mới có thể đọc và xử lý dữ liệu được tạo theo phiên bản cũ.
-- **Forward compatibility (tương thích xuôi):** implementation cũ có thể đọc và xử lý dữ liệu phiên bản mới ở mức an toàn, thường nhờ bỏ qua phần mở rộng không bắt buộc.
+- **Backward compatibility:** a newer implementation can read and process data produced by an older version.
+- **Forward compatibility:** an older implementation can safely read and process data from a newer version, typically by skipping non-critical extensions.
 
-| Client | Server | Kỳ vọng |
+| Client | Server | Expectation |
 |---|---|---|
-| Client v1 | Server v1 | Cùng phiên bản, hoạt động |
-| Client v1 | Server v1.1 | Server mới hiểu message cũ; field mới có default |
-| Client v1.1 | Server v1 | Client không gửi field/tính năng server chưa hỗ trợ |
-| Client v2 | Server v1 | Nếu major không tương thích, negotiation từ chối hoặc chọn version chung |
-| Client v1.1 | Server v1.1 | Hai bên có thể dùng field/tính năng mới đã thương lượng |
+| Client v1 | Server v1 | Same version, works directly |
+| Client v1 | Server v1.1 | New server understands old messages; missing field gets default |
+| Client v1.1 | Server v1 | Client avoids sending fields/features unsupported by server |
+| Client v2 | Server v1 | If major versions are incompatible, negotiation rejects or picks shared version |
+| Client v1.1 | Server v1.1 | Both sides may use negotiated fields/features |
 
-Tương thích xuôi **không tự xuất hiện** chỉ vì format có version. Parser cũ có thể thất bại nếu message mới thay đổi vị trí hoặc ý nghĩa field cũ, giả định không còn byte nào sau field cuối, nhận enum mới mà không có nhánh xử lý, hoặc gặp semantics mới làm thay đổi ý nghĩa message.
+Forward compatibility **does not happen automatically** just because a format includes a version number. Old parsers break if new messages shift or alter existing field meanings, assume no bytes follow the last known field, deliver unknown enums without fallback handling, or introduce semantics that alter the message's meaning.
 
-Muốn mở rộng an toàn, protocol phải định nghĩa trước quy tắc cho **unknown field**, **unknown enum**, **unknown message type** và **default khi field vắng mặt**.
+To evolve safely, a protocol must pre-define rules for **unknown fields**, **unknown enums**, **unknown message types**, and **defaults when fields are absent**.
 
-## 3. Version wire protocol khác version ứng dụng
+## 3. Wire protocol version vs. application version
 
-Không nên lấy nguyên version ứng dụng (ví dụ 5.8.2) làm version wire protocol. Ứng dụng có thể thay đổi UI, database hoặc logging mà không thay đổi byte format trên mạng. Ngược lại, một thay đổi nhỏ trong ứng dụng có thể yêu cầu protocol version mới.
+Never blindly reuse the application release version (e.g., 5.8.2) as the wire protocol version. Applications change UI, databases, or logging without changing network bytes. Conversely, a small application change might require a new protocol version.
 
-Một chính sách thường dùng:
+A common versioning policy:
 
-| Thành phần | Ý nghĩa gợi ý | Quy tắc |
+| Component | Suggested meaning | Rule |
 |---|---|---|
-| Major | Thay đổi không tương thích về framing, semantics hoặc hợp đồng bắt buộc | Hai bên cần hỗ trợ chung major hoặc không giao tiếp |
-| Minor | Bổ sung có tính tương thích trong cùng major | Có thể thêm optional fields/capabilities với default an toàn |
-| Patch/revision | Sửa lỗi triển khai mà không đổi wire contract | Thường không cần thương lượng riêng trên wire |
+| Major | Incompatible changes to framing, semantics, or mandatory contracts | Both sides must share a major version or refuse communication |
+| Minor | Compatible additions within the same major version | Can add optional fields/capabilities with safe defaults |
+| Patch/revision | Implementation bug fixes without altering the wire contract | Usually requires no separate wire negotiation |
 
-Đây là **chính sách do protocol định nghĩa**, không phải mọi giao thức đều phải dùng SemVer. Một số protocol chỉ có major version; một số dùng capability bitmap hoặc schema revision. Điều quan trọng là tài liệu phải nói rõ thay đổi nào được phép ở mỗi cấp.
+This is a **protocol-defined policy**, not a requirement that every protocol use SemVer. Some protocols have only major versions; others use capability bitmaps or schema revisions. What matters is documenting clearly what changes are allowed at each level.
 
-Ví dụ:
+Examples:
 
-- Major thay đổi khi framing hoặc semantics cũ không thể duy trì.
-- Minor tăng khi thêm field optional mà reader cũ có thể bỏ qua.
-- Patch sửa lỗi codec nhưng không đổi encoding đã công bố.
-- Không tái sử dụng field ID hoặc message type đã từng phát hành.
-- Field deprecated vẫn giữ ID và semantics cũ trong thời gian tương thích.
+- Major changes when old framing or semantics can no longer be preserved.
+- Minor bumps when adding optional fields that old readers can skip.
+- Patch fixes codec bugs without altering the published encoding.
+- Never reuse field IDs or message types once released.
+- Deprecated fields retain their original ID and semantics throughout the compatibility window.
 
-**Không đổi ý nghĩa field cũ mà giữ nguyên version.** Nếu `timeoutMs` trước đây là thời gian tối đa chờ xử lý, không được âm thầm đổi thành thời gian giữ socket. Hãy thêm field mới hoặc tạo major version mới.
+**Never change the meaning of an old field under the same version.** If `timeoutMs` previously meant max processing wait, never silently redefine it as socket hold time. Add a new field or introduce a new major version.
 
-## 4. Version negotiation chọn giao thức chung
+## 4. Version negotiation selects a shared protocol
 
-Server không nên đoán version từ tên client, user-agent hay thứ tự byte tình cờ. Client công bố các phiên bản wire protocol nó hỗ trợ; server chọn một phiên bản theo chính sách hỗ trợ của server.
+Servers should not guess versions from client names, user-agents, or accidental byte patterns. Clients advertise supported wire versions; the server chooses one according to its support policy.
 
 ~~~text
 Client                                      Server
   |                                           |
   |---- HELLO(supported versions, caps) ---->|
   |                                           |
-  |       kiểm tra giao nhau version         |
-  |       và capabilities                     |
+  |       compute version & capability        |
+  |       intersection                        |
   |                                           |
   |<--- HELLO_ACK(selected version, caps) ----|
   |                                           |
-  |---- message theo version đã chọn ------->|
-  |<--- response theo version đã chọn -------|
+  |---- messages using selected version ----->|
+  |<--- responses using selected version -----|
 ~~~
 
-Ví dụ:
+Example:
 
-- Client hỗ trợ 1.0, 1.1 và 2.0.
-- Server hỗ trợ 1.0 và 1.1.
-- Hai bên chọn 1.1 theo chính sách ưu tiên.
-- Client không được tự gửi field chỉ có ở 2.0 sau khi đã chọn 1.1.
+- Client supports 1.0, 1.1, and 2.0.
+- Server supports 1.0 and 1.1.
+- Both select 1.1 per preference policy.
+- Client must not send 2.0-only fields after 1.1 is selected.
 
-Nếu không có version chung, server trả lỗi handshake theo format bootstrap ổn định hoặc đóng kết nối. Không tự hạ xuống version cũ hơn nữa khi negotiation thất bại vì lỗi parse hoặc xác thực; fallback mù quáng có thể mở đường cho downgrade.
+If no common version exists, the server returns a handshake error using a stable bootstrap format or closes the connection. Never automatically downgrade further when negotiation fails due to parse or authentication errors; blind fallback opens downgrade avenues.
 
-### Bootstrap handshake phải có format ổn định
+### Bootstrap handshakes require a stable format
 
-Để thương lượng version, hai bên cần hiểu được message HELLO trước khi đã chọn version. Vì vậy protocol phải có một **bootstrap envelope** nhỏ và ổn định qua các phiên bản, hoặc dùng cơ chế transport-level negotiation đã định nghĩa.
+To negotiate a version, both peers must understand HELLO before a version is chosen. Therefore the protocol needs a small **bootstrap envelope** that stays invariant across versions, or a defined transport-level negotiation mechanism.
 
-Một cách đơn giản:
+A simple approach:
 
-- Frame bootstrap có magic, type HELLO/HELLO_ACK và length.
-- Trường version của bootstrap dùng giá trị cố định được dành riêng, ví dụ 0.0.
-- Payload HELLO chứa danh sách version client hỗ trợ.
-- HELLO_ACK chứa version server chọn.
-- Sau handshake, application message dùng version đã chọn.
-- Không chấp nhận DATA hoặc command ứng dụng trước khi negotiation hoàn tất.
+- Bootstrap frames have magic, type HELLO/HELLO_ACK, and length.
+- The bootstrap envelope's version field uses a reserved fixed value, e.g., `0.0`.
+- HELLO payload lists client-supported versions.
+- HELLO_ACK carries the server-selected version.
+- Post-handshake application messages carry the selected version.
+- Reject DATA or application commands before negotiation finishes.
 
-Bootstrap format không nên phụ thuộc vào một field chỉ xuất hiện trong phiên bản mới, nếu không client cũ sẽ không thể bắt đầu thương lượng.
+The bootstrap format must not depend on fields introduced in newer versions, or older clients will fail to initiate negotiation.
 
-### Chọn version theo chính sách tường minh
+### Selecting versions with an explicit policy
 
-Nếu server ưu tiên version cao nhất mà nó hỗ trợ, có thể mô tả bằng tập version hỗ trợ:
+If the server prefers the highest mutually supported version, you can model the supported set cleanly:
 
 ~~~java
 import java.util.Collection;
@@ -151,25 +151,25 @@ final class VersionNegotiator {
 }
 ~~~
 
-Đây là chính sách “chọn version cao nhất trong giao nhau”. Một hệ thống có thể chọn theo danh sách ưu tiên do server cấu hình, ví dụ ưu tiên 1.2 hơn 2.0 trong giai đoạn migration. Không để thứ tự của một HashSet quyết định version.
+This implements "pick highest common version." A system may alternatively select via a server-configured priority list—for instance, preferring 1.2 over 2.0 during a migration. Never let `HashSet` iteration order decide the version.
 
-Nếu các minor version không liên tục hoặc có nhánh compatibility riêng, dùng danh sách version hỗ trợ chính xác thay vì chỉ gửi minMinor/maxMinor rồi giả định mọi minor ở giữa đều được hỗ trợ.
+If minor versions are non-contiguous or have distinct compatibility branches, exchange exact lists of supported versions instead of just `minMinor`/`maxMinor` assuming every minor in between is supported.
 
-## 5. Capability negotiation khác version negotiation
+## 5. Capability negotiation differs from version negotiation
 
-Version cho biết bộ quy tắc wire chung; **capability** cho biết một tính năng cụ thể đã được cả hai bên hỗ trợ hay chưa.
+Version identifies the shared baseline wire rules; **capabilities** indicate whether both sides support specific features.
 
-Ví dụ:
+Example:
 
-| Capability | Ý nghĩa |
+| Capability | Meaning |
 |---|---|
-| 0x0001 | Hỗ trợ trace context |
-| 0x0002 | Hỗ trợ payload compression |
-| 0x0003 | Hỗ trợ server push |
-| 0x0004 | Hỗ trợ streaming response |
-| 0x0005 | Hỗ trợ request cancellation |
+| `0x0001` | Supports trace context |
+| `0x0002` | Supports payload compression |
+| `0x0003` | Supports server push |
+| `0x0004` | Supports streaming responses |
+| `0x0005` | Supports request cancellation |
 
-Client quảng bá capability nó hiểu; server trả capability được chọn trong tập giao nhau:
+The client advertises capabilities it understands; the server returns the selected intersection:
 
 \[
 NegotiatedCapabilities = ClientCapabilities \cap ServerCapabilities
@@ -191,49 +191,49 @@ final class CapabilityNegotiator {
 }
 ~~~
 
-Chỉ dùng tính năng sau khi nó xuất hiện trong tập đã thương lượng. Không suy luận rằng client hỗ trợ compression chỉ vì nó gửi một field có tên `compression`.
+Use a feature only once it appears in the negotiated set. Never assume a client supports compression just because it includes a field named `compression`.
 
-Một capability có thể có semantics quan trọng hơn một field. Ví dụ `serverPush` thay đổi hướng message và ảnh hưởng state machine; nếu server gửi push trước khi capability được chọn, client cũ có thể coi đó là message không hợp lệ.
+A capability can affect semantics more deeply than a single field. For instance, `serverPush` alters message direction and impacts the state machine; if a server pushes messages before the capability is negotiated, an older client may treat them as protocol violations.
 
-Version và capability phối hợp như sau:
+Version and capabilities work together:
 
-- Version định nghĩa encoding và semantics cơ bản.
-- Capability bật tính năng mở rộng đã được hai bên đồng ý.
-- Field optional có thể được phép trong một version nhưng chỉ có ý nghĩa khi capability liên quan đã được thương lượng.
-- Capability không thay thế authentication/authorization: biết tính năng không đồng nghĩa được phép dùng tính năng.
+- Version defines baseline encoding and semantics.
+- Capabilities enable mutually agreed extensions.
+- An optional field may be permitted in a version yet meaningful only when its corresponding capability was negotiated.
+- Capabilities do not replace authentication/authorization: knowing a feature does not grant permission to use it.
 
-Không quảng bá capability mà server không thực sự triển khai trên node đang phục vụ. Khi rollout theo cụm, các node phải có chính sách capability nhất quán hoặc load balancer phải route client tới node phù hợp.
+Never advertise capabilities not actually implemented on the serving node. During rolling cluster deployments, nodes must maintain consistent capability policies or load balancers must route clients to compatible nodes.
 
-## 6. Trường tùy chọn và default an toàn
+## 6. Optional fields and safe defaults
 
-Một field optional cần định nghĩa rõ **điều gì xảy ra khi field không xuất hiện**.
+An optional field must clearly specify **what happens when the field is absent**.
 
-| Field | Khi vắng mặt | Có thể bỏ qua ở client cũ? |
+| Field | When absent | Safely skippable by old client? |
 |---|---|---|
-| traceId | Không có trace context do caller cung cấp | Thường có, nếu chỉ phục vụ quan sát |
-| deadlineMs | Dùng timeout mặc định của server | Có, nếu semantics cũ vẫn an toàn |
-| locale | Dùng locale mặc định | Có, nếu không ảnh hưởng bảo mật |
-| compression | Không nén | Chỉ dùng khi capability được thương lượng |
-| tenantScope | Không được tự suy ra quyền truy cập | Không được thay bằng quyền mặc định rộng |
-| authorizationProof | Request chưa được xác thực | Không được coi như field có thể bỏ qua |
+| `traceId` | No caller-supplied trace context | Usually yes, if solely for observability |
+| `deadlineMs` | Use server default timeout | Yes, if legacy semantics remain safe |
+| `locale` | Use default locale | Yes, if security-neutral |
+| `compression` | Uncompressed | Use only when capability negotiated |
+| `tenantScope` | Never infer broad access | Must not substitute a broad default permission |
+| `authorizationProof` | Request is unauthenticated | Must never be treated as skippable |
 
-**Default phải an toàn và ổn định.** Nếu field `adminOverride` vắng mặt, không được mặc định thành true. Nếu field `tenantScope` vắng mặt, không được tự chọn tenant đầu tiên hoặc mở rộng quyền. Field optional không có nghĩa semantics của nó không quan trọng.
+**Defaults must be safe and predictable.** If `adminOverride` is absent, it must never default to `true`. If `tenantScope` is absent, never default to the first tenant or expand permissions. Being optional does not make a field's semantics unimportant.
 
-Phân biệt ba trạng thái:
+Distinguish three states:
 
-1. Field **không xuất hiện**: sender không cung cấp hoặc chưa hỗ trợ field.
-2. Field xuất hiện với giá trị **rỗng/zero**: sender chủ động gửi giá trị đó.
-3. Field biểu diễn **null**: chỉ có ý nghĩa nếu wire format định nghĩa null riêng.
+1. Field **absent**: sender did not provide or does not support it.
+2. Field present with **empty/zero** value: sender explicitly transmitted that value.
+3. Field representing **null**: meaningful only if the wire format explicitly defines null.
 
-Ví dụ `deadlineMs` không xuất hiện có thể nghĩa “dùng server default”; `deadlineMs = 0` có thể nghĩa “không chờ” hoặc không hợp lệ. Không gộp hai trường hợp nếu contract khác nhau.
+For instance, absent `deadlineMs` might mean "use server default," whereas `deadlineMs = 0` might mean "do not wait" or "invalid." Never conflate the two when their contracts differ.
 
-### Khi nào field optional không đủ?
+### When are optional fields not enough?
 
-Nếu tính năng mới làm thay đổi cách hiểu của message cũ, chỉ thêm một field optional là chưa đủ. Ví dụ `payloadFormat=2` làm payload được diễn giải theo schema hoàn toàn khác; client cũ bỏ qua field nhưng vẫn đọc payload theo schema cũ, dẫn tới parse sai. Khi đó cần capability/version riêng, message type mới hoặc major version mới.
+If a new feature alters how existing fields are interpreted, adding an optional field alone is insufficient. For example, if `payloadFormat=2` switches the payload to a totally different schema, an old client skipping that field would parse the payload using the old schema and corrupt data. That requires a dedicated capability/version, a new message type, or a new major version.
 
-## 7. TLV: cách biểu diễn trường mở rộng
+## 7. TLV: representing extensible fields
 
-Một format TLV (Type-Length-Value) giúp thêm field mà không phải đổi vị trí của các field hiện có:
+A TLV (Type-Length-Value) layout lets you add fields without shifting existing field positions:
 
 ~~~text
 +----------------+----------+----------------+------------------+
@@ -241,55 +241,55 @@ Một format TLV (Type-Length-Value) giúp thêm field mà không phải đổi 
 | 2 bytes        | 1 byte   | 4 bytes        | N bytes          |
 +----------------+----------+----------------+------------------+
 
-Ví dụ payload:
+Example payload:
 Tag 0x0001: traceId
 Tag 0x0002: deadlineMs
 Tag 0x0003: clientLabel
 
-Reader cũ hiểu tag 0x0001 và 0x0002,
-gặp tag 0x0003 thì bỏ qua nếu trường đó không critical.
+An old reader understands tags 0x0001 and 0x0002;
+when encountering tag 0x0003, it skips it if non-critical.
 ~~~
 
-Để forward compatibility có thể hoạt động, protocol phải quy định:
+For forward compatibility to work, the protocol must enforce:
 
-- Tag/field ID không được tái sử dụng với ý nghĩa khác.
-- Reader phải kiểm tra length trước khi cấp phát hoặc đọc value.
-- Unknown non-critical field có thể bỏ qua đúng theo length.
-- Unknown critical field phải làm message bị từ chối vì reader không thể đảm bảo semantics.
-- Flags chưa biết hoặc reserved bits phải được xử lý theo quy tắc rõ ràng.
-- Field đơn trị không được xuất hiện lặp; field lặp phải được đánh dấu trong schema.
-- Thứ tự field có được tự do hay không phải được định nghĩa.
-- Giới hạn tổng payload và giới hạn từng field phải được áp dụng.
+- Tag/field IDs are never reused with different meanings.
+- Readers check `length` before allocating or reading values.
+- Unknown non-critical fields are skipped by exact `length`.
+- Unknown critical fields cause rejection because the reader cannot uphold semantics.
+- Unknown flags or reserved bits follow explicit rejection rules.
+- Single-valued fields must not repeat; repeatable fields must be marked in the schema.
+- Whether field order is free or constrained must be documented.
+- Both total payload caps and per-field caps must be enforced.
 
-### Critical và non-critical
+### Critical vs. non-critical
 
-| Trường hợp | Cách xử lý |
+| Case | Handling |
 |---|---|
-| Tag đã biết, flags hợp lệ | Parse và validate value |
-| Tag chưa biết, non-critical | Bỏ qua đúng số byte length |
-| Tag chưa biết, critical | Từ chối message hoặc đóng theo policy |
-| Tag đã biết nhưng value sai độ dài | Protocol error |
-| Flags có reserved bit không được định nghĩa | Từ chối theo contract |
-| Field đơn trị bị lặp | Từ chối hoặc xử lý theo quy tắc lặp đã công bố |
+| Known tag, valid flags | Parse and validate value |
+| Unknown tag, non-critical | Skip exact `length` bytes |
+| Unknown tag, critical | Reject message or close per policy |
+| Known tag with wrong value length | Protocol error |
+| Flags with undefined reserved bits set | Reject per contract |
+| Repeated single-valued field | Reject or handle per published repeat rule |
 
-Không bỏ qua unknown critical field rồi tiếp tục như thể message vẫn có cùng ý nghĩa. Field critical có thể thay đổi điều kiện thực thi, semantics thanh toán, quyền truy cập hoặc cách diễn giải payload.
+Never skip an unknown critical field and proceed as if the message retains its normal meaning. Critical fields can alter execution conditions, payment semantics, access rights, or payload interpretation.
 
-### Unknown enum và unknown message type
+### Unknown enums and unknown message types
 
-Enum cần quy tắc cho giá trị chưa biết. Một enum mang ý nghĩa hiển thị hoặc telemetry có thể cho phép fallback UNKNOWN; enum điều khiển quyền truy cập hoặc trạng thái giao dịch không nên tự động map sang giá trị mặc định có quyền rộng hơn.
+Enums need rules for unrecognized values. Display or telemetry enums might safely fall back to `UNKNOWN`; enums governing access control or transaction states must never fall back to broader-privilege defaults.
 
-Message type chưa biết cũng cần được định nghĩa: chỉ loại message được đánh dấu ignorable mới có thể bỏ qua an toàn; còn message bắt buộc phải hiểu thì trả protocol error. Không giả định mọi message type mới đều có thể bỏ qua.
+Unknown message types also require explicit rules: only message types marked ignorable may be safely skipped, while mandatory types trigger protocol errors. Never assume all new message types are safely ignorable.
 
-## 8. Ví dụ parser TLV an toàn bằng ByteBuf
+## 8. Safe TLV parser example with ByteBuf
 
-Giả sử mỗi TLV có header 7 byte:
+Assume each TLV has a 7-byte header:
 
-- Tag: 2 byte unsigned.
-- Flags: 1 byte; bit 0 là CRITICAL, các bit còn lại đang reserved.
-- Length: 4 byte unsigned, biểu diễn số byte value.
-- Value: đúng số byte được khai báo.
+- Tag: 2 bytes unsigned.
+- Flags: 1 byte; bit 0 is `CRITICAL`, remaining bits are reserved.
+- Length: 4 bytes unsigned, specifying value byte count.
+- Value: exact declared byte count.
 
-Parser sau minh họa cách bỏ qua unknown non-critical field và từ chối unknown critical field:
+The parser below skips unknown non-critical fields and rejects unknown critical fields:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -320,12 +320,12 @@ final class TlvParser {
             int flags = input.readUnsignedByte();
             long length = input.readUnsignedInt();
 
-            // Ví dụ này chỉ định nghĩa bit CRITICAL.
+            // This example defines only the CRITICAL bit.
             if ((flags & ~FLAG_CRITICAL) != 0) {
                 throw new CorruptedFrameException("unknown TLV flags");
             }
 
-            // Kiểm tra trước khi cast long sang int hoặc cấp phát.
+            // Check before casting long to int or allocating.
             if (length > MAX_FIELD_BYTES
                     || length > input.readableBytes()) {
                 throw new CorruptedFrameException("invalid TLV length");
@@ -337,12 +337,12 @@ final class TlvParser {
                             "unknown critical TLV");
                 }
 
-                // Unknown non-critical field: bỏ qua đúng length.
+                // Unknown non-critical field: skip exact length.
                 input.skipBytes((int) length);
                 continue;
             }
 
-            // Các tag trong ví dụ là field đơn trị.
+            // Tags in this example are single-valued.
             if (fields.containsKey(tag)) {
                 throw new CorruptedFrameException("duplicate TLV tag");
             }
@@ -357,48 +357,48 @@ final class TlvParser {
 }
 ~~~
 
-Parser này nhận một `ByteBuf` đã được framing giới hạn. Nó tiêu thụ reader index của input. Caller phải tuân thủ ownership của buffer; không giữ input sau khi decoder đã release. Parser giới hạn kích thước từng field và kiểm tra length còn lại trước khi cấp phát.
+This parser receives a framing-bounded `ByteBuf` and advances its reader index. Callers must respect buffer ownership and never hold the input after the decoder releases it. The parser bounds individual field sizes and checks remaining bytes before allocating.
 
-Các field đã biết vẫn cần **validate theo schema cụ thể**. Ví dụ `traceId` phải có đúng 16 byte; `deadlineMs` có thể phải có đúng 4 hoặc 8 byte; `clientLabel` cần UTF-8 hợp lệ và giới hạn độ dài. Parser TLV tổng quát không thay thế validation semantics.
+Known fields still require **schema-specific validation**. For example, `traceId` must be exactly 16 bytes; `deadlineMs` might require 4 or 8 bytes; `clientLabel` needs valid UTF-8 and length bounds. A generic TLV parser does not replace semantic validation.
 
-Đoạn code coi mọi tag đã biết là đơn trị. Nếu protocol có repeated field như danh sách route hoặc nhiều metadata entries, phải khai báo tag đó là repeatable và trả về list theo schema; không âm thầm ghi đè giá trị trước bằng giá trị sau.
+This snippet treats all known tags as single-valued. If a protocol has repeatable fields like route entries or multiple metadata tags, declare those tags repeatable and collect lists per schema rather than silently overwriting earlier values.
 
-## 9. Định nghĩa schema và default cho optional fields
+## 9. Defining schemas and defaults for optional fields
 
-Ví dụ schema của DATA message:
+Example DATA message schema:
 
-| Tag | Tên | Kiểu | Optional | Default khi vắng mặt | Quy tắc |
+| Tag | Name | Type | Optional | Default when absent | Rule |
 |---:|---|---|---|---|---|
-| 0x0001 | traceId | 16 bytes | Có | Không có trace context | Không dùng làm danh tính |
-| 0x0002 | deadlineMs | unsigned integer | Có | Server áp dụng deadline mặc định | Clamp theo server max |
-| 0x0003 | clientLabel | UTF-8 | Có | Empty/unspecified | Giới hạn byte và ký tự |
-| 0x0004 | compression | enum | Có | NONE | Chỉ bật nếu capability đã thương lượng |
-| 0x0005 | priority | enum | Có | NORMAL | Server có thể áp chính sách riêng |
+| `0x0001` | `traceId` | 16 bytes | Yes | No trace context | Never use as identity |
+| `0x0002` | `deadlineMs` | unsigned integer | Yes | Server applies default deadline | Clamp to server max |
+| `0x0003` | `clientLabel` | UTF-8 | Yes | Empty/unspecified | Bound bytes and characters |
+| `0x0004` | `compression` | enum | Yes | `NONE` | Enable only if capability negotiated |
+| `0x0005` | `priority` | enum | Yes | `NORMAL` | Server may apply own policy |
 
-Một schema tốt nên ghi:
+A solid schema documents:
 
-- Tag ID và tên field.
-- Kiểu wire, byte order, độ dài cố định hay biến đổi.
-- Field có thể vắng mặt hay không.
-- Default chính xác và semantics của default.
-- Có được lặp hay không.
-- Flags nào được phép.
-- Giới hạn kích thước và miền giá trị.
-- Version/capability đầu tiên hỗ trợ.
-- Cách reader cũ xử lý field không biết.
-- Chính sách deprecation và thời điểm ngừng gửi.
+- Tag ID and field name.
+- Wire type, byte order, fixed vs. variable length.
+- Whether the field is optional.
+- Exact default and its semantics.
+- Whether repetition is allowed.
+- Permitted flags.
+- Size caps and value ranges.
+- First version/capability supporting it.
+- How old readers handle unknown fields.
+- Deprecation policy and sunset timeline.
 
-**Default phải được áp dụng ở một tầng thống nhất.** Nếu client coi field vắng mặt là NORMAL nhưng server coi là HIGH, hai bên có thể cùng parse thành công nhưng không còn tương thích về hành vi.
+**Defaults must be applied at a single authoritative layer.** If the client treats an absent field as `NORMAL` while the server treats it as `HIGH`, both parse successfully yet diverge in behavior.
 
-## 10. Netty pipeline cho versioned protocol
+## 10. Netty pipeline for a versioned protocol
 
-Một pipeline TCP có thể tách framing, message decoding, version negotiation và session handling:
+A TCP pipeline separates framing, message decoding, version negotiation, and session handling:
 
 ~~~text
 Inbound TCP bytes
        |
        v
-[ SslHandler ]                  (nếu dùng TLS)
+[ SslHandler ]                  (if TLS is used)
        |
        v
 [ LengthFieldBasedFrameDecoder ]
@@ -415,7 +415,7 @@ Inbound TCP bytes
        v
 [ BusinessHandler ]
 
-Outbound đi ngược:
+Outbound flows backward:
 Business/Session
        |
        v
@@ -428,17 +428,17 @@ SslHandler
 TCP transport
 ~~~
 
-Thứ tự `addLast` cần tính theo cả hai hướng:
+`addLast` ordering must consider both directions:
 
-- Inbound đi từ head tới tail.
-- Outbound bắt đầu từ context gọi write và đi ngược về head.
-- Encoder cần nằm **trước** handler gọi `writeAndFlush(WireMessage)` trong thứ tự pipeline, để outbound event đi qua encoder.
-- `SslHandler` nằm trước framing/codec ở pipeline để application decoder làm việc với plaintext đã giải mã và outbound data được mã hóa trước khi ra socket.
+- Inbound travels head to tail.
+- Outbound starts at the context calling write and flows backward toward head.
+- The encoder must sit **before** handlers calling `writeAndFlush(WireMessage)` in pipeline order so outbound events traverse the encoder.
+- `SslHandler` sits ahead of framing/codecs in the pipeline so application decoders see decrypted plaintext and outbound bytes are encrypted before leaving the socket.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~java
-pipeline.addLast("ssl", sslHandler); // Nếu TLS được bật.
+pipeline.addLast("ssl", sslHandler); // If TLS is enabled.
 pipeline.addLast("frame",
         new LengthFieldBasedFrameDecoder(
                 MAX_FRAME_BYTES, 10, 4, 0, 0, true));
@@ -449,24 +449,24 @@ pipeline.addLast("versionNegotiation",
 pipeline.addLast("session", new SessionHandler());
 ~~~
 
-`VersionNegotiationHandler` phải chặn application message trước khi chọn version xong. `SessionHandler` chỉ nhận message theo version/capability đã chọn. Không cho từng handler tự đọc version từ một field global hoặc tự thay đổi negotiated state không đồng bộ.
+`VersionNegotiationHandler` must block application messages until version selection completes. `SessionHandler` accepts only messages matching the negotiated version and capabilities. Never let individual handlers read version from a global field or mutate negotiated state unsynchronized.
 
-## 11. Ví dụ wire envelope có version
+## 11. Example versioned wire envelope
 
-Để minh họa, ta dùng envelope 14 byte:
+To illustrate, we use a 14-byte envelope:
 
-| Trường | Offset | Kích thước | Ý nghĩa |
+| Field | Offset | Size | Meaning |
 |---|---:|---:|---|
-| Magic | 0 | 2 | Nhận diện protocol |
+| Magic | 0 | 2 | Protocol identifier |
 | Major | 2 | 1 | Major version |
 | Minor | 3 | 1 | Minor version |
 | Type | 4 | 1 | Message type |
-| Flags | 5 | 1 | Cờ message |
+| Flags | 5 | 1 | Message flags |
 | Request ID | 6 | 4 | Correlation ID |
-| Payload length | 10 | 4 | Số byte payload |
-| Payload | 14 | N | Payload theo version/type |
+| Payload length | 10 | 4 | Payload byte count |
+| Payload | 14 | N | Payload per version/type |
 
-Trong bootstrap handshake, major/minor có thể dùng giá trị bootstrap cố định đã dành riêng. Sau khi server trả HELLO_ACK, các application message phải mang version đã chọn.
+During the bootstrap handshake, major/minor can use a reserved fixed bootstrap value. After the server replies `HELLO_ACK`, application messages must carry the selected version.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -534,15 +534,15 @@ final class VersionedMessageDecoder
         byte[] payload = new byte[(int) payloadLength];
         frame.getBytes(start + HEADER_BYTES, payload);
 
-        // DTO sở hữu byte[] độc lập; decoder release frame đầu vào
-        // theo contract của MessageToMessageDecoder.
+        // DTO owns an independent byte[]; decoder releases input frame
+        // per MessageToMessageDecoder contract.
         out.add(new WireMessage(
                 major, minor, type, flags, requestId, payload));
     }
 }
 ~~~
 
-Frame decoder phải được đặt trước message decoder:
+The frame decoder must precede the message decoder:
 
 ~~~java
 pipeline.addLast("frame",
@@ -553,11 +553,11 @@ pipeline.addLast("frame",
 pipeline.addLast("messageDecoder", new VersionedMessageDecoder());
 ~~~
 
-Trường length tại offset 10 biểu diễn payload, nên tổng frame length bằng 14 byte header cộng payload. Decoder envelope xác thực lại length và magic để không dựa hoàn toàn vào một tầng trước đó.
+The length field at offset 10 measures payload size, so total frame length is the 14-byte header plus payload. The envelope decoder re-verifies length and magic so it does not rely blindly on a single upstream layer.
 
-## 12. Kiểm tra version sau khi handshake
+## 12. Validating versions after the handshake
 
-Sau khi chọn version, mỗi message cần tuân thủ version của phiên. Nếu negotiated version là 1.2 mà một message bất ngờ mang 2.0, server không nên tự diễn giải nó theo schema hiện tại.
+Once a version is chosen, every message must adhere to the session's version. If the negotiated version is 1.2 and a message unexpectedly carries 2.0, the server must not interpret it under the current schema.
 
 ~~~java
 record NegotiatedProtocol(
@@ -580,88 +580,88 @@ static void requireNegotiatedVersion(
 }
 ~~~
 
-Trong handler thật, lỗi version phải được ánh xạ thành protocol error/close theo policy; không ném exception tùy tiện ra ngoài event loop. Negotiated state thuộc connection và được cập nhật trên EventLoop. Khi Channel reconnect, negotiation phải chạy lại hoặc dùng cơ chế resume được protocol định nghĩa.
+In a real handler, version errors should map to a protocol error or close per policy rather than throwing unhandled exceptions out of the event loop. Negotiated state belongs to the connection and is updated on the EventLoop. When a Channel reconnects, negotiation must run again or use a protocol-defined resume mechanism.
 
-Không đổi version giữa phiên chỉ vì server vừa deploy phiên bản mới. Một phiên TCP đã thương lượng version thì thường giữ version đó đến khi đóng; muốn nâng cấp cần thủ tục renegotiation rõ ràng hoặc tạo connection mới.
+Never switch versions mid-session merely because a new server release rolled out. A TCP session that has negotiated a version normally retains it until closed; upgrading requires an explicit renegotiation procedure or a new connection.
 
-## 13. Rollout thêm field mới mà không làm client cũ hỏng
+## 13. Rolling out new fields without breaking old clients
 
-Giả sử server muốn thêm `traceId` vào DATA. Một rollout an toàn có thể đi theo thứ tự:
+Suppose the server wants to add `traceId` to DATA. A safe rollout proceeds in order:
 
-1. **Định nghĩa schema:** chọn tag mới chưa dùng, kiểu, length, default, criticality và capability nếu cần.
-2. **Nâng cấp server trước:** server hiểu field mới nhưng vẫn xử lý khi field vắng mặt.
-3. **Kiểm tra compatibility:** chạy test client cũ với server mới và client mới ở chế độ chưa gửi field với server cũ.
-4. **Nâng cấp client:** chỉ gửi field khi server quảng bá capability hoặc version hỗ trợ.
-5. **Quan sát telemetry:** đo tỷ lệ session đã negotiate capability, tỷ lệ field xuất hiện, parse error và fallback.
-6. **Bật tính năng:** chỉ bật semantics mới khi cả hai bên đã thương lượng.
-7. **Deprecate cũ:** thông báo thời gian ngừng hỗ trợ và theo dõi client còn dùng version cũ.
-8. **Loại bỏ có kế hoạch:** chỉ bỏ version cũ sau support window và migration plan.
+1. **Define schema:** pick an unused tag, type, length, default, criticality, and capability if needed.
+2. **Upgrade servers first:** servers understand the new field while still handling its absence.
+3. **Verify compatibility:** test old clients against new servers, and new clients with the field disabled against old servers.
+4. **Upgrade clients:** send the field only when the server advertises the capability or supporting version.
+5. **Monitor telemetry:** track negotiated capability rates, field presence rates, parse errors, and fallbacks.
+6. **Enable behavior:** activate new semantics only after both sides negotiate them.
+7. **Deprecate old versions:** announce end-of-support timelines and track remaining legacy clients.
+8. **Remove on schedule:** retire old versions only after the support window and migration plan conclude.
 
 ~~~text
-Giai đoạn A: Server mới hiểu field, vẫn chấp nhận field vắng mặt
-     Old clients --------------------> New server
+Phase A: New servers understand the field, still accept its absence
+     Old clients --------------------> New servers
 
-Giai đoạn B: Client mới thương lượng capability
-     New clients <--- capability ---> New server
-     Old clients --------------------> New server
+Phase B: New clients negotiate capability
+     New clients <--- capability ---> New servers
+     Old clients --------------------> New servers
 
-Giai đoạn C: Client mới chỉ gửi field khi đã negotiate
-     New clients -- traceId? --------> New server
-     Old clients --------------------> New server (default cũ)
+Phase C: New clients send field only when negotiated
+     New clients -- traceId? --------> New servers
+     Old clients --------------------> New servers (old defaults)
 
-Giai đoạn D: Ngừng version cũ sau thời hạn hỗ trợ
-     Chỉ sau telemetry và migration plan.
+Phase D: Retire old version after support window
+     Only after telemetry and migration plan confirm safety.
 ~~~
 
-Không rollout client gửi field mới trước khi toàn bộ server node có thể đọc field đó, trừ khi client chỉ gửi khi node đích quảng bá capability tương ứng. Trong cụm rolling deployment, một client có thể kết nối lần lượt tới các node khác phiên bản; capability phải phản ánh **node đang phục vụ connection**, không phải giá trị cache lâu dài từ lần kết nối trước.
+Never roll out clients sending a new field before all server nodes can read it, unless clients send it only when the target node advertises the matching capability. In a rolling cluster deployment, a client may connect sequentially to nodes running different versions; capabilities must reflect **the node serving the current connection**, not stale cached values from a prior connection.
 
-## 14. Deprecation và loại bỏ field cũ
+## 14. Deprecating and removing old fields
 
-Một field deprecated vẫn có thể cần đọc trong nhiều phiên bản để hỗ trợ client chưa nâng cấp. Quy trình tốt:
+Deprecated fields often need to remain readable across multiple versions to support un-upgraded clients. Good practice:
 
-- Đánh dấu field deprecated trong schema và tài liệu.
-- Không tái sử dụng tag ID.
-- Server tiếp tục đọc field cũ trong thời gian hỗ trợ.
-- Client mới ngừng gửi field cũ sau khi server đã hỗ trợ field thay thế.
-- Telemetry đếm tỷ lệ sử dụng field cũ theo version/capability.
-- Nếu field cũ có thể mâu thuẫn với field mới, quy định precedence hoặc từ chối khi cả hai cùng xuất hiện.
-- Chỉ loại bỏ parser cũ khi hết support window và có chính sách tương thích rõ.
+- Mark deprecated fields in schemas and documentation.
+- Never reuse tag IDs.
+- Keep servers reading old fields throughout the support window.
+- Have new clients stop sending old fields once servers support the replacement.
+- Track legacy field usage via telemetry by version/capability.
+- If an old field can conflict with its replacement, define precedence or reject when both appear.
+- Remove legacy parser logic only after the support window closes under a clear compatibility policy.
 
-Ví dụ `userName` được thay bằng `principalId`. Không nên âm thầm dùng `userName` làm `principalId` nếu hai khái niệm không đồng nhất. Trong giai đoạn chuyển đổi, có thể nhận cả hai nhưng phải định nghĩa nguồn có thẩm quyền, xử lý mismatch và tránh dùng giá trị client gửi để quyết định identity đã xác thực.
+For example, `userName` is replaced by `principalId`. Never silently treat `userName` as `principalId` if the two concepts are not identical. During transition, you may accept both while defining the authoritative source, handling mismatches, and avoiding trusting client-sent values to establish authenticated identity.
 
-## 15. Bảo mật khi thương lượng version và parse field mở rộng
+## 15. Security during version negotiation and extension parsing
 
-Version negotiation và optional fields là bề mặt đầu vào không đáng tin cậy. Một số rủi ro:
+Version negotiation and optional fields are untrusted input surfaces. Key risks include:
 
-- **Downgrade:** kẻ trung gian ép hai bên chọn version cũ có lỗ hổng.
-- **Oversized length:** field hoặc frame khai báo kích thước quá lớn để ép tích lũy/cấp phát.
-- **Unknown critical field bị bỏ qua:** hai bên thực hiện semantics khác nhau.
-- **Duplicate field ambiguity:** parser này lấy giá trị đầu, parser khác lấy giá trị cuối.
-- **Conflicting defaults:** client/server diễn giải field vắng mặt khác nhau.
-- **Capability spoofing:** client khai báo tính năng nhưng không triển khai đúng.
-- **Compression bomb:** payload nhỏ giải nén thành lượng dữ liệu rất lớn.
-- **Parser differential:** hai implementation diễn giải cùng byte stream khác nhau.
+- **Downgrade:** an intermediary forces both peers onto an older vulnerable version.
+- **Oversized length:** a field or frame declares an enormous size to force accumulation/allocation.
+- **Ignored unknown critical field:** both sides execute different semantics.
+- **Duplicate field ambiguity:** one parser picks the first value while another picks the last.
+- **Conflicting defaults:** client and server assume different defaults for absent fields.
+- **Capability spoofing:** a client claims support for a feature it does not implement properly.
+- **Compression bomb:** a tiny payload decompresses into huge data.
+- **Parser differential:** two implementations interpret the same byte stream differently.
 
-Biện pháp:
+Mitigations:
 
-1. Thực hiện negotiation qua TLS hoặc bảo vệ transcript handshake bằng cơ chế xác thực phù hợp.
-2. Ràng buộc selected version và negotiated capabilities vào phiên đã xác thực; không fallback tùy tiện khi handshake lỗi.
-3. Đặt max frame length, max field length, max số field và giới hạn nesting.
-4. Kiểm tra unsigned length trước khi cast, cấp phát hoặc cộng offset; tránh integer overflow.
-5. Quy định duplicate handling, flags, reserved bits và unknown critical semantics.
-6. Validate UTF-8, enum, numeric range và payload theo schema.
-7. Không coi capability là quyền truy cập; authorization vẫn phải thực hiện độc lập.
-8. Với compression, giới hạn decompressed bytes, expansion ratio và thời gian xử lý.
-9. Không đưa secret, token hoặc payload nhạy cảm vào lỗi parser/log.
-10. Test bằng corpus/fuzz input để tìm trường hợp parser hai phía diễn giải khác nhau.
+1. Run negotiation inside TLS or protect the handshake transcript with appropriate authentication.
+2. Bind the selected version and negotiated capabilities to the authenticated session; never fall back blindly on handshake errors.
+3. Cap max frame length, max field length, max field count, and nesting depth.
+4. Validate unsigned lengths before casting, allocating, or adding offsets; prevent integer overflow.
+5. Specify duplicate handling, flags, reserved bits, and unknown critical semantics.
+6. Validate UTF-8, enums, numeric ranges, and schema payloads.
+7. Never treat capabilities as authorization; enforce authorization independently.
+8. For compression, bound decompressed bytes, expansion ratios, and processing time.
+9. Never expose secrets, tokens, or sensitive payloads in parser errors or logs.
+10. Test with fuzz/corpus inputs to catch parser differentials between implementations.
 
-### Giới hạn memory và backpressure
+### Memory limits and backpressure
 
-Thêm field hoặc capability mới có thể làm payload lớn hơn, đặc biệt khi bật compression, streaming hoặc metadata mở rộng. Version/capability negotiation không phải quota: vẫn phải giới hạn max frame, max field, số request in-flight và kích thước hàng đợi. Trong Netty, theo dõi `Channel.isWritable()` và cấu hình `WriteBufferWaterMark`; khi Channel không writable, producer cần giảm tốc, tạm dừng hoặc từ chối công việc theo policy. Không tiếp tục giữ vô hạn `ByteBuf` chỉ vì hai bên đã thương lượng một tính năng truyền dữ liệu lớn.
+New fields or capabilities can enlarge payloads, especially with compression, streaming, or extended metadata. Negotiating a version or capability is not a quota: continue bounding max frames, max fields, in-flight requests, and queue sizes. In Netty, monitor `Channel.isWritable()` and configure `WriteBufferWaterMark`; when a Channel becomes unwritable, producers must throttle, pause, or reject work per policy. Never buffer unbounded `ByteBuf` instances simply because peers negotiated a bulk-transfer feature.
 
-### Version negotiation và TLS
+### Version negotiation and TLS
 
-Khi TLS được dùng, `SslHandler` thường nằm trước frame decoder để application codec xử lý plaintext sau giải mã. TLS handshake và application protocol negotiation là hai bước riêng:
+When TLS is enabled, `SslHandler` normally precedes frame decoders so application codecs process decrypted plaintext. The TLS handshake and application protocol negotiation remain two distinct steps:
 
 ~~~text
 TCP connect
@@ -679,13 +679,13 @@ Authentication / session activation
 Application messages
 ~~~
 
-Nếu dùng ALPN, hai bên có thể chọn application protocol tại tầng TLS, nhưng version/schema của message vẫn cần hợp đồng rõ. Không nhầm ALPN protocol name với mọi minor version/optional field trong message.
+With ALPN, both peers can pick the application protocol at the TLS layer, yet message versions and schemas still need a clear contract. Never confuse an ALPN protocol name with every minor version or optional field inside messages.
 
-## 16. Kiểm thử compatibility bằng EmbeddedChannel
+## 16. Testing compatibility with EmbeddedChannel
 
-`EmbeddedChannel` phù hợp để kiểm tra frame codec, TLV parser, version checks và state transition mà không cần socket thật. Tuy nhiên, compatibility giữa hai thế hệ client/server cần thêm **golden wire fixtures** được tạo bởi implementation cũ/mới; chỉ test hai class mới trong cùng codebase có thể bỏ sót việc vô tình đổi format.
+`EmbeddedChannel` suits testing frame codecs, TLV parsers, version checks, and state transitions without real sockets. However, cross-generation compatibility also requires **golden wire fixtures** produced by old and new implementations; testing only two classes from the same current codebase can miss accidental format regressions.
 
-### 16.1. Kiểm tra unknown optional và unknown critical field
+### 16.1. Testing unknown optional and unknown critical fields
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -769,9 +769,9 @@ class TlvParserTest {
 }
 ~~~
 
-Test cần release buffer do test tự cấp phát. Parser tiêu thụ reader index nhưng không tự release input; ownership vẫn thuộc test/caller.
+Tests must release buffers they allocate. The parser consumes the reader index without releasing the input; ownership remains with the test/caller.
 
-### 16.2. Kiểm tra lựa chọn version
+### 16.2. Testing version selection
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -812,7 +812,7 @@ class VersionNegotiatorTest {
 }
 ~~~
 
-### 16.3. Kiểm tra framing bằng EmbeddedChannel
+### 16.3. Testing framing with EmbeddedChannel
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -834,7 +834,7 @@ class VersionedFramingTest {
                         10, 4, 0, 0, true));
 
         try {
-            // Header 14 byte và payload "ABC".
+            // 14-byte header and payload "ABC".
             byte[] wire = new byte[] {
                     0x4E, 0x54, 1, 1, 7, 0,
                     0, 0, 0, 9,
@@ -863,77 +863,77 @@ class VersionedFramingTest {
 }
 ~~~
 
-`EmbeddedChannel` xác minh decoder xử lý fragmentation và test parser/state logic. Nó không chứng minh hai binary độc lập tương thích. Hãy bổ sung test matrix với frame fixtures từ release cũ/mới, client cũ/server mới và client mới/server cũ.
+`EmbeddedChannel` verifies that decoders handle fragmentation and tests parser/state logic. It does not prove two independent binaries are compatible. Add a test matrix with frame fixtures from old/new releases, testing old clients against new servers and new clients against old servers.
 
 ### 16.4. Compatibility test matrix
 
-| Client fixture | Server parser | Kết quả mong đợi |
+| Client fixture | Server parser | Expected outcome |
 |---|---|---|
-| v1, không có field mới | v1.1 | Parse thành công, áp dụng default |
-| v1.1, có unknown non-critical field | v1 | Bỏ qua đúng length, giữ semantics cũ |
-| v1.1, có unknown critical field | v1 | Từ chối có kiểm soát |
-| v1, không quảng bá capability | v1.1 | Server không dùng tính năng mới |
-| v2, không có major chung | v1 | Handshake từ chối, không parse như v1 |
-| v1.1, field mới sai length | v1.1 | Protocol error |
-| v1.1, duplicate single-value field | v1.1 | Từ chối theo schema |
-| v1.1, optional field vắng mặt | v1.1 | Default đúng như tài liệu |
+| v1, without new field | v1.1 | Parses successfully, applies default |
+| v1.1, with unknown non-critical field | v1 | Skips exact length, preserves old semantics |
+| v1.1, with unknown critical field | v1 | Rejects cleanly |
+| v1, without advertising capability | v1.1 | Server avoids using new feature |
+| v2, no common major | v1 | Handshake rejects, never parses as v1 |
+| v1.1, new field with invalid length | v1.1 | Protocol error |
+| v1.1, duplicate single-valued field | v1.1 | Rejected per schema |
+| v1.1, optional field absent | v1.1 | Exact documented default applied |
 
-## 17. Anti-pattern khi tiến hóa protocol
+## 17. Anti-patterns when evolving protocols
 
-| Anti-pattern | Hậu quả | Cách làm đúng |
+| Anti-pattern | Consequence | Right approach |
 |---|---|---|
-| Thêm field bắt buộc vào minor version | Client cũ không gửi và server mới không xử lý được | Thêm optional field có default; nếu semantics bắt buộc thì capability/major mới |
-| Tái sử dụng tag ID đã deprecated | Reader cũ hiểu nhầm ý nghĩa dữ liệu | Không tái sử dụng ID |
-| Unknown field luôn bị parser từ chối | Forward compatibility kém | Bỏ qua unknown non-critical đúng length |
-| Bỏ qua cả unknown critical field | Hai bên có thể thực thi semantics khác nhau | Từ chối nếu không hiểu field critical |
-| Field vắng mặt mặc định quyền rộng | Lỗ hổng authorization | Default an toàn, xác thực/ủy quyền độc lập |
-| Chọn version cao nhất client gửi mà server chưa hỗ trợ | Parse sai hoặc downgrade không rõ | Chọn từ giao nhau theo server policy |
-| Tự fallback về version cũ khi handshake lỗi | Downgrade hoặc che lỗi protocol | Phân biệt không có version chung với handshake lỗi; không fallback mù |
-| Dùng application version làm wire version | Release không liên quan làm phức tạp negotiation | Quản lý version wire riêng |
-| Cùng field nhưng đổi semantics | Hai phiên bản parse được nhưng hành vi khác | Field mới hoặc major version |
-| Không giới hạn length TLV | Memory exhaustion | Giới hạn frame, field và tổng số field |
-| Không quy định duplicate fields | Parser hai bên chọn giá trị khác nhau | Reject hoặc định nghĩa repeated field |
-| Dùng capability thay authorization | Client tự bật tính năng vượt quyền | Capability chỉ biểu thị khả năng; authorization riêng |
-| Rollout client trước server | Request mới tới node chưa hỗ trợ | Server hiểu trước, client gửi sau khi negotiate |
-| Chỉ test parser mới với fixture mới | Bỏ sót wire regression | Golden fixtures và cross-version matrix |
+| Adding a required field in a minor version | Old clients omit it and new servers break | Add optional fields with defaults; use new capability/major if required |
+| Reusing deprecated tag IDs | Old readers misinterpret new data | Never reuse IDs |
+| Always rejecting unknown fields | Poor forward compatibility | Skip unknown non-critical fields by exact length |
+| Skipping unknown critical fields too | Both peers execute divergent semantics | Reject when critical fields are unrecognized |
+| Absent field defaults to broad permissions | Authorization vulnerability | Safe defaults, independent auth/authorization |
+| Picking client's highest version unsupported by server | Parse failures or ambiguous downgrades | Select from intersection per server policy |
+| Auto-falling back to old version on handshake failure | Downgrades or masks protocol bugs | Distinguish no-common-version from handshake error; no blind fallback |
+| Using application version as wire version | Unrelated releases complicate negotiation | Manage wire versions separately |
+| Changing semantics of an existing field | Both sides parse yet behave differently | Introduce a new field or major version |
+| Unbounded TLV lengths | Memory exhaustion | Cap frames, fields, and total field count |
+| Leaving duplicate-field rules undefined | Parsers pick different values | Reject or explicitly define repeatable fields |
+| Using capabilities instead of authorization | Clients self-enable privileged actions | Capabilities signal support only; authorize separately |
+| Rolling out clients before servers | New requests hit un-upgraded nodes | Servers understand first; clients send only after negotiation |
+| Testing new parsers only with new fixtures | Misses wire regressions | Golden fixtures and cross-version matrix |
 
-## 18. Checklist phát hành một thay đổi protocol
+## 18. Checklist before releasing a protocol change
 
-Trước khi thêm version, capability hoặc optional field, hãy trả lời:
+Before adding a version, capability, or optional field, answer:
 
-- Thay đổi có giữ nguyên framing và semantics field cũ không?
-- Nó thuộc patch, minor hay major theo chính sách protocol?
-- Client/server cũ xử lý field mới thế nào?
-- Unknown non-critical và unknown critical được phân biệt ra sao?
-- Field vắng mặt có default chính xác nào?
-- Giá trị zero, empty và null có khác nhau không?
-- Tag ID/message type/enum value đã từng được dùng chưa?
-- Length, flags, duplicate và reserved bits đã được kiểm tra chưa?
-- Capability có được thương lượng trước khi dùng không?
-- Version được chọn có được ràng buộc với session/TLS handshake không?
-- Có fallback/downgrade policy được định nghĩa không?
-- Có golden fixtures từ phiên bản cũ và mới không?
-- Có test client cũ với server mới và ngược lại không?
-- Rollout có server-first/capability gating/telemetry không?
-- Deprecation window và ngày ngừng hỗ trợ đã được công bố chưa?
-- Có giới hạn frame, queue, in-flight requests và backpressure không?
+- Does the change preserve framing and existing field semantics?
+- Is it a patch, minor, or major change under the protocol policy?
+- How do older clients/servers handle the new field?
+- How are unknown non-critical and unknown critical fields distinguished?
+- What is the exact default when the field is absent?
+- Do zero, empty, and null differ?
+- Have the tag ID, message type, or enum values ever been used before?
+- Are length, flags, duplicates, and reserved bits validated?
+- Must the capability be negotiated before use?
+- Is the selected version bound to the session/TLS handshake?
+- Is a fallback/downgrade policy defined?
+- Are golden fixtures maintained for both old and new versions?
+- Are old-client/new-server and new-client/old-server combinations tested?
+- Does the rollout follow server-first, capability gating, and telemetry?
+- Have deprecation windows and end-of-support dates been published?
+- Are frame, queue, in-flight request limits, and backpressure enforced?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. **Backward compatibility là gì trong bài này?** Server/reader mới vẫn xử lý được dữ liệu từ client/writer cũ.
-2. **Forward compatibility cần điều kiện nào?** Reader cũ phải có quy tắc an toàn để bỏ qua phần mở rộng không bắt buộc và giữ nguyên semantics cũ.
-3. **Version negotiation chọn điều gì?** Một wire protocol version chung mà cả client và server đều hỗ trợ.
-4. **Capability khác version thế nào?** Capability bật một tính năng cụ thể; version định nghĩa bộ quy tắc wire cơ bản.
-5. **Khi nào thêm optional field là an toàn?** Khi field có default tương thích, không thay đổi semantics cũ và parser biết xử lý unknown field.
-6. **Unknown non-critical TLV nên làm gì?** Kiểm tra length rồi bỏ qua đúng số byte.
-7. **Unknown critical TLV nên làm gì?** Từ chối message/phiên theo policy vì không hiểu semantics bắt buộc.
-8. **Vì sao không tái sử dụng tag ID?** Reader cũ có thể diễn giải field mới theo nghĩa cũ và xử lý sai.
-9. **Field vắng mặt có giống giá trị zero không?** Không, trừ khi schema định nghĩa chúng tương đương.
-10. **Có thể dùng capability như quyền truy cập không?** Không; authentication/authorization là cơ chế riêng.
-11. **Vì sao version negotiation cần chống downgrade?** Kẻ trung gian hoặc fallback mù có thể ép hai bên dùng version yếu/cũ.
-12. **EmbeddedChannel có chứng minh hai release tương thích không?** Không tự nó; cần golden wire fixtures và cross-version tests.
-13. **Khi nào phải tăng major version?** Khi thay đổi framing/semantics bắt buộc khiến reader cũ không thể xử lý an toàn.
-14. **Tại sao server nên hiểu field mới trước khi client gửi?** Để rolling deployment không gửi dữ liệu tới node chưa hỗ trợ.
-15. **Một frame có length hợp lệ có chắc message tương thích không?** Không; parser còn phải kiểm tra version, type, field semantics và session state.
+1. **What is backward compatibility in this lesson?** Newer servers/readers process data from older clients/writers.
+2. **What condition does forward compatibility require?** Older readers must have safe rules to skip non-critical extensions while keeping legacy semantics intact.
+3. **What does version negotiation select?** A shared wire protocol version supported by both client and server.
+4. **How do capabilities differ from versions?** Capabilities enable specific features; versions define baseline wire rules.
+5. **When is adding an optional field safe?** When it has a compatible default, leaves existing semantics unchanged, and parsers handle unknown fields properly.
+6. **What should a reader do with an unknown non-critical TLV?** Validate its length and skip that exact number of bytes.
+7. **What should a reader do with an unknown critical TLV?** Reject the message/session per policy because mandatory semantics are unknown.
+8. **Why never reuse tag IDs?** Old readers could interpret the new field under its retired meaning and misbehave.
+9. **Is an absent field the same as a zero value?** No, unless the schema explicitly defines them as equivalent.
+10. **Can capabilities serve as access permissions?** No; authentication and authorization are separate mechanisms.
+11. **Why must version negotiation defend against downgrades?** Intermediaries or blind fallbacks can force peers onto older, weaker versions.
+12. **Does `EmbeddedChannel` prove two releases are compatible?** Not on its own; golden wire fixtures and cross-version tests are needed.
+13. **When must the major version increment?** When framing or mandatory semantics change such that old readers can no longer process safely.
+14. **Why should servers understand new fields before clients send them?** So rolling deployments do not send new fields to un-upgraded nodes.
+15. **Does a frame with a valid length guarantee a compatible message?** No; parsers must still verify version, type, field semantics, and session state.
 
-**Ghi nhớ:** Tiến hóa protocol an toàn cần ba lớp phối hợp: **version negotiation** chọn bộ quy tắc chung, **capability negotiation** bật tính năng mà hai bên cùng hiểu, và **optional fields có default rõ ràng** cho phép mở rộng dữ liệu. Giữ nguyên semantics field cũ, không tái sử dụng tag ID, bỏ qua unknown non-critical đúng length và từ chối unknown critical. Trong Netty, đặt framing/codec trước session handler, lưu negotiated state theo Channel, bảo vệ handshake bằng TLS phù hợp, giới hạn kích thước và kiểm thử bằng golden fixtures cùng EmbeddedChannel để các thế hệ client/server có thể cùng tồn tại trong quá trình rollout.
+**Key takeaway:** Safe protocol evolution relies on three coordinated layers: **version negotiation** picks shared baseline rules, **capability negotiation** enables mutually supported features, and **optional fields with explicit defaults** allow payload growth. Preserve existing field semantics, never reuse tag IDs, skip unknown non-critical fields by exact length, and reject unknown critical fields. In Netty, place framing and codecs before session handlers, store negotiated state per Channel, protect handshakes with appropriate TLS, bound sizes, and test with golden fixtures alongside `EmbeddedChannel` so multiple generations of clients and servers can coexist smoothly during rollouts.

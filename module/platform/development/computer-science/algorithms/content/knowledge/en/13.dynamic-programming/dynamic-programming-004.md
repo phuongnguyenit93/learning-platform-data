@@ -1,32 +1,32 @@
-# Ghi nhớ kết quả theo hướng từ trên xuống
+# Top-Down Memoization
 
-**Top-down dynamic programming với memoization (quy hoạch động từ trên xuống có ghi nhớ)** bắt đầu bằng một **hàm đệ quy mô tả trực tiếp bài toán**, sau đó lưu kết quả của mỗi **trạng thái bài toán con** để các lần gọi sau lấy lại ngay thay vì tính lại toàn bộ cây đệ quy. Đây là một cách chuyển **đệ quy có các bài toán con chồng lặp** thành lời giải hiệu quả mà vẫn giữ được cách suy luận “muốn giải bài toán lớn thì hỏi các bài toán nhỏ hơn”.
+**Top-down dynamic programming with memoization** starts with a **recursive function that directly models the problem**, then caches the result of each **subproblem state** so subsequent calls retrieve it immediately instead of recomputing the entire recursion tree. This is a way to turn **recursion with overlapping subproblems** into an efficient solution while keeping the intuitive reasoning "to solve a big problem, ask smaller ones."
 
-Điểm khó nhất không phải cú pháp tạo mảng `memo[]`, mà là xác định **trạng thái nào đủ để mô tả bài toán con**, **khi nào trạng thái thực sự đã được tính**, **những trường hợp cơ sở**, **thứ tự phụ thuộc** và **chi phí tổng**. Nếu lưu sai khóa hoặc nhầm giá trị hợp lệ `0` với ô “chưa tính”, đáp án có thể sai ngay cả khi chương trình chạy nhanh.
+The hardest part is not the syntax for creating a `memo[]` array, but determining **which state suffices to describe a subproblem**, **when a state is genuinely computed**, **the base cases**, **dependency order**, and **total cost**. Storing the wrong key or confusing a valid answer `0` with an "uncomputed" cell can make the answer wrong even if the program runs fast.
 
-Bài này thuộc nhóm **Quy hoạch động**, trình bày từ mô hình đến chứng minh đúng, phân tích độ phức tạp, ví dụ Fibonacci, bài ít đồng xu nhất, ba lô 0/1 và chương trình Java 17+ tự kiểm tra đầu ra.
+This lesson belongs to the **Dynamic Programming** topic and walks from the conceptual model to correctness proofs, complexity analysis, Fibonacci, minimum coins, 0/1 knapsack, and a self-verifying Java 17+ program.
 
-## 1. Khi nào đệ quy thuần lặp lại cùng một công việc?
+## 1. When Does Naive Recursion Repeat the Same Work?
 
-Xét dãy Fibonacci:
+Consider the Fibonacci sequence:
 
 ```text
 F(0) = 0
 F(1) = 1
-F(n) = F(n-1) + F(n-2) khi n >= 2
+F(n) = F(n-1) + F(n-2) when n >= 2
 ```
 
-Một hàm đệ quy thuần:
+A naive recursive function:
 
 ```java
-// Đoạn minh họa, không phải một chương trình độc lập.
+// Illustrative snippet, not a standalone program.
 static long fibSlow(int n) {
     if (n <= 1) return n;
     return fibSlow(n - 1) + fibSlow(n - 2);
 }
 ```
 
-Nếu gọi `F(5)`, cây lời gọi có các nhánh:
+When calling `F(5)`, the call tree branches as:
 
 ```text
 F(5)
@@ -46,57 +46,57 @@ F(5)
     └── F(1)
 ```
 
-Trạng thái `F(3)` xuất hiện nhiều lần, `F(2)` cũng vậy. Mỗi lần đệ quy thuần gặp lại cùng `n`, nó vẫn mở cả cây tính toán con. Tổng số lời gọi tăng **theo hàm mũ**, thường biểu diễn là `Θ(φ^n)` với `φ=(1+√5)/2`, trong khi chỉ có `n+1` trạng thái `F(0),...,F(n)` khác nhau.
+State `F(3)` appears multiple times, and so does `F(2)`. Whenever naive recursion encounters the same `n` again, it expands the entire computation subtree anew. Total calls grow **exponentially**, commonly written `Θ(φ^n)` with `φ=(1+√5)/2`, even though there are only `n+1` distinct states `F(0),...,F(n)`.
 
-**Memoization** thay đổi cách thực thi:
+**Memoization** changes execution:
 
-- Lần đầu gặp `F(k)`: tính theo công thức đệ quy, **lưu** đáp án.
-- Lần sau gặp `F(k)`: **trả giá trị đã lưu** với chi phí truy xuất mảng `O(1)`.
-- Do mỗi `k` chỉ cần tính thực sự một lần và dùng tối đa hai trạng thái con, tổng thời gian trở thành **`Θ(n)`** với cách tính số học hằng thời gian và `n` trong miền kiểu số cho phép.
+- First time encountering `F(k)`: compute via the recursive formula and **store** the answer.
+- Subsequent times encountering `F(k)`: **return the stored value** in `O(1)` array lookup time.
+- Since each `k` is actually computed only once using at most two substates, total time becomes **`Θ(n)`** assuming constant-time arithmetic and `n` within numeric type bounds.
 
-Với `F(5)`, chỉ sáu trạng thái `0..5` cần được giải thực sự. Đệ quy vẫn tồn tại, nhưng những nhánh trùng **không bị khai triển lần nữa**. Ghi nhớ không “làm đệ quy mất đi”; nó **cắt bớt việc trùng**.
+For `F(5)`, only six states `0..5` actually need solving. Recursion still exists, but duplicate branches **are not expanded again**. Memoization does not "eliminate recursion"; it **eliminates duplicate work**.
 
-## 2. Mẫu top-down memoization: STATE → BASE → CACHE → TRANSITION → STORE
+## 2. Top-Down Memoization Pattern: STATE → BASE → CACHE → TRANSITION → STORE
 
-Một hàm memoization có cấu trúc:
+A memoized function follows this structure:
 
 ```text
 solve(state):
-    if state là trường hợp cơ sở:
+    if state is a base case:
         return baseAnswer
 
-    if state đã có kết quả trong cache:
+    if state already has a result in cache:
         return cache[state]
 
-    answer = kết hợp(solve(childState1), solve(childState2), ...)
+    answer = combine(solve(childState1), solve(childState2), ...)
     cache[state] = answer
-    đánh dấu state đã hoàn tất
+    mark state as completed
     return answer
 ```
 
-Các thành phần cần hiểu:
+Key components to understand:
 
-1. **`state`:** tập tham số tối thiểu xác định hoàn toàn đáp án của bài toán con. Với Fibonacci là `n`. Với bài có chọn đồ vật, thường cần cả **vị trí đồ vật** và **sức chứa còn lại**.
-2. **`base case`:** trường hợp có đáp án trực tiếp mà không sinh bài toán con, như `F(0)=0`, `F(1)=1`.
-3. **`cache`:** nơi ánh xạ từ trạng thái sang đáp án. Có thể là mảng một chiều, mảng hai chiều hoặc `HashMap` với khóa tổ hợp.
-4. **`visited / computed / done`:** dấu hiệu trạng thái **đã được tính xong**, khác với giá trị đáp án.
-5. **`transition`:** công thức dựa trên các bài toán con, ví dụ `F(n−1)+F(n−2)`.
-6. **`return`:** mọi lần gọi trên cùng trạng thái phải trả cùng đáp án nếu dữ liệu đầu vào và quy tắc không đổi.
+1. **`state`:** the minimal set of parameters completely determining the subproblem's answer. For Fibonacci, it is `n`. For item-selection problems, both **item index** and **remaining capacity** are typically needed.
+2. **`base case`:** cases with direct answers that spawn no subproblems, such as `F(0)=0`, `F(1)=1`.
+3. **`cache`:** storage mapping states to answers. Can be a 1D array, 2D array, or `HashMap` with a composite key.
+4. **`visited / computed / done`:** marker indicating a state **has finished computing**, distinct from the answer value itself.
+5. **`transition`:** formula combining subproblem answers, e.g., `F(n−1)+F(n−2)`.
+6. **`return`:** every call on the same state must return the same answer as long as input data and rules remain fixed.
 
-### Vì sao phải phân biệt “chưa tính” với đáp án hợp lệ?
+### Why Must "Uncomputed" Be Distinguished from Valid Answers?
 
-Đoạn mã dưới đây **sai** nếu `0` có thể là kết quả:
+The snippet below is **wrong** if `0` can be a valid result:
 
 ```java
-// SAI khi 0 là kết quả có nghĩa.
+// WRONG when 0 is a meaningful result.
 if (memo[state] != 0) {
     return memo[state];
 }
 ```
 
-Ví dụ Fibonacci có `F(0)=0`; bài đếm số đường có thể trả `0`; bài tối ưu hóa có thể trả `0` hoặc một số âm. Nếu coi `0` là chưa tính, chương trình tính lại các trạng thái đó, có thể mất lợi thế ghi nhớ. Trong bài khác, việc dùng `−1` để biểu thị “chưa tính” cũng sai nếu `−1` là **đáp án hợp lệ** hoặc là mã báo “không thể”.
+For example, Fibonacci has `F(0)=0`; path-counting can return `0`; optimization can return `0` or a negative number. Treating `0` as uncomputed forces recomputation of those states, potentially losing memoization's speedup. Similarly, using `−1` for "uncomputed" fails if `−1` is a **valid answer** or an "impossible" code.
 
-Cách rõ ràng với Java mảng số:
+A clear approach with Java primitive arrays:
 
 ```java
 long[] memo = new long[n + 1];
@@ -105,138 +105,138 @@ boolean[] computed = new boolean[n + 1];
 if (computed[state]) {
     return memo[state];
 }
-// ... tính answer ...
+// ... compute answer ...
 memo[state] = answer;
 computed[state] = true;
 return answer;
 ```
 
-Đây là các dòng minh họa; `state` và `answer` được xác định bởi bài toán cụ thể. Có thể dùng `Long[]` với `null` biểu thị chưa tính, hoặc chọn sentinel đã chứng minh **nằm ngoài miền đáp án**, nhưng `boolean[]` thường rõ nhất khi dữ liệu hợp lệ có thể bằng `0`, `−1`, hoặc các giá trị khác.
+These are illustrative lines; `state` and `answer` depend on the specific problem. One can also use `Long[]` with `null` for uncomputed, or a sentinel proven **outside the answer domain**, though `boolean[]` is usually clearest when valid data can include `0`, `−1`, or other values.
 
-**Chỉ đánh dấu `computed=true` sau khi có đáp án hoàn chỉnh.** Nếu có chu trình phụ thuộc giữa các trạng thái và ta đánh dấu là hoàn thành quá sớm, lần gọi quay trở lại có thể đọc kết quả chưa được tính. Với hệ trạng thái có chu trình cần phát hiện trạng thái “đang xử lý” hoặc chuyển sang thuật toán phù hợp cho đồ thị có chu trình; mẫu quy hoạch động đệ quy đơn giản giả định quan hệ phụ thuộc giảm dần và không tạo vòng.
+**Mark `computed=true` only after obtaining the complete answer.** If cyclic dependencies exist between states and you mark a state done too early, a re-entrant call could read an uncomputed default value. Cyclic state systems require detecting "currently visiting" states or switching to an algorithm suited for cyclic graphs; the simple recursive DP pattern assumes decreasing, acyclic dependencies.
 
-## 3. Thiết kế trạng thái đúng: lưu đủ biến, không lưu dữ liệu thừa
+## 3. Designing the Right State: Store Enough Variables, No Redundant Data
 
-Bước quyết định chất lượng một lời giải memoization là hỏi:
+The decisive step for a memoization solution is asking:
 
-> “Sau khi giữ cố định những biến nào, kết quả bài toán con không còn phụ thuộc vào lịch sử đường đi trước đó?”
+> "Once which variables are fixed does the subproblem result no longer depend on the prior path history?"
 
-Một số ví dụ:
+Examples:
 
-| Bài toán | Trạng thái đủ | Vì sao cần đúng những biến này? |
+| Problem | Sufficient State | Why Exactly These Variables? |
 | --- | --- | --- |
-| Fibonacci | `n` | `F(n)` chỉ phụ thuộc chỉ số `n` |
-| Tổng số cách lên bậc thang, mỗi bước 1 hoặc 2 | `remainingSteps` | Số cách hoàn tất chỉ phụ thuộc số bậc còn lại (khi quy tắc cố định) |
-| Ít đồng xu nhất để tạo tổng, mỗi đồng xu dùng không giới hạn | `remainingAmount` | Còn thiếu bao nhiêu quyết định đáp án; bộ mệnh giá cố định |
-| Ba lô 0/1, duyệt từng đồ vật | `(index, capacityLeft)` | Cần biết **những đồ vật nào còn được chọn** và sức chứa còn lại |
-| Đường đi lưới chỉ đi phải/xuống | `(row,column)` | Trạng thái tương lai phụ thuộc vị trí hiện tại nếu lưới cố định |
-| So khớp hai chuỗi bằng LCS | `(i,j)` | Cần biết vị trí đang xét trong **cả hai chuỗi** |
-| Quy hoạch động với điều kiện đã/chưa dùng ưu đãi một lần | `(position, usedCoupon)` | Hai đường đi tới cùng vị trí có thể còn quyền lựa chọn khác nhau |
+| Fibonacci | `n` | `F(n)` depends solely on index `n` |
+| Total ways up stairs, 1 or 2 steps per move | `remainingSteps` | Ways to finish depend only on steps remaining (fixed rules) |
+| Minimum coins to make a sum, unlimited per coin | `remainingAmount` | Remaining target determines the answer; coin set is fixed |
+| 0/1 knapsack, iterating over items | `(index, capacityLeft)` | Must know **which items remain eligible** and remaining capacity |
+| Grid paths moving only right/down | `(row,column)` | Future state depends on current position for a fixed grid |
+| Matching two strings via LCS | `(i,j)` | Must know current position in **both strings** |
+| DP with a one-time coupon used/unused condition | `(position, usedCoupon)` | Two paths reaching the same position may retain different options |
 
-Nếu bỏ bớt một biến thực sự ảnh hưởng đến lời giải, **hai trạng thái khác nhau bị gộp vào một ô cache**, tạo đáp án sai. Ví dụ trong ba lô 0/1, cùng sức chứa còn lại `5` nhưng đã xử lý đến đồ vật thứ nhất hoặc thứ ba là hai bài toán con **khác nhau**.
+Dropping a variable that actually affects the solution **merges two distinct states into one cache slot**, yielding wrong answers. In 0/1 knapsack, having remaining capacity `5` after considering up to the first item versus the third item are **different** subproblems.
 
-Ngược lại, nếu đưa vào khóa một biến không ảnh hưởng đến kết quả tương lai, như toàn bộ lịch sử chọn đồ khi chỉ cần `(i,capacityLeft)`, nhiều trạng thái về bản chất giống nhau không được tái sử dụng, dẫn đến cache phình to.
+Conversely, putting into the key a variable that does not affect future outcomes—such as the entire list of chosen items when only `(i,capacityLeft)` is needed—prevents essentially identical states from being reused, causing cache bloat.
 
-### Khóa cache và dữ liệu cố định
+### Cache Keys and Fixed Data
 
-Trong lời giải “ít đồng xu nhất”, `solve(6)` với các mệnh giá `[1,3,4]` có thể bằng `2`, còn với mệnh giá `[4,5]` có thể **không giải được**. Vì vậy cache theo `remaining` là đủ **chỉ khi bộ mệnh giá cố định trong vòng đời cache đó**. Nếu đổi bộ mệnh giá hoặc quy tắc, phải tạo cache mới hoặc đưa thông tin cấu hình thích hợp vào khóa.
+In the "minimum coins" solver, `solve(6)` with denominations `[1,3,4]` is `2`, whereas with `[4,5]` it is **unsolvable**. Hence caching by `remaining` suffices **only while the denomination set stays fixed over that cache's lifetime**. If denominations or rules change, create a new cache or include the relevant configuration in the key.
 
-Tương tự, nếu bảng DP được xây từ mảng có thể sửa, cache có thể **stale** sau khi mảng thay đổi. Cách tránh đơn giản trong API là sao chép đầu vào cấu hình hoặc không tái sử dụng cache qua những phiên bản dữ liệu khác nhau.
+Likewise, if a DP table is built from a mutable array, the cache becomes **stale** if that array changes. A simple API safeguard is defensively copying configuration inputs or never sharing a cache across different data versions.
 
-## 4. Ví dụ một: Fibonacci với mảng đã tính
+## 4. Example One: Fibonacci with a Computed Array
 
-Công thức:
+Formula:
 
 ```text
-F(n) = 0                  nếu n = 0
-F(n) = 1                  nếu n = 1
-F(n) = F(n-1) + F(n-2)    nếu n >= 2
+F(n) = 0                  if n = 0
+F(n) = 1                  if n = 1
+F(n) = F(n-1) + F(n-2)    if n >= 2
 ```
 
-Với `F(5)`, một lần tính theo hướng từ trên xuống:
+For `F(5)`, a top-down trace proceeds:
 
 ```text
 F(5) -> F(4) -> F(3) -> F(2) -> F(1) = 1
                                -> F(0) = 0
-                         F(2) = 1, lưu lại
+                         F(2) = 1, cached
                  -> F(1) = 1
-             F(3) = 2, lưu lại
-       -> F(2) = 1, lấy từ memo
-       F(4) = 3, lưu lại
--> F(3) = 2, lấy từ memo
-F(5) = 5, lưu lại
+             F(3) = 2, cached
+       -> F(2) = 1, read from memo
+       F(4) = 3, cached
+-> F(3) = 2, read from memo
+F(5) = 5, cached
 ```
 
-**Bất biến cache:** Mỗi `computed[k]==true` nghĩa là `memo[k]` đã bằng giá trị toán học chính xác của `F(k)`. Bắt đầu không có trạng thái nào được đánh dấu; các giá trị cơ sở đúng trực tiếp; trạng thái khác chỉ đánh dấu sau khi đã tính đúng hai con. Quy nạp theo `k` cho thấy mọi giá trị lưu lại đều đúng.
+**Cache invariant:** Whenever `computed[k]==true`, `memo[k]` equals the exact mathematical value of `F(k)`. Initially no state is marked; base values are directly right; non-base states are marked only after both children are computed accurately. Induction on `k` shows every cached value is correct.
 
-**Độ phức tạp:**
+**Complexity:**
 
-- Có `n+1` trạng thái `0..n` và mỗi trạng thái có tối đa hai chuyển tiếp: **`O(n)` thời gian** nếu một phép cộng kiểu số cố định tốn `O(1)`.
-- Hai mảng `memo` và `computed` chiếm **`O(n)` bộ nhớ**.
-- Call stack sâu nhất có thể đạt **`O(n)`**, do một đường gọi `F(n),F(n−1),...,F(0)`.
-- `long` của Java biểu diễn chính xác Fibonacci không âm đến **`F(92)=7540113804746346429`**; `F(93)` vượt `Long.MAX_VALUE`. Với `n>92` muốn kết quả chính xác phải dùng `BigInteger` và phân tích thêm chi phí số học nhiều bit, không tiếp tục cộng `long` rồi chấp nhận tràn.
+- `n+1` states `0..n` and at most two transitions per state: **`O(n)` time** assuming `O(1)` fixed-width addition.
+- Two arrays `memo` and `computed` take **`O(n)` space**.
+- Maximum call stack depth reaches **`O(n)`** along the chain `F(n),F(n−1),...,F(0)`.
+- Java's `long` accurately represents nonnegative Fibonacci numbers up to **`F(92)=7540113804746346429`**; `F(93)` exceeds `Long.MAX_VALUE`. Exact values for `n>92` require `BigInteger` and multi-bit arithmetic cost analysis rather than continuing to add `long` with overflow.
 
-Bản Java đầy đủ ở phần 9 giới hạn `0≤n≤92` và đếm số lần thực sự tính trạng thái. Nó **không** dùng giá trị `0` làm sentinel.
+The full Java program in Section 9 restricts `0≤n≤92` and counts actual state computations. It does **not** use `0` as a sentinel.
 
-## 5. Ví dụ hai: ít đồng xu nhất — trạng thái không thể giải và số 0 hợp lệ
+## 5. Example Two: Minimum Coins — Unsolvable States and Valid Zero
 
-Cho các mệnh giá **nguyên dương** `coins=[c_1,...,c_m]`, mỗi mệnh giá được sử dụng **không giới hạn số lần**, cần số đồng xu ít nhất để đạt tổng `A≥0`. Định nghĩa `dp(t)` là số đồng xu nhỏ nhất cho tổng `t`, hoặc `INF` nếu không có cách.
+Given **positive integer** denominations `coins=[c_1,...,c_m]`, each usable **unlimited times**, find the fewest coins summing to `A≥0`. Define `dp(t)` as the minimum number of coins for sum `t`, or `INF` if impossible.
 
-Công thức:
+Formula:
 
 ```text
 dp(0) = 0
 
 dp(t) = min_{c in coins, c <= t} (1 + dp(t-c)),  t > 0
 
-Nếu không có c hợp lệ hoặc mọi dp(t-c) là INF:
+If no valid c exists or all dp(t-c) are INF:
 dp(t) = INF.
 ```
 
-Mỗi trạng thái `t>0` chỉ gọi các trạng thái `t−c<t` vì `c>0`, nên quan hệ phụ thuộc là **không chu trình**. Một lựa chọn đồng xu đầu tiên `c` giảm tổng còn thiếu từ `t` thành `t−c`. Nếu tìm được phương án tối ưu có ít nhất một đồng xu, bỏ đồng xu đầu sẽ để lại lời giải tối ưu cho `t−c`; nếu không tối ưu, ta có thể thay bằng một lời giải tốt hơn và mâu thuẫn. Vì thế phép lấy `min` là đúng.
+Every state `t>0` calls only `t−c<t` because `c>0`, so the dependency graph is **acyclic**. Choosing a first coin `c` reduces the remaining sum from `t` to `t−c`. In any optimal plan with at least one coin, removing the first coin leaves an optimal solution for `t−c`; otherwise, substituting a better sub-solution would yield a contradiction. Thus `min` is correct.
 
-Ví dụ `coins=[1,3,4]`, `A=6`:
+Example `coins=[1,3,4]`, `A=6`:
 
-- Tham lam lấy đồng xu lớn nhất có thể có thể chọn `4+1+1`, tức **3** đồng xu.
-- Quy hoạch động xét `3+3`, chỉ **2** đồng xu, là phương án tối ưu.
-- `dp(0)=0` là **đáp án hợp lệ**, không phải “chưa tính”.
-- Với `coins=[4,6]` và `A=7`, không có cách tạo tổng 7. API có thể trả **`−1`** để người gọi phân biệt với tổng 0 có đáp án 0; bên trong thuật toán có thể dùng một giá trị `INF` rồi chuyển khi trả kết quả.
+- Greedily picking the largest coin picks `4+1+1`, **3** coins.
+- DP considers `3+3`, only **2** coins, which is optimal.
+- `dp(0)=0` is a **valid answer**, not "uncomputed."
+- With `coins=[4,6]` and `A=7`, sum 7 cannot be formed. The API can return **`−1`** so callers distinguish it from sum 0 returning 0; internally, the algorithm uses an `INF` sentinel and converts on return.
 
-### Vì sao phải cache cả trường hợp không thể?
+### Why Must Impossible Cases Also Be Cached?
 
-Một trạng thái `t` không có lời giải có thể bị nhiều nhánh khác gọi tới. Nếu chỉ cache khi tìm được lời giải, các nhánh sẽ **thử lại toàn bộ các đường không thành công**. Memoization nên lưu cả kết quả **không thể giải** (sentinel `INF`), đồng thời dùng `computed[t]` để biết rằng trạng thái đã được kiểm tra xong.
+An unsolvable state `t` can be reached by many branches. Caching only when a solution is found causes branches to **re-explore all failing paths repeatedly**. Memoization should store the **unsolvable** result (sentinel `INF`) alongside `computed[t]` indicating the state has been fully checked.
 
-Tránh tính `1 + INF` nếu `INF` là `Integer.MAX_VALUE`, vì số nguyên có thể tràn. Mã Java bên dưới dùng `long INF=Long.MAX_VALUE/4` và chỉ cộng 1 khi giá trị con thực sự hữu hạn.
+Avoid computing `1 + INF` if `INF` is `Integer.MAX_VALUE`, as integer overflow can occur. The Java code below uses `long INF=Long.MAX_VALUE/4` and adds 1 only when the child value is finite.
 
-**Độ phức tạp:** Với `A` là tổng đích và `m` loại đồng xu, có tối đa `A` trạng thái không-cơ-sở (`1..A`). Mỗi trạng thái thử tối đa `m` mệnh giá, nên **`O(A·m)` thời gian**, **`O(A+m)` bộ nhớ cho memo, đánh dấu và bản sao mệnh giá**, cộng call stack tối đa `O(A/c_min)`, chặn trên `O(A)`. Đây là chi phí theo **giá trị số `A`**, không phải độ dài biểu diễn nhị phân của `A`; vì thế với `A` rất lớn, DP này là thuật toán **giả đa thức (pseudo-polynomial)**.
+**Complexity:** With target `A` and `m` coin types, there are at most `A` non-base states (`1..A`). Each tries at most `m` coins, giving **`O(A·m)` time**, **`O(A+m)` space for memo, done flags, and coin copy**, plus call stack depth up to `O(A/c_min)`, bounded by `O(A)`. Because this cost depends on the **numeric value `A`** rather than `A`'s binary bit length, for huge `A` this DP is **pseudo-polynomial**.
 
-Nếu `A=0`, trả `0` ngay. Nếu mệnh giá bằng 0 hoặc âm, phép gọi `dp(t−c)` có thể không giảm: code **phải từ chối** các mệnh giá không dương trước khi đệ quy.
+If `A=0`, return `0` immediately. If a denomination is zero or negative, `dp(t−c)` might not decrease: code **must reject** non-positive coins before recursing.
 
-## 6. Ví dụ ba: ba lô 0/1 — một trạng thái có hai chiều
+## 6. Example Three: 0/1 Knapsack — A Two-Dimensional State
 
-Có `n` đồ vật, đồ vật `i` có trọng lượng `w[i]≥0`, giá trị `v[i]≥0`; mỗi đồ vật được chọn **tối đa một lần**. Sức chứa còn lại `c≥0`. Định nghĩa:
+Given `n` items where item `i` has weight `w[i]≥0` and value `v[i]≥0`; each item may be chosen **at most once**. Remaining capacity is `c≥0`. Define:
 
 ```text
-K(i,c) = giá trị lớn nhất khi chỉ còn các đồ vật
-         có chỉ số i..n-1 và sức chứa c.
+K(i,c) = maximum value using only items
+         with indices i..n-1 and capacity c.
 ```
 
-Công thức:
+Formula:
 
 ```text
-K(n,c) = 0, với mọi c >= 0
+K(n,c) = 0, for all c >= 0
 
 K(i,c) = max(
-    K(i+1,c),                         // bỏ đồ vật i
-    v[i] + K(i+1,c-w[i])              // lấy i, chỉ nếu w[i] <= c
+    K(i+1,c),                         // skip item i
+    v[i] + K(i+1,c-w[i])              // take item i, only if w[i] <= c
 )
 ```
 
-**Vì sao không chỉ cache theo `c`?** Với sức chứa còn lại `c=5`, nếu `i=0` ta còn mọi đồ vật để chọn; nếu `i=n−1` chỉ còn một đồ vật. Hai trạng thái có cùng `c` nhưng giá trị tối ưu khác nhau. Khóa cache bắt buộc gồm **`(i,c)`** trong cách tổ chức này.
+**Why not cache only by `c`?** With remaining capacity `c=5`, if `i=0` all items remain available; if `i=n−1` only one item remains. Two states with the same `c` have different optimal values. The cache key must include **`(i,c)`** in this formulation.
 
-**Vì sao gọi `K(i+1,...)` ở cả hai nhánh?** Sau khi xét đồ vật `i`, nó **không còn được xét lại**; đây là ba lô 0/1. Nếu nhánh lấy đồ vật gọi lại `K(i,c−w[i])`, đồ vật có thể được sử dụng nhiều lần, chuyển thành bài toán ba lô không giới hạn hoặc gây vòng lặp với `w[i]=0`.
+**Why call `K(i+1,...)` in both branches?** Once item `i` is decided, it **cannot be revisited**; this is 0/1 knapsack. If the take branch called `K(i,c−w[i])`, an item could be used multiple times, turning into unbounded knapsack or looping forever when `w[i]=0`.
 
-Ví dụ:
+Example:
 
 ```text
 weights = [2, 3, 4]
@@ -244,82 +244,82 @@ values  = [4, 5, 7]
 capacity = 5
 ```
 
-Chọn đồ vật trọng lượng `2` và `3`, tổng trọng lượng `5`, tổng giá trị `9`. Đó là lựa chọn tốt nhất; đồ vật trọng lượng `4` có giá trị `7`, kém hơn. Với `capacity=6`, có thể chọn `2+4`, được giá trị `11`.
+Take items of weight `2` and `3`, total weight `5`, total value `9`. That is best; the weight-`4` item has value `7`, which is worse. With `capacity=6`, taking `2+4` achieves value `11`.
 
-### Trường hợp đặc biệt: đồ vật trọng lượng 0
+### Edge Case: Zero-Weight Items
 
-Nếu cho phép `w[i]=0` và `v[i]>0`, **không được đặt base case `c==0` một cách máy móc**: vẫn có thể chọn đồ vật trọng lượng 0 dù không còn sức chứa.
+If `w[i]=0` and `v[i]>0` are allowed, **do not mechanically add a base case `c==0`**: a zero-weight item can still be taken when zero capacity remains.
 
-Ví dụ đồ vật `(weight,value)=(0,3)` và `(2,4)`, `capacity=0`: lời giải đúng là `3` vì chọn đồ vật đầu tiên không dùng sức chứa. Mã mẫu chỉ dùng **`i==n`** làm trường hợp cơ sở; trong cả hai nhánh chỉ số `i` tăng, nên vẫn kết thúc ngay cả khi trọng lượng bằng 0.
+For example, items `(weight,value)=(0,3)` and `(2,4)` with `capacity=0`: the right answer is `3` by picking the first item at zero weight. The sample code uses only **`i==n`** as the base case; in both branches index `i` increases, so recursion terminates even with zero-weight items.
 
-**Độ phức tạp:** Có tối đa `n·(W+1)` trạng thái `(i,c)` không-cơ-sở với `0≤c≤W`; mỗi trạng thái thực hiện tối đa hai chuyển tiếp, nên **`O(nW)` thời gian**, **`O(nW)` bộ nhớ cho mảng memo/visited**, cộng **`O(n)` call stack** và bộ nhớ giữ dữ liệu. Dù dùng top-down và chỉ **tính** các trạng thái truy cập, mảng hai chiều dày đặc vẫn được **cấp phát cho toàn bộ không gian `n(W+1)`**. Nếu trạng thái rất thưa hoặc `W` cực lớn, nên xem xét `HashMap<State,Result>` hoặc một hướng khác thay vì mảng dày đặc.
+**Complexity:** There are at most `n·(W+1)` non-base states `(i,c)` with `0≤c≤W`; each state performs at most two transitions, yielding **`O(nW)` time**, **`O(nW)` memory for memo/visited arrays**, plus **`O(n)` call stack** and input storage. Even when top-down only **computes** reachable states, dense 2D arrays still **allocate the full `n(W+1)` space**. If reachable states are very sparse or `W` is huge, consider `HashMap<State,Result>` or a different approach instead of dense arrays.
 
-## 7. Chứng minh nguyên tắc memoization đúng
+## 7. Proving Top-Down Memoization Correct
 
-Một thuật toán top-down có memoization thường được chứng minh dựa trên hai lớp:
+A top-down memoized algorithm is typically proven in two layers:
 
-**Lớp 1 — công thức trạng thái đúng.**
+**Layer 1 — Correctness of the state recurrence.**
 
-- **Base:** đáp án của trường hợp cơ sở được định nghĩa chính xác.
-- **Transition:** nếu các đáp án bài toán con chính xác, công thức kết hợp trả đáp án chính xác của trạng thái cha.
-- **Tiến triển:** mọi bài toán con nằm “nhỏ hơn” theo một thước đo giảm nghiêm ngặt, ví dụ `n` giảm ở Fibonacci, tổng còn thiếu `t` giảm ở coin change, `i` tăng đến `n` ở 0/1 knapsack.
+- **Base:** base-case answers are accurately defined.
+- **Transition:** assuming subproblem answers are accurate, the combination formula returns the exact answer of the parent state.
+- **Progress:** every subproblem is strictly "smaller" under a decreasing measure—for example `n` decreasing in Fibonacci, remaining sum `t` decreasing in coin change, `i` increasing toward `n` in 0/1 knapsack.
 
-**Lớp 2 — cache không thay đổi kết quả toán học.**
+**Layer 2 — Caching preserves the mathematical result.**
 
-- Bất biến: nếu `computed[state]` đúng, `memo[state]` bằng đáp án đúng của trạng thái đó.
-- Lần gọi khi đã tính: trả cache nên đáp án đúng được tái sử dụng.
-- Lần gọi chưa tính: đệ quy tính các con; theo giả thiết quy nạp chúng đúng; transition cho đáp án đúng; sau đó mới lưu và đánh dấu.
-- Vì có hữu hạn trạng thái và mỗi chuyển tiếp đi tới một trạng thái theo quan hệ phụ thuộc không chu trình, thuật toán dừng.
+- Invariant: whenever `computed[state]` is true, `memo[state]` equals that state's true mathematical answer.
+- Call when already computed: returning the cache reuses the exact answer.
+- Call when uncomputed: recursively solves children; by the inductive hypothesis they are right; the transition computes the right answer; only then is it stored and marked.
+- Because there are finitely many states and every transition moves along an acyclic dependency relation, the algorithm terminates.
 
-Ghi nhớ **không sửa công thức**, chỉ thay việc tính lại bằng việc đọc đáp án đã biết. Nếu chính công thức đệ quy sai, memoization chỉ giúp nhận một đáp án sai nhanh hơn.
+Memoization **does not fix a wrong formula**—it merely replaces recomputation with reading a known answer. If the recursive formula itself is wrong, memoization just returns the wrong answer faster.
 
-### Lưu ý về trạng thái có chu trình
+### Note on Cyclic State Graphs
 
-Không phải mọi hàm đệ quy đều là DP dạng DAG. Nếu `A` phụ thuộc `B` và `B` phụ thuộc ngược `A`, việc chỉ gắn `computed` sau khi giải xong vẫn có thể đệ quy vô hạn. Khi bài toán tạo đồ thị trạng thái có chu trình, có thể cần:
+Not every recursive function is a DAG DP. If `A` depends on `B` and `B` depends back on `A`, setting `computed` only after finishing still recurses infinitely. When a problem creates a cyclic state graph, you may need:
 
-- Ba màu **UNVISITED / VISITING / DONE** để phát hiện chu trình;
-- Thuật toán đường đi ngắn nhất, tìm thành phần liên thông mạnh, lặp tới điểm cố định hoặc một phương pháp thích hợp khác;
-- Chứng minh rõ một hướng giảm (thứ tự tô pô, số bước còn lại, số vật còn lại...) trước khi dùng memo đệ quy đơn giản.
+- Three colors **UNVISITED / VISITING / DONE** to detect cycles;
+- Shortest-path algorithms, strongly connected components, fixed-point iteration, or another appropriate technique;
+- An explicit proof of a strictly decreasing direction (topological order, steps remaining, items remaining...) before using plain recursive memoization.
 
-Không đánh dấu **VISITING** thành **DONE** rồi trả “đáp án tạm” nếu chưa có cơ sở toán học chứng minh đúng.
+Never mark **VISITING** as **DONE** and return a "provisional answer" without a mathematical proof of correctness.
 
-## 8. Khi top-down đáng dùng và khi bottom-up tốt hơn
+## 8. When Top-Down Shines vs. When Bottom-Up Is Better
 
-**Top-down:** Bắt đầu từ trạng thái đích và chỉ mở những trạng thái con thực sự cần cho nó. Phù hợp khi công thức đệ quy dễ diễn đạt, trạng thái reachable thưa, hoặc nhiều nhánh có thể bỏ qua.
+**Top-down:** Starts at the target state and expands only substates actually needed for it. Suits problems where recursion is natural to write, reachable states are sparse, or many branches are skipped.
 
-**Bottom-up (tabulation):** Xác định thứ tự các trạng thái sao cho trạng thái con đã được tính trước, thường dùng vòng lặp. Ưu điểm là tránh call stack và có thể tối ưu bộ nhớ theo hàng/cột hoặc trạng thái trước đó.
+**Bottom-up (tabulation):** Determines an order of states where substates are computed beforehand, usually using loops. Advantages include avoiding the call stack and easily optimizing memory by row/column or prior layers.
 
-| Tiêu chí | Top-down + memo | Bottom-up |
+| Criterion | Top-Down + Memo | Bottom-Up |
 | --- | --- | --- |
-| Cách nghĩ | Đặt câu hỏi cần giải, chia nhỏ đệ quy | Xác định thứ tự điền bảng từ cơ sở lên |
-| Trạng thái được **tính** | Chỉ trạng thái reachable từ câu hỏi gốc | Thường điền toàn bộ miền được lập lịch |
-| Bộ nhớ cache | Mảng dày đặc hoặc `HashMap` thưa | Bảng hoặc vài hàng trạng thái |
-| Stack lời gọi | Có, sâu theo quan hệ phụ thuộc | Thường không |
-| Tránh tính lại | Cache kết quả đã tính | Mỗi ô bảng được điền theo lịch |
-| Rủi ro | `StackOverflowError`, sai khóa cache, chu trình | Sai thứ tự duyệt, ghi đè kết quả cần dùng |
-| Khi n, A hoặc W rất lớn | Cần cân nhắc độ sâu stack và RAM | Cần cân nhắc RAM và số ô phải điền |
+| Mindset | State the target question, split recursively | Order table filling from base cases upward |
+| States **computed** | Only states reachable from the root query | Typically fills the entire scheduled domain |
+| Cache storage | Dense array or sparse `HashMap` | Table or a few state rows |
+| Call stack | Yes, depth equals dependency chain | Typically none |
+| Avoiding recomputation | Caches computed results | Each table cell filled once per schedule |
+| Risks | `StackOverflowError`, wrong cache key, cycles | Wrong loop order, overwriting needed values |
+| When `n`, `A`, or `W` is huge | Must watch stack depth and RAM | Must watch RAM and number of cells filled |
 
-**Không được nói “top-down chỉ dùng bộ nhớ cho reachable state” nếu cài đặt đã cấp phát `memo[n][W+1]`.** Cách cài bằng mảng dày đặc vẫn dùng `Θ(nW)` bộ nhớ, kể cả khi chỉ vài ô được đánh dấu. Một `HashMap` cho trạng thái thưa tránh nhiều ô không dùng, nhưng có chi phí hashing/boxing và object lớn hơn.
+**Do not claim "top-down only uses `O(reachable)` memory" if your implementation allocates `memo[n][W+1]`.** A dense-array implementation still uses `Θ(nW)` space even if few cells are marked. A sparse `HashMap` avoids unused cells, at the cost of hashing/boxing overhead and larger objects.
 
-Ví dụ Fibonacci chỉ cần kết quả cuối: bottom-up với hai biến `prev` và `curr` đạt **`O(1)` bộ nhớ phụ**, còn top-down dùng memo và call stack `O(n)`. Nếu cần trả nhiều giá trị `F(k)` sau đó, bảng memo có giá trị tái sử dụng rõ ràng hơn.
+For Fibonacci when only the final result is needed: bottom-up with two variables `prev` and `curr` achieves **`O(1)` auxiliary space**, whereas top-down uses `O(n)` memo and call stack. If many `F(k)` queries arrive later, retaining the memo table has clear reuse value.
 
-### Khi memoization không đem lại lợi ích
+### When Memoization Gives No Benefit
 
-Nếu cây đệ quy **không có hai lời gọi nào gặp cùng trạng thái**, cache chỉ tạo overhead. Trường hợp mỗi trạng thái được giải một lần, thời gian xử lý vốn đã tỉ lệ số trạng thái thực sự đi qua; memoization không cải thiện bậc thời gian. Dùng memo khi có **bài toán con chồng lặp**, khi cần nhiều truy vấn cùng bộ input, hoặc khi loại bỏ việc tính lại đem lại giá trị lớn hơn chi phí lưu/tra cứu.
+If the recursion tree **never has two calls visiting the same state**, caching only adds overhead. When every state is solved once anyway, runtime is already proportional to visited states; memoization does not improve the asymptotic time bound. Use memoization when **overlapping subproblems** exist, when serving multiple queries over the same input, or when eliminating recomputation outweighs lookup/storage cost.
 
-## 9. Java 17+ — chương trình độc lập với ba bài toán memoization
+## 9. Java 17+ — Standalone Program with Three Memoized Problems
 
-Chương trình sau dùng:
+The program below implements:
 
-- `FibMemo` với `long[] values` và `boolean[] done`; đếm số lần **vào hàm** và số trạng thái **thực sự được tính**.
-- `CoinMemo` với trạng thái một chiều `remaining` và sentinel `INF` không xung đột với số đồng xu hợp lệ; trả `−1` nếu không thể.
-- `KnapsackMemo` với trạng thái hai chiều `(i,capacityLeft)`; cho phép đồ vật trọng lượng 0 và dùng `long` cho tổng giá trị.
-- `verifySmallCases()` đối chiếu với Fibonacci vòng lặp, coin change bottom-up và ba lô brute force trên các trường hợp nhỏ.
-- Constructor tạo **bản sao dữ liệu cấu hình** để mệnh giá hoặc danh sách đồ vật bên ngoài thay đổi không làm cache của đối tượng đang dùng trở thành sai.
+- `FibMemo` with `long[] values` and `boolean[] done`; tracks **function entries** and **actually computed states**.
+- `CoinMemo` with 1D state `remaining` and a non-colliding `INF` sentinel; returns `−1` when impossible.
+- `KnapsackMemo` with 2D state `(i,capacityLeft)`; permits zero-weight items and uses `long` for total value.
+- `verifySmallCases()` cross-checking against iterative Fibonacci, bottom-up coin change, and brute-force knapsack on small cases.
+- Constructors defensively **clone configuration arrays** so external mutations to coins or items cannot corrupt an active object's cache.
 
-### Toàn bộ mã nguồn
+### Complete Source Code
 
-Lưu thành tệp **TopDownMemoDemo.java**:
+Save as **`TopDownMemoDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -358,7 +358,7 @@ public class TopDownMemoDemo {
     }
 
     static final class CoinMemo {
-        // Không thể trùng số đồng xu tối thiểu cho amount kiểu int.
+        // Cannot collide with minimum coin count for int amount.
         private static final long INF = Long.MAX_VALUE / 4;
         private final int[] coins;
         private final long[] memo;
@@ -401,7 +401,7 @@ public class TopDownMemoDemo {
                 }
             }
 
-            memo[remaining] = best;  // Kể cả trạng thái không thể.
+            memo[remaining] = best;  // Including impossible states.
             done[remaining] = true;
             states++;
             return best;
@@ -456,7 +456,7 @@ public class TopDownMemoDemo {
                 return memo[i][remain];
             }
 
-            long best = solve(i + 1, remain); // Bỏ đồ vật i.
+            long best = solve(i + 1, remain); // Skip item i.
             if (weights[i] <= remain) {
                 long take = (long) values[i]
                         + solve(i + 1, remain - weights[i]);
@@ -476,7 +476,7 @@ public class TopDownMemoDemo {
 
     record Verification(int fib, int coin, int knapsack) {}
 
-    // Oracle Fibonacci bottom-up, độc lập với memo đệ quy.
+    // Bottom-up Fibonacci oracle, independent of recursive memo.
     static long fibIterative(int n) {
         if (n <= 1) {
             return n;
@@ -490,7 +490,7 @@ public class TopDownMemoDemo {
         return current;
     }
 
-    // Oracle coin change bottom-up; chỉ dùng với bộ coin dương.
+    // Bottom-up coin change oracle; positive coins only.
     static int coinBottomUp(int[] coins, int amount) {
         final int INF = Integer.MAX_VALUE;
         int[] dp = new int[amount + 1];
@@ -507,7 +507,7 @@ public class TopDownMemoDemo {
         return dp[amount] == INF ? -1 : dp[amount];
     }
 
-    // Oracle brute force liệt kê mọi tập con khi n nhỏ.
+    // Brute-force oracle enumerating all subsets for small n.
     static long knapsackBrute(int[] weights, int[] values, int cap) {
         long best = 0L;
         int n = weights.length;
@@ -626,14 +626,14 @@ public class TopDownMemoDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or newer**:
 
 ```bash
 javac -encoding UTF-8 TopDownMemoDemo.java
 java TopDownMemoDemo
 ```
 
-Stdout dự kiến:
+Expected stdout:
 
 ```text
 Fib(10): 55 | calls=19 | states=11
@@ -648,113 +648,113 @@ Input unchanged: true
 Verified: 36 fib, 130 coin, 1331 knapsack
 ```
 
-### Giải thích kết quả và xác thực
+### Explaining Results and Verification
 
-- `Fib(10)=55`. Trong cách gọi theo chiều sâu ở chương trình, có **11 trạng thái phân biệt** `0..10` và **19 lượt vào hàm**, gồm cả những lần gặp cache. Mỗi trạng thái tính thực sự đúng một lần.
-- `CoinMemo([1,3,4],6)` tìm `3+3` với **2 đồng xu**. Các trạng thái `remaining=1..6` được tính thực sự một lần; tổng 0 là base case. Với `[4,6]` và tổng 7, cache lưu `INF` ở trạng thái không thể tạo rồi API trả `−1`. Tổng 0 luôn trả 0.
-- Ba lô sức chứa 5 chọn hai đồ vật trọng lượng 2 và 3 để đạt giá trị **9**. Trường hợp sức chứa 0 nhưng có đồ vật không trọng lượng, kết quả **3**, chứng minh không thể mặc định “`capacity==0` thì trả 0”.
-- Không có thao tác sort/swap trên bộ mệnh giá. Constructor sao chép input, nên caller không bị sửa dữ liệu khi tạo hoặc sử dụng cache.
-- Bộ kiểm thử so Fibonacci với vòng lặp **36 giá trị `n=0..35`**, kiểm **5 bộ mệnh giá × 26 tổng `0..25` = 130** ca coin change; kiểm ba lô với `1+3+9+27+81=121` tổ hợp trọng lượng ở độ dài `0..4` và **11 sức chứa `0..10`**, tổng **1331 ca**. Oracle ba lô duyệt mọi tập con, nên độc lập với công thức quy hoạch động top-down.
-- Các ca này **chưa bao phủ mọi input cực lớn** hoặc mọi tình huống bất hợp lệ. Bảo đảm tính đúng tổng quát dựa trên định nghĩa trạng thái, quan hệ chuyển tiếp, điều kiện dừng và bất biến memo ở các phần trước.
+- `Fib(10)=55`. In this program's depth-first call order, there are **11 distinct states** `0..10` and **19 function entries**, including cache hits. Each state is computed exactly once.
+- `CoinMemo([1,3,4],6)` finds `3+3` using **2 coins**. States `remaining=1..6` are each computed once; sum 0 is a base case. With `[4,6]` and target 7, the cache stores `INF` for the unreachable state and the API returns `−1`. Sum 0 always returns 0.
+- Knapsack of capacity 5 chooses items of weight 2 and 3 to reach value **9**. With capacity 0 and a zero-weight item, the result is **3**, proving one cannot assume "`capacity==0` always returns 0."
+- No sorting or swapping mutates the denominations. Constructors copy inputs so callers modifying external arrays cannot corrupt an active cache.
+- The test suite checks iterative Fibonacci on **36 values `n=0..35`**, tests **5 coin sets × 26 targets `0..25` = 130** coin-change cases, and tests knapsack across `1+3+9+27+81=121` weight combinations of length `0..4` and **11 capacities `0..10`**, totaling **1,331 cases**. The knapsack oracle enumerates all subsets, making it independent of the top-down DP recurrence.
+- These cases **do not cover arbitrarily large inputs** or all invalid inputs. General correctness rests on the state definitions, transitions, termination conditions, and memo invariants established earlier.
 
-## 10. Chi phí thực sự: “số trạng thái × số chuyển tiếp”
+## 10. True Cost: "Number of States × Transitions per State"
 
-Phát biểu thường dùng:
+A common rule of thumb:
 
 ```text
-Thời gian memoization ≈ số trạng thái thực sự tính
-                         × công việc cho mỗi trạng thái
+Memoization time ≈ number of actually computed states
+                   × work per state
 
-Bộ nhớ = dữ liệu cache + stack đệ quy + dữ liệu phụ
+Space = cache data + recursion stack + auxiliary data
 ```
 
-Đây là **khung phân tích**, không phải lúc nào cũng là phép nhân đúng một giá trị hằng: số nhánh của mỗi trạng thái có thể khác nhau và chi phí chuyển tiếp có thể phụ thuộc kích thước input. Cách tổng quát hơn là cộng **chi phí xử lý từng trạng thái reachable** và số lần xét các cạnh phụ thuộc.
+This is an **analytical framework**, not always a literal product of two constants: branching factors can vary per state and transition cost can depend on input size. More generally, sum the **processing work per reachable state** and the dependency edges examined.
 
-| Bài toán | Trạng thái non-base | Số chuyển tiếp mỗi trạng thái | Thời gian top-down | Bộ nhớ điển hình |
+| Problem | Non-Base States | Transitions per State | Top-Down Time | Typical Space |
 | --- | --- | --- | --- | --- |
-| Fibonacci `F(n)` | `O(n)` | Tối đa 2 | `O(n)` | `O(n)` memo + `O(n)` stack |
-| Ít đồng xu nhất, tổng `A`, `m` mệnh giá | `O(A)` | Tối đa `m` | `O(A·m)` | `O(A+m)` memo/input + `O(A)` stack |
-| Ba lô 0/1, `n` vật, sức chứa `W` | `O(nW)` | Tối đa 2 | `O(nW)` | `O(nW)` memo + `O(n)` stack |
-| LCS hai chuỗi dài `m,n` | `O(mn)` | Tối đa 2 theo truy hồi phổ biến | `O(mn)` | `O(mn)` cache và `O(m+n)` stack |
-| Đường đi trong lưới `R×C` chỉ phải/xuống | `O(RC)` | Tối đa 2 | `O(RC)` | `O(RC)` cache và `O(R+C)` stack |
+| Fibonacci `F(n)` | `O(n)` | At most 2 | `O(n)` | `O(n)` memo + `O(n)` stack |
+| Min coins, sum `A`, `m` coins | `O(A)` | At most `m` | `O(A·m)` | `O(A+m)` memo/input + `O(A)` stack |
+| 0/1 knapsack, `n` items, capacity `W` | `O(nW)` | At most 2 | `O(nW)` | `O(nW)` memo + `O(n)` stack |
+| LCS of two strings of length `m,n` | `O(mn)` | At most 2 in common recurrence | `O(mn)` | `O(mn)` cache and `O(m+n)` stack |
+| Paths in `R×C` grid right/down only | `O(RC)` | At most 2 | `O(RC)` | `O(RC)` cache and `O(R+C)` stack |
 
-**Phân biệt cache lookup và compute.** Mỗi trạng thái được **tính xong tối đa một lần**, nhưng có thể có nhiều lời gọi đi vào trạng thái đó rồi return từ cache. Tổng số lần tra cứu phụ thuộc số chuyển tiếp của các trạng thái đã giải. Với một DAG có `V` trạng thái reachable và `E` cạnh phụ thuộc được xét, thường phân tích `O(V+E)`, nếu tra cứu cache và từng phép kết hợp có chi phí hằng.
+**Distinguish cache lookups from computations.** Each state is **computed to completion at most once**, though multiple calls may enter that state and return from cache. Total lookups depend on transition counts across solved states. For a DAG with `V` reachable states and `E` examined dependency edges, analysis typically gives `O(V+E)`, assuming constant-time cache lookups and combinations.
 
-**Thời gian trước truy vấn đầu tiên:** Tạo mảng memo dày đặc `O(nW)` cũng có chi phí cấp phát/khởi tạo không nhỏ, dù chỉ vài trạng thái được mở. Đừng khẳng định “chỉ dùng `O(reachable)` RAM” trừ khi cấu trúc lưu trữ thực sự cấp phát theo nhu cầu.
+**Time before the first query:** Allocating a dense `O(nW)` memo array also incurs nontrivial allocation/initialization time, even if few states are visited. Never claim "uses only `O(reachable)` RAM" unless the storage structure truly allocates on demand.
 
-**Độ sâu lời gọi:** Tránh lạm dụng top-down khi trạng thái tạo đường đệ quy cực dài, ví dụ coin `[1]` và tổng hàng triệu. Dù có memo, đường `A,A−1,...,0` vẫn sâu `Θ(A)` và có thể `StackOverflowError` trước khi dùng hết bộ nhớ cache. Một lời giải bottom-up có vòng lặp có thể phù hợp hơn.
+**Call depth:** Avoid overusing top-down when states form very long recursive chains—for example coin `[1]` with a target in the millions. Even with memoization, the path `A,A−1,...,0` is `Θ(A)` deep and can trigger `StackOverflowError` before exhausting cache memory. An iterative bottom-up solution may be better suited.
 
-**Tính toán nhiều giá trị lớn:** Với bài đếm cách, kết quả có thể vượt `long` ngay cả khi số trạng thái nhỏ. Có thể cần `BigInteger`, lấy modulo theo đề bài, hoặc một kiểu biểu diễn khác; không coi memoization là cách tránh tràn số.
+**Large values:** In counting problems, results can exceed `long` even when the state space is small. `BigInteger`, modular arithmetic per specification, or another representation may be needed; memoization does not prevent numeric overflow.
 
-## 11. Tránh những lỗi điển hình
+## 11. Avoiding Typical Mistakes
 
-**1. Cache theo thiếu tham số.** Ba lô 0/1 không thể chỉ dùng `capacity` khi đáp án còn phụ thuộc `index`. LCS cần cả `i` và `j`; bài có cờ “đã dùng quyền đặc biệt” cần thêm cờ đó.
+**1. Caching with missing parameters.** 0/1 knapsack cannot cache only by `capacity` when the answer also depends on `index`. LCS needs both `i` and `j`; a problem with a "one-time perk used" rule needs that flag.
 
-**2. Nhầm `0`, `−1` hoặc `INF` với “chưa tính”.** Kết quả 0 có nghĩa, không thể tạo tổng được mã hóa bằng sentinel, giá trị âm có thể hợp lệ trong bài khác. Dùng `done[]` hoặc một sentinel chắc chắn không nằm trong miền kết quả.
+**2. Confusing `0`, `−1`, or `INF` with "uncomputed."** `0` can be meaningful, unreachable sums use a sentinel, and negative values can be valid elsewhere. Use `done[]` or a sentinel proven outside the result range.
 
-**3. Không cache trường hợp thất bại.** Những trạng thái không thể giải cũng có thể xuất hiện lặp lại; bỏ qua chúng khiến chương trình liên tục làm lại công việc.
+**3. Not caching failed cases.** Unsolvable states can also be visited repeatedly; failing to cache them causes continuous redundant work.
 
-**4. Chỉ đánh dấu sau khi return.** Nếu không bao giờ ghi memo trước lúc `return`, mọi lần gọi sau vẫn coi trạng thái chưa giải. Luồng đúng: tính → lưu → đánh dấu → return.
+**4. Marking done only after `return`.** If you return before writing to the memo, every future call still treats the state as uncomputed. Correct flow: compute → store → mark → return.
 
-**5. Đánh dấu DONE trước khi có kết quả.** Nếu phụ thuộc có vòng, lời gọi con có thể đọc giá trị mặc định của trạng thái cha đang chạy. Cần chứng minh DAG hoặc dùng cơ chế VISITING/DONE đúng.
+**5. Marking `DONE` before having a result.** With cyclic dependencies, child calls can read default values from an unfinished parent. Prove a DAG or use `VISITING`/`DONE` cycle handling properly.
 
-**6. Base case không đầy đủ.** Fibonacci cần `F(0),F(1)`; coin cần tổng 0; ba lô cần khi đã xét hết đồ vật. Quên base gây recursion không dừng hoặc truy cập ngoài mảng.
+**6. Incomplete base cases.** Fibonacci needs `F(0),F(1)`; coin change needs sum 0; knapsack needs all items processed. Missing base cases cause infinite recursion or out-of-bounds access.
 
-**7. Viết chuyển tiếp không giảm kích thước.** Đồng xu mệnh giá 0 gọi lại chính tổng hiện tại. Ba lô lấy đồ vật rồi không tăng index có thể biến thành bài unbounded và không dừng với trọng lượng 0.
+**7. Transitions that do not reduce size.** A 0-denomination coin calls the same sum again. Taking a knapsack item without advancing the index turns it into unbounded knapsack and loops forever on weight 0.
 
-**8. Tối ưu sai do tham lam.** Với `coins=[1,3,4]`, tổng 6, chọn đồng xu lớn nhất đầu tiên tạo 3 đồng xu, không tối ưu. Memoization phải dùng công thức xét đủ lựa chọn hợp lệ.
+**8. Wrong greedy optimization.** With `coins=[1,3,4]` and target 6, taking the largest coin first gives 3 coins, which is suboptimal. Memoization must use a formula evaluating all valid choices.
 
-**9. Sử dụng cache sau khi cấu hình thay đổi.** Cache theo `remaining` cho bộ coin cũ không còn đúng với bộ coin mới; cache theo `(i,c)` cho tập đồ vật cũ cũng thế. Clone input hoặc tạo cache mới khi thay đổi.
+**9. Reusing a cache after configuration changes.** A cache by `remaining` for an old coin set is wrong for a new coin set; likewise for `(i,c)` and item arrays. Clone inputs or create a fresh cache on change.
 
-**10. Nghĩ memoization luôn nhanh hơn bottom-up.** Top-down có chi phí gọi đệ quy, lookup/HashMap và stack; nếu mọi trạng thái đều cần, bottom-up đơn giản có thể nhanh hơn và ít RAM hơn.
+**10. Assuming memoization is always faster than bottom-up.** Top-down pays recursion, lookup/`HashMap`, and stack overhead; if all states are needed, simple bottom-up can be faster and use less RAM.
 
-**11. Kết luận bộ nhớ `O(1)` vì mỗi lời gọi chỉ xử lý ít biến.** Các frame tồn tại đồng thời theo độ sâu đệ quy; memo và cấu trúc phụ cũng chiếm RAM. Tính tổng cả cache lẫn call stack.
+**11. Concluding `O(1)` space because each call has few local variables.** Stack frames exist simultaneously along recursion depth; memo and auxiliary arrays also consume RAM. Sum both cache and call stack.
 
-**12. Dùng `int` cho giá trị dễ tràn.** Fibonacci `F(92)` cần `long`; Fibonacci vượt 92 cần kiểu lớn hơn. Tổng giá trị ba lô có thể vượt `int`, nên ví dụ tính bằng `long`.
+**12. Using `int` for easily overflowing values.** Fibonacci `F(92)` needs `long`; beyond 92 needs a larger type. Knapsack value sums can exceed `int`, so the example uses `long`.
 
-**13. Nhầm trạng thái reachable với kích thước mảng được cấp phát.** Một bảng `boolean[n][W+1]` và `long[n][W+1]` luôn dành không gian cho toàn miền, dù nhiều ô chưa được tính.
+**13. Confusing reachable states with allocated array size.** Arrays `boolean[n][W+1]` and `long[n][W+1]` always reserve space for the full domain, even when many cells stay uncomputed.
 
-**14. Tái sử dụng cache giữa các truy vấn khác điều kiện.** Nếu bài toán có thêm điều kiện lọc, ngân sách, chỉ số bắt đầu hoặc luật chuyển tiếp, những thứ đó phải nằm trong state hoặc cấu hình cache. Không được giả định hai câu hỏi “gần giống nhau” dùng chung memo là an toàn.
+**14. Sharing a cache across queries with different rules.** If a problem adds filters, budgets, start indices, or transition rules, those must be in the state or cache configuration. Never assume two "similar" queries can safely share a memo.
 
-**15. Không kiểm tra mức độ lặp trạng thái.** Một cây đệ quy không có subproblem trùng không được cải thiện về bậc thời gian chỉ bằng caching; cần phân tích trạng thái và số cạnh phụ thuộc thật sự.
+**15. Not checking how much states actually repeat.** A recursion tree with no overlapping subproblems gains no asymptotic speedup from caching; analyze actual states and dependency edges.
 
-## 12. Bài tập luyện tập
+## 12. Practice Exercises
 
-**Bài 1 — Vẽ cây Fibonacci.** Vẽ đệ quy thuần của `F(6)` và đánh dấu mọi trạng thái lặp. So sánh số trạng thái phân biệt và tổng số lượt vào hàm với một triển khai memo có cache lưu cả `F(0)` và `F(1)`.
+**Exercise 1 — Draw the Fibonacci tree.** Draw naive recursion for `F(6)` and mark all repeated states. Compare the count of distinct states and total function entries against a memoized implementation caching `F(0)` and `F(1)`.
 
-*Gợi ý:* Chỉ có 7 trạng thái `0..6`; số lượt vào hàm ở thứ tự xử lý sâu của mã mẫu là 11.
+*Hint:* There are only 7 states `0..6`; function entries under the sample code's depth-first order total 11.
 
-**Bài 2 — Sai sentinel.** Một lời giải `countWays(i)` có thể trả 0. Đoạn `if(memo[i]!=0)return memo[i]` có thể gây hệ quả gì? Viết lại bằng `boolean[] done` và một ví dụ trạng thái không có cách đi.
+**Exercise 2 — Wrong sentinel.** A `countWays(i)` solution can return 0. What bug can `if(memo[i]!=0)return memo[i]` cause? Rewrite it using `boolean[] done` and give an example state with zero ways.
 
-**Bài 3 — Ít đồng xu nhất.** Cho `coins=[1,3,4]` và `A=6`, viết các giá trị `dp(0)..dp(6)`, chỉ ra vì sao chọn đồng xu lớn nhất trước không đảm bảo tối ưu.
+**Exercise 3 — Minimum coins.** Given `coins=[1,3,4]` and `A=6`, write out `dp(0)..dp(6)` and show why picking the largest coin first does not guarantee optimality.
 
-*Gợi ý:* `dp(0..6)=[0,1,2,1,1,2,2]`.
+*Hint:* `dp(0..6)=[0,1,2,1,1,2,2]`.
 
-**Bài 4 — Trạng thái bất khả thi.** Với `coins=[4,6]`, xác định `dp(t)` cho `t=0..9`. Những trạng thái nào không thể giải? Vì sao vẫn cần cache `INF` cho chúng?
+**Exercise 4 — Infeasible states.** With `coins=[4,6]`, determine `dp(t)` for `t=0..9`. Which states are unsolvable? Why must `INF` still be cached for them?
 
-**Bài 5 — Ba lô 0/1 và khóa cache.** Cho hai đồ vật `(w,v)=(2,4),(3,5)`, sức chứa 5. Viết hai trạng thái `K(0,5)` và `K(1,5)`; vì sao lưu chung ở `memo[5]` là sai dù cùng sức chứa?
+**Exercise 5 — 0/1 knapsack and cache keys.** Given two items `(w,v)=(2,4),(3,5)` and capacity 5. Write out `K(0,5)` and `K(1,5)`; why is sharing `memo[5]` wrong despite equal capacity?
 
-**Bài 6 — Trọng lượng 0.** Cho đồ vật `(0,3)` và `(2,4)`, sức chứa 0. Vì sao `if(capacity==0)return0` làm sai kết quả? Thiết kế base case đúng.
+**Exercise 6 — Zero weight.** Given items `(0,3)` and `(2,4)` and capacity 0. Why does `if(capacity==0)return 0` give the wrong result? Design the right base case.
 
-**Bài 7 — Top-down và bottom-up.** Với bài LCS hai chuỗi, đề xuất `state=(i,j)`, base case khi một chuỗi hết và transition khi ký tự bằng/khác. Nêu thời gian/bộ nhớ và trường hợp top-down có thể tính ít trạng thái hơn bảng đầy đủ.
+**Exercise 7 — Top-down vs. bottom-up.** For two-string LCS, propose `state=(i,j)`, base cases when either string ends, and transitions when characters match or differ. State time/space and when top-down can compute fewer states than the full table.
 
-**Bài 8 — Stack overflow.** Với coin `[1]`, `A=1.000.000`, phân tích vì sao memo 1D vẫn có thể tràn call stack. Đề xuất chuyển sang bottom-up hoặc cách xử lý khác mà không làm thay đổi định nghĩa bài toán.
+**Exercise 8 — Stack overflow.** With coin `[1]` and `A=1,000,000`, analyze why 1D memoization can still overflow the call stack. Propose converting to bottom-up or another approach without altering the problem definition.
 
-**Bài 9 — Kiểm thử độc lập.** Viết các ca kiểm tra cho Fibonacci (`n=0,1,2,10,92`), coin (không thể tạo tổng, tổng 0, mệnh giá trùng, coin không dương), ba lô (mảng rỗng, sức chứa 0, vật trọng lượng 0, nhiều vật cùng trọng lượng). So sánh kết quả top-down với một oracle độc lập.
+**Exercise 9 — Independent testing.** Write test cases for Fibonacci (`n=0,1,2,10,92`), coin change (unreachable sum, sum 0, duplicate coins, non-positive coins), and knapsack (empty array, capacity 0, zero-weight item, items with equal weights). Compare top-down results against an independent oracle.
 
-**Bài 10 — Cache phiên bản dữ liệu.** Một hàm `solve(remaining)` dùng mảng coin có thể sửa ở bên ngoài. Nêu hai thiết kế API để tránh cache cũ bị dùng khi coin thay đổi, và phân tích đánh đổi giữa sao chép cấu hình và quản lý phiên bản.
+**Exercise 10 — Data-versioned caching.** A `solve(remaining)` function reads an externally mutable `coins` array. Give two API designs preventing stale cache usage when `coins` changes, and analyze the trade-offs between copying configuration and version tracking.
 
-## 13. Checklist chọn và triển khai memoization
+## 13. Checklist for Choosing and Implementing Memoization
 
-1. **Bài toán con có lặp?** Nếu không, memoization có thể chỉ tăng overhead.
-2. **Trạng thái đầy đủ?** Mọi thông tin ảnh hưởng đến đáp án tương lai đều nằm trong khóa hoặc là cấu hình bất biến trong vòng đời cache.
-3. **Base case đúng?** Các trạng thái tối thiểu cho đáp án trực tiếp, bao gồm đáp án 0 hoặc bất khả thi.
-4. **Transition đúng và giảm dần?** Những lời gọi con tạo quan hệ phụ thuộc không chu trình; có thước đo tiến triển.
-5. **Cache phân biệt chưa tính với đã tính?** Tránh dùng giá trị kết quả hợp lệ làm sentinel mà không chứng minh.
-6. **Lưu cả kết quả thất bại?** Trạng thái bất khả thi cũng là thông tin tái sử dụng.
-7. **Đúng kiểu dữ liệu và hợp đồng?** Có thể tràn số, có yêu cầu modulo/BigInteger, có sửa input hay cập nhật cấu hình không?
-8. **Tài nguyên đủ?** Tính số trạng thái reachable, số chuyển tiếp, kích thước mảng/HashMap và độ sâu call stack.
-9. **Top-down hay bottom-up?** Nếu sâu quá hoặc bảng dày đặc đã phải cấp phát, một giải pháp iterative có thể tốt hơn.
-10. **Có kiểm chứng?** So với brute force/bottom-up trên input nhỏ, kiểm tra mảng rỗng, giá trị 0, trạng thái không thể giải, giá trị trùng và ngoại lệ.
+1. **Do subproblems overlap?** If not, memoization may only add overhead.
+2. **Is the state complete?** Every piece of information affecting future answers is in the key or immutable over the cache lifetime.
+3. **Are base cases accurate?** Minimal states give direct answers, including 0 or infeasible outcomes.
+4. **Are transitions right and decreasing?** Subcalls form an acyclic dependency relation with a progress measure.
+5. **Does the cache separate uncomputed from computed?** Avoid using valid output values as sentinels without proof.
+6. **Are failed results cached?** Infeasible states are also reusable information.
+7. **Are numeric types and contracts sound?** Check overflow, modulo/`BigInteger` requirements, input immutability, or config updates.
+8. **Are resources sufficient?** Count reachable states, transitions, array/`HashMap` size, and call stack depth.
+9. **Top-down or bottom-up?** If depth is excessive or a dense table is already allocated, an iterative solution may be better.
+10. **Is it verified?** Compare with brute force or bottom-up on small inputs; test empty arrays, zeros, unsolvable states, duplicates, and exceptions.
 
-**Tiêu chí hoàn thành:** Bạn có thể viết một hàm đệ quy mô tả đúng trạng thái và công thức quy hoạch động, thêm cache với dấu hiệu “đã tính” độc lập với đáp án, chứng minh mỗi trạng thái được xử lý thực sự tối đa một lần, phân tích số trạng thái/chuyển tiếp/độ sâu stack, và lựa chọn top-down hay bottom-up theo điều kiện thực tế.
+**Completion criteria:** You can write a recursive function accurately describing the DP state and formula, add a cache with a "computed" flag independent of the answer, prove each state is processed at most once, analyze state/transition counts and stack depth, and choose between top-down and bottom-up based on practical constraints.

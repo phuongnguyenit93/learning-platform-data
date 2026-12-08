@@ -1,66 +1,66 @@
-# Nới lỏng liên tục và làm tròn lời giải
+# Continuous Relaxation and Rounding Solutions
 
-> **Chủ đề:** Computer Science Algorithms → **Xấp xỉ và kinh nghiệm**.  
-> **Trọng tâm:** Biến bài toán tổ hợp có biến rời rạc thành bài toán **nới lỏng liên tục** (*continuous relaxation*, đặc biệt là LP relaxation), sử dụng nghiệm phân số làm **cận trên/cận dưới**, rồi **làm tròn** (*rounding*) thành nghiệm nguyên **khả thi** và đánh giá chất lượng bằng **tỷ lệ xấp xỉ**. Bài gồm định lý/chứng minh, integrality gap, ví dụ phản chứng làm tròn ngây thơ, vertex cover 2-approx, knapsack 1/2-approx qua fractional greedy, set cover theo tần suất f, randomized rounding, integrality của matching hai phía, lưu ý solver số thực, **4 chương trình Java 17 độc lập**, kiểm thử oracle, bài tập có đáp án và checklist.
+> **Topic:** Computer Science Algorithms → **Approximation and Heuristics**.  
+> **Focus:** Turning a combinatorial problem with discrete variables into a **continuous relaxation** (especially LP relaxation), using fractional solutions as **upper/lower bounds**, and **rounding** them into **feasible** integer solutions evaluated by **approximation ratio**. Covers theorems/proofs, integrality gap, naive-rounding counterexamples, vertex cover 2-approx, knapsack 1/2-approx via fractional greedy, frequency-f set cover, randomized rounding, integrality of bipartite matching, floating-point solver notes, **4 standalone Java 17 programs**, oracle testing, exercises with answers, and a checklist.
 
-## 1. Vì sao phải nới lỏng rồi làm tròn?
+## 1. Why Relax and Then Round?
 
-Một bài toán tổ hợp thường yêu cầu quyết định **có chọn một đối tượng hay không**. Biến quyết định:
+A combinatorial problem often asks **whether to select an object or not**. Decision variable:
 
 `x_i ∈ {0,1}`
 
-mang ý nghĩa rất cụ thể: chọn hay không chọn đỉnh, cạnh, vật phẩm, tập phủ, ca làm việc...
+carries a concrete meaning: pick or skip a vertex, edge, item, covering set, shift...
 
-Các ràng buộc nguyên khiến không gian nghiệm rời rạc. Nhiều bài tối ưu nguyên trong trường hợp tổng quát là NP-hard. Nếu bỏ bớt yêu cầu nguyên:
+Integrality constraints make the solution space discrete. Many integer optimization problems are NP-hard in general. Dropping the integrality requirement:
 
 `0 ≤ x_i ≤ 1`
 
-ta nhận **nghiệm phân số**: x_i=0.4 có thể được hiểu như trọng lượng phân số hay xác suất được chọn, tùy kỹ thuật. Trong quy hoạch tuyến tính (*linear programming*, LP), miền nghiệm trở thành một **đa diện lồi** được mô tả bởi các bất đẳng thức tuyến tính.
+yields a **fractional solution**: x_i=0.4 can be interpreted as a fractional weight or selection probability depending on the technique. In linear programming (LP), the feasible region becomes a **convex polytope** described by linear inequalities.
 
-Ví dụ muốn chọn ít đỉnh nhất để phủ mọi cạnh của đồ thị:
+For example, to pick the fewest vertices covering all edges of a graph:
 
-- `x_v=1` nếu chọn đỉnh v;
-- với mỗi cạnh (u,v), bắt buộc `x_u+x_v≥1`;
-- mục tiêu `min Σ_v x_v`.
+- `x_v=1` if vertex v is picked;
+- for each edge (u,v), require `x_u+x_v≥1`;
+- objective `min Σ_v x_v`.
 
-Trong bài toán nguyên, x_v chỉ bằng0/1. Trong **LP nới lỏng**, cho x_v nằm trong [0,1]; nghiệm phân số có thể rẻ hơn hoặc bằng nghiệm nguyên.
+In the integer program, x_v is 0 or 1. In the **LP relaxation**, x_v lies in [0,1]; the fractional solution can be cheaper than or equal to the integer one.
 
-**Hai bước không thể thiếu:**
+**Two indispensable steps:**
 
-1. Giải (hoặc lấy một nghiệm của) bài toán nới lỏng để có **thông tin cận** và một điểm phân số.
-2. Thiết kế quy tắc làm tròn **bảo toàn ràng buộc** và **có chứng minh mất mát mục tiêu**.
+1. Solve (or obtain a solution of) the relaxed problem to gain **bound information** and a fractional point.
+2. Design a rounding rule that **preserves constraints** and has a **proven objective loss bound**.
 
-Chỉ làm tròn `Math.round(x)` từng biến thường **không đủ**.
+Simply calling `Math.round(x)` on each variable is usually **not enough**.
 
-### 1.1. Nới lỏng không phải bỏ hết ràng buộc
+### 1.1. Relaxation Is Not Dropping All Constraints
 
-Một relaxation **hợp lệ** có miền khả thi **chứa mọi nghiệm nguyên** của bài toán gốc sau khi nhúng chúng vào không gian liên tục. Các ràng buộc có thể được giữ nguyên, còn điều kiện x nguyên được bỏ đi.
+A **valid** relaxation has a feasible region **containing all integer solutions** of the original problem once embedded in continuous space. Constraints may be preserved while integrality on x is dropped.
 
-Nếu một phép “nới lỏng” vô tình loại mất nghiệm nguyên hợp lệ, các kết luận về cận tối ưu có thể không còn đúng.
+If a “relaxation” accidentally excludes valid integer solutions, conclusions about optimal bounds no longer hold.
 
-### 1.2. Nghiệm phân số không tự là nghiệm ứng dụng
+### 1.2. A Fractional Solution Is Not Automatically Usable
 
-Một vật phẩm 0/1 không được chọn 40% nếu bài yêu cầu mua nguyên chiếc. Một đỉnh của vertex cover không thể chỉ “được lấy 0.5” trong đồ thị kết quả. LP là **công cụ tính cận và dẫn đường**, không phải luôn là lời giải cuối.
+A 0/1 item cannot be bought at 40% if whole units are required. A vertex in a vertex cover cannot just be “taken 0.5” in the final graph. LP is a **tool for computing bounds and guiding rounding**, not always the final answer itself.
 
-### 1.3. Độ khó của việc làm tròn
+### 1.3. Why Rounding Is Hard
 
-Nghiệm phân số có thể thỏa tất cả bất đẳng thức, nhưng sau làm tròn:
+A fractional solution may satisfy every inequality, yet after rounding:
 
-- Một cạnh không được phủ.
-- Tổng trọng lượng vượt sức chứa.
-- Hai đỉnh kề nhau cùng được chọn cho tập độc lập.
-- Tổng chọn không bằng số lượng bắt buộc.
-- Một phần tử universe không còn thuộc tập được chọn nào.
+- An edge goes uncovered.
+- Total weight exceeds capacity.
+- Two adjacent vertices are both picked in an independent set.
+- Total count fails to equal a required exact quantity.
+- A universe element lies in no selected set.
 
-Cần chứng minh lại **feasibility**, không chỉ kiểm các biến đã là số nguyên.
+**Feasibility** must be re-proved, not merely checking that variables are integers.
 
-## 2. Bài toán nguyên và LP relaxation dưới dạng công thức
+## 2. Integer Program and LP Relaxation in Formulas
 
-Xét bài toán 0/1 tối thiểu hóa:
+Consider a 0/1 minimization problem:
 
 `minimize cᵀx`
 
-với:
+subject to:
 
 `Ax ≥ b`, `x ∈ {0,1}^n`, `c_i ≥ 0`.
 
@@ -68,275 +68,275 @@ LP relaxation:
 
 `minimize cᵀx`
 
-với:
+subject to:
 
 `Ax ≥ b`, `0 ≤ x_i ≤ 1`.
 
-Mọi x nguyên khả thi vẫn thỏa LP. Do đó:
+Every feasible integer x also satisfies the LP. Therefore:
 
-`OPT_LP ≤ OPT_IP` — **giá trị tối ưu LP là cận dưới** cho bài toán tối thiểu hóa nguyên.
+`OPT_LP ≤ OPT_IP` — **the optimal LP value is a lower bound** for integer minimization.
 
-Nếu là tối đa hóa:
+For maximization:
 
 `maximize cᵀx`,
 
-thì mọi nghiệm nguyên cũng là nghiệm LP, nên:
+every integer solution is also an LP solution, so:
 
-`OPT_IP ≤ OPT_LP` — **giá trị tối ưu LP là cận trên**.
+`OPT_IP ≤ OPT_LP` — **the optimal LP value is an upper bound**.
 
-Hướng của bất đẳng thức rất quan trọng. Không được áp cận dưới của minimization cho maximization.
+The inequality direction is critical. Never apply a minimization lower-bound rule to maximization.
 
-### 2.1. Nghiệm khả thi của LP khác nghiệm LP tối ưu
+### 2.1. Feasible LP Solutions vs. Optimal LP Solutions
 
-Giả sử có điểm phân số x^F chỉ **khả thi** nhưng chưa biết là tối ưu. Khi tối thiểu hóa:
+Suppose a fractional point x^F is merely **feasible** and not known to be optimal. In minimization:
 
 `OPT_LP ≤ cᵀx^F`.
 
-Điều này **không** khẳng định `cᵀx^F ≤ OPT_IP`.
+This does **not** imply `cᵀx^F ≤ OPT_IP`.
 
-Nếu một quy tắc cho:
+If a rule yields:
 
 `cost(round(x^F)) ≤ 2·cᵀx^F`,
 
-ta mới có **cận so với giá trị của chính điểm phân số**. Muốn suy ra:
+we only have a **bound relative to that fractional point's value**. To deduce:
 
 `cost(round(x*)) ≤ 2·OPT_IP`
 
-cần x* là nghiệm **LP tối ưu** (hoặc có một bảo đảm x^F là α-approx của LP optimum).
+x* must be an **optimal LP solution** (or x^F must carry a proven α-approx guarantee relative to the LP optimum).
 
-Điểm khác biệt này là bẫy quan trọng nhất khi chứng minh thuật toán xấp xỉ từ relaxation.
+This distinction is the biggest trap when proving approximation algorithms from relaxations.
 
-### 2.2. Cận cho max khi có fractional optimum
+### 2.2. Bounds for Maximization from a Fractional Optimum
 
-Trong bài tối đa hóa, nếu có **cận trên U≥OPT_IP**, và thuật toán cho giá trị nguyên V≥U/α với α≥1, suy ra:
+In maximization, if we have an **upper bound U≥OPT_IP** and the algorithm produces an integer value V≥U/α with α≥1, then:
 
 `V ≥ OPT_IP/α`.
 
-Đối với một điểm LP khả thi bất kỳ có giá trị thấp hơn U thật, không được tự thay nó vào công thức đó rồi tuyên bố bảo đảm.
+An arbitrary feasible LP point scoring below the true U cannot be plugged into that formula to claim a guarantee.
 
-### 2.3. Thí dụ cận trên và cận dưới
+### 2.3. Examples of Upper and Lower Bounds
 
-Bài knapsack có `OPT_IP=20` và LP relaxation cho `OPT_LP=20`, thì LP vừa là cận trên đúng 20. Nhưng thuật toán làm tròn đơn giản có thể chỉ trả12; nghiệm vẫn hợp lệ và ≥1/2 OPT_IP.
+If a knapsack instance has `OPT_IP=20` and LP relaxation `OPT_LP=20`, the LP gives an exact upper bound of 20. Yet a simple rounding algorithm might return only 12; the solution is still valid and ≥1/2 OPT_IP.
 
-Bài vertex cover trên chu trình bốn đỉnh có `OPT_IP=2`, `OPT_LP=2`; làm tròn **một nghiệm phân số tối ưu** có thể chọn cả bốn đỉnh, cost4. Cận dưới LP vẫn tốt, nhưng **quy tắc làm tròn** có thể trả nghiệm xa tối ưu hơn.
+In vertex cover on a four-vertex cycle, `OPT_IP=2` and `OPT_LP=2`; rounding **an optimal fractional solution** can still pick all four vertices, cost 4. The LP lower bound is tight, yet the **rounding rule** returns a solution farther from optimal.
 
-## 3. Integrality gap là mức yếu của relaxation
+## 3. Integrality Gap Measures Relaxation Weakness
 
-**Integrality gap** đo khoảng cách giữa optimum nguyên và optimum liên tục.
+The **integrality gap** measures the gap between the integer optimum and the continuous optimum.
 
-Với bài tối thiểu hóa, khi `OPT_LP>0`:
+For minimization, when `OPT_LP>0`:
 
 `gap = OPT_IP / OPT_LP ≥ 1`.
 
-Với bài tối đa hóa, khi `OPT_IP>0`:
+For maximization, when `OPT_IP>0`:
 
 `gap = OPT_LP / OPT_IP ≥ 1`.
 
-Nhiều tài liệu nói “integrality gap của một relaxation” là **supremum trên các instance hợp lệ**, không chỉ tỷ số của một ví dụ.
+In literature, “the integrality gap of a relaxation” usually refers to the **supremum over all valid instances**, not the ratio of one example.
 
-### 3.1. Vertex cover trên tam giác
+### 3.1. Vertex Cover on a Triangle
 
-Tam giác có ba đỉnh và ba cạnh. Gán phân số:
+A triangle has three vertices and three edges. Assign fractional values:
 
 `x_0=x_1=x_2=1/2`.
 
-Mỗi cạnh có tổng1 nên LP khả thi. Mục tiêu LP=3/2.
+Every edge sums to 1 so the LP is feasible. LP objective = 3/2.
 
-Bất kỳ vertex cover nguyên của tam giác phải lấy ít nhất2 đỉnh, và lấy2 là đủ:
+Any integer vertex cover of a triangle must pick at least 2 vertices, and 2 suffices:
 
 `OPT_IP=2`, `OPT_LP=1.5`, `gap=4/3`.
 
-Làm tròn ngưỡng≥1/2 chọn **cả ba**, cost3. Tỷ số nghiệm làm tròn so với optimum nguyên là 3/2, khác với integrality gap 4/3.
+Threshold rounding `≥1/2` selects **all three**, cost 3. The rounded solution's ratio to integer optimum is 3/2, distinct from the integrality gap 4/3.
 
-### 3.2. Vertex cover trên chu trình bốn đỉnh
+### 3.2. Vertex Cover on a Four-Vertex Cycle
 
-Đặt x_v=1/2 tại cả bốn đỉnh. LP cost2, cũng là optimum LP. Một cover nguyên chọn hai đỉnh đối diện, cost2. Nhưng quy tắc chọn tất cả x_v≥1/2 trả cost4.
+Set `x_v=1/2` at all four vertices. LP cost is 2, which is also the LP optimum. An integer cover picks two opposite vertices, cost 2. Yet selecting all `x_v≥1/2` gives cost 4.
 
-Vậy ở instance này:
+So on this instance:
 
-- Integrality gap =1.
-- Tỷ số nghiệm làm tròn / optimum =2.
+- Integrality gap = 1.
+- Rounded solution / optimum ratio = 2.
 
-**Integrality gap thấp không bảo đảm mọi quy tắc làm tròn đều tốt.**
+**A small integrality gap does not guarantee every rounding rule is good.**
 
-### 3.3. Knapsack có gap gần2 ở relaxation một ràng buộc
+### 3.3. Single-Constraint Knapsack Has Gap Near 2
 
-Sức chứa 100, hai vật phẩm đều có `weight=51`, `value=51`. Bài 0/1 chọn tối đa một vật phẩm ⇒ `OPT_IP=51`.
+Capacity 100, two items each with `weight=51`, `value=51`. 0/1 picks at most one item ⇒ `OPT_IP=51`.
 
-Fractional knapsack cho lấy một vật phẩm nguyên (51) và 49/51 vật phẩm thứ hai (49), nên `OPT_LP=100`.
+Fractional knapsack takes one whole item (51) plus 49/51 of the second (49), giving `OPT_LP=100`.
 
-Gap `100/51≈1.96`, tiến gần2 trong một họ instance tương tự. Quy tắc làm tròn 1/2-approx khai thác trực tiếp cấu trúc “tối đa một vật phẩm lẻ” của fractional optimum.
+Gap `100/51≈1.96`, approaching 2 across a family of similar instances. The 1/2-approx rounding rule directly exploits the “at most one fractional item” structure of the fractional optimum.
 
-### 3.4. Gap có thể rất lớn nếu relaxation yếu
+### 3.4. Weak Relaxations Can Have Huge Gaps
 
-Tối đa hóa tập độc lập với các ràng buộc cạnh:
+Maximum independent set with edge constraints:
 
-`max Σ_v x_v`, `x_u+x_v≤1` cho mỗi cạnh, `0≤x_v≤1`.
+`max Σ_v x_v`, `x_u+x_v≤1` per edge, `0≤x_v≤1`.
 
-Trong đồ thị đầy đủ K_n, nghiệm x_v=1/2 cho tất cả n đỉnh là khả thi phân số, có giá trị n/2, trong khi independent set nguyên tối đa chỉ có1 đỉnh. Gap ít nhất n/2.
+On the complete graph K_n, `x_v=1/2` for all n vertices is fractionally feasible with value n/2, whereas the largest integer independent set has size 1. The gap is at least n/2.
 
-Không thể mong **một quy tắc làm tròn tỷ lệ hằng** cho relaxation yếu này trên mọi đồ thị mà không thêm ý tưởng/ràng buộc khác.
+One cannot hope for a **constant-ratio rounding rule** from this weak relaxation on all graphs without additional ideas or constraints.
 
-### 3.5. Giá trị tối ưu bằng0
+### 3.5. Optimal Value Equal to 0
 
-Nếu `OPT_LP=0` hoặc `OPT_IP=0`, tỷ số thường không được xác định hoặc cần quy ước đặc biệt. Khi báo cáo approximation, ưu tiên viết **bất đẳng thức giá trị** thay vì lấy phép chia0.
+If `OPT_LP=0` or `OPT_IP=0`, ratios are generally undefined or require special conventions. When reporting approximation results, prefer **value inequalities** instead of dividing by 0.
 
-## 4. Quy trình thiết kế thuật toán relaxation + rounding
+## 4. Workflow for Designing Relaxation + Rounding Algorithms
 
-Một quy trình có kỷ luật:
+A disciplined workflow:
 
-1. **Mô hình hóa** bài gốc bằng biến nguyên và ràng buộc rõ nghĩa.
-2. **Nới lỏng hợp lệ**: mọi nghiệm nguyên trở thành nghiệm liên tục khả thi.
-3. **Giải LP tối ưu** hoặc nêu rõ mức gần tối ưu của nghiệm phân số đã có.
-4. **Đọc cấu trúc nghiệm phân số**: threshold, thứ tự tỷ số, support, dual prices, half-integral vertices, xác suất.
-5. **Định nghĩa quy tắc làm tròn** tạo ra biến nguyên/bộ đối tượng.
-6. **Chứng minh khả thi** của nghiệm nguyên, kể cả trường hợp biên.
-7. **Chứng minh mất mát mục tiêu** so với giá trị LP ở đầu vào.
-8. **Nối với OPT_IP bằng hướng cận đúng**: min dùng LP lower bound, max dùng LP upper bound.
-9. **Kiểm chứng triển khai** bằng oracle tối ưu trên input nhỏ và bất biến của chứng minh.
-10. **Báo cáo giới hạn**: khi đầu vào LP chỉ gần tối ưu, do numerical tolerance hay có giả thiết đặc biệt, phải công bố rõ.
+1. **Model** the original problem with clear integer variables and constraints.
+2. **Relax validly**: every integer solution embeds into a feasible continuous solution.
+3. **Solve the LP to optimality** or state the near-optimality bound of the fractional point obtained.
+4. **Inspect the fractional structure**: threshold, ratio order, support, dual prices, half-integral vertices, probabilities.
+5. **Define the rounding rule** yielding integer variables/objects.
+6. **Prove feasibility** of the integer solution, including boundary cases.
+7. **Prove objective loss** relative to the input LP value.
+8. **Connect to OPT_IP with the right bound direction**: min uses LP lower bound, max uses LP upper bound.
+9. **Verify the implementation** with exact oracles on small inputs and proof invariants.
+10. **Report limitations**: clearly disclose if the LP input is only near-optimal, affected by numerical tolerance, or relies on special assumptions.
 
-### 4.1. Dạng chứng minh minimization
+### 4.1. Proof Form for Minimization
 
-Muốn α-approx với α≥1:
+To get α-approx with α≥1:
 
 `cost(rounded) ≤ α·OPT_LP ≤ α·OPT_IP`.
 
-Bất đẳng thức đầu là **phần việc của rounding**. Bất đẳng thức sau là **cận relaxation**.
+The first inequality is **rounding's job**. The second is the **relaxation bound**.
 
-### 4.2. Dạng chứng minh maximization
+### 4.2. Proof Form for Maximization
 
-Muốn α-approx:
+To get α-approx:
 
 `value(rounded) ≥ OPT_LP/α ≥ OPT_IP/α`.
 
-Lưu ý dấu lớn hơn: điều kiện này nói nghiệm nguyên nhận ít nhất một phần α của **cận trên LP**. Một số bài khó cần điều chỉnh/siết LP để có bound đủ mạnh.
+Note the greater-than sign: the rounded integer solution must capture at least a 1/α fraction of the **LP upper bound**. Harder problems may require tightening/strengthening the LP for a strong enough bound.
 
-### 4.3. Nếu LP được giải xấp xỉ
+### 4.3. When the LP Is Solved Approximately
 
-Nếu bài min và điểm phân số có `cᵀx^F ≤ β·OPT_LP`, kèm rounding:
+In minimization, if the fractional point satisfies `cᵀx^F ≤ β·OPT_LP`, and rounding guarantees:
 
 `cost(rounded) ≤ α·cᵀx^F`
 
-thì:
+then:
 
 `cost(rounded) ≤ αβ·OPT_IP`.
 
-Cần β≥1 và bảo đảm x^F **khả thi**, không chỉ residual solver nhỏ.
+This requires β≥1 and ensuring x^F is genuinely **feasible**, not merely having small solver residuals.
 
-Với maximization, một nghiệm fractional suboptimal có thể không tạo ra **cận trên** cho optimum nguyên. Phải dùng cận dual/LP optimum đã được chứng nhận hoặc một bound khác.
+In maximization, a suboptimal fractional point may fail to give an **upper bound** on the integer optimum. One must use a certified dual/LP-optimum bound or another valid upper bound.
 
-## 5. Vì sao làm tròn từng biến theo 0.5 có thể thất bại?
+## 5. Why Variable-by-Variable Rounding at 0.5 Can Fail
 
-**Quy tắc ngây thơ:**
+**Naive rule:**
 
-`y_i = 1 nếu x_i≥0.5; ngược lại y_i=0`.
+`y_i = 1 if x_i≥0.5; else y_i=0`.
 
-Nó không tự hiểu ràng buộc.
+It is blind to constraints.
 
-### 5.1. Constraint tổng số lượng
+### 5.1. Sum / Cardinality Constraints
 
 LP:
 
 `x_1+x_2 ≤ 1`, `x_i∈[0,1]`.
 
-Điểm `(0.5,0.5)` khả thi, nhưng làm tròn lên thành `(1,1)` cho tổng2>1 ⇒ **vi phạm**.
+The point `(0.5,0.5)` is feasible, yet rounding up gives `(1,1)` summing to 2>1 ⇒ **infeasible**.
 
-Nếu dùng `x_i>0.5` để làm tròn, nó cho `(0,0)`: khả thi nhưng có thể mất toàn bộ objective tối đa hóa trong ví dụ khác.
+Using strict `x_i>0.5` gives `(0,0)`: feasible, yet can lose the entire maximization objective in other examples.
 
-### 5.2. Independent set
+### 5.2. Independent Set
 
-Trên tam giác, `x_0=x_1=x_2=0.5` thỏa ràng buộc LP cạnh `x_u+x_v≤1`. Làm tròn lên chọn cả ba đỉnh ⇒ **không phải independent set**.
+On a triangle, `x_0=x_1=x_2=0.5` satisfies the edge LP constraints `x_u+x_v≤1`. Rounding up picks all three vertices ⇒ **not an independent set**.
 
-Lấy một đỉnh bằng một bước repair tham lam có thể tạo nghiệm khả thi, nhưng **không tự cho tỷ lệ xấp xỉ** trong đồ thị tổng quát.
+Keeping one vertex via a greedy repair step restores feasibility, yet **does not automatically provide an approximation ratio** on general graphs.
 
 ### 5.3. Knapsack
 
-Nếu tổng trọng lượng phân số vừa đúng capacity, làm tròn nhiều vật phẩm lên có thể vượt capacity. Ngược lại, làm tròn mọi vật phẩm có x<0.5 xuống có thể mất nhiều profit.
+If fractional total weight sits right at capacity, rounding multiple items up can exceed capacity. Conversely, rounding all items with x<0.5 down can lose most of the profit.
 
-### 5.4. Điều kiện cân bằng chính xác
+### 5.4. Exact Equality Constraints
 
-Ràng buộc `Σ_i x_i = k` không được bảo toàn khi làm tròn từng biến độc lập. Bài toán assignment, matching hay scheduling thường cần **làm tròn phụ thuộc** (*dependent rounding*) hoặc tận dụng cấu trúc nguyên của đa diện.
+The constraint `Σ_i x_i = k` is broken by rounding each variable independently. Assignment, matching, or scheduling problems often require **dependent rounding** or exploiting integrality of the polytope.
 
-**Kết luận:** Không có phép làm tròn cố định 0.5 dùng được cho mọi IP. Quy tắc phải xuất phát từ **hướng bất đẳng thức và cấu trúc ràng buộc**.
+**Conclusion:** No universal 0.5 rounding rule works for all IPs. Rounding must follow **inequality directions and constraint structure**.
 
-## 6. Vertex cover: LP và làm tròn ngưỡng 1/2
+## 6. Vertex Cover: LP and Threshold-1/2 Rounding
 
-Cho đồ thị vô hướng G=(V,E), mục tiêu tìm tập đỉnh C sao cho **mọi cạnh có ít nhất một đầu trong C**, tối thiểu hóa |C|.
+Given an undirected graph G=(V,E), find vertex set C such that **every edge has at least one endpoint in C**, minimizing |C|.
 
-### 6.1. Mô hình 0/1
+### 6.1. 0/1 Formulation
 
 `minimize Σ_(v∈V) x_v`
 
-với:
+subject to:
 
-`x_u+x_v≥1` cho mọi cạnh (u,v)∈E,
+`x_u+x_v≥1` for all edges (u,v)∈E,
 
 `x_v∈{0,1}`.
 
-LP relaxation thay bằng `0≤x_v≤1`.
+The LP relaxation replaces integrality with `0≤x_v≤1`.
 
-### 6.2. Quy tắc threshold
+### 6.2. Threshold Rule
 
-Cho nghiệm phân số LP **khả thi** x. Chọn:
+Given a **feasible** fractional LP solution x. Pick:
 
 `C={v | x_v≥1/2}`.
 
-**Chứng minh khả thi:**
+**Feasibility proof:**
 
-Với mỗi cạnh (u,v), giả sử cả hai đầu không được chọn, khi đó x_u<1/2 và x_v<1/2 ⇒ `x_u+x_v<1`, trái ràng buộc LP. Vậy ít nhất một đầu được chọn.
+For every edge (u,v), suppose neither endpoint is picked; then x_u<1/2 and x_v<1/2 ⇒ `x_u+x_v<1`, contradicting the LP constraint. Thus at least one endpoint is selected.
 
-**Chặn cost:**
+**Cost bound:**
 
-Với mọi v:
+For every v:
 
 `1[v∈C] ≤ 2x_v`.
 
-Cộng:
+Summing:
 
 `|C|≤2Σ_v x_v`.
 
-Nếu x là nghiệm **LP tối ưu**:
+If x is an **optimal LP solution**:
 
 `|C| ≤ 2 OPT_LP ≤ 2 OPT_IP`.
 
-Do đó là thuật toán **2-approximation** cho unweighted vertex cover.
+Hence this is a **2-approximation** algorithm for unweighted vertex cover.
 
-### 6.3. Vertex cover có trọng số
+### 6.3. Weighted Vertex Cover
 
-Nếu mỗi đỉnh v có chi phí `w_v≥0`, mục tiêu:
+If each vertex v has cost `w_v≥0`, objective:
 
 `min Σ_v w_v x_v`.
 
-Cùng threshold:
+With the same threshold:
 
 `cost(C)=Σ_{v∈C}w_v ≤ 2 Σ_v w_v x_v`.
 
-Nếu x tối ưu LP, có 2-approx cho weighted vertex cover. Yêu cầu w_v **không âm** là thiết yếu cho bước nhân bất đẳng thức.
+When x is LP-optimal, this yields a 2-approx for weighted vertex cover. **Nonnegative** w_v is essential when multiplying the inequality.
 
-### 6.4. Nghiệm LP nửa nguyên
+### 6.4. Half-Integral LP Solutions
 
-Đa diện LP vertex cover chuẩn có **các đỉnh cực biên half-integral**: có thể lấy một nghiệm tối ưu cực biên với:
+The standard vertex cover LP polytope has **half-integral extreme points**: there always exists an optimal extreme-point solution with:
 
 `x_v∈{0,1/2,1}`.
 
-Vì vậy demo dùng **tử số nguyên z_v=2x_v∈{0,1,2}**, kiểm:
+Hence the demo uses **integer numerators z_v=2x_v∈{0,1,2}**, checking:
 
 `z_u+z_v≥2`.
 
-Làm tròn bằng `z_v≥1` tránh mọi sai lệch floating-point ở ngưỡng0.5. Trong triển khai LP tổng quát, x có thể là số thực bất kỳ, nhưng chứng minh threshold vẫn đúng nếu điểm LP thực sự khả thi.
+Rounding by `z_v≥1` avoids any floating-point ambiguity at the 0.5 threshold. In general LP implementations, x can be any real values, yet the threshold proof still holds whenever the LP point is genuinely feasible.
 
-### 6.5. Hai ví dụ
+### 6.5. Two Examples
 
-**Tam giác:** z=(1,1,1); LP=1.5; threshold chọn3; optimum nguyên=2; cả feasibility và `cost≤2 LP` đúng.
+**Triangle:** z=(1,1,1); LP=1.5; threshold picks 3; integer optimum=2; both feasibility and `cost≤2 LP` hold.
 
-**Chu trình bốn đỉnh:** z=(1,1,1,1); LP=2; threshold chọn4; optimum nguyên=2; tỷ số output/optimum đạt đúng2 dù LP gap=1.
+**Four-vertex cycle:** z=(1,1,1,1); LP=2; threshold picks 4; integer optimum=2; output/optimum ratio hits 2 even though the LP gap is 1.
 
-Không nên diễn giải “hệ số2” thành “luôn chọn gấp đôi”. Nó là **cận trường hợp xấu nhất**.
+Do not misinterpret “factor 2” as “always picks twice as many”. It is a **worst-case bound**.
 
-## 7. Java 17 — làm tròn LP vertex cover và kiểm bảo đảm
+## 7. Java 17 — Vertex Cover LP Rounding and Bound Verification
 
-Lưu **VertexCoverLpRoundingDemo.java**:
+Save as **VertexCoverLpRoundingDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -444,14 +444,14 @@ public class VertexCoverLpRoundingDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 VertexCoverLpRoundingDemo.java
 java VertexCoverLpRoundingDemo
 ```
 
-Stdout dự kiến:
+Expected stdout:
 
 ```text
 triangle LP cost=1.5
@@ -465,114 +465,114 @@ cycle cost <= 2 * LP: true
 infeasible fractional rejected=true
 ```
 
-### 7.1. Giới hạn demo
+### 7.1. Demo Limitations
 
-Đầu vào demo là một điểm LP **đã cho**, biểu diễn half-integral; chương trình **không tự giải LP**. Với hai ví dụ, ta có thể chứng minh điểm ấy là LP tối ưu: tam giác cộng ba bất đẳng thức cạnh suy ra `2Σx≥3`; chu trình bốn đỉnh cộng hai cạnh đối diện suy ra `Σx≥2`.
+The demo input is a **given** half-integral LP point; the program **does not solve the LP itself**. In both examples, LP optimality can be verified by hand: on the triangle, summing the three edge inequalities gives `2Σx≥3`; on the four-vertex cycle, summing two opposite edges gives `Σx≥2`.
 
-Vì các điểm này là LP tối ưu, tỷ lệ2 được bảo đảm với **optimum nguyên**. Nếu người dùng đưa một điểm LP khả thi nhưng rất đắt, cùng code chỉ bảo đảm cost≤2*(giá trị điểm LP đã đưa), **không tự là 2-approx đối với OPT_IP**.
+Because these points are LP-optimal, the factor-2 guarantee holds against the **integer optimum**. If a user passes a feasible but very expensive LP point, the same code only guarantees `cost≤2*(given LP value)`, **not automatically a 2-approx relative to OPT_IP**.
 
-### 7.2. Vì sao exactOptimum không nằm trong thuật toán xấp xỉ?
+### 7.2. Why Is `exactOptimum` Not Part of the Approximation Algorithm?
 
-Hàm vét cạn n≤20 dùng để **kiểm thử**. Thuật toán xấp xỉ chính chỉ duyệt cạnh để validate rồi làm tròn; không cần kiểm mọi tập 2^n. Trộn oracle với thuật toán sẽ làm sai phân tích thời gian đa thức.
+The n≤20 brute-force function is solely for **testing**. The main approximation routine only scans edges to validate and then rounds; it never checks 2^n subsets. Mixing the oracle into the algorithm would invalidate polynomial time analysis.
 
-## 8. Knapsack 0/1: fractional relaxation cho cận trên
+## 8. 0/1 Knapsack: Fractional Relaxation for an Upper Bound
 
-Bài 0/1 knapsack:
+0/1 knapsack problem:
 
-- Có n vật phẩm, trọng lượng `w_i>0`, lợi ích `v_i≥0`.
-- Sức chứa C≥0.
-- Quyết định x_i∈{0,1}.
-- Tối đa hóa `Σ v_i x_i` với `Σ w_i x_i≤C`.
+- n items with weights `w_i>0`, profits `v_i≥0`.
+- Capacity C≥0.
+- Decisions x_i∈{0,1}.
+- Maximize `Σ v_i x_i` subject to `Σ w_i x_i≤C`.
 
-LP relaxation thay bằng:
+The LP relaxation replaces integrality with:
 
 `0≤x_i≤1`.
 
-### 8.1. Giải LP fractional bằng tỷ số v/w
+### 8.1. Solving the Fractional LP by v/w Ratio
 
-Với trọng lượng dương, sắp vật phẩm theo mật độ lợi ích:
+With positive weights, sort items by profit density:
 
 `d_i=v_i/w_i`
 
-giảm dần. Trong nghiệm tối ưu fractional, ta lấy:
+descending. In a fractional optimal solution, we take:
 
-1. Một số vật phẩm đầu tiên **nguyên x_i=1**.
-2. Có thể một vật phẩm tiếp theo **phân số 0<x_j<1**.
-3. Những vật phẩm sau bằng0.
+1. A prefix of **whole items x_i=1**.
+2. Possibly one next **fractional item 0<x_j<1**.
+3. Zero for all subsequent items.
 
-Đây là thuật toán greedy chính xác cho **fractional knapsack** (trường hợp một constraint), khác với 0/1 knapsack tổng quát.
+This is the exact greedy algorithm for **fractional knapsack** (single-constraint case), unlike general 0/1 knapsack.
 
-**Chứng minh trực giác bằng trao đổi:** Nếu một vật phẩm mật độ thấp được chọn một phần nhưng vật phẩm mật độ cao chưa được lấy hết, chuyển một lượng trọng lượng nhỏ sang vật phẩm mật độ cao không giảm tổng lợi ích. Lặp trao đổi dẫn tới cấu trúc prefix và tối đa một vật phẩm phân số.
+**Intuitive exchange proof:** if a lower-density item is partially taken while a higher-density item is not yet fully taken, shifting a small amount of weight to the higher-density item cannot decrease total profit. Repeating this exchange yields a prefix structure with at most one fractional item.
 
-### 8.2. Loại vật phẩm quá nặng trước khi relaxation
+### 8.2. Removing Overweight Items Before Relaxation
 
-Nếu `w_i>C`, vật phẩm đó **không thể** được chọn trong 0/1 knapsack. Đặt bắt buộc x_i=0 và loại nó trước khi giải fractional relaxation. Đây là ràng buộc hợp lệ cho **mọi nghiệm nguyên**.
+If `w_i>C`, that item **cannot** be picked in 0/1 knapsack. Fix x_i=0 and drop it before solving the fractional relaxation. This is a valid constraint for **every integer solution**.
 
-Nếu để vật phẩm quá nặng tham gia LP và được lấy phân số, một item có v rất lớn có thể làm cận fractional của LP gốc **quá lỏng**, khiến chứng minh prefix-vs-best-single bị hỏng.
+Allowing an overweight item into the LP and taking a fraction of it could make the original LP's fractional bound **too loose**, breaking the prefix-vs-best-single proof.
 
-Tất cả vật phẩm còn lại đều có `w_i≤C`, nên **từng vật phẩm riêng lẻ** là một nghiệm nguyên khả thi.
+All remaining items satisfy `w_i≤C`, so **each item individually** is a feasible integer solution.
 
-### 8.3. Đặt tên giá trị
+### 8.3. Naming the Quantities
 
-Với dãy đã sắp theo mật độ, giả sử:
+In density-sorted order, let:
 
-- P = tổng lợi ích những vật phẩm lấy **nguyên vẹn trong prefix**;
-- j = vật phẩm đầu tiên không thể lấy nguyên khi duyệt prefix;
-- α∈(0,1) là phần có thể lấy của item j;
-- B = giá trị **vật phẩm đơn lẻ tốt nhất** trong các item có w_i≤C.
+- P = total profit of items taken **whole in the prefix**;
+- j = first item that cannot fit whole when scanning the prefix;
+- α∈(0,1) = fraction of item j taken;
+- B = value of the **best single item** among items with `w_i≤C`.
 
-Khi tồn tại item phân số:
+When a fractional item exists:
 
 `OPT_LP = P + α v_j ≤ P + v_j ≤ P + B`.
 
-Lấy hai ứng viên nguyên khả thi:
+Consider two feasible integer candidates:
 
-1. **Prefix** có lợi ích P.
-2. **Best-single** có lợi ích B.
+1. **Prefix** of profit P.
+2. **Best-single** of profit B.
 
-Chọn:
+Pick:
 
 `ALG=max(P,B)`.
 
-Ta có:
+Then:
 
 `ALG ≥ (P+B)/2 ≥ OPT_LP/2 ≥ OPT_IP/2`.
 
-Nếu tất cả vật phẩm đều vừa, P=OPT_LP=OPT_IP và thuật toán trả optimum. Nếu không có item nào vừa, nghiệm0 có lợi ích0 và điều kiện 1/2 là hiển nhiên theo bất đẳng thức, không cần chia cho OPT=0.
+If all items fit, P=OPT_LP=OPT_IP and the algorithm returns the optimum. If no item fits, the empty solution has profit 0 and the 1/2 inequality is trivial without dividing by OPT=0.
 
-### 8.4. Độ phức tạp
+### 8.4. Complexity
 
-Sắp mật độ: O(n log n) so sánh. Một lần duyệt: O(n). Bộ nhớ O(n) cho danh sách và thứ tự item; nếu cần giữ witness ID.
+Sorting by density: O(n log n) comparisons. One scan: O(n). Space O(n) for item list and ordering if witness IDs are kept.
 
-Đối với `int weight/value>0` có giới hạn Java, so sánh mật độ bằng tích chéo của các số `long`:
+For bounded `int` `weight`/`value>0` in Java, compare densities by `long` cross multiplication:
 
-`v_a/w_a > v_b/w_b ⇔ v_a*w_b > v_b*w_a`.
+`v_a/w_a > v_b/w_b <=> v_a*w_b > v_b*w_a`.
 
-Tránh `Double.compare(v_a/(double)w_a,...)` khi cần tránh tie giả do rounding. Trong bài với số nguyên lớn tùy ý, tích chéo phải dùng BigInteger.
+Avoid `Double.compare(v_a/(double)w_a,...)` to prevent false ties from rounding. For arbitrary large integers, cross multiplication must use `BigInteger`.
 
-### 8.5. Khi chỉ dùng greedy 0/1 dễ sai
+### 8.5. When Pure 0/1 Greedy Goes Wrong
 
-Ví dụ C=10:
+Example C=10:
 
-- Item0: w=6, v=12.
-- Item1: w=6, v=12.
-- Item2: w=4, v=8.
+- Item 0: w=6, v=12.
+- Item 1: w=6, v=12.
+- Item 2: w=4, v=8.
 
-Cả ba mật độ2. Theo thứ tự ID, prefix lấy item0 rồi gặp item1 quá nặng để thêm. Prefix P=12, best single B=12, thuật toán trả12.
+All three have density 2. By ID order, prefix takes item 0 and hits item 1 which doesn't fit. Prefix P=12, best single B=12, algorithm returns 12.
 
-Nhưng optimum nguyên lấy item0 và item2, tổng weight10, value20. Thuật toán chỉ đạt 12/20=0.6, vẫn đáp ứng bảo đảm ≥1/2. Một heuristic **tiếp tục xét item sau** có thể cải thiện nghiệm ở ví dụ này, nhưng cần chứng minh riêng nếu muốn gán guarantee cho biến thể.
+Yet the integer optimum picks item 0 and item 2, total weight 10, value 20. The algorithm achieves 12/20=0.6, still meeting the ≥1/2 guarantee. A heuristic that **keeps scanning subsequent items** can improve this instance, yet requires its own proof if claiming a guarantee for that variant.
 
-### 8.6. Ví dụ best-single quan trọng
+### 8.6. Example Where Best-Single Is Essential
 
-C=10, item A có w2/v2 (density1), item B có w10/v9 (density0.9). Prefix fractional greedy lấy item A rồi chỉ lấy 8/10 item B:
+C=10, item A has w=2, v=2 (density 1), item B has w=10, v=9 (density 0.9). Fractional prefix greedy takes item A and then 8/10 of item B:
 
 `OPT_LP=2+0.8·9=9.2`.
 
-Prefix nguyên P=2, nhưng best-single B=9 ⇒ output9, chính là optimum nguyên. Nếu chỉ trả prefix, một ví dụ tương tự có thể cho kết quả rất yếu.
+Integer prefix is P=2, while best-single is B=9 ⇒ output 9, the exact integer optimum. Returning prefix alone on a similar example can perform arbitrarily poorly.
 
-## 9. Java 17 — fractional knapsack + làm tròn 1/2
+## 9. Java 17 — Fractional Knapsack + 1/2 Rounding
 
-Lưu **KnapsackFractionalRoundingDemo.java**:
+Save as **KnapsackFractionalRoundingDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -710,14 +710,14 @@ public class KnapsackFractionalRoundingDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 KnapsackFractionalRoundingDemo.java
 java KnapsackFractionalRoundingDemo
 ```
 
-Stdout dự kiến:
+Expected stdout:
 
 ```text
 A fractional LP=20.00
@@ -734,73 +734,73 @@ overweight ignored=true
 zero capacity=0
 ```
 
-### 9.1. Các giả thiết của demo
+### 9.1. Demo Assumptions
 
-- Trọng lượng là `int` **dương**, value là `int` **không âm**, capacity là `int` không âm.
-- Mỗi item được chọn 0 hoặc1 lần.
-- Item quá capacity bị loại từ cả bài 0/1 và LP của **instance đã gia cố** vì nó không thể thuộc nghiệm nguyên.
-- Giá trị prefix tích lũy dùng `long`. Với mảng Java có length kiểu int và value kiểu int không âm, tổng tối đa không vượt khoảng 4.61×10^18, dưới `Long.MAX_VALUE`; so mật độ cũng dùng tích int×int an toàn trong `long`.
-- Oracle vét cạn chỉ chạy với n≤22; không được tính vào độ phức tạp thuật toán xấp xỉ.
+- Weights are **positive** `int`s, values are **nonnegative** `int`s, capacity is a nonnegative `int`.
+- Each item is picked 0 or 1 time.
+- Items exceeding capacity are removed from both 0/1 and the LP of the **strengthened instance** since they cannot appear in any integer solution.
+- Accumulated prefix values use `long`. With Java `int`-length arrays and nonnegative `int` values, the maximum sum is at most about 4.61×10^18, under `Long.MAX_VALUE`; density comparisons also safely use `int×int` products in `long`.
+- The brute-force oracle runs only for n≤22; do not include it in the approximation algorithm's complexity.
 
-Nếu bài cho phép `weight=0`, phải xử lý các item có value dương như một lớp riêng luôn được chọn; không áp trực tiếp phép chia mật độ. Nếu value âm, tối ưu không bắt buộc chọn item, cần quy ước loại bỏ hoặc mô hình hóa lại.
+If `weight=0` items are allowed, positive-value zero-weight items must be handled as a separate class always selected; never divide by zero in density. If values can be negative, optimal solutions might skip them, requiring explicit exclusion rules or re-modeling.
 
-### 9.2. Điều gì được bảo đảm và không bảo đảm?
+### 9.2. What Is Guaranteed vs. Not Guaranteed?
 
-Được bảo đảm: nghiệm nguyên **khả thi**, giá trị ≥1/2 tối ưu nguyên dưới các giả thiết.
+Guaranteed: a **feasible** integer solution with value ≥1/2 of the integer optimum under the stated assumptions.
 
-Không được bảo đảm: đầu ra chính xác tối ưu; một phép `Math.round` tùy ý trên vector fractional cũng có guarantee; quy tắc prefix của bài này dùng được cho bài nhiều constraint tùy ý. Với multidimensional knapsack, cấu trúc một item phân số có thể không còn, cần thuật toán khác.
+Not guaranteed: exact optimality; that an arbitrary `Math.round` on a fractional vector carries any guarantee; or that this prefix rule works for multi-constraint problems. In multidimensional knapsack, the single-fractional-item structure may disappear, requiring different algorithms.
 
-## 10. Set cover: frequency-f rounding của LP
+## 10. Set Cover: Frequency-f LP Rounding
 
-Cho universe U gồm m phần tử và các tập S_0,...,S_(s−1) phủ universe. Muốn chọn ít tập nhất sao cho **mỗi phần tử thuộc ít nhất một tập được chọn**.
+Given a universe U of m elements and sets S_0,...,S_(s−1) covering U. Pick the fewest sets so that **every element belongs to at least one selected set**.
 
-### 10.1. Bài 0/1 và LP
+### 10.1. 0/1 Program and LP
 
-Biến x_j=1 nếu chọn tập S_j.
+Variable x_j=1 if set S_j is selected.
 
 `minimize Σ_j x_j`
 
-với:
+subject to:
 
-`Σ_(j: e∈S_j) x_j ≥ 1` cho mọi e∈U,
+`Σ_(j: e∈S_j) x_j ≥ 1` for every e∈U,
 
 `x_j∈{0,1}`.
 
 LP relaxation: `0≤x_j≤1`.
 
-Có thể thêm trọng số không âm w_j và mục tiêu `Σ w_j x_j`; cùng proof dưới đây vẫn đúng.
+Nonnegative weights w_j and objective `Σ w_j x_j` can also be added; the same proof below still holds.
 
-### 10.2. Tần suất f
+### 10.2. Frequency f
 
-Đặt:
+Let:
 
 `f=max_(e∈U) |{j : e∈S_j}|`.
 
-Tức **mỗi phần tử xuất hiện trong không quá f tập**. Với một instance khả thi có universe không rỗng, f≥1.
+That is, **each element appears in at most f sets**. For a feasible instance with a nonempty universe, f≥1.
 
-### 10.3. Quy tắc threshold 1/f
+### 10.3. Threshold Rule 1/f
 
-Chọn tất cả tập:
+Pick all sets:
 
 `C={j : x_j≥1/f}`.
 
-**Chứng minh phủ:** Với một e cố định, có nhiều nhất f tập chứa e. Vì tổng các x_j trong những tập ấy ≥1, nếu tất cả x_j<1/f thì tổng < f·(1/f)=1, mâu thuẫn. Vậy ít nhất một tập được chọn có chứa e.
+**Covering proof:** Fix any e. At most f sets contain e. Because the sum of x_j over those sets is ≥1, if all x_j<1/f then the sum would be < f·(1/f)=1, a contradiction. Hence at least one selected set contains e.
 
-**Chặn cost:** Với mỗi j:
+**Cost bound:** For each j:
 
 `1[j∈C] ≤ f x_j`.
 
-Nếu w_j≥0:
+If w_j≥0:
 
 `Σ_(j∈C) w_j ≤ f Σ_j w_j x_j`.
 
-Nếu x là **LP optimal**:
+If x is **LP-optimal**:
 
 `cost(C) ≤ f OPT_LP ≤ f OPT_IP`.
 
-Đây là **f-approximation** (khi f≥1) cho set cover với frequency bound f. Nếu f lớn gần s, bảo đảm kém; điều này phản ánh cấu trúc input.
+This is an **f-approximation** (when f≥1) for set cover with frequency bound f. If f is nearly as large as s, the guarantee is weak; that reflects the input structure.
 
-### 10.4. Ví dụ ba tập
+### 10.4. Three-Set Example
 
 U={A,B,C}:
 
@@ -808,35 +808,35 @@ U={A,B,C}:
 - S1={B,C}
 - S2={A,C}
 
-Mỗi phần tử xuất hiện ở **hai** tập nên f=2. Điểm LP:
+Each element appears in **two** sets so f=2. LP point:
 
 `x0=x1=x2=1/2`
 
-phủ mỗi phần tử với tổng1. LP cost=1.5. Cộng ba ràng buộc phủ ta có `2Σ_j x_j≥3`, nên nghiệm này cũng là **LP optimum**.
+covers every element with sum 1. LP cost = 1.5. Summing the three covering constraints gives `2Σ_j x_j≥3`, so this solution is also **LP-optimal**.
 
-Threshold≥1/2 chọn cả ba tập, cost3; optimum nguyên chọn hai tập, cost2. Thuật toán tuân thủ `cost≤2 OPT_IP`.
+Threshold `≥1/2` selects all three sets, cost 3; integer optimum picks two sets, cost 2. The algorithm satisfies `cost≤2 OPT_IP`.
 
-### 10.5. Trường hợp tần suất0
+### 10.5. Frequency-0 Edge Case
 
-Nếu U có một phần tử không nằm trong **bất kỳ tập** nào, set cover **không khả thi**; LP cũng không khả thi. Không được “làm tròn” xong rồi giả vờ đã phủ.
+If U contains an element lying in **no set**, set cover is **infeasible**; the LP is infeasible too. Never “round” and pretend everything is covered.
 
-Nếu U **rỗng**, nghiệm rỗng với cost0 là tối ưu; quy ước f=0 và trả danh sách tập được chọn rỗng, thay vì chia cho0 trong threshold.
+If U is **empty**, the empty selection of cost 0 is optimal; adopt convention f=0 and return an empty list of selected sets instead of dividing by 0 in the threshold.
 
-## 11. Java 17 — set cover LP rounding chính xác theo phân số hữu hạn
+## 11. Java 17 — Exact Finite-Rational Set Cover LP Rounding
 
-Để tránh so ngưỡng floating cho ví dụ, đặt mọi x_j bằng:
+To avoid floating-point threshold comparisons in the example, represent each x_j as:
 
 `x_j = numerator[j] / denominator`
 
-với denominator nguyên dương. Verifier kiểm feasibility bằng phép cộng nguyên:
+with positive integer denominator. The verifier checks feasibility by integer addition:
 
-`Σ numerator[j]≥denominator` với từng phần tử.
+`Σ numerator[j]≥denominator` for each element.
 
-Ngưỡng `x_j≥1/f` tương đương:
+Threshold `x_j≥1/f` is equivalent to:
 
 `f·numerator[j]≥denominator`.
 
-Lưu **FrequencySetCoverRoundingDemo.java**:
+Save as **FrequencySetCoverRoundingDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -962,14 +962,14 @@ public class FrequencySetCoverRoundingDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 FrequencySetCoverRoundingDemo.java
 java FrequencySetCoverRoundingDemo
 ```
 
-Stdout dự kiến:
+Expected stdout:
 
 ```text
 frequency f=2
@@ -983,21 +983,21 @@ infeasible LP rejected=true
 empty universe cost=0
 ```
 
-### 11.1. Ý nghĩa của chứng nhận trong ví dụ
+### 11.1. Meaning of the Certificate in This Example
 
-Do các giá trị phân số được mã hóa bằng tử số nguyên, việc kiểm tính khả thi và threshold **chính xác** trong phạm vi biểu diễn của demo. Với LP solver trả `double`, kiểm `sum≥1−EPS` có thể chấp nhận một điểm **không thật sự khả thi**. Rounding lúc ấy có thể không phủ hết, nên sau làm tròn vẫn phải kiểm **mọi phần tử được phủ**, đồng thời đánh giá tác động của numerical tolerance tới chứng minh cost.
+Because fractional values are encoded with integer numerators, feasibility and threshold checks are **exact** within the demo's representation. With an LP solver returning `double`, checking `sum≥1−EPS` can accept a point that is **not genuinely feasible**. Rounding might then leave elements uncovered, so after rounding one must still check **every element is covered** while assessing the impact of numerical tolerance on the cost proof.
 
-### 11.2. Chi phí và giới hạn
+### 11.2. Cost and Limitations
 
-Cấu trúc boolean[s][m] khiến validate/round tốn O(sm) word operations, chọn/kiểm coverage cũng O(sm) ở worst case. Oracle O(2^s sm) chỉ dùng khi s nhỏ. Chương trình không tự giải LP, nó nhận một **điểm phân số đã có**, và guarantee so với OPT chỉ áp dụng nếu điểm đó là LP tối ưu (hoặc có giới hạn gần tối ưu được chứng minh).
+The `boolean[s][m]` representation makes validation/rounding take O(sm) word operations, and selecting/verifying coverage also O(sm) worst-case. The O(2^s sm) oracle is only for small s. The program does not solve the LP itself—it takes an **already given fractional point**, and the guarantee relative to OPT applies only if that point is LP-optimal (or has a proven near-optimality bound).
 
-Nếu dùng số rất lớn tùy ý, thay kiểu int/long bằng BigInteger để tránh overflow ở phép cộng coverage và tích f·numerator; ở demo giới hạn mảng Java và int đảm bảo các tích/chuỗi cộng dưới miền `long` với giả thiết môi trường thực thi có thể cấp phát mảng.
+For arbitrarily large integers, replace `int`/`long` with `BigInteger` to avoid overflow in coverage sums and `f·numerator` products; in the demo, Java array bounds and `int` inputs ensure products/sums stay within `long` whenever the runtime can allocate the arrays.
 
-## 12. Java 17 — phản ví dụ làm tròn ngây thơ
+## 12. Java 17 — Naive Rounding Counterexamples
 
-Để thấy **tại sao không thể thay proof bằng Math.round**, ta dùng hai điểm fractional khả thi nhưng threshold0.5 làm hỏng ràng buộc **packing**.
+To see **why `Math.round` cannot replace a proof**, we take two fractionally feasible points where threshold 0.5 breaks **packing** constraints.
 
-Lưu **RoundingPitfallsDemo.java**:
+Save as **RoundingPitfallsDemo.java**:
 
 ```java
 public class RoundingPitfallsDemo {
@@ -1070,14 +1070,14 @@ public class RoundingPitfallsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 RoundingPitfallsDemo.java
 java RoundingPitfallsDemo
 ```
 
-Stdout dự kiến:
+Expected stdout:
 
 ```text
 triangle fractional feasible=true
@@ -1090,746 +1090,708 @@ cardinality rounded sum=2
 cardinality rounded feasible=false
 ```
 
-**Ý nghĩa:** Với vertex cover, threshold≥1/2 hoạt động vì constraint có chiều **≥1**. Với independent set và packing/cardinality có chiều **≤1**, cùng threshold có thể tạo lời giải **bất khả thi**. Greedy repair khôi phục tính khả thi nhưng không tự cho approximation ratio trên mọi đồ thị.
+**Meaning:** For vertex cover, threshold `≥1/2` works because constraints have direction **≥1**. For independent set and packing/cardinality with direction **≤1**, the same threshold can produce **infeasible** solutions. Greedy repair restores feasibility, yet does not automatically yield an approximation ratio across all graphs.
 
-## 13. Randomized rounding: dùng xác suất thay cho ngưỡng cứng
+## 13. Randomized Rounding: Using Probability Instead of a Fixed Threshold
 
-Nhiều bài có nghiệm LP x_i∈[0,1] nhưng không có quy tắc threshold đơn giản. Một kỹ thuật là **randomized rounding**: chọn biến nguyên X_i∈{0,1} với:
+Many problems have LP solutions x_i∈[0,1] without a simple deterministic threshold rule. One technique is **randomized rounding**: choose integer variables X_i∈{0,1} with:
 
 `Pr[X_i=1]=x_i`
 
-hoặc một xác suất đã điều chỉnh, thường độc lập trong bản cơ bản.
+or an adjusted probability, typically independently in the basic version.
 
-### 13.1. Bảo toàn kỳ vọng
+### 13.1. Preserving Expectation
 
-Nếu X_i Bernoulli(x_i), thì:
+If X_i ~ Bernoulli(x_i), then:
 
 `E[X_i]=x_i`.
 
-Với objective tuyến tính `Σ c_i X_i`:
+For a linear objective `Σ c_i X_i`:
 
 `E[Σ c_i X_i]=Σ c_i x_i`.
 
-Nhưng **kỳ vọng bằng mục tiêu LP không bảo đảm một lần làm tròn khả thi**. Ví dụ packing `X_1+X_2≤1` với x=(0.5,0.5), chọn độc lập thì có xác suất 1/4 chọn cả hai, gây vi phạm.
+However, **matching the LP objective in expectation does not guarantee that a single rounded sample is feasible**. For example, packing `X_1+X_2≤1` with x=(0.5,0.5) rounded independently picks both with probability 1/4, violating the constraint.
 
-### 13.2. Set cover và khuếch đại xác suất
+### 13.2. Set Cover and Probability Amplification
 
-Giả sử LP set cover khả thi, universe có m≥1 phần tử. Chọn mỗi tập j độc lập với:
+Suppose the set cover LP is feasible on a universe of m≥1 elements. Select each set j independently with:
 
 `p_j=min(1, c x_j)`,
 
-trong đó `c>0` là hệ số khuếch đại.
+where `c>0` is an amplification factor.
 
-Với phần tử e, nếu một p_j=1 ở tập chứa e thì e chắc chắn được phủ. Nếu mọi p_j<1 đối với các tập chứa e:
+For element e, if any set containing e has p_j=1, then e is certainly covered. If all p_j<1 among sets containing e:
 
-`Pr[e không được phủ] = ∏_(j:e∈S_j) (1−p_j)`.
+`Pr[e is uncovered] = ∏_(j:e∈S_j) (1−p_j)`.
 
-Vì `1−t≤exp(−t)`:
+Using `1−t≤exp(−t)`:
 
-`Pr[e chưa phủ] ≤ exp(−Σ p_j)`.
+`Pr[e is uncovered] ≤ exp(−Σ p_j)`.
 
-Khi chưa có p_j bị chặn về1, `Σp_j=cΣx_j≥c` nhờ ràng buộc LP. Do đó:
+When no p_j was capped at 1, `Σp_j=cΣx_j≥c` by the LP constraint. Hence:
 
-`Pr[e chưa phủ]≤e^(−c)`.
+`Pr[e is uncovered]≤e^(−c)`.
 
-### 13.3. Union bound cho toàn universe
+### 13.3. Union Bound Across the Universe
 
-Bằng bất đẳng thức union bound:
+By the union bound:
 
-`Pr[tồn tại e chưa phủ] ≤ Σ_e Pr[e chưa phủ] ≤ m e^(−c)`.
+`Pr[some e is uncovered] ≤ Σ_e Pr[e is uncovered] ≤ m e^(−c)`.
 
-Chọn:
+Choosing:
 
-`c=ln(m/δ)` với 0<δ<1,
+`c=ln(m/δ)` with 0<δ<1,
 
-thì:
+gives:
 
-`Pr[không phủ hết]≤δ`.
+`Pr[not all covered]≤δ`.
 
-Cùng lúc, với chi phí tập không âm w_j:
+Simultaneously, for nonnegative set costs w_j:
 
 `E[cost]=Σ w_j p_j ≤ c Σ w_j x_j = c·LP_cost`.
 
-**Cẩn thận:** “phủ hết với xác suất ≥1−δ” và “chi phí kỳ vọng≤c LP” **không có nghĩa mỗi lần chạy đều thỏa cả hai**.
+**Careful:** “covers all with probability ≥1−δ” and “expected cost ≤c LP” **do not mean every run satisfies both**.
 
-### 13.4. Tạo bảo đảm về một lần chạy bằng Markov
+### 13.4. Obtaining a Single-Run Guarantee via Markov's Inequality
 
-Với t>1, từ bất đẳng thức Markov:
+For t>1, by Markov's inequality:
 
 `Pr[cost > t c LP_cost] ≤ 1/t`.
 
-Kết hợp union bound:
+Combining with the union bound:
 
-`Pr[phủ hết và cost ≤ t c LP_cost] ≥ 1−δ−1/t`.
+`Pr[all covered and cost ≤ t c LP_cost] ≥ 1−δ−1/t`.
 
-Ví dụ δ=0.1, t=2 ⇒ xác suất **ít nhất0.4** có một lần làm tròn vừa phủ hết vừa có cost≤`2 ln(10m) LP_cost`, khi các giả thiết đúng.
+For instance, δ=0.1, t=2 ⇒ probability **at least 0.4** that a single rounding both covers all elements and has cost ≤`2 ln(10m) LP_cost`, under the assumptions.
 
-Nếu x là LP optimum, cost trong lần thành công đó ≤`2 ln(10m) OPT_IP`. Có thể thử lại và **kiểm nghiệm đầu ra**, nhưng không coi một lần ngẫu nhiên thất bại là nghiệm đúng; việc bảo đảm thời gian/kỳ vọng số lần thử cần dựa vào xác suất thành công đã chứng minh.
+If x is LP-optimal, cost in that successful run is ≤`2 ln(10m) OPT_IP`. One can retry and **verify the output**, without treating a failed random trial as valid; bounds on expected number of retries follow from the proven success probability.
 
-### 13.5. Sửa những phần tử còn thiếu
+### 13.5. Repairing Missed Elements
 
-Một biến thể set cover: chọn ngẫu nhiên rồi **repair** các phần tử chưa phủ. Giá repair phải được đưa vào phân tích kỳ vọng/chất lượng; không được bỏ qua chi phí sửa rồi vẫn tuyên bố bound ban đầu.
+A set cover variant rounds randomly and then **repairs** uncovered elements. The repair cost must be included in the expected cost / quality analysis; never omit repair costs and still claim the initial bound.
 
-### 13.6. Ràng buộc packing
+### 13.6. Packing Constraints
 
-Với bài có constraint **≤capacity**, random independent chọn nhiều biến có thể vượt giới hạn. Có thể giảm các p_i, dùng Chernoff/Hoeffding để chặn tail rồi repair/alteration, hoặc dùng **dependent rounding** để bảo toàn tổng số chọn gần như chắc chắn. Mỗi kiểu bảo đảm phải được chứng minh cho bài toán cụ thể.
+For constraints `≤capacity`, independent random selection can exceed the limit. One can scale down p_i, apply Chernoff/Hoeffding tail bounds followed by repair/alteration, or use **dependent rounding** to preserve total count almost surely. Each guarantee must be proved for the specific problem.
 
-## 14. Dependent rounding và cấu trúc đa diện
+## 14. Dependent Rounding and Polytope Structure
 
-### 14.1. Vì sao cần phụ thuộc?
+### 14.1. Why Dependence Is Needed
 
-Nếu một constraint yêu cầu đúng k đối tượng:
+If a constraint requires exactly k objects:
 
 `Σ_i X_i=k`,
 
-chọn X_i độc lập có thể cho tổng khác k. **Dependent rounding** chọn các biến có tương quan để giữ tổng/cạnh tranh tài nguyên, đồng thời cố bảo toàn xác suất biên `E[X_i]` và các thuộc tính tập trung.
+picking X_i independently can give a sum different from k. **Dependent rounding** correlates variables to preserve sums or resource limits while maintaining marginal expectations `E[X_i]` and concentration properties.
 
-Một ý tưởng phổ biến là di chuyển giữa hai biến phân số theo đường:
+A common idea moves two fractional variables along:
 
 `(x_i,x_j) → (x_i+ε,x_j−ε)`
 
-để giữ tổng, đẩy ít nhất một biến về0 hoặc1. Random chọn hướng với xác suất cân bằng có thể giữ kỳ vọng. Cần kiểm các constraint khác, không thể áp tùy tiện vào đa diện bất kỳ.
+preserving their sum and pushing at least one variable to 0 or 1. Choosing direction randomly with balanced probabilities preserves expectation. Other constraints must still be checked; this cannot be applied arbitrarily to any polytope.
 
-### 14.2. Pipage/swap rounding
+### 14.2. Pipage / Swap Rounding
 
-Các kỹ thuật như **pipage rounding** hoặc **swap rounding** xuất hiện trong bài toán có cấu trúc matroid/submodular. Chúng không phải hàm thư viện thay thế Math.round cho mọi bài.
+Techniques like **pipage rounding** or **swap rounding** appear in problems with matroid or submodular structure. They are not drop-in library replacements for `Math.round` on arbitrary problems.
 
-Chất lượng phụ thuộc tính chất của objective, ví dụ tuyến tính/submodular, và khả năng di chuyển trong miền khả thi liên tục.
+Quality depends on objective properties, such as linearity or submodularity, and valid moves inside the continuous feasible set.
 
-### 14.3. Flow và path decomposition
+### 14.3. Flows and Path Decomposition
 
-Trong network flow với capacity nguyên, có thể tìm nghiệm flow nguyên qua các thuật toán phù hợp. Nếu một LP cho fractional flow, việc làm tròn từng cạnh độc lập có thể **phá bảo toàn luồng tại đỉnh**. Cần decomposition/các thủ tục làm tròn giữ tính bảo toàn.
+In network flows with integer capacities, integral optimal flows can be found via appropriate algorithms. If an LP yields a fractional flow, rounding each edge independently can **break flow conservation at vertices**. Decomposition or structure-preserving rounding procedures are required.
 
-## 15. Khi nào LP relaxation đã có nghiệm nguyên?
+## 15. When Does an LP Relaxation Already Have Integer Solutions?
 
-Không phải bài toán nào cũng có integrality gap>1.
+Not every problem has an integrality gap >1.
 
-### 15.1. Total unimodularity
+### 15.1. Total Unimodularity
 
-Một ma trận có mọi định thức của các ma trận con vuông thuộc {-1,0,1} gọi là **totally unimodular** (TU). Với hệ bất đẳng thức thích hợp, vector vế phải nguyên và giới hạn nguyên, tính TU giúp bảo đảm **các điểm cực biên của đa diện là nguyên**.
+A matrix whose every square submatrix has determinant in `{-1,0,1}` is called **totally unimodular** (TU). With an appropriate inequality system, integer right-hand side vector, and integer bounds, TU guarantees **all extreme points of the polytope are integral**.
 
-Khi objective tuyến tính hữu hạn đạt optimum tại một cực biên, có thể tìm nghiệm LP tối ưu **nguyên**, không chịu rounding loss.
+When a finite linear optimum is attained at an extreme point, an **integral** optimal LP solution can be found with zero rounding loss.
 
-### 15.2. Bipartite matching
+### 15.2. Bipartite Matching
 
-LP matching chuẩn trên đồ thị hai phía:
+Standard matching LP on a bipartite graph:
 
 `maximize Σ_(e∈E) w_e x_e`,
 
-với:
+subject to:
 
-`Σ_(e incident v) x_e ≤ 1` cho mỗi đỉnh v,
+`Σ_(e incident to v) x_e ≤ 1` for each vertex v,
 
 `x_e ≥ 0`.
 
-Trên **đồ thị hai phía**, đa diện matching này có các đỉnh nguyên; optimum LP có thể chọn nguyên. Ta cũng có thuật toán matching tổ hợp đa thức.
+On **bipartite graphs**, this matching polytope has integral vertices; an integral LP optimum can be selected. Polynomial-time combinatorial matching algorithms also exist.
 
-Trên **đồ thị không hai phía**, các constraint bậc đơn giản ấy chưa đủ mô tả convex hull của matching. Ví dụ tam giác với x_e=1/2 trên ba cạnh thỏa mọi constraint bậc, objective1.5, nhưng matching nguyên lớn nhất chỉ có1 cạnh. Các *odd-set inequalities* có vai trò trong mô tả matching polytope tổng quát.
+On **non-bipartite graphs**, degree constraints alone do not describe the matching convex hull. For example, a triangle with `x_e=1/2` on all three edges satisfies all degree constraints with objective 1.5, yet the largest integer matching has only 1 edge. *Odd-set inequalities* are needed to describe the general matching polytope.
 
-### 15.3. LP solver có thể trả nghiệm phân số dù có nghiệm nguyên tối ưu
+### 15.3. An LP Solver Can Return a Fractional Optimum Even When an Integral Optimum Exists
 
-Khi có nhiều nghiệm tối ưu, phép phối hợp lồi của hai nghiệm nguyên tối ưu cũng có thể là **một nghiệm tối ưu phân số**. Tính integral polytope bảo đảm **tồn tại cực biên nguyên tối ưu** — không hứa mọi điểm tối ưu mà một solver trả đều nguyên.
+When multiple optimal solutions exist, a convex combination of two integral optimal solutions is also **a fractional optimal solution**. An integral polytope guarantees **an integral optimal extreme point exists**—not that every optimal point returned by a solver is integral.
 
-Vì vậy cần chọn một nghiệm cực biên phù hợp, thuật toán tổ hợp, hoặc thủ tục biểu diễn/decomposition, thay vì khẳng định “bất kỳ vector LP nào cũng nguyên”.
+Thus one must obtain an extreme-point (basic) solution, use a combinatorial algorithm, or run a decomposition procedure, rather than asserting “any LP vector is integral”.
 
-## 16. Giải LP thực tế và lưu ý số học
+## 16. Practical LP Solving and Numerical Considerations
 
-### 16.1. LP giải được đa thức nhưng không có nghĩa mọi thuật toán LP đều đa thức
+### 16.1. LP Is Polynomial-Time, Yet Not Every LP Algorithm Is Polynomial-Time
 
-Với hệ số hữu tỷ mã hóa nhị phân, LP có thuật toán đa thức theo bit-length (ví dụ các phương pháp ellipsoid/interior-point với điều kiện kỹ thuật). Simplex rất hiệu quả trong nhiều ứng dụng nhưng **không có bảo đảm worst-case đa thức cho quy tắc pivot thông dụng**.
+With binary-encoded rational coefficients, LP has algorithms polynomial in bit-length (e.g., ellipsoid/interior-point methods under technical conditions). Simplex is highly effective in practice, yet **standard pivot rules lack a polynomial worst-case guarantee**.
 
-Thời gian *solve LP* là một phần của độ phức tạp toàn thuật toán, ngoài thời gian làm tròn.
+LP *solving time* is part of the overall algorithm complexity, alongside rounding time.
 
-### 16.2. Tolerance của solver không phải chứng chỉ toán học
+### 16.2. Solver Tolerances Are Not Mathematical Certificates
 
-LP solver thường dùng double và cho phép vi phạm nhỏ:
+LP solvers typically use `double` and permit small constraint violations:
 
 `Ax ≥ b−EPS`.
 
-Nếu thật sự có một cạnh vertex cover với:
+If a vertex cover edge actually has:
 
 `x_u=0.499999999`, `x_v=0.499999999`,
 
-cả hai có thể bị làm tròn xuống theo threshold≥0.5, để cạnh **không được phủ**. Một điểm chỉ gần khả thi không đáp ứng giả thiết của chứng minh.
+both may round down under threshold `≥0.5`, leaving the edge **uncovered**. A nearly-feasible point does not satisfy the proof hypotheses.
 
-Cần:
+Therefore:
 
-- Kiểm feasibility của điểm LP với tolerance phù hợp.
-- Rounding bảo đảm feasibility trong môi trường số (có thể cần repair được phân tích).
-- Hậu kiểm **nghiệm nguyên thực tế** bằng phép toán rời rạc.
-- Báo rõ khi bound tỷ lệ cần điều chỉnh vì sai số solver.
+- Check LP point feasibility with an appropriate tolerance.
+- Round in a way that guarantees feasibility numerically (possibly with analyzed repair).
+- Post-verify the **actual integer solution** using discrete checks.
+- State explicitly when the ratio bound must be adjusted for solver tolerance.
 
-### 16.3. Tính objective đủ an toàn
+### 16.3. Computing Objectives Safely
 
-Trọng số/giá trị lớn có thể làm tràn `int`/`long` khi cộng. Nếu tham số là số nguyên lớn tùy ý, dùng BigInteger hoặc số học bội chính xác. Khi so density v/w của knapsack, dùng **tích chéo** để tránh sai thứ tự do chia floating nếu kiểu số cho phép.
+Large weights/values can overflow `int`/`long` when summed. If parameters can be arbitrarily large integers, use `BigInteger` or multi-precision arithmetic. When comparing knapsack densities v/w, use **cross multiplication** to avoid floating-point ordering mistakes whenever types allow.
 
-### 16.4. Kết quả solver chưa chứng minh x là LP optimal
+### 16.4. Solver Output Alone Does Not Prove x Is LP-Optimal
 
-Một vector fractional thỏa constraint chỉ là nghiệm **khả thi**. Muốn dùng `cost(round)≤α OPT_LP`, cần:
+A fractional vector satisfying constraints is merely **feasible**. To apply `cost(round)≤α OPT_LP`, one needs:
 
-- LP solver có bảo đảm về optimality (ví dụ dual bound phù hợp).
-- Hoặc chứng minh optimum bằng tay như các ví dụ tam giác/chu trình.
-- Hoặc có một cận β đối với điểm phân số thực sự sử dụng.
+- An LP solver providing an optimality certificate (e.g., matching dual bound).
+- Or a hand proof of optimality as in the triangle/cycle examples.
+- Or a proven near-optimality factor β for the fractional point actually used.
 
-Đừng thay status `FEASIBLE` thành `OPTIMAL` chỉ vì residual primal nhỏ.
+Never treat status `FEASIBLE` as `OPTIMAL` just because the primal residual is small.
 
-## 17. Covering và packing yêu cầu hai hướng làm tròn khác nhau
+## 17. Covering and Packing Demand Opposite Rounding Directions
 
-### 17.1. Covering: ràng buộc phải đủ lớn
+### 17.1. Covering: Constraints Must Be Large Enough
 
-Dạng:
+Form:
 
 `Ax ≥ b`, `A≥0`, `x≥0`.
 
-Làm tròn **lên** có thể giúp giữ các bất đẳng thức `≥`, nhưng làm tăng chi phí minimization. Threshold/frequency/primal-dual thường tìm cách trả giá tăng **có kiểm soát**.
+Rounding **up** helps preserve `≥` inequalities, while increasing minimization cost. Threshold, frequency, and primal-dual methods seek to bound that cost increase **in a controlled way**.
 
-Vertex cover và set cover là ví dụ. Lấy mọi biến x_i>0 thành1 luôn bảo toàn feasibility trong nhiều mô hình covering, nhưng tỷ lệ cost có thể **vô hạn/không bounded** nếu x_i rất nhỏ.
+Vertex cover and set cover are examples. Rounding every `x_i>0` up to 1 always preserves feasibility in many covering models, yet the cost ratio can be **unbounded** when x_i is tiny.
 
-### 17.2. Packing: ràng buộc không được vượt
+### 17.2. Packing: Constraints Must Not Be Exceeded
 
-Dạng:
+Form:
 
 `Ax ≤ b`, `A≥0`, `x≥0`.
 
-Làm tròn **xuống** giúp giữ capacity, nhưng có thể làm mất lợi ích maximization. Knapsack prefix-vs-best-single là một thiết kế khai thác cấu trúc fractional để chặn giá trị mất.
+Rounding **down** preserves capacity, yet can lose maximization profit. Knapsack prefix-vs-best-single exploits fractional structure to bound lost value.
 
-### 17.3. Equalities và balance
+### 17.3. Equalities and Balance
 
-Với `Ax=b`, cả làm tròn lên/xuống đều có thể phá điều kiện. Cần phương pháp giữ tổng, flow conservation, matching structure hoặc dependent rounding.
+For `Ax=b`, rounding either up or down can break equality. Methods preserving sums, flow conservation, matching structure, or dependent rounding are needed.
 
-### 17.4. Dữ liệu có dấu âm
+### 17.4. Negative Coefficients
 
-Nếu A hoặc objective có hệ số âm, các lập luận đơn điệu “làm tròn lên giữ covering” hoặc “giảm x giữ packing” có thể thất bại. Chứng minh phải xét **dấu hệ số**, không chỉ tên bài toán.
+If A or the objective contains negative entries, monotonic arguments like “rounding up preserves covering” or “reducing x preserves packing” can fail. Proofs must inspect **coefficient signs**, not just the problem name.
 
-## 18. Nâng chất lượng nghiệm sau làm tròn
+## 18. Improving Solutions After Rounding
 
-Một lời giải rounding có bảo đảm có thể được **cải thiện bằng heuristic** mà không phá bảo đảm nếu chỉ nhận các bước hợp lệ và không làm xấu objective.
+A guaranteed rounded solution can be **improved heuristically** without losing the guarantee as long as only valid moves that do not worsen the objective are accepted.
 
-### 18.1. Vertex cover
+### 18.1. Vertex Cover
 
-Sau threshold, thử bỏ từng đỉnh đã chọn; bỏ v nếu **mọi cạnh vẫn còn ít nhất một đầu được chọn**. Mỗi lần bỏ làm giảm cost, nên luôn giữ:
+After thresholding, test removing each selected vertex; drop v if **every edge still has at least one selected endpoint**. Each removal reduces cost, preserving:
 
 `cost(improved)≤cost(rounded)≤2 OPT_IP`.
 
-Trong đồ thị chu trình bốn đỉnh, từ bốn đỉnh có thể giảm còn hai đỉnh. Nhưng local pruning không đảm bảo luôn tìm optimum.
+On a four-vertex cycle, four vertices can be pruned down to two. However, local pruning does not guarantee finding the optimum in general.
 
 ### 18.2. Knapsack
 
-Sau khi có ứng viên prefix/best-single, có thể thử thêm item còn vừa hoặc trao đổi item để tăng profit. Chỉ nhận nghiệm **khả thi** và profit không giảm thì vẫn giữ guarantee ≥1/2 optimum.
+After obtaining the prefix/best-single candidate, try adding remaining fitting items or swapping items to raise profit. Accepting only **feasible** solutions with non-decreasing profit preserves the ≥1/2 optimum guarantee.
 
-### 18.3. Set cover
+### 18.3. Set Cover
 
-Thử bỏ tập không cần thiết khi các phần tử vẫn được các tập khác phủ. Chi phí không tăng, vẫn giữ bound f nếu đầu vào fractional đạt giả thiết. Nếu trọng số khác nhau, phải tính lại cost đúng.
+Try dropping redundant sets when all elements remain covered by other chosen sets. Cost does not increase, preserving the factor-f bound when the fractional input met the assumptions. With heterogeneous weights, recompute cost carefully.
 
-### 18.4. Repair không miễn phí
+### 18.4. Repair Is Not Free
 
-Nếu rounding ban đầu **bất khả thi**, một bước repair (ví dụ thêm toàn bộ tập phủ còn thiếu) có thể tăng cost vượt bound đã chứng minh. Cần **phân tích cả repair** nếu muốn tuyên bố approximation ratio.
+If initial rounding is **infeasible**, a repair step (e.g., adding sets for all missed elements) can push cost beyond the proven bound. **Analyze the repair step too** before claiming an approximation ratio.
 
-### 18.5. Không đánh đồng guarantee và kết quả thực nghiệm
+### 18.5. Do Not Equate Guarantees with Empirical Results
 
-Một thuật toán 2-approx có thể chạy rất tốt trên dữ liệu tự nhiên, thường tìm nghiệm sát optimum. Nhưng không được kết luận “1.05-approx” từ trung bình benchmark nhỏ nếu không có chứng minh worst-case mới. Báo rõ `empirical ratio` khác `proven ratio`.
+A 2-approx algorithm can perform very well on natural inputs, frequently landing close to optimum. Yet never claim “1.05-approx” from a small benchmark average without a new worst-case proof. Clearly distinguish `empirical ratio` from `proven ratio`.
 
-## 19. Chọn kỹ thuật theo cấu trúc
+## 19. Choosing the Technique by Structure
 
-| Bài toán / cấu trúc | Relaxation | Rounding điển hình | Bảo đảm minh họa |
+| Problem / Structure | Relaxation | Typical Rounding | Illustrative Guarantee |
 |---|---|---|---|
-| Vertex cover | LP x_u+x_v≥1 | Chọn x_v≥1/2 | 2-approx nếu LP optimal |
-| Set cover, max frequency f | LP phần tử phủ≥1 | Chọn x_j≥1/f | f-approx nếu LP optimal |
+| Vertex cover | LP x_u+x_v≥1 | Pick x_v≥1/2 | 2-approx if LP optimal |
+| Set cover, max frequency f | LP element cover≥1 | Pick x_j≥1/f | f-approx if LP optimal |
 | 0/1 knapsack, 1 capacity | Fractional greedy LP | Max(prefix,best-single) | ≥1/2 OPT_IP |
-| Set cover tổng quát | LP phủ≥1 | Random p=min(1,cx) + kiểm/repair | O(log m) dưới phân tích phù hợp |
-| Independent set general | Edge LP x_u+x_v≤1 | Threshold0.5 ngây thơ | **Không giữ feasibility** |
-| Bipartite matching | Matching LP | Tận dụng integral extreme point | Không mất ratio do relaxation |
-| Flow balance | Flow LP | Decomposition/integrality | Phụ thuộc cấu trúc mạng |
-| Cardinality exact k | Tổng x_i=k | Dependent rounding | Giữ tổng nếu phương pháp phù hợp |
-| Multidimensional knapsack | LP nhiều capacity | Cần thuật toán riêng | Không suy 1/2 từ một item lẻ |
+| General set cover | LP cover≥1 | Random p=min(1,cx) + check/repair | O(log m) under appropriate analysis |
+| General independent set | Edge LP x_u+x_v≤1 | Naive 0.5 threshold | **Does not preserve feasibility** |
+| Bipartite matching | Matching LP | Exploit integral extreme point | Zero relaxation loss |
+| Flow balance | Flow LP | Decomposition / integrality | Depends on network structure |
+| Exact cardinality k | Sum x_i=k | Dependent rounding | Preserves sum if method matches |
+| Multidimensional knapsack | Multi-capacity LP | Specialized algorithm needed | Cannot infer 1/2 from one fractional item |
 
-**Nguyên tắc:** Chọn theo **cấu trúc ràng buộc** và mục tiêu, không theo tên “LP rounding”.
+**Principle:** Choose based on **constraint structure** and objective, not the generic label “LP rounding”.
 
-## 20. Phân tích chất lượng xấp xỉ đúng chuẩn
+## 20. Standard Approximation Quality Analysis
 
-### 20.1. Min và max
+### 20.1. Min and Max
 
-- **Minimization:** α≥1; muốn `ALG≤α OPT_IP`.
-- **Maximization:** α≥1; muốn `ALG≥OPT_IP/α`.
+- **Minimization:** α≥1; aim for `ALG≤α OPT_IP`.
+- **Maximization:** α≥1; aim for `ALG≥OPT_IP/α`.
 
-Không nói “tỷ số ≥2” cho minimization hoặc “≤2” cho maximization mà không ghi rõ đang so `ALG/OPT` hay `OPT/ALG`.
+Do not say “ratio ≥2” for minimization or “≤2” for maximization without stating whether comparing `ALG/OPT` or `OPT/ALG`.
 
-### 20.2. Feasibility là điều kiện tiên quyết
+### 20.2. Feasibility Comes First
 
-Một lời giải có cost rất nhỏ nhưng không phủ hết đồ thị **không phải** một vertex cover và không được tính vào approximation ratio. Tương tự, knapsack vượt capacity có profit lớn không hợp lệ.
+A low-cost vertex set that leaves edges uncovered is **not** a vertex cover and does not qualify for an approximation ratio. Likewise, an overweight knapsack selection with high profit is invalid.
 
-### 20.3. Worst-case vs expected ratio
+### 20.3. Worst-Case vs. Expected Ratio
 
-Randomized rounding có thể chỉ đạt bound **theo kỳ vọng** hoặc **với xác suất cao**. Nếu lời giải đôi khi bất khả thi, phải tính xác suất/thủ tục sửa và không gọi mọi output là hợp lệ.
+Randomized rounding may achieve bounds only **in expectation** or **with high probability**. If outputs can occasionally be infeasible, account for failure probability/repair and never call every output automatically valid.
 
-### 20.4. Điều kiện LP optimum
+### 20.4. LP Optimality Requirement
 
-Trong định lý vertex cover/set cover, **nguồn của cận OPT_LP** là nghiệm tối ưu LP, không phải điểm bất kỳ. Nếu LP giải sai hoặc bị dừng sớm, cần dual bound/optimality gap để đưa guarantee thực tế.
+In the vertex cover and set cover theorems, the **source of the OPT_LP bound** is an LP optimum, not an arbitrary point. If the LP was solved inaccurately or stopped early, use the dual bound / optimality gap to compute the actual guarantee.
 
-### 20.5. Integrality gap tạo giới hạn cho loại phân tích
+### 20.5. Integrality Gap Limits This Analysis Style
 
-Nếu LP gap của một họ instance tăng không chặn, một chứng minh ratio hằng **chỉ dựa trên so sánh output với LP optimum** có thể không khả thi. Cần tăng cường relaxation, khai thác cấu trúc hoặc phương pháp hoàn toàn khác.
+If the LP gap of an instance family grows unboundedly, a constant-ratio proof **relying solely on comparing output to the LP optimum** is impossible. One must strengthen the relaxation, exploit extra structure, or change approaches altogether.
 
-## 21. Kiểm thử độc lập bằng oracle
+## 21. Independent Testing with Oracles
 
-### 21.1. Vertex cover
+### 21.1. Vertex Cover
 
-Với n nhỏ (ví dụ n≤12), enumerate toàn bộ 2^n tập đỉnh để tìm optimum nguyên. Với một vector LP nửa nguyên khả thi, kiểm:
+For small n (e.g., n≤12), enumerate all 2^n vertex subsets to find the integer optimum. Given a feasible half-integral LP vector, check:
 
-- Mọi cạnh có `z_u+z_v≥2`.
-- Sau threshold, mọi cạnh vẫn được phủ.
-- `roundedCost≤Σ z_v` (vì `2·LP=Σ z_v`).
-- Nếu vector LP thực sự tối ưu, `roundedCost≤2·OPT_IP`.
+- Every edge satisfies `z_u+z_v≥2`.
+- After thresholding, every edge is covered.
+- `roundedCost≤Σ z_v` (since `2·LP=Σ z_v`).
+- If the LP vector is truly optimal, `roundedCost≤2·OPT_IP`.
 
-Chỉ kiểm `cost≤2·LP của vector` **không chứng minh LP optimality**.
+Checking only `cost≤2·LP of the vector` **does not prove LP optimality**.
 
 ### 21.2. Knapsack
 
-Với n≤20, brute force mọi tập item và so profit tốt nhất với thuật toán làm tròn. Kiểm:
+For n≤20, brute-force all item subsets and compare the best profit against the rounding algorithm. Check:
 
-- Mỗi ID được dùng tối đa1 lần.
-- Tổng weight≤capacity.
-- Profit bằng tổng value của ID được chọn.
+- Each ID is used at most once.
+- Total weight ≤ capacity.
+- Profit equals the sum of values of selected IDs.
 - `roundedProfit≥OPT_IP/2`.
-- Fractional upper bound được tính bởi greedy density và `OPT_LP≥OPT_IP`.
+- Fractional upper bound is computed by density greedy and `OPT_LP≥OPT_IP`.
 
-### 21.3. Set cover
+### 21.3. Set Cover
 
-Với số tập nhỏ, brute force mọi tập con của tập S_j. Kiểm:
+For small set counts, brute-force all subsets of sets S_j. Check:
 
-- Mỗi phần tử U được phủ.
-- Với x_j=num_j/denom, mỗi phần tử có `Σ num_j≥denom`.
-- `roundCost·denom≤f Σ num_j` (so sánh **số nguyên**, không dùng EPS).
-- Nếu đã chứng minh fractional optimum, so với `f·OPT_IP`.
+- Every element of U is covered.
+- With x_j=num_j/denom, every element satisfies `Σ num_j≥denom`.
+- `roundCost·denom≤f Σ num_j` (using **integer** comparison, no EPS).
+- If fractional optimality is established, compare against `f·OPT_IP`.
 
-### 21.4. Phản ví dụ
+### 21.4. Counterexamples
 
-Với tam giác independent-set fractional0.5 trên từng đỉnh, kiểm input LP **khả thi** nhưng nghiệm threshold bất khả thi. Với cardinality x=(0.5,0.5), tổng phân số1 nhưng threshold chọn2. Những test này ngăn việc chuyển nhầm công thức covering sang packing.
+For triangle independent-set fractional 0.5 on each vertex, test that the LP input is **feasible** while the thresholded output is infeasible. For cardinality x=(0.5,0.5), fractional sum is 1 while threshold picks 2. These tests prevent mistakenly transferring covering formulas to packing.
 
-### 21.5. Biến hình
+### 21.5. Metamorphic Checks
 
-- Đổi nhãn đỉnh đồ thị phải giữ optimum và guarantee khi chuyển chứng chỉ tương ứng.
-- Nhân tất cả chi phí không âm với cùng c>0 không đổi các tập nghiệm tối ưu; giá trị objective nhân c.
-- Thêm một item knapsack quá sức chứa không thay đổi optimum nguyên; thuật toán nên loại nó khỏi relaxation đã gia cố.
-- Bỏ bớt ràng buộc LP có thể giảm cận dưới min hoặc tăng cận trên max, nhưng không tự cải thiện ratio.
+- Relabeling graph vertices must preserve OPT and the guarantee when certificates are transformed accordingly.
+- Scaling all nonnegative costs by c>0 leaves optimal solution sets unchanged and scales objective values by c.
+- Adding an overweight knapsack item leaves integer OPT unchanged; the algorithm should drop it from the strengthened relaxation.
+- Dropping LP constraints can lower a min bound or raise a max bound, never automatically improving the ratio.
 
-### 21.6. Bộ dữ liệu biên
+### 21.6. Boundary Datasets
 
-Kiểm đồ thị rỗng, tập universe rỗng, edge loop nếu domain cấm, item weight=0 hoặc value âm nếu domain cấm, capacity=0, rất nhiều item cùng density, LP không khả thi, một phần tử set cover không thuộc tập nào, numerator=0/denominator, và số quá giới hạn nguyên.
+Test empty graphs, empty universes, self-loops if domain forbids them, weight=0 or negative values if domain forbids them, capacity=0, many tied-density items, infeasible LPs, a set-cover element belonging to no set, numerator=0/denominator, and large integers near overflow bounds.
 
-## 22. Những lỗi thường gặp
+## 22. Common Mistakes
 
-### Lỗi 1 — Gọi mọi nghiệm phân số là nghiệm tối ưu LP
+### Mistake 1 — Calling any fractional solution an LP optimal solution
+A merely feasible solution does not yield an OPT_LP-quality bound.
 
-Một nghiệm chỉ khả thi không cho cận chất lượng tương đương OPT_LP.
+### Mistake 2 — Reversing bound directions
+Min uses LP lower bound; max uses LP upper bound.
 
-### Lỗi 2 — Đảo chiều cận
+### Mistake 3 — Relaxation losing integer solutions
+A valid relaxation must contain all feasible integer solutions.
 
-Min dùng LP lower bound; max dùng LP upper bound.
+### Mistake 4 — Treating x∈[0,1] directly as an integer solution
+Applications still need x∈{0,1} unless fractional quantities are allowed.
 
-### Lỗi 3 — Nới lỏng làm mất nghiệm nguyên
+### Mistake 5 — Rounding variables individually without checking constraints
+Packing, matching, assignment, and flow constraints often break.
 
-Một relaxation đúng phải chứa toàn bộ nghiệm nguyên khả thi.
+### Mistake 6 — Applying vertex cover's 0.5 threshold to independent set
+One has `x_u+x_v≥1`, the other has `≤1`.
 
-### Lỗi 4 — Tự coi x∈[0,1] là lời giải nguyên
+### Mistake 7 — Proving cost while forgetting feasibility
+Approximation ratios do not apply to infeasible solutions.
 
-Ứng dụng vẫn cần x∈{0,1} trừ khi bài cho phép chia nhỏ.
+### Mistake 8 — Proving feasibility while forgetting cost
+Picking all vertices always covers edges, yet does not make a good algorithm.
 
-### Lỗi 5 — Làm tròn từng biến rồi không kiểm ràng buộc
+### Mistake 9 — Using an arbitrary LP point to claim a ratio against OPT_IP
+That only proves `cost(round)≤α cost(xF)`, not `≤α OPT_IP`.
 
-Packing, matching, assignment, flow thường bị phá.
+### Mistake 10 — Confusing integrality gap with rounded output ratio
+They are two distinct ratios.
 
-### Lỗi 6 — Áp threshold0.5 của vertex cover vào independent set
+### Mistake 11 — Thinking gap 1 means every rounding rule is optimal
+An integral-optimum LP can still have other fractional optima and bad rounding rules.
 
-Một bài có `x_u+x_v≥1`, bài kia có `≤1`.
+### Mistake 12 — Thinking looser relaxations are better
+Weak relaxations have huge gaps and fail to prove ratios.
 
-### Lỗi 7 — Chứng minh cost nhưng quên feasibility
+### Mistake 13 — Failing to verify nonnegative weights in cost proofs
+With negative objective coefficients, multiplying inequalities can flip directions or fail.
 
-Approximation ratio không áp cho nghiệm bất khả thi.
+### Mistake 14 — Vertex cover threshold larger than 1/2
+An edge can have x_u=x_v=0.5; threshold 0.6 picks **neither endpoint**.
 
-### Lỗi 8 — Chứng minh feasibility nhưng quên cost
+### Mistake 15 — Vertex cover threshold x≥0.5 with solver numerical error
+If `x_u+x_v<1` due to solver epsilon, the edge-covering proof can fail.
 
-Lấy tất cả đỉnh luôn phủ cạnh, nhưng chưa tự là thuật toán tốt.
+### Mistake 16 — Ignoring half-integrality of the vertex cover LP
+The demo encodes z=2x exactly to avoid threshold errors, yet not every LP solver returns exact half-integral `double`s.
 
-### Lỗi 9 — Lấy điểm LP bất kỳ để kết luận ratio với OPT_IP
+### Mistake 17 — Confusing fractional knapsack greedy with optimal 0/1 greedy
+Density greedy is exact for fractional knapsack, not general 0/1.
 
-Chỉ có `cost(round)≤α cost(xF)`, chưa có `≤α OPT_IP`.
+### Mistake 18 — Omitting best-single in knapsack
+Prefix alone can be far worse than a single high-value item.
 
-### Lỗi 10 — Nhầm integrality gap với ratio của output làm tròn
+### Mistake 19 — Not dropping overweight items before proving 1/2
+An unselectable integer item could be taken fractionally by the raw LP and loosen the bound.
 
-Chúng là hai tỷ số khác nhau.
+### Mistake 20 — Allowing weight 0 and dividing to sort by density
+Positive-value weight-0 items must be handled separately.
 
-### Lỗi 11 — Cho rằng gap1 thì rounding bất kỳ tối ưu
+### Mistake 21 — Using `double` division for density without error checks
+Integer/`BigInteger` cross multiplication avoids false ties on exact data.
 
-LP nguyên tối ưu vẫn có thể có nghiệm phân số khác và quy tắc làm tròn dở.
+### Mistake 22 — Summing profits into `int`, causing overflow
+Use `long` or `BigInteger` according to input bounds.
 
-### Lỗi 12 — Coi relaxation càng lỏng càng tốt
+### Mistake 23 — Assuming multi-constraint knapsack still has at most one fractional item
+The single-constraint property does not carry over to multidimensional knapsack.
 
-Relaxation yếu có gap lớn, không giúp chứng minh ratio.
+### Mistake 24 — Using set cover 1/f threshold with wrong f
+f is the **maximum number of sets containing the same element**, not the number of elements in a set.
 
-### Lỗi 13 — Không kiểm weights không âm trong proof cost
+### Mistake 25 — Not checking for uncovered elements in set cover
+If an element lies in no set, the LP is infeasible.
 
-Với objective có hệ số âm, nhân bất đẳng thức có thể đảo/không giữ logic.
+### Mistake 26 — Dividing threshold by f=0 on an empty universe
+Return the empty solution of cost 0 instead.
 
-### Lỗi 14 — Vertex cover threshold lớn hơn 1/2
+### Mistake 27 — Calling randomized rounding always feasible
+Independent Bernoulli picks can violate constraints.
 
-Một cạnh có x_u=x_v=0.5; threshold0.6 chọn **không đỉnh nào**.
+### Mistake 28 — Treating expected cost as a per-run guarantee
+`E[cost]≤c LP` does not mean every sample costs ≤c LP.
 
-### Lỗi 15 — Vertex cover threshold x≥0.5 nhưng LP có lỗi số
+### Mistake 29 — Using union bound without multiplying by m
+Each element has uncovered probability ≤e^-c; the whole universe needs factor m.
 
-Nếu x_u+x_v<1 do epsilon solver, proof giữ cạnh có thể sai.
+### Mistake 30 — Omitting the repair step's cost
+Repair can push total cost past the initial proof's bound.
 
-### Lỗi 16 — Bỏ qua việc LP vertex cover có nghiệm half-integral tối ưu
+### Mistake 31 — Assuming an LP solver satisfies all inequalities exactly
+Floating tolerance and ill-conditioned inputs require post-verification.
 
-Trong demo mã hóa z=2x chính xác, tránh lỗi ngưỡng, nhưng không phải mọi LP solver sẽ trả đúng nửa nguyên theo biểu diễn double.
+### Mistake 32 — Assuming simplex is always worst-case polynomial
+LP has polynomial algorithms, yet common simplex pivot rules lack a polynomial worst-case guarantee.
 
-### Lỗi 17 — Nhầm fractional greedy của knapsack với thuật toán tối ưu 0/1
+### Mistake 33 — Saying TU makes every optimal point integral
+TU guarantees integral extreme points under its hypotheses; a convex combination of two integral optima can still be fractional.
 
-Greedy theo density chính xác cho fractional, không cho 0/1 tổng quát.
+### Mistake 34 — Assuming triangle matching has an integral degree-constrained relaxation
+Degree constraints on non-bipartite graphs allow fractional 0.5 on each triangle edge.
 
-### Lỗi 18 — Không giữ best-single knapsack
+### Mistake 35 — Calling local search improvements a new approximation without proof
+Empirical improvements differ from worst-case guarantees.
 
-Chỉ prefix có thể kém xa một item riêng lẻ có lợi ích lớn.
+### Mistake 36 — Reporting `ALG/OPT` when OPT=0
+Division by 0 is meaningless; use objective inequalities.
 
-### Lỗi 19 — Không bỏ item quá capacity trước khi chứng minh 1/2
+### Mistake 37 — Including a brute-force oracle in production and still claiming O(n log n)
+Oracles are separate test tools, not part of the approximation algorithm.
 
-Item không thể chọn nguyên nhưng có thể được LP gốc lấy phân số và làm bound quá lỏng.
+### Mistake 38 — Checking one example suite and claiming a global proof
+Tests build implementation confidence; they do not replace approximation theorems.
 
-### Lỗi 20 — Cho phép weight0 rồi chia để xếp density
+## 23. Exercises with Answers
 
-Cần xử lý riêng item weight0, value dương.
+### Exercise 1 — Identifying Min/Max
 
-### Lỗi 21 — Dùng phép chia double để xếp density mà không kiểm sai số
+Does the LP relaxation of a minimization problem give an upper or lower bound on the integer optimum?
 
-Tích chéo nguyên/BigInteger có thể tránh tie giả với dữ liệu chính xác.
+**Answer:** A **lower** bound, `OPT_LP≤OPT_IP`.
 
-### Lỗi 22 — Cộng profit vào int gây overflow
+### Exercise 2 — Maximization
 
-Dùng long hoặc BigInteger tùy miền input.
+Which bound does the LP relaxation of a maximization problem give?
 
-### Lỗi 23 — Cho rằng knapsack nhiều constraint vẫn chỉ có một item fractional
+**Answer:** An **upper** bound, `OPT_IP≤OPT_LP`.
 
-Tính chất một constraint không chuyển nguyên sang multidimensional knapsack.
+### Exercise 3 — Merely Feasible LP Solution
 
-### Lỗi 24 — Set cover dùng ngưỡng 1/f nhưng tính sai f
+From `cost(round(x))≤2 cost(x)` for an arbitrary LP-feasible x, can we deduce `cost(round)≤2 OPT_IP`?
 
-f là **số tập tối đa chứa cùng một phần tử**, không phải số phần tử trong một tập.
+**Answer:** No; x must be LP-optimal or carry a proven near-optimality bound.
 
-### Lỗi 25 — Set cover không kiểm element bị bỏ trống
+### Exercise 4 — Relaxation Feasibility
 
-Nếu một phần tử không được tập nào chứa, LP không khả thi.
+Which solution set must a valid relaxation contain?
 
-### Lỗi 26 — Với universe rỗng vẫn chia threshold cho f=0
+**Answer:** All feasible integer solutions (embedded in continuous space).
 
-Nên trả nghiệm rỗng cost0.
+### Exercise 5 — Min Ratio
 
-### Lỗi 27 — Gọi randomized rounding là luôn khả thi
+What does a 2-approx minimization mean?
 
-Bernoulli độc lập có xác suất vi phạm ràng buộc.
+**Answer:** A valid solution with `ALG≤2 OPT_IP`.
 
-### Lỗi 28 — Lấy kỳ vọng cost làm guarantee cho từng lần chạy
+### Exercise 6 — Max Ratio
 
-`E[cost]≤c LP` không nói mọi mẫu cost≤c LP.
+What does a 2-approx maximization mean?
 
-### Lỗi 29 — Dùng union bound nhưng quên số phần tử m
+**Answer:** A valid solution with `ALG≥OPT_IP/2`.
 
-Mọi element riêng có xác suất uncovered≤e^-c; toàn universe cần nhân m.
+### Exercise 7 — Triangle Vertex Cover
 
-### Lỗi 30 — Bỏ cost của bước repair
+For x=(0.5,0.5,0.5), what is the LP objective?
 
-Repair có thể làm tổng cost tăng quá chứng minh ban đầu.
+**Answer:** 1.5.
 
-### Lỗi 31 — Giả định LP solver trả chính xác mọi bất đẳng thức
+### Exercise 8 — Triangle Vertex Cover Rounding
 
-Floating tolerance và dữ liệu có điều kiện xấu cần hậu kiểm.
+How many vertices does threshold `≥0.5` select?
 
-### Lỗi 32 — Cho rằng simplex luôn đa thức worst-case
+**Answer:** 3; integer optimum is 2.
 
-LP có thuật toán đa thức, nhưng quy tắc simplex phổ biến không có guarantee worst-case đa thức.
+### Exercise 9 — VC Feasibility Proof
 
-### Lỗi 33 — Nói TU khiến mọi điểm tối ưu đều nguyên
+Why does every edge have at least one endpoint with x≥0.5?
 
-TU bảo đảm các extreme points nguyên dưới giả thiết; tổ hợp lồi của hai điểm nguyên tối ưu vẫn có thể phân số.
+**Answer:** If both were <0.5, their sum would be <1, violating the LP constraint.
 
-### Lỗi 34 — Matching tam giác có relaxation tích phân
+### Exercise 10 — VC Cost Proof
 
-Đa diện degree constraints trên graph không hai phía có thể có nghiệm fractional0.5 mỗi cạnh.
+Why is cost(round)≤2Σx?
 
-### Lỗi 35 — Gọi kết quả local search là approximation mới mà không proof
+**Answer:** Each vertex-selection indicator is ≤2x_v; sum over all v.
 
-Cải thiện thực nghiệm khác với worst-case guarantee.
+### Exercise 11 — Four-Vertex Cycle
 
-### Lỗi 36 — Đặt ratio bằng `ALG/OPT` khi OPT=0
+LP optimum=2, IP optimum=2, rounding x=0.5 on all four selects 4. What is the LP gap?
 
-Phép chia0 không có nghĩa; dùng bất đẳng thức mục tiêu.
+**Answer:** 1; the rounded ratio vs. IP is 2.
 
-### Lỗi 37 — Dùng brute-force oracle trong thuật toán production và vẫn bảo O(n log n)
+### Exercise 12 — Weighted VC
 
-Oracle là test riêng, không nằm trong thuật toán xấp xỉ.
+With nonnegative weights, does threshold `≥0.5` still yield factor 2?
 
-### Lỗi 38 — Kiểm một bộ ví dụ rồi tuyên bố proof toàn cục
+**Answer:** Yes, when x is LP-optimal; because Σ w_v indicator ≤ 2Σ w_v x_v.
 
-Kiểm thử tăng tin cậy triển khai, không thay thế định lý approximation.
+### Exercise 13 — Fractional Knapsack
 
-## 23. Bài tập có đáp án
+How does fractional greedy sort items?
 
-### Bài 1 — Nhận biết min/max
+**Answer:** By `value/weight` descending when weight>0.
 
-LP relaxation của minimization cho cận trên hay dưới so với optimum nguyên?
+### Exercise 14 — Knapsack Single Fractional Item
 
-**Đáp án:** Cận **dưới**, `OPT_LP≤OPT_IP`.
+A fractional optimum of single-constraint knapsack has at most how many fractional items after density sorting?
 
-### Bài 2 — Maximization
+**Answer:** A structure with **at most one** fractional item can always be chosen.
 
-LP relaxation của maximization cho cận nào?
+### Exercise 15 — 1/2 Approximation
 
-**Đáp án:** Cận **trên**, `OPT_IP≤OPT_LP`.
+With P=12, best-single=12, LP upper=20, what is the output?
 
-### Bài 3 — Nghiệm LP chỉ khả thi
+**Answer:** 12; achieves 60% of integer optimum 20.
 
-Từ `cost(round(x))≤2 cost(x)` cho x khả thi LP bất kỳ, suy luôn `cost(round)≤2 OPT_IP` được không?
+### Exercise 16 — Best-Single Matters
 
-**Đáp án:** Không; cần x optimal LP hoặc một bound gần tối ưu đã chứng minh.
+C=10, items (w2,v2) and (w10,v9), what is the rounded value?
 
-### Bài 4 — Feasibility của relaxation
+**Answer:** 9 (picks the second item).
 
-Một relaxation hợp lệ phải chứa tập nghiệm nào?
+### Exercise 17 — Overweight Items
 
-**Đáp án:** Mọi nghiệm nguyên khả thi (được nhúng vào không gian liên tục).
+Why filter items with w>C before the fractional LP of the 1/2 algorithm?
 
-### Bài 5 — Tỷ lệ min
+**Answer:** They cannot belong to any integer solution; letting the LP take them fractionally can break the P+B bound proof.
 
-2-approx minimization nghĩa là?
+### Exercise 18 — Knapsack Zero Capacity
 
-**Đáp án:** Nghiệm hợp lệ với `ALG≤2 OPT_IP`.
+With all weights>0 and C=0, what is the integer optimum?
 
-### Bài 6 — Tỷ lệ max
+**Answer:** 0, empty selection.
 
-2-approx maximization nghĩa là?
+### Exercise 19 — Set Cover Frequency
 
-**Đáp án:** Nghiệm hợp lệ với `ALG≥OPT_IP/2`.
+What is f?
 
-### Bài 7 — Vertex cover tam giác
+**Answer:** The **maximum** number of sets containing the same universe element.
 
-x=(0.5,0.5,0.5), LP objective?
+### Exercise 20 — Set Cover Threshold
 
-**Đáp án:** 1.5.
+If f=3, which sets does the threshold select?
 
-### Bài 8 — Vertex cover tam giác, rounding
+**Answer:** Sets with x_j at least 1/3.
 
-Threshold≥0.5 chọn bao nhiêu đỉnh?
+### Exercise 21 — Covering Proof
 
-**Đáp án:** 3; optimum nguyên là2.
+Why does ∑ x_j≥1 over ≤f sets guarantee some x_j≥1/f?
 
-### Bài 9 — Proof feasibility VC
+**Answer:** By contradiction: if all were <1/f, the sum would be <1.
 
-Vì sao trên mỗi cạnh ít nhất một đầu x≥0.5?
+### Exercise 22 — Three-Set Cover Example
 
-**Đáp án:** Nếu cả hai <0.5, tổng <1 trái ràng buộc LP.
+Three sets covering pairs of A/B/C with x=0.5 per set: what are LP cost and rounded cost?
 
-### Bài 10 — Proof cost VC
+**Answer:** LP 1.5, rounding picks 3 sets for cost 3; integer optimum is 2.
 
-Vì sao cost(round)≤2Σx?
+### Exercise 23 — Empty Universe
 
-**Đáp án:** Mỗi indicator chọn đỉnh ≤2x_v; cộng các v.
+What is the optimal cost for empty U and nonnegative set costs?
 
-### Bài 11 — Chu trình bốn đỉnh
+**Answer:** 0 by selecting no sets.
 
-LP optimum=2, IP optimum=2, rounding x=0.5 cả bốn chọn4. Gap LP bao nhiêu?
+### Exercise 24 — Independent Set
 
-**Đáp án:** 1; ratio rounding so với IP là2.
+On a triangle, x_v=0.5 for every vertex satisfies LP `x_u+x_v≤1`. Is threshold `≥0.5` valid?
 
-### Bài 12 — Weighted VC
+**Answer:** No; it picks all three, violating independence.
 
-Trọng số không âm, threshold≥0.5 còn factor2 không?
+### Exercise 25 — Sum Constraint
 
-**Đáp án:** Có, khi x là LP optimum; vì Σ w_v indicator≤2Σ w_v x_v.
+x=(0.5,0.5), Σx≤1. What sum does threshold `≥0.5` produce?
 
-### Bài 13 — Knapsack fractional
+**Answer:** 2, infeasible.
 
-Fractional greedy sắp theo gì?
+### Exercise 26 — Random Expectation
 
-**Đáp án:** `value/weight` giảm dần khi weight>0.
+If X_i ~ Bernoulli(x_i), what is E[X_i]?
 
-### Bài 14 — Knapsack một item lẻ
+**Answer:** x_i.
 
-Nghiệm fractional optimum của knapsack một capacity có tối đa bao nhiêu item phân số sau khi sắp density?
+### Exercise 27 — Union Bound
 
-**Đáp án:** Có thể chọn cấu trúc với **tối đa một** item phân số.
+Each of m elements has Pr[uncovered]≤e^-c; by what is the probability that any element in the universe is uncovered bounded?
 
-### Bài 15 — 1/2 approximation
+**Answer:** `m e^-c`.
 
-Với P=12, best-single=12, LP upper=20, output?
+### Exercise 28 — Choosing c
 
-**Đáp án:** 12; đạt 60% optimum nguyên20.
+To ensure missed-coverage probability ≤δ, what c can be used?
 
-### Bài 16 — Best-single quan trọng
+**Answer:** `ln(m/δ)` for m≥1, 0<δ<1.
 
-C=10, items (w2,v2) và (w10,v9), rounded value?
+### Exercise 29 — Cost of Randomized Rounding
 
-**Đáp án:** 9 (chọn item thứ hai).
+Does E[cost]≤c LP guarantee every single run has cost≤c LP?
 
-### Bài 17 — Item quá capacity
+**Answer:** No; that is an expectation bound.
 
-Vì sao lọc item w>C trước fractional LP của thuật toán 1/2?
+### Exercise 30 — Markov
 
-**Đáp án:** Nó không thể thuộc bất kỳ nghiệm nguyên; giữ nó cho LP lấy phân số có thể phá chứng minh bound P+B.
+With t=2 and δ=0.1, what is the minimum probability of a sample both covering all elements and having cost≤2cLP?
 
-### Bài 18 — Knapsack zero capacity
+**Answer:** `1−0.1−1/2=0.4`.
 
-Với mọi weight>0 và C=0, optimum nguyên?
+### Exercise 31 — TU
 
-**Đáp án:** 0, chọn rỗng.
+Why does bipartite matching have an integral LP optimum?
 
-### Bài 19 — Set cover frequency
+**Answer:** The bipartite matching polytope has integral extreme points due to TU/integrality structure.
 
-f là gì?
+### Exercise 32 — Triangle Matching
 
-**Đáp án:** Số tập **lớn nhất** có chứa cùng một phần tử universe.
+Degree-constrained LP assigns x_e=0.5 on the three edges of a triangle for value 1.5; what is the largest integer matching?
 
-### Bài 20 — Set cover ngưỡng
+**Answer:** 1.
 
-Nếu f=3, threshold chọn tập có x_j ít nhất bao nhiêu?
+### Exercise 33 — LP Precision
 
-**Đáp án:** 1/3.
+A solver reports `x_u+x_v=0.999999999` in VC LP; can threshold `≥0.5` fail to cover the edge?
 
-### Bài 21 — Proof phủ
+**Answer:** Yes, if both x<0.5; checked/analyzed repair is needed.
 
-Vì sao ∑ x_j≥1 trên ≤f tập bảo đảm một x_j≥1/f?
+### Exercise 34 — Local Improvement
 
-**Đáp án:** Phản chứng: nếu tất cả <1/f, tổng <1.
+If we have a 2-approx cover, does dropping redundant vertices while keeping coverage break the guarantee?
 
-### Bài 22 — Ví dụ set cover ba tập
+**Answer:** No, cost only decreases and feasibility is preserved.
 
-Ba tập phủ cặp A/B/C, x mỗi tập0.5, LP cost và rounding cost?
+### Exercise 35 — Multiple Constraints
 
-**Đáp án:** LP1.5, rounding chọn3 tập, cost3; optimum nguyên2.
+Does a two-constraint fractional knapsack necessarily have at most one fractional item?
 
-### Bài 23 — Universe rỗng
+**Answer:** No; the single-constraint proof does not transfer directly.
 
-Chi phí tối ưu với U rỗng và chi phí tập không âm?
+### Exercise 36 — Ratio When OPT=0
 
-**Đáp án:** 0 bằng chọn không tập nào.
+Should ALG/OPT be computed as an ordinary real number?
 
-### Bài 24 — Independent set
+**Answer:** No; use appropriate inequalities and zero-case conventions.
 
-Tam giác x_v=0.5 cho mọi đỉnh thỏa LP `x_u+x_v≤1`. Threshold≥0.5 có hợp lệ không?
+## 24. Checklist for Applying Relaxation and Rounding
 
-**Đáp án:** Không; chọn cả ba, vi phạm tính độc lập.
+1. Have you clearly stated the **0/1 integer program** and min/max objective?
+2. Are constraints expressed as inequalities in the right direction?
+3. Does the relaxation contain **all valid integer solutions**?
+4. Have you distinguished LP feasibility from LP **optimality**?
+5. Do you know which direction OPT_LP bounds OPT_IP?
+6. Have you clarified what variables x∈[0,1] represent?
+7. Is the rounding rule explicitly defined?
+8. Is every output after rounding integer 0/1 in the proper domain?
+9. Have you proved **feasibility** for all constraints?
+10. Have you proved the cost/value bound relative to the fractional point?
+11. Have you properly connected to OPT_IP via LP optimality or a dual bound?
+12. When the relaxation is not solved to optimality, have you quantified the β factor?
+13. Have you examined the relaxation's integrality gap?
+14. Have you distinguished the gap from the rounded solution's ratio?
+15. Have you guarded against `double` threshold errors near 0.5?
+16. For vertex cover, have you verified `x_u+x_v≥1` on every edge?
+17. For vertex cover, is threshold `≥1/2` and are weights nonnegative?
+18. Have you checked the triangle and four-vertex cycle cases?
+19. For knapsack, are weights positive and values nonnegative?
+20. Have you filtered overweight items before applying the fractional relaxation?
+21. Are densities sorted using overflow-safe arithmetic comparison?
+22. Have you computed both the fractional upper bound and best-single?
+23. Have you verified the integer solution's weight does not exceed capacity?
+24. Have you proved `max(P,B)≥OPT_IP/2`?
+25. For set cover, is f computed as max sets per element?
+26. Have you verified the universe is coverable?
+27. Did you apply threshold 1/f for f≥1 and handle empty universes separately?
+28. Have you checked every element is covered by at least one selected set?
+29. Have you compared cost≤f·LP before claiming f-approx?
+30. If randomized, have you distinguished expectation from success probability?
+31. Have you applied union bound and Markov under their valid hypotheses?
+32. If repairing, did you include full repair cost in the analysis?
+33. Have you considered dependent rounding when equality/cardinality is required?
+34. Have you exploited integral polytopes / TU when present?
+35. With an LP solver, have you checked primal feasibility and the objective bound?
+36. Have you accounted for solver numerical tolerance?
+37. Have you handled integer/weight overflow?
+38. Are brute-force optimal oracles restricted solely to small instances?
+39. Have you tested empty data, zero-value optima, and infeasible inputs?
+40. Have you reported `PROVEN_RATIO`, `EMPIRICAL_RATIO`, and `NO_GUARANTEE` accurately?
 
-### Bài 25 — Constraint tổng
-
-x=(0.5,0.5), Σx≤1. Threshold≥0.5 tạo tổng bao nhiêu?
-
-**Đáp án:** 2, vi phạm.
-
-### Bài 26 — Random expectation
-
-Nếu X_i là Bernoulli(x_i), E[X_i] bằng gì?
-
-**Đáp án:** x_i.
-
-### Bài 27 — Union bound
-
-Mỗi trong m phần tử có Pr[uncovered]≤e^-c, toàn universe xác suất có phần tử chưa phủ chặn bởi?
-
-**Đáp án:** `m e^-c`.
-
-### Bài 28 — Chọn c
-
-Muốn xác suất thiếu phủ≤δ, có thể dùng c bằng gì?
-
-**Đáp án:** `ln(m/δ)` với m≥1, 0<δ<1.
-
-### Bài 29 — Cost của randomized rounding
-
-E[cost]≤c LP có bảo đảm từng lần cost≤c LP không?
-
-**Đáp án:** Không; đó là bound kỳ vọng.
-
-### Bài 30 — Markov
-
-Chọn t=2, δ=0.1, xác suất có lần vừa phủ vừa cost≤2cLP ít nhất?
-
-**Đáp án:** `1−0.1−1/2=0.4`.
-
-### Bài 31 — TU
-
-Vì sao matching trên đồ thị hai phía có LP optimum nguyên?
-
-**Đáp án:** Đa diện matching ở đồ thị hai phía có extreme points nguyên nhờ cấu trúc TU/integrality.
-
-### Bài 32 — Matching tam giác
-
-LP degree constraints gán x_e=0.5 trên ba cạnh tam giác có giá trị1.5; matching nguyên lớn nhất?
-
-**Đáp án:** 1.
-
-### Bài 33 — Precision LP
-
-Một solver báo x_u+x_v=0.999999999 trong LP VC, threshold≥0.5 có thể làm hỏng cover không?
-
-**Đáp án:** Có, nếu cả hai x<0.5; cần kiểm/repair có phân tích.
-
-### Bài 34 — Local improvement
-
-Nếu đã có cover 2-approx, tiếp tục bỏ đỉnh mà vẫn giữ cover có phá guarantee không?
-
-**Đáp án:** Không, chi phí chỉ giảm, feasibility được giữ.
-
-### Bài 35 — Multiple constraints
-
-Một fractional knapsack có hai constraints có nhất thiết chỉ một item phân số không?
-
-**Đáp án:** Không, không áp trực tiếp proof của bài một constraint.
-
-### Bài 36 — Ratio khi OPT=0
-
-Có nên tính ALG/OPT như số thực bình thường không?
-
-**Đáp án:** Không; dùng bất đẳng thức phù hợp và quy ước trường hợp0.
-
-## 24. Checklist áp dụng nới lỏng và làm tròn
-
-1. Đã nêu rõ **bài toán 0/1 nguyên** và mục tiêu min/max?
-2. Đã biểu diễn ràng buộc bằng bất đẳng thức đúng hướng?
-3. Relaxation có chứa **mọi nghiệm nguyên hợp lệ**?
-4. Đã phân biệt LP khả thi với LP **tối ưu**?
-5. Đã biết hướng cận OPT_LP so với OPT_IP?
-6. Có giải thích các biến x∈[0,1] mang nghĩa gì?
-7. Quy tắc rounding có được định nghĩa rõ?
-8. Mỗi output sau rounding có nguyên 0/1 đúng domain?
-9. Đã chứng minh **feasibility** cho mọi ràng buộc?
-10. Đã chứng minh cost/value so với điểm fractional?
-11. Đã liên hệ đúng với OPT_IP nhờ LP optimum hoặc dual bound?
-12. Khi relaxation không tối ưu, đã định lượng yếu tố β?
-13. Có xem integrality gap của relaxation?
-14. Có phân biệt gap và ratio của nghiệm làm tròn?
-15. Có chống lỗi threshold gần0.5 do double?
-16. Với vertex cover, đã kiểm mọi cạnh `x_u+x_v≥1`?
-17. Với vertex cover, threshold≥1/2 và weights không âm?
-18. Có kiểm trường hợp tam giác/chu trình bốn đỉnh?
-19. Với knapsack, weights dương, values không âm?
-20. Có lọc item quá capacity trước fractional relaxation được dùng?
-21. Có sắp density bằng phép so an toàn số học?
-22. Có tính fractional upper bound và best-single?
-23. Có kiểm weight của nghiệm nguyên không vượt capacity?
-24. Có chứng minh `max(P,B)≥OPT_IP/2`?
-25. Với set cover, đã tính f theo số tập trên mỗi element?
-26. Có xác nhận universe phủ được?
-27. Có dùng threshold1/f với f≥1 hoặc xử lý universe rỗng?
-28. Có kiểm mọi element được ít nhất một tập đã chọn phủ?
-29. Có so cost≤f·LP trước khi tuyên bố f-approx?
-30. Nếu randomized, có phân biệt kỳ vọng và xác suất thành công?
-31. Có sử dụng union bound và Markov đúng giả thiết?
-32. Nếu repair, có cộng đầy đủ cost của repair vào phân tích?
-33. Có nghĩ đến dependent rounding khi cần equality/cardinality?
-34. Có tận dụng integral polytope/TU khi tồn tại?
-35. Với LP solver, có kiểm primal feasibility và objective bound?
-36. Có tính đến numerical tolerance của solver?
-37. Có xử lý overflow của số nguyên/trọng số?
-38. Có dùng oracle tối ưu brute force chỉ trên instance nhỏ?
-39. Có thử dữ liệu rỗng, nghiệm0 và một số input bất khả thi?
-40. Có công bố `PROVEN_RATIO`, `EMPIRICAL_RATIO` và `NO_GUARANTEE` đúng ý nghĩa?
-
-**Kết luận:** Continuous relaxation biến bài toán rời rạc khó thành một bài toán liên tục có cấu trúc dễ phân tích hơn. Nhưng **bài toán được nới lỏng không phải lời giải nguyên**; sự khác biệt nằm ở cách **làm tròn**. Cần giữ đồng thời ba mắt xích: **(1) relaxation hợp lệ và cận đúng**, **(2) nghiệm nguyên sau làm tròn khả thi**, **(3) cost/value bị mất có chặn so với LP optimum hoặc một bound khác**. Vertex cover đạt factor2 nhờ ngưỡng1/2; set cover frequency-f đạt factor f; knapsack một capacity đạt 1/2 nhờ so prefix với best-single. Làm tròn độc lập 0.5 có thể phá packing và cardinality. Một bảo đảm xấp xỉ là **định lý có giả thiết**, không phải nhãn gắn cho một nghiệm phân số bất kỳ.
+**Conclusion:** Continuous relaxation turns a hard discrete problem into a continuous problem with more tractable structure. Yet **the relaxed solution is not an integer solution**; the art lies in **rounding**. Three links must hold together: **(1) a valid relaxation and bound direction**, **(2) a feasible rounded integer solution**, and **(3) bounded cost/value loss relative to the LP optimum or another valid bound**. Vertex cover achieves factor 2 via threshold 1/2; frequency-f set cover achieves factor f; single-capacity knapsack achieves 1/2 by comparing prefix with best-single. Independent 0.5 rounding can break packing and cardinality constraints. An approximation guarantee is a **theorem with explicit assumptions**, never a label attached to an arbitrary fractional vector.

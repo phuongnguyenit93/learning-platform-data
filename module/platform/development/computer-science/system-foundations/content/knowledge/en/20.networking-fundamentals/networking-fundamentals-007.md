@@ -1,59 +1,59 @@
-# Độ trễ truyền, lan truyền, xử lý và xếp hàng
+# Transmission, Propagation, Processing, and Queuing Delay
 
-Khi một gói tin đi từ máy khách đến máy chủ, nó không xuất hiện ở đích ngay sau khi ứng dụng gọi hàm gửi dữ liệu. Gói phải được xử lý tại máy gửi, chờ tài nguyên truyền, được đưa lên liên kết vật lý, lan truyền qua môi trường và tiếp tục đi qua các thiết bị trung gian. Ở mỗi router hoặc switch, gói có thể phải chờ trong hàng đợi trước khi được chuyển tiếp.
+When a packet travels from a client to a server, it does not appear at the destination immediately after the application invokes a send call. The packet must be processed at the sender, wait for transmission resources, be placed onto the physical link, propagate across the medium, and continue through intermediary devices. At each router or switch, the packet may wait in a queue before being forwarded.
 
-Để phân tích thời gian đó, mạng máy tính thường chia độ trễ thành bốn thành phần:
+To analyze that time, computer networking typically divides delay into four components:
 
-- **Transmission delay (độ trễ truyền/serialization):** thời gian cần để đưa tất cả bit của gói lên liên kết.
-- **Propagation delay (độ trễ lan truyền):** thời gian tín hiệu đi qua khoảng cách vật lý từ đầu này đến đầu kia của liên kết.
-- **Processing delay (độ trễ xử lý):** thời gian thiết bị kiểm tra và quyết định cách xử lý gói.
-- **Queueing delay (độ trễ xếp hàng):** thời gian gói chờ trước khi được phục vụ trên tài nguyên mạng.
+- **Transmission delay (serialization delay):** time required to push all bits of the packet onto the link.
+- **Propagation delay:** time for a signal to travel across the physical distance from one end of the link to the other.
+- **Processing delay:** time a device takes to inspect and decide how to handle the packet.
+- **Queuing delay:** time a packet waits before being served on a network resource.
 
-Bốn thành phần có nguyên nhân và cách giảm khác nhau. Tăng bandwidth có thể giảm transmission delay nhưng không làm tín hiệu lan truyền nhanh hơn trong cáp quang. Thay router nhanh hơn có thể giảm processing delay nhưng không giải quyết hàng đợi bị quá tải. Muốn chẩn đoán đúng, cần biết gói đang tiêu tốn thời gian ở đâu.
+The four components have different causes and mitigation strategies. Increasing bandwidth can reduce transmission delay, yet does not make signals propagate faster in optical fiber. Replacing a router with a faster one can reduce processing delay, yet does not resolve an overloaded queue. Accurate diagnosis requires knowing where the packet is spending its time.
 
-## 1. Mô hình thời gian của một gói tin
+## 1. Timing Model of a Packet
 
-Xét một gói có kích thước \(L\) bit đi qua một liên kết từ thiết bị A đến thiết bị B. Trong mô hình cơ bản, độ trễ một chiều của gói trên liên kết gồm:
+Consider a packet of size \(L\) bits traversing a link from device A to device B. In the basic model, the one-way delay of the packet on the link comprises:
 
 \[
 d_{link}=d_{queue}+d_{trans}+d_{prop}+d_{proc}
 \]
 
-Trong đó:
+Where:
 
-- \(d_{queue}\): thời gian chờ trong hàng đợi trước khi được truyền.
-- \(d_{trans}\): thời gian serialization để đưa toàn bộ bit lên liên kết.
-- \(d_{prop}\): thời gian tín hiệu lan truyền qua liên kết.
-- \(d_{proc}\): thời gian thiết bị xử lý gói tại điểm đang xét.
+- \(d_{queue}\): waiting time in the queue before transmission.
+- \(d_{trans}\): serialization time to push all bits onto the link.
+- \(d_{prop}\): time for the signal to propagate across the link.
+- \(d_{proc}\): time the device takes to process the packet at the point under consideration.
 
-Thứ tự thực tế có thể khác nhau tùy thiết kế thiết bị. Ví dụ, router có thể xử lý header trước khi xếp gói vào output queue; một số thiết bị có nhiều hàng đợi và pipeline phần cứng. Công thức là cách phân rã thời gian để phân tích, không khẳng định mọi thiết bị thực hiện bốn bước theo đúng một chuỗi đơn giản.
+Actual ordering may vary depending on device design. For example, a router may inspect the header before placing the packet into an output queue; some devices use multiple queues and hardware pipelines. The formula is a timing decomposition for analysis, not a claim that every device executes four steps in a single strict sequence.
 
 ~~~mermaid
 flowchart LR
-    A["Gói đến thiết bị"] --> B["Processing"]
-    B --> C["Queueing"]
+    A["Packet arrives at device"] --> B["Processing"]
+    B --> C["Queuing"]
     C --> D["Transmission"]
     D --> E["Propagation"]
-    E --> F["Gói đến hop kế tiếp"]
+    E --> F["Packet reaches next hop"]
 ~~~
 
-Một đường đi qua nhiều hop lặp lại các hoạt động xử lý, chờ, truyền và lan truyền. Vì vậy, độ trễ end-to-end thường là tổng độ trễ trên các hop, cộng thêm thời gian ở host, proxy hoặc ứng dụng nếu phạm vi đo bao gồm chúng.
+A path spanning multiple hops repeats processing, waiting, transmission, and propagation. Thus, end-to-end delay is typically the sum of delays across hops, plus time at hosts, proxies, or applications if the measurement scope includes them.
 
-## 2. Transmission delay – thời gian đưa bit lên đường truyền
+## 2. Transmission Delay – Time to Push Bits Onto the Link
 
-Transmission delay, còn gọi là serialization delay, là thời gian cần để đẩy toàn bộ bit của một gói lên liên kết.
+Transmission delay, also called serialization delay, is the time required to push all bits of a packet onto a link.
 
 \[
 d_{trans}=\frac{L}{R}
 \]
 
-Trong đó:
+Where:
 
-- \(L\) là số bit thực sự được truyền trên liên kết.
-- \(R\) là tốc độ liên kết tính bằng bit/giây.
-- \(d_{trans}\) có đơn vị giây.
+- \(L\) is the number of bits actually transmitted on the link.
+- \(R\) is the link rate in bits per second.
+- \(d_{trans}\) is in seconds.
 
-Ví dụ, một gói có kích thước 1.500 byte được đưa lên liên kết 100 Mbps. Giả sử 1.500 byte là toàn bộ số byte dùng trong phép tính:
+For example, a 1,500-byte packet is placed onto a 100 Mbps link. Assuming 1,500 bytes is the total byte count used in the calculation:
 
 \[
 L=1500\times 8=12000\text{ bit}
@@ -64,208 +64,208 @@ d_{trans}=\frac{12000}{100\times 10^6}
 =0,00012\text{ s}=0,12\text{ ms}
 \]
 
-Nếu cùng gói đó đi trên liên kết 10 Mbps:
+If the same packet travels over a 10 Mbps link:
 
 \[
 d_{trans}=\frac{12000}{10\times 10^6}
 =0,0012\text{ s}=1,2\text{ ms}
 \]
 
-Giảm tốc độ liên kết 10 lần làm transmission delay tăng 10 lần, khi kích thước gói không đổi.
+Reducing link speed tenfold increases transmission delay tenfold when packet size remains unchanged.
 
-### Những byte nào được tính?
+### Which Bytes Are Counted?
 
-Khi tính serialization delay, \(L\) phải đại diện cho số bit thật sự chiếm thời gian trên liên kết. Tùy điểm đo và công nghệ, kích thước có thể bao gồm:
+When computing serialization delay, \(L\) must represent the bits actually occupying time on the link. Depending on the measurement point and technology, the size may include:
 
-- Payload của tầng trên.
-- Header IP và TCP/UDP.
-- Header và trailer của tầng liên kết.
-- Các byte phụ trợ hoặc khoảng cách giữa frame theo quy ước của công nghệ truyền.
+- Upper-layer payload.
+- IP and TCP/UDP headers.
+- Link-layer headers and trailers.
+- Auxiliary bytes or inter-frame gaps per transmission technology conventions.
 
-Nếu đề bài nói “gói IP 1.500 byte”, không tự động cộng Ethernet header. Nếu đo thời gian chiếm dụng Ethernet link, cần tính đúng frame và overhead liên quan theo quy ước đo.
+If a problem states "a 1,500-byte IP packet," do not automatically add an Ethernet header unless specified. If measuring occupancy time on an Ethernet link, include the frame and relevant overhead according to the measurement convention.
 
-### Transmission delay phụ thuộc những gì?
+### What Does Transmission Delay Depend On?
 
-Với cùng kích thước gói, tốc độ liên kết càng cao thì thời gian serialization càng thấp. Với cùng tốc độ, gói càng lớn thì thời gian serialization càng cao.
+For a given packet size, higher link speed yields lower serialization time. For a given speed, larger packets yield higher serialization time.
 
-| Thay đổi | Ảnh hưởng đến transmission delay |
+| Change | Effect on transmission delay |
 |---|---|
-| Tăng bandwidth \(R\) | Giảm \(L/R\). |
-| Tăng kích thước gói \(L\) | Tăng \(L/R\). |
-| Chia dữ liệu thành nhiều gói nhỏ | Tổng số bit và overhead có thể tăng; mỗi gói có thời gian serialization ngắn hơn. |
-| Dùng nén dữ liệu | Có thể giảm số bit phải truyền, đổi lại cần thời gian CPU để nén/giải nén. |
+| Increase bandwidth \(R\) | Decreases \(L/R\). |
+| Increase packet size \(L\) | Increases \(L/R\). |
+| Split data into many small packets | Total bits and overhead may rise; each individual packet has shorter serialization time. |
+| Use data compression | May reduce bits transmitted, at the cost of CPU time to compress/decompress. |
 
-Tăng bandwidth không nhất thiết làm toàn bộ request nhanh hơn nhiều. Nếu transmission delay chỉ chiếm 0,1 ms trong khi propagation delay là 40 ms, tăng bandwidth gấp đôi chỉ tiết kiệm khoảng 0,05 ms ở thành phần truyền.
+Increasing bandwidth does not necessarily make the entire request much faster. If transmission delay is only 0.1 ms while propagation delay is 40 ms, doubling bandwidth saves only about 0.05 ms on the transmission component.
 
-## 3. Propagation delay – thời gian tín hiệu đi qua khoảng cách
+## 3. Propagation Delay – Time for Signals to Cross Distance
 
-Propagation delay là thời gian tín hiệu cần để lan truyền từ đầu liên kết đến đầu kia. Nó phụ thuộc khoảng cách và vận tốc lan truyền trong môi trường:
+Propagation delay is the time required for a signal to travel from one end of a link to the other. It depends on distance and propagation velocity in the medium:
 
 \[
 d_{prop}=\frac{D}{V}
 \]
 
-Trong đó:
+Where:
 
-- \(D\) là khoảng cách vật lý.
-- \(V\) là vận tốc lan truyền tín hiệu trong môi trường.
-- \(d_{prop}\) có đơn vị giây.
+- \(D\) is physical distance.
+- \(V\) is signal propagation speed in the medium.
+- \(d_{prop}\) is in seconds.
 
-Trong cáp quang, vận tốc lan truyền thường xấp xỉ \(2\times 10^8\) mét/giây, khoảng hai phần ba tốc độ ánh sáng trong chân không.
+In optical fiber, propagation speed is approximately \(2\times 10^8\) meters/second, roughly two-thirds the speed of light in a vacuum.
 
-Ví dụ, hai điểm cách nhau 1.000 km qua tuyến cáp quang có chiều dài vật lý đúng 1.000 km:
+For example, two points 1,000 km apart connected by an optical fiber route with an exact physical length of 1,000 km:
 
 \[
 d_{prop}=\frac{1.000.000}{2\times 10^8}
 =0,005\text{ s}=5\text{ ms}
 \]
 
-Đây là độ trễ lan truyền một chiều trên tuyến giả định. Tuyến cáp thực tế có thể dài hơn khoảng cách địa lý do phải đi theo hạ tầng và tuyến định tuyến.
+This is the one-way propagation delay over the assumed route. Actual cable routes can be longer than geographic straight-line distance because they follow physical infrastructure and routing paths.
 
-### Propagation delay khác transmission delay
+### Propagation Delay Differs From Transmission Delay
 
-Hai khái niệm thường bị nhầm vì đều là thời gian gói đi trên một liên kết:
+These two concepts are often confused because both describe time for a packet to cross a link:
 
-| Đặc điểm | Transmission delay | Propagation delay |
+| Characteristic | Transmission delay | Propagation delay |
 |---|---|---|
-| Câu hỏi | Mất bao lâu để đưa hết bit lên liên kết? | Bit cần bao lâu để đi hết chiều dài liên kết? |
-| Công thức | \(L/R\) | \(D/V\) |
-| Phụ thuộc | Kích thước gói và bandwidth | Khoảng cách và môi trường |
-| Tăng bandwidth | Giảm transmission delay | Không trực tiếp giảm propagation delay |
-| Tăng khoảng cách | Không trực tiếp đổi thời gian serialization | Tăng propagation delay |
+| Question | How long to push all bits onto the link? | How long does a bit take to travel the length of the link? |
+| Formula | \(L/R\) | \(D/V\) |
+| Depends on | Packet size and bandwidth | Distance and medium |
+| Increasing bandwidth | Decreases transmission delay | Does not directly reduce propagation delay |
+| Increasing distance | Does not directly change serialization time | Increases propagation delay |
 
-Hãy hình dung một đoàn xe đi qua trạm thu phí: transmission delay tương tự thời gian để toàn bộ đoàn xe đi qua cổng; propagation delay tương tự thời gian chiếc xe đầu tiên chạy từ cổng đến đích. Đường rộng hơn giúp đoàn xe qua cổng nhanh hơn, nhưng không làm chiều dài con đường ngắn lại.
+Think of a convoy of cars passing through a tollgate: transmission delay is like the time for the entire convoy to pass through the gate; propagation delay is like the time for the first car to drive from the gate to the destination. A wider road lets the convoy pass the gate faster, but it does not shorten the length of the road.
 
-### Vì sao cáp quang tốc độ cao vẫn có latency?
+### Why Do High-Speed Fiber Links Still Have Latency?
 
-Cáp quang có bandwidth lớn nhưng tín hiệu vẫn lan truyền với vận tốc hữu hạn. Tuyến liên lục địa dài hàng nghìn kilomet có thể tạo propagation delay hàng chục mili giây cho RTT, ngay cả khi transmission delay của một gói nhỏ chỉ vài micro giây.
+Optical fiber offers large bandwidth, yet signals still propagate at a finite velocity. An intercontinental link spanning thousands of kilometers can produce tens of milliseconds of propagation delay for RTT, even when the transmission delay of a small packet is only a few microseconds.
 
-Vì vậy, tăng bandwidth phù hợp khi cần truyền nhiều dữ liệu; đặt compute hoặc cache gần người dùng phù hợp hơn khi cần giảm thời gian lan truyền.
+Therefore, increasing bandwidth is appropriate when large volumes of data must be transferred; placing compute or caches closer to users is more effective when propagation time must be reduced.
 
-## 4. Processing delay – thời gian thiết bị xử lý gói
+## 4. Processing Delay – Time a Device Takes to Handle a Packet
 
-Processing delay là thời gian thiết bị cần để tiếp nhận và xử lý gói trước khi quyết định chuyển tiếp, loại bỏ hoặc đưa gói vào hàng đợi phù hợp.
+Processing delay is the time a device requires to receive and process a packet before deciding to forward it, drop it, or place it into the appropriate queue.
 
-Ở router, công việc xử lý có thể gồm:
+On a router, processing tasks may include:
 
-- Kiểm tra cấu trúc header và độ dài gói.
-- Kiểm tra checksum hoặc thông tin xác thực theo công nghệ.
-- Tra cứu bảng định tuyến hoặc forwarding table.
-- Xác định output interface và next hop.
-- Áp dụng ACL, firewall, NAT hoặc policy.
-- Phân loại QoS và chọn queue.
-- Xử lý encapsulation hoặc decapsulation.
+- Checking header structure and packet length.
+- Verifying checksums or technology-specific validation fields.
+- Looking up the routing table or forwarding table.
+- Determining the output interface and next hop.
+- Applying ACLs, firewall rules, NAT, or policies.
+- Classifying for QoS and selecting a queue.
+- Performing encapsulation or decapsulation.
 
-Ở host, processing delay còn có thể xuất hiện khi kernel xử lý packet, copy dữ liệu giữa buffer, đánh thức thread hoặc chuyển dữ liệu lên socket. Nếu đo thời gian phản hồi ứng dụng, thời gian xử lý của server và dependency cũng có thể nằm trong số đo.
+On a host, processing delay can also arise when the kernel handles packets, copies data between buffers, wakes threads, or delivers data to sockets. When measuring application response time, server and dependency processing times may also fall within the measurement.
 
-### Processing delay có cố định không?
+### Is Processing Delay Constant?
 
-Không. Nó thay đổi theo:
+No. It varies according to:
 
-- Loại thiết bị và kiến trúc forwarding.
-- Số lượng rule firewall, ACL hoặc NAT.
-- Độ lớn bảng tra cứu và cache hit/miss.
-- Tính năng mã hóa, giải mã hoặc inspection.
-- Tải CPU và contention giữa các tác vụ.
-- Kích thước gói và cách thiết bị xử lý theo packet hoặc byte.
+- Device type and forwarding architecture.
+- Number of firewall, ACL, or NAT rules.
+- Lookup table size and cache hit/miss behavior.
+- Encryption, decryption, or deep inspection features.
+- CPU load and contention among tasks.
+- Packet size and whether the device processes per packet or per byte.
 
-Router phần cứng có thể chuyển tiếp gói trong thời gian rất ngắn khi bảng tra cứu nằm trong pipeline. Nếu gói phải đi qua slow path, CPU xử lý control-plane hoặc tính năng inspection phức tạp, processing delay có thể tăng đáng kể.
+Hardware routers can forward packets in very short times when lookup tables sit in hardware pipelines. If a packet takes a slow path, control-plane CPU processing, or complex inspection, processing delay can grow substantially.
 
-### Processing delay khác queueing delay
+### Processing Delay Differs From Queuing Delay
 
-Processing delay là thời gian thiết bị thực hiện công việc trên gói. Queueing delay là thời gian gói chờ đến lượt được xử lý hoặc truyền trên tài nguyên đang bận.
+Processing delay is the time a device spends performing work on a packet. Queuing delay is the time a packet waits for its turn to be processed or transmitted on a busy resource.
 
-Ví dụ, router cần 20 micro giây để tra cứu và phân loại một gói. Nếu output link đang bận với các gói trước, gói mới có thể chờ thêm 2 mili giây trong output queue. Khi đó:
+For example, a router takes 20 microseconds to look up and classify a packet. If the output link is busy with earlier packets, the new packet may wait an additional 2 milliseconds in the output queue. Then:
 
-- Processing delay: 0,02 ms.
-- Queueing delay: 2 ms.
+- Processing delay: 0.02 ms.
+- Queuing delay: 2 ms.
 
-Tăng CPU router có thể giảm processing delay, nhưng không tự loại bỏ 2 ms chờ ở output queue nếu nguyên nhân là link đã bão hòa.
+Upgrading router CPU can reduce processing delay, but it will not eliminate the 2 ms wait in the output queue if the cause is a saturated link.
 
-## 5. Queueing delay – thời gian chờ trong hàng đợi
+## 5. Queuing Delay – Waiting Time in a Queue
 
-Queueing delay là thời gian một gói phải đợi trước khi tài nguyên mạng có thể phục vụ nó. Hàng đợi có thể nằm ở:
+Queuing delay is the time a packet must wait before a network resource can serve it. Queues can reside at:
 
-- Output queue của switch hoặc router.
-- Input queue khi nhiều luồng tranh chấp một cổng ra.
-- NIC transmit queue hoặc receive queue.
-- Access point Wi-Fi khi các thiết bị tranh chấp airtime.
-- Hàng đợi trong kernel, proxy hoặc network appliance.
+- Output queues of a switch or router.
+- Input queues when multiple streams contend for an output port.
+- NIC transmit queues or receive queues.
+- Wi-Fi access points when devices contend for airtime.
+- Queues inside the kernel, proxies, or network appliances.
 
-Nếu gói đến khi tài nguyên đang rảnh, queueing delay có thể gần bằng 0. Nếu nhiều gói cùng đến trong một burst hoặc tốc độ đến trung bình gần bằng tốc độ phục vụ, thời gian chờ có thể tăng mạnh.
+If a packet arrives when the resource is idle, queuing delay can be near 0. If many packets arrive in a burst or the average arrival rate approaches the service rate, waiting times can surge sharply.
 
-### Ví dụ trực quan
+### Visual Example
 
-Giả sử một output link phục vụ lần lượt các gói. Mỗi gói cần 0,1 ms để truyền. Khi có ba gói đứng trước gói mới (tính cả gói đang được truyền), gói mới có thể phải chờ khoảng 0,3 ms trước khi bắt đầu serialization, chưa tính propagation delay.
+Suppose an output link serves packets sequentially. Each packet takes 0.1 ms to transmit. When three packets are ahead of a newly arriving packet (including the one currently being transmitted), the new packet may wait roughly 0.3 ms before starting serialization, excluding propagation delay.
 
 ~~~mermaid
 sequenceDiagram
     participant Q as Output queue
     participant L as Link
     Q->>L: Packet A (0.1 ms)
-    Note over Q,L: Packet B và C đang chờ
+    Note over Q,L: Packets B and C are waiting
     Q->>L: Packet B (0.1 ms)
     Q->>L: Packet C (0.1 ms)
-    Q->>L: Packet D bắt đầu sau khoảng 0.3 ms chờ
+    Q->>L: Packet D starts after ~0.3 ms wait
 ~~~
 
-Đây là ví dụ đơn giản với các gói cùng kích thước và không có thời gian xử lý khác. Trong thực tế, gói có kích thước khác nhau, scheduler có thể chia sẻ link giữa nhiều queue và thời gian phục vụ thay đổi.
+This is a simplified example with equal-sized packets and no other processing times. In practice, packets vary in size, schedulers may share the link across multiple queues, and service times fluctuate.
 
-### Tải và mức sử dụng tài nguyên
+### Load and Resource Utilization
 
-Gọi:
+Let:
 
-- \(\lambda\): tốc độ gói đến trung bình, đơn vị packet/s.
-- \(\mu\): tốc độ phục vụ trung bình, đơn vị packet/s.
-- \(\rho=\lambda/\mu\): mức sử dụng của tài nguyên trong mô hình một server.
+- \(\lambda\): average packet arrival rate, in packets/s.
+- \(\mu\): average service rate, in packets/s.
+- \(\rho=\lambda/\mu\): resource utilization in a single-server model.
 
-Khi \(\rho\) thấp, tài nguyên có nhiều khoảng rảnh và hàng đợi thường ngắn. Khi \(\rho\) tiến gần 1, tài nguyên gần như luôn bận; một burst nhỏ cũng có thể tạo hàng đợi đáng kể. Nếu \(\lambda\geq\mu\) trong thời gian dài, hàng đợi lý tưởng không giới hạn sẽ tăng không ổn định.
+When \(\rho\) is low, the resource has ample idle intervals and queues stay short. As \(\rho\) approaches 1, the resource is nearly always busy; even a small burst can build a sizable queue. If \(\lambda\geq\mu\) over an extended period, an ideal unbounded queue grows without bound.
 
-Trong router thực tế, buffer hữu hạn. Khi đầy, thiết bị có thể drop packet, đánh dấu congestion hoặc áp dụng chính sách quản lý hàng đợi. Vì vậy, tải quá cao vừa làm tăng queueing delay vừa có thể tạo packet loss.
+In real routers, buffers are finite. When full, the device may drop packets, mark congestion, or apply queue management policies. Thus, excessive load increases both queuing delay and packet loss.
 
-## 6. Mô hình hàng đợi M/M/1
+## 6. The M/M/1 Queuing Model
 
-M/M/1 là mô hình lý thuyết đơn giản để hiểu quan hệ giữa tốc độ đến, tốc độ phục vụ và thời gian chờ. Ký hiệu:
+M/M/1 is a simple theoretical model for understanding the relationship between arrival rate, service rate, and waiting time. Notation:
 
-- M thứ nhất: thời gian giữa các gói đến được giả định phân bố mũ, tương ứng luồng đến Poisson.
-- M thứ hai: thời gian phục vụ được giả định phân bố mũ.
-- 1: có một server phục vụ một gói tại một thời điểm.
+- First M: inter-arrival times are assumed exponentially distributed, corresponding to a Poisson arrival stream.
+- Second M: service times are assumed exponentially distributed.
+- 1: there is one server handling one packet at a time.
 
-Mô hình giả định hàng đợi FIFO không giới hạn, tốc độ đến và phục vụ ổn định, và điều kiện hệ thống ổn định \(\lambda<\mu\). Đây là mô hình để suy luận, không phải mô tả chính xác mọi router hoặc Wi-Fi.
+The model assumes an infinite FIFO queue, stationary arrival and service rates, and stability condition \(\lambda<\mu\). It is an analytical reasoning model, not an exact representation of every router or Wi-Fi link.
 
-Mức sử dụng:
+Utilization:
 
 \[
 \rho=\frac{\lambda}{\mu},\qquad 0\leq\rho<1
 \]
 
-Thời gian phục vụ trung bình:
+Average service time:
 
 \[
 S=\frac{1}{\mu}
 \]
 
-Thời gian trung bình trong toàn hệ thống, gồm chờ và phục vụ:
+Average total time in the system, including waiting and service:
 
 \[
 W=\frac{1}{\mu-\lambda}
 \]
 
-Thời gian chờ trung bình trong hàng đợi, chưa gồm thời gian phục vụ:
+Average waiting time in the queue, excluding service time:
 
 \[
 W_q=\frac{\lambda}{\mu(\mu-\lambda)}
 =\frac{\rho}{\mu-\lambda}
 \]
 
-### Ví dụ: tài nguyên phục vụ 1.000 packet mỗi giây
+### Example: A Resource Serving 1,000 Packets per Second
 
-Giả sử:
+Suppose:
 
-- \(\mu=1000\) packet/s.
-- Thời gian phục vụ trung bình \(S=1/1000=0,001\) s = 1 ms.
+- \(\mu=1000\) packets/s.
+- Average service time \(S=1/1000=0.001\) s = 1 ms.
 
-Khi tốc độ đến là 800 packet/s:
+When arrival rate is 800 packets/s:
 
 \[
 \rho=\frac{800}{1000}=0,8
@@ -279,7 +279,7 @@ W=\frac{1}{1000-800}=0,005\text{ s}=5\text{ ms}
 W_q=5-1=4\text{ ms}
 \]
 
-Khi tốc độ đến tăng lên 950 packet/s:
+When arrival rate increases to 950 packets/s:
 
 \[
 \rho=\frac{950}{1000}=0,95
@@ -293,42 +293,42 @@ W=\frac{1}{1000-950}=0,02\text{ s}=20\text{ ms}
 W_q=20-1=19\text{ ms}
 \]
 
-Tốc độ đến chỉ tăng từ 800 lên 950 packet/s, nhưng thời gian chờ trung bình trong mô hình tăng từ 4 ms lên 19 ms. Đây là lý do độ trễ có thể tăng rất nhanh khi một liên kết hoặc hàng đợi tiến sát mức bão hòa.
+Arrival rate rose only from 800 to 950 packets/s, yet average queuing wait in the model jumped from 4 ms to 19 ms. This illustrates why latency can escalate rapidly as a link or queue nears saturation.
 
-| Tốc độ đến \(\lambda\) | Mức sử dụng \(\rho\) | Thời gian phục vụ \(S\) | Chờ trung bình \(W_q\) | Thời gian trong hệ thống \(W\) |
+| Arrival rate \(\lambda\) | Utilization \(\rho\) | Service time \(S\) | Average wait \(W_q\) | Total system time \(W\) |
 |---:|---:|---:|---:|---:|
-| 500 packet/s | 0,50 | 1 ms | 1 ms | 2 ms |
-| 800 packet/s | 0,80 | 1 ms | 4 ms | 5 ms |
-| 900 packet/s | 0,90 | 1 ms | 9 ms | 10 ms |
-| 950 packet/s | 0,95 | 1 ms | 19 ms | 20 ms |
+| 500 packets/s | 0.50 | 1 ms | 1 ms | 2 ms |
+| 800 packets/s | 0.80 | 1 ms | 4 ms | 5 ms |
+| 900 packets/s | 0.90 | 1 ms | 9 ms | 10 ms |
+| 950 packets/s | 0.95 | 1 ms | 19 ms | 20 ms |
 
-Các con số là giá trị kỳ vọng theo M/M/1. Hàng đợi mạng thực có buffer hữu hạn, burst, nhiều lớp ưu tiên và kích thước gói khác nhau; không dùng bảng này để dự báo chính xác latency của một router cụ thể.
+These figures are expected values under M/M/1. Real network queues have finite buffers, bursts, multiple priority classes, and varying packet sizes; do not use this table to predict the exact latency of a specific router.
 
-## 7. Quan hệ giữa queueing delay và kích thước gói
+## 7. Relationship Between Queuing Delay and Packet Size
 
-Trong mạng packet-switched, một output link thường phục vụ gói theo thứ tự hoặc theo scheduler. Gói dài chiếm link lâu hơn gói ngắn vì transmission delay \(L/R\) lớn hơn.
+In packet-switched networks, an output link typically serves packets sequentially or via a scheduler. Long packets occupy the link longer than short packets because transmission delay \(L/R\) is larger.
 
-Nếu cùng một link 100 Mbps:
+On the same 100 Mbps link:
 
-| Kích thước gói | Số bit | Transmission delay |
+| Packet size | Bits | Transmission delay |
 |---:|---:|---:|
-| 500 byte | 4.000 bit | 0,04 ms |
-| 1.500 byte | 12.000 bit | 0,12 ms |
-| 9.000 byte | 72.000 bit | 0,72 ms |
+| 500 bytes | 4,000 bits | 0.04 ms |
+| 1,500 bytes | 12,000 bits | 0.12 ms |
+| 9,000 bytes | 72,000 bits | 0.72 ms |
 
-Gói lớn đứng trước có thể làm gói nhỏ phía sau phải chờ lâu hơn. Đây là một dạng head-of-line waiting trong queue FIFO. Scheduler có thể thay đổi thứ tự hoặc chia sẻ tài nguyên theo lớp, nhưng cũng có thể tạo trade-off về fairness và latency.
+A large packet ahead in the queue forces smaller packets behind it to wait longer. This is a form of head-of-line waiting in a FIFO queue. Schedulers can reorder or share resources across classes, though this also introduces trade-offs in fairness and latency.
 
-### FIFO, priority và weighted scheduling
+### FIFO, Priority, and Weighted Scheduling
 
-- **FIFO:** phục vụ theo thứ tự đến. Dễ hiểu và công bằng theo thứ tự đến, nhưng gói nhỏ có thể chờ sau gói lớn.
-- **Strict priority:** queue ưu tiên cao được phục vụ trước. Độ trễ của lớp ưu tiên có thể thấp, nhưng lớp thấp có nguy cơ starvation nếu tải ưu tiên cao liên tục.
-- **Weighted fair queuing (WFQ) hoặc scheduler có trọng số:** chia sẻ năng lực theo trọng số, giúp kiểm soát fairness và giới hạn thời gian chờ giữa các lớp.
+- **FIFO:** serves in arrival order. Simple and fair by arrival sequence, though small packets can wait behind large packets.
+- **Strict priority:** high-priority queues are served first. Latency for prioritized classes can stay low, while lower classes risk starvation if high-priority traffic is continuous.
+- **Weighted fair queuing (WFQ) or weighted schedulers:** share capacity according to weights, helping control fairness and bound waiting times across classes.
 
-QoS không làm tăng bandwidth vật lý. Nó quyết định cách phân phối thời gian phục vụ giữa các luồng.
+QoS does not increase physical bandwidth. It determines how service time is distributed among flows.
 
-## 8. Độ trễ trên nhiều hop
+## 8. Multi-Hop Delay
 
-Một gói đi qua nhiều router hoặc switch sẽ chịu các thành phần độ trễ ở từng chặng. Với mô hình store-and-forward và phạm vi tính từ khi gói bắt đầu được gửi đến khi bit cuối cùng đến đích:
+A packet traversing multiple routers or switches incurs delay components at each hop. Under a store-and-forward model measured from when the packet begins transmission until its last bit reaches the destination:
 
 \[
 d_{end-to-end}
@@ -336,62 +336,62 @@ d_{end-to-end}
 (d_{proc,i}+d_{queue,i}+d_{trans,i}+d_{prop,i})
 \]
 
-Trong đó \(H\) là số liên kết/hop được mô hình hóa. Cần xác định ranh giới đo để không cộng trùng processing delay của cùng một thiết bị hoặc bỏ sót thời gian xử lý tại host.
+Where \(H\) is the number of modeled links/hops. Measurement boundaries must be clearly defined so processing delay at the same device is not double-counted and host processing time is not omitted.
 
-### Ví dụ ba hop
+### Three-Hop Example
 
-Giả sử gói 1.500 byte đi qua ba liên kết 100 Mbps. Transmission delay trên mỗi liên kết là 0,12 ms. Các thành phần còn lại được cho trong bảng:
+Suppose a 1,500-byte packet traverses three 100 Mbps links. Transmission delay on each link is 0.12 ms. Remaining components are given in the table:
 
-| Hop | Processing | Queueing | Transmission | Propagation | Tổng |
+| Hop | Processing | Queuing | Transmission | Propagation | Total |
 |---|---:|---:|---:|---:|---:|
-| Access switch | 0,02 ms | 0,10 ms | 0,12 ms | 0,01 ms | 0,25 ms |
-| Router biên | 0,05 ms | 1,50 ms | 0,12 ms | 0,50 ms | 2,17 ms |
-| Router WAN | 0,05 ms | 0,20 ms | 0,12 ms | 4,00 ms | 4,37 ms |
-| **Tổng** | **0,12 ms** | **1,80 ms** | **0,36 ms** | **4,51 ms** | **6,79 ms** |
+| Access switch | 0.02 ms | 0.10 ms | 0.12 ms | 0.01 ms | 0.25 ms |
+| Edge router | 0.05 ms | 1.50 ms | 0.12 ms | 0.50 ms | 2.17 ms |
+| WAN router | 0.05 ms | 0.20 ms | 0.12 ms | 4.00 ms | 4.37 ms |
+| **Total** | **0.12 ms** | **1.80 ms** | **0.36 ms** | **4.51 ms** | **6.79 ms** |
 
-Tổng độ trễ một chiều theo mô hình là:
+Total one-way delay according to the model is:
 
 \[
 0,12+1,80+0,36+4,51=6,79\text{ ms}
 \]
 
-Trong ví dụ, propagation delay là thành phần lớn nhất, còn router biên tạo queueing delay lớn nhất. Nếu chỉ tăng bandwidth của các liên kết, phần propagation 4,51 ms gần như không đổi. Nếu giảm tải hoặc cải thiện queue management tại router biên, có thể giảm 1,5 ms queueing trong điều kiện tương ứng.
+In this example, propagation delay is the largest component overall, while the edge router generates the largest queuing delay. Increasing link bandwidth alone leaves the 4.51 ms propagation component virtually unchanged. Reducing load or improving queue management at the edge router can reduce the 1.5 ms queuing component under corresponding conditions.
 
-## 9. Store-and-forward và cut-through switching
+## 9. Store-and-Forward vs. Cut-Through Switching
 
-Các switch có thể dùng cách khác nhau để quyết định thời điểm bắt đầu chuyển tiếp frame.
+Switches can use different approaches to decide when to begin forwarding a frame.
 
-### Store-and-forward
+### Store-and-Forward
 
-Switch nhận toàn bộ frame vào buffer, sau đó mới kiểm tra và chuyển tiếp. Cách này cho phép kiểm tra frame đầy đủ, ví dụ kiểm tra FCS trước khi gửi ra cổng tiếp theo.
+The switch receives the entire frame into a buffer before inspecting and forwarding it. This allows full frame validation, such as checking the FCS before transmitting out the next port.
 
-Đổi lại, switch phải đợi thời gian nhận toàn bộ frame trước khi bắt đầu transmission ở link tiếp theo. Với nhiều hop store-and-forward, serialization delay của một frame có thể được cộng ở từng link.
+In return, the switch must wait to receive the entire frame before beginning transmission on the next link. Across multiple store-and-forward hops, a frame's serialization delay can accumulate at each link.
 
-### Cut-through
+### Cut-Through
 
-Switch bắt đầu chuyển tiếp frame sau khi đã nhận đủ phần header cần thiết để xác định cổng ra. Nó không cần đợi toàn bộ frame đến trước khi bắt đầu truyền ở link tiếp theo.
+The switch begins forwarding the frame after receiving enough of the header to determine the outgoing port. It does not wait for the entire frame to arrive before starting transmission on the next link.
 
-Cut-through có thể giảm latency chuyển tiếp, đặc biệt với frame lớn và đường đi ngắn. Tuy nhiên:
+Cut-through can reduce forwarding latency, particularly for large frames and short paths. However:
 
-- Switch có thể chuyển tiếp frame trước khi biết CRC/FCS cuối frame có hợp lệ hay không.
-- Nếu cổng ra chậm hơn cổng vào, switch vẫn cần buffer và có thể phải chờ.
-- Tính năng, điều kiện kích hoạt và mức giảm latency phụ thuộc thiết bị.
+- The switch may begin forwarding a frame before knowing whether the trailing CRC/FCS is valid.
+- If the outgoing port is slower than the incoming port, the switch still needs buffering and may have to wait.
+- Availability, trigger conditions, and actual latency savings depend on the device.
 
-### So sánh
+### Comparison
 
-| Đặc điểm | Store-and-forward | Cut-through |
+| Characteristic | Store-and-forward | Cut-through |
 |---|---|---|
-| Bắt đầu forward | Sau khi nhận toàn bộ frame | Sau khi nhận đủ header cần thiết |
-| Kiểm tra FCS trước forward | Có thể kiểm tra frame đầy đủ | Không thể chờ FCS cuối frame trước khi bắt đầu |
-| Latency cho frame lớn | Thường cao hơn | Có thể thấp hơn |
-| Buffering | Cần lưu frame trước khi forward | Vẫn cần buffer trong các tình huống tốc độ/cổng không tương thích |
-| Đánh đổi | Kiểm tra frame đầy đủ | Giảm thời gian chờ nhưng có thể forward frame lỗi trước khi phát hiện |
+| Forwarding starts | After receiving the entire frame | After receiving enough header |
+| FCS check before forward | Can inspect the complete frame | Cannot wait for the trailing FCS before starting |
+| Latency for large frames | Typically higher | Potentially lower |
+| Buffering | Must store frame before forwarding | Still needs buffering for port-speed mismatches |
+| Trade-off | Full frame verification | Lower waiting time, but may forward corrupted frames before detection |
 
-## 10. Pipelining: latency của một gói và throughput của nhiều gói
+## 10. Pipelining: Single-Packet Latency vs. Multi-Packet Throughput
 
-Một nhầm lẫn phổ biến là cho rằng nếu một gói mất 10 ms để đi hết đường, thì cứ 100 gói sẽ mất 1 giây. Điều đó chỉ đúng với mô hình truyền tuần tự không có pipeline và không có chồng lấp.
+A common misconception is assuming that if one packet takes 10 ms to cross a path, 100 packets will take 1 second. That holds only in a strictly sequential model with no pipelining and no overlap.
 
-Trong mạng, các gói khác nhau có thể đồng thời nằm trên các liên kết khác nhau. Khi gói A đang lan truyền trên link 2, gói B có thể đã được truyền trên link 1. Đây là pipelining.
+In networks, different packets can simultaneously be on different links. While packet A is propagating on link 2, packet B can already be transmitting on link 1. This is pipelining.
 
 ~~~mermaid
 sequenceDiagram
@@ -403,22 +403,22 @@ sequenceDiagram
     R->>S: Forward packet 1
     H->>R: Packet 3
     R->>S: Forward packet 2
-    Note over H,S: Nhiều packet có thể cùng nằm trên các link khác nhau
+    Note over H,S: Multiple packets can occupy different links concurrently
     R->>S: Forward packet 3
 ~~~
 
-Với một luồng dài, throughput sau khi pipeline được lấp đầy thường bị giới hạn bởi bottleneck link, congestion control, cửa sổ truyền và tốc độ xử lý. Latency của từng gói vẫn phụ thuộc thời gian đi qua toàn đường.
+For a long flow, once the pipeline is filled, throughput is typically limited by the bottleneck link, congestion control, transmission window, and processing speed. Individual packet latency still depends on the time required to traverse the whole path.
 
-Do đó:
+Therefore:
 
-- **Latency** trả lời một gói hoặc một request cần bao lâu để hoàn tất.
-- **Throughput** trả lời trong một đơn vị thời gian có bao nhiêu dữ liệu hoặc gói được chuyển thành công.
+- **Latency** answers how long one packet or request takes to complete.
+- **Throughput** answers how much data or how many packets are successfully transferred per unit of time.
 
-Một đường truyền có thể có latency cao nhưng throughput lớn nếu có đủ dữ liệu đang bay trên đường đi và không bị giới hạn bởi cửa sổ hoặc congestion.
+A path can have high latency yet high throughput if enough data is in flight along the path and it is not constrained by windows or congestion.
 
-## 11. Tính nhanh các thành phần độ trễ
+## 11. Quick Calculation of Delay Components
 
-Đoạn mã sau là công cụ tính gần đúng cho một liên kết. Nó tách thời gian serialization và propagation; processing và queueing được truyền vào từ kết quả đo hoặc giả định của bài toán.
+The following code snippet is an approximation helper for a single link. It separates serialization and propagation times; processing and queuing delays are passed in from measurements or problem assumptions.
 
 ~~~python
 def link_delay_ms(
@@ -461,103 +461,103 @@ print(link_delay_ms(
 ))
 ~~~
 
-Với tham số trên:
+With the parameters above:
 
-- Transmission delay = 0,12 ms.
+- Transmission delay = 0.12 ms.
 - Propagation delay = 5 ms.
-- Processing delay = 0,05 ms.
-- Queueing delay = 0,2 ms.
-- Tổng = 5,37 ms.
+- Processing delay = 0.05 ms.
+- Queuing delay = 0.2 ms.
+- Total = 5.37 ms.
 
-Đây là mô hình cho một liên kết giả định. Nếu áp dụng cho nhiều hop, tính riêng từng liên kết và từng thiết bị, rồi cộng theo đúng phạm vi đo. Không cộng một thành phần hai lần nếu điểm bắt đầu/kết thúc đo đã bao gồm nó.
+This models a single hypothetical link. When applying to multiple hops, compute each link and device separately, then sum according to the exact measurement boundaries. Do not double-count a component if the start/end measurement points already include it.
 
-## 12. Cách xác định thành phần đang chi phối
+## 12. How to Identify the Dominant Component
 
-Không nên kết luận nguyên nhân chỉ từ một lần ping. Hãy quan sát hệ thống ở nhiều điều kiện và nhiều điểm đo.
+Do not jump to conclusions from a single ping. Observe the system across multiple conditions and measurement points.
 
-### Dấu hiệu transmission delay đáng kể
+### Signs of Significant Transmission Delay
 
-- Gói lớn mất nhiều thời gian serialization hơn gói nhỏ trên cùng link.
-- Tăng bandwidth làm giảm thời gian truyền của payload lớn.
-- Link rate hoặc output capacity thấp hơn rõ rệt so với lượng dữ liệu cần gửi.
+- Large packets take noticeably longer serialization time than small packets on the same link.
+- Increasing bandwidth reduces transfer time for large payloads.
+- Link rate or output capacity is markedly low relative to the amount of data being sent.
 
-Phép đo phù hợp: kiểm tra link speed, kích thước frame, tốc độ output, thời gian chiếm dụng liên kết và throughput.
+Suitable measurements: check link speed, frame size, output rate, link occupancy time, and throughput.
 
-### Dấu hiệu propagation delay chi phối
+### Signs of Dominant Propagation Delay
 
-- RTT ổn định tương đối dù tải thấp.
-- Đường đi vật lý dài hoặc đi qua tuyến WAN/vệ tinh.
-- Tăng bandwidth ít làm RTT thay đổi.
+- RTT stays relatively stable even under low load.
+- Physical path is long or crosses WAN/satellite links.
+- Increasing bandwidth barely changes RTT.
 
-Phép đo phù hợp: xác định topology, vị trí endpoint, tuyến cáp và đo RTT ở nhiều thời điểm. Traceroute có thể gợi ý đường đi nhưng không cung cấp chính xác khoảng cách vật lý.
+Suitable measurements: check topology, endpoint locations, cable routes, and measure RTT over multiple times. Traceroute can hint at paths, though it does not give exact physical distances.
 
-### Dấu hiệu processing delay tăng
+### Signs of Elevated Processing Delay
 
-- Một thiết bị cụ thể có thời gian xử lý cao.
-- CPU, firewall inspection, NAT hoặc packet processing quá tải.
-- Gói có thể bị chậm ngay cả khi output queue ngắn.
+- A specific device shows high handling time.
+- CPU, firewall inspection, NAT, or packet processing is overloaded.
+- Packets are delayed even when output queues are short.
 
-Phép đo phù hợp: telemetry của thiết bị, CPU utilization, packet processing counters, thời gian xử lý ở proxy/service và so sánh fast path với slow path.
+Suitable measurements: device telemetry, CPU utilization, packet processing counters, proxy/service handling times, and comparing fast path versus slow path.
 
-### Dấu hiệu queueing delay tăng
+### Signs of Elevated Queuing Delay
 
-- RTT tăng mạnh khi bắt đầu tải lớn.
-- Độ trễ giảm khi ngừng tải.
-- Output queue hoặc buffer occupancy tăng.
-- Có drop, ECN marking hoặc retransmission cùng thời điểm.
+- RTT jumps sharply when heavy load begins.
+- Latency drops when load stops.
+- Output queue depth or buffer occupancy rises.
+- Drops, ECN markings, or retransmissions occur at the same time.
 
-Phép đo phù hợp: queue depth, queueing time, interface utilization, drop counters, ECN marks và latency khi idle so với latency khi tải.
+Suitable measurements: queue depth, queuing time, interface utilization, drop counters, ECN marks, and idle latency versus loaded latency.
 
-### Bảng chọn hướng điều tra
+### Diagnostic Direction Table
 
-| Dấu hiệu | Thành phần nghi ngờ | Hướng kiểm tra |
+| Symptom | Suspected component | Direction to inspect |
 |---|---|---|
-| Gói lớn chậm hơn trên link tốc độ thấp | Transmission | Kích thước gói, link rate, bottleneck bandwidth. |
-| RTT cao ổn định theo khoảng cách | Propagation | Topology, vị trí, tuyến vật lý, RTT nền. |
-| Một router hoặc firewall thêm thời gian | Processing | CPU, fast path, ACL/NAT/inspection. |
-| RTT tăng mạnh khi tải tăng | Queueing | Queue depth, buffer, congestion, scheduler. |
-| Throughput cao nhưng phản hồi vẫn chậm | Propagation/processing/queueing | Đo từng chặng và thời gian xử lý ứng dụng. |
+| Large packets slower on low-speed link | Transmission | Packet size, link rate, bottleneck bandwidth. |
+| RTT consistently high matching distance | Propagation | Topology, locations, physical path, baseline RTT. |
+| A router or firewall adds delay | Processing | CPU, fast path, ACL/NAT/inspection. |
+| RTT spikes sharply as load increases | Queuing | Queue depth, buffers, congestion, scheduler. |
+| High throughput yet slow responses | Propagation/processing/queuing | Measure per hop and application handling time. |
 
-## 13. Các biện pháp giảm độ trễ theo nguyên nhân
+## 13. Delay Mitigation Measures by Cause
 
-| Thành phần | Biện pháp có thể áp dụng | Giới hạn cần nhớ |
+| Component | Applicable measures | Limitations to keep in mind |
 |---|---|---|
-| Transmission | Tăng bandwidth, giảm payload, nén, tối ưu packetization | Nén tiêu tốn CPU; bandwidth không rút ngắn propagation. |
-| Propagation | Đặt server/cache gần client, chọn tuyến ngắn hơn, edge computing | Bị giới hạn bởi khoảng cách và hạ tầng vật lý. |
-| Processing | Tối ưu forwarding path, giảm rule dư thừa, tăng năng lực xử lý | Tăng CPU không giải quyết queue ở link khác. |
-| Queueing | Giảm tải, shaping, AQM, QoS, scheduler phù hợp, thêm capacity | Ưu tiên một lớp có thể làm lớp khác chờ lâu hơn. |
+| Transmission | Increase bandwidth, reduce payload, compress, optimize packetization | Compression costs CPU; bandwidth does not shorten propagation. |
+| Propagation | Place servers/caches closer to clients, choose shorter routes, edge computing | Constrained by physical distance and infrastructure. |
+| Processing | Optimize forwarding path, remove redundant rules, increase processing capacity | Faster CPU does not clear queues on another link. |
+| Queuing | Reduce load, shaping, AQM, QoS, proper scheduling, add capacity | Prioritizing one class can make other classes wait longer. |
 
-### Giảm queueing không đồng nghĩa xóa mọi buffer
+### Reducing Queuing Does Not Mean Eliminating All Buffers
 
-Buffer giúp hấp thụ burst ngắn và tránh drop ngay lập tức. Xóa buffer hoàn toàn có thể làm packet loss tăng khi nhiều gói đến đồng thời. Mục tiêu là quản lý hàng đợi ở mức phù hợp, tránh queue kéo dài và đảm bảo chính sách phục vụ hợp lý.
+Buffers absorb short bursts and prevent immediate drops. Eliminating buffers completely can increase packet loss when multiple packets arrive concurrently. The goal is managing queues at an appropriate level, avoiding prolonged queue buildup, and enforcing sensible service policies.
 
-### Cân bằng latency và throughput
+### Balancing Latency and Throughput
 
-Một số kỹ thuật tối ưu throughput có thể làm latency tăng, ví dụ gom nhiều dữ liệu trước khi gửi hoặc giữ gói trong buffer lớn. Ngược lại, giảm batch size có thể cải thiện response time nhưng làm overhead trên mỗi byte tăng.
+Some techniques that optimize throughput can increase latency—for example, batching data before sending or holding packets in large buffers. Conversely, shrinking batch sizes can improve response time while increasing per-byte overhead.
 
-Hệ thống cần chọn mục tiêu theo loại ứng dụng: thoại/video và game nhạy với latency/jitter; backup và truyền tệp lớn thường ưu tiên throughput; RPC có thể cần cả p95/p99 latency lẫn throughput ổn định.
+Systems must choose targets based on application type: voice/video and gaming are sensitive to latency/jitter; backups and bulk transfers usually prioritize throughput; RPCs may require both low p95/p99 latency and steady throughput.
 
-## 14. Những hiểu lầm thường gặp
+## 14. Common Misconceptions
 
-- **Transmission và propagation là một:** transmission phụ thuộc số bit và tốc độ liên kết; propagation phụ thuộc khoảng cách và môi trường.
-- **Tăng bandwidth làm tín hiệu đi nhanh hơn:** bandwidth giảm serialization time, không đổi vận tốc lan truyền trong cáp.
-- **Router xử lý gói là toàn bộ processing delay:** còn có thể có thời gian ở host, NIC, firewall, proxy và ứng dụng tùy phạm vi đo.
-- **Queueing delay là thời gian truyền gói:** queueing là thời gian chờ; transmission là thời gian chiếm liên kết để đưa bit lên đường.
-- **Queueing luôn cố định:** nó thay đổi theo tải, burst, scheduler và kích thước gói.
-- **Router có CPU nhanh thì không thể có queueing delay:** output link vẫn có thể bão hòa dù CPU xử lý rất nhanh.
-- **Một gói đi qua nhiều hop thì mọi gói phải chờ hết gói trước:** pipeline cho phép nhiều gói cùng tồn tại trên các link khác nhau.
-- **RTT bằng hai lần propagation delay:** RTT còn gồm transmission, queueing, processing và đường về có thể khác đường đi.
-- **M/M/1 dự báo chính xác mọi router:** đây là mô hình lý thuyết với giả định cụ thể, hữu ích để hiểu xu hướng.
-- **Buffer lớn luôn tốt:** buffer lớn có thể giữ gói quá lâu và làm latency tăng.
-- **QoS làm tăng capacity:** QoS phân phối năng lực hiện có theo chính sách.
+- **Transmission and propagation are the same:** transmission depends on bit count and link rate; propagation depends on distance and medium.
+- **Increasing bandwidth makes signals travel faster:** bandwidth reduces serialization time, without changing signal propagation velocity in cables.
+- **Router packet processing is the entire processing delay:** host, NIC, firewall, proxy, and application time may also be included depending on measurement scope.
+- **Queuing delay is packet transmission time:** queuing is waiting time; transmission is link occupancy time to push bits onto the wire.
+- **Queuing is always constant:** it varies with load, bursts, schedulers, and packet sizes.
+- **A router with a fast CPU cannot have queuing delay:** an output link can still saturate even when CPU processing is very fast.
+- **When packets cross multiple hops, every packet waits for the entire previous packet:** pipelining allows multiple packets to coexist on different links.
+- **RTT equals twice the propagation delay:** RTT also includes transmission, queuing, and processing, and the return path may differ from the outbound path.
+- **M/M/1 accurately predicts every router:** it is a theoretical model with specific assumptions, useful for understanding trends.
+- **Larger buffers are always better:** oversized buffers can hold packets too long and drive up latency.
+- **QoS increases capacity:** QoS allocates existing capacity according to policy.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-### Bài 1 – Transmission delay
+### Exercise 1 – Transmission Delay
 
-Một gói có kích thước 2.000 byte được truyền qua liên kết 20 Mbps. Tính transmission delay, bỏ qua overhead ngoài kích thước đã cho.
+A 2,000-byte packet is transmitted over a 20 Mbps link. Calculate the transmission delay, ignoring overhead outside the given size.
 
-Gợi ý:
+Hint:
 
 \[
 L=2000\times 8=16000\text{ bit}
@@ -568,35 +568,35 @@ d_{trans}=\frac{16000}{20\times 10^6}
 =0,8\text{ ms}
 \]
 
-### Bài 2 – Propagation delay
+### Exercise 2 – Propagation Delay
 
-Hai router cách nhau 600 km theo tuyến cáp quang có vận tốc lan truyền \(2\times10^8\) m/s. Tính propagation delay một chiều:
+Two routers are 600 km apart along an optical fiber route with a propagation speed of \(2\times10^8\) m/s. Calculate the one-way propagation delay:
 
 \[
 d_{prop}=\frac{600.000}{2\times10^8}
 =0,003\text{ s}=3\text{ ms}
 \]
 
-### Bài 3 – Tổng độ trễ một hop
+### Exercise 3 – Total Single-Hop Delay
 
-Một gói có:
+A packet has:
 
-- Processing delay: 0,04 ms.
-- Queueing delay: 0,6 ms.
-- Transmission delay: 0,2 ms.
-- Propagation delay: 1,5 ms.
+- Processing delay: 0.04 ms.
+- Queuing delay: 0.6 ms.
+- Transmission delay: 0.2 ms.
+- Propagation delay: 1.5 ms.
 
-Tổng độ trễ:
+Total delay:
 
 \[
 d=0,04+0,6+0,2+1,5=2,34\text{ ms}
 \]
 
-Queueing delay là thành phần lớn nhất trong ví dụ. Tối ưu CPU router chỉ tác động 0,04 ms; giảm hàng đợi có tiềm năng tác động lớn hơn.
+Queuing delay is the largest component in this example. Optimizing the router CPU affects only 0.04 ms; reducing queuing has greater potential impact.
 
-### Bài 4 – Hàng đợi M/M/1
+### Exercise 4 – M/M/1 Queue
 
-Một server phục vụ trung bình 2.000 packet/s. Tốc độ đến là 1.800 packet/s. Tính \(\rho\), \(W\) và \(W_q\):
+A server serves an average of 2,000 packets/s. The arrival rate is 1,800 packets/s. Calculate \(\rho\), \(W\), and \(W_q\):
 
 \[
 \rho=\frac{1800}{2000}=0,9
@@ -611,63 +611,63 @@ W_q=\frac{1800}{2000(2000-1800)}
 =0,0045\text{ s}=4,5\text{ ms}
 \]
 
-Thời gian phục vụ trung bình là 0,5 ms; thời gian còn lại trong \(W\) là thời gian chờ trung bình.
+Average service time is 0.5 ms; the remaining time in \(W\) is average waiting time.
 
-### Bài 5 – Đọc một đường đi nhiều hop
+### Exercise 5 – Reading a Multi-Hop Path
 
-Một đường đi có ba hop. Processing delay lần lượt là 0,03; 0,04; 0,05 ms. Queueing delay lần lượt là 0,1; 1,2; 0,2 ms. Transmission delay mỗi hop là 0,1 ms. Propagation delay lần lượt là 0,2; 0,8; 2 ms.
+A path has three hops. Processing delays are 0.03, 0.04, and 0.05 ms respectively. Queuing delays are 0.1, 1.2, and 0.2 ms respectively. Transmission delay per hop is 0.1 ms. Propagation delays are 0.2, 0.8, and 2 ms respectively.
 
-Tính tổng theo từng thành phần:
+Sum by component:
 
 - Processing: \(0,03+0,04+0,05=0,12\) ms.
-- Queueing: \(0,1+1,2+0,2=1,5\) ms.
+- Queuing: \(0,1+1,2+0,2=1,5\) ms.
 - Transmission: \(3\times0,1=0,3\) ms.
 - Propagation: \(0,2+0,8+2=3\) ms.
 
-Tổng:
+Total:
 
 \[
 d_{end-to-end}=0,12+1,5+0,3+3=4,92\text{ ms}
 \]
 
-Hop thứ hai là nơi có queueing delay lớn nhất. Hop thứ ba đóng góp propagation delay lớn nhất.
+The second hop has the largest queuing delay. The third hop contributes the largest propagation delay.
 
-## 16. Quy trình phân tích độ trễ
+## 16. Latency Analysis Workflow
 
-Khi điều tra một ứng dụng hoặc đường truyền chậm, có thể làm theo trình tự:
+When investigating a slow application or link, follow this sequence:
 
-1. **Xác định phạm vi:** đo một liên kết, một hop, RTT hay toàn bộ thời gian request.
-2. **Xác định đơn vị và kích thước:** bit/byte, packet/frame, ms/s; ghi rõ overhead có được tính hay không.
-3. **Đo baseline khi tải thấp:** lấy RTT và thời gian xử lý nền để nhận diện thành phần gần như cố định.
-4. **Đo khi có tải:** quan sát queue depth, latency, throughput, drop và ECN.
-5. **Tách từng hop:** dùng telemetry hoặc phép đo ở các điểm phù hợp; tránh coi một hop không trả lời traceroute là điểm mất gói.
-6. **Tính transmission:** dùng kích thước thực truyền và link rate.
-7. **Ước lượng propagation:** dựa trên khoảng cách/tuyến và vận tốc môi trường; kiểm tra với RTT nền.
-8. **Đo processing:** kiểm tra thời gian xử lý tại router, firewall, proxy và server.
-9. **Tìm hàng đợi:** so sánh latency idle với latency under load và xem queue occupancy.
-10. **Thử thay đổi có kiểm soát:** thay một biến, đo lại cùng workload và xác nhận không làm xấu lớp traffic khác.
+1. **Define scope:** measuring one link, one hop, RTT, or total request time.
+2. **Clarify units and sizes:** bits/bytes, packets/frames, ms/s; note whether overhead is included.
+3. **Measure idle baseline:** capture RTT and baseline processing time to identify near-constant components.
+4. **Measure under load:** observe queue depth, latency, throughput, drops, and ECN.
+5. **Isolate hops:** use telemetry or measurements at appropriate points; avoid assuming a non-responding traceroute hop is dropping traffic.
+6. **Compute transmission:** use actual transmitted size and link rate.
+7. **Estimate propagation:** use physical distance/route and medium speed; cross-check against idle RTT.
+8. **Measure processing:** inspect handling times at routers, firewalls, proxies, and servers.
+9. **Locate queuing:** compare idle latency with loaded latency and inspect queue occupancy.
+10. **Test controlled changes:** alter one variable, re-measure the same workload, and verify no other traffic class degrades.
 
-## 17. Tự kiểm tra mức độ hiểu
+## 17. Self-Check Questions
 
-1. Transmission delay được tính bằng công thức nào? Các đại lượng có đơn vị gì?
-2. Vì sao propagation delay không giảm khi tăng bandwidth?
-3. Một frame 1.500 byte đi trên link 100 Mbps cần bao nhiêu thời gian serialization?
-4. Một tuyến cáp quang dài 2.000 km có propagation delay một chiều xấp xỉ bao nhiêu nếu tín hiệu lan truyền ở \(2\times10^8\) m/s?
-5. Processing delay và queueing delay khác nhau thế nào?
-6. Những hàng đợi nào có thể tồn tại từ host đến router?
-7. Vì sao queueing delay tăng nhanh khi \(\rho\) tiến gần 1 trong mô hình M/M/1?
-8. Điều kiện ổn định của M/M/1 là gì?
-9. Vì sao M/M/1 chỉ là mô hình xấp xỉ cho mạng thực?
-10. Store-and-forward khác cut-through ở thời điểm bắt đầu chuyển tiếp như thế nào?
-11. Pipelining làm thay đổi throughput của nhiều gói ra sao mà không xóa latency của từng gói?
-12. Nếu RTT tăng mạnh khi tải tăng, thành phần nào cần được kiểm tra đầu tiên?
-13. Nếu RTT cao ổn định dù link bandwidth lớn, cần điều tra yếu tố nào?
-14. Vì sao QoS có thể giảm latency cho một lớp nhưng làm lớp khác chờ lâu hơn?
+1. What formula calculates transmission delay? What units do the variables have?
+2. Why does propagation delay not decrease when bandwidth increases?
+3. How much serialization time does a 1,500-byte frame require on a 100 Mbps link?
+4. Approximately what is the one-way propagation delay on a 2,000 km fiber route if signals propagate at \(2\times10^8\) m/s?
+5. How do processing delay and queuing delay differ?
+6. What queues can exist between a host and a router?
+7. Why does queuing delay rise sharply as \(\rho\) approaches 1 in the M/M/1 model?
+8. What is the stability condition for M/M/1?
+9. Why is M/M/1 only an approximation for real networks?
+10. How does store-and-forward differ from cut-through in when forwarding starts?
+11. How does pipelining change multi-packet throughput without eliminating per-packet latency?
+12. If RTT spikes sharply when load increases, which component should be checked first?
+13. If RTT stays consistently high despite large link bandwidth, which factor should be investigated?
+14. Why can QoS lower latency for one class while making another class wait longer?
 
-Nếu có thể tính riêng \(L/R\) và \(D/V\), phân biệt thời gian xử lý với thời gian chờ, cộng độ trễ theo hop và giải thích tác động của mức sử dụng hàng đợi, bạn đã có nền tảng để phân tích latency của một đường truyền thực tế.
+If you can compute \(L/R\) and \(D/V\) separately, distinguish processing time from waiting time, sum delays across hops, and explain the impact of queue utilization, you have the foundation to analyze real-world link latency.
 
-## Kết luận
+## Conclusion
 
-Độ trễ của một gói tin hình thành từ nhiều nguồn. Transmission delay là thời gian đưa bit lên liên kết; propagation delay là thời gian tín hiệu đi qua khoảng cách; processing delay là thời gian thiết bị xử lý gói; queueing delay là thời gian chờ tài nguyên. Các thành phần này lặp lại qua nhiều hop và có thể chi phối khác nhau tùy kích thước gói, bandwidth, khoảng cách, năng lực thiết bị và tải mạng.
+A packet's delay arises from multiple sources. Transmission delay is the time to put bits onto the link; propagation delay is the time for signals to cross distance; processing delay is the time devices spend handling packets; queuing delay is the time spent waiting for resources. These components repeat across hops and dominate differently depending on packet size, bandwidth, distance, device capability, and network load.
 
-Muốn giảm latency cần xác định đúng thành phần chi phối. Tăng bandwidth chỉ trực tiếp giảm serialization; đặt dịch vụ gần người dùng giảm propagation; tối ưu forwarding giảm processing; kiểm soát congestion và hàng đợi giảm queueing. Mô hình M/M/1 giúp hiểu vì sao hàng đợi tăng nhanh gần bão hòa, còn store-and-forward, cut-through và pipelining giải thích cách thiết bị chuyển tiếp nhiều gói. Đo lường theo từng hop và trong cả trạng thái idle lẫn under load giúp biến một nhận xét chung như “mạng chậm” thành giả thuyết có thể kiểm chứng.
+Reducing latency requires identifying the dominant component. Increasing bandwidth directly reduces only serialization; placing services closer to users reduces propagation; optimizing forwarding reduces processing; and controlling congestion and queues reduces queuing. The M/M/1 model clarifies why queues grow rapidly near saturation, while store-and-forward, cut-through, and pipelining explain how devices forward streams of packets. Measuring per hop and under both idle and loaded states turns a vague observation like "the network is slow" into testable hypotheses.

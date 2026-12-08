@@ -1,213 +1,213 @@
-# Tìm kiếm, chèn và xóa trong skip list
+# Search, Insert, and Delete in a Skip List
 
-## 1. Vì sao cần skip list?
+## 1. Why do we need a skip list?
 
-Một danh sách liên kết có thứ tự cho phép chèn và xóa một nút nhanh nếu ta đã có con trỏ tới vị trí cần thay đổi. Nhưng để tìm một khóa, ta thường phải đi từ đầu danh sách qua từng nút:
+An ordered linked list allows fast insertion and deletion of a node if you already have a pointer to the position to modify. However, to find a key, you typically have to walk from the head of the list through each node:
 
 \[
 T_{search}=O(n).
 \]
 
-Một cây tìm kiếm cân bằng hỗ trợ tìm kiếm, chèn và xóa trong O(log n), nhưng việc giữ cân bằng đòi hỏi các quy tắc cấu trúc như quay cây hoặc chia/gộp nút.
+A balanced search tree supports search, insert, and delete in O(log n), but maintaining balance requires structural rules such as tree rotations or node splitting/merging.
 
-**Skip list** là một cấu trúc dữ liệu ngẫu nhiên xây trên danh sách liên kết nhiều tầng. Tầng thấp nhất chứa tất cả phần tử theo thứ tự; các tầng cao hơn là những đường liên kết thưa hơn, giúp bỏ qua nhiều nút khi tìm kiếm.
+A **skip list** is a randomized data structure built on multi-level linked lists. The lowest level contains all elements in order; higher levels are sparser link lanes that allow skipping over many nodes during search.
 
-Nhờ chọn chiều cao nút ngẫu nhiên, skip list đạt chi phí kỳ vọng O(log n) cho tìm kiếm, chèn và xóa, trong khi thuật toán cập nhật khá trực tiếp: tìm các nút đứng trước vị trí cần thay đổi rồi điều chỉnh con trỏ.
+By choosing node heights randomly, a skip list achieves O(log n) expected cost for search, insert, and delete, while the update algorithm remains fairly direct: find the nodes immediately preceding the modification position and adjust pointers.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Cấu trúc ngẫu nhiên** này tập trung vào ba thao tác cốt lõi của skip list: tìm kiếm, chèn và xóa.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on invariants, operations, and time/space complexity to choose suitable structures. This lesson in the **Randomized Structures** chapter focuses on the three core operations of a skip list: search, insert, and delete.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích cấu trúc nhiều tầng và vai trò của chiều cao ngẫu nhiên.
-2. Nêu các bất biến thứ tự giữa các tầng.
-3. Mô phỏng tìm kiếm từ tầng cao xuống tầng thấp.
-4. Chèn nút bằng mảng predecessor và cập nhật các con trỏ.
-5. Xóa nút khỏi mọi tầng mà nút xuất hiện.
-6. Phân tích độ phức tạp kỳ vọng và trường hợp xấu nhất.
-7. Cài đặt skip list có thứ tự trong Python.
+1. Explain the multi-level structure and the role of random height.
+2. State the ordering invariants across levels.
+3. Trace a search from upper levels down to lower levels.
+4. Insert a node using a predecessor array and update pointers.
+5. Delete a node from every level in which it appears.
+6. Analyze expected and worst-case complexity.
+7. Implement an ordered skip list in Python.
 
-## 2. Cấu trúc nhiều tầng
+## 2. Multi-level structure
 
-Mỗi nút có một mảng con trỏ forward. Độ dài mảng quyết định số tầng mà nút tham gia:
+Each node has an array of forward pointers. The array length determines how many levels the node participates in:
 
-- Nút có chiều cao 1 xuất hiện ở tầng 0.
-- Nút có chiều cao 2 xuất hiện ở tầng 0 và tầng 1.
-- Nút có chiều cao 3 xuất hiện ở tầng 0, tầng 1 và tầng 2.
+- A node of height 1 appears at level 0.
+- A node of height 2 appears at level 0 and level 1.
+- A node of height 3 appears at level 0, level 1, and level 2.
 
-Tầng 0 là danh sách đầy đủ. Tầng 1 chỉ giữ một số nút của tầng 0. Tầng 2 lại là một tập con thưa hơn của tầng 1.
+Level 0 is the full list. Level 1 keeps only some nodes from level 0. Level 2 is an even sparser subset of level 1.
 
-Ví dụ:
+Example:
 
 ~~~text
-Tầng 2: HEAD --------> 9 ----------------> 19 ---> NIL
+Level 2: HEAD --------> 9 ----------------> 19 ---> NIL
 
-Tầng 1: HEAD ---> 3 --> 9 ------> 12 ----> 19 ---> NIL
+Level 1: HEAD ---> 3 --> 9 ------> 12 ----> 19 ---> NIL
 
-Tầng 0: HEAD -> 1 -> 3 -> 6 -> 9 -> 12 -> 17 -> 19 -> NIL
+Level 0: HEAD -> 1 -> 3 -> 6 -> 9 -> 12 -> 17 -> 19 -> NIL
 ~~~
 
-Danh sách ở tầng cao giúp đi qua các khoảng dài. Khi con trỏ kế tiếp quá lớn so với khóa đang tìm, ta hạ xuống tầng thấp hơn để tìm chính xác.
+Lists at higher levels allow traversing long intervals. When the next pointer goes past the target key, we drop down to a lower level to locate it precisely.
 
-### 2.1. Nút HEAD và NIL
+### 2.1. HEAD and NIL nodes
 
-HEAD là nút đầu đặc biệt, không đại diện cho khóa người dùng. Mảng forward của nó có đủ số tầng tối đa. NIL biểu diễn cuối danh sách, thường là None trong Python.
+HEAD is a special leading node that does not represent a user key. Its forward array spans the full maximum number of levels. NIL represents the end of a list, typically `None` in Python.
 
-Nút đầu đặc biệt giúp thuật toán không cần xử lý riêng trường hợp chèn một khóa nhỏ nhất vào đầu danh sách.
+Having a special leading node avoids special-casing insertion of the smallest key at the front of the list.
 
-### 2.2. Một nút chỉ xuất hiện ở các tầng liên tiếp từ 0
+### 2.2. A node only appears in contiguous levels starting from 0
 
-Nếu chiều cao nút là h, nó có con trỏ ở các tầng:
+If a node's height is h, it has pointers at levels:
 
 \[
 0,1,\ldots,h-1.
 \]
 
-Nó không thể xuất hiện ở tầng 2 nhưng lại vắng mặt ở tầng 1. Quy tắc này giúp mỗi tầng cao là một danh sách con của tầng ngay dưới.
+It cannot appear at level 2 while being absent from level 1. This rule ensures each higher level is a sublist of the level directly below it.
 
-## 3. Bất biến của skip list
+## 3. Skip list invariants
 
-Một skip list hợp lệ phải giữ các bất biến sau:
+A valid skip list must preserve the following invariants:
 
-1. **Thứ tự:** các khóa ở mỗi tầng tăng dần theo cùng một quy tắc so sánh.
-2. **Tầng 0 đầy đủ:** mọi nút dữ liệu xuất hiện đúng một lần ở tầng 0.
-3. **Tầng cao là tập con:** nếu một nút xuất hiện ở tầng i thì nó cũng xuất hiện ở mọi tầng thấp hơn.
-4. **Con trỏ cùng tầng:** node.forward[i] trỏ tới nút kế tiếp có mặt ở tầng i hoặc NIL.
-5. **Không có chu trình con trỏ tiến:** đi theo forward ở một tầng luôn tiến tới khóa lớn hơn và cuối cùng tới NIL.
-6. **Chiều cao hợp lệ:** mỗi nút có ít nhất một con trỏ và không vượt max_level.
-7. **Số phần tử:** bộ đếm size bằng số nút dữ liệu trong tầng 0.
+1. **Ordering:** keys on each level increase according to the same comparison rule.
+2. **Complete level 0:** every data node appears exactly once at level 0.
+3. **Higher levels are subsets:** if a node appears at level i, it also appears at all lower levels.
+4. **Same-level pointers:** `node.forward[i]` points to the next node present at level i or NIL.
+5. **No forward pointer cycles:** following `forward` on a level always advances to larger keys and eventually reaches NIL.
+6. **Valid height:** every node has at least one pointer and does not exceed `max_level`.
+7. **Element count:** the `size` counter equals the number of data nodes at level 0.
 
-Các thao tác search, insert và delete phải giữ nguyên những bất biến này. Chiều cao ngẫu nhiên ảnh hưởng hiệu năng, còn thứ tự và liên kết giữa các tầng quyết định tính đúng đắn.
+The search, insert, and delete operations must preserve these invariants. Random height affects performance, while ordering and cross-level links determine correctness.
 
-### 3.1. Khóa cần có thứ tự toàn phần
+### 3.1. Keys require a total order
 
-Skip list có thứ tự cần so sánh khóa để quyết định đi sang phải hay xuống tầng. Trong Python, ví dụ này dùng toán tử < và ==.
+An ordered skip list needs to compare keys to decide whether to move right or drop down a level. In Python, this example uses the `<` and `==` operators.
 
-Các khóa phải so sánh được với nhau theo một thứ tự nhất quán. Không nên trộn các kiểu không thể so sánh, ví dụ số nguyên và chuỗi trong cùng một skip list, nếu không có hàm so sánh riêng.
+Keys must be mutually comparable under a consistent ordering. Do not mix incomparable types, such as integers and strings in the same skip list, without a custom comparator.
 
-Không thay đổi khóa của một nút sau khi chèn. Nếu đổi khóa, vị trí của nút có thể không còn đúng thứ tự; hãy xóa nút cũ rồi chèn lại với khóa mới.
+Do not mutate a node's key after insertion. If a key changes, the node's position may no longer be in proper order; delete the old node and reinsert with the new key.
 
-Trong cài đặt Python bên dưới, khóa None không được hỗ trợ vì None cũng được dùng làm giá trị sentinel cho HEAD và không thể so sánh bằng toán tử < với các kiểu khóa thông thường.
+In the Python implementation below, `None` keys are not supported because `None` is also used as the sentinel value for HEAD and cannot be compared with `<` against ordinary key types.
 
-## 4. Chiều cao ngẫu nhiên
+## 4. Random height
 
-Khi chèn một nút mới, skip list tung đồng xu để quyết định nút xuất hiện ở bao nhiêu tầng.
+When inserting a new node, the skip list flips coins to decide how many levels the node will appear on.
 
-Ta chọn xác suất p, thường dùng p = 1/2. Bắt đầu với chiều cao 1:
+We pick a probability p, commonly p = 1/2. Starting at height 1:
 
-1. Nút luôn có mặt ở tầng 0.
-2. Tung ngẫu nhiên; nếu kết quả nhỏ hơn p, tăng chiều cao thêm 1.
-3. Lặp lại cho tới khi phép thử thất bại hoặc đạt max_level.
+1. The node is always present at level 0.
+2. Flip randomly; if the outcome is less than p, increment height by 1.
+3. Repeat until the trial fails or `max_level` is reached.
 
-Với p = 1/2:
+With p = 1/2:
 
-- Khoảng một nửa số nút có chiều cao ít nhất 2.
-- Khoảng một phần tư có chiều cao ít nhất 3.
-- Khoảng một phần tám có chiều cao ít nhất 4.
+- About half the nodes have height at least 2.
+- About one quarter have height at least 3.
+- About one eighth have height at least 4.
 
-### 4.1. Phân phối xác suất
+### 4.1. Probability distribution
 
-Bỏ qua giới hạn max_level, chiều cao H có phân phối hình học:
+Ignoring the `max_level` cap, height H follows a geometric distribution:
 
 \[
 P(H\ge k)=p^{k-1},\qquad k\ge 1.
 \]
 
-Do đó:
+Therefore:
 
 \[
 P(H=k)=(1-p)p^{k-1}.
 \]
 
-Với p = 1/2:
+With p = 1/2:
 
-| Chiều cao H | Xác suất chính xác |
+| Height H | Exact probability |
 | --- | --- |
 | 1 | 1/2 |
 | 2 | 1/4 |
 | 3 | 1/8 |
 | 4 | 1/16 |
-| Ít nhất 5 | 1/16 |
+| At least 5 | 1/16 |
 
-Chiều cao kỳ vọng khi không giới hạn:
+Expected height without a cap:
 
 \[
 E[H]=1+p+p^2+\cdots=\frac{1}{1-p}.
 \]
 
-Với p = 1/2, mỗi nút có trung bình 2 con trỏ tầng. Giới hạn max_level làm chiều cao thực tế không vượt quá giá trị cấu hình.
+With p = 1/2, each node has an average of 2 level pointers. The `max_level` limit keeps the actual height within the configured bound.
 
-Khi giới hạn ở L tầng, chiều cao kỳ vọng chính xác là:
+When capped at L levels, the exact expected height is:
 
 \[
 E[H_L]=1+p+\cdots+p^{L-1}=\frac{1-p^L}{1-p}.
 \]
 
-### 4.2. Vì sao ngẫu nhiên giúp tìm nhanh?
+### 4.2. Why does randomness speed up search?
 
-Các tầng cao tạo những bước nhảy lớn. Khi đi ở tầng cao nhất có ích, ta bỏ qua nhiều nút; khi sắp vượt khóa cần tìm, ta xuống một tầng để đi tiếp với bước nhảy ngắn hơn.
+Higher levels create large jumps. Moving along the highest useful level skips over many nodes; when about to overshoot the target key, we drop down one level to continue with shorter jumps.
 
-Với lựa chọn chiều cao độc lập và p là hằng số trong khoảng (0,1), chiều cao lớn nhất thường có bậc O(log n) theo kỳ vọng. Đường tìm kiếm có số bước kỳ vọng O(log n).
+With independent height choices and p a constant in `(0,1)`, the maximum height is typically O(log n) in expectation. A search path has expected O(log n) steps.
 
-Ngẫu nhiên không bảo đảm mọi lần chạy đều có chiều cao đẹp. Nó tạo ra bảo đảm về phân phối và hiệu năng kỳ vọng, còn trường hợp xấu nhất vẫn có thể là O(n).
+Randomness does not guarantee a well-shaped height on every run. It provides guarantees on distribution and expected performance, while the worst case can still be O(n).
 
-## 5. Tìm kiếm: đi ngang rồi đi xuống
+## 5. Search: move right, then drop down
 
-Để tìm khóa k:
+To search for key k:
 
-1. Bắt đầu tại HEAD ở tầng cao nhất đang sử dụng.
-2. Nếu nút kế tiếp có khóa nhỏ hơn k, đi sang phải.
-3. Nếu nút kế tiếp là NIL hoặc có khóa lớn hơn hay bằng k, xuống một tầng.
-4. Lặp tới tầng 0.
-5. Kiểm tra nút kế tiếp ở tầng 0 có khóa bằng k không.
+1. Start at HEAD on the highest active level.
+2. If the next node has a key smaller than k, move right.
+3. If the next node is NIL or has a key greater than or equal to k, drop down one level.
+4. Repeat until level 0.
+5. Check whether the next node at level 0 has key equal to k.
 
-Ví dụ với danh sách ở mục 2, tìm khóa 17:
+Example with the list from section 2, searching for key 17:
 
 ~~~text
-Tầng 2: HEAD --------> 9 -----> 19
+Level 2: HEAD --------> 9 -----> 19
                          |
-                         v xuống
-Tầng 1:                 9 ---> 12 ---> 19
+                         v down
+Level 1:                9 ---> 12 ---> 19
                                 |
-                                v xuống
-Tầng 0:                         12 -> 17 -> 19
+                                v down
+Level 0:                        12 -> 17 -> 19
                                       ^
-                                    tìm thấy
+                                    found
 ~~~
 
-Tại tầng 2, ta đi tới 9 vì 9 nhỏ hơn 17; 19 lớn hơn 17 nên xuống tầng 1. Tại tầng 1, đi qua 12 rồi xuống tầng 0 để gặp 17.
+At level 2, we move to 9 because 9 is less than 17; 19 is greater than 17 so we drop to level 1. At level 1, we pass 12 and drop to level 0 to reach 17.
 
-### 5.1. Tại sao không đi xuống ngay?
+### 5.1. Why not drop down immediately?
 
-Nếu xuống tầng 0 ngay từ đầu, ta sẽ đi qua từng nút như danh sách liên kết thông thường. Đi ngang ở tầng cao giúp bỏ qua những đoạn mà ta biết chắc mọi khóa trong đoạn đều nhỏ hơn k.
+If we dropped to level 0 right at the start, we would step through every node just like a standard linked list. Moving horizontally at high levels skips intervals where we know for certain every key in the interval is smaller than k.
 
-### 5.2. Kết quả tìm kiếm
+### 5.2. Search outcome
 
-Sau khi tới tầng 0:
+After reaching level 0:
 
-- Nếu nút kế tiếp có khóa bằng k, khóa tồn tại.
-- Nếu nút kế tiếp là NIL hoặc lớn hơn k, khóa không tồn tại.
+- If the next node has key equal to k, the key exists.
+- If the next node is NIL or has a key greater than k, the key does not exist.
 
-Không cần tìm một nút có chiều cao cụ thể. Chỉ cần kiểm tra sự tồn tại của khóa tại tầng 0.
+There is no need to find a node of a specific height. Checking the key's presence at level 0 is sufficient.
 
-## 6. Mảng predecessor
+## 6. The predecessor array
 
-Chèn và xóa cần biết nút đứng ngay trước vị trí mục tiêu ở từng tầng. Ta lưu các nút này trong mảng update:
+Insert and delete need to know the node immediately preceding the target position at each level. We store these nodes in the `update` array:
 
 \[
-update[i]=\text{nút cuối cùng ở tầng i có key nhỏ hơn key cần tìm}.
+update[i]=\text{the last node at level i with key smaller than the target key}.
 \]
 
-Ví dụ, chèn 10 vào danh sách:
+Example, inserting 10 into the list:
 
 ~~~text
-Tầng 2: HEAD --------> 9 ----------------> 19
+Level 2: HEAD --------> 9 ----------------> 19
 
-Tầng 1: HEAD ---> 3 --> 9 ------> 12 ----> 19
+Level 1: HEAD ---> 3 --> 9 ------> 12 ----> 19
 
-Tầng 0: HEAD -> 1 -> 3 -> 6 -> 9 -> 12 -> 17 -> 19
+Level 0: HEAD -> 1 -> 3 -> 6 -> 9 -> 12 -> 17 -> 19
 ~~~
 
-Các predecessor ở những tầng đang hoạt động:
+The predecessors at the active levels:
 
 ~~~text
 update[2] = 9
@@ -215,44 +215,44 @@ update[1] = 9
 update[0] = 9
 ~~~
 
-Ở cả ba tầng, nút cuối cùng có khóa nhỏ hơn 10 là 9.
+At all three levels, the last node with a key smaller than 10 is 9.
 
-Mảng update cho phép chèn hoặc xóa bằng cách thay đổi các con trỏ ngay tại những vị trí cần thiết, không phải tìm lại từ đầu cho từng tầng.
+The `update` array allows insertion or deletion by modifying pointers right at the required positions without re-searching from the start for each level.
 
-## 7. Thuật toán search
+## 7. The search algorithm
 
 Pseudocode:
 
 ~~~text
 current = HEAD
 
-for level từ tầng cao nhất xuống 0:
-    while current.forward[level] tồn tại
-          và current.forward[level].key < key:
+for level from highest level down to 0:
+    while current.forward[level] exists
+          and current.forward[level].key < key:
         current = current.forward[level]
 
 candidate = current.forward[0]
 
-nếu candidate tồn tại và candidate.key == key:
-    trả về candidate
-ngược lại:
-    không tìm thấy
+if candidate exists and candidate.key == key:
+    return candidate
+else:
+    not found
 ~~~
 
-Độ phức tạp kỳ vọng là O(log n), trường hợp xấu nhất O(n). Phần lớn thời gian nằm ở việc đi ngang qua các nút trước khi xuống tầng tiếp theo.
+Expected complexity is O(log n), worst case O(n). Most of the time is spent traversing horizontally past nodes before dropping to the next level.
 
-## 8. Chèn: tìm predecessor rồi nối nút vào các tầng
+## 8. Insert: find predecessors and splice the node into levels
 
-Chèn khóa k gồm hai giai đoạn:
+Inserting key k consists of two phases:
 
-1. Tìm update[i] cho từng tầng.
-2. Chọn chiều cao ngẫu nhiên h rồi nối nút vào các tầng 0 đến h−1.
+1. Find `update[i]` for each level.
+2. Choose a random height h and splice the node into levels 0 through h−1.
 
-Nếu khóa đã tồn tại, ví dụ này cập nhật value của nút hiện có và không tạo nút trùng.
+If the key already exists, this example updates the existing node's value and does not create a duplicate node.
 
-### 8.1. Nối con trỏ
+### 8.1. Splicing pointers
 
-Giả sử nút mới có chiều cao h. Với mỗi tầng i từ 0 tới h−1:
+Suppose the new node has height h. For each level i from 0 to h−1:
 
 \[
 new.forward[i]=update[i].forward[i]
@@ -262,103 +262,103 @@ new.forward[i]=update[i].forward[i]
 update[i].forward[i]=new.
 \]
 
-Thứ tự gán rất quan trọng: trước tiên lưu nút kế tiếp cũ vào nút mới, rồi mới cho predecessor trỏ tới nút mới. Nếu ghi đè con trỏ cũ trước khi lưu, ta có thể làm mất phần còn lại của danh sách.
+Assignment order matters: first save the old next node into the new node, then point the predecessor to the new node. Overwriting the old pointer before saving it would lose the rest of the list.
 
-### 8.2. Ví dụ chèn 10
+### 8.2. Example inserting 10
 
-Giả sử chiều cao ngẫu nhiên của nút 10 là 2, tức xuất hiện ở tầng 0 và tầng 1.
+Suppose node 10's random height is 2, so it appears at level 0 and level 1.
 
-Trước:
+Before:
 
 ~~~text
-Tầng 1: HEAD ---> 3 ---> 9 ------> 12 ---> 19
-Tầng 0: HEAD -> 1 -> 3 -> 6 -> 9 -> 12 -> 17 -> 19
+Level 1: HEAD ---> 3 ---> 9 ------> 12 ---> 19
+Level 0: HEAD -> 1 -> 3 -> 6 -> 9 -> 12 -> 17 -> 19
 ~~~
 
-Predecessor ở cả hai tầng là 9:
+The predecessor at both levels is 9:
 
 ~~~text
 update[1] = 9
 update[0] = 9
 ~~~
 
-Sau khi nối:
+After splicing:
 
 ~~~text
-Tầng 1: HEAD ---> 3 ---> 9 ---> 10 ---> 12 ---> 19
-Tầng 0: HEAD -> 1 -> 3 -> 6 -> 9 -> 10 -> 12 -> 17 -> 19
+Level 1: HEAD ---> 3 ---> 9 ---> 10 ---> 12 ---> 19
+Level 0: HEAD -> 1 -> 3 -> 6 -> 9 -> 10 -> 12 -> 17 -> 19
 ~~~
 
-Các tầng cao hơn chiều cao 2 không bị thay đổi. Số phần tử tăng thêm 1.
+Levels above height 2 remain unchanged. The element count increases by 1.
 
-## 9. Xóa: bỏ nút khỏi mọi tầng của nó
+## 9. Delete: remove the node from all its levels
 
-Để xóa khóa k:
+To delete key k:
 
-1. Tìm predecessor update[i] ở từng tầng.
-2. Kiểm tra nút kế tiếp ở tầng 0 có đúng khóa k không.
-3. Nếu không có, trả kết quả thất bại.
-4. Nếu có, ở mỗi tầng mà nút xuất hiện, nối predecessor tới nút sau nút bị xóa.
-5. Giảm chiều cao hoạt động nếu các tầng cao nhất trở nên rỗng.
-6. Giảm bộ đếm size.
+1. Find predecessors `update[i]` at each level.
+2. Check if the next node at level 0 has exactly key k.
+3. If not, return failure.
+4. If present, on each level where the node appears, link the predecessor to the node after the deleted node.
+5. Decrease the active level if the highest levels become empty.
+6. Decrement the size counter.
 
-Với nút x ở tầng i:
+For node x at level i:
 
 \[
 update[i].forward[i]=x.forward[i].
 \]
 
-### 9.1. Ví dụ xóa 9
+### 9.1. Example deleting 9
 
-Giả sử nút 9 xuất hiện ở tầng 0, 1 và 2:
+Suppose node 9 appears at levels 0, 1, and 2. Find predecessors of 9 and bypass it on each level:
 
 ~~~text
-Trước:
-Tầng 2: HEAD --------> 9 ----------------> 19
-Tầng 1: HEAD ---> 3 --> 9 ------> 12 ----> 19
-Tầng 0: HEAD -> 1 -> 3 -> 6 -> 9 -> 12 -> 17 -> 19
+Before:
+Level 2: HEAD --------> 9 ----------------> 19
+Level 1: HEAD ---> 3 --> 9 ------> 12 ----> 19
+Level 0: HEAD -> 1 -> 3 -> 6 -> 9 -> 12 -> 17 -> 19
 
-Sau:
-Tầng 2: HEAD ----------------------------> 19
-Tầng 1: HEAD ---> 3 --------> 12 -------> 19
-Tầng 0: HEAD -> 1 -> 3 -> 6 -> 12 -> 17 -> 19
+After:
+Level 2: HEAD ----------------------------> 19
+Level 1: HEAD ---> 3 --------> 12 -------> 19
+Level 0: HEAD -> 1 -> 3 -> 6 -> 12 -> 17 -> 19
 ~~~
 
-Không chỉ xóa 9 ở tầng 0. Nếu quên xóa ở tầng cao, các tầng sẽ tiếp tục tham chiếu tới một nút không còn thuộc danh sách cơ sở.
+Do not delete 9 only at level 0. If you forget to unlink it at upper levels, those levels will continue referencing a node that no longer belongs to the base list.
 
-### 9.2. Hạ chiều cao hoạt động
+### 9.2. Lowering the active height
 
-Nếu tầng cao nhất không còn nút nào ngoài HEAD, ta giảm self.level. Có thể lặp khi nhiều tầng trên cùng cùng rỗng.
+If the highest level has no nodes left besides HEAD, we decrement `self.level`. This can repeat if multiple top levels are empty.
 
-Không cần xóa hoặc thu nhỏ mảng forward của HEAD; chỉ cần giảm số tầng đang hoạt động. Khi chèn nút cao hơn mức hiện tại, các tầng mới sẽ được kích hoạt lại.
+There is no need to delete or shrink HEAD's forward array; simply reduce the active level count. When a node taller than the current height is inserted later, those levels are reactivated.
 
-## 10. Chính sách khóa trùng
+## 10. Duplicate-key policy
 
-Skip list có thể được thiết kế như một ordered set hoặc ordered map. Cần chọn rõ chính sách khi insert một khóa đã tồn tại.
+A skip list can be designed as an ordered set or an ordered map. A clear policy must be chosen when inserting an existing key.
 
-Trong cài đặt ở bài này:
+In this lesson's implementation:
 
-- Mỗi khóa chỉ có tối đa một nút.
-- Chèn khóa đã có sẽ cập nhật value.
-- insert trả True nếu tạo nút mới, False nếu chỉ cập nhật nút cũ.
-- delete xóa khóa duy nhất đó.
+- Each key has at most one node.
+- Inserting an existing key updates its value.
+- `insert` returns `True` if a new node was created, `False` if an existing node was updated.
+- `delete` removes that unique key.
 
-Nếu ứng dụng cần lưu nhiều bản ghi cùng khóa, có thể:
+If an application needs to store multiple records with the same key, you can:
 
-- Lưu danh sách value trong một nút khóa.
-- Hoặc dùng khóa kết hợp (key, unique_id) để mỗi bản ghi có vị trí riêng.
+- Store a list of values inside a single key node.
+- Or use a composite key `(key, unique_id)` so each record has its own position.
 
-Không nên để các thao tác dùng < ở một nơi và chính sách duplicate khác nhau ở nơi khác; cần định nghĩa một quy tắc thứ tự nhất quán.
+Do not let operations use `<` in one place while applying conflicting duplicate policies elsewhere; define one consistent ordering rule.
 
-## 11. Cài đặt SkipNode và SkipList bằng Python
+## 11. Implementing SkipNode and SkipList in Python
 
-Mỗi nút lưu:
+Each node stores:
 
-- key: khóa dùng để sắp xếp.
-- value: dữ liệu đi kèm khóa.
-- forward: mảng con trỏ tới nút tiếp theo ở từng tầng mà nút tham gia.
+- key: the key used for ordering.
+- value: data associated with the key.
+- forward: an array of pointers to the next node at each level the node participates in.
 
-HEAD có mảng forward dài max_level. Các nút dữ liệu chỉ cấp phát số con trỏ đúng bằng chiều cao ngẫu nhiên của chúng.
+HEAD has a forward array of length `max_level`. Data nodes allocate only as many pointers as their random height.
 
 ~~~python
 import random
@@ -374,9 +374,9 @@ class SkipNode:
 class SkipList:
     def __init__(self, max_level=16, probability=0.5, seed=None):
         if type(max_level) is not int or max_level < 1:
-            raise ValueError("max_level phải là số nguyên dương")
+            raise ValueError("max_level must be a positive integer")
         if not 0 < probability < 1:
-            raise ValueError("probability phải nằm giữa 0 và 1")
+            raise ValueError("probability must be between 0 and 1")
 
         self.max_level = max_level
         self.probability = probability
@@ -417,7 +417,7 @@ class SkipList:
     def insert(self, key, value):
         update, candidate = self._find_predecessors(key)
 
-        # Chính sách duplicate: cập nhật value, không tạo nút mới.
+        # Duplicate policy: update value, do not create a new node.
         if candidate is not None and candidate.key == key:
             candidate.value = value
             return False
@@ -464,22 +464,22 @@ class SkipList:
         return self.size
 ~~~
 
-### 11.1. Vì sao search trả về một cặp?
+### 11.1. Why does search return a pair?
 
-Hàm search trả về (found, value). Nhờ vậy, value có thể là None mà vẫn phân biệt được:
+The `search` function returns `(found, value)`. Thus, `value` can be `None` and still be distinguished:
 
-- (True, None): khóa tồn tại và value thực sự là None.
-- (False, None): không tìm thấy khóa.
+- `(True, None)`: the key exists and its value is actually `None`.
+- `(False, None)`: the key was not found.
 
-### 11.2. Vì sao update có max_level phần tử?
+### 11.2. Why does update have max_level elements?
 
-Ta cấp phát mảng update đủ số tầng tối đa. Những tầng chưa hoạt động được khởi tạo trỏ tới HEAD; khi nút mới có chiều cao vượt self.level, HEAD trở thành predecessor ở các tầng vừa được mở.
+We allocate the `update` array for the full maximum number of levels. Inactive levels are initialized to point to HEAD; when a new node has height exceeding `self.level`, HEAD becomes the predecessor on those newly opened levels.
 
-### 11.3. Vì sao chỉ cần tìm predecessor một lần?
+### 11.3. Why do we only need to find predecessors once?
 
-Một lần đi từ tầng cao xuống tầng thấp có thể ghi lại predecessor ở tất cả tầng. Cả insert và delete đều tái sử dụng cùng mảng update, tránh chạy một lượt search riêng cho từng tầng.
+A single pass from the top level down to the bottom level records the predecessor at every level. Both `insert` and `delete` reuse the same `update` array, avoiding separate searches for each level.
 
-## 12. Ví dụ sử dụng và kiểm tra kết quả
+## 12. Usage example and verifying results
 
 ~~~python
 skip = SkipList(max_level=12, probability=0.5, seed=7)
@@ -492,7 +492,7 @@ assert len(skip) == 3
 assert skip.search(20) == (True, "twenty")
 assert skip.search(25) == (False, None)
 
-# Chèn khóa trùng cập nhật value, không tăng size.
+# Inserting a duplicate key updates value without increasing size.
 assert skip.insert(20, "hai-muoi") is False
 assert skip.search(20) == (True, "hai-muoi")
 assert len(skip) == 3
@@ -508,203 +508,203 @@ assert list(skip.items()) == [
 ]
 ~~~
 
-Seed làm chuỗi số ngẫu nhiên có thể lặp lại trong cùng môi trường triển khai, hữu ích cho debug và kiểm thử. Không nên dựa vào một chiều cao cụ thể trong test; hãy kiểm tra kết quả logic và bất biến của cấu trúc.
+The seed makes the random number sequence repeatable within the same implementation environment, useful for debugging and testing. Do not rely on a specific height in tests; check logical results and structural invariants instead.
 
-## 13. Mô phỏng tìm kiếm, chèn và xóa
+## 13. Tracing search, insert, and delete
 
-Giả sử tầng 0 có các khóa:
+Suppose level 0 has keys:
 
 \[
 2,\ 5,\ 8,\ 12,\ 16,\ 21,\ 27.
 \]
 
-Một lần sinh chiều cao tạo ra:
+A height generation run produces:
 
 ~~~text
-Tầng 2: HEAD ----------------> 12 ----------> 27
-Tầng 1: HEAD ----> 5 --------> 12 ---> 21 --> 27
-Tầng 0: HEAD -> 2 -> 5 -> 8 -> 12 -> 16 -> 21 -> 27
+Level 2: HEAD ----------------> 12 ----------> 27
+Level 1: HEAD ----> 5 --------> 12 ---> 21 --> 27
+Level 0: HEAD -> 2 -> 5 -> 8 -> 12 -> 16 -> 21 -> 27
 ~~~
 
 ### 13.1. Search(16)
 
-- Tầng 2: đi tới 12; 27 lớn hơn 16 nên xuống.
-- Tầng 1: 21 lớn hơn 16 nên xuống.
-- Tầng 0: 16 là nút kế tiếp sau 12, tìm thấy.
+- Level 2: move to 12; 27 is greater than 16 so drop down.
+- Level 1: 21 is greater than 16 so drop down.
+- Level 0: 16 is the next node after 12, found.
 
 ### 13.2. Insert(18)
 
-Giả sử random level chọn chiều cao 2:
+Suppose random level selects height 2:
 
-- Tầng 1: predecessor là 12.
-- Tầng 0: predecessor là 16.
-- Nối 18 sau predecessor ở cả hai tầng.
+- Level 1: predecessor is 12.
+- Level 0: predecessor is 16.
+- Splice 18 after the predecessor at both levels.
 
 ~~~text
-Tầng 1: HEAD ----> 5 --------> 12 ---> 21 --> 27
-Tầng 0: HEAD -> 2 -> 5 -> 8 -> 12 -> 16 -> 18 -> 21 -> 27
+Level 1: HEAD ----> 5 --------> 12 ---> 21 --> 27
+Level 0: HEAD -> 2 -> 5 -> 8 -> 12 -> 16 -> 18 -> 21 -> 27
 ~~~
 
 ### 13.3. Delete(12)
 
-Nút 12 xuất hiện ở cả ba tầng. Tìm predecessor của 12 rồi nối từng predecessor qua nút kế tiếp của 12:
+Node 12 appears on all three levels. Find the predecessors of 12 and link each predecessor to the node after 12:
 
 ~~~text
-Trước:
-Tầng 2: HEAD ----------------> 12 ----------> 27
-Tầng 1: HEAD ----> 5 --------> 12 ---> 21 --> 27
-Tầng 0: HEAD -> 2 -> 5 -> 8 -> 12 -> 16 -> 18 -> 21 -> 27
+Before:
+Level 2: HEAD ----------------> 12 ----------> 27
+Level 1: HEAD ----> 5 --------> 12 ---> 21 --> 27
+Level 0: HEAD -> 2 -> 5 -> 8 -> 12 -> 16 -> 18 -> 21 -> 27
 
-Sau:
-Tầng 2: HEAD -------------------------------> 27
-Tầng 1: HEAD ----> 5 ----------------> 21 --> 27
-Tầng 0: HEAD -> 2 -> 5 -> 8 -> 16 -> 18 -> 21 -> 27
+After:
+Level 2: HEAD -------------------------------> 27
+Level 1: HEAD ----> 5 ----------------> 21 --> 27
+Level 0: HEAD -> 2 -> 5 -> 8 -> 16 -> 18 -> 21 -> 27
 ~~~
 
-Các nút còn lại vẫn tăng dần và các tầng cao vẫn là tập con của tầng thấp.
+The remaining nodes stay in ascending order and higher levels remain subsets of lower levels.
 
-## 14. Vì sao các thao tác đúng?
+## 14. Why are the operations correct?
 
-### 14.1. Search không bỏ sót khóa
+### 14.1. Search does not miss keys
 
-Khi đang ở một tầng, thuật toán chỉ đi sang phải nếu khóa kế tiếp nhỏ hơn k. Nếu khóa kế tiếp lớn hơn hoặc bằng k, mọi nút nằm sau nó ở tầng đó cũng không thể là predecessor nhỏ hơn k do thứ tự tăng dần.
+While on a level, the algorithm only moves right if the next key is smaller than k. If the next key is greater than or equal to k, every node after it on that level also cannot be a predecessor smaller than k due to ascending order.
 
-Đi xuống tầng thấp hơn tại vị trí hiện tại cho phép tiếp tục tìm trong khoảng chưa được tầng cao đại diện. Cuối cùng tầng 0 chứa mọi nút, nên kiểm tra candidate tại tầng 0 xác định chính xác có khóa k hay không.
+Dropping down to a lower level at the current position continues searching within the interval not represented on the higher level. Ultimately level 0 contains all nodes, so checking the candidate at level 0 accurately determines whether key k is present.
 
-### 14.2. Insert giữ thứ tự
+### 14.2. Insert preserves order
 
-Mảng update lưu predecessor cuối cùng có khóa nhỏ hơn khóa mới tại mỗi tầng. Vì candidate kế tiếp không nhỏ hơn khóa mới, nối nút mới giữa predecessor và candidate giữ thứ tự tăng dần.
+The `update` array stores the last predecessor with a key smaller than the new key at each level. Since the next candidate is not smaller than the new key, splicing the new node between predecessor and candidate preserves ascending order.
 
-Chỉ thêm nút ở các tầng 0 đến height−1. Do đó, nút mới xuất hiện ở tầng thấp thì cũng xuất hiện ở mọi tầng cao hơn mà nó tham gia, giữ bất biến tập con giữa các tầng.
+The node is added only at levels 0 through `height−1`. Thus, the new node appears at lower levels whenever it appears at higher levels, preserving the subset invariant across levels.
 
-### 14.3. Delete giữ thứ tự và cấu trúc tầng
+### 14.3. Delete preserves order and level structure
 
-Trước khi xóa, update[i] là predecessor của nút ở tầng i nếu nút có mặt tại tầng đó. Gán predecessor.forward[i] bằng nút kế tiếp của nút bị xóa sẽ nối hai phần danh sách còn lại mà không đảo thứ tự.
+Before deletion, `update[i]` is the node's predecessor at level i if the node is present at that level. Setting `predecessor.forward[i]` to the deleted node's next node reconnects the two remaining parts of the list without reversing order.
 
-Chỉ cập nhật các tầng có con trỏ trỏ đúng tới candidate. Sau đó hạ self.level khi các tầng trên cùng rỗng. Tầng 0 vẫn giữ toàn bộ các nút còn lại.
+Only levels whose pointer points directly to `candidate` are updated. Afterward, `self.level` is lowered when top levels are empty. Level 0 still retains all remaining nodes.
 
-## 15. Độ phức tạp kỳ vọng
+## 15. Expected complexity
 
-Gọi n là số khóa đang lưu và p là xác suất một nút được nâng thêm một tầng.
+Let n be the number of stored keys and p be the probability that a node is promoted by one more level.
 
-Với lựa chọn chiều cao độc lập, p là hằng số và max_level đủ lớn so với quy mô dữ liệu:
+With independent height choices, constant p, and `max_level` sufficiently large relative to the data scale:
 
-| Thao tác | Chi phí kỳ vọng | Trường hợp xấu nhất |
+| Operation | Expected cost | Worst case |
 | --- | --- | --- |
 | Search | O(log n) | O(n) |
 | Insert | O(log n) | O(n) |
 | Delete | O(log n) | O(n) |
-| Duyệt toàn bộ khóa | O(n) | O(n) |
-| Lấy size | O(1) | O(1) |
+| Traverse all keys | O(n) | O(n) |
+| Get size | O(1) | O(1) |
 
-### 15.1. Trực giác về số tầng
+### 15.1. Intuition on the number of levels
 
-Xác suất một nút xuất hiện ở tầng k là p^(k−1). Vì vậy số nút kỳ vọng có mặt ở tầng k xấp xỉ:
+The probability a node appears at level k is `p^(k−1)`. Therefore the expected number of nodes present at level k is approximately:
 
 \[
 np^{k-1}.
 \]
 
-Khi k tăng tới khoảng log cơ số 1/p của n, số nút kỳ vọng ở tầng đó giảm về cỡ 1. Vì thế số tầng hữu ích có bậc O(log n).
+When k increases to around log base `1/p` of n, the expected number of nodes at that level drops to around 1. Thus the number of useful levels is O(log n).
 
-Trên một đường tìm kiếm, mỗi tầng có kỳ vọng số bước ngang bị chặn bởi một hằng số phụ thuộc p. Có O(log n) tầng, nên tổng số bước kỳ vọng O(log n).
+Along a search path, each level has an expected number of horizontal steps bounded by a constant depending on p. There are O(log n) levels, so total expected steps are O(log n).
 
-### 15.2. Trường hợp xấu nhất
+### 15.2. Worst case
 
-Nếu các lần tung ngẫu nhiên đều thất bại ngay, mọi nút chỉ có mặt ở tầng 0. Skip list khi đó suy biến thành danh sách liên kết có thứ tự:
+If all random coin flips fail immediately, every node appears only at level 0. The skip list then degenerates into an ordered linked list:
 
 \[
 T_{search}=T_{insert}=T_{delete}=O(n).
 \]
 
-Do đó, O(log n) là kỳ vọng theo ngẫu nhiên, không phải cam kết worst-case cho từng cấu hình cụ thể.
+Hence, O(log n) is an expectation over randomness, not a worst-case guarantee for every individual configuration.
 
-## 16. Bộ nhớ và lựa chọn xác suất p
+## 16. Memory and choosing probability p
 
-Với chiều cao không giới hạn, số con trỏ kỳ vọng trên một nút:
+With unbounded height, the expected number of pointers per node is:
 
 \[
 E[H]=\frac{1}{1-p}.
 \]
 
-Vì vậy tổng số con trỏ của n nút có kỳ vọng O(n). HEAD có thêm max_level con trỏ, nên tổng bộ nhớ vẫn O(n + max_level).
+Thus the total number of pointers across n nodes has expectation O(n). HEAD has `max_level` additional pointers, so total memory remains O(n + max_level).
 
-| p | Số con trỏ kỳ vọng mỗi nút | Ảnh hưởng trực giác |
+| p | Expected pointers per node | Intuitive effect |
 | --- | --- | --- |
-| 1/4 | 4/3 | Ít con trỏ hơn, tầng thưa nhanh |
-| 1/2 | 2 | Lựa chọn phổ biến, cân bằng đơn giản |
-| 3/4 | 4 | Nhiều con trỏ hơn, tầng cao dày hơn |
+| 1/4 | 4/3 | Fewer pointers, levels sparse out quickly |
+| 1/2 | 2 | Popular choice, simple balance |
+| 3/4 | 4 | More pointers, higher levels denser |
 
-Giá trị p nhỏ làm số con trỏ trung bình giảm, nhưng khoảng cách giữa các nút ở tầng cao lớn hơn. Giá trị p lớn làm tầng cao dày hơn và tăng bộ nhớ. Hiệu năng thực tế còn phụ thuộc chi phí cache, cấp phát và workload.
+A small p lowers the average pointer count, but increases the gaps between nodes at higher levels. A large p makes higher levels denser and increases memory. Actual performance also depends on cache costs, allocations, and workload.
 
-### 16.1. Chọn max_level
+### 16.1. Choosing max_level
 
-max_level là giới hạn cứng chiều cao. Nếu n vượt xa quy mô mà giới hạn này dự kiến phục vụ, nhiều nút có thể chạm trần và tầng cao nhất không còn đủ thưa. Khi đó số bước tìm kiếm có thể tăng.
+`max_level` is a hard cap on height. If n far exceeds the scale this limit was designed to serve, many nodes can hit the ceiling and the top level is no longer sparse enough. Search step counts can then increase.
 
-Với p = 1/2, có thể chọn max_level lớn hơn một chút so với log2(n_max) dự kiến. Ví dụ, nếu dự kiến tối đa khoảng một triệu khóa, 24 tầng là một điểm khởi đầu hợp lý vì 2^20 xấp xỉ một triệu; cần chừa biên và đo theo workload thực tế.
+With p = 1/2, you can choose `max_level` slightly larger than the expected `log2(n_max)`. For example, if expecting up to about one million keys, 24 levels is a reasonable starting point since `2^20` is roughly one million; leave headroom and measure against real workloads.
 
-Đừng nhầm max_level với số tầng hiện đang hoạt động. self.level có thể giảm sau delete và tăng lại khi chèn nút cao hơn.
+Do not confuse `max_level` with the currently active number of levels. `self.level` can decrease after `delete` and increase again when taller nodes are inserted.
 
-## 17. Tái lập ngẫu nhiên và tính ổn định
+## 17. Random reproducibility and stability
 
-Skip list dùng bộ sinh số ngẫu nhiên để chọn chiều cao. Có thể truyền seed để các lần chạy kiểm thử tạo ra chuỗi lựa chọn có thể tái lập trong cùng cách triển khai:
+A skip list uses a random number generator to choose heights. A seed can be passed so test runs generate a reproducible sequence of choices within the same implementation:
 
 ~~~python
 first = SkipList(seed=123)
 second = SkipList(seed=123)
 ~~~
 
-Seed không phải một phần của thứ tự khóa và không ảnh hưởng kết quả search. Nó chỉ ảnh hưởng hình dạng các tầng.
+The seed is not part of the key ordering and does not affect search results. It only affects the shape of the levels.
 
-Trong hệ thống thật:
+In real systems:
 
-- Không cần lưu seed để đọc được các khóa; tầng 0 đã chứa toàn bộ dữ liệu.
-- Nếu cần snapshot chính xác hình dạng skip list, phải serialize chiều cao và liên kết theo schema riêng.
-- Không dùng random thông thường để tạo token bảo mật hoặc bí mật mật mã.
-- Không giả định cấu trúc có cùng hình dạng giữa các phiên bản runtime khác nhau chỉ vì dùng cùng seed.
+- You do not need to save the seed to read keys; level 0 already holds all the data.
+- If an exact snapshot of the skip list shape is needed, serialize heights and links under a dedicated schema.
+- Do not use ordinary `random` to generate security tokens or cryptographic secrets.
+- Do not assume the structure has the exact same shape across different runtime versions solely because the same seed is used.
 
-## 18. Skip list và cây tìm kiếm cân bằng
+## 18. Skip list vs. balanced search trees
 
-| Tiêu chí | Skip list | Cây tìm kiếm cân bằng |
+| Criterion | Skip list | Balanced search tree |
 | --- | --- | --- |
-| Search | O(log n) kỳ vọng | O(log n) worst-case |
-| Insert/Delete | O(log n) kỳ vọng | O(log n) worst-case |
-| Cơ chế cân bằng | Chiều cao ngẫu nhiên | Quy tắc cân bằng và quay cây |
-| Cấu trúc | Danh sách liên kết nhiều tầng | Các nút cha/con |
-| Bộ nhớ phụ | Nhiều con trỏ forward | Con trỏ con/cha và metadata cân bằng |
-| Cài đặt | Dễ diễn đạt bằng predecessor và splice | Cần xử lý các trường hợp quay/cân bằng |
-| Tính chất worst-case | O(n) | O(log n) với cây cân bằng đúng |
+| Search | O(log n) expected | O(log n) worst-case |
+| Insert/Delete | O(log n) expected | O(log n) worst-case |
+| Balancing mechanism | Random height | Balancing rules and rotations |
+| Structure | Multi-level linked list | Parent/child nodes |
+| Extra memory | Multiple forward pointers | Child/parent pointers and balance metadata |
+| Implementation | Easy to express via predecessors and splicing | Must handle rotation/rebalancing cases |
+| Worst-case property | O(n) | O(log n) with a properly balanced tree |
 
-Skip list phù hợp khi muốn cấu trúc có thứ tự với thuật toán cập nhật tương đối trực tiếp và chấp nhận bảo đảm kỳ vọng. Nếu cần cận worst-case chặt chẽ, cây cân bằng là lựa chọn phù hợp hơn.
+A skip list is suitable when you want an ordered structure with relatively straightforward update algorithms and can accept expected guarantees. If strict worst-case bounds are required, a balanced tree is the better choice.
 
-## 19. Các lỗi thường gặp
+## 19. Common pitfalls
 
-| Lỗi | Hậu quả | Cách tránh |
+| Error | Consequence | How to avoid |
 | --- | --- | --- |
-| Chỉ lưu một con trỏ cho mọi nút | Không tạo được tầng cao | Mỗi nút có forward theo chiều cao |
-| Tầng cao chứa nút không có ở tầng thấp | Phá bất biến tập con | Nút cao h phải xuất hiện ở mọi tầng 0..h−1 |
-| Tìm kiếm chỉ ở tầng cao | Có thể bỏ lỡ khóa nằm giữa hai nút tầng cao | Luôn kết thúc bằng kiểm tra tầng 0 |
-| Chèn nhưng không lưu predecessor từng tầng | Không biết nối con trỏ ở đâu | Dùng mảng update |
-| Nối predecessor trước khi lưu next cũ | Mất phần còn lại của danh sách | Gán new.forward trước rồi predecessor.forward |
-| Chỉ chèn ở tầng 0 | Nút mới không xuất hiện ở tầng được chọn | Chèn ở mọi tầng dưới chiều cao nút |
-| Xóa nút chỉ ở tầng 0 | Tầng cao còn tham chiếu tới nút đã xóa | Unlink ở mọi tầng mà candidate xuất hiện |
-| Không hạ self.level sau delete | Duyệt thừa các tầng rỗng | Giảm level khi HEAD không còn forward ở tầng cao nhất |
-| Không cập nhật size | len(skiplist) sai | Tăng/giảm size đúng một lần mỗi insert/delete thành công |
-| Xử lý duplicate không nhất quán | Có thể có nhiều nút cùng khóa ngoài dự kiến | Quy định update, reject hoặc multimap |
-| Thay đổi khóa sau insert | Danh sách không còn tăng dần | Delete rồi insert lại |
-| Chọn max_level quá thấp | Tầng cao bị bão hòa khi n lớn | Ước lượng n_max và chừa biên |
-| Xem O(log n) là worst-case | Đánh giá sai bảo đảm hiệu năng | Ghi rõ expected O(log n), worst-case O(n) |
+| Storing only one pointer for every node | Cannot build upper levels | Each node has `forward` matching its height |
+| Upper level contains a node absent from lower levels | Breaks subset invariant | A node of height h must appear on all levels 0..h−1 |
+| Searching only at upper levels | May miss keys between two upper-level nodes | Always finish by checking level 0 |
+| Inserting without saving per-level predecessors | Do not know where to splice pointers | Use the `update` array |
+| Linking predecessor before saving old next | Loses the rest of the list | Assign `new.forward` first, then `predecessor.forward` |
+| Inserting only at level 0 | New node does not appear at its chosen levels | Splice on all levels below the node's height |
+| Deleting node only at level 0 | Upper levels retain pointers to the deleted node | Unlink on every level where `candidate` appears |
+| Not lowering `self.level` after delete | Unnecessarily traverses empty levels | Decrement `level` when HEAD has no forward pointer at top level |
+| Not updating `size` | `len(skiplist)` is wrong | Increment/decrement `size` exactly once per successful insert/delete |
+| Inconsistent duplicate handling | May unexpectedly have multiple nodes with the same key | Specify update, reject, or multimap policy |
+| Mutating key after insert | List is no longer ascending | Delete then reinsert |
+| Choosing `max_level` too low | Upper levels saturate when n grows | Estimate `n_max` and leave headroom |
+| Treating O(log n) as worst-case | Misjudges performance guarantees | Explicitly state expected O(log n), worst-case O(n) |
 
-## 20. Bộ kiểm tra bất biến
+## 20. Invariant checker
 
-Một hàm kiểm tra có thể duyệt tầng 0 và xác nhận các tầng cao là danh sách con theo đúng thứ tự. Đoạn mã sau dùng cho debug trên dữ liệu nhỏ:
+A validation function can traverse level 0 and confirm that higher levels are properly ordered sublists. The following snippet is for debugging on small datasets:
 
 ~~~python
 def validate_skip_list(skip):
     if len(skip.head.forward) != skip.max_level:
-        raise AssertionError("HEAD không có đủ max_level con trỏ")
+        raise AssertionError("HEAD does not have max_level pointers")
     if not 1 <= skip.level <= skip.max_level:
-        raise AssertionError("level hoạt động không hợp lệ")
+        raise AssertionError("active level is invalid")
 
     level_zero = []
     level_zero_ids = set()
@@ -714,13 +714,13 @@ def validate_skip_list(skip):
 
     while current is not None:
         if len(current.forward) < 1:
-            raise AssertionError("nút không có tầng 0")
+            raise AssertionError("node lacks level 0")
         if len(current.forward) > skip.max_level:
-            raise AssertionError("nút vượt max_level")
+            raise AssertionError("node exceeds max_level")
         if id(current) in level_zero_ids:
-            raise AssertionError("phát hiện chu trình ở tầng 0")
+            raise AssertionError("cycle detected at level 0")
         if has_previous and not previous_key < current.key:
-            raise AssertionError("tầng 0 không tăng nghiêm ngặt")
+            raise AssertionError("level 0 is not strictly increasing")
         level_zero_ids.add(id(current))
         level_zero.append(current)
         previous_key = current.key
@@ -728,7 +728,7 @@ def validate_skip_list(skip):
         current = current.forward[0]
 
     if len(level_zero) != skip.size:
-        raise AssertionError("size không khớp tầng 0")
+        raise AssertionError("size does not match level 0")
 
     level_node_ids = []
     for level in range(skip.level):
@@ -739,13 +739,13 @@ def validate_skip_list(skip):
 
         while current is not None:
             if level >= len(current.forward):
-                raise AssertionError("nút thiếu con trỏ ở tầng đang duyệt")
+                raise AssertionError("node missing pointer at traversed level")
             if id(current) not in level_zero_ids:
-                raise AssertionError("tầng cao chứa nút không có ở tầng 0")
+                raise AssertionError("upper level contains node absent from level 0")
             if id(current) in seen:
-                raise AssertionError("phát hiện chu trình forward")
+                raise AssertionError("forward cycle detected")
             if has_previous and not previous_key < current.key:
-                raise AssertionError("tầng không tăng nghiêm ngặt")
+                raise AssertionError("level is not strictly increasing")
             seen.add(id(current))
             previous_key = current.key
             has_previous = True
@@ -755,42 +755,42 @@ def validate_skip_list(skip):
 
     for level in range(1, skip.level):
         if not level_node_ids[level].issubset(level_node_ids[level - 1]):
-            raise AssertionError("tầng cao không phải tập con tầng thấp")
+            raise AssertionError("upper level is not a subset of lower level")
 
     if skip.level > 1 and skip.head.forward[skip.level - 1] is None:
-        raise AssertionError("tầng cao nhất đang hoạt động bị rỗng")
+        raise AssertionError("highest active level is empty")
     for level in range(skip.level, skip.max_level):
         if skip.head.forward[level] is not None:
-            raise AssertionError("tầng ngoài level hoạt động vẫn có nút")
+            raise AssertionError("level beyond active level still has nodes")
     return True
 ~~~
 
-Hàm trên kiểm tra các tầng đang hoạt động. Trong code production, không cần chạy validator sau mọi thao tác vì nó tốn O(n) hoặc hơn; hãy dùng trong test và debug.
+The function above validates the active levels. In production code, do not run the validator after every operation because it takes O(n) or more; use it in tests and debugging.
 
-## 21. Mini project: chỉ mục giá sản phẩm có thứ tự
+## 21. Mini project: ordered product price index
 
-**Bối cảnh:** Một cửa hàng cần lưu các sản phẩm theo mã số và hỗ trợ tìm nhanh, thêm mới, cập nhật giá, xóa sản phẩm. Các truy vấn thường tìm một mã cụ thể hoặc duyệt sản phẩm theo mã tăng dần.
+**Context:** A store needs to store products by numeric ID and support fast lookup, adding new items, updating prices, and deleting products. Queries commonly search for a specific ID or iterate over products in ascending ID order.
 
-### 21.1. Yêu cầu
+### 21.1. Requirements
 
-- Dùng key là product_id có thể so sánh.
-- Dùng value lưu tên và giá sản phẩm.
-- Search trả về trạng thái tìm thấy và value.
-- Insert khóa mới hoặc cập nhật value nếu khóa đã có.
-- Delete trả True/False.
-- Duyệt items theo thứ tự key tăng dần.
-- Theo dõi size chính xác.
+- Use a comparable `product_id` as key.
+- Use `value` to store product name and price.
+- `search` returns found status and value.
+- `insert` adds a new key or updates value if the key exists.
+- `delete` returns `True`/`False`.
+- Iterate `items` in ascending key order.
+- Track `size` accurately.
 
-### 21.2. Bất biến
+### 21.2. Invariants
 
-- Mỗi product_id có tối đa một nút.
-- Tầng 0 chứa toàn bộ product_id theo thứ tự tăng.
-- Tầng cao chỉ chứa tập con của tầng thấp.
-- Search không làm thay đổi tập khóa.
-- Insert khóa mới tăng size đúng 1; update khóa cũ giữ nguyên size.
-- Delete thành công giảm size đúng 1; delete khóa thiếu không đổi size.
+- Each `product_id` has at most one node.
+- Level 0 contains all `product_id`s in ascending order.
+- Higher levels contain only subsets of lower levels.
+- `search` does not mutate the key set.
+- Inserting a new key increments `size` by exactly 1; updating an existing key leaves `size` unchanged.
+- Successful `delete` decrements `size` by exactly 1; deleting a missing key does not change `size`.
 
-### 21.3. Dữ liệu thử
+### 21.3. Test data
 
 ~~~python
 products = SkipList(seed=42)
@@ -811,163 +811,162 @@ assert [key for key, _value in products.items()] == [105, 120]
 assert validate_skip_list(products)
 ~~~
 
-### 21.4. Tiêu chí hoàn thành
+### 21.4. Completion criteria
 
-Project đạt yêu cầu khi mọi thao tác giữ thứ tự tầng 0, không tạo khóa trùng, các tầng cao là tập con của tầng thấp, size chính xác và chi phí thao tác được phân tích theo kỳ vọng.
+The project meets requirements when every operation preserves level-0 ordering, creates no duplicate keys, keeps upper levels as subsets of lower levels, maintains accurate `size`, and analyzes operation costs in expectation.
 
-## 22. Bài tập tự luyện và gợi ý
+## 22. Practice exercises and hints
 
-### Bài 1 — Tầng cơ sở
+### Exercise 1 — Base level
 
-Tầng nào chứa tất cả các khóa trong skip list?
+Which level contains all keys in a skip list?
 
-**Gợi ý:** Tầng 0.
+**Hint:** Level 0.
 
-### Bài 2 — Chiều cao nút
+### Exercise 2 — Node height
 
-Một nút có chiều cao 3 xuất hiện ở những tầng nào?
+Which levels does a node of height 3 appear in?
 
-**Gợi ý:** Tầng 0, 1 và 2.
+**Hint:** Levels 0, 1, and 2.
 
-### Bài 3 — Bất biến thứ tự
+### Exercise 3 — Ordering invariant
 
-Vì sao mọi tầng phải giữ thứ tự khóa tăng dần?
+Why must every level maintain keys in ascending order?
 
-**Gợi ý:** Search dựa vào việc đi ngang khi khóa kế tiếp nhỏ hơn khóa mục tiêu; nếu thứ tự sai, thuật toán có thể bỏ qua khóa cần tìm.
+**Hint:** Search relies on moving horizontally while the next key is smaller than the target key; if order is broken, the algorithm may skip over the target key.
 
-### Bài 4 — Xác suất
+### Exercise 4 — Probability
 
-Với p = 1/2, xác suất một nút có chiều cao ít nhất 4 là bao nhiêu?
+With p = 1/2, what is the probability that a node has height at least 4?
 
-**Gợi ý:** p^3 = 1/8.
+**Hint:** p^3 = 1/8.
 
-### Bài 5 — Chiều cao kỳ vọng
+### Exercise 5 — Expected height
 
-Với p = 1/4 và không giới hạn tầng, số con trỏ kỳ vọng mỗi nút là bao nhiêu?
+With p = 1/4 and unbounded levels, what is the expected number of pointers per node?
 
-**Gợi ý:** 1/(1−p) = 4/3.
+**Hint:** 1/(1−p) = 4/3.
 
-### Bài 6 — Search
+### Exercise 6 — Search
 
-Nếu ở một tầng, nút kế tiếp có khóa lớn hơn k, thuật toán làm gì?
+If on a level the next node has a key greater than k, what does the algorithm do?
 
-**Gợi ý:** Đi xuống tầng thấp hơn tại nút hiện tại.
+**Hint:** Drop down to a lower level at the current node.
 
-### Bài 7 — Predecessor
+### Exercise 7 — Predecessor
 
-Mảng update[i] lưu nút nào?
+Which node does `update[i]` store?
 
-**Gợi ý:** Nút cuối cùng ở tầng i có khóa nhỏ hơn khóa đang tìm/chèn/xóa.
+**Hint:** The last node at level i whose key is smaller than the key being searched/inserted/deleted.
 
-### Bài 8 — Insert
+### Exercise 8 — Insert
 
-Nút mới có chiều cao 2 cần được nối ở những tầng nào?
+At which levels does a new node of height 2 need to be spliced?
 
-**Gợi ý:** Tầng 0 và tầng 1.
+**Hint:** Level 0 and level 1.
 
-### Bài 9 — Thứ tự nối
+### Exercise 9 — Splicing order
 
-Vì sao phải gán new.forward[i] trước khi update[i].forward[i]?
+Why must `new.forward[i]` be assigned before `update[i].forward[i]`?
 
-**Gợi ý:** Để giữ lại nút kế tiếp cũ, tránh làm mất phần còn lại của danh sách.
+**Hint:** To preserve the old next node and avoid losing the remainder of the list.
 
-### Bài 10 — Delete
+### Exercise 10 — Delete
 
-Một nút có chiều cao 4 cần bị xóa khỏi bao nhiêu tầng?
+From how many levels must a node of height 4 be removed?
 
-**Gợi ý:** Bốn tầng: 0, 1, 2, 3.
+**Hint:** Four levels: 0, 1, 2, 3.
 
-### Bài 11 — Tầng rỗng
+### Exercise 11 — Empty levels
 
-Khi tầng cao nhất không còn nút dữ liệu, cần cập nhật gì?
+When the highest level has no data nodes remaining, what must be updated?
 
-**Gợi ý:** Giảm level hoạt động; HEAD vẫn giữ mảng forward tối đa.
+**Hint:** Decrement the active `level`; HEAD keeps its full maximum-length forward array.
 
-### Bài 12 — Duplicate
+### Exercise 12 — Duplicate
 
-Trong cài đặt bài này, insert khóa đã tồn tại làm gì?
+In this lesson's implementation, what does inserting an existing key do?
 
-**Gợi ý:** Cập nhật value, trả False và không tăng size.
+**Hint:** Updates `value`, returns `False`, and does not increment `size`.
 
-### Bài 13 — Expected complexity
+### Exercise 13 — Expected complexity
 
-Search, insert và delete có chi phí kỳ vọng nào khi p cố định và max_level phù hợp?
+What is the expected cost of search, insert, and delete when p is constant and `max_level` is appropriate?
 
-**Gợi ý:** O(log n).
+**Hint:** O(log n).
 
-### Bài 14 — Worst-case
+### Exercise 14 — Worst case
 
-Nếu mọi nút chỉ có tầng 0, search có chi phí bao nhiêu?
+If every node only has level 0, what is the cost of search?
 
-**Gợi ý:** O(n), vì cấu trúc trở thành danh sách liên kết.
+**Hint:** O(n), because the structure becomes a linked list.
 
-### Bài 15 — Bộ nhớ
+### Exercise 15 — Memory
 
-Với p = 1/2, mỗi nút có trung bình bao nhiêu con trỏ tầng khi bỏ qua giới hạn max_level?
+With p = 1/2, how many level pointers does each node have on average when ignoring the `max_level` cap?
 
-**Gợi ý:** 1/(1−1/2) = 2.
+**Hint:** 1/(1−1/2) = 2.
 
-### Bài 16 — max_level
+### Exercise 16 — max_level
 
-Điều gì có thể xảy ra nếu max_level quá nhỏ so với số khóa?
+What can happen if `max_level` is too small relative to the number of keys?
 
-**Gợi ý:** Nhiều nút chạm trần chiều cao, tầng cao nhất dày lên và hiệu năng tìm kiếm có thể giảm.
+**Hint:** Many nodes hit the height ceiling, the top level becomes dense, and search performance can degrade.
 
-### Bài 17 — Key mutation
+### Exercise 17 — Key mutation
 
-Vì sao không nên thay đổi key trực tiếp sau khi insert?
+Why should a key not be mutated directly after insertion?
 
-**Gợi ý:** Nút có thể nằm sai vị trí thứ tự ở nhiều tầng; delete rồi insert lại.
+**Hint:** The node may become out of order across multiple levels; delete and reinsert instead.
 
-### Bài 18 — Seed
+### Exercise 18 — Seed
 
-Seed ảnh hưởng điều gì và không ảnh hưởng điều gì?
+What does the seed affect and what does it not affect?
 
-**Gợi ý:** Ảnh hưởng chiều cao/hình dạng tầng; không thay đổi tập khóa hay kết quả logic search.
+**Hint:** Affects node heights/level shapes; does not change the key set or logical search results.
 
-### Bài 19 — Cây cân bằng
+### Exercise 19 — Balanced trees
 
-Khác biệt bảo đảm thời gian quan trọng nhất giữa skip list và cây cân bằng là gì?
+What is the most important time-guarantee difference between a skip list and a balanced tree?
 
-**Gợi ý:** Skip list O(log n) kỳ vọng, worst-case O(n); cây cân bằng đúng quy tắc có O(log n) worst-case.
+**Hint:** A skip list is O(log n) expected with O(n) worst-case; a properly balanced tree has O(log n) worst-case.
 
-### Bài 20 — Bất biến sau cập nhật
+### Exercise 20 — Post-update invariants
 
-Sau insert hoặc delete, cần kiểm tra những tính chất nào?
+After insert or delete, which properties should be checked?
 
-**Gợi ý:** Tầng 0 tăng dần, tầng cao là tập con, mỗi nút có đủ forward pointers, size đúng và level cao nhất không rỗng.
+**Hint:** Level 0 is ascending, upper levels are subsets, each node has enough forward pointers, `size` is accurate, and the highest active level is non-empty.
 
-## 23. Checklist và tổng kết
+## 23. Checklist and summary
 
-Trước khi hoàn thiện skip list, hãy kiểm:
+Before finalizing a skip list, check:
 
-1. **Thứ tự:** mọi tầng có tăng dần theo cùng comparator?
-2. **Tầng 0:** chứa tất cả khóa đúng một lần?
-3. **Chiều cao:** nút cao h có forward từ 0 tới h−1?
-4. **HEAD:** có đủ max_level con trỏ?
-5. **Random level:** luôn trả chiều cao ít nhất 1 và không vượt max_level?
-6. **Search:** đi ngang rồi đi xuống, cuối cùng kiểm tra tầng 0?
-7. **Predecessor:** update có ghi đúng predecessor ở từng tầng?
-8. **Insert:** có nối ở mọi tầng nút mới tham gia?
-9. **Delete:** có unlink ở mọi tầng mà nút xuất hiện?
-10. **Level:** có hạ tầng hoạt động khi tầng trên cùng rỗng?
-11. **Duplicate:** chính sách cập nhật/từ chối/lưu nhiều value có rõ?
-12. **Size:** chỉ tăng/giảm khi số khóa thực sự thay đổi?
-13. **Key:** có tránh thay đổi khóa sau khi chèn?
-14. **Complexity:** có phân biệt expected O(log n) và worst-case O(n)?
-15. **Capacity:** max_level có phù hợp quy mô n dự kiến?
-16. **Test:** có thử khóa đầu, cuối, trùng, không tồn tại và xóa nút nhiều tầng?
+1. **Ordering:** do all levels increase under the same comparator?
+2. **Level 0:** does it contain all keys exactly once?
+3. **Height:** does a node of height h have forward pointers from 0 to h−1?
+4. **HEAD:** does it have `max_level` pointers?
+5. **Random level:** does it always return height at least 1 and at most `max_level`?
+6. **Search:** does it move horizontally then drop down, finally checking level 0?
+7. **Predecessor:** does `update` record the exact predecessor at each level?
+8. **Insert:** does it splice at every level the new node participates in?
+9. **Delete:** does it unlink at every level where the node appears?
+10. **Level:** does it lower the active level when the top level becomes empty?
+11. **Duplicate:** is the update/reject/multi-value policy clear?
+12. **Size:** does it increment/decrement only when the key count actually changes?
+13. **Key:** is mutating a key after insertion avoided?
+14. **Complexity:** are expected O(log n) and worst-case O(n) distinguished?
+15. **Capacity:** is `max_level` suitable for the expected scale n?
+16. **Test:** are first, last, duplicate, non-existent keys, and multi-level node deletions tested?
 
-### Những điểm cần nhớ
+### Points to remember
 
-- Skip list là danh sách liên kết nhiều tầng; tầng 0 chứa mọi khóa.
-- Chiều cao nút được chọn ngẫu nhiên, các tầng cao thưa dần.
-- Search đi ngang ở tầng hiện tại rồi đi xuống khi bước tiếp theo không còn nhỏ hơn khóa.
-- Insert và delete tìm predecessor ở từng tầng bằng mảng update.
-- Insert nối nút ở các tầng 0 đến height−1; delete tháo nút khỏi tất cả tầng nó tham gia.
-- Với p cố định và max_level đủ lớn, search/insert/delete có chi phí O(log n) kỳ vọng.
-- Trường hợp xấu nhất vẫn là O(n); bộ nhớ kỳ vọng O(n).
-- Chính sách khóa trùng, thứ tự khóa và max_level phải được xác định rõ.
+- A skip list is a multi-level linked list; level 0 holds all keys.
+- Node heights are chosen randomly, making upper levels progressively sparser.
+- Search moves horizontally on the current level and drops down when the next step is no longer smaller than the key.
+- Insert and delete find predecessors at each level using the `update` array.
+- Insert splices the node at levels 0 through `height−1`; delete unlinks the node from every level it participates in.
+- With fixed p and sufficiently large `max_level`, search/insert/delete have O(log n) expected cost.
+- Worst-case remains O(n); expected memory is O(n).
+- Duplicate-key policy, key ordering, and `max_level` must be clearly defined.
 
-**Kết luận:** Skip list mở rộng danh sách liên kết có thứ tự bằng các tầng liên kết thưa, trong đó chiều cao mỗi nút được chọn ngẫu nhiên. Tìm kiếm tận dụng tầng cao để bỏ qua nhiều phần tử; chèn và xóa dùng mảng predecessor để cập nhật các con trỏ tại đúng vị trí. Cấu trúc đạt O(log n) kỳ vọng cho ba thao tác chính và giữ cách cài đặt tương đối trực tiếp, nhưng vẫn có trường hợp xấu nhất O(n). Hãy giữ bất biến thứ tự giữa các tầng, xử lý nút ở mọi tầng mà nó tham gia và ghi rõ chính sách khóa trùng để skip list hoạt động đúng.
-
+**Conclusion:** A skip list extends an ordered linked list with sparse link levels where each node's height is chosen randomly. Search leverages upper levels to skip many elements; insert and delete use a predecessor array to update pointers at the exact positions. The structure achieves O(log n) expected time for the three main operations while keeping the implementation relatively straightforward, though its worst case remains O(n). Preserve ordering invariants across levels, handle nodes across every level they participate in, and specify duplicate-key policies clearly so your skip list operates correctly.

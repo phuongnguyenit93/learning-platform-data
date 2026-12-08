@@ -1,26 +1,26 @@
-# Cấu hình manifest với Main-Class, Class-Path và thông tin phiên bản
+# Configuring Manifest with Main-Class, Class-Path, and Version Information
 
-## Mục tiêu
+## Objective
 
-Manifest là tệp metadata nằm trong JAR, thường ở đường dẫn META-INF/MANIFEST.MF. Nó mô tả cách Java launcher khởi chạy ứng dụng, các JAR phụ thuộc cần nạp và thông tin về phiên bản hoặc nhà cung cấp của thành phần được đóng gói.
+The manifest is a metadata file inside a JAR, typically located at `META-INF/MANIFEST.MF`. It describes how the Java launcher starts the application, which dependent JARs need to be loaded, and version or vendor information for the packaged component.
 
-Khi tạo JAR bằng Apache Ant, task jar cho phép khai báo manifest trực tiếp trong buildfile. Ba nhóm thông tin thường cần cấu hình là:
+When creating a JAR with Apache Ant, the `jar` task allows declaring the manifest directly in the buildfile. Three groups of information commonly need configuration:
 
-- **Main-Class**: tên lớp chứa điểm bắt đầu của ứng dụng khi chạy bằng java -jar.
-- **Class-Path**: các vị trí thư viện hoặc thư mục bên ngoài mà ứng dụng cần khi chạy.
-- **Thông tin phiên bản**: các thuộc tính như Implementation-Version, Specification-Version, tên sản phẩm và nhà cung cấp.
+- **Main-Class**: the name of the class containing the application entry point when run via `java -jar`.
+- **Class-Path**: external library or directory locations required by the application at runtime.
+- **Version information**: attributes such as `Implementation-Version`, `Specification-Version`, product name, and vendor.
 
-Manifest có ảnh hưởng đến cách JAR được sử dụng sau khi đóng gói. Một JAR có thể tạo thành công nhưng không chạy được nếu Main-Class sai, Class-Path trỏ sai vị trí hoặc thư viện phụ thuộc không được phân phối cùng ứng dụng.
+The manifest affects how the JAR is used after packaging. A JAR may be built successfully yet fail to run if `Main-Class` is wrong, `Class-Path` points to the wrong location, or dependent libraries are not distributed alongside the application.
 
-## 1. Manifest nằm ở đâu và dùng để làm gì?
+## 1. Where Does the Manifest Live and What Is It Used For?
 
-JAR là một định dạng archive dựa trên ZIP. Ngoài các lớp và tài nguyên của ứng dụng, JAR có thể chứa thư mục META-INF. Tệp manifest chuẩn nằm tại:
+JAR is an archive format based on ZIP. In addition to application classes and resources, a JAR can contain a `META-INF` directory. The standard manifest file resides at:
 
 ~~~text
 META-INF/MANIFEST.MF
 ~~~
 
-Một manifest đơn giản có thể trông như sau:
+A simple manifest may look like this:
 
 ~~~text
 Manifest-Version: 1.0
@@ -32,13 +32,13 @@ Implementation-Vendor: Example Corporation
 
 ~~~
 
-Manifest gồm các header theo dạng tên và giá trị. Các header chính nằm trong main section ở đầu tệp. Có thể có thêm section riêng cho từng package hoặc nhóm tài nguyên.
+A manifest consists of headers in name-value form. Primary headers reside in the main section at the top of the file. Additional sections may exist for individual packages or resource groups.
 
-Manifest được Java runtime đọc khi JAR được sử dụng. Nó cũng là nơi lưu metadata mà các công cụ đóng gói, triển khai hoặc kiểm tra phiên bản có thể đọc.
+The manifest is read by the Java runtime when the JAR is used. It is also where metadata is stored for packaging, deployment, or version-inspection tools.
 
-### 1.1. Ant tạo manifest khi đóng gói JAR
+### 1.1. Ant Generating the Manifest When Packaging a JAR
 
-Task jar của Ant tạo JAR từ các lớp và tài nguyên, đồng thời có thể thêm manifest:
+Ant's `jar` task creates a JAR from classes and resources while optionally adding a manifest:
 
 ~~~xml
 <jar destfile="build/sample-app.jar">
@@ -52,17 +52,17 @@ Task jar của Ant tạo JAR từ các lớp và tài nguyên, đồng thời c�
 </jar>
 ~~~
 
-Phần tử manifest lồng bên trong jar chứa các thuộc tính cần ghi vào META-INF/MANIFEST.MF. Ant tạo manifest mặc định nếu buildfile không cung cấp nội dung riêng, sau đó bổ sung các thuộc tính được khai báo.
+The `manifest` element nested inside `jar` contains the attributes to write to `META-INF/MANIFEST.MF`. Ant generates a default manifest if the buildfile does not provide custom content, then appends the declared attributes.
 
-Nên khai báo manifest ngay trong task jar để cấu hình đóng gói có thể được xem và duy trì cùng một chỗ.
+It is good practice to declare the manifest directly inside the `jar` task so packaging configuration can be reviewed and maintained in one place.
 
-## 2. Main-Class: xác định điểm bắt đầu của ứng dụng
+## 2. Main-Class: Specifying the Application Entry Point
 
-### 2.1. Giá trị Main-Class
+### 2.1. Value of Main-Class
 
-Main-Class phải là tên đầy đủ của lớp Java, gồm package và tên lớp, nhưng không có phần mở rộng .class.
+`Main-Class` must be the fully qualified Java class name, including package and class name, without the `.class` extension.
 
-Ví dụ, với lớp:
+For example, given the class:
 
 ~~~java
 package com.example.app;
@@ -74,15 +74,15 @@ public class Main {
 }
 ~~~
 
-Giá trị manifest là:
+The manifest value is:
 
 ~~~text
 Main-Class: com.example.app.Main
 ~~~
 
-Không viết đường dẫn tệp như com/example/app/Main.class, không thêm dấu gạch chéo ở đầu và không ghi tên tệp Java Main.java.
+Do not write a file path such as `com/example/app/Main.class`, do not add a leading slash, and do not write the Java source filename `Main.java`.
 
-### 2.2. Cấu hình Main-Class trong Ant
+### 2.2. Configuring Main-Class in Ant
 
 ~~~xml
 <jar destfile="build/sample-app.jar">
@@ -94,31 +94,31 @@ Không viết đường dẫn tệp như com/example/app/Main.class, không thê
 </jar>
 ~~~
 
-Khi đóng gói, Ant ghi Main-Class vào main section của manifest. Sau đó có thể chạy:
+During packaging, Ant writes `Main-Class` into the main section of the manifest. Afterward, you can run:
 
 ~~~text
 java -jar build/sample-app.jar
 ~~~
 
-Java launcher đọc manifest, tìm lớp được chỉ định và gọi phương thức main.
+The Java launcher reads the manifest, locates the specified class, and invokes the `main` method.
 
-### 2.3. Điều kiện để lớp chính chạy được
+### 2.3. Requirements for the Main Class to Run
 
-Lớp được chỉ định phải có phương thức main hợp lệ theo quy tắc Java launcher, thường là:
+The specified class must have a valid `main` method according to Java launcher rules, typically:
 
 ~~~java
 public static void main(String[] args)
 ~~~
 
-Lớp cũng phải có trong JAR hoặc có thể được tìm thấy qua classpath khi chạy. Nếu Main-Class sai package, sai chữ hoa/chữ thường hoặc lớp không được đóng gói, lệnh java -jar sẽ báo không tìm thấy hoặc không nạp được lớp chính.
+The class must also be inside the JAR or discoverable on the runtime classpath. If `Main-Class` has the wrong package, wrong casing, or the class was not packaged, `java -jar` reports that the main class could not be found or loaded.
 
-Một JAR thư viện thường không cần Main-Class. Nếu JAR chỉ cung cấp API để ứng dụng khác sử dụng, hãy bỏ thuộc tính này thay vì đặt một lớp bất kỳ làm điểm bắt đầu.
+A library JAR usually does not need `Main-Class`. If the JAR only provides an API for other applications to use, omit this attribute instead of setting an arbitrary class as the entry point.
 
-### 2.4. Main-Class không tự thêm lớp vào JAR
+### 2.4. Main-Class Does Not Automatically Add Classes to the JAR
 
-Khai báo Main-Class chỉ ghi tên lớp vào manifest. Nó không biên dịch mã nguồn, không tự tìm lớp còn thiếu và cũng không đóng gói các lớp khác.
+Declaring `Main-Class` only writes the class name into the manifest. It does not compile source code, automatically find missing classes, or package other classes.
 
-Hãy bảo đảm target compile chạy trước target jar và thư mục chứa lớp đã biên dịch được thêm vào archive:
+Ensure the `compile` target runs before the `jar` target and the directory containing compiled classes is added to the archive:
 
 ~~~xml
 <target name="compile">
@@ -139,35 +139,35 @@ Hãy bảo đảm target compile chạy trước target jar và thư mục chứ
 </target>
 ~~~
 
-Dependency của target bảo đảm compile hoàn thành trước khi đóng gói.
+The target dependency ensures compilation completes before packaging.
 
-## 3. Class-Path: khai báo thư viện cần khi chạy
+## 3. Class-Path: Declaring Libraries Needed at Runtime
 
-### 3.1. Class-Path trong manifest khác classpath của javac
+### 3.1. Manifest Class-Path Differs from javac Classpath
 
-Thuộc tính Class-Path của manifest mô tả các vị trí bổ sung mà Java runtime cần tìm khi nạp JAR. Nó thường được dùng để ứng dụng chạy bằng java -jar có thể nạp các thư viện đặt bên ngoài JAR chính.
+The manifest `Class-Path` attribute describes additional locations the Java runtime should search when loading the JAR. It is commonly used so an application launched with `java -jar` can load libraries placed outside the main JAR.
 
-Cần phân biệt:
+Distinguish between:
 
-| Cấu hình | Thời điểm sử dụng | Mục đích |
+| Configuration | When Used | Purpose |
 |---|---|---|
-| classpath của javac trong Ant | Khi biên dịch | Giúp compiler tìm lớp và thư viện phụ thuộc |
-| Class-Path trong manifest | Khi chạy JAR | Giúp Java runtime tìm các thư viện bên ngoài |
-| Thư mục hoặc JAR được đóng gói trực tiếp | Khi chạy JAR | Cung cấp lớp và tài nguyên ngay trong archive |
+| `javac` classpath in Ant | During compilation | Helps the compiler find dependent classes and libraries |
+| `Class-Path` in manifest | When running the JAR | Helps the Java runtime find external libraries |
+| Directories or JARs packaged directly | When running the JAR | Provides classes and resources directly inside the archive |
 
-Việc ghi Class-Path vào manifest không thay thế classpath cần thiết cho task javac. Build vẫn phải cung cấp dependency cho compiler ở bước biên dịch.
+Writing `Class-Path` into the manifest does not replace the classpath needed by the `javac` task. The build must still supply dependencies to the compiler during compilation.
 
-### 3.2. Cú pháp Class-Path
+### 3.2. Class-Path Syntax
 
-Giá trị Class-Path là danh sách URL tương đối, các mục được phân cách bằng dấu cách:
+The `Class-Path` value is a space-separated list of relative URLs:
 
 ~~~text
 Class-Path: lib/logging.jar lib/json-core.jar
 ~~~
 
-Không dùng dấu chấm phẩy trên Windows hoặc dấu hai chấm trên Unix để phân cách như chuỗi classpath của dòng lệnh. Manifest dùng dấu cách giữa các URL.
+Do not use semicolons on Windows or colons on Unix as in command-line classpath strings. The manifest uses spaces between URLs.
 
-Các URL được giải quyết tương đối với vị trí của JAR chứa manifest. Ví dụ cấu trúc phân phối:
+URLs are resolved relative to the location of the JAR containing the manifest. Example distribution layout:
 
 ~~~text
 dist/
@@ -177,15 +177,15 @@ dist/
     └── json-core.jar
 ~~~
 
-Manifest của sample-app.jar có thể ghi:
+The manifest of `sample-app.jar` can specify:
 
 ~~~text
 Class-Path: lib/logging.jar lib/json-core.jar
 ~~~
 
-Khi chạy JAR chính trong thư mục dist, Java runtime tìm các thư viện trong dist/lib.
+When running the main JAR in `dist`, the Java runtime looks for libraries in `dist/lib`.
 
-### 3.3. Khai báo Class-Path bằng Ant
+### 3.3. Declaring Class-Path in Ant
 
 ~~~xml
 <jar destfile="dist/sample-app.jar">
@@ -200,9 +200,9 @@ Khi chạy JAR chính trong thư mục dist, Java runtime tìm các thư viện 
 </jar>
 ~~~
 
-Task jar chỉ ghi tham chiếu vào manifest. Nó không tự tải hoặc sao chép các JAR phụ thuộc vào thư mục lib. Build cần có bước phân phối riêng để đặt các dependency vào đúng vị trí.
+The `jar` task only writes references into the manifest. It does not automatically download or copy dependent JARs into `lib`. The build needs a separate distribution step to place dependencies in the right location.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="package" depends="compile">
@@ -227,86 +227,86 @@ Ví dụ:
 </target>
 ~~~
 
-Kết quả là thư mục dist chứa JAR chính và các thư viện ở đúng đường dẫn được manifest tham chiếu.
+As a result, `dist` contains the main JAR and the libraries at the exact paths referenced by the manifest.
 
-### 3.4. Đường dẫn trong Class-Path là URL tương đối
+### 3.4. Paths in Class-Path Are Relative URLs
 
-Class-Path của manifest tuân theo quy tắc URL, không phải quy tắc đường dẫn hệ điều hành. Một số điểm cần nhớ:
+Manifest `Class-Path` follows URL rules, not operating-system path rules. Key points to remember:
 
-- Dùng dấu gạch chéo xuôi / trong URL.
-- Dùng dấu cách để phân cách các mục.
-- Mỗi mục được giải quyết tương đối với vị trí JAR chính.
-- Thư mục được tham chiếu nên có dấu / ở cuối để thể hiện đó là thư mục.
-- Tên có dấu cách hoặc ký tự đặc biệt phải được mã hóa theo quy tắc URL; tốt nhất tránh tên có dấu cách trong thư mục phân phối.
-- Không dùng wildcard kiểu lib/*; manifest Class-Path không tự mở rộng wildcard như tùy chọn -cp của Java launcher.
+- Use forward slashes `/` in URLs.
+- Use spaces to separate entries.
+- Each entry is resolved relative to the location of the main JAR.
+- Referenced directories should end with a trailing `/` to indicate a directory.
+- Names with spaces or special characters must be URL-encoded; it is best to avoid spaces in distribution directories.
+- Do not use wildcards like `lib/*`; manifest `Class-Path` does not expand wildcards like the Java launcher's `-cp` option.
 
-Ví dụ tham chiếu thư mục:
+Example referencing a directory:
 
 ~~~text
 Class-Path: classes/ lib/logging.jar
 ~~~
 
-Nếu JAR nằm trong dist, đường dẫn classes/ được giải quyết thành thư mục dist/classes.
+If the JAR is located in `dist`, `classes/` resolves to the `dist/classes` directory.
 
-### 3.5. Class-Path không đóng gói dependency
+### 3.5. Class-Path Does Not Package Dependencies
 
-Một lỗi thường gặp là ghi tên thư viện vào Class-Path nhưng quên phân phối tệp JAR đó.
+A common mistake is listing library names in `Class-Path` while forgetting to distribute those JAR files.
 
-Manifest có thể chứa:
+The manifest might contain:
 
 ~~~text
 Class-Path: lib/logging.jar
 ~~~
 
-nhưng nếu dist/lib/logging.jar không tồn tại, ứng dụng vẫn báo lỗi thiếu lớp khi chạy.
+but if `dist/lib/logging.jar` does not exist, the application will still throw missing-class errors at runtime.
 
-Hãy xem manifest như danh sách tham chiếu. Các tệp thực tế phải được copy hoặc tải về riêng, và cấu trúc thư mục phải khớp chính xác với những URL đã ghi.
+Treat the manifest as a reference list. The actual files must be copied or fetched separately, and the directory structure must match the recorded URLs exactly.
 
-### 3.6. Khi chạy java -jar
+### 3.6. When Running java -jar
 
-Khi dùng:
+When using:
 
 ~~~text
 java -jar dist/sample-app.jar
 ~~~
 
-Java launcher dùng Main-Class và Class-Path trong manifest của JAR chính. Tùy chọn classpath bên ngoài như -cp không được dùng để thay thế classpath của ứng dụng trong chế độ -jar.
+The Java launcher uses `Main-Class` and `Class-Path` from the main JAR's manifest. External classpath options such as `-cp` are not used to override the application classpath in `-jar` mode.
 
-Nếu muốn điều khiển classpath hoàn toàn từ lệnh chạy, có thể dùng dạng:
+If you want to control the classpath entirely from the command line, you can run:
 
 ~~~text
 java -cp "dist/sample-app.jar;dist/lib/*" com.example.app.Main
 ~~~
 
-Dấu phân cách trong ví dụ này là dấu chấm phẩy của Windows; trên Unix-like dùng dấu hai chấm. Đây là cơ chế dòng lệnh, khác với Class-Path trong manifest.
+The separator in this example is the Windows semicolon; on Unix-like systems, use a colon. This is a command-line mechanism, distinct from `Class-Path` in the manifest.
 
-Với ứng dụng được phân phối dưới dạng executable JAR, nên kiểm tra bằng chính lệnh java -jar để xác nhận manifest hoạt động như dự kiến.
+For applications distributed as executable JARs, test directly with `java -jar` to confirm the manifest behaves as expected.
 
-## 4. Thông tin phiên bản trong manifest
+## 4. Version Information in the Manifest
 
-Manifest có thể chứa metadata mô tả phiên bản sản phẩm, phiên bản đặc tả API và nhà cung cấp.
+The manifest can store metadata describing the product version, API specification version, and vendor.
 
-Các thuộc tính thường dùng:
+Commonly used attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| Implementation-Title | Tên thành phần hoặc sản phẩm được triển khai |
-| Implementation-Version | Phiên bản cụ thể của bản triển khai |
-| Implementation-Vendor | Tổ chức cung cấp bản triển khai |
-| Specification-Title | Tên đặc tả hoặc API mà thành phần thực hiện |
-| Specification-Version | Phiên bản của đặc tả hoặc API |
-| Specification-Vendor | Tổ chức chịu trách nhiệm về đặc tả |
-| Implementation-URL | Địa chỉ thông tin về bản triển khai |
-| Specification-URL | Địa chỉ tài liệu đặc tả |
+| `Implementation-Title` | Name of the implemented component or product |
+| `Implementation-Version` | Specific version of the implementation |
+| `Implementation-Vendor` | Organization providing the implementation |
+| `Specification-Title` | Name of the specification or API implemented by the component |
+| `Specification-Version` | Version of the specification or API |
+| `Specification-Vendor` | Organization responsible for the specification |
+| `Implementation-URL` | URL with information about the implementation |
+| `Specification-URL` | URL of the specification document |
 
-Không nên nhầm Implementation-Version với Specification-Version:
+Do not confuse `Implementation-Version` with `Specification-Version`:
 
-- Implementation-Version thay đổi khi bản triển khai hoặc bản phát hành của sản phẩm thay đổi.
-- Specification-Version mô tả phiên bản hợp đồng/API mà thành phần tuân theo.
+- `Implementation-Version` changes when the implementation or product release changes.
+- `Specification-Version` describes the version of the contract/API that the component conforms to.
 
-Ví dụ, một thư viện có thể triển khai Specification-Version 3.1 nhưng bản triển khai cụ thể đang là Implementation-Version 3.1.7.
+For example, a library may implement `Specification-Version` 3.1 while its specific implementation is at `Implementation-Version` 3.1.7.
 
-### 4.1. Khai báo metadata phiên bản
+### 4.1. Declaring Version Metadata
 
 ~~~xml
 <manifest>
@@ -326,11 +326,11 @@ Ví dụ, một thư viện có thể triển khai Specification-Version 3.1 nh�
 </manifest>
 ~~~
 
-Các giá trị được ghi vào main section của manifest. Công cụ khác có thể đọc chúng để hiển thị thông tin phiên bản hoặc kiểm tra thành phần.
+The values are written to the main section of the manifest. Other tools can read them to display version information or inspect components.
 
-### 4.2. Dùng property để quản lý phiên bản
+### 4.2. Using Properties to Manage Versions
 
-Không nên viết cùng một số phiên bản ở nhiều nơi trong buildfile. Có thể đặt giá trị trong tệp properties:
+Avoid repeating the same version number in multiple places in the buildfile. You can place values in a properties file:
 
 **version.properties**
 
@@ -341,7 +341,7 @@ specification.version=2.3
 vendor.name=Example Corporation
 ~~~
 
-Nạp tệp trước khi đóng gói:
+Load the file before packaging:
 
 ~~~xml
 <project name="versioned-jar" default="package" basedir=".">
@@ -367,23 +367,23 @@ Nạp tệp trước khi đóng gói:
 </project>
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Tên JAR và Implementation-Version có thể dùng cùng một nguồn giá trị.
-- Có thể thay đổi phiên bản mà không sửa manifest ở nhiều nơi.
-- CI có thể truyền phiên bản qua property dòng lệnh.
+- The JAR filename and `Implementation-Version` can share the same source value.
+- Versions can be updated without editing the manifest in multiple places.
+- CI can pass the version via a command-line property.
 
-Ví dụ:
+Example:
 
 ~~~text
 ant -Drelease.version=2.4.1 package
 ~~~
 
-Property được truyền từ dòng lệnh có độ ưu tiên cao hơn property được nạp từ buildfile hoặc tệp properties. Tuy nhiên, Ant property chỉ thiết lập một lần; nếu property đã được gán trước đó, khai báo sau không ghi đè nó. Hãy tổ chức thứ tự nạp giá trị mặc định và giá trị môi trường có chủ đích.
+Properties passed from the command line take precedence over properties loaded from the buildfile or properties files. However, Ant properties are immutable once set; if a property has already been assigned earlier, a later declaration will not overwrite it. Organize the loading order of defaults and environment overrides deliberately.
 
-### 4.3. Thêm số build hoặc revision
+### 4.3. Adding Build Number or Revision
 
-Có thể thêm thuộc tính riêng để ghi build number hoặc revision:
+Custom attributes can be added to record the build number or revision:
 
 ~~~xml
 <manifest>
@@ -396,15 +396,15 @@ Có thể thêm thuộc tính riêng để ghi build number hoặc revision:
 </manifest>
 ~~~
 
-Các header tùy chỉnh giúp công cụ nội bộ hoặc nhóm vận hành truy xuất metadata. Tên header cần tuân theo quy tắc tên header của manifest, không chứa khoảng trắng hoặc dấu phân cách tùy ý.
+Custom headers help internal tools or operations teams trace metadata. Header names must follow manifest header naming rules, without spaces or arbitrary delimiters.
 
-Chỉ ghi thông tin đã được xác định. Nếu build không biết revision, đừng tự tạo một giá trị có vẻ hợp lệ nhưng không phản ánh commit thực tế.
+Only record verified information. If the build does not know the revision, do not fabricate a plausible-looking value that does not reflect the actual commit.
 
-## 5. Section riêng cho package
+## 5. Package-Specific Sections
 
-Ngoài main section, manifest có thể có section áp dụng cho một package hoặc đường dẫn tài nguyên cụ thể.
+Besides the main section, a manifest can have sections applying to specific packages or resource paths.
 
-Ví dụ:
+Example:
 
 ~~~text
 Manifest-Version: 1.0
@@ -419,9 +419,9 @@ Specification-Version: 2.3
 
 ~~~
 
-Section bắt đầu bằng header Name. Các thuộc tính sau đó áp dụng cho mục được đặt tên trong section đó, cho đến section tiếp theo.
+A section starts with a `Name` header. Subsequent attributes apply to the entry named in that section until the next section.
 
-### 5.1. Khai báo section trong Ant
+### 5.1. Declaring Sections in Ant
 
 ~~~xml
 <manifest>
@@ -441,13 +441,13 @@ Section bắt đầu bằng header Name. Các thuộc tính sau đó áp dụng 
 </manifest>
 ~~~
 
-Thuộc tính Sealed có thể được dùng để yêu cầu các lớp trong package tương ứng chỉ được nạp từ cùng một code source theo cơ chế sealing của Java. Đây là một thiết lập ảnh hưởng đến cách class loader xử lý package; chỉ bật khi cấu trúc phân phối được thiết kế phù hợp.
+The `Sealed` attribute can be used to require that classes in the corresponding package be loaded only from the same code source under Java's package-sealing mechanism. This setting affects how class loaders handle packages; enable it only when the distribution structure is designed accordingly.
 
-Section package thường hữu ích khi các package khác nhau có thông tin đặc tả hoặc trạng thái sealing khác nhau. Không cần tạo section riêng nếu toàn bộ JAR chỉ dùng chung một bộ metadata.
+Package sections are useful when different packages have different specification information or sealing states. There is no need to create separate sections if the entire JAR shares a single set of metadata.
 
-## 6. Manifest hoàn chỉnh cho executable JAR
+## 6. Complete Manifest for an Executable JAR
 
-Ví dụ sau kết hợp Main-Class, Class-Path và thông tin phiên bản:
+The following example combines `Main-Class`, `Class-Path`, and version information:
 
 ~~~xml
 <project name="sample-app" default="package" basedir=".">
@@ -504,9 +504,9 @@ Ví dụ sau kết hợp Main-Class, Class-Path và thông tin phiên bản:
 </project>
 ~~~
 
-Trong ví dụ này, build giả định thư mục lib chỉ chứa đúng các thư viện được tham chiếu trong Class-Path. Nếu thư mục có thêm JAR khác, cần điều chỉnh fileset copy hoặc giá trị Class-Path để tránh phân phối thừa hoặc thiếu.
+In this example, the build assumes `lib` contains only the libraries referenced in `Class-Path`. If the directory contains other JARs, adjust the copy fileset or the `Class-Path` value to avoid distributing extra or missing dependencies.
 
-Cấu trúc đầu ra:
+Output structure:
 
 ~~~text
 dist/
@@ -516,19 +516,19 @@ dist/
     └── json-core.jar
 ~~~
 
-Chạy ứng dụng:
+Running the application:
 
 ~~~text
 java -jar dist/sample-app-2.4.0.jar
 ~~~
 
-Main-Class xác định lớp bắt đầu; Class-Path tìm hai JAR trong dist/lib; Implementation-Version cho biết phiên bản bản triển khai.
+`Main-Class` identifies the starting class; `Class-Path` locates the two JARs in `dist/lib`; `Implementation-Version` indicates the implementation version.
 
-## 7. Tách manifest ra tệp riêng
+## 7. Moving the Manifest to a Separate File
 
-Khi manifest có nhiều thuộc tính hoặc được nhiều buildfile dùng chung, có thể lưu nội dung manifest trong một tệp riêng rồi cung cấp cho task jar bằng thuộc tính manifest của task.
+When a manifest has many attributes or is shared across multiple buildfiles, you can store the manifest contents in a separate file and pass it to the `jar` task via its `manifest` attribute.
 
-Ví dụ tệp **config/MANIFEST.MF**:
+Example **config/MANIFEST.MF** file:
 
 ~~~text
 Manifest-Version: 1.0
@@ -538,7 +538,7 @@ Implementation-Version: 2.4.0
 
 ~~~
 
-Dùng trong Ant:
+Using it in Ant:
 
 ~~~xml
 <jar destfile="dist/sample-app.jar"
@@ -547,161 +547,160 @@ Dùng trong Ant:
 </jar>
 ~~~
 
-Cách này hữu ích khi manifest được duy trì độc lập với buildfile. Tuy nhiên, nếu giá trị thay đổi theo phiên bản hoặc môi trường, khai báo nested manifest với property expansion có thể dễ quản lý hơn.
+This approach is useful when the manifest is maintained independently of the buildfile. However, if values vary by version or environment, declaring a nested `manifest` with property expansion can be easier to manage.
 
-Không đặt cùng một thuộc tính trùng lặp trong manifest file và nested manifest nếu không có chủ đích. Khi phải hợp nhất nhiều nguồn manifest, cần hiểu quy tắc merge của task jar để tránh kết quả không như mong muốn.
+Do not declare the same attribute redundantly in both the manifest file and the nested `manifest` unintentionally. When merging multiple manifest sources is necessary, understand the `jar` task's merge rules to avoid unexpected results.
 
-## 8. Manifest trùng lặp và merge manifest từ dependency
+## 8. Duplicate Manifests and Merging Manifests from Dependencies
 
-Một số JAR đầu vào có thể chứa sẵn META-INF/MANIFEST.MF. Khi task jar đưa nội dung từ FileSet hoặc resource collection vào JAR mới, cần quyết định cách xử lý manifest nguồn.
+Some input JARs may already contain `META-INF/MANIFEST.MF`. When the `jar` task pulls contents from a FileSet or resource collection into a new JAR, it must decide how to handle source manifests.
 
-Task jar có thuộc tính filesetmanifest với các chế độ:
+The `jar` task provides the `filesetmanifest` attribute with these modes:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| skip | Bỏ qua manifest trong các FileSet đầu vào; đây là hành vi mặc định |
-| merge | Hợp nhất manifest của các JAR đầu vào vào manifest của JAR đích |
-| mergewithoutmain | Hợp nhất các section khác nhưng không nhập main section của manifest nguồn |
+| `skip` | Ignores manifests in input FileSets; this is the default behavior |
+| `merge` | Merges manifests from input JARs into the target JAR's manifest |
+| `mergewithoutmain` | Merges other sections without importing the main section of source manifests |
 
-Khi tạo JAR ứng dụng thông thường, giữ chế độ mặc định skip thường phù hợp vì manifest của JAR đầu ra do buildfile kiểm soát.
+When building a normal application JAR, keeping the default `skip` mode is usually appropriate because the output JAR's manifest is controlled by the buildfile.
 
-Nếu đóng gói lại nhiều JAR và cần giữ metadata theo package, có thể cân nhắc merge hoặc mergewithoutmain. Hãy kiểm tra các header bị trùng và nội dung section sau khi đóng gói; không nên mặc định rằng merge sẽ tạo ra một manifest có ngữ nghĩa đúng cho mọi dependency.
+If repackaging multiple JARs and needing to retain per-package metadata, consider `merge` or `mergewithoutmain`. Inspect duplicate headers and section contents after packaging; do not assume merging automatically produces a semantically valid manifest for every dependency.
 
-Việc merge manifest không phải cơ chế thay thế đầy đủ cho fat JAR/shaded JAR. Đóng gói tất cả lớp và tài nguyên từ nhiều thư viện vào một JAR có thể cần xử lý thêm file service, chữ ký, tài nguyên trùng tên và metadata của module.
+Manifest merging is not a complete substitute for building a fat JAR or shaded JAR. Packaging all classes and resources from multiple libraries into one JAR may also require handling service files, signatures, duplicate resource names, and module metadata.
 
-## 9. Quy tắc định dạng manifest cần nhớ
+## 9. Manifest Formatting Rules to Remember
 
-### 9.1. Main section và package section
+### 9.1. Main Section and Package Sections
 
-Main section nằm ở đầu tệp. Các thuộc tính như Main-Class, Class-Path và Implementation-Version thuộc phần này.
+The main section sits at the top of the file. Attributes such as `Main-Class`, `Class-Path`, and `Implementation-Version` belong here.
 
-Package section bắt đầu bằng một dòng Name và được ngăn cách với section trước bằng dòng trống. Thuộc tính trong section chỉ áp dụng cho mục được nêu trong Name.
+A package section begins with a `Name` line and is separated from the previous section by a blank line. Attributes inside the section apply only to the entry specified in `Name`.
 
-Không đặt Main-Class hoặc Class-Path trong package section nếu mục đích là cấu hình khởi chạy toàn bộ JAR.
+Do not place `Main-Class` or `Class-Path` inside a package section if the goal is to configure launch behavior for the entire JAR.
 
-### 9.2. Dòng dài và ký tự đặc biệt
+### 9.2. Long Lines and Special Characters
 
-Manifest có quy tắc giới hạn độ dài dòng vật lý. Khi một header dài, dòng tiếp theo phải là continuation line bắt đầu bằng một dấu cách. Ant tự xử lý việc ghi và xuống dòng khi dùng phần tử manifest; không nên tự chèn ngắt dòng tùy tiện vào giá trị attribute.
+Manifests enforce physical line-length limits. When a header is long, the next line must be a continuation line starting with a single space. Ant automatically handles writing and line wrapping when using the `manifest` element; do not manually insert arbitrary line breaks into attribute values.
 
-Ví dụ Class-Path có nhiều dependency nên được truyền thành một giá trị duy nhất trong Ant:
+For example, a `Class-Path` with multiple dependencies should be passed as a single value in Ant:
 
 ~~~xml
 <attribute name="Class-Path"
            value="lib/alpha.jar lib/beta.jar lib/gamma.jar"/>
 ~~~
 
-Ant ghi manifest theo định dạng phù hợp. Nếu tự tạo tệp MANIFEST.MF, cần tuân thủ quy tắc continuation line và encoding của manifest.
+Ant writes the manifest in the proper format. If you author `MANIFEST.MF` manually, follow continuation-line rules and manifest encoding requirements.
 
-### 9.3. Dòng trống kết thúc section
+### 9.3. Blank Lines Ending Sections
 
-Manifest dùng dòng trống để phân tách main section và các named section. Khi tự viết manifest file, hãy giữ dòng trống ở cuối mỗi section. Khi dùng nested manifest của Ant, để task xử lý định dạng.
+The manifest uses blank lines to separate the main section and named sections. When authoring a manifest file by hand, keep a blank line at the end of each section. When using Ant's nested `manifest`, let the task handle formatting.
 
-### 9.4. Header names và values
+### 9.4. Header Names and Values
 
-Tên header không được tùy ý chứa dấu cách. Dùng tên thuộc tính theo chuẩn manifest như Main-Class, Class-Path, Implementation-Version hoặc tên custom phù hợp quy tắc.
+Header names cannot arbitrarily contain spaces. Use standard manifest attribute names such as `Main-Class`, `Class-Path`, `Implementation-Version`, or custom names conforming to the rules.
 
-Giá trị cần được ghi dưới dạng văn bản. Nếu property mở rộng thành chuỗi rỗng hoặc chưa được thiết lập, manifest có thể thiếu metadata cần thiết. Hãy cung cấp giá trị phiên bản rõ ràng trước khi đóng gói.
+Values must be written as text. If a property expands to an empty string or is unset, the manifest may end up missing required metadata. Provide explicit version values before packaging.
 
-## 10. Kiểm tra manifest sau khi tạo JAR
+## 10. Inspecting the Manifest After Building the JAR
 
-Sau khi chạy target package, hãy kiểm tra nội dung JAR và manifest thay vì chỉ dựa vào việc task kết thúc thành công.
+After running the `package` target, verify the JAR contents and manifest rather than relying solely on the task succeeding.
 
-### 10.1. Liệt kê nội dung JAR
+### 10.1. Listing JAR Contents
 
-Dùng công cụ jar của JDK:
+Use the JDK `jar` tool:
 
 ~~~text
 jar tf dist/sample-app-2.4.0.jar
 ~~~
 
-Kiểm tra có META-INF/MANIFEST.MF, lớp Main và các tài nguyên cần thiết hay không.
+Verify that `META-INF/MANIFEST.MF`, the `Main` class, and required resources are present.
 
-### 10.2. Đọc manifest
+### 10.2. Reading the Manifest
 
-Có thể giải nén riêng manifest vào thư mục tạm:
+You can extract only the manifest into a temporary directory:
 
 ~~~text
 jar xf dist/sample-app-2.4.0.jar META-INF/MANIFEST.MF
 ~~~
 
-Sau đó mở tệp META-INF/MANIFEST.MF để xem Main-Class, Class-Path và các thuộc tính phiên bản.
+Then open `META-INF/MANIFEST.MF` to check `Main-Class`, `Class-Path`, and version attributes.
 
-Khi chạy lệnh jar xf, hãy thực hiện trong thư mục tạm để tránh ghi đè một tệp META-INF có sẵn trong workspace.
+When running `jar xf`, execute it in a temporary directory to avoid overwriting an existing `META-INF` file in your workspace.
 
-### 10.3. Chạy thử executable JAR
+### 10.3. Testing the Executable JAR
 
 ~~~text
 java -jar dist/sample-app-2.4.0.jar
 ~~~
 
-Nếu Main-Class đúng và các dependency được đặt đúng vị trí, ứng dụng có thể khởi chạy.
+If `Main-Class` is correct and dependencies are placed properly, the application should start.
 
-Một số lỗi thường gặp:
+Common errors:
 
-- No main manifest attribute: manifest không có Main-Class.
-- Could not find or load main class: tên Main-Class sai hoặc lớp không có trong JAR/classpath.
-- NoClassDefFoundError: thiếu thư viện hoặc Class-Path trỏ sai.
-- ClassNotFoundException: runtime không tìm được lớp được yêu cầu.
-- UnsupportedClassVersionError: JAR được biên dịch bằng phiên bản Java mới hơn runtime đang dùng.
+- `No main manifest attribute`: the manifest lacks `Main-Class`.
+- `Could not find or load main class`: `Main-Class` name is wrong or the class is missing from the JAR/classpath.
+- `NoClassDefFoundError`: a library is missing or `Class-Path` points to the wrong location.
+- `ClassNotFoundException`: the runtime cannot find a requested class.
+- `UnsupportedClassVersionError`: the JAR was compiled with a newer Java version than the active runtime.
 
-Kiểm tra manifest và cấu trúc thư mục dist để xác định nguyên nhân.
+Inspect the manifest and `dist` directory layout to pinpoint the cause.
 
-## 11. Những lỗi thường gặp khi cấu hình manifest
+## 11. Common Manifest Configuration Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| java -jar báo không có main manifest attribute | Thiếu Main-Class | Thêm Main-Class vào main section |
-| Không tìm thấy lớp chính | Sai package, tên lớp hoặc lớp không được đóng gói | Kiểm tra class file và tên đầy đủ |
-| Ứng dụng thiếu thư viện lúc chạy | Class-Path sai hoặc JAR phụ thuộc chưa được phân phối | Đối chiếu URL tương đối với cấu trúc dist |
-| Dùng dấu ; hoặc : trong Class-Path | Nhầm với classpath của dòng lệnh | Dùng dấu cách để phân cách URL |
-| Thư viện có trong thư mục lib nhưng không được nạp | Class-Path không trỏ đúng vị trí tương đối | Tính đường dẫn từ thư mục chứa JAR chính |
-| Thêm Class-Path nhưng javac vẫn báo thiếu package | Nhầm manifest runtime classpath với compile classpath | Khai báo classpath riêng cho javac |
-| Version trong tên JAR khác manifest | Hai giá trị được viết ở nhiều nơi | Dùng chung property release.version |
-| Metadata phiên bản bị rỗng | Property chưa được nạp hoặc tên property sai | Kiểm tra file properties và thứ tự khai báo |
-| Manifest có header trùng | Merge nhiều nguồn manifest hoặc khai báo trùng | Kiểm tra filesetmanifest và nguồn manifest |
-| JAR chạy được trên máy build nhưng lỗi ở máy khác | Class-Path tham chiếu đường dẫn cục bộ hoặc dependency không được phân phối | Dùng cấu trúc tương đối nằm trong gói phân phối |
-| Manifest tự viết bị lỗi khi đọc | Sai quy tắc dòng dài, continuation hoặc section | Dùng nested manifest của Ant hoặc tuân thủ định dạng chuẩn |
+| `java -jar` reports no main manifest attribute | Missing `Main-Class` | Add `Main-Class` to the main section |
+| Main class not found | Wrong package/class name or class not packaged | Check class files and fully qualified name |
+| Application missing libraries at runtime | Incorrect `Class-Path` or dependent JARs not distributed | Compare relative URLs against the `dist` layout |
+| Using `;` or `:` in `Class-Path` | Confused with command-line classpath | Use spaces to separate URLs |
+| Libraries exist in `lib` directory but are not loaded | `Class-Path` does not point to the right relative location | Compute paths from the directory containing the main JAR |
+| Added `Class-Path` yet `javac` still reports missing packages | Confusing runtime manifest classpath with compile classpath | Declare a separate classpath for `javac` |
+| Version in JAR filename differs from manifest | Two values hardcoded in separate places | Share the same `release.version` property |
+| Version metadata is empty | Property not loaded or misspelled property name | Check properties file and declaration order |
+| Manifest has duplicate headers | Merging multiple manifest sources or duplicate declarations | Check `filesetmanifest` and manifest sources |
+| JAR runs on build machine but fails elsewhere | `Class-Path` references local paths or undistributed dependencies | Use relative structure inside the distribution package |
+| Hand-written manifest fails to parse | Broken line length, continuation, or section rules | Use Ant's nested `manifest` or follow standard formatting |
 
-## 12. Thực hành tốt
+## 12. Best Practices
 
-- Dùng Main-Class bằng tên đầy đủ của lớp, không kèm .class.
-- Chỉ khai báo Main-Class cho JAR thực sự có thể chạy như ứng dụng.
-- Giữ Class-Path tương đối với vị trí JAR chính để gói phân phối có thể di chuyển.
-- Dùng dấu cách giữa các URL trong Class-Path, không dùng dấu phân cách của hệ điều hành.
-- Không dùng wildcard trong Class-Path của manifest.
-- Copy dependency vào đúng cấu trúc thư mục mà Class-Path tham chiếu.
-- Khai báo compile classpath riêng; manifest Class-Path không phục vụ bước javac.
-- Quản lý Implementation-Version và tên JAR từ cùng một property.
-- Phân biệt phiên bản triển khai với phiên bản đặc tả.
-- Chỉ ghi build number hoặc revision khi có dữ liệu đáng tin cậy.
-- Dùng package section cho metadata áp dụng riêng cho package.
-- Giữ mặc định filesetmanifest=skip trừ khi thực sự cần hợp nhất manifest nguồn.
-- Kiểm tra META-INF/MANIFEST.MF sau khi tạo JAR.
-- Chạy thử bằng java -jar trong cấu trúc thư mục phân phối thực tế.
-- Không dùng đường dẫn tuyệt đối gắn với máy build trong manifest của artifact cần phân phối.
+- Specify `Main-Class` using the fully qualified class name without `.class`.
+- Only declare `Main-Class` for JARs intended to run as applications.
+- Keep `Class-Path` relative to the main JAR's location so the distribution bundle is portable.
+- Use spaces between URLs in `Class-Path`, not OS path separators.
+- Do not use wildcards in manifest `Class-Path`.
+- Copy dependencies into the exact directory structure referenced by `Class-Path`.
+- Declare the compile classpath separately; manifest `Class-Path` does not serve the `javac` step.
+- Manage `Implementation-Version` and the JAR filename from the same property.
+- Distinguish between implementation version and specification version.
+- Record build numbers or revisions only when reliable data is available.
+- Use package sections for metadata specific to a package.
+- Keep the default `filesetmanifest=skip` unless merging source manifests is genuinely needed.
+- Inspect `META-INF/MANIFEST.MF` after creating the JAR.
+- Test with `java -jar` in the actual distribution directory layout.
+- Do not use absolute paths tied to the build machine in manifests of distributed artifacts.
 
-## 13. Tự kiểm tra trước khi phát hành JAR
+## 13. Pre-Release JAR Self-Check
 
-Trước khi đưa artifact vào bản phát hành, hãy trả lời:
+Before including an artifact in a release, answer:
 
-1. JAR là thư viện hay executable JAR? Có thực sự cần Main-Class không?
-2. Main-Class có đúng tên đầy đủ và lớp đã được đóng gói chưa?
-3. Lớp chính có phương thức main hợp lệ không?
-4. Class-Path có chứa đủ dependency runtime không?
-5. Các đường dẫn Class-Path có tương đối với vị trí JAR chính không?
-6. Các JAR phụ thuộc có được copy vào đúng thư mục phân phối không?
-7. Có nhầm manifest Class-Path với classpath của javac không?
-8. Implementation-Version có khớp tên file artifact không?
-9. Specification-Version có mô tả đúng phiên bản API/đặc tả không?
-10. Có cần package section hoặc Sealed cho package nào không?
-11. Có manifest nguồn từ dependency cần merge không, và chế độ filesetmanifest đã đúng chưa?
-12. Đã đọc lại META-INF/MANIFEST.MF và chạy thử bằng java -jar chưa?
+1. Is the JAR a library or an executable JAR? Is `Main-Class` actually needed?
+2. Does `Main-Class` have the exact fully qualified name, and is the class packaged?
+3. Does the main class have a valid `main` method?
+4. Does `Class-Path` include all required runtime dependencies?
+5. Are `Class-Path` entries relative to the location of the main JAR?
+6. Are dependent JARs copied into the right distribution directory?
+7. Was manifest `Class-Path` confused with `javac`'s classpath?
+8. Does `Implementation-Version` match the artifact filename?
+9. Does `Specification-Version` accurately describe the API/specification version?
+10. Are package sections or `Sealed` needed for any package?
+11. Are there source manifests from dependencies that need merging, and is `filesetmanifest` set properly?
+12. Have you read back `META-INF/MANIFEST.MF` and tested with `java -jar`?
 
-Manifest là hợp đồng metadata giữa bước đóng gói và môi trường sử dụng JAR. Main-Class xác định điểm vào, Class-Path mô tả dependency runtime bên ngoài và các thuộc tính phiên bản cho biết artifact thuộc bản triển khai hoặc đặc tả nào. Khi các giá trị này được quản lý bằng property và kiểm tra sau đóng gói, JAR sẽ dễ chạy, dễ phân phối và dễ truy vết hơn.
+The manifest is the metadata contract between the packaging step and the environment running the JAR. `Main-Class` defines the entry point, `Class-Path` describes external runtime dependencies, and version attributes identify which implementation or specification the artifact belongs to. When these values are managed via properties and verified after packaging, the JAR becomes easier to run, distribute, and trace.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — Jar Task](https://ant.apache.org/manual/Tasks/jar.html)
 - [Java JAR File Specification — Manifest](https://docs.oracle.com/en/java/javase/21/docs/specs/jar/jar.html)
 - [Java Launcher — java command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)
-

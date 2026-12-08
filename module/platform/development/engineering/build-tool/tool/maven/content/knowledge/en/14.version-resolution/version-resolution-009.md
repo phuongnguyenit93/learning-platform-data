@@ -1,41 +1,41 @@
-# Chẩn đoán NoSuchMethodError hoặc NoClassDefFoundError do lệch phụ thuộc Maven
+# Diagnosing NoSuchMethodError or NoClassDefFoundError Caused by Maven Dependency Mismatches
 
-## 1. Vấn đề: build thành công nhưng JVM vẫn lỗi
+## 1. The Problem: Build Succeeds, Yet the JVM Still Fails
 
-Một tình huống thường gặp trong dự án Java dùng Maven:
+A common scenario in Java projects using Maven:
 
-- `mvn clean package` hoặc `mvn verify` báo **BUILD SUCCESS**.
-- Test chạy được trên máy lập trình viên, nhưng ứng dụng lỗi ở server hoặc sau khi đóng gói.
-- Stack trace xuất hiện `java.lang.NoSuchMethodError` hoặc `java.lang.NoClassDefFoundError`.
-- Nhiều module/thư viện đang yêu cầu **những phiên bản khác nhau của cùng một artifact**.
+- `mvn clean package` or `mvn verify` reports **BUILD SUCCESS**.
+- Tests pass on the developer's machine, yet the application fails on the server or after packaging.
+- Stack traces show `java.lang.NoSuchMethodError` or `java.lang.NoClassDefFoundError`.
+- Multiple modules/libraries request **different versions of the same artifact**.
 
-Hai lỗi thường liên quan **binary linkage**: mã bytecode đã biên dịch chứa một tham chiếu tới class/method, nhưng khi JVM chạy, nó tải một bộ class không đáp ứng tham chiếu ấy. Maven giúp chọn và tải dependency, nhưng kết quả Maven resolve **không tự bảo đảm** classpath mà JVM ở môi trường chạy thật sử dụng là giống hệt.
+Both errors usually involve **binary linkage**: compiled bytecode contains a reference to a class/method, yet when the JVM runs, it loads a set of classes that does not satisfy that reference. Maven helps select and download dependencies, but what Maven resolves **does not guarantee** that the classpath used by the JVM in the actual runtime environment is identical.
 
-Câu hỏi cần trả lời không chỉ là “dependency có được khai báo trong POM không?” mà là:
+The questions to answer are not just "is the dependency declared in the POM?" but:
 
-1. **Bytecode được biên dịch dựa trên API nào?**
-2. **Maven chọn phiên bản nào trong dependency graph hiệu lực?**
-3. **JVM khi lỗi thực sự nạp class từ JAR/đường dẫn nào?**
-4. **Class/method đang bị thiếu có thực sự nằm trong JAR được nạp không?**
+1. **Which API was the bytecode compiled against?**
+2. **Which version did Maven select in the effective dependency graph?**
+3. **Which JAR/path did the JVM actually load the class from when failing?**
+4. **Is the missing class/method actually present inside the loaded JAR?**
 
-Bài này hướng dẫn chẩn đoán theo bốn lớp ấy và cung cấp ví dụ **Java 17 có thể tái lập** cả hai lỗi bằng cách cho chương trình chạy nhầm bản API cũ.
+This lesson guides diagnosis across those four layers and provides a **reproducible Java 17 example** triggering both errors by running a program against the wrong old API version.
 
-## 2. Phân biệt hai lỗi trước khi sửa POM
+## 2. Distinguishing the Two Errors Before Editing the POM
 
-| Tiêu chí | `NoSuchMethodError` | `NoClassDefFoundError` |
+| Criterion | `NoSuchMethodError` | `NoClassDefFoundError` |
 | --- | --- | --- |
-| Điều JVM không tìm thấy | Một method có tên và **descriptor** phù hợp trên class đã resolve | Định nghĩa của một class mà bytecode hoặc class loader cần |
-| Cấp kế thừa | `NoSuchMethodError → IncompatibleClassChangeError → LinkageError` | `NoClassDefFoundError → LinkageError` |
-| Tình huống điển hình | Compile với thư viện v2 có `greet(String)`, runtime dùng v1 không có method đó | Compile với v2 có `Feature`, runtime chỉ có v1 không chứa `Feature.class` |
-| Lỗi có thể xuất hiện khi nào? | Khi liên kết/thực thi lời gọi phương thức không tương thích | Khi JVM cần nạp hoặc dùng class, hoặc sau lỗi khởi tạo class |
-| Nên kiểm tra đầu tiên | Class nào sở hữu method? Chữ ký nào được bytecode yêu cầu? JAR runtime nào chứa class đó? | Tên class thiếu, class loader, artifact cung cấp class, classpath và root cause |
-| Có chắc do Maven chọn nhầm version? | Không, còn có thay đổi binary API, đóng gói hoặc runtime loader khác | Không, còn có classpath thiếu JAR, lỗi khởi tạo class hoặc lỗi deploy/container |
+| What the JVM cannot find | A method with matching name and **descriptor** on a resolved class | The definition of a class required by bytecode or a classloader |
+| Inheritance hierarchy | `NoSuchMethodError → IncompatibleClassChangeError → LinkageError` | `NoClassDefFoundError → LinkageError` |
+| Typical scenario | Compiled against library v2 having `greet(String)`, runtime uses v1 lacking that method | Compiled against v2 having `Feature`, runtime only has v1 lacking `Feature.class` |
+| When can the error appear? | When linking/executing an incompatible method invocation | When the JVM needs to load or use the class, or after a class initialization failure |
+| What to check first | Which class owns the method? Which signature does bytecode expect? Which runtime JAR holds that class? | Missing class name, classloader, artifact providing the class, classpath, and root cause |
+| Guaranteed to be Maven picking the wrong version? | No; could also be binary API changes, packaging, or a different runtime loader | No; could also be a missing JAR on classpath, class initialization error, or deploy/container bug |
 
-Hai loại này là **`Error`** thuộc nhánh `LinkageError`, không phải lỗi nghiệp vụ thông thường nên không nên “xử lý” bằng `catch` rồi tiếp tục chạy. Đúng hướng là làm cho bộ bytecode/classpath tương thích và phát hành artifact phù hợp.
+Both types are **`Error`s** under `LinkageError`, not ordinary business exceptions, so you should never "handle" them with `catch` and keep running. The right fix is making the bytecode/classpath compatible and shipping the right artifacts.
 
-### 2.1. Dấu hiệu đặc trưng của NoSuchMethodError
+### 2.1. Characteristic Signature of NoSuchMethodError
 
-Trên Java 17, thông báo thường gần giống:
+On Java 17, the message typically looks like:
 
 ~~~text
 Exception in thread "main" java.lang.NoSuchMethodError:
@@ -43,21 +43,21 @@ Exception in thread "main" java.lang.NoSuchMethodError:
     at demo.client.MethodDemo.main(MethodDemo.java:...)
 ~~~
 
-Đây là **trích đoạn minh họa**; số dòng và cách trình bày phụ thuộc JDK và mã nguồn. JVM tìm được `demo.api.Greeter`, nhưng không tìm được method **có đúng chữ ký ở mức bytecode** mà client đang gọi.
+This is an **illustrative excerpt**; line numbers and formatting depend on the JDK and source code. The JVM found `demo.api.Greeter`, yet could not find a method **with the exact bytecode-level signature** the client calls.
 
-Cần nhìn kỹ:
+Look closely at:
 
-- **Class sở hữu method**: `demo.api.Greeter`.
-- **Tên method**: `greet`.
-- **Kiểu tham số**: `java.lang.String`.
-- **Kiểu trả về**: `java.lang.String`.
-- **Vị trí gọi**: `demo.client.MethodDemo.main`.
+- **Class owning the method**: `demo.api.Greeter`.
+- **Method name**: `greet`.
+- **Parameter type(s)**: `java.lang.String`.
+- **Return type**: `java.lang.String`.
+- **Call site**: `demo.client.MethodDemo.main`.
 
-Chỉ thấy một method “cùng tên” trong source chưa đủ. Descriptor JVM còn phân biệt danh sách tham số và kiểu trả về; static/instance, visibility và kiểu class còn có những điều kiện linkage riêng. Ví dụ `greet()` **không thay thế** `greet(String)` chỉ vì cùng tên.
+Merely seeing a method "with the same name" in source code is not enough. A JVM descriptor also distinguishes parameter lists and return type; static vs. instance, visibility, and class kind impose additional linkage rules. For instance, `greet()` **cannot substitute for** `greet(String)` simply because they share the same name.
 
-### 2.2. Dấu hiệu đặc trưng của NoClassDefFoundError
+### 2.2. Characteristic Signature of NoClassDefFoundError
 
-Ví dụ:
+Example:
 
 ~~~text
 Exception in thread "main" java.lang.NoClassDefFoundError: demo/api/Feature
@@ -66,21 +66,21 @@ Caused by: java.lang.ClassNotFoundException: demo.api.Feature
     ...
 ~~~
 
-Với tình huống này, `Feature` tồn tại khi client được biên dịch, nhưng classpath runtime không cung cấp định nghĩa mà JVM cần. `ClassNotFoundException` ở nhánh `Caused by` thường chỉ rõ class loader đã thử tải class nhưng thất bại.
+In this case, `Feature` existed when the client was compiled, yet the runtime classpath does not supply the definition the JVM needs. `ClassNotFoundException` in the `Caused by` chain usually indicates the classloader tried loading the class and failed.
 
-**Cẩn thận:** `NoClassDefFoundError: Could not initialize class ...` có thể xuất hiện **sau khi một static initializer đã thất bại** (`ExceptionInInitializerError`). Khi đó class có thể **đang hiện diện trong JAR**; vấn đề là khởi tạo class bị lỗi. Phải đọc **lần lỗi đầu tiên và toàn bộ chuỗi `Caused by`**, không đoán rằng cứ `NoClassDefFoundError` thì thiếu dependency.
+**Caution:** `NoClassDefFoundError: Could not initialize class ...` can appear **after a static initializer failed** (`ExceptionInInitializerError`). In that case, the class may **actually be present in the JAR**; the problem is that class initialization failed. Read **the first failure and the full `Caused by` chain**, rather than assuming every `NoClassDefFoundError` means a missing dependency.
 
-### 2.3. Khác gì với ClassNotFoundException?
+### 2.3. How Does It Differ from ClassNotFoundException?
 
-- `ClassNotFoundException` là checked exception, thường từ API chủ động nạp class theo tên, ví dụ `Class.forName("...")` hoặc `ClassLoader.loadClass`.
-- `NoClassDefFoundError` là `LinkageError` khi JVM không tìm/không dùng được định nghĩa một class mà bytecode cần, hoặc class từng thất bại khi khởi tạo.
-- Một `NoClassDefFoundError` do thiếu class có thể chứa **`ClassNotFoundException` là nguyên nhân**; hai tên không đồng nghĩa.
+- `ClassNotFoundException` is a checked exception, typically thrown by APIs explicitly loading a class by name, such as `Class.forName("...")` or `ClassLoader.loadClass`.
+- `NoClassDefFoundError` is a `LinkageError` thrown when the JVM cannot find or use a class definition required by bytecode, or when that class previously failed initialization.
+- A `NoClassDefFoundError` caused by a missing class may carry **`ClassNotFoundException` as its cause**; the two names are not synonymous.
 
-Đừng dùng `-DskipTests` hoặc chỉ xóa cache Maven làm “bản sửa” cho hai lỗi này khi chưa xác định bytecode và classpath.
+Never use `-DskipTests` or merely wipe the Maven cache as a "fix" for these two errors without checking bytecode and classpaths.
 
-## 3. Vì sao Maven có thể chọn phiên bản khác mong muốn?
+## 3. Why Can Maven Select a Different Version Than Expected?
 
-Maven đọc POM của các dependency và tạo đồ thị **transitive dependencies**. Ví dụ:
+Maven reads dependency POMs and builds a graph of **transitive dependencies**. For example:
 
 ~~~text
 my-app
@@ -90,39 +90,39 @@ my-app
     └── demo.linkage:linkage-api:2.0.0
 ~~~
 
-Hai nhánh yêu cầu **cùng groupId/artifactId nhưng version khác**. Maven phải quyết định một phiên bản cho một conflict identity trong dependency resolution thông thường.
+Two branches request **the same groupId/artifactId with different versions**. Maven must settle on one version for a single conflict identity in normal dependency resolution.
 
-Cơ chế **dependency mediation** của Maven:
+Maven's **dependency mediation** mechanism:
 
-1. **Nearest definition wins**: phiên bản ở đường ngắn hơn từ project hiện tại thường được chọn.
-2. Nếu hai đường ở **cùng độ sâu**, đường được khai báo trước theo thứ tự dependency thường thắng.
-3. Khai báo dependency trực tiếp trong project giúp bạn kiểm soát phiên bản rõ hơn.
-4. `<dependencyManagement>` trong effective POM có thể quản lý version của những dependency bắc cầu phù hợp và có ưu tiên so với mediation trong trường hợp áp dụng được.
-5. Scope, optional, exclusions, profile và BOM cũng thay đổi **những đường phụ thuộc nào tham gia** đồ thị.
+1. **Nearest definition wins**: the version on a shorter path from the current project is generally selected.
+2. If two paths are at **equal depth**, the path declared first in dependency order usually wins.
+3. Declaring a direct dependency in the project lets you control the version more explicitly.
+4. `<dependencyManagement>` in the effective POM can manage versions of eligible transitive dependencies and takes precedence over mediation where applicable.
+5. Scopes, optional flags, exclusions, profiles, and BOMs also change **which dependency paths participate** in the graph.
 
-Trong ví dụ hai nhánh cùng sâu ở trên, thứ tự `legacy-adapter` và `modern-client` có thể quyết định phiên bản được chọn nếu không có quản lý hoặc declaration khác. Kết quả **không phải lúc nào cũng là version cao nhất**.
+In the equal-depth two-branch example above, the order of `legacy-adapter` and `modern-client` can decide the selected version if no other management or declaration applies. The result is **not always the highest version**.
 
-### Vì sao build vẫn có thể thành công?
+### Why Can the Build Still Succeed?
 
-Giả sử `modern-client` được build và publish **trước đó** bằng API 2.0. Ứng dụng `my-app` chỉ gọi method trong `modern-client` nên bản thân source của `my-app` **không tham chiếu trực tiếp** method mới của API 2.0. Maven lại chọn API 1.0 vì cây dependency. Compilation của `my-app` có thể không phát hiện việc method mà bytecode của `modern-client` cần không tồn tại trong API 1.0. Khi chạy tới nhánh code ấy, JVM mới báo `NoSuchMethodError`.
+Suppose `modern-client` was built and published **earlier** using API 2.0. Application `my-app` calls only a method in `modern-client`, so `my-app`'s own source code **does not directly reference** the new method of API 2.0. Maven picks API 1.0 because of the dependency tree. Compilation of `my-app` does not notice that a method required inside `modern-client`'s bytecode does not exist in API 1.0. Only when execution reaches that branch does the JVM throw `NoSuchMethodError`.
 
-Tương tự, một class `Feature` chỉ có trong API 2.0 có thể bị thiếu lúc runtime do API 1.0 được chọn.
+Similarly, a `Feature` class present only in API 2.0 can go missing at runtime because API 1.0 was selected.
 
-**Một nguyên nhân thứ hai, rất quan trọng:** Maven có thể **đã** chọn API 2.0 trong build, nhưng cách đóng gói/deploy hoặc classloader server lại đưa API 1.0 vào runtime. Khi đó dependency tree của build **đúng**, còn classpath thực tế **sai**.
+**A second, very important cause:** Maven may have **already** selected API 2.0 during the build, yet packaging/deployment or a server classloader puts API 1.0 onto the runtime classpath. In that case the build's dependency tree is **correct**, while the actual runtime classpath is **wrong**.
 
-Vì thế đừng dừng ở một kết quả `mvn dependency:tree`; khi cần phải kiểm tra luôn **JAR thực sự được JVM tải**.
+Therefore, do not stop at a single `mvn dependency:tree` result; when necessary, verify **the actual JAR loaded by the JVM**.
 
-## 4. Ví dụ tái lập Java 17 — ba dự án Maven độc lập
+## 4. Reproducible Java 17 Example — Three Independent Maven Projects
 
-Ta sẽ tạo:
+We will create:
 
-- `api-v1`: xuất bản artifact `demo.linkage:linkage-api:1.0.0`, có class `Greeter` nhưng **không có** `greet(String)` hoặc `Feature`.
-- `api-v2`: xuất bản artifact `demo.linkage:linkage-api:2.0.0`, thêm `greet(String)` và class `Feature`.
-- `client`: biên dịch với `linkage-api:2.0.0`, có hai chương trình riêng dùng hai API mới.
+- `api-v1`: publishes artifact `demo.linkage:linkage-api:1.0.0`, having class `Greeter` **without** `greet(String)` or `Feature`.
+- `api-v2`: publishes artifact `demo.linkage:linkage-api:2.0.0`, adding `greet(String)` and class `Feature`.
+- `client`: compiles against `linkage-api:2.0.0`, with two separate programs using the two new APIs.
 
-Sau đó ta **cố ý đổi classpath runtime sang JAR v1**, không sửa code client, để thấy lỗi tương ứng.
+Then we **intentionally swap the runtime classpath to the v1 JAR**, without modifying client code, to observe the corresponding errors.
 
-Thư mục:
+Directory layout:
 
 ~~~text
 linkage-lab/
@@ -141,11 +141,11 @@ linkage-lab/
         └── ClassDemo.java
 ~~~
 
-**Không có parent POM tại thư mục gốc trong ví dụ này.** Mỗi `pom.xml` là một Maven project độc lập. Chúng được build theo thứ tự bằng `mvn -f ...` từ thư mục `linkage-lab/`, tránh nhầm với Maven Reactor có hai module cùng artifactId nhưng version khác.
+**There is no parent POM at the root directory in this example.** Each `pom.xml` is an independent Maven project. They are built sequentially using `mvn -f ...` from `linkage-lab/`, avoiding confusion with a Maven Reactor containing two modules with the same artifactId and different versions.
 
-### 4.1. Project api-v1 — POM đầy đủ
+### 4.1. Project api-v1 — Complete POM
 
-Tạo `api-v1/pom.xml`:
+Create `api-v1/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -174,7 +174,7 @@ Tạo `api-v1/pom.xml`:
 </project>
 ~~~
 
-Tạo `api-v1/src/main/java/demo/api/Greeter.java`:
+Create `api-v1/src/main/java/demo/api/Greeter.java`:
 
 ~~~java
 package demo.api;
@@ -189,11 +189,11 @@ public final class Greeter {
 }
 ~~~
 
-API 1.0 chỉ có `greet()`. Nó **không** định nghĩa `greet(String)`. Đây là khác biệt sẽ dùng để tái hiện `NoSuchMethodError`.
+API 1.0 only has `greet()`. It **does not** define `greet(String)`. This is the difference we will use to reproduce `NoSuchMethodError`.
 
-### 4.2. Project api-v2 — POM đầy đủ
+### 4.2. Project api-v2 — Complete POM
 
-Tạo `api-v2/pom.xml`:
+Create `api-v2/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -222,7 +222,7 @@ Tạo `api-v2/pom.xml`:
 </project>
 ~~~
 
-Tạo `api-v2/src/main/java/demo/api/Greeter.java`:
+Create `api-v2/src/main/java/demo/api/Greeter.java`:
 
 ~~~java
 package demo.api;
@@ -241,9 +241,9 @@ public final class Greeter {
 }
 ~~~
 
-API v2 giữ `greet()` và **bổ sung** overload `greet(String)`. Thay đổi này nhìn chung tương thích ngược với client chỉ sử dụng `greet()`, nhưng **client biên dịch với v2 và dùng overload mới** sẽ không chạy được với v1.
+API v2 keeps `greet()` and **adds** the `greet(String)` overload. This change is generally backward-compatible for clients using only `greet()`, yet **a client compiled against v2 that uses the new overload** will not run with v1.
 
-Tạo `api-v2/src/main/java/demo/api/Feature.java`:
+Create `api-v2/src/main/java/demo/api/Feature.java`:
 
 ~~~java
 package demo.api;
@@ -258,11 +258,11 @@ public final class Feature {
 }
 ~~~
 
-Class `demo.api.Feature` chỉ tồn tại trong JAR v2. Khi client được biên dịch với v2 mà runtime dùng v1, class này sẽ không được tìm thấy.
+Class `demo.api.Feature` exists only in the v2 JAR. When client is compiled with v2 while runtime uses v1, this class will not be found.
 
-### 4.3. Project client — POM đầy đủ
+### 4.3. Project client — Complete POM
 
-Tạo `client/pom.xml`:
+Create `client/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -300,9 +300,9 @@ Tạo `client/pom.xml`:
 </project>
 ~~~
 
-**Chú ý:** `client` chỉ khai báo API 2.0, không khai báo API 1.0. Lệnh Maven build client sẽ resolve 2.0.0 từ local/remote repository. Việc chúng ta **cố tình thay JAR runtime thành 1.0.0** ở bước sau là một phép thử ngoài Maven để minh họa điều gì xảy ra khi classpath runtime khác classpath compile.
+**Note:** `client` declares only API 2.0, not API 1.0. Building client with Maven resolves 2.0.0 from the local/remote repository. Our **deliberately swapping the runtime JAR to 1.0.0** in a later step is an out-of-Maven test to demonstrate what happens when the runtime classpath differs from the compile classpath.
 
-Tạo `client/src/main/java/demo/client/MethodDemo.java`:
+Create `client/src/main/java/demo/client/MethodDemo.java`:
 
 ~~~java
 package demo.client;
@@ -319,7 +319,7 @@ public final class MethodDemo {
 }
 ~~~
 
-Tạo `client/src/main/java/demo/client/ClassDemo.java`:
+Create `client/src/main/java/demo/client/ClassDemo.java`:
 
 ~~~java
 package demo.client;
@@ -336,13 +336,13 @@ public final class ClassDemo {
 }
 ~~~
 
-Hai class main được **tách riêng** để mỗi phép thử chỉ kiểm tra một lỗi, không phụ thuộc thứ tự JVM resolve class khác. Cả hai đều là chương trình Java 17 hợp lệ khi biên dịch với API v2.
+The two main classes are **kept separate** so each test checks a single error without depending on how the JVM resolves other classes first. Both are valid Java 17 programs when compiled against API v2.
 
-## 5. Build cả ba project theo đúng thứ tự
+## 5. Build All Three Projects in the Right Order
 
-Đứng tại thư mục `linkage-lab/`; máy cần Maven và **JDK 17+**.
+Stand in `linkage-lab/`; the machine needs Maven and **JDK 17+**.
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B -ntp -f api-v1/pom.xml clean package
@@ -350,57 +350,57 @@ mvn -B -ntp -f api-v2/pom.xml clean install
 mvn -B -ntp -f client/pom.xml clean package
 ~~~
 
-Ý nghĩa từng lệnh:
+Meaning of each command:
 
-1. Build **API v1**, tạo `api-v1/target/linkage-api-1.0.0.jar`. **Không cần install v1** để tạo lỗi minh họa.
-2. Build **API v2** rồi `install` để cài version 2.0.0 vào Maven local repository, giúp project `client` resolve đúng version nó khai báo.
-3. Build **client** với API v2, tạo bytecode tham chiếu `Greeter.greet(String)` và `Feature.status()`.
+1. Build **API v1**, creating `api-v1/target/linkage-api-1.0.0.jar`. **There is no need to install v1** to demonstrate the error.
+2. Build **API v2** and `install` it into the Maven local repository so `client` resolves the exact version it declares.
+3. Build **client** against API v2, producing bytecode referencing `Greeter.greet(String)` and `Feature.status()`.
 
-Nếu cả ba thành công, Maven in `BUILD SUCCESS` cho từng lần build. Lệnh `mvn package` **không tự chạy** `main` của hai class client. Chúng ta sẽ chạy Java thủ công sau.
+If all three succeed, Maven prints `BUILD SUCCESS` for each build. `mvn package` **does not automatically run** `main` of the two client classes. We will run Java manually next.
 
-Dù cùng `groupId`/`artifactId`, v1 và v2 có **version khác nhau** nên chúng là hai artifact được Maven lưu ở hai tọa độ/version khác nhau. `client` chỉ yêu cầu API v2; `api-v1` có thể tồn tại trên disk nhưng không được Maven đưa vào compile classpath của client.
+Even though they share `groupId`/`artifactId`, v1 and v2 have **different versions**, so they are two distinct artifacts stored by Maven at different coordinates/versions. `client` requests only API v2; `api-v1` can exist on disk without Maven adding it to client's compile classpath.
 
-Các phiên bản Maven Compiler Plugin chỉ là phiên bản được cố định cho ví dụ, không hàm ý đây là bản mới nhất.
+The Maven Compiler Plugin versions are simply pinned for the example, not implied to be the latest release.
 
-## 6. Chạy với API 2.0: hai chương trình đều đúng
+## 6. Run with API 2.0: Both Programs Succeed
 
 ### 6.1. Linux/macOS/Bash
 
-Tại thư mục `linkage-lab/`, dấu phân cách classpath là dấu **`:`**:
+In `linkage-lab/`, the classpath separator is **`:`**:
 
 ~~~bash
 java -cp "client/target/classes:api-v2/target/linkage-api-2.0.0.jar" demo.client.MethodDemo
 java -cp "client/target/classes:api-v2/target/linkage-api-2.0.0.jar" demo.client.ClassDemo
 ~~~
 
-Stdout của lệnh thứ nhất:
+Stdout of the first command:
 
 ~~~text
 Hello Maven
 ~~~
 
-Stdout của lệnh thứ hai:
+Stdout of the second command:
 
 ~~~text
 Feature ready
 ~~~
 
-### 6.2. Windows PowerShell hoặc CMD
+### 6.2. Windows PowerShell or CMD
 
-Trên Windows, dấu phân cách classpath là dấu **`;`**, còn các dấu `/` trong đường dẫn ví dụ vẫn được Java chấp nhận:
+On Windows, the classpath separator is **`;`**, while forward slashes `/` in the example paths are still accepted by Java:
 
 ~~~powershell
 java -cp "client/target/classes;api-v2/target/linkage-api-2.0.0.jar" demo.client.MethodDemo
 java -cp "client/target/classes;api-v2/target/linkage-api-2.0.0.jar" demo.client.ClassDemo
 ~~~
 
-Hai lệnh có kết quả chương trình giống Linux/macOS.
+Both commands produce the same program output as on Linux/macOS.
 
-Kết luận từ lượt chạy đúng: code của client đã biên dịch thành công và chạy được **khi API 2.0 thực sự có trên runtime classpath**. Đây là trạng thái gốc để so sánh với lượt cố ý gây lỗi.
+Conclusion from the valid run: the client code compiled cleanly and runs **when API 2.0 is actually on the runtime classpath**. This is the baseline to compare against the intentionally failing runs.
 
-## 7. Chạy sai phiên bản: tái hiện NoSuchMethodError
+## 7. Run with the Wrong Version: Reproducing NoSuchMethodError
 
-Giữ nguyên `client/target/classes`, **chỉ thay API 2.0 bằng API 1.0** trên classpath.
+Keep `client/target/classes` unchanged, and **only replace API 2.0 with API 1.0** on the classpath.
 
 Linux/macOS:
 
@@ -414,7 +414,7 @@ Windows:
 java -cp "client/target/classes;api-v1/target/linkage-api-1.0.0.jar" demo.client.MethodDemo
 ~~~
 
-Kỳ vọng JVM báo gần dạng:
+Expect the JVM to report something close to:
 
 ~~~text
 Exception in thread "main" java.lang.NoSuchMethodError:
@@ -422,22 +422,22 @@ Exception in thread "main" java.lang.NoSuchMethodError:
     at demo.client.MethodDemo.main(MethodDemo.java:...)
 ~~~
 
-Không đóng khung số dòng cụ thể; stack trace tùy cách biên dịch và phiên bản JVM. **Không có stdout `Hello Maven`** vì JVM gặp lỗi lúc liên kết lời gọi trước khi `System.out.println` có thể in kết quả.
+Do not expect fixed line numbers; stack traces depend on compilation and JVM version. **There is no `Hello Maven` stdout** because the JVM fails while linking the call before `System.out.println` can print anything.
 
-Nguyên nhân theo từng bước:
+Step-by-step cause:
 
-1. Khi compile, `MethodDemo.class` được tạo dựa trên API v2, nên trong bytecode có lời gọi `Greeter.greet(String)`.
-2. Khi chạy, JVM tìm và load `demo.api.Greeter` **từ API v1**.
-3. Class v1 vẫn tồn tại, nhưng chỉ có `greet()`, không có overload nhận `String`.
-4. JVM không liên kết được symbolic reference tới method mong đợi và phát sinh `NoSuchMethodError`.
+1. During compilation, `MethodDemo.class` was generated against API v2, so its bytecode contains an invocation of `Greeter.greet(String)`.
+2. At runtime, the JVM locates and loads `demo.api.Greeter` **from API v1**.
+3. The v1 class exists, yet it only has `greet()`, lacking the `String` overload.
+4. The JVM fails to link the symbolic reference to the expected method and throws `NoSuchMethodError`.
 
-Đây **không phải** lỗi dấu ngoặc Java hay Java compiler. Bytecode client hợp lệ với v2; môi trường chạy không phù hợp với hợp đồng binary mà bytecode yêu cầu.
+This is **not** a Java syntax error or a Java compiler bug. Client bytecode is valid against v2; the runtime environment fails the binary contract required by that bytecode.
 
-**Hành động sửa đúng trong ví dụ:** trả runtime classpath về API v2 hoặc build lại client sao cho API sử dụng tương thích với bản runtime được hỗ trợ. Không sửa `maven.compiler.release` để chữa mismatch giữa hai JAR.
+**Correct fix in the example:** restore API v2 on the runtime classpath or rebuild the client so the APIs used are compatible with the supported runtime version. Do not tweak `maven.compiler.release` to fix a mismatch between two JARs.
 
-## 8. Chạy sai phiên bản: tái hiện NoClassDefFoundError
+## 8. Run with the Wrong Version: Reproducing NoClassDefFoundError
 
-Tiếp tục dùng API v1 ở runtime, nhưng chạy chương trình thứ hai.
+Continue using API v1 at runtime, but run the second program.
 
 Linux/macOS:
 
@@ -451,7 +451,7 @@ Windows:
 java -cp "client/target/classes;api-v1/target/linkage-api-1.0.0.jar" demo.client.ClassDemo
 ~~~
 
-Kỳ vọng trace gần dạng:
+Expect a trace close to:
 
 ~~~text
 Exception in thread "main" java.lang.NoClassDefFoundError: demo/api/Feature
@@ -460,95 +460,95 @@ Caused by: java.lang.ClassNotFoundException: demo.api.Feature
     ...
 ~~~
 
-Vì sao?
+Why?
 
-1. `ClassDemo.class` được biên dịch khi `demo.api.Feature` có trong API v2.
-2. JAR API v1 ở runtime **không chứa** `demo/api/Feature.class`.
-3. Khi JVM cần định nghĩa class đó để gọi `status()`, nó không tìm được và báo `NoClassDefFoundError`.
-4. Khi đổi lại classpath sang API v2, `Feature.class` có mặt và lệnh in `Feature ready`.
+1. `ClassDemo.class` was compiled while `demo.api.Feature` existed in API v2.
+2. The runtime API v1 JAR **does not contain** `demo/api/Feature.class`.
+3. When the JVM needs to define that class to invoke `status()`, it cannot find it and throws `NoClassDefFoundError`.
+4. Switching the classpath back to API v2 provides `Feature.class` and prints `Feature ready`.
 
-Chú ý thông báo `demo/api/Feature` sử dụng dấu `/` vì tên nội bộ của JVM, trong khi source Java viết `demo.api.Feature` với dấu chấm. Khi tìm file trong JAR, cần tìm entry `demo/api/Feature.class`.
+Note that the message `demo/api/Feature` uses `/` slashes because it is the JVM internal name, whereas Java source uses dots `demo.api.Feature`. When searching inside a JAR, look for the entry `demo/api/Feature.class`.
 
-Hai phép thử chứng minh khác biệt quan trọng:
+These two tests demonstrate a critical distinction:
 
-- **NoSuchMethodError:** class có mặt, method signature không có.
-- **NoClassDefFoundError:** class được yêu cầu không có trong classpath runtime (đối với ví dụ này).
+- **NoSuchMethodError:** the class is present, the method signature is not.
+- **NoClassDefFoundError:** the required class is absent from the runtime classpath (in this example).
 
-## 9. Dùng javap để so chữ ký thật trong hai bản JAR
+## 9. Using javap to Compare Actual Signatures in Both JARs
 
-Khi gặp `NoSuchMethodError`, tên method trong stack trace là đầu mối, nhưng cần kiểm tra **bytecode descriptor**.
+When facing `NoSuchMethodError`, the method name in the stack trace is a clue, yet you must inspect the **bytecode descriptor**.
 
-Dùng công cụ `javap` của JDK 17:
+Use JDK 17's `javap` tool:
 
 ~~~bash
 javap -classpath api-v1/target/linkage-api-1.0.0.jar -s demo.api.Greeter
 javap -classpath api-v2/target/linkage-api-2.0.0.jar -s demo.api.Greeter
 ~~~
 
-Trong output v1, sẽ có method:
+In v1's output, you will see:
 
 ~~~text
 public static java.lang.String greet();
   descriptor: ()Ljava/lang/String;
 ~~~
 
-Trong output v2, ngoài `greet()` còn có:
+In v2's output, besides `greet()`, there is:
 
 ~~~text
 public static java.lang.String greet(java.lang.String);
   descriptor: (Ljava/lang/String;)Ljava/lang/String;
 ~~~
 
-`-s` yêu cầu javap in **JVM method descriptor**, thứ giúp xác định sự tương thích ở mức bytecode, không chỉ nhìn source. Descriptor `(Ljava/lang/String;)Ljava/lang/String;` nghĩa là một tham số `String`, trả về `String`. Descriptor này không khớp với `()Ljava/lang/String;` của bản v1.
+`-s` instructs javap to print the **JVM method descriptor**, which lets you check compatibility at the bytecode level rather than guessing from source. Descriptor `(Ljava/lang/String;)Ljava/lang/String;` means one `String` parameter returning `String`. This descriptor does not match v1's `()Ljava/lang/String;`.
 
-Để xem bytecode client thực sự gọi gì:
+To see what client bytecode actually invokes:
 
 ~~~bash
 javap -classpath client/target/classes -c -p demo.client.MethodDemo
 ~~~
 
-Trong phần `main`, một dòng hướng tới `invokestatic ... Greeter.greet:(Ljava/lang/String;)Ljava/lang/String;` sẽ cho thấy lời gọi tới API v2 mà client đã mã hóa. Dạng ghi chỉ số constant pool có thể khác, nên tìm **tên method và descriptor**, không học thuộc offset bytecode.
+Inside `main`, a line pointing to `invokestatic ... Greeter.greet:(Ljava/lang/String;)Ljava/lang/String;` reveals the call to API v2 encoded by the client. Constant pool index formatting may vary, so look for **the method name and descriptor**, rather than memorizing bytecode offsets.
 
-Đối với `NoClassDefFoundError`, kiểm tra JAR bằng `jar tf`:
+For `NoClassDefFoundError`, inspect the JARs with `jar tf`:
 
 ~~~bash
 jar tf api-v1/target/linkage-api-1.0.0.jar
 jar tf api-v2/target/linkage-api-2.0.0.jar
 ~~~
 
-Bản v1 có `demo/api/Greeter.class` nhưng không có `demo/api/Feature.class`. Bản v2 có cả hai class. Đây là bằng chứng trực tiếp về sự khác nhau của artifact; không cần đoán từ tên JAR “1.0” hay “2.0”.
+The v1 build contains `demo/api/Greeter.class` but lacks `demo/api/Feature.class`. The v2 build contains both classes. This is direct evidence of how the artifacts differ, without guessing from "1.0" or "2.0" filenames.
 
-**Nếu artifact thực tế là shaded/relocated JAR**, tên package trong class có thể được đổi. Khi đó phải kiểm tra class entry sau relocation, chứ không chỉ dùng tên nguyên thủy trong POM.
+**If the actual artifact is a shaded/relocated JAR**, class package names may have been rewritten. In that case, check the relocated class entries rather than relying solely on the original POM coordinates.
 
-## 10. Dùng dependency:tree để tìm version được Maven chọn
+## 10. Using dependency:tree to Find Which Version Maven Selected
 
-Bài thực hành ở trên cố ý thay classpath bằng tay. Trong dự án thật, một nguyên nhân phổ biến là Maven đã chọn phiên bản transitive khác với phiên bản mà một module/thư viện được biên dịch dựa vào.
+The lab above changed the classpath manually on purpose. In real projects, a common cause is that Maven selected a different transitive version than the one a module/library was compiled against.
 
-Trước tiên chạy trong **đúng project đang gặp lỗi**:
+First run inside **the exact project encountering the error**:
 
 ~~~bash
 mvn -B -ntp dependency:tree
 ~~~
 
-Để kết quả tái lập không phụ thuộc version alias của plugin, có thể ghim Maven Dependency Plugin:
+For reproducible results independent of plugin version aliases, pin the Maven Dependency Plugin:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ~~~
 
-Đây là lệnh đọc đồ thị, không thêm/xóa dependency trong POM.
+This is a graph-inspection command; it does not add/remove dependencies in the POM.
 
-### 10.1. Lọc theo group/artifact có vấn đề
+### 10.1. Filtering by the Suspect Group/Artifact
 
-Nếu stack trace nhắc `demo.api.Greeter`, đã xác định `demo.linkage:linkage-api` là artifact nghi vấn, có thể dùng:
+If the stack trace mentions `demo.api.Greeter` and you identified `demo.linkage:linkage-api` as the suspect artifact, run:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dincludes=demo.linkage:linkage-api
 ~~~
 
-Plugin lọc serialization theo pattern GAV; cú pháp đầy đủ cho phép groupId/artifactId/type/version. Dùng ID từ POM/metadata của artifact, **không** dùng tên class làm pattern của `dependency:tree`.
+The plugin filters output by GAV pattern; full syntax allows `groupId:artifactId:type:version`. Use IDs from artifact POMs/metadata, **not** Java class names as patterns in `dependency:tree`.
 
-Với một ứng dụng có xung đột, hãy chú ý version **được giữ lại** và đường từ project root tới artifact đó. Trích đoạn *minh họa*:
+In an application with a conflict, inspect the version **retained** and the path from the project root to that artifact. *Illustrative* excerpt:
 
 ~~~text
 demo.linkage:service:jar:1.0.0
@@ -557,50 +557,50 @@ demo.linkage:service:jar:1.0.0
 \- demo.linkage:modern-client:jar:1.0.0:compile
 ~~~
 
-Nếu Maven chọn API 1.0 do mediation, dependency tree dạng mặc định thường chỉ cho thấy đường được chọn; **đừng suy ra modern-client không có nhu cầu API 2.0** chỉ vì bản 2.0 không hiện ở output ngắn.
+If Maven picks API 1.0 via mediation, the default dependency tree usually shows only the selected path; **do not infer that modern-client does not need API 2.0** merely because 2.0 does not appear in the short output.
 
-### 10.2. Hiển thị node bị bỏ vì xung đột
+### 10.2. Displaying Nodes Omitted Due to Conflicts
 
-Theo tài liệu Maven Dependency Plugin 3.11.0, goal `tree` có tham số `verbose` để thêm các node bị bỏ khỏi cây resolve:
+Per Maven Dependency Plugin 3.11.0 documentation, the `tree` goal supports `verbose` to include nodes omitted from the resolved tree:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dverbose=true
 ~~~
 
-Với graph minh họa, ta có thể thấy giải thích đại ý:
+With the illustrative graph, you might see an explanation along the lines of:
 
 ~~~text
 demo.linkage:modern-client:jar:1.0.0:compile
   \- (demo.linkage:linkage-api:jar:2.0.0:compile - omitted for conflict with 1.0.0)
 ~~~
 
-Thông điệp trên chỉ **minh họa ý nghĩa của node bị loại**; không phải stdout thực tế của một project đã chạy. Phiên bản cũ của Dependency Plugin có thời kỳ không hỗ trợ `verbose` ổn định, nên khi cần lặp lại chẩn đoán hãy kiểm tra version/goal đang sử dụng và tài liệu của chính phiên bản đó. Ví dụ ở đây cố định `3.11.0` để giảm mơ hồ.
+The message above **only illustrates the meaning of an omitted node**; it is not real stdout from an executed project. Older versions of the Dependency Plugin went through periods without stable `verbose` support, so when reproducing diagnostics, check the exact plugin version/goal in use and its documentation. This lesson pins `3.11.0` to reduce ambiguity.
 
-Nếu dự án lớn, xuất graph ra file:
+For large projects, export the graph to a file:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -DoutputType=json -DoutputFile=dependency-tree.json
 ~~~
 
-Định dạng JSON được plugin hỗ trợ ở các phiên bản mới hơn; nó hữu ích để so sánh hai lần build nhưng cũng có thể chứa tọa độ/artifact nội bộ. Không công khai toàn bộ nếu không cần thiết.
+JSON format is supported in newer versions of the plugin; it helps compare two builds, though it may contain internal coordinates/artifacts. Do not expose the entire file publicly unless needed.
 
-### 10.3. Chú ý scope và project/module
+### 10.3. Mind the Scope and Project/Module
 
-`dependency:tree` phải chạy tại module đúng: classpath của `app` có thể khác classpath của `library`. Với multi-module Reactor, có thể dùng `-pl` hoặc `-f` để chọn module, cùng các cờ môi trường mà build lỗi đã sử dụng:
+`dependency:tree` must be run on the right module: `app`'s classpath can differ from `library`'s classpath. In a multi-module Reactor, use `-pl` or `-f` to target the module, along with the same environment flags used by the failing build:
 
 ~~~bash
 mvn -B -ntp -pl :my-app -Pci dependency:tree
 ~~~
 
-Lệnh này là **mẫu dành cho project có module artifactId `my-app` và profile `ci` hợp lệ**; không dùng nguyên trong project ví dụ ba POM độc lập. Khi cần resolve local reactor artifacts, `-am` có thể build cả các module mà project chọn phụ thuộc; tùy goal và kiến trúc, có thể cần `install` các module local trước.
+This command is a **template for a project with module artifactId `my-app` and a valid `ci` profile**; do not run it verbatim in the standalone three-POM lab project. When resolving local reactor artifacts, `-am` can also build modules the target project depends on; depending on the goal and structure, local modules may need `install` first.
 
-Đừng kết luận một dependency không có trong runtime chỉ vì nó không được hiển thị bởi **bộ lọc scope hoặc includes** đang dùng. Nếu chưa rõ, xem cây đầy đủ.
+Do not conclude a dependency is absent at runtime merely because it is hidden by the active **scope or includes filter**. When in doubt, inspect the full tree.
 
-## 11. Nhìn dependency graph thôi chưa đủ: kiểm tra class thật được JVM load
+## 11. Checking the Dependency Graph Is Not Enough: Verify the Real Class Loaded by the JVM
 
-Đây là bước phân biệt **Maven đã chọn gì** với **JVM thực sự tải gì**. Java 17 hỗ trợ unified logging để theo dõi class loading:
+This is the step that separates **what Maven chose** from **what the JVM actually loaded**. Java 17 supports unified logging to trace class loading:
 
-Linux/macOS, dùng API v1 cố ý:
+Linux/macOS, intentionally using API v1:
 
 ~~~bash
 java -Xlog:class+load=info -cp "client/target/classes:api-v1/target/linkage-api-1.0.0.jar" demo.client.MethodDemo
@@ -612,11 +612,11 @@ Windows:
 java -Xlog:class+load=info -cp "client/target/classes;api-v1/target/linkage-api-1.0.0.jar" demo.client.MethodDemo
 ~~~
 
-Log có nhiều class JDK. Hãy tìm dòng nhắc `demo.api.Greeter` và nguồn đã nạp, ví dụ một URL kiểu `file:/.../linkage-api-1.0.0.jar`. **Đường dẫn cụ thể tùy máy**, không có một output cố định.
+The log includes many JDK classes. Search for lines mentioning `demo.api.Greeter` and its load source, such as a URL like `file:/.../linkage-api-1.0.0.jar`. **Exact paths vary per machine**; there is no single fixed output.
 
-Nếu application container/classloader đặc biệt, `-Xlog:class+load` thường vẫn cung cấp dấu vết class load, nhưng cơ chế URL, module layer, nested JAR loader hoặc custom classloader có thể hiển thị khác. Có thể cần log của framework/container để biết thứ tự ưu tiên classloader.
+With specialized application containers/classloaders, `-Xlog:class+load` generally still logs class loading, though URL formats, module layers, nested JAR loaders, or custom classloaders may display differently. You may need framework/container logs to see classloader precedence.
 
-Một cách khác là in `CodeSource` từ chính ứng dụng, **chỉ thêm khi được phép sửa code để chẩn đoán**:
+Another approach is printing `CodeSource` from the application itself, **added only when editing code for diagnostics is permitted**:
 
 ~~~java
 System.out.println(
@@ -627,56 +627,56 @@ System.out.println(
 );
 ~~~
 
-Đoạn này là **một biểu thức minh họa đặt trong method Java**, không phải tệp chương trình độc lập. Nó có thể in URL chứa class `Greeter`. Với một số class JDK/classloader, `getCodeSource()` có thể là `null`; không áp dụng máy móc cho mọi class. Không cho phép chèn log đường dẫn nội bộ vào bản production nếu không cần.
+This is an **illustrative expression placed inside a Java method**, not a standalone program file. It can print the URL containing `Greeter`. For some JDK classes/classloaders, `getCodeSource()` can be `null`; do not apply this blindly to every class. Do not ship internal path logging into production unnecessarily.
 
-**Không sử dụng duy nhất tên file JAR để chứng minh JVM đã tải nó.** Hai file có thể cùng tên ở thư mục khác, hoặc container có cache/parent classloader tải class trước bản đi kèm ứng dụng.
+**Never rely on a JAR filename alone as proof of what the JVM loaded.** Two files can share the same name in different directories, or a container cache/parent classloader can load a class before the copy bundled with the application.
 
-## 12. Trường hợp Java 17 nói rõ method descriptor mà source không nói hết
+## 12. Cases Where Java 17 Method Descriptors Reveal What Source Does Not
 
-Khi JVM link một lời gọi method, nó dùng symbolic reference trong constant pool. Thay đổi API có thể không tương thích theo nhiều cách:
+When the JVM links a method call, it uses a symbolic reference in the constant pool. API changes can become incompatible in several ways:
 
-| Thay đổi ở thư viện | Rủi ro lúc chạy client cũ | Dạng lỗi có thể gặp |
+| Library Change | Risk When Running Older Client | Possible Error Type |
 | --- | --- | --- |
-| Xóa method hoặc đổi tên | Client vẫn gọi symbol cũ | `NoSuchMethodError` |
-| Đổi kiểu tham số hoặc kiểu trả về | Descriptor không còn phù hợp | Có thể `NoSuchMethodError` |
-| Đổi static method thành instance hoặc ngược lại | Cách gọi trong bytecode không phù hợp | Có thể `IncompatibleClassChangeError` |
-| Hạ độ truy cập method/class | Symbol còn nhưng client không được phép truy cập | Có thể `IllegalAccessError` |
-| Xóa/đổi tên class | Class mà client cần không tồn tại | Có thể `NoClassDefFoundError` |
-| Method thân cũ gọi một class transitive đã biến mất | Class phụ chỉ được cần khi nhánh chạy | Có thể `NoClassDefFoundError` |
-| Dependency version sai nhưng API tương thích | Không nhất thiết lỗi | Có thể chạy bình thường; vẫn nên kiểm chứng |
-| Thư viện trùng class ở nhiều JAR | Classloader chọn bản khác mong đợi | Nhiều lỗi linkage tùy class được chọn |
+| Method removed or renamed | Client still calls the old symbol | `NoSuchMethodError` |
+| Parameter or return type changed | Descriptor no longer matches | Potentially `NoSuchMethodError` |
+| Static method changed to instance or vice versa | Bytecode invocation opcode mismatches | Potentially `IncompatibleClassChangeError` |
+| Method/class visibility narrowed | Symbol exists, yet client lacks access | Potentially `IllegalAccessError` |
+| Class removed or renamed | Class required by client does not exist | Potentially `NoClassDefFoundError` |
+| Old method body references a vanished transitive class | Helper class only needed when branch executes | Potentially `NoClassDefFoundError` |
+| Wrong dependency version yet compatible API | Not guaranteed to fail | May run normally; still verify |
+| Duplicate class across multiple JARs | Classloader loads an unexpected copy | Various linkage errors depending on loaded class |
 
-Không cứ thay đổi signature là chắc chắn `NoSuchMethodError`; lỗi cụ thể còn phụ thuộc opcode, quyền truy cập, inheritance, interface/class kind và class loader. Nhưng nếu stack trace đã cho descriptor cần tìm, **`javap -s`** là công cụ mạnh để kiểm chứng.
+Not every signature change strictly produces `NoSuchMethodError`; the exact error also depends on opcodes, access rights, inheritance, interface/class kind, and classloaders. Still, when the stack trace gives the expected descriptor, **`javap -s`** is a powerful verification tool.
 
-Trường hợp method bị overload không tương thích có thể gây nhầm: trong ví dụ, v2 vẫn có `greet()`, nên chỉ tìm từ khóa “greet” trong source hoặc log là chưa đủ. Phải kiểm tra **`greet(java.lang.String)`**, tức chữ ký được client yêu cầu.
+Incompatible method overloads can mislead you: in our example, v2 still contains `greet()`, so searching source or logs for `"greet"` is insufficient. You must check **`greet(java.lang.String)`**, the exact signature expected by the client.
 
-## 13. Lệch phiên bản ở những đâu ngoài POM?
+## 13. Where Else Outside the POM Can Version Mismatches Occur?
 
-| Nơi lệch | Ví dụ tình huống | Dấu hiệu |
+| Mismatch Point | Example Scenario | Symptom |
 | --- | --- | --- |
-| Maven transitive conflict | A/B kéo cùng artifact các version khác nhau | `dependency:tree` và mediation chọn bản không mong muốn |
-| `dependencyManagement`/BOM | Parent/BOM ép version khác version thư viện được compile/test | Effective POM khác POM con hoặc dependency tree khác dự kiến |
-| Scope `provided` | Compile có API nhưng runtime container không cung cấp | Test local chạy, deploy thiếu class |
-| Scope `runtime`/`test` sai | Launcher không đưa một JAR cần thiết vào app runtime | `NoClassDefFoundError` khi chạy |
-| Shade/Assembly/exclusion | JAR cuối bị loại class, merge sai hoặc mang bản cũ | `jar tf` không có class/entry cần thiết |
-| Spring Boot/nested JAR | `BOOT-INF/lib` chứa phiên bản khác hoặc cách chạy khác | Build graph và nội dung executable JAR không khớp |
-| WAR/Servlet container | `WEB-INF/lib` có API mới nhưng server parent loader cung cấp API cũ | Lỗi chỉ trên server cụ thể |
-| `java -cp` tự tạo | Quên thêm runtime dependency hoặc xếp JAR cũ trước | Maven `exec:java` chạy, lệnh Java thủ công lỗi |
-| Classloader/plugin realm | Maven plugin hoặc agent chạy class trong realm riêng | Lỗi nằm trong goal/plugin, không ở app runtime |
-| Cache/triển khai cũ | Server vẫn chạy file JAR trước, container image tag bị tái sử dụng | Build mới đúng nhưng process đang chạy nạp bản cũ |
-| Duplicate classes/relocation | Hai JAR cung cấp cùng FQCN hoặc shade đổi package | Kết quả phụ thuộc classloader/đóng gói |
+| Maven transitive conflict | A/B pull different versions of the same artifact | `dependency:tree` and mediation pick an unwanted version |
+| `dependencyManagement`/BOM | Parent/BOM forces a version different from what a library compiled/tested with | Effective POM differs from child POM or tree differs from expectations |
+| `provided` scope | Compile has the API, yet runtime container lacks it | Local tests pass, deployment misses classes |
+| Wrong `runtime`/`test` scope | Launcher omits a required JAR from app runtime | `NoClassDefFoundError` at runtime |
+| Shade/Assembly/exclusion | Final JAR drops classes, merges badly, or ships old copies | `jar tf` lacks needed classes/entries |
+| Spring Boot/nested JAR | `BOOT-INF/lib` contains a different version or different launch setup | Build graph and executable JAR contents diverge |
+| WAR/Servlet container | `WEB-INF/lib` has new API, yet server parent loader supplies old API | Fails only on specific servers |
+| Hand-crafted `java -cp` | Forgot a runtime dependency or placed old JAR earlier | Maven `exec:java` works, manual Java command fails |
+| Classloader/plugin realm | Maven plugin or agent runs classes in an isolated realm | Error occurs inside goal/plugin, not app runtime |
+| Stale cache/deployment | Server still runs previous JAR, container image tag reused | New build is right, yet running process loads old copy |
+| Duplicate classes/relocation | Two JARs supply same FQCN, or shading rewrote packages | Outcome depends on classloader/packaging |
 
-**Lưu ý:** `mvn dependency:tree` phản ánh **dependency graph của project Maven tại thời điểm gọi goal**. Nó không tự đọc cấu trúc image Docker đang chạy, toàn bộ WAR/container libraries, module-path tùy chỉnh hoặc các JAR được nạp động sau đó.
+**Note:** `mvn dependency:tree` reflects **the Maven project's dependency graph at the moment the goal runs**. It does not inspect running Docker images, full WAR/container libraries, custom module-paths, or dynamically loaded JARs.
 
-Khi lỗi chỉ xuất hiện sau deploy, cần kết hợp Maven với **inspect artifact** và **điều tra môi trường runtime**. Chỉ ép Maven chọn một version mới hơn chưa chắc sửa được classloader cũ hoặc image chưa được thay.
+When errors appear only after deployment, combine Maven checks with **artifact inspection** and **runtime environment investigation**. Simply forcing Maven to pick a newer version will not fix a stale classloader or an un-updated image.
 
-## 14. Sửa lỗi đúng cách bằng khai báo trực tiếp và dependencyManagement
+## 14. Fixing Properly with Direct Declarations and dependencyManagement
 
-Khi đã xác định phiên bản an toàn, có thể buộc project dùng version phù hợp.
+Once a safe version is identified, you can enforce the right version in the project.
 
-### 14.1. Khai báo dependency trực tiếp
+### 14.1. Direct Dependency Declaration
 
-Trong `<dependencies>` của project ứng dụng (đây là **đoạn POM**, không phải XML độc lập):
+In `<dependencies>` of the application project (this is a **POM snippet**, not standalone XML):
 
 ~~~xml
 <dependency>
@@ -687,11 +687,11 @@ Trong `<dependencies>` của project ứng dụng (đây là **đoạn POM**, kh
 </dependency>
 ~~~
 
-Declaration trực tiếp cho Maven một đường gần root tới API 2.0 và làm yêu cầu API của ứng dụng minh bạch. Nhưng **đừng cập nhật lên version mới chỉ vì số lớn hơn**: một framework hoặc thư viện khác có thể không tương thích. Cần xem release notes, binary compatibility và test theo toàn bộ graph.
+A direct declaration gives Maven a root-adjacent path to API 2.0 and makes the application's API requirement transparent. However, **never upgrade to a newer version solely because the number is higher**: another framework or library might be incompatible. Check release notes, binary compatibility, and test the entire graph.
 
-### 14.2. Quản lý thống nhất trong parent POM
+### 14.2. Centralized Management in the Parent POM
 
-Ví dụ đoạn trong `<project>` của parent:
+Example snippet inside `<project>` of the parent:
 
 ~~~xml
 <dependencyManagement>
@@ -705,13 +705,13 @@ Ví dụ đoạn trong `<project>` của parent:
 </dependencyManagement>
 ~~~
 
-Các module kế thừa parent được quản lý version theo quy tắc Maven. Phần này **không tự thêm** API vào classpath nếu không có đường dependency hợp lệ. Nếu module trực tiếp khai báo một version khác, cần kiểm tra cách direct declaration và management tương tác trong effective POM; không khẳng định dependency management luôn ghi đè mọi version trực tiếp.
+Modules inheriting the parent have their versions managed under Maven rules. This section **does not add** the API to the classpath without a valid dependency path. If a module directly declares a different version, check how direct declarations and management interact in the effective POM; do not assume dependency management always overrides every direct version.
 
-Ưu điểm là dễ cố định version áp dụng cho nhiều module thay vì dựa vào “nearest wins” thay đổi theo thứ tự POM. Trong dự án có BOM của framework, nên tuân theo BOM đã kiểm thử hoặc sử dụng một BOM chung có chính sách nâng cấp thay vì phối hợp nhiều BOM gây chồng chéo không rõ.
+The advantage is pinning a version across multiple modules rather than relying on "nearest wins" shifting with POM ordering. In projects using a framework BOM, adhere to the tested BOM or use one shared BOM with an upgrade policy instead of stacking multiple BOMs with unclear overlap.
 
-### 14.3. BOM import
+### 14.3. BOM Import
 
-Đoạn dùng trong `<dependencyManagement>`:
+Snippet used inside `<dependencyManagement>`:
 
 ~~~xml
 <dependency>
@@ -723,11 +723,11 @@ Các module kế thừa parent được quản lý version theo quy tắc Maven.
 </dependency>
 ~~~
 
-`example.platform:platform-bom:1.0.0` ở đây chỉ là **tọa độ minh họa**, không cam kết artifact tồn tại trên Maven Central. BOM giúp quản lý nhiều version nhất quán khi có BOM thật do framework/tổ chức phát hành. Nó không tự kiểm tra binary compatibility hoặc bổ sung runtime JAR nếu không được khai báo.
+`example.platform:platform-bom:1.0.0` here is **illustrative coordinates only**, with no claim that the artifact exists on Maven Central. A BOM aligns multiple versions consistently when a real BOM is published by a framework/organization. It does not check binary compatibility or add runtime JARs unless declared.
 
-### 14.4. Exclusion có chủ đích
+### 14.4. Intentional Exclusions
 
-Khi một dependency mang theo bản không phù hợp, bạn có thể exclude một đường cụ thể:
+When a dependency drags in an unsuitable version, you can exclude a specific path:
 
 ~~~xml
 <dependency>
@@ -743,41 +743,41 @@ Khi một dependency mang theo bản không phù hợp, bạn có thể exclude 
 </dependency>
 ~~~
 
-Đây là **đoạn POM**. Exclusion chặn `linkage-api` qua **đường legacy-adapter**, không xóa mọi đường khác trên graph. Nếu adapter thực sự đòi API v1, ép nó chạy với API v2 phải được thử tương thích; không xóa bừa rồi coi build xanh là đủ.
+This is a **POM snippet**. The exclusion blocks `linkage-api` along **the `legacy-adapter` path**, without removing other paths in the graph. If the adapter actually requires API v1, forcing it to run with API v2 must be compatibility-tested; do not delete paths blindly and assume a green build suffices.
 
-Nếu một dependency là `optional`, project tiêu thụ không tự nhận nó qua transitivity. Lỗi `NoClassDefFoundError` có thể xuất hiện khi code dùng nhánh tùy chọn mà app chưa khai báo dependency cung cấp class đó. Khi đó **thêm dependency trực tiếp đúng scope** thường rõ ràng hơn việc sửa bản thân library.
+If a dependency is `optional`, consuming projects do not receive it transitively. `NoClassDefFoundError` can occur when code uses an optional feature while the app never declared the dependency providing that class. In that case, **adding a direct dependency with the right scope** is usually clearer than modifying the library itself.
 
-## 15. Kiểm tra lại scope, exclusions và packaging trước khi đổi version
+## 15. Re-Check Scope, Exclusions, and Packaging Before Changing Versions
 
-Nhiều lỗi `NoClassDefFoundError` là **thiếu classpath**, không nhất thiết sai version. Trước khi nâng cấp, kiểm tra:
+Many `NoClassDefFoundError` failures are **missing classpath entries**, not necessarily wrong versions. Before upgrading, check:
 
-- **`compile`**: có ở main compile, test và runtime classpath theo Maven.
-- **`runtime`**: không cần main compile, nhưng có ở test và runtime classpath.
-- **`provided`**: có ở compile/test nhưng **không** được Maven đưa vào application runtime classpath thông thường, vì môi trường được kỳ vọng cung cấp.
-- **`test`**: chỉ dùng cho test, không là application runtime dependency.
-- **`optional=true`**: không tự truyền từ thư viện sang project tiêu thụ qua đường bắc cầu đó.
-- **`exclusions`**: chặn một dependency qua một cạnh đã khai báo.
-- **`import`** của BOM: chỉ quản lý version, không thêm class.
-- **`system`**: phụ thuộc đường dẫn file cục bộ, dễ không tái lập; nên tránh.
+- **`compile`**: present on main compile, test, and runtime classpaths in Maven.
+- **`runtime`**: not needed for main compile, yet present on test and runtime classpaths.
+- **`provided`**: present at compile/test, yet **not** placed on the standard application runtime classpath by Maven because the environment is expected to supply it.
+- **`test`**: used for tests only, not an application runtime dependency.
+- **`optional=true`**: not propagated automatically from a library to consumers along that transitive path.
+- **`exclusions`**: blocks a dependency along a declared edge.
+- **`import`** on a BOM: manages versions only, adds no classes.
+- **`system`**: relies on local file paths, easily non-reproducible; avoid it.
 
-Ví dụ nếu ứng dụng compile bằng `jakarta.servlet-api` scope `provided`, servlet container phải thật sự cung cấp API tương thích. Nếu chạy WAR ở container khác version API, có thể phát sinh linkage error. Không giải quyết bằng cách đổi sang `compile` mà không xem chính sách packaging/classloader của container.
+For example, if an application compiles against `jakarta.servlet-api` with `provided` scope, the servlet container must actually supply a compatible API. Deploying the WAR to a container with a different API version can cause linkage errors. Do not fix it by switching to `compile` without reviewing the container's packaging/classloader policy.
 
-Một **thin JAR** Maven thông thường không đóng tất cả dependency bên trong; vì vậy lệnh `java -cp target/classes ...` sẽ thiếu thư viện nếu không có đầy đủ JAR trong classpath. `java -jar app.jar` cũng không tự nạp những JAR Maven đã resolve, trừ khi manifest/launcher hoặc packaging cụ thể thiết lập điều đó.
+A normal Maven **thin JAR** does not bundle all dependencies inside it; therefore `java -cp target/classes ...` will lack libraries unless all JARs are on the classpath. `java -jar app.jar` also does not automatically load Maven-resolved JARs unless a manifest/launcher or specific packaging sets that up.
 
-**Kiểm tra file cuối:** dùng `jar tf target/your-app.jar` hoặc tool thích hợp cho WAR/fat JAR. Với executable JAR của framework, tìm thư viện dưới thư mục nested JAR tương ứng; đừng coi nội dung của `target/classes` là bằng chứng toàn bộ artifact có đúng dependency.
+**Inspect the final artifact:** run `jar tf target/your-app.jar` or the right tool for WAR/fat JARs. For framework executable JARs, look under the corresponding nested JAR folder; do not treat `target/classes` contents as proof the final artifact has the right dependencies.
 
-## 16. Những lớp kiểm tra bổ sung trong dự án nhiều module
+## 16. Additional Verification Layers in Multi-Module Projects
 
-Dự án multi-module có thể build nhiều thư viện trong Reactor, nhưng khi phát hành, ứng dụng lại phụ thuộc artifact đã publish trước đó. Một số nguyên nhân khó thấy:
+A multi-module project can build multiple libraries in a Reactor, yet at release time the application may depend on previously published artifacts. Subtle causes include:
 
-- Module A dùng API v2, module B lại ghim API v1 thông qua `dependencyManagement` riêng.
-- Parent đã nâng version nhưng một child `pom.xml` khai báo direct version cũ.
-- CLI dùng `-pl`, `-am`, `-P`, `-D`, hoặc settings khác nhau ở local và CI.
-- Library của bên thứ ba được compile với dependency version mới hơn version cuối do ứng dụng chọn.
-- Artifact cache của Maven local repository hoặc repository manager chưa được đồng bộ với source mà build hiện tại dựa vào.
-- Runtime deployment không dùng JAR vừa build, dù build log thành công.
+- Module A uses API v2 while Module B pins API v1 via its own `dependencyManagement`.
+- The parent bumped the version, yet a child `pom.xml` declares an old direct version.
+- CLI flags (`-pl`, `-am`, `-P`, `-D`) or settings differ between local and CI.
+- A third-party library was compiled against a newer dependency version than the final version selected by the application.
+- The local Maven repository cache or repository manager is out of sync with the source the current build expects.
+- Runtime deployment is not running the newly built JAR, even though build logs succeeded.
 
-Công cụ hữu ích:
+Useful tools:
 
 ~~~bash
 mvn -B -ntp help:effective-pom -Doutput=effective-pom.xml
@@ -785,20 +785,20 @@ mvn -B -ntp dependency:tree
 mvn -B -ntp dependency:analyze
 ~~~
 
-`help:effective-pom` giúp tìm version quản lý và plugin config sau inheritance/profile. `dependency:tree` giúp quan sát version resolve. `dependency:analyze` tìm một số “used undeclared dependencies” và “unused declared dependencies”, nhưng phân tích bytecode có thể không nhận ra reflection, service loader hoặc dynamic plugin loading; **không xóa dependency chỉ dựa trên một cảnh báo**.
+`help:effective-pom` finds managed versions and plugin configs after inheritance/profiles. `dependency:tree` shows resolved versions. `dependency:analyze` flags some "used undeclared dependencies" and "unused declared dependencies", yet bytecode analysis can miss reflection, service loaders, or dynamic plugin loading; **never delete a dependency based solely on a single warning**.
 
-Chạy chẩn đoán ở **module có lỗi** với đúng project, Maven/JDK, profile, settings như build thật. Nếu classpath runtime khác build graph, hãy chuyển sang kiểm tra launcher/container; không quay vòng chỉnh sửa POM vô mục đích.
+Run diagnostics in **the exact failing module** with the same project, Maven/JDK, profiles, and settings as the real build. If the runtime classpath differs from the build graph, shift investigation to the launcher/container rather than endlessly tweaking POMs.
 
-## 17. Enforcer rules và kiểm soát lệch phiên bản từ CI
+## 17. Enforcer Rules and Controlling Version Drift in CI
 
-Maven Enforcer Plugin có các quy tắc hữu ích:
+The Maven Enforcer Plugin provides useful rules:
 
-- **`dependencyConvergence`**: có thể làm build fail khi cùng dependency xuất hiện qua các nhánh với version không đồng nhất, giúp nhìn thấy nơi cần chốt dependency management.
-- **`requireUpperBoundDeps`**: kiểm tra version được resolve có thấp hơn version cao nhất mà các đường dependency liên quan yêu cầu hay không, theo quy tắc của rule.
+- **`dependencyConvergence`**: can fail the build when the same dependency appears across branches at inconsistent versions, highlighting where dependency management needs pinning.
+- **`requireUpperBoundDeps`**: checks whether the resolved version is lower than the highest version requested on related dependency paths, per the rule's semantics.
 
-Đây là **hai phép kiểm tra khác nhau**. `dependencyConvergence` chú trọng tính hội tụ giữa các đường; `requireUpperBoundDeps` chú trọng điều kiện upper bound. Cả hai **không bảo đảm tuyệt đối** binary compatibility, vì version “cao nhất” vẫn có thể xóa API cũ hoặc framework yêu cầu version khác.
+These are **two distinct checks**. `dependencyConvergence` focuses on convergence across paths; `requireUpperBoundDeps` focuses on the upper-bound condition. Neither **absolutely guarantees** binary compatibility, because the "highest" version can still remove old APIs or conflict with framework requirements.
 
-Đoạn plugin có thể đặt trong `<build><plugins>` của POM phù hợp:
+This plugin snippet can be placed in `<build><plugins>` of the appropriate POM:
 
 ~~~xml
 <plugin>
@@ -822,103 +822,103 @@ Maven Enforcer Plugin có các quy tắc hữu ích:
 </plugin>
 ~~~
 
-Đây không phải POM hoàn chỉnh. Goal `enforcer:enforce` thường chạy tại phase `validate` theo default binding của goal, nên lỗi conflict có thể được phát hiện **trước compile/package**. Trên project lớn, một số thư viện của framework tạo nhiều đường yêu cầu version khác nhau; phải đánh giá rule theo policy, dùng dependency management/exclusions có lý do hoặc cấu hình điều kiện phù hợp, không tắt mọi rule cho build xanh.
+This is not a complete POM. The `enforcer:enforce` goal usually runs in the `validate` phase by default binding, so conflicts can be caught **before compile/package**. In large projects, some framework libraries introduce paths requesting different versions; evaluate rules against policy and use justified dependency management/exclusions or configured conditions rather than disabling all rules just for a green build.
 
-Một quy trình CI đáng tin gồm cả **test chạy trong môi trường runtime tương ứng** sau khi Maven resolve và đóng gói. Enforcer chỉ nhìn dependency graph mà nó kiểm tra; container khác hoặc JAR bị thay sau build vẫn có thể gặp linkage error.
+A trustworthy CI pipeline also includes **tests running in the corresponding runtime environment** after Maven resolution and packaging. Enforcer only inspects the dependency graph it checks; a different container or a JAR swapped post-build can still hit linkage errors.
 
-## 18. “BUILD SUCCESS” không đồng nghĩa tương thích ở production
+## 18. "BUILD SUCCESS" Does Not Equal Production Compatibility
 
-Vì sao compiler chưa bắt lỗi? Khi compile một module, Java compiler kiểm tra source và những API **có trên compile classpath lúc đó**. Nó không thể khẳng định mọi thư viện khác đã được compile trước sẽ tìm đúng version khi ứng dụng được deploy sau này.
+Why did the compiler miss the error? When compiling a module, the Java compiler checks source code against the APIs **present on the compile classpath at that moment**. It cannot verify that every pre-compiled library will find its expected version when the application is deployed later.
 
-Một ma trận kiểm tra thực tế:
+A practical verification matrix:
 
-| Kiểm tra | Bắt được vấn đề gì | Không bắt được gì một cách mặc định |
+| Check | What Issues It Catches | What It Misses by Default |
 | --- | --- | --- |
-| `mvn compile` | Source hiện tại không thể compile với dependency compile đã chọn | Runtime classpath khác, method chỉ được gọi trong binary của thư viện khác |
-| `mvn test` | Lỗi trong các unit test thực sự chạy | Nhánh chưa được test, classloader của production |
-| `mvn verify` | Các goal kiểm chứng đã được bind và thực thi | Không tự đảm bảo có integration/binary compatibility tests |
-| `dependency:tree` | Version/scope/path Maven resolve cho project | JAR thực tế mà server/custom launcher đã tải |
-| `javap` | Class và method descriptor có trong bytecode/JAR | Chính JVM đang sử dụng file JAR nào |
-| `-Xlog:class+load` | Nguồn class JVM đã load trong lần chạy đang xét | Không giải thích tự động vì sao Maven chọn version ấy |
-| Smoke test artifact thực | Lỗi khi chạy artifact đóng gói đúng launcher | Tất cả kịch bản production nếu coverage chưa đủ |
+| `mvn compile` | Current source cannot compile against selected compile dependencies | Different runtime classpath, methods called only inside other libraries' binaries |
+| `mvn test` | Failures in unit tests that actually run | Untested branches, production classloaders |
+| `mvn verify` | Bound and executed verification goals | Does not automatically guarantee integration/binary compatibility tests exist |
+| `dependency:tree` | Versions/scopes/paths Maven resolved for the project | Actual JARs loaded by server/custom launcher |
+| `javap` | Classes and method descriptors inside bytecode/JARs | Which JAR file the JVM actually uses |
+| `-Xlog:class+load` | Class load sources in the specific JVM run | Does not automatically explain why Maven chose that version |
+| Real artifact smoke test | Failures running packaged artifact with exact launcher | Production scenarios outside test coverage |
 
-Với library được phát hành cho bên thứ ba, kiểm tra API/binary compatibility giữa bản trước và bản mới bằng công cụ chuyên dụng như **Revapi** hoặc **japicmp** (nếu áp dụng cho dự án) cũng hữu ích. Những công cụ này cần cấu hình thích hợp; Maven không tự chạy chúng chỉ nhờ có pha `verify`.
+For libraries published to third parties, checking API/binary compatibility between previous and new releases using dedicated tools like **Revapi** or **japicmp** (if applicable to the project) is also helpful. These tools require proper configuration; Maven does not run them automatically just because a `verify` phase exists.
 
-**Không dùng test skip** để khắc phục linkage error. Với môi trường bị lỗi sau deploy, cần một kiểm tra chạy bằng đúng artifact/launcher/classpath mà người dùng sẽ sử dụng, không chỉ test classpath của Maven.
+**Never skip tests** to work around linkage errors. For issues occurring only after deployment, add a test running with the exact artifact/launcher/classpath users will run, not just Maven's test classpath.
 
-## 19. Quy trình chẩn đoán có thể áp dụng ngay
+## 19. An Actionable Diagnostic Workflow You Can Apply Immediately
 
-### Bước 1 — Chốt lỗi và artifact đúng thời điểm
+### Step 1 — Pin Down the Error and Exact Artifact at the Time of Failure
 
-Ghi lại:
+Record:
 
-- Lớp lỗi chính xác: `NoSuchMethodError` hay `NoClassDefFoundError`.
-- Tên class/method/descriptor (nếu có) từ stack trace.
-- `Caused by`, đặc biệt `ClassNotFoundException` hoặc `ExceptionInInitializerError`.
-- Build ID, Git commit, version artifact, image tag/digest và môi trường đang lỗi.
-- JDK/Maven version, lệnh Maven, profile `-P`, settings `-s` và module.
+- Exact error class: `NoSuchMethodError` or `NoClassDefFoundError`.
+- Class/method/descriptor (if shown) from the stack trace.
+- `Caused by`, especially `ClassNotFoundException` or `ExceptionInInitializerError`.
+- Build ID, Git commit, artifact version, image tag/digest, and failing environment.
+- JDK/Maven versions, Maven command, `-P` profiles, `-s` settings, and module.
 
-Tránh chỉ chụp ảnh một dòng `BUILD FAILURE` hoặc dán stack trace đã cắt mất `Caused by`.
+Avoid capturing only a `BUILD FAILURE` line or pasting a stack trace with `Caused by` truncated.
 
-### Bước 2 — Xác định class nằm trong artifact nào
+### Step 2 — Identify Which Artifact Contains the Class
 
-Tìm theo tài liệu dependency hoặc repository metadata. Kiểm tra với `jar tf` từng JAR nghi vấn. Trong ví dụ:
+Check dependency documentation or repository metadata. Inspect each suspect JAR with `jar tf`. In our example:
 
 ~~~bash
 jar tf api-v1/target/linkage-api-1.0.0.jar
 jar tf api-v2/target/linkage-api-2.0.0.jar
 ~~~
 
-Đối chiếu `demo/api/Feature.class`. Với method, dùng `javap -classpath ... -s ...` để xác nhận signature. **Đừng chọn artifact chỉ bằng tên package giống nhau**; một số thư viện đã đổi artifactId/groupId hoặc đưa class qua shaded JAR.
+Check for `demo/api/Feature.class`. For methods, use `javap -classpath ... -s ...` to confirm signatures. **Do not identify artifacts merely by matching package names**; some libraries changed artifactId/groupId or placed classes into shaded JARs.
 
-### Bước 3 — Kiểm tra dependency graph Maven
+### Step 3 — Inspect the Maven Dependency Graph
 
 ~~~bash
 mvn -B -ntp dependency:tree
 mvn -B -ntp dependency:tree -Dverbose=true
 ~~~
 
-Nếu phiên bản plugin hiện tại không hỗ trợ tham số mà bạn cần, pin plugin có tài liệu hỗ trợ, ví dụ `3.11.0` như ở mục 10. Tìm **đường gần nhất**, cùng độ sâu, dependency management, BOM, scope, optional và exclusions.
+If the current plugin version does not support a parameter you need, pin a version documented to support it, such as `3.11.0` in Section 10. Look for **nearest definition**, equal depth, dependency management, BOMs, scopes, optional flags, and exclusions.
 
-### Bước 4 — Đối chiếu với classpath runtime
+### Step 4 — Cross-Check Against the Runtime Classpath
 
-Kiểm tra:
+Check:
 
-- Lệnh `java -cp` hoặc `java -jar` thực sự dùng.
-- JAR/WAR/fat JAR có chứa dependency được kỳ vọng hay không.
-- Class nào JVM load và từ file nào qua `-Xlog:class+load=info` trong môi trường kiểm soát.
-- Container/application server có thư viện riêng/parent loader được ưu tiên không.
-- Có cache hoặc artifact cũ đang được sử dụng thay cho build mới không.
+- The actual `java -cp` or `java -jar` command used.
+- Whether the JAR/WAR/fat JAR contains the expected dependencies.
+- Which classes the JVM loads and from which files via `-Xlog:class+load=info` in a controlled environment.
+- Whether a container/application server has its own libraries/parent loader taking precedence.
+- Whether a cache or older artifact is being used instead of the new build.
 
-Đây là bước quyết định nếu `dependency:tree` cho version đúng nhưng runtime vẫn báo lỗi.
+This is the decisive step when `dependency:tree` shows the right version yet runtime still fails.
 
-### Bước 5 — Sửa nguyên nhân nhỏ nhất có thể kiểm chứng
+### Step 5 — Fix the Smallest Verifiable Root Cause
 
-Các cách sửa phổ biến:
+Common fixes:
 
-- Khai báo trực tiếp đúng dependency/version.
-- Dùng một parent/BOM/dependencyManagement nhất quán để tránh mediation tình cờ.
-- Xem xét `exclusions` nếu một nhánh không nên kéo artifact cũ.
-- Đảm bảo launcher/container dùng JAR đúng và không còn duplicate class.
-- Đổi scope về `compile` hoặc `runtime` khi class cần ở runtime và không có provider thực.
-- Chọn một cặp thư viện tương thích theo tài liệu framework và kiểm thử, không chỉ “lấy version mới nhất”.
-- Rebuild và redeploy **artifact thực sự đã được kiểm chứng**, không tái sử dụng output cũ.
+- Directly declare the right dependency/version.
+- Use a consistent parent/BOM/dependencyManagement to avoid accidental mediation.
+- Consider `exclusions` if a branch should not pull in an old artifact.
+- Ensure the launcher/container uses the right JAR and has no duplicate classes.
+- Change scope to `compile` or `runtime` when classes are needed at runtime without a real external provider.
+- Pick a compatible library pair per framework docs and testing, not merely "latest version".
+- Rebuild and redeploy **the exact verified artifact**, rather than reusing stale outputs.
 
-### Bước 6 — Chạy test hồi quy
+### Step 6 — Run Regression Tests
 
-Thực hiện build sạch và test phù hợp:
+Execute a clean build and appropriate tests:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Sau đó chạy **chính artifact đã build** với launcher và dependency set dự kiến. Một unit test đơn thuần có thể không đi tới nhánh method/class đang lỗi, nên cần integration/smoke test tái hiện đường code đó. Chỉ tuyên bố sửa thành công sau khi lỗi ban đầu không còn xảy ra ở đúng môi trường.
+Then run **the exact built artifact** with the expected launcher and dependency set. A simple unit test might not reach the failing method/class branch, so run an integration/smoke test reproducing that path. Declare the fix complete only after the original error no longer occurs in the target environment.
 
-## 20. Khi NoClassDefFoundError không phải do thiếu JAR
+## 20. When NoClassDefFoundError Is Not Caused by a Missing JAR
 
-Không phải mọi `NoClassDefFoundError` đều do dependency bị bỏ ra khỏi classpath. Một tình huống khác là class **đã tồn tại** nhưng quá trình khởi tạo static thất bại.
+Not every `NoClassDefFoundError` is caused by a dependency missing from the classpath. Another case is that the class **already exists**, yet static initialization failed.
 
-Ví dụ minh họa class:
+Illustrative class example:
 
 ~~~java
 package demo.fail;
@@ -939,130 +939,130 @@ public final class BrokenConfig {
 }
 ~~~
 
-Đoạn này **chỉ là class minh họa**, không phải project thực hành thứ tư cần build. Lần đầu chạm vào `BrokenConfig` trong một JVM không có system property `required.config`, quá trình class initialization có thể báo `ExceptionInInitializerError` với nguyên nhân `IllegalStateException`. Sau đó, lần sử dụng lại class trong cùng class loader có thể báo `NoClassDefFoundError: Could not initialize class demo.fail.BrokenConfig`.
+This snippet is **an illustrative class only**, not a fourth lab project to build. On first touch of `BrokenConfig` in a JVM lacking the `required.config` system property, class initialization can throw `ExceptionInInitializerError` caused by `IllegalStateException`. Subsequent uses of the class in the same classloader can then throw `NoClassDefFoundError: Could not initialize class demo.fail.BrokenConfig`.
 
-Ở đây thêm một JAR nữa không chữa được. Cần sửa cấu hình runtime hoặc nguyên nhân trong static initialization. Vì vậy khi gặp thông điệp `Could not initialize class`, phải tìm **root cause của lần khởi tạo đầu tiên**, đặc biệt trong log trước đó.
+Here, adding another JAR will not cure it. You must fix the runtime configuration or the failure inside static initialization. Therefore, when seeing `Could not initialize class`, look for **the root cause of the first initialization failure**, especially earlier in the logs.
 
-Bên cạnh đó, `NoClassDefFoundError` có thể xảy ra khi một class hiện diện trong JAR nhưng phụ thuộc **class cha/interface hoặc field type khác** đã biến mất. Khi đó class được nêu trong trace có thể không phải artifact duy nhất cần rà soát. Đọc toàn bộ cause chain và classloader log.
+In addition, `NoClassDefFoundError` can happen when a class exists in a JAR yet depends on **a superclass/interface or field type** that vanished. In that case, the class named in the trace may not be the only artifact to inspect. Read the full cause chain and classloader logs.
 
-## 21. Phân biệt lỗi trong ứng dụng, plugin và test runner
+## 21. Distinguishing Failures in Application, Plugins, and Test Runners
 
-Maven có nhiều loại classpath/classloader:
+Maven involves multiple classpaths/classloaders:
 
-- **Project compile classpath**: các dependency mã chính dùng để biên dịch.
-- **Project test classpath**: mã chính, mã test, dependency test.
-- **Application runtime classpath**: những dependency được launcher/container dùng để chạy.
-- **Plugin realm**: các dependency của chính Maven plugin, có cơ chế quản lý riêng.
-- **Application server/container classloader**: có thể cung cấp API/JAR khác với dự án.
+- **Project compile classpath**: main code dependencies used to compile.
+- **Project test classpath**: main code, test code, test dependencies.
+- **Application runtime classpath**: dependencies used by the launcher/container to run.
+- **Plugin realm**: dependencies of a Maven plugin itself, with its own management mechanism.
+- **Application server/container classloader**: can supply APIs/JARs distinct from the project.
 
-Nếu lỗi xảy ra ở `maven-surefire-plugin` hoặc plugin khác **trước khi ứng dụng khởi chạy**, hãy kiểm tra plugin version và plugin dependencies. `<dependencyManagement>` của project **không tự quản lý mọi transitive dependency của plugin**. Đổi dependency của `<dependencies>` không chắc chữa lỗi nằm trong plugin realm.
+If an error happens inside `maven-surefire-plugin` or another plugin **before the application starts**, check plugin versions and plugin dependencies. Project `<dependencyManagement>` **does not automatically manage every transitive dependency of plugins**. Editing `<dependencies>` will likely not fix an error inside a plugin realm.
 
-Nếu lỗi chỉ xuất hiện trong test, nhớ Surefire/Failsafe có test classpath và fork/classloader riêng. Một dependency `test` có thể hiện diện khi test chạy nhưng vắng mặt ở application runtime; ngược lại, lỗi ở production có thể không tái hiện nếu test classpath vô tình chứa một bản JAR phù hợp khác.
+If the error occurs only during tests, remember Surefire/Failsafe have their own test classpath and fork/classloader setup. A `test` dependency can exist during tests while missing from application runtime; conversely, a production failure may not reproduce if the test classpath happens to contain a compatible JAR.
 
-Nếu lỗi xảy ra trong servlet container, trước khi đổi scope `provided`, hãy đối chiếu JAR trong `WEB-INF/lib` với classloader của container và chính sách phiên bản. Một fix tốt phải bảo đảm không có hai bản không tương thích cùng cạnh tranh trong classloader theo cách khó kiểm soát.
+If the error happens in a servlet container, before changing `provided` scope, compare JARs inside `WEB-INF/lib` against the container's classloader and version policy. A good fix ensures two incompatible versions do not compete inside classloaders unpredictably.
 
-## 22. Cảnh báo về xóa cache và dùng snapshot
+## 22. Warnings About Deleting Caches and Using SNAPSHOTs
 
-Xóa `~/.m2/repository` hoặc chạy `mvn -U` đôi khi làm thay đổi kết quả vì dependency được tải lại, nhưng:
+Deleting `~/.m2/repository` or running `mvn -U` sometimes changes results because dependencies are re-downloaded, yet:
 
-- **`-U` không sửa logic mediation** nếu POM vẫn chọn version sai.
-- Xóa toàn bộ local repository có thể tốn thời gian, tăng tải mạng và **không chữa** JAR cũ trong Docker image/server.
-- Với **`-SNAPSHOT`**, cùng version string có thể trỏ tới binary khác theo thời gian; cần xem timestamp/build ID/checksum/provenance, không chỉ ghi “SNAPSHOT giống nhau”.
-- Một artifact release lý tưởng có tính bất biến; không tùy tiện ghi đè nội dung binary đã phát hành dưới cùng GAV để “vá nhanh”.
+- **`-U` does not fix mediation logic** if the POM still picks the wrong version.
+- Deleting the entire local repository is slow, increases network load, and **does not fix** stale JARs inside a Docker image/server.
+- With **`-SNAPSHOT`**, the same version string can point to different binaries over time; inspect timestamps/build IDs/checksums/provenance rather than assuming "same SNAPSHOT".
+- A release artifact should ideally be immutable; never arbitrarily overwrite published binaries under the same GAV as a "quick patch".
 
-Khi nghi cache hỏng hoặc bản SNAPSHOT cũ, kiểm tra hash/metadata và chỉ làm sạch artifact cụ thể sau khi hiểu hạ tầng. Sau đó **đối chiếu lại dependency tree và class được runtime load**. Nếu POM sai, sửa POM trước.
+When suspecting a corrupted cache or stale SNAPSHOT, verify hashes/metadata and purge only the specific artifact after understanding the infrastructure. Afterward, **re-verify the dependency tree and runtime-loaded classes**. If the POM is wrong, fix the POM first.
 
-Không nên xóa hoặc đổi tên file cache trên máy đồng nghiệp/CI runner chỉ để thử may rủi mà chưa có quyền và kế hoạch tái tạo.
+Never delete or rename cache files on a colleague's machine or a CI runner out of trial-and-error without authorization and a reproducibility plan.
 
-## 23. Quy trình phòng ngừa trong phát hành thư viện
+## 23. Preventive Practices for Library Releases
 
-Một số biện pháp giảm nguy cơ lỗi binary khi project lớn:
+Measures that reduce binary linkage risk in large projects:
 
-1. **Ghim version phụ thuộc bằng POM/parent/BOM** theo policy; không dựa vào thứ tự ngẫu nhiên của transitive dependencies.
-2. **Khai báo dependency trực tiếp** cho những thư viện mà mã nguồn module sử dụng trực tiếp.
-3. **Chạy Enforcer rules hợp lý**, nhưng xem xét false positive/các đường hợp lệ và không coi rule là bảo đảm tương thích API.
-4. **Kiểm tra binary API compatibility** khi release thư viện dùng chung; thay đổi method/class phải được đánh giá theo Semantic Versioning/contract của dự án.
-5. **Chạy integration/smoke test trên artifact cuối** với runtime classpath tương ứng môi trường triển khai.
-6. **Kiểm tra duplicate classes** trong packaging, plugin Shade/Assembly, WAR hoặc container classpath khi có dấu hiệu conflict.
-7. **Liên kết commit với artifact digest** và tránh deploy nhầm bản cũ.
-8. **Xác nhận version JDK và môi trường chạy**; một số linkage error cũng có thể từ bytecode/JDK API không tương thích.
-9. **Lưu dependency tree/report của CI** và thay đổi đồ thị dependency được review khi nâng cấp.
-10. **Không log secret** khi dùng `-X`, dump settings hoặc gửi full classpath nội bộ trong báo cáo công khai.
+1. **Pin dependency versions via POM/parent/BOM** per policy; do not rely on accidental ordering of transitive dependencies.
+2. **Declare direct dependencies** for libraries directly referenced by a module's source code.
+3. **Run appropriate Enforcer rules**, reviewing false positives/valid paths and never treating rules as API compatibility guarantees.
+4. **Verify binary API compatibility** when releasing shared libraries; method/class changes should follow the project's Semantic Versioning/contract.
+5. **Run integration/smoke tests on the final artifact** using a runtime classpath matching the deployment target.
+6. **Check for duplicate classes** in packaging, Shade/Assembly plugins, WARs, or container classpaths when conflicts appear.
+7. **Link commits to artifact digests** and avoid deploying stale copies by mistake.
+8. **Verify JDK versions and runtime environments**; linkage errors can also stem from incompatible bytecode/JDK APIs.
+9. **Archive CI dependency trees/reports** and review dependency graph diffs during upgrades.
+10. **Never log secrets** when using `-X`, dumping settings, or sharing full internal classpaths in public reports.
 
-Nếu một ứng dụng có nhiều module được phát hành tách thời điểm, nên định nghĩa **ma trận phiên bản tương thích** giữa các module. Version resolution thành công chỉ có nghĩa artifact có thể được tìm thấy và chọn, chưa chứng minh mọi lời gọi binary giữa chúng đều tương thích.
+If an application has multiple modules released on independent schedules, define a **version compatibility matrix** across modules. Successful version resolution only means artifacts could be found and selected, not that all binary calls between them are compatible.
 
-## 24. Bài tập tự kiểm tra
+## 24. Self-Assessment Exercises
 
-1. **Build client với API 2.0 có `greet(String)`, runtime dùng API 1.0 chỉ có `greet()`. Lỗi nào dễ gặp?**  
-   **Đáp án:** `NoSuchMethodError`; JVM tìm được class nhưng không tìm được method descriptor được bytecode gọi.
+1. **Client built against API 2.0 having `greet(String)`, runtime uses API 1.0 having only `greet()`. Which error is likely?**  
+   **Answer:** `NoSuchMethodError`; the JVM finds the class yet cannot find the method descriptor called by bytecode.
 
-2. **Client import `demo.api.Feature`, runtime JAR không có `Feature.class`. Lỗi nào dễ gặp?**  
-   **Đáp án:** `NoClassDefFoundError`, có thể kèm `ClassNotFoundException` ở `Caused by`.
+2. **Client imports `demo.api.Feature`, runtime JAR lacks `Feature.class`. Which error is likely?**  
+   **Answer:** `NoClassDefFoundError`, potentially with `ClassNotFoundException` in `Caused by`.
 
-3. **Maven dependency:tree hiển thị đúng API 2.0 nhưng production vẫn tải API 1.0. Cần kiểm tra gì?**  
-   **Đáp án:** Classpath runtime, packaging, image/container, classloader và class-load log; tree chỉ phản ánh graph lúc Maven resolve.
+3. **Maven `dependency:tree` displays the right API 2.0, yet production still loads API 1.0. What must you check?**  
+   **Answer:** Runtime classpath, packaging, image/container, classloaders, and class-loading logs; the tree only reflects Maven's resolution graph.
 
-4. **Maven thấy hai version cùng artifact qua hai đường có độ sâu khác nhau, thường chọn gì?**  
-   **Đáp án:** `nearest definition` (đường gần root hơn), nếu không có quyết định management/direct khác.
+4. **Maven sees two versions of the same artifact via two paths of different depths; which does it usually pick?**  
+   **Answer:** `nearest definition` (the path closer to root), unless a management/direct decision differs.
 
-5. **Hai đường sâu bằng nhau, Maven chọn theo version lớn hơn?**  
-   **Đáp án:** Không. Với quy tắc mediation thông thường, declaration xuất hiện trước có thể thắng.
+5. **Two paths have equal depth; does Maven pick the higher version?**  
+   **Answer:** No. Under normal mediation rules, the earlier declaration can win.
 
-6. **Muốn nhìn method descriptor, dùng công cụ JDK nào?**  
-   **Đáp án:** `javap -s`, có thể kết hợp `-classpath` tới JAR nghi vấn và `-c` để xem lời gọi từ client.
+6. **Which JDK tool shows method descriptors?**  
+   **Answer:** `javap -s`, optionally with `-classpath` pointing to the suspect JAR and `-c` to inspect client invocations.
 
-7. **`NoSuchMethodError` có chắc vì class bị thiếu?**  
-   **Đáp án:** Không. Class có thể đã được load; thiếu method có chữ ký đúng.
+7. **Does `NoSuchMethodError` guarantee a class is missing?**  
+   **Answer:** No. The class was loaded; the method with the exact expected signature is missing.
 
-8. **`NoClassDefFoundError: Could not initialize class` có chắc thiếu JAR?**  
-   **Đáp án:** Không. Có thể class initialization đã thất bại ở lần gọi trước; tìm `ExceptionInInitializerError` và root cause.
+8. **Does `NoClassDefFoundError: Could not initialize class` guarantee a JAR is missing?**  
+   **Answer:** No. Class initialization may have failed on a prior call; look for `ExceptionInInitializerError` and the root cause.
 
-9. **`dependencyManagement` có tự đưa JAR vào runtime classpath?**  
-   **Đáp án:** Không. Nó quản lý dependency theo quy tắc Maven, còn dependency phải được khai báo/đi qua đường hợp lệ.
+9. **Does `dependencyManagement` automatically place JARs on the runtime classpath?**  
+   **Answer:** No. It manages dependencies per Maven rules, while the dependency must still be declared or arrive via a valid path.
 
-10. **Một transitive dependency được khai báo `test` ở library, app có nhận nó khi runtime không?**  
-    **Đáp án:** Không qua đường transitive đó; test scope không là application runtime dependency bình thường.
+10. **A transitive dependency is declared `test` in a library; does the app receive it at runtime?**  
+    **Answer:** Not via that transitive path; `test` scope is not a normal application runtime dependency.
 
-11. **Nếu một JAR có đúng filename/version nhưng chứa class cũ, làm gì?**  
-    **Đáp án:** Kiểm tra nội dung bằng `jar tf`/`javap`, checksum/provenance và nguồn phát hành, không chỉ dựa vào tên file.
+11. **If a JAR has the right filename/version yet contains old classes, what should you do?**  
+    **Answer:** Inspect contents with `jar tf`/`javap`, check checksums/provenance and release origin rather than trusting filenames alone.
 
-12. **Một service bị `NoSuchMethodError` trong plugin Maven chứ không trong app. Có nên sửa `<dependencies>` project ngay?**  
-    **Đáp án:** Không. Trước tiên kiểm tra plugin realm, plugin version và plugin dependencies.
+12. **A service hits `NoSuchMethodError` inside a Maven plugin rather than the app. Should you immediately edit project `<dependencies>`?**  
+    **Answer:** No. First inspect the plugin realm, plugin version, and plugin dependencies.
 
-13. **Version cao nhất có luôn an toàn không?**  
-    **Đáp án:** Không; binary API có thể đã thay đổi không tương thích. Cần xem hợp đồng API, thư viện liên quan và test.
+13. **Is the highest version always safe?**  
+    **Answer:** No; binary APIs may have changed incompatibly. Check API contracts, related libraries, and tests.
 
-14. **Vì sao chạy `java -cp target/classes ...` có thể báo NoClassDefFoundError dù Maven build thành công?**  
-    **Đáp án:** Lệnh JVM thủ công không tự đưa runtime JAR dependencies vào classpath.
+14. **Why can running `java -cp target/classes ...` throw `NoClassDefFoundError` even though the Maven build succeeded?**  
+    **Answer:** A manual JVM invocation does not automatically include runtime JAR dependencies on the classpath.
 
-15. **Sau khi sửa POM, kiểm chứng điều gì trước khi đóng incident?**  
-    **Đáp án:** Dependency graph mới, bytecode/JAR đúng, class-loading path runtime đúng và test tái hiện lỗi ban đầu đã PASS.
+15. **After fixing the POM, what should you verify before closing the incident?**  
+    **Answer:** New dependency graph, right bytecode/JAR, right runtime class-loading path, and that a test reproducing the original error now PASSES.
 
-## 25. Checklist ngắn để xử lý incident
+## 25. Short Incident-Handling Checklist
 
-- [ ] Đã lưu **stack trace đầy đủ** và phân biệt đúng `NoSuchMethodError` với `NoClassDefFoundError`.
-- [ ] Đã kiểm tra `Caused by` và trường hợp lỗi **static initialization**.
-- [ ] Đã nhận diện class/method/descriptor và artifact cung cấp API đó.
-- [ ] Đã dùng `javap -s` hoặc công cụ tương đương so binary API ở các JAR.
-- [ ] Đã kiểm tra `jar tf` để biết class có thật trong artifact runtime không.
-- [ ] Đã chạy `dependency:tree` trong **đúng module**, với profile/settings như build lỗi.
-- [ ] Đã xét nearest definition, cùng độ sâu, `dependencyManagement`, BOM, scopes, exclusions và optional.
-- [ ] Đã xác nhận class mà JVM thực sự load bằng `-Xlog:class+load` hoặc quan sát classloader phù hợp.
-- [ ] Đã kiểm tra fat/thin JAR, WAR, image/container và launcher thật.
-- [ ] Đã sửa version hoặc packaging **có căn cứ**, không chỉ nâng lên mới nhất.
-- [ ] Đã build sạch và chạy test tái hiện bằng artifact cuối.
-- [ ] Đã xác nhận CI/production dùng **đúng bản artifact sau fix**.
-- [ ] Đã loại bỏ thông tin nhạy cảm khỏi log, đường dẫn và báo cáo chia sẻ.
+- [ ] Saved the **full stack trace** and accurately distinguished `NoSuchMethodError` from `NoClassDefFoundError`.
+- [ ] Checked `Caused by` and ruled out/checked **static initialization** failures.
+- [ ] Identified the class/method/descriptor and the artifact providing that API.
+- [ ] Used `javap -s` or equivalent to compare binary APIs across JARs.
+- [ ] Checked `jar tf` to see whether the class actually exists in the runtime artifact.
+- [ ] Ran `dependency:tree` in **the right module**, with the same profiles/settings as the failing build.
+- [ ] Evaluated nearest definition, equal depth, `dependencyManagement`, BOMs, scopes, exclusions, and optional flags.
+- [ ] Verified the class actually loaded by the JVM via `-Xlog:class+load` or appropriate classloader inspection.
+- [ ] Inspected fat/thin JARs, WARs, images/containers, and the actual launcher.
+- [ ] Fixed versions or packaging **with justification**, not just bumping to latest.
+- [ ] Ran a clean build and executed the reproduction test against the final artifact.
+- [ ] Confirmed CI/production runs **the exact post-fix artifact**.
+- [ ] Stripped sensitive information from logs, paths, and shared reports.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive dependencies, nearest definition, scopes, exclusions và dependency management.
-- [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): resolved tree, `includes`, `verbose`, file output và định dạng JSON.
-- [Apache Maven Dependency Plugin — Resolving Conflicts](https://maven.apache.org/plugins/maven-dependency-plugin/examples/resolving-conflicts-using-the-dependency-tree.html): cách tìm dependency conflict và hiểu node được chọn/bị bỏ.
-- [Oracle Java SE 17 — NoSuchMethodError](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NoSuchMethodError.html): error khi method không còn có định nghĩa tương thích lúc runtime.
-- [Oracle Java SE 17 — NoClassDefFoundError](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NoClassDefFoundError.html): class definition đã có lúc compile nhưng không tìm thấy khi dùng.
-- [Oracle Java SE 17 — javap](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html): cách kiểm tra descriptor `-s`, bytecode `-c` và classpath `-classpath`.
-- [Oracle Java SE 17 — java launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): các tùy chọn JVM, classpath và class-loading logs.
-- [Apache Maven Enforcer Plugin — Built-in Rules](https://maven.apache.org/enforcer/enforcer-rules/): `dependencyConvergence` và `requireUpperBoundDeps`.
+- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive dependencies, nearest definition, scopes, exclusions, and dependency management.
+- [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): resolved tree, `includes`, `verbose`, file output, and JSON format.
+- [Apache Maven Dependency Plugin — Resolving Conflicts](https://maven.apache.org/plugins/maven-dependency-plugin/examples/resolving-conflicts-using-the-dependency-tree.html): finding dependency conflicts and understanding selected/omitted nodes.
+- [Oracle Java SE 17 — NoSuchMethodError](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NoSuchMethodError.html): error when a method no longer has a compatible definition at runtime.
+- [Oracle Java SE 17 — NoClassDefFoundError](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NoClassDefFoundError.html): class definition existed at compile time yet cannot be found when used.
+- [Oracle Java SE 17 — javap](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html): inspecting descriptors `-s`, bytecode `-c`, and `-classpath`.
+- [Oracle Java SE 17 — java launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): JVM options, classpaths, and class-loading logs.
+- [Apache Maven Enforcer Plugin — Built-in Rules](https://maven.apache.org/enforcer/enforcer-rules/): `dependencyConvergence` and `requireUpperBoundDeps`.
 
-**Kết luận:** `NoSuchMethodError` và `NoClassDefFoundError` thường không phải lỗi “Java không biết compile”. Chúng chỉ ra rằng **bytecode kỳ vọng một API khác với API/classpath mà JVM đang dùng** hoặc rằng quá trình khởi tạo class đã hỏng. Cách chẩn đoán tin cậy là nối được bốn bằng chứng: **method/class cần dùng → binary API đã compile → version Maven resolve → JAR thực tế được runtime load**. Khi đủ bốn điểm, bản sửa sẽ rõ ràng và có thể kiểm chứng.
+**Conclusion:** `NoSuchMethodError` and `NoClassDefFoundError` are rarely "Java doesn't know how to compile". They indicate that **bytecode expects a different API from the API/classpath the JVM is using**, or that class initialization failed. Reliable diagnosis connects four pieces of evidence: **required method/class → compiled binary API → Maven-resolved version → actual JAR loaded at runtime**. Once all four align, the fix is clear and verifiable.

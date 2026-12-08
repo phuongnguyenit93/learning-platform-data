@@ -1,180 +1,180 @@
-# Threshold change audit — Kiểm toán thay đổi ngưỡng phê duyệt
+# Threshold change audit
 
-## 1. Đổi một con số có thể vô hiệu hóa cả quy trình
+## 1. Changing a single number can neutralize an entire workflow
 
-Một hệ thống quy định khoản chi không quá 50 triệu VND cần một người duyệt độc lập; khoản chi lớn hơn cần hai người duyệt độc lập. Một quản trị viên nâng ngưỡng lên 500 triệu, để một khoản chi 300 triệu chỉ cần một người duyệt, rồi khôi phục ngưỡng về 50 triệu. Khi kiểm tra cấu hình hiện tại, mọi thứ trông bình thường. Nếu lịch sử chỉ ghi “đã cập nhật cấu hình”, rất khó chứng minh quy tắc nào đã bị thay đổi và giao dịch nào đã hưởng lợi.
+A system specifies that disbursements up to 50 million VND require one independent approver; larger disbursements require two independent approvers. An administrator raises the threshold to 500 million, lets a 300 million disbursement pass with only one approver, and then restores the threshold back to 50 million. When inspecting the current configuration, everything looks normal. If history records only "configuration updated", it is very hard to prove which rule changed and which transactions benefited.
 
-**Threshold change audit** là việc ghi nhận, bảo vệ và đối chiếu bằng chứng về thay đổi ngưỡng phê duyệt: ai đề xuất, ai chấp thuận, giá trị nào đã đổi, phạm vi nào bị ảnh hưởng, khi nào có hiệu lực và quyết định nghiệp vụ nào đã sử dụng phiên bản đó.
+**Threshold change audit** is recording, protecting, and reconciling evidence of approval-threshold changes: who proposed, who approved, which values changed, which scopes were affected, when it took effect, and which business decisions used that version.
 
-Trong bảo mật logic nghiệp vụ, ngưỡng phê duyệt thuộc chính sách kiểm soát quyền ra quyết định. Nó không chỉ là một tham số giao diện. Người có thể sửa ngưỡng có khả năng gián tiếp thay đổi số người cần duyệt, tuyến phê duyệt hoặc giới hạn thẩm quyền của người khác.
+In business logic security, approval thresholds are part of the decision-authorization policy. They are not merely UI parameters. Anyone able to alter thresholds can indirectly change required headcounts, approval routes, or others' authority limits.
 
-Bài học dùng ví dụ chính sách số người duyệt theo giá trị khoản chi. Những nguyên tắc tương tự áp dụng cho hạn mức hoàn tiền, mức giảm giá được tự duyệt, giới hạn cấp tín dụng nội bộ và các mốc cần chuyển cấp quản lý. Các giá trị tiền trong ví dụ chỉ minh họa quy tắc hệ thống.
+This lesson uses a disbursement approver-count policy by value as its example. Similar principles apply to refund limits, self-approved discount caps, internal credit limits, and management-escalation milestones. Monetary values in examples illustrate system rules only.
 
-> Audit ghi lại và hỗ trợ phát hiện thay đổi; nó không tự ngăn một thay đổi trái phép. Phải kết hợp audit với quyền theo đối tượng, phân tách nhiệm vụ, phiên bản chính sách, state machine và giao dịch nguyên tử.
+> Auditing records and helps detect changes; it does not by itself prevent unauthorized changes. Audit must be combined with object-level authorization, separation of duties, policy versioning, state machines, and atomic transactions.
 
-## 2. Xác định đúng ý nghĩa của ngưỡng
+## 2. Defining the exact meaning of a threshold
 
-### 2.1. Tên trường phải thể hiện quy tắc
+### 2.1. Field names must express the rule
 
-Tên `limit` quá mơ hồ: đó là số tiền tối đa người duyệt được phép ký, hay mốc mà từ đó phải có thêm người duyệt? Trong ví dụ, dùng `singleApprovalLimit`:
+The name `limit` is too ambiguous: is it the maximum an approver may sign, or the boundary above which an extra approver is required? The example uses `singleApprovalLimit`:
 
 ```text
 amount <= singleApprovalLimit:
-    cần một người duyệt độc lập
+    requires one independent approver
 
 amount > singleApprovalLimit:
-    cần hai người duyệt độc lập
+    requires two independent approvers
 
-Người tạo khoản chi không được tính là người duyệt độc lập.
-Hai tài khoản cùng một chủ thể không tự tạo thành hai người duyệt độc lập.
+The disbursement creator cannot count as an independent approver.
+Two accounts belonging to the same principal do not automatically form two independent approvers.
 ```
 
-Với ngưỡng 50.000.000 VND:
+With a 50.000.000 VND threshold:
 
-| Giá trị khoản chi | Số người duyệt theo chính sách minh họa |
+| Disbursement value | Approvers required under illustrative policy |
 | --- | --- |
-| 49.999.999 VND | Một |
-| 50.000.000 VND | Một |
-| 50.000.001 VND | Hai |
+| 49.999.999 VND | One |
+| 50.000.000 VND | One |
+| 50.000.001 VND | Two |
 
-Quy ước bao gồm đầu mút là một phần của chính sách. Đổi `<=` thành `<`, đổi đồng tiền hoặc đổi đơn vị lưu trữ đều có thể làm thay đổi hành vi dù con số hiển thị giống nhau.
+Boundary inclusiveness is part of policy. Changing `<=` to `<`, changing currency, or changing storage unit can alter behavior even when the displayed digits look identical.
 
-### 2.2. Audit cấu trúc chính sách, không chỉ một giá trị số
+### 2.2. Audit policy structure, not just a numeric value
 
-Một ngưỡng cần được hiểu cùng ngữ cảnh:
+A threshold must be understood alongside its context:
 
-| Thuộc tính | Ví dụ | Vì sao cần trong audit? |
+| Attribute | Example | Why is it needed in audit? |
 | --- | --- | --- |
-| Tenant | Tổ chức A | Ngăn sửa hoặc đọc nhầm chính sách tổ chức khác |
-| Đối tượng chính sách | Khoản chi nhà cung cấp | Phân biệt với hoàn tiền hay giảm giá |
-| Phạm vi | Đơn vị kinh doanh cụ thể | Cùng ngưỡng có thể áp dụng ở các phạm vi khác nhau |
-| Đồng tiền và đơn vị | VND, số nguyên theo đơn vị VND | Tránh hiểu 50 triệu thành 50 nghìn hoặc sai đồng tiền |
-| Toán tử ranh giới | `amount <= limit` | Xác định hành vi tại đúng ngưỡng |
-| Yêu cầu phê duyệt | Một hoặc hai người độc lập | Cho biết tác động kiểm soát thực sự |
-| Hiệu lực và trạng thái | Phiên bản đã kích hoạt | Phân biệt bản nháp với quy tắc đang được sử dụng |
-| Quy tắc kế thừa | Mặc định tenant hoặc ngoại lệ đơn vị | Một thay đổi có thể ảnh hưởng nhiều đối tượng con |
+| Tenant | Organization A | Prevents editing or reading another organization's policy |
+| Policy target | Supplier disbursement | Distinguishes from refunds or discounts |
+| Scope | Specific business unit | Same threshold may apply differently across scopes |
+| Currency and unit | VND, integer in VND units | Avoids confusing 50M with 50K or wrong currency |
+| Boundary operator | `amount <= limit` | Determines behavior at exact threshold |
+| Approval requirement | One or two independent people | Shows actual control impact |
+| Effectivity and status | Activated version | Distinguishes drafts from active rules in use |
+| Inheritance rules | Tenant default or unit override | One change may affect many child objects |
 
-Không nên ghi số tiền bằng kiểu dấu phẩy động nhị phân rồi so sánh hoặc băm theo chuỗi hiển thị. Cần một biểu diễn chính xác: số nguyên với đơn vị được định nghĩa, hoặc kiểu thập phân có scale và quy tắc làm tròn rõ ràng. Với nhiều đồng tiền, việc quy đổi phải dùng nguồn và phiên bản tỷ giá do hệ thống kiểm soát nếu chính sách cần quy đổi; không tin số tiền đã quy đổi do client tự khai.
+Do not store money as binary floating-point numbers and compare or hash display strings. Use an exact representation: integers with a defined unit, or decimals with explicit scale and rounding rules. For multiple currencies, conversions must use system-controlled rate sources and versions if policy converts; never trust client-supplied converted amounts.
 
-Một thay đổi phạm vi từ “phòng mua hàng” sang “toàn tenant” có thể rủi ro hơn tăng con số một chút. Vì vậy nội dung cần phê duyệt và audit phải bao phủ toàn bộ cấu hình ảnh hưởng quyết định.
+Changing scope from "purchasing department" to "entire tenant" can carry higher risk than nudging a number slightly. Therefore, approved and audited content must cover the entire decision-affecting configuration.
 
-## 3. Mô hình đe dọa cho thay đổi ngưỡng
+## 3. Threat model for threshold changes
 
-| Hành vi | Kẽ hở bị khai thác | Dấu vết hoặc kiểm soát cần có |
+| Action | Gap exploited | Trail or control needed |
 | --- | --- | --- |
-| Nâng ngưỡng, duyệt khoản chi, khôi phục | Chỉ xem cấu hình cuối cùng | Chuỗi phiên bản bất biến và liên kết quyết định với phiên bản |
-| Người đề xuất tự duyệt thay đổi | Quyền quản trị gộp quá rộng | Phân tách nhiệm vụ và đối chiếu chủ thể độc lập |
-| Đổi nội dung sau khi đã được duyệt | Chấp thuận chỉ gắn với mã yêu cầu | Chấp thuận gắn với revision và nội dung chuẩn hóa cụ thể |
-| Hai admin cùng sửa từ một phiên bản cũ | Không kiểm tra phiên bản nền | Kiểm soát cạnh tranh và buộc xét lại khi nền đã thay đổi |
-| Sửa trực tiếp database | Đi vòng qua API và audit ứng dụng | Giới hạn quyền DB, bằng chứng tầng DB và đối soát độc lập |
-| Xóa hoặc sửa audit sau thay đổi | Audit dùng chung quyền sửa cấu hình | Phân quyền tách biệt, sao lưu và bản sao có bảo vệ |
-| Dùng service account để che người khởi xướng | Log chỉ có tài khoản kỹ thuật | Ghi cả executor và initiator có nguồn chứng thực |
-| Giả lý do hoặc chèn dòng log | Audit ghép chuỗi không cấu trúc | Sự kiện có schema, kiểm tra đầu vào và hiển thị an toàn |
-| Thay lịch hiệu lực về quá khứ | Không tách thời gian ghi nhận và hiệu lực | Quyền lùi ngày riêng, phiên bản và audit đầy đủ |
-| Phát lại lệnh kích hoạt | Consumer không chống trùng | Idempotency và ràng buộc chuyển trạng thái |
+| Raise threshold, approve payout, restore | Inspecting only final configuration | Immutable version chain and linking decisions to versions |
+| Proposer self-approves change | Overly broad admin privileges | Separation of duties and independent principal matching |
+| Edit content after approval | Approval bound only to proposal ID | Bind approvals to exact revision and canonical content |
+| Two admins edit from one old version | Missing base-version check | Concurrency control and forced re-review when base changes |
+| Direct database edit | Bypassing application API and audit | Restricted DB permissions, DB-layer evidence, independent reconciliation |
+| Delete or edit audit after change | Audit shares config-edit privileges | Segregated permissions, backups, and protected copies |
+| Use service account to hide initiator | Logs record only technical account | Record both `executor` and verified `initiator` |
+| Forge reason or inject log lines | Unstructured string-concatenated audit | Schema-defined events, input validation, safe rendering |
+| Backdate effective time | Conflating record time and effective time | Separate backdating permission, versioning, full audit |
+| Replay activation command | Non-idempotent consumer | Idempotency and state-transition constraints |
 
-Không nên giả định chỉ kẻ ngoài hệ thống mới gây rủi ro. Người dùng có quyền sửa một phần cấu hình vẫn có thể vượt phạm vi, dùng quyền được ủy nhiệm sai mục đích hoặc phối hợp với một người duyệt khác.
+Do not assume only external attackers pose risk. Users authorized to edit part of the configuration can still overreach scope, misuse delegated rights, or collude with another approver.
 
-Audit cũng không tự giải quyết việc chia nhỏ khoản chi để né ngưỡng. Muốn phát hiện hành vi đó phải liên kết các đối tượng có cùng mục đích hoặc chủ thể theo chính sách nghiệp vụ riêng. Tuy nhiên, lịch sử thay đổi ngưỡng giúp phân biệt việc chia nhỏ với việc cố ý thay tuyến phê duyệt.
+Auditing also does not by itself stop splitting disbursements to evade thresholds. Detecting splitting requires linking objects sharing purpose or subject per separate business rules. However, threshold change history helps distinguish splitting from deliberate changes to approval routing.
 
-## 4. Các bất biến phải bảo vệ
+## 4. Invariants to protect
 
-### 4.1. Bất biến về nội dung và quyền
+### 4.1. Content and permission invariants
 
 ```text
-Chỉ chủ thể có quyền trên đúng tenant và phạm vi mới được đề xuất thay đổi.
+Only principals authorized for the exact tenant and scope may propose a change.
 
-Người duyệt cấu hình phải có thẩm quyền theo chính sách quản trị hiện hành,
-không theo ngưỡng mới mà họ đang được yêu cầu chấp thuận.
+Configuration approvers must hold authority under current governance policy,
+not under the new threshold they are being asked to approve.
 
-Nếu chính sách yêu cầu độc lập:
-    người đề xuất không được tính vào nhóm người duyệt thay đổi đó;
-    các người duyệt phải là các chủ thể độc lập theo quy tắc đã định nghĩa.
+If policy requires independence:
+    the proposer cannot count among the approvers of that change;
+    approvers must be independent principals per defined rules.
 
-Chấp thuận chỉ có hiệu lực cho đúng nội dung, revision và phiên bản nền.
+Approval is valid only for the exact content, revision, and base version.
 
-Một phiên bản đã kích hoạt không bị sửa tại chỗ để thay đổi lịch sử.
+An activated version is never mutated in place to alter history.
 ```
 
-Quyền duyệt khoản chi và quyền duyệt thay đổi ngưỡng là hai quyền khác nhau. Một người được ký khoản chi 500 triệu không mặc nhiên được sửa hệ thống để mọi khoản chi 500 triệu chỉ cần một chữ ký.
+Disbursement approval authority and threshold-change approval authority are distinct permissions. Someone allowed to sign a 500M disbursement is not implicitly allowed to reconfigure the system so every 500M disbursement needs only one signature.
 
-### 4.2. Bất biến về ghi nhận và tác dụng
+### 4.2. Recording and effect invariants
 
 ```text
-Mỗi lần kích hoạt thành công tạo được bằng chứng audit bền vững.
+Every successful activation produces durable audit evidence.
 
-Phiên bản chính sách, con trỏ phiên bản hiện hành, trạng thái đề xuất
-và audit kích hoạt được cập nhật nguyên tử tại nguồn có thẩm quyền.
+Policy version, current-version pointer, proposal state,
+and activation audit are updated atomically at the authoritative source.
 
-before phải phản ánh phiên bản thực sự bị thay thế;
-after phải khớp chính xác phiên bản mới đã lưu.
+before must reflect the version actually being replaced;
+after must match the exact new stored version.
 
-Một đề xuất không được kích hoạt nhiều lần do retry hoặc delivery lặp.
+One proposal must not activate multiple times due to retries or duplicate delivery.
 
-Mỗi quyết định nghiệp vụ quan trọng ghi được phiên bản chính sách đã dùng.
+Every critical business decision records the policy version used.
 ```
 
-Nếu audit chỉ là log gửi bất đồng bộ sau commit, có thể xảy ra thay đổi thành công nhưng không có bằng chứng khi tiến trình chết trước khi gửi log. Thiết kế phải giải quyết khoảng hở đó, không chỉ thêm một lệnh `logger.info()`.
+If audit is merely an async log sent post-commit, a change can succeed with zero evidence if the process dies before sending. Design must close that gap, not simply add a `logger.info()` call.
 
-## 5. State machine của một yêu cầu đổi ngưỡng
+## 5. State machine of a threshold change proposal
 
-Một vòng đời tham khảo:
+Reference lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> SUBMITTED: Gửi nội dung đã chốt
-    SUBMITTED --> APPROVED: Đủ người duyệt hợp lệ
-    SUBMITTED --> REJECTED: Bị từ chối
-    SUBMITTED --> CANCELLED: Hủy theo quyền
-    SUBMITTED --> EXPIRED: Quá hạn xét duyệt
-    SUBMITTED --> SUPERSEDED: Nội dung hoặc phiên bản nền không còn phù hợp
-    APPROVED --> SCHEDULED: Chờ lịch hiệu lực
-    APPROVED --> ACTIVATED: Kích hoạt ngay
-    APPROVED --> SUPERSEDED: Phiên bản nền đã đổi
-    SCHEDULED --> ACTIVATED: Đến thời điểm và đủ điều kiện
-    SCHEDULED --> CANCELLED: Hủy trước hiệu lực
-    SCHEDULED --> SUPERSEDED: Không còn điều kiện kích hoạt
+    DRAFT --> SUBMITTED: Submit locked content
+    SUBMITTED --> APPROVED: Sufficient valid approvers
+    SUBMITTED --> REJECTED: Rejected
+    SUBMITTED --> CANCELLED: Cancelled per permission
+    SUBMITTED --> EXPIRED: Review deadline elapsed
+    SUBMITTED --> SUPERSEDED: Content or base version no longer valid
+    APPROVED --> SCHEDULED: Awaiting effective schedule
+    APPROVED --> ACTIVATED: Activate immediately
+    APPROVED --> SUPERSEDED: Base version changed
+    SCHEDULED --> ACTIVATED: Time reached and conditions met
+    SCHEDULED --> CANCELLED: Cancel before effective time
+    SCHEDULED --> SUPERSEDED: Activation conditions no longer hold
 ```
 
-Sơ đồ giản lược tập trung vào các chuyển trạng thái chính. Nếu cần hạn phê duyệt sau khi đã chấp thuận hoặc cơ chế thu hồi chấp thuận, phải bổ sung trạng thái và điều kiện rõ ràng; không sửa một cờ tùy ý ngoài state machine.
+This simplified diagram focuses on core transitions. If post-approval expiration or approval revocation is needed, add explicit states and conditions; never flip an arbitrary flag outside the state machine.
 
-Trong lúc thu thập nhiều chấp thuận, đề xuất có thể vẫn ở `SUBMITTED`; từng quyết định được lưu riêng. Trạng thái `APPROVED` chỉ có khi toàn bộ điều kiện đã đủ, không phải ngay khi có người đầu tiên bấm đồng ý.
+While collecting multiple approvals, the proposal can remain `SUBMITTED`; each decision is stored separately. `APPROVED` occurs only when all conditions are met, not on the first click of agreement.
 
-Sau khi gửi duyệt, nội dung cần được cố định. Nếu đổi số tiền, phạm vi, thời điểm hiệu lực hoặc quy tắc so sánh, phải tạo revision hoặc đề xuất mới và xét lại các chấp thuận liên quan. Không giữ nguyên dấu “đã duyệt” cho một nội dung đã thay đổi.
+After submission for approval, freeze content. If amount, scope, effective time, or comparison rules change, create a new revision or proposal and re-evaluate related approvals. Never retain an "approved" mark on altered content.
 
-`ACTIVATED` là một sự kiện lịch sử. Muốn khôi phục ngưỡng cũ, tạo một thay đổi mới tham chiếu phiên bản cũ và đi qua quy trình tương ứng. Việc gọi thao tác là “rollback” không làm nó bớt là một thay đổi kiểm soát cần được ghi nhận.
+`ACTIVATED` is a historical event. To restore an old threshold, create a new change referencing the old version and go through the corresponding workflow. Calling an operation "rollback" makes it no less a controlled change requiring full audit.
 
-### 5.1. Chính sách quản trị thay đổi phải độc lập với dữ liệu đang sửa
+### 5.1. Change governance policy must be independent of data being edited
 
-Giả sử đề xuất nâng `singleApprovalLimit` từ 50 triệu lên 500 triệu. Số người cần duyệt đề xuất không được tính bằng chính ngưỡng 500 triệu mới, vì như vậy nội dung chưa được chấp thuận đã tự quyết định điều kiện để được chấp thuận.
+Suppose a proposal raises `singleApprovalLimit` from 50M to 500M. The headcount needed to approve that proposal must not be evaluated using the proposed 500M threshold, otherwise unapproved content dictates its own approval requirements.
 
-Cần một chính sách quản trị cấu hình đang có thẩm quyền: vai trò nào được đề xuất, cần bao nhiêu người duyệt độc lập, thay đổi nào cần chuyển cấp và khi nào cần rà soát bổ sung. Chính sách quản trị đó cũng phải được bảo vệ nếu có thể chỉnh sửa; không để một nhóm tùy ý hạ điều kiện kiểm soát cho chính mình.
+An authoritative configuration-governance policy is needed: which roles may propose, how many independent approvers are required, which changes escalate, and when extra review applies. That governance policy itself must be protected if editable; never let one group arbitrarily lower controls for themselves.
 
-## 6. Một bản ghi audit phải trả lời được những gì?
+## 6. What must an audit record answer?
 
-### 6.1. Ai, thay gì, ở đâu và dựa trên thẩm quyền nào?
+### 6.1. Who, what, where, and under what authority?
 
-| Nhóm dữ liệu | Trường minh họa | Yêu cầu |
+| Data group | Illustrative fields | Requirements |
 | --- | --- | --- |
-| Định danh sự kiện | `eventId`, `eventType`, `schemaVersion` | Do server tạo, có khả năng chống xử lý trùng |
-| Phạm vi | `tenantId`, `policyKey`, scope chuẩn hóa | Lấy từ ngữ cảnh đã kiểm tra quyền |
-| Liên kết vòng đời | `proposalId`, `proposalRevision`, `baseVersion`, `newVersion` | Theo được từ đề xuất đến kích hoạt |
-| Người thực hiện | `actorPrincipalId`, vai trò liên quan | Không lấy người thực hiện từ một header tùy ý |
-| Thực hiện thay mặt | `initiatorId`, `executorId`, thông tin ủy nhiệm | Phân biệt người khởi xướng và tiến trình thực thi |
-| Nội dung | `before`, `after`, diff có kiểu | Phản ánh dữ liệu thực tế, không chỉ payload client |
-| Thẩm quyền | Các approval ID và phiên bản chính sách quản trị | Chứng minh điều kiện kích hoạt đã được đáp ứng |
-| Thời gian | `recordedAt`, `requestedEffectiveAt`, `activatedAt` | Phân biệt lúc ghi nhận, lịch dự kiến và lúc có tác dụng |
-| Căn cứ | Mã yêu cầu thay đổi, lý do, tài liệu liên quan | Phục vụ rà soát; không thay thế kiểm tra quyền |
-| Tương quan | `requestId`, `operationId`, trace tham chiếu | Nối các thành phần mà không làm lộ bí mật |
+| Event identity | `eventId`, `eventType`, `schemaVersion` | Server-generated, deduplicable |
+| Scope | `tenantId`, `policyKey`, normalized scope | From permission-checked context |
+| Lifecycle links | `proposalId`, `proposalRevision`, `baseVersion`, `newVersion` | Traceable from proposal to activation |
+| Actor | `actorPrincipalId`, relevant roles | Never taken from arbitrary headers |
+| On-behalf-of | `initiatorId`, `executorId`, proxy info | Distinguishes initiator from execution process |
+| Content | `before`, `after`, typed diff | Reflects real persisted data, not just client payload |
+| Authority | Approval IDs and governance policy version | Proves activation conditions were met |
+| Timestamps | `recordedAt`, `requestedEffectiveAt`, `activatedAt` | Separates recording, schedule, and activation |
+| Basis | Change ticket ID, reason, supporting doc | Supports review; does not replace authorization |
+| Correlation | `requestId`, `operationId`, trace ref | Connects components without leaking secrets |
 
-IP, tên thiết bị hoặc user agent có thể hỗ trợ điều tra nhưng không thay thế danh tính đã xác thực. Trong hệ thống có proxy, chỉ tin thông tin chuyển tiếp từ chuỗi proxy được cấu hình tin cậy.
+IP, device name, or user agent can aid investigation but never replace authenticated identity. Behind proxies, trust forwarding headers only from trusted proxy chains.
 
-Với một tác vụ kích hoạt theo lịch, `executorId` có thể là tài khoản scheduler. Cần giữ liên kết đến người đề xuất và các người duyệt đã được chứng thực. Không giả vờ rằng scheduler là người đã chấp thuận nghiệp vụ, cũng không tự ghi mọi hành động dưới một tài khoản “admin” chung.
+For scheduled activation jobs, `executorId` may be a scheduler account. Keep links to the verified proposer and approvers. Never pretend the scheduler granted business approval, and never log everything under a shared generic "admin" account.
 
-### 6.2. Ví dụ sự kiện kích hoạt
+### 6.2. Activation event example
 
-Đây là schema minh họa rút gọn, chưa chứa mọi trường của hệ thống thực tế:
+This is an abbreviated illustrative schema, not exhaustive for every production system:
 
 ```json
 {
@@ -211,55 +211,55 @@ Với một tác vụ kích hoạt theo lịch, `executorId` có thể là tài 
 }
 ```
 
-Các approval ID phải trỏ đến bằng chứng của đúng revision, nội dung và phiên bản nền. Một danh sách ID đơn thuần không đủ nếu bản ghi approval có thể bị sửa hoặc thuộc một đề xuất khác.
+Approval IDs must reference evidence for the exact revision, content, and base version. A bare list of IDs is insufficient if approval records can be edited or belong to another proposal.
 
-Giá trị `before` được lấy từ phiên bản đang có thẩm quyền dưới cơ chế bảo vệ cạnh tranh; `after` được tạo từ cấu hình mới đã chuẩn hóa và lưu. Nếu client gửi `oldLimit=50000000`, trường đó không phải nguồn để chứng minh ngưỡng cũ là 50 triệu.
+`before` is read from the currently authoritative version under concurrency protection; `after` is constructed from normalized and persisted new configuration. If the client sent `oldLimit=50000000`, that field is not proof that the old threshold was 50 million.
 
-### 6.3. Ghi từng sự kiện với đúng ý nghĩa
+### 6.3. Record each event with exact semantics
 
-Nên phân biệt các sự kiện như `CHANGE_SUBMITTED`, `CHANGE_APPROVED`, `CHANGE_REJECTED`, `CHANGE_CANCELLED`, `CHANGE_ACTIVATED` và `CHANGE_SUPERSEDED`. Đề xuất chưa có hiệu lực không được xuất hiện trong báo cáo như một thay đổi đã áp dụng.
+Distinguish events such as `CHANGE_SUBMITTED`, `CHANGE_APPROVED`, `CHANGE_REJECTED`, `CHANGE_CANCELLED`, `CHANGE_ACTIVATED`, and `CHANGE_SUPERSEDED`. Inactive proposals must never appear in reports as applied changes.
 
-Lần thử trái quyền, thất bại do phiên bản nền hoặc lỗi giao dịch cũng cần được quan sát, nhưng phải ghi đúng kết quả. Nếu transaction rollback, không để một sự kiện “ACTIVATED” độc lập bên ngoài tiếp tục khẳng định rằng cấu hình đã đổi thành công. Sự kiện về lần thử thất bại có thể được ghi bằng cơ chế riêng, với trạng thái thất bại rõ ràng.
+Unauthorized attempts, base-version conflicts, or transaction errors also need observability, recording accurate failure outcomes. If a transaction rolls back, never emit an independent external `ACTIVATED` event claiming success. Failed attempts can be recorded via a separate mechanism with explicit failure status.
 
-### 6.4. Nội dung chuẩn hóa và dấu băm
+### 6.4. Canonicalized content and hashes
 
-Khi chấp thuận gắn với dấu băm của nội dung, cần định nghĩa biểu diễn chuẩn: tên trường, kiểu dữ liệu, đơn vị tiền, scale, null, thứ tự các tập hợp và mọi thuộc tính ảnh hưởng quyết định. Không băm JSON theo cách phụ thuộc ngẫu nhiên vào thứ tự key hoặc định dạng tiền hiển thị.
+When approvals bind to a content hash, define canonicalization: field names, data types, currency units, scale, nulls, collection ordering, and every decision-affecting attribute. Never hash JSON in a way that depends arbitrarily on key order or display money formatting.
 
-Dấu băm giúp phát hiện nội dung đang xét khác nội dung đã được chấp thuận. Nó không chứng minh người duyệt có quyền hay đã thực sự bấm đồng ý. Muốn gắn bằng chứng với danh tính phải có cơ chế xác thực và lưu quyết định đáng tin cậy; nếu dùng chữ ký, còn phải bảo vệ khóa và quy trình ký.
+A hash detects mismatch between evaluated content and approved content. It does not prove the approver had permission or genuinely clicked approve. Binding evidence to identity requires reliable authentication and decision storage; if using signatures, protect keys and signing workflows as well.
 
-Lý do tự do cần giới hạn độ dài, được lưu như dữ liệu có cấu trúc và hiển thị an toàn. Không ghép trực tiếp thành dòng log có thể bị chèn xuống dòng hoặc giả trường. Tránh đưa token, mật khẩu hay dữ liệu cá nhân không cần thiết vào audit; ngưỡng nội bộ cũng có thể là dữ liệu cần giới hạn người được đọc.
+Free-text reasons need length limits, structured storage, and safe rendering. Never concatenate directly into log lines vulnerable to newline or field injection. Avoid putting tokens, passwords, or unnecessary personal data in audits; internal thresholds themselves may require read-access controls.
 
-## 7. Giao dịch kích hoạt: cấu hình và audit phải đi cùng nhau
+## 7. Activation transaction: configuration and audit must travel together
 
-### 7.1. Mẫu dễ làm mất bằng chứng
+### 7.1. Pattern prone to losing evidence
 
 ```java
-// Không đủ an toàn: có khoảng hở giữa thay đổi và ghi bằng chứng.
+// Unsafe: gap between configuration change and evidence recording.
 policyRepository.updateThreshold(policyId, newLimit);
 auditClient.send("threshold changed");
 ```
 
-Nếu tiến trình dừng sau câu đầu, cấu hình đã đổi nhưng audit không tồn tại. Đổi thứ tự cũng không giải quyết được: audit có thể nói đã đổi trong khi cập nhật cấu hình thất bại.
+If the process crashes after the first statement, configuration changed without an audit record. Reversing order does not solve it: the audit may claim a change happened while the update failed.
 
-Với cùng nguồn dữ liệu, nên lưu phiên bản mới và audit kích hoạt trong cùng transaction. Nếu cần chuyển audit đến hệ thống độc lập, ghi outbox trong transaction đó và chuyển tiếp sau commit.
+Within the same data store, save the new version and activation audit in the same transaction. If audit must travel to an independent store, write an outbox record inside that transaction and relay post-commit.
 
-### 7.2. Phác thảo xử lý trong Java
+### 7.2. Java processing sketch
 
-Mã sau là mã giả theo phong cách Java, tập trung vào ranh giới transaction. Các repository, hàm kiểm tra quyền và cơ chế khóa phải được triển khai theo hạ tầng thực tế.
+Below is Java-style pseudocode focusing on transaction boundaries. Repositories, permission checks, and locking mechanisms must be implemented according to real infrastructure.
 
 ```java
 ActivationResult activate(TrustedContext ctx, String proposalId) {
     requirePolicyActivationPermission(ctx);
 
     return transactions.execute(() -> {
-        // Mọi đường sửa cùng policyKey tuân thủ thứ tự phối hợp này.
+        // Every path modifying the same policyKey follows this coordination order.
         ProposalRef ref = proposals.findOwnedReference(ctx.tenantId(), proposalId);
         PolicyHead head = policies.lockHead(ctx.tenantId(), ref.policyKey());
         Proposal proposal = proposals.lockOwned(ctx.tenantId(), proposalId);
         requireObjectPermission(ctx, proposal);
 
         if (proposal.isActivated()) {
-            return proposal.savedActivationResult(); // Không áp dụng lần nữa.
+            return proposal.savedActivationResult(); // Do not apply again.
         }
 
         requireActivatableState(proposal);
@@ -284,11 +284,11 @@ ActivationResult activate(TrustedContext ctx, String proposalId) {
 }
 ```
 
-Tenant và danh tính trong `TrustedContext` phải có nguồn tin cậy. Tham chiếu ban đầu cần thuộc đúng tenant; liên kết giữa proposal và `policyKey` phải bất biến sau khi gửi duyệt để không bị đổi trong lúc chọn khóa. Những hàm `lock...` phải có hiệu lực giữa các tiến trình, không chỉ trong bộ nhớ một JVM.
+Tenant and identity in `TrustedContext` must come from trusted sources. The initial reference must belong to the right tenant; the link between `proposal` and `policyKey` must be immutable after submission so it cannot shift during lock selection. `lock...` functions must operate across processes, not just within one JVM's memory.
 
-Các bước kích hoạt, xuất bản khác, hủy lịch và chỉnh phiên bản phải tuân thủ cùng thứ tự khóa hoặc cơ chế kiểm soát cạnh tranh tương đương. Nếu dùng optimistic locking thay cho khóa, cập nhật con trỏ cần điều kiện phiên bản kỳ vọng và toàn bộ tác dụng liên quan phải rollback khi điều kiện thất bại.
+Other activations, publications, schedule cancellations, and version edits must obey the same lock ordering or equivalent concurrency control. If using optimistic locking instead of locks, pointer updates require expected-version predicates, rolling back all related writes if the predicate fails.
 
-Ví dụ cập nhật có điều kiện:
+Conditional update example:
 
 ```sql
 UPDATE approval_policy_head
@@ -299,114 +299,114 @@ WHERE tenant_id = :trusted_tenant_id
   AND revision = :expected_revision;
 ```
 
-Ứng dụng phải nhận đúng một dòng được cập nhật. Nếu bằng không, không được tiếp tục commit audit kích hoạt và phiên bản mới như thể chúng đã trở thành chính sách hiện hành. Cách lưu phiên bản nháp hoặc phiên bản chưa kích hoạt phải được phân biệt rõ nếu hệ thống hỗ trợ.
+The application must verify exactly one row was updated. If zero, never commit activation audits and new versions as if they became active policy. Storage of drafts or inactive versions must be clearly separated if supported.
 
-### 7.3. Phiên bản nền đã đổi thì không tự chấp thuận lại thay người duyệt
+### 7.3. If base version changed, do not auto-reapprove for approvers
 
-Giả sử P1 và P2 cùng dựa trên V42. P1 kích hoạt thành V43. Khi P2 chạy, không được chỉ thay `baseVersion` thành V43 rồi tiếp tục vì “giá trị mới vẫn hợp lệ”. Người duyệt P2 có thể đã đánh giá một tác động khác khi so với V42.
+Suppose P1 and P2 both build on V42. P1 activates to V43. When P2 runs, never simply swap `baseVersion` to V43 and proceed because "the new value is still valid." P2's approvers may have evaluated a different delta relative to V42.
 
-Cần báo xung đột hoặc chuyển P2 sang trạng thái phải xét lại, tính diff từ nền mới và thu thập lại chấp thuận theo chính sách. Audit phải cho thấy P2 chưa được kích hoạt, không che việc nền đã thay đổi.
+Report a conflict or transition P2 to require re-review, recompute diff from the new base, and re-collect approvals per policy. Audit must show P2 was not activated rather than hiding that the base changed.
 
-### 7.4. Idempotency bao phủ tác dụng kích hoạt
+### 7.4. Idempotency covers activation effects
 
-Lệnh gửi lại hoặc sự kiện delivery lặp phải trả về kết quả kích hoạt đã lưu nếu đúng đề xuất và revision, không tạo thêm một lần đổi ngưỡng. Cùng idempotency key nhưng khác nội dung phải bị xử lý như xung đột.
+Retried commands or duplicate delivery events must return the saved activation result for the same proposal and revision without performing another threshold change. Same idempotency key with different content must be handled as a conflict.
 
-Nếu đề xuất đã kích hoạt V43 rồi hệ thống tiếp tục có V44, một retry của đề xuất cũ chỉ được trả thông tin lịch sử V43, không được đưa con trỏ hiện hành quay lại V43. Việc xác thực quyền xem kết quả vẫn được thực hiện trước khi trả dữ liệu.
+If a proposal already activated V43 and the system later moved to V44, retrying the old proposal may return only V43's historical result and must never roll the current pointer back to V43. Read-access authorization is still checked before returning stored data.
 
-## 8. Bảo vệ audit trước lỗi và sửa dấu vết
+## 8. Protecting audits from failures and tampering
 
-### 8.1. Append-only là quy tắc cần thực thi bằng quyền
+### 8.1. Append-only is a rule enforced by permissions
 
-Một bảng có tên `audit_log` chưa tự trở thành bất biến. Tài khoản runtime không nên có quyền cập nhật hoặc xóa các sự kiện đã ghi nếu chức năng của nó chỉ cần append. Quyền vận hành và quản trị lưu trữ cần được tách, giới hạn và giám sát.
+A table named `audit_log` does not automatically become immutable. Runtime accounts should lack `UPDATE` or `DELETE` privileges on recorded events if their role only needs append. Operational and storage-admin privileges must be separated, restricted, and monitored.
 
-Tuy vậy, người có toàn quyền database có thể đi vòng qua quyền ứng dụng. Vì thế cần xem xét bản sao audit độc lập, kiểm soát tài khoản đặc quyền, cơ chế lưu giữ chống sửa phù hợp và đối soát. Một trigger nằm trong cùng database có thể bổ sung dấu vết sửa trực tiếp nhưng không phải bằng chứng bất khả sửa trước chủ thể kiểm soát cả database và trigger.
+Nevertheless, a superuser with full DB privileges can bypass application permissions. Consider independent audit replicas, privileged-account controls, tamper-resistant retention storage, and reconciliation. A trigger inside the same database adds a trail for direct edits, but is not tamper-proof against someone controlling both database and trigger.
 
-### 8.2. Transactional outbox và chuyển tiếp có thể lặp
+### 8.2. Transactional outbox and at-least-once forwarding
 
 ```text
-Transaction nguồn:
-    tạo phiên bản chính sách
-    cập nhật con trỏ hiện hành
-    chuyển đề xuất sang ACTIVATED
-    append audit nguồn
-    append outbox tham chiếu sự kiện
+Source transaction:
+    create policy version
+    update current pointer
+    transition proposal to ACTIVATED
+    append source audit
+    append outbox referencing event
 COMMIT
 
-Sau commit:
-    relay chuyển sự kiện sang kho audit độc lập
-    phía nhận khử trùng theo eventId
-    relay có thể gửi lại khi chưa xác nhận được kết quả
+Post-commit:
+    relay forwards event to independent audit store
+    receiver deduplicates by eventId
+    relay may retry when outcome is unconfirmed
 ```
 
-Không hứa “exactly once” chỉ vì relay đã retry. Cần giả định delivery có thể lặp và bảo vệ phía nhận bằng định danh sự kiện ổn định. Theo dõi backlog, tuổi sự kiện chưa chuyển, lỗi schema và chênh lệch số sự kiện đã nhận.
+Do not promise "exactly once" merely because the relay retries. Assume delivery can duplicate and protect the receiver via stable event IDs. Monitor backlog, unforwarded event age, schema errors, and received event-count discrepancies.
 
-Nếu ghi audit nguồn thất bại, transaction kích hoạt phải thất bại theo bất biến đã chọn. Nếu kho độc lập tạm thời không sẵn sàng nhưng audit nguồn và outbox vẫn bền vững, có thể tiếp tục theo chính sách vận hành. Với yêu cầu kiểm soát chặt hơn, cần định nghĩa khi nào backlog hoặc sự cố làm hệ thống tạm ngừng thay đổi, thay vì âm thầm bỏ qua audit.
+If source audit write fails, the activation transaction must fail per the chosen invariant. If the independent store is temporarily unavailable while source audit and outbox are durable, operation may continue per operational policy. For stricter control, define when backlog or outage pauses policy changes rather than silently dropping audits.
 
-### 8.3. Phát hiện sửa khác với ngăn sửa
+### 8.3. Tamper detection differs from tamper prevention
 
-Có thể liên kết sự kiện bằng dấu băm, lưu checkpoint được bảo vệ hoặc ký các lô sự kiện để hỗ trợ phát hiện sửa. Nhưng nếu một người có thể viết lại toàn bộ chuỗi và cả điểm neo xác thực, chỉ có chuỗi băm trong cùng kho không chứng minh lịch sử chưa bị thay đổi.
+Events can be hash-chained, protected checkpoints saved, or event batches signed to support tamper detection. However, if an actor can rewrite the entire chain and the verification anchor, a hash chain in the same store alone does not prove history was unaltered.
 
-Giá trị của cơ chế này phụ thuộc nơi lưu điểm neo, bảo vệ khóa, thứ tự sự kiện và khả năng kiểm tra độc lập. Trong hệ thống phân vùng, cần định nghĩa thứ tự theo aggregate hoặc phân vùng; không suy ra một thứ tự toàn cục chính xác chỉ từ timestamp của nhiều máy.
+The value of such mechanisms depends on where anchors are stored, key protection, event ordering, and independent verification capability. In partitioned systems, define ordering per aggregate or partition; never infer a strict global order from timestamps across multiple machines.
 
-Chữ ký hoặc dấu băm chứng minh được một số thuộc tính về nội dung và nguồn tạo bằng chứng theo mô hình tin cậy. Chúng không tự chứng minh lý do thay đổi là chính đáng, người duyệt không thông đồng hoặc ứng dụng ghi đúng mọi sự kiện.
+Signatures or hashes prove certain properties of content and provenance under a trust model. They do not by themselves prove a change reason was legitimate, approvers did not collude, or the app logged every event faithfully.
 
-### 8.4. Bằng chứng phải còn đọc và nối được
+### 8.4. Evidence must remain readable and joinable
 
-Cần quản lý schema version, lưu giữ, sao lưu và thử phục hồi. Xóa bản ghi người dùng hoặc đổi tên vai trò không được làm lịch sử chỉ còn một ID không thể diễn giải. Có thể giữ định danh ổn định và snapshot ngữ cảnh cần thiết theo chính sách dữ liệu, đồng thời hạn chế thông tin nhạy cảm.
+Manage schema versions, retention, backups, and restore drills. Deleting a user record or renaming a role must not reduce history to an uninterpretable ID. Retain stable identifiers and necessary context snapshots per data policy while minimizing sensitive info.
 
-Quyền đọc audit cũng là quyền theo đối tượng: người quản trị tenant A không mặc nhiên được xem lịch thay ngưỡng và khoản chi của tenant B. Việc xuất dữ liệu audit nên được ghi nhận và giới hạn theo phạm vi cần thiết.
+Reading audits is also an object-level permission: an admin of tenant A must not implicitly see tenant B's threshold history and payouts. Exporting audit data should be logged and scope-limited as needed.
 
-## 9. Nối thay đổi chính sách với quyết định phê duyệt
+## 9. Linking policy changes to approval decisions
 
-### 9.1. Audit cấu hình chưa đủ để xác định tác động
+### 9.1. Configuration audit alone cannot determine business impact
 
-Một sự kiện cho biết ngưỡng từng tăng lên 500 triệu không chỉ ra những khoản chi nào đã dùng ngưỡng đó. Tại quyết định nghiệp vụ, nên lưu:
+An event showing a threshold rose to 500 million does not tell which disbursements used that threshold. At business decisions, store:
 
 ```text
-businessObjectId và revision nội dung được duyệt
+businessObjectId and approved content revision
 tenantId, policyKey
-policyVersionId hoặc tập phiên bản thực sự tham gia quyết định
+policyVersionId or set of versions actually participating in the decision
 decisionAt
-số tiền, đồng tiền và các thuộc tính quyết định tuyến duyệt
-số người duyệt yêu cầu và bằng chứng người duyệt đã được tính
-kết quả, lý do và operationId
+amount, currency, and routing attributes
+required approver count and counted approver evidence
+outcome, reason, and operationId
 ```
 
-Nếu quy tắc có kế thừa theo đơn vị, ngoại lệ theo loại khoản chi hoặc lớp chính sách quản trị rủi ro, chỉ lưu một “phiên bản tenant” chung có thể không đủ. Cần lưu các tham chiếu hoặc snapshot cần thiết để tái dựng đúng quy tắc đã đánh giá.
+If rules involve unit inheritance, expense-type exceptions, or risk-governance layers, storing a single generic "tenant version" may be insufficient. Store references or snapshots needed to reconstruct the exact evaluated rules.
 
-Không tính lại lịch sử bằng cấu hình hiện tại. Cũng không suy ra số người duyệt bằng cách đếm mọi dòng callback, vì một người hoặc một sự kiện có thể xuất hiện nhiều lần. Bằng chứng phải gắn với danh tính, vai trò, nội dung và quyết định cụ thể.
+Never recompute history using current configuration. Nor infer approver counts by counting raw callback rows, since one person or event may appear multiple times. Evidence must bind to exact identity, role, content, and decision.
 
-### 9.2. Hồ sơ đang chờ khi ngưỡng thay đổi
+### 9.2. Pending requests when thresholds change
 
-Cần quy định rõ phiên bản nào chi phối từng giai đoạn:
+Specify clearly which version governs each stage:
 
-| Lựa chọn | Ý nghĩa | Điểm cần kiểm soát |
+| Option | Meaning | Control point |
 | --- | --- | --- |
-| Chốt phiên bản khi nộp | Hồ sơ tiếp tục theo quy tắc được gắn lúc nộp | Không được cho tạo vỏ hồ sơ rồi thay nội dung để giữ tuyến duyệt cũ |
-| Xét phiên bản hiện hành tại quyết định cuối | Quyết định cuối dùng chính sách đang có hiệu lực | Có thể phải bổ sung người duyệt hoặc định tuyến lại |
-| Di chuyển có kiểm soát | Hồ sơ được chuyển theo một thay đổi được phê duyệt | Có audit riêng về phạm vi và các hồ sơ đã chuyển |
+| Lock version at submission | Case follows rules attached on submit | Never allow creating empty shell records and swapping content to keep old routes |
+| Evaluate current version at final decision | Final decision uses active policy | May require extra approvers or re-routing |
+| Controlled migration | Cases transition under an approved change | Separate audit of scope and migrated cases |
 
-Không có một lựa chọn đúng cho mọi nghiệp vụ. Quan trọng là lựa chọn được công bố và thực thi, đặc biệt khi chính sách mới siết chặt kiểm soát hoặc thu hồi quyền.
+No single option fits every domain. What matters is publishing and enforcing the choice, especially when new policy tightens controls or revokes permissions.
 
-Ví dụ hệ thống chọn xét chính sách hiện hành ở quyết định cuối. Khi ngưỡng giảm từ 500 triệu về 50 triệu, khoản chi 300 triệu mới có một người duyệt phải được yêu cầu bổ sung người duyệt nếu chưa hoàn tất theo quy tắc đó. Không được chỉ đổi nhãn phiên bản mà coi hồ sơ đã đạt điều kiện.
+For example, suppose the system evaluates current policy at final decision. When the threshold drops from 500M to 50M, a 300M disbursement with only one approval must require a second approver if not yet finalized under that rule. Never merely update the version label and treat the case as satisfied.
 
-Ngược lại, khi ngưỡng tăng, không nên tự động biến mọi hồ sơ chờ thành được duyệt chỉ bằng cách giảm số người cần ký. Việc bỏ bớt yêu cầu hoặc di chuyển hồ sơ phải tuân thủ chính sách rõ ràng và có dấu vết, nhất là với hồ sơ đã có cảnh báo hoặc bị từ chối.
+Conversely, when thresholds rise, do not automatically mark all pending cases approved merely by reducing required signatures. Relaxing requirements or migrating cases must follow explicit, audited policy, especially for flagged or previously rejected cases.
 
-Nếu nội dung khoản chi đổi sau một lần duyệt, cần đánh giá lại hiệu lực của chấp thuận. Giữ nguyên `policyVersionId` không bảo vệ được việc số tiền tăng từ 40 triệu lên 300 triệu sau khi người duyệt đã ký.
+If disbursement content changes after an approval, re-evaluate approval validity. Keeping the same `policyVersionId` does not protect against an amount rising from 40M to 300M after a signer approved.
 
-### 9.3. Case: nâng ngưỡng rồi khôi phục
+### 9.3. Case: raise threshold then restore
 
-| Thời điểm minh họa | Phiên bản hoặc sự kiện |
+| Illustrative time | Version or event |
 | --- | --- |
-| 09:00 | V42: ngưỡng 50 triệu VND |
-| 09:05 | Đề xuất P108 kích hoạt V43: ngưỡng 500 triệu |
-| 09:07 | Khoản chi X, 300 triệu, có quyết định dùng V43 và một người duyệt |
-| 09:10 | Đề xuất P109 kích hoạt V44: ngưỡng trở lại 50 triệu |
-| 09:12 | Cấu hình hiện tại là V44; X vẫn tham chiếu V43 |
+| 09:00 | V42: threshold 50M VND |
+| 09:05 | Proposal P108 activates V43: threshold 500M |
+| 09:07 | Disbursement X, 300M, decision uses V43 and one approver |
+| 09:10 | Proposal P109 activates V44: threshold back to 50M |
+| 09:12 | Current config is V44; X still references V43 |
 
-Nếu V44 được ghi đè lên V42 hoặc audit chỉ lưu giá trị cuối, cửa sổ rủi ro bị che mất. Với chuỗi phiên bản, có thể xác định P108, P109, người khởi xướng, người duyệt và các đối tượng đã sử dụng V43.
+If V44 overwrote V42 or audit stored only the final value, the risk window is obscured. With a version chain, investigators can identify P108, P109, initiators, approvers, and every object that used V43.
 
-Một truy vấn điều tra minh họa cho hệ thống chỉ xét VND:
+Illustrative investigative query for a VND-only system:
 
 ```sql
 SELECT business_object_id,
@@ -421,151 +421,151 @@ WHERE tenant_id = :trusted_tenant_id
   AND decision_type = 'FINAL_APPROVAL';
 ```
 
-Truy vấn theo phiên bản có giá trị hơn chỉ tìm theo timestamp, vì đồng hồ có độ lệch, sự kiện có thể được chuyển tiếp chậm và nhiều phạm vi chính sách có thể hoạt động cùng lúc. Timestamp vẫn cần để dựng diễn biến và kiểm tra bất thường.
+Querying by version is superior to timestamp filtering alone, because clocks drift, events may be delayed in transit, and multiple policy scopes may operate concurrently. Timestamps remain essential for building timelines and anomaly checks.
 
-Một thay đổi tăng ngưỡng rồi giảm lại chưa đủ chứng minh có gian lận; nó có thể là thay đổi hợp lệ hoặc xử lý sự cố. Cần đối chiếu thẩm quyền, lý do, nội dung đã được duyệt và đối tượng hưởng tác động. Audit hỗ trợ lập bằng chứng, không thay thế việc phân tích ngữ cảnh.
+A raise-and-revert sequence alone does not prove fraud; it may be a legitimate change or incident mitigation. Correlate authority, justification, approved content, and impacted objects. Audits produce evidence, not a substitute for contextual analysis.
 
-## 10. Phát hiện bất thường và khôi phục có kiểm soát
+## 10. Anomaly detection and controlled recovery
 
-### 10.1. Các tín hiệu nên theo dõi
+### 10.1. Signals to monitor
 
-- Ngưỡng tăng mạnh so với mức trước, đặc biệt nếu làm giảm số người cần duyệt cho nhiều hồ sơ đang chờ.
-- Một chuỗi tăng rồi hoàn nguyên trong thời gian ngắn.
-- Người đề xuất, người duyệt cấu hình và người có lợi ích ở khoản chi có quan hệ đáng chú ý theo quy tắc kiểm soát.
-- Thay đổi ngoài quy trình thông thường, không có tham chiếu được yêu cầu hoặc dùng quyền khẩn cấp.
-- Nhiều lần đề xuất dựa trên phiên bản cũ, cố sửa nội dung đã duyệt hoặc thử kích hoạt trạng thái không hợp lệ.
-- Con trỏ chính sách có phiên bản không tìm được audit tương ứng, hoặc audit kích hoạt không khớp cấu hình đã lưu.
-- Kho audit độc lập có khoảng trống, sự kiện chuyển tiếp quá trễ hoặc checkpoint không còn kiểm tra được.
+- Sharp threshold increases compared to prior levels, especially if reducing required approvers for many pending cases.
+- Short-duration raise-and-revert sequences.
+- Notable relationships among proposer, config approvers, and disbursement beneficiaries under control rules.
+- Out-of-band changes lacking required references or using emergency privileges.
+- Repeated proposals built on stale versions, attempts to edit approved content, or invalid activation attempts.
+- Policy pointer referencing a version with no matching audit, or activation audit mismatching stored config.
+- Gaps in independent audit store, overly delayed forwarding, or failing checkpoint verification.
 
-Khi đánh giá mức tăng, phải xét cùng đồng tiền, đơn vị và phạm vi. Không so tỷ lệ giữa hai con số có ý nghĩa khác nhau. Giá trị cũ bằng không hoặc ngưỡng đặc biệt cần quy tắc riêng, không đem chia để tạo chỉ số không xác định.
+When assessing increase magnitude, compare within the same currency, unit, and scope. Never compute ratios between numbers with different meanings. Zero old values or special thresholds need dedicated rules rather than dividing to produce undefined metrics.
 
-Cho phép thay đổi trong giờ bảo trì không có nghĩa được bỏ audit. Một lý do nằm trong danh sách cho phép cũng không tự làm thay đổi an toàn. Với loại thay đổi rủi ro cao, kiểm soát trước kích hoạt cần giữ vai trò chính; cảnh báo sau đó chỉ là lớp bổ sung.
+Permitting changes during maintenance windows does not exempt them from auditing. An allowlisted reason code also does not automatically make a change safe. For high-risk changes, pre-activation controls remain primary; post-hoc alerts are a secondary layer.
 
-### 10.2. Khi phát hiện thay đổi đáng ngờ
+### 10.2. When suspicious changes are detected
 
-Một quy trình phản ứng có thể gồm:
+A response workflow can include:
 
-1. Bảo toàn proposal, approval, phiên bản, audit và sự kiện liên quan.
-2. Giới hạn khả năng tạo thêm thay đổi hoặc tác dụng nghiệp vụ theo quyền và quy trình ứng phó.
-3. Xác định phiên bản đáng ngờ và các đối tượng đã sử dụng nó.
-4. Tạo thay đổi sửa chữa mới có căn cứ, không xóa phiên bản cũ để che dấu vết.
-5. Rà soát hồ sơ chờ và tác dụng đã xảy ra; thực hiện điều chỉnh theo state machine của từng nghiệp vụ.
-6. Đối soát lại cấu hình, audit nguồn, outbox và kho độc lập.
+1. Preserve related proposals, approvals, versions, audits, and events.
+2. Restrict ability to create further changes or business effects per incident permissions and procedures.
+3. Identify suspect versions and all objects that used them.
+4. Create a justified corrective change rather than deleting old versions to hide tracks.
+5. Review pending cases and realized effects; remediate according to each business flow's state machine.
+6. Reconcile config, source audit, outbox, and independent audit store.
 
-Khôi phục con số không đảo ngược được khoản tiền đã chuyển hoặc quyền lợi đã cấp. Việc bù trừ, hủy hoặc yêu cầu phê duyệt bổ sung là các thao tác nghiệp vụ riêng, cần quyền, tính chống trùng và bằng chứng của chúng.
+Restoring a numeric threshold does not reverse transferred funds or granted benefits. Compensation, cancellation, or supplemental approvals are separate business operations requiring their own permissions, idempotency, and evidence.
 
-### 10.3. Quyền khẩn cấp không phải lối đi không dấu vết
+### 10.3. Emergency privileges are not untraceable shortcuts
 
-Nếu hệ thống có cơ chế khẩn cấp, cần định nghĩa phạm vi, thời hạn, danh tính, lý do và điều kiện sử dụng trước. Việc bỏ qua một bước thông thường phải được biểu diễn rõ trong bằng chứng, không giả một approval không tồn tại.
+If the system has an emergency mechanism, predefine scope, duration, identity, reason, and usage conditions. Skipping a normal step must be explicitly represented in evidence rather than fabricating a nonexistent approval.
 
-Quyền khẩn cấp có thể đi kèm rà soát độc lập sau đó theo chính sách tổ chức. Nó không nên cho phép xóa audit, sửa lịch sử hoặc tùy ý biến mọi thay đổi thành hợp lệ. Thời hạn quyền hết không tự khôi phục chính sách đã sửa; nếu cần khôi phục, đó phải là một chuyển trạng thái hoặc thay đổi mới được thiết kế rõ.
+Emergency privileges may carry mandatory post-hoc independent review per organizational policy. They must never permit deleting audits, altering history, or arbitrarily declaring any change valid. Expiration of emergency privileges does not auto-revert edited policies; if restoration is needed, it must be an explicit state transition or new change.
 
-## 11. Kiểm thử tình huống tấn công logic
+## 11. Testing logic attack scenarios
 
-Không chỉ kiểm tra endpoint trả mã thành công. Cần kiểm tra trạng thái chính sách, đề xuất, audit và tác dụng nghiệp vụ sau các thứ tự sự kiện khác nhau.
+Do not check only whether the endpoint returns a success status code. Verify policy state, proposals, audits, and business effects across different event orderings.
 
-| Tình huống | Cách dựng | Điều cần xác nhận |
+| Scenario | Setup | What to assert |
 | --- | --- | --- |
-| Sai tenant | Admin A gửi proposal ID của B | Không đổi hoặc lộ dữ liệu B; lần thử có kết quả đúng nghĩa |
-| Tự duyệt | Maker dùng chính danh tính của mình để chấp thuận | Không được tính là người duyệt độc lập |
-| Hai tài khoản cùng chủ thể | Một người dùng hai tài khoản để đủ số chữ ký | Không nhân số người độc lập nếu mô hình danh tính cho phép nhận diện quan hệ đó |
-| Không đủ thẩm quyền cấu hình | Người có quyền duyệt khoản chi thử duyệt ngưỡng | Quyền nghiệp vụ không tự chuyển thành quyền quản trị chính sách |
-| Đổi sau chấp thuận | Đổi tiền, phạm vi hoặc lịch của proposal đã duyệt | Chấp thuận cũ không áp dụng cho nội dung mới |
-| Thay đổi đồng thời | P1 và P2 cùng dựa V42, cùng kích hoạt | Không có cập nhật bị mất; đề xuất nền cũ phải được xét lại |
-| Retry kích hoạt | Gửi nhiều lệnh cho cùng proposal | Một lần kích hoạt và một kết quả lịch sử ổn định |
-| Retry sau phiên bản mới | P108 đã tạo V43, hiện tại là V44 | Retry P108 không đưa head quay lại V43 |
-| Audit nguồn lỗi | Ép append audit thất bại | Không commit thay đổi cấu hình thiếu bằng chứng |
-| Kho độc lập lỗi | Ngắt đường relay sau commit | Audit nguồn và outbox còn đủ; cảnh báo backlog hoạt động |
-| Delivery trùng | Gửi cùng event nhiều lần | Kho nhận khử trùng, không tạo nhiều thay đổi giả |
-| Sửa trực tiếp DB | Thực hiện bằng quyền vận hành trong môi trường kiểm thử | Cơ chế giám sát và đối soát phát hiện đường đi ngoài ứng dụng |
-| Nâng rồi hoàn nguyên | Tạo V43 cao hơn, duyệt X, tạo V44 khôi phục | X vẫn liên kết V43; tìm được chuỗi thay đổi |
-| Đúng tại ngưỡng | X bằng ngưỡng và cao hơn một đơn vị | Số người duyệt theo đúng toán tử đã ghi |
-| Hồ sơ đang chờ | Giảm ngưỡng khi X mới có một người duyệt | X được xử lý theo quy tắc phiên bản đã công bố |
-| Thu hồi quyền | Người duyệt mất quyền trước kích hoạt | Xử lý theo chính sách kiểm tra lại, không mặc định chấp thuận còn hiệu lực vô hạn |
-| Lùi ngày | Client gửi effective time về quá khứ | Yêu cầu quyền và quy trình riêng, không lùi ngày âm thầm |
-| Khác đơn vị tiền | Payload đổi currency hoặc scale | Không xem là cùng cấu hình chỉ vì con số giống nhau |
+| Wrong tenant | Admin A submits proposal ID of B | Neither alters nor leaks B's data; proper error outcome |
+| Self-approval | Maker uses own identity to approve | Not counted as an independent approver |
+| Two accounts, same principal | One person uses two accounts to reach signature count | Does not multiply independent count if identity model detects relation |
+| Insufficient config authority | Disbursement approver tries to approve threshold | Business authority does not translate into policy-governance authority |
+| Edit after approval | Change amount, scope, or schedule of approved proposal | Old approvals do not apply to new content |
+| Concurrent changes | P1 and P2 both base on V42, both activate | No lost updates; stale-base proposal forced into re-review |
+| Activation retry | Send multiple commands for same proposal | One activation and stable historical result |
+| Retry after newer version | P108 created V43, current is V44 | Retrying P108 never moves head back to V43 |
+| Source audit failure | Force audit append failure | Config change without evidence does not commit |
+| Independent store failure | Cut relay path post-commit | Source audit and outbox remain intact; backlog alert triggers |
+| Duplicate delivery | Send same event multiple times | Receiver deduplicates without creating bogus changes |
+| Direct DB edit | Perform via ops privilege in test environment | Monitoring and reconciliation detect out-of-band path |
+| Raise then revert | Create higher V43, approve X, create restoring V44 | X still links to V43; change chain is queryable |
+| Exactly at threshold | X equals threshold and one unit above | Approver count matches recorded boundary operator |
+| Pending case | Lower threshold while X has one approver | X handled per published version rules |
+| Authority revocation | Approver loses rights before activation | Handled per re-check policy; approval not assumed valid forever |
+| Backdating | Client sends effective time in the past | Requires separate permission/flow; no silent backdating |
+| Different currency/unit | Payload alters currency or scale | Not treated as same config merely because digits match |
 
-Đối với danh tính độc lập, kiểm thử phải phản ánh khả năng thực tế của hệ thống. Nếu chỉ biết các account rời rạc mà không có mô hình chủ thể, không được tuyên bố đã chống được mọi trường hợp một người tạo nhiều tài khoản. Cần xác định ranh giới tin cậy và chính sách cấp tài khoản phù hợp.
+For independent identities, tests must reflect real system capabilities. If the system sees only isolated accounts without a principal model, never claim protection against multi-account abuse by one person. Define trust boundaries and account-provisioning policies appropriately.
 
-### 11.1. Một kịch bản có thể kiểm chứng từ đầu đến cuối
+### 11.1. An end-to-end verifiable scenario
 
 ```text
 Given:
-    V42 có ngưỡng 50 triệu VND
-    thay đổi ngưỡng cần hai người duyệt cấu hình độc lập với maker
-    P108 đề xuất ngưỡng 500 triệu trên nền V42
+    V42 has a 50M VND threshold
+    threshold changes require two config approvers independent of maker
+    P108 proposes a 500M threshold based on V42
 
 When:
-    maker gửi P108 revision 1
-    reviewer A chấp thuận revision 1
-    maker cố sửa P108 thành 800 triệu
-    reviewer B gửi chấp thuận cho nội dung revision 1
-    hệ thống nhận nhiều lệnh kích hoạt, trong đó có lệnh lặp
+    maker submits P108 revision 1
+    reviewer A approves revision 1
+    maker tries to edit P108 to 800M
+    reviewer B submits approval for revision 1 content
+    system receives multiple activation commands, including duplicates
 
 Then:
-    không thể kích hoạt ngưỡng 800 triệu bằng hai chấp thuận cho 500 triệu
-    nếu tạo revision mới, các chấp thuận được xét lại theo chính sách
-    audit phân biệt nội dung từng revision và kết quả từng thao tác
-    retry không nhân lần kích hoạt hoặc làm sai con trỏ hiện hành
+    cannot activate an 800M threshold using two approvals for 500M
+    if a new revision was created, approvals are re-evaluated per policy
+    audit distinguishes each revision's content and each operation's outcome
+    retries neither multiply activations nor corrupt current pointer
 ```
 
-Dùng barrier hoặc cơ chế điều khiển thứ tự ở kiểm thử tích hợp để tái hiện hai kích hoạt cạnh tranh. Chỉ chạy tuần tự hai request không chứng minh được khả năng chống cập nhật mất hoặc audit lấy nhầm `before`.
+Use barriers or ordering controls in integration tests to reproduce two competing activations. Running two requests sequentially does not prove protection against lost updates or `before` audit mismatches.
 
-### 11.2. Đối soát bằng các quan hệ phải luôn đúng
+### 11.2. Reconciling via always-true relationships
 
-Có thể kiểm tra các quan hệ dữ liệu như:
+Verify data invariants such as:
 
 ```text
-Mỗi phiên bản đã kích hoạt có proposal và audit kích hoạt tương ứng.
-Audit.beforeVersion khớp phiên bản bị thay thế tại lần kích hoạt đó.
-Audit.afterVersion khớp nội dung phiên bản mới.
-Approval tham chiếu đúng proposalRevision và nội dung được duyệt.
-Mỗi quyết định nghiệp vụ tham chiếu được chính sách đã tồn tại.
-Con trỏ hiện hành không trỏ vào bản nháp hoặc phiên bản chưa kích hoạt.
+Every activated version has a corresponding proposal and activation audit.
+Audit.beforeVersion matches the version replaced at that activation.
+Audit.afterVersion matches the new version's content.
+Approvals reference the exact proposalRevision and approved content.
+Every business decision references an existing policy.
+Current pointer never points to a draft or unactivated version.
 ```
 
-Nếu có bản ghi nền khi khởi tạo hệ thống hoặc import lịch sử, cần loại sự kiện và quy trình đối soát riêng; không để ngoại lệ này trở thành cách hợp thức hóa mọi phiên bản không có nguồn gốc.
+If bootstrap records or historical imports exist, define dedicated event types and reconciliation procedures; never let that exception become a way to legitimize un-sourced versions.
 
-## 12. Những cách triển khai dễ gây hiểu nhầm
+## 12. Misleading implementation assumptions
 
-### “Có bảng before/after là đủ”
+### "Having a before/after table is enough"
 
-Bảng có thể bị sửa bằng cùng quyền sửa cấu hình, ghi sau commit hoặc chứa `before` do client cung cấp. Cần bảo vệ cả nguồn dữ liệu, tính nguyên tử, khả năng chống sửa và quan hệ với phiên bản đã dùng.
+A table can be edited with the same config-edit permissions, written post-commit, or populated with a client-supplied `before`. Protect data provenance, atomicity, tamper resistance, and links to used versions.
 
-### “Đã có hai chữ ký”
+### "We already have two signatures"
 
-Hai chữ ký phải thuộc các chủ thể đủ thẩm quyền, độc lập theo chính sách và cùng chấp thuận một nội dung cụ thể. Hai lần bấm của một người, hai tài khoản kỹ thuật chung chủ hoặc chấp thuận cho revision cũ không tự đáp ứng điều kiện đó.
+Two signatures must belong to authorized, policy-independent principals consenting to the exact same content. Two clicks by one person, two technical accounts sharing an owner, or approvals for an old revision do not satisfy that requirement.
 
-### “Khôi phục ngưỡng là xong”
+### "Restoring the threshold fixes everything"
 
-Cấu hình hiện tại chỉ thể hiện điều kiện cho quyết định tiếp theo. Những quyết định trong khoảng ngưỡng bị đổi vẫn tồn tại và cần rà soát. Hoàn nguyên phải giữ phiên bản lịch sử, không làm biến mất cửa sổ tác động.
+Current configuration governs only future decisions. Decisions made during the altered-threshold window still exist and need review. Restoration must preserve version history without erasing the exposure window.
 
-### “Dấu băm làm audit không thể sửa”
+### "Hashes make audits uneditable"
 
-Dấu băm hỗ trợ phát hiện thay đổi khi có giá trị đối chiếu đáng tin cậy. Nó không cấm người có quyền viết lại dữ liệu và dấu băm. Thiết kế cần chỉ rõ người nào kiểm soát kho, khóa và điểm neo.
+Hashes detect changes when paired with a trusted comparison anchor. They do not stop an actor with write access from rewriting both data and hashes. Design must state who controls storage, keys, and anchors.
 
-### “Mọi thay đổi có cùng con số đều giống nhau”
+### "Any change with the same number is identical"
 
-Cùng 50 triệu nhưng đổi phạm vi từ một phòng sang toàn tổ chức, đổi đồng tiền, đổi điều kiện ranh giới hoặc thay số người cần duyệt có thể tạo chính sách khác. Diff phải theo ngữ nghĩa cấu hình đã chuẩn hóa.
+The same 50 million while changing scope from one department to the whole organization, changing currency, flipping boundary operators, or altering required approver counts produces a different policy. Diffs must compare canonicalized configuration semantics.
 
-Nếu nội dung mới thực sự không đổi sau chuẩn hóa, hệ thống có thể trả kết quả không thay đổi theo hợp đồng. Không nên tạo một sự kiện “đã kích hoạt thay đổi rủi ro” chỉ vì định dạng số khác; đồng thời lần thử và kết quả cần được phân biệt rõ nếu có yêu cầu theo dõi.
+If new content is genuinely unchanged after canonicalization, the system can return a no-change result per contract. Do not emit a "risky change activated" event solely because number formatting differed; meanwhile, distinguish attempts and outcomes clearly if monitoring requires it.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Thiết kế cơ chế đổi ngưỡng cho hệ thống khoản chi nhiều tenant, với các yêu cầu:
+Design a threshold-change mechanism for a multi-tenant disbursement system with these requirements:
 
-1. Ngưỡng quyết định khi nào cần một hoặc hai người duyệt khoản chi.
-2. Thay đổi ngưỡng cần người đề xuất và các người duyệt cấu hình độc lập.
-3. Có kích hoạt ngay, kích hoạt theo lịch và retry khi response bị mất.
-4. Có hồ sơ đang chờ và một kho audit độc lập có thể tạm mất kết nối.
-5. Cần điều tra được trường hợp nâng ngưỡng, duyệt một khoản chi rồi hoàn nguyên.
+1. Thresholds determine when one or two disbursement approvers are required.
+2. Threshold changes require a proposer and independent configuration approvers.
+3. Supports immediate activation, scheduled activation, and retries on lost responses.
+4. Supports pending cases and an independent audit store that may temporarily lose connectivity.
+5. Must support investigating a case where a threshold was raised, a disbursement approved, and the threshold reverted.
 
-Hãy đưa ra mô hình proposal và policy version, schema audit, cách chốt nội dung được duyệt, cơ chế chống kích hoạt đồng thời, quy tắc áp dụng phiên bản cho hồ sơ đang chờ và cách nối quyết định nghiệp vụ với lịch thay đổi.
+Provide the proposal and policy-version data model, audit schema, how approved content is locked, concurrent-activation prevention, version-application rules for pending cases, and how business decisions link to change history.
 
-Sau đó dựng lịch sự kiện: P1 và P2 cùng dựa trên một phiên bản; P1 kích hoạt trước; relay audit bị ngắt; P2 retry sau đó; một người dùng thử thay ngưỡng trong payload đã được chấp thuận. Chỉ ra thao tác nào được commit, thao tác nào phải xét lại, bằng chứng nào còn bền vững và điều kiện nào cho phép tìm đúng các khoản chi bị ảnh hưởng.
+Then construct an event timeline: P1 and P2 both base on one version; P1 activates first; the audit relay disconnects; P2 retries later; a user tries altering the threshold in an already-approved payload. Indicate which operations commit, which require re-review, which evidence remains durable, and which predicates locate the exact affected disbursements.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-Ngưỡng phê duyệt là một phần của cơ chế phân quyền nghiệp vụ. Thay đổi ngưỡng có thể làm giảm kiểm soát mà không sửa trực tiếp bất kỳ khoản chi nào, nên cần được quản trị như một thao tác nhạy cảm.
+Approval thresholds are part of business-level authorization. Modifying thresholds can weaken controls without touching any individual disbursement directly, so it must be governed as a sensitive operation.
 
-Một cơ chế audit hữu ích gắn đúng người, nội dung, phạm vi, phiên bản và thời điểm; lưu thay đổi cùng bằng chứng nguyên tử; bảo vệ dấu vết khỏi sửa; và nối được phiên bản chính sách với quyết định đã chịu tác động. Khi đó, việc nâng ngưỡng rồi khôi phục, retry lệnh hoặc sửa nội dung sau phê duyệt đều để lại quan hệ có thể kiểm chứng thay vì chỉ một dòng log khó giải thích.
+An effective audit mechanism binds the right principal, content, scope, version, and timestamp; persists changes atomically alongside evidence; protects trails against tampering; and links policy versions to affected decisions. That way, raising and restoring thresholds, command retries, or post-approval edits all leave verifiable relationships rather than an unexplainable log line.

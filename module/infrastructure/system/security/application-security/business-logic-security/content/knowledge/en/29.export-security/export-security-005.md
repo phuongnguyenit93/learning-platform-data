@@ -1,278 +1,278 @@
 # Export download authorization
 
-## 1. Vì sao tải bản xuất cần một quyết định quyền riêng?
+## 1. Why does downloading an export require a separate authorization decision?
 
-Trong chương **Export Security** của module bảo vệ logic nghiệp vụ, *export download authorization* là việc quyết định ai được nhận nội dung của một bản xuất, trong ngữ cảnh nào và tại thời điểm nào. Đối tượng được bảo vệ là dữ liệu thật trong tệp, không chỉ là bản ghi mô tả công việc xuất dữ liệu.
+In the **Export Security** chapter of the business logic security module, *export download authorization* is the decision of who is allowed to receive the contents of an export, in which context, and at what point in time. What is being protected is the actual data inside the file, not merely the record describing the export job.
 
-Một quy trình thường có nhiều bước:
+A workflow typically has multiple steps:
 
 ```text
-Yêu cầu xuất → kiểm tra quyền → tạo job → sinh tệp → tệp sẵn sàng
-                                                    ↓
-                              yêu cầu tải → kiểm tra quyền → truyền tệp
+Export request → permission check → job creation → file generation → file ready
+                                                                       ↓
+                                 download request → permission check → file delivery
 ```
 
-Hai quyết định quyền ở hai thời điểm có thể cho kết quả khác nhau. Người dùng có thể bị khóa, rời tenant, mất vai trò, mất quyền với một nhóm khách hàng hoặc mất quyền xem trường nhạy cảm trong lúc job đang chạy. Vì vậy, việc đã được phép tạo job không tự động cho phép tải kết quả về sau.
+Two authorization decisions at two different times can yield different outcomes. A user may be locked, leave the tenant, lose a role, lose access to a customer group, or lose permission to view sensitive fields while the job is running. Therefore, having been permitted to create the job does not automatically permit downloading the result later.
 
-Ví dụ, Lan thuộc nhóm Tài chính của tenant A và yêu cầu xuất bảng lương lúc 09:00. Lúc 09:05, Lan chuyển nhóm và bị thu hồi quyền xem lương. Tệp hoàn tất lúc 09:10. Nếu endpoint tải chỉ kiểm tra `export.requestedBy == currentUser.id`, Lan vẫn nhận được bảng lương dù không còn quyền nghiệp vụ tương ứng.
+For example, Lan belongs to Finance in tenant A and requests a payroll export at 09:00. At 09:05, Lan switches teams and her salary-viewing permission is revoked. The file finishes at 09:10. If the download endpoint only checks `export.requestedBy == currentUser.id`, Lan still receives the payroll even though she no longer holds the corresponding business authority.
 
-Bài học này tập trung vào ranh giới từ **tệp đã được tạo đến việc trao dữ liệu cho người nhận**. Các ví dụ dùng hệ thống Java nhiều tenant, nhưng nguyên tắc áp dụng cho báo cáo tài chính, hồ sơ khách hàng, dữ liệu đơn hàng và những dạng xuất dữ liệu khác.
+This lesson focuses on the boundary from **the created file to delivering data to the recipient**. The examples use a multi-tenant Java system, though the principles apply to financial reports, customer records, order data, and other forms of data export.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Viết invariant cho quyền tải, thay vì chỉ kiểm tra đăng nhập hoặc vai trò tổng quát.
-- Phân biệt quyền với job, quyền với artifact và quyền với dữ liệu nằm trong artifact.
-- Thiết kế luồng tải qua ứng dụng hoặc qua signed URL với giới hạn rõ ràng.
-- Xử lý việc thu hồi quyền, yêu cầu đồng thời, retry và tải từng phần.
-- Xây dựng kiểm thử phủ định cho hành vi lạm dụng logic tải bản xuất.
+- Write invariants for download authorization rather than checking only login or generic roles.
+- Distinguish permissions on a job, permissions on an artifact, and permissions on the data inside the artifact.
+- Design download flows via the application or via signed URLs with clear boundaries.
+- Handle permission revocation, concurrent requests, retries, and partial downloads.
+- Build negative tests for export download logic abuse.
 
-## 2. Phân biệt các đối tượng và nguồn tin cậy
+## 2. Distinguish objects and sources of truth
 
-Một lỗi thiết kế phổ biến là gom mọi thứ thành một `exportId`, rồi xem việc biết ID là đủ để tải tệp. Cần tách ít nhất các đối tượng sau:
+A common design mistake is collapsing everything into a single `exportId`, then treating knowledge of the ID as sufficient to download the file. At minimum, separate the following objects:
 
-| Đối tượng | Ý nghĩa | Nguồn tin cậy để quyết định quyền |
+| Object | Meaning | Source of truth for authorization decisions |
 |---|---|---|
-| Subject | Người dùng hoặc service đang thao tác | Phiên đăng nhập, token đã xác thực và trạng thái tài khoản hiện tại |
-| Tenant context | Tổ chức mà yêu cầu đang hoạt động trong đó | Membership và ngữ cảnh đã được máy chủ xác minh |
-| Export job | Yêu cầu nghiệp vụ, người yêu cầu, trạng thái xử lý | Bản ghi do hệ thống quản lý |
-| Artifact | Tệp cụ thể, phiên bản nội dung, nơi lưu, phân loại dữ liệu | Metadata được worker đáng tin cậy ghi nhận khi hoàn tất |
-| Download grant | Quyền tải tạm thời, có đối tượng và phạm vi xác định | Bản ghi do dịch vụ cấp sau khi kiểm tra quyền |
-| Policy state | Quyền, phê duyệt, phân loại và các điều kiện đang hiệu lực | Kho chính sách hoặc dữ liệu quyền hiện hành |
+| Subject | The user or service acting | Authenticated session, verified token, and current account status |
+| Tenant context | The organization within which the request operates | Membership and context verified by the server |
+| Export job | Business request, requester, processing state | System-managed record |
+| Artifact | Specific file, content version, storage location, data classification | Metadata recorded by a trusted worker upon completion |
+| Download grant | Temporary download right with specific target and scope | Record issued by the service after authorization checks |
+| Policy state | Effective permissions, approvals, classifications, and conditions | Policy store or current authorization data |
 
-`exportId`, `artifactId`, tên tệp và `tenantId` trong URL đều là dữ liệu đầu vào cần kiểm tra. Chúng giúp xác định đối tượng được yêu cầu; chúng không chứng minh người gọi có quyền với đối tượng đó.
+`exportId`, `artifactId`, filename, and `tenantId` in the URL are all input data to be verified. They identify the requested object; they do not prove the caller has permission over that object.
 
-Tương tự, không lấy quyền của người tải từ các trường như `requestedBy`, `role`, `approved=true` hoặc `allowedColumns` do client gửi. Máy chủ phải tự nạp và kiểm tra những dữ kiện liên quan. Nếu người dùng chọn tenant bằng header hoặc URL, máy chủ vẫn phải xác minh membership và quyền trên tenant được chọn.
+Similarly, do not take the downloader's permissions from client-sent fields like `requestedBy`, `role`, `approved=true`, or `allowedColumns`. The server must load and verify the relevant facts itself. If the user selects a tenant via header or URL, the server must still verify membership and permissions on the selected tenant.
 
-### 2.1. Người tạo job không phải lúc nào cũng là người được nhận tệp
+### 2.1. The job creator is not always the person allowed to receive the file
 
-Có hệ thống chỉ cho người tạo job tải. Có hệ thống cho phép người duyệt hoặc nhóm kiểm toán tải thay. Cả hai đều là lựa chọn nghiệp vụ hợp lệ nếu được quy định rõ.
+Some systems allow only the job creator to download. Others allow an approver or audit team to download on their behalf. Both are valid business choices if clearly specified.
 
-Điều không hợp lệ là mặc định rằng:
+What is invalid is assuming that:
 
 ```text
-Là người tạo job ⇒ luôn có quyền với mọi dữ liệu trong tệp.
-Là admin của một tenant ⇒ có quyền với bản xuất của mọi tenant.
-Có quyền xem trạng thái job ⇒ có quyền tải nội dung.
-Biết đường dẫn storage ⇒ có quyền đọc storage.
+Being the job creator ⇒ always having permission for all data in the file.
+Being an admin of one tenant ⇒ having permission for exports of every tenant.
+Having permission to view job status ⇒ having permission to download contents.
+Knowing the storage path ⇒ having permission to read storage.
 ```
 
-Hãy mô hình hóa riêng các hành động như `EXPORT_CREATE`, `EXPORT_STATUS_READ`, `EXPORT_DOWNLOAD`, `EXPORT_DOWNLOAD_FOR_OTHER` và `EXPORT_REVOKE` khi nghiệp vụ cần phân biệt chúng. Không nhất thiết tạo từng vai trò riêng; điều quan trọng là policy hiểu đúng hành động.
+Model separate actions such as `EXPORT_CREATE`, `EXPORT_STATUS_READ`, `EXPORT_DOWNLOAD`, `EXPORT_DOWNLOAD_FOR_OTHER`, and `EXPORT_REVOKE` when the business needs to distinguish them. Creating a separate role for each is not strictly required; what matters is that the policy understands the exact action.
 
-## 3. Viết business invariants cho việc tải
+## 3. Write business invariants for downloading
 
-Một quyết định tải có thể được diễn đạt bằng điều kiện tổng quát:
+A download decision can be expressed as a general condition:
 
 ```text
 CanDownload(subject, tenantContext, export, artifact, now)
-  = subject đang hoạt động
-  AND tenantContext đã được xác minh
-  AND subject được phép thực hiện EXPORT_DOWNLOAD trong ngữ cảnh đó
+  = subject is active
+  AND tenantContext is verified
+  AND subject is allowed to perform EXPORT_DOWNLOAD in that context
   AND export.tenantId = tenantContext.tenantId
-  AND artifact thuộc đúng export và cùng tenant
-  AND export ở trạng thái cho phép tải
-  AND artifact còn hiệu lực, đúng phiên bản và chưa bị thu hồi
-  AND subject được phép nhận artifact theo quan hệ sở hữu/chia sẻ/ủy quyền
-  AND phạm vi dữ liệu của artifact vẫn được phép đối với subject
-  AND các điều kiện phê duyệt, thời hạn, mức xác thực đều được đáp ứng
+  AND artifact belongs to the exact export and same tenant
+  AND export is in a state allowing download
+  AND artifact is valid, exact version, and not revoked
+  AND subject is allowed to receive artifact by ownership/sharing/delegation
+  AND artifact's data scope remains permitted for subject
+  AND approval, expiration, and authentication level conditions are met
 ```
 
-Đây là một mô hình để triển khai policy, không phải biểu thức có thể đánh giá chỉ bằng dữ liệu từ request. Nếu dùng download grant, phải thêm kiểm tra grant tương ứng.
+This is a model for implementing policy, not an expression that can be evaluated solely from request data. If using download grants, add the corresponding grant checks.
 
-Các invariant nên được viết đủ cụ thể để kiểm thử:
+Invariants should be concrete enough to test:
 
-| Mã | Invariant | Lỗi nghiệp vụ bị ngăn chặn |
+| Code | Invariant | Business flaw prevented |
 |---|---|---|
-| I1 | Artifact chỉ được trả khi subject có quyền tải hiện hành | Dùng quyền tạo job cũ sau khi đã bị thu hồi quyền |
-| I2 | Tenant của phiên, job, artifact và grant phải khớp theo policy | Đổi ID để tải dữ liệu tenant khác |
-| I3 | Quyền phải bao phủ toàn bộ dữ liệu nhạy cảm trong tệp | Có quyền xem một phần nhưng tải được toàn bộ báo cáo |
-| I4 | Chỉ artifact hoàn tất, còn hạn và chưa bị thu hồi được tải | Tải tệp đang ghi, tệp cũ hoặc tệp đã bị hủy |
-| I5 | Grant gắn với đúng người nhận, hành động và phiên bản artifact | Dùng grant của tệp ít nhạy cảm để lấy tệp nhạy cảm |
-| I6 | Grant không được mở rộng quyền nghiệp vụ hiện tại | Tải bằng grant còn hạn sau khi mất membership |
-| I7 | Số phiên tải được bắt đầu không vượt giới hạn grant | Hai request đồng thời cùng dùng một grant chỉ cho một lần bắt đầu |
-| I8 | Mọi đường trao byte đều thực thi mô hình quyền đã chọn | Endpoint bảo vệ tốt nhưng bucket hoặc CDN vẫn công khai |
-| I9 | Quyết định tải có thể truy vết mà không làm lộ credential tải | Token hoặc signed URL bị ghi vào log |
+| I1 | Artifact is returned only when subject has current download permission | Using stale job-creation permission after permissions were revoked |
+| I2 | Tenants of session, job, artifact, and grant must match per policy | Swapping IDs to download another tenant's data |
+| I3 | Permissions must cover all sensitive data in the file | Having partial view rights yet downloading the entire report |
+| I4 | Only complete, unexpired, unrevoked artifacts can be downloaded | Downloading in-progress, stale, or cancelled files |
+| I5 | Grant binds to the exact recipient, action, and artifact version | Using a grant for a low-sensitivity file to fetch a sensitive one |
+| I6 | Grant must not expand current business permissions | Downloading with an unexpired grant after losing membership |
+| I7 | Initiated download sessions must not exceed grant limits | Two concurrent requests reusing a single grant start only once |
+| I8 | Every byte-delivery path enforces the chosen permission model | Well-protected endpoint while bucket or CDN remains public |
+| I9 | Download decisions are traceable without leaking download credentials | Tokens or signed URLs getting written into logs |
 
-### 3.1. Quyền xem dữ liệu trực tiếp chưa chắc là quyền xuất hàng loạt
+### 3.1. Direct data viewing rights are not necessarily bulk export rights
 
-Một nhân viên có thể được xem từng khách hàng để xử lý hỗ trợ, nhưng không được tải danh sách toàn bộ khách hàng. Bản xuất làm thay đổi quy mô thu thập dữ liệu, khả năng lưu trữ và khả năng chuyển dữ liệu ra ngoài hệ thống.
+An employee might be allowed to view individual customers to handle support tickets, yet not be allowed to download the entire customer list. Exporting changes the scale of data collection, retention capabilities, and ability to move data outside the system.
 
-Vì vậy, cần kiểm tra cả quyền xuất/tải theo nghiệp vụ và phạm vi hàng, cột, trường nhạy cảm. Không suy diễn `CUSTOMER_READ` thành `CUSTOMER_EXPORT_ALL`.
+Therefore, check both business export/download permissions and row, column, and sensitive-field scope. Never infer `CUSTOMER_EXPORT_ALL` from `CUSTOMER_READ`.
 
-### 3.2. Không chỉ so sánh tên vai trò
+### 3.2. Do not compare role names alone
 
-Hai người cùng vai trò `SALES` vẫn có thể được phân vùng khách hàng khác nhau. Quyền tải có thể phụ thuộc vào chi nhánh, nhóm phụ trách, cấp độ dữ liệu, trạng thái hợp đồng và mục đích sử dụng được phê duyệt.
+Two people sharing the `SALES` role can still be partitioned to different customers. Download permissions may depend on branch, assigned team, data tier, contract status, and approved usage purpose.
 
-Việc kiểm tra `hasRole("SALES")` chỉ giải quyết được một phần rất nhỏ của invariant I3.
+Checking `hasRole("SALES")` addresses only a tiny fraction of invariant I3.
 
-## 4. Ràng buộc quyền với dữ liệu đã được materialize
+## 4. Binding permissions to materialized data
 
-Artifact là một ảnh chụp dữ liệu tại một thời điểm. Sau khi tạo ra tệp CSV hoặc XLSX, quyền không còn được thực thi bằng điều kiện `WHERE` của truy vấn ban đầu mỗi khi người dùng đọc một dòng.
+An artifact is a snapshot of data at a point in time. Once a CSV or XLSX file is created, permissions are no longer enforced by the original query's `WHERE` clause every time a user reads a row.
 
-Giả sử artifact chứa:
+Suppose an artifact contains:
 
 ```text
 tenant: A
-phạm vi hàng: khách hàng của chi nhánh NORTH và SOUTH
-phạm vi cột: customer_id, name, email, credit_limit
-phân loại: INTERNAL_FINANCIAL
-phiên bản artifact: 7
+row scope: customers of NORTH and SOUTH branches
+column scope: customer_id, name, email, credit_limit
+classification: INTERNAL_FINANCIAL
+artifact version: 7
 ```
 
-Nếu hiện tại người tải chỉ được xem chi nhánh NORTH hoặc chỉ được xem ba cột đầu, không được gửi nguyên tệp này. Việc người tải có thể chạy một truy vấn tương tự trong ứng dụng không chứng minh rằng họ được phép nhận mọi hàng và cột đã nằm trong tệp.
+If the downloader is currently allowed to view only the NORTH branch or only the first three columns, this entire file must not be sent. The fact that the downloader could run a similar query in the application does not prove they are allowed to receive every row and column already baked into the file.
 
-### 4.1. Các cách kiểm chứng phạm vi
+### 4.1. Ways to verify scope
 
-**Cách A — Vô hiệu hóa khi ngữ cảnh quyền thay đổi.** Lưu một phiên bản ngữ cảnh quyền đáng tin cậy khi tạo artifact. Khi tải, yêu cầu phiên bản hiện tại còn khớp, đồng thời kiểm tra đầy đủ policy tải. Nếu khác, từ chối tải và yêu cầu tạo lại bản xuất.
+**Approach A — Invalidate when the permission context changes.** Store a trusted permission-context version when creating the artifact. At download time, require the current version to still match while also checking full download policy. If different, deny download and require regenerating the export.
 
-Phiên bản này có thể là một số tăng đơn điệu hoặc một tập phiên bản gắn với membership, phạm vi hàng, quyền trường, phân loại dữ liệu và phê duyệt. Nó phải thay đổi khi những dữ kiện có thể ảnh hưởng đến quyền với nội dung thay đổi. Chỉ lưu phiên bản định nghĩa role là chưa đủ nếu dữ liệu đổi chủ sở hữu hoặc người dùng chuyển nhóm mà role vẫn giữ nguyên.
+This version can be a monotonically increasing number or a version vector bound to membership, row scope, field permissions, data classification, and approvals. It must change whenever facts affecting permission over the contents change. Storing only a role-definition version is insufficient if record ownership changed or the user switched teams while keeping the same role.
 
-Đây là cách tương đối bảo thủ: một thay đổi quyền không liên quan cũng có thể làm bản xuất phải tạo lại. Đổi lại, hệ thống có một điều kiện từ chối rõ ràng.
+This approach is relatively conservative: an unrelated permission change can also force an export to be regenerated. In exchange, the system gets a crisp denial condition.
 
-**Cách B — Kiểm chứng artifact là tập con của quyền hiện tại.** Lưu manifest đủ tin cậy và đủ chi tiết để kiểm tra phạm vi dữ liệu trong artifact nằm hoàn toàn trong quyền hiện tại của người tải. Với dữ liệu lớn hoặc quyền theo từng đối tượng, phép kiểm chứng này có thể tốn kém và phức tạp.
+**Approach B — Verify the artifact is a subset of current permissions.** Store a manifest trusted and granular enough to check that the artifact's data scope lies completely within the downloader's current permissions. For large datasets or per-object permissions, this verification can be expensive and complex.
 
-Một manifest chỉ ghi `branch=NORTH` sẽ không đủ nếu quyền còn phụ thuộc vào người phụ trách của từng khách hàng và các quan hệ đó đã thay đổi. Nếu hệ thống không thể chứng minh điều kiện bao phủ, hãy từ chối và tạo lại bản xuất với quyền hiện tại.
+A manifest recording only `branch=NORTH` is insufficient if permissions also depend on each customer's assigned owner and those relationships changed. If the system cannot prove coverage, deny and regenerate the export under current permissions.
 
-**Cách C — Artifact có người nhận và phạm vi cố định theo policy riêng.** Một tài liệu nghiệp vụ đã được duyệt có thể được phép giao cho nhóm người nhận cụ thể trong một thời hạn nhất định. Đây phải là quy tắc nghiệp vụ được mô hình hóa rõ, có điều kiện thu hồi; không nên vô tình tạo ra ngoại lệ này chỉ vì đã lưu tệp.
+**Approach C — Artifact with fixed recipients and scope under a separate policy.** An approved business document may be permitted for delivery to a specific recipient group within a fixed window. This must be an explicitly modeled business rule with revocation conditions; never create this exception accidentally simply because the file was already saved.
 
-### 4.2. Metadata phải gắn với đúng nội dung
+### 4.2. Metadata must bind to the exact content
 
-Lưu artifact theo phiên bản bất biến, ví dụ bằng object version hoặc một key riêng cho từng phiên bản. Gắn `artifactId`, phiên bản, tenant, phạm vi và digest nội dung với nhau khi worker công bố tệp hoàn tất.
+Store artifacts by immutable version, such as via object versioning or a separate key per version. Bind `artifactId`, version, tenant, scope, and content digest together when the worker publishes the completed file.
 
-Không thay nội dung dưới cùng một key rồi tiếp tục coi các grant cũ là hợp lệ. Một grant cấp cho artifact phiên bản 7 không được dùng để tải phiên bản 8. Digest giúp phát hiện sai lệch nội dung; nó không tự chứng minh người tải có quyền.
+Never replace contents under the same key and continue treating old grants as valid. A grant issued for artifact version 7 must not be usable to download version 8. A digest detects content tampering; it does not prove the downloader is authorized.
 
-Worker tạo tệp thường có credential storage mạnh hơn người dùng. Việc worker đọc được object không phải là bằng chứng người nhận được phép đọc object. Đây là ranh giới cần chú ý để tránh dịch vụ trở thành *confused deputy*: dùng quyền nội bộ của mình để phục vụ một yêu cầu trái quyền từ bên ngoài.
+Workers creating files typically have stronger storage credentials than users. The worker being able to read an object is not proof the recipient is permitted to read it. This is a key boundary to prevent the service from acting as a *confused deputy*: using its internal privileges to serve an unauthorized external request.
 
-## 5. State machine của job, artifact và quyền tải
+## 5. State machines for jobs, artifacts, and download rights
 
-Không nên dùng một cờ `completed=true` để đại diện cho mọi điều kiện tải.
+Never use a single `completed=true` flag to represent all download conditions.
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
     REQUESTED --> GENERATING
     REQUESTED --> CANCELLED
-    GENERATING --> READY: Hoàn tất và công bố artifact
+    GENERATING --> READY: Complete and publish artifact
     GENERATING --> FAILED
     GENERATING --> CANCELLED
-    READY --> EXPIRED: Hết thời gian lưu
-    READY --> REVOKED: Thu hồi theo nghiệp vụ
-    READY --> DELETING: Bắt đầu xóa
+    READY --> EXPIRED: Retention period elapsed
+    READY --> REVOKED: Revoked by business rule
+    READY --> DELETING: Deletion started
     EXPIRED --> DELETING
     REVOKED --> DELETING
     DELETING --> DELETED
 ```
 
-Trong mô hình này, chỉ `READY` mới có thể được xem xét tải. `READY` là điều kiện cần; người gọi vẫn phải vượt qua kiểm tra quyền.
+In this model, only `READY` may be considered for download. `READY` is a necessary condition; the caller must still pass authorization checks.
 
-Một vài quy tắc chuyển trạng thái cần được thống nhất:
+Several state transition rules must be agreed upon:
 
-- Worker không công bố `READY` trước khi tệp được ghi hoàn tất và metadata được xác nhận.
-- Callback hoặc retry của worker không được chuyển job từ `CANCELLED` hay `REVOKED` trở lại `READY`.
-- Khi thu hồi, ứng dụng chặn việc bắt đầu tải mới ngay theo cơ chế đồng bộ đã chọn; không chờ đến lúc xóa object vật lý mới chặn tải.
-- Nếu artifact đã mất trong storage dù metadata còn `READY`, xử lý như lỗi nhất quán và từ chối; không đoán một key khác để phục vụ tệp.
+- Workers must not publish `READY` before the file is completely written and metadata is verified.
+- Worker callbacks or retries must not move a job from `CANCELLED` or `REVOKED` back to `READY`.
+- Upon revocation, the application blocks initiating new downloads immediately per the chosen synchronization mechanism; do not wait for physical object deletion before blocking downloads.
+- If the artifact is missing in storage even though metadata says `READY`, handle it as a consistency error and deny; never guess another key to serve a file.
 
-Download grant có vòng đời riêng. Với grant chỉ cho phép bắt đầu một phiên tải:
+Download grants have their own lifecycle. For a grant allowing only one download session to start:
 
 ```text
 ISSUED → STARTED
    ├──→ EXPIRED
    └──→ REVOKED
 
-STARTED → quản lý tiếp bằng download session nếu cần retry hoặc resume
+STARTED → managed onward via download session if retry or resume is needed
 ```
 
-Tên trạng thái phải thể hiện đúng điều được bảo đảm. `STARTED` nghĩa là hệ thống đã chấp nhận bắt đầu một phiên tải. Nó không có nghĩa người dùng đã nhận đủ byte hoặc đã lưu tệp thành công.
+State names must reflect what is actually guaranteed. `STARTED` means the system accepted starting a download session. It does not mean the user received all bytes or saved the file successfully.
 
-## 6. Chọn đường phân phối tệp phù hợp
+## 6. Choose the right file delivery path
 
-Có hai mô hình phổ biến, với bảo đảm khác nhau.
+There are two common models with different guarantees.
 
-| Tiêu chí | Ứng dụng/gateway kiểm soát đường tải | Signed URL trực tiếp tới storage/CDN |
+| Criterion | Application/gateway-controlled download path | Direct signed URL to storage/CDN |
 |---|---|---|
-| Kiểm tra quyền hiện tại | Có thể thực hiện trước từng request | Thường chỉ thực hiện khi cấp URL |
-| Credential gửi tới người nhận | Phiên ứng dụng hoặc grant có kiểm tra phía server | URL chứa quyền đọc có thời hạn |
-| Ràng buộc với người nhận | Có thể kiểm tra tài khoản và session | URL thông thường là bearer capability |
-| Thu hồi trước khi hết hạn | Có thể chặn request tiếp theo bằng trạng thái server | Phụ thuộc khả năng của storage, CDN và thiết kế cache |
-| Giới hạn số lần bắt đầu tải | Có thể quản lý nguyên tử trong ứng dụng | Không tự có chỉ nhờ thời hạn hoặc chữ ký |
-| Chi phí truyền dữ liệu | Hạ tầng ứng dụng/gateway tham gia đường truyền | Storage/CDN phục vụ phần lớn lưu lượng |
+| Current permission checks | Can be performed before every request | Usually performed only when issuing the URL |
+| Credential sent to recipient | Application session or server-checked grant | URL containing time-limited read capability |
+| Binding to recipient | Can verify account and session | Typical URLs are bearer capabilities |
+| Revocation before expiration | Can block subsequent requests via server state | Depends on storage, CDN capabilities, and cache design |
+| Limiting download initiations | Can be managed atomically in the application | Not inherently provided by expiration or signature alone |
+| Data transfer cost | Application/gateway infrastructure handles traffic | Storage/CDN serves most traffic |
 
-### 6.1. Tải qua ứng dụng hoặc gateway
+### 6.1. Download via application or gateway
 
-Luồng đề xuất khi cần quyền động hoặc dữ liệu nhạy cảm:
+Recommended flow when dynamic permissions or sensitive data are involved:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng / gateway
-    participant P as Policy và metadata
-    participant S as Storage riêng tư
-    U->>A: Yêu cầu tải exportId
-    A->>P: Xác thực, nạp job/artifact, kiểm tra quyền hiện tại
-    P-->>A: Cho phép hoặc từ chối
-    alt Được phép
-        A->>P: Ghi nhận bắt đầu tải, kiểm tra grant nếu có
-        A->>S: Đọc đúng object/version bằng credential dịch vụ
-        S-->>A: Nội dung tệp
-        A-->>U: Stream nội dung
-    else Bị từ chối
-        A-->>U: Phản hồi lỗi theo quy ước API
+    participant U as User
+    participant A as Application / gateway
+    participant P as Policy and metadata
+    participant S as Private storage
+    U->>A: Request download exportId
+    A->>P: Authenticate, load job/artifact, check current permissions
+    P-->>A: Allow or deny
+    alt Allowed
+        A->>P: Record download start, check grant if present
+        A->>S: Read exact object/version with service credentials
+        S-->>A: File contents
+        A-->>U: Stream contents
+    else Denied
+        A-->>U: Error response per API convention
     end
 ```
 
-Storage phải riêng tư. Client không được lấy một public URL có thể dùng để bỏ qua toàn bộ kiểm tra của gateway.
+Storage must remain private. Clients must never obtain a public URL that bypasses all gateway checks.
 
-Nếu dùng reverse proxy nội bộ để truyền tệp sau khi ứng dụng duyệt, location nội bộ phải chỉ được gọi qua đường tin cậy. Proxy phải loại bỏ các header điều khiển nội bộ do client tự gửi và không công khai đường dẫn backend.
+If using an internal reverse proxy to stream the file after application approval, the internal location must be callable only via a trusted path. The proxy must strip client-supplied internal control headers and never expose backend paths.
 
-### 6.2. Signed URL: chữ ký bảo vệ URL, không xác thực người cầm URL
+### 6.2. Signed URLs: signatures protect the URL, not the identity of the bearer
 
-Signed URL thường cho phép bên nắm URL đọc một object trong thời hạn đã ký. Nếu Lan chuyển URL cho Minh, storage thường không biết Minh có phải người được ứng dụng cho phép hay không.
+A signed URL typically allows whoever possesses the URL to read an object during the signed duration. If Lan forwards the URL to Minh, storage generally does not know whether Minh is permitted by the application.
 
-Những suy diễn sau đều không đủ cơ sở:
+The following inferences are unfounded:
 
 ```text
-URL hết hạn sau một phút ⇒ chỉ chủ tài khoản dùng được.
-URL có userId trong query ⇒ storage kiểm tra đúng người dùng.
-URL được gọi là one-time ⇒ chỉ có thể tải một lần.
-Ứng dụng đã revoke grant ⇒ URL đã phát ra lập tức vô hiệu ở CDN.
+URL expires in one minute ⇒ only the account owner can use it.
+URL contains userId in query ⇒ storage verifies the exact user.
+URL is called one-time ⇒ it can only be downloaded once.
+Application revoked the grant ⇒ already-issued URL is immediately invalid at the CDN.
 ```
 
-Trường `userId` chỉ có ý nghĩa ràng buộc khi thành phần phục vụ tệp thực sự xác thực người gọi và kiểm tra trường đó. Một chữ ký gắn với query không tự tạo ra việc xác thực này.
+A `userId` parameter only enforces binding if the file-serving component actually authenticates the caller and verifies that parameter. Signing a query parameter does not create such authentication on its own.
 
-Chỉ chọn signed URL trực tiếp khi nghiệp vụ chấp nhận cửa sổ truy cập bằng bearer URL và các giới hạn thu hồi tương ứng. Khi dùng:
+Choose direct signed URLs only when the business accepts a bearer-URL access window and corresponding revocation limitations. When using them:
 
-- Kiểm tra đầy đủ quyền ngay trước khi cấp URL.
-- Ký đúng object/version và phương thức cần thiết; tránh cấp quyền liệt kê bucket hoặc đọc prefix rộng.
-- Đặt thời hạn ngắn phù hợp với kích thước tệp và trải nghiệm sử dụng.
-- Giữ bucket riêng tư và kiểm tra đường origin/CDN không có lối truy cập công khai khác.
-- Không đưa URL vào log, công cụ phân tích, email công khai hoặc trang có nguy cơ gửi URL sang bên thứ ba.
-- Xác định rõ hành vi khi URL hết hạn, request đã bắt đầu, tải Range hoặc cache còn dữ liệu; các chi tiết này phụ thuộc hệ thống phân phối thực tế.
+- Perform full permission checks right before issuing the URL.
+- Sign the exact object/version and required HTTP method; avoid granting bucket listing or broad prefix read permissions.
+- Set a short expiration suited to file size and user experience.
+- Keep the bucket private and verify origin/CDN paths have no alternate public access.
+- Never put URLs into logs, analytics tools, public emails, or pages that risk leaking the URL to third parties.
+- Explicitly define behavior for URL expiration, in-flight requests, Range downloads, or cached data; these details depend on the actual delivery system.
 
-Nếu yêu cầu nghiệp vụ là “mất quyền thì mọi request tải mới phải bị từ chối ngay”, một signed URL không thể thu hồi còn sống trong nhiều phút không đáp ứng yêu cầu đó. Cần đổi đường phục vụ hoặc dùng một cơ chế kiểm tra quyền có thể thu hồi tại điểm phân phối.
+If the business requirement is "once permission is lost, all new download requests must be rejected immediately", an unrevocable signed URL valid for many minutes does not satisfy that requirement. Switch delivery paths or use a distribution-edge mechanism supporting revocable permission checks.
 
-## 7. Thiết kế download grant khi cần kiểm soát riêng
+## 7. Designing download grants when separate control is needed
 
-Download grant hữu ích khi muốn tách quyết định cấp quyền tải khỏi thao tác bắt đầu truyền tệp, áp dụng mức xác thực bổ sung hoặc kiểm soát phiên tải. Grant không thay thế policy nghiệp vụ.
+Download grants are useful when separating the download-authorization decision from initiating file transfer, applying step-up authentication, or controlling download sessions. Grants do not replace business policy.
 
-Một bản ghi grant có thể gồm:
+A grant record may include:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `id`, `tokenDigest` | Tra cứu và kiểm chứng một token ngẫu nhiên đủ mạnh; tránh lưu token gốc |
-| `subjectId`, `tenantId` | Người nhận và tenant được phép |
-| `exportId`, `artifactId`, `artifactVersion` | Ràng buộc với đúng tệp đã được duyệt |
-| `action` | Chỉ cho phép tải; không dùng cho sửa hoặc xóa |
-| `issuedAt`, `expiresAt` | Thời hạn theo đồng hồ server |
-| `policyContextVersion` | Dữ kiện phục vụ kiểm chứng ngữ cảnh quyền, nếu thiết kế có dùng |
-| `state`, `startedAt`, `revokedAt` | Vòng đời và dấu vết bắt đầu hoặc thu hồi |
-| `authContext` | Mức xác thực được yêu cầu hoặc thời điểm xác thực lại, nếu cần |
+| `id`, `tokenDigest` | Lookup and verification of a sufficiently strong random token; avoid storing raw tokens |
+| `subjectId`, `tenantId` | Authorized recipient and tenant |
+| `exportId`, `artifactId`, `artifactVersion` | Binding to the exact approved file |
+| `action` | Allows download only; never edit or delete |
+| `issuedAt`, `expiresAt` | Validity window per server clock |
+| `policyContextVersion` | Data for verifying permission context, if used by design |
+| `state`, `startedAt`, `revokedAt` | Lifecycle and audit trail of initiation or revocation |
+| `authContext` | Required authentication level or re-authentication timestamp, if needed |
 
-Không trả token qua các kênh không cần thiết. Trong thiết kế ràng buộc grant với tài khoản, người gọi phải vừa có phiên xác thực hợp lệ vừa sở hữu grant còn hợp lệ. Biết token chưa đủ nếu `subjectId` không khớp.
+Do not send tokens over unnecessary channels. In an account-bound grant design, the caller must have both a valid authenticated session and possession of a valid grant. Knowing the token is insufficient if `subjectId` does not match.
 
-Nếu nghiệp vụ thật sự cần chia sẻ cho người ngoài không có tài khoản, đó là một chính sách chia sẻ riêng: cần người tạo chia sẻ có quyền, phạm vi dữ liệu, người nhận hoặc phương thức xác minh, thời hạn và khả năng thu hồi phù hợp. Không nên ngầm biến grant nội bộ thành đường tải ẩn danh.
+If the business genuinely requires sharing with external people without accounts, that is a separate sharing policy: requiring an authorized sharer, data scope, recipient or verification method, expiration, and appropriate revocation. Never implicitly turn internal grants into anonymous download paths.
 
-### 7.1. Cấp grant và tải đều phải kiểm tra quyền
+### 7.1. Both grant issuance and download must check permissions
 
-Ví dụ API:
+Example API:
 
 ```http
 POST /api/exports/exp_A7/download-grants
@@ -283,32 +283,32 @@ GET /api/download-grants/grant_A7/content
 Cookie: session=...
 ```
 
-Trong ví dụ này, `grant_A7` là ID để tra cứu, không phải bằng chứng quyền. Endpoint tải còn kiểm tra subject của session, tenant, artifact và policy hiện tại. Nếu dùng thêm secret token, truyền và bảo vệ nó theo thiết kế cụ thể; không đặt secret vào ví dụ log hoặc thông báo lỗi.
+In this example, `grant_A7` is a lookup ID, not proof of authorization. The download endpoint still checks the session's subject, tenant, artifact, and current policy. If an additional secret token is used, transmit and protect it according to the specific design; never include secrets in example logs or error messages.
 
-Khi xác thực bằng cookie, endpoint cấp grant hoặc thay đổi trạng thái cần cơ chế chống CSRF phù hợp. `SameSite` là một lớp bảo vệ, không nên mặc định rằng mọi cấu hình cookie đã đủ để xử lý CSRF.
+When authenticating via cookies, grant-issuing or state-changing endpoints need proper CSRF protection. `SameSite` is one layer of defense; do not assume every cookie configuration suffices to handle CSRF.
 
-### 7.2. Tránh tiêu hao grant bởi thao tác xem trước liên kết
+### 7.2. Prevent link previews from consuming grants
 
-Trình duyệt, trình quét bảo mật hoặc công cụ preview có thể truy cập một URL trước người dùng. Với grant chỉ cho bắt đầu một phiên tải, không nên để việc preview hay `HEAD` vô tình làm mất lượt.
+Browsers, security scanners, or link-preview tools may fetch a URL before the user does. For a grant allowing only one download session to start, do not let a preview or `HEAD` request accidentally consume the turn.
 
-Một phương án rõ ràng là:
+A clean approach is:
 
 ```text
-Trang xác nhận tải
-  → POST đã xác thực và bảo vệ CSRF để bắt đầu download session
-  → GET nội dung của session đã được gắn với đúng người dùng
+Download confirmation page
+  → authenticated, CSRF-protected POST to start a download session
+  → GET content of the session bound to the exact user
 ```
 
-Đường `GET` cuối vẫn cần kiểm tra quyền session. Thiết kế có thể khác, nhưng phải chỉ ra thao tác nào tiêu hao lượt và thao tác nào chỉ đọc metadata.
+The final `GET` path still needs session permission checks. Designs may vary, but they must clearly specify which operation consumes a turn and which only reads metadata.
 
-## 8. Tính nguyên tử, TOCTOU và giới hạn “một lần”
+## 8. Atomicity, TOCTOU, and "one-time" limits
 
-### 8.1. Check rồi update riêng rẽ tạo ra cuộc đua
+### 8.1. Separate check-then-update creates a race condition
 
-Đoạn logic sau có lỗi khi chạy đồng thời:
+The following logic fails under concurrency:
 
 ```java
-// Ví dụ không an toàn.
+// Unsafe example.
 if (grant.getState() == ISSUED) {
     streamArtifact();
     grant.setState(STARTED);
@@ -316,9 +316,9 @@ if (grant.getState() == ISSUED) {
 }
 ```
 
-Hai request có thể cùng thấy `ISSUED` và đều bắt đầu tải. Đánh dấu sau khi truyền tệp càng làm cửa sổ đua kéo dài.
+Two requests can both observe `ISSUED` and both start downloading. Marking after streaming widens the race window even further.
 
-Cần dùng transaction và khóa phù hợp, hoặc một cập nhật có điều kiện nguyên tử để giành quyền bắt đầu:
+Use appropriate transactions and locking, or an atomic conditional update to claim initiation rights:
 
 ```sql
 UPDATE download_grant
@@ -332,43 +332,43 @@ WHERE id = :grant_id
   AND expires_at > :now;
 ```
 
-Chỉ request có đúng một dòng được cập nhật mới giành được lượt. Câu SQL này minh họa riêng phần tranh chấp grant; nó **không tự kiểm tra** membership, quyền hiện tại, trạng thái artifact hay việc thu hồi ở bảng khác. Các điều kiện đó phải nằm trong một cơ chế đồng bộ nhất quán của toàn quyết định cho phép tải.
+Only the request updating exactly one row wins the turn. This SQL specifically illustrates grant contention; it **does not automatically verify** membership, current permissions, artifact state, or revocations in other tables. Those conditions must reside in a consistent synchronization mechanism covering the entire download-authorization decision.
 
-### 8.2. Kiểm tra quyền và thu hồi phải có thứ tự xác định
+### 8.2. Permission checks and revocations must have deterministic ordering
 
-Một transaction chỉ khóa grant không tự ngăn việc một transaction khác thu hồi membership. Nếu cần bảo đảm rằng thu hồi đã hoàn tất thì mọi lần bắt đầu tải sau đó đều bị từ chối, hai luồng phải dùng chung một cơ chế phân xử.
+A transaction locking only the grant does not stop another transaction from revoking membership. If you must guarantee that once a revocation commits all subsequent download starts are rejected, both flows must share an arbitration mechanism.
 
-Ví dụ trong hệ thống có dữ liệu quyền và grant ở cùng cơ sở dữ liệu:
+For example, in a system holding permission data and grants in the same database:
 
-1. Định nghĩa một bản ghi `authorization_guard` cho phạm vi quyền cần bảo vệ, chẳng hạn tenant hoặc subject trong tenant.
-2. Mọi thay đổi ảnh hưởng tới quyền tải đều khóa guard tương ứng và cập nhật phiên bản trong cùng transaction với thay đổi quyền.
-3. Luồng bắt đầu tải khóa cùng guard, nạp policy hiện hành, kiểm tra job/artifact và giành lượt grant trong một transaction ngắn.
-4. Quy định thứ tự khóa cố định, ví dụ guard → export → grant, và yêu cầu luồng thu hồi cũng tuân theo thứ tự tương thích.
-5. Commit quyết định bắt đầu tải trước khi truyền nội dung.
+1. Define an `authorization_guard` record for the permission scope to protect, such as a tenant or a subject within a tenant.
+2. Any change affecting download rights locks the corresponding guard and increments its version in the same transaction as the permission change.
+3. The download-start flow locks the same guard, loads current policy, checks job/artifact, and claims the grant turn within a short transaction.
+4. Establish a fixed lock ordering, e.g., guard → export → grant, and require revocation flows to follow a compatible order.
+5. Commit the download-start decision before streaming content.
 
-Guard theo tenant có thể đơn giản nhưng gây tranh chấp cao. Guard chi tiết hơn cần bảo đảm mọi phụ thuộc quyền đều được bao phủ, kể cả thay đổi quyền trường, chuyển quyền sở hữu dữ liệu hoặc thay đổi phê duyệt. Không thể chỉ đặt tên một cột là `policyVersion` rồi mặc định đã giải quyết được đồng thời.
+A tenant-wide guard is simple but causes high contention. Finer-grained guards must ensure every permission dependency is covered, including field-permission changes, data-ownership transfers, or approval changes. Never just name a column `policyVersion` and assume concurrency is solved.
 
-Nếu policy nằm ở dịch vụ bên ngoài hoặc được cache, phải làm rõ độ trễ đồng bộ và bảo đảm của dịch vụ đó. Transaction ở cơ sở dữ liệu ứng dụng không biến một kết quả policy cũ từ cache thành quyết định có hiệu lực tức thời.
+If policy lives in an external service or is cached, explicitly document synchronization latency and the service's guarantees. An application database transaction cannot turn a stale cached policy result into an immediately effective decision.
 
-### 8.3. Điểm quyết định và giới hạn thu hồi
+### 8.3. Decision point and revocation limits
 
-Trong mô hình trên, transaction commit là điểm xác định việc bắt đầu tải đã được chấp nhận. Thu hồi commit trước điểm đó thì lần bắt đầu phải bị chặn. Thu hồi commit sau điểm đó có thể gặp một phiên tải đã được chấp nhận.
+In the model above, transaction commit is the point establishing that a download initiation was accepted. Revocations committing before that point must block initiation. Revocations committing after that point may encounter an already-accepted download session.
 
-Không giữ transaction và khóa cơ sở dữ liệu trong toàn bộ thời gian stream một tệp lớn. Nếu cần dừng cả stream đang chạy, phải có cơ chế hủy riêng ở gateway hoặc kiểm tra định kỳ; vẫn cần thừa nhận byte đã gửi không thể bị thu hồi.
+Do not hold database transactions and locks open for the entire duration of streaming a large file. If active streams must also be stopped, use a separate cancellation mechanism at the gateway or periodic checks; you must still acknowledge that already-sent bytes cannot be recalled.
 
-“Một lần” thường nên được định nghĩa là **tối đa một phiên tải được chấp nhận bắt đầu**. Server không thể suy ra chắc chắn người dùng đã lưu tệp thành công chỉ từ việc ghi xong response. Nếu đã tiêu hao grant rồi kết nối lỗi, cần cơ chế retry có kiểm soát, thay vì tự đưa grant về `ISSUED` và mở lại cuộc đua.
+"One-time" should usually be defined as **at most one download session accepted to start**. The server cannot reliably infer that the user saved the file successfully merely from finishing writing the response. If a grant was consumed and the connection failed, provide a controlled retry mechanism rather than resetting the grant back to `ISSUED` and reopening the race.
 
-## 9. Luồng Java minh họa quyết định bắt đầu tải
+## 9. Java flow illustrating the download-start decision
 
-Đoạn dưới là **mã giả gần Java**, thể hiện thứ tự và các trách nhiệm cần có. Các repository, policy và transaction runner là thành phần miền giả định; đây không phải mã có thể sao chép chạy ngay.
+The snippet below is **Java-like pseudocode**, showing the ordering and required responsibilities. Repositories, policies, and transaction runners are hypothetical domain components; this is not copy-paste runnable code.
 
-Giả định của ví dụ:
+Assumptions of the example:
 
-- Artifact bất biến và storage riêng tư.
-- Policy tải dùng phương án bảo thủ: ngữ cảnh quyền liên quan thay đổi thì phải tạo lại bản xuất.
-- Mọi thay đổi quyền liên quan tuân theo cơ chế guard đã mô tả.
-- Grant chỉ cho phép bắt đầu một phiên tải; session được lưu riêng để hỗ trợ retry.
-- Xác thực và chống CSRF cho thao tác bắt đầu phiên đã được xử lý ở lớp HTTP.
+- Artifacts are immutable and storage is private.
+- Download policy takes the conservative approach: if relevant permission context changes, the export must be regenerated.
+- All relevant permission changes follow the guard mechanism described.
+- Grants allow starting only one download session; sessions are stored separately to support retries.
+- Authentication and CSRF protection for session initiation are handled at the HTTP layer.
 
 ```java
 record DownloadTicket(
@@ -390,7 +390,7 @@ DownloadTicket startDownload(
     return transactions.required(() -> {
         Instant now = serverClock.instant();
 
-        // Thứ tự khóa phải thống nhất với các luồng đổi quyền/thu hồi.
+        // Lock ordering must align with permission-change/revocation flows.
         AuthorizationGuard guard = guards.lockForTenant(tenant.id());
         access.requireActiveMembership(principal, tenant, guard);
 
@@ -412,7 +412,7 @@ DownloadTicket startDownload(
             artifact.id(), artifact.version(), EXPORT_DOWNLOAD);
         grant.requireIssuedAndUnexpired(now);
 
-        // Kiểm tra hành động, người nhận, dữ liệu và phê duyệt hiện hành.
+        // Verify current action, recipient, data scope, and approval.
         CurrentPolicyContext current = policy.loadCurrentUnderGuard(
             principal, tenant, artifact, guard);
         policy.requireCanReceiveExport(principal, job, artifact, current);
@@ -428,38 +428,38 @@ DownloadTicket startDownload(
         grant.markStarted(session.id(), now);
         grants.save(grant);
 
-        // Outbox được commit cùng quyết định bắt đầu tải.
+        // Outbox commits together with the download-start decision.
         auditOutbox.appendDownloadStarted(
             principal.id(), tenant.id(), job.id(),
             artifact.id(), artifact.version(), grant.id(), session.id());
 
-        // Không lấy object key hoặc filename thô từ request của client.
+        // Never take raw object keys or filenames from the client request.
         return ticketFactory.fromTrustedArtifact(session, artifact);
     });
 }
 ```
 
-Sau khi hàm trả về và transaction đã commit, gateway dùng `objectKey` và `objectVersion` từ ticket nội bộ để đọc storage. Không serialize ticket này nguyên vẹn cho client nếu nó chứa thông tin chỉ dành cho backend.
+After the method returns and the transaction commits, the gateway uses `objectKey` and `objectVersion` from the internal ticket to read storage. Do not serialize this ticket verbatim to the client if it contains backend-only details.
 
-Đường phục vụ nội dung của download session phải xác thực lại subject, tenant, artifact và điều kiện quyền cho mỗi request mới theo policy. Nó không được trở thành một endpoint chỉ cần biết `sessionId` là đọc được tệp. Phần mã giả trên chỉ thể hiện việc bắt đầu phiên, chưa thể hiện controller streaming, retry hay resume.
+The content-serving path for a download session must re-authenticate the subject, tenant, artifact, and permission conditions on every new request per policy. It must not become an endpoint where knowing `sessionId` alone lets anyone read the file. The pseudocode above shows only session initiation, not streaming controllers, retries, or resume.
 
-Nếu mở storage thất bại sau commit, phiên đã bắt đầu nhưng không có byte nào được giao. Hệ thống có thể cho phép retry qua chính session đó hoặc cấp lại có kiểm soát theo policy; không tuyên bố rằng cơ chế này bảo đảm tải thành công đúng một lần.
+If opening storage fails after commit, the session has started yet zero bytes were delivered. The system may allow retries through that exact session or controlled re-issuance per policy; never claim this guarantees exactly-once successful download.
 
-## 10. Retry, idempotency và Range request
+## 10. Retries, idempotency, and Range requests
 
-Tải tệp lớn thường có retry hoặc nhiều request lấy từng phần. Bảo vệ chỉ request đầu tiên sẽ tạo ra đường vòng.
+Large file downloads often involve retries or multiple partial requests. Protecting only the initial request creates a bypass.
 
-### 10.1. Idempotency không thay thế authorization
+### 10.1. Idempotency does not replace authorization
 
-Nếu `POST` bắt đầu phiên hỗ trợ `Idempotency-Key`, bản ghi idempotency phải gắn với ít nhất subject, tenant, thao tác và nội dung yêu cầu liên quan, gồm export/artifact version hoặc grant tương ứng.
+If the `POST` starting a session supports `Idempotency-Key`, the idempotency record must bind at least the subject, tenant, operation, and relevant request payload, including export/artifact version or corresponding grant.
 
-Hai request cùng khóa nhưng khác tệp phải bị phát hiện xung đột. Hai người khác nhau dùng cùng chuỗi khóa không được nhận session của nhau. Khi trả lại kết quả đã có, vẫn phải kiểm tra quyền hiện tại trước khi cho truy cập tệp.
+Two requests with the same key but different files must be detected as a conflict. Two different users using the same key string must not receive each other's session. When returning an existing result, still verify current permissions before granting file access.
 
-Khóa idempotency giúp một thao tác được lặp lại an toàn theo hợp đồng API. Nó không chứng minh rằng người gửi được phép thực hiện thao tác đó.
+An idempotency key enables safe operation retries per API contract. It does not prove the sender is authorized to perform that operation.
 
-### 10.2. Quyền phải áp dụng cho từng request lấy nội dung
+### 10.2. Permissions must apply to every content-fetching request
 
-Những đường sau đều cần một policy nhất quán:
+All of the following paths need a consistent policy:
 
 ```http
 GET  /api/download-sessions/sess_A7/content
@@ -469,21 +469,21 @@ Range: bytes=1048576-2097151
 HEAD /api/download-sessions/sess_A7/content
 ```
 
-- Request `Range` mới phải kiểm tra session, người gọi, tenant và điều kiện thu hồi; không chỉ tin `sessionId` hoặc `ETag`.
-- Session phải gắn với artifact bất biến để các đoạn byte không đến từ hai phiên bản khác nhau.
-- Nếu không hỗ trợ Range, từ chối hoặc bỏ qua Range theo hợp đồng HTTP đã chọn; không tự triển khai ghép offset thiếu kiểm soát.
-- Nếu hỗ trợ nhiều đoạn hoặc nhiều kết nối, giới hạn tài nguyên và số kết nối theo policy để tránh biến khả năng resume thành đường tải hàng loạt không kiểm soát.
-- `HEAD` không trả nội dung nhưng có thể làm lộ sự tồn tại, kích thước hoặc tên tệp. Nó cũng cần kiểm tra quyền, và không nên tiêu hao lượt tải ngoài dự kiến.
+- New `Range` requests must check session, caller, tenant, and revocation conditions; never trust `sessionId` or `ETag` alone.
+- Sessions must bind to an immutable artifact so byte ranges never come from two different versions.
+- If Range is not supported, reject or ignore `Range` per chosen HTTP contract; never implement uncontrolled offset slicing yourself.
+- If multiple ranges or parallel connections are supported, limit resources and connection counts per policy to avoid turning resume capability into an uncontrolled bulk-scraping path.
+- `HEAD` returns no body, yet can reveal existence, size, or filename. It also requires permission checks and should not unexpectedly consume download turns.
 
-Có thể chọn không hỗ trợ resume cho dữ liệu rất nhạy cảm, nhưng cần ghi rõ hệ quả trải nghiệm. Điều cần bảo đảm là khái niệm “lượt tải”, “phiên tải” và “request lấy byte” không bị dùng thay thế cho nhau.
+You may choose not to support resume for highly sensitive data, though UX consequences should be documented. What must be ensured is that "download turn", "download session", and "byte-fetching request" are not conflated.
 
-## 11. Ranh giới HTTP, cache và metadata
+## 11. HTTP boundaries, caching, and metadata
 
-Một endpoint kiểm tra quyền đúng vẫn có thể bị vô hiệu hóa bởi cách phục vụ response.
+An endpoint with proper permission checks can still be undermined by how responses are served.
 
-### 11.1. Cache không được trở thành kho tệp dùng chung
+### 11.1. Caches must not become shared file stores
 
-Với bản xuất nhạy cảm qua ứng dụng, có thể dùng chính sách response như:
+For sensitive exports served through the application, response policies may include:
 
 ```http
 Cache-Control: private, no-store
@@ -493,111 +493,111 @@ X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 ```
 
-Tên tệp phải được chuẩn hóa, loại bỏ ký tự điều khiển và được mã hóa đúng khi tạo header. Không ghép trực tiếp tên do client cung cấp vào `Content-Disposition`. Loại nội dung cần phản ánh định dạng thực tế, không cố định là CSV cho mọi artifact.
+Filenames must be normalized, stripped of control characters, and properly encoded when constructing headers. Never concatenate client-supplied names directly into `Content-Disposition`. `Content-Type` must reflect the actual format rather than hardcoding CSV for every artifact.
 
-`no-store` hướng dẫn các cache tuân thủ không lưu response; nó không ngăn người dùng đã được phép tải tự lưu hoặc chia sẻ tệp. Đồng thời cần kiểm tra cấu hình thực tế của reverse proxy, CDN và cơ chế service worker nếu ứng dụng sử dụng chúng.
+`no-store` instructs compliant caches not to store responses; it does not prevent an authorized user who downloaded the file from saving or sharing it themselves. Also verify actual configurations of reverse proxies, CDNs, and service workers if the application uses them.
 
-Không để cache chung phục vụ response của người A cho người B chỉ vì URL giống nhau. Không coi thêm `Vary` là đủ để sửa mọi cấu hình CDN sai. Khi có đường xác thực dùng `ETag` hoặc phản hồi `304`, vẫn phải đánh giá quyền trước khi xác nhận quyền sử dụng lại nội dung.
+Do not let shared caches serve user A's response to user B just because URLs match. Do not assume adding `Vary` alone fixes every misconfigured CDN. When using conditional validation via `ETag` or `304` responses, still evaluate permissions before confirming reuse rights.
 
-### 11.2. Thông báo lỗi và endpoint phụ cũng là bề mặt dữ liệu
+### 11.2. Error messages and auxiliary endpoints are also data surfaces
 
-Quy ước API có thể dùng `404` cho đối tượng không nhìn thấy nhằm giảm tiết lộ sự tồn tại, hoặc `403` khi việc tồn tại đã được phép biết. Cần áp dụng nhất quán, không dùng mã lỗi như một biện pháp thay thế authorization.
+API conventions may use `404` for invisible objects to reduce existence disclosure, or `403` when existence is already permitted to be known. Apply consistently, never using status codes as a substitute for authorization.
 
-Kiểm tra cả API liệt kê bản xuất, xem trạng thái, lấy tên tệp, kích thước, thông báo hoàn tất và endpoint redirect. Một người không được biết bản xuất bảng lương tồn tại cũng không nên nhận tên `salary-board-2026.xlsx` qua API metadata.
+Inspect APIs for listing exports, reading status, fetching filenames, sizes, completion notifications, and redirect endpoints. Someone not permitted to know a payroll export exists should not receive the name `salary-board-2026.xlsx` via a metadata API either.
 
-Không đưa `objectKey`, lỗi storage chi tiết, token hay signed URL vào phản hồi lỗi. Trang quản trị và liên kết “tải lại” cũng phải đi qua cùng ranh giới policy phù hợp.
+Do not include `objectKey`, detailed storage errors, tokens, or signed URLs in error responses. Admin pages and "download again" links must also pass through the same appropriate policy boundaries.
 
-## 12. Các tình huống lạm dụng logic tiêu biểu
+## 12. Typical business logic abuse scenarios
 
-### 12.1. Đổi export ID để tải của người khác
+### 12.1. Swapping export IDs to download someone else's file
 
 ```http
 GET /api/exports/exp_other_user/content
 ```
 
-Người gọi vẫn đăng nhập hợp lệ nhưng thay ID. Nếu server chỉ kiểm tra `isAuthenticated()`, request có thể lấy dữ liệu ngoài phạm vi được phép.
+The caller is legitimately logged in but swaps the ID. If the server checks only `isAuthenticated()`, the request can retrieve unauthorized data.
 
-Khắc phục bằng kiểm tra quyền theo đối tượng, tenant và phạm vi nội dung. ID ngẫu nhiên giúp giảm đoán ID, nhưng không thay thế các kiểm tra này.
+Fix by checking object-level, tenant, and content-scope permissions. Random IDs make guessing harder, but never replace these checks.
 
-### 12.2. Dùng trạng thái `READY` như một dấu phê duyệt
+### 12.2. Treating `READY` status as an approval stamp
 
-Người dùng có thể gọi endpoint tải ngay khi worker báo hoàn tất, dù yêu cầu chia sẻ chưa được duyệt. Trạng thái kỹ thuật hoàn tất không tương đương quyết định nghiệp vụ cho người nhận.
+A user calls the download endpoint as soon as the worker reports completion, even though a sharing request has not been approved. Technical completion status does not equal a business authorization decision for the recipient.
 
-Policy phải kiểm tra phê duyệt tương ứng, người nhận, phiên bản artifact và hiệu lực của phê duyệt. Một phê duyệt cho phiên bản cũ không nên tự áp dụng cho tệp mới chứa thêm dữ liệu.
+Policy must check the corresponding approval, recipient, artifact version, and approval validity. An approval for an older version must not automatically carry over to a new file containing more data.
 
-### 12.3. Tái sử dụng grant sau khi mất quyền
+### 12.3. Reusing a grant after losing permissions
 
-Grant được cấp trước khi tài khoản bị khóa hoặc membership bị gỡ. Nếu endpoint chỉ kiểm tra hạn grant, quyền cũ tiếp tục tồn tại.
+A grant is issued before an account is locked or membership is removed. If the endpoint checks only grant expiration, stale permissions persist.
 
-Với mô hình quyền động, kiểm tra trạng thái hiện tại tại điểm bắt đầu và mỗi request nội dung mới. Nếu dùng signed URL trực tiếp, đánh giá theo cửa sổ hiệu lực thực tế của URL thay vì tuyên bố đã thu hồi chỉ vì bản ghi grant bị đổi trạng thái.
+Under a dynamic permission model, check current state at start and on every new content request. If using direct signed URLs, evaluate against the actual URL validity window rather than claiming revocation occurred just because the grant record changed state.
 
-### 12.4. Tráo artifact hoặc storage key
+### 12.4. Swapping artifacts or storage keys
 
-Client gửi `exportId` hợp lệ nhưng thêm `objectKey` của một báo cáo khác. Backend kiểm tra quyền với job A rồi đọc tệp B bằng quyền dịch vụ.
+A client sends a valid `exportId` while injecting another report's `objectKey`. The backend authorizes against job A, then reads file B using service credentials.
 
-Máy chủ phải lấy artifact và vị trí storage từ quan hệ tin cậy của job đã được duyệt. Grant, phiên bản và object được đọc phải cùng trỏ đến một artifact. Không nhận đường dẫn đọc tùy ý từ client.
+The server must derive the artifact and storage location from the trusted relation of the authorized job. Grant, version, and read object must all point to the same artifact. Never accept arbitrary read paths from the client.
 
-### 12.5. Chia sẻ tệp rộng hơn quyền được xuất
+### 12.5. Sharing a file wider than export permissions
 
-Người tạo có quyền xuất nhóm khách hàng của mình nhưng dùng chức năng “chia sẻ bản xuất” để cấp cho một người chỉ có quyền với nhóm khác. Nếu quyền chia sẻ chỉ dựa trên việc sở hữu job, artifact vượt qua ranh giới dữ liệu.
+A creator has permission to export their customer group, then uses an "export share" feature to grant access to someone authorized only for a different group. If sharing permission relies solely on owning the job, the artifact crosses data boundaries.
 
-Cần kiểm tra quyền chia sẻ của người cấp và quyền nhận của người nhận theo policy được chọn. Chuyển quyền sở hữu job không tự hợp thức hóa toàn bộ dữ liệu đã nằm trong tệp.
+Check the sharer's permission to share and the recipient's permission to receive under the chosen policy. Transferring job ownership does not automatically legitimize all data already inside the file.
 
-## 13. Kiểm thử tình huống tấn công logic
+## 13. Testing logic attack scenarios
 
-Thiết lập dữ liệu kiểm thử gồm tenant A và B; An và Bình trong A nhưng khác nhóm dữ liệu; Chi trong B; một người duyệt; artifact có và không có cột nhạy cảm; grant còn hạn, hết hạn và đã thu hồi.
+Set up test data containing tenants A and B; An and Binh in A but in different data groups; Chi in B; an approver; artifacts with and without sensitive columns; and valid, expired, and revoked grants.
 
-Trong kiểm thử phủ định, không chỉ kiểm tra mã trạng thái. Cần xác nhận không có byte nhạy cảm, không có header redirect chứa signed URL và không có metadata vượt quyền. Khi phù hợp, theo dõi lời gọi storage để chứng minh nhánh bị từ chối không bắt đầu đọc nội dung.
+In negative tests, do not assert status codes alone. Confirm no sensitive bytes, no redirect headers containing signed URLs, and no unauthorized metadata are returned. Where appropriate, observe storage calls to prove denied branches never begin reading contents.
 
-| Tình huống | Thao tác kiểm thử | Kết quả cần chứng minh |
+| Scenario | Test action | What must be proven |
 |---|---|---|
-| Khác tenant | An dùng export ID của Chi | Từ chối; không cấp grant, URL hay nội dung |
-| Cùng tenant, sai phạm vi | Bình tải artifact có khách hàng của An | Từ chối trừ khi policy chia sẻ cho phép rõ ràng |
-| Mất quyền sau khi tạo job | Thu hồi quyền của An rồi hoàn tất job | Không được tải chỉ vì An là người tạo |
-| Mất quyền sau khi cấp grant | Cấp grant, thu hồi membership, sau đó bắt đầu tải | Từ chối theo mô hình quyền động |
-| Mất quyền với một cột | Thu hồi quyền xem `credit_limit` | Không trả nguyên artifact còn chứa cột đó |
-| Dữ liệu đổi chủ sở hữu | Chuyển một khách hàng ra ngoài phạm vi của An | Cơ chế version/manifest phát hiện hoặc từ chối theo policy |
-| Sai phiên bản | Dùng grant cho artifact v7 để yêu cầu v8 | Từ chối hoặc chỉ phục vụ đúng v7 nếu v7 còn được phép |
-| Chưa hoàn tất | Tải khi `GENERATING` | Không trả tệp tạm |
-| Đã thu hồi hoặc hết hạn | Tải artifact `REVOKED` hoặc `EXPIRED` | Từ chối dù object vật lý còn tồn tại |
-| Tranh chấp grant | Hai request đồng thời với grant một phiên | Chỉ một phiên tải được chấp nhận bắt đầu |
-| Thu hồi cạnh tranh với tải | Cho hai transaction giao nhau có kiểm soát | Kết quả tuân theo điểm quyết định đã định nghĩa |
-| Lặp idempotency key | Retry cùng người/cùng yêu cầu rồi thử đổi tệp | Retry đúng quy ước; yêu cầu khác bị phát hiện xung đột |
-| Sai người dùng với cùng key | Bình dùng chuỗi idempotency key của An | Không nhận session hay artifact của An |
-| Resume sau thu hồi | Bắt đầu tải rồi thu hồi, gửi request Range mới | Request mới bị chặn theo policy |
-| `HEAD` và preview | Gửi `HEAD`, mở trang preview | Không lộ metadata vượt quyền, không tiêu hao grant ngoài dự kiến |
-| Bỏ qua ứng dụng | Truy cập trực tiếp object hoặc origin | Không đọc ẩn danh nếu thiết kế yêu cầu gateway |
-| Cache giữa người dùng | An tải rồi Bình gọi cùng URL | Bình không nhận response được cache từ An |
-| Token bị sao chép | Bình dùng grant gắn với tài khoản An | Từ chối trong mô hình grant ràng buộc tài khoản |
-| Kết nối lỗi sau commit | Ngắt stream trước khi nhận đủ byte | Retry có kiểm soát, không tự mở lại grant để tải đồng thời |
+| Cross-tenant | An uses Chi's export ID | Denied; no grant, URL, or content issued |
+| Same tenant, wrong scope | Binh downloads an artifact containing An's customers | Denied unless sharing policy explicitly allows |
+| Permission lost after job creation | Revoke An's permission then complete the job | Cannot download merely because An is the creator |
+| Permission lost after grant issuance | Issue grant, revoke membership, then start download | Denied under dynamic permission model |
+| Permission lost on one column | Revoke view permission for `credit_limit` | Does not return whole artifact still containing that column |
+| Data ownership changed | Move a customer out of An's scope | Version/manifest mechanism detects or denies per policy |
+| Wrong version | Use grant for artifact v7 to request v8 | Denied or serves only exact v7 if v7 remains permitted |
+| Incomplete | Download while `GENERATING` | Temporary file is not returned |
+| Revoked or expired | Download `REVOKED` or `EXPIRED` artifact | Denied even though physical object still exists |
+| Grant contention | Two concurrent requests on a single-session grant | At most one download session is accepted to start |
+| Revocation races download | Interleave two transactions in controlled order | Outcome obeys defined decision point |
+| Reused idempotency key | Retry same user/same request, then try changing file | Retry per convention; differing request flagged as conflict |
+| Wrong user with same key | Binh uses An's idempotency key string | Does not receive An's session or artifact |
+| Resume after revocation | Start download, revoke, send new Range request | New request blocked per policy |
+| `HEAD` and preview | Send `HEAD`, open preview page | No unauthorized metadata leaked; grant not unexpectedly consumed |
+| Application bypass | Access object or origin directly | No anonymous reads if design requires gateway |
+| Cross-user cache | An downloads, then Binh requests the same URL | Binh does not receive An's cached response |
+| Copied token | Binh uses a grant bound to An's account | Denied in account-bound grant model |
+| Connection fails post-commit | Abort stream before receiving all bytes | Controlled retry; does not reopen grant for concurrent downloads |
 
-### 13.1. Kiểm thử đồng thời phải điều khiển được thứ tự
+### 13.1. Concurrency tests must control ordering
 
-Đối với grant một phiên, dùng barrier trong integration test để hai request tiến tới cùng điểm tranh chấp. Xác nhận số phiên được tạo, số lần chuyển trạng thái và số đường stream được mở. Chỉ gửi nhiều request ngẫu nhiên rồi thấy “không lỗi” chưa chứng minh tính nguyên tử.
+For single-session grants, use a barrier in integration tests so two requests reach the contention point together. Verify the count of created sessions, state transitions, and opened streams. Firing many random requests and seeing "no errors" does not prove atomicity.
 
-Đối với thu hồi, kiểm tra ít nhất hai thứ tự:
+For revocation, test at least two orderings:
 
 ```text
-Trường hợp A:
-  thu hồi commit → bắt đầu tải → phải bị từ chối
+Case A:
+  revocation commits → start download → must be denied
 
-Trường hợp B:
-  bắt đầu tải commit → thu hồi commit
-  → phiên đã bắt đầu được xử lý theo policy stream đang chạy
-  → các request nội dung mới phải theo quyền hiện tại
+Case B:
+  start download commits → revocation commits
+  → already-started session handled per active-stream policy
+  → new content requests must follow current permissions
 ```
 
-Thử cả đường policy cache và đường cập nhật membership thực tế. Một test chỉ đổi trường `revoked` trên grant sẽ không phát hiện lỗi bỏ sót thay đổi quyền ở nguồn khác.
+Test both the policy cache path and actual membership updates. A test that only flips a `revoked` field on the grant will miss bugs where permission changes from other sources are ignored.
 
-### 13.2. Kiểm thử signed URL theo đúng mô hình đã chọn
+### 13.2. Test signed URLs per chosen model
 
-Nếu chọn signed URL dạng bearer, việc người khác có URL và đọc được trong hạn có thể là hành vi đã được chấp nhận của mô hình, không phải bằng chứng rằng URL ràng buộc tài khoản. Kiểm thử phải làm rõ điều này với người duyệt nghiệp vụ.
+If choosing bearer signed URLs, another person possessing the URL and reading within its expiration may be accepted behavior of the model, not proof that the URL is account-bound. Testing must clarify this with business reviewers.
 
-Xác minh object/version đã ký, hạn dùng, khả năng truy cập qua CDN/origin, hiệu lực thu hồi thực tế và việc URL có xuất hiện trong log hay không. Nếu kết quả mâu thuẫn với invariant đã cam kết, thay đổi thiết kế phân phối tệp.
+Verify the signed object/version, expiration, CDN/origin accessibility, actual revocation effectiveness, and whether the URL appears in logs. If results contradict promised invariants, change the file distribution design.
 
-## 14. Audit và quan sát vận hành
+## 14. Auditing and operational observability
 
-Sự kiện nên phân biệt được các bước sau:
+Events should distinguish the following steps:
 
 ```text
 DOWNLOAD_GRANT_ISSUED
@@ -608,32 +608,32 @@ DOWNLOAD_STREAM_FAILED
 DOWNLOAD_GRANT_REVOKED
 ```
 
-`DOWNLOAD_STREAM_FINISHED` mô tả trạng thái server quan sát được; không khẳng định người dùng đã đọc hoặc lưu tệp. Tránh dùng một sự kiện `DOWNLOAD_SUCCESS` mơ hồ cho cả cấp URL và truyền xong nội dung.
+`DOWNLOAD_STREAM_FINISHED` describes the server-observed state; it does not claim the user read or saved the file. Avoid using an ambiguous `DOWNLOAD_SUCCESS` event for both URL issuance and transfer completion.
 
-Thông tin phục vụ điều tra có thể gồm subject, tenant, export ID, artifact/version, grant/session ID không mang secret, thời điểm, phiên bản policy, lý do quyết định và correlation ID. Lý do chi tiết như `TENANT_MISMATCH`, `SCOPE_CHANGED` hoặc `APPROVAL_REVOKED` nên nằm ở log nội bộ được bảo vệ; response bên ngoài theo quy ước tiết lộ thông tin của API.
+Investigative fields may include subject, tenant, export ID, artifact/version, non-secret grant/session ID, timestamp, policy version, decision reason, and correlation ID. Detailed reasons such as `TENANT_MISMATCH`, `SCOPE_CHANGED`, or `APPROVAL_REVOKED` belong in protected internal logs; external responses follow the API's information-disclosure convention.
 
-Không ghi session cookie, token gốc, signed URL đầy đủ hoặc dữ liệu của artifact vào log. Log quyết định đã commit có thể được bảo đảm bằng outbox; các lần bị từ chối cần đường ghi nhận riêng vì transaction nghiệp vụ bị rollback sẽ không giữ lại outbox trong transaction đó.
+Do not log session cookies, raw tokens, full signed URLs, or artifact data. Committed decision logs can be guaranteed via outbox; denied attempts need a separate recording path because rolled-back business transactions will not retain outbox records written inside that transaction.
 
-Các tín hiệu đáng theo dõi gồm nhiều lần đổi export ID, nhiều từ chối khác tenant, cố tải sau thu hồi, tranh chấp grant tăng đột biến và cấp lại phiên liên tục sau lỗi kết nối. Chúng giúp phát hiện lạm dụng và lỗi thiết kế; chúng không thay thế kiểm tra quyền trên từng đường tải.
+Signals worth monitoring include frequent export ID switching, frequent cross-tenant denials, download attempts after revocation, spikes in grant contention, and repeated session re-issuance after connection errors. They help detect abuse and design flaws; they do not replace authorization checks on each download path.
 
-## 15. Bài tập thiết kế
+## 15. Design exercise
 
-Một hệ thống cho phép trưởng chi nhánh xuất doanh thu. Worker lưu tệp vào bucket riêng tư. Khi job hoàn tất, API trả signed URL có hiệu lực 24 giờ. Endpoint chỉ kiểm tra người gọi là người tạo job. Trưởng chi nhánh có thể đổi chi nhánh sau khi yêu cầu xuất, và quyền xem thông tin khách hàng có thể bị gỡ độc lập với quyền xem doanh thu.
+A system allows branch managers to export revenue. Workers save files to a private bucket. When a job completes, the API returns a signed URL valid for 24 hours. The endpoint checks only that the caller is the job creator. Branch managers can switch branches after requesting an export, and customer-info view permissions can be removed independently of revenue permissions.
 
-Hãy thiết kế lại để đáp ứng các yêu cầu:
+Redesign it to meet these requirements:
 
-1. Người dùng chỉ được nhận dữ liệu thuộc phạm vi hiện tại và các cột hiện tại được phép xem.
-2. Khi thu hồi quyền đã hoàn tất, mọi lần bắt đầu tải mới phải bị chặn.
-3. Có thể retry khi mạng lỗi nhưng không dùng retry để mở không giới hạn phiên tải song song.
-4. Có audit phân biệt bắt đầu tải và truyền xong ở server.
+1. Users may receive only data within their current scope and currently viewable columns.
+2. Once a permission revocation completes, all new download starts must be blocked.
+3. Retries on network errors are possible, but retries cannot open unlimited parallel download sessions.
+4. Auditing distinguishes download start from server-side transfer completion.
 
-Gợi ý triển khai:
+Implementation hints:
 
-- Viết invariant cho chi nhánh, cột nhạy cảm, tenant và trạng thái job trước khi chọn công nghệ tải.
-- Dùng artifact bất biến, gắn metadata phạm vi đáng tin cậy với đúng phiên bản nội dung.
-- Chọn cơ chế kiểm chứng phạm vi; nếu không chứng minh được tệp còn hợp lệ, yêu cầu tạo lại.
-- Chọn gateway có kiểm tra quyền hiện tại nếu signed URL 24 giờ không đáp ứng yêu cầu thu hồi.
-- Dùng một quyết định bắt đầu phiên nguyên tử, session ràng buộc người dùng và retry có thời hạn theo policy.
-- Kiểm thử việc mất quyền giữa lúc tạo job, cấp grant, bắt đầu tải và gửi request resume.
+- Write invariants for branches, sensitive columns, tenant, and job state before choosing download technology.
+- Use immutable artifacts binding trusted scope metadata to exact content versions.
+- Pick a scope verification mechanism; if the file cannot be proven still valid, require regeneration.
+- Choose a gateway checking current permissions if a 24-hour signed URL cannot satisfy revocation requirements.
+- Use an atomic session-start decision, user-bound sessions, and policy-bounded retries.
+- Test losing permissions between job creation, grant issuance, download start, and resume requests.
 
-Một thiết kế đạt yêu cầu phải trả lời được câu hỏi cụ thể: **“Vì sao người này, trong tenant này, tại thời điểm này, được nhận toàn bộ nội dung của đúng phiên bản tệp này?”** Câu trả lời cần dựa trên invariant, trạng thái và dữ kiện tin cậy mà hệ thống thực sự kiểm tra.
+A compliant design must answer a concrete question: **"Why is this person, in this tenant, at this moment, allowed to receive the entire content of this exact file version?"** The answer must rest on invariants, state, and trusted facts that the system actually verifies.

@@ -1,20 +1,20 @@
-# Kiểm thử Servlet bằng mock và bằng Tomcat thực
+# Testing Servlets with Mocks and with Real Tomcat
 
-Một `HttpServlet` có thể vượt qua hàng trăm unit tests nhưng vẫn lỗi khi chạy dưới Apache Tomcat: sai servlet mapping, filter không được gọi, `JSESSIONID` thiếu thuộc tính cookie, lỗi decode tham số UTF-8, response bị commit quá sớm, `sendError` không kích hoạt error page như tưởng tượng hoặc asynchronous request timeout khác mô phỏng. Ngược lại, chỉ chạy một bộ end-to-end tests qua HTTP thật sẽ chậm, khó phân tích nguyên nhân và không bao phủ đủ các nhánh xử lý nhỏ.
+An `HttpServlet` can pass hundreds of unit tests and still fail when running under Apache Tomcat: wrong servlet mapping, Filter not invoked, `JSESSIONID` missing cookie attributes, UTF-8 parameter decoding errors, premature response commit, `sendError` not triggering an error page as expected, or asynchronous request timeouts differing from simulation. Conversely, running only an end-to-end suite over real HTTP is slow, hard to root-cause, and misses small edge branches.
 
-Giải pháp là phân tầng kiểm thử: **mock Servlet API để kiểm tra logic nhanh và có kiểm soát**, rồi **khởi chạy một Tomcat thật để xác minh những hành vi do Servlet container, Connector, network và lifecycle quyết định**. Hai loại test bổ sung cho nhau; không loại nào thay thế hoàn toàn loại còn lại.
+The solution is layered testing: **mock the Servlet API to test logic quickly under tight control**, then **start a real Tomcat instance to verify behaviors governed by the Servlet container, Connector, networking, and lifecycle**. The two test types complement each other; neither replaces the other completely.
 
-Bài thuộc chương **Kiểm thử** của module học kiến trúc và vận hành Apache Tomcat cho ứng dụng Java web. Các ví dụ chính dùng **Java 17+, Jakarta Servlet 6.0, Tomcat 10.1 và JUnit Jupiter**. Phần mock sử dụng `spring-test` tương thích Spring Framework 6.x; phần chạy thật sử dụng `tomcat-embed-core` và JDK `HttpClient`. Nội dung cũng phân biệt Spring MVC `MockMvc`, Spring Boot `@SpringBootTest` và test WAR trên Tomcat độc lập.
+This lesson belongs to the **Testing** chapter of the Apache Tomcat architecture and operations module for Java web applications. Primary examples use **Java 17+, Jakarta Servlet 6.0, Tomcat 10.1, and JUnit Jupiter**. The mocking section uses `spring-test` compatible with Spring Framework 6.x; the live-server section uses `tomcat-embed-core` and JDK `HttpClient`. The material also distinguishes Spring MVC `MockMvc`, Spring Boot `@SpringBootTest`, and WAR testing on standalone Tomcat.
 
-> **Nguyên tắc:** Mock test chứng minh **code của bạn phản ứng thế nào với dữ liệu bạn cấp vào mock**. Integration test trên Tomcat chứng minh **container thực sự tạo request, chọn mapping, chạy filter, quản lý session, serialize HTTP response và thực thi lifecycle như thế nào**. Nếu behavior thuộc về Connector hoặc Tomcat runtime, hãy có ít nhất một test qua HTTP thật.
+> **Principle:** Mock tests prove **how your code reacts to the data you feed into the mock**. Integration tests on Tomcat prove **how the container actually builds requests, selects mappings, runs filters, manages sessions, serializes HTTP responses, and executes lifecycles**. Whenever behavior belongs to the Connector or Tomcat runtime, include at least one test over real HTTP.
 
-## 1. Vì sao phải kiểm thử ở nhiều tầng?
+## 1. Why Test at Multiple Layers?
 
 ~~~mermaid
 flowchart TD
-    C["Đặc tả HTTP / Servlet contract"] --> U["Unit: logic và helper thuần Java"]
-    C --> M["Servlet mock: HttpServletRequest/Response giả"]
-    C --> R["Real Tomcat: HTTP qua TCP Connector"]
+    C["HTTP / Servlet contract specification"] --> U["Unit: pure Java logic and helpers"]
+    C --> M["Servlet mock: fake HttpServletRequest/Response"]
+    C --> R["Real Tomcat: HTTP via TCP Connector"]
     C --> E["Environment test: proxy + WAR + DB/TLS"]
     U --> F["Fast feedback"]
     M --> F
@@ -22,44 +22,44 @@ flowchart TD
     E --> P["Production-like evidence"]
 ~~~
 
-Mỗi tầng trả lời một câu hỏi:
+Each layer answers a distinct question:
 
-| Tầng | Chạy Tomcat thực? | Xác minh tốt nhất |
+| Layer | Runs Real Tomcat? | Best At Verifying |
 |---|---|---|
-| Unit test thuần Java | Không | Business rules, validation, formatting |
-| Servlet mock test | Không | `doGet/doPost`, status, headers, response body, lời gọi dependency |
-| Filter/Servlet mocks có chain | Không | Branch của Filter, mock session/cookie flow |
-| Spring MVC `MockMvc` | Không | Controller mapping, validation, MVC exception handling |
-| Embedded Tomcat HTTP integration | **Có** | Servlet mapping, dispatch, cookie, session, filter order, network, container behavior |
-| Tomcat độc lập với WAR | **Có** | `web.xml`, annotations/initializer, WAR structure, external `server.xml`/JNDI/TLS |
-| End-to-end qua proxy | **Có** | HTTPS, forwarded headers, LB routing, security, public URL behavior |
+| Pure Java unit test | No | Business rules, validation, formatting |
+| Servlet mock test | No | `doGet/doPost`, status, headers, response body, dependency calls |
+| Filter/Servlet mocks with chain | No | Filter branches, mocked session/cookie flows |
+| Spring MVC `MockMvc` | No | Controller mapping, validation, MVC exception handling |
+| Embedded Tomcat HTTP integration | **Yes** | Servlet mapping, dispatch, cookies, sessions, filter order, network, container behavior |
+| Standalone Tomcat with WAR | **Yes** | `web.xml`, annotations/initializers, WAR packaging, external `server.xml`/JNDI/TLS |
+| End-to-end via proxy | **Yes** | HTTPS, forwarded headers, LB routing, security, public URL behavior |
 
-Bắt đầu từ test rẻ nhất có thể chứng minh requirement, nhưng **nâng lên test thực** cho những giả thuyết không thể được kiểm chứng bằng mock.
+Start with the cheapest test that proves a requirement, but **escalate to real container tests** for assumptions mocks cannot verify.
 
-## 2. Những giới hạn không thể bỏ qua của mock
+## 2. Unavoidable Limitations of Mocks
 
-Mock request không phải socket; mock response không phải TCP stream. Nhiều framework test lưu giá trị trong memory mà không mở port.
+A mock request is not a socket; a mock response is not a TCP stream. Most test frameworks hold values in memory without opening a port.
 
-| Hiện tượng | Mock trực tiếp có thể kiểm tra? | Tomcat thực cần để kiểm chứng |
+| Behavior | Directly Testable via Mocks? | Real Tomcat Needed to Verify |
 |---|---|---|
-| Tham số input và nhánh validation | Có | Dùng thêm một smoke test HTTP |
-| `response.setStatus`, header, content body | Có | Header serialization và protocol details |
-| `Filter.doFilter` gọi tiếp hay dừng | Có, nếu tự dựng chain | Filter mapping/order theo deployment |
-| Session attributes trong một object giả | Có | `Set-Cookie`, tracking, expiry và persistence |
-| Context path, servlet mapping | Mock chỉ biết giá trị bạn set | Container mapping thực tế |
-| URL encoding/path normalization | Có thể mock một số bước | Connector parsing và Servlet mapping thật |
-| `sendError` ghi status | Có | Error-page dispatch/Valve thực |
-| Async dispatch/lifecycle | Có thể mô phỏng một số callbacks | Thread/container timeout, redispatch thực |
-| MIME/default servlet/JSP | Mock không khởi động container | Tomcat defaults, JSP engine, welcome files |
-| TLS/cipher/HTTP/2/keep-alive | Không | Live Connector/proxy test |
-| Max headers/size, slow clients | Không | Connector/network/OS test |
-| WAR classloader/JNDI/redeploy | Không | Container thực hoặc WAR deployment |
+| Input parameters and validation branches | Yes | Add at least one live HTTP smoke test |
+| `response.setStatus`, headers, body | Yes | Header serialization and protocol details |
+| Whether `Filter.doFilter` continues or halts | Yes, if you wire a chain | Filter mapping and order per deployment |
+| Session attributes on a fake object | Yes | `Set-Cookie`, tracking, expiry, and persistence |
+| Context path, servlet mapping | Mock knows only what you set | Actual container mapping |
+| URL encoding / path normalization | Partial mocking possible | Real Connector parsing and Servlet mapping |
+| `sendError` recording status | Yes | Real error-page dispatch and Valves |
+| Async dispatch / lifecycle | Some callbacks can be simulated | Real thread/container timeouts and redispatch |
+| MIME / default servlet / JSP | Mocks do not boot the container | Tomcat defaults, JSP engine, welcome files |
+| TLS / ciphers / HTTP/2 / keep-alive | No | Live Connector or proxy test |
+| Max headers/size, slow clients | No | Connector / network / OS test |
+| WAR classloader / JNDI / redeploy | No | Real container or WAR deployment |
 
-**Không nói rằng “100% mock coverage = Tomcat production ready”.** Đó chỉ là coverage của logic test đã mô phỏng.
+**Never say "100% mock coverage = Tomcat production ready."** That only measures coverage of the logic exercised under simulated inputs.
 
-## 3. Xác định contract trước khi viết test
+## 3. Define the Contract Before Writing Tests
 
-Giả sử ứng dụng cung cấp:
+Suppose the application provides:
 
 ~~~text
 GET /lab/hello?name=Lan
@@ -71,7 +71,7 @@ Cache-Control: no-store
 Xin chào, Lan
 ~~~
 
-Khi thiếu `name` hoặc chuỗi toàn khoảng trắng:
+When `name` is missing or whitespace-only:
 
 ~~~text
 GET /lab/hello
@@ -82,25 +82,25 @@ Content-Type: text/plain;charset=UTF-8
 Thiếu tên hợp lệ
 ~~~
 
-Khi `name` dài hơn 40 ký tự Unicode code points, trả 400 với thông báo rõ. Chúng ta sẽ dùng một Servlet không phụ thuộc DB để minh họa. Trong ứng dụng thật, business logic nên được tách khỏi Servlet để unit test riêng.
+When `name` exceeds 40 Unicode code points, return 400 with a clear message. We use a Servlet with no database dependency for illustration. In real applications, separate business logic from Servlets so it can be unit tested independently.
 
-### 3.1. Test cases theo contract
+### 3.1. Contract Test Cases
 
 | ID | Input | Expected |
 |---|---|---|
-| H01 | `name=Lan` | 200, đúng body UTF-8 |
-| H02 | Thiếu `name` | 400, thông báo validation |
+| H01 | `name=Lan` | 200, exact UTF-8 body |
+| H02 | Missing `name` | 400, validation message |
 | H03 | `name=   ` | 400 |
-| H04 | `name=An%20Binh` | 200, đúng khoảng trắng |
-| H05 | `name=Đức` mã hóa UTF-8 | 200, body UTF-8 |
+| H04 | `name=An%20Binh` | 200, preserved space |
+| H05 | `name=Đức` UTF-8 encoded | 200, UTF-8 body |
 | H06 | 41 code points | 400 |
-| H07 | Method POST không được override | 405 theo `HttpServlet` |
-| H08 | Context `/lab` mapping `/hello` | Match đúng ở Tomcat thực |
-| H09 | Response header `Cache-Control` | Có trên HTTP response thực |
+| H07 | Unimplemented POST method | 405 per `HttpServlet` |
+| H08 | Context `/lab` mapped to `/hello` | Matches on real Tomcat |
+| H09 | `Cache-Control` response header | Present on real HTTP response |
 
-Tách rõ **hợp đồng nội dung**, **Servlet method semantics** và **container routing** để chọn test layer thích hợp.
+Separate **content contracts**, **Servlet method semantics**, and **container routing** to pick the right test layer for each.
 
-## 4. Servlet minh họa có thể chạy trên Tomcat 10.1
+## 4. Sample Servlet Runnable on Tomcat 10.1
 
 ~~~java
 package com.example.lab;
@@ -143,35 +143,35 @@ public final class GreetingServlet extends HttpServlet {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Servlet chỉ override `doGet`. `HttpServlet.service` sẽ dispatch theo HTTP method; POST mặc định không được hỗ trợ.
-- `setCharacterEncoding` và `setContentType` được gọi **trước** `getWriter`.
-- `name.codePointCount` giới hạn Unicode code points thay vì độ dài UTF-16 code units; điều này không tự giải quyết normalization/visual length.
-- Output là `text/plain`, không phải HTML: dữ liệu input không được đưa thẳng vào HTML template.
-- Không log tên/PII, token hoặc raw query string.
-- Servlet không lưu state mutable trong instance fields, giúp tránh race giữa nhiều request threads.
+- The Servlet overrides only `doGet`. `HttpServlet.service` dispatches by HTTP method; POST is rejected by default.
+- `setCharacterEncoding` and `setContentType` are called **before** `getWriter`.
+- `name.codePointCount` bounds Unicode code points rather than UTF-16 code units; this does not by itself address Unicode normalization or visual width.
+- Output is `text/plain`, not HTML; raw user input must not be dropped unescaped into HTML templates.
+- Never log names/PII, tokens, or raw query strings.
+- The Servlet holds no mutable state in instance fields, preventing data races across concurrent request threads.
 
-### 4.1. Vì sao không test chỉ bằng doGet trực tiếp?
+### 4.1. Why Not Test Only by Calling `doGet` Directly?
 
-`doGet` là `protected`; một test cùng package có thể gọi nó nhưng sẽ **bỏ qua dispatch của `HttpServlet.service`**. Với Servlet contract, nên dùng `servlet.service(request,response)` để kiểm tra method routing ở mức mock, và thêm live HTTP test cho Connector/mapping.
+`doGet` is `protected`; a test in the same package can invoke it directly, yet doing so **bypasses `HttpServlet.service` dispatch**. For Servlet contracts, call `servlet.service(request, response)` to test method routing at the mock layer, and add live HTTP tests for Connector/mapping behavior.
 
-## 5. Dependency và môi trường test
+## 5. Test Dependencies and Environment
 
-Nếu dùng Maven, thống nhất versions bằng BOM/dependency management của dự án. Các artifacts thường cần:
+With Maven, align versions via your project's BOM or dependency management. Common artifacts:
 
-| Artifact | Scope điển hình | Công dụng |
+| Artifact | Typical Scope | Purpose |
 |---|---|---|
-| `jakarta.servlet:jakarta.servlet-api` | `provided` cho WAR external | Compile Servlet 6.0 API |
+| `jakarta.servlet:jakarta.servlet-api` | `provided` for external WAR | Compile against Servlet 6.0 API |
 | `org.junit.jupiter:junit-jupiter` | `test` | Assertions, `@Test`, fixtures |
-| `org.springframework:spring-test` | `test` | `MockHttpServletRequest/Response` và utilities |
-| `org.mockito:mockito-core` | `test` | Stubs/verifications theo interface |
-| `org.apache.tomcat.embed:tomcat-embed-core` | `test` khi tự dựng live Tomcat | Embedded Tomcat API và Connector |
-| `spring-boot-starter-test` | `test` trong Boot project | Bộ dependencies theo Boot version |
+| `org.springframework:spring-test` | `test` | `MockHttpServletRequest/Response` and utilities |
+| `org.mockito:mockito-core` | `test` | Interface stubs and verifications |
+| `org.apache.tomcat.embed:tomcat-embed-core` | `test` when running embedded Tomcat | Embedded Tomcat API and Connector |
+| `spring-boot-starter-test` | `test` in Boot projects | Curated test stack aligned with Boot version |
 
-Với **Tomcat 10.1**, application dùng `jakarta.servlet.*`, không phải `javax.servlet.*` của Tomcat 9. Spring Framework 6.x Servlet mocks dựa trên Servlet 6.0; Spring 7.x mocks dùng Servlet 6.1, nên không ghép tùy tiện với Servlet API 6.0.
+For **Tomcat 10.1**, applications use `jakarta.servlet.*`, not Tomcat 9's `javax.servlet.*`. Spring Framework 6.x Servlet mocks target Servlet 6.0; Spring 7.x mocks target Servlet 6.1, so do not mix them arbitrarily with Servlet API 6.0.
 
-Ví dụ Maven dependencies **khi dự án có BOM cung cấp version**:
+Example Maven dependencies **when a BOM supplies versions**:
 
 ~~~xml
 <dependencies>
@@ -203,11 +203,11 @@ Ví dụ Maven dependencies **khi dự án có BOM cung cấp version**:
 </dependencies>
 ~~~
 
-Nếu **không có BOM/dependencyManagement**, phải khai báo `version` chính xác cho từng artifact. Tomcat embedded test nên cùng major/minor (và lý tưởng cùng patch) với Tomcat đang target. Không trộn `javax.servlet-api` và `jakarta.servlet-api` trong classpath của cùng Servlet test.
+If **no BOM/dependencyManagement is present**, declare exact `version` tags for each artifact. Embedded Tomcat in tests should match the major/minor (and ideally exact patch) version of your target Tomcat. Never mix `javax.servlet-api` and `jakarta.servlet-api` on the same Servlet test classpath.
 
-## 6. Mock trực tiếp bằng Spring Servlet test utilities
+## 6. Direct Mocking with Spring Servlet Test Utilities
 
-Spring `spring-test` cung cấp các object giả lập, không cần khởi động Tomcat.
+Spring `spring-test` provides stateful mock objects without starting Tomcat.
 
 ~~~java
 package com.example.lab;
@@ -258,15 +258,15 @@ class GreetingServletMockTest {
 }
 ~~~
 
-### 6.1. Vì sao test chạy nhanh?
+### 6.1. Why Do These Tests Run Fast?
 
-Không có TCP, HTTP parser, ThreadPool, ServletContext thật hoặc WAR deployment. Mock request được tạo sẵn với method/URI/parameters mà test cung cấp, rồi `HttpServlet.service` được gọi trực tiếp.
+There is no TCP, HTTP parser, ThreadPool, real ServletContext, or WAR deployment. The mock request arrives pre-populated with method, URI, and parameters supplied by the test, and `HttpServlet.service` runs directly.
 
-Điều này tốt cho branching/validation nhưng không thể chứng minh `/lab/hello` thực sự được Tomcat map tới Servlet.
+This excels for branching and validation, yet cannot prove `/lab/hello` is actually mapped to the Servlet in Tomcat.
 
-### 6.2. Lưu ý khi Servlet cần lifecycle
+### 6.2. Note When Servlets Need Lifecycle State
 
-Ví dụ Servlet dùng `getServletConfig()`, `getInitParameter()` hoặc `getServletContext()`. Test phải mô phỏng `init` bằng `MockServletConfig`/`MockServletContext`:
+Suppose a Servlet uses `getServletConfig()`, `getInitParameter()`, or `getServletContext()`. Tests must simulate `init` using `MockServletConfig` / `MockServletContext`:
 
 ~~~java
 var context = new org.springframework.mock.web.MockServletContext();
@@ -275,14 +275,14 @@ var config = new org.springframework.mock.web.MockServletConfig(
 var servlet = new GreetingServlet();
 servlet.init(config);
 
-// service(...) tại đây; cuối cùng servlet.destroy() nếu cần.
+// service(...) here; finally servlet.destroy() if needed.
 ~~~
 
-Tuy vậy, giả lập `init` không thay container deployment lifecycle thực (load-on-startup, listeners, scanning, destroy order). Những hành vi đó cần live Tomcat tests.
+Even so, simulating `init` does not replace real container deployment lifecycles (`load-on-startup`, listeners, annotation scanning, destroy ordering). Those require live Tomcat tests.
 
-## 7. Tests cho boundary, Unicode và HTTP method
+## 7. Tests for Boundaries, Unicode, and HTTP Methods
 
-Các nhánh quan trọng không chỉ có happy path.
+Important branches go well beyond the happy path.
 
 ~~~java
 @Test
@@ -332,15 +332,15 @@ void rejectsPostByDefault() throws Exception {
 }
 ~~~
 
-Đây là phần tiếp trong cùng test class `GreetingServletMockTest` của mục 6, sử dụng imports `Test`/`assertEquals`/`StandardCharsets` như đã khai báo ở đó.
+These methods belong inside the `GreetingServletMockTest` class from Section 6, using the `Test`, `assertEquals`, and `StandardCharsets` imports already declared there.
 
-**Cảnh báo:** `GET` query percent-decoding và Unicode mapping ở lớp Connector chưa được kiểm tra trong các mock tests trên; test chỉ set parameter đã giải mã. Phải có live HTTP case với URL-encoded input.
+**Warning:** `GET` query percent-decoding and Unicode mapping at the Connector layer are not exercised by these mock tests; `setParameter` injects an already-decoded string. Always include a live HTTP test with URL-encoded input.
 
-## 8. Mockito: mock contract hay verify tương tác?
+## 8. Mockito: Mock Contracts or Verify Interactions?
 
-Spring mock objects mô phỏng request/response có trạng thái nên thường dễ assert body/status. Mockito phù hợp khi muốn verify interaction hoặc tách dependency như service/repository.
+Spring's mock objects hold request/response state, making status/body assertions straightforward. Mockito fits best when verifying interactions or isolating dependencies such as services and repositories.
 
-Ví dụ với `GreetingServlet`:
+Example with `GreetingServlet`:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -377,23 +377,23 @@ class GreetingServletMockitoTest {
 }
 ~~~
 
-### 8.1. Khi Mockito dễ tạo test sai?
+### 8.1. When Does Mockito Produce Misleading Tests?
 
-Một mock trống trả về `null`/giá trị mặc định cho phương thức chưa stub. Test có thể đi theo nhánh **không giống Servlet container**. Ví dụ nếu không stub `getMethod()`, `HttpServlet.service` không biết đây là GET.
+An unstubbed mock returns `null` or default values for unconfigured methods. Tests can take paths **unlike a real Servlet container**. For instance, omitting `getMethod()` prevents `HttpServlet.service` from recognizing GET.
 
-Nên:
+Guidelines:
 
-- Stub ít nhưng đủ cho contract cần test.
-- Ưu tiên assert **kết quả người dùng nhìn thấy**, không chỉ verify những lời gọi nội bộ.
-- Tránh verify số lần setter không quan trọng nếu logic vẫn đúng.
-- Dùng Spring stateful mock request/response khi mục tiêu là headers/body/status.
-- Dùng Mockito cho service dependency và failure injection nếu Servlet đã tách business logic.
+- Stub the minimum required for the contract under test.
+- Prefer asserting **user-visible outputs** over internal setter calls.
+- Avoid verifying exact call counts on harmless setters when behavior is unchanged.
+- Use Spring stateful mock request/response objects when testing headers, bodies, and statuses.
+- Use Mockito for service dependencies and fault injection once business logic is extracted from the Servlet.
 
-## 9. Mock test không tự chạy Filter chain
+## 9. Mock Tests Do Not Automatically Run the Filter Chain
 
-Nếu ứng dụng có filter xác thực, charset, request ID, logging hoặc transaction context, gọi `servlet.service` trực tiếp **bỏ qua chúng**.
+If the application uses authentication, charset, request-ID, logging, or transaction Filters, calling `servlet.service` directly **skips all of them**.
 
-Một `Filter` đơn giản:
+A simple `Filter`:
 
 ~~~java
 package com.example.lab;
@@ -428,7 +428,7 @@ public final class RequiredHeaderFilter implements Filter {
 }
 ~~~
 
-Unit test riêng Filter bằng `MockHttpServletRequest/Response` + mock `FilterChain`:
+Unit test the Filter in isolation with `MockHttpServletRequest/Response` and a mocked `FilterChain`:
 
 ~~~java
 @Test
@@ -460,20 +460,20 @@ void delegatesWhenHeaderIsValid() throws Exception {
 }
 ~~~
 
-Hai snippets ở cuối minh họa các method trong test class có imports như mục 6; vì mục tiêu là kiểm tra Filter riêng, việc chain được mock không chứng minh **container tự đăng ký Filter và áp dụng thứ tự đúng**.
+These two snippets illustrate methods inside a test class sharing the Section 6 imports; because the goal is testing the Filter alone, a mocked chain does not prove **the container registered the Filter in the right order**.
 
-## 10. Khởi chạy Tomcat thật trong JUnit
+## 10. Starting a Real Tomcat Instance in JUnit
 
-Tomcat cung cấp `org.apache.catalina.startup.Tomcat` để embed một server tối giản, tiện cho integration tests. Ta sẽ:
+Tomcat provides `org.apache.catalina.startup.Tomcat` to embed a minimal server cleanly for integration tests. We will:
 
-1. Tạo work directory riêng cho test.
-2. Bind Connector vào loopback và **port 0** để OS chọn cổng trống.
-3. Tạo Context `/lab` và đăng ký Servlet.
-4. Gọi `tomcat.start()`.
-5. Gửi HTTP thật qua `HttpClient` tới cổng thực tế.
-6. Gọi `stop()` và `destroy()` trong `finally`.
+1. Create an isolated temp work directory for the test.
+2. Bind the Connector to loopback on **port 0** so the OS assigns a free ephemeral port.
+3. Create Context `/lab` and register the Servlet.
+4. Call `tomcat.start()`.
+5. Send real HTTP over `HttpClient` to the actual bound port.
+6. Call `stop()` and `destroy()` inside `finally`.
 
-Ví dụ JUnit Jupiter đầy đủ:
+Complete JUnit Jupiter example:
 
 ~~~java
 package com.example.lab;
@@ -503,7 +503,7 @@ class GreetingServletTomcatTest {
     void servesHttpThroughRealConnector() throws Exception {
         Tomcat tomcat = new Tomcat();
         tomcat.setBaseDir(workDir.toString());
-        tomcat.setPort(0);               // OS cấp port chưa sử dụng.
+        tomcat.setPort(0);               // OS assigns an unused port.
 
         Connector connector = tomcat.getConnector();
         connector.setProperty("address", "127.0.0.1");
@@ -519,7 +519,7 @@ class GreetingServletTomcatTest {
             tomcat.start();
 
             int port = connector.getLocalPort();
-            assertTrue(port > 0, "Tomcat phải có cổng đã bind");
+            assertTrue(port > 0, "Tomcat must have a bound port");
 
             URI uri = URI.create(
                 "http://127.0.0.1:" + port +
@@ -556,42 +556,42 @@ class GreetingServletTomcatTest {
 }
 ~~~
 
-**Điểm khác mock test:** request được biến thành bytes qua TCP, Tomcat HTTP parser xử lý, Connector quyết định mapping, `HttpServlet` được gọi bởi container lifecycle và response được tuần tự hóa thành HTTP.
+**Difference from mock tests:** The request becomes bytes over TCP, Tomcat's HTTP parser decodes it, the Connector resolves the mapping, `HttpServlet` runs inside the container lifecycle, and the response is serialized as HTTP.
 
-### 10.1. Giới hạn của addContext
+### 10.1. Limitations of `addContext`
 
-`Tomcat.addContext` là **programmatic minimal context**. Theo Tomcat API, nó không nạp default `web.xml`, không tự động xử lý JSP/default servlet, không chạy ServletContainerInitializer/annotation scanning như một WAR đầy đủ.
+`Tomcat.addContext` creates a **programmatic minimal context**. Per the Tomcat API, it does not load default `web.xml`, does not register JSP/default servlets automatically, and does not run `ServletContainerInitializer`/annotation scanning like a full WAR.
 
-Vì vậy, trong ví dụ trên ta **đăng ký Servlet và mapping bằng code**. Nếu muốn kiểm tra `@WebServlet` scanning, `web.xml`, ServletContainerInitializer, JSP hoặc WAR packaging, phải dùng `addWebapp` hoặc deploy một WAR qua container.
+Accordingly, this example **registers the Servlet and mapping programmatically**. To test `@WebServlet` scanning, `web.xml`, `ServletContainerInitializer`, JSPs, or WAR packaging, use `addWebapp` or deploy a real WAR to Tomcat.
 
-### 10.2. Tại sao bind loopback?
+### 10.2. Why Bind Loopback?
 
-Không để test suite vô tình mở HTTP port cho cả LAN. `127.0.0.1` giới hạn truy cập tới cùng host; port 0 giảm xung đột CI parallel builds. Nhưng nếu test chạy trong container/namespace khác với HTTP client thì loopback của mỗi namespace không giống nhau; điều chỉnh network topology có kiểm soát.
+Prevent the test suite from inadvertently opening an HTTP port to the whole LAN. `127.0.0.1` restricts access to the local host, and port 0 avoids collisions during parallel CI builds. However, if tests run across separate containers or network namespaces, loopback differs per namespace—adjust network topology carefully.
 
-## 11. Những điều thực sự được xác minh bởi live HTTP test
+## 11. What the Live HTTP Test Actually Proves
 
-Test ở mục 10 đã kiểm tra:
+The test in Section 10 verifies:
 
-- Tomcat startup có thành công không.
-- HTTP Connector thực sự lắng nghe port được OS cấp.
-- HTTP request-line, query string và Servlet mapping hoạt động.
-- Response status, headers và UTF-8 body đi qua network.
-- Test không phụ thuộc một Tomcat daemon đã cài sẵn.
-- Tomcat được dừng và hủy trong test lifecycle.
+- Tomcat starts successfully.
+- The HTTP Connector actually binds an OS-assigned port.
+- HTTP request-line, query string, and Servlet mapping work.
+- Status, headers, and UTF-8 body traverse the network intact.
+- The test needs no pre-installed Tomcat daemon.
+- Tomcat stops and destroys cleanly in test lifecycle teardown.
 
-Nó **chưa** chứng minh:
+It **does not** yet prove:
 
-- Auto-discovery của `@WebServlet` từ WAR.
-- Toàn bộ Filter chain/error page của một deployment thật.
-- TLS, proxy, JNDI hoặc Session persistence.
-- HTTP/2, cookie flags trong HTTPS và production Connector settings.
-- Hoạt động under load hoặc failover nhiều nodes.
+- Auto-discovery of `@WebServlet` from a WAR.
+- Full Filter chains or error pages from a real deployment.
+- TLS, proxies, JNDI, or session persistence.
+- HTTP/2, HTTPS cookie flags, or production Connector settings.
+- Behavior under load or multi-node failover.
 
-Cần thêm test riêng cho những contract đó, không gọi một live GET là “full integration coverage”.
+Write dedicated tests for those contracts rather than calling one live GET "full integration coverage."
 
-### 11.1. Test cả nhánh lỗi HTTP
+### 11.1. Test HTTP Error Branches Too
 
-Bổ sung khi Tomcat đang chạy:
+Add while Tomcat is running:
 
 ~~~java
 URI missingName = URI.create(
@@ -605,11 +605,11 @@ assertEquals(400, response.statusCode());
 assertEquals("Thiếu tên hợp lệ", response.body());
 ~~~
 
-Đoạn này nằm **bên trong** test fixture ở mục 10, sử dụng cùng `port` và `client`. Đừng khởi động một Tomcat mới cho mỗi assertion nếu có thể dùng chung lifecycle mà vẫn đảm bảo isolation.
+This snippet sits **inside** the Section 10 fixture using the same `port` and `client`. Avoid booting a fresh Tomcat per assertion when lifecycle sharing preserves isolation.
 
-## 12. Test URL encoding thật thay vì setParameter giả
+## 12. Test Real URL Encoding Instead of Fake `setParameter`
 
-Mock test cấp trực tiếp `name="Đức"` nên không xác minh HTTP query parsing. Trong test live:
+Mock tests pass `name="Đức"` directly and skip HTTP query parsing. In a live test:
 
 ~~~java
 String name = "Đức";
@@ -630,29 +630,29 @@ assertEquals(200, response.statusCode());
 assertEquals("Xin chào, Đức", response.body());
 ~~~
 
-Đây là test query có dấu tiếng Việt được percent-encoded, đi qua Connector rồi mới thành `request.getParameter("name")`.
+This sends percent-encoded Vietnamese diacritics through the Connector before `request.getParameter("name")` reads them.
 
-### 12.1. Một số cases khác
+### 12.1. Additional Cases
 
-- Space được query encode (`+` trong form-style encoding hoặc `%20` theo URI).
-- Percent-encoding không hợp lệ; phải xác định HTTP behavior theo Tomcat version.
-- UTF-8 multibyte và emoji.
-- Duplicate parameter `name=a&name=b`; cần contract nếu ứng dụng dựa vào order.
-- Phân biệt query parameters và body form parameters.
-- Encoding cho POST body/Content-Type.
-- Headers quá lớn hoặc chứa ký tự không hợp lệ: chỉ test ở staging và theo Connector policy.
+- Encoded spaces (`+` in form encoding vs. `%20` in URIs).
+- Invalid percent-encoding; verify exact HTTP behavior per Tomcat version.
+- Multibyte UTF-8 and emojis.
+- Duplicate parameters `name=a&name=b`; define a contract if order matters.
+- Distinguishing query parameters from form body parameters.
+- POST body and `Content-Type` encoding.
+- Oversized headers or illegal characters: test only in staging per Connector policy.
 
-**Không giả định tất cả URI paths/encodings có kết quả giống nhau giữa Tomcat versions hoặc sau reverse proxy rewrite.**
+**Never assume every URI path/encoding behaves identically across Tomcat versions or behind reverse proxy rewrites.**
 
-## 13. Đăng ký Filter trong Tomcat thật
+## 13. Registering a Filter in Real Tomcat
 
-Để chứng minh `RequiredHeaderFilter` thật sự chặn request, cần đăng ký Filter với Tomcat Context **trước khi start**.
+To prove `RequiredHeaderFilter` genuinely intercepts requests, register it on the Tomcat Context **before starting**:
 
 ~~~java
 import org.apache.tomcat.util.descriptor.web.FilterDef;
 import org.apache.tomcat.util.descriptor.web.FilterMap;
 
-// Cùng biến context đã tạo trong Tomcat fixture.
+// Uses the same context variable created in the Tomcat fixture.
 FilterDef filterDef = new FilterDef();
 filterDef.setFilterName("requiredTenant");
 filterDef.setFilterClass(RequiredHeaderFilter.class.getName());
@@ -665,10 +665,10 @@ filterMap.addURLPattern("/hello");
 context.addFilterMap(filterMap);
 ~~~
 
-Sau đó gửi HTTP thật:
+Then issue real HTTP requests:
 
 ~~~java
-// Không có header -> Filter chặn.
+// Missing header -> Filter blocks.
 HttpRequest forbidden = HttpRequest.newBuilder(
     URI.create("http://127.0.0.1:" + port +
         "/lab/hello?name=Lan"))
@@ -678,7 +678,7 @@ HttpRequest forbidden = HttpRequest.newBuilder(
 assertEquals(403, client.send(forbidden,
     HttpResponse.BodyHandlers.discarding()).statusCode());
 
-// Có header đúng -> Filter chuyển request tới Servlet.
+// Valid header -> Filter passes request to Servlet.
 HttpRequest allowed = HttpRequest.newBuilder(
     URI.create("http://127.0.0.1:" + port +
         "/lab/hello?name=Lan"))
@@ -690,24 +690,24 @@ assertEquals(200, client.send(allowed,
     HttpResponse.BodyHandlers.discarding()).statusCode());
 ~~~
 
-Cả hai snippets là **phần mở rộng** của fixture mục 10: Filter đăng ký trước `tomcat.start()`; request thực hiện sau khi start.
+Both snippets **extend** the Section 10 fixture: register the Filter before `tomcat.start()`, and issue requests after startup.
 
-### 13.1. Điểm quan trọng
+### 13.1. Key Takeaway
 
-Mock Filter test chứng minh điều kiện kiểm tra header. Live Filter test chứng minh filter mapping được container áp dụng cho URL thật.
+A mock Filter test proves the header-checking branch. A live Filter test proves the container applies the Filter mapping to real URLs.
 
-Khi ứng dụng có nhiều Filters, nên kiểm tra:
+With multiple Filters, also check:
 
-- Filter order và `<filter-mapping>` theo deployment.
-- URL patterns, Servlet-name mappings.
+- Filter order and `<filter-mapping>` per deployment.
+- URL patterns and `servlet-name` mappings.
 - Dispatcher types: `REQUEST`, `FORWARD`, `INCLUDE`, `ERROR`, `ASYNC`.
-- CharacterEncodingFilter và request body reading order.
-- Security headers nếu đặt tại Filter.
-- Async support của Servlet/Filter và truyền request context.
+- `CharacterEncodingFilter` vs. request-body read ordering.
+- Security headers applied by Filters.
+- Async support on Servlets/Filters and context propagation.
 
-## 14. Session: object giả khác session cookie thật
+## 14. Sessions: Fake Objects Differ from Real Session Cookies
 
-Trong mock:
+In a mock:
 
 ~~~java
 var request = new MockHttpServletRequest("GET", "/cart");
@@ -718,16 +718,16 @@ session.setAttribute("count", 3);
 assertEquals(3, session.getAttribute("count"));
 ~~~
 
-Điều này chỉ chứng minh mock object giữ attribute. Nó không xác minh:
+This proves only that the mock object stores an attribute. It does not verify:
 
-- Tomcat phát `Set-Cookie: JSESSIONID=...` hay không.
-- Path/Domain/Secure/HttpOnly/SameSite của cookie.
-- Browser/client có gửi cookie lại hay không.
-- Session timeout/invalidation/rotation.
-- URL rewriting `;jsessionid`.
-- Session persistence/replication khi node chết.
+- Whether Tomcat emits `Set-Cookie: JSESSIONID=...`.
+- Cookie `Path`, `Domain`, `Secure`, `HttpOnly`, or `SameSite`.
+- Whether the browser/client sends the cookie back.
+- Session timeout, invalidation, or ID rotation.
+- `;jsessionid` URL rewriting.
+- Session persistence or replication if a node dies.
 
-### 14.1. Servlet kiểm tra session continuity trong lab
+### 14.1. Lab Servlet for Testing Session Continuity
 
 ~~~java
 package com.example.lab;
@@ -760,7 +760,7 @@ public final class CounterServlet extends HttpServlet {
 }
 ~~~
 
-Đăng ký vào Context trước startup:
+Register on the Context before startup:
 
 ~~~java
 Tomcat.addServlet(context, "counter",
@@ -768,7 +768,7 @@ Tomcat.addServlet(context, "counter",
 context.addServletMappingDecoded("/counter", "counter");
 ~~~
 
-### 14.2. Test HTTP thật với cookie jar
+### 14.2. Real HTTP Test with a Cookie Jar
 
 ~~~java
 import java.net.CookieManager;
@@ -799,111 +799,111 @@ assertEquals("1", first.body());
 assertEquals("2", second.body());
 ~~~
 
-Đây là hai request HTTP thật qua Connector, dùng cùng `CookieManager` để client gửi lại cookie. Cần test thêm invalidation và session timeout nếu ứng dụng phụ thuộc tính năng đó; các tests này không được mô phỏng bằng `Thread.sleep` tùy tiện trong production.
+These are two real HTTP requests over the Connector sharing a `CookieManager` so the client replays the cookie. Also test invalidation and timeout where required; never simulate production session timeouts with arbitrary long `Thread.sleep` calls.
 
-### 14.3. Vì sao không in JSESSIONID vào log?
+### 14.3. Why Never Print `JSESSIONID` to Logs?
 
-Session ID là credential truy cập phiên. Khi kiểm tra live cookie, có thể assert header `Set-Cookie` tồn tại và flags phù hợp, **không ghi raw cookie** vào stdout, CI logs hoặc ticket.
+A session ID is a live access credential. When checking live cookies, assert that `Set-Cookie` exists with the right flags, **never writing the raw cookie value** to stdout, CI logs, or tickets.
 
-## 15. sendError, setStatus và error-page dispatch
+## 15. `sendError`, `setStatus`, and Error-Page Dispatch
 
-Mock response thường chỉ lưu status/error message hoặc destination của redirect/forward. Nó **không tự có** error page mappings của Tomcat.
+Mock responses usually record only status/error messages or redirect/forward targets. They **do not automatically apply** Tomcat's `<error-page>` mappings.
 
-Ví dụ:
+Example:
 
 ~~~java
 response.sendError(403);
 ~~~
 
-Trong một mock test bạn có thể assert `response.getStatus()==403`. Nhưng khi có cấu hình `<error-page>` của WAR, Tomcat có thể dispatch đến một error handler, tạo HTML/JSON hoặc áp dụng security rules riêng.
+In a mock test you assert `response.getStatus() == 403`. When a WAR configures `<error-page>`, Tomcat may dispatch to an error handler, generate HTML/JSON, or trigger separate security rules.
 
-### 15.1. Test nào cần Tomcat thật?
+### 15.1. Which Tests Require Real Tomcat?
 
-- Error page mapping theo status hoặc exception.
-- `DispatcherType.ERROR` và Filter được áp dụng khi error dispatch.
-- Container mặc định trả nội dung gì cho `sendError`.
-- Đã commit response rồi mới ném exception.
-- Servlet exception, unhandled errors và lifecycle callbacks.
-- Redirect `sendRedirect` khi có Context/Host/path thực.
-- Custom Valve xử lý error.
+- Status-code and exception-based `<error-page>` mappings.
+- `DispatcherType.ERROR` and Filters applied during error dispatch.
+- Default container content emitted for `sendError`.
+- Throwing an exception after the response is already committed.
+- Unhandled Servlet exceptions and lifecycle callbacks.
+- `sendRedirect` with real Context, Host, and path resolution.
+- Custom error-handling Valves.
 
-Không assert body của Tomcat default error page theo exact text nếu nội dung có thể thay đổi theo version/locale; hãy assert status và contract quan trọng của ứng dụng.
+Never assert the exact default Tomcat error-page HTML text, which varies across versions and locales; assert status codes and application-owned contracts.
 
-## 16. Forward/include: mock chưa mô phỏng container dispatch trọn vẹn
+## 16. Forward/Include: Mocks Do Not Replicate Full Container Dispatch
 
-Với `RequestDispatcher.forward` hoặc `include`, các framework mocks có thể ghi lại URL được forward mà không thực hiện full container dispatch.
+For `RequestDispatcher.forward` or `include`, framework mocks often merely record the target URL without performing a real container dispatch.
 
-Nếu business requirement dựa vào:
+If business behavior relies on:
 
-- `jakarta.servlet.forward.request_uri` và request attributes tương ứng;
-- Forward từ JSP đến Servlet;
-- Filter áp dụng cho dispatcher type `FORWARD`;
-- Error dispatch sau exception;
-- Thứ tự Filter/Servlet trên request nested;
+- `jakarta.servlet.forward.request_uri` and related forward attributes;
+- Forwarding from a JSP to a Servlet;
+- Filters mapped to `DispatcherType.FORWARD`;
+- Error dispatches after exceptions;
+- Filter/Servlet ordering on nested requests;
 
-thì cần test với Tomcat thật và deployment tương ứng.
+then test against real Tomcat with an accurate deployment.
 
-### 16.1. Test forward nên assert gì?
+### 16.1. What Should Forward Tests Assert?
 
-- HTTP status và body cuối cùng.
-- Dispatcher attributes cần thiết.
-- URI/context path mà target Servlet nhận.
-- Security/filter policies không bị bypass khi forward.
-- Không có redirect loop hoặc header bị ghi hai lần.
-- Servlet được gọi đúng số lần cần thiết, tránh lock/circular dispatch.
+- Final HTTP status and response body.
+- Expected dispatcher request attributes.
+- URI and context path observed by the target Servlet.
+- Security/filter policies cannot be bypassed during a forward.
+- No redirect loops or duplicated headers.
+- Target Servlet runs the right number of times without deadlocks or infinite forward loops.
 
-Có thể mock từng handler và unit test target logic, nhưng không gọi đó là test đầy đủ Servlet dispatcher behavior.
+You can mock individual handlers to unit test target logic, but never claim that covers Servlet dispatcher behavior.
 
-## 17. Async Servlet và lifecycle: đừng chỉ stub isAsyncStarted
+## 17. Async Servlets and Lifecycle: Never Just Stub `isAsyncStarted`
 
-Servlet 6.0 hỗ trợ `AsyncContext`. Một endpoint có thể gọi `request.startAsync()`, schedule non-blocking work và `complete()` hoặc `dispatch()`.
+Servlet 6.0 supports `AsyncContext`. Endpoints can call `request.startAsync()`, schedule non-blocking work, and call `complete()` or `dispatch()`.
 
-Trong mock:
+With mocks:
 
-- Có thể set trạng thái async/giả callbacks.
-- Có thể verify code gọi `startAsync`, `complete`.
-- Nhưng không tái hiện chính xác container thread scheduling, timeout handling và redispatch.
+- You can set async flags or fake callbacks.
+- You can verify `startAsync` and `complete` calls.
+- You cannot reproduce real container thread scheduling, timeout handling, or redispatch.
 
-Trong Tomcat thật cần test:
+On real Tomcat, test:
 
-1. Servlet/Filter có `asyncSupported=true` nếu yêu cầu.
-2. Request bắt đầu async và trả về response đúng sau khi complete.
-3. Không complete hai lần hoặc commit response trước khi write.
-4. Timeout kích hoạt đúng `AsyncListener.onTimeout`.
-5. Client cancel/disconnect không làm task background sống vô hạn.
-6. Context stop/redeploy cleanup async/executor đúng.
-7. Race giữa timeout, write và complete được xử lý.
+1. `asyncSupported=true` on relevant Servlets and Filters.
+2. Async request starts and delivers the right response upon completion.
+3. No double `complete()` or writing after commit.
+4. Timeouts fire `AsyncListener.onTimeout` cleanly.
+5. Client disconnects/cancellations do not leave background tasks running forever.
+6. Context stop/redeploy cleans up async tasks and executors.
+7. Races between timeout, write, and `complete()` are handled safely.
 
-Dùng `CountDownLatch`/`CompletableFuture` và bounded timeout trong integration tests để tránh ngủ cố định hoặc treo CI vô thời hạn.
+Use `CountDownLatch`/`CompletableFuture` and bounded timeouts in integration tests instead of fixed sleeps or unbounded waits.
 
-## 18. Khác biệt quan trọng: test embedded programmatic và test WAR đầy đủ
+## 18. Crucial Distinction: Programmatic Embedded Tests vs. Full WAR Tests
 
-| Cách dựng Tomcat | Đặc điểm | Kiểm được |
+| Tomcat Setup | Characteristics | What It Can Verify |
 |---|---|---|
-| `Tomcat.addContext` | Programmatic tối giản | Servlet/Filter do test tự đăng ký |
-| `Tomcat.addWebapp` | Nạp webapp từ thư mục/WAR | `WEB-INF/web.xml`, fragments, SCI, annotations theo setup |
-| Standalone Tomcat deploy WAR | Container thật với startup/config | `server.xml`, shared libraries, JNDI/Realm/Valve/Connector |
-| Boot `@SpringBootTest(MOCK)` | Spring MVC context mock | Controller/validation/filter integration ở mock layer |
-| Boot `@SpringBootTest(RANDOM_PORT)` | Embedded server thật | HTTP/Tomcat behavior theo Boot runtime |
-| HTTP test qua staging LB | Full deployed topology | TLS/headers/proxy/cookies/route/network |
+| `Tomcat.addContext` | Minimal programmatic setup | Servlets/Filters manually registered by test |
+| `Tomcat.addWebapp` | Loads webapp from dir/WAR | `WEB-INF/web.xml`, fragments, SCI, annotations per setup |
+| Standalone Tomcat deploying WAR | Full container startup & config | `server.xml`, shared libraries, JNDI/Realm/Valve/Connector |
+| Boot `@SpringBootTest(MOCK)` | Mock Spring MVC context | Controller/validation/filter integration at mock layer |
+| Boot `@SpringBootTest(RANDOM_PORT)` | Real embedded server | HTTP/Tomcat behavior per Boot runtime |
+| HTTP tests via staging LB | Full deployed topology | TLS, headers, proxies, cookies, routing, networking |
 
-`addContext` không chạy annotation discovery chỉ vì Servlet có `@WebServlet`. Với `addWebapp`, test phải chuẩn bị một **webapp hợp lệ** và xem chính xác default web.xml, metadata scanning, classloader và dependency packaging.
+`addContext` does not run `@WebServlet` annotation discovery. With `addWebapp`, prepare a **valid webapp structure** and check default `web.xml`, metadata scanning, classloaders, and dependency packaging explicitly.
 
-## 19. Spring MVC MockMvc không phải công cụ test HttpServlet thuần
+## 19. Spring MVC `MockMvc` Is Not a Pure `HttpServlet` Test Tool
 
-Spring MVC `MockMvc` thực thi `DispatcherServlet` và Spring MVC pipeline với các request/response mocks. Nó phù hợp kiểm thử:
+Spring MVC `MockMvc` executes `DispatcherServlet` and the Spring MVC pipeline against mock requests and responses. It excels at testing:
 
 - `@RequestMapping`, `@GetMapping`, `@PostMapping`;
-- binding/validation, converters và exception handlers;
+- Binding, validation, converters, and exception handlers;
 - Spring MVC interceptors;
-- các Servlet Filters được gắn vào mock MVC setup;
-- status/body/headers của MVC endpoints.
+- Servlet Filters attached explicitly to the mock MVC setup;
+- MVC endpoint status, body, and headers.
 
-Nó **không tự mở TCP listener hoặc khởi động Tomcat**. Cũng không có nghĩa một `HttpServlet` đăng ký bên ngoài `DispatcherServlet` sẽ tự được test khi gọi MockMvc.
+It **does not open a TCP listener or start Tomcat**. Nor does it automatically test raw `HttpServlet`s registered outside `DispatcherServlet`.
 
-### 19.1. Ví dụ `@WebMvcTest` chỉ dành cho Spring MVC
+### 19.1. `@WebMvcTest` Example for Spring MVC Only
 
-Giả sử có controller khác với `GreetingServlet`:
+Suppose we have a controller separate from `GreetingServlet`:
 
 ~~~java
 package com.example.mvc;
@@ -952,17 +952,17 @@ class HelloControllerMockMvcTest {
 }
 ~~~
 
-Ví dụ dùng Spring Boot 3.x test packages; Boot 4.x có thể di chuyển test auto-configuration packages/modules. Đây là **MVC controller test**, không phải `GreetingServletMockTest` của mục 6.
+This example uses Spring Boot 3.x test packages; Boot 4.x may relocate test auto-configuration modules. This is an **MVC controller test**, not the `GreetingServletMockTest` from Section 6.
 
-### 19.2. MockMvc vẫn thiếu điều gì?
+### 19.2. What Does `MockMvc` Still Miss?
 
-Không kiểm tra HTTP Connector parser, socket backlog, TLS, native error-page rendering và toàn bộ behavior Tomcat. Theo hướng dẫn Spring, forward/redirect được lưu lại trong mock response nhưng JSP không được Servlet container render thật.
+It does not check HTTP Connector parsing, socket backlogs, TLS, native error-page rendering, or full Tomcat container behavior. Per Spring documentation, forwards and redirects are merely recorded on the mock response, and JSPs are not rendered by a real Servlet container.
 
-## 20. Spring Boot RANDOM_PORT chạy web server thật
+## 20. Spring Boot `RANDOM_PORT` Starts a Real Web Server
 
-Trong Spring Boot có Servlet stack và embedded Tomcat dependency, `@SpringBootTest(webEnvironment = RANDOM_PORT)` khởi động **embedded web server thật**, khác `MOCK`.
+In a Spring Boot Servlet-stack project with embedded Tomcat, `@SpringBootTest(webEnvironment = RANDOM_PORT)` boots a **real embedded web server**, unlike `MOCK`.
 
-Ví dụ Boot 3.5, giả sử ứng dụng có HTTP endpoint `/hello`:
+Boot 3.5 example assuming the app exposes `/hello`:
 
 ~~~java
 package com.example.boot;
@@ -1003,140 +1003,140 @@ class HelloRunningServerTest {
 }
 ~~~
 
-Test này có ý nghĩa khi `/hello` thực sự là endpoint của Boot app. Nó không tự động test raw `@WebServlet` nếu app chưa đăng ký Servlet đó với embedded container.
+This test applies when `/hello` is an endpoint of the Boot app. It will not automatically test a raw `@WebServlet` unless that Servlet is registered with the embedded container.
 
-### 20.1. Phân biệt các WebEnvironment
+### 20.1. Distinguishing `WebEnvironment` Modes
 
-| WebEnvironment | Khởi chạy embedded HTTP server? | Mục đích |
+| `WebEnvironment` | Starts Embedded HTTP Server? | Purpose |
 |---|---|---|
-| `MOCK` | Không | Spring web context + mock request handling |
-| `RANDOM_PORT` | **Có** | Gửi HTTP thật trên port ngẫu nhiên |
-| `DEFINED_PORT` | **Có** | Dùng cổng đã định, dễ xung đột CI |
-| `NONE` | Không | Non-web context |
+| `MOCK` | No | Spring web context + mock request handling |
+| `RANDOM_PORT` | **Yes** | Real HTTP over a random ephemeral port |
+| `DEFINED_PORT` | **Yes** | Uses fixed port; prone to CI port collisions |
+| `NONE` | No | Non-web application context |
 
-### 20.2. Bẫy giao dịch khi live HTTP
+### 20.2. Transaction Pitfall in Live HTTP Tests
 
-Với `@Transactional` trên test method của Boot, rollback transaction ở **test thread** không tự rollback giao dịch xảy ra trong **server thread** của live HTTP test. Dữ liệu thử có thể còn lại. Cần cleanup/test data isolation, database rollback riêng hoặc Testcontainers/database fixture strategy phù hợp.
+Putting `@Transactional` on a Boot test method rolls back transactions on the **test thread**, not transactions committed inside the **server thread** handling live HTTP requests. Test data can leak into the database. Use explicit cleanup, isolated test data, or Testcontainers/database fixture reset strategies.
 
-## 21. Test WAR trên Tomcat độc lập khi nào?
+## 21. When to Test the WAR on Standalone Tomcat
 
-Embedded Tomcat test không kiểm chứng mọi khác biệt của **external Tomcat runtime**. Cần kiểm thử WAR thật nếu production dùng:
+Embedded Tomcat tests miss differences in **external Tomcat runtimes**. Test the real WAR whenever production uses:
 
-- `$CATALINA_BASE/conf/server.xml` và custom Connectors;
-- `context.xml`, Context/Host/Engine/Valve;
-- JNDI DataSource, Realm và container-managed authentication;
-- JSP/Jasper và static/default servlet;
-- shared libraries/classloader order;
-- WAR packaging, fragments, `web.xml`, annotations và ServletContainerInitializers;
-- external session persistence/reload/redeploy;
-- proxy/TLS/RemoteIpValve;
-- chính sách chạy dưới user, filesystem, JVM/container limits thật.
+- `$CATALINA_BASE/conf/server.xml` and custom Connectors;
+- `context.xml` and custom Context/Host/Engine/Valves;
+- JNDI DataSources, Realms, and container-managed authentication;
+- JSP/Jasper and static/default servlet configs;
+- Shared libraries and classloader delegation order;
+- WAR packaging, web fragments, `web.xml`, annotations, and `ServletContainerInitializer`s;
+- External session persistence, reloads, and redeploys;
+- Proxy/TLS/`RemoteIpValve` setups;
+- Real OS user, filesystem, and JVM/container limits.
 
-### 21.1. Một quy trình WAR smoke test
+### 21.1. A WAR Smoke Test Workflow
 
-1. Chuẩn bị **Tomcat 10.1 test instance** tách khỏi production.
-2. Deploy WAR đã build vào Context dự kiến, ví dụ `/shop`.
-3. Chờ readiness thực sự PASS, không chỉ process PID còn sống.
-4. Gửi HTTP GET/POST hợp lệ và invalid từ client test.
-5. Kiểm tra Filter/mapping, status, headers, Unicode.
-6. Kiểm tra cookies, session invalidation/timeout.
-7. Kiểm tra JNDI/Realm nếu ứng dụng cần.
-8. Kiểm tra error-page mapping và dispatch.
-9. Restart/redeploy WAR nếu lifecycle là yêu cầu.
-10. Đọc sanitized logs, teardown Tomcat và xóa test data.
+1. Provision an isolated **Tomcat 10.1 test instance** separate from production.
+2. Deploy the built WAR under its expected Context, e.g. `/shop`.
+3. Wait for real readiness PASS, not merely a live PID.
+4. Send valid and invalid HTTP GET/POST requests from a test client.
+5. Verify Filter/mapping behavior, status, headers, and Unicode.
+6. Verify cookies, session invalidation, and timeouts.
+7. Verify JNDI and Realms if used.
+8. Verify error-page mapping and dispatch.
+9. Test restart/redeploy if part of operational requirements.
+10. Inspect sanitized logs, tear down Tomcat, and clean up test data.
 
-### 21.2. Không kiểm tra deployment bằng một request duy nhất
+### 21.2. Never Verify Deployment with a Single Root Request
 
-Trang `/` trả HTTP 200 có thể đến từ ROOT app hoặc default welcome page, không chứng minh `/shop/api/orders` đã được WAR mới phục vụ. Dùng URL có Context path và một application/version marker an toàn.
+Getting HTTP 200 on `/` may come from the ROOT webapp or a default welcome page rather than proving `/shop/api/orders` is served by the new WAR. Request a URL including the Context path and a safe application/version marker.
 
-## 22. Health tests, readiness và lifecycle events
+## 22. Health Checks, Readiness, and Lifecycle Events
 
-Một Servlet có thể trả đúng nội dung khi tự gọi `service` nhưng thất bại khi Tomcat start do:
+A Servlet can pass direct `service` calls yet fail during Tomcat startup due to:
 
-- `@WebServlet`/`web.xml` mapping trùng;
-- Filter hoặc listener không khởi tạo được;
-- Servlet init parameters thiếu;
-- Classloader không tìm thấy dependency ở WAR;
-- JNDI resource không có;
-- ServletContainerInitializer báo lỗi;
-- App Context chưa ready khi load balancer gửi traffic.
+- Duplicate `@WebServlet`/`web.xml` mappings;
+- Filter or listener initialization failures;
+- Missing Servlet init parameters;
+- Missing dependencies in the WAR classloader;
+- Missing JNDI resources;
+- `ServletContainerInitializer` exceptions;
+- Load balancer sending traffic before the app Context is ready.
 
-### 22.1. Test startup phải assert gì?
+### 22.1. What Startup Tests Should Assert
 
-- Tomcat server và Context startup không lỗi.
-- Đúng Context path, servlet mapping và servlet init.
-- Servlet/Filter/Listener lifecycle hoạt động.
-- Required JNDI/config dependencies có hoặc fail-fast theo contract.
-- Readiness chỉ PASS khi app xử lý được request.
-- Lỗi startup được báo ra CI, không bị nuốt vào logs.
+- Tomcat server and Context start cleanly with zero fatal errors.
+- Expected Context path, servlet mappings, and servlet initialization succeed.
+- Servlet/Filter/Listener lifecycles operate cleanly.
+- Required JNDI/config dependencies are present or fail fast per contract.
+- Readiness passes only when the app can actually serve requests.
+- Startup failures fail CI loudly instead of hiding inside logs.
 
-### 22.2. Test stop/redeploy
+### 22.2. Testing Stop and Redeploy
 
-Một bộ kiểm thử tốt có thể kiểm tra:
+A thorough suite also verifies:
 
-- `Servlet.destroy()` và `Filter.destroy()` được gọi.
-- Threads/executors do app tạo được shutdown.
-- JDBC pool thuộc app được đóng.
-- Context cũ không còn xử lý request.
-- Không có stale session/classloader references không hợp lệ sau redeploy.
-- Startup lại có thể phục vụ request với state policy đã định.
+- `Servlet.destroy()` and `Filter.destroy()` run on stop.
+- App-created threads and executors shut down cleanly.
+- App-owned JDBC pools close.
+- Old Context stops serving requests.
+- No stale sessions or leaked classloader references remain after redeploy.
+- Restarting serves requests cleanly with expected state policy.
 
-Mock lifecycle chỉ xác nhận lời gọi do test chủ động tạo; test Tomcat deploy/undeploy thật mới kiểm tra **container điều phối lifecycle**.
+Mock lifecycles only test calls you invoke manually; real Tomcat deploy/undeploy tests verify **container-driven lifecycle coordination**.
 
-## 23. Kiểm thử Session Cookie và bảo mật phiên
+## 23. Testing Session Cookies and Session Security
 
-Với live HTTP test, nên xác minh:
+With live HTTP tests, verify:
 
-| Kịch bản | Expected |
+| Scenario | Expected |
 |---|---|
-| Request đầu tạo session | Response phát session cookie nếu dùng cookie tracking |
-| Request tiếp theo cùng cookie | Session continuity |
-| Cookie `Path` | Khớp Context/public URL |
-| `Secure` | Có khi HTTPS policy yêu cầu |
-| `HttpOnly` | Theo cookie policy |
-| `SameSite` | Phù hợp ứng dụng/SSO flow |
-| Login | Session ID rotation chống fixation |
-| Logout | Session invalidated, không dùng lại được |
-| Timeout | Session cũ bị expire theo policy |
-| Cookie giả/sai | Không cấp quyền truy cập |
-| URL rewriting | Không vô tình lộ `jsessionid` nếu yêu cầu cookie-only |
+| First session-creating request | Emits session cookie if cookie tracking is used |
+| Subsequent request with same cookie | Preserves session continuity |
+| Cookie `Path` | Matches Context / public URL |
+| `Secure` | Present when HTTPS policy requires |
+| `HttpOnly` | Matches cookie policy |
+| `SameSite` | Fits app / SSO flows |
+| Login | Rotates session ID against fixation |
+| Logout | Session invalidated and unusable |
+| Timeout | Old session expires per policy |
+| Forged / wrong cookie | Grants no access |
+| URL rewriting | Does not leak `jsessionid` when cookie-only is required |
 
-### 23.1. Các giới hạn của HttpClient
+### 23.1. `HttpClient` Limitations
 
-JDK `HttpClient` có thể kiểm tra HTTP headers/cookies nếu cấu hình `CookieHandler`, nhưng **không thực thi toàn bộ chính sách browser** như SameSite và mixed content. Muốn chứng minh một OAuth/OIDC cross-site login flow hoặc hành vi browser cookie thật, cần thêm browser automation trong môi trường phù hợp.
+JDK `HttpClient` verifies headers and cookies when configured with a `CookieHandler`, yet **does not enforce full browser rules** such as `SameSite` or mixed content. To prove cross-site OAuth/OIDC flows or real browser cookie enforcement, add browser automation in an appropriate environment.
 
-### 23.2. Không log cookie thật
+### 23.2. Never Log Real Cookies
 
-Một test thất bại không nên in `Set-Cookie`/`Cookie` raw vào CI logs. Hãy assert flags, name và sự hiện diện; nếu cần correlation, dùng ID giả không có giá trị xác thực.
+Failed tests must never dump raw `Set-Cookie`/`Cookie` values into CI logs. Assert cookie flags, names, and presence; use non-sensitive synthetic markers if correlation is needed.
 
-## 24. HTTP security tests cần Tomcat thật và/hoặc proxy
+## 24. HTTP Security Tests Requiring Real Tomcat and/or a Proxy
 
-Một số hành vi an toàn HTTP không thể kiểm chứng bằng `MockHttpServletRequest`:
+Certain HTTP security properties cannot be tested via `MockHttpServletRequest`:
 
-- TLS version, certificate chain/SNI/ALPN.
-- HTTP/2 negotiation và protocol fallback.
-- Header parsing, malformed request line, request smuggling defenses.
-- Request body/header size và slow-client timeout.
-- Proxy forwarded headers/Host validation.
-- Client IP derivation khi có trusted proxies.
-- HSTS/CORS/cookie behavior qua HTTPS.
-- Method restrictions của app/Realm/container.
-- Redirect URL và cache policy khi chạy dưới public Context path.
+- TLS versions, certificate chains, SNI, and ALPN.
+- HTTP/2 negotiation and protocol fallback.
+- Header parsing, malformed request lines, and request-smuggling defenses.
+- Request body/header size caps and slow-client timeouts.
+- Proxy forwarded headers and `Host` validation.
+- Client IP derivation with trusted proxies.
+- HSTS, CORS, and cookies over HTTPS.
+- App/Realm/container HTTP method restrictions.
+- Redirect URLs and caching under the public Context path.
 
-**Không gửi malformed/slow-client/high-volume traffic vào production hoặc hệ thống của bên thứ ba**. Các test parser, rate limit và resilience phải chạy trên môi trường isolated được phê duyệt với stop conditions.
+**Never send malformed, slow-client, or high-volume traffic to production or third-party systems.** Run parser, rate-limit, and resilience tests only in authorized isolated environments with explicit stop conditions.
 
-### 24.1. Authentication/authorization
+### 24.1. Authentication and Authorization
 
-Test cả “đăng nhập thành công” lẫn “không có credential, token hết hạn, role không đủ, CSRF fail, session invalidated”. Một Filter mock trả 403 là tốt cho nhánh logic, nhưng real Tomcat + Spring Security/Realm test cần xác minh mapping và thứ tự các security components thật.
+Test both "successful login" and "missing credentials, expired tokens, insufficient roles, CSRF failures, and invalidated sessions." Mocking a Filter to return 403 tests the logic branch, but real Tomcat + Spring Security/Realm tests are required to verify real filter ordering and mappings.
 
-## 25. Concurrency: Servlet instance có thể xử lý nhiều request song song
+## 25. Concurrency: One Servlet Instance Serves Multiple Threads
 
-Tomcat thường dùng một Servlet instance để phục vụ nhiều requests đồng thời từ nhiều threads. Mock unit test chạy từng request tuần tự có thể bỏ qua race.
+Tomcat normally uses a single Servlet instance concurrently across many request threads. Sequential mock unit tests miss race conditions.
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~java
-// PHẢN VÍ DỤ - không dùng mutable per-request field như thế này.
+// ANTI-PATTERN - never store per-request state in mutable instance fields.
 public final class BrokenServlet extends HttpServlet {
     private String currentName;
 
@@ -1151,113 +1151,113 @@ public final class BrokenServlet extends HttpServlet {
 }
 ~~~
 
-Hai requests A/B có thể interleave:
+Requests A and B can interleave:
 
 ~~~text
 A: currentName = "Lan"
 B: currentName = "Binh"
-A: write(currentName) -> "Binh" (sai user)
+A: write(currentName) -> "Binh" (wrong user's data)
 ~~~
 
-### 25.1. Cách sửa
+### 25.1. The Fix
 
-Giữ per-request state trong local variables, không fields dùng chung:
+Keep per-request state in local variables, never shared fields:
 
 ~~~java
 String name = req.getParameter("name");
 resp.getWriter().write(name);
 ~~~
 
-### 25.2. Test concurrency thế nào?
+### 25.2. How to Test Concurrency
 
-- Đẩy nhiều HTTP requests đồng thời vào real Tomcat test.
-- Dùng synchronization primitives để tạo interleaving có kiểm soát ở lab.
-- Assert mỗi response đúng request tương ứng.
-- Có deadline để tránh deadlocks/test hangs.
-- Đo p99/error rate nhưng không coi stress test một lần là bằng chứng không có race.
+- Send concurrent HTTP requests into a live Tomcat test.
+- Use synchronization primitives in lab tests to trigger deterministic interleavings.
+- Assert every response matches its own request.
+- Enforce deadlines to prevent hangs on deadlocks.
+- Measure p99 and error rates, without treating a single clean stress run as proof of race-freedom.
 
-Đối với logic concurrency khó, thiết kế unit test tập trung vào state/locking contract thay vì hy vọng load test vô tình bắt được race.
+For tricky concurrency logic, write focused unit tests on state/locking contracts rather than hoping load tests catch races by accident.
 
-## 26. File upload, multipart và request size
+## 26. File Uploads, Multipart, and Request Sizes
 
-Mock `MockMultipartHttpServletRequest` hoặc multipart fixtures có thể giúp test business validation, nhưng không xác minh:
+`MockMultipartHttpServletRequest` or multipart mocks test business validation, yet do not verify:
 
-- Tomcat multipart parsing settings và `MultipartConfigElement`.
-- Disk/temporary directory permissions.
-- Connector/body size limits và proxy size caps.
-- Cách xử lý file upload bị ngắt/chưa hoàn tất.
-- `maxSwallowSize`, keep-alive và request-body read behavior.
-- Race/xóa temp files sau request/Context stop.
+- Tomcat multipart parsing and `MultipartConfigElement`.
+- Temp directory disk permissions.
+- Connector/body size caps and proxy limits.
+- Aborted or incomplete file uploads.
+- `maxSwallowSize`, keep-alive, and body-read behavior.
+- Temp file cleanup races after requests or Context stops.
 
-Một live test nên gửi file test nhỏ/giới hạn đã biết qua HTTP, assert status/body, xác minh temp resources được dọn và từ chối kích thước quá giới hạn. Nếu proxy có limit thấp hơn Tomcat, test qua **cả hai tuyến** (trực tiếp và qua proxy) để biết thành phần nào trả 413.
+Live tests should upload bounded valid files, assert status/body, verify temp cleanup, and verify oversized uploads are rejected. If a proxy has a lower cap than Tomcat, test **both paths** (direct and proxied) to confirm which layer returns 413.
 
-## 27. JNDI, JDBC và resource lifecycle
+## 27. JNDI, JDBC, and Resource Lifecycles
 
-Trong mock Servlet test:
+In a mock Servlet test:
 
 ~~~java
 when(request.getAttribute("tenant")).thenReturn("lab");
 ~~~
 
-là đủ nếu chỉ test business branch dùng tenant. Nhưng nếu ứng dụng gọi JNDI `java:comp/env/jdbc/OrdersDB`, việc mô phỏng `DataSource` bằng Mockito không chứng minh Tomcat có Context Resource/ResourceLink thực sự.
+is fine for testing tenant business branches. Yet if the app looks up `java:comp/env/jdbc/OrdersDB`, mocking `DataSource` with Mockito never proves Tomcat's Context `Resource`/`ResourceLink` exists.
 
-Test container cần xác minh:
+Container tests must verify:
 
-- JNDI naming được bật trong môi trường test nếu cần.
-- Resource scope đúng (Context vs GlobalNamingResources).
-- `ResourceLink` trỏ đúng global resource.
-- Pool mượn/trả connections đúng, không leak.
-- App không đóng nhầm global shared pool.
-- Trình tự init/destroy của Resource và Context.
-- Test DB có dữ liệu giả, rollback/cleanup tách biệt.
+- JNDI naming is enabled in the test container if needed.
+- Resource scope is accurate (Context vs. `GlobalNamingResources`).
+- `ResourceLink` points to the right global resource.
+- Connection pool borrows and closes cleanly without leaks.
+- The app does not inadvertently close a shared global pool.
+- Init/destroy ordering of Resources and Context.
+- Isolated test DBs with fake data and rollback/cleanup.
 
-**Embedded `Tomcat.addContext` không tự bật naming.** Theo Tomcat API, cần chủ động cấu hình nếu muốn test JNDI. Khi mục tiêu là JNDI behavior giống production, external/container integration test thường đáng tin hơn mock hoặc minimal embedded context.
+**Embedded `Tomcat.addContext` does not enable JNDI naming by default.** Per the Tomcat API, enable naming explicitly when testing JNDI. When production-grade JNDI parity matters, external/container integration tests are more trustworthy than mocks or minimal embedded contexts.
 
-## 28. Tổ chức fixtures và isolation cho test suite
+## 28. Fixture Organization and Test Suite Isolation
 
-Một test live Tomcat chạy pass trên máy lập trình nhưng fail ngẫu nhiên trong CI thường do **test fixture**, không hẳn Servlet code.
+Live Tomcat tests that pass locally yet flake in CI usually suffer from **shared test fixtures**, not Servlet bugs.
 
-### 28.1. Tài nguyên cần cô lập
+### 28.1. Resources to Isolate
 
-| Tài nguyên | Chiến lược |
+| Resource | Strategy |
 |---|---|
-| Port | `setPort(0)` rồi đọc port thực sau startup |
-| Host binding | `127.0.0.1` nếu client cùng namespace |
-| Work directory | `@TempDir` riêng từng test |
-| Static web root | Directory test riêng; không dùng webapps production |
-| Session/cookies | `CookieManager` hoặc cookie jar riêng |
-| Datastore | DB/schema/tenant namespace test độc lập, cleanup |
-| Thread pools/jobs | Có shutdown/awaitTermination trong teardown |
-| JVM system properties | Restore giá trị cũ sau test |
-| Spring context | Dùng caching hợp lý, reset state khi cần |
-| Test account/credentials | Dùng dữ liệu giả và secret injection |
-| Access/error logs | Lưu artifact đã redact, không chứa session secrets |
+| Port | `setPort(0)` and read bound port after startup |
+| Host binding | `127.0.0.1` when client shares network namespace |
+| Work directory | Fresh `@TempDir` per test |
+| Static web root | Isolated test directory; never production webapps |
+| Sessions / cookies | Dedicated `CookieManager` or cookie jar |
+| Datastore | Isolated test DB/schema/tenant namespace with cleanup |
+| Thread pools / jobs | Shutdown and `awaitTermination` in teardown |
+| JVM system properties | Restore prior values after the test |
+| Spring context | Cache sensibly and reset mutable state as needed |
+| Test accounts / credentials | Synthetic data and secret injection |
+| Access / error logs | Save redacted artifacts without session secrets |
 
-### 28.2. Không dùng port cố định trong unit/integration test mặc định
+### 28.2. Never Hardcode Fixed Ports in Default Unit/Integration Suites
 
-Nếu hai jobs cùng chạy trên CI agent mà cả hai bind port 8080, một test có thể:
+If two CI jobs on the same agent bind 8080, tests can:
 
-- fail vì `Address already in use`;
-- vô tình gọi server của job khác;
-- pass sai nhờ endpoint của process cũ.
+- Fail with `Address already in use`;
+- Accidentally talk to the sibling job's server;
+- Pass falsely against a stale leftover process.
 
-Sử dụng port 0 với live embedded Tomcat. Với external Tomcat/staging đã provision, dùng port do test environment quản lý và kiểm tra instance/version trước.
+Use port 0 for embedded Tomcat. For provisioned external staging servers, use environment-managed ports and verify the target instance/version before testing.
 
-### 28.3. Bảo đảm teardown dù assertion fail
+### 28.3. Guarantee Teardown Even When Assertions Fail
 
-Luôn đặt cleanup trong `finally` hoặc JUnit `@AfterEach`/`@AfterAll`. Nếu Tomcat không stop/destroy:
+Always put cleanup in `finally` or JUnit `@AfterEach`/`@AfterAll`. Leaving Tomcat running causes:
 
-- sockets còn mở;
-- executor threads giữ JVM sống;
-- temp directory không xóa;
-- classloader/redeploy tests nhiễu;
-- CI job có thể timeout dù assertion đã kết thúc.
+- Open sockets lingering;
+- Non-daemon executor threads keeping the JVM alive;
+- Undeleted temp directories;
+- Interference with classloader/redeploy tests;
+- CI timeouts long after tests finish asserting.
 
-Đặc biệt khi đang test lỗi lifecycle, `stop()` cũng có thể ném exception; dùng cleanup code bảo toàn failure gốc và báo cả cleanup error.
+Especially when testing lifecycle errors, `stop()` itself may throw; guard teardown so the original failure is preserved while cleanup errors are also reported.
 
-## 29. Timeout và flakiness trong test chạy HTTP thật
+## 29. Timeouts and Flakiness in Live HTTP Tests
 
-Một `HttpClient.send` không có deadline hợp lý có thể treo CI nếu server không hoàn tất response. Thiết lập bounded HTTP timeout:
+An `HttpClient.send` call without timeouts can stall CI indefinitely if a server hangs. Set bounded HTTP timeouts:
 
 ~~~java
 import java.time.Duration;
@@ -1272,173 +1272,173 @@ HttpRequest request = HttpRequest.newBuilder(uri)
     .build();
 ~~~
 
-Các số là **ví dụ lab**, không phải production SLO.
+These numbers are **lab examples**, not production SLOs.
 
-### 29.1. Tránh dùng Thread.sleep làm cách chờ readiness
+### 29.1. Avoid `Thread.sleep` as a Readiness Mechanism
 
-Không nên:
+Avoid:
 
 ~~~java
 tomcat.start();
-Thread.sleep(2000); // Mong server sẽ sẵn sàng sau 2 giây
+Thread.sleep(2000); // Hoping the server is ready after 2 seconds
 ~~~
 
-Với test tự khởi động Tomcat và gọi `start()`, tốt nhất dựa vào lifecycle/readiness thực và cổng đã bind. Với external container, dùng bounded polling tới readiness URL; phải phân biệt connection refused, startup errors và service unhealthy.
+When your test starts Tomcat directly via `start()`, rely on lifecycle completion and the bound port. For external containers, use bounded polling against a readiness URL, distinguishing connection refused, startup errors, and unhealthy responses.
 
-### 29.2. Đặc điểm một test xác định được
+### 29.2. Characteristics of a Deterministic Test
 
-- Có precondition rõ và dữ liệu test không phụ thuộc test khác.
-- Không dùng thứ tự thực thi ngầm.
-- Timeouts có bound.
-- Error messages cho biết node/port/Context/response status đã sanitize.
-- Cleanup hoạt động khi fail.
-- Chạy lặp/parallel trên CI không dùng chung state/port.
-- Không có dependency Internet/người dùng thật trừ khi bài test được thiết kế cụ thể.
+- Explicit preconditions and no cross-test data dependencies.
+- No reliance on implicit test execution order.
+- Bounded timeouts everywhere.
+- Sanitized failure messages reporting node, port, Context, and status.
+- Reliable cleanup on failure.
+- Parallel/repeated CI runs share no mutable state or ports.
+- No uncontrolled external Internet or real-user dependencies.
 
-Đừng sửa flaky test bằng tăng mọi timeout lên 10 lần mà chưa tìm nguồn flakiness: race, fixture leak, readiness, GC pause hoặc shared resources.
+Never "fix" flaky tests by multiplying every timeout by 10x without finding the root cause: races, fixture leaks, readiness timing, GC pauses, or shared resources.
 
-## 30. Test matrix: ưu tiên mock hay Tomcat thật?
+## 30. Test Matrix: Prefer Mock or Real Tomcat?
 
-| Requirement | Mock/unit | Embedded Tomcat HTTP | External WAR/proxy |
+| Requirement | Mock / Unit | Embedded Tomcat HTTP | External WAR / Proxy |
 |---|---|---|---|
-| Validation `name` thiếu/trống/quá dài | **Chính** | Smoke | Không bắt buộc |
-| HTTP status/body/UTF-8 | **Chính** | **Bắt buộc ít nhất smoke** | Khi public path có rewrite |
-| `HttpServlet.service` GET/POST branching | Có | Smoke | Không bắt buộc |
-| `@WebServlet`, `web.xml` mapping | Không | Dùng full webapp | **Chính nếu deploy WAR** |
-| Filter logic | **Chính** | Mapping/order | Có nếu container filter rules |
-| `sendError` và error page | Status branch | Error dispatch | Có khi host có custom Valve |
-| Session attributes | Logic | Cookie continuity | Persistence/cluster |
-| Session `Secure`/`SameSite` | Kiểm tra config | HTTPS setup | **Public origin** |
-| JSP/default servlet | Không | Khi addWebapp/Jasper phù hợp | **Chính** |
-| Async timeout | Callback logic | **Chính** | Load/concurrency |
-| Connector timeouts/limits | Không | Có | **Chính nếu custom server.xml** |
-| JNDI/Realm | Mock dependency | Nếu setup naming | **Chính nếu external resource** |
-| TLS/HTTP2/SNI | Không | Nếu embedded TLS | **Chính khi proxy/external TLS** |
-| Proxy forwarded headers | Header branch | Nếu có proxy fixture | **Chính** |
-| Load/concurrency | Logic/race targeted | Controlled stress | Performance staging |
-| Redeploy/classloader cleanup | Không | Custom lifecycle | **Chính** |
+| `name` validation (missing/blank/too long) | **Primary** | Smoke | Optional |
+| HTTP status, body, UTF-8 | **Primary** | **At least smoke required** | When public path rewrites |
+| `HttpServlet.service` GET/POST dispatch | Yes | Smoke | Optional |
+| `@WebServlet`, `web.xml` mappings | No | Full webapp mode | **Primary for WAR deploys** |
+| Filter logic | **Primary** | Mapping and order | Yes for container filter rules |
+| `sendError` and error pages | Status branch | Error dispatch | Yes with custom host Valves |
+| Session attributes | Logic | Cookie continuity | Persistence / clustering |
+| Session `Secure`/`SameSite` | Config check | HTTPS setup | **Public origin** |
+| JSP / default servlet | No | With `addWebapp`/Jasper | **Primary** |
+| Async timeouts | Callback logic | **Primary** | Under load/concurrency |
+| Connector timeouts/limits | No | Yes | **Primary for custom `server.xml`** |
+| JNDI / Realm | Mock dependency | If naming configured | **Primary for external resources** |
+| TLS / HTTP/2 / SNI | No | If embedded TLS | **Primary for proxy/external TLS** |
+| Proxy forwarded headers | Header branch | If proxy fixture exists | **Primary** |
+| Load / concurrency | Targeted race logic | Controlled stress | Staging performance |
+| Redeploy / classloader cleanup | No | Custom lifecycle | **Primary** |
 
-Phân tầng giúp giữ tốc độ feedback mà không bỏ sót behavior sở hữu bởi Tomcat.
+Layering preserves fast feedback without overlooking container-owned behavior.
 
-## 31. Lab 1 — Bắt đầu bằng mock
+## 31. Lab 1 — Start with Mocks
 
-**Mục tiêu:** tạo nhanh bộ test cho `GreetingServlet`.
+**Goal:** Rapidly build unit/mock coverage for `GreetingServlet`.
 
-### Chuẩn bị
+### Preparation
 
 - Java 17+.
-- Servlet API Jakarta 6.0.
-- JUnit Jupiter, `spring-test` tương thích và Maven/Gradle project có versions được quản lý.
-- Source `GreetingServlet` ở mục 4.
+- Jakarta Servlet 6.0 API.
+- JUnit Jupiter, compatible `spring-test`, and Maven/Gradle with managed versions.
+- `GreetingServlet` source from Section 4.
 
-### Thực hiện
+### Steps
 
-1. Viết `GreetingServletMockTest` với `MockHttpServletRequest/Response`.
-2. Thêm cases valid, missing, blank, Unicode và >40 code points.
-3. Assert status, UTF-8 body, `Content-Type` và `Cache-Control`.
-4. Tạo `GreetingServletMockitoTest` để so sánh mocking style.
-5. Chạy local test suite theo build tool của dự án.
-6. Ghi coverage của business branches, không ghi “Tomcat integration verified”.
+1. Write `GreetingServletMockTest` using `MockHttpServletRequest/Response`.
+2. Add valid, missing, blank, Unicode, and >40 code-point cases.
+3. Assert status, UTF-8 body, `Content-Type`, and `Cache-Control`.
+4. Add `GreetingServletMockitoTest` to compare mocking styles.
+5. Run the local test suite using your project build tool.
+6. Record business-branch coverage without claiming "Tomcat integration verified."
 
-### Điều kiện PASS
+### PASS Criteria
 
-- Happy path đúng body và status.
-- Các error cases đúng status.
-- Không có test phụ thuộc network, DB hoặc cổng local.
-- Không có flaky sleeps.
-- Test không stub quá mức dẫn tới pass giả.
+- Happy path returns right status and body.
+- Error cases return expected statuses.
+- Zero reliance on network, DB, or local ports.
+- Zero flaky sleeps.
+- No over-stubbing causing false passes.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Nếu xóa registration của Servlet trong WAR, mock test có còn pass không?
-- Nếu đổi `web.xml` mapping từ `/hello` sang `/greeting`, mock test có phát hiện không?
-- Nếu Tomcat không decode query UTF-8 đúng, mock setParameter test có phát hiện không?
+- If you delete the Servlet registration from the WAR, do mock tests still pass?
+- If you change `web.xml` mapping from `/hello` to `/greeting`, do mock tests catch it?
+- If Tomcat mis-decodes UTF-8 query parameters, do mock `setParameter` tests catch it?
 
-Câu trả lời là: **có thể mock vẫn pass**, vì ba vấn đề thuộc deployment/Connector.
+The answer: **mocks can still pass**, because all three issues live in deployment and Connector layers.
 
-## 32. Lab 2 — Chạy live Tomcat trên port ngẫu nhiên
+## 32. Lab 2 — Run Live Tomcat on an Ephemeral Port
 
-**Mục tiêu:** gửi HTTP thật vào `GreetingServlet` mà không cần Tomcat daemon cài sẵn.
+**Goal:** Send real HTTP to `GreetingServlet` without a pre-installed Tomcat daemon.
 
-### Thực hiện
+### Steps
 
-1. Dùng JUnit fixture `GreetingServletTomcatTest` ở mục 10.
-2. Khởi tạo `Tomcat`, `@TempDir`, `setPort(0)` và bind loopback.
-3. Tạo Context `/lab` và đăng ký Servlet/mapping bằng code.
-4. `tomcat.start()`; lấy `connector.getLocalPort()`.
-5. Gửi HTTP GET valid và missing-name.
-6. Thêm test Unicode qua `URLEncoder`.
-7. Đảm bảo `stop/destroy` trong finally.
-8. Chạy tests hai lần và khi CI có parallel builds.
+1. Use the `GreetingServletTomcatTest` JUnit fixture from Section 10.
+2. Initialize `Tomcat`, `@TempDir`, `setPort(0)`, and loopback bind.
+3. Create Context `/lab` and register the Servlet and mapping programmatically.
+4. Call `tomcat.start()` and read `connector.getLocalPort()`.
+5. Send valid and missing-name HTTP GET requests.
+6. Add a Unicode query test using `URLEncoder`.
+7. Ensure `stop/destroy` run in `finally`.
+8. Run the suite twice and alongside parallel CI builds.
 
-### Kết quả kỳ vọng
+### Expected Results
 
 | Request | Expected |
 |---|---|
 | `GET /lab/hello?name=Lan` | 200, `Xin chào, Lan` |
 | `GET /lab/hello` | 400, `Thiếu tên hợp lệ` |
 | `GET /lab/hello?name=%C4%90%E1%BB%A9c` | 200, `Xin chào, Đức` |
-| `POST /lab/hello` | 405 theo contract |
-| `GET /wrong/hello` | Không map tới `/lab/hello`; kỳ vọng 404 |
+| `POST /lab/hello` | 405 per contract |
+| `GET /wrong/hello` | Not mapped to `/lab/hello`; expect 404 |
 
-Phải dùng **cổng thực do Connector bind**, không thay port 0 vào URL.
+Use the **actual bound port**, never port 0 in the URL.
 
-### Mở rộng Filter
+### Filter Extension
 
-Thêm `RequiredHeaderFilter` trước startup như mục 13. Gửi một request thiếu header (403) và một request có header hợp lệ (200); kiểm tra Filter mapping thực sự hoạt động.
+Register `RequiredHeaderFilter` before startup as in Section 13. Send one request without the header (403) and one with the valid header (200) to prove container Filter mapping works.
 
-## 33. Lab 3 — Cookie, session và logout
+## 33. Lab 3 — Cookies, Sessions, and Logout
 
-**Mục tiêu:** phân biệt mock `HttpSession` với session cookie Tomcat quản lý.
+**Goal:** Distinguish mock `HttpSession` from Tomcat-managed session cookies.
 
-### Thực hiện
+### Steps
 
-1. Đăng ký `CounterServlet` vào `/lab/counter`.
-2. Tạo `HttpClient` có một `CookieManager` riêng.
-3. Gọi hai request; assert body `1` và `2`.
-4. Tạo client mới **không dùng cookie jar**; request có thể nhận session mới, count bắt đầu lại từ 1.
-5. Thêm Servlet logout test-only gọi `session.invalidate()`; assert cookie/session cũ không còn dùng được theo contract.
-6. Kiểm tra `Set-Cookie` metadata mà không in raw token.
-7. Nếu dùng HTTPS, kiểm tra `Secure` cookie qua đúng scheme.
+1. Register `CounterServlet` at `/lab/counter`.
+2. Create an `HttpClient` with its own `CookieManager`.
+3. Send two requests; assert bodies `1` and `2`.
+4. Create a second client **without a cookie jar**; it receives a fresh session starting at `1`.
+5. Add a test-only logout Servlet calling `session.invalidate()`; assert the old cookie/session is no longer accepted per contract.
+6. Inspect `Set-Cookie` metadata without printing raw tokens.
+7. If using HTTPS, verify the `Secure` flag over the HTTPS scheme.
 
-### Cạm bẫy
+### Pitfalls
 
-- Mock `setSession` không chứng minh `Set-Cookie`.
-- Java HttpClient không enforce toàn bộ SameSite như browser.
-- Session ID là credential, không log.
-- Chạy qua LB có thể đến node khác nếu sticky/replication không được cấu hình; lab một node chưa kiểm tra cluster.
+- Mocking `setSession` does not prove `Set-Cookie` emission.
+- Java `HttpClient` does not enforce full browser `SameSite` rules.
+- Session IDs are credentials; never log them.
+- Behind an LB without stickiness or replication, requests can hit another node; single-node labs do not test clustering.
 
-## 34. Lab 4 — Deploy WAR đầy đủ lên standalone Tomcat
+## 34. Lab 4 — Deploy a Full WAR to Standalone Tomcat
 
-**Mục tiêu:** kiểm tra phần container-managed mà `addContext` programmatic không tự bật.
+**Goal:** Verify container-managed features omitted by programmatic `addContext`.
 
-### Chuẩn bị
+### Preparation
 
-- Một Tomcat 10.1 riêng trong lab.
-- WAR có `WEB-INF/web.xml` hoặc annotations/SCI cần test.
-- Context path ví dụ `/shop`.
-- Test account/data giả; quyền deploy/restart trong môi trường được phê duyệt.
+- A dedicated Tomcat 10.1 lab instance.
+- WAR with `WEB-INF/web.xml` or annotations/SCIs to test.
+- Context path such as `/shop`.
+- Synthetic test accounts/data and authorized deploy/restart access.
 
-### Thực hiện
+### Steps
 
-1. Build WAR theo project CI; kiểm tra contents và dependency scope.
-2. Deploy vào Tomcat test qua quy trình được quản lý.
-3. Kiểm tra startup Context và servlet mappings.
-4. Gửi request tới `/shop/hello`, không phải chỉ host root `/`.
-5. Test Filter/Listener init, error page và security.
-6. Nếu dùng JNDI, test lookup và DB pool interactions.
-7. Test Servlet session timeout và cookie policy.
-8. Restart/redeploy trong lab; kiểm tra cleanup.
-9. Ghi kết quả/đường dẫn sanitized logs.
-10. Teardown và xóa dữ liệu test theo retention.
+1. Build the WAR via project CI; inspect contents and dependency scopes.
+2. Deploy to the test Tomcat via the managed procedure.
+3. Verify Context startup and servlet mappings.
+4. Request `/shop/hello`, not just host root `/`.
+5. Test Filter/Listener init, error pages, and security.
+6. If using JNDI, test lookup and DB pool borrows.
+7. Test Servlet session timeout and cookie policies.
+8. Restart/redeploy in the lab and check cleanup.
+9. Record outcomes and sanitized log paths.
+10. Tear down Tomcat and purge test data per retention.
 
-### Vì sao không chỉ dùng addContext?
+### Why Not `addContext` Alone?
 
-`addContext` không tự thực hiện annotation/SCI/default-web.xml/JSP behavior như full WAR. `addWebapp` hoặc standalone deploy mới là lựa chọn phù hợp để xác minh descriptors và container defaults.
+`addContext` skips annotations, SCIs, default `web.xml`, and JSP behavior of a real WAR. Use `addWebapp` or standalone WAR deployment to verify descriptors and container defaults.
 
-## 35. Tích hợp trong CI/CD và phân loại suites
+## 35. Integrating into CI/CD and Classifying Suites
 
-Một pipeline hợp lý:
+A sensible pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -1451,140 +1451,139 @@ flowchart TD
     S --> R["Release candidate"]
 ~~~
 
-### 35.1. Test placement
+### 35.1. Test Placement
 
-| Nhóm | Mức chạy đề xuất | Lý do |
+| Group | Recommended Cadence | Reason |
 |---|---|---|
-| Unit + mock | Mọi push/PR | Nhanh, ổn định |
-| Embedded Tomcat integration | PR/CI | Kiểm tra Servlet container |
-| WAR/external Tomcat | Mỗi release candidate, khi relevant | Packaging/container |
-| HTTPS/proxy/session E2E | CI staging / release gates | Public topology |
-| Performance/soak/redeploy leak | Scheduled/targeted | Tốn tài nguyên |
-| Fault injection | Staging có approval | Có thể gây outage nếu làm sai |
+| Unit + mock | Every push / PR | Fast and deterministic |
+| Embedded Tomcat integration | PR / CI | Exercises Servlet container |
+| WAR / external Tomcat | Release candidates, when relevant | Packaging and container fidelity |
+| HTTPS / proxy / session E2E | Staging CI / release gates | Public topology fidelity |
+| Performance / soak / redeploy leaks | Scheduled / targeted | Resource intensive |
+| Fault injection | Approved staging | Potentially disruptive if misapplied |
 
-### 35.2. Maven lifecycle cần quản lý đúng
+### 35.2. Managing the Maven Lifecycle Properly
 
-Thông thường:
+Typically:
 
 ~~~bash
 # Unit + test phase:
 mvn test
 
-# Bao gồm integration-test/verify nếu dự án đã cấu hình
-# Maven Failsafe hoặc plugin tương ứng:
+# Includes integration-test/verify if configured with
+# Maven Failsafe or equivalent plugin:
 mvn verify
 ~~~
 
-Không giả định tên class `*IT` sẽ được chạy bởi `mvn test` nếu chưa cấu hình plugin. Với Maven, Surefire thường chạy unit tests; Failsafe có thể chạy integration-test và verify nếu đã cấu hình. Gradle cũng cần test tasks/source sets riêng khi dự án yêu cầu.
+Do not assume `*IT` classes run under `mvn test` unless configured. In Maven, Surefire runs unit tests while Failsafe handles `integration-test` and `verify`. Gradle likewise requires dedicated test suites or source sets when separated.
 
-### 35.3. Không skip test khi startup lỗi
+### 35.3. Never Skip Tests on Startup Failure
 
-Khi Tomcat không bind port hoặc Context không start, build phải fail rõ ràng. Đừng bắt exception ở `@BeforeAll` rồi trả một default body làm test pass giả.
+If Tomcat fails to bind a port or start its Context, fail the build loudly. Never catch exceptions in `@BeforeAll` and stub a fallback response that masks a broken container.
 
-## 36. Troubleshooting: mock pass, Tomcat thật fail
+## 36. Troubleshooting: Passes in Mocks, Fails on Real Tomcat
 
-| Triệu chứng | Nghi ngờ đầu tiên | Evidence |
+| Symptom | First Suspect | Evidence |
 |---|---|---|
-| Mock 200, Tomcat 404 | Servlet chưa map, Context path sai | Context/servlet mappings, WAR web.xml |
-| Mock 200, Tomcat 405 | Sai HTTP method mapping | Methods và doGet/doPost |
-| Mock UTF-8 đúng, HTTP body lỗi dấu | Query/body decode hoặc response charset | Raw URL encoding, Content-Type, connector |
-| Mock thiếu Filter, HTTP trả 403 | Container áp dụng security Filter | Filter mapping/order |
-| Mock 403, HTTP cho phép | Filter không đăng ký đúng | Real filter chain, dispatcher types |
-| Mock sendError status đúng, HTTP khác body | Error-page dispatch/Valve | Tomcat error page settings |
-| Mock session count đúng, HTTP reset | Cookie không được gửi, Path/Secure hoặc LB | Cookie jar/browser, scheme |
-| Live Tomcat test pass, WAR deploy fail | `addContext` bỏ annotation/SCI/JNDI | Full WAR deployment logs |
-| Live HTTP test timeout ngẫu nhiên | Port collision/readiness/thread leak | Bound port, process/thread dump |
-| CI chỉ fail song song | Shared static state/DB/port | Per-test isolation |
-| Test không thoát sau assertion | Tomcat/executor chưa stop | Thread dump, teardown |
-| Proxy HTTPS redirect sai | Forwarded headers/trust boundary | Proxy config + RemoteIpValve |
-| JNDI lookup fail | Embedded minimal naming chưa bật | Context naming/Resource |
-| Startup báo class missing | `javax`/`jakarta` mismatch, WAR scope | JDK/Tomcat/Servlet API classpath |
-| Test chỉ pass trên laptop | Locale/timezone/charset/path/default config | Explicit UTF-8, zone, fake data, version |
+| Mock 200, Tomcat 404 | Unmapped Servlet or wrong Context path | Context/servlet mappings, WAR `web.xml` |
+| Mock 200, Tomcat 405 | Wrong HTTP method mapping | Allowed methods and `doGet`/`doPost` |
+| Mock UTF-8 passes, HTTP body garbled | Query/body decode or response charset | Raw URL encoding, `Content-Type`, connector |
+| Mock skips Filter, HTTP returns 403 | Container enforces security Filter | Filter mapping and order |
+| Mock 403, HTTP allows access | Filter misregistered | Live filter chain and dispatcher types |
+| Mock `sendError` status right, HTTP body differs | Error-page dispatch / Valve | Tomcat error-page settings |
+| Mock session counts right, HTTP resets | Missing cookie, `Path`/`Secure`, or LB | Cookie jar/browser, scheme |
+| Live Tomcat passes, WAR deploy fails | `addContext` skipped annotations/SCIs/JNDI | Full WAR deployment logs |
+| Live HTTP test flakes with timeouts | Port collision, readiness, or thread leak | Bound port, process/thread dump |
+| CI fails only in parallel runs | Shared static state, DB, or port | Per-test isolation |
+| JVM hangs after assertions pass | Tomcat/executor never stopped | Thread dump, teardown code |
+| Proxy HTTPS redirects broken | Forwarded headers / trust boundary | Proxy config + `RemoteIpValve` |
+| JNDI lookup fails | Minimal embedded naming disabled | Context naming / `Resource` |
+| Startup reports missing class | `javax`/`jakarta` mismatch, WAR scope | JDK/Tomcat/Servlet API classpath |
+| Passes only on developer laptop | Locale, timezone, charset, path, defaults | Explicit UTF-8, timezone, fake data, pinned versions |
 
-### 36.1. Cách điều tra có thứ tự
+### 36.1. Ordered Investigation
 
-1. Đọc assertion failure: status/body/timeout là gì?
-2. Phân biệt request tới đúng process/port/Context không.
-3. Kiểm tra Tomcat startup/Context/Filter/Servlet registration.
-4. Kiểm tra protocol details: method, URL encoding, cookies, headers.
-5. Kiểm tra exceptions/errors được container xử lý riêng.
-6. Kiểm tra thread, port, database/test state isolation.
-7. Sửa root cause ở tầng đúng và thêm regression test.
+1. Read the assertion failure: status, body, or timeout?
+2. Confirm the request hit the right process, port, and Context.
+3. Inspect Tomcat startup, Context, Filter, and Servlet registrations.
+4. Check protocol details: method, URL encoding, cookies, headers.
+5. Check container-level exception/error handling.
+6. Check thread, port, database, and test-state isolation.
+7. Fix the root cause at the right layer and add a regression test.
 
-Không sửa mock để “khớp lỗi container” nếu lỗi thật nằm ở deployment config hoặc Java API compatibility.
+Never modify a mock to imitate a broken container if the real fault lies in deployment configuration or Java API compatibility.
 
-## 37. Checklist trước khi công nhận bộ kiểm thử
+## 37. Checklist Before Approving the Test Suite
 
-### Mức mock/unit
+### Mock / Unit Tier
 
-- [ ] Đã tách business rules để unit test không cần Servlet API khi phù hợp.
-- [ ] Mock covers valid/invalid/boundary/Unicode inputs.
-- [ ] Assert status, headers và body thay vì chỉ verify method calls.
-- [ ] Không coi `MockHttpServletRequest` là một HTTP parser.
-- [ ] Có tests cho Filter logic và mock chain.
-- [ ] Mockito mocks đủ stubs, không pass nhờ null defaults không thực tế.
-- [ ] Không dùng mock tests làm bằng chứng TLS/JNDI/WAR/classloader đúng.
+- [ ] Business rules separated for pure unit testing without Servlet API where practical.
+- [ ] Mocks cover valid, invalid, boundary, and Unicode inputs.
+- [ ] Assertions check status, headers, and body rather than only method call verification.
+- [ ] `MockHttpServletRequest` is never treated as a real HTTP parser.
+- [ ] Filter logic and mock chains have dedicated tests.
+- [ ] Mockito mocks stub required contracts rather than passing via unrealistic null defaults.
+- [ ] Mock tests are never cited as proof of TLS, JNDI, WAR, or classloader correctness.
 
-### Mức Tomcat thực
+### Real Tomcat Tier
 
-- [ ] Có ít nhất một HTTP test thực qua Connector.
-- [ ] Dùng port 0 hoặc môi trường được provision để tránh collision.
-- [ ] Connector bind interface phù hợp và không public ngoài ý muốn.
-- [ ] Có context/servlet mapping đúng và test 404/405.
-- [ ] Có Unicode HTTP query/body cases.
-- [ ] Có Filter chain, error dispatch, cookie/session tests nếu ứng dụng cần.
-- [ ] Có cleanup `stop/destroy` và work directory isolation.
-- [ ] Test có bounded timeouts, không phụ thuộc sleeps tùy tiện.
-- [ ] Có test JNDI/Realm/TLS/headers nếu thuộc acceptance criteria.
-- [ ] Nếu deploy WAR, đã kiểm tra WAR thật ở Tomcat tương thích.
-- [ ] Không lộ token/session ID/PII trong CI logs.
+- [ ] At least one real HTTP test exercises the Connector.
+- [ ] Uses port 0 or provisioned test ports to avoid collisions.
+- [ ] Connector binds safely without unintended LAN exposure.
+- [ ] Context and servlet mappings verified, including 404/405 cases.
+- [ ] Unicode HTTP query and body encoding cases included.
+- [ ] Filter chains, error dispatches, and cookies/sessions tested where used.
+- [ ] Teardown runs `stop/destroy` with isolated work directories.
+- [ ] Bounded timeouts everywhere; no arbitrary sleeps.
+- [ ] JNDI, Realm, TLS, and proxy headers tested if in acceptance criteria.
+- [ ] If deploying a WAR, the real WAR was tested on compatible Tomcat.
+- [ ] No tokens, session IDs, or PII exposed in CI logs.
 
-### CI và vận hành
+### CI and Operations
 
-- [ ] Versions Java/Jakarta Servlet/Tomcat/Spring được pin/managed và tương thích.
-- [ ] Unit/mock và integration suites được phân nhóm/runs rõ.
-- [ ] Data, DB, ports, system properties và threads được reset.
-- [ ] Có report/log artifact đã sanitize cho failures.
-- [ ] Không nhầm `@SpringBootTest(MOCK)` với `RANDOM_PORT`.
-- [ ] Biết `@Transactional` trên test thread không rollback server HTTP transaction.
-- [ ] Không chạy fault-injection, malformed traffic hoặc load test ngoài phạm vi được phép.
-- [ ] Có regression tests cho các lỗi thực tế từng xuất hiện.
-- [ ] Release gate phản ánh user-facing behavior quan trọng, không chỉ code coverage.
+- [ ] Java, Jakarta Servlet, Tomcat, and Spring versions pinned and compatible.
+- [ ] Unit/mock and integration suites grouped and invoked explicitly.
+- [ ] Data, DBs, ports, system properties, and threads reset cleanly.
+- [ ] Sanitized reports/log artifacts captured on failure.
+- [ ] `@SpringBootTest(MOCK)` not confused with `RANDOM_PORT`.
+- [ ] Team knows `@Transactional` on test threads does not roll back HTTP server transactions.
+- [ ] No fault injection, malformed traffic, or load tests run outside authorized scope.
+- [ ] Regression tests cover prior production defects.
+- [ ] Release gates reflect critical user-facing behavior, not code coverage alone.
 
-## 38. Kết quả cần đạt sau bài học
+## 38. Learning Outcomes
 
-Sau khi hoàn thành, người học có thể:
+Upon completing this lesson, learners can:
 
-1. Phân biệt unit, Servlet mock, Spring MVC MockMvc, embedded Tomcat HTTP và external WAR tests.
-2. Viết Servlet dùng Jakarta Servlet 6.0 với input validation, status, content type và UTF-8 hợp lệ.
-3. Test `HttpServlet.service` bằng `MockHttpServletRequest/Response` và JUnit Jupiter.
-4. Dùng Mockito để kiểm tra collaboration mà không over-stub.
-5. Test riêng Filter logic và giải thích tại sao Filter chain thực cần container.
-6. Khởi chạy Tomcat 10.1 trong JUnit bằng `Tomcat.addContext`, port 0 và `@TempDir`.
-7. Gửi HTTP thật qua JDK `HttpClient` và assert status/headers/body.
-8. Hiểu giới hạn `addContext`, biết khi nào dùng `addWebapp` hoặc WAR deploy.
-9. Kiểm tra URL encoding, Servlet mapping, 404/405, session/cookie và error dispatch.
-10. Phân biệt `MockMvc` với Spring Boot `RANDOM_PORT`.
-11. Đánh giá session, Filter, async, JSP, JNDI, TLS, proxy và concurrency test cần môi trường nào.
-12. Thiết kế isolation, bounded timeouts và cleanup để CI chạy ổn định.
-13. Lập test matrix/CI release gates và chẩn đoán “mock pass nhưng Tomcat fail”.
+1. Distinguish unit tests, Servlet mocks, Spring MVC `MockMvc`, embedded Tomcat HTTP tests, and external WAR tests.
+2. Implement Jakarta Servlet 6.0 Servlets with proper validation, status codes, content types, and UTF-8 handling.
+3. Test `HttpServlet.service` using `MockHttpServletRequest/Response` and JUnit Jupiter.
+4. Use Mockito to verify collaborations without over-stubbing.
+5. Unit test Filter logic and explain why real Filter chains require a container.
+6. Boot Tomcat 10.1 in JUnit via `Tomcat.addContext`, port 0, and `@TempDir`.
+7. Send real HTTP requests with JDK `HttpClient` and assert status, headers, and body.
+8. Understand `addContext` limitations and when to use `addWebapp` or standalone WAR deployment.
+9. Test URL encoding, Servlet mappings, 404/405 handling, sessions/cookies, and error dispatches.
+10. Distinguish `MockMvc` from Spring Boot `RANDOM_PORT`.
+11. Match session, Filter, async, JSP, JNDI, TLS, proxy, and concurrency requirements to the right test environment.
+12. Design test isolation, bounded timeouts, and teardown for reliable CI runs.
+13. Define test matrices/CI release gates and diagnose "mock passes, Tomcat fails" defects.
 
-**Kết luận:** Kiểm thử Servlet đáng tin cậy không phải chọn **mock hoặc Tomcat**. Dùng mock để có feedback nhanh, rõ nhánh code; dùng Tomcat thực để chứng minh mapping, HTTP parsing, session, filter, lifecycle và container behavior; cuối cùng dùng WAR/proxy integration tests để xác nhận cấu hình triển khai đúng như production. Sự kết hợp này giúp bộ test vừa nhanh vừa bắt được các lỗi chỉ xuất hiện khi ứng dụng thực sự chạy trong Servlet container.
+**Conclusion:** Reliable Servlet testing is not an either/or choice between **mocks and Tomcat**. Use mocks for fast feedback on code branches; use real Tomcat to verify mappings, HTTP parsing, sessions, filters, lifecycles, and container behavior; and use WAR/proxy integration tests to confirm production-equivalent deployment settings. Together, these layers keep suites fast while catching bugs that emerge only inside a live Servlet container.
 
-## Tài liệu tham khảo
+## References
 
-- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): Servlet lifecycle, request/response, filters, sessions, async và dispatch.
-- [Jakarta Servlet 6.0 API — HttpServlet](https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/http/httpservlet): `service`, `doGet`, `doPost` và HTTP methods.
+- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): Servlet lifecycle, request/response, filters, sessions, async, and dispatch.
+- [Jakarta Servlet 6.0 API — HttpServlet](https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/http/httpservlet): `service`, `doGet`, `doPost`, and HTTP methods.
 - [Apache Tomcat 10.1 — Embedded Tomcat API](https://tomcat.apache.org/tomcat-10.1-doc/api/org/apache/catalina/startup/Tomcat.html): `addContext`, `addWebapp`, `addServlet`, `getConnector`, lifecycle.
 - [Apache Tomcat 10.1 — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): request parsing, timeouts, protocol limits.
-- [Apache Tomcat 10.1 — Deployment](https://tomcat.apache.org/tomcat-10.1-doc/deployer-howto.html): WAR/Context deployment và lifecycle.
-- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): container hardening và test security boundaries.
+- [Apache Tomcat 10.1 — Deployment](https://tomcat.apache.org/tomcat-10.1-doc/deployer-howto.html): WAR/Context deployment and lifecycle.
+- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): container hardening and test security boundaries.
 - [Spring Framework 6.2 — MockHttpServletRequest API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/mock/web/MockHttpServletRequest.html): Servlet request mocks.
-- [Spring Framework 6.2 — MockHttpServletResponse API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/mock/web/MockHttpServletResponse.html): response status, headers và body.
-- [Spring Framework — MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html): Spring MVC test framework không có running server.
-- [Spring Framework — MockMvc vs End-to-End](https://docs.spring.io/spring-framework/reference/testing/mockmvc/vs-end-to-end-integration-tests.html): giới hạn mock request, error pages, forwarding và JSP.
-- [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): `MOCK` vs `RANDOM_PORT`, `@LocalServerPort` và test transactions.
+- [Spring Framework 6.2 — MockHttpServletResponse API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/mock/web/MockHttpServletResponse.html): response status, headers, and body.
+- [Spring Framework — MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html): Spring MVC test framework without a running server.
+- [Spring Framework — MockMvc vs End-to-End](https://docs.spring.io/spring-framework/reference/testing/mockmvc/vs-end-to-end-integration-tests.html): limitations of mock requests, error pages, forwarding, and JSPs.
+- [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): `MOCK` vs `RANDOM_PORT`, `@LocalServerPort`, and test transactions.
 - [JUnit 5 — User Guide](https://junit.org/junit5/docs/current/user-guide/): JUnit Jupiter, `@TempDir`, lifecycle.
 - [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): unit test execution.
-- [Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/): integration-test/verify.
-
+- [Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/): integration-test/verify execution.

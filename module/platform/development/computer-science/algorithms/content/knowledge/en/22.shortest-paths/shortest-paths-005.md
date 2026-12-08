@@ -1,55 +1,55 @@
-# Thuật toán Bellman–Ford
+# Bellman–Ford Algorithm
 
-## 1. Bài toán đường đi ngắn nhất khi cạnh có thể mang trọng số âm
+## 1. Shortest-Path Problem When Edges Can Have Negative Weights
 
-Cho đồ thị **có hướng** G=(V,E), mỗi cạnh u→v có trọng số w(u,v), và một đỉnh nguồn s. Ta muốn xác định **chi phí nhỏ nhất** của đường đi từ s tới mỗi đỉnh v, với chi phí bằng tổng trọng số các cạnh trên đường.
+Given a **directed** graph `G=(V,E)`, where each edge `u→v` has weight `w(u,v)`, and a source vertex `s`. We want to determine the **minimum cost** of a path from `s` to each vertex `v`, where cost is the sum of edge weights along the path.
 
-Đối với đồ thị vô hướng, có thể mô hình hóa một cạnh vô hướng {u,v} bằng hai cung u→v và v→u cùng trọng số. Nhưng một cạnh vô hướng **trọng số âm** sẽ tạo một chu trình âm gồm hai cung nếu cho phép đi qua cạnh ấy qua lại, vì vậy cần lưu ý ý nghĩa bài toán và quy định về đường đi.
+For undirected graphs, an undirected edge `{u,v}` can be modeled by two arcs `u→v` and `v→u` with the same weight. However, an undirected edge with **negative weight** creates a two-arc negative cycle if traversing back and forth is allowed, so pay careful attention to problem semantics and path rules.
 
-Vấn đề đặc biệt: trọng số có thể là **âm**. Có nghĩa một cạnh được đi qua sẽ làm **giảm** tổng chi phí thay vì tăng. Ví dụ:
+Special issue: weights can be **negative**. This means traversing an edge **decreases** total cost instead of increasing it. Example:
 
 ~~~text
 0 -> 1 (cost 4)
 0 -> 2 (cost 5)
 1 -> 2 (cost -2)
 
-Duong 0 -> 2 truc tiep: cost 5
-Duong 0 -> 1 -> 2: cost 4 + (-2) = 2
+Direct path 0 -> 2: cost 5
+Path 0 -> 1 -> 2: cost 4 + (-2) = 2
 ~~~
 
-Đường đi với **nhiều cạnh hơn** lại có tổng trọng số nhỏ hơn. Vì vậy BFS thông thường (tối thiểu số cạnh) không đủ. Thuật toán Dijkstra cũng không bảo đảm đúng khi tồn tại cạnh âm, vì quyết định chốt một đỉnh quá sớm có thể bỏ qua một đường cải thiện nhờ cạnh âm được xử lý về sau.
+A path with **more edges** has a smaller total weight. Therefore standard BFS (minimizing edge count) does not suffice. Dijkstra's algorithm is also not guaranteed to be correct when negative edges exist, because settling a vertex too early can miss a path improved by a negative edge processed later.
 
-**Bellman–Ford** giải quyết đường đi ngắn nhất **đơn nguồn** với các cạnh trọng số dương, bằng 0 và âm. Thuật toán còn có khả năng phát hiện **chu trình có tổng trọng số âm tới được từ nguồn**, khi đó một số đỉnh không có khoảng cách nhỏ nhất hữu hạn.
+**Bellman–Ford** solves **single-source** shortest paths with positive, zero, and negative edge weights. The algorithm can also detect **negative-weight cycles reachable from the source**, in which case some vertices lack a finite minimum distance.
 
-### Ba loại kết quả phải phân biệt
+### Three Outcome Categories to Distinguish
 
-Với mỗi đỉnh v, kết quả có thể thuộc một trong ba nhóm:
+For each vertex `v`, the outcome falls into one of three categories:
 
-1. **FINITE:** có đường từ s tới v, và chi phí nhỏ nhất là một giá trị hữu hạn.
-2. **UNREACHABLE:** không có đường có hướng từ s tới v; thường hiển thị là INF hoặc ∞.
-3. **NEGATIVE_INFINITY:** có chu trình âm đi tới được từ s và từ chu trình ấy đi tiếp tới được v; có thể lặp chu trình âm nhiều lần để làm chi phí đường tới v thấp tùy ý, ký hiệu -INF hoặc -∞.
+1. **FINITE:** a path exists from `s` to `v`, and the minimum cost is a finite value.
+2. **UNREACHABLE:** no directed path exists from `s` to `v`; usually displayed as `INF` or `∞`.
+3. **NEGATIVE_INFINITY:** a negative cycle is reachable from `s` and `v` is reachable from that cycle; repeating the negative cycle lets the path cost to `v` be arbitrarily low, denoted `-INF` or `-∞`.
 
-Đỉnh nằm **trong** chu trình âm chắc chắn thuộc trường hợp thứ ba nếu chu trình đi tới được từ nguồn; các đỉnh nằm **phía sau** chu trình theo hướng cạnh cũng vậy. Một đỉnh không nằm trên chu trình âm vẫn có thể có giá trị -∞.
+Vertices **on** the negative cycle certainly fall into the third case if the cycle is reachable from the source; vertices **downstream** from the cycle along directed edges do as well. A vertex not on a negative cycle can still have value `-∞`.
 
-**Không được nhầm INF với -INF:** INF nghĩa là hoàn toàn **không tới được**, còn -INF nghĩa là **tới được nhưng không có cận dưới hữu hạn** cho chi phí đường đi.
+**Do not confuse `INF` with `-INF`:** `INF` means completely **unreachable**, whereas `-INF` means **reachable yet with no finite lower bound** on path cost.
 
-## 2. Phép nới lỏng cạnh (edge relaxation)
+## 2. Edge Relaxation
 
-Đặt dist[v] là ước lượng chi phí tốt nhất đã biết để tới đỉnh v. Khởi tạo:
+Let `dist[v]` be the best cost estimate known so far to reach vertex `v`. Initialization:
 
 ~~~text
 dist[s] = 0
-dist[v] = INF cho moi v khac s
-parent[v] = -1 cho moi v
+dist[v] = INF for every v != s
+parent[v] = -1 for every v
 ~~~
 
-Với một cạnh có hướng u→v trọng số w, nếu dist[u] hữu hạn thì đường đi tới u đã biết và thêm cạnh u→v sẽ cho một cách tới v có chi phí:
+For a directed edge `u→v` of weight `w`, if `dist[u]` is finite, a path to `u` is known and appending edge `u→v` yields a way to reach `v` costing:
 
 ~~~text
 candidate = dist[u] + w
 ~~~
 
-Nếu candidate nhỏ hơn dist[v] hiện tại, ta **nới lỏng (relax)** cạnh:
+If `candidate` is smaller than the current `dist[v]`, we **relax** the edge:
 
 ~~~text
 if dist[u] != INF AND dist[u] + w < dist[v]:
@@ -57,40 +57,40 @@ if dist[u] != INF AND dist[u] + w < dist[v]:
     parent[v] = u
 ~~~
 
-Ý nghĩa: đã tìm được một đường từ nguồn tới v **rẻ hơn** đường đã biết trước đó, thông qua u. Khi đó parent[v] ghi nhận đỉnh đứng ngay trước v trên đường đang được chọn.
+Meaning: a **cheaper** path from the source to `v` than previously known has been found via `u`. Then `parent[v]` records the vertex immediately preceding `v` on the chosen path.
 
-### Ví dụ một lần relax
+### Example of One Relaxation
 
-Ban đầu ta biết:
+Initially we know:
 
 ~~~text
 dist[0] = 0
 dist[1] = 4
 dist[2] = 5
 
-Canh 1 -> 2 co w = -2
+Edge 1 -> 2 has w = -2
 
 candidate = 4 + (-2) = 2
-2 < 5, cap nhat:
+2 < 5, update:
 dist[2] = 2
 parent[2] = 1
 ~~~
 
-Một lượt duyệt cạnh có thể cải thiện nhiều đỉnh. **Bellman–Ford thử relax toàn bộ cạnh nhiều lượt**, để thông tin cải thiện có cơ hội lan truyền dọc những đường đi dài.
+One pass over edges can improve multiple vertices. **Bellman–Ford attempts to relax all edges across multiple passes**, giving improvement information a chance to propagate along long paths.
 
-### Không được relax từ INF
+### Never Relax from `INF`
 
-Nếu u chưa tới được, phép cộng INF+w không đại diện cho một đường đi thật. Với code dùng số nguyên và một sentinel rất lớn, cộng thêm số âm có thể tạo một số hữu hạn giả hoặc tràn số; cần kiểm tra reachable trước khi tính candidate.
+If `u` is not reachable yet, adding `INF+w` does not represent an actual path. In integer code using a huge sentinel, adding a negative number can produce a fake finite number or overflow; check reachability before computing `candidate`.
 
-Trong Java mẫu bên dưới, dùng **BigInteger và null cho đỉnh chưa tới được**, tránh việc lạm dụng một con số đặc biệt làm vô cực và tránh tràn số khi cộng trọng số nhiều lần.
+In the Java sample below, we use **`BigInteger` and `null` for unreachable vertices**, avoiding misusing a special number as infinity and avoiding overflow when summing weights repeatedly.
 
-## 3. Tại sao lặp tối đa V-1 lượt?
+## 3. Why Repeat Up to `V-1` Passes?
 
-Gọi n=|V|. Nếu không có chu trình âm **tới được từ nguồn**, mọi đỉnh có một khoảng cách ngắn nhất hữu hạn đều có thể đạt khoảng cách ấy bằng một **đường đi đơn** (không lặp đỉnh).
+Let `n=|V|`. If there is no negative cycle **reachable from the source**, every vertex with a finite shortest distance can achieve that distance via a **simple path** (not repeating vertices).
 
-Một đường đi đơn trên n đỉnh có tối đa n-1 cạnh. Vì vậy Bellman–Ford chỉ cần **n-1 lượt nới lỏng toàn bộ tập cạnh** để tìm đủ mọi đường đi ngắn nhất hữu hạn.
+A simple path on `n` vertices has at most `n-1` edges. Thus Bellman–Ford only needs **`n-1` passes relaxing the entire edge set** to find all finite shortest paths.
 
-Cốt lõi lý thuyết là phiên bản **đồng bộ** của phép relax:
+The theoretical foundation is the **synchronous** version of relaxation:
 
 ~~~text
 D_0[s] = 0
@@ -102,11 +102,11 @@ D_k[v] = min(
 )
 ~~~
 
-Khi dùng bảng riêng cho lượt trước và lượt hiện tại, D_k[v] đúng bằng chi phí nhỏ nhất trong các **walk từ s tới v có tối đa k cạnh**, nếu có. Tại k=n-1, mọi đường đi đơn được xét, nên khoảng cách ngắn nhất hữu hạn đã đạt được.
+When using separate arrays for the previous pass and the current pass, `D_k[v]` equals the minimum cost among **walks from `s` to `v` with at most `k` edges**, if any exist. At `k=n-1`, every simple path has been accounted for, so finite shortest distances are reached.
 
-### Phiên bản in-place chạy ra sao?
+### How Does the In-Place Version Work?
 
-Triển khai thực tế thường relax trực tiếp lên mảng dist hiện tại:
+Practical implementations usually relax directly onto the current `dist` array:
 
 ~~~text
 repeat up to n-1 times:
@@ -118,19 +118,19 @@ repeat up to n-1 times:
             changed = true
 ~~~
 
-Một lượt in-place đôi khi lan truyền cập nhật qua **nhiều cạnh trên cùng một đường** nếu thứ tự duyệt cạnh thuận lợi. Do vậy kết quả của từng lượt in-place **không bắt buộc giống hệt D_k của phiên bản đồng bộ**.
+An in-place pass sometimes propagates updates across **multiple edges on the same path** if edge order is favorable. Hence the results of individual in-place passes **need not match `D_k` of the synchronous version**.
 
-Tuy nhiên, phiên bản in-place vẫn bảo đảm sau k lượt ít nhất đã xét được mọi đường có tối đa k cạnh: những cải thiện có thể lan truyền sớm hơn nhưng không làm mất đường hợp lệ. Vì thế sau n-1 lượt, các khoảng cách hữu hạn cần thiết đã ổn định khi không có chu trình âm tới được.
+However, the in-place version still guarantees that after `k` passes every path of at most `k` edges has been accounted for: improvements can propagate earlier without losing valid paths. Thus after `n-1` passes, all necessary finite distances have stabilized when no reachable negative cycle exists.
 
-### Vì sao phải cho tới n-1 lượt dù có ít cạnh?
+### Why Allow Up to `n-1` Passes Even with Few Edges?
 
-Số lượt tối đa phụ thuộc số đỉnh, không phải số cạnh. Xét một chuỗi s→a→b→c→t mà các cạnh được liệt kê theo thứ tự **ngược chiều lan truyền**. Một lượt có thể chỉ đẩy được thông tin đi thêm một bước vì cạnh ở cuối đường được duyệt trước khi dist của đỉnh đầu cạnh ấy được cải thiện.
+The maximum number of passes depends on vertex count, not edge count. Consider a chain `s→a→b→c→t` whose edges are listed in **reverse propagation order**. One pass may push information only one step further because edges at the end of the path are inspected before the `dist` of their tail vertices has improved.
 
-Ngược lại, nếu cạnh được liệt kê đúng thứ tự đường, một lượt có thể đủ cho toàn bộ chuỗi. Thuật toán **không được dựa vào thứ tự ngẫu nhiên của input** để giảm số lượt một cách không có kiểm chứng.
+Conversely, if edges are listed in path order, one pass can suffice for the whole chain. The algorithm **must not rely on accidental input order** to reduce passes without verification.
 
-## 4. Pseudocode Bellman–Ford cơ bản
+## 4. Basic Bellman–Ford Pseudocode
 
-Bài toán đầu tiên: chỉ tìm khoảng cách hữu hạn trong trường hợp **không có chu trình âm tới được**.
+First problem: finding finite distances when **there is no reachable negative cycle**.
 
 ~~~text
 bellmanFord(n, edges, source):
@@ -160,23 +160,23 @@ bellmanFord(n, edges, source):
     return dist, parent
 ~~~
 
-**Đầu vào:** n đỉnh đánh số 0..n-1, danh sách các cạnh **có hướng** (u,v,w), source hợp lệ.
+**Input:** `n` vertices numbered `0..n-1`, list of **directed** edges `(u,v,w)`, valid `source`.
 
-**Đầu ra:** dist và parent, khi mỗi đỉnh có đường ngắn nhất hữu hạn hoặc unreachable; khi có chu trình âm reachable, dist ở cuối n-1 lượt chỉ là **ước lượng tạm**, không nên công bố như giá trị ngắn nhất đúng.
+**Output:** `dist` and `parent`, when every vertex has a finite shortest path or is unreachable; when a reachable negative cycle exists, `dist` at the end of `n-1` passes is only a **tentative estimate** and must not be reported as true shortest distances.
 
-Một số cách viết trả false khi phát hiện **bất kỳ** chu trình âm reachable. Cách ấy hợp lệ nếu đề chỉ hỏi “toàn bộ bài có khoảng cách hữu hạn không”. Nhưng nếu muốn trả lời riêng cho từng đỉnh, phải phân biệt đỉnh hữu hạn và đỉnh bị ảnh hưởng -∞ như phần sau.
+Some variants return `false` upon detecting **any** reachable negative cycle. That is valid if the problem only asks “does the entire instance have finite distances?”. Yet if answers per vertex are needed, finite vertices must be distinguished from `-∞`-affected vertices as shown next.
 
-### Early stopping
+### Early Stopping
 
-Nếu một lượt duyệt mọi cạnh **không có bất kỳ relax thành công nào**, các dist đã ổn định. Lặp lại các lượt sau sẽ không tạo cập nhật mới, nên có thể dừng sớm.
+If a pass scanning all edges produces **no successful relaxation at all**, `dist` values have stabilized. Repeating further passes would make no new updates, so we can stop early.
 
-Trong một đồ thị có chu trình âm reachable, việc giảm chi phí liên tục trên chu trình bảo đảm không thể ổn định thật sau khi đã tiếp cận chu trình. Vì vậy early stopping an toàn; nó không che giấu một chu trình âm reachable đã được đưa vào mô hình.
+In a graph with a reachable negative cycle, continual cost reduction around the cycle guarantees it cannot genuinely stabilize once the cycle is reached. Thus early stopping is safe; it never hides a reachable negative cycle present in the model.
 
-**Không được dừng chỉ vì một số cạnh không relax.** Điều kiện dừng là **toàn bộ một lượt** không có cải thiện nào.
+**Never stop merely because a few edges did not relax.** The stopping condition is **an entire pass** with zero improvements.
 
-## 5. Ví dụ có cạnh âm nhưng không có chu trình âm
+## 5. Example with Negative Edges Yet No Negative Cycles
 
-Xét đồ thị **có hướng** với 6 đỉnh 0..5, nguồn 0, các cạnh theo thứ tự:
+Consider a **directed** graph with 6 vertices `0..5`, source 0, edges in order:
 
 ~~~text
 0 -> 1  weight =  4
@@ -187,72 +187,72 @@ Xét đồ thị **có hướng** với 6 đỉnh 0..5, nguồn 0, các cạnh t
 3 -> 4  weight =  2
 2 -> 4  weight = 10
 
-Dinh 5 co lap.
+Vertex 5 is isolated.
 ~~~
 
-Đồ thị này không có chu trình có hướng, nên chắc chắn không có chu trình âm. Nhưng có một cạnh âm 1→2 giúp cải thiện đường đi.
+This graph has no directed cycles, so it certainly has no negative cycles. Yet it has a negative edge `1→2` that improves paths.
 
-### Theo dõi một lượt relax
+### Tracing One Relaxation Pass
 
-Khởi tạo:
+Initialization:
 
 ~~~text
 dist = [0, INF, INF, INF, INF, INF]
 parent = [-1, -1, -1, -1, -1, -1]
 ~~~
 
-Duyệt các cạnh theo thứ tự trên:
+Scanning edges in the order above:
 
-| Cạnh | candidate | Kết quả |
+| Edge | candidate | Result |
 | --- | ---: | --- |
-| 0→1 (4) | 0+4=4 | dist[1]=4 |
-| 0→2 (5) | 0+5=5 | dist[2]=5 |
-| 1→2 (-2) | 4-2=2 | dist[2] cải thiện từ 5 xuống 2 |
-| 1→3 (6) | 4+6=10 | dist[3]=10 |
-| 2→3 (3) | 2+3=5 | dist[3] cải thiện từ 10 xuống 5 |
-| 3→4 (2) | 5+2=7 | dist[4]=7 |
-| 2→4 (10) | 2+10=12 | Không cải thiện dist[4]=7 |
+| 0→1 (4) | 0+4=4 | `dist[1]=4` |
+| 0→2 (5) | 0+5=5 | `dist[2]=5` |
+| 1→2 (-2) | 4-2=2 | `dist[2]` improves from 5 to 2 |
+| 1→3 (6) | 4+6=10 | `dist[3]=10` |
+| 2→3 (3) | 2+3=5 | `dist[3]` improves from 10 to 5 |
+| 3→4 (2) | 5+2=7 | `dist[4]=7` |
+| 2→4 (10) | 2+10=12 | Does not improve `dist[4]=7` |
 
-Chỉ trong lượt đầu, nhờ duyệt cạnh theo thứ tự thuận lợi, ta đã có:
+In the very first pass, thanks to favorable edge ordering, we already get:
 
 ~~~text
 dist   = [0, 4, 2, 5, 7, INF]
 parent = [-1, 0, 1, 2, 3, -1]
 ~~~
 
-Lượt thứ hai không tạo cập nhật nên chương trình có thể dừng với **passes=2 và relaxations=6** theo cách đếm trong mã Java. Số lượt này không phải hằng số của mọi biểu diễn graph; đổi thứ tự cạnh có thể thay đổi số lượt cần dùng.
+The second pass makes no updates, so the program stops with **`passes=2` and `relaxations=6`** under the counting convention in the Java code. This pass count is not constant across all graph representations; reordering edges can change how many passes are needed.
 
-Một đường ngắn nhất từ 0 đến 4:
+A shortest path from 0 to 4:
 
 ~~~text
 0 -> 1 -> 2 -> 3 -> 4
 cost = 4 + (-2) + 3 + 2 = 7
 ~~~
 
-Đỉnh 5 có giá trị INF vì không có đường từ 0 tới 5. Kết quả này **không bị ảnh hưởng bởi một chu trình âm nào** vì graph mẫu không có chu trình.
+Vertex 5 has value `INF` because no path exists from 0 to 5. This result is **not affected by any negative cycle** since the sample graph is acyclic.
 
-## 6. Chu trình âm reachable: vì sao không có giá trị nhỏ nhất hữu hạn?
+## 6. Reachable Negative Cycle: Why Is There No Finite Minimum?
 
-Một **chu trình âm (negative-weight cycle)** là một chu trình có hướng với tổng trọng số các cạnh **nhỏ hơn 0**.
+A **negative-weight cycle** is a directed cycle whose edge weights sum to **less than 0**.
 
-Giả sử có đường từ source s tới một chu trình âm C, và từ C có đường tới v. Nếu đi qua C thêm một lần, tổng chi phí giảm một lượng dương cố định. Ta có thể đi quanh C 1, 2, 3, ... lần trước khi rời chu trình tới v.
+Suppose there is a path from source `s` to a negative cycle `C`, and from `C` a path to `v`. Traversing `C` one more time lowers total cost by a fixed positive amount. We can loop around `C` `1, 2, 3, ...` times before leaving the cycle for `v`.
 
-Vì thế chi phí đi từ s tới v có thể thấp tùy ý:
+Thus the cost from `s` to `v` can be made arbitrarily low:
 
 ~~~text
 cost(k) = cost(toCycle) + k * cycleWeight + cost(fromCycleToV)
 
 cycleWeight < 0
-k co the tang khong gioi han
+k can grow without bound
 
-lim cost(k) khi k -> +infinity = -infinity
+lim cost(k) as k -> +infinity = -infinity
 ~~~
 
-Nói cách khác, **không tồn tại một chi phí nhỏ nhất hữu hạn** cho v; ta ký hiệu dist[v]=-INF.
+In other words, **no finite minimum cost exists** for `v`; we denote `dist[v]=-INF`.
 
-### Ví dụ chu trình âm reachable
+### Reachable Negative-Cycle Example
 
-Có 7 đỉnh, nguồn 0, các cạnh:
+7 vertices, source 0, edges:
 
 ~~~text
 0 -> 1  cost +2
@@ -264,33 +264,33 @@ Có 7 đỉnh, nguồn 0, các cạnh:
 0 -> 6  cost +10
 ~~~
 
-Chu trình:
+Cycle:
 
 ~~~text
 1 -> 2 -> 3 -> 1
 total = 2 + 2 - 7 = -3
 ~~~
 
-Nguồn 0 tới được chu trình qua 0→1. Từ chu trình đi tiếp tới 4 và 5 được. Do đó:
+Source 0 reaches the cycle via `0→1`. From the cycle, 4 and 5 are reachable. Therefore:
 
-- Đỉnh 1,2,3: -INF vì nằm trên chu trình âm reachable.
-- Đỉnh 4,5: -INF vì có đường đi **từ chu trình** tới chúng.
-- Đỉnh 0: FINITE=0, vì không có đường từ chu trình quay về 0.
-- Đỉnh 6: FINITE=10, vì có cạnh 0→6 nhưng không có đường từ chu trình tới 6.
+- Vertices 1, 2, 3: `-INF` because they lie on the reachable negative cycle.
+- Vertices 4, 5: `-INF` because paths exist **from the cycle** to them.
+- Vertex 0: `FINITE=0`, because no path leads from the cycle back to 0.
+- Vertex 6: `FINITE=10`, because edge `0→6` exists yet no path leads from the cycle to 6.
 
-Kết quả theo đỉnh:
+Per-vertex results:
 
 ~~~text
 [0, -INF, -INF, -INF, -INF, -INF, 10]
 ~~~
 
-Ví dụ này nhấn mạnh: **phát hiện một chu trình âm reachable không làm mọi đỉnh reachable trở thành -INF**. Chỉ những đỉnh có thể nhận ảnh hưởng từ chu trình âm mới có chi phí không bị chặn dưới.
+This example underscores: **detecting a reachable negative cycle does not make every reachable vertex `-INF`**. Only vertices that can receive influence from a negative cycle have unboundedly low cost.
 
-### Chu trình âm nhưng không reachable từ nguồn
+### Negative Cycle Yet Unreachable from the Source
 
-Nếu có một chu trình âm ở một thành phần **không đi tới được từ s**, nó không ảnh hưởng các đường bắt đầu từ s.
+If a negative cycle sits in a component **unreachable from `s`**, it does not affect paths starting from `s`.
 
-Ví dụ:
+Example:
 
 ~~~text
 0 -> 1 cost 3
@@ -300,7 +300,7 @@ Ví dụ:
 3 -> 4 cost +2
 ~~~
 
-Với s=0:
+With `s=0`:
 
 ~~~text
 dist[0] = 0
@@ -310,11 +310,11 @@ dist[3] = INF
 dist[4] = INF
 ~~~
 
-Có chu trình âm 2→3→2, nhưng Bellman–Ford **đơn nguồn từ 0** không xem đó là chu trình âm reachable. Muốn phát hiện chu trình âm ở bất cứ đâu trong đồ thị, cần biến thể **super-source**, được trình bày ở phần 16.
+There is a negative cycle `2→3→2`, yet **single-source** Bellman–Ford from 0 does not count it as a reachable negative cycle. To detect a negative cycle anywhere in the graph, a **super-source** variant is needed, presented in Section 16.
 
-## 7. Phát hiện chu trình âm bằng lượt relax thứ n
+## 7. Detecting Negative Cycles with the `n`-th Relaxation Pass
 
-Sau n-1 lượt relax, kiểm tra **thêm một lượt** trên các cạnh:
+After `n-1` relaxation passes, inspect **one more pass** over all edges:
 
 ~~~text
 for (u,v,w) in edges:
@@ -322,35 +322,35 @@ for (u,v,w) in edges:
         negativeCycleReachable = true
 ~~~
 
-Nếu vẫn còn một cải thiện đối với một đỉnh có đường đi từ source, tồn tại một **chu trình âm reachable**. Vì nếu không có chu trình âm reachable thì đã có đường đi đơn tối ưu với tối đa n-1 cạnh, không thể còn cải thiện sau n-1 lượt.
+If an improvement remains for a vertex with a path from `source`, there exists a **reachable negative cycle**. Because if there were no reachable negative cycle, an optimal simple path with at most `n-1` edges would already exist, leaving no room for improvement after `n-1` passes.
 
-Một lưu ý: **lượt kiểm tra này có thể chỉ đọc dist sau n-1 lượt, không nhất thiết phải cập nhật dist**. Điều đó rất tiện nếu muốn giữ nguyên ước lượng tại mốc n-1 lượt để tiếp tục phân loại đỉnh affected.
+Note: **this check pass can merely read `dist` after `n-1` passes without necessarily mutating `dist`**. That is convenient when keeping the estimates frozen at `n-1` passes to continue classifying affected vertices.
 
-Nếu cần dựng **nhân chứng chu trình**, có thể chạy một lượt relax thứ n trên bản sao dist và parent, nhớ một đỉnh vừa được cải thiện, rồi truy vết predecessor. Chi tiết ở phần 9.
+If a **cycle witness** must be constructed, you can run an `n`-th relaxation pass on copies of `dist` and `parent`, record an improved vertex, and trace predecessors. Details are in Section 9.
 
-### Vì sao chỉ xét cạnh có nguồn reachable?
+### Why Only Inspect Edges with Reachable Tail?
 
-Nếu dist[u] vẫn là INF, cạnh u→v không nằm trên bất kỳ đường đi từ s theo hiểu biết của BFS/relax, và nó không có quyền cải thiện một đỉnh reachable.
+If `dist[u]` is still `INF`, edge `u→v` does not lie on any path from `s` known to BFS/relaxation, and has no right to improve a reachable vertex.
 
-Bỏ kiểm tra nguồn reachable có thể tạo **phát hiện chu trình âm giả** khi dùng sentinel INF và số âm; với giá trị nguyên cố định còn có nguy cơ tràn. Java mẫu dùng BigInteger và null cho unreachable để tránh cả hai.
+Omitting the reachable-tail check can trigger **false negative-cycle detection** when using an `INF` sentinel and negative numbers; with fixed-width integers, it also risks overflow. The Java sample uses `BigInteger` and `null` for unreachable to avoid both.
 
-### Một cạnh còn relax không nhất thiết là cạnh thuộc chu trình
+### An Edge Still Relaxable Is Not Necessarily on the Cycle
 
-Trong ví dụ ở phần 6, sau n-1 lượt có thể còn cạnh 3→4 hoặc 4→5 cải thiện, dù các đỉnh 4,5 **không nằm trên chu trình âm**. Vì vậy:
+In the Section 6 example, after `n-1` passes edge `3→4` or `4→5` may still improve, even though vertices 4 and 5 **do not lie on the negative cycle**. Therefore:
 
-- Một cạnh relax được là bằng chứng có **chu trình âm reachable ở nơi có thể ảnh hưởng tới nó**.
-- Đích của cạnh relax được là điểm **khởi đầu đáng tin cậy để lan truyền dấu -INF**.
-- Không được xem mọi đỉnh nhận cập nhật ở lượt n là **đỉnh nằm trên chu trình**.
+- A relaxable edge is evidence of a **reachable negative cycle somewhere that can affect it**.
+- The destination of a relaxable edge is a **reliable seed for propagating `-INF`**.
+- Do not treat every vertex updated in pass `n` as a **vertex lying on the cycle**.
 
-Muốn có danh sách chính xác những đỉnh **thuộc chu trình âm**, cần phân tích sâu hơn. Để tìm tất cả đỉnh có **khoảng cách -INF**, chỉ cần bước lan truyền từ những đỉnh có thể còn cải thiện.
+Obtaining the exact set of vertices **on negative cycles** requires deeper analysis. To find all vertices with **distance `-INF`**, propagating from vertices that can still improve suffices.
 
-## 8. Đánh dấu tất cả đỉnh bị ảnh hưởng -INF
+## 8. Marking All Vertices Affected by `-INF`
 
-Nếu chỉ cần một cờ “đồ thị có chu trình âm reachable không”, kiểm tra lượt n đã đủ. Nhưng nếu đề hỏi khoảng cách tới **từng đỉnh**, ta phải tìm tất cả đỉnh có thể đi tới **từ chu trình âm reachable**.
+If only a boolean “does the graph have a reachable negative cycle?” is needed, checking pass `n` suffices. But if the problem asks for distances to **each vertex**, we must find every vertex reachable **from a reachable negative cycle**.
 
-Quy trình hai pha:
+Two-phase procedure:
 
-**Pha A – tìm hạt giống ảnh hưởng.** Sau n-1 lượt relax, quét mọi cạnh u→v:
+**Phase A – find affected seeds.** After `n-1` relaxation passes, scan all edges `u→v`:
 
 ~~~text
 if dist[u] != INF and dist[u] + w < dist[v]:
@@ -358,9 +358,9 @@ if dist[u] != INF and dist[u] + w < dist[v]:
     queue.add(v)
 ~~~
 
-Nếu dist[v] là INF và có cạnh từ một u reachable tới v, cũng cần xem như một cập nhật, mặc dù sau n-1 lượt chuẩn trên graph hữu hạn, một v reachable như vậy thực tế đã phải được khám phá.
+If `dist[v]` is `INF` and an edge exists from a reachable `u` to `v`, also treat it as an update, even though after `n-1` standard passes on a finite graph such a reachable `v` would already have been discovered.
 
-**Pha B – lan truyền theo hướng cạnh.** Dùng BFS/DFS từ mọi v đã đánh dấu:
+**Phase B – propagate along edge direction.** Run BFS/DFS from all marked `v`:
 
 ~~~text
 while queue not empty:
@@ -371,34 +371,34 @@ while queue not empty:
             queue.add(v)
 ~~~
 
-**Mọi đỉnh được đánh dấu** có giá trị ngắn nhất -INF. Những đỉnh không được đánh dấu vẫn có thể có giá trị hữu hạn hoặc không tới được.
+**Every marked vertex** has shortest value `-INF`. Unmarked vertices may still have finite values or be unreachable.
 
-### Giải thích tại sao lan truyền đúng
+### Explaining Why Propagation Is Correct
 
-Nếu u có chi phí có thể giảm không giới hạn và tồn tại cạnh u→v có trọng số hữu hạn, thì chi phí tới v cũng có thể giảm không giới hạn bằng cách đi tới u rẻ tùy ý rồi thêm cạnh u→v. Tương tự, mọi đỉnh đi tới được từ u cũng chịu ảnh hưởng.
+If `u`'s cost can be lowered without bound and edge `u→v` has finite weight, then the cost to `v` can also be lowered without bound by reaching `u` arbitrarily cheaply and taking `u→v`. Likewise, every vertex reachable from `u` is affected.
 
-Ngược lại, một đỉnh không nằm trên bất kỳ đường đi nào xuất phát từ chu trình âm reachable không thể sử dụng chu trình ấy để giảm chi phí. Nếu không chịu ảnh hưởng từ chu trình âm khác, khoảng cách ngắn nhất tới nó vẫn hữu hạn khi reachable.
+Conversely, a vertex not lying on any path originating from a reachable negative cycle cannot use that cycle to lower its cost. Unless affected by another negative cycle, its shortest distance remains finite if reachable.
 
-### Những trạng thái không thể dùng parent để dựng đường tối ưu
+### States Where `parent` Cannot Build an Optimal Path
 
-Với một đỉnh affected, **không có đường đi với chi phí nhỏ nhất hữu hạn**, nên yêu cầu “khôi phục một đường đi ngắn nhất” theo nghĩa chi phí tối ưu là không xác định. Một path cụ thể từ s tới nó có thể tồn tại, nhưng có thể có walk rẻ hơn bằng cách lặp chu trình âm thêm lần nữa.
+For an affected vertex, **no path of minimum finite cost exists**, so asking to “reconstruct a shortest path” in the sense of optimal cost is undefined. A specific path from `s` to it may exist, yet a cheaper walk always exists by going around the negative cycle once more.
 
-Trong mã Java, hàm pathTo(v) sẽ **từ chối** nếu v bị affected, thay vì trả một đường rồi gọi đó là ngắn nhất. Với v unreachable, pathTo trả danh sách rỗng; với v hữu hạn, parent cho một đường tối ưu.
+In the Java code, `pathTo(v)` **throws** if `v` is affected, rather than returning a path and calling it shortest. For unreachable `v`, `pathTo` returns an empty list; for finite `v`, `parent` yields an optimal path.
 
-## 9. Trích xuất một chu trình âm làm bằng chứng
+## 9. Extracting a Negative Cycle as a Witness
 
-Đôi khi không chỉ cần phát hiện có chu trình âm mà còn phải **in một chu trình cụ thể** để giải thích dữ liệu lỗi.
+Sometimes you must not only detect a negative cycle but also **print a concrete cycle** to explain invalid input data.
 
-Cách kinh điển dựa trên predecessor:
+Classic predecessor-based method:
 
-1. Chạy n lượt relax (hoặc n-1 lượt rồi lượt thứ n **trên bản sao dist/parent**).
-2. Ghi lại đỉnh x được cập nhật **cuối cùng** ở lượt n.
-3. Nếu không có cập nhật, không có chu trình âm reachable.
-4. Nếu có x, lần theo parent[x] **đúng n lần** để chắc chắn đi vào một chu trình.
-5. Từ đỉnh nằm trên chu trình, tiếp tục lần theo parent cho đến khi lặp lại đỉnh đầu.
-6. Đảo danh sách theo hướng predecessor để in các đỉnh **đúng chiều cạnh**, lặp đỉnh đầu ở cuối.
+1. Run `n` relaxation passes (or `n-1` passes and then pass `n` **on copies of `dist`/`parent`**).
+2. Record vertex `x` updated **last** on pass `n`.
+3. If there is no update, there is no reachable negative cycle.
+4. If `x` exists, follow `parent[x]` **exactly `n` times** to guarantee entering a cycle.
+5. From that vertex on the cycle, keep following `parent` until returning to the starting vertex.
+6. Reverse the predecessor-ordered list to print vertices **in edge direction**, repeating the start vertex at the end.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 x = lastUpdatedOnNthPass
@@ -420,11 +420,11 @@ reverse(cycleBackward)
 return cycleBackward
 ~~~
 
-### Tại sao cần nhảy n lần?
+### Why Jump `n` Times?
 
-Đỉnh x vừa được cải thiện có thể nằm **phía sau** chu trình, không nhất thiết thuộc chu trình. Mảng parent có thể chứa một “đuôi” dẫn ngược vào chu trình; với n đỉnh, nhảy n lần theo parent bảo đảm vào vùng có lặp đỉnh nếu có một cập nhật tại lượt n do chu trình âm reachable.
+The vertex `x` just improved may lie **downstream** of the cycle, not necessarily on the cycle itself. The `parent` array may contain a “tail” leading back into the cycle; with `n` vertices, jumping `n` times along `parent` guarantees landing inside the repeating region if an `n`-th pass update came from a reachable negative cycle.
 
-Ví dụ:
+Example:
 
 ~~~text
 0 -> 1 -> 2 -> 3 -> 1
@@ -432,66 +432,66 @@ Ví dụ:
                -> 4 -> 5
 ~~~
 
-Nếu lượt n cập nhật đỉnh 5, lần theo parent 5→4→3→2→1→3... cuối cùng sẽ nằm trong chu trình 1,2,3. Truy vết rồi đảo cho witness:
+If pass `n` updates vertex 5, tracing `parent` `5→4→3→2→1→3...` eventually settles inside cycle `1,2,3`. Backtracking and reversing yields witness:
 
 ~~~text
 [1,2,3,1]
 ~~~
 
-Đây là một chu trình có tổng chi phí 2+2-7=-3 trong ví dụ phần 6.
+This is a cycle with total cost `2+2-7=-3` in the Section 6 example.
 
-**Cạnh song song:** nếu hai đỉnh có nhiều cạnh khác trọng số, một danh sách **đỉnh** có thể chưa đủ để xác minh chính xác **tổng trọng số** của chu trình. Khi cần chứng minh chi phí âm từng cạnh, lưu **chỉ số cạnh predecessor (parentEdge)** cùng parent, rồi cộng chính những cạnh đã được relax. Trong mã demo, witness hiển thị danh sách đỉnh; tất cả cạnh trong các ví dụ negative cycle đều không mơ hồ về trọng số.
+**Parallel edges:** if two vertices have multiple edges with differing weights, a list of **vertices** alone may not suffice to verify the cycle's exact **total weight**. When edge-by-edge negative cost verification is needed, store the **predecessor edge index (`parentEdge`)** alongside `parent`, and sum the exact relaxed edges. In the demo code, the witness shows a vertex list; all edges in the negative-cycle examples are unambiguous in weight.
 
-## 10. Các trạng thái output và cách quản lý parent
+## 10. Output States and Managing `parent`
 
-Cần tách hai khái niệm:
+Separate two concepts:
 
-- **Giá trị dist[v] tạm** sau n-1 lượt relax.
-- **Trạng thái cuối** của v: UNREACHABLE, FINITE hay NEGATIVE_INFINITY.
+- **Tentative `dist[v]` value** after `n-1` relaxation passes.
+- **Final status** of `v`: `UNREACHABLE`, `FINITE`, or `NEGATIVE_INFINITY`.
 
-Nếu v thuộc NEGATIVE_INFINITY, con số tạm trong dist[v] **không phải đáp án đường đi ngắn nhất**, và cũng không phải một giá trị xấp xỉ hữu hạn có ý nghĩa ổn định. Đừng in nó như “khoảng cách” đúng chỉ vì nó đang là một số nguyên.
+If `v` is `NEGATIVE_INFINITY`, the tentative number in `dist[v]` **is not a shortest-path answer**, nor a meaningful stable finite approximation. Never print it as a valid “distance” merely because it happens to be an integer.
 
-### Hợp đồng API phù hợp
+### Appropriate API Contract
 
-Một kết quả tính toán có thể cung cấp:
+A computed result can expose:
 
 ~~~text
 status(v):
-    UNREACHABLE       -> khong co duong di tu source
-    FINITE            -> dist[v] la chi phi nho nhat
-    NEGATIVE_INFINITY -> chi phi khong bi chan duoi
+    UNREACHABLE       -> no path from source
+    FINITE            -> dist[v] is the minimum cost
+    NEGATIVE_INFINITY -> cost is unbounded below
 
 pathTo(v):
-    UNREACHABLE       -> danh sach rong
-    FINITE            -> mot duong di toi uu
-    NEGATIVE_INFINITY -> bao loi: khong co path toi uu huu han
+    UNREACHABLE       -> empty list
+    FINITE            -> an optimal path
+    NEGATIVE_INFINITY -> error: no finite optimal path
 ~~~
 
-Nếu nguồn s bị ảnh hưởng bởi chu trình âm reachable đi ngược về s, status(s) cũng phải là NEGATIVE_INFINITY, chứ không cố định s luôn có khoảng cách 0 trong mọi graph. Đường độ dài 0 cho chi phí 0 vẫn tồn tại, nhưng nó **không nhỏ nhất** nếu có thể đi từ s qua chu trình âm rồi quay về s với tổng chi phí âm.
+If source `s` is affected by a reachable negative cycle returning to `s`, `status(s)` must also be `NEGATIVE_INFINITY`, rather than hardcoding `s` to always have distance 0 in every graph. The length-0 path costing 0 still exists, yet it is **not minimal** if one can go from `s` through a negative cycle and back to `s` with negative total cost.
 
-### Kiểm tra đường đi hữu hạn
+### Verifying Finite Paths
 
-Với một đỉnh v FINITE, lần ngược parent cho tới source. Mỗi parent[v]=u phải tương ứng một cạnh u→v thật sự, và tổng trọng số các cạnh trên đường bằng dist[v]. Nếu v là nguồn và có giá trị FINITE, path chỉ là [source].
+For a `FINITE` vertex `v`, trace `parent` back to `source`. Every `parent[v]=u` must correspond to an actual edge `u→v`, and the sum of edge weights along the path must equal `dist[v]`. If `v` is `source` and `FINITE`, the path is simply `[source]`.
 
-Đối với dữ liệu có nhiều đường bằng chi phí, lựa chọn parent có thể phụ thuộc thứ tự duyệt cạnh; **không được giả định một đường đi ngắn nhất là duy nhất**.
+For inputs with multiple equal-cost paths, `parent` selection can depend on edge scan order; **never assume a shortest path is unique**.
 
-Để hạn chế lỗi vòng predecessor do bug hoặc dữ liệu không nhất quán, mã Java dùng một giới hạn số bước khi dựng path và báo lỗi nếu chuỗi parent không chạm điểm kết thúc như mong đợi.
+To guard against predecessor loops caused by bugs or inconsistent data, the Java code caps the step count when building a path and errors if the `parent` chain fails to terminate as expected.
 
-## 11. Java 17 – chương trình Bellman–Ford đầy đủ, tránh tràn số
+## 11. Java 17 – Full Overflow-Safe Bellman–Ford Program
 
-Mã chạy độc lập dưới đây dùng:
+The standalone program below uses:
 
-- **Edge(from,to,weight):** cạnh có hướng, trọng số long.
-- **BigInteger[] distance:** chi phí tích lũy, tránh tràn long khi đường dài hoặc trọng số rất lớn.
-- **null:** biểu diễn chưa có đường từ nguồn tới đỉnh; không dùng một giá trị long tùy ý cho INF.
-- **int[] parent:** dùng dựng đường đi hữu hạn và cycle witness.
-- **boolean[] negativeInfinity:** đánh dấu mọi đỉnh có đường từ chu trình âm reachable tới được.
-- **List<Integer> cycle:** một chu trình âm reachable có thể dùng làm bằng chứng.
-- **passes, relaxations:** đếm lượt duyệt cạnh và số lần relax trong n-1 lượt để người học quan sát.
+- **`Edge(from,to,weight)`:** directed edge with `long` weight.
+- **`BigInteger[] distance`:** accumulated cost, avoiding `long` overflow on long paths or huge weights.
+- **`null`:** represents no path from source to vertex; avoids picking an arbitrary `long` sentinel for `INF`.
+- **`int[] parent`:** used to build finite paths and the cycle witness.
+- **`boolean[] negativeInfinity`:** marks all vertices reachable from a reachable negative cycle.
+- **`List<Integer> cycle`:** a reachable negative cycle serving as a witness.
+- **`passes, relaxations`:** counts edge-scan passes and relaxations across the `n-1` passes for learning observation.
 
-Java 17 hỗ trợ record và switch expression. Chương trình cố ý ưu tiên **tính rõ ràng và độ an toàn số học**; BigInteger có chi phí cao hơn long, và record chứa mảng Java không bất biến sâu nếu người gọi sửa mảng.
+Java 17 supports records and switch expressions. The program deliberately prioritizes **clarity and arithmetic safety**; `BigInteger` has higher overhead than `long`, and records holding Java arrays are not deeply immutable if callers mutate those arrays.
 
-Lưu toàn bộ code trong tệp **BellmanFordDemo.java**:
+Save the complete code in **`BellmanFordDemo.java`**:
 
 ~~~java
 import java.math.BigInteger;
@@ -792,14 +792,14 @@ public class BellmanFordDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac BellmanFordDemo.java
 java BellmanFordDemo
 ~~~
 
-**Stdout chính xác** với thứ tự các cạnh trong chương trình:
+**Exact stdout** for the edge order in the program:
 
 ~~~text
 finite distances = [0, 4, 2, 5, 7, INF]
@@ -819,229 +819,229 @@ affected path: no finite shortest path
 invalid input: invalid edge
 ~~~
 
-### Điểm cần đọc kỹ trong mã
+### Key Code Details to Read Carefully
 
-**BigInteger thay vì INF sentinel:** Java demo dùng null cho một đỉnh chưa được reach. Chỉ khi dist[u]!=null mới tạo candidate. Cộng BigInteger với trọng số chuyển từ long không tràn số ngay cả khi tích lũy qua rất nhiều cạnh. Tuy nhiên, BigInteger có chi phí tính toán theo số bit, không phải phép cộng O(1) trong mọi mô hình.
+**`BigInteger` instead of an `INF` sentinel:** the Java demo uses `null` for an unreached vertex. Only when `dist[u]!=null` is `candidate` computed. Adding `BigInteger` with a weight converted from `long` never overflows even when accumulating over many edges. However, `BigInteger` has bit-length computational cost, rather than O(1) addition in all models.
 
-**Duyệt cạnh có hướng:** mỗi Edge(u,v,w) chỉ cho phép u→v. Không tự động thêm cạnh ngược. Nếu mô hình dùng cạnh vô hướng không âm, phải tạo hai Edge cho mỗi cạnh; còn cạnh vô hướng trọng số âm có thể làm khái niệm walk ngắn nhất trở nên -∞ như đã giải thích.
+**Directed edge scanning:** each `Edge(u,v,w)` only permits `u→v`. No reverse edge is automatically added. If modeling nonnegative undirected edges, create two `Edge`s per edge; whereas negative-weight undirected edges can turn shortest walks into `-∞` as explained earlier.
 
-**Lượt relax tối đa n-1:** biến passes đếm những lượt quét cạnh thực tế. Nếu một lượt không thay đổi thì dừng; vì thế passes có thể nhỏ hơn n-1. Biến relaxations đếm **lần thay đổi dist** trong n-1 lượt, không tính lượt kiểm tra negative-cycle và không tính probe để dựng witness.
+**At most `n-1` relaxation passes:** `passes` counts actual edge-scan passes. If a pass makes no changes, it breaks; hence `passes` can be smaller than `n-1`. `relaxations` counts **`dist` changes** during the `n-1` passes, excluding the negative-cycle check pass and the witness probe.
 
-**Tách detection với witness:** Pha detection đọc giá trị dist đã ổn định ở mốc n-1 lượt mà không cập nhật, sau đó lan truyền affected. Pha witness dùng bản sao probe/pred và thực hiện thêm một lượt relax để dựng một chu trình cụ thể. Vì vậy thao tác dựng witness **không làm sai** những giá trị và parent được dùng trong kết quả chính.
+**Separating detection from witness:** the detection phase reads `dist` stabilized at `n-1` passes without updating, then propagates `affected`. The witness phase uses `probe`/`pred` copies and performs one extra relaxation pass to build a concrete cycle. Thus witness construction **does not corrupt** values or `parent`s used in the main result.
 
-**Không in giá trị tạm của đỉnh affected:** show(result) kiểm tra negativeInfinity[v] trước khi in BigInteger; v bị ảnh hưởng hiển thị -INF. Với unreachable, hiển thị INF; chỉ các đỉnh FINITE mới in số nguyên.
+**Not printing tentative values of affected vertices:** `show(result)` checks `negativeInfinity[v]` before printing `BigInteger`; affected `v` displays `-INF`. For unreachable, it displays `INF`; only `FINITE` vertices print integers.
 
-**Hàm pathTo:** trả danh sách rỗng cho unreachable, ném IllegalStateException cho -INF, còn với đỉnh hữu hạn thì truy parent đến -1. Chương trình giới hạn số bước predecessor như một kiểm tra phòng trường hợp dữ liệu không nhất quán. Đối với một đường đi ngắn nhất hữu hạn thực sự, chuỗi parent cần dẫn về nguồn mà không tạo vòng.
+**`pathTo` function:** returns an empty list for unreachable, throws `IllegalStateException` for `-INF`, and for finite vertices traces `parent` down to `-1`. The program caps predecessor steps as a safeguard against inconsistent data. For an actual finite shortest path, the `parent` chain must lead back to the source without cycling.
 
-**Cycle witness:** danh sách [1,2,3,1] đã được đảo để đúng chiều cạnh, và tổng trọng số vòng này bằng -3. Nếu có nhiều chu trình âm reachable, hàm trả **một** witness được tìm thấy theo thứ tự relax của input, không phải tất cả chu trình.
+**Cycle witness:** list `[1,2,3,1]` has been reversed to match edge direction, and the cycle's total weight equals `-3`. If multiple reachable negative cycles exist, the function returns **one** witness found according to input relaxation order, not all cycles.
 
-### Giới hạn và giao diện thực tế
+### Limitations and Practical Interface
 
-- solve cần n>0, source trong [0,n) và mọi đầu cạnh nằm trong miền. Với đồ thị n=0, không tồn tại source hợp lệ cho bài toán đơn nguồn; nên từ chối thay vì tự chọn source.
-- Input weights dùng long; BigInteger được dùng cho **tổng**, không có giới hạn long cho tổng đường đi. Nếu trọng số từng cạnh vượt long, cần đổi kiểu input sang BigInteger.
-- Result chứa các mảng Java có thể bị code ngoài sửa dù record tự nó là một kiểu gọn; đây là ví dụ học tập, không phải API bất biến sâu hoàn chỉnh.
-- Khi đồ thị có rất nhiều đỉnh và chuỗi cạnh dài, bộ nhớ dùng cho mảng và danh sách có thể lớn; chương trình không dùng thuật toán tối ưu hóa riêng cho đồ thị thưa vô cùng lớn.
-- Kết quả witness là chuỗi **đỉnh**. Nếu có cạnh song song nhiều trọng số giữa cùng hai đỉnh, cần lưu parentEdge để in đúng các cạnh cụ thể của chu trình âm.
+- `solve` requires `n>0`, `source` in `[0,n)`, and all endpoints in range. For `n=0`, no valid source exists for the single-source problem; so it rejects rather than picking a source automatically.
+- Input weights use `long`; `BigInteger` is used for **sums**, imposing no `long` limit on path totals. If individual edge weights exceed `long`, change the input type to `BigInteger`.
+- `Result` contains Java arrays that external code could mutate even though `record` itself is concise; this is a teaching example, not a full deeply immutable API.
+- For graphs with huge vertex counts and long edge lists, array and list memory can be substantial; the program does not use specialized optimizations for massive sparse graphs.
+- The witness result is a sequence of **vertices**. If parallel edges of differing weights exist between the same two vertices, store `parentEdge` to print the exact edges of the negative cycle.
 
-## 12. Chứng minh tính đúng khi không có chu trình âm reachable
+## 12. Proof of Correctness When There Is No Reachable Negative Cycle
 
-### Bất biến trên phép relax
+### Relaxation Invariant
 
-Mỗi lần dist[v] được gán một số hữu hạn, tồn tại **một walk có hướng từ source tới v** có tổng trọng số bằng con số ấy tại thời điểm gán. Chứng minh bằng quy nạp trên các phép relax:
+Whenever `dist[v]` is assigned a finite number, there exists **a directed walk from `source` to `v`** whose total weight equals that number at assignment time. Proof by induction over relaxations:
 
-- Ban đầu dist[source]=0 tương ứng walk độ dài 0.
-- Nếu dist[u] tương ứng một walk tới u, ghép thêm cạnh u→v tạo walk tới v với chi phí dist[u]+w(u,v).
-- Khi gán dist[v] bằng candidate, candidate là chi phí của một walk thật.
+- Initially `dist[source]=0` corresponds to the length-0 walk.
+- If `dist[u]` corresponds to a walk to `u`, appending edge `u→v` produces a walk to `v` with cost `dist[u]+w(u,v)`.
+- Assigning `dist[v]` to `candidate` sets it to the cost of an actual walk.
 
-Vì vậy thuật toán **không tự tạo ra** một chi phí thấp hơn đường đi thực tế bằng phép toán không hợp lệ. Sự cải thiện luôn có một walk làm nhân chứng.
+Thus the algorithm **never fabricates** a cost lower than actual paths via invalid arithmetic. Every improvement always has a witnessing walk.
 
-### Đảm bảo bao phủ mọi đường đi đơn
+### Guaranteeing Coverage of Every Simple Path
 
-Sau k lượt duyệt mọi cạnh, mọi đường đi dài tối đa k cạnh đã có cơ hội truyền thông tin chi phí tới đích. Trong phiên bản in-place, một số đường dài hơn còn có thể được truyền ngay trong cùng lượt; điều đó chỉ giúp tiến nhanh hơn. Ta có thể dùng quy nạp theo số cạnh của đường đi để khẳng định sau n-1 lượt, mọi đường đơn đã được bao phủ.
+After `k` passes scanning all edges, every path of length at most `k` edges has had the chance to propagate cost information to its target. In the in-place version, some longer paths can even propagate within the same pass; that only helps progress faster. We can induct on path edge count to establish that after `n-1` passes, all simple paths have been covered.
 
-Nếu không có chu trình âm reachable, mọi walk từ s tới v có thể loại bỏ các chu trình lặp không âm mà **không tăng** chi phí. Do đó tồn tại một đường đi đơn tối ưu, có tối đa n-1 cạnh.
+If there is no reachable negative cycle, any walk from `s` to `v` can drop repeated nonnegative cycles without **increasing** cost. Therefore an optimal simple path exists, having at most `n-1` edges.
 
-Kết hợp hai lập luận: sau n-1 lượt, dist[v] không lớn hơn chi phí của đường đơn tối ưu; đồng thời nó là chi phí một walk thật, không thể nhỏ hơn giá trị tối ưu. Vì vậy dist[v] bằng khoảng cách ngắn nhất hữu hạn.
+Combining both arguments: after `n-1` passes, `dist[v]` is no larger than the optimal simple path's cost; simultaneously, it is the cost of a real walk, so it cannot be smaller than the optimum. Hence `dist[v]` equals the finite shortest distance.
 
-### Nếu còn relax sau n-1 lượt
+### If Relaxation Still Occurs After `n-1` Passes
 
-Giả sử dist[u]+w<dist[v] sau n-1 lượt với u reachable. Nếu không có chu trình âm reachable, tất cả dist hữu hạn đã bằng khoảng cách tối ưu; bất đẳng thức tam giác của đường ngắn nhất yêu cầu dist[v]≤dist[u]+w cho mọi cạnh reachable, mâu thuẫn. Vậy có chu trình âm reachable.
+Suppose `dist[u]+w<dist[v]` after `n-1` passes with `u` reachable. If there were no reachable negative cycle, all finite `dist` values would already equal optimal distances; the triangle inequality for shortest paths requires `dist[v]≤dist[u]+w` for every reachable edge, a contradiction. Hence a reachable negative cycle exists.
 
-Ngược lại, một chu trình âm reachable cho phép giảm chi phí không giới hạn tới các đỉnh trong chu trình, nên không thể đạt trạng thái toàn bộ các cạnh reachable đều thỏa điều kiện không cải thiện. Lượt kiểm tra n sẽ phát hiện ít nhất một khả năng relax.
+Conversely, a reachable negative cycle allows lowering costs unboundedly to vertices on the cycle, so it is impossible to reach a state where all reachable edges satisfy the non-improvement condition. Check pass `n` will detect at least one possible relaxation.
 
-**Ý nghĩa:** đây là tiêu chuẩn chính xác cho câu hỏi “có chu trình âm reachable từ nguồn không?”, không phải tiêu chuẩn cho câu hỏi “đồ thị có chu trình bất kỳ không?” hoặc “đồ thị có chu trình âm ở bất kỳ thành phần nào không?”.
+**Significance:** this is the exact criterion for “is there a negative cycle reachable from the source?”, not for “does the graph have any cycle?” or “does the graph have a negative cycle in any component?”.
 
-## 13. Chứng minh việc gán -INF cho các đỉnh downstream
+## 13. Proof of `-INF` Assignment for Downstream Vertices
 
-Cần đảm bảo cả hai chiều: không **bỏ sót** đỉnh có chi phí -∞ và không **đánh dấu nhầm** đỉnh hữu hạn.
+Both directions must be guaranteed: never **miss** a vertex costing `-∞` and never **mislabel** a finite vertex.
 
-**Chiều không bỏ sót:** có chu trình âm C tới được từ s, và đỉnh v đi tới được từ C. Có thể đi tới C, lặp chu trình để giảm chi phí tùy ý, rồi đi từ C tới v. Vì vậy v thật sự có chi phí -∞. Sau n-1 lượt, ít nhất một cạnh trong miền chịu ảnh hưởng của C còn relax được; các đích cạnh như vậy được seed, rồi BFS theo hướng cạnh sẽ đi tới mọi đỉnh ở downstream có thể bị ảnh hưởng.
+**Completeness (no misses):** suppose negative cycle `C` is reachable from `s`, and vertex `v` is reachable from `C`. One can reach `C`, loop around the cycle to lower cost arbitrarily, and then walk from `C` to `v`. Thus `v` truly has cost `-∞`. After `n-1` passes, at least one edge in `C`'s affected region remains relaxable; such edge targets are seeded, and BFS along edge directions reaches every downstream vertex that can be affected.
 
-**Chiều không đánh dấu nhầm:** một đỉnh được seed chỉ khi một cạnh reachable còn cải thiện sau n-1 lượt. Theo nguyên lý n-1 lượt, cải thiện này là hệ quả của đường sử dụng chu trình âm reachable, nên đỉnh seed nằm trong vùng đi tới được từ một chu trình âm reachable. Mọi đỉnh lan truyền từ seed cũng nằm trong vùng ấy. Vì thế không đỉnh không chịu ảnh hưởng nào bị đưa vào affected.
+**Soundness (no mislabeling):** a vertex is seeded only when a reachable edge still improves after `n-1` passes. By the `n-1`-pass principle, this improvement is a consequence of a path using a reachable negative cycle, so the seed vertex lies in the region reachable from a reachable negative cycle. Every vertex reached from a seed also lies in that region. Hence no unaffected vertex is ever added to `affected`.
 
-Tổng hợp: boolean negativeInfinity[v] đúng chính xác khi tồn tại chu trình âm C với s⇝C và C⇝v.
+In summary: boolean `negativeInfinity[v]` is true precisely when there exists a negative cycle `C` with `s⇝C` and `C⇝v`.
 
-Nếu graph có nhiều chu trình âm reachable nằm ở nhiều nhánh, cần **seed tất cả đích cạnh relax được**, không chỉ một cạnh đầu tiên; như vậy mới đánh dấu đủ những vùng downstream khác nhau. Hàm Java đã quét toàn bộ edges để seed trước khi lan truyền.
+If a graph has multiple reachable negative cycles on separate branches, you must **seed all relaxable edge targets**, not just the first edge; only then are all distinct downstream regions marked. The Java function scans all `edges` to seed before propagating.
 
-**Không đồng nhất -INF với giá trị số nhỏ nhất của kiểu dữ liệu.** -INF là một phân loại toán học; trong code, boolean[] biểu diễn điều kiện, không phải Long.MIN_VALUE hoặc một BigInteger hữu hạn nào.
+**Do not equate `-INF` with a data type's minimum numeric value.** `-INF` is a mathematical classification; in code, `boolean[]` represents the condition, not `Long.MIN_VALUE` or any finite `BigInteger`.
 
-## 14. Độ phức tạp thời gian và bộ nhớ
+## 14. Time and Memory Complexity
 
-Đặt V=n là số đỉnh, E=m là số cạnh có hướng.
+Let `V=n` be the number of vertices, `E=m` the number of directed edges.
 
-**Bellman–Ford chuẩn:** tối đa V-1 lượt, mỗi lượt duyệt E cạnh, nên:
+**Standard Bellman–Ford:** at most `V-1` passes, each scanning `E` edges, so:
 
 ~~~text
 Time = O(V * E)
-Extra space = O(V) cho dist va parent,
-              neu edges da duoc cung cap san.
+Extra space = O(V) for dist and parent,
+              if edges are already provided.
 ~~~
 
-Nếu tính cả dữ liệu đầu vào thì lưu danh sách cạnh O(E). Đối với đồ thị không có chu trình âm reachable và cạnh được sắp thuận lợi, early stopping có thể giảm số lượt thực tế, nhưng **không thay đổi cận trên xấu nhất** O(VE).
+Including input data, storing the edge list takes `O(E)`. For graphs without reachable negative cycles and favorably ordered edges, early stopping can cut actual passes, yet **does not change the worst-case upper bound** `O(VE)`.
 
-**Bước phát hiện và lan truyền -INF:** quét cạnh phát hiện O(E), rồi BFS/DFS trên adjacency list O(V+E). Để lan truyền cần danh sách cạnh đi ra O(V+E), có thể được dựng từ danh sách edges.
+**`-INF` detection and propagation step:** detection edge scan `O(E)`, then BFS/DFS on adjacency lists `O(V+E)`. Propagation needs outgoing adjacency lists `O(V+E)`, which can be built from `edges`.
 
-**Bước dựng witness:** một lượt relax trên bản sao O(E) và n lần lần theo predecessor O(V), cộng thời gian lấy lại chu trình O(V). Tổng vẫn là **O(VE+V+E)**, thường viết O(VE) khi V và E đủ lớn, cộng chi phí đọc input.
+**Witness construction step:** one relaxation pass on copies `O(E)` and `n` predecessor steps `O(V)`, plus cycle extraction `O(V)`. The total remains **`O(VE+V+E)`**, typically written `O(VE)` when `V` and `E` are large enough, plus input reading cost.
 
-**Bộ nhớ của bản demo:**
+**Memory of the demo:**
 
-- O(V) cho dist, parent, affected, probe, pred, queue và kết quả witness.
-- O(V+E) cho adjacency list phục vụ propagation.
-- O(E) cho danh sách cạnh đầu vào.
+- `O(V)` for `dist`, `parent`, `affected`, `probe`, `pred`, `queue`, and `witness`.
+- `O(V+E)` for adjacency lists used in propagation.
+- `O(E)` for the input edge list.
 
-Do dùng **BigInteger**, mỗi phép cộng và so sánh còn tốn tài nguyên theo số bit. Phát biểu O(VE) thường giả định phép toán trọng số là O(1). Với trọng số BigInteger nhiều bit, phải tính thêm chi phí số học; đổi lại tránh tràn số và sai kết quả do sentinel.
+Because **`BigInteger`** is used, each addition and comparison also consumes resources proportional to bit length. Stating `O(VE)` typically assumes `O(1)` weight operations. With multi-bit `BigInteger` weights, arithmetic cost must be accounted for; in return, overflow and sentinel bugs are avoided.
 
-### So sánh với Dijkstra
+### Comparison with Dijkstra
 
-Dijkstra dùng priority queue thường có O((V+E) log V) thời gian trên đồ thị thưa với trọng số không âm, có thể nhanh hơn Bellman–Ford đáng kể. Nhưng với cạnh âm, Dijkstra không có bảo đảm đúng của thuật toán chuẩn.
+Dijkstra with a priority queue typically takes `O((V+E) log V)` time on sparse graphs with nonnegative weights, which can be significantly faster than Bellman–Ford. However, with negative edges, standard Dijkstra lacks a correctness guarantee.
 
-Nếu đồ thị có chu trình âm reachable và cần phân loại đỉnh -INF, Bellman–Ford cung cấp cách xử lý tự nhiên; Dijkstra không được thiết kế cho trường hợp này.
+If a graph has reachable negative cycles and `-INF` vertex classification is needed, Bellman–Ford provides a natural mechanism; Dijkstra is not designed for this case.
 
-## 15. So sánh với BFS, DAG shortest path, SPFA và Johnson
+## 15. Comparison with BFS, DAG Shortest Path, SPFA, and Johnson
 
-| Phương pháp | Trọng số hỗ trợ | Điểm mạnh | Hạn chế |
+| Method | Supported Weights | Strengths | Limitations |
 | --- | --- | --- | --- |
-| BFS | Không trọng số hoặc mọi cạnh cùng chi phí | O(V+E), đơn giản | Không tối ưu tổng trọng số tùy ý |
-| 0–1 BFS | Mỗi cạnh có trọng số 0 hoặc 1 | O(V+E) với deque | Không dùng cho trọng số âm/khác 0,1 |
-| Dijkstra | Trọng số không âm | Hiệu quả trên đồ thị thưa | Không dùng chuẩn cho cạnh âm |
-| Bellman–Ford | Dương, 0 và âm | Phát hiện negative-cycle reachable | O(VE) trường hợp xấu |
-| Shortest path trên DAG | Có thể có cạnh âm | Topo + relax O(V+E) | Chỉ đúng khi graph là DAG |
-| SPFA | Cạnh có thể âm | Thường cải thiện thực tế ở một số graph | Có trường hợp xấu rất chậm; cần kiểm negative cycle đúng |
-| Johnson | Cạnh có thể âm nếu graph không có chu trình âm | Hữu ích cho nhiều truy vấn/all-pairs trên graph thưa | Cần Bellman–Ford tìm thế năng; không áp dụng nếu có chu trình âm |
+| BFS | Unweighted or all edges equal cost | `O(V+E)`, simple | Does not optimize arbitrary total weights |
+| 0–1 BFS | Every edge has weight 0 or 1 | `O(V+E)` with deque | Not for negative weights or weights outside 0,1 |
+| Dijkstra | Nonnegative weights | Efficient on sparse graphs | Not standardly usable for negative edges |
+| Bellman–Ford | Positive, 0, and negative | Detects reachable negative cycles | `O(VE)` worst case |
+| Shortest path on DAG | Negative edges allowed | Topo + relax `O(V+E)` | Valid only when graph is a DAG |
+| SPFA | Negative edges allowed | Often improves practical runtime on some graphs | Has very slow worst cases; needs careful negative-cycle check |
+| Johnson | Negative edges allowed if no negative cycles | Useful for multi-query / all-pairs on sparse graphs | Needs Bellman–Ford for potentials; inapplicable with negative cycles |
 
-### Cạnh âm không đồng nghĩa chắc chắn có chu trình âm
+### Negative Edges Do Not Imply Negative Cycles
 
-Một DAG có thể chứa rất nhiều cạnh âm mà vẫn **không có chu trình nào**, nên hoàn toàn có khoảng cách ngắn nhất hữu hạn trên mọi đỉnh reachable. Với DAG, thuật toán đường ngắn nhất theo **thứ tự tô-pô** thường nhanh hơn Bellman–Ford.
+A DAG can contain many negative edges while **having no cycles at all**, so it has well-defined finite shortest distances on all reachable vertices. For DAGs, the **topological-order** shortest-path algorithm is usually faster than Bellman–Ford.
 
-Bellman–Ford là công cụ tổng quát khi cạnh có thể âm và graph có thể chứa chu trình. Không nên dùng nó chỉ vì “graph có trọng số” nếu trọng số không âm và Dijkstra phù hợp hơn.
+Bellman–Ford is the general tool when edges can be negative and the graph may contain cycles. Do not use it merely because “the graph is weighted” when weights are nonnegative and Dijkstra fits better.
 
-### SPFA và ngộ nhận về độ phức tạp
+### SPFA and Misconceptions About Complexity
 
-SPFA dùng queue để chỉ relax cạnh đi ra từ các đỉnh vừa được cải thiện; nhiều dữ liệu thực tế chạy nhanh. Nhưng không có bảo đảm luôn nhanh; có những graph khiến SPFA rất chậm (có thể xấu tới bậc tương đương nhiều lượt relax). Nếu dùng SPFA, thuật toán phát hiện chu trình âm phải có chứng minh cẩn thận; đếm số lần enqueue đơn giản không phải lúc nào cũng là bằng chứng đúng theo mọi biến thể implementation.
+SPFA uses a queue to relax only outgoing edges from recently improved vertices; many practical inputs run fast. However, there is no guarantee it is always fast; inputs exist where SPFA becomes very slow (degrading to an order equivalent to many relaxation passes). If using SPFA, negative-cycle detection must have a careful proof; simply counting enqueues is not always a valid proof across all implementation variants.
 
-### Johnson dùng Bellman–Ford làm bước tiền xử lý
+### Johnson Uses Bellman–Ford as Preprocessing
 
-Trong Johnson all-pairs shortest paths, thêm một **super-source** nối mọi đỉnh bằng cạnh trọng số 0, chạy Bellman–Ford để lấy thế năng h[v]. Nếu có chu trình âm, việc tái trọng số đúng để dùng Dijkstra bị ngăn cản. Nếu không có chu trình âm, tái trọng số w'(u,v)=w(u,v)+h[u]-h[v] sẽ không âm; sau đó chạy Dijkstra từ nhiều nguồn.
+In Johnson's all-pairs shortest paths, a **super-source** is connected to every vertex with weight-0 edges, and Bellman–Ford runs to find potentials `h[v]`. If a negative cycle exists, valid reweighting for Dijkstra is impossible. If there is no negative cycle, reweighting `w'(u,v)=w(u,v)+h[u]-h[v]` makes all edges nonnegative; Dijkstra then runs from multiple sources.
 
-Đây là ứng dụng khác của Bellman–Ford, không làm thay đổi quy tắc phân loại -INF của bài đơn nguồn.
+This is a different application of Bellman–Ford and does not alter the `-INF` classification rules of the single-source problem.
 
-## 16. Super-source và phát hiện chu trình âm ở bất cứ đâu
+## 16. Super-Source and Detecting Negative Cycles Anywhere
 
-Bellman–Ford đơn nguồn chỉ phát hiện chu trình âm **reachable từ nguồn đã chọn**. Nếu đề chỉ hỏi “**đồ thị có tồn tại chu trình âm ở bất kỳ thành phần nào không?**” thì kết quả chạy từ một nguồn có thể bỏ sót chu trình trong thành phần khác.
+Single-source Bellman–Ford only detects negative cycles **reachable from the chosen source**. If a problem asks only “**does a negative cycle exist in any component of the graph?**”, running from one source can miss a cycle in another component.
 
-Một cách giải an toàn:
+A safe solution:
 
-1. Tạo một **siêu nguồn S** mới.
-2. Thêm cạnh trọng số 0 từ S tới **mọi đỉnh gốc**.
-3. Chạy Bellman–Ford trên graph mở rộng với V+1 đỉnh, nguồn S.
-4. Vì mọi đỉnh gốc đều reachable từ S, bất kỳ chu trình âm nào trong graph gốc cũng trở thành reachable và sẽ được phát hiện.
+1. Create a new **super-source `S`**.
+2. Add weight-0 edges from `S` to **every original vertex**.
+3. Run Bellman–Ford on the extended graph with `V+1` vertices, source `S`.
+4. Since every original vertex is reachable from `S`, any negative cycle in the original graph becomes reachable and will be detected.
 
-Một cách tương đương nếu chỉ cần phát hiện tồn tại chu trình âm toàn graph: khởi tạo dist[v]=0 cho mọi đỉnh rồi chạy V lượt relax. Điều này tương đương cho phép một siêu nguồn có cạnh 0 đến mọi đỉnh mà không cần thực sự tạo thêm đỉnh.
+An equivalent shortcut when only global negative-cycle existence is needed: initialize `dist[v]=0` for every vertex and run `V` relaxation passes. This is equivalent to having a super-source with weight-0 edges to every vertex without actually creating an extra vertex.
 
-**Đừng trộn hai câu hỏi:**
+**Do not mix up the two questions:**
 
-- Từ một source s cụ thể, đỉnh nào bị -INF? Phải chỉ seed source s; chu trình âm không reachable từ s không ảnh hưởng kết quả.
-- Ở bất kỳ đâu trong graph có chu trình âm không? Dùng super-source hoặc tương đương.
+- From a specific `source s`, which vertices are `-INF`? You must seed only `source s`; negative cycles unreachable from `s` do not affect the result.
+- Is there a negative cycle anywhere in the graph? Use super-source or its equivalent.
 
-### Nhiều nguồn và một số nguồn bị chu trình âm
+### Multiple Sources Where Some Hit Negative Cycles
 
-Nếu đề có tập các nguồn, tất cả bắt đầu với chi phí ban đầu 0, có thể tạo siêu nguồn nối vào từng nguồn tương ứng. Khi đó mức -INF là những đỉnh có thể đi tới từ **ít nhất một chu trình âm reachable từ một nguồn trong tập**.
+If a problem gives a set of sources, all starting with initial cost 0, you can connect a super-source to each corresponding source. Then `-INF` vertices are those reachable from **at least one negative cycle reachable from some source in the set**.
 
-Nếu mỗi nguồn có **chi phí ban đầu khác nhau**, trọng số cạnh nối từ siêu nguồn phải phản ánh các chi phí đó; không được seed tất cả 0 nếu đề cho điểm khởi hành khác nhau. Khi có cạnh trọng số âm và nhiều nguồn, super-source giúp thống nhất mô hình nhưng phải giữ đúng ý nghĩa trọng số.
+If different sources have **different initial costs**, the edge weights from the super-source must reflect those costs; do not seed all with 0 if starting costs differ. With negative weights and multiple sources, a super-source unifies the model while preserving weight semantics.
 
-## 17. Những lỗi thường gặp trong cài đặt
+## 17. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Relax từ đỉnh INF | Đường không tồn tại bị xem là hợp lệ | Kiểm tra reachable trước khi cộng |
-| Dùng INF sentinel quá nhỏ | Một đường thật lớn hơn INF bị coi như unreachable | BigInteger/null, hoặc miền sentinel có chứng minh |
-| Cộng long gây tràn | Sai thứ tự so sánh và kết quả | BigInteger hoặc Math.addExact kèm xử lý |
-| Nhầm cạnh u→v với v→u | Tính trên graph sai hướng | Giữ đúng directed edge |
-| Chỉ chạy một lượt relax | Bỏ đường dài hoặc cạnh nhập ngược | Tối đa V-1 lượt |
-| Chạy V lượt rồi in số hữu hạn dù có cycle | Công bố giá trị tạm là tối ưu | Phát hiện/lan truyền -INF |
-| Kiểm chu trình âm ở vùng unreachable | False positive trong bài đơn nguồn | Chỉ xét dist[u] reachable |
-| Coi mọi negative edge là negative cycle | Báo lỗi trên DAG có cạnh âm | Kiểm lượt thứ V |
-| Coi mọi đỉnh reachable là -INF khi có một cycle | Đánh dấu nhầm nhánh an toàn | Chỉ lan truyền từ cycle reachable |
-| Chỉ đánh dấu đỉnh trực tiếp được relax ở lượt V | Thiếu đỉnh downstream xa hơn | BFS/DFS lan truyền theo hướng cạnh |
-| Chỉ seed một cycle dù có nhiều cycle khác nhau | Có thể thiếu vùng -INF | Quét mọi cạnh relax được |
-| In parent path khi target=-INF | Trả một đường không tối ưu | Phân loại status trước khi restore |
-| Dùng parent=-1 để nói unreachable | Nhầm nguồn hữu hạn với unreachable | Dùng dist/status |
-| Đổi thứ tự cạnh rồi mong số passes cố định | Test sai giả | Kiểm giá trị toán học, không giả định thứ tự |
-| Chỉ dùng BigInteger mà quên kiểm unreachable | Gặp null/giá trị giả | Dùng null guard |
-| Không chứng minh early stop | Dừng trước khi đường mới lan tới đích | Chỉ dừng khi cả lượt không đổi |
-| Nhầm walk với đường đi đơn | Lập luận -INF sai | Chu trình âm cần được phép lặp trong walk |
-| Graph vô hướng có cạnh âm mà vẫn đòi finite shortest walk | Có thể đi qua lại cạnh âm vô hạn lần | Nêu rõ mô hình hoặc điều kiện cạnh |
-| DFS witness không nhảy V lần qua parent | Nhận đỉnh downstream thay chu trình | Nhảy V lần rồi mới lặp |
-| Không xác thực parentEdge khi có cạnh song song | Sai tổng trọng số nhân chứng | Lưu id cạnh được relax |
-| Không phân biệt global và single-source cycle | Bỏ sót cycle rời nguồn hoặc báo nhầm | Chọn super-source đúng câu hỏi |
+| Relaxing from an `INF` vertex | Nonexistent paths treated as valid | Check reachability before adding |
+| Using an `INF` sentinel that is too small | Real paths exceeding `INF` treated as unreachable | `BigInteger`/`null`, or proven sentinel bounds |
+| `long` addition overflow | Wrong comparison order and results | `BigInteger` or `Math.addExact` with handling |
+| Confusing edge `u→v` with `v→u` | Computes on wrong graph orientation | Preserve directed edges |
+| Running only one relaxation pass | Misses long paths or reversed edge lists | Up to `V-1` passes |
+| Running `V` passes and printing finite numbers despite a cycle | Publishes tentative values as optimal | Detect/propagate `-INF` |
+| Checking negative cycles in unreachable parts | False positive in single-source problems | Inspect only reachable `dist[u]` |
+| Treating every negative edge as a negative cycle | Errors on DAGs with negative edges | Check pass `V` |
+| Treating every reachable vertex as `-INF` when one cycle exists | Mislabels safe branches | Propagate only from reachable cycles |
+| Marking only vertices directly relaxed in pass `V` | Misses further downstream vertices | BFS/DFS propagation along edge direction |
+| Seeding only one cycle when multiple distinct cycles exist | May miss `-INF` regions | Scan all relaxable edges |
+| Printing `parent` path when `target=-INF` | Returns non-optimal path | Classify status before restoring |
+| Using `parent=-1` to mean unreachable | Confuses finite source with unreachable | Use `dist`/status |
+| Reordering edges and expecting fixed `passes` count | Brittle false test failure | Check mathematical values, don't assume order |
+| Using `BigInteger` yet forgetting unreachable check | Encounters `null`/spurious values | Use `null` guard |
+| Unproven early stopping | Stops before new paths reach target | Stop only when an entire pass makes no change |
+| Confusing walks with simple paths | Wrong `-INF` reasoning | Negative cycles must be repeatable in walks |
+| Undirected graph with negative edge yet demanding finite shortest walk | Can traverse negative edge back and forth endlessly | Clarify model or edge conditions |
+| Witness extraction not jumping `V` times via `parent` | Picks downstream vertex instead of cycle | Jump `V` times before collecting loop |
+| Not validating `parentEdge` with parallel edges | Wrong witness total weight | Store relaxed edge ID |
+| Confusing global vs single-source cycles | Misses disconnected cycles or false-alarms | Choose super-source appropriately per question |
 
-**Lỗi kiến thức nguy hiểm nhất:** “Có cạnh âm nên Dijkstra không chạy được, vậy Bellman–Ford luôn trả một số”. Thực tế Bellman–Ford có thể phát hiện rằng **không có giá trị nhỏ nhất hữu hạn** do chu trình âm reachable. Khi ấy kết quả phải phản ánh **-INF** hoặc báo điều kiện lỗi tùy yêu cầu bài.
+**Most dangerous conceptual mistake:** “There are negative edges so Dijkstra cannot run, therefore Bellman–Ford always returns a number.” In fact, Bellman–Ford may discover that **no finite minimum exists** due to a reachable negative cycle. In that case the output must reflect **`-INF`** or report the error condition depending on problem requirements.
 
-## 18. Kiểm thử tính chất và đối chứng độc lập
+## 18. Property Testing and Independent Verification
 
-### Kiểm thử trên graph không có chu trình âm reachable
+### Testing on Graphs Without Reachable Negative Cycles
 
-- dist[source]=0 nếu source không bị ảnh hưởng -INF.
-- Mỗi đỉnh reachable hữu hạn có một đường thật từ source với tổng chi phí đúng dist[v].
-- Với mọi cạnh u→v mà cả hai đỉnh có khoảng cách hữu hạn và u reachable, **dist[v] ≤ dist[u] + w(u,v)**. Nếu v affected, bất đẳng thức trên số hữu hạn không áp dụng theo cùng cách.
-- Với các đỉnh có parent hợp lệ, cạnh parent[v]→v phải tồn tại, và đường khôi phục hợp lệ, đúng hướng.
-- Một đỉnh không có đường từ source phải có status UNREACHABLE và không bị affected.
-- Đổi thứ tự edges có thể đổi passes/parent, nhưng không đổi **kết quả trạng thái và khoảng cách ngắn nhất**.
-- Một DAG có trọng số âm phải khớp với shortest path bằng topo relax độc lập.
+- `dist[source]=0` unless `source` itself is affected by `-INF`.
+- Every finite reachable vertex has an actual path from `source` with total cost matching `dist[v]`.
+- For every edge `u→v` where both vertices have finite distances and `u` is reachable, **`dist[v] ≤ dist[u] + w(u,v)`**. If `v` is affected, the finite inequality does not apply the same way.
+- For vertices with valid `parent`, edge `parent[v]→v` must exist, and the reconstructed path is valid and properly oriented.
+- A vertex with no path from `source` must have status `UNREACHABLE` and not be `affected`.
+- Reordering `edges` may change `passes`/`parent`, yet never changes **status labels and shortest distances**.
+- A DAG with negative weights must match an independent topological-relaxation shortest path.
 
-### Kiểm thử chu trình âm reachable
+### Testing Reachable Negative Cycles
 
-- Graph có chu trình 1→2→3→1 tổng -3; tất cả đỉnh đi tới từ chu trình phải -INF.
-- Những đỉnh reachable **không** đi tới từ chu trình có thể vẫn FINITE.
-- Một cycle witness phải khép kín, mỗi cặp đỉnh liên tiếp là cạnh có hướng thực tế, và với các cạnh được chọn thì tổng trọng số âm.
-- Với một self-loop trọng số âm reachable, witness có thể là [v,v].
-- Chu trình âm trong thành phần rời nguồn **không** làm thay đổi kết quả đơn nguồn.
-- Khi có hai chu trình âm reachable ở hai nhánh, cả hai vùng downstream đều phải được đánh dấu, dù witness chỉ chứa một chu trình.
+- A graph with cycle `1→2→3→1` totaling `-3`; all vertices reachable from the cycle must be `-INF`.
+- Reachable vertices **not** reachable from the cycle can remain `FINITE`.
+- A cycle witness must be closed, every consecutive pair must be an actual directed edge, and for the chosen edges the total weight must be negative.
+- For a reachable negative-weight self-loop, the witness can be `[v,v]`.
+- Negative cycles in components disconnected from the source **do not** alter single-source results.
+- When two reachable negative cycles lie on two branches, both downstream regions must be marked, even though the witness reports only one cycle.
 
-### Các ca chuẩn
+### Standard Test Cases
 
-| Dữ liệu | Kết quả mong đợi |
+| Data | Expected Result |
 | --- | --- |
-| Graph 6 đỉnh của phần 5 | [0,4,2,5,7,INF] |
-| Graph 7 đỉnh có cycle -3 của phần 6 | [0,-INF,-INF,-INF,-INF,-INF,10] |
-| Cycle reachable 1→2→3→1 | Một witness [1,2,3,1] |
-| Graph có cycle 2↔3 nhưng không tới từ 0 | [0,3,INF,INF,INF] |
-| Self-loop 1→1 trọng số -1 reachable từ 0 | [0,-INF] và witness [1,1] |
-| Một đỉnh s, không có cạnh | [0], không có cycle |
-| Một đỉnh s, self-loop w=0 | [0], không có cycle âm |
-| Một đỉnh s, self-loop w=-1 | [-INF], cycle [s,s] |
-| Graph có hai cạnh song song u→v | Relax từng cạnh và chọn chi phí nhỏ nhất |
-| Chỉ có các cạnh không âm | Đối chứng với Dijkstra |
-| Graph là DAG có cả cạnh âm | Đối chứng với topo shortest path |
-| n=0 hoặc source ngoài miền ở API demo | Từ chối đầu vào |
-| Một cạnh với endpoint ngoài [0,n) | Từ chối đầu vào |
-| Trọng số long rất lớn trên nhiều cạnh | Tổng không bị tràn nhờ BigInteger |
+| 6-vertex graph from Section 5 | `[0,4,2,5,7,INF]` |
+| 7-vertex graph with `-3` cycle from Section 6 | `[0,-INF,-INF,-INF,-INF,-INF,10]` |
+| Reachable cycle `1→2→3→1` | A witness `[1,2,3,1]` |
+| Graph with cycle `2↔3` unreachable from 0 | `[0,3,INF,INF,INF]` |
+| Self-loop `1→1` weight `-1` reachable from 0 | `[0,-INF]` and witness `[1,1]` |
+| Single vertex `s`, no edges | `[0]`, no cycle |
+| Single vertex `s`, self-loop `w=0` | `[0]`, no negative cycle |
+| Single vertex `s`, self-loop `w=-1` | `[-INF]`, cycle `[s,s]` |
+| Graph with two parallel edges `u→v` | Relax each edge and pick smaller cost |
+| Nonnegative edges only | Cross-check against Dijkstra |
+| DAG with negative edges | Cross-check against topological shortest path |
+| `n=0` or out-of-range `source` in demo API | Reject input |
+| Edge with endpoint outside `[0,n)` | Reject input |
+| Very large `long` weights over many edges | Sum does not overflow thanks to `BigInteger` |
 
-### Đối chứng Floyd–Warshall trên graph nhỏ
+### Floyd–Warshall Cross-Check on Small Graphs
 
-Với V≤8, có thể tính tất cả khoảng cách đường đi bằng Floyd–Warshall, dùng số nguyên đủ rộng hoặc BigInteger có trạng thái INF rõ ràng. Sau khi relax, một đỉnh k có distAll[k][k]<0 chứng tỏ có chu trình âm đi tới được từ k và quay lại k.
+For `V≤8`, all-pairs distances can be computed using Floyd–Warshall, using wide integers or `BigInteger` with explicit `INF` states. After relaxation, a vertex `k` with `distAll[k][k]<0` proves a negative cycle reachable from `k` and returning to `k`.
 
-Đối với nguồn s và đích v, -INF xảy ra khi tồn tại k với:
+For source `s` and target `v`, `-INF` occurs when there exists `k` with:
 
 ~~~text
 reachable(s,k)
@@ -1049,53 +1049,53 @@ AND distAll[k][k] < 0
 AND reachable(k,v)
 ~~~
 
-Nếu không có k như vậy và v reachable, khoảng cách hữu hạn được so với giá trị từ Bellman–Ford. Nếu không reachable, hai phương pháp phải cùng cho INF.
+If no such `k` exists and `v` is reachable, the finite distance is compared against Bellman–Ford. If unreachable, both methods must agree on `INF`.
 
-Đây là một oracle **độc lập về cách hiện thực** so với relax V-1 lượt và BFS đánh dấu affected; rất hữu ích để phát hiện lỗi chỉ đánh dấu một cycle hoặc bỏ sót đỉnh downstream.
+This is an **implementation-independent oracle** compared to `V-1`-pass relaxation and BFS `affected` marking; very effective for catching bugs that only mark one cycle or miss downstream vertices.
 
-### Kiểm thử ngẫu nhiên
+### Random Testing
 
-Sinh các đồ thị nhỏ với trọng số trong [-5,5], bao gồm cả self-loop, cạnh song song và các thành phần không liên thông. Chạy Bellman–Ford từ từng nguồn rồi so kết quả ba trạng thái với oracle Floyd–Warshall. Kiểm tra riêng path hữu hạn theo tổng trọng số cạnh.
+Generate small graphs with weights in `[-5,5]`, including self-loops, parallel edges, and disconnected components. Run Bellman–Ford from each source and compare the three-state results against the Floyd–Warshall oracle. Separately validate finite paths by summing edge weights.
 
-Để tránh false alarm khi có nhiều path tối ưu, không nên bắt buộc parent/path phải đúng **một** chuỗi cố định trừ khi bài quy định tie-breaking. Cần kiểm tra chiều cạnh, tổng chi phí và tính hữu hạn của kết quả.
+To avoid false alarms when multiple optimal paths exist, do not require `parent`/path to match **one** fixed sequence unless the problem specifies tie-breaking. Check edge orientation, total cost, and finiteness of the result.
 
-## 19. Bài tập tự luyện
+## 19. Self-Practice Exercises
 
-1. Với các cạnh 0→1 (4), 0→2 (5), 1→2 (-2), tính dist và parent sau từng phép relax. Giải thích vì sao đường qua 1 ngắn hơn cạnh trực tiếp.
-2. Đổi thứ tự các cạnh của graph 6 đỉnh ở phần 5 theo chiều ngược. Tính số lượt cần relax; chứng minh kết quả cuối không đổi.
-3. Viết Bellman–Ford với **hai mảng prev/next** theo từng lượt, chứng minh D_k biểu diễn đường đi có tối đa k cạnh và so với bản in-place.
-4. Với n=5 và một chuỗi 0→1→2→3→4, hãy sắp thứ tự edges khiến thông tin đi từ 0 đến 4 chậm nhất. Vì sao cần tối đa V-1 lượt?
-5. Với chu trình 1→2 (+2), 2→3 (+2), 3→1 (-7), tính tổng trọng số và giải thích chính xác vì sao chi phí tới các đỉnh downstream có thể giảm không giới hạn.
-6. Bổ sung cạnh 5→0 vào graph negative-cycle của phần 6. Giải thích vì sao **nguồn 0 cũng trở thành -INF** sau khi có đường từ cycle quay về 0.
-7. Tạo một graph có hai chu trình âm reachable ở hai nhánh không nối nhau. Tại sao chỉ seed một cạnh relax có thể bỏ sót vùng affected còn lại?
-8. Dùng graph có chu trình âm rời nguồn, so Bellman–Ford đơn nguồn với biến thể super-source. Hai câu hỏi cho kết luận khác nhau ra sao?
-9. Viết hàm pathTo chỉ nhận đỉnh có status FINITE; với UNREACHABLE trả [], với NEGATIVE_INFINITY báo lỗi rõ ràng. Kiểm thử cả ba trường hợp.
-10. Mở rộng API để in **tên đỉnh** thay vì id, dùng bảng ánh xạ tên→id và danh sách ngược. Không thay đổi ngữ nghĩa hướng cạnh.
-11. Bổ sung lưu parentEdge để chu trình witness vẫn xác minh được **tổng chi phí âm** khi có cạnh song song khác trọng số.
-12. Dùng BigInteger trong Java để kiểm thử đường nhiều cạnh có trọng số gần Long.MAX_VALUE. So với một phiên bản dùng long không có kiểm tra overflow.
-13. Với đồ thị vô hướng và một cạnh có trọng số -4, mô tả hai cung tương đương và giải thích vì sao chi phí walk ngắn nhất có thể -INF cho những đỉnh reachable từ cung đó.
-14. Dùng DAG shortest path theo topo làm oracle cho Bellman–Ford trên đồ thị không chu trình có trọng số âm; phân tích O(V+E) so với O(VE).
-15. Cài đặt một phép kiểm tính đúng: khi một đỉnh FINITE, path khôi phục phải có số bước hữu hạn, mọi cạnh đúng hướng và tổng trọng số bằng dist.
-16. Tạo bộ test ngẫu nhiên n≤8 và so Bellman–Ford với Floyd–Warshall, bao gồm các trường hợp negative cycle chỉ ảnh hưởng một phần đồ thị.
-17. Phân tích điều kiện cần để early stopping hợp lệ. Nếu một lượt không có relax, liệu lượt kế tiếp có thể có relax không? Giải thích bằng bất biến.
-18. Từ một cycle witness, tìm tất cả đỉnh reachable theo cạnh đi ra bằng BFS. Tại sao muốn đánh dấu đủ -INF khi có **nhiều cycle âm không liên thông với nhau**, có thể cần nhiều hạt giống?
-19. Giải thích vì sao Bellman–Ford không phải “BFS có trọng số”, dù cả hai đều có thể duyệt danh sách cạnh và cập nhật thông tin đường đi.
-20. Cho một graph có các chu trình trọng số dương, bằng 0 và âm. Phân biệt tác động của từng loại đối với sự tồn tại của đường ngắn nhất hữu hạn từ nguồn.
+1. With edges `0→1 (4)`, `0→2 (5)`, `1→2 (-2)`, compute `dist` and `parent` after each relaxation. Explain why the path through 1 is shorter than the direct edge.
+2. Reverse the edge order of the 6-vertex graph in Section 5. Count how many relaxation passes are needed; prove the final result is unchanged.
+3. Write Bellman–Ford with **two `prev/next` arrays** per pass, prove `D_k` represents paths of at most `k` edges, and compare with the in-place version.
+4. With `n=5` and chain `0→1→2→3→4`, order `edges` so information travels from 0 to 4 as slowly as possible. Why are up to `V-1` passes needed?
+5. With cycle `1→2 (+2)`, `2→3 (+2)`, `3→1 (-7)`, compute total weight and explain precisely why costs to downstream vertices can decrease without bound.
+6. Add edge `5→0` to the negative-cycle graph in Section 6. Explain why **source 0 also becomes `-INF`** once a path exists from the cycle back to 0.
+7. Construct a graph with two reachable negative cycles on disconnected branches. Why can seeding only one relaxable edge miss the other affected region?
+8. Using a graph with a negative cycle disconnected from the source, compare single-source Bellman–Ford with the super-source variant. How do the two questions differ in conclusion?
+9. Write `pathTo` accepting only `FINITE` vertices; returning `[]` for `UNREACHABLE`, and throwing a clear error for `NEGATIVE_INFINITY`. Test all three cases.
+10. Extend the API to print **vertex names** instead of IDs, using a name→ID map and reverse list. Preserve edge direction semantics.
+11. Add `parentEdge` storage so a cycle witness can still verify a **negative total cost** when parallel edges have different weights.
+12. Use `BigInteger` in Java to test multi-edge paths with weights near `Long.MAX_VALUE`. Compare against a `long` version without overflow checks.
+13. Given an undirected graph and an edge of weight `-4`, describe the two equivalent arcs and explain why shortest-walk cost can become `-INF` for vertices reachable from that arc.
+14. Use topological DAG shortest path as an oracle for Bellman–Ford on acyclic graphs with negative weights; analyze `O(V+E)` versus `O(VE)`.
+15. Implement a correctness check: when a vertex is `FINITE`, the reconstructed path must have finitely many steps, all edges properly oriented, and total weight equal to `dist`.
+16. Create a random test suite for `n≤8` comparing Bellman–Ford against Floyd–Warshall, including cases where a negative cycle affects only part of the graph.
+17. Analyze the validity condition for early stopping. If a pass has no relaxations, can the next pass have a relaxation? Explain using an invariant.
+18. From a cycle witness, find all vertices reachable along outgoing edges via BFS. Why may multiple seeds be needed to mark all `-INF` vertices when there are **multiple mutually disconnected negative cycles**?
+19. Explain why Bellman–Ford is not “weighted BFS”, even though both scan edge lists and update path information.
+20. Given a graph with positive, zero, and negative cycles, distinguish the effect of each cycle type on the existence of finite shortest paths from a source.
 
-## 20. Checklist áp dụng và kết luận
+## 20. Application Checklist and Conclusion
 
-Trước khi chọn Bellman–Ford cho một bài toán:
+Before selecting Bellman–Ford for a problem:
 
-- Xác định **đồ thị có hướng hay vô hướng**, ý nghĩa mỗi cạnh, trọng số có thể âm không.
-- Xác định đề hỏi **một nguồn**, nhiều nguồn hay **chu trình âm ở bất cứ đâu**.
-- Nếu có cạnh âm và graph không phải DAG, Bellman–Ford là lựa chọn chuẩn cho đường ngắn nhất đơn nguồn.
-- Khởi tạo đúng source=0, các đỉnh khác unreachable; **không relax từ INF**.
-- Duyệt tối đa V-1 lượt; chỉ early stop nếu **cả lượt** không có cập nhật.
-- Kiểm **lượt thứ V** để phát hiện negative-cycle reachable nếu bài cần xử lý chu trình âm.
-- Nếu trả lời từng đỉnh, **seed tất cả cạnh còn relax được và lan truyền -INF** theo cạnh đi ra.
-- Với đỉnh FINITE, dùng parent để khôi phục một đường tối ưu; với -INF, **không** giả vờ có đường hữu hạn nhỏ nhất.
-- Nếu dùng long và INF sentinel, kiểm toán **tràn số, dấu và miền trọng số**; có thể dùng BigInteger và null như mã học tập.
-- Phân biệt **chu trình âm reachable** với chu trình âm không tới được, và phân biệt **chu trình âm** với cạnh âm đơn lẻ.
-- Kiểm thử ca negative cycle, self-loop, disconnected, parallel edge, multiple cycles, source bị ảnh hưởng và đường tối ưu không duy nhất.
+- Identify whether the graph is **directed or undirected**, edge semantics, and whether weights can be negative.
+- Identify whether the problem asks for **single source**, multiple sources, or **negative cycle anywhere**.
+- If there are negative edges and the graph is not a DAG, Bellman–Ford is the standard choice for single-source shortest paths.
+- Initialize correctly: `source=0`, others unreachable; **never relax from `INF`**.
+- Scan up to `V-1` passes; stop early only when an **entire pass** makes no updates.
+- Check the **`V`-th pass** to detect reachable negative cycles if negative-cycle handling is required.
+- If answering per vertex, **seed all still-relaxable edges and propagate `-INF`** along outgoing edges.
+- For `FINITE` vertices, use `parent` to reconstruct an optimal path; for `-INF`, **never** pretend a finite minimum path exists.
+- If using `long` and an `INF` sentinel, audit **overflow, signs, and weight range**; `BigInteger` and `null` can be used as in the teaching code.
+- Distinguish **reachable negative cycles** from unreachable negative cycles, and **negative cycles** from isolated negative edges.
+- Test negative cycles, self-loops, disconnected components, parallel edges, multiple cycles, affected source, and non-unique optimal paths.
 
-**Kết luận:** Bellman–Ford nới lỏng tất cả các cạnh tối đa V-1 lượt để tìm đường đi ngắn nhất kể cả khi có **trọng số âm**. Một lượt bổ sung phát hiện **chu trình âm đi tới được từ nguồn**; lan truyền từ các đỉnh còn cải thiện sẽ xác định chính xác những đỉnh có giá trị **-INF**. Với những đỉnh không chịu ảnh hưởng chu trình âm, thuật toán vẫn có thể trả khoảng cách hữu hạn và dựng một đường ngắn nhất. Cốt lõi là hiểu rõ phép relax, chứng minh giới hạn V-1 cạnh và **không đánh đồng** unreachable, finite và negative infinity.
+**Conclusion:** Bellman–Ford relaxes all edges up to `V-1` passes to find shortest paths even with **negative weights**. One extra pass detects **negative cycles reachable from the source**; propagating from still-improving vertices accurately identifies all **`-INF`** vertices. For vertices unaffected by negative cycles, the algorithm still returns finite distances and builds a shortest path. The core is understanding relaxation, proving the `V-1`-edge bound, and **never conflating** unreachable, finite, and negative infinity.

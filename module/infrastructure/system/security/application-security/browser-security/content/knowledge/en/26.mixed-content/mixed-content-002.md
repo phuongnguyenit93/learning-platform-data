@@ -1,52 +1,52 @@
-# Passive mixed content — nhận diện và xử lý tài nguyên HTTP trong trang HTTPS
+# Passive mixed content — detecting and handling HTTP resources in HTTPS pages
 
-> **Chương:** Mixed content  
-> **Mục tiêu:** Hiểu passive mixed content (còn được gọi là optionally blockable mixed content), nhận diện ảnh, âm thanh và video tải qua HTTP trong trang HTTPS; phân tích rủi ro toàn vẹn, quyền riêng tư và theo dõi; phân biệt cơ chế tự nâng cấp của browser với CSP `upgrade-insecure-requests` và HSTS; sửa URL, CMS, CDN và kiểm chứng trên DevTools.
+> **Chapter:** Mixed content  
+> **Objective:** Understand passive mixed content (also known as optionally blockable mixed content); identify images, audio, and video loaded over HTTP in HTTPS pages; analyze integrity, privacy, and tracking risks; distinguish browser auto-upgrade mechanisms from CSP `upgrade-insecure-requests` and HSTS; fix URLs, CMS, and CDN configurations, and verify in DevTools.
 
-## 1. Passive mixed content là gì?
+## 1. What is passive mixed content?
 
-Một trang HTTPS được tải qua kết nối đã mã hóa, nhưng trang đó có thể tham chiếu tới tài nguyên qua HTTP. Khi tài nguyên không an toàn được tải trong một document an toàn, browser phải xử lý theo quy tắc **mixed content**.
+An HTTPS page is loaded over an encrypted connection, yet the page may reference resources over HTTP. When an insecure resource is loaded inside a secure document, the browser must handle it according to **mixed content** rules.
 
-**Passive mixed content** là nhóm tài nguyên không trực tiếp tạo môi trường thực thi script trong document theo cách thông thường, chủ yếu gồm:
+**Passive mixed content** refers to the group of resources that do not directly create a script execution environment in the document in the usual way, primarily consisting of:
 
-- Ảnh qua `img`, `picture`, `srcset` hoặc ảnh nền CSS.
-- Âm thanh qua `audio` và `source`.
-- Video qua `video`, `source` và một số tài nguyên poster.
+- Images via `img`, `picture`, `srcset`, or CSS background images.
+- Audio via `audio` and `source`.
+- Video via `video`, `source`, and certain poster resources.
 
-Tên gọi cũ trong đặc tả là **optionally blockable mixed content**. Tên này phản ánh lịch sử khi browser có thể cho tải một số loại nội dung thụ động dù chúng đến qua HTTP. Browser hiện đại thường tự nâng cấp các request ảnh, âm thanh và video HTTP sang HTTPS; nếu không thể tải tài nguyên an toàn, browser có thể chặn request.
+The legacy term in the specification is **optionally blockable mixed content**. This name reflects the historical period when browsers could allow certain passive content to load even if it arrived over HTTP. Modern browsers typically auto-upgrade HTTP image, audio, and video requests to HTTPS; if the resource cannot be loaded securely, the browser may block the request.
 
-Ví dụ:
+Example:
 
 ```html
-<!-- Document được tải qua HTTPS, ảnh lại dùng HTTP. -->
+<!-- Document is loaded over HTTPS, while the image uses HTTP. -->
 <img src="http://cdn.example.net/banner.jpg" alt="Banner">
 ```
 
-Nếu trang được mở tại `https://shop.example.com`, request ảnh HTTP ở ví dụ trên là mixed content. Browser có thể thử tải `https://cdn.example.net/banner.jpg` thay cho URL HTTP. Nếu endpoint HTTPS không tồn tại hoặc không có certificate hợp lệ, ảnh sẽ không hiển thị.
+If the page is opened at `https://shop.example.com`, the HTTP image request in the example above is mixed content. The browser may attempt to load `https://cdn.example.net/banner.jpg` instead of the HTTP URL. If the HTTPS endpoint does not exist or lacks a valid certificate, the image will not display.
 
-## 2. Vì sao gọi là passive?
+## 2. Why is it called passive?
 
-Ảnh, âm thanh và video thông thường không được browser thực thi như JavaScript trong document. Vì vậy, rủi ro trực tiếp khác với script hoặc stylesheet không an toàn.
+Images, audio, and video are normally not executed by the browser as JavaScript inside the document. Therefore, the direct risk differs from that of insecure scripts or stylesheets.
 
-Tuy nhiên, “passive” không có nghĩa là vô hại. Tài nguyên vẫn có thể ảnh hưởng tới những gì người dùng nhìn thấy hoặc nghe thấy, và request vẫn tạo ra một tương tác mạng:
+However, "passive" does not mean harmless. The resource can still affect what users see or hear, and the request still generates a network interaction:
 
-- Ảnh có thể bị thay thế bằng nội dung giả mạo, hướng dẫn sai hoặc hình ảnh gây hiểu nhầm.
-- Âm thanh/video có thể bị thay đổi, làm gián đoạn hoặc thay nội dung.
-- Server tài nguyên có thể quan sát IP, thời điểm request, user agent và thông tin referrer mà browser cho phép gửi.
-- Một bên có khả năng sửa lưu lượng HTTP trên đường truyền có thể thay response trước khi browser hiển thị.
-- Sự hiện diện hoặc thời gian tải của tài nguyên có thể tạo tín hiệu phụ trong một số tình huống cross-site leak.
+- Images can be replaced with forged content, wrong instructions, or misleading visuals.
+- Audio/video can be altered, disrupted, or have its content replaced.
+- The resource server can observe the IP address, request timestamp, user agent, and referrer information that the browser permits sending.
+- A party capable of modifying HTTP traffic in transit can alter the response before the browser displays it.
+- The presence or load timing of a resource can create a side-channel signal in certain cross-site leak scenarios.
 
-Passive mixed content thường không cho phép attacker chạy JavaScript trong origin của trang chỉ bằng cách thay nội dung ảnh. Nhưng attacker vẫn có thể tác động tới tính toàn vẹn của giao diện và quyền riêng tư của người dùng.
+Passive mixed content generally does not allow an attacker to run JavaScript in the page's origin merely by replacing image content. Nevertheless, an attacker can still impact interface integrity and user privacy.
 
-## 3. Ví dụ về passive mixed content
+## 3. Examples of passive mixed content
 
-### Ảnh trong HTML
+### Images in HTML
 
 ```html
-<img src="http://images.example.net/products/item-42.png" alt="Sản phẩm">
+<img src="http://images.example.net/products/item-42.png" alt="Product">
 ```
 
-### Ảnh responsive qua srcset
+### Responsive images via srcset
 
 ```html
 <img
@@ -56,13 +56,13 @@ Passive mixed content thường không cho phép attacker chạy JavaScript tron
     http://images.example.net/photo-1280.jpg 1280w
   "
   sizes="100vw"
-  alt="Ảnh minh họa"
+  alt="Illustration"
 >
 ```
 
-Chỉ sửa thuộc tính `src` là chưa đủ nếu `srcset` vẫn chứa URL HTTP. Browser có thể chọn candidate từ srcset theo viewport và mật độ pixel.
+Fixing only the `src` attribute is insufficient if `srcset` still contains HTTP URLs. The browser may select a candidate from `srcset` based on viewport size and pixel density.
 
-### Ảnh nền CSS
+### CSS background images
 
 ```css
 .hero {
@@ -70,9 +70,9 @@ Chỉ sửa thuộc tính `src` là chưa đủ nếu `srcset` vẫn chứa URL 
 }
 ```
 
-Tài nguyên có thể được tham chiếu gián tiếp từ stylesheet. Khi rà soát mixed content, cần tìm cả URL trong CSS, CSS module, inline style và nội dung được tạo từ CMS.
+Resources can be referenced indirectly from stylesheets. When auditing mixed content, search URLs in CSS, CSS modules, inline styles, and CMS-generated content.
 
-### Âm thanh và video
+### Audio and video
 
 ```html
 <audio controls src="http://media.example.net/intro.mp3"></audio>
@@ -82,220 +82,220 @@ Tài nguyên có thể được tham chiếu gián tiếp từ stylesheet. Khi r
 </video>
 ```
 
-Trong ví dụ này, cả audio source, video source và poster đều cần được kiểm tra. Không giả định browser sẽ nâng cấp mọi URL thành công.
+In this example, the audio source, video source, and poster must all be checked. Do not assume the browser will successfully upgrade every URL.
 
-## 4. Browser xử lý passive mixed content như thế nào?
+## 4. How do browsers handle passive mixed content?
 
-Browser hiện đại thường **tự nâng cấp** các request ảnh, âm thanh và video được tham chiếu bằng HTTP trong trang HTTPS sang HTTPS trước khi tải. Đây là hành vi của mixed content handling, độc lập với việc ứng dụng có khai báo CSP `upgrade-insecure-requests` hay không.
+Modern browsers typically **auto-upgrade** HTTP image, audio, and video requests referenced in an HTTPS page to HTTPS before loading. This is mixed content handling behavior, independent of whether the application declares CSP `upgrade-insecure-requests`.
 
-Quy trình khái quát:
+General flow:
 
-1. Document được tải qua HTTPS.
-2. Browser phát hiện một tài nguyên thuộc nhóm có thể tự nâng cấp được tham chiếu bằng HTTP.
-3. Browser thử request cùng host/path bằng HTTPS.
-4. Nếu tài nguyên HTTPS tải được và đáp ứng các kiểm tra khác, browser sử dụng response.
-5. Nếu HTTPS không khả dụng hoặc bị lỗi, browser có thể chặn tài nguyên và ghi lỗi trong DevTools.
+1. The document is loaded over HTTPS.
+2. The browser detects an auto-upgradeable resource referenced over HTTP.
+3. The browser attempts to request the same host/path over HTTPS.
+4. If the HTTPS resource loads and passes other checks, the browser uses the response.
+5. If HTTPS is unavailable or fails, the browser may block the resource and log an error in DevTools.
 
-Ví dụ:
+Example:
 
 ```text
-URL trong markup:
+URL in markup:
 http://cdn.example.net/images/logo.png
 
-URL browser thử nâng cấp:
+URL browser attempts after upgrade:
 https://cdn.example.net/images/logo.png
 ```
 
-### Trường hợp địa chỉ IP
+### IP address cases
 
-Một số browser không tự nâng cấp URL HTTP có host là địa chỉ IP literal theo cùng cách với hostname; mixed content dạng này có thể bị chặn. Không dựa vào cơ chế auto-upgrade để sửa URL IP. Hãy phục vụ tài nguyên qua hostname HTTPS có certificate hợp lệ.
+Some browsers do not auto-upgrade HTTP URLs whose host is an IP literal in the same way as hostnames; this type of mixed content may be blocked. Do not rely on auto-upgrade to fix IP URLs. Serve resources via an HTTPS hostname with a valid certificate.
 
-### Hành vi có thể khác theo browser
+### Behavior may vary across browsers
 
-Quy tắc và thông báo DevTools có thể khác giữa browser engine và phiên bản. Khi xử lý ứng dụng thực tế, hãy xác minh request cuối trong Network và thử trên browser nằm trong ma trận hỗ trợ của sản phẩm.
+Rules and DevTools messages may vary across browser engines and versions. When working on a real application, verify the final request in Network and test on browsers within the product's support matrix.
 
-## 5. Passive mixed content khác active mixed content
+## 5. How passive mixed content differs from active mixed content
 
-Browser phân biệt các loại tài nguyên vì mức độ ảnh hưởng khác nhau:
+Browsers differentiate resource types because their impact levels differ:
 
-| Nhóm | Ví dụ | Cách xử lý thường gặp |
+| Group | Examples | Common handling |
 | --- | --- | --- |
-| Passive/optionally blockable | Ảnh, audio, video | Browser hiện đại thường thử nâng cấp HTTP sang HTTPS; nếu không tải an toàn được thì chặn |
-| Active/blockable | Script, stylesheet, iframe, fetch/XHR, font, worker, object và một số kết nối khác | Thường bị chặn khi tải qua HTTP từ document HTTPS |
+| Passive/optionally blockable | Images, audio, video | Modern browsers typically try upgrading HTTP to HTTPS; if it cannot be loaded securely, it is blocked |
+| Active/blockable | Scripts, stylesheets, iframes, fetch/XHR, fonts, workers, objects, and certain other connections | Usually blocked when loaded over HTTP from an HTTPS document |
 
-Active mixed content có thể thực thi code, thay đổi DOM hoặc can thiệp hành vi trang. Vì vậy, browser chặn nhóm này nghiêm ngặt hơn.
+Active mixed content can execute code, alter the DOM, or interfere with page behavior. Therefore, browsers block this group more strictly.
 
-Ví dụ active mixed content:
+Examples of active mixed content:
 
 ```html
-<!-- Script qua HTTP: browser thường chặn. -->
+<!-- Script over HTTP: browsers typically block. -->
 <script src="http://cdn.example.net/app.js"></script>
 
-<!-- Stylesheet qua HTTP: browser thường chặn. -->
+<!-- Stylesheet over HTTP: browsers typically block. -->
 <link rel="stylesheet" href="http://cdn.example.net/site.css">
 
-<!-- Iframe qua HTTP: browser thường chặn. -->
+<!-- Iframe over HTTP: browsers typically block. -->
 <iframe src="http://legacy.example.net/"></iframe>
 ```
 
-Không áp dụng cách phân loại chỉ dựa vào phần mở rộng file. Cùng một định dạng có thể có ngữ nghĩa khác tùy cách nhúng. Ví dụ SVG dùng như ảnh trong `img` khác với một tài liệu SVG được nhúng qua `object` hoặc mở như document.
+Do not classify resources solely by file extension. The same format can have different semantics depending on how it is embedded. For example, an SVG used as an image in `img` differs from an SVG document embedded via `object` or opened as a document.
 
-## 6. Rủi ro toàn vẹn nội dung
+## 6. Content integrity risks
 
-Khi tài nguyên tải qua HTTP, kết nối không cung cấp bảo vệ TLS cho request đó. Một bên có thể sửa nội dung trên đường truyền nếu có vị trí phù hợp trong mạng hoặc kiểm soát được hạ tầng trung gian.
+When a resource is loaded over HTTP, the connection provides no TLS protection for that request. A party can alter the content in transit if it holds a suitable network position or controls intermediate infrastructure.
 
-Ví dụ:
+Examples:
 
-- Banner khuyến mãi bị thay bằng thông báo giả.
-- Ảnh sản phẩm bị thay bằng ảnh khác để gây nhầm lẫn.
-- Poster video bị thay bằng hình ảnh lừa đảo.
-- Nội dung audio/video bị thay đổi hoặc gây hại cho trải nghiệm.
+- Promotional banners replaced with fake announcements.
+- Product images replaced with different images to cause confusion.
+- Video posters replaced with phishing visuals.
+- Audio/video content altered or degraded for the user experience.
 
-Browser auto-upgrade giúp giảm rủi ro bằng cách thử HTTPS, nhưng chỉ có hiệu quả nếu server đích thực sự hỗ trợ HTTPS và response được bảo vệ đúng. Nếu HTTPS endpoint không tồn tại, ứng dụng có thể mất tài nguyên thay vì tự động rơi về HTTP an toàn.
+Browser auto-upgrade helps reduce risk by trying HTTPS, but it is only effective if the destination server actually supports HTTPS and the response is properly protected. If the HTTPS endpoint does not exist, the application can lose the resource rather than safely falling back to HTTP.
 
-Không sửa bằng cách cho phép lại HTTP. Hãy triển khai HTTPS cho host chứa tài nguyên, cập nhật URL và xác minh certificate.
+Do not fix this by re-allowing HTTP. Deploy HTTPS on the host serving the resource, update the URL, and verify the certificate.
 
-## 7. Rủi ro quyền riêng tư và tracking
+## 7. Privacy and tracking risks
 
-Request tài nguyên bên ngoài có thể tiết lộ một số metadata cho server nhận:
+External resource requests can disclose metadata to the receiving server:
 
-- Địa chỉ IP công khai hoặc IP của proxy/VPN.
-- Thời điểm và tần suất tải.
-- User-Agent hoặc client hints tùy browser.
-- Header Referer theo Referrer-Policy và ngữ cảnh request.
-- Một số cookie hoặc credential nếu cookie policy, SameSite, Secure và request context cho phép.
+- Public IP address or proxy/VPN IP.
+- Access timing and frequency.
+- User-Agent or client hints depending on the browser.
+- `Referer` header according to `Referrer-Policy` and request context.
+- Certain cookies or credentials if cookie policy, `SameSite`, `Secure`, and request context allow.
 
-Không phải mọi request cross-site đều gửi cookie phiên. Browser áp dụng cookie attributes và các biện pháp bảo vệ quyền riêng tư; third-party cookie behavior cũng thay đổi theo browser. Tuy nhiên, việc không gửi cookie không loại bỏ mọi metadata leakage.
+Not every cross-site request sends session cookies. Browsers enforce cookie attributes and privacy protections; third-party cookie behavior also varies across browsers. However, omitting cookies does not eliminate all metadata leakage.
 
-Nếu ảnh tracking được nhúng từ server HTTP, bên nhận vẫn có thể quan sát request khi browser gửi. HTTPS bảo vệ nội dung truyền giữa browser và server đích, nhưng không ngăn chính server đích ghi nhận request. Muốn giảm tracking, cần xem xét nguồn tài nguyên, Referrer-Policy, proxy/privacy controls và việc có thực sự cần tải tài nguyên bên thứ ba hay không.
+If a tracking image is embedded from an HTTP server, the recipient can still observe the request when the browser sends it. HTTPS protects the payload transmitted between the browser and the destination server, but does not prevent the destination server itself from logging the request. To reduce tracking, review resource sources, `Referrer-Policy`, proxy/privacy controls, and whether third-party resources truly need to be loaded.
 
-## 8. Vì sao passive content vẫn cần được xử lý như vấn đề bảo mật?
+## 8. Why should passive content still be treated as a security issue?
 
-Một ảnh không chạy JavaScript trong document nhưng vẫn có thể ảnh hưởng quyết định của người dùng. Hình ảnh giả mạo trong trang thanh toán, banner hỗ trợ hoặc nút giao diện có thể khiến người dùng làm theo hướng dẫn sai.
+An image does not execute JavaScript in the document, yet it can still influence user decisions. Forged images on payment pages, support banners, or UI buttons can mislead users into following malicious instructions.
 
-Ngoài ra, một HTTP request từ trang HTTPS vẫn tạo ra một kết nối không được bảo vệ TLS. Browser không thể xác minh tính toàn vẹn của response qua kết nối đó.
+Additionally, an HTTP request from an HTTPS page still creates a connection unprotected by TLS. The browser cannot verify the integrity of the response over that connection.
 
-Do đó, không nên xem passive mixed content là cảnh báo thẩm mỹ. Nó là dấu hiệu cho thấy trang bảo mật đang phụ thuộc vào một tài nguyên qua transport không an toàn.
+Consequently, passive mixed content should not be dismissed as a cosmetic warning. It indicates that a secure page depends on a resource over an insecure transport.
 
-## 9. Cách sửa đúng: phục vụ mọi tài nguyên qua HTTPS
+## 9. The proper fix: serve every resource over HTTPS
 
-Biện pháp tốt nhất là loại bỏ URL HTTP khỏi document HTTPS:
+The best remediation is to eliminate HTTP URLs from HTTPS documents:
 
 ```html
-<!-- Trước -->
+<!-- Before -->
 <img src="http://cdn.example.net/banner.jpg" alt="Banner">
 
-<!-- Sau -->
+<!-- After -->
 <img src="https://cdn.example.net/banner.jpg" alt="Banner">
 ```
 
-Hãy rà soát toàn bộ vị trí tạo URL:
+Audit all places where URLs are generated:
 
-- Template server-side.
-- Component frontend và dữ liệu cấu hình.
+- Server-side templates.
+- Frontend components and configuration data.
 - `src`, `srcset`, `poster`, `source`.
-- CSS `url()` và CSS được build.
-- CMS, rich text, nội dung bài viết và widget.
-- Database lưu URL tài nguyên.
-- Email/template được tái sử dụng trong webview.
-- CDN, object storage và URL được sinh từ API.
+- CSS `url()` and built CSS files.
+- CMS, rich text, article content, and widgets.
+- Databases storing resource URLs.
+- Emails/templates reused in webviews.
+- CDNs, object storage, and API-generated URLs.
 
-Nếu URL được lưu trong database hoặc CMS, sửa nguồn dữ liệu hoặc lớp chuyển đổi có kiểm soát. Đừng chỉ thay một template trong khi bản ghi cũ vẫn chứa HTTP.
+If URLs are stored in a database or CMS, fix the data source or use a controlled transformation layer. Do not update only one template while legacy records still hold HTTP URLs.
 
-## 10. Dùng URL tương đối hay URL HTTPS tuyệt đối?
+## 10. Use relative URLs or absolute HTTPS URLs?
 
-Hai cách thường an toàn:
+Two commonly safe approaches:
 
 ```html
-<!-- URL HTTPS tuyệt đối -->
+<!-- Absolute HTTPS URL -->
 <img src="https://cdn.example.net/logo.png" alt="Logo">
 
-<!-- URL tương đối cùng origin -->
+<!-- Same-origin relative URL -->
 <img src="/assets/logo.png" alt="Logo">
 ```
 
-URL tương đối cùng origin kế thừa scheme của document. Nếu document được phục vụ qua HTTPS, tài nguyên sẽ được tải qua HTTPS.
+Same-origin relative URLs inherit the document's scheme. If the document is served over HTTPS, the resource is loaded over HTTPS.
 
-Protocol-relative URL:
+Protocol-relative URLs:
 
 ```html
 <img src="//cdn.example.net/logo.png" alt="Logo">
 ```
 
-được resolve theo scheme hiện tại của document. Trên trang HTTPS nó thường resolve thành HTTPS, nhưng trên trang HTTP vẫn là HTTP. Trong hệ thống chỉ hỗ trợ HTTPS, URL HTTPS tường minh hoặc URL tương đối cùng origin thường dễ audit hơn.
+are resolved against the document's current scheme. On an HTTPS page they typically resolve to HTTPS, whereas on an HTTP page they remain HTTP. In HTTPS-only systems, explicit HTTPS URLs or same-origin relative URLs are usually easier to audit.
 
-Không dùng URL tương đối cho một CDN khác origin nếu base URL hoặc `<base>` có thể thay đổi ngoài dự kiến. Hãy kiểm tra URL sau khi browser resolve.
+Do not use relative URLs for a cross-origin CDN if the base URL or `<base>` might change unexpectedly. Verify URLs after browser resolution.
 
 ## 11. CSP upgrade-insecure-requests
 
-Content Security Policy có directive:
+Content Security Policy provides the directive:
 
 ```http
 Content-Security-Policy: upgrade-insecure-requests
 ```
 
-Directive này yêu cầu browser nâng cấp các URL tài nguyên không an toàn trong document sang scheme an toàn trước khi request. Nó hữu ích trong quá trình chuyển đổi ứng dụng cũ còn nhiều URL HTTP trong markup, CSS hoặc dữ liệu.
+This directive instructs the browser to upgrade insecure resource URLs in the document to a secure scheme before making the request. It is useful when migrating legacy applications that still have many HTTP URLs in markup, CSS, or data.
 
-Ví dụ:
+Example:
 
 ```http
 Content-Security-Policy: default-src 'self'; upgrade-insecure-requests
 ```
 
-Nếu trang có:
+If the page contains:
 
 ```html
-<img src="http://cdn.example.net/photo.jpg" alt="Ảnh">
+<img src="http://cdn.example.net/photo.jpg" alt="Photo">
 ```
 
-browser sẽ thử tải phiên bản HTTPS của URL theo directive. Nếu endpoint HTTPS không hỗ trợ, tài nguyên có thể bị lỗi.
+the browser will try loading the HTTPS version of the URL according to the directive. If the HTTPS endpoint is unsupported, the resource may fail.
 
-### upgrade-insecure-requests không phải phương án thay thế sửa nguồn
+### upgrade-insecure-requests is not a substitute for fixing the source
 
-Directive này giúp chuyển đổi nhưng có giới hạn:
+This directive aids migration but has limitations:
 
-- Không tạo HTTPS endpoint nếu server chưa hỗ trợ.
-- Không sửa URL được lưu trong database/CMS.
-- Không bảo đảm certificate của host đích hợp lệ.
-- Có thể làm hỏng tích hợp legacy nếu host chỉ có HTTP.
-- Không thay thế việc rà soát và sửa URL trong source/configuration.
+- It does not create an HTTPS endpoint if the server does not yet support it.
+- It does not fix URLs stored in a database/CMS.
+- It does not guarantee the destination host's certificate is valid.
+- It can break legacy integrations if the host only supports HTTP.
+- It does not replace auditing and fixing URLs in source/configuration.
 
-Hãy dùng nó như lớp hỗ trợ migration, theo dõi tài nguyên bị lỗi và sửa URL gốc.
+Use it as a migration support layer, monitor failing resources, and fix the underlying URLs.
 
-## 12. upgrade-insecure-requests khác HSTS như thế nào?
+## 12. How does upgrade-insecure-requests differ from HSTS?
 
-Hai cơ chế có thể cùng làm request HTTP chuyển sang HTTPS, nhưng phạm vi và mục đích khác nhau:
+Both mechanisms can cause HTTP requests to switch to HTTPS, but their scopes and purposes differ:
 
-| Cơ chế | Phạm vi | Ai khai báo? |
+| Mechanism | Scope | Who declares it? |
 | --- | --- | --- |
-| CSP `upgrade-insecure-requests` | Các URL không an toàn được tham chiếu bởi document áp dụng policy | Chủ sở hữu document |
-| HSTS | Host đã ghi nhận HSTS; browser nâng cấp điều hướng/request tới host đó theo policy | Server của host qua HTTPS response |
+| CSP `upgrade-insecure-requests` | Insecure URLs referenced by the document applying the policy | Document owner |
+| HSTS | Hosts with recorded HSTS; browser upgrades navigations/requests to that host per policy | The host's server via HTTPS response |
 
-Ví dụ HSTS:
+HSTS example:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-HSTS chỉ áp dụng cho host đã gửi policy và các subdomain nếu có `includeSubDomains`. Nó không tự động bảo vệ một CDN bên ngoài không nằm trong phạm vi HSTS.
+HSTS only applies to the host that sent the policy and its subdomains if `includeSubDomains` is present. It does not automatically protect an external CDN outside the HSTS scope.
 
-`upgrade-insecure-requests` có thể nâng cấp URL của host khác được document tham chiếu; HSTS có thể tiếp tục bảo vệ host đích ở các lần truy cập khác. Hai cơ chế bổ sung cho nhau nhưng không thay thế việc đảm bảo mọi host hỗ trợ HTTPS.
+`upgrade-insecure-requests` can upgrade URLs of other hosts referenced by the document; HSTS can continue protecting destination hosts on subsequent visits. The two mechanisms complement each other but do not replace ensuring every host supports HTTPS.
 
-## 13. block-all-mixed-content có còn cần không?
+## 13. Is block-all-mixed-content still needed?
 
-Directive cũ:
+Legacy directive:
 
 ```http
 Content-Security-Policy: block-all-mixed-content
 ```
 
-từng yêu cầu browser chặn mixed content thay vì cho phép một số loại nội dung thụ động. Trong browser hiện đại, mixed content blockable đã bị chặn và passive/optionally blockable thường được tự nâng cấp sang HTTPS; directive này đã lỗi thời/không còn cần cho chính sách mới.
+used to instruct browsers to block mixed content instead of allowing certain passive content types. In modern browsers, blockable mixed content is already blocked and passive/optionally blockable content is typically auto-upgraded to HTTPS; this directive is obsolete/no longer needed for new policies.
 
-Không dựa vào `block-all-mixed-content` để thay cho việc sửa URL. Nếu tài nguyên HTTP không có HTTPS tương ứng, browser hiện đại vẫn có thể không tải được sau khi tự nâng cấp.
+Do not rely on `block-all-mixed-content` as a substitute for fixing URLs. If an HTTP resource has no HTTPS counterpart, modern browsers may still fail to load it after auto-upgrading.
 
-## 14. Kết hợp CSP và HSTS trong giai đoạn migration
+## 14. Combining CSP and HSTS during migration
 
-Một response HTML có thể khai báo:
+An HTML response may declare:
 
 ```http
 Content-Security-Policy: default-src 'self'; upgrade-insecure-requests; object-src 'none'; base-uri 'self'
@@ -303,90 +303,90 @@ Strict-Transport-Security: max-age=31536000
 X-Content-Type-Options: nosniff
 ```
 
-Đây chỉ là ví dụ; CSP thực tế cần các nguồn script, style, ảnh, font, API và frame phù hợp với ứng dụng.
+This is only an example; an actual CSP needs script, style, image, font, API, and frame sources tailored to the application.
 
-Lộ trình:
+Roadmap:
 
-1. Đảm bảo document chính được phục vụ qua HTTPS.
-2. Kiểm kê tài nguyên HTTP trong HTML, CSS, CMS, API và database.
-3. Bật `upgrade-insecure-requests` ở staging hoặc rollout có giám sát.
-4. Theo dõi tài nguyên bị lỗi sau nâng cấp, đặc biệt host CDN và media legacy.
-5. Chuyển URL gốc sang HTTPS hoặc thay nhà cung cấp không hỗ trợ HTTPS.
-6. Bật/duy trì HSTS cho host do ứng dụng quản lý sau khi xác minh HTTPS.
-7. Loại bỏ URL HTTP và giữ CSP upgrade như lớp phòng vệ bổ sung nếu phù hợp.
+1. Ensure the main document is served over HTTPS.
+2. Inventory HTTP resources across HTML, CSS, CMS, APIs, and databases.
+3. Enable `upgrade-insecure-requests` in staging or a monitored rollout.
+4. Monitor resources failing after upgrade, especially CDNs and legacy media hosts.
+5. Migrate source URLs to HTTPS or replace providers that do not support HTTPS.
+6. Enable/maintain HSTS for application-managed hosts after verifying HTTPS.
+7. Eliminate HTTP URLs and keep CSP upgrade as an additional defense layer if appropriate.
 
-Không bật HSTS `includeSubDomains` hoặc preload chỉ để xử lý mixed content nếu chưa xác minh toàn bộ subdomain.
+Do not enable HSTS `includeSubDomains` or preload just to address mixed content without first verifying all subdomains.
 
-## 15. Tìm passive mixed content trong source code
+## 15. Finding passive mixed content in source code
 
-Tìm kiếm chuỗi `http://` là bước đầu, nhưng không đủ vì URL có thể được ghép động hoặc nằm trong dữ liệu bên ngoài.
+Searching for `http://` strings is a starting point, but it is not enough because URLs may be dynamically concatenated or live in external data.
 
-Các điểm cần kiểm tra:
+Areas to inspect:
 
 - HTML: `src`, `srcset`, `poster`, `source`.
-- CSS: `url(...)`, `@import`, font-face và background image.
-- JavaScript: URL sinh động từ config/API.
-- CMS/rich text: nội dung bài viết, banner, profile và nội dung marketing.
-- Database: URL ảnh/media cũ.
-- CDN: rewrite, redirect và response URL cuối.
-- Service Worker: cache hoặc response được tạo từ URL cũ.
+- CSS: `url(...)`, `@import`, font-face, and background images.
+- JavaScript: URLs dynamically generated from config/API.
+- CMS/rich text: articles, banners, profiles, and marketing content.
+- Database: legacy image/media URLs.
+- CDN: rewrites, redirects, and final response URLs.
+- Service Worker: caches or responses generated from legacy URLs.
 
-Ví dụ tìm kiếm trong repository:
+Repository search example:
 
 ```powershell
 rg -n -i "http://" src public styles
 ```
 
-Đây chỉ là tìm chuỗi tĩnh. Sau khi tìm được, xác định URL có thật sự được dùng trên trang HTTPS và tài nguyên thuộc nhóm passive hay active.
+This is only a static string search. Once found, determine whether the URL is actually used on an HTTPS page and whether the resource belongs to the passive or active group.
 
-### Rà soát URL trong CMS
+### Auditing URLs in a CMS
 
-Với nội dung do CMS quản lý:
+For CMS-managed content:
 
-1. Xuất danh sách URL tài nguyên đang dùng.
-2. Phân loại host, scheme, loại file và chủ sở hữu.
-3. Xác minh HTTPS endpoint và certificate.
-4. Cập nhật URL theo batch có thể rollback.
-5. Kiểm tra nội dung render sau khi cập nhật.
-6. Thêm validation để nội dung mới không lưu URL HTTP ngoài chính sách.
+1. Export the list of resource URLs in use.
+2. Categorize by host, scheme, file type, and owner.
+3. Verify HTTPS endpoints and certificates.
+4. Update URLs in rollbackable batches.
+5. Verify rendered content after updating.
+6. Add validation so new content does not store non-compliant HTTP URLs.
 
-Không thay mọi chuỗi `http://` bằng `https://` một cách mù quáng. Có thể tồn tại URL văn bản, liên kết ngoài, dữ liệu code sample hoặc endpoint không có HTTPS. Cần phân loại theo mục đích và kiểm tra host đích.
+Do not blindly replace every `http://` string with `https://`. Plain-text URLs, external links, code sample data, or endpoints without HTTPS may exist. Classify by purpose and check the destination host.
 
-## 16. Cấu hình CDN và media server
+## 16. Configuring CDNs and media servers
 
-Nếu tài nguyên được phục vụ từ CDN, cần xác minh:
+If resources are served from a CDN, verify:
 
-- CDN có HTTPS trên hostname đang dùng không.
-- Certificate bao phủ đúng hostname.
-- Origin server có hỗ trợ HTTPS hoặc CDN có kết nối origin an toàn.
-- Redirect HTTP → HTTPS không tạo vòng lặp.
-- URL ký số hoặc tokenized URL vẫn hợp lệ sau khi đổi scheme.
-- `srcset`, CSS và metadata CMS đã được cập nhật.
-- Cache CDN đã purge hoặc hết TTL sau khi thay URL/response.
+- Whether the CDN has HTTPS on the hostname in use.
+- That the certificate covers the exact hostname.
+- That the origin server supports HTTPS or the CDN has a secure origin connection.
+- That HTTP → HTTPS redirects do not create loops.
+- That signed or tokenized URLs remain valid after changing the scheme.
+- That `srcset`, CSS, and CMS metadata have been updated.
+- That CDN cache has been purged or TTL expired after changing URLs/responses.
 
-Không dùng HTTP cho tài nguyên media chỉ vì origin server chưa hỗ trợ HTTPS. Có thể chuyển tài nguyên sang CDN/host có HTTPS, hoặc nâng cấp origin trước khi phát hành URL mới.
+Do not use HTTP for media resources merely because the origin server does not yet support HTTPS. Move the resources to an HTTPS-capable CDN/host, or upgrade the origin before publishing new URLs.
 
-## 17. Những trường hợp dễ bỏ sót
+## 17. Commonly overlooked cases
 
-| Vị trí | Ví dụ | Cách kiểm tra |
+| Location | Example | How to check |
 | --- | --- | --- |
-| `srcset` | Candidate ảnh độ phân giải cao dùng HTTP | Kiểm tra tất cả candidate, không chỉ `src` |
-| CSS background | `url(http://...)` | Rà soát source CSS và file build |
-| Poster video | `poster="http://..."` | Kiểm tra cả poster lẫn media source |
-| CMS content | Ảnh bài viết lưu URL HTTP | Kiểm tra database và nội dung render |
-| API response | Backend trả URL ảnh HTTP | Sửa URL generator hoặc dữ liệu gốc |
-| Redirect | URL HTTPS chuyển hướng xuống HTTP | Kiểm tra chuỗi redirect trong Network |
-| SVG | SVG nhúng như image so với document/object | Xác định context nhúng và khả năng thực thi |
-| WebView/in-app browser | Browser engine hoặc policy khác desktop | Kiểm thử trên client thực tế |
-| Service Worker | Cache response hoặc URL cũ | Kiểm tra cache storage và version worker |
+| `srcset` | High-resolution image candidate uses HTTP | Check all candidates, not just `src` |
+| CSS background | `url(http://...)` | Audit CSS source and build files |
+| Video poster | `poster="http://..."` | Check both poster and media source |
+| CMS content | Article images store HTTP URLs | Check database and rendered content |
+| API response | Backend returns HTTP image URLs | Fix URL generator or source data |
+| Redirect | HTTPS URL redirects down to HTTP | Inspect redirect chain in Network |
+| SVG | SVG embedded as image vs document/object | Identify embedding context and execution capability |
+| WebView/in-app browser | Browser engine or policy differs from desktop | Test on real clients |
+| Service Worker | Caches old responses or URLs | Inspect cache storage and worker version |
 
-Redirect từ HTTPS xuống HTTP vẫn có thể tạo mixed content hoặc bị browser chặn. Hãy sửa redirect tại server thay vì dựa vào browser auto-upgrade.
+Redirects from HTTPS down to HTTP can still create mixed content or be blocked by the browser. Fix redirects on the server instead of relying on browser auto-upgrade.
 
-## 18. Kiểm thử passive mixed content bằng DevTools
+## 18. Testing passive mixed content with DevTools
 
-Thực hiện trên ứng dụng lab/staging do bạn kiểm soát, với tài nguyên thử nghiệm không nhạy cảm.
+Perform this in a lab/staging application you control, using non-sensitive test resources.
 
-### Bước 1 — Tạo trang HTTPS có một ảnh HTTP
+### Step 1 — Create an HTTPS page with an HTTP image
 
 ```html
 <!doctype html>
@@ -395,80 +395,80 @@ Thực hiện trên ứng dụng lab/staging do bạn kiểm soát, với tài n
   <title>Passive mixed content lab</title>
   <img
     src="http://cdn.example.test/lab-image.png"
-    alt="Ảnh kiểm thử"
+    alt="Test image"
   >
 </html>
 ```
 
-Phục vụ document qua HTTPS và ảnh thử nghiệm qua HTTP trên hostname lab.
+Serve the document over HTTPS and the test image over HTTP on a lab hostname.
 
-### Bước 2 — Quan sát Console và Network
+### Step 2 — Observe Console and Network
 
-1. Mở DevTools → Console.
-2. Tải lại trang.
-3. Tìm cảnh báo mixed content hoặc thông báo auto-upgrade.
-4. Mở Network và xem URL request thực tế.
-5. Xác minh browser thử HTTPS hay chặn tài nguyên.
+1. Open DevTools → Console.
+2. Reload the page.
+3. Look for mixed content warnings or auto-upgrade messages.
+4. Open Network and inspect the actual request URL.
+5. Verify whether the browser tried HTTPS or blocked the resource.
 
-Thông báo cụ thể phụ thuộc browser và phiên bản.
+Exact messages depend on the browser and version.
 
-### Bước 3 — Sửa URL gốc
+### Step 3 — Fix the source URL
 
-Đổi ảnh sang URL HTTPS đã được xác minh. Tải lại và kiểm tra request không còn mixed content.
+Switch the image to a verified HTTPS URL. Reload and verify the request no longer triggers mixed content.
 
-### Bước 4 — Thử upgrade-insecure-requests
+### Step 4 — Test upgrade-insecure-requests
 
-Thêm CSP `upgrade-insecure-requests` trong lab. Giữ URL HTTP trong markup và quan sát browser nâng cấp request. Sau đó thử một host chỉ hỗ trợ HTTP để thấy tài nguyên có thể bị lỗi.
+Add CSP `upgrade-insecure-requests` in the lab. Keep the HTTP URL in markup and observe the browser upgrading the request. Then test an HTTP-only host to see that the resource can fail.
 
-### Bước 5 — Kiểm tra các loại media
+### Step 5 — Test media types
 
-Thử ảnh `srcset`, CSS background, audio, video source và poster. Ghi lại URL gốc, URL cuối, status và thông báo Console.
+Test `srcset` images, CSS backgrounds, audio, video sources, and posters. Record the original URL, final URL, status, and Console messages.
 
-### Bước 6 — Kiểm tra redirect và CDN
+### Step 6 — Check redirects and CDN
 
-Quan sát redirect chain của tài nguyên. Xác minh không có bước nào quay về HTTP và CDN trả certificate/response hợp lệ.
+Observe the resource's redirect chain. Verify that no step reverts to HTTP and that the CDN returns a valid certificate/response.
 
-## 19. Chẩn đoán lỗi thường gặp
+## 19. Troubleshooting common issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Remediation |
 | --- | --- | --- |
-| Ảnh không hiển thị trên trang HTTPS | Browser nâng cấp HTTP sang HTTPS nhưng host không phục vụ HTTPS | Bật HTTPS trên host hoặc chuyển URL sang CDN HTTPS |
-| Ảnh chính đúng nhưng ảnh responsive lỗi | Một candidate trong `srcset` vẫn dùng HTTP | Cập nhật toàn bộ candidate |
-| Background image bị cảnh báo | URL HTTP nằm trong CSS hoặc CSS được tải động | Rà soát CSS source và build output |
-| Audio/video không phát | URL bị nâng cấp nhưng HTTPS endpoint không tồn tại hoặc certificate lỗi | Kiểm tra Network, TLS và media URL |
-| CSP upgrade không sửa được tài nguyên | Host không hỗ trợ HTTPS hoặc redirect sai | Sửa server/URL; không quay lại HTTP |
-| Tài nguyên chỉ lỗi trên một số browser | Khác biệt mixed content handling hoặc hỗ trợ | Kiểm thử browser mục tiêu, dùng URL HTTPS rõ ràng |
-| Đã sửa template nhưng vẫn thấy mixed content | URL còn trong CMS, API, database hoặc cache | Theo dõi initiator, sửa nguồn dữ liệu và purge cache |
-| URL HTTPS vẫn bị chặn | CSP source policy, certificate, CORP/CORS hoặc lỗi mạng khác | Đọc lỗi cụ thể trong Console/Network |
-| Chỉ lỗi qua CDN | Edge cache hoặc redirect còn URL cũ | Kiểm tra response cuối và invalidation |
+| Image does not display on HTTPS page | Browser upgraded HTTP to HTTPS but host does not serve HTTPS | Enable HTTPS on the host or move URL to an HTTPS CDN |
+| Main image works but responsive image fails | A candidate in `srcset` still uses HTTP | Update all candidates |
+| Background image triggers warning | HTTP URL is in CSS or dynamically loaded CSS | Audit CSS source and build output |
+| Audio/video does not play | URL was upgraded but HTTPS endpoint is missing or certificate is invalid | Check Network, TLS, and media URL |
+| CSP upgrade does not fix resource | Host does not support HTTPS or redirect is misconfigured | Fix server/URL; do not revert to HTTP |
+| Resource only fails in some browsers | Differences in mixed content handling or support | Test target browsers, use explicit HTTPS URLs |
+| Template updated but mixed content persists | URL remains in CMS, API, database, or cache | Trace initiator, fix data source, and purge cache |
+| HTTPS URL still blocked | CSP source policy, certificate, CORP/CORS, or other network error | Read specific error in Console/Network |
+| Fails only through CDN | Edge cache or redirect still holds legacy URL | Check final response and invalidation |
 
-## 20. Checklist phòng vệ passive mixed content
+## 20. Checklist for defending against passive mixed content
 
-- Dùng HTTPS cho document và mọi ảnh, audio, video, poster, srcset và CSS image.
-- Không dựa vào browser auto-upgrade như cách sửa lâu dài.
-- Kiểm tra cả URL tĩnh và URL được tạo từ API/CMS/database.
-- Xác minh CDN/media host có HTTPS và certificate hợp lệ.
-- Kiểm tra redirect chain không chuyển tài nguyên trở lại HTTP.
-- Dùng `upgrade-insecure-requests` như lớp hỗ trợ migration khi phù hợp.
-- Không dựa vào `block-all-mixed-content` cho browser hiện đại; directive này đã lỗi thời.
-- Phân biệt passive mixed content với active mixed content và mixed downloads.
-- Đặt Referrer-Policy phù hợp để giảm thông tin URL bị gửi ra ngoài.
-- Đánh giá tài nguyên tracking và bên thứ ba; chỉ tải nguồn thực sự cần thiết.
-- Kiểm tra `srcset`, CSS, poster, media source, SVG và nội dung CMS.
-- Kiểm thử Console/Network trên browser và WebView mục tiêu.
-- Duy trì HTTPS cho toàn bộ host và subdomain do ứng dụng quản lý; bật HSTS theo lộ trình riêng.
+- Use HTTPS for the document and all images, audio, video, posters, srcset, and CSS images.
+- Do not rely on browser auto-upgrade as a long-term fix.
+- Check both static URLs and URLs generated from APIs/CMS/databases.
+- Verify that CDNs/media hosts have HTTPS and valid certificates.
+- Verify redirect chains do not transition resources back to HTTP.
+- Use `upgrade-insecure-requests` as a migration support layer where appropriate.
+- Do not rely on `block-all-mixed-content` for modern browsers; this directive is obsolete.
+- Distinguish passive mixed content from active mixed content and mixed downloads.
+- Set an appropriate `Referrer-Policy` to minimize outbound URL information leakage.
+- Review tracking and third-party resources; load only truly necessary sources.
+- Check `srcset`, CSS, posters, media sources, SVGs, and CMS content.
+- Test Console/Network on target browsers and WebViews.
+- Maintain HTTPS across all application-managed hosts and subdomains; enable HSTS on a separate rollout track.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-1. Passive mixed content là gì và vì sao còn có tên optionally blockable?
-2. Vì sao ảnh không chạy JavaScript trực tiếp nhưng vẫn tạo rủi ro bảo mật?
-3. Browser hiện đại thường xử lý ảnh/audio/video HTTP trong trang HTTPS như thế nào?
-4. Vì sao một URL HTTP trỏ tới IP literal có thể không được auto-upgrade giống hostname?
-5. Passive mixed content khác active mixed content ở mức độ rủi ro nào?
-6. Vì sao cần rà soát cả `srcset`, CSS background và poster?
-7. `upgrade-insecure-requests` khác HSTS về phạm vi ra sao?
-8. Vì sao `block-all-mixed-content` không còn là giải pháp chính?
-9. CORP/CORS có vai trò gì khi tài nguyên HTTPS đã được tải?
-10. Cần kiểm tra những gì trong DevTools khi ảnh/media không hiển thị?
+1. What is passive mixed content and why was it also called optionally blockable?
+2. Why do images not run JavaScript directly yet still pose a security risk?
+3. How do modern browsers typically handle HTTP images/audio/video on an HTTPS page?
+4. Why might an HTTP URL pointing to an IP literal not be auto-upgraded like a hostname?
+5. How does passive mixed content differ from active mixed content in risk severity?
+6. Why is it necessary to audit `srcset`, CSS backgrounds, and posters as well?
+7. How does `upgrade-insecure-requests` differ from HSTS in scope?
+8. Why is `block-all-mixed-content` no longer the primary solution?
+9. What role do CORP/CORS play once an HTTPS resource has been loaded?
+10. What should you inspect in DevTools when images/media fail to display?
 
-**Ghi nhớ:** Passive mixed content là ảnh, audio hoặc video được trang HTTPS tham chiếu qua HTTP. Browser hiện đại thường thử nâng cấp các request này sang HTTPS và chặn nếu không tải an toàn được, nhưng auto-upgrade không thay thế việc sửa URL gốc. Hãy rà soát HTML, srcset, CSS, CMS, API và CDN; phục vụ mọi tài nguyên qua HTTPS; dùng `upgrade-insecure-requests` như lớp hỗ trợ migration và kiểm tra request cuối trong DevTools.
+**Key takeaway:** Passive mixed content consists of images, audio, or video referenced over HTTP by an HTTPS page. Modern browsers typically attempt to upgrade these requests to HTTPS and block them if they cannot be loaded securely, but auto-upgrade does not replace fixing the source URLs. Audit HTML, srcset, CSS, CMS, APIs, and CDNs; serve every resource over HTTPS; use `upgrade-insecure-requests` as a migration layer; and inspect the final request in DevTools.

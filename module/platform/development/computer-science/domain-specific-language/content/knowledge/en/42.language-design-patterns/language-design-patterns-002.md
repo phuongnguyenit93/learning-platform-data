@@ -1,10 +1,10 @@
-# Thiết kế phân tầng
+# Layered Design
 
-**Thiết kế phân tầng** (*layered design*) là cách tổ chức một hệ thống thành các lớp có trách nhiệm riêng, trong đó mỗi lớp cung cấp dịch vụ cho lớp phía trên thông qua một contract rõ ràng. Với một ngôn ngữ đặc tả miền (*Domain Specific Language – DSL*), thiết kế phân tầng giúp tách cú pháp, phân tích, kiểm tra ngữ nghĩa, biểu diễn chương trình, thực thi và tích hợp với hệ thống chủ.
+**Layered design** is a way of organizing a system into layers with distinct responsibilities, where each layer provides services to the layer above it through a clear contract. For a Domain-Specific Language (DSL), layered design helps separate syntax, parsing, semantic checking, program representation, execution, and integration with the host system.
 
-Một DSL có thể bắt đầu từ parser đơn giản và phát triển thành compiler, runtime, plugin system, editor tooling và deployment integration. Nếu mọi chức năng được đặt trong một thành phần duy nhất, thay đổi grammar có thể ảnh hưởng execution engine, thay đổi host API có thể làm hỏng parser và việc kiểm thử từng phần trở nên khó khăn.
+A DSL may start as a simple parser and grow into a compiler, runtime, plugin system, editor tooling, and deployment integration. If all functionality resides in a single component, grammar changes can impact the execution engine, host API changes can break the parser, and testing individual parts becomes difficult.
 
-Một kiến trúc phân tầng điển hình:
+A typical layered architecture:
 
 ~~~text
 User / IDE / CLI
@@ -35,92 +35,92 @@ Domain Adapters / Host APIs
 External Systems
 ~~~
 
-Đây là mô hình khái niệm. Một DSL nhỏ có thể gộp một số lớp; một compiler lớn có thể chia mỗi lớp thành nhiều module. Mục tiêu là giữ trách nhiệm, dependency và contract đủ rõ để từng phần có thể thay đổi, kiểm thử và mở rộng độc lập.
+This is a conceptual model. A small DSL may merge several layers; a large compiler may split each layer into multiple modules. The goal is to keep responsibilities, dependencies, and contracts clear enough that each part can change, be tested, and expand independently.
 
-## 1. Vì sao cần thiết kế phân tầng?
+## 1. Why Is Layered Design Needed?
 
-DSL thường kết hợp nhiều loại công việc khác nhau:
+A DSL often combines many different kinds of work:
 
-- Đọc source text và nhận diện token.
-- Parse token thành cấu trúc cú pháp.
-- Kiểm tra tên, type, scope và constraint.
-- Chuyển chương trình sang representation phù hợp.
-- Tối ưu hoặc tạo execution plan.
-- Thực thi logic và quản lý state.
-- Gọi API của host application.
-- Hiển thị diagnostics, completion và documentation.
+- Reading source text and recognizing tokens.
+- Parsing tokens into syntactic structures.
+- Checking names, types, scopes, and constraints.
+- Transforming the program into an appropriate representation.
+- Optimizing or creating an execution plan.
+- Executing logic and managing state.
+- Calling host application APIs.
+- Displaying diagnostics, completion, and documentation.
 
-Những công việc này có vòng đời và yêu cầu kỹ thuật khác nhau. Thiết kế phân tầng giúp giảm coupling giữa parser, compiler và runtime; giữ grammar độc lập với chi tiết thực thi; thay execution engine mà không phải viết lại language frontend; tái sử dụng semantic model trong IDE và command-line tooling; kiểm thử từng lớp với input/output xác định; cô lập dependency bên ngoài qua adapter; quản lý version và compatibility rõ ràng; hạn chế thay đổi lan truyền khi thêm feature.
+These tasks have different lifecycles and technical requirements. Layered design helps reduce coupling between parser, compiler, and runtime; keep the grammar independent of execution details; swap execution engines without rewriting the language frontend; reuse the semantic model in IDE and command-line tooling; test each layer with deterministic inputs/outputs; isolate external dependencies behind adapters; manage versions and compatibility clearly; and limit ripple effects when adding features.
 
-### 1.1. Separation of concerns
+### 1.1. Separation of Concerns
 
-Mỗi lớp nên giải quyết một nhóm vấn đề. Parser quan tâm source có đúng grammar không; semantic analyzer quan tâm chương trình có ý nghĩa hợp lệ không; runtime quan tâm cách thực hiện chương trình đã được kiểm tra.
+Each layer should solve one group of problems. The parser cares whether source matches the grammar; the semantic analyzer cares whether the program has valid meaning; the runtime cares how to execute a verified program.
 
-### 1.2. Independent evolution
+### 1.2. Independent Evolution
 
-Grammar có thể thêm cú pháp mới trong khi giữ nguyên semantics. Runtime có thể thay đổi cách tối ưu execution mà không đổi syntax. Adapter có thể hỗ trợ host API mới mà không cần sửa parser.
+The grammar can add new syntax while keeping semantics unchanged. The runtime can change execution optimizations without changing syntax. Adapters can support new host APIs without modifying the parser.
 
 ### 1.3. Testability
 
-Khi contract rõ, có thể test parser bằng source và AST, test semantic analyzer bằng AST và symbol environment, test executor bằng IR và runtime context.
+With clear contracts, you can test the parser using source and AST, test the semantic analyzer using AST and symbol environment, and test the executor using IR and runtime context.
 
-### 1.4. Team ownership
+### 1.4. Team Ownership
 
-Các nhóm có thể chịu trách nhiệm cho language frontend, runtime, domain integration hoặc developer tooling mà không phải sửa cùng một khối code.
+Teams can own the language frontend, runtime, domain integration, or developer tooling without editing the same block of code.
 
-## 2. Layer, module và component
+## 2. Layer, Module, and Component
 
-Layer, module và component có liên quan nhưng không đồng nghĩa.
+Layer, module, and component are related but not synonymous.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Layer | Nhóm trách nhiệm ở một mức kiến trúc |
-| Module | Đơn vị tổ chức source code, package hoặc namespace |
-| Component | Đơn vị có contract và hành vi tương đối độc lập |
-| Service | Chức năng được cung cấp qua interface |
-| Adapter | Thành phần chuyển đổi giữa contract nội bộ và hệ thống bên ngoài |
+| Layer | Group of responsibilities at an architectural level |
+| Module | Unit for organizing source code, package, or namespace |
+| Component | Unit with a relatively independent contract and behavior |
+| Service | Functionality exposed through an interface |
+| Adapter | Component converting between internal contracts and external systems |
 
-Một layer có thể gồm nhiều module và component. Một module không nên tùy tiện truy cập mọi module của layer khác chỉ vì chúng nằm trong cùng repository.
+A layer can contain multiple modules and components. One module should not arbitrarily access every module of another layer simply because they reside in the same repository.
 
-### 2.1. Logical layer và physical module
+### 2.1. Logical Layer and Physical Module
 
-Logical layer mô tả trách nhiệm. Physical module là cách trách nhiệm đó được đóng gói trong project. Một layer có thể được triển khai trong một module hoặc nhiều package.
+A logical layer describes responsibility. A physical module is how that responsibility is packaged in a project. A layer can be implemented in one module or across multiple packages.
 
-### 2.2. Layer boundary
+### 2.2. Layer Boundary
 
-Boundary là ranh giới nơi dữ liệu và control flow đi qua một contract. Boundary tốt giảm việc lớp này biết chi tiết nội bộ của lớp khác.
+A boundary is the border where data and control flow cross a contract. Good boundaries reduce how much one layer knows about the internal details of another.
 
-### 2.3. Public API và internal implementation
+### 2.3. Public API and Internal Implementation
 
-Mỗi module nên công bố phần API cần thiết cho consumer. Các class helper, cache hoặc internal representation không cần trở thành public.
+Each module should expose only the API needed by consumers. Helper classes, caches, or internal representations do not need to be public.
 
-### 2.4. Dependency direction
+### 2.4. Dependency Direction
 
-Quy tắc phụ thuộc xác định lớp nào được gọi lớp nào. Nếu dependency direction không rõ, các lớp có thể tạo vòng phụ thuộc và khó thay thế.
+Dependency rules determine which layer may call which. If dependency direction is unclear, layers can form circular dependencies and become hard to replace.
 
-## 3. Các tầng chính của DSL
+## 3. Main Layers of a DSL
 
-Một kiến trúc DSL có thể chia thành những tầng sau:
+A DSL architecture can be divided into the following layers:
 
-| Tầng | Trách nhiệm |
+| Layer | Responsibility |
 |---|---|
 | Presentation | CLI, IDE, editor, diagnostics view |
 | Language frontend | Lexer, parser, syntax tree |
 | Semantic analysis | Name resolution, type checking, validation |
-| Intermediate representation | Mô hình chương trình đã chuẩn hóa |
+| Intermediate representation | Normalized program model |
 | Optimization | Simplification, planning, specialization |
-| Execution | Interpreter, VM hoặc code generator |
+| Execution | Interpreter, VM, or code generator |
 | Runtime services | Context, state, scheduling, resource management |
-| Domain integration | Adapter và host API |
-| Infrastructure | File, network, storage, telemetry, secrets |
+| Domain integration | Adapters and host APIs |
+| Infrastructure | Files, network, storage, telemetry, secrets |
 
-Không bắt buộc phải có một module riêng cho từng dòng. Điều quan trọng là các trách nhiệm và dependency được phân định.
+It is not mandatory to have a separate module for every row. What matters is that responsibilities and dependencies are delineated.
 
-## 4. Presentation và tooling layer
+## 4. Presentation and Tooling Layer
 
-Presentation layer cung cấp cách người dùng tương tác với DSL. Nó không nên chứa grammar hoặc business semantics riêng.
+The presentation layer provides how users interact with the DSL. It should not contain its own grammar or business semantics.
 
-Các thành phần thường gặp:
+Common components:
 
 - Command-line interface.
 - IDE plugin.
@@ -128,11 +128,11 @@ Các thành phần thường gặp:
 - Editor integration.
 - Documentation browser.
 - Configuration UI.
-- Debugger và execution inspector.
+- Debugger and execution inspector.
 
-### 4.1. Command-line interface
+### 4.1. Command-Line Interface
 
-CLI nhận command, option và file path, sau đó gọi service tương ứng của compiler hoặc runtime.
+The CLI accepts commands, options, and file paths, then calls the corresponding compiler or runtime service.
 
 ~~~text
 dsl parse workflow.dsl
@@ -141,27 +141,27 @@ dsl run workflow.dsl
 dsl explain workflow.dsl
 ~~~
 
-CLI không nên tự parse grammar theo một cách riêng. Nó nên gọi cùng language frontend được dùng bởi IDE hoặc build tool.
+The CLI should not parse the grammar in its own separate way. It should invoke the same language frontend used by the IDE or build tool.
 
-### 4.2. Language server
+### 4.2. Language Server
 
-Language server cung cấp diagnostics, completion, hover, symbol navigation và formatting. Nó có thể tái sử dụng parser và semantic model.
+The language server provides diagnostics, completion, hover, symbol navigation, and formatting. It can reuse the parser and semantic model.
 
-### 4.3. Diagnostics presentation
+### 4.3. Diagnostics Presentation
 
-Core layer tạo diagnostic có source span, code và message. Presentation layer quyết định hiển thị thành terminal text, editor underline hoặc report.
+Core layers produce diagnostics with source spans, codes, and messages. The presentation layer decides whether to render them as terminal text, editor underlines, or reports.
 
 ### 4.4. Debugger
 
-Debugger dùng execution metadata để hiển thị breakpoint, variable, call stack và current instruction. Debug UI không nên tự quyết định semantics của runtime.
+The debugger uses execution metadata to display breakpoints, variables, call stacks, and current instructions. The debug UI should not decide runtime semantics on its own.
 
-### 4.5. Dependency rule
+### 4.5. Dependency Rule
 
-Presentation layer được phụ thuộc vào public API của core. Core không nên phụ thuộc CLI hoặc IDE framework.
+The presentation layer may depend on the core's public API. The core should not depend on CLI or IDE frameworks.
 
-## 5. Language frontend layer
+## 5. Language Frontend Layer
 
-Language frontend chuyển source text thành cấu trúc chương trình mà các tầng sau có thể xử lý.
+The language frontend converts source text into a program structure that downstream layers can process.
 
 ~~~text
 Source text
@@ -181,15 +181,15 @@ AST
 
 ### 5.1. Lexer
 
-Lexer nhận diện identifier, keyword, literal, operator, delimiter và comment. Nó quản lý source position để parser và diagnostics có thể trỏ đến đúng vị trí.
+The lexer recognizes identifiers, keywords, literals, operators, delimiters, and comments. It tracks source positions so the parser and diagnostics can point to exact locations.
 
 ### 5.2. Parser
 
-Parser áp dụng grammar để tạo abstract syntax tree. Parser nên tập trung vào cấu trúc cú pháp và không gọi host service hoặc thực thi expression.
+The parser applies the grammar to build an abstract syntax tree. The parser should focus on syntactic structure and not invoke host services or execute expressions.
 
-### 5.3. Abstract syntax tree
+### 5.3. Abstract Syntax Tree
 
-AST biểu diễn cấu trúc chương trình theo node có kiểu:
+The AST represents program structure using typed nodes:
 
 ~~~text
 IfStatement
@@ -198,25 +198,25 @@ IfStatement
 └── ElseBlock
 ~~~
 
-AST nên giữ đủ source span và node identity để phục vụ semantic analysis, diagnostics và tooling.
+The AST should preserve sufficient source spans and node identities to support semantic analysis, diagnostics, and tooling.
 
-### 5.4. Error recovery
+### 5.4. Error Recovery
 
-Parser có thể cố gắng tiếp tục sau lỗi để báo nhiều diagnostic trong một lần. Recovery cần tránh tạo AST giả khiến semantic layer báo thêm hàng loạt lỗi khó hiểu.
+The parser can attempt to continue after errors to report multiple diagnostics in one pass. Recovery must avoid fabricating spurious ASTs that cause the semantic layer to report cascades of confusing errors.
 
-### 5.5. Grammar ownership
+### 5.5. Grammar Ownership
 
-Grammar là contract của ngôn ngữ. Syntax change cần được versioning và cập nhật tài liệu.
+The grammar is the contract of the language. Syntax changes must be versioned and documented.
 
-### 5.6. Frontend independence
+### 5.6. Frontend Independence
 
-Parser có thể thay implementation hoặc grammar notation miễn là output AST contract được giữ hoặc được version hóa rõ.
+The parser implementation or grammar notation can be replaced as long as the output AST contract is preserved or explicitly versioned.
 
-## 6. Semantic analysis layer
+## 6. Semantic Analysis Layer
 
-Một chương trình parse thành công chưa chắc hợp lệ. Semantic analysis kiểm tra ý nghĩa và các ràng buộc ngoài grammar.
+A program that parses successfully is not necessarily valid. Semantic analysis checks meaning and constraints beyond the grammar.
 
-Các nhiệm vụ phổ biến:
+Common tasks:
 
 - Name resolution.
 - Scope analysis.
@@ -228,113 +228,113 @@ Các nhiệm vụ phổ biến:
 - Dependency resolution.
 - Import resolution.
 
-### 6.1. Name resolution
+### 6.1. Name Resolution
 
-Resolve identifier đến declaration, symbol hoặc host binding tương ứng.
+Resolve identifiers to their corresponding declarations, symbols, or host bindings.
 
-### 6.2. Scope analysis
+### 6.2. Scope Analysis
 
-Kiểm tra biến có tồn tại trong scope hiện tại, shadowing có hợp lệ và visibility có được tuân thủ không.
+Verify that variables exist in the current scope, shadowing is valid, and visibility rules are respected.
 
-### 6.3. Type checking
+### 6.3. Type Checking
 
-Kiểm tra type của expression, parameter, return value và assignment.
+Check types of expressions, parameters, return values, and assignments.
 
-### 6.4. Constraint validation
+### 6.4. Constraint Validation
 
-Kiểm tra điều kiện như range, uniqueness, cardinality hoặc quan hệ giữa nhiều field.
+Check conditions such as range, uniqueness, cardinality, or relationships across multiple fields.
 
-### 6.5. Symbol table
+### 6.5. Symbol Table
 
-Symbol table lưu declaration và metadata để name resolution, type checking và tooling dùng chung.
+The symbol table stores declarations and metadata shared across name resolution, type checking, and tooling.
 
-### 6.6. Semantic model
+### 6.6. Semantic Model
 
-Semantic model có thể chứa symbol đã resolve, inferred type, constant value và diagnostics. Nó thường giàu thông tin hơn AST thuần cú pháp.
+The semantic model can contain resolved symbols, inferred types, constant values, and diagnostics. It is usually richer in information than a purely syntactic AST.
 
-### 6.7. Không thực thi trong semantic analysis
+### 6.7. No Execution During Semantic Analysis
 
-Semantic analysis nên kiểm tra tính hợp lệ. Nếu cần giá trị phụ thuộc runtime hoặc external service, nên biểu diễn dependency thay vì thực thi side effect lúc compile.
+Semantic analysis should verify validity. If values depend on runtime or external services, represent those dependencies rather than executing side effects at compile time.
 
-## 7. Intermediate representation layer
+## 7. Intermediate Representation Layer
 
-Intermediate representation (IR) là mô hình trung gian giữa language frontend và execution/code generation.
+Intermediate representation (IR) is the intermediate model between the language frontend and execution/code generation.
 
-### 7.1. Vì sao cần IR?
+### 7.1. Why Is IR Needed?
 
-AST phản ánh syntax. IR phản ánh operations hoặc semantics cần thiết cho execution. IR giúp nhiều syntax khác nhau được chuẩn hóa thành cùng một representation.
+The AST reflects syntax. IR reflects operations or semantics required for execution. IR enables different syntaxes to normalize into the same representation.
 
-### 7.2. AST và IR
+### 7.2. AST vs. IR
 
 | AST | IR |
 |---|---|
-| Gần với source syntax | Gần với computation |
-| Có node theo grammar | Có operation chuẩn hóa |
-| Phù hợp diagnostics và tooling | Phù hợp optimization và execution |
-| Có thể giữ sugar syntax | Thường đã desugar |
+| Close to source syntax | Close to computation |
+| Has grammar-based nodes | Has normalized operations |
+| Suitable for diagnostics and tooling | Suitable for optimization and execution |
+| May retain syntactic sugar | Typically desugared |
 
 ### 7.3. Desugaring
 
-Syntax sugar có thể được chuyển thành construct cơ bản:
+Syntactic sugar can be lowered into basic constructs:
 
 ~~~text
 when condition then action
 ~~~
 
-Có thể được chuyển thành conditional IR tương đương.
+This can be lowered into an equivalent conditional IR.
 
 ### 7.4. Typed IR
 
-Typed IR gắn type vào value và operation. Điều này giúp optimizer và code generator chọn operation phù hợp.
+Typed IR attaches types to values and operations. This helps optimizers and code generators select appropriate operations.
 
-### 7.5. Source mapping
+### 7.5. Source Mapping
 
-IR nên giữ source mapping để runtime error hoặc debugger có thể trỏ về dòng DSL gốc.
+IR should preserve source mappings so runtime errors or debuggers can point back to the original DSL line.
 
-### 7.6. IR stability
+### 7.6. IR Stability
 
-IR là contract giữa frontend và backend. Nếu nhiều backend cùng dùng, thay đổi IR cần có compatibility hoặc migration plan.
+IR is the contract between frontend and backend. If multiple backends share it, IR changes require a compatibility or migration plan.
 
-## 8. Optimization layer
+## 8. Optimization Layer
 
-Optimization cải thiện execution plan hoặc generated code mà vẫn giữ semantics.
+Optimization improves execution plans or generated code while preserving semantics.
 
-### 8.1. Constant folding
+### 8.1. Constant Folding
 
-Tính biểu thức hằng số trước runtime.
+Compute constant expressions before runtime.
 
-### 8.2. Dead code elimination
+### 8.2. Dead Code Elimination
 
-Loại bỏ nhánh không thể chạy khi compiler chứng minh an toàn.
+Remove unreachable branches when the compiler proves it safe.
 
-### 8.3. Common subexpression elimination
+### 8.3. Common Subexpression Elimination
 
-Tái sử dụng kết quả của biểu thức thuần có cùng input.
+Reuse results of pure expressions with identical inputs.
 
 ### 8.4. Inlining
 
-Thay function call bằng body đã mở rộng khi phù hợp. Inlining có thể giảm call overhead nhưng tăng code size.
+Replace function calls with expanded bodies where appropriate. Inlining can reduce call overhead but increases code size.
 
-### 8.5. Query planning
+### 8.5. Query Planning
 
-Với query DSL, optimizer chọn operator, join strategy, filter pushdown và index.
+For a query DSL, the optimizer chooses operators, join strategies, filter pushdown, and indexes.
 
-### 8.6. Optimization correctness
+### 8.6. Optimization Correctness
 
-Optimizer cần bảo toàn evaluation order, side effect, exception và precision theo semantics DSL.
+The optimizer must preserve evaluation order, side effects, exceptions, and precision according to DSL semantics.
 
-### 8.7. Optimization boundary
+### 8.7. Optimization Boundary
 
-Optimization nên nhận IR và trả IR đã tối ưu. Không nên sửa AST gốc theo cách khiến tooling mất source structure.
+Optimization should take IR and return optimized IR. It should not mutate the original AST in ways that cause tooling to lose source structure.
 
-## 9. Execution và code generation layer
+## 9. Execution and Code Generation Layer
 
-Execution layer biến IR thành hành vi thực thi.
+The execution layer turns IR into runtime behavior.
 
-Các lựa chọn:
+Options:
 
 - Tree-walking interpreter.
-- Bytecode compiler và virtual machine.
+- Bytecode compiler and virtual machine.
 - Native code generator.
 - Source-to-source compiler.
 - Query execution engine.
@@ -342,33 +342,33 @@ Các lựa chọn:
 
 ### 9.1. Interpreter
 
-Interpreter đánh giá node hoặc instruction. Nó có thể phù hợp DSL cần linh hoạt và thời gian compile thấp.
+An interpreter evaluates nodes or instructions. It fits DSLs needing flexibility and low compile times.
 
 ### 9.2. Bytecode VM
 
-VM thực thi instruction đã chuẩn hóa. Nó có thể cache compiled program và hỗ trợ nhiều runtime backend.
+A VM executes standardized instructions. It can cache compiled programs and support multiple runtime backends.
 
-### 9.3. Native backend
+### 9.3. Native Backend
 
-Native backend tạo machine code hoặc source code cho compiler bên ngoài. Nó có thể cải thiện throughput nhưng tăng chi phí build và debugging.
+A native backend produces machine code or source code for an external compiler. It can improve throughput but increases build and debugging costs.
 
-### 9.4. Execution plan
+### 9.4. Execution Plan
 
-Query hoặc workflow DSL có thể tạo plan gồm operator/task thay vì thực thi trực tiếp AST.
+A query or workflow DSL can produce a plan consisting of operators/tasks rather than executing the AST directly.
 
-### 9.5. Execution result
+### 9.5. Execution Result
 
-Execution layer nên trả kết quả hoặc error theo contract rõ. Presentation layer sẽ quyết định hiển thị; domain adapter sẽ chuyển đổi kết quả nếu cần.
+The execution layer should return results or errors under a clear contract. The presentation layer decides how to display them; domain adapters convert results if needed.
 
-### 9.6. Backend independence
+### 9.6. Backend Independence
 
-Nếu IR ổn định, có thể thay interpreter bằng VM hoặc thêm backend mới mà không cần thay parser.
+If the IR is stable, you can replace an interpreter with a VM or add new backends without changing the parser.
 
-## 10. Runtime services layer
+## 10. Runtime Services Layer
 
-Runtime services cung cấp hạ tầng dùng chung cho execution engine.
+Runtime services provide shared infrastructure for the execution engine.
 
-Thành phần có thể gồm:
+Components may include:
 
 - Execution context.
 - Variable environment.
@@ -376,89 +376,89 @@ Thành phần có thể gồm:
 - Scheduler.
 - Cancellation.
 - Resource manager.
-- Clock và random provider.
-- Logging và tracing.
-- Quota và execution budget.
+- Clock and random provider.
+- Logging and tracing.
+- Quota and execution budget.
 
-### 10.1. Execution context
+### 10.1. Execution Context
 
-Context chứa dữ liệu của một lần chạy như variables, tenant identity, deadline, correlation ID và capability.
+The context holds data for a single run such as variables, tenant identity, deadline, correlation ID, and capabilities.
 
-### 10.2. State management
+### 10.2. State Management
 
-State service quản lý mutable state, transaction hoặc persistence theo semantics của DSL.
+The state service manages mutable state, transactions, or persistence according to DSL semantics.
 
 ### 10.3. Scheduler
 
-Scheduler lập lịch task, parallel execution và timer. Nó không nên phụ thuộc cú pháp cụ thể của một DSL statement.
+The scheduler schedules tasks, parallel execution, and timers. It should not depend on the concrete syntax of a DSL statement.
 
 ### 10.4. Cancellation
 
-Cancellation truyền yêu cầu dừng qua execution, host call và asynchronous task.
+Cancellation propagates stop requests across execution, host calls, and asynchronous tasks.
 
-### 10.5. Resource management
+### 10.5. Resource Management
 
-Runtime quản lý lifetime của connection, stream, file, transaction và temporary buffer.
+The runtime manages lifetimes of connections, streams, files, transactions, and temporary buffers.
 
 ### 10.6. Observability
 
-Logging, metrics và tracing cần có abstraction để runtime dùng được nhiều telemetry backend.
+Logging, metrics, and tracing need abstractions so the runtime can work with multiple telemetry backends.
 
-## 11. Domain integration và adapter layer
+## 11. Domain Integration and Adapter Layer
 
-DSL thường mô hình hóa một miền nghiệp vụ nhưng cần gọi hệ thống hiện có. Adapter chuyển đổi giữa domain model của DSL và contract của host application.
+A DSL typically models a business domain but needs to call existing systems. Adapters convert between the DSL's domain model and host application contracts.
 
-### 11.1. Domain service
+### 11.1. Domain Services
 
-Domain service cung cấp operation có ý nghĩa nghiệp vụ như calculatePrice, approveOrder hoặc reserveInventory.
+Domain services provide business-meaningful operations such as `calculatePrice`, `approveOrder`, or `reserveInventory`.
 
-### 11.2. Adapter
+### 11.2. Adapters
 
-Adapter chuyển input DSL thành host type, gọi host API và chuyển output hoặc error trở lại DSL.
+Adapters convert DSL inputs into host types, call host APIs, and convert outputs or errors back into the DSL.
 
-### 11.3. Anti-corruption layer
+### 11.3. Anti-Corruption Layer
 
-Anti-corruption layer ngăn model của hệ thống ngoài lan vào core domain model. Nó ánh xạ tên, type và error theo semantics của DSL.
+An anti-corruption layer prevents external system models from leaking into the core domain model. It maps names, types, and errors to DSL semantics.
 
-### 11.4. Port and adapter
+### 11.4. Port and Adapter
 
-Core định nghĩa port hoặc interface. Adapter cụ thể triển khai interface đó cho database, HTTP service hoặc host application.
+The core defines ports or interfaces. Concrete adapters implement those interfaces for databases, HTTP services, or the host application.
 
-### 11.5. Permission boundary
+### 11.5. Permission Boundary
 
-Adapter kiểm tra capability và quyền cần thiết trước khi thực hiện host operation.
+Adapters check required capabilities and permissions before performing host operations.
 
-### 11.6. External failure
+### 11.6. External Failures
 
-Adapter chuyển timeout, network failure hoặc host exception thành error model nhất quán mà DSL runtime hiểu được.
+Adapters translate timeouts, network failures, or host exceptions into a consistent error model understood by the DSL runtime.
 
-## 12. Infrastructure layer
+## 12. Infrastructure Layer
 
-Infrastructure chứa chi tiết kỹ thuật như filesystem, network client, database driver, secret store và telemetry exporter.
+Infrastructure contains technical details such as filesystems, network clients, database drivers, secret stores, and telemetry exporters.
 
-### 12.1. Infrastructure abstraction
+### 12.1. Infrastructure Abstraction
 
-Core nên dùng interface hoặc port, không phụ thuộc trực tiếp một database driver hay HTTP library.
+The core should use interfaces or ports, without depending directly on a specific database driver or HTTP library.
 
 ### 12.2. Configuration
 
-Infrastructure nhận cấu hình từ composition root hoặc host application. Không tự đọc global environment ở mọi module nếu điều đó làm khó kiểm thử.
+Infrastructure receives configuration from the composition root or host application. Avoid reading global environment variables in every module if that harms testability.
 
-### 12.3. Secret management
+### 12.3. Secret Management
 
-Credential được resolve từ secret provider và chỉ truyền đến thành phần cần sử dụng.
+Credentials are resolved from a secret provider and passed only to components that need them.
 
-### 12.4. Observability backend
+### 12.4. Observability Backend
 
-Có thể thay logging hoặc metrics provider mà không sửa language frontend.
+Logging or metrics providers can be swapped without modifying the language frontend.
 
-### 12.5. Failure isolation
+### 12.5. Failure Isolation
 
-Infrastructure adapter cần timeout, retry và circuit breaker phù hợp để lỗi hệ thống ngoài không làm runtime mất kiểm soát.
+Infrastructure adapters need appropriate timeouts, retries, and circuit breakers so external system failures do not destabilize the runtime.
 
-## 13. Dependency direction
+## 13. Dependency Direction
 
-Thiết kế phân tầng cần quy định chiều phụ thuộc. Một nguyên tắc thường dùng là policy và domain model ở phía trong; framework và infrastructure ở phía ngoài.
+Layered design must specify dependency direction. A common principle places policies and domain models on the inside, and frameworks and infrastructure on the outside.
 
 ~~~text
 Presentation
@@ -476,35 +476,35 @@ Ports / interfaces
 Infrastructure adapters
 ~~~
 
-Sơ đồ thể hiện adapter bên ngoài triển khai port do core định nghĩa. Chi tiết framework không nên được import ngược vào core.
+The diagram shows external adapters implementing ports defined by the core. Framework details should not be imported back into the core.
 
-### 13.1. Dependency rule
+### 13.1. Dependency Rule
 
-Lớp phía trong không nên biết lớp phía ngoài. Core có thể định nghĩa interface cho persistence hoặc host function; infrastructure cung cấp implementation.
+Inner layers should not know about outer layers. The core can define interfaces for persistence or host functions; infrastructure supplies implementations.
 
-### 13.2. Compile-time dependency
+### 13.2. Compile-Time Dependencies
 
-Dependency direction có thể được kiểm soát qua module graph và visibility. Build system có thể cấm module core import package presentation hoặc infrastructure implementation.
+Dependency direction can be enforced through the module graph and visibility rules. The build system can forbid core modules from importing presentation or infrastructure implementation packages.
 
-### 13.3. Runtime dependency
+### 13.3. Runtime Dependencies
 
-Runtime dependency có thể được cung cấp qua constructor injection, registry hoặc composition root. Không nên dùng global service locator ở mọi nơi nếu nó làm dependencies ẩn.
+Runtime dependencies can be supplied via constructor injection, registries, or a composition root. Avoid using global service locators everywhere if they hide dependencies.
 
-### 13.4. Circular dependency
+### 13.4. Circular Dependencies
 
-Vòng phụ thuộc giữa module thường cho thấy trách nhiệm chưa được phân tách tốt. Có thể tách interface vào module core hoặc tạo module contract dùng chung.
+Circular dependencies between modules usually indicate poorly separated responsibilities. Interfaces can be extracted into a core module or a shared contract module.
 
-### 13.5. Dependency inversion
+### 13.5. Dependency Inversion
 
-Module cấp cao định nghĩa abstraction mà nó cần. Module cấp thấp triển khai abstraction đó. Điều này giúp thay database, HTTP client hoặc host API mà không thay business logic.
+High-level modules define the abstractions they need. Low-level modules implement those abstractions. This enables swapping databases, HTTP clients, or host APIs without changing business logic.
 
-## 14. Contract giữa các layer
+## 14. Contracts Between Layers
 
-Layer boundary cần contract rõ về input, output, error, lifecycle và ownership.
+Layer boundaries need clear contracts regarding inputs, outputs, errors, lifecycle, and ownership.
 
-### 14.1. Data contract
+### 14.1. Data Contracts
 
-Ví dụ parser trả ParseResult gồm AST và diagnostics. Semantic analyzer nhận AST cùng compilation context và trả SemanticModel.
+For example, the parser returns a `ParseResult` containing an AST and diagnostics. The semantic analyzer takes an AST and compilation context and returns a `SemanticModel`.
 
 ~~~text
 parse(source) -> ParseResult
@@ -513,27 +513,27 @@ lower(semanticModel) -> IRModule
 execute(irModule, runtimeContext) -> ExecutionResult
 ~~~
 
-### 14.2. Error contract
+### 14.2. Error Contracts
 
-Mỗi layer nên có cách biểu diễn lỗi nhất quán. Parser error khác type error, runtime error và infrastructure error.
+Each layer should represent errors consistently. Parser errors differ from type errors, runtime errors, and infrastructure errors.
 
-### 14.3. Source location
+### 14.3. Source Location
 
-Source span cần được giữ qua các layer để diagnostics, debugger và trace có thể liên kết về source.
+Source spans should be preserved across layers so diagnostics, debuggers, and traces can link back to source code.
 
-### 14.4. Versioned contract
+### 14.4. Versioned Contracts
 
-Nếu layer được phát triển hoặc deploy độc lập, contract cần versioning. Nếu cùng một process và repository, vẫn cần kiểm soát API compatibility giữa module.
+If layers are developed or deployed independently, contracts need versioning. Even within a single process and repository, API compatibility between modules still needs control.
 
-### 14.5. Ownership và mutability
+### 14.5. Ownership and Mutability
 
-Contract cần nói object được chia sẻ hay chuyển ownership, có immutable không và ai được phép thay đổi state.
+Contracts must state whether objects are shared or transferred in ownership, whether they are immutable, and who is allowed to mutate state.
 
-## 15. Composition root và dependency injection
+## 15. Composition Root and Dependency Injection
 
-Composition root là nơi ứng dụng tạo object graph và nối các implementation vào interface.
+The composition root is where the application constructs the object graph and wires implementations to interfaces.
 
-Ví dụ:
+For example:
 
 ~~~text
 application startup {
@@ -547,29 +547,29 @@ application startup {
 }
 ~~~
 
-### 15.1. Constructor injection
+### 15.1. Constructor Injection
 
-Dependency được truyền qua constructor giúp module khai báo rõ những gì nó cần.
+Passing dependencies through constructors makes each module explicitly declare what it requires.
 
-### 15.2. Interface binding
+### 15.2. Interface Binding
 
-Composition root chọn implementation cụ thể cho interface như Clock, FileStore, SecretProvider hoặc DomainPort.
+The composition root selects concrete implementations for interfaces such as `Clock`, `FileStore`, `SecretProvider`, or `DomainPort`.
 
-### 15.3. Environment-specific wiring
+### 15.3. Environment-Specific Wiring
 
-Development có thể dùng in-memory adapter; production dùng database hoặc remote service adapter. Core logic vẫn dùng cùng interface.
+Development can use in-memory adapters; production uses database or remote service adapters. Core logic still uses the same interfaces.
 
-### 15.4. Avoid service locator sprawl
+### 15.4. Avoid Service Locator Sprawl
 
-Một global registry giúp truy cập nhanh nhưng làm dependencies ẩn và khó biết lifecycle. Nếu dùng registry, nên giới hạn ở composition hoặc plugin boundary.
+A global registry gives quick access but hides dependencies and obscures lifecycles. If a registry is used, restrict it to the composition or plugin boundary.
 
-### 15.5. Lifecycle management
+### 15.5. Lifecycle Management
 
-Composition root chịu trách nhiệm start và dispose các resource như thread pool, connection pool và telemetry exporter.
+The composition root is responsible for starting and disposing resources such as thread pools, connection pools, and telemetry exporters.
 
-## 16. Data flow qua các layer
+## 16. Data Flow Across Layers
 
-Một lần compile và execute có thể đi qua các lớp như sau:
+A single compile-and-execute pass can flow through layers as follows:
 
 ~~~text
 Source file
@@ -602,97 +602,97 @@ Domain adapter
 Host application / external service
 ~~~
 
-### 16.1. Parse result
+### 16.1. Parse Result
 
-Parser tạo AST và syntax diagnostics. Nó không cần biết host database hoặc HTTP endpoint.
+The parser produces an AST and syntax diagnostics. It does not need to know about host databases or HTTP endpoints.
 
-### 16.2. Semantic result
+### 16.2. Semantic Result
 
-Semantic analyzer bổ sung type, symbol binding và validation result.
+The semantic analyzer adds types, symbol bindings, and validation results.
 
-### 16.3. IR result
+### 16.3. IR Result
 
-Lowering chuyển semantic model sang representation mà backend có thể thực thi.
+Lowering transforms the semantic model into a representation executable by backends.
 
-### 16.4. Execution result
+### 16.4. Execution Result
 
-Execution engine trả value, state transition hoặc structured error.
+The execution engine returns a value, state transition, or structured error.
 
-### 16.5. Presentation result
+### 16.5. Presentation Result
 
-CLI hoặc IDE biến diagnostics và execution result thành output phù hợp với người dùng.
+The CLI or IDE turns diagnostics and execution results into user-appropriate output.
 
-## 17. Error handling xuyên tầng
+## 17. Cross-Layer Error Handling
 
-Lỗi cần được phân loại và chuyển tiếp mà không làm mất ngữ cảnh.
+Errors must be categorized and propagated without losing context.
 
-### 17.1. Syntax error
+### 17.1. Syntax Errors
 
-Phát sinh ở lexer/parser, ví dụ token không hợp lệ hoặc thiếu delimiter.
+Arise in the lexer/parser, such as invalid tokens or missing delimiters.
 
-### 17.2. Semantic error
+### 17.2. Semantic Errors
 
-Phát sinh khi name, type, scope hoặc constraint không hợp lệ.
+Arise when names, types, scopes, or constraints are invalid.
 
-### 17.3. Compilation error
+### 17.3. Compilation Errors
 
-Phát sinh khi lowering, optimization hoặc code generation không thể tạo output hợp lệ.
+Arise when lowering, optimization, or code generation cannot produce valid output.
 
-### 17.4. Runtime error
+### 17.4. Runtime Errors
 
-Phát sinh khi thực thi, ví dụ division by zero, timeout hoặc execution budget exceeded.
+Arise during execution, such as division by zero, timeouts, or exceeded execution budgets.
 
-### 17.5. Domain error
+### 17.5. Domain Errors
 
-Adapter hoặc domain service có thể trả lỗi nghiệp vụ như order not eligible. Nó cần được phân biệt với lỗi kỹ thuật.
+Adapters or domain services may return business errors such as order not eligible. These must be distinguished from technical errors.
 
-### 17.6. Infrastructure error
+### 17.6. Infrastructure Errors
 
-Database unavailable, network timeout hoặc credential failure nên được giữ loại lỗi để caller có thể retry hoặc báo đúng.
+Database unavailability, network timeouts, or credential failures should preserve their error category so callers can retry or report properly.
 
-### 17.7. Error mapping
+### 17.7. Error Mapping
 
-Không nên biến mọi exception thành một thông báo chung. Mapping cần giữ error code, source location, correlation ID và cause an toàn.
+Do not collapse all exceptions into a generic message. Mapping must preserve error codes, source locations, correlation IDs, and safe root causes.
 
-## 18. Configuration và extension theo layer
+## 18. Configuration and Extensions by Layer
 
-Mỗi layer chỉ nên nhận configuration thuộc trách nhiệm của nó.
+Each layer should only receive configuration belonging to its responsibility.
 
-### 18.1. Frontend configuration
+### 18.1. Frontend Configuration
 
-Có thể gồm language version, grammar option, parser limit và import path.
+May include language version, grammar options, parser limits, and import paths.
 
-### 18.2. Semantic configuration
+### 18.2. Semantic Configuration
 
-Có thể gồm strictness, type inference mode, allowed capability và validation policy.
+May include strictness, type inference mode, allowed capabilities, and validation policies.
 
-### 18.3. Execution configuration
+### 18.3. Execution Configuration
 
-Có thể gồm interpreter mode, instruction budget, optimization level và concurrency limit.
+May include interpreter mode, instruction budget, optimization level, and concurrency limits.
 
-### 18.4. Runtime configuration
+### 18.4. Runtime Configuration
 
-Có thể gồm scheduler, cache size, timeout, memory quota và telemetry.
+May include scheduler, cache size, timeout, memory quota, and telemetry.
 
-### 18.5. Infrastructure configuration
+### 18.5. Infrastructure Configuration
 
-Có thể gồm endpoint, database connection, credential provider và network policy.
+May include endpoints, database connections, credential providers, and network policies.
 
-### 18.6. Extension point
+### 18.6. Extension Points
 
-Extension nên được gắn vào layer phù hợp. Parser extension bổ sung grammar; semantic extension bổ sung type hoặc validation; runtime adapter bổ sung host operation.
+Extensions should attach to the appropriate layer. Parser extensions add grammar; semantic extensions add types or validation; runtime adapters add host operations.
 
-### 18.7. Plugin isolation
+### 18.7. Plugin Isolation
 
-Plugin không nên truy cập trực tiếp internal state của mọi layer. Dùng extension API có version và capability rõ.
+Plugins should not directly access internal state of every layer. Use an extension API with clear versioning and capabilities.
 
-## 19. Các kiểu kiến trúc phân tầng
+## 19. Layered Architecture Styles
 
-Không có một sơ đồ phân tầng duy nhất phù hợp cho mọi DSL. Có thể kết hợp layered architecture với hexagonal architecture, clean architecture hoặc compiler pipeline.
+No single layered diagram fits every DSL. Layered architecture can be combined with hexagonal architecture, clean architecture, or a compiler pipeline.
 
-### 19.1. Traditional layered architecture
+### 19.1. Traditional Layered Architecture
 
-Các lớp được xếp theo trách nhiệm và thường gọi lớp ngay bên dưới:
+Layers are stacked by responsibility and typically call the layer directly below:
 
 ~~~text
 Presentation
@@ -704,11 +704,11 @@ Domain
 Infrastructure
 ~~~
 
-Mô hình này dễ hiểu và phù hợp hệ thống vừa phải. Cần tránh để domain phụ thuộc trực tiếp infrastructure nếu muốn giữ domain độc lập.
+This model is easy to understand and suits moderate systems. Avoid letting the domain depend directly on infrastructure if you want to keep the domain independent.
 
-### 19.2. Hexagonal architecture
+### 19.2. Hexagonal Architecture
 
-Core nằm ở trung tâm và giao tiếp với bên ngoài qua ports. Adapters triển khai các port đó.
+The core sits at the center and communicates externally through ports. Adapters implement those ports.
 
 ~~~text
         CLI adapter
@@ -720,15 +720,15 @@ Database --> Core DSL <-- Host API
         IDE adapter
 ~~~
 
-Mô hình này phù hợp DSL có nhiều cách tương tác hoặc nhiều backend.
+This model suits DSLs with multiple interaction modes or multiple backends.
 
-### 19.3. Clean architecture
+### 19.3. Clean Architecture
 
-Các policy ở trong không phụ thuộc framework ở ngoài. Dependency inversion giúp domain và application logic không bị ràng buộc với database, web framework hoặc UI.
+Inner policies do not depend on outer frameworks. Dependency inversion keeps domain and application logic decoupled from databases, web frameworks, or UIs.
 
-### 19.4. Compiler pipeline
+### 19.4. Compiler Pipeline
 
-Compiler pipeline mô hình hóa các bước chuyển đổi liên tiếp:
+A compiler pipeline models sequential transformation stages:
 
 ~~~text
 Source
@@ -749,17 +749,17 @@ Optimized IR
 Backend output
 ~~~
 
-Pipeline đặc biệt phù hợp language frontend và code generation.
+Pipelines are particularly well suited for language frontends and code generation.
 
-### 19.5. Chọn và kết hợp mô hình
+### 19.5. Choosing and Combining Models
 
-Có thể dùng compiler pipeline bên trong core, hexagonal boundary cho host integration và layered presentation cho CLI/IDE. Kiến trúc nên phản ánh dependency thực tế thay vì ép mọi thành phần vào một sơ đồ duy nhất.
+You can use a compiler pipeline inside the core, hexagonal boundaries for host integration, and layered presentation for CLI/IDE. Architecture should reflect actual dependencies rather than forcing every component into a single diagram.
 
-## 20. Modularization và package structure
+## 20. Modularization and Package Structure
 
-Layer chỉ hữu ích khi source code được tổ chức để phản ánh boundary.
+Layers are only useful when source code is organized to reflect boundaries.
 
-Ví dụ cấu trúc module:
+Example module structure:
 
 ~~~text
 dsl-platform/
@@ -778,101 +778,101 @@ dsl-platform/
 
 ### 20.1. Cohesion
 
-Một module nên tập trung vào một nhóm trách nhiệm có liên quan. Các thành phần thường thay đổi cùng nhau có thể thuộc cùng module.
+A module should focus on a group of related responsibilities. Components that usually change together can belong to the same module.
 
 ### 20.2. Coupling
 
-Giảm coupling bằng interface, immutable model và data contract. Tránh import internal class xuyên module.
+Reduce coupling through interfaces, immutable models, and data contracts. Avoid importing internal classes across modules.
 
-### 20.3. API surface
+### 20.3. API Surface
 
-Public API càng nhỏ càng dễ bảo trì. Chỉ export type và service cần thiết cho consumer.
+A smaller public API is easier to maintain. Only export types and services required by consumers.
 
-### 20.4. Package by layer hay package by feature
+### 20.4. Package by Layer vs. Package by Feature
 
-Package by layer nhóm code theo kỹ thuật như parser, runtime và adapter. Package by feature nhóm code theo domain như order, pricing hoặc inventory.
+Package by layer groups code by technical role such as parser, runtime, and adapter. Package by feature groups code by domain such as order, pricing, or inventory.
 
-Một hệ thống có thể dùng package by layer cho compiler core và package by feature cho domain module.
+A system can use package by layer for the compiler core and package by feature for domain modules.
 
-### 20.5. Module ownership
+### 20.5. Module Ownership
 
-Mỗi module nên có owner, README hoặc API documentation và quy tắc thay đổi contract.
+Each module should have an owner, README or API documentation, and rules for contract changes.
 
-## 21. Cross-cutting concerns
+## 21. Cross-Cutting Concerns
 
-Một số chức năng đi qua nhiều layer nhưng không nên bị triển khai rải rác.
+Some concerns span multiple layers but should not be implemented scattershot.
 
 ### 21.1. Logging
 
-Core có thể phát structured event qua logging abstraction. Adapter chọn logger cụ thể.
+The core can emit structured events through a logging abstraction. Adapters select concrete loggers.
 
 ### 21.2. Metrics
 
-Metric name và semantic nên ổn định. Backend exporter thuộc infrastructure.
+Metric names and semantics should be stable. Backend exporters belong to infrastructure.
 
 ### 21.3. Tracing
 
-Correlation ID và trace context cần được truyền qua parse, compile, execution và host calls khi cần điều tra.
+Correlation IDs and trace contexts should propagate across parsing, compilation, execution, and host calls when investigation is needed.
 
 ### 21.4. Security
 
-Authentication có thể nằm ở presentation hoặc host boundary; authorization và capability cần được kiểm tra tại nơi thực hiện hành động.
+Authentication can sit at the presentation or host boundary; authorization and capabilities must be checked where actions are executed.
 
 ### 21.5. Validation
 
-Validation có thể xuất hiện ở syntax, semantic, configuration và runtime. Mỗi tầng kiểm tra điều kiện phù hợp với thông tin nó sở hữu.
+Validation can occur at syntax, semantic, configuration, and runtime layers. Each layer checks conditions suited to the information it owns.
 
 ### 21.6. Caching
 
-Cache nên có owner và scope rõ: parse cache, compiled program cache, metadata cache hoặc domain cache. Tránh một global cache không rõ invalidation.
+Caches should have clear owners and scopes: parse cache, compiled program cache, metadata cache, or domain cache. Avoid a single global cache without clear invalidation.
 
 ### 21.7. Localization
 
-Core nên tạo diagnostic code và structured arguments; presentation layer chọn ngôn ngữ và render message.
+The core should generate diagnostic codes and structured arguments; the presentation layer selects the language and renders messages.
 
-## 22. Testing theo layer
+## 22. Testing by Layer
 
-Thiết kế phân tầng tạo điều kiện kiểm thử từng phần và kiểm tra contract giữa các phần.
+Layered design makes it practical to test individual parts and verify contracts between them.
 
-### 22.1. Lexer test
+### 22.1. Lexer Tests
 
-Kiểm tra token, literal, comment, source position và lỗi lexical.
+Test tokens, literals, comments, source positions, and lexical errors.
 
-### 22.2. Parser test
+### 22.2. Parser Tests
 
-Kiểm tra source hợp lệ tạo AST mong đợi; source sai tạo diagnostics phù hợp.
+Verify valid source produces the expected AST; invalid source produces appropriate diagnostics.
 
-### 22.3. Semantic test
+### 22.3. Semantic Tests
 
-Dùng AST hoặc source fixture để kiểm tra type, scope, resolution và constraint.
+Use AST or source fixtures to test types, scopes, resolution, and constraints.
 
-### 22.4. IR test
+### 22.4. IR Tests
 
-Kiểm tra lowering tạo đúng operation và source mapping.
+Verify lowering generates correct operations and source mappings.
 
-### 22.5. Optimizer test
+### 22.5. Optimizer Tests
 
-So sánh semantics trước/sau optimization, bao gồm side effect và error behavior.
+Compare semantics before and after optimization, including side effects and error behavior.
 
-### 22.6. Execution test
+### 22.6. Execution Tests
 
-Chạy IR với runtime context được kiểm soát và kiểm tra result, state transition hoặc error.
+Run IR with controlled runtime contexts and check results, state transitions, or errors.
 
-### 22.7. Adapter contract test
+### 22.7. Adapter Contract Tests
 
-Kiểm tra adapter thực hiện đúng interface, chuyển đổi type và mapping lỗi.
+Verify adapters implement interfaces properly, convert types, and map errors accurately.
 
-### 22.8. Integration test
+### 22.8. Integration Tests
 
-Kiểm tra toàn bộ luồng từ source đến host API với dependency test hoặc sandbox.
+Test the full flow from source to host APIs using test dependencies or sandboxes.
 
-### 22.9. Architecture test
+### 22.9. Architecture Tests
 
-Có thể kiểm tra module dependency để ngăn presentation import infrastructure implementation hoặc core phụ thuộc framework.
+Check module dependencies to prevent presentation from importing infrastructure implementations or core from depending on frameworks.
 
-## 23. Ví dụ end-to-end: DSL xử lý đơn hàng
+## 23. End-to-End Example: Order Processing DSL
 
-Giả sử DSL mô tả workflow xử lý đơn:
+Suppose a DSL describes an order processing workflow:
 
 ~~~text
 workflow ApproveOrder {
@@ -889,43 +889,43 @@ workflow ApproveOrder {
 }
 ~~~
 
-Một kiến trúc phân tầng xử lý chương trình này:
+A layered architecture processing this program:
 
 ### 23.1. Presentation
 
-CLI hoặc IDE nhận file workflow và hiển thị diagnostics.
+The CLI or IDE receives the workflow file and displays diagnostics.
 
 ### 23.2. Frontend
 
-Lexer và parser chuyển source thành AST gồm workflow, validate, if và function call.
+The lexer and parser turn source into an AST containing the workflow, `validate`, `if`, and function calls.
 
-### 23.3. Semantic analysis
+### 23.3. Semantic Analysis
 
-Analyzer kiểm tra Order type, field total, function signature và quyền gọi reserveInventory.
+The analyzer checks the `Order` type, the `total` field, function signatures, and permission to call `reserveInventory`.
 
 ### 23.4. IR
 
-Workflow được hạ thành sequence operation, branch và host call đã resolve.
+The workflow is lowered into sequence operations, branches, and resolved host calls.
 
 ### 23.5. Execution
 
-Runtime đánh giá điều kiện và điều phối từng bước theo workflow semantics.
+The runtime evaluates conditions and orchestrates each step according to workflow semantics.
 
-### 23.6. Domain adapter
+### 23.6. Domain Adapter
 
-Adapter gọi order service, inventory service và shipping service.
+Adapters invoke the order service, inventory service, and shipping service.
 
 ### 23.7. Infrastructure
 
-HTTP client, database, credentials, logging và tracing được cung cấp qua infrastructure adapter.
+HTTP clients, databases, credentials, logging, and tracing are supplied through infrastructure adapters.
 
-### 23.8. Error path
+### 23.8. Error Path
 
-Nếu inventory service timeout, adapter trả structured error. Runtime áp dụng retry hoặc failure policy. Presentation hiển thị error code cùng source location của call tương ứng.
+If the inventory service times out, the adapter returns a structured error. The runtime applies retry or failure policies. Presentation displays the error code alongside the source location of the corresponding call.
 
-## 24. Ví dụ contract giữa các module
+## 24. Example Contracts Between Modules
 
-Một interface semantic analyzer có thể nhận AST và compilation context:
+A semantic analyzer interface might accept an AST and compilation context:
 
 ~~~text
 interface SemanticAnalyzer {
@@ -936,7 +936,7 @@ interface SemanticAnalyzer {
 }
 ~~~
 
-Execution backend nhận IR:
+An execution backend accepts IR:
 
 ~~~text
 interface ExecutionBackend {
@@ -956,185 +956,185 @@ interface InventoryPort {
 }
 ~~~
 
-Adapter cụ thể có thể dùng HTTP hoặc database, nhưng DSL runtime chỉ phụ thuộc vào contract InventoryPort.
+Concrete adapters may use HTTP or a database, yet the DSL runtime depends only on the `InventoryPort` contract.
 
-## 25. Thiết kế phân tầng và versioning
+## 25. Layered Design and Versioning
 
-Các layer có thể phát triển với tốc độ khác nhau. Versioning giúp giữ compatibility khi contract thay đổi.
+Layers can evolve at different speeds. Versioning preserves compatibility when contracts change.
 
-### 25.1. Language version
+### 25.1. Language Version
 
-Version ngôn ngữ xác định grammar và semantics mà source DSL tuân theo.
+The language version defines the grammar and semantics DSL source adheres to.
 
-### 25.2. IR version
+### 25.2. IR Version
 
-Nếu IR được lưu thành artifact hoặc truyền qua process boundary, cần version schema và migration.
+If IR is persisted as an artifact or sent across process boundaries, schema versioning and migration are required.
 
-### 25.3. Runtime API version
+### 25.3. Runtime API Version
 
-Host binding và extension API cần versioning để plugin biết contract nào được hỗ trợ.
+Host bindings and extension APIs require versioning so plugins know which contracts are supported.
 
-### 25.4. Configuration schema version
+### 25.4. Configuration Schema Version
 
-Configuration có thể cần migration khi field, default hoặc type thay đổi.
+Configuration may need migration when fields, defaults, or types change.
 
-### 25.5. Compatibility adapter
+### 25.5. Compatibility Adapters
 
-Adapter có thể chuyển contract cũ sang contract mới trong giai đoạn migration, giúp giảm thay đổi đồng thời ở mọi consumer.
+Adapters can translate old contracts to new contracts during migration, reducing simultaneous changes across all consumers.
 
 ### 25.6. Deprecation
 
-API cũ nên được đánh dấu deprecated, cung cấp replacement và có kế hoạch removal rõ ràng.
+Old APIs should be marked deprecated, provide replacements, and have a clear removal plan.
 
-## 26. Hiệu năng trong kiến trúc phân tầng
+## 26. Performance in Layered Architecture
 
-Mỗi layer thêm boundary và có thể phát sinh overhead. Phân tầng cần giữ abstraction hữu ích mà không tạo quá nhiều chuyển đổi.
+Each layer adds a boundary and can introduce overhead. Layering should retain useful abstractions without creating excessive conversions.
 
-### 26.1. Avoid excessive copying
+### 26.1. Avoid Excessive Copying
 
-AST, semantic model và IR có thể chia sẻ immutable metadata hoặc source buffer thay vì copy toàn bộ dữ liệu.
+AST, semantic model, and IR can share immutable metadata or source buffers instead of copying all data.
 
-### 26.2. Batch boundary calls
+### 26.2. Batch Boundary Calls
 
-Adapter nên hỗ trợ batch khi host API có thể xử lý nhiều item trong một request.
+Adapters should support batching when host APIs can process multiple items in a single request.
 
-### 26.3. Cache prepared artifacts
+### 26.3. Cache Prepared Artifacts
 
-Compiled IR hoặc execution plan có thể được cache theo source và compiler version.
+Compiled IR or execution plans can be cached by source and compiler version.
 
-### 26.4. Avoid repeated resolution
+### 26.4. Avoid Repeated Resolution
 
-Name resolution và host function binding nên được thực hiện trước hot execution path khi có thể.
+Name resolution and host function binding should be done ahead of hot execution paths whenever possible.
 
-### 26.5. Profile before flattening
+### 26.5. Profile Before Flattening
 
-Không gộp các layer chỉ vì dự đoán overhead. Đo latency, allocation và call frequency trước khi thay đổi boundary.
+Do not merge layers merely because of predicted overhead. Measure latency, allocations, and call frequency before altering boundaries.
 
-### 26.6. Inline stable hot paths
+### 26.6. Inline Stable Hot Paths
 
-Một số call nhỏ, ổn định có thể được inline hoặc specialize bởi compiler mà vẫn giữ API layer rõ.
+Small, stable calls can be inlined or specialized by the compiler while keeping layer APIs clean.
 
-## 27. Security boundary trong kiến trúc phân tầng
+## 27. Security Boundaries in Layered Architecture
 
-Phân tầng có thể giúp cô lập quyền và giảm bề mặt tấn công.
+Layering helps isolate permissions and reduce attack surfaces.
 
-### 27.1. Untrusted source
+### 27.1. Untrusted Source
 
-Source DSL là input không tin cậy nếu người dùng có thể upload hoặc sửa. Parser và semantic analyzer cần giới hạn kích thước, nesting và resource usage.
+DSL source is untrusted input if users can upload or edit it. The parser and semantic analyzer must limit size, nesting, and resource usage.
 
-### 27.2. Capability model
+### 27.2. Capability Model
 
-Runtime chỉ cung cấp host operation mà chương trình được phép dùng. Không expose toàn bộ host object graph.
+The runtime only provides host operations the program is allowed to use. Do not expose the entire host object graph.
 
-### 27.3. Adapter authorization
+### 27.3. Adapter Authorization
 
-Adapter kiểm tra tenant, principal và capability tại điểm thực hiện hành động.
+Adapters verify tenant, principal, and capability at the point an action is executed.
 
-### 27.4. Secret boundary
+### 27.4. Secret Boundary
 
-Secret provider chỉ cấp credential cho adapter cần dùng. Parser, AST và diagnostics không được giữ hoặc in secret.
+Secret providers supply credentials only to adapters that need them. The parser, AST, and diagnostics must never hold or print secrets.
 
-### 27.5. Resource limits
+### 27.5. Resource Limits
 
-Execution budget, memory quota, timeout và concurrency limit bảo vệ host application khỏi chương trình tiêu tốn quá nhiều tài nguyên.
+Execution budgets, memory quotas, timeouts, and concurrency limits protect the host application from resource-exhausting programs.
 
-### 27.6. Plugin trust
+### 27.6. Plugin Trust
 
-Plugin cần được xác minh nguồn, version và quyền. Không mặc nhiên cho plugin truy cập internal API.
+Plugins must have verified origins, versions, and permissions. Do not grant plugins default access to internal APIs.
 
-## 28. Khi nào nên gộp hoặc tách layer?
+## 28. When to Merge or Split Layers?
 
-Không phải mọi DSL đều cần nhiều module hoặc nhiều process. Số layer nên phù hợp độ phức tạp và tốc độ thay đổi.
+Not every DSL needs many modules or multiple processes. The number of layers should match complexity and rate of change.
 
-### 28.1. DSL nhỏ
+### 28.1. Small DSL
 
-Một DSL cấu hình đơn giản có thể dùng parser, validator và configuration model trong một library. Vẫn nên giữ các interface nội bộ rõ ràng.
+A simple configuration DSL can keep parser, validator, and configuration model inside one library. Clear internal interfaces should still be maintained.
 
-### 28.2. DSL có runtime riêng
+### 28.2. DSL with Its Own Runtime
 
-Khi DSL có state, function call, concurrency hoặc resource management, nên tách language frontend khỏi runtime.
+When a DSL has state, function calls, concurrency, or resource management, separate the language frontend from the runtime.
 
-### 28.3. DSL có nhiều host
+### 28.3. DSL with Multiple Hosts
 
-Nếu cùng language core chạy trên nhiều host application, domain adapter và infrastructure nên được tách khỏi core.
+If the same language core runs across multiple host applications, domain adapters and infrastructure should be separated from the core.
 
-### 28.4. DSL có IDE và tooling
+### 28.4. DSL with IDE and Tooling
 
-Parser, semantic model và diagnostics cần API tái sử dụng để CLI, IDE và documentation generator dùng chung.
+The parser, semantic model, and diagnostics need reusable APIs shared across CLI, IDE, and documentation generators.
 
-### 28.5. Tách module theo thay đổi
+### 28.5. Splitting Modules by Change Frequency
 
-Nếu hai nhóm thành phần thường thay đổi độc lập, có contract ổn định và owner khác nhau, có thể cân nhắc tách module.
+If two groups of components usually change independently, have stable contracts, and have different owners, consider splitting modules.
 
-### 28.6. Tránh over-layering
+### 28.6. Avoid Over-Layering
 
-Không tạo interface và module cho mọi class nhỏ nếu chúng không tạo boundary có ích. Abstraction không cần thiết làm tăng indirection và khó tìm luồng thực thi.
+Do not create interfaces and modules for every tiny class if they provide no useful boundary. Unnecessary abstraction increases indirection and makes execution flows hard to trace.
 
-## 29. Anti-patterns trong thiết kế phân tầng
+## 29. Anti-Patterns in Layered Design
 
-### 29.1. Big ball of mud
+### 29.1. Big Ball of Mud
 
-Parser, semantic analysis, runtime và host calls nằm trong một khối code với dependency hai chiều. Thay đổi nhỏ dễ gây regression ở nơi khác.
+Parser, semantic analysis, runtime, and host calls sit in one block of code with bidirectional dependencies. Small changes easily cause regressions elsewhere.
 
-### 29.2. Layer skipping
+### 29.2. Layer Skipping
 
-Một presentation component gọi thẳng database driver hoặc một parser gọi host API. Điều này bỏ qua boundary và làm trách nhiệm bị trộn.
+A presentation component calls a database driver directly, or a parser calls a host API. This bypasses boundaries and mixes responsibilities.
 
-### 29.3. Leaky abstraction
+### 29.3. Leaky Abstraction
 
-API của layer trên buộc consumer phải hiểu chi tiết internal implementation của layer dưới. Contract không che được complexity cần che.
+A higher layer's API forces consumers to understand internal implementation details of a lower layer. The contract fails to hide the complexity it should conceal.
 
-### 29.4. Anemic core
+### 29.4. Anemic Core
 
-Core chỉ chứa data object, còn mọi policy nằm trong infrastructure hoặc presentation. Business semantics trở nên phân tán.
+The core only holds data objects while all policies live in infrastructure or presentation. Business semantics become scattered.
 
-### 29.5. God service
+### 29.5. God Service
 
-Một service quản lý parser, cache, execution, host integration và diagnostics. Nó có quá nhiều trách nhiệm và trở thành điểm thay đổi tập trung.
+A single service manages parsing, caching, execution, host integration, and diagnostics. It holds too many responsibilities and becomes a central bottleneck for changes.
 
-### 29.6. Circular imports
+### 29.6. Circular Imports
 
-Hai module import lẫn nhau khiến build order, testing và deployment khó kiểm soát.
+Two modules import each other, making build order, testing, and deployment hard to control.
 
-### 29.7. Shared mutable global state
+### 29.7. Shared Mutable Global State
 
-Nhiều layer cùng thay đổi global registry hoặc singleton state. Điều này gây race condition và test order dependency.
+Multiple layers mutate a global registry or singleton state. This causes race conditions and test-order dependencies.
 
-### 29.8. Framework leakage
+### 29.8. Framework Leakage
 
-Core model chứa annotation hoặc type phụ thuộc trực tiếp web framework, database driver hoặc IDE SDK.
+The core model contains annotations or types directly tied to a web framework, database driver, or IDE SDK.
 
-### 29.9. Duplicate semantics
+### 29.9. Duplicate Semantics
 
-Parser, CLI và runtime mỗi nơi tự diễn giải một quy tắc. Cùng source có thể được hiểu khác nhau giữa tooling và execution.
+Parser, CLI, and runtime each interpret a rule independently. The same source can be understood differently between tooling and execution.
 
-### 29.10. Abstraction without contract
+### 29.10. Abstraction Without Contract
 
-Interface không mô tả error, lifecycle, ownership hoặc version. Consumer vẫn phải biết chi tiết implementation.
+An interface does not specify errors, lifecycle, ownership, or versioning. Consumers still have to know implementation details.
 
-## 30. Nguyên tắc thiết kế phân tầng
+## 30. Principles of Layered Design
 
-Khi xây dựng DSL, có thể dùng các nguyên tắc sau:
+When building a DSL, you can apply the following principles:
 
-1. Mỗi layer có một nhóm trách nhiệm dễ giải thích.
-2. Public contract nhỏ và có kiểu rõ ràng.
-3. Dependency direction được quy định và kiểm tra.
-4. Core không phụ thuộc framework hoặc infrastructure cụ thể.
-5. Parser không thực thi business side effect.
-6. Semantic analysis không gọi hệ thống bên ngoài để thực hiện hành động.
-7. IR được chuẩn hóa và giữ source mapping.
-8. Runtime không phụ thuộc presentation.
-9. Host integration đi qua adapter và capability boundary.
-10. Error model giữ nguyên source location và cause cần thiết.
-11. Configuration và lifecycle được nối ở composition root.
-12. Mỗi layer có unit test và contract test phù hợp.
-13. Version hóa contract khi consumer có thể cập nhật độc lập.
-14. Chỉ tách module khi boundary tạo lợi ích thực tế.
-15. Đo hiệu năng trước khi gộp hoặc bỏ abstraction.
+1. Each layer has an easily explainable group of responsibilities.
+2. Public contracts are small and strongly typed.
+3. Dependency direction is specified and enforced.
+4. The core does not depend on concrete frameworks or infrastructure.
+5. The parser does not execute business side effects.
+6. Semantic analysis does not call external systems to perform actions.
+7. IR is normalized and preserves source mappings.
+8. The runtime does not depend on presentation.
+9. Host integration goes through adapters and capability boundaries.
+10. The error model preserves source locations and necessary causes.
+11. Configuration and lifecycle are wired at the composition root.
+12. Each layer has appropriate unit tests and contract tests.
+13. Contracts are versioned when consumers can update independently.
+14. Modules are split only when boundaries yield real benefits.
+15. Performance is measured before merging or removing abstractions.
 
-## 31. Ví dụ package structure và dependency rule
+## 31. Example Package Structure and Dependency Rules
 
-Một project DSL có thể tổ chức:
+A DSL project can be organized as:
 
 ~~~text
 com.example.dsl
@@ -1167,7 +1167,7 @@ com.example.dsl
 └── cli
 ~~~
 
-Dependency rule khái niệm:
+Conceptual dependency rules:
 
 ~~~text
 cli -> api
@@ -1179,76 +1179,76 @@ adapters -> domain ports
 infrastructure -> adapters
 ~~~
 
-Chi tiết thực tế có thể khác. Điều quan trọng là frontend không cần import database adapter và domain port không phụ thuộc implementation cụ thể.
+Actual details may vary. What matters is that the frontend does not need to import database adapters and domain ports do not depend on concrete implementations.
 
-## 32. Quy trình thiết kế kiến trúc phân tầng
+## 32. Process for Designing a Layered Architecture
 
-Một quy trình có thể thực hiện theo các bước:
+A process can follow these steps:
 
-1. Xác định use case của DSL và các loại consumer.
-2. Liệt kê trách nhiệm từ source parsing đến host integration.
-3. Xác định data model đi qua từng giai đoạn.
-4. Vẽ dependency graph và chỉ ra boundary.
-5. Định nghĩa public contract cho mỗi boundary.
-6. Chọn nơi đặt domain policy và infrastructure detail.
-7. Thiết kế composition root và lifecycle.
-8. Tạo test cho từng layer và contract.
-9. Kiểm tra module dependency bằng tooling.
-10. Đo performance trên luồng thực tế.
-11. Điều chỉnh số layer theo thay đổi và chi phí vận hành.
+1. Identify DSL use cases and consumer types.
+2. List responsibilities from source parsing to host integration.
+3. Define data models flowing through each stage.
+4. Draw the dependency graph and mark boundaries.
+5. Define public contracts for each boundary.
+6. Decide where to place domain policies and infrastructure details.
+7. Design the composition root and lifecycle.
+8. Create tests for each layer and contract.
+9. Enforce module dependencies with tooling.
+10. Measure performance on realistic flows.
+11. Adjust the number of layers based on change frequency and operational cost.
 
-### 32.1. Bắt đầu từ luồng dữ liệu
+### 32.1. Start from Data Flow
 
-Theo dõi một DSL file từ source đến kết quả thường giúp phát hiện boundary tự nhiên hơn là bắt đầu bằng việc tạo package.
+Tracing a DSL file from source to result usually reveals natural boundaries better than starting by creating packages.
 
-### 32.2. Bắt đầu từ dependency
+### 32.2. Start from Dependencies
 
-Liệt kê thành phần nào cần gọi thành phần nào. Nếu một core component phải import framework, hãy xem có thể đảo dependency qua interface hay không.
+List which components need to call which. If a core component must import a framework, check whether you can invert the dependency via an interface.
 
-### 32.3. Kiểm tra thay đổi điển hình
+### 32.3. Test Typical Changes
 
-Thử mô phỏng các thay đổi: thêm syntax, thêm type, thay interpreter, thêm host adapter hoặc thay database. Kiến trúc tốt giúp thay đổi tập trung ở layer liên quan.
+Simulate common changes: adding syntax, adding a type, replacing the interpreter, adding a host adapter, or changing the database. A good architecture keeps changes localized to the relevant layer.
 
-### 32.4. Kiểm tra failure path
+### 32.4. Check Failure Paths
 
-Vẽ đường đi của parse error, type error, runtime error và host failure. Nếu lỗi bị mất source location hoặc bị chuyển thành generic exception, contract cần được cải thiện.
+Trace the path of parse errors, type errors, runtime errors, and host failures. If errors lose source locations or turn into generic exceptions, the contract needs improvement.
 
-## 33. Ghi nhớ
+## 33. Key Takeaways
 
-- Thiết kế phân tầng tách DSL thành các lớp có trách nhiệm và contract rõ.
-- Các layer thường gặp gồm presentation, frontend, semantic analysis, IR, optimization, execution, runtime services, domain adapter và infrastructure.
-- AST phản ánh syntax; semantic model bổ sung symbol/type; IR chuẩn hóa computation cho backend.
-- Presentation phụ thuộc core API; core không nên phụ thuộc CLI, IDE hoặc framework.
-- Domain adapter chuyển đổi giữa DSL model và host contract.
-- Dependency inversion giúp core định nghĩa port còn infrastructure cung cấp implementation.
-- Composition root nối dependency và quản lý lifecycle.
-- Source location và structured error cần được giữ qua các layer.
-- Layer boundary cần quy định data contract, error contract, ownership và versioning.
-- Testing có thể chia thành lexer, parser, semantic, IR, optimizer, execution, adapter và integration test.
-- Layered, hexagonal, clean architecture và compiler pipeline có thể kết hợp.
-- Tách layer quá mức tạo indirection; gộp quá mức tạo coupling.
-- Security boundary cần giới hạn host capability, secret và resource usage.
-- Kiến trúc nên được kiểm tra bằng luồng dữ liệu, dependency graph và các thay đổi thực tế.
+- Layered design separates a DSL into layers with clear responsibilities and contracts.
+- Common layers include presentation, frontend, semantic analysis, IR, optimization, execution, runtime services, domain adapters, and infrastructure.
+- AST reflects syntax; semantic model adds symbols/types; IR normalizes computation for backends.
+- Presentation depends on the core API; the core should not depend on CLI, IDE, or frameworks.
+- Domain adapters convert between DSL models and host contracts.
+- Dependency inversion lets the core define ports while infrastructure supplies implementations.
+- The composition root wires dependencies and manages lifecycles.
+- Source locations and structured errors must be preserved across layers.
+- Layer boundaries must specify data contracts, error contracts, ownership, and versioning.
+- Testing can be divided into lexer, parser, semantic, IR, optimizer, execution, adapter, and integration tests.
+- Layered, hexagonal, clean architecture, and compiler pipeline styles can be combined.
+- Over-layering creates indirection; under-layering creates coupling.
+- Security boundaries must restrict host capabilities, secrets, and resource usage.
+- Architecture should be verified through data flow, dependency graphs, and realistic changes.
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-1. Thiết kế phân tầng là gì và giải quyết vấn đề nào khi xây dựng DSL?
-2. Phân biệt layer, module, component, service và adapter.
-3. Một DSL compiler/runtime thường có những layer chính nào?
-4. Vì sao presentation layer không nên phụ thuộc trực tiếp infrastructure?
-5. Lexer, parser và AST có trách nhiệm gì?
-6. Semantic analysis khác parsing như thế nào?
-7. AST và IR khác nhau ở mục đích và mức trừu tượng nào?
-8. Vì sao optimizer nên làm việc trên IR thay vì sửa AST gốc?
-9. Runtime services cung cấp những chức năng gì cho execution engine?
-10. Domain adapter và anti-corruption layer giúp cô lập host API ra sao?
-11. Dependency inversion và dependency direction được áp dụng như thế nào?
-12. Composition root có vai trò gì trong dependency injection và lifecycle?
-13. Một layer contract cần mô tả input, output, error và ownership ra sao?
-14. Làm thế nào giữ source location xuyên qua lowering và execution?
-15. Phân biệt layered architecture, hexagonal architecture và compiler pipeline.
-16. Những anti-pattern nào thường xuất hiện khi thiết kế DSL phân tầng?
-17. Làm thế nào test riêng từng layer và kiểm tra dependency rule?
-18. Khi nào nên gộp layer và khi nào nên tách module?
-19. Hãy mô tả data flow từ một file DSL đến một host API call.
-20. Hãy đề xuất kiến trúc phân tầng cho một DSL workflow có CLI, IDE, runtime và nhiều domain adapter.
+1. What is layered design, and what problems does it solve when building a DSL?
+2. Distinguish between layer, module, component, service, and adapter.
+3. What are the main layers typically found in a DSL compiler/runtime?
+4. Why should the presentation layer not depend directly on infrastructure?
+5. What are the responsibilities of the lexer, parser, and AST?
+6. How does semantic analysis differ from parsing?
+7. How do AST and IR differ in purpose and level of abstraction?
+8. Why should an optimizer operate on IR rather than mutating the original AST?
+9. What functions do runtime services provide to the execution engine?
+10. How do domain adapters and an anti-corruption layer isolate host APIs?
+11. How are dependency inversion and dependency direction applied?
+12. What role does the composition root play in dependency injection and lifecycle?
+13. How should a layer contract describe inputs, outputs, errors, and ownership?
+14. How do you preserve source locations across lowering and execution?
+15. Distinguish between layered architecture, hexagonal architecture, and a compiler pipeline.
+16. What anti-patterns commonly appear when designing a layered DSL?
+17. How do you test each layer individually and verify dependency rules?
+18. When should layers be merged, and when should modules be split?
+19. Describe the data flow from a DSL file to a host API call.
+20. Propose a layered architecture for a workflow DSL with CLI, IDE, runtime, and multiple domain adapters.

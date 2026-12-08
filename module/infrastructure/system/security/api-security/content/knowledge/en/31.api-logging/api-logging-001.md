@@ -1,108 +1,108 @@
-# Ghi authentication và authorization decision
+# Logging authentication and authorization decisions
 
-Trong chương **API logging** của module `SECURITY_API_SECURITY`, log bảo mật cần ghi nhận được hệ thống đã xác thực ai, đánh giá quyền gì và đưa ra quyết định nào đối với một request. Khi có truy cập trái phép, việc chỉ lưu HTTP access log với method, URL và status code thường không đủ để trả lời: token được chấp nhận hay từ chối vì lý do nào, principal thuộc tenant nào, policy nào được áp dụng, người gọi có quyền trên đối tượng dữ liệu hay không và quyết định đó xảy ra ở service nào.
+In the **API logging** chapter of the `SECURITY_API_SECURITY` module, security logs must record who the system authenticated, which permissions were evaluated, and what decision was made for a request. When unauthorized access occurs, merely storing HTTP access logs with method, URL, and status code is usually insufficient to answer: why was a token accepted or rejected, which tenant does the principal belong to, which policy was applied, did the caller have permissions on the data object, and which service made that decision.
 
-**Authentication decision** là kết quả xác minh danh tính hoặc credential. **Authorization decision** là kết quả đánh giá principal có được phép thực hiện một action trên một resource trong một context cụ thể hay không. Ghi nhận hai loại quyết định này giúp điều tra sự cố, phát hiện lạm dụng, chứng minh kiểm soát và tìm lỗi cấu hình phân quyền.
+An **authentication decision** is the result of verifying an identity or credential. An **authorization decision** is the result of evaluating whether a principal is permitted to perform an action on a resource within a specific context. Recording both types of decisions helps investigate incidents, detect abuse, demonstrate controls, and uncover authorization misconfigurations.
 
-Log quyết định bảo mật cũng là dữ liệu nhạy cảm. Nếu ghi toàn bộ token, cookie, request body, thông tin cá nhân hoặc chi tiết policy nội bộ, chính hệ thống giám sát có thể trở thành nguồn rò rỉ mới. Mục tiêu là ghi đủ bằng chứng để truy vết và phân tích, đồng thời giới hạn dữ liệu, quyền truy cập và thời hạn lưu.
+Security decision logs are also sensitive data. If full tokens, cookies, request bodies, personal information, or internal policy details are logged, the monitoring system itself can become a new leak vector. The goal is to record sufficient evidence for tracing and analysis while limiting data, access permissions, and retention periods.
 
-## Vì sao cần ghi decision thay vì chỉ ghi HTTP request?
+## Why log decisions instead of only HTTP requests?
 
-Một access log thông thường có thể cho biết `POST /api/transfers` trả `403`, nhưng không thể hiện rõ:
+A standard access log might show that `POST /api/transfers` returned `403`, but it does not clearly indicate:
 
-- Credential không hợp lệ, hết hạn hay đã bị thu hồi?
-- Principal đã được xác thực nhưng thiếu permission chức năng nào?
-- Người gọi có quyền `transfer:create` nhưng không sở hữu tài khoản nguồn?
-- Request bị từ chối do tenant mismatch, policy deny hay trạng thái resource không cho phép?
-- Policy version nào được dùng và service nào đưa ra quyết định?
-- Có nhiều lần từ chối bất thường trên cùng một principal, client hoặc resource không?
+- Was the credential invalid, expired, or revoked?
+- Was the principal authenticated, and if so, which functional permission was missing?
+- Did the caller have the `transfer:create` permission but not own the source account?
+- Was the request denied due to a tenant mismatch, an explicit policy deny, or a disallowed resource state?
+- Which policy version was used and which service made the decision?
+- Are there an unusual number of denials for the same principal, client, or resource?
 
-Ví dụ, một API đọc tài khoản có thể xác thực JWT thành công nhưng từ chối truy cập vì tài khoản thuộc tenant khác. Nếu log chỉ ghi `403`, đội vận hành khó phân biệt lỗi cấu hình tenant với hành vi dò tìm tài nguyên. Một decision event có cấu trúc giúp ghi nhận loại quyết định và mã lý do mà không cần lưu token hoặc dữ liệu tài khoản đầy đủ.
+For example, an account-reading API might successfully validate a JWT yet deny access because the account belongs to another tenant. If the log only records `403`, operations teams cannot easily distinguish a tenant configuration bug from resource enumeration. A structured decision event records the decision type and reason code without needing to store tokens or full account data.
 
-Ghi decision còn giúp kiểm tra các lớp bảo vệ theo phạm vi module: xác thực, phân quyền chức năng, phân quyền mức đối tượng, validation, bảo vệ dữ liệu và giám sát. Nó không thay thế log nghiệp vụ, access log hay metric; mỗi loại phục vụ một câu hỏi khác nhau.
+Logging decisions also helps verify protection layers across the module scope: authentication, function-level authorization, object-level authorization, validation, data protection, and monitoring. It does not replace business logs, access logs, or metrics; each serves a different question.
 
-## Phân biệt các loại log
+## Distinguishing log types
 
-| Loại log | Câu hỏi chính | Ví dụ trường dữ liệu |
+| Log type | Primary question | Example fields |
 |---|---|---|
-| HTTP access log | Request đi tới đâu và kết thúc thế nào? | Method, route template, status, latency, request ID |
-| Authentication event | Credential/principal được xác minh ra sao? | Principal type, issuer ID, kết quả, failure code, auth method |
-| Authorization decision | Principal có được phép thực hiện action trên resource không? | Subject reference, action, resource type, decision, policy ID/version |
-| Business audit event | Thao tác nghiệp vụ nào đã xảy ra? | Transfer created, actor, transaction ID, trạng thái trước/sau |
-| Application diagnostic log | Service gặp lỗi hoặc trạng thái kỹ thuật nào? | Error code, component, exception class đã lọc |
-| Security alert/metric | Có xu hướng hoặc hành vi bất thường không? | Denial rate, login failures, policy deny count |
+| HTTP access log | Where did the request go and how did it end? | Method, route template, status, latency, request ID |
+| Authentication event | How was the credential/principal verified? | Principal type, issuer ID, result, failure code, auth method |
+| Authorization decision | Is the principal allowed to perform the action on the resource? | Subject reference, action, resource type, decision, policy ID/version |
+| Business audit event | Which business operation occurred? | Transfer created, actor, transaction ID, before/after state |
+| Application diagnostic log | What technical error or state did the service encounter? | Error code, component, filtered exception class |
+| Security alert/metric | Are there anomalous trends or behaviors? | Denial rate, login failures, policy deny count |
 
-Không nên nhồi mọi thông tin vào một chuỗi text tự do. Dùng event có schema ổn định để dễ lọc, truy vấn, đối chiếu và kiểm soát dữ liệu. Access log có thể chứa URL và IP; decision log cần bổ sung context xác thực/phân quyền; business audit ghi nhận side effect đã xảy ra. Tránh ghi trùng payload hoặc dữ liệu nhạy cảm ở nhiều pipeline.
+Do not cram every piece of information into a free-form text string. Use events with a stable schema so they are easy to filter, query, correlate, and govern. Access logs may contain URLs and IPs; decision logs need additional authentication/authorization context; business audits record side effects that occurred. Avoid duplicating payloads or sensitive data across multiple pipelines.
 
-## Ghi nhận authentication decision
+## Logging authentication decisions
 
-Authentication event nên phản ánh kết quả xác minh credential, không lưu credential được xác minh.
+An authentication event should reflect the outcome of credential verification without storing the verified credential itself.
 
-### 1. Những thông tin nên ghi
+### 1. What information to log
 
-Tùy cơ chế xác thực, một event có thể chứa:
+Depending on the authentication mechanism, an event may contain:
 
-- Thời điểm UTC và event ID duy nhất.
-- Kết quả `SUCCESS` hoặc `FAILURE`.
-- Loại principal: user, service account, workload identity, API client hoặc anonymous.
-- Subject/client reference dạng opaque hoặc pseudonymous phù hợp.
-- Authentication method: password, client credentials, mTLS, passkey, API key hoặc cơ chế đã định nghĩa.
-- Issuer/key ID hoặc identity provider ID đã đăng ký, không phải secret.
-- Failure code đã chuẩn hóa, ví dụ `TOKEN_EXPIRED`, `INVALID_ISSUER`, `SIGNATURE_INVALID`, `MFA_REQUIRED`.
-- Request ID, trace ID và service/endpoint đã xử lý.
-- Context vận hành tối thiểu như environment và source network metadata khi thật sự cần.
+- UTC timestamp and a unique event ID.
+- Outcome: `SUCCESS` or `FAILURE`.
+- Principal type: user, service account, workload identity, API client, or anonymous.
+- Appropriate opaque or pseudonymous subject/client reference.
+- Authentication method: password, client credentials, mTLS, passkey, API key, or another defined mechanism.
+- Registered issuer/key ID or identity provider ID, not the secret.
+- Standardized failure code, for example `TOKEN_EXPIRED`, `INVALID_ISSUER`, `SIGNATURE_INVALID`, `MFA_REQUIRED`.
+- Request ID, trace ID, and the handling service/endpoint.
+- Minimal operational context such as environment and source network metadata when genuinely needed.
 
-Không ghi access token, refresh token, session cookie, password, private key, client secret, mã OTP hoặc toàn bộ JWT. Không log nguyên header `Authorization` để tiện debug. Nếu cần liên kết các lần sử dụng cùng một credential, dùng credential ID hoặc fingerprint được tạo bằng cơ chế phù hợp; không dùng token thô làm correlation key.
+Do not log access tokens, refresh tokens, session cookies, passwords, private keys, client secrets, OTP codes, or full JWTs. Do not log the raw `Authorization` header for debugging convenience. If you need to correlate repeated uses of the same credential, use a credential ID or a fingerprint generated via an appropriate mechanism; never use raw tokens as correlation keys.
 
-### 2. Ghi cả thành công và thất bại theo mức độ phù hợp
+### 2. Log both successes and failures at appropriate levels
 
-Các lần authentication thất bại thường hữu ích cho phát hiện brute force, credential stuffing, token misuse hoặc cấu hình sai; cần ghi nhận có giới hạn để tránh log flood. Authentication thành công cũng quan trọng khi đăng nhập mới, đổi yếu tố xác thực, cấp token, sử dụng service identity hoặc truy cập hệ thống nhạy cảm.
+Authentication failures are typically useful for detecting brute force, credential stuffing, token misuse, or misconfigurations; they must be logged with rate limits to avoid log flooding. Successful authentications are also important for new logins, authentication factor changes, token issuance, service identity usage, or access to sensitive systems.
 
-Với workload có lượng request rất lớn, không nhất thiết tạo một bản ghi chi tiết cho mọi lần kiểm tra token nếu điều đó làm log quá tải. Có thể ghi đầy đủ các sự kiện vòng đời danh tính và các lần xác thực nhạy cảm, đồng thời dùng metric/aggregation cho traffic thông thường. Chính sách sampling phải bảo đảm không làm mất các sự kiện bắt buộc theo yêu cầu audit hoặc điều tra.
+For workloads with very high request volumes, it is not strictly necessary to create a detailed log record for every token check if doing so overwhelms logging. You can log full identity lifecycle events and sensitive authentications while using metrics/aggregation for routine traffic. Any sampling policy must ensure mandatory events required for auditing or investigation are not lost.
 
-### 3. Chuẩn hóa failure reason
+### 3. Standardize failure reasons
 
-Không đưa exception message tùy ý từ thư viện JWT, identity provider hoặc parser vào event. Các message này có thể chứa token fragment, claim, cấu hình nội bộ hoặc dữ liệu do attacker kiểm soát. Thay vào đó, ánh xạ lỗi sang mã ổn định:
+Do not put arbitrary exception messages from JWT libraries, identity providers, or parsers into events. These messages may contain token fragments, claims, internal configuration, or attacker-controlled data. Instead, map errors to stable codes:
 
-| Failure code | Ý nghĩa nội bộ |
+| Failure code | Internal meaning |
 |---|---|
-| `CREDENTIAL_MISSING` | Không có credential theo yêu cầu endpoint |
-| `CREDENTIAL_MALFORMED` | Cấu trúc credential không hợp lệ |
-| `SIGNATURE_INVALID` | Chữ ký không xác minh được |
-| `TOKEN_EXPIRED` | Token đã hết hạn |
-| `INVALID_ISSUER` | Issuer không nằm trong cấu hình tin cậy |
-| `INVALID_AUDIENCE` | Audience không dành cho API này |
-| `TOKEN_REVOKED` | Credential/token đã bị thu hồi |
-| `MFA_REQUIRED` | Chính sách yêu cầu xác thực bổ sung |
-| `IDENTITY_PROVIDER_UNAVAILABLE` | Không thể hoàn tất xác minh do dependency lỗi |
+| `CREDENTIAL_MISSING` | No credential provided as required by the endpoint |
+| `CREDENTIAL_MALFORMED` | Invalid credential structure |
+| `SIGNATURE_INVALID` | Signature could not be verified |
+| `TOKEN_EXPIRED` | Token has expired |
+| `INVALID_ISSUER` | Issuer is not in the trusted configuration |
+| `INVALID_AUDIENCE` | Audience is not intended for this API |
+| `TOKEN_REVOKED` | Credential/token has been revoked |
+| `MFA_REQUIRED` | Policy requires additional authentication |
+| `IDENTITY_PROVIDER_UNAVAILABLE` | Verification could not complete due to dependency failure |
 
-Không nhất thiết trả các mã nội bộ này cho client. Response bên ngoài nên tuân theo hợp đồng API, tránh tiết lộ chi tiết giúp attacker phân biệt user tồn tại, key nào hợp lệ hoặc cấu hình xác thực cụ thể.
+These internal codes do not necessarily need to be returned to the client. External responses should follow the API contract and avoid leaking details that help attackers distinguish existing users, valid keys, or specific authentication configurations.
 
-## Ghi nhận authorization decision
+## Logging authorization decisions
 
-Authorization phải được đánh giá theo principal, action, resource và context. Event cần phản ánh các thành phần đó để điều tra được lý do allow/deny.
+Authorization must be evaluated by principal, action, resource, and context. Events should reflect those components so the allow/deny reason can be investigated.
 
-### 1. Schema cho decision event
+### 1. Schema for decision events
 
-Một authorization event nên có các trường:
+An authorization event should include the following fields:
 
-| Trường | Mục đích | Lưu ý |
+| Field | Purpose | Notes |
 |---|---|---|
-| `eventId` | Định danh event | Duy nhất để truy vết và chống ingest trùng |
-| `occurredAt` | Thời điểm quyết định | UTC, định dạng thống nhất |
-| `decision` | `ALLOW` hoặc `DENY` | Không suy ra từ HTTP status duy nhất |
-| `subjectType` | User/service/client | Không lưu tên hiển thị nếu không cần |
-| `subjectRef` | Principal được đánh giá | Opaque/pseudonymous ID, có kiểm soát khả năng liên kết |
-| `tenantRef` | Tenant context | Chỉ ghi nếu cần điều tra cross-tenant |
-| `action` | Hành động được yêu cầu | Ví dụ `invoice:read`, `transfer:create` |
-| `resourceType` | Loại đối tượng | Ví dụ `invoice`, `account`, `document` |
-| `resourceRef` | Đối tượng cụ thể | Dùng ID nội bộ hoặc fingerprint phù hợp; không ghi dữ liệu object |
-| `policyId` / `policyVersion` | Quy tắc được áp dụng | Không đưa policy expression hoặc secret vào log |
-| `reasonCode` | Nhóm lý do quyết định | Mã ổn định, không dùng exception text tự do |
-| `service` / `routeTemplate` | Thành phần và endpoint | Dùng route template, tránh URL có ID/PII |
-| `requestId` / `traceId` | Liên kết các log | Sinh hoặc xác thực theo chuẩn tracing |
+| `eventId` | Event identifier | Unique for tracing and deduplicating ingestion |
+| `occurredAt` | Decision timestamp | UTC, consistent format |
+| `decision` | `ALLOW` or `DENY` | Do not infer solely from HTTP status |
+| `subjectType` | User/service/client | Do not store display name unless needed |
+| `subjectRef` | Evaluated principal | Opaque/pseudonymous ID with controlled linkability |
+| `tenantRef` | Tenant context | Log only if needed for cross-tenant investigation |
+| `action` | Requested action | For example `invoice:read`, `transfer:create` |
+| `resourceType` | Object type | For example `invoice`, `account`, `document` |
+| `resourceRef` | Specific object | Use internal ID or appropriate fingerprint; do not log object data |
+| `policyId` / `policyVersion` | Applied rule | Do not include policy expressions or secrets in logs |
+| `reasonCode` | Decision reason category | Stable code, do not use free-form exception text |
+| `service` / `routeTemplate` | Component and endpoint | Use route template, avoid URLs with IDs/PII |
+| `requestId` / `traceId` | Correlate logs | Generated or validated according to tracing standards |
 
-Ví dụ event JSON:
+Example JSON event:
 
 ```json
 {
@@ -126,36 +126,36 @@ Ví dụ event JSON:
 }
 ```
 
-Đây là schema minh họa. ID trong ví dụ không đại diện danh tính thật. Hãy xác định rõ ý nghĩa từng trường, kiểu dữ liệu, giới hạn độ dài, danh sách enum và phiên bản schema trước khi đưa vào pipeline.
+This is an illustrative schema. The IDs in the example do not represent real identities. Clearly define each field's meaning, data type, length limit, enum list, and schema version before putting it into the pipeline.
 
-### 2. Ghi rõ decision và reason code
+### 2. Clearly record decision and reason code
 
-Ví dụ một số reason code:
+Examples of reason codes:
 
-| Reason code | Tình huống |
+| Reason code | Scenario |
 |---|---|
-| `ROLE_OR_SCOPE_MISSING` | Principal thiếu role/scope cần thiết |
-| `FUNCTION_NOT_ALLOWED` | Không có quyền gọi chức năng |
-| `RESOURCE_NOT_FOUND_OR_HIDDEN` | Resource không tồn tại hoặc được che theo chính sách |
-| `TENANT_MISMATCH` | Resource không thuộc tenant context của principal |
-| `OWNER_MISMATCH` | Principal không phải chủ sở hữu hoặc không có quan hệ được phép |
-| `RESOURCE_STATE_BLOCKED` | Trạng thái nghiệp vụ không cho phép hành động |
-| `POLICY_EXPLICIT_DENY` | Policy đưa ra deny rõ ràng |
-| `POLICY_EVALUATION_ERROR` | Không thể đánh giá policy an toàn |
+| `ROLE_OR_SCOPE_MISSING` | Principal lacks required role/scope |
+| `FUNCTION_NOT_ALLOWED` | Not permitted to invoke the function |
+| `RESOURCE_NOT_FOUND_OR_HIDDEN` | Resource does not exist or is hidden by policy |
+| `TENANT_MISMATCH` | Resource does not belong to the principal's tenant context |
+| `OWNER_MISMATCH` | Principal is not the owner or lacks an allowed relationship |
+| `RESOURCE_STATE_BLOCKED` | Business state does not allow the action |
+| `POLICY_EXPLICIT_DENY` | Policy issued an explicit deny |
+| `POLICY_EVALUATION_ERROR` | Policy could not be safely evaluated |
 
-Reason code nội bộ cần đủ chi tiết cho đội vận hành, nhưng không nhất thiết được đưa nguyên vẹn vào response client. Ví dụ, API có thể trả cùng một response `404` cho resource không tồn tại và resource mà caller không được phép biết, trong khi audit log nội bộ phân biệt hai tình huống theo chính sách.
+Internal reason codes must be detailed enough for operations teams, though they should not necessarily be exposed verbatim in client responses. For instance, an API might return the same `404` response for a nonexistent resource and a resource the caller is not permitted to know about, while internal audit logs distinguish the two cases according to policy.
 
-### 3. Ghi decision ở đúng điểm trong luồng
+### 3. Log decisions at the right point in the flow
 
-Authorization event cần được phát ra sau khi policy engine hoặc lớp kiểm soát đã đưa ra quyết định. Không ghi `ALLOW` chỉ vì request đã qua authentication; xác thực danh tính không đồng nghĩa được phép thao tác.
+Authorization events should be emitted after the policy engine or control layer has made its decision. Do not log `ALLOW` simply because a request passed authentication; identity verification does not equal permission to act.
 
-Với thao tác nhạy cảm, cần liên kết decision với kết quả nghiệp vụ. Một quyết định `ALLOW` có thể được theo sau bởi lỗi database hoặc conflict; decision log không có nghĩa thao tác đã thành công. Hãy dùng business audit event riêng để ghi nhận side effect thực sự, ví dụ transfer được tạo hoặc quyền được thay đổi.
+For sensitive operations, link the decision to the business outcome. An `ALLOW` decision may be followed by a database error or conflict; a decision log does not mean the operation succeeded. Use a separate business audit event to record actual side effects, such as a transfer created or permissions changed.
 
-Đối với policy evaluation error hoặc dependency phân quyền không khả dụng, quyết định cần theo nguyên tắc fail closed cho thao tác nhạy cảm. Ghi `DENY` hoặc trạng thái đánh giá lỗi với reason code riêng; không ghi `ALLOW` mặc định chỉ để request tiếp tục.
+For policy evaluation errors or unavailable authorization dependencies, decisions for sensitive operations should follow the fail-closed principle. Log `DENY` or an evaluation error status with a dedicated reason code; never log a default `ALLOW` just to let the request proceed.
 
-## Ghi decision trong ứng dụng Java/Spring
+## Logging decisions in Java/Spring applications
 
-Ví dụ dưới đây minh họa cách phát structured event sau khi có kết quả authorization. Dùng logging API hỗ trợ key-value để hệ thống log thu nhận trường riêng, thay vì nối chuỗi thủ công.
+The example below illustrates how to emit a structured event after obtaining an authorization result. Use a logging API that supports key-value pairs so the logging system ingests distinct fields instead of relying on manual string concatenation.
 
 ```java
 public record AuthorizationDecisionEvent(
@@ -178,7 +178,7 @@ public record AuthorizationDecisionEvent(
 ) {}
 ```
 
-Một publisher có thể ghi event bằng SLF4J 2.x:
+A publisher can log the event using SLF4J 2.x:
 
 ```java
 private static final Logger auditLog =
@@ -207,9 +207,9 @@ void logDecision(AuthorizationDecisionEvent event) {
 }
 ```
 
-Đây là ví dụ minh họa, cần SLF4J 2.x và provider logging được cấu hình để xuất key-value theo định dạng có cấu trúc. Với phiên bản cũ, dùng encoder JSON hoặc logging adapter phù hợp. Không đưa toàn bộ `Authentication`, `SecurityContext`, JWT claims hoặc request object vào logger.
+This is an illustrative example requiring SLF4J 2.x and a logging provider configured to output key-value pairs in a structured format. For older versions, use a JSON encoder or an appropriate logging adapter. Do not pass full `Authentication`, `SecurityContext`, JWT claims, or request objects into the logger.
 
-Ở nơi gọi, chỉ tạo event sau khi đã có decision:
+At the call site, create the event only after obtaining the decision:
 
 ```java
 AuthorizationResult result = authorizationService.evaluate(
@@ -223,64 +223,64 @@ if (!result.allowed()) {
 }
 ```
 
-`toDecisionEvent` phải chỉ ánh xạ các trường đã được duyệt. Không serialize nguyên object `principal`, `invoice` hoặc `requestContext`; các object này thường chứa PII, claim, dữ liệu nghiệp vụ và có thể thay đổi cấu trúc theo phiên bản.
+`toDecisionEvent` must map only approved fields. Do not serialize entire `principal`, `invoice`, or `requestContext` objects; these objects often contain PII, claims, and business data, and their structure may change across versions.
 
-## Chọn mức độ ghi ALLOW và DENY
+## Choosing logging levels for ALLOW and DENY
 
-Ghi mọi decision thành công có thể tạo lượng log rất lớn, nhưng chỉ ghi deny lại làm mất bối cảnh của các thao tác được phép mà sau đó gây thiệt hại. Cần phân loại theo rủi ro và mục đích audit.
+Logging every successful decision can produce massive log volumes, while logging only denials loses the context of permitted actions that later cause damage. Classify events by risk and audit purpose.
 
-| Loại quyết định | Cách ghi gợi ý |
+| Decision type | Recommended logging approach |
 |---|---|
-| Authentication failure | Ghi event đã chuẩn hóa; rate limit và aggregation để tránh log flood |
-| Authentication success thông thường | Ghi các mốc đăng nhập/đổi credential; request xác thực lặp lại có thể dùng metric theo policy |
-| Authorization deny | Ghi đầy đủ metadata tối thiểu và reason code; phát hiện burst hoặc pattern bất thường |
-| Authorization allow cho thao tác nhạy cảm | Ghi chi tiết vì có ý nghĩa audit, ví dụ đọc dữ liệu nhạy cảm, chuyển tiền, thay đổi quyền |
-| Authorization allow cho thao tác tần suất cao, rủi ro thấp | Có thể aggregate/sample theo policy đã phê duyệt; giữ metric tổng và khả năng truy vết cần thiết |
-| Policy evaluation error | Ghi riêng như lỗi kiểm soát; cảnh báo khi tăng bất thường |
+| Authentication failure | Log standardized event; apply rate limiting and aggregation to avoid log floods |
+| Routine authentication success | Log login/credential-change milestones; repeated authenticated requests can use metrics per policy |
+| Authorization deny | Log full minimal metadata and reason code; detect bursts or anomalous patterns |
+| Authorization allow for sensitive operations | Log in detail for audit significance, e.g., reading sensitive data, transferring funds, changing permissions |
+| Authorization allow for high-frequency, low-risk operations | Can aggregate/sample under an approved policy; retain aggregate metrics and necessary traceability |
+| Policy evaluation error | Log separately as a control failure; alert on unusual spikes |
 
-Không để sampling loại bỏ các sự kiện mà nghĩa vụ audit yêu cầu phải ghi đầy đủ. Nếu dùng sampling, ghi rõ tỷ lệ, điều kiện và giới hạn của bằng chứng trong tài liệu vận hành.
+Do not let sampling drop events that audit obligations require to be logged in full. If sampling is used, document the rate, conditions, and evidentiary limitations in operational documentation.
 
-## Bảo vệ dữ liệu trong security log
+## Protecting data in security logs
 
-Decision log có thể tiết lộ quan hệ giữa user, tenant, resource và quyền. Cần áp dụng data minimization và access control ngay từ lúc thiết kế schema.
+Decision logs can reveal relationships between users, tenants, resources, and permissions. Apply data minimization and access control right from schema design.
 
-### 1. Không ghi secret hoặc payload nhạy cảm
+### 1. Do not log secrets or sensitive payloads
 
-Không ghi các dữ liệu sau vào authentication/authorization log:
+Do not log the following data in authentication/authorization logs:
 
-- Password, password hash, OTP, recovery code hoặc câu trả lời bảo mật.
-- Access token, refresh token, session ID, cookie, API key, client secret hoặc private key.
-- Toàn bộ JWT, SAML assertion hoặc certificate private material.
-- Request/response body chứa dữ liệu cá nhân, thanh toán hoặc hồ sơ nhạy cảm.
-- Toàn bộ header map, query string hoặc exception message chưa được lọc.
-- Policy expression, secret/configuration nội bộ hoặc nội dung giúp attacker dò cấu trúc bảo vệ.
+- Passwords, password hashes, OTPs, recovery codes, or security answers.
+- Access tokens, refresh tokens, session IDs, cookies, API keys, client secrets, or private keys.
+- Full JWTs, SAML assertions, or certificate private material.
+- Request/response bodies containing personal data, payment data, or sensitive records.
+- Full header maps, query strings, or unfiltered exception messages.
+- Policy expressions, internal secrets/configurations, or content that helps attackers probe protection structures.
 
-Nếu cần biết token nào được dùng, lưu `credentialId`, `keyId` hoặc fingerprint một chiều có khóa. Không dùng hash không khóa của token ngắn hoặc giá trị dễ đoán nếu có thể dò từ điển. Với resource ID, cân nhắc dùng opaque reference hoặc HMAC fingerprint nếu người đọc log không cần biết ID gốc.
+If you need to know which token was used, store `credentialId`, `keyId`, or a keyed one-way fingerprint. Do not use unkeyed hashes of short tokens or predictable values if they are vulnerable to dictionary attacks. For resource IDs, consider opaque references or HMAC fingerprints if log readers do not need to know the original ID.
 
-### 2. Giảm thiểu PII và context
+### 2. Minimize PII and context
 
-Chỉ ghi user ID/tenant ID khi cần cho điều tra và đã xác định quyền truy cập. Có thể dùng pseudonymous reference trong pipeline chung và chỉ cho nhóm có thẩm quyền ánh xạ lại. IP address, user agent và device metadata cũng có thể là dữ liệu cá nhân; chỉ thu thập khi có mục đích, retention và quyền truy cập phù hợp.
+Only log user ID/tenant ID when needed for investigation and after access controls are defined. Pseudonymous references can be used in shared pipelines, allowing only authorized groups to re-map them. IP addresses, user agents, and device metadata can also be personal data; collect them only with an appropriate purpose, retention period, and access control.
 
-Không ghi URL đầy đủ nếu path chứa ID nhạy cảm hoặc query string có token. Dùng route template như `/api/invoices/{invoiceId}`. Tránh ghi tên, email hoặc số điện thoại nếu một subject reference đã đủ cho mục đích điều tra.
+Do not log full URLs if the path contains sensitive IDs or the query string contains tokens. Use a route template such as `/api/invoices/{invoiceId}`. Avoid logging names, emails, or phone numbers if a subject reference suffices for investigation.
 
-### 3. Chống log injection
+### 3. Prevent log injection
 
-Một số giá trị như username, user agent, client-supplied correlation ID hoặc resource name có thể do attacker kiểm soát. Nếu ghi trực tiếp vào log text, ký tự xuống dòng hoặc delimiter có thể làm giả event mới, phá cấu trúc hoặc gây lỗi parser.
+Values such as username, user agent, client-supplied correlation ID, or resource name may be attacker-controlled. If written directly into text logs, newlines or delimiters can forge new events, break structure, or cause parser errors.
 
-- Ưu tiên structured logging với JSON encoder đã kiểm thử.
-- Validate kiểu, độ dài và charset của field; giới hạn kích thước trước khi ghi.
-- Escape control character và ký tự đặc biệt theo định dạng output.
-- Không nối chuỗi log từ dữ liệu request chưa kiểm tra.
-- Không cho client tự đặt `reasonCode`, `decision`, `subjectRef` hoặc `policyId` trong security event.
+- Prefer structured logging with a tested JSON encoder.
+- Validate field types, lengths, and charsets; enforce size limits before writing.
+- Escape control characters and special characters according to the output format.
+- Do not concatenate log strings from unvalidated request data.
+- Never allow clients to set `reasonCode`, `decision`, `subjectRef`, or `policyId` in security events.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
-// Không an toàn: dữ liệu do caller kiểm soát có thể chèn dòng log giả.
+// Unsafe: caller-controlled data can inject forged log lines.
 logger.info("Login failed for user=" + username);
 ```
 
-Ưu tiên event có trường riêng:
+Prefer events with separate fields:
 
 ```java
 logger.atWarn()
@@ -290,113 +290,113 @@ logger.atWarn()
     .log("Authentication failed");
 ```
 
-`safeSubjectRef` phải được tạo từ nguồn danh tính nội bộ đã xác minh hoặc được chuẩn hóa trước khi ghi. Structured logging giảm nguy cơ phá cấu trúc, nhưng không thay thế validation, giới hạn độ dài và kiểm tra encoder.
+`safeSubjectRef` must be derived from a verified internal identity source or normalized before logging. Structured logging reduces the risk of breaking structure, but it does not replace validation, length limits, and encoder verification.
 
-## Correlation giữa request, decision và business event
+## Correlation across requests, decisions, and business events
 
-Để điều tra một request xuyên nhiều service, cần một cơ chế correlation nhất quán:
+To investigate a request across multiple services, a consistent correlation mechanism is needed:
 
-- `requestId`: định danh request tại biên nhận request; nếu client gửi ID, kiểm tra định dạng/độ dài rồi tạo ID nội bộ mới hoặc lưu giá trị ngoài ở trường riêng.
-- `traceId`: liên kết span giữa gateway, API và downstream theo chuẩn tracing đang dùng, ví dụ W3C Trace Context.
-- `eventId`: định danh riêng của authentication/authorization event.
-- `businessTransactionId`: liên kết decision với thao tác nghiệp vụ nếu đã có ID tin cậy.
+- `requestId`: identifies the request at the ingress boundary; if a client sends an ID, validate its format/length and either generate a new internal ID or store the external value in a separate field.
+- `traceId`: links spans across gateway, API, and downstream services according to the active tracing standard, e.g., W3C Trace Context.
+- `eventId`: unique identifier of the authentication/authorization event.
+- `businessTransactionId`: links the decision to the business operation if a trusted ID already exists.
 
-Không dùng một ID cho tất cả mục đích. Request ID không thay event ID; trace ID không phải bằng chứng xác thực; transaction ID không được lấy trực tiếp từ input chưa kiểm tra rồi coi là đáng tin.
+Do not reuse one ID for all purposes. A request ID does not replace an event ID; a trace ID is not proof of authentication; a transaction ID must not be taken directly from untrusted input and treated as trustworthy.
 
-Khi một request qua API gateway và nhiều microservice, mỗi service có thể đưa ra authorization decision riêng. Log cần thể hiện `service` và `routeTemplate` để xác định nơi quyết định được đưa ra. Không mặc định decision của gateway đủ thay thế object-level authorization ở service sở hữu dữ liệu.
+When a request traverses an API gateway and multiple microservices, each service may make its own authorization decision. Logs must include `service` and `routeTemplate` to identify where the decision was made. Do not assume a gateway decision replaces object-level authorization at the data-owning service.
 
-## Tính toàn vẹn, vận chuyển và quyền truy cập log
+## Log integrity, transport, and access control
 
-Security log là bằng chứng phục vụ điều tra. Nếu principal có quyền thay đổi log của chính mình, hoặc ứng dụng bị xâm nhập có thể xóa dấu vết, giá trị audit giảm đáng kể.
+Security logs are investigative evidence. If a principal has permission to alter their own logs, or a compromised application can erase its tracks, audit value drops significantly.
 
-Các biện pháp nên có:
+Recommended measures:
 
-- Gửi log tới hệ thống tập trung qua kênh mã hóa; xác thực workload/service identity của producer.
-- Tách quyền ghi, đọc, export, cấu hình retention và xóa log. Người có quyền triển khai ứng dụng không mặc nhiên được xóa audit log.
-- Hạn chế quyền truy cập theo service, tenant, môi trường và vai trò điều tra.
-- Dùng storage append-only/immutable hoặc cơ chế phát hiện sửa đổi cho audit stream quan trọng.
-- Có sequence, timestamp, event ID hoặc checksum phù hợp để phát hiện thiếu/trùng event; không tự coi hash chain đơn lẻ là bằng chứng chống sửa đổi nếu key và storage cùng bị kiểm soát.
-- Mã hóa dữ liệu khi lưu, quản lý key riêng và ghi audit cho thao tác tìm kiếm/export.
-- Đặt retention theo loại log; xóa hoặc ẩn danh khi hết mục đích, có xử lý legal hold được phê duyệt.
-- Theo dõi queue lag, dropped event, collector outage và lỗi ghi log.
+- Ship logs to a centralized system over an encrypted channel; authenticate the producer's workload/service identity.
+- Separate permissions for writing, reading, exporting, configuring retention, and deleting logs. Those authorized to deploy applications should not automatically have permission to delete audit logs.
+- Restrict access by service, tenant, environment, and investigative role.
+- Use append-only/immutable storage or tamper-detection mechanisms for critical audit streams.
+- Include appropriate sequence numbers, timestamps, event IDs, or checksums to detect missing or duplicate events; do not rely solely on a standalone hash chain as tamper-proof evidence if keys and storage share the same control plane.
+- Encrypt data at rest, manage keys separately, and audit search/export actions.
+- Set retention periods by log type; delete or anonymize once the purpose expires, handling approved legal holds properly.
+- Monitor queue lag, dropped events, collector outages, and log-writing failures.
 
-### Logging failure phải có chính sách rõ ràng
+### Logging failures must have a clear policy
 
-Nếu hệ thống log tạm thời không khả dụng, không phải mọi endpoint đều cần hành vi giống nhau:
+If the logging system is temporarily unavailable, not every endpoint requires the same behavior:
 
-- Với thao tác có yêu cầu audit bắt buộc, có thể cần ghi decision/audit event vào outbox hoặc store bền vững trong cùng transaction trước khi thực hiện side effect.
-- Với request thông thường, có thể dùng queue bền vững và retry có giới hạn, đồng thời phát cảnh báo khi mất log.
-- Không âm thầm bỏ toàn bộ security event trong thời gian dài.
-- Không làm sập toàn bộ API chỉ vì một log sink phụ trợ lỗi nếu policy không yêu cầu điều đó; xác định rõ ngưỡng, fallback và runbook.
-- Không để attacker cố tình làm đầy log hoặc gây lỗi collector để biến logging thành denial-of-service.
+- For operations with mandatory audit requirements, it may be necessary to write the decision/audit event to an outbox or durable store within the same transaction before executing side effects.
+- For routine requests, a durable queue with bounded retries can be used while raising alerts when logs are lost.
+- Do not silently drop all security events over extended periods.
+- Do not crash the entire API simply because a secondary log sink fails unless policy requires it; define clear thresholds, fallbacks, and runbooks.
+- Do not allow attackers to intentionally flood logs or trigger collector errors to turn logging into a denial-of-service vector.
 
-Với thao tác nhạy cảm, transactional outbox là một lựa chọn: ghi business change và audit event vào cùng database transaction; publisher gửi event sau commit. Cách này giúp tránh tình trạng thao tác đã thành công nhưng audit event bị mất do network failure. Consumer log vẫn cần idempotency và monitoring.
+For sensitive operations, a transactional outbox is one option: write the business change and audit event in the same database transaction; a publisher sends the event after commit. This prevents situations where an operation succeeds yet the audit event is lost due to network failure. Log consumers still need idempotency and monitoring.
 
-## Alerting và phát hiện hành vi bất thường
+## Alerting and anomaly detection
 
-Decision event hữu ích hơn khi kết hợp với metric và rule phát hiện:
+Decision events become more useful when combined with metrics and detection rules:
 
-- Tỷ lệ authentication failure tăng đột biến theo account, client, IP range hoặc ASN.
-- Một principal liên tục bị deny trên nhiều resource ID khác nhau, dấu hiệu dò tài nguyên.
-- Nhiều `TENANT_MISMATCH` từ cùng client hoặc service.
-- Một service account gọi action ngoài baseline hoặc truy cập resource type bất thường.
-- Tỷ lệ policy evaluation error tăng, có thể báo hiệu dependency hoặc cấu hình policy lỗi.
-- Một user thực hiện nhiều thao tác nhạy cảm trong thời gian ngắn hoặc ngoài khung hành vi thông thường.
-- Security log pipeline bị trễ, mất event hoặc có producer không xác thực.
+- Spikes in authentication failure rates by account, client, IP range, or ASN.
+- A principal repeatedly denied across many different resource IDs, indicating resource enumeration.
+- Multiple `TENANT_MISMATCH` events from the same client or service.
+- A service account calling actions outside its baseline or accessing unusual resource types.
+- Rising policy evaluation error rates, potentially signaling a failing dependency or broken policy configuration.
+- A user performing many sensitive operations within a short period or outside normal behavioral patterns.
+- Delayed security log pipelines, dropped events, or unauthenticated producers.
 
-Không nên tạo alert cho mọi deny đơn lẻ; điều đó gây nhiễu. Dùng ngưỡng, cửa sổ thời gian, mức độ rủi ro và baseline phù hợp. Alert cần có mã rule, phạm vi, thời điểm và link tới truy vấn log đã phân quyền, không đính kèm token hoặc raw payload.
+Do not generate an alert for every single denial; that creates noise. Use appropriate thresholds, time windows, risk levels, and baselines. Alerts should include rule ID, scope, timestamp, and a link to an access-controlled log query—never attach tokens or raw payloads.
 
-## Kiểm thử authentication và authorization logging
+## Testing authentication and authorization logging
 
-Kiểm thử phải xác nhận cả decision lẫn dữ liệu được ghi, đồng thời chứng minh không có secret/PII ngoài chính sách lọt vào log.
+Testing must verify both the decision and the logged data, while proving that no out-of-policy secrets or PII leak into logs.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Token hợp lệ | Ghi authentication success theo mức độ policy yêu cầu; không log token |
-| Token hết hạn/sai issuer/sai audience | Ghi failure code chuẩn hóa; không log JWT hoặc claim nhạy cảm |
-| User thiếu role/scope | Ghi authorization deny với action và reason code |
-| User có quyền chức năng nhưng khác tenant | Ghi object-level deny phù hợp; không log dữ liệu resource đầy đủ |
-| Policy evaluation dependency lỗi | Ghi trạng thái lỗi riêng; thao tác nhạy cảm fail closed |
-| Authorization allow cho transfer/admin action | Có decision event và business audit event tương ứng khi side effect thành công |
-| Client gửi username chứa newline/control character | Log không bị chèn dòng hoặc phá cấu trúc |
-| Client gửi request ID quá dài hoặc giả mạo | Bị giới hạn/chuẩn hóa; không ghi đè correlation nội bộ |
-| Logging sink tạm thời lỗi | Fallback/retry/alert theo policy; không mất audit event bắt buộc |
-| Hai service cùng ghi decision | Event có service, route và trace context để phân biệt |
-| User không có quyền đọc audit log | Truy vấn/export bị từ chối và được audit |
-| Retention hết hạn | Log được xóa/ẩn danh theo policy và có bằng chứng tối thiểu |
+| Valid token | Log authentication success at the policy-required level; do not log the token |
+| Expired token / wrong issuer / wrong audience | Log standardized failure code; do not log JWT or sensitive claims |
+| User missing role/scope | Log authorization deny with action and reason code |
+| User has functional permission but different tenant | Log appropriate object-level deny; do not log full resource data |
+| Policy evaluation dependency failure | Log dedicated error status; sensitive operations fail closed |
+| Authorization allow for transfer/admin action | Corresponding decision event and business audit event exist when side effect succeeds |
+| Client sends username with newline/control characters | Logs are not line-injected or structurally broken |
+| Client sends oversized or spoofed request ID | Bounded/normalized; does not overwrite internal correlation |
+| Temporary logging sink failure | Fallback/retry/alert per policy; mandatory audit events are not lost |
+| Two services log decisions | Events include service, route, and trace context to distinguish them |
+| User lacks permission to read audit logs | Query/export is denied and audited |
+| Retention expires | Logs are deleted/anonymized per policy with minimal proof retained |
 
-Nên có test kiểm tra nội dung log bằng cách đưa token giả, cookie giả, email và chuỗi chứa CR/LF vào request rồi xác nhận chúng không xuất hiện trong output. Đồng thời kiểm tra schema event, enum, giới hạn độ dài, timestamp UTC, event ID và correlation fields.
+Tests should inspect log contents by sending fake tokens, fake cookies, emails, and strings containing CR/LF in requests and verifying they do not appear in the output. Also verify the event schema, enums, length limits, UTC timestamps, event IDs, and correlation fields.
 
-## Những sai lầm thường gặp
+## Common mistakes
 
-- Chỉ ghi HTTP status mà không ghi loại authentication/authorization decision.
-- Coi authentication success là authorization allow.
-- Chỉ ghi DENY, bỏ qua các thao tác ALLOW nhạy cảm cần audit.
-- Ghi nguyên JWT, Authorization header, cookie, password hoặc request body.
-- Ghi exception message và policy expression tùy ý vào log.
-- Dùng URL đầy đủ hoặc route chứa ID/PII thay vì route template.
-- Cho client kiểm soát `decision`, `reasonCode`, `subjectRef` hoặc request ID nội bộ.
-- Dùng text log nối chuỗi, không chống log injection.
-- Gửi audit event vào cùng log file mà ứng dụng có quyền xóa/sửa không kiểm soát.
-- Không giám sát log drop, collector lag hoặc queue đầy.
-- Nhầm decision `ALLOW` với business operation đã commit thành công.
-- Sampling mất các event thuộc yêu cầu audit bắt buộc.
+- Logging only HTTP status codes without recording authentication/authorization decision types.
+- Treating authentication success as authorization allow.
+- Logging only DENY decisions while omitting sensitive ALLOW operations that require auditing.
+- Logging raw JWTs, Authorization headers, cookies, passwords, or request bodies.
+- Logging arbitrary exception messages and policy expressions.
+- Using full URLs or routes containing IDs/PII instead of route templates.
+- Letting clients control `decision`, `reasonCode`, `subjectRef`, or internal request IDs.
+- Using concatenated text logs without log injection protection.
+- Sending audit events to the same log file that the application can freely delete or modify.
+- Failing to monitor dropped logs, collector lag, or full queues.
+- Confusing an `ALLOW` decision with a successfully committed business operation.
+- Allowing sampling to drop events required for mandatory auditing.
 
-## Checklist triển khai
+## Implementation checklist
 
-- [ ] Có schema riêng cho authentication event và authorization decision event.
-- [ ] Event có thời điểm UTC, event ID, service, route template và correlation ID.
-- [ ] Authentication event ghi principal type, auth method và failure code chuẩn hóa.
-- [ ] Authorization event ghi subject, action, resource type/reference, decision và reason code.
-- [ ] Policy ID/version được ghi khi cần điều tra; không log policy expression hoặc secret.
-- [ ] Phân biệt authentication, authorization decision và business audit event.
-- [ ] Quy định rõ sự kiện ALLOW/DENY nào phải ghi đầy đủ và trường hợp nào được aggregate/sample.
-- [ ] Không log token, cookie, password, key, raw payload hoặc PII ngoài nhu cầu được duyệt.
-- [ ] Structured logging, validation và escaping ngăn log injection.
-- [ ] Correlation ID được chuẩn hóa; trace ID và request ID không bị coi là credential.
-- [ ] Security log được gửi an toàn, có access control, integrity protection và retention policy.
-- [ ] Logging failure có fallback, retry, alert và chính sách cho thao tác audit-critical.
-- [ ] Có alert cho brute force, resource enumeration, tenant mismatch và policy evaluation error.
-- [ ] Có test cho allow/deny, log redaction, injection, pipeline failure, access control và retention.
+- [ ] Separate schemas exist for authentication events and authorization decision events.
+- [ ] Events include UTC timestamp, event ID, service, route template, and correlation IDs.
+- [ ] Authentication events record principal type, auth method, and standardized failure codes.
+- [ ] Authorization events record subject, action, resource type/reference, decision, and reason code.
+- [ ] Policy ID/version is logged when needed for investigation; policy expressions and secrets are excluded.
+- [ ] Authentication, authorization decision, and business audit events are clearly distinguished.
+- [ ] Clear rules specify which ALLOW/DENY events must be logged in full and which may be aggregated/sampled.
+- [ ] Tokens, cookies, passwords, keys, raw payloads, and unapproved PII are never logged.
+- [ ] Structured logging, validation, and escaping prevent log injection.
+- [ ] Correlation IDs are standardized; trace IDs and request IDs are not treated as credentials.
+- [ ] Security logs are transmitted securely with access control, integrity protection, and a retention policy.
+- [ ] Logging failures have fallbacks, retries, alerts, and policies for audit-critical operations.
+- [ ] Alerts exist for brute force, resource enumeration, tenant mismatches, and policy evaluation errors.
+- [ ] Tests cover allow/deny, log redaction, injection, pipeline failures, access control, and retention.
 
-Ghi authentication và authorization decision giúp API giải thích được ai đã được xác thực, ai được phép làm gì trên đối tượng nào và vì sao hệ thống cho phép hoặc từ chối. Khi event có schema ổn định, dữ liệu được tối thiểu hóa, log được bảo vệ và pipeline được giám sát, đội ngũ có thể điều tra sự cố và đánh giá hiệu quả phân quyền mà không biến hệ thống logging thành nơi lưu trữ credential hoặc dữ liệu nhạy cảm mới.
+Logging authentication and authorization decisions enables APIs to explain who was authenticated, who was permitted to do what on which object, and why the system allowed or denied access. With stable event schemas, minimized data, protected logs, and monitored pipelines, teams can investigate incidents and evaluate authorization effectiveness without turning the logging system into a new store of credentials or sensitive data.

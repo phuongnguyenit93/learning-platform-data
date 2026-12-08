@@ -1,24 +1,24 @@
-# Đếm, kiểm tra tồn tại và kiểm tra điều kiện toàn luồng
+# Counting, Checking Existence, and Stream-Wide Condition Checks
 
-Trong chương **Gom và chia luồng**, bài học này trình bày cách tổng hợp thông tin từ một luồng reactive mà không cần thu thập tất cả phần tử thành một danh sách. Các câu hỏi thường gặp gồm: có bao nhiêu phần tử, luồng có phần tử nào không, có chứa một giá trị cụ thể không, có ít nhất một phần tử thỏa điều kiện không, và tất cả phần tử có thỏa điều kiện không.
+In the **Batching and Windowing** chapter, this lesson covers how to aggregate information from a reactive stream without collecting all elements into a list. Common questions include: how many elements there are, whether the stream has any elements, whether it contains a specific value, whether at least one element satisfies a condition, and whether all elements satisfy a condition.
 
-Bài học thuộc module **REACTIVE_PROGRAMMING**. Module hướng dẫn: “Học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Thực hành Mono, Flux, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.” Các phép tổng hợp của Reactor giúp trả lời những câu hỏi trên bằng một publisher kết quả, đồng thời giữ nguyên khả năng truyền lỗi và hủy subscription của pipeline.
+This lesson belongs to the **REACTIVE_PROGRAMMING** module. The module guide states: "Learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. Practice Mono, Flux, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem." Reactor's aggregation operators answer those questions with a resulting publisher while preserving the pipeline's error propagation and subscription cancellation capabilities.
 
-## 1. Từ Flux nhiều phần tử đến Mono kết quả
+## 1. From multi-element Flux to a single-result Mono
 
-Một `Flux<T>` có thể phát không, một hoặc nhiều phần tử. Khi cần đếm hoặc kiểm tra điều kiện trên toàn luồng, Reactor thường trả về một `Mono` chứa kết quả tổng hợp:
+A `Flux<T>` can emit zero, one, or many elements. When you need to count or check conditions across the whole stream, Reactor typically returns a `Mono` holding the aggregated result:
 
-| Câu hỏi | Toán tử | Kiểu kết quả |
+| Question | Operator | Return type |
 |---|---|---|
-| Có bao nhiêu phần tử? | `count()` | `Mono<Long>` |
-| Luồng có ít nhất một phần tử? | `hasElements()` | `Mono<Boolean>` |
-| Luồng có chứa giá trị này? | `hasElement(value)` | `Mono<Boolean>` |
-| Có phần tử nào thỏa điều kiện? | `any(predicate)` | `Mono<Boolean>` |
-| Tất cả phần tử có thỏa điều kiện? | `all(predicate)` | `Mono<Boolean>` |
+| How many elements are there? | `count()` | `Mono<Long>` |
+| Does the stream have at least one element? | `hasElements()` | `Mono<Boolean>` |
+| Does the stream contain this value? | `hasElement(value)` | `Mono<Boolean>` |
+| Does any element satisfy the condition? | `any(predicate)` | `Mono<Boolean>` |
+| Do all elements satisfy the condition? | `all(predicate)` | `Mono<Boolean>` |
 
-Các toán tử này không trả về kết quả ngay tại lúc lắp ráp pipeline. Chúng trả về publisher kết quả; giá trị của `Mono` chỉ được phát khi quá trình xử lý upstream cung cấp đủ thông tin để kết luận.
+These operators do not return a result immediately when assembling the pipeline. They return a result publisher; the `Mono`'s value is only emitted once upstream processing provides enough information to conclude.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<Long> numberOfOrders =
@@ -30,11 +30,11 @@ Mono<Boolean> hasOrders =
         .hasElements();
 ```
 
-Cả hai đều là pipeline reactive. Không cần gọi `block()` để lấy kết quả ở giữa một pipeline khác; hãy nối tiếp bằng `map`, `flatMap`, `filter` hoặc trả về `Mono` cho tầng gọi.
+Both are reactive pipelines. Do not call `block()` to retrieve the result in the middle of another pipeline; instead, chain with `map`, `flatMap`, `filter`, or return the `Mono` to the caller.
 
-## 2. Đếm phần tử bằng count
+## 2. Counting elements with count
 
-`count()` đếm số phần tử mà upstream phát ra và trả về một `Mono<Long>`. Kết quả được phát sau khi nguồn hoàn tất bình thường.
+`count()` counts the elements emitted by upstream and returns a `Mono<Long>`. The result is emitted after the source completes normally.
 
 ```java
 Mono<Long> count =
@@ -42,9 +42,9 @@ Mono<Long> count =
         .count();
 ```
 
-Khi subscribe, `count` phát `5L` rồi hoàn tất. Kiểu kết quả là `Long`, không phải `Integer`.
+Upon subscribing, `count` emits `5L` and then completes. The result type is `Long`, not `Integer`.
 
-Có thể đếm sau khi lọc để trả lời một câu hỏi nghiệp vụ cụ thể:
+You can count after filtering to answer a specific business question:
 
 ```java
 Mono<Long> paidOrderCount =
@@ -53,9 +53,9 @@ Mono<Long> paidOrderCount =
         .count();
 ```
 
-Pipeline chỉ đếm các đơn hàng đã thanh toán. Mỗi phần tử được kiểm tra bởi `filter`; những phần tử không thỏa điều kiện không được tính.
+The pipeline only counts paid orders. Each element is checked by `filter`; elements that do not match the condition are not counted.
 
-Một ví dụ khác là đếm các bản ghi trong một khoảng trạng thái:
+Another example is counting records in a given state:
 
 ```java
 Mono<Long> activeUserCount =
@@ -64,9 +64,9 @@ Mono<Long> activeUserCount =
         .count();
 ```
 
-### count cần nguồn hoàn tất
+### count requires the source to complete
 
-Để biết tổng số phần tử, `count()` phải đi đến cuối nguồn. Với một luồng hữu hạn, điều đó xảy ra sau phần tử cuối cùng. Với nguồn không bao giờ hoàn tất như `Flux.interval(...)`, `count()` cũng không phát ra tổng số cuối cùng nếu không có toán tử giới hạn hoặc hủy nguồn.
+To know the total element count, `count()` must reach the end of the source. For a finite stream, that happens after the last element. For a never-completing source like `Flux.interval(...)`, `count()` likewise does not emit a final count unless there is an operator that bounds or cancels the source.
 
 ```java
 Mono<Long> firstTenTicks =
@@ -75,26 +75,26 @@ Mono<Long> firstTenTicks =
         .count();
 ```
 
-Ở đây `take(10)` giới hạn nguồn còn mười phần tử, vì vậy `count()` có thể phát kết quả sau khi mười tick được nhận và nguồn kết thúc.
+Here `take(10)` limits the source to ten elements, so `count()` can emit the result after ten ticks are received and the source terminates.
 
-Không dùng `count()` chỉ để kiểm tra xem luồng có phần tử hay không. Nếu chỉ cần biết có ít nhất một phần tử, `hasElements()` có thể kết luận sớm sau phần tử đầu tiên.
+Do not use `count()` just to check whether a stream has any elements. If you only need to know whether at least one element exists, `hasElements()` can conclude early after the first element.
 
-### Đếm không đồng nghĩa với thu thập
+### Counting is not the same as collecting
 
-`count()` chỉ giữ thông tin đếm, còn `collectList()` giữ các phần tử trong một danh sách. Khi dữ liệu lớn, đếm thường tiết kiệm bộ nhớ hơn:
+`count()` only keeps the count, whereas `collectList()` keeps the elements in a list. When data is large, counting is usually much more memory-efficient:
 
 ```java
 Mono<Long> total = events.count();
 
-// Chỉ dùng khi thực sự cần giữ tất cả phần tử:
+// Only use when you genuinely need to keep all elements:
 Mono<List<Event>> allEvents = events.collectList();
 ```
 
-Cả hai đều phải chờ nguồn hoàn tất để phát kết quả cuối. Tuy nhiên, `collectList()` lưu toàn bộ phần tử, trong khi `count()` chỉ cần bộ đếm.
+Both must wait for the source to complete to emit the final result. However, `collectList()` stores every element, whereas `count()` only needs a counter.
 
-## 3. Kiểm tra luồng có phần tử với hasElements
+## 3. Checking whether a stream has elements with hasElements
 
-`hasElements()` trả về `Mono<Boolean>` cho biết upstream có phát ít nhất một phần tử hay không.
+`hasElements()` returns a `Mono<Boolean>` indicating whether upstream emitted at least one element.
 
 ```java
 Mono<Boolean> hasAnyEvent =
@@ -102,26 +102,26 @@ Mono<Boolean> hasAnyEvent =
         .hasElements();
 ```
 
-- Nếu upstream phát ít nhất một `onNext`, kết quả là `true`.
-- Nếu upstream hoàn tất mà không phát phần tử nào, kết quả là `false`.
-- Nếu upstream phát lỗi trước khi có thể kết luận, lỗi được truyền xuống thay vì biến thành `false`.
+- If upstream emits at least one `onNext`, the result is `true`.
+- If upstream completes without emitting any elements, the result is `false`.
+- If upstream emits an error before a conclusion can be reached, the error is propagated downstream rather than converted to `false`.
 
-Ví dụ với nguồn hữu hạn:
+Example with finite sources:
 
 ```java
 Mono<Boolean> nonEmpty = Flux.just("A", "B").hasElements();
 Mono<Boolean> empty = Flux.<String>empty().hasElements();
 ```
 
-`nonEmpty` phát `true`; `empty` phát `false`.
+`nonEmpty` emits `true`; `empty` emits `false`.
 
-Toán tử này có thể dừng upstream sớm. Khi nhận phần tử đầu tiên, Reactor đã biết câu trả lời là `true`, nên không cần đọc các phần tử còn lại. Subscription upstream được hủy sau khi đã đủ thông tin để đưa ra kết luận.
+This operator can stop upstream early. Upon receiving the first element, Reactor already knows the answer is `true`, so there is no need to read the remaining elements. The upstream subscription is cancelled once enough information is available to conclude.
 
-Điều đó rất hữu ích với nguồn tốn chi phí hoặc luồng dài. Tuy nhiên, nếu upstream có tác dụng phụ gắn với việc duyệt hết mọi phần tử, `hasElements()` không đảm bảo những tác dụng phụ ở phần còn lại sẽ chạy. Chỉ dùng nó khi câu hỏi thực sự là “có tồn tại phần tử nào không?”.
+This is very useful with expensive sources or long streams. However, if upstream has side effects tied to traversing every element, `hasElements()` does not guarantee that side effects on the remaining elements will run. Only use it when the question is truly "does any element exist?".
 
-## 4. Kiểm tra một giá trị cụ thể với hasElement
+## 4. Checking for a specific value with hasElement
 
-`hasElement(value)` kiểm tra xem upstream có phát một phần tử bằng giá trị được truyền vào hay không. Việc so sánh sử dụng quy tắc `equals` của kiểu dữ liệu.
+`hasElement(value)` checks whether upstream emits an element equal to the passed value. Comparison uses the data type's `equals` rule.
 
 ```java
 Mono<Boolean> containsAdmin =
@@ -129,9 +129,9 @@ Mono<Boolean> containsAdmin =
         .hasElement("ADMIN");
 ```
 
-Kết quả là `true`. Nếu không có phần tử bằng `"ADMIN"`, publisher trả về `false` sau khi nguồn hoàn tất.
+The result is `true`. If no element equals `"ADMIN"`, the publisher returns `false` after the source completes.
 
-Có thể kiểm tra một mã sản phẩm:
+You can check for a product SKU:
 
 ```java
 Mono<Boolean> productExists =
@@ -140,18 +140,18 @@ Mono<Boolean> productExists =
         .hasElement(requestedSku);
 ```
 
-Nếu tìm thấy SKU trùng khớp, Reactor có thể kết luận ngay và hủy subscription upstream. Nếu không tìm thấy, nó cần tiếp tục cho đến khi nguồn hoàn tất mới kết luận `false`.
+If a matching SKU is found, Reactor can conclude immediately and cancel the upstream subscription. If not found, it must continue until the source completes before concluding `false`.
 
-Cần phân biệt:
+Note the distinction:
 
-- `hasElements()` hỏi luồng có bất kỳ phần tử nào không.
-- `hasElement(value)` hỏi luồng có phần tử bằng đúng giá trị đó không.
+- `hasElements()` asks whether the stream has any elements at all.
+- `hasElement(value)` asks whether the stream has an element equal to that exact value.
 
-Với đối tượng tùy chỉnh, hãy bảo đảm `equals` được định nghĩa đúng nếu dùng `hasElement` để so sánh theo nội dung. Nếu cần kiểm tra một thuộc tính hoặc quy tắc phức tạp, `any(predicate)` thường phù hợp hơn.
+For custom objects, make sure `equals` is properly defined if using `hasElement` for content comparison. If you need to check a single property or a complex rule, `any(predicate)` is usually more appropriate.
 
-## 5. Kiểm tra có ít nhất một phần tử thỏa điều kiện với any
+## 5. Checking whether at least one element satisfies a condition with any
 
-`any(predicate)` phát `true` nếu tìm thấy ít nhất một phần tử làm predicate trả về `true`. Nếu nguồn hoàn tất mà không có phần tử nào thỏa điều kiện, nó phát `false`.
+`any(predicate)` emits `true` if at least one element makes the predicate return `true`. If the source completes with no matching element, it emits `false`.
 
 ```java
 Mono<Boolean> hasOverdueOrder =
@@ -159,9 +159,9 @@ Mono<Boolean> hasOverdueOrder =
         .any(Order::isOverdue);
 ```
 
-Nếu tìm thấy một đơn quá hạn, Reactor có thể kết luận ngay. Các phần tử sau đó không cần được đọc để trả lời câu hỏi này.
+If an overdue order is found, Reactor can conclude immediately. Subsequent elements do not need to be read to answer this question.
 
-Ví dụ kiểm tra xem có đơn hàng nào vượt ngưỡng giá trị:
+Example checking if any order exceeds a value threshold:
 
 ```java
 Mono<Boolean> hasLargeOrder =
@@ -171,9 +171,9 @@ Mono<Boolean> hasLargeOrder =
         );
 ```
 
-Predicate trong `any` là hàm đồng bộ nhận một phần tử và trả về Boolean. Nếu điều kiện cần gọi dịch vụ bất đồng bộ, không gọi `block()` bên trong predicate; hãy chuyển sang một pipeline bất đồng bộ khác và kết hợp kết quả theo yêu cầu.
+The predicate in `any` is a synchronous function taking an element and returning a Boolean. If the condition requires calling an asynchronous service, do not call `block()` inside the predicate; switch to an asynchronous pipeline and combine results as needed.
 
-Với luồng rỗng, `any` trả `false`, vì không tồn tại phần tử nào thỏa điều kiện:
+On an empty stream, `any` returns `false`, because no element exists that satisfies the condition:
 
 ```java
 Mono<Boolean> anyOnEmpty =
@@ -181,11 +181,11 @@ Mono<Boolean> anyOnEmpty =
         .any(value -> value > 0);
 ```
 
-Kết quả là `false`.
+The result is `false`.
 
-## 6. Kiểm tra tất cả phần tử thỏa điều kiện với all
+## 6. Checking whether all elements satisfy a condition with all
 
-`all(predicate)` kiểm tra mọi phần tử của upstream. Kết quả là `true` nếu tất cả phần tử đều làm predicate trả về `true`; nếu gặp một phần tử không thỏa điều kiện, kết quả là `false`.
+`all(predicate)` checks every element of upstream. The result is `true` if every element makes the predicate return `true`; if an element fails the condition, the result is `false`.
 
 ```java
 Mono<Boolean> allOrdersPaid =
@@ -193,9 +193,9 @@ Mono<Boolean> allOrdersPaid =
         .all(Order::isPaid);
 ```
 
-Nếu có một đơn chưa thanh toán, kết quả là `false`. Nếu mọi đơn đều đã thanh toán và nguồn hoàn tất, kết quả là `true`.
+If there is one unpaid order, the result is `false`. If every order is paid and the source completes, the result is `true`.
 
-Ví dụ kiểm tra mọi điểm số có nằm trong khoảng hợp lệ:
+Example checking whether all scores fall within a valid range:
 
 ```java
 Mono<Boolean> allScoresValid =
@@ -203,21 +203,21 @@ Mono<Boolean> allScoresValid =
         .all(score -> score >= 0 && score <= 100);
 ```
 
-### Nguồn rỗng và quy tắc đúng hiển nhiên
+### Empty sources and vacuous truth
 
-Một điểm quan trọng: `all(predicate)` trả về `true` nếu nguồn rỗng. Không có phần tử nào vi phạm điều kiện, vì vậy mệnh đề “tất cả phần tử đều thỏa điều kiện” được xem là đúng.
+An important point: `all(predicate)` returns `true` if the source is empty. No element violates the condition, so the proposition "all elements satisfy the condition" is considered true.
 
-Trong khi đó, `any(predicate)` trên nguồn rỗng trả về `false`, vì không có phần tử nào thỏa điều kiện.
+Meanwhile, `any(predicate)` on an empty source returns `false`, because no element satisfies the condition.
 
-| Toán tử | Nguồn rỗng | Ý nghĩa |
+| Operator | Empty source | Meaning |
 |---|---:|---|
-| `count()` | `0L` | Không có phần tử để đếm |
-| `hasElements()` | `false` | Không tồn tại phần tử |
-| `hasElement(value)` | `false` | Không tìm thấy giá trị |
-| `any(predicate)` | `false` | Không có phần tử thỏa điều kiện |
-| `all(predicate)` | `true` | Không có phần tử vi phạm điều kiện |
+| `count()` | `0L` | No elements to count |
+| `hasElements()` | `false` | No elements exist |
+| `hasElement(value)` | `false` | Value not found |
+| `any(predicate)` | `false` | No element satisfies the condition |
+| `all(predicate)` | `true` | No element violates the condition |
 
-Nếu nghiệp vụ yêu cầu “phải có ít nhất một bản ghi và tất cả bản ghi đều hợp lệ”, chỉ dùng `all` là chưa đủ. Hãy kết hợp kiểm tra tồn tại:
+If business rules require "there must be at least one record and all records must be valid", using `all` alone is not enough. Combine it with an existence check:
 
 ```java
 Mono<Boolean> nonEmptyAndAllValid =
@@ -231,61 +231,61 @@ Mono<Boolean> nonEmptyAndAllValid =
         });
 ```
 
-Ví dụ này giả định `records` là publisher lạnh có thể subscribe lại để thực hiện hai lượt. Nếu nguồn chỉ dùng được một lần hoặc việc subscribe lại gây tác dụng phụ, hãy chia sẻ hoặc thiết kế lại nguồn để không vô tình đọc dữ liệu hai lần. Một cách khác là tổng hợp cả hai thông tin trong một lượt duyệt bằng `reduce` hoặc `collect` với trạng thái tích lũy phù hợp.
+This example assumes `records` is a cold publisher that can be re-subscribed to perform two passes. If the source can only be consumed once or re-subscribing causes side effects, share or redesign the source so data is not accidentally read twice. Another option is to aggregate both pieces of information in a single pass using `reduce` or `collect` with an appropriate accumulator state.
 
-### all cũng có thể kết luận sớm
+### all can also conclude early
 
-Khi gặp phần tử đầu tiên không thỏa predicate, kết quả chắc chắn là `false`; Reactor không cần đọc tiếp để trả lời. Vì vậy `all` có thể hủy upstream sớm giống `any`, nhưng điều kiện dừng ngược lại:
+Upon encountering the first element that fails the predicate, the result is definitely `false`; Reactor does not need to keep reading to answer. Thus `all` can cancel upstream early just like `any`, with the opposite stopping condition:
 
-- `any` dừng khi tìm thấy phần tử thỏa điều kiện.
-- `all` dừng khi tìm thấy phần tử không thỏa điều kiện.
+- `any` stops when it finds an element satisfying the condition.
+- `all` stops when it finds an element not satisfying the condition.
 
-Nếu không có phần tử quyết định, cả hai phải chờ nguồn hoàn tất.
+If no decisive element appears, both must wait for the source to complete.
 
-## 7. So sánh các phép kiểm tra và chọn đúng toán tử
+## 7. Comparing checks and choosing the right operator
 
-Có thể diễn đạt một số câu hỏi theo nhiều cách, nhưng lựa chọn toán tử ảnh hưởng đến lượng dữ liệu phải duyệt và ý nghĩa của pipeline.
+Some questions can be expressed in multiple ways, but the operator choice affects how much data is traversed and the semantics of the pipeline.
 
-| Mục tiêu | Cách viết phù hợp | Hành vi |
+| Goal | Suitable expression | Behavior |
 |---|---|---|
-| Đếm tất cả phần tử | `flux.count()` | Duyệt đến khi nguồn hoàn tất |
-| Chỉ biết có phần tử hay không | `flux.hasElements()` | Có thể dừng ở phần tử đầu tiên |
-| Tìm giá trị bằng một đối tượng | `flux.hasElement(value)` | Có thể dừng khi tìm thấy giá trị |
-| Kiểm tra có phần tử thỏa predicate | `flux.any(predicate)` | Có thể dừng ở kết quả true đầu tiên |
-| Kiểm tra mọi phần tử thỏa predicate | `flux.all(predicate)` | Có thể dừng ở kết quả false đầu tiên |
+| Count all elements | `flux.count()` | Traverses until the source completes |
+| Only know whether elements exist | `flux.hasElements()` | Can stop at the first element |
+| Find a value equal to an object | `flux.hasElement(value)` | Can stop when the value is found |
+| Check if an element satisfies a predicate | `flux.any(predicate)` | Can stop at the first true result |
+| Check if all elements satisfy a predicate | `flux.all(predicate)` | Can stop at the first false result |
 
-Tránh viết `count().map(count -> count > 0)` chỉ để kiểm tra nguồn có phần tử hay không. Cách này phải chờ đếm hết luồng, trong khi `hasElements()` có thể trả lời ngay khi nhận phần tử đầu tiên.
+Avoid writing `count().map(count -> count > 0)` just to check if a source has elements. That must wait to count the entire stream, whereas `hasElements()` can answer immediately upon receiving the first element.
 
-Tương tự, nếu cần kiểm tra một điều kiện tồn tại, `any(predicate)` diễn đạt trực tiếp ý định hơn việc lọc rồi thu thập tất cả phần tử:
+Similarly, when checking an existence condition, `any(predicate)` expresses the intent more directly than filtering and collecting all elements:
 
 ```java
-// Trả lời trực tiếp câu hỏi có tồn tại phần tử thỏa điều kiện
+// Directly answers whether an element satisfying the condition exists
 Mono<Boolean> hasInvalidRecord =
     records.any(record -> !record.isValid());
 
-// Không cần giữ danh sách chỉ để kiểm tra danh sách có rỗng hay không
+// No need to hold a list just to check whether the list is empty
 Mono<Boolean> hasRecords =
     records.hasElements();
 ```
 
-Nếu cần danh sách các phần tử phù hợp để xử lý tiếp, khi đó `filter` kết hợp `collectList()` mới đúng mục tiêu. Nếu chỉ cần một Boolean hoặc một con số, hãy dùng phép tổng hợp tương ứng.
+If you need a list of matching elements for further processing, then `filter` combined with `collectList()` is the right choice. If you only need a Boolean or a number, use the corresponding aggregation operator.
 
-## 8. Lỗi, hủy và nguồn có tác dụng phụ
+## 8. Errors, cancellation, and sources with side effects
 
-Các phép tổng hợp trên vẫn tuân theo hợp đồng Reactive Streams:
+These aggregation operators still follow the Reactive Streams contract:
 
-- Nếu upstream phát `onError` trước khi phép tổng hợp kết luận, `Mono` kết quả phát lỗi.
-- Khi đã có đủ thông tin để kết luận sớm, `hasElements`, `hasElement`, `any` và `all` có thể hủy subscription upstream.
-- `count()` cần nguồn hoàn tất để phát tổng số; nếu nguồn lỗi, tổng số không được phát như một kết quả hoàn chỉnh.
-- Nếu downstream hủy `Mono` kết quả trước khi có kết luận, việc hủy được truyền ngược lên upstream theo khả năng của publisher.
+- If upstream emits `onError` before the aggregation concludes, the resulting `Mono` emits the error.
+- Once enough information is available to conclude early, `hasElements`, `hasElement`, `any`, and `all` may cancel the upstream subscription.
+- `count()` requires the source to complete to emit the total count; if the source errors, the count is not emitted as a complete result.
+- If downstream cancels the resulting `Mono` before a conclusion is reached, cancellation propagates back upstream to the extent the publisher supports it.
 
-Ví dụ, nếu luồng sự kiện thực hiện ghi log hoặc cập nhật bộ đếm trong từng phần tử, một phép kiểm tra tồn tại có thể dừng luồng trước khi các phần tử sau được xử lý. Không đặt tác dụng phụ bắt buộc phải chạy cho mọi phần tử vào một pipeline mà sau đó dùng toán tử có thể short-circuit.
+For example, if an event stream logs or updates a counter on each element, an existence check may stop the stream before subsequent elements are processed. Do not put mandatory side effects that must run for every element into a pipeline that later uses short-circuiting operators.
 
-Với nguồn có tác dụng phụ hoặc chỉ tiêu thụ được một lần, hãy cân nhắc kỹ trước khi tạo nhiều phép tổng hợp trên cùng biến publisher. Mỗi subscription có thể kích hoạt một lượt đọc mới đối với publisher lạnh. Nếu cần nhiều thống kê từ cùng một lần đọc, hãy thiết kế một phép tổng hợp trạng thái trong một lượt duyệt thay vì subscribe riêng cho từng câu hỏi.
+With sources that have side effects or can only be consumed once, think carefully before creating multiple aggregations on the same publisher variable. Each subscription may trigger a new read on a cold publisher. If you need multiple statistics from a single read, design a state aggregation in a single pass rather than subscribing separately for each question.
 
-## 9. Kết hợp nhiều điều kiện trong một lượt duyệt
+## 9. Combining multiple conditions in a single pass
 
-Khi cần nhiều thông tin từ cùng một luồng, có thể tích lũy một đối tượng thống kê bằng `reduce`. Ví dụ, cần biết tổng số đơn hàng và có đơn quá hạn hay không:
+When you need several pieces of information from the same stream, you can accumulate a statistics object using `reduce`. For example, needing both the total number of orders and whether there is an overdue order:
 
 ```java
 record OrderSummary(long count, boolean hasOverdue) {}
@@ -301,15 +301,15 @@ Mono<OrderSummary> summary =
         );
 ```
 
-Mỗi phần tử cập nhật trạng thái tích lũy. Khi nguồn hoàn tất, `reduce` phát một `OrderSummary`. Với nguồn rỗng, giá trị khởi tạo được phát: `count = 0` và `hasOverdue = false`.
+Each element updates the accumulated state. When the source completes, `reduce` emits one `OrderSummary`. On an empty source, the initial value is emitted: `count = 0` and `hasOverdue = false`.
 
-Cách này phù hợp khi nhiều chỉ số cần được tính từ cùng một lượt đọc. Đổi lại, logic tích lũy phải được thiết kế cẩn thận để trạng thái cập nhật đúng và không chứa tác dụng phụ ngoài ý muốn.
+This approach works well when multiple metrics must be computed from a single read. On the other hand, the accumulation logic must be designed carefully so state updates properly and contains no unintended side effects.
 
-Nếu chỉ cần một kết quả đơn giản, đừng tạo một bộ tích lũy phức tạp. Dùng `count`, `hasElements`, `any` hoặc `all` sẽ dễ đọc hơn.
+If you only need one simple result, do not build a complex accumulator. Using `count`, `hasElements`, `any`, or `all` is easier to read.
 
-## 10. Kiểm thử bằng StepVerifier
+## 10. Testing with StepVerifier
 
-`StepVerifier` giúp kiểm tra giá trị Boolean, số lượng và tín hiệu kết thúc. Các trường hợp nguồn rỗng đặc biệt quan trọng vì `all` có quy tắc khác với `any`.
+`StepVerifier` helps verify Boolean values, counts, and completion signals. Empty-source cases are especially important because `all` has different rules from `any`.
 
 ```java
 StepVerifier.create(Flux.range(1, 5).count())
@@ -353,7 +353,7 @@ StepVerifier.create(Flux.<Integer>empty().all(value -> value > 0))
     .verifyComplete();
 ```
 
-Có thể kiểm tra lỗi upstream:
+You can also test upstream errors:
 
 ```java
 StepVerifier.create(
@@ -364,32 +364,32 @@ StepVerifier.create(
     .verify();
 ```
 
-Không có phép tổng hợp nào ở đây tự biến lỗi nguồn thành giá trị mặc định. Nếu muốn có chính sách phục hồi, hãy nối `onErrorResume` hoặc `onErrorReturn` sau phép tổng hợp và chỉ áp dụng cho loại lỗi phù hợp.
+None of these aggregation operators automatically turns a source error into a default value. If you want a recovery policy, chain `onErrorResume` or `onErrorReturn` after the aggregation and apply it only to the appropriate error types.
 
-## 11. Những lỗi thường gặp
+## 11. Common mistakes
 
-- **Dùng `count()` để kiểm tra tồn tại.** Đếm phải duyệt đến khi nguồn hoàn tất; dùng `hasElements()` nếu chỉ cần biết có phần tử hay không.
-- **Nhầm `hasElements()` với `hasElement(value)`.** Một toán tử kiểm tra luồng không rỗng, toán tử kia tìm một giá trị cụ thể.
-- **Nhầm `any` với `all`.** `any` cần ít nhất một phần tử đúng; `all` yêu cầu không có phần tử nào sai.
-- **Quên ngữ nghĩa nguồn rỗng.** `any` trả false nhưng `all` trả true khi không có phần tử.
-- **Cho rằng phép kiểm tra luôn duyệt hết nguồn.** `hasElements`, `hasElement`, `any` và `all` có thể hủy upstream ngay khi kết quả được xác định.
-- **Subscribe nhiều lần vào nguồn chỉ dùng một lần.** Mỗi phép tổng hợp có thể tạo một subscription mới; hãy kiểm tra đặc tính của nguồn trước khi tái sử dụng.
-- **Bỏ qua lỗi upstream.** Các phép tổng hợp không tự coi lỗi là false, zero hoặc empty; lỗi tiếp tục được truyền xuống.
-- **Dùng phép tổng hợp để thay cho việc thu thập dữ liệu.** Nếu cần xử lý từng phần tử sau khi lọc, hãy dùng `filter` và toán tử phù hợp thay vì chỉ lấy một Boolean.
+- **Using `count()` to check existence.** Counting must traverse until the source completes; use `hasElements()` if you only need to know whether any element exists.
+- **Confusing `hasElements()` with `hasElement(value)`.** One operator checks if the stream is non-empty, while the other searches for a specific value.
+- **Confusing `any` with `all`.** `any` requires at least one matching element; `all` requires no failing element.
+- **Forgetting empty-source semantics.** `any` returns false whereas `all` returns true when there are no elements.
+- **Assuming checks always traverse the entire source.** `hasElements`, `hasElement`, `any`, and `all` can cancel upstream as soon as the result is determined.
+- **Subscribing multiple times to a single-use source.** Each aggregation may create a new subscription; verify source characteristics before reusing it.
+- **Ignoring upstream errors.** Aggregations do not automatically treat errors as false, zero, or empty; errors continue propagating downstream.
+- **Using aggregations instead of collecting data.** If you need to process elements after filtering, use `filter` and the appropriate operator rather than taking only a Boolean.
 
-## 12. Bài tập vận dụng
+## 12. Practice exercise
 
-Một hệ thống quản lý đơn hàng cần thống kê luồng `Order` từ repository. Hãy viết các publisher để trả lời các câu hỏi sau:
+An order management system needs to compute statistics on a stream of `Order` from a repository. Write publishers to answer the following questions:
 
-1. Có bao nhiêu đơn hàng trong luồng?
-2. Có đơn hàng nào tồn tại không?
-3. Có đơn hàng nào đang ở trạng thái `CANCELLED` không?
-4. Có đơn hàng nào có tổng tiền lớn hơn 10 triệu đồng không?
-5. Tất cả đơn hàng có ở trạng thái `PAID` không?
-6. Nếu nguồn rỗng, kết quả của câu 3 và câu 5 là gì? Vì sao?
-7. Nếu nguồn phát lỗi sau một số phần tử, mỗi phép tổng hợp sẽ phản hồi thế nào?
-8. Nếu cần cả tổng số đơn và cờ cho biết có đơn quá hạn trong cùng một lần duyệt, hãy thiết kế một trạng thái tích lũy bằng `reduce`.
+1. How many orders are in the stream?
+2. Do any orders exist?
+3. Are any orders in the `CANCELLED` status?
+4. Does any order have a total amount greater than 10 million VND?
+5. Are all orders in the `PAID` status?
+6. If the source is empty, what are the results of question 3 and question 5? Why?
+7. If the source emits an error after some elements, how does each aggregation respond?
+8. If you need both the total number of orders and a flag indicating whether there is an overdue order in the same pass, design an accumulated state using `reduce`.
 
-Dùng `StepVerifier` để kiểm tra nguồn có dữ liệu, nguồn rỗng, trường hợp điều kiện đúng, trường hợp điều kiện sai và lỗi upstream. Với các phép kiểm tra có thể kết luận sớm, giải thích khi nào subscription upstream được hủy và tác động của điều đó đến các công việc gắn với từng phần tử.
+Use `StepVerifier` to test non-empty sources, empty sources, true conditions, false conditions, and upstream errors. For checks that can conclude early, explain when the upstream subscription is cancelled and what impact that has on per-element work.
 
-Chọn toán tử theo đúng câu hỏi cần trả lời: `count` để đếm toàn bộ, `hasElements` để kiểm tra luồng không rỗng, `hasElement` để tìm một giá trị, `any` để tìm ít nhất một phần tử thỏa điều kiện và `all` để xác nhận không có phần tử nào vi phạm điều kiện.
+Choose the operator that matches the question you want to answer: `count` to count everything, `hasElements` to check non-emptiness, `hasElement` to find a specific value, `any` to find at least one element matching a condition, and `all` to confirm no element violates a condition.

@@ -1,10 +1,10 @@
-# isWritable và sự kiện channelWritabilityChanged
+# isWritable and the channelWritabilityChanged Event
 
-## 1. Khi ghi bất đồng bộ nhanh hơn mạng có thể gửi
+## 1. When Asynchronous Writes Outpace the Network
 
-Netty cho phép gọi `Channel.write(...)` hoặc `Channel.writeAndFlush(...)` mà không chờ hệ điều hành gửi xong toàn bộ dữ liệu. Đây là nền tảng của server/client non-blocking, nhưng cũng khiến một ứng dụng có thể **tạo dữ liệu nhanh hơn tốc độ peer nhận**.
+Netty lets you call `Channel.write(...)` or `Channel.writeAndFlush(...)` without waiting for the operating system to finish sending all bytes. This is the foundation of non-blocking servers and clients, but it also allows an application to **generate data faster than the peer can receive it**.
 
-Ví dụ: một server phát dữ liệu telemetry 5 MiB/s cho mỗi client, nhưng một client di động chỉ đọc được 100 KiB/s. Nếu producer tiếp tục tạo và write liên tục, những bytes chưa gửi sẽ tích lũy ở các tầng bộ đệm hoặc hàng đợi ứng dụng, có thể gây áp lực direct memory, GC, độ trễ, thậm chí OutOfMemoryError.
+For example: a server emits telemetry at 5 MiB/s per client, while a mobile client can only read 100 KiB/s. If the producer keeps creating and writing data continuously, unsent bytes accumulate across buffer layers or application queues, causing direct memory pressure, GC pressure, high latency, or even `OutOfMemoryError`.
 
 ~~~text
 Business producer
@@ -20,43 +20,43 @@ Channel.write(...) --> outbound pending writes
                              v
                          Slow client
 
-Nếu producer không điều tiết:
-  lượng dữ liệu chờ tăng theo thời gian.
+If the producer does not throttle:
+  pending data grows over time.
 ~~~
 
-Trong chương **Kiểm soát tải** của module **RUNTIME_NETWORK_ENGINE_NETTY**, bài học này giải thích **`Channel.isWritable()` và sự kiện `channelWritabilityChanged()`** để điều phối producer, tránh chặn `EventLoop` và kết hợp đúng `ChannelOption.WRITE_BUFFER_WATER_MARK`, `ByteBuf` reference counting và backpressure theo từng Channel.
+In the **Load Control** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module, this lesson explains **`Channel.isWritable()` and the `channelWritabilityChanged()` event** to coordinate producers, avoid blocking the `EventLoop`, and properly combine `ChannelOption.WRITE_BUFFER_WATER_MARK`, `ByteBuf` reference counting, and per-Channel backpressure.
 
-**Mục tiêu:** hiểu chính xác tín hiệu writable nghĩa là gì, cách nhận event khi trạng thái đổi, viết producer có thể pause/resume, tránh busy loop, quản lý hàng đợi hữu hạn và kiểm thử được quá trình chuyển trạng thái.
+**Goal:** understand precisely what the writable signal means, how to receive events on state changes, write a pausable/resumable producer, avoid busy loops, manage bounded queues, and test state transitions.
 
-## 2. isWritable() trả lời câu hỏi nào?
+## 2. What Question Does isWritable() Answer?
 
-`Channel.isWritable()` cho biết trạng thái **writability** của Channel theo các cơ chế quản lý outbound pending bytes và các cờ writability khác của Netty. Trong cấu hình thông dụng, tín hiệu này chịu ảnh hưởng từ **write buffer watermarks**.
+`Channel.isWritable()` reports the Channel's **writability** status according to Netty's outbound pending-byte management and other writability flags. In typical configurations, this signal is governed by **write buffer watermarks**.
 
 ~~~java
 boolean canAcceptMoreWrites = channel.isWritable();
 ~~~
 
-Khi `false`, ứng dụng nên **giảm hoặc tạm dừng phát thêm dữ liệu** tới Channel đó, thay vì tiếp tục bơm một lượng lớn messages vào outbound pipeline.
+When `false`, the application should **reduce or pause emitting further data** to that Channel, rather than continuing to pump large volumes of messages into the outbound pipeline.
 
-Khi `true`, ứng dụng có thể tiếp tục một lượng công việc có kiểm soát, nhưng không được coi đó là quyền ghi vô hạn.
+When `true`, the application can continue a bounded amount of work, though it must not treat this as an unlimited license to write.
 
-### isWritable() không có nghĩa gì?
+### What Does isWritable() Not Mean?
 
-| Hiểu nhầm | Ý nghĩa đúng |
+| Misconception | Accurate Meaning |
 | --- | --- |
-| `true` nghĩa là socket gửi tất cả bytes ngay lập tức | Chỉ là tín hiệu về khả năng nhận thêm writes theo trạng thái Netty |
-| `true` nghĩa là peer đã đọc dữ liệu | Write completion không chứng minh peer application đã đọc |
-| `true` nghĩa là server không quá tải | Inbound, CPU, database và các queues khác vẫn có thể đầy |
-| `false` nghĩa là cấm gọi mọi lệnh write | Writes có thể vẫn được queue, nhưng làm vậy bừa bãi sẽ tăng áp lực |
-| `false` nghĩa TCP connection bị đóng | Channel có thể active nhưng outbound buffer đang quá tải |
-| `true` luôn bảo đảm write tiếp theo thành công | Connection có thể đóng/error sau lần kiểm tra |
-| `isWritable()` áp dụng như nhau với mọi transport | Channel/codec/flow-control layer có cơ chế và chi phí khác nhau |
+| `true` means the socket sends all bytes immediately | Only a signal of capacity to accept more writes per Netty state |
+| `true` means the peer has read the data | Write completion does not prove the peer application read it |
+| `true` means the server is not overloaded | Inbound, CPU, database, and other queues can still be full |
+| `false` means all write calls are forbidden | Writes may still be queued, but doing so indiscriminately increases pressure |
+| `false` means the TCP connection is closed | The Channel can be active while its outbound buffer is overloaded |
+| `true` guarantees the next write will succeed | The connection can close/error right after the check |
+| `isWritable()` applies identically across all transports | Channels/codecs/flow-control layers have different mechanisms and costs |
 
-**Câu then chốt:** `isWritable()` là một **tín hiệu điều tiết**, không phải một bộ giới hạn bộ nhớ tuyệt đối, không phải acknowledgement và không thay thế quota ứng dụng.
+**Key sentence:** `isWritable()` is a **throttling signal**, not an absolute memory limiter, not an acknowledgment, and not a substitute for application quotas.
 
-## 3. Dữ liệu đi đâu sau Channel.write()?
+## 3. Where Does Data Go After Channel.write()?
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ~~~text
 Application creates ByteBuf
@@ -80,36 +80,36 @@ TCP segments / network
 Peer kernel -> peer application
 ~~~
 
-Trước khi bytes được truyền, chúng có thể chờ trong **outbound message queue**, trong quá trình mã hóa, trong bộ đệm của transport, và có thể ở hàng đợi ứng dụng do bạn tự xây.
+Before bytes are transmitted, they may wait in the **outbound message queue**, during encoding, in the transport buffer, and possibly in an application-built queue.
 
-Với các transport thông dụng của Netty 4.x, **`ChannelOutboundBuffer`** quản lý các messages đã được chuyển đến outbound transport nhưng chưa hoàn tất ghi. Netty dùng kích thước pending ước tính để quyết định khi nào đạt watermark.
+In common Netty 4.x transports, **`ChannelOutboundBuffer`** manages messages passed to the outbound transport whose writes have not yet completed. Netty uses the estimated pending size to decide when watermarks are reached.
 
-Một lưu ý quan trọng: **không phải mọi byte trong hệ thống đều nằm trong ChannelOutboundBuffer**. Ví dụ:
+An important note: **not every byte in the system lives inside `ChannelOutboundBuffer`**. For example:
 
-- `ArrayDeque<ByteBuf>` mà ứng dụng giữ để gửi sau.
-- Outbound data đang được encoder/TLS xử lý ở tầng khác.
-- Request/response objects đang được business worker giữ.
-- TCP send buffer của hệ điều hành.
-- Các queue trung gian trong proxy, HTTP/2 stream scheduler hoặc storage subsystem.
+- An `ArrayDeque<ByteBuf>` held by the application for later sending.
+- Outbound data being processed by an encoder/TLS at another layer.
+- Request/response objects held by business workers.
+- The operating system's TCP send buffer.
+- Intermediate queues in proxies, HTTP/2 stream schedulers, or storage subsystems.
 
-Do đó `isWritable()` không tự tính toàn bộ bộ nhớ bị giữ bên ngoài những thành phần áp dụng signal này.
+Hence `isWritable()` does not automatically account for memory held outside the components participating in this signal.
 
-### write() và flush() không đồng nghĩa
+### write() and flush() Are Not Synonymous
 
-- `write(msg)` đưa outbound message vào pipeline và có thể tích lũy writes trước khi flush.
-- `flush()` yêu cầu đẩy những writes đang chờ qua các outbound handlers/transport.
-- `writeAndFlush(msg)` kết hợp hai thao tác.
+- `write(msg)` places an outbound message into the pipeline and may accumulate writes before flushing.
+- `flush()` asks to push pending writes through outbound handlers/transport.
+- `writeAndFlush(msg)` combines both operations.
 
-Trong một số trường hợp cần **batch** nhiều writes rồi flush một lần để giảm syscall/callback overhead. Nhưng không được giữ một batch không giới hạn: pending bytes vẫn chiếm tài nguyên và có thể khiến `isWritable()` chuyển false trước khi flush.
+In some cases you should **batch** several writes and flush once to reduce syscall/callback overhead. However, never hold an unbounded batch: pending bytes still consume resources and can flip `isWritable()` to false before flushing.
 
-## 4. High và low watermarks: cơ chế hysteresis
+## 4. High and Low Watermarks: Hysteresis
 
-Netty có `WriteBufferWaterMark` gồm hai ngưỡng:
+Netty provides `WriteBufferWaterMark` with two thresholds:
 
-- **High watermark**: nếu tổng outbound pending size tăng qua ngưỡng cao, Channel trở thành **unwritable** theo cơ chế watermark.
-- **Low watermark**: khi pending size giảm xuống dưới ngưỡng thấp, Channel có thể trở lại **writable** nếu không có lý do unwritable khác.
+- **High watermark:** if total outbound pending size rises past the high threshold, the Channel becomes **unwritable** per the watermark mechanism.
+- **Low watermark:** when pending size drops below the low threshold, the Channel can return to **writable** if no other unwritable reason applies.
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.netty.channel.ChannelOption;
@@ -120,7 +120,7 @@ serverBootstrap.childOption(
     new WriteBufferWaterMark(32 * 1024, 64 * 1024));
 ~~~
 
-Với cấu hình trên, low = 32 KiB và high = 64 KiB. Hysteresis tạo một khoảng đệm để trạng thái không liên tục dao động khi pending bytes nằm gần một giá trị.
+With this configuration, low = 32 KiB and high = 64 KiB. Hysteresis creates a buffer band so state does not flicker continuously when pending bytes hover near a single value.
 
 ~~~text
 Outbound pending bytes
@@ -130,7 +130,7 @@ Outbound pending bytes
   |           _____________
   |          /             \
   |         /               \
-  |        /                 \      (pending giảm)
+  |        /                 \      (pending drops)
   |-------/-------------------\------- high
   |      /                     \
   |-----/-----------------------\----- low = 32 KiB
@@ -138,33 +138,33 @@ Outbound pending bytes
   +------------------------------------------> time
 ~~~
 
-Sơ đồ chỉ diễn giải **trạng thái**, không phải waveform chính xác của một buffer thật. Trong một Netty implementation thông dụng, điều kiện so sánh là vượt high khi cộng pending, và giảm dưới low khi dọn pending; đừng viết logic phụ thuộc số byte đúng tại biên khi còn kích thước overhead và những cờ khác.
+The diagram illustrates **state** behavior, not the exact waveform of a real buffer. In a standard Netty implementation, the comparison is exceeding high when adding pending, and dropping below low when draining pending; avoid logic relying on exact byte counts at the boundary given overhead and other flags.
 
-### Vì sao cần hai ngưỡng?
+### Why Two Thresholds?
 
-Nếu chỉ dùng một ngưỡng 64 KiB, sau một lần write nhỏ pending có thể lên 65 KiB (pause), một lần socket write giảm về 63 KiB (resume), rồi producer lại vượt 64 KiB (pause) liên tục.
+With a single 64 KiB threshold, a small write could push pending to 65 KiB (pause), one socket write could drop it to 63 KiB (resume), and the producer would cross 64 KiB again (pause) repeatedly.
 
-Khoảng high–low giúp chuyển trạng thái ổn định hơn:
+The high–low band makes state transitions more stable:
 
 ~~~text
 Pending 20 KiB: writable
-Pending 45 KiB: writable (nếu trước đó chưa bị pause)
+Pending 45 KiB: writable (if not previously paused)
 Pending 70 KiB: unwritable
-Pending 50 KiB: vẫn unwritable (chưa xuống low)
-Pending 20 KiB: writable trở lại
+Pending 50 KiB: still unwritable (not yet down to low)
+Pending 20 KiB: writable again
 ~~~
 
-Nếu một cờ writability khác vẫn báo false, pending giảm dưới low chưa chắc khiến `Channel.isWritable()` thành true.
+If another writability flag remains false, pending dropping below low does not necessarily make `Channel.isWritable()` true.
 
-### Watermark không phải hard memory cap
+### Watermarks Are Not a Hard Memory Cap
 
-Nếu high = 64 KiB và producer tạo **một** `ByteBuf` 4 MiB, Channel có thể nhận message đó rồi mới chuyển unwritable. Watermark không cắt payload về 64 KiB và không rollback một message lớn đã bàn giao.
+If high = 64 KiB and the producer creates **a single** 4 MiB `ByteBuf`, the Channel may accept that message before flipping to unwritable. Watermarks do not slice payloads down to 64 KiB and do not roll back an oversized message already handed off.
 
-Vì vậy cần giới hạn **message size**, **max bytes mỗi tick/burst**, **queue capacity** và **global memory budget** ngoài watermarks.
+Therefore, enforce **message size**, **max bytes per tick/burst**, **queue capacity**, and a **global memory budget** in addition to watermarks.
 
-## 5. Cấu hình WRITE_BUFFER_WATER_MARK trong Bootstrap
+## 5. Configuring WRITE_BUFFER_WATER_MARK in Bootstrap
 
-Với một TCP server, cần thiết lập watermarks trên **child Channel** được tạo cho mỗi accepted client:
+For a TCP server, configure watermarks on the **child Channel** created for each accepted client:
 
 ~~~java
 ServerBootstrap server = new ServerBootstrap()
@@ -182,18 +182,18 @@ ServerBootstrap server = new ServerBootstrap()
     });
 ~~~
 
-`MyProducerHandler` là handler ứng dụng sẽ được xây dựng đầy đủ trong phần sau.
+`MyProducerHandler` is the application handler built fully in a later section.
 
-Phân biệt:
+Distinguish:
 
-| API | Áp dụng |
+| API | Applies To |
 | --- | --- |
 | `ServerBootstrap.option(...)` | Listening/parent Channel |
 | `ServerBootstrap.childOption(...)` | Accepted child Channel |
 | `Bootstrap.option(...)` | Client Channel |
-| `channel.config().setWriteBufferWaterMark(...)` | Thay đổi config Channel cụ thể ở runtime |
+| `channel.config().setWriteBufferWaterMark(...)` | Changing a specific Channel's config at runtime |
 
-Với TCP client:
+For a TCP client:
 
 ~~~java
 Bootstrap client = new Bootstrap()
@@ -204,15 +204,15 @@ Bootstrap client = new Bootstrap()
         new WriteBufferWaterMark(32 * 1024, 64 * 1024));
 ~~~
 
-Các kích thước trên là **ví dụ lab**. Không có một bộ high/low phù hợp cho mọi workload. Một hệ thống phát video, chat và một TCP control protocol có kích thước messages, tốc độ, dung lượng memory và SLA khác nhau.
+The sizes above are **lab examples**. No single high/low pair fits every workload. Video streaming, chat, and a TCP control protocol differ in message size, rate, memory capacity, and SLA.
 
-### Đừng đặt nhầm trên listening Channel
+### Do Not Set It on the Listening Channel by Mistake
 
-Nếu muốn điều tiết dữ liệu gửi trên từng connection mà chỉ đặt `ServerBootstrap.option(WRITE_BUFFER_WATER_MARK, ...)`, accepted SocketChannels có thể không nhận cấu hình như bạn kỳ vọng. Đây là lỗi cấu hình hay gặp khi chuyển từ một TCP client sang một TCP server.
+If you intend to throttle outbound data per connection and only set `ServerBootstrap.option(WRITE_BUFFER_WATER_MARK, ...)`, accepted SocketChannels may not receive the setting you expect. This is a common configuration mistake when porting from a TCP client to a TCP server.
 
-## 6. channelWritabilityChanged() được gọi khi nào?
+## 6. When Is channelWritabilityChanged() Called?
 
-`channelWritabilityChanged()` là **inbound event** trong `ChannelPipeline`, được kích hoạt khi trạng thái writability của Channel thay đổi.
+`channelWritabilityChanged()` is an **inbound event** in `ChannelPipeline`, fired whenever the Channel's writability state changes.
 
 ~~~java
 @Override
@@ -229,12 +229,12 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx)
 }
 ~~~
 
-Đoạn code mô tả ý tưởng; `resumeProducer()` và `pauseProducer()` là logic do ứng dụng cung cấp.
+The snippet illustrates the idea; `resumeProducer()` and `pauseProducer()` are application-provided logic.
 
-### Đường truyền của event
+### Event Propagation Path
 
 ~~~text
-Channel writability flips (true -> false hoặc false -> true)
+Channel writability flips (true -> false or false -> true)
        |
        v
 Pipeline HEAD
@@ -252,55 +252,55 @@ Business producer
 Pipeline TAIL
 ~~~
 
-Đây là **inbound event** đi từ HEAD về TAIL. Đừng nhầm với outbound `write()` đi ngược từ TAIL về HEAD.
+This is an **inbound event** traveling from HEAD toward TAIL. Do not confuse it with outbound `write()` traveling in reverse from TAIL toward HEAD.
 
-Nếu handler ghi đè callback nhưng không gọi `ctx.fireChannelWritabilityChanged()`, các handlers phía sau không nhận được event nữa. Có thể cố tình tiêu thụ event khi một handler chịu trách nhiệm độc quyền, nhưng cần quyết định rõ và tránh giấu sự thay đổi khỏi tầng cần điều tiết.
+If a handler overrides the callback without calling `ctx.fireChannelWritabilityChanged()`, subsequent handlers will no longer receive the event. You may intentionally consume the event when a single handler holds exclusive responsibility, but make that an explicit choice and avoid hiding state changes from the layer responsible for throttling.
 
-### Sự kiện không phải cứ mỗi write là phát
+### Events Do Not Fire on Every Write
 
-Callback chỉ được gọi khi **writability state chuyển đổi**, không phải mỗi khi pending bytes tăng/giảm. Nếu Channel đang unwritable và tiếp tục nhận 100 writes, không có lý do phải phát 100 sự kiện trạng thái giống nhau.
+The callback fires only when **writability state transitions**, not every time pending bytes rise or fall. If a Channel is already unwritable and receives 100 more writes, there is no reason to emit 100 identical state events.
 
-Vì thế producer cần kiểm tra `isWritable()` cả lúc bắt đầu hoặc resume; đừng chỉ đợi sự kiện để quyết định công việc đầu tiên.
+Therefore, a producer must check `isWritable()` at startup or resume as well; never wait solely for an event before starting initial work.
 
-### Callback chạy ở đâu?
+### Where Does the Callback Run?
 
-Trong cấu hình Netty thông dụng, channel pipeline callbacks chạy trên `EventLoop` của Channel (hoặc executor được gán cho handler). Trên callback đó:
+In standard Netty setups, channel pipeline callbacks execute on the Channel's `EventLoop` (or an executor assigned to the handler). Inside that callback:
 
-- Chỉ cập nhật trạng thái producer rất nhanh.
-- Không gọi `Thread.sleep()`.
-- Không bận vòng lặp chờ `isWritable()` thành true.
-- Không gọi `future.sync()` hoặc `await()`.
-- Không làm JSON/database/file processing nặng.
-- Không tạo một queue khổng lồ trước khi trả quyền điều khiển cho EventLoop.
+- Update producer state very quickly.
+- Do not call `Thread.sleep()`.
+- Do not busy-loop waiting for `isWritable()` to turn true.
+- Do not call `future.sync()` or `await()`.
+- Do not run heavy JSON/database/file processing.
+- Do not create a huge queue before returning control to the EventLoop.
 
-## 7. Các API phụ: bytesBeforeUnwritable và bytesBeforeWritable
+## 7. Companion APIs: bytesBeforeUnwritable and bytesBeforeWritable
 
-Netty còn có:
+Netty also offers:
 
 ~~~java
 long beforeUnwritable = channel.bytesBeforeUnwritable();
 long beforeWritable = channel.bytesBeforeWritable();
 ~~~
 
-Ý nghĩa ở mức API:
+API-level semantics:
 
-- `bytesBeforeUnwritable()`: khoảng pending bytes còn có thể tăng trước khi Channel trở nên unwritable theo trạng thái hiện tại. Có ý nghĩa nhất khi Channel đang writable.
-- `bytesBeforeWritable()`: khoảng pending bytes cần được giải phóng trước khi Channel có thể writable trở lại. Có ý nghĩa nhất khi Channel đang unwritable.
+- `bytesBeforeUnwritable()`: approximate pending bytes that can still be added before the Channel becomes unwritable under current state. Most meaningful while the Channel is writable.
+- `bytesBeforeWritable()`: approximate pending bytes that must be drained before the Channel can become writable again. Most meaningful while the Channel is unwritable.
 
-Chúng phản ánh trạng thái tức thời và quy tắc của Netty, **không phải một reservation/permit chắc chắn**. Kết quả có thể thay đổi sau một write, một flush, một callback hoặc do các cờ user-defined writability.
+They reflect instantaneous state and Netty's rules, **not a guaranteed reservation/permit**. Values can change after a write, flush, callback, or due to user-defined writability flags.
 
-### Bài toán: có thể gửi thêm đúng beforeUnwritable bytes không?
+### Question: Can We Send Exactly beforeUnwritable Bytes?
 
-Không được coi `bytesBeforeUnwritable()` như một hard limit tuyệt đối. Khi write một object, Netty có thể tính cả overhead của pending message, và một outbound encoder có thể tạo nhiều messages/buffers. Ngoài ra một producer khác trên cùng Channel cũng có thể gửi dữ liệu.
+Do not treat `bytesBeforeUnwritable()` as an absolute hard limit. When writing an object, Netty may include per-pending-message overhead, and an outbound encoder may produce multiple messages/buffers. Another producer on the same Channel may also send data.
 
-Một cách dùng có kiểm soát:
+A controlled usage pattern:
 
 ~~~java
 if (channel.isActive() && channel.isWritable()) {
     long margin = channel.bytesBeforeUnwritable();
 
-    // Chỉ dùng margin để ra quyết định điều tiết gần đúng.
-    // Business maxChunkBytes và maxBurstBytes vẫn bắt buộc.
+    // Use margin only for approximate throttling decisions.
+    // Business maxChunkBytes and maxBurstBytes remain mandatory.
     int nextChunk = chooseBoundedChunkSize(margin);
     if (nextChunk > 0) {
         writeOneChunk(nextChunk);
@@ -308,24 +308,24 @@ if (channel.isActive() && channel.isWritable()) {
 }
 ~~~
 
-`chooseBoundedChunkSize` và `writeOneChunk` là logic ứng dụng, không phải hàm Netty. Trong thực tế, nhiều hệ thống chọn **fixed small chunks + kiểm tra lại tín hiệu sau từng lượng hữu hạn** thay vì cố tính chính xác toàn bộ pending bytes.
+`chooseBoundedChunkSize` and `writeOneChunk` are application logic, not Netty functions. In practice, many systems prefer **fixed small chunks + re-checking the signal after finite work** instead of trying to calculate exact pending bytes.
 
-### isWritable có thể false vì nguyên nhân khác watermark
+### isWritable Can Be False for Reasons Other Than Watermarks
 
-Một số transport/handlers sử dụng user-defined writability flags để phối hợp flow control. Khi đó chỉ nhìn số pending bytes hoặc `bytesBeforeWritable()` sẽ không giải thích hết nguyên nhân. Đừng dùng internal APIs để xóa cờ writability của một thành phần khác chỉ nhằm “ép send”.
+Some transports/handlers use user-defined writability flags to coordinate flow control. In those cases, looking only at pending bytes or `bytesBeforeWritable()` will not fully explain the reason. Never use internal APIs to clear another component's writability flag just to “force a send.”
 
-## 8. Chọn một chính sách producer đúng: pause, resume, bounded work
+## 8. Choosing a Proper Producer Policy: Pause, Resume, Bounded Work
 
-Một producer an toàn cần:
+A safe producer must:
 
-1. **Không tạo payload mới khi Channel không writable**, trừ một lượng điều khiển được thiết kế và có hạn mức riêng.
-2. Chỉ phát một lượng nhỏ, có giới hạn mỗi lần chạy, rồi trả EventLoop.
-3. Dựa vào `channelWritabilityChanged()` để resume khi writable trở lại.
-4. Khi Channel đóng, hủy timer, dừng producer, fail pending business tasks.
-5. Không giữ vô hạn các message có sẵn trong queue khi peer chậm.
-6. Có chính sách rõ cho overload: drop, coalesce, reject, disconnect hoặc bounded backlog.
-7. Dùng `ChannelFutureListener` để xử lý lỗi ghi bất đồng bộ.
-8. Giữ hợp đồng ownership: sau khi write, outbound pipeline sở hữu `ByteBuf`.
+1. **Not allocate new payloads while the Channel is unwritable**, except for separately designed, bounded control traffic.
+2. Emit only a small, bounded amount per run, then yield the EventLoop.
+3. Rely on `channelWritabilityChanged()` to resume once writable again.
+4. On Channel close, cancel timers, stop the producer, and fail pending business tasks.
+5. Never retain pre-built messages unboundedly in a queue while the peer is slow.
+6. Have an explicit overload policy: drop, coalesce, reject, disconnect, or bounded backlog.
+7. Use `ChannelFutureListener` to handle asynchronous write failures.
+8. Respect ownership contracts: after writing, the outbound pipeline owns the `ByteBuf`.
 
 ~~~text
 PRODUCING (writable)
@@ -336,7 +336,7 @@ PRODUCING (writable)
        v
   isWritable() == false?
        |
-       +-- yes --> PAUSED (không tạo thêm payload)
+       +-- yes --> PAUSED (stop generating payloads)
        |              |
        |         channelWritabilityChanged()
        |              |
@@ -345,18 +345,18 @@ PRODUCING (writable)
        |              v
        |           PRODUCING
        |
-       +-- no --> tiếp tục theo pacing/quota
+       +-- no --> continue per pacing/quota
 
 At any point: channelInactive -> STOPPED + cleanup.
 ~~~
 
-Phần kế tiếp viết handler TCP hoàn chỉnh theo state machine này. Nó cố ý dùng **producer không giữ backlog**: khi peer chậm, dữ liệu mới chưa được tạo thay vì chèn vào một queue không giới hạn.
+The next section implements a complete TCP handler following this state machine. It intentionally uses a **no-backlog producer**: when the peer is slow, new data is not generated rather than pushed into an unbounded queue.
 
-## 9. Ví dụ đầy đủ: PacedSendHandler tự pause/resume
+## 9. Complete Example: PacedSendHandler with Auto Pause/Resume
 
-Ví dụ dưới đây xây một TCP producer cho Netty 4.x. Mỗi tick tạo một `ByteBuf` 1 KiB và gửi tới peer. Nếu Channel không writable, handler **ngừng đặt lịch gửi tiếp**. Khi sự kiện `channelWritabilityChanged()` báo writable trở lại, handler tiếp tục từ một tick mới.
+The example below builds a TCP producer for Netty 4.x. Each tick allocates a 1 KiB `ByteBuf` and sends it to the peer. If the Channel becomes unwritable, the handler **stops scheduling further sends**. When `channelWritabilityChanged()` reports writable again, the handler resumes with a new tick.
 
-Đây là bộ phát **dữ liệu thử nghiệm**: nội dung payload là các byte 0 và TCP là byte stream, không có framing nghiệp vụ. Nếu dùng giao thức thực, hãy thay phần `writeZero` bằng encoder/protocol thích hợp và giữ nguyên nguyên tắc quota.
+This is a **test-data generator**: the payload consists of zero bytes and TCP is a byte stream without business framing. For a real protocol, replace `writeZero` with the appropriate encoder/protocol while keeping the quota discipline.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -374,8 +374,8 @@ public final class PacedSendHandler
     private static final int CHUNK_BYTES = 1024;
     private static final long INTERVAL_MILLIS = 10;
 
-    // Tạo một instance riêng cho từng Channel.
-    // Các field này được sử dụng trên EventLoop của Channel.
+    // Create a separate instance per Channel.
+    // These fields are accessed on the Channel's EventLoop.
     private ScheduledFuture<?> scheduledTick;
     private boolean stopped;
 
@@ -410,11 +410,11 @@ public final class PacedSendHandler
             ByteBuf content = ctx.alloc().buffer(CHUNK_BYTES);
             content.writeZero(CHUNK_BYTES);
 
-            // Sau writeAndFlush, outbound pipeline sở hữu content.
+            // After writeAndFlush, the outbound pipeline owns content.
             ctx.writeAndFlush(content)
                 .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
 
-            // Lên lịch đúng một tick tiếp theo, không while(true).
+            // Schedule exactly one next tick; no while(true).
             scheduleNext(ctx, INTERVAL_MILLIS);
 
         }, delayMillis, TimeUnit.MILLISECONDS);
@@ -434,22 +434,22 @@ public final class PacedSendHandler
             ChannelHandlerContext ctx) throws Exception {
 
         if (!ctx.channel().isWritable()) {
-            // Hết capacity: đừng tiếp tục sinh dữ liệu mới.
+            // Out of capacity: stop generating new data.
             cancelTick();
         } else {
-            // Nối lại khi buffer đã có khả năng nhận thêm writes.
+            // Resume once the buffer can accept writes again.
             scheduleNext(ctx, 0);
         }
 
-        // Chuyển sự kiện cho các handler downstream.
+        // Propagate event to downstream handlers.
         ctx.fireChannelWritabilityChanged();
     }
 
     @Override
     public void channelRead(
             ChannelHandlerContext ctx, Object msg) {
-        // Demo sender không sử dụng inbound data.
-        // Đã nhận ownership nhưng không forward -> release.
+        // Demo sender does not use inbound data.
+        // Took ownership without forwarding -> release.
         ReferenceCountUtil.release(msg);
     }
 
@@ -482,32 +482,32 @@ public final class PacedSendHandler
 }
 ~~~
 
-### Vì sao handler không giữ một Queue<ByteBuf>?
+### Why Doesn't the Handler Keep a Queue<ByteBuf>?
 
-Producer chỉ tạo chunk mới khi Channel đang writable và tick đến. Khi peer chậm, producer **không sinh dữ liệu** nên không cần cất backlog trong memory. Đây là trường hợp phù hợp với dữ liệu có thể giảm tần suất, tạo theo yêu cầu hoặc bỏ qua những trạng thái trung gian.
+The producer only allocates a new chunk when the Channel is writable and the tick fires. When the peer is slow, the producer **does not generate data**, so there is no backlog to store in memory. This fits data that can be downsampled, generated on demand, or have intermediate states skipped.
 
-Nếu dữ liệu là transaction events bắt buộc giao, không được tự ý bỏ; cần bounded queue, backpressure ngược về upstream, persistence hoặc chính sách reject. Phần sau trình bày các lựa chọn.
+If the data consists of mandatory transaction events, you cannot arbitrarily drop them; you need a bounded queue, upstream backpressure, persistence, or a rejection policy. A later section presents those options.
 
-### Tại sao không viết while(channel.isWritable())?
+### Why Not Write while(channel.isWritable())?
 
-Dù `isWritable()` đang true, việc phát hàng nghìn messages trong một callback sẽ giữ EventLoop quá lâu. Producer có thể ngốn CPU để encode/allocate trước khi Netty cập nhật trạng thái, đồng thời khiến các Channel khác trên cùng EventLoop bị trễ.
+Even while `isWritable()` is true, emitting thousands of messages in one callback holds the EventLoop too long. The producer can burn CPU encoding/allocating before Netty updates state, delaying other Channels on the same EventLoop.
 
-Ở ví dụ, **mỗi tick chỉ phát tối đa một chunk**. Có thể phát một batch hữu hạn khi cần throughput, nhưng phải có giới hạn theo bytes/messages/time và kiểm tra lại writability sau một lượng công việc nhỏ.
+In the example, **each tick emits at most one chunk**. You can emit a bounded batch when throughput requires it, provided you cap bytes/messages/time and re-check writability after small increments of work.
 
-### Sự kiện có thể xảy ra ngay trong lúc ghi
+### Events Can Fire Synchronously During Write
 
-Khi `writeAndFlush(content)` thay đổi pending bytes, Netty có thể phát writability event trong quá trình xử lý. Vì `scheduledTick` đã được đặt null ở đầu tick, các nhánh `scheduleNext()` và `cancelTick()` không tạo song song nhiều timers theo điều kiện thông thường trên cùng EventLoop.
+When `writeAndFlush(content)` changes pending bytes, Netty may emit a writability event synchronously during processing. Because `scheduledTick` was cleared to null at the start of the tick, `scheduleNext()` and `cancelTick()` branches do not spawn parallel timers under normal single-EventLoop execution.
 
-Nếu bạn thay thành đa luồng hoặc multi-producer, state machine phải được serial hóa về EventLoop hoặc dùng một bộ điều phối có concurrency contract rõ.
+If you switch to multithreading or multiple producers, the state machine must be serialized onto the EventLoop or managed by a coordinator with a clear concurrency contract.
 
-### Hai điều cần ghi nhớ về code mẫu
+### Two Things to Remember About the Sample Code
 
-1. Nó phát **raw TCP bytes**, không phải protocol cho phép peer xác định ranh giới từng chunk. `CHUNK_BYTES = 1024` là lượng phát mỗi tick, TCP vẫn có thể hợp/gộp/chia reads.
-2. Đây là demo sender liên tục khi Channel còn active. Production cần thêm admission policy, mục đích nghiệp vụ, authentication/TLS khi phù hợp và giới hạn tổng số accepted Channels.
+1. It emits **raw TCP bytes**, not a protocol allowing the peer to delimit individual chunks. `CHUNK_BYTES = 1024` is the emission per tick; TCP may still coalesce or split reads.
+2. This is a continuous sender demo while the Channel is active. Production needs admission policies, business intent, authentication/TLS where appropriate, and a cap on total accepted Channels.
 
-## 10. ServerBootstrap: bật watermarks cho mỗi accepted Channel
+## 10. ServerBootstrap: Enabling Watermarks for Each Accepted Channel
 
-Phần code sau ghép handler ở mục 9 thành một TCP server có thể khởi chạy khi có dependency Netty 4.1.x phù hợp.
+The code below wires the handler from Section 9 into a runnable TCP server given an appropriate Netty 4.1.x dependency.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -558,29 +558,29 @@ public final class WatermarkDemoServer {
 }
 ~~~
 
-### Cách quan sát ví dụ
+### How to Observe the Example
 
-Một TCP client có thể kết nối và đọc chậm, rồi dừng đọc tạm thời để gây áp lực outbound. Tuy nhiên, demo phát 1 KiB mỗi 10 ms, tương đương khoảng 100 KiB/s, nên trên loopback hoặc mạng nhanh chưa chắc đạt high watermark. Đây là hành vi bình thường.
+A TCP client can connect, read slowly, and temporarily pause reading to create outbound pressure. However, the demo emits 1 KiB every 10 ms (~100 KiB/s), so on loopback or a fast network it may not hit the high watermark. That is normal behavior.
 
-Để thử tải có kiểm soát, bạn có thể:
+To run a controlled load test, you can:
 
-- Dùng một client test chủ động **không đọc** trong một thời gian ngắn.
-- Giảm watermarks trong môi trường test hoặc tăng tốc độ phát có giới hạn.
-- Quan sát số lần event writable → unwritable → writable.
-- Kiểm tra direct memory, pending bytes, EventLoop latency.
-- Kết thúc test theo deadline và đóng sockets.
+- Use a test client that intentionally **stops reading** for a short period.
+- Lower watermarks in a test environment or increase the emission rate within bounds.
+- Observe the number of `writable → unwritable → writable` transitions.
+- Inspect direct memory, pending bytes, and EventLoop latency.
+- End the test by deadline and close sockets.
 
-Không tăng tốc gửi đến mức mất kiểm soát trên hệ thống production chỉ để “ép” event xảy ra.
+Never crank up send rates uncontrollably in production just to “force” events to occur.
 
-### Vì sao closeFuture.sync() không mâu thuẫn quy tắc không blocking?
+### Why Does closeFuture.sync() Not Contradict the Non-Blocking Rule?
 
-`main()` là thread quản lý vòng đời, không phải I/O EventLoop. Blocking chờ server đóng trên thread này là một mẫu phổ biến. Ngược lại, không gọi `sync()`/`await()` trong `channelActive()`, `channelWritabilityChanged()` hoặc callback write future.
+`main()` is a lifecycle management thread, not an I/O EventLoop. Blocking while waiting for the server to close on that thread is a standard pattern. Conversely, never call `sync()`/`await()` inside `channelActive()`, `channelWritabilityChanged()`, or write future callbacks.
 
-## 11. Flow control trong ứng dụng: đừng tạo queue không giới hạn
+## 11. Application Flow Control: Do Not Create Unbounded Queues
 
-Không phải producer nào cũng có thể không tạo dữ liệu. Với chat, billing, CDC hoặc outbound RPC replies, dữ liệu có thể đã tồn tại trước khi Channel tạm thời unwritable.
+Not every producer can skip generating data. For chat, billing, CDC, or outbound RPC replies, data may already exist before the Channel becomes temporarily unwritable.
 
-Một kiến trúc thực tế:
+A practical architecture:
 
 ~~~text
 Upstream event source
@@ -594,9 +594,9 @@ Per-channel send scheduler
          |
          +-- channel.isWritable()?
                  |
-                 +-- false -> pause, giữ backlog dưới quota
+                 +-- false -> pause, keep backlog under quota
                  |
-                 +-- true  -> drain có giới hạn số messages/bytes
+                 +-- true  -> drain bounded count of messages/bytes
                                   |
                                   v
                               Channel.write(...)
@@ -604,17 +604,17 @@ Per-channel send scheduler
                                 flush()
 ~~~
 
-### Những invariants nên bắt buộc
+### Invariants to Enforce
 
-- `maxQueuedMessages` và `maxQueuedBytes` được thiết lập đồng thời.
-- Một message bị reject/cancel không bị giữ lại vô hạn.
-- Nếu queue lưu `ByteBuf`/`ByteBufHolder` thì queue có owner release rõ.
-- Khi Channel chuyển writable trở lại, chỉ drain một **burst có hạn mức**; tránh monopolize EventLoop.
-- Khi Channel đóng, fail hoặc chuyển giao các tasks chưa gửi theo policy, và release những buffers do queue sở hữu.
-- Đừng để user callback blocking chạy trong `channelWritabilityChanged()`.
-- Nếu upstream là nguồn không thể pause, cần load shedding, durable queue hoặc chấp nhận disconnect.
+- Both `maxQueuedMessages` and `maxQueuedBytes` are set simultaneously.
+- A rejected/cancelled message is not retained indefinitely.
+- If a queue stores `ByteBuf`/`ByteBufHolder`, the queue has clear release ownership.
+- When the Channel becomes writable again, drain only a **bounded burst**; avoid monopolizing the EventLoop.
+- When the Channel closes, fail or hand off unsent tasks per policy, and release queue-owned buffers.
+- Do not run blocking user callbacks inside `channelWritabilityChanged()`.
+- If upstream cannot pause, you need load shedding, a durable queue, or controlled disconnects.
 
-### Pseudocode kiểm soát backlog
+### Backlog Control Pseudocode
 
 ~~~text
 onOffer(message):
@@ -655,15 +655,15 @@ onChannelInactive():
     cancelDrainTimer()
 ~~~
 
-Đây là **pseudocode**, chưa phải Java API. Điểm tinh tế: với dữ liệu đã có sẵn, tạm dừng chỉ có nghĩa **ngừng chuyển thêm từ queue ứng dụng sang outbound buffer**, không tự trả ngược messages đã write cho producer.
+This is **pseudocode**, not Java API. Subtle point: with pre-existing data, pausing only means **stopping moving additional items from the application queue into the outbound buffer**; it does not automatically push already-written messages back to the producer.
 
-### Tránh vòng lặp drain không giới hạn
+### Avoiding Unbounded Drain Loops
 
-Pseudocode có `while` nhưng nó bị giới hạn bằng `maxBurstBytes`. Nếu chuyển thành Java, bổ sung max số messages và max thời gian xử lý mỗi run; không để một hàng nghìn message 0-byte lách qua budget bytes và chặn EventLoop.
+The pseudocode uses `while`, bounded by `maxBurstBytes`. When translating to Java, also add a max message count and max processing time per run; do not let thousands of 0-byte messages slip past the byte budget and block the EventLoop.
 
-## 12. Batching: write nhiều lần, flush một lần
+## 12. Batching: Multiple Writes, One Flush
 
-Một lệnh `writeAndFlush()` cho mỗi message nhỏ tạo overhead có thể đáng kể. Với data stream hiệu năng cao, có thể gom một số writes rồi flush:
+Calling `writeAndFlush()` on every tiny message can create significant overhead. For high-throughput data streams, you can batch several writes then flush once:
 
 ~~~java
 int sentBytes = 0;
@@ -677,7 +677,7 @@ while (channel.isActive() &&
 
     OutboundMessage next = pendingQueue.poll();
 
-    // Queue relinquishes ownership; encoder/pipeline nhận object.
+    // Queue relinquishes ownership; encoder/pipeline receives the object.
     channel.write(next.message());
 
     sentBytes += next.estimatedBytes();
@@ -687,46 +687,46 @@ while (channel.isActive() &&
 channel.flush();
 ~~~
 
-Đây là đoạn minh họa thuộc một class có `MAX_BURST_BYTES`, `MAX_BURST_MESSAGES`, `pendingQueue` và `OutboundMessage` do ứng dụng định nghĩa. Cần thêm try/finally/rejection cleanup theo ownership trong triển khai thật.
+This snippet belongs to a class defining `MAX_BURST_BYTES`, `MAX_BURST_MESSAGES`, `pendingQueue`, and `OutboundMessage` in the application. Add try/finally/rejection cleanup according to ownership in a real implementation.
 
-### Các giới hạn của batching
+### Limits of Batching
 
-- Không giữ flush đến “khi nào đủ 1 MiB” nếu traffic thưa; đặt flush deadline.
-- Không tạo queue vô hạn để cải thiện throughput.
-- Không dùng `ChannelFuture.sync()` chờ từng write trong EventLoop.
-- Không nghĩ `flush()` là peer ACK; nó chỉ thúc đẩy pipeline/transport write.
-- Không dùng batching làm lý do bỏ qua `isWritable()` và per-message byte limits.
+- Do not hold flush “until 1 MiB accumulates” when traffic is sparse; set a flush deadline.
+- Do not create an unbounded queue to boost throughput.
+- Do not use `ChannelFuture.sync()` waiting per write on the EventLoop.
+- Do not assume `flush()` is a peer ACK; it merely pushes pipeline/transport writes.
+- Do not use batching as an excuse to ignore `isWritable()` and per-message byte limits.
 
-### Có thể gửi byte điều khiển khi Channel không writable?
+### Can Control Bytes Be Sent While the Channel Is Unwritable?
 
-Trong một số protocol, close/error/heartbeat/control messages vẫn cần cơ hội đi qua pipeline khi dữ liệu lớn đang chờ. Nhưng Netty watermarks không phân loại ưu tiên messages tự động. Nếu muốn ưu tiên, phải thiết kế queue policy và giới hạn cho control traffic; tiếp tục write vô hạn “vì là control” vẫn có thể làm memory exhaustion.
+In some protocols, close/error/heartbeat/control messages still need a chance to traverse the pipeline while large data is pending. However, Netty watermarks do not automatically prioritize messages. If you want prioritization, design queue policies and limits for control traffic; writing unboundedly “because it's control” can still cause memory exhaustion.
 
-## 13. Số liệu quan sát: writability không phải chính xác số byte đang kẹt
+## 13. Observability Metrics: Writability Is Not Exact Stuck Bytes
 
-Watermarks dựa trên **outbound pending size accounting**, có thể bao gồm overhead cho từng message và những ước lượng của Netty. Đây không phải tổng byte của toàn bộ socket/send path.
+Watermarks rely on **outbound pending size accounting**, which can include per-message overhead and Netty estimates. It is not the total byte count across the entire socket/send path.
 
-Ví dụ, nếu bạn enqueue 1.000 ByteBuf rất nhỏ, tổng pending size có thể lớn hơn nhiều so với chỉ 1.000 × readableBytes vì có overhead. Nếu encoder chuyển một object lớn thành nhiều buffers, số pending có thể thay đổi trong quá trình encode/write.
+For example, if you enqueue 1,000 tiny `ByteBuf` instances, total pending size can be much larger than `1,000 × readableBytes` due to overhead. If an encoder turns one large object into multiple buffers, the pending count may shift during encoding/writing.
 
-Do đó:
+Therefore:
 
-- Đừng viết assertion “64.000 bytes payload → `isWritable()` phải false chính xác tại byte 64.001”.
-- Dùng high/low với khoảng đủ lớn và ngưỡng phù hợp message sizes.
-- Test chuyển trạng thái bằng một write đủ lớn để vượt high rõ ràng.
-- Nếu cần quota byte nghiệp vụ chính xác, duy trì counter riêng với định nghĩa byte rõ và giải phóng cùng lifecycle.
+- Never write an assertion like “64,000 payload bytes → `isWritable()` must be false at byte 64,001.”
+- Use high/low thresholds with adequate spacing and sizing matched to message sizes.
+- Test state transitions using a write large enough to clearly cross high.
+- If you need exact business byte quotas, maintain a separate counter with an explicit byte definition and release it with the lifecycle.
 
-### Tương tác với socket send buffer
+### Interaction with the Socket Send Buffer
 
-Kernel socket send buffer được quản lý bởi hệ điều hành. Channel có thể writable theo trạng thái Netty nhưng socket tạm thời không gửi hết dữ liệu; các writes tiếp theo sẽ được transport xử lý bất đồng bộ.
+The kernel socket send buffer is managed by the OS. A Channel may be writable according to Netty while the socket temporarily cannot flush all bytes; subsequent writes are handled asynchronously by the transport.
 
-Ngược lại, kernel buffer có thể có chỗ trống nhưng một user-defined writability flag vẫn khiến `Channel.isWritable()` false.
+Conversely, the kernel buffer might have free space while a user-defined writability flag keeps `Channel.isWritable()` false.
 
-`ChannelOption.SO_SNDBUF`, `WRITE_BUFFER_WATER_MARK` và application queue bytes là **ba cấu hình khác nhau**; tăng một cái không có nghĩa ba cái đều tăng an toàn.
+`ChannelOption.SO_SNDBUF`, `WRITE_BUFFER_WATER_MARK`, and application queue bytes are **three distinct settings**; increasing one does not automatically scale all three safely.
 
-## 14. ByteBuf ownership khi producer bị pause
+## 14. ByteBuf Ownership When the Producer Is Paused
 
-Backpressure không thay đổi quy tắc reference counting.
+Backpressure does not change reference-counting rules.
 
-### Tạo và viết ngay
+### Allocate and Write Immediately
 
 ~~~java
 ByteBuf bytes = ctx.alloc().buffer(1024);
@@ -734,11 +734,11 @@ bytes.writeZero(1024);
 
 ctx.writeAndFlush(bytes);
 
-// Không bytes.release() ở đây:
-// outbound pipeline đã nhận ownership.
+// Do not call bytes.release() here:
+// the outbound pipeline has taken ownership.
 ~~~
 
-### Tạo rồi quyết định không write
+### Allocate Then Decide Not to Write
 
 ~~~java
 ByteBuf bytes = ctx.alloc().buffer(1024);
@@ -747,52 +747,52 @@ bytes.writeZero(1024);
 if (!ctx.channel().isActive() ||
         !ctx.channel().isWritable()) {
 
-    bytes.release(); // Application chưa bàn giao message.
+    bytes.release(); // Application has not handed off the message.
     return;
 }
 
-ctx.writeAndFlush(bytes); // Bàn giao ownership.
+ctx.writeAndFlush(bytes); // Hand over ownership.
 ~~~
 
-Cách tốt hơn là **kiểm tra Channel trước khi allocate** như ví dụ `PacedSendHandler`. Tuy nhiên, sau kiểm tra trạng thái có thể đổi; vì vậy mọi write failure vẫn phải được xử lý qua Future/close policy.
+Even better is **checking the Channel before allocating**, as in `PacedSendHandler`. However, state can still change after the check, so all write failures must still be handled via Future/close policies.
 
-### Tạo rồi cất trong queue
+### Allocate Then Store in a Queue
 
-Nếu một bounded queue giữ `ByteBuf` trong lúc Channel unwritable, **queue sở hữu reference đó** cho tới khi:
+If a bounded queue holds a `ByteBuf` while the Channel is unwritable, **the queue owns that reference** until:
 
-- Queue dequeue rồi bàn giao vào `channel.write(...)`.
-- Message bị reject/cancel/expire → queue release.
-- Channel close/handler removed → queue dọn mọi reference chưa bàn giao.
+- The queue dequeues and passes it to `channel.write(...)`.
+- The message is rejected/cancelled/expired → the queue releases it.
+- The Channel closes / handler is removed → the queue cleans up all un-handed-over references.
 
-Đừng giữ `ByteBuf` trong queue rồi đồng thời để một `SimpleChannelInboundHandler` auto-release nó khi callback kết thúc mà không retain/copy. Ngoài ra, `duplicate()` hoặc `slice()` không tự tạo reference độc lập; dùng `retainedDuplicate()`, `retainedSlice()` hoặc `copy()` khi cần lưu qua callback.
+Never place a `ByteBuf` into a queue while letting a `SimpleChannelInboundHandler` auto-release it at the end of the callback without retaining or copying. Also, `duplicate()` or `slice()` does not create an independent reference; use `retainedDuplicate()`, `retainedSlice()`, or `copy()` when retaining past the callback.
 
-### Sự kiện unwritable không có nghĩa release outbound bytes
+### An Unwritable Event Does Not Mean Releasing Outbound Bytes
 
-Những messages đã được `channel.write()` bàn giao thuộc outbound pipeline. Application **không** được tự giải phóng chúng chỉ vì nhận event `isWritable() == false`; đó là double release/use-after-release. Application chỉ dọn references thuộc queue/callback mà mình còn sở hữu.
+Messages already passed to `channel.write()` belong to the outbound pipeline. The application **must not** manually release them just because it receives `isWritable() == false`; that causes double-release/use-after-release. The application only cleans up references still owned by its own queues/callbacks.
 
-## 15. Inbound và outbound backpressure là hai vấn đề khác nhau
+## 15. Inbound and Outbound Backpressure Are Two Different Problems
 
-`isWritable()` chủ yếu giúp điều tiết **outbound**: dữ liệu ứng dụng đang muốn gửi ra Channel. Với **inbound**, ứng dụng có thể cần giảm lượng dữ liệu mà Channel đọc vào khi không đủ sức xử lý.
+`isWritable()` primarily helps throttle **outbound**: data the application wants to send out of a Channel. For **inbound**, the application may need to reduce how much data the Channel reads in when it cannot keep up with processing.
 
-Trong Netty, một cơ chế liên quan là:
+In Netty, a related mechanism is:
 
 ~~~java
-channel.config().setAutoRead(false); // Tạm dừng tự động read.
-channel.config().setAutoRead(true);  // Cho phép tự động read tiếp.
+channel.config().setAutoRead(false); // Pause automatic reads.
+channel.config().setAutoRead(true);  // Allow automatic reads to resume.
 ~~~
 
-Hai lời gọi trên thay đổi cấu hình tương ứng với `ChannelOption.AUTO_READ` trên Channel. Tuy nhiên, **không** mặc định “cứ outbound unwritable thì luôn setAutoRead(false)” trên mọi server:
+These two calls update the setting corresponding to `ChannelOption.AUTO_READ` on the Channel. However, **do not** default to “whenever outbound is unwritable, always `setAutoRead(false)`” on every server:
 
-- Inbound có thể chứa ACK/heartbeat/command cần được xử lý để giải phóng áp lực.
-- `setAutoRead(false)` ảnh hưởng nhận inbound bytes ở transport, không xóa queued outbound writes.
-- Codec có thể đã giữ một phần inbound ByteBuf/HTTP body.
-- Nếu không có đường resume, Channel có thể bị treo lâu.
-- Một handler khác có thể đang tạm dừng đọc vì quota hoặc authorization; bật lại tự động sẽ phá chính sách đó.
-- Những bytes đã được đọc/đang chờ dispatch vẫn có thể tới handler sau khi gọi `setAutoRead(false)`.
+- Inbound may carry ACKs/heartbeats/commands needed to relieve pressure.
+- `setAutoRead(false)` affects inbound transport reading; it does not clear queued outbound writes.
+- Codecs may already hold partial inbound `ByteBuf`/HTTP bodies.
+- Without a resume path, the Channel can hang indefinitely.
+- Another handler may be pausing reads for quota or authorization; blindly re-enabling breaks that policy.
+- Bytes already read or awaiting dispatch can still reach handlers after `setAutoRead(false)`.
 
-### Ví dụ hợp lý: proxy TCP relay giữa hai Channel
+### Reasonable Example: TCP Proxy Relay Between Two Channels
 
-Một TCP proxy có upstream Channel (đọc từ client) và downstream Channel (gửi tới backend). Nếu downstream không writable, proxy nên tạm dừng đọc **upstream** để không tạo vô hạn dữ liệu phải chuyển tiếp:
+A TCP proxy has an upstream Channel (reading from the client) and a downstream Channel (sending to the backend). If downstream is unwritable, the proxy should pause reading **upstream** so it does not build unbounded data to forward:
 
 ~~~text
 Client
@@ -807,14 +807,14 @@ Upstream Channel --read ByteBuf--> RelayHandler
                                 /           \
                               true          false
                                |               |
-                          tiếp tục đọc    pause upstream reads
+                         continue reading  pause upstream reads
                                                |
-                                  downstream trở lại writable
+                                  downstream becomes writable again
                                                |
                                           resume upstream
 ~~~
 
-Một phác thảo callback trên **downstream Channel**:
+A callback sketch on the **downstream Channel**:
 
 ~~~java
 @Override
@@ -824,13 +824,13 @@ public void channelWritabilityChanged(
     boolean downstreamWritable =
         ctx.channel().isActive() && ctx.channel().isWritable();
 
-    // upstream có thể ở EventLoop khác.
+    // upstream may be on a different EventLoop.
     upstream.eventLoop().execute(() -> {
         if (!upstream.isActive()) {
             return;
         }
 
-        // Chỉ resume khi toàn bộ điều kiện khác cũng đã thỏa.
+        // Only resume when all other conditions are also satisfied.
         boolean allowRead =
             downstreamWritable && applicationAllowsRead();
 
@@ -841,19 +841,19 @@ public void channelWritabilityChanged(
 }
 ~~~
 
-Đây là **đoạn method minh họa**, không phải class relay hoàn chỉnh. `upstream` và `applicationAllowsRead()` là state do ứng dụng quản lý; cần đồng bộ hóa update policy về đúng EventLoop của upstream, xử lý queue/cancellation và bảo đảm không có handler khác điều chỉnh `AUTO_READ` trái ngược.
+This is an **illustrative method snippet**, not a complete relay class. `upstream` and `applicationAllowsRead()` are application-managed state; state updates must be synchronized onto upstream's EventLoop, queues/cancellations must be handled, and no other handler should toggle `AUTO_READ` inconsistently.
 
-### Ownership khi relay
+### Ownership During Relay
 
-Nếu relay nhận `ByteBuf` và đã bàn giao nó bằng `downstream.writeAndFlush(msg)`, outbound pipeline của downstream sở hữu reference đó. Relay không release thêm. Nếu downstream đã đóng và message bị drop **trước handoff**, relay phải `ReferenceCountUtil.release(msg)`.
+If the relay receives a `ByteBuf` and hands it over via `downstream.writeAndFlush(msg)`, the downstream outbound pipeline owns that reference. The relay does not release it again. If downstream has already closed and the message is dropped **before handoff**, the relay must call `ReferenceCountUtil.release(msg)`.
 
-Ngay cả khi tạm dừng inbound read, vẫn có thể có dữ liệu đến trong lúc tín hiệu pause được áp dụng; cần giới hạn lượng pending transfer/buffer hoặc thực hiện close/reject theo policy.
+Even when inbound reads are paused, data may still arrive while the pause takes effect; bound pending transfers/buffers or close/reject per policy.
 
-## 16. Các lớp giao thức phía trên TCP
+## 16. Protocol Layers Above TCP
 
-Backpressure phải được áp dụng ở đúng ranh giới. Tín hiệu `Channel.isWritable()` rất hữu ích, nhưng không thay toàn bộ flow-control mechanisms của các giao thức cao hơn.
+Backpressure must be applied at the right boundary. `Channel.isWritable()` is very useful, but does not replace all flow-control mechanisms of higher-level protocols.
 
-### TLS với SslHandler
+### TLS with SslHandler
 
 ~~~text
 Business bytes
@@ -868,61 +868,61 @@ SslHandler (TLS records / encryption)
 TCP outbound transport
 ~~~
 
-TLS có thêm overhead, buffer và handshake state. App payload 16 KiB không nhất thiết tạo ra đúng 16 KiB pending transport bytes. Khi kết nối TLS chưa handshake xong, không dùng `isWritable() == true` làm bằng chứng gửi secret data an toàn. Phải chờ `SslHandler.handshakeFuture()` và xác thực/authorization phù hợp.
+TLS adds overhead, buffers, and handshake state. A 16 KiB app payload does not necessarily yield exactly 16 KiB of pending transport bytes. While the TLS connection has not finished handshaking, do not treat `isWritable() == true` as proof that sending secret data is safe. Wait for `SslHandler.handshakeFuture()` and proper authentication/authorization.
 
-Ngoài ra, một `ChannelFuture` báo write success không đồng nghĩa peer đã xử lý một request hoặc ghi dữ liệu xuống storage.
+Additionally, a `ChannelFuture` reporting write success does not mean the peer has processed a request or persisted data to storage.
 
-### HTTP/1.1 streaming
+### HTTP/1.1 Streaming
 
-Một server trả response 100 MiB không nên dựng `FullHttpResponse` 100 MiB rồi gọi writeAndFlush một lần chỉ vì Channel đang writable. Nên streaming bằng các `HttpContent` chunks, có max chunk size, write buffer watermarks và producer resume policy.
+A server returning a 100 MiB response should not build a 100 MiB `FullHttpResponse` and call `writeAndFlush` once just because the Channel is writable. Stream using `HttpContent` chunks with a max chunk size, write buffer watermarks, and a producer resume policy.
 
-Nếu dùng `ChunkedWriteHandler`/`ChunkedInput`, cần hiểu cơ chế ghi/tiếp tục của handler theo Netty version, không thêm producer song song không giới hạn.
+If using `ChunkedWriteHandler`/`ChunkedInput`, understand how the handler writes and resumes in your Netty version, and do not attach additional unbounded parallel producers.
 
-### HTTP/2 multiplexing
+### HTTP/2 Multiplexing
 
-HTTP/2 có flow-control windows ở **stream** và **connection**. Một parent TCP Channel writable không chứng minh mọi HTTP/2 stream đều có room trong flow-control window. Nếu dùng `Http2MultiplexHandler` và child stream Channels, kiểm tra writability của **Channel nơi ghi stream data** và các tín hiệu flow-control phù hợp; không suy ra chỉ từ parent SocketChannel.
+HTTP/2 has flow-control windows per **stream** and per **connection**. A writable parent TCP Channel does not prove every HTTP/2 stream has room in its flow-control window. If using `Http2MultiplexHandler` and child stream Channels, check the writability of the **Channel where stream data is written** and relevant flow-control signals; do not infer solely from the parent SocketChannel.
 
 ~~~text
 Multiple HTTP/2 streams
   stream A -----\
   stream B ------> HTTP/2 connection flow control
   stream C -----/                |
-                               TCP Channel outbound buffer
-                                      |
+                              TCP Channel outbound buffer
+                                     |
                                   Network
 ~~~
 
-Tương tự, một stream non-writable có thể do cơ chế stream scheduling/window, không chỉ TCP high watermark. Các cờ user-defined writability có thể làm Channel false mà `bytesBeforeWritable()` không phản ánh đầy đủ nguyên nhân.
+Similarly, a non-writable stream can result from stream scheduling/window limits, not just TCP high watermarks. User-defined writability flags can make a Channel false without `bytesBeforeWritable()` fully explaining why.
 
-### WebSocket lâu dài
+### Long-Lived WebSockets
 
-Với WebSocket, server có thể tiếp tục tạo `TextWebSocketFrame`/`BinaryWebSocketFrame` rất nhanh. Dùng `isWritable()` để pause outbound producer hoặc áp dụng slow-client policy. Nhưng cần thêm:
+With WebSockets, the server can generate `TextWebSocketFrame`/`BinaryWebSocketFrame` very quickly. Use `isWritable()` to pause outbound producers or apply a slow-client policy. Also add:
 
-- Max frame/message size, fragmentation policy và compression limits.
+- Max frame/message size, fragmentation policy, and compression limits.
 - Per-Channel queued-message quota.
-- Ping/Pong/close behavior đúng RFC.
-- Rate limit và deadline.
-- App-level ACK nếu cần đảm bảo xử lý message.
+- RFC-compliant Ping/Pong/close behavior.
+- Rate limits and deadlines.
+- App-level ACK if message processing guarantees are required.
 
-Không coi watermark là quota của inbound WebSocket fragments; hai hướng dữ liệu khác nhau.
+Do not treat watermarks as quotas for inbound WebSocket fragments; the two data directions are distinct.
 
-### UDP và DatagramChannel
+### UDP and DatagramChannel
 
-UDP không cung cấp TCP-style reliable byte stream. Dù Netty Channel có writability signals theo transport, nó không tự cung cấp cơ chế điều tiết đáng tin kiểu TCP acknowledgement hay một flow-controlled stream. Khi ứng dụng gửi UDP datagrams, vẫn cần rate limiting, queue budget, handling loss và policy retry/ACK nếu giao thức ứng dụng yêu cầu.
+UDP does not provide a TCP-style reliable byte stream. Although a Netty Channel exposes transport writability signals, it does not provide reliable TCP-like acknowledgment throttling or a flow-controlled stream. When sending UDP datagrams, the application still needs rate limiting, queue budgets, loss handling, and retry/ACK policies if the application protocol requires them.
 
-## 17. Mối liên hệ giữa writability event và write Future
+## 17. Relationship Between Writability Events and Write Futures
 
-Một producer thường cần cả **tín hiệu tổng thể** và **kết quả từng thao tác ghi**:
+A producer often needs both **aggregate signals** and **per-write outcomes**:
 
-| Thành phần | Câu hỏi trả lời |
+| Component | Question Answered |
 | --- | --- |
-| `channel.isWritable()` | Hiện có nên tạo thêm outbound load không? |
-| `channelWritabilityChanged()` | Khi nào nên điều chỉnh producer do state thay đổi? |
-| `ChannelFuture` của `write()` | Thao tác write riêng lẻ thành công hay thất bại? |
-| `Channel.closeFuture()` | Channel đã đóng chưa? |
-| Application ACK/response | Peer đã xử lý nghiệp vụ chưa? |
+| `channel.isWritable()` | Should we generate more outbound load right now? |
+| `channelWritabilityChanged()` | When should the producer adjust due to a state change? |
+| `ChannelFuture` of `write()` | Did an individual write operation succeed or fail? |
+| `Channel.closeFuture()` | Has the Channel closed? |
+| Application ACK/response | Did the peer complete business processing? |
 
-Ví dụ xử lý lỗi write:
+Write failure handling example:
 
 ~~~java
 ctx.writeAndFlush(payload).addListener(
@@ -934,23 +934,23 @@ ctx.writeAndFlush(payload).addListener(
     });
 ~~~
 
-`recordWriteFailure(...)` là hàm metrics/logging không blocking do ứng dụng cung cấp. Nếu `payload` đã bàn giao cho Netty, không release lại trong listener này.
+`recordWriteFailure(...)` is a non-blocking metrics/logging function provided by the application. If `payload` was already handed over to Netty, do not release it again in this listener.
 
-### Write futures có thể hoàn tất khi socket chưa được peer đọc
+### Write Futures Can Complete While the Socket Has Not Been Read by the Peer
 
-Ví dụ kernel chấp nhận bytes từ Netty nhưng peer application vẫn chưa đọc hoặc đã gặp lỗi sau đó. Future thành công không phải **end-to-end delivery guarantee**.
+For example, the kernel accepts bytes from Netty while the peer application has not read yet or fails afterward. Future success is not an **end-to-end delivery guarantee**.
 
-Nếu nghiệp vụ yêu cầu “đã ghi order” hoặc “đã nhận event”, phải có response/ACK, timeout, idempotency và replay/retry policy riêng.
+If business semantics require “order recorded” or “event received,” you need explicit responses/ACKs, timeouts, idempotency, and replay/retry policies.
 
-### Tránh gắn quá nhiều listeners nặng
+### Avoid Attaching Heavy Listeners Everywhere
 
-Mỗi write future có callback chạy trên executor liên quan, thường là EventLoop. Nếu một handler ghi 1 triệu messages và gắn listeners làm JSON/log/blocking I/O, EventLoop có thể bị nghẽn ngay cả khi `isWritable()` điều tiết outbound buffer. Nên aggregate metrics hoặc offload các việc nặng.
+Every write future runs its callback on the associated executor, usually the EventLoop. If a handler writes 1 million messages and attaches listeners doing JSON/logging/blocking I/O, the EventLoop can stall even while `isWritable()` throttles the outbound buffer. Aggregate metrics or offload heavy work instead.
 
-## 18. EmbeddedChannel: kiểm tra writable → unwritable → writable
+## 18. EmbeddedChannel: Testing writable → unwritable → writable
 
-Một cách kiểm thử có tính quyết định hơn việc “đợi client chậm” là dùng `EmbeddedChannel` và **giữ một write chưa flush**. Khi outbound pending bytes vượt high watermark, trạng thái Channel chuyển unwritable. Sau khi flush được xử lý, pending bytes giảm và Channel trở lại writable.
+A more deterministic test than “waiting for a slow client” uses `EmbeddedChannel` and **holds an unflushed write**. When outbound pending bytes exceed the high watermark, the Channel transitions to unwritable. Once flush is processed, pending bytes drop and the Channel returns to writable.
 
-### Test Java không cần socket
+### Socket-Free Java Test
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -976,7 +976,7 @@ public final class WritabilityTransitionEmbeddedTest {
 
             changes.add(ctx.channel().isWritable());
 
-            // Không nuốt event; cho handler downstream nhận.
+            // Do not swallow the event; let downstream handlers see it.
             ctx.fireChannelWritabilityChanged();
         }
     }
@@ -1000,7 +1000,7 @@ public final class WritabilityTransitionEmbeddedTest {
             ByteBuf big = Unpooled.buffer(4096);
             big.writeZero(4096);
 
-            // write KHÔNG flush: pending bytes được giữ lại.
+            // write WITHOUT flush: pending bytes are retained.
             channel.write(big);
             channel.runPendingTasks();
 
@@ -1009,7 +1009,7 @@ public final class WritabilityTransitionEmbeddedTest {
             check(probe.changes.contains(Boolean.FALSE),
                 "Expected writability-changed(false) event");
 
-            // EmbeddedChannel xử lý outbound queue khi flush.
+            // EmbeddedChannel processes the outbound queue on flush.
             channel.flush();
             channel.runPendingTasks();
 
@@ -1018,7 +1018,7 @@ public final class WritabilityTransitionEmbeddedTest {
             check(probe.changes.contains(Boolean.TRUE),
                 "Expected writability-changed(true) event");
 
-            // Test sở hữu outbound bytes sau readOutbound.
+            // Test owns outbound bytes after readOutbound.
             Object sent;
             int buffers = 0;
 
@@ -1047,256 +1047,254 @@ public final class WritabilityTransitionEmbeddedTest {
 }
 ~~~
 
-### Điều test này thực sự chứng minh
+### What This Test Actually Proves
 
-- Watermark 256/512 khiến một unflushed 4 KiB pending message vượt high rõ ràng.
-- `Channel.isWritable()` chuyển false và callback được phát.
-- Flush qua EmbeddedChannel làm pending outbound writes được xử lý.
-- `Channel.isWritable()` trở lại true và callback được phát lần nữa.
-- Test dọn các outbound `ByteBuf` sau `readOutbound()`.
+- Watermarks 256/512 cause an unflushed 4 KiB pending message to clearly exceed high.
+- `Channel.isWritable()` transitions to false and the callback fires.
+- Flushing on `EmbeddedChannel` processes pending outbound writes.
+- `Channel.isWritable()` returns to true and the callback fires again.
+- The test cleans up outbound `ByteBuf` instances after `readOutbound()`.
 
-**Lưu ý:** Test này dựa trên hành vi `EmbeddedChannel` của Netty 4.x khi `write()` được gọi nhưng chưa `flush()`. Nếu chỉ dùng `writeOutbound(...)` (có thể flush trong helper) rồi kiểm tra ngay, không chắc bắt được trạng thái unwritable trung gian vì pending bytes đã được dọn quá nhanh.
+**Note:** This test relies on Netty 4.x `EmbeddedChannel` behavior when `write()` is called without `flush()`. Using only `writeOutbound(...)` (which may flush inside the helper) and checking afterward may miss the intermediate unwritable state because pending bytes are drained too quickly.
 
-Test không chứng minh một TCP peer thật bị nghẽn hoặc xử lý backpressure đúng dưới tải; cần integration/load tests riêng.
+The test does not prove that a real TCP peer is congested or handles backpressure under load; separate integration/load tests are required.
 
-### Không assert đúng số pending bytes từ ByteBuf payload
+### Do Not Assert Exact Pending Bytes from ByteBuf Payload
 
-Netty có thể cộng overhead cho pending message; test cố tình gửi 4 KiB với high 512 bytes thay vì tính chính xác từng byte ở ngưỡng. Điều cần test là **state transition** và callback, không phải giả định internal accounting không thay đổi qua versions.
+Netty may add overhead per pending message; the test intentionally sends 4 KiB against a 512-byte high watermark instead of counting exact boundary bytes. What matters is testing the **state transition** and callbacks, rather than assuming internal accounting stays identical across versions.
 
-## 19. Các kiểm thử biên khác cần có
+## 19. Other Boundary Tests Needed
 
-Unit test trong phần 18 là một bước khởi đầu. Để bảo đảm ứng dụng phản ứng đúng với quá tải, cần kiểm thử **producer state machine** và **queue lifecycle**, không chỉ kiểm tra flag.
+The unit test in Section 18 is a starting point. To ensure the application reacts properly under overload, test the **producer state machine** and **queue lifecycle**, not just the flag.
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Channel ban đầu writable | Producer tạo tối đa một bounded tick như thiết kế |
-| Pending outbound vượt high | `isWritable() == false`; producer ngừng sinh dữ liệu |
-| Pending giảm nhưng còn trên low | Không resume chỉ vì đã thấp hơn high |
-| Pending giảm dưới low | Event writable trở lại, producer tiếp tục |
-| Event được một handler nhận | Handler downstream vẫn nhận nếu event được propagate |
-| Hai writability callbacks liên tiếp | Không tạo hai timers/worker loops song song |
-| Channel inactive khi timer đã lên lịch | Timer bị cancel; không write sau close |
-| Handler bị gỡ giữa callback | Cleanup không giữ nguồn phát còn chạy |
-| Một write future fail | Log/metrics và close/retry policy phù hợp |
-| Channel writable nhưng queue nghiệp vụ đã đầy | Admission vẫn reject/throttle |
-| Queue chứa ByteBuf rồi Channel close | Release toàn bộ retained/owned ByteBuf chưa handoff |
-| Queue chứa message đã write | Không release reference đã bàn giao lần hai |
-| Client ngừng đọc trên TCP thật | Không tăng pending app queue/direct memory vô hạn |
-| Nhiều connections cùng chậm | Global capacity/lifetime/rate policy còn hiệu lực |
-| HTTP/2 một stream bị nghẽn | Không đồng nhất child stream với parent TCP Channel |
-| TLS handshake chưa xong | Không gửi secret data chỉ vì Channel writable |
-| AUTO_READ bị policy khác pause | Writability event không bật read trái policy |
+| Channel initially writable | Producer emits at most one bounded tick as designed |
+| Pending outbound exceeds high | `isWritable() == false`; producer stops generating data |
+| Pending drops but stays above low | Does not resume merely because it dropped below high |
+| Pending drops below low | Writable event returns; producer resumes |
+| Event received by one handler | Downstream handler still receives it if propagated |
+| Two consecutive writability callbacks | Does not spawn two parallel timers/worker loops |
+| Channel inactive while timer scheduled | Timer is cancelled; no writes after close |
+| Handler removed mid-callback | Cleanup does not leave the source running |
+| Write future fails | Appropriate logs/metrics and close/retry policy |
+| Channel writable but business queue full | Admission still rejects/throttles |
+| Queue holds ByteBuf then Channel closes | Release all retained/owned un-handed-over ByteBufs |
+| Queue holds already-written message | Do not double-release handed-over references |
+| Client stops reading on real TCP | Pending app queue/direct memory does not grow unboundedly |
+| Multiple slow connections | Global capacity/lifetime/rate policies stay in effect |
+| HTTP/2 single stream congested | Do not equate child stream with parent TCP Channel |
+| TLS handshake incomplete | Do not send secret data just because Channel is writable |
+| AUTO_READ paused by another policy | Writability event does not re-enable reads violating that policy |
 
-### Kiểm tra hysteresis chứ không chỉ một lần đảo trạng thái
+### Testing Hysteresis, Not Just a Single Flip
 
-Một test nâng cao có thể đặt low = 1 KiB, high = 4 KiB, rồi tạo các writes chưa flush với số bytes đủ lớn để vượt high. Sau đó, kiểm soát việc flush/drain theo bước. Bảo đảm Channel không dao động state bất thường khi pending còn trong vùng high–low.
+An advanced test can set low = 1 KiB, high = 4 KiB, then issue unflushed writes large enough to cross high. Next, step-control flushing/draining. Ensure the Channel does not oscillate abnormally while pending stays within the high–low band.
 
-Khi test Netty internals, đừng hardcode exact pending byte counts nếu version có accounting overhead. Với `EmbeddedChannel`, flush thường dọn rất nhanh, nên test hysteresis chi tiết có thể cần một transport/test harness kiểm soát partial writes thay vì chỉ một EmbeddedChannel.writeOutbound.
+When testing Netty internals, avoid hardcoding exact pending byte counts if your version adds accounting overhead. With `EmbeddedChannel`, flush typically drains immediately, so detailed hysteresis tests may require a transport/test harness controlling partial writes rather than just `EmbeddedChannel.writeOutbound`.
 
-### Test fairness của nhiều producer
+### Testing Fairness Across Multiple Producers
 
-Nếu một Channel có nhiều nguồn write khác nhau:
+If one Channel has multiple write sources:
 
-- Producer A dùng isWritable để pause.
-- Producer B tiếp tục write mà không giới hạn.
-- Kết quả có thể vẫn OOM hoặc Channel liên tục unwritable.
+- Producer A pauses on `isWritable`.
+- Producer B keeps writing without bounds.
+- The outcome can still be OOM or a permanently unwritable Channel.
 
-Điều tiết phải áp dụng cho **tất cả outbound producers** hoặc đi qua một shared outbound scheduler per Channel. Đừng coi việc sửa một handler là đủ nếu handler khác vẫn bơm vô hạn.
+Throttling must apply to **all outbound producers** or flow through a single shared outbound scheduler per Channel. Do not consider fixing one handler enough if another handler keeps pumping unboundedly.
 
-## 20. Thử nghiệm thực tế với slow consumer
+## 20. Real-World Experiment with a Slow Consumer
 
-Watermark hoạt động tốt nhất khi được quan sát trong điều kiện một peer đọc chậm thật. Một thí nghiệm có kiểm soát:
+Watermarks are best observed under a real slow-reading peer. A controlled experiment:
 
-1. Chạy TCP server có watermark và metrics trong môi trường test.
-2. Kết nối một client đã được phép kiểm thử.
-3. Cho client đọc ổn định trong vài giây.
-4. Tạm thời làm client ngừng đọc mà **không** đóng socket.
-5. Quan sát `isWritable()` chuyển false khi outbound pending vượt high.
-6. Xác minh tốc độ tạo payload/queue size của producer giảm hoặc dừng.
-7. Cho client tiếp tục đọc.
-8. Quan sát event writable trở lại và producer resume.
-9. Kiểm tra pending memory giảm, write futures/requests được xử lý.
-10. Đóng cả hai đầu và xác minh timers, retained buffers, queues đã dọn.
+1. Run a TCP server with watermarks and metrics in a test environment.
+2. Connect an authorized test client.
+3. Have the client read steadily for a few seconds.
+4. Temporarily have the client stop reading **without** closing the socket.
+5. Observe `isWritable()` turn false once outbound pending exceeds high.
+6. Verify the producer's payload generation rate/queue size drops or stops.
+7. Have the client resume reading.
+8. Observe the writable event return and the producer resume.
+9. Verify pending memory drops and write futures/requests complete.
+10. Close both ends and verify timers, retained buffers, and queues are cleaned up.
 
-Nếu loopback quá nhanh và không tạo áp lực, có thể dùng proxy/network emulator trong môi trường test để giới hạn băng thông/RTT hoặc client có recv buffer hạn chế. Không suy ra hành vi production từ một test loopback với độ trễ gần bằng 0.
+If loopback is too fast to build pressure, use a test-environment proxy/network emulator to cap bandwidth/RTT or a client with a constrained receive buffer. Do not infer production behavior from a near-zero-latency loopback test.
 
-### Những phép đo nên lấy
+### Measurements to Capture
 
-| Metric | Tác dụng |
+| Metric | Purpose |
 | --- | --- |
-| Writability transitions false/true | Có thực sự chạm high/low? |
-| Tổng thời gian Channel unwritable | Client chậm trong bao lâu? |
-| App pending queue bytes/messages | Có tích lũy ngoài Netty buffer không? |
-| Bytes scheduled/sent per Channel | Producer giảm tốc đúng không? |
-| Write future latency/errors | Việc gửi bị trì hoãn hoặc thất bại thế nào? |
-| Channel active count | Bao nhiêu clients đang tạo tải đồng thời? |
-| EventLoop lag | Producer/handlers có chặn EventLoop không? |
-| Allocated direct/heap memory | Áp lực allocator trên toàn process |
-| Dropped/coalesced/rejected messages | Policy overload có được thực thi? |
-| Client disconnects/idle timeouts | Slow consumer có bị đóng đúng chính sách? |
+| Writability transitions false/true | Are high/low actually being hit? |
+| Total time Channel is unwritable | How long are clients slow? |
+| App pending queue bytes/messages | Is backlog accumulating outside Netty buffers? |
+| Bytes scheduled/sent per Channel | Did the producer actually slow down? |
+| Write future latency/errors | How delayed or failed are writes? |
+| Active Channel count | How many clients are generating load concurrently? |
+| EventLoop lag | Are producers/handlers blocking the EventLoop? |
+| Allocated direct/heap memory | Allocator pressure across the process |
+| Dropped/coalesced/rejected messages | Are overload policies enforced? |
+| Client disconnects/idle timeouts | Are slow consumers closed per policy? |
 
-Không nên ghi cả payload/tenant ID có cardinality không giới hạn vào metric labels. Có thể log channel ID hoặc correlation ID có kiểm soát cho phân tích sự cố.
+Do not put unbounded-cardinality payloads or tenant IDs into metric labels. Log controlled channel IDs or correlation IDs for incident investigation instead.
 
-### Direct memory không giảm ngay sau release chưa chắc là leak
+### Direct Memory Not Dropping Immediately After Release Is Not Always a Leak
 
-Netty pooled allocator có thể giữ memory để tái sử dụng. Kết luận leak phải dựa vào ownership/refcount, pending queue growth, leak detector và thời gian sử dụng thực tế, không chỉ nhìn RSS/direct memory một lần.
+Netty's pooled allocator may retain memory for reuse. Diagnosing leaks must rely on ownership/refcount, pending queue growth, the leak detector, and sustained runtime observation—not a single RSS/direct memory snapshot.
 
-## 21. Backpressure, rate limit và load shedding: ba lớp bảo vệ khác nhau
+## 21. Backpressure, Rate Limiting, and Load Shedding: Three Distinct Defenses
 
-**Backpressure** là phản ứng khi downstream hiện không đủ khả năng nhận thêm dữ liệu.
+**Backpressure** is the reaction when downstream currently lacks capacity to accept more data.
 
-**Rate limiting** chủ động giới hạn tốc độ, ví dụ tối đa 100 messages/s, ngay cả khi Channel vẫn writable.
+**Rate limiting** proactively caps rate, e.g. at most 100 messages/s, even while the Channel stays writable.
 
-**Load shedding** chủ động từ chối/giảm tải khi hệ thống vượt capacity, ví dụ server đang quá nhiều connections hoặc worker queue gần đầy.
+**Load shedding** actively rejects/drops load when the system exceeds capacity, e.g. too many connections or near-full worker queues.
 
-| Bảo vệ | Tín hiệu | Ví dụ hành động |
+| Protection | Signal | Example Action |
 | --- | --- | --- |
-| Outbound backpressure | `!channel.isWritable()` | Pause producer, không drain backlog |
-| Rate limit | Bytes/s hoặc messages/s quá quota | Delay/reject/coalesce messages |
-| Queue admission | App queued bytes vượt cap | Reject/dead-letter/persist |
-| Backend overload | Executor/database saturated | Shed load, trả lỗi, giảm concurrency |
-| Global memory budget | Pending buffers nhiều Channels quá lớn | Hạn chế connections/in-flight |
-| Read-side backpressure | Consumer không kịp xử lý inbound | Bounded queue, điều phối AUTO_READ |
+| Outbound backpressure | `!channel.isWritable()` | Pause producer, stop draining backlog |
+| Rate limit | Bytes/s or messages/s over quota | Delay/reject/coalesce messages |
+| Queue admission | App queued bytes exceed cap | Reject/dead-letter/persist |
+| Backend overload | Executor/database saturated | Shed load, return error, reduce concurrency |
+| Global memory budget | Pending buffers across Channels too high | Cap connections/in-flight |
+| Read-side backpressure | Consumer cannot keep up inbound | Bounded queue, coordinate `AUTO_READ` |
 
-### Ví dụ capacity theo số connections
+### Capacity Example by Connection Count
 
-Giả sử có 10.000 client Channels và mỗi Channel đặt high watermark **64 KiB**. Chỉ riêng phép nhân 10.000 × 64 KiB đã tương đương khoảng **625 MiB**. Nhưng watermark **không phải hard cap**, nên bộ nhớ thực có thể cao hơn do messages lớn, overhead, TLS, buffers trong OS và queues của application.
+Suppose you have 10,000 client Channels and each sets a high watermark of **64 KiB**. Just multiplying 10,000 × 64 KiB equals roughly **625 MiB**. Yet watermarks are **not a hard cap**, so actual memory can be higher due to oversized messages, overhead, TLS, OS buffers, and application queues.
 
-Do đó một watermark có vẻ nhỏ trên mỗi Channel có thể tạo tổng áp lực lớn khi số clients tăng. Cần tính **global budget** và đo ở workload thật.
+Thus a watermark that looks small per Channel can create huge aggregate pressure as client count scales. Calculate a **global budget** and measure under real workloads.
 
-### Chọn chính sách overflow theo loại dữ liệu
+### Choosing Overflow Policies by Data Type
 
-| Dữ liệu | Khi queue đầy |
+| Data | When Queue Is Full |
 | --- | --- |
-| Live telemetry | Có thể sample/drop/coalesce |
-| Presence/typing | Giữ trạng thái mới nhất |
-| Thông báo không cần đảm bảo giao | Drop có metrics |
-| Transaction event bắt buộc xử lý | Durable queue hoặc reject upstream |
-| RPC response | Fail/timeout request hoặc đóng connection theo policy |
-| Audit/security event | Không bỏ âm thầm; dùng storage/channel có capacity rõ |
+| Live telemetry | Can sample/drop/coalesce |
+| Presence/typing | Keep latest state |
+| Best-effort notifications | Drop with metrics |
+| Mandatory transaction events | Durable queue or reject upstream |
+| RPC responses | Fail/timeout request or close connection per policy |
+| Audit/security events | Do not drop silently; use storage/channel with explicit capacity |
 
-Một response của giao dịch không được tự drop chỉ vì producer nhận `isWritable() == false`. Điều tiết có thể đồng nghĩa làm chậm request intake, trả overload error hoặc đóng kết nối khi không còn khả năng phục vụ, tùy SLA.
+A transaction response must not simply be dropped just because the producer sees `isWritable() == false`. Throttling may mean slowing request intake, returning an overload error, or closing the connection when unable to serve, depending on SLA.
 
-## 22. Những sai lầm thường gặp với isWritable và writabilityChanged
+## 22. Common Mistakes with isWritable and writabilityChanged
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ kiểm tra `isWritable()` một lần khi connect | Không phản ứng lúc áp lực thay đổi | Kiểm tra mỗi bounded tick và callback event |
-| Chỉ đợi event trước khi gửi lần đầu | Không có event nếu trạng thái ban đầu writable | Khởi động producer trong channelActive/READY |
-| Không gọi `ctx.fireChannelWritabilityChanged()` | Handler downstream không nhận event | Propagate khi không cố tình consume |
-| Dùng `while(!channel.isWritable()) {}` | Busy-spin EventLoop | Pause và chờ callback |
-| Dùng `Thread.sleep()` để đợi writable | Chặn mọi Channel chia sẻ EventLoop | Schedule async, return callback |
-| Gọi `writeAndFlush()` vô hạn dù false | Buffer/direct memory tiếp tục tăng | Ngừng tạo/drain, áp dụng quota |
-| Nghĩ `isWritable() == true` có nghĩa peer ACK | Retry/commit logic sai | Application ACK/response riêng |
-| Nghĩ high watermark là hard memory cap | Một message khổng lồ vẫn vượt cap | Max frame/message/burst/queue bytes |
-| High và low bằng nhau hoặc gần nhau | Trạng thái dễ dao động | Chọn hysteresis hợp workload |
-| Dùng exact readableBytes để đo pending internal | Assertions sai do overhead/codec | Test transitions, đo quota riêng |
-| Đặt `option(...)` trên parent thay vì `childOption(...)` | Accepted Channels không được cấu hình như ý | Cấu hình childOption |
-| Đặt watermarks quá lớn cho hàng chục nghìn peers | Tổng pending memory quá cao | Global memory budget và tuning |
-| Bật `AUTO_READ=false` mà quên bật lại | Kết nối không tiến triển | Policy resume rõ, kiểm thử |
-| Bật AUTO_READ=true bất chấp policy khác | Bypass auth/quota/inbound protection | Phối hợp các điều kiện read |
-| Mỗi handler giữ một queue riêng không giới hạn | Memory tăng dù transport false | Shared bounded scheduler/admission |
-| Dùng `duplicate()` cho buffer lưu async | Use-after-release | copy/retainedDuplicate |
-| Release ByteBuf sau `writeAndFlush` | Double release | Outbound pipeline sở hữu |
-| Không dọn queued ByteBuf khi Channel close | Memory leak | Cleanup theo owner và lifecycle |
-| Gọi blocking backend trong event callback | EventLoop lag | Async worker/DTO, bounded queue |
-| Bỏ qua write future failures | Silently lost messages | Listener + error policy |
-| Xử lý parent HTTP/2 writable như mọi stream đều writable | Bỏ qua stream flow control | Kiểm tra per-stream/connection signals |
-| Đo `EmbeddedChannel.writeOutbound` rồi thấy luôn true | Flush quá nhanh, bỏ lỡ trạng thái | Dùng unflushed write hoặc controlled transport |
-| Gửi raw ByteBuf nhưng quên protocol framing | Peer không tách được messages | Thiết kế decoder/encoder ứng dụng |
-| Không đo thời gian unwritable | Khó phân biệt slow client và bug producer | Emit transition/duration metrics |
+| Checking `isWritable()` only once at connect | Fails to react when pressure changes | Check every bounded tick and event callback |
+| Waiting solely for the first writable event | No event fires if initially writable | Start producer on `channelActive`/READY |
+| Forgetting `ctx.fireChannelWritabilityChanged()` | Downstream handlers miss the event | Propagate unless intentionally consuming |
+| Using `while(!channel.isWritable()) {}` | Busy-spins the EventLoop | Pause and wait for callback |
+| Using `Thread.sleep()` to wait for writable | Blocks all Channels sharing the EventLoop | Schedule async, return from callback |
+| Calling `writeAndFlush()` unboundedly when false | Buffers/direct memory keep growing | Stop generating/draining, apply quotas |
+| Thinking `isWritable() == true` means peer ACKed | Broken retry/commit logic | Separate application ACK/response |
+| Thinking high watermark is a hard memory cap | One huge message still blows past cap | Max frame/message/burst/queue bytes |
+| High and low equal or too close | State oscillates rapidly | Choose workload-appropriate hysteresis |
+| Using exact `readableBytes` to measure internal pending | Brittle assertions due to overhead/codec | Test transitions, track private quotas |
+| Setting `option(...)` on parent instead of `childOption(...)` | Accepted Channels miss intended config | Configure `childOption` |
+| Setting watermarks too large for tens of thousands of peers | Excessive aggregate pending memory | Global memory budget and tuning |
+| Setting `AUTO_READ=false` and forgetting to re-enable | Connection stalls forever | Explicit resume policy and tests |
+| Setting `AUTO_READ=true` ignoring other policies | Bypasses auth/quota/inbound protection | Coordinate read conditions |
+| Each handler holds its own unbounded queue | Memory grows despite false transport | Shared bounded scheduler/admission |
+| Using `duplicate()` for async-stored buffers | Use-after-release | `copy`/`retainedDuplicate` |
+| Releasing ByteBuf after `writeAndFlush` | Double release | Outbound pipeline owns it |
+| Not cleaning queued ByteBufs on Channel close | Memory leak | Owner/lifecycle cleanup |
+| Calling blocking backend in event callback | EventLoop lag | Async worker/DTO, bounded queue |
+| Ignoring write future failures | Silently lost messages | Listener + error policy |
+| Treating parent HTTP/2 writable as all streams writable | Ignores stream flow control | Check per-stream/connection signals |
+| Measuring `EmbeddedChannel.writeOutbound` and always seeing true | Flushes too fast, misses state | Use unflushed writes or controlled transport |
+| Sending raw ByteBuf without protocol framing | Peer cannot split messages | Design application decoder/encoder |
+| Not measuring unwritable duration | Hard to distinguish slow clients from producer bugs | Emit transition/duration metrics |
 
-## 23. Tình huống thiết kế: server live dashboard nhiều clients
+## 23. Design Case Study: Multi-Client Live Dashboard Server
 
-**Bối cảnh:** một service Netty phát số liệu realtime cho 20.000 kết nối. Có clients trên LAN đọc nhanh và clients mạng di động có nhiều thời điểm đọc rất chậm. Mỗi client hiển thị **snapshot trạng thái mới nhất**, không yêu cầu nhận mọi snapshot lịch sử.
+**Context:** a Netty service streams real-time metrics to 20,000 connections. LAN clients read fast while cellular clients often read very slowly. Each client displays the **latest state snapshot**, without needing every historical snapshot.
 
-### Thiết kế nên chọn
+### Recommended Design
 
-- Không enqueue một snapshot mới cho mọi client bất kể `isWritable()`.
-- Mỗi client chỉ giữ **snapshot mới nhất chưa gửi** hoặc lưu ID để tái tạo snapshot khi có capacity.
-- Đặt watermark low/high phù hợp kích thước frame/snapshot.
-- Khi unwritable, pause producer dành cho client đó; những clients khác vẫn phục vụ.
-- Khi writable trở lại, phát snapshot mới nhất theo bounded budget.
-- Đặt maximum pending seconds; peer quá chậm có thể bị disconnect.
-- Áp dụng hạn mức global connections, CPU encode, per-tenant bytes/s và tổng outbound memory.
-- Nếu dùng WebSocket, còn cần max frame/message length và proper close/control handling.
+- Do not enqueue a new snapshot for every client regardless of `isWritable()`.
+- Keep only the **latest unsent snapshot** per client, or store an ID to reconstruct the snapshot when capacity opens.
+- Set low/high watermarks appropriate to frame/snapshot size.
+- When unwritable, pause the producer for that client; other clients continue being served.
+- When writable again, emit the latest snapshot within a bounded budget.
+- Enforce maximum pending seconds; overly slow peers can be disconnected.
+- Apply limits on global connections, encoding CPU, per-tenant bytes/s, and total outbound memory.
+- If using WebSocket, also enforce max frame/message length and proper close/control handling.
 
-### Tại sao không lưu toàn bộ lịch sử vào memory của Channel?
+### Why Not Store Full History in Channel Memory?
 
-Nếu mỗi client nhận 100 snapshots/s và phải lưu chờ trong một phút, đó là 6.000 snapshots trên một Channel. Với 20.000 clients, backlog có thể lên đến hàng trăm triệu objects. Trong khi dashboard chỉ cần **giá trị hiện tại**, lịch sử được lưu ở hệ thống dữ liệu riêng nếu sản phẩm yêu cầu.
+If each client receives 100 snapshots/s and buffers one minute's worth, that is 6,000 snapshots per Channel. Across 20,000 clients, the backlog could reach hundreds of millions of objects. Meanwhile, the dashboard only needs the **current value**; history belongs in a separate data store if the product requires it.
 
-### Nếu dữ liệu là tài chính bắt buộc không được mất?
+### What If the Data Is Loss-Intolerant Financial Data?
 
-Lúc đó chọn kiến trúc khác: data phải có journal/durable queue và consumer offsets, còn Channel chỉ là một delivery path. Khi Channel unwritable, source có thể pause hoặc disconnect; tiến độ phải được lưu để client reconnect/resume. Không nhầm TCP write future success với financial event đã được client xử lý.
+Then choose a different architecture: data needs a journal/durable queue and consumer offsets, while the Channel is only a delivery path. When the Channel is unwritable, the source can pause or disconnect; progress must be persisted so the client can reconnect/resume. Never mistake TCP write future success for a client-processed financial event.
 
-## 24. Bài tập vận dụng
+## 24. Review Exercises
 
-1. **`Channel.isWritable() == true` có nghĩa peer đã đọc mọi byte chưa?** Không. Nó là tín hiệu về outbound writability của Netty, không phải ACK của peer application.
-2. **Vì sao cần high và low?** Để tạo hysteresis, tránh pause/resume dao động liên tục gần một ngưỡng.
-3. **Một message 4 MiB được write khi high watermark 64 KiB. Có bị tự động cắt còn 64 KiB?** Không. Watermark không phải giới hạn kích thước message.
-4. **Khi Channel từ writable chuyển unwritable, callback nào phát?** `channelWritabilityChanged()`; handler nên pause producer và propagate event khi thích hợp.
-5. **Nếu handler không gọi `ctx.fireChannelWritabilityChanged()` thì sao?** Handlers downstream có thể không được thông báo thay đổi writability.
-6. **Tại sao không đợi writable bằng Thread.sleep?** Nó chặn EventLoop và ngăn I/O của những Channel khác tiến triển.
-7. **Khi Channel unwritable, có nên release những ByteBuf đã write vào outbound pipeline không?** Không. Chúng đã được bàn giao. Chỉ cleanup references mà application/queue còn sở hữu.
-8. **Queue lưu ByteBuf nhưng Channel đóng trước khi dequeue. Ai release?** Queue/owner ứng dụng phải release.
-9. **Producer chỉ hoạt động nếu có event writable lần đầu. Có sai không?** Có thể sai: trạng thái ban đầu đã writable nhưng không có event chuyển trạng thái. Khởi động ở channelActive/READY.
-10. **`bytesBeforeUnwritable()` có phải số byte chính xác có thể write an toàn?** Không, chỉ là snapshot/ước lượng liên quan pending buffer và writability.
-11. **`flush()` có đồng nghĩa peer xử lý dữ liệu không?** Không. Phải có application ACK/response nếu cần.
-12. **Đặt childOption và option khác nhau ở đâu?** childOption dùng cho accepted child Channels; option áp dụng listening Channel.
-13. **Nếu downstream proxy không writable, upstream nên làm gì?** Tạm dừng/giảm đọc upstream có kiểm soát, quota pending messages và resume khi downstream có capacity.
-14. **Nếu client không đọc nhưng server vẫn tạo dữ liệu vào LinkedList vô hạn, watermark có cứu được không?** Không. Application queue không tự bị giới hạn bởi outbound watermark.
-15. **Một HTTP/2 parent TCP Channel writable có nghĩa mọi stream đều gửi được không?** Không. HTTP/2 flow control ở stream và connection có thể giới hạn.
-16. **Một WebSocket client chậm có thể nhận mọi notifications nếu server cứ writeAndFlush không?** Không được đảm bảo; cần bounded outbound queue và slow-client policy.
-17. **Một EmbeddedChannel test gọi writeOutbound và luôn thấy writable. Tại sao?** Helper có thể flush và dọn pending bytes trước thời điểm kiểm tra; dùng unflushed write để quan sát state.
-18. **Backpressure và rate limiting có giống nhau không?** Không. Backpressure phản ứng với downstream saturation; rate limit áp dụng quota tốc độ.
-19. **Channel active nhưng writability false có phải đã đóng?** Không. Channel có thể đang chờ pending writes giảm.
-20. **Nếu write future thành công, có thể xóa một transaction khỏi durable queue ngay không?** Chỉ khi business protocol/contract cho phép; thường cần application ACK/idempotency.
+1. **Does `Channel.isWritable() == true` mean the peer has read every byte?** No. It is a signal of Netty's outbound writability, not a peer application ACK.
+2. **Why do we need both high and low?** To create hysteresis, preventing pause/resume from oscillating rapidly near one threshold.
+3. **A 4 MiB message is written when high watermark is 64 KiB. Is it automatically split to 64 KiB?** No. Watermarks are not a message size limit.
+4. **When a Channel moves from writable to unwritable, which callback fires?** `channelWritabilityChanged()`; the handler should pause the producer and propagate the event when appropriate.
+5. **What happens if a handler omits `ctx.fireChannelWritabilityChanged()`?** Downstream handlers may not be notified of the writability change.
+6. **Why not wait for writable using `Thread.sleep`?** It blocks the EventLoop and stalls I/O on all other Channels sharing it.
+7. **When a Channel is unwritable, should you release `ByteBuf` instances already written to the outbound pipeline?** No. They have already been handed over. Only clean up references still owned by the application/queue.
+8. **A queue holds `ByteBuf` instances, and the Channel closes before dequeueing. Who releases them?** The application queue/owner must release them.
+9. **A producer only starts running upon receiving an initial writable event. Is that wrong?** Potentially wrong: the initial state is already writable, so no transition event fires. Start in `channelActive`/READY.
+10. **Is `bytesBeforeUnwritable()` the exact number of bytes safe to write?** No, it is only a snapshot/estimate related to the pending buffer and writability.
+11. **Does `flush()` mean the peer processed the data?** No. Use application ACKs/responses if required.
+12. **How do `childOption` and `option` differ?** `childOption` applies to accepted child Channels; `option` applies to the listening Channel.
+13. **If a proxy downstream is unwritable, what should upstream do?** Pause/throttle upstream reads in a controlled way, bound pending messages, and resume when downstream has capacity.
+14. **If a client stops reading while the server keeps pushing into an unbounded `LinkedList`, can watermarks save it?** No. Application queues are not automatically bounded by outbound watermarks.
+15. **Does a writable HTTP/2 parent TCP Channel mean every stream can send?** No. HTTP/2 stream and connection flow control can still restrict sending.
+16. **Can a slow WebSocket client receive every notification if the server just calls `writeAndFlush`?** Not guaranteed; you need a bounded outbound queue and a slow-client policy.
+17. **An `EmbeddedChannel` test calls `writeOutbound` and always sees writable. Why?** That helper may flush and drain pending bytes before the check; use unflushed writes to observe the state.
+18. **Are backpressure and rate limiting the same?** No. Backpressure reacts to downstream saturation; rate limiting enforces speed quotas.
+19. **Is an active Channel with writability false already closed?** No. The Channel may just be waiting for pending writes to drain.
+20. **If a write future succeeds, can you immediately delete a transaction from a durable queue?** Only if the business protocol/contract allows it; usually an application ACK/idempotency is required.
 
-### Bài tập lập trình
+### Coding Exercises
 
-**Bài A:** thay `PacedSendHandler` thành producer gửi frame định dạng length-prefixed 4 byte + payload. Vẫn giữ max 1 chunk/tick, không blocking và có cleanup timer.
+**Exercise A:** modify `PacedSendHandler` into a producer sending 4-byte length-prefixed frames + payload. Keep max 1 chunk/tick, non-blocking, with timer cleanup.
 
-**Bài B:** thêm metrics `writabilityTransitionsToFalse`, `writabilityTransitionsToTrue`, `totalPausedNanos`; kiểm tra không log mỗi tick làm EventLoop chậm.
+**Exercise B:** add `writabilityTransitionsToFalse`, `writabilityTransitionsToTrue`, and `totalPausedNanos` metrics; ensure you do not log on every tick and slow down the EventLoop.
 
-**Bài C:** viết một `EmbeddedChannel` test dùng unflushed write để ép Channel unwritable và xác nhận hai handlers liên tiếp đều nhận event khi handler đầu propagate.
+**Exercise C:** write an `EmbeddedChannel` test using unflushed writes to force the Channel unwritable and confirm two consecutive handlers both receive the event when the first propagates it.
 
-**Bài D:** triển khai bounded queue có `maxQueuedBytes` và `maxQueuedMessages`. Kiểm tra các trường hợp queue reject, Channel close và cancel một message trước write để không leak ByteBuf.
+**Exercise D:** implement a bounded queue with `maxQueuedBytes` and `maxQueuedMessages`. Test queue rejection, Channel close, and cancelling a message before writing to ensure zero `ByteBuf` leaks.
 
-**Bài E:** triển khai proxy relay và xác minh `AUTO_READ` của upstream chỉ được resume khi downstream writable **và** policy ứng dụng cho phép.
+**Exercise E:** implement a proxy relay and verify upstream `AUTO_READ` resumes only when downstream is writable **and** application policy allows it.
 
-## 25. Checklist triển khai isWritable và channelWritabilityChanged
+## 25. Implementation Checklist for isWritable and channelWritabilityChanged
 
-- [ ] Cấu hình `WRITE_BUFFER_WATER_MARK` low/high phù hợp workload.
-- [ ] Với server, đặt `childOption(...)` đúng cho accepted Channels.
-- [ ] Hiểu high/low tạo hysteresis, watermark không phải hard cap.
-- [ ] Khởi động producer ở trạng thái READY, không chỉ trông đợi event lần đầu.
-- [ ] Trước mỗi bounded burst/tick, kiểm tra `isActive()` và `isWritable()`.
-- [ ] Pause producer khi `isWritable() == false`.
-- [ ] Resume producer khi writability event báo true và policy khác cũng cho phép.
-- [ ] Propagate `ctx.fireChannelWritabilityChanged()` nếu handler không độc quyền consume.
-- [ ] Không spin/sleep/await/sync trong EventLoop.
-- [ ] Giới hạn messages/bytes/time trên mỗi drain burst.
-- [ ] Dùng bounded queue có max bytes và max item count.
-- [ ] Có reject/drop/coalesce/persist policy theo semantics nghiệp vụ.
-- [ ] Release ByteBuf chưa write khi queue reject/cancel/close.
-- [ ] Không release ByteBuf đã bàn giao vào write pipeline.
-- [ ] Ghi nhận write future failures và cleanup pending app requests.
-- [ ] Có handlerRemoved/channelInactive cleanup cho timer và producer.
-- [ ] Không dùng `isWritable()` thay cho TLS handshake/authorization hoặc peer ACK.
-- [ ] Nếu dùng `AUTO_READ`, có state controller chung và resume policy.
-- [ ] Phân biệt inbound flow control, outbound backpressure và rate limiting.
-- [ ] Kiểm tra per-stream flow control nếu sử dụng HTTP/2.
-- [ ] Đặt riêng WebSocket frame/message limits và outbound queue budget.
-- [ ] Theo dõi writability transitions, thời gian pause, queue bytes và EventLoop lag.
-- [ ] Test EmbeddedChannel unflushed write/flush và cleanup ByteBuf.
-- [ ] Chạy slow-consumer integration test, multi-client load test và shutdown test.
+- [ ] Configure `WRITE_BUFFER_WATER_MARK` low/high appropriate to the workload.
+- [ ] For servers, configure `childOption(...)` properly for accepted Channels.
+- [ ] Understand high/low create hysteresis and watermarks are not a hard cap.
+- [ ] Start the producer in READY state rather than only waiting for a first transition event.
+- [ ] Before each bounded burst/tick, check `isActive()` and `isWritable()`.
+- [ ] Pause the producer when `isWritable() == false`.
+- [ ] Resume the producer when the writability event reports true and other policies allow.
+- [ ] Propagate `ctx.fireChannelWritabilityChanged()` unless the handler exclusively consumes it.
+- [ ] Never spin/sleep/await/sync on the EventLoop.
+- [ ] Cap messages/bytes/time per drain burst.
+- [ ] Use bounded queues with max bytes and max item count.
+- [ ] Define reject/drop/coalesce/persist policies matching business semantics.
+- [ ] Release unwritten `ByteBuf` instances on queue reject/cancel/close.
+- [ ] Never release a `ByteBuf` already handed off into the write pipeline.
+- [ ] Record write future failures and clean up pending app requests.
+- [ ] Clean up timers and producers in `handlerRemoved`/`channelInactive`.
+- [ ] Never substitute `isWritable()` for TLS handshake/authorization or peer ACKs.
+- [ ] If using `AUTO_READ`, maintain a shared state controller and resume policy.
+- [ ] Distinguish inbound flow control, outbound backpressure, and rate limiting.
+- [ ] Check per-stream flow control if using HTTP/2.
+- [ ] Configure separate WebSocket frame/message limits and outbound queue budgets.
+- [ ] Monitor writability transitions, pause duration, queue bytes, and EventLoop lag.
+- [ ] Test `EmbeddedChannel` unflushed write/flush and `ByteBuf` cleanup.
+- [ ] Run slow-consumer integration tests, multi-client load tests, and shutdown tests.
 
-## 26. Tổng kết
+## 26. Summary
 
-`Channel.isWritable()` cho ứng dụng biết **tại thời điểm hiện tại**, Channel có thể tiếp nhận thêm outbound writes theo tín hiệu writability của Netty hay không. Khi lượng pending outbound writes vượt high watermark, Channel có thể chuyển unwritable. Sau khi pending giảm xuống dưới low watermark, Channel có thể writable trở lại; `channelWritabilityChanged()` thông báo sự chuyển trạng thái đó cho pipeline.
+`Channel.isWritable()` tells the application **at the current moment** whether the Channel can accept additional outbound writes under Netty's writability signaling. When pending outbound writes exceed the high watermark, the Channel can become unwritable. Once pending drops below the low watermark, the Channel can become writable again; `channelWritabilityChanged()` notifies the pipeline of that state transition.
 
-Tuy vậy, một ứng dụng an toàn không dừng ở việc kiểm tra boolean. Nó phải **ngừng tạo thêm dữ liệu khi bị nghẽn**, resume bằng callback, giới hạn burst/queue, xử lý write futures và quản lý vòng đời `ByteBuf`. Với nhiều connections, TLS, HTTP/2, WebSocket hoặc TCP relay, cần thêm per-stream flow control, inbound admission, memory budget và business semantics.
+Still, a safe application does not stop at checking a boolean. It must **stop generating more data under congestion**, resume via callbacks, bound bursts/queues, handle write futures, and manage the `ByteBuf` lifecycle. With multiple connections, TLS, HTTP/2, WebSocket, or TCP relays, you also need per-stream flow control, inbound admission, memory budgets, and business semantics.
 
-**Ghi nhớ:** **`isWritable()` là tín hiệu backpressure, không phải xác nhận peer đã nhận và không phải giới hạn bộ nhớ cứng.** Dùng `WRITE_BUFFER_WATER_MARK` để đặt high/low, `channelWritabilityChanged()` để pause/resume producer, và bounded queues cùng kiểm thử slow consumer để một kết nối chậm không làm nghẽn `EventLoop` hay cạn bộ nhớ của cả Netty service.
-
-
+**Takeaway:** **`isWritable()` is a backpressure signal, not proof of peer receipt and not a hard memory cap.** Use `WRITE_BUFFER_WATER_MARK` to set high/low, `channelWritabilityChanged()` to pause/resume producers, and bounded queues plus slow-consumer testing so a single slow connection cannot stall the `EventLoop` or exhaust memory across the entire Netty service.

@@ -1,43 +1,43 @@
-# Phiên bản luật
+# Rule Versioning
 
-Trong một hệ thống dùng ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL) để mô tả luật và quyết định, luật thường thay đổi theo yêu cầu nghiệp vụ, chính sách, hợp đồng hoặc quy định. Một điều kiện đủ điều kiện có thể được điều chỉnh, ngưỡng phê duyệt có thể thay đổi, cách tính phí có thể được cập nhật hoặc một luật mới có thể thay thế luật cũ. **Phiên bản luật (rule versioning)** là cách quản lý các lần thay đổi đó để hệ thống biết chính xác nội dung nào được áp dụng, vào thời điểm nào, trong phạm vi nào và bởi ai.
+In a system using a Domain-Specific Language (DSL) to describe rules and decisions, rules frequently change with business requirements, policies, contracts, or regulations. An eligibility condition may be adjusted, an approval threshold shifted, a fee calculation updated, or a new rule may replace an old one. **Rule versioning** is how those changes are managed so the system knows exactly which content applies, at what time, within which scope, and by whom.
 
-Nếu chỉ ghi đè nội dung luật hiện tại, hệ thống sẽ khó giải thích một quyết định cũ được đưa ra dựa trên quy tắc nào. Nếu lưu nhiều bản sao mà không có quy tắc chọn phiên bản, hai môi trường có thể thực thi hai kết quả khác nhau. Một cơ chế versioning cần xác định danh tính ổn định của luật, lịch sử revision bất biến, trạng thái phát hành, thời gian hiệu lực, quan hệ giữa các luật trong một ruleset, chính sách tương thích và cách triển khai hoặc quay lui.
+Simply overwriting current rule content makes it hard to explain which rules produced an older decision. Storing multiple copies without version-selection rules can cause two environments to compute different results. A versioning mechanism must define stable rule identities, immutable revision histories, release statuses, effective intervals, relationships across rules in a ruleset, compatibility policies, and deployment or rollback procedures.
 
-Phiên bản luật không chỉ là một con số gắn vào tên tệp. Nó là một phần của hợp đồng thực thi quyết định. Mỗi kết quả quan trọng cần có khả năng truy ngược về phiên bản luật, bộ luật, dữ liệu đầu vào và engine đã tạo ra kết quả đó.
+Rule versioning is not just a number appended to a filename. It is part of the decision execution contract. Every critical outcome must be traceable back to the exact rule version, ruleset, input data, and engine that produced it.
 
-## 1. Vì sao cần phiên bản luật?
+## 1. Why Is Rule Versioning Needed?
 
-Luật nghiệp vụ có vòng đời dài và thường thay đổi độc lập với mã ứng dụng. Ví dụ, hệ thống phê duyệt đơn vay có thể áp dụng các ngưỡng khác nhau theo chính sách từng giai đoạn:
+Business rules have long lifecycles and often evolve independently of application code. For example, a loan approval system might apply different thresholds across policy periods:
 
-- Trước ngày 1 tháng 1, khoản vay trên 100 triệu cần hai cấp phê duyệt.
-- Từ ngày 1 tháng 1, ngưỡng được nâng lên 150 triệu.
-- Một nhóm khách hàng doanh nghiệp được áp dụng chính sách riêng.
-- Một quyết định cũ vẫn cần được giải thích theo chính sách tại thời điểm quyết định được tạo.
+- Before January 1, loans above 100 million required two approval tiers.
+- Starting January 1, the threshold was raised to 150 million.
+- A corporate customer segment receives a dedicated policy.
+- An older decision must still be explainable under the policy active when that decision was created.
 
-Nếu chỉ lưu nội dung luật mới nhất, không thể tái tạo chính xác quyết định cũ. Versioning giúp:
+Storing only the latest rule content makes accurately reproducing historical decisions impossible. Versioning helps:
 
-- Giữ lịch sử thay đổi và lý do thay đổi.
-- Xác định luật nào được áp dụng tại một thời điểm.
-- Thử nghiệm luật mới trước khi phát hành.
-- Triển khai có kiểm soát theo môi trường hoặc nhóm người dùng.
-- Quay lui về phiên bản đã biết là hoạt động đúng.
-- Tái hiện và kiểm toán một quyết định đã xảy ra.
-- Quản lý phụ thuộc giữa các luật và ruleset.
-- Hỗ trợ nhiều phiên bản chính sách cùng tồn tại.
-- Phân biệt lỗi trong nội dung luật với lỗi do dữ liệu hoặc engine.
+- Preserve change history and rationale.
+- Determine which rules apply at a given point in time.
+- Test new rules prior to release.
+- Deploy in a controlled manner by environment or user cohort.
+- Roll back to a known-good version.
+- Reproduce and audit a past decision.
+- Manage dependencies among rules and rulesets.
+- Support multiple policy versions coexisting concurrently.
+- Distinguish bugs in rule content from bugs in data or the engine.
 
-Versioning đặc biệt quan trọng trong tài chính, bảo hiểm, thuế, định giá, phân quyền, tuân thủ và các hệ thống mà quyết định cần được giải thích sau nhiều tháng hoặc nhiều năm.
+Versioning is especially important in finance, insurance, taxation, pricing, access control, compliance, and systems where decisions must be explained months or years later.
 
-## 2. Phân biệt luật, revision và ruleset
+## 2. Distinguishing Rules, Revisions, and Rulesets
 
-Trước khi thiết kế versioning, cần phân biệt ba khái niệm:
+Before designing versioning, distinguish three concepts:
 
-- **Rule identity:** định danh ổn định của một luật xuyên suốt các lần chỉnh sửa.
-- **Rule version/revision:** một bản nội dung cụ thể của luật tại một thời điểm trong lịch sử.
-- **Ruleset version:** một tập hợp có phiên bản gồm nhiều luật, thứ tự áp dụng, cấu hình và phụ thuộc.
+- **Rule identity:** the stable identifier of a rule across edits.
+- **Rule version/revision:** a specific content snapshot of a rule at a point in history.
+- **Ruleset version:** a versioned collection of multiple rules, application order, configurations, and dependencies.
 
-Ví dụ:
+Example:
 
 ~~~text
 Rule ID: credit.high_value_review
@@ -58,15 +58,15 @@ Version: 4.2
     credit.risk_score@5
 ~~~
 
-Rule ID giữ nguyên khi ý nghĩa nghiệp vụ của luật tiếp tục được phát triển. Revision mới biểu diễn nội dung mới. Ruleset version xác định tổ hợp luật chính xác mà một lần đánh giá sử dụng.
+The Rule ID remains unchanged as the rule's business meaning evolves. New revisions represent updated content. The ruleset version pins the exact combination of rules used by an evaluation.
 
-Nếu chỉ version từng luật mà không version ruleset, có thể không biết tổ hợp nào đã được triển khai cùng nhau. Ngược lại, chỉ version ruleset mà không lưu revision từng luật sẽ làm khó việc tái sử dụng hoặc so sánh thay đổi của một luật cụ thể.
+Versioning only individual rules without versioning the ruleset can make it unclear which combination was deployed together. Conversely, versioning only the ruleset without storing individual rule revisions makes reusing or comparing changes to a specific rule difficult.
 
-## 3. Định danh ổn định cho luật
+## 3. Stable Identifiers for Rules
 
-Một luật cần ID ổn định, không phụ thuộc vào vị trí dòng, tên hiển thị hoặc thứ tự trong tệp.
+A rule needs a stable ID independent of line numbers, display names, or file order.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "credit.high_value_review" {
@@ -75,7 +75,7 @@ rule "credit.high_value_review" {
 }
 ~~~
 
-ID có thể được cấu thành từ namespace, module và tên logic:
+IDs can be composed from namespace, module, and logical name:
 
 ~~~text
 credit.high_value_review
@@ -84,47 +84,47 @@ access.admin_approval
 shipping.remote_area_surcharge
 ~~~
 
-Các nguyên tắc đặt ID:
+ID naming principles:
 
-- Không tái sử dụng ID của luật đã bị loại bỏ cho một ý nghĩa khác.
-- Không tạo ID từ số dòng hoặc vị trí trong tệp.
-- Xác định quy tắc phân biệt chữ hoa/thường.
-- Có namespace để tránh va chạm giữa module hoặc tổ chức.
-- Đổi tên hiển thị không nhất thiết phải đổi ID.
-- Nếu ý nghĩa nghiệp vụ thay đổi căn bản, cân nhắc tạo ID mới và đánh dấu luật cũ được thay thế.
-- Giữ alias hoặc migration mapping khi cần tương thích với tham chiếu cũ.
+- Never reuse a retired rule's ID for a different meaning.
+- Never derive IDs from line numbers or positions in a file.
+- Specify case-sensitivity rules.
+- Use namespaces to avoid collisions across modules or organizations.
+- Renaming a display name need not change the ID.
+- If the business meaning changes fundamentally, consider creating a new ID and marking the old rule as superseded.
+- Retain aliases or migration mappings when compatibility with old references is needed.
 
-ID ổn định giúp decision trace, audit log, ruleset manifest và công cụ quản trị liên kết được các revision với nhau.
+Stable IDs allow decision traces, audit logs, ruleset manifests, and governance tools to link revisions together.
 
-## 4. Version là gì và có cần SemVer không?
+## 4. What Is a Version and Is SemVer Needed?
 
-Version có thể được biểu diễn bằng số nguyên tăng dần, chuỗi có cấu trúc hoặc revision ID duy nhất.
+Versions can be represented by incrementing integers, structured strings, or unique revision IDs.
 
-Một số dạng thường gặp:
+Common representations:
 
-| Cách biểu diễn | Ví dụ | Đặc điểm |
+| Representation | Example | Characteristics |
 |---|---|---|
-| Số revision | 1, 2, 3 | Đơn giản, dễ so sánh trong một rule ID |
-| SemVer | 2.1.0 | Thể hiện mức thay đổi tương thích |
-| Timestamp | 2026-11-15T10:30Z | Dễ nhận biết thời điểm tạo, không tự nói lên thứ tự phát hành |
-| UUID/revision hash | r-8f3a... | Định danh duy nhất, khó đọc với con người |
-| Version label | 2026-policy-a | Dễ gắn với chu kỳ nghiệp vụ |
+| Revision number | 1, 2, 3 | Simple, easy to compare within one rule ID |
+| SemVer | 2.1.0 | Expresses compatibility level of changes |
+| Timestamp | 2026-11-15T10:30Z | Easy to recognize creation time; does not automatically imply release order |
+| UUID/revision hash | r-8f3a... | Globally unique identifier, hard for humans to read |
+| Version label | 2026-policy-a | Easy to tie to business cycles |
 
-SemVer (Semantic Versioning) thường dùng dạng MAJOR.MINOR.PATCH:
+SemVer (Semantic Versioning) typically uses `MAJOR.MINOR.PATCH`:
 
-- MAJOR: thay đổi không tương thích theo hợp đồng đã công bố.
-- MINOR: bổ sung khả năng theo cách tương thích.
-- PATCH: sửa lỗi mà không chủ ý thay đổi hợp đồng.
+- `MAJOR`: incompatible changes to the published contract.
+- `MINOR`: backward-compatible capability additions.
+- `PATCH`: bug fixes that do not intentionally alter the contract.
 
-Tuy nhiên, semantics của luật có thể thay đổi hành vi nghiệp vụ dù cấu trúc DSL không đổi. Ví dụ đổi ngưỡng từ 100 sang 150 là thay đổi hành vi, nhưng có thể không làm thay đổi kiểu dữ liệu hoặc schema. Vì vậy, không nên áp dụng SemVer máy móc. Cần định nghĩa rõ thế nào là breaking change đối với rule consumer.
+However, rule semantics can change business behavior even when DSL structure stays unchanged. For example, changing a threshold from 100 to 150 alters behavior without altering data types or schemas. Therefore, do not apply SemVer mechanically; clearly define what constitutes a breaking change for rule consumers.
 
-Một hệ thống có thể dùng revision số nguyên để lưu lịch sử nội bộ, còn dùng version label hoặc release version cho ruleset được công bố.
+A system may use integer revisions for internal history while using version labels or release versions for published rulesets.
 
-## 5. Nội dung của một Rule Revision
+## 5. Contents of a Rule Revision
 
-Một revision nên lưu nội dung đầy đủ và metadata đủ để xác định nguồn gốc, trạng thái và cách áp dụng.
+A revision should store complete content and metadata sufficient to determine provenance, status, and applicability.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 ruleId: credit.high_value_review
@@ -147,28 +147,28 @@ content: |
   }
 ~~~
 
-Các metadata quan trọng:
+Key metadata:
 
-- Rule ID và revision.
-- Trạng thái lifecycle.
-- Phiên bản grammar hoặc DSL.
-- Người tạo, người review và người phê duyệt.
-- Thời điểm tạo và thời điểm phát hành.
-- Lý do thay đổi.
-- Thời gian hiệu lực.
-- Phạm vi áp dụng như tenant, region, product hoặc channel.
-- Content hash hoặc signature.
-- Revision cha hoặc revision được thay thế.
-- Dependency và compatibility constraint.
-- Kết quả validation và test reference.
+- Rule ID and revision.
+- Lifecycle status.
+- Grammar or DSL version.
+- Author, reviewer, and approver.
+- Creation and release timestamps.
+- Reason for change.
+- Effective interval.
+- Applicability scope such as tenant, region, product, or channel.
+- Content hash or signature.
+- Parent revision or superseded revision.
+- Dependencies and compatibility constraints.
+- Validation results and test references.
 
-Không nên thay đổi nội dung của một revision đã phát hành. Nếu cần sửa, tạo revision mới. Điều này giúp mọi quyết định tham chiếu đến revision cũ vẫn có nghĩa ổn định.
+Do not mutate the content of a published revision. If edits are needed, create a new revision. This ensures decisions referencing old revisions retain stable meaning.
 
-## 6. Revision bất biến và lịch sử thay đổi
+## 6. Immutable Revisions and Change History
 
-Một quy tắc quan trọng là revision đã publish nên bất biến (immutable). Sau khi được phát hành, không chỉnh sửa nội dung tại chỗ. Mọi sửa đổi tạo revision mới.
+An important rule is that published revisions should be immutable. Once released, never edit content in place. Every modification produces a new revision.
 
-Ví dụ lịch sử:
+Example history:
 
 ~~~mermaid
 flowchart TD
@@ -179,26 +179,26 @@ flowchart TD
     E --> F[Revision 3: Draft]
 ~~~
 
-Nếu nội dung revision 1 bị ghi đè bằng nội dung revision 2, audit log chỉ cho biết có một lần sửa chứ không còn bản luật cũ để tái hiện quyết định. Một revision bất biến có thể được lưu bằng nội dung đầy đủ, content-addressed storage hoặc artifact repository.
+If revision 1's content were overwritten with revision 2's content, audit logs would show an edit occurred but would no longer have the old rule to reproduce past decisions. Immutable revisions can be stored with full content, content-addressed storage, or an artifact repository.
 
-Metadata quản trị có thể được cập nhật theo lifecycle, nhưng cần phân biệt trạng thái vận hành với nội dung revision. Ví dụ một revision có thể được đánh dấu deprecated sau này mà nội dung thực thi vẫn giữ nguyên.
+Governance metadata can be updated along the lifecycle, but operational status must be separated from revision content. For instance, a revision can later be marked `deprecated` while its executable content remains intact.
 
-## 7. Vòng đời của phiên bản luật
+## 7. Lifecycle of a Rule Version
 
-Một revision thường đi qua các trạng thái:
+A revision typically progresses through the following states:
 
-- **Draft:** đang soạn thảo, chưa được dùng cho quyết định chính thức.
-- **Validated:** vượt qua kiểm tra cú pháp, kiểu và quy tắc tĩnh.
-- **Tested:** đã chạy bộ kiểm thử theo yêu cầu.
-- **In review:** đang chờ người có thẩm quyền xem xét.
-- **Approved:** đã được phê duyệt.
-- **Scheduled:** đã lên lịch có hiệu lực trong tương lai.
-- **Published/Active:** được phép chọn để thực thi theo policy.
-- **Deprecated:** không nên dùng cho cấu hình mới nhưng vẫn có thể cần để tái hiện lịch sử.
-- **Retired:** không còn được chọn cho quyết định mới.
-- **Archived:** được lưu trữ theo chính sách retention.
+- **Draft:** under authoring, not yet used for official decisions.
+- **Validated:** passed syntax, type, and static rule checks.
+- **Tested:** executed required test suites.
+- **In review:** awaiting examination by authorized reviewers.
+- **Approved:** formally approved.
+- **Scheduled:** scheduled to take effect in the future.
+- **Published/Active:** eligible for selection and execution according to policy.
+- **Deprecated:** discouraged for new configurations, though still needed for historical replay.
+- **Retired:** no longer selected for new decisions.
+- **Archived:** retained per retention policy.
 
-Một sơ đồ trạng thái minh họa:
+An illustrative state diagram:
 
 ~~~mermaid
 stateDiagram-v2
@@ -216,55 +216,55 @@ stateDiagram-v2
     Retired --> Archived
 ~~~
 
-Không phải mọi tổ chức cần mọi trạng thái. Nhưng cần quy định ai có quyền chuyển trạng thái, điều kiện chuyển và thao tác nào được phép ở mỗi trạng thái.
+Not every organization needs every state. However, specify who can transition states, transition preconditions, and permitted operations in each state.
 
-### 7.1. Không đồng nhất Approved và Active
+### 7.1. Do Not Equate Approved with Active
 
-Approved nghĩa là nội dung đã được chấp thuận. Active nghĩa là phiên bản hiện được policy resolver chọn để thực thi trong một phạm vi và thời điểm. Một revision có thể được approved nhưng chưa đến ngày effectiveFrom, hoặc chỉ active ở một tenant thử nghiệm.
+`Approved` means the content has been accepted. `Active` means the version is currently selected by the policy resolver for execution within a scope and time. A revision can be approved yet not have reached its `effectiveFrom` date, or be active only in a pilot tenant.
 
-Tách hai khái niệm này giúp phê duyệt trước và triển khai sau.
+Separating these two concepts allows approving ahead of time and deploying later.
 
-### 7.2. Không xóa lịch sử đã phát hành
+### 7.2. Do Not Delete Published History
 
-Một revision retired vẫn có thể cần cho audit hoặc replay. Thường nên giữ nội dung và metadata theo retention policy thay vì xóa vật lý. Nếu có yêu cầu xóa dữ liệu cá nhân, cần tách dữ liệu nhạy cảm khỏi artifact luật và áp dụng chính sách lưu trữ phù hợp.
+A retired revision may still be needed for audits or replays. Typically, retain content and metadata according to retention policies rather than physically deleting them. If personal data deletion is required, separate sensitive data from rule artifacts and apply appropriate storage policies.
 
-## 8. Phiên bản DSL khác phiên bản luật
+## 8. DSL Version vs. Rule Version
 
-Phiên bản ngôn ngữ và phiên bản luật là hai trục độc lập.
+Language version and rule version are two independent axes.
 
-- **DSL language version:** grammar, type system và semantics của ngôn ngữ.
-- **Rule revision:** nội dung một luật nghiệp vụ.
-- **Ruleset version:** tổ hợp luật được phát hành.
-- **Rule schema version:** cấu trúc metadata hoặc input/output contract.
-- **Decision engine version:** phiên bản runtime đánh giá luật.
+- **DSL language version:** grammar, type system, and semantics of the language.
+- **Rule revision:** content of an individual business rule.
+- **Ruleset version:** collection of rules released together.
+- **Rule schema version:** metadata structure or input/output contract.
+- **Decision engine version:** runtime version evaluating rules.
 
-Ví dụ, revision 7 của một luật có thể được viết bằng DSL version 3, được đưa vào ruleset 4.2 và chạy trên engine 5.1.
+For example, revision 7 of a rule may be written in DSL version 3, included in ruleset 4.2, and executed on engine 5.1.
 
-Một thay đổi grammar không nhất thiết có nghĩa nội dung luật thay đổi. Ngược lại, một ngưỡng nghiệp vụ có thể thay đổi mà không cần nâng DSL language version.
+A grammar change does not necessarily mean rule content changed. Conversely, a business threshold can change without bumping the DSL language version.
 
-Manifest cần lưu các version độc lập này để có thể chọn parser và runtime phù hợp.
+Manifests should record these independent versions so compatible parsers and runtimes can be selected.
 
-## 9. Phiên bản hiệu lực và thời gian ghi nhận
+## 9. Effective Time vs. Transaction Time
 
-Trong rule management, cần phân biệt thời gian một revision được ghi vào hệ thống với thời gian nó có hiệu lực nghiệp vụ.
+In rule management, distinguish when a revision was recorded in the system from when it becomes effective in business operations.
 
-Hai khái niệm:
+Two concepts:
 
-- **Transaction time:** thời điểm hệ thống ghi nhận revision hoặc thay đổi.
-- **Valid time:** khoảng thời gian quy tắc được xem là có hiệu lực trong nghiệp vụ.
+- **Transaction time:** when the system recorded the revision or change.
+- **Valid time:** the time interval during which the rule is considered effective in business terms.
 
-Ví dụ, chính sách mới được phê duyệt ngày 15 tháng 11 nhưng chỉ có hiệu lực từ ngày 1 tháng 1 năm sau. Transaction time là tháng 11; valid time bắt đầu tháng 1.
+For example, a new policy is approved on November 15 but takes effect on January 1 of the next year. Transaction time is November; valid time begins in January.
 
-Điều này cho phép trả lời hai câu hỏi khác nhau:
+This enables answering two distinct questions:
 
-1. Hệ thống biết chính sách mới từ khi nào?
-2. Chính sách mới áp dụng cho các giao dịch nghiệp vụ từ khi nào?
+1. When did the system know about the new policy?
+2. From when does the new policy apply to business transactions?
 
-Với hệ thống cần audit lịch sử sâu, có thể dùng mô hình bitemporal lưu cả hai chiều thời gian.
+For systems requiring deep historical auditing, a bitemporal model can store both time dimensions.
 
-## 10. Effective date và khoảng hiệu lực
+## 10. Effective Dates and Validity Intervals
 
-Một revision có thể khai báo:
+A revision can declare:
 
 ~~~text
 rule "billing.late_fee" version 3 {
@@ -276,34 +276,34 @@ rule "billing.late_fee" version 3 {
 }
 ~~~
 
-Cần xác định rõ:
+Clearly specify:
 
-- effectiveFrom có bao gồm thời điểm bắt đầu không.
-- effectiveTo có bao gồm thời điểm kết thúc không.
-- Dùng timezone nào.
-- Ngày không có giờ được diễn giải theo timezone nào.
-- Khoảng hiệu lực có thể chồng lấn không.
-- Có cho phép khoảng trống không có revision active không.
-- Xử lý ngày nghỉ hoặc lịch nghiệp vụ như thế nào.
+- Whether `effectiveFrom` is inclusive of the start instant.
+- Whether `effectiveTo` is inclusive of the end instant.
+- Which timezone applies.
+- How date-only values are interpreted in that timezone.
+- Whether validity intervals may overlap.
+- Whether gaps with no active revision are allowed.
+- How holidays or business calendars are handled.
 
-Dùng khoảng nửa mở [from, to) thường giúp tránh hai phiên bản cùng hiệu lực tại một thời điểm biên. Ví dụ revision A kết thúc nhưng không bao gồm 1/1; revision B bắt đầu và bao gồm 1/1.
+Using half-open intervals `[from, to)` avoids two versions being effective simultaneously at a boundary instant. For example, revision A ends before (excluding) Jan 1; revision B starts at (including) Jan 1.
 
-Không nên so sánh ngày giờ bằng local timezone của máy chạy engine. Cần dùng timezone nghiệp vụ được cấu hình và biểu diễn instant một cách nhất quán.
+Do not compare timestamps using the local timezone of the host running the engine. Use a configured business timezone and represent instants consistently.
 
-## 11. Chọn revision khi thực thi
+## 11. Selecting Revisions at Runtime
 
-Khi đánh giá một quyết định, hệ thống cần chọn một revision phù hợp. Policy resolver có thể dùng:
+When evaluating a decision, the system must select an appropriate revision. The policy resolver may use:
 
 - Rule ID.
-- Ruleset hoặc policy name.
-- Thời điểm nghiệp vụ cần áp dụng.
-- Tenant, region, product, channel hoặc customer segment.
-- Revision được pin tường minh.
-- Compatibility với input schema và engine.
-- Trạng thái approved/published.
-- Priority hoặc scope specificity.
+- Ruleset or policy name.
+- Applicable business timestamp.
+- Tenant, region, product, channel, or customer segment.
+- Explicitly pinned revision.
+- Compatibility with input schema and engine.
+- Approved/published status.
+- Priority or scope specificity.
 
-Ví dụ logic:
+Example logic:
 
 ~~~text
 resolve(
@@ -314,25 +314,25 @@ resolve(
 )
 ~~~
 
-Kết quả nên là một revision cụ thể, không phải một con trỏ mơ hồ như latest nếu cần tái hiện quyết định sau này.
+The result should be a concrete revision, not an ambiguous pointer like `latest` if the decision must be reproducible later.
 
-### 11.1. Latest không phải lúc nào cũng đúng
+### 11.1. Latest Is Not Always Right
 
-Chọn revision mới nhất có thể phù hợp với môi trường phát triển, nhưng không phải lúc nào cũng phù hợp cho production. Một quyết định được tạo theo ngày nghiệp vụ quá khứ có thể phải dùng phiên bản hiệu lực tại ngày đó, dù hiện tại đã có phiên bản mới hơn.
+Picking the newest revision may suit development environments, but is not always right for production. A decision evaluated for a historical business date may need the version effective on that date, even if a newer version now exists.
 
-### 11.2. Pin version
+### 11.2. Version Pinning
 
-Một workflow hoặc sản phẩm có thể pin ruleset version cụ thể để tránh kết quả thay đổi bất ngờ giữa hai lần chạy. Pinning hữu ích cho batch processing, replay, test và quy trình cần tái lập.
+A workflow or product can pin a specific ruleset version to avoid unexpected outcome shifts between runs. Pinning is useful for batch processing, replays, tests, and processes requiring reproducibility.
 
-### 11.3. Resolution phải có kết quả rõ ràng
+### 11.3. Resolution Must Have a Clear Outcome
 
-Nếu không tìm được revision active, có nhiều revision cùng phù hợp hoặc dependency không tương thích, resolver nên trả lỗi hoặc trạng thái chưa xác định. Không nên âm thầm chọn revision đầu tiên trong danh sách.
+If no active revision is found, multiple revisions match ambiguously, or dependencies are incompatible, the resolver should return an error or undetermined status. Never silently pick the first revision in a list.
 
-## 12. Phiên bản từng luật và phiên bản ruleset
+## 12. Per-Rule Versioning and Ruleset Versioning
 
-Một quyết định nghiệp vụ thường phụ thuộc nhiều luật. Quản lý riêng từng rule revision chưa đủ nếu cần tái hiện chính xác tập luật được chạy cùng nhau.
+A business decision typically depends on multiple rules. Versioning each rule individually is insufficient if exact co-executed rule sets must be reproduced.
 
-Ruleset version có thể chứa manifest cố định:
+A ruleset version can contain a fixed manifest:
 
 ~~~yaml
 rulesetId: credit-policy
@@ -350,21 +350,21 @@ rules:
     revision: 5
 ~~~
 
-Manifest này đóng vai trò snapshot. Nếu một luật riêng lẻ có revision mới, ruleset 4.2 vẫn giữ các revision cũ cho đến khi ruleset version mới được phát hành.
+This manifest acts as a snapshot. If an individual rule gets a new revision, ruleset 4.2 retains the older revisions until a new ruleset version is released.
 
-Lợi ích:
+Benefits:
 
-- Quyết định có thể được tái hiện với đúng tổ hợp luật.
-- Test có thể chạy trên snapshot cố định.
-- Triển khai giữa staging và production có thể dùng cùng manifest.
-- Rollback có thể trỏ về ruleset version trước.
-- Thay đổi một luật không tự động làm thay đổi mọi consumer.
+- Decisions can be reproduced with the exact combination of rules.
+- Tests can run against a fixed snapshot.
+- Staging and production deployments can use identical manifests.
+- Rollbacks can point to a previous ruleset version.
+- Modifying one rule does not automatically alter every consumer.
 
-## 13. Dependency giữa các luật
+## 13. Dependencies Between Rules
 
-Một luật có thể gọi hàm, tham chiếu decision table hoặc phụ thuộc kết quả từ luật khác. Dependency cần được version hóa hoặc ràng buộc rõ.
+A rule may call functions, reference decision tables, or depend on outputs from other rules. Dependencies must be versioned or explicitly constrained.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "credit.final_decision" {
@@ -376,68 +376,68 @@ rule "credit.final_decision" {
 }
 ~~~
 
-Nếu credit.final_decision revision 2 phụ thuộc credit.risk_score revision 4, nhưng resolver tự chọn risk_score revision 5, kết quả có thể thay đổi mà không có thay đổi ở final_decision. Có thể giải quyết bằng:
+If `credit.final_decision` revision 2 depends on `credit.risk_score` revision 4, yet the resolver automatically picks `risk_score` revision 5, outcomes can change without any change to `final_decision`. This can be addressed by:
 
-- Pin dependency revision.
-- Pin toàn bộ ruleset snapshot.
-- Khai báo version range tương thích và giải quyết thành lockfile.
-- Dùng contract test giữa các luật.
-- Ghi dependency resolution vào decision trace.
+- Pinning dependency revisions.
+- Pinning the entire ruleset snapshot.
+- Declaring compatible version ranges and resolving into a lockfile.
+- Using contract tests between rules.
+- Recording dependency resolution in decision traces.
 
-Với quyết định cần tái lập, dependency resolution cuối cùng nên được cố định trong ruleset manifest hoặc decision record.
+For decisions requiring reproducibility, final dependency resolution should be fixed in the ruleset manifest or decision record.
 
-## 14. Quy tắc tương thích (compatibility)
+## 14. Compatibility Rules
 
-Một revision mới có thể tương thích hoặc không tương thích với consumer hiện tại.
+A new revision may be compatible or incompatible with current consumers.
 
-Cần kiểm tra nhiều lớp:
+Check across multiple layers:
 
-- Input schema: field bắt buộc, kiểu và nullability.
-- Output contract: tên decision, action và kiểu kết quả.
-- DSL semantics: toán tử, hàm và cách xử lý null.
-- Runtime API: built-in function và extension.
-- Dependency: rule ID và revision được gọi.
-- Side effects: hành động mới hoặc thay đổi thứ tự.
-- Temporal semantics: effective date và timezone.
-- Error behavior: lỗi mới hoặc cách fallback khác.
+- Input schema: required fields, types, and nullability.
+- Output contract: decision names, actions, and result types.
+- DSL semantics: operators, functions, and null handling.
+- Runtime API: built-in functions and extensions.
+- Dependencies: called rule IDs and revisions.
+- Side effects: new actions or changed ordering.
+- Temporal semantics: effective dates and timezones.
+- Error behavior: new errors or altered fallback behavior.
 
-Ví dụ revision cũ trả:
+For example, an old revision returns:
 
 ~~~text
 decision: APPROVE | REJECT
 ~~~
 
-Revision mới thêm trạng thái:
+The new revision adds a status:
 
 ~~~text
 decision: APPROVE | REJECT | MANUAL_REVIEW
 ~~~
 
-Consumer chỉ xử lý hai trạng thái cũ có thể lỗi hoặc bỏ sót trường hợp mới. Đây là breaking change ở output contract dù DSL syntax vẫn hợp lệ.
+Consumers handling only the two old statuses may fail or mishandle the new case. This is a breaking change in the output contract even though DSL syntax remains valid.
 
-## 15. Backward và forward compatibility
+## 15. Backward and Forward Compatibility
 
-- **Backward compatibility:** consumer hoặc runtime mới có thể xử lý artifact/rule revision cũ.
-- **Forward compatibility:** consumer cũ có thể xử lý phiên bản mới trong phạm vi đã công bố, ví dụ giữ hoặc bỏ qua extension không ảnh hưởng semantics.
+- **Backward compatibility:** newer consumers or runtimes can process older artifacts/rule revisions.
+- **Forward compatibility:** older consumers can process newer versions within published bounds, such as preserving or ignoring extensions that do not affect semantics.
 
-Trong rule system, compatibility cần xem cả cấu trúc lẫn hành vi. Một revision có thể giữ nguyên schema nhưng thay đổi ngưỡng, nên vẫn là thay đổi hành vi quan trọng.
+In rule systems, compatibility covers both structure and behavior. A revision may preserve the schema while changing a threshold, remaining a major behavioral change.
 
-Một số chiến lược:
+Strategies:
 
-- Thêm field output tùy chọn thay vì đổi field hiện có.
-- Giữ ý nghĩa của enum đã phát hành.
-- Version hóa input/output contract.
-- Dùng adapter cho schema cũ.
-- Đặt default rõ cho field mới.
-- Không đổi semantics của built-in trong minor release nếu hợp đồng yêu cầu ổn định.
-- Tạo major version khi thay đổi không tương thích.
-- Chạy consumer contract tests trước khi phát hành.
+- Add optional output fields instead of altering existing fields.
+- Preserve meanings of published enum values.
+- Version input/output contracts.
+- Use adapters for legacy schemas.
+- Provide explicit defaults for new fields.
+- Do not change built-in semantics in minor releases if contracts require stability.
+- Bump the major version for incompatible changes.
+- Run consumer contract tests before release.
 
-## 16. Migration luật khi DSL thay đổi
+## 16. Migrating Rules When the DSL Changes
 
-Khi grammar hoặc API DSL thay đổi, luật cũ có thể cần migration.
+When DSL grammar or APIs change, older rules may require migration.
 
-Ví dụ cú pháp cũ:
+Old syntax example:
 
 ~~~text
 rule "discount" {
@@ -445,7 +445,7 @@ rule "discount" {
 }
 ~~~
 
-Cú pháp mới:
+New syntax:
 
 ~~~text
 rule "discount" {
@@ -454,122 +454,122 @@ rule "discount" {
 }
 ~~~
 
-Migration có thể gồm:
+Migration may involve:
 
-1. Parse bằng grammar phiên bản cũ.
-2. Chuyển AST cũ sang canonical model.
-3. Chuyển canonical model sang AST mới.
-4. Serialize bằng grammar mới.
-5. Validate semantics và dependencies.
-6. Chạy test so sánh hành vi.
-7. Tạo revision mới, giữ nguyên revision gốc.
+1. Parsing with the old grammar version.
+2. Converting the old AST to a canonical model.
+3. Converting the canonical model to the new AST.
+4. Serializing using the new grammar.
+5. Validating semantics and dependencies.
+6. Running behavior-comparison tests.
+7. Creating a new revision while preserving the original revision.
 
-Không nên chỉ thay chuỗi bằng regex nếu thay đổi grammar có thể ảnh hưởng đến nested block, comment, string literal hoặc precedence. Dùng AST transformation để giữ cấu trúc và source mapping.
+Do not rely solely on regex string replacement if grammar changes affect nested blocks, comments, string literals, or precedence. Use AST transformations to preserve structure and source mappings.
 
-Migration cần ghi lại tool version, nguồn đầu vào, kết quả và diagnostics. Nếu không thể chuyển đổi chính xác, báo phần không hỗ trợ và yêu cầu review thủ công.
+Migrations should log tool version, input source, output, and diagnostics. If exact conversion is impossible, report unsupported parts and require manual review.
 
-## 17. Thay đổi cấu trúc và thay đổi hành vi
+## 17. Structural Changes vs. Behavioral Changes
 
-Một diff văn bản nhỏ có thể tạo thay đổi hành vi lớn. Ví dụ:
+A tiny text diff can create a huge behavioral change. Example:
 
 ~~~diff
 - when score > 70
 + when score >= 70
 ~~~
 
-Chỉ một ký tự thay đổi nhưng trường hợp score bằng 70 chuyển từ không khớp sang khớp.
+Only one character changed, yet `score == 70` shifts from non-matching to matching.
 
-Ngược lại, một diff lớn do formatter có thể không thay đổi semantics. Vì vậy, review version luật nên hiển thị cả:
+Conversely, a huge diff from a formatter may not alter semantics at all. Therefore, rule version reviews should show:
 
 - Text diff.
 - AST/semantic diff.
-- Thay đổi input/output contract.
-- Thay đổi dependency.
-- Thay đổi phạm vi và effective date.
-- Kết quả test trước/sau.
-- Các ví dụ quyết định bị thay đổi.
+- Input/output contract changes.
+- Dependency changes.
+- Scope and effective date changes.
+- Before/after test results.
+- Sample decisions whose outcomes changed.
 
-Một semantic diff có thể mô tả: “ngưỡng điểm được bao gồm giá trị biên 70” thay vì chỉ hiển thị một ký tự.
+A semantic diff can state: "score threshold now includes boundary value 70" instead of merely highlighting a single character.
 
-## 18. Phê duyệt và separation of duties
+## 18. Approvals and Separation of Duties
 
-Trong môi trường quản trị, người viết luật không nhất thiết là người phê duyệt hoặc phát hành.
+In governed environments, rule authors are not necessarily approvers or publishers.
 
-Một quy trình có thể yêu cầu:
+A workflow may require:
 
-- Author tạo revision draft.
-- Validator kiểm tra cú pháp, kiểu và dependency.
-- Test runner chạy test suite.
-- Reviewer xem semantic diff và thay đổi nghiệp vụ.
-- Approver phê duyệt.
-- Release manager lên lịch hoặc publish.
-- Runtime resolver chọn revision active theo policy.
+- Author creates a draft revision.
+- Validator checks syntax, types, and dependencies.
+- Test runner executes the test suite.
+- Reviewer inspects the semantic diff and business changes.
+- Approver grants approval.
+- Release manager schedules or publishes.
+- Runtime resolver selects the active revision per policy.
 
-Có thể áp dụng separation of duties: người tạo không được tự phê duyệt thay đổi rủi ro cao. Quyền cần gắn với vai trò và phạm vi (project, ruleset, tenant, environment).
+Separation of duties can be enforced: authors cannot self-approve high-risk changes. Permissions must bind to roles and scopes (project, ruleset, tenant, environment).
 
-Approval nên gắn với chính content hash của revision. Nếu nội dung thay đổi sau khi phê duyệt, approval cũ không còn hợp lệ và cần review lại.
+Approvals should bind directly to the revision's content hash. If content changes after approval, the prior approval becomes invalid and requires re-review.
 
-## 19. Triển khai phiên bản luật
+## 19. Deploying Rule Versions
 
-Publish một revision không nhất thiết đồng nghĩa mọi request lập tức dùng revision đó. Có thể có nhiều chiến lược triển khai.
+Publishing a revision does not necessarily mean all requests immediately use that revision. Various deployment strategies exist.
 
-### 19.1. Immediate activation
+### 19.1. Immediate Activation
 
-Sau khi publish, resolver chọn revision mới ngay cho các quyết định mới trong phạm vi được cấu hình. Cần bảo đảm cache và các instance runtime cùng nhận cấu hình nhất quán.
+After publishing, the resolver immediately selects the new revision for new decisions within configured scopes. Ensure caches and runtime instances receive consistent configuration.
 
-### 19.2. Scheduled activation
+### 19.2. Scheduled Activation
 
-Revision được publish và lên lịch có hiệu lực trong tương lai. Resolver dùng effective time để chọn đúng version. Cần đồng bộ clock và timezone.
+The revision is published and scheduled to take effect in the future. The resolver uses effective time to select the right version. Clock synchronization and timezones are required.
 
-### 19.3. Canary rollout
+### 19.3. Canary Rollout
 
-Revision mới chỉ áp dụng cho một tỷ lệ hoặc nhóm nhỏ request. Mục tiêu là quan sát kết quả trước khi mở rộng. Cần ghi rõ cohort hoặc routing key để quyết định có thể tái hiện.
+The new revision applies only to a small percentage or cohort of requests. The goal is observing results before expanding. Record the cohort or routing key so decisions remain reproducible.
 
-### 19.4. Blue-green hoặc versioned deployment
+### 19.4. Blue-Green or Versioned Deployment
 
-Hai ruleset version tồn tại đồng thời. Một alias hoặc configuration pointer quyết định version đang phục vụ traffic. Chuyển pointer có thể đơn giản hóa rollback, nhưng cần bảo đảm tất cả instance dùng cùng snapshot.
+Two ruleset versions coexist simultaneously. An alias or configuration pointer determines which version serves traffic. Switching the pointer simplifies rollback, provided all instances use the same snapshot.
 
-### 19.5. Shadow evaluation
+### 19.5. Shadow Evaluation
 
-Hệ thống đánh giá cả revision cũ và mới nhưng chỉ dùng kết quả cũ để quyết định thực tế. Kết quả mới được ghi để so sánh. Shadow mode hữu ích khi đánh giá ảnh hưởng, nhưng cần kiểm soát side effect: bản shadow không được gửi thông báo, tạo giao dịch hoặc thực hiện hành động thật.
+The system evaluates both old and new revisions, using only the old result for actual decisions. The new result is recorded for comparison. Shadow mode is useful for impact assessment, though side effects must be controlled: the shadow run must never send notifications, create transactions, or execute real actions.
 
-## 20. Rollback và phục hồi
+## 20. Rollback and Recovery
 
-Rollback đưa hệ thống về một revision hoặc ruleset version trước đó. Nó không nhất thiết xóa revision mới; thường chỉ thay đổi version đang được chọn.
+Rollback reverts the system to a previous revision or ruleset version. It does not necessarily delete the new revision; usually it just switches the selected version.
 
-Một quy trình rollback:
+A rollback procedure:
 
-1. Xác định ruleset version ổn định trước đó.
-2. Kiểm tra runtime và input schema còn tương thích.
-3. Cập nhật active pointer hoặc routing policy.
-4. Invalidate cache theo version.
-5. Xác nhận các instance đã nạp snapshot mới.
-6. Theo dõi quyết định và lỗi sau rollback.
-7. Ghi audit event và lý do rollback.
+1. Identify the previous stable ruleset version.
+2. Verify runtime and input schemas remain compatible.
+3. Update the active pointer or routing policy.
+4. Invalidate versioned caches.
+5. Confirm instances have loaded the new snapshot.
+6. Monitor decisions and errors post-rollback.
+7. Log an audit event and rollback reason.
 
-Không phải lúc nào rollback cũng an toàn. Nếu revision mới đã tạo side effect hoặc ghi dữ liệu theo schema mới, quay về luật cũ không tự đảo ngược những thay đổi đã xảy ra. Có thể cần compensating action hoặc migration dữ liệu riêng.
+Rollback is not always safe. If the new revision already produced side effects or wrote data in a new schema, reverting to old rules does not automatically undo past changes. Compensating actions or separate data migrations may be needed.
 
-Rollback cần phân biệt “quay về rule logic cũ” với “hoàn tác mọi nghiệp vụ đã phát sinh”. Hai việc này có phạm vi khác nhau.
+Rollback must distinguish "reverting to old rule logic" from "undoing all resulting business effects". These two actions have different scopes.
 
-## 21. Tái hiện quyết định (decision replay)
+## 21. Decision Replay
 
-Một mục tiêu quan trọng của versioning là có thể tái hiện quyết định cũ. Chỉ lưu rule ID và version có thể chưa đủ.
+A key goal of versioning is being able to replay past decisions. Recording only rule ID and version may be insufficient.
 
-Một decision record nên lưu hoặc tham chiếu:
+A decision record should store or reference:
 
 - Decision ID.
-- Thời điểm đánh giá.
-- Rule ID/revision hoặc ruleset version.
-- Danh sách dependency revision đã resolve.
-- DSL version và engine version.
-- Input snapshot hoặc reference có integrity.
-- Context như tenant, region, product và channel.
-- Effective time được dùng để chọn luật.
-- Output, explanation và matched rule trace.
-- Các external facts được inject.
-- Configuration ảnh hưởng kết quả.
+- Evaluation timestamp.
+- Rule ID/revision or ruleset version.
+- Resolved dependency revisions list.
+- DSL version and engine version.
+- Integrity-checked input snapshot or reference.
+- Context such as tenant, region, product, and channel.
+- Effective time used to select rules.
+- Output, explanation, and matched rule trace.
+- Injected external facts.
+- Configuration affecting outcomes.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -588,56 +588,56 @@ Ví dụ:
 }
 ~~~
 
-Nếu input chứa dữ liệu cá nhân, có thể lưu bản đã mã hóa hoặc reference đến bản snapshot được kiểm soát quyền truy cập. Không nên ghi toàn bộ dữ liệu nhạy cảm vào audit log nếu không cần.
+If inputs contain personal data, store an encrypted copy or an access-controlled reference to the snapshot. Avoid writing full sensitive data into audit logs unnecessarily.
 
-## 22. Tính xác định và môi trường đánh giá
+## 22. Determinism and Evaluation Environment
 
-Cùng một input và cùng phiên bản luật nên tạo cùng kết quả nếu hệ thống yêu cầu deterministic decision. Nhưng một số hàm có thể phụ thuộc:
+The same input and rule version should yield the same result when deterministic decisions are required. However, some functions may depend on:
 
-- Thời gian hiện tại.
-- Random number.
-- External API.
-- Dữ liệu reference thay đổi.
-- Locale hoặc timezone máy.
-- Environment variable.
-- Feature flag.
+- Current time.
+- Random numbers.
+- External APIs.
+- Changing reference data.
+- Machine locale or timezone.
+- Environment variables.
+- Feature flags.
 - Cache state.
 
-Để replay đáng tin cậy, cần inject các giá trị này thành input/context có version hoặc snapshot. Ví dụ thay vì gọi now() trực tiếp trong rule, engine nhận evaluationTime tường minh. Thay vì gọi API tỷ giá trong lúc evaluate, hệ thống truyền tỷ giá đã được chụp cùng revision.
+For reliable replay, inject these values as versioned inputs/contexts or snapshots. For example, rather than calling `now()` directly inside a rule, the engine receives an explicit `evaluationTime`. Rather than calling an exchange-rate API during evaluation, the system passes a rate snapshot alongside its revision.
 
-Nếu luật có side effect, cần tách phần quyết định thuần khỏi phần thực thi hành động. Replay chỉ nên tính lại decision; nó không được gửi lại email, trừ tiền hoặc tạo giao dịch lần nữa.
+If rules have side effects, separate pure decision evaluation from action execution. Replay should only recompute decisions; it must never re-send emails, re-charge accounts, or re-create transactions.
 
-## 23. Cache và version resolution
+## 23. Caching and Version Resolution
 
-Kết quả hoặc compiled rule có thể được cache để tăng hiệu năng. Cache key phải bao gồm mọi yếu tố ảnh hưởng kết quả:
+Outcomes or compiled rules can be cached to improve performance. Cache keys must include every factor affecting outcomes:
 
-- Rule/revision hoặc ruleset version.
-- Engine version nếu semantics runtime thay đổi.
+- Rule/revision or ruleset version.
+- Engine version if runtime semantics change.
 - Input schema version.
-- Tenant/scope nếu luật phụ thuộc.
-- Evaluation time bucket nếu hiệu lực theo thời gian.
-- Context hoặc external facts revision.
-- Configuration và feature flags.
+- Tenant/scope if rules depend on them.
+- Evaluation time bucket if time-effective.
+- Context or external facts revision.
+- Configuration and feature flags.
 
-Nếu cache chỉ dùng rule ID mà không có revision, khi luật thay đổi, engine có thể trả kết quả từ phiên bản cũ. Nếu cache dùng latest làm key, nó vẫn cần invalidation đúng lúc alias latest trỏ sang version mới.
+If caches key only on rule ID without revision, when rules change, the engine may return stale results from an older version. If caches key on `latest`, prompt invalidation is required whenever `latest` points to a new version.
 
-Compiled artifact cũng cần được gắn với DSL version, engine ABI hoặc runtime API tương thích.
+Compiled artifacts must also be tagged with compatible DSL versions, engine ABIs, or runtime APIs.
 
-## 24. Xung đột giữa các luật và thứ tự ưu tiên
+## 24. Rule Conflicts and Priority Order
 
-Một ruleset có thể chứa nhiều luật cùng khớp. Phiên bản luật có thể thay đổi kết quả không chỉ bằng điều kiện mà còn bằng priority, salience hoặc conflict resolution strategy.
+A ruleset may contain multiple matching rules. Rule versions can alter outcomes not just through conditions, but also via priority, salience, or conflict resolution strategies.
 
-Cần định nghĩa:
+Specify:
 
-- Một luật hay nhiều luật có thể match.
-- Thứ tự thực thi.
-- Dừng sau kết quả đầu tiên hay tiếp tục.
-- Luật nào ghi đè kết quả trước.
-- Cách kết hợp output.
-- Xử lý hai luật có hành động mâu thuẫn.
-- Priority có ổn định qua các revision hay không.
+- Whether one rule or multiple rules can match.
+- Execution order.
+- Stop after first match or continue.
+- Which rule overrides earlier results.
+- How outputs are combined.
+- Handling two rules with conflicting actions.
+- Whether priorities stay consistent across revisions.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "discount.vip" priority 20 {
@@ -651,42 +651,42 @@ rule "discount.campaign" priority 10 {
 }
 ~~~
 
-Nếu policy chọn priority cao nhất, cần xác định priority 20 thắng hay các discount được kết hợp. Không nên để thứ tự file hoặc thứ tự hash map quyết định kết quả.
+If policy selects the highest priority, clarify whether priority 20 wins or discounts combine. Never let file order or hash map iteration order decide outcomes.
 
-Một revision mới có thể thay đổi priority; semantic diff và test cần làm nổi bật thay đổi này.
+A new revision may change priority; semantic diffs and tests must highlight such changes.
 
-## 25. Nhiều phiên bản cùng tồn tại
+## 25. Multiple Coexisting Versions
 
-Trong một hệ thống lớn, nhiều phiên bản luật có thể hoạt động đồng thời:
+In large systems, multiple rule versions may operate concurrently:
 
-- Tenant A dùng ruleset 4.2.
-- Tenant B đang thử ruleset 4.3.
-- Batch cũ cần replay bằng ruleset 4.1.
-- Một sản phẩm có ngày hiệu lực khác sản phẩm khác.
-- Một khu vực có phụ lục chính sách riêng.
+- Tenant A uses ruleset 4.2.
+- Tenant B is piloting ruleset 4.3.
+- Legacy batches require replay with ruleset 4.1.
+- One product has a different effective date than another product.
+- A region has a dedicated policy addendum.
 
-Version resolver cần có precedence rõ giữa scope. Ví dụ, luật đặc thù tenant có thể ưu tiên luật toàn hệ thống, nhưng phải định nghĩa trường hợp tenant override không tồn tại hoặc không tương thích.
+The version resolver needs explicit precedence across scopes. For example, tenant-specific rules may override system-wide rules, but behavior must be defined when a tenant override is absent or incompatible.
 
-Không nên chỉ dựa vào “phiên bản mới nhất toàn cục” nếu có nhiều scope độc lập. Một mapping rõ như (tenant, product, environment, effectiveAt) -> ruleset version giúp giải thích lựa chọn.
+Do not rely solely on "global latest version" when multiple independent scopes exist. An explicit mapping such as `(tenant, product, environment, effectiveAt) -> ruleset version` makes selection explainable.
 
-## 26. Feature flag và thử nghiệm phiên bản
+## 26. Feature Flags and Version Experimentation
 
-Feature flag có thể điều hướng một nhóm request sang ruleset version mới. Cần phân biệt:
+Feature flags can route a group of requests to a new ruleset version. Distinguish between:
 
-- Feature flag chọn phiên bản luật.
-- Effective date quyết định luật có hiệu lực nghiệp vụ.
-- Approval quyết định phiên bản có được phép phát hành.
-- Canary policy quyết định nhóm request nào nhận revision thử nghiệm.
+- Feature flag selecting the rule version.
+- Effective date determining when a rule is business-effective.
+- Approval determining whether a version is permitted for release.
+- Canary policy determining which request cohort receives an experimental revision.
 
-Các yếu tố này có thể cùng tham gia resolver nhưng không nên gộp thành một trường trạng thái duy nhất.
+These factors may jointly feed the resolver, yet should not be collapsed into a single status field.
 
-Trong A/B test, cần cố định cohort assignment để cùng một khách hàng không liên tục chuyển giữa hai luật nếu thử nghiệm yêu cầu ổn định. Decision record cần lưu experiment ID, variant và ruleset version đã chọn.
+In A/B tests, pin cohort assignments so the same customer does not bounce back and forth between two rules if experiment stability is required. Decision records must store experiment ID, variant, and selected ruleset version.
 
-## 27. Lưu trữ, manifest và lockfile
+## 27. Storage, Manifests, and Lockfiles
 
-Một hệ thống có thể lưu revision trong repository, database hoặc artifact registry. Dù dùng nơi nào, cần bảo đảm nội dung và metadata có thể truy xuất lâu dài.
+A system may store revisions in a repository, database, or artifact registry. Regardless of storage, long-term retrieval of content and metadata must be guaranteed.
 
-Manifest của ruleset đóng vai trò lockfile, cố định toàn bộ dependency:
+A ruleset manifest acts as a lockfile, pinning all dependencies:
 
 ~~~yaml
 rulesetId: billing-policy
@@ -705,52 +705,52 @@ rules:
     hash: "sha256:..."
 ~~~
 
-Lockfile giúp:
-- Build/release dùng đúng tập revision.
-- Kiểm tra artifact không bị thay đổi.
-- Replay quyết định.
-- So sánh staging và production.
-- Phát hiện dependency bị cập nhật ngoài ý muốn.
+Lockfiles ensure:
+- Builds/releases use the exact set of revisions.
+- Verification that artifacts have not been altered.
+- Decision replay.
+- Comparing staging and production.
+- Detecting unintended dependency updates.
 
-Một manifest được ký hoặc lưu trong kho bất biến có thể tăng khả năng tin cậy trong môi trường tuân thủ.
+Signed manifests stored in immutable registries increase trustworthiness in compliance environments.
 
-## 28. Audit và khả năng truy vết
+## 28. Auditing and Traceability
 
-Audit trail nên ghi nhận các sự kiện quản trị:
+Audit trails should record governance events:
 
-- Tạo revision.
-- Thay đổi nội dung.
-- Chạy validation/test.
-- Gửi review.
-- Phê duyệt hoặc từ chối.
-- Lên lịch.
-- Publish hoặc activate.
-- Deprecate, retire hoặc archive.
-- Rollback.
-- Thay đổi resolver configuration.
+- Revision creation.
+- Content changes.
+- Validation/test runs.
+- Review submissions.
+- Approvals or rejections.
+- Scheduling.
+- Publishing or activation.
+- Deprecation, retirement, or archival.
+- Rollbacks.
+- Resolver configuration changes.
 
-Mỗi sự kiện nên có actor, timestamp, đối tượng, content hash, hành động và lý do. Nếu một revision bị sửa sau approval, audit phải thể hiện rõ approval nào đã bị vô hiệu.
+Each event should record actor, timestamp, target, content hash, action, and reason. If a revision is edited after approval, the audit must clearly show which approval was invalidated.
 
-Audit log cần chống sửa đổi trái phép và có retention policy. Việc lưu nội dung luật và log có thể có yêu cầu bảo mật khác nhau; quyền xem policy không nhất thiết giống quyền xem input quyết định chứa dữ liệu cá nhân.
+Audit logs require tamper resistance and retention policies. Storing rule content and logs may carry different security requirements; permission to view policies need not imply permission to view decision inputs containing personal data.
 
-## 29. Kiểm thử phiên bản luật
+## 29. Testing Rule Versions
 
-Mỗi revision mới nên được kiểm tra trước khi active. Các loại test thường gồm:
+Every new revision should be verified before activation. Common test types include:
 
-### 29.1. Syntax và static validation
+### 29.1. Syntax and Static Validation
 
-- Grammar hợp lệ.
-- Kiểu input/output tương thích.
-- Tên và dependency được phân giải.
-- Không có rule ID trùng.
-- Không có dependency cycle nếu policy cấm.
-- Effective interval và scope hợp lệ.
+- Valid grammar.
+- Compatible input/output types.
+- Resolved names and dependencies.
+- No duplicate rule IDs.
+- No dependency cycles if forbidden by policy.
+- Valid effective intervals and scopes.
 
-### 29.2. Unit tests cho luật
+### 29.2. Rule Unit Tests
 
-Kiểm tra điều kiện và kết quả ở các trường hợp đại diện, bao gồm biên của ngưỡng, null, thiếu dữ liệu và giá trị ngoài phạm vi.
+Test conditions and outcomes on representative cases, including threshold boundaries, nulls, missing data, and out-of-range values.
 
-Ví dụ:
+Example:
 
 ~~~text
 test "high value loan requires two approvers" {
@@ -761,66 +761,66 @@ test "high value loan requires two approvers" {
 }
 ~~~
 
-### 29.3. Regression tests
+### 29.3. Regression Tests
 
-Giữ lại các trường hợp đã từng gây lỗi. Chạy cùng fixture trên revision cũ và mới để xác định quyết định nào thay đổi.
+Retain cases that previously caused bugs. Run identical fixtures against old and new revisions to see which decisions changed.
 
-### 29.4. Golden decision tests
+### 29.4. Golden Decision Tests
 
-Lưu cặp input/output mong đợi cùng ruleset version. Khi thay đổi luật, diff output cho biết tác động lên các ví dụ đã biết.
+Store expected input/output pairs alongside the ruleset version. When rules change, output diffs reveal impact on known examples.
 
-### 29.5. Boundary và temporal tests
+### 29.5. Boundary and Temporal Tests
 
-Kiểm tra thời điểm ngay trước, tại và sau effectiveFrom/effectiveTo. Kiểm tra timezone, daylight saving time và khoảng giao nhau.
+Test timestamps immediately before, at, and after `effectiveFrom`/`effectiveTo`. Check timezones, daylight saving time, and overlapping intervals.
 
-### 29.6. Differential testing
+### 29.6. Differential Testing
 
-Chạy cùng input trên ruleset cũ và mới, sau đó phân loại khác biệt:
-- Thay đổi dự kiến.
-- Thay đổi ngoài ý muốn.
-- Thay đổi do engine/runtime.
-- Thay đổi do dữ liệu hoặc external fact.
+Run identical inputs against old and new rulesets, then classify differences:
+- Intended changes.
+- Unintended changes.
+- Changes caused by engine/runtime.
+- Changes caused by data or external facts.
 
-### 29.7. Performance và load tests
+### 29.7. Performance and Load Tests
 
-Đo độ trễ, throughput, memory và số lần gọi external service. Một revision logic đúng nhưng làm tăng thời gian đánh giá vượt SLA vẫn cần được xem xét trước khi phát hành.
+Measure latency, throughput, memory, and external service call counts. A logically correct revision whose evaluation time exceeds SLAs still requires review before release.
 
-## 30. Kiểm thử tính tương đương và giải thích thay đổi
+## 30. Equivalence Testing and Explaining Changes
 
-Không phải revision mới phải cho cùng kết quả với revision cũ. Mục tiêu test là xác nhận khác biệt đúng với ý định nghiệp vụ.
+A new revision does not have to produce identical outcomes to an old revision. Testing aims to confirm differences match business intent.
 
-Có thể xây một report:
+A report can be constructed:
 
-| Input case | Revision 6 | Revision 7 | Đánh giá |
+| Input case | Revision 6 | Revision 7 | Assessment |
 |---|---|---|---|
 | Amount 90M | One approver | One approver | Unchanged |
 | Amount 120M | Two approvers | One approver | Expected change |
 | Amount 150M | Two approvers | Two approvers | Unchanged |
 | Missing income | Reject | Manual review | Review required |
 
-Một report tốt cần gắn mỗi khác biệt với rule ID, điều kiện đã match và output thay đổi. Người review có thể xem trace thay vì chỉ nhìn tổng số kết quả khác nhau.
+A good report ties each difference to rule IDs, matched conditions, and changed outputs. Reviewers can inspect traces rather than looking only at aggregate counts of differing outcomes.
 
-## 31. Triển khai và đồng bộ nhiều instance
+## 31. Deployment and Multi-Instance Synchronization
 
-Trong production, nhiều instance decision engine có thể chạy cùng lúc. Khi publish ruleset mới, cần tránh trạng thái một số instance dùng version mới, một số instance dùng version cũ ngoài kế hoạch.
+In production, multiple decision engine instances may run simultaneously. When publishing a new ruleset, avoid an unplanned state where some instances use the new version while others use the old version.
 
-Một số chiến lược:
+Strategies:
 
-- Publish immutable artifact vào registry trước.
-- Kiểm tra tất cả dependency và hash.
-- Cập nhật active pointer bằng thao tác nguyên tử.
-- Instance tải ruleset snapshot rồi xác nhận đã sẵn sàng.
-- Router chuyển traffic theo rollout policy.
-- Theo dõi version đang chạy của từng instance.
-- Chỉ retire version cũ khi không còn request hoặc replay cần nó.
+- Publish immutable artifacts to a registry first.
+- Verify all dependencies and hashes.
+- Update the active pointer atomically.
+- Instances load the ruleset snapshot and confirm readiness.
+- Routers shift traffic according to rollout policy.
+- Monitor the running version of each instance.
+- Retire older versions only when no in-flight requests or replays need them.
 
-Có thể giữ nhiều version trong memory để phục vụ request đã pin version. Với hệ thống có long-running workflow, quyết định có tiếp tục dùng ruleset tại thời điểm khởi tạo hay chuyển sang ruleset mới cần được quy định rõ.
+Multiple versions can stay in memory to serve version-pinned requests. For long-running workflows, clearly specify whether in-flight instances continue using the ruleset from start time or transition to the new ruleset.
 
-## 32. API quản lý phiên bản luật
+## 32. Rule Version Management API
 
-Một API quản trị có thể tách thao tác tạo revision, validate, approve, publish và resolve.
+A management API can separate revision creation, validation, approval, publishing, and resolution.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 record RuleRef(String ruleId, int revision) {}
@@ -836,13 +836,13 @@ interface RuleVersionService {
 }
 ~~~
 
-Đây là interface khái niệm. Implementation cần kiểm soát authorization, optimistic concurrency, audit event, transaction và idempotency. Publish cùng một ruleset version hai lần không nên tạo hai bản phát hành khác nhau.
+This is a conceptual interface. Implementations must control authorization, optimistic concurrency, audit events, transactions, and idempotency. Publishing the same ruleset version twice should not create two distinct releases.
 
-API resolve nên trả về resolved snapshot hoặc manifest cụ thể. Consumer cần biết nó thực thi revision nào, không chỉ nhận một object evaluator không có provenance.
+The `resolve` API should return a concrete resolved snapshot or manifest. Consumers need to know which revisions they execute, not merely receive an evaluator object without provenance.
 
-## 33. Ví dụ Java: chọn phiên bản theo thời gian hiệu lực
+## 33. Java Example: Selecting Versions by Effective Time
 
-Một mô hình đơn giản có thể biểu diễn khoảng hiệu lực:
+A simple model can represent effective intervals:
 
 ~~~java
 record RuleRevision(
@@ -859,7 +859,7 @@ record RuleRevision(
 }
 ~~~
 
-Resolver có thể lọc các revision đã publish và có hiệu lực:
+The resolver can filter published and effective revisions:
 
 ~~~java
 RuleRevision resolve(
@@ -880,11 +880,11 @@ RuleRevision resolve(
 }
 ~~~
 
-Ví dụ này giả định một rule ID chỉ có đúng một revision active tại thời điểm đã chọn. Hệ thống thực tế có thể cần xét scope, tenant, product và priority. Nếu có nhiều match, cần áp dụng precedence đã công bố hoặc báo ambiguity.
+This example assumes a rule ID has exactly one active revision at the chosen timestamp. Real-world systems may also need to evaluate scope, tenant, product, and priority. If multiple matches occur, apply published precedence or report ambiguity.
 
-## 34. Ví dụ quản lý thay đổi luật
+## 34. Rule Change Management Example
 
-Giả sử luật phí trễ hạn hiện tại:
+Suppose the current late-fee rule is:
 
 ~~~text
 rule "billing.late_fee" {
@@ -893,7 +893,7 @@ rule "billing.late_fee" {
 }
 ~~~
 
-Chính sách mới tăng phí lên 2% và thay ngưỡng thành 15 ngày:
+A new policy raises the fee to 2% and changes the threshold to 15 days:
 
 ~~~text
 rule "billing.late_fee" {
@@ -902,77 +902,77 @@ rule "billing.late_fee" {
 }
 ~~~
 
-Quy trình có thể là:
+The workflow can be:
 
-1. Tạo revision 2 từ revision 1.
-2. Ghi lý do thay đổi và ngày hiệu lực.
-3. Chạy syntax/type validation.
-4. Chạy test với 10, 11, 15 và 16 ngày quá hạn.
-5. So sánh decision output giữa revision 1 và 2.
-6. Review semantic diff và phê duyệt.
-7. Đưa revision 2 vào ruleset version mới.
-8. Publish và lên lịch activation.
-9. Theo dõi số quyết định và tổng phí sau khi active.
-10. Nếu có vấn đề, chuyển active pointer về ruleset ổn định trước đó.
+1. Create revision 2 from revision 1.
+2. Record change reason and effective date.
+3. Run syntax/type validation.
+4. Run tests with 10, 11, 15, and 16 days overdue.
+5. Compare decision outputs between revisions 1 and 2.
+6. Review semantic diff and approve.
+7. Include revision 2 in a new ruleset version.
+8. Publish and schedule activation.
+9. Monitor decision counts and fee totals after activation.
+10. If issues arise, switch the active pointer back to the previous stable ruleset.
 
-Quyết định tạo trước ngày hiệu lực vẫn có thể được replay bằng revision 1. Quyết định sau ngày hiệu lực dùng revision 2 theo business time và resolver policy.
+Decisions made before the effective date can still be replayed using revision 1. Decisions after the effective date use revision 2 per business time and resolver policy.
 
-## 35. Những lỗi thiết kế thường gặp
+## 35. Common Design Mistakes
 
-- Ghi đè nội dung revision đã phát hành.
-- Dùng latest mà không lưu revision đã resolve.
-- Version từng luật nhưng không cố định ruleset snapshot.
-- Gộp DSL version, rule revision và engine version thành một con số.
-- Không lưu effective date hoặc timezone.
-- Cho phép khoảng hiệu lực chồng lấn mà không có precedence.
-- Thay đổi output contract mà không kiểm tra consumer.
-- Chỉ kiểm thử syntax mà không kiểm thử quyết định.
-- Không ghi input/external facts cần thiết để replay.
-- Cache theo rule ID mà không theo revision.
-- Rollback luật nhưng không xử lý side effect đã phát sinh.
-- Publish ruleset trước khi dependency được xác minh.
-- Cho phép approval tồn tại sau khi nội dung đã thay đổi.
-- Xóa revision cũ dù audit hoặc workflow dài hạn còn cần.
-- Không theo dõi version thực tế đang chạy trên các instance.
+- Overwriting the content of a published revision.
+- Using `latest` without storing the resolved revision.
+- Versioning individual rules without pinning a ruleset snapshot.
+- Merging DSL version, rule revision, and engine version into a single number.
+- Omitting effective dates or timezones.
+- Allowing overlapping effective intervals without precedence rules.
+- Changing output contracts without checking consumers.
+- Testing only syntax without testing decisions.
+- Not recording inputs/external facts needed for replay.
+- Caching by rule ID without revision.
+- Rolling back rules without addressing already-emitted side effects.
+- Publishing a ruleset before dependencies are verified.
+- Allowing approvals to remain valid after content changes.
+- Deleting old revisions when audits or long-running workflows still need them.
+- Not tracking actual versions running on live instances.
 
-Những lỗi này khiến version number tồn tại nhưng không mang lại khả năng tái lập hoặc kiểm soát thực sự.
+These mistakes leave version numbers in place without providing genuine reproducibility or control.
 
-## 36. Quy trình thiết kế và phát hành phiên bản luật
+## 36. Workflow for Designing and Releasing Rule Versions
 
-Một quy trình đầy đủ có thể gồm:
+A complete workflow may include:
 
-1. **Xác định rule identity:** tạo ID ổn định và namespace.
-2. **Tạo revision bất biến:** mọi thay đổi nội dung tạo revision mới.
-3. **Lưu metadata:** author, reason, DSL version, hash, scope và effective interval.
-4. **Validate:** syntax, type, dependency và policy.
-5. **Test:** unit, regression, boundary, temporal và performance.
-6. **Tạo semantic diff:** mô tả thay đổi hành vi và contract.
-7. **Review/approve:** áp dụng separation of duties nếu cần.
-8. **Đóng gói ruleset:** pin các rule revision và dependency chính xác.
-9. **Publish:** lưu artifact bất biến và manifest.
-10. **Schedule/activate:** chọn thời điểm, scope và rollout strategy.
-11. **Observe:** theo dõi kết quả, lỗi và version đang chạy.
-12. **Rollback/deprecate:** chuyển version có kiểm soát khi cần.
-13. **Retain/archive:** giữ lịch sử cho replay và audit.
+1. **Define rule identity:** establish stable IDs and namespaces.
+2. **Create immutable revisions:** every content edit creates a new revision.
+3. **Store metadata:** author, reason, DSL version, hash, scope, and effective interval.
+4. **Validate:** syntax, types, dependencies, and policies.
+5. **Test:** unit, regression, boundary, temporal, and performance tests.
+6. **Generate semantic diff:** describe behavioral and contract changes.
+7. **Review/approve:** apply separation of duties when needed.
+8. **Package ruleset:** pin exact rule revisions and dependencies.
+9. **Publish:** store immutable artifacts and manifests.
+10. **Schedule/activate:** choose timing, scope, and rollout strategy.
+11. **Observe:** monitor outcomes, errors, and running versions.
+12. **Rollback/deprecate:** switch versions in a controlled manner when needed.
+13. **Retain/archive:** preserve history for replay and auditing.
 
-## 37. Nguyên tắc thiết kế
+## 37. Design Principles
 
-- **Giữ rule ID ổn định:** ID biểu diễn danh tính logic, revision biểu diễn nội dung cụ thể.
-- **Không sửa revision đã phát hành:** thay đổi tạo revision mới để bảo toàn lịch sử.
-- **Version ruleset cùng các luật thành phần:** cố định đúng tổ hợp được thực thi.
-- **Tách version của DSL, rule, schema và engine:** mỗi trục có vòng đời riêng.
-- **Phân biệt approval với activation:** được duyệt không có nghĩa đã có hiệu lực.
-- **Lưu valid time và transaction time khi cần:** hỗ trợ quyết định theo lịch sử nghiệp vụ.
-- **Quy định resolver rõ ràng:** scope, effective time, priority và pinning không được mơ hồ.
-- **Khóa dependency:** tránh luật thay đổi gián tiếp qua revision được resolve khác.
-- **Kiểm tra compatibility:** xét input, output, runtime, dependency và hành vi.
-- **Dùng semantic diff và regression tests:** review tác động nghiệp vụ, không chỉ text diff.
-- **Gắn decision với provenance:** lưu ruleset, engine, input revision và context đã dùng.
-- **Giữ evaluation deterministic khi cần replay:** inject clock và external facts có version.
-- **Quản lý cache theo revision:** không dùng kết quả cũ cho luật mới.
-- **Triển khai có kiểm soát:** scheduled, canary, shadow hoặc blue-green tùy mức rủi ro.
-- **Rollback có hiểu biết về side effect:** quay lại luật cũ không tự hoàn tác nghiệp vụ.
-- **Audit đầy đủ:** ghi ai tạo, duyệt, phát hành và thay đổi trạng thái.
-- **Giữ lịch sử theo retention:** revision cũ có thể cần cho replay, kiểm toán và tranh chấp.
+- **Keep rule IDs stable:** IDs represent logical identity; revisions represent concrete content.
+- **Never edit published revisions:** edits create new revisions to preserve history.
+- **Version rulesets alongside constituent rules:** pin the exact executed combination.
+- **Separate DSL, rule, schema, and engine versions:** each axis has its own lifecycle.
+- **Distinguish approval from activation:** being approved does not mean already effective.
+- **Record valid time and transaction time when needed:** support historical business-time decisions.
+- **Define resolvers explicitly:** scope, effective time, priority, and pinning must not be ambiguous.
+- **Lock dependencies:** prevent rules from shifting indirectly via differently resolved revisions.
+- **Check compatibility:** cover inputs, outputs, runtime, dependencies, and behavior.
+- **Use semantic diffs and regression tests:** review business impact, not just text diffs.
+- **Bind decisions to provenance:** record ruleset, engine, input revision, and context used.
+- **Keep evaluation deterministic when replay is needed:** inject clocks and versioned external facts.
+- **Manage caches by revision:** never serve stale results for updated rules.
+- **Roll out under control:** scheduled, canary, shadow, or blue-green depending on risk.
+- **Roll back with awareness of side effects:** reverting rules does not undo business actions.
+- **Audit thoroughly:** record who created, approved, published, and transitioned states.
+- **Retain history per policy:** old revisions may be needed for replays, audits, and disputes.
 
-Phiên bản luật giúp hệ thống quyết định không chỉ biết kết quả là gì mà còn biết kết quả được tạo ra từ chính sách nào. Khi rule identity ổn định, revision bất biến, ruleset được pin, thời gian hiệu lực và dependency được giải quyết tường minh, cùng với kiểm thử, phê duyệt, audit và rollout có kiểm soát, các thay đổi nghiệp vụ có thể được phát hành mà vẫn giữ khả năng giải thích, tái hiện và quản trị quyết định trong suốt vòng đời hệ thống.
+Rule versioning ensures a decision system knows not only what the outcome is, but also which policy produced it. When rule identities are stable, revisions are immutable, rulesets are pinned, effective times and dependencies are resolved explicitly, and testing, approvals, auditing, and controlled rollouts are in place, business changes can be released while preserving explainability, reproducibility, and decision governance throughout the system lifecycle.

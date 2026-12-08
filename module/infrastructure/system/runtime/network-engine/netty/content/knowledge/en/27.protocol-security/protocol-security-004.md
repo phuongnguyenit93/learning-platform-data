@@ -1,80 +1,80 @@
-# Giới hạn độ dài, số phần tử và mức lồng dữ liệu
+# Length, Element Count, and Data Nesting Depth Limits
 
-## 1. Vì sao giao thức cần giới hạn cấu trúc?
+## 1. Why Do Protocols Need Structural Limits?
 
-Một server Netty thường nhận dữ liệu từ những client không thể tin cậy hoàn toàn: mobile app, service khác, thiết bị IoT, gateway hoặc client tự viết. Mặc dù TCP truyền dữ liệu đáng tin cậy theo thứ tự, **TCP không xác định ranh giới thông điệp**; và dù giao thức có ranh giới, một thông điệp vẫn có thể được thiết kế để gây quá tải bộ nhớ, CPU hoặc stack của parser.
+A Netty server often receives data from clients that cannot be fully trusted: mobile apps, other services, IoT devices, gateways, or custom-written clients. Although TCP delivers data reliably and in order, **TCP does not define message boundaries**; and even when a protocol has boundaries, a single message can still be crafted to exhaust parser memory, CPU, or stack.
 
-Ba thông điệp sau đều có thể nguy hiểm theo những cách khác nhau:
+The following three messages can each be dangerous in different ways:
 
-- **Độ dài quá lớn:** một frame khai báo payload 2 GiB hoặc một JSON string dài hàng trăm MB khiến server tích lũy nhiều `ByteBuf`, cấp phát bộ nhớ và copy dữ liệu.
-- **Quá nhiều phần tử:** một message chỉ vài chục KB chứa hàng chục nghìn trường nhỏ, phần tử mảng hoặc entry map; parser tạo rất nhiều đối tượng, kiểm tra schema và gọi logic nghiệp vụ tương ứng.
-- **Lồng quá sâu:** hàng nghìn object/array/container đặt trong nhau; parser đệ quy hoặc mapper có nguy cơ tràn stack, còn việc thẩm định trường bên trong trở nên tốn kém.
+- **Excessive length:** a frame declaring a 2 GiB payload or a JSON string hundreds of MB long causes the server to accumulate many `ByteBuf` instances, allocate memory, and copy data.
+- **Too many elements:** a message of only a few dozen KB containing tens of thousands of small fields, array items, or map entries; the parser allocates many objects, validates schemas, and invokes the corresponding business logic.
+- **Excessive nesting:** thousands of nested objects/arrays/containers; a recursive parser or mapper risks stack overflow, and validating inner fields becomes expensive.
 
-Bài học thuộc chương **Bảo vệ giao thức** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Trong hệ thống client/server bất đồng bộ với `EventLoop`, `Channel`, pipeline handler, codec và TCP/UDP, **bảo vệ phải đặt tại từng lớp dữ liệu** để tránh chuyển payload độc hại xuống worker hoặc downstream. Cách thiết kế này còn cần tương thích với quản lý `ByteBuf`, reference counting, backpressure, TLS và kiểm thử bằng `EmbeddedChannel`.
+This lesson belongs to the **Protocol Protection** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module. In asynchronous client/server systems built with `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP, **protection must be placed at each data layer** to avoid passing malicious payloads to workers or downstream systems. This design must also be compatible with `ByteBuf` management, reference counting, backpressure, TLS, and testing via `EmbeddedChannel`.
 
-**Mục tiêu học tập:** sau bài này, bạn có thể định nghĩa ngân sách kích thước và cấu trúc dữ liệu, đặt giới hạn đúng vị trí trong Netty pipeline, viết validator cho số trường và độ sâu, tránh lỗi số học và cấp phát, kiểm soát tài nguyên khi giải nén/giải mã JSON, và kiểm thử dữ liệu ở các ngưỡng bảo mật.
+**Learning objectives:** after this lesson, you can define size and data-structure budgets, place limits at the right positions in the Netty pipeline, write validators for field counts and nesting depth, avoid arithmetic and allocation bugs, control resources during decompression/JSON decoding, and test data at security thresholds.
 
-## 2. Phân biệt byte, frame, message, trường và độ sâu
+## 2. Distinguishing Bytes, Frames, Messages, Fields, and Depth
 
 ```mermaid
 flowchart TD
-    A[Socket TCP / TLS / UDP] --> B[Giới hạn độ dài frame / datagram]
-    B --> C[Giới hạn tổng byte sau giải mã, giải nén]
-    C --> D[Parser có giới hạn phần tử, độ sâu, độ dài từng giá trị]
-    D --> E[Schema và kiểm tra logic nghiệp vụ]
-    E --> F[Admission control + worker hữu hạn]
-    B --> X[Từ chối frame sai hoặc quá lớn]
+    A[TCP / TLS / UDP Socket] --> B[Frame / datagram length limit]
+    B --> C[Total bytes limit after decoding and decompression]
+    C --> D[Parser with element, depth, and per-value length limits]
+    D --> E[Schema and business logic validation]
+    E --> F[Admission control + bounded worker]
+    B --> X[Reject malformed or oversized frame]
     C --> X
     D --> X
-    E --> Y[Từ chối nội dung không hợp lệ]
+    E --> Y[Reject invalid content]
 ```
 
-| Khái niệm | Đơn vị | Ví dụ | Lỗ hổng nếu thiếu giới hạn |
+| Concept | Unit | Example | Vulnerability If Unbounded |
 | --- | --- | --- | --- |
-| Byte trên đường truyền | Byte mã hóa, tính cả prefix/header theo định nghĩa | Kết nối nhận 50 MB dữ liệu | Cạn receive buffer, tăng bộ nhớ tích lũy |
-| Độ dài frame | Byte của một frame hoàn chỉnh theo protocol | 4 byte độ dài + payload tối đa 4.092 byte | Đợi payload khổng lồ hoặc cấp phát theo length giả |
-| Độ dài message logic | Tổng byte đã ráp từ nhiều frame/chunk | Một WebSocket message gồm 20 continuation frame | Mỗi frame nhỏ nhưng tổng message vẫn rất lớn |
-| Độ dài giá trị | Byte, ký tự Unicode hoặc phần tử tùy schema | Một trường `username` dài 8.000 byte | Chuỗi/số cực dài gây cấp phát và xử lý nặng |
-| Số phần tử | Số entry của object, item mảng, field TLV; có thể đếm cả tổng toàn cây | 10.000 key dù mỗi value chỉ 1 byte | Nhiều đối tượng, map lookup, xác thực/DB calls |
-| Mức lồng | Số object/array/container đang mở | `{"a":{"b":{"c":1}}}` | Đệ quy sâu, stack overflow, parser tốn CPU |
-| Thời gian và số tác vụ | Millisecond, số request đang xử lý | Client gửi payload chậm từng byte | Đầu vào dưới giới hạn byte nhưng giữ kết nối/tác vụ quá lâu |
+| Bytes on the wire | Encoded bytes, including prefix/header as defined | A connection receives 50 MB of data | Exhausted receive buffer, growing accumulated memory |
+| Frame length | Bytes of one complete frame per protocol | 4-byte length + up to 4,092-byte payload | Waiting for a huge payload or allocating by fake length |
+| Logical message length | Total bytes assembled from multiple frames/chunks | A WebSocket message of 20 continuation frames | Each frame is small, yet the total message is very large |
+| Value length | Bytes, Unicode characters, or elements per schema | A `username` field of 8,000 bytes | Extremely long strings/numbers cause heavy allocation and processing |
+| Element count | Number of object entries, array items, TLV fields; may also count tree total | 10,000 keys even if each value is 1 byte | Too many objects, map lookups, validation/DB calls |
+| Nesting depth | Number of open objects/arrays/containers | `{"a":{"b":{"c":1}}}` | Deep recursion, stack overflow, CPU-heavy parsing |
+| Time and task count | Milliseconds, number of in-flight requests | Client sends payload slowly byte by byte | Input under byte limit still holds connections/tasks too long |
 
-Các giới hạn **không thay thế nhau**. Chặn frame ở 4 KiB không chứng minh parser có thể xử lý an toàn 4 KiB dữ liệu bất kỳ: 4 KiB có thể chứa hàng nghìn phần tử rất ngắn hoặc một cấu trúc JSON cực sâu. Ngược lại, giới hạn số field không ngăn một field có value dài 100 MB. Độ sâu 8 chưa ngăn đối tượng có 100.000 field ngay tại độ sâu 1.
+Limits **do not replace one another**. Capping a frame at 4 KiB does not prove the parser can safely handle any 4 KiB of data: 4 KiB can contain thousands of very short elements or an extremely deep JSON structure. Conversely, limiting field count does not stop a single field from having a 100 MB value. A depth limit of 8 does not prevent an object from having 100,000 fields right at depth 1.
 
-### 2.1. Cần định nghĩa chính xác đơn vị và phạm vi
+### 2.1. Units and Scope Must Be Defined Precisely
 
-Đừng ghi chung chung “max length = 4096” trong hợp đồng giao thức. Hãy định nghĩa:
+Do not write vaguely "max length = 4096" in the protocol contract. Define:
 
-1. Giá trị giới hạn tính theo **byte đã mã hóa**, byte plaintext sau TLS, byte sau giải nén, hay số ký tự?
-2. Prefix độ dài, header và delimiter **có nằm trong giới hạn** hay không?
-3. Đếm phần tử **trực tiếp trong mỗi container**, tổng phần tử trên toàn cây, hay cả hai?
-4. Độ sâu bắt đầu từ root bằng 0 hay 1? Một container rỗng có tính một mức không?
-5. Có gộp nhiều frame vào một message, hoặc nhiều message vào một batch không?
-6. Khi quá giới hạn, server trả lỗi và giữ connection, bỏ qua phần dữ liệu dư hay đóng channel?
+1. Whether the limit is measured in **encoded bytes**, plaintext bytes after TLS, bytes after decompression, or character count?
+2. Whether the length prefix, header, and delimiter are **included in the limit** or not?
+3. Whether elements are counted **directly inside each container**, across the whole tree, or both?
+4. Does depth start at 0 or 1 for the root? Does an empty container count as one level?
+5. Are multiple frames merged into one message, or multiple messages into one batch?
+6. When a limit is exceeded, does the server return an error and keep the connection, discard excess data, or close the channel?
 
-Trong UTF-8, một ký tự có thể chiếm nhiều byte; số code point và số `char` UTF-16 trong Java cũng không luôn trùng nhau. Do đó cần **giới hạn byte trước cấp phát** và giới hạn ký tự/code point ở tầng schema nếu nghiệp vụ cần. Với văn bản, phải xác định cách xử lý byte UTF-8 không hợp lệ; thay ký tự sai bằng ký tự dự phòng một cách im lặng có thể dẫn đến việc hai hệ thống hiểu dữ liệu khác nhau.
+In UTF-8, one character can take multiple bytes; the number of code points and the number of UTF-16 `char`s in Java do not always match either. Therefore, you must **limit bytes before allocation** and limit characters/code points at the schema layer if business logic requires it. For text, define how invalid UTF-8 bytes are handled; silently replacing invalid bytes with a fallback character can cause two systems to interpret the data differently.
 
-## 3. Thiết kế ngân sách tài nguyên trước khi chọn codec
+## 3. Designing the Resource Budget Before Choosing a Codec
 
-Ví dụ giao thức TCP nhị phân: 4 byte đầu tiên là số byte payload (unsigned 32-bit, big-endian); bên trong payload là dãy TLV: 1 byte `type`, 2 byte `length` (unsigned 16-bit, big-endian), tiếp theo là đúng `length` byte `value`. `type = 0x10` là một container chứa các TLV con; `0x01` và `0x02` là giá trị lá.
+Example binary TCP protocol: the first 4 bytes are the payload byte count (unsigned 32-bit, big-endian); inside the payload is a sequence of TLVs: 1 byte `type`, 2 bytes `length` (unsigned 16-bit, big-endian), followed by exactly `length` bytes of `value`. `type = 0x10` is a container holding child TLVs; `0x01` and `0x02` are leaf values.
 
-Bảng sau là **ngưỡng minh họa**, không phải mặc định an toàn cho mọi ứng dụng:
+The table below lists **illustrative thresholds**, not safe defaults for every application:
 
-| Giới hạn | Ví dụ | Mục đích |
+| Limit | Example | Purpose |
 | --- | ---: | --- |
-| `MAX_FRAME_BYTES` | 4.096 byte, **gồm** prefix 4 byte | Chặn frame lớn trước khi parse |
-| `MAX_FIELD_VALUE_BYTES` | 2.048 byte | Ngăn field đơn lẻ tiêu thụ phần lớn bộ nhớ |
-| `MAX_FIELDS_PER_CONTAINER` | 16 | Chặn object/container quá rộng |
-| `MAX_TOTAL_ELEMENTS` | 64 | Chặn quá nhiều node khi nhiều container kết hợp |
-| `MAX_NESTING_DEPTH` | 8 container bên trong root | Ngăn đệ quy sâu |
-| `MAX_INFLIGHT_PER_CHANNEL` | Tùy năng lực hệ thống, ví dụ 8 | Tránh nhiều message hợp lệ cộng dồn thành quá tải |
-| `FRAME_COMPLETION_DEADLINE` | Được đo theo loại kết nối/SLO | Ngăn client gửi đủ chậm để giữ buffer mãi |
+| `MAX_FRAME_BYTES` | 4,096 bytes, **including** 4-byte prefix | Block oversized frames before parsing |
+| `MAX_FIELD_VALUE_BYTES` | 2,048 bytes | Prevent a single field from consuming most of the memory |
+| `MAX_FIELDS_PER_CONTAINER` | 16 | Block overly wide objects/containers |
+| `MAX_TOTAL_ELEMENTS` | 64 | Block too many nodes when multiple containers combine |
+| `MAX_NESTING_DEPTH` | 8 containers inside root | Prevent deep recursion |
+| `MAX_INFLIGHT_PER_CHANNEL` | Depends on system capacity, e.g., 8 | Prevent many valid messages from accumulating into overload |
+| `FRAME_COMPLETION_DEADLINE` | Measured by connection type/SLO | Prevent clients from sending slowly enough to hold buffers forever |
 
-Các con số phải được hiệu chỉnh từ nghiệp vụ thật và kiểm thử tải. Ví dụ với 10.000 channel và ngân sách tiềm năng 4 KiB chưa kể overhead cho mỗi channel, riêng dữ liệu frame đã có thể chiếm khoảng 39 MiB; nhiều frame chờ, object trong heap, socket buffers và metadata sẽ làm chi phí lớn hơn.
+The numbers must be tuned from real business requirements and load testing. For example, with 10,000 channels and a potential 4 KiB budget per channel excluding overhead, frame data alone can occupy around 39 MiB; multiple pending frames, heap objects, socket buffers, and metadata will increase the cost further.
 
-Một quy tắc thiết kế tốt là **giới hạn trước khi thực hiện công việc làm khuếch đại tài nguyên**: kiểm tra prefix trước khi ráp toàn frame; kiểm tra tổng message trước khi gộp fragment; kiểm tra giới hạn đã giải nén ngay trong quá trình giải nén; và kiểm tra cấu trúc trước khi tạo object nghiệp vụ lớn.
+A good design rule is **limiting before performing work that amplifies resources**: check the prefix before assembling the whole frame; check the total message before merging fragments; check decompressed limits during decompression itself; and check structure before creating large business objects.
 
-### 3.1. Ví dụ thông điệp TLV
+### 3.1. TLV Message Example
 
 ```text
 Frame (network byte order, big-endian):
@@ -87,55 +87,55 @@ TLV:
 | type: u8 | length: u16 | value: length bytes          |
 +----------+-------------+------------------------------+
 
-0x01: chuỗi/byte payload được schema xử lý tiếp
-0x02: dữ liệu nhị phân, cần được schema giới hạn tiếp
-0x10: container có value là các TLV con, có thể lồng nhau
+0x01: string/byte payload processed further by schema
+0x02: binary data, requiring further schema limits
+0x10: container whose value holds child TLVs, may be nested
 ```
 
-Một frame khai báo độ dài payload 4.093 byte sẽ **vượt** giới hạn `MAX_FRAME_BYTES = 4096` vì còn 4 byte prefix, nên phải từ chối. Một container có 17 TLV con sẽ vi phạm giới hạn mỗi container dù tổng số node chưa đến 64. Chuỗi container lồng tới độ sâu 9 cũng phải bị từ chối dù toàn message chỉ vài chục byte.
+A frame declaring a payload length of 4,093 bytes will **exceed** `MAX_FRAME_BYTES = 4096` because of the 4-byte prefix, so it must be rejected. A container with 17 child TLVs violates the per-container limit even if total nodes have not reached 64. A chain of containers nested to depth 9 must also be rejected even if the entire message is only a few dozen bytes.
 
-## 4. Lớp thứ nhất: giới hạn frame ngay trong Netty pipeline
+## 4. First Layer: Frame Limits Directly in the Netty Pipeline
 
-`LengthFieldBasedFrameDecoder` giúp ráp dữ liệu bị TCP chia nhỏ và tách nhiều frame dính trong cùng lần đọc. Với wire format ở trên, cấu hình phù hợp là:
+`LengthFieldBasedFrameDecoder` helps assemble data fragmented by TCP and split multiple frames coalesced in the same read. For the wire format above, the appropriate configuration is:
 
 ```java
 new LengthFieldBasedFrameDecoder(
-    4096, // maxFrameLength: toàn bộ frame, gồm prefix
-    0,    // lengthFieldOffset: length nằm đầu frame
-    4,    // lengthFieldLength: 4 byte
-    0,    // lengthAdjustment: length mô tả riêng payload
-    4,    // initialBytesToStrip: bỏ 4 byte prefix
-    true  // failFast: thông báo vượt ngưỡng ngay khi nhận ra
+    4096, // maxFrameLength: entire frame, including prefix
+    0,    // lengthFieldOffset: length is at start of frame
+    4,    // lengthFieldLength: 4 bytes
+    0,    // lengthAdjustment: length describes payload alone
+    4,    // initialBytesToStrip: strip 4-byte prefix
+    true  // failFast: report threshold exceeded as soon as detected
 );
 ```
 
-**Điểm quan trọng:** `maxFrameLength` ở đây áp dụng cho **tổng độ dài frame**; `lengthFieldLength = 4` không có nghĩa có thể cho phép payload 4 GiB. Với cấu hình này payload tối đa là 4.092 byte. Khi parser nhận ra frame vượt ngưỡng, `TooLongFrameException` được phát. `failFast = true` giúp báo quá ngưỡng khi phát hiện length khai báo lớn, không cần đợi nhận đủ frame; ứng dụng vẫn phải quyết định xử lý kết nối và dữ liệu còn lại. <https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html>
+**Key point:** `maxFrameLength` here applies to the **total frame length**; `lengthFieldLength = 4` does not mean 4 GiB payloads are allowed. With this configuration, maximum payload is 4,092 bytes. When the parser detects a frame exceeding the threshold, `TooLongFrameException` is thrown. `failFast = true` reports the overflow as soon as an oversized declared length is detected, without waiting to receive the full frame; the application must still decide how to handle the connection and remaining data. <https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html>
 
-**Không tự cấp phát `new byte[length]` ngay từ một trường length do client khai báo.** Với parser tự viết, hãy kiểm tra tính hợp lệ bằng phép toán đủ rộng (`long` nếu đọc unsigned 32-bit), rồi mới quyết định cấp phát hoặc đọc payload. Tránh cách `offset + length > limit` nếu phép cộng có thể tràn số; thường nên xác minh `length <= remaining` sau khi chắc chắn cả hai giá trị không âm.
+**Do not allocate `new byte[length]` directly from a client-declared length field.** In custom parsers, validate using sufficiently wide arithmetic (`long` if reading unsigned 32-bit) before deciding to allocate or read payload. Avoid patterns like `offset + length > limit` if addition can overflow; usually verify `length <= remaining` after ensuring both values are non-negative.
 
-Các trường hợp khác:
+Other cases:
 
-- Giao thức phân dòng: `LineBasedFrameDecoder(maxLength)` hoặc `DelimiterBasedFrameDecoder` với giới hạn phù hợp, thay vì tự gom byte đến khi gặp newline không có trần.
-- HTTP/1.1: `HttpServerCodec` phải có giới hạn initial line/header phù hợp; `HttpObjectAggregator(maxContentLength)` giới hạn **body được gộp**, không thay thế giới hạn header hay số object JSON.
-- WebSocket: giới hạn payload **từng frame** ở decoder/protocol handler; nếu cho phép fragmented message thì dùng giới hạn tổng qua `WebSocketFrameAggregator(maxContentLength)` hoặc parser streaming có quota.
-- UDP: mỗi datagram có ranh giới sẵn, nhưng vẫn phải kiểm tra byte count, schema và số phần tử; không được tin nguồn gửi chỉ vì datagram nhỏ.
+- Line-delimited protocols: `LineBasedFrameDecoder(maxLength)` or `DelimiterBasedFrameDecoder` with appropriate limits, rather than buffering bytes until a newline without an upper bound.
+- HTTP/1.1: `HttpServerCodec` must have appropriate initial line/header limits; `HttpObjectAggregator(maxContentLength)` limits the **aggregated body**, and does not replace header limits or JSON object counts.
+- WebSocket: limit **per-frame** payload in the decoder/protocol handler; if fragmented messages are allowed, enforce total limits via `WebSocketFrameAggregator(maxContentLength)` or a streaming parser with quotas.
+- UDP: each datagram already has a boundary, yet you must still check byte counts, schema, and element counts; do not trust the sender just because the datagram is small.
 
-Nếu thêm TLS, đặt `SslHandler` trước codec của plaintext như thường lệ. Bộ giới hạn khung ở tầng ứng dụng phải đo **plaintext đã giải mã TLS**; kích thước ciphertext TLS có đặc điểm khác với message nghiệp vụ. Các giới hạn header/codec cần phối hợp với `SslHandler` và chính sách handshake riêng.
+If TLS is added, place `SslHandler` before the plaintext codec as usual. Application-layer frame limiters must measure **TLS-decrypted plaintext**; TLS ciphertext sizes have different characteristics from business messages. Header/codec limits must coordinate with `SslHandler` and a separate handshake policy.
 
-## 5. Lớp thứ hai và thứ ba: giới hạn số trường và mức lồng
+## 5. Second and Third Layers: Field Count and Nesting Depth Limits
 
-Một parser chỉ có `MAX_FRAME_BYTES` vẫn dễ bị kích hoạt lượng lớn nhánh xử lý bằng dữ liệu rất ngắn. Ta cần các biến đếm:
+A parser with only `MAX_FRAME_BYTES` can still be tricked into triggering massive processing branches with very short data. We need counters:
 
-- `fieldsInCurrentContainer`: số field trực tiếp trong từng container.
-- `totalElements`: số field/container đã gặp trong toàn message.
-- `depth`: độ sâu container đang đi vào; root = 0, đi vào một container tăng 1.
-- `fieldValueLength`: độ dài value của mỗi TLV, bất kể field đó có chứa dữ liệu con hay không.
+- `fieldsInCurrentContainer`: number of direct fields inside each container.
+- `totalElements`: number of fields/containers encountered across the whole message.
+- `depth`: depth of the container being entered; root = 0, entering a container increments by 1.
+- `fieldValueLength`: value length of each TLV, whether or not that field contains child data.
 
-Nếu vượt một hạn mức, **dừng parse ngay**, không hoàn tất xây dựng object rồi mới so sánh kích thước collection. Việc chặn sớm hạn chế số đối tượng được tạo, chi phí lookup và việc đưa dữ liệu bất hợp lệ vào downstream.
+If any limit is exceeded, **stop parsing immediately** instead of finishing object construction and then checking collection sizes. Early rejection limits object allocations, lookup costs, and passing invalid data downstream.
 
-### 5.1. Ví dụ Java/Netty 4.x: frame decoder + TLV validator
+### 5.1. Java/Netty 4.x Example: Frame Decoder + TLV Validator
 
-Đây là ví dụ đồng bộ, nhỏ và tự chứa để minh họa *một* pipeline TCP. Nó kiểm tra dữ liệu trước khi xử lý nghiệp vụ, rồi trả một TLV phản hồi tối giản. Trong ứng dụng thật, phần nghiệp vụ nặng sẽ được chuyển sang executor hữu hạn sau khi đã qua bước kiểm tra kích thước/cấu trúc.
+This is a small, synchronous, self-contained example illustrating *one* TCP pipeline. It validates data before business processing, then returns a minimal TLV response. In a real application, heavy business logic is offloaded to a bounded executor after passing size/structure checks.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -149,7 +149,7 @@ import io.netty.handler.codec.LengthFieldPrepender;
 import io.netty.handler.codec.TooLongFrameException;
 
 public final class BoundedTlvProtocol {
-    private static final int MAX_FRAME_BYTES = 4096; // gồm 4-byte prefix
+    private static final int MAX_FRAME_BYTES = 4096; // includes 4-byte prefix
     private static final int MAX_FIELD_VALUE_BYTES = 2048;
     private static final int MAX_FIELDS_PER_CONTAINER = 16;
     private static final int MAX_TOTAL_ELEMENTS = 64;
@@ -157,16 +157,16 @@ public final class BoundedTlvProtocol {
 
     private BoundedTlvProtocol() {}
 
-    // Gọi install() khi khởi tạo pipeline của mỗi SocketChannel.
+    // Call install() when initializing the pipeline of each SocketChannel.
     public static void install(ChannelPipeline pipeline) {
         pipeline.addLast("frameDecoder",
             new LengthFieldBasedFrameDecoder(
                 MAX_FRAME_BYTES, 0, 4, 0, 4, true));
 
-        // Outbound: prepend 4-byte length cho reply payload.
+        // Outbound: prepend 4-byte length for reply payload.
         pipeline.addLast("frameEncoder", new LengthFieldPrepender(4));
 
-        // Tạo handler riêng cho mỗi channel, không chia sẻ mutable state.
+        // Create a separate handler instance per channel; do not share mutable state.
         pipeline.addLast("validateTlv", new TlvHandler());
     }
 
@@ -181,15 +181,15 @@ public final class BoundedTlvProtocol {
         protected void channelRead0(ChannelHandlerContext ctx, ByteBuf payload) {
             Counts counts = new Counts();
 
-            // Payload đã bỏ length prefix; còn trong phạm vi ByteBuf hiện tại.
+            // Payload already has length prefix stripped; within current ByteBuf bounds.
             validateScope(payload, payload.writerIndex(), 0, counts);
 
             if (counts.totalElements == 0) {
                 throw new CorruptedFrameException("Empty TLV message");
             }
 
-            // ACK cũng là một TLV: type=0x01, length=1, value=0x00.
-            // LengthFieldPrepender sẽ thêm prefix 4 byte bên ngoài.
+            // ACK is also a TLV: type=0x01, length=1, value=0x00.
+            // LengthFieldPrepender will add the outer 4-byte prefix.
             ByteBuf ack = ctx.alloc().buffer(4)
                 .writeByte(0x01).writeShort(1).writeByte(0);
             ctx.writeAndFlush(ack)
@@ -199,19 +199,19 @@ public final class BoundedTlvProtocol {
         @Override
         public void exceptionCaught(ChannelHandlerContext ctx,
                                     Throwable cause) {
-            // Production: ghi metric theo loại lỗi; tránh log nguyên payload.
-            // Không cố đồng bộ lại framing của protocol tùy ý ở đây.
+            // Production: record metric by error category; avoid logging raw payload.
+            // Do not attempt to arbitrarily resynchronize protocol framing here.
             ctx.close();
         }
     }
 
-    // readerIndex tiến dần đến scopeEnd; chỉ gọi đồng bộ trong channelRead0.
+    // readerIndex advances toward scopeEnd; only call synchronously within channelRead0.
     private static void validateScope(ByteBuf in, int scopeEnd,
                                       int depth, Counts counts) {
         int fieldsInThisContainer = 0;
 
         while (in.readerIndex() < scopeEnd) {
-            // Mỗi TLV tối thiểu có 3 byte header: type (1) + length (2).
+            // Each TLV has at least a 3-byte header: type (1) + length (2).
             if (scopeEnd - in.readerIndex() < 3) {
                 throw new CorruptedFrameException("Truncated TLV header");
             }
@@ -231,7 +231,7 @@ public final class BoundedTlvProtocol {
                 throw new TooLongFrameException("TLV value too long");
             }
 
-            // Kiểm tra bằng phần còn lại để tránh out-of-bound/overflow.
+            // Check against remaining bytes to avoid out-of-bounds/overflow.
             int remainingInScope = scopeEnd - in.readerIndex();
             if (valueLength > remainingInScope) {
                 throw new CorruptedFrameException("TLV exceeds parent");
@@ -245,7 +245,7 @@ public final class BoundedTlvProtocol {
                 }
                 validateScope(in, valueEnd, depth + 1, counts);
             } else if (type == 0x01 || type == 0x02) {
-                // Lá: tạm bỏ qua bytes; schema layer kiểm tra encoding/nội dung.
+                // Leaf: skip bytes for now; schema layer validates encoding/content.
                 in.readerIndex(valueEnd);
             } else {
                 throw new CorruptedFrameException("Unknown TLV type");
@@ -263,52 +263,52 @@ public final class BoundedTlvProtocol {
 }
 ```
 
-Đầu vào thỏa các giới hạn có tổng thời gian duyệt tỷ lệ thuận với số byte/field phải đi qua, trong khi độ sâu đệ quy bị chặn ở 8. `validateScope` dùng `readerIndex` của chính buffer và **không được gọi tiếp bất đồng bộ** sau khi `channelRead0` trả về. `SimpleChannelInboundHandler<ByteBuf>` mặc định tự release inbound `ByteBuf` sau khi handler xử lý xong, kể cả đường ném exception trong quá trình xử lý.
+Inputs meeting these limits have a total traversal time proportional to the bytes/fields visited, while recursion depth is capped at 8. `validateScope` uses the buffer's own `readerIndex` and **must not be called asynchronously** after `channelRead0` returns. `SimpleChannelInboundHandler<ByteBuf>` automatically releases the inbound `ByteBuf` by default after the handler finishes, including on paths that throw an exception during processing.
 
-Một số ranh giới của ví dụ cần phân biệt:
+Several boundaries of the example should be distinguished:
 
-- `type=0x01` chưa được kiểm tra UTF-8, nội dung hay ngữ nghĩa. Nếu là trường text, schema tiếp theo phải kiểm tra UTF-8 nghiêm ngặt, giới hạn ký tự, tên trường, quy tắc Unicode và độ dài sau chuẩn hóa nếu có.
-- `type=0x02` chỉ là bytes; cần xác nhận kích thước và định dạng nghiệp vụ (ví dụ checksum, version, signature) trước khi sử dụng.
-- `type=0x10` có thể rỗng theo ví dụ; nếu schema yêu cầu ít nhất một child, thêm quy tắc này.
-- Parser hiện **từ chối loại TLV không biết**. Một giao thức mở rộng có thể cho phép bỏ qua unknown field, nhưng vẫn phải tính vào quota kích thước và số phần tử; không cho unknown field vượt giới hạn bằng con đường riêng.
-- Giới hạn một message chưa bảo vệ toàn bộ hệ thống nếu một client gửi nhiều message hợp lệ liên tiếp. Cần thêm limit theo channel/tenant và tổng `inFlight`.
-- Không viết lại `ByteBuf` qua executor nếu chưa chuyển ownership bằng `retain()`/copy và `release()` ở mọi nhánh hoàn tất/hủy; Netty xử lý reference counting, không phải GC tự giải quyết ngay.
+- `type=0x01` has not yet been checked for UTF-8, content, or semantics. If it is a text field, the next schema layer must enforce strict UTF-8, character limits, field names, Unicode rules, and post-normalization length if applicable.
+- `type=0x02` is only raw bytes; business size and format (such as checksum, version, signature) must be verified before use.
+- `type=0x10` may be empty in the example; if the schema requires at least one child, add that rule.
+- The parser currently **rejects unknown TLV types**. An extensible protocol may allow skipping unknown fields, but must still count them toward size and element quotas; never let unknown fields bypass limits via a separate path.
+- Single-message limits do not protect the whole system if one client sends many valid messages in a row. Add per-channel/tenant limits and global `inFlight` caps.
+- Do not pass the `ByteBuf` to an executor without transferring ownership via `retain()`/copy and calling `release()` on all completion/cancellation paths; Netty relies on reference counting, not immediate GC cleanup.
 
-### 5.2. Kiểm tra tính nhất quán trước khi sử dụng độ dài
+### 5.2. Consistency Checks Before Using Length
 
-Kẻ tấn công có thể gửi:
+An attacker can send:
 
-- Prefix âm khi bị diễn giải sai kiểu signed thay vì unsigned; `0xFFFF_FFFF` không thể dùng làm kích thước mảng.
-- Giá trị `length` vượt byte còn lại của container cha, dù vẫn nằm trong frame tổng.
-- Field TLV bị cắt còn 1–2 byte header; không được đọc tiếp vượt boundary.
-- Độ dài chứa byte của chính header nhưng parser lại coi là chỉ độ dài value; các implementation khác nhau có thể đọc lệch.
-- Hai field trùng tên, sai thứ tự, nested object sai kiểu hoặc dữ liệu chưa được xác thực nhưng đã dùng cho phân quyền.
+- A negative prefix when misinterpreted as signed rather than unsigned; `0xFFFF_FFFF` cannot be used as an array size.
+- A `length` value exceeding remaining bytes in the parent container, even while still fitting inside the overall frame.
+- A truncated TLV field with only 1–2 header bytes; never read past the boundary.
+- A length that includes the header's own bytes while the parser treats it as value length alone; different implementations may read out of alignment.
+- Duplicate field names, out-of-order fields, wrong nested object types, or unauthenticated data already used for authorization.
 
-Luôn có một **nguồn sự thật duy nhất** cho cách tính `length` của protocol. Đặt các điều kiện độ dài không âm, bám boundary cha, không tràn số và không có byte dư trước khi decode giá trị. Nếu framing không thể đồng bộ lại đáng tin, đóng kết nối thay vì cố “đọc tiếp” vào giữa payload lỗi.
+Always have a **single source of truth** for how protocol `length` is calculated. Enforce non-negative length, parent boundary alignment, no overflow, and no trailing bytes before decoding values. If framing cannot reliably resynchronize, close the connection rather than trying to "read forward" into the middle of a malformed payload.
 
-## 6. Với JSON, XML, Protobuf và các định dạng thực tế
+## 6. JSON, XML, Protobuf, and Practical Formats
 
-Dữ liệu nghiệp vụ thường không dùng TLV đơn giản. Cần áp dụng ý tưởng giới hạn vào thư viện parser của từng định dạng.
+Business data rarely uses simple TLVs. Apply the same limiting principles to the parser library for each format.
 
-| Dạng dữ liệu | Cần giới hạn gì? | Điểm dễ bỏ sót |
+| Data Format | What to Limit? | Commonly Missed Points |
 | --- | --- | --- |
-| JSON | Byte tổng, độ dài string/number, số property, số item mảng, tổng token, độ sâu object/array | JSON nhỏ vẫn có rất nhiều key ngắn; trường trùng tên có thể bị xử lý khác nhau giữa parser |
-| XML | Byte tổng, số element/attribute, độ sâu, độ dài text; chặn DTD/entity expansion và external entity | Entity expansion/XXE có thể tiêu tốn tài nguyên hoặc truy cập tài nguyên ngoài ý muốn |
-| Protobuf | Kích thước message, số phần tử `repeated`/map, số message lồng, recursion limit theo parser | Schema hợp lệ nhưng mảng rất lớn; trường không biết vẫn cần ngân sách |
-| CBOR/MessagePack | Bytes, số item mảng/map, depth, số byte text/binary | Độ dài container từ wire format có thể lớn hoặc không xác định |
-| Multipart/form-data | Tổng body, từng part, số part, header của part, dung lượng file tạm | Nhiều part bé làm tràn file descriptor/metadata |
-| WebSocket | Kích thước từng frame, tổng message sau fragment, quota message/second, parser payload | Ping/pong hoặc continuation frame không thay thế giới hạn tổng dữ liệu |
+| JSON | Total bytes, string/number length, property count, array item count, total tokens, object/array depth | Small JSON can still contain very many short keys; duplicate field names may be handled differently across parsers |
+| XML | Total bytes, element/attribute count, depth, text length; block DTD/entity expansion and external entities | Entity expansion/XXE can exhaust resources or access unintended resources |
+| Protobuf | Message size, `repeated`/map element count, nested messages, parser recursion limit | Valid schema but huge arrays; unknown fields still need a budget |
+| CBOR/MessagePack | Bytes, array/map item count, depth, text/binary byte count | Wire-format container lengths may be huge or indefinite |
+| Multipart/form-data | Total body, per-part size, part count, part headers, temp file size | Many tiny parts exhaust file descriptors/metadata |
+| WebSocket | Per-frame size, total message after fragments, message/second quota, payload parser | Ping/pong or continuation frames do not replace total data limits |
 
-### 6.1. Ví dụ cấu hình Jackson streaming JSON
+### 6.1. Jackson Streaming JSON Configuration Example
 
-Nếu ứng dụng dùng `jackson-core 2.x` có `StreamReadConstraints`, có thể đặt giới hạn cấu trúc ngay tại `JsonFactory` trước khi map JSON thành POJO. Ví dụ dành cho phiên bản hỗ trợ các builder API này:
+If the application uses `jackson-core 2.x` with `StreamReadConstraints`, structural limits can be set directly on `JsonFactory` before mapping JSON to POJOs. Example for versions supporting these builder APIs:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.StreamReadConstraints;
 
 StreamReadConstraints constraints = StreamReadConstraints.builder()
-    .maxNestingDepth(16)  // số object/array đang mở
+    .maxNestingDepth(16)  // open objects/arrays
     .maxStringLength(8192)
     .maxNumberLength(64)
     .build();
@@ -318,9 +318,9 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ```
 
-**Quan trọng:** giới hạn của thư viện không có nghĩa đã đủ quota nghiệp vụ. Đặt giới hạn byte đầu vào ở Netty trước khi đưa buffer vào Jackson; khi streaming token, đếm tổng token và số property/array-item theo từng container để áp `MAX_TOTAL_ELEMENTS` và `MAX_FIELDS_PER_CONTAINER`. Với Jackson phiên bản khác, kiểm tra đúng API/giá trị mặc định đang dùng; các tính năng về total token count và document length có thể phụ thuộc phiên bản. Tránh override cấu hình global ngoài ý muốn làm ảnh hưởng parser của hệ thống khác.
+**Important:** library limits do not mean business quotas are sufficient. Enforce inbound byte limits in Netty before passing the buffer to Jackson; while streaming tokens, count total tokens and properties/array items per container to enforce `MAX_TOTAL_ELEMENTS` and `MAX_FIELDS_PER_CONTAINER`. For other Jackson versions, check the exact API and defaults in use; features like total token count and document length may depend on version. Avoid unintentionally overriding global configurations that affect other subsystems' parsers.
 
-Ví dụ một JSON hợp lệ về cú pháp:
+Example of syntactically valid JSON:
 
 ```json
 {
@@ -332,30 +332,30 @@ Ví dụ một JSON hợp lệ về cú pháp:
 }
 ```
 
-Nếu schema chỉ cho phép tối đa 2 record mỗi batch, mảng 3 record phải bị từ chối **trước** khi ghi dữ liệu. Nếu chỉ cho phép `values` dài 2, mảng chứa 10 item cũng phải bị từ chối dù tổng JSON dưới ngưỡng byte. Nếu giới hạn total node là 64, nhiều object lồng nhau cũng phải được đếm vào cùng một budget, không reset bộ đếm toàn cục khi đi vào child.
+If the schema allows at most 2 records per batch, a 3-record array must be rejected **before** writing data. If `values` is only allowed length 2, an array with 10 items must also be rejected even if the total JSON is under the byte threshold. If the total node limit is 64, multiple nested objects must also be counted against the same budget rather than resetting the global counter upon entering a child.
 
-### 6.2. Giải nén làm thay đổi kích thước đáng tin cậy
+### 6.2. Decompression Changes the Trusted Size
 
-Một payload GZIP 20 KiB có thể mở rộng thành hàng chục MB hoặc hơn, tùy nội dung. Giới hạn **chỉ kích thước nén trên đường truyền** không bảo vệ bộ nhớ sau giải nén.
+A 20 KiB GZIP payload can expand to tens of MB or more, depending on content. Limiting **only the compressed size on the wire** does not protect memory after decompression.
 
-Cách xử lý an toàn:
+Safe handling:
 
-1. Chặn số byte nén nhận từ network.
-2. Đếm số byte **đầu ra giải nén ngay khi phát sinh**; ngừng ngay khi vượt `MAX_DECOMPRESSED_BYTES`.
-3. Có thể giám sát tỷ lệ nén/giải nén và ngân sách CPU, nhưng phải giữ **giới hạn tuyệt đối** cho dữ liệu sau giải nén.
-4. Sau giải nén, tiếp tục áp giới hạn số phần tử, độ sâu và độ dài value; không tin kết quả giải nén chỉ vì quá trình inflate thành công.
-5. Giới hạn số luồng giải nén đồng thời để bảo vệ cả heap/direct memory và CPU.
+1. Cap compressed bytes received from the network.
+2. Count **decompressed output bytes as they are produced**; stop immediately upon exceeding `MAX_DECOMPRESSED_BYTES`.
+3. You may monitor compression/decompression ratios and CPU budgets, but must keep an **absolute limit** for decompressed data.
+4. After decompression, continue enforcing element count, depth, and value length limits; do not trust decompressed output just because inflation succeeded.
+5. Limit concurrent decompression streams to protect both heap/direct memory and CPU.
 
-Nếu HTTP dùng `Content-Encoding` hoặc WebSocket dùng extension nén, xác định thứ tự decoder và vị trí kiểm tra byte sau giải nén. Không giải nén toàn bộ vào một mảng không giới hạn rồi mới kiểm tra `array.length`.
+If HTTP uses `Content-Encoding` or WebSocket uses compression extensions, define decoder ordering and where post-decompression bytes are checked. Do not decompress everything into an unbounded array and only then check `array.length`.
 
-## 7. Thứ tự pipeline và chi phí của từng tầng
+## 7. Pipeline Ordering and Per-Layer Cost
 
-Một Netty pipeline có các handler phù hợp với giao thức, ví dụ:
+A Netty pipeline has handlers matching the protocol, for example:
 
 ```text
 Inbound (TCP/TLS):
 Socket
-  -> SslHandler (nếu TLS, có handshake timeout riêng)
+  -> SslHandler (if TLS, with separate handshake timeout)
   -> LengthFieldBasedFrameDecoder(maxFrameLength)
   -> BoundedStructureValidator(maxFields, maxDepth, maxValueLen)
   -> Authentication / schema / authorization
@@ -364,120 +364,120 @@ Socket
 Outbound:
 Business response
   -> LengthFieldPrepender
-  -> SslHandler (nếu TLS)
+  -> SslHandler (if TLS)
   -> Socket
 ```
 
-Trong thực tế, `SslHandler` là handler vừa inbound vừa outbound; sơ đồ trên trình bày hướng di chuyển logic chứ không phải danh sách `pipeline.addLast` đầy đủ cho mọi giao thức. Với outbound Netty chạy từ vị trí handler đang gọi `ctx.writeAndFlush` ngược về phía đầu pipeline. Cần kiểm tra thứ tự thực tế của `LengthFieldPrepender`, encoder nghiệp vụ và `SslHandler` để không mã hóa sai hoặc làm lộ plaintext.
+In practice, `SslHandler` is both inbound and outbound; the diagram above illustrates logical flow direction rather than a complete `pipeline.addLast` list for every protocol. For outbound, Netty flows from the handler calling `ctx.writeAndFlush` backward toward the head of the pipeline. Verify the actual order of `LengthFieldPrepender`, business encoders, and `SslHandler` so data is not mis-encoded or leaked as plaintext.
 
-Nên dùng **phép kiểm tra rẻ trước, đắt sau**: byte length → count/depth → schema → xác thực chữ ký/phân quyền hoặc nghiệp vụ có chi phí cao. Riêng **xác thực danh tính** là điều kiện tiên quyết cho các quota theo tenant và quy tắc truy cập; có thể tách việc xác thực session khỏi parse dữ liệu nghiệp vụ để từ chối sớm client không hợp lệ. Mọi trường hợp đều phải giới hạn tài nguyên parser trước khi tin payload.
+Use **cheap checks first, expensive checks later**: byte length → count/depth → schema → signature verification/authorization or costly business work. Note that **identity authentication** is a prerequisite for per-tenant quotas and access rules; session verification can be separated from business data parsing to reject invalid clients early. In all cases, parser resources must be bounded before trusting the payload.
 
-Khi nội dung đạt giới hạn cấu trúc nhưng xử lý lâu, hãy dùng worker executor có queue hữu hạn, request deadline, timeout downstream, backpressure cho writer chậm. Parser duyệt rất nhiều token cũng có thể chặn `EventLoop`: chỉ giữ kiểm tra framing/trường nhỏ trên `EventLoop`, và chuyển parse nặng sang executor có giới hạn, quản lý lifetime của `ByteBuf` một cách tường minh.
+When content fits structural limits yet takes long to process, use a worker executor with a bounded queue, request deadlines, downstream timeouts, and backpressure for slow writers. A parser scanning many tokens can also block the `EventLoop`: keep only framing/small-field checks on the `EventLoop`, and move heavy parsing to a bounded executor while managing `ByteBuf` lifetimes explicitly.
 
-## 8. Xử lý khi vi phạm giới hạn
+## 8. Handling Limit Violations
 
-Ngưỡng và phản hồi phải là một phần của hợp đồng giao thức. Phân biệt lỗi do frame/cú pháp bị hỏng, lỗi vượt quota và lỗi schema nghiệp vụ.
+Thresholds and responses must be part of the protocol contract. Distinguish malformed frame/syntax errors from quota violations and business schema errors.
 
-| Trường hợp | Cách phản hồi gợi ý | Hành vi đối với kết nối |
+| Case | Suggested Response | Connection Behavior |
 | --- | --- | --- |
-| Prefix khai báo frame quá lớn hoặc length không nhất quán | Lỗi giới hạn frame; đóng kênh nếu không thể đồng bộ lại | Thường đóng để không phải tiếp tục parse phần dư không đáng tin |
-| Quá nhiều trường, quá sâu, field quá dài | Mã `INVALID_MESSAGE` hoặc `LIMIT_EXCEEDED` theo protocol | Có thể đóng kênh nếu client liên tục vi phạm hoặc parsing không còn an toàn |
-| HTTP body vượt ngưỡng | Thường `413 Content Too Large` | Theo xử lý HTTP codec/aggregator và chính sách connection |
-| HTTP header quá lớn | Thường `431 Request Header Fields Too Large` hoặc phản hồi phù hợp theo ngữ cảnh | Tùy khả năng parse, điều kiện keep-alive và ngưỡng |
-| JSON/XML sai cú pháp | `400 Bad Request` hoặc mã tương đương | Không đưa đến nghiệp vụ; đóng nếu framing không khôi phục được |
-| Quota request/client bị vượt dù payload hợp lệ | `429` hoặc `503` theo nguồn quá tải | Trả từ chối có kiểm soát; hạn chế retry storm |
-| UDP datagram không hợp lệ | Bỏ datagram hoặc mã lỗi ngắn có giới hạn | Không có connection để đóng; tránh response amplification |
+| Prefix declares oversized frame or inconsistent length | Frame limit error; close channel if unable to resynchronize | Usually close to avoid parsing untrusted remainder |
+| Too many fields, too deep, field too long | `INVALID_MESSAGE` or `LIMIT_EXCEEDED` per protocol | May close channel if client repeatedly violates or parsing is unsafe |
+| HTTP body exceeds threshold | Usually `413 Content Too Large` | Per HTTP codec/aggregator handling and connection policy |
+| HTTP header too large | Usually `431 Request Header Fields Too Large` or context-appropriate response | Depends on parseability, keep-alive state, and thresholds |
+| Malformed JSON/XML | `400 Bad Request` or equivalent code | Do not pass to business logic; close if framing is unrecoverable |
+| Request/client quota exceeded despite valid payload | `429` or `503` depending on overload source | Controlled rejection; mitigate retry storms |
+| Invalid UDP datagram | Drop datagram or short bounded error code | No connection to close; avoid response amplification |
 
-**Không phản chiếu toàn bộ payload của client trong log hoặc response lỗi.** Giữ metric theo `reason`/`protocol`/`class`, có giới hạn cardinality; log sample và giới hạn số lỗi trên mỗi client. Phản hồi lỗi lớn hoặc stack trace chứa dữ liệu bí mật vừa gây lộ thông tin vừa tiêu thụ thêm tài nguyên.
+**Do not echo the client's full payload in logs or error responses.** Keep metrics by `reason`/`protocol`/`class` with bounded cardinality; sample logs and rate-limit error counts per client. Large error responses or stack traces containing secrets both leak information and consume extra resources.
 
-Khi từ chối message trong pipeline:
+When rejecting a message in the pipeline:
 
-- Đóng/hủy đúng phạm vi: một message, một stream hay toàn channel, tùy khả năng protocol đồng bộ lại.
-- Giải phóng `ByteBuf` đúng ownership; `SimpleChannelInboundHandler` auto-release khi xử lý input, nhưng nếu chuyển buffer sang worker thì phải `retain()`/`release()` đúng một lần.
-- Giảm `inFlight` và trả permit khi reject, cancel, timeout hoặc channel close; tránh rò tài nguyên khi exception xảy ra giữa các bước.
-- Không gửi lỗi ồ ạt khi `Channel.isWritable() == false`; cắt tải hoặc đóng kênh theo policy.
-- Không thực hiện parsing/cleanup dài hoặc `Thread.sleep` ngay trên `EventLoop`; timer/read/write của các connection khác phải tiếp tục được phục vụ.
+- Close/cancel at the right scope: one message, one stream, or the whole channel, depending on whether the protocol can resynchronize.
+- Release `ByteBuf` with clear ownership; `SimpleChannelInboundHandler` auto-releases input, but if a buffer is passed to a worker, `retain()`/`release()` exactly once.
+- Decrement `inFlight` and return permits on reject, cancel, timeout, or channel close; avoid resource leaks when exceptions occur mid-flight.
+- Do not flood error responses when `Channel.isWritable() == false`; shed load or close the channel per policy.
+- Do not perform long parsing/cleanup or `Thread.sleep` directly on the `EventLoop`; timers/reads/writes of other connections must continue being served.
 
-## 9. Phối hợp với backpressure, thời hạn và bảo vệ nhiều client
+## 9. Coordinating with Backpressure, Deadlines, and Multi-Client Protection
 
-Chặn một frame quá lớn chưa chặn người gửi 100.000 frame nhỏ hoàn toàn hợp lệ. Ngược lại, chặn số phần tử mỗi message chưa ngăn 1.000 connection cùng gửi tối đa số phần tử cho phép.
+Blocking one oversized frame does not stop a sender of 100,000 completely valid small frames. Conversely, capping element counts per message does not stop 1,000 connections from all sending the maximum allowed elements simultaneously.
 
-Có thể dùng các tầng ngân sách:
+Layered budgets can be used:
 
-- **Per-message:** tổng byte, số phần tử và độ sâu.
-- **Per-connection:** số message đang xử lý, tổng byte tích lũy chưa parse, outbound buffer và tốc độ nhận.
-- **Per-client/tenant:** rate limit, tổng request đang chạy và ngân sách CPU/DB khi đã xác thực.
-- **Global:** memory/direct memory, executor queue, số connection và concurrency tới downstream.
+- **Per-message:** total bytes, element count, and nesting depth.
+- **Per-connection:** in-flight messages, accumulated unparsed bytes, outbound buffer, and receive rate.
+- **Per-client/tenant:** rate limit, total running requests, and CPU/DB budget once authenticated.
+- **Global:** memory/direct memory, executor queue, connection count, and downstream concurrency.
 
-Sử dụng `ReadTimeoutHandler`, `IdleStateHandler` hoặc deadline dựng frame theo giao thức để chặn slow sender; sử dụng `WriteTimeoutHandler` và write buffer watermark để xử lý slow receiver. **Read timeout đo thời gian không có hoạt động đọc mà handler nhận được**, nên client gửi vài byte đều đặn có thể né ngưỡng idle; muốn chống slowloris cần thời gian tối đa hoàn tất frame/request hoặc tốc độ tối thiểu một cách rõ ràng.
+Use `ReadTimeoutHandler`, `IdleStateHandler`, or protocol frame-assembly deadlines to block slow senders; use `WriteTimeoutHandler` and write buffer watermarks to handle slow receivers. **Read timeout measures the duration without read activity seen by the handler**, so a client sending a few bytes steadily can evade idle thresholds; stopping slowloris requires an explicit maximum time to complete a frame/request or a minimum throughput rate.
 
-Đặt `AUTO_READ=false` chỉ là một cách điều tiết đầu vào và phải có đường bật lại. Nó không tự thu hồi các buffer đã tích lũy, không làm giảm kích thước JSON đã parse và không thay thế cổng admission control. Với HTTP/2, nhiều stream chung connection cần quota ở stream/request để một stream không chiếm ngân sách của mọi stream khác.
+Setting `AUTO_READ=false` is only an input throttling mechanism and must have a re-enable path. It does not reclaim already accumulated buffers, does not shrink already parsed JSON, and does not replace an admission control gate. With HTTP/2, multiple streams sharing a connection need stream/request-level quotas so one stream does not exhaust the budget of all other streams.
 
-## 10. Kiểm thử: dữ liệu tại biên và dữ liệu cố ý gây lỗi
+## 10. Testing: Boundary Inputs and Intentionally Malformed Inputs
 
-Dùng `EmbeddedChannel` để kiểm tra decoder/validator mà không cần socket thật. Thử dữ liệu bị chia mảnh và nhiều frame trong một lần đọc, vì `ByteToMessageDecoder` phải ráp ranh giới đúng. Đừng chỉ gửi một input hợp lệ rồi coi việc giới hạn đã được kiểm chứng.
+Use `EmbeddedChannel` to test decoders/validators without real sockets. Test fragmented data and multiple frames in a single read, since `ByteToMessageDecoder` must assemble boundaries accurately. Do not send just one valid input and assume limiting is verified.
 
-| Tình huống | Dữ liệu thử | Kết quả mong đợi |
+| Scenario | Test Data | Expected Result |
 | --- | --- | --- |
-| Frame tại giới hạn | Tổng length **đúng** 4.096 byte | Qua lớp frame nếu cấu trúc hợp lệ |
-| Vượt 1 byte | Tổng length 4.097 byte | `TooLongFrameException`, theo policy đóng kênh |
-| Length khai báo rất lớn | Prefix `0xFF FF FF FF` | Từ chối sớm; không cấp phát mảng theo prefix |
-| Split TCP | 4 byte prefix và body chia thành nhiều `writeInbound` | Chỉ xử lý khi đã đủ frame; không đọc ngoài boundary |
-| Sticky packets | Hai frame hợp lệ nối trong một buffer | Hai message tách độc lập, mỗi message có quota riêng |
-| Header TLV thiếu | Còn 1–2 byte ở cuối scope | Từ chối cấu trúc sai, không `IndexOutOfBoundsException` |
-| Value vượt container cha | `length` lớn hơn số byte còn lại trong cha | Từ chối; không đọc sang sibling/next frame |
-| Quá số con | Một container chứa 17 TLV | Từ chối tại phần tử thứ 17 |
-| Quá tổng số node | Nhiều container mỗi cái ít con, tổng > 64 | Từ chối dù từng container đều <= 16 |
-| Depth tối đa | 8 container lồng | Chấp nhận nếu các quota khác hợp lệ |
-| Depth vượt ngưỡng | 9 container lồng | Từ chối ngay khi mở thêm container |
-| Byte nhỏ nhưng cấu trúc lớn | Nhiều field 0 byte, nhiều object rỗng | Bị quota số phần tử chặn |
-| Giải nén quá mức | Payload nén nhỏ, output vượt giới hạn | Dừng trong lúc decompress; không giữ toàn output |
-| UTF-8 sai | Value text chứa chuỗi byte UTF-8 không hợp lệ | Từ chối theo schema/decoder nghiêm ngặt |
-| Channel đóng giữa parse/worker | Hủy request khi buffer được retain | Không double-release/không rò direct memory |
-| Nhiều client cùng tải | Mỗi frame hợp lệ nhưng `inFlight` toàn cục đạt trần | Từ chối sớm; latency của request hợp lệ được bảo vệ |
+| Frame at limit | Total length **exactly** 4,096 bytes | Passes frame layer if structure is valid |
+| 1 byte over | Total length 4,097 bytes | `TooLongFrameException`, closes channel per policy |
+| Huge declared length | Prefix `0xFF FF FF FF` | Rejected early; no array allocation from prefix |
+| TCP split | 4-byte prefix and body split across multiple `writeInbound` calls | Processed only when frame is complete; never reads out of bounds |
+| Sticky packets | Two valid frames concatenated in one buffer | Two messages split independently, each with its own quota |
+| Truncated TLV header | 1–2 bytes left at end of scope | Rejected as malformed structure, no `IndexOutOfBoundsException` |
+| Value exceeds parent container | `length` larger than remaining bytes in parent | Rejected; does not read into sibling/next frame |
+| Too many children | Container holds 17 TLVs | Rejected at the 17th element |
+| Too many total nodes | Several containers each with few children, total > 64 | Rejected even though each container is <= 16 |
+| Max depth | 8 nested containers | Accepted if other quotas are satisfied |
+| Depth over threshold | 9 nested containers | Rejected immediately when opening extra container |
+| Small bytes, large structure | Many 0-byte fields, many empty objects | Blocked by element count quota |
+| Excessive decompression | Small compressed payload, output exceeds limit | Stopped during decompression; does not retain full output |
+| Invalid UTF-8 | Text value containing invalid UTF-8 byte sequence | Rejected by strict schema/decoder |
+| Channel closes during parse/worker | Cancel request while buffer is retained | No double-release/no direct memory leak |
+| Multiple concurrent clients | Each frame valid, yet global `inFlight` hits ceiling | Rejected early; latency of valid requests is protected |
 
-### 10.1. Gợi ý tạo dữ liệu kiểm thử
+### 10.1. Test Data Generation Tips
 
-Khung TLV nhỏ hợp lệ (payload dài 4 byte) có thể biểu diễn bằng hex:
+A small valid TLV frame (4-byte payload) can be represented in hex:
 
 ```text
 00 00 00 04  01 00 01 41
 | prefix  |  | TLV: type=1, len=1, value='A'
 
-# Trường thứ hai giả khai báo 5 byte nhưng thiếu:
+# Second fake field declares 5 bytes but is short:
 00 00 00 04  01 00 05 41
              ^  ^^^^^  ^
-             type len   chỉ có 1 byte -> INVALID
+             type len   only 1 byte -> INVALID
 ```
 
-Việc fuzzing nên biến đổi có hệ thống các trường length, type, độ sâu, số con, thứ tự field và việc fragment TCP. Theo dõi `ByteBuf.refCnt()`, số frame đã xử lý, exception, lượng byte pending và khả năng tiếp tục nhận request hợp lệ ở channel khác. Dùng benchmark để kiểm tra chi phí parser cả ở biên cho phép, bởi input hợp lệ nhưng quá sát ngưỡng vẫn phải đáp ứng ngân sách CPU.
+Fuzzing should systematically mutate length fields, types, depth, child counts, field order, and TCP fragmentation. Track `ByteBuf.refCnt()`, processed frame count, exceptions, pending bytes, and the ability of other channels to keep accepting valid requests. Use benchmarks to verify parser cost even at the allowed boundary, because valid inputs right at the threshold must still fit within the CPU budget.
 
-### 10.2. Metric vận hành
+### 10.2. Operational Metrics
 
-Ít nhất nên thu thập `frame_rejected_total{reason=too_large|malformed}`, `structure_rejected_total{reason=depth|elements|field_length|unknown_type}`, kích thước message p95/p99, `parse_duration`, direct/heap memory, `inflight_requests`, `decoder_exception_total` và tỷ lệ client bị giới hạn. Không đặt toàn bộ payload, địa chỉ IP có cardinality rất cao hay request ID làm nhãn metrics.
+At a minimum, collect `frame_rejected_total{reason=too_large|malformed}`, `structure_rejected_total{reason=depth|elements|field_length|unknown_type}`, message size p95/p99, `parse_duration`, direct/heap memory, `inflight_requests`, `decoder_exception_total`, and rate-limited client ratio. Do not put full payloads, high-cardinality IP addresses, or request IDs in metric labels.
 
-Một lần tăng `too_large` có thể là client dùng version protocol sai; tỷ lệ tăng đột biến từ một nguồn có thể là abuse; số `parse_duration` tăng trong khi kích thước byte ít có thể cho thấy nhiều phần tử nhỏ hoặc parser bất hợp lý. Metric cần giúp phân biệt ba tình huống đó.
+A rise in `too_large` may indicate a client using the wrong protocol version; a spike from one source may indicate abuse; an increase in `parse_duration` while byte sizes remain small may indicate many tiny elements or an inefficient parser. Metrics should help distinguish those three cases.
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercise
 
-Một gateway Netty nhận TCP với prefix chiều dài 4 byte, payload JSON có thể chứa một danh sách lệnh. Gateway phải xử lý đồng thời tối đa 2.000 request. Dữ liệu đến có thể phân mảnh TCP; vài client nén payload và nhiều thiết bị gửi lệnh trong batch.
+A Netty gateway receives TCP with a 4-byte length prefix and a JSON payload that may contain a list of commands. The gateway must handle up to 2,000 concurrent requests. Incoming data may be TCP-fragmented; some clients compress payloads and many devices send commands in batches.
 
-Yêu cầu kỹ thuật dự kiến: message đã giải nén tối đa 256 KiB; danh sách `commands` tối đa 100 phần tử; mỗi `command` tối đa 20 property; độ sâu object/array tối đa 12; string tối đa 4.096 ký tự theo quy tắc được tài liệu hóa. Hãy thiết kế pipeline và trình bày thứ tự kiểm tra, điểm trả lỗi, cách giải phóng buffer, và cách xử lý slow sender.
+Expected technical requirements: decompressed message max 256 KiB; `commands` list max 100 items; each `command` max 20 properties; object/array depth max 12; strings max 4,096 characters per documented rules. Design the pipeline and describe the check order, error-return points, buffer release strategy, and slow-sender handling.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Nếu prefix báo 3 GiB nhưng toàn network chỉ mới gửi 8 byte, gateway cần quyết định gì và ở đâu?
-2. Nếu payload nén 10 KiB nhưng giải nén thành 10 MiB, nên chặn ở bước nào?
-3. Nếu JSON 200 KiB chứa 50.000 item rỗng, byte cap có đủ bảo vệ không?
-4. Nếu JSON có độ sâu 13 nhưng chỉ 200 byte, có nên cho mapper tạo toàn bộ POJO trước khi reject?
-5. Nếu 2.000 request đều hợp lệ nhưng mỗi client gửi liên tục, cần thêm ngân sách nào ngoài per-message?
-6. Một `ByteBuf` được `retain()` để parse ở executor rồi request timeout trước khi worker chạy, ai chịu trách nhiệm `release()` và trả permit?
+1. If the prefix declares 3 GiB while only 8 bytes have arrived from the network, what should the gateway decide and where?
+2. If a 10 KiB compressed payload decompresses to 10 MiB, at which step should it be blocked?
+3. If a 200 KiB JSON contains 50,000 empty items, is a byte cap enough protection?
+4. If a JSON has depth 13 yet is only 200 bytes, should the mapper build the entire POJO before rejecting?
+5. If all 2,000 requests are valid but each client sends continuously, what budgets are needed beyond per-message?
+6. A `ByteBuf` is `retain()`ed to parse on an executor and the request times out before the worker runs; who is responsible for `release()` and returning the permit?
 
-Phương án phù hợp kiểm tra byte ở frame, giới hạn byte đầu ra giải nén **trong lúc decompress**, áp quota phần tử/độ sâu trong streaming parser, rồi mới ánh xạ thành object. Request đã vượt giới hạn phải bị từ chối trước khi đưa vào worker, còn request hợp lệ vẫn chịu admission control, deadline và quota nhiều cấp. Mọi nhánh lỗi phải có chính sách đóng/tiếp tục giao thức rõ ràng và giải phóng bộ đệm đúng ownership.
+A suitable approach checks bytes at framing, limits decompressed output bytes **during decompression**, enforces element/depth quotas inside a streaming parser, and only then maps to objects. Requests exceeding limits must be rejected before entering workers, while valid requests remain subject to admission control, deadlines, and multi-level quotas. Every error branch must have a clear close/continue protocol policy and release buffers with proper ownership.
 
-## Tài liệu tra cứu API
+## API Reference Documentation
 
-- [Netty 4.1 — LengthFieldBasedFrameDecoder](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html): mô hình length field, `maxFrameLength` và `failFast`.
-- [Netty 4.1 — HttpObjectAggregator](https://netty.io/4.1/api/io/netty/handler/codec/http/HttpObjectAggregator.html): giới hạn byte nội dung HTTP được gộp.
-- [Netty 4.1 — WebSocketFrameAggregator](https://netty.io/4.1/api/io/netty/handler/codec/http/websocketx/WebSocketFrameAggregator.html): giới hạn tổng nội dung WebSocket khi ghép fragment.
-- [Jackson-core 2.17 — StreamReadConstraints](https://javadoc.io/static/com.fasterxml.jackson.core/jackson-core/2.17.3/com/fasterxml/jackson/core/StreamReadConstraints.html): giới hạn độ sâu, string và number khi đọc JSON bằng streaming parser.
+- [Netty 4.1 — LengthFieldBasedFrameDecoder](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html): length field model, `maxFrameLength`, and `failFast`.
+- [Netty 4.1 — HttpObjectAggregator](https://netty.io/4.1/api/io/netty/handler/codec/http/HttpObjectAggregator.html): limit on aggregated HTTP content bytes.
+- [Netty 4.1 — WebSocketFrameAggregator](https://netty.io/4.1/api/io/netty/handler/codec/http/websocketx/WebSocketFrameAggregator.html): limit on total WebSocket content when assembling fragments.
+- [Jackson-core 2.17 — StreamReadConstraints](https://javadoc.io/static/com.fasterxml.jackson.core/jackson-core/2.17.3/com/fasterxml/jackson/core/StreamReadConstraints.html): depth, string, and number limits when reading JSON with a streaming parser.

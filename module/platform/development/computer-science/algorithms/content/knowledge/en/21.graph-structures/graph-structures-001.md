@@ -1,77 +1,77 @@
-# Sắp xếp tô-pô bằng bậc vào
+# Topological Sorting via Indegree
 
-**Sắp xếp tô-pô** (*topological sorting*) là việc tạo một thứ tự tuyến tính của các đỉnh trong **đồ thị có hướng** sao cho **mọi cung u → v đều có u xuất hiện trước v**. Bài toán xuất hiện khi một công việc phải hoàn thành trước công việc khác: đăng ký môn tiên quyết, lập lịch build phần mềm, thực hiện tác vụ phụ thuộc, sắp xếp các bước xử lý dữ liệu và triển khai các giai đoạn công việc.
+**Topological sorting** is the process of creating a linear ordering of vertices in a **directed graph** such that **for every directed edge u → v, u appears before v**. This problem arises whenever one task must be completed before another: registering for prerequisite courses, scheduling software builds, executing dependent jobs, ordering data processing steps, and deploying workflow stages.
 
-Thuật toán dùng **bậc vào** (*indegree*) thường được gọi là **thuật toán Kahn**. Tư tưởng chính: ở mỗi thời điểm, chọn một đỉnh **không còn cung đi vào từ các đỉnh chưa xử lý**; đưa đỉnh ấy vào kết quả; coi các cung đi ra từ nó đã được loại bỏ; cập nhật bậc vào của các đỉnh đích. Nếu cuối cùng xử lý đủ mọi đỉnh, ta có một thứ tự tô-pô. Nếu còn đỉnh nhưng **không còn đỉnh nào có bậc vào bằng 0**, đồ thị chứa chu trình có hướng và **không tồn tại thứ tự tô-pô đầy đủ**.
+The algorithm that uses **indegree** is commonly known as **Kahn's algorithm**. The main idea: at each step, pick a vertex that **has no remaining incoming edges from unprocessed vertices**; append that vertex to the result; treat its outgoing edges as removed; and update the indegrees of its destination vertices. If all vertices are processed in the end, we obtain a topological ordering. If vertices remain but **no vertex has indegree 0**, the graph contains a directed cycle and **no full topological ordering exists**.
 
-Bài học tập trung vào **định nghĩa và điều kiện tồn tại, cơ chế bậc vào động, BFS/hàng đợi, phát hiện chu trình, chứng minh tính đúng, phân tích O(V+E), nhiều thứ tự hợp lệ, chọn thứ tự nhỏ nhất bằng heap, trường hợp biên và cài đặt Java 17+**. Các thuật ngữ và giả thiết được trình bày từ đầu; không cần đọc bài khác để hiểu hay chạy ví dụ.
+This lesson focuses on **definitions and existence conditions, dynamic indegree mechanics, BFS/queues, cycle detection, correctness proofs, O(V+E) complexity analysis, multiple valid orderings, choosing the lexicographically smallest ordering using a heap, edge cases, and a Java 17+ implementation**. Terminology and assumptions are introduced from scratch; no other lesson is needed to understand or run the examples.
 
-## 1. Đồ thị có hướng và ý nghĩa của một cung
+## 1. Directed Graphs and the Meaning of an Edge
 
-Cho đồ thị có hướng `G=(V,E)`:
+Given a directed graph `G=(V,E)`:
 
-- `V` là tập đỉnh, có thể là các môn học, gói phần mềm, công việc hoặc các bước quy trình.
-- `E` là tập cung có hướng. Cung `u → v` nghĩa là **u phải xuất hiện trước v**.
-- Với `n=|V|`, chương trình minh họa đánh số đỉnh từ `0` đến `n−1`.
-- Nếu u là điều kiện tiên quyết của v, cung đúng hướng là `u → v`, **không phải** `v → u`.
+- `V` is the set of vertices, which may represent courses, software packages, tasks, or workflow steps.
+- `E` is the set of directed edges. An edge `u → v` means **u must appear before v**.
+- With `n=|V|`, the demonstration program numbers vertices from `0` to `n−1`.
+- If u is a prerequisite of v, the correct edge direction is `u → v`, **not** `v → u`.
 
-Một thứ tự `order=[v0,v1,...,v(n−1)]` hợp lệ phải đáp ứng:
+A valid ordering `order=[v0,v1,...,v(n−1)]` must satisfy:
 
-1. Chứa **đúng n đỉnh phân biệt**, mỗi đỉnh đúng một lần.
-2. Với mọi cung `u → v`, vị trí của u trong order **nhỏ hơn** vị trí của v.
+1. It contains **exactly n distinct vertices**, each vertex appearing once.
+2. For every edge `u → v`, the position of u in `order` is **smaller than** the position of v.
 
-Công thức kiểm tra:
+Verification formula:
 
 ```text
 position[order[i]] = i
 
-Với mọi cung (u,v) trong E:
+For every edge (u,v) in E:
     position[u] < position[v]
 ```
 
-Ví dụ:
+Example:
 
 ```text
 0 ---> 2 ---> 3
  \           ^
   \-> 1 -----|
 
-Cung: (0,2), (0,1), (2,3), (1,3)
+Edges: (0,2), (0,1), (2,3), (1,3)
 ```
 
-Hai thứ tự `[0,1,2,3]` và `[0,2,1,3]` đều hợp lệ. Không có cung yêu cầu 1 xuất hiện trước 2 hoặc ngược lại, nên cả hai vị trí tương đối đều được phép.
+Both orderings `[0,1,2,3]` and `[0,2,1,3]` are valid. No edge requires 1 to appear before 2 or vice versa, so either relative position is allowed.
 
-**Sắp xếp tô-pô không phải sắp theo trọng số, tên hay số đỉnh.** Tên và chỉ số chỉ có thể dùng để phá hòa giữa nhiều lựa chọn cùng hợp lệ, không được vi phạm ràng buộc cung.
+**Topological sorting is not sorting by weight, name, or vertex number.** Names and indices may only be used to break ties among multiple equally valid choices, never to violate edge constraints.
 
-### Khi nào tồn tại thứ tự tô-pô?
+### When Does a Topological Ordering Exist?
 
-**Một đồ thị có hướng hữu hạn có thứ tự tô-pô đầy đủ khi và chỉ khi nó không có chu trình có hướng**, tức là một **DAG** (*directed acyclic graph*).
+**A finite directed graph has a full topological ordering if and only if it has no directed cycles**, meaning it is a **DAG** (*directed acyclic graph*).
 
-Nếu có chu trình:
+If there is a cycle:
 
 ```text
 a -> b -> c -> a
 ```
 
-thứ tự hợp lệ sẽ đòi a trước b, b trước c và c trước a. Những điều kiện này mâu thuẫn với trật tự tuyến tính, nên không thể tồn tại kết quả đầy đủ.
+a valid ordering would require a before b, b before c, and c before a. These conditions contradict a linear ordering, so no complete result can exist.
 
-Ngược lại, một DAG hữu hạn không rỗng luôn có ít nhất một đỉnh không có cung đi vào. Nếu mọi đỉnh đều có ít nhất một cung đi vào, cứ lần theo một cung đi ngược lại từ một đỉnh bất kỳ; vì số đỉnh hữu hạn, sẽ có đỉnh lặp lại và tạo chu trình, trái với giả thiết DAG. Đây là nền tảng toán học của thuật toán Kahn.
+Conversely, a non-empty finite DAG always has at least one vertex with no incoming edges. If every vertex had at least one incoming edge, repeatedly following an incoming edge backward from any vertex would, since the number of vertices is finite, repeat a vertex and form a cycle, contradicting the DAG assumption. This is the mathematical foundation of Kahn's algorithm.
 
-## 2. Bậc vào (indegree) là gì?
+## 2. What Is Indegree?
 
-**Bậc vào** của đỉnh v là số cung có đích là v:
+The **indegree** of a vertex v is the number of edges whose destination is v:
 
 ```text
-indegree[v] = số cung u -> v trong đồ thị đang xét
+indegree[v] = number of edges u -> v in the graph under consideration
 ```
 
-Ví dụ:
+Example:
 
 ```text
 0 ---> 2 ---> 3
 1 ---------> 3
 
-Các cung: (0,2), (2,3), (1,3)
+Edges: (0,2), (2,3), (1,3)
 
 indegree[0]=0
 indegree[1]=0
@@ -79,38 +79,38 @@ indegree[2]=1
 indegree[3]=2
 ```
 
-Đỉnh 0 và 1 có thể thực hiện ngay vì không cần đỉnh nào khác đi trước. Đỉnh 2 cần xử lý 0 trước. Đỉnh 3 cần xử lý **cả 1 và 2** trước.
+Vertices 0 and 1 can be executed immediately because no other vertices need to precede them. Vertex 2 requires processing 0 first. Vertex 3 requires processing **both 1 and 2** first.
 
-**Bậc vào động**, không chỉ bậc vào ban đầu: Khi đã xử lý một đỉnh u, ta **xóa về mặt logic** những cung `u → v` khỏi phần đồ thị còn lại. Với mỗi cung như vậy, giảm:
+**Dynamic indegree, not just initial indegree:** Once a vertex u has been processed, we **logically delete** the edges `u → v` from the remaining graph. For each such edge, decrement:
 
 ```text
 indegree[v]--
 ```
 
-Khi `indegree[v]` giảm xuống **đúng 0**, v đã hoàn thành tất cả các điều kiện tiên quyết trong mô hình này và được đưa vào hàng đợi ứng viên.
+When `indegree[v]` drops to **exactly 0**, v has satisfied all its prerequisites in this model and is added to the candidate queue.
 
-**Không được giảm indegree của u khi đi qua một cung u→v.** Đỉnh bị ảnh hưởng là **đích v**, vì ta đã loại một yêu cầu đối với v.
+**Do not decrement the indegree of u when traversing an edge u→v.** The affected vertex is the **destination v**, because we have removed one requirement for v.
 
-### Bậc vào bằng 0 chỉ có nghĩa gì?
+### What Does Indegree Equal to 0 Mean?
 
-Ở đầu thuật toán, indegree[v]=0 nghĩa là v không có cung đi vào trong đồ thị ban đầu. Ở những bước sau, indegree[v]=0 nghĩa là **không còn cung đi vào từ những đỉnh chưa xử lý**. Nó **không** có nghĩa v chưa từng có tiền nhiệm; các tiền nhiệm có thể đã được lấy ra khỏi đồ thị.
+At the start of the algorithm, `indegree[v]=0` means v has no incoming edges in the original graph. In later steps, `indegree[v]=0` means **there are no remaining incoming edges from unprocessed vertices**. It does **not** mean v never had predecessors; its predecessors may already have been removed from the graph.
 
-Đỉnh đã lấy ra được coi như đã xử lý xong, nên không cần đưa vào hàng đợi lần nữa.
+A vertex that has been removed is considered processed, so it is never added to the queue again.
 
-## 3. Thuật toán Kahn từng bước
+## 3. Kahn's Algorithm Step by Step
 
-Thuật toán gồm bốn giai đoạn:
+The algorithm consists of four phases:
 
-1. **Xây danh sách kề cung đi ra và đếm indegree ban đầu.**
-2. **Đưa tất cả đỉnh indegree=0 vào hàng đợi.**
-3. **Lặp:** Lấy một đỉnh ra, ghi vào kết quả, giảm bậc vào của từng đỉnh ở cuối các cung đi ra; khi bậc vào của một đỉnh bằng 0, đưa nó vào hàng đợi.
-4. **Kiểm tra số đỉnh đã xử lý.** Nếu bằng n → tồn tại thứ tự tô-pô; nếu ít hơn n → có chu trình.
+1. **Build the outgoing adjacency list and count initial indegrees.**
+2. **Enqueue all vertices with indegree=0.**
+3. **Loop:** Dequeue a vertex, append it to the result, and decrement the indegree of each vertex at the end of its outgoing edges; when a vertex's indegree becomes 0, enqueue it.
+4. **Check the number of processed vertices.** If equal to n → a topological ordering exists; if fewer than n → a cycle exists.
 
-Giả mã:
+Pseudocode:
 
 ```text
 TOPOLOGICAL-SORT(n, edges):
-    adjacency = danh sách các đỉnh v có cung u -> v
+    adjacency = list of vertices v with edge u -> v
     indegree[0..n-1] = 0
 
     for each (u,v) in edges:
@@ -139,19 +139,19 @@ TOPOLOGICAL-SORT(n, edges):
         return CYCLE_DETECTED, partial_order=order
 ```
 
-**Dấu hiệu phát hiện chu trình là số đỉnh đã lấy ra**, không phải số cung còn lại có thể đếm nhầm, cũng không phải việc một nhánh BFS kết thúc sớm.
+**The cycle detection signal is the number of dequeued vertices**, not a remaining edge count that could be miscounted, nor a single BFS branch ending early.
 
-Khi còn đỉnh nhưng không có ứng viên bậc vào 0, một chu trình nằm trong phần đồ thị chưa xử lý. Kết quả `order` lúc đó chỉ là **tiền tố đã xử lý**, **không phải thứ tự tô-pô của toàn đồ thị**.
+When vertices remain yet there are no indegree-0 candidates, a cycle lies in the unprocessed portion of the graph. The `order` result at that point is only the **processed prefix**, **not a topological ordering of the entire graph**.
 
-### Tại sao không cần thật sự xóa cạnh khỏi danh sách kề?
+### Why Don't We Need to Actually Delete Edges from the Adjacency List?
 
-Trong code, khi xử lý cung u→v, ta thực hiện `indegree[v]--`. Như vậy trạng thái số cung đi vào còn lại được cập nhật chính xác mà không cần xóa phần tử khỏi danh sách kề. Danh sách kề được giữ nguyên để duyệt các cung đúng một lần khi u được lấy ra.
+In code, when processing an edge u→v, we execute `indegree[v]--`. Thus, the count of remaining incoming edges is accurately updated without removing elements from the adjacency list. The adjacency list stays intact so its edges are traversed exactly once when u is dequeued.
 
-Đây là một ví dụ của kỹ thuật **mô phỏng phép xóa bằng bộ đếm**. Hình dung “xóa cung” giúp hiểu thuật toán, còn triển khai thực tế chủ yếu thay đổi mảng indegree.
+This is an example of **simulating deletion with counters**. Thinking in terms of "deleting edges" helps understand the algorithm, while the actual implementation primarily mutates the `indegree` array.
 
-## 4. Mô phỏng một DAG nhiều nhánh
+## 4. Tracing a Multi-Branch DAG
 
-Xét đồ thị có sáu đỉnh với các cung:
+Consider a six-vertex graph with the following edges:
 
 ```text
 5 -> 2
@@ -162,69 +162,69 @@ Xét đồ thị có sáu đỉnh với các cung:
 3 -> 1
 ```
 
-Bậc vào ban đầu:
+Initial indegrees:
 
-| Đỉnh | 0 | 1 | 2 | 3 | 4 | 5 |
+| Vertex | 0 | 1 | 2 | 3 | 4 | 5 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | indegree | 2 | 2 | 1 | 1 | 0 | 0 |
 
-Bắt đầu có hai đỉnh sẵn sàng: **4 và 5**. Với hàng đợi FIFO khởi tạo bằng cách duyệt chỉ số 0..5, hàng đợi ban đầu là `[4,5]`.
+Initially, two vertices are ready: **4 and 5**. With a FIFO queue initialized by iterating indices 0..5, the initial queue is `[4,5]`.
 
-Mô phỏng theo đúng thứ tự cung đã liệt kê:
+Trace following the exact listed edge order:
 
-| Bước | Lấy ra | Cập nhật bậc vào | Hàng đợi sau bước | Kết quả |
+| Step | Dequeued | Indegree updates | Queue after step | Result |
 | ---: | ---: | --- | --- | --- |
 | 1 | 4 | indegree[0]:2→1; indegree[1]:2→1 | [5] | [4] |
 | 2 | 5 | indegree[2]:1→0; indegree[0]:1→0 | [2,0] | [4,5] |
 | 3 | 2 | indegree[3]:1→0 | [0,3] | [4,5,2] |
-| 4 | 0 | Không có cung ra | [3] | [4,5,2,0] |
+| 4 | 0 | No outgoing edges | [3] | [4,5,2,0] |
 | 5 | 3 | indegree[1]:1→0 | [1] | [4,5,2,0,3] |
-| 6 | 1 | Không có cung ra | [] | [4,5,2,0,3,1] |
+| 6 | 1 | No outgoing edges | [] | [4,5,2,0,3,1] |
 
-Kết quả FIFO:
+FIFO result:
 
 ```text
 [4, 5, 2, 0, 3, 1]
 ```
 
-Kiểm tra từng cung:
+Check every edge:
 
 ```text
-5 trước 2 và 0
-4 trước 0 và 1
-2 trước 3
-3 trước 1
+5 before 2 and 0
+4 before 0 and 1
+2 before 3
+3 before 1
 ```
 
-Tất cả đều đúng.
+All hold true.
 
-### Vì sao không cần một kết quả duy nhất?
+### Why Doesn't There Need to Be a Unique Result?
 
-Tại bước 2, hàng đợi xuất hiện cùng lúc 2 và 0; hai đỉnh này không ràng buộc thứ tự tương đối. Nếu chọn 0 trước 2, vẫn có thể hoàn thành một thứ tự hợp lệ:
+At step 2, both 2 and 0 appear in the queue simultaneously; these two vertices have no relative ordering constraint between them. Choosing 0 before 2 still yields a valid ordering:
 
 ```text
 [4, 5, 0, 2, 3, 1]
 ```
 
-**Sắp xếp tô-pô có thể có nhiều đáp án đúng**. Nếu đề bài không yêu cầu thứ tự nhỏ nhất theo từ điển, không nên đánh giá một kết quả là sai chỉ vì nó khác danh sách của một ví dụ nào đó.
+**Topological sorting can have multiple valid answers.** Unless a problem asks for the lexicographically smallest ordering, a result should not be judged wrong merely because it differs from a single example's list.
 
-## 5. Tại sao thuật toán này đôi khi được gọi là BFS?
+## 5. Why Is This Algorithm Sometimes Called BFS?
 
-Kahn thường được viết bằng **queue** nên nhiều tài liệu đặt nó cạnh BFS hoặc gọi là “BFS-based topological sort”. Tuy nhiên, mục tiêu không phải tính khoảng cách ngắn nhất hay thăm các đỉnh theo khoảng cách từ một nguồn.
+Kahn's algorithm is often written with a **queue**, so many references place it alongside BFS or call it "BFS-based topological sort." However, its goal is not to compute shortest distances or visit vertices in order of distance from a single source.
 
-Khác biệt:
+Differences:
 
-| Khía cạnh | BFS truyền thống | Kahn theo bậc vào |
+| Aspect | Traditional BFS | Indegree-based Kahn |
 | --- | --- | --- |
-| Tiêu chí đưa đỉnh vào queue | Được khám phá lần đầu từ đỉnh đang thăm | **Mọi tiền nhiệm chưa xử lý đã được giải phóng**, indegree bằng 0 |
-| Khởi tạo | Thường từ một nguồn s | **Tất cả đỉnh có bậc vào 0**, có thể nhiều nguồn |
-| Kết quả | Thứ tự thăm, khoảng cách/lớp BFS | **Một thứ tự phù hợp với toàn bộ cung** |
-| Có bắt buộc DAG? | Không | Có để hoàn thành tất cả đỉnh |
-| Cơ chế cập nhật | Trạng thái đã thăm | **Giảm indegree của đỉnh đích** |
+| Enqueue criterion | Discovered for the first time from the current vertex | **All unprocessed predecessors have been released**, indegree equals 0 |
+| Initialization | Usually from one source s | **All vertices with indegree 0**, possibly multiple sources |
+| Result | Visitation order, BFS distances/layers | **An ordering consistent with all edges** |
+| DAG required? | No | Yes, to complete all vertices |
+| Update mechanism | Visited state | **Decrement destination vertex's indegree** |
 
-Một đỉnh có nhiều tiền nhiệm **không được đưa vào queue chỉ vì đã nhìn thấy từ một tiền nhiệm đầu tiên**. Nó phải chờ cho **tất cả cung đi vào còn lại** bị giảm về 0.
+A vertex with multiple predecessors **is not enqueued merely because it was seen from its first predecessor**. It must wait until **all remaining incoming edges** have been reduced to 0.
 
-Ví dụ:
+Example:
 
 ```text
 0 -> 3
@@ -232,56 +232,56 @@ Ví dụ:
 2 -> 3
 ```
 
-Không thể đưa 3 vào ngay sau khi xử lý 0, vì còn hai điều kiện 1 và 2 chưa xong. Bậc vào của 3 đi từ 3 xuống 2, rồi 1, rồi 0; **chỉ khi đạt 0** mới thêm vào queue.
+Vertex 3 cannot be enqueued right after processing 0, because conditions 1 and 2 are not yet complete. The indegree of 3 goes from 3 down to 2, then 1, then 0; **only when it reaches 0** is it added to the queue.
 
-## 6. Độ phức tạp O(V+E) khi dùng danh sách kề
+## 6. O(V+E) Complexity Using an Adjacency List
 
-Gọi n=|V| và m=|E|:
+Let n=|V| and m=|E|:
 
-- Tạo danh sách kề gồm n danh sách rỗng: **O(n)**.
-- Duyệt m cung để thêm vào danh sách kề và tăng bậc vào: **O(m)**.
-- Duyệt n đỉnh để khởi tạo queue: **O(n)**.
-- Mỗi đỉnh được thêm vào queue **nhiều nhất một lần**, vì indegree chỉ giảm và đạt 0 tối đa một lần: tổng **O(n)** thao tác thêm/lấy.
-- Mỗi cung u→v được duyệt đúng một lần khi u được lấy khỏi queue: tổng **O(m)** thao tác giảm indegree.
+- Creating an adjacency list of n empty lists: **O(n)**.
+- Iterating over m edges to populate the adjacency list and increment indegrees: **O(m)**.
+- Scanning n vertices to initialize the queue: **O(n)**.
+- Each vertex is added to the queue **at most once**, because indegree only decreases and reaches 0 at most once: **O(n)** total enqueue/dequeue operations.
+- Each edge u→v is traversed exactly once when u is dequeued: **O(m)** total indegree decrements.
 
-Vì vậy:
+Therefore:
 
 ```text
-Thời gian:  O(V + E)
-Bộ nhớ:    O(V + E)
+Time:   O(V + E)
+Memory: O(V + E)
 ```
 
-Bộ nhớ bao gồm danh sách kề O(V+E), indegree O(V), queue O(V), kết quả O(V). Code minh họa còn giữ mảng dấu đỉnh đã xử lý O(V) để in danh sách đỉnh chưa xử lý.
+Memory includes the O(V+E) adjacency list, O(V) indegree array, O(V) queue, and O(V) result array. The demo code also keeps an O(V) processed-vertex flag array to print the list of unresolved vertices.
 
-**Điều kiện của kết luận tuyến tính:** Hàm lấy một phần tử từ queue FIFO phải có độ phức tạp O(1) khấu hao/đúng loại cấu trúc. Trong Java, dùng `ArrayDeque<Integer>` cho thao tác ở hai đầu. Nếu dùng `ArrayList.remove(0)`, mỗi lần xóa đầu có thể phải dời phần tử O(V), làm mất bảo đảm O(V+E).
+**Condition for the linear bound:** Dequeuing an element from the FIFO queue must take O(1) amortized/structure-appropriate time. In Java, use `ArrayDeque<Integer>` for two-ended operations. Using `ArrayList.remove(0)` shifts elements on every front removal in O(V), breaking the O(V+E) guarantee.
 
-Nếu dùng **ma trận kề** n×n rồi mỗi lần lấy u phải quét hết n khả năng cung đi ra, thời gian trở thành **O(n²)** ngay cả trên đồ thị rất thưa. Nếu đồ thị thưa, danh sách kề thường hợp lý hơn.
+If an n×n **adjacency matrix** is used and each dequeue scans all n possible outgoing edges, the runtime becomes **O(n²)** even on very sparse graphs. For sparse graphs, an adjacency list is generally preferable.
 
-### “Tuyến tính” có nghĩa là gì với đồ thị dày?
+### What Does "Linear" Mean for Dense Graphs?
 
-Với đồ thị có hướng đơn, m có thể gần n(n−1), nên O(V+E) tương đương O(n²) trên đồ thị rất dày. Đó vẫn là **tuyến tính theo kích thước biểu diễn danh sách kề**, vì bản thân input đã chứa Θ(n²) cung.
+For a simple directed graph, m can approach n(n−1), so O(V+E) becomes equivalent to O(n²) on very dense graphs. That is still **linear in the size of the adjacency-list representation**, since the input itself already contains Θ(n²) edges.
 
-## 7. Phát hiện chu trình bằng số đỉnh đã xử lý
+## 7. Cycle Detection via Processed Vertex Count
 
-Nếu `order.length == n`, mọi đỉnh đã được lấy ra khỏi queue, và thứ tự đầy đủ tồn tại.
+If `order.length == n`, every vertex was dequeued, and a complete ordering exists.
 
-Nếu `order.length < n`, có đỉnh còn chưa xử lý nhưng queue đã hết. Trong phần đồ thị còn lại, mỗi đỉnh đều có ít nhất một cung đi vào từ một đỉnh chưa xử lý; nếu có đỉnh indegree=0, nó đã được đưa vào queue. Một đồ thị có hướng hữu hạn mà mọi đỉnh đều có bậc vào ít nhất một **phải chứa chu trình**. Vì vậy không thể có thứ tự tô-pô đầy đủ.
+If `order.length < n`, unprocessed vertices remain even though the queue is empty. In the remaining graph, every vertex has at least one incoming edge from another unprocessed vertex; if any vertex had indegree=0, it would have been enqueued. A finite directed graph in which every vertex has indegree at least one **must contain a cycle**. Hence no full topological ordering can exist.
 
-Ví dụ chu trình ba đỉnh:
+Three-vertex cycle example:
 
 ```text
 0 -> 1 -> 2 -> 0
 
 indegree = [1,1,1]
-ready ban đầu = []
+initial ready = []
 order = []
 processed count = 0 < 3
-=> có chu trình, không có topological order đầy đủ.
+=> cycle exists, no full topological order.
 ```
 
-### Có chu trình nhưng vẫn xử lý được một phần
+### Partial Progress Despite a Cycle
 
-Xét:
+Consider:
 
 ```text
 0 -> 1
@@ -290,9 +290,9 @@ Xét:
 2 -> 3
 ```
 
-Đỉnh 0 có bậc vào 0, nên được xử lý trước. Nhưng các đỉnh 1 và 2 tạo chu trình 1→2→1. Đỉnh 3 nhận cung từ 2, nên cũng chưa thể xử lý.
+Vertex 0 has indegree 0, so it is processed first. However, vertices 1 and 2 form the cycle 1→2→1. Vertex 3 receives an edge from 2, so it cannot be processed either.
 
-Kahn trả:
+Kahn returns:
 
 ```text
 partial order = [0]
@@ -300,30 +300,30 @@ unresolved    = [1,2,3]
 dag           = false
 ```
 
-**Lưu ý quan trọng:** Đỉnh 3 trong danh sách unresolved **không thuộc chu trình 1↔2**; nó chỉ bị chặn bởi chu trình. Vì vậy **danh sách đỉnh chưa xử lý không phải danh sách chính xác các đỉnh thuộc chu trình**.
+**Important note:** Vertex 3 in the `unresolved` list **is not part of the cycle 1↔2**; it is merely blocked by the cycle. Therefore, **the list of unresolved vertices is not the exact set of vertices belonging to cycles**.
 
-Muốn liệt kê một chu trình cụ thể, cần thêm thuật toán truy vết chu trình (ví dụ DFS với trạng thái xám hoặc các thành phần liên thông mạnh), hoặc xử lý riêng phần đồ thị chưa hoàn thành. Kahn cơ bản cho biết **có chu trình hay không**, không tự cung cấp chứng cứ chu trình dưới dạng dãy đỉnh.
+To list a specific cycle, an additional cycle-tracing algorithm is needed (such as three-color DFS or strongly connected components), or separate processing of the incomplete subgraph. Basic Kahn tells **whether a cycle exists**, without directly providing a cycle witness as a vertex sequence.
 
-### Self-loop là một chu trình
+### A Self-Loop Is a Cycle
 
-Cung `u→u` tạo chu trình độ dài 1. Nếu giữ self-loop trong input, indegree[u] được tăng 1 và không thể giảm về 0 trước khi u được xử lý; nhưng u lại không thể được xử lý khi indegree>0. Kahn phát hiện đúng rằng không có topo order đầy đủ.
+An edge `u→u` forms a cycle of length 1. If self-loops are kept in the input, `indegree[u]` is incremented by 1 and cannot drop to 0 before u is processed; yet u cannot be processed while its indegree>0. Kahn correctly detects that no full topological order exists.
 
-Vì vậy code mẫu **cho phép self-loop như một cạnh đầu vào hợp lệ của đồ thị có hướng**, rồi trả `dag=false`, thay vì coi đó là lỗi định dạng. Đây là lựa chọn API có chủ đích và được kiểm thử.
+Thus the sample code **allows self-loops as valid directed-graph input edges** and returns `dag=false`, rather than treating them as a formatting error. This is a deliberate, tested API choice.
 
-## 8. Khi nào thứ tự tô-pô là duy nhất?
+## 8. When Is the Topological Ordering Unique?
 
-Giả sử đồ thị đã được xác nhận là **DAG**. Ta xét số lựa chọn sẵn sàng tại từng bước của Kahn.
+Assume the graph has already been confirmed to be a **DAG**. Consider the number of ready choices at each step of Kahn's algorithm.
 
-- Nếu **ở mọi bước** queue chứa **đúng một đỉnh**, thứ tự chọn luôn bị ép, nên topo order là **duy nhất**.
-- Nếu **có bước** queue chứa **ít nhất hai đỉnh** khác nhau u,v, cả hai hiện đều có indegree=0. Ta có thể chọn u trước v hoặc v trước u, và sau đó hoàn thiện DAG thành thứ tự tô-pô hợp lệ. Vậy tồn tại **ít nhất hai** thứ tự tô-pô khác nhau.
+- If **at every step** the queue contains **exactly one vertex**, the choice is always forced, so the topological order is **unique**.
+- If **at some step** the queue contains **at least two** distinct vertices u,v, both currently have indegree=0. We can choose u before v or v before u, and then complete the DAG into a valid topological ordering. Thus **at least two** distinct topological orderings exist.
 
-Tiêu chí:
+Criterion:
 
 ```text
-unique = DAG && (số đỉnh sẵn sàng ở mọi bước == 1)
+unique = DAG && (number of ready vertices at every step == 1)
 ```
 
-Chỉ cần một biến boolean:
+All it takes is one boolean variable:
 
 ```java
 boolean forcedAtEveryStep = true;
@@ -333,43 +333,43 @@ while (!ready.isEmpty()) {
         forcedAtEveryStep = false;
     }
     int u = ready.remove();
-    // Xử lý các cung đi ra...
+    // Process outgoing edges...
 }
 ```
 
-Nếu kết thúc mà `processed<n`, câu hỏi “unique topological order” không có đáp án true vì **không tồn tại bất kỳ thứ tự tô-pô đầy đủ nào**. Code trả `unique=false` cho trường hợp này.
+If the algorithm finishes with `processed<n`, the question "unique topological order" cannot be true because **no full topological ordering exists at all**. The code returns `unique=false` in this case.
 
-### Tại sao có hai ứng viên thì đổi thứ tự không gây lỗi?
+### Why Does Swapping Two Candidates Cause No Error?
 
-Nếu u và v cùng có indegree=0 trong phần đồ thị chưa xử lý:
+If u and v both have indegree=0 in the unprocessed portion of the graph:
 
-- Không thể có cung trực tiếp u→v, vì khi ấy indegree[v]>0.
-- Không thể có cung v→u tương tự.
-- Cũng không thể có đường có hướng u⇝v hoặc v⇝u chỉ qua các đỉnh chưa xử lý, vì khi đó đỉnh đích sẽ có tiền nhiệm chưa xử lý.
+- There cannot be a direct edge u→v, otherwise `indegree[v]>0`.
+- Similarly, there cannot be a direct edge v→u.
+- Nor can there be a directed path u⇝v or v⇝u through unprocessed vertices, otherwise the target vertex would have an unprocessed predecessor.
 
-Do đó chúng không ràng buộc nhau theo thứ tự. Chọn một trước không khiến đỉnh còn lại mất tính sẵn sàng, vì các thao tác chỉ **giảm** indegree. Sau khi chọn cả hai, có thể tiếp tục hoàn thành DAG. Hai lựa chọn dẫn tới hai thứ tự khác nhau.
+Hence they do not constrain each other's order. Choosing one first does not cause the other to lose readiness, because operations only **decrement** indegree. After choosing both, the rest of the DAG can still be completed. The two choices lead to two distinct orderings.
 
-**Chú ý cách đếm queue:** Kiểm tra kích thước queue **ngay trước khi lấy u ra**, không phải sau khi lấy rồi cập nhật. Đó là thời điểm có bao nhiêu lựa chọn hợp lệ hiện tại.
+**Note on counting queue size:** Check the queue size **right before removing u**, not after removing and updating. That is the exact moment showing how many valid choices are currently available.
 
-## 9. Lấy thứ tự nhỏ nhất theo từ điển bằng priority queue
+## 9. Finding the Lexicographically Smallest Ordering Using a Priority Queue
 
-Trong nhiều bài lập trình, đề bài yêu cầu nếu có nhiều topo order thì trả thứ tự có **giá trị từ điển nhỏ nhất** (*lexicographically smallest order*). Với đỉnh được đánh số 0..n−1, ở mỗi bước cần chọn **đỉnh có chỉ số nhỏ nhất trong tập đang sẵn sàng**.
+In many programming problems, if multiple topological orderings exist, the requirement is to return the **lexicographically smallest order**. With vertices numbered 0..n−1, at each step we must pick the **vertex with the smallest index among those currently ready**.
 
-Cách làm:
+Approach:
 
-- Giữ cùng mảng indegree và danh sách kề.
-- Thay `FIFO queue` bằng **min-heap/priority queue**.
-- Mỗi lần lấy đỉnh nhỏ nhất từ heap, rồi cập nhật các cung đi ra như cũ.
+- Keep the same indegree array and adjacency list.
+- Replace the `FIFO queue` with a **min-heap/priority queue**.
+- Repeatedly extract the smallest vertex from the heap, then update outgoing edges as before.
 
-Trong Java:
+In Java:
 
 ```java
 Queue<Integer> ready = new PriorityQueue<>();
 ```
 
-**Lý do tham lam lấy nhỏ nhất là đúng:** Ở một thời điểm, các đỉnh có indegree=0 là **chính xác những đỉnh có thể đứng tiếp theo** trong một topo order của phần còn lại. Để được dãy nhỏ nhất theo từ điển, vị trí hiện tại phải chọn giá trị nhỏ nhất trong số các lựa chọn hợp lệ. Sau khi chọn, giải tương tự trên đồ thị còn lại.
+**Why greedily picking the smallest vertex is correct:** At any moment, the vertices with indegree=0 are **precisely the vertices that can appear next** in a topological ordering of the remaining graph. To obtain the lexicographically smallest sequence, the current position must take the smallest value among valid choices. After choosing it, solve the same problem on the remaining graph.
 
-Với ví dụ sáu đỉnh phần 4:
+On the six-vertex example from Section 4:
 
 ```text
 FIFO:
@@ -379,37 +379,37 @@ Min-heap:
 [4,5,0,2,3,1]
 ```
 
-Ở một thời điểm, 0 và 2 đều đã có indegree=0; min-heap ưu tiên 0 dù 2 được đưa vào tập sẵn sàng trước.
+At one point, both 0 and 2 have indegree=0; the min-heap prioritizes 0 even though 2 entered the ready set earlier.
 
-### Chi phí của heap
+### Heap Cost
 
-Mỗi đỉnh vào heap tối đa một lần và được lấy ra tối đa một lần. Mỗi thao tác heap O(log V), mỗi cung vẫn được duyệt một lần. Do đó:
+Each vertex enters the heap at most once and is removed at most once. Each heap operation takes O(log V), and each edge is still traversed once. Therefore:
 
 ```text
-FIFO Kahn:        O(V + E) thời gian
-Min-heap Kahn:    O(V + E + V log V) thời gian
+FIFO Kahn:     O(V + E) time
+Min-heap Kahn: O(V + E + V log V) time
 
-Bộ nhớ cả hai:    O(V + E)
+Memory both:   O(V + E)
 ```
 
-Có thể viết cận rộng hơn `O((V+E) log V)`, nhưng công thức O(V+E+VlogV) thể hiện rõ rằng **không có một thao tác heap riêng trên từng cung**; ta chỉ thực hiện thao tác heap khi một đỉnh chuyển sang indegree=0.
+One can write the looser bound `O((V+E) log V)`, but `O(V+E+VlogV)` makes clear that **there is no separate heap operation per edge**; a heap operation occurs only when a vertex transitions to indegree=0.
 
-Min-heap không làm thay đổi **tính tồn tại hay tính duy nhất** của topo order. Nó chỉ chọn một đại diện có thứ tự nhỏ nhất khi có nhiều đáp án.
+A min-heap does not alter the **existence or uniqueness** of the topological order. It merely selects the smallest representative when multiple answers exist.
 
-## 10. Ba biểu diễn đồ thị thường gặp
+## 10. Three Common Graph Representations
 
-### 10.1. Danh sách cạnh (edge list)
+### 10.1. Edge List
 
-Input có thể là:
+Input may look like:
 
 ```text
 n = 4
 edges = [(0,1),(0,2),(1,3),(2,3)]
 ```
 
-Thuận tiện để đọc input, kiểm tra từng cặp và xây cấu trúc khác. Nhưng nếu cứ quét **toàn bộ danh sách cạnh** để tìm mọi cung từ đỉnh u ở mỗi lần xử lý, có thể tốn O(VE), không còn tuyến tính.
+Convenient for reading input, validating pairs, and building other structures. However, scanning the **entire edge list** to find all edges from vertex u on each step can take O(VE), losing linear time.
 
-### 10.2. Danh sách kề (adjacency list)
+### 10.2. Adjacency List
 
 ```text
 out[0] = [1,2]
@@ -418,24 +418,24 @@ out[2] = [3]
 out[3] = []
 ```
 
-Kahn nên dùng biểu diễn này: khi lấy u, duyệt đúng các cung đi ra từ u. Tạo danh sách kề một lần từ danh sách cạnh cho chi phí O(V+E).
+Kahn's algorithm should use this representation: when dequeuing u, iterate directly over outgoing edges from u. Building the adjacency list once from an edge list costs O(V+E).
 
-### 10.3. Ma trận kề
+### 10.3. Adjacency Matrix
 
-Ma trận `adj[u][v]` cho biết có cung u→v. Phù hợp với đồ thị nhỏ/dày hoặc cần truy vấn có cung nhanh, nhưng tốn O(V²) bộ nhớ. Nếu dùng ma trận, quét cả hàng để tìm hàng xóm có thể mất O(V) cho mỗi đỉnh.
+A matrix `adj[u][v]` indicates whether edge u→v exists. Suitable for small/dense graphs or fast edge-existence queries, but consumes O(V²) memory. With a matrix, scanning an entire row to find neighbors takes O(V) per vertex.
 
-**Lưu ý về cạnh trùng:** Nếu danh sách đầu vào có hai dòng giống nhau (0,1), đó có thể được hiểu là **hai cung song song** của một đồ thị có hướng đa cung. Chương trình ở phần 13 **giữ nguyên các cung lặp**: mỗi bản sao tăng indegree[1] một lần và khi xử lý 0 thì giảm một lần. Điều kiện thứ tự u trước v không đổi, vì cả hai bản sao cùng áp đặt một ràng buộc thứ tự.
+**Note on duplicate edges:** If the input list has two identical entries (0,1), that may be interpreted as **two parallel edges** in a directed multigraph. The program in Section 13 **preserves duplicate edges**: each copy increments `indegree[1]` once and decrements it once when 0 is processed. The ordering constraint u before v is unchanged, as both copies impose the same ordering constraint.
 
-Nếu chọn chuẩn hóa thành đồ thị đơn, có thể loại trùng cung **trước cả hai bước** đếm indegree và xây adjacency. Tuyệt đối không được chỉ khử trùng ở một bước mà giữ ở bước kia; như vậy bộ đếm indegree sẽ không bao giờ khớp số cung thực sự được duyệt.
+If you choose to normalize into a simple graph, deduplicate edges **before both** counting indegrees and building the adjacency list. Never deduplicate in one step while keeping duplicates in the other; otherwise the indegree counter will never match the number of edges actually traversed.
 
-## 11. Cập nhật bậc vào trên một ví dụ có cạnh song song
+## 11. Indegree Updates on an Example with Parallel Edges
 
-Xét:
+Consider:
 
 ```text
-Cung:
+Edges:
 0 -> 1
-0 -> 1   (cung thứ hai cùng cặp đỉnh)
+0 -> 1   (second edge between the same pair of vertices)
 1 -> 2
 
 indegree[0] = 0
@@ -443,89 +443,89 @@ indegree[1] = 2
 indegree[2] = 1
 ```
 
-Queue ban đầu [0]. Xử lý 0:
+Initial queue [0]. Processing 0:
 
 ```text
-Cung 0->1 thứ nhất: indegree[1] 2 -> 1
-Cung 0->1 thứ hai:  indegree[1] 1 -> 0
-=> bây giờ mới đưa 1 vào queue.
+First edge 0->1:  indegree[1] 2 -> 1
+Second edge 0->1: indegree[1] 1 -> 0
+=> only now is 1 added to the queue.
 ```
 
-Xử lý 1 giảm indegree[2] từ 1 xuống 0, rồi xử lý 2. Thứ tự topo vẫn:
+Processing 1 lowers `indegree[2]` from 1 to 0, and then 2 is processed. The topological order remains:
 
 ```text
 [0,1,2]
 ```
 
-**Lỗi dễ gặp:** Đếm indegree[1]=2 nhưng khi quét adjacency[0] đã được khử trùng thành chỉ một đỉnh 1, rồi chỉ giảm một lần. Khi đó indegree[1] còn 1, queue rỗng, thuật toán **báo chu trình sai** dù đồ thị không có chu trình.
+**Common bug:** Counting `indegree[1]=2` while `adjacency[0]` was deduplicated to contain 1 only once, and then decrementing only once. Then `indegree[1]` stays at 1, the queue empties, and the algorithm **falsely reports a cycle** even though the graph is acyclic.
 
-### Tại sao enqueue khi bậc vào bằng **đúng 0**, không phải nhỏ hơn hoặc bằng 0?
+### Why Enqueue When Indegree Equals **Exactly 0**, Not Less Than or Equal to 0?
 
-Với dữ liệu được xây nhất quán, bậc vào không bao giờ âm. Đỉnh chỉ được enqueue khi lần giảm cuối cùng làm indegree từ 1 thành 0. Nếu code vô tình giảm nhiều hơn số cung ban đầu, điều kiện `<=0` có thể che lỗi và enqueue trùng. Dùng `==0`, đồng thời giữ bất biến cập nhật đúng mỗi cung một lần.
+With consistently constructed data, indegree can never become negative. A vertex should be enqueued only when the final decrement changes its indegree from 1 to 0. If code accidentally decrements more times than the initial edge count, a `<=0` check can mask the bug and enqueue duplicates. Use `==0`, while maintaining the invariant of updating once per edge.
 
-## 12. Chứng minh tính đúng của Kahn
+## 12. Correctness Proof of Kahn's Algorithm
 
-### 12.1. Bất biến của mảng indegree
+### 12.1. Invariant of the Indegree Array
 
-Sau khi đã lấy ra một tập đỉnh S:
+After having removed a set of vertices S:
 
-> Với mỗi đỉnh v chưa xử lý, indegree[v] bằng **số cung từ những đỉnh chưa xử lý tới v**; số cung song song được đếm theo số bản sao nếu input cho phép đa cung.
+> For every unprocessed vertex v, `indegree[v]` equals the **number of edges from unprocessed vertices to v**; parallel edges are counted by multiplicity if the input allows multigraphs.
 
-**Ban đầu:** S rỗng; mảng được đếm theo toàn bộ danh sách cạnh nên bất biến đúng.
+**Base case:** S is empty; the array is counted across the entire edge list, so the invariant holds.
 
-**Bước duy trì:** Lấy u khỏi queue. Vì u có indegree=0, không còn cung từ các đỉnh chưa xử lý khác tới u. Ta coi u là đã xử lý, rồi giảm indegree[v] một lần cho **mỗi cung u→v**. Đây đúng là số cung vừa không còn xuất phát từ một đỉnh chưa xử lý. Các đỉnh khác không thay đổi. Vậy bất biến tiếp tục đúng.
+**Maintenance step:** Dequeue u from the queue. Since u has indegree=0, there are no remaining edges from other unprocessed vertices into u. We mark u as processed and decrement `indegree[v]` once for **each edge u→v**. This is the exact number of edges that just ceased to originate from an unprocessed vertex. Other vertices are unaffected. Thus the invariant continues to hold.
 
-**Hệ quả:** Một đỉnh v được enqueue khi và chỉ khi nó không còn tiền nhiệm chưa xử lý, tức có thể đứng tiếp theo trong một thứ tự topo.
+**Corollary:** A vertex v is enqueued if and only if it has no remaining unprocessed predecessors, meaning it can safely appear next in a topological ordering.
 
-### 12.2. Thứ tự sinh ra không vi phạm cung nào
+### 12.2. The Generated Ordering Violates No Edge
 
-Giả sử thuật toán lấy u rồi về sau lấy v, và có cung u→v. Khi u chưa được lấy, indegree[v] vẫn tính cung này, nên v **không thể** có indegree=0. Do đó v không thể được lấy **trước u**. Khi đã xử lý u, cung đó mới bị giảm khỏi indegree[v].
+Suppose the algorithm dequeues u and later dequeues v, or vice versa, and there is an edge u→v. While u has not been dequeued, `indegree[v]` still counts this edge, so v **cannot** have indegree=0. Thus v cannot be dequeued **before u**. Only after u is processed is that edge subtracted from `indegree[v]`.
 
-Vì thế, đối với mọi cung u→v giữa hai đỉnh trong kết quả đầy đủ, u luôn xuất hiện trước v. Nếu xử lý đủ n đỉnh, dãy còn chứa đúng mỗi đỉnh một lần, nên là một topo order hợp lệ.
+Therefore, for every edge u→v between two vertices in the full result, u always appears before v. If all n vertices are processed, the sequence also contains each vertex exactly once, so it is a valid topological ordering.
 
-### 12.3. Nếu queue hết trước khi đủ n đỉnh thì chắc chắn có chu trình
+### 12.3. If the Queue Empties Before n Vertices, a Cycle Must Exist
 
-Khi queue rỗng nhưng còn đỉnh chưa xử lý, từ bất biến, mọi đỉnh còn lại có ít nhất một cung đi vào từ một đỉnh chưa xử lý. Chọn một đỉnh bất kỳ rồi liên tục lần ngược theo cung đi vào trong đồ thị còn lại.
+When the queue is empty while unprocessed vertices remain, by the invariant every remaining vertex has at least one incoming edge from an unprocessed vertex. Pick any remaining vertex and repeatedly trace backward along incoming edges in the remaining graph.
 
-Vì tập đỉnh hữu hạn, việc lần ngược vô hạn sẽ lặp một đỉnh, tức tồn tại chu trình có hướng. Vậy đồ thị không phải DAG và không có topo order đầy đủ.
+Since the vertex set is finite, tracing backward indefinitely must repeat a vertex, meaning a directed cycle exists. Hence the graph is not a DAG and has no full topological ordering.
 
-Ngược lại, DAG hữu hạn không rỗng luôn có đỉnh indegree=0; sau khi lấy nó ra, phần còn lại vẫn là DAG, nên lại có đỉnh indegree=0 nếu còn đỉnh. Vì vậy Kahn xử lý được tất cả đỉnh của DAG.
+Conversely, a non-empty finite DAG always has an indegree-0 vertex; after removing it, the remainder is still a DAG, so another indegree-0 vertex exists if vertices remain. Thus Kahn's algorithm processes all vertices of any DAG.
 
-### 12.4. Thuật toán kết thúc
+### 12.4. Termination
 
-Mỗi vòng lặp lấy ra và đánh dấu thêm đúng một đỉnh chưa xử lý. Một đỉnh chỉ được enqueue khi indegree của nó chuyển tới 0; indegree chỉ giảm và không có cung tự nó trở lại queue sau khi xử lý. Số lần lấy tối đa n. Mỗi adjacency list hữu hạn, nên thuật toán chắc chắn kết thúc.
+Each loop iteration removes and marks one additional unprocessed vertex. A vertex is enqueued only when its indegree drops to 0; indegrees only decrease, and no edge returns a processed vertex to the queue. The number of dequeues is at most n. Each adjacency list is finite, so the algorithm is guaranteed to terminate.
 
-Tính đúng không phụ thuộc việc lựa chọn FIFO hay min-heap; hai cấu trúc chỉ thay đổi **đỉnh có indegree=0 nào được chọn trước**, không đổi bất biến.
+Correctness does not depend on choosing FIFO vs. min-heap; the two structures only change **which indegree=0 vertex is picked first**, leaving the invariant unchanged.
 
-## 13. Chương trình Java 17+ hoàn chỉnh
+## 13. Complete Java 17+ Program
 
-Chương trình sử dụng **danh sách kề** và hỗ trợ hai chiến lược:
+The program uses an **adjacency list** and supports two strategies:
 
-- **FIFO** dùng `ArrayDeque<Integer>`, tổng thời gian O(V+E).
-- **LEXICOGRAPHIC** dùng `PriorityQueue<Integer>`, lấy số đỉnh nhỏ nhất trong tập sẵn sàng, tổng thời gian O(V+E+VlogV).
+- **FIFO** using `ArrayDeque<Integer>`, total time O(V+E).
+- **LEXICOGRAPHIC** using `PriorityQueue<Integer>`, choosing the smallest vertex index in the ready set, total time O(V+E+VlogV).
 
-Kết quả là một record:
+The result is a record:
 
 ```text
 Result(
-    dag,        // true khi có topo order đầy đủ
-    order,      // topo order nếu dag, chỉ là prefix nếu có chu trình
-    unique,     // true nếu DAG và chỉ có một topo order
-    unresolved  // những đỉnh không được xử lý khi có chu trình
+    dag,        // true when a full topological order exists
+    order,      // topological order if dag, or prefix only if cyclic
+    unique,     // true if DAG and only one topological order exists
+    unresolved  // vertices not processed when a cycle exists
 )
 ```
 
-**Thận trọng:** `unresolved` có thể chứa các đỉnh **bị kẹt phía sau chu trình**, không phải tất cả đều nằm trong chu trình.
+**Caution:** `unresolved` may include vertices **blocked downstream of a cycle**, not all of which lie on a cycle.
 
-### Chính sách kiểm tra input
+### Input Validation Policy
 
-- `vertexCount≥0`; nếu bằng 0, thứ tự rỗng là hợp lệ và duy nhất.
-- Mỗi cạnh là một mảng có đúng **hai đầu**; chỉ số đầu/cuối nằm trong 0..n−1.
-- Đồ thị là **có hướng**; chỉ thêm cung u→v, không tự thêm v→u.
-- Cho phép self-loop và các cung trùng, vì thuật toán có thể xử lý rõ ràng: self-loop sẽ gây chu trình; cung trùng được đếm/giảm cùng số lần.
-- Không sửa mảng đầu vào. Mọi bộ đếm indegree được tạo mới trong mỗi lần gọi nên có thể chạy lại với cùng input.
+- `vertexCount≥0`; if 0, the empty ordering is valid and unique.
+- Each edge is an array with exactly **two endpoints**; endpoint indices lie in 0..n−1.
+- The graph is **directed**; only edge u→v is added, never v→u automatically.
+- Self-loops and duplicate edges are allowed, as the algorithm handles them cleanly: self-loops cause a cycle; duplicate edges are counted/decremented the same number of times.
+- Does not mutate the input array. All indegree counters are freshly allocated per call, so the method can be re-run on the same input.
 
-Lưu thành tệp **`KahnIndegreeTopologicalDemo.java`**:
+Save as **`KahnIndegreeTopologicalDemo.java`**:
 
 ```java
 import java.util.ArrayDeque;
@@ -574,8 +574,8 @@ public class KahnIndegreeTopologicalDemo {
                         "vertex index out of range");
             }
 
-            // Co huong: chi them u -> v.
-            // Cung trung duoc dem va xu ly tung lan.
+            // Directed: only add u -> v.
+            // Duplicate edges are counted and processed each time.
             outgoing.get(u).add(v);
             indegree[v]++;
         }
@@ -585,8 +585,8 @@ public class KahnIndegreeTopologicalDemo {
                         ? new ArrayDeque<>()
                         : new PriorityQueue<>();
 
-        // Duyet chi so tang de co ket qua FIFO xac dinh
-        // doi voi cung input co thu tu co dinh.
+        // Iterate indices in ascending order for deterministic FIFO
+        // output on a given fixed-order input.
         for (int v = 0; v < n; v++) {
             if (indegree[v] == 0) {
                 ready.add(v);
@@ -632,8 +632,8 @@ public class KahnIndegreeTopologicalDemo {
                 unresolved);
     }
 
-    // Kiem tra doc lap dieu kien cua mot TOPO ORDER DAY DU.
-    // Khong coi prefix khi co chu trinh la mot dap an dung.
+    // Independently checks the conditions of a FULL TOPO ORDER.
+    // Does not treat a prefix when a cycle exists as a valid answer.
     static boolean validFullOrder(
             int vertexCount, int[][] edges, int[] order) {
         if (order.length != vertexCount) {
@@ -752,14 +752,14 @@ public class KahnIndegreeTopologicalDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ```bash
 javac KahnIndegreeTopologicalDemo.java
 java KahnIndegreeTopologicalDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Classic DAG: dag=true, fifo=[4, 5, 2, 0, 3, 1], lex=[4, 5, 0, 2, 3, 1], unique=false, unresolved=[]
@@ -779,223 +779,223 @@ Bad endpoint: vertex index out of range
 Bad shape: each edge must have two endpoints
 ```
 
-### Diễn giải các test quan trọng
+### Interpreting Key Test Cases
 
-**Classic DAG:** FIFO đưa đỉnh 2 vào queue trước đỉnh 0, nên lấy 2 trước 0. Min-heap chọn 0 trước 2 vì 0 nhỏ hơn; cả hai thứ tự đều thỏa mọi cung. Topo order không duy nhất.
+**Classic DAG:** FIFO enqueues vertex 2 before vertex 0, so it dequeues 2 before 0. Min-heap picks 0 before 2 because 0 is smaller; both orderings satisfy every edge. The topological order is not unique.
 
-**Chain:** Cạnh `0→1→2→3→4` tạo một chuỗi phụ thuộc bắt buộc. Tại mọi bước chỉ có một đỉnh indegree=0, nên `unique=true`.
+**Chain:** Edges `0→1→2→3→4` form a forced dependency chain. At every step there is only one vertex with indegree=0, so `unique=true`.
 
-**Diamond:** 0 phải trước 1 và 2; cả 1 và 2 phải trước 3. Hai đỉnh 1 và 2 không bị ràng buộc thứ tự tương đối nên `unique=false` dù FIFO và heap tình cờ in cùng một dãy.
+**Diamond:** 0 must come before 1 and 2; both 1 and 2 must come before 3. Vertices 1 and 2 have no relative ordering constraint, so `unique=false` even though FIFO and heap happen to print the same sequence.
 
-**Disconnected:** Có hai thành phần 0→1, 2→3 và đỉnh 4 cô lập. FIFO chọn từ hàng đợi theo thời điểm enqueue, cho `[0,2,4,1,3]`; heap luôn lấy nhỏ nhất hiện có, cho `[0,1,2,3,4]`.
+**Disconnected:** There are two components 0→1, 2→3 and an isolated vertex 4. FIFO selects from the queue by enqueue time, producing `[0,2,4,1,3]`; heap always takes the smallest available, giving `[0,1,2,3,4]`.
 
-**Parallel edges:** Hai cung 0→1 được đếm cả hai lần, rồi cùng bị loại khi xử lý 0. Kết quả vẫn là topo order duy nhất 0,1,2.
+**Parallel edges:** Both edges 0→1 are counted twice and then removed when 0 is processed. The result is still the unique topological order 0,1,2.
 
-**Simple cycle:** Không có đỉnh indegree=0 ban đầu. Queue rỗng, không xử lý được đỉnh nào.
+**Simple cycle:** No vertex has indegree=0 initially. The queue is empty and no vertex is processed.
 
-**Cycle downstream:** Xử lý được đỉnh 0 trước khi dừng; 1 và 2 thuộc chu trình, 3 chỉ **bị phụ thuộc vào chu trình**, không nhất thiết thuộc chu trình.
+**Cycle downstream:** Vertex 0 is processed before stopping; 1 and 2 belong to the cycle, while 3 is only **dependent on the cycle**, not necessarily part of the cycle itself.
 
-**Self-loop:** Đỉnh 1 có cung tự nối 1→1, nên không thể giải phóng indegree của chính nó. Đỉnh 2 bị chặn bởi đỉnh 1.
+**Self-loop:** Vertex 1 has self-edge 1→1, so it can never release its own indegree. Vertex 2 is blocked by vertex 1.
 
-**No edges:** Có n=3 đỉnh độc lập. Mọi hoán vị đều hợp lệ, nên topo order **không duy nhất**, dù cả hai chiến lược đều tình cờ chọn `[0,1,2]`.
+**No edges:** There are n=3 independent vertices. Every permutation is valid, so the topological order is **not unique**, even though both strategies happen to pick `[0,1,2]`.
 
-**Single/Empty:** Đồ thị một đỉnh và đồ thị rỗng có đúng một thứ tự toàn phần hợp lệ theo quy ước, lần lượt [0] và [].
+**Single/Empty:** A one-vertex graph and an empty graph have exactly one valid complete ordering by convention, `[0]` and `[]` respectively.
 
-**Two sources:** Đỉnh 0 và 1 đều là nguồn cho đỉnh 2. Có thể chọn 0 hoặc 1 trước; `unique=false`.
+**Two sources:** Both vertices 0 and 1 are sources for vertex 2. Either 0 or 1 can be chosen first; `unique=false`.
 
-**Bad count/endpoint/shape:** Minh họa cách xác thực số đỉnh âm, đỉnh ngoài phạm vi và cạnh không có đúng hai đầu. Đây là **lỗi dữ liệu**, khác với một đồ thị hợp lệ nhưng có chu trình.
+**Bad count/endpoint/shape:** Illustrates validation for negative vertex counts, out-of-range vertices, and edges lacking two endpoints. These are **data errors**, distinct from a valid graph that contains a cycle.
 
-## 14. Một số mở rộng thực tế
+## 14. Practical Extensions
 
-### 14.1. Lập lịch học các môn tiên quyết
+### 14.1. Scheduling Prerequisite Courses
 
-Coi mỗi môn là một đỉnh; nếu phải học A trước B, thêm cung A→B. Kahn trả một thứ tự đăng ký học bảo đảm hoàn thành mọi môn tiên quyết trước môn phụ thuộc.
+Treat each course as a vertex; if A must be taken before B, add edge A→B. Kahn returns a course registration order guaranteeing all prerequisites are completed before dependent courses.
 
-Nếu queue có nhiều môn, nghĩa là có nhiều lựa chọn môn có thể học tiếp. Đây **không** có nghĩa mọi môn ấy phải học cùng một học kỳ; nếu có giới hạn số môn/học kỳ hoặc chi phí tài nguyên, cần thêm thuật toán lập lịch phù hợp.
+If the queue contains multiple courses, it means multiple courses are eligible to be taken next. This does **not** mean all of them must be taken in the same semester; if there is a per-semester course cap or resource cost, an additional scheduling algorithm is needed.
 
-Nếu có chu trình tiên quyết, ví dụ A→B→C→A, đề cương không khả thi theo đúng ràng buộc này; không nên dùng một tiền tố đã sắp làm bằng chứng rằng toàn bộ chương trình có thể hoàn thành.
+If there is a prerequisite cycle, e.g. A→B→C→A, the curriculum is infeasible under those constraints; a partially sorted prefix must not be used as evidence that the full program can be completed.
 
-### 14.2. Build dependencies
+### 14.2. Build Dependencies
 
-Nếu gói thư viện L phải build trước ứng dụng A, thêm cung L→A. Kahn tìm thứ tự build hợp lệ. Khi có nhiều đỉnh indegree=0, có thể chạy các tác vụ độc lập song song nếu không có xung đột tài nguyên bên ngoài đồ thị phụ thuộc.
+If library package L must be built before application A, add edge L→A. Kahn finds a valid build order. When multiple vertices have indegree=0, independent tasks can run in parallel provided there are no resource conflicts outside the dependency graph.
 
-**Cẩn thận khi mô hình hóa:** Topo sort chỉ mô tả ràng buộc phụ thuộc. Nó **không tự xử lý** giới hạn CPU, số tiến trình song song, thời gian tác vụ hay tài nguyên dùng chung. Những yếu tố ấy có thể đòi thuật toán lập lịch bổ sung.
+**Be careful when modeling:** Topological sort only expresses dependency constraints. It **does not automatically handle** CPU limits, concurrency caps, task durations, or shared resources. Those factors may require additional scheduling algorithms.
 
-### 14.3. Gắn mức xử lý sớm nhất cho mỗi đỉnh
+### 14.3. Assigning Earliest Processing Levels to Each Vertex
 
-Với một DAG, có thể dùng thứ tự topo vừa tìm được để tính **độ dài đường đi dài nhất tính theo số cung từ một nguồn bất kỳ**, tương đương mức “lớp phụ thuộc sớm nhất” nếu mỗi cạnh là một đơn vị thời gian:
+In a DAG, the topological ordering just found can be used to compute the **longest path length in edge count from any source**, equivalent to the "earliest dependency layer" if each edge takes one unit of time:
 
 ```text
-level[v] = 0 ban đầu cho mọi v
+level[v] = 0 initially for all v
 
-Duyệt u theo topo order:
-    for mỗi cung u -> v:
+Iterate u in topological order:
+    for each edge u -> v:
         level[v] = max(level[v], level[u] + 1)
 ```
 
-Với DAG, mọi tiền nhiệm u của v đã được xử lý trước v, nên kết quả chính xác. Một đỉnh nguồn có level 0, đỉnh chỉ được chạy sau chuỗi ba cung có level ít nhất 3.
+In a DAG, every predecessor u of v is processed before v, so the values are accurate. A source vertex has level 0; a vertex reachable only after a three-edge chain has level at least 3.
 
-**Không dùng công thức như một kết quả hợp lệ nếu topo sort báo chu trình.** Khi ấy không có thứ tự phụ thuộc đầy đủ và khái niệm số lớp tiến triển hữu hạn theo các ràng buộc chu trình không còn đơn giản.
+**Do not use this formula as a valid result if topological sort reports a cycle.** In that case no full dependency ordering exists, and the notion of finite progressive levels under cyclic constraints ceases to be straightforward.
 
-### 14.4. Tìm số cách sắp xếp tô-pô
+### 14.4. Counting the Number of Topological Orderings
 
-Biết có nhiều thứ tự không đồng nghĩa dễ **đếm chính xác** số thứ tự. Kahn thông thường chỉ tìm **một** thứ tự, hoặc dùng queue size để nhận biết tính **duy nhất**.
+Knowing multiple orderings exist does not mean it is easy to **count** them exactly. Standard Kahn only finds **one** ordering, or uses queue size to detect **uniqueness**.
 
-Với n nhỏ, có thể dùng DP theo tập con:
+For small n, subset DP can be used:
 
 ```text
-ways[mask] = số cách sắp những đỉnh đã có trong mask
+ways[mask] = number of ways to order vertices already in mask
 
 ways[0] = 1
 
-Chọn v chưa ở mask và tất cả tiền nhiệm của v đã ở mask:
+Pick v not in mask with all predecessors of v already in mask:
     ways[mask | (1 << v)] += ways[mask]
 ```
 
-Nếu xét được mọi mask và các điều kiện đúng, độ phức tạp tăng theo 2ⁿ (thường thêm thừa số n), không còn tuyến tính theo V+E. Nếu chỉ cần một topo order, không nên dùng phương pháp đắt hơn này.
+If all masks and conditions are checked properly, complexity grows as 2ⁿ (usually with an extra factor of n), no longer linear in V+E. If only a single topological order is needed, do not use this much more expensive method.
 
-### 14.5. Xử lý nhiều DAG có cùng các đỉnh
+### 14.5. Handling Multiple DAGs on the Same Vertices
 
-Trong một số ứng dụng, mỗi lần đổi vài cung lại cần sắp xếp tô-pô. Thuật toán Kahn chạy lại từ đầu O(V+E) là lựa chọn đơn giản, dễ kiểm chứng. Có các kỹ thuật **duy trì topological order động**, nhưng cập nhật một cung có thể thay đổi thứ tự của nhiều đỉnh và cần cấu trúc dữ liệu phức tạp hơn.
+In some applications, a topological sort is needed again whenever a few edges change. Re-running Kahn from scratch in O(V+E) is simple and easy to verify. Techniques exist to **maintain a dynamic topological order**, but updating one edge can shift the positions of many vertices and requires more complex data structures.
 
-Chương trình Java ở đây dựng mảng indegree **mới mỗi lần gọi**, không sửa đối tượng đồ thị input. Điều này tránh lỗi khá thường gặp: chạy Kahn lần đầu làm indegree về 0 hết, rồi chạy lần hai trên **mảng đã bị phá hủy** khiến thuật toán ra kết quả không đáng tin.
+The Java program here builds a **fresh indegree array on each call**, without mutating the input graph object. This avoids a common bug: running Kahn once reduces all indegrees to 0, and running it a second time on the **destroyed array** yields unreliable results.
 
-## 15. Khi nào dùng Kahn và khi nào dùng DFS topo?
+## 15. When to Use Kahn vs. DFS Topological Sort?
 
-Có hai cách cơ bản phổ biến:
+Two common fundamental approaches exist:
 
-| Khía cạnh | Kahn (bậc vào) | DFS topo |
+| Aspect | Kahn (indegree) | DFS topological sort |
 | --- | --- | --- |
-| Ý tưởng | Liên tục loại đỉnh có indegree 0 | Đưa đỉnh vào kết quả **sau** khi duyệt hết cung đi ra, rồi đảo thứ tự |
-| Phát hiện chu trình | Số đỉnh đã lấy ra **nhỏ hơn n** | Gặp cạnh quay về đỉnh **đang trong ngăn xếp DFS** |
-| Cấu trúc chính | Indegree + queue/heap + adjacency | Adjacency + 3 trạng thái hoặc stack DFS |
-| Độ phức tạp tuyến tính | O(V+E) với queue | O(V+E) |
-| Đặc điểm thuận tiện | Thể hiện rõ công việc hiện đã sẵn sàng | Dễ truy vết chu trình với stack khi cài đặt đúng |
-| Hạn chế thường gặp | Không tự trả dãy đỉnh cấu thành chu trình | Đệ quy có thể tràn stack trên đường rất dài nếu không dùng DFS lặp |
+| Idea | Repeatedly remove vertices with indegree 0 | Append vertex **after** exploring all outgoing edges, then reverse |
+| Cycle detection | Number of dequeued vertices is **less than n** | Encounter an edge back to a vertex **currently on the DFS stack** |
+| Main structures | Indegree + queue/heap + adjacency | Adjacency + 3 states or DFS stack |
+| Linear complexity | O(V+E) with queue | O(V+E) |
+| Convenient property | Clearly shows tasks currently ready to run | Easy to trace a cycle using the stack when implemented properly |
+| Common limitation | Does not directly return the sequence of vertices forming a cycle | Recursion can overflow the stack on very long paths unless iterative DFS is used |
 
-**Không dùng DFS kiểu “đánh dấu visited rồi đảo thứ tự” mà quên phát hiện back edge.** Trên đồ thị có chu trình, việc chỉ đảo thứ tự hoàn tất DFS có thể in một dãy trông hợp lý nhưng không thỏa mọi cung. Khi cần một topo order của toàn đồ thị, cả Kahn lẫn DFS đều phải **phát hiện và xử lý chu trình**.
+**Do not use a naive "mark visited then reverse finish order" DFS without back-edge detection.** On cyclic graphs, reversing DFS completion order can print a plausible-looking sequence that fails to satisfy all edges. When a full-graph topological order is required, both Kahn and DFS must **detect and handle cycles**.
 
-Kahn dễ liên hệ với hàng đợi tác vụ sẵn sàng; DFS thích hợp khi đang có khung duyệt sâu và cần truy vết một chu trình cụ thể. Hai cách đều đúng trên DAG nếu cài đặt đầy đủ.
+Kahn maps naturally to a ready-task queue; DFS fits well when already using a depth-first traversal framework or when needing to trace a concrete cycle. Both are correct on DAGs when fully implemented.
 
-## 16. Những lỗi dễ gặp
+## 16. Common Pitfalls
 
-1. **Dùng đồ thị vô hướng thay vì có hướng.** Đổi mỗi cạnh thành hai chiều tạo chu trình độ dài 2 và không biểu diễn đúng tiên quyết.
-2. **Đảo hướng cung.** Nếu A phải trước B, phải là A→B, không phải B→A.
-3. **Chỉ đếm indegree ban đầu mà không giảm sau khi xử lý.** Các đỉnh phụ thuộc không bao giờ được giải phóng.
-4. **Giảm indegree của đỉnh nguồn u thay vì đích v.** Làm sai số tiền nhiệm còn lại của v.
-5. **Đưa v vào queue ngay khi lần đầu được một tiền nhiệm xử lý.** Phải chờ **tất cả** cung đi vào còn lại được loại.
-6. **Enqueue khi indegree <= 0 thay vì == 0.** Có thể che lỗi đếm thiếu/trùng và thêm đỉnh nhiều lần.
-7. **Thêm cùng đỉnh vào queue nhiều lần.** Mỗi đỉnh được enqueue khi indegree chuyển từ 1 xuống 0 hoặc ban đầu bằng 0.
-8. **Không kiểm tra số đỉnh đã xử lý.** Trả prefix khi gặp chu trình và tưởng là đáp án đầy đủ.
-9. **Kết luận mọi unresolved đều thuộc chu trình.** Có thể gồm đỉnh ở phía sau chu trình.
-10. **Không xử lý self-loop.** Cung u→u là chu trình và phải khiến phát hiện không DAG.
-11. **Không chuẩn hóa cạnh trùng một cách nhất quán.** Giữ trùng trong đếm nhưng khử ở adjacency khiến indegree sai.
-12. **Cho rằng đồ thị không liên thông không có topo order.** Có thể sắp mọi thành phần và các đỉnh cô lập.
-13. **Cho rằng mọi DAG chỉ có một topo order.** Khi có hai nguồn cùng lúc, có ít nhất hai thứ tự.
-14. **Nhầm FIFO cho kết quả từ điển nhỏ nhất.** FIFO phụ thuộc thời điểm enqueue và thứ tự danh sách kề; cần min-heap nếu bắt buộc nhỏ nhất.
-15. **Sử dụng heap nhưng vẫn tuyên bố O(V+E) cho code ấy.** Heap có thêm chi phí O(VlogV).
-16. **Sử dụng ArrayList.remove(0) thay cho queue O(1).** Phần tử phía sau bị dịch, có thể mất tuyến tính.
-17. **Không đặt đủ mọi nguồn ban đầu vào queue.** Bỏ mất những thành phần/đỉnh độc lập.
-18. **Đánh dấu visited quá sớm theo cơ chế BFS thường.** Kahn dùng bậc vào để quyết định sẵn sàng, không phải “đã nhìn thấy hàng xóm”.
-19. **Tính độ dài đường đi trên thứ tự chưa xác minh DAG.** Khi có chu trình, thứ tự đầy đủ không tồn tại.
-20. **Đọc input có đỉnh 1-based rồi dùng trực tiếp mảng 0-based.** Phải đổi quy ước nhất quán.
-21. **Truy cập chỉ số đỉnh ngoài [0,n−1].** Cần kiểm tra trước khi thêm cung.
-22. **Coi queue rỗng lúc khởi tạo là lỗi trên đồ thị rỗng.** Với n=0, order=[] là topo order hợp lệ.
-23. **Nói n=1 luôn có topo order.** Nếu đỉnh duy nhất có self-loop, có chu trình và không có topo order.
-24. **Kiểm tra vị trí của một cung mà không kiểm tra order là hoán vị đủ n đỉnh.** Một dãy thiếu đỉnh có thể thỏa vài so sánh vị trí nhưng không phải topo order.
-25. **Đếm sai điều kiện duy nhất khi có chu trình.** Không có full topo order thì không thể báo unique=true.
-26. **Nhầm cung song song với một chu trình.** Hai cung u→v cùng chiều không tạo chu trình; một cung ngược v→u mới có thể tạo chu trình.
-27. **Dùng ma trận kề nhưng tuyên bố bộ nhớ O(V+E).** Ma trận luôn tốn O(V²).
-28. **Quên rằng PQ chỉ thay cách chọn, không thay tính đúng của việc giảm indegree.**
-29. **Xem topo order là lịch thực thi tối ưu.** Topo order chỉ bảo đảm quan hệ tiên quyết, chưa xét tài nguyên hay thời gian.
-30. **Đánh đồng các số đỉnh với mức độ ưu tiên của bài toán.** Màu/tên/chỉ số chỉ dùng phá hòa nếu đề yêu cầu.
-31. **Không chạy lại indegree từ đầu khi tái sử dụng dữ liệu.** Mảng indegree đã bị biến đổi không còn là bậc vào ban đầu.
-32. **Coi một queue có hai đỉnh là sai.** Đó là tình huống hoàn toàn bình thường trên DAG có nhiều thứ tự hợp lệ.
+1. **Using an undirected graph instead of a directed one.** Turning each edge into two directions creates length-2 cycles and fails to represent prerequisites.
+2. **Reversing edge direction.** If A must precede B, the edge must be A→B, not B→A.
+3. **Counting initial indegrees without decrementing after processing.** Dependent vertices are never released.
+4. **Decrementing the indegree of source u instead of destination v.** Corrupts the remaining predecessor count of v.
+5. **Enqueueing v the first time one predecessor is processed.** Must wait until **all** remaining incoming edges are eliminated.
+6. **Enqueueing when `indegree <= 0` instead of `== 0`.** Can mask undercounting/over-decrementing bugs and enqueue duplicates.
+7. **Adding the same vertex to the queue multiple times.** Each vertex should be enqueued only when its indegree drops from 1 to 0, or initially if 0.
+8. **Failing to check the processed vertex count.** Returning a partial prefix on a cycle and mistaking it for a complete answer.
+9. **Assuming every unresolved vertex lies on a cycle.** Unresolved vertices can include nodes downstream of a cycle.
+10. **Failing to handle self-loops.** Edge u→u is a cycle and must trigger non-DAG detection.
+11. **Inconsistent duplicate-edge handling.** Keeping duplicates during counting while deduplicating in the adjacency list breaks indegree alignment.
+12. **Assuming disconnected graphs have no topological order.** All components and isolated vertices can be ordered.
+13. **Assuming every DAG has only one topological order.** Whenever two sources exist simultaneously, at least two orderings exist.
+14. **Mistaking FIFO for lexicographically smallest.** FIFO depends on enqueue timing and adjacency list order; a min-heap is required for lexicographically smallest.
+15. **Using a heap while still claiming O(V+E) for that code.** A heap adds O(VlogV) overhead.
+16. **Using `ArrayList.remove(0)` instead of an O(1) queue.** Shifting trailing elements breaks linear time.
+17. **Failing to seed all initial sources into the queue.** Leaves out independent components/vertices.
+18. **Marking visited too early like standard BFS.** Kahn uses indegree to decide readiness, not "neighbor already seen."
+19. **Computing path lengths on an unverified topological order.** When a cycle exists, no full ordering exists.
+20. **Reading 1-based vertices directly into 0-based arrays.** Conventions must be converted consistently.
+21. **Accessing vertex indices outside `[0,n−1]`.** Validate bounds before adding edges.
+22. **Treating an empty initial queue on an empty graph as an error.** For n=0, `order=[]` is a valid topological order.
+23. **Claiming n=1 always has a topological order.** If the single vertex has a self-loop, a cycle exists and no topological order exists.
+24. **Checking edge positions without verifying `order` is a full permutation of n vertices.** A sequence missing vertices may satisfy some position checks without being a topological order.
+25. **Misreporting uniqueness when a cycle exists.** Without a full topological order, `unique=true` cannot be reported.
+26. **Confusing parallel edges with a cycle.** Two u→v edges in the same direction do not form a cycle; only a backward edge v→u can create one.
+27. **Using an adjacency matrix while claiming O(V+E) space.** A matrix always uses O(V²) space.
+28. **Forgetting that a PQ only changes selection policy, not the correctness of indegree decrements.**
+29. **Treating a topological order as an optimal execution schedule.** Topological order only guarantees prerequisites, ignoring resources and durations.
+30. **Equating vertex numbers with domain priority.** Colors/names/indices are only tie-breakers if requested by the specification.
+31. **Reusing mutated indegree arrays across runs.** A consumed indegree array no longer holds initial indegrees.
+32. **Treating a queue holding two vertices as an error.** That is completely normal on a DAG with multiple valid orderings.
 
-## 17. Bài tập tự kiểm tra có đáp án
+## 17. Self-Check Exercises with Answers
 
-**Bài 1.** Định nghĩa chính xác một thứ tự tô-pô.
+**Exercise 1.** Give the exact definition of a topological ordering.
 
-**Đáp án:** Một hoán vị đầy đủ của mọi đỉnh của đồ thị có hướng sao cho với mọi cung u→v, u xuất hiện trước v. Nó tồn tại khi và chỉ khi đồ thị không có chu trình có hướng.
+**Answer:** A full permutation of all vertices of a directed graph such that for every edge u→v, u appears before v. It exists if and only if the graph has no directed cycles.
 
-**Bài 2.** Vì sao Kahn lấy một đỉnh indegree=0 ở mỗi bước?
+**Exercise 2.** Why does Kahn's algorithm pick an indegree=0 vertex at each step?
 
-**Đáp án:** Đỉnh đó không còn tiền nhiệm chưa xử lý, nên có thể đứng tiếp theo mà không vi phạm cung nào. Sau khi lấy ra, ta giảm indegree của các đích theo các cung đi ra.
+**Answer:** That vertex has no remaining unprocessed predecessors, so it can appear next without violating any edge. After removing it, we decrement the indegree of destinations along its outgoing edges.
 
-**Bài 3.** Với các cung (0,2),(1,2),(2,3), bậc vào của từng đỉnh 0..3 là gì?
+**Exercise 3.** Given edges (0,2), (1,2), (2,3), what are the indegrees of vertices 0..3?
 
-**Đáp án:** `[0,0,2,1]`. Queue ban đầu có 0 và 1; đỉnh 2 chỉ trở thành sẵn sàng sau khi xử lý cả 0 và 1.
+**Answer:** `[0,0,2,1]`. The initial queue has 0 and 1; vertex 2 becomes ready only after both 0 and 1 are processed.
 
-**Bài 4.** Với DAG sáu đỉnh ở phần 4, đưa ra một thứ tự tô-pô.
+**Exercise 4.** Give a topological ordering for the six-vertex DAG in Section 4.
 
-**Đáp án:** `[4,5,2,0,3,1]` hoặc `[4,5,0,2,3,1]` đều hợp lệ. Hãy kiểm tra đủ sáu cung đã cho.
+**Answer:** Either `[4,5,2,0,3,1]` or `[4,5,0,2,3,1]` is valid. Verify all six given edges.
 
-**Bài 5.** Nếu một đồ thị có chu trình 0→1→2→0, Kahn xử lý được bao nhiêu đỉnh?
+**Exercise 5.** If a graph has the cycle 0→1→2→0, how many vertices does Kahn process?
 
-**Đáp án:** Không đỉnh nào trong ba đỉnh đó nếu đồ thị chỉ chứa chu trình ấy, vì indegree ban đầu của mỗi đỉnh đều bằng 1. Queue rỗng, processed=0<n.
+**Answer:** None of those three vertices if the graph consists solely of that cycle, since each vertex starts with indegree 1. The queue is empty and `processed=0<n`.
 
-**Bài 6.** Có thể có một đồ thị có chu trình nhưng queue ban đầu không rỗng không?
+**Exercise 6.** Can a graph have a cycle while the initial queue is non-empty?
 
-**Đáp án:** Có, ví dụ 0→1,1→2,2→1,2→3. Ban đầu xử lý 0; sau đó kẹt lại ở chu trình 1↔2.
+**Answer:** Yes, for example 0→1, 1→2, 2→1, 2→3. Vertex 0 is processed first; then the algorithm gets stuck at cycle 1↔2.
 
-**Bài 7.** Ở ví dụ trên, unresolved=[1,2,3]. Đỉnh 3 có nhất thiết nằm trên chu trình không?
+**Exercise 7.** In the example above, `unresolved=[1,2,3]`. Does vertex 3 necessarily lie on a cycle?
 
-**Đáp án:** Không. Chỉ 1 và 2 nằm trên chu trình; 3 bị chặn vì phụ thuộc vào 2.
+**Answer:** No. Only 1 and 2 lie on the cycle; 3 is blocked because it depends on 2.
 
-**Bài 8.** Nếu có hai đỉnh indegree=0 tại một thời điểm trong DAG, thứ tự topo có duy nhất không?
+**Exercise 8.** If two vertices have indegree=0 at some point in a DAG, is the topological ordering unique?
 
-**Đáp án:** Không. Có thể chọn một trong hai đỉnh trước; cả hai thứ tự đều có thể hoàn thành vì chúng không ràng buộc nhau.
+**Answer:** No. Either vertex can be picked first; both orderings can be completed because they do not constrain each other.
 
-**Bài 9.** Nếu tại mọi bước Kahn luôn có đúng một đỉnh sẵn sàng và xử lý hết n đỉnh, kết luận gì?
+**Exercise 9.** If at every step Kahn has exactly one ready vertex and processes all n vertices, what can we conclude?
 
-**Đáp án:** DAG có **duy nhất một topo order**, vì mọi vị trí trong thứ tự đều bị ép bởi các cung.
+**Answer:** The DAG has a **unique topological order**, because every position in the sequence is forced by the edges.
 
-**Bài 10.** FIFO và priority queue có bắt buộc cho cùng kết quả không?
+**Exercise 10.** Do FIFO and a priority queue necessarily give the same result?
 
-**Đáp án:** Không. FIFO chọn theo thời điểm enqueue; min-heap chọn chỉ số nhỏ nhất đang sẵn sàng. Chúng có thể cho hai topo order khác nhau nhưng đều hợp lệ.
+**Answer:** No. FIFO selects by enqueue time; a min-heap selects the smallest ready index. They can produce different, yet equally valid, topological orderings.
 
-**Bài 11.** Độ phức tạp của Kahn dùng danh sách kề và ArrayDeque là gì?
+**Exercise 11.** What is the complexity of Kahn using an adjacency list and `ArrayDeque`?
 
-**Đáp án:** Thời gian O(V+E), bộ nhớ O(V+E). Mỗi đỉnh được xử lý tối đa một lần, mỗi cung bị giảm indegree đúng một lần.
+**Answer:** O(V+E) time and O(V+E) space. Each vertex is processed at most once, and each edge has its destination indegree decremented once.
 
-**Bài 12.** Nếu thay FIFO bằng PriorityQueue để lấy thứ tự nhỏ nhất theo từ điển, thời gian tăng thành bao nhiêu?
+**Exercise 12.** If FIFO is replaced with a `PriorityQueue` to obtain the lexicographically smallest order, what does the runtime become?
 
-**Đáp án:** O(V+E+VlogV), vì có O(V) thao tác thêm/lấy trong heap, mỗi thao tác O(log V).
+**Answer:** O(V+E+VlogV), because there are O(V) heap insertions/removals, each costing O(log V).
 
-**Bài 13.** Hai cung trùng (0,1),(0,1) có tạo chu trình không?
+**Exercise 13.** Do two duplicate edges (0,1), (0,1) create a cycle?
 
-**Đáp án:** Không, nếu cùng hướng và không có đường quay lại 0. Chúng tăng indegree[1] hai lần và khi xử lý 0 phải giảm hai lần; thứ tự 0 trước 1 vẫn hợp lệ.
+**Answer:** No, if they point in the same direction and there is no path back to 0. They increment `indegree[1]` twice and decrement it twice when 0 is processed; placing 0 before 1 remains valid.
 
-**Bài 14.** Có n=0 đỉnh và không có cung. Trả lời thế nào?
+**Exercise 14.** Given n=0 vertices and no edges, what should be returned?
 
-**Đáp án:** Theo quy ước, `[]` là topo order hợp lệ và duy nhất của đồ thị rỗng. Thuật toán xử lý 0 đỉnh và kết luận dag=true.
+**Answer:** By convention, `[]` is the valid and unique topological order of the empty graph. The algorithm processes 0 vertices and concludes `dag=true`.
 
-**Bài 15.** Một đỉnh duy nhất 0 có cung 0→0. Có topo order không?
+**Exercise 15.** A single vertex 0 has edge 0→0. Does a topological ordering exist?
 
-**Đáp án:** Không. Đó là chu trình độ dài 1; indegree[0]=1, Kahn không thể lấy nó khỏi queue.
+**Answer:** No. That is a cycle of length 1; `indegree[0]=1`, so Kahn can never dequeue it.
 
-**Bài 16.** Với graph không có cạnh và n=3, có bao nhiêu topo order?
+**Exercise 16.** For an edgeless graph with n=3, how many topological orderings exist?
 
-**Đáp án:** Mọi hoán vị của ba đỉnh đều hợp lệ, có 3!=6 thứ tự. Kahn FIFO chỉ trả **một** trong số đó; cờ unique=false.
+**Answer:** Every permutation of the three vertices is valid, giving 3!=6 orderings. FIFO Kahn returns only **one** of them; `unique=false`.
 
-**Bài 17.** Cho order=[0,2,1,3] với các cung (0,1),(0,2),(1,3),(2,3). Order có hợp lệ không?
+**Exercise 17.** Given `order=[0,2,1,3]` for edges (0,1), (0,2), (1,3), (2,3), is the order valid?
 
-**Đáp án:** Có. 0 đứng trước cả 1 và 2, và cả hai đứng trước 3; không có cung giữa 1 và 2.
+**Answer:** Yes. 0 precedes both 1 and 2, and both precede 3; there is no edge between 1 and 2.
 
-**Bài 18.** Làm thế nào tự kiểm tra một output của thuật toán topo?
+**Exercise 18.** How can you independently verify the output of a topological sort algorithm?
 
-**Đáp án:** Xác minh order chứa đúng mỗi đỉnh một lần; tạo position[v] cho mọi đỉnh; kiểm tra mọi cung (u,v) có position[u]<position[v]. Nếu graph có chu trình, không coi prefix là output thành công.
+**Answer:** Verify that `order` contains each vertex exactly once; build `position[v]` for all vertices; check `position[u]<position[v]` for every edge (u,v). If the graph has a cycle, do not treat a prefix as a successful output.
 
-**Bài 19.** Tại sao không nên dùng DFS thăm bình thường rồi đảo thứ tự nếu không kiểm tra chu trình?
+**Exercise 19.** Why shouldn't you run standard DFS and reverse completion order without checking for cycles?
 
-**Đáp án:** Trên đồ thị có chu trình, thứ tự hoàn tất DFS được đảo có thể vẫn được tạo ra, nhưng không thể thỏa hết mọi cung. Phải có phát hiện cạnh tới đỉnh đang trên ngăn xếp hoặc dùng Kahn đếm processed.
+**Answer:** On a cyclic graph, a reversed DFS completion order can still be produced, yet it cannot satisfy every edge. You must detect edges to vertices currently on the stack or use Kahn's processed count.
 
-**Bài 20.** Muốn tính lớp phụ thuộc sớm nhất của mỗi đỉnh trong DAG sau khi topo sort, làm gì?
+**Exercise 20.** After topological sorting, how do you compute the earliest dependency layer of each vertex in a DAG?
 
-**Đáp án:** Khởi tạo level[v]=0 và duyệt u theo topo order; với mỗi cung u→v, cập nhật `level[v]=max(level[v],level[u]+1)`. Vì mọi tiền nhiệm đã được xử lý trước, các giá trị lan truyền đúng.
+**Answer:** Initialize `level[v]=0` and iterate u in topological order; for each edge u→v, update `level[v]=max(level[v],level[u]+1)`. Because every predecessor is processed beforehand, values propagate accurately.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Kahn** là thuật toán sắp xếp tô-pô **bằng bậc vào** cho **đồ thị có hướng**. Đếm `indegree[v]` từ mọi cung u→v; đưa toàn bộ đỉnh indegree=0 vào queue. Mỗi lần lấy u ra, ghi u vào thứ tự, và với mọi cung u→v **giảm indegree[v]**; chỉ khi indegree[v] chuyển về 0 mới thêm v vào queue.
+**Kahn's algorithm** performs topological sorting **via indegrees** on a **directed graph**. Count `indegree[v]` from all edges u→v; place all vertices with indegree=0 into a queue. Each time you dequeue u, append u to the ordering, and for every edge u→v **decrement `indegree[v]`**; only when `indegree[v]` reaches 0 do you add v to the queue.
 
-Nếu đã lấy **đúng n đỉnh**, kết quả là một topo order hợp lệ và đồ thị là DAG. Nếu queue hết khi còn đỉnh, **có chu trình**, và phần đã xử lý **chỉ là một prefix**. Với danh sách kề và FIFO, thời gian và bộ nhớ là **O(V+E)**. Với min-heap, có thể tìm topo order **nhỏ nhất theo từ điển** ở thời gian O(V+E+VlogV). Trên DAG, nếu tại **mọi bước chỉ có một lựa chọn sẵn sàng**, thứ tự topo là **duy nhất**; nếu có lúc nhiều lựa chọn, sẽ có nhiều thứ tự hợp lệ. Hiểu đúng **bậc vào động và điều kiện xử lý hết n đỉnh** là chìa khóa để dùng thuật toán an toàn.
+If **exactly n vertices** are dequeued, the result is a valid topological order and the graph is a DAG. If the queue empties with vertices remaining, **a cycle exists**, and what was processed is **only a prefix**. With an adjacency list and FIFO, time and space are **O(V+E)**. With a min-heap, the **lexicographically smallest** topological order can be found in O(V+E+VlogV) time. On a DAG, if at **every step there is only one ready choice**, the topological order is **unique**; if multiple choices ever exist simultaneously, multiple valid orderings exist. Understanding **dynamic indegree and the n-vertex completion condition** is the key to using the algorithm safely.

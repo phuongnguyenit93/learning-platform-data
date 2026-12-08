@@ -1,10 +1,10 @@
-# Mở rộng có kiểm soát
+# Controlled Extensibility
 
-Một DSL (Domain-Specific Language) thường bắt đầu với một tập cú pháp và chức năng đủ nhỏ để giải quyết một nhóm bài toán cụ thể. Khi người dùng và hệ thống phát triển, họ có thể cần thêm kiểu dữ liệu, hàm, annotation, directive, backend, validator hoặc tích hợp với nền tảng khác. Nếu mọi nhu cầu đều được giải quyết bằng cách sửa trực tiếp compiler core, ngôn ngữ sẽ nhanh chóng trở nên khó bảo trì. Nếu cho phép mọi thành phần tự ý thêm cú pháp và hành vi, DSL lại dễ mất tính nhất quán, bảo mật và khả năng tương thích.
+A Domain-Specific Language (DSL) usually begins with a syntax and feature set just small enough to solve a specific group of problems. As users and systems grow, they may need additional data types, functions, annotations, directives, backends, validators, or integrations with other platforms. If every need is met by editing the compiler core directly, the language quickly becomes hard to maintain. If every component is allowed to inject arbitrary syntax and behavior, the DSL easily loses consistency, security, and compatibility.
 
-**Mở rộng có kiểm soát (controlled extensibility)** là cách thiết kế DSL để cho phép bổ sung năng lực qua những extension point được xác định trước, với interface, quyền hạn, quy tắc tương thích và giới hạn rõ ràng. Extension có thể mở rộng ngôn ngữ hoặc toolchain nhưng vẫn phải tuân thủ các nguyên tắc chung về parsing, typing, diagnostics, execution, security và lifecycle.
+**Controlled extensibility** is a DSL design approach that allows adding capabilities through predefined extension points with clear interfaces, permissions, compatibility rules, and boundaries. Extensions can broaden the language or toolchain while still obeying shared principles for parsing, typing, diagnostics, execution, security, and lifecycle.
 
-Ví dụ, một DSL mô tả hạ tầng có thể cho phép backend plugin:
+For example, an infrastructure DSL might allow a backend plugin:
 
 ~~~text
 target "kubernetes" {
@@ -17,65 +17,65 @@ service "orders-api" {
 }
 ~~~
 
-Plugin có thể chuyển model service thành resource của Kubernetes. Tuy nhiên, plugin cần tuân theo schema, capability và version contract của DSL. Nó không được tự ý thay đổi semantics của replicas hoặc truy cập secret ngoài phạm vi được cấp.
+The plugin can transform the service model into Kubernetes resources. However, the plugin must conform to the DSL's schema, capabilities, and version contracts. It cannot arbitrarily redefine the semantics of `replicas` or access secrets outside its granted scope.
 
-Trong chương **Mẫu thiết kế DSL**, mở rộng có kiểm soát là một quyết định kiến trúc quan trọng. Nó xác định phần nào là core language, phần nào là extension, ai có thể cài extension, cách extension phối hợp và cách hệ thống bảo vệ người dùng khỏi xung đột hoặc hành vi ngoài dự kiến.
+In the **Language Design Patterns** chapter, controlled extensibility is a major architectural decision. It establishes what belongs to the core language, what belongs to extensions, who can install extensions, how extensions coordinate, and how the system protects users from conflicts or unexpected behavior.
 
-## 1. Vì sao DSL cần khả năng mở rộng?
+## 1. Why Does a DSL Need Extensibility?
 
-DSL được thiết kế cho một domain cụ thể, nhưng domain đó có thể thay đổi theo thời gian. Người dùng có thể cần:
+A DSL is designed for a specific domain, yet that domain can evolve over time. Users may need to:
 
-- Thêm function hoặc built-in operation.
-- Thêm type, literal hoặc annotation.
-- Tích hợp provider hoặc backend mới.
-- Thêm rule kiểm tra domain.
-- Sinh output cho target khác.
-- Kết nối với hệ thống build, CI hoặc editor.
-- Thêm thư viện domain dùng chung.
-- Tùy biến diagnostics hoặc formatting.
+- Add functions or built-in operations.
+- Add types, literals, or annotations.
+- Integrate new providers or backends.
+- Add domain validation rules.
+- Generate output for different targets.
+- Connect with build systems, CI, or editors.
+- Add shared domain libraries.
+- Customize diagnostics or formatting.
 
-Nếu không có extension mechanism, mỗi thay đổi có thể yêu cầu sửa core, release compiler mới và yêu cầu mọi người nâng cấp.
+Without an extension mechanism, each change may require modifying the core, releasing a new compiler, and forcing everyone to upgrade.
 
-### 1.1. Giảm coupling
+### 1.1. Reducing Coupling
 
-Extension point cho phép module bên ngoài cung cấp behavior qua interface ổn định. Compiler core không cần biết chi tiết của từng provider hoặc plugin.
+Extension points allow external modules to supply behavior through stable interfaces. The compiler core does not need to know details of each provider or plugin.
 
-### 1.2. Hỗ trợ domain-specific variation
+### 1.2. Supporting Domain-Specific Variations
 
-Một DSL platform có thể phục vụ nhiều tổ chức hoặc nền tảng. Extension cho phép mỗi nhóm thêm integration cần thiết mà không làm ngôn ngữ cơ bản phình to.
+A DSL platform may serve multiple organizations or platforms. Extensions let each group add needed integrations without bloating the base language.
 
-### 1.3. Tăng tốc đổi mới
+### 1.3. Accelerating Innovation
 
-Nhóm phát triển plugin có thể thử nghiệm tính năng độc lập. Nếu tính năng hữu ích và ổn định, nó có thể được đưa vào core ở phiên bản sau.
+Plugin teams can experiment with features independently. Once a feature proves useful and stable, it can be promoted into the core in a later version.
 
-### 1.4. Giữ core nhỏ
+### 1.4. Keeping the Core Small
 
-Core nên chứa semantics và abstraction phổ biến. Những tích hợp đặc thù có thể nằm ngoài core để giảm dependency và phạm vi bảo trì.
+The core should hold common semantics and abstractions. Specialized integrations can sit outside the core to reduce dependencies and maintenance scope.
 
-### 1.5. Nhưng mở rộng không giới hạn gây rủi ro
+### 1.5. Unbounded Extensibility Introduces Risks
 
-Nếu extension có thể sửa grammar, ghi đè function hoặc thực thi code tùy ý, người dùng có thể không biết source DSL thực sự có nghĩa gì. Các plugin khác nhau có thể tạo cùng tên nhưng behavior khác, khiến kết quả phụ thuộc thứ tự load.
+If extensions can alter grammar, override functions, or execute arbitrary code, users may no longer know what DSL source actually means. Different plugins could define the same name with different behavior, making outcomes depend on load order.
 
-Mục tiêu là mở rộng năng lực trong một mô hình có thể dự đoán, kiểm tra và quản trị.
+The goal is extending capabilities within a predictable, verifiable, and governable model.
 
-## 2. Extension point là gì?
+## 2. What Is an Extension Point?
 
-**Extension point** là vị trí được thiết kế trước trong kiến trúc để thành phần bên ngoài có thể bổ sung behavior. Một extension point cần định nghĩa:
+An **extension point** is a pre-designed slot in the architecture where external components can supply behavior. An extension point must define:
 
-- Interface hoặc schema mà extension phải tuân thủ.
-- Thời điểm extension được nạp và gọi.
-- Dữ liệu đầu vào và đầu ra.
-- Capability được cấp.
-- Quy tắc lỗi và cancellation.
+- The interface or schema extensions must implement.
+- When extensions are loaded and invoked.
+- Input and output data.
+- Granted capabilities.
+- Error and cancellation rules.
 - Version compatibility.
-- Cơ chế đăng ký và discovery.
-- Quy tắc conflict resolution.
+- Registration and discovery mechanisms.
+- Conflict resolution rules.
 
-Một extension point tốt không chỉ là một callback tùy ý. Nó là một phần public contract của toolchain.
+A good extension point is not an arbitrary callback. It is part of the public contract of the toolchain.
 
 ### 2.1. Extension API
 
-Extension API định nghĩa các type và operation mà plugin có thể sử dụng. Ví dụ:
+The extension API defines types and operations plugins can use. For example:
 
 ~~~typescript
 interface DslExtension {
@@ -86,11 +86,11 @@ interface DslExtension {
 }
 ~~~
 
-Interface trên chỉ minh họa. API thật cần quy định thread safety, lifecycle, exception và quyền.
+The interface above is illustrative. Real APIs must define thread safety, lifecycle, exceptions, and permissions.
 
-### 2.2. Extension manifest
+### 2.2. Extension Manifest
 
-Manifest mô tả metadata của plugin:
+The manifest describes plugin metadata:
 
 ~~~yaml
 id: company.kubernetes
@@ -102,15 +102,15 @@ capabilities:
   - read-semantic-model
 ~~~
 
-Tool có thể kiểm tra manifest trước khi load plugin.
+Tools can inspect the manifest before loading the plugin.
 
-### 2.3. Extension registry
+### 2.3. Extension Registry
 
-Registry lưu thông tin extension đã được phê duyệt, version, source và checksum. Registry có thể là local catalog hoặc service nội bộ.
+The registry stores approved extensions, versions, sources, and checksums. It can be a local catalog or an internal service.
 
-### 2.4. Extension lifecycle
+### 2.4. Extension Lifecycle
 
-Một extension có thể trải qua các giai đoạn:
+An extension may pass through these stages:
 
 ~~~mermaid
 flowchart LR
@@ -123,55 +123,55 @@ flowchart LR
     G --> H[Dispose]
 ~~~
 
-Mỗi bước cần behavior rõ nếu thất bại. Ví dụ, extension không tương thích API phải bị từ chối trước khi được gọi.
+Each step needs clear failure behavior. For instance, an API-incompatible extension must be rejected before invocation.
 
-## 3. Các lớp có thể mở rộng trong DSL
+## 3. Extensible Layers in a DSL
 
-Không phải mọi extension đều thay đổi grammar. Có thể mở rộng ở nhiều lớp khác nhau.
+Not every extension modifies the grammar. Extensibility can happen across multiple layers.
 
-| Lớp | Extension điển hình | Tác động |
+| Layer | Typical Extension | Impact |
 |---|---|---|
 | Syntax | Grammar plugin, annotation | Source language |
-| Semantic | Type, validator, resolver | Ý nghĩa chương trình |
-| Standard library | Function, module | Năng lực biểu thức |
-| Runtime | Host function, adapter | Hành vi thực thi |
-| Backend | Code generator, target | Artifact đầu ra |
-| Tooling | Formatter, linter, language server | Trải nghiệm phát triển |
-| Integration | Registry, cloud provider, CI | Kết nối hệ thống |
+| Semantic | Type, validator, resolver | Program meaning |
+| Standard library | Function, module | Expression capability |
+| Runtime | Host function, adapter | Execution behavior |
+| Backend | Code generator, target | Output artifacts |
+| Tooling | Formatter, linter, language server | Developer experience |
+| Integration | Registry, cloud provider, CI | System connectivity |
 
-### 3.1. Syntax extension
+### 3.1. Syntax Extensions
 
-Syntax extension thêm construct mới hoặc mở rộng grammar. Đây là loại có tác động lớn vì có thể thay đổi cách parser hiểu source.
+Syntax extensions add new constructs or extend the grammar. This type has broad impact because it changes how the parser interprets source.
 
-### 3.2. Semantic extension
+### 3.2. Semantic Extensions
 
-Semantic extension bổ sung type, rule, annotation hoặc name resolver mà không nhất thiết thay grammar.
+Semantic extensions add types, rules, annotations, or name resolvers without necessarily changing the grammar.
 
-### 3.3. Library extension
+### 3.3. Library Extensions
 
-Library extension thêm function hoặc module có thể gọi từ source DSL. Cần định nghĩa type signature và side effect.
+Library extensions add functions or modules callable from DSL source. Type signatures and side effects must be defined.
 
-### 3.4. Runtime extension
+### 3.4. Runtime Extensions
 
-Runtime extension cung cấp host function hoặc adapter để DSL tương tác với hệ thống bên ngoài.
+Runtime extensions supply host functions or adapters so the DSL can interact with external systems.
 
-### 3.5. Backend extension
+### 3.5. Backend Extensions
 
-Backend extension chuyển IR hoặc semantic model thành output cho target cụ thể.
+Backend extensions transform IR or semantic models into output for specific targets.
 
-### 3.6. Tooling extension
+### 3.6. Tooling Extensions
 
-Tooling extension có thể thêm formatter, linter, code action, documentation generator hoặc test reporter.
+Tooling extensions add formatters, linters, code actions, documentation generators, or test reporters.
 
-### 3.7. Integration extension
+### 3.7. Integration Extensions
 
-Integration extension kết nối package registry, cloud platform, database, build system hoặc observability service.
+Integration extensions connect package registries, cloud platforms, databases, build systems, or observability services.
 
-## 4. Thiết kế core language và extension boundary
+## 4. Designing the Core Language and Extension Boundaries
 
-Core language nên giữ những khái niệm ổn định, phổ biến và cần semantics thống nhất. Extension nên chứa phần thay đổi theo nền tảng hoặc nhu cầu riêng.
+The core language should keep concepts that are stable, universal, and require uniform semantics. Extensions should hold parts that vary by platform or specialized need.
 
-Ví dụ:
+For example:
 
 ~~~text
 Core:
@@ -189,41 +189,41 @@ Extensions:
     custom validation
 ~~~
 
-### 4.1. Core contract
+### 4.1. Core Contract
 
-Core cần định nghĩa:
+The core must define:
 
-- Grammar cơ bản.
-- AST/IR public.
+- Base grammar.
+- Public AST/IR.
 - Type system.
 - Name resolution rules.
 - Diagnostic model.
 - Extension lifecycle.
 - Capability model.
 
-### 4.2. Stable abstractions
+### 4.2. Stable Abstractions
 
-Extension nên phụ thuộc abstraction ổn định như Resource, TypeRef, Diagnostic và ArtifactWriter, không phụ thuộc private class hoặc internal compiler pass.
+Extensions should depend on stable abstractions like `Resource`, `TypeRef`, `Diagnostic`, and `ArtifactWriter`, not private classes or internal compiler passes.
 
-### 4.3. Keep implementation private
+### 4.3. Keep Implementation Private
 
-Không expose toàn bộ compiler internals chỉ để plugin tiện sử dụng. Mỗi API được expose sẽ trở thành một phần compatibility surface cần duy trì.
+Do not expose all compiler internals merely for plugin convenience. Every exposed API becomes part of the compatibility surface to maintain.
 
-### 4.4. Extension boundary cần rõ
+### 4.4. Extension Boundaries Must Be Clear
 
-Nếu plugin được phép sửa AST sau type checking, nó có thể làm mất invariant mà code generator dựa vào. Tốt hơn nên quy định plugin chạy ở phase cụ thể và chỉ được thay đổi loại dữ liệu được phép.
+If a plugin can mutate the AST after type checking, it can break invariants that the code generator relies on. It is better to specify which phase plugins run in and which data types they may modify.
 
-### 4.5. Fail closed
+### 4.5. Fail Closed
 
-Nếu extension không được tìm thấy, sai version hoặc thiếu capability, tool nên báo lỗi rõ. Không âm thầm bỏ qua extension nếu điều đó làm thay đổi semantics hoặc output.
+If an extension is missing, has the wrong version, or lacks capabilities, the tool should report a clear error. Never silently skip an extension if doing so alters semantics or output.
 
-## 5. Mở rộng syntax có kiểm soát
+## 5. Controlled Syntax Extensibility
 
-Cho phép plugin thêm syntax rất linh hoạt nhưng cũng dễ gây ambiguity.
+Letting plugins add syntax is very flexible but easily introduces ambiguity.
 
-### 5.1. Syntax namespace
+### 5.1. Syntax Namespaces
 
-Có thể yêu cầu extension syntax nằm trong namespace:
+Require extension syntax to live inside a namespace:
 
 ~~~text
 @kubernetes.deployment {
@@ -231,11 +231,11 @@ Có thể yêu cầu extension syntax nằm trong namespace:
 }
 ~~~
 
-Namespace giúp tránh va chạm keyword giữa plugin.
+Namespaces prevent keyword collisions between plugins.
 
-### 5.2. Annotation thay vì grammar mới
+### 5.2. Annotations Instead of New Grammar
 
-Nếu mục tiêu chỉ là gắn metadata vào declaration, annotation có thể đủ:
+If the goal is merely attaching metadata to declarations, annotations may suffice:
 
 ~~~text
 @cloud.region("asia")
@@ -244,11 +244,11 @@ service "orders" {
 }
 ~~~
 
-Annotation thường ít tác động grammar hơn so với việc cho plugin định nghĩa production rule mới.
+Annotations usually impact the grammar far less than letting plugins define new production rules.
 
-### 5.3. Extension block
+### 5.3. Extension Blocks
 
-DSL có thể cung cấp block có namespace:
+A DSL can provide namespaced blocks:
 
 ~~~text
 service "orders" {
@@ -261,32 +261,32 @@ service "orders" {
 }
 ~~~
 
-Parser core chỉ cần hiểu cấu trúc extension block; plugin chịu trách nhiệm validate nội dung theo schema của nó.
+The core parser only needs to understand the generic extension block structure; the plugin validates the inner content against its schema.
 
-### 5.4. Grammar fragment
+### 5.4. Grammar Fragments
 
-Nếu thật sự cần grammar fragment, cần quy định:
+If grammar fragments are truly needed, specify:
 
-- Plugin đăng ký production ở đâu.
-- Token hoặc keyword được namespace thế nào.
-- Precedence và associativity.
+- Where plugins register productions.
+- How tokens or keywords are namespaced.
+- Precedence and associativity.
 - Ambiguity detection.
-- Parser generation hoặc dynamic parsing.
-- Language version và extension version.
+- Parser generation or dynamic parsing.
+- Language version and extension version.
 
-### 5.5. Không để plugin ghi đè grammar core
+### 5.5. Do Not Let Plugins Override Core Grammar
 
-Một plugin không nên thay đổi ý nghĩa keyword hoặc production cốt lõi. Nếu cần thay đổi language semantics, đó là language evolution và cần proposal/versioning riêng.
+A plugin should not redefine the meaning of core keywords or productions. Changing core language semantics is language evolution and requires its own proposal and versioning.
 
-### 5.6. Syntax compatibility
+### 5.6. Syntax Compatibility
 
-Syntax extension cần có declaration rõ trong project manifest. Khi mở source, tool phải biết extension nào được bật và version nào được dùng để parse.
+Syntax extensions need explicit declarations in the project manifest. When opening source, tools must know which extensions and versions are enabled to parse it.
 
-## 6. Mở rộng semantic model
+## 6. Extending the Semantic Model
 
-Semantic extension bổ sung quy tắc kiểm tra hoặc khái niệm domain sau khi source đã parse.
+Semantic extensions add validation rules or domain concepts after source is parsed.
 
-Ví dụ một policy extension kiểm tra:
+For example, a policy extension checks:
 
 ~~~text
 service "orders" {
@@ -295,92 +295,92 @@ service "orders" {
 }
 ~~~
 
-Extension có thể phát diagnostic nếu service xử lý dữ liệu nhạy cảm nhưng dùng network public.
+The extension can emit a diagnostic if a service handles sensitive data while using a public network.
 
-### 6.1. Validator extension
+### 6.1. Validator Extensions
 
-Validator nhận semantic model và trả diagnostics. Nó không nên tự sửa source hoặc tạo side effect nếu contract chỉ cho phép kiểm tra.
+Validators inspect the semantic model and return diagnostics. They should not mutate source or cause side effects if the contract permits checking only.
 
-### 6.2. Type extension
+### 6.2. Type Extensions
 
-Plugin có thể đăng ký type domain như Money, Duration hoặc CloudRegion. Cần định nghĩa literal, equality, serialization và operator hợp lệ.
+Plugins can register domain types like `Money`, `Duration`, or `CloudRegion`. Define valid literals, equality, serialization, and operators.
 
-### 6.3. Resolver extension
+### 6.3. Resolver Extensions
 
-Resolver có thể tìm resource hoặc symbol từ registry bên ngoài. Cần timeout, cache, credential scope và deterministic behavior.
+Resolvers can look up resources or symbols from external registries. They require timeouts, caching, credential scoping, and deterministic behavior.
 
-### 6.4. Constraint extension
+### 6.4. Constraint Extensions
 
-Constraint extension bổ sung rule như min/max, naming policy hoặc dependency requirement. Rule cần có code ổn định và source location.
+Constraint extensions add rules like min/max bounds, naming policies, or dependency requirements. Rules need stable codes and source locations.
 
-### 6.5. Semantic invariants
+### 6.5. Semantic Invariants
 
-Sau mỗi phase, compiler nên xác định invariant. Extension chỉ được chạy ở phase có dữ liệu phù hợp và không được phá invariant đã được bảo đảm.
+After each compiler phase, define invariants. Extensions may only run in phases with matching data and must not violate established invariants.
 
-## 7. Mở rộng standard library và built-in function
+## 7. Extending the Standard Library and Built-In Functions
 
-Standard library cung cấp function và module dùng trong DSL.
+The standard library supplies functions and modules used in the DSL.
 
-Ví dụ:
+For example:
 
 ~~~text
 region = cloud.currentRegion()
 image = registry.resolve("orders-api", tag = "4.2")
 ~~~
 
-### 7.1. Function signature
+### 7.1. Function Signatures
 
-Mỗi function cần có:
+Each function requires:
 
-- Tên và namespace.
-- Parameter type.
+- Name and namespace.
+- Parameter types.
 - Return type.
-- Optional/default argument.
+- Optional/default arguments.
 - Error behavior.
-- Side effect.
+- Side effects.
 - Resource cost.
 
-### 7.2. Pure function
+### 7.2. Pure Functions
 
-Pure function không thay đổi trạng thái bên ngoài và cùng input luôn cho cùng output. Loại function này dễ test, cache và evaluate an toàn.
+Pure functions do not alter external state and always produce the same output for the same inputs. They are easy to test, cache, and evaluate safely.
 
-### 7.3. Effectful function
+### 7.3. Effectful Functions
 
-Function gọi network, đọc environment hoặc ghi resource có side effect. Cần khai báo effect và capability, không nên làm nó trông giống arithmetic function thuần.
+Functions making network calls, reading environment state, or mutating resources have side effects. Declare effects and capabilities explicitly rather than disguising them as pure arithmetic functions.
 
-### 7.4. Namespace
+### 7.4. Namespaces
 
-Đặt function trong namespace plugin để tránh tên chung:
+Place functions inside plugin namespaces to avoid generic name collisions:
 
 ~~~text
 company.registry.resolve(...)
 ~~~
 
-### 7.5. Overload
+### 7.5. Overloading
 
-Nếu cho phép overload, cần quy tắc resolution rõ. Extension không nên đăng ký overload mơ hồ khiến cùng source chọn function khác theo thứ tự load.
+If overloading is permitted, define clear resolution rules. Extensions must not register ambiguous overloads where load order changes which function is selected for identical source.
 
-### 7.6. Cost metadata
+### 7.6. Cost Metadata
 
-Function có thể khai báo cost class hoặc resource budget. External call, regex và large collection operation cần được tính khác function arithmetic nhỏ.
+Functions can declare cost classes or resource budgets. External calls, regular expressions, and large collection operations should be accounted for differently than small arithmetic functions.
 
-## 8. Runtime extension và host function
+## 8. Runtime Extensions and Host Functions
 
-Runtime extension cho phép DSL gọi chức năng do host application cung cấp.
+Runtime extensions let the DSL call functionality provided by the host application.
 
-Ví dụ:
+For example:
 
 ~~~text
 result = host.inventory.lookup(itemId)
 ~~~
 
-### 8.1. Host API contract
+### 8.1. Host API Contracts
 
-Host function cần có signature, type mapping, error mapping, timeout và cancellation behavior.
+Host functions require signatures, type mappings, error mappings, timeouts, and cancellation behavior.
 
-### 8.2. Capability
+### 8.2. Capabilities
 
-Thay vì expose toàn bộ host application, chỉ cấp capability cần thiết:
+Instead of exposing the entire host application, grant only required capabilities:
 
 ~~~text
 capabilities:
@@ -388,32 +388,32 @@ capabilities:
     - metrics.emit
 ~~~
 
-### 8.3. Effect declaration
+### 8.3. Effect Declarations
 
-Có thể phân loại function:
+Functions can be classified as:
 
-- Pure: không side effect.
-- Read-only: đọc dữ liệu bên ngoài.
-- Mutating: thay đổi trạng thái.
-- Privileged: thao tác nhạy cảm cần permission riêng.
+- Pure: no side effects.
+- Read-only: reads external data.
+- Mutating: alters state.
+- Privileged: sensitive operations needing separate permission.
 
 ### 8.4. Determinism
 
-Nếu function đọc thời gian hoặc trạng thái bên ngoài, evaluation không còn deterministic. Cần ghi rõ để cache, replay và test không giả định kết quả cố định.
+If a function reads wall-clock time or external state, evaluation is no longer deterministic. Document this clearly so caching, replay, and tests do not assume fixed results.
 
 ### 8.5. Cancellation
 
-Host function cần nhận cancellation token hoặc deadline để runtime có thể dừng operation khi request bị hủy.
+Host functions should accept cancellation tokens or deadlines so the runtime can stop operations when requests are canceled.
 
-### 8.6. Error translation
+### 8.6. Error Translation
 
-Không để exception nội bộ của host lộ stack trace hoặc secret vào DSL diagnostic. Chuyển thành error code và context đã được redacted.
+Do not leak internal host stack traces or secrets into DSL diagnostics. Translate them into error codes with redacted context.
 
-## 9. Backend extension và target plugin
+## 9. Backend Extensions and Target Plugins
 
-Backend chuyển semantic model hoặc IR thành artifact cho một target.
+Backends transform semantic models or IR into artifacts for a target.
 
-Ví dụ:
+For example:
 
 ~~~text
 compile project {
@@ -422,9 +422,9 @@ compile project {
 }
 ~~~
 
-### 9.1. Backend interface
+### 9.1. Backend Interface
 
-Một backend API có thể nhận:
+A backend API can receive:
 
 - Typed IR.
 - Target configuration.
@@ -433,40 +433,40 @@ Một backend API có thể nhận:
 - Resource budget.
 - Cancellation context.
 
-và trả:
+and return:
 
 - Generated artifacts.
 - Diagnostics.
 - Metadata.
 - Status.
 
-### 9.2. IR stability
+### 9.2. IR Stability
 
-Backend nên phụ thuộc IR có version. Thay đổi IR cần compatibility policy hoặc adapter.
+Backends should depend on versioned IR. IR changes require a compatibility policy or adapters.
 
-### 9.3. Capability negotiation
+### 9.3. Capability Negotiation
 
-Backend có thể công bố capability như support autoscaling, secrets, network policy hoặc multi-region. Compiler kiểm tra source có dùng tính năng mà target không hỗ trợ không.
+Backends can advertise capabilities such as autoscaling, secrets, network policies, or multi-region support. The compiler checks whether source uses features unsupported by the target.
 
-### 9.4. Deterministic generation
+### 9.4. Deterministic Generation
 
-Cùng IR và configuration nên tạo output ổn định nếu backend tuyên bố deterministic. Tránh timestamp hoặc random ordering không cần thiết.
+Identical IR and configuration should produce identical output if the backend claims determinism. Avoid unnecessary timestamps or random ordering.
 
-### 9.5. Artifact ownership
+### 9.5. Artifact Ownership
 
-Backend chỉ nên ghi vào output location được cấp. Không ghi đè file source hoặc đường dẫn ngoài workspace.
+Backends should write only to the granted output location. Never overwrite source files or paths outside the workspace.
 
-### 9.6. Unsupported feature
+### 9.6. Unsupported Features
 
-Nếu backend không hỗ trợ một construct, phát diagnostic rõ. Không âm thầm bỏ qua thuộc tính có ảnh hưởng tới behavior.
+If a backend does not support a construct, emit a clear diagnostic. Never silently ignore an attribute that affects behavior.
 
-## 10. Extension registry và discovery
+## 10. Extension Registry and Discovery
 
-Extension cần được tìm thấy và resolve theo cách có thể tái lập.
+Extensions must be found and resolved reproducibly.
 
 ### 10.1. Registry
 
-Registry có thể lưu:
+A registry can store:
 
 - Extension ID.
 - Version.
@@ -474,56 +474,56 @@ Registry có thể lưu:
 - Artifact location.
 - Checksum/signature.
 - API compatibility range.
-- Required capability.
-- Dependency.
+- Required capabilities.
+- Dependencies.
 - Deprecation status.
 
 ### 10.2. Discovery
 
-Tool có thể tìm extension từ:
+Tools can locate extensions from:
 
 - Project manifest.
 - Local plugin directory.
 - Configured registry.
 - Built-in catalog.
 
-Không nên tự động load mọi binary trong một thư mục không tin cậy.
+Never automatically load every binary inside an untrusted directory.
 
-### 10.3. Explicit dependency
+### 10.3. Explicit Dependencies
 
-Project nên khai báo extension cần dùng thay vì dựa vào plugin tình cờ đã cài trên máy developer.
+Projects should declare required extensions instead of relying on whatever happens to be installed on a developer's machine.
 
-### 10.4. Lockfile
+### 10.4. Lockfiles
 
-Lockfile có thể pin plugin version và checksum để build ở CI và developer dùng cùng extension.
+Lockfiles pin plugin versions and checksums so CI and developer builds use identical extensions.
 
-### 10.5. Offline behavior
+### 10.5. Offline Behavior
 
-Tài liệu cần nêu extension được cache thế nào và build offline có thể resolve dependency ra sao.
+Documentation should explain how extensions are cached and how offline builds resolve dependencies.
 
-## 11. Namespace và conflict resolution
+## 11. Namespaces and Conflict Resolution
 
-Khi nhiều extension được cài, xung đột tên và behavior có thể xảy ra.
+When multiple extensions are installed, name and behavior conflicts can arise.
 
-### 11.1. Unique extension ID
+### 11.1. Unique Extension IDs
 
-Dùng ID có namespace rõ, thường gắn với publisher hoặc organization.
+Use clearly namespaced IDs, typically tied to a publisher or organization.
 
-### 11.2. Symbol namespace
+### 11.2. Symbol Namespaces
 
-Tên function, type, annotation và block nên được namespace hoặc đăng ký trong catalog có collision detection.
+Function, type, annotation, and block names should be namespaced or registered in a catalog with collision detection.
 
-### 11.3. Duplicate registration
+### 11.3. Duplicate Registration
 
-Nếu hai plugin đăng ký cùng tên và cùng scope, tool nên báo conflict trừ khi có quy tắc override rõ ràng.
+If two plugins register the same name in the same scope, the tool must report a conflict unless explicit override rules apply.
 
-### 11.4. Không phụ thuộc load order
+### 11.4. Load-Order Independence
 
-Kết quả compile không nên thay đổi chỉ vì thứ tự plugin được load, trừ khi order là một phần contract được khai báo rõ.
+Compilation results must not change simply because plugin load order changed, unless ordering is an explicitly declared part of the contract.
 
-### 11.5. Explicit override
+### 11.5. Explicit Overrides
 
-Nếu cho phép override, cần syntax và policy tường minh:
+If overrides are allowed, require explicit syntax and policy:
 
 ~~~text
 extension "company.custom-policy" {
@@ -531,17 +531,17 @@ extension "company.custom-policy" {
 }
 ~~~
 
-Override cần được review và ghi vào diagnostic hoặc build metadata để truy vết.
+Overrides must be reviewed and recorded in diagnostics or build metadata for traceability.
 
-### 11.6. Version conflict
+### 11.6. Version Conflicts
 
-Hai extension có thể yêu cầu hai version không tương thích của cùng dependency. Resolver cần phát hiện conflict trước khi load.
+Two extensions may require incompatible versions of the same dependency. The resolver must detect conflicts before loading.
 
-## 12. Dependency giữa các extension
+## 12. Dependencies Between Extensions
 
-Extension có thể phụ thuộc extension khác hoặc core capability.
+Extensions can depend on other extensions or core capabilities.
 
-Ví dụ:
+For example:
 
 ~~~yaml
 id: company.cloud-policy
@@ -551,33 +551,33 @@ dependencies:
     version: ">=2.0 <3.0"
 ~~~
 
-### 12.1. Dependency graph
+### 12.1. Dependency Graph
 
-Resolver xây graph và kiểm tra cycle, version constraint và dependency availability.
+The resolver builds a graph and checks for cycles, version constraints, and dependency availability.
 
-### 12.2. Optional dependency
+### 12.2. Optional Dependencies
 
-Nếu dependency optional, extension cần xác định behavior khi dependency vắng mặt. Không nên tạo output một phần mà không báo.
+If a dependency is optional, the extension must define behavior when it is absent. Never produce partial output silently without reporting.
 
-### 12.3. Transitive dependency
+### 12.3. Transitive Dependencies
 
-Dependency gián tiếp cần được pin và kiểm tra license/security như dependency trực tiếp.
+Indirect dependencies must be pinned and audited for licenses and security just like direct dependencies.
 
 ### 12.4. Isolation
 
-Hai plugin có thể cần version library khác nhau. Classloader hoặc process isolation có thể giảm xung đột runtime.
+Two plugins may require different library versions. Classloader or process isolation can reduce runtime conflicts.
 
-### 12.5. Reproducible resolution
+### 12.5. Reproducible Resolution
 
-Lockfile ghi lại dependency graph thực tế. Cùng manifest và lockfile nên resolve cùng artifact.
+Lockfiles record the resolved dependency graph. Identical manifests and lockfiles must resolve identical artifacts.
 
-## 13. Versioning và compatibility của extension API
+## 13. Versioning and Compatibility of Extension APIs
 
-Extension API là contract lâu dài giữa host và plugin.
+The extension API is a long-term contract between host and plugin.
 
-### 13.1. API version
+### 13.1. API Versions
 
-Phân biệt:
+Distinguish:
 
 - DSL language version.
 - Compiler version.
@@ -585,165 +585,165 @@ Phân biệt:
 - Plugin version.
 - Backend target version.
 
-Chúng có thể có chu kỳ release khác nhau.
+They can follow independent release cadences.
 
-### 13.2. Compatibility range
+### 13.2. Compatibility Ranges
 
-Plugin manifest có thể khai báo range compiler API được hỗ trợ. Host kiểm tra trước khi initialize.
+Plugin manifests can declare supported compiler API ranges. The host checks compatibility before initializing.
 
-### 13.3. Semantic versioning
+### 13.3. Semantic Versioning
 
-Nếu extension API dùng SemVer, cần định nghĩa rõ thay đổi nào được coi là breaking, kể cả behavior và lifecycle.
+If the extension API uses SemVer, clearly define what constitutes a breaking change, including behavioral and lifecycle changes.
 
 ### 13.4. Deprecation
 
-API cũ cần thời gian cảnh báo, replacement và migration guide. Không xóa callback hoặc field ngay khi plugin còn được hỗ trợ.
+Legacy APIs need warning periods, replacements, and migration guides. Never remove callbacks or fields immediately while plugins remain supported.
 
-### 13.5. Capability negotiation
+### 13.5. Capability Negotiation
 
-Host và plugin có thể thương lượng capability trước khi hoạt động. Plugin chỉ dùng tính năng host công bố hỗ trợ.
+Host and plugin can negotiate capabilities before execution. Plugins only use features the host advertises as supported.
 
-### 13.6. Unknown fields và forward compatibility
+### 13.6. Unknown Fields and Forward Compatibility
 
-Manifest parser có thể bỏ qua metadata chưa biết nếu schema cho phép. Nhưng field ảnh hưởng semantics không được bỏ qua âm thầm.
+Manifest parsers may ignore unknown metadata if the schema permits. However, fields affecting semantics must never be silently ignored.
 
-## 14. Bảo mật extension
+## 14. Extension Security
 
-Extension có thể chạy code bên ngoài compiler core, do đó cần một mô hình quyền rõ.
+Extensions can execute code outside the compiler core, so a clear permission model is essential.
 
-### 14.1. Trust levels
+### 14.1. Trust Levels
 
-Có thể phân loại:
+Classify extensions as:
 
-- Built-in extension do dự án kiểm soát.
-- Verified extension từ publisher tin cậy.
-- Internal extension được quản lý trong tổ chức.
-- Third-party extension.
-- Untrusted extension.
+- Built-in extensions controlled by the project.
+- Verified extensions from trusted publishers.
+- Internal extensions managed within the organization.
+- Third-party extensions.
+- Untrusted extensions.
 
-Trust level cần ảnh hưởng đến quyền và cách chạy, không chỉ là nhãn hiển thị.
+Trust levels must govern privileges and execution isolation, not serve merely as display labels.
 
-### 14.2. Least privilege
+### 14.2. Least Privilege
 
-Chỉ cấp capability cần thiết. Plugin tạo manifest có thể không cần network hoặc quyền đọc toàn bộ repository.
+Grant only necessary capabilities. A manifest generator probably needs neither network access nor read access to the entire repository.
 
-### 14.3. Signature và provenance
+### 14.3. Signatures and Provenance
 
-Xác minh chữ ký artifact và publisher giúp phát hiện extension bị thay đổi. Checksum đơn thuần xác nhận nội dung khớp giá trị đã biết, nhưng không tự xác minh ai phát hành.
+Verifying artifact signatures and publishers detects tampered extensions. Checksums alone confirm contents match a known digest, without verifying who published them.
 
-### 14.4. Sandbox
+### 14.4. Sandboxing
 
-Plugin không tin cậy nên chạy trong process, container hoặc runtime sandbox phù hợp. Giới hạn filesystem, network, CPU, memory và child process.
+Untrusted plugins should run in appropriate processes, containers, or runtime sandboxes. Restrict filesystem, network, CPU, memory, and child processes.
 
-### 14.5. Secret isolation
+### 14.5. Secret Isolation
 
-Không truyền secret vào plugin trừ khi capability cụ thể yêu cầu. Nếu cần, cấp secret theo scope và thời hạn ngắn.
+Do not pass secrets to plugins unless a specific capability requires them. When needed, issue scoped, short-lived secrets.
 
-### 14.6. Supply chain
+### 14.6. Supply Chain
 
-Kiểm tra dependency, license, provenance và security advisory của plugin. Registry cần có cơ chế revoke hoặc quarantine extension bị xâm phạm.
+Inspect plugin dependencies, licenses, provenance, and security advisories. Registries need mechanisms to revoke or quarantine compromised extensions.
 
-### 14.7. Audit
+### 14.7. Auditing
 
-Ghi nhận plugin nào được load, version, checksum, capability và hành động quan trọng. Không log secret hoặc payload nhạy cảm.
+Record which plugins were loaded, their versions, checksums, capabilities, and critical actions. Never log secrets or sensitive payloads.
 
-## 15. Resource limits và reliability
+## 15. Resource Limits and Reliability
 
-Extension có thể gây cạn tài nguyên hoặc làm host mất ổn định.
+Extensions can exhaust resources or destabilize the host.
 
-Giới hạn nên bao gồm:
+Limits should cover:
 
 - Initialization timeout.
 - Callback timeout.
-- CPU và memory.
-- Số thread/process.
-- Số external calls.
-- Output bytes và generated files.
+- CPU and memory.
+- Thread/process count.
+- External call count.
+- Output bytes and generated files.
 - Diagnostic count.
 - Concurrency.
 - Queue depth.
 
-### 15.1. Per-plugin budget
+### 15.1. Per-Plugin Budgets
 
-Mỗi plugin nhận budget riêng trong tổng execution budget. Một plugin không được tiêu thụ toàn bộ tài nguyên khiến extension khác không chạy.
+Each plugin gets an individual budget within the overall execution budget. One plugin must not consume all resources and starve other extensions.
 
 ### 15.2. Cancellation
 
-Host truyền cancellation token và deadline. Plugin cần dừng operation và cleanup khi bị hủy.
+The host passes cancellation tokens and deadlines. Plugins must halt operations and clean up when canceled.
 
-### 15.3. Circuit breaker
+### 15.3. Circuit Breakers
 
-Nếu plugin liên tục lỗi hoặc timeout, host có thể tạm ngừng gọi nó và báo trạng thái degraded. Circuit breaker cần policy rõ và không che giấu lỗi semantics.
+If a plugin repeatedly fails or times out, the host can temporarily suspend calls to it and report a degraded state. Circuit breakers need clear policies and must never mask semantic errors.
 
-### 15.4. Failure isolation
+### 15.4. Failure Isolation
 
-Lỗi plugin nên được cô lập trong phạm vi được thiết kế. Nếu plugin bắt buộc để tạo output chính xác, không được âm thầm tiếp tục như thể build thành công.
+Plugin errors should be contained within designed boundaries. If a plugin is mandatory for valid output, never continue silently as if the build succeeded.
 
-### 15.5. Retry
+### 15.5. Retries
 
-Chỉ retry operation idempotent hoặc có cơ chế chống lặp. Plugin callback tạo resource không được retry mù quáng.
+Retry only idempotent operations or operations protected against duplicates. Plugin callbacks creating resources must not be retried blindly.
 
-## 16. Determinism và reproducibility
+## 16. Determinism and Reproducibility
 
-Controlled extensibility cần bảo đảm cùng input và cùng extension set tạo kết quả có thể dự đoán.
+Controlled extensibility must ensure identical inputs and extension sets yield predictable results.
 
-### 16.1. Deterministic registration
+### 16.1. Deterministic Registration
 
-Extension registry và dependency resolution phải có thứ tự hoặc semantics ổn định.
+Extension registries and dependency resolution must have deterministic ordering or order-independent semantics.
 
-### 16.2. Pure extension phase
+### 16.2. Pure Extension Phases
 
-Validator hoặc transformation phase nên tránh đọc thời gian, random hoặc network nếu không cần.
+Validator or transformation phases should avoid reading wall-clock time, randomness, or network unless necessary.
 
-### 16.3. External state
+### 16.3. External State
 
-Nếu extension truy vấn registry hoặc cloud API, kết quả phụ thuộc trạng thái bên ngoài. Có thể snapshot dữ liệu hoặc ghi metadata vào build record.
+If an extension queries registries or cloud APIs, results depend on external state. Snapshot the data or record metadata in the build record.
 
-### 16.4. Stable output ordering
+### 16.4. Stable Output Ordering
 
-Map, symbol hoặc resource collection cần có ordering deterministic nếu output được version control hoặc so sánh golden.
+Maps, symbols, or resource collections need deterministic ordering if outputs are version-controlled or golden-compared.
 
-### 16.5. Cache correctness
+### 16.5. Cache Correctness
 
-Cache key cần chứa extension version, configuration và dependency state ảnh hưởng kết quả. Nếu bỏ sót, cache có thể trả output từ plugin version cũ.
+Cache keys must include extension versions, configurations, and dependency states that affect output. Omitting them causes caches to return stale outputs from older plugin versions.
 
-### 16.6. Build provenance
+### 16.6. Build Provenance
 
-Ghi lại extension set và digest trong artifact metadata để tái tạo build.
+Record the extension set and digests in artifact metadata to reproduce builds.
 
-## 17. Extension lifecycle và state management
+## 17. Extension Lifecycle and State Management
 
-Plugin lifecycle cần được định nghĩa từ lúc discovery tới shutdown.
+Plugin lifecycles must be defined from discovery through shutdown.
 
 ### 17.1. Initialization
 
-Initialize nên kiểm tra configuration, capability và dependency. Tránh thực hiện side effect lớn khi load nếu chưa có execution context.
+Initialization should verify configuration, capabilities, and dependencies. Avoid heavy side effects during load before an execution context exists.
 
-### 17.2. Stateless extension
+### 17.2. Stateless Extensions
 
-Extension stateless dễ chạy song song, cache và test. Nếu có thể, ưu tiên state nằm trong request context.
+Stateless extensions are easy to parallelize, cache, and test. Whenever possible, keep state inside the request context.
 
-### 17.3. Stateful extension
+### 17.3. Stateful Extensions
 
-Nếu plugin giữ cache hoặc session, cần xác định lifetime, concurrency, cleanup và tenant isolation.
+If a plugin maintains caches or sessions, define lifetimes, concurrency, cleanup, and tenant isolation.
 
-### 17.4. Thread safety
+### 17.4. Thread Safety
 
-Host cần biết callback có thể được gọi đồng thời hay không. Nếu plugin không thread-safe, host có thể serialize call nhưng cần tính tới throughput.
+The host must know whether callbacks can run concurrently. If a plugin is not thread-safe, the host can serialize calls, accounting for throughput impact.
 
-### 17.5. Hot reload
+### 17.5. Hot Reload
 
-Hot reload cần xử lý classloader, state migration và resource cleanup. Không unload plugin nếu thread hoặc resource của nó vẫn còn hoạt động.
+Hot reload must handle classloaders, state migration, and resource cleanup. Never unload a plugin while its threads or resources remain active.
 
 ### 17.6. Shutdown
 
-Dispose cần có timeout và không được giữ process vô hạn. Host có thể force terminate worker sau deadline.
+`dispose` needs a timeout and must not hang the process indefinitely. The host can force-terminate workers after the deadline.
 
-## 18. Mở rộng mà không phá grammar core
+## 18. Extending Without Breaking the Core Grammar
 
-Một mẫu thiết kế hữu ích là giữ grammar nhỏ, ổn định và dùng extension block hoặc annotation cho domain-specific metadata.
+A useful pattern keeps the core grammar small and stable while using extension blocks or annotations for domain-specific metadata.
 
-Ví dụ:
+For example:
 
 ~~~text
 service "orders" {
@@ -756,29 +756,29 @@ service "orders" {
 }
 ~~~
 
-### 18.1. Generic extension node
+### 18.1. Generic Extension Nodes
 
-Parser tạo node generic gồm extension ID và body. Plugin riêng validate body theo schema của nó.
+The parser builds a generic node holding the extension ID and body. The dedicated plugin validates the body against its own schema.
 
-### 18.2. Schema-driven body
+### 18.2. Schema-Driven Bodies
 
-Manifest của extension công bố schema để IDE có thể completion và validate mà không cần parser core hiểu mọi field.
+The extension manifest publishes a schema so IDEs can offer completion and validation without the core parser understanding every field.
 
-### 18.3. Unknown extension
+### 18.3. Unknown Extensions
 
-Nếu extension không được cài, compiler có thể phát lỗi rõ hoặc chỉ cho phép pass-through trong mode được xác định. Không bỏ qua extension nếu nó ảnh hưởng output.
+If an extension is not installed, the compiler should emit a clear error or permit pass-through only in explicitly defined modes. Never ignore an extension if it affects output.
 
-### 18.4. IDE support
+### 18.4. IDE Support
 
-Language server có thể load schema metadata để cung cấp completion, hover và diagnostics cho extension block.
+The language server can load schema metadata to supply completion, hover, and diagnostics for extension blocks.
 
-### 18.5. Extension-specific version
+### 18.5. Extension-Specific Versions
 
-Block có thể chỉ định version hoặc project manifest pin version, giúp cùng source không đổi semantics khi plugin được cập nhật.
+Blocks can specify versions or project manifests can pin versions, ensuring identical source does not change semantics when plugins update.
 
-## 19. Mở rộng compiler qua phase hook
+## 19. Extending the Compiler via Phase Hooks
 
-Compiler có nhiều phase. Extension có thể được gắn vào phase cụ thể:
+A compiler has multiple phases. Extensions can attach to specific phases:
 
 ~~~mermaid
 flowchart LR
@@ -795,35 +795,35 @@ flowchart LR
     W[Backend plugin] -.-> G
 ~~~
 
-### 19.1. Parse phase
+### 19.1. Parse Phase
 
-Syntax extension có thể cung cấp parser rule hoặc custom node, nhưng cần bảo vệ grammar compatibility.
+Syntax extensions can provide parser rules or custom nodes, while protecting grammar compatibility.
 
-### 19.2. Semantic phase
+### 19.2. Semantic Phase
 
-Validator kiểm tra domain rule trên AST hoặc semantic model.
+Validators verify domain rules on the AST or semantic model.
 
-### 19.3. IR transformation
+### 19.3. IR Transformation
 
-Plugin có thể biến đổi IR nếu compiler định nghĩa transformation contract. Cần validate IR sau mỗi plugin hoặc sau một nhóm transformation.
+Plugins can transform IR if the compiler defines a transformation contract. Validate IR after each plugin or group of transformations.
 
-### 19.4. Optimization phase
+### 19.4. Optimization Phase
 
-Optimization extension phải bảo toàn semantics. Có thể dùng equivalence test hoặc interpreter/reference evaluator để kiểm tra transformation.
+Optimization extensions must preserve semantics. Equivalence tests or a reference interpreter can verify transformations.
 
-### 19.5. Backend phase
+### 19.5. Backend Phase
 
-Backend nhận IR đã được kiểm tra và sinh artifact. Nó không nên tự diễn giải lại source text bằng một parser riêng khác semantics.
+Backends receive validated IR and generate artifacts. They should not re-parse source text with a separate parser of differing semantics.
 
-### 19.6. Phase ordering
+### 19.6. Phase Ordering
 
-Nếu nhiều plugin cùng chạy ở một phase, thứ tự có thể ảnh hưởng kết quả. Nên dùng dependency hoặc priority declaration có giới hạn và phát hiện cycle.
+If multiple plugins run in the same phase, order can affect results. Use bounded dependency or priority declarations and detect cycles.
 
-## 20. Extension cho validation và policy
+## 20. Extensions for Validation and Policy
 
-Policy extension giúp tổ chức thêm quy tắc domain mà không thay đổi core grammar.
+Policy extensions let organizations add domain rules without modifying the core grammar.
 
-Ví dụ:
+For example:
 
 ~~~text
 policy "production-baseline" {
@@ -834,164 +834,164 @@ policy "production-baseline" {
 }
 ~~~
 
-### 20.1. Advisory và blocking rule
+### 20.1. Advisory vs. Blocking Rules
 
-Rule có thể phát warning hoặc error. Severity nên được khai báo theo policy và có thể override chỉ bởi role được phép.
+Rules can emit warnings or errors. Severity should be declared by policy and overridable only by authorized roles.
 
-### 20.2. Policy scope
+### 20.2. Policy Scope
 
-Policy có thể áp dụng cho project, module, environment hoặc resource. Scope cần rõ để không có rule vô tình áp dụng toàn hệ thống.
+Policies can apply to projects, modules, environments, or resources. Scoping must be explicit so rules do not accidentally apply system-wide.
 
-### 20.3. Policy composition
+### 20.3. Policy Composition
 
-Nhiều policy có thể kết hợp bằng AND, OR hoặc precedence. Cần xác định conflict semantics, nhất là khi một policy cho phép và policy khác cấm.
+Multiple policies can combine via AND, OR, or precedence. Define conflict semantics, especially when one policy allows and another forbids.
 
-### 20.4. Policy provenance
+### 20.4. Policy Provenance
 
-Diagnostic nên chỉ ra rule và policy source đã phát sinh nó. Người dùng cần biết có thể sửa source, config hay xin exception.
+Diagnostics should indicate which rule and policy source produced them. Users need to know whether to fix source, adjust config, or request an exception.
 
-### 20.5. Exception management
+### 20.5. Exception Management
 
-Exception cần owner, lý do, phạm vi và thời hạn. Không nên tạo global ignore không hết hạn.
+Exceptions need an owner, justification, scope, and expiration. Never create permanent global ignores.
 
-## 21. Extension cho editor và developer tooling
+## 21. Extensions for Editors and Developer Tooling
 
-Extension có thể bổ sung trải nghiệm IDE:
+Extensions can enhance the IDE experience:
 
-- Completion provider.
-- Hover provider.
-- Code action.
-- Formatter rule.
-- Diagnostic rule.
-- Semantic token provider.
-- Debug adapter.
+- Completion providers.
+- Hover providers.
+- Code actions.
+- Formatter rules.
+- Diagnostic rules.
+- Semantic token providers.
+- Debug adapters.
 
-### 21.1. Capability registration
+### 21.1. Capability Registration
 
-Tooling host nên biết plugin hỗ trợ feature nào và đăng ký tương ứng.
+The tooling host should know which features each plugin supports and register them accordingly.
 
-### 21.2. Latency budget
+### 21.2. Latency Budgets
 
-Editor feature cần phản hồi nhanh. Completion hoặc hover plugin nên có deadline ngắn và hỗ trợ cancellation khi người dùng tiếp tục gõ.
+Editor features require fast responses. Completion or hover plugins need tight deadlines and cancellation support when users keep typing.
 
-### 21.3. Partial source
+### 21.3. Partial Source
 
-Plugin cần xử lý AST chưa hoàn chỉnh hoặc node lỗi mà không crash.
+Plugins must handle incomplete ASTs or error nodes without crashing.
 
-### 21.4. Consistent diagnostics
+### 21.4. Consistent Diagnostics
 
-Diagnostic từ plugin nên dùng cùng severity, source range, code và related location model với compiler core.
+Plugin diagnostics should use the same severity, source range, code, and related-location model as the compiler core.
 
-### 21.5. Formatting ownership
+### 21.5. Formatting Ownership
 
-Nhiều formatter plugin có thể xung đột. Chỉ nên có một formatter authoritative cho cùng file hoặc định nghĩa rõ composition order.
+Multiple formatter plugins can conflict. Have a single authoritative formatter per file or define an explicit composition order.
 
-## 22. Testing extension contract
+## 22. Testing Extension Contracts
 
-Extension cần được test như một public integration boundary.
+Extensions must be tested as public integration boundaries.
 
-### 22.1. API compatibility tests
+### 22.1. API Compatibility Tests
 
-Kiểm tra plugin compile/load với các host version được công bố hỗ trợ.
+Verify plugins compile and load against published supported host versions.
 
-### 22.2. Manifest validation
+### 22.2. Manifest Validation
 
-Test missing field, sai version, duplicate ID, dependency conflict và capability không hợp lệ.
+Test missing fields, bad versions, duplicate IDs, dependency conflicts, and invalid capabilities.
 
-### 22.3. Lifecycle tests
+### 22.3. Lifecycle Tests
 
-Kiểm tra initialize, invoke, error, cancellation, dispose và repeated load/unload.
+Test initialize, invoke, error handling, cancellation, dispose, and repeated load/unload cycles.
 
-### 22.4. Conformance suite
+### 22.4. Conformance Suite
 
-Host có thể cung cấp test suite chung để plugin xác minh:
+The host can supply a shared test suite so plugins verify:
 
-- Input/output schema.
-- Diagnostic contract.
-- Thread safety expectations.
-- Resource budget.
+- Input/output schemas.
+- Diagnostic contracts.
+- Thread-safety expectations.
+- Resource budgets.
 - Capability enforcement.
 - Determinism.
 
-### 22.5. Negative tests
+### 22.5. Negative Tests
 
-Test plugin cố truy cập file ngoài scope, gọi network khi không được cấp, ghi output vượt giới hạn hoặc đăng ký tên xung đột.
+Test plugins attempting to access files outside scope, call the network unpermitted, exceed output limits, or register conflicting names.
 
-### 22.6. Compatibility matrix
+### 22.6. Compatibility Matrix
 
-Test nhiều cặp host/plugin version và target backend version.
+Test multiple pairs of host/plugin versions and target backend versions.
 
-### 22.7. Integration tests
+### 22.7. Integration Tests
 
-Chạy project mẫu qua toàn pipeline với plugin thật trong sandbox. Mock không thể xác nhận đầy đủ classloader, IPC, permission và artifact generation.
+Run sample projects through the entire pipeline with real plugins inside sandboxes. Mocks cannot fully verify classloaders, IPC, permissions, and artifact generation.
 
-## 23. Documentation và discoverability của extension
+## 23. Documentation and Discoverability of Extensions
 
-Extension ecosystem cần tài liệu rõ để developer biết plugin làm gì và có an toàn, tương thích hay không.
+An extension ecosystem needs clear documentation so developers know what a plugin does and whether it is safe and compatible.
 
-Một trang extension nên nêu:
+An extension page should state:
 
-- Extension ID và publisher.
-- Version và API compatibility.
-- Chức năng.
+- Extension ID and publisher.
+- Version and API compatibility.
+- Purpose.
 - Installation source.
-- Dependency.
-- Capability yêu cầu.
+- Dependencies.
+- Required capabilities.
 - Configuration schema.
-- Example.
-- Resource limit.
+- Examples.
+- Resource limits.
 - Security notes.
-- Support và deprecation policy.
+- Support and deprecation policy.
 
-### 23.1. Registry metadata
+### 23.1. Registry Metadata
 
-Catalog nên hiển thị publisher, version, signature status và capability trước khi người dùng cài.
+The catalog should display publisher, version, signature status, and capabilities before installation.
 
-### 23.2. Quick start
+### 23.2. Quick Start
 
-Cung cấp project mẫu nhỏ và lệnh xác minh extension đã load.
+Provide a small sample project and a command to verify the extension loaded.
 
 ### 23.3. Troubleshooting
 
-Nêu lỗi version mismatch, missing capability, dependency resolution và initialization failure.
+Document version mismatch errors, missing capabilities, dependency resolution, and initialization failures.
 
-### 23.4. Support status
+### 23.4. Support Status
 
-Ghi rõ extension còn được duy trì hay đã deprecated/archived.
+Clearly mark whether an extension is actively maintained or deprecated/archived.
 
-## 24. Governance và kiểm soát hệ sinh thái extension
+## 24. Governance and Controlling the Extension Ecosystem
 
-Khi extension được nhiều nhóm phát triển, cần chính sách quản trị.
+When multiple teams develop extensions, governance policies are required.
 
-### 24.1. Admission policy
+### 24.1. Admission Policy
 
-Quy định extension nào được cài trong production hoặc môi trường doanh nghiệp.
+Specify which extensions may be installed in production or enterprise environments.
 
-### 24.2. Review và approval
+### 24.2. Review and Approval
 
-Extension có quyền cao hoặc ảnh hưởng output cần security review và owner approval.
+Extensions with elevated permissions or output impact require security review and owner approval.
 
-### 24.3. Publisher identity
+### 24.3. Publisher Identity
 
-Quản lý publisher ID và signing key. Có quy trình thu hồi khi key bị lộ.
+Manage publisher IDs and signing keys. Maintain revocation procedures if keys are compromised.
 
-### 24.4. Deprecation và removal
+### 24.4. Deprecation and Removal
 
-Thông báo thời gian ngừng hỗ trợ, replacement và cách migrate.
+Announce end-of-support timelines, replacements, and migration steps.
 
-### 24.5. Emergency revocation
+### 24.5. Emergency Revocation
 
-Host cần khả năng chặn extension bị xâm phạm hoặc có lỗ hổng nghiêm trọng. Policy cần ghi nhận tác động tới project đang phụ thuộc.
+The host needs a way to block compromised or critically vulnerable extensions. Policies should document impact on dependent projects.
 
-### 24.6. Extension tiers
+### 24.6. Extension Tiers
 
-Có thể phân loại stable, preview, experimental và deprecated. Mỗi tier cần định nghĩa mức hỗ trợ và compatibility expectation.
+Classify extensions as stable, preview, experimental, or deprecated. Each tier needs defined support levels and compatibility expectations.
 
-## 25. Resource isolation và quota cho extension
+## 25. Resource Isolation and Quotas for Extensions
 
-Extension cần được cấp ngân sách để không ảnh hưởng host hoặc plugin khác.
+Extensions need budgets so they cannot destabilize the host or starve other plugins.
 
-Ví dụ:
+For example:
 
 ~~~yaml
 extensionPolicy:
@@ -1005,27 +1005,27 @@ extensionPolicy:
     enabled: false
 ~~~
 
-Đây là ví dụ minh họa. Giá trị và khả năng enforcement phụ thuộc runtime.
+This is an illustrative example. Actual values and enforcement depend on the runtime.
 
-### 25.1. Per-extension quota
+### 25.1. Per-Extension Quotas
 
-Mỗi extension có quota riêng về CPU, memory, output và external calls.
+Each extension receives its own quota for CPU, memory, output, and external calls.
 
-### 25.2. Shared budget
+### 25.2. Shared Budgets
 
-Tổng extension execution vẫn phải nằm trong compilation budget. Per-plugin limit không thay thế global limit.
+Aggregate extension execution must still fit within the overall compilation budget. Per-plugin limits do not replace global limits.
 
-### 25.3. Worker isolation
+### 25.3. Worker Isolation
 
-Plugin không tin cậy nên chạy trong worker riêng có thể terminate. Host process giữ quyền kiểm soát output và lifecycle.
+Untrusted plugins should run in isolated, terminable workers. The host process retains control over outputs and lifecycles.
 
-### 25.4. Resource accounting
+### 25.4. Resource Accounting
 
-Ghi nhận usage theo extension ID/version để phát hiện plugin tiêu thụ bất thường.
+Track usage by extension ID and version to detect abnormal consumption.
 
-## 26. Ví dụ tổng hợp: backend plugin có kiểm soát
+## 26. Comprehensive Example: A Controlled Backend Plugin
 
-Giả sử DSL platform muốn hỗ trợ Kubernetes thông qua backend plugin.
+Suppose a DSL platform wants to support Kubernetes through a backend plugin.
 
 Manifest:
 
@@ -1063,87 +1063,87 @@ project "commerce" {
 }
 ~~~
 
-### 26.1. Discovery và validation
+### 26.1. Discovery and Validation
 
-Tool tìm extension theo ID, kiểm tra checksum/signature, version và dependency. Nếu extension API không tương thích, compile dừng với diagnostic.
+The tool locates the extension by ID and verifies checksum/signature, version, and dependencies. If the extension API is incompatible, compilation halts with a diagnostic.
 
-### 26.2. Capability check
+### 26.2. Capability Check
 
-Host cấp typed IR read access và artifact write access trong output directory. Plugin không nhận network hoặc secret capability vì backend chỉ sinh manifest.
+The host grants typed IR read access and artifact write access inside the output directory. The plugin receives neither network nor secret capabilities since the backend only generates manifests.
 
 ### 26.3. Compilation
 
-Compiler tạo IR, kiểm tra policy và chuyển IR tới backend. Backend tạo Kubernetes manifests theo schema đã công bố.
+The compiler generates IR, checks policies, and passes IR to the backend. The backend emits Kubernetes manifests conforming to the published schema.
 
-### 26.4. Output validation
+### 26.4. Output Validation
 
-Host kiểm tra output file count, size, schema và target capability. Plugin không được ghi file ngoài output directory.
+The host validates output file count, size, schema, and target capabilities. The plugin cannot write files outside the output directory.
 
 ### 26.5. Reproducibility
 
-Build record ghi plugin ID, version, digest, compiler version và configuration hash.
+The build record stores plugin ID, version, digest, compiler version, and configuration hash.
 
-### 26.6. Failure handling
+### 26.6. Failure Handling
 
-Nếu plugin timeout hoặc phát output không hợp lệ, build thất bại và artifact tạm bị loại bỏ. Diagnostic nêu extension, phase và lỗi đã chuẩn hóa.
+If the plugin times out or emits invalid output, the build fails and temporary artifacts are discarded. Diagnostics report the extension, phase, and normalized error.
 
-## 27. Những lỗi thiết kế thường gặp
+## 27. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Cho plugin sửa tùy ý grammar core | Ambiguity và source semantics không ổn định | Extension syntax có namespace hoặc annotation |
-| Expose toàn bộ compiler internals | Plugin phụ thuộc implementation detail | Public API nhỏ và versioned |
-| Không có extension ID duy nhất | Trùng tên và khó truy vết | Namespaced ID và publisher identity |
-| Load plugin theo thứ tự ngẫu nhiên | Output thay đổi giữa các máy | Dependency graph và deterministic ordering |
-| Plugin ghi đè function không khai báo | Consumer có semantics khác | Conflict detection và explicit override |
-| Không kiểm tra API version | Plugin crash hoặc tạo output sai | Compatibility validation trước load |
-| Không pin plugin dependency | Build không tái lập | Lockfile và checksum |
-| Plugin chạy với quyền host | Mở rộng attack surface | Least privilege và sandbox |
-| Không có resource budget | Plugin có thể làm treo compiler | Timeout, memory, CPU và output quota |
-| Bỏ qua lỗi plugin | Artifact thiếu thành phần nhưng build vẫn pass | Fail closed khi extension bắt buộc |
-| Retry callback không idempotent | Side effect lặp | Retry contract và idempotency |
-| Extension không có owner | Không ai bảo trì hoặc xử lý security | Publisher và lifecycle governance |
-| Không test compatibility matrix | Nâng compiler làm plugin hỏng | Conformance và version matrix |
-| Không có deprecation policy | Plugin ecosystem bị phá đột ngột | Deprecation window và migration guide |
-| Cache thiếu plugin version | Dùng output stale | Cache key gồm extension digest |
+| Letting plugins freely alter core grammar | Ambiguity and unstable source semantics | Namespaced extension syntax or annotations |
+| Exposing all compiler internals | Plugins couple to implementation details | Small, versioned public APIs |
+| No unique extension IDs | Name collisions and poor traceability | Namespaced IDs and publisher identity |
+| Loading plugins in arbitrary order | Output varies across machines | Dependency graph and deterministic ordering |
+| Plugins silently overriding functions | Consumers get altered semantics | Conflict detection and explicit overrides |
+| Not checking API versions | Plugins crash or emit bad output | Compatibility validation before loading |
+| Not pinning plugin dependencies | Non-reproducible builds | Lockfiles and checksums |
+| Running plugins with host privileges | Expanded attack surface | Least privilege and sandboxing |
+| Missing resource budgets | Plugins can hang the compiler | Timeouts, memory, CPU, and output quotas |
+| Ignoring plugin errors | Builds pass despite missing artifacts | Fail closed for required extensions |
+| Retrying non-idempotent callbacks | Duplicate side effects | Retry contracts and idempotency |
+| Extensions without owners | Nobody maintains or patches security | Publisher and lifecycle governance |
+| Skipping compatibility matrix tests | Compiler upgrades break plugins | Conformance suites and version matrices |
+| No deprecation policy | Plugin ecosystem breaks abruptly | Deprecation windows and migration guides |
+| Cache missing plugin versions | Stale outputs served | Include extension digests in cache keys |
 
-## 28. Quy trình thiết kế mở rộng có kiểm soát
+## 28. Process for Designing Controlled Extensibility
 
-Một quy trình thiết kế có thể gồm:
+A design process can follow these steps:
 
-1. **Xác định nhu cầu:** extension giải quyết biến thể domain nào?
-2. **Chọn extension layer:** syntax, semantic, library, runtime, backend hay tooling.
-3. **Giữ core contract nhỏ:** chỉ expose abstraction thực sự cần.
-4. **Định nghĩa interface:** input/output, lifecycle, error, concurrency và cancellation.
-5. **Định nghĩa namespace:** ID, symbol và conflict resolution.
-6. **Định nghĩa manifest:** version, dependency, target và capability.
-7. **Đặt trust boundary:** publisher, signature, sandbox và permission.
-8. **Đặt resource budget:** CPU, memory, time, I/O và output.
-9. **Thiết kế determinism:** ordering, cache key và provenance.
-10. **Thiết kế compatibility:** API version, migration và deprecation.
-11. **Xây conformance tests:** positive, negative, lifecycle và security.
-12. **Tích hợp registry:** discovery, pinning và revocation.
-13. **Viết documentation:** install, configuration, capability và troubleshooting.
-14. **Theo dõi vận hành:** usage, failure, timeout và security advisory.
+1. **Identify needs:** which domain variations do extensions address?
+2. **Select extension layers:** syntax, semantic, library, runtime, backend, or tooling.
+3. **Keep core contracts small:** expose only genuinely needed abstractions.
+4. **Define interfaces:** inputs/outputs, lifecycle, errors, concurrency, and cancellation.
+5. **Define namespaces:** IDs, symbols, and conflict resolution.
+6. **Define manifests:** versions, dependencies, targets, and capabilities.
+7. **Establish trust boundaries:** publishers, signatures, sandboxing, and permissions.
+8. **Set resource budgets:** CPU, memory, time, I/O, and outputs.
+9. **Design for determinism:** ordering, cache keys, and provenance.
+10. **Design compatibility:** API versions, migration, and deprecation.
+11. **Build conformance tests:** positive, negative, lifecycle, and security tests.
+12. **Integrate registry:** discovery, pinning, and revocation.
+13. **Write documentation:** installation, configuration, capabilities, and troubleshooting.
+14. **Monitor operations:** usage, failures, timeouts, and security advisories.
 
-## 29. Tiêu chí của một extension system tốt
+## 29. Criteria for a Good Extension System
 
-Một extension system tốt cho phép bổ sung năng lực mà không làm mờ semantics của core DSL. Extension có interface và namespace rõ, được resolve theo version, chạy với capability tối thiểu và chịu resource budget. Host có thể kiểm tra compatibility, phát hiện conflict, cô lập lỗi và truy vết output.
+A good extension system enables adding capabilities without blurring core DSL semantics. Extensions have clear interfaces and namespaces, resolve deterministically by version, execute with minimal capabilities, and adhere to resource budgets. The host can verify compatibility, detect conflicts, isolate failures, and trace outputs.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Extension point nào được hỗ trợ và phase nào có thể tham gia?
-- Core language và extension syntax có boundary rõ không?
-- Extension có ID, publisher và manifest ổn định không?
-- Dependency và version có được pin không?
-- Conflict và override có semantics tường minh không?
-- Extension API có version và compatibility range không?
-- Plugin có capability tối thiểu và sandbox phù hợp không?
-- CPU, memory, time, output và external calls có quota không?
-- Cancellation, cleanup và failure isolation có được định nghĩa không?
-- Output có deterministic và cache key có chứa extension version không?
-- Có conformance test và compatibility matrix không?
-- Có registry, signature, revocation và deprecation policy không?
-- Người dùng có thể biết extension nào đã ảnh hưởng tới build không?
+- Which extension points are supported and which phases can participate?
+- Are core language and extension syntax boundaries clear?
+- Do extensions have stable IDs, publishers, and manifests?
+- Are dependencies and versions pinned?
+- Do conflicts and overrides have explicit semantics?
+- Are extension APIs versioned with compatibility ranges?
+- Do plugins run with least privilege and proper sandboxing?
+- Are CPU, memory, time, output, and external calls quota-limited?
+- Are cancellation, cleanup, and failure isolation defined?
+- Is output deterministic and do cache keys include extension versions?
+- Are conformance tests and compatibility matrices in place?
+- Are registries, signatures, revocation, and deprecation policies established?
+- Can users tell which extensions influenced a build?
 
-Mở rộng có kiểm soát giúp DSL thích ứng với nhiều domain và nền tảng mà vẫn giữ được tính nhất quán. Khi extension point được thiết kế rõ, plugin được version hóa và kiểm tra, capability được giới hạn, conflict được phát hiện và output có thể tái lập, hệ sinh thái có thể phát triển độc lập mà không làm suy yếu core language. Đây là nền tảng để một DSL vừa đủ ổn định cho người dùng lâu dài vừa đủ linh hoạt để tích hợp những nhu cầu mới.
+Controlled extensibility lets a DSL adapt to many domains and platforms while maintaining consistency. When extension points are cleanly designed, plugins are versioned and verified, capabilities are bounded, conflicts are detected, and outputs are reproducible, the ecosystem can grow independently without weakening the core language. This gives a DSL both long-term stability for users and flexibility for evolving needs.

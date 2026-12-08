@@ -1,16 +1,16 @@
-# ServletContainerInitializer và khám phá thành phần
+# ServletContainerInitializer and Component Discovery
 
-**ServletContainerInitializer (SCI)** là cơ chế khởi tạo ứng dụng web được chuẩn hóa từ Servlet 3.0. Nó cho phép thư viện hoặc framework tham gia vào quá trình khởi động một web application, khám phá các lớp mà ứng dụng cung cấp và đăng ký Servlet, Filter, Listener hoặc cấu hình khác bằng API của ServletContext.
+**ServletContainerInitializer (SCI)** is a web application initialization mechanism standardized since Servlet 3.0. It allows a library or framework to participate in a web application's startup process, discover application-provided classes, and register Servlets, Filters, Listeners, or other configurations through the `ServletContext` API.
 
-Trong Tomcat, SCI là một phần của quá trình khởi tạo Context. Tomcat tìm các implementation được khai báo theo cơ chế Java Service Provider, xử lý thông tin khám phá lớp nếu SCI dùng **@HandlesTypes**, rồi gọi phương thức **onStartup** trước khi ứng dụng bắt đầu nhận request.
+In Tomcat, SCI is part of Context initialization. Tomcat locates implementations declared via the Java Service Provider mechanism, processes class discovery if the SCI uses **@HandlesTypes**, and invokes **onStartup** before the application starts accepting requests.
 
-Cơ chế này là nền tảng cho nhiều framework Java web. Thay vì yêu cầu người phát triển khai báo mọi thành phần bằng tay trong web.xml, thư viện có thể tự phát hiện extension và đăng ký các thành phần cần thiết khi ứng dụng được triển khai.
+This mechanism underpins many Java web frameworks. Instead of requiring developers to manually declare every component in `web.xml`, libraries can automatically detect extensions and register necessary components when the application deploys.
 
-## 1. SCI giải quyết vấn đề gì?
+## 1. What problem does SCI solve?
 
-Trước Servlet 3.0, ứng dụng thường khai báo Servlet, Filter và Listener trực tiếp trong **WEB-INF/web.xml**. Cách này dễ hiểu và có thể kiểm soát tập trung, nhưng thư viện muốn tích hợp vào ứng dụng thường phải yêu cầu người dùng thêm nhiều đoạn XML.
+Prior to Servlet 3.0, applications commonly declared Servlets, Filters, and Listeners directly in **WEB-INF/web.xml**. While easy to understand and centrally inspect, integrating libraries often forced users to paste numerous XML snippets.
 
-Khi ứng dụng sử dụng nhiều framework, descriptor có thể trở nên dài và phụ thuộc chặt vào từng thư viện:
+When an application used multiple frameworks, the descriptor grew long and tightly coupled to each library:
 
 ~~~xml
 <servlet>
@@ -32,36 +32,36 @@ Khi ứng dụng sử dụng nhiều framework, descriptor có thể trở nên 
 </listener>
 ~~~
 
-SCI cho phép thư viện tự đăng ký những thành phần cần thiết trong giai đoạn khởi động. Ứng dụng chỉ cần đưa thư viện vào classpath và để container khám phá provider theo quy tắc của Servlet.
+SCI lets libraries self-register required components during startup. Applications simply place the library on the classpath and let the container discover providers per Servlet rules.
 
-Các lợi ích chính:
+Key benefits:
 
-- Giảm cấu hình XML lặp lại giữa các ứng dụng.
-- Cho phép framework tích hợp với servlet container mà không cần người dùng biết toàn bộ chi tiết khởi tạo.
-- Hỗ trợ khám phá extension class theo interface, superclass hoặc annotation.
-- Đăng ký Servlet, Filter và Listener bằng API có kiểu dữ liệu rõ ràng.
-- Cho phép thư viện đóng gói cơ chế bootstrap cùng với chính thư viện đó.
+- Reduces repetitive XML configuration across applications.
+- Allows frameworks to integrate with servlet containers without exposing every bootstrap detail to users.
+- Supports discovering extension classes by interface, superclass, or annotation.
+- Registers Servlets, Filters, and Listeners with strongly typed APIs.
+- Enables libraries to package bootstrap logic inside the library itself.
 
-SCI không thay thế toàn bộ web.xml. Descriptor vẫn hữu ích khi cần cấu hình tường minh, dễ kiểm tra và quản lý theo ứng dụng. Một ứng dụng có thể kết hợp web.xml, annotations, web fragments và SCI.
+SCI does not completely replace `web.xml`. Descriptors remain valuable when explicit, auditable, application-level configuration is desired. An application can combine `web.xml`, annotations, web fragments, and SCI.
 
-## 2. SCI nằm ở đâu trong kiến trúc khởi động Tomcat?
+## 2. Where does SCI sit in Tomcat's startup architecture?
 
-Tomcat quản lý mỗi web application bằng một Context và classloader riêng. Khi triển khai ứng dụng, container cần chuẩn bị classpath, đọc deployment metadata, khám phá thành phần và hoàn tất quá trình khởi tạo trước khi nhận request.
+Tomcat manages each web application with its own Context and classloader. Upon deployment, the container prepares the classpath, reads deployment metadata, discovers components, and finishes initialization before accepting requests.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart TD
     Deploy["Deploy WAR / web application"]
-    Context["Tạo Context và Webapp ClassLoader"]
-    Scan["Quét metadata và JAR theo cấu hình"]
-    Discover["Khám phá SCI qua Service Provider"]
-    Types["Tìm lớp phù hợp với @HandlesTypes"]
-    Startup["Gọi ServletContainerInitializer.onStartup"]
-    Register["Đăng ký Servlet / Filter / Listener"]
-    Listeners["Khởi tạo ServletContextListener"]
-    Components["Khởi tạo Filter và Servlet theo vòng đời"]
-    Ready["Context sẵn sàng nhận request"]
+    Context["Create Context and Webapp ClassLoader"]
+    Scan["Scan metadata and JARs per configuration"]
+    Discover["Discover SCI via Service Provider"]
+    Types["Find classes matching @HandlesTypes"]
+    Startup["Invoke ServletContainerInitializer.onStartup"]
+    Register["Register Servlet / Filter / Listener"]
+    Listeners["Initialize ServletContextListener"]
+    Components["Initialize Filters and Servlets per lifecycle"]
+    Ready["Context ready to accept requests"]
 
     Deploy --> Context
     Context --> Scan
@@ -74,38 +74,38 @@ flowchart TD
     Components --> Ready
 ~~~
 
-Đây là mô hình khái niệm của quá trình khởi tạo. Chi tiết nội bộ, cách quét JAR và thứ tự một số bước có thể khác theo phiên bản Tomcat và cấu hình triển khai.
+This is a conceptual model of initialization. Internal details, JAR scanning mechanics, and step ordering may vary across Tomcat versions and deployment setups.
 
-Điểm quan trọng là **onStartup được gọi trong giai đoạn khởi tạo ứng dụng, trước khi các ServletContextListener được gọi**. Vì vậy, SCI có thể đăng ký Listener và các thành phần khác để container sử dụng trong những bước khởi tạo tiếp theo.
+Crucially, **onStartup is called during application initialization, before `ServletContextListener` instances are invoked**. Therefore, an SCI can register Listeners and other components for the container to invoke in subsequent startup steps.
 
-Các SCI được gọi theo cơ chế của container. Không nên giả định thứ tự giữa nhiều SCI implementation là ổn định nếu ứng dụng không có một cơ chế điều phối riêng.
+SCIs are invoked according to container discovery mechanics. Never assume a stable execution order across multiple SCI implementations unless the application provides explicit coordination.
 
-## 3. Cơ chế Service Provider dùng để tìm SCI
+## 3. Service Provider mechanism for locating SCIs
 
-SCI được phát hiện thông qua Java Service Provider mechanism. Một thư viện cung cấp SCI cần có:
+SCIs are discovered via the Java Service Provider mechanism. A library providing an SCI requires:
 
-1. Một class triển khai **ServletContainerInitializer**.
-2. Một file provider trong thư mục **META-INF/services**.
-3. Tên class đầy đủ trong file provider.
-4. Các dependency cần thiết để class SCI có thể được nạp và khởi tạo.
+1. A class implementing **ServletContainerInitializer**.
+2. A provider file inside **META-INF/services**.
+3. The fully qualified class name inside the provider file.
+4. Any dependencies needed to load and instantiate the SCI class.
 
-### 3.1. Khai báo provider file
+### 3.1. Declaring the provider file
 
-Với ứng dụng dùng Jakarta Servlet API, tên file là:
+For applications using the Jakarta Servlet API, the filename is:
 
 ~~~text
 META-INF/services/jakarta.servlet.ServletContainerInitializer
 ~~~
 
-Nội dung file chứa tên đầy đủ của class triển khai:
+The file content contains the fully qualified name of the implementation class:
 
 ~~~text
 com.example.bootstrap.HealthCheckInitializer
 ~~~
 
-Đây là file văn bản, mỗi provider được khai báo bằng tên class. Không đặt XML hoặc tên class đơn giản thiếu package vào file này.
+This is a plain text file listing each provider by class name. Never put XML or unqualified class names missing their package inside this file.
 
-Một thư viện có thể đóng gói provider file ngay trong JAR:
+A library can package the provider file directly inside its JAR:
 
 ~~~text
 health-bootstrap.jar
@@ -118,25 +118,25 @@ health-bootstrap.jar
         └── jakarta.servlet.ServletContainerInitializer
 ~~~
 
-Khi JAR nằm trong classpath của web application, container có thể khám phá SCI theo cơ chế pluggability của Servlet.
+When the JAR resides on the web application's classpath, the container can discover the SCI through Servlet pluggability rules.
 
-### 3.2. Khác biệt giữa Tomcat 9 và Tomcat 10+
+### 3.2. Differences between Tomcat 9 and Tomcat 10+
 
-Tomcat 9 sử dụng Servlet API thuộc namespace **javax.servlet**. Tomcat 10 trở lên sử dụng namespace **jakarta.servlet**.
+Tomcat 9 uses the Servlet API under the **javax.servlet** namespace. Tomcat 10 and later use the **jakarta.servlet** namespace.
 
-| Dòng Tomcat | Interface SCI | Provider file |
+| Tomcat line | SCI Interface | Provider file |
 |---|---|---|
-| Tomcat 9 | javax.servlet.ServletContainerInitializer | META-INF/services/javax.servlet.ServletContainerInitializer |
-| Tomcat 10.1 | jakarta.servlet.ServletContainerInitializer | META-INF/services/jakarta.servlet.ServletContainerInitializer |
-| Tomcat 11 | jakarta.servlet.ServletContainerInitializer | META-INF/services/jakarta.servlet.ServletContainerInitializer |
+| Tomcat 9 | `javax.servlet.ServletContainerInitializer` | `META-INF/services/javax.servlet.ServletContainerInitializer` |
+| Tomcat 10.1 | `jakarta.servlet.ServletContainerInitializer` | `META-INF/services/jakarta.servlet.ServletContainerInitializer` |
+| Tomcat 11 | `jakarta.servlet.ServletContainerInitializer` | `META-INF/services/jakarta.servlet.ServletContainerInitializer` |
 
-Một SCI được biên dịch với **javax.servlet.ServletContainerInitializer** không tự động tương thích với container yêu cầu **jakarta.servlet.ServletContainerInitializer**. Khi chuyển ứng dụng hoặc thư viện từ Tomcat 9 sang Tomcat 10+, cần dùng phiên bản dependency đã chuyển đổi sang Jakarta namespace hoặc build lại thư viện tương thích.
+An SCI compiled against **javax.servlet.ServletContainerInitializer** is not automatically compatible with a container expecting **jakarta.servlet.ServletContainerInitializer**. When migrating applications or libraries from Tomcat 9 to Tomcat 10+, use dependency versions migrated to the Jakarta namespace or rebuild libraries accordingly.
 
-Tên provider file cũng phải đúng namespace. Khai báo nhầm tên file có thể khiến container không tìm thấy implementation dù class đã nằm trong JAR.
+The provider filename must also match the namespace. A mismatched filename prevents the container from finding the implementation even though the class exists in the JAR.
 
-## 4. ServletContainerInitializer interface
+## 4. The ServletContainerInitializer interface
 
-SCI là một interface trong Servlet API:
+SCI is an interface in the Servlet API:
 
 ~~~java
 public interface ServletContainerInitializer {
@@ -147,16 +147,16 @@ public interface ServletContainerInitializer {
 }
 ~~~
 
-Hai tham số có vai trò khác nhau:
+The two parameters serve distinct roles:
 
-- **classes** là tập các class phù hợp với khai báo **@HandlesTypes** trên implementation SCI. Nếu không có class nào phù hợp, giá trị có thể là null.
-- **ctx** là ServletContext của web application đang được khởi tạo. SCI dùng đối tượng này để đăng ký thành phần và cấu hình ứng dụng.
+- **classes** is the set of classes matching the **@HandlesTypes** declaration on the SCI implementation. If no matching classes are found, the value may be `null`.
+- **ctx** is the `ServletContext` of the web application being initialized. The SCI uses this object to register components and configure the application.
 
-Container tạo và gọi SCI theo cơ chế khởi tạo của nó. Implementation cần có khả năng được Service Provider mechanism nạp và khởi tạo; provider class nên là class public, có constructor không tham số theo yêu cầu của cơ chế provider.
+The container instantiates and calls the SCI during initialization. Implementations must be loadable and instantiable by the Service Provider mechanism; the provider class should be `public` with a no-argument constructor as required by service providers.
 
-Một SCI có thể được dùng cho nhiều web application. Mỗi application có ServletContext và classloader riêng, vì vậy không nên giữ dữ liệu riêng của một Context trong static mutable field của SCI.
+One SCI class can be used across multiple web applications. Each application has its own `ServletContext` and classloader, so never store Context-specific data in static mutable fields on the SCI.
 
-### 4.1. Một implementation tối giản
+### 4.1. A minimal implementation
 
 ~~~java
 package com.example.bootstrap;
@@ -190,22 +190,22 @@ public class HealthCheckInitializer
 }
 ~~~
 
-Implementation trên chỉ ghi nhận các class được khám phá. Nó chưa đăng ký Servlet hay Filter.
+The implementation above only logs discovered classes; it does not register a Servlet or Filter yet.
 
-Nếu SCI cần thực hiện bootstrap cho ứng dụng, có thể dùng ServletContext để thêm các thành phần trong giai đoạn này.
+If the SCI needs to bootstrap application components, it can use `ServletContext` to register them during this phase.
 
-## 5. @HandlesTypes và khám phá class
+## 5. @HandlesTypes and class discovery
 
-**@HandlesTypes** cho container biết SCI quan tâm đến những class nào. Annotation này được đặt trên class triển khai SCI.
+**@HandlesTypes** tells the container which classes interest the SCI. This annotation is placed on the SCI implementation class.
 
-Có hai cách khám phá phổ biến:
+Two common discovery patterns:
 
-- Tìm các class có quan hệ kế thừa hoặc triển khai một type được chỉ định.
-- Tìm các class được đánh dấu bằng một annotation được chỉ định.
+- Finding classes that extend or implement a specified type.
+- Finding classes annotated with a specified annotation.
 
-### 5.1. Khám phá implementation của interface
+### 5.1. Discovering interface implementations
 
-Giả sử thư viện định nghĩa interface extension:
+Suppose a library defines an extension interface:
 
 ~~~java
 package com.example.health;
@@ -216,7 +216,7 @@ public interface HealthCheck {
 }
 ~~~
 
-Các module của ứng dụng có thể cung cấp implementation:
+Application modules can supply implementations:
 
 ~~~java
 package com.example.orders;
@@ -237,7 +237,7 @@ public class DatabaseHealthCheck implements HealthCheck {
 }
 ~~~
 
-SCI khai báo muốn nhận các class triển khai HealthCheck:
+The SCI declares interest in classes implementing `HealthCheck`:
 
 ~~~java
 @HandlesTypes(HealthCheck.class)
@@ -262,13 +262,13 @@ public class HealthCheckInitializer
 }
 ~~~
 
-Container quét classpath của ứng dụng theo cơ chế pluggability và cung cấp tập class phù hợp cho SCI.
+The container scans the application's classpath per pluggability rules and supplies matching classes to the SCI.
 
-Không nên giả định mọi phần tử trong Set đều là class cụ thể có thể khởi tạo trực tiếp. Tập kết quả có thể chứa interface hoặc abstract class phù hợp với quan hệ type. Nếu cần tạo instance, SCI phải kiểm tra modifier, constructor, dependency và quy tắc khởi tạo của framework.
+Do not assume every element in the `Set` is a concrete class ready for direct instantiation. The result set may include interfaces or abstract classes matching the type hierarchy. Before instantiating, the SCI must inspect modifiers, constructors, dependencies, and framework instantiation rules.
 
-### 5.2. Khám phá class bằng annotation
+### 5.2. Discovering classes by annotation
 
-Một thư viện có thể định nghĩa annotation:
+A library can define an annotation:
 
 ~~~java
 package com.example.health;
@@ -284,7 +284,7 @@ public @interface AutoHealthCheck {
 }
 ~~~
 
-Ứng dụng đánh dấu class:
+The application marks classes with it:
 
 ~~~java
 @AutoHealthCheck
@@ -293,7 +293,7 @@ public class DatabaseHealthCheck {
 }
 ~~~
 
-SCI khai báo:
+The SCI declares:
 
 ~~~java
 @HandlesTypes(AutoHealthCheck.class)
@@ -303,23 +303,23 @@ public class HealthCheckInitializer
 }
 ~~~
 
-Container sẽ tìm các class được đánh dấu bằng annotation được chỉ định và chuyển kết quả cho SCI.
+The container locates classes annotated with the specified annotation and passes them to the SCI.
 
-Để annotation được phát hiện trong runtime, cần cấu hình retention phù hợp. Với ví dụ trên, **RetentionPolicy.RUNTIME** cho phép metadata hiện diện khi container thực hiện khám phá.
+For annotations to be discovered at runtime, configure appropriate retention. Here, **RetentionPolicy.RUNTIME** ensures metadata remains present when the container performs discovery.
 
-### 5.3. Xử lý Set<Class<?>> an toàn
+### 5.3. Handling Set<Class<?>> safely
 
-Một số nguyên tắc khi xử lý kết quả:
+Guidelines when processing discovered classes:
 
-- Kiểm tra null trước khi duyệt.
-- Không giả định thứ tự phần tử trong Set.
-- Kiểm tra interface và abstract class trước khi tạo instance.
-- Kiểm tra class có thể truy cập và có dependency cần thiết.
-- Tránh khởi tạo extension tùy tiện nếu framework có lifecycle riêng.
-- Nếu cần thứ tự xác định, sắp xếp class theo tên hoặc theo metadata ưu tiên của ứng dụng.
-- Không giữ reference tới classloader của ứng dụng trong static field dùng chung giữa các Context.
+- Check for `null` before iterating.
+- Do not assume deterministic iteration order in the `Set`.
+- Check for interfaces and abstract classes before instantiating.
+- Verify class accessibility and required dependencies.
+- Avoid instantiating extensions arbitrarily if a framework manages its own lifecycle.
+- When deterministic ordering is needed, sort classes by name or application-specific priority metadata.
+- Never retain references to the application's classloader in static fields shared across Contexts.
 
-Ví dụ sắp xếp tên class để log ổn định:
+Example sorting class names for stable logging:
 
 ~~~java
 List<String> names = new ArrayList<>();
@@ -337,13 +337,13 @@ for (String name : names) {
 }
 ~~~
 
-Việc sắp xếp chỉ giúp kết quả xử lý hoặc log có thứ tự ổn định. Nó không làm thay đổi thứ tự gọi các SCI implementation của container.
+Sorting only stabilizes processing or logging order; it does not alter the order in which the container invokes different SCI implementations.
 
-## 6. Đăng ký Servlet bằng ServletContext
+## 6. Registering Servlets via ServletContext
 
-SCI có thể đăng ký Servlet theo chương trình bằng **ServletContext.addServlet**.
+An SCI can register Servlets programmatically using **ServletContext.addServlet**.
 
-Ví dụ:
+Example:
 
 ~~~java
 ServletRegistration.Dynamic registration =
@@ -360,29 +360,29 @@ if (registration == null) {
 }
 ~~~
 
-Một số thao tác cấu hình thường dùng:
+Common configuration APIs:
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| addServlet(name, class) | Đăng ký Servlet theo class |
-| addServlet(name, instance) | Đăng ký Servlet instance |
-| addServlet(name, className) | Đăng ký bằng tên class |
-| setLoadOnStartup(value) | Đặt thứ tự khởi tạo sớm |
-| setInitParameter(name, value) | Cấu hình init parameter |
-| setAsyncSupported(true) | Cho phép Servlet hỗ trợ async |
-| addMapping(patterns...) | Ánh xạ URL pattern |
-| setMultipartConfig(config) | Cấu hình multipart upload |
-| setServletSecurity(element) | Cấu hình security constraint cho mapping |
+| `addServlet(name, class)` | Registers a Servlet by class |
+| `addServlet(name, instance)` | Registers a Servlet instance |
+| `addServlet(name, className)` | Registers by class name |
+| `setLoadOnStartup(value)` | Sets eager initialization order |
+| `setInitParameter(name, value)` | Configures an init parameter |
+| `setAsyncSupported(true)` | Enables async support on the Servlet |
+| `addMapping(patterns...)` | Maps URL patterns |
+| `setMultipartConfig(config)` | Configures multipart uploads |
+| `setServletSecurity(element)` | Configures security constraints for mappings |
 
-### 6.1. Xử lý tên Servlet bị trùng
+### 6.1. Handling duplicate Servlet names
 
-Nếu tên Servlet đã tồn tại, **addServlet** có thể trả về null. SCI cần kiểm tra kết quả thay vì giả định đăng ký luôn thành công.
+If the Servlet name already exists, **addServlet** may return `null`. The SCI must inspect the return value instead of assuming registration always succeeds.
 
-Không nên tự ý thay đổi Servlet đã được ứng dụng khai báo trong web.xml nếu không có thiết kế tích hợp rõ ràng.
+Avoid overwriting Servlets already declared by the application in `web.xml` without an explicit integration contract.
 
-### 6.2. Xử lý mapping xung đột
+### 6.2. Handling mapping conflicts
 
-**addMapping** trả về tập URL pattern đang xung đột với mapping đã tồn tại:
+**addMapping** returns the set of URL patterns conflicting with existing mappings:
 
 ~~~java
 Set<String> conflicts =
@@ -395,13 +395,13 @@ if (!conflicts.isEmpty()) {
 }
 ~~~
 
-Nếu có xung đột, hãy quyết định rõ thành phần nào sở hữu URL pattern. Không nên bỏ qua kết quả trả về vì Servlet có thể không nhận được mapping mong muốn.
+When conflicts occur, decide clearly which component owns the URL pattern. Never ignore the returned conflict set, as the Servlet may fail to receive its intended mapping.
 
-## 7. Đăng ký Filter và Listener
+## 7. Registering Filters and Listeners
 
-SCI cũng có thể thêm Filter và Listener vào ứng dụng.
+SCIs can also add Filters and Listeners to the application.
 
-### 7.1. Đăng ký Filter
+### 7.1. Registering Filters
 
 ~~~java
 FilterRegistration.Dynamic filter =
@@ -420,13 +420,13 @@ if (filter != null) {
 }
 ~~~
 
-Filter có thể áp dụng cho URL pattern hoặc servlet name. Các dispatcher type như REQUEST, FORWARD, INCLUDE, ERROR và ASYNC quyết định loại dispatch nào kích hoạt Filter.
+Filters can apply to URL patterns or servlet names. Dispatcher types such as `REQUEST`, `FORWARD`, `INCLUDE`, `ERROR`, and `ASYNC` control which dispatches trigger the Filter.
 
-Tham số **isMatchAfter** trong addMappingForUrlPatterns ảnh hưởng vị trí mapping mới so với các mapping đã khai báo trong descriptor. Cần đọc API và xác định thứ tự Filter mong muốn, đặc biệt khi có Filter xác thực, phân quyền và logging.
+The **isMatchAfter** parameter in `addMappingForUrlPatterns` determines where the new mapping sits relative to descriptor-declared mappings. Consult the API and establish the intended Filter order, especially when authentication, authorization, and logging Filters coexist.
 
-### 7.2. Đăng ký Listener
+### 7.2. Registering Listeners
 
-Ví dụ:
+Example:
 
 ~~~java
 context.addListener(
@@ -434,100 +434,100 @@ context.addListener(
 );
 ~~~
 
-Listener có thể nhận các sự kiện như khởi tạo/hủy ServletContext, tạo/hủy session hoặc request lifecycle tùy interface triển khai.
+Listeners can receive events such as `ServletContext` initialization/destruction, session creation/destruction, or request lifecycle events depending on implemented interfaces.
 
-SCI được gọi trước các ServletContextListener. Vì vậy, nó có thể đăng ký listener để container gọi trong quá trình hoàn tất khởi tạo Context.
+SCIs run before `ServletContextListener` instances. Thus, an SCI can register listeners for the container to invoke as Context initialization finishes.
 
-### 7.3. Các giới hạn về thời điểm đăng ký
+### 7.3. Timing restrictions on registration
 
-Các API đăng ký thành phần chỉ được dùng trong giai đoạn cấu hình ứng dụng mà Servlet specification cho phép. Sau khi ServletContext đã khởi tạo xong, việc thêm Servlet, Filter hoặc Listener sẽ không còn hợp lệ và có thể ném IllegalStateException.
+Component registration APIs may only be called during the application configuration phase allowed by the Servlet specification. Once `ServletContext` has finished initializing, adding Servlets, Filters, or Listeners is invalid and throws `IllegalStateException`.
 
-Không nên lưu ServletContext rồi gọi addServlet từ một request đang chạy. SCI cần hoàn tất đăng ký trong onStartup.
+Never retain `ServletContext` and call `addServlet` from an active request. SCIs must finish registrations inside `onStartup`.
 
-## 8. SCI, web.xml, annotations và web-fragment.xml
+## 8. SCI, web.xml, annotations, and web-fragment.xml
 
-Đây là các cơ chế metadata khác nhau nhưng có thể cùng tham gia quá trình cấu hình một ứng dụng.
+These are distinct metadata mechanisms that can collaborate when configuring an application.
 
-| Cơ chế | Vị trí | Cách hoạt động |
+| Mechanism | Location | How it works |
 |---|---|---|
-| web.xml | WEB-INF/web.xml | Khai báo deployment metadata tường minh |
-| Annotations | Trên class ứng dụng | Container khám phá annotation theo Servlet specification |
-| web-fragment.xml | META-INF/web-fragment.xml trong thư viện | Thư viện đóng góp metadata cho web application |
-| SCI | META-INF/services/... | Container khám phá provider và gọi onStartup |
-| @HandlesTypes | Trên SCI implementation | Yêu cầu container tìm các class phù hợp |
+| `web.xml` | `WEB-INF/web.xml` | Explicit deployment metadata declarations |
+| Annotations | On application classes | Container discovers annotations per Servlet specification |
+| `web-fragment.xml` | `META-INF/web-fragment.xml` in libraries | Libraries contribute metadata to the web application |
+| SCI | `META-INF/services/...` | Container discovers providers and invokes `onStartup` |
+| `@HandlesTypes` | On SCI implementations | Requests container to find matching classes |
 
-### 8.1. SCI không phải web-fragment.xml
+### 8.1. SCI is not web-fragment.xml
 
-Một JAR có thể chứa web-fragment.xml nhưng không có SCI. Một JAR khác có thể chứa SCI provider file nhưng không có web-fragment.xml.
+A JAR can contain `web-fragment.xml` without an SCI. Another JAR can include an SCI provider file without `web-fragment.xml`.
 
-Hai cơ chế giải quyết các nhu cầu khác nhau:
+Both mechanisms solve different needs:
 
-- web-fragment.xml đóng góp deployment metadata.
-- SCI thực thi logic bootstrap bằng Java code.
+- `web-fragment.xml` contributes declarative deployment metadata.
+- SCI executes programmatic bootstrap logic in Java code.
 
-Framework có thể dùng cả hai để cung cấp cấu hình mặc định và đăng ký các thành phần cần thiết.
+Frameworks can use both to supply default configurations and register required components.
 
-### 8.2. SCI không đồng nghĩa với annotation scanning
+### 8.2. SCI is not synonymous with annotation scanning
 
-Annotation như **@WebServlet**, **@WebFilter** và **@WebListener** có thể được container khám phá theo quy tắc Servlet.
+Annotations such as **@WebServlet**, **@WebFilter**, and **@WebListener** are discovered by the container per Servlet rules.
 
-SCI lại được phát hiện bằng Service Provider mechanism. Nếu SCI dùng @HandlesTypes, container còn thực hiện khám phá class theo type hoặc annotation mà SCI chỉ định.
+SCI is discovered via the Service Provider mechanism. If an SCI uses `@HandlesTypes`, the container also scans for classes matching the specified type or annotation.
 
-Do đó, việc không thấy @WebServlet có hiệu lực và việc SCI không được gọi có thể là hai lỗi khác nhau. Cần kiểm tra đúng cơ chế tương ứng.
+Consequently, `@WebServlet` having no effect and an SCI failing to run can stem from two distinct issues. Inspect the corresponding mechanism.
 
-### 8.3. metadata-complete và ordering
+### 8.3. metadata-complete and ordering
 
-Thuộc tính **metadata-complete** trong web.xml và phần tử **absolute-ordering** ảnh hưởng quá trình xử lý metadata, annotations hoặc web fragments theo quy tắc Servlet specification.
+The **metadata-complete** attribute in `web.xml` and **absolute-ordering** affect how metadata, annotations, and web fragments are processed per Servlet specification rules.
 
-Không nên xem các thuộc tính này như một công tắc chung tắt mọi cơ chế bootstrap. SCI provider discovery là một cơ chế riêng; khi ứng dụng có cấu hình ordering hoặc tối ưu quét JAR, cần kiểm tra tài liệu Servlet và Tomcat đúng phiên bản để xác định chính xác JAR nào được xử lý.
+Do not treat these attributes as a universal switch that disables all bootstrap mechanisms. SCI provider discovery is a separate mechanism; when configuring ordering or optimizing JAR scanning, consult Tomcat and Servlet documentation for your exact version to determine which JARs get processed.
 
-## 9. Tomcat khám phá SCI và quét JAR như thế nào?
+## 9. How does Tomcat discover SCIs and scan JARs?
 
-Trong Tomcat, việc khám phá thành phần liên quan đến classloader của web application và cơ chế quét JAR.
+In Tomcat, component discovery involves the web application classloader and JAR scanning mechanisms.
 
-Các nguồn quan trọng:
+Key sources:
 
-- **WEB-INF/classes**: class và resource trực tiếp của ứng dụng.
-- **WEB-INF/lib**: các JAR được đóng gói cùng WAR.
-- **Container classpath**: các thư viện và thành phần do Tomcat cung cấp.
-- **META-INF/services**: provider resource của Java Service Provider mechanism.
-- **META-INF/web-fragment.xml**: deployment fragment trong thư viện web.
-- Class metadata cần thiết cho @HandlesTypes và annotation discovery.
+- **WEB-INF/classes**: application's own classes and resources.
+- **WEB-INF/lib**: JARs packaged inside the WAR.
+- **Container classpath**: libraries and components provided by Tomcat.
+- **META-INF/services**: provider resources for the Java Service Provider mechanism.
+- **META-INF/web-fragment.xml**: deployment fragments inside web libraries.
+- Class metadata required for `@HandlesTypes` and annotation discovery.
 
-Tomcat sử dụng cơ chế JarScanner và JarScanFilter để quản lý việc quét JAR cho các mục đích như pluggability và TLD scanning.
+Tomcat uses `JarScanner` and `JarScanFilter` to manage JAR scanning for purposes such as pluggability and TLD scanning.
 
 ### 9.1. Pluggability scan
 
-Pluggability scan liên quan đến việc tìm metadata và thành phần tích hợp theo Servlet, trong đó có SCI và web fragments.
+Pluggability scanning handles finding Servlet integration metadata and components, including SCIs and web fragments.
 
-Nếu một thư viện cần SCI nhưng JAR bị loại khỏi phạm vi quét, initializer có thể không được phát hiện như mong đợi. Cần kiểm tra danh sách JAR được scan/skip và log khởi động.
+If a library supplies an SCI but its JAR is excluded from scanning, the initializer may not be discovered as expected. Check the scan/skip JAR lists and startup logs.
 
 ### 9.2. TLD scan
 
-JSP tag library sử dụng TLD metadata. Việc quét TLD có mục đích khác với pluggability scan.
+JSP tag libraries rely on TLD metadata. TLD scanning serves a different purpose than pluggability scanning.
 
-Không nên tắt mọi JAR scan chỉ để giảm thời gian startup nếu ứng dụng còn phụ thuộc vào JSP tag library, SCI hoặc web fragments.
+Do not disable all JAR scanning solely to speed up startup if the application still depends on JSP tag libraries, SCIs, or web fragments.
 
-### 9.3. JarScanFilter và tối ưu startup
+### 9.3. JarScanFilter and startup optimization
 
-Tomcat cho phép cấu hình các bộ lọc quét JAR. Tùy phiên bản, có thể dùng các thuộc tính liên quan đến JAR được bỏ qua hoặc bắt buộc quét cho từng loại scan.
+Tomcat allows configuring JAR scan filters. Depending on the version, properties control which JARs are skipped or forced to scan per scan type.
 
-Trước khi thay đổi danh sách scan:
+Before modifying scan lists:
 
-1. Xác định JAR nào cung cấp SCI hoặc web fragment.
-2. Xác định JAR nào chứa TLD cần thiết cho JSP.
-3. Kiểm tra cấu hình JarScanner/JarScanFilter của Context.
-4. Kiểm tra các thuộc tính scan trong cấu hình Tomcat.
-5. Thử deploy và kiểm tra log để xác nhận thành phần vẫn được khám phá.
-6. So sánh thời gian startup trước và sau thay đổi.
+1. Identify which JARs provide SCIs or web fragments.
+2. Identify which JARs contain TLDs needed by JSPs.
+3. Inspect the Context's `JarScanner`/`JarScanFilter` configuration.
+4. Review scan properties in Tomcat configuration.
+5. Test deployment and check logs to verify components are still discovered.
+6. Compare startup times before and after changes.
 
-Không nên sao chép một danh sách skip rộng từ môi trường khác mà chưa xác định dependency của ứng dụng. Việc loại nhầm một JAR có thể khiến framework không đăng ký Servlet hoặc Filter.
+Never copy a broad skip list from another environment without auditing your application's dependencies. Excluding the wrong JAR can silently prevent frameworks from registering Servlets or Filters.
 
-## 10. Ví dụ hoàn chỉnh: tự động đăng ký Health Servlet
+## 10. Complete example: auto-registering a Health Servlet
 
-Ví dụ sau sử dụng Jakarta Servlet API và phù hợp với ứng dụng nhắm đến Tomcat 10.1.
+The following example uses the Jakarta Servlet API and targets Tomcat 10.1.
 
-### 10.1. Cấu trúc thư viện
+### 10.1. Library structure
 
 ~~~text
 health-bootstrap.jar
@@ -618,7 +618,7 @@ public class HealthCheckInitializer
 }
 ~~~
 
-### 10.4. Servlet sử dụng danh sách extension
+### 10.4. Servlet consuming the extension list
 
 ~~~java
 package com.example.bootstrap;
@@ -658,9 +658,9 @@ public class HealthServlet extends HttpServlet {
 }
 ~~~
 
-### 10.5. Đóng gói và triển khai
+### 10.5. Packaging and deployment
 
-Đưa JAR vào classpath của ứng dụng, ví dụ:
+Place the JAR on the application's classpath, for example:
 
 ~~~text
 orders.war
@@ -669,149 +669,148 @@ orders.war
         └── health-bootstrap.jar
 ~~~
 
-Khi Tomcat deploy ứng dụng, container khám phá provider file, nạp HealthCheckInitializer, tìm các class phù hợp với @HandlesTypes và gọi onStartup.
+When Tomcat deploys the application, the container discovers the provider file, loads `HealthCheckInitializer`, finds classes matching `@HandlesTypes`, and calls `onStartup`.
 
-SCI đăng ký HealthServlet với mapping **/internal/health**. Sau khi Context hoàn tất khởi tạo, request đến endpoint này có thể được xử lý bởi servlet đã đăng ký.
+The SCI registers `HealthServlet` mapped to **/internal/health**. Once the Context finishes initialization, requests to this endpoint are served by the registered Servlet.
 
-Ví dụ này minh họa luồng bootstrap. Trong hệ thống production, endpoint health cần được bảo vệ theo chính sách truy cập, tránh làm lộ thông tin nội bộ và nên phân biệt liveness với readiness nếu kiến trúc triển khai yêu cầu.
+This example illustrates the bootstrap flow. In production systems, health endpoints must be protected by access policies, avoid exposing internal details, and distinguish liveness from readiness if required by the deployment architecture.
 
-## 11. Vòng đời và giới hạn của SCI
+## 11. SCI lifecycle and limitations
 
-SCI là thành phần bootstrap, không phải nơi xử lý request thông thường.
+SCI is a bootstrap mechanism, not a regular request-handling component.
 
-| Giai đoạn | SCI có thể làm gì? |
+| Phase | What can SCI do? |
 |---|---|
-| Container đang khởi tạo Context | Được gọi onStartup |
-| Đang cấu hình ứng dụng | Đăng ký Servlet, Filter, Listener và metadata được ServletContext hỗ trợ |
-| ServletContext đã initialized | Không còn được phép thêm thành phần động |
-| Ứng dụng đang phục vụ request | SCI không được gọi lại cho từng request |
-| Context dừng hoặc redeploy | SCI không phải callback destroy; Listener và cơ chế lifecycle khác xử lý việc dọn dẹp |
+| Container initializing Context | `onStartup` is invoked |
+| Configuring application | Register Servlets, Filters, Listeners, and metadata supported by `ServletContext` |
+| `ServletContext` initialized | Dynamic component registration is no longer permitted |
+| Application serving requests | SCI is not invoked again per request |
+| Context stopping or redeploying | SCI has no destroy callback; Listeners and other lifecycle mechanisms handle cleanup |
 
-Không có phương thức onShutdown trong ServletContainerInitializer. Nếu framework cần giải phóng tài nguyên khi Context dừng, hãy đăng ký ServletContextListener hoặc dùng lifecycle callback phù hợp.
+There is no `onShutdown` method in `ServletContainerInitializer`. If a framework needs to release resources when the Context stops, register a `ServletContextListener` or use an appropriate lifecycle callback.
 
-Không nên tạo thread nền trong SCI rồi bỏ mặc khi ứng dụng redeploy. Nếu tạo executor, scheduler hoặc resource riêng, cần có thành phần lifecycle sở hữu nó và shutdown đúng lúc.
+Do not spawn background threads inside an SCI and abandon them across redeploys. If creating executors, schedulers, or custom resources, assign a lifecycle owner to shut them down cleanly.
 
-## 12. Lỗi thường gặp khi SCI không được gọi
+## 12. Common errors when SCI is not invoked
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| SCI không chạy | Thiếu provider file | Kiểm tra META-INF/services trong JAR |
-| SCI không chạy trên Tomcat 10+ | Provider file còn dùng javax namespace | Kiểm tra tên file jakarta.servlet.ServletContainerInitializer |
-| ClassNotFoundException | Thiếu class hoặc dependency | Kiểm tra WEB-INF/lib, WEB-INF/classes và classloader |
-| NoClassDefFoundError hoặc LinkageError | Thư viện dùng Servlet API không tương thích | Kiểm tra javax/jakarta và phiên bản dependency |
-| onStartup nhận null | Không tìm thấy class phù hợp với @HandlesTypes | Kiểm tra type, annotation, retention và phạm vi scan |
-| Thiếu một số extension class | JAR bị skip hoặc class không nằm trong phạm vi ứng dụng | Kiểm tra JarScanner và classpath |
-| Ứng dụng startup thất bại | Exception trong onStartup | Đọc stack trace trong log Context |
-| Servlet không xuất hiện | addServlet trả null hoặc đăng ký không hoàn tất | Kiểm tra servlet name và log |
-| URL trả 404 | Mapping chưa được thêm hoặc bị xung đột | Kiểm tra kết quả addMapping và context path |
-| Filter không chạy | Filter mapping hoặc dispatcher type sai | Kiểm tra addMappingForUrlPatterns |
-| Startup chậm | Quét quá nhiều JAR hoặc @HandlesTypes rộng | Kiểm tra scan configuration và thời gian deploy |
-| Ứng dụng lỗi sau redeploy | SCI giữ static reference hoặc resource không được dọn | Kiểm tra classloader leak và lifecycle cleanup |
+| SCI does not run | Missing provider file | Inspect `META-INF/services` inside JAR |
+| SCI does not run on Tomcat 10+ | Provider file still uses `javax` namespace | Check filename `jakarta.servlet.ServletContainerInitializer` |
+| `ClassNotFoundException` | Missing class or dependency | Check `WEB-INF/lib`, `WEB-INF/classes`, and classloader |
+| `NoClassDefFoundError` or `LinkageError` | Library built against incompatible Servlet API | Check `javax`/`jakarta` and dependency versions |
+| `onStartup` receives `null` | No classes found matching `@HandlesTypes` | Check target type, annotation, retention, and scan scope |
+| Some extension classes missing | JAR skipped or class outside application scope | Inspect `JarScanner` and classpath |
+| Application fails startup | Exception thrown in `onStartup` | Read stack trace in Context logs |
+| Servlet does not appear | `addServlet` returned `null` or registration incomplete | Check servlet name and logs |
+| URL returns 404 | Mapping not added or conflicted | Check `addMapping` result and context path |
+| Filter does not run | Incorrect Filter mapping or dispatcher type | Check `addMappingForUrlPatterns` |
+| Slow startup | Scanning too many JARs or overly broad `@HandlesTypes` | Review scan configuration and deploy timing |
+| App breaks after redeploy | SCI retains static references or uncleaned resources | Check for classloader leaks and lifecycle cleanup |
 
-### 12.1. Kiểm tra provider file trong JAR
+### 12.1. Inspecting the provider file inside the JAR
 
-Có thể kiểm tra nội dung JAR bằng công cụ JDK:
+You can inspect JAR contents using JDK tools:
 
 ~~~bash
 jar tf health-bootstrap.jar
 ~~~
 
-Kết quả cần có:
+Expected output includes:
 
 ~~~text
 META-INF/services/jakarta.servlet.ServletContainerInitializer
 com/example/bootstrap/HealthCheckInitializer.class
 ~~~
 
-Đọc nội dung provider file để xác nhận tên class chính xác và kiểm tra class có nằm trong JAR hoặc classpath mà ứng dụng truy cập được.
+Read the provider file contents to verify the exact class name and confirm the class resides in the JAR or an accessible classpath location.
 
-### 12.2. Kiểm tra log startup
+### 12.2. Checking startup logs
 
-Nếu SCI không được gọi:
+If the SCI is not called:
 
-1. Xác nhận ứng dụng deploy đúng WAR.
-2. Xác nhận JAR nằm trong WEB-INF/lib hoặc classpath phù hợp.
-3. Xác nhận provider resource có đúng tên và nội dung.
-4. Xác nhận implementation dùng đúng Servlet namespace.
-5. Kiểm tra JAR có bị loại khỏi pluggability scan.
-6. Kiểm tra lỗi class loading và exception trong quá trình khởi tạo.
-7. Kiểm tra SCI có được gọi nhưng không tìm thấy class phù hợp hay không.
+1. Verify the application deployed the right WAR.
+2. Verify the JAR sits in `WEB-INF/lib` or the appropriate classpath.
+3. Verify the provider resource has the exact name and content.
+4. Verify the implementation uses the right Servlet namespace.
+5. Check whether the JAR was excluded from pluggability scanning.
+6. Check for class loading errors and initialization exceptions.
+7. Verify whether the SCI was called but received an empty/null `Set<Class<?>>`.
 
-Phân biệt hai tình huống: **SCI không được phát hiện** và **SCI được gọi nhưng Set<Class<?>> rỗng**. Hai tình huống này có nguyên nhân và cách xử lý khác nhau.
+Distinguish two distinct cases: **SCI was not discovered** vs. **SCI was called with an empty `Set<Class<?>>`**. Both have different causes and remedies.
 
-## 13. Hiệu năng và bảo mật khi dùng SCI
+## 13. Performance and security when using SCI
 
-### 13.1. Giữ onStartup ngắn
+### 13.1. Keep onStartup short
 
-SCI chạy trong giai đoạn startup của Context. Nếu thực hiện truy vấn database, gọi HTTP service hoặc tải cấu hình từ hệ thống bên ngoài trong onStartup, thời gian deploy có thể tăng và ứng dụng có thể không khởi động khi dependency gặp sự cố.
+SCI runs during Context initialization. Performing database queries, HTTP calls, or loading external configuration inside `onStartup` increases deploy duration and can prevent the application from starting if dependencies fail.
 
-Nên giới hạn công việc ở việc khám phá metadata và đăng ký thành phần. Các kết nối hoặc kiểm tra phụ thuộc bên ngoài cần có timeout, xử lý lỗi và lifecycle phù hợp.
+Limit work to discovering metadata and registering components. Any external dependency checks or connections require timeouts, error handling, and proper lifecycle management.
 
-### 13.2. Hạn chế quét class quá rộng
+### 13.2. Avoid overly broad class scanning
 
-@HandlesTypes có thể khiến container phải quét và kiểm tra nhiều class. Nếu ứng dụng có nhiều JAR, quá trình này có thể làm tăng thời gian khởi động và chi phí nạp class.
+`@HandlesTypes` can force the container to scan and inspect many classes. In applications with numerous JARs, this increases startup time and class-loading overhead.
 
-Hãy chỉ yêu cầu type hoặc annotation cần thiết, giữ classpath gọn và cấu hình JarScanner có chủ đích.
+Request only necessary types or annotations, keep the classpath lean, and configure `JarScanner` purposefully.
 
-### 13.3. Kiểm soát dependency
+### 13.3. Control dependencies
 
-SCI có thể được cung cấp bởi thư viện bên thứ ba. Chỉ đưa các thư viện đáng tin cậy vào WEB-INF/lib vì SCI có thể chạy code trong quá trình khởi động ứng dụng với quyền của tiến trình Tomcat.
+SCIs can be bundled by third-party libraries. Place only trusted libraries in `WEB-INF/lib`, because an SCI executes code during application startup under the Tomcat process's privileges.
 
-Kiểm tra nguồn gốc dependency, phiên bản, lỗ hổng bảo mật và hành vi bootstrap trước khi triển khai.
+Audit dependency provenance, versions, security vulnerabilities, and bootstrap behavior prior to deployment.
 
-### 13.4. Tránh giữ classloader qua redeploy
+### 13.4. Avoid pinning classloaders across redeploys
 
-Nếu SCI lưu Class, ServletContext hoặc object của ứng dụng vào static field thuộc classloader dùng chung, reference đó có thể giữ classloader cũ sau redeploy.
+If an SCI stores `Class`, `ServletContext`, or application objects in a static field belonging to a shared classloader, that reference can pin the old classloader after redeploy.
 
-Giữ state theo Context, giải phóng listener/executor khi Context dừng và tránh đăng ký callback toàn cục mà không có cơ chế hủy.
+Scope state to the Context, release listeners/executors when the Context stops, and avoid registering global callbacks without deregistration hooks.
 
-## 14. SCI và framework bootstrap
+## 14. SCI and framework bootstrap
 
-Nhiều framework sử dụng SCI để tích hợp với servlet container. Một thư viện có thể dùng SCI để:
+Many frameworks rely on SCI to integrate with servlet containers. A library can use SCI to:
 
-- Khám phá class được đánh dấu bằng annotation.
-- Tìm extension triển khai một interface.
-- Đăng ký DispatcherServlet hoặc Servlet trung tâm.
-- Đăng ký Filter phục vụ security, encoding hoặc request context.
-- Đăng ký Listener quản lý lifecycle.
-- Tạo cấu hình runtime ban đầu cho framework.
+- Discover classes marked with annotations.
+- Locate extensions implementing an interface.
+- Register a `DispatcherServlet` or central front Servlet.
+- Register Filters for security, encoding, or request context.
+- Register Listeners managing lifecycles.
+- Create initial runtime configurations for the framework.
 
-Trong hệ sinh thái Jakarta, một số framework có thể kết hợp SCI với web fragments và annotations. Người vận hành Tomcat không cần biết mọi chi tiết nội bộ của framework, nhưng cần biết nơi kiểm tra khi framework không bootstrap: provider file, JAR scan, classloader, namespace và log khởi động.
+In the Jakarta ecosystem, frameworks may combine SCI with web fragments and annotations. Tomcat operators do not need to know every internal framework detail, yet should know where to check when a framework fails to bootstrap: provider files, JAR scanning, classloaders, namespaces, and startup logs.
 
-Không nên tự thêm một Servlet hoặc Filter có cùng tên/mapping với thành phần framework đã đăng ký nếu chưa hiểu thứ tự và quy tắc xung đột.
+Do not manually add a Servlet or Filter with the same name/mapping as a framework-registered component without understanding ordering and conflict rules.
 
-## 15. Checklist triển khai SCI trên Tomcat
+## 15. Checklist for deploying SCI on Tomcat
 
-Trước khi đưa thư viện có SCI vào môi trường triển khai, kiểm tra:
+Before shipping a library with an SCI to a deployment environment, verify:
 
-1. Class implementation có triển khai đúng ServletContainerInitializer của namespace mục tiêu không?
-2. Provider file có đúng đường dẫn và tên interface không?
-3. Provider file có tên class đầy đủ, đúng package không?
-4. Class và dependency có nằm trong classpath mà ứng dụng truy cập được không?
-5. @HandlesTypes có trỏ đến type hoặc annotation đúng không?
-6. Logic xử lý Set<Class<?>> có chấp nhận null, interface và abstract class không?
-7. Các đăng ký Servlet/Filter có kiểm tra kết quả null và mapping conflict không?
-8. SCI có đăng ký thành phần trước khi ServletContext initialized không?
-9. JarScanner có vô tình bỏ qua thư viện cần thiết không?
-10. Có phân biệt pluggability scan với TLD scan không?
-11. Có kiểm tra tương thích javax/jakarta theo phiên bản Tomcat không?
-12. onStartup có tránh I/O kéo dài và xử lý lỗi rõ ràng không?
-13. Có lifecycle cleanup cho executor, thread hoặc resource được tạo không?
-14. Log startup có ghi nhận thành công và số extension được khám phá không?
+1. Does the implementation class implement `ServletContainerInitializer` from the target namespace?
+2. Does the provider file have the right path and interface name?
+3. Does the provider file specify the exact fully qualified class name?
+4. Are the class and its dependencies on the application-accessible classpath?
+5. Does `@HandlesTypes` point to the right type or annotation?
+6. Does the `Set<Class<?>>` processing logic tolerate `null`, interfaces, and abstract classes?
+7. Do Servlet/Filter registrations check for `null` return values and mapping conflicts?
+8. Does the SCI complete registrations before `ServletContext` is initialized?
+9. Is `JarScanner` accidentally skipping a required library?
+10. Are pluggability scanning and TLD scanning properly distinguished?
+11. Is `javax`/`jakarta` compatibility verified against the Tomcat version?
+12. Does `onStartup` avoid long I/O and handle errors explicitly?
+13. Is lifecycle cleanup in place for created executors, threads, or resources?
+14. Do startup logs record success and the count of discovered extensions?
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-**ServletContainerInitializer** là điểm mở rộng bootstrap của Servlet container. Java Service Provider mechanism giúp Tomcat tìm implementation; **@HandlesTypes** yêu cầu khám phá các class phù hợp; **onStartup** cho phép SCI đăng ký Servlet, Filter, Listener và cấu hình ứng dụng thông qua ServletContext.
+**ServletContainerInitializer** is the bootstrap extension point of a Servlet container. The Java Service Provider mechanism enables Tomcat to locate implementations; **@HandlesTypes** requests discovery of matching classes; **onStartup** allows the SCI to register Servlets, Filters, Listeners, and application configuration via `ServletContext`.
 
-- SCI được phát hiện bằng provider file trong META-INF/services.
-- Provider file phải khớp namespace javax hoặc jakarta của Tomcat.
-- @HandlesTypes hỗ trợ khám phá class theo type hoặc annotation.
-- Set<Class<?>> có thể null và không nên được giả định chỉ chứa class cụ thể có thể khởi tạo.
-- ServletContext chỉ cho phép đăng ký thành phần trong giai đoạn khởi tạo thích hợp.
-- SCI khác web.xml, annotations và web-fragment.xml, dù các cơ chế có thể phối hợp.
-- Tomcat JarScanner và cấu hình scan có thể ảnh hưởng khả năng khám phá thành phần.
-- Lỗi trong onStartup có thể làm ứng dụng không khởi động.
-- Tài nguyên được tạo trong startup cần có lifecycle cleanup khi Context dừng.
+- SCIs are discovered via provider files in `META-INF/services`.
+- Provider filenames must match Tomcat's `javax` or `jakarta` namespace.
+- `@HandlesTypes` supports class discovery by type or annotation.
+- `Set<Class<?>>` may be `null` and must not be assumed to contain only instantiable concrete classes.
+- `ServletContext` permits component registration only during the appropriate initialization phase.
+- SCI differs from `web.xml`, annotations, and `web-fragment.xml`, though these mechanisms can work together.
+- Tomcat `JarScanner` and scan configurations can affect component discovery.
+- Errors inside `onStartup` can prevent the application from starting.
+- Resources created during startup require lifecycle cleanup when the Context stops.
 
-Khi hiểu cơ chế khám phá và thời điểm gọi SCI, người phát triển có thể xây dựng thư viện tích hợp Tomcat gọn hơn, còn người vận hành có thể chẩn đoán lỗi startup, classloading và JAR scanning theo đúng ranh giới của servlet container.
-
+Understanding discovery mechanics and SCI invocation timing helps developers build cleaner Tomcat-integrating libraries and enables operators to diagnose startup, classloading, and JAR scanning issues accurately within container boundaries.

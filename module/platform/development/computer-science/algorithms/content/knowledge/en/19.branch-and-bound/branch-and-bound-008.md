@@ -1,312 +1,312 @@
-# Ảnh hưởng của thứ tự duyệt và độ chặt của cận
+# Impact of Traversal Order and Bound Tightness
 
-## 1. Một bài toán tối ưu, nhiều cây tìm kiếm khác nhau
+## 1. One Optimization Problem, Many Different Search Trees
 
-**Nhánh và cận (branch and bound, B&B)** là phương pháp tìm nghiệm tối ưu bằng cách phân nhánh các lựa chọn và dùng **cận có chứng minh** để loại những nhánh không thể cải thiện nghiệm tốt nhất đang có. Khác với quay lui chỉ dùng tính hợp lệ để cắt nhánh, B&B còn khai thác **giá trị mục tiêu**.
+**Branch and bound (B&B)** is a method for finding optimal solutions by branching over choices and using **proven bounds** to discard branches that cannot improve upon the best solution currently known. Unlike backtracking, which prunes only by feasibility, B&B also exploits **objective values**.
 
-Hai yếu tố thường quyết định hiệu quả thực tế:
+Two factors usually govern practical efficiency:
 
-1. **Thứ tự duyệt nhánh:** thử lựa chọn nào trước để nhanh tìm được một **nghiệm khả thi có giá trị tốt** (incumbent); nghiệm này sẽ giúp cắt những nhánh còn lại.
-2. **Độ chặt của cận:** tính **giới hạn tốt nhất có thể đạt** từ mỗi trạng thái sát tới đâu; cận càng chặt mà vẫn đúng thì càng dễ chứng minh một nhánh không thể vượt incumbent.
+1. **Branch traversal order:** which choice to try first in order to quickly find a **good feasible solution** (incumbent); this solution helps prune remaining branches.
+2. **Bound tightness:** how close the **best achievable limit** computed from each state is; the tighter the bound remains while still valid, the easier it is to prove a branch cannot beat the incumbent.
 
-Cần phân biệt rõ: thứ tự duyệt là **chiến lược tìm kiếm**, còn cận là **chứng cứ loại nhánh**. Thay đổi một trong hai có thể làm số nút duyệt chênh lệch rất lớn, nhưng nếu cận hợp lệ và thuật toán thực hiện đúng thì **giá trị tối ưu cuối cùng không đổi**.
+Distinguish clearly: traversal order is a **search strategy**, whereas a bound is **evidence for discarding branches**. Changing either can make visited node counts differ hugely, yet if the bound is valid and the algorithm executes properly, **the final optimal value never changes**.
 
-Bài dùng **ba lô 0/1** làm ví dụ hoàn chỉnh, sau đó rút ra nguyên tắc chung cho các bài tối ưu khác.
+This lesson uses **0/1 knapsack** as a complete example, then draws general principles for other optimization problems.
 
-## 2. Những thuật ngữ bắt buộc hiểu
+## 2. Essential Terminology
 
-Giả sử mục tiêu là **tối đa hóa** hàm F.
+Suppose the objective is **maximizing** a function F.
 
-- **Nghiệm khả thi (feasible solution):** thỏa mọi ràng buộc. Chỉ nghiệm khả thi mới được dùng để cập nhật giá trị tốt nhất.
-- **Incumbent / best:** giá trị của nghiệm khả thi tốt nhất đã tìm thấy tính tới thời điểm hiện tại. Với tối đa hóa, đây là **cận dưới toàn cục** cho giá trị tối ưu thật.
-- **Cận trên của một nút (upper bound, UB):** giá trị mà **mọi nghiệm hoàn chỉnh từ nút ấy không thể vượt**. UB có thể lớn hơn giá trị thực sự đạt được.
-- **Phân nhánh (branch):** tạo các trạng thái con bằng các lựa chọn như “lấy” hoặc “không lấy” một món.
-- **Cắt nhánh (prune):** bỏ toàn bộ cây con khi đã chứng minh không cần xét tiếp.
-- **Độ chặt (tightness):** mức độ gần của UB với giá trị tốt nhất thực sự có thể đạt trong cây con. UB nhỏ hơn thường **chặt hơn** đối với bài tối đa hóa, miễn vẫn là cận trên hợp lệ.
-- **Thứ tự duyệt (branch/node order):** quy tắc chọn nhánh con hoặc nút mở nào được xử lý trước.
+- **Feasible solution:** satisfies all constraints. Only feasible solutions may update the best value.
+- **Incumbent / best:** value of the best feasible solution found up to the current point. For maximization, this is a **global lower bound** on the true optimum.
+- **Node upper bound (UB):** a value that **no complete solution from that node can exceed**. UB can be higher than what is actually achievable.
+- **Branch:** generate child states via choices such as "take" or "skip" an item.
+- **Prune:** discard an entire subtree once it is proven unnecessary to explore further.
+- **Tightness:** how close UB is to the true best value achievable in the subtree. Smaller UB is usually **tighter** for maximization, provided it remains a valid upper bound.
+- **Traversal order (branch/node order):** rule choosing which child branch or open node is processed first.
 
-Đối với **tối đa hóa và chỉ cần một nghiệm tối ưu**:
+For **maximization when only one optimal solution is needed**:
 
 \[
-\boxed{UB(node)\le best\quad\Longrightarrow\quad \text{cắt toàn bộ cây con}.}
+\boxed{UB(node)\le best\quad\Longrightarrow\quad \text{prune entire subtree}.}
 \]
 
-Bởi không có nghiệm nào trong cây con vượt best, nên bỏ cây con này không thể làm mất **một nghiệm có giá trị tốt hơn**.
+Because no solution in the subtree exceeds `best`, discarding this subtree cannot lose **a solution with a better value**.
 
-Nếu đề yêu cầu **tất cả nghiệm đồng tối ưu**, điều kiện cắt khi bằng nhau phải được xét lại: UB=best vẫn có thể chứa những nghiệm khác cũng đạt best. Với trường hợp ấy, chỉ cắt chắc chắn khi UB<best (hoặc khi có chứng cứ mạnh hơn không chứa nghiệm mới cần xuất).
+If the problem requires **all tied optimal solutions**, the equality pruning condition must be revisited: `UB=best` can still contain other solutions achieving `best`. In that case, prune strictly only when `UB<best` (or when stronger evidence rules out new solutions to output).
 
-**Chưa có incumbent hữu ích?** Trên bài tối đa hóa có nghiệm rỗng hợp lệ giá trị 0, ta có thể đặt best=0. Với bài không có nghiệm khả thi rõ ràng từ đầu, không được tự khởi tạo best thành một giá trị như thể đã có nghiệm; phải dùng trạng thái “chưa có incumbent” hoặc khởi tạo bằng một nghiệm khả thi thật.
+**No useful incumbent yet?** In a maximization problem where the empty solution with value 0 is valid, we can initialize `best=0`. For problems lacking an obvious initial feasible solution, never arbitrarily initialize `best` as if a solution existed; use a "no incumbent yet" state or initialize from an actual feasible solution.
 
-## 3. Đặc tả ba lô 0/1
+## 3. 0/1 Knapsack Specification
 
-Có n món hàng, mỗi món i có:
-- Trọng lượng nguyên **w[i]>0**.
-- Giá trị nguyên **v[i]≥0**.
-- Chỉ được lấy **tối đa một lần**.
+There are n items, each item i having:
+- Integer weight **`w[i]>0`**.
+- Integer value **`v[i]≥0`**.
+- Can be taken **at most once**.
 
-Ba lô có sức chứa nguyên **W≥0**. Tìm tập chỉ số S thỏa:
+The knapsack has integer capacity **`W≥0`**. Find an index set S satisfying:
 
 \[
 \sum_{i\in S}w_i\le W
 \]
 
-để tối đa hóa:
+to maximize:
 
 \[
 \sum_{i\in S}v_i.
 \]
 
-**Tập rỗng luôn hợp lệ**, trọng lượng 0, giá trị 0. Đây là lý do có thể khởi tạo best=0 trong chương trình minh họa.
+**The empty set is always valid**, weight 0, value 0. This is why `best=0` can be initialized in the demo program.
 
-Ví dụ dùng xuyên suốt (chỉ số món theo dữ liệu gốc, 0-based):
+Running example (original 0-based item indices):
 
-| ID | Trọng lượng w | Giá trị v | Mật độ v/w |
+| ID | Weight w | Value v | Density v/w |
 |---:|---:|---:|---:|
-| 0 | 2 | 3 | 1,500 |
-| 1 | 3 | 4 | 1,333 |
-| 2 | 4 | 5 | 1,250 |
-| 3 | 5 | 8 | 1,600 |
-| 4 | 9 | 10 | 1,111 |
-| 5 | 7 | 9 | 1,286 |
-| 6 | 6 | 11 | 1,833 |
-| 7 | 3 | 3 | 1,000 |
+| 0 | 2 | 3 | 1.500 |
+| 1 | 3 | 4 | 1.333 |
+| 2 | 4 | 5 | 1.250 |
+| 3 | 5 | 8 | 1.600 |
+| 4 | 9 | 10 | 1.111 |
+| 5 | 7 | 9 | 1.286 |
+| 6 | 6 | 11 | 1.833 |
+| 7 | 3 | 3 | 1.000 |
 
-Sức chứa W=**15**, tổng giá trị tất cả món là **53**. Một nghiệm tối ưu là các món **[2,3,6]**, trọng lượng 4+5+6=15 và giá trị 5+8+11=**24**.
+Capacity `W=15`, sum of all item values is **53**. An optimal solution is items **[2,3,6]**, weight `4+5+6=15` and value `5+8+11=24`.
 
-Giá trị tối ưu bằng 24 sẽ được tìm thấy trong cả bốn cấu hình bên dưới. **Thứ tự duyệt không thay đổi bài toán**, chỉ thay đổi trình tự gặp các nghiệm và khả năng cắt nhánh.
+The optimal value 24 will be found across all four configurations below. **Traversal order does not change the problem**, only the order in which solutions are encountered and how much pruning occurs.
 
-## 4. Cây quyết định và trạng thái tìm kiếm
+## 4. Decision Tree and Search State
 
-Trong bài ba lô, tại mỗi tầng ta quyết định đối với một món:
-- **TAKE:** chọn món ấy nếu trọng lượng còn lại đủ.
-- **SKIP:** không chọn món ấy.
+In knapsack, at each level we decide on one item:
+- **TAKE:** choose that item if remaining weight suffices.
+- **SKIP:** do not choose that item.
 
-Để thuận lợi khi tính cận fractional, các món được **sắp theo mật độ giá trị/trọng lượng v/w giảm dần**. Với ví dụ, thứ tự ID sau sắp là:
+To make fractional bound computation convenient, items are **sorted by descending value/weight density `v/w`**. In our example, the sorted ID order is:
 
 ~~~text
 [6, 3, 0, 1, 5, 2, 4, 7]
 ~~~
 
-Đây là thứ tự **xét món**, không phải thứ tự của đáp án theo ID gốc. Khi xuất tập món, có thể sắp chỉ số gốc tăng dần để kiểm tra dễ dàng.
+This is the **item consideration** order, not the original-ID answer order. When outputting the item set, original indices can be sorted ascending for easy inspection.
 
-Một trạng thái DFS gồm:
-- **index:** sắp quyết định món ở vị trí index trong dãy đã sắp; các món trước index đã quyết định.
-- **usedWeight:** tổng trọng lượng của những món đã TAKE.
-- **currentValue:** tổng giá trị những món đã TAKE.
-- **chosen:** các món đã TAKE để có thể khôi phục nghiệm.
-- **bestValue:** giá trị tốt nhất của một tập món **đã biết chắc khả thi**.
+A DFS state comprises:
+- **`index`:** about to decide the item at position `index` in the sorted array; items before `index` are already decided.
+- **`usedWeight`:** total weight of items marked TAKE.
+- **`currentValue`:** total value of items marked TAKE.
+- **`chosen`:** items marked TAKE so the solution can be reconstructed.
+- **`bestValue`:** best value of an item set **definitely known to be feasible**.
 
-Bất biến khi vào mỗi lời gọi dfs(index,usedWeight,currentValue): selected biểu diễn chính xác các món đã lấy trong **index món đầu**, tổng trọng lượng không vượt W và currentValue là tổng giá trị của chúng.
+Invariant on entering every `dfs(index,usedWeight,currentValue)` call: `selected` accurately represents items taken among the **first `index` items**, total weight does not exceed W, and `currentValue` is their exact value sum.
 
-Dù các món phía sau chưa quyết định, **tập selected hiện tại đã là một nghiệm khả thi**: chỉ cần SKIP toàn bộ phần còn lại. Vì vậy chương trình được phép cập nhật bestValue **ngay tại một nút trong**, không cần chờ tới lá. Điều này thường giúp có incumbent tốt sớm hơn.
+Even while later items remain undecided, **the current `selected` set is already a feasible solution**: simply SKIP everything remaining. Therefore the program may update `bestValue` **right at an internal node** without waiting for a leaf. This often yields a stronger incumbent earlier.
 
-Mỗi nhánh TAKE chỉ được tạo khi:
+A TAKE branch is generated only when:
 
 \[
 usedWeight+w[index]\le W.
 \]
 
-Nhánh SKIP luôn hợp lệ. Vì mỗi món được quyết định đúng một lần, cây không chứa cách lấy cùng một món nhiều lần.
+The SKIP branch is always valid. Since each item is decided exactly once, the tree never permits taking the same item twice.
 
-## 5. Cận trên phải an toàn trước khi bàn đến độ chặt
+## 5. Upper Bounds Must Be Safe Before Discussing Tightness
 
-Một cận trên U(s) của trạng thái s được gọi là **hợp lệ/admissible** nếu:
+An upper bound `U(s)` of state `s` is called **valid/admissible** if:
 
 \[
 \forall x\in Completions(s),\quad F(x)\le U(s).
 \]
 
-Nếu tính cận **quá thấp** so với một nghiệm hoàn chỉnh có thể đạt, thuật toán có thể cắt nhánh chứa nghiệm tối ưu và trả **kết quả sai**. Ngược lại, cận quá cao vẫn đúng, nhưng thường cắt được ít hơn.
+If a bound is computed **too low** relative to an achievable complete solution, the algorithm can prune the branch holding the optimum and return the **wrong answer**. Conversely, an overly high bound stays right, yet usually prunes less.
 
-Có hai lỗi đối nghịch:
-- **Cận yếu nhưng hợp lệ:** giảm hiệu quả, **không làm sai** kết quả.
-- **Cận “chặt” bằng cách ước lượng thiếu:** có thể nhanh hơn nhưng **không còn bảo đảm tối ưu**.
+Two opposite errors:
+- **Weak yet valid bound:** lowers efficiency, **never breaks** correctness.
+- **"Tight" bound via underestimation:** can run faster yet **loses optimality guarantees**.
 
-Độ chặt chỉ có ý nghĩa khi cận vẫn đáp ứng bất đẳng thức an toàn. Tính nhanh bằng một heuristic/greedy rồi lấy **giá trị của nghiệm tham lam** làm cận trên cho bài tối đa hóa thường **sai**: nghiệm tham lam là nghiệm khả thi, nên giá trị của nó chỉ là một **cận dưới** cho tối ưu, không phải cận trên.
+Tightness only matters while the bound still obeys the safety inequality. Estimating quickly via a heuristic/greedy and taking the **greedy solution's value** as a maximization upper bound is usually **wrong**: a greedy solution is feasible, so its value is only a **lower bound** on the optimum, not an upper bound.
 
-Ví dụ đơn giản: ba lô W=10 với các món (w=9,v=19), (w=5,v=10), (w=5,v=10). Chọn món có mật độ cao nhất trước có thể đạt 19, nhưng chọn hai món nặng 5 đạt **20**. Không được cắt mọi nhánh có giá trị “không quá 19” nếu 19 chỉ là giá trị của nghiệm tham lam, không phải một cận trên đã chứng minh.
+Simple example: knapsack `W=10` with items `(w=9,v=19)`, `(w=5,v=10)`, `(w=5,v=10)`. Taking the highest-density item first achieves 19, yet taking the two items of weight 5 achieves **20**. You cannot prune every branch "at most 19" if 19 is merely a greedy solution's value rather than a proven upper bound.
 
-## 6. Cận A: tổng mọi giá trị còn lại — dễ tính nhưng lỏng
+## 6. Bound A: Sum of All Remaining Values — Easy to Compute Yet Loose
 
-Với trạng thái đã lấy currentValue và đang xét món thứ index, giả sử suffixValue[index] là **tổng giá trị tất cả món chưa quyết định**:
+In a state with `currentValue` already taken and considering item `index`, let `suffixValue[index]` be the **sum of values of all undecided items**:
 
 \[
 suffixValue[index]=\sum_{j=index}^{n-1}v_j.
 \]
 
-Một cận trên đơn giản:
+A simple upper bound:
 
 \[
 \boxed{UB_{\text{suffix}}=currentValue+suffixValue[index].}
 \]
 
-Đây là cận hợp lệ khi **mọi giá trị v≥0**: dù không thể lấy hết tất cả món do giới hạn sức chứa, tổng giá trị thêm của một tập con không bao giờ vượt tổng giá trị của tất cả món còn lại.
+This bound is valid when **all values satisfy `v≥0`**: even if capacity prevents taking everything, the extra value of any subset never exceeds the sum of all remaining items.
 
-**Ưu điểm:** tính O(1) tại mỗi nút nếu đã tiền xử lý suffixValue, rất rẻ; không cần xem trọng lượng tại thời điểm tính cận.
+**Advantage:** `O(1)` per node once `suffixValue` is precomputed, very cheap; needs no weight inspection at bound time.
 
-**Nhược điểm:** bỏ qua sức chứa còn lại. Khi phần lớn món quá nặng, cận này vẫn giả sử lấy được toàn bộ, nên có thể **rất lỏng**.
+**Disadvantage:** ignores remaining capacity. When most items are too heavy, this bound still pretends all of them can be taken, making it **very loose**.
 
-Ở nút gốc của dữ liệu ví dụ:
+At the root of our sample data:
 
 \[
 UB_{\text{suffix}}=0+(3+4+5+8+10+9+11+3)=\boxed{53}.
 \]
 
-Trong khi tối ưu thật chỉ bằng 24. Nếu đã tìm được incumbent=24, cận 53 tại gốc chưa đủ để loại nhánh; ở các nút con, suffix có thể tiếp tục quá cao.
+Whereas the true optimum is only 24. Even if `incumbent=24` has been found, bound 53 at the root fails to prune; at child nodes, suffix can stay overly high.
 
-**Giới hạn áp dụng:** công thức này dựa vào v≥0. Nếu đầu vào cho giá trị âm mà vẫn cộng **mọi** giá trị còn lại, tổng ấy có thể thấp hơn giá trị của một lời giải bỏ các món âm, làm cận không hợp lệ. Khi cho giá trị âm phải điều chỉnh công thức (ví dụ cộng chỉ phần dương) và phân tích lại; chương trình minh họa đơn giản chọn **từ chối giá trị âm**.
+**Scope limit:** this formula relies on `v≥0`. If inputs allow negative values and you sum **all** remaining values, the sum can drop below a solution that skips negative items, invalidating the bound. With negative values, adjust the formula (e.g., sum only positive parts) and re-analyze; the simple demo chooses to **reject negative values**.
 
-## 7. Cận B: thư giãn ba lô thành bài toán được lấy phần món
+## 7. Bound B: Relaxing Knapsack to Allow Fractional Items
 
-### 7.1. Vì sao fractional knapsack tạo cận trên hợp lệ?
+### 7.1. Why Does Fractional Knapsack Yield a Valid Upper Bound?
 
-Trong bài ba lô 0/1 thật, mỗi món chỉ được lấy trọn hoặc bỏ. Để tính cận, ta tạm **nới lỏng**: với những món chưa quyết định, được phép lấy **một phần** của món cuối để vừa dung lượng còn lại.
+In real 0/1 knapsack, each item is either taken whole or skipped. To compute the bound, we temporarily **relax**: among undecided items, allow taking a **fraction** of the last item to fill remaining room.
 
-Khi đã cố định các món trước index, bài toán “fractional knapsack” của các món phía sau có **tập lựa chọn rộng hơn** bài toán 0/1. Vì vậy:
+With items before `index` fixed, the "fractional knapsack" over later items has a **broader choice set** than the 0/1 problem. Therefore:
 
 \[
-OPT_{\text{0/1 còn lại}}\le OPT_{\text{fractional còn lại}}.
+OPT_{\text{remaining 0/1}}\le OPT_{\text{remaining fractional}}.
 \]
 
-Nếu các món được sắp theo tỉ lệ v/w giảm dần, thuật toán lấy các món mật độ cao nhất cho đến khi hết sức chứa, rồi lấy **một phần** của món tiếp theo, đạt đúng tối ưu của bài toán fractional có giá trị không âm.
+When items are sorted by descending `v/w` ratio, the greedy algorithm taking highest-density items until full and then a **fraction** of the next item achieves the exact optimum of the non-negative-value fractional problem.
 
-Do đó:
+Hence:
 
 \[
 UB_{\text{fractional}}
-=currentValue+OPT_{\text{fractional còn lại}}
+=currentValue+OPT_{\text{remaining fractional}}
 \]
 
-là **cận trên hợp lệ** của mọi nghiệm 0/1 thuộc cây con hiện tại.
+is a **valid upper bound** on every 0/1 solution in the current subtree.
 
-**Cực kỳ quan trọng:** bước lấy phần món **chỉ diễn ra trong phép tính cận**, không phải lựa chọn thật. Nhánh TAKE của DFS vẫn lấy **cả món hoặc không lấy**.
+**Crucial note:** taking a fraction **occurs only inside bound calculation**, never as a real choice. DFS's TAKE branch still takes **the entire item or nothing**.
 
-### 7.2. Cách tính từ một nút
+### 7.2. Computing from a Node
 
-Giả sử dung lượng còn lại:
+Let remaining capacity be:
 
 \[
 remaining=W-usedWeight.
 \]
 
-Bắt đầu với bound=currentValue, rồi xét các món chưa quyết định theo mật độ giảm dần:
-- Nếu món j vừa remaining, cộng toàn bộ v[j], giảm remaining đi w[j].
-- Nếu món j nặng hơn remaining, cộng **remaining·v[j]/w[j]** rồi dừng.
-- Nếu remaining=0, không cộng gì nữa.
+Start with `bound=currentValue`, then scan undecided items in descending density order:
+- If item `j` fits `remaining`, add all of `v[j]` and decrease `remaining` by `w[j]`.
+- If item `j` is heavier than `remaining`, add **`remaining·v[j]/w[j]`** and stop.
+- If `remaining=0`, add nothing more.
 
-Giá trị fractional có thể không nguyên. Vì mọi nghiệm 0/1 có **giá trị nguyên**, ta có thể lấy **phần nguyên xuống** của cận fractional mà vẫn an toàn:
+The fractional value can be non-integer. Since every 0/1 solution has an **integer value**, we can safely take the **floor** of the fractional bound:
 
 \[
-OPT_{\text{0/1}}\le UB_{\text{fractional thực}}
+OPT_{\text{0/1}}\le UB_{\text{real fractional}}
 \Rightarrow
 OPT_{\text{0/1}}\le
-\left\lfloor UB_{\text{fractional thực}}\right\rfloor.
+\left\lfloor UB_{\text{real fractional}}\right\rfloor.
 \]
 
-Vì phần của những món đã lấy trọn là số nguyên, trong code có thể dùng phép chia nguyên **floor(remaining·v[j]/w[j])** ở món lấy một phần, không cần double. Điều này tránh lỗi làm tròn số thực khiến cận bị thấp hơn một đơn vị ngoài dự kiến.
+Because whole-item parts are integers, code can use integer division **`floor(remaining·v[j]/w[j])`** on the fractional item without `double`. This prevents floating-point rounding from unexpectedly dropping the bound by one unit.
 
-Với dữ liệu mẫu, ngay tại nút gốc W=15, thứ tự mật độ là [6,3,0,1,5,2,4,7]. Thư giãn lấy:
-- Món 6: w=6, v=11; còn 9.
-- Món 3: w=5, v=8; còn 4.
-- Món 0: w=2, v=3; còn 2.
-- Chỉ còn 2 đơn vị, lấy 2/3 món 1 (w=3,v=4), thu thêm 8/3.
+On our sample data right at the root `W=15`, density order is `[6,3,0,1,5,2,4,7]`. The relaxation takes:
+- Item 6: `w=6, v=11`; 9 left.
+- Item 3: `w=5, v=8`; 4 left.
+- Item 0: `w=2, v=3`; 2 left.
+- Only 2 units left; take 2/3 of item 1 (`w=3,v=4`), adding 8/3.
 
-Do đó:
+Hence:
 
 \[
-UB_{\text{fractional thực}}
+UB_{\text{real fractional}}
 =11+8+3+\frac{2\cdot4}{3}
 =24+\frac23.
 \]
 
-Vì nghiệm thật có giá trị nguyên:
+Since real solutions have integer values:
 
 \[
-\boxed{UB_{\text{fractional nguyên}}=24.}
+\boxed{UB_{\text{integer fractional}}=24.}
 \]
 
-So với cận suffix **53**, cận fractional **24** rất chặt — bằng giá trị tối ưu thật trong ví dụ này.
+Compared to suffix bound **53**, fractional bound **24** is very tight — equal to the true optimum in this example.
 
-### 7.3. Chứng minh fractional chặt không hơn cận suffix
+### 7.3. Proving Fractional Is No Looser Than Suffix
 
-Trong trường hợp giá trị không âm, bài toán fractional vẫn chỉ được lấy nhiều nhất 100% mỗi món còn lại. Tổng giá trị thu thêm không vượt tổng giá trị của tất cả các món ấy. Vì vậy tại mọi nút:
+With non-negative values, fractional knapsack still takes at most 100% of each remaining item. Added value never exceeds the sum of all those items' values. Thus at every node:
 
 \[
 UB_{\text{fractional}}\le UB_{\text{suffix}}.
 \]
 
-Một cận fractional đúng có khả năng cắt mạnh hơn cận suffix với cùng incumbent. Tuy vậy, nó **tốn thêm chi phí tính toán**: nếu mỗi lần gọi quét các món còn lại, mất O(n) thay vì O(1) của suffix.
+A valid fractional bound can prune more strongly than suffix for the same incumbent. However, it **costs more computation**: scanning remaining items on each call takes `O(n)` instead of suffix's `O(1)`.
 
-Do đó **cận chặt hơn không mặc nhiên làm chương trình chạy nhanh hơn** trên mọi đầu vào. Nó thường giảm số nút, nhưng phải so cả chi phí **tính cận**. Khi cây nhỏ hoặc cận rẻ đã cắt rất nhiều, việc tính cận đắt có thể không đáng.
+Therefore **a tighter bound does not automatically make the program faster** on all inputs. It usually reduces nodes, yet you must weigh **bound computation cost**. When trees are small or a cheap bound already prunes heavily, an expensive bound may not pay off.
 
-## 8. Thứ tự duyệt: TAKE trước và SKIP trước
+## 8. Traversal Order: TAKE-First vs. SKIP-First
 
-Với mỗi món ở vị trí index có hai nhánh con:
-- **TAKE-first:** thử lấy món trước (nếu vừa sức chứa), rồi thử không lấy.
-- **SKIP-first:** thử không lấy món trước, rồi thử lấy.
+At each item position `index`, there are two child branches:
+- **TAKE-first:** try taking the item first (if capacity allows), then skipping it.
+- **SKIP-first:** try skipping the item first, then taking it.
 
-Hai chế độ **không thay đổi tập nghiệm** hay điều kiện cắt, chỉ thay đổi **thứ tự tìm thấy các nghiệm khả thi** và mức bestValue tại những thời điểm thăm các nút.
+Both modes **leave the solution set** and pruning condition unchanged, altering only the **order in which feasible solutions are encountered** and `bestValue` at node visit times.
 
-### TAKE-first
+### TAKE-First
 
-Nếu món được ưu tiên có giá trị cao/mật độ cao, TAKE-first thường tạo nghiệm có giá trị tốt sớm, làm incumbent tăng nhanh. Khi incumbent cao, nhiều nút khác có UB≤best và bị cắt.
+When prioritized items have high value/density, TAKE-first tends to build high-value solutions early, raising the incumbent fast. Once the incumbent is high, many other nodes satisfy `UB≤best` and get pruned.
 
-Tuy nhiên, đây là **heuristic**: lấy món có mật độ cao sớm chưa chắc tạo nghiệm 0/1 tối ưu vì các món có kích thước không khớp sức chứa. Một món lớn có thể chặn bộ món nhỏ cho tổng giá trị cao hơn.
+However, this is a **heuristic**: taking high-density items early does not guarantee the 0/1 optimum because item sizes may mismatch capacity. One large item can block a combination of smaller items yielding higher total value.
 
-### SKIP-first
+### SKIP-First
 
-SKIP-first ban đầu thử nhiều tập ít món hoặc tập rỗng; incumbent có thể tăng chậm hơn. Khi best còn thấp, điều kiện UB≤best khó đạt, nên nhiều nút được thăm trước khi tìm thấy nghiệm tốt.
+SKIP-first initially explores sparse subsets or the empty set; the incumbent can rise more slowly. While `best` stays low, `UB≤best` rarely holds, so many nodes get visited before a strong solution appears.
 
-Nhưng SKIP-first **không luôn tệ**. Tùy dữ liệu, bỏ qua một món kém phù hợp trước có thể đưa thuật toán đến nghiệm tối ưu sớm hơn TAKE-first. Hiệu quả phụ thuộc cả **thứ tự sắp món**, **thứ tự nhánh**, **cận**, **nghiệm khởi tạo** và đặc trưng đầu vào.
+Yet SKIP-first is **not always worse**. Depending on the input, skipping an ill-fitting item early can lead to the optimal solution sooner than TAKE-first. Performance depends on **item sort order**, **branch order**, **bounds**, **initial solution**, and input characteristics.
 
-### Sắp món và chọn nhánh là hai trục điều khiển khác nhau
+### Item Ordering and Branch Selection Are Two Distinct Control Axes
 
-- Sắp món theo mật độ thay đổi **món nào được xét ở tầng nào**. Điều này cũng làm phép tính fractional bound rẻ hơn vì thứ tự mật độ đã sẵn sàng.
-- TAKE-first/SKIP-first quyết định **nhánh con nào đi trước** khi đã chọn món tại tầng đó.
-- Tìm nghiệm tham lam trước DFS để làm incumbent ban đầu là **một lựa chọn thứ ba**. Nếu dùng, phải kiểm tra nghiệm tham lam thực sự hợp lệ trước khi đưa giá trị của nó vào best.
+- Sorting items by density changes **which item is decided at which level**. It also makes fractional bound calculation cheaper because density order is already prepared.
+- TAKE-first / SKIP-first determines **which child branch runs first** once that level's item is chosen.
+- Finding a greedy solution before DFS as an initial incumbent is **a third option**. If used, verify the greedy solution is genuinely feasible before placing its value into `best`.
 
-Không được đánh đồng “tham lam” với “B&B”: tham lam có thể giúp tìm incumbent, còn B&B chứng minh tối ưu nhờ **khám phá đủ nhánh hoặc cắt bằng cận hợp lệ**.
+Never equate "greedy" with "B&B": greedy can help find an incumbent, whereas B&B proves optimality by **exploring enough branches or pruning with valid bounds**.
 
-## 9. So sánh bốn cấu hình trên cùng một bộ dữ liệu
+## 9. Comparing Four Configurations on the Same Dataset
 
-Dùng W=15, w=[2,3,4,5,9,7,6,3], v=[3,4,5,8,10,9,11,3], và **cùng thứ tự sắp món theo mật độ**.
+Using `W=15`, `w=[2,3,4,5,9,7,6,3]`, `v=[3,4,5,8,10,9,11,3]`, and **the same density-sorted item order**.
 
-Giữ cố định:
-- Nghiệm ban đầu là tập rỗng, best=0.
-- DFS đi theo các món đã sắp.
-- Cập nhật incumbent ngay khi **currentValue>best** ở bất kỳ nút khả thi.
-- Cắt khi **UB≤best**, vì chỉ cần **một** nghiệm tối ưu.
-- Ghi kết quả theo chỉ số ID ban đầu đã sắp tăng.
-- Nhánh TAKE không vừa sức chứa **không tạo lời gọi dfs**, và chỉ số thống kê visited chỉ tăng khi thật sự vào dfs.
+Hold fixed:
+- Initial solution is the empty set, `best=0`.
+- DFS proceeds through sorted items.
+- Update incumbent immediately when **`currentValue>best`** at any feasible node.
+- Prune when **`UB≤best`**, since only **one** optimal solution is needed.
+- Record result in ascending original ID order.
+- An over-capacity TAKE branch **does not spawn a `dfs` call**, and `visited` increments only upon actually entering `dfs`.
 
-| Cận | Nhánh ưu tiên | Nút DFS đã thăm | Nút bị cắt | Lá hoàn chỉnh | Lần cải thiện best | Kết quả |
+| Bound | Priority branch | Visited DFS nodes | Pruned nodes | Complete leaves | Best improvements | Result |
 |---|---|---:|---:|---:|---:|---|
-| Tổng giá trị còn lại (suffix) | TAKE trước | **122** | 32 | 5 | 5 | 24 |
-| Tổng giá trị còn lại (suffix) | SKIP trước | **167** | 23 | 29 | 12 | 24 |
-| Fractional relaxation | TAKE trước | **21** | 4 | 2 | 5 | 24 |
-| Fractional relaxation | SKIP trước | **93** | 20 | 17 | 12 | 24 |
+| Sum of remaining values (suffix) | TAKE first | **122** | 32 | 5 | 5 | 24 |
+| Sum of remaining values (suffix) | SKIP first | **167** | 23 | 29 | 12 | 24 |
+| Fractional relaxation | TAKE first | **21** | 4 | 2 | 5 | 24 |
+| Fractional relaxation | SKIP first | **93** | 20 | 17 | 12 | 24 |
 
-**Cách đọc bảng:**
-- Giữ cận suffix, đổi **SKIP→TAKE** làm số nút thăm giảm từ 167 xuống 122 trên dữ liệu này.
-- Giữ thứ tự TAKE-first, đổi **suffix→fractional** làm số nút giảm từ 122 xuống 21.
-- Giữ thứ tự SKIP-first, đổi cận suffix→fractional làm số nút giảm từ 167 xuống 93.
-- **Cả bốn đều trả giá trị 24**, một tập món tối ưu [2,3,6].
+**How to read the table:**
+- Holding suffix bound fixed, switching **SKIP→TAKE** drops visited nodes from 167 to 122 on this dataset.
+- Holding TAKE-first fixed, switching **suffix→fractional** drops visited nodes from 122 to 21.
+- Holding SKIP-first fixed, switching suffix→fractional drops nodes from 167 to 93.
+- **All four return value 24**, with optimal item set `[2,3,6]`.
 
-**Không so sánh “số nút bị cắt” một cách đơn lẻ.** Cận fractional TAKE-first chỉ báo 4 nút bị cắt, ít hơn 32 của suffix TAKE-first, nhưng tổng số nút thăm **ít hơn rất nhiều**: nhiều nhánh đã bị cắt cao trong cây nên các nút phía dưới **không hề được thăm** và không thể được đếm thêm là “nút cắt”.
+**Do not compare "pruned nodes" in isolation.** Fractional TAKE-first reports only 4 pruned nodes, fewer than 32 for suffix TAKE-first, because its total visited nodes are **much smaller**: many branches were pruned high up in the tree, so nodes underneath **were never visited** and could not be counted as "pruned nodes."
 
-**Không nhầm visited với thời gian chạy thực tế:** mỗi nút dùng cận suffix mất O(1) cho bound, còn fractional có thể mất O(n) cho bound. Bảng đo **các nút**, không phải milliseconds; muốn kết luận hiệu năng tuyệt đối cần benchmark thời gian trên bộ dữ liệu và môi trường cụ thể.
+**Do not confuse `visited` with actual runtime:** each node with suffix bound takes `O(1)` for bound, while fractional can take `O(n)`. The table measures **nodes**, not milliseconds; to draw absolute speed conclusions, benchmark wall-clock time on specific datasets and environments.
 
-**Không nhầm leaves với số nghiệm hợp lệ:** chương trình có thể cập nhật incumbent ở **nút trong**, và có thể cắt nhánh khi UB==best trước khi đi tới lá. Vì vậy “số lá đã đến” không phải số nghiệm được xét và thậm chí có thể bằng 0 trong một bài có nghiệm tối ưu đã biết.
+**Do not confuse `leaves` with valid solutions:** the program can update the incumbent at **internal nodes**, and prune branches when `UB==best` before reaching leaves. Thus "leaves reached" is not the number of solutions examined and can even be 0 in a problem whose optimum is already known.
 
-## 10. Thuật toán DFS kết hợp incumbent và cận
+## 10. DFS Algorithm Combining Incumbent and Bound
 
-Giả mã cho bài tối đa hóa:
+Pseudocode for maximization:
 
 ~~~text
 search(index, usedWeight, currentValue):
     visited++
 
-    // Tập các món đã lấy là một nghiệm khả thi.
+    // Selected item set is already a feasible solution.
     if currentValue > bestValue:
         bestValue = currentValue
         bestChoice = snapshot(selected)
@@ -328,38 +328,38 @@ search(index, usedWeight, currentValue):
         tryTake(index)
 ~~~
 
-Trong tryTake, chỉ đi sâu khi món vừa dung lượng còn lại; khi đi sâu, đánh dấu selected[index]=true, gọi search(index+1,...), rồi **hoàn tác**. Trong trySkip, selected[index] vẫn false và gọi search(index+1,...).
+In `tryTake`, descend only when the item fits remaining capacity; when descending, mark `selected[index]=true`, call `search(index+1,...)`, and then **undo**. In `trySkip`, `selected[index]` stays false and call `search(index+1,...)`.
 
-**Bất biến:** ở đầu mọi lời gọi, bestValue là giá trị của một nghiệm khả thi đã tìm được; do đó bestValue **không bao giờ giảm**. Nếu cắt vì UB≤bestValue, không có nghiệm chưa xét trong cây con có thể tăng bestValue. Vì vậy cắt nhánh là an toàn cho mục tiêu tìm **một nghiệm tối ưu**.
+**Invariant:** at the start of every call, `bestValue` is the value of a feasible solution already found; hence `bestValue` **never decreases**. When pruning due to `UB≤bestValue`, no unexplored solution in the subtree can increase `bestValue`. Therefore pruning is safe for finding **one optimal solution**.
 
-### Vì sao cập nhật ở nút trong không sai?
+### Why Isn't Updating at Internal Nodes Wrong?
 
-Tập đã chọn từ các món trước index luôn có thể hoàn tất thành nghiệm bằng cách **bỏ toàn bộ món chưa xét**. Vì vậy currentValue là giá trị của một nghiệm **đầy đủ theo nghĩa tập món khả thi**, dù quyết định skip còn lại chưa được tạo thành các lời gọi riêng. Nếu bài toán khác bắt buộc **phải chọn đủ k phần tử** hoặc phải thỏa ràng buộc ở lá, không được cập nhật incumbent tại mọi nút trong theo cách này.
+The set selected from items before `index` can always be completed into a solution by **skipping all undecided items**. Thus `currentValue` is the value of a solution **complete in terms of feasible item sets**, even though the remaining skip choices have not been expanded into separate calls. If another problem requires **choosing exactly k items** or satisfying leaf-only constraints, do not update the incumbent at every internal node this way.
 
-### Điều kiện cắt tương đương trong bài toán tối thiểu hóa
+### Equivalent Pruning Condition in Minimization
 
-Nếu mục tiêu là **tối thiểu hóa**, incumbent best là **cận trên toàn cục** của giá trị tối ưu, còn tại nút phải tính một **cận dưới LB** cho mọi nghiệm hoàn chỉnh:
+If the goal is **minimization**, incumbent `best` is a **global upper bound** on the optimal value, and at each node we must compute a **lower bound LB** for all complete solutions:
 
 \[
-LB(node)\ge best\ \Longrightarrow\ \text{cắt}.
+LB(node)\ge best\ \Longrightarrow\ \text{prune}.
 \]
 
-Không dùng công thức UB≤best của bài tối đa hóa một cách máy móc cho bài tối thiểu hóa. “Cận chặt hơn” lúc này thường nghĩa là **LB cao hơn nhưng vẫn không vượt mức tối ưu có thể đạt trong cây con**.
+Never mechanically apply maximization's `UB≤best` to minimization. "Tighter bound" here typically means **a higher LB that still never exceeds what is achievable in the subtree**.
 
-## 11. Java 17+ hoàn chỉnh: thay hai lựa chọn mà giữ thuật toán đúng
+## 11. Complete Java 17+: Changing Two Choices While Preserving Correctness
 
-Chương trình sau dùng:
-- **Enum Order:** TAKE_FIRST và SKIP_FIRST.
-- **Enum Bound:** SUFFIX và FRACTIONAL.
-- **Item** có ID nguyên gốc, trọng lượng và giá trị.
-- **Stats** ghi giá trị tốt nhất, chỉ số món, số nút đã thăm, cắt, lá và số lần best được cải thiện.
-- Một **Solver** chung cho cả bốn cấu hình, nên các con số có cùng định nghĩa để so sánh công bằng.
+The program below uses:
+- **Enum `Order`:** `TAKE_FIRST` and `SKIP_FIRST`.
+- **Enum `Bound`:** `SUFFIX` and `FRACTIONAL`.
+- **`Item`** with original integer ID, weight, and value.
+- **`Stats`** recording best value, item indices, visited, pruned, leaves, and `best` improvements.
+- One shared **`Solver`** across all four configurations, so counts share identical definitions for fair comparison.
 
-Mảng đầu vào **không bị thay đổi**. Mã sắp bản sao Item theo mật độ giảm bằng **nhân chéo số nguyên long**, tránh sai thứ tự do phép chia double. Nhân hai số int không âm tối đa khoảng 2,147 tỉ vẫn vừa long khi ép kiểu trước nhân.
+Input arrays are **never mutated**. The code sorts `Item` copies by descending density using **`long` integer cross-multiplication**, avoiding misordering from `double` division. Multiplying two non-negative `int`s up to ~2.147 billion fits in `long` when cast before multiplying.
 
-Đối với fractional bound, mã dùng \(\lfloor remaining\cdot value/weight\rfloor\) ở món lấy một phần; do các giá trị đều nguyên và không âm, đây là cận nguyên an toàn như đã chứng minh, **không phải một lựa chọn lấy phần món của nghiệm thật**.
+For the fractional bound, the code uses \(\lfloor remaining\cdot value/weight\rfloor\) on the partial item; since values are non-negative integers, this is a safe integer bound as proved, **not a fractional item choice in a real solution**.
 
-Lưu tệp **BranchBoundOrderAndBoundsDemo.java**:
+Save as **`BranchBoundOrderAndBoundsDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -423,7 +423,7 @@ public final class BranchBoundOrderAndBoundsDemo {
                 items[i] = new Item(i, weights[i], values[i]);
             }
 
-            // Ratio a.v/a.w cao hơn đứng trước, không dùng double.
+            // Higher a.v/a.w ratio first, without using double.
             Arrays.sort(items, (a, b) -> {
                 long av = (long) a.value() * b.weight();
                 long bv = (long) b.value() * a.weight();
@@ -457,13 +457,13 @@ public final class BranchBoundOrderAndBoundsDemo {
             bestItems = List.copyOf(ids);
         }
 
-        // Cận lỏng: coi như có thể lấy toàn bộ giá trị còn lại.
+        // Loose bound: pretend all remaining values can be taken.
         private long suffixUpper(int index, long currentValue) {
             return Math.addExact(currentValue, suffix[index]);
         }
 
-        // Cận chặt hơn: giải thư giãn fractional cho các món còn lại.
-        // Chi phí và giá trị đều nguyên, nên floor(cận thực) an toàn.
+        // Tighter bound: solve fractional relaxation on remaining items.
+        // Costs and values are integers, so floor(real bound) is safe.
         private long fractionalUpper(int index, int usedWeight,
                                      long currentValue) {
             int remaining = capacity - usedWeight;
@@ -517,7 +517,7 @@ public final class BranchBoundOrderAndBoundsDemo {
                     ? suffixUpper(index, currentValue)
                     : fractionalUpper(index, usedWeight, currentValue);
 
-            // Chỉ cần một nghiệm tối ưu; không cần tìm nghiệm hòa.
+            // Need only one optimal solution; no need for ties.
             if (upper <= best) {
                 pruned++;
                 return;
@@ -578,14 +578,14 @@ public final class BranchBoundOrderAndBoundsDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng **JDK 17 trở lên**:
+Compile/run with **JDK 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 BranchBoundOrderAndBoundsDemo.java
 java BranchBoundOrderAndBoundsDemo
 ~~~
 
-Stdout (các thống kê phụ thuộc chính xác vào thứ tự/cách đếm trong mã):
+Stdout (exact statistics depend on the order/counting definitions in the code):
 
 ~~~text
 Suffix + TAKE: best=24, items=[2, 3, 6], visited=122, pruned=32, leaves=5, updates=5
@@ -596,184 +596,184 @@ Empty: best=0, items=[], visited=1, pruned=0, leaves=1, updates=0
 Zero capacity: best=0, items=[], visited=1, pruned=1, leaves=0, updates=0
 ~~~
 
-### Giải thích thống kê
+### Explaining the Statistics
 
-- **visited:** tăng khi **bắt đầu một lời gọi dfs**. Một nhánh TAKE không vừa trọng lượng không tạo lời gọi, nên không tính visited.
-- **pruned:** tăng tại các lời gọi dfs mà cận trên không vượt best; sau đó **không** tạo con.
-- **leaves:** tăng khi index==n. Số lá này **không** nhất thiết là số nghiệm khả thi đã được dùng làm incumbent.
-- **updates:** tăng mỗi lần currentValue **lớn hơn nghiêm ngặt** best và được ghi lại. Nghiệm cùng giá trị không thay best.
-- **items:** ID gốc, sắp tăng để hiển thị; các món thực tế được xét theo mật độ giảm, vì vậy dãy chỉ số xuất ra không phải thứ tự thử.
-- **Empty:** không có món; dfs gốc đồng thời là lá, best=0 và có một nghiệm là tập rỗng.
-- **Zero capacity:** còn một món nặng 5 nhưng W=0; cận fractional bằng 0 ngay ở gốc, nên gốc bị cắt. Tập rỗng vẫn là nghiệm tối ưu giá trị 0, dù chương trình không đi tới lá.
+- **`visited`:** increments at the **start of a `dfs` call**. An overweight TAKE branch does not create a call, so it does not count toward `visited`.
+- **`pruned`:** increments at `dfs` calls whose upper bound does not exceed `best`; **no** children are generated afterward.
+- **`leaves`:** increments when `index==n`. This leaf count is **not** necessarily the number of feasible solutions used as incumbents.
+- **`updates`:** increments each time `currentValue` is **strictly greater than** `best` and recorded. Tied solutions do not change `best`.
+- **`items`:** original IDs, sorted ascending for display; items are actually examined in descending density order, so the output index sequence is not the trial order.
+- **`Empty`:** no items; the root `dfs` is simultaneously a leaf, `best=0` and the single solution is the empty set.
+- **`Zero capacity`:** one item weighing 5 yet `W=0`; fractional bound is 0 right at the root, so the root is pruned. The empty set remains the optimal solution of value 0, even though the program never reaches a leaf.
 
-### Phân biệt giới hạn học thuật với hệ thống thật
+### Distinguishing Educational Limits from Production Systems
 
-Mã dùng DFS đệ quy và các mảng trong RAM. Với n rất lớn, số nút có thể tăng theo cấp số mũ và độ sâu stack O(n), gây tốn thời gian hoặc tràn stack; thực tế có thể cần biểu diễn lặp hoặc quản lý ngân sách tìm kiếm.
+The code uses recursive DFS and in-memory arrays. For very large n, node count can grow exponentially and stack depth `O(n)` can cause high runtime or stack overflow; production systems may need iterative representations or search-budget management.
 
-Math.addExact giúp phát hiện tràn long ở tổng giá trị. Trong khi đó, tích của hai số int dương trong phép so mật độ và khi tính một phần fractional được chuyển sang long **trước phép nhân**, tránh tràn int. Với dữ liệu số học ngoài miền long hoặc biến thể giá trị thực, cần kiểu số/cận số học khác và chứng minh lại tính an toàn.
+`Math.addExact` detects `long` overflow in value sums. Meanwhile, products of two positive `int`s in density comparisons and fractional terms are cast to `long` **before multiplying**, preventing `int` overflow. For arithmetic beyond `long` or real-valued variants, use different numeric types/bounds and re-prove safety.
 
-Chương trình chỉ bảo đảm một nghiệm tối ưu dưới hợp đồng w>0, v≥0, W≥0; nó **không** liệt kê mọi nghiệm đồng tối ưu, không nhận giá trị âm và không tạo cơ chế hủy giữa chừng.
+The program guarantees one optimal solution under contract `w>0, v≥0, W≥0`; it **does not** list all tied optimal solutions, reject/handle negative values differently, or provide mid-search cancellation.
 
-## 12. Vì sao mã trên vẫn tìm đúng nghiệm tối ưu?
+## 12. Why Does the Code Above Still Find the Exact Optimum?
 
-Có thể chứng minh bằng bất biến và cắt nhánh an toàn.
+This can be proved via invariants and safe pruning.
 
-### 12.1. Tính hợp lệ của incumbent
+### 12.1. Incumbent Validity
 
-Ban đầu best=0 đại diện tập rỗng, hợp lệ khi W≥0. Mọi lời gọi dfs chỉ được tạo từ:
-- SKIP không tăng trọng lượng.
-- TAKE chỉ khi w[index]≤W−usedWeight.
+Initially `best=0` represents the empty set, valid when `W≥0`. Every `dfs` call is created only from:
+- SKIP without increasing weight.
+- TAKE only when `w[index]≤W−usedWeight`.
 
-Vì thế mọi tập selected tại nút là hợp lệ, với currentValue đúng bằng tổng giá trị các món đã lấy. Hàm rememberIfBetter chỉ cập nhật best bằng currentValue của một tập hợp lệ. Do đó best luôn là **giá trị của một nghiệm khả thi**, không vượt giá trị tối ưu thật.
+Hence every `selected` set at a node is valid, with `currentValue` equal to the exact sum of values of taken items. `rememberIfBetter` updates `best` only with `currentValue` of a valid set. Therefore `best` is always **the value of a feasible solution**, never exceeding the true optimum.
 
-### 12.2. Tính hợp lệ của cận suffix
+### 12.2. Suffix Bound Validity
 
-Với các món giá trị không âm, mọi cách chọn các món còn lại có giá trị thêm không vượt tổng giá trị của tất cả món còn lại. Vì vậy UB_suffix là cận trên của mọi nghiệm hoàn chỉnh từ nút.
+With non-negative item values, any selection of remaining items adds value at most the sum of all remaining items' values. Thus `UB_suffix` is an upper bound on all complete solutions from the node.
 
-### 12.3. Tính hợp lệ của cận fractional
+### 12.3. Fractional Bound Validity
 
-Mọi tập 0/1 còn lại là một phương án hợp lệ của bài toán fractional khi cho phép mức chọn từng món trong [0,1]. Tối ưu fractional tính bằng cách ưu tiên mật độ cao, nên không thấp hơn tối ưu 0/1. Làm tròn xuống một cận thực vẫn bảo toàn bất đẳng thức với **mục tiêu nguyên**, vì nếu tối ưu nguyên không vượt một số thực thì nó không vượt phần nguyên xuống của số đó.
+Any remaining 0/1 subset is a valid plan for the fractional problem allowing fractions in `[0,1]`. The fractional optimum computed by prioritizing high density is no lower than the 0/1 optimum. Flooring a real bound preserves the inequality for **integer objectives**, because if an integer optimum does not exceed a real number, it does not exceed the floor of that number.
 
-### 12.4. Không bỏ sót một nghiệm có thể cải thiện best
+### 12.4. Never Missing an Improving Solution
 
-Nếu một nút **không bị cắt**, thuật toán thử TAKE (khi vừa sức chứa) và SKIP theo một trong hai thứ tự. Hai nhánh bao trùm mọi tập con của những món còn lại. Vì vậy mọi lựa chọn hợp lệ hoặc được thăm, hoặc thuộc cây con đã bị cắt.
+If a node is **not pruned**, the algorithm tries TAKE (if capacity fits) and SKIP in one of the two orders. Both branches cover all subsets of remaining items. Thus every valid choice is either visited or belongs to a pruned subtree.
 
-Nếu một cây con bị cắt, tất cả nghiệm trong đó có giá trị không vượt UB≤best. Chúng không thể cải thiện best. Khi DFS hoàn thành, không còn nghiệm chưa xét nào có thể tốt hơn incumbent, nên best là **giá trị tối ưu toàn cục**.
+If a subtree is pruned, every solution inside it has value at most `UB≤best`. They cannot improve `best`. When DFS completes, no unexplored solution can beat the incumbent, so `best` is the **global optimal value**.
 
-**Tại sao thứ tự không ảnh hưởng tính đúng?** TAKE-first và SKIP-first chỉ đảo thứ tự xét hai nhánh, không loại nhánh nào mà chưa có chứng cứ UB≤best. Khi duyệt hoàn tất, cả hai giữ được lập luận bao phủ toàn bộ không gian lời giải.
+**Why doesn't order affect correctness?** TAKE-first and SKIP-first merely swap the order of checking two branches, never discarding a branch without `UB≤best` proof. Once traversal finishes, both preserve full coverage of the solution space.
 
-### 12.5. Tính đúng của danh sách món
+### 12.5. Correctness of the Item List
 
-Mỗi lần best cải thiện, chương trình chụp lại các ID gốc của selected, không dùng tham chiếu mutable đến trạng thái đang quay lui. Các ID không lặp vì mỗi món được quyết định đúng một lần, và tổng trọng lượng của chúng không vượt W. Vì mỗi lần cập nhật lưu danh sách tương ứng với currentValue mới, danh sách bestItems cuối có đúng giá trị best.
+Whenever `best` improves, the program snapshots original IDs of `selected`, rather than keeping a mutable reference to the backtracking array. IDs never duplicate because each item is decided once, and their total weight never exceeds W. Because every update saves the list matching the new `currentValue`, the final `bestItems` list has exact value `best`.
 
-Trên bộ mẫu, best=24 và items=[2,3,6] cho tổng trọng lượng 4+5+6=15, tổng giá trị 5+8+11=24 — vừa thỏa sức chứa vừa tối ưu.
+On the sample dataset, `best=24` and `items=[2,3,6]` give total weight `4+5+6=15` and total value `5+8+11=24` — both within capacity and optimal.
 
-## 13. Khi nào cận fractional thực sự đáng giá?
+## 13. When Is the Fractional Bound Truly Worth It?
 
-Một cận đáng dùng khi **lợi ích giảm nút duyệt** lớn hơn **chi phí tính cận và tiền xử lý**.
+A bound is worthwhile when the **benefit of reduced node visits** outweighs **bound computation and preprocessing costs**.
 
-### Trường hợp thuận lợi
+### Favorable Cases
 
-- **Sức chứa chặt** so với tổng trọng lượng của nhiều món: cận suffix giả định lấy mọi món, nên rất lỏng.
-- **Dữ liệu phân biệt rõ mật độ:** fractional relaxation nhanh chóng nhận ra chỉ vài món có thể lấp đầy dung lượng với giá trị cao nhất.
-- **Nhiều nhánh sâu có cấu hình gần giống nhau:** cắt sớm tại một nút giúp loại cả cây con lớn.
-- **Đã có incumbent tốt:** cận chặt càng dễ tạo UB≤best.
+- **Tight capacity** relative to total weight of many items: suffix bound pretends all items can be taken, becoming very loose.
+- **Clear density differences:** fractional relaxation quickly sees only a few items can fill capacity with maximum value.
+- **Deep branches with similar configurations:** early pruning at one node eliminates a huge subtree.
+- **Strong incumbent already known:** tight bounds more easily produce `UB≤best`.
 
-### Trường hợp lợi ích ít
+### Low-Benefit Cases
 
-- **W đủ lớn để chứa mọi món:** hai cận thường bằng tổng giá trị, và bài toán có thể giải trực tiếp bằng cách lấy tất cả món giá trị không âm.
-- **Đầu vào n rất nhỏ:** việc quét O(n) món cho fractional tại mỗi nút có thể tốn hơn lợi ích giảm vài nút.
-- **Cận suffix đã sát:** chẳng hạn chỉ còn rất ít món hoặc phần còn lại toàn món vừa sức chứa, fractional và suffix không khác biệt nhiều.
-- **Bài có điều kiện phụ không nằm trong relaxation:** cận fractional vẫn có thể hợp lệ nếu relaxation thật sự nới lỏng mọi ràng buộc; nhưng nó có thể lỏng vì bỏ qua những điều kiện khác.
+- **W large enough to fit all items:** both bounds often equal total value, and the problem can be solved directly by taking all non-negative-value items.
+- **Very small n:** scanning `O(n)` items for fractional at every node may cost more than saving a few nodes.
+- **Suffix bound already tight:** e.g., very few items remain or remaining items all fit; fractional and suffix hardly differ.
+- **Extra constraints absent from the relaxation:** fractional bound remains valid if the relaxation truly relaxes all constraints, yet can be loose because it ignores those other conditions.
 
-Cần benchmark trên nhiều lớp đầu vào thực tế, không chỉ một trường hợp mẫu. Khi báo kết quả đo, ghi rõ **số nút, số lần tính bound, thời gian chạy, bộ dữ liệu, thứ tự nhánh và incumbent khởi tạo**, vì các số liệu không thể so sánh nếu điều kiện đo khác nhau.
+Benchmark across diverse real input classes, not just a single sample case. When reporting measurements, specify **node counts, bound calls, runtime, dataset, branch order, and initial incumbent**, because metrics are incomparable when measurement conditions differ.
 
-## 14. DFS, best-first và chiến lược chọn nút mở
+## 14. DFS, Best-First, and Open-Node Selection Policies
 
-Ví dụ Java dùng **DFS** nên độ sâu trạng thái hoạt động O(n). Có thể thay chiến lược lấy nút trong hàng đợi:
-- **DFS:** xử lý sâu một nhánh rồi quay lại; dùng stack đệ quy hoặc stack tường minh. Có thể tìm một nghiệm hoàn chỉnh sớm và dùng ít bộ nhớ tìm kiếm.
-- **Best-first:** ưu tiên nút có **cận trên lớn nhất** trong bài tối đa hóa, thường dùng hàng đợi ưu tiên. Ý tưởng là khám phá nút có tiềm năng cao nhất trước để tăng best và giảm số nút cần mở.
-- **Breadth-first:** xét theo độ sâu; dễ mô tả nhưng có thể giữ rất nhiều nút chưa xử lý trong RAM.
+The Java example uses **DFS**, so active state depth is `O(n)`. Queue selection policies can be swapped:
+- **DFS:** processes one branch deeply then backtracks; uses recursion stack or explicit stack. Can find a complete solution early with low search memory.
+- **Best-first:** prioritizes the node with the **largest upper bound** in maximization, usually via a priority queue. The idea is exploring the highest-potential node first to raise `best` and reduce expansions.
+- **Breadth-first:** processes by depth; easy to describe yet can hold very many unprocessed nodes in RAM.
 
-**Best-first không phải phép bảo đảm thần kỳ:** nó có thể cần giữ nhiều nút mở trong priority queue và có chi phí O(log M) cho thao tác heap với M nút đang mở. Một cận không chặt cũng khiến priority queue ưu tiên sai những nút nhìn có vẻ hứa hẹn. Đổi thứ tự node bằng heuristic không thay được yêu cầu **cận hợp lệ**.
+**Best-first is not a magic guarantee:** it may hold many open nodes in the priority queue and pays `O(log M)` per heap operation for M open nodes. A loose bound also misleads the priority queue into prioritizing branches that only look promising. Reordering nodes with heuristics never replaces the requirement for a **valid bound**.
 
-Khi dùng best-first, có thể có điều kiện kết thúc mạnh: nếu incumbent≥cận trên lớn nhất của mọi nút còn mở, đã chứng minh không có nhánh nào cải thiện incumbent. Nhưng phải xét đầy đủ các nút mở, dùng cận có chứng minh và xử lý tie đúng theo yêu cầu đầu ra.
+With best-first, a strong termination rule applies: if `incumbent ≥ largest upper bound of all open nodes`, no branch can improve the incumbent. Still, all open nodes must be tracked, proven bounds used, and ties handled per output rules.
 
-Trong bài minimization, best-first thường ưu tiên **nút có cận dưới nhỏ nhất**; lại phải đổi hướng bất đẳng thức tương ứng.
+In minimization, best-first usually prioritizes the **node with the smallest lower bound**; inequality signs flip accordingly.
 
-## 15. Những sai lầm phá hỏng tính đúng hoặc làm sai số đo
+## 15. Mistakes That Break Correctness or Skew Measurements
 
-1. **Lấy giá trị của nghiệm tham lam làm upper bound trong bài maximization.** Nghiệm tham lam chỉ là một cận dưới; dùng làm UB có thể cắt nghiệm tốt hơn.
-2. **Tính fractional bound trên các món chưa được sắp đúng mật độ**, nhưng vẫn dùng thuật toán “lấy món theo thứ tự” và tưởng đó là tối ưu fractional. Một nghiệm fractional bất kỳ **không** phải cận trên an toàn cho bài 0/1.
-3. **Dùng số thực rồi làm tròn sai chiều** khiến UB thấp hơn tối ưu có thể đạt. Với giá trị nguyên không âm, phép chia nguyên floor trong code có chứng minh riêng.
-4. **Quên cộng currentValue** vào UB, chỉ tính phần giá trị có thể thêm. Khi đó cận có thể quá thấp và cắt sai.
-5. **Quên trừ usedWeight** khi xác định sức chứa còn lại. Cận tính sai không gian lựa chọn; có thể quá cao hoặc quá thấp tùy công thức.
-6. **Tính suffixValue trên tập món sai** (ví dụ chỉ số index trong mảng gốc nhưng DFS theo mảng đã sắp).
-7. **Không kiểm tra tính khả thi của incumbent:** best cao do một tập overweight có thể khiến thuật toán cắt nhầm tất cả nhánh hợp lệ.
-8. **Cập nhật incumbent ở nút trong khi tập hiện tại chưa phải nghiệm khả thi** của một bài toán yêu cầu đủ k phần tử hoặc ràng buộc toàn cục.
-9. **Cắt khi UB≥best** trong bài maximization, tức đảo chiều bất đẳng thức; loại ngay các nhánh còn có tiềm năng.
-10. **Dừng DFS ngay khi gặp nghiệm đầu tiên** trong một bài tối ưu; đó chỉ là find-first, không phải branch-and-bound chứng minh tối ưu.
-11. **Hiểu UB==best là chắc chắn không có nghiệm đồng tối ưu khác.** Đúng để bỏ nhánh khi chỉ cần một nghiệm, không đủ nếu cần liệt kê tất cả.
-12. **Không hoàn tác selected sau TAKE**, làm trạng thái nhánh SKIP mang theo món từ nhánh trước.
-13. **Không chụp lại bestItems khi best tăng** hoặc dùng tham chiếu tới mảng selected mutable, làm lời giải cuối không khớp best.
-14. **Không xử lý n=0 hoặc W=0:** tập rỗng là nghiệm hợp lệ; cận có thể cắt ở gốc mà vẫn đúng.
-15. **Dùng giá trị âm với cận suffix/fractional không thiết kế cho số âm.** Định nghĩa và relaxation cần được điều chỉnh; ví dụ từ chối v<0.
-16. **Dùng int cho phép nhân chéo mật độ** và gây overflow; ép long trước khi nhân.
-17. **Nhầm số pruned lớn là thuật toán tốt hơn** mà không tính các cây con bị loại gián tiếp và số visited thực tế.
-18. **So thời gian chạy giữa các phiên bản khác thứ tự sắp món hoặc incumbent ban đầu** rồi quy chênh lệch hoàn toàn cho một yếu tố.
-19. **Coi visited là số trạng thái lá/nghiệm:** visited đếm mọi lời gọi, cả nút trong và nút bị cắt.
-20. **Coi số nút ít hơn luôn nhanh hơn:** một cận chặt có thể quá đắt để tính, nhất là ở n nhỏ.
-21. **Nhầm “cận chặt” với “cắt mạnh bất kể tính đúng”.** Cận chỉ được dùng để loại nhánh khi là một giới hạn có chứng minh.
-22. **Tuyên bố đạt tối ưu khi bị timeout hoặc hủy trước khi duyệt/cắt hết cây.** Khi chưa có chứng chỉ kết thúc, chỉ có incumbent tốt nhất hiện tại, không chắc tối ưu.
+1. **Using a greedy solution's value as the upper bound in maximization.** A greedy solution is only a lower bound; using it as UB can prune better solutions.
+2. **Computing fractional bounds on items not properly sorted by density**, while still applying the "take in order" loop and assuming it is the fractional optimum. An arbitrary fractional solution is **not** a safe upper bound for 0/1.
+3. **Using floating-point and rounding in the wrong direction**, making UB lower than achievable optima. With non-negative integer values, the code's integer floor division has its own proof.
+4. **Forgetting to add `currentValue`** to UB, counting only remaining possible profit. The bound becomes too low and prunes wrongly.
+5. **Forgetting to subtract `usedWeight`** when finding remaining capacity. The bound miscalculates remaining space, becoming too high or too low depending on the formula.
+6. **Computing `suffixValue` over the wrong item set** (e.g., original array indices while DFS traverses the sorted array).
+7. **Not checking incumbent feasibility:** an inflated `best` from an overweight subset can falsely prune all valid branches.
+8. **Updating incumbent at internal nodes when the current subset is not yet feasible** for a problem requiring k items or global constraints.
+9. **Pruning when `UB≥best`** in maximization — reversing the inequality and discarding promising branches.
+10. **Stopping DFS at the first solution found** in optimization; that is find-first, not branch-and-bound proving optimality.
+11. **Assuming `UB==best` proves no other tied optimum exists.** Valid for discarding branches when one solution suffices, insufficient when all must be listed.
+12. **Failing to undo `selected` after TAKE**, leaking items from an earlier branch into the SKIP branch.
+13. **Not snapshotting `bestItems` when `best` increases** or aliasing the mutable `selected` array, making the final solution mismatch `best`.
+14. **Failing to handle `n=0` or `W=0`:** the empty set is valid; the bound can prune right at the root and still be right.
+15. **Using negative values with suffix/fractional bounds not designed for negatives.** Definitions and relaxations must be adjusted; the example rejects `v<0`.
+16. **Using `int` for density cross-multiplication** and overflowing; cast to `long` before multiplying.
+17. **Confusing a large `pruned` count with a better algorithm** while ignoring indirectly skipped subtrees and actual `visited` counts.
+18. **Comparing runtimes between versions with different sort orders or initial incumbents** and attributing the difference solely to one factor.
+19. **Thinking `visited` counts leaves/solutions:** `visited` counts every call, including internal and pruned nodes.
+20. **Thinking fewer nodes always means faster:** a tight bound can be too expensive to compute, especially at small n.
+21. **Confusing "tight bound" with "aggressive pruning regardless of correctness."** A bound may discard branches only when it is a proven limit.
+22. **Claiming optimality when timed out or cancelled before finishing/pruning the tree.** Without a termination certificate, you only have the best current incumbent, not proven optimality.
 
-## 16. Kiểm thử và đối chiếu độc lập
+## 16. Testing and Independent Cross-Checking
 
-Với n nhỏ, có thể duyệt toàn bộ \(2^n\) tập con bằng bitmask, tính tổng trọng lượng và giá trị, lấy giá trị lớn nhất trong các tập có trọng lượng≤W. Đây là **oracle kiểm thử** cho B&B.
+For small n, enumerate all \(2^n\) subsets via bitmask, compute total weight and value, and take the max value among subsets with `weight≤W`. This is a **testing oracle** for B&B.
 
-Bộ test nên xác minh:
-1. Cả bốn tổ hợp **SUFFIX/FRACTIONAL × TAKE_FIRST/SKIP_FIRST** trả cùng giá trị tối ưu.
-2. bestItems không có ID trùng, mọi ID nằm trong miền [0,n), tổng trọng lượng≤W và tổng giá trị bằng best.
-3. Khi có n=0 hoặc W=0, đáp án 0 với tập rỗng.
-4. Với W chứa được tất cả món, giá trị tối ưu bằng tổng giá trị tất cả món (v≥0).
-5. Khi tất cả món đều nặng hơn W, tập rỗng tối ưu; fractional bound ở gốc có thể 0 nếu W=0.
-6. Với nhiều món có cùng mật độ, tie-break sắp ID ổn định; kết quả tối ưu không được phụ thuộc vào việc sort có ổn định hay không.
-7. Khi chỉ có món giá trị 0, best=0 là tối ưu; không nhất thiết liệt kê tất cả tập có giá trị 0.
-8. Với các bộ nhỏ ngẫu nhiên, so B&B với brute force để phát hiện cắt sai do bound.
-9. Số nút thống kê được đo theo định nghĩa nhất quán, không trộn “nút được tạo” với “nút đã vào dfs”.
-10. Nếu dùng dữ liệu lớn có thể gây overflow, phải phát hiện hoặc dùng kiểu số đủ lớn, không chấp nhận kết quả âm bất thường.
+A test suite should verify:
+1. All four combinations **SUFFIX/FRACTIONAL × TAKE_FIRST/SKIP_FIRST** return the same optimal value.
+2. `bestItems` has no duplicate IDs, every ID lies in `[0,n)`, total weight `≤W`, and total value equals `best`.
+3. With `n=0` or `W=0`, answer is 0 with the empty set.
+4. When W holds all items, optimal value equals the sum of all values (`v≥0`).
+5. When every item is heavier than W, the empty set is optimal; root fractional bound can be 0 if `W=0`.
+6. With many equal-density items, deterministic ID tie-breaking works; optimal value never depends on sort stability.
+7. When only 0-value items exist, `best=0` is optimal; no need to list all 0-value sets.
+8. On small random cases, compare B&B against brute force to catch invalid bound pruning.
+9. Node statistics follow consistent definitions, never mixing "nodes generated" with "calls entering `dfs`."
+10. If large inputs could overflow, detect it or use wider types, never accepting weird negative outputs.
 
-**Một phép kiểm nhỏ để thấy cần cận đúng:** với W=10 và ba món (9,19), (5,10), (5,10), thuật toán tham lam có thể chọn 19, nhưng brute force xác nhận 20. Nếu một “cận” sai khiến DFS cắt nhánh chứa hai món 5 thì kết quả 19 là **sai**, dù chương trình chạy nhanh.
+**A tiny sanity check showing why valid bounds matter:** with `W=10` and items `(9,19)`, `(5,10)`, `(5,10)`, greedy picks 19, yet brute force confirms 20. If a wrong "bound" makes DFS prune the branch with both weight-5 items, returning 19 is **wrong**, no matter how fast it runs.
 
-**Kiểm tra kết quả thực nghiệm:** bảng thống kê ở mục 9 là phép đo của **đúng chương trình Java** với dữ liệu và chính sách đã định. Khi thay một chi tiết như cập nhật best tại lá thay vì nút trong, số visited/pruned/leaves/updates có thể khác; điều đó không có nghĩa phiên bản mới sai nếu nghiệm tối ưu và cận hợp lệ vẫn đúng.
+**Checking empirical counts:** the table in Section 9 measures **this exact Java program** under its stated inputs and policies. Changing a detail such as updating `best` at leaves vs. internal nodes changes `visited`/`pruned`/`leaves`/`updates`; that does not mean the new version is wrong as long as the optimal solution and bound validity hold.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Trong bài maximization, incumbent và upper bound khác nhau thế nào?
+**Question 1.** In maximization, how do incumbent and upper bound differ?
 
-**Đáp án:** Incumbent là giá trị của **một nghiệm khả thi đã biết**, nên không vượt tối ưu toàn cục. Upper bound tại nút là **giới hạn trên** của mọi nghiệm hoàn chỉnh từ nút ấy. Có thể cắt khi UB≤incumbent nếu chỉ cần một nghiệm tối ưu.
+**Answer:** The incumbent is the value of **a known feasible solution**, so it never exceeds the global optimum. A node's upper bound is an **upper limit** on every complete solution from that node. Pruning is allowed when `UB≤incumbent` if only one optimal solution is needed.
 
-**Câu 2.** Vì sao thử TAKE trước có thể giảm số nút DFS?
+**Question 2.** Why can trying TAKE first reduce DFS node counts?
 
-**Đáp án:** Nó có thể tạo nghiệm có giá trị cao sớm, làm incumbent tăng. Nhiều nhánh sau có UB≤incumbent nên bị cắt. Nhưng không bảo đảm TAKE luôn tốt hơn SKIP trên mọi dữ liệu.
+**Answer:** It can produce a high-value solution early, raising the incumbent. Later branches more often satisfy `UB≤incumbent` and get pruned. Still, TAKE-first is not guaranteed to beat SKIP-first on every dataset.
 
-**Câu 3.** Cận suffix 53 ở nút gốc ví dụ có đúng không?
+**Question 3.** Is the root suffix bound 53 in the running example valid?
 
-**Đáp án:** Đúng vì mọi v≥0 nên không tập con nào vượt tổng giá trị tất cả món 53. Nó **rất lỏng**, vì phần lớn tổ hợp không vừa W=15.
+**Answer:** Yes, because all `v≥0` so no subset can exceed the sum of all item values 53. It is **very loose**, since most combinations exceed `W=15`.
 
-**Câu 4.** Vì sao fractional relaxation tạo UB hợp lệ cho ba lô 0/1?
+**Question 4.** Why does fractional relaxation give a valid UB for 0/1 knapsack?
 
-**Đáp án:** Bài fractional cho phép lấy một phần món, có tập nghiệm rộng hơn 0/1. Tối ưu fractional vì vậy không nhỏ hơn tối ưu 0/1 còn lại. Sau khi sort theo mật độ, chọn trọn các món tốt nhất rồi một phần món kế tiếp cho tối ưu fractional.
+**Answer:** The fractional problem allows partial items, having a wider solution set than 0/1. Thus the fractional optimum is no smaller than the remaining 0/1 optimum. After density sorting, taking the best whole items plus a fraction of the next yields the fractional optimum.
 
-**Câu 5.** Tại nút gốc ví dụ, cận fractional nguyên bằng mấy?
+**Question 5.** At the root of the running example, what is the integer fractional bound?
 
-**Đáp án:** Lấy các món [6,3,0] được 22 giá trị, còn 2 đơn vị trọng lượng và lấy 2/3 món 1 thêm 8/3. Cận thực 24+2/3; vì giá trị 0/1 nguyên, cận nguyên **24**.
+**Answer:** Taking items `[6,3,0]` gives value 22, leaving 2 weight units and taking 2/3 of item 1 for 8/3 more. Exact bound `24+2/3`; since 0/1 values are integers, the integer bound is **24**.
 
-**Câu 6.** Cận fractional nhỏ hơn suffix có bảo đảm chạy nhanh hơn không?
+**Question 6.** Does a fractional bound smaller than suffix guarantee faster execution?
 
-**Đáp án:** Không tuyệt đối. Nó thường làm giảm số nút được mở, nhưng phải tốn thời gian O(n) cho mỗi lần tính cận trong bản đơn giản, so với O(1) của suffix.
+**Answer:** Not strictly. It generally reduces expanded nodes, yet costs `O(n)` per bound calculation in the simple version compared to `O(1)` for suffix.
 
-**Câu 7.** Vì sao trong bảng thống kê số nút pruned của cấu hình fractional TAKE nhỏ hơn suffix TAKE dù tốt hơn?
+**Question 7.** Why is `pruned` for fractional TAKE smaller than suffix TAKE in the statistics table even though it is better?
 
-**Đáp án:** Fractional cắt sớm ở các nút cao, nên nhiều nút phía dưới **không bao giờ được thăm** và không thể được đếm là pruned. Nên đánh giá visited và thời gian thay vì chỉ pruned.
+**Answer:** Fractional prunes earlier at higher nodes, so many lower nodes **are never visited** and cannot be counted as pruned. Evaluate `visited` and runtime instead of `pruned` alone.
 
-**Câu 8.** Nếu phải liệt kê tất cả nghiệm cùng giá trị tối ưu, có được cắt khi UB==best không?
+**Question 8.** If all solutions achieving the optimal value must be listed, can we prune when `UB==best`?
 
-**Đáp án:** Không thể mặc định, vì cây con có thể chứa nghiệm khác cũng đạt best. Điều kiện cắt phải được điều chỉnh để không mất những nghiệm đồng tối ưu cần xuất.
+**Answer:** Not by default, because the subtree might contain another solution achieving `best`. Pruning conditions must be adjusted so required tied optima are not lost.
 
-**Câu 9.** Cách khôi phục danh sách món trong DFS cần lưu gì?
+**Question 9.** What must item-list reconstruction in DFS store?
 
-**Đáp án:** Trạng thái selected hiện tại và **bản sao ID các món** khi best cải thiện. Chỉ lưu tham chiếu mutable rồi quay lui có thể làm danh sách nghiệm đã ghi bị thay đổi.
+**Answer:** The current `selected` state and a **copy of item IDs** whenever `best` improves. Storing only a mutable reference before backtracking causes the recorded list to mutate.
 
-**Câu 10.** Với bài minimization, điều kiện cắt tương đương là gì?
+**Question 10.** For minimization, what is the equivalent pruning condition?
 
-**Đáp án:** Tính **lower bound** cho mọi nghiệm trong cây con và cắt khi LB≥best, trong đó best là chi phí của một nghiệm khả thi đã biết.
+**Answer:** Compute a **lower bound** for all solutions in the subtree and prune when `LB≥best`, where `best` is the cost of a known feasible solution.
 
-**Câu 11.** Việc sort theo mật độ và TAKE-first có chứng minh nghiệm đầu tiên tối ưu không?
+**Question 11.** Does sorting by density and TAKE-first prove the first solution found is optimal?
 
-**Đáp án:** Không. Ba lô 0/1 có thể có bộ món khác ghép vừa sức chứa hơn; mật độ chỉ là heuristic tìm nhanh và là cơ sở của fractional bound, không phải chứng minh nghiệm 0/1 tối ưu.
+**Answer:** No. 0/1 knapsack may have another subset fitting capacity better; density is only a fast search heuristic and the basis of the fractional bound, not a proof of 0/1 optimality.
 
-**Câu 12.** Nếu quá giới hạn thời gian tìm kiếm, có thể báo best hiện tại là tối ưu không?
+**Question 12.** If search exceeds a time limit, can the current `best` be reported as optimal?
 
-**Đáp án:** Chỉ khi đã có chứng cứ rằng mọi nút chưa xét không thể cải thiện best, ví dụ mọi UB≤best. Nếu còn nhánh mở có UB>best, best chỉ là **nghiệm tốt nhất đã biết**, chưa chắc tối ưu.
+**Answer:** Only if there is proof that no unexplored node can improve `best`, e.g., all `UB≤best`. If open branches remain with `UB>best`, `best` is only the **best known solution**, not necessarily optimal.
 
-**Ghi nhớ:** Nhánh và cận thắng nhờ **nghiệm khả thi tốt được tìm sớm** cộng với **cận đúng và chặt**. Thứ tự nhánh quyết định khi nào incumbent tăng; độ chặt của cận quyết định nhánh nào có thể được loại một cách có chứng minh. Cùng một thuật toán đúng có thể thăm rất khác số nút, nhưng không được đánh đổi **tính an toàn của cận** lấy tốc độ rồi vẫn tuyên bố tối ưu.
+**Key takeaway:** Branch and bound wins through **finding a good feasible solution early** plus **valid, tight bounds**. Branch order decides when the incumbent rises; bound tightness decides which branches can be provably discarded. The same valid algorithm can visit vastly different numbers of nodes, yet you must never trade **bound safety** for speed and still claim optimality.

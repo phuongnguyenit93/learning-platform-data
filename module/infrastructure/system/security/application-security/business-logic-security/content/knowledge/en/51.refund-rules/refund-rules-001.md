@@ -1,117 +1,117 @@
-# Điều kiện đủ để hoàn tiền (Refund eligibility)
+# Refund eligibility
 
-## 1. Hoàn tiền là một quyết định chuyển tài sản
+## 1. Refunding is an asset-transfer decision
 
-Trong chương **Refund Rules**, refund eligibility xác định một yêu cầu có đủ điều kiện được chấp nhận để hoàn tiền hay không. Đây là ranh giới bảo mật nghiệp vụ: một lỗi kiểm tra quyền, số tiền hoặc trạng thái có thể chuyển tiền ra khỏi hệ thống dù người gọi không khai thác bất kỳ lỗ hổng injection nào.
+In the **Refund Rules** chapter, refund eligibility determines whether a request meets the conditions to be accepted for a refund. This is a business security boundary: a flaw in checking permissions, amounts, or state can move money out of the system even if the caller does not exploit any injection vulnerability.
 
-Những tình huống lạm dụng thường gặp:
+Common abuse scenarios:
 
-- Yêu cầu hoàn tiền cho đơn của người khác.
-- Tự sửa số tiền hoặc chuyển tiền sang tài khoản do người gọi chỉ định.
-- Hoàn theo giá niêm yết dù khách đã mua với giá giảm.
-- Chia nhỏ nhiều yêu cầu để vượt hạn mức hoặc né phê duyệt.
-- Dùng cùng bằng chứng trả hàng để được hoàn nhiều lần.
-- Gửi request đồng thời trước khi hệ thống kịp trừ số tiền còn có thể hoàn.
-- Lợi dụng timeout để khiến hệ thống gửi thêm một lệnh hoàn mới.
-- Hoàn tiền cho khoản chưa thực sự được thu hoặc đã bị xử lý theo một luồng khác.
+- Requesting a refund for someone else's order.
+- Modifying the amount or redirecting funds to an account specified by the caller.
+- Refunding at the listed price even though the customer purchased at a discounted price.
+- Splitting a request into multiple smaller ones to exceed limits or bypass approval.
+- Reusing the same return evidence to receive multiple refunds.
+- Sending concurrent requests before the system subtracts the remaining refundable amount.
+- Exploiting a timeout to cause the system to send another refund command.
+- Refunding an amount that was never actually captured or has already been handled through another flow.
 
-Một API an toàn cần trả lời ba câu hỏi riêng:
+A secure API needs to answer three separate questions:
 
-1. **Ai được yêu cầu hoặc phê duyệt trên đúng đối tượng này?**
-2. **Yêu cầu đáp ứng những điều kiện nghiệp vụ và tài chính nào?**
-3. **Hạn mức hoàn có được giữ nguyên tử trước khi lệnh ra bên ngoài hay không?**
+1. **Who is allowed to request or approve on this exact object?**
+2. **Which business and financial conditions does the request satisfy?**
+3. **Is the refund budget reserved atomically before a command leaves the system?**
 
-Kết quả “đủ điều kiện” không đồng nghĩa tiền đã được hoàn. Nó chỉ cho phép đi tiếp vào bước chấp nhận và giữ quyền hoàn theo một quy trình được kiểm soát.
+An "eligible" result does not mean the money has already been refunded. It only allows proceeding to acceptance and reserving the refund right under a controlled workflow.
 
-## 2. Xác định phạm vi và thuật ngữ
+## 2. Defining scope and terminology
 
-### 2.1. Mô hình cơ sở
+### 2.1. Baseline model
 
-Bài học trước hết xét mô hình:
+This lesson first considers the following model:
 
-- Một đơn gắn với một khoản thu đã xác minh, trong một loại tiền.
-- Có thể hoàn toàn bộ hoặc một phần theo chính sách máy chủ.
-- Tiền hoàn về phương thức thanh toán gốc.
-- Yêu cầu có thể cần kiểm tra trả hàng hoặc phê duyệt.
-- Hệ thống giữ hạn mức khi chấp nhận hoàn, trước khi gửi lệnh cho cổng thanh toán.
-- Transaction cục bộ không bao gồm tác động ở cổng thanh toán.
+- An order is linked to one verified capture, in one currency.
+- Full or partial refunds are allowed according to server policy.
+- Funds are refunded to the original payment method.
+- Requests may require return inspection or approval.
+- The system reserves the budget upon accepting the refund, before sending the command to the payment gateway.
+- Local transactions do not encompass effects at the payment gateway.
 
-Nhiều lần thu tiền, thanh toán kết hợp, trả bằng điểm hoặc hoàn sang phương thức khác cần mô hình phân bổ và quyền riêng. Không mở rộng mô hình chỉ bằng cách cho client truyền thêm `paymentId` hoặc `recipientAccount`.
+Multiple captures, split payments, paying with points, or refunding to another method require separate allocation and permission models. Do not extend the model merely by letting the client pass `paymentId` or `recipientAccount`.
 
-### 2.2. Phân biệt những sự thật liên quan
+### 2.2. Distinguishing related facts
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Authorization | Quyền thu tiền theo giao thức thanh toán; không mặc nhiên là tiền đã thu |
-| Capture/collection | Khoản thu mà hệ thống đã xác minh theo chính sách |
-| Refund request | Yêu cầu xem xét hoàn tiền, chưa chắc đã được chấp nhận |
-| Refund approval | Quyết định cho phép hoàn theo phạm vi và số tiền xác định |
-| Refund reservation | Phần hạn mức đã được giữ cho một lệnh hoàn đang hoạt động |
-| Refund success | Có bằng chứng có thẩm quyền rằng tác vụ hoàn đã thành công |
-| Reversal/dispute adjustment | Thay đổi khác có thể ảnh hưởng nguồn tiền được hoàn; cần xử lý theo mô hình riêng |
+| Authorization | Permission to collect funds under the payment protocol; does not automatically mean funds were collected |
+| Capture/collection | A collected amount that the system has verified according to policy |
+| Refund request | A request to review a refund, not yet guaranteed to be accepted |
+| Refund approval | A decision permitting a refund within a defined scope and amount |
+| Refund reservation | The portion of the budget held for an active refund command |
+| Refund success | Authoritative evidence that the refund operation succeeded |
+| Reversal/dispute adjustment | Other changes that may affect the refundable source of funds; must be handled under a separate model |
 
-Nếu khoản tiền chỉ được authorization mà chưa capture, thao tác phù hợp có thể là hủy authorization theo giao thức của nguồn thanh toán. Không gọi mọi cách đảo giao dịch là refund rồi áp dụng cùng một công thức.
+If the funds are only authorized and not yet captured, the appropriate operation may be voiding/canceling the authorization under the payment source's protocol. Do not label every transaction reversal as a refund and apply the same formula.
 
-Một đơn ở trạng thái `CANCELLED` cũng chưa chứng minh tiền đã quay về khách. Vòng đời đơn, trả hàng và hoàn tiền cần liên kết với nhau nhưng không nên bị gộp thành một trường trạng thái.
+An order in the `CANCELLED` state also does not prove that money has been returned to the customer. Order, return, and refund lifecycles must be linked together but should not be collapsed into a single status field.
 
-## 3. Tách quyền thao tác khỏi điều kiện đủ để hoàn
+## 3. Separating action permissions from refund eligibility
 
-### 3.1. Quyền theo đối tượng
+### 3.1. Object-level permissions
 
-Khách có thể được tạo yêu cầu cho đơn của mình. Điều đó không có nghĩa khách được:
+A customer may be allowed to create a request for their own order. That does not mean the customer is allowed to:
 
-- Phê duyệt yêu cầu do chính mình tạo.
-- Chọn giao dịch nguồn tùy ý.
-- Chọn một người nhận mới.
-- Ghi nhận rằng kho đã nhận hàng trả.
-- Tự đặt trạng thái hoàn tiền thành công.
+- Approve a request they created themselves.
+- Choose an arbitrary source transaction.
+- Choose a new recipient.
+- Record that the warehouse received the returned item.
+- Set the refund status to succeeded themselves.
 
-Nhân viên có role `REFUND_OPERATOR` vẫn phải bị giới hạn theo tenant, cửa hàng, khu vực, loại hoàn hoặc hạn mức được cấp.
+Staff with the `REFUND_OPERATOR` role must still be restricted by tenant, store, region, refund type, or assigned limit.
 
-Một chính sách minh họa:
+An illustrative policy:
 
 ```text
-Khách tạo yêu cầu:
-    cùng tenant
-    AND là chủ đơn
-    AND được phép tạo yêu cầu cho loại giao dịch này
+Customer creates request:
+    same tenant
+    AND is order owner
+    AND is allowed to create a request for this transaction type
 
-Nhân viên duyệt:
-    cùng tenant
-    AND có quyền REFUND_APPROVE
-    AND đơn thuộc phạm vi vận hành
-    AND số tiền nằm trong thẩm quyền
-    AND đáp ứng quy tắc phân tách nhiệm vụ nếu áp dụng
+Staff approves:
+    same tenant
+    AND has REFUND_APPROVE permission
+    AND order is within operational scope
+    AND amount is within authority limit
+    AND satisfies separation-of-duties rules if applicable
 ```
 
-`tenantId`, danh tính và hạn mức quyền phải được xác lập từ nguồn có thẩm quyền. Không lấy `approvedBy`, `role` hoặc `tenantId` trong body làm căn cứ.
+`tenantId`, identity, and permission limits must be established from an authoritative source. Do not use `approvedBy`, `role`, or `tenantId` in the request body as the basis.
 
-### 3.2. Kiểm tra quan hệ giữa các đối tượng
+### 3.2. Checking relationships between objects
 
-Ngay cả khi từng ID tồn tại, máy chủ vẫn cần kiểm tra quan hệ:
+Even if each individual ID exists, the server must still verify the relationships:
 
 ```text
 refund request
-    thuộc đúng order
-    thuộc đúng tenant
-    tham chiếu đúng capture đã thu cho order
-    áp dụng đúng line/return entitlement
-    hoàn về đúng phương thức gốc được hệ thống xác lập
+    belongs to the right order
+    belongs to the right tenant
+    references the right capture collected for the order
+    applies the right line/return entitlement
+    refunds to the right original method established by the system
 ```
 
-Một kiểu tấn công là dùng orderId của mình nhưng thay captureId bằng giao dịch của người khác. Chỉ kiểm tra quyền trên order mà không kiểm tra quan hệ với nguồn tiền vẫn có thể gây sai lệch nghiêm trọng.
+One attack pattern is using one's own orderId while substituting someone else's transaction as the captureId. Checking permissions only on the order without verifying the relationship to the source of funds can still cause severe discrepancies.
 
-ID khó đoán không thay thế kiểm tra quyền và liên kết đối tượng.
+Unpredictable IDs do not replace permission checks and object-linking verification.
 
-### 3.3. Hoàn sang phương thức khác là một quyền khác
+### 3.3. Refunding to a different method is a different permission
 
-Trong mô hình cơ sở, máy chủ lấy đích hoàn từ khoản thu gốc; client không gửi số tài khoản đích.
+In the baseline model, the server derives the refund destination from the original capture; the client does not send a destination account number.
 
-Nếu doanh nghiệp có quy trình chi trả thay thế, cần xác minh người thụ hưởng, quyền thực hiện, phê duyệt và chống chi trùng riêng. Không cho một tham số `alternateDestination` trở thành đường vòng bỏ qua quy tắc của refund.
+If the business has an alternate payout workflow, it must separately verify the beneficiary, execution permission, approval, and duplicate-payout prevention. Do not let an `alternateDestination` parameter become a bypass around refund rules.
 
-## 4. Các nhóm điều kiện nghiệp vụ
+## 4. Business condition groups
 
-Refund eligibility thường là phép AND của nhiều điều kiện:
+Refund eligibility is typically the logical AND of multiple conditions:
 
 ```text
 canApproveRefund =
@@ -127,166 +127,166 @@ canApproveRefund =
     AND noBlockingHold
 ```
 
-Không thay AND bằng OR để làm luồng “dễ chạy hơn”. Đã trả hàng không tự chứng minh có tiền để hoàn; đã thu tiền không tự chứng minh mọi người dùng đều được yêu cầu hoàn.
+Do not replace AND with OR to make the flow "easier to run." Returned goods do not by themselves prove there is money to refund; captured funds do not by themselves prove every user is allowed to request a refund.
 
-| Nhóm điều kiện | Ví dụ kiểm tra | Mã lý do minh họa |
+| Condition group | Example check | Illustrative reason code |
 | --- | --- | --- |
-| Nguồn tiền | Capture đã xác minh, đúng tài khoản và tiền tệ | `PAYMENT_NOT_REFUNDABLE` |
-| Trạng thái/nguyên nhân | Hủy trước thực hiện, trả hàng hoặc điều chỉnh theo policy | `REFUND_REASON_NOT_ALLOWED` |
-| Thời hạn | Dựa trên mốc và thời điểm do máy chủ xác lập | `REFUND_WINDOW_EXPIRED` |
-| Bằng chứng trả hàng | Kho đã công nhận đúng hàng và số lượng | `RETURN_EVIDENCE_REQUIRED` |
-| Quyền lợi còn lại | Chưa hoàn hoặc giữ quyền hoàn cho cùng phạm vi | `REFUND_SCOPE_ALREADY_RESERVED` |
-| Số tiền | Tính từ giá trị giao dịch đã chốt, không theo client | `INVALID_REFUND_AMOUNT` |
-| Hạn mức nguồn tiền | Còn đủ sau các khoản thành công và đang giữ | `REFUND_BUDGET_EXCEEDED` |
-| Phê duyệt | Đúng cấp và không vi phạm phân tách nhiệm vụ | `APPROVAL_REQUIRED` |
-| Trạng thái chặn | Không có hold bắt buộc | `REFUND_ON_HOLD` |
+| Source of funds | Verified capture, matching account and currency | `PAYMENT_NOT_REFUNDABLE` |
+| State/reason | Pre-fulfillment cancellation, return, or policy-based adjustment | `REFUND_REASON_NOT_ALLOWED` |
+| Time window | Based on server-established anchor and timestamp | `REFUND_WINDOW_EXPIRED` |
+| Return evidence | Warehouse has acknowledged the right items and quantities | `RETURN_EVIDENCE_REQUIRED` |
+| Remaining entitlement | Not yet refunded or reserved for the same scope | `REFUND_SCOPE_ALREADY_RESERVED` |
+| Amount | Calculated from finalized transaction values, not client input | `INVALID_REFUND_AMOUNT` |
+| Source budget | Sufficient remaining after succeeded and reserved amounts | `REFUND_BUDGET_EXCEEDED` |
+| Approval | Appropriate tier and no separation-of-duties violation | `APPROVAL_REQUIRED` |
+| Blocking state | No mandatory hold present | `REFUND_ON_HOLD` |
 
-Tên trạng thái đơn không phải điều kiện duy nhất. Đơn đã giao có thể được hoàn theo quy trình trả hàng; đơn đã hủy có thể không cần hoàn nếu chưa thu tiền. Policy phải diễn đạt đúng nghĩa vụ thực tế.
+Order status name is not the sole condition. A delivered order may be eligible for a refund through a return flow; a cancelled order may need no refund if no funds were collected. Policy must express the actual business obligation.
 
-## 5. Nguồn dữ liệu quyết định và dữ liệu không được tin
+## 5. Authoritative decision data vs. untrusted data
 
-| Dữ liệu | Nguồn quyết định | Đầu vào không đủ làm bằng chứng |
+| Data | Authoritative source | Input insufficient as evidence |
 | --- | --- | --- |
-| Số tiền đã thu | Giao dịch được xác minh và sổ theo dõi nguồn tiền | `paid=true` hoặc trang redirect thành công |
-| Giá và chiết khấu | Snapshot giao dịch do máy chủ chốt | Giá hiện tại trên catalog hoặc giá client gửi |
-| Tiền tệ | Giao dịch nguồn và đơn đã chốt | Currency tùy ý trong request |
-| Khoản đã/đang hoàn | Ledger và các reservation hoàn đang hoạt động | Tổng client tính hoặc cache cũ |
-| Hàng trả được công nhận | Quy trình tiếp nhận của kho có thẩm quyền | Nút “đã gửi trả” do khách bấm |
-| Thời điểm yêu cầu | Timestamp máy chủ ghi nhận bất biến theo policy | `requestedAt` do client tự khai |
-| Đích hoàn | Liên kết với phương thức thanh toán gốc | Tài khoản mới trong body |
-| Quyền duyệt | Danh tính, phạm vi và hạn mức được quản lý | Role, người duyệt hoặc cờ override từ client |
+| Captured amount | Verified transaction and source-of-funds ledger | `paid=true` or redirect success page |
+| Price and discount | Server-finalized transaction snapshot | Current catalog price or client-sent price |
+| Currency | Source transaction and finalized order | Arbitrary currency in request |
+| Refunded/pending amounts | Ledger and active refund reservations | Client-calculated total or stale cache |
+| Recognized returned goods | Authoritative warehouse receiving workflow | "Item shipped back" button clicked by customer |
+| Request time | Immutable server-recorded timestamp per policy | Self-declared `requestedAt` from client |
+| Refund destination | Link to the original payment method | New account in request body |
+| Approval authority | Managed identity, scope, and limits | Role, approver, or override flag from client |
 
-Read model và cache có thể dùng để hiển thị, nhưng quyết định chấp nhận hoàn cần dữ liệu đủ mới hoặc một giao thức giữ quyền từ nguồn sở hữu.
+Read models and caches can be used for display, but the decision to accept a refund requires sufficiently fresh data or a reservation protocol from the owning source.
 
-Nếu chỉ đọc một bản sao “còn được hoàn 500.000” rồi gửi lệnh, hệ thống chưa bảo vệ được phần tiền đó trước request cạnh tranh.
+If the system merely reads a replica saying "500,000 remaining refundable" and sends the command, it has not protected those funds against concurrent requests.
 
-## 6. Thời hạn, trả hàng và phê duyệt
+## 6. Deadlines, returns, and approvals
 
-### 6.1. Thời hạn phải có mốc và ngữ nghĩa rõ ràng
+### 6.1. Deadlines must have clear anchors and semantics
 
-Một quy tắc như “được hoàn trong N ngày” còn thiếu:
+A rule such as "refundable within N days" is missing:
 
-- Tính từ lúc thanh toán, bàn giao hay xác nhận nhận hàng?
-- Xét thời điểm khách gửi yêu cầu hay thời điểm nhân viên duyệt?
-- Dùng timezone và cách tính khoảng thời gian nào?
-- Yêu cầu bổ sung bằng chứng có giữ quyền theo thời điểm tiếp nhận ban đầu không?
+- Measured from payment, handover, or delivery confirmation?
+- Evaluated at customer submission time or staff approval time?
+- Which timezone and interval calculation rule are used?
+- Does requesting additional evidence preserve eligibility based on the initial intake time?
 
-Đây là chính sách của hệ thống cần được định nghĩa; bài học không áp đặt một thời hạn pháp lý hoặc thương mại cụ thể.
+These are system policies that must be defined; this lesson does not impose a specific legal or commercial time limit.
 
-Nếu policy xét thời điểm tiếp nhận, máy chủ phải lưu thời điểm đó và không cho client backdate. Nếu xử lý kéo dài, không được tùy ý đổi sang thời điểm duyệt để từ chối hoặc tự kéo dài quyền bằng cách sửa timestamp.
+If policy evaluates intake time, the server must record that timestamp and prevent the client from backdating. If processing takes longer, do not arbitrarily switch to approval time to reject, nor arbitrarily extend eligibility by editing timestamps.
 
-### 6.2. Bằng chứng trả hàng phải gắn đúng phạm vi
+### 6.2. Return evidence must bind to the exact scope
 
-Cần kiểm tra return request, dòng hàng, số lượng và kết quả tiếp nhận. Cùng một lần nhận hàng không được dùng để mở nhiều quyền hoàn trùng nhau.
+Verify the return request, line items, quantities, and receiving outcome. The same receiving event must not be used to open multiple duplicate refund rights.
 
-Nếu policy cho phép hoàn trước khi nhận hàng hoặc không cần trả hàng, đó phải là nhánh được xác định với quyền và giới hạn phù hợp. Không coi `returnRequired=false` do client gửi là một ngoại lệ hợp lệ.
+If policy permits refunding before receiving goods or without a return, that must be a defined branch with appropriate permissions and limits. Do not treat `returnRequired=false` sent by the client as a valid exception.
 
-### 6.3. Hạn mức duyệt cần chống chia nhỏ
+### 6.3. Approval limits must prevent splitting
 
-Giả sử một cấp nhân viên được duyệt đến một ngưỡng nhất định. Nếu chỉ kiểm tra số tiền từng request, người gọi có thể chia một nghĩa vụ hoàn lớn thành nhiều request nhỏ để né cấp duyệt cao hơn.
+Suppose a staff tier can approve up to a certain threshold. If only each individual request's amount is checked, a caller can split a large refund obligation into multiple small requests to bypass higher-tier approval.
 
-Policy cần nêu ngưỡng áp dụng theo request, đơn, sự cố hay tổng phạm vi liên quan. Nếu là ngưỡng cộng dồn, phải tính cả phần đã duyệt và đang được giữ theo cùng phạm vi, với cơ chế đồng bộ phù hợp.
+Policy must specify whether the threshold applies per request, order, incident, or total related scope. If it is cumulative, both approved and reserved amounts within the same scope must be included, with appropriate synchronization.
 
-Phê duyệt nên gắn với số tiền, tiền tệ, nguồn tiền, phạm vi dòng hàng và phiên bản nội dung được duyệt. Sửa những trường đó phải làm phê duyệt cũ hết hiệu lực hoặc bị cấm sửa.
+Approval should bind to the amount, currency, source of funds, line-item scope, and approved content revision. Modifying those fields must invalidate the prior approval or be disallowed.
 
-## 7. Tính số tiền được hoàn từ giao dịch đã chốt
+## 7. Calculating refund amounts from finalized transactions
 
-### 7.1. Hoàn theo giá trị thực tế, không theo giá niêm yết
+### 7.1. Refund based on actual paid value, not listed price
 
-Giả sử đơn có hai sản phẩm:
+Suppose an order has two items:
 
-| Sản phẩm | Giá trước giảm | Chiết khấu đã phân bổ | Giá trị hàng đã thu |
+| Item | Pre-discount price | Allocated discount | Captured item value |
 | --- | ---: | ---: | ---: |
-| A | 600.000 VND | 60.000 VND | 540.000 VND |
-| B | 400.000 VND | 40.000 VND | 360.000 VND |
-| Tổng | 1.000.000 VND | 100.000 VND | 900.000 VND |
+| A | 600,000 VND | 60,000 VND | 540,000 VND |
+| B | 400,000 VND | 40,000 VND | 360,000 VND |
+| Total | 1,000,000 VND | 100,000 VND | 900,000 VND |
 
-Trong ví dụ chỉ xét tiền hàng, hoàn sản phẩm A có căn cứ tối đa 540.000 VND theo phần giá trị đã thu và policy áp dụng, không phải 600.000 VND lấy từ giá niêm yết.
+In this example considering only item amounts, refunding item A has a basis of at most 540,000 VND based on the captured value and applicable policy, not 600,000 VND taken from the listed price.
 
-Phí giao hàng, thuế, voucher, điểm thưởng và các thành phần khác cần quy tắc riêng. Không mặc định mọi khoản đều hoàn hoặc đều không hoàn. Dữ liệu phân bổ cần được lưu khi chốt giao dịch hoặc có quy trình tính có thể tái hiện.
+Shipping fees, taxes, vouchers, reward points, and other components require separate rules. Do not assume everything is refundable or non-refundable by default. Allocation data must be saved at transaction finalization or have a reproducible calculation procedure.
 
-Nếu lấy giá hiện tại của sản phẩm, việc catalog tăng giá sau mua có thể khiến người dùng nhận lại nhiều hơn giá trị đã trả.
+If the current product price is used, a post-purchase catalog price increase could cause the user to receive back more than they paid.
 
-### 7.2. Làm tròn và đơn vị tiền
+### 7.2. Rounding and currency units
 
-Nên dùng đơn vị nhỏ nhất theo quy ước của tiền tệ/giao thức hoặc kiểu số thập phân chính xác. Không dùng số thực nhị phân cho phép tính quyết định tiền hoàn.
+Use the smallest unit by currency/protocol convention or exact decimal types. Do not use binary floating-point numbers for refund decision calculations.
 
-Cần bảo đảm:
-
-```text
-tổng phân bổ chiết khấu = tổng chiết khấu đã áp dụng
-tổng giá trị các thành phần = giá trị giao dịch đã chốt
-tổng phần đã hoàn + phần đang giữ không vượt giới hạn tương ứng
-```
-
-Khi phân bổ tạo phần lẻ, dùng quy tắc xác định để tổng vẫn khớp. Không làm tròn từng request theo cách mỗi lần đều có lợi cho người gọi, rồi để nhiều lần hoàn nhỏ tích lũy vượt giá trị ban đầu.
-
-Kiểm tra giới hạn kiểu số, phép cộng/trừ và chuyển đổi đơn vị. Không giả định mọi tiền tệ có cùng số chữ số thập phân.
-
-### 7.3. Có hai lớp trần cần kiểm soát
-
-**Trần nguồn tiền** bảo vệ khoản thu:
+Ensure that:
 
 ```text
-Tổng nghĩa vụ hoàn không vượt phần nguồn tiền còn được phép hoàn.
+sum of allocated discounts = total applied discount
+sum of component values = finalized transaction value
+total refunded + reserved does not exceed the corresponding limit
 ```
 
-**Trần quyền lợi nghiệp vụ** bảo vệ lý do và phạm vi hoàn:
+When allocation produces remainders, use deterministic rules so the total still matches. Do not round each request in a way that favors the caller every time, allowing multiple small refunds to accumulate past the original value.
+
+Check numeric type bounds, addition/subtraction, and unit conversions. Do not assume all currencies share the same number of decimal places.
+
+### 7.3. Two ceiling layers must be controlled
+
+The **source-of-funds ceiling** protects the capture:
 
 ```text
-Không hoàn nhiều lần cho cùng số lượng,
-không hoàn vượt giá trị được phép của dòng hàng,
-không dùng lại cùng quyền giao bù/điều chỉnh ngoài policy.
+Total refund obligations do not exceed the remaining refundable portion of the source of funds.
 ```
 
-Chỉ kiểm soát tổng tiền ở capture chưa đủ. Một khách có thể cố hoàn quá mức cho sản phẩm A nhưng vẫn nằm dưới tổng tiền của cả đơn có sản phẩm B.
+The **business entitlement ceiling** protects the refund reason and scope:
 
-Với hoàn theo hàng trả, cần theo dõi số lượng được công nhận và phần đã/đang dùng quyền hoàn. Với điều chỉnh giá hoặc thiện chí không dựa trên số lượng, cần trần số tiền và loại nghĩa vụ riêng; không dùng việc không trừ số lượng để bỏ qua giới hạn giá trị.
+```text
+Do not refund multiple times for the same quantity,
+do not refund beyond the permitted value of the line item,
+do not reuse the same replacement/adjustment right outside policy.
+```
 
-## 8. Hạn mức hoàn phải tính cả phần đang giữ
+Controlling only the capture total is insufficient. A customer might attempt to over-refund item A while still staying under the total amount of an order that also contains item B.
 
-### 8.1. Mô hình ngân sách theo một khoản thu
+For return-based refunds, track acknowledged quantities and used/reserved refund entitlements. For price adjustments or goodwill credits not based on quantity, enforce separate amount ceilings and obligation types; do not use the absence of quantity deduction to bypass value limits.
 
-Trong mô hình một capture và một loại tiền, ký hiệu:
+## 8. Refund limits must account for reserved amounts
 
-- `C`: số tiền đã thu được xác minh.
-- `F`: số tiền hoàn thành công đã được công nhận.
-- `P`: số tiền đang giữ cho các lệnh hoàn chưa có kết quả cuối cùng.
-- `E`: phần nguồn tiền không còn được phép hoàn do các điều chỉnh khác đã được công nhận, không trùng với F hoặc P.
+### 8.1. Budget model per capture
+
+In a single-capture, single-currency model, denote:
+
+- `C`: verified captured amount.
+- `F`: acknowledged succeeded refund amount.
+- `P`: amount currently reserved for refund commands without a final outcome.
+- `E`: portion of the source of funds no longer refundable due to other acknowledged adjustments, not overlapping with F or P.
 
 ```text
 availableRefundBudget = C - F - P - E
 ```
 
-Một yêu cầu mới chỉ có thể được giữ hạn mức khi:
+A new request may only have budget reserved when:
 
 ```text
 requestedAmount > 0
 AND requestedAmount <= availableRefundBudget
 ```
 
-Công thức chỉ đúng khi các số cùng capture, cùng tiền tệ và các nhóm không đếm trùng. Một vụ tranh chấp chưa rõ kết quả không nên bị tự động biến thành số E tùy ý; có thể cần hold và đối soát theo chính sách.
+The formula holds only when all figures share the same capture and currency and groups are not double-counted. An unresolved dispute should not be arbitrarily turned into E; it may require a hold and reconciliation per policy.
 
-Nếu hệ thống có nhiều capture, phải phân bổ từng phần hoàn về từng nguồn và áp dụng giới hạn cho từng nguồn. Tổng toàn đơn không cho phép gửi một khoản hoàn vượt phần có thể hoàn của capture được chọn.
+If the system has multiple captures, each refund portion must be allocated to each source and the limit enforced per source. The order total does not allow sending a refund exceeding the refundable portion of the selected capture.
 
-### 8.2. Ví dụ có yêu cầu đang xử lý
+### 8.2. Example with an in-flight request
 
 ```text
-Đã thu C                       = 1.000.000
-Đã hoàn thành công F            =   200.000
-Đang giữ cho refund khác P      =   500.000
-Điều chỉnh khác không trùng E   =         0
+Captured C                      = 1,000,000
+Succeeded refunds F             =   200,000
+Reserved for other refund P     =   500,000
+Other non-overlapping adj. E    =         0
 
-Còn có thể giữ cho yêu cầu mới  =   300.000
+Available to reserve for new    =   300,000
 ```
 
-Một yêu cầu 400.000 phải bị từ chối hoặc điều chỉnh theo một quyết định mới hợp lệ. Nếu chỉ trừ F, hệ thống sẽ tưởng còn 800.000 và dễ chấp nhận quá mức.
+A request for 400,000 must be rejected or adjusted under a valid new decision. If only F were subtracted, the system would think 800,000 remained and could easily over-accept.
 
-Các trạng thái như đã duyệt, đang gửi, provider đang xử lý và chưa rõ kết quả đều có thể phải nằm trong P. Không chỉ tính các khoản đã hoàn thành công.
+States such as approved, submitting, provider processing, and outcome unknown may all belong in P. Do not count only succeeded refunds.
 
-### 8.3. Khi hoàn thành, chuyển nhóm nguyên tử
+### 8.3. Moving buckets atomically upon completion
 
-Khi có bằng chứng refund thành công:
+When there is evidence that a refund succeeded:
 
 ```text
 P = P - refundAmount
@@ -294,58 +294,58 @@ F = F + refundAmount
 refund.state = SUCCEEDED
 ```
 
-Ba thay đổi phải nhất quán trong transaction cục bộ. Không cộng F mà quên giảm P, hoặc giảm P trước rồi để một khoảng trống cho request mới.
+These three changes must be consistent within the local transaction. Do not add to F while forgetting to subtract from P, nor subtract from P first and leave a gap for a new request.
 
-Khi có bằng chứng chắc chắn rằng lệnh đã thất bại cuối cùng và không tạo hoàn tiền:
+When there is conclusive evidence that the command failed finally and created no refund:
 
 ```text
 P = P - refundAmount
 refund.state = FAILED_FINAL
 ```
 
-Việc giải phóng quyền lợi theo dòng hàng cũng phải đi cùng quy tắc tương ứng. Nếu đơn giản giảm P nhưng để trạng thái lệnh cũ vẫn có thể được worker gửi lại, cùng số tiền có thể được dùng hai lần.
+Releasing line-item entitlements must follow the corresponding rule. If P is simply reduced while leaving the old command in a state a worker can still retry, the same amount could be used twice.
 
-Sự kiện thành công bị gửi lại không được thực hiện phép chuyển nhóm lần nữa. Cần kiểm tra trạng thái lệnh, chống trùng sự kiện và/hoặc ràng buộc duy nhất cho bút toán nghiệp vụ tương ứng.
+Redelivered success events must not execute the bucket transition again. Check command state, deduplicate events, and/or enforce uniqueness on the corresponding accounting entry.
 
-### 8.4. Timeout không làm tăng ngân sách còn lại
+### 8.4. Timeouts do not increase remaining budget
 
-Một cuộc gọi hoàn có thể thành công ở provider nhưng mất response. Khi đó phần tiền vẫn phải được giữ.
+A refund call may have succeeded at the provider while the response was lost. In that case, the funds must remain reserved.
 
-Không thực hiện:
+Do not do:
 
 ```text
-timeout -> coi như thất bại -> giải phóng P -> tạo refund mới
+timeout -> treat as failed -> release P -> create new refund
 ```
 
-Thay vào đó:
+Instead:
 
 ```text
 timeout -> OUTCOME_UNKNOWN
-        -> giữ P
-        -> truy vấn hoặc đối soát cùng định danh
-        -> chỉ chốt SUCCEEDED/FAILED_FINAL khi đủ bằng chứng
+        -> keep P
+        -> query or reconcile with the same identifier
+        -> finalize SUCCEEDED/FAILED_FINAL only with sufficient evidence
 ```
 
-“Chưa thấy thành công” không tương đương “chắc chắn chưa hoàn”.
+"Haven't seen success yet" is not equivalent to "definitely not refunded."
 
-### 8.5. Nguồn bên ngoài có thể thay đổi ngoài luồng cục bộ
+### 8.5. External sources can change outside the local flow
 
-Một nhân viên có thể hoàn trực tiếp ở dashboard của provider hoặc nguồn tiền bị điều chỉnh từ một luồng khác. Nếu thay đổi đó chưa được đồng bộ, ngân sách cục bộ có thể đã cũ.
+Staff might issue a refund directly in the provider's dashboard, or the source of funds might be adjusted from another flow. If that change has not synced yet, the local budget may be stale.
 
-Cần xác định nơi sở hữu quyết định hoàn, kiểm soát các đường thao tác và đối soát các thay đổi bên ngoài. Khi không xác minh được nguồn tiền còn có thể hoàn, tạm hoãn hoặc chặn theo policy.
+Define where refund decision ownership lives, control action paths, and reconcile external changes. When the remaining refundable source cannot be verified, pause or block per policy.
 
-Khóa một hàng trong cơ sở dữ liệu của ứng dụng không khóa được mọi thao tác tại provider. Không tuyên bố bất biến toàn hệ thống chỉ dựa trên một transaction cục bộ.
+Locking a row in the application database does not lock every operation at the provider. Do not claim system-wide invariants based solely on a single local transaction.
 
-## 9. Phân loại kết quả eligibility
+## 9. Classifying eligibility outcomes
 
-Một quyết định nội bộ có thể gồm bốn loại:
+An internal decision may have four outcomes:
 
-| Kết quả | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 | --- | --- | --- |
-| `ALLOW` | Đủ căn cứ để tiến tới giữ hạn mức trong giao thức được thiết kế | Thử reserve nguyên tử |
-| `DENY` | Có điều kiện xác định không đáp ứng | Từ chối với mã lý do phù hợp |
-| `REVIEW` | Cần quyết định hoặc bằng chứng phê duyệt bổ sung | Chuyển hàng đợi kiểm tra |
-| `DEFER` | Chưa xác minh được dữ liệu bắt buộc | Chờ dữ liệu, thử lại hoặc đối soát |
+| `ALLOW` | Sufficient grounds to proceed to reserving budget under the designed protocol | Attempt atomic reservation |
+| `DENY` | Deterministic condition not met | Reject with appropriate reason code |
+| `REVIEW` | Requires additional approval decision or evidence | Route to review queue |
+| `DEFER` | Required data cannot yet be verified | Wait for data, retry, or reconcile |
 
 ```java
 record RefundEligibilityDecision(
@@ -360,70 +360,70 @@ enum RefundEligibilityOutcome {
 }
 ```
 
-`ALLOW` từ một lần preview không hứa rằng lệnh sẽ được chấp nhận sau đó. Request khác có thể giữ hạn mức trước, dữ liệu trả hàng có thể bị hiệu chỉnh hoặc một hold mới được thêm.
+An `ALLOW` from a preview does not promise the command will be accepted later. Another request may reserve the budget first, return data may be adjusted, or a new hold may be added.
 
-Nếu không lấy được trạng thái thanh toán đáng tin cậy, không tự chuyển sang ALLOW chỉ để tránh làm khách chờ. Cũng không nhất thiết ghi nhận DENY vĩnh viễn cho một lỗi dữ liệu tạm thời.
+If reliable payment status cannot be obtained, do not automatically switch to ALLOW just to avoid making the customer wait. Nor is it necessary to record a permanent DENY for a transient data error.
 
-Reason code trả cho khách cần phù hợp quyền truy cập. Chi tiết kiểm soát nội bộ, cấu hình rủi ro hoặc thông tin giao dịch của người khác không được lộ qua response.
+Reason codes returned to the customer must match access permissions. Internal control details, risk configurations, or other people's transaction info must not leak via responses.
 
-## 10. State machine làm rõ thời điểm giữ hạn mức
+## 10. State machine clarifying when budget is reserved
 
-Một mô hình minh họa:
+An illustrative model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> UNDER_REVIEW: cần kiểm tra
-    REQUESTED --> REJECTED: không đủ điều kiện
-    UNDER_REVIEW --> REJECTED: không được duyệt
-    REQUESTED --> APPROVED: đủ điều kiện và reserve
-    UNDER_REVIEW --> APPROVED: được duyệt và reserve
-    APPROVED --> SUBMITTING: bắt đầu gửi tác vụ
-    SUBMITTING --> PROCESSING: provider tiếp nhận
-    SUBMITTING --> SUCCEEDED: xác nhận thành công
-    SUBMITTING --> OUTCOME_UNKNOWN: mất kết quả
-    PROCESSING --> SUCCEEDED: xác nhận thành công
-    PROCESSING --> FAILED_FINAL: xác nhận thất bại cuối cùng
-    OUTCOME_UNKNOWN --> PROCESSING: đối soát đang xử lý
-    OUTCOME_UNKNOWN --> SUCCEEDED: đối soát thành công
-    OUTCOME_UNKNOWN --> FAILED_FINAL: xác nhận không hoàn
+    REQUESTED --> UNDER_REVIEW: needs inspection
+    REQUESTED --> REJECTED: ineligible
+    UNDER_REVIEW --> REJECTED: not approved
+    REQUESTED --> APPROVED: eligible and reserved
+    UNDER_REVIEW --> APPROVED: approved and reserved
+    APPROVED --> SUBMITTING: begin submitting operation
+    SUBMITTING --> PROCESSING: provider accepted
+    SUBMITTING --> SUCCEEDED: confirmed succeeded
+    SUBMITTING --> OUTCOME_UNKNOWN: outcome lost
+    PROCESSING --> SUCCEEDED: confirmed succeeded
+    PROCESSING --> FAILED_FINAL: confirmed final failure
+    OUTCOME_UNKNOWN --> PROCESSING: reconciliation shows processing
+    OUTCOME_UNKNOWN --> SUCCEEDED: reconciliation succeeded
+    OUTCOME_UNKNOWN --> FAILED_FINAL: confirmed not refunded
 ```
 
-Hợp đồng trong mô hình này:
+Contracts in this model:
 
-- `REQUESTED` và `UNDER_REVIEW` chưa tự giữ tiền và chưa bảo đảm sẽ được duyệt.
-- Chuyển sang `APPROVED` đồng thời reserve số tiền và phạm vi quyền lợi.
-- `APPROVED`, `SUBMITTING`, `PROCESSING`, `OUTCOME_UNKNOWN` vẫn tính vào P.
-- `SUCCEEDED` chuyển số tiền từ P sang F.
-- `FAILED_FINAL` chỉ giải phóng khi có bằng chứng phù hợp rằng tác vụ không hoàn và không còn tiếp tục được gửi tùy tiện.
-- Một trạng thái lỗi kỹ thuật không mặc nhiên là `FAILED_FINAL`.
+- `REQUESTED` and `UNDER_REVIEW` do not reserve funds on their own and do not guarantee approval.
+- Transitioning to `APPROVED` simultaneously reserves the amount and entitlement scope.
+- `APPROVED`, `SUBMITTING`, `PROCESSING`, and `OUTCOME_UNKNOWN` continue to count toward P.
+- `SUCCEEDED` moves the amount from P to F.
+- `FAILED_FINAL` releases only with appropriate evidence that the operation did not refund and can no longer be arbitrarily sent.
+- A technical error status is not automatically `FAILED_FINAL`.
 
-Nếu provider trả lỗi từ chối chắc chắn ngay tại bước gửi, hệ thống có thể bổ sung cạnh trực tiếp đến `FAILED_FINAL` sau khi xác định ngữ nghĩa đó. Không suy ra cạnh này từ mọi lỗi HTTP hoặc timeout.
+If the provider returns a definite rejection at submission, the system may add a direct edge to `FAILED_FINAL` after verifying those semantics. Do not infer that edge from arbitrary HTTP errors or timeouts.
 
-Hủy một lệnh đã được duyệt là quy trình riêng. Nếu outbox có thể đang được worker gửi, không được chỉ đổi trạng thái rồi giải phóng tiền; cần phối hợp dừng tác vụ và xác minh chưa có tác động bên ngoài.
+Canceling an approved command is a separate workflow. If the outbox might currently be dispatched by a worker, do not merely change status and release funds; coordinate stopping the job and verify no external effect occurred.
 
-## 11. Giữ hạn mức nguyên tử để chặn race condition
+## 11. Atomic budget reservation to block race conditions
 
-### 11.1. Vì sao đọc rồi kiểm tra chưa đủ?
+### 11.1. Why read-then-check is not enough
 
-Giả sử còn 800.000 có thể hoàn:
+Suppose 800,000 remains refundable:
 
 ```text
-Request A đọc còn 800.000, muốn hoàn 500.000.
-Request B đọc còn 800.000, muốn hoàn 500.000.
-Cả hai đều kết luận đủ điều kiện.
-Cả hai cùng gửi provider.
+Request A reads 800,000 remaining, wants to refund 500,000.
+Request B reads 800,000 remaining, wants to refund 500,000.
+Both conclude eligible.
+Both send to provider.
 ```
 
-Nếu không reserve nguyên tử, tổng tác vụ mới là 1.000.000 dù chỉ còn 800.000.
+Without atomic reservation, the total new operations reach 1,000,000 even though only 800,000 remained.
 
-Đặt các lệnh đọc và ghi trong cùng transaction chưa tự chứng minh an toàn. Cần khóa, optimistic locking hoặc cập nhật có điều kiện phù hợp với dữ liệu và hệ quản trị.
+Putting reads and writes in the same transaction does not by itself guarantee safety. Appropriate locking, optimistic locking, or conditional updates are required for the data and database engine.
 
-### 11.2. Cập nhật có điều kiện theo ngân sách nguồn tiền
+### 11.2. Conditional update on the source-of-funds budget
 
-Một schema ngân sách có thể lưu `captured_minor`, `refunded_minor`, `reserved_minor`, `unavailable_minor`, `currency`, `state` và `version`.
+A budget schema may store `captured_minor`, `refunded_minor`, `reserved_minor`, `unavailable_minor`, `currency`, `state`, and `version`.
 
-Phép reserve minh họa:
+Illustrative reservation:
 
 ```sql
 UPDATE refund_budgets
@@ -443,53 +443,53 @@ WHERE tenant_id = :tenant_id
   );
 ```
 
-Ứng dụng chỉ tiếp tục nếu cập nhật đúng một hàng. Nếu hai request dùng cùng phiên bản, một request có thể thắng; request kia phải xử lý xung đột rồi đánh giá lại theo hợp đồng, không được tiếp tục gửi tiền.
+The application proceeds only if exactly one row is updated. If two requests use the same version, one may win; the other must handle the conflict and re-evaluate per contract, and must not proceed to send money.
 
-Các tham số tiền và nguồn tiền phải xuất phát từ quote và liên kết đã được máy chủ kiểm tra. SQL không cứu được thiết kế lấy `amount_minor` tùy ý từ client mà bỏ qua phạm vi hoàn.
+Amount and source parameters must come from a server-verified quote and link. SQL cannot rescue a design that takes an arbitrary `amount_minor` from the client while bypassing refund scope checks.
 
-### 11.3. Cần giữ cả quyền hoàn theo dòng hàng
+### 11.3. Also reserve line-item refund entitlements
 
-Trong cùng transaction, hệ thống còn phải giữ phần quyền lợi:
+Within the same transaction, the system must also reserve the entitlement portion:
 
 ```text
 capture budget:
-    reserve số tiền
+    reserve amount
 
 refund entitlement:
-    reserve số lượng hoặc giá trị được phép theo phạm vi nghiệp vụ
+    reserve permitted quantity or value per business scope
 
 refund request:
-    ghi APPROVED và quote bất biến
+    record APPROVED and immutable quote
 
 audit + outbox:
-    lưu quyết định và ý định gửi lệnh
+    persist decision and submission intent
 ```
 
-Nếu giữ budget thành công nhưng giữ entitlement thất bại, rollback toàn bộ. Nếu chỉ reserve tổng tiền, hai request vẫn có thể cố dùng cùng một quyền trả hàng cho các phần giá trị khác nhau.
+If budget reservation succeeds but entitlement reservation fails, roll back the entire transaction. If only the total amount is reserved, two requests could still try to use the same return right for different value slices.
 
-Các hàng liên quan cần khóa theo thứ tự nhất quán hoặc dùng giao thức phiên bản chung để giảm deadlock và tránh quyết định dựa trên dữ liệu cũ.
+Related rows must be locked in a consistent order or use a shared versioning protocol to reduce deadlocks and avoid decisions based on stale data.
 
-Một ràng buộc duy nhất trên `refundId` không ngăn hai refundId khác nhau dùng cùng quyền lợi. Cần giới hạn theo nguồn tiền, phạm vi dòng hàng và loại nghĩa vụ tương ứng.
+A unique constraint on `refundId` does not prevent two different refundIds from using the same entitlement. Limits must be enforced by source of funds, line-item scope, and corresponding obligation type.
 
-### 11.4. Tất cả đường ghi phải tham gia cùng giao thức
+### 11.4. All write paths must participate in the same protocol
 
-Những thao tác ảnh hưởng eligibility gồm:
+Operations affecting eligibility include:
 
-- Tạo hoặc giải phóng reservation hoàn.
-- Công nhận refund thành công.
-- Ghi nhận điều chỉnh nguồn tiền.
-- Thay đổi phạm vi trả hàng.
-- Thêm hold.
-- Sửa nội dung làm phê duyệt mất hiệu lực.
-- Thực hiện hoàn từ công cụ quản trị.
+- Creating or releasing a refund reservation.
+- Acknowledging a succeeded refund.
+- Recording a source-of-funds adjustment.
+- Changing return scope.
+- Adding a hold.
+- Editing content in a way that invalidates approval.
+- Executing a refund from an admin tool.
 
-Nếu một job hoặc công cụ quản trị cập nhật trực tiếp số tiền mà bỏ qua giao thức, phần API chính có khóa đúng vẫn không đủ.
+If a job or admin tool directly updates amounts while bypassing the protocol, proper locking in the main API alone is not enough.
 
-Khi nhận sự thật bên ngoài làm số liệu không còn khớp, cần ghi nhận và chuyển sang trạng thái đối soát/hold. Không âm thầm cắt số âm về 0 rồi coi mọi thứ hợp lệ; cũng không bỏ bằng chứng giao dịch thực tế chỉ để giữ một phép kiểm tra dữ liệu luôn xanh.
+When external facts cause figures to no longer match, record them and transition to a reconciliation/hold state. Do not silently clamp negative numbers to 0 and pretend everything is valid; nor discard real transaction evidence just to keep a data check green.
 
-## 12. Minh họa phê duyệt refund trong Java
+## 12. Illustrative refund approval in Java
 
-Đoạn sau là khung nghiệp vụ, không phải ứng dụng độc lập. Nó giả định các dữ liệu cục bộ liên quan có thể tham gia cùng transaction. Phần gửi provider diễn ra sau commit.
+The following snippet is a business skeleton, not a standalone application. It assumes the relevant local data can participate in the same transaction. Calling the provider happens after commit.
 
 ```java
 @Transactional
@@ -497,8 +497,8 @@ public RefundApproval approve(
         VerifiedActor actor,
         ApproveRefundCommand command) {
 
-    // Repository tải và khóa theo tenant đáng tin cậy,
-    // với thứ tự khóa thống nhất cho các đường ghi liên quan.
+    // Repository loads and locks by trusted tenant,
+    // using a consistent lock ordering for related write paths.
     RefundFacts facts = refundFacts.lockForApproval(
             actor.tenantId(), command.refundRequestId());
 
@@ -509,7 +509,7 @@ public RefundApproval approve(
         throw new RefundConflictException("REFUND_VERSION_CONFLICT");
     }
 
-    // Chỉ tính từ snapshot giao dịch, bằng chứng và policy phía máy chủ.
+    // Compute solely from server-side transaction snapshot, evidence, and policy.
     RefundQuote quote = calculator.calculate(
             facts, request.requestedScope());
 
@@ -521,7 +521,7 @@ public RefundApproval approve(
         throw new RefundNotEligibleException(decision);
     }
 
-    // Mỗi hàm reserve phải kiểm tra trạng thái/phiên bản/số hàng ghi.
+    // Each reserve function must verify state/version/affected row count.
     refundBudgets.reserveOrThrow(
             facts.captureId(),
             facts.budgetVersion(),
@@ -564,25 +564,25 @@ public RefundApproval approve(
 }
 ```
 
-Hợp đồng triển khai:
+Implementation contracts:
 
-1. `VerifiedActor` được tạo từ xác thực và quyền đáng tin cậy, không deserialize trực tiếp từ body.
-2. `lockForApproval` kiểm tra đúng tenant và quan hệ request–order–capture, bảo vệ các dữ liệu dùng quyết định.
-3. `eligibility` kiểm tra trạng thái nguồn, quyền hạn duyệt, bằng chứng, policy và mọi hold bắt buộc.
-4. `markApprovedOrThrow` chỉ chấp nhận các trạng thái được phép; quote và đích hoàn đã duyệt không được sửa tùy ý.
-5. Budget, entitlement, request, audit và outbox cùng commit hoặc cùng rollback; cấu hình ngoại lệ phải thực sự bảo đảm điều đó.
-6. Lớp idempotency lưu kết quả lệnh và nhận diện retry; ví dụ chưa thể hiện lớp này.
-7. Không gọi provider trong khi giữ transaction rồi kỳ vọng rollback sẽ lấy tiền trở lại.
-8. Response `APPROVED` thể hiện đã chấp nhận và giữ hạn mức, chưa phải xác nhận hoàn thành.
-9. Dữ liệu ở dịch vụ khác cần giao thức giữ quyền/đối soát riêng; khóa cục bộ không bảo vệ được dữ liệu từ xa.
+1. `VerifiedActor` is constructed from trusted authentication and permissions, not deserialized directly from the body.
+2. `lockForApproval` verifies the right tenant and request–order–capture relationship, protecting data used for the decision.
+3. `eligibility` checks source status, approval authority, evidence, policy, and all mandatory holds.
+4. `markApprovedOrThrow` only accepts allowed states; approved quote and refund destination must not be arbitrarily modified.
+5. Budget, entitlement, request, audit, and outbox commit together or roll back together; exception configuration must actually ensure this.
+6. An idempotency layer stores command results and detects retries; the example omits this layer.
+7. Do not call the provider while holding the transaction and expect rollback to retrieve the money.
+8. An `APPROVED` response indicates acceptance and budget reservation, not completion confirmation.
+9. Data in other services requires its own reservation/reconciliation protocol; local locks do not protect remote data.
 
-Trong trường hợp tranh chấp phiên bản, có thể tải lại để hiển thị trạng thái mới. Không tự động thay `expectedVersion` của người gọi rồi tiếp tục phê duyệt một nội dung đã thay đổi.
+In case of a version conflict, reload to display the new state. Do not automatically substitute the caller's `expectedVersion` and proceed to approve changed content.
 
-## 13. API cần thể hiện ý định, không nhận sự thật tự khai
+## 13. APIs should express intent, not accept self-declared facts
 
-### 13.1. Request của khách hàng
+### 13.1. Client request
 
-Một API tạo yêu cầu có thể nhận phạm vi và lý do:
+A request-creation API may accept scope and reason:
 
 ```http
 POST /orders/{orderId}/refund-requests
@@ -599,9 +599,9 @@ Idempotency-Key: 3c0fe249-...
 }
 ```
 
-`reason` là lý do khách đề nghị, không phải bằng chứng kho đã nhận hàng. Máy chủ tự ánh xạ sang bằng chứng và policy phù hợp.
+`reason` is the customer's proposed reason, not proof that the warehouse received the item. The server maps it to the appropriate evidence and policy.
 
-Những trường không được gán hàng loạt từ request:
+Fields that must not be mass-assigned from the request:
 
 ```text
 approvedBy
@@ -611,14 +611,14 @@ refundSucceeded
 providerRefundId
 returnAccepted
 destinationAccount
-tenantId dùng làm nguồn quyền
+tenantId used as authority source
 ```
 
-Nếu sản phẩm cho khách đề nghị một số tiền, số tiền đó chỉ là ý định cần được kiểm tra theo quote và policy. Nó không được trở thành số tiền gửi provider trước khi máy chủ xác lập.
+If the product lets the customer propose an amount, that amount is merely an intent to be checked against the quote and policy. It must never become the amount sent to the provider before the server establishes it.
 
-### 13.2. Preview và approval là hai bước khác nhau
+### 13.2. Preview and approval are two different steps
 
-Một response preview có thể là:
+A preview response might be:
 
 ```json
 {
@@ -633,260 +633,260 @@ Một response preview có thể là:
 }
 ```
 
-Ví dụ sử dụng đơn vị nguyên theo quy ước của giao dịch minh họa.
+The example uses integer minor units per the illustrative transaction's convention.
 
-Preview không reserve ngân sách. Approval phải kiểm tra lại dữ liệu và giữ hạn mức nguyên tử.
+Preview does not reserve budget. Approval must re-check data and atomically reserve the budget.
 
-Một quote hoặc token có chữ ký chỉ chứng minh nội dung được phát hành và không bị sửa theo cơ chế đó. Nó không tự chứng minh ngân sách chưa bị dùng, phê duyệt chưa bị thu hồi hoặc nguồn tiền vẫn đủ điều kiện.
+A signed quote or token only proves the content was issued and not tampered with under that mechanism. It does not by itself prove the budget has not been used, approval has not been revoked, or the source of funds is still eligible.
 
-### 13.3. Mã lỗi và trạng thái cần diễn đạt đúng
+### 13.3. Error codes and statuses must express reality accurately
 
-| Trường hợp | Phản hồi minh họa |
+| Case | Illustrative response |
 | --- | --- |
-| Không có quyền hoặc tài nguyên ngoài phạm vi | `403` hoặc `404` theo chính sách |
-| Phiên bản cũ, trạng thái đã đổi hoặc hạn mức bị request khác giữ | `409` với mã lỗi nghiệp vụ |
-| Payload/số lượng không hợp lệ | `400` hoặc `422` theo hợp đồng |
-| Đã nhận tác vụ chờ xử lý | `202` nếu API có ngữ nghĩa tiếp nhận bất đồng bộ |
-| Trả kết quả yêu cầu/phê duyệt đã commit | `200` hoặc mã phù hợp hợp đồng, kèm trạng thái nghiệp vụ rõ ràng |
+| Unauthorized or out-of-scope resource | `403` or `404` per policy |
+| Stale version, changed state, or budget reserved by another request | `409` with business error code |
+| Invalid payload/quantity | `400` or `422` per contract |
+| Task accepted pending processing | `202` if the API has asynchronous acceptance semantics |
+| Returning committed request/approval result | `200` or contract-appropriate code, with clear business status |
 
-Không trả `REFUNDED` khi chỉ ghi outbox. Khách cần biết hệ thống đang xem xét, đã duyệt, đang xử lý hay đã nhận xác nhận thành công.
+Do not return `REFUNDED` when merely writing to the outbox. The customer needs to know whether the system is reviewing, has approved, is processing, or has received confirmation of success.
 
-## 14. Idempotency từ yêu cầu đến provider
+## 14. Idempotency from request to provider
 
-### 14.1. Retry cùng lệnh
+### 14.1. Retrying the same command
 
-Phạm vi key cần gắn với tenant, caller/client scope và operation. Fingerprint phải bao gồm tài nguyên, phạm vi dòng hàng, lý do và những trường nghiệp vụ có ý nghĩa.
+Key scope must bind to tenant, caller/client scope, and operation. Fingerprint must include resource, line-item scope, reason, and meaningful business fields.
 
-Các quy tắc chính:
+Key rules:
 
-- Cùng key và cùng fingerprint trả về cùng kết quả đã ghi nhận.
-- Cùng key nhưng khác đơn, số lượng hoặc nội dung phải bị từ chối.
-- Xác thực và quyền truy cập vẫn được kiểm tra trước khi trả kết quả cũ.
-- Hai request cùng key không được đều chạy nghiệp vụ rồi mới lưu kết quả.
-- Kết quả chấp nhận cục bộ và reservation được ghi nhận nhất quán.
-- Dùng key mới không vượt được trần tiền hoặc quyền lợi đã bị giữ.
+- Same key and same fingerprint return the same recorded result.
+- Same key with a different order, quantity, or content must be rejected.
+- Authentication and access permissions are still checked before returning the stored result.
+- Two requests with the same key must not both run business logic and only save the result afterward.
+- Local acceptance result and reservation are recorded consistently.
+- Using a new key cannot exceed money ceilings or already-reserved entitlements.
 
-Khi retry lệnh phê duyệt đã commit, lớp idempotency cần tìm lại kết quả đó theo hợp đồng. Không để kiểm tra version của lệnh mới khiến retry hợp lệ bị hiểu sai thành một phê duyệt hoàn toàn khác.
+When retrying an already-committed approval command, the idempotency layer must look up that result per contract. Do not let a new command's version check misinterpret a valid retry as a completely different approval.
 
-### 14.2. Retry tác vụ ra ngoài
+### 14.2. Retrying outbound operations
 
-Worker dùng một định danh hoàn ổn định, chẳng hạn `refundRequestId`, để liên kết mọi lần gửi. Nếu provider hỗ trợ idempotency, sử dụng theo đúng phạm vi và ngữ nghĩa của giao thức đó.
+Workers use a stable refund identifier, such as `refundRequestId`, to link every delivery attempt. If the provider supports idempotency, use it according to the exact scope and semantics of that protocol.
 
-Không tạo một mã hoàn nghiệp vụ mới cho mỗi lần worker chạy.
+Do not generate a new business refund ID on each worker run.
 
-Khi không chắc tác vụ đã thành công:
+When uncertain whether the operation succeeded:
 
 ```text
-giữ reservation
-truy vấn theo mã tham chiếu/provider id
-tiếp nhận webhook đã xác minh
-đối soát số tiền, tiền tệ, capture và trạng thái
-chốt kết quả bằng cập nhật có điều kiện
+keep reservation
+query by reference/provider id
+ingest verified webhook
+reconcile amount, currency, capture, and status
+finalize outcome with conditional update
 ```
 
-Thời hạn lưu idempotency của provider có thể khác thời gian tác vụ treo. Không tự gửi lại sau thời gian dài với giả định key cũ vẫn ngăn trùng; cần đối soát theo hợp đồng tích hợp.
+The provider's idempotency retention period may differ from how long an operation stays stuck. Do not automatically resend after a long delay assuming the old key still prevents duplicates; reconcile according to the integration contract.
 
-Nếu nguồn không hỗ trợ cơ chế chống trùng hoặc truy vấn đủ mạnh, hệ thống phải có cách xử lý tác vụ không rõ kết quả. Outbox và retry cục bộ không tự bảo đảm tác động tiền chỉ xảy ra một lần.
+If the source lacks sufficiently strong deduplication or query capabilities, the system must have a way to handle operations with unknown outcomes. Local outboxes and retries do not by themselves guarantee that monetary effects happen only once.
 
-### 14.3. Sự kiện khác mã vẫn có thể mô tả cùng một refund
+### 14.3. Events with different IDs can still describe the same refund
 
-Provider có thể gửi nhiều sự kiện về một giao dịch. Chống trùng theo `sourceEventId` bảo vệ việc xử lý lại cùng thông điệp; trạng thái refund và ràng buộc ledger bảo vệ việc ghi nhận cùng tác động nhiều lần.
+A provider may send multiple events about one transaction. Deduplicating by `sourceEventId` protects against reprocessing the same message; refund state and ledger constraints protect against recording the same effect multiple times.
 
-Một webhook thành công thứ hai với eventId khác không được cộng thêm F hoặc giải phóng thêm P cho cùng refund.
+A second success webhook with a different eventId must not add to F again or release P again for the same refund.
 
-Không suy ra thứ tự bằng “webhook đến sau ghi đè webhook đến trước”. Khi kết quả mâu thuẫn, giữ bằng chứng và đối soát theo nguồn có thẩm quyền.
+Do not infer ordering via "later-arriving webhook overwrites earlier-arriving webhook." When outcomes conflict, retain evidence and reconcile against the authoritative source.
 
-## 15. Những trường hợp cần mở rộng mô hình
+## 15. Cases requiring model extension
 
-### 15.1. Nhiều nguồn thanh toán
+### 15.1. Multiple payment sources
 
-Nếu đơn được thanh toán bằng hai capture hoặc kết hợp tiền với quyền lợi khác, cần lưu phân bổ rõ ràng.
+If an order is paid with two captures or a mix of money and other entitlements, store explicit allocations.
 
-Ví dụ:
+For example:
 
 ```text
-refund tổng = phần hoàn từ capture A
-            + phần hoàn từ capture B
-            + phần phục hồi quyền lợi theo policy
+total refund = portion refunded from capture A
+             + portion refunded from capture B
+             + portion restoring entitlements per policy
 ```
 
-Mỗi phần có hạn mức, loại tài sản, định danh và trạng thái riêng. Không cộng các loại tiền khác nhau hoặc điểm thưởng thành một số rồi gửi về một nguồn bất kỳ.
+Each part has its own limit, asset type, identifier, and status. Do not add different currencies or reward points into a single number and send it to an arbitrary source.
 
-Việc quy đổi nếu có phải theo chính sách và dữ liệu tỷ giá có xuất xứ, không lấy giá trị client tự truyền. Hoàn về nhiều nguồn có thể hoàn tất ở những thời điểm khác nhau; trạng thái tổng phải thể hiện phần còn chờ.
+Any currency conversion must follow policy and sourced exchange-rate data, never a client-supplied rate. Refunds across multiple sources may complete at different times; the overall status must reflect the remaining pending parts.
 
-### 15.2. Hủy đơn đã chốt nghĩa vụ hoàn
+### 15.2. Order cancellation that already commits a refund obligation
 
-Trong mô hình trước, `REQUESTED` là ticket xin xem xét, chưa cam kết hoàn.
+In the earlier model, `REQUESTED` is a review ticket, not yet a refund commitment.
 
-Nếu một lệnh hủy đã **chấp nhận nghĩa vụ hoàn tiền**, reservation hoặc cơ chế giữ nguồn tương đương phải được ghi nhận tại ranh giới chấp nhận nghĩa vụ đó. Không chờ đến lúc nhân viên duyệt ở màn hình refund mới bắt đầu giữ tiền, trong khi những tác vụ khác vẫn có thể dùng nguồn tiền.
+If a cancellation command already **accepts a refund obligation**, a reservation or equivalent source-holding mechanism must be recorded at the boundary where that obligation is accepted. Do not wait until staff approve on the refund screen to start reserving funds, while other operations can still consume the source of funds.
 
-Cần tránh hai luồng cùng tạo nghĩa vụ cho một sự việc:
+Avoid two flows both creating obligations for one event:
 
 ```text
-hủy đơn tự tạo refund
-+ khách gửi yêu cầu refund thủ công cho cùng phần hàng
+order cancellation auto-creates refund
++ customer submits manual refund request for the same items
 ```
 
-Chúng phải liên kết về cùng nghĩa vụ hoặc chịu giới hạn entitlement/budget để không tạo hoàn trùng.
+They must link to the same obligation or be governed by entitlement/budget limits so they do not create duplicate refunds.
 
-### 15.3. Hoàn trước khi nhận hàng trả
+### 15.3. Refunding before receiving returned goods
 
-Đây có thể là lựa chọn nghiệp vụ, nhưng cần xác định:
+This can be a business option, but it requires defining:
 
-- Ai đủ quyền chấp nhận ngoại lệ.
-- Phạm vi và số tiền được phép.
-- Bằng chứng thay thế hoặc tiêu chí áp dụng.
-- Cách chống lạm dụng lặp lại theo đơn và quyền lợi.
-- Cách xử lý nếu hàng không được trả như đã cam kết.
+- Who has permission to accept the exception.
+- Permitted scope and amount.
+- Alternative evidence or applicable criteria.
+- How to prevent repeated abuse by order and entitlement.
+- How to handle cases where goods are not returned as promised.
 
-Không để khách tự chọn nhánh này bằng cách bỏ trường return hoặc đổi reason code.
+Do not let the customer choose this branch by omitting return fields or changing the reason code.
 
-### 15.4. Điều chỉnh, bồi hoàn và giao bù
+### 15.4. Adjustments, compensation, and replacements
 
-Một khoản điều chỉnh giá, bồi hoàn hoặc phục hồi điểm có thể khác với hoàn phần tiền hàng trả. Cần phân loại nghĩa vụ để không cộng trùng quyền lợi cho cùng sự cố ngoài policy.
+A price adjustment, compensation, or points restoration may differ from refunding returned item money. Classify obligations so entitlements are not double-granted for the same incident outside policy.
 
-Nếu một nhân viên đã cấp giao bù, yêu cầu hoàn thêm vẫn phải được đánh giá theo chính sách của doanh nghiệp. Không mặc định mọi hình thức đều loại trừ nhau, cũng không mặc định được nhận tất cả. Phải có dữ liệu liên kết và quyết định rõ ràng.
+If staff have already granted a replacement, an additional refund request must still be evaluated under company policy. Do not assume all forms are mutually exclusive, nor assume all are stackable. Explicit linked data and clear decisions are required.
 
-## 16. Ví dụ đi qua một cuộc đua hoàn tiền
+## 16. Walkthrough of a refund race
 
-Giả sử:
+Suppose:
 
 ```text
-Capture C1 đã thu: 1.000.000
-Đã hoàn thành công: 200.000
-Chưa có reservation khác
-Còn có thể giữ: 800.000
+Capture C1 collected: 1,000,000
+Succeeded refunds: 200,000
+No other reservations
+Remaining available to reserve: 800,000
 ```
 
-Hai request R1 và R2, mỗi request 500.000, đồng thời được gửi phê duyệt. Giả sử cả hai có phạm vi nghiệp vụ hợp lệ riêng, nhưng cùng dùng ngân sách C1.
+Two requests R1 and R2, each for 500,000, are submitted for approval concurrently. Suppose both have separate valid business scopes, yet share budget C1.
 
-### Bước 1: R1 thắng reserve
+### Step 1: R1 wins the reservation
 
 ```text
-P tăng từ 0 lên 500.000
+P increases from 0 to 500,000
 R1 -> APPROVED
-ghi audit và outbox
+write audit and outbox
 commit
 ```
 
-### Bước 2: R2 đánh giá lại dữ liệu được bảo vệ
+### Step 2: R2 re-evaluates protected data
 
 ```text
-Còn có thể giữ:
-    1.000.000 - 200.000 - 500.000 = 300.000
+Remaining available to reserve:
+    1,000,000 - 200,000 - 500,000 = 300,000
 
-R2 cần 500.000:
-    không đủ hạn mức
+R2 needs 500,000:
+    insufficient budget
 ```
 
-R2 không được tạo outbox gửi tiền. Nếu quy tắc sản phẩm cho phép đề nghị số tiền khác, đó phải là nội dung mới được người có quyền chấp nhận; hệ thống không âm thầm hạ số tiền đã đề nghị rồi coi như cùng quyết định.
+R2 must not create a payout outbox entry. If product rules allow proposing a different amount, that must be new content accepted by an authorized actor; the system does not silently lower the proposed amount and treat it as the same decision.
 
-### Bước 3: R1 timeout ở provider
+### Step 3: R1 times out at provider
 
 ```text
 R1 -> OUTCOME_UNKNOWN
-P vẫn = 500.000
+P stays = 500,000
 ```
 
-R2 vẫn không được lấy thêm 500.000. Timeout không giải phóng nguồn.
+R2 still cannot take another 500,000. Timeout does not release the source.
 
-### Bước 4: Đối soát R1 thành công
+### Step 4: R1 reconciles as succeeded
 
 ```text
-P giảm từ 500.000 xuống 0
-F tăng từ 200.000 lên 700.000
+P decreases from 500,000 to 0
+F increases from 200,000 to 700,000
 R1 -> SUCCEEDED
 ```
 
-Ngân sách còn 300.000. Webhook thành công bị phát lại không làm F tăng tiếp.
+Remaining budget is 300,000. Replayed success webhooks do not increase F further.
 
-Nếu thay vì thành công, nguồn có thẩm quyền xác nhận R1 thất bại cuối cùng và không còn có thể được thực hiện, hệ thống giải phóng reservation theo giao thức. Khi đó một yêu cầu mới được đánh giá lại với ngân sách mới; không sử dụng một kết quả ALLOW cũ như giấy phép vô thời hạn.
+If instead of succeeding, the authoritative source confirms R1 failed finally and can no longer be executed, the system releases the reservation per protocol. A new request is then evaluated against the new budget; do not use an old ALLOW result as an indefinite permit.
 
-## 17. Audit và đối soát hỗ trợ kiểm tra eligibility
+## 17. Audit and reconciliation supporting eligibility checks
 
-Một quyết định phê duyệt nên có đủ bằng chứng để giải thích:
+An approval decision should have sufficient evidence to explain:
 
 ```text
 refundRequestId, commandId, tenantId
 orderId, captureId
-actorId và phạm vi quyền được áp dụng
+actorId and applied permission scope
 reasonCode
 requestVersion, businessRevision, policyVersion
 amountMinor, currency
-phân bổ theo dòng hàng/entitlement
-bằng chứng thanh toán, trả hàng và phê duyệt
+line-item/entitlement allocations
+payment, return, and approval evidence
 reservation reference
 original destination reference
 acceptedAt, correlationId
 ```
 
-Không ghi số tài khoản đầy đủ, token hoặc dữ liệu thanh toán nhạy cảm chỉ để tạo cảm giác “audit đầy đủ”. Dùng tham chiếu có kiểm soát đến bằng chứng phù hợp.
+Do not log full account numbers, tokens, or sensitive payment data just to create a sense of "complete audit." Use controlled references to appropriate evidence.
 
-Các lần từ chối do sai quyền, vượt trần hoặc dùng lại entitlement cần được ghi nhận theo cơ chế không bị mất cùng rollback nghiệp vụ. Chi tiết nội bộ chỉ được xem bởi người có quyền.
+Rejections due to insufficient permissions, exceeded ceilings, or entitlement reuse must be recorded by a mechanism that is not lost upon business rollback. Internal details are viewable only by authorized personnel.
 
-Các phép đối soát hữu ích:
+Useful reconciliations:
 
-- Tổng reservation khớp các refund còn giữ hạn mức.
-- Các refund thành công có bằng chứng và ledger tương ứng.
-- Số tiền, tiền tệ và capture của kết quả provider khớp lệnh đã duyệt.
-- Không có một reservation bị giải phóng trong khi worker vẫn có thể gửi tác vụ đó.
-- Không có refund thủ công ở provider chưa được đưa vào nguồn dữ liệu quyết định.
-- Không có entitlement bị dùng vượt giới hạn theo dòng hàng.
+- Total reservations match refunds still holding budget.
+- Succeeded refunds have corresponding evidence and ledger entries.
+- Amount, currency, and capture of provider results match the approved command.
+- No reservation was released while a worker could still send that operation.
+- No manual refund at the provider is missing from decision data sources.
+- No entitlement was consumed beyond line-item limits.
 
-Nếu nhận một sự kiện thành công mâu thuẫn với kết luận `FAILED_FINAL` trước đó, không áp dụng mù quáng phép giảm P thêm lần nữa. Ghi bằng chứng, chặn phạm vi có nguy cơ và đối soát sự thật tài chính cùng nguyên nhân kết luận sai.
+If a success event arrives contradicting a prior `FAILED_FINAL` conclusion, do not blindly apply another decrement to P. Record the evidence, block at-risk scopes, and reconcile the financial reality along with why the wrong conclusion occurred.
 
-Các tín hiệu cần theo dõi gồm nhiều lần vượt ngân sách, nhiều yêu cầu nhỏ sát ngưỡng duyệt, cố đổi đích hoàn, tác vụ `OUTCOME_UNKNOWN` quá lâu và chênh lệch giữa nguồn thanh toán với ledger cục bộ.
+Signals to monitor include repeated budget-exceeding attempts, multiple small requests just below approval thresholds, attempts to change refund destination, long-lived `OUTCOME_UNKNOWN` operations, and discrepancies between payment sources and the local ledger.
 
-## 18. Ma trận kiểm thử tình huống tấn công logic
+## 18. Logic attack test matrix
 
-Kiểm thử cần quan sát trạng thái, số dư, quyền lợi, audit và outbox sau commit. Chỉ kiểm tra HTTP status có thể bỏ sót việc API trả lỗi nhưng đã tạo tác vụ hoàn.
+Tests must observe post-commit state, balances, entitlements, audit, and outbox. Checking only HTTP status can miss cases where the API returns an error yet still creates a refund operation.
 
-| Tình huống | Cách thử | Kết quả bắt buộc |
+| Scenario | Test approach | Required outcome |
 | --- | --- | --- |
-| Sai chủ đơn | Khách B xin hoàn đơn của khách A | Bị từ chối; không lộ dữ liệu vượt quyền |
-| Sai tenant | Nhân viên tenant A thao tác request tenant B | Không truy cập hoặc thay đổi nguồn tiền |
-| Tráo capture | Dùng order hợp lệ nhưng capture của đơn khác | Bị từ chối theo quan hệ đối tượng |
-| Đổi đích hoàn | Thêm tài khoản đích vào payload | Không thay đích gốc; không tạo chuyển tiền ngoài quy trình |
-| Giả người duyệt | Truyền `approvedBy` hoặc role cao hơn | Máy chủ không dùng giá trị đó làm quyền |
-| Chưa capture | Xin refund một authorization chưa thu | Không xử lý như hoàn khoản đã thu |
-| Sửa giá | Xin hoàn giá niêm yết thay vì giá đã giảm | Số tiền được tính/giới hạn theo giao dịch đã chốt |
-| Sai tiền tệ | Đổi currency để tăng giá trị | Bị từ chối hoặc bỏ trường không thuộc hợp đồng; không đổi giao dịch nguồn |
-| Số tiền bất hợp lệ | Gửi âm, 0, quá lớn hoặc sai đơn vị | Không giữ hạn mức và không tạo tác vụ |
-| Làm tròn lặp | Gửi nhiều hoàn nhỏ ở ranh giới phân bổ | Tổng không vượt giá trị được phép |
-| Trả hàng chưa được công nhận | Chỉ đánh dấu khách đã gửi hàng | Không biến thành bằng chứng tiếp nhận nếu policy cần kho xác nhận |
-| Dùng lại bằng chứng | Hai request dùng cùng phần hàng trả | Entitlement ngăn dùng vượt phạm vi |
-| Đổi nội dung sau duyệt | Sửa tiền, capture hoặc dòng hàng | Bị chặn hoặc phải đánh giá/phê duyệt lại |
-| Backdate | Gửi timestamp trong cửa sổ dù thực tế đã quá hạn | Quyết định dùng thời điểm máy chủ và policy áp dụng |
-| Né ngưỡng duyệt | Chia nghĩa vụ lớn thành nhiều request nhỏ | Áp dụng đúng phạm vi cộng dồn của policy |
-| Cạnh tranh số dư | Hai request khác key cùng dùng ngân sách | Tổng reservation không vượt nguồn còn được phép |
-| Bỏ qua phần đang giữ | Xin hoàn thêm khi refund khác đang xử lý | P được tính vào giới hạn |
-| Retry cùng key | Gửi lại sau timeout client | Tìm cùng request/kết quả; không giữ tiền thêm |
-| Key đổi nội dung | Cùng key nhưng khác dòng hàng hoặc số tiền | Bị từ chối do fingerprint khác |
-| Đổi key để lặp | Tạo lệnh mới cho cùng phạm vi đã được giữ | State machine và entitlement ngăn hoàn trùng |
-| Timeout provider | Provider có thể đã xử lý nhưng mất response | Giữ reservation; đối soát cùng tác vụ |
-| Webhook trùng | Phát lại cùng sự kiện hoặc cùng thành công bằng mã khác | Không tăng F hay giảm P lần thứ hai |
-| Nguồn giả | Callback sai chữ ký/tài khoản/capture | Không công nhận hoàn thành |
-| Lỗi ghi audit/outbox | Gây lỗi trước commit phê duyệt | Budget, quyền lợi và trạng thái cùng rollback |
-| Lỗi sau commit | Mất response khi đã chấp nhận | Retry tìm kết quả cũ, không tạo lệnh mới |
-| Hoàn ngoài luồng | Thêm refund trực tiếp ở provider | Được đối soát; nguồn cũ không tiếp tục cấp vượt theo giả định sai |
-| Hủy đơn và refund thủ công | Hai luồng tạo nghĩa vụ cho cùng sự việc | Liên kết hoặc giới hạn ngăn hoàn trùng |
-| Giải phóng quá sớm | Cố bỏ reservation khi worker có thể đang gửi | Bị chặn cho đến khi có kết luận an toàn |
+| Wrong order owner | Customer B requests refund for Customer A's order | Rejected; no unauthorized data leaked |
+| Wrong tenant | Tenant A staff operates on Tenant B request | Cannot access or alter source of funds |
+| Swapped capture | Valid order with capture from another order | Rejected by object-relationship check |
+| Changed destination | Add destination account to payload | Original destination unchanged; no out-of-process transfer |
+| Spoofed approver | Pass `approvedBy` or higher role | Server does not use those values as authority |
+| Uncaptured payment | Request refund on uncaptured authorization | Not processed as refunding collected funds |
+| Modified price | Request refund at listed price instead of discounted price | Amount calculated/capped by finalized transaction |
+| Wrong currency | Change currency to inflate value | Rejected or non-contract field ignored; source transaction unchanged |
+| Invalid amount | Send negative, 0, oversized, or wrong unit | No budget reserved and no operation created |
+| Repeated rounding | Send multiple small refunds at allocation boundaries | Total does not exceed permitted value |
+| Unacknowledged return | Mark only that customer shipped item | Not treated as receiving evidence if policy requires warehouse confirmation |
+| Reused evidence | Two requests using the same returned items | Entitlement prevents exceeding scope |
+| Post-approval edit | Change amount, capture, or line items | Blocked or requires re-evaluation/re-approval |
+| Backdating | Send timestamp inside window when actually expired | Decision uses server time and applicable policy |
+| Approval threshold evasion | Split large obligation into many small requests | Policy's cumulative scope applied correctly |
+| Balance race | Two requests with different keys sharing budget | Total reservation does not exceed remaining permitted source |
+| Ignored reserved amount | Request additional refund while another is processing | P is counted in the limit |
+| Retry same key | Resend after client timeout | Finds same request/result; reserves no additional funds |
+| Key content mismatch | Same key with different line items or amount | Rejected due to different fingerprint |
+| Key rotation for duplicate | Create new command for already-reserved scope | State machine and entitlement prevent duplicate refund |
+| Provider timeout | Provider may have processed but response lost | Keep reservation; reconcile same operation |
+| Duplicate webhook | Replay same event or same success under different ID | Does not increase F or decrease P a second time |
+| Spoofed source | Callback with invalid signature/account/capture | Completion not recognized |
+| Audit/outbox write failure | Inject failure before approval commit | Budget, entitlement, and state roll back together |
+| Post-commit error | Response lost after acceptance | Retry finds old result, creates no new command |
+| Out-of-band refund | Add refund directly at provider | Reconciled; old source does not over-issue under false assumptions |
+| Cancellation and manual refund | Two flows create obligations for same event | Linked or capped to prevent duplicate refund |
+| Premature release | Attempt to drop reservation while worker may be sending | Blocked until safe conclusion |
 
-### 18.1. Kiểm thử đồng thời có điều phối
+### 18.1. Coordinated concurrency tests
 
-Tạo các cuộc đua thực sự bằng hai transaction độc lập:
+Create real races using two independent transactions:
 
 ```text
 approve refund A vs approve refund B
-approve vs thêm hold
-approve vs sửa bằng chứng trả hàng
-xác nhận thành công vs nhận lại cùng kết quả
-giải phóng reservation vs bắt đầu gửi tác vụ
+approve vs add hold
+approve vs modify return evidence
+confirm success vs redeliver same result
+release reservation vs start sending operation
 ```
 
-Dùng barrier hoặc cơ chế đồng bộ để điều khiển thời điểm tranh chấp, thay vì chỉ chèn sleep rồi hy vọng race xuất hiện.
+Use a barrier or synchronization mechanism to control contention timing, rather than inserting sleep and hoping a race occurs.
 
-Với dữ liệu trong mô hình bình thường, kiểm tra:
+For data in the normal model, verify:
 
 ```text
 F >= 0
@@ -895,45 +895,45 @@ E >= 0
 F + P + E <= C
 ```
 
-Đồng thời kiểm tra trần theo dòng hàng và quyền lợi, không chỉ trần capture.
+Also verify line-item and entitlement ceilings, not just capture ceilings.
 
-Các sự thật bên ngoài không khớp mô hình phải đi vào luồng phát hiện/đối soát đã thiết kế. Không viết test chỉ ép mọi sự kiện bất thường bị bỏ qua để phương trình luôn đúng.
+External facts that do not fit the model must enter the designed detection/reconciliation flow. Do not write tests that force anomalous events to be ignored just so the equation always holds.
 
-### 18.2. Kiểm thử điểm lỗi
+### 18.2. Fault-injection tests
 
-Chủ động gây lỗi:
+Deliberately inject faults:
 
 ```text
-sau reserve budget
-sau reserve entitlement đầu tiên
-sau ghi APPROVED
-trước ghi outbox
-trước commit
-sau commit nhưng trước response
-sau provider xử lý nhưng trước ghi nhận kết quả
+after reserving budget
+after reserving first entitlement
+after writing APPROVED
+before writing outbox
+before commit
+after commit but before response
+after provider processes but before recording outcome
 ```
 
-Kỳ vọng cốt lõi:
+Core expectations:
 
-- Lỗi trước commit không để lại nghĩa vụ chấp nhận một phần.
-- Lỗi sau commit không khiến retry tạo thêm lệnh hoàn.
-- Không có tác vụ provider từ transaction đã rollback.
-- Tác động bên ngoài chưa rõ không làm hạn mức được dùng lại.
-- Thành công chỉ được ghi nhận một lần theo tác vụ.
+- Pre-commit failures leave no partially accepted obligation.
+- Post-commit failures do not cause retries to create additional refund commands.
+- No provider operation originates from a rolled-back transaction.
+- Unknown external effects do not allow budget reuse.
+- Success is recorded only once per operation.
 
-Các kiểm thử transaction và đồng thời cần môi trường có hành vi tương ứng hệ quản trị mục tiêu. Mock repository không chứng minh được hiệu quả của khóa, unique constraint hoặc cập nhật có điều kiện.
+Transaction and concurrency tests require an environment matching the target database's behavior. Mock repositories do not prove the effectiveness of locks, unique constraints, or conditional updates.
 
-## 19. Câu hỏi tự đánh giá
+## 19. Self-assessment questions
 
-1. Ai có quyền yêu cầu và ai có quyền duyệt refund trên đúng đơn này?
-2. Capture có thực sự thuộc đơn và tenant đang xử lý không?
-3. Số tiền được tính từ snapshot nào, đã phân bổ giảm giá và các thành phần liên quan chưa?
-4. Hệ thống giữ trần theo capture và quyền lợi theo dòng hàng bằng cơ chế nào?
-5. Các refund đang gửi, đang xử lý hoặc chưa rõ kết quả có còn giữ hạn mức không?
-6. Policy thời hạn dựa trên mốc và timestamp do nguồn nào xác lập?
-7. Phê duyệt có còn hiệu lực nếu số tiền hoặc phạm vi thay đổi?
-8. Chia nhỏ request có né được ngưỡng duyệt không?
-9. Timeout có thể khiến một tác vụ mới được tạo và dùng lại tiền đã giữ không?
-10. Khi provider và dữ liệu cục bộ mâu thuẫn, ai sở hữu việc đối soát và ngăn xử lý tiếp?
+1. Who is allowed to request and who is allowed to approve a refund on this exact order?
+2. Does the capture actually belong to the order and tenant being processed?
+3. From which snapshot is the amount calculated, and have discounts and related components been allocated?
+4. By what mechanism does the system enforce capture ceilings and line-item entitlements?
+5. Do refunds that are sending, processing, or outcome-unknown still hold budget?
+6. Which anchor and authoritative timestamp source does the deadline policy rely on?
+7. Does approval remain valid if the amount or scope changes?
+8. Can splitting requests bypass approval thresholds?
+9. Can a timeout cause a new operation to be created and reuse reserved funds?
+10. When the provider and local data conflict, who owns reconciliation and blocking further processing?
 
-Refund eligibility an toàn cần gắn quyền theo đối tượng, bằng chứng nguồn tiền và policy với một bước giữ hạn mức nguyên tử. Khi lệnh đã được chấp nhận, định danh ổn định, state machine và đối soát phải tiếp tục bảo vệ khoản tiền đó cho đến khi kết quả được xác định.
+Secure refund eligibility requires binding object-level permissions, source-of-funds evidence, and policy to an atomic budget-reservation step. Once a command is accepted, stable identifiers, state machines, and reconciliation must continue protecting those funds until the outcome is determined.

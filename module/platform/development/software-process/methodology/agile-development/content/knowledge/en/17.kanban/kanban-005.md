@@ -1,181 +1,181 @@
-# Kéo công việc theo năng lực còn trống
+# Pulling Work Based on Available Capacity
 
-Một nhóm phát triển nền tảng học trực tuyến có 12 yêu cầu đang triển khai. Người phụ trách sản phẩm thấy lập trình viên A vừa hoàn thành phần code nên giao ngay cho A một yêu cầu mới. Trong khi đó, năm yêu cầu khác đang chờ kiểm thử, hai yêu cầu bị chặn ở khâu tích hợp và người học vẫn chưa sử dụng được tính năng đăng ký khóa mới. Mọi người đều bận, nhưng số công việc **thực sự hoàn tất** rất ít.
+An e-learning platform team has 12 requests in progress. The product owner sees Developer A finish coding and immediately assigns A a new request. Meanwhile, five other requests wait for testing, two are blocked in integration, and learners still cannot use the new course enrollment feature. Everyone is busy, yet very little work **actually finishes**.
 
-Đây là tình huống mà tư duy **kéo công việc (pull)** của Kanban giúp thay đổi cách quyết định. Thay vì đẩy thêm việc vào hệ thống mỗi khi có người rảnh, nhóm **bắt đầu công việc mới khi dòng công việc có năng lực tiếp nhận phù hợp**, theo giới hạn công việc đang thực hiện và các chính sách đã thống nhất. Khi một bước phía sau có thể nhận việc, nó kéo việc đủ điều kiện từ bước trước; việc hoàn tất ở một bước tạo chỗ để bước trước tiếp tục, cho tới khi có thể chọn yêu cầu mới.
+This is where Kanban's **pull** mindset changes decision-making. Instead of pushing more work into the system whenever someone is free, the team **starts new work when the workflow has appropriate intake capacity**, respecting work-in-progress limits and agreed policies. When a downstream step can accept work, it pulls eligible work from upstream; finishing work at one step opens room for the prior step to continue, up to selecting a new request.
 
-Điểm cốt lõi không phải “ai cũng phải luôn có việc”. Kanban hướng tới **dòng giá trị hoàn tất trôi chảy và có thể dự báo**. Đôi khi hành động tốt nhất của một Developer không phải mở thêm ticket, mà là hỗ trợ kiểm thử, giải quyết điểm chặn, làm rõ yêu cầu hoặc sửa lỗi đang ngăn một hạng mục hoàn tất.
+The core point is not "everyone must always have a task." Kanban aims for **smooth, predictable completion of value flow**. Sometimes the best move for a Developer is not opening another ticket, but helping test, resolving a blocker, clarifying requirements, or fixing a defect preventing an item from finishing.
 
-Bài thuộc chương **Kanban** của module **AGILE_DEVELOPMENT**, gắn với định hướng học Agile qua phản hồi sớm, giao phần mềm tăng dần và cải tiến liên tục. Các ví dụ liên hệ user story, backlog, Scrum, các thực hành kỹ thuật của XP và các phép đo dòng công việc để làm rõ khi nào nên kéo, khi nào nên dừng và cách kiểm tra tác dụng của việc giới hạn WIP.
+This lesson belongs to the **Kanban** chapter of the **AGILE_DEVELOPMENT** module, aligned with learning Agile through early feedback, incremental software delivery, and continuous improvement. Examples connect user stories, backlogs, Scrum, XP technical practices, and flow metrics to clarify when to pull, when to pause, and how to test the effects of limiting WIP.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác nhau giữa **push** và **pull**, giữa “một cá nhân đang rảnh” và “hệ thống đủ khả năng tiếp nhận thêm việc”.
-2. Thiết kế một workflow có điểm bắt đầu/kết thúc, các trạng thái, chính sách di chuyển và cách kiểm soát Work in Progress (WIP).
-3. Áp dụng nguyên tắc **kéo từ hạ nguồn khi có năng lực**, không đẩy thêm vào công đoạn đã đầy.
-4. Xử lý đúng những trường hợp dễ gây nhầm: item bị chặn, công việc sửa lại, yêu cầu khẩn, người có chuyên môn giới hạn, hàng đợi và khoảng thời gian chưa có việc phù hợp để kéo.
-5. Sử dụng **WIP, work item age, cycle time, throughput** và **Service Level Expectation (SLE)** để đánh giá dòng công việc thay vì chỉ nhìn số người bận.
-6. Kết nối cách kéo việc với Product Backlog, tiêu chí chấp nhận, Definition of Done, Sprint Goal và năng lực kỹ thuật để giao sản phẩm có giá trị.
-7. Tổ chức một thử nghiệm giới hạn WIP, thu dữ liệu trước–sau, điều chỉnh chính sách kéo việc và tránh những tối ưu chỉ làm đẹp chỉ số.
+1. Explain the difference between **push** and **pull**, and between "an individual being idle" and "the system having capacity for more work."
+2. Design a workflow with start/finish points, states, transition policies, and Work in Progress (WIP) controls.
+3. Apply the principle of **pulling from downstream when capacity opens**, without pushing into full steps.
+4. Handle tricky cases properly: blocked items, rework, urgent requests, scarce specialist skills, queues, and periods with no eligible items to pull.
+5. Use **WIP, work item age, cycle time, throughput**, and **Service Level Expectation (SLE)** to assess flow instead of counting busy people.
+6. Connect pull practices to the Product Backlog, acceptance criteria, Definition of Done, Sprint Goal, and engineering capability to deliver valuable products.
+7. Run a WIP-limit experiment, collect before–after data, tune pull policies, and avoid vanity metric gaming.
 
-## 1. Từ “giao thêm việc” đến “kéo việc khi có năng lực”
+## 1. From "Assigning More Work" to "Pulling Work When Capacity Opens"
 
-### 1.1. Hệ thống đẩy việc (push) hoạt động thế nào?
+### 1.1. How Does a Push System Operate?
 
-Trong cách **push**, người điều phối hoặc công đoạn phía trước chủ động chuyển việc sang người hoặc công đoạn sau theo kế hoạch của mình, thường không kiểm tra đầy đủ **khả năng tiếp nhận tại thời điểm đó**.
+In a **push** approach, a coordinator or upstream step moves work to the next person or step according to its own schedule, often without adequately checking **receiving capacity at that moment**.
 
-Ví dụ:
+Example:
 
-1. Product Owner hoặc quản lý đưa tám item vào trạng thái “Đang làm” vì chúng đều có ưu tiên cao.
-2. Developers triển khai xong phần code và chuyển cả tám item sang “Chờ QA”.
-3. QA chỉ kiểm chứng được hai item trong cùng khoảng thời gian.
-4. Sáu item chờ, phản hồi đến muộn; một số phải quay lại sửa vì phát hiện sai yêu cầu.
-5. Developers vẫn mở item mới để “không ai ngồi không”, khiến WIP tiếp tục tăng.
+1. A Product Owner or manager moves eight items into "In Progress" because all are high priority.
+2. Developers finish coding and move all eight items to "Waiting for QA."
+3. QA can verify only two items in the same timeframe.
+4. Six items wait, feedback arrives late, and several return for rework due to misunderstood requirements.
+5. Developers still open new items so "nobody sits idle," driving WIP higher.
 
-Nếu mọi công đoạn đều tối ưu số việc **bắt đầu**, hệ thống có thể tích lũy nhiều hàng chờ nhưng không đưa được giá trị đến người dùng.
+When every stage optimizes the number of items **started**, the system accumulates long queues while failing to deliver value to users.
 
-### 1.2. Hệ thống kéo việc (pull) hoạt động thế nào?
+### 1.2. How Does a Pull System Operate?
 
-Trong cách **pull**, công đoạn nhận việc chỉ lấy item tiếp theo khi:
+In a **pull** approach, the receiving stage takes the next item only when:
 
-- Có **chỗ theo chính sách kiểm soát WIP** hoặc điều kiện năng lực tương đương.
-- Item từ bước trước đã đạt **chính sách chuyển trạng thái**.
-- Có người hoặc nhóm có thể tiếp tục thực hiện thật, không chỉ đổi cột.
-- Thứ tự ưu tiên hoặc loại dịch vụ cho phép chọn item đó.
-- Việc kéo không làm mất những ràng buộc về chất lượng, bảo mật hoặc nghĩa vụ bắt buộc.
+- **Room exists under the WIP control policy** or equivalent capacity condition.
+- The upstream item satisfies **state transition policies**.
+- People or a group can genuinely continue working on it—not merely move a card.
+- Priority order or class of service permits selecting that item.
+- Pulling does not violate quality, security, or mandatory obligations.
 
-Một công đoạn có thể có slot trống nhưng **chưa có item phù hợp**, hoặc chưa có kỹ năng cần thiết; khi đó không bắt buộc kéo một item chỉ để lấp đầy cột. Người trong nhóm có thể hỗ trợ điểm nghẽn đang cản luồng thay vì giả vờ rằng năng lực luôn sử dụng được 100%.
+A step may have an open slot yet **no eligible item**, or lack the needed skill at that moment; it does not have to pull an item just to fill the column. Team members can assist the bottleneck stalling flow instead of pretending capacity is always 100% utilizable.
 
-### 1.3. Bảng so sánh
+### 1.3. Comparison Table
 
-| Câu hỏi | Tư duy đẩy việc | Tư duy kéo việc |
+| Question | Push Mindset | Pull Mindset |
 |---|---|---|
-| Khi nào bắt đầu item mới? | Khi có kế hoạch, người rảnh hoặc yêu cầu được giao | Khi hệ thống có chỗ và điều kiện kéo việc phù hợp |
-| Điều gì được tối ưu trước? | Mức sử dụng từng người/công đoạn, số việc đã khởi động | Dòng công việc hoàn tất, khả năng phản hồi và chất lượng |
-| Khi bước kiểm thử đầy? | Tiếp tục chuyển item tới hàng chờ, mở thêm code | Ưu tiên hỗ trợ hoàn tất, tháo chặn, quản lý hàng chờ và WIP |
-| Khi item bị chặn? | Có thể mở thêm nhiều việc cho người đó | Làm rõ và giải quyết chặn trước; nếu phải thay thế, theo chính sách minh bạch |
-| Khi không có việc phù hợp để kéo? | Tạo hoặc đẩy việc mới cho đủ năng lực | Chấp nhận chưa kéo; dùng năng lực hợp lý để cải tiến hệ thống |
-| Cách hiểu tiến triển | Mỗi người hoàn tất phần việc của mình | Hạng mục đi qua toàn bộ workflow và đạt chính sách hoàn tất |
+| When to start a new item? | When planned, someone is free, or work is assigned | When the system has capacity and pull criteria are met |
+| What is optimized first? | Individual/stage utilization, count of started items | Completed workflow throughput, responsiveness, and quality |
+| When testing is full? | Keep pushing items into its queue, write more code | Prioritize helping finish, unblocking, managing queues and WIP |
+| When an item is blocked? | Often open additional work for that person | Clarify and resolve blocker first; if replacing, follow transparent policy |
+| When no suitable item can be pulled? | Create or push new work to fill capacity | Accept not pulling; use capacity wisely to improve the system |
+| Meaning of progress | Each person finishes their own piece | Items traverse the entire workflow and satisfy completion policy |
 
-**Pull không có nghĩa mọi công việc đều do cá nhân tự chọn tùy hứng.** Thứ tự ưu tiên, điểm cam kết, loại dịch vụ, chính sách bảo mật và quyền quyết định vẫn cần rõ. Kanban không bỏ quản lý ưu tiên; nó làm cho quyết định **nhận thêm việc** phụ thuộc vào khả năng hoàn tất thật.
+**Pull does not mean individuals pick arbitrary work at will.** Priority order, commitment points, classes of service, security policies, and decision rights remain clear. Kanban does not discard priority management; it makes the decision to **accept more work** depend on actual capacity to finish.
 
-## 2. “Năng lực còn trống” là năng lực của dòng công việc
+## 2. "Available Capacity" Means Workflow Capacity
 
-Một hiểu nhầm lớn là đồng nhất capacity với thời gian rảnh của một người. Một Developer vừa xong code có thể chưa có việc lập trình ngay, nhưng nếu toàn bộ công việc đang nằm ở QA, hệ thống **chưa nhận thêm giá trị** từ việc Developer mở thêm một story.
+A major misconception equates capacity with one person's free time. A Developer who just finished coding may lack immediate coding work, yet if everything sits stuck in QA, the system **gains no extra value** from that Developer starting another story.
 
-### 2.1. Phân biệt ba loại năng lực
+### 2.1. Distinguishing Three Types of Capacity
 
-| Loại năng lực | Câu hỏi | Ví dụ |
+| Capacity Type | Question | Example |
 |---|---|---|
-| **Năng lực cá nhân** | Một người có thời gian và kỹ năng để làm gì? | Kỹ sư frontend có thể viết tiếp một màn hình |
-| **Năng lực công đoạn** | Một bước của workflow có thể tiếp nhận bao nhiêu việc theo chính sách? | “Đang kiểm chứng” tối đa hai item |
-| **Năng lực hệ thống** | Toàn bộ luồng từ bắt đầu đến hoàn tất có thể nhận thêm mà không tăng tắc nghẽn bất hợp lý không? | QA đang đầy, deploy bị chặn, WIP toàn hệ thống đã chạm giới hạn |
+| **Individual capacity** | What does one person have time and skill to do? | A frontend engineer can build another screen |
+| **Stage capacity** | How many items can one workflow step handle under policy? | "In Verification" takes at most two items |
+| **System capacity** | Can the whole flow from start to finish take more without unreasonable congestion? | QA is full, deploy is blocked, system-wide WIP hit its cap |
 
-Các năng lực này liên quan nhau nhưng không trùng nhau. **Một người rảnh không đủ để kết luận nên mở item mới**. Ngược lại, còn slot WIP cũng không chứng minh có đủ kỹ năng hoặc dữ liệu để nhận việc.
+These capacities relate to each other without being identical. **One idle person is not proof that a new item should open.** Conversely, an open WIP slot alone does not guarantee needed skills or data are ready.
 
-### 2.2. Bắt đầu ít hơn để hoàn tất nhiều hơn
+### 2.2. Start Less to Finish More
 
-Giả sử ba Developers đang làm ba PBI khác nhau nhưng QA chỉ có thể kiểm chứng một PBI tại một thời điểm. Developers liên tục mở thêm story sẽ khiến thời gian từ bắt đầu tới Done dài ra. Nếu một Developer hỗ trợ viết test tích hợp hoặc sửa ngay một lỗi QA vừa phát hiện, một PBI có thể hoàn tất sớm hơn và người dùng nhận phản hồi sớm hơn.
+Suppose three Developers work on three different PBIs while QA can verify only one PBI at a time. Developers continuously opening stories lengthens start-to-Done duration. If a Developer helps write integration tests or immediately fixes a defect QA just spotted, a PBI finishes earlier and users receive feedback sooner.
 
-Đây không phải chủ trương để nhân sự **ngồi chờ** hoặc mọi người bỏ chuyên môn. Đó là cách phân bổ công sức theo **điểm cần hỗ trợ nhất trong luồng**, với các hoạt động phù hợp kỹ năng và an toàn.
+This is not a policy for staff to **sit idle** or abandon expertise. It allocates effort to **where the flow most needs help**, using safe, skill-appropriate activities.
 
-### 2.3. Sử dụng năng lực 100% có thể làm tăng chờ đợi
+### 2.3. 100% Capacity Utilization Increases Waiting
 
-Trong hệ thống có biến động, khi một công đoạn luôn ở mức sử dụng tối đa, một công việc bất ngờ hoặc một item khó sẽ tạo hàng chờ nhanh chóng. Một ít **năng lực dự phòng** giúp xử lý trường hợp lỗi, hỗ trợ kiểm thử và đáp ứng yêu cầu khẩn có thật.
+In systems with variability, keeping any stage permanently at maximum utilization causes queues to spike as soon as unexpected work or a hard item arrives. Some **slack capacity** helps handle defects, assist testing, and absorb genuine emergencies.
 
-Không có một tỷ lệ sử dụng “lý tưởng” chung cho mọi đội. Mức dự phòng phụ thuộc loại công việc, độ biến động, nghĩa vụ dịch vụ và mức rủi ro. Cần nhìn kết quả dòng công việc thay vì đặt mục tiêu mọi người phải bận 100% từng giờ.
+There is no single "ideal" utilization rate for every team. Appropriate buffer depends on work type, variability, service obligations, and risk. Watch workflow results instead of targeting 100% hourly busyness for everyone.
 
-## 3. Thiết kế Definition of Workflow trước khi kéo
+## 3. Designing a Definition of Workflow Before Pulling
 
-Theo **The Kanban Guide**, một hệ thống Kanban cần có **Definition of Workflow (DoW)**, tức mô tả cách công việc đi qua hệ thống. Những yếu tố cần làm rõ gồm:
+According to **The Kanban Guide**, a Kanban system needs a **Definition of Workflow (DoW)** describing how work moves through the system. Essential elements include:
 
-1. Các loại **work item** đi qua workflow.
-2. **Điểm bắt đầu** và **điểm hoàn tất** của workflow.
-3. Những trạng thái mà work item đi qua từ bắt đầu tới kết thúc.
-4. Cách **kiểm soát WIP** giữa hai điểm này.
-5. Các **chính sách rõ ràng (explicit policies)** về cách item chuyển qua các trạng thái.
-6. **Service Level Expectation (SLE)** — kỳ vọng thời gian hoàn tất cho item, được mô tả bằng một khoảng thời gian và xác suất.
+1. Types of **work items** flowing through the workflow.
+2. **Start point** and **finish point** of the workflow.
+3. States a work item traverses from start to finish.
+4. How **WIP is controlled** between those two points.
+5. **Explicit policies** governing how items transition across states.
+6. **Service Level Expectation (SLE)** — expected item completion time expressed as a duration and probability.
 
-Không nhất thiết mỗi hệ thống đều phải có bảng với cùng số cột hoặc một phần mềm Kanban chuyên dụng. Quan trọng là mọi người hiểu cùng **điểm nào bắt đầu tính WIP, điều kiện nào kéo việc, thế nào là hoàn tất và cách nhìn rủi ro**.
+Not every system needs a board with the same number of columns or dedicated Kanban software. What matters is shared agreement on **when WIP starts counting, pull conditions, what Done means, and how risk is surfaced**.
 
-### 3.1. Workflow minh họa cho nhóm phát triển phần mềm
+### 3.1. Illustrative Workflow for a Software Team
 
 ~~~mermaid
 flowchart LR
-    A["Yêu cầu mới / Backlog"] --> B["Đã làm rõ / Ready"]
-    B -->|"Kéo khi có chỗ"| C["Đang phát triển<br/>WIP ≤ 3"]
-    C -->|"Đạt chính sách chuyển"| D["Đang kiểm chứng<br/>WIP ≤ 2"]
-    D -->|"Đạt điều kiện hoàn tất"| E["Done"]
-    D -. "Phản hồi lỗi / làm lại" .-> C
+    A["New Requests / Backlog"] --> B["Clarified / Ready"]
+    B -->|"Pull when room opens"| C["In Development<br/>WIP ≤ 3"]
+    C -->|"Transition policy met"| D["In Verification<br/>WIP ≤ 2"]
+    D -->|"Finish criteria met"| E["Done"]
+    D -. "Defect feedback / rework" .-> C
 ~~~
 
-Các con số **3** và **2** là ví dụ để học, **không phải khuyến nghị WIP áp dụng cho mọi nhóm**. Một workflow thực tế có thể cần bước phân tích, triển khai, phê duyệt hoặc nhiều loại việc. DoW phải mô tả ranh giới phù hợp thực tế, không phải sao chép bảng mẫu.
+The numbers **3** and **2** are learning examples, **not universal WIP recommendations**. A real workflow might need analysis, deployment, approval steps, or multiple work types. A DoW must describe realistic boundaries rather than copying a sample board.
 
-Ví dụ DoW:
+Example DoW:
 
-| Thành phần | Quyết định minh họa |
+| Component | Illustrative Decision |
 |---|---|
-| Work item | User story có thể kiểm chứng, bug, thay đổi vận hành cần hoàn tất; loại việc được ghi rõ |
-| Điểm bắt đầu | Khi một PBI được kéo từ Ready sang Đang phát triển |
-| Điểm kết thúc | Khi item đáp ứng chính sách Done và các chuẩn chất lượng áp dụng |
-| Trạng thái | Ready → Đang phát triển → Đang kiểm chứng → Done |
-| Kiểm soát WIP | Đang phát triển tối đa 3; Đang kiểm chứng tối đa 2; có thể thêm giới hạn tổng theo dữ liệu |
-| Chính sách kéo | Bước nhận có slot, item đủ điều kiện chuyển và được ưu tiên đúng chính sách |
-| Chính sách bị chặn | Hiển thị cờ Blocked; vẫn tính WIP khi nằm trong ranh giới; ưu tiên tháo chặn |
-| SLE minh họa | Sau khi có dữ liệu, xác lập kỳ vọng thời gian hoàn tất với xác suất phù hợp |
+| Work item | Verifiable user story, bug, operational change needing completion; work type recorded |
+| Start point | When a PBI is pulled from Ready into In Development |
+| Finish point | When item meets Done policy and applicable quality standards |
+| States | Ready → In Development → In Verification → Done |
+| WIP control | In Development max 3; In Verification max 2; optional overall limit from data |
+| Pull policy | Receiving step has a slot, item satisfies transition criteria, and priority policy permits |
+| Blocked policy | Show Blocked flag; still counts in WIP while inside boundaries; prioritize unblocking |
+| Illustrative SLE | Once data exist, establish completion-time expectation at an appropriate probability |
 
-### 3.2. Phân biệt một cột hàng chờ với một bước đang thực hiện
+### 3.2. Distinguishing a Queue Column from an Active Step
 
-Các bảng thường có cột “Ready for QA” hoặc “Chờ triển khai”. Nếu item đã **bắt đầu** nhưng đang chờ, nó vẫn nằm trong ranh giới WIP của toàn hệ thống. Không nên chuyển item vào một cột “Chờ” không bị tính để làm đẹp con số công việc đang thực hiện.
+Boards often have "Ready for QA" or "Waiting to Deploy." If an item has **started** yet sits waiting, it still lies inside the system's WIP boundary. Do not move items into an uncounted "Waiting" column merely to make active-work numbers look smaller.
 
-Có thể quản lý hàng chờ theo chính sách riêng, nhưng cần nhất quán:
+Queues can follow tailored policies, provided conventions stay consistent:
 
-- Item ở cột chờ đó đã được coi là **started** chưa?
-- Từ đâu tính cycle time và work item age?
-- Có giới hạn tồn đọng trong hàng chờ không?
-- Ai chịu trách nhiệm kéo item tiếp theo từ hàng chờ?
-- Khi nào cần hỗ trợ gỡ điểm chặn?
+- Is an item in that waiting column already considered **started**?
+- Where do cycle time and work item age begin counting?
+- Is there a limit on backlog inside the queue?
+- Who is accountable for pulling the next item from the queue?
+- When is help required to clear blockers?
 
-Nếu không có những định nghĩa này, hai đội cùng báo “WIP = 5” có thể đang đo hai điều hoàn toàn khác nhau.
+Without these definitions, two teams both reporting "WIP = 5" may be measuring completely different things.
 
-### 3.3. “Ready” và “Done” là các chính sách cụ thể, không phải nhãn đẹp
+### 3.3. "Ready" and "Done" Are Concrete Policies, Not Pretty Labels
 
-**Ready** có thể là vùng công việc chưa bắt đầu nhưng đủ thông tin để được cân nhắc kéo: đối tượng, giá trị, rủi ro, điều kiện chấp nhận. Nó không tự động là một “Definition of Ready” bắt buộc của Scrum.
+**Ready** can be an unstarted zone holding work with enough info to consider pulling: target user, value, risks, acceptance criteria. It is not automatically a mandatory Scrum "Definition of Ready."
 
-**Done** phải biểu thị điều thật sự đã hoàn tất trong phạm vi workflow. Nếu dùng Scrum, Increment chỉ được xem là Done khi đáp ứng **Definition of Done**. Nếu workflow kết thúc ở “đã phát triển xong, chuyển cho đội khác”, hãy gọi đúng giới hạn đó; đừng báo rằng người dùng đã nhận giá trị nếu các bước kiểm chứng hoặc triển khai thiết yếu còn ở ngoài hệ thống.
+**Done** must represent genuine completion within the workflow scope. If using Scrum, an Increment is Done only when it meets the **Definition of Done**. If a workflow ends at "coding complete, handed to another team," name that boundary accurately; do not report that users received value if essential verification or deployment steps still sit outside the system.
 
-## 4. Cơ chế kéo việc từ hạ nguồn lên thượng nguồn
+## 4. Pulling Work from Downstream to Upstream
 
-**Hạ nguồn (downstream)** là bước gần điểm hoàn tất hơn, chẳng hạn kiểm chứng so với phát triển. **Thượng nguồn (upstream)** là bước trước đó. Trong một pull system, công đoạn hạ nguồn nhận việc khi **có khả năng xử lý**, tạo tín hiệu để công đoạn thượng nguồn tiếp tục làm hoặc chọn item.
+**Downstream** refers to steps closer to completion, such as verification relative to development. **Upstream** refers to earlier steps. In a pull system, a downstream stage pulls work when it has **capacity to process it**, signaling upstream stages to continue working or select new items.
 
-### 4.1. Một chuỗi kéo cụ thể
+### 4.1. A Concrete Pull Sequence
 
-Xét workflow:
+Consider the workflow:
 
 ~~~text
 Ready --> Development (WIP limit 3) --> Verification (WIP limit 2) --> Done
 ~~~
 
-Tại thời điểm bắt đầu:
+Initial snapshot:
 
-| Trạng thái | Item | Số lượng / Giới hạn |
+| State | Items | Count / Limit |
 |---|---|---|
-| Ready | R1, R2, R3, R4 | Chưa bắt đầu, chờ được cân nhắc kéo |
-| Development | D1, D2, D3 | 3/3 — đầy |
-| Verification | V1, V2 | 2/2 — đầy |
-| Done | Các item đã hoàn tất trước đó | Không còn tính WIP của workflow này |
+| Ready | R1, R2, R3, R4 | Not started, awaiting pull consideration |
+| Development | D1, D2, D3 | 3/3 — full |
+| Verification | V1, V2 | 2/2 — full |
+| Done | Previously completed items | Outside this workflow's WIP |
 
-Giả sử **D1** đã code xong và đủ điều kiện sang kiểm chứng. Không thể tự động chuyển sang Verification vì bước đó đang **2/2**. Developer không nên mở **R1** chỉ vì đã hoàn thành phần code của D1; D1 chưa rời WIP Development theo chính sách hiện tại.
+Suppose **D1** finishes coding and is ready for verification. It cannot move automatically into Verification because that step is at **2/2**. Nor should the Developer open **R1** just because D1's coding finished; D1 has not left Development WIP under current policy.
 
-**Chuỗi sự kiện hợp lệ:**
+**Valid sequence of events:**
 
-1. **V1** được kiểm chứng xong, đạt tiêu chuẩn Done và rời Verification. Bước Verification còn **1/2**.
-2. Verification **kéo D1** đã đủ điều kiện từ Development. Verification lại **2/2**.
-3. D1 đã rời Development. Development còn **2/3**.
-4. Development có thể **kéo R1** nếu R1 đủ điều kiện, đúng ưu tiên và đội có năng lực thực hiện. Development trở lại **3/3**.
-5. Các item khác giữ vị trí; đội theo dõi thời gian chờ và hỗ trợ những item bị chặn.
+1. **V1** finishes verification, meets Done criteria, and exits Verification. Verification drops to **1/2**.
+2. Verification **pulls eligible D1** from Development. Verification returns to **2/2**.
+3. D1 has exited Development. Development drops to **2/3**.
+4. Development may **pull R1** if R1 meets criteria, fits priority, and the team has capacity. Development returns to **3/3**.
+5. Other items stay in place; the team monitors wait times and assists blocked items.
 
 ~~~mermaid
 sequenceDiagram
@@ -183,240 +183,240 @@ sequenceDiagram
     participant Dev as Development (3)
     participant Test as Verification (2)
     participant Done as Done
-    Note over Dev,Test: Ban đầu Dev 3/3, Verify 2/2
-    Test->>Done: Hoàn tất V1 theo chính sách Done
-    Note over Test: Verify còn 1/2
-    Dev->>Test: Verify kéo D1 đủ điều kiện
-    Note over Dev: Dev còn 2/3
-    Ready->>Dev: Dev kéo R1 đủ điều kiện
-    Note over Dev,Test: WIP trở lại trong giới hạn
+    Note over Dev,Test: Initially Dev 3/3, Verify 2/2
+    Test->>Done: Complete V1 per Done policy
+    Note over Test: Verify now 1/2
+    Dev->>Test: Verify pulls eligible D1
+    Note over Dev: Dev now 2/3
+    Ready->>Dev: Dev pulls eligible R1
+    Note over Dev,Test: WIP back within limits
 ~~~
 
-Đây là **mô hình minh họa một pull system theo công đoạn**, không phải mọi hệ thống đều nhất thiết phải có slot cho từng cột. Một số nhóm đặt giới hạn tổng hoặc chính sách theo loại việc. Mục đích là **điều khiển việc bắt đầu bằng năng lực hoàn tất**, không dùng thao tác chuyển cột để tạo chỉ số đẹp.
+This **illustrates a per-stage pull system**, though not every system needs per-column slots. Some teams set an overall cap or policies by item type. The intent is **governing starts via completion capacity**, not manipulating columns to flatter metrics.
 
-### 4.2. Một slot trống không phải mệnh lệnh kéo việc
+### 4.2. An Empty Slot Is Not an Order to Pull
 
-Giả sử Verification còn một slot nhưng không có item nào đủ điều kiện kiểm tra, hoặc người kiểm thử chưa có quyền truy cập môi trường. Kéo một item chưa sẵn chỉ để điền cột có thể làm tăng chờ đợi, bỏ qua kiểm soát hoặc gây chuyển trạng thái giả.
+Suppose Verification has one open slot, yet no item is ready to test—or testers lack access to an environment. Pulling an unready item just to populate the column raises waiting, skips checks, or fakes state changes.
 
-Lúc đó nhóm có thể:
+Instead, the team can:
 
-- Hỗ trợ hoàn tất công việc ở bước trước.
-- Chuẩn bị dữ liệu hoặc môi trường kiểm chứng.
-- Khám phá một rủi ro đang ảnh hưởng dòng công việc.
-- Cải tiến kiểm thử tự động hoặc khả năng quan sát cần thiết.
-- Hỗ trợ làm rõ yêu cầu gần được chọn.
+- Help finish work at an earlier step.
+- Prepare test data or verification environments.
+- Investigate a risk affecting workflow.
+- Improve test automation or needed observability.
+- Help refine upcoming candidate items.
 
-Việc lựa chọn phụ thuộc ưu tiên và chính sách. **Không cần giữ mọi cột đầy để chứng minh Kanban hiệu quả.**
+The choice depends on priority and policy. **You do not need every column full to prove Kanban works.**
 
-### 4.3. Pull không có nghĩa phải kéo từ trái sang phải một cách máy móc
+### 4.3. Pull Does Not Mean Mechanical Left-to-Right Pulling
 
-Khi có nhiều item đủ điều kiện ở bước trước, nhóm cần biết **nên kéo item nào trước**. Các tiêu chí có thể gồm:
+When multiple upstream items are ready, the team must know **which item to pull first**. Criteria may include:
 
-- Thứ tự ưu tiên được xác định bởi người có trách nhiệm sản phẩm/dịch vụ.
-- Loại công việc và mức độ khẩn cấp theo chính sách.
-- Work item age; item già tuổi có nguy cơ vượt SLE hoặc mắc điểm chặn.
-- Phụ thuộc: việc nào giúp hoàn tất một luồng đang bị kẹt?
-- Kỹ năng và môi trường có thể tiếp nhận công việc thật.
-- Những nghĩa vụ bắt buộc về bảo mật, dữ liệu hoặc hợp đồng.
+- Priority order set by the product/service owner.
+- Work type and policy-defined urgency.
+- Work item age; older items risk breaching SLE or hitting blockers.
+- Dependencies: which item unlocks a stalled flow?
+- Skills and environments available to actually execute.
+- Mandatory security, data, or contractual obligations.
 
-Nếu item ưu tiên cao nhất chưa đủ điều kiện, chính sách phải nêu cách xử lý: làm rõ hoặc tháo chặn, chọn item tiếp theo đủ điều kiện, hay xin quyết định từ người có thẩm quyền. **Không tự ý thay thứ tự sản phẩm hoặc bỏ kiểm soát quan trọng** chỉ vì một kỹ sư muốn lấy việc khác.
+If the highest-priority item is not ready, policy should say what to do: clarify/unblock it, pick the next eligible item, or seek an authorized decision. **Never unilaterally alter product order or skip key checks** just because an engineer prefers another task.
 
-## 5. Kiểm soát Work in Progress (WIP)
+## 5. Controlling Work in Progress (WIP)
 
-### 5.1. WIP là gì?
+### 5.1. What Is WIP?
 
-**WIP** là số work items đã bắt đầu nhưng chưa hoàn tất trong ranh giới workflow được xác định. Nếu một item đã được nhận vào hệ thống nhưng đang chờ kiểm thử, nó vẫn là WIP cho tới khi đạt điểm kết thúc được công bố.
+**WIP** is the number of work items started but not finished within defined workflow boundaries. If an item has entered the system and sits waiting for testing, it remains WIP until reaching the published finish point.
 
-Giả sử workflow đếm từ lúc một item được kéo vào Development tới lúc Done:
+Suppose a workflow counts from pulling into Development through Done:
 
 \[
-\text{WIP}(t)=\#\{\text{item đã bắt đầu nhưng chưa Done tại thời điểm }t\}
+\text{WIP}(t)=\#\{\text{items started and not yet Done at time }t\}
 \]
 
-Nếu có 3 item đang Development và 2 item đang Verification, WIP hệ thống là **5**, miễn không có vùng WIP nào khác bị bỏ sót. Nếu có thêm 4 item đang chờ triển khai thuộc ranh giới workflow, WIP phải tính thêm 4 item đó.
+With 3 items in Development and 2 in Verification, system WIP is **5**, assuming no other WIP zones were missed. If 4 more items wait for deployment inside the workflow boundaries, WIP must include those 4 items too.
 
-### 5.2. Giới hạn WIP là cơ chế kiểm soát, không phải con số trang trí
+### 5.2. WIP Limits Are Control Mechanisms, Not Decorative Numbers
 
-Một **WIP limit** có thể được đặt:
+A **WIP limit** can be set:
 
-- Cho một trạng thái, như Verification tối đa 2.
-- Cho một nhóm trạng thái, như Development + Review tối đa 4.
-- Cho toàn bộ workflow, như tổng started-to-done không vượt 6 theo chính sách.
-- Cho một loại công việc hoặc luồng đặc biệt, nếu có lý do quản trị rõ.
+- On one state, such as Verification max 2.
+- On a group of states, such as Development + Review max 4.
+- Across the whole workflow, such as total started-to-done capped at 6 per policy.
+- On a work type or special lane, when clear governance warrants it.
 
-**Kanban không quy định mọi cột phải có giới hạn giống nhau hoặc một công thức WIP cố định.** Điều bắt buộc trong định nghĩa workflow là có cách kiểm soát WIP phù hợp và minh bạch. Giới hạn phải là công cụ để thực hiện chính sách, không phải mục tiêu tự thân.
+**Kanban does not prescribe identical limits per column or a fixed WIP formula.** What the Workflow Definition requires is an explicit, transparent way to control WIP. Limits must serve policy enforcement, not become ends in themselves.
 
-### 5.3. Bắt đầu với giới hạn nào?
+### 5.3. What Limit to Start With?
 
-Không có con số phổ quát. Cần xem:
+There is no universal number. Examine:
 
-1. Lượng việc đang làm và thời gian hoàn tất thực tế.
-2. Khả năng xử lý của những bước thường tắc nghẽn.
-3. Kích thước, loại việc và mức chờ của work items.
-4. Mức biến động do sự cố, hỗ trợ người dùng và phụ thuộc ngoài.
-5. Kỹ năng có thể chia sẻ và công cụ kiểm thử/triển khai.
-6. Chất lượng và các nghĩa vụ không thể thương lượng.
+1. Current active workload and actual completion times.
+2. Capacity of frequently congested steps.
+3. Size, types, and waiting behavior of work items.
+4. Variability from incidents, user support, and external dependencies.
+5. Shareable skills and testing/deployment tooling.
+6. Non-negotiable quality standards and obligations.
 
-Ví dụ một đội có hai người thường xuyên kiểm chứng tích hợp, có thể **thử** giới hạn Verification = 2. Sau vài chu kỳ, nếu item nằm lâu trong Verification do chờ môi trường, nhóm cần xử lý năng lực môi trường, không đơn giản tăng limit lên 5 cho đẹp bảng.
+For example, a team with two people routinely handling integration checks might **trial** Verification limit = 2. After a few cycles, if items linger in Verification waiting on environments, fix environment capacity instead of raising the limit to 5 just so the board looks neat.
 
-### 5.4. Giới hạn WIP không phải chỉ tiêu sử dụng tối đa
+### 5.4. WIP Limits Are Not Utilization Targets
 
-Nếu Development limit = 3, trạng thái có 1/3 item vẫn hoàn toàn hợp lệ. Điều cần hỏi là **điều gì giúp luồng tiến gần Done**, không phải làm sao duy trì 3/3 mọi lúc.
+If Development limit = 3, having 1/3 items there is completely valid. Ask **what helps flow move toward Done**, not how to stay at 3/3 continuously.
 
-Khi WIP dưới limit nhưng một item đang gần vượt kỳ vọng dịch vụ, việc hỗ trợ item ấy có thể tạo giá trị hơn kéo thêm item mới.
+Even when WIP sits below the limit, if an item nears its service expectation, helping that item may yield more value than pulling new work.
 
-### 5.5. WIP giúp bộc lộ điểm nghẽn
+### 5.5. WIP Exposes Bottlenecks
 
-Giả sử kiểm chứng thường chậm, khi Development không thể chuyển thêm item sang Verification, đội nhìn thấy tắc nghẽn thay vì giấu nó bằng một hàng chờ không giới hạn. Những lựa chọn cải tiến có thể gồm:
+Suppose verification is often slow; when Development cannot push more items into Verification, the team sees the congestion instead of hiding it in an unlimited queue. Improvement options may include:
 
-- Đưa QA hoặc người có kỹ năng kiểm thử vào thảo luận tiêu chí trước khi viết code.
-- Tạo và chạy kiểm thử tích hợp sớm, nhiều lần.
-- Cải thiện dữ liệu thử và môi trường.
-- Chia PBI thành lát cắt nhỏ hơn nhưng vẫn đúng, có thể kiểm chứng.
-- Giảm công việc bắt đầu song song.
-- Đầu tư chuyên môn hoặc thay đổi cơ chế phụ thuộc khi vấn đề vượt phạm vi đội.
+- Involving QA or testing skills when clarifying criteria before coding.
+- Writing and running integration tests early and often.
+- Improving test data and environments.
+- Splitting PBIs into smaller, yet sound and verifiable, slices.
+- Reducing parallel starts.
+- Cross-training skills or changing dependency mechanisms when issues span beyond the team.
 
-**Giới hạn WIP không tự làm biến mất bottleneck.** Nó làm cho năng lực không khớp được nhìn thấy, tạo tín hiệu hành động.
+**WIP limits do not erase bottlenecks by themselves.** They make capacity mismatches visible, creating an action signal.
 
-## 6. Chính sách kéo việc cần rõ ràng, không phụ thuộc người nhớ
+## 6. Pull Policies Need to Be Explicit, Not Reliant on Memory
 
-Một pull system vận hành ổn định khi người tham gia hiểu **được kéo gì, khi nào, bởi ai và theo điều kiện nào**.
+A pull system runs steadily when participants know **what may be pulled, when, by whom, and under what conditions**.
 
-### 6.1. Mẫu chính sách kéo từ Ready vào Development
+### 6.1. Sample Pull Policy from Ready into Development
 
-Ví dụ minh họa:
+Illustrative example:
 
-> **Khi Development còn chỗ theo WIP limit**, nhóm cân nhắc item đứng cao nhất đủ điều kiện trong Ready. Item cần có mục tiêu, phạm vi và ví dụ hành vi quan trọng đủ rõ, các phụ thuộc quyết định khả năng hoàn tất đã được xử lý hoặc có kế hoạch khả thi. Người được giao trách nhiệm về thứ tự ưu tiên có thể điều chỉnh trước khi kéo. Nếu không có item phù hợp, nhóm ưu tiên hỗ trợ điểm chặn hoặc hoạt động cải tiến có ích thay vì kéo một item chưa sẵn.
+> **When Development has room under its WIP limit**, the team considers the highest-ranked eligible item in Ready. The item needs clear goal, scope, and key behavioral examples, with critical completion dependencies resolved or covered by a viable plan. The priority owner may adjust order right before pulling. If no eligible item exists, the team prioritizes clearing blockers or valuable improvement work instead of pulling an unready item.
 
-Điều này không đòi hỏi Product Backlog phải viết mọi đặc tả hoàn chỉnh. Chính sách **đủ rõ để tránh bắt đầu mù mờ**, nhưng vẫn cho phép làm rõ tiếp khi xuất hiện thông tin mới.
+This does not require writing exhaustive specifications for the entire Product Backlog. The policy is **clear enough to prevent blind starts**, while leaving room for ongoing discovery.
 
-### 6.2. Mẫu chính sách kéo sang Verification
+### 6.2. Sample Pull Policy into Verification
 
-> Verification nhận item khi còn năng lực theo WIP limit và có phiên bản triển khai/tích hợp cho phép kiểm tra các tiêu chí liên quan. Điều kiện vào có thể gồm kết quả build, dữ liệu thử, mô tả hành vi mong đợi và các kiểm tra tự động sớm. Nếu item chưa đáp ứng, công việc chưa được coi là đã chuyển xong chỉ nhờ thao tác kéo thẻ.
+> Verification pulls an item when capacity exists under its WIP limit and an integrated/deployed build allows checking relevant criteria. Entry criteria may include build status, test data, expected behavior notes, and early automated checks. If criteria are unmet, work has not truly transitioned merely because a card moved.
 
-Nếu nhóm dùng chung DoD, cần biết điều gì thuộc **điều kiện qua bước** và điều gì thuộc **tiêu chuẩn Done của Increment**. Một bước Verification có thể trả về lỗi, nhưng không nên dùng “đã vào QA” làm bằng chứng item hoàn tất.
+When sharing a DoD, distinguish **stage-transition conditions** from the **Increment's Done standard**. Verification can still catch defects, yet "entered QA" must never pass as proof of completion.
 
-### 6.3. Mẫu chính sách hoàn tất
+### 6.3. Sample Completion Policy
 
-> Item được chuyển sang Done khi các điều kiện hoàn tất áp dụng đã được kiểm chứng và có bằng chứng phù hợp. Nếu dùng Scrum, Increment phải đáp ứng Definition of Done. Những vấn đề còn mở, kiểm tra bị bỏ qua hoặc rủi ro cần phê duyệt phải được thể hiện trung thực; không chuyển sang Done chỉ để giải phóng WIP.
+> An item moves to Done once applicable completion conditions are verified with suitable evidence. Under Scrum, the Increment must satisfy the Definition of Done. Open defects, skipped checks, or unapproved risks must stay visible honestly; never move cards to Done just to free WIP.
 
-Chính sách Done phải phù hợp **điểm kết thúc thực sự** của workflow. Nếu nhóm đo tới “sẵn sàng phát hành” mà việc triển khai do bộ phận khác thực hiện, cần truyền đạt rõ. **Kết thúc trên bảng không tự chứng minh người dùng đã nhận giá trị.**
+Done policies must match the workflow's **real finish point**. If measuring up to "ready to release" while another department deploys, communicate that clearly. **Board completion alone does not prove users received value.**
 
-### 6.4. Chính sách cho yêu cầu khẩn
+### 6.4. Policy for Urgent Requests
 
-Một số hệ thống cần xử lý lỗi bảo mật, sự cố sản xuất hoặc gián đoạn dịch vụ ngay lập tức. Có thể định nghĩa **class of service** đặc biệt như *expedite*:
+Some systems must address security bugs, production outages, or service disruptions immediately. Teams can define a special **class of service** such as *expedite*:
 
-- Tiêu chí rõ để một việc được gọi là khẩn (ví dụ sự cố ảnh hưởng nghiêm trọng tới người dùng hoặc nghĩa vụ bắt buộc).
-- Vai trò có quyền xác định/ưu tiên tình huống khẩn.
-- Giới hạn số việc khẩn cùng lúc, chẳng hạn **một item expedite tại một thời điểm** nếu phù hợp.
-- Cách xem tác động tới item khác và công bố dự báo thay đổi.
-- Cách xử lý khi việc khẩn vượt mức năng lực thông thường.
-- Đánh giá lại sau sự cố để tránh mọi việc đều mang nhãn “khẩn”.
+- Clear criteria for true urgency (e.g., severe user-facing incident or mandatory obligation).
+- Role authorized to declare/prioritize urgent situations.
+- Cap on concurrent urgent items, e.g., **one expedite item at a time** if appropriate.
+- How impact on other items is assessed and forecast shifts communicated.
+- How to handle emergencies exceeding normal capacity.
+- Post-incident review so everything doesn't get labeled "urgent."
 
-Không nên âm thầm tăng WIP bằng cách gắn nhãn expedite cho những yêu cầu chỉ là “người đề nghị có chức vụ cao”. Cũng không cần giữ WIP limit cứng đến mức bỏ qua một sự cố nghiêm trọng: ngoại lệ phải **có chính sách, minh bạch và trách nhiệm**, không tùy tiện.
+Never quietly inflate WIP by slapping expedite onto requests just because "a senior stakeholder asked." Nor keep WIP limits so rigid that a major outage is ignored: exceptions must be **policy-driven, transparent, and accountable**, never arbitrary.
 
-### 6.5. Chính sách tránh việc bị bỏ quên vì khó
+### 6.5. Policy Against Neglecting Hard Work
 
-Nếu đội luôn chọn item dễ nhất để tăng throughput, một item khó có thể già tuổi mãi. Chính sách kéo có thể bao gồm việc xem **work item age**, thời gian đã chờ và tác động người dùng; khi một item gần vượt SLE, nhóm ưu tiên điều tra, hỗ trợ hoặc thương lượng chia lại.
+If a team always picks the easiest items to boost throughput, difficult items may age indefinitely. Pull policies can factor in **work item age**, wait duration, and user impact; when an item nears its SLE, the team investigates, assists, or negotiates re-slicing.
 
-**Không biến tuổi item thành tiêu chí duy nhất**. Có trường hợp nghĩa vụ khẩn, độ nguy hiểm hoặc thay đổi Product Goal cần thay đổi ưu tiên. Điều quan trọng là quyết định được hiểu và ghi rõ.
+**Never make item age the sole selection criterion.** Urgent obligations, risk severity, or Product Goal shifts can override order. What matters is that decisions are understood and recorded.
 
-## 7. Item bị chặn vẫn là công việc đang thực hiện
+## 7. Blocked Items Remain Work in Progress
 
-Một phản mẫu thường gặp:
+A common anti-pattern:
 
-> “Ticket bị chặn, chuyển nó sang cột Blocked không tính WIP rồi kéo thêm item cho người đang rảnh.”
+> "The ticket is blocked—move it to an uncounted Blocked column and pull another item for the idle person."
 
-Nếu item đã bắt đầu và vẫn chưa đạt điểm kết thúc, nó **không biến mất khỏi WIP chỉ vì có nhãn Blocked**. Chuyển nó ra khỏi giới hạn để tạo chỗ giả làm che đi sự chờ đợi của hệ thống.
+If an item has started and has not reached the finish point, it **does not vanish from WIP simply by receiving a Blocked label**. Moving it outside limits to create fake slots masks system waiting.
 
-### 7.1. Cách xử lý item bị chặn
+### 7.1. How to Handle Blocked Items
 
-1. **Đánh dấu rõ** trạng thái bị chặn trên bảng, không cất khỏi tầm nhìn.
-2. **Ghi điều kiện chặn cụ thể:** đang chờ dữ liệu, quyền truy cập, câu trả lời nghiệp vụ hay môi trường.
-3. **Xác định ai có thể tháo chặn** và khi nào cần phản hồi.
-4. **Ưu tiên hành động làm chảy lại luồng:** hỗ trợ kiểm tra, liên hệ đầu mối hoặc chia lại phạm vi khi phù hợp.
-5. **Theo dõi work item age** và tác động đến SLE/dự báo.
-6. **Chỉ kéo việc thay thế theo chính sách rõ**, không tự tạo slot WIP bằng cách đổi nhãn.
+1. **Flag clearly** on the board without hiding it from view.
+2. **Record the specific blocker:** waiting on data, access permissions, business answer, or environment.
+3. **Identify who can unblock it** and when a response is expected.
+4. **Prioritize flow-restoring actions:** assist checks, follow up with contacts, or re-slice scope when appropriate.
+5. **Monitor work item age** and SLE/forecast impact.
+6. **Pull replacement work only under explicit policy**, never inventing WIP slots via label swaps.
 
-Nếu phụ thuộc bên ngoài mất nhiều tuần và đội không thể tác động, cần nêu rõ rủi ro và có quyết định chính thức về việc tạm dừng, thay đổi ranh giới workflow hoặc điều chỉnh kế hoạch. Không dùng thuật ngữ “tạm dừng” để tự động xóa lịch sử đã bắt đầu và làm đẹp cycle time.
+If an external dependency drags on for weeks beyond team control, surface the risk and make a formal decision to pause, adjust workflow boundaries, or revise plans. Never use "paused" to wipe start history and make cycle time look artificially fast.
 
-### 7.2. Khi lỗi kiểm chứng buộc item quay lại bước trước
+### 7.2. When Verification Defects Force Items Backward
 
-Một item được Verification phát hiện lỗi có thể cần quay lại Development. Nếu Development đang đầy, nhóm phải có **chính sách làm lại**:
+An item failing Verification may have to return to Development. If Development is already full, the team needs a **rework policy**:
 
-- Ai hỗ trợ sửa và kiểm chứng lại?
-- Có tạm ngừng kéo item mới để xử lý lỗi của item gần Done không?
-- Nếu bước trước đã đầy, có cần làm việc vượt WIP giới hạn tạm thời theo ngoại lệ rõ không?
-- Thời gian item đi ngược có được giữ trong cycle time và work item age không?
+- Who assists with fixing and re-verifying?
+- Should pulling new items pause to fix defects on an item close to Done?
+- If the upstream step is full, must work temporarily exceed the WIP limit under an explicit exception?
+- Does backward travel time remain inside cycle time and work item age?
 
-Thông thường, **nên sửa item đang mở thay vì mở thêm nhiều item mới**. Nếu chỉ số cycle time được tính lại từ đầu mỗi lần item quay về bước trước, dữ liệu sẽ che giấu chi phí làm lại.
+Normally, **fix open items before opening many new ones**. Resetting cycle time whenever an item bounces backward hides the true cost of rework.
 
-### 7.3. Năng lực hỗ trợ không đồng nghĩa ai cũng làm được mọi việc
+### 7.3. Helping Capacity Does Not Mean Everyone Can Do Everything
 
-Trong phát triển phần mềm, Developers có thể hỗ trợ viết test hoặc tái hiện lỗi, nhưng không nhất thiết được phép thay một chuyên gia tuân thủ hoặc thực hiện phê duyệt pháp lý. Cần phân biệt:
+In software engineering, Developers can help write tests or reproduce bugs, yet cannot necessarily replace a compliance specialist or issue legal sign-offs. Distinguish:
 
-- Việc có thể chia sẻ sau khi hướng dẫn và kiểm tra chất lượng.
-- Việc cần chuyên môn đặc biệt nhưng nhóm có thể chuẩn bị điều kiện sớm.
-- Việc chỉ người có thẩm quyền bên ngoài được quyết định.
+- Work shareable with guidance and quality checks.
+- Work requiring specialist expertise where the team can still prepare prerequisites early.
+- Work only authorized external roles may approve.
 
-Pull khuyến khích cộng tác liên chức năng, **không xóa bỏ trách nhiệm, quyền truy cập hoặc chuẩn chuyên môn**.
+Pull encourages cross-functional collaboration; **it does not erase accountability, access controls, or professional standards**.
 
-## 8. Quyết định kéo item nào: ưu tiên, loại công việc và điểm cam kết
+## 8. Deciding What to Pull: Priority, Work Types, and Commitment Points
 
-**Capacity** trả lời *có thể nhận thêm hay không*; **priority** trả lời *nếu nhận thì nhận item nào*. Hai quyết định cần được kết nối, không đồng nhất.
+**Capacity** answers *whether we can take more*; **priority** answers *if so, which item to take*. The two decisions connect without being identical.
 
-### 8.1. Replenishment và điểm cam kết
+### 8.1. Replenishment and Commitment Points
 
-Nhiều hệ thống Kanban phân biệt:
+Many Kanban systems distinguish:
 
-- **Upstream/backlog:** yêu cầu được thu thập, nghiên cứu và làm rõ; chưa chắc đã được cam kết bắt đầu.
-- **Replenishment:** hoạt động bổ sung và lựa chọn yêu cầu cho phần workflow tiếp theo.
-- **Commitment point:** thời điểm hệ thống chấp nhận xử lý một yêu cầu theo chính sách đã xác định; ranh giới này có thể trùng hoặc khác điểm bắt đầu đo cycle time tùy DoW.
-- **Delivery point:** thời điểm dịch vụ được xem là hoàn tất theo định nghĩa áp dụng.
+- **Upstream / backlog:** requests are gathered, researched, and clarified; not necessarily committed to start yet.
+- **Replenishment:** refilling and selecting requests for the downstream workflow.
+- **Commitment point:** the moment the system commits to handling a request under defined policies; this boundary may match or differ from the cycle time start point depending on DoW.
+- **Delivery point:** when the service is considered finished under the applicable definition.
 
-Trong thực tế, **điểm bắt đầu và kết thúc phải được công bố**, không suy từ tên cột. Với các chính sách riêng, một backlog item có thể “được cam kết sẽ xem xét” trước khi thực sự bắt đầu phát triển; hai nghĩa vụ đó cần được phân biệt.
+In practice, **start and finish points must be published**, not guessed from column headers. Under specific policies, a backlog item may be "committed for consideration" before coding begins; keep those two commitments distinct.
 
-### 8.2. Chính sách chọn việc khi nhiều item cạnh tranh
+### 8.2. Policy for Choosing Among Competing Items
 
-Giả sử có một slot Development trống và ba item:
+Suppose one Development slot opens and three items compete:
 
-| Item | Bối cảnh | Quyết định cần cân nhắc |
+| Item | Context | Decision Consideration |
 |---|---|---|
-| A — Sửa lỗi học viên không mở được khóa đã mua | Tác động trực tiếp lớn, có dữ liệu tái hiện | Có thể ưu tiên cao; kiểm tra mức nghiêm trọng và điều kiện an toàn |
-| B — Thêm bộ lọc khóa học | Có ích nhưng không khẩn, AC đã rõ | Có thể kéo nếu mục tiêu/ưu tiên cho phép và A chưa thể bắt đầu |
-| C — Tích hợp thanh toán mới | Giá trị lớn nhưng sandbox chưa sẵn, phụ thuộc chưa rõ | Ưu tiên giảm bất định/điều kiện tích hợp, tránh kéo cả item triển khai mơ hồ |
+| A — Fix bug blocking learners from paid courses | High direct user impact, reproducible | Likely high priority; check severity and safety conditions |
+| B — Add course filter | Useful but non-urgent, AC clear | Pull if goals/priority allow and A cannot start yet |
+| C — New payment integration | High value, yet sandbox unready, dependencies unclear | Prioritize reducing uncertainty/integration readiness; avoid pulling vague full implementation |
 
-Không chọn B chỉ vì B dễ, cũng không nhận C mù mờ chỉ vì C “rất quan trọng”. Người chịu trách nhiệm thứ tự giá trị và nhóm thực thi cần cùng hiểu **khả năng thực hiện, giá trị, rủi ro và nghĩa vụ**.
+Do not pick B merely because it is easy, nor pull vague C merely because it sounds "critical." The value-ordering owner and execution team must align on **feasibility, value, risk, and obligations**.
 
-### 8.3. Các loại dịch vụ có thể có chính sách khác nhau
+### 8.3. Service Classes Can Have Different Policies
 
-Trong một số nhóm, công việc được chia thành các *classes of service* như:
+In some teams, work is grouped into *classes of service* such as:
 
-- **Expedite:** xử lý khẩn theo tiêu chí nghiêm trọng đã công bố.
-- **Fixed date:** có hạn ràng buộc thật, cần dự báo và ưu tiên phù hợp trước ngày đó.
-- **Standard:** yêu cầu thông thường, được kéo theo thứ tự và chính sách.
-- **Intangible:** công việc tạo giá trị hoặc giảm rủi ro dài hạn, khó thấy ngay qua một tính năng.
+- **Expedite:** urgent handling under published severity rules.
+- **Fixed date:** real external deadline requiring early planning and timely priority.
+- **Standard:** regular requests pulled in order under standard policy.
+- **Intangible:** work creating long-term value or risk reduction less visible in a single feature.
 
-Đây là **cách phân loại thực hành có thể hữu ích**, không phải danh sách bắt buộc của The Kanban Guide. Nhóm có thể chọn cách phân loại khác hoặc không cần nếu nhu cầu đơn giản. Quan trọng là chính sách phản ánh **rủi ro trì hoãn và tác động thực**, không phải chỉ dựa vào mức độ ồn ào của yêu cầu.
+This is a **helpful practical taxonomy**, not a mandatory checklist from The Kanban Guide. Teams can use simpler or different groupings. What counts is aligning policies with **cost of delay and actual impact**, not who shouts loudest.
 
-## 9. Đo dòng công việc để đánh giá pull có tác dụng không
+## 9. Measuring Flow to Check Whether Pull Works
 
-The Kanban Guide nêu bốn flow metrics tối thiểu: **WIP, throughput, work item age và cycle time**. Các chỉ số này trả lời những câu hỏi khác nhau; nên đọc cùng bối cảnh và chất lượng.
+The Kanban Guide defines four minimum flow metrics: **WIP, throughput, work item age, and cycle time**. They answer different questions and should be read alongside context and quality.
 
-| Chỉ số | Định nghĩa | Câu hỏi hữu ích |
+| Metric | Definition | Helpful Question |
 |---|---|---|
-| **WIP** | Số item đã bắt đầu nhưng chưa hoàn tất tại thời điểm đo | Hệ thống có đang mang quá nhiều việc chưa hoàn thành không? |
-| **Throughput** | Số item hoàn tất trong một khoảng thời gian | Luồng đang tạo được bao nhiêu kết quả hoàn tất theo định nghĩa nhất quán? |
-| **Work item age** | Thời gian một item chưa hoàn tất đã ở trong workflow từ khi bắt đầu | Item nào đang già tuổi và cần can thiệp ngay? |
-| **Cycle time** | Thời gian một item đã hoàn tất đi từ bắt đầu tới kết thúc | Các item hoàn tất mất bao lâu và phân phối có biến động không? |
+| **WIP** | Count of started, unfinished items at measurement time | Is the system carrying too much unfinished work? |
+| **Throughput** | Count of items finished during a time period | How many completions is the flow producing under a consistent definition? |
+| **Work item age** | Time an unfinished item has spent in the workflow since starting | Which items are aging and need immediate intervention? |
+| **Cycle time** | Elapsed time a finished item took from start to finish | How long do finished items take, and how variable is the distribution? |
 
-Nếu sản phẩm còn công việc trước điểm bắt đầu, **lead time** từ lúc yêu cầu được ghi nhận tới lúc cung cấp kết quả có thể dài hơn cycle time. Phải nêu rõ ranh giới đo, không so hai chỉ số theo tên gọi mà bỏ qua cách định nghĩa.
+If pre-start work exists, **lead time** from request logging to delivery can exceed cycle time. Always state measurement boundaries; never compare metrics by name alone while ignoring definitions.
 
-### 9.1. Ví dụ dữ liệu cycle time
+### 9.1. Example Cycle Time Data
 
-Giả sử sáu item cùng loại đã hoàn tất với cycle time như sau:
+Suppose six similar items finished with these cycle times:
 
-| Item | Cycle time (ngày) |
+| Item | Cycle Time (days) |
 |---|---:|
 | K1 | 3 |
 | K2 | 5 |
@@ -425,612 +425,612 @@ Giả sử sáu item cùng loại đã hoàn tất với cycle time như sau:
 | K5 | 4 |
 | K6 | 8 |
 
-Trung bình là:
+Average is:
 
 \[
-\overline{CT}=\frac{3+5+4+6+4+8}{6}=5\ \text{ngày}
+\overline{CT}=\frac{3+5+4+6+4+8}{6}=5\ \text{days}
 \]
 
-**5 ngày là trung bình của mẫu nhỏ này, không phải cam kết mọi item sẽ hoàn tất trong 5 ngày.** Với mẫu 6 item, kết luận về phân phối dài hạn còn rất hạn chế. Ngoài trung bình, nên xem từng giá trị, phân phối, loại công việc và item nào mất thời gian do chờ.
+**5 days is the mean of this small sample, not a commitment that every item finishes in 5 days.** With only 6 items, conclusions about long-term distributions are very limited. Beyond the mean, inspect individual values, spread, work types, and where waiting occurred.
 
-Một item đang mở 7 ngày có **work item age = 7 ngày** theo ranh giới đo, nhưng nó chưa có **cycle time cuối cùng**, vì chưa hoàn tất. Việc chỉ tính cycle time cho item Done có thể che giấu những item vẫn đang mắc kẹt; vì vậy cần xem work item age.
+An item open for 7 days has **work item age = 7 days** within boundaries, yet no **final cycle time** because it has not finished. Tracking cycle time solely on Done items can hide stuck items; hence work item age is vital.
 
-### 9.2. Throughput và dự báo một nhóm item
+### 9.2. Throughput and Forecasting a Batch of Items
 
-Giả sử throughput của một nhóm theo tuần là:
+Suppose weekly throughput for a team is:
 
-| Tuần | Item Done |
+| Week | Items Done |
 |---|---:|
 | 1 | 4 |
 | 2 | 3 |
 | 3 | 5 |
 | 4 | 4 |
 | 5 | 4 |
-| **Tổng** | **20** |
+| **Total** | **20** |
 
-Trung bình là:
+The average is:
 
 \[
-\frac{20\text{ item}}{5\text{ tuần}}=4\text{ item/tuần}
+\frac{20\text{ items}}{5\text{ weeks}}=4\text{ items/week}
 \]
 
-Nếu có 12 item tương đối tương đồng còn lại, phép chia thô cho kết quả **khoảng 3 tuần** tại throughput trung bình đó. Đây chỉ là **dự báo minh họa có điều kiện**: kích thước item, năng lực, mức WIP, phụ thuộc và loại việc có thể đổi. Không dùng trung bình này để bảo đảm lịch giao cho một tích hợp lớn chưa làm rõ.
+If 12 roughly comparable items remain, rough division gives **about 3 weeks** at that average throughput. This is only a **conditional illustrative forecast**: item size, capacity, WIP levels, dependencies, and work types can shift. Never use this mean to guarantee a date for an unclarified major integration.
 
 ### 9.3. Service Level Expectation (SLE)
 
-**SLE** là dự báo thời gian một item đi qua workflow, thường diễn đạt dưới dạng **thời gian và xác suất**. Ví dụ minh họa:
+An **SLE** forecasts how long an item takes through the workflow, typically expressed as a **duration and probability**. Illustrative example:
 
-> “Theo dữ liệu lịch sử đã kiểm tra, khoảng 85% item thuộc loại này hoàn tất trong vòng 9 ngày từ khi bắt đầu.”
+> "Based on audited historical data, roughly 85% of items of this type finish within 9 days from starting."
 
-Đây **không phải ngưỡng chuẩn cho mọi hệ thống** và không có nghĩa mọi item sẽ hoàn tất trước ngày thứ chín. Nếu chưa có dữ liệu lịch sử, nhóm có thể đặt SLE ban đầu từ kỳ vọng có căn cứ và tiếp tục hiệu chỉnh theo thực tế, đồng thời ghi rõ mức chưa chắc chắn.
+This **is not a universal standard** and does not mean every item completes before day nine. Without historical data, a team can set an initial grounded expectation and calibrate it against real observations while explicitly noting uncertainty.
 
-Khi item đang mở đến ngày thứ tám và có nguy cơ vượt SLE, nhóm nên **xem xét ngay lý do chờ và khả năng hỗ trợ**, thay vì đợi quá hạn rồi mới nói “đã trễ”.
+When an active item reaches day eight and risks passing the SLE, the team should **immediately inspect wait causes and help options**, rather than waiting until it is overdue to say "it's late."
 
-### 9.4. Little's Law và giới hạn khi suy luận
+### 9.4. Little's Law and Inference Limits
 
-Trong lý thuyết hàng đợi, **Little's Law** mô tả quan hệ giữa lượng việc trung bình trong hệ thống, tốc độ hoàn tất trung bình và thời gian trung bình một item ở trong hệ thống, dưới các điều kiện phù hợp về hệ thống ổn định và ranh giới đo:
+In queuing theory, **Little's Law** relates average items in a system, average departure rate, and average time in the system, under appropriate stability and boundary conditions:
 
 \[
 L=\lambda W
 \]
 
-Trong ngữ cảnh Kanban có thể diễn giải gần đúng:
+In Kanban, this is loosely interpreted as:
 
 \[
-\text{WIP trung bình}\approx\text{Throughput bình quân}\times\text{Cycle time bình quân}
+\text{Average WIP}\approx\text{Average Throughput}\times\text{Average Cycle Time}
 \]
 
-Ví dụ giả định: nếu một hệ thống ổn định có **WIP trung bình = 8 item** và **throughput = 2 item/ngày**, thời gian ở hệ thống trung bình theo quan hệ này là:
+Hypothetical example: if a stable system has **average WIP = 8 items** and **throughput = 2 items/day**, average time in the system under this relation is:
 
 \[
-W\approx\frac{8}{2}=4\text{ ngày}
+W\approx\frac{8}{2}=4\ \text{days}
 \]
 
-**Không được suy diễn:** “Giảm WIP từ 8 xuống 4 thì mọi item chắc chắn hoàn tất sau 2 ngày.” Thay đổi WIP có thể làm throughput đổi; hệ thống có thể không ổn định, item không tương đồng, yêu cầu đến theo đợt hoặc tồn đọng tăng. Quan hệ trên không xác định thời gian từng item và không thay thế quan sát thực nghiệm.
+**Never infer:** "Cut WIP from 8 to 4 and every item is guaranteed to finish in 2 days." Changing WIP can alter throughput; the system may be unstable, items non-uniform, arrivals bursty, or backlogs shifting. The formula neither predicts single-item durations nor replaces empirical observation.
 
-Ý nghĩa quản trị là: **WIP có liên hệ với thời gian dòng công việc**, nên cần xem chúng cùng nhau thay vì cố giữ mọi người luôn có việc.
+The management takeaway is: **WIP relates to flow duration**, so inspect them together instead of maximizing individual busyness.
 
-### 9.5. Đừng tối ưu chỉ số bằng cách đổi cách đếm
+### 9.5. Never Game Metrics by Changing How You Count
 
-Những cách làm sai thường gặp:
+Common distortions to avoid:
 
-- Chia một item thành năm ticket rời rạc để tăng throughput nhưng người dùng chưa có khả năng mới.
-- Chuyển item blocked khỏi WIP để con số giảm dù thời gian chờ vẫn tồn tại.
-- Chỉ tính cycle time từ khi QA bắt đầu, bỏ qua nhiều ngày item đã chờ từ lúc Development.
-- Đóng ticket chưa đạt chất lượng rồi tạo ticket sửa riêng.
-- Bỏ các trường hợp khó khỏi thống kê mà không nói rõ.
-- Xếp hạng Developers theo số ticket Done dù phụ thuộc và rủi ro khác nhau.
+- Splitting one item into five fragmented tickets to inflate throughput without giving users new capability.
+- Moving blocked items out of WIP to shrink numbers while wait time continues.
+- Counting cycle time only from QA start, ignoring days waiting since Development.
+- Closing subpar tickets and creating separate fix tickets.
+- Silently dropping hard outliers from statistics.
+- Ranking Developers by Done ticket counts despite differing dependencies and risks.
 
-Chỉ số chỉ đáng tin khi **định nghĩa nhất quán, chất lượng hoàn tất rõ và có thể đối chiếu với giá trị người dùng**.
+Metrics stay trustworthy only when **definitions stay consistent, completion quality stays clear, and numbers reconcile against user value**.
 
-## 10. Tư duy pull trong kiểm thử, code review và triển khai
+## 10. Pull Thinking in Testing, Code Review, and Deployment
 
-Pull không chỉ là cách kéo thẻ trên bảng. Nó có thể giúp giảm tắc nghẽn ở các bước kỹ thuật thường xảy ra chờ đợi.
+Pull is not merely how cards move on a board. It reduces congestion at technical steps prone to waiting.
 
-### 10.1. Code review
+### 10.1. Code Review
 
-Nếu Developers mở nhiều pull requests cùng lúc nhưng không ai review, thời gian chờ tăng, xung đột code lớn và phản hồi đến muộn. Một số cách xử lý:
+If Developers open many pull requests simultaneously while nobody reviews them, waiting grows, merge conflicts worsen, and feedback arrives late. Remedies:
 
-- Giới hạn số thay đổi lớn đang chờ review theo năng lực thực.
-- Làm thay đổi nhỏ, tích hợp thường xuyên và kiểm thử sớm.
-- Khi review là điểm nghẽn, dành năng lực phù hợp để review hoặc pair programming có chủ đích.
-- Định nghĩa những kiểm tra cần trước khi một PR được xem là đủ điều kiện review.
-- Đo thời gian chờ, tránh biến “đã gửi PR” thành “đã Done”.
+- Cap large changes awaiting review based on real capacity.
+- Keep changes small, integrate often, and test early.
+- When review bottlenecks, allocate dedicated review capacity or purposeful pair programming.
+- Define checks required before a PR qualifies for review.
+- Measure review wait time; avoid treating "PR opened" as "Done."
 
-Không nhất thiết mọi nhóm phải có cột riêng “Code Review”; nếu có, chính sách kéo và WIP cần phản ánh dòng công việc thực.
+Not every team needs a separate "Code Review" column; if one exists, pull policies and WIP must reflect real flow.
 
-### 10.2. Kiểm thử tích hợp
+### 10.2. Integration Testing
 
-Một nhóm có hai người thường xuyên kiểm thử nhưng năm Developers liên tục hoàn tất code sẽ tạo hàng chờ nếu mọi kiểm thử dồn cuối. Có thể:
+A team with two testers and five Developers continuously finishing code builds queues if all testing bunches at the end. Teams can:
 
-1. Làm rõ AC và ví dụ hành vi từ khi chọn item.
-2. Bổ sung unit/API/integration tests phù hợp để phát hiện sớm lỗi.
-3. Tạo môi trường và dữ liệu thử có thể sử dụng khi cần.
-4. Chia lát cắt nhỏ để kiểm tra từng luồng, không đợi cả epic.
-5. Khi QA đầy, ưu tiên cùng xử lý lỗi và điều kiện kiểm chứng hơn mở thêm item.
+1. Clarify AC and behavioral examples when selecting items.
+2. Add appropriate unit/API/integration tests to catch bugs early.
+3. Keep test environments and test data usable on demand.
+4. Slice vertically to verify individual flows rather than waiting for whole epics.
+5. When QA is full, collaborate on bug fixes and testability before opening more items.
 
-**Tự động hóa không có nghĩa loại bỏ chuyên môn kiểm thử.** Các hoạt động kiểm thử khám phá, bảo mật, khả năng truy cập hoặc đánh giá rủi ro vẫn cần phối hợp phù hợp.
+**Automation does not eliminate testing expertise.** Exploratory, security, accessibility, and risk-based testing still require proper collaboration.
 
-### 10.3. Triển khai và vận hành
+### 10.3. Deployment and Operations
 
-Nếu workflow tính Done khi phần mềm đã được triển khai và đáp ứng chính sách vận hành, bước phát hành cũng có năng lực giới hạn: lịch môi trường, phê duyệt, dữ liệu migration hoặc kiểm soát an toàn.
+If Done includes deployed software meeting operational policy, release steps also carry limited capacity: environment schedules, approvals, data migrations, or safety checks.
 
-Kanban giúp **nhìn thấy** những giới hạn đó. Nhóm có thể cải thiện bằng CI/CD, chuẩn hóa kiểm tra, feature flags, triển khai từng phần và cơ chế rollback thích hợp, tùy rủi ro. Nhưng **không kéo vượt qua một bước phê duyệt bắt buộc chỉ để giảm WIP**.
+Kanban makes these constraints **visible**. Teams can improve via CI/CD, standardized checks, feature flags, incremental rollouts, and proper rollback mechanisms depending on risk. Yet **never pull past a mandatory approval gate merely to cut WIP**.
 
-### 10.4. Liên hệ với XP
+### 10.4. Connection to XP
 
-Những thực hành kỹ thuật thường gắn với XP như **TDD, tích hợp liên tục, refactoring, phát hành nhỏ và lập trình cặp khi phù hợp** giúp rút ngắn độ trễ từ triển khai tới phản hồi. Chúng bổ sung cho chính sách pull:
+Technical practices commonly associated with XP—**TDD, continuous integration, refactoring, small releases, and pair programming when helpful**—cut latency from implementation to feedback. They reinforce pull policies:
 
-- Pull hạn chế mở quá nhiều thay đổi chưa hoàn tất.
-- Tích hợp sớm giúp phát hiện xung đột khi mỗi thay đổi còn nhỏ.
-- Kiểm thử tin cậy giúp item đạt điều kiện Done thay vì chờ một đợt hardening dài.
-- Refactoring giảm chi phí thay đổi cho các item về sau.
+- Pull stops opening too many unfinished changes.
+- Early integration surfaces conflicts while changes are small.
+- Reliable tests help items reach Done instead of waiting for long hardening phases.
+- Refactoring lowers change costs for future items.
 
-Kanban không tự chỉ định phải dùng XP; đội chọn các thực hành kỹ thuật từ vấn đề chất lượng và khả năng giao hàng thực tế.
+Kanban itself does not mandate XP; teams adopt technical practices based on real quality and delivery needs.
 
-## 11. Kanban cùng Scrum: kéo việc mà vẫn theo đuổi Sprint Goal
+## 11. Kanban with Scrum: Pulling Work While Pursuing the Sprint Goal
 
-Kanban có thể được dùng để cải thiện dòng công việc trong một Scrum Team. Hai điều không mâu thuẫn:
+Kanban can improve workflow inside a Scrum Team. The two do not conflict:
 
-- **Scrum** cung cấp Product Goal, Sprint Goal, các accountability, events, artifacts và Definition of Done.
-- **Kanban** giúp định nghĩa workflow, kiểm soát WIP, quản lý dòng công việc và dùng dữ liệu thực nghiệm để cải thiện tính dự báo.
+- **Scrum** provides the Product Goal, Sprint Goal, accountabilities, events, artifacts, and Definition of Done.
+- **Kanban** helps define the workflow, control WIP, manage flow, and use empirical data to improve predictability.
 
-### 11.1. Trong Sprint Planning
+### 11.1. During Sprint Planning
 
-Developers chọn các Product Backlog Items phù hợp khả năng, Sprint Goal và DoD; Product Owner làm rõ giá trị và ưu tiên. Nhóm có thể dựa vào throughput, thời gian hoàn tất và công việc còn dở để **dự báo thực tế hơn**.
+Developers select Product Backlog Items fitting capacity, the Sprint Goal, and DoD; the Product Owner clarifies value and order. Teams can leverage throughput, completion times, and remaining WIP to **forecast more realistically**.
 
-Một giới hạn WIP trong Sprint không có nghĩa chỉ được chọn đúng số PBI bằng WIP limit. **Số item được chọn cho Sprint** và **số item đang triển khai đồng thời** là hai quyết định khác nhau. Ví dụ Sprint có thể dự kiến hoàn tất sáu PBI nhưng chỉ cho phép hai PBI ở trạng thái Development cùng lúc.
+A Sprint WIP limit does not mean selecting only as many PBIs as the WIP limit. **Items selected for the Sprint** and **items actively worked concurrently** are separate decisions. A Sprint might plan six PBIs while allowing only two PBIs in Development simultaneously.
 
-### 11.2. Trong Daily Scrum
+### 11.2. During Daily Scrum
 
-Daily Scrum là sự kiện 15 phút của Developers để kiểm tra tiến triển tới Sprint Goal và điều chỉnh Sprint Backlog. Một nhóm dùng Kanban có thể nhìn bảng **từ phải sang trái**:
+Daily Scrum is a 15-minute event for Developers to inspect progress toward the Sprint Goal and adapt the Sprint Backlog. A team using Kanban can scan the board **right to left**:
 
-1. Việc nào gần Done nhất và còn trở ngại gì?
-2. Item nào bị chặn hoặc work item age cao?
-3. Bước nào đang ở WIP limit?
-4. Ai có thể hỗ trợ hoàn tất thay vì mở thêm?
-5. Khi có chỗ, item nào đủ điều kiện được kéo tiếp theo?
+1. Which item is nearest Done and what impediments remain?
+2. Which items are blocked or have high work item age?
+3. Which step sits at its WIP limit?
+4. Who can help finish instead of starting new work?
+5. When capacity opens, which eligible item should be pulled next?
 
-Đây là một **cách tổ chức trao đổi minh họa**, không phải kịch bản Daily Scrum bắt buộc. Điều quan trọng là Developers rời cuộc trao đổi với kế hoạch thích ứng hướng Sprint Goal, không chỉ danh sách ai đã làm gì hôm qua.
+This is an **illustrative conversation flow**, not a mandatory Daily Scrum script. What matters is that Developers leave with an adapted plan toward the Sprint Goal, not merely a list of yesterday's tasks.
 
-### 11.3. Trong Sprint Review
+### 11.3. During Sprint Review
 
-Scrum Team và stakeholders kiểm tra Increment và tiến triển tới Product Goal. Dữ liệu dòng công việc giúp giải thích **khả năng hoàn tất** và điểm chờ; dữ liệu sử dụng giúp đánh giá **giá trị thực**.
+The Scrum Team and stakeholders inspect the Increment and progress toward the Product Goal. Flow data explain **completion capability** and waits; usage data evaluate **real value**.
 
-Ví dụ throughput tăng nhưng người học vẫn không vào được bài đầu vì sai phân quyền. Khi đó không thể gọi cải tiến dòng công việc là thành công sản phẩm; cần ưu tiên sửa chất lượng và giả thuyết liên quan.
+For example, throughput rises yet learners still cannot open lesson one due to permission bugs. That flow uptick cannot be called a product success; prioritize fixing quality and checking underlying assumptions.
 
-### 11.4. Trong Sprint Retrospective
+### 11.4. During Sprint Retrospective
 
-Nhóm có thể quan sát rằng Verification đã quá tải trong ba Sprint và thử giảm Development WIP hoặc đưa kiểm thử tích hợp vào sớm. Sau đó so sánh:
+The team may notice Verification overloaded for three Sprints and trial lowering Development WIP or pulling integration tests earlier. Then compare:
 
-- Work item age và cycle time của nhóm item tương tự.
-- Số item bị chặn ở Verification.
-- Increment thực sự đạt DoD.
-- Lỗi hồi quy và chất lượng sau phát hành.
-- Mức độ bền vững của tải công việc.
+- Work item age and cycle time for comparable items.
+- Items blocked in Verification.
+- Increments genuinely meeting DoD.
+- Regression defects and post-release quality.
+- Workload sustainability.
 
-Nếu giảm WIP khiến item thường xuyên bị bỏ mặc hoặc làm năng lực bị lệch, nhóm cần điều chỉnh chính sách. **WIP limit là giả thuyết vận hành có thể cải tiến**, không phải một con số vĩnh viễn.
+If lowering WIP leaves items neglected or creates imbalanced capacity, adjust the policy. **A WIP limit is an improvable operating hypothesis**, not a permanent number.
 
-### 11.5. Điều không được nhầm giữa hai khung
+### 11.5. What Not to Confuse Between the Two Frameworks
 
-| Khái niệm | Trong Scrum | Trong Kanban |
+| Aspect | In Scrum | In Kanban |
 |---|---|---|
-| Mục tiêu chính | Tạo giá trị qua Increment hướng Product Goal trong Sprint | Tối ưu dòng giá trị qua workflow được định nghĩa |
-| Thời điểm chọn | Developers lựa chọn PBI tại Sprint Planning, có thể điều chỉnh kế hoạch trong Sprint | Kéo/bổ sung item theo chính sách và năng lực luồng |
-| Giới hạn WIP | Không phải thành phần bắt buộc nêu riêng trong Scrum Guide | Cách kiểm soát WIP là thành phần của Definition of Workflow |
-| Hoàn tất | Increment đáp ứng Definition of Done | Item đạt điểm kết thúc và chính sách hoàn tất đã định nghĩa |
-| Đo lường | Scrum không bắt buộc velocity hay một chart cụ thể | WIP, throughput, work item age, cycle time là các flow metrics tối thiểu |
+| Primary focus | Create value via Increments toward the Product Goal in Sprints | Optimize value flow through a defined workflow |
+| Selection timing | Developers select PBIs at Sprint Planning, adapting plans within Sprint | Pull/replenish items per policies and flow capacity |
+| WIP limits | Not a mandatory element named specifically in the Scrum Guide | WIP control is a core component of Definition of Workflow |
+| Completion | Increment satisfies Definition of Done | Item meets defined finish point and completion policies |
+| Measurement | Scrum mandates neither velocity nor specific charts | WIP, throughput, work item age, cycle time are minimum flow metrics |
 
-**Áp dụng Kanban cùng Scrum không có nghĩa bỏ Sprint Goal hoặc DoD.** Nếu Scrum Team sử dụng pull, nó vẫn giữ các accountability và các ràng buộc của Scrum.
+**Combining Kanban with Scrum does not drop the Sprint Goal or DoD.** When a Scrum Team uses pull, it preserves Scrum's accountabilities and commitments.
 
-## 12. Tình huống xuyên suốt: từ “ai cũng bận” đến “mỗi tuần có luồng hoàn tất”
+## 12. End-to-End Scenario: From "Everyone Busy" to "Consistent Weekly Completions"
 
-> **Ví dụ giả định phục vụ học tập.** Các lượng việc, giới hạn, thời gian và kết quả ở phần này là dữ liệu minh họa, không phải số đo của đội thực tế hoặc một ngưỡng Kanban bắt buộc.
+> **Hypothetical example for learning.** Work volumes, limits, durations, and outcomes here are illustrative data, not measurements of a real team or mandatory Kanban thresholds.
 
-Một nhóm sáu người phát triển tính năng ghi danh và hỗ trợ học viên. Nguồn yêu cầu gồm:
+A six-person team builds enrollment and learner-support features. Incoming requests include:
 
-- Bug về quyền truy cập khóa học.
-- User story cho các luồng đăng ký mới.
-- Yêu cầu cải thiện thông báo lỗi.
-- Công việc kỹ thuật giúp kiểm thử và vận hành.
+- Bugs in course access permissions.
+- User stories for new registration flows.
+- Requests to improve error messages.
+- Technical work supporting testing and operations.
 
-Nhóm từng giao item mới cho bất kỳ Developer nào vừa hoàn tất phần code. QA nhận nhiều việc vào cuối tuần, lỗi bị phát hiện muộn và phần mềm không thể phát hành như dự báo.
+Previously, the team handed a new item to any Developer who finished coding. QA got swamped at week's end, bugs surfaced late, and releases missed forecasts.
 
-### 12.1. Vẽ hiện trạng và định nghĩa dòng công việc
+### 12.1. Mapping Current State and Defining Flow
 
-Nhóm thống nhất:
+The team agrees on:
 
 ~~~text
 Product Backlog -> Ready -> Development -> Verification -> Done
                               WIP 3            WIP 2
 ~~~
 
-Chính sách minh họa:
+Illustrative policies:
 
-| Nội dung | Thỏa thuận của nhóm |
+| Element | Team Agreement |
 |---|---|
-| Điểm bắt đầu | Khi item được kéo từ Ready vào Development |
-| Điểm kết thúc | Khi đạt chuẩn chất lượng của sản phẩm và chính sách Done |
-| Development | Tối đa 3 item |
-| Verification | Tối đa 2 item |
-| Item blocked | Gắn cờ và vẫn tính WIP cho tới khi rời hệ thống theo chính sách |
-| Thứ tự kéo | Theo ưu tiên sản phẩm và rủi ro dịch vụ; item đủ điều kiện mới được kéo |
-| Việc khẩn | Có chính sách xử lý riêng khi tác động nghiêm trọng, công bố phần việc bị ảnh hưởng |
-| Kiểm tra dòng | Nhóm xem hằng ngày item gần Done, điểm chặn và tuổi item; định kỳ điều chỉnh chính sách |
+| Start point | When item is pulled from Ready into Development |
+| Finish point | When it meets product quality standards and Done policy |
+| Development | Max 3 items |
+| Verification | Max 2 items |
+| Blocked items | Flagged and still counted in WIP until leaving system per policy |
+| Pull order | By product priority and service risk; pull only eligible items |
+| Urgent work | Separate policy for severe impact, announcing affected work |
+| Flow check | Daily inspect items near Done, blockers, and item age; tune policies periodically |
 
-Đội không mặc định WIP tổng = 5 sẽ phù hợp mãi. Đây là mức để **thử** vì quy mô và năng lực kiểm chứng hiện tại. Cần xem kết quả trước khi giữ hoặc thay đổi.
+The team does not assume total WIP = 5 fits forever. It is a **trial** level suited to current size and verification capacity, to be evaluated before keeping or adjusting.
 
-### 12.2. Một buổi sáng với bảng đầy
+### 12.2. A Morning with a Full Board
 
-Tại đầu ngày:
+Start of day:
 
-| Cột | Item | Tình trạng |
+| Column | Items | Status |
 |---|---|---|
-| Ready | R1 — thông báo khi ghi danh lỗi; R2 — bổ sung bộ lọc; R3 — tối ưu email | Chưa bắt đầu |
-| Development | D1 — quyền vào bài; D2 — trạng thái đăng ký; D3 — tích hợp email | 3/3, D3 bị chặn bởi môi trường |
-| Verification | V1 — ghi danh miễn phí; V2 — phân quyền danh sách khóa | 2/2 |
+| Ready | R1 — enrollment error alerts; R2 — topic filter; R3 — email tuning | Not started |
+| Development | D1 — lesson access; D2 — enrollment status; D3 — email integration | 3/3, D3 blocked by environment |
+| Verification | V1 — free enrollment; V2 — course-list permissions | 2/2 |
 
-Một Developer vừa xong phần code của D1 đề nghị kéo R1. Theo chính sách, **chưa thể**: D1 chưa rời Development và Verification đang đầy.
+A Developer finishes coding D1 and suggests pulling R1. Under policy, **not yet**: D1 remains in Development and Verification is full.
 
-Nhóm quyết định:
+The team decides:
 
-1. Hỗ trợ hoàn tất V1 bằng cách sửa nhanh một lỗi test dữ liệu.
-2. Khi V1 đạt chính sách Done, Verification còn một slot.
-3. Verification kéo D1 đã đủ điều kiện.
-4. Development có một slot trống và kéo R1 nếu R1 đủ điều kiện theo thứ tự ưu tiên.
-5. D3 vẫn bị chặn và tiếp tục tính WIP; nhóm phân công người xử lý vấn đề môi trường.
+1. Help finish V1 by quickly fixing a test-data bug.
+2. When V1 meets Done, Verification opens one slot.
+3. Verification pulls eligible D1.
+4. Development opens one slot and pulls R1 if eligible by priority order.
+5. D3 stays blocked and remains in WIP; the team assigns someone to resolve the environment issue.
 
-Nhờ vậy, việc bắt đầu mới được nối với **một bước hoàn tất thực**, không chỉ cảm giác người viết code đang rảnh.
+Thus new starts connect directly to **real completion steps**, not merely a coder feeling idle.
 
-### 12.3. Ưu tiên công việc gần Done
+### 12.3. Prioritizing Work Near Done
 
-V2 phát hiện lỗi phân quyền: tài khoản A có thể thấy một mục của tài khoản B. Đây là rủi ro nghiêm trọng. Nhóm không được chuyển V2 sang Done để giải phóng Verification. Tùy chính sách, Developers phối hợp sửa, đánh giá ảnh hưởng và chạy lại kiểm chứng.
+V2 reveals a permission bug: account A can view an item belonging to account B. This is a severe risk. The team must not move V2 to Done to free Verification. Per policy, Developers collaborate to fix it, assess impact, and re-run verification.
 
-Việc này có thể làm chậm R2, nhưng nó bảo vệ kết quả người dùng và chất lượng sản phẩm. **Pull không thay thế việc đánh giá rủi ro**, càng không hợp thức hóa bỏ kiểm tra để tăng throughput.
+This may slow down R2, yet it protects user outcomes and product quality. **Pull never overrides risk evaluation**, nor justifies skipping checks to boost throughput.
 
-### 12.4. Sau vài tuần, nhóm đọc dữ liệu
+### 12.4. Reading Data After Several Weeks
 
-Giả sử trước khi thay đổi, dữ liệu của những item tương đối tương đồng cho thấy nhiều item mở hơn 12 ngày, thường chờ ở Verification. Sau khi kiểm soát WIP và cải thiện môi trường, nhóm thấy tỷ lệ item có work item age cao giảm và nhiều item đạt Done đều hơn. Dù vậy cần kiểm tra:
+Suppose before the change, comparable items frequently stayed open over 12 days, waiting in Verification. After controlling WIP and improving the environment, the team observes fewer high-age items and steadier Done completions. Even so, check:
 
-- Các loại item được so sánh có tương đồng không?
-- Cách xác định started và Done có giữ nguyên không?
-- Có thay đổi nhân sự, ưu tiên hoặc mức sự cố đồng thời không?
-- Các phép kiểm tra chất lượng có tiếp tục được thực hiện đầy đủ không?
-- Người học có ít bị lỗi cấp quyền hoặc hoàn tất đăng ký dễ hơn không?
+- Are compared item types genuinely similar?
+- Did started and Done definitions stay unchanged?
+- Did staffing, priorities, or incident rates shift at the same time?
+- Were all quality checks still executed thoroughly?
+- Do learners experience fewer permission errors and smoother enrollment?
 
-Không thể kết luận **chỉ việc giảm WIP gây ra toàn bộ cải thiện** nếu nhóm đồng thời sửa môi trường và tăng kiểm thử tự động. Có thể kết luận thực dụng hơn rằng **gói thay đổi đã cho tín hiệu tốt**, rồi tiếp tục thử và theo dõi.
+You cannot claim **WIP reduction alone caused all improvement** if environments and test automation improved concurrently. A more practical conclusion is that **the bundle of changes showed positive signals**, warranting continued trials and monitoring.
 
-### 12.5. Nếu kéo việc làm một người không còn task chuyên môn?
+### 12.5. What If Pulling Leaves Someone Without Specialty Tasks?
 
-Một Developer frontend có thể không còn story UI sẵn sàng để kéo trong khi luồng đang tắc ở kiểm chứng API. Nhóm có thể trao đổi:
+A frontend Developer may find no ready UI story while flow stalls in API verification. The team can discuss:
 
-- Có thể hỗ trợ tái hiện bug UI–API hoặc chuẩn bị dữ liệu test không?
-- Có thể pair với người chuyên môn khác để học một phần kiểm chứng có giới hạn không?
-- Có code review, tài liệu quyết định hay nợ kỹ thuật liên quan luồng hiện tại cần giải quyết không?
-- Có việc cải tiến quan trọng phù hợp kỹ năng, nhưng không gây thêm WIP sản phẩm chưa hoàn tất không?
+- Can they help reproduce UI–API bugs or prepare test data?
+- Can they pair with another specialist to learn bounded verification work?
+- Are there code reviews, decision records, or flow-related tech debt needing attention?
+- Is there valuable skill-fit improvement work that adds no unfinished product WIP?
 
-Nếu không có việc phù hợp ngay, điều đó là **thông tin về phân bố năng lực và thiết kế workflow**. Không nên giả tạo một item thấp giá trị để giữ biểu đồ sử dụng nhân sự luôn đầy.
+If no suitable work exists immediately, that is **information about skill distribution and workflow design**. Never fabricate low-value items just to keep utilization charts full.
 
-### 12.6. Báo cáo cho người liên quan
+### 12.6. Reporting to Stakeholders
 
-Thay vì:
+Instead of:
 
-> “Tất cả Developers đều bận; đã bắt đầu 15 tính năng.”
+> "All Developers are busy; 15 features started."
 
-Nhóm có thể báo:
+The team can report:
 
-> **Đã hoàn tất:** các luồng ghi danh và phân quyền đạt tiêu chuẩn Done.  
-> **Đang xử lý:** 5 item trong hệ thống theo giới hạn WIP.  
-> **Điểm nghẽn:** môi trường tích hợp email và kiểm tra quyền truy cập.  
-> **Quyết định:** ưu tiên tháo điểm nghẽn và hoàn tất item đang mở trước khi kéo thêm công việc mới.  
-> **Dự báo:** dựa trên throughput/cycle time và các giả định hiện tại; cập nhật sau khi xử lý phụ thuộc.  
-> **Giá trị cần quan sát:** người học đăng ký và vào bài đầu đúng quyền, ít phải liên hệ hỗ trợ.
+> **Completed:** enrollment and permission flows met Done standards.  
+> **In progress:** 5 items inside the system within WIP limits.  
+> **Bottlenecks:** email integration environment and access-control verification.  
+> **Decision:** prioritize clearing bottlenecks and finishing open work before pulling new items.  
+> **Forecast:** based on current throughput/cycle time and assumptions; updated once dependencies clear.  
+> **Value to monitor:** learners register and enter first lessons with proper permissions and fewer support tickets.
 
-Báo cáo này giúp lãnh đạo hiểu **điều gì tạo ra giá trị, điều gì đang chặn và hỗ trợ nào cần thiết**, thay vì chỉ xem số người đang làm việc.
+This helps leaders understand **what creates value, what blocks progress, and where support helps**, rather than counting busy heads.
 
-## 13. Bài tập thiết kế pull system cho nhóm của bạn
+## 13. Exercise: Designing a Pull System for Your Team
 
-### 13.1. Chọn phạm vi thử nghiệm nhỏ
+### 13.1. Pick a Small Trial Scope
 
-Một đội mới bắt đầu với Kanban không cần lập tức thay toàn bộ quy trình. Có thể chọn **một dòng công việc**: sửa bug ảnh hưởng người dùng, phát triển một loại user story hoặc thay đổi vận hành.
+A team new to Kanban need not overhaul its entire process at once. Pick **one workflow**: user-impacting bug fixes, one type of user story, or operational changes.
 
-Ghi:
+Document:
 
-1. Loại work items nào đi qua luồng?
-2. Khi nào một item chính thức bắt đầu và hoàn tất?
-3. Những trạng thái và chờ đợi nào đang có thật?
-4. Hiện WIP bao nhiêu, item thường bị chặn ở đâu?
-5. Ai có quyền quyết định ưu tiên và loại việc khẩn?
-6. Những điều kiện gì để bước sau nhận item?
-7. Chất lượng và nghĩa vụ nào cần giữ?
-8. Thu được dữ liệu gì trong vài tuần để đánh giá?
+1. Which work item types travel through the flow?
+2. When does an item formally start and finish?
+3. Which states and waits exist in reality?
+4. What is current WIP, and where do items stall?
+5. Who decides priorities and urgent items?
+6. What criteria let the next step pull an item?
+7. Which quality standards and obligations must hold?
+8. What data will be gathered over several weeks for review?
 
-### 13.2. Một chính sách kéo việc có thể áp dụng ngay
+### 13.2. A Pull Policy Ready to Apply
 
 ~~~text
-TEN DONG CONG VIEC:
-  [Vi du: Bug va user story cho luong ghi danh]
+WORKFLOW NAME:
+  [Example: Bugs and user stories for enrollment flow]
 
-BAT DAU:
-  [Khi item duoc keo tu Ready sang Development]
+STARTED:
+  [When item is pulled from Ready to Development]
 
-HOAN TAT:
-  [Khi item dat chinh sach Done / DoD ap dung]
+FINISHED:
+  [When item meets Done policy / applicable DoD]
 
-TRANG THAI VA WIP:
+STATES AND WIP:
   Ready:
   Development: limit __
   Verification: limit __
   Done:
-  Tong WIP (neu co): __
+  Total WIP (if used): __
 
-DIEU KIEN KEO:
-  - Buoc nhan co nang luc/chỗ theo chinh sach.
-  - Item truoc do dat dieu kien chuyen.
-  - Uu tien va loai cong viec phu hop.
-  - Khong bo qua kiem soat chat luong/an toan.
+PULL CONDITIONS:
+  - Receiving step has capacity/slot per policy.
+  - Upstream item satisfies transition conditions.
+  - Priority and work type fit.
+  - No skipping quality/security controls.
 
-KHI BLOCKED:
-  - Danh dau ro, giu trong WIP theo ranh gioi.
-  - Ghi ly do, nguoi co the go chan, moc xem lai.
-  - Khong tu dong keo viec thay the vuot limit.
+WHEN BLOCKED:
+  - Flag clearly, keep in WIP per boundaries.
+  - Log reason, unblocking owner, review timestamp.
+  - Do not automatically pull replacements exceeding limits.
 
-KHI KHAN:
-  - Dinh nghia khi nao expedite duoc dung.
-  - Ai co quyen xac nhan.
-  - Cach bao tac dong den viec dang mo.
+WHEN URGENT:
+  - Define when expedite applies.
+  - Who can authorize it.
+  - How impact on open work is communicated.
 
-DO LUONG:
+MEASUREMENT:
   - WIP, throughput, work item age, cycle time.
-  - Chat luong va ket qua nguoi dung lien quan.
+  - Relevant quality and user outcomes.
 
-MOC XEM LAI:
-  [Sau bao nhieu chu ky / khi xuat hien tin hieu nao]
+REVIEW POINT:
+  [After how many cycles / upon which signals]
 ~~~
 
-Đây là **mẫu thực hành**, không phải biểu mẫu bắt buộc của Kanban. Nhóm cần điền chính sách theo bối cảnh, tránh sao chép con số giới hạn của ví dụ.
+This is a **practice template**, not a mandatory Kanban form. Fill in policies fitting your context rather than copying example limits.
 
-### 13.3. Kế hoạch thử trong bốn tuần
+### 13.3. Four-Week Trial Plan
 
-| Tuần | Việc làm | Bằng chứng cần quan sát |
+| Week | Actions | Evidence to Observe |
 |---|---|---|
-| **1 — Nhìn thấy thực tế** | Vẽ workflow, điểm bắt đầu/kết thúc, số item WIP, thời gian chờ và chất lượng Done | Tình trạng hiện tại được hiểu chung; phát hiện nơi chờ hoặc WIP ẩn |
-| **2 — Kiểm soát bắt đầu mới** | Thử WIP limit và chính sách kéo từ hạ nguồn; đánh dấu blocked đúng | Ít mở mới khi bước sau đầy; hành động hỗ trợ hoàn tất rõ hơn |
-| **3 — Cải tiến điểm nghẽn** | Chọn một rào cản có tác động lớn: môi trường, test, phê duyệt, chia item | Bằng chứng về thời gian chờ, lỗi hoặc khả năng hoàn tất |
-| **4 — Xem lại và điều chỉnh** | Đọc WIP, age, cycle time, throughput, chất lượng và phản hồi người dùng | Quyết định giữ/đổi limit, chính sách hoặc ranh giới workflow |
+| **1 — Make reality visible** | Map workflow, start/finish points, WIP count, wait times, Done quality | Shared view of current state; surface waits or hidden WIP |
+| **2 — Control new starts** | Trial WIP limits and downstream pull; flag blocked work properly | Fewer new starts when downstream is full; clearer finishing help |
+| **3 — Improve bottleneck** | Pick one high-impact barrier: environment, tests, approvals, item slicing | Evidence in wait time, defects, or completion ability |
+| **4 — Review and adapt** | Inspect WIP, age, cycle time, throughput, quality, user feedback | Decide whether to keep/change limits, policies, or workflow boundaries |
 
-Bốn tuần có thể chưa đủ dữ liệu để tính SLE xác suất đáng tin. Trong giai đoạn đầu, ưu tiên **đo nhất quán và minh bạch giả định** trước khi trình bày các con số thống kê như lời hứa.
+Four weeks may not yield enough data for statistically reliable SLE percentiles. Early on, prioritize **consistent measurement and transparent assumptions** before presenting statistics as promises.
 
-## 14. Những ngộ nhận thường gặp
+## 14. Common Misconceptions
 
-### Ngộ nhận 1: “Kéo việc khi còn người rảnh”
+### Misconception 1: "Pull work whenever someone is free"
 
-Một người rảnh không có nghĩa bước tiếp theo hoặc toàn hệ thống còn năng lực. Kéo thêm khi QA đầy thường chỉ tăng hàng chờ.
+One free person does not mean the next step or whole system has capacity. Pulling more when QA is full usually just inflates queues.
 
-**Điều chỉnh:** Xem WIP, bước nghẽn và item gần hoàn tất trước khi chọn việc mới.
+**Correction:** Inspect WIP, congested steps, and near-finished items before starting new work.
 
-### Ngộ nhận 2: “Kanban nghĩa là có bảng cột To Do–Doing–Done”
+### Misconception 2: "Kanban means having a To Do–Doing–Done board"
 
-Bảng trực quan là hữu ích nhưng không đủ nếu thiếu chính sách, cách kiểm soát WIP, điểm bắt đầu/kết thúc và phép đo dòng công việc.
+Visual boards help yet fall short without policies, WIP controls, start/finish boundaries, and flow metrics.
 
-**Điều chỉnh:** Công bố Definition of Workflow và thực hiện chính sách kéo thật.
+**Correction:** Publish a Definition of Workflow and practice real pull policies.
 
-### Ngộ nhận 3: “Mỗi cột phải luôn đạt đúng WIP limit”
+### Misconception 3: "Every column must always sit at its WIP limit"
 
-WIP limit là giới hạn trên hoặc cơ chế kiểm soát, không phải chỉ tiêu lấp đầy. Có thể hợp lý khi một cột dưới limit.
+WIP limits are upper bounds or control mechanisms, not fill-quotas. Being below limit can be completely healthy.
 
-**Điều chỉnh:** Tập trung hoàn tất item có giá trị và xử lý điểm nghẽn; đừng kéo item chưa sẵn để đầy cột.
+**Correction:** Focus on finishing valuable items and clearing bottlenecks; never pull unready work to fill columns.
 
-### Ngộ nhận 4: “Blocked thì không tính WIP”
+### Misconception 4: "Blocked items don't count as WIP"
 
-Item bị chặn vẫn đã bắt đầu và chưa hoàn tất theo ranh giới workflow.
+Blocked items have started and are not yet finished within workflow boundaries.
 
-**Điều chỉnh:** Đánh dấu rõ, giữ trong WIP và xử lý nguyên nhân; nếu thay đổi chính sách, nêu rõ tác động tới số đo.
+**Correction:** Flag clearly, keep in WIP, and address causes; if changing policy, state measurement impact explicitly.
 
-### Ngộ nhận 5: “Cột kiểm thử đầy thì đẩy item sang đó và mở việc mới”
+### Misconception 5: "If testing is full, push items there anyway and open new work"
 
-Làm vậy chuyển công việc sang hàng đợi vô hạn, tăng work item age và phản hồi muộn.
+This dumps work into unbounded queues, raising work item age and delaying feedback.
 
-**Điều chỉnh:** Khi bước sau không nhận, hỗ trợ gỡ nghẽn hoặc chờ tín hiệu pull phù hợp.
+**Correction:** When downstream cannot accept, help unblock it or wait for a proper pull signal.
 
-### Ngộ nhận 6: “Pull nghĩa là lấy item bất kỳ mình thích”
+### Misconception 6: "Pull means grabbing whichever item I feel like"
 
-Năng lực trống là điều kiện cần, không phải quyết định ưu tiên. Tác động người dùng, rủi ro và nghĩa vụ vẫn chi phối lựa chọn.
+Available capacity is necessary, not sufficient for priority. User impact, risk, and obligations still govern selection.
 
-**Điều chỉnh:** Dùng chính sách replenishment và quyền quyết định thứ tự minh bạch.
+**Correction:** Use replenishment policies and transparent ordering authority.
 
-### Ngộ nhận 7: “WIP càng thấp càng tốt”
+### Misconception 7: "Lower WIP is always better"
 
-Giới hạn quá thấp hoặc không phù hợp với loại việc có thể gây gián đoạn, thiếu phối hợp hoặc mất khả năng xử lý sự cố.
+Limits set too low or misaligned with item types can cause interruptions, poor collaboration, or inability to absorb incidents.
 
-**Điều chỉnh:** Xem limit như giả thuyết; điều chỉnh dựa trên throughput, cycle time, chất lượng và năng lực thực.
+**Correction:** Treat limits as hypotheses; tune using throughput, cycle time, quality, and actual capacity.
 
-### Ngộ nhận 8: “Mọi việc khẩn đều được vượt limit”
+### Misconception 8: "Every urgent request bypasses the limit"
 
-Khi ai cũng có thể gắn nhãn khẩn, chính sách WIP mất ý nghĩa và công việc bình thường bị gián đoạn liên tục.
+When anyone can apply an urgent tag, WIP policies collapse and routine work faces constant disruption.
 
-**Điều chỉnh:** Định nghĩa expedite và ngoại lệ, quyền quyết định, giới hạn và tác động rõ.
+**Correction:** Define expedite and exceptions, authorization, caps, and transparent trade-offs.
 
-### Ngộ nhận 9: “Thời gian trung bình là cam kết cho mọi item”
+### Misconception 9: "Average time is a commitment for every item"
 
-Cycle time trung bình không mô tả biến động, item đang mở hoặc trường hợp cực đoan.
+Average cycle time hides variance, open items, and extreme cases.
 
-**Điều chỉnh:** Xem phân phối, work item age và SLE có xác suất; nêu giới hạn dữ liệu.
+**Correction:** Inspect distributions, work item age, and probabilistic SLEs; state data limits.
 
-### Ngộ nhận 10: “Throughput tăng nghĩa là giá trị tăng”
+### Misconception 10: "Higher throughput means higher value"
 
-Chia ticket nhỏ hơn, bỏ kiểm thử hoặc đóng sớm có thể làm throughput tăng mà người dùng không nhận thêm giá trị.
+Splitting tickets finer, skipping tests, or closing early can boost throughput without delivering more user value.
 
-**Điều chỉnh:** Giữ định nghĩa Done và xem outcome, lỗi sau phát hành cùng flow metrics.
+**Correction:** Uphold Done definitions and inspect outcomes and post-release defects alongside flow metrics.
 
-### Ngộ nhận 11: “Kanban bắt buộc bỏ Scrum và Sprint”
+### Misconception 11: "Kanban forces dropping Scrum and Sprints"
 
-Một Scrum Team có thể dùng phương pháp Kanban để tăng minh bạch dòng công việc trong khi vẫn giữ Sprint Goal, DoD và các sự kiện Scrum.
+A Scrum Team can use Kanban practices to improve flow transparency while keeping the Sprint Goal, DoD, and Scrum events.
 
-**Điều chỉnh:** Chọn thực hành phục vụ vấn đề, không thay khung chỉ vì xu hướng.
+**Correction:** Pick practices that solve real problems rather than switching frameworks for trends.
 
-### Ngộ nhận 12: “Kanban tự sửa được một bottleneck tổ chức”
+### Misconception 12: "Kanban automatically fixes organizational bottlenecks"
 
-WIP limit giúp nhìn rõ rằng môi trường QA thiếu hoặc phê duyệt đang chậm; nó không tự cung cấp hạ tầng hay quyền quyết định.
+WIP limits highlight missing QA environments or slow approvals; they do not automatically supply infrastructure or authority.
 
-**Điều chỉnh:** Đưa dữ liệu tới người có thẩm quyền, đầu tư kỹ thuật, thay chính sách và theo dõi kết quả.
+**Correction:** Bring data to decision-makers, invest technically, change policies, and track results.
 
-### Ngộ nhận 13: “Nếu không kéo việc mới, nhân viên không đóng góp gì”
+### Misconception 13: "If not pulling new work, staff contribute nothing"
 
-Hỗ trợ sửa lỗi, kiểm thử, review, tháo chặn hoặc cải tiến hệ thống có thể tạo giá trị nhiều hơn mở thêm code.
+Helping fix defects, test, review, unblock, or improve the system often creates more value than opening more code.
 
-**Điều chỉnh:** Đánh giá kết quả hệ thống và khả năng phối hợp thay vì chỉ số bận rộn cá nhân.
+**Correction:** Evaluate system outcomes and collaboration instead of individual busyness metrics.
 
-### Ngộ nhận 14: “Cứ chuyển thẻ là hoàn tất luồng”
+### Misconception 14: "Moving a card completes the flow"
 
-Một item có thể chuyển cột nhưng vẫn chưa được tích hợp, kiểm chứng hoặc triển khai phù hợp.
+Cards can move columns while still unintegrated, unverified, or undeployed.
 
-**Điều chỉnh:** Chính sách di chuyển phải dựa trên hành vi và bằng chứng thực, không chỉ thao tác bảng.
+**Correction:** Transition policies must rest on verified behavior and evidence, not board clicks.
 
-### Ngộ nhận 15: “Có giới hạn WIP rồi thì không cần làm rõ backlog”
+### Misconception 15: "With WIP limits, backlog refinement isn't needed"
 
-Pull giúp kiểm soát bắt đầu, nhưng nếu item được kéo quá lớn, mơ hồ hoặc không có giá trị thì hệ thống vẫn chậm.
+Pull governs starts, yet pulling oversized, vague, or low-value items still slows the system down.
 
-**Điều chỉnh:** Kết hợp refinement, chia lát cắt, tiêu chí chấp nhận và chính sách chọn việc với quản lý WIP.
+**Correction:** Pair refinement, slicing, acceptance criteria, and selection policies with WIP control.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-### Bài tập A — Có nên kéo item mới?
+### Exercise A — Should We Pull a New Item?
 
-Một hệ thống có **Development limit = 3**, **Verification limit = 2**. Trên bảng:
+A system has **Development limit = 3**, **Verification limit = 2**. On the board:
 
-- Development: D1, D2, D3 (đầy); D1 đã code xong và chờ kiểm chứng.
-- Verification: V1, V2 (đầy).
-- Ready: R1 ưu tiên cao, đủ thông tin.
+- Development: D1, D2, D3 (full); D1 finished coding and awaits verification.
+- Verification: V1, V2 (full).
+- Ready: R1 is high priority and well-defined.
 
-Developer làm D1 nói mình “rảnh” và muốn kéo R1.
+The Developer on D1 says they are "free" and wants to pull R1.
 
-**Yêu cầu:** Theo chính sách kéo ở bài, R1 có nên được kéo ngay không? Hãy mô tả một chuỗi sự kiện cho phép R1 đi vào Development hợp lệ.
+**Task:** Under the lesson's pull policy, should R1 be pulled right away? Describe a valid sequence of events allowing R1 into Development.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Không kéo ngay vì Development đang 3/3 và Verification 2/2. Đầu tiên hỗ trợ để V1 hoặc V2 thực sự đạt Done; Verification tạo một slot, sau đó kéo D1 nếu D1 đủ điều kiện. Development còn 2/3, lúc đó mới cân nhắc R1 theo ưu tiên và năng lực. Việc Developer đã xong phần code không đồng nghĩa D1 đã rời workflow hoặc đạt DoD.
+Do not pull immediately because Development is 3/3 and Verification is 2/2. First help V1 or V2 reach Done; Verification opens one slot and pulls eligible D1. Development drops to 2/3, at which point R1 can be considered based on priority and capacity. Finishing coding does not mean D1 left the workflow or met DoD.
 
 </details>
 
-### Bài tập B — Blocked có giải phóng WIP không?
+### Exercise B — Does Blocked Free Up WIP?
 
-Development limit = 2, có D1 và D2. D2 bị chặn do chờ quyền truy cập hệ thống đối tác. Người quản lý đề nghị chuyển D2 sang cột “Blocked ngoài bảng”, coi Development còn 1/2 và kéo thêm R1.
+Development limit = 2, holding D1 and D2. D2 is blocked awaiting partner system access. A manager suggests moving D2 to an off-board "Blocked" column, counting Development as 1/2, and pulling R1.
 
-**Yêu cầu:** Điều gì sai trong lập luận này? Đề xuất ba hành động có trách nhiệm.
+**Task:** What is wrong with this reasoning? Propose three responsible actions.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Nếu D2 đã bắt đầu và chưa Done, nó vẫn tính WIP trong ranh giới workflow, dù có nhãn Blocked. Cất khỏi bảng làm giảm số liệu giả và che thời gian chờ. Nhóm nên gắn cờ D2, xác định người có quyền cấp truy cập và mốc phản hồi, hỗ trợ tháo chặn hoặc thay đổi phạm vi có thẩm quyền. Nếu cần nhận việc thay thế, phải áp dụng chính sách ngoại lệ rõ, công bố WIP và tác động; không âm thầm xóa lịch sử.
+Because D2 has started and is not Done, it still counts as WIP inside workflow boundaries despite a Blocked label. Hiding it off-board artificially lowers metrics and masks wait time. Flag D2, identify who grants access and when they will reply, assist unblocking or adjust scope with authorization. If taking a replacement item, apply an explicit exception policy and disclose WIP and impact; never silently erase history.
 
 </details>
 
-### Bài tập C — Giải thích Little's Law
+### Exercise C — Explaining Little's Law
 
-Một nhóm có WIP trung bình khoảng 10 item và throughput trung bình 2 item/ngày trong một giai đoạn tương đối ổn định.
+A team averages about 10 items in WIP and 2 items/day in throughput over a relatively stable period.
 
-**Yêu cầu:** Tính thời gian ở hệ thống trung bình theo Little's Law. Có thể kết luận rằng giới hạn WIP xuống 5 sẽ chắc chắn làm mọi item xong sau 2,5 ngày không?
+**Task:** Compute average system time using Little's Law. Can we conclude capping WIP at 5 guarantees every item finishes in 2.5 days?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Theo quan hệ trung bình L = λW, thời gian trung bình xấp xỉ 10/2 = 5 ngày nếu điều kiện về ổn định, ranh giới và dữ liệu phù hợp. Không thể kết luận giảm WIP xuống 5 sẽ bảo đảm mọi item sau 2,5 ngày: throughput có thể thay đổi, công việc biến động và Little's Law không dự báo riêng từng item. Cần thử chính sách, xem cycle time thực tế, throughput, WIP và chất lượng.
+Under the average relation L = λW, mean duration is roughly 10/2 = 5 days assuming suitable stability, boundaries, and data. We cannot conclude cutting WIP to 5 guarantees every item in 2.5 days: throughput can change, work varies, and Little's Law does not predict individual items. Trial the policy and observe actual cycle time, throughput, WIP, and quality.
 
 </details>
 
-### Bài tập D — SLE và item gần quá hạn
+### Exercise D — SLE and Nearly Overdue Item
 
-SLE minh họa của một loại item là **85% hoàn tất trong 9 ngày**. Một item đang mở ngày thứ tám, chưa xong vì chờ kiểm thử bảo mật.
+An illustrative SLE for an item type is **85% finished in 9 days**. One item sits open on day eight, unfinished while waiting for security testing.
 
-**Yêu cầu:** Có thể tuyên bố item chắc chắn trễ hoặc tự bỏ kiểm thử để đạt ngày thứ chín không? Nhóm nên làm gì?
+**Task:** Should we declare it definitely late or skip security testing to hit day nine? What should the team do?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Không. SLE là kỳ vọng xác suất, không phải deadline tuyệt đối của từng item. Nhóm cần quan sát work item age, lý do chờ, khả năng phối hợp hoặc chuẩn bị kiểm thử sớm và cập nhật dự báo nếu cần. Không bỏ các kiểm soát bảo mật áp dụng để cải thiện chỉ số. Nếu phụ thuộc thuộc thẩm quyền tổ chức, phải báo cho người có quyền tháo gỡ.
+No. SLE is a probabilistic expectation, not an absolute per-item deadline. Watch work item age, wait reasons, collaboration or early test-prep options, and update forecasts if needed. Never skip applicable security controls to improve metrics. If the dependency sits under organizational authority, escalate to someone empowered to resolve it.
 
 </details>
 
-### Bài tập E — Việc khẩn chen vào
+### Exercise E — Urgent Work Cutting In
 
-Đội đang giữ WIP đúng giới hạn. Xuất hiện sự cố nghiêm trọng khiến một nhóm học viên nhìn thấy dữ liệu không thuộc quyền. Đồng thời một quản lý cấp cao yêu cầu đổi màu trang chủ ngay hôm nay.
+The team keeps WIP within limits. A critical incident allows some learners to see unauthorized data. Simultaneously, a senior manager asks to change the homepage color today.
 
-**Yêu cầu:** Việc nào có thể thuộc loại expedite? Cần chính sách gì để không biến mọi yêu cầu từ cấp cao thành sự cố khẩn?
+**Task:** Which item may qualify as expedite? What policies prevent every executive request from becoming an emergency?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Lỗi lộ dữ liệu trái quyền có thể là sự cố khẩn vì ảnh hưởng bảo mật và người dùng; cần phản ứng theo cơ chế xử lý sự cố và người có thẩm quyền. Đổi màu trang chủ không tự thành expedite chỉ vì người đề nghị có chức vụ cao. Chính sách cần tiêu chí mức nghiêm trọng, quyền xác nhận, giới hạn việc khẩn, cách tạm ngừng/điều chỉnh công việc đang mở, thông báo tác động và đánh giá sau sự cố.
+Unauthorized data exposure may qualify as urgent due to security and user impact; respond via incident procedures and authorized roles. Changing homepage color does not become expedite merely because a senior person requested it. Policies need severity criteria, authorization rules, caps on urgent work, rules for pausing/adjusting open work, impact notices, and post-incident reviews.
 
 </details>
 
-### Bài tập F — Đo đúng khi chuyển từ push sang pull
+### Exercise F — Measuring Properly When Moving from Push to Pull
 
-Trong bốn tuần trước khi giới hạn WIP, nhóm hoàn tất nhiều ticket nhỏ nhưng người dùng vẫn chờ tính năng đăng ký hoạt động. Sau khi giới hạn WIP, số ticket Done giảm nhẹ nhưng một luồng ghi danh end-to-end đạt chất lượng đã được đưa ra dùng thử.
+In four weeks before limiting WIP, a team finished many tiny tickets while users still waited for a working enrollment feature. After limiting WIP, Done ticket count dipped slightly, yet an end-to-end quality enrollment flow shipped for user testing.
 
-**Yêu cầu:** Có thể kết luận pull system kém hiệu quả vì throughput ticket giảm không? Nêu ít nhất bốn tín hiệu cần đọc cùng nhau.
+**Task:** Can we conclude the pull system performed worse because ticket throughput fell? Name at least four signals to read together.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Không. Số ticket có thể thay đổi theo cách chia, định nghĩa Done và độ lớn. Nên xem cycle time của những item tương đồng, WIP và work item age, số Increment thật đạt DoD, lỗi hậu triển khai, tỉ lệ người dùng hoàn tất đăng ký và khả năng nhận phản hồi sớm. Nếu nhóm đã đổi cách chia item, phải nêu rõ điều đó khi so sánh throughput.
+No. Ticket counts vary with slicing, Done definitions, and size. Inspect cycle time of comparable items, WIP and work item age, real DoD-compliant Increments, post-release defects, user enrollment completion rates, and early feedback speed. If item slicing changed, disclose that when comparing throughput.
 
 </details>
 
-### Bài tập G — Kết hợp pull và Scrum
+### Exercise G — Combining Pull and Scrum
 
-Scrum Team chọn sáu PBI trong Sprint Planning, có Sprint Goal rõ. Nhóm cũng đặt Development WIP limit = 2.
+A Scrum Team selects six PBIs in Sprint Planning with a clear Sprint Goal, and also sets Development WIP limit = 2.
 
-**Yêu cầu:** Có mâu thuẫn vì đã chọn sáu PBI nhưng chỉ cho phép hai PBI đang Development không? Daily Scrum nên nhìn điều gì?
+**Task:** Is selecting six PBIs contradictory when only two may be in Development at once? What should Daily Scrum inspect?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Không mâu thuẫn. Sáu PBI là các hạng mục được lựa chọn theo dự báo cho Sprint; limit = 2 kiểm soát số PBI ở trạng thái Development cùng lúc. Developers kéo thêm khi có chỗ, theo Sprint Goal và chính sách. Daily Scrum có thể nhìn từ item gần Done về các bước trước, xử lý item bị chặn, WIP và work item age, rồi điều chỉnh Sprint Backlog để đạt Sprint Goal; không phải chỉ báo cáo cá nhân.
+No contradiction. Six PBIs are the Sprint's forecasted selection; limit = 2 governs how many PBIs stay in Development simultaneously. Developers pull more as slots open, guided by the Sprint Goal and policies. Daily Scrum can look right to left from near-Done items, address blocked items, check WIP and work item age, and adapt the Sprint Backlog toward the Sprint Goal—not merely deliver individual status updates.
 
 </details>
 
-### Bài tập H — Chọn một WIP limit khởi đầu
+### Exercise H — Choosing an Initial WIP Limit
 
-Nhóm có ba Developers, một chuyên gia kiểm thử, một môi trường tích hợp dùng chung và luồng yêu cầu nhiều biến động. Họ hỏi “Nên đặt mọi cột limit bằng số nhân sự không?”.
+A team has three Developers, one QA specialist, one shared integration environment, and volatile request flow. They ask, "Should every column limit equal headcount?"
 
-**Yêu cầu:** Đề xuất quá trình tìm limit khởi đầu và cách kiểm tra sau vài tuần. Vì sao không có công thức một người = một item cho mọi nhóm?
+**Task:** Propose a process to pick initial limits and verify them after a few weeks. Why is there no universal one-person = one-item formula?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Trước hết làm rõ điểm bắt đầu/kết thúc, các trạng thái, số item đang mở, điểm chặn, năng lực kiểm thử và loại việc. Thử một giới hạn theo dòng thực và bottleneck đã quan sát, công bố chính sách kéo; theo dõi WIP, item age, cycle time, throughput và chất lượng. Khi kiểm thử là bottleneck, đặt mọi cột limit theo đầu người có thể làm hàng chờ vẫn tích tụ. Hơn nữa, mỗi item có độ lớn/độ khó khác nhau, người dùng chung tài nguyên, có hoạt động hỗ trợ và năng lực dự phòng.
+First clarify start/finish points, states, open items, blockers, testing capacity, and work types. Trial limits tailored to observed flow and bottlenecks, publish pull policies, and track WIP, item age, cycle time, throughput, and quality. When testing bottlenecks, setting column limits by headcount still builds queues. Moreover, items vary in size/complexity, people share resources, support tasks arise, and slack capacity is needed.
 
 </details>
 
-## 16. Checklist tự đánh giá hệ thống kéo công việc
+## 16. Pull System Self-Assessment Checklist
 
-Hãy dùng những câu sau với **một luồng công việc thật**, không chỉ với bảng được thiết kế đẹp:
+Use these questions against **a real workflow**, not merely a neatly drawn board:
 
-1. Đội có biết loại work items nào thuộc workflow đang theo dõi không?
-2. Điểm bắt đầu và điểm kết thúc có rõ để tính WIP, cycle time và work item age không?
-3. Các trạng thái trên bảng có phản ánh bước công việc và thời gian chờ thực không?
-4. Chính sách kéo sang từng bước có được hiểu và áp dụng nhất quán không?
-5. Có kiểm soát WIP rõ ràng thay vì chỉ dùng cột Doing không giới hạn không?
-6. Khi một bước đầy, đội có ưu tiên giúp hoàn tất hoặc gỡ chặn thay vì đẩy việc sang không?
-7. Một người rảnh có tự động kéo thêm việc bất kể năng lực toàn hệ thống không?
-8. Item bị chặn có vẫn được nhìn thấy và tính WIP theo ranh giới đã công bố không?
-9. Hàng chờ “Chờ QA” hoặc “Chờ deploy” có đang giấu WIP chưa hoàn tất không?
-10. Khi có slot trống nhưng item chưa sẵn, đội có xử lý trung thực thay vì chuyển trạng thái giả không?
-11. Có chính sách thứ tự ưu tiên và người có quyền ra quyết định không?
-12. Công việc khẩn có định nghĩa, quyền xác nhận và cách quản lý ngoại lệ rõ không?
-13. Team có chủ động xem work item age trước khi item trở thành vấn đề nghiêm trọng không?
-14. SLE, nếu dùng, có căn cứ hoặc được công bố là kỳ vọng ban đầu cần hiệu chỉnh không?
-15. Throughput được tính từ các item Done theo chính sách nhất quán chứ?
-16. Việc chia nhỏ ticket hoặc chuyển cột có đang làm đẹp chỉ số mà không tăng giá trị không?
-17. Các bước kiểm thử, bảo mật và vận hành có được phản ánh trong điều kiện hoàn tất không?
-18. Nếu dùng Scrum, Sprint Goal và Definition of Done có tiếp tục được tôn trọng không?
-19. Kỹ năng liên chức năng và các phụ thuộc tổ chức có được xem xét khi giới hạn WIP không?
-20. Sau khi thử chính sách mới, đội có đánh giá kết quả trên dữ liệu và điều chỉnh có chủ đích không?
+1. Does the team know which work item types belong to the tracked workflow?
+2. Are start and finish points clear enough to calculate WIP, cycle time, and work item age?
+3. Do board states reflect actual work steps and real waiting periods?
+4. Are pull policies for each step understood and applied consistently?
+5. Are explicit WIP controls in place rather than an unlimited Doing column?
+6. When a step is full, does the team prioritize finishing or unblocking instead of pushing work forward?
+7. Does an idle person automatically pull more work regardless of system capacity?
+8. Do blocked items stay visible and remain in WIP per published boundaries?
+9. Do "Waiting for QA" or "Waiting to Deploy" queues hide unfinished WIP?
+10. When a slot opens without ready items, does the team respond honestly instead of faking state moves?
+11. Are priority policies and decision authorities explicit?
+12. Do urgent items have clear definitions, authorization, and exception management?
+13. Does the team proactively watch work item age before items become critical issues?
+14. Is the SLE, if used, evidence-backed or explicitly marked as an initial assumption to calibrate?
+15. Is throughput counted from Done items under a consistent policy?
+16. Are ticket splits or column moves gaming metrics without adding value?
+17. Are testing, security, and operational steps reflected in completion criteria?
+18. If using Scrum, are the Sprint Goal and Definition of Done still respected?
+19. Are cross-functional skills and organizational dependencies factored into WIP limits?
+20. After trialing new policies, does the team evaluate data and adjust purposefully?
 
-Nếu nhiều câu trả lời chưa có bằng chứng, hãy bắt đầu từ **một điểm chặn thường xuyên hoặc một cột WIP cao**. Làm rõ một chính sách kéo, thử một giới hạn phù hợp, xem lại kết quả và mở rộng khi cách làm thật sự hữu ích.
+If many answers lack evidence, start with **one frequent blocker or one high-WIP column**. Clarify one pull policy, trial a sensible limit, inspect results, and expand where genuinely helpful.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Kéo công việc (pull)** nghĩa là bắt đầu hoặc chuyển tiếp khi bước nhận và hệ thống có năng lực phù hợp theo chính sách, thay vì đẩy việc theo nhu cầu giữ người luôn bận.
-- **Năng lực cá nhân khác năng lực công đoạn và năng lực hệ thống.** Một Developer rảnh không chứng minh QA hoặc toàn bộ workflow có thể nhận thêm.
-- **Definition of Workflow** cần làm rõ loại việc, điểm bắt đầu/kết thúc, trạng thái, cách kiểm soát WIP, chính sách chuyển việc và SLE. Kanban không yêu cầu mọi bảng giống nhau.
-- **WIP limit giúp lộ điểm nghẽn**, không phải mục tiêu phải lấp đầy; nó cần được điều chỉnh từ bằng chứng thực. Item bị chặn vẫn là việc đã bắt đầu chưa hoàn tất trong ranh giới đo.
-- **Ưu tiên và capacity là hai quyết định khác nhau:** có chỗ chưa chắc có item phù hợp để kéo; item cấp bách chưa chắc sẵn sàng triển khai toàn bộ.
-- **Dùng bốn flow metrics cùng nhau:** WIP, throughput, work item age, cycle time. SLE và Little's Law hỗ trợ suy luận nhưng không tạo cam kết chắc chắn cho từng item.
-- **Đưa kiểm thử, tích hợp, bảo mật và chất lượng vào dòng công việc.** Chuyển thẻ không tự tạo Increment hoàn tất hoặc giá trị người dùng.
-- **Kanban có thể bổ sung cho Scrum và XP:** quản lý luồng và WIP trong khi vẫn giữ Sprint Goal, DoD và các thực hành kỹ thuật giúp phản hồi sớm.
-- **Hệ thống tốt không phải hệ thống bắt đầu nhiều nhất.** Hãy quan sát phần mềm thật sự hoàn tất, thời gian chờ, chất lượng và khả năng người dùng đạt mục tiêu.
+- **Pulling work** means starting or advancing work when the receiving stage and system have policy-compliant capacity, rather than pushing work just to keep individuals busy.
+- **Individual capacity differs from stage capacity and system capacity.** One idle Developer does not prove QA or the full workflow can absorb more.
+- **Definition of Workflow** must clarify work types, start/finish points, states, WIP controls, transition policies, and SLE. Kanban does not require all boards to look alike.
+- **WIP limits surface bottlenecks**, rather than acting as fill quotas; adjust them from real evidence. Blocked items remain started-but-unfinished work within measurement boundaries.
+- **Priority and capacity are separate decisions:** having space does not mean a suitable item is ready; urgent items are not automatically ready for full implementation.
+- **Use the four flow metrics together:** WIP, throughput, work item age, cycle time. SLE and Little's Law aid reasoning without promising guarantees per item.
+- **Build testing, integration, security, and quality into the workflow.** Dragging cards neither creates a finished Increment nor delivers user value.
+- **Kanban can complement Scrum and XP:** managing flow and WIP while preserving Sprint Goals, DoD, and engineering practices for fast feedback.
+- **A healthy system is not the one starting the most work.** Watch genuinely finished software, waiting times, quality, and users achieving their goals.
 
-Khi chuẩn bị lấy thêm một hạng mục, hãy hỏi: **“Bước nhận đã có chỗ và đủ khả năng xử lý chưa? Item có đủ điều kiện, đúng ưu tiên và có thể đi tới Done không? Hay chúng ta nên giúp hoàn tất một việc đã bắt đầu trước?”** Đó là cách kéo công việc theo năng lực còn trống để giảm tắc nghẽn, nhận phản hồi sớm và giao giá trị đều hơn.
+Before picking up another item, ask: **"Does the receiving step have room and capability to process it? Is the item eligible, properly prioritized, and able to reach Done? Or should we help finish an open item first?"** That is how pulling work based on available capacity reduces congestion, speeds feedback, and delivers value more steadily.
 
-## Tài liệu tham khảo định hướng
+## Guiding References
 
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): Definition of Workflow, kiểm soát WIP, explicit policies, SLE và bốn flow metrics tối thiểu.
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/): coi trọng phần mềm hoạt động, cộng tác với khách hàng và khả năng phản hồi thay đổi.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html): giao sản phẩm thường xuyên, chất lượng kỹ thuật và phát triển bền vững.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Product Goal, Sprint Goal, Definition of Done và sự tự quản lý của Scrum Team khi kết hợp Kanban.
-- [Kanban University — Kanban Method](https://kanban.university/kanban-guide/): nguồn tìm hiểu thêm về thực hành pull, các chính sách dịch vụ và cải tiến tiến hóa trong bối cảnh tổ chức.
-- [Agile Alliance — Glossary](https://agilealliance.org/agile101/agile-glossary/): khái niệm Agile, flow và những thực hành bổ trợ.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): Definition of Workflow, WIP control, explicit policies, SLE, and the four minimum flow metrics.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/): valuing working software, customer collaboration, and responding to change.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html): frequent delivery, technical excellence, and sustainable pace.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Product Goal, Sprint Goal, Definition of Done, and Scrum Team self-management when combining Kanban.
+- [Kanban University — Kanban Method](https://kanban.university/kanban-guide/): further reading on pull practices, service policies, and evolutionary improvement in organizational contexts.
+- [Agile Alliance — Glossary](https://agilealliance.org/agile101/agile-glossary/): Agile concepts, flow, and complementary practices.

@@ -1,16 +1,16 @@
-# JSON.SET, JSON.GET và JSON.DEL
+# JSON.SET, JSON.GET, and JSON.DEL
 
-## 1. Vì sao lưu JSON trong Redis?
+## 1. Why Store JSON in Redis?
 
-Redis thường được biết đến như hệ thống khóa–giá trị với String, Hash, List, Set, Sorted Set và Streams. Trong ứng dụng Java, nhiều đối tượng nghiệp vụ lại có cấu trúc **lồng nhau**: hồ sơ người dùng có địa chỉ, đơn hàng có danh sách sản phẩm, cấu hình giao diện có nhóm tùy chọn. Chuyển toàn bộ đối tượng thành một String JSON bằng `SET` rất đơn giản, nhưng khi chỉ sửa một trường nhỏ, ứng dụng thường phải `GET` cả chuỗi, phân tích JSON rồi `SET` lại toàn bộ.
+Redis is commonly known as a key–value system with String, Hash, List, Set, Sorted Set, and Streams. In Java applications, many business objects have a **nested** structure: user profiles with addresses, orders with item lists, UI configurations with option groups. Converting the whole object into a JSON String with `SET` is simple, but when modifying just one small field, the application typically must `GET` the entire string, parse the JSON, and then `SET` everything back.
 
-Khi Redis có khả năng **RedisJSON**, dữ liệu có thể được lưu như một **tài liệu JSON có cấu trúc**, hỗ trợ thao tác theo đường dẫn:
+When Redis has **RedisJSON** capabilities, data can be stored as a **structured JSON document**, supporting path-based operations:
 
-- `JSON.SET`: tạo hoặc cập nhật một giá trị JSON tại đường dẫn chỉ định.
-- `JSON.GET`: đọc toàn bộ tài liệu hoặc một/một số phần theo đường dẫn.
-- `JSON.DEL`: xóa tài liệu hoặc xóa phần tử/trường khớp đường dẫn.
+- `JSON.SET`: create or update a JSON value at a specified path.
+- `JSON.GET`: read the whole document or one/several parts by path.
+- `JSON.DEL`: delete the document or delete elements/fields matching a path.
 
-Ví dụ một tài liệu hồ sơ:
+Example of a profile document:
 
 ~~~json
 {
@@ -25,32 +25,32 @@ Ví dụ một tài liệu hồ sơ:
 }
 ~~~
 
-Ứng dụng có thể chỉ lấy `address.city` hoặc thay `visits` mà không bắt buộc truyền toàn bộ JSON qua mạng cho mỗi thao tác.
+The application can fetch only `address.city` or replace `visits` without having to transfer the entire JSON over the network for every operation.
 
-**Ranh giới quan trọng:** `JSON.SET`, `JSON.GET` và `JSON.DEL` **không phải lệnh trên String JSON thông thường của Redis core**. Chúng cần Redis hỗ trợ kiểu tài liệu JSON, chẳng hạn môi trường Redis Stack/RedisJSON hoặc bản Redis tích hợp tính năng JSON tương thích. Không được giả định mọi Redis server chỉ có các lệnh `GET`/`SET` đều hỗ trợ `JSON.*`.
+**Important boundary:** `JSON.SET`, `JSON.GET`, and `JSON.DEL` **are not commands on ordinary core-Redis JSON Strings**. They require Redis to support the JSON document type, such as a Redis Stack/RedisJSON environment or a Redis release with compatible built-in JSON features. Never assume that every Redis server with `GET`/`SET` commands supports `JSON.*`.
 
-Trong module học về Redis, bài này thuộc chương **JSON** và tập trung vào ba lệnh nền tảng trên; những lệnh khác như `JSON.NUMINCRBY`, `JSON.ARRAPPEND` và `JSON.MERGE` chỉ được giới thiệu khi giúp tránh dùng sai ba lệnh chính.
+In the Redis learning module, this lesson belongs to the **JSON** chapter and focuses on these three foundational commands; other commands such as `JSON.NUMINCRBY`, `JSON.ARRAPPEND`, and `JSON.MERGE` are introduced only where they help avoid misusing the three primary commands.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt Redis String chứa văn bản JSON với tài liệu RedisJSON có thể truy vấn theo path.
-2. Tạo và cập nhật tài liệu bằng `JSON.SET` với đường dẫn `$` và các đường dẫn con.
-3. Đọc đúng kết quả `JSON.GET`, đặc biệt sự khác nhau giữa JSONPath `$` và cú pháp đường dẫn kiểu cũ `.`.
-4. Xóa an toàn một field, một phần tử mảng hoặc toàn bộ tài liệu bằng `JSON.DEL`.
-5. Hiểu giá trị trả về, đường dẫn không tồn tại, `NX`/`XX`, lỗi kiểu và tác động lên TTL.
-6. Thiết kế thao tác Java, điều kiện cập nhật đồng thời, ACL và giới hạn hiệu năng cho JSON trong Redis.
+1. Distinguish a Redis String containing JSON text from a RedisJSON document queryable by path.
+2. Create and update documents using `JSON.SET` with the `$` path and subpaths.
+3. Read `JSON.GET` results accurately, especially the difference between JSONPath `$` and legacy `.` path syntax.
+4. Safely delete a field, an array element, or the entire document using `JSON.DEL`.
+5. Understand return values, nonexistent paths, `NX`/`XX`, type errors, and effects on TTL.
+6. Design Java operations, concurrent update conditions, ACLs, and performance guardrails for JSON in Redis.
 
-## 2. Xác nhận Redis đang hỗ trợ JSON
+## 2. Confirming That Redis Supports JSON
 
-Trước khi chạy ví dụ, hãy kết nối tới **instance thử nghiệm** đã bật tính năng JSON:
+Before running examples, connect to a **test instance** with JSON enabled:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6379
 ~~~
 
-Ở chế độ tương tác:
+In interactive mode:
 
 ~~~redis
 PING
@@ -59,52 +59,52 @@ PING
 COMMAND INFO JSON.SET
 ~~~
 
-Nếu server hỗ trợ và user có quyền hỏi thông tin lệnh, Redis trả metadata của `JSON.SET`. Nếu không hỗ trợ, kết quả có thể là thông tin không tồn tại hoặc khi chạy thử `JSON.SET` sẽ gặp lỗi `unknown command`. Trên Redis có module kiểu cũ, `MODULE LIST` có thể giúp xác nhận module được nạp; trên các bản Redis tích hợp JSON, **không nên chỉ dựa vào MODULE LIST** để quyết định có hỗ trợ lệnh hay không.
+If the server supports it and the user has permission to inspect command metadata, Redis returns metadata for `JSON.SET`. If unsupported, the result may indicate the command does not exist, or running `JSON.SET` will produce an `unknown command` error. On Redis with traditional modules, `MODULE LIST` can help confirm the module is loaded; on Redis releases with built-in JSON, **do not rely solely on MODULE LIST** to determine whether the command is supported.
 
-Các ví dụ `redis-cli` bên dưới giả định:
+The `redis-cli` examples below assume:
 
-- Server có `JSON.SET`, `JSON.GET` và `JSON.DEL`.
-- User Redis có quyền chạy các lệnh này trên khóa `lab:json:*`.
-- Dữ liệu thử nghiệm dùng prefix `lab:json:` để không đụng khóa nghiệp vụ.
-- Không cần credential trong ví dụ; khi triển khai thật phải cấu hình ACL/TLS phù hợp.
+- The server provides `JSON.SET`, `JSON.GET`, and `JSON.DEL`.
+- The Redis user has permission to run these commands on `lab:json:*` keys.
+- Test data uses the `lab:json:` prefix to avoid touching production keys.
+- No credentials are needed in the examples; in real deployments, configure ACL/TLS appropriately.
 
-### JSON String thông thường không giống RedisJSON
+### A Regular JSON String Is Not the Same as RedisJSON
 
 ~~~redis
 SET lab:json:as-string "{\"id\":42,\"name\":\"An\"}"
 GET lab:json:as-string
-# "{\"id\":42,\"name\":\"An\"}" ở lớp chuỗi phản hồi
+# "{\"id\":42,\"name\":\"An\"}" at the response string layer
 ~~~
 
-Đây vẫn là kiểu **String**:
+This is still the **String** type:
 
 ~~~redis
 TYPE lab:json:as-string
 # string
 ~~~
 
-Redis không tự chuyển khóa này thành RedisJSON chỉ vì value bắt đầu bằng `{`. Thử `JSON.GET lab:json:as-string` có thể trả lỗi kiểu, còn `GET` trên một khóa RedisJSON cũng không phải phương thức đọc đúng kiểu tài liệu đó. Nên dùng một namespace riêng cho JSON, tránh hai phiên bản ứng dụng ghi cùng tên khóa theo hai kiểu khác nhau.
+Redis does not automatically turn this key into RedisJSON simply because the value starts with `{`. Attempting `JSON.GET lab:json:as-string` can return a type error, and running `GET` on a RedisJSON key is also not the proper way to read that document type. Use a dedicated namespace for JSON to avoid two application versions writing the same key name in two different formats.
 
-## 3. Đường dẫn JSON: $ và . có ý nghĩa gì?
+## 3. JSON Paths: What Do `$` and `.` Mean?
 
-Ba lệnh của bài sử dụng **path** để chọn vị trí thao tác trong tài liệu JSON. Nên phân biệt hai họ cú pháp:
+The three commands in this lesson use a **path** to target a location within a JSON document. Distinguish two syntax families:
 
-| Dạng | Ví dụ | Ý nghĩa |
+| Style | Example | Meaning |
 |---|---|---|
-| JSONPath mới | `$` | Tài liệu JSON gốc |
-| JSONPath mới | `$.name` | Field `name` ở root |
-| JSONPath mới | `$.address.city` | Field `city` bên trong `address` |
-| JSONPath mới | `$.skills[0]` | Phần tử đầu tiên của mảng `skills` |
-| JSONPath mới | `$.skills[*]` | Các phần tử của mảng `skills` |
-| Đường dẫn kiểu cũ | `.` | Tài liệu gốc |
-| Đường dẫn kiểu cũ | `.name` | Field `name` ở root |
-| Đường dẫn kiểu cũ | `.address.city` | Field con theo dạng truyền thống |
+| Modern JSONPath | `$` | Root JSON document |
+| Modern JSONPath | `$.name` | Field `name` at root |
+| Modern JSONPath | `$.address.city` | Field `city` inside `address` |
+| Modern JSONPath | `$.skills[0]` | First element of the `skills` array |
+| Modern JSONPath | `$.skills[*]` | Elements of the `skills` array |
+| Legacy path | `.` | Root document |
+| Legacy path | `.name` | Field `name` at root |
+| Legacy path | `.address.city` | Subfield in legacy syntax |
 
-**Khuyến nghị:** đối với ứng dụng mới, dùng JSONPath bắt đầu bằng `$` một cách nhất quán. Một số chức năng và **hình dạng kết quả** của đường dẫn bắt đầu `$` khác với đường dẫn bắt đầu `.`; đặc biệt quan trọng khi parse phản hồi ở Java.
+**Recommendation:** for new applications, consistently use JSONPath starting with `$`. Certain capabilities and the **response shape** of `$`-prefixed paths differ from `.`-prefixed paths; this is especially important when parsing responses in Java.
 
-### JSONPath có thể khớp nhiều vị trí
+### JSONPath Can Match Multiple Locations
 
-Ví dụ tài liệu:
+Example document:
 
 ~~~json
 {
@@ -115,39 +115,39 @@ Ví dụ tài liệu:
 }
 ~~~
 
-Đường dẫn `$.items[0].price` chọn một giá, còn `$.items[*].price` có thể chọn nhiều giá. Khi sử dụng wildcard, cần hiểu một lần gọi có thể đọc hoặc tác động **nhiều vị trí**, thay vì chỉ một field.
+The path `$.items[0].price` selects one price, whereas `$.items[*].price` can select multiple prices. When using wildcards, understand that a single call can read or affect **multiple locations** rather than just one field.
 
-### Không ghép path tùy ý từ đầu vào không đáng tin
+### Never Concatenate Untrusted Input Into Arbitrary Paths
 
-Một path chứa wildcard, chỉ số mảng hoặc truy vấn đệ quy có phạm vi khác hẳn tên field đơn giản. Nếu API nhận path từ người dùng, không để họ tự do gửi `$` hoặc `$..*` rồi thực hiện thao tác ghi/xóa trên dữ liệu không được phép; hãy **allowlist những trường hợp hợp lệ** hoặc ánh xạ input thành path được ứng dụng kiểm soát.
+A path containing wildcards, array indexes, or recursive descent has a vastly different scope from a plain field name. If an API accepts a path from users, do not let them freely submit `$` or `$..*` and perform writes/deletes on unauthorized data; **allowlist valid cases** or map input to application-controlled paths.
 
-## 4. JSON.SET: cú pháp và cách tạo tài liệu
+## 4. JSON.SET: Syntax and How to Create a Document
 
-Cú pháp:
+Syntax:
 
 ~~~text
 JSON.SET key path value [NX | XX]
 ~~~
 
-Trong đó:
+Where:
 
-- `key`: khóa Redis chứa tài liệu JSON.
-- `path`: vị trí cần tạo hoặc cập nhật, thường là `$` cho toàn tài liệu.
-- `value`: **giá trị JSON hợp lệ** được gửi như một đối số lệnh.
-- `NX` / `XX`: điều kiện để tránh cập nhật ngoài ý muốn tùy sự tồn tại của vị trí được chọn.
+- `key`: Redis key holding the JSON document.
+- `path`: location to create or update, typically `$` for the whole document.
+- `value`: **valid JSON value** sent as a command argument.
+- `NX` / `XX`: conditions to prevent unintended updates depending on the target location's existence.
 
-Tạo một tài liệu JSON tại root:
+Create a JSON document at root:
 
 ~~~redis
 JSON.SET lab:json:profile:42 $ '{"id":42,"name":"An","visits":10,"active":true,"address":{"city":"Da Nang","country":"VN"},"skills":["java","redis"]}'
 # OK
 ~~~
 
-**Lưu ý cú pháp khi dùng redis-cli:** dấu nháy đơn bao bên ngoài giúp CLI truyền cả object JSON thành **một đối số**; bản JSON bên trong dùng dấu nháy kép đúng chuẩn. Khi gọi từ Java, cần gửi chuỗi JSON hợp lệ qua client, không gửi cả dấu nháy shell như một phần dữ liệu.
+**Syntax note when using redis-cli:** the outer single quotes allow the CLI to pass the entire JSON object as **a single argument**; the JSON inside uses standard double quotes. When calling from Java, pass a valid JSON string through the client without including shell quotes as part of the data.
 
-Khi `JSON.SET` tạo khóa mới tại root thành công, khóa mang kiểu tài liệu JSON của môi trường Redis hỗ trợ JSON. Nó **không** trở thành String chỉ vì dữ liệu có thể serialize thành văn bản JSON.
+When `JSON.SET` successfully creates a new key at root, the key takes the JSON document type of the JSON-capable Redis environment. It does **not** become a String merely because the data can be serialized as JSON text.
 
-### Một số dạng JSON hợp lệ
+### Several Valid JSON Forms
 
 ~~~redis
 JSON.SET lab:json:scalar:number $ 42
@@ -157,191 +157,191 @@ JSON.SET lab:json:array $ '[1,2,3]'
 JSON.SET lab:json:object $ '{"status":"draft"}'
 ~~~
 
-JSON root **không bắt buộc là object**; RedisJSON có thể lưu số, boolean, null, String, mảng hoặc object JSON. Chọn schema root rõ ràng để client không bất ngờ khi đọc lại hoặc cập nhật một path con.
+The JSON root **does not have to be an object**; RedisJSON can store a JSON number, boolean, null, String, array, or object. Pick a clear root schema so clients are not surprised when reading back or updating a subpath.
 
-### JSON string cần dấu nháy JSON
+### JSON Strings Require JSON Quotes
 
-Để lưu chuỗi `hello` làm giá trị JSON root, đối số value phải là JSON string:
+To store the string `hello` as the root JSON value, the value argument must be a JSON string:
 
 ~~~redis
 JSON.SET lab:json:scalar:text $ '"hello"'
 ~~~
 
-Nếu gửi `hello` không có dấu nháy JSON, nó **không phải** JSON value hợp lệ. Đừng nhầm việc shell có dấu nháy để gom đối số với việc JSON cần dấu nháy kép để biểu diễn kiểu String.
+Sending `hello` without JSON quotes is **not** a valid JSON value. Do not confuse shell quoting used to group an argument with the double quotes JSON requires to represent a String type.
 
-## 5. JSON.SET cập nhật một trường thay vì toàn bộ object
+## 5. JSON.SET Updates a Single Field Instead of the Whole Object
 
-Sau khi tạo `lab:json:profile:42`, cập nhật tên:
+After creating `lab:json:profile:42`, update the name:
 
 ~~~redis
 JSON.SET lab:json:profile:42 $.name '"Binh"'
 # OK
 
 JSON.GET lab:json:profile:42 $.name
-# ["Binh"] (JSON được serialize thành chuỗi phản hồi)
+# ["Binh"] (JSON serialized as a response string)
 ~~~
 
-Đổi thành phố trong object lồng nhau:
+Change the city inside a nested object:
 
 ~~~redis
 JSON.SET lab:json:profile:42 $.address.city '"Ha Noi"'
 # OK
 ~~~
 
-Đặt giá trị số:
+Set a numeric value:
 
 ~~~redis
 JSON.SET lab:json:profile:42 $.visits 11
 # OK
 ~~~
 
-Đặt boolean:
+Set a boolean:
 
 ~~~redis
 JSON.SET lab:json:profile:42 $.active false
 # OK
 ~~~
 
-Đặt một object mới thay cho field đang có:
+Replace an existing field with a new object:
 
 ~~~redis
 JSON.SET lab:json:profile:42 $.address '{"city":"Hue","country":"VN"}'
 # OK
 ~~~
 
-Việc viết bằng JSON.SET tại **path con** cho phép Redis xử lý cấu trúc JSON phía server; Java client không cần tải và gửi lại mọi field không liên quan.
+Writing via `JSON.SET` at a **subpath** lets Redis handle the JSON structure server-side; the Java client does not need to download and resend every unrelated field.
 
-### Cập nhật field không phải merge toàn tài liệu
+### Updating a Field Does Not Merge the Whole Document
 
 ~~~redis
 JSON.SET lab:json:profile:42 $.address '{"city":"Hue"}'
 ~~~
 
-Lệnh trên **thay toàn bộ giá trị tại `$.address`** bằng object mới chỉ có `city`. Nó **không tự giữ** field `country` trước đó. Nếu chỉ muốn đổi thành phố và giữ country, phải ghi chính xác `$.address.city` hoặc dùng cơ chế merge có định nghĩa phù hợp.
+The command above **replaces the entire value at `$.address`** with a new object containing only `city`. It **does not automatically keep** the previous `country` field. If you only want to change the city while keeping `country`, write specifically to `$.address.city` or use an appropriately defined merge mechanism.
 
-Đây là lỗi dữ liệu đáng chú ý: nhìn một lệnh `JSON.SET` cập nhật object tưởng rằng Redis sẽ tự hợp nhất các field cũ và mới, trong khi thao tác **set** nghĩa là thay giá trị tại path.
+This is a notable data bug: seeing a `JSON.SET` update on an object and assuming Redis will automatically merge old and new fields, whereas **set** means replacing the value at the path.
 
-## 6. Tạo field mới và giới hạn của parent path
+## 6. Creating New Fields and Parent Path Limitations
 
-Giả sử object `address` đã tồn tại trong tài liệu. Ứng dụng có thể thêm một thuộc tính mới bên dưới object đó theo path:
+Suppose the `address` object already exists in the document. The application can add a new property under that object by path:
 
 ~~~redis
 JSON.SET lab:json:profile:42 $.address.postalCode '"700000"'
-# OK trên server hỗ trợ path tương ứng và parent đã có
+# OK on servers supporting the corresponding path when the parent already exists
 ~~~
 
-Nhưng nếu document chưa có `settings`, gửi:
+However, if the document does not yet have `settings`, sending:
 
 ~~~redis
 JSON.SET lab:json:profile:42 $.settings.theme '"dark"'
 ~~~
 
-không có nghĩa Redis tự tạo toàn bộ nhánh `settings` bằng một chuỗi thao tác ngầm. Trong các thao tác path mới, **đường dẫn cha phải hợp lệ và có thể gán tại đó**; nếu không, lệnh có thể không áp dụng hoặc báo lỗi tùy ngữ nghĩa/path/server.
+does not mean Redis will automatically build the entire `settings` branch via implicit intermediate operations. In standard path operations, **the parent path must be valid and assignable**; otherwise, the command may not apply or may return an error depending on semantics/path/server.
 
-Cách an toàn cho một tài liệu do ứng dụng kiểm soát:
+A safe approach for an application-controlled document:
 
 ~~~redis
 JSON.SET lab:json:profile:42 $.settings '{"theme":"dark"}'
 JSON.SET lab:json:profile:42 $.settings.theme '"light"'
 ~~~
 
-Nếu cần khởi tạo nhiều nhánh và bảo đảm tính nguyên tử với dữ liệu khác, cân nhắc tạo toàn bộ object tại root một lần hoặc gói các thao tác cùng chính sách rõ ràng vào transaction/script tương thích.
+If multiple branches must be initialized while guaranteeing atomicity with other data, consider creating the entire object at root at once or wrapping operations with explicit policies inside a compatible transaction/script.
 
-### Field mới cần đúng kiểu
+### New Fields Must Match Types
 
-Nếu `$.address` đang là String thay vì object, `$.address.postalCode` không còn là chỗ có thể gán field con. RedisJSON không thay mọi String thành object chỉ vì một lệnh muốn truy cập sâu hơn. Hãy định nghĩa schema và xử lý thay đổi phiên bản dữ liệu, không cố “tự sửa” mọi object sai kiểu bằng việc xóa cả key.
+If `$.address` is currently a String instead of an object, `$.address.postalCode` is no longer a place where a child field can be assigned. RedisJSON will not replace every String with an object simply because a command tries to access deeper paths. Define schemas and handle data version transitions rather than attempting to “auto-fix” mistyped objects by deleting whole keys.
 
-## 7. JSON.SET với NX và XX
+## 7. JSON.SET with NX and XX
 
-Hai tùy chọn giúp diễn đạt **đặt giá trị có điều kiện**:
+Two options express **conditional value setting**:
 
-- `NX`: chỉ ghi nếu vị trí được chọn **chưa tồn tại** theo điều kiện của lệnh/path.
-- `XX`: chỉ ghi nếu vị trí được chọn **đã tồn tại**.
+- `NX`: write only if the selected location **does not exist** under the command/path rules.
+- `XX`: write only if the selected location **already exists**.
 
-Ví dụ rõ nhất ở root:
+Clearest example at root:
 
 ~~~redis
 JSON.SET lab:json:nx-demo $ '{"state":"new"}' NX
-# OK khi key chưa tồn tại
+# OK when key does not exist
 
 JSON.SET lab:json:nx-demo $ '{"state":"overwritten"}' NX
-# (nil) khi root đã tồn tại nên NX không áp dụng
+# (nil) when root already exists so NX does not apply
 
 JSON.SET lab:json:nx-demo $ '{"state":"updated"}' XX
-# OK khi root đã tồn tại
+# OK when root already exists
 ~~~
 
-Với khóa chưa tồn tại:
+With a nonexistent key:
 
 ~~~redis
 JSON.SET lab:json:xx-missing $ '{"state":"new"}' XX
-# (nil) - không có root để cập nhật
+# (nil) - no root exists to update
 ~~~
 
-Đối với path con, `NX`/`XX` cũng cần được hiểu theo sự tồn tại của vị trí được chọn và ngữ nghĩa JSONPath hiện hành. Đừng giả định những path có thể khớp nhiều nút đều được kiểm tra như một boolean đơn giản. Khi nghiệp vụ phụ thuộc vào kết quả chi tiết của wildcard hoặc field mới, hãy thử trực tiếp trên phiên bản Redis mục tiêu.
+For subpaths, `NX`/`XX` must also be understood in terms of the existence of the selected location and current JSONPath semantics. Do not assume paths that can match multiple nodes are evaluated as a simple boolean. When business logic depends on detailed outcomes for wildcards or new fields, test directly on the target Redis version.
 
-### Phân biệt NX của JSON.SET và NX của SET
+### Distinguishing JSON.SET NX from SET NX
 
 ~~~redis
 SET cache:item:42 "value" NX EX 60
 ~~~
 
-Đây là lệnh Redis String, có tùy chọn đặt expiry cùng lúc. `JSON.SET key $ value NX` là thao tác trên **tài liệu JSON**; nó **không có cùng bộ tùy chọn EX/PX** của `SET`. Đừng thêm `EX 60` vào `JSON.SET` rồi kỳ vọng Redis hiểu TTL của String.
+This is a Redis String command, which has an option to set expiration at the same time. `JSON.SET key $ value NX` operates on a **JSON document**; it **does not share the `EX/PX` option set** of `SET`. Do not append `EX 60` to `JSON.SET` expecting Redis to treat it as String TTL.
 
-### NX/XX không thay thế điều kiện nghiệp vụ
+### NX/XX Do Not Replace Business Conditions
 
-Một khóa có thể tồn tại nhưng chứa version cũ:
+A key may exist while holding an old version:
 
 ~~~json
 {"status":"pending","version":3}
 ~~~
 
-`JSON.SET key $.status '"approved"' XX` chỉ biết path `status` tồn tại; nó **không** kiểm tra rằng `version=3` hoặc trạng thái hiện tại phải là `pending`. Với cập nhật có điều kiện trên giá trị, cần một thao tác nguyên tử kiểm tra và ghi theo version/trạng thái.
+`JSON.SET key $.status '"approved"' XX` only knows the `status` path exists; it **does not** verify that `version=3` or that the current status is `pending`. Conditional updates based on values require an atomic operation that checks and writes against the version/state.
 
-## 8. JSON.GET: đọc toàn bộ tài liệu
+## 8. JSON.GET: Reading the Whole Document
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~text
 JSON.GET key [path ...]
 ~~~
 
-Lệnh còn có các tùy chọn định dạng JSON như `INDENT`, `NEWLINE` và `SPACE` trong những phiên bản hỗ trợ; khi không cần xuất JSON cho người đọc, nên giữ response gọn.
+The command also has JSON formatting options like `INDENT`, `NEWLINE`, and `SPACE` in supported versions; when human-readable formatting is unnecessary, keep responses compact.
 
-Đọc tài liệu vừa tạo:
+Read the newly created document:
 
 ~~~redis
 JSON.GET lab:json:profile:42
 ~~~
 
-Kết quả là **một giá trị phản hồi chứa JSON đã được serialize**, ví dụ:
+The result is **a response value containing serialized JSON**, for example:
 
 ~~~json
 {"id":42,"name":"Binh","visits":11,"active":false,"address":{"city":"Hue"},"skills":["java","redis"],"settings":{"theme":"light"}}
 ~~~
 
-Định dạng, thứ tự các field và cách CLI hiển thị dấu nháy bên ngoài không nên được coi là hợp đồng nghiệp vụ. Java client cần **parse JSON** khi muốn truy cập thuộc tính, thay vì so sánh toàn bộ chuỗi kết quả.
+Formatting, field order, and how the CLI displays outer quotes should not be treated as a business contract. The Java client should **parse the JSON** to access attributes instead of comparing raw output strings.
 
-### Khi khóa không tồn tại
+### When the Key Does Not Exist
 
 ~~~redis
 JSON.GET lab:json:does-not-exist
 # (nil)
 ~~~
 
-Phản hồi nil khi **key thiếu** phải được phân biệt với một tài liệu JSON root có giá trị **null**:
+A nil reply for a **missing key** must be distinguished from a JSON document whose root value is **null**:
 
 ~~~redis
 JSON.SET lab:json:root-null $ null
 JSON.GET lab:json:root-null
-# "null" dưới dạng JSON được serialize, không phải key thiếu
+# "null" as serialized JSON, not a missing key
 ~~~
 
-Trong Java, “Redis không trả value” và “Redis trả JSON literal `null`” cần hai nhánh xử lý khác nhau.
+In Java, “Redis returned no value” and “Redis returned JSON literal `null`” require two separate handling branches.
 
-## 9. JSON.GET theo path: kết quả của $ thường là một mảng
+## 9. JSON.GET by Path: `$` Results Are Usually Arrays
 
-Đọc một field bằng JSONPath:
+Read a field with JSONPath:
 
 ~~~redis
 JSON.GET lab:json:profile:42 $.name
@@ -354,57 +354,57 @@ JSON.GET lab:json:profile:42 $.skills[0]
 # ["java"]
 ~~~
 
-Các ví dụ mô tả **nội dung JSON đã serialize**. Dấu ngoặc ngoài thể hiện quy tắc quan trọng của JSONPath: **kết quả path bắt đầu `$` là một mảng các giá trị khớp**, ngay cả khi chỉ có một vị trí khớp.
+The examples show **serialized JSON content**. The outer brackets illustrate an important JSONPath rule: **results of `$`-prefixed paths are an array of matching values**, even when only one location matches.
 
-Giả sử `skills` là mảng `["java","redis"]`:
+Suppose `skills` is the array `["java","redis"]`:
 
-| Lệnh | Ý nghĩa kết quả |
+| Command | Meaning of result |
 |---|---|
-| `JSON.GET key` | Toàn bộ tài liệu dưới dạng JSON |
-| `JSON.GET key $` | Mảng JSON chứa tài liệu gốc |
-| `JSON.GET key $.skills` | Mảng có **một phần tử**, phần tử ấy là mảng skills |
-| `JSON.GET key $.skills[0]` | Mảng có một phần tử là chuỗi `"java"` |
-| `JSON.GET key $.skills[*]` | Mảng gồm các giá trị từng phần tử skills |
+| `JSON.GET key` | Entire document as JSON |
+| `JSON.GET key $` | JSON array containing the root document |
+| `JSON.GET key $.skills` | Array with **one element**, where that element is the `skills` array |
+| `JSON.GET key $.skills[0]` | Array with one element: the string `"java"` |
+| `JSON.GET key $.skills[*]` | Array containing the values of each `skills` element |
 
-Đối với wildcard:
+For wildcards:
 
 ~~~redis
 JSON.GET lab:json:profile:42 $.skills[*]
 # ["java","redis"]
 ~~~
 
-Không được tự động lấy `result[0]` cho mọi path: wildcard hoặc truy vấn đệ quy có thể trả **nhiều match**. Ứng dụng cần biết path đang dùng có hợp đồng trả một hay nhiều giá trị.
+Never blindly grab `result[0]` for every path: wildcards or recursive queries can return **multiple matches**. The application must know whether a given path's contract returns one or multiple values.
 
-## 10. Đường dẫn legacy . và dạng kết quả khác JSONPath
+## 10. Legacy `.` Paths and Result Shapes That Differ From JSONPath
 
-Với các phiên bản RedisJSON hỗ trợ cú pháp legacy:
+On RedisJSON versions supporting legacy syntax:
 
 ~~~redis
 JSON.GET lab:json:profile:42 .name
-# "Binh" (JSON scalar được serialize)
+# "Binh" (serialized JSON scalar)
 
 JSON.GET lab:json:profile:42 .skills
-# ["java","redis"] (mảng skills thực tế)
+# ["java","redis"] (the actual skills array)
 ~~~
 
-So sánh:
+Compare:
 
 ~~~text
 JSON.GET key .name    -> JSON scalar: "Binh"
 JSON.GET key $.name   -> JSON array:  ["Binh"]
 ~~~
 
-Đây là nguyên nhân phổ biến khiến Java code đang đọc theo `.name` chuyển sang `$.name` rồi bị lỗi deserialize: response không còn là một scalar mà là **một mảng chứa scalar**.
+This is a common reason Java code reading `.name` breaks with deserialization errors when switched to `$.name`: the response is no longer a scalar, but **an array containing a scalar**.
 
-**Khuyến nghị triển khai:** chọn một họ path nhất quán trong codebase, lưu quy tắc dạng response trong lớp data access, có test cho root/field/mảng/missing path và không trộn hai cú pháp một cách vô tình.
+**Implementation recommendation:** pick one path family consistently across the codebase, document response-shape rules in the data-access layer, add tests for root/field/array/missing paths, and avoid mixing both syntaxes unintentionally.
 
-### JSON.GET nhiều path trong cùng lệnh
+### JSON.GET Multiple Paths in the Same Command
 
 ~~~redis
 JSON.GET lab:json:profile:42 $.name $.visits
 ~~~
 
-Với nhiều path, response là một **object JSON ánh xạ mỗi biểu thức path tới kết quả của path đó** (thông thường là các mảng match khi dùng JSONPath), ví dụ về mặt cấu trúc:
+With multiple paths, the response is a **JSON object mapping each path expression to that path's result** (typically match arrays when using JSONPath), structurally like:
 
 ~~~json
 {
@@ -413,42 +413,42 @@ Với nhiều path, response là một **object JSON ánh xạ mỗi biểu th�
 }
 ~~~
 
-Đừng hiểu kết quả là hai phản hồi Redis độc lập; đây là một giá trị JSON được trả về cho toàn bộ lệnh. Nên giới hạn số path được yêu cầu để giảm payload và độ phức tạp của việc parse.
+Do not interpret this as two independent Redis replies; it is a single JSON value returned for the entire command. Limit the number of requested paths to reduce payload size and parsing complexity.
 
-## 11. Phân biệt JSON.GET khi thiếu key và thiếu path
+## 11. Distinguishing Missing Key vs. Missing Path in JSON.GET
 
-Hai trường hợp:
+Two cases:
 
 ~~~redis
 JSON.GET lab:json:missing $.name
-# (nil) nếu key không tồn tại
+# (nil) if the key does not exist
 
 JSON.GET lab:json:profile:42 $.notAField
-# [] nếu key tồn tại nhưng JSONPath không khớp giá trị nào
+# [] if the key exists but JSONPath matches no value
 ~~~
 
-Với **JSONPath `$...`**, không có match thường biểu diễn bằng **mảng JSON rỗng**. Với **legacy path**, cách báo không khớp có thể khác; ứng dụng không nên coi các kết quả này là tương đương chỉ bằng phép kiểm tra String rỗng.
+With **`$...` JSONPath**, no matches is typically represented by an **empty JSON array**. With **legacy paths**, how non-matching paths are reported may differ; the application should not treat these responses as equivalent using simple empty-string checks.
 
-Khi xây dựng API:
+When building an API:
 
-- Key thiếu có thể tương ứng với **cache miss** hoặc tài nguyên không có trong Redis.
-- Field thiếu có thể là **giá trị tùy chọn**, **lỗi schema** hoặc dấu hiệu dữ liệu cũ chưa migrate.
-- Field có JSON literal `null` có thể là giá trị hợp lệ khác với **field không tồn tại**.
-- Response `[]` từ JSONPath wildcard có thể có nghĩa không tìm thấy member, chứ không phải mảng gốc nhất định rỗng.
+- A missing key may correspond to a **cache miss** or a resource absent from Redis.
+- A missing field may be an **optional value**, a **schema error**, or a sign of unmigrated legacy data.
+- A field containing JSON literal `null` may be a valid value distinct from a **nonexistent field**.
+- A `[]` response from a wildcard JSONPath may mean no matching members were found, not necessarily that the underlying array is empty.
 
-Không suy luận quá mức từ một response mà không biết path và schema được chọn.
+Do not over-infer from a response without knowing the selected path and schema.
 
-## 12. JSON.DEL: xóa field, phần tử mảng hoặc root
+## 12. JSON.DEL: Deleting Fields, Array Elements, or Root
 
-Cú pháp:
+Syntax:
 
 ~~~text
 JSON.DEL key [path]
 ~~~
 
-`path` là tùy chọn; nếu bỏ qua, lệnh nhắm tới **root** của tài liệu. Khi có path con, Redis xóa các vị trí phù hợp với biểu thức được chỉ định.
+`path` is optional; if omitted, the command targets the **root** of the document. When a subpath is given, Redis deletes locations matching the specified expression.
 
-Ví dụ xóa thuộc tính nhỏ:
+Example deleting a small property:
 
 ~~~redis
 JSON.SET lab:json:delete-demo $ '{"id":42,"profile":{"name":"An","nickname":"anna"},"skills":["java","redis","sql"]}'
@@ -460,34 +460,34 @@ JSON.GET lab:json:delete-demo $.profile
 # [{"name":"An"}]
 ~~~
 
-Tài liệu còn tồn tại; chỉ field `nickname` bị xóa.
+The document still exists; only the `nickname` field was deleted.
 
-### Giá trị trả về
+### Return Value
 
-`JSON.DEL` trả **số vị trí được xóa**, thường là `1` cho một field cụ thể có tồn tại, `0` khi key/path không khớp, hoặc lớn hơn một nếu một biểu thức JSONPath khớp nhiều vị trí và các vị trí đó được xóa.
+`JSON.DEL` returns the **number of locations deleted**, typically `1` for an existing specific field, `0` when the key/path does not match, or greater than one if a JSONPath expression matches multiple locations and those locations are deleted.
 
-Ví dụ:
+Example:
 
 ~~~redis
 JSON.DEL lab:json:delete-demo $.profile.nickname
-# (integer) 0 - field đã bị xóa ở lần trước
+# (integer) 0 - field was already deleted previously
 
 JSON.DEL lab:json:missing $.field
-# (integer) 0 - key thiếu
+# (integer) 0 - missing key
 ~~~
 
-**Kết quả `0` không đủ để kết luận nguyên nhân.** Key có thể không tồn tại hoặc path không khớp. Nếu cần biết chính xác, quan sát `JSON.GET`/`JSON.TYPE` trước hoặc sau, nhưng nhớ rằng nhiều lệnh độc lập không tạo snapshot nguyên tử.
+**A `0` result is not enough to conclude the reason.** Either the key does not exist or the path did not match. If you must know for certain, observe `JSON.GET`/`JSON.TYPE` before or after, keeping in mind that separate commands do not form an atomic snapshot.
 
-## 13. JSON.DEL trên mảng: phần tử bị xóa làm thay đổi chỉ số
+## 13. JSON.DEL on Arrays: Deleting an Element Shifts Indexes
 
-Giả sử:
+Suppose:
 
 ~~~redis
 JSON.GET lab:json:delete-demo $.skills
 # [["java","redis","sql"]]
 ~~~
 
-Xóa phần tử thứ hai (index bắt đầu từ 0):
+Delete the second element (0-based indexing):
 
 ~~~redis
 JSON.DEL lab:json:delete-demo $.skills[1]
@@ -497,74 +497,74 @@ JSON.GET lab:json:delete-demo $.skills
 # [["java","sql"]]
 ~~~
 
-Việc xóa phần tử khỏi mảng sẽ làm các phần tử phía sau **dịch chỉ số**. Sau khi xóa index 1, `"sql"` trở thành phần tử ở index 1.
+Deleting an element from an array causes subsequent elements to **shift indexes**. After deleting index 1, `"sql"` becomes the element at index 1.
 
-### Rủi ro khi hai client cùng sửa mảng
+### Risk When Two Clients Modify an Array Concurrently
 
 ~~~text
-Client A đọc: items = [A, B, C]
-Client B thêm X vào đầu: items = [X, A, B, C]
-Client A xóa $.items[1] vì tưởng đó là B
-Kết quả: A bị xóa thay vì B
+Client A reads: items = [A, B, C]
+Client B inserts X at front: items = [X, A, B, C]
+Client A deletes $.items[1] thinking it is B
+Result: A is deleted instead of B
 ~~~
 
-JSON.DEL tự nó nguyên tử đối với **path mà nó nhận lúc thực thi**, nhưng nó không biết rằng client A muốn xóa phần tử có **ID nghiệp vụ bằng B**. Khi ứng dụng cần cập nhật một phần tử theo định danh ổn định, hãy cân nhắc:
+`JSON.DEL` itself is atomic for **the path it receives at execution time**, but it does not know that Client A meant to delete the element with **business ID equal to B**. When an application needs to update an element by stable identifier, consider:
 
-- Object được key bằng ID thay cho mảng phụ thuộc index.
-- Một Hash/Set/Sorted Set riêng để biểu diễn tập ID.
-- Logic kiểm tra phiên bản và cập nhật nguyên tử khi có nhiều client.
-- Lưu mảng trong JSON chỉ khi thứ tự và index thực sự phù hợp mô hình.
+- An object keyed by ID instead of an index-dependent array.
+- A separate Hash/Set/Sorted Set representing the ID collection.
+- Version-checking logic and atomic updates when multiple clients exist.
+- Storing arrays in JSON only when ordering and indexes truly fit the model.
 
-Xóa nhiều vị trí bằng wildcard còn đòi hỏi hiểu rõ số match và cách Redis áp dụng thay đổi; không dùng wildcard từ input chưa kiểm soát vào một tài liệu quan trọng.
+Deleting multiple locations via wildcards also requires understanding match counts and how Redis applies edits; never pass wildcards from unvalidated input against an important document.
 
-## 14. JSON.DEL root có thể xóa cả khóa Redis
+## 14. JSON.DEL at Root Can Delete the Entire Redis Key
 
-Xóa root:
+Delete root:
 
 ~~~redis
 JSON.DEL lab:json:delete-demo $
-# (integer) 1 nếu key còn tồn tại
+# (integer) 1 if key existed
 
 EXISTS lab:json:delete-demo
 # (integer) 0
 ~~~
 
-Điểm nguy hiểm: **bỏ path cũng có thể xóa cả tài liệu**:
+Dangerous pitfall: **omitting the path can also delete the entire document**:
 
 ~~~redis
 JSON.DEL lab:json:some-document
 ~~~
 
-Trong code, một biến `path` null/empty không được âm thầm làm ứng dụng chọn lệnh không có path khi nghiệp vụ chỉ cho xóa một field. Hãy yêu cầu explicit path khi thực thi API xóa field và từ chối những giá trị như `$` nếu người dùng không có quyền xóa cả tài liệu.
+In code, a null/empty `path` variable must never silently cause the application to send a pathless command when business logic only permits deleting a single field. Require an explicit path when executing a field-deletion API and reject values like `$` if the user lacks permission to delete the entire document.
 
-### So sánh JSON.DEL và DEL
+### Comparing JSON.DEL and DEL
 
-| Lệnh | Tác động |
+| Command | Effect |
 |---|---|
-| `JSON.DEL key $.profile.nickname` | Xóa một trường JSON cụ thể nếu có |
-| `JSON.DEL key $.skills[0]` | Xóa phần tử mảng theo vị trí hiện tại |
-| `JSON.DEL key $` | Xóa tài liệu JSON root, dẫn tới khóa không tồn tại |
-| `JSON.DEL key` | Mặc định xóa root tài liệu JSON |
-| `DEL key` | Xóa toàn bộ khóa Redis, bất kể kiểu dữ liệu |
-| `UNLINK key` | Xóa tên khóa khỏi keyspace và có thể giải phóng nội dung bất đồng bộ |
+| `JSON.DEL key $.profile.nickname` | Deletes a specific JSON field if present |
+| `JSON.DEL key $.skills[0]` | Deletes an array element at its current position |
+| `JSON.DEL key $` | Deletes the root JSON document, resulting in the key no longer existing |
+| `JSON.DEL key` | Defaults to deleting the root JSON document |
+| `DEL key` | Deletes the entire Redis key regardless of data type |
+| `UNLINK key` | Removes the key name from the keyspace and can reclaim memory asynchronously |
 
-`DEL` và `UNLINK` không cho phép chọn đường dẫn bên trong JSON. Chúng cũng phù hợp với kiểu dữ liệu Redis khác, nên **không dùng thay JSON.DEL path-con** nếu mục tiêu chỉ xóa một thuộc tính.
+`DEL` and `UNLINK` do not allow selecting paths inside JSON. They also apply to other Redis data types, so **do not use them in place of subpath `JSON.DEL`** when the goal is only deleting one property.
 
-## 15. JSON.SET, JSON.GET và JSON.DEL qua một quy trình đầy đủ
+## 15. JSON.SET, JSON.GET, and JSON.DEL Across a Complete Lifecycle
 
-Sơ đồ trạng thái khái niệm:
+Conceptual state diagram:
 
 ~~~mermaid
 flowchart LR
-    A["Key chưa tồn tại"] -->|"JSON.SET key $ object"| B["Có tài liệu JSON"]
-    B -->|"JSON.SET key $.field value"| C["Đã cập nhật field"]
+    A["Key does not exist"] -->|"JSON.SET key $ object"| B["JSON document exists"]
+    B -->|"JSON.SET key $.field value"| C["Field updated"]
     C -->|"JSON.GET key $.field"| C
-    C -->|"JSON.DEL key $.field"| D["Document còn, field đã mất"]
-    D -->|"JSON.DEL key $"| E["Key không tồn tại"]
+    C -->|"JSON.DEL key $.field"| D["Document remains, field removed"]
+    D -->|"JSON.DEL key $"| E["Key does not exist"]
     B -->|"JSON.DEL key $"| E
 ~~~
 
-Thực hành có thể lặp lại trên key lab:
+Repeatable practice on a lab key:
 
 ~~~redis
 JSON.SET lab:json:lifecycle $ '{"id":101,"status":"draft","meta":{"source":"web"}}'
@@ -592,50 +592,50 @@ JSON.GET lab:json:lifecycle
 # (nil)
 ~~~
 
-Các ví dụ về JSONPath trong bài biểu diễn nội dung JSON sau khi serialize; `redis-cli` có thể hiển thị thêm dấu nháy/escape ở lớp phản hồi Redis. Khi tự động hóa test, nên parse JSON thay vì so sánh hình thức trang trí của CLI.
+The JSONPath examples in this lesson depict JSON content after serialization; `redis-cli` may display extra quotes/escapes at the Redis reply layer. When automating tests, parse the JSON rather than comparing CLI formatting decorations.
 
-## 16. Bảng kết quả và các lỗi cần phân biệt
+## 16. Result Table and Errors to Distinguish
 
-| Thao tác | Trường hợp bình thường | Trường hợp cần xử lý |
+| Operation | Normal case | Case requiring handling |
 |---|---|---|
-| `JSON.SET key $ value` | `OK` khi ghi root thành công | JSON không hợp lệ, sai kiểu key, sai path hoặc thiếu quyền |
-| `JSON.SET ... NX` | `OK` khi điều kiện thỏa | Nil khi điều kiện không thỏa |
-| `JSON.SET ... XX` | `OK` khi điều kiện thỏa | Nil khi điều kiện không thỏa |
-| `JSON.GET key` | Chuỗi phản hồi chứa JSON | Nil nếu key không tồn tại |
-| `JSON.GET key $.field` | Mảng các giá trị khớp | Thường là `[]` nếu JSONPath không khớp |
-| `JSON.DEL key $.field` | Số vị trí xóa, thường `1` | `0` nếu không có match |
-| `JSON.DEL key $` | `1` khi xóa root có tồn tại | `0` nếu không có root để xóa |
+| `JSON.SET key $ value` | `OK` when root write succeeds | Invalid JSON, wrong key type, invalid path, or missing permission |
+| `JSON.SET ... NX` | `OK` when condition holds | Nil when condition does not hold |
+| `JSON.SET ... XX` | `OK` when condition holds | Nil when condition does not hold |
+| `JSON.GET key` | Response string containing JSON | Nil if key does not exist |
+| `JSON.GET key $.field` | Array of matching values | Typically `[]` if JSONPath does not match |
+| `JSON.DEL key $.field` | Number of locations deleted, usually `1` | `0` if no match |
+| `JSON.DEL key $` | `1` when deleting an existing root | `0` if no root existed to delete |
 
-Cần phân biệt **phản hồi hợp lệ nhưng không thỏa điều kiện** với **lỗi Redis**. Ví dụ `JSON.SET ... NX` trả nil không giống lỗi `NOPERM`. Một JSON path không khớp cũng khác với giá trị JSON literal `null`.
+Distinguish **valid replies where a condition was not met** from **Redis errors**. For example, `JSON.SET ... NX` returning nil is not the same as a `NOPERM` error. Similarly, a non-matching JSON path differs from a JSON literal `null` value.
 
-## 17. TTL của cả tài liệu JSON
+## 17. TTL of the Entire JSON Document
 
-Redis quản lý expiry ở cấp **key**. Khi dùng RedisJSON:
+Redis manages expiration at the **key** level. When using RedisJSON:
 
 ~~~redis
 JSON.SET lab:json:session:42 $ '{"userId":42,"state":"active"}'
 EXPIRE lab:json:session:42 900
 TTL lab:json:session:42
-# Gần 900 giây
+# Approximately 900 seconds
 ~~~
 
-TTL áp dụng cho **toàn bộ khóa JSON**, không phải từng field `userId` hay `state`. Khi key hết hạn, không còn đọc được tài liệu JSON bằng `JSON.GET`.
+TTL applies to the **entire JSON key**, not individual fields like `userId` or `state`. When the key expires, the JSON document can no longer be read via `JSON.GET`.
 
-### JSON.SET không có EX như SET
+### JSON.SET Does Not Have EX Like SET
 
-Với String:
+With String:
 
 ~~~redis
 SET cache:user:42 '{"id":42}' EX 300
 ~~~
 
-lệnh `SET` có thể tạo String và TTL cùng một lần. Nhưng với JSON, không viết:
+the `SET` command can create the String and TTL in one shot. With JSON, do not write:
 
 ~~~text
-JSON.SET cache:user:42 $ '{"id":42}' EX 300   <-- không phải cú pháp JSON.SET
+JSON.SET cache:user:42 $ '{"id":42}' EX 300   <-- not valid JSON.SET syntax
 ~~~
 
-Hãy dùng `JSON.SET` rồi `EXPIRE`, hoặc thiết kế transaction/script khi yêu cầu cả hai cùng được thực thi như một đơn vị.
+Use `JSON.SET` followed by `EXPIRE`, or design a transaction/script when both must execute together as a unit.
 
 ~~~redis
 MULTI
@@ -644,45 +644,45 @@ EXPIRE lab:json:cache:42 300
 EXEC
 ~~~
 
-Lưu ý: Redis transaction đảm bảo các lệnh trong `EXEC` chạy liền nhau, nhưng **không tự rollback** thay đổi nếu một lệnh trong quá trình thực thi bị lỗi. Cần kiểm tra kết quả từng lệnh trong phản hồi `EXEC`. Trong ứng dụng quan trọng, nên xác thực payload, kiểu dữ liệu và tham số trước khi cập nhật.
+Note: a Redis transaction guarantees that commands inside `EXEC` run sequentially without interleaving, **but does not automatically roll back** prior changes if one command encounters an error during execution. Check the result of each command in the `EXEC` reply. In critical applications, validate payloads, data types, and parameters before updating.
 
-### Thay đổi JSON con có làm mất TTL không?
+### Does Modifying a Child JSON Value Lose TTL?
 
-Thao tác cập nhật một vị trí trong cùng tài liệu JSON thường **không tự làm mới hoặc xóa expiry** của khóa đang tồn tại. Vì thế:
+Updating a location within the same existing JSON document typically **does not automatically refresh or remove the expiration** of the existing key. Therefore:
 
 ~~~redis
 JSON.SET lab:json:session:42 $.state '"idle"'
 TTL lab:json:session:42
-# Vẫn là TTL còn lại, nếu key chưa hết hạn
+# Still the remaining TTL, if the key has not expired
 ~~~
 
-Nếu nghiệp vụ cần **sliding session**, thao tác cập nhật field và gia hạn TTL phải được thiết kế rõ ràng. Nếu key bị xóa rồi tái tạo bằng JSON.SET root, key mới không tự kế thừa TTL cũ; cần gán lại chính sách hết hạn.
+If business requirements call for a **sliding session**, field updates and TTL renewal must be designed explicitly. If a key is deleted and recreated with a root `JSON.SET`, the new key does not automatically inherit the old TTL; the expiration policy must be applied again.
 
-Không suy rằng “chỉ sửa JSON field” nghĩa là TTL sẽ tự gia hạn mỗi lần người dùng hoạt động.
+Do not assume “just editing a JSON field” means TTL automatically extends on every user action.
 
-## 18. Tính nguyên tử và nguy cơ mất cập nhật
+## 18. Atomicity and Lost-Update Risks
 
-Một lệnh `JSON.SET` đơn lẻ được Redis xử lý nguyên tử trên server. Tuy nhiên, chuỗi **JSON.GET → sửa ở Java → JSON.SET** gồm nhiều lệnh vẫn có race condition:
+A single `JSON.SET` command is processed atomically on the server by Redis. However, a **JSON.GET → modify in Java → JSON.SET** sequence spanning multiple commands still has a race condition:
 
 ~~~text
-Ban đầu: {"visits":10,"name":"An"}
+Initial: {"visits":10,"name":"An"}
 
 Client A: JSON.GET key -> visits 10, name An
 Client B: JSON.SET key $.name '"Binh"'
 Client A: JSON.SET key $ '{"visits":11,"name":"An"}'
 
-Kết quả: thay đổi name của B bị mất
+Result: B's name change is lost
 ~~~
 
-Nếu chỉ muốn cập nhật `visits`, đừng ghi đè root bằng snapshot cũ. Có thể dùng lệnh thao tác số JSON:
+If you only want to update `visits`, do not overwrite the root using a stale snapshot. You can use the JSON numeric command:
 
 ~~~redis
 JSON.NUMINCRBY lab:json:profile:42 $.visits 1
 ~~~
 
-Lệnh này thực hiện phép tăng theo path phía Redis thay vì tải và ghi lại toàn bộ object. Tuy nhiên, nó vẫn không tự kiểm tra mọi giới hạn nghiệp vụ (ví dụ visits không vượt quota) hoặc tự cập nhật các hệ thống ngoài Redis.
+This command performs the path increment server-side in Redis instead of downloading and rewriting the entire object. However, it still does not automatically enforce business limits (e.g., visits not exceeding a quota) or update external systems outside Redis.
 
-### Check rồi set vẫn có race
+### Check-Then-Set Still Races
 
 ~~~text
 Client A: JSON.GET key $.status -> ["pending"]
@@ -690,203 +690,203 @@ Client B: JSON.SET key $.status '"cancelled"'
 Client A: JSON.SET key $.status '"approved"'
 ~~~
 
-Client A có thể ghi `approved` sau khi B đã hủy, dù A trước đó chỉ muốn duyệt nếu trạng thái còn pending. Cần sử dụng một **thao tác điều kiện nguyên tử**: chẳng hạn `WATCH` + `MULTI/EXEC` với retry, hoặc Lua/Redis Function kiểm tra trường và ghi trong một lần chạy, tùy phiên bản và ràng buộc server.
+Client A can write `approved` after B already cancelled, even though A previously intended to approve only if the status was still `pending`. You need an **atomic conditional operation**: for instance, `WATCH` + `MULTI/EXEC` with retries, or a Lua script/Redis Function that checks the field and writes in one execution, depending on server version and constraints.
 
-`JSON.SET ... XX` không giải quyết trường hợp này vì field `status` có thể tồn tại ở cả hai trạng thái `pending` và `cancelled`.
+`JSON.SET ... XX` does not solve this case because the `status` field exists in both the `pending` and `cancelled` states.
 
-## 19. Khi nào dùng JSON.SET, khi nào dùng lệnh JSON chuyên biệt?
+## 19. When to Use JSON.SET vs. Specialized JSON Commands?
 
-| Nhu cầu | Lệnh phù hợp | Tại sao |
+| Need | Appropriate command | Why |
 |---|---|---|
-| Tạo cả tài liệu | `JSON.SET key $ value` | Gán root |
-| Thay một scalar đã xác định | `JSON.SET key $.field value` | Không ghi lại các field khác |
-| Thay một object con hoàn chỉnh | `JSON.SET key $.address object` | Thay **cả object con** |
-| Đọc một field | `JSON.GET key $.field` | Phản hồi nhỏ hơn toàn tài liệu |
-| Xóa field | `JSON.DEL key $.field` | Không xóa cả document |
-| Xóa toàn tài liệu | `JSON.DEL key $` hoặc `DEL key` | Xóa khóa |
-| Tăng số JSON | `JSON.NUMINCRBY` | Tránh read–modify–write bằng client |
-| Thêm phần tử vào mảng | `JSON.ARRAPPEND` | Không phải tự `JSON.GET` + thay root |
-| Hợp nhất object theo quy tắc merge | `JSON.MERGE` nếu hỗ trợ | Khác với thay toàn object bằng JSON.SET |
-| Truy vấn JSON theo chỉ mục trên nhiều key | Tính năng tìm kiếm/index của hệ thống phù hợp | JSON.GET chỉ đọc key xác định |
+| Create the entire document | `JSON.SET key $ value` | Sets the root |
+| Replace a specific scalar | `JSON.SET key $.field value` | Avoids rewriting other fields |
+| Replace a complete nested object | `JSON.SET key $.address object` | Replaces **the entire sub-object** |
+| Read a single field | `JSON.GET key $.field` | Smaller response than the whole document |
+| Delete a field | `JSON.DEL key $.field` | Does not delete the whole document |
+| Delete the entire document | `JSON.DEL key $` or `DEL key` | Deletes the key |
+| Increment a JSON number | `JSON.NUMINCRBY` | Avoids client-side read–modify–write |
+| Append an element to an array | `JSON.ARRAPPEND` | Avoids `JSON.GET` + replacing root |
+| Merge objects using merge rules | `JSON.MERGE` if supported | Differs from replacing the whole object with `JSON.SET` |
+| Query JSON by index across keys | Search/index capability of an appropriate system | `JSON.GET` only reads a specified key |
 
-Ví dụ thêm skill:
+Example adding a skill:
 
 ~~~redis
 JSON.ARRAPPEND lab:json:profile:42 $.skills '"docker"'
 ~~~
 
-Lệnh này thao tác mảng trực tiếp. Nếu không có JSON array ở path hoặc schema sai, phải xử lý lỗi/không khớp theo ngữ nghĩa lệnh; không được tự biến kiểu khác thành mảng tùy tiện.
+This command manipulates the array directly. If there is no JSON array at the path or the schema is wrong, handle the error/mismatch per command semantics; do not arbitrarily convert another type into an array.
 
-**Không phải lệnh JSON nào cũng xuất hiện trong mọi bản Redis có JSON.** Hãy xác nhận version/client khi dùng các lệnh nâng cao. Bài học tập trung vào ba lệnh nền tảng được giao; các lệnh bổ sung chỉ giúp chọn đúng thao tác.
+**Not every JSON command appears in every Redis release with JSON.** Verify version/client support when using advanced commands. This lesson focuses on the three assigned foundational commands; additional commands are noted only to help pick the right operation.
 
-## 20. JSON không thay thế kiểm tra schema ứng dụng
+## 20. JSON Does Not Replace Application Schema Validation
 
-RedisJSON hỗ trợ cú pháp JSON chuẩn, nhưng việc một payload là JSON hợp lệ **không đồng nghĩa** nó tuân theo schema nghiệp vụ.
+RedisJSON enforces valid JSON syntax, but a payload being valid JSON **does not mean** it complies with the business schema.
 
-Ví dụ:
+Example:
 
 ~~~json
 {"id": "42", "visits": -99, "active": "yes"}
 ~~~
 
-Đây có thể là JSON hợp lệ, nhưng ứng dụng kỳ vọng:
+This may be valid JSON, yet the application expects:
 
 ~~~json
 {"id": 42, "visits": 0, "active": true}
 ~~~
 
-Những khác biệt:
+Differences:
 
-- `id` dạng String thay vì number.
-- `visits` âm dù nghiệp vụ không chấp nhận.
-- `active` là String thay vì boolean.
+- `id` is a String instead of a number.
+- `visits` is negative even though business logic rejects negative counts.
+- `active` is a String instead of a boolean.
 
-Khi ghi tài liệu:
+When writing documents:
 
-1. Xác định schema và phiên bản schema.
-2. Kiểm tra field bắt buộc và kiểu JSON.
-3. Kiểm tra giới hạn số, độ dài String/mảng, số field và kích thước tổng.
-4. Không chấp nhận các field bất ngờ nếu chúng có thể gây rủi ro.
-5. Tổ chức migration khi đổi tên field hoặc đổi cấu trúc lồng nhau.
-6. Phân biệt JSON literal `null`, field thiếu và key thiếu.
+1. Define the schema and schema version.
+2. Validate required fields and JSON types.
+3. Validate numeric bounds, string/array lengths, field counts, and total size.
+4. Reject unexpected fields if they pose risks.
+5. Plan migrations when renaming fields or changing nested structures.
+6. Distinguish JSON literal `null`, missing fields, and missing keys.
 
-Có thể bổ sung `schemaVersion` trong object để hỗ trợ nhiều phiên bản client cùng đọc dữ liệu:
+You can include `schemaVersion` inside the object to support multiple client versions reading the data concurrently:
 
 ~~~redis
 JSON.SET lab:json:versioned $ '{"schemaVersion":1,"id":42,"state":"active"}'
 ~~~
 
-Nhưng một field `schemaVersion` tự nó không chặn ứng dụng cũ ghi đè dữ liệu của phiên bản mới. Vẫn cần cách kiểm soát luồng ghi, điều kiện phiên bản hoặc migration có giám sát.
+However, a `schemaVersion` field by itself does not stop legacy applications from overwriting newer-version data. You still need write-path controls, version conditions, or supervised migrations.
 
-## 21. Hiệu năng: JSON.GET theo path không phải miễn phí
+## 21. Performance: Path-Based JSON.GET Is Not Free
 
-Một lý do dùng RedisJSON là có thể đọc/cập nhật **một phần tài liệu**. Tuy nhiên, chi phí thực tế phụ thuộc:
+One reason to use RedisJSON is reading/updating **part of a document**. However, actual cost depends on:
 
-- Kích thước và độ sâu của object/mảng.
-- Đường dẫn được chọn là path cụ thể hay wildcard/đệ quy.
-- Số node khớp path và tổng byte kết quả.
-- Độ phức tạp của serialization JSON trong phản hồi.
-- CPU/memory của Redis, băng thông và client Java.
-- Tần suất cập nhật và số kết nối cùng truy cập.
+- Size and depth of objects/arrays.
+- Whether the chosen path is a specific path or wildcard/recursive.
+- Number of nodes matching the path and total response bytes.
+- Cost of serializing JSON in the response.
+- Redis CPU/memory, network bandwidth, and the Java client.
+- Update frequency and concurrent connections.
 
-Ví dụ, nếu tài liệu đơn hàng dài 2 MiB:
+For example, if an order document is 2 MiB:
 
 ~~~redis
 JSON.GET orders:42 $
 ~~~
 
-trả toàn bộ root dưới dạng mảng JSONPath, nên response vẫn lớn. Nếu ứng dụng chỉ cần trạng thái:
+returns the entire root inside a JSONPath array, so the response is still huge. If the application only needs the status:
 
 ~~~redis
 JSON.GET orders:42 $.status
 ~~~
 
-phản hồi có thể nhỏ hơn nhiều. **Không nên dùng JSON.GET key $ trước mọi thao tác chỉ để xác nhận dữ liệu còn tồn tại**; khi biết schema và key, hãy gọi thao tác cần thiết, xử lý lỗi và cache miss.
+the response can be much smaller. **Do not call `JSON.GET key $` before every operation just to verify data exists**; when you know the schema and key, issue the needed operation and handle errors and cache misses.
 
-### JSONPath đệ quy và wildcard
+### Recursive and Wildcard JSONPath
 
-Một path như `$..price` có thể khớp giá của rất nhiều object lồng nhau. Redis phải tìm các vị trí phù hợp và trả danh sách kết quả. Với tài liệu lớn hoặc mảng dài, việc truy vấn này có thể tốn CPU và tạo response đáng kể.
+A path like `$..price` can match prices across many deeply nested objects. Redis must find all matching locations and return the list of results. For large documents or long arrays, this query can consume significant CPU and produce a large response.
 
-Không cho client API tự ý gửi các biểu thức JSONPath phức tạp từ request không tin cậy nếu không có quota và kiểm soát chi phí.
+Do not allow API clients to submit arbitrary complex JSONPath expressions from untrusted requests without quotas and cost controls.
 
-### Bộ nhớ JSON khác String serialized
+### JSON Memory Differs From Serialized String Size
 
-RedisJSON lưu cấu trúc tài liệu theo biểu diễn nội bộ của nó. Một document JSON trong RedisJSON có overhead khác so với String chứa cùng văn bản JSON; không thể suy rằng “JSON.GET trả 2 KiB” nghĩa là Redis chỉ dùng đúng 2 KiB RAM.
+RedisJSON stores the document structure in its own internal representation. A JSON document in RedisJSON has different overhead than a String containing the same JSON text; never infer that “`JSON.GET` returns 2 KiB” means Redis uses exactly 2 KiB of RAM.
 
-Quan sát:
+Observe:
 
 ~~~redis
 MEMORY USAGE lab:json:profile:42
 INFO memory
 ~~~
 
-Ở những phiên bản hỗ trợ, `JSON.DEBUG MEMORY key` có thể cung cấp thông tin bộ nhớ liên quan tài liệu JSON; hãy kiểm tra khả năng hỗ trợ, cú pháp và ACL trên server thực tế.
+On supporting versions, `JSON.DEBUG MEMORY key` can provide memory details related to the JSON document; check support, syntax, and ACLs on the actual server.
 
-## 22. Khi nào nên chọn RedisJSON, String JSON hoặc Hash?
+## 22. When to Choose RedisJSON, String JSON, or Hash?
 
-| Đặc điểm | RedisJSON | String chứa JSON | Hash |
+| Characteristic | RedisJSON | String containing JSON | Hash |
 |---|---|---|---|
-| Dữ liệu lồng nhau | Tự nhiên, path tới object/mảng | Tự nhiên khi serialize, nhưng khó sửa phần nhỏ | Cần flatten hoặc tách trường |
-| Đọc một field | `JSON.GET ... $.field` | Thường phải GET rồi parse cả chuỗi | `HGET` |
-| Sửa một field | `JSON.SET path` | Thường phải serialize lại toàn object | `HSET` |
-| Thay toàn bộ object | `JSON.SET key $ value` | `SET key value` | Nhiều field/ghi lại |
-| Counter | `JSON.NUMINCRBY` | `INCR` nếu String là số, không phải JSON object | `HINCRBY` |
-| Truy cập mảng | JSONPath/JSON.ARR* | Deserialize cả mảng | Không phải cấu trúc mảng trực tiếp |
-| TTL | Cấp key | Cấp key | Cấp key |
-| Phụ thuộc tính năng bổ sung | **Có** | Không | Không |
-| Memory overhead | Phụ thuộc biểu diễn JSON | Phụ thuộc byte chuỗi | Phụ thuộc field/encoding |
+| Nested data | Natural, paths to objects/arrays | Natural when serialized, but hard to edit small parts | Must flatten or split fields |
+| Read one field | `JSON.GET ... $.field` | Usually `GET` then parse whole string | `HGET` |
+| Edit one field | `JSON.SET path` | Usually re-serialize entire object | `HSET` |
+| Replace whole object | `JSON.SET key $ value` | `SET key value` | Multiple fields/overwrite |
+| Counter | `JSON.NUMINCRBY` | `INCR` if String is numeric, not a JSON object | `HINCRBY` |
+| Array access | JSONPath/`JSON.ARR*` | Deserialize whole array | Not a direct array structure |
+| TTL | Key-level | Key-level | Key-level |
+| Depends on additional feature | **Yes** | No | No |
+| Memory overhead | Depends on JSON representation | Depends on string bytes | Depends on fields/encoding |
 
-### Hướng quyết định thực tế
+### Practical Decision Guide
 
-- Chọn **String JSON** nếu object nhỏ, ít thay đổi, thường đọc cả object và muốn tránh phụ thuộc tính năng JSON.
-- Chọn **Hash** nếu dữ liệu gần như phẳng, gồm nhiều field độc lập và có nhu cầu `HINCRBY`/`HGET`.
-- Chọn **RedisJSON** nếu dữ liệu thật sự lồng nhau, đọc/cập nhật theo path có giá trị và môi trường hỗ trợ.
-- Chọn **database hoặc object storage** làm nguồn chính nếu document rất lớn, cần transaction/phép truy vấn phức tạp hay có yêu cầu lưu bền khác Redis.
+- Choose **String JSON** if objects are small, rarely change, are usually read whole, and you want to avoid JSON capability dependencies.
+- Choose **Hash** if data is mostly flat, consists of independent fields, and benefits from `HINCRBY`/`HGET`.
+- Choose **RedisJSON** if data is genuinely nested, path-based reads/updates bring clear value, and the environment supports it.
+- Choose a **database or object storage** as the primary store if documents are huge, require transactions/complex queries, or have durability requirements beyond Redis.
 
-RedisJSON không tự giải quyết việc query theo mọi thuộc tính trên toàn bộ keyspace; nếu cần secondary index và tìm kiếm theo nội dung, phải thiết kế công cụ/index tương ứng và hiểu chi phí duy trì.
+RedisJSON does not solve querying by arbitrary attributes across the entire keyspace; if secondary indexes and content-based search are needed, design the appropriate index/query engine and account for maintenance costs.
 
-## 23. Redis Cluster và phạm vi tính nguyên tử
+## 23. Redis Cluster and Atomicity Scope
 
-`JSON.SET`, `JSON.GET` và `JSON.DEL` trên **một key** có thể được định tuyến bởi Redis Cluster tới node sở hữu hash slot của key đó. Một lệnh cập nhật một key là nguyên tử trên node xử lý lệnh.
+`JSON.SET`, `JSON.GET`, and `JSON.DEL` on **a single key** are routed by Redis Cluster to the node owning that key's hash slot. A single-key update command is atomic on the handling node.
 
-Nếu nghiệp vụ cần cập nhật **hai tài liệu** cùng lúc:
+If business logic needs to update **two documents** together:
 
 ~~~text
 JSON.SET order:42 $.status '"paid"'
 JSON.SET inventory:sku-1 $.stock 9
 ~~~
 
-hai lệnh độc lập không phải giao dịch. Trong Redis Cluster, transaction/script nhiều khóa còn có ràng buộc **cùng hash slot**.
+two independent commands are not a transaction. In Redis Cluster, multi-key transactions/scripts also require **the same hash slot**.
 
-Ví dụ hash tag:
+Hash tag example:
 
 ~~~text
 order:{checkout-42}:detail
 order:{checkout-42}:payment
 ~~~
 
-Hai khóa có cùng tag `{checkout-42}` thuộc cùng slot, hỗ trợ một số thao tác đa khóa theo giới hạn Redis Cluster. Nhưng đưa quá nhiều key nóng vào cùng tag có thể tạo **hot shard**. Và ngay cả transaction Redis cũng không commit nguyên tử cùng một database SQL hay dịch vụ thanh toán bên ngoài.
+Two keys sharing the `{checkout-42}` tag map to the same slot, enabling certain multi-key operations within Redis Cluster constraints. However, putting too many hot keys under the same tag can create a **hot shard**. And even a Redis transaction does not commit atomically with a SQL database or an external payment service.
 
-### Replication và persistence
+### Replication and Persistence
 
-Redis primary có thể xác nhận một lệnh JSON đã xử lý trước khi các replica nhìn thấy thay đổi. Persistence RDB/AOF và failover có các chính sách riêng; **`OK` từ JSON.SET không chứng minh ghi đã được fsync trên mọi node**.
+A Redis primary may acknowledge a JSON command before replicas have received the change. RDB/AOF persistence and failover have their own policies; **`OK` from `JSON.SET` does not prove the write has been fsynced on every node**.
 
-Nếu Redis chỉ làm cache, cần xử lý cache miss và tái tạo dữ liệu. Nếu RedisJSON là nguồn dữ liệu chính, cần chính sách backup/restore, replication, persistence và độ mất dữ liệu chấp nhận được.
+If Redis is purely a cache, handle cache misses and data reconstruction. If RedisJSON is a primary data store, define backup/restore, replication, persistence, and acceptable data-loss tolerances.
 
-## 24. ACL, xác thực và bảo vệ dữ liệu JSON
+## 24. ACL, Authentication, and Protecting JSON Data
 
-Một tài liệu JSON có thể chứa email, số điện thoại hoặc metadata nhạy cảm. Nếu API chỉ cần field `status`, đừng luôn trả toàn bộ root JSON về ứng dụng hoặc ghi vào log.
+A JSON document may contain emails, phone numbers, or sensitive metadata. If an API only needs the `status` field, avoid returning the entire root JSON to the application or writing it to logs.
 
-Các biện pháp cần xem xét:
+Measures to consider:
 
-- Dùng **ACL** và key patterns để giới hạn dịch vụ nào được thao tác khóa JSON.
-- Hạn chế quyền gọi các lệnh ghi/xóa; một tài khoản chỉ đọc không cần `JSON.SET` hoặc `JSON.DEL`.
-- Kiểm soát path ở tầng ứng dụng; Redis ACL key pattern không tự tạo phân quyền cho từng **JSON field**.
-- Sử dụng TLS, cấu hình mạng, secret manager và nguyên tắc quyền tối thiểu.
-- Không ghi JSON payload nhạy cảm vào log HTTP hoặc thông báo lỗi.
-- Kiểm tra giới hạn kích thước, chiều sâu, số lượng field, độ dài mảng và tần suất truy vấn.
-- Xác thực ownership/tenant trước khi xây key và thực hiện JSON.DEL.
+- Use **ACLs** and key patterns to restrict which services can operate on JSON keys.
+- Restrict write/delete commands; a read-only account does not need `JSON.SET` or `JSON.DEL`.
+- Enforce path controls in the application layer; Redis ACL key patterns do not automatically provide per-**JSON-field** authorization.
+- Use TLS, network controls, a secret manager, and least-privilege principles.
+- Do not log sensitive JSON payloads in HTTP logs or error messages.
+- Validate limits on size, depth, field count, array length, and query frequency.
+- Verify ownership/tenant before constructing keys and calling `JSON.DEL`.
 
-### Một số lỗi thường gặp
+### Common Errors
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Bước kiểm tra |
+| Symptom | Possible cause | Inspection step |
 |---|---|---|
-| `unknown command 'JSON.SET'` | Redis không hỗ trợ JSON hoặc chức năng chưa khả dụng | Kiểm tra server/phiên bản, `COMMAND INFO JSON.SET` |
-| `NOAUTH` | Kết nối chưa xác thực | Cấu hình AUTH/HELLO và secret |
-| `NOPERM` | ACL thiếu quyền lệnh hoặc key | User ACL, key pattern, quyền tối thiểu |
-| `WRONGTYPE` | Cùng key đang lưu String/Hash thay vì JSON | `TYPE key`, migration, namespace |
-| JSON parse error | `value` không phải JSON hợp lệ | Serialize JSON đúng chuẩn; kiểm tra escape |
-| `JSON.SET ... NX` trả nil | Vị trí được chọn đã tồn tại | Đọc trạng thái/path hoặc xử lý idempotency |
-| `JSON.GET ... $.field` trả `[]` | Path không có match | Kiểm tra schema, path, phiên bản dữ liệu |
-| `JSON.DEL` trả `0` | Không có vị trí phù hợp để xóa | Phân biệt key thiếu với path thiếu |
-| JSON.DEL xóa cả key | Truyền `$` hoặc bỏ path | Kiểm soát API delete và path allowlist |
-| JSON field sai sau cập nhật | Ghi đè object cha hoặc race giữa client | Truy cập đúng path; kiểm soát concurrency |
+| `unknown command 'JSON.SET'` | Redis does not support JSON or feature is unavailable | Check server/version, `COMMAND INFO JSON.SET` |
+| `NOAUTH` | Unauthenticated connection | Configure AUTH/HELLO and secrets |
+| `NOPERM` | ACL lacks command or key permission | ACL user, key pattern, least privilege |
+| `WRONGTYPE` | Same key stores String/Hash instead of JSON | `TYPE key`, migration, namespace |
+| JSON parse error | `value` is not valid JSON | Serialize valid JSON; check escaping |
+| `JSON.SET ... NX` returns nil | Target location already exists | Read state/path or handle idempotency |
+| `JSON.GET ... $.field` returns `[]` | Path has no match | Check schema, path, data version |
+| `JSON.DEL` returns `0` | No matching location to delete | Distinguish missing key from missing path |
+| `JSON.DEL` deletes the entire key | Passed `$` or omitted path | Control delete API and path allowlist |
+| JSON field wrong after update | Overwrote parent object or client race | Target exact path; control concurrency |
 
-Không dùng `FLUSHDB` hoặc xóa key tùy tiện để sửa lỗi `WRONGTYPE`. Nếu key chứa dữ liệu có thẩm quyền, cần kế hoạch migrate hoặc khôi phục rõ ràng.
+Never run `FLUSHDB` or arbitrarily delete keys to fix a `WRONGTYPE` error. If keys contain authoritative data, establish a clear migration or recovery plan.
 
-## 25. Java Lettuce: gửi lệnh RedisJSON bằng giao thức Redis
+## 25. Java Lettuce: Sending RedisJSON Commands via the Redis Protocol
 
-Trong ứng dụng Java, cần thư viện client hỗ trợ JSON hoặc cho phép gửi **module/custom commands**. Lettuce cung cấp cơ chế gửi lệnh tùy biến qua `ProtocolKeyword` và `dispatch`. Ví dụ sau minh họa ba lệnh trên một Redis standalone thử nghiệm, dùng tên key trong namespace `lab:json:`.
+In Java applications, you need a client library with JSON support or support for sending **module/custom commands**. Lettuce provides a custom command mechanism via `ProtocolKeyword` and `dispatch`. The example below demonstrates the three commands on a standalone test Redis instance using keys in the `lab:json:` namespace.
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -941,7 +941,7 @@ public class RedisJsonCommandsDemo {
             );
             System.out.println("Name JSON: " + nameJson);
 
-            // JSON.DEL key $.city -> số vị trí đã xóa
+            // JSON.DEL key $.city -> number of deleted locations
             Long deleted = redis.dispatch(
                 JsonCommand.DEL,
                 new IntegerOutput<>(codec),
@@ -955,21 +955,21 @@ public class RedisJsonCommandsDemo {
 }
 ~~~
 
-Ví dụ minh họa giao diện lệnh tùy biến thông dụng của Lettuce; **cần kiểm tra API chính xác với phiên bản Lettuce trong dự án** và server Redis đang chạy. Khi dùng RedisJSON thường xuyên, thư viện/extension có API JSON chuyên biệt hoặc một lớp repository với serializer/JSON mapper thống nhất có thể giúp giảm lỗi xử lý JSONPath.
+The example illustrates Lettuce's standard custom-command interface; **verify exact APIs against your project's Lettuce version** and running Redis server. When using RedisJSON heavily, a library/extension with dedicated JSON APIs or a repository layer with a unified serializer/JSON mapper can reduce JSONPath handling mistakes.
 
-### Những điểm cần bảo vệ trong Java
+### Safeguards Needed in Java
 
-1. Không ghép JSON bằng String concatenation từ dữ liệu người dùng; dùng Jackson hoặc thư viện JSON thích hợp để serialize và validate.
-2. Phải parse `JSON.GET key $.name` như **JSON array**, không coi kết quả là chuỗi `An` trực tiếp.
-3. Phải xử lý phản hồi nil khi key thiếu, và `[]` khi path không khớp.
-4. Không lấy path trực tiếp từ request chưa kiểm tra để gửi vào `JSON.DEL`.
-5. Dùng ACL/TLS, timeout, retry có kiểm soát, và không hard-code password.
-6. Với Redis Cluster, kết nối đến đúng topology; các transaction/script nhiều key phải tuân thủ ràng buộc slot.
-7. Không retry mù quáng thao tác không idempotent hoặc thao tác có điều kiện phức tạp sau timeout; phải biết trạng thái cuối và quy tắc nghiệp vụ.
+1. Do not build JSON via string concatenation from user input; use Jackson or a proper JSON library to serialize and validate.
+2. Parse `JSON.GET key $.name` as a **JSON array**; do not treat the result directly as the string `An`.
+3. Handle nil replies when the key is missing and `[]` when the path does not match.
+4. Never pass unvalidated paths directly from requests into `JSON.DEL`.
+5. Use ACL/TLS, timeouts, bounded retries, and never hard-code passwords.
+6. With Redis Cluster, connect using cluster-aware topology; multi-key transactions/scripts must obey slot constraints.
+7. Never blindly retry non-idempotent or complex conditional operations after a timeout; know the final state and business rules.
 
-## 26. Case study: cấu hình giao diện của người dùng
+## 26. Case Study: User Interface Preferences
 
-Giả sử một dịch vụ Java quản lý giao diện:
+Suppose a Java service manages UI settings:
 
 ~~~json
 {
@@ -986,18 +986,18 @@ Giả sử một dịch vụ Java quản lý giao diện:
 }
 ~~~
 
-### Thiết kế ban đầu bằng String
+### Initial String-based design
 
 ~~~text
 GET ui:42:preferences
-parse JSON thành object Java
+parse JSON into Java object
 preferences.theme = "light"
 SET ui:42:preferences newJson
 ~~~
 
-Hai request cùng thực hiện cách này có thể ghi đè lẫn nhau, kể cả khi chỉ sửa hai trường khác nhau. Ngoài ra, `SET` không kèm tùy chọn expiry có thể làm mất TTL cũ của cache.
+Two concurrent requests following this flow can overwrite each other, even when editing two different fields. Moreover, `SET` without expiry options can wipe out the cache's prior TTL.
 
-### Thiết kế RedisJSON
+### RedisJSON design
 
 ~~~redis
 JSON.SET lab:json:ui:42 $ '{"userId":42,"preferences":{"theme":"dark","language":"vi","notifications":{"email":true,"push":false}},"lastUpdated":"2026-11-29T08:00:00Z"}'
@@ -1014,17 +1014,17 @@ JSON.DEL lab:json:ui:42 $.preferences.notifications.push
 # (integer) 1
 ~~~
 
-Ưu điểm: thay đổi đúng một path, tránh việc phải ghi lại toàn bộ object khi cập nhật field nhỏ. Tuy nhiên:
+Advantages: changes only one path, avoiding rewriting the entire object on small field updates. However:
 
-- Nếu client cần “chỉ đổi theme nếu version không đổi”, `JSON.SET` thông thường chưa đủ; cần CAS/transaction/script.
-- Nếu cấu hình là dữ liệu chính, phải chọn nguồn lưu trữ và độ bền phù hợp; RedisJSON có thể là cache hoặc nguồn chính tùy kiến trúc.
-- Nếu `preferences.notifications` bị thay bằng scalar do bug, các path con sẽ không còn hoạt động.
-- Khi xóa field, API cần biết rõ “đưa về mặc định” khác với “field không tồn tại”.
-- Nếu UI cần toàn bộ preferences mỗi lần, `JSON.GET key $.preferences` có thể đơn giản và đủ hiệu quả, không cần chia thành hàng chục request.
+- If the client needs “change theme only if version is unchanged”, standard `JSON.SET` is not enough; use CAS/transactions/scripts.
+- If settings are primary data, pick appropriate storage and durability; RedisJSON may serve as cache or primary store depending on architecture.
+- If `preferences.notifications` gets replaced with a scalar due to a bug, subpaths will stop working.
+- When deleting a field, the API must clearly understand “reset to default” vs. “field does not exist”.
+- If the UI always needs the entire `preferences` object, `JSON.GET key $.preferences` may be simple and efficient enough without splitting into dozens of requests.
 
-## 27. Bài thực hành 1 — Tạo và đọc toàn bộ JSON
+## 27. Exercise 1 — Creating and Reading the Whole JSON Document
 
-Trên Redis có JSON, chạy:
+On a JSON-enabled Redis, run:
 
 ~~~redis
 JSON.SET lab:json:exercise:1 $ '{"id":1,"name":"Mai","active":true,"points":15}'
@@ -1032,11 +1032,11 @@ JSON.GET lab:json:exercise:1
 JSON.GET lab:json:exercise:1 $
 ~~~
 
-**Câu hỏi:** vì sao hai lệnh GET không nhất thiết có cùng cấu trúc JSON ngoài cùng?
+**Question:** why do the two `GET` commands not necessarily share the same outermost JSON structure?
 
-**Đáp án gợi ý:** khi không truyền path, Redis trả toàn bộ JSON document; khi truyền JSONPath `$`, Redis trả một **mảng kết quả path**, thường chứa một document root.
+**Suggested answer:** when no path is passed, Redis returns the entire JSON document; when JSONPath `$` is passed, Redis returns a **path result array**, typically containing one root document.
 
-## 28. Bài thực hành 2 — Phân biệt scalar và JSONPath array
+## 28. Exercise 2 — Distinguishing Scalar and JSONPath Array
 
 ~~~redis
 JSON.SET lab:json:exercise:2 $ '{"name":"Lan","colors":["red","blue"]}'
@@ -1047,18 +1047,18 @@ JSON.GET lab:json:exercise:2 $.colors
 JSON.GET lab:json:exercise:2 $.colors[*]
 ~~~
 
-**Kỳ vọng:**
+**Expected:**
 
-| Path | Nội dung JSON của response |
+| Path | JSON content of response |
 |---|---|
 | `.name` | `"Lan"` |
 | `$.name` | `["Lan"]` |
 | `$.colors` | `[["red","blue"]]` |
 | `$.colors[*]` | `["red","blue"]` |
 
-**Câu hỏi mở:** nếu Java mapper đang parse response thành `String` khi dùng `.name`, cần đổi kiểu parse thế nào khi chuyển sang `$.name`?
+**Open question:** if a Java mapper currently parses the response as `String` when using `.name`, how must parsing change when switching to `$.name`?
 
-## 29. Bài thực hành 3 — Cập nhật đúng một field
+## 29. Exercise 3 — Updating Exactly One Field
 
 ~~~redis
 JSON.SET lab:json:exercise:3 $ '{"name":"An","profile":{"city":"Hue","country":"VN"}}'
@@ -1066,18 +1066,18 @@ JSON.SET lab:json:exercise:3 $.profile.city '"Ha Noi"'
 JSON.GET lab:json:exercise:3 $.profile
 ~~~
 
-**Kỳ vọng:** object profile có `city = "Ha Noi"` và vẫn giữ `country = "VN"`.
+**Expected:** the `profile` object has `city = "Ha Noi"` and still keeps `country = "VN"`.
 
-Thử thay cả object:
+Try replacing the whole object:
 
 ~~~redis
 JSON.SET lab:json:exercise:3 $.profile '{"city":"Da Lat"}'
 JSON.GET lab:json:exercise:3 $.profile
 ~~~
 
-**Kỳ vọng:** `country` biến mất vì object profile bị thay, không phải được merge. Giải thích vì sao một thao tác sửa field nhỏ nên dùng đúng path thay vì ghi đè object cha.
+**Expected:** `country` disappears because the `profile` object was replaced, not merged. Explain why small field edits should target the exact path rather than overwriting the parent object.
 
-## 30. Bài thực hành 4 — NX, XX và key thiếu
+## 30. Exercise 4 — NX, XX, and Missing Key
 
 ~~~redis
 JSON.SET lab:json:exercise:4 $ '{"mode":"new"}' NX
@@ -1086,17 +1086,17 @@ JSON.SET lab:json:exercise:4 $ '{"mode":"updated"}' XX
 JSON.GET lab:json:exercise:4 $.mode
 ~~~
 
-**Kỳ vọng khi khóa ban đầu chưa tồn tại:** lần đầu trả `OK`; lần NX thứ hai trả nil; lần XX trả `OK`; mode cuối là `updated`.
+**Expected when the key initially does not exist:** the first returns `OK`; the second `NX` returns nil; `XX` returns `OK`; final `mode` is `updated`.
 
-Trường hợp khóa thiếu:
+Missing key case:
 
 ~~~redis
 JSON.SET lab:json:exercise:4:missing $ '{"mode":"x"}' XX
 ~~~
 
-**Kỳ vọng:** trả nil. `XX` không tạo root mới khi khóa không tồn tại.
+**Expected:** returns nil. `XX` does not create a new root when the key does not exist.
 
-## 31. Bài thực hành 5 — Xóa field, xóa phần tử mảng, xóa root
+## 31. Exercise 5 — Deleting Fields, Array Elements, and Root
 
 ~~~redis
 JSON.SET lab:json:exercise:5 $ '{"name":"An","meta":{"source":"api"},"tags":["a","b","c"]}'
@@ -1108,11 +1108,11 @@ JSON.DEL lab:json:exercise:5 $
 EXISTS lab:json:exercise:5
 ~~~
 
-**Kỳ vọng:** xóa `source` làm `meta` thành object rỗng; xóa index 1 làm tags thành `["a","c"]`; cuối cùng xóa root khiến key không tồn tại.
+**Expected:** deleting `source` turns `meta` into an empty object; deleting index 1 makes `tags` `["a","c"]`; finally deleting root causes the key to no longer exist.
 
-**Câu hỏi:** tại sao route HTTP `DELETE /profile/{id}/field` không được truyền path rỗng xuống `JSON.DEL key`? Vì có thể xóa **cả document** thay vì field dự kiến.
+**Question:** why must HTTP route `DELETE /profile/{id}/field` never pass an empty path down to `JSON.DEL key`? Because it can delete **the entire document** instead of the intended field.
 
-## 32. Bài thực hành 6 — Key thiếu, field thiếu và null
+## 32. Exercise 6 — Missing Key, Missing Field, and Null
 
 ~~~redis
 JSON.SET lab:json:exercise:6 $ '{"nickname":null,"active":false}'
@@ -1121,15 +1121,15 @@ JSON.GET lab:json:exercise:6 $.missingField
 JSON.GET lab:json:exercise:6:missing $.nickname
 ~~~
 
-**Kỳ vọng:**
+**Expected:**
 
-- Field nickname có giá trị JSON literal `null` nên JSONPath trả dạng `[null]`.
-- Field `missingField` không có match nên trả mảng `[]`.
-- Key `lab:json:exercise:6:missing` không tồn tại nên Redis trả nil.
+- The `nickname` field has JSON literal `null`, so JSONPath returns `[null]`.
+- Field `missingField` has no match, so it returns `[]`.
+- Key `lab:json:exercise:6:missing` does not exist, so Redis returns nil.
 
-Viết pseudocode Java phân biệt ba trường hợp để không âm thầm thay dữ liệu bằng giá trị mặc định sai.
+Write Java pseudocode distinguishing all three cases so data is never silently replaced with an incorrect default value.
 
-## 33. Bài thực hành 7 — TTL và cập nhật field
+## 33. Exercise 7 — TTL and Field Updates
 
 ~~~redis
 JSON.SET lab:json:exercise:7 $ '{"value":1,"status":"active"}'
@@ -1139,9 +1139,9 @@ JSON.SET lab:json:exercise:7 $.status '"idle"'
 TTL lab:json:exercise:7
 ~~~
 
-**Kỳ vọng:** TTL giảm theo thời gian; sửa một field không tự gia hạn về 120 giây. Hãy giải thích sự khác biệt giữa **cache có thời hạn cố định** và **session có thời hạn trượt**.
+**Expected:** TTL decreases over time; updating a field does not automatically reset it to 120 seconds. Explain the difference between a **fixed-expiry cache** and a **sliding-expiration session**.
 
-Thử tạo một key JSON mới và dùng:
+Try creating a new JSON key and using:
 
 ~~~redis
 MULTI
@@ -1150,14 +1150,14 @@ EXPIRE lab:json:exercise:7b 60
 EXEC
 ~~~
 
-**Câu hỏi:** vì sao transaction được dùng để gộp hai lệnh, nhưng vẫn cần kiểm tra lỗi của từng lệnh trong kết quả `EXEC`?
+**Question:** why is a transaction used to combine the two commands, yet you must still check each command's error in the `EXEC` reply?
 
-## 34. Bài thực hành 8 — Phát hiện race condition
+## 34. Exercise 8 — Detecting a Race Condition
 
-Hai worker cùng cập nhật document:
+Two workers update the same document concurrently:
 
 ~~~text
-Ban đầu: {"stock":10,"status":"available"}
+Initial: {"stock":10,"status":"available"}
 
 Worker A:
   JSON.GET key -> stock=10
@@ -1169,56 +1169,56 @@ Worker A:
   JSON.SET key $ '{"stock":9,"status":"available"}'
 ~~~
 
-**Câu hỏi:** dữ liệu nào bị mất và cách sửa?
+**Question:** which data is lost and how can this be fixed?
 
-**Đáp án gợi ý:** A vô tình làm mất thay đổi `status="disabled"` của B vì ghi lại root từ snapshot cũ. Có thể cập nhật đúng field `stock` bằng lệnh số phù hợp, và với quy tắc “chỉ giảm tồn kho khi còn hàng và status available”, dùng thao tác kiểm tra–cập nhật nguyên tử phù hợp hoặc nguồn database có transaction nghiệp vụ.
+**Suggested answer:** A accidentally loses B's `status="disabled"` change by rewriting root from an old snapshot. You can update just the `stock` field using an appropriate numeric command, and for rules like “only decrement stock when available and status is available”, use an appropriate atomic check-and-update operation or a database source with business transactions.
 
-## 35. Những nhầm lẫn thường gặp
+## 35. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “SET key bằng JSON string rồi JSON.GET được luôn.” | Redis String và tài liệu RedisJSON là các kiểu lưu trữ khác nhau. |
-| “JSON.SET không cần server hỗ trợ JSON.” | Cần RedisJSON hoặc bản Redis có tính năng JSON tương thích. |
-| “JSON.SET key $.address object sẽ merge mọi field.” | Nó **thay giá trị tại path**; field cũ trong object có thể mất. |
-| “JSON.SET tự tạo mọi object cha bị thiếu.” | Phải có đường dẫn cha có thể gán; không tự động tạo cả cây tùy ý. |
-| “NX/XX kiểm tra trạng thái nghiệp vụ.” | Chúng chỉ kiểm tra điều kiện tồn tại của vị trí được chọn, không kiểm tra version/giá trị tùy ý. |
-| “JSON.GET key $.name trả một String đơn.” | JSONPath `$` thường trả **mảng match**, ví dụ `["An"]`. |
-| “Path `.name` và `$.name` có response giống nhau.” | Legacy path và JSONPath có cách đóng gói kết quả khác nhau. |
-| “JSON.GET path không có = key không tồn tại.” | Key thiếu thường nil, JSONPath không match thường `[]`. |
-| “JSON null nghĩa là Redis nil.” | Literal JSON `null` khác với không có khóa. |
-| “JSON.DEL key không có path thì không làm gì.” | Bỏ path có thể **xóa root và cả key**. |
-| “JSON.DEL $.items[1] xóa item mang ID=1.” | Nó xóa phần tử tại **chỉ số mảng 1 hiện tại**. |
-| “JSON.DEL luôn xóa đúng một vị trí.” | Path có thể khớp nhiều vị trí; kết quả là số vị trí được xóa. |
-| “JSON.SET có thể nhận EX 60 như SET.” | JSON.SET không có bộ tùy chọn TTL như Redis SET; quản lý expiry riêng. |
-| “Cập nhật một JSON field tự gia hạn TTL.” | TTL thuộc key, không tự trượt mỗi lần sửa path. |
-| “JSON.GET rồi JSON.SET bảo đảm không có lost update.” | Hai lệnh riêng có race khi nhiều client. |
-| “RedisJSON tự kiểm tra đầy đủ schema nghiệp vụ.” | JSON hợp lệ không đồng nghĩa tuân thủ schema/giá trị nghiệp vụ. |
-| “JSON.GET path chắc chắn rẻ trong mọi tài liệu.” | Wildcard, object sâu và response lớn vẫn tốn CPU/băng thông. |
-| “Đã có RedisJSON thì không cần Hash hay String.” | Chọn cấu trúc theo thao tác, overhead, schema và yêu cầu vận hành. |
+| “`SET` a key with a JSON string and you can immediately `JSON.GET` it.” | Redis String and RedisJSON document are different storage types. |
+| “`JSON.SET` does not require server JSON support.” | Requires RedisJSON or a Redis build with compatible JSON features. |
+| “`JSON.SET key $.address object` merges all fields.” | It **replaces the value at the path**; existing fields in the object can be lost. |
+| “`JSON.SET` automatically creates all missing parent objects.” | An assignable parent path must exist; it does not build arbitrary nested trees automatically. |
+| “`NX/XX` validate business state.” | They only check existence conditions at the selected location, not arbitrary versions or values. |
+| “`JSON.GET key $.name` returns a single String.” | JSONPath `$` usually returns a **match array**, e.g., `["An"]`. |
+| “Paths `.name` and `$.name` have identical responses.” | Legacy paths and JSONPath package results differently. |
+| “`JSON.GET` missing path = key does not exist.” | Missing key is usually nil; non-matching JSONPath is usually `[]`. |
+| “JSON null means Redis nil.” | Literal JSON `null` is distinct from an absent key. |
+| “`JSON.DEL key` without a path does nothing.” | Omitting the path can **delete root and the entire key**. |
+| “`JSON.DEL $.items[1]` deletes the item with ID=1.” | It deletes the element at **current array index 1**. |
+| “`JSON.DEL` always deletes exactly one location.” | A path can match multiple locations; the return value is the count of deleted locations. |
+| “`JSON.SET` accepts `EX 60` like `SET`.” | `JSON.SET` does not share Redis `SET` TTL options; manage expiration separately. |
+| “Updating a JSON field automatically extends TTL.” | TTL belongs to the key and does not slide automatically on path edits. |
+| “`JSON.GET` followed by `JSON.SET` prevents lost updates.” | Two separate commands race under multiple clients. |
+| “RedisJSON automatically validates full business schemas.” | Valid JSON does not imply compliance with business schemas or values. |
+| “`JSON.GET path` is guaranteed cheap on every document.” | Wildcards, deep objects, and large responses still cost CPU and bandwidth. |
+| “With RedisJSON, Hash and String are never needed.” | Choose the structure based on operations, overhead, schema, and operational needs. |
 
-## 36. Checklist triển khai JSON an toàn trong ứng dụng
+## 36. Checklist for Safe JSON Usage in Applications
 
-- [ ] Server Redis đang dùng thực sự hỗ trợ `JSON.SET`/`JSON.GET`/`JSON.DEL`?
-- [ ] Namespace phân biệt rõ tài liệu RedisJSON và String chứa JSON?
-- [ ] Chọn nhất quán đường dẫn JSONPath `$` hay legacy `.`, có test hình dạng kết quả?
-- [ ] Payload đưa vào JSON.SET được serialize đúng JSON, không ghép chuỗi tùy ý?
-- [ ] Field/root có schema, version và giới hạn kích thước/độ sâu?
-- [ ] Khi cập nhật object cha, đã hiểu thao tác là **replace** chứ không tự merge?
-- [ ] Có xử lý key thiếu, field thiếu và JSON literal null thành ba trường hợp khác nhau?
-- [ ] Có xử lý phản hồi `OK`/nil của NX/XX và số vị trí được xóa của JSON.DEL?
-- [ ] API xóa field có chặn path rỗng/`$` hoặc wildcard không được phép?
-- [ ] Khi xóa phần tử mảng, có tránh phụ thuộc index đã lỗi thời vì thao tác đồng thời?
-- [ ] Nếu ứng dụng cần counter hoặc append mảng, đã cân nhắc lệnh JSON chuyên biệt?
-- [ ] Nếu cần kiểm tra trạng thái/version trước khi ghi, đã gộp điều kiện và cập nhật vào cơ chế nguyên tử?
-- [ ] TTL của toàn document có được đặt và duy trì theo chính sách cache/session không?
-- [ ] Redis ACL/TLS và phân quyền ứng dụng có bảo vệ được key và path nhạy cảm?
-- [ ] Redis Cluster có được định tuyến đúng, và thao tác đa khóa có cùng slot nếu cần?
-- [ ] Có theo dõi RAM, response size, p95/p99 latency, error rate và các path truy vấn nặng?
-- [ ] Nếu Redis là nguồn dữ liệu chính, đã thiết kế persistence, replication, backup và khôi phục?
-- [ ] Nếu Redis là cache, có fallback và cách tái tạo khi key bị eviction hoặc hết hạn?
+- [ ] Does the Redis server actually support `JSON.SET`/`JSON.GET`/`JSON.DEL`?
+- [ ] Do namespaces clearly separate RedisJSON documents from Strings containing JSON?
+- [ ] Have you consistently chosen JSONPath `$` or legacy `.`, with response-shape tests?
+- [ ] Are payloads passed to `JSON.SET` serialized as valid JSON without ad-hoc string concatenation?
+- [ ] Do fields/roots have schemas, versions, and size/depth limits?
+- [ ] When updating parent objects, is it understood that the operation is **replace**, not auto-merge?
+- [ ] Are missing key, missing field, and JSON literal null handled as three distinct cases?
+- [ ] Are `OK`/nil replies from `NX`/`XX` and deleted-location counts from `JSON.DEL` handled properly?
+- [ ] Does the field-deletion API block empty paths, `$`, or unauthorized wildcards?
+- [ ] When deleting array elements, do you avoid relying on stale indexes across concurrent operations?
+- [ ] If the application needs counters or array appends, have specialized JSON commands been considered?
+- [ ] If state/version must be checked before writing, are the check and update combined into an atomic mechanism?
+- [ ] Is the whole document's TTL set and maintained according to cache/session policy?
+- [ ] Do Redis ACL/TLS and application authorization protect sensitive keys and paths?
+- [ ] Is Redis Cluster routing handled properly, and do multi-key operations share a slot where required?
+- [ ] Are RAM, response size, p95/p99 latency, error rates, and heavy query paths monitored?
+- [ ] If Redis is the primary data store, are persistence, replication, backups, and recovery designed?
+- [ ] If Redis is a cache, are fallback and rebuild flows in place when keys are evicted or expire?
 
-## 37. Tổng kết
+## 37. Summary
 
-`JSON.SET`, `JSON.GET` và `JSON.DEL` cho phép Redis thao tác **tài liệu JSON có cấu trúc**: tạo hoặc cập nhật giá trị theo path, đọc toàn bộ hoặc một phần, và xóa field/phần tử/root. Điểm kỹ thuật quan trọng nhất là phân biệt **RedisJSON với String JSON**, hiểu JSONPath `$` khác legacy `.`, và nhớ rằng một path có thể khớp **một hoặc nhiều giá trị**.
+`JSON.SET`, `JSON.GET`, and `JSON.DEL` enable Redis to manipulate **structured JSON documents**: creating or updating values by path, reading whole documents or parts, and deleting fields/elements/roots. The most critical technical points are distinguishing **RedisJSON from String JSON**, understanding how JSONPath `$` differs from legacy `.`, and remembering that a path can match **one or multiple values**.
 
-Trong hệ thống Java, JSONPath giúp giảm việc tải–sửa–ghi lại toàn bộ object khi chỉ thay đổi một trường, nhưng không tự loại bỏ race condition giữa nhiều lệnh, không tự xác thực schema nghiệp vụ và không tự gia hạn TTL. Để sử dụng an toàn cần kết hợp **đường dẫn được kiểm soát, serializer đúng chuẩn, điều kiện cập nhật nguyên tử, chính sách expiry, ACL/TLS, đo hiệu năng và chiến lược persistence/replication**. Chọn RedisJSON khi mô hình dữ liệu lồng nhau thực sự cần truy cập theo path; với dữ liệu phẳng, counter hoặc String nhỏ, các cấu trúc Redis truyền thống vẫn có thể là giải pháp phù hợp hơn.
+In Java systems, JSONPath avoids downloading, editing, and rewriting an entire object when only one field changes, yet it does not automatically eliminate multi-command race conditions, validate business schemas, or extend TTL. Safe usage requires combining **controlled paths, proper serialization, atomic update conditions, expiry policies, ACL/TLS, performance measurement, and persistence/replication strategies**. Choose RedisJSON when nested data models genuinely benefit from path-based access; for flat data, counters, or small Strings, traditional Redis structures may still be the better fit.

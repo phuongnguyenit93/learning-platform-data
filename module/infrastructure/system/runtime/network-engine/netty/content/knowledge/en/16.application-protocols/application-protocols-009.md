@@ -1,38 +1,38 @@
-# Phản hồi lỗi giao thức và quyết định đóng kết nối
+# Protocol Error Responses and Connection Close Decisions
 
-Trong chương **Giao thức ứng dụng** của mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**, một server Netty phải xử lý request hợp lệ, dữ liệu sai định dạng, lệnh không được hỗ trợ, lỗi xác thực, quá tải và sự cố transport. Khi phát hiện lỗi, hai quyết định cần được đưa ra riêng biệt:
+In the **Application Protocols** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module, a Netty server must handle valid requests, malformed input, unsupported commands, authentication failures, overload, and transport faults. When an error occurs, two separate decisions must be made:
 
-1. **Phản hồi gì cho peer?** Có thể gửi mã lỗi ứng dụng, thông báo ngắn, yêu cầu thử lại hoặc không gửi phản hồi nếu chưa thiết lập được giao thức.
-2. **Kết nối có thể tiếp tục không?** Giữ kết nối để xử lý request tiếp theo, tạm dừng nhận dữ liệu, đóng sau khi gửi lỗi, hay đóng ngay lập tức?
+1. **What should be sent back to the peer?** An application error code, a brief message, a retry hint, or nothing if no protocol has been established yet.
+2. **Can the connection continue?** Keep it open for subsequent requests, pause inbound reads, close after sending an error, or close immediately?
 
-Không phải lỗi nào cũng cần đóng TCP connection. Một request đúng framing nhưng sai tham số thường có thể bị từ chối và cho phép request tiếp theo. Ngược lại, nếu length field bị hỏng và server không còn biết byte tiếp theo thuộc frame nào, tiếp tục parse có thể làm lệch toàn bộ stream. Khi đó, đóng kết nối thường là lựa chọn an toàn.
+Not every error warrants closing the TCP connection. A properly framed request with invalid arguments can usually be rejected while keeping the connection open for the next request. Conversely, if a length field is corrupted and the server can no longer tell where the next frame starts, continuing to parse can misalign the entire stream. In that case, closing the connection is the safe choice.
 
-> **Nguyên tắc quyết định:** Chỉ giữ kết nối khi server còn xác định được ranh giới message, trạng thái phiên và cách tiếp tục xử lý một cách an toàn. Nếu framing hoặc trạng thái bảo mật đã mất tính tin cậy, hãy kết thúc kết nối. Nếu chỉ một request không hợp lệ, trả lỗi ở cấp request và giữ phiên theo chính sách.
+> **Decision principle:** Keep the connection open only when the server can still reliably determine message boundaries, session state, and how to proceed safely. When framing or security state is no longer trustworthy, terminate the connection. When only a single request is invalid, return a request-level error and preserve the session per policy.
 
-Bài viết dùng Netty 4.1.x, TCP line framing cho ví dụ minh họa và các API Channel/Future chuẩn. Nội dung gắn với mục tiêu xây dựng client/server mạng bất đồng bộ: tổ chức `ChannelPipeline`, codec, EventLoop, quản lý lỗi, TLS, backpressure và vòng đời tài nguyên.
+This article uses Netty 4.1.x, TCP line framing for illustrative examples, and standard Channel/Future APIs. It aligns with building asynchronous network clients and servers: organizing `ChannelPipeline`, codecs, EventLoop, error handling, TLS, backpressure, and resource lifecycles.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi framing, lỗi cú pháp, lỗi nghiệp vụ, lỗi xác thực, lỗi quá tải và lỗi nội bộ.
-2. Quyết định khi nào gửi error response rồi giữ kết nối, gửi lỗi rồi đóng, hoặc đóng ngay.
-3. Thiết kế error envelope có mã ổn định, request ID và thông tin retry an toàn.
-4. Hiểu vì sao cần `writeAndFlush(...).addListener(ChannelFutureListener.CLOSE)` để gửi lỗi trước khi đóng.
-5. Tránh gọi `ctx.close()` ngay trước khi response lỗi được flush.
-6. Xử lý lỗi decoder, oversized frame, TLS handshake failure và EOF giữa frame.
-7. Quản lý request đang chạy, response đến muộn, cancellation và cleanup khi Channel đóng.
-8. Áp dụng rate limit, backpressure và chính sách đóng sau nhiều lần vi phạm.
-9. Kiểm thử response lỗi, giữ kết nối và close-after-write bằng `EmbeddedChannel`.
+1. Distinguish framing errors, syntax errors, business errors, authentication errors, overload errors, and internal errors.
+2. Decide when to send an error response and keep the connection open, send an error and close, or close immediately.
+3. Design an error envelope with stable codes, request IDs, and safe retry hints.
+4. Understand why `writeAndFlush(...).addListener(ChannelFutureListener.CLOSE)` is needed to send an error before closing.
+5. Avoid calling `ctx.close()` immediately before an error response has flushed.
+6. Handle decoder errors, oversized frames, TLS handshake failures, and mid-frame EOFs.
+7. Manage in-flight requests, late responses, cancellations, and cleanup on Channel close.
+8. Apply rate limits, backpressure, and threshold-based closing after repeated violations.
+9. Test error responses, connection preservation, and close-after-write using `EmbeddedChannel`.
 
-## 2. Phân biệt lỗi ở từng tầng
+## 2. Classifying errors at each layer
 
-Một hệ thống Netty thường có nhiều tầng cùng tham gia xử lý một request:
+A Netty server typically involves multiple layers in processing a request:
 
 ```text
 TCP transport
    ↓
-TLS (nếu có)
+TLS (if enabled)
    ↓
 Framing decoder
    ↓
@@ -45,52 +45,52 @@ Business validation
 Application handler
 ```
 
-Lỗi ở mỗi tầng có mức độ ảnh hưởng khác nhau. Không nên gom mọi ngoại lệ vào một nhánh “có lỗi thì đóng” mà không hiểu trạng thái hiện tại.
+Errors at each layer have different blast radii. Avoid collapsing every exception into a single "close on error" branch without understanding the current state.
 
-| Nhóm lỗi | Ví dụ | Có thể tiếp tục? | Chính sách thường phù hợp |
+| Error group | Example | Can continue? | Typically suitable policy |
 | --- | --- | --- | --- |
-| Transport | Socket reset, I/O failure, peer đóng | Thường không | Dọn state và kết thúc Channel |
-| TLS handshake/record | Chứng thư sai, handshake thất bại, record không hợp lệ | Không thể xử lý application protocol bình thường | Đóng TLS connection |
-| Framing | Length âm, frame vượt giới hạn, delimiter không xuất hiện trong giới hạn | Thường không nếu không thể đồng bộ lại | Báo lỗi nếu còn an toàn rồi đóng |
-| Syntax/schema | Thiếu field, command sai cấu trúc nhưng frame đã hoàn chỉnh | Có | Trả MALFORMED_REQUEST, giữ phiên nếu chưa vượt ngưỡng |
-| Semantic/business | Số tiền âm, trạng thái đơn hàng không cho phép | Có | Trả lỗi nghiệp vụ, giữ phiên |
-| Authentication | Token hết hạn, credential không hợp lệ | Tùy chính sách | Từ chối request; rate limit hoặc đóng sau nhiều lần |
-| Authorization | User không có quyền gọi operation | Thường có thể | Trả FORBIDDEN, không tiết lộ tài nguyên nhạy cảm |
-| Unsupported feature/version | Lệnh hoặc version không được hỗ trợ | Tùy khả năng thương lượng | Trả UNSUPPORTED, có thể đóng nếu không tương thích |
-| Overload | Queue đầy, quota hết, service đang bận | Có thể sau khi giảm tải | Trả BUSY/RESOURCE_EXHAUSTED, pause hoặc từ chối có giới hạn |
-| Internal failure | Bug, dependency lỗi, trạng thái bất ngờ | Tùy mức độ ảnh hưởng | Trả lỗi chung nếu request còn an toàn; log chi tiết nội bộ |
+| Transport | Socket reset, I/O failure, peer close | Usually no | Clean up state and end Channel |
+| TLS handshake/record | Bad certificate, handshake failure, invalid record | Cannot run application protocol normally | Close TLS connection |
+| Framing | Negative length, oversized frame, missing delimiter within limit | Usually no unless resync is possible | Send error if still safe, then close |
+| Syntax/schema | Missing field, malformed command inside a complete frame | Yes | Return `MALFORMED_REQUEST`, keep session below threshold |
+| Semantic/business | Negative amount, disallowed order state | Yes | Return business error, keep session |
+| Authentication | Expired token, invalid credentials | Policy-dependent | Reject request; rate-limit or close after retries |
+| Authorization | User lacks permission for operation | Usually yes | Return `FORBIDDEN`, never leak sensitive resources |
+| Unsupported feature/version | Unsupported command or version | Depends on negotiation | Return `UNSUPPORTED`, may close if incompatible |
+| Overload | Queue full, quota exhausted, service busy | Yes once load drops | Return `BUSY`/`RESOURCE_EXHAUSTED`, pause or bounded reject |
+| Internal failure | Bug, dependency failure, unexpected state | Depends on impact | Return generic error if request safe; log details internally |
 
-### 2.1. Câu hỏi quyết định quan trọng nhất
+### 2.1. The single most important decision question
 
-Trước khi chọn close policy, hãy trả lời:
+Before picking a close policy, answer:
 
-- Server đã đọc đủ một frame và biết chính xác điểm kết thúc của request chưa?
-- Có thể bỏ request lỗi mà vẫn xác định byte tiếp theo bắt đầu frame kế tiếp không?
-- Trạng thái session/authentication có còn đáng tin không?
-- Lỗi chỉ ảnh hưởng request hiện tại hay đã làm hỏng Channel/decoder/cryptographic state?
-- Có request khác đang chạy trên cùng Channel không?
-- Có thể gửi response lỗi trong giới hạn memory/backpressure hiện tại không?
-- Việc giữ kết nối có tạo điều kiện cho peer tiếp tục tiêu tốn CPU, memory hoặc thử đoán credential không?
+- Did the server read a complete frame and know exactly where the request ended?
+- Can the server skip the bad request and still find the exact first byte of the next frame?
+- Are session and authentication states still trustworthy?
+- Does the fault affect only the current request, or has it corrupted Channel/decoder/cryptographic state?
+- Are other requests running concurrently on the same Channel?
+- Can an error response be written within current memory/backpressure limits?
+- Does keeping the connection open allow the peer to keep burning CPU, memory, or guessing credentials?
 
-Nếu framing không còn đồng bộ, **không cố parse request tiếp theo bằng cách đoán**. Một response lỗi không sửa được byte stream đã mất ranh giới.
+If framing is desynchronized, **never try to guess and parse the next request**. An error response cannot repair a byte stream whose boundaries are lost.
 
-## 3. Hai trục độc lập: phản hồi lỗi và vòng đời kết nối
+## 3. Two independent axes: error response and connection lifecycle
 
-Phản hồi lỗi là hành vi ở application protocol; đóng kết nối là hành vi transport/session. Hai quyết định có thể kết hợp theo nhiều cách:
+Error responses belong to the application protocol; closing the connection belongs to transport/session lifecycle. These two decisions combine in multiple ways:
 
-| Phản hồi | Kết nối | Trường hợp |
+| Response | Connection | Scenario |
 | --- | --- | --- |
-| Có error response | Giữ mở | Request sai cú pháp nhưng frame hoàn chỉnh; command không hỗ trợ |
-| Có error response | Đóng sau khi write hoàn tất | Frame quá dài nhưng decoder còn ở trạng thái có thể gửi thông báo ngắn |
-| Không có error response | Đóng ngay | TCP reset, TLS handshake thất bại trước application protocol, stream hỏng nặng |
-| Có response thành công | Đóng sau write | Client gửi lệnh QUIT hoặc phiên cần kết thúc có trật tự |
-| Không có response ngay | Giữ mở nhưng pause | Server đang quá tải và có cơ chế backpressure/timeout rõ ràng |
+| Error response sent | Kept open | Malformed syntax inside complete frame; unsupported command |
+| Error response sent | Closed after write completes | Oversized frame where decoder can still safely send a brief error |
+| No error response | Closed immediately | TCP reset, TLS handshake failure pre-protocol, severely broken stream |
+| Success response sent | Closed after write | Client sends `QUIT` or session ends orderly |
+| No immediate response | Kept open but paused | Server overloaded with explicit backpressure and timeouts |
 
-Không nên xem “đã gọi write” là “peer đã nhận được response”. `ChannelFuture` thành công cho biết thao tác ghi của Netty hoàn tất theo transport, không phải bằng chứng ứng dụng phía client đã đọc và xử lý dữ liệu. Nếu cần xác nhận nghiệp vụ, protocol phải có ACK ở application layer.
+Never equate "called write" with "peer received the response." A successful `ChannelFuture` means Netty completed the transport write, not that the client application read and processed the bytes. When business confirmation is needed, the protocol must define an application-layer ACK.
 
-### 3.1. Error response rồi giữ kết nối
+### 3.1. Error response while keeping the connection open
 
-Ví dụ client gửi:
+Suppose the client sends:
 
 ```text
 REQ req-17 PING
@@ -98,7 +98,7 @@ REQ req-18 UNKNOWN
 REQ req-19 PING
 ```
 
-Server có thể trả:
+The server can reply:
 
 ```text
 RES req-17 OK PONG
@@ -106,40 +106,40 @@ RES req-18 ERR UNKNOWN_COMMAND
 RES req-19 OK PONG
 ```
 
-Request thứ hai sai ở mức command, nhưng framing và request ID vẫn hợp lệ. Server có thể từ chối riêng request đó, sau đó tiếp tục xử lý request tiếp theo.
+The second request failed at the command level, yet framing and request ID remained valid. The server rejects that single request and continues serving subsequent ones.
 
-### 3.2. Error response rồi đóng
+### 3.2. Error response followed by close
 
-Ví dụ peer gửi một frame vượt giới hạn. Server có thể gửi một response chung nếu đã có một đường outbound an toàn:
+Suppose a peer sends an oversized frame. The server can send a generic error if a safe outbound path remains:
 
 ```text
 RES - ERR FRAME_TOO_LARGE
 ```
 
-Sau khi write hoàn tất, server đóng Channel. Dấu `-` biểu thị không xác định được request ID đáng tin cậy từ frame lỗi. Không echo lại length hoặc payload do peer kiểm soát vào error response.
+Once the write finishes, the server closes the Channel. The `-` marks that no reliable request ID could be parsed from the broken frame. Never echo peer-controlled lengths or payloads inside error responses.
 
-### 3.3. Đóng ngay
+### 3.3. Immediate close
 
-Nếu TLS handshake chưa hoàn tất, application protocol chưa được thiết lập. Gửi một dòng lỗi plaintext theo giao thức ứng dụng có thể không có ý nghĩa hoặc làm lộ thông tin. Hãy để TLS layer xử lý thất bại và đóng kết nối theo chính sách TLS.
+When a TLS handshake fails to complete, no application protocol has been established. Sending a plaintext application error line makes no sense and can leak details. Let the TLS layer handle the failure and close according to TLS policy.
 
-Tương tự, nếu socket đã reset hoặc peer đã đóng, việc gửi response không còn khả thi. Chỉ cần cleanup state và ghi nhận sự kiện.
+Similarly, if the socket was reset or the peer already closed, sending a response is impossible. Clean up state and record the event.
 
-## 4. Thiết kế error response ổn định
+## 4. Designing stable error responses
 
-Error response là một phần của protocol public. Client cần dựa vào **mã lỗi ổn định**, không nên phụ thuộc vào chuỗi mô tả thay đổi theo phiên bản hoặc ngôn ngữ.
+Error responses are part of your public protocol. Clients should rely on **stable error codes**, not descriptive prose that changes across versions or locales.
 
-Một error envelope tổng quát có thể có:
+A general error envelope can contain:
 
-| Trường | Mục đích | Quy tắc |
+| Field | Purpose | Rule |
 | --- | --- | --- |
-| requestId | Ghép response với request | Chỉ echo ID đã parse và validate |
-| status | OK hoặc ERR | Giá trị enum ổn định |
-| code | Mã lỗi máy đọc được | Không thay đổi tùy nội dung log |
-| message | Mô tả ngắn cho client | Không chứa stack trace, SQL, path hoặc secret |
-| retryable | Gợi ý request có thể thử lại | Phải phù hợp với idempotency và trạng thái thực |
-| retryAfterMs | Thời gian chờ gợi ý khi quá tải | Có giới hạn và không bắt buộc với mọi lỗi |
+| `requestId` | Match response to request | Echo only a parsed and validated ID |
+| `status` | `OK` or `ERR` | Stable enum value |
+| `code` | Machine-readable error code | Must not vary with log text |
+| `message` | Brief human-readable summary | Never include stack traces, SQL, paths, or secrets |
+| `retryable` | Hint whether retrying may succeed | Must align with idempotency and actual state |
+| `retryAfterMs` | Suggested wait under overload | Bounded and optional depending on error |
 
-Ví dụ JSON minh họa:
+Illustrative JSON example:
 
 ```json
 {
@@ -152,162 +152,162 @@ Ví dụ JSON minh họa:
 }
 ```
 
-Không phải protocol nào cũng cần tất cả trường. Với binary protocol, các trường có thể là enum và integer. Với text protocol, có thể dùng một dòng response ngắn. Điều quan trọng là client có thể phân biệt lỗi theo code.
+Not every protocol needs all fields. Binary protocols can encode them as enums and integers; text protocols can use a concise response line. What matters is that clients can branch reliably on `code`.
 
-### 4.1. Mã lỗi nên mô tả điều gì?
+### 4.1. What should error codes represent?
 
-| Code | Ý nghĩa | Gợi ý xử lý client |
+| Code | Meaning | Client handling hint |
 | --- | --- | --- |
-| MALFORMED_REQUEST | Request không đúng cú pháp/schema | Sửa request; không retry y nguyên |
-| FRAME_TOO_LARGE | Frame vượt giới hạn | Giảm payload; kết nối thường bị đóng |
-| UNSUPPORTED_VERSION | Version không được hỗ trợ | Chọn version tương thích |
-| UNKNOWN_COMMAND | Command không tồn tại | Kiểm tra API/protocol |
-| UNAUTHENTICATED | Chưa xác thực hoặc credential không hợp lệ | Xác thực lại theo flow an toàn |
-| FORBIDDEN | Không đủ quyền | Không retry cùng quyền hiện tại |
-| INVALID_ARGUMENT | Tham số không hợp lệ | Sửa dữ liệu |
-| CONFLICT | Trạng thái nghiệp vụ xung đột | Đọc trạng thái mới rồi quyết định |
-| BUSY | Service tạm thời không nhận thêm việc | Retry có backoff nếu operation an toàn |
-| DEADLINE_EXCEEDED | Quá deadline | Tra cứu kết quả nếu request có tác dụng phụ |
-| CANCELLED | Request đã được hủy theo contract | Không giả định mọi tác dụng phụ đã rollback |
-| INTERNAL_ERROR | Lỗi nội bộ không phân loại cho client | Dùng request ID để tra log hỗ trợ |
+| `MALFORMED_REQUEST` | Invalid request syntax/schema | Fix request; do not retry verbatim |
+| `FRAME_TOO_LARGE` | Frame exceeded limit | Shrink payload; connection typically closes |
+| `UNSUPPORTED_VERSION` | Protocol version unsupported | Select compatible version |
+| `UNKNOWN_COMMAND` | Command does not exist | Check API/protocol |
+| `UNAUTHENTICATED` | Unauthenticated or invalid credentials | Re-authenticate through safe flow |
+| `FORBIDDEN` | Insufficient permissions | Do not retry with same privileges |
+| `INVALID_ARGUMENT` | Invalid parameter value | Fix input data |
+| `CONFLICT` | Conflicting business state | Read latest state before deciding |
+| `BUSY` | Service temporarily unable to accept work | Retry with backoff if operation is safe |
+| `DEADLINE_EXCEEDED` | Timeout/deadline missed | Query status if request had side effects |
+| `CANCELLED` | Request canceled per contract | Do not assume side effects rolled back |
+| `INTERNAL_ERROR` | Unclassified internal failure | Use request ID to inspect support logs |
 
-### 4.2. Không để error message trở thành kênh rò rỉ thông tin
+### 4.2. Never turn error messages into information leaks
 
-Không trả về client:
+Never return to clients:
 
-- Stack trace hoặc tên class nội bộ.
-- SQL query, connection string, hostname hoặc đường dẫn file.
-- Token, credential, certificate detail nhạy cảm.
-- Nội dung request nguyên bản nếu có thể chứa secret.
-- Trạng thái cho phép attacker phân biệt tài khoản tồn tại/không tồn tại nếu chính sách yêu cầu che giấu.
-- Thông tin về các dịch vụ nội bộ hoặc topology.
+- Stack traces or internal class names.
+- SQL queries, connection strings, hostnames, or file paths.
+- Tokens, credentials, or sensitive certificate details.
+- Verbatim request payloads if they might carry secrets.
+- States letting attackers enumerate valid vs. nonexistent accounts when hiding existence is required.
+- Details of internal services or topology.
 
-Client cần code và requestId; nhân viên vận hành cần log chi tiết trong hệ thống quan sát có kiểm soát. Hai mục đích này không nên dùng chung một message.
+Clients need `code` and `requestId`; operators need detailed logs inside controlled observability systems. Never conflate those two audiences in a single error string.
 
-### 4.3. Retryable không có nghĩa cứ thử lại là an toàn
+### 4.3. Retryable does not mean retrying is unconditionally safe
 
-Nếu server trả BUSY, retry sau backoff có thể hợp lý. Nhưng nếu request đã thực hiện một phần tác dụng phụ, timeout hoặc disconnect không cho client biết chắc operation đã rollback.
+If the server replies `BUSY`, retrying after backoff may make sense. However, if a request partially executed side effects, timeouts or disconnects give the client no proof that the operation rolled back.
 
-Với thao tác tạo đơn hàng, thanh toán hoặc ghi dữ liệu, cần **idempotency key** hoặc request ID có semantics rõ. Error response phải phân biệt “chưa nhận xử lý”, “đã nhận nhưng chưa hoàn tất” và “đã hoàn tất” nếu client cần ra quyết định retry.
+For order creation, payments, or data mutations, use an **idempotency key** or request ID with clear semantics. Error responses should distinguish "never admitted," "admitted but incomplete," and "completed" when clients must decide whether to retry.
 
-## 5. Quy tắc chọn giữ hay đóng kết nối
+## 5. Rules for keeping vs. closing a connection
 
-Có thể dùng ma trận sau như điểm bắt đầu. Protocol cụ thể vẫn phải định nghĩa rõ các trường hợp ngoại lệ.
+Use the matrix below as a starting point. Your specific protocol must still document all edge cases.
 
-| Điều kiện | Response | Connection policy | Lý do |
+| Condition | Response | Connection policy | Rationale |
 | --- | --- | --- | --- |
-| Request frame hoàn chỉnh, sai cú pháp | MALFORMED_REQUEST | Giữ, tăng violation counter | Boundary còn rõ |
-| Request hợp lệ, tham số nghiệp vụ sai | INVALID_ARGUMENT | Giữ | Chỉ request hiện tại thất bại |
-| Command không hỗ trợ | UNKNOWN_COMMAND | Giữ hoặc thương lượng version | Có thể parse request tiếp theo |
-| Length field âm/overflow hoặc frame vượt max | Có thể gửi lỗi chung | Thường đóng sau write | Không tiếp tục tin stream |
-| Header chưa đủ byte | Chưa phản hồi | Chờ trong deadline | Có thể là phân mảnh TCP bình thường |
-| EOF giữa frame | Thường không response | Đóng/cleanup | Request chưa hoàn chỉnh |
-| TLS handshake thất bại | Không gửi application error | Đóng | Chưa có application protocol an toàn |
-| Authentication sai một lần | UNAUTHENTICATED | Tùy chính sách | Có thể cho phép flow xác thực lại |
-| Nhiều lần vi phạm/auth failure | Có thể trả lỗi cuối | Đóng hoặc rate-limit | Hạn chế brute force và abuse |
-| Queue đầy, chưa nhận task | BUSY | Giữ nếu có quota; có thể pause | Cho peer retry có kiểm soát |
-| Internal exception làm state session không xác định | INTERNAL_ERROR nếu an toàn | Đóng | Tránh tiếp tục với state hỏng |
-| Client gửi QUIT hợp lệ | BYE | Đóng sau write | Kết thúc có trật tự |
+| Complete frame, syntax error | `MALFORMED_REQUEST` | Keep, increment violation counter | Boundaries remain clear |
+| Valid request, invalid business argument | `INVALID_ARGUMENT` | Keep | Only this request failed |
+| Unsupported command | `UNKNOWN_COMMAND` | Keep or negotiate version | Next request can still parse |
+| Negative/overflowing length or oversized frame | Optional generic error | Usually close after write | Stream can no longer be trusted |
+| Incomplete header bytes | No response yet | Wait within deadline | Normal TCP fragmentation |
+| EOF mid-frame | Usually no response | Close/cleanup | Incomplete request |
+| TLS handshake failure | No application error | Close | No secure application channel yet |
+| Single auth failure | `UNAUTHENTICATED` | Policy-dependent | May permit bounded re-auth |
+| Repeated violations/auth failures | Optional final error | Close or rate-limit | Curb brute force and abuse |
+| Queue full before task admitted | `BUSY` | Keep if within quota; may pause | Allows controlled client retry |
+| Internal exception corrupting session state | `INTERNAL_ERROR` if safe | Close | Avoid running with broken state |
+| Client sends valid `QUIT` | `BYE` | Close after write | Orderly termination |
 
-### 5.1. Lỗi request có thể phục hồi
+### 5.1. Recoverable request errors
 
-Giữ kết nối khi các điều kiện sau cùng đúng:
+Keep the connection open when all of these hold:
 
-- Frame đã được decode hoàn chỉnh.
-- Request ID hoặc boundary tiếp theo vẫn rõ.
-- Decoder không còn ở trạng thái discard/malformed.
-- Session state không bị hỏng.
-- Error response có kích thước nhỏ và có thể ghi.
-- Việc tiếp tục không vi phạm chính sách bảo mật hoặc rate limit.
+- The frame was decoded completely.
+- The request ID or next frame boundary remains unambiguous.
+- The decoder is not in a discard/malformed state.
+- Session state is intact.
+- The error response is small and writable.
+- Continuing violates no security or rate-limit policy.
 
-### 5.2. Lỗi làm mất đồng bộ framing
+### 5.2. Errors that break framing synchronization
 
-Đóng khi server không thể xác định chắc chắn điểm bắt đầu của frame tiếp theo. Ví dụ:
+Close whenever the server cannot determine with certainty where the next frame starts. Examples:
 
-- Length field cho biết một frame vượt giới hạn.
-- Decoder custom phát hiện length không hợp lệ.
-- Delimiter framing vượt giới hạn và protocol không có resynchronization đáng tin cậy.
-- Parser binary phát hiện cấu trúc header không thể khôi phục.
-- Client đóng giữa frame và không có cơ chế resume.
+- A length field declares a frame beyond the maximum limit.
+- A custom decoder detects an invalid length.
+- Delimiter framing exceeds max length and the protocol has no reliable resynchronization.
+- A binary parser encounters an unrecoverable header structure.
+- The client closes mid-frame with no resume mechanism.
 
-Không được tự bỏ một số byte tùy ý để “thử parse tiếp”. Việc đó có thể khiến server diễn giải payload thành command hoặc authorization field.
+Never skip an arbitrary number of bytes to "try parsing onward." That can cause the server to interpret payload bytes as commands or authorization fields.
 
-### 5.3. Lỗi bảo mật và vi phạm lặp lại
+### 5.3. Security faults and repeated violations
 
-Một request không có quyền có thể chỉ cần trả FORBIDDEN. Nhưng các dấu hiệu sau cần chính sách mạnh hơn:
+A single unauthorized request may warrant just returning `FORBIDDEN`. However, the following signals require stricter action:
 
-- Nhiều malformed request trong một phiên.
-- Credential guessing hoặc token probing.
-- Message vượt giới hạn liên tục.
-- Gửi dữ liệu không hợp lệ với tốc độ cao.
-- Cố tình giữ frame chưa hoàn tất để tiêu tốn memory.
-- Lặp lại operation bị từ chối dù server đã báo lỗi.
+- Multiple malformed requests within one session.
+- Credential guessing or token probing.
+- Repeatedly sending oversized messages.
+- Flooding invalid inputs at high rates.
+- Intentionally holding partial frames open to exhaust memory.
+- Repeating rejected operations despite explicit error responses.
 
-Có thể dùng violation counter, token bucket, per-IP/per-account rate limit và connection admission control. Counter cần giới hạn và cập nhật trên đúng executor sở hữu Channel. Đừng để một lỗi đơn lẻ vô hại làm đóng hàng loạt kết nối hợp lệ.
+Use violation counters, token buckets, per-IP/per-account rate limits, and connection admission control. Bound counters and update them on the Channel's owning executor. Never let a single harmless mistake tear down healthy connections indiscriminately.
 
-## 6. Đóng ngay hay đóng sau khi gửi response?
+## 6. Close immediately vs. close after sending response?
 
-Đây là chi tiết quan trọng khi triển khai Netty.
+This is a crucial Netty implementation detail.
 
-### 6.1. Vì sao writeAndFlush rồi close ngay là sai?
+### 6.1. Why writeAndFlush followed immediately by close is broken
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ```java
 ctx.writeAndFlush("ERR FRAME_TOO_LARGE\n");
 ctx.close();
 ```
 
-`writeAndFlush()` là thao tác bất đồng bộ. Gọi `ctx.close()` ngay sau đó có thể đóng transport trước khi write hoàn tất; client có thể không nhận được error response.
+`writeAndFlush()` is asynchronous. Calling `ctx.close()` right afterward can close the transport before the write completes; the client may never receive the error response.
 
-### 6.2. Dùng ChannelFutureListener.CLOSE
+### 6.2. Using ChannelFutureListener.CLOSE
 
-Mẫu đúng khi muốn gửi response rồi đóng:
+Proper pattern to send a response and then close:
 
 ```java
 ctx.writeAndFlush("ERR FRAME_TOO_LARGE\n")
     .addListener(ChannelFutureListener.CLOSE);
 ```
 
-`ChannelFutureListener.CLOSE` đóng Channel khi thao tác write hoàn tất, kể cả trường hợp write thất bại. Nếu muốn giữ kết nối khi write thành công và chỉ đóng khi lỗi, có thể dùng `CLOSE_ON_FAILURE`.
+`ChannelFutureListener.CLOSE` closes the Channel once the write completes, whether the write succeeds or fails. To keep the connection open on success and close only on failure, use `CLOSE_ON_FAILURE`:
 
 ```java
 ctx.writeAndFlush("ERR UNKNOWN_COMMAND\n")
     .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
 ```
 
-Không gọi `sync()` hoặc `await()` để đợi write trong handler. Listener được gọi theo cơ chế Future của Netty; việc chờ đồng bộ trên EventLoop có thể chặn chính thread cần xử lý I/O và completion.
+Never call `sync()` or `await()` to wait for writes inside a handler. Listeners are driven by Netty Futures; synchronous waiting on the EventLoop can block the very thread needed to process I/O and complete the Future.
 
-### 6.3. Write Future thành công không phải application ACK
+### 6.3. Write Future success is not an application ACK
 
-Khi write Future thành công, dữ liệu đã được xử lý theo đường ghi của Netty/transport. Điều đó không chứng minh peer application đã parse hoặc commit response. Nếu protocol cần xác nhận, client phải gửi ACK riêng hoặc thực hiện bước tiếp theo có correlation ID.
+When a write Future succeeds, Netty/transport has completed writing the bytes. That does not prove the peer application parsed or committed the response. If the protocol requires confirmation, the client must send a separate ACK or follow-up carrying the correlation ID.
 
-Đối với close-after-write, TCP bảo toàn thứ tự byte đã gửi trước FIN, nhưng ứng dụng vẫn nên xử lý trường hợp client disconnect/reset trước khi response tới nơi.
+For close-after-write, TCP preserves byte order prior to FIN, though the application should still account for clients disconnecting or resetting before the response arrives.
 
-## 7. Ví dụ protocol TCP có error response và close policy
+## 7. TCP protocol example with error responses and close policy
 
-Ví dụ dùng một giao thức dòng ASCII đơn giản:
+This example uses a simple ASCII line protocol:
 
 ```text
 Request:
 REQ <requestId> <command>\n
 
-Response thành công:
+Success response:
 RES <requestId> OK <value>\n
 
-Response lỗi:
+Error response:
 RES <requestId> ERR <errorCode>\n
 
-Command:
+Commands:
 PING  → PONG
-CLOSE → BYE rồi đóng kết nối
-Command khác → UNKNOWN_COMMAND, giữ kết nối
-Request sai cú pháp → MALFORMED_REQUEST
-Ba request sai cú pháp → gửi lỗi cuối rồi đóng
-Frame dài quá giới hạn → FRAME_TOO_LARGE rồi đóng
+CLOSE → BYE then close connection
+Other command → UNKNOWN_COMMAND, keep connection
+Malformed syntax → MALFORMED_REQUEST
+Three malformed requests → send final error then close
+Frame over limit → FRAME_TOO_LARGE then close
 ```
 
-Request ID chỉ chấp nhận các ký tự A-Z, a-z, 0-9, gạch dưới và gạch ngang, tối đa 32 ký tự. Nếu không có ID hợp lệ, server dùng dấu gạch ngang để biểu thị không thể correlate. Error code là chuỗi cố định, không echo input tùy ý.
+Request IDs accept only `A-Z`, `a-z`, `0-9`, underscore, and hyphen, up to 32 characters. If no valid ID exists, the server uses `-` to indicate correlation is unavailable. Error codes are fixed strings; arbitrary user input is never echoed.
 
 ### 7.1. Pipeline
 
@@ -324,9 +324,9 @@ ProtocolHandler
   → TCP socket
 ```
 
-`LineBasedFrameDecoder` xác định ranh giới từng request. Nếu line quá dài, framing decoder báo `TooLongFrameException`; server không coi phần còn lại là request hợp lệ. `StringDecoder` biến frame thành String; handler chỉ xử lý request đã có boundary.
+`LineBasedFrameDecoder` determines each request's boundary. If a line is too long, the framing decoder raises `TooLongFrameException`; the server does not treat the remainder as a valid request. `StringDecoder` turns frames into Strings; the handler processes only bounded requests.
 
-### 7.2. Mã server Netty 4.1
+### 7.2. Netty 4.1 server code
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -374,7 +374,7 @@ public final class ProtocolErrorServer {
                     }
                 })
                 .bind("127.0.0.1", 9102)
-                .sync() // Chỉ chờ ở main thread.
+                .sync() // Wait only on main thread.
                 .channel();
 
             System.out.println("Listening on 127.0.0.1:9102");
@@ -391,7 +391,7 @@ public final class ProtocolErrorServer {
             Pattern.compile("[A-Za-z0-9_-]{1,32}");
         private static final int MAX_VIOLATIONS = 3;
 
-        // Handler này chạy trên executor của child Channel.
+        // Handler runs on the child Channel's executor.
         private int violations;
         private boolean closing;
 
@@ -399,7 +399,7 @@ public final class ProtocolErrorServer {
         protected void channelRead0(
                 ChannelHandlerContext ctx, String line) {
             if (closing) {
-                return; // Base handler vẫn auto-release message.
+                return; // Base handler still auto-releases message.
             }
 
             String[] fields = line.split(" ", -1);
@@ -425,7 +425,7 @@ public final class ProtocolErrorServer {
                 writeResponse(ctx,
                     "RES " + requestId + " OK BYE\n", true);
             } else {
-                // Cú pháp hợp lệ nhưng command không được hỗ trợ.
+                // Valid syntax, unsupported command.
                 writeResponse(ctx,
                     "RES " + requestId + " ERR UNKNOWN_COMMAND\n",
                     false);
@@ -447,7 +447,7 @@ public final class ProtocolErrorServer {
                 String response,
                 boolean closeAfterWrite) {
             if (closeAfterWrite) {
-                // Đánh dấu ngay để bỏ qua các request đã nằm trong batch.
+                // Mark immediately to skip requests already in this read batch.
                 closing = true;
             }
 
@@ -470,13 +470,13 @@ public final class ProtocolErrorServer {
             closing = true;
 
             if (isFramingFailure(cause)) {
-                // Không có request ID đáng tin cậy ở tầng framing.
+                // No trustworthy request ID at the framing layer.
                 ctx.writeAndFlush("RES - ERR FRAME_TOO_LARGE\n")
                     .addListener(ChannelFutureListener.CLOSE);
                 return;
             }
 
-            // Không gửi chi tiết exception nội bộ về client.
+            // Never send internal exception details to clients.
             System.err.println("Protocol channel failure: "
                 + cause.getClass().getSimpleName());
             ctx.close();
@@ -497,20 +497,20 @@ public final class ProtocolErrorServer {
 }
 ```
 
-### 7.3. Diễn giải quyết định trong server
+### 7.3. Explaining the server's design decisions
 
-- `REQ id PING`: cú pháp hợp lệ, trả `OK PONG`, giữ kết nối.
-- `REQ id UNKNOWN`: cú pháp hợp lệ nhưng command không hỗ trợ; trả `UNKNOWN_COMMAND`, giữ kết nối.
-- `BROKEN`: không có request structure hợp lệ; trả `MALFORMED_REQUEST`. Sau ba lần vi phạm, server đánh dấu `closing` ngay, gửi response cuối rồi đóng.
-- Line vượt 256 byte: `LineBasedFrameDecoder` phát `TooLongFrameException`; server gửi lỗi chung không có request ID rồi đóng sau write.
-- Exception khác: log loại lỗi nội bộ, đóng Channel và không tiết lộ stack trace cho peer.
-- `CLOSE`: gửi `BYE` và đóng sau write.
-- Handler kế thừa `SimpleChannelInboundHandler<String>`; String không reference-counted, và handler không giữ payload qua callback.
-- `closing` được cập nhật trên executor của Channel nên không cần `synchronized` trong ví dụ. Nếu state được truy cập từ business executor khác, phải serialize về EventLoop hoặc dùng cơ chế đồng bộ phù hợp.
+- `REQ id PING`: valid syntax, replies `OK PONG`, keeps connection open.
+- `REQ id UNKNOWN`: valid syntax, unsupported command; replies `UNKNOWN_COMMAND`, keeps connection open.
+- `BROKEN`: lacks valid request structure; replies `MALFORMED_REQUEST`. After three violations, marks `closing` immediately, sends the final response, and closes.
+- Line exceeding 256 bytes: `LineBasedFrameDecoder` throws `TooLongFrameException`; server sends a generic error without request ID and closes after write.
+- Other exceptions: log internal error class, close Channel, and reveal no stack traces to peers.
+- `CLOSE`: sends `BYE` and closes after write.
+- Handler extends `SimpleChannelInboundHandler<String>`; `String` is not reference-counted and the handler does not retain payloads past callbacks.
+- `closing` is updated only on the Channel's executor, so `synchronized` is unnecessary here. If state is touched from another business executor, serialize onto the EventLoop or synchronize appropriately.
 
-**Giới hạn của ví dụ:** Đây là protocol text nhỏ để thấy rõ policy. Nó chưa có authentication, TLS, multiplexing nhiều request đang chạy, rate limiter toàn hệ thống, metrics hay schema version negotiation. `LineBasedFrameDecoder` giới hạn chiều dài từng line; ứng dụng vẫn cần timeout để chống peer gửi dữ liệu nhỏ giọt.
+**Example limitations:** This is a minimal text protocol to highlight policy. It lacks authentication, TLS, multiplexed concurrent requests, global rate limiting, metrics, and schema version negotiation. `LineBasedFrameDecoder` bounds line length; production applications also need timeouts against slow-drip peers.
 
-### 7.4. Java client thử nghiệm
+### 7.4. Java test client
 
 ```java
 import java.io.BufferedReader;
@@ -543,7 +543,7 @@ public final class ProtocolErrorClient {
 
             send(out, "REQ req-4 CLOSE");
             System.out.println(in.readLine());
-            // Sau BYE, server đóng kết nối có trật tự.
+            // After BYE, the server closes the connection orderly.
         }
     }
 
@@ -556,7 +556,7 @@ public final class ProtocolErrorClient {
 }
 ```
 
-Output dự kiến:
+Expected output:
 
 ```text
 RES req-1 OK PONG
@@ -565,40 +565,40 @@ RES req-3 OK PONG
 RES req-4 OK BYE
 ```
 
-Để thử lỗi cú pháp, mở một kết nối mới và gửi `BROKEN` ba lần. Server trả ba response `MALFORMED_REQUEST`, sau đó đóng. Để thử frame quá dài, gửi một line vượt giới hạn 256 byte và quan sát `FRAME_TOO_LARGE` trước khi EOF nếu write response thành công.
+To test syntax errors, open a fresh connection and send `BROKEN` three times. The server replies with three `MALFORMED_REQUEST` errors and then closes. To test oversized frames, send a line longer than 256 bytes and observe `FRAME_TOO_LARGE` before EOF if the response write completes.
 
-Client ở ví dụ dùng blocking I/O chỉ cho mục đích thử protocol; không sao chép kiểu đọc này vào Netty EventLoop.
+This client uses blocking I/O solely for testing the protocol; never copy this style into a Netty EventLoop.
 
-## 8. Xử lý lỗi decoder và lỗi nghiệp vụ ở đúng tầng
+## 8. Handling decoder errors and business errors at the right layer
 
-### 8.1. Framing decoder phát exception
+### 8.1. Framing decoder throws an exception
 
-Khi decoder phát lỗi, business handler có thể nhận exception qua `exceptionCaught` nếu handler nằm phía sau decoder trong pipeline. Nếu decoder không còn xác định được ranh giới frame, policy thường là đóng.
+When a decoder throws an error, downstream business handlers can receive it in `exceptionCaught` if positioned after the decoder. When the decoder can no longer track frame boundaries, the policy is normally to close.
 
-Không nên bắt lỗi rồi bỏ qua để decoder tiếp tục với dữ liệu không đáng tin. Với length-prefix, một giá trị length sai có thể làm mọi byte sau đó bị parse lệch.
+Never catch and swallow the error so the decoder keeps reading untrusted bytes. With length prefixes, one corrupted length shifts every subsequent byte offset.
 
-### 8.2. Semantic validation trả response, không nhất thiết throw exception
+### 8.2. Semantic validation returns responses rather than throwing exceptions
 
-Ví dụ request có frame hoàn chỉnh nhưng tham số không hợp lệ:
+When a request is completely framed but has invalid arguments:
 
 ```java
 if (amount <= 0) {
     ctx.writeAndFlush("ERR INVALID_AMOUNT\n");
-    return; // Request thất bại, Channel vẫn có thể dùng.
+    return; // Request failed; Channel remains usable.
 }
 ```
 
-Không dùng exception cho mọi lỗi người dùng có thể dự đoán. Validation bình thường nên trả kết quả rõ ràng, tránh stack trace và chi phí exception trên đường nóng.
+Avoid throwing exceptions for predictable user input errors. Normal validation should return explicit error responses without stack-trace and exception overhead on the hot path.
 
-### 8.3. Internal exception cần xử lý khác protocol error
+### 8.3. Internal exceptions require different handling than protocol errors
 
-Nếu code nghiệp vụ ném `NullPointerException` hoặc trạng thái nội bộ bất ngờ, không nên trả message chứa `cause.getMessage()` cho client. Có thể tạo `INTERNAL_ERROR` chung nếu request còn ở trạng thái an toàn và protocol hỗ trợ; log chi tiết ở server với request ID. Nếu state của Channel/request không còn xác định, đóng.
+If business code throws `NullPointerException` or hits an unexpected internal state, never expose `cause.getMessage()` to the client. Emit a generic `INTERNAL_ERROR` if the request state is safe and the protocol permits it, and log full details server-side with the request ID. If Channel/request state is corrupted, close.
 
-Không để exception thoát khỏi handler mà không có chính sách. Cũng không bắt `Throwable` rồi tiếp tục như không có gì; lỗi nghiêm trọng của JVM cần được xử lý theo mức độ và môi trường.
+Never let exceptions escape handlers without a policy. Likewise, never catch `Throwable` and continue blindly; fatal JVM errors must be handled according to severity and runtime environment.
 
-## 9. TLS: lỗi trước và sau khi có application protocol
+## 9. TLS: errors before and after the application protocol starts
 
-TLS thêm một tầng trước application framing:
+TLS adds a layer ahead of application framing:
 
 ```text
 Socket bytes
@@ -612,15 +612,15 @@ Application protocol handler
 
 ### 9.1. Handshake failure
 
-Khi handshake chưa hoàn tất, server chưa có kênh application protocol được xác thực. Một error line plaintext như `ERR AUTH_FAILED` không phù hợp. Hãy xử lý `SslHandshakeCompletionEvent` hoặc handshake Future, ghi nhận lỗi cần thiết và đóng theo TLS policy.
+Before the handshake finishes, the server has no authenticated application channel. A plaintext line such as `ERR AUTH_FAILED` is inappropriate. Handle `SslHandshakeCompletionEvent` or the handshake Future, record metrics/logs as needed, and close per TLS policy.
 
-Không tiết lộ chi tiết certificate validation cho peer nếu điều đó tạo thêm thông tin nhạy cảm. Client cần lỗi TLS chuẩn từ TLS stack, không phải application error tự chế.
+Do not expose certificate validation internals to peers if doing so leaks sensitive details. Clients expect standard TLS alerts from the TLS stack, not homegrown application errors.
 
-### 9.2. Application protocol error sau TLS handshake
+### 9.2. Application protocol errors after TLS handshake
 
-Sau khi TLS thành công, application handler có thể trả error response qua pipeline. `SslHandler` mã hóa outbound data khi write đi ngược qua pipeline.
+Once TLS succeeds, application handlers can send error responses through the pipeline. `SslHandler` encrypts outbound writes flowing backward toward transport.
 
-Pipeline thường được thêm theo thứ tự inbound:
+Pipelines are typically registered in inbound order:
 
 ```java
 ch.pipeline()
@@ -631,79 +631,79 @@ ch.pipeline()
     .addLast("protocol", new ProtocolHandler());
 ```
 
-Inbound đi qua TLS trước rồi tới framing; outbound từ protocol handler đi ngược qua encoder rồi TLS. Nếu TLS/record state hỏng, không cố gửi application response qua một secure channel không còn hợp lệ.
+Inbound flows through TLS first and then framing; outbound flows from the protocol handler back through the encoder and then TLS. If TLS/record state is broken, never try to send an application response over an invalid secure channel.
 
-### 9.3. Không nhầm authentication với TLS authentication
+### 9.3. Do not confuse application authentication with TLS authentication
 
-TLS certificate authentication và application login/authorization là hai lớp khác nhau. TLS thành công không tự có nghĩa user được phép gọi mọi command. Ngược lại, lỗi application credential sau TLS không nhất thiết cần đóng ngay nếu policy cho phép xác thực lại có giới hạn.
+TLS certificate authentication and application login/authorization are two separate layers. TLS success does not automatically grant permission for every command. Conversely, an application credential error after TLS does not necessarily require immediate close if policy permits bounded re-authentication.
 
-## 10. Overload, timeout và backpressure
+## 10. Overload, timeouts, and backpressure
 
-Khi server hết capacity, đóng tất cả kết nối ngay có thể gây retry storm. Nhưng giữ kết nối và tiếp tục nhận request vô hạn cũng làm tình trạng nặng hơn.
+When a server runs out of capacity, immediately closing every connection can trigger a retry storm. Yet keeping connections open and admitting unbounded work worsens the overload.
 
-Một policy overload có thể gồm:
+An overload policy can combine:
 
-- Giới hạn số request đang xử lý trên mỗi Channel.
-- Giới hạn tổng inflight bytes và số task trong bounded executor.
-- Khi queue đầy, từ chối request mới bằng `BUSY` nếu frame đã parse an toàn.
-- Nếu có thể chờ ngắn, pause inbound bằng `setAutoRead(false)` và bật lại khi có capacity.
-- Dùng deadline cho thời gian chờ; không để request giữ memory vô thời hạn.
-- Với peer liên tục vượt quota, đóng Channel hoặc áp rate limit.
-- Giữ response lỗi nhỏ để không tạo thêm outbound pressure.
+- Cap concurrent in-flight requests per Channel.
+- Cap total in-flight bytes and tasks in bounded executors.
+- When queues are full, reject new safely parsed requests with `BUSY`.
+- If brief waiting is acceptable, pause inbound reads via `setAutoRead(false)` and resume when capacity returns.
+- Enforce wait deadlines; never hold requests in memory indefinitely.
+- Close or rate-limit peers that persistently exceed quotas.
+- Keep error responses small to avoid adding outbound pressure.
 
-### 10.1. isWritable và inbound pause
+### 10.1. isWritable and inbound pausing
 
-`channel.isWritable()` phản ánh trạng thái outbound buffer theo watermarks. Nếu server không thể ghi response vì peer đọc chậm, tiếp tục tạo thêm response sẽ làm queue tăng.
+`channel.isWritable()` reflects outbound buffer pressure against watermarks. If the server cannot flush responses because a peer reads slowly, generating more responses grows the outbound queue.
 
-`setAutoRead(false)` có thể giảm lượng inbound mới, nhưng cần phối hợp lý do pause. Nếu nhiều handler cùng quản lý auto-read, một handler bật lại quá sớm có thể phá backpressure của handler khác. Nên có một flow-control owner hoặc bộ đếm pause reason rõ ràng.
+`setAutoRead(false)` throttles new inbound reads, but pause reasons must be coordinated. If multiple handlers toggle auto-read independently, one handler re-enabling reads prematurely can break another's backpressure. Designate a single flow-control owner or track explicit pause reasons.
 
-### 10.2. Error response cũng tiêu tốn tài nguyên
+### 10.2. Error responses also consume resources
 
-Attacker có thể gửi hàng nghìn request sai cú pháp để khiến server tạo hàng nghìn response lỗi. Vì vậy:
+An attacker can send thousands of malformed requests to force the server to build thousands of error replies. Therefore:
 
-- Giới hạn kích thước response.
-- Rate limit error response.
-- Tăng violation counter và đóng sau ngưỡng.
-- Không echo payload hoặc message dài từ peer.
-- Không tạo stack trace cho lỗi đầu vào dự kiến.
-- Nếu outbound đã unwritable, ưu tiên đóng hoặc loại bỏ request theo policy thay vì xếp hàng error vô hạn.
+- Cap error response sizes.
+- Rate-limit error responses.
+- Increment violation counters and close past a threshold.
+- Never echo peer payloads or long messages.
+- Never generate stack traces for expected input errors.
+- If outbound is already unwritable, prefer closing or dropping per policy over queuing infinite errors.
 
-### 10.3. Deadline và timeout không giống nhau
+### 10.3. Deadlines and timeouts are not identical
 
-Read-idle timeout đo thời gian không có inbound activity; deadline request đo thời gian xử lý một request cụ thể. Client gửi một byte mỗi vài giây có thể tránh idle timeout nhưng vẫn không hoàn tất frame trong deadline. Cần timeout theo giai đoạn hoặc deadline tổng.
+Read-idle timeout measures intervals with no inbound activity; request deadlines measure processing duration for a specific request. A client dripping one byte every few seconds can evade idle timeouts while never completing a frame within deadline. Enforce per-phase timeouts or overall deadlines.
 
-Khi timeout, nếu request ID và framing còn rõ, có thể trả `DEADLINE_EXCEEDED` rồi giữ kết nối. Nếu công việc downstream vẫn chạy, phải cancel/cleanup theo contract và bỏ kết quả đến muộn. Không giả định timeout đã rollback tác dụng phụ.
+On timeout, if framing and request ID remain intact, you can reply `DEADLINE_EXCEEDED` and keep the connection. Downstream work still running must be canceled/cleaned up per contract, with late results discarded. Never assume a timeout rolled back side effects.
 
-## 11. Nhiều request đang chạy và close policy
+## 11. Multiple concurrent requests and close policy
 
-Một Channel có thể multiplex nhiều request đồng thời. Khi một request lỗi, không nhất thiết đóng mọi request khác. Nhưng nếu lỗi framing làm stream mất đồng bộ, toàn bộ Channel bị ảnh hưởng.
+One Channel can multiplex several concurrent requests. When one request fails, other independent requests do not necessarily have to close. However, if a framing error desynchronizes the stream, the entire Channel is affected.
 
-| Phạm vi lỗi | Request hiện tại | Request khác cùng Channel | Channel |
+| Error scope | Current request | Other requests on same Channel | Channel |
 | --- | --- | --- | --- |
-| Validation error | Từ chối | Tiếp tục | Giữ |
-| Unknown command | Từ chối | Tiếp tục | Giữ |
-| Request timeout | Đánh dấu timeout/cancel | Tiếp tục nếu độc lập | Thường giữ |
-| Decoder framing failure | Không thể tin frame | Không thể parse an toàn | Đóng |
-| TLS record failure | Không an toàn | Không an toàn | Đóng |
-| Connection reset | Không thể gửi | Không thể gửi | Đóng |
-| Server overload | Từ chối/pause | Tạm hoãn theo quota | Giữ hoặc đóng theo policy |
+| Validation error | Rejected | Continue | Kept |
+| Unknown command | Rejected | Continue | Kept |
+| Request timeout | Marked timed out/canceled | Continue if independent | Usually kept |
+| Decoder framing failure | Cannot trust frame | Cannot parse safely | Closed |
+| TLS record failure | Unsafe | Unsafe | Closed |
+| Connection reset | Cannot send | Cannot send | Closed |
+| Server overload | Rejected/paused | Throttled by quota | Kept or closed per policy |
 
-### 11.1. Đóng Channel không tự dừng mọi business task
+### 11.1. Closing a Channel does not automatically stop business tasks
 
-Một tác vụ đang chạy trên business executor có thể tiếp tục sau khi client disconnect. Khi `channelInactive`:
+Tasks running on a business executor can continue after the client disconnects. On `channelInactive`:
 
-- Đánh dấu session closed.
-- Hủy timer và task còn chờ nếu có thể.
-- Báo cancellation token cho task đang chạy.
-- Giải phóng ByteBuf/reference do session sở hữu khi consumer không còn dùng.
-- Bỏ response đến muộn nếu Channel đã đóng.
-- Ghi nhận tác dụng phụ nghiệp vụ đã commit nếu cần reconciliation.
+- Mark the session closed.
+- Cancel pending timers and queued tasks where possible.
+- Signal cancellation tokens for running tasks.
+- Release session-owned ByteBufs/references once consumers are done.
+- Discard late responses if the Channel is closed.
+- Record committed business side effects if reconciliation is needed.
 
-Không release buffer đang được worker đọc chỉ vì Channel đóng. Hãy đợi consumer kết thúc theo ownership contract hoặc dùng snapshot độc lập.
+Never release a buffer actively read by a worker merely because the Channel closed. Wait for the consumer to finish per ownership contract or pass an independent snapshot.
 
-### 11.2. Không ghi response sau close
+### 11.2. Never write responses after close
 
-Mọi callback async nên quay về executor của Channel để kiểm tra state trước khi write:
+Every async callback should return to the Channel's executor to verify state before writing:
 
 ```java
 businessFuture.addListener(result ->
@@ -718,11 +718,11 @@ businessFuture.addListener(result ->
 );
 ```
 
-Đây là pseudocode: `businessFuture`, `session`, `releaseLateResultIfOwned` và `toResponse` thuộc ứng dụng. Mục đích là minh họa rằng **late result phải được bỏ và cleanup**, không được tự gửi qua Channel cũ.
+This is pseudocode: `businessFuture`, `session`, `releaseLateResultIfOwned`, and `toResponse` are application-defined. The point is that **late results must be discarded and cleaned up**, never written to an old Channel.
 
-## 12. Thứ tự đóng và vòng đời Channel
+## 12. Close sequencing and Channel lifecycle
 
-Một kết nối có thể đi qua các trạng thái:
+A connection can transition through these states:
 
 ```mermaid
 stateDiagram-v2
@@ -735,15 +735,15 @@ stateDiagram-v2
     CLOSED --> [*]
 ```
 
-- `OPEN`: nhận và xử lý request theo quota.
-- `CLOSING`: không nhận request mới; có thể đang flush response cuối.
-- `CLOSED`: giải phóng state gắn với Channel và bỏ kết quả muộn.
+- `OPEN`: admits and processes requests within quota.
+- `CLOSING`: admits no new requests; may be flushing a final response.
+- `CLOSED`: releases Channel-bound state and discards late results.
 
-Đánh dấu `CLOSING` **trước khi** gửi response cuối để tránh xử lý thêm request đã nằm trong batch inbound. Chỉ một owner của session nên quyết định close. Các handler khác có thể báo yêu cầu đóng nhưng không nên tự tranh chấp thứ tự.
+Mark `CLOSING` **before** writing the final response so any trailing requests already inside the inbound batch are skipped. Only one session owner should coordinate closing; other handlers may request closure without racing on ordering.
 
-### 12.1. channelInactive là điểm cleanup
+### 12.1. channelInactive is the cleanup hook
 
-Trong handler quản lý session:
+In the session handler:
 
 ```java
 @Override
@@ -755,21 +755,21 @@ public void channelInactive(ChannelHandlerContext ctx) {
 }
 ```
 
-Đoạn này là pseudocode vì `session` là state do ứng dụng định nghĩa. Nếu cleanup phải chạy trên executor khác, hãy chuyển giao có kiểm soát và đảm bảo không giữ reference vô hạn. Không block EventLoop để chờ mọi business task kết thúc.
+This is pseudocode since `session` represents application state. If cleanup must run on another executor, hand off cleanly without retaining unbounded references. Never block the EventLoop waiting for all business tasks to finish.
 
-### 12.2. Half-close và protocol shutdown
+### 12.2. Half-close and protocol shutdown
 
-TCP có thể có trạng thái half-closed ở tầng socket, nhưng application protocol phải quyết định có hỗ trợ đọc tiếp sau khi ngừng ghi hay không. Nếu không có semantics half-close được định nghĩa, hãy coi disconnect/EOF là kết thúc phiên và cleanup.
+TCP supports socket-level half-close, so the application protocol must decide whether reading continues after outbound shutdown. If no half-close semantics are defined, treat disconnect/EOF as session termination and clean up.
 
-Với TLS, graceful shutdown có thêm close-notify. Không tự thay thế TLS close flow bằng cách ghi một dòng application error sau khi TLS state đã hỏng.
+With TLS, graceful shutdown includes `close_notify`. Never replace the TLS close flow by writing a plaintext application error after TLS state breaks.
 
-## 13. Kiểm thử bằng EmbeddedChannel
+## 13. Testing with EmbeddedChannel
 
-`EmbeddedChannel` cho phép kiểm thử logic framing, error response và close policy mà không cần mở socket thật. Cần kiểm tra cả **nội dung response** lẫn **trạng thái Channel**.
+`EmbeddedChannel` tests framing, error responses, and close policies without real sockets. Verify both **response contents** and **Channel state**.
 
-### 13.1. Helper đọc outbound ByteBuf
+### 13.1. Helper for reading outbound ByteBufs
 
-Pipeline ví dụ dùng `StringEncoder`, nên outbound response là ByteBuf:
+Because the example pipeline uses `StringEncoder`, outbound responses are ByteBufs:
 
 ```java
 private static String readResponse(EmbeddedChannel channel) {
@@ -786,9 +786,9 @@ private static String readResponse(EmbeddedChannel channel) {
 }
 ```
 
-Test sở hữu message lấy ra từ `readOutbound()` và phải release nó. Không release thêm lần nữa sau `finishAndReleaseAll()` nếu đã lấy message khỏi queue và giải phóng.
+The test owns the message returned by `readOutbound()` and must release it. Do not release it again after `finishAndReleaseAll()` once removed and released.
 
-### 13.2. Test lỗi request nhưng giữ kết nối
+### 13.2. Testing a request error that keeps the connection open
 
 ```java
 EmbeddedChannel channel = new EmbeddedChannel(
@@ -820,9 +820,9 @@ try {
 }
 ```
 
-Test chứng minh command không hỗ trợ chỉ làm thất bại request đó; Channel vẫn hoạt động và có thể xử lý request kế tiếp.
+This test proves an unsupported command fails only that request; the Channel stays active and ready for subsequent requests.
 
-### 13.3. Test nhiều vi phạm rồi đóng
+### 13.3. Testing threshold violations followed by close
 
 ```java
 channel.writeInbound(Unpooled.copiedBuffer(
@@ -843,44 +843,44 @@ if (channel.isOpen()) {
 }
 ```
 
-Đây là đoạn trích cho test framework có `assertEquals`; trong class test thực tế cần khởi tạo Channel như mục trước và giải phóng trong `finally`. `ProtocolHandler` cần được đổi phạm vi truy cập phù hợp nếu test ở package khác.
+This snippet assumes a test framework providing `assertEquals`; in a real test class, initialize the Channel as above and release it in `finally`. Adjust `ProtocolHandler` visibility if tests live in a different package.
 
-### 13.4. Test frame quá dài và close-after-write
+### 13.4. Testing oversized frames and close-after-write
 
-Tạo pipeline có `LineBasedFrameDecoder(16, true, true)` và handler lỗi tương ứng. Gửi một line dài hơn 16 byte, theo dõi:
+Build a pipeline with `LineBasedFrameDecoder(16, true, true)` and the error handler. Send a line longer than 16 bytes and verify:
 
-1. Decoder phát `TooLongFrameException`.
-2. Handler tạo response lỗi chung.
-3. Write Future hoàn tất.
-4. Close listener đóng Channel.
-5. Test đọc outbound buffer, kiểm tra nội dung và release.
+1. The decoder throws `TooLongFrameException`.
+2. The handler produces the generic error response.
+3. The write Future completes.
+4. The close listener closes the Channel.
+5. The test reads the outbound buffer, verifies its contents, and releases it.
 
-Với `EmbeddedChannel`, các callback thường được thực thi khi chạy pending tasks; hãy gọi `runPendingTasks()` khi cần. Không chỉ assert `channel.isOpen()` ngay tại một thời điểm nếu close listener chưa được thực thi trong harness.
+With `EmbeddedChannel`, callbacks often run only when pending tasks execute; call `runPendingTasks()` as needed. Do not assert `channel.isOpen()` immediately before the close listener has executed in the test harness.
 
-### 13.5. Ma trận kiểm thử
+### 13.5. Test matrix
 
-| Test | Kết quả mong đợi |
+| Test | Expected outcome |
 | --- | --- |
-| Request hợp lệ | Response OK, Channel mở |
-| Unknown command | Error code đúng, Channel mở |
-| Malformed request lần đầu | Error response, Channel mở |
-| Malformed vượt ngưỡng | Response cuối, Channel đóng |
-| Oversized frame | Framing error, close policy được áp dụng |
-| Write failure | Channel đóng, không retry vô hạn |
-| Client disconnect | Cleanup session và pending resources |
-| TLS handshake failure | Không gửi app plaintext error |
-| Late business result | Không ghi lên Channel đã đóng |
-| Queue full | BUSY/reject/pause theo quota |
-| Peer đọc chậm | Outbound queue bị giới hạn, producer được điều tiết |
-| Error response chứa input độc hại | Không có newline/control injection hoặc secret echo |
+| Valid request | OK response, Channel stays open |
+| Unknown command | Correct error code, Channel stays open |
+| First malformed request | Error response, Channel stays open |
+| Malformed past threshold | Final response, Channel closes |
+| Oversized frame | Framing error, close policy enforced |
+| Write failure | Channel closes, no infinite retry |
+| Client disconnect | Session and pending resources cleaned up |
+| TLS handshake failure | No plaintext app error sent |
+| Late business result | Nothing written to closed Channel |
+| Queue full | BUSY/reject/pause per quota |
+| Slow-reading peer | Outbound queue bounded, producer throttled |
+| Error response from malicious input | No newline/control injection or secret echo |
 
-`EmbeddedChannel` kiểm tra handler và decoder logic. Nó không mô phỏng đầy đủ TCP reset, TLS handshake thật, socket buffer, packet loss hay hành vi client process. Các trường hợp đó cần integration test trên socket loopback hoặc môi trường TLS thử nghiệm.
+`EmbeddedChannel` verifies handler and decoder logic. It cannot fully simulate TCP resets, real TLS handshakes, socket buffers, packet loss, or real client process behavior. Cover those with loopback socket or TLS integration tests.
 
-## 14. Quan sát và vận hành
+## 14. Observability and operations
 
-Log và metrics nên giúp xác định **loại lỗi, chính sách đã chọn và kết quả đóng**, không lưu tràn dữ liệu đầu vào.
+Logs and metrics should reveal **error categories, chosen policies, and close outcomes** without flooding storage with raw input data.
 
-Metric gợi ý:
+Suggested metrics:
 
 - `protocol_errors_total{code=...}`.
 - `connections_closed_total{reason=...}`.
@@ -889,93 +889,93 @@ Metric gợi ý:
 - `malformed_request_total`.
 - `error_response_write_failures_total`.
 - `active_connections`.
-- `inflight_requests` và `inflight_bytes`.
+- `inflight_requests` and `inflight_bytes`.
 - `outbound_unwritable_duration`.
 - `late_results_dropped_total`.
 - `tls_handshake_failures_total`.
 
-Dùng label có cardinality thấp. Không đưa request ID, user ID, IP đầy đủ hoặc payload vào label. Log có thể ghi request ID đã validate trong môi trường phù hợp, nhưng không ghi credential/token hay raw request nhạy cảm.
+Keep label cardinality low. Never place request IDs, user IDs, full IP addresses, or payloads in metric labels. Logs can include validated request IDs in appropriate environments, but never log credentials, tokens, or sensitive raw requests.
 
-### 14.1. Phân biệt lỗi do peer và lỗi nội bộ
+### 14.1. Distinguishing peer faults from internal faults
 
-- Peer gửi frame sai: tăng metric protocol violation, có thể rate-limit.
-- Peer đóng socket: thường là disconnect bình thường, không nhất thiết log ERROR.
-- Write thất bại vì peer đã đóng: ghi nhận transport failure, không lặp write.
-- Internal exception: log stack trace trong hệ thống nội bộ có kiểm soát, trả error code chung nếu còn an toàn.
-- Overload: ghi queue depth/reject reason, tránh log một dòng cho mỗi request bị từ chối nếu traffic rất lớn.
+- Peer sends invalid frame: increment protocol violation metric, optionally rate-limit.
+- Peer closes socket: usually normal disconnect; not necessarily an ERROR log.
+- Write fails because peer closed: record transport failure; do not loop writes.
+- Internal exception: log stack trace in controlled internal logging; send generic error code if still safe.
+- Overload: log queue depth/reject reason; avoid logging one line per rejected request under heavy load.
 
-### 14.2. Không biến exceptionCaught thành một bộ xử lý mọi thứ
+### 14.2. Do not turn exceptionCaught into a catch-all business handler
 
-`exceptionCaught` là điểm xử lý exception lan truyền qua pipeline, không phải nơi thích hợp để thực hiện mọi validation nghiệp vụ. Các lỗi tham số có thể dự đoán nên trả response trong handler nghiệp vụ. `exceptionCaught` tập trung vào lỗi bất thường/decoder/transport và áp dụng close policy tương ứng.
+`exceptionCaught` handles exceptions propagating through the pipeline, not routine business parameter validation. Predictable input errors should emit responses inside business handlers. Focus `exceptionCaught` on unexpected/decoder/transport errors and applying close policies.
 
-Nếu một handler đã xử lý exception, không tiếp tục `fireExceptionCaught` trừ khi muốn chuyển trách nhiệm cho handler sau. Nếu không có handler nào xử lý, exception có thể tới pipeline tail và được log bởi framework.
+Once a handler handles an exception, do not call `fireExceptionCaught` unless forwarding responsibility downstream. Unhandled exceptions reaching the pipeline tail are logged by the framework.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đóng Channel cho mọi request sai | Client mất phiên vì lỗi có thể phục hồi | Phân biệt request error và framing/session error |
-| Giữ Channel sau lỗi length không đồng bộ | Parse sai các frame sau | Đóng khi không xác định được boundary |
-| Gọi close ngay sau write | Error response có thể chưa được gửi | Gắn `ChannelFutureListener.CLOSE` |
-| Dùng `sync()` trong handler để chờ write | Block EventLoop | Dùng Future listener |
-| Echo raw input trong error | Injection, log/response lớn, rò rỉ dữ liệu | Chỉ trả code cố định và ID đã validate |
-| Trả stack trace cho client | Lộ nội bộ | Log server-side, response chung |
-| Không giới hạn số lần vi phạm | Brute force/abuse trên kết nối lâu sống | Strike counter/rate limit |
-| Coi BUSY là retry vô hạn | Retry storm | Backoff, jitter, idempotency |
-| Đóng Channel nhưng không cleanup task | Task/buffer vẫn giữ memory | channelInactive, cancellation và late-result cleanup |
-| Release ByteBuf đang được worker dùng | Use-after-release | Chờ consumer hoàn tất hoặc dùng snapshot |
-| Coi write Future success là peer đã xử lý | Sai trạng thái nghiệp vụ | ACK/application confirmation khi cần |
-| Gửi app error khi TLS handshake chưa xong | Sai tầng/giao thức, có thể lộ thông tin | Để TLS layer xử lý và đóng |
-| Pause autoRead nhưng không resume | Kết nối treo | Một flow-control owner quản lý pause reasons |
-| Log nguyên cause message từ dữ liệu không tin cậy | Log injection hoặc lộ payload | Log loại lỗi và metadata đã làm sạch |
+| Closing Channel on every bad request | Clients lose sessions on recoverable errors | Separate request errors from framing/session errors |
+| Keeping Channel open after desynced length error | Mis-parses all subsequent frames | Close whenever boundaries are lost |
+| Calling close immediately after write | Error response may never flush | Attach `ChannelFutureListener.CLOSE` |
+| Using `sync()` in handler to wait for write | Blocks EventLoop | Use Future listeners |
+| Echoing raw input in errors | Injection, huge logs/responses, data leaks | Return fixed codes and validated IDs only |
+| Returning stack traces to clients | Exposes internals | Log server-side, send generic response |
+| Unbounded violation count | Brute force/abuse on long-lived connections | Strike counters and rate limits |
+| Treating `BUSY` as infinite retry | Retry storm | Backoff, jitter, idempotency |
+| Closing Channel without cleaning tasks | Tasks/buffers leak memory | `channelInactive`, cancellation, late-result cleanup |
+| Releasing ByteBuf still used by worker | Use-after-release | Wait for consumer completion or snapshot |
+| Treating write Future success as peer processed | Wrong business state | Explicit application ACK when needed |
+| Sending app error before TLS handshake ends | Protocol layer mismatch, info leak | Let TLS layer handle and close |
+| Pausing `autoRead` without resuming | Connection hangs | Single flow-control owner tracking pause reasons |
+| Logging raw cause messages from untrusted input | Log injection or payload leakage | Log error category and sanitized metadata |
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-**Bài 1 — Phân loại lỗi.** Với từng tình huống: unknown command, frame quá dài, sai tham số, token hết hạn, queue đầy, TLS handshake failure và socket reset, hãy chọn response, giữ/đóng và giải thích.
+**Exercise 1 — Error classification.** For each scenario—unknown command, oversized frame, invalid parameter, expired token, full queue, TLS handshake failure, and socket reset—choose the response, keep/close decision, and explain why.
 
-**Bài 2 — Error envelope.** Thiết kế schema lỗi có request ID, code, retryable và retry-after. Nêu trường nào bắt buộc, trường nào chỉ có ở BUSY, và thông tin nào tuyệt đối không trả về client.
+**Exercise 2 — Error envelope.** Design an error schema with request ID, code, `retryable`, and `retryAfter`. Specify which fields are mandatory, which appear only on `BUSY`, and what must never be returned to clients.
 
-**Bài 3 — Close-after-write.** Viết handler gửi FRAME_TOO_LARGE rồi đóng bằng `ChannelFutureListener.CLOSE`. So sánh với gọi `ctx.close()` ngay sau `writeAndFlush()`.
+**Exercise 3 — Close-after-write.** Write a handler that sends `FRAME_TOO_LARGE` and closes using `ChannelFutureListener.CLOSE`. Compare with calling `ctx.close()` immediately after `writeAndFlush()`.
 
-**Bài 4 — Violation threshold.** Thêm strike counter cho malformed requests. Test lỗi thứ nhất và thứ hai giữ Channel, lỗi thứ ba trả response cuối rồi đóng. Xác minh request đã nằm trong inbound batch không được xử lý sau khi handler vào trạng thái closing.
+**Exercise 4 — Violation threshold.** Add a strike counter for malformed requests. Test that the first and second errors keep the Channel open while the third sends the final error and closes. Verify that trailing requests already in the same inbound batch are ignored once the handler enters `closing`.
 
-**Bài 5 — Oversized frame.** Dùng `LineBasedFrameDecoder` hoặc `LengthFieldBasedFrameDecoder` với max nhỏ. Kiểm tra `TooLongFrameException`, response tổng quát và close policy. Thử cả `failFast=true` và `false`.
+**Exercise 5 — Oversized frames.** Configure `LineBasedFrameDecoder` or `LengthFieldBasedFrameDecoder` with a small maximum. Test `TooLongFrameException`, the generic response, and close policy. Try both `failFast=true` and `false`.
 
-**Bài 6 — TLS.** Đưa `SslHandler` vào pipeline trước framing decoder. Mô phỏng handshake failure và application protocol error sau handshake. Giải thích vì sao hai trường hợp có response policy khác nhau.
+**Exercise 6 — TLS.** Place `SslHandler` ahead of the framing decoder. Simulate a handshake failure and a post-handshake application protocol error. Explain why the two cases follow different response policies.
 
-**Bài 7 — Overload.** Dùng bounded executor với queue nhỏ. Khi reject task, trả BUSY hoặc pause inbound theo quota. Đảm bảo không xếp thêm error response vô hạn khi peer không đọc.
+**Exercise 7 — Overload.** Use a bounded executor with a tiny queue. When tasks are rejected, reply `BUSY` or pause inbound reads per quota. Ensure error responses do not queue endlessly when a peer stops reading.
 
-**Bài 8 — Late result.** Bắt đầu business task, đóng Channel trước khi task hoàn tất. Xác minh callback không gửi response lên Channel cũ và mọi buffer/reference được cleanup sau consumer thật sự kết thúc.
+**Exercise 8 — Late results.** Start a business task and close the Channel before completion. Verify the callback writes nothing to the old Channel and buffers/references are cleaned up only after the consumer truly finishes.
 
-**Bài 9 — Idempotency.** Mô phỏng request ghi dữ liệu đã commit nhưng response bị mất. Thiết kế request ID/idempotency key để client retry mà không tạo tác dụng phụ trùng.
+**Exercise 9 — Idempotency.** Simulate a committed data-write request whose response was lost. Design request IDs/idempotency keys so client retries do not duplicate side effects.
 
-**Bài 10 — EmbeddedChannel.** Viết test cho OK, UNKNOWN_COMMAND, MALFORMED_REQUEST, threshold close, oversized frame và write failure. Giải phóng mọi outbound ByteBuf đã lấy ra.
+**Exercise 10 — EmbeddedChannel.** Write tests for OK, `UNKNOWN_COMMAND`, `MALFORMED_REQUEST`, threshold close, oversized frames, and write failures. Release every retrieved outbound ByteBuf.
 
-**Bài 11 — Error leakage.** Cố ý tạo exception có message chứa path/SQL/token giả lập. Xác minh client chỉ nhận INTERNAL_ERROR, còn log nội bộ có correlation ID và không làm lộ secret.
+**Exercise 11 — Error leakage.** Deliberately throw an exception containing a fake file path/SQL/token in its message. Verify the client receives only `INTERNAL_ERROR` while internal logs capture the correlation ID without exposing secrets.
 
-**Bài 12 — Protocol state machine.** Vẽ state machine OPEN → CLOSING → CLOSED. Xác định ai được phép chuyển state, xử lý request mới trong CLOSING và dọn request đang chạy ở channelInactive.
+**Exercise 12 — Protocol state machine.** Diagram `OPEN → CLOSING → CLOSED`. Identify who may transition states, how new requests are handled in `CLOSING`, and how running requests are cleaned up in `channelInactive`.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao một request sai tham số thường không cần đóng TCP connection?
-2. Khi nào lỗi framing khiến server không thể tiếp tục parse stream?
-3. Khác biệt giữa error response rồi giữ và error response rồi đóng là gì?
-4. Tại sao phải dùng ChannelFutureListener.CLOSE sau write?
-5. Write Future thành công có chứng minh peer application đã xử lý response không?
-6. Vì sao không nên gửi stack trace hoặc raw request trong error response?
-7. UNKNOWN_COMMAND và MALFORMED_REQUEST khác nhau như thế nào?
-8. Khi nào nên tăng violation counter và đóng sau nhiều lỗi?
-9. Vì sao TLS handshake failure không nên trả application error plaintext?
-10. maxFrameLength có thay thế rate limit và deadline không?
-11. Khi queue đầy, vì sao BUSY cần đi cùng backoff và idempotency?
-12. Channel đóng có tự dừng business task đang chạy không?
-13. Khi nào cần bỏ late result thay vì write response?
-14. exceptionCaught nên xử lý loại lỗi nào, và validation nghiệp vụ nên nằm ở đâu?
-15. EmbeddedChannel không mô phỏng đầy đủ những điều kiện transport nào?
+1. Why does a request with an invalid parameter usually not require closing the TCP connection?
+2. When does a framing error prevent the server from continuing to parse the stream?
+3. What is the difference between error-response-then-keep and error-response-then-close?
+4. Why use `ChannelFutureListener.CLOSE` after writing?
+5. Does a successful write Future prove the peer application processed the response?
+6. Why must stack traces or raw requests never be sent in error responses?
+7. How do `UNKNOWN_COMMAND` and `MALFORMED_REQUEST` differ?
+8. When should you increment a violation counter and close after repeated errors?
+9. Why should a TLS handshake failure not return a plaintext application error?
+10. Does `maxFrameLength` replace rate limits and deadlines?
+11. When a queue is full, why must `BUSY` be paired with backoff and idempotency?
+12. Does closing a Channel automatically stop running business tasks?
+13. When must late results be dropped rather than written as responses?
+14. Which errors belong in `exceptionCaught`, and where should business validation live?
+15. Which real transport conditions does `EmbeddedChannel` fail to simulate?
 
-**Kết luận:** Phản hồi lỗi và đóng kết nối là hai quyết định riêng. Khi frame và session vẫn đồng bộ, hãy ưu tiên từ chối request cụ thể bằng error code ổn định và tiếp tục phiên nếu policy cho phép. Khi framing, TLS hoặc trạng thái Channel không còn đáng tin, hãy dừng xử lý và đóng có trật tự; nếu cần gửi lỗi cuối, đợi write Future hoàn tất rồi mới close. Một giao thức vận hành tốt còn phải giới hạn lỗi lặp lại, bảo vệ thông tin nội bộ, kiểm soát overload, quản lý request đang chạy và dọn tài nguyên khi Channel kết thúc.
+**Conclusion:** Returning an error and closing a connection are two separate decisions. When framing and session state remain synchronized, prefer rejecting the specific request with a stable error code and keeping the session alive if policy allows. When framing, TLS, or Channel state is no longer trustworthy, stop processing and close cleanly; if sending a final error, wait for the write Future to complete before closing. A production-grade protocol also bounds repeated errors, guards internal details, manages overload, tracks running requests, and cleans up resources when the Channel ends.
 
-## Tài liệu tham khảo
+## References
 
 - [Netty 4.x — User Guide](https://netty.io/wiki/user-guide-for-4.x.html)
 - [Netty 4.1 API — ChannelHandler](https://netty.io/4.1/api/io/netty/channel/ChannelHandler.html)

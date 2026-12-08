@@ -1,30 +1,30 @@
-# Tập huấn luyện, kiểm định, kiểm thử và rò rỉ dữ liệu
+# Training, Validation, Test Sets, and Data Leakage
 
-Một mô hình trí tuệ nhân tạo (AI) có thể dự đoán rất chính xác trên dữ liệu đã thấy nhưng thất bại khi được đưa vào ứng dụng. Lý do thường không nằm ở thuật toán quá đơn giản: cách chia dữ liệu, cách lựa chọn mô hình hoặc thông tin vô tình xuất hiện trong quá trình huấn luyện có thể khiến điểm đánh giá cao hơn năng lực thực tế.
+An artificial intelligence (AI) model can predict very accurately on data it has already seen yet fail when deployed in an application. Often the reason is not that the algorithm is too simple: how the data is split, how the model is selected, or information that inadvertently enters during training can inflate evaluation scores above actual capability.
 
-Ba tập dữ liệu **huấn luyện** (training), **kiểm định** (validation) và **kiểm thử** (test) giúp trả lời ba câu hỏi khác nhau:
+Three datasets—**training**, **validation**, and **test**—help answer three distinct questions:
 
-- **Mô hình học được gì từ những ví dụ đã cung cấp?**
-- **Lựa chọn cấu hình nào có khả năng hoạt động tốt trên dữ liệu chưa dùng để học?**
-- **Sau khi hoàn tất lựa chọn, hiệu năng của giải pháp có đáng tin trên dữ liệu mới hay không?**
+- **What did the model learn from the examples provided?**
+- **Which configuration is likely to perform well on data not used for learning?**
+- **Once selection is complete, is the solution's performance trustworthy on new data?**
 
-Bài học làm rõ vai trò từng tập, cách tổ chức chia dữ liệu theo thời gian và nhóm đối tượng, các phương pháp kiểm định, hiện tượng **rò rỉ dữ liệu** (*data leakage*) và cách xây dựng quy trình đánh giá nhất quán. Các khái niệm liên hệ trực tiếp với tư duy thuật toán, biểu diễn dữ liệu, cơ sở dữ liệu, hệ điều hành và cách chương trình AI chạy trong hệ thống thật.
+This lesson clarifies each set's role, how to organize splits across time and groups, validation methods, the phenomenon of **data leakage**, and how to build a consistent evaluation workflow. These concepts connect directly to algorithmic thinking, data representation, databases, operating systems, and how AI programs run in production systems.
 
-## 1. Vì sao phải tách dữ liệu?
+## 1. Why Must Data Be Split?
 
-Giả sử nền tảng học trực tuyến muốn dự đoán vào tối Chủ nhật liệu người học có hoàn thành bài kiểm tra trong tuần kế tiếp hay không. Mỗi ví dụ chứa đặc trưng về hoạt động học **trước thời điểm dự đoán** và nhãn “hoàn thành/không hoàn thành” được xác nhận sau đó.
+Suppose an online learning platform wants to predict on Sunday evening whether a learner will complete next week's quiz. Each example contains features of learning activity **before prediction time** and a "completed/not completed" label confirmed afterward.
 
-Nếu mô hình được đánh giá trên chính những ví dụ đã sử dụng để điều chỉnh tham số, nó có thể nhớ các trường hợp cũ. Điều cần biết lại là khả năng **khái quát hóa** (*generalization*): kết quả trên những trường hợp tương lai mà hệ thống chưa được phép sử dụng để học hoặc chọn cấu hình.
+If a model is evaluated on the exact examples used to tune its parameters, it may memorize past cases. What we actually need to know is **generalization**: performance on future cases the system was never allowed to use for learning or configuration selection.
 
-Trong học có giám sát, có thể biểu diễn dữ liệu như:
+In supervised learning, data can be represented as:
 
 \[
 D=\{(x_i,y_i)\}_{i=1}^{n},
 \]
 
-trong đó `x_i` là tập đặc trưng đầu vào và `y_i` là nhãn mục tiêu. Sau khi chia, ta thường có các tập `D_{\text{train}}`, `D_{\text{val}}` và `D_{\text{test}}`.
+where `x_i` is the input feature set and `y_i` is the target label. After splitting, we typically obtain `D_{\text{train}}`, `D_{\text{val}}`, and `D_{\text{test}}`.
 
-Với cách chia theo bản ghi thông thường, chúng không chứa chung bản ghi:
+Under standard record-level splitting, they share no records:
 
 \[
 D_{\text{train}}\cap D_{\text{val}}=\varnothing,\quad
@@ -32,216 +32,216 @@ D_{\text{train}}\cap D_{\text{test}}=\varnothing,\quad
 D_{\text{val}}\cap D_{\text{test}}=\varnothing.
 \]
 
-Tuy nhiên, **không trùng bản ghi chưa đủ để độc lập**. Hai bản ghi có thể là những lần đo của cùng một người, hai ảnh gần như giống nhau của cùng một vật thể hoặc hai đoạn văn trích từ cùng một tài liệu. Khi đó, tách theo bản ghi vẫn có thể dẫn đến đánh giá lạc quan.
+However, **disjoint records are not enough for independence**. Two records might be repeated measurements of the same person, two near-identical photos of the same object, or two passages from the same document. Splitting by record alone can still produce overly optimistic evaluations.
 
-### 1.1. Ba tập dữ liệu và quyền sử dụng
+### 1.1. Three Datasets and Usage Permissions
 
-| Tập dữ liệu | Mục đích | Những thao tác được phép | Những thao tác cần tránh |
+| Dataset | Purpose | Permitted Operations | Operations to Avoid |
 |---|---|---|---|
-| **Huấn luyện (train)** | Ước lượng tham số, học quy luật từ dữ liệu | `fit` mô hình, học giá trị chuẩn hóa, từ vựng, cách mã hóa, tham số xử lý thiếu dữ liệu | Giả định điểm train là chất lượng cuối cùng |
-| **Kiểm định (validation/dev)** | Chọn mô hình, siêu tham số, ngưỡng dự đoán và phương án xử lý dữ liệu | So sánh các cấu hình đã huấn luyện trên train | Học trực tiếp tham số mô hình từ validation rồi vẫn coi đó là tập độc lập |
-| **Kiểm thử (test/holdout)** | Ước lượng kết quả cuối cùng sau khi đã chọn quy trình | Đánh giá một lần theo kế hoạch đã chốt; báo cáo các chỉ số và sai số | Dùng điểm test để tiếp tục điều chỉnh mô hình, đặc trưng hoặc ngưỡng mà vẫn giữ nguyên tuyên bố test độc lập |
+| **Training (train)** | Estimate parameters, learn patterns from data | `fit` model, learn scaling statistics, vocabulary, encoders, imputation parameters | Assuming train score equals final quality |
+| **Validation (validation/dev)** | Select models, hyperparameters, decision thresholds, and data-processing choices | Compare configurations trained on train | Fitting model parameters directly on validation while still treating it as independent |
+| **Test (test/holdout)** | Estimate final performance after locking the workflow | Evaluate once according to the finalized plan; report metrics and errors | Using test scores to keep tweaking models, features, or thresholds while still claiming an independent test |
 
-Ở đây, “kiểm định” có nghĩa là **validation trong học máy**; “kiểm thử” có nghĩa là **testing trên tập giữ lại cuối cùng**. Việc dịch thuật có thể khác nhau giữa tài liệu, nhưng vai trò của hai tập cần được phân biệt rõ.
+Here, "validation" refers to **validation in machine learning**, and "test" refers to **testing on the final held-out set**. Terminology can vary across literature, yet the roles of the two sets must stay clearly separated.
 
-Ví dụ với 1.000 bản ghi độc lập, một lựa chọn minh họa là 70% train (700), 15% validation (150), 15% test (150). Đây **không phải tỷ lệ bắt buộc**: tập dữ liệu nhỏ có thể dùng kiểm định chéo, còn bài toán theo thời gian hay theo người dùng phải ưu tiên cách chia đúng tình huống triển khai hơn tỷ lệ đẹp.
+For example, given 1,000 independent records, an illustrative split is 70% train (700), 15% validation (150), 15% test (150). This is **not a mandatory ratio**: small datasets may use cross-validation, while temporal or user-grouped tasks must prioritize splitting aligned with deployment conditions over neat percentages.
 
-### 1.2. Luồng đánh giá đúng
+### 1.2. Proper Evaluation Flow
 
 ```mermaid
 flowchart TD
-    A["Tập dữ liệu và mục tiêu dự đoán"] --> B["Chia dữ liệu theo đơn vị độc lập phù hợp"]
+    A["Dataset and prediction goal"] --> B["Split data by appropriate independent unit"]
     B --> C["TRAIN"]
     B --> D["VALIDATION"]
-    B --> E["TEST — giữ riêng"]
-    C --> F["Học tiền xử lý và huấn luyện"]
-    F --> G["Đánh giá trên VALIDATION"]
+    B --> E["TEST — kept separate"]
+    C --> F["Fit preprocessing and train"]
+    F --> G["Evaluate on VALIDATION"]
     D --> G
-    G --> H{"Đã chọn cấu hình?"}
-    H -->|"Chưa"| F
-    H -->|"Rồi"| I["Khóa quy trình; có thể huấn luyện lại trên train + validation"]
+    G --> H{"Configuration selected?"}
+    H -->|"No"| F
+    H -->|"Yes"| I["Lock pipeline; optionally retrain on train + validation"]
     C --> I
     D --> I
-    I --> J["Đánh giá cuối cùng trên TEST"]
+    I --> J["Final evaluation on TEST"]
     E --> J
-    J --> K["Báo cáo, triển khai và giám sát"]
+    J --> K["Report, deploy, and monitor"]
 ```
 
-“Khóa quy trình” nghĩa là chốt loại mô hình, danh sách đặc trưng, bước xử lý, siêu tham số, ngưỡng ra quyết định và chỉ số chính trước khi xem kết quả test. Nếu sau khi xem test vẫn sửa các lựa chọn này, test đã trở thành một nguồn phản hồi cho quá trình phát triển; cần một tập đánh giá cuối cùng khác hoặc một kế hoạch đánh giá mới để có ước lượng độc lập.
+"Locking the pipeline" means finalizing model family, feature list, processing steps, hyperparameters, decision threshold, and primary metrics before viewing test results. If those choices change after seeing test results, test has become a feedback source for development; another final evaluation set or a new evaluation plan is needed for an independent estimate.
 
-## 2. Chọn cách chia theo câu hỏi thực tế
+## 2. Choosing a Split Based on the Real-World Question
 
-Câu hỏi quan trọng nhất không phải “dùng hàm chia ngẫu nhiên nào?”, mà là: **khi triển khai, hệ thống sẽ dự đoán cho đối tượng nào, vào thời điểm nào và có quyền biết những gì?**
+The most important question is not "which random split function should I call?", but rather: **at deployment, for which entities, at what point in time, and with what available information will the system predict?**
 
-### 2.1. Chia ngẫu nhiên
+### 2.1. Random Splitting
 
-Khi các ví dụ gần như độc lập và cùng phân phối với các trường hợp sắp gặp, có thể lấy ngẫu nhiên bản ghi vào train/validation/test. Cần cố định `random_state` để kết quả có thể tái tạo.
+When examples are approximately independent and drawn from the same distribution as upcoming cases, records can be randomly assigned to train/validation/test. Fix `random_state` so results are reproducible.
 
-Với phân loại, **chia phân tầng** (*stratified split*) cố gắng giữ tỷ lệ các lớp tương tự ở các tập. Đây là lựa chọn hữu ích khi một lớp hiếm, nhưng không giải quyết được rò rỉ do cùng người dùng hoặc do thời gian. Nếu dữ liệu có cấu trúc nhóm, hãy xử lý tính độc lập của nhóm trước; có thể cân nhắc phương pháp vừa theo nhóm vừa phân tầng khi phù hợp.
+For classification, a **stratified split** attempts to keep class proportions similar across sets. This helps when a class is rare, though it does not fix leakage from shared users or time ordering. If data has group structure, handle group independence first; combined group-and-stratified methods can be considered where appropriate.
 
-### 2.2. Chia theo nhóm
+### 2.2. Group Splitting
 
-Nếu một người học có nhiều lượt làm bài, hoặc một bệnh nhân có nhiều lần đo, thì bản ghi cùng người thường có tương quan. Muốn đo khả năng dùng cho **người hoàn toàn mới**, nên bảo đảm một người chỉ xuất hiện ở **một** tập.
+If a learner has multiple exercise attempts, or a patient has multiple measurements, records from the same individual correlate. To measure performance for **brand-new users**, ensure any single user appears in only **one** set.
 
-Tương tự, khi nhận diện ảnh, nhiều ảnh của cùng một vật thể hoặc cùng một buổi chụp cần được xem là một nhóm nếu mục tiêu là dự đoán cho vật thể/buổi chụp mới.
+Similarly, in image recognition, multiple photos of the same object or from the same photo session should be treated as one group if the goal is predicting on unseen objects/sessions.
 
-Ví dụ:
+Example:
 
-| Bản ghi | Mã người học | Lần luyện tập | Nhãn |
+| Record | Learner ID | Attempt | Label |
 |---|---|---|---|
 | A | U01 | 1 | 0 |
 | B | U01 | 2 | 1 |
 | C | U02 | 1 | 1 |
 | D | U03 | 1 | 0 |
 
-Nếu A nằm trong train và B nằm trong test, mô hình có thể được lợi từ đặc điểm riêng của U01. Với mục tiêu đánh giá trên người chưa từng thấy, hãy đưa cả A và B vào cùng một tập. Tuy nhiên, nếu sản phẩm luôn phục vụ **người dùng đã có lịch sử** và dự đoán những lần tương tác tiếp theo, chia theo thời gian **trong phạm vi người dùng** có thể sát mục tiêu hơn. Cách chia phải phản ánh tình huống thật.
+If A is in train and B is in test, the model may exploit U01-specific traits. If evaluating on unseen learners, keep both A and B in the same split. Conversely, if the product always serves **existing users** and predicts their future interactions, splitting chronologically **within each user** may match the objective better. The split must mirror real-world usage.
 
-### 2.3. Chia theo thời gian
+### 2.3. Time-Based Splitting
 
-Với dự báo nhu cầu, giá, sự cố hệ thống hoặc kết quả học trong tương lai, cần giữ thứ tự thời gian:
+For forecasting demand, prices, system incidents, or future learning outcomes, chronological order must be preserved:
 
 ```text
-Quá khứ                                          Tương lai
+Past                                             Future
 │--------------------│-----------│--------------------│
         TRAIN             VALIDATION         TEST
-            thời điểm chốt 1   thời điểm chốt 2
+               cutoff 1           cutoff 2
 ```
 
-Huấn luyện trên giai đoạn trước, điều chỉnh trên giai đoạn tiếp theo và kiểm thử trên khoảng thời gian sau cùng. Trong bài toán có nhãn hình thành sau một **khoảng dự báo** (ví dụ “có bỏ học trong 14 ngày tới không?”), còn phải xét khoảng thời gian cần chờ nhãn và có thể cần **khoảng đệm/loại bỏ mẫu gần ranh giới** (*gap/embargo*) để các cửa sổ mục tiêu không chồng lấn và không sử dụng nhãn chưa thể biết tại thời điểm huấn luyện.
+Train on an earlier period, tune on the following period, and test on the final period. When labels materialize after a **forecast horizon** (e.g., "will drop out within the next 14 days?"), we must also account for label maturity and potentially introduce a **gap/embargo** near boundaries so target windows do not overlap and labels unknown at training time are not used.
 
-Một cách đánh giá ổn định hơn là **kiểm định tiến theo thời gian** (*rolling/forward validation*): dùng nhiều mốc thời gian và đo trên từng giai đoạn tương lai liên tiếp. Điều này giúp phát hiện mô hình chỉ phù hợp với một khoảng thời gian thuận lợi.
+A more stable evaluation is **rolling/forward validation**: using multiple time cutoffs and measuring across consecutive future periods. This helps detect models that only fit one favorable time span.
 
-### 2.4. So sánh các cách chia
+### 2.4. Comparing Split Strategies
 
-| Tình huống triển khai | Cách chia thường phù hợp | Điều cần kiểm tra |
+| Deployment Scenario | Typically Appropriate Split | What to Verify |
 |---|---|---|
-Phân loại các ví dụ độc lập cùng phân phối | Ngẫu nhiên, có thể phân tầng theo lớp | Tỷ lệ lớp, bản ghi trùng và nguồn dữ liệu |
-| Dự đoán cho người dùng, thiết bị hoặc tài liệu mới | Theo nhóm định danh thực thể | Không có cùng thực thể hoặc bản gần trùng qua các tập |
-| Dự đoán những sự kiện tương lai | Theo thời gian, có thể dùng rolling validation | Đặc trưng và nhãn có thực sự tồn tại trước mốc dự đoán |
-| Dự báo cho khu vực địa lý chưa thấy | Theo vùng/nhóm không gian phù hợp | Dữ liệu ở vùng lân cận có gây tương quan mạnh không |
-| Nhiều người dùng và nhiều thời điểm | Kết hợp nhóm, thời gian theo mục tiêu sản phẩm | Mục tiêu là người mới, thời điểm mới hay cả hai |
+| Classifying independent, identically distributed examples | Random, optionally stratified by class | Class balance, duplicate records, and data sources |
+| Predicting for new users, devices, or documents | Grouped by entity identifier | No shared entity or near-duplicates across splits |
+| Predicting future events | Time-based, optionally rolling validation | Features and labels truly exist prior to prediction cutoff |
+| Forecasting for unseen geographic regions | Grouped by appropriate region/spatial unit | Whether neighboring regions introduce strong correlation |
+| Multiple users across multiple timestamps | Combine grouping and time per product goal | Whether goal targets new users, new timestamps, or both |
 
-Không có chiến lược chia nào luôn tối ưu. Cách chia tốt là cách tái hiện được sự không chắc chắn mà chương trình sẽ gặp khi vận hành.
+No split strategy is universally optimal. A good split is one that faithfully reproduces the uncertainty the program will face in production.
 
-## 3. Tập kiểm định giúp chọn mô hình như thế nào?
+## 3. How Does the Validation Set Help Select Models?
 
-**Tham số** là giá trị được thuật toán học từ dữ liệu train, chẳng hạn các trọng số của hồi quy logistic. **Siêu tham số** là lựa chọn điều khiển việc học, chẳng hạn độ mạnh điều chuẩn, số cây, độ sâu cây hoặc tốc độ học. Validation giúp so sánh các lựa chọn đó.
+**Parameters** are values learned by the algorithm from training data, such as logistic regression weights. **Hyperparameters** are choices controlling learning, such as regularization strength, tree count, tree depth, or learning rate. Validation compares those choices.
 
-Giả sử huấn luyện ba mô hình và đo F1 trên cùng tập validation:
+Suppose three models are trained and F1 is measured on the same validation set:
 
-| Cấu hình | F1 trên train | F1 trên validation | Nhận xét |
+| Configuration | Train F1 | Validation F1 | Observation |
 |---|---:|---:|---|
-| A: quá đơn giản | 0,69 | 0,67 | Có thể thiếu khớp |
-| B: vừa phải | 0,91 | 0,86 | Ứng viên tốt trong ví dụ này |
-| C: quá phức tạp | 0,99 | 0,74 | Có dấu hiệu quá khớp |
+| A: too simple | 0.69 | 0.67 | Possible underfitting |
+| B: moderate | 0.91 | 0.86 | Strong candidate in this example |
+| C: too complex | 0.99 | 0.74 | Signs of overfitting |
 
-Các con số là **minh họa**, không phải kết quả thí nghiệm. Nếu chỉ nhìn train, C có vẻ tốt nhất; nhưng xét khả năng khái quát qua validation, B phù hợp hơn.
+These numbers are **illustrative**, not experimental findings. Looking only at train, C appears best; considering generalization via validation, B is preferable.
 
-Lưu ý: khi thử quá nhiều phương án dựa trên cùng validation, đội phát triển có thể dần **quá khớp với validation**. Vì thế nên ghi nhận các lần thử, ưu tiên giả thuyết có căn cứ và để test ở ngoài vòng lặp lựa chọn.
+Note: testing too many variants against the same validation set can gradually **overfit to validation**. Track experiments, prioritize grounded hypotheses, and keep test outside the selection loop.
 
-### 3.1. Kiểm định chéo (cross-validation)
+### 3.1. Cross-Validation
 
-Khi dữ liệu ít, một lần chia validation có thể gây kết quả thiếu ổn định. **K-fold cross-validation** chia phần dữ liệu dùng để phát triển thành `K` phần. Mỗi lượt giữ một phần làm validation và huấn luyện trên `K-1` phần còn lại.
+When data is small, a single validation split can be noisy. **K-fold cross-validation** divides the development data into `K` parts. Each round holds out one fold for validation and trains on the remaining `K-1` folds.
 
 \[
 \widehat{M}_{CV}=\frac{1}{K}\sum_{j=1}^{K}M_j,
 \]
 
-với `M_j` là chỉ số trên phần kiểm định ở lượt `j`. Đây là giá trị trung bình theo các lượt; nên xem cả độ biến thiên, số lượng ví dụ và mức độ độc lập của từng phần.
+where `M_j` is the validation score on fold `j`. This is the mean across folds; also examine variance, sample counts, and independence across folds.
 
-Ví dụ `K=5`:
+Example for `K=5`:
 
 ```text
-Lượt 1   VAL  | TRAIN | TRAIN | TRAIN | TRAIN
-Lượt 2   TRAIN| VAL   | TRAIN | TRAIN | TRAIN
-Lượt 3   TRAIN| TRAIN | VAL   | TRAIN | TRAIN
-Lượt 4   TRAIN| TRAIN | TRAIN | VAL   | TRAIN
-Lượt 5   TRAIN| TRAIN | TRAIN | TRAIN | VAL
+Fold 1   VAL  | TRAIN | TRAIN | TRAIN | TRAIN
+Fold 2   TRAIN| VAL   | TRAIN | TRAIN | TRAIN
+Fold 3   TRAIN| TRAIN | VAL   | TRAIN | TRAIN
+Fold 4   TRAIN| TRAIN | TRAIN | VAL   | TRAIN
+Fold 5   TRAIN| TRAIN | TRAIN | TRAIN | VAL
 ```
 
-Điểm test cuối cùng vẫn cần giữ riêng nếu mục tiêu là ước lượng độc lập sau khi chọn cấu hình. Với dữ liệu theo nhóm hãy dùng cách chia fold tôn trọng nhóm; với chuỗi thời gian hãy dùng các fold theo chiều thời gian. K-fold ngẫu nhiên không được mặc định phù hợp cho mọi bài toán.
+A final test set should still be held out separately if an independent post-selection estimate is needed. For grouped data, use group-aware folds; for time series, use chronological folds. Random K-fold is not automatically valid for every problem.
 
-Nếu cần so sánh rất nhiều siêu tham số và muốn có ước lượng đánh giá ít thiên lệch hơn trong dữ liệu nhỏ, có thể xem xét **nested cross-validation**: vòng trong chọn cấu hình, vòng ngoài ước lượng kết quả của toàn bộ quy trình lựa chọn. Chi phí tính toán cao hơn nhưng tách rõ hai mục tiêu.
+When comparing many hyperparameters and seeking a less biased estimate on small data, **nested cross-validation** can be considered: an inner loop selects configurations, and an outer loop estimates overall selection-procedure performance. Compute cost is higher, yet it cleanly separates the two roles.
 
-### 3.2. Chọn thước đo phù hợp
+### 3.2. Choosing Appropriate Metrics
 
-Các tập validation và test chỉ có ý nghĩa khi chỉ số phản ánh đúng mục tiêu:
+Validation and test sets are meaningful only when metrics reflect the real goal:
 
-| Loại bài toán | Chỉ số ví dụ | Lưu ý |
+| Problem Type | Example Metrics | Notes |
 |---|---|---|
-Phân loại | Precision, recall, F1, ROC-AUC, PR-AUC | Khi lớp dương rất hiếm, cần chú ý precision/recall và PR-AUC |
-| Hồi quy | MAE, RMSE | RMSE nhạy hơn với sai số lớn |
-| Dự báo xác suất | Log loss, Brier score và độ hiệu chuẩn | Phân biệt dự đoán lớp với dự đoán xác suất đáng tin |
-| Hệ thống ra quyết định theo chuỗi | Tổng phần thưởng, tỷ lệ thành công, vi phạm an toàn | Kiểm tra nhiều tình huống và điều kiện vận hành |
+| Classification | Precision, recall, F1, ROC-AUC, PR-AUC | When positives are very rare, pay attention to precision/recall and PR-AUC |
+| Regression | MAE, RMSE | RMSE penalizes large errors more strongly |
+| Probability forecasting | Log loss, Brier score, calibration | Distinguish class prediction from trustworthy probability estimates |
+| Sequential decision systems | Total reward, success rate, safety violations | Test across diverse scenarios and operating conditions |
 
-Trong phân loại, **ngưỡng** chuyển xác suất thành nhãn (ví dụ từ 0,5 lên 0,7) cũng là một lựa chọn mô hình; nếu cần điều chỉnh ngưỡng, hãy dùng validation, không dùng test.
+In classification, the **threshold** converting probabilities into labels (e.g., from 0.5 to 0.7) is also a modeling choice; if tuned, tune it on validation, never on test.
 
-## 4. Rò rỉ dữ liệu (data leakage) là gì?
+## 4. What Is Data Leakage?
 
-**Rò rỉ dữ liệu trong học máy** xảy ra khi quá trình huấn luyện, chọn mô hình hoặc xây dựng đặc trưng tận dụng thông tin mà quy trình dự đoán thực tế hoặc phép đánh giá độc lập **không được phép có**. Hậu quả thường là chỉ số thử nghiệm đẹp một cách giả tạo và giảm mạnh khi triển khai.
+**Data leakage in machine learning** occurs when training, model selection, or feature construction uses information that the real prediction pipeline or an independent evaluation **is not permitted to have**. The usual consequence is artificially high test metrics followed by sharp drops in production.
 
-Khái niệm này chủ yếu nói về **sai lệch trong học và đánh giá mô hình**. Nó khác với việc tiết lộ thông tin cá nhân hoặc sự cố bảo mật dữ liệu, dù một hệ thống có thể gặp cả hai vấn đề.
+This concept primarily concerns **flaws in model learning and evaluation**. It differs from personal data exposure or security breaches, although a system can suffer from both.
 
-### 4.1. Rò rỉ từ mục tiêu hoặc tương lai (target/look-ahead leakage)
+### 4.1. Target or Look-Ahead Leakage
 
-Ví dụ: dự đoán người học có vượt qua bài kiểm tra ngày thứ Sáu hay không bằng biến “số lần làm lại bài kiểm tra cho đến khi đạt”. Biến này chứa thông tin chỉ xuất hiện **sau** kết quả cần dự đoán. Mô hình sẽ rất chính xác trong dữ liệu lịch sử nhưng không thể dùng biến ấy vào tối Chủ nhật trước kỳ thi.
+Example: predicting whether a learner will pass Friday's exam using the feature "number of exam retakes until passing." That variable contains information occurring **after** the outcome being predicted. The model will look highly accurate on historical tables yet cannot access that variable on Sunday night before the exam.
 
-Một số dấu hiệu:
+Warning signs:
 
-- Đặc trưng được tổng hợp bằng cửa sổ thời gian kéo dài qua mốc dự đoán.
-- Trường dữ liệu chỉ được hệ thống cập nhật sau khi nhãn đã xảy ra (ví dụ `resolution_status` sau khi sự cố được xử lý).
-- Các phép gộp, thống kê hoặc nối bảng dùng bản ghi phát sinh trong tương lai.
-- Một đặc trưng là bản mã hóa trực tiếp hoặc gián tiếp của nhãn, kể cả khi tên trường không nói rõ.
+- Features aggregated over a time window extending past prediction time.
+- Fields updated by the system only after the label occurs (e.g., `resolution_status` after an incident closes).
+- Aggregations, statistics, or joins incorporating future records.
+- A feature directly or indirectly encoding the label, even when the column name does not reveal it.
 
-**Nguyên tắc:** viết rõ thời điểm cần đưa ra dự đoán `t_0`. Mỗi đặc trưng phải có thể thu thập và sẵn sàng trước hoặc đúng `t_0`; thời điểm sự kiện xảy ra chưa chắc trùng với thời điểm dữ liệu được ghi nhận trong hệ thống.
+**Rule:** write down the exact prediction timestamp `t_0`. Every feature must be collectable and ready at or before `t_0`; when an event occurs in reality does not always match when the system records it.
 
-### 4.2. Rò rỉ khi tiền xử lý trước khi chia
+### 4.2. Preprocessing Leakage Before Splitting
 
-Một cách làm sai phổ biến là chuẩn hóa, điền dữ liệu thiếu, chọn đặc trưng hoặc biến đổi dữ liệu dựa trên **toàn bộ dữ liệu** rồi mới chia train/validation/test.
+A common mistake is scaling, imputing missing values, selecting features, or transforming data using the **entire dataset** before splitting into train/validation/test.
 
-Ví dụ chuẩn hóa với trung bình `\mu` và độ lệch chuẩn `\sigma`:
+Consider standardization with mean `\mu` and standard deviation `\sigma`:
 
 \[
 z=\frac{x-\mu}{\sigma}.
 \]
 
-Nếu `\mu` và `\sigma` được tính từ cả test, một phần thông tin thống kê của test đã ảnh hưởng đến quá trình học. Dù không đọc trực tiếp nhãn test, kết quả đánh giá vẫn không còn thuần độc lập.
+If `\mu` and `\sigma` are computed across test as well, statistical information from test influences learning. Even without reading test labels directly, evaluation is no longer purely independent.
 
-**Cách làm đúng:** chia dữ liệu trước, học mọi phép biến đổi có tham số từ tập train của mỗi lượt huấn luyện, sau đó chỉ **áp dụng** phép biến đổi đã học lên validation và test.
+**Correct approach:** split data first, learn all parameterized transforms from each round's training set, and then only **apply** the learned transforms to validation and test.
 
-Các thao tác cần chú ý:
+Operations to watch carefully:
 
-| Thao tác | Nguy cơ | Cách tổ chức |
+| Operation | Risk | Proper Organization |
 |---|---|---|
-Chuẩn hóa, điền thiếu, PCA | Thống kê hoặc trục biểu diễn bị ảnh hưởng bởi validation/test | `fit` trên train, `transform` trên các tập còn lại |
-| Chọn đặc trưng theo tương quan với nhãn | Nhãn test tác động gián tiếp đến bộ đặc trưng | Chọn đặc trưng trong train và từng fold; dùng validation để so sánh cấu hình |
-| Mã hóa mục tiêu (*target encoding*) | Thông tin nhãn rò vào đặc trưng, thậm chí ngay trong train | Mã hóa theo fold, tránh dùng nhãn của chính hàng cần mã hóa |
-| Tăng mẫu/SMOTE | Ví dụ tổng hợp và hàng gốc có thể rơi vào cả train lẫn test | Chia trước; chỉ lấy mẫu lại bên trong phần train của từng fold |
-| Tạo từ điển hoặc học vector biểu diễn từ toàn bộ tập thử nghiệm | Phụ thuộc không được công bố vào dữ liệu cần đánh giá | Xác định rõ phạm vi dữ liệu được phép học; quản lý phiên bản mô hình tiền huấn luyện |
+| Scaling, imputation, PCA | Statistics or axes are influenced by validation/test | `fit` on train, `transform` on remaining splits |
+| Feature selection by label correlation | Test labels indirectly influence feature subset | Select features inside train and each fold; use validation to compare setups |
+| Target encoding | Label information leaks into features, even within train | Encode out-of-fold; avoid using a row's own label |
+| Oversampling / SMOTE | Synthetic samples and original rows may land in both train and test | Split first; resample only inside each fold's training portion |
+| Building vocabularies or embeddings from full eval data | Undisclosed dependence on data to be evaluated | Specify permitted training data scope clearly; version pre-trained models |
 
-Các phép biến đổi hoàn toàn cố định, không học tham số từ dữ liệu (ví dụ chuyển độ C sang độ F theo công thức), không gây kiểu rò rỉ thống kê này. Vấn đề nằm ở **thông tin được học từ đâu và sử dụng khi nào**.
+Strictly fixed transformations that learn no parameters from data (e.g., converting Celsius to Fahrenheit by formula) do not cause this statistical leakage. The issue is **where information is learned from and when it is used**.
 
-### 4.3. Rò rỉ do trùng lặp, quan hệ nhóm và nguồn thu thập
+### 4.3. Leakage from Duplicates, Group Ties, and Collection Sources
 
-Những trường hợp điển hình:
+Typical cases:
 
-- Nhiều hàng cùng người, thiết bị, khách hàng hoặc bệnh nhân trải sang các tập.
-- Hai ảnh gần trùng, hai đoạn mã có cùng nguồn, hai văn bản sao chép ở các tập khác nhau.
-- Bản ghi train và test tạo từ những cửa sổ thời gian chồng lấn.
-- Cùng một nhãn được lặp nhiều lần qua các bản ghi tương quan mạnh.
-- Dữ liệu được thu từ nhiều đợt khảo sát, nhưng việc chia ngẫu nhiên khiến mô hình học dấu vết đặc trưng của đợt thu thập thay cho quy luật cần dự đoán.
+- Multiple rows from the same person, device, customer, or patient spanning splits.
+- Near-duplicate images, code snippets sharing a source, or copied texts appearing across sets.
+- Train and test records built from overlapping time windows.
+- Identical labels repeated across strongly correlated rows.
+- Data collected across multiple survey waves where random splitting lets the model learn wave-specific artifacts instead of the target pattern.
 
-Để khắc phục, xác định **đơn vị độc lập thực sự** như người dùng, phiên làm việc, tài liệu gốc hoặc giai đoạn thời gian. Sau đó thiết kế phân chia theo đơn vị ấy và kiểm tra trùng lặp cả chính xác lẫn gần trùng khi cần.
+To prevent this, identify the **true independent unit** such as user, session, source document, or time window. Design splits around that unit and check for both exact and near-duplicates when needed.
 
-### 4.4. Rò rỉ qua việc liên tục xem điểm test
+### 4.4. Leakage via Repeatedly Inspecting Test Scores
 
-Giả sử nhóm phát triển thử 50 cách tạo đặc trưng, mỗi lần đều nhìn điểm test rồi giữ lại phương án tốt nhất. Khi đó họ đã gián tiếp tối ưu hóa theo test, dù mã nguồn không hề gọi `fit(X_test, y_test)`. Đây là **test contamination** hoặc “quá khớp với bộ kiểm thử”.
+Suppose a team tries 50 feature-engineering ideas, checks the test score each time, and keeps the highest-scoring option. They have indirectly optimized against the test set, even if the code never called `fit(X_test, y_test)`. This is **test contamination** or "overfitting to the test set."
 
-Tập test là một nguồn thông tin hữu hạn. Một lần đánh giá cuối cùng theo quy trình đã định giúp bảo toàn vai trò của nó. Nếu cần lặp lại nhiều vòng cải tiến sau khi đã xem kết quả, nên công khai điều đó và chuẩn bị phép đánh giá độc lập mới.
+A test set is a finite resource. One final evaluation following a fixed protocol preserves its role. If multiple improvement iterations happen after viewing results, disclose that transparently and prepare a fresh independent evaluation.
 
-## 5. Ví dụ thực hành: Chia theo người dùng và tiền xử lý an toàn
+## 5. Hands-On Example: User-Grouped Split and Safe Preprocessing
 
-Đoạn Python sau dùng `scikit-learn` để minh họa quy trình train–validation–test, không lấy dữ liệu từ người dùng thật. Mỗi nhóm gồm sáu hàng; các nhóm được phân chia độc lập. Dữ liệu và nhãn là **giả lập**, nên kết quả F1 không chứng minh chất lượng cho một hệ thống thực tế.
+The Python snippet below uses `scikit-learn` to illustrate a train–validation–test pipeline without using real user data. Each group contains six rows; groups are split independently. Data and labels are **synthetic**, so the F1 score does not represent real-world system performance.
 
 ```python
 import numpy as np
@@ -252,7 +252,7 @@ from sklearn.model_selection import GroupShuffleSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-# 100 nhóm; mỗi nhóm có 6 bản ghi.
+# 100 groups; each group has 6 records.
 X, y = make_classification(
     n_samples=600,
     n_features=8,
@@ -262,7 +262,7 @@ X, y = make_classification(
 )
 groups = np.repeat(np.arange(100), 6)
 
-# 1) Giữ riêng 20% nhóm để kiểm thử cuối cùng.
+# 1) Hold out 20% of groups for final testing.
 test_split = GroupShuffleSplit(
     n_splits=1, test_size=0.20, random_state=42
 )
@@ -270,8 +270,8 @@ trainval_idx, test_idx = next(
     test_split.split(X, y, groups=groups)
 )
 
-# 2) Trong 80% nhóm còn lại, lấy 25% làm validation.
-# Kết quả tổng thể: khoảng 60% train, 20% val, 20% test.
+# 2) From the remaining 80% of groups, take 25% for validation.
+# Overall split: roughly 60% train, 20% val, 20% test.
 validation_split = GroupShuffleSplit(
     n_splits=1, test_size=0.25, random_state=11
 )
@@ -289,11 +289,11 @@ assert set(groups[train_idx]).isdisjoint(set(groups[val_idx]))
 assert set(groups[train_idx]).isdisjoint(set(groups[test_idx]))
 assert set(groups[val_idx]).isdisjoint(set(groups[test_idx]))
 
-# 3) Thử siêu tham số trên validation.
+# 3) Tune hyperparameter on validation.
 best_C, best_f1 = None, -1.0
 
 def build_model(C):
-    # StandardScaler được fit CHỈ trên dữ liệu truyền vào fit().
+    # StandardScaler is fit ONLY on data passed to fit().
     return Pipeline([
         ("scale", StandardScaler()),
         ("model", LogisticRegression(C=C, max_iter=1000)),
@@ -306,44 +306,44 @@ for C in [0.1, 1.0, 10.0]:
     if val_f1 > best_f1:
         best_f1, best_C = val_f1, C
 
-# 4) Đã chốt cấu hình: huấn luyện lại trên train + val.
+# 4) Configuration locked: retrain on train + val.
 final_model = build_model(best_C)
 final_model.fit(X[trainval_idx], y[trainval_idx])
 
-# 5) Chỉ bây giờ mới sử dụng tập test.
+# 5) Only now use the test set.
 test_f1 = f1_score(y[test_idx], final_model.predict(X[test_idx]))
-print("C đã chọn:", best_C)
-print("F1 trên validation:", round(best_f1, 3))
-print("F1 trên test:", round(test_f1, 3))
+print("Selected C:", best_C)
+print("Validation F1:", round(best_f1, 3))
+print("Test F1:", round(test_f1, 3))
 ```
 
-Trong `Pipeline`, bước `StandardScaler` học trung bình và độ lệch chuẩn từ đúng các hàng đưa vào `fit`, còn bước `predict` tự áp dụng cách biến đổi đó cho tập mới. Cấu trúc này giúp tránh lỗi phổ biến: tự chuẩn hóa toàn bộ bảng dữ liệu một lần trước khi tách.
+Inside the `Pipeline`, `StandardScaler` learns means and standard deviations exclusively from the rows passed into `fit`, while `predict` applies that same transformation to new inputs. This prevents the common mistake of scaling the full table once before splitting.
 
-Điểm tinh tế của ví dụ:
+Key details in this example:
 
-1. **Tách nhóm trước:** bản ghi của một mã nhóm không đồng thời xuất hiện ở hai tập.
-2. **Tối ưu trên validation:** giá trị `C` của hồi quy logistic được chọn bằng `F1` validation; tập test không tham gia.
-3. **Huấn luyện lại sau khi chọn:** mô hình cuối cùng dùng toàn bộ phần train + validation để ước lượng các tham số; đây là cách làm hợp lệ nếu quy trình lựa chọn đã chốt trước khi xem test.
-4. **Kiểm thử độc lập:** `test_f1` đo trên nhóm mà quy trình xây dựng mô hình không được xem.
+1. **Group split first:** records sharing a group ID never appear across multiple splits.
+2. **Optimize on validation:** logistic regression `C` is chosen by validation `F1`; the test set is untouched.
+3. **Retrain after selection:** the final model uses all of train + validation to estimate parameters; this is valid once selection decisions are locked before viewing test.
+4. **Independent testing:** `test_f1` is measured on groups never seen during model construction.
 
-Để đánh giá bài toán thực, cần thay dữ liệu tổng hợp bằng dữ liệu có nhãn hợp lệ, chọn cách chia đúng với mục tiêu sản phẩm và kiểm tra thêm các đặc trưng chỉ có sau thời điểm dự đoán. Chia nhóm không tự động xử lý được rò rỉ theo thời gian.
+To evaluate a real task, replace synthetic data with properly labeled data, choose splits matching product goals, and check for post-prediction features. Group splitting alone does not automatically prevent temporal leakage.
 
-## 6. Cơ sở dữ liệu và thời điểm sẵn có của thông tin
+## 6. Databases and Information Availability Time
 
-Trong phần mềm thật, đặc trưng thường được tạo bằng câu truy vấn SQL, tác vụ ETL hoặc API tới những dịch vụ khác. Lỗi rò rỉ có thể xảy ra từ **logic ghép dữ liệu**, không phải từ thư viện học máy.
+In real software, features are often produced by SQL queries, ETL jobs, or APIs to other services. Leakage can originate from **data-joining logic**, not the ML library.
 
-Hãy phân biệt:
+Distinguish:
 
-- **`event_time`:** thời điểm sự kiện xảy ra trong thế giới thực.
-- **`available_time`:** thời điểm hệ thống thực sự nhận được, xử lý và có thể dùng dữ liệu.
-- **`prediction_time`:** thời điểm phải đưa ra dự đoán.
+- **`event_time`:** when an event occurred in the real world.
+- **`available_time`:** when the system actually received, processed, and could use the data.
+- **`prediction_time`:** when the prediction must be made.
 
-Một bản ghi sự kiện xảy ra lúc 08:00 nhưng đến 10:00 mới được đồng bộ. Nếu hệ thống phải dự đoán lúc 09:00, bản ghi đó **không được phép** có mặt trong đặc trưng, dù `event_time` nhỏ hơn 09:00.
+Suppose an event occurred at 08:00 but only synced at 10:00. If the system predicts at 09:00, that record **must not** appear in features, even though `event_time` is before 09:00.
 
-Ví dụ truy vấn theo thời điểm:
+Example time-aware query:
 
 ```sql
--- Chỉ đếm sự kiện đã xảy ra VÀ đã sẵn sàng khi dự đoán.
+-- Count only events that occurred AND were available at prediction time.
 SELECT COUNT(*) AS completed_events
 FROM learning_events
 WHERE user_id = :user_id
@@ -351,93 +351,93 @@ WHERE user_id = :user_id
   AND available_time <= :prediction_time;
 ```
 
-Trong triển khai thực tế, nên dùng phép nối **theo thời điểm** (*point-in-time join*) để gắn mỗi bản ghi huấn luyện với phiên bản đặc trưng có hiệu lực và có sẵn tại thời điểm dự đoán tương ứng. Một phép nối thông thường chỉ dựa vào `user_id` có thể vô tình gắn giá trị mới nhất của hôm nay vào dữ liệu huấn luyện của nhiều tháng trước.
+In production, use **point-in-time joins** to pair each training record with the feature version effective and available at its corresponding prediction timestamp. A plain join on `user_id` alone can accidentally attach today's latest values to training rows from months ago.
 
-### 6.1. Ví dụ phân biệt đặc trưng hợp lệ và rò rỉ
+### 6.1. Distinguishing Valid vs. Leaked Features
 
-Mục tiêu: lúc 20:00 Chủ nhật, dự đoán người học có hoàn thành bài đánh giá vào thứ Sáu kế tiếp hay không.
+Goal: at 20:00 on Sunday, predict whether a learner will complete next Friday's assessment.
 
-| Trường dữ liệu | Có thể dùng lúc 20:00 Chủ nhật? | Giải thích |
+| Data Field | Usable at 20:00 Sunday? | Explanation |
 |---|---|---|
-Số bài luyện đã hoàn thành đến 19:59 Chủ nhật và đã đồng bộ | Có | Thông tin hiện hữu tại thời điểm dự đoán |
-| Tỷ lệ đúng của các câu hỏi trong tuần trước | Có, nếu đã được cập nhật | Cần kiểm tra thời điểm dữ liệu sẵn có |
-| Số lần làm lại bài đánh giá vào thứ Sáu | Không | Xảy ra sau mốc dự đoán |
-| Trạng thái “đã đạt” do hệ thống cập nhật sau kỳ thi | Không | Là thông tin từ tương lai và gần với nhãn |
-| Điểm trung bình của toàn bộ người dùng tính tại cuối tháng | Không dùng nguyên giá trị đó cho mốc Chủ nhật | Có thể chứa sự kiện phát sinh sau Chủ nhật |
+| Practice exercises completed by 19:59 Sunday and already synced | Yes | Information existing at prediction time |
+| Accuracy rate on last week's questions | Yes, if already updated | Must check data availability timestamp |
+| Number of retakes on Friday's assessment | No | Occurs after prediction cutoff |
+| "Passed" status updated after the exam | No | Future information close to the label |
+| Monthly average score across all users computed at month-end | Do not use raw value for Sunday cutoff | May incorporate events occurring after Sunday |
 
-Nguyên tắc “có thể biết tại thời điểm dự đoán” cần được diễn đạt bằng điều kiện dữ liệu cụ thể, sau đó kiểm tra bằng thử nghiệm hoặc truy vấn tự động.
+The principle "knowable at prediction time" must be expressed as concrete data conditions and verified via tests or automated queries.
 
-## 7. Phân biệt chất lượng đánh giá và chất lượng khi triển khai
+## 7. Evaluation Quality vs. Deployment Quality
 
-Ngay cả khi không có rò rỉ, kết quả test vẫn chỉ là **ước lượng trên một mẫu** của tình huống mà tập test đại diện. Cần xét thêm:
+Even without leakage, a test result is still only an **estimate on a sample** of the scenarios represented by the test set. Also consider:
 
-- **Phân bố thay đổi (distribution shift):** người dùng mới, nội dung mới hoặc cách ghi nhận sự kiện mới có thể khiến hiệu năng thay đổi.
-- **Mẫu nhỏ và lớp hiếm:** điểm đo có thể dao động mạnh; nên báo kích thước từng lớp và khoảng tin cậy hoặc mức biến thiên nếu phù hợp.
-- **Độc lập có điều kiện:** nếu nhiều ví dụ xuất phát từ cùng người hoặc phiên, khoảng tin cậy tính như các ví dụ hoàn toàn độc lập có thể quá lạc quan.
-- **Tính phù hợp của chỉ số:** accuracy cao có thể vô nghĩa khi gần như tất cả các trường hợp đều thuộc lớp âm.
-- **Tính tái lập:** dữ liệu, phiên bản mã, hạt giống ngẫu nhiên, cấu hình tiền xử lý, mô hình và tiêu chí cần được ghi nhận.
+- **Distribution shift:** new users, new content, or changed event logging can alter performance.
+- **Small samples and rare classes:** scores can fluctuate widely; report per-class sample counts and confidence intervals or variance when appropriate.
+- **Conditional independence:** if many examples come from the same person or session, confidence intervals assuming full independence can be overly optimistic.
+- **Metric suitability:** high accuracy can be meaningless when nearly all cases belong to the negative class.
+- **Reproducibility:** data, code versions, random seeds, preprocessing configs, models, and criteria must be recorded.
 
-Trong vận hành, nên giám sát thống kê đặc trưng đầu vào, tỷ lệ thiếu dữ liệu, độ trễ suy luận và chất lượng khi nhãn thực tế đến sau. Nếu nhãn có độ trễ, không được diễn giải sự thiếu vắng nhãn vừa xảy ra thành “dự đoán sai”.
+In production, monitor input feature statistics, missingness rates, inference latency, and quality once true labels arrive. When labels are delayed, never misinterpret newly arrived unlabeled predictions as "wrong predictions."
 
-### 7.1. Gắn quy trình với hệ thống khoa học máy tính
+### 7.1. Connecting the Workflow to Computer Science Systems
 
 ```mermaid
 flowchart LR
-    A["Cơ sở dữ liệu và nhật ký sự kiện"] --> B["Tạo snapshot theo thời điểm"]
-    B --> C["Chia train / validation / test"]
-    C --> D["Pipeline tiền xử lý + học mô hình"]
-    D --> E["Đánh giá và lưu phiên bản"]
-    E --> F["Dịch vụ dự đoán qua API"]
-    F --> G["Ứng dụng sử dụng kết quả"]
-    G --> H["Ghi nhận phản hồi, kiểm tra chất lượng"]
+    A["Databases and event logs"] --> B["Create point-in-time snapshots"]
+    B --> C["Split train / validation / test"]
+    C --> D["Preprocessing pipeline + model training"]
+    D --> E["Evaluate and version"]
+    E --> F["Prediction service via API"]
+    F --> G["Application consumes output"]
+    G --> H["Log feedback, monitor quality"]
     H --> A
 ```
 
-Cách xây dựng này liên quan đến nhiều kiến thức nền tảng:
+Building this connects to several foundational areas:
 
-| Khái niệm khoa học máy tính | Vai trò trong quy trình |
+| Computer Science Concept | Role in the Workflow |
 |---|---|
-| **Biểu diễn thông tin** | Xác định một hàng, một nhãn, một đặc trưng và thời điểm sẵn có có nghĩa gì |
-| **Logic và điều kiện** | Diễn đạt điều kiện lọc, thời điểm cắt, quyền sử dụng dữ liệu |
-| **Thuật toán và cấu trúc dữ liệu** | Chia tập, lấy mẫu, tạo fold, lưu chỉ mục, phát hiện trùng lặp |
-| **Độ phức tạp** | K-fold với `K` lượt huấn luyện làm tăng chi phí so với một lần huấn luyện; mỗi cấu hình thử thêm cũng tăng chi phí |
-| **Cơ sở dữ liệu** | Snapshot, khóa nhóm, truy vấn theo thời gian, kiểm soát dòng dữ liệu giữa các giai đoạn |
-| **Hệ điều hành và mạng** | Quản lý tài nguyên CPU/GPU, bộ nhớ, tiến trình huấn luyện, kết nối API và thời gian trễ dữ liệu |
+| **Information representation** | Defining what a row, label, feature, and availability timestamp mean |
+| **Logic and conditions** | Expressing filter predicates, cutoff timestamps, and data-usage permissions |
+| **Algorithms and data structures** | Splitting sets, sampling, building folds, indexing, detecting duplicates |
+| **Complexity** | K-fold with `K` training passes multiplies cost over one run; every extra configuration tried adds cost |
+| **Databases** | Snapshots, group keys, temporal queries, tracking data lineage across stages |
+| **Operating systems and networks** | Managing CPU/GPU, memory, training processes, API connections, and data delivery lag |
 
-Với `K` fold và `H` cấu hình cần thử, một quá trình kiểm định chéo đơn giản có thể yêu cầu khoảng `K \times H` lần `fit` (chưa kể huấn luyện lại). Đó là lý do cần thiết kế thử nghiệm có mục đích, lưu kết quả và tái sử dụng dữ liệu/phép biến đổi hợp lệ khi phù hợp.
+With `K` folds and `H` candidate configurations, straightforward cross-validation can require around `K \times H` `fit` runs (excluding final retraining). That is why experiments should be purposeful, results logged, and valid data/transforms reused where appropriate.
 
-## 8. Quy trình kiểm soát rò rỉ trước khi công bố kết quả
+## 8. Pre-Release Leakage Audit Checklist
 
-Có thể sử dụng bảng kiểm sau trong mỗi dự án AI:
+Use this checklist in every AI project:
 
-| Câu hỏi kiểm tra | Bằng chứng cần có |
+| Audit Question | Required Evidence |
 |---|---|
-Mục tiêu dự đoán và thời điểm dự đoán đã được định nghĩa chưa? | Mô tả nhãn, thời điểm cắt và khoảng dự báo |
-| Tập dữ liệu đại diện cho trường hợp sẽ gặp khi triển khai không? | Lý do chọn chia ngẫu nhiên, theo nhóm, thời gian hoặc kết hợp |
-| Cùng thực thể hoặc bản gần trùng có xuất hiện ở nhiều tập không? | Kiểm tra khóa nhóm, trùng lặp và nguồn gốc |
-| Mỗi đặc trưng có sẵn tại thời điểm dự đoán không? | Kiểm tra `event_time`, `available_time` và truy vấn tạo đặc trưng |
-| Tiền xử lý có học thông số từ validation/test không? | Pipeline cho phép `fit` chỉ trên train của từng lượt |
-| Tăng mẫu, chọn đặc trưng, mã hóa theo nhãn có nằm trong fold huấn luyện không? | Cấu hình và kiểm tra luồng xử lý của từng fold |
-| Đã chọn chỉ số chính, ngưỡng và cấu hình trước khi xem test chưa? | Ghi nhận kế hoạch thử nghiệm, siêu tham số và lần đánh giá cuối |
-| Kết quả có được tái tạo không? | Phiên bản dữ liệu, mã nguồn, môi trường, hạt giống và mô hình đã lưu |
-| Đã đánh giá các nhóm và điều kiện vận hành quan trọng chưa? | Kết quả theo thời gian, nhóm, lớp hiếm và mốc tham chiếu |
+| Are the prediction target and prediction timestamp defined? | Description of label, cutoff time, and forecast horizon |
+| Does the dataset represent deployment conditions? | Rationale for random, grouped, temporal, or hybrid split |
+| Does the same entity or near-duplicate appear across splits? | Checks on group keys, duplicates, and provenance |
+| Is every feature available at prediction time? | Audit of `event_time`, `available_time`, and feature queries |
+| Does preprocessing learn parameters from validation/test? | Pipeline restricting `fit` solely to each round's train |
+| Are resampling, feature selection, and target encoding inside training folds? | Fold-level pipeline configuration and inspection |
+| Were primary metrics, thresholds, and configs chosen before viewing test? | Recorded test plan, hyperparameters, and final evaluation log |
+| Are results reproducible? | Stored data version, code, environment, seeds, and saved model |
+| Were key subgroups and operating conditions evaluated? | Results by time, group, rare classes, and baseline comparison |
 
-Khi phát hiện rò rỉ, không nên chỉ xóa một cột nghi ngờ rồi giữ lại điểm test cũ. Cần xác định **rò rỉ bắt đầu từ bước nào**, tái tạo tập dữ liệu và các bước huấn luyện chịu ảnh hưởng, sau đó đánh giá lại trên tập độc lập phù hợp. Nếu đã dùng test nhiều lần để tối ưu, hãy ghi rõ giới hạn của kết quả và chuẩn bị phép đánh giá mới.
+When leakage is discovered, do not merely drop one suspect column and keep the old test score. Identify **at which step leakage entered**, rebuild affected datasets and training steps, and re-evaluate on an appropriate independent set. If the test set has already been inspected repeatedly to tune choices, state that limitation openly and prepare a fresh evaluation.
 
-## 9. Ba tình huống cần phân tích
+## 9. Three Scenarios to Analyze
 
-**Tình huống A — điền giá trị thiếu:** Một nhà phát triển dùng trung bình tuổi tính trên toàn bộ 10.000 hàng để điền tuổi thiếu, rồi mới chia train/test. Đây là rò rỉ **thống kê từ test** vì trung bình phụ thuộc cả những hàng sẽ được dùng để đánh giá. Sửa bằng cách chia trước, tính trung bình trên train và áp dụng giá trị đó cho test.
+**Scenario A — Imputing missing values:** A developer computes mean age across all 10,000 rows to fill missing ages, then splits train/test. This is **statistical leakage from test** because the mean depends on rows reserved for evaluation. Fix by splitting first, computing the mean on train, and applying that value to test.
 
-**Tình huống B — cùng thiết bị:** Các cảm biến từ cùng một máy được đo liên tục và chia ngẫu nhiên theo giây. Dự đoán trên giây tiếp theo của cùng máy có thể là một bài toán hợp lệ, nhưng kết quả sẽ không chứng minh được khả năng hoạt động trên **máy mới**. Nếu mục tiêu là máy mới, cần chia theo mã máy và kiểm tra trên máy chưa xuất hiện ở train.
+**Scenario B — Same device:** Sensor readings from a single machine are logged continuously and split randomly by second. Predicting the next second on that same machine may be a valid task, yet it does not prove performance on **new machines**. If the goal is new machines, split by machine ID and test on unseen machines.
 
-**Tình huống C — dự báo quá khứ bằng dữ liệu cập nhật hôm nay:** Một mô hình dự đoán lỗi máy chủ vào thứ Hai dựa trên bảng `server_status` được xuất ra vào thứ Sáu. Trường “đã sửa lỗi” vào thứ Ba có thể phản ánh hậu quả của sự kiện thứ Hai. Cần xây dựng snapshot theo thời điểm dự báo và chỉ nối trạng thái đã sẵn có trước thời điểm đó.
+**Scenario C — Forecasting past events with today's updated table:** A model predicts Monday server failures using a `server_status` table exported on Friday. A "repaired on Tuesday" field can reflect the aftermath of Monday's outage. Build point-in-time snapshots as of prediction time and join only states already available beforehand.
 
-Ba ví dụ cho thấy kiểm soát rò rỉ là bài toán **ngữ nghĩa dữ liệu và thiết kế phép thử**, không chỉ là lời gọi hàm trong thư viện.
+These three examples show that controlling leakage is a problem of **data semantics and experimental design**, not just library calls.
 
-## 10. Kết luận: Xây dựng niềm tin vào kết quả mô hình
+## 10. Conclusion: Building Confidence in Model Results
 
-**Train** giúp thuật toán học tham số. **Validation** giúp nhà phát triển lựa chọn quy trình và cấu hình. **Test** cung cấp một phép đánh giá cuối cùng trên dữ liệu được giữ độc lập khỏi quá trình lựa chọn. Nếu còn dùng điểm test để sửa mô hình, không thể tiếp tục xem nó là phép đánh giá hoàn toàn độc lập.
+**Train** lets the algorithm learn parameters. **Validation** helps developers select workflows and configurations. **Test** provides one final evaluation on data kept independent from selection decisions. If test scores are still used to revise the model, it can no longer be treated as a fully independent evaluation.
 
-**Rò rỉ dữ liệu** xuất hiện khi thông tin từ tương lai, nhãn mục tiêu, tập test, các thực thể trùng lặp hoặc các bước tiền xử lý lọt vào quá trình học/đánh giá vượt quá phạm vi cho phép. Phòng tránh bắt đầu bằng việc xác định **đúng thời điểm, đúng đơn vị độc lập và đúng quyền sử dụng thông tin**, tiếp theo mới là chọn cách chia, tổ chức pipeline và đo chỉ số.
+**Data leakage** arises when future information, target labels, test data, duplicate entities, or preprocessing steps enter learning/evaluation beyond permitted boundaries. Prevention begins with defining **the right timestamp, the right independent unit, and the right information permissions**, followed by choosing split strategies, structuring pipelines, and measuring metrics.
 
-Kỹ năng này là nền tảng cho mọi hệ thống AI đáng tin: hiểu một kết quả đo đã được tạo ra như thế nào và liệu nó có thực sự dự báo được điều sẽ xảy ra khi chương trình chạy ngoài thế giới thực.
+This skill underpins every trustworthy AI system: understanding how a reported measurement was produced and whether it genuinely predicts what happens when the program runs in the real world.

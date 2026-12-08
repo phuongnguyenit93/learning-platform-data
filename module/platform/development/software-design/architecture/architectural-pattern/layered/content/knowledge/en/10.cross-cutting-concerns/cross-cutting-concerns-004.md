@@ -1,40 +1,40 @@
-# Phân loại dữ liệu không hợp lệ, xung đột, từ chối nghiệp vụ và lỗi hạ tầng
+# Distinguishing Invalid Data, Conflicts, Business Rejections, and Infrastructure Failures
 
-Một hệ thống phân tầng cần phân biệt rõ các nguyên nhân khiến một yêu cầu không hoàn thành. Request có thể sai định dạng, dữ liệu có thể xung đột với trạng thái hiện tại, một chính sách nghiệp vụ có thể từ chối hành động, hoặc một thành phần kỹ thuật có thể không hoạt động. Những tình huống này khác nhau về trách nhiệm xử lý, cách phản hồi cho người gọi, khả năng thử lại và cách theo dõi vận hành.
+A layered system needs to clearly distinguish the reasons why a request does not complete. A request may be malformed, data may conflict with current state, a business policy may reject the action, or a technical component may fail. These situations differ in who handles them, how the caller is notified, whether retries make sense, and how operations monitor them.
 
-Trong module SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED — học tổ chức phần mềm theo kiến trúc phân tầng — việc phân loại lỗi là một mối quan tâm xuyên tầng. Tầng trình bày nhận diện lỗi của hợp đồng giao tiếp và chuyển kết quả thành phản hồi theo giao thức. Tầng ứng dụng điều phối ca sử dụng và ngữ cảnh. Domain xác định hành động có được phép theo quy tắc nghiệp vụ hay không. Adapter hạ tầng nhận diện lỗi từ cơ sở dữ liệu, mạng và dịch vụ bên ngoài. Cách phân loại nhất quán giúp các tầng giữ đúng trách nhiệm và giúp người vận hành biết cần sửa dữ liệu, xử lý xung đột, giải thích quyết định nghiệp vụ hay khôi phục một thành phần kỹ thuật.
+In the SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED module — learning to organize software using layered architecture — error classification is a cross-cutting concern. The presentation layer identifies communication-contract errors and converts results into protocol-specific responses. The application layer coordinates the use case and context. Domain determines whether the action is allowed under business rules. Infrastructure adapters identify errors from databases, networks, and external services. Consistent classification keeps each layer within its responsibilities and tells operators whether to fix input data, resolve a conflict, explain a business decision, or recover a technical component.
 
-## 1. Bốn nhóm tình huống cần phân biệt
+## 1. Four Failure Categories to Distinguish
 
-Hãy xét API đặt hàng. Một yêu cầu có thể thất bại theo nhiều cách:
+Consider an order placement API. A request can fail in several ways:
 
-- JSON gửi lên bị hỏng hoặc số lượng không phải số nguyên dương theo hợp đồng API.
-- Khách hàng gửi phiên bản đơn hàng cũ trong khi một nhân viên khác vừa cập nhật đơn.
-- Đơn hàng hợp lệ về cấu trúc nhưng khách hàng đã vượt hạn mức mua chịu theo chính sách.
-- Cơ sở dữ liệu không khả dụng trong lúc ứng dụng lưu đơn.
+- The submitted JSON is malformed or quantity is not a positive integer per the API contract.
+- A user submits a stale order version while another staff member just updated the order.
+- The order is structurally valid, yet the customer has exceeded the credit purchase limit under policy.
+- The database becomes unavailable while the application is saving the order.
 
-Nếu gom tất cả thành một lỗi chung như “request failed”, người gọi không biết nên sửa nội dung, tải lại dữ liệu, chấp nhận quyết định nghiệp vụ hay thử lại sau. Bảng sau tóm tắt sự khác nhau:
+If you collapse all of these into a generic error like "request failed", the caller does not know whether to fix the payload, reload data, accept a business decision, or retry later. The table below summarizes the differences:
 
-| Nhóm | Ý nghĩa | Ví dụ | Xử lý thường gặp |
+| Category | Meaning | Examples | Typical Handling |
 |---|---|---|---|
-| Dữ liệu không hợp lệ (invalid data) | Dữ liệu không đáp ứng cú pháp, kiểu hoặc hợp đồng đầu vào. | JSON sai, thiếu trường bắt buộc, UUID không phân tích được, quantity âm khi API yêu cầu số dương. | Trả lỗi đầu vào có thông tin theo trường; yêu cầu người gọi sửa dữ liệu. |
-| Xung đột (conflict) | Yêu cầu hợp lệ riêng lẻ nhưng không thể áp dụng an toàn lên trạng thái hiện tại hoặc phiên bản hiện tại. | Cập nhật bằng version cũ, mã định danh đã được dùng, chuyển trạng thái bị một thao tác đồng thời thay đổi trước đó. | Trả thông tin xung đột; tải lại trạng thái hoặc giải quyết tranh chấp rồi thử lại khi phù hợp. |
-| Từ chối nghiệp vụ (business rejection) | Hệ thống hiểu yêu cầu nhưng chính sách hoặc quy tắc nghiệp vụ không cho phép thực hiện. | Khách hàng không đủ điều kiện mua chịu, vượt hạn mức, sản phẩm không được bán cho nhóm khách hàng này. | Giải thích quyết định ở mức người dùng được phép biết; có thể đề xuất hành động hợp lệ khác. |
-| Lỗi hạ tầng (infrastructure failure) | Thành phần kỹ thuật không thể hoàn thành thao tác do sự cố vận hành hoặc phụ thuộc bên ngoài. | Database mất kết nối, dịch vụ thanh toán timeout, broker không sẵn sàng, lỗi cấu hình. | Ghi nhận để vận hành xử lý; retry có kiểm soát nếu lỗi tạm thời và thao tác an toàn. |
+| Invalid data | Data does not meet syntax, type, or input contract requirements. | Malformed JSON, missing required field, unparseable UUID, negative quantity when API requires positive integers. | Return input error with field details; ask the caller to fix the data. |
+| Conflict | Request is valid on its own, yet cannot be safely applied to the current state or current version. | Updating with a stale version, identifier already taken, state transition preempted by a concurrent operation. | Return conflict information; reload state or resolve the contention, then retry if appropriate. |
+| Business rejection | System understands the request, yet business policy or rules do not allow executing it. | Customer ineligible for credit purchase, limit exceeded, product not sold to this customer segment. | Explain the decision to the extent the user is permitted to see; optionally suggest another valid action. |
+| Infrastructure failure | Technical component cannot complete the operation due to an operational incident or external dependency failure. | Database connection lost, payment service timeout, broker unavailable, configuration error. | Record for operational handling; retry in a controlled manner if transient and safe. |
 
-Các nhóm này không nhất thiết tương ứng một-một với mã HTTP hoặc một lớp exception. Mã HTTP là cách REST adapter biểu diễn kết quả theo hợp đồng API. CLI, message consumer hoặc giao diện web có thể dùng cách trình bày khác cho cùng một nguyên nhân.
+These categories do not necessarily map one-to-one to HTTP status codes or a single exception class. HTTP status codes are how a REST adapter expresses outcomes under an API contract. A CLI, message consumer, or web UI may present the same underlying cause differently.
 
-## 2. Dữ liệu không hợp lệ: lỗi ở hợp đồng đầu vào
+## 2. Invalid Data: Errors in the Input Contract
 
-Dữ liệu không hợp lệ xuất hiện khi đầu vào không thể được hiểu hoặc không đáp ứng cấu trúc mà kênh giao tiếp công bố. Ví dụ:
+Invalid data occurs when input cannot be understood or does not satisfy the structure published by the communication channel. Examples:
 
-- JSON thiếu dấu ngoặc hoặc sai kiểu dữ liệu.
-- Trường bắt buộc bị thiếu.
-- Chuỗi ngày không theo định dạng được chấp nhận.
-- Mã định danh không thể phân tích thành UUID.
-- Số lượng nằm ngoài miền giá trị được request contract cho phép.
+- JSON missing a brace or containing wrong data types.
+- Missing required field.
+- Date string not in an accepted format.
+- Identifier cannot be parsed as a UUID.
+- Quantity falls outside the range allowed by the request contract.
 
-Đối với REST API, tầng trình bày thường phát hiện các lỗi này khi parse request hoặc chạy Bean Validation. Một request DTO có thể dùng các annotation như @NotNull, @Positive, @Size và @Email để từ chối dữ liệu sai trước khi gọi ca sử dụng.
+For a REST API, the presentation layer usually detects these errors while parsing the request or running Bean Validation. A request DTO can use annotations such as @NotNull, @Positive, @Size, and @Email to reject bad data before invoking the use case.
 
 ~~~java
 public record CreateOrderRequest(
@@ -48,35 +48,35 @@ public record OrderLineRequest(
 ) {}
 ~~~
 
-Nếu JSON sai cú pháp hoặc không thể chuyển đổi sang kiểu đích, Spring MVC thường phát sinh lỗi binding/conversion. Nếu dữ liệu đã bind được nhưng vi phạm annotation validation, ứng dụng có thể nhận MethodArgumentNotValidException. Cả hai đều thuộc hợp đồng đầu vào HTTP và có thể được ánh xạ thành HTTP 400 theo quy ước API.
+If the JSON is syntactically invalid or cannot be converted to the target type, Spring MVC usually raises a binding/conversion error. If data binds successfully yet violates validation annotations, the application may receive MethodArgumentNotValidException. Both belong to the HTTP input contract and can be mapped to HTTP 400 by API convention.
 
-Cần phân biệt lỗi cấu trúc với quy tắc nghiệp vụ. Quantity là số nguyên dương có thể là một phần hợp đồng đầu vào và được kiểm tra sớm ở request DTO. Nhưng nếu “một đơn phải có ít nhất một dòng hàng” là bất biến của domain, mô hình Order vẫn cần bảo vệ điều kiện đó khi command được gọi từ CLI hoặc message consumer. Kiểm tra ở controller không thể thay thế quy tắc có thẩm quyền ở domain.
+Structural errors must be distinguished from business rules. Quantity being a positive integer can be part of the input contract and checked early in the request DTO. However, if "an order must contain at least one line item" is a domain invariant, the Order model still needs to enforce that condition when a command is invoked from a CLI or message consumer. Controller checks cannot substitute for authoritative rules in the domain.
 
-Thông báo lỗi nên chỉ ra trường hoặc vị trí cần sửa, ví dụ:
+Error messages should point out the field or location to fix, for example:
 
 ~~~json
 {
   "code": "INVALID_REQUEST",
-  "message": "Dữ liệu đầu vào không hợp lệ",
+  "message": "Invalid input data",
   "fieldErrors": [
     {
       "field": "lines[0].quantity",
       "code": "must_be_positive",
-      "message": "Số lượng phải lớn hơn 0"
+      "message": "Quantity must be greater than 0"
     }
   ]
 }
 ~~~
 
-Không nên trả lại toàn bộ request nếu request có thể chứa mật khẩu, token, thông tin thanh toán hoặc dữ liệu cá nhân. Cũng không nên đưa stack trace hoặc chi tiết parser nội bộ vào response công khai.
+Do not echo back the entire request if it might contain passwords, tokens, payment details, or personal data. Likewise, do not include stack traces or internal parser details in public responses.
 
-## 3. Xung đột: yêu cầu không còn phù hợp với trạng thái hiện tại
+## 3. Conflict: Request No Longer Fits Current State
 
-Xung đột thường xảy ra khi trạng thái đã thay đổi giữa thời điểm người gọi đọc dữ liệu và thời điểm họ gửi cập nhật, hoặc khi một ràng buộc duy nhất đã bị một thao tác khác chiếm trước.
+Conflicts typically arise when state has changed between the moment the caller read the data and the moment they submitted an update, or when a unique constraint has already been claimed by another operation.
 
-Ví dụ, màn hình quản trị tải đơn hàng với version 4. Trong lúc nhân viên chỉnh sửa, một tiến trình khác đã cập nhật đơn lên version 5. Nếu request cũ tiếp tục ghi mà không phát hiện xung đột, thay đổi mới có thể bị ghi đè.
+For example, an admin screen loads an order at version 4. While the staff member is editing, another process updates the order to version 5. If the stale request proceeds to write without detecting the conflict, the newer change can be overwritten.
 
-Optimistic locking trong JPA có thể dùng trường @Version:
+Optimistic locking in JPA can use a @Version field:
 
 ~~~java
 @Entity
@@ -91,7 +91,7 @@ class OrderJpaEntity {
 }
 ~~~
 
-Khi một transaction cập nhật dựa trên version cũ, JPA provider có thể phát sinh OptimisticLockException hoặc ngoại lệ Spring tương ứng. Adapter/application nhận biết đây là xung đột trạng thái và chuyển thành một lỗi ứng dụng ổn định, chẳng hạn OrderVersionConflictException. REST adapter có thể trả HTTP 409 Conflict để client tải lại dữ liệu và quyết định cách hợp nhất thay đổi.
+When a transaction updates based on a stale version, the JPA provider may throw OptimisticLockException or a corresponding Spring exception. The adapter/application recognizes this as a state conflict and translates it into a stable application error, such as OrderVersionConflictException. The REST adapter can return HTTP 409 Conflict so the client reloads data and decides how to merge changes.
 
 ~~~java
 @RestControllerAdvice
@@ -102,7 +102,7 @@ class ApiErrorHandler {
         return ResponseEntity.status(HttpStatus.CONFLICT)
             .body(new ApiError(
                 "ORDER_VERSION_CONFLICT",
-                "Đơn hàng đã được cập nhật. Hãy tải lại trước khi tiếp tục."
+                "The order has been updated. Please reload before continuing."
             ));
     }
 }
@@ -110,28 +110,28 @@ class ApiErrorHandler {
 record ApiError(String code, String message) {}
 ~~~
 
-Một số xung đột khác gồm:
+Other conflict examples include:
 
-- Tạo tài khoản với email đã tồn tại và database có unique constraint.
-- Hủy một đơn đã được giao bởi một thao tác khác.
-- Đặt chỗ một suất cuối cùng trong khi người khác vừa giữ suất đó.
-- Cập nhật một tài nguyên bằng ETag hoặc version không còn mới.
+- Creating an account with an email that already exists where the database has a unique constraint.
+- Cancelling an order that was just shipped by another operation.
+- Booking the last available slot while someone else just reserved it.
+- Updating a resource using a stale ETag or version.
 
-Không phải mọi conflict đều có thể retry ngay. Với optimistic locking, client thường cần tải lại dữ liệu và xem xét lại ý định. Với thao tác đặt chỗ, có thể cần thông báo suất không còn. Với unique constraint, người dùng có thể chọn một giá trị khác. Retry tự động chỉ phù hợp khi ứng dụng biết cách lặp lại an toàn và có thể đánh giá lại điều kiện.
+Not every conflict can be retried immediately. With optimistic locking, the client usually needs to reload data and reconsider its intent. With booking operations, you may need to inform the user the slot is gone. With unique constraints, the user may choose a different value. Automatic retry is only appropriate when the application knows how to repeat safely and re-evaluate conditions.
 
-## 4. Từ chối nghiệp vụ: yêu cầu được hiểu nhưng không được phép thực hiện
+## 4. Business Rejection: Request Understood but Not Allowed
 
-Business rejection là kết quả của một quyết định nghiệp vụ. Dữ liệu có thể hoàn toàn đúng cú pháp, tài nguyên có thể tồn tại và hệ thống kỹ thuật có thể hoạt động bình thường, nhưng chính sách không cho phép hành động.
+A business rejection is the outcome of a business decision. Data may be completely valid syntactically, the resource may exist, and the technical system may be operating normally, yet policy does not permit the action.
 
-Ví dụ:
+Examples:
 
-- Khách hàng chưa đủ điều kiện mua chịu.
-- Đơn vượt hạn mức tín dụng.
-- Sản phẩm không được bán cho khu vực giao hàng đã chọn.
-- Nhân viên không có quyền phê duyệt khoản hoàn tiền theo cấp hạn mức.
-- Đơn đã ở trạng thái không cho phép hủy theo chính sách hiện tại.
+- Customer is not yet eligible for credit purchases.
+- Order exceeds the credit limit.
+- Product is not sold for the selected delivery region.
+- Staff member does not have authority to approve a refund at that threshold.
+- Order is already in a state that disallows cancellation under current policy.
 
-Những điều kiện này cần được kiểm tra trong tầng ứng dụng hoặc domain policy/model tùy nơi sở hữu kiến thức. Domain có thể phát sinh một lỗi nghiệp vụ có tên rõ ràng:
+These conditions need to be checked in the application layer or domain policy/model depending on where the knowledge resides. Domain can raise a clearly named business error:
 
 ~~~java
 public void approve(CreditLimit limit, Money requestedAmount) {
@@ -143,7 +143,7 @@ public void approve(CreditLimit limit, Money requestedAmount) {
 }
 ~~~
 
-Tuy nhiên, từ chối nghiệp vụ không nhất thiết phải được biểu diễn bằng exception. Nếu đây là kết quả dự kiến thường xuyên của ca sử dụng, application có thể trả một kiểu kết quả tường minh:
+However, a business rejection does not have to be represented as an exception. If it is an expected frequent outcome of a use case, application can return an explicit result type:
 
 ~~~java
 public sealed interface CreditDecision {
@@ -152,78 +152,78 @@ public sealed interface CreditDecision {
 }
 ~~~
 
-Cách biểu diễn này giúp người gọi phân biệt kết quả nghiệp vụ bình thường với lỗi kỹ thuật bất ngờ. Ví dụ, việc một hồ sơ vay không đủ điều kiện có thể là một quyết định hợp lệ của hệ thống, không phải sự cố khiến request bị lỗi.
+This representation helps callers distinguish normal business outcomes from unexpected technical errors. For instance, a loan application failing eligibility can be a valid system decision rather than an error failing the request.
 
-REST adapter chọn cách biểu diễn phù hợp với hợp đồng API. Tùy ngữ nghĩa, một business rejection có thể được ánh xạ thành HTTP 403 nếu người gọi không được phép thực hiện hành động, HTTP 422 nếu nội dung hợp lệ về cú pháp nhưng không thể xử lý theo chính sách, hoặc HTTP 409 nếu yêu cầu xung đột với trạng thái hiện tại. Không có một mã duy nhất bắt buộc cho mọi quyết định nghiệp vụ; API cần nhất quán và tài liệu hóa mã lỗi cùng ý nghĩa của nó.
+The REST adapter selects a representation suited to the API contract. Depending on semantics, a business rejection can map to HTTP 403 if the caller is not permitted to perform the action, HTTP 422 if the content is syntactically valid yet unprocessable under policy, or HTTP 409 if the request conflicts with current state. There is no single mandatory status code for every business decision; the API should be consistent and document its error codes and their meanings.
 
-Cũng cần phân biệt xác thực danh tính và quyền nghiệp vụ. Không đăng nhập hoặc token không hợp lệ thường được xử lý ở biên bảo mật với 401. Người gọi đã xác thực nhưng không có quyền truy cập tài nguyên có thể nhận 403. Một chính sách nghiệp vụ như vượt hạn mức không nhất thiết là lỗi phân quyền; nó có thể là một quyết định riêng của ca sử dụng.
+Authentication and business authority must also be distinguished. Not being logged in or presenting an invalid token is typically handled at the security boundary with 401. An authenticated caller lacking access permission to a resource may receive 403. A business policy such as exceeding a credit limit is not necessarily an access control error; it can be a distinct outcome of the use case.
 
-## 5. Lỗi hạ tầng: sự cố kỹ thuật và khả năng phục hồi
+## 5. Infrastructure Failure: Technical Incidents and Recoverability
 
-Lỗi hạ tầng phát sinh khi ứng dụng không thể sử dụng một phụ thuộc kỹ thuật. Ví dụ:
+Infrastructure failures occur when the application cannot use a technical dependency. Examples:
 
-- Database không thể kết nối hoặc transaction bị mất kết nối.
-- HTTP client gọi dịch vụ thanh toán nhưng hết thời gian chờ.
-- Message broker từ chối kết nối hoặc consumer không thể commit offset.
-- File storage hoặc hệ thống gửi email không sẵn sàng.
-- Cấu hình thiếu credential hoặc chứng thư TLS không hợp lệ.
+- Database is unreachable or the transaction loses its connection.
+- HTTP client calls a payment service and times out.
+- Message broker refuses connections or a consumer cannot commit offsets.
+- File storage or email delivery service is unavailable.
+- Configuration lacks credentials or TLS certificates are invalid.
 
-Adapter hạ tầng thường là nơi tiếp xúc trực tiếp với thư viện và ngoại lệ kỹ thuật. Nó có thể chuyển ngoại lệ cụ thể thành kiểu lỗi ổn định mà tầng ứng dụng hiểu, ví dụ PaymentGatewayUnavailableException. Tầng ứng dụng quyết định ca sử dụng có thể tiếp tục, retry hoặc đánh dấu trạng thái chờ xử lý. REST adapter chuyển kết quả thành phản hồi HTTP thích hợp.
+The infrastructure adapter is typically where technical libraries and exceptions are encountered directly. It can translate specific exceptions into stable error types understood by the application layer, such as PaymentGatewayUnavailableException. The application layer decides whether the use case can continue, retry, or mark a pending state. The REST adapter turns the outcome into an appropriate HTTP response.
 
-Cần phân biệt lỗi tạm thời và lỗi không thể tự phục hồi:
+Transient failures must be distinguished from unrecoverable failures:
 
-| Loại | Ví dụ | Cách xử lý |
+| Type | Examples | Handling |
 |---|---|---|
-| Tạm thời (transient) | Timeout ngắn, kết nối database bị ngắt trong chốc lát, broker tạm mất khả dụng. | Retry có giới hạn, backoff và jitter nếu thao tác an toàn. |
-| Không tạm thời (permanent) | Sai credential, thiếu cấu hình bắt buộc, schema không tương thích, dữ liệu không thể giải mã. | Không retry liên tục; ghi nhận, cảnh báo và sửa cấu hình hoặc dữ liệu. |
-| Không rõ kết quả (ambiguous outcome) | Client timeout sau khi gửi lệnh thanh toán; dịch vụ có thể đã xử lý nhưng phản hồi không tới. | Tra cứu bằng idempotency key hoặc mã giao dịch; không gửi lặp mù quáng. |
+| Transient | Brief timeout, momentary database disconnect, broker temporarily unavailable. | Bounded retry with backoff and jitter if the operation is safe. |
+| Permanent | Invalid credentials, missing required configuration, incompatible schema, undecryptable data. | Do not retry repeatedly; log, alert, and fix configuration or data. |
+| Ambiguous outcome | Client timeout after sending a payment command; service may have processed it yet response was lost. | Query status using an idempotency key or transaction ID; do not resend blindly. |
 
-HTTP API có thể dùng 500 cho lỗi nội bộ không dự kiến, 502 khi gateway nhận phản hồi không hợp lệ từ upstream, 503 khi dịch vụ tạm thời không sẵn sàng, hoặc 504 khi upstream timeout. Cách ánh xạ cụ thể phụ thuộc vai trò của ứng dụng và hợp đồng API. Không nên trả 500 cho một lỗi validation mà người dùng có thể sửa, cũng không nên trả 400 cho việc database bị ngắt kết nối.
+An HTTP API can use 500 for unexpected internal errors, 502 when a gateway receives an invalid response from upstream, 503 when a service is temporarily unavailable, or 504 when upstream times out. Specific mappings depend on the application's role and API contract. Do not return 500 for a validation error the user can fix, and do not return 400 when the database disconnects.
 
-Khi retry, cần xem thao tác có idempotent hay không. Một lệnh tạo đơn được gửi lại có thể tạo hai đơn nếu không có khóa idempotency hoặc cơ chế chống trùng. Timeout không chứng minh thao tác đã thất bại; nó chỉ cho biết bên gọi không nhận được kết quả đúng hạn. Với thanh toán, cần dùng mã yêu cầu ổn định và khả năng tra cứu trạng thái trước khi gửi lại.
+When retrying, evaluate whether the operation is idempotent. Resending an order creation command can create two orders if there is no idempotency key or deduplication mechanism. A timeout does not prove the operation failed; it only indicates the caller did not receive a result in time. For payments, use a stable request key and state lookup capability before resending.
 
-## 6. Luồng phân loại lỗi qua các tầng
+## 6. Error Classification Flow Across Layers
 
-Một luồng xử lý có thể được tổ chức như sau:
+A processing flow can be organized as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Request từ REST, CLI hoặc message] --> B[Presentation adapter]
-    B --> C{Cú pháp và hợp đồng hợp lệ?}
-    C -- Không --> D[Lỗi dữ liệu đầu vào]
-    C -- Có --> E[Application use case]
-    E --> F[Domain model hoặc policy]
-    F --> G{Hành động được phép?}
-    G -- Không --> H[Từ chối nghiệp vụ]
-    G -- Xung đột trạng thái --> I[Lỗi conflict]
-    G -- Có --> J[Infrastructure adapter]
-    J --> K{Phụ thuộc kỹ thuật thành công?}
-    K -- Không --> L[Lỗi hạ tầng]
-    K -- Có --> M[Kết quả thành công]
-    D --> N[Adapter ánh xạ phản hồi]
+    A[Request from REST, CLI, or message] --> B[Presentation adapter]
+    B --> C{Syntax and contract valid?}
+    C -- No --> D[Input data error]
+    C -- Yes --> E[Application use case]
+    E --> F[Domain model or policy]
+    F --> G{Action permitted?}
+    G -- No --> H[Business rejection]
+    G -- State conflict --> I[Conflict error]
+    G -- Yes --> J[Infrastructure adapter]
+    J --> K{Technical dependency succeeded?}
+    K -- No --> L[Infrastructure failure]
+    K -- Yes --> M[Success result]
+    D --> N[Adapter maps response]
     H --> N
     I --> N
     L --> N
     M --> N
 ~~~
 
-Các tầng không cần biết chi tiết trình bày lỗi của mọi kênh:
+Layers do not need to know the error presentation details of every channel:
 
-- **Presentation adapter** nhận lỗi parse/validation và chuyển thành lỗi của giao thức; REST có thể trả JSON, CLI có thể in thông báo và exit code.
-- **Application** điều phối ca sử dụng, cung cấp ngữ cảnh, phân biệt kết quả nghiệp vụ dự kiến với lỗi cần rollback hoặc chuyển trạng thái.
-- **Domain** bảo vệ bất biến và biểu diễn lý do hành động không hợp lệ theo ngôn ngữ nghiệp vụ.
-- **Infrastructure adapter** chuyển ngoại lệ từ JDBC, ORM, HTTP client hoặc broker thành lỗi kỹ thuật ổn định, không để thư viện cụ thể lan khắp ứng dụng.
+- **Presentation adapter** catches parse/validation errors and turns them into protocol errors; REST may return JSON, while CLI may print a message and exit code.
+- **Application** coordinates the use case, supplies context, and distinguishes expected business outcomes from failures requiring rollback or state transition.
+- **Domain** guards invariants and expresses why an action is invalid in business language.
+- **Infrastructure adapter** converts exceptions from JDBC, ORM, HTTP clients, or brokers into stable technical errors, preventing specific libraries from leaking throughout the application.
 
-Có thể dùng một lớp xử lý lỗi tập trung ở tầng trình bày như @RestControllerAdvice để ánh xạ ngoại lệ sang HTTP response. Nhưng việc tập trung ánh xạ không có nghĩa mọi tầng phải ném một loại exception chung. Tên và kiểu lỗi bên trong nên giữ được nguyên nhân đủ rõ để application, log và kiểm thử xử lý chính xác.
+A centralized error handler in the presentation layer such as @RestControllerAdvice can map exceptions to HTTP responses. Yet centralizing mapping does not mean all layers should throw a single generic exception type. Internal error names and types should preserve clear causes so application code, logs, and tests can handle them accurately.
 
-## 7. Thiết kế mã lỗi và thông điệp ổn định
+## 7. Designing Stable Error Codes and Messages
 
-Một API có thể dùng một cấu trúc lỗi chung:
+An API can use a common error structure:
 
 ~~~json
 {
   "code": "ORDER_VERSION_CONFLICT",
-  "message": "Đơn hàng đã được cập nhật. Hãy tải lại trước khi tiếp tục.",
+  "message": "The order has been updated. Please reload before continuing.",
   "traceId": "9b8f7d1a",
   "details": {
     "resource": "order"
@@ -231,45 +231,45 @@ Một API có thể dùng một cấu trúc lỗi chung:
 }
 ~~~
 
-Các trường thường hữu ích:
+Commonly useful fields:
 
-- **code:** mã máy đọc được, ổn định qua các phiên bản nếu ý nghĩa không đổi.
-- **message:** thông điệp ngắn, an toàn và phù hợp với người gọi.
-- **fieldErrors:** danh sách lỗi theo trường khi dữ liệu đầu vào không hợp lệ.
-- **traceId/correlationId:** mã để liên hệ phản hồi với log và trace vận hành.
-- **details:** thông tin bổ sung đã được chọn lọc, không chứa bí mật hoặc dữ liệu nhạy cảm.
+- **code:** machine-readable code, stable across versions as long as the meaning remains unchanged.
+- **message:** short, safe message suited for the caller.
+- **fieldErrors:** list of per-field errors when input data is invalid.
+- **traceId/correlationId:** identifier to correlate the response with operational logs and traces.
+- **details:** curated supplementary information containing no secrets or sensitive data.
 
-Không dùng nội dung exception kỹ thuật làm mã lỗi công khai. Ví dụ, thông báo JDBC có thể chứa tên máy chủ, tên bảng, câu SQL hoặc thông tin cấu hình. Hãy ghi chi tiết đó vào log nội bộ có kiểm soát và trả về mã ổn định như DATABASE_UNAVAILABLE.
+Never expose technical exception text as a public error code. For example, a JDBC message may contain hostnames, table names, SQL statements, or configuration details. Record those details in access-controlled internal logs and return a stable code such as DATABASE_UNAVAILABLE.
 
-Thông điệp cũng cần phân biệt điều người dùng có thể làm tiếp theo. Với invalid data, chỉ ra trường cần sửa. Với conflict, hướng dẫn tải lại hoặc làm mới trạng thái. Với business rejection, giải thích chính sách ở mức được phép công bố. Với infrastructure failure, cho biết thao tác chưa thể hoàn thành và có thể thử lại sau nếu hệ thống xác định retry là an toàn.
+Messages should also distinguish what the user can do next. For invalid data, indicate the field to correct. For conflicts, guide the caller to reload or refresh state. For business rejections, explain the policy to the extent permitted for disclosure. For infrastructure failures, indicate the operation could not complete and may be retried later if the system determines retrying is safe.
 
-## 8. Logging, metrics và tracing cho lỗi xuyên tầng
+## 8. Logging, Metrics, and Tracing for Cross-Cutting Errors
 
-Phân loại lỗi chỉ hữu ích khi hệ thống có thể quan sát được chúng. Một số nguyên tắc:
+Error classification is only useful if the system can observe them. Several principles:
 
-- Ghi log lỗi hạ tầng với exception gốc, tên dependency, operation, thời gian và trace/correlation ID. Không ghi token, mật khẩu, dữ liệu thanh toán hoặc toàn bộ payload nhạy cảm.
-- Không nhất thiết log mọi lỗi đầu vào do người dùng gửi là ERROR. Validation sai thường là kết quả dự kiến; có thể ghi ở mức INFO hoặc chỉ đếm metric để tránh làm nhiễu log.
-- Ghi nhận business rejection bằng mã lý do có kiểm soát để phân tích xu hướng, nhưng không biến mỗi lần khách hàng không đủ điều kiện thành sự cố hệ thống.
-- Theo dõi conflict và optimistic lock failure để nhận biết mức độ tranh chấp. Tỷ lệ tăng cao có thể cho thấy cần điều chỉnh luồng cập nhật hoặc trải nghiệm người dùng.
-- Dùng metric cho số lượng lỗi theo nhóm, dependency, operation và thời gian. Tránh đưa customerId, email hoặc giá trị tùy ý vào label có cardinality cao.
-- Tracing giúp nối các bước giữa controller, application, repository và dịch vụ ngoài. Truyền correlation ID qua message hoặc HTTP call khi có thể.
+- Log infrastructure failures with the root exception, dependency name, operation, timestamp, and trace/correlation ID. Do not log tokens, passwords, payment details, or full sensitive payloads.
+- Do not log every user-submitted input error as ERROR. Invalid validation is often an expected outcome; log at INFO or simply increment a metric to avoid noisy logs.
+- Record business rejections with controlled reason codes for trend analysis, without turning every ineligible customer into a system incident.
+- Track conflicts and optimistic lock failures to gauge contention levels. A rising rate may indicate a need to adjust update workflows or user experience.
+- Use metrics for error counts by category, dependency, operation, and time. Avoid putting customerId, email, or arbitrary values into high-cardinality labels.
+- Tracing connects steps across controller, application, repository, and external services. Propagate correlation IDs over messages or HTTP calls when possible.
 
-Một lỗi có thể xuất hiện ở nhiều tầng nhưng chỉ nên có một nơi ghi log với stack trace đầy đủ để tránh ghi trùng. Các tầng khác có thể bổ sung ngữ cảnh bằng cách ném lại lỗi có nguyên nhân gốc hoặc gắn mã nghiệp vụ phù hợp. Khi bắt exception để xử lý, cần giữ cause và không nuốt lỗi khiến transaction commit ngoài ý muốn.
+An error may pass through multiple layers, yet only one place should log it with a full stack trace to avoid duplicate logging. Other layers can add context by rethrowing with the root cause preserved or attaching a suitable business code. When catching an exception to handle it, preserve the cause and do not swallow errors such that a transaction commits unintentionally.
 
-## 9. Kiểm thử phân loại và ánh xạ lỗi
+## 9. Testing Error Classification and Mapping
 
-Nên kiểm thử riêng việc phát hiện nguyên nhân và việc biểu diễn nguyên nhân theo kênh:
+Separately test detecting the cause and presenting it per channel:
 
-| Phạm vi | Kịch bản | Điều cần xác minh |
+| Scope | Scenario | What to Verify |
 |---|---|---|
-| Presentation test | JSON sai, thiếu trường, UUID không hợp lệ. | Adapter trả lỗi đầu vào đúng hợp đồng và không gọi ca sử dụng. |
-| Domain test | Đơn rỗng, vượt hạn mức hoặc chuyển trạng thái không hợp lệ. | Domain từ chối theo quy tắc và không phụ thuộc HTTP/Spring Web. |
-| Application test | Version cũ, tài nguyên không tồn tại, quyền không phù hợp. | Ca sử dụng phân biệt conflict, rejection và kết quả dự kiến. |
-| Infrastructure integration test | Database timeout, unique constraint, optimistic lock. | Adapter chuyển lỗi kỹ thuật đúng loại và transaction có hành vi mong đợi. |
-| API contract test | Các nhóm lỗi được trả qua REST. | HTTP status, error code, fieldErrors và message nhất quán. |
-| Message adapter test | Broker lỗi hoặc consumer nhận message lặp. | Retry, dead-letter và idempotency được thực hiện theo chính sách. |
+| Presentation test | Malformed JSON, missing field, invalid UUID. | Adapter returns an input error matching the contract and does not invoke the use case. |
+| Domain test | Empty order, limit exceeded, or invalid state transition. | Domain rejects according to rules with no dependency on HTTP/Spring Web. |
+| Application test | Stale version, missing resource, insufficient permission. | Use case distinguishes conflict, rejection, and expected outcomes. |
+| Infrastructure integration test | Database timeout, unique constraint, optimistic lock. | Adapter translates technical errors to the right type and transaction behaves as expected. |
+| API contract test | Error categories returned via REST. | HTTP status, error code, fieldErrors, and message are consistent. |
+| Message adapter test | Broker error or consumer receives duplicate message. | Retry, dead-letter, and idempotency follow policy. |
 
-Ví dụ, test cho một API có thể xác minh lỗi validation:
+For example, an API test can verify a validation error:
 
 ~~~java
 mockMvc.perform(post("/orders")
@@ -284,18 +284,17 @@ mockMvc.perform(post("/orders")
     .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
 ~~~
 
-Một domain test riêng nên gọi trực tiếp hành vi domain với trạng thái không hợp lệ và xác minh exception hoặc kết quả rejection phù hợp. Test không cần tạo HTTP request để chứng minh domain bảo vệ bất biến.
+A separate domain test should directly invoke domain behavior with invalid state and verify the appropriate exception or rejection outcome. The test does not need an HTTP request to prove the domain protects invariants.
 
-## 10. Quy trình phân loại khi một ca sử dụng thất bại
+## 10. Classification Workflow When a Use Case Fails
 
-Khi một yêu cầu không hoàn thành, hãy lần lượt xác định:
+When a request fails to complete, determine in sequence:
 
-1. **Có thể phân tích và chuyển đổi đầu vào không?** Nếu không, phân loại là invalid data và chỉ ra phần hợp đồng bị vi phạm.
-2. **Yêu cầu có dựa trên trạng thái đã cũ hoặc xung đột với thay đổi đồng thời không?** Nếu có, trả conflict và xác định người gọi cần tải lại, hợp nhất hay chọn thao tác khác.
-3. **Trạng thái hiện tại có hợp lệ nhưng chính sách nghiệp vụ từ chối hành động không?** Nếu có, trả kết quả rejection có mã lý do rõ ràng.
-4. **Một phụ thuộc kỹ thuật có thất bại không?** Nếu có, xác định lỗi tạm thời, lỗi cấu hình hay kết quả chưa rõ; chọn retry, cảnh báo hoặc đối soát tương ứng.
-5. **Kênh giao tiếp cần biểu diễn kết quả thế nào?** Ánh xạ mã nội bộ thành HTTP status, CLI exit code hoặc chính sách ack/retry của message.
-6. **Có đủ dấu vết để vận hành không?** Gắn trace ID, log nguyên nhân kỹ thuật ở nơi phù hợp và theo dõi metric theo nhóm lỗi.
+1. **Can the input be parsed and converted?** If not, classify as invalid data and indicate which part of the contract was violated.
+2. **Is the request based on stale state or conflicting with a concurrent modification?** If so, return a conflict and determine whether the caller must reload, merge, or pick another action.
+3. **Is the current state valid yet business policy rejects the action?** If so, return a rejection result with a clear reason code.
+4. **Did a technical dependency fail?** If so, determine whether it is a transient error, configuration error, or ambiguous outcome; choose retry, alerting, or reconciliation accordingly.
+5. **How should the communication channel represent the result?** Map the internal code to an HTTP status, CLI exit code, or message ack/retry policy.
+6. **Is there sufficient trace for operations?** Attach a trace ID, log technical causes in the appropriate place, and track metrics by error category.
 
-Một thiết kế phân tầng tốt không xem mọi yêu cầu thất bại là cùng một loại sự cố. Dữ liệu không hợp lệ cần được sửa; conflict cần được giải quyết theo trạng thái mới; business rejection phản ánh quyết định của chính sách; lỗi hạ tầng cần được phục hồi hoặc xử lý vận hành. Khi mỗi tầng nhận diện và chuyển giao đúng loại lỗi, hệ thống có thể phản hồi rõ ràng, retry an toàn và quan sát được nguyên nhân mà không làm rò rỉ chi tiết nội bộ.
-
+A well-designed layered architecture does not treat every failed request as the same kind of incident. Invalid data needs correction; conflicts need resolution against current state; business rejections reflect policy decisions; infrastructure failures require recovery or operational handling. When each layer identifies and hands off the right error category, the system can respond clearly, retry safely, and remain observable without leaking internal details.

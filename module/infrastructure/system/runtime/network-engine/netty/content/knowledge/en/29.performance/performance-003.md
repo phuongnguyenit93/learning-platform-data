@@ -1,24 +1,24 @@
-# EventLoop count, CPU khả dụng và tranh chấp tài nguyên trong Netty
+# EventLoop Count, Available CPU, and Resource Contention in Netty
 
-## 1. Bài toán hiệu năng thực tế
+## 1. The Real-World Performance Problem
 
-Netty xây dựng client/server mạng bất đồng bộ quanh `Channel`, `ChannelPipeline` và `EventLoop`. Khi server TCP xử lý nhiều kết nối, tăng số luồng `EventLoop` nghe có vẻ là cách đơn giản để tăng thông lượng. Tuy nhiên, máy có 4 vCPU không tự động chạy nhanh hơn chỉ vì ta tạo 16 hay 64 event loop. Các luồng vẫn phải chia sẻ thời gian CPU, cache, băng thông mạng, bộ cấp phát bộ nhớ và các tài nguyên của ứng dụng.
+Netty builds asynchronous network clients and servers around `Channel`, `ChannelPipeline`, and `EventLoop`. When a TCP server handles many connections, increasing the number of `EventLoop` threads sounds like an easy way to boost throughput. However, a 4-vCPU machine does not automatically run faster just because you create 16 or 64 event loops. Threads still have to share CPU time, caches, network bandwidth, memory allocators, and application resources.
 
-Chủ đề **“EventLoop count, CPU khả dụng và tranh chấp tài nguyên”** tập trung vào ba quyết định: cần bao nhiêu worker để phục vụ I/O, máy thực sự cấp bao nhiêu năng lực CPU (kể cả container), và khi p99 latency hoặc throughput xấu đi thì nút thắt nằm ở đâu.
+The topic **"EventLoop count, available CPU, and resource contention"** focuses on three decisions: how many workers are needed to serve I/O, how much CPU capacity the machine actually provides (including containers), and where the bottleneck lies when p99 latency or throughput degrades.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích quan hệ giữa `EventLoopGroup`, `EventLoop` và `Channel`; phân biệt số kết nối với số luồng.
-- Đánh giá số CPU logic JVM nhìn thấy, CPU quota/cpuset và tác động của throttling.
-- Lập cấu hình số boss/worker và chọn giá trị bằng benchmark, không dựa vào một “công thức thần kỳ”.
-- Nhận diện blocking handler, channel nóng, lock contention, CPU oversubscription, GC và write backlog.
-- Sử dụng số đo để kiểm tra cách tối ưu, đồng thời bảo đảm reference counting, backpressure và không chặn event loop.
+- Explain the relationship between `EventLoopGroup`, `EventLoop`, and `Channel`; distinguish connection count from thread count.
+- Assess the logical CPUs visible to the JVM, CPU quota/cpuset, and the impact of throttling.
+- Configure boss/worker counts and choose values via benchmarking rather than relying on a "magic formula."
+- Identify blocking handlers, hot channels, lock contention, CPU oversubscription, GC, and write backlogs.
+- Use measurements to validate optimizations while preserving reference counting, backpressure, and non-blocking event loops.
 
-Bài học dùng **Netty 4.1, Java và TCP/NIO** làm ví dụ. Nguyên lý cũng liên quan HTTP, UDP, WebSocket, TLS và các transport như epoll/kqueue; cần đo lại khi thay đổi hệ điều hành, giao thức hay cách triển khai.
+This lesson uses **Netty 4.1, Java, and TCP/NIO** as examples. The principles also apply to HTTP, UDP, WebSocket, TLS, and transports like epoll/kqueue; re-measure whenever changing the OS, protocol, or deployment setup.
 
-## 2. EventLoop quản lý nhiều Channel như thế nào?
+## 2. How Does an EventLoop Manage Multiple Channels?
 
-Trong server Netty thông thường, **boss group** chấp nhận kết nối trên `ServerChannel`, còn **worker group** quản lý những `SocketChannel` đã được chấp nhận. Một `Channel` được đăng ký với một `EventLoop`; trong vận hành thông thường, các sự kiện và handler không offload của channel đó chạy trên cùng event loop theo thứ tự. Một event loop có thể quản lý rất nhiều channel; **Netty không tạo một thread cho mỗi connection**.
+In a typical Netty server, the **boss group** accepts connections on the `ServerChannel`, while the **worker group** manages the accepted `SocketChannel`s. A `Channel` is registered with one `EventLoop`; in normal operation, non-offloaded events and handlers for that channel execute sequentially on that same event loop. One event loop can manage a great many channels; **Netty does not create one thread per connection**.
 
 ~~~text
                        TCP clients
@@ -39,109 +39,109 @@ Trong server Netty thông thường, **boss group** chấp nhận kết nối tr
        I/O readiness + scheduled task + pipeline callback
 ~~~
 
-Một `EventLoop` được thực thi bởi một thread và luân phiên xử lý I/O readiness event, task trong hàng đợi, các callback của pipeline. Vì thế, tại một thời điểm **một thread EventLoop chỉ chạy được một đoạn Java trên chính nó**. Nếu `channelRead` của channel A chặn 200 ms thì channel C chung EventLoop 0 có thể phải chờ, dù C không liên quan A.
+An `EventLoop` is executed by a single thread and cycles through I/O readiness events, queued tasks, and pipeline callbacks. Thus, at any given instant, **an EventLoop thread can execute only one piece of Java code on itself**. If `channelRead` for channel A blocks for 200 ms, channel C sharing EventLoop 0 may have to wait, even though C is unrelated to A.
 
-Nhiều worker có thể tăng khả năng xử lý song song **giữa các channel**, nhưng một kết nối duy nhất rất nóng vẫn có thể giới hạn ở một event loop nếu toàn bộ xử lý chạy tuần tự trên loop đó. Phân bổ số kết nối tương đối đồng đều cũng chưa bảo đảm phân bổ **lượng CPU xử lý** đồng đều: một channel có thể phát sinh nhiều sự kiện hơn hàng nghìn channel nhàn rỗi.
+More workers can increase parallelism **across channels**, but a single very hot connection can still be bottlenecked on one event loop if all its processing runs sequentially on that loop. Evenly distributing the number of connections also does not guarantee an even distribution of **CPU work**: one channel can generate more events than thousands of idle channels.
 
-| Đại lượng | Có nghĩa là | Không có nghĩa là |
+| Quantity | Means | Does Not Mean |
 | --- | --- | --- |
-| Số `Channel` | Số kết nối/đối tượng giao thức đang được phục vụ | Số thread cần tạo |
-| Số `EventLoop` | Số luồng điều phối I/O và task thuộc group | Số CPU ứng dụng được cấp |
-| Số logical processor | Số CPU logic môi trường/JVM nhận diện | Số lõi vật lý độc lập hoặc CPU quota chắc chắn |
-| CPU utilization | Tỷ lệ năng lực CPU đang bị tiêu thụ | Chỉ báo đầy đủ về độ trễ của từng event loop |
+| Number of `Channel`s | Number of connections/protocol objects currently served | Number of threads to create |
+| Number of `EventLoop`s | Number of threads dispatching I/O and tasks in the group | Number of CPUs allocated to the application |
+| Logical processors | Number of logical CPUs seen by the environment/JVM | Number of independent physical cores or guaranteed CPU quota |
+| CPU utilization | Percentage of CPU capacity being consumed | A complete indicator of per-event-loop latency |
 
-## 3. Hiểu đúng CPU khả dụng
+## 3. Understanding Available CPU Correctly
 
-**Logical CPU và physical core:** CPU hỗ trợ SMT/hyper-threading có thể cung cấp nhiều logical processor cùng chia sẻ một phần tài nguyên của lõi. VM và container còn đặt thêm giới hạn CPU. Vì vậy, câu “máy có 32 CPU” chưa nói rõ service thực sự được phép dùng bao nhiêu.
+**Logical CPUs vs. physical cores:** CPUs with SMT/hyper-threading expose multiple logical processors that share parts of a core's execution resources. VMs and containers impose additional CPU limits. Therefore, saying "the machine has 32 CPUs" does not state how much CPU the service is actually permitted to use.
 
-- **CPU quota:** cgroup giới hạn lượng CPU time trong chu kỳ. Ví dụ với cgroup v2, `cpu.max` có giá trị `400000 100000` nghĩa là quota tương đương **4 CPU**; `max 100000` biểu thị không đặt quota cứng bằng tham số này.
-- **Cpuset/affinity:** giới hạn những CPU logic mà tiến trình được phép chạy.
-- **CPU weight/shares:** ưu tiên tương đối trong điều kiện tranh chấp, không đồng nghĩa với quota cứng.
-- **CPU throttling:** khi nhóm dùng hết quota, hệ điều hành có thể hoãn việc chạy thread đến chu kỳ tiếp theo; tất cả worker còn task chờ cũng không được tiếp tục ngay.
-- **CPU đồng cư trú:** worker chia sẻ ngân sách với GC, TLS, codec, application executor, log collector nội bộ và các công việc khác.
+- **CPU quota:** cgroups limit CPU time per period. For example, in cgroup v2, `cpu.max` set to `400000 100000` means a quota equivalent to **4 CPUs**; `max 100000` indicates no hard quota is set via this parameter.
+- **Cpuset/affinity:** restricts which logical CPUs the process is allowed to run on.
+- **CPU weight/shares:** relative priority under contention, not equivalent to a hard quota.
+- **CPU throttling:** once a group exhausts its quota, the OS can delay running threads until the next period; all workers with pending tasks must wait too.
+- **Co-located CPU work:** workers share the CPU budget with GC, TLS, codecs, application executors, internal log collectors, and other tasks.
 
-Trong Java, có thể xem con số JVM nhìn thấy:
+In Java, you can inspect the number visible to the JVM:
 
 ~~~java
 int jvmVisibleProcessors = Runtime.getRuntime().availableProcessors();
 System.out.println("JVM visible processors = " + jvmVisibleProcessors);
 ~~~
 
-Giá trị này là **đầu vào để chọn baseline**, không phải kết quả benchmark. Khả năng JVM nhận diện cgroup/cpuset phụ thuộc JDK, phiên bản cập nhật, cờ JVM và môi trường. Có thể cấu hình `-XX:ActiveProcessorCount=N` trong các trường hợp có chủ đích. Cần đối chiếu số CPU JVM báo với quota, cpuset, mức CPU thực tế và metric throttling.
+This value is an **input for choosing a baseline**, not a benchmark result. How well the JVM detects cgroups/cpuset depends on the JDK, update version, JVM flags, and environment. `-XX:ActiveProcessorCount=N` can be configured in deliberate cases. Cross-check the JVM-reported CPU count against quota, cpuset, actual CPU usage, and throttling metrics.
 
-Trong Netty 4.1, mặc định số luồng của nhóm I/O như `NioEventLoopGroup` (khi không chỉ định số luồng) thường là **2 × `NettyRuntime.availableProcessors()`**, tối thiểu 1; system property `io.netty.eventLoopThreads` có thể thay đổi mặc định. `NettyRuntime.availableProcessors()` có cơ chế cấu hình riêng nên không nhất thiết giống `Runtime.getRuntime().availableProcessors()` mà ứng dụng vừa in ra. Hãy xác minh cấu hình group thực tế theo phiên bản ứng dụng, thay vì mặc định rằng giá trị 2 × CPU là tối ưu.
+In Netty 4.1, the default thread count for an I/O group like `NioEventLoopGroup` (when no thread count is specified) is typically **2 × `NettyRuntime.availableProcessors()`**, minimum 1; the `io.netty.eventLoopThreads` system property can override the default. `NettyRuntime.availableProcessors()` has its own configuration mechanism and does not necessarily match `Runtime.getRuntime().availableProcessors()` printed above. Verify the effective group configuration for your application version rather than assuming 2 × CPU is optimal.
 
-**Quota 4 CPU không cấm tạo hơn 4 thread**. Một service có thể có nhiều thread đang ngủ, chờ socket hoặc chờ I/O. Vấn đề hiệu năng là có bao nhiêu thread **cùng muốn được chạy** và làm việc bao lâu, ảnh hưởng thế nào tới scheduler, cache và độ trễ.
+**A 4-CPU quota does not forbid creating more than 4 threads.** A service can have many threads sleeping or waiting on sockets/I/O. The performance issue is how many threads **want to be runnable simultaneously** and for how long, impacting the scheduler, caches, and latency.
 
-## 4. Các dạng tranh chấp tài nguyên
+## 4. Types of Resource Contention
 
-| Hiện tượng | Triệu chứng | Nguyên nhân/hướng kiểm tra |
+| Phenomenon | Symptoms | Causes / Where to Check |
 | --- | --- | --- |
-| **CPU oversubscription** | Tăng worker, throughput không đổi nhưng p99 xấu hơn, context switch tăng | Tổng CPU time đã chạm quota; giảm worker thử nghiệm hoặc giảm CPU per-event |
-| **Hot channel/hot loop** | Một event loop gần 100% trong khi nhiều loop rảnh | Một channel phát quá nhiều sự kiện hoặc mọi xử lý nặng dồn vào một loop |
-| **Blocking handler** | Nhiều channel trên cùng loop chậm đồng loạt | `Thread.sleep()`, `Future.get()`, JDBC, file I/O, gọi HTTP đồng bộ hoặc lock |
-| **Lock/shared pool contention** | Các thread đều chờ `synchronized`, lock hoặc một pool nhỏ | State dùng chung, database connection pool, logger đồng bộ hoặc critical section quá dài |
-| **TLS/codec/CPU work** | Worker bận giải mã, nén/giải nén, parse payload lớn | Tối ưu xử lý, giới hạn kích thước, cân nhắc offload việc CPU-bound |
-| **GC/cấp phát bộ nhớ** | Pause, allocation rate cao, latency dao động | Tạo object trung gian, vòng đời `ByteBuf`, direct memory hoặc thiết lập heap |
-| **Network/write backlog** | `Channel.isWritable()` false, queue ghi tăng, CPU có thể còn dư | Peer nhận chậm, NIC/socket bão hòa; cần backpressure và kiểm tra mạng |
+| **CPU oversubscription** | Adding workers leaves throughput flat while p99 worsens and context switches rise | Total CPU time has hit quota; experiment with fewer workers or reduce CPU per event |
+| **Hot channel / hot loop** | One event loop near 100% while many loops sit idle | One channel emits too many events or heavy work concentrates on one loop |
+| **Blocking handler** | Many channels on the same loop slow down together | `Thread.sleep()`, `Future.get()`, JDBC, file I/O, synchronous HTTP calls, or locks |
+| **Lock / shared pool contention** | Threads wait on `synchronized`, locks, or a small pool | Shared state, database connection pools, synchronous loggers, or overly long critical sections |
+| **TLS / codec / CPU work** | Workers busy decrypting, compressing/decompressing, parsing large payloads | Optimize processing, limit payload sizes, consider offloading CPU-bound work |
+| **GC / memory allocation** | Pauses, high allocation rates, jittery latency | Temporary object churn, `ByteBuf` lifecycle, direct memory, or heap sizing |
+| **Network / write backlog** | `Channel.isWritable()` false, write queues grow, CPU may still have headroom | Slow-reading peer, saturated NIC/socket; apply backpressure and inspect network |
 
-Các luồng khác nhau vẫn có thể tranh chấp cùng một cache có lock toàn cục hoặc connection pool database. Khi đó thêm event loop thường làm tăng thời gian chờ, không làm tài nguyên phía sau phục vụ nhanh hơn.
+Different threads can still contend on the same globally locked cache or database connection pool. In that case, adding more event loops usually increases wait times rather than making the downstream resource serve faster.
 
-Ví dụ **sai** trong callback Netty:
+**Wrong** example in a Netty callback:
 
 ~~~java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
-    blockingDatabaseCall();  // Có thể chờ hàng trăm mili giây
+    blockingDatabaseCall();  // May block for hundreds of milliseconds
     ctx.fireChannelRead(msg);
 }
 ~~~
 
-Ngay cả khi CPU của host còn rảnh, event loop đang chờ database không xử lý được các channel khác. Cần dùng API I/O bất đồng bộ hoặc offload phần blocking sang executor có giới hạn thread và độ dài hàng đợi. Đưa kết quả về đúng `ctx.executor()` khi thao tác với state của channel. `DefaultEventExecutorGroup` có thể giúp chuyển handler ra pool khác, nhưng vẫn cần theo dõi queue và hành vi khi quá tải.
+Even if host CPU has idle capacity, the event loop waiting on the database cannot serve other channels. Use asynchronous I/O APIs or offload blocking work to an executor with bounded threads and queue depth. Return results to the proper `ctx.executor()` when manipulating channel state. `DefaultEventExecutorGroup` can help move handlers to another pool, though you must still monitor its queue and overload behavior.
 
-Không offload vô điều kiện mọi callback: chuyển thread, tạo task, đồng bộ và sao chép dữ liệu đều có chi phí. Khi trao `ByteBuf` cho tác vụ bất đồng bộ, phải thiết kế `retain()/release()` để tránh use-after-release và memory leak; đồng thời bảo vệ thứ tự xử lý yêu cầu trên cùng một kết nối.
+Do not offload every callback unconditionally: thread switching, task creation, synchronization, and data copying all have costs. When handing a `ByteBuf` to an async task, design `retain()/release()` carefully to prevent use-after-release and memory leaks, while preserving request ordering on the same connection.
 
-## 5. Mô hình ước lượng nhu cầu CPU
+## 5. CPU Demand Estimation Model
 
-Một ước lượng đơn giản cho khối lượng CPU cần phục vụ:
+A simple estimate for the CPU capacity needed to serve a workload:
 
 \[
 D_{\mathrm{CPU}} = \lambda \times S_{\mathrm{CPU}}
 \]
 
-Trong đó:
+Where:
 
-- \(\lambda\) là số sự kiện cần xử lý trong một giây (event/s).
-- \(S_{\mathrm{CPU}}\) là **thời gian CPU thực sự dùng** trung bình cho một sự kiện (giây/event), khác với thời gian wall-clock bao gồm cả chờ I/O.
-- \(D_{\mathrm{CPU}}\) có đơn vị **CPU-giây/giây**, tương đương số CPU hoạt động liên tục trong một mô hình lý tưởng.
+- \(\lambda\) is the number of events to process per second (events/s).
+- \(S_{\mathrm{CPU}}\) is the average **actual CPU time used** per event (seconds/event), distinct from wall-clock time that includes I/O wait.
+- \(D_{\mathrm{CPU}}\) has units of **CPU-seconds/second**, equivalent to the number of continuously active CPUs in an ideal model.
 
-Ví dụ một dịch vụ TCP có **CPU quota = 4**, nhận **40.000 sự kiện/s** với chi phí trung bình **50 microgiây CPU/sự kiện**:
+For example, a TCP service with **CPU quota = 4**, receiving **40,000 events/s** at an average cost of **50 microseconds of CPU/event**:
 
 \[
-40{,}000 \times 50 \times 10^{-6} = 2\ \text{CPU-giây/giây}.
+40{,}000 \times 50 \times 10^{-6} = 2\ \text{CPU-seconds/second}.
 \]
 
-Nhu cầu CPU sơ bộ là \(2 / 4 = 50\%\) ngân sách. Nếu tăng đến 80.000 sự kiện/s mà chi phí mỗi sự kiện giữ nguyên, nhu cầu trở thành **4 CPU-giây/giây**, chạm trần quota **trước khi tính thêm** GC, TLS, ghi log hoặc xử lý nghiệp vụ. Tăng từ 4 lên 8 event loop không biến quota 4 CPU thành 8 CPU.
+Preliminary CPU demand is \(2 / 4 = 50\%\) of the budget. If load rises to 80,000 events/s while per-event cost stays the same, demand becomes **4 CPU-seconds/second**, hitting the quota ceiling **before adding** GC, TLS, logging, or business processing. Increasing from 4 to 8 event loops does not turn a 4-CPU quota into 8 CPUs.
 
-Đây là mô hình định hướng: sự kiện thật không đồng nhất về chi phí; payload lớn, mã hóa, cache locality, syscall, sự phân bố tải và thời gian đỉnh có thể làm p99 xấu hơn nhiều so với dự đoán từ giá trị trung bình. Khi một loop bận sát 100%, task mới có thể tích tụ trong queue dù tổng mức sử dụng CPU toàn tiến trình chưa chạm 100%.
+This is a directional model: real events vary in cost; large payloads, encryption, cache locality, syscalls, load skew, and bursts can make p99 much worse than averages predict. When one loop approaches 100% busy, new tasks can queue up even if process-wide CPU utilization has not reached 100%.
 
-**Kết luận kỹ thuật của mô hình:** số event loop ảnh hưởng cách chia công việc và độ trễ lập lịch, trong khi CPU quota quyết định ngân sách CPU tổng cộng. Cần kiểm tra cả hai.
+**Engineering takeaway from the model:** the event loop count governs how work is partitioned and scheduled, while the CPU quota determines the total CPU budget. Both must be checked.
 
-## 6. Chọn số EventLoop ban đầu
+## 6. Choosing an Initial EventLoop Count
 
-Không có một số worker tối ưu chung cho mọi server. Phương pháp nên theo một vòng lặp có kiểm chứng:
+There is no single optimal worker count for every server. The method should follow a verifiable loop:
 
-1. **Xác định ngân sách:** ghi lại quota, cpuset, CPU logic JVM thấy, JDK, Netty version, transport và các dịch vụ đồng cư trú.
-2. **Phân loại workload:** nhiều kết nối nhàn rỗi hay ít kết nối rất nóng; request nhỏ hay lớn; TLS, codec, nghiệp vụ CPU-bound hay blocking.
-3. **Chọn baseline:** với server TCP một cổng, có thể bắt đầu bằng **1 boss event loop** và worker count gần với CPU quota thực tế (ví dụ 4 worker nếu quota 4 CPU), rồi đo. Đây là giả thuyết, không phải giá trị chuẩn.
-4. **Thử các cấu hình cạnh nhau:** chẳng hạn 2, 4, 6, 8 worker trên cùng quota 4 CPU; giữ nguyên tải, JVM, client, mạng và các biến khác.
-5. **Chọn theo SLO:** không chỉ lấy throughput cao nhất mà còn xem p95/p99, error/timeout, headroom CPU, throttling, lag và memory.
+1. **Determine the budget:** record quota, cpuset, JVM-visible logical CPUs, JDK, Netty version, transport, and co-located services.
+2. **Classify the workload:** many idle connections vs. few very hot connections; small vs. large requests; TLS, codecs, CPU-bound vs. blocking business logic.
+3. **Pick a baseline:** for a single-port TCP server, you can start with **1 boss event loop** and a worker count close to the actual CPU quota (e.g., 4 workers for a 4-CPU quota), then measure. This is a hypothesis, not a universal standard.
+4. **Compare configurations side by side:** e.g., 2, 4, 6, 8 workers on the same 4-CPU quota; hold load, JVM, clients, network, and other variables constant.
+5. **Select by SLO:** do not look only at peak throughput—inspect p95/p99, errors/timeouts, CPU headroom, throttling, lag, and memory.
 
-Boss group thường chỉ cần một thread để accept ở server có **một listener**; không mặc định boss count phải bằng worker count. Một Netty client dùng event loop cho connect và I/O, không nhất thiết có boss/worker tách biệt. Việc đánh giá phải dựa trên vai trò thực của ứng dụng.
+The boss group typically needs only one thread to accept connections on a server with **a single listener**; do not assume boss count must equal worker count. A Netty client uses event loops for connect and I/O and does not necessarily separate boss and worker groups. Evaluation must reflect the application's actual role.
 
-### Ví dụ cấu hình với Netty 4.1
+### Configuration Example with Netty 4.1
 
-Chương trình TCP echo dưới đây **chỉ định rõ số worker**, có thể dùng để thử thay đổi cấu hình. Đây là minh họa về thread-count và reference counting, không phải server echo hoàn chỉnh cho production.
+The TCP echo program below **explicitly specifies the worker count**, allowing configuration experiments. It illustrates thread-count configuration and reference counting, not a complete production echo server.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -160,8 +160,8 @@ public final class EventLoopSizingServer {
     public static void main(String[] args) throws InterruptedException {
         int reportedCpu = Runtime.getRuntime().availableProcessors();
 
-        // Chạy với: java -Dapp.netty.ioThreads=4 ...
-        // Mặc định ở đây là baseline tùy ứng dụng, không phải tối ưu sẵn.
+        // Run with: java -Dapp.netty.ioThreads=4 ...
+        // Default here is an application baseline, not a pre-tuned optimum.
         int ioThreads = Integer.getInteger(
             "app.netty.ioThreads", Math.max(1, reportedCpu)
         );
@@ -189,9 +189,9 @@ public final class EventLoopSizingServer {
                                 protected void channelRead0(
                                         ChannelHandlerContext ctx,
                                         ByteBuf msg) {
-                                    // SimpleChannelInboundHandler auto-release
-                                    // msg sau callback. Giữ reference
-                                    // cho thao tác write bất đồng bộ.
+                                    // SimpleChannelInboundHandler auto-releases
+                                    // msg after callback. Retain a reference
+                                    // for the asynchronous write operation.
                                     ctx.writeAndFlush(msg.retainedDuplicate());
                                 }
                             }
@@ -199,12 +199,12 @@ public final class EventLoopSizingServer {
                     }
                 });
 
-            // Chỉ block ở thread main để chờ server chạy/đóng.
-            // Không gọi sync()/await() trong callback EventLoop.
+            // Block only on the main thread to wait for server run/close.
+            // Never call sync()/await() inside EventLoop callbacks.
             ChannelFuture bound = server.bind(8080).sync();
             bound.channel().closeFuture().sync();
         } finally {
-            // Yêu cầu cả hai shutdown rồi mới chờ hoàn tất.
+            // Request shutdown on both groups before awaiting completion.
             io.netty.util.concurrent.Future<?> stopBoss =
                 boss.shutdownGracefully();
             io.netty.util.concurrent.Future<?> stopWorkers =
@@ -216,114 +216,114 @@ public final class EventLoopSizingServer {
 }
 ~~~
 
-Các điểm cần hiểu trong ví dụ:
+Key points to understand in the example:
 
-- `NioEventLoopGroup(ioThreads)` nhận số luồng tại lúc tạo group. Đổi `app.netty.ioThreads` sau đó không tự động tăng hoặc giảm số worker đã chạy.
-- `SO_BACKLOG` kiểm soát phần hàng đợi kết nối chờ accept; `TCP_NODELAY` ảnh hưởng cách gửi TCP. Chúng không thay thế câu hỏi số worker.
-- `SimpleChannelInboundHandler<ByteBuf>` tự giải phóng reference của inbound `msg` sau `channelRead0`. `retainedDuplicate()` tăng reference count cho outbound write và tránh giải phóng buffer trước khi gửi xong. Chuyển sang `ChannelInboundHandlerAdapter` đòi hỏi xem xét lại quyền sở hữu.
-- Echo có thể tích lũy dữ liệu outbound nếu peer đọc chậm; cần theo dõi `Channel.isWritable()`, watermarks và tốc độ peer trong bài thử, không kết luận server tốt chỉ nhờ chịu được nhiều kết nối.
-- So sánh trên `EpollEventLoopGroup`/`KQueueEventLoopGroup` nếu môi trường triển khai dùng transport tương ứng. Không suy thẳng kết quả NIO sang transport khác.
+- `NioEventLoopGroup(ioThreads)` takes the thread count when the group is created. Changing `app.netty.ioThreads` later does not dynamically scale running workers.
+- `SO_BACKLOG` controls part of the pending-accept connection queue; `TCP_NODELAY` affects TCP sending behavior. Neither replaces the worker count question.
+- `SimpleChannelInboundHandler<ByteBuf>` automatically releases the inbound `msg` reference after `channelRead0`. `retainedDuplicate()` increments the reference count for the outbound write and prevents freeing the buffer before sending finishes. Switching to `ChannelInboundHandlerAdapter` requires revisiting ownership.
+- Echoing can accumulate outbound data if the peer reads slowly; monitor `Channel.isWritable()`, watermarks, and peer read rate in tests instead of concluding a server is good merely because it holds many connections.
+- Compare on `EpollEventLoopGroup`/`KQueueEventLoopGroup` if deployment uses those transports. Do not extrapolate NIO results directly to other transports.
 
-### Nhiều kết nối không đồng nghĩa cần nhiều event loop
+### Many Connections Do Not Mean Many Event Loops
 
-Giả sử server có 20.000 socket mở, chỉ 200 socket phát sinh request liên tục. Một event loop có thể multiplex rất nhiều socket nhàn rỗi; tạo 20.000 thread sẽ tiêu thụ tài nguyên quản trị và scheduler mà không tăng ngân sách CPU. Trái lại, một connection gửi stream lớn có thể chiếm một loop dù toàn hệ thống chỉ có vài connection.
+Suppose a server has 20,000 open sockets, with only 200 sockets actively sending requests. One event loop can multiplex a huge number of idle sockets; creating 20,000 threads would consume management and scheduler resources without increasing CPU budget. Conversely, one connection sending a massive stream can saturate a single loop even if the system has only a few connections total.
 
-Việc channel được phân bổ tương đối đều vào các worker không đồng nghĩa **khối lượng tính toán** được chia đều. Nếu một channel tạo 80% workload, tăng worker thường không chữa bottleneck tại channel đó. Cần xem lại tính độc lập của các tác vụ, kiến trúc stream/connection và thứ tự xử lý giao thức trước khi song song hóa.
+Evenly distributing channels across workers does not mean **compute load** is evenly distributed. If one channel generates 80% of the workload, adding workers usually does not cure the bottleneck on that channel. Re-examine task independence, stream/connection architecture, and protocol ordering requirements before parallelizing.
 
-## 7. Đo dấu hiệu nghẽn tài nguyên
+## 7. Measuring Signals of Resource Contention
 
-| Chỉ số | Cho biết điều gì? | Câu hỏi chẩn đoán |
+| Metric | What Does It Indicate? | Diagnostic Question |
 | --- | --- | --- |
-| Messages/s, requests/s, bytes/s | Throughput đã hoàn thành | Thông lượng bền vững có tăng sau khi thay worker không? |
-| p50/p95/p99, timeout/error | Độ trễ và chất lượng phục vụ | p99 có tăng đột biến ngay trước điểm bão hòa không? |
-| CPU usage, quota, throttled time | CPU có đang cạn ngân sách không? | Có throttling do cgroup hay không? |
-| Per-thread CPU, thread dump, CPU profile | Phân bố công việc và vị trí block | Chỉ một loop nóng hay tất cả cùng nóng/chờ khóa? |
-| Event-loop scheduling delay | Task trễ so với thời điểm dự kiến | Loop có queue task hoặc bị callback chặn quá lâu không? |
-| Pending tasks, executor queue | Việc đang chờ thực thi | Hàng đợi có tăng liên tục khi tải ổn định không? |
-| GC pause, allocation rate, direct memory | Bộ nhớ và GC gây nhiễu latency | Có cấp phát quá mức hoặc lỗi reference counting không? |
-| Write backlog, packet drop/retransmit | Khả năng gửi và tốc độ peer | NIC, socket hoặc downstream có đang nghẽn không? |
+| Messages/s, requests/s, bytes/s | Completed throughput | Did sustainable throughput increase after changing workers? |
+| p50/p95/p99, timeouts/errors | Latency and service quality | Does p99 spike sharply right before saturation? |
+| CPU usage, quota, throttled time | Whether CPU budget is exhausted | Is cgroup throttling occurring? |
+| Per-thread CPU, thread dump, CPU profile | Work distribution and blocking points | Is only one loop hot, or are all loops hot/waiting on locks? |
+| Event-loop scheduling delay | Task delay relative to expected time | Is the loop queuing tasks or blocked by slow callbacks? |
+| Pending tasks, executor queue | Work waiting to execute | Does the queue grow steadily under constant load? |
+| GC pauses, allocation rate, direct memory | Memory and GC causing latency jitter | Is there over-allocation or a reference counting bug? |
+| Write backlog, packet drops/retransmits | Sending capacity and peer speed | Is the NIC, socket, or downstream congested? |
 
-**Event-loop lag** có thể được ước lượng bằng cách lên lịch một task đo rất nhẹ trên từng event loop và so sánh thời điểm thực thi với deadline dự kiến, sử dụng đồng hồ đơn điệu như `System.nanoTime()`. Xuất histogram/aggregate, chọn tần suất nhỏ để phép đo không làm tăng tải nhiều. Lag đo thời gian **chờ được thực thi**, không đồng nghĩa thời gian CPU của callback.
+**Event-loop lag** can be estimated by scheduling a very lightweight measurement task on each event loop and comparing its actual execution timestamp with the expected deadline using a monotonic clock like `System.nanoTime()`. Export histograms/aggregates and keep the frequency low so measurement itself adds minimal load. Lag measures **time waiting to execute**, not callback CPU time.
 
-Khi chẩn đoán bằng profile/thread dump, nên phân biệt:
+When diagnosing with profiles/thread dumps, distinguish:
 
-- **CPU-bound:** loop thực thi codec, mã hóa, giải nén hoặc phép tính dài; cải thiện CPU per-event và cân nhắc offload tính toán nếu thích hợp.
-- **Blocked:** loop đợi `Future.get()`, `Thread.sleep()`, JDBC, file I/O hay lock; sửa đường code đang chặn loop.
-- **External dependency:** database/API/pool kết nối không đáp ứng kịp; tăng I/O worker không làm hệ thống phụ thuộc nhanh hơn.
-- **Throttled:** task sẵn sàng nhưng OS không cấp CPU vì quota; tăng thread sẽ không tăng tổng CPU được cấp.
+- **CPU-bound:** the loop is executing codecs, encryption, decompression, or long computations; improve CPU per event and consider offloading computation where appropriate.
+- **Blocked:** the loop is waiting on `Future.get()`, `Thread.sleep()`, JDBC, file I/O, or locks; fix the code path blocking the loop.
+- **External dependency:** database/API/connection pool cannot keep up; adding I/O workers will not speed up the external dependency.
+- **Throttled:** tasks are ready to run, but the OS withholds CPU due to quota; adding threads will not increase total granted CPU.
 
-Nếu `Channel.isWritable() == false`, dữ liệu gửi có thể đang vượt tốc độ tiêu thụ. Cần áp dụng backpressure có kiểm soát, watermark và giới hạn khối lượng chờ. Điều chỉnh `AUTO_READ` chỉ khi có chiến lược bật lại và hiểu tác động đến giao thức; tránh khiến channel bị starvation hoặc giữ quá nhiều dữ liệu.
+If `Channel.isWritable() == false`, outgoing data may be outpacing consumption. Apply controlled backpressure, watermarks, and limits on pending volume. Only toggle `AUTO_READ` when you have a clear strategy to re-enable it and understand protocol impacts; avoid starving channels or buffering excessive data.
 
-## 8. Thiết kế benchmark để chọn cấu hình
+## 8. Designing a Benchmark to Select Configuration
 
-Xét dịch vụ Netty TCP chạy trong container có **quota 4 CPU**, xử lý payload nhỏ và trả về kết quả sau bước decode nhẹ. Muốn xác định số worker phù hợp, hãy thử `N = 2, 4, 6, 8` trên **cùng một môi trường**. Đây là các **giá trị thử nghiệm**, không phải khuyến nghị cố định.
+Consider a Netty TCP service running in a container with a **4-CPU quota**, processing small payloads and returning results after lightweight decoding. To determine a suitable worker count, test `N = 2, 4, 6, 8` in **the exact same environment**. These are **test candidates**, not fixed recommendations.
 
-1. **Giữ điều kiện so sánh:** cùng mã ứng dụng, JDK, Netty version, GC, memory limit, quota, cpuset, transport, TLS, client, số kết nối và kích thước payload.
-2. **Warm-up:** cho JVM/JIT, connection pool và đường đi mạng hoạt động ổn định trước khi lấy số đo. Đừng chọn kết quả chỉ từ vài giây đầu.
-3. **Tăng tải theo từng nấc:** đo khi client gửi 25%, 50%, 75%, 100% và cao hơn mức tải mục tiêu; ghi cả tốc độ *gửi vào* và tốc độ *hoàn tất* để không bỏ qua request tồn đọng.
-4. **Giữ steady state:** mỗi mức tải phải chạy đủ lâu để thấy GC, throttling, tăng queue và timeout. Ghi nhận histogram p95/p99 thay vì chỉ lấy thời gian trung bình.
-5. **Lặp lại:** thực hiện nhiều lượt đo để giảm ảnh hưởng nhiễu từ máy, mạng và JVM. Xem xu hướng chung và khoảng dao động.
-6. **Chọn theo SLO:** ví dụ chỉ chấp nhận cấu hình có p99 dưới ngưỡng nghiệp vụ, tỷ lệ lỗi thấp, không tồn đọng tăng mãi và còn headroom CPU. Nếu mọi giá trị đều thất bại, điều tra bottleneck khác.
+1. **Keep comparison conditions constant:** same application code, JDK, Netty version, GC, memory limit, quota, cpuset, transport, TLS, clients, connection count, and payload size.
+2. **Warm-up:** let JVM/JIT, connection pools, and network paths stabilize before recording numbers. Do not judge from the first few seconds.
+3. **Step up load:** measure when the client sends 25%, 50%, 75%, 100%, and above target load; record both *sent* rate and *completed* rate so queued backlogs are not missed.
+4. **Hold steady state:** run each load level long enough to observe GC, throttling, queue growth, and timeouts. Record p95/p99 histograms rather than averages alone.
+5. **Repeat:** run multiple trials to reduce noise from host, network, and JVM variance. Look at overall trends and variance range.
+6. **Choose by SLO:** for instance, accept only configurations with p99 below the business threshold, low error rates, non-growing backlogs, and remaining CPU headroom. If all values fail, investigate other bottlenecks.
 
-Ít nhất cần thử **hai dạng tải**: (a) nhiều kết nối nhàn rỗi và các burst nhỏ; (b) số kết nối nóng ít hơn nhưng frame/payload lớn. HTTP keep-alive, request pipelining (nếu có), WebSocket frame hoặc TLS handshake có thể làm chi phí khác hẳn TCP echo.
+Test at least **two load shapes**: (a) many idle connections with small bursts; (b) fewer hot connections with large frames/payloads. HTTP keep-alive, request pipelining (if used), WebSocket frames, or TLS handshakes can make costs very different from TCP echo.
 
-### Mẫu bảng ghi đo
+### Measurement Recording Template
 
-| Worker | CPU quota | Throughput bền vững | p99 | CPU throttling | Event-loop lag | Nhận xét |
+| Workers | CPU Quota | Sustainable Throughput | p99 | CPU Throttling | Event-Loop Lag | Notes |
 | ---: | ---: | --- | --- | --- | --- | --- |
-| 2 | 4 CPU | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Ít luồng |
-| 4 | 4 CPU | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Baseline |
-| 6 | 4 CPU | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Tăng song song |
-| 8 | 4 CPU | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Kiểm tra oversubscription |
+| 2 | 4 CPU | Measure actual | Measure actual | Measure actual | Measure actual | Fewer threads |
+| 4 | 4 CPU | Measure actual | Measure actual | Measure actual | Measure actual | Baseline |
+| 6 | 4 CPU | Measure actual | Measure actual | Measure actual | Measure actual | Increased parallelism |
+| 8 | 4 CPU | Measure actual | Measure actual | Measure actual | Measure actual | Check oversubscription |
 
-Bảng chỉ minh họa **quy trình thu thập dữ liệu**, không chứa kết quả benchmark giả định. Nếu chỉ nhìn throughput, bạn có thể chọn cấu hình xử lý nhiều request hơn ở tải trung bình nhưng làm p99 hoặc timeout tăng mạnh khi gần bão hòa.
+This table only illustrates the **data collection process** and contains no fabricated benchmark results. Looking only at throughput might lead you to pick a configuration that handles more requests at moderate load while causing p99 or timeouts to spike near saturation.
 
-Đừng dùng `EmbeddedChannel` để đo CPU/thread scheduling của `NioEventLoopGroup`: `EmbeddedChannel` phù hợp test logic codec, pipeline, outbound/inbound, backpressure giả lập và vòng đời buffer trong đơn vị; nó không đại diện hoàn chỉnh cho selector của hệ điều hành, socket thật, NIC hoặc scheduler. Với tối ưu `EventLoop count` cần load test end-to-end trên máy/VM/container mục tiêu.
+Do not use `EmbeddedChannel` to measure CPU/thread scheduling of `NioEventLoopGroup`: `EmbeddedChannel` is suited for unit testing codec logic, pipelines, inbound/outbound flows, simulated backpressure, and buffer lifecycles; it does not fully represent OS selectors, real sockets, NICs, or schedulers. Sizing `EventLoop count` requires end-to-end load testing on the target machine/VM/container.
 
-## 9. Năm tình huống chẩn đoán điển hình
+## 9. Five Typical Diagnostic Scenarios
 
-### A. CPU đã gần hết quota, tăng từ 4 lên 8 worker thì p99 xấu hơn
+### A. CPU Near Quota; Increasing from 4 to 8 Workers Worsens p99
 
-Có thể có thêm thread ở trạng thái ready-to-run nhưng CPU time không tăng. Chuyển ngữ cảnh và tranh chấp cache nhiều hơn, quota dễ hết sớm, task phải chờ lâu hơn. Kiểm tra throttled time, CPU per-thread và context switches. Thử giảm worker và giảm CPU per-event; chỉ đề xuất tăng quota khi bằng chứng cho thấy service thật sự cần thêm năng lực CPU.
+More threads sit in the runnable state without increasing available CPU time. Context switching and cache contention increase, quota exhausts sooner within each period, and tasks wait longer. Check throttled time, per-thread CPU, and context switches. Try reducing workers and CPU per event; propose increasing quota only when evidence shows the service genuinely needs more CPU capacity.
 
-### B. CPU toàn tiến trình thấp nhưng có request chậm hàng trăm mili giây
+### B. Process CPU Is Low, Yet Some Requests Take Hundreds of Milliseconds
 
-CPU thấp không loại trừ một loop bị `Thread.sleep()`, chờ `Future.get()` hoặc chờ một lock. Dùng thread dump, event-loop lag và thời gian ở từng handler để tìm đoạn chặn. Chuyển blocking sang asynchronous API hoặc pool có bounded queue, thời hạn xử lý và cách trả lời khi từ chối yêu cầu; không để hàng đợi executor tăng vô hạn.
+Low CPU does not rule out a loop hitting `Thread.sleep()`, waiting on `Future.get()`, or contending on a lock. Use thread dumps, event-loop lag, and per-handler timing to find the blocking point. Move blocking work to async APIs or a pool with a bounded queue, processing deadlines, and explicit rejection handling; never let executor queues grow unbounded.
 
-### C. Chỉ một CPU logic bận, các CPU khác rảnh
+### C. Only One Logical CPU Is Busy While Others Sit Idle
 
-Một channel quá nóng có thể gắn vào một event loop, trong khi các loop khác ít việc. Đừng tự ý chạy nhiều handler của cùng channel đồng thời nếu giao thức yêu cầu thứ tự. Có thể tách những phép tính độc lập khỏi loop, sử dụng nhiều kết nối/stream nếu protocol cho phép hoặc chia tải theo khóa nghiệp vụ; kiểm chứng lại bảo toàn thứ tự và reference counting.
+One very hot channel may be pinned to one event loop while other loops have little work. Do not arbitrarily execute multiple handlers for the same channel concurrently if the protocol requires ordering. You can offload independent computations off the loop, use multiple connections/streams if the protocol allows, or shard work by business key; verify ordering preservation and reference counting.
 
-### D. Throughput đứng yên, outbound memory tăng
+### D. Throughput Plateaus While Outbound Memory Grows
 
-Nút thắt có thể là peer đọc chậm hoặc đường truyền bão hòa. Kiểm tra `Channel.isWritable()`, độ dài write queue, retransmission và tốc độ drain. Tăng worker có thể khiến dữ liệu dồn nhanh hơn. Cần backpressure, watermark, giới hạn dữ liệu đang chờ và kiểm tra `ByteBuf.release()`; memory leak không được sửa bằng tăng thread.
+The bottleneck may be a slow-reading peer or a saturated link. Check `Channel.isWritable()`, write queue depth, retransmissions, and drain rate. Adding workers may cause data to pile up even faster. You need backpressure, watermarks, pending data limits, and `ByteBuf.release()` checks; memory leaks are not fixed by adding threads.
 
-### E. Đưa handler sang `DefaultEventExecutorGroup` rồi vẫn timeout
+### E. Moving Handlers to `DefaultEventExecutorGroup` Still Results in Timeouts
 
-Mặc dù I/O loop rảnh hơn, queue của executor nghiệp vụ có thể tăng hoặc các worker nghiệp vụ chạm CPU quota. Đo queue wait, execution time, pending tasks, CPU và phụ thuộc bên ngoài. Với việc CPU-bound, tăng thread quá năng lực CPU thường không giúp. Với việc blocking I/O, số thread có thể lớn hơn số core, nhưng phải giới hạn concurrency và không làm cạn connection pool downstream.
+Even though I/O loops are freer, the business executor's queue may be growing or business workers may be hitting the CPU quota. Measure queue wait, execution time, pending tasks, CPU, and external dependencies. For CPU-bound work, increasing threads beyond CPU capacity usually does not help. For blocking I/O, threads can exceed cores, but you must bound concurrency and avoid exhausting downstream connection pools.
 
-## 10. Thực hành và câu hỏi đánh giá
+## 10. Practice and Review Questions
 
-**Bài tập 1 — Nhận diện CPU thật.** Server có quota 2 CPU nhưng host có 16 logical CPU. Ứng dụng đang dùng mặc định `NioEventLoopGroup()` và pipeline có TLS + JSON codec. Hãy giải thích vì sao 16 logical CPU không bảo đảm 16 CPU cho service, cách kiểm tra số worker thực tế, và đề xuất ba cấu hình worker cần benchmark kèm metric đi theo.
+**Exercise 1 — Identifying Real CPU.** A server has a 2-CPU quota on a 16-logical-CPU host. The app uses default `NioEventLoopGroup()` and a pipeline with TLS + JSON codec. Explain why 16 logical CPUs do not guarantee 16 CPUs for the service, how to check the actual worker count, and propose three worker configurations to benchmark along with accompanying metrics.
 
-**Bài tập 2 — Chặn EventLoop.** Trên môi trường thử nghiệm, cho một handler gọi `Thread.sleep(100)` với nhiều channel. Quan sát các channel cùng EventLoop chậm đi ra sao; sau đó thay bằng giải pháp offload có hàng đợi giới hạn. So sánh event-loop lag, p99, executor queue và hành vi khi queue đầy. Không đưa handler có `sleep` này vào môi trường vận hành.
+**Exercise 2 — Blocking the EventLoop.** In a test environment, have a handler call `Thread.sleep(100)` across multiple channels. Observe how other channels sharing the same EventLoop slow down; then replace it with a bounded-queue offload solution. Compare event-loop lag, p99, executor queue depth, and queue-full behavior. Never deploy the handler containing `sleep` to production.
 
-**Bài tập 3 — Tải theo kết nối.** Thử 2/4/8 worker trên quota 4 CPU ở hai tình huống: 1.000 kết nối chủ động và 20.000 kết nối chủ yếu nhàn rỗi. Đo throughput, p99, throttling, CPU per-thread và network backlog; giải thích theo dấu hiệu thực nghiệm, không tự động quy mọi khác biệt cho số worker.
+**Exercise 3 — Connection-Shaped Load.** Test 2/4/8 workers on a 4-CPU quota in two cases: 1,000 active connections and 20,000 mostly idle connections. Measure throughput, p99, throttling, per-thread CPU, and network backlog; explain based on empirical signals without automatically attributing every difference to worker count.
 
-**Bài tập 4 — Giao thức và memory.** Chọn một pipeline HTTP, TCP custom, UDP hoặc WebSocket. Đánh dấu bước I/O ngắn, bước CPU-bound, bước blocking, state có khóa, điểm backpressure và nơi sử dụng `ByteBuf`. Đề xuất cách offload an toàn có quản lý `retain()/release()` và thứ tự thông điệp.
+**Exercise 4 — Protocol and Memory.** Pick an HTTP, custom TCP, UDP, or WebSocket pipeline. Mark short I/O steps, CPU-bound steps, blocking steps, locked state, backpressure points, and `ByteBuf` usage sites. Propose a safe offload design managing `retain()/release()` and message ordering.
 
-**Câu hỏi suy luận:** Nếu tăng worker từ 4 lên 8 làm throughput tăng 3% nhưng p99 tăng 80%, CPU throttling tăng và hàng đợi executor lớn dần, bạn sẽ chọn cấu hình nào? Không thể kết luận chỉ từ một số; cần so với SLO, đo nhiều lượt và xác định chi phí của việc tăng worker trước khi ra quyết định.
+**Reasoning question:** If increasing workers from 4 to 8 raises throughput by 3% but increases p99 by 80%, increases CPU throttling, and grows executor queues, which configuration would you choose? You cannot conclude from a single number alone; evaluate against SLOs, run multiple trials, and weigh the cost of extra workers before deciding.
 
-## 11. Checklist trước khi tối ưu EventLoop
+## 11. Checklist Before Tuning EventLoops
 
-- [ ] Xác định CPU JVM nhìn thấy, CPU quota/cpuset thật, CPU throttling và transport Netty đang dùng.
-- [ ] Xác minh số boss/worker thực tế và cách cấu hình default/tường minh.
-- [ ] Hiểu rằng mỗi event loop phục vụ nhiều channel và một channel nóng có thể làm một loop thành bottleneck.
-- [ ] Handler trên EventLoop tránh `Thread.sleep()`, `Future.get()`, DB/file/network đồng bộ và critical section dài.
-- [ ] Có số đo throughput, p95/p99, timeout, CPU per-thread, event-loop lag, GC, pending tasks và write backlog.
-- [ ] Executor offload có giới hạn thread, bounded queue và chính sách rõ ràng khi quá tải.
-- [ ] Việc offload giữ đúng thứ tự cần thiết của giao thức và quyền sở hữu `ByteBuf`.
-- [ ] Benchmark có warm-up, kịch bản tải phù hợp, điều kiện đo ổn định và thử nghiệm lặp lại; không dùng `EmbeddedChannel` làm bằng chứng sizing I/O production.
-- [ ] Số EventLoop cuối cùng được chọn theo SLO và số đo; đo lại sau khi thay quota, CPU, payload, TLS, codec hoặc handler.
+- [ ] Identify JVM-visible CPUs, actual CPU quota/cpuset, CPU throttling, and the Netty transport in use.
+- [ ] Verify actual boss/worker counts and whether configured by default or explicitly.
+- [ ] Understand that each event loop serves many channels and one hot channel can bottleneck a loop.
+- [ ] Handlers on EventLoops avoid `Thread.sleep()`, `Future.get()`, synchronous DB/file/network I/O, and long critical sections.
+- [ ] Measurements exist for throughput, p95/p99, timeouts, per-thread CPU, event-loop lag, GC, pending tasks, and write backlog.
+- [ ] Offload executors have bounded threads, bounded queues, and clear overload rejection policies.
+- [ ] Offloading preserves required protocol ordering and `ByteBuf` ownership.
+- [ ] Benchmarks include warm-up, representative load profiles, stable conditions, and repeat trials; do not use `EmbeddedChannel` as evidence for production I/O sizing.
+- [ ] Final EventLoop count is chosen based on SLOs and measurements; re-measure after changing quota, CPU, payloads, TLS, codecs, or handlers.
 
-**Điểm cần nhớ:** `EventLoop count` điều khiển cách phân phối và lập lịch công việc I/O; **CPU khả dụng** quyết định ngân sách thực thi; còn **tranh chấp tài nguyên** xác định nơi thời gian bị mất. Netty hiệu quả khi handler đủ ngắn, pipeline quản lý buffer đúng, backpressure hoạt động và số worker được lựa chọn bằng đo đạc.
+**Key takeaway:** `EventLoop count` controls how I/O work is distributed and scheduled; **available CPU** sets the execution budget; and **resource contention** determines where time is lost. Netty performs well when handlers stay short, the pipeline manages buffers properly, backpressure works, and worker counts are chosen through measurement.

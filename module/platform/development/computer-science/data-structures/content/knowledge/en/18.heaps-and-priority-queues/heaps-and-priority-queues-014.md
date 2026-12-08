@@ -1,70 +1,70 @@
-# Thứ tự giữa các phần tử có cùng ưu tiên và cách giữ tính ổn định
+# Ordering Among Equal-Priority Elements and Preserving Stability
 
-**Hàng đợi ưu tiên** (*priority queue*) lấy phần tử dựa trên mức ưu tiên, không nhất thiết theo thứ tự đến trước như hàng đợi FIFO thông thường. Nhưng khi hai phần tử có **cùng mức ưu tiên**, hệ thống cần một quy tắc để quyết định phần tử nào được lấy trước. Nếu yêu cầu phần tử đến trước được phục vụ trước trong nhóm cùng ưu tiên, hàng đợi cần có **tính ổn định** (*stability*).
+A **priority queue** extracts elements based on priority, not necessarily arrival order like an ordinary FIFO queue. However, when two elements share the **same priority**, a system needs a rule to decide which element comes out first. If the requirement is that the earlier-arriving element is served first within an equal-priority group, the queue needs **stability**.
 
-Heap nhị phân tự nó không bảo đảm tính ổn định. Khi hai phần tử có cùng khóa ưu tiên, thứ tự của chúng có thể thay đổi sau các lần đổi chỗ trong sift-up, sift-down hoặc heapify. Cách phổ biến để giữ ổn định là gắn thêm một **số thứ tự tăng dần** (*sequence number*) vào mỗi phần tử. Hàng đợi so sánh theo cặp `(priority, sequence)`: ưu tiên quyết định nhóm nào được lấy trước; sequence quyết định thứ tự bên trong nhóm đó.
+A binary heap is not inherently stable. When two elements share the same priority key, their relative order can shift across swaps during sift-up, sift-down, or heapify. The standard way to preserve stability is to attach an increasing **sequence number** to each element. The queue compares pairs `(priority, sequence)`: priority determines which group is extracted first; sequence determines order within that group.
 
-Bài thuộc chương **Heap và hàng đợi ưu tiên** của học phần cấu trúc dữ liệu. Ta sẽ định nghĩa chính xác tính ổn định, thiết kế khóa ghép cho min-heap và max-heap, cài đặt bằng Python, xử lý payload không thể so sánh, và phân tích các trường hợp cập nhật ưu tiên, hủy phần tử, đồng thời và fairness.
+This lesson belongs to the **Heaps and Priority Queues** chapter of the data structures module. We will define stability precisely, design composite keys for min-heaps and max-heaps, implement them in Python, handle non-comparable payloads, and analyze priority updates, cancellations, concurrency, and fairness.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt thứ tự ưu tiên với thứ tự đến của các phần tử.
-- Định nghĩa tính ổn định: FIFO chỉ trong nhóm có cùng mức ưu tiên.
-- Giải thích vì sao heap thông thường không tự giữ thứ tự giữa các phần tử bằng ưu tiên.
-- Dùng sequence number làm khóa phụ để tạo thứ tự từ điển `(priority, sequence)`.
-- Chọn đúng dấu và thứ tự trường cho min-priority queue và max-priority queue.
-- Cài đặt hàng đợi ưu tiên ổn định bằng `heapq`.
-- Hiểu vì sao sequence number còn tránh việc so sánh payload không hỗ trợ thứ tự.
-- Xác định chính sách khi cập nhật ưu tiên, hủy tác vụ hoặc có nhiều luồng thêm phần tử.
-- Phân tích chi phí O(log n), bộ nhớ O(n) và giới hạn fairness của FIFO trong nhóm ưu tiên.
+- Distinguish priority order from element arrival order.
+- Define stability: FIFO strictly within groups of equal priority.
+- Explain why standard heaps do not preserve arrival order among equal-priority elements.
+- Use sequence numbers as secondary keys to form lexicographical `(priority, sequence)` keys.
+- Choose the right signs and field order for min-priority queues and max-priority queues.
+- Implement a stable priority queue using `heapq`.
+- Understand why sequence numbers also avoid comparing payloads that lack ordering support.
+- Define policies for priority updates, task cancellations, and multi-producer insertion.
+- Analyze O(log n) time, O(n) space, and the fairness limits of intra-priority FIFO.
 
-## 1. Thứ tự ưu tiên và thứ tự đến là hai tiêu chí khác nhau
+## 1. Priority Order and Arrival Order Are Different Criteria
 
-Hàng đợi FIFO thông thường phục vụ phần tử theo thứ tự được thêm:
+An ordinary FIFO queue serves elements in insertion order:
 
 ~~~text
-Thêm:  A -> B -> C
-Lấy:   A -> B -> C
+Insert:   A -> B -> C
+Extract:  A -> B -> C
 ~~~
 
-Hàng đợi ưu tiên chọn phần tử có mức ưu tiên tốt nhất trước. Giả sử số nhỏ hơn nghĩa là ưu tiên cao hơn:
+A priority queue picks the element with the best priority first. Suppose smaller numbers mean higher priority:
 
-| Tác vụ | Ưu tiên | Thứ tự đến |
+| Task | Priority | Arrival Order |
 |---|---:|---:|
 | A | 3 | 1 |
 | B | 1 | 2 |
 | C | 1 | 3 |
 | D | 2 | 4 |
 
-Thứ tự lấy theo ưu tiên tăng dần là:
+Extraction order by ascending priority is:
 
 ~~~text
 B -> C -> D -> A
 ~~~
 
-B và C cùng ưu tiên 1 nên tính ổn định yêu cầu B (đến trước) đứng trước C. D đến sau nhưng có ưu tiên 2, vì vậy vẫn được lấy trước A có ưu tiên 3.
+B and C share priority 1, so stability requires B (arrived earlier) to precede C. D arrived later yet has priority 2, so it is still extracted before A with priority 3.
 
-**Ổn định không có nghĩa toàn bộ hàng đợi là FIFO.** Nó chỉ giữ thứ tự đến giữa các phần tử được xem là bằng nhau theo mức ưu tiên.
+**Stability does not mean the entire queue is FIFO.** It preserves arrival order only among elements treated as equal in priority.
 
-### Định nghĩa vận hành
+### Operational Definition
 
-Một priority queue ổn định thỏa điều kiện:
+A stable priority queue satisfies:
 
-> Nếu hai phần tử x và y có cùng mức ưu tiên, và x được đưa vào hàng đợi trước y, thì nếu cả hai vẫn còn trong hàng đợi, x phải được lấy ra trước y.
+> If two elements x and y have the same priority, and x was enqueued before y, then as long as both remain in the queue, x must be extracted before y.
 
-Điều kiện “nếu cả hai vẫn còn” quan trọng: nếu x bị hủy trước khi được lấy, y có thể trở thành phần tử tiếp theo của nhóm.
+The clause "as long as both remain" matters: if x is canceled before extraction, y may become the next element in that group.
 
-## 2. Heap thông thường không bảo đảm ổn định
+## 2. Standard Heaps Do Not Guarantee Stability
 
-Heap nhị phân chỉ duy trì quan hệ giữa cha và con. Trong min-heap:
+A binary heap only maintains parent–child relationships. In a min-heap:
 
 \[
 priority(parent)\le priority(child).
 \]
 
-Nếu hai phần tử có cùng ưu tiên, cả hai cách sắp xếp sau đều hợp lệ:
+If two elements have equal priority, both of the following arrangements are valid:
 
 ~~~text
 Heap A:                 Heap B:
@@ -74,13 +74,13 @@ Heap A:                 Heap B:
     1(B)                    1(A)
 ~~~
 
-Nếu heap chỉ lưu priority và payload, thao tác sift có thể đổi vị trí các phần tử bằng ưu tiên. Ví dụ, khi pop gốc, phần tử cuối được đưa lên đầu rồi sift-down; phần tử bằng ưu tiên có thể đi qua phần tử khác mà không vi phạm heap-order.
+If a heap stores only priority and payload, sift operations can swap equal-priority elements. For example, on popping the root, the last element moves to the root and sifts down; an equal-priority element can move past another without violating heap-order.
 
-Một số lần chạy có thể tình cờ giữ thứ tự đến, nhưng đó không phải bảo đảm của cấu trúc. Nếu API hứa tính ổn định, thứ tự đến phải là một phần của khóa so sánh.
+Some runs may happen to preserve arrival order by coincidence, yet that is not a structural guarantee. If the API promises stability, arrival order must be part of the comparison key.
 
-### Ví dụ tình huống
+### Example Scenario
 
-Thêm ba tác vụ cùng ưu tiên:
+Insert three tasks with equal priority:
 
 ~~~python
 push(5, "A")
@@ -88,107 +88,107 @@ push(5, "B")
 push(5, "C")
 ~~~
 
-Heap chỉ so sánh số 5 không có đủ thông tin để biết A đến trước B và C. Cần thêm một trường phụ có thứ tự duy nhất.
+A heap comparing only the number 5 lacks enough information to know A arrived before B and C. An auxiliary field with unique ordering is needed.
 
-## 3. Khóa ghép: priority cộng sequence number
+## 3. Composite Key: Priority Plus Sequence Number
 
-Mỗi lần thêm phần tử, cấp một số thứ tự tăng dần:
+On every insertion, assign an increasing sequence number:
 
-| Phần tử | Priority | Sequence | Khóa so sánh |
+| Element | Priority | Sequence | Comparison Key |
 |---|---:|---:|---|
 | A | 5 | 0 | (5, 0) |
 | B | 5 | 1 | (5, 1) |
 | C | 3 | 2 | (3, 2) |
 | D | 5 | 3 | (5, 3) |
 
-Với min-priority queue, so sánh tuple theo thứ tự từ trái sang phải:
+For a min-priority queue, tuples compare left to right:
 
-1. So sánh priority trước.
-2. Nếu priority khác nhau, priority quyết định.
-3. Nếu priority bằng nhau, sequence nhỏ hơn đứng trước.
+1. Compare priority first.
+2. If priorities differ, priority decides.
+3. If priorities are equal, the smaller sequence comes first.
 
-Kết quả lấy:
+Extraction result:
 
 ~~~text
 C (3, 2) -> A (5, 0) -> B (5, 1) -> D (5, 3)
 ~~~
 
-Sequence number đóng vai trò **tie-breaker**. Nó không thay đổi mức ưu tiên nghiệp vụ; nó chỉ xác định thứ tự trong nhóm đồng hạng.
+The sequence number acts as a **tie-breaker**. It does not alter business priority; it only defines order within a tied group.
 
-### Vì sao sequence phải duy nhất?
+### Why Must Sequence Be Unique?
 
-Nếu hai phần tử cùng priority và cùng sequence, heap có thể phải so sánh tiếp payload. Payload có thể là đối tượng không hỗ trợ phép nhỏ hơn, gây `TypeError` trong Python. Một bộ đếm tăng dần bảo đảm mỗi lần thêm có sequence khác nhau trong vòng đời của hàng đợi.
+If two elements shared both priority and sequence, the heap might try comparing payloads next. A payload might be an object that does not support `<`, causing a `TypeError` in Python. A monotonically increasing counter ensures every insertion receives a distinct sequence over the queue's lifetime.
 
-Một số hệ thống có thể dùng ID duy nhất khác, nhưng nếu ID không phản ánh thứ tự đến thì nó chỉ tạo thứ tự xác định, chưa chắc tạo FIFO. Muốn ổn định theo thời điểm enqueue, tie-breaker phải phản ánh thứ tự enqueue.
+Some systems use other unique IDs, yet if an ID does not reflect arrival order, it creates only a deterministic order rather than FIFO. To be stable by enqueue time, the tie-breaker must reflect enqueue order.
 
-## 4. Min-priority queue ổn định
+## 4. Stable Min-Priority Queue
 
-Nếu số priority nhỏ hơn được lấy trước, khóa so sánh là:
+When smaller priority numbers are extracted first, the comparison key is:
 
 \[
 (priority,\ sequence).
 \]
 
-Sequence tăng dần theo thời điểm thêm. Ví dụ:
+Sequence increases with insertion time. Example:
 
 ~~~text
-Thứ tự enqueue:
+Enqueue order:
 A: priority 2, sequence 0
 B: priority 1, sequence 1
 C: priority 1, sequence 2
 D: priority 2, sequence 3
 
-Thứ tự dequeue:
+Dequeue order:
 B -> C -> A -> D
 ~~~
 
-Trong Python, tuple được so sánh từ trái sang phải. Vì vậy `(1, 1, payload_B)` đứng trước `(1, 2, payload_C)`, và cả hai đứng trước `(2, 0, payload_A)`.
+In Python, tuples compare left to right. Hence `(1, 1, payload_B)` precedes `(1, 2, payload_C)`, and both precede `(2, 0, payload_A)`.
 
-Nếu priority là số nguyên hoặc số thực thông thường, cách này trực tiếp và dễ kiểm tra. Với kiểu priority tùy chỉnh, cần một quy tắc so sánh nhất quán; phần 11 sẽ bàn thêm.
+When priorities are ordinary integers or floats, this is direct and easy to verify. For custom priority types, a consistent comparison rule is required; section 11 covers this further.
 
-## 5. Max-priority queue ổn định
+## 5. Stable Max-Priority Queue
 
-Nếu số priority lớn hơn được lấy trước, ta vẫn muốn sequence nhỏ hơn đứng trước khi priority bằng nhau.
+When larger priority numbers are extracted first, we still want smaller sequences to come first when priorities tie.
 
-Với priority số, một cách dùng min-heap có sẵn là đổi dấu priority:
+For numeric priorities, one way to reuse a min-heap is negating the priority:
 
 \[
 (-priority,\ sequence).
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
-Thứ tự enqueue:
+Enqueue order:
 A: priority 5, sequence 0
 B: priority 8, sequence 1
 C: priority 8, sequence 2
 D: priority 3, sequence 3
 
-Khóa trong min-heap:
+Keys in min-heap:
 A: (-5, 0)
 B: (-8, 1)
 C: (-8, 2)
 D: (-3, 3)
 
-Thứ tự dequeue:
+Dequeue order:
 B -> C -> A -> D
 ~~~
 
-Không đảo dấu sequence. Nếu dùng `-sequence`, phần tử đến sau trong nhóm bằng ưu tiên sẽ bị lấy trước, phá tính ổn định.
+Do not negate `sequence`. Using `-sequence` causes later arrivals in a tied group to be extracted first, breaking stability.
 
-### Bảng chọn khóa
+### Key Selection Table
 
-| Loại hàng đợi | Khóa dùng trong min-heap nội bộ | Phần tử được lấy trước |
+| Queue Type | Key Used in Internal Min-Heap | Element Extracted First |
 |---|---|---|
-| Min-priority queue | (priority, sequence) | Priority nhỏ nhất; hòa thì đến trước |
-| Max-priority queue, priority số | (-priority, sequence) | Priority lớn nhất; hòa thì đến trước |
-| Min-priority queue với comparator riêng | (normalized_priority, sequence) | Theo thứ tự chuẩn hóa |
-| Max-priority queue với comparator riêng | Wrapper đảo comparator, rồi sequence tăng | Theo comparator đảo; hòa thì đến trước |
+| Min-priority queue | `(priority, sequence)` | Smallest priority; on tie, earliest arrival |
+| Max-priority queue, numeric priority | `(-priority, sequence)` | Largest priority; on tie, earliest arrival |
+| Min-priority queue with custom comparator | `(normalized_priority, sequence)` | By normalized order |
+| Max-priority queue with custom comparator | Inverted-comparator wrapper, then increasing sequence | By inverted comparator; on tie, earliest arrival |
 
-## 6. Cài đặt Python bằng heapq
+## 6. Python Implementation with heapq
 
-Mô-đun `heapq` duy trì min-heap trên list. Ta thêm sequence vào tuple để có thứ tự ổn định.
+The `heapq` module maintains a min-heap on a list. We add `sequence` to the tuple for stable ordering.
 
 ~~~python
 from heapq import heappush, heappop
@@ -196,7 +196,7 @@ from itertools import count
 
 
 class StablePriorityQueue:
-    """Min-priority queue ổn định; priority là int hoặc float."""
+    """Stable min-priority queue; priority is int or float."""
 
     def __init__(self, *, highest_first: bool = False):
         self._heap = []
@@ -271,44 +271,44 @@ assert [
 ] == ["first", "second"]
 ~~~
 
-### Đọc mã theo thứ tự so sánh
+### Reading the Code by Comparison Order
 
-Mỗi entry trong heap là bộ ba:
+Each heap entry is a 3-tuple:
 
-- stored: priority gốc hoặc priority đã đổi dấu.
-- sequence: số thứ tự tăng dần.
-- item: payload cần trả về.
+- `stored`: original priority or negated priority.
+- `sequence`: increasing sequence number.
+- `item`: payload to return.
 
-Python so sánh tuple theo thứ tự từ trái sang phải. Nếu stored khác nhau, nó quyết định. Nếu bằng nhau, sequence duy nhất quyết định trước khi Python cần so sánh item. Vì vậy payload có thể là chuỗi, dictionary hoặc đối tượng không định nghĩa phép nhỏ hơn.
+Python compares tuples left to right. If `stored` differs, it decides. If equal, the unique `sequence` decides before Python ever needs to compare `item`. Thus payloads can be strings, dictionaries, or objects without `<` defined.
 
-Lớp ví dụ chỉ nhận priority số để phép đổi dấu ở max-priority queue có nghĩa. Nếu priority là kiểu tùy chỉnh, hãy cung cấp một khóa chuẩn hóa hoặc wrapper comparator có thứ tự nhất quán.
+The sample class accepts numeric priorities so negation makes sense for max-priority queues. For custom priority types, provide a normalized key or comparator wrapper with consistent ordering.
 
-## 7. Payload không thể so sánh và lỗi TypeError
+## 7. Non-Comparable Payloads and TypeError
 
-Một priority queue thường chứa đối tượng nghiệp vụ:
+A priority queue often holds business objects:
 
 ~~~python
 job_a = {"name": "resize-image", "owner": "team-a"}
 job_b = {"name": "send-email", "owner": "team-b"}
 ~~~
 
-Dictionary không hỗ trợ thứ tự nhỏ hơn giữa hai payload. Nếu heap lưu tuple chỉ gồm (priority, item), hai phần tử cùng priority buộc Python phải so sánh item để phá hòa:
+Dictionaries do not support `<` ordering between two payloads. If a heap stores tuples of only `(priority, item)`, two elements with equal priority force Python to compare `item` to break the tie:
 
 ~~~python
-# Có thể gây TypeError khi hai priority bằng nhau:
+# Can raise TypeError when two priorities are equal:
 # heappush(heap, (5, job_a))
 # heappush(heap, (5, job_b))
 ~~~
 
-Tuple (priority, sequence, item) tránh vấn đề này vì sequence khác nhau. Python dừng so sánh tại trường sequence và không cần xét payload.
+A `(priority, sequence, item)` tuple avoids this issue because sequences differ. Python stops comparing at `sequence` and never inspects the payload.
 
-### Không nên dùng payload làm tie-breaker
+### Avoid Using Payload as a Tie-Breaker
 
-Dùng tên task, địa chỉ object hoặc repr(item) làm tie-breaker có thể tạo thứ tự xác định, nhưng không phản ánh thứ tự đến. Nó cũng có thể thay đổi theo dữ liệu hoặc phiên chạy. Nếu yêu cầu là FIFO trong nhóm ưu tiên, hãy dùng sequence được cấp lúc enqueue.
+Using task name, object address, or `repr(item)` as a tie-breaker may give deterministic order, yet it does not reflect arrival order. It can also vary by data or process run. When the requirement is FIFO within each priority group, use a sequence assigned at enqueue time.
 
-## 8. Sequence number và thời điểm enqueue
+## 8. Sequence Numbers and Enqueue Timing
 
-Sequence number nên được cấp **ngay khi phần tử được chấp nhận vào hàng đợi**, không phải khi phần tử được lấy ra hoặc khi bắt đầu xử lý.
+Sequence numbers must be assigned **right when the element is accepted into the queue**, not when it is popped or when processing begins.
 
 ~~~text
 t0: enqueue A, priority 4 -> seq 0
@@ -316,51 +316,51 @@ t1: enqueue B, priority 2 -> seq 1
 t2: enqueue C, priority 2 -> seq 2
 t3: enqueue D, priority 4 -> seq 3
 
-Lấy theo priority:
+Extract by priority:
 B(seq 1), C(seq 2), A(seq 0), D(seq 3)
 ~~~
 
-Điều này xác định thứ tự đến trong từng nhóm ưu tiên độc lập với thời gian xử lý. Nếu sequence được cấp khi pop, các phần tử đã mất thông tin thứ tự enqueue và không còn bảo đảm FIFO khi hòa.
+This establishes arrival order within each priority group independently of execution timing. Assigning sequence at pop time loses enqueue order and fails to guarantee FIFO on ties.
 
-### Định nghĩa “đến trước” trong hệ thống
+### Defining "Arrived First" in a System
 
-Trong một tiến trình đơn luồng, thứ tự gọi push là rõ ràng. Trong hệ thống nhiều producer, hai lời gọi có thể chồng lấn. Khi đó hệ thống phải định nghĩa điểm tuyến tính hóa (*linearization point*): thời điểm một enqueue được xem là đã xảy ra.
+In a single-threaded process, push call order is clear. In a multi-producer system, two calls can overlap. The system must define a *linearization point*: the moment an enqueue is deemed to have occurred.
 
-Nếu yêu cầu FIFO toàn cục giữa các producer, cấp sequence và thêm entry vào heap cần được đồng bộ như một thao tác nguyên tử theo thứ tự đó. Nếu chỉ cấp sequence trong từng worker, hai worker có thể tạo sequence trùng hoặc không có thứ tự toàn cục.
+If global FIFO across producers is required, sequence assignment and heap insertion must be synchronized atomically in that order. Assigning sequences independently per worker can cause duplicate sequences or lose global ordering.
 
-## 9. Khi ưu tiên thay đổi sau lúc enqueue
+## 9. When Priority Changes After Enqueue
 
-Một phần tử có thể đang chờ nhưng mức ưu tiên được cập nhật. Ví dụ tác vụ gần deadline hơn nên được tăng ưu tiên.
+A queued element may have its priority updated—for example, a task nearing its deadline receives higher priority.
 
-Cần quyết định một trong hai semantics:
+Choose one of two semantics:
 
-1. **Giữ thời điểm đến ban đầu:** phần tử giữ sequence cũ. Khi nó quay lại cùng nhóm ưu tiên, nó đứng theo vị trí enqueue ban đầu.
-2. **Coi cập nhật là enqueue mới:** cấp sequence mới. Trong nhóm ưu tiên mới, phần tử đứng sau những phần tử đã chờ ở mức đó.
+1. **Keep original arrival time:** the element keeps its old sequence. If it returns to a priority group, it sits according to its original enqueue position.
+2. **Treat update as a new enqueue:** assign a new sequence. In the new priority group, the element sits behind elements already waiting at that level.
 
-Không có lựa chọn nào đúng cho mọi hệ thống. Scheduling, retry queue và tác vụ tương tác có thể cần chính sách khác nhau. Hợp đồng API nên nói rõ.
+Neither choice is universally right for every system. Schedulers, retry queues, and interactive tasks may need different policies. The API contract should state this clearly.
 
-### Vì sao không sửa tuple đang nằm trong heap?
+### Why Not Mutate a Tuple Inside the Heap?
 
-Nếu sửa priority hoặc sequence trực tiếp mà không khôi phục heap-order, phần tử có thể nằm sai vị trí. Heap không tự biết khóa đã thay đổi.
+Mutating priority or sequence directly without restoring heap-order can leave the element in the wrong spot. A heap does not automatically detect key mutations.
 
-Các cách xử lý phổ biến:
+Common approaches:
 
-- Xóa entry cũ và chèn entry mới bằng API hỗ trợ.
-- Dùng indexed heap để tìm vị trí phần tử và cập nhật rồi sift.
-- Dùng lazy invalidation: đánh dấu entry cũ đã lỗi thời, chèn entry mới, bỏ qua entry cũ khi pop.
+- Remove the old entry and insert the new entry via a supported API.
+- Use an indexed heap to locate and update the element, then sift.
+- Use lazy invalidation: mark old entries stale, insert a new entry, and skip stale entries on pop.
 
-Với lazy invalidation, cần quản lý bộ nhớ của entry cũ và có thể định kỳ rebuild heap nếu tombstone tích lũy nhiều.
+With lazy invalidation, manage stale-entry memory and periodically rebuild the heap if tombstones accumulate.
 
-## 10. Hủy phần tử và lazy invalidation
+## 10. Canceling Elements and Lazy Invalidation
 
-Heap thông thường không tìm nhanh một payload bất kỳ để xóa; tìm kiếm có thể O(n). Một kỹ thuật phổ biến là **lazy invalidation**:
+Plain heaps cannot locate an arbitrary payload quickly to delete it; search can take O(n). A common technique is **lazy invalidation**:
 
-- Mỗi tác vụ có một entry hiện hành.
-- Khi hủy hoặc cập nhật, đánh dấu entry cũ là removed.
-- Nếu cần cập nhật, thêm entry mới với sequence theo chính sách đã chọn.
-- Khi pop, bỏ qua các entry đã bị đánh dấu.
+- Each task has one current active entry.
+- On cancel or update, mark the old entry as removed.
+- If updating, insert a new entry with a sequence per the chosen policy.
+- On pop, skip entries marked removed.
 
-Ví dụ minh họa ý tưởng:
+Example illustrating the idea:
 
 ~~~python
 from heapq import heappush, heappop
@@ -408,17 +408,17 @@ class MutableStableQueue:
         raise IndexError("pop from empty priority queue")
 ~~~
 
-Ví dụ trên minh họa semantics “update là enqueue mới”: entry mới nhận sequence mới. Nó giả định task_id duy nhất và hashable; trong code production, nên dùng entry type rõ ràng, tránh so sánh trường item/tombstone và thêm cơ chế compaction khi heap chứa quá nhiều entry lỗi thời.
+This example illustrates "update is a new enqueue" semantics: the new entry receives a fresh sequence. It assumes `task_id` is unique and hashable; in production code, use a clear entry type, avoid comparing item/tombstone fields, and add compaction when stale entries grow too numerous.
 
-### Lưu ý về thứ tự tuple của entry mutable
+### Note on Mutable Entry Ordering
 
-Trong ví dụ, entry là list có dạng [priority, sequence, item, task_id]. Nếu hai trường đầu cùng bằng nhau, Python có thể tiếp tục so sánh item; điều này không xảy ra nếu sequence là duy nhất. Với hệ thống có thể khôi phục counter từ dữ liệu lưu bền vững, phải bảo đảm sequence không trùng trong cùng miền ưu tiên và cùng heap. Một cách chắc chắn hơn là giữ counter tăng đơn điệu hoặc dùng ID tie-breaker duy nhất.
+In the example, entries are lists `[priority, sequence, item, task_id]`. If the first two fields match, Python would proceed to compare `item`; this does not happen when `sequence` is unique. In systems that restore counters from persistent storage, ensure sequences never collide within the same priority domain and heap. Even safer: keep a strictly monotonic counter or a unique ID tie-breaker.
 
-## 11. Comparator và khái niệm “cùng ưu tiên”
+## 11. Comparators and the Meaning of "Equal Priority"
 
-Với số nguyên, hai priority bằng nhau khi a == b. Nhưng kiểu priority tùy chỉnh có thể xác định thứ tự qua comparator. Khi đó “cùng ưu tiên” nên được hiểu là **tương đương theo comparator**, không nhất thiết là cùng object hoặc cùng biểu diễn.
+With integers, two priorities are equal when `a == b`. Custom priority types may define ordering via a comparator. Then "equal priority" means **equivalent under the comparator**, not necessarily identical objects or representations.
 
-Ví dụ hai mức ưu tiên có thể khác nhãn nhưng được quy về cùng rank:
+For example, two labels may differ yet map to the same rank:
 
 ~~~python
 priority_rank = {
@@ -429,87 +429,87 @@ priority_rank = {
 }
 ~~~
 
-Ta có thể dùng rank làm trường đầu tiên và sequence làm trường thứ hai:
+We can use rank as the first field and sequence as the second field:
 
 ~~~python
 queue.push(priority_rank["high"], job_a)
 queue.push(priority_rank["high"], job_b)
 ~~~
 
-Cần bảo đảm phép so sánh có tính nhất quán (thứ tự nghiêm ngặt yếu hoặc một thứ tự toàn phần phù hợp). Các giá trị như NaN có thể làm quan hệ so sánh không phản xạ theo cách mong đợi; không nên đưa chúng vào heap nếu chưa chuẩn hóa.
+Ensure comparisons are consistent (a strict weak ordering or appropriate total order). Values like `NaN` can break expected ordering behavior; do not insert them into a heap without normalizing first.
 
-### Độ ổn định không thay thế comparator
+### Stability Does Not Replace a Comparator
 
-Sequence chỉ phá hòa sau khi hai priority được xem là tương đương. Nó không sửa một comparator không bắc cầu hoặc thay đổi trong lúc phần tử đang nằm trong heap. Nếu quy tắc ưu tiên thay đổi theo thời gian, cần cập nhật/rebuild queue theo hợp đồng mới.
+`sequence` breaks ties only after two priorities are deemed equivalent. It does not fix a non-transitive comparator or one that changes while elements are in the heap. If priority rules change over time, update or rebuild the queue under the new contract.
 
-## 12. Tính ổn định và fairness
+## 12. Stability and Fairness
 
-FIFO trong nhóm cùng ưu tiên giúp giảm tình trạng một phần tử bị vượt qua bởi phần tử mới có cùng mức ưu tiên. Tuy nhiên, nó **không bảo đảm fairness giữa các mức ưu tiên khác nhau**.
+FIFO within equal-priority groups prevents an element from being overtaken by newer arrivals of the same priority. However, it **does not guarantee fairness across different priority levels**.
 
-Ví dụ:
+For example:
 
-- Tác vụ priority 1 luôn được lấy trước priority 5.
-- Nếu liên tục có tác vụ priority 1 mới đến, một tác vụ priority 5 có thể chờ rất lâu.
-- Sequence chỉ sắp xếp các tác vụ cùng priority; nó không nâng priority của tác vụ chờ lâu.
+- Tasks of priority 1 are always extracted before priority 5.
+- If new priority-1 tasks keep arriving continuously, a priority-5 task may wait very long.
+- `sequence` only orders tasks of equal priority; it never boosts the priority of a long-waiting task.
 
-Một số hệ thống dùng **aging**: tăng ưu tiên theo thời gian chờ để tránh starvation. Aging làm thay đổi priority theo thời gian, vì vậy cần cập nhật khóa trong heap hoặc dùng một cấu trúc phù hợp với priority động. Không thể chỉ thêm sequence rồi coi fairness đã được giải quyết.
+Some systems use **aging**: increasing priority with wait time to prevent starvation. Aging mutates priority over time, so keys in the heap must be updated or a structure suited to dynamic priorities must be used. You cannot merely add sequence numbers and consider fairness solved.
 
-### Các thuộc tính khác nhau
+### Distinct Properties
 
-| Thuộc tính | Câu hỏi được trả lời |
+| Property | Question Answered |
 |---|---|
-| Priority ordering | Nhóm ưu tiên nào được phục vụ trước? |
-| Stability | Trong cùng nhóm, ai đến trước được lấy trước? |
-| Fairness | Các nhóm/tác vụ có cơ hội được phục vụ hợp lý theo chính sách không? |
-| Starvation freedom | Có bảo đảm một tác vụ không phải chờ vô hạn không? |
-| Determinism | Cùng đầu vào và cùng thứ tự enqueue có cho cùng thứ tự lấy không? |
+| Priority ordering | Which priority group is served first? |
+| Stability | Within the same group, who arrived first gets served first? |
+| Fairness | Do groups/tasks receive reasonable service opportunities per policy? |
+| Starvation freedom | Is a task guaranteed not to wait forever? |
+| Determinism | Do identical inputs and enqueue orders yield identical extraction orders? |
 
-Một priority queue ổn định thường cải thiện tính xác định trong nhóm hòa, nhưng chưa tự bảo đảm starvation freedom.
+A stable priority queue typically improves determinism within tied groups, yet does not guarantee starvation freedom on its own.
 
-## 13. Độ phức tạp thời gian và bộ nhớ
+## 13. Time and Space Complexity
 
-Với n entry đang hoạt động, heap có chiều cao O(log n). Sequence number làm khóa so sánh dài hơn một trường nhưng không làm thay đổi bậc độ phức tạp.
+With `n` active entries, the heap has height O(log n). Sequence numbers add one comparison field without changing asymptotic complexity.
 
-| Thao tác | Độ phức tạp | Ghi chú |
+| Operation | Complexity | Notes |
 |---|---:|---|
-| Cấp sequence | O(1) amortized | Bộ đếm tăng đơn điệu |
-| Push | O(log n) | Sift-up theo khóa ghép |
-| Peek | O(1) | Đọc entry gốc |
-| Pop | O(log n) | Sift-down theo khóa ghép |
-| Tìm task bất kỳ | O(n) nếu không có index | Heap không định vị payload tùy ý |
-| Hủy bằng lazy invalidation | O(1) kỳ vọng với dictionary | Entry cũ vẫn chiếm chỗ tới khi được pop/compact |
-| Pop bỏ qua tombstone | Có thể pop nhiều entry | Chi phí amortized phụ thuộc số entry lỗi thời |
-| Bộ nhớ | O(n) entry | Thêm sequence và metadata |
+| Assign sequence | Amortized O(1) | Monotonic counter |
+| Push | O(log n) | Sift-up by composite key |
+| Peek | O(1) | Read root entry |
+| Pop | O(log n) | Sift-down by composite key |
+| Find arbitrary task | O(n) without index | Heap does not index arbitrary payloads |
+| Cancel via lazy invalidation | Expected O(1) with dictionary | Old entry stays until popped/compacted |
+| Pop skipping tombstones | May pop multiple entries | Amortized cost depends on stale-entry count |
+| Memory | O(n) entries | Adds sequence and metadata |
 
-Nếu dùng dictionary từ task_id tới entry, lookup/cancel có thể O(1) kỳ vọng, nhưng heap có thể chứa tombstone. Khi số entry lỗi thời quá lớn, rebuild heap từ các entry còn sống tốn O(n) và có thể được thực hiện theo ngưỡng.
+With a `task_id → entry` dictionary, lookup/cancel can be expected O(1), though the heap may contain tombstones. When stale entries grow too large, rebuilding the heap from live entries takes O(n) and can be triggered by a threshold.
 
-### Chi phí sequence number
+### Sequence Number Cost
 
-Sequence là số nguyên tăng dần. Trong Python, số nguyên có độ dài tùy giá trị nên không tràn theo kiểu số nguyên cố định; trong ngôn ngữ dùng integer hữu hạn, phải tính đến overflow. Không được để sequence quay vòng rồi trùng với entry còn sống trong cùng nhóm so sánh.
+`sequence` is an increasing integer. In Python, integers have arbitrary precision and do not overflow fixed-width bounds; in languages with fixed-width integers, guard against overflow. Never let sequence numbers wrap around and collide with live entries in the same comparison group.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-1. **Cho rằng heap tự ổn định:** heap chỉ duy trì heap-order, không giữ FIFO khi priority bằng nhau.
-2. **Dùng priority đơn lẻ làm khóa:** thiếu thông tin thứ tự đến.
-3. **Đặt sequence trước priority:** khi đó thứ tự đến có thể lấn át mức ưu tiên.
-4. **Đảo cả priority và sequence trong max-heap:** phần tử đến sau sẽ thắng khi hòa.
-5. **Dùng payload làm tie-breaker:** payload có thể không so sánh được hoặc không phản ánh FIFO.
-6. **Cấp sequence lúc pop:** mất thứ tự enqueue ban đầu.
-7. **Dùng sequence cục bộ từng producer:** có thể trùng hoặc không tạo thứ tự toàn cục.
-8. **Sửa priority tại chỗ trong heap:** phá heap-order nếu không sift/rebuild.
-9. **Không định nghĩa semantics khi update:** giữ sequence cũ và cấp sequence mới tạo hai kết quả khác nhau.
-10. **Hủy entry nhưng để nó được trả về sau:** cần tombstone hoặc xóa vật lý có cập nhật heap.
-11. **Để tombstone tích lũy vô hạn:** cần compaction/rebuild theo ngưỡng.
-12. **Nhầm stability với fairness:** FIFO trong nhóm không ngăn starvation giữa các nhóm.
-13. **Không chuẩn hóa comparator:** priority tương đương phải được xác định nhất quán.
-14. **Bỏ qua NaN hoặc giá trị không có thứ tự:** có thể làm kết quả heap không xác định theo ý định.
-15. **Không đồng bộ cấp sequence và push:** nhiều luồng có thể tạo thứ tự không khớp điểm enqueue được hệ thống công nhận.
+1. **Assuming heaps are inherently stable:** heaps only maintain heap-order, not FIFO on equal priorities.
+2. **Using priority alone as the key:** lacks arrival-order information.
+3. **Putting sequence before priority:** arrival order would override priority levels.
+4. **Negating both priority and sequence in a max-heap:** later arrivals would win ties.
+5. **Using payload as tie-breaker:** payloads may be incomparable or fail to reflect FIFO.
+6. **Assigning sequence at pop time:** loses original enqueue order.
+7. **Using per-producer local sequences:** can collide or fail to establish global order.
+8. **Mutating priority in place inside a heap:** breaks heap-order without sifting/rebuilding.
+9. **Not defining update semantics:** keeping old sequence vs. assigning new sequence gives different results.
+10. **Canceling an entry yet returning it later:** requires tombstones or physical deletion with heap repair.
+11. **Letting tombstones accumulate without bound:** requires threshold-based compaction/rebuild.
+12. **Confusing stability with fairness:** intra-group FIFO does not prevent cross-group starvation.
+13. **Not normalizing comparators:** equivalent priorities must be identified consistently.
+14. **Ignoring NaN or unorderable values:** can cause unintended heap ordering.
+15. **Failing to synchronize sequence assignment and push:** multiple threads can generate orders mismatching the system's recognized enqueue point.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-Dùng các tác vụ sau cho câu 1–5:
+Use the following tasks for questions 1–5:
 
-| Tác vụ | Priority | Thứ tự enqueue |
+| Task | Priority | Enqueue Order |
 |---|---:|---:|
 | A | 3 | 0 |
 | B | 1 | 1 |
@@ -518,49 +518,49 @@ Dùng các tác vụ sau cho câu 1–5:
 | E | 1 | 4 |
 | F | 3 | 5 |
 
-**Câu 1.** Với min-priority queue ổn định, thứ tự dequeue là gì?
+**Question 1.** With a stable min-priority queue, what is the dequeue order?
 
-**Câu 2.** Nếu chỉ lưu priority mà không lưu sequence, vì sao không thể bảo đảm B, C, E được lấy đúng thứ tự đó?
+**Question 2.** If only priority is stored without sequence, why can't we guarantee B, C, E are extracted in that exact order?
 
-**Câu 3.** Với max-priority queue, thứ tự dequeue là gì nếu vẫn giữ FIFO trong nhóm cùng priority?
+**Question 3.** With a max-priority queue, what is the dequeue order while still preserving FIFO within equal-priority groups?
 
-**Câu 4.** Với max-priority queue dùng min-heap nội bộ, khóa ghép nên là gì? Vì sao sequence không đổi dấu?
+**Question 4.** For a max-priority queue backed by an internal min-heap, what should the composite key be? Why isn't `sequence` negated?
 
-**Câu 5.** Nếu C bị hủy trước khi queue bắt đầu pop, thứ tự lấy còn lại là gì?
+**Question 5.** If C is canceled before the queue begins popping, what is the remaining extraction order?
 
-**Câu 6.** Một payload là dictionary và hai task có cùng priority. Vì sao tuple (priority, payload) có thể lỗi trong Python? Sequence giải quyết vấn đề như thế nào?
+**Question 6.** Payloads are dictionaries and two tasks share the same priority. Why can `(priority, payload)` fail in Python? How does `sequence` solve this?
 
-**Câu 7.** Một task được enqueue với priority 5, sau đó cập nhật thành priority 2. Nêu hai semantics hợp lệ về sequence và ảnh hưởng của chúng khi có task khác priority 2 đang chờ.
+**Question 7.** A task is enqueued with priority 5, then updated to priority 2. State two valid sequence semantics and their effect when another priority-2 task is already waiting.
 
-**Câu 8.** Vì sao cấp sequence và push cần được đồng bộ trong hàng đợi nhiều producer nếu cần FIFO toàn cục?
+**Question 8.** Why must sequence assignment and push be synchronized in a multi-producer queue if global FIFO is required?
 
-**Câu 9.** Tính ổn định có bảo đảm một task priority thấp không bị starvation không? Giải thích.
+**Question 9.** Does stability guarantee a low-priority task will not suffer starvation? Explain.
 
-**Câu 10.** Khi dùng lazy invalidation để hủy task, vì sao heap có thể lớn hơn số task đang hoạt động? Cần biện pháp gì?
+**Question 10.** When using lazy invalidation to cancel tasks, why can the heap become larger than the active task count? What mitigation is needed?
 
-**Câu 11.** Nếu comparator coi hai priority là tương đương dù chúng có biểu diễn khác nhau, sequence nên được dùng ở bước nào?
+**Question 11.** If a comparator treats two priorities as equivalent despite different representations, at which step should `sequence` be used?
 
-**Câu 12.** So sánh độ phức tạp push/pop của heap ổn định với heap thông thường. Việc thêm sequence làm thay đổi bậc độ phức tạp không?
+**Question 12.** Compare push/pop complexity of a stable heap vs. a plain heap. Does adding `sequence` change the asymptotic complexity class?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. **B → C → E → D → A → F**. Priority tăng dần; trong nhóm priority 1 là B, C, E theo thứ tự đến; nhóm 3 là A trước F.
-2. Heap chỉ giữ quan hệ cha–con theo priority; các phần tử bằng nhau có thể đổi vị trí sau sift-up/sift-down nên không có bảo đảm FIFO.
-3. **A → F → D → B → C → E**. Priority 3 trước 2 trước 1; trong mỗi nhóm giữ sequence tăng.
-4. Dùng (-priority, sequence). Đổi dấu priority để số lớn được xếp trước trong min-heap; giữ sequence tăng để phần tử đến trước thắng khi hòa.
-5. **B → E → D → A → F**. C bị loại khỏi hàng đợi; thứ tự tương đối của các entry còn lại không đổi.
-6. Python có thể so sánh dictionary khi priority bằng nhau và gây TypeError vì dictionary không hỗ trợ thứ tự nhỏ hơn. Sequence duy nhất trở thành trường quyết định trước payload.
-7. Có thể giữ sequence cũ để giữ vị trí đến ban đầu, hoặc cấp sequence mới để coi update là enqueue mới và đứng sau các task priority 2 đã chờ.
-8. Nếu cấp sequence và push không được tuyến tính hóa cùng nhau, producer có thể nhận số trước nhưng thêm sau, khiến thứ tự sequence khác thứ tự enqueue mà API công nhận.
-9. Không. FIFO chỉ áp dụng trong cùng priority; tác vụ priority thấp có thể bị tác vụ priority cao đến liên tục vượt qua. Aging hoặc chính sách fairness khác có thể cần thiết.
-10. Entry đã hủy vẫn nằm trong heap cho tới khi pop gặp tombstone. Dùng compaction/rebuild định kỳ hoặc indexed heap để xóa vật lý.
-11. Sau khi comparator xác định hai priority tương đương, sequence là tie-breaker thứ hai; không dùng sequence thay thế comparator.
-12. Cả hai đều O(log n) cho push/pop, O(1) cho peek. Sequence chỉ thêm một phép so sánh hằng số và một trường metadata, không đổi bậc độ phức tạp.
+1. **B → C → E → D → A → F**. Increasing priority; within priority 1 are B, C, E in arrival order; within priority 3 is A before F.
+2. Heaps only preserve parent–child ordering by priority; equal elements can swap across sift-up/sift-down so FIFO is not guaranteed.
+3. **A → F → D → B → C → E**. Priority 3 before 2 before 1; within each group preserve increasing sequence.
+4. Use `(-priority, sequence)`. Negate priority so larger values rank earlier in the min-heap; keep sequence positive so earlier arrivals win ties.
+5. **B → E → D → A → F**. C is removed from the queue; relative order of remaining entries is unchanged.
+6. Python tries comparing dictionaries on equal priority and raises `TypeError` because dicts do not support `<`. Unique `sequence` decides before reaching the payload.
+7. Keep the old sequence to preserve original arrival position, or assign a new sequence to treat the update as a fresh enqueue behind waiting priority-2 tasks.
+8. Without atomic linearization of sequence assignment and push, a producer could acquire an earlier sequence yet insert later, making sequence order diverge from API-recognized enqueue order.
+9. No. FIFO applies only within equal priority; low-priority tasks can still be bypassed indefinitely by arriving high-priority tasks. Aging or another fairness policy may be needed.
+10. Canceled entries stay in the heap until popped as tombstones. Use periodic compaction/rebuild or an indexed heap for physical removal.
+11. After the comparator determines two priorities are equivalent, `sequence` serves as the secondary tie-breaker; never let `sequence` replace the comparator.
+12. Both are O(log n) for push/pop and O(1) for peek. Sequence adds only one constant-time comparison and one metadata field, leaving asymptotic complexity unchanged.
 
-## Ghi nhớ
+## Key Takeaways
 
-Heap không tự bảo đảm thứ tự đến giữa các phần tử có cùng ưu tiên. Để tạo **priority queue ổn định**, gắn một sequence number tăng dần lúc enqueue và so sánh khóa ghép. Với min-priority queue dùng (priority, sequence); với max-priority queue số dùng (-priority, sequence) khi cài trên min-heap. Sequence luôn tăng theo thứ tự đến, không đảo dấu.
+Heaps do not automatically preserve arrival order among elements with equal priority. To build a **stable priority queue**, attach an increasing sequence number at enqueue time and compare composite keys. Use `(priority, sequence)` for min-priority queues, and `(-priority, sequence)` for numeric max-priority queues built on a min-heap. Sequence always increases with arrival order and is never negated.
 
-Tính ổn định chỉ bảo đảm **FIFO trong nhóm có cùng mức ưu tiên**; priority vẫn quyết định nhóm nào được lấy trước. Sequence duy nhất cũng giúp tránh so sánh payload không có thứ tự trong tuple Python. Nếu priority thay đổi, phải quy định giữ sequence cũ hay cấp sequence mới; nếu hủy bằng lazy invalidation, cần bỏ qua tombstone và quản lý bộ nhớ.
+Stability guarantees **FIFO within equal-priority groups**; priority still determines which group is extracted first. A unique sequence also prevents comparing unorderable payloads inside Python tuples. If priorities mutate, define whether to retain the old sequence or issue a new one; if canceling via lazy invalidation, skip tombstones and manage memory.
 
-Push/pop vẫn O(log n), peek O(1), bộ nhớ O(n) cho entry đang lưu. Trong hệ thống nhiều producer, việc cấp sequence và enqueue cần được đồng bộ nếu muốn FIFO toàn cục. Đừng nhầm stability với fairness: một hàng đợi ổn định vẫn có thể làm tác vụ ưu tiên thấp chờ vô hạn nếu chính sách không có aging hoặc cơ chế chống starvation.
+Push/pop remain O(log n), peek O(1), and memory O(n) for stored entries. In multi-producer systems, synchronize sequence assignment and enqueue if global FIFO is required. Do not confuse stability with fairness: a stable queue can still starve low-priority tasks indefinitely unless aging or anti-starvation mechanisms are in place.

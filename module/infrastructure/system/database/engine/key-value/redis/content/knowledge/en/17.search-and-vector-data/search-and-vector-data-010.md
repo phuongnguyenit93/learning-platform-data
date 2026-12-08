@@ -1,58 +1,58 @@
-# Lựa chọn chỉ mục FLAT hoặc HNSW trong Redis Search
+# Choosing FLAT or HNSW Vector Indexes in Redis Search
 
-## 1. Bài toán: tìm những vector gần nhất với truy vấn
+## 1. The Problem: Finding Nearest Vectors to a Query
 
-Trong một nền tảng học tập, Redis có thể lưu metadata của bài học, cache, session, bộ đếm, Streams và các biểu diễn vector (*embedding*) của nội dung. Một embedding thường là một dãy số do mô hình máy học sinh ra. Các bài học có ý nghĩa tương tự thường có vector gần nhau theo một phép đo khoảng cách.
+In a learning platform, Redis can store lesson metadata, caches, sessions, counters, Streams, and vector representations (*embeddings*) of content. An embedding is typically a sequence of numbers produced by a machine learning model. Lessons with similar meanings tend to have nearby vectors under a chosen distance metric.
 
-Giả sử dịch vụ cần tìm 10 bài học tương tự câu hỏi của người dùng trong tập 2 triệu bài. Hai hướng xử lý chính là:
+Suppose a service needs to find the 10 lessons closest to a user's question out of 2 million lessons. Two primary approaches exist:
 
-- **FLAT:** so sánh vector truy vấn với các vector ứng viên theo hướng tìm kiếm chính xác (*exact nearest neighbors*).
-- **HNSW:** duy trì một đồ thị láng giềng nhiều tầng để tìm kiếm gần đúng (*approximate nearest neighbors, ANN*) nhanh hơn trên nhiều workload.
+- **FLAT:** compares the query vector against candidate vectors using exact search (*exact nearest neighbors*).
+- **HNSW:** maintains a multi-layer proximity graph to perform faster *approximate nearest neighbor* (ANN) search across many workloads.
 
-Chọn nhầm cấu trúc có thể dẫn đến hai loại vấn đề: FLAT phải tính quá nhiều khoảng cách khi dữ liệu lớn, hoặc HNSW trả kết quả thiếu láng giềng tốt nhất do đánh đổi độ chính xác lấy tốc độ.
+Choosing the wrong structure causes two kinds of issues: FLAT computes too many distances at large scale, or HNSW misses the best neighbors due to trading accuracy for speed.
 
-**Mục tiêu học tập:** giải thích sự khác nhau giữa FLAT/HNSW; hiểu `KNN`, `DIM`, `TYPE`, `DISTANCE_METRIC`, `M`, `EF_CONSTRUCTION`, `EF_RUNTIME`; tạo ví dụ chỉ mục và truy vấn; đánh giá recall, latency, RAM, tác động bộ lọc metadata; đưa ra lựa chọn có căn cứ cho ứng dụng Java.
+**Learning objectives:** explain the differences between FLAT and HNSW; understand `KNN`, `DIM`, `TYPE`, `DISTANCE_METRIC`, `M`, `EF_CONSTRUCTION`, `EF_RUNTIME`; create sample indexes and queries; evaluate recall, latency, RAM, and metadata filter impacts; and make evidence-based choices for Java applications.
 
-**Phạm vi:** phần tìm kiếm vector yêu cầu Redis server có **Redis Query Engine/khả năng Search với vector indexing** (chẳng hạn triển khai Redis Stack, RediSearch hoặc bản Redis có tích hợp tính năng tương ứng). Một Redis chỉ có các lệnh String, Hash, Set và Sorted Set thông thường **không tự có** `FT.CREATE`, `FT.SEARCH` hay vector index. Kiểm tra khả năng của deployment trước khi áp dụng.
+**Scope:** vector search requires a Redis server with **Redis Query Engine / Search vector-indexing capabilities** (such as Redis Stack, RediSearch, or a Redis build integrating those features). Standard Redis offering only String, Hash, Set, and Sorted Set commands **does not automatically include** `FT.CREATE`, `FT.SEARCH`, or vector indexes. Verify deployment capabilities before applying.
 
-## 2. Những khái niệm cần nắm trước khi chọn thuật toán
+## 2. Key Concepts Before Choosing an Algorithm
 
-Một vector truy vấn và vector được lập chỉ mục phải có cấu trúc tương thích:
+Query vectors and indexed vectors must have compatible structures:
 
 ```text
-Tài liệu:
+Document:
   product:42
   title       = "Redis cơ bản"
   category    = "database"
-  embedding   = [0.12, -0.35, 0.08, ...]  (d chiều)
+  embedding   = [0.12, -0.35, 0.08, ...]  (d dimensions)
 
-Truy vấn của người học
+Learner's query
      |
      v
-Embedding model -> query vector (cũng d chiều)
+Embedding model -> query vector (also d dimensions)
      |
      v
-Vector index + điều kiện metadata
+Vector index + metadata conditions
      |
      v
-Top K kết quả kèm distance/score
+Top K results with distance/score
 ```
 
-| Thuật ngữ | Ý nghĩa | Lưu ý khi triển khai |
+| Term | Meaning | Implementation Notes |
 | --- | --- | --- |
-| **Vector/embedding** | Dãy số biểu diễn một đối tượng. | Các vector cần dùng mô hình và preprocessing tương thích. |
-| **DIM** | Số chiều của mỗi vector. | Phải khớp số phần tử của vector truy vấn và dữ liệu đã lưu. |
-| **TYPE** | Kiểu phần tử số, ví dụ `FLOAT32`. | Quyết định kích thước blob và cách encode. |
-| **DISTANCE_METRIC** | Cách đo độ gần như `COSINE`, `L2`, `IP`. | Không hoán đổi metric mà không đánh giá lại kết quả. |
-| **KNN K** | Yêu cầu K láng giềng gần nhất. | Kết quả thực có thể ít hơn K nếu thiếu ứng viên hợp lệ. |
-| **Top-K recall** | Tỷ lệ láng giềng thật trong kết quả ANN. | Dùng FLAT làm baseline cho cùng tập ứng viên và metric. |
-| **Filter** | Điều kiện metadata như ngôn ngữ, tenant, category. | Có thể thay đổi cả latency lẫn chiến lược tìm kiếm. |
+| **Vector/embedding** | Numeric sequence representing an entity. | Vectors must share compatible models and preprocessing. |
+| **DIM** | Number of dimensions per vector. | Must match element counts of query and stored vectors. |
+| **TYPE** | Numeric element type, e.g. `FLOAT32`. | Determines blob byte size and encoding. |
+| **DISTANCE_METRIC** | Proximity measure such as `COSINE`, `L2`, `IP`. | Never swap metrics without re-evaluating results. |
+| **KNN K** | Requests K nearest neighbors. | Actual count may be under K if fewer valid candidates exist. |
+| **Top-K recall** | Fraction of true neighbors found in ANN results. | Use FLAT as the baseline over identical candidates and metric. |
+| **Filter** | Metadata conditions like language, tenant, category. | Can change both latency and search execution strategy. |
 
-**Phân biệt distance và similarity:** nhiều truy vấn vector Redis trả **khoảng cách**, khi đó **giá trị nhỏ hơn biểu thị gần hơn**. Đừng tự hiển thị `distance` thành “độ giống nhau 90%”. Với `COSINE`, cách chuyển đổi sang cosine similarity cần nhất quán với định nghĩa metric của server; với `L2` hoặc `IP`, không dùng chung một công thức phần trăm.
+**Distinguishing distance from similarity:** many Redis vector queries return **distance**, where **smaller values mean closer**. Never display raw `distance` as "90% similarity." For `COSINE`, converting to cosine similarity must match the server's metric definition; for `L2` or `IP`, do not apply a single shared percentage formula.
 
-## 3. FLAT: tìm kiếm láng giềng gần nhất theo hướng chính xác
+## 3. FLAT: Exact Nearest-Neighbor Search
 
-FLAT lưu vector theo cách hỗ trợ so sánh trực tiếp với truy vấn. Đối với truy vấn KNN không bị thay đổi bởi quy tắc bên ngoài, thuật toán có thể tính khoảng cách đến **mọi vector ứng viên hợp lệ** và giữ K kết quả tốt nhất.
+FLAT stores vectors to support direct comparison against queries. For a KNN query unaffected by external constraints, the algorithm can compute distances to **every valid candidate vector** and keep the K best results.
 
 ```text
 Query q
@@ -64,227 +64,227 @@ Query q
   +-- distance(q, vN)
   |
   v
-Chọn K khoảng cách nhỏ nhất
+Pick K smallest distances
 ```
 
-### Ưu điểm
+### Advantages
 
-- **Kết quả chính xác theo metric** trong tập ứng viên được xem xét; rất hữu ích làm *ground truth* khi đánh giá một chỉ mục gần đúng.
-- **Mô hình đơn giản**, dễ giải thích và kiểm thử; không có quá trình tìm kiếm đồ thị với tham số recall cần tinh chỉnh.
-- **Overhead cấu trúc chỉ mục tương đối thấp** so với HNSW trong nhiều trường hợp, vì không phải duy trì các cạnh của đồ thị láng giềng.
-- **Dễ làm baseline** cho dữ liệu nhỏ, các truy vấn hiếm, hoặc những bộ lọc chỉ để lại rất ít ứng viên.
+- **Exact results under the metric** across the evaluated candidate set; ideal as *ground truth* when benchmarking an approximate index.
+- **Simple model**, easy to explain and test; no graph traversal with recall parameters to tune.
+- **Relatively low index-structure overhead** compared to HNSW in many cases, as no neighbor-graph edges are maintained.
+- **Strong baseline** for small datasets, infrequent queries, or selective filters leaving very few candidates.
 
-### Đánh đổi
+### Trade-offs
 
-Với `N` ứng viên, mỗi vector có `d` chiều, việc tính khoảng cách có chi phí tính toán xấp xỉ tỷ lệ với **`N × d`**; còn có chi phí top-K, lọc và truyền kết quả. Khi N tăng lớn, độ trễ có thể tăng rõ rệt nếu phải xét hầu hết tập dữ liệu.
+With `N` candidates of `d` dimensions each, distance computation scales roughly with **`N × d`**, alongside top-K, filtering, and response serialization costs. As N grows large, latency can rise sharply when scanning most of the dataset.
 
-FLAT **không tự động nhanh hơn HNSW** trên mọi truy vấn nhỏ, cũng không có nghĩa RAM bằng đúng kích thước blob vector: index còn metadata, bộ cấp phát và các cấu trúc quản lý khác. Cần đo bằng cùng dữ liệu và phần cứng.
+FLAT **is not automatically faster than HNSW** on every small query, nor does RAM equal the exact raw vector blob size: indexes carry metadata, allocator overhead, and management structures. Measure with identical data and hardware.
 
-**Ví dụ phù hợp:** tập 5.000 đoạn văn có ít lượt tìm kiếm; hay truy vấn lọc theo một `courseId` chỉ có vài chục vector; hoặc khi cần độ chính xác tuyệt đối cho phép đo chất lượng ANN.
+**Good fits:** 5,000 passages queried infrequently; queries filtered to one `courseId` with dozens of vectors; or requiring an exact baseline to evaluate ANN quality.
 
-## 4. HNSW: đồ thị tìm kiếm láng giềng gần đúng
+## 4. HNSW: Approximate Nearest Neighbor Graph
 
-**Hierarchical Navigable Small World (HNSW)** tổ chức các vector thành một cấu trúc đồ thị nhiều tầng. Truy vấn có thể đi từ những nút đại diện ở tầng trên, rồi tiến dần vào vùng có các láng giềng gần truy vấn ở các tầng thấp.
+**Hierarchical Navigable Small World (HNSW)** organizes vectors into a multi-layer graph structure. Queries start from upper-layer representative nodes and navigate downward toward regions containing nearby neighbors.
 
 ```text
-                     Tầng cao:   A -------- E
-                                  \         |
-                     Tầng giữa:    B --- C -- E
-                                   |   /    |
-                     Tầng thấp:   [nhiều vector và cạnh gần nhau]
-                                            |
-                                            v
-                                    Top K ứng viên gần q
+                     Upper layer:  A -------- E
+                                    \         |
+                     Middle layer:   B --- C -- E
+                                     |   /    |
+                     Lower layer:  [dense vectors and nearby edges]
+                                              |
+                                              v
+                                      Top K candidates near q
 ```
 
-HNSW thường **không so sánh với mọi vector**, nên có thể cải thiện latency/throughput đáng kể khi dữ liệu đủ lớn. Tuy nhiên đường đi trong đồ thị không nhất thiết ghé thăm mọi ứng viên có khoảng cách nhỏ nhất: kết quả là **xấp xỉ**, có thể khác kết quả FLAT.
+HNSW usually **avoids comparing every vector**, dramatically improving latency and throughput on large datasets. However, graph traversal may not visit every globally closest vector: results are **approximate** and can differ from FLAT.
 
-### Ưu điểm
+### Advantages
 
-- Thường đạt **truy vấn nhanh hơn** tìm kiếm vét cạn trên tập lớn khi cấu hình phù hợp.
-- Có thể đạt recall cao bằng cách tăng mức khám phá ứng viên; cho phép ứng dụng chọn điểm cân bằng giữa tốc độ và chất lượng.
-- Hữu ích cho semantic search, gợi ý bài học/sản phẩm và tìm kiếm gần đúng trong các hệ thống có tần suất truy vấn cao.
+- Usually delivers **faster queries** than exhaustive search on large datasets when properly configured.
+- Can achieve high recall by increasing candidate exploration, letting apps balance speed vs. quality.
+- Well suited for semantic search, lesson/product recommendations, and high-QPS approximate search.
 
-### Đánh đổi
+### Trade-offs
 
-- **Tốn thêm RAM cho cấu trúc đồ thị và metadata**, ngoài dữ liệu vector gốc.
-- **Xây dựng/chèn vector** thường tốn nhiều CPU và thời gian hơn FLAT vì phải tìm, nối và điều chỉnh quan hệ láng giềng.
-- **Recall không mặc nhiên bằng 100%**; cần đánh giá theo dữ liệu, bộ lọc, K và cấu hình thực tế.
-- Khi tập dữ liệu thay đổi liên tục, chi phí cập nhật, xóa và bảo trì index có thể tác động đến độ trễ cũng như footprint bộ nhớ.
+- **Consumes extra RAM for graph edges and metadata**, on top of raw vector payloads.
+- **Index builds and vector insertions** consume more CPU and time than FLAT due to neighbor search and graph linking.
+- **Recall is not 100% by default**; must be evaluated against real data, filters, K, and configs.
+- Under heavy continuous updates/deletes, graph maintenance can impact latency and memory footprint.
 
-Không nên quảng bá HNSW là thuật toán có thời gian `O(log N)` được bảo đảm cho **mọi** dữ liệu và cấu hình. Hành vi thực tế phụ thuộc đồ thị, tham số, phân bố vector, độ chọn lọc filter và cơ chế thực thi của Redis.
+Never market HNSW as guaranteed `O(log N)` across **all** datasets and configurations. Actual behavior depends on graph structure, parameters, vector distribution, filter selectivity, and Redis execution internals.
 
-## 5. Bảng so sánh FLAT và HNSW
+## 5. FLAT vs. HNSW Comparison Table
 
-| Tiêu chí | FLAT | HNSW |
+| Criterion | FLAT | HNSW |
 | --- | --- | --- |
-| Phương pháp | So sánh trực tiếp với tập ứng viên. | Tìm trên đồ thị láng giềng nhiều tầng. |
-| Độ chính xác KNN | **Exact** với metric và tập ứng viên được xác định đúng. | **Approximate**; phải đo recall. |
-| Latency khi N lớn, ít filter | Có thể tăng mạnh do quét nhiều vector. | Thường tốt hơn nếu đồ thị/cấu hình phù hợp. |
-| Bộ nhớ | Vector + overhead index, tương đối đơn giản. | Vector + đồ thị/cạnh + overhead index, thường lớn hơn. |
-| Chi phí tạo index | Thường thấp hơn. | Thường cao hơn. |
-| Chi phí thêm/cập nhật vector | Tương đối đơn giản. | Phải duy trì cấu trúc đồ thị, có thể tốn CPU hơn. |
-| Tinh chỉnh thuật toán | Ít tham số tìm kiếm gần đúng. | Có `M`, `EF_CONSTRUCTION`, `EF_RUNTIME` và các cấu hình liên quan. |
-| Filter rất chọn lọc | Có thể rất hiệu quả vì còn ít ứng viên. | Có thể không còn lợi thế rõ rệt; phụ thuộc cách Redis chạy hybrid query. |
-| Dùng làm chuẩn benchmark | Rất phù hợp. | So sánh với FLAT để đo recall@K. |
-| Tình huống ban đầu | Tập nhỏ, yêu cầu exact, filter hẹp. | Tập lớn, lưu lượng truy vấn cao, chấp nhận sai số có kiểm soát. |
+| Method | Direct comparison across candidate set. | Search across multi-layer neighbor graph. |
+| KNN Accuracy | **Exact** for the metric and properly scoped candidates. | **Approximate**; recall must be measured. |
+| Latency when N is large, few filters | Can climb steeply due to scanning many vectors. | Usually better if graph/parameters fit workload. |
+| Memory | Vectors + index overhead, relatively simple. | Vectors + graph edges + index overhead, usually higher. |
+| Index build cost | Generally lower. | Generally higher. |
+| Vector add/update cost | Relatively simple. | Must maintain graph links; can cost more CPU. |
+| Algorithm tuning | Minimal approximation parameters. | Includes `M`, `EF_CONSTRUCTION`, `EF_RUNTIME`, and related options. |
+| Highly selective filters | Can be very efficient with few candidates left. | May lose edge; depends on how Redis runs hybrid queries. |
+| Benchmarking role | Ideal exact baseline. | Evaluated against FLAT for recall@K. |
+| Starting fit | Small sets, exactness required, narrow filters. | Large sets, high query volume, controlled approximation acceptable. |
 
-Đây là **xu hướng lựa chọn**, không phải kết luận hiệu năng trên mọi Redis version hoặc máy chủ. Với 100.000 vector và filter trả 20 đối tượng, FLAT đôi khi nhanh hơn một truy vấn đồ thị HNSW phức tạp; với hàng triệu vector không lọc, HNSW thường đáng thử hơn.
+These are **general selection tendencies**, not performance guarantees across every Redis version or machine. With 100,000 vectors and a filter leaving 20 matches, FLAT can outperform an HNSW graph traversal; with millions of unfiltered vectors, HNSW is usually worth testing first.
 
-## 6. Các tham số quyết định hiệu quả
+## 6. Parameters Governing Effectiveness
 
-### Tham số chung cho cả hai
+### Common Parameters for Both
 
-| Tham số | Ý nghĩa | Sai cấu hình sẽ gây gì? |
+| Parameter | Meaning | Consequence of Misconfiguration |
 | --- | --- | --- |
-| `TYPE` | Kiểu phần tử vector như `FLOAT32`. | Không tương thích blob và giải mã truy vấn. |
-| `DIM` | Số chiều vector. | Vector không khớp số byte/số chiều; lệnh có thể bị từ chối. |
-| `DISTANCE_METRIC` | `L2`, `COSINE`, `IP`. | Xếp hạng theo một phép đo khác với mục tiêu nghiệp vụ. |
-| `INITIAL_CAP` | Dung lượng dự kiến lúc khởi tạo (nếu cấu hình/tính năng hỗ trợ). | Có thể ảnh hưởng cấp phát, không giới hạn số bản ghi vĩnh viễn. |
-| `BLOCK_SIZE` | Chi tiết tổ chức/cấp phát trong một số cấu hình FLAT. | Ảnh hưởng overhead/cấp phát; không nên tùy chỉnh vô căn cứ. |
+| `TYPE` | Vector element type such as `FLOAT32`. | Blob incompatibility and broken query decoding. |
+| `DIM` | Vector dimensionality. | Byte length/dimension mismatch; commands may be rejected. |
+| `DISTANCE_METRIC` | `L2`, `COSINE`, `IP`. | Ranks by a metric misaligned with business goals. |
+| `INITIAL_CAP` | Expected initial capacity (when supported). | Affects initial allocation, not a hard permanent limit. |
+| `BLOCK_SIZE` | Storage/allocation detail in certain FLAT configs. | Affects overhead/allocation; avoid tuning without cause. |
 
-### Tham số trọng tâm của HNSW
+### Core HNSW Parameters
 
-| Tham số | Điều chỉnh gì? | Khi tăng thường xảy ra điều gì? |
+| Parameter | What It Tunes | Typical Effect When Increased |
 | --- | --- | --- |
-| **`M`** | Mức kết nối/lượng láng giềng trong đồ thị. | Tăng RAM và chi phí xây dựng; có thể cải thiện chất lượng điều hướng/recall. |
-| **`EF_CONSTRUCTION`** | Mức khám phá ứng viên khi **xây dựng** đồ thị. | Xây dựng chậm và tốn tài nguyên hơn; có thể cải thiện chất lượng đồ thị. |
-| **`EF_RUNTIME`** | Mức khám phá ứng viên khi **truy vấn** (trên phiên bản hỗ trợ). | Recall có thể tốt hơn, đổi lại CPU/latency tăng. |
+| **`M`** | Graph connectivity / neighbor count per node. | Increases RAM and build cost; can improve navigation/recall. |
+| **`EF_CONSTRUCTION`** | Candidate exploration effort during graph **build**. | Slower, costlier builds; can improve graph quality. |
+| **`EF_RUNTIME`** | Candidate exploration effort during **queries** (when supported). | Higher recall potential, at the expense of CPU/latency. |
 
-`M` và `EF_CONSTRUCTION` thường được đặt lúc tạo chỉ mục. `EF_RUNTIME` liên quan giai đoạn truy vấn và có thể được điều chỉnh qua tùy chọn query được server hỗ trợ. Cú pháp điều chỉnh và giá trị mặc định phải kiểm tra theo phiên bản Redis Query Engine hiện hành; không trộn tùy tiện tham số cấu hình index với tham số chỉ áp dụng cho một truy vấn.
+`M` and `EF_CONSTRUCTION` are usually set at index creation time. `EF_RUNTIME` applies at query time and can be overridden via server-supported query options. Verify exact syntax and defaults for your Redis Query Engine version; never confuse index-creation settings with per-query options.
 
-**Tối ưu HNSW không chỉ là tăng tất cả tham số.** Ví dụ, tăng `M` và `EF_CONSTRUCTION` làm đồ thị đắt hơn khi index dữ liệu nhưng có thể không mang lại cải thiện đáng kể nếu chỉ có 2.000 vector. Tăng `EF_RUNTIME` có thể đẩy p99 vượt ngân sách trong khi recall chỉ tăng rất ít.
+**Optimizing HNSW is not simply cranking every knob upward.** Increasing `M` and `EF_CONSTRUCTION` makes builds expensive without helping much on 2,000 vectors. Raising `EF_RUNTIME` can push p99 past budget for tiny recall gains.
 
-## 7. Kiểm tra khả năng Search trước khi tạo chỉ mục
+## 7. Checking Search Capabilities Before Creating Indexes
 
-Với Redis thử nghiệm và quyền phù hợp:
+On a test Redis instance with appropriate permissions:
 
 ```redis
 INFO server
 COMMAND INFO FT.CREATE FT.SEARCH FT.INFO
 ```
 
-Nếu có quyền và loại Redis hỗ trợ:
+If authorized and applicable to the Redis distribution:
 
 ```redis
 MODULE LIST
 ```
 
-Kết quả `COMMAND INFO` cần cho biết các lệnh Search đã được đăng ký. Không coi `MODULE LIST` trống là bằng chứng duy nhất rằng một bản Redis tích hợp Search không hoạt động: cách đóng gói tính năng có thể khác nhau theo deployment.
+`COMMAND INFO` should confirm Search commands are registered. Do not treat an empty `MODULE LIST` as sole proof that an integrated Search build lacks Search: packaging varies by deployment.
 
-Các ví dụ `FT.CREATE` dưới đây yêu cầu **vector indexing** ngoài việc lệnh Search tồn tại. Cần dùng phiên bản Query Engine hỗ trợ cú pháp khai báo vector, `KNN`, `PARAMS` và dialect phù hợp. Nếu server báo `unknown command` hoặc không hỗ trợ `VECTOR`, không sửa bằng cách gửi các lệnh đó vào Redis String thuần; phải kiểm tra đúng capability.
+The `FT.CREATE` examples below require **vector indexing** in addition to basic Search commands. Use a Query Engine version supporting `VECTOR` syntax, `KNN`, `PARAMS`, and required dialects. If the server reports `unknown command` or rejects `VECTOR`, sending commands to plain Redis Strings won't fix it; check actual server capabilities.
 
-## 8. Khai báo chỉ mục FLAT và HNSW bằng FT.CREATE
+## 8. Declaring FLAT and HNSW Indexes with FT.CREATE
 
-Để so sánh công bằng, ta cần **cùng một tập dữ liệu logic, cùng embedding model, cùng DIM/TYPE/metric, cùng bộ lọc và truy vấn**. Ví dụ dùng hai prefix khác nhau để thử nghiệm mà không tạo hai index cùng ghi vào một key:
+For fair comparison, use **the exact same logical dataset, embedding model, DIM/TYPE/metric, filters, and queries**. Example using two prefixes to test without two indexes colliding on the same keys:
 
 ```text
-prod:flat:42    -> dữ liệu phục vụ index FLAT
-prod:hnsw:42    -> dữ liệu tương đương phục vụ index HNSW
+prod:flat:42    -> data for FLAT index
+prod:hnsw:42    -> identical data for HNSW index
 ```
 
-Đây là **môi trường thử nghiệm**, không phải khuyến nghị nhân đôi toàn bộ data production chỉ để có hai index.
+This is a **test setup**, not a recommendation to duplicate all production data solely to run two indexes.
 
-### Tạo index FLAT
+### Creating a FLAT Index
 
 ```redis
 FT.CREATE idx:products:flat ON HASH PREFIX 1 prod:flat: SCHEMA category TAG title TEXT embedding VECTOR FLAT 6 TYPE FLOAT32 DIM 3 DISTANCE_METRIC COSINE
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `ON HASH`: index đọc field của các key Hash khớp prefix.
-- `PREFIX 1 prod:flat:`: chỉ index những key có prefix đã chọn.
-- `category TAG`: cho phép lọc theo danh mục; `title TEXT`: hỗ trợ tìm kiếm văn bản khi cần.
-- `embedding VECTOR FLAT 6 ...`: trường `embedding` là vector chỉ mục FLAT.
-- Con số `6` là số **token cấu hình** theo sau từ khóa `FLAT`: `TYPE FLOAT32`, `DIM 3`, `DISTANCE_METRIC COSINE`. Không phải kích thước vector hay số tài liệu.
+- `ON HASH`: reads fields from Hash keys matching the prefix.
+- `PREFIX 1 prod:flat:`: indexes only keys starting with this prefix.
+- `category TAG`: enables category filtering; `title TEXT`: supports text search when needed.
+- `embedding VECTOR FLAT 6 ...`: declares `embedding` as a FLAT vector field.
+- `6` is the **count of configuration tokens** following `FLAT`: `TYPE FLOAT32`, `DIM 3`, `DISTANCE_METRIC COSINE`. Not vector size or doc count.
 
-### Tạo index HNSW
+### Creating an HNSW Index
 
 ```redis
 FT.CREATE idx:products:hnsw ON HASH PREFIX 1 prod:hnsw: SCHEMA category TAG title TEXT embedding VECTOR HNSW 10 TYPE FLOAT32 DIM 3 DISTANCE_METRIC COSINE M 16 EF_CONSTRUCTION 200
 ```
 
-Con số `10` là số token cấu hình theo sau `HNSW`: sáu token chung và bốn token của `M 16` cùng `EF_CONSTRUCTION 200`. `DIM 3` ở đây chỉ để minh họa dễ kiểm tra; vector thực tế có thể có 384, 768, 1.536 hoặc số chiều khác theo **embedding model** đang dùng.
+`10` is the count of configuration tokens following `HNSW`: six base tokens plus four tokens for `M 16` and `EF_CONSTRUCTION 200`. `DIM 3` here is purely for concise illustration; real vectors often have 384, 768, 1,536, or other dimensions dictated by the **embedding model**.
 
-**Không** dùng một index `DIM 3` để lưu vector 768 chiều bằng cách cắt bừa ba số đầu. Việc đó phá ý nghĩa biểu diễn và chất lượng tìm kiếm. Nếu đổi mô hình embedding hoặc DIM, hãy lập kế hoạch tạo index/dữ liệu mới và đánh giá lại thay vì âm thầm đổi schema.
+**Never** store 768D vectors in a `DIM 3` index by slicing off the first three values. That destroys semantic meaning and search quality. When changing embedding models or DIM, plan a new index/dataset and re-evaluate rather than silently mutating schemas.
 
-### Nếu dữ liệu là RedisJSON thay vì Hash
+### Using RedisJSON Instead of Hash
 
-Khi server hỗ trợ JSON document, schema Search có thể tham chiếu JSONPath, ví dụ trường vector `$.embedding AS embedding VECTOR ...`. Cách encode, số chiều và khả năng của JSONPath cần kiểm tra theo deployment. **Không** thay `ON HASH` bằng `ON JSON` rồi giữ nguyên mọi field name/payload mà mặc định tương đương; định dạng lưu vector trong HASH và JSON có thể khác nhau.
+When the server supports JSON documents, schemas reference JSONPaths, such as `$.embedding AS embedding VECTOR ...`. Encoding, dimensions, and JSONPath support must be checked for your deployment. **Never** change `ON HASH` to `ON JSON` leaving payloads untouched expecting equivalence; HASH and JSON vector formats differ.
 
-## 9. Nạp vector: byte, thứ tự byte và schema phải khớp
+## 9. Ingesting Vectors: Bytes, Byte Order, and Schema Must Match
 
-Với index `ON HASH`, trường vector thường được lưu dưới dạng **blob nhị phân**. Khi dùng `TYPE FLOAT32`, mỗi phần tử chiếm 4 byte; một vector có `DIM d` cần **`d × 4` byte** cho payload float.
+With `ON HASH`, vector fields are typically stored as **binary blobs**. For `TYPE FLOAT32`, each element occupies 4 bytes; a vector of `DIM d` needs **`d × 4` bytes** for float payload.
 
 ```text
 Embedding [0.1, 0.2, 0.3]
        |
        v
-Float32 x 3 = 12 byte, theo thứ tự byte mà Redis yêu cầu
+Float32 x 3 = 12 bytes in the byte order required by Redis
        |
        v
 HSET prod:flat:42 embedding <binary 12 bytes>
 HSET prod:hnsw:42 embedding <binary 12 bytes>
 ```
 
-Đối với vector blob FLOAT32 trên Redis Search thông dụng, client cần encode **little-endian**. Không gọi `HSET key embedding "[0.1,0.2,0.3]"` rồi kỳ vọng Redis tự đổi văn bản JSON thành 12 byte Float32 cho index HASH. Các giá trị nhị phân có thể chứa byte `0x00`, nên phải dùng client/codec hỗ trợ binary-safe.
+For standard Redis Search FLOAT32 blobs, clients encode **little-endian**. Never run `HSET key embedding "[0.1,0.2,0.3]"` expecting Redis to convert JSON text into 12-byte Float32 for a HASH index. Binary blobs can contain `0x00` bytes, requiring binary-safe clients/codecs.
 
-Khi dùng Java, cần kiểm tra chiều dài:
+In Java, verify exact byte lengths:
 
 ```text
-FLOAT32, DIM=3     -> 12 byte
-FLOAT32, DIM=768   -> 3.072 byte
-FLOAT32, DIM=1536  -> 6.144 byte
+FLOAT32, DIM=3     -> 12 bytes
+FLOAT32, DIM=768   -> 3,072 bytes
+FLOAT32, DIM=1536  -> 6,144 bytes
 ```
 
-**Đồng nhất preprocessing:** tất cả tài liệu và truy vấn cần dùng cùng mô hình embedding, cùng phiên bản mô hình, chiều, metric và quy tắc chuẩn hóa. Với cosine, zero vector hoặc vector chứa NaN/Infinity có thể không phù hợp; cần validate đầu vào và tuân theo yêu cầu engine. Không trộn embedding model v1 và v2 trong một index chỉ vì hai phiên bản có cùng DIM.
+**Consistent preprocessing:** all documents and queries must use the same embedding model, model version, dimensionality, metric, and normalization rules. For cosine, reject zero vectors or NaN/Infinity; validate inputs and obey engine constraints. Never mix v1 and v2 model embeddings in one index just because both share the same DIM.
 
-### Metadata phải được đưa vào schema tìm kiếm
+### Metadata Must Be in the Search Schema
 
-Muốn lọc theo category, tenant hay ngôn ngữ, cần định nghĩa các field có thể lọc trong `FT.CREATE` (ví dụ `TAG`, `NUMERIC`, `TEXT` tùy nhu cầu). Việc chỉ lưu `category` trong Hash mà quên khai báo `category TAG` ở index có thể khiến truy vấn lọc không hoạt động như dự kiến.
+To filter by category, tenant, or language, declare filterable fields in `FT.CREATE` (e.g., `TAG`, `NUMERIC`, `TEXT` as needed). Storing `category` inside a Hash while forgetting `category TAG` in the schema prevents filter queries from working as expected.
 
-Đặt prefix riêng cho tenant hoặc có thuộc tính tenant được index không tự thay thế **ủy quyền**. Trước khi trả kết quả, ứng dụng phải bảo đảm query/định tuyến không rò rỉ dữ liệu giữa các tenant.
+Separate tenant prefixes or indexed tenant attributes do not replace **authorization**. Before returning results, applications must guarantee queries/routing cannot leak data across tenants.
 
-## 10. Truy vấn KNN: cùng cú pháp, khác cách tìm ứng viên
+## 10. KNN Queries: Identical Syntax, Different Candidate Search
 
-Với Redis Query Engine hỗ trợ vector KNN, một ví dụ lệnh tìm 3 vector gần nhất:
+On a Redis Query Engine supporting vector KNN, a query for the 3 nearest vectors looks like:
 
 ```text
 FT.SEARCH idx:products:flat '*=>[KNN 3 @embedding $query_vec AS distance]' PARAMS 2 query_vec <12-byte-binary> SORTBY distance RETURN 2 title distance DIALECT 2
 ```
 
-Để chạy trên HNSW, chỉ đổi tên index:
+To run against HNSW, simply swap the index name:
 
 ```text
 FT.SEARCH idx:products:hnsw '*=>[KNN 3 @embedding $query_vec AS distance]' PARAMS 2 query_vec <12-byte-binary> SORTBY distance RETURN 2 title distance DIALECT 2
 ```
 
-Hai dòng trên là **mẫu cú pháp**: `<12-byte-binary>` là placeholder giải thích, **không phải chuỗi ký tự có thể copy chạy được**. Ứng dụng thực phải truyền giá trị `query_vec` qua tham số nhị phân 12 byte, đúng kiểu Float32, DIM và byte order. Với Redis CLI, việc gõ literal có chứa dấu nháy hoặc `\x00` **không tự tạo một blob binary đúng**.
+Both lines are **syntax templates**: `<12-byte-binary>` is an explanatory placeholder, **not literal text you can copy and execute**. Real applications pass `query_vec` as a 12-byte binary parameter matching Float32, DIM, and byte order. Typing quotes or `\x00` in Redis CLI **does not automatically produce a valid binary blob**.
 
-Giải thích các phần:
+Explanation:
 
-- `*=>[KNN 3 @embedding $query_vec AS distance]`: xét các tài liệu khớp `*`, tìm ba ứng viên có khoảng cách tốt nhất theo vector field `embedding`.
-- `PARAMS 2 query_vec ...`: truyền cặp tên–giá trị tham số; `2` là số đối số của một cặp, không phải số chiều.
-- `SORTBY distance`: trả kết quả theo khoảng cách tăng dần; đừng giả định thứ tự mặc định luôn như mong muốn.
-- `RETURN 2 title distance`: chỉ trả metadata cần thiết và khoảng cách, tránh trả toàn bộ embedding hàng KB trong phản hồi.
-- `DIALECT 2`: yêu cầu cú pháp truy vấn phù hợp với vector KNN của các bản Search có hỗ trợ.
+- `*=>[KNN 3 @embedding $query_vec AS distance]`: evaluates documents matching `*`, returning the three candidates with lowest distance on `embedding`.
+- `PARAMS 2 query_vec ...`: passes one name-value pair; `2` counts arguments in the pair, not dimensionality.
+- `SORTBY distance`: sorts ascending by distance; never assume default order matches this without specifying it.
+- `RETURN 2 title distance`: returns only needed metadata and distance, avoiding multi-KB embeddings in responses.
+- `DIALECT 2`: selects query syntax supporting vector KNN on Search-capable servers.
 
-### KNN có lọc theo category
+### KNN Filtered by Category
 
 ```text
 FT.SEARCH idx:products:flat '(@category:{database})=>[KNN 3 @embedding $query_vec AS distance]' PARAMS 2 query_vec <binary> SORTBY distance RETURN 2 title distance DIALECT 2
 ```
 
-Kết quả chỉ xét các tài liệu phù hợp điều kiện category và còn hợp lệ ở index. Nếu filter chỉ còn hai bản ghi thì `KNN 3` không tạo ra bản ghi thứ ba. Chú ý escape ký tự đặc biệt trong giá trị TAG, xử lý input người dùng và lựa chọn filter đúng ngữ nghĩa query parser.
+Results include only documents satisfying the category predicate and valid in the index. If the filter leaves only two records, `KNN 3` cannot invent a third. Escape special characters in TAG values, sanitize user input, and verify filter syntax against the query parser.
 
-### Điểm gần nhau không phải điểm liên quan tuyệt đối
+### Closeness Is Not Absolute Relevance
 
-KNN luôn chọn những ứng viên gần nhất trong tập được xét, ngay cả khi truy vấn kém liên quan với tất cả tài liệu. Nếu sản phẩm cần “không có kết quả đủ tốt”, phải bổ sung ngưỡng khoảng cách được hiệu chuẩn bằng dữ liệu đánh giá thực tế, không mặc định top-1 luôn là câu trả lời đúng.
+KNN always picks the closest available candidates, even when the query is unrelated to every document. If your product needs a "no good match" behavior, enforce a distance threshold calibrated with real evaluation data—never assume top-1 is always right.
 
-## 11. Bộ lọc metadata thay đổi bài toán chọn FLAT/HNSW
+## 11. Metadata Filters Change the FLAT vs. HNSW Decision
 
-Trong thực tế, nhiều truy vấn không tìm KNN trên toàn bộ index. Chúng còn yêu cầu:
+In practice, most queries do not search KNN across the entire index. They also require:
 
 ```text
 tenant = 42
@@ -293,47 +293,47 @@ courseStatus = "PUBLISHED"
 category = "database"
 ```
 
-Giả sử có 2 triệu tài liệu nhưng filter chỉ giữ 300 tài liệu của một khóa học. Khi đó **FLAT trên 300 ứng viên** có thể đủ nhanh và chính xác, dù FLAT trên cả 2 triệu tài liệu không phù hợp.
+Suppose there are 2 million documents, yet a filter retains only 300 lessons in one course. Here **FLAT over 300 candidates** can be both fast and exact, even if FLAT over all 2 million documents is unviable.
 
-Một query kết hợp metadata và vector thường được gọi là **hybrid vector search**. Redis Search có thể chọn phương án thực thi dựa trên số tài liệu hợp lệ và thuật toán vector; trong những tình huống nhất định engine có thể dùng cách lọc trước hoặc duyệt ứng viên rồi kiểm tra điều kiện. Chi tiết và bộ tối ưu phụ thuộc phiên bản, cấu hình và kích thước tập dữ liệu.
+Combining metadata filters with vector search is **hybrid vector search**. Redis Search picks execution strategies based on qualifying document counts and vector algorithm; in certain cases it may pre-filter or traverse candidates while checking predicates. Details and optimizers depend on version, configuration, and dataset scale.
 
-| Đặc điểm filter | Hệ quả cần kiểm chứng |
+| Filter Characteristics | Consequence to Verify |
 | --- | --- |
-| Không có filter, nhiều vector | HNSW thường có cơ hội thắng về latency. |
-| Filter rất chọn lọc | Tìm chính xác trên ít ứng viên có thể cạnh tranh mạnh. |
-| Filter thay đổi theo tenant hoặc loại tài liệu | Recall và latency HNSW có thể khác nhau giữa từng nhóm. |
-| Điều kiện TAG/TEXT/NUMERIC phức tạp | Chi phí lọc và kết hợp danh sách ứng viên có thể chi phối truy vấn. |
-| Filter có ít hơn K bản ghi | Trả ít hơn K là bình thường; không phải lỗi index. |
+| Unfiltered, many vectors | HNSW generally has a strong latency advantage. |
+| Very selective filter | Exact search on few candidates can compete strongly. |
+| Filter varies by tenant or document type | HNSW recall and latency may vary widely across groups. |
+| Complex TAG/TEXT/NUMERIC conditions | Filter evaluation and list intersection may dominate cost. |
+| Filter matches fewer than K docs | Returning fewer than K items is normal, not an index bug. |
 
-**Không** chỉ đo câu truy vấn `*` rồi suy ra toàn bộ hệ thống production. Benchmark cần có nhiều mức selectivity: không lọc, filter rộng, filter trung bình, filter rất hẹp và tổ hợp filter phản ánh truy vấn thật.
+**Never** benchmark only `*` queries and extrapolate to all production traffic. Benchmark multiple selectivity tiers: unfiltered, wide, medium, narrow, and realistic filter combinations.
 
-## 12. Ước lượng bộ nhớ trước khi chọn HNSW
+## 12. Estimating Memory Before Choosing HNSW
 
-Với `N` vector, `d` chiều, `b` byte cho một phần tử:
+With `N` vectors, `d` dimensions, and `b` bytes per element:
 
 ```text
 vectorPayloadBytes = N × d × b
 ```
 
-Ví dụ `N = 1.000.000`, `DIM = 768`, `TYPE = FLOAT32` (`b = 4`):
+Example: `N = 1,000,000`, `DIM = 768`, `TYPE = FLOAT32` (`b = 4`):
 
 ```text
-1.000.000 × 768 × 4 = 3.072.000.000 byte
-≈ 2,86 GiB payload vector (chưa tính index và metadata)
+1,000,000 × 768 × 4 = 3,072,000,000 bytes
+≈ 2.86 GiB vector payload (excluding index and metadata)
 ```
 
-Đây chỉ là phần số Float32. Cả hai cách đều có thể sử dụng thêm bộ nhớ cho Redis keys, metadata, cấu trúc index, allocator, bộ nhớ tạm khi xây dựng/truy vấn, replication hoặc quá trình cập nhật. HNSW còn cần các **cạnh đồ thị**, nên overhead thường cao hơn FLAT.
+This counts only raw Float32 numbers. Both algorithms consume additional memory for Redis keys, metadata, index structures, allocators, transient build/query buffers, replication, and updates. HNSW additionally stores **graph edges**, resulting in higher overhead than FLAT.
 
-Một ước lượng khái niệm:
+Conceptual estimate:
 
 ```text
 FLAT memory ~ vector payload + metadata/index overhead
 HNSW memory ~ vector payload + graph edges + metadata/index overhead
 ```
 
-Không nhân đơn giản `N × M × sizeof(pointer)` rồi coi là RAM HNSW chính xác: cấu trúc đồ thị có nhiều tầng, mức kết nối khác nhau, overhead cấp phát và tối ưu hóa theo phiên bản. Cần đo trên dữ liệu thực với cấu hình index đã chọn.
+Never multiply `N × M × sizeof(pointer)` expecting exact HNSW RAM: multi-layer graphs, variable link counts, allocator overhead, and version optimizations affect actual footprints. Measure on real data with your chosen index config.
 
-### Đo đúng cấp độ
+### Measure at the Right Granularity
 
 ```redis
 FT.INFO idx:products:flat
@@ -341,72 +341,72 @@ FT.INFO idx:products:hnsw
 INFO memory
 ```
 
-Các trường trong `FT.INFO` có thể thay đổi theo phiên bản và loại index; một số chỉ số thống kê vector index có thể hiện diện. `INFO memory` giúp xem bộ nhớ toàn instance, nhưng không tách tuyệt đối mọi chi phí Search khỏi dữ liệu nguồn.
+Fields in `FT.INFO` vary by version and index type; vector index statistics may be reported. `INFO memory` tracks whole-instance memory without cleanly separating all Search costs from source data.
 
-`MEMORY USAGE prod:flat:42` chỉ phản ánh key Hash và overhead gắn với key; **không đủ** để suy ra toàn bộ RAM Search index khi có đồ thị và cấu trúc phụ độc lập. Để đo chênh lệch tương đối, thử nghiệm tạo index trên các dataset riêng giống nhau, ghi số liệu baseline/trước–sau trong điều kiện được kiểm soát.
+`MEMORY USAGE prod:flat:42` measures only a single Hash key and its key overhead; it **cannot** reveal Search index RAM when graphs and secondary structures exist separately. To measure relative overhead, build indexes over identical isolated datasets and record before/after baselines under controlled conditions.
 
-## 13. Benchmark recall, latency và throughput như thế nào?
+## 13. How to Benchmark Recall, Latency, and Throughput
 
-Đừng chọn FLAT/HNSW chỉ dựa trên tên thuật toán hay benchmark từ một hệ thống khác. Cần xác định **tiêu chí chấp nhận của sản phẩm** rồi đo trên dữ liệu có tính đại diện.
+Never pick FLAT vs. HNSW solely from algorithm names or third-party benchmarks. Define **product acceptance criteria** and measure on representative data.
 
-### Bước 1 — Chuẩn hóa tập dữ liệu và truy vấn
+### Step 1 — Standardize Dataset and Queries
 
-Giữ cố định embedding model, DIM, kiểu FLOAT32, metric, số tài liệu và filter. Tách tập truy vấn đánh giá khỏi dữ liệu train/tune của ứng dụng. Có thể dùng một tập 1.000 truy vấn đại diện cho nội dung tiếng Việt, câu ngắn/dài, truy vấn khó và các tenant/category.
+Fix embedding model, DIM, FLOAT32 type, metric, document count, and filters. Keep evaluation queries separate from training/tuning sets. For instance, curate 1,000 queries covering Vietnamese prose, short/long inputs, hard queries, and varied tenants/categories.
 
-Đảm bảo vector của cùng document ở hai index là **cùng dãy số**. Nếu FLAT dùng vector đã normalize còn HNSW dùng vector chưa normalize, kết quả khác nhau không chứng minh thuật toán nào tốt hơn.
+Ensure document vectors in both indexes are **identical arrays**. If FLAT uses normalized vectors while HNSW uses unnormalized ones, differences prove nothing about the algorithms.
 
-### Bước 2 — Lấy ground truth bằng FLAT
+### Step 2 — Collect Ground Truth with FLAT
 
-Với mỗi truy vấn `q`, lấy `topK_exact(q)` từ FLAT, dùng **cùng metric, filter và K**. Lưu ID và distance để đối chiếu.
+For each query `q`, compute `topK_exact(q)` via FLAT using **the exact same metric, filter, and K**. Save IDs and distances for comparison.
 
-### Bước 3 — Tính recall@K của HNSW
+### Step 3 — Compute HNSW Recall@K
 
-Một định nghĩa thực dụng:
+Practical definition:
 
 ```text
 recall@K = |topK_HNSW ∩ topK_exact| / K
 ```
 
-Ví dụ `K=10`, HNSW tìm đúng 9 trong 10 láng giềng FLAT:
+Example: `K=10`, HNSW retrieves 9 of FLAT's 10 neighbors:
 
 ```text
-recall@10 = 9 / 10 = 0,90 = 90%
+recall@10 = 9 / 10 = 0.90 = 90%
 ```
 
-Trong đánh giá có filter trả dưới K tài liệu, nhiều vector cùng khoảng cách hoặc thứ tự hòa điểm, cần xác định quy tắc ground truth và mẫu số phù hợp; nếu không, cách chấm theo ID có thể phạt sai các kết quả tương đương về khoảng cách.
+When filters yield fewer than K documents or multiple vectors tie in distance, adjust the ground-truth rule and denominator appropriately; otherwise strict ID matching penalizes tied distances unfairly.
 
-**Recall không đo đúng/sai về ngữ nghĩa của câu trả lời.** Nếu embedding model kém, cả FLAT và HNSW đều có thể trả nội dung không liên quan, dù recall@10 của HNSW so với FLAT là 100%.
+**Recall does not measure semantic answer accuracy.** If the embedding model is poor, both FLAT and HNSW can return irrelevant items even when HNSW achieves 100% recall@10 against FLAT.
 
-### Bước 4 — Đo chi phí hệ thống
+### Step 4 — Measure System Cost
 
-| Chỉ số | Ý nghĩa | Vì sao cần |
+| Metric | Meaning | Why Needed |
 | --- | --- | --- |
-| `p50/p95/p99 latency` | Độ trễ trung vị và các phân vị cao. | Người dùng cảm nhận request chậm ở đuôi phân bố. |
-| QPS/throughput | Số truy vấn xử lý mỗi giây tại tải ổn định. | Phản ánh khả năng đáp ứng lưu lượng. |
-| CPU | Tài nguyên tính khoảng cách/lọc/duyệt đồ thị. | Có thể trở thành bottleneck trước RAM. |
-| Index memory | RAM cho dữ liệu và Search index. | Quyết định headroom, chi phí instance. |
-| Build/rebuild time | Thời gian tạo chỉ mục/tái lập index. | Ảnh hưởng deploy và phục hồi. |
-| Insert/update latency | Chi phí khi dữ liệu thay đổi. | Quan trọng với workload ghi liên tục. |
-| recall@K | Kết quả ANN gần với exact tới đâu. | Quyết định đánh đổi chất lượng. |
+| `p50/p95/p99 latency` | Median and high-percentile latencies. | Tail latency drives perceived slowness. |
+| QPS/throughput | Queries processed per second at steady load. | Shows traffic capacity. |
+| CPU | Compute for distances, filters, graph traversal. | Can bottleneck before RAM does. |
+| Index memory | RAM for source data and Search index. | Dictates headroom and instance cost. |
+| Build/rebuild time | Time to create/reconstruct the index. | Impacts deploys and disaster recovery. |
+| Insert/update latency | Write cost during live mutations. | Crucial for write-heavy workloads. |
+| recall@K | How closely ANN matches exact results. | Quantifies speed-accuracy trade-off. |
 
-Chạy warm-up, đo nhiều lần và giữ tải đồng thời ổn định. Đo cả giai đoạn **chỉ đọc** và **vừa đọc vừa cập nhật vector**. Với hệ thống multi-tenant, phân tích theo nhóm filter và theo tenant để tránh số trung bình che khuất vấn đề.
+Warm up first, run multiple iterations, and maintain steady concurrency. Measure both **read-only** and **mixed read/write** phases. In multi-tenant workloads, inspect per-filter and per-tenant metrics so averages do not mask outliers.
 
-### Bước 5 — Tìm điểm cân bằng
+### Step 5 — Find the Balance Point
 
-Ví dụ tiêu chí sản phẩm minh họa:
+Illustrative product criteria:
 
 ```text
-recall@10 >= 0,97
+recall@10 >= 0.97
 p95 vector search <= 60 ms
-RAM nằm trong ngân sách vận hành
-index rebuild đáp ứng mục tiêu phục hồi
+RAM fits within operational budget
+index rebuild meets recovery targets
 ```
 
-Các con số là **giả định của bài tập**, không phải SLO mặc định dành cho Redis. Nếu HNSW với `EF_RUNTIME` cao hơn đạt recall cần thiết nhưng p95 tăng quá ngân sách, cần thử các cấu hình khác, giảm kích thước ứng viên, thay đổi chiến lược filter hoặc xem xét FLAT cho một phần truy vấn.
+These numbers are **exercise assumptions**, not default Redis SLOs. If HNSW with higher `EF_RUNTIME` reaches recall targets yet breaches p95 budgets, try tuning parameters, shrinking candidate scopes, adjusting filter strategy, or using FLAT for selective slices.
 
-## 14. Java: encode vector FLOAT32 little-endian đúng định dạng
+## 14. Java: Properly Encoding Little-Endian FLOAT32 Vectors
 
-Với index `ON HASH`, cần gửi **byte[]**, không gửi chuỗi JSON biểu diễn vector. Đoạn Java sau đóng gói mảng `float` thành blob Float32 little-endian:
+With `ON HASH`, send **`byte[]`**, never JSON text representations of vectors. The Java helper below packs a `float[]` into a little-endian Float32 blob:
 
 ```java
 import java.nio.ByteBuffer;
@@ -438,11 +438,11 @@ public final class RedisVectorCodec {
 }
 ```
 
-Đoạn này kiểm tra số chiều và số hữu hạn, nhưng **không xác nhận embedding có đúng phiên bản mô hình hoặc đã chuẩn hóa như chính sách hay chưa**. Với `COSINE`, bổ sung kiểm tra vector có độ lớn phù hợp và tránh toàn số 0 nếu mô hình/engine không cho phép.
+This checks dimensionality and finiteness, yet **does not verify model version or normalization compliance**. For `COSINE`, add magnitude validation and reject all-zero vectors where disallowed by model/engine.
 
-### Lưu vào Hash bằng Lettuce với byte codec
+### Writing to Hash with Lettuce Byte Codec
 
-Ví dụ minh họa cách giữ nguyên payload nhị phân:
+Illustrative snippet preserving binary payloads:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -473,134 +473,134 @@ public class SaveVectorHashExample {
 }
 ```
 
-Mã yêu cầu Lettuce và lớp `RedisVectorCodec` ở trên, chạy trên Redis thử nghiệm; tên key trùng prefix `prod:flat:` của schema FLAT. Chức năng chỉ gửi dữ liệu Hash nhị phân; **nó không tự tạo Search index**, không chạy `FT.SEARCH` và không xác minh kết quả KNN.
+This requires Lettuce and `RedisVectorCodec` above, targeting a test Redis instance; the key matches the FLAT schema prefix `prod:flat:`. It only writes binary Hash data; **it does not create the Search index**, execute `FT.SEARCH`, or verify KNN results.
 
-Khi cần tìm kiếm bằng Java, hãy chọn client hoặc API hỗ trợ các lệnh Search và truyền `query_vec` dưới dạng **binary parameter**, đối chiếu cú pháp `FT.SEARCH` của phiên bản Search đang chạy. Không nối byte nhị phân trực tiếp vào một chuỗi Java rồi đưa qua codec UTF-8.
+When querying from Java, choose a client or API supporting Search commands and pass `query_vec` as a **binary parameter**, matching the `FT.SEARCH` syntax of your Search version. Never concatenate raw binary bytes into a Java String and pass it through a UTF-8 codec.
 
-Trong production, cần TLS, ACL, timeout, quản lý vòng đời connection và client Redis Cluster phù hợp. Nếu người dùng thuộc tenant khác nhau, kiểm tra authorization **trước khi** xây truy vấn và trước khi trả metadata.
+Production requires TLS, ACLs, timeouts, proper connection lifecycle management, and Cluster-compatible clients. For multi-tenant users, check authorization **before** constructing queries and before returning metadata.
 
-## 15. Cập nhật vector, đổi mô hình và bảo trì index
+## 15. Updating Vectors, Switching Models, and Index Maintenance
 
-Hệ thống tìm kiếm vector không chỉ index một lần. Document có thể được thêm, cập nhật, xóa hoặc bị hết hạn.
+Vector search systems are not write-once. Documents are added, edited, deleted, and expired.
 
-### Khi nội dung hoặc embedding thay đổi
+### When Content or Embeddings Change
 
-Nếu tài liệu thay đổi, cần cập nhật embedding một cách nhất quán với metadata. Search index phải được cập nhật theo những thao tác ghi mà engine hỗ trợ; không nên coi một bản ghi đã index là bất biến. HNSW có chi phí duy trì đồ thị, nên cần thử với tỷ lệ update/delete thực tế.
+When a document updates, update its embedding consistently with metadata. The Search index updates on writes supported by the engine; do not treat indexed records as immutable. HNSW incurs graph maintenance costs, so benchmark under realistic update/delete rates.
 
-Tránh quy trình:
-
-```text
-1. Đổi title/metadata
-2. Embedding mới chưa được ghi do lỗi
-3. Search trả title mới nhưng vector cũ
-```
-
-Cần xác định mức nhất quán chấp nhận được. Nếu ứng dụng yêu cầu đồng bộ chặt, có thể ghi payload và embedding cùng một đơn vị thao tác Hash hợp lệ, hoặc giữ `embeddingVersion` và quy trình rebuild/đối soát; kiểm tra lại cơ chế index của deployment.
-
-### Khi nâng phiên bản embedding model
-
-Không sửa `DIM` của vector cũ và mới trong cùng một chỉ mục rồi mong kết quả vẫn có nghĩa. Kể cả hai mô hình cùng 768 chiều, không gian biểu diễn có thể khác nhau hoàn toàn.
-
-Một chiến lược an toàn:
-
-1. Đặt tên model/version và xác định DIM, TYPE, metric cho tập vector mới.
-2. Tạo namespace key/index mới, ví dụ `idx:lessons:emb-v2`.
-3. Backfill vector v2 từ nội dung gốc, theo batch có giới hạn tài nguyên.
-4. Chạy cùng một bộ benchmark để so sánh recall, latency và chất lượng kết quả.
-5. Cutover read traffic theo tỷ lệ kiểm soát, giám sát lỗi và tải.
-6. Chỉ xóa index/vector v1 khi không còn client phụ thuộc và có khả năng rollback đã kiểm chứng.
-
-**Không** coi index vector là source of truth cho nội dung gốc. Nếu dữ liệu embedding phải được tái tạo sau sự cố, cần giữ đầu vào, model version và pipeline xử lý đủ để rebuild.
-
-### TTL, eviction và persistence
-
-TTL của một Redis Hash hoặc JSON key gắn với **cả key**, không phải chỉ vector trong key. Khi key hết hạn/xóa, document không còn là ứng viên hợp lệ của Search sau khi engine xử lý cập nhật tương ứng. Nhưng thời điểm cập nhật cấu trúc index, cơ chế persistence/rebuild và memory release cụ thể phải được kiểm chứng theo Redis version/deployment.
-
-Trên hệ thống cache có thể bị eviction, không nên dựa vào index để bảo đảm dữ liệu tồn tại vĩnh viễn. Cần đánh giá RDB/AOF, replication, failover, khôi phục index và khả năng reindex theo yêu cầu dịch vụ.
-
-### Cluster và phân bố tải
-
-Trên Redis Cluster có Search capability, việc phân phối dữ liệu/index và định tuyến query phụ thuộc kiến trúc Redis Query Engine và deployment, **không thể suy ra đơn giản từ việc mọi key Hash vào một hash slot của Redis**. Cần kiểm tra shard/index coverage, memory per node, fan-out query và khả năng phục hồi. Tránh giả định HNSW tự động làm một index đơn lẻ phân bố đồng đều lên mọi node khi chưa xác minh.
-
-## 16. Quy trình chọn chỉ mục theo từng bước
+Avoid this broken flow:
 
 ```text
-Bắt đầu
-   |
-   v
-Server có Search + VECTOR? --- Không ---> Chọn triển khai hỗ trợ
-   |
-  Có
-   |
-   v
-Định nghĩa DIM / TYPE / METRIC / filter / SLO
-   |
-   v
-Cần exact tuyệt đối? -------- Có -------> Thử FLAT trước
-   |
-  Không
-   |
-   v
-Tập ứng viên thường nhỏ? ---- Có -------> Benchmark FLAT + filter
-   |
-  Không
-   |
-   v
-Tập lớn, QPS cao, ANN chấp nhận được?
-   |
-   v
-Benchmark HNSW với M/EF_CONSTRUCTION/EF_RUNTIME
-   |
-   v
-Đạt recall, p95/p99, RAM, build time?
-   |
-   +---- Không: điều chỉnh, phân vùng, xem lại filter hoặc FLAT
-   |
-   +---- Có: triển khai có giám sát + kế hoạch rebuild
+1. Update title/metadata
+2. New embedding fails to write due to error
+3. Search returns new title paired with stale vector
 ```
 
-**Lựa chọn sơ bộ theo bối cảnh:**
+Define acceptable consistency levels. If strict synchronization is required, write payload and embedding atomically in one Hash command where valid, or track `embeddingVersion` with reconciliation/rebuild processes; verify indexing semantics for your deployment.
 
-| Bối cảnh | Hướng thử nghiệm trước | Điều cần xác minh |
+### Upgrading Embedding Models
+
+Never alter `DIM` or mix old and new vectors inside one index expecting meaningful results. Even when two models share 768 dimensions, their vector spaces differ completely.
+
+Safe migration strategy:
+
+1. Name the model/version and define DIM, TYPE, and metric for the new vector set.
+2. Create a new key namespace and index, e.g., `idx:lessons:emb-v2`.
+3. Backfill v2 vectors from source content in rate-limited batches.
+4. Run the identical benchmark suite comparing recall, latency, and result quality.
+5. Shift read traffic gradually while monitoring errors and load.
+6. Delete v1 index/vectors only after zero clients remain and rollback has been verified.
+
+**Never** treat a vector index as the source of truth for original text. Retain raw content, model version, and pipeline rules needed to rebuild embeddings after failures.
+
+### TTL, Eviction, and Persistence
+
+TTL applies to the **entire** Redis Hash or JSON key, not solely its vector field. Upon expiration/deletion, the document ceases to match Search queries once the engine processes the update. Exact index update timing, persistence/rebuild mechanics, and memory reclamation must be verified against your Redis version/deployment.
+
+In cache systems subject to eviction, never rely on the index for permanent durability. Evaluate RDB/AOF, replication, failover, index recovery, and reindexing plans against service SLAs.
+
+### Cluster and Load Distribution
+
+On Search-capable Redis Clusters, data/index distribution and query routing depend on Redis Query Engine architecture and deployment, **not merely on which hash slot each Hash key lands in**. Verify shard/index coverage, per-node memory, query fan-out, and recovery behavior. Never assume HNSW automatically shards one single index evenly across every node without verification.
+
+## 16. Step-by-Step Index Selection Workflow
+
+```text
+Start
+   |
+   v
+Server has Search + VECTOR? --- No ---> Choose supporting deployment
+   |
+  Yes
+   |
+   v
+Define DIM / TYPE / METRIC / filters / SLO
+   |
+   v
+Need strict exactness? -------- Yes --> Test FLAT first
+   |
+   No
+   |
+   v
+Candidate set usually small? -- Yes --> Benchmark FLAT + filter
+   |
+   No
+   |
+   v
+Large set, high QPS, ANN acceptable?
+   |
+   v
+Benchmark HNSW with M/EF_CONSTRUCTION/EF_RUNTIME
+   |
+   v
+Meets recall, p95/p99, RAM, build time?
+   |
+   +---- No: tune, partition, revisit filters or FLAT
+   |
+   +---- Yes: deploy with monitoring + rebuild plan
+```
+
+**Initial choices by context:**
+
+| Context | Initial Experiment | What to Verify |
 | --- | --- | --- |
-| 2.000–10.000 vector, ít truy vấn | FLAT | Latency đủ tốt; RAM và tốc độ tăng trưởng. |
-| Hàng triệu vector, truy vấn semantic search liên tục | HNSW | Recall@K, p95/p99, graph memory, build/update cost. |
-| Filter `tenantId` chỉ còn 30 vector | FLAT hoặc hybrid exact | Filter index đúng, overhead lập kế hoạch. |
-| Bắt buộc exact theo metric | FLAT | Chất lượng embedding, tie-break và kết quả đủ K. |
-| RAM giới hạn rất chặt | FLAT trước, sau đó đo cả hai | Index memory **thực**, không chỉ raw blob. |
-| Dữ liệu thay đổi liên tục | Benchmark cả FLAT/HNSW dưới tải ghi | Insert/update/delete latency, index consistency. |
-| Model embedding thay đổi thường xuyên | Thiết kế versioned index | Thời gian rebuild, bộ nhớ khi chạy song song v1/v2. |
+| 2,000–10,000 vectors, low QPS | FLAT | Latency sufficient; RAM and growth curve. |
+| Millions of vectors, continuous semantic search | HNSW | Recall@K, p95/p99, graph memory, build/update cost. |
+| `tenantId` filter leaves only ~30 vectors | FLAT or hybrid exact | Proper index filter, planning overhead. |
+| Exact results under metric mandatory | FLAT | Embedding quality, tie-breaks, full K coverage. |
+| Very tight RAM ceiling | FLAT first, then measure both | **Actual** index memory, not just raw blobs. |
+| Heavily mutating dataset | Benchmark both FLAT/HNSW under writes | Insert/update/delete latency, index consistency. |
+| Embedding model changes frequently | Versioned index design | Rebuild duration, dual-index memory for v1+v2. |
 
-Không dùng số lượng vector làm **ngưỡng cứng duy nhất**: DIM, metric, CPU, lọc, kích thước tài liệu và QPS có thể khiến cùng một N cho kết quả khác hẳn.
+Never use vector count as a **single hard cutoff**: DIM, metric, CPU, filters, document size, and QPS can yield drastically different outcomes at the same N.
 
-## 17. Những lỗi thường gặp
+## 17. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách chẩn đoán/khắc phục |
+| Symptom | Cause | Diagnosis / Fix |
 | --- | --- | --- |
-| Redis báo `unknown command FT.CREATE`. | Server không có Search capability hoặc lệnh không được đăng ký. | `COMMAND INFO FT.CREATE`, kiểm tra deployment và ACL. |
-| Tạo index thành công nhưng không có document. | PREFIX sai, key type/field name không khớp, index chưa đồng bộ. | Kiểm tra key, `FT.INFO`, dữ liệu Hash/JSON và tiến trình indexing. |
-| Ghi embedding bằng `"[0.1,0.2]"` rồi index lỗi. | Blob văn bản JSON không phải FLOAT32 binary của HASH. | Encode little-endian và kiểm tra `d × 4` byte. |
-| KNN trả kết quả vô lý. | Sai model version, DIM, metric, chuẩn hóa hoặc decode vector. | Kiểm tra pipeline từ embedding tới truy vấn. |
-| HNSW trả khác FLAT. | ANN không bảo đảm exact hoặc hai index/filter không giống nhau. | Đo recall@K trên cùng tập dữ liệu và metadata. |
-| HNSW tăng RAM đáng kể. | Đồ thị có overhead, M cao, dữ liệu/index nhân đôi. | So sánh index memory, `INFO memory`, thử nhiều M. |
-| HNSW xây dựng quá chậm. | M/EF_CONSTRUCTION cao, tải ghi lớn hoặc CPU thiếu. | Theo dõi build time, CPU và tốc độ nạp. |
-| Tăng EF_RUNTIME nhưng query chậm. | Tìm thêm ứng viên tốn CPU để cải thiện recall. | Đo đường cong recall-latency, không tăng vô hạn. |
-| Filter rất hẹp nhưng HNSW không nhanh. | Hybrid search phải xử lý tập ứng viên/điều kiện lọc. | Benchmark cùng filter bằng FLAT và HNSW. |
-| `KNN 10` chỉ trả 3 kết quả. | Chỉ có ba document thỏa filter hoặc dữ liệu chưa đủ/không hợp lệ. | Kiểm tra số ứng viên thực và phạm vi index. |
-| `SORTBY` cho thứ tự lạ. | Đang sắp trên field khác hoặc diễn giải distance như similarity. | Sắp theo alias distance và kiểm tra metric. |
-| Java query vector lỗi số byte. | Byte order sai, gửi UTF-8, DIM không khớp. | Test round-trip byte và so sánh `expectedDim * 4`. |
-| FT.INFO RAM thấp nhưng Redis RAM cao. | Khác biệt dữ liệu nguồn, index, overhead, memory fragmentation. | Đo cả cấp index và server; không dùng một chỉ số đơn lẻ. |
-| Hết hạn key nhưng ứng dụng vẫn thấy kết quả cũ. | Cập nhật index, cache ứng dụng hoặc read replica chưa thống nhất. | Kiểm tra key gốc, Search endpoint, TTL và cơ chế đồng bộ. |
+| Redis reports `unknown command FT.CREATE`. | Server lacks Search capability or command disabled. | Check `COMMAND INFO FT.CREATE`, deployment, and ACLs. |
+| Index created yet zero docs indexed. | Wrong PREFIX, mismatched key type/field name, sync lag. | Inspect keys, `FT.INFO`, Hash/JSON data, and indexing state. |
+| Writing `"[0.1,0.2]"` triggers index error. | JSON text string is not a HASH FLOAT32 binary blob. | Encode little-endian and verify `d × 4` bytes. |
+| KNN returns nonsensical results. | Wrong model version, DIM, metric, normalization, or vector decoding. | Audit pipeline end-to-end from embedding to query. |
+| HNSW differs from FLAT. | ANN is non-exact or indexes/filters differ. | Measure recall@K over identical dataset and metadata. |
+| HNSW spikes RAM sharply. | Graph overhead, high M, duplicated data/indexes. | Compare index memory, `INFO memory`, test lower M. |
+| HNSW builds too slowly. | High M/EF_CONSTRUCTION, heavy writes, or CPU shortage. | Monitor build time, CPU, and ingest rate. |
+| Raising EF_RUNTIME slows queries. | Exploring more candidates costs CPU for recall gains. | Plot recall-latency curve rather than raising unboundedly. |
+| Very narrow filter yet HNSW isn't fast. | Hybrid search still processes candidate sets/filters. | Benchmark identical filters across FLAT and HNSW. |
+| `KNN 10` returns only 3 results. | Only three docs pass filter or remaining data missing/invalid. | Check valid candidate counts and index scope. |
+| `SORTBY` produces odd ordering. | Sorting wrong field or treating distance as similarity. | Sort ascending by distance alias and check metric. |
+| Java query vector wrong byte count. | Wrong byte order, UTF-8 encoding, DIM mismatch. | Unit test byte round-trips and compare `expectedDim * 4`. |
+| FT.INFO RAM low yet Redis RAM high. | Source data, index, overhead, fragmentation differences. | Measure both index and server levels; never rely on one stat. |
+| Expired key still appears in results. | Index update, app cache, or read replica lag. | Inspect source key, Search endpoint, TTL, and sync flow. |
 
-## 18. Bài thực hành
+## 18. Hands-On Labs
 
-### Bài A — Xây hai index với cùng schema
+### Exercise A — Build Two Indexes with the Same Schema
 
-Trên Redis thử nghiệm có Search VECTOR, chạy hai lệnh `FT.CREATE` trong mục 8. Hãy xác định vì sao FLAT dùng số `6`, HNSW dùng số `10`, và `DIM 3` yêu cầu bao nhiêu byte cho mỗi vector FLOAT32. Nếu muốn đổi `DIM` thành `768`, hãy giải thích phải thay đổi những thành phần nào của index và pipeline Java.
+On a test Redis with Search VECTOR support, run both `FT.CREATE` commands from Section 8. Explain why FLAT uses `6`, HNSW uses `10`, and how many bytes `DIM 3` FLOAT32 requires per vector. If changing `DIM` to `768`, explain which parts of the index and Java pipeline must change.
 
-### Bài B — Nạp vector và tìm kiếm
+### Exercise B — Ingest Vectors and Search
 
-Tạo ba sản phẩm:
+Create three products:
 
 ```text
 prod A: category=database, embedding=[1, 0, 0]
@@ -608,54 +608,54 @@ prod B: category=database, embedding=[0, 1, 0]
 prod C: category=network,  embedding=[0, 0, 1]
 ```
 
-Encode Float32 little-endian và nạp bản sao vào hai namespace FLAT/HNSW. Tìm `KNN 2` với query `[1, 0, 0]` và metric `COSINE`; sau đó thêm filter `category=database`.
+Encode little-endian Float32 and load copies into both FLAT and HNSW namespaces. Query `KNN 2` for `[1, 0, 0]` under `COSINE`; then add filter `category=database`.
 
-Giải thích vì sao `prod A` phải gần query nhất theo metric cosine, còn thứ tự của B và C có thể là một trường hợp hòa khoảng cách trước khi áp dụng filter. Khi chỉ còn hai ứng viên thuộc category database, hãy quan sát kết quả của từng index và đối chiếu distance.
+Explain why `prod A` must rank closest under cosine, while B and C tie in distance prior to filtering. When only two database candidates remain, observe both indexes' outputs and compare distances.
 
-### Bài C — Tính ngân sách bộ nhớ thô
+### Exercise C — Compute Raw Memory Budget
 
-Một dịch vụ có 5 triệu vector, mỗi vector 384 chiều FLOAT32. Tính payload vector:
+A service stores 5 million 384D FLOAT32 vectors. Compute vector payload:
 
 ```text
-5.000.000 × 384 × 4 = 7.680.000.000 byte
-≈ 7,15 GiB payload, chưa có index metadata
+5,000,000 × 384 × 4 = 7,680,000,000 bytes
+≈ 7.15 GiB payload, excluding index metadata
 ```
 
-Giải thích vì sao 8 GiB RAM không phải ngân sách đủ an toàn cho index HNSW trên server đang có dữ liệu Redis khác, replication buffer và headroom. Nêu những số liệu cần đo trước khi chọn instance.
+Explain why 8 GiB RAM is not a safe budget for an HNSW index on a server also holding other Redis data, replication buffers, and headroom. List metrics to measure before sizing the instance.
 
-### Bài D — Benchmark theo filter và recall
+### Exercise D — Benchmark by Filter Selectivity and Recall
 
-Thiết kế bộ benchmark với 100.000 và 1.000.000 vector. Với mỗi quy mô, chọn 1.000 query, K=10 và các mức filter giữ 100%, 10%, 1% và 0,01% document.
+Design a benchmark at 100,000 and 1,000,000 vectors. For each scale, pick 1,000 queries, K=10, and filter tiers keeping 100%, 10%, 1%, and 0.01% of documents.
 
-1. Chạy FLAT làm baseline.
-2. Chạy HNSW với vài tổ hợp `M`/`EF_CONSTRUCTION`; nếu được hỗ trợ, thử nhiều `EF_RUNTIME`.
-3. Tính recall@10 với cùng tập ứng viên cho từng query.
-4. Ghi p50/p95/p99, QPS, memory, build time.
-5. Chọn cấu hình đạt SLO minh họa `recall@10 >= 0,97` và `p95 <= 60 ms` với chi phí thấp nhất phù hợp.
+1. Run FLAT as baseline.
+2. Run HNSW across several `M`/`EF_CONSTRUCTION` pairs; vary `EF_RUNTIME` if supported.
+3. Compute recall@10 against identical candidate sets per query.
+4. Record p50/p95/p99, QPS, memory, and build time.
+5. Select the lowest-cost config meeting illustrative SLOs `recall@10 >= 0.97` and `p95 <= 60 ms`.
 
-Giải thích vì sao không nên chọn HNSW chỉ vì nó thắng về trung bình latency ở những query không lọc.
+Explain why you should not choose HNSW purely because it wins average latency on unfiltered queries.
 
-### Bài E — Nâng cấp embedding model
+### Exercise E — Upgrading the Embedding Model
 
-Một nền tảng học tập chuyển từ embedding model 384 chiều sang model 768 chiều. Hãy thiết kế quy trình tạo index mới, nạp vector, chạy song song, kiểm tra dimension/metric, benchmark recall và chất lượng nội dung, chuyển lưu lượng, rollback và dọn index cũ. Vì sao không thể chỉ đổi `DIM 384` thành `DIM 768` rồi dùng tiếp các vector cũ?
+A learning platform upgrades from a 384D embedding model to a 768D model. Design the workflow for creating a new index, ingesting vectors, running in parallel, validating dimensions/metrics, benchmarking recall and content quality, shifting traffic, rolling back, and retiring the old index. Why can't you just change `DIM 384` to `DIM 768` and keep using old vectors?
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. FLAT và HNSW khác nhau ở cách tìm láng giềng như thế nào?
-2. Vì sao HNSW có thể nhanh hơn nhưng không phải lúc nào cũng trả đúng top-K của FLAT?
-3. `M`, `EF_CONSTRUCTION` và `EF_RUNTIME` ảnh hưởng đến những giai đoạn nào?
-4. Khi filter chỉ còn 50 vector, vì sao cần benchmark FLAT trước khi mặc định dùng HNSW?
-5. `DIM 768` và `TYPE FLOAT32` đòi bao nhiêu byte cho mỗi vector?
-6. Vì sao phải dùng blob nhị phân và đúng byte order khi index HASH?
-7. `FT.CREATE` có chạy trên mọi Redis server thông thường không?
-8. Recall@K đo điều gì, và vì sao recall cao không bảo đảm kết quả ngữ nghĩa tốt?
-9. `DISTANCE_METRIC COSINE` có thể thay trực tiếp cho `L2` mà không đánh giá lại không?
-10. Tại sao `MEMORY USAGE` của một Hash không phản ánh toàn bộ RAM HNSW index?
-11. Vì sao đổi embedding model dù giữ nguyên DIM vẫn cần xem như thay đổi dữ liệu/index quan trọng?
-12. Với hệ thống Redis Cluster nhiều tenant, cần kiểm tra gì về filter, shard/index và quyền truy cập?
+1. How do FLAT and HNSW differ in finding neighbors?
+2. Why is HNSW faster yet not guaranteed to return FLAT's exact top-K?
+3. Which phases do `M`, `EF_CONSTRUCTION`, and `EF_RUNTIME` affect?
+4. When a filter leaves only 50 vectors, why benchmark FLAT before defaulting to HNSW?
+5. How many bytes per vector do `DIM 768` and `TYPE FLOAT32` require?
+6. Why must HASH indexing use binary blobs with exact byte order?
+7. Does `FT.CREATE` work on every plain Redis server?
+8. What does Recall@K measure, and why doesn't high recall guarantee good semantic results?
+9. Can `DISTANCE_METRIC COSINE` swap straight in for `L2` without re-evaluation?
+10. Why does `MEMORY USAGE` of a single Hash fail to capture total HNSW index RAM?
+11. Why does changing embedding models require treating it as a major data/index change even if DIM stays unchanged?
+12. In a multi-tenant Redis Cluster setup, what must be verified regarding filters, shards/indexes, and access controls?
 
-## 19. Kết luận
+## 19. Conclusion
 
-**FLAT** ưu tiên truy vấn KNN chính xác trên tập ứng viên đã xác định, đơn giản và phù hợp làm baseline. **HNSW** ưu tiên tốc độ tìm gần đúng cho tập dữ liệu lớn, nhưng phải trả thêm chi phí bộ nhớ, thời gian xây dựng và công việc tinh chỉnh recall. Lựa chọn tốt phụ thuộc quy mô thực, độ chọn lọc metadata, kiểu embedding, ngân sách tài nguyên và yêu cầu chất lượng.
+**FLAT** prioritizes exact KNN search over the defined candidate set, is simple, and excels as a baseline. **HNSW** prioritizes approximate search speed on large datasets at the cost of extra memory, build overhead, and recall tuning. The right choice depends on actual scale, metadata selectivity, embedding formats, resource budgets, and quality targets.
 
-Đối với dịch vụ Redis/Java, hãy xác nhận server có Search VECTOR, khai báo nhất quán `TYPE`, `DIM`, `DISTANCE_METRIC`, truyền byte vector đúng định dạng, tránh đọc/trả embedding không cần thiết và đặt filter theo tenant an toàn. Dùng **FLAT làm ground truth**, đo **recall@K cùng p95/p99, RAM, build/update time**, rồi mới chọn HNSW hoặc tiếp tục FLAT. Khi dữ liệu và mô hình thay đổi, cần có kế hoạch tạo lại index, kiểm tra dữ liệu nguồn và phục hồi thay vì xem vector index là một cấu trúc vĩnh viễn không cần bảo trì.
+For Redis/Java services, verify server Search VECTOR support, declare `TYPE`, `DIM`, and `DISTANCE_METRIC` consistently, pass properly formatted binary vectors, avoid returning unnecessary embeddings, and enforce safe tenant filters. Use **FLAT as ground truth**, measure **recall@K alongside p95/p99, RAM, and build/update times**, and only then choose HNSW or stay with FLAT. As data and models evolve, maintain plans for index rebuilds, source verification, and recovery rather than treating a vector index as zero-maintenance.

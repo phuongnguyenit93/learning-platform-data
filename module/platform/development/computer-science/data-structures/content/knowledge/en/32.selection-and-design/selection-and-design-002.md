@@ -1,75 +1,75 @@
-# So sánh tra cứu theo chỉ số, khóa, thứ tự, tiền tố và khoảng
+# Comparing Index, Key, Order, Prefix, and Range Lookups
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, ta học cách lựa chọn mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị dựa trên thao tác, bất biến và chi phí thời gian, bộ nhớ. Một câu hỏi thiết kế quan trọng là: **ứng dụng sẽ tìm dữ liệu theo cách nào?** Tìm phần tử thứ 500, tìm bản ghi có mã khách hàng, lấy các khóa nhỏ nhất, gợi ý tên bắt đầu bằng một tiền tố hay lấy mọi bản ghi trong một khoảng giá trị là những truy vấn khác nhau. Chúng không nhất thiết phù hợp với cùng một cấu trúc.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we learn how to choose among arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs based on operations, invariants, and time and memory costs. An important design question is: **how will the application look up data?** Finding the 500th element, locating a record by customer ID, retrieving the smallest keys, suggesting names starting with a prefix, or fetching all records within a value range are distinct queries. They do not necessarily fit the same structure.
 
-Một **chỉ mục** (index) là cấu trúc phụ giúp định vị dữ liệu theo một thuộc tính hoặc cách sắp xếp nhất định. Chỉ mục có thể tăng tốc truy vấn, nhưng cần bộ nhớ và phải được cập nhật khi dữ liệu thay đổi. Chọn đúng chỉ mục bắt đầu từ hình dạng truy vấn, số kết quả cần trả về và tần suất đọc/ghi.
+An **index** is an auxiliary structure that helps locate data by a given attribute or ordering. Indexes can speed up queries, but they consume memory and must be updated when data changes. Choosing the right index starts from the query shape, the number of results to return, and the read/write frequency.
 
-## 1. Nhận diện hình dạng truy vấn
+## 1. Identify the Query Shape
 
-Trước khi chọn cấu trúc dữ liệu, hãy viết truy vấn thành câu hỏi cụ thể. Có năm nhóm thường gặp:
+Before choosing a data structure, write the query out as a concrete question. There are five common groups:
 
-| Kiểu tra cứu | Câu hỏi điển hình | Kết quả mong muốn |
+| Lookup Type | Typical Question | Expected Result |
 |---|---|---|
-| Theo chỉ số | Phần tử ở vị trí `i` là gì? | Một phần tử tại vị trí xác định |
-| Theo khóa | Bản ghi có khóa bằng `k` nằm ở đâu? | Một hoặc một nhóm bản ghi khớp chính xác |
-| Theo thứ tự | Giá trị nhỏ nhất, lớn nhất, kế tiếp hoặc phần tử hạng `r` là gì? | Phần tử theo thứ tự sắp xếp |
-| Theo tiền tố | Những chuỗi nào bắt đầu bằng `pre`? | Một tập kết quả khớp tiền tố |
-| Theo khoảng | Những khóa nằm trong `[a, b)` là gì? | Tất cả kết quả trong một miền |
+| By index | What is the element at position `i`? | One element at a specified position |
+| By key | Where is the record with key equal to `k`? | One record or a group of records matching exactly |
+| By order | What is the minimum, maximum, successor, or `r`-th ranked element? | Elements according to sorted order |
+| By prefix | Which strings start with `pre`? | A result set matching the prefix |
+| By range | Which keys lie within `[a, b)`? | All results within a domain |
 
-Một truy vấn còn có thể kết hợp nhiều điều kiện. Ví dụ, tìm các đơn hàng của khách hàng A có thời gian trong tháng 10 là truy vấn bằng trên `customer_id` kết hợp khoảng trên `created_at`. Truy vấn này khác với tìm mọi đơn hàng có thời gian trong tháng 10 trên toàn hệ thống.
+A query can also combine multiple conditions. For example, finding customer A's orders placed in October is an equality query on `customer_id` combined with a range query on `created_at`. This query differs from finding all October orders across the entire system.
 
-Hãy xác định thêm:
+Clarify further:
 
-- Khóa có duy nhất hay nhiều bản ghi có thể dùng chung một giá trị?
-- Kết quả thường chỉ có một phần tử hay có thể có hàng nghìn phần tử?
-- Dữ liệu có được cập nhật thường xuyên không?
-- Có cần giữ thứ tự khi chèn và xóa không?
-- Dữ liệu nằm trong RAM hay lớn đến mức phải dùng chỉ mục theo page trên bộ nhớ ngoài?
+- Are keys unique, or can multiple records share a single value?
+- Does a query usually return a single element or potentially thousands of elements?
+- Is the data updated frequently?
+- Must order be preserved during insertions and deletions?
+- Does the data fit in RAM, or is it large enough to require a page-based index on external storage?
 
-Các câu trả lời này ảnh hưởng trực tiếp đến lựa chọn cấu trúc.
+These answers directly influence the choice of structure.
 
-## 2. Tra cứu theo chỉ số: mảng và vector
+## 2. Lookup by Index: Arrays and Vectors
 
-Nếu dữ liệu có vị trí xác định và cần truy cập phần tử thứ `i`, mảng là lựa chọn tự nhiên. Các phần tử nằm liên tiếp trong bộ nhớ, nên địa chỉ phần tử được tính trực tiếp từ địa chỉ đầu, chỉ số và kích thước phần tử.
+If data has a well-defined position and you need to access the `i`-th element, an array is a natural choice. Elements sit contiguously in memory, so an element's address is computed directly from the base address, index, and element size.
 
-Với mảng có chỉ số bắt đầu từ 0:
+For a 0-based array:
 
 ~~~text
 address(A[i]) = base + i × element_size
 ~~~
 
-Truy cập theo chỉ số có độ phức tạp thời gian `O(1)`, giả sử chỉ số hợp lệ và phép tính địa chỉ có chi phí hằng số. Mảng cũng thuận lợi cho duyệt tuần tự nhờ tính liên tục bộ nhớ.
+Indexed access has `O(1)` time complexity, assuming the index is valid and address arithmetic takes constant time. Arrays are also favorable for sequential traversal thanks to contiguous memory layout.
 
 ~~~python
 scores = [81, 92, 76, 88, 95]
 
 third_score = scores[2]   # 76
-scores[2] = 79            # cập nhật tại vị trí 2
+scores[2] = 79            # update at position 2
 ~~~
 
-Chi phí chính:
+Primary costs:
 
-| Thao tác | Mảng có dung lượng cố định |
+| Operation | Fixed-Capacity Array |
 |---|---:|
-| Đọc hoặc ghi phần tử theo chỉ số | `O(1)` |
-| Duyệt toàn bộ | `O(n)` |
-| Tìm giá trị chưa sắp xếp | `O(n)` |
-| Chèn vào giữa | `O(n)` do phải dịch phần tử |
-| Xóa ở giữa | `O(n)` do phải dịch phần tử |
+| Read or write element by index | `O(1)` |
+| Full traversal | `O(n)` |
+| Unsorted value search | `O(n)` |
+| Insert in the middle | `O(n)` due to shifting elements |
+| Delete in the middle | `O(n)` due to shifting elements |
 
-Mảng phù hợp khi chỉ số là một phần của mô hình dữ liệu, chẳng hạn ngày trong tháng, mã ô trong lưới hoặc vị trí trong một dãy. Nếu vị trí không ổn định vì thường xuyên chèn và xóa ở giữa, mảng có thể không phải lựa chọn phù hợp.
+Arrays fit when the index is part of the data model, such as day of the month, grid cell ID, or position in a sequence. If positions are unstable due to frequent insertions and deletions in the middle, an array may not be the right choice.
 
-### Chỉ số trực tiếp và miền khóa thưa
+### Direct Indexing and Sparse Key Domains
 
-Đôi khi ta có thể dùng chính khóa nguyên làm chỉ số mảng. Ví dụ, nếu mã thiết bị nằm trong đoạn từ 0 đến 999.999, một mảng có một triệu ô có thể ánh xạ trực tiếp mã sang bản ghi.
+Sometimes an integer key itself can serve as an array index. For example, if device IDs fall in the range 0 to 999,999, an array of one million slots can map IDs directly to records.
 
-Cách này chỉ hiệu quả khi miền khóa đủ nhỏ và tương đối dày. Nếu chỉ có 1.000 thiết bị nhưng mã có thể nằm trong miền từ 0 đến 10 tỷ, một mảng trực tiếp sẽ lãng phí bộ nhớ.
+This approach is efficient only when the key domain is sufficiently small and relatively dense. If there are only 1,000 devices but IDs can range from 0 to 10 billion, a direct array wastes memory.
 
-Với miền thưa, có thể dùng hash map để ánh xạ khóa sang vị trí hoặc dùng **coordinate compression**: sắp xếp các khóa xuất hiện, gán cho mỗi khóa một chỉ số liên tiếp rồi lưu dữ liệu trong mảng. Coordinate compression tiết kiệm vùng chỉ số, nhưng cần giữ ánh xạ giữa khóa gốc và chỉ số đã nén; khi tập khóa thay đổi, việc nén có thể phải xây dựng lại hoặc dùng cấu trúc hỗ trợ cập nhật.
+For sparse domains, you can use a hash map to map keys to positions or use **coordinate compression**: sort the keys that actually appear, assign each key a consecutive index, and store the data in an array. Coordinate compression saves index space, but requires maintaining the mapping between original keys and compressed indices; when the key set changes, the compression may need to be rebuilt or handled with an update-friendly structure.
 
-## 3. Tra cứu theo khóa chính xác: bảng băm
+## 3. Exact-Key Lookup: Hash Tables
 
-Khi truy vấn hỏi “bản ghi có khóa bằng `k` ở đâu?”, bảng băm thường là lựa chọn tốt. Hàm băm chuyển khóa thành vị trí hoặc nhóm vị trí trong bảng. Cấu trúc xử lý va chạm bằng chaining, open addressing hoặc một chiến lược tương tự.
+When a query asks “where is the record with key equal to `k`?”, a hash table is usually a good choice. A hash function converts the key into a position or group of positions in the table. The structure handles collisions via chaining, open addressing, or a similar strategy.
 
 ~~~python
 users_by_id = {
@@ -81,27 +81,27 @@ users_by_id = {
 user = users_by_id.get(2088)
 ~~~
 
-Với hàm băm tốt và hệ số tải được kiểm soát, tìm kiếm, chèn và xóa có chi phí kỳ vọng `O(1)`. Trường hợp xấu có thể là `O(n)` nếu nhiều khóa va chạm hoặc bảng suy giảm chất lượng.
+With a good hash function and a controlled load factor, lookup, insertion, and deletion have `O(1)` expected cost. The worst case can be `O(n)` if many keys collide or the table degrades.
 
-Bảng băm có một số đặc điểm:
+Hash tables have several characteristics:
 
-- Không duy trì thứ tự tự nhiên của khóa.
-- Rất phù hợp với so khớp chính xác.
-- Không hỗ trợ hiệu quả truy vấn “nhỏ hơn”, “lớn hơn” hoặc “nằm giữa hai giá trị”.
-- Cần xử lý va chạm, thay đổi kích thước và phân bố khóa.
-- Có thể cần bộ nhớ phụ cho bucket, metadata hoặc vùng trống.
+- They do not preserve the natural ordering of keys.
+- They are well suited for exact matching.
+- They do not efficiently support “less than”, “greater than”, or “between two values” queries.
+- They require collision handling, resizing, and attention to key distribution.
+- They may need extra memory for buckets, metadata, or empty slots.
 
-Một bất biến quan trọng là hai khóa bằng nhau theo quy tắc so sánh phải có cùng giá trị băm. Nếu khóa có thể thay đổi sau khi được đưa vào bảng, vị trí lưu có thể không còn đúng. Vì vậy, khóa thường nên bất biến trong thời gian nằm trong hash map.
+An important invariant is that two keys that are equal under the equality rule must have the same hash value. If a key can mutate after being inserted into the table, its stored position may no longer be valid. Therefore, keys should generally remain immutable while stored in a hash map.
 
-Bảng băm có thể ánh xạ một khóa đến một bản ghi hoặc đến danh sách bản ghi. Nếu khóa không duy nhất, giá trị của chỉ mục có thể là tập hợp ID thay vì một ID đơn lẻ.
+A hash table can map a key to a single record or to a list of records. If keys are not unique, the index value can be a collection of IDs rather than a single ID.
 
-## 4. Tra cứu theo thứ tự: mảng đã sắp xếp và cây tìm kiếm
+## 4. Ordered Lookup: Sorted Arrays and Search Trees
 
-Khi ứng dụng cần lấy min/max, tìm phần tử kế tiếp, tìm khóa lớn hơn một giá trị hoặc duyệt dữ liệu theo thứ tự, cấu trúc phải duy trì quan hệ thứ tự.
+When an application needs min/max, successor, keys greater than a value, or ordered iteration, the structure must maintain an ordering relation.
 
-### Mảng đã sắp xếp
+### Sorted Arrays
 
-Nếu dữ liệu đã được sắp xếp theo khóa, tìm kiếm chính xác có thể dùng binary search trong `O(log n)` phép so sánh. Tìm vị trí đầu tiên không nhỏ hơn `x` (lower bound) cũng có thể thực hiện trong `O(log n)`.
+If data is already sorted by key, exact search can use binary search in `O(log n)` comparisons. Finding the first position not less than `x` (lower bound) can also be performed in `O(log n)`.
 
 ~~~python
 from bisect import bisect_left
@@ -112,55 +112,55 @@ i = bisect_left(values, 21)
 found = i < len(values) and values[i] == 21
 ~~~
 
-Mảng đã sắp xếp có ưu điểm là gọn và duyệt tuần tự tốt. Tuy nhiên, chèn hoặc xóa một phần tử ở giữa thường cần dịch `O(n)` phần tử. Nếu dữ liệu ít thay đổi và có nhiều truy vấn đọc, đây có thể là lựa chọn hiệu quả.
+Sorted arrays have the advantage of compactness and good sequential traversal. However, inserting or deleting an element in the middle generally requires shifting `O(n)` elements. If data changes infrequently and read queries dominate, this can be an effective choice.
 
-### Cây tìm kiếm cân bằng
+### Balanced Search Trees
 
-Cây tìm kiếm nhị phân giữ bất biến: khóa ở cây con trái nhỏ hơn khóa nút, khóa ở cây con phải lớn hơn khóa nút (hoặc theo quy tắc xử lý khóa trùng đã định nghĩa). Nếu cây được cân bằng, chiều cao là `O(log n)`.
+A binary search tree preserves the invariant: keys in the left subtree are smaller than the node's key, and keys in the right subtree are larger than the node's key (or follow a defined duplicate-key rule). If the tree is balanced, its height is `O(log n)`.
 
-Với AVL tree hoặc red-black tree, các thao tác tìm kiếm, chèn, xóa có độ phức tạp `O(log n)` trong trường hợp xấu. Duyệt inorder trả về các khóa theo thứ tự trong `O(n)` tổng thời gian.
+With an AVL tree or red-black tree, search, insertion, and deletion have `O(log n)` worst-case complexity. An inorder traversal returns keys in sorted order in `O(n)` total time.
 
-Cây cân bằng phù hợp khi ứng dụng cần đồng thời:
+Balanced trees fit when an application simultaneously needs:
 
-- Tra cứu chính xác.
-- Tìm predecessor hoặc successor.
-- Lấy min/max.
-- Duyệt theo thứ tự.
-- Truy vấn khoảng.
+- Exact lookup.
+- Predecessor or successor lookup.
+- Min/max retrieval.
+- Ordered traversal.
+- Range queries.
 
-Đổi lại, mỗi node cần con trỏ và metadata cân bằng; cấp phát node có thể phân tán trong bộ nhớ, làm giảm tính cục bộ cache so với mảng.
+In return, each node requires pointers and balancing metadata; node allocations can be scattered in memory, reducing cache locality compared to arrays.
 
-### Cây B và B+ khi dữ liệu lớn
+### B-Trees and B+ Trees for Large Datasets
 
-Nếu dữ liệu nằm trên đĩa hoặc SSD, cây B/B+ tổ chức nhiều khóa trong một page và có nhiều nhánh. Fan-out lớn làm giảm số page phải đọc. Cây B+ thường liên kết các node lá để quét khoảng theo thứ tự hiệu quả.
+If data resides on disk or SSD, B/B+ trees pack many keys per page and have high fan-out. Large fan-out reduces the number of pages that must be read. B+ trees typically link leaf nodes together for efficient ordered range scans.
 
-Trong mô hình ngoài bộ nhớ, tìm kiếm theo khóa hoặc theo thứ tự trong cây B+ thường cần `O(log_B n)` I/O, với `B` biểu thị số phần tử hoặc số nhánh tỷ lệ với sức chứa của một page theo quy ước mô hình. Khi quét `k` kết quả liên tiếp, chi phí gần `O(log_B n + k/B)` I/O nếu các bản ghi nằm liên tục trong các page lá.
+In external-memory models, key or ordered lookup in a B+ tree typically takes `O(log_B n)` I/Os, where `B` represents the number of items or branching factor proportional to page capacity by model convention. Scanning `k` consecutive results costs roughly `O(log_B n + k/B)` I/Os if records lie contiguously within leaf pages.
 
-## 5. Tra cứu theo thứ tự còn gồm những thao tác nào?
+## 5. What Other Operations Are Included in Ordered Lookups?
 
-“Tra cứu theo thứ tự” không chỉ là sắp xếp toàn bộ dữ liệu. Nó có thể bao gồm nhiều câu hỏi khác nhau:
+“Ordered lookup” is not just about sorting an entire dataset. It can encompass several distinct questions:
 
-| Truy vấn | Cấu trúc hỗ trợ phù hợp |
+| Query | Suitable Supporting Structures |
 |---|---|
-| Phần tử nhỏ nhất/lớn nhất | Mảng đã sắp xếp, cây cân bằng, heap cho một đầu ưu tiên |
-| Khóa kế tiếp sau `x` | Cây tìm kiếm có thứ tự, lower bound trên mảng đã sắp xếp |
-| Khóa ngay trước `x` | Cây tìm kiếm có thứ tự, predecessor trên mảng |
-| Lấy phần tử hạng `r` | Mảng đã sắp xếp; cây có lưu kích thước cây con |
-| Duyệt toàn bộ theo thứ tự | Mảng đã sắp xếp hoặc inorder traversal của cây |
+| Minimum / maximum element | Sorted array, balanced tree, heap for one priority end |
+| Next key after `x` | Ordered search tree, lower bound on a sorted array |
+| Key immediately before `x` | Ordered search tree, predecessor on an array |
+| Retrieve `r`-th ranked element | Sorted array; tree storing subtree sizes |
+| Full ordered traversal | Sorted array or inorder tree traversal |
 
-Heap cần được phân biệt với cây tìm kiếm có thứ tự. Min-heap bảo đảm phần tử nhỏ nhất nằm ở gốc, nhưng các phần tử còn lại không được sắp xếp toàn phần. Vì vậy, heap hỗ trợ lấy min hiệu quả (`O(1)` xem min, `O(log n)` xóa min) nhưng không tự hỗ trợ tìm khóa tùy ý hoặc duyệt theo thứ tự mà không lấy dần các phần tử.
+A heap must be distinguished from an ordered search tree. A min-heap guarantees the smallest element sits at the root, but the remaining elements are not totally ordered. Therefore, a heap supports efficient min retrieval (`O(1)` peek min, `O(log n)` delete min) without natively supporting arbitrary key search or ordered traversal without progressively extracting elements.
 
-Nếu cần truy vấn hạng `r` trong cây cân bằng, có thể lưu thêm kích thước mỗi cây con. Sau mỗi lần chèn/xóa và quay cân bằng, cập nhật metadata này. Khi đó có thể tìm phần tử hạng `r` trong `O(log n)` với cây được cân bằng và metadata chính xác. Đây là ví dụ về **augmented data structure**: thêm thông tin phụ để hỗ trợ một kiểu truy vấn.
+If `r`-th rank queries are needed in a balanced tree, you can store the size of each subtree. After each insertion/deletion and rotation, update this metadata. You can then find the `r`-th ranked element in `O(log n)` given a balanced tree and accurate metadata. This is an example of an **augmented data structure**: adding auxiliary information to support a specific query type.
 
-## 6. Tra cứu theo tiền tố: trie và chuỗi đã sắp xếp
+## 6. Prefix Lookup: Tries and Sorted Strings
 
-Truy vấn tiền tố thường xuất hiện trong tìm kiếm tên, gợi ý lệnh, từ điển, URL hoặc mã phân cấp. Câu hỏi là “tất cả khóa bắt đầu bằng chuỗi `pre` là gì?”
+Prefix queries commonly appear in name search, command autocomplete, dictionaries, URLs, or hierarchical codes. The question is “what are all the keys starting with the string `pre`?”
 
 ### Trie
 
-Trie (prefix tree) lưu từng ký tự hoặc đơn vị ký tự trên đường đi từ gốc. Các khóa có chung tiền tố chia sẻ cùng một đoạn đường đi.
+A trie (prefix tree) stores each character or character unit along paths from the root. Keys sharing a prefix share the same path segment.
 
-Ví dụ, các từ `car`, `cart`, `cat` chia sẻ một phần nhánh đầu:
+For example, the words `car`, `cart`, `cat` share part of the initial branch:
 
 ~~~text
 (root)
@@ -174,62 +174,62 @@ r   t
 t
 ~~~
 
-Để tìm nút tương ứng với tiền tố dài `L`, trie cần đi qua tối đa `L` bước, tức `O(L)` thời gian theo số ký tự/đơn vị ký tự. Sau đó, duyệt toàn bộ cây con để liệt kê `k` kết quả có chi phí phụ thuộc số node cần thăm và kích thước kết quả; thường mô tả là `O(L + output)` khi cấu trúc con và danh sách kết quả được tổ chức phù hợp.
+To reach the node corresponding to a prefix of length `L`, a trie traverses at most `L` steps, i.e., `O(L)` time in terms of characters/character units. Then, traversing the entire subtree to list `k` results has cost depending on the number of visited nodes and output size; often described as `O(L + output)` when child structures and result lists are organized appropriately.
 
-Trie hữu ích khi có nhiều truy vấn tiền tố và cần gợi ý nhanh. Nhược điểm là có thể tốn nhiều bộ nhớ cho các node và con trỏ. Radix tree hoặc compressed trie gộp các đoạn chỉ có một nhánh để giảm số node.
+Tries are useful when prefix queries are frequent and fast suggestions are needed. A drawback is potentially high memory usage for nodes and pointers. A radix tree or compressed trie merges single-child chains to reduce node count.
 
-### Danh sách chuỗi đã sắp xếp
+### Sorted List of Strings
 
-Một cách khác là sắp xếp chuỗi theo thứ tự từ điển. Dùng binary search để tìm vị trí đầu tiên có thể bắt đầu bằng tiền tố, sau đó quét đến khi chuỗi không còn khớp.
+Another approach is sorting strings lexicographically. Use binary search to find the first position that could start with the prefix, then scan until strings no longer match.
 
-Cách này tiết kiệm metadata hơn trie và hỗ trợ duyệt kết quả theo thứ tự. Tuy nhiên, chèn/xóa có thể tốn `O(n)` nếu dùng mảng; với cây có thứ tự, cập nhật tốt hơn nhưng mỗi node có chi phí riêng.
+This approach saves metadata compared to a trie and supports ordered output. However, insertions/deletions can cost `O(n)` if using an array; with an ordered tree, updates are better, though each node has its own overhead.
 
-Cần quy định rõ cách so sánh chuỗi: phân biệt hoa/thường hay không, chuẩn hóa Unicode ra sao, xử lý dấu tiếng Việt, dấu kết hợp và locale thế nào. Nếu dữ liệu ghi chỉ mục theo một quy tắc nhưng truy vấn dùng quy tắc khác, kết quả tiền tố có thể sai hoặc bỏ sót.
+String comparison rules must be clearly defined: case sensitivity, Unicode normalization, Vietnamese diacritics, combining marks, and locale handling. If data is indexed under one rule while queries use another, prefix results can be wrong or missing.
 
-## 7. Tra cứu theo khoảng: lower bound, cây có thứ tự và B+ tree
+## 7. Range Lookup: Lower Bound, Ordered Trees, and B+ Trees
 
-Truy vấn khoảng lấy các khóa nằm giữa hai biên. Ví dụ:
+Range queries retrieve keys lying between two bounds. For example:
 
-- Đơn hàng có thời gian từ 01/10 đến trước 01/11.
-- Sản phẩm có giá từ 100.000 đến 500.000.
-- Sinh viên có điểm từ 8 đến 10.
-- Các sự kiện có ID trong một đoạn xác định.
+- Orders timestamped from Oct 01 to before Nov 01.
+- Products priced from 100,000 to 500,000.
+- Students with scores from 8 to 10.
+- Events with IDs within a specified interval.
 
-Với mảng đã sắp xếp, tìm lower bound của `a`, sau đó quét đến khi khóa không còn thỏa biên trên `b`. Nếu có `k` kết quả, chi phí thường là:
+With a sorted array, find the lower bound of `a`, then scan until keys no longer satisfy the upper bound `b`. If there are `k` results, the cost is typically:
 
 ~~~text
 O(log n + k)
 ~~~
 
-Phần `O(log n)` tìm điểm bắt đầu; phần `O(k)` đọc các kết quả. Nếu cần lấy tất cả kết quả, chi phí đầu ra là không thể tránh.
+The `O(log n)` part locates the starting point; the `O(k)` part reads the results. If all results must be returned, the output cost is unavoidable.
 
-Với cây tìm kiếm cân bằng, có thể tìm vị trí bắt đầu trong `O(log n)` rồi duyệt successor qua các node phù hợp, tổng cộng `O(log n + k)`. Với B+ tree trên bộ nhớ ngoài, các node lá liên kết giúp quét các page kết quả liên tiếp.
+With a balanced search tree, you can locate the start in `O(log n)` and then traverse successors through matching nodes, totaling `O(log n + k)`. With a B+ tree on external storage, linked leaf nodes help scan consecutive result pages.
 
-Bảng băm không phù hợp trực tiếp với truy vấn khoảng vì hash phân tán các khóa theo vị trí băm, làm mất quan hệ thứ tự. Có thể dùng thêm chỉ mục có thứ tự hoặc quét toàn bộ bảng, nhưng đó là một chiến lược khác với việc tra cứu khoảng trực tiếp.
+Hash tables do not directly support range queries because hashing scatters keys across hash positions, losing ordering relationships. You can add an ordered index or scan the entire table, though that is a different strategy from direct range lookup.
 
-### Chọn quy ước biên
+### Choosing Boundary Conventions
 
-Nên định nghĩa rõ khoảng đóng hay mở:
+Clearly define whether intervals are closed or open:
 
-- `[a, b]`: lấy cả hai biên.
-- `[a, b)`: lấy `a`, không lấy `b`.
-- `(a, b]`: không lấy `a`, lấy `b`.
-- `(a, b)`: không lấy cả hai biên.
+- `[a, b]`: includes both endpoints.
+- `[a, b)`: includes `a`, excludes `b`.
+- `(a, b]`: excludes `a`, includes `b`.
+- `(a, b)`: excludes both endpoints.
 
-Khoảng nửa mở `[a, b)` thường thuận tiện khi chia thời gian thành các khoảng liên tiếp vì hai khoảng `[a, b)` và `[b, c)` không bị trùng tại `b`.
+Half-open intervals `[a, b)` are often convenient when partitioning time into consecutive intervals because `[a, b)` and `[b, c)` do not overlap at `b`.
 
-Nếu khóa là thời gian, dùng khoảng nửa mở cũng tránh một số lỗi do độ chính xác mili giây, micro giây hoặc nano giây. Hãy thống nhất múi giờ và cách chuẩn hóa thời gian trước khi lập chỉ mục.
+When keys are timestamps, using half-open intervals also avoids issues caused by millisecond, microsecond, or nanosecond precision. Standardize time zones and timestamp normalization before indexing.
 
-## 8. Chỉ mục ghép nhiều trường
+## 8. Multi-Field Composite Indexes
 
-Nhiều truy vấn kết hợp nhiều điều kiện. Ví dụ bảng đơn hàng có các trường:
+Many queries combine multiple conditions. For instance, an orders table has the fields:
 
 - `customer_id`
 - `created_at`
 - `status`
 - `total`
 
-Một chỉ mục ghép trên `(customer_id, created_at)` có thể hỗ trợ truy vấn:
+A composite index on `(customer_id, created_at)` can support the query:
 
 ~~~sql
 SELECT *
@@ -240,123 +240,123 @@ WHERE customer_id = 42
 ORDER BY created_at;
 ~~~
 
-Với B-tree, thứ tự các cột trong chỉ mục rất quan trọng. Chỉ mục `(customer_id, created_at)` thường hỗ trợ tốt điều kiện bằng trên `customer_id`, sau đó là điều kiện khoảng trên `created_at`. Nó thường không hỗ trợ hiệu quả truy vấn chỉ lọc theo `created_at` vì các giá trị thời gian được nhóm bên trong từng khách hàng.
+In a B-tree, the order of columns in the index matters greatly. The index `(customer_id, created_at)` typically supports an equality condition on `customer_id` followed by a range condition on `created_at`. It usually does not efficiently support a query filtering only on `created_at`, because timestamps are grouped inside each customer.
 
-Đây thường được gọi là quy tắc **leftmost prefix**: truy vấn có thể tận dụng các cột đầu của chỉ mục ghép theo thứ tự, với điều kiện và kiểu truy vấn phù hợp. Khi đã dùng điều kiện khoảng trên một cột, khả năng tận dụng các cột phía sau cho việc định vị phạm vi có thể bị hạn chế; chúng vẫn có thể giúp lọc hoặc trả kết quả mà không cần đọc bản ghi gốc.
+This is commonly called the **leftmost prefix** rule: a query can leverage leading columns of a composite index in order, given matching conditions and query types. Once a range condition is applied on a column, the ability to use subsequent columns for range positioning can be limited; they may still help filter or return values without reading the base record.
 
-Với hash index ghép, thường cần cung cấp toàn bộ tổ hợp khóa để tìm chính xác hiệu quả. Hash index không tự tạo thứ tự theo từng thành phần.
+With a composite hash index, you generally must supply the entire key combination for efficient exact lookup. A hash index does not naturally create ordering per component.
 
-Khi thiết kế chỉ mục ghép, hãy cân nhắc:
+When designing a composite index, consider:
 
-1. Cột nào thường có điều kiện bằng?
-2. Cột nào thường có điều kiện khoảng hoặc sắp xếp?
-3. Truy vấn có cần lấy các trường bổ sung không?
-4. Tổ hợp khóa có đủ chọn lọc để giảm số bản ghi phải đọc không?
-5. Các truy vấn khác có thể tái sử dụng phần đầu của chỉ mục không?
+1. Which column commonly has equality conditions?
+2. Which column commonly has range or sorting conditions?
+3. Does the query need to retrieve additional fields?
+4. Is the key combination selective enough to reduce the number of records read?
+5. Can other queries reuse the leading prefix of the index?
 
-## 9. Chỉ mục phụ, chỉ mục phủ và chi phí lưu trữ
+## 9. Secondary Indexes, Covering Indexes, and Storage Cost
 
-Một cấu trúc dữ liệu có thể được tổ chức theo một khóa chính nhưng ứng dụng lại cần tra cứu theo nhiều thuộc tính. Khi đó, ta có thể xây dựng các **chỉ mục phụ** (secondary indexes).
+A data structure may be organized by a primary key, while the application needs to look up records by multiple attributes. In that case, you can build **secondary indexes**.
 
-Ví dụ, dữ liệu người dùng được lưu theo `user_id`, nhưng ứng dụng cần tìm theo email và theo tên. Có thể tạo:
+For example, user data is stored by `user_id`, yet the application needs to search by email and by name. You can create:
 
-- `user_id -> bản ghi`
+- `user_id -> record`
 - `email -> user_id`
-- `name -> danh sách user_id` hoặc chỉ mục có thứ tự theo tên
+- `name -> list of user_ids` or an ordered index on name
 
-Mỗi chỉ mục phụ cần lưu thông tin để quay lại bản ghi gốc, thường là ID hoặc con trỏ/địa chỉ logic. Nếu có nhiều chỉ mục, một lần cập nhật bản ghi có thể phải sửa nhiều cấu trúc.
+Each secondary index must store information pointing back to the base record, usually an ID or logical pointer/address. If there are many indexes, updating a single record may require modifying multiple structures.
 
-**Chỉ mục phủ** (covering index) chứa đủ các trường cần cho một truy vấn để không phải đọc bản ghi gốc. Ví dụ, chỉ mục theo `(customer_id, created_at)` có thể kèm `status` nếu truy vấn chỉ cần hai trường khóa và trạng thái. Chỉ mục phủ giúp giảm truy cập dữ liệu gốc, nhưng làm chỉ mục lớn hơn, tốn bộ nhớ và tăng chi phí cập nhật.
+A **covering index** includes enough fields needed for a query so that reading the base record is unnecessary. For example, an index on `(customer_id, created_at)` can include `status` if the query only needs the two key fields and status. Covering indexes reduce base-data accesses, but make the index larger, consume more memory, and increase update cost.
 
-Một chỉ mục không miễn phí. Hãy tính:
+An index is not free. Account for:
 
-- Dung lượng các khóa và con trỏ/ID.
-- Metadata cân bằng hoặc bucket.
-- Chi phí duy trì khi chèn, xóa và sửa khóa.
-- Số lần truy cập bổ sung khi chỉ mục trỏ đến bản ghi nằm ở nơi khác.
-- Chi phí tái tạo hoặc compact chỉ mục khi dữ liệu thay đổi.
+- Space for keys and pointers/IDs.
+- Balancing or bucket metadata.
+- Maintenance cost on inserts, deletes, and key updates.
+- Additional accesses when the index points to records stored elsewhere.
+- Cost of rebuilding or compacting the index as data changes.
 
-Nếu truy vấn chỉ xảy ra rất hiếm, một lần quét `O(n)` có thể rẻ hơn việc duy trì thêm chỉ mục cho mọi lần ghi.
+If a query occurs very rarely, an `O(n)` scan may be cheaper than maintaining an extra index on every write.
 
-## 10. So sánh nhanh các lựa chọn
+## 10. Quick Comparison of Options
 
-Bảng sau giả sử `n` là số phần tử, `L` là độ dài khóa/tiền tố, `k` là số kết quả trong truy vấn và cấu trúc được triển khai với các bất biến phù hợp.
+The following table assumes `n` is the number of elements, `L` is the key/prefix length, `k` is the number of query results, and structures are implemented with their proper invariants.
 
-| Cấu trúc | Truy vấn mạnh | Tìm kiếm | Cập nhật điển hình | Điểm cần cân nhắc |
+| Structure | Strongest Queries | Search | Typical Updates | Considerations |
 |---|---|---:|---:|---|
-| Mảng trực tiếp | Theo chỉ số hoặc khóa nguyên miền dày | `O(1)` | `O(1)` tại vị trí | Tốn bộ nhớ nếu miền thưa |
-| Mảng chưa sắp xếp | Quét, duyệt | `O(n)` | Thêm cuối `O(1)` khấu hao | Không có chỉ mục tìm nhanh |
-| Mảng đã sắp xếp | Theo thứ tự, khoảng | `O(log n)` để định vị | Chèn/xóa giữa `O(n)` | Đọc tốt, cập nhật giữa đắt |
-| Hash table | Khóa chính xác | `O(1)` kỳ vọng, `O(n)` xấu | `O(1)` kỳ vọng, có resize | Không hỗ trợ thứ tự/khoảng tự nhiên |
-| Cây cân bằng | Khóa, thứ tự, khoảng | `O(log n)` | `O(log n)` | Node và metadata tốn bộ nhớ |
-| Trie | Tiền tố | `O(L)` để định vị tiền tố | Phụ thuộc độ dài khóa | Nhanh theo ký tự, có thể tốn nhiều node |
-| B+ tree | Khóa, thứ tự, khoảng trên dữ liệu lớn | `O(log_B n)` I/O | `O(log_B n)` I/O điển hình, có split/merge | Tối ưu page và quét khoảng |
-| Heap | Lấy min/max ưu tiên | `O(1)` xem gốc; `O(log n)` lấy/xóa gốc | `O(log n)` chèn | Không thay thế cây tìm kiếm có thứ tự |
+| Direct array | By index or dense integer domain | `O(1)` | `O(1)` in place | Wastes memory if domain is sparse |
+| Unsorted array | Scan, iterate | `O(n)` | Append `O(1)` amortized | No fast search index |
+| Sorted array | Ordered, range | `O(log n)` to locate | Middle insert/delete `O(n)` | Good reads, expensive middle updates |
+| Hash table | Exact key | `O(1)` expected, `O(n)` worst | `O(1)` expected, with resize | No native order/range support |
+| Balanced tree | Key, order, range | `O(log n)` | `O(log n)` | Nodes and metadata consume memory |
+| Trie | Prefix | `O(L)` to locate prefix | Depends on key length | Fast per character, can use many nodes |
+| B+ tree | Key, order, range on large data | `O(log_B n)` I/O | `O(log_B n)` I/O typical, with split/merge | Optimized for pages and range scans |
+| Heap | Priority min/max retrieval | `O(1)` peek root; `O(log n)` pop/delete root | `O(log n)` insert | Does not replace an ordered search tree |
 
-Không nên đọc bảng như một cuộc thi chỉ chọn cấu trúc có độ phức tạp nhỏ nhất. `O(1)` kỳ vọng của hash table không có nghĩa nó luôn nhanh hơn mảng; chi phí băm chuỗi, cache miss, phân bố khóa và dung lượng metadata đều có thể ảnh hưởng kết quả.
+Do not read the table as a contest to simply pick the structure with the smallest complexity. A hash table's expected `O(1)` does not mean it is always faster than an array; string hashing costs, cache misses, key distribution, and metadata size can all affect the outcome.
 
-## 11. Ví dụ thiết kế chỉ mục cho danh mục sản phẩm
+## 11. Example Index Design for a Product Catalog
 
-Giả sử một cửa hàng có một triệu sản phẩm. Mỗi sản phẩm có:
+Suppose a store has one million products. Each product has:
 
-- `product_id`: mã duy nhất.
-- `sku`: mã hàng duy nhất.
-- `name`: tên sản phẩm.
-- `price`: giá.
-- `category_id`: mã danh mục.
+- `product_id`: unique ID.
+- `sku`: unique stock-keeping unit.
+- `name`: product name.
+- `price`: price.
+- `category_id`: category ID.
 
-Ứng dụng có các truy vấn:
+The application runs these queries:
 
-1. Mở trang chi tiết bằng `product_id`.
-2. Tra cứu mã hàng `sku`.
-3. Liệt kê sản phẩm theo giá tăng dần.
-4. Gợi ý sản phẩm có tên bắt đầu bằng “máy tính”.
-5. Lấy sản phẩm trong một khoảng giá của một danh mục.
+1. Open the detail page by `product_id`.
+2. Look up SKU code `sku`.
+3. List products in ascending price order.
+4. Suggest products whose names start with “máy tính”.
+5. Fetch products within a price range of a category.
 
-Một thiết kế có thể là:
+One possible design is:
 
-| Truy vấn | Chỉ mục đề xuất | Lý do |
+| Query | Suggested Index | Reason |
 |---|---|---|
-| `product_id = ?` | Hash map hoặc mảng trực tiếp nếu ID dày | Tra cứu khóa chính xác |
-| `sku = ?` | Hash map | Khóa duy nhất, không cần thứ tự |
-| `ORDER BY price` | B-tree/B+ tree hoặc mảng đã sắp xếp | Duyệt theo thứ tự |
-| `name starts with ?` | Trie hoặc chỉ mục tên có thứ tự | Tìm theo tiền tố |
-| `category_id = ? AND price in range` | Chỉ mục ghép `(category_id, price)` | Bằng trên danh mục, khoảng trên giá |
+| `product_id = ?` | Hash map or direct array if IDs are dense | Exact-key lookup |
+| `sku = ?` | Hash map | Unique key, no ordering needed |
+| `ORDER BY price` | B-tree/B+ tree or sorted array | Ordered traversal |
+| `name starts with ?` | Trie or ordered name index | Prefix search |
+| `category_id = ? AND price in range` | Composite index `(category_id, price)` | Equality on category, range on price |
 
-Nếu dữ liệu ít cập nhật, mảng đã sắp xếp theo giá có thể đủ. Nếu giá thay đổi thường xuyên, B-tree/B+ tree giúp cập nhật mà không phải dịch toàn bộ mảng. Nếu tên thay đổi ít nhưng truy vấn tiền tố rất phổ biến, trie hoặc chỉ mục chuỗi có thứ tự có thể đáng giá.
+If data changes infrequently, a sorted array by price may suffice. If prices change often, a B-tree/B+ tree allows updates without shifting the whole array. If names rarely change but prefix queries are very common, a trie or ordered string index may be worthwhile.
 
-Không nhất thiết tạo mọi chỉ mục ngay lập tức. Hãy đo truy vấn phổ biến, xem thời gian quét hiện tại và thêm chỉ mục khi lợi ích đọc lớn hơn chi phí lưu trữ cùng cập nhật.
+You do not have to create every index immediately. Measure common queries, observe current scan times, and add indexes when read gains outweigh storage and update costs.
 
-## 12. Chọn cấu trúc theo workload
+## 12. Choosing a Structure by Workload
 
-Có thể dùng quy trình sau khi thiết kế:
+You can follow this process during design:
 
-1. **Liệt kê truy vấn thực tế.** Viết điều kiện tìm kiếm, kiểu kết quả, thứ tự và số kết quả trung bình.
-2. **Phân loại truy vấn.** Gắn nhãn theo chỉ số, khóa chính xác, thứ tự, tiền tố, khoảng hoặc tổ hợp.
-3. **Xác định miền khóa và tính duy nhất.** Khóa có dày hay thưa, cố định hay thay đổi, duy nhất hay trùng?
-4. **Chọn cấu trúc ứng viên.** Mảng cho chỉ số, hash cho bằng chính xác, cây cho thứ tự/khoảng, trie cho tiền tố.
-5. **Tính chi phí đọc và ghi.** Bao gồm bộ nhớ chỉ mục, cập nhật chỉ mục, resize, split/merge và truy cập bản ghi gốc.
-6. **Kiểm tra bất biến.** Thứ tự có còn đúng sau chèn/xóa? Hash và equality có nhất quán? Trie có đánh dấu kết thúc khóa? Chỉ mục phụ có luôn trỏ đến bản ghi tồn tại?
-7. **Đo trên workload đại diện.** Dùng dữ liệu có phân bố gần thực tế, đo độ trễ, thông lượng, bộ nhớ và số lần đọc page.
-8. **Rà soát chỉ mục dư thừa.** Nếu hai chỉ mục hỗ trợ cùng một truy vấn và một chỉ mục không cải thiện đáng kể, cân nhắc bỏ bớt để giảm chi phí cập nhật.
+1. **List actual queries.** Write down search predicates, result types, ordering, and average result counts.
+2. **Classify queries.** Label by index, exact key, order, prefix, range, or composite.
+3. **Determine key domain and uniqueness.** Are keys dense or sparse, immutable or mutable, unique or duplicated?
+4. **Select candidate structures.** Arrays for indices, hashes for exact equality, trees for order/range, tries for prefixes.
+5. **Compute read and write costs.** Include index memory, index updates, resizes, splits/merges, and base record access.
+6. **Verify invariants.** Is order preserved after inserts/deletes? Are hash and equality consistent? Does the trie mark end-of-key? Do secondary indexes always point to existing records?
+7. **Measure on a representative workload.** Use realistically distributed data; measure latency, throughput, memory, and page reads.
+8. **Review redundant indexes.** If two indexes serve the same query and one yields little benefit, consider dropping it to reduce write cost.
 
-Một lựa chọn tốt thường là tập hợp nhỏ các chỉ mục bổ sung cho nhau. Tạo quá nhiều chỉ mục có thể làm mọi thao tác ghi chậm đi và tăng nguy cơ chỉ mục lệch khỏi dữ liệu gốc nếu việc cập nhật không được thực hiện nhất quán.
+A good choice is usually a small set of complementary indexes. Creating too many indexes can slow down every write and increase the risk of indexes drifting out of sync with base data if updates are not applied consistently.
 
-## 13. Những bất biến cần giữ
+## 13. Invariants to Maintain
 
-Mỗi loại chỉ mục có bất biến riêng:
+Each index type has its own invariants:
 
-- **Mảng trực tiếp:** chỉ số phải nằm trong miền cấp phát; ánh xạ chỉ số sang phần tử phải không nhập nhằng.
-- **Hash table:** khóa bằng nhau phải có hash bằng nhau; bucket và trạng thái ô phải nhất quán; xử lý va chạm không được làm mất khóa.
-- **Mảng đã sắp xếp:** thứ tự phải được giữ sau mọi cập nhật; quy tắc so sánh phải ổn định.
-- **Cây tìm kiếm:** khóa ở cây con phải tuân thủ quan hệ thứ tự; cây cân bằng phải duy trì điều kiện cân bằng.
-- **Trie:** đường đi phải tương ứng với tiền tố; node kết thúc khóa phải được phân biệt với node chỉ là tiền tố của khóa dài hơn.
-- **Chỉ mục phụ:** mỗi mục chỉ mục phải trỏ đến bản ghi hợp lệ; khi sửa hoặc xóa bản ghi, các chỉ mục liên quan phải được cập nhật cùng giao dịch hoặc cơ chế nhất quán phù hợp.
+- **Direct array:** indices must lie within the allocated domain; the mapping from index to element must be unambiguous.
+- **Hash table:** equal keys must produce equal hashes; buckets and slot states must stay consistent; collision handling must never lose keys.
+- **Sorted array:** sorted order must be preserved after every update; the comparison rule must be stable.
+- **Search tree:** subtree keys must obey the ordering relation; balanced trees must maintain balance conditions.
+- **Trie:** paths must correspond to prefixes; key-ending nodes must be distinguished from nodes that are merely prefixes of longer keys.
+- **Secondary index:** every index entry must point to a valid record; when modifying or deleting a record, related indexes must be updated under the same transaction or appropriate consistency mechanism.
 
-Nếu một trường được dùng làm khóa chỉ mục rồi bị thay đổi, cần xóa mục cũ và thêm mục mới. Chỉ sửa bản ghi gốc mà không sửa chỉ mục có thể khiến truy vấn trả dữ liệu cũ hoặc không tìm thấy bản ghi.
+If a field used as an index key is modified, the old entry must be removed and a new entry added. Modifying only the base record without updating the index can cause queries to return stale data or fail to find the record.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Không có một cấu trúc dữ liệu tối ưu cho mọi kiểu tra cứu. Mảng phù hợp với vị trí trực tiếp và dữ liệu liên tục; hash table phù hợp với so khớp khóa chính xác; mảng đã sắp xếp và cây cân bằng hỗ trợ thứ tự cùng truy vấn khoảng; trie hỗ trợ tiền tố; B+ tree tổ chức chỉ mục hiệu quả trên page khi dữ liệu lớn.
+No single data structure is optimal for every type of lookup. Arrays fit direct positions and contiguous data; hash tables fit exact key matching; sorted arrays and balanced trees support ordering and range queries; tries support prefixes; B+ trees organize indexes efficiently across pages for large datasets.
 
-Hãy bắt đầu từ truy vấn, xác định khóa và miền giá trị, sau đó cân bằng tốc độ đọc với chi phí bộ nhớ và cập nhật. Khi một ứng dụng có nhiều kiểu truy vấn, có thể cần một số chỉ mục phụ có mục tiêu rõ ràng. Mỗi chỉ mục phải có bất biến cụ thể và được duy trì cùng dữ liệu gốc; chỉ khi đó lợi ích tra cứu mới đáng tin cậy trong suốt vòng đời của cấu trúc dữ liệu.
+Start from the query, identify the keys and value domain, and balance read speed against memory and update costs. When an application has multiple query types, a few targeted secondary indexes may be needed. Every index must have explicit invariants and be maintained alongside the base data; only then are its lookup benefits reliable throughout the lifetime of the data structure.

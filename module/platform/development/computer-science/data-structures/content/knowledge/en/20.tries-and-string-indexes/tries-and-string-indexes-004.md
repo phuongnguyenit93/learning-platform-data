@@ -1,30 +1,30 @@
-# Lưu nhánh bằng mảng, bảng băm hoặc tập cạnh có thứ tự
+# Storing Branches with Arrays, Hash Tables, or Ordered Edge Sets
 
-Trong **trie**, mỗi nút biểu diễn một tiền tố và các cạnh đi ra biểu diễn ký tự tiếp theo. Cách lưu các cạnh con ảnh hưởng trực tiếp tới bộ nhớ, tốc độ tìm kiếm, chèn/xóa và khả năng duyệt từ điển theo thứ tự. Ba lựa chọn thường gặp là **mảng cố định**, **bảng băm** và **map/tập cạnh có thứ tự**.
+In a **trie**, each node represents a prefix and its outgoing edges represent the next character. How child edges are stored directly affects memory, lookup speed, insertion/deletion, and the ability to traverse the dictionary in order. Three common options are **fixed arrays**, **hash tables**, and **ordered maps/edge sets**.
 
-Không có cách lưu nào tốt nhất cho mọi bộ dữ liệu. Mảng cố định phù hợp khi bảng chữ cái nhỏ và được xác định trước; bảng băm phù hợp khi nhánh thưa và cần tra cứu nhanh; cấu trúc có thứ tự phù hợp khi cần liệt kê nhánh theo thứ tự hoặc tìm cạnh kế tiếp. Ta cần xét cả số nhánh thực tế của từng nút, kích thước bảng chữ cái và loại truy vấn mà ứng dụng thực hiện.
+No single storage method is best for every dataset. Fixed arrays fit small, predetermined alphabets; hash tables fit sparse branches needing fast lookup; ordered structures fit enumerating branches in order or finding the next edge. You need to consider the actual branching factor of each node, the alphabet size, and the types of queries the application performs.
 
-Bài học dùng ký hiệu:
+This lesson uses the notation:
 
-- \(\sigma\): số ký tự có thể xuất hiện trong bảng chữ cái.
-- \(m(v)\): số cạnh con thực tế của nút v.
-- \(L\): độ dài chuỗi cần tìm/chèn.
-- \(N\): số nút trie.
+- \(\sigma\): number of possible characters in the alphabet.
+- \(m(v)\): actual number of child edges of node v.
+- \(L\): length of the string to search/insert.
+- \(N\): number of trie nodes.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích cách biểu diễn cạnh con bằng mảng, hash map và ordered map.
-2. So sánh thời gian tra cứu, chèn, xóa và duyệt nhánh của từng cách.
-3. Ước lượng bộ nhớ theo \(\sigma\), \(m(v)\) và số nút.
-4. Chọn biểu diễn phù hợp cho autocomplete, từ điển và truy vấn tiền tố.
-5. Cài đặt ba phiên bản trie và kiểm tra kết quả giống nhau.
-6. Nhận biết ảnh hưởng của Unicode, chuẩn hóa chuỗi và thứ tự từ điển.
+1. Explain how child edges are represented using arrays, hash maps, and ordered maps.
+2. Compare lookup, insertion, deletion, and branch traversal times across approaches.
+3. Estimate memory usage in terms of \(\sigma\), \(m(v)\), and node count.
+4. Choose the right representation for autocomplete, dictionaries, and prefix queries.
+5. Implement three trie versions and verify identical results.
+6. Recognize the effects of Unicode, string normalization, and lexicographical order.
 
-## 1. Trie lưu tiền tố như thế nào?
+## 1. How Does a Trie Store Prefixes?
 
-Trie là cây tìm kiếm dành cho chuỗi. Mỗi cạnh mang một ký tự; đường đi từ gốc tới một nút tạo thành một tiền tố. Nút có cờ terminal để đánh dấu một từ hoàn chỉnh. Một nút có thể vừa là cuối từ vừa có con tiếp theo.
+A trie is a search tree for strings. Each edge carries a character; a path from the root to a node forms a prefix. A node has a terminal flag to mark a complete word. A node can simultaneously end a word and have further children.
 
-Ví dụ lưu các từ an, anh, bao:
+Example storing the words an, anh, bao:
 
 ~~~text
                  (root)
@@ -36,99 +36,99 @@ Ví dụ lưu các từ an, anh, bao:
                |        o*
                h*
 
-* = terminal (đánh dấu cuối từ)
+* = terminal (end-of-word marker)
 ~~~
 
-Trong hình, đường đi a → n là từ an, còn a → n → h là từ anh. Hai từ dùng chung tiền tố an, nên trie không phải lưu lặp toàn bộ tiền tố đó.
+In the diagram, the path a → n is the word an, while a → n → h is the word anh. The two words share the prefix an, so the trie does not have to store that entire prefix twice.
 
-Một nút thường cần:
+A node typically needs:
 
-- children: ánh xạ từ ký tự cạnh tới nút con.
-- terminal: cho biết đường đi tới nút hiện tại có tạo thành một từ trong tập hay không.
+- `children`: mapping from edge character to child node.
+- `terminal`: indicates whether the path to the current node forms a word in the set.
 
-Các bất biến quan trọng:
+Key invariants:
 
-1. Mỗi ký tự trên đường đi ứng với đúng một cạnh.
-2. Mỗi nút (trừ gốc) có đúng một nút cha trong trie.
-3. terminal chỉ đánh dấu kết thúc từ; không suy ra điều này từ việc nút có hay không có con.
-4. Một từ được tìm thấy khi đi hết mọi ký tự và nút cuối có terminal = true.
-5. Một tiền tố tồn tại khi đi hết tiền tố mà không gặp cạnh thiếu, dù nút cuối chưa phải terminal.
+1. Each character on the path corresponds to exactly one edge.
+2. Every node (except the root) has exactly one parent node in the trie.
+3. `terminal` only marks the end of a word; do not infer it from whether the node has children.
+4. A word is found when all characters are traversed and the final node has `terminal = true`.
+5. A prefix exists when the entire prefix is traversed without hitting a missing edge, even if the final node is not terminal.
 
-## 2. Bài toán lưu các cạnh con
+## 2. The Child Edge Storage Problem
 
-Giả sử tại nút v, có thể có tối đa \(\sigma\) ký tự tiếp theo nhưng chỉ có \(m(v)\) ký tự thực sự xuất hiện. Ta cần cấu trúc trả lời câu hỏi:
+Suppose at node v, there are up to \(\sigma\) possible next characters, yet only \(m(v)\) characters actually appear. We need a structure that answers:
 
-> Với ký tự c, nút con theo cạnh c nằm ở đâu?
+> Given character c, where is the child node along edge c?
 
-Ba lựa chọn:
+Three choices:
 
-1. **Mảng cố định:** vị trí của c được tính trực tiếp từ mã ký tự hoặc bảng ánh xạ.
-2. **Bảng băm:** dùng ký tự c làm khóa, trả về nút con tương ứng.
-3. **Map có thứ tự:** lưu cặp (ký tự, nút con) theo thứ tự ký tự.
+1. **Fixed array:** the position of c is computed directly from the character code or a lookup table.
+2. **Hash table:** uses character c as the key, returning the corresponding child node.
+3. **Ordered map:** stores `(character, child node)` pairs sorted by character order.
 
-Điểm khác nhau nằm ở cách đánh đổi giữa việc cấp chỗ cho mọi ký tự có thể có và việc chỉ lưu các ký tự thực tế.
+The difference lies in the trade-off between reserving space for every possible character and storing only the characters that actually occur.
 
-## 3. Mảng cố định: truy cập trực tiếp theo bảng chữ cái
+## 3. Fixed Array: Direct Access by Alphabet
 
-Nếu bảng chữ cái nhỏ và cố định, mỗi nút có thể lưu một mảng gồm \(\sigma\) ô. Ký tự được ánh xạ thành chỉ số:
+If the alphabet is small and fixed, each node can store an array of \(\sigma\) slots. Characters are mapped to indices:
 
 \[
 index(c)=code(c)-code('a')
 \]
 
-Với bảng chữ cái a đến z, mảng có 26 ô:
+For the alphabet a through z, the array has 26 slots:
 
-- children[0] là cạnh a.
-- children[1] là cạnh b.
+- `children[0]` is edge a.
+- `children[1]` is edge b.
 - ...
-- children[25] là cạnh z.
+- `children[25]` is edge z.
 
-Nếu cạnh không tồn tại, ô tương ứng chứa None hoặc con trỏ null.
+If an edge does not exist, the corresponding slot holds `None` or a null pointer.
 
-### Tra cứu và cập nhật
+### Lookup and Updates
 
-Để tìm cạnh c, tính index(c) rồi đọc children[index]. Không cần duyệt qua các cạnh khác:
+To find edge c, compute `index(c)` and read `children[index]`. No scanning across other edges is required:
 
-- Tra cứu cạnh: O(1).
-- Thêm cạnh mới: O(1).
-- Xóa cạnh: O(1) để đặt ô về null.
-- Duyệt các cạnh theo alphabet: O(\(\sigma\)) nếu quét toàn bộ mảng.
+- Edge lookup: O(1).
+- Adding a new edge: O(1).
+- Deleting an edge: O(1) to set the slot to null.
+- Iterating edges in alphabetical order: O(\(\sigma\)) if scanning the entire array.
 
-Với một chuỗi dài L, tìm hoặc chèn cần O(L) thời gian, vì mỗi ký tự được xử lý trong O(1).
+For a string of length L, searching or inserting takes O(L) time, since each character is processed in O(1).
 
-### Ví dụ
+### Example
 
 ~~~text
-children của một nút (alphabet a-z):
+children of a node (alphabet a-z):
 
 index:     0  1  2  3  4  5 ... 25
-ký tự:     a  b  c  d  e  f ...  z
-con:       -  B  -  -  E  - ...  -
+char:      a  b  c  d  e  f ...  z
+child:     -  B  -  -  E  - ...  -
 
-Chỉ có cạnh b và e tồn tại.
+Only edges b and e exist.
 ~~~
 
-### Ưu điểm và giới hạn
+### Advantages and Limitations
 
-**Ưu điểm**
+**Advantages**
 
-- Tra cứu cạnh rất nhanh và có thời gian ổn định.
-- Cấu trúc đơn giản; không có va chạm hash.
-- Duyệt theo thứ tự alphabet tự nhiên bằng cách quét chỉ số tăng dần.
-- Mỗi cạnh có một vị trí xác định, dễ kiểm tra và cập nhật.
+- Very fast edge lookup with predictable timing.
+- Simple structure; no hash collisions.
+- Naturally iterates in alphabetical order by scanning indices in ascending order.
+- Each edge has a fixed slot, easy to inspect and update.
 
-**Giới hạn**
+**Limitations**
 
-- Mỗi nút phải dành \(\sigma\) ô, kể cả khi chỉ có một hoặc hai cạnh.
-- Bộ nhớ tham chiếu là O(\(N\sigma\)), có thể rất lớn với bảng chữ cái rộng.
-- Phải có ánh xạ ký tự sang chỉ số và kiểm tra ký tự ngoài bảng chữ cái.
-- Mảng Unicode đầy đủ là lựa chọn không thực tế: không thể cấp hàng trăm nghìn hoặc hơn một triệu ô cho mọi nút.
+- Every node must allocate \(\sigma\) slots, even if only one or two edges exist.
+- Reference memory is O(\(N\sigma\)), which can be huge for wide alphabets.
+- Requires mapping characters to indices and validating out-of-alphabet characters.
+- A full Unicode array is impractical: you cannot allocate hundreds of thousands or over a million slots for every node.
 
-Mảng cố định phù hợp với bảng chữ cái nhỏ, ví dụ chữ thường tiếng Anh, chữ số, mã lệnh hoặc tập ký hiệu đã giới hạn.
+Fixed arrays fit small alphabets such as English lowercase letters, digits, instruction codes, or constrained symbol sets.
 
-## 4. Bảng băm: chỉ lưu các cạnh đang tồn tại
+## 4. Hash Table: Store Only Existing Edges
 
-Thay vì cấp \(\sigma\) ô cho mọi nút, ta dùng hash map:
+Instead of allocating \(\sigma\) slots for every node, use a hash map:
 
 ~~~text
 children = {
@@ -137,176 +137,176 @@ children = {
 }
 ~~~
 
-Mỗi khóa là một ký tự cạnh; giá trị là nút con. Nút chỉ lưu những ký tự thực sự có cạnh.
+Each key is an edge character; the value is the child node. A node stores only characters that actually have edges.
 
-### Độ phức tạp
+### Complexity
 
-Với hash map được triển khai tốt:
+With a well-implemented hash map:
 
-- Tra cứu cạnh: O(1) kỳ vọng.
-- Thêm cạnh: O(1) kỳ vọng/khấu hao.
-- Xóa cạnh: O(1) kỳ vọng/khấu hao.
-- Duyệt toàn bộ cạnh: O(\(m(v)\)).
+- Edge lookup: O(1) expected.
+- Adding an edge: O(1) expected/amortized.
+- Deleting an edge: O(1) expected/amortized.
+- Iterating all edges: O(\(m(v)\)).
 
-Vì mỗi bước đi theo một ký tự, tìm một chuỗi dài L có O(L) thời gian kỳ vọng; chèn cũng có O(L) thời gian kỳ vọng, chưa tính chi phí xử lý chuỗi đầu vào.
+Because each step follows one character, searching a string of length L takes O(L) expected time; inserting also takes O(L) expected time, excluding input string processing cost.
 
-### Va chạm và trường hợp xấu
+### Collisions and Worst Case
 
-Hash map có thể gặp **va chạm** khi hai khóa được ánh xạ vào cùng vùng lưu trữ. Cấu trúc hash hiện đại dùng cơ chế xử lý va chạm và thay đổi kích thước bảng để giữ hiệu năng tốt trong điều kiện thông thường. Tuy vậy, O(1) là cận kỳ vọng/khấu hao theo giả định hash thích hợp; trường hợp xấu có thể kém hơn, tùy triển khai và phân bố khóa.
+A hash map can experience **collisions** when two keys map to the same storage bucket. Modern hash structures use collision resolution and table resizing to maintain good performance under normal conditions. Still, O(1) is an expected/amortized bound assuming suitable hashing; worst-case behavior can be worse depending on implementation and key distribution.
 
-### Ưu điểm và giới hạn
+### Advantages and Limitations
 
-**Ưu điểm**
+**Advantages**
 
-- Chỉ lưu cạnh thực tế, phù hợp với nút có ít nhánh.
-- Không cần biết trước alphabet cố định.
-- Hỗ trợ ký tự Unicode nếu ngôn ngữ và hash map hỗ trợ khóa chuỗi/ký tự.
-- API tra cứu, thêm và xóa thường đơn giản.
+- Stores only actual edges, fitting nodes with few branches.
+- Does not require knowing a fixed alphabet upfront.
+- Supports Unicode characters if the language and hash map support string/character keys.
+- Lookup, insert, and delete APIs are typically simple.
 
-**Giới hạn**
+**Limitations**
 
-- Không tự giữ thứ tự từ điển của khóa.
-- Muốn liệt kê cạnh theo alphabet phải sắp xếp khóa, thường tốn O(\(m\log m\)) tại nút đó.
-- Có overhead cho bảng băm, bucket và metadata.
-- Thời gian O(1) là kỳ vọng/khấu hao, không phải bảo đảm worst-case cho mọi triển khai.
+- Does not automatically preserve lexicographical key order.
+- Enumerating edges alphabetically requires sorting keys, typically costing O(\(m\log m\)) at that node.
+- Has overhead for the hash table, buckets, and metadata.
+- O(1) time is expected/amortized, not a worst-case guarantee across all implementations.
 
-Hash map thường là lựa chọn mặc định tốt khi trie thưa và ứng dụng chủ yếu tìm kiếm hoặc chèn theo tiền tố.
+A hash map is usually a good default when the trie is sparse and the application primarily searches or inserts by prefix.
 
-## 5. Map hoặc tập cạnh có thứ tự
+## 5. Ordered Map or Edge Set
 
-Một nút có thể lưu các cạnh trong **ordered map**: khóa là ký tự, giá trị là nút con, và các khóa được duy trì theo thứ tự. Cấu trúc bên dưới thường là cây tìm kiếm cân bằng hoặc một cấu trúc có thứ tự tương đương.
+A node can store edges in an **ordered map**: the key is the character, the value is the child node, and keys are maintained in order. The underlying structure is typically a balanced search tree or an equivalent ordered structure.
 
-Với \(m(v)\) cạnh con:
+With \(m(v)\) child edges:
 
-- Tìm cạnh: O(\(\log m(v)\)).
-- Thêm cạnh: O(\(\log m(v)\)).
-- Xóa cạnh: O(\(\log m(v)\)).
-- Duyệt cạnh theo thứ tự: O(\(m(v)\)).
+- Finding an edge: O(\(\log m(v)\)).
+- Adding an edge: O(\(\log m(v)\)).
+- Deleting an edge: O(\(\log m(v)\)).
+- Iterating edges in order: O(\(m(v)\)).
 
-Với chuỗi dài L, tìm hoặc chèn cần:
+For a string of length L, searching or inserting takes:
 
 \[
 O\left(\sum_{i=0}^{L-1}\log(m(v_i)+1)\right)
 \]
 
-và bị chặn trên bởi O(L log(\(\sigma+1\))).
+and is bounded above by O(L log(\(\sigma+1\))).
 
-### Vì sao cần thứ tự?
+### Why Is Ordering Needed?
 
-Ordered map hữu ích khi cần:
+An ordered map is useful when you need to:
 
-- Liệt kê các từ bắt đầu bằng một tiền tố theo thứ tự từ điển.
-- Tìm cạnh kế tiếp hoặc cạnh gần nhất theo thứ tự.
-- Duyệt kết quả ổn định, không phụ thuộc thứ tự chèn.
-- Tạo đầu ra có thứ tự mà không phải sắp xếp lại các khóa ở mỗi nút.
+- List words starting with a prefix in lexicographical order.
+- Find the next edge or closest edge in order.
+- Produce deterministic iteration independent of insertion order.
+- Generate ordered output without re-sorting keys at every node.
 
-### Ordered map và sorted vector không giống nhau
+### Ordered Map and Sorted Vector Are Not the Same
 
-Một cách cài đặt đơn giản trong mảng là giữ danh sách cặp (ký tự, nút con) đã sắp xếp. Có thể tìm vị trí bằng tìm kiếm nhị phân O(log m), nhưng chèn hoặc xóa phải dịch phần tử, tốn O(m).
+A simple array-based implementation keeps a sorted list of `(character, child node)` pairs. Positions can be found with O(log m) binary search, yet inserting or deleting shifts elements, costing O(m).
 
-Nếu cần chèn/xóa O(log m), nên dùng balanced search tree hoặc ordered map thực thụ. Bảng dưới phân biệt rõ:
+If O(log m) insertion/deletion is needed, use a balanced search tree or true ordered map. The table below distinguishes them clearly:
 
-| Cấu trúc có thứ tự | Tìm cạnh | Chèn/xóa cạnh | Duyệt theo thứ tự |
+| Ordered Structure | Edge Lookup | Edge Insert/Delete | Ordered Traversal |
 | --- | --- | --- | --- |
 | Balanced ordered map | O(log m) | O(log m) | O(m) |
-| Sorted array/list | O(log m) | O(m) do dịch phần tử | O(m) |
+| Sorted array/list | O(log m) | O(m) due to shifting elements | O(m) |
 
-Python chuẩn không có ordered map theo thứ tự khóa dạng cây cân bằng tích hợp sẵn. dict giữ thứ tự chèn trong các phiên bản Python hiện đại, nhưng **thứ tự chèn không phải thứ tự từ điển**. Phần cài đặt bên dưới dùng sorted list để minh họa lưu cạnh có thứ tự và ghi rõ chi phí chèn.
+Standard Python has no built-in tree-based key-ordered map. `dict` preserves insertion order in modern Python versions, yet **insertion order is not lexicographical order**. The implementation section below uses a sorted list to illustrate ordered edge storage and explicitly notes the insertion cost.
 
-## 6. So sánh ba cách lưu
+## 6. Comparing the Three Storage Approaches
 
-Gọi \(m\) là số cạnh con của một nút, \(\sigma\) là kích thước alphabet.
+Let \(m\) be the number of child edges of a node and \(\sigma\) be the alphabet size.
 
-| Tiêu chí | Mảng cố định | Hash map | Ordered map |
+| Criterion | Fixed Array | Hash Map | Ordered Map |
 | --- | --- | --- | --- |
-| Chỗ lưu mỗi nút | \(\sigma\) ô | Khoảng O(m) mục + overhead | O(m) mục + overhead |
-| Tra cứu cạnh | O(1) worst-case | O(1) kỳ vọng | O(log m) |
-| Thêm cạnh | O(1) | O(1) kỳ vọng/khấu hao | O(log m) |
-| Xóa cạnh | O(1) | O(1) kỳ vọng/khấu hao | O(log m) |
-| Duyệt cạnh theo thứ tự | O(\(\sigma\)) | Cần sắp xếp: O(m log m) | O(m) |
-| Alphabet | Nhỏ, cố định hoặc ánh xạ được | Linh hoạt | Linh hoạt |
-| Hành vi thứ tự | Theo index alphabet | Không đảm bảo theo khóa | Có thứ tự |
-| Phù hợp | Nhánh dày, alphabet nhỏ | Trie thưa, tra cứu thường xuyên | Cần duyệt có thứ tự |
+| Storage per node | \(\sigma\) slots | Roughly O(m) entries + overhead | O(m) entries + overhead |
+| Edge lookup | O(1) worst-case | O(1) expected | O(log m) |
+| Edge insertion | O(1) | O(1) expected/amortized | O(log m) |
+| Edge deletion | O(1) | O(1) expected/amortized | O(log m) |
+| Ordered edge iteration | O(\(\sigma\)) | Needs sorting: O(m log m) | O(m) |
+| Alphabet | Small, fixed, or mappable | Flexible | Flexible |
+| Ordering behavior | By alphabet index | Not guaranteed by key | Ordered |
+| Best suited for | Dense branching, small alphabet | Sparse trie, frequent lookups | Ordered traversal needed |
 
-### Bộ nhớ toàn trie
+### Total Trie Memory
 
-Nếu trie có N nút và mỗi nút có một mảng \(\sigma\) ô, phần dành cho ô con là O(\(N\sigma\)). Với hash map hoặc ordered map, tổng số cạnh trong một cây trie đơn gốc là N−1, nên số mục cạnh là O(N); overhead của từng map và từng nút vẫn đáng kể.
+If a trie has N nodes and each node has an array of \(\sigma\) slots, child slot storage is O(\(N\sigma\)). With a hash map or ordered map, the total number of edges in a single-rooted trie tree is N−1, so edge entries total O(N); per-map and per-node overhead remains significant.
 
-Không chỉ nhìn số cạnh tối đa. Hãy xem **mật độ nhánh**:
+Do not look solely at the maximum edge count. Consider **branching density**:
 
 \[
 density(v)=\frac{m(v)}{\sigma}.
 \]
 
-Nếu phần lớn nút có mật độ rất thấp, mảng cố định có thể lãng phí nhiều ô null. Nếu nhiều nút có gần đủ các cạnh có thể có, mảng có thể nhanh và đơn giản hơn hash map.
+If most nodes have very low density, a fixed array can waste many null slots. If many nodes hold nearly all possible edges, an array can be faster and simpler than a hash map.
 
-## 7. Ảnh hưởng đến các thao tác trie
+## 7. Impact on Trie Operations
 
-### Tìm một từ
+### Searching for a Word
 
-Bắt đầu từ root, lần lượt tìm cạnh cho từng ký tự. Nếu cạnh thiếu, từ không tồn tại. Nếu đi hết chuỗi, kiểm tra terminal.
+Start from the root and look up the edge for each character in turn. If an edge is missing, the word does not exist. If the entire string is traversed, check `terminal`.
 
-| Cách lưu cạnh | Chi phí tìm chuỗi dài L |
+| Edge Storage Method | Cost to Search String of Length L |
 | --- | --- |
-| Mảng cố định | O(L) |
-| Hash map | O(L) kỳ vọng |
+| Fixed array | O(L) |
+| Hash map | O(L) expected |
 | Ordered map | O(L log(\(\sigma+1\))) |
-| Sorted list | O(L log \(\sigma\)) cho tìm cạnh |
+| Sorted list | O(L log \(\sigma\)) for edge lookup |
 
-Các cận này giả định thao tác trên một ký tự có chi phí hằng số; với chuỗi Unicode dài theo byte hoặc comparator phức tạp, cần tính thêm chi phí xử lý ký tự.
+These bounds assume single-character operations take constant time; for long Unicode strings by byte or complex comparators, character processing costs must also be factored in.
 
-### Chèn một từ
+### Inserting a Word
 
-Đi theo các ký tự đã có; nếu thiếu cạnh thì tạo nút con và nối vào cấu trúc children. Cuối cùng đặt terminal = true.
+Follow existing characters; if an edge is missing, create a child node and link it into `children`. Finally set `terminal = true`.
 
-Độ phức tạp tương tự tìm kiếm, nhưng việc thêm cạnh có chi phí khác nhau tùy biểu diễn. Với sorted list, chèn cạnh mới ở giữa danh sách có thể dịch O(m) mục tại nút đó.
+Complexity is similar to search, though adding an edge has different costs depending on representation. With a sorted list, inserting a new edge in the middle of the list may shift O(m) entries at that node.
 
-### Xóa một từ
+### Deleting a Word
 
-Xóa từ thường gồm hai bước:
+Deleting a word typically consists of two steps:
 
-1. Tìm nút cuối của từ và bỏ cờ terminal.
-2. Đi ngược đường đã đi, xóa những nút không còn terminal và không còn con; dừng khi gặp nút còn được từ khác dùng chung.
+1. Find the word's final node and clear the terminal flag.
+2. Walk backward along the traversed path, removing nodes that are neither terminal nor have children; stop when hitting a node still shared by another word.
 
-Việc xóa cạnh khỏi children có chi phí theo cấu trúc đã chọn: O(1) với mảng, O(1) kỳ vọng với hash map, O(log m) với balanced ordered map và O(m) với sorted list.
+Deleting an edge from `children` costs according to the chosen structure: O(1) for an array, O(1) expected for a hash map, O(log m) for a balanced ordered map, and O(m) for a sorted list.
 
-### Tìm tiền tố và liệt kê gợi ý
+### Prefix Search and Suggestion Enumeration
 
-starts_with(prefix) chỉ cần xác định đường đi của prefix có tồn tại hay không; không yêu cầu nút cuối là terminal. Độ phức tạp tìm đường đi giống tìm từ.
+`starts_with(prefix)` only needs to determine whether the path for prefix exists; the final node does not have to be terminal. Path traversal complexity matches word search.
 
-Nếu cần liệt kê các từ bắt đầu bằng prefix, trước hết đi tới nút prefix rồi duyệt cây con. Ordered map có thể phát kết quả theo thứ tự cạnh tự nhiên. Với hash map, cần sắp xếp các khóa con tại từng nút nếu muốn kết quả từ điển ổn định.
+To list words starting with prefix, first walk to the prefix node, then traverse the subtree. An ordered map can emit results in natural edge order. With a hash map, child keys must be sorted at each node if stable lexicographical results are required.
 
-Gọi P là độ dài prefix, V là số nút được thăm trong phần cây con và R là tổng số ký tự của các từ trả về. Phần duyệt cơ bản tốn O(P + V + R) nếu mỗi nút có thể lặp qua đúng các cạnh đang tồn tại. Với mảng cố định phải quét tối đa \(\sigma\) ô tại mỗi nút, nên chi phí là O(P + \(\sigma V\) + R); nếu \(\sigma\) là hằng số nhỏ, phần này vẫn tuyến tính theo V. Với hash map cần cộng chi phí sắp xếp \(\sum_v O(m(v)\log(m(v)+1))\) trên các nút được duyệt để bảo đảm thứ tự từ điển.
+Let P be prefix length, V be the number of nodes visited in the subtree, and R be the total number of characters of returned words. Basic traversal costs O(P + V + R) if each node can iterate directly over existing edges. A fixed array must scan up to \(\sigma\) slots per node, costing O(P + \(\sigma V\) + R); when \(\sigma\) is a small constant, this remains linear in V. With a hash map, add the sorting cost \(\sum_v O(m(v)\log(m(v)+1))\) across visited nodes to guarantee lexicographical order.
 
-## 8. Duyệt theo thứ tự từ điển
+## 8. Lexicographical Traversal
 
-Một trie có thể trả về mọi từ theo thứ tự nếu duyệt các cạnh con theo thứ tự ký tự tăng dần:
+A trie can return all words in order by traversing child edges in ascending character order:
 
 ~~~text
 collect(node, path):
-    nếu node.terminal:
-        xuất path
+    if node.terminal:
+        emit path
 
-    với mỗi cạnh (character, child) theo thứ tự tăng:
+    for each edge (character, child) in ascending order:
         collect(child, path + character)
 ~~~
 
-Mỗi kiểu lưu cạnh hỗ trợ vòng lặp này khác nhau:
+Each edge storage style supports this loop differently:
 
-- **Mảng cố định:** duyệt index từ 0 đến \(\sigma-1\); thứ tự đúng nếu index phản ánh thứ tự alphabet mong muốn.
-- **Hash map:** lấy danh sách khóa, sắp xếp rồi duyệt; việc sắp xếp tại một nút có m cạnh tốn O(m log m).
-- **Ordered map:** iterator trả về cạnh theo thứ tự; không cần sắp xếp thêm.
-- **Sorted list:** các cặp cạnh đã được giữ theo thứ tự; duyệt trực tiếp.
+- **Fixed array:** iterate indices from 0 to \(\sigma-1\); order is right if indices reflect the desired alphabet order.
+- **Hash map:** retrieve key list, sort, then iterate; sorting at a node with m edges costs O(m log m).
+- **Ordered map:** iterator yields edges in order; no extra sorting needed.
+- **Sorted list:** edge pairs are already kept in order; iterate directly.
 
-Thứ tự từ điển phụ thuộc quy tắc so sánh ký tự. Thứ tự mã Unicode/code point không nhất thiết trùng thứ tự ngôn ngữ tự nhiên, thứ tự không phân biệt hoa thường hoặc quy tắc collation của một locale.
+Lexicographical order depends on character comparison rules. Unicode/code point order does not necessarily match natural-language order, case-insensitive order, or a locale's collation rules.
 
-## 9. Cài đặt Python với ba cách lưu cạnh
+## 9. Python Implementations with Three Edge Storage Approaches
 
-Ba lớp dưới đây có cùng API cơ bản: insert, contains, starts_with và words_with_prefix.
+The three classes below share the same basic API: `insert`, `contains`, `starts_with`, and `words_with_prefix`.
 
-- ArrayTrie: mảng 26 ô, chỉ nhận a đến z.
-- HashTrie: dictionary, hỗ trợ ký tự Unicode theo từng code point.
-- OrderedListTrie: danh sách cạnh được giữ theo thứ tự ký tự; tìm cạnh bằng binary search, chèn có thể dịch O(m) phần tử.
+- `ArrayTrie`: 26-slot array, accepting only a through z.
+- `HashTrie`: dictionary, supporting Unicode characters by code point.
+- `OrderedListTrie`: edge list kept sorted by character; looks up edges via binary search, while insertion may shift O(m) elements.
 
 ~~~python
 class ArrayNode:
@@ -322,7 +322,7 @@ class ArrayTrie:
     @staticmethod
     def _index(char):
         if len(char) != 1 or not ("a" <= char <= "z"):
-            raise ValueError("ArrayTrie chỉ nhận ký tự a-z")
+            raise ValueError("ArrayTrie accepts only characters a-z")
         return ord(char) - ord("a")
 
     def insert(self, word):
@@ -425,7 +425,7 @@ class HashTrie:
 
 class OrderedListNode:
     def __init__(self):
-        # Danh sách (ký tự, nút con), luôn tăng theo ký tự.
+        # List of (character, child node), always sorted ascending by character.
         self.children = []
         self.terminal = False
 
@@ -506,92 +506,92 @@ for trie in tries:
     assert trie.words_with_prefix("ba") == ["ban", "bao", "bap"]
 ~~~
 
-### Điều cần quan sát trong mã
+### What to Observe in the Code
 
-- Mảng cố định tính chỉ số trực tiếp; mã từ chối ký tự ngoài a-z để tránh truy cập sai ô.
-- Hash trie chỉ tạo dictionary entry khi cạnh xuất hiện. Khi liệt kê từ, sorted() được gọi tại mỗi nút để có thứ tự từ điển.
-- Ordered list trie tìm vị trí bằng binary search nhưng list.insert() vẫn cần dịch phần tử. Đây là ví dụ về cấu trúc **có thứ tự**, không phải balanced ordered map.
-- Cả ba phiên bản đều dùng cờ terminal, nên từ an và anh cùng tồn tại mà không nhầm tiền tố với từ hoàn chỉnh.
-- Hàm duyệt trong ví dụ dùng đệ quy cho dễ đọc. Nếu trie có đường đi rất dài, nên đổi sang DFS dùng stack tường minh để tránh giới hạn độ sâu đệ quy của runtime.
+- The fixed array computes indices directly; the code rejects characters outside a-z to prevent out-of-bounds slot access.
+- The hash trie only creates a dictionary entry when an edge occurs. When enumerating words, `sorted()` is called at each node to obtain lexicographical order.
+- The ordered list trie locates positions via binary search, yet `list.insert()` still shifts elements. This illustrates an **ordered** structure, not a balanced ordered map.
+- All three versions use the terminal flag, so words an and anh coexist without confusing prefixes with complete words.
+- The traversal functions in the examples use recursion for readability. If a trie has very long paths, switch to iterative DFS with an explicit stack to avoid hitting the runtime's recursion depth limit.
 
-## 10. Chọn cấu trúc theo tình huống
+## 10. Choosing a Structure by Scenario
 
-### Chọn mảng cố định khi
+### Choose a Fixed Array When
 
-- Alphabet nhỏ và được giới hạn rõ (ví dụ a-z, chữ số hoặc một bộ mã ký hiệu).
-- Nhiều nút có nhiều nhánh, hoặc tốc độ tra cứu cạnh là ưu tiên hàng đầu.
-- Bộ nhớ cho \(\sigma\) ô trên mỗi nút chấp nhận được.
-- Cần duyệt theo thứ tự alphabet đã ánh xạ vào index.
+- The alphabet is small and strictly bounded (e.g., a-z, digits, or a symbol code set).
+- Many nodes have high branching, or edge lookup speed is top priority.
+- Memory for \(\sigma\) slots per node is acceptable.
+- You need to iterate in the alphabet order mapped to indices.
 
-### Chọn hash map khi
+### Choose a Hash Map When
 
-- Trie thưa, mỗi nút thường chỉ có vài cạnh.
-- Alphabet lớn, linh hoạt hoặc chứa Unicode.
-- Tìm kiếm/chèn là thao tác chính.
-- Không cần kết quả theo thứ tự từ điển ở mọi lần duyệt.
+- The trie is sparse, with most nodes having only a few edges.
+- The alphabet is large, dynamic, or contains Unicode.
+- Lookup and insertion are the primary operations.
+- Results do not need lexicographical order on every traversal.
 
-### Chọn ordered map khi
+### Choose an Ordered Map When
 
-- Ứng dụng thường xuyên liệt kê từ theo thứ tự.
-- Cần tìm cạnh kế tiếp, cạnh lớn hơn/nhỏ hơn một ký tự.
-- Muốn thời gian tìm/chèn/xóa cạnh O(log m) có bảo đảm từ cấu trúc cây cân bằng.
-- Chi phí map có thứ tự chấp nhận được.
+- The application frequently lists words in order.
+- You need to find the next edge, or edges greater/less than a character.
+- You want O(log m) edge lookup/insert/delete guarantees from a balanced tree structure.
+- Ordered map overhead is acceptable.
 
-### Dùng biểu diễn lai
+### Using a Hybrid Representation
 
-Không nhất thiết mọi nút phải dùng cùng một cách lưu cạnh. Có thể dùng:
+Not every node has to use the same edge storage mechanism. You can use:
 
-- Mảng cố định ở nút có độ phân nhánh cao.
-- Hash map hoặc sorted list ở nút chỉ có một vài cạnh.
-- Chuyển biểu diễn khi số cạnh vượt một ngưỡng.
+- A fixed array at nodes with high branching factor.
+- A hash map or sorted list at nodes with only a few edges.
+- Switching representations when edge count crosses a threshold.
 
-Biểu diễn lai có thể giảm bộ nhớ mà vẫn giữ truy cập nhanh, nhưng làm tăng độ phức tạp triển khai: cần quản lý chuyển đổi, bảo toàn thứ tự và kiểm tra tính nhất quán.
+Hybrid representations can reduce memory while maintaining fast access, though they increase implementation complexity: managing conversions, preserving order, and testing consistency.
 
-## 11. Unicode, chuẩn hóa và thứ tự chuỗi
+## 11. Unicode, Normalization, and String Ordering
 
-Với văn bản thực tế, “một ký tự” có thể được hiểu theo nhiều cách:
+In real text, "one character" can be interpreted in multiple ways:
 
-- **Byte:** đơn vị lưu trữ; một ký tự Unicode có thể chiếm nhiều byte UTF-8.
-- **Code point:** giá trị Unicode mà nhiều ngôn ngữ lập trình dùng khi lặp qua chuỗi.
-- **Grapheme cluster:** ký tự mà người dùng nhìn thấy; có thể gồm nhiều code point kết hợp.
+- **Byte:** storage unit; one Unicode character can occupy multiple UTF-8 bytes.
+- **Code point:** Unicode scalar value that many programming languages iterate over in strings.
+- **Grapheme cluster:** the character perceived by the user; can consist of multiple combining code points.
 
-Ví dụ chữ có dấu có thể được biểu diễn bằng một code point dựng sẵn hoặc một ký tự cơ sở kèm dấu kết hợp. Hai chuỗi nhìn giống nhau nhưng có thể khác dãy code point.
+For example, an accented letter can be represented by a precomposed code point or a base letter plus combining diacritics. Two visually identical strings can have different code point sequences.
 
-Nếu trie dùng trực tiếp code point, các dạng biểu diễn khác nhau có thể đi theo hai nhánh khác nhau. Ứng dụng tìm kiếm thường cần chuẩn hóa trước khi chèn và tìm, ví dụ Unicode NFC; nếu không phân biệt hoa thường, có thể dùng thêm quy tắc case folding phù hợp.
+If a trie operates directly on code points, different representations can follow two different branches. Search applications typically need normalization before insertion and lookup, such as Unicode NFC; if case-insensitive, appropriate case folding rules can also be applied.
 
-### Mảng cố định với Unicode
+### Fixed Arrays with Unicode
 
-Không nên tạo mảng có một ô cho mọi code point Unicode tại mỗi nút. Các lựa chọn thực tế:
+Do not create an array with a slot for every Unicode code point at every node. Practical alternatives:
 
-- Ánh xạ tập ký tự thực tế của ứng dụng thành alphabet nhỏ.
-- Dùng hash map hoặc ordered map cho nhánh thưa.
-- Dùng radix trie/Patricia trie để nén chuỗi cạnh chung và giảm số nút.
-- Lưu chuỗi ở dạng byte nếu bài toán định nghĩa rõ thứ tự và ranh giới byte; cần tránh coi byte UTF-8 là ký tự hiển thị.
+- Map the application's actual character set to a small alphabet.
+- Use a hash map or ordered map for sparse branches.
+- Use a radix trie / Patricia trie to compress common edge chains and reduce node count.
+- Store strings as bytes if the problem clearly defines byte order and boundaries; avoid treating UTF-8 bytes as visible characters.
 
-### Thứ tự từ điển theo locale
+### Locale-Specific Lexicographical Order
 
-Sắp xếp theo code point không nhất thiết cho kết quả như từ điển tiếng Việt. Thứ tự có thể phụ thuộc chuẩn hóa, dấu, hoa/thường và quy tắc collation. Nếu sản phẩm cần thứ tự ngôn ngữ tự nhiên, hãy định nghĩa comparator/collation cụ thể và dùng cùng quy tắc khi chèn, tìm và duyệt.
+Sorting by code point does not necessarily produce Vietnamese dictionary order. Ordering can depend on normalization, diacritics, case, and collation rules. If the product requires natural-language ordering, define a specific comparator/collation and apply the same rule across insertion, lookup, and traversal.
 
-## 12. Bộ nhớ: số ô cấp phát và overhead
+## 12. Memory: Slot Allocations and Overhead
 
-Giả sử trie có N nút, tổng số cạnh là N−1:
+Suppose a trie has N nodes, giving N−1 total edges:
 
-| Biểu diễn | Phần lưu cạnh gần đúng | Điểm cần cân nhắc |
+| Representation | Approximate Edge Storage | Points to Consider |
 | --- | --- | --- |
-| Mảng cố định | N × \(\sigma\) ô tham chiếu | Nhiều ô null nếu nhánh thưa |
-| Hash map | N−1 mục cạnh + overhead bảng băm tại các nút | Bucket, load factor, object và chi phí cấp phát |
-| Balanced ordered map | N−1 mục cạnh + metadata/cấu trúc cân bằng | Mỗi cạnh có thể cần node/parent/child pointer riêng |
-| Sorted list | N−1 cặp cạnh trong các mảng động | Ít metadata cây, nhưng chèn/xóa phải dịch mục |
+| Fixed array | N × \(\sigma\) reference slots | Many null slots if branching is sparse |
+| Hash map | N−1 edge entries + hash table overhead at nodes | Buckets, load factor, objects, and allocation cost |
+| Balanced ordered map | N−1 edge entries + balancing metadata/structure | Each edge may require separate node/parent/child pointers |
+| Sorted list | N−1 edge pairs in dynamic arrays | Low tree metadata, yet insert/delete must shift entries |
 
-Các con số là mô hình số mục, không phải byte chính xác. Trong Python, mỗi nút, list, dict và tuple đều có overhead đối tượng đáng kể. Với dữ liệu lớn, hãy đo bằng profiler hoặc công cụ theo dõi bộ nhớ trên đúng runtime.
+These numbers model entry counts, not exact bytes. In Python, every node, list, dict, and tuple carries significant object overhead. For large datasets, measure with a profiler or memory tracker on the target runtime.
 
-Một trie có thể tiết kiệm lưu trữ tiền tố chung nhưng vẫn dùng nhiều bộ nhớ hơn kỳ vọng nếu mỗi nút chứa một hash map nhỏ. Nếu dữ liệu lớn và alphabet cố định, mảng hoặc cấu trúc compact có thể cải thiện locality; nếu trie rất thưa, hash map hoặc danh sách cạnh thường tiết kiệm hơn.
+A trie can save storage on shared prefixes yet still use more memory than expected if each node holds a small hash map. If data is large and the alphabet is fixed, arrays or compact structures can improve locality; if the trie is very sparse, a hash map or edge list is usually more economical.
 
-## 13. Xóa từ và thu hồi nhánh không còn dùng
+## 13. Deleting Words and Reclaiming Unused Branches
 
-Khi xóa một từ, không được xóa ngay toàn bộ đường đi của nó. Những nút trên đường đi có thể còn phục vụ từ khác.
+When deleting a word, you must not immediately delete its entire path. Nodes along the path may still serve other words.
 
-Ví dụ trie lưu an, anh và ao:
+Example trie storing an, anh, and ao:
 
 ~~~text
           root
@@ -603,124 +603,124 @@ Ví dụ trie lưu an, anh và ao:
         h*
 ~~~
 
-Khi xóa an:
+When deleting an:
 
-1. Đi theo a rồi n.
-2. Nếu n là terminal, bỏ cờ terminal.
-3. Vì n còn cạnh h nên giữ nguyên nút n và nhánh anh.
-4. Chỉ prune một nút khi nút đó không terminal và không còn con.
+1. Follow a then n.
+2. If n is terminal, clear the terminal flag.
+3. Because n still has edge h, keep node n and the anh branch.
+4. Only prune a node when it is non-terminal and has no remaining children.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 delete(word):
-    tìm đường đi và lưu (parent, edge, child) trên stack
-    nếu không tới được nút cuối hoặc terminal == false:
+    find path and store (parent, edge, child) on a stack
+    if end node not reached or terminal == false:
         return false
 
-    bỏ terminal ở nút cuối
+    clear terminal on end node
 
-    duyệt stack từ cuối về đầu:
-        nếu child không terminal và không có con:
-            xóa edge khỏi parent.children
-        ngược lại:
-            dừng
+    iterate stack from end to start:
+        if child is non-terminal and has no children:
+            remove edge from parent.children
+        else:
+            stop
 
     return true
 ~~~
 
-Chi phí xóa gồm chi phí tìm đường đi O(L) theo biểu diễn cạnh và chi phí xóa cạnh ở mỗi nút được prune. Với mảng cố định, xóa ô là O(1); hash map là O(1) kỳ vọng; balanced ordered map là O(log m); sorted list có thể O(m) do dịch phần tử.
+Deletion cost consists of the O(L) path traversal according to the edge representation plus the edge removal cost at each pruned node. With a fixed array, clearing a slot is O(1); with a hash map, O(1) expected; with a balanced ordered map, O(log m); and with a sorted list, potentially O(m) due to shifting elements.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Dùng mảng lớn cho alphabet rộng | Lãng phí ô trống ở hầu hết nút | Chọn hash/ordered map hoặc alphabet mapping |
-| Dùng dict nhưng giả định khóa được duyệt theo alphabet | Gợi ý/autocomplete không có thứ tự từ điển | Sắp xếp khóa hoặc dùng ordered map |
-| Nhầm thứ tự chèn với thứ tự khóa | Kết quả thay đổi theo lịch sử nhập dữ liệu | Dùng cấu trúc duy trì thứ tự theo ký tự |
-| Cho rằng sorted list chèn O(log m) | Đánh giá thấp chi phí dịch phần tử | Tìm O(log m), nhưng insert/delete O(m) |
-| Đánh dấu terminal chỉ khi nút không có con | Mất từ ngắn khi nó cũng là tiền tố từ dài | Lưu cờ terminal độc lập với children |
-| Xóa nút ngay khi bỏ một từ | Làm mất nhánh còn được từ khác dùng chung | Chỉ prune nút không terminal và không còn con |
-| Dùng index ký tự mà không kiểm tra alphabet | Truy cập sai ô hoặc lỗi chỉ số | Kiểm tra miền ký tự trước khi ánh xạ |
-| Coi byte UTF-8 là ký tự | Prefix và độ dài không khớp khái niệm văn bản | Chọn rõ byte/code point/grapheme |
-| Bỏ qua Unicode normalization | Hai chuỗi nhìn giống nhưng đi nhánh khác | Chuẩn hóa nhất quán trước insert/search |
-| Cho rằng ordered map tự hiểu locale | Thứ tự không giống từ điển ngôn ngữ | Dùng comparator/collation đã định nghĩa |
-| Xóa cạnh nhưng quên kiểm tra terminal của nút cha | Làm mất từ ngắn đang kết thúc ở nút cha | Chỉ prune khi nút không terminal và không có con |
+| Using a large array for a wide alphabet | Wastes empty slots at almost every node | Choose hash/ordered map or alphabet mapping |
+| Using dict while assuming keys iterate alphabetically | Suggestions/autocomplete lack lexicographical order | Sort keys or use an ordered map |
+| Confusing insertion order with key order | Results change depending on input history | Use a structure maintaining character order |
+| Assuming sorted list inserts in O(log m) | Underestimates element shifting cost | Lookup is O(log m), yet insert/delete is O(m) |
+| Marking terminal only when node has no children | Loses short word when it is a prefix of a long word | Store terminal flag independent of children |
+| Deleting nodes immediately upon removing a word | Breaks branches shared by other words | Only prune non-terminal nodes with no children |
+| Indexing characters without checking alphabet | Out-of-bounds access or index error | Validate character domain before mapping |
+| Treating UTF-8 bytes as characters | Prefixes and lengths mismatch text concepts | Choose byte/code point/grapheme explicitly |
+| Ignoring Unicode normalization | Visually identical strings take different branches | Normalize consistently before insert/search |
+| Assuming ordered map understands locale | Order differs from natural-language dictionary | Use a defined comparator/collation |
+| Deleting edges without checking parent's terminal flag | Loses shorter word ending at parent node | Only prune when node is non-terminal and childless |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1 — Chọn mảng hay hash map
+### Exercise 1 — Choosing Array or Hash Map
 
-Trie lưu từ tiếng Anh viết thường a-z; phần lớn nút có 1–2 cạnh. Bạn chọn biểu diễn nào nếu ưu tiên tiết kiệm bộ nhớ?
+A trie stores lowercase English words a-z; most nodes have 1–2 edges. Which representation do you choose if memory efficiency is the priority?
 
-**Đáp án:** Hash map hoặc danh sách cạnh thưa thường hợp lý hơn vì chỉ lưu 1–2 cạnh thực tế thay vì 26 ô ở mỗi nút. Nếu ưu tiên tốc độ truy cập tuyệt đối và bộ nhớ không đáng kể, mảng vẫn có thể được cân nhắc.
+**Answer:** A hash map or sparse edge list is usually better because it stores only 1–2 actual edges instead of 26 slots per node. If raw access speed is paramount and memory is negligible, an array may still be considered.
 
-### Bài 2 — Tra cứu cạnh trong mảng
+### Exercise 2 — Array Edge Lookup
 
-Với alphabet a-z, index của ký tự f là bao nhiêu nếu a có index 0?
+For alphabet a-z, what is the index of character f if a has index 0?
 
-**Đáp án:** ord('f') - ord('a') = 5.
+**Answer:** `ord('f') - ord('a') = 5`.
 
-### Bài 3 — Bộ nhớ mảng cố định
+### Exercise 3 — Fixed Array Memory
 
-Trie có N=10.000 nút, alphabet có \(\sigma=26\). Mảng cố định cấp bao nhiêu ô tham chiếu cho children?
+A trie has N=10,000 nodes, with alphabet \(\sigma=26\). How many child reference slots does a fixed array allocate?
 
-**Đáp án:** \(10.000 \times 26 = 260.000\) ô, chưa tính object và cờ terminal.
+**Answer:** \(10,000 \times 26 = 260,000\) slots, excluding objects and terminal flags.
 
-### Bài 4 — Ordered map
+### Exercise 4 — Ordered Map
 
-Một nút có m=16 cạnh. Tra cứu cạnh bằng balanced ordered map cần độ phức tạp bao nhiêu?
+A node has m=16 edges. What is the complexity of looking up an edge using a balanced ordered map?
 
-**Đáp án:** O(log m), tức O(log 16) mức so sánh theo cận tiệm cận; cụ thể khoảng một số ít bước, tùy cấu trúc.
+**Answer:** O(log m), i.e., O(log 16) comparison levels asymptotically; specifically just a few steps, depending on the structure.
 
-### Bài 5 — Sorted list
+### Exercise 5 — Sorted List
 
-Vì sao tìm cạnh trong sorted list có thể O(log m) nhưng chèn cạnh mới vẫn O(m)?
+Why can edge lookup in a sorted list be O(log m) while inserting a new edge is still O(m)?
 
-**Đáp án:** Binary search tìm vị trí trong O(log m), nhưng mảng động phải dịch các phần tử phía sau để tạo chỗ, có thể cần O(m) thao tác.
+**Answer:** Binary search locates the position in O(log m), yet a dynamic array must shift trailing elements to make room, potentially requiring O(m) operations.
 
-### Bài 6 — Hash map và thứ tự
+### Exercise 6 — Hash Map and Ordering
 
-Hash map lưu các cạnh b, a, c. Có thể dựa vào thứ tự duyệt để kết luận luôn nhận a, b, c không?
+A hash map stores edges b, a, c. Can you rely on iteration order to always receive a, b, c?
 
-**Đáp án:** Không. Hash map không bảo đảm thứ tự khóa; cần sắp xếp khóa khi duyệt hoặc dùng cấu trúc có thứ tự.
+**Answer:** No. A hash map does not guarantee key order; you must sort keys when iterating or use an ordered structure.
 
-### Bài 7 — Tìm từ hay tìm tiền tố
+### Exercise 7 — Word Search vs. Prefix Search
 
-Trie có từ cart. Nút ứng với tiền tố car tồn tại nhưng terminal=false. starts_with("car") và contains("car") trả kết quả gì?
+A trie contains the word cart. The node corresponding to prefix car exists with `terminal=false`. What do `starts_with("car")` and `contains("car")` return?
 
-**Đáp án:** starts_with("car") là true; contains("car") là false vì chưa đánh dấu kết thúc từ.
+**Answer:** `starts_with("car")` is true; `contains("car")` is false because end-of-word is not marked.
 
-### Bài 8 — Xóa từ ngắn
+### Exercise 8 — Deleting a Short Word
 
-Trie lưu an và anh. Khi xóa an, có được xóa nút n không?
+A trie stores an and anh. When deleting an, can node n be deleted?
 
-**Đáp án:** Không. Bỏ cờ terminal ở nút n, nhưng giữ nút vì nó còn cạnh h phục vụ từ anh.
+**Answer:** No. Clear the terminal flag at node n, but keep the node because it still has edge h serving the word anh.
 
-### Bài 9 — Độ phức tạp tìm chuỗi
+### Exercise 9 — String Lookup Complexity
 
-Một từ dài L được tìm trong trie dùng hash map. Độ phức tạp kỳ vọng là bao nhiêu?
+A word of length L is searched in a trie using hash maps. What is the expected complexity?
 
-**Đáp án:** O(L) kỳ vọng, vì mỗi ký tự cần một lần tra cứu cạnh O(1) kỳ vọng.
+**Answer:** O(L) expected, because each character requires one O(1) expected edge lookup.
 
-### Bài 10 — Duyệt từ điển
+### Exercise 10 — Lexicographical Traversal
 
-Bạn cần trả về mọi từ có tiền tố pre theo thứ tự ký tự. Vì sao ordered map thuận tiện hơn hash map?
+You need to return all words with prefix pre in character order. Why is an ordered map more convenient than a hash map?
 
-**Đáp án:** Ordered map duyệt cạnh theo thứ tự mà không cần sắp xếp lại ở mỗi nút. Hash map phải lấy khóa và sort trước khi duyệt.
+**Answer:** An ordered map iterates edges in order without re-sorting at every node. A hash map must extract and sort keys before traversing.
 
-### Bài 11 — Unicode
+### Exercise 11 — Unicode
 
-Hai chuỗi hiển thị giống nhau nhưng một chuỗi dùng ký tự dựng sẵn, chuỗi kia dùng ký tự cơ sở cộng dấu kết hợp. Vì sao trie có thể coi chúng là hai đường đi khác nhau?
+Two strings look identical, yet one uses a precomposed character and the other uses a base character plus a combining mark. Why might a trie treat them as two different paths?
 
-**Đáp án:** Chúng có thể có dãy code point khác nhau. Chuẩn hóa Unicode nhất quán (ví dụ NFC) trước khi insert và search giúp hai biểu diễn tương đương dùng cùng đường đi.
+**Answer:** They can have different code point sequences. Consistent Unicode normalization (such as NFC) before insert and search ensures equivalent representations follow the same path.
 
-### Bài 12 — Chọn cấu trúc theo truy vấn
+### Exercise 12 — Choosing Structure by Query
 
-Một trie cần tra cứu tiền tố nhanh và thường xuyên xuất danh sách gợi ý theo thứ tự từ điển. Có thể chọn hash map không? Cần thêm chi phí nào?
+A trie needs fast prefix lookups and frequently outputs suggestions in lexicographical order. Can a hash map be chosen? What additional cost is incurred?
 
-**Đáp án:** Có thể chọn hash map, nhưng khi duyệt gợi ý phải sắp xếp các cạnh tại những nút được thăm, thêm chi phí O(m log m) cho mỗi nút có m cạnh. Ordered map giúp duyệt theo thứ tự trực tiếp; mảng cố định cũng có thứ tự nếu alphabet nhỏ.
+**Answer:** A hash map can be chosen, yet when enumerating suggestions, edges at visited nodes must be sorted, adding O(m log m) cost per node with m edges. An ordered map lets you iterate in order directly; a fixed array is also ordered if the alphabet is small.
 
 ---
 
-**Ghi nhớ:** Mảng cố định cho tra cứu cạnh O(1) nhưng tốn O(\(N\sigma\)) ô; hash map lưu nhánh thưa với O(1) kỳ vọng cho tra cứu/chèn/xóa nhưng không giữ thứ tự; ordered map cho các thao tác cạnh O(log m) và duyệt có thứ tự. Sorted list cũng có thứ tự, nhưng chèn/xóa có thể O(m). Hãy chọn theo kích thước alphabet, mật độ nhánh, nhu cầu autocomplete và thứ tự kết quả; với văn bản Unicode, chuẩn hóa chuỗi và định nghĩa rõ đơn vị ký tự trước khi xây trie.
+**Key Takeaways:** A fixed array gives O(1) edge lookup but consumes O(\(N\sigma\)) slots; a hash map stores sparse branches with O(1) expected lookup/insert/delete without preserving order; an ordered map gives O(log m) edge operations and ordered traversal. A sorted list is also ordered, though insert/delete can be O(m). Choose based on alphabet size, branching density, autocomplete needs, and result ordering; for Unicode text, normalize strings and define the character unit clearly before building the trie.

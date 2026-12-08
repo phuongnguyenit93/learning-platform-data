@@ -1,31 +1,31 @@
-# Kích hoạt tường minh bằng -P và kiểm tra profile đang hoạt động trong Maven
+# Explicit Activation with -P and Checking Active Profiles in Maven
 
-## 1. Profile giải quyết vấn đề gì?
+## 1. What Problem Do Profiles Solve?
 
-Một dự án Java dùng Apache Maven có thể được build trong nhiều bối cảnh: máy cá nhân, CI, môi trường kiểm thử, hoặc lượt kiểm tra chuyên biệt. Các bối cảnh có thể cần khác nhau về thuộc tính, dependency, plugin và cấu hình đóng gói. **Build profile** là tập cấu hình được Maven áp dụng khi profile đó được kích hoạt.
+A Java project using Apache Maven may be built in multiple contexts: a personal machine, CI, a test environment, or a specialized audit run. These contexts may require different properties, dependencies, plugins, and packaging configurations. A **build profile** is a set of configurations applied by Maven when that profile is activated.
 
-Ví dụ, POM có thể định nghĩa:
-- `dev`: chọn giá trị cấu hình cho phát triển;
-- `ci`: chọn cấu hình khi pipeline tự động build;
-- `audit`: thêm một thuộc tính hoặc plugin kiểm tra chuyên biệt;
-- `local-default`: profile mặc định khi không có profile khác của cùng POM được kích hoạt.
+For example, a POM might define:
+- `dev`: selects configuration values for development;
+- `ci`: selects configuration when an automated pipeline builds;
+- `audit`: adds a property or a specialized inspection plugin;
+- `local-default`: a default profile when no other profile in the same POM is activated.
 
-**Nội dung của profile do dự án quyết định.** Tên `dev` không tự khiến Maven bật debug, chạy server hay bỏ qua test. Cần đọc POM để biết profile sửa các giá trị nào.
+**A profile's contents are decided by the project.** The name `dev` does not automatically make Maven enable debug mode, start a server, or skip tests. You must read the POM to know which values the profile modifies.
 
-Bài này có hai mục tiêu trực tiếp: **kích hoạt tường minh bằng `-P`** và **xem profile đang hoạt động bằng `help:active-profiles`**. Một lệnh mẫu:
+This lesson has two direct goals: **explicit activation using `-P`** and **viewing active profiles using `help:active-profiles`**. Sample commands:
 
 ```bash
 mvn -Pdev clean verify
 mvn -Pdev help:active-profiles
 ```
 
-Lệnh thứ nhất chạy build với profile `dev` trong phiên Maven đó; lệnh thứ hai truy vấn danh sách active profiles trong **một phiên Maven mới nhưng cùng lựa chọn `-Pdev`**. Maven không “nhớ” lựa chọn profile của lệnh trước.
+The first command runs the build with the `dev` profile in that Maven session; the second queries the list of active profiles in **a new Maven session using the same `-Pdev` option**. Maven does not "remember" the profile selection from the previous command.
 
-Không nhầm ba khái niệm: `-Pdev` là cờ chọn **profile**, `-Denv=dev` là tham số đặt **user property**, còn `verify` là một **phase** của Maven lifecycle. Một user property có thể kích hoạt profile nếu POM khai báo điều kiện tương ứng, nhưng `-Denv=dev` không mặc nhiên đồng nghĩa `-Pdev`.
+Do not confuse three concepts: `-Pdev` is a flag selecting a **profile**, `-Denv=dev` is an argument setting a **user property**, and `verify` is a Maven lifecycle **phase**. A user property can activate a profile if the POM declares a matching condition, but `-Denv=dev` is not implicitly equivalent to `-Pdev`.
 
-## 2. Profile được khai báo ở đâu?
+## 2. Where Are Profiles Declared?
 
-Profile có ID và các phần cấu hình. Trong một `pom.xml`, nó nằm dưới `<project><profiles>`:
+A profile has an ID and configuration sections. In a `pom.xml`, it lives under `<project><profiles>`:
 
 ```xml
 <profiles>
@@ -44,23 +44,23 @@ Profile có ID và các phần cấu hình. Trong một `pom.xml`, nó nằm dư
 </profiles>
 ```
 
-Đây là **đoạn XML minh họa**, không phải POM hoàn chỉnh: nó thiếu phần tử gốc `<project>` và Maven coordinates. Profile `dev` ghi đè property `app.mode` bằng `development` nếu có hiệu lực; `ci` cung cấp giá trị khác.
+This is an **illustrative XML snippet**, not a complete POM: it lacks the root `<project>` element and Maven coordinates. The `dev` profile overrides the `app.mode` property with `development` when effective; `ci` provides a different value.
 
-Ba nơi cấu hình profile thường gặp:
+Three common places to configure profiles:
 
-| Nguồn | Vị trí | Ý nghĩa |
+| Source | Location | Meaning |
 | --- | --- | --- |
-| Project POM | `pom.xml` | Profile gắn với dự án; có thể khai báo nhiều loại cấu hình build |
-| User settings | `${user.home}/.m2/settings.xml` | Profile và activeProfiles cho tài khoản đang chạy Maven |
-| Global settings | `${maven.home}/conf/settings.xml` | Cấu hình theo bản cài Maven |
+| Project POM | `pom.xml` | Project-bound profiles; can declare various build configurations |
+| User settings | `${user.home}/.m2/settings.xml` | Profiles and activeProfiles for the account running Maven |
+| Global settings | `${maven.home}/conf/settings.xml` | Configuration tied to the Maven installation |
 
-Profile trong `settings.xml` hỗ trợ tập phần tử hạn chế hơn profile trong POM, chủ yếu `properties`, `repositories` và `pluginRepositories`. Profile trong POM có thể cấu hình thêm các dependency/plugin và phần build được hỗ trợ. Không đặt tùy tiện mọi phần tử POM vào profile settings.
+Profiles in `settings.xml` support a more restricted set of elements than POM profiles, primarily `properties`, `repositories`, and `pluginRepositories`. POM profiles can additionally configure supported dependencies/plugins and build sections. Do not arbitrarily place all POM elements into settings profiles.
 
-Ngoài ra, Maven có **profile tự kích hoạt** theo JDK, OS, property, tệp hoặc `activeByDefault`. Vì vậy kích hoạt `-Pdev` không bảo đảm chỉ duy nhất profile `dev` active.
+Additionally, Maven has **auto-activated profiles** based on JDK, OS, properties, files, or `activeByDefault`. Thus, passing `-Pdev` does not guarantee that only the `dev` profile is active.
 
-## 3. Cú pháp chính xác của -P
+## 3. Exact Syntax of -P
 
-Maven chấp nhận cờ ngắn `-P` và cờ dài `--activate-profiles`:
+Maven accepts both the short flag `-P` and the long flag `--activate-profiles`:
 
 ```bash
 mvn -Pdev verify
@@ -68,52 +68,52 @@ mvn -P dev verify
 mvn --activate-profiles dev verify
 ```
 
-Ba lệnh này cùng yêu cầu kích hoạt profile ID `dev` (trong điều kiện profile đó được Maven tìm thấy). Ghi ID đúng chữ hoa/chữ thường, không tự thêm hậu tố môi trường hay dấu cách.
+All three commands request activation of profile ID `dev` (provided Maven can find that profile). Write the ID with exact casing, without inventing environment suffixes or extra spaces.
 
-Muốn bật **nhiều profile đồng thời**, dùng danh sách ID cách nhau bởi dấu phẩy:
+To enable **multiple profiles simultaneously**, use a comma-separated list of IDs:
 
 ```bash
 mvn -Pdev,audit verify
 mvn -P dev,audit verify
 ```
 
-Không dùng `-Pdev audit` để ám chỉ hai profile: `audit` có thể bị hiểu là một phase hoặc plugin goal riêng. Cũng không viết `-Pdev;ci`, vì dấu chấm phẩy là toán tử shell trong nhiều môi trường.
+Do not write `-Pdev audit` to mean two profiles: `audit` may be interpreted as a separate phase or plugin goal. Nor should you write `-Pdev;ci`, since a semicolon is a shell operator in many environments.
 
-| Tình huống | Lệnh đúng |
+| Scenario | Correct Command |
 | --- | --- |
-| Chỉ nạp POM để kiểm tra profile dev | `mvn -Pdev validate` |
-| Biên dịch với profile ci | `mvn -Pci compile` |
-| Chạy test với dev | `mvn -Pdev test` |
-| Verify tự động với ci | `mvn -B -ntp -Pci clean verify` |
-| Bật dev cùng profile bổ sung audit | `mvn -Pdev,audit clean verify` |
-| Liệt kê profile active khi chỉ định dev | `mvn -Pdev help:active-profiles` |
-| So sánh effective POM của ci | `mvn -Pci help:effective-pom` |
+| Only load the POM to check the dev profile | `mvn -Pdev validate` |
+| Compile with the ci profile | `mvn -Pci compile` |
+| Run tests with dev | `mvn -Pdev test` |
+| Automated verify with ci | `mvn -B -ntp -Pci clean verify` |
+| Enable dev along with extra audit profile | `mvn -Pdev,audit clean verify` |
+| List active profiles when specifying dev | `mvn -Pdev help:active-profiles` |
+| Compare effective POM of ci | `mvn -Pci help:effective-pom` |
 
-Trong Bash/macOS/Linux, nếu repository có Maven Wrapper, có thể thay `mvn` bằng `./mvnw`:
+In Bash/macOS/Linux, if the repository has a Maven Wrapper, you can replace `mvn` with `./mvnw`:
 
 ```bash
 ./mvnw -Pdev,audit clean verify
 ./mvnw -Pdev,audit help:active-profiles
 ```
 
-Trong Windows PowerShell:
+In Windows PowerShell:
 
 ```powershell
 .\mvnw.cmd '-Pdev,audit' clean verify
 .\mvnw.cmd '-Pdev,audit' help:active-profiles
 ```
 
-Ví dụ Wrapper giả định file `mvnw`/`mvnw.cmd` đã được tạo và commit vào dự án. Wrapper chỉ chọn cách khởi động Maven; nó không tự thêm profile hay thay đổi ID profile.
+The Wrapper examples assume `mvnw`/`mvnw.cmd` have been generated and committed to the project. The Wrapper only chooses how to launch Maven; it does not add profiles or alter profile IDs.
 
-## 4. Xem đúng những profile đang hoạt động
+## 4. Seeing Exactly Which Profiles Are Active
 
-Maven Help Plugin cung cấp goal:
+The Maven Help Plugin provides the goal:
 
 ```bash
 mvn help:active-profiles
 ```
 
-Goal này liệt kê các profile **đang active cho build hiện tại**. Để kiểm chứng `-Pdev`, phải truyền cùng cờ cho lệnh kiểm tra:
+This goal lists the profiles **currently active for the present build**. To verify `-Pdev`, you must pass the same flag to the inspection command:
 
 ```bash
 mvn -Pdev help:active-profiles
@@ -121,7 +121,7 @@ mvn -Pci help:active-profiles
 mvn -Pdev,audit help:active-profiles
 ```
 
-Một ví dụ về hình thức kết quả:
+An example of how the output looks:
 
 ```text
 The following profiles are active:
@@ -130,40 +130,40 @@ The following profiles are active:
  - audit (source: pom)
 ```
 
-Đây chỉ là **output minh họa** cho tình huống bật `dev,audit` từ POM; thứ tự, dòng log và cách trình bày chi tiết tùy phiên bản Maven Help Plugin và cấu hình thực tế.
+This is only **illustrative output** for activating `dev,audit` from the POM; ordering, log lines, and exact formatting vary by Maven Help Plugin version and actual configuration.
 
-Điểm cần đọc là **ID** profile và **source**. Nếu có profile khác `company-repos (source: settings.xml)`, đó có thể là cấu hình settings của người dùng/tổ chức, không phải profile từ POM mẫu.
+The key details to read are the profile **ID** and **source**. If another profile like `company-repos (source: settings.xml)` appears, it may come from user/organization settings rather than the sample POM.
 
-Nếu tiền tố plugin `help` không phân giải được, có thể gọi đầy đủ goal và ghim phiên bản:
+If the plugin prefix `help` cannot be resolved, invoke the goal with full, pinned coordinates:
 
 ```bash
 mvn -Pdev org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 ```
 
-Có thể lưu danh sách ra file để so sánh:
+You can save the list to a file for comparison:
 
 ```bash
 mvn -Pdev help:active-profiles -Doutput=active-profiles.txt
 ```
 
-`-Doutput` ở đây là tham số của **help:active-profiles**, không phải cờ tổng quát để chuyển mọi log Maven vào file. File được tạo trong working directory của project (hoặc đường dẫn chỉ định) cần được mở đúng nơi.
+Here `-Doutput` is a parameter of **help:active-profiles**, not a global flag to redirect all Maven logs to a file. The file is created in the project's working directory (or specified path) and must be opened from the right location.
 
-**Phân biệt bốn lệnh Help Plugin:**
+**Distinguishing four Help Plugin commands:**
 
-| Goal | Câu hỏi được trả lời |
+| Goal | Question Answered |
 | --- | --- |
-| `help:active-profiles` | Profile nào active **trong lượt Maven hiện tại**? |
-| `help:all-profiles` | Profile nào có trong tập cấu hình của project, kể cả inactive? |
-| `help:effective-pom` | Sau khi áp dụng inheritance/profile, cấu hình POM cuối là gì? |
-| `help:evaluate` | Giá trị một property/biểu thức Maven cụ thể là gì? |
+| `help:active-profiles` | Which profiles are active **in the current Maven invocation**? |
+| `help:all-profiles` | Which profiles exist in the project's configuration set, including inactive ones? |
+| `help:effective-pom` | After applying inheritance/profiles, what is the final POM configuration? |
+| `help:evaluate` | What is the value of a specific Maven property/expression? |
 
-`help:all-profiles` không phải bằng chứng mọi profile được khai báo đều active. `help:active-profiles` cho biết **profile được bật**, nhưng chưa đủ chứng minh một plugin đã sử dụng cấu hình của nó.
+`help:all-profiles` is not proof that every declared profile is active. `help:active-profiles` tells you **which profiles are enabled**, but is not sufficient to prove that a plugin actually used their configuration.
 
-## 5. Bài thực hành có thể chạy với Maven và Java 17
+## 5. Runnable Practice with Maven and Java 17
 
-Ta tạo một Maven project có bốn profile `local-default`, `dev`, `ci` và `audit`. Dự án sử dụng Maven Resources Plugin để **filter** property trong `app.properties`, rồi Java đọc tài nguyên đã tạo. Nhờ vậy người học kiểm chứng được thay đổi ở **đầu ra thực tế**, không chỉ nhìn danh sách active profiles.
+We will create a Maven project with four profiles: `local-default`, `dev`, `ci`, and `audit`. The project uses the Maven Resources Plugin to **filter** a property in `app.properties`, and Java reads the generated resource. This lets learners verify changes in the **actual output**, not just in the active-profiles list.
 
-Cấu trúc chính xác:
+Exact structure:
 
 ```text
 profile-activation-demo/
@@ -176,9 +176,9 @@ profile-activation-demo/
             └── app.properties
 ```
 
-Yêu cầu JDK 17+ và Apache Maven đủ khả năng giải quyết plugin cần thiết. Ví dụ POM có khóa phiên bản các plugin liên quan để kết quả ít lệ thuộc phiên bản mặc định.
+Requires JDK 17+ and Apache Maven able to resolve the needed plugins. The example POM pins versions of the relevant plugins so results depend less on default versions.
 
-### 5.1. pom.xml hoàn chỉnh
+### 5.1. Complete pom.xml
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -255,14 +255,14 @@ Yêu cầu JDK 17+ và Apache Maven đủ khả năng giải quyết plugin cầ
 </project>
 ```
 
-Những điểm quan trọng:
-- `app.mode=base` là giá trị nền tại `<project><properties>`.
-- `local-default` có `activeByDefault=true`; nó thêm `profile.marker=default-only` khi không có profile khác trong cùng POM được kích hoạt.
-- `dev` thay `app.mode` bằng `development`.
-- `ci` thay `app.mode` bằng `continuous-integration`.
-- `audit` chỉ thêm `audit.enabled=true`; POM **chưa cấu hình plugin kiểm toán nào**, nên nó không tự chạy security scan.
-- `<filtering>true</filtering>` yêu cầu Maven Resources Plugin thay property khi copy tài nguyên.
-- Compiler Plugin dùng Java release 17; không cần thêm dependency ngoài JDK.
+Key points:
+- `app.mode=base` is the baseline value in `<project><properties>`.
+- `local-default` has `activeByDefault=true`; it adds `profile.marker=default-only` when no other profile in the same POM is activated.
+- `dev` changes `app.mode` to `development`.
+- `ci` changes `app.mode` to `continuous-integration`.
+- `audit` only adds `audit.enabled=true`; the POM **does not configure any audit plugin yet**, so it does not automatically run a security scan.
+- `<filtering>true</filtering>` instructs the Maven Resources Plugin to substitute properties when copying resources.
+- The Compiler Plugin uses Java release 17; no dependencies outside the JDK are needed.
 
 ### 5.2. src/main/resources/app.properties
 
@@ -270,15 +270,15 @@ Những điểm quan trọng:
 app.mode=${app.mode}
 ```
 
-Đây là **tệp nguồn**. Sau khi Maven thực hiện `process-resources`, file `target/classes/app.properties` được tạo, và biểu thức `${app.mode}` được thay bằng giá trị Maven đã tính từ POM và các profile active.
+This is the **source file**. After Maven executes `process-resources`, `target/classes/app.properties` is created, and the `${app.mode}` expression is replaced with the value Maven computed from the POM and active profiles.
 
-Ví dụ, build với `-Pdev` sẽ sinh nội dung tương đương:
+For example, building with `-Pdev` produces content equivalent to:
 
 ```properties
 app.mode=development
 ```
 
-Maven profile không tự trở thành Java system property. Ví dụ này **chủ động truyền giá trị từ build sang ứng dụng bằng resource filtering**. Đừng nhầm cấu hình build với runtime configuration nếu không có cầu nối như vậy.
+A Maven profile does not automatically become a Java system property. This example **deliberately passes the value from the build to the application via resource filtering**. Do not confuse build configuration with runtime configuration without such a bridge.
 
 ### 5.3. src/main/java/com/example/profile/App.java
 
@@ -306,11 +306,11 @@ public final class App {
 }
 ```
 
-Tên `App.java` trùng tên public class; package `com.example.profile` trùng cấu trúc thư mục. Đây là ví dụ Java 17 **biên dịch/chạy được** khi POM và file resource được tạo đúng. Nội dung property trong ví dụ dùng ASCII, nên tương thích với `Properties.load(InputStream)`.
+The `App.java` filename matches the public class name; the `com.example.profile` package matches the directory structure. This is a Java 17 example that **compiles and runs** when the POM and resource file are created properly. The property content in the example uses ASCII, making it compatible with `Properties.load(InputStream)`.
 
-### 5.4. Build không truyền -P
+### 5.4. Building Without Passing -P
 
-Tại thư mục có POM:
+In the directory containing the POM:
 
 ```bash
 mvn -B -ntp clean package
@@ -318,15 +318,15 @@ mvn help:active-profiles
 java -cp target/classes com.example.profile.App
 ```
 
-Trong điều kiện thông thường không có profile/setting bên ngoài gây xung đột, `local-default` active, `app.mode` vẫn là `base` từ project properties. **Stdout chính xác của lệnh Java cuối cùng:**
+Under normal conditions without conflicting external profiles/settings, `local-default` is active and `app.mode` remains `base` from project properties. **Exact stdout of the final Java command:**
 
 ```text
 Profile mode: base
 ```
 
-Maven có các dòng INFO riêng; không nên gộp chúng vào stdout của chương trình Java. Đường dẫn `target/classes` được tạo bởi Maven build, khác với file resource nguồn.
+Maven produces its own INFO lines; do not merge them with the Java program's stdout. The `target/classes` path is generated by the Maven build and is distinct from the source resource file.
 
-### 5.5. Build với dev
+### 5.5. Building with dev
 
 ```bash
 mvn -B -ntp -Pdev clean package
@@ -334,19 +334,19 @@ mvn -Pdev help:active-profiles
 java -cp target/classes com.example.profile.App
 ```
 
-Với project này:
-- `dev` active.
-- `local-default` bị tắt vì một profile khác trong **cùng POM** đã được kích hoạt.
-- Resource filtering sinh `target/classes/app.properties` với `app.mode=development`.
-- **Stdout của Java:**
+For this project:
+- `dev` is active.
+- `local-default` is disabled because another profile in the **same POM** was activated.
+- Resource filtering creates `target/classes/app.properties` with `app.mode=development`.
+- **Java stdout:**
 
 ```text
 Profile mode: development
 ```
 
-Lệnh `help:active-profiles` phải truyền **lại `-Pdev`**. Nếu bỏ cờ, đó là một lượt chạy Maven mới và `local-default` có thể active trở lại; Maven không lưu lựa chọn dev từ lượt build trước.
+The `help:active-profiles` command must pass **`-Pdev` again**. If omitted, that is a new Maven invocation and `local-default` may become active again; Maven does not persist the `dev` selection from the previous build.
 
-### 5.6. Build với ci
+### 5.6. Building with ci
 
 ```bash
 mvn -B -ntp -Pci clean package
@@ -354,15 +354,15 @@ mvn -Pci help:active-profiles
 java -cp target/classes com.example.profile.App
 ```
 
-**Stdout của Java:**
+**Java stdout:**
 
 ```text
 Profile mode: continuous-integration
 ```
 
-`clean package` xóa/rebuild thư mục `target`; sau lệnh này `target/classes/app.properties` và JAR được sinh cho lượt CI đã **thay thế** kết quả của lượt dev. Muốn lưu cả hai sản phẩm để so sánh, sao chép artifact sang tên/thư mục khác trước khi build lại.
+`clean package` deletes/rebuilds the `target` directory; after this command, `target/classes/app.properties` and the JAR generated for the CI run have **replaced** the dev run's outputs. To keep both artifacts for comparison, copy the artifact to another name or directory before rebuilding.
 
-### 5.7. Bật đồng thời dev và audit
+### 5.7. Enabling Both dev and audit Simultaneously
 
 ```bash
 mvn -B -ntp -Pdev,audit clean package
@@ -370,36 +370,36 @@ mvn -Pdev,audit help:active-profiles
 java -cp target/classes com.example.profile.App
 ```
 
-Danh sách dự kiến gồm `dev` và `audit` từ POM. `audit` không ghi đè `app.mode`, nên **stdout của Java** vẫn là:
+The expected list includes `dev` and `audit` from the POM. `audit` does not override `app.mode`, so **Java stdout** remains:
 
 ```text
 Profile mode: development
 ```
 
-Việc `audit` active không có nghĩa bất kỳ audit tool nào đã chạy. Một profile chỉ chứa property mới sẽ không tự thực hiện thêm plugin goal nếu POM không khai báo cơ chế sử dụng.
+Having `audit` active does not mean any audit tool ran. A profile that only contains a new property will not run additional plugin goals unless the POM declares a mechanism using it.
 
-## 6. Kiểm tra cấu hình thực sự được áp dụng
+## 6. Inspecting the Configuration Actually Applied
 
-`help:active-profiles` chứng minh ID nào active; **không nhất thiết chứng minh giá trị cuối cùng của các plugin/property**. Với project mẫu, có ba cách kiểm tra.
+`help:active-profiles` proves which IDs are active; it **does not necessarily prove the final values of plugins/properties**. With the sample project, there are three ways to verify.
 
-### 6.1. Xem Effective POM
+### 6.1. Viewing the Effective POM
 
 ```bash
 mvn -Pdev help:effective-pom -Doutput=effective-dev.xml
 mvn -Pci help:effective-pom -Doutput=effective-ci.xml
 ```
 
-Mở hai file và tìm `<app.mode>` trong `<properties>`. Kết quả phù hợp sẽ là `development` và `continuous-integration` tương ứng. Effective POM là **mô hình đã kết hợp inheritance, active profiles và cấu hình Maven**, không phải file nguồn để sửa.
+Open both files and search for `<app.mode>` inside `<properties>`. The matching results will be `development` and `continuous-integration` respectively. The effective POM is **the model combining inheritance, active profiles, and Maven configurations**, not a source file to edit.
 
-Nếu cần truy dấu nguồn cấu hình, dùng phiên bản Help Plugin hỗ trợ verbose:
+If you need to trace configuration origins, use a Help Plugin version that supports verbose mode:
 
 ```bash
 mvn -Pdev org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=effective-dev-verbose.xml
 ```
 
-Các comment XML ở chế độ verbose có thể hỗ trợ xác định giá trị đến từ POM/module/parent nào. Không sửa output để thay đổi POM gốc.
+XML comments in verbose mode can help identify which POM/module/parent a value came from. Do not edit the output to change the original POM.
 
-### 6.2. Xem một property bằng help:evaluate
+### 6.2. Checking a Property with help:evaluate
 
 ```bash
 mvn -q -Pdev help:evaluate -Dexpression=app.mode -DforceStdout
@@ -407,40 +407,40 @@ mvn -q -Pci help:evaluate -Dexpression=app.mode -DforceStdout
 mvn -q -Pdev,audit help:evaluate -Dexpression=audit.enabled -DforceStdout
 ```
 
-Trong ví dụ, giá trị cần thấy lần lượt là `development`, `continuous-integration` và `true`. `-q` giảm log; `-DforceStdout` là tham số của Help Plugin để in kết quả biểu thức qua stdout khi ở chế độ quiet. Nếu plugin/repository lỗi, trước tiên kiểm tra mã thoát và log thay vì coi thông báo lỗi là giá trị property.
+In the example, the values shown should be `development`, `continuous-integration`, and `true` respectively. `-q` reduces logging; `-DforceStdout` is a Help Plugin parameter to print the evaluated expression to stdout in quiet mode. If a plugin/repository error occurs, check the exit code and logs first instead of mistaking an error message for a property value.
 
-### 6.3. Xem file đã filter và chương trình Java
+### 6.3. Inspecting the Filtered File and Java Program
 
-Sau `mvn -Pdev clean package`:
+After `mvn -Pdev clean package`:
 
 ```bash
 cat target/classes/app.properties
 java -cp target/classes com.example.profile.App
 ```
 
-Kết quả tài nguyên mong đợi:
+Expected resource output:
 
 ```properties
 app.mode=development
 ```
 
-Stdout Java sẽ là `Profile mode: development`. Đây là bằng chứng rằng profile không chỉ **active** mà còn **được áp dụng vào bước xử lý tài nguyên**. Muốn kiểm tra plugin khác thì phải kiểm tra đúng output/goal của plugin đó, không suy từ ví dụ Java.
+Java stdout will be `Profile mode: development`. This proves that the profile was not only **active** but also **applied to the resource processing step**. To verify other plugins, you must inspect the specific output/goals of those plugins rather than inferring from the Java example.
 
-## 7. Explicit, implicit và activeByDefault
+## 7. Explicit, Implicit, and activeByDefault
 
-Maven có nhiều cơ chế kích hoạt:
+Maven supports several activation mechanisms:
 
-| Kiểu kích hoạt | Ví dụ | Điểm khác biệt |
+| Activation Type | Example | Key Difference |
 | --- | --- | --- |
-| **CLI tường minh** | `mvn -Pdev verify` | ID được chỉ định trực tiếp trong lượt chạy |
-| **Settings tường minh** | `<activeProfiles><activeProfile>id</activeProfile></activeProfiles>` | Cấu hình user/global, có thể bật ở các lượt chạy liên quan |
-| **Property-based** | `<activation><property>...` | Kích hoạt nếu một system/CLI property thỏa điều kiện |
-| **JDK-based** | `<activation><jdk>...` | Phụ thuộc JDK chạy Maven |
-| **OS-based** | `<activation><os>...` | Phụ thuộc OS/kiến trúc |
-| **File-based** | `<activation><file>...` | Phụ thuộc sự tồn tại/vắng mặt của file |
-| **Active by default** | `<activeByDefault>true</activeByDefault>` | Bật khi không có profile khác trong cùng POM kích hoạt |
+| **Explicit CLI** | `mvn -Pdev verify` | ID is directly specified in the run |
+| **Explicit Settings** | `<activeProfiles><activeProfile>id</activeProfile></activeProfiles>` | User/global configuration, active across related runs |
+| **Property-based** | `<activation><property>...` | Activates when a system/CLI property satisfies the condition |
+| **JDK-based** | `<activation><jdk>...` | Depends on the JDK running Maven |
+| **OS-based** | `<activation><os>...` | Depends on OS/architecture |
+| **File-based** | `<activation><file>...` | Depends on presence/absence of a file |
+| **Active by default** | `<activeByDefault>true</activeByDefault>` | Enables when no other profile in the same POM activates |
 
-Ví dụ **đoạn XML trong `<profiles>`** để bật theo property:
+Example **XML snippet inside `<profiles>`** for property-based activation:
 
 ```xml
 <profile>
@@ -457,9 +457,9 @@ Ví dụ **đoạn XML trong `<profiles>`** để bật theo property:
 </profile>
 ```
 
-Nếu đoạn này được thêm vào POM, `mvn -Denv=ci verify` có thể kích hoạt `ci-auto`. Đây là **implicit activation qua property**, khác với gọi thẳng `mvn -Pci-auto verify`. Không có `<activation>` đó, `-Denv=ci` không mặc nhiên kích hoạt profile `ci`.
+If this snippet is added to the POM, `mvn -Denv=ci verify` can activate `ci-auto`. This is **implicit activation via property**, distinct from calling `mvn -Pci-auto verify` directly. Without that `<activation>`, `-Denv=ci` does not implicitly activate a profile named `ci`.
 
-Ví dụ **đoạn settings.xml**:
+Example **`settings.xml` snippet**:
 
 ```xml
 <activeProfiles>
@@ -467,131 +467,131 @@ Ví dụ **đoạn settings.xml**:
 </activeProfiles>
 ```
 
-Đoạn này yêu cầu kích hoạt ID `company-repos` theo settings, nhưng vẫn cần định nghĩa profile có ID đó trong phạm vi được Maven giải quyết. Nó không tự tạo phần `repositories` hay properties khi profile chưa được định nghĩa.
+This snippet requests activation of ID `company-repos` via settings, though a profile with that ID still needs to be defined within Maven's resolved scope. It does not automatically create `repositories` or properties if the profile is undefined.
 
-**Lưu ý activeByDefault:** Các profile được đánh dấu `activeByDefault` trong một POM không đồng thời tiếp tục mặc định active khi một profile khác trong cùng POM được kích hoạt theo CLI/điều kiện. Trong ví dụ, bật `dev` hoặc `ci` khiến `local-default` không còn active. Đừng hiểu tên “default” là được bật mọi lúc.
+**Note on activeByDefault:** Profiles marked `activeByDefault` in a POM do not remain active by default when another profile in the same POM is activated via CLI or condition. In the example, enabling `dev` or `ci` causes `local-default` to become inactive. Do not interpret "default" as enabled at all times.
 
-## 8. Tắt một profile và Maven 4 optional profile
+## 8. Disabling a Profile and Maven 4 Optional Profiles
 
-Maven còn hỗ trợ deactivation profile bằng tiền tố `!` hoặc `-`. Một cách tránh lỗi CLI khi giá trị bắt đầu bằng dấu trừ:
+Maven also supports profile deactivation using the `!` or `-` prefix. One way to avoid CLI parsing issues when a value starts with a minus sign:
 
 ```bash
 mvn -P=-local-default help:active-profiles
 ```
 
-Lệnh trên yêu cầu tắt profile `local-default` trong lượt chạy. Với Bash/Zsh, nếu dùng `!` phải trích dẫn hoặc escape vì shell có thể dùng ký tự này làm history expansion:
+This command requests disabling `local-default` for the run. In Bash/Zsh, using `!` requires quoting or escaping because the shell may treat it as history expansion:
 
 ```bash
 mvn -P '!local-default' help:active-profiles
 ```
 
-Đây là thao tác **theo lượt chạy**, không xóa profile khỏi `pom.xml`. Trên hệ thống thực tế cần tắt một profile liên tục, hãy xem lại thiết kế activation thay vì buộc mọi CI job phải mang cờ tắt.
+This is a **per-run** action and does not delete the profile from `pom.xml`. In real systems where a profile must be disabled constantly, review the activation design rather than forcing every CI job to carry a disable flag.
 
-**Khác biệt phiên bản Maven:** Maven 4 kiểm tra chặt hơn khi `-P` nhắc tới profile không thể giải quyết. Trong Maven 4, có thể đánh dấu một profile **tùy chọn** bằng tiền tố `?`:
+**Maven version difference:** Maven 4 validates more strictly when `-P` references an unresolvable profile. In Maven 4, you can mark a profile **optional** with the `?` prefix:
 
 ```bash
 mvn '-Pdev,?optional-check' help:active-profiles
 ```
 
-Không giả định cú pháp optional có hành vi giống hệt ở các bản Maven 3 cũ. Để tránh vô tình bỏ qua lỗi gõ sai profile, tốt nhất khai báo ID rõ ràng, dùng Maven Wrapper/phiên bản nhất quán và xác minh active profiles.
+Do not assume optional syntax behaves identically in older Maven 3 versions. To avoid silently ignoring profile typos, it is best to declare explicit IDs, use a consistent Maven Wrapper/version, and verify active profiles.
 
-## 9. Bật nhiều profile: xung đột và thứ tự hợp nhất
+## 9. Enabling Multiple Profiles: Conflicts and Merge Order
 
-`-Pdev,ci` **không có nghĩa Maven chỉ chọn một trong hai**. Cả `dev` và `ci` đều được yêu cầu kích hoạt. Trong POM mẫu, chúng cùng đặt `app.mode` khác nhau, nên kết quả cần được xác minh bằng effective POM hoặc help:evaluate.
+`-Pdev,ci` **does not mean Maven picks only one of the two**. Both `dev` and `ci` are requested for activation. In the sample POM, both set `app.mode` to different values, so the result must be verified via the effective POM or `help:evaluate`.
 
-Đặc biệt, **đừng mặc định profile đứng cuối danh sách CLI luôn thắng**. Maven xử lý các profile active theo quy tắc mô hình và thứ tự khai báo/merge, có thể còn tác động từ settings hoặc POM cha. Thiết kế tốt nên tránh các cặp profile cùng chỉnh một thuộc tính nếu chúng có khả năng được bật cùng lúc.
+In particular, **do not assume the last profile in the CLI list always wins**. Maven processes active profiles according to model rules and declaration/merge order, and settings or parent POMs may also have an impact. Good design avoids pairs of profiles modifying the same property if they might be enabled together.
 
-Khi phát hiện lệnh đáng ngờ như `mvn -Pdev,ci package`:
+When encountering a suspicious command like `mvn -Pdev,ci package`:
 
-1. Chạy `mvn -Pdev,ci help:active-profiles` để biết hai ID có active không.
-2. Chạy `mvn -q -Pdev,ci help:evaluate -Dexpression=app.mode -DforceStdout` để xem kết quả thật.
-3. Xem POM/settings và cấu hình plugin liên quan để biết nguồn ghi đè.
-4. Chuẩn hóa script thành **một profile môi trường chính** (`dev` hoặc `ci`), chỉ thêm profile độc lập như `audit` khi cần.
+1. Run `mvn -Pdev,ci help:active-profiles` to see if both IDs are active.
+2. Run `mvn -q -Pdev,ci help:evaluate -Dexpression=app.mode -DforceStdout` to inspect the actual result.
+3. Check the POM/settings and relevant plugin configurations to trace the override source.
+4. Standardize scripts to select **one primary environment profile** (`dev` or `ci`), adding independent profiles like `audit` only as needed.
 
-Thêm một profile không thay thế việc kiểm thử: **profile active không bảo đảm build thành công** và cũng không bảo đảm plugin goal bất kỳ được chạy.
+Adding a profile does not replace testing: **an active profile does not guarantee a successful build**, nor does it guarantee that any particular plugin goal executed.
 
-## 10. POM cha, settings và reactor nhiều module
+## 10. Parent POMs, Settings, and Multi-Module Reactors
 
-**POM cha:** Maven không đơn giản sao chép nguyên các định nghĩa profile của parent xuống child rồi kích hoạt lại theo cùng ID ở mọi module. Nó đánh giá profile trong ngữ cảnh chứa profile; **tác động của profile active** có thể được kế thừa theo quy tắc Maven. Nếu parent/child có profile cùng tên, không suy chúng tự động là một đối tượng.
+**Parent POM:** Maven does not simply copy a parent's profile definitions verbatim into child POMs and re-evaluate them by the same ID in every module. It evaluates profiles in the context that declares them; **the effects of active profiles** can be inherited under Maven rules. If parent and child share a profile name, do not assume they are automatically a single entity.
 
-**Settings:** User/global `settings.xml` có thể kích hoạt thêm profile. Kết quả `help:active-profiles` có thể hiện `dev (source: pom)` cùng `company-repos (source: settings.xml)`. `-Pdev` không đồng nghĩa chỉ có `dev` active. Profile settings và profile POM có quy tắc ưu tiên/hợp nhất; để biết property cuối phải xem effective POM.
+**Settings:** User/global `settings.xml` can activate additional profiles. `help:active-profiles` output may show `dev (source: pom)` alongside `company-repos (source: settings.xml)`. `-Pdev` does not mean only `dev` is active. Settings profiles and POM profiles follow precedence/merge rules; check the effective POM to know the final property value.
 
-**Đa module:** Khi reactor gồm nhiều module, ID/profile được khai báo ở các project có thể khác nhau. Nếu cần chẩn đoán một module cụ thể, chạy từ thư mục của module hoặc dùng `-f`:
+**Multi-module:** In a multi-module reactor, IDs/profiles declared in each project can differ. To diagnose a specific module, run from that module's directory or use `-f`:
 
 ```bash
 mvn -f module-a/pom.xml -Pdev help:active-profiles
 mvn -f module-a/pom.xml -Pdev help:effective-pom -Doutput=module-a-effective.xml
 ```
 
-Hai lệnh giả định có module `module-a` và đường dẫn từ nơi chạy hợp lệ. Xác minh tọa độ project `groupId:artifactId:version` trong effective POM, tránh đọc nhầm output của parent/aggregator. Nếu Maven Help Plugin được gọi như aggregator goal, phạm vi reactor cũng có thể ảnh hưởng danh sách project được báo.
+Both commands assume a `module-a` module exists and the relative path from the current directory is valid. Verify the `groupId:artifactId:version` coordinates in the effective POM to avoid misreading the parent/aggregator output. If the Maven Help Plugin is invoked as an aggregator goal, reactor scope can also affect which projects are reported.
 
-## 11. Tích hợp CI/CD và tính tái lập
+## 11. CI/CD Integration and Reproducibility
 
-Một ví dụ bước build **đơn giản** (không ràng buộc nhà cung cấp CI):
+A **simple** build step example (vendor-agnostic):
 
 ```bash
 ./mvnw -B -ntp -Pci help:active-profiles
 ./mvnw -B -ntp -Pci clean verify
 ```
 
-Các nguyên tắc nên theo:
-- Pin Maven bằng Wrapper và quản lý phiên bản plugin quan trọng.
-- Dùng **cùng danh sách profile** cho lệnh chẩn đoán và lệnh build.
-- Ghi nhận Maven/JDK thực tế nếu CI và máy phát triển cho kết quả khác nhau.
-- Không thay cấu hình deploy/credential chỉ bằng cách bật `-Pprod` nếu chưa hiểu profile đó làm gì.
-- Không đặt token/mật khẩu trong `pom.xml` hoặc profile commit lên Git. Dùng cơ chế secret/`settings.xml` phù hợp.
-- Khi cần điều tra, lưu danh sách profile active và effective POM trong artifacts/log có kiểm soát quyền truy cập; output có thể chứa URL repository hoặc giá trị cấu hình nội bộ.
-- Không nhầm một dòng `BUILD SUCCESS` của `help:active-profiles` với kết quả `clean verify`: đó là hai lệnh, hai mục đích khác nhau.
+Principles to follow:
+- Pin Maven using the Wrapper and manage versions of key plugins.
+- Use the **same profile list** for diagnostic commands and build commands.
+- Record the actual Maven/JDK versions if CI and developer machines yield different results.
+- Do not alter deployment/credential configurations just by enabling `-Pprod` without understanding what that profile does.
+- Do not put tokens/passwords in `pom.xml` or Git-committed profiles. Use proper secrets/`settings.xml` mechanisms.
+- When investigating, save the active profile list and effective POM in access-controlled artifacts/logs; outputs may expose internal repository URLs or configuration values.
+- Do not confuse a `BUILD SUCCESS` line from `help:active-profiles` with a `clean verify` result: they are two different commands with different purposes.
 
-### Một profile có thể thay đổi plugin, dependency và repository
+### A Profile Can Change Plugins, Dependencies, and Repositories
 
-Project profile không chỉ chứa property. Nó có thể kích hoạt dependency, cấu hình compiler, bật plugin goal hoặc khai báo repository theo những phần POM Maven cho phép. Do đó, `-P` có thể ảnh hưởng lớn đến build: thời gian chạy, artifact, mạng và nơi xuất bản. Kiểm tra profile trước khi dùng với `deploy` hoặc quy trình có tác động bên ngoài. Ví dụ `audit` ở POM mẫu **chưa** làm những việc ấy; chỉ có một property.
+A project profile is not limited to properties. It can activate dependencies, configure the compiler, enable plugin goals, or declare repositories as allowed by the Maven POM schema. Therefore, `-P` can have major effects on a build: execution time, artifacts, network access, and publishing targets. Inspect a profile before combining it with `deploy` or workflows with external side effects. The `audit` profile in the sample POM does **not** do any of those yet; it only sets a property.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân đáng kiểm tra | Cách xử lý |
+| Symptom | Likely Cause to Check | How to Fix |
 | --- | --- | --- |
-| `help:active-profiles` không có `dev` | Quên `-Pdev` trong lệnh kiểm tra, sai ID hoặc đang đọc sai POM | Chạy cùng `-Pdev`, kiểm tra `help:all-profiles` và đường dẫn `pom.xml` |
-| Profile `dev` được khai báo nhưng không active | Chưa kích hoạt và không có điều kiện implicit phù hợp | Gọi `mvn -Pdev help:active-profiles` |
-| `local-default` biến mất khi bật `dev` | Active-by-default bị vô hiệu khi profile khác trong cùng POM kích hoạt | Đây là hành vi Maven theo thiết kế |
-| Sau `-Pdev` Java vẫn in `Profile mode: base` | Resource chưa được filter lại, dùng output cũ, chọn sai classpath | Chạy `mvn -Pdev clean package`; mở `target/classes/app.properties` |
-| `-Denv=dev` không kích hoạt `dev` | POM không định nghĩa activation theo property đó | Dùng `-Pdev` hoặc khai báo activation rõ ràng |
-| `-Pdev,ci` gây giá trị bất ngờ | Nhiều profile cùng ghi một property | Dùng `help:evaluate`/`effective-pom` và tránh bật profile xung đột |
-| Help Plugin báo không thấy profile | ID không tồn tại, sai version hoặc Maven 4 kiểm tra nghiêm | Xác minh `help:all-profiles`, chỉnh đúng ID; optional chỉ khi phù hợp |
-| Profile khác xuất hiện dù chỉ truyền `-Pdev` | Auto activation hoặc `activeProfiles` của settings | Đọc source trong `help:active-profiles`, xem settings/điều kiện kích hoạt |
-| IDE và terminal build khác nhau | IDE chạy Maven/settings/JDK khác hoặc truyền cờ khác | So sánh command thực, `mvn -version`, active profiles và effective POM |
-| Không thấy cấu hình plugin thực thi | Profile chỉ khai báo property hoặc pluginManagement, chưa có goal/execution áp dụng | Kiểm tra plugin binding, lifecycle và log khi build |
-| `-Pdev` có trong lệnh trước nhưng không có ở lệnh kiểm tra mới | `-P` không phải trạng thái lâu dài của project | Truyền lại `-Pdev` trong đúng lệnh muốn kiểm tra |
-| Build lỗi dù profile đúng | Dependency/JDK/plugin/test/network lỗi | Xem lỗi thực tế và exit code; profile active không bảo đảm thành công |
+| `help:active-profiles` lacks `dev` | Forgot `-Pdev` in the check command, wrong ID, or reading wrong POM | Pass `-Pdev`, check `help:all-profiles` and `pom.xml` path |
+| `dev` profile is declared but inactive | Not activated and no matching implicit condition | Run `mvn -Pdev help:active-profiles` |
+| `local-default` disappears when `dev` is enabled | Active-by-default is disabled when another profile in the same POM activates | This is Maven's behavior by design |
+| After `-Pdev`, Java still prints `Profile mode: base` | Resources not re-filtered, stale output used, wrong classpath chosen | Run `mvn -Pdev clean package`; inspect `target/classes/app.properties` |
+| `-Denv=dev` does not activate `dev` | POM does not define property activation for it | Use `-Pdev` or declare explicit activation |
+| `-Pdev,ci` yields an unexpected value | Multiple profiles write to the same property | Use `help:evaluate`/`effective-pom` and avoid enabling conflicting profiles |
+| Help Plugin reports profile not found | Nonexistent ID, version mismatch, or Maven 4 strict checks | Verify via `help:all-profiles`, fix ID; use optional only when appropriate |
+| Another profile appears even when only `-Pdev` was passed | Auto activation or `activeProfiles` in settings | Check source in `help:active-profiles`, inspect settings/activation conditions |
+| IDE and terminal builds differ | IDE uses different Maven/settings/JDK or passes different flags | Compare actual command, `mvn -version`, active profiles, and effective POM |
+| Plugin configuration does not execute | Profile only sets a property or pluginManagement, lacking a bound goal/execution | Check plugin bindings, lifecycle, and build logs |
+| `-Pdev` worked in the previous command but is missing in the new check command | `-P` is not persistent project state | Pass `-Pdev` again in the exact command you want to inspect |
+| Build fails despite correct profile | Dependency/JDK/plugin/test/network error | Read the actual error and exit code; an active profile does not guarantee success |
 
-## 13. Checklist và bài tập tự kiểm tra
+## 13. Checklist and Self-Check Exercises
 
-Trước khi kết luận profile hoạt động đúng, hãy xác nhận:
+Before concluding a profile works properly, confirm:
 
-- Tên profile đã được khai báo trong `pom.xml` hoặc settings của project thật.
-- `-P` đi cùng **lệnh Maven đang cần sử dụng profile**; không dựa vào lệnh trước.
-- `help:active-profiles` hiển thị đúng ID và nguồn.
-- `help:effective-pom` hoặc `help:evaluate` xác nhận **giá trị cuối** của thuộc tính quan trọng.
-- Khi cần thấy tác động thật, kiểm tra output plugin/resource hoặc chạy chương trình đã build.
-- Không vô tình bật hai profile môi trường xung đột.
-- Có hiểu `activeByDefault` và những profile tự kích hoạt khác.
-- Đã dùng đúng Maven version, JDK, POM/module và settings trong CI.
+- The profile name is declared in the actual project's `pom.xml` or settings.
+- `-P` accompanies **the Maven command that needs the profile**; do not rely on a prior command.
+- `help:active-profiles` displays the expected ID and source.
+- `help:effective-pom` or `help:evaluate` confirms the **final value** of key properties.
+- To see the actual effect, check plugin/resource outputs or run the built program.
+- No two conflicting environment profiles are accidentally enabled together.
+- `activeByDefault` and other auto-activated profiles are understood.
+- The exact Maven version, JDK, POM/module, and settings are used in CI.
 
-Câu hỏi ôn tập:
+Review questions:
 
-1. `-Pdev` khác `-Denv=dev` ở điểm nào?
-2. Vì sao `mvn -Pdev package` rồi `mvn help:active-profiles` có thể cho danh sách profile khác lệnh đầu?
-3. Lệnh nào chứng minh cả `dev` và `audit` đang hoạt động?
-4. `help:all-profiles` khác `help:active-profiles` ra sao?
-5. Vì sao `local-default` bị tắt khi `dev` active trong POM mẫu?
-6. Vì sao `-Pdev,ci` không nên được dùng nếu hai profile cùng đặt `app.mode`?
-7. Làm sao chứng minh `target/classes/app.properties` đã nhận giá trị của profile?
-8. Khi output `help:active-profiles` có một profile từ settings, có thể kết luận `-Pdev` bị bỏ qua không?
-9. Vì sao cần giữ bí mật cấu hình trong settings/CI thay vì đưa vào profile commit Git?
+1. How does `-Pdev` differ from `-Denv=dev`?
+2. Why can `mvn -Pdev package` followed by `mvn help:active-profiles` show a different profile list than the first command?
+3. Which command proves that both `dev` and `audit` are active?
+4. How does `help:all-profiles` differ from `help:active-profiles`?
+5. Why is `local-default` disabled when `dev` is active in the sample POM?
+6. Why should `-Pdev,ci` not be used if both profiles set `app.mode`?
+7. How can you prove `target/classes/app.properties` received the profile's value?
+8. If `help:active-profiles` output includes a profile from settings, can you conclude `-Pdev` was ignored?
+9. Why should sensitive configuration stay in settings/CI rather than in profiles committed to Git?
 
-**Kết luận:** `-P` kích hoạt tường minh profile theo **ID trong từng lượt Maven**; nhiều ID viết cách nhau bằng dấu phẩy. `help:active-profiles` xác nhận profile đang bật, còn `help:effective-pom` và `help:evaluate` giúp chứng minh cấu hình sau khi áp dụng. Kết quả build cuối cùng vẫn cần được kiểm tra bằng plugin output, mã thoát và test liên quan.
+**Conclusion:** `-P` explicitly activates profiles by **ID per Maven invocation**; multiple IDs are comma-separated. `help:active-profiles` confirms active profiles, while `help:effective-pom` and `help:evaluate` verify the applied configuration. Final build outcomes must still be verified via plugin outputs, exit codes, and relevant tests.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html)
 - [Apache Maven Help Plugin — help:active-profiles](https://maven.apache.org/plugins/maven-help-plugin/active-profiles-mojo.html)

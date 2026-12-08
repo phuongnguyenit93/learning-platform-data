@@ -1,18 +1,18 @@
-# Mô tả endpoint
+# Endpoint Description
 
-## 1. Endpoint trong DSL API là gì?
+## 1. What is an Endpoint in an API DSL?
 
-Trong một hệ thống API, endpoint là một điểm truy cập mà client có thể gọi để yêu cầu một thao tác hoặc lấy một tài nguyên. Endpoint thường được xác định bởi một địa chỉ, phương thức, tham số đầu vào, kiểu dữ liệu request, các response có thể trả về và quy tắc bảo mật.
+In an API system, an endpoint is an entry point that a client can call to request an operation or retrieve a resource. An endpoint is typically defined by an address, a method, input parameters, request data types, possible returned responses, and security rules.
 
-Trong DSL (*Domain-Specific Language*) dành cho API, endpoint được mô tả bằng một cấu trúc khai báo có thể đọc được và có thể xử lý tự động. Từ mô tả đó, hệ thống có thể tạo tài liệu API, kiểm tra tính hợp lệ, sinh server routing, sinh client SDK, tạo mock server và xây dựng contract tests.
+In a DSL (*Domain-Specific Language*) for APIs, an endpoint is described using a declarative structure that is both human-readable and machine-processable. From that description, the system can generate API documentation, validate correctness, generate server routing, generate client SDKs, create mock servers, and build contract tests.
 
-Ví dụ một mô tả endpoint mang tính minh họa:
+An illustrative endpoint description example:
 
 ~~~text
 api "Order API" version "v1" {
     endpoint GET "/orders/{orderId}" {
         operationId: "getOrder"
-        summary: "Lấy thông tin đơn hàng"
+        summary: "Retrieve order details"
 
         pathParam orderId: UUID
 
@@ -22,50 +22,50 @@ api "Order API" version "v1" {
 }
 ~~~
 
-Cú pháp trên chỉ là ví dụ để giải thích khái niệm; mỗi DSL có thể chọn grammar và từ khóa riêng. Ý nghĩa của mô hình là endpoint có method GET, route chứa path parameter orderId, operation ID ổn định và hai response contract.
+The syntax above is only an example to explain the concept; each DSL may choose its own grammar and keywords. The meaning of the model is that the endpoint has a GET method, a route containing a path parameter `orderId`, a stable operation ID, and two response contracts.
 
-Mô tả endpoint không chỉ là ghi một URL. Nó là một phần của hợp đồng API (*API contract*), xác định client được phép gửi gì, server cam kết trả gì, điều kiện nào tạo ra lỗi và cách hai phía tương tác.
+Describing an endpoint is not merely writing down a URL. It is part of the *API contract*, defining what the client is allowed to send, what the server commits to returning, which conditions produce errors, and how the two sides interact.
 
-Một endpoint được mô tả tốt giúp:
-- Client biết cách gọi API mà không phải đọc implementation.
-- Server có một contract rõ để triển khai.
-- Tài liệu được sinh nhất quán.
-- Kiểm tra breaking changes trước khi phát hành.
-- Sinh client/server stubs.
-- Tạo mock và contract tests.
-- Quản lý authentication, authorization, rate limits và deprecation.
-- Theo dõi endpoint qua version và môi trường triển khai.
+A well-described endpoint helps:
+- Clients know how to call the API without reading the implementation.
+- Servers have a clear contract to implement.
+- Documentation is generated consistently.
+- Breaking changes are detected before release.
+- Client/server stubs are generated.
+- Mocks and contract tests are created.
+- Authentication, authorization, rate limits, and deprecation are managed.
+- Endpoints are tracked across versions and deployment environments.
 
-## 2. Endpoint contract và các thành phần cốt lõi
+## 2. Endpoint Contract and Core Components
 
-Một endpoint contract thường gồm các nhóm thông tin:
+An endpoint contract typically consists of the following groups of information:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| API/service | Nhóm endpoint thuộc về API nào |
-| Method | Loại thao tác HTTP hoặc RPC |
-| Path/route | Địa chỉ và cấu trúc định tuyến |
-| Operation ID | Định danh ổn định của operation |
-| Summary/description | Giải thích mục đích và hành vi |
-| Parameters | Input qua path, query, header hoặc cookie |
-| Request body | Dữ liệu client gửi lên |
-| Responses | Status code, headers và body server trả về |
-| Schemas | Kiểu dữ liệu của request/response |
-| Security | Authentication và authorization requirements |
-| Errors | Mã lỗi và cấu trúc lỗi |
-| Examples | Ví dụ request, response và error |
-| Lifecycle | Version, deprecation và sunset policy |
-| Runtime binding | Handler hoặc operation thực thi |
+| API/service | Which API the endpoint belongs to |
+| Method | Type of HTTP or RPC operation |
+| Path/route | Address and routing structure |
+| Operation ID | Stable identifier of the operation |
+| Summary/description | Explanation of purpose and behavior |
+| Parameters | Input via path, query, header, or cookie |
+| Request body | Data sent by the client |
+| Responses | Status codes, headers, and body returned by the server |
+| Schemas | Data types of requests/responses |
+| Security | Authentication and authorization requirements |
+| Errors | Error codes and error structure |
+| Examples | Request, response, and error examples |
+| Lifecycle | Version, deprecation, and sunset policy |
+| Runtime binding | Executing handler or operation |
 
-Không phải endpoint nào cũng cần mọi thành phần. Ví dụ GET thường không có request body; endpoint công khai có thể không cần authentication; endpoint trả 204 không có response body.
+Not every endpoint needs every component. For example, GET typically has no request body; a public endpoint may not require authentication; an endpoint returning 204 has no response body.
 
-DSL cần phân biệt phần bắt buộc, phần tùy chọn và default. Nếu field bị bỏ qua, người đọc phải biết nó được suy ra, dùng default hay không áp dụng.
+The DSL must distinguish required parts, optional parts, and defaults. If a field is omitted, the reader must know whether it is inferred, uses a default, or does not apply.
 
-## 3. Tổ chức API và namespace
+## 3. API Organization and Namespaces
 
-Endpoint thường thuộc một API, service hoặc resource group. DSL nên cung cấp cách tổ chức để tránh route và operation ID trùng lặp.
+Endpoints typically belong to an API, service, or resource group. A DSL should provide an organizational mechanism to avoid duplicate routes and operation IDs.
 
-Ví dụ:
+Example:
 
 ~~~text
 api "Commerce API" {
@@ -83,79 +83,79 @@ api "Commerce API" {
 }
 ~~~
 
-Một số mô hình tổ chức thường gặp:
-- API-level: tên, version, server URL, contact và license.
-- Service-level: nhóm endpoint theo bounded context hoặc service.
-- Resource-level: nhóm theo orders, customers, payments.
-- Tag-level: nhóm phục vụ tài liệu và navigation.
-- Module-level: tái sử dụng schema, parameter và security definition.
+Some common organizational models:
+- API-level: name, version, server URL, contact, and license.
+- Service-level: grouping endpoints by bounded context or service.
+- Resource-level: grouping by orders, customers, payments.
+- Tag-level: grouping for documentation and navigation.
+- Module-level: reusing schemas, parameters, and security definitions.
 
 ### 3.1. Base path
 
-Base path là prefix chung cho các route. Nếu basePath là `/api/v1` và endpoint path là `/orders/{orderId}`, effective route là `/api/v1/orders/{orderId}`.
+A base path is a shared prefix for routes. If `basePath` is `/api/v1` and the endpoint path is `/orders/{orderId}`, the effective route is `/api/v1/orders/{orderId}`.
 
-Cần quy định cách ghép slash, xử lý trailing slash và route normalization. Không nên để `/api/v1` + `orders` có thể sinh ra các kết quả khác nhau tùy implementation.
+Rules for slash concatenation, trailing slash handling, and route normalization must be defined. `/api/v1` + `orders` should not yield different results depending on the implementation.
 
 ### 3.2. Server environments
 
-Một API có thể có nhiều server:
+An API may have multiple servers:
 - Development.
 - Staging.
 - Production.
 - Regional endpoint.
 - Tenant-specific endpoint.
 
-Server URL có thể chứa biến môi trường hoặc placeholder. Không nên nhúng credential hoặc secret trực tiếp vào server URL trong tài liệu công khai.
+Server URLs may contain environment variables or placeholders. Actual credentials or secrets should not be embedded directly into server URLs in public documentation.
 
-### 3.3. Namespace và import
+### 3.3. Namespaces and imports
 
-DSL lớn có thể chia endpoint và schema thành module. Import cần giải quyết tên rõ ràng, phát hiện circular dependency và tránh xung đột tên giữa hai module.
+Large DSLs can split endpoints and schemas into modules. Imports must resolve names unambiguously, detect circular dependencies, and avoid naming conflicts between two modules.
 
-## 4. HTTP method và semantics
+## 4. HTTP Methods and Semantics
 
-Với HTTP API, method biểu đạt loại thao tác mà client yêu cầu.
+For HTTP APIs, the method expresses the kind of operation the client is requesting.
 
-| Method | Ý nghĩa phổ biến | Đặc tính cần mô tả |
+| Method | Common meaning | Characteristics to describe |
 |---|---|---|
-| GET | Đọc tài nguyên hoặc representation | Safe, thường không có body |
-| POST | Tạo tài nguyên hoặc thực hiện action | Có thể không idempotent |
-| PUT | Thay thế representation tại URI | Thường idempotent |
-| PATCH | Cập nhật một phần | Semantics phụ thuộc patch format |
-| DELETE | Xóa tài nguyên | Idempotency theo contract |
-| HEAD | Lấy metadata như GET nhưng không có body | Header tương ứng với GET |
-| OPTIONS | Hỏi khả năng giao tiếp | Allow/CORS hoặc capability metadata |
+| GET | Read a resource or representation | Safe, typically no body |
+| POST | Create a resource or perform an action | May not be idempotent |
+| PUT | Replace the representation at the URI | Typically idempotent |
+| PATCH | Partial update | Semantics depend on patch format |
+| DELETE | Delete a resource | Idempotency per contract |
+| HEAD | Retrieve metadata like GET without a body | Headers match GET |
+| OPTIONS | Query communication capabilities | Allow/CORS or capability metadata |
 
-### 4.1. Safe method
+### 4.1. Safe methods
 
-Safe method không được thiết kế để yêu cầu thay đổi trạng thái nghiệp vụ của server. GET không nên tạo đơn hàng hoặc trừ tiền chỉ vì client gọi nó.
+Safe methods are not designed to request changes to server business state. A GET request should not create an order or charge money simply because a client called it.
 
-Server có thể tạo log, cache hoặc cập nhật metric khi xử lý GET; điều đó không làm thay đổi semantics safe của HTTP.
+The server may write logs, cache, or update metrics when handling GET; that does not change HTTP safe semantics.
 
-### 4.2. Idempotent method
+### 4.2. Idempotent methods
 
-Một operation idempotent có cùng hiệu ứng dự kiến khi được gọi nhiều lần với cùng request. PUT và DELETE thường được thiết kế idempotent theo HTTP semantics. POST có thể được làm idempotent bằng idempotency key.
+An idempotent operation has the same intended effect when called multiple times with the same request. PUT and DELETE are typically designed to be idempotent under HTTP semantics. POST can be made idempotent using an idempotency key.
 
-Mô tả endpoint cần nói rõ retry có an toàn hay không, đặc biệt với payment, reservation và các operation tạo side effect.
+Endpoint descriptions must state clearly whether retries are safe, especially for payments, reservations, and operations producing side effects.
 
-### 4.3. Method không chuẩn
+### 4.3. Non-standard methods
 
-Một DSL có thể hỗ trợ custom method hoặc RPC action. Nếu vậy, cần mô tả semantics, proxy compatibility, cache behavior và tooling support. Không nên tự tạo method chỉ vì muốn tên operation giống business action.
+A DSL may support custom methods or RPC actions. If so, semantics, proxy compatibility, cache behavior, and tooling support must be described. Custom methods should not be invented merely to make operation names look like business actions.
 
-## 5. Path và route template
+## 5. Paths and Route Templates
 
-Path xác định tài nguyên hoặc operation được truy cập.
+A path identifies the resource or operation being accessed.
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /customers/{customerId}/orders/{orderId}
 ~~~
 
-Route template có hai segment tĩnh và hai path parameters.
+The route template has two static segments and two path parameters.
 
-### 5.1. Path parameter
+### 5.1. Path parameters
 
-Path parameter là một phần của route và thường bắt buộc:
+A path parameter is part of the route and is typically required:
 
 ~~~text
 endpoint GET "/orders/{orderId}" {
@@ -163,52 +163,52 @@ endpoint GET "/orders/{orderId}" {
 }
 ~~~
 
-Cần quy định:
-- Tên parameter khớp chính xác với placeholder.
-- Kiểu dữ liệu.
-- Format hoặc constraint.
+The following must be specified:
+- Parameter name matching the placeholder exactly.
+- Data type.
+- Format or constraints.
 - Required semantics.
-- Encoding và normalization.
-- Hành vi khi giá trị không hợp lệ.
+- Encoding and normalization.
+- Behavior on invalid values.
 
-Nếu route có placeholder nhưng không có parameter declaration, contract nên báo lỗi.
+If a route has a placeholder without a parameter declaration, the contract should report an error.
 
-### 5.2. Route specificity và ambiguity
+### 5.2. Route specificity and ambiguity
 
-Hai route có thể overlap:
+Two routes can overlap:
 
 ~~~text
 GET /orders/{orderId}
 GET /orders/search
 ~~~
 
-Nếu router xử lý parameter route trước route tĩnh, chuỗi search có thể bị hiểu là orderId. DSL hoặc runtime cần có quy tắc ưu tiên route tĩnh, constraint rõ hoặc phát hiện route ambiguity khi compile.
+If the router processes the parameterized route before the static route, the string `search` may be interpreted as `orderId`. The DSL or runtime needs rules to prioritize static routes, enforce explicit constraints, or detect route ambiguity at compile time.
 
 ### 5.3. Path constraints
 
-Parameter có thể giới hạn bằng type hoặc pattern:
+Parameters can be constrained by type or pattern:
 
 ~~~text
 pathParam orderId: UUID
 pathParam year: Integer min 2000 max 2100
 ~~~
 
-Nếu dùng regex pattern, cần tránh pattern quá tốn kém hoặc dễ gây denial of service. Type và constraint phải được thực thi nhất quán ở router và validation layer.
+If using regex patterns, avoid overly expensive patterns or ones prone to denial of service. Types and constraints must be enforced consistently across the router and validation layer.
 
-### 5.4. Trailing slash và normalization
+### 5.4. Trailing slash and normalization
 
-Cần quyết định `/orders` và `/orders/` có được coi là cùng route hay khác route. Việc normalize URL cần thống nhất với reverse proxy, router và API gateway.
+It must be decided whether `/orders` and `/orders/` are treated as the same route or different routes. URL normalization must align with the reverse proxy, router, and API gateway.
 
 ## 6. Parameters
 
-Parameter là input được truyền ngoài request body. HTTP API thường có bốn vị trí:
+Parameters are inputs passed outside the request body. HTTP APIs typically have four locations:
 
-- Path: định danh segment trong route.
-- Query: filter, pagination, search hoặc option.
-- Header: metadata, version, conditional request hoặc correlation.
-- Cookie: session hoặc một số trạng thái client.
+- Path: identifying segments within the route.
+- Query: filters, pagination, search, or options.
+- Header: metadata, version, conditional requests, or correlation.
+- Cookie: session or certain client state.
 
-Ví dụ:
+Example:
 
 ~~~text
 endpoint GET "/orders/{orderId}" {
@@ -220,10 +220,10 @@ endpoint GET "/orders/{orderId}" {
 
 ### 6.1. Parameter metadata
 
-Mỗi parameter nên mô tả:
+Each parameter should describe:
 - Name.
 - Location.
-- Data type và format.
+- Data type and format.
 - Required/optional.
 - Default value.
 - Allowed values.
@@ -233,31 +233,31 @@ Mỗi parameter nên mô tả:
 - Example.
 - Deprecated flag.
 
-### 6.2. Required và optional
+### 6.2. Required and optional
 
-Path parameter thường required. Query/header parameter có thể optional. DSL cần định nghĩa rõ việc thiếu parameter khác với truyền giá trị rỗng hoặc null như thế nào.
+Path parameters are typically required. Query/header parameters may be optional. The DSL must clearly define how omitting a parameter differs from passing an empty value or `null`.
 
 ### 6.3. Default value
 
-Nếu parameter có default, cần xác định default được áp dụng ở client, gateway hay server. Default trong tài liệu không tự động có nghĩa server sẽ dùng giá trị đó.
+If a parameter has a default, it must be specified whether the default is applied at the client, gateway, or server. A default in documentation does not automatically mean the server will use that value.
 
 ### 6.4. Repeated parameters
 
-Query có thể cho phép lặp:
+Queries may allow repetition:
 
 ~~~text
 GET /orders?status=NEW&status=PAID
 ~~~
 
-Cần quy định cách serialize collection: repeated key, comma-separated, space-delimited hoặc format khác. Client generator và server parser phải dùng cùng quy ước.
+How collections are serialized must be defined: repeated keys, comma-separated, space-delimited, or another format. Client generators and server parsers must use the same convention.
 
-### 6.5. Serialization và encoding
+### 6.5. Serialization and encoding
 
-Array, object và reserved characters có thể được encode theo nhiều kiểu. Endpoint DSL nên hỗ trợ hoặc chọn default rõ ràng cho query serialization, percent-encoding và case sensitivity của header names.
+Arrays, objects, and reserved characters can be encoded in multiple ways. The endpoint DSL should support or choose clear defaults for query serialization, percent-encoding, and case sensitivity of header names.
 
 ### 6.6. Parameter validation
 
-Validation có thể gồm:
+Validation may include:
 - Required.
 - Length.
 - Numeric range.
@@ -266,13 +266,13 @@ Validation có thể gồm:
 - Format.
 - Cross-parameter constraints.
 
-Ví dụ startDate phải nhỏ hơn endDate. Constraint liên tham số cần có diagnostic và error contract rõ.
+For example, `startDate` must be less than `endDate`. Cross-parameter constraints need clear diagnostics and error contracts.
 
-## 7. Request body
+## 7. Request Body
 
-Request body chứa dữ liệu mà client gửi cho server, thường dùng trong POST, PUT và PATCH.
+The request body contains data sent by the client to the server, typically used in POST, PUT, and PATCH.
 
-Ví dụ:
+Example:
 
 ~~~text
 endpoint POST "/orders" {
@@ -283,7 +283,7 @@ endpoint POST "/orders" {
 
 ### 7.1. Request schema
 
-Schema mô tả:
+The schema describes:
 - Object fields.
 - Primitive types.
 - Nested objects.
@@ -296,7 +296,7 @@ Schema mô tả:
 - Default values.
 - Additional properties policy.
 
-Ví dụ:
+Example:
 
 ~~~text
 schema CreateOrderRequest {
@@ -306,48 +306,48 @@ schema CreateOrderRequest {
 }
 ~~~
 
-### 7.2. Required và nullable
+### 7.2. Required and nullable
 
-Required trả lời field có bắt buộc xuất hiện hay không. Nullable trả lời field có được phép mang giá trị null hay không.
+Required answers whether a field must appear. Nullable answers whether a field is allowed to carry a `null` value.
 
-Một field có thể required nhưng nullable, hoặc optional nhưng non-null khi xuất hiện. DSL cần biểu diễn hai khái niệm này riêng.
+A field can be required yet nullable, or optional yet non-null when present. The DSL needs to express these two concepts separately.
 
 ### 7.3. Content-Type
 
-Endpoint có thể nhận JSON, XML, form data, multipart hoặc binary content. Mỗi media type có schema hoặc encoding riêng.
+Endpoints can accept JSON, XML, form data, multipart, or binary content. Each media type has its own schema or encoding.
 
-Không nên mặc định mọi request body đều là JSON nếu endpoint nhận upload file hoặc stream.
+Do not assume every request body is JSON if the endpoint accepts file uploads or streams.
 
-### 7.4. Multipart và file upload
+### 7.4. Multipart and file upload
 
-Với multipart, mô tả:
-- Tên part.
+For multipart, describe:
+- Part name.
 - Content type.
 - File size limit.
 - Required/optional.
 - Metadata fields.
 - Number of files.
-- Streaming behavior nếu có.
+- Streaming behavior if applicable.
 
 ### 7.5. PATCH semantics
 
-PATCH cần xác định format cập nhật:
+PATCH needs to specify the update format:
 - JSON Merge Patch.
 - JSON Patch.
 - Custom partial-update schema.
 - Field mask.
 
-Nếu không nói rõ, client không biết field bị bỏ qua, null hoặc empty có nghĩa gì.
+If not specified clearly, clients will not know what omitted, `null`, or empty fields mean.
 
-### 7.6. Request body và idempotency
+### 7.6. Request body and idempotency
 
-Với operation tạo tài nguyên hoặc side effect, có thể khai báo idempotency key hoặc request token. Server cần mô tả phạm vi uniqueness, thời gian lưu và behavior khi key được gửi lại với payload khác.
+For resource-creating or side-effecting operations, an idempotency key or request token can be declared. The server must describe the uniqueness scope, retention duration, and behavior when a key is resent with a different payload.
 
-## 8. Response contract
+## 8. Response Contract
 
-Một endpoint có thể trả nhiều response tùy kết quả.
+An endpoint can return multiple responses depending on the outcome.
 
-Ví dụ:
+Example:
 
 ~~~text
 endpoint GET "/orders/{orderId}" {
@@ -358,34 +358,34 @@ endpoint GET "/orders/{orderId}" {
 }
 ~~~
 
-Response contract nên mô tả:
+A response contract should describe:
 - HTTP status code.
 - Description.
 - Response headers.
 - Media type.
 - Body schema.
 - Example.
-- Điều kiện tạo response.
-- Có body hay không.
+- Condition producing the response.
+- Whether there is a body.
 
 ### 8.1. Success responses
 
-Không phải mọi success đều là 200:
-- 200 OK: request thành công, có thể có body.
-- 201 Created: tạo resource; thường có Location.
-- 202 Accepted: đã nhận xử lý bất đồng bộ.
-- 204 No Content: thành công không có body.
-- 206 Partial Content: trả một phần representation.
+Not every success is 200:
+- 200 OK: request succeeded, may have a body.
+- 201 Created: resource created; typically includes Location.
+- 202 Accepted: accepted for asynchronous processing.
+- 204 No Content: succeeded without a body.
+- 206 Partial Content: returned a partial representation.
 
-DSL nên hỗ trợ khai báo status cụ thể và không giả định mọi success response có cùng schema.
+A DSL should support declaring specific statuses and not assume every success response shares the same schema.
 
 ### 8.2. Multiple success responses
 
-Một operation có thể trả 200 hoặc 206 tùy Range, 200 hoặc 204 tùy có representation, hoặc 202 khi xử lý nền. Mỗi response cần condition và schema riêng.
+An operation may return 200 or 206 depending on Range, 200 or 204 depending on whether a representation exists, or 202 when processed in the background. Each response needs its own condition and schema.
 
 ### 8.3. Response headers
 
-Một số header có ý nghĩa trong contract:
+Some headers carry meaning in the contract:
 - Location.
 - ETag.
 - Last-Modified.
@@ -394,28 +394,28 @@ Một số header có ý nghĩa trong contract:
 - RateLimit headers.
 - Correlation/request ID.
 
-Cần mô tả kiểu dữ liệu và điều kiện xuất hiện.
+Data types and conditions of appearance must be described.
 
 ### 8.4. No-content response
 
-Response 204 không có body. Contract không nên gắn schema body cho status này. Tương tự, HEAD response không có body dù headers có thể mô tả representation.
+A 204 response has no body. The contract should not attach a body schema to this status. Similarly, a HEAD response has no body even though headers may describe the representation.
 
 ### 8.5. Streaming response
 
-Endpoint có thể trả:
+An endpoint can return:
 - Server-Sent Events.
 - NDJSON.
 - Binary stream.
 - File download.
 - Long-lived stream.
 
-Cần mô tả media type, framing, kết thúc stream, lỗi giữa chừng và cancellation semantics.
+Media type, framing, stream termination, mid-stream errors, and cancellation semantics must be described.
 
-## 9. Error contract
+## 9. Error Contract
 
-Lỗi là một phần của API contract. Client cần phân biệt lỗi validation, authentication, authorization, missing resource, conflict, rate limit và lỗi hệ thống.
+Errors are part of the API contract. Clients need to distinguish validation errors, authentication, authorization, missing resources, conflicts, rate limits, and system errors.
 
-Một error schema có thể gồm:
+An error schema can include:
 
 ~~~text
 schema ApiError {
@@ -426,7 +426,7 @@ schema ApiError {
 }
 ~~~
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -436,20 +436,20 @@ Ví dụ response:
 }
 ~~~
 
-### 9.1. HTTP status và error code
+### 9.1. HTTP status and error code
 
-HTTP status biểu diễn nhóm kết quả ở protocol level. Error code biểu diễn nguyên nhân cụ thể trong domain.
+HTTP status expresses the outcome category at the protocol level. Error code expresses the specific cause in the domain.
 
-Ví dụ nhiều error code có thể cùng dùng 409 Conflict:
-- ORDER_ALREADY_CANCELLED.
-- INVENTORY_VERSION_CONFLICT.
-- DUPLICATE_REQUEST.
+For example, multiple error codes can share 409 Conflict:
+- `ORDER_ALREADY_CANCELLED`.
+- `INVENTORY_VERSION_CONFLICT`.
+- `DUPLICATE_REQUEST`.
 
-Không nên dùng HTTP status làm mã lỗi duy nhất.
+HTTP status should not be used as the sole error code.
 
 ### 9.2. Error catalog
 
-Một DSL có thể khai báo error catalog dùng chung:
+A DSL can declare a shared error catalog:
 - Code.
 - Status.
 - Message template.
@@ -460,25 +460,25 @@ Một DSL có thể khai báo error catalog dùng chung:
 
 ### 9.3. Validation errors
 
-Validation error nên chỉ rõ field/path, code và message. Với nested object, path có thể là `items[2].quantity`. Không nên trả raw exception hoặc stack trace cho client.
+Validation errors should pinpoint the field/path, code, and message. For nested objects, the path might be `items[2].quantity`. Raw exceptions or stack traces should not be returned to clients.
 
 ### 9.4. Retryability
 
-Contract có thể cho biết lỗi có thể retry hay không. Retry policy cần cân nhắc:
+The contract can indicate whether an error is retryable. Retry policies need to consider:
 - Idempotency.
 - Retry-After.
 - Backoff.
 - Maximum attempts.
 - Deadline.
-- Side effects đã xảy ra hay chưa.
+- Whether side effects have already occurred.
 
 ### 9.5. Problem Details
 
-Một API có thể dùng RFC 9457 Problem Details cho HTTP errors. DSL có thể ánh xạ schema lỗi về các field chuẩn như type, title, status, detail và instance, đồng thời bổ sung extension fields cho domain error code.
+An API can use RFC 9457 Problem Details for HTTP errors. The DSL can map error schemas to standard fields such as `type`, `title`, `status`, `detail`, and `instance`, while adding extension fields for domain error codes.
 
-## 10. Authentication và authorization
+## 10. Authentication and Authorization
 
-Endpoint có thể yêu cầu một hoặc nhiều security schemes:
+An endpoint may require one or more security schemes:
 - API key.
 - HTTP Basic.
 - Bearer token.
@@ -487,7 +487,7 @@ Endpoint có thể yêu cầu một hoặc nhiều security schemes:
 - Mutual TLS.
 - Cookie/session authentication.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 security {
@@ -502,236 +502,236 @@ endpoint GET "/orders/{orderId}" {
 
 ### 10.1. Authentication
 
-Authentication xác định client hoặc principal là ai. Contract cần nói scheme, vị trí credential và cách client cung cấp credential.
+Authentication determines who the client or principal is. The contract needs to state the scheme, credential location, and how the client supplies credentials.
 
-Không bao giờ ghi secret thực tế vào DSL source hoặc generated documentation.
+Never put actual secrets into DSL source or generated documentation.
 
 ### 10.2. Authorization
 
-Authorization xác định principal được phép thực hiện operation nào trên resource nào. Có thể mô tả scopes, roles hoặc permission names.
+Authorization determines which operations a principal is allowed to perform on which resources. Scopes, roles, or permission names can be described.
 
-Ví dụ:
-- orders:read.
-- orders:write.
-- payments:refund.
+Examples:
+- `orders:read`.
+- `orders:write`.
+- `payments:refund`.
 
-Scope trong contract là metadata cho client và tooling; server vẫn phải enforce authorization ở runtime.
+Scopes in the contract are metadata for clients and tooling; the server must still enforce authorization at runtime.
 
 ### 10.3. Security inheritance
 
-Security có thể khai báo ở API-level rồi override ở endpoint-level. Cần phân biệt:
+Security can be declared at the API level and overridden at the endpoint level. Distinguish:
 - Inherit security.
 - Add requirements.
 - Replace requirements.
 - Explicitly disable security.
 
-Nếu DSL dùng danh sách security schemes, phải định nghĩa rõ AND/OR semantics. Ví dụ hai scheme trong cùng requirement có thể cần đồng thời, trong khi hai requirement object khác nhau có thể là lựa chọn thay thế.
+If the DSL uses a list of security schemes, AND/OR semantics must be clearly defined. For example, two schemes in the same requirement may both be needed simultaneously, whereas two separate requirement objects may be alternatives.
 
-### 10.4. Public endpoint
+### 10.4. Public endpoints
 
-Endpoint public cần được khai báo rõ. Không nên vô tình bỏ field security rồi để mỗi generator suy diễn khác nhau.
+Public endpoints must be declared explicitly. Do not accidentally omit the security field and let different generators infer different defaults.
 
 ### 10.5. Security responses
 
-Các response 401 và 403 nên được mô tả khi phù hợp. Cần phân biệt thiếu hoặc credential không hợp lệ với principal hợp lệ nhưng không có quyền.
+Responses `401` and `403` should be described where appropriate. Distinguish missing or invalid credentials from a valid principal lacking permission.
 
-## 11. Headers, caching và conditional requests
+## 11. Headers, Caching, and Conditional Requests
 
-Endpoint có thể dùng header để điều khiển cache và tính nhất quán.
+Endpoints can use headers to control caching and consistency.
 
 ### 11.1. ETag
 
-ETag là validator cho representation. Client có thể gửi If-None-Match để hỏi representation có thay đổi không. Nếu không đổi, server có thể trả 304.
+An ETag is a validator for a representation. Clients can send `If-None-Match` to ask whether the representation has changed. If unchanged, the server can return 304.
 
 ### 11.2. Conditional update
 
-If-Match có thể được dùng để ngăn ghi đè dữ liệu đã thay đổi từ lần đọc trước. Nếu version không khớp, server có thể trả 412 Precondition Failed.
+`If-Match` can be used to prevent overwriting data that changed since the previous read. If the version does not match, the server can return `412 Precondition Failed`.
 
 ### 11.3. Cache policy
 
-Contract có thể mô tả:
-- Cacheable hay không.
-- Cache-Control directives.
+The contract can describe:
+- Whether it is cacheable.
+- `Cache-Control` directives.
 - Shared/private cache.
 - Max age.
-- Vary headers.
+- `Vary` headers.
 - Invalidation behavior.
 
-Không nên khai báo cacheable cho response chứa dữ liệu nhạy cảm nếu policy không cho phép.
+Responses containing sensitive data should not be declared cacheable if policy forbids it.
 
 ### 11.4. Correlation headers
 
-Request ID hoặc trace context giúp liên kết API request với logs và distributed traces. DSL có thể mô tả header được chấp nhận hoặc trả về, nhưng runtime cần tạo và propagate giá trị đúng chuẩn.
+Request IDs or trace contexts help link API requests with logs and distributed traces. A DSL can describe accepted or returned headers, while the runtime needs to generate and propagate values according to standards.
 
-## 12. Pagination, filtering và sorting
+## 12. Pagination, Filtering, and Sorting
 
-Collection endpoints thường cần pagination để tránh trả quá nhiều dữ liệu.
+Collection endpoints typically need pagination to avoid returning excessive data.
 
 ### 12.1. Offset pagination
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /orders?offset=20&limit=10
 ~~~
 
-Contract cần quy định:
+The contract must specify:
 - Default limit.
 - Maximum limit.
 - Offset base.
 - Stable ordering.
-- Behavior khi offset vượt số phần tử.
+- Behavior when offset exceeds the number of elements.
 
-Offset pagination đơn giản nhưng có thể bỏ sót hoặc lặp item khi dữ liệu thay đổi giữa các request.
+Offset pagination is simple, but can skip or duplicate items when data changes between requests.
 
 ### 12.2. Cursor pagination
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /orders?cursor=eyJpZCI6IjEwMCJ9&limit=20
 ~~~
 
-Cursor thường đại diện vị trí trong một thứ tự ổn định. Contract cần mô tả cursor opaque hay readable, expiry, next/previous token và cách xử lý cursor không hợp lệ.
+A cursor typically represents a position within a stable ordering. The contract needs to describe whether the cursor is opaque or readable, expiration, next/previous tokens, and how invalid cursors are handled.
 
 ### 12.3. Response metadata
 
-Một response pagination có thể gồm:
-- items.
-- nextCursor.
-- previousCursor.
-- hasMore.
-- totalCount nếu được hỗ trợ.
+A paginated response may include:
+- `items`.
+- `nextCursor`.
+- `previousCursor`.
+- `hasMore`.
+- `totalCount` if supported.
 
-Không nên cam kết totalCount nếu việc tính tổng quá tốn kém hoặc kết quả không nhất quán.
+Do not promise `totalCount` if computing the total is too expensive or produces inconsistent results.
 
 ### 12.4. Filtering
 
-Filter DSL có thể mô tả filter parameters và operators được phép:
-- eq.
-- ne.
-- gt/gte.
-- lt/lte.
-- in.
-- contains.
-- prefix.
+A filter DSL can describe filter parameters and allowed operators:
+- `eq`.
+- `ne`.
+- `gt`/`gte`.
+- `lt`/`lte`.
+- `in`.
+- `contains`.
+- `prefix`.
 
-Cần giới hạn field và operator để tránh query injection hoặc truy vấn tốn tài nguyên.
+Fields and operators must be restricted to avoid query injection or resource-intensive queries.
 
 ### 12.5. Sorting
 
-Sort contract cần xác định field được phép sort, chiều asc/desc, default order và tie-break ổn định. Pagination thường cần stable sort để không trùng hoặc mất kết quả.
+The sort contract needs to specify allowed sort fields, asc/desc direction, default order, and stable tie-breakers. Pagination typically requires a stable sort to avoid duplicates or missing results.
 
-## 13. Versioning và compatibility
+## 13. Versioning and Compatibility
 
-API có thể thay đổi theo thời gian. Endpoint DSL cần thể hiện version ở cấp API, route, header hoặc media type theo chiến lược đã chọn.
+APIs can change over time. Endpoint DSLs need to express versions at the API, route, header, or media-type level according to the chosen strategy.
 
 ### 13.1. Versioning strategies
 
-Các cách phổ biến:
+Common approaches:
 - URI versioning: `/api/v1/orders`.
 - Header versioning.
 - Media type versioning.
 - Query parameter versioning.
 
-Mỗi cách có trade-off về caching, routing, documentation và client compatibility.
+Each approach has trade-offs regarding caching, routing, documentation, and client compatibility.
 
 ### 13.2. Backward-compatible changes
 
-Một số thay đổi thường ít rủi ro hơn:
-- Thêm endpoint mới.
-- Thêm optional request field.
-- Thêm response field nếu client bỏ qua field chưa biết.
-- Thêm enum value chỉ khi client có thể xử lý unknown values.
+Some changes are generally lower risk:
+- Adding a new endpoint.
+- Adding an optional request field.
+- Adding a response field if clients ignore unknown fields.
+- Adding an enum value only when clients can handle unknown values.
 
-Ngay cả thay đổi tưởng tương thích cũng cần xem xét client code generator và strict schema validation.
+Even seemingly compatible changes must consider client code generators and strict schema validation.
 
 ### 13.3. Breaking changes
 
-Ví dụ:
-- Xóa hoặc đổi tên field.
-- Đổi field type.
-- Làm optional thành required.
-- Đổi route hoặc method.
-- Xóa response status.
-- Thay semantics của operation.
-- Đổi security requirement.
-- Đổi enum theo cách làm client cũ không xử lý được.
+Examples:
+- Removing or renaming a field.
+- Changing a field type.
+- Making an optional field required.
+- Changing a route or method.
+- Removing a response status.
+- Changing operation semantics.
+- Changing security requirements.
+- Changing an enum in a way old clients cannot handle.
 
 ### 13.4. Deprecation
 
-Một endpoint hoặc field có thể được đánh dấu deprecated kèm:
-- Lý do.
+An endpoint or field can be marked deprecated along with:
+- Reason.
 - Replacement.
-- Ngày deprecation.
+- Deprecation date.
 - Sunset date.
 - Migration guide.
-- Link tài liệu.
+- Documentation link.
 
-Deprecation không tự động có nghĩa endpoint đã bị xóa. Runtime và gateway cần policy riêng cho thời điểm ngừng phục vụ.
+Deprecation does not automatically mean the endpoint has been removed. The runtime and gateway need separate policies for when service stops.
 
 ### 13.5. Compatibility checking
 
-Contract diff tool có thể so sánh hai version và phân loại:
+A contract diff tool can compare two versions and classify changes:
 - Compatible.
 - Potentially breaking.
 - Breaking.
 - Documentation-only.
 - Security-impacting.
 
-Không nên chỉ so sánh schema; cần xét route, method, status codes, security, headers và semantics được khai báo.
+Do not compare schemas alone; route, method, status codes, security, headers, and declared semantics must also be examined.
 
-## 14. Operation ID, tags và documentation metadata
+## 14. Operation ID, Tags, and Documentation Metadata
 
-Operation ID là định danh duy nhất cho operation trong API document và thường được dùng để sinh method trong SDK.
+Operation ID is the unique identifier for an operation within an API document and is often used to generate methods in SDKs.
 
-Ví dụ:
-- getOrder.
-- createOrder.
-- cancelOrder.
-- listCustomerOrders.
+Examples:
+- `getOrder`.
+- `createOrder`.
+- `cancelOrder`.
+- `listCustomerOrders`.
 
-Nên dùng tên ổn định và duy nhất trong phạm vi API. Đổi operation ID có thể làm thay đổi public method name trong generated SDK dù route không đổi.
+Use names that are stable and unique within the API scope. Changing an operation ID can alter public method names in generated SDKs even if the route does not change.
 
-### 14.1. Summary và description
+### 14.1. Summary and description
 
-Summary nên ngắn, mô tả hành động. Description giải thích:
-- Điều kiện sử dụng.
+Summary should be short and describe the action. Description explains:
+- Usage conditions.
 - Business rules.
 - Side effects.
 - Authorization.
 - Retry behavior.
 - Consistency guarantees.
-- Những giới hạn đặc biệt.
+- Special limitations.
 
 ### 14.2. Tags
 
-Tags nhóm endpoint theo resource hoặc capability để tài liệu dễ điều hướng. Một endpoint có thể có nhiều tag nếu phù hợp.
+Tags group endpoints by resource or capability so documentation is easy to navigate. An endpoint can have multiple tags if appropriate.
 
 ### 14.3. External documentation
 
-Có thể liên kết tới:
-- Guide.
-- Runbook.
+Can link to:
+- Guides.
+- Runbooks.
 - Schema registry.
 - Error catalog.
 - Changelog.
 - Security policy.
 
-Link phải ổn định và không trỏ đến tài liệu chỉ người viết DSL mới truy cập được nếu tài liệu API công khai.
+Links must be stable and must not point to documents accessible only to DSL authors if the API documentation is public.
 
-## 15. Examples và sample payloads
+## 15. Examples and Sample Payloads
 
-Example giúp client hiểu cách sử dụng endpoint và giúp test/mock tooling tạo dữ liệu.
+Examples help clients understand how to use an endpoint and help test/mock tooling generate data.
 
-Một endpoint có thể có:
+An endpoint can have:
 - Request example.
 - Success response example.
 - Error example.
 - Parameter example.
-- Example theo từng media type.
+- Per-media-type examples.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /api/v1/orders
@@ -759,64 +759,64 @@ Content-Type: application/json
 }
 ~~~
 
-Examples cần khớp schema và không chứa credential hoặc dữ liệu cá nhân thật. Có thể dùng synthetic data với format hợp lệ.
+Examples must match the schema and contain no real credentials or personal data. Synthetic data with valid formats can be used.
 
-### 15.1. Examples và defaults
+### 15.1. Examples and defaults
 
-Example minh họa một trường hợp. Default là giá trị được áp dụng khi input bị bỏ qua theo contract. Không được nhầm hai khái niệm này.
+An example illustrates a case. A default is a value applied when input is omitted according to the contract. These two concepts must not be confused.
 
 ### 15.2. Multiple examples
 
-Có thể khai báo nhiều example cho:
-- Các trạng thái nghiệp vụ.
-- Các lỗi.
-- Các loại client.
-- Các biến thể payload.
-- Các trường hợp boundary.
+Multiple examples can be declared for:
+- Business states.
+- Errors.
+- Client types.
+- Payload variants.
+- Boundary cases.
 
 ### 15.3. Example validation
 
-Tooling có thể parse example và validate theo schema để phát hiện tài liệu lỗi thời.
+Tooling can parse examples and validate them against schemas to detect outdated documentation.
 
-## 16. OpenAPI và các chuẩn mô tả API
+## 16. OpenAPI and API Description Standards
 
-OpenAPI là một đặc tả phổ biến để mô tả HTTP APIs theo định dạng máy đọc được. DSL API có thể ánh xạ model endpoint sang OpenAPI document.
+OpenAPI is a widely used specification for describing HTTP APIs in a machine-readable format. An API DSL can map its endpoint model to an OpenAPI document.
 
-Các khái niệm thường có mapping:
-- API metadata → info.
-- Server definitions → servers.
-- Endpoint method/path → paths và operations.
-- Parameters → parameters.
-- Request body → requestBody.
-- Response contracts → responses.
-- Data types → components/schemas.
-- Security schemes → components/securitySchemes.
-- Tags → tags.
-- Examples → examples.
-- Deprecation → deprecated.
-- Operation ID → operationId.
+Commonly mapped concepts:
+- API metadata → `info`.
+- Server definitions → `servers`.
+- Endpoint method/path → `paths` and operations.
+- Parameters → `parameters`.
+- Request body → `requestBody`.
+- Response contracts → `responses`.
+- Data types → `components/schemas`.
+- Security schemes → `components/securitySchemes`.
+- Tags → `tags`.
+- Examples → `examples`.
+- Deprecation → `deprecated`.
+- Operation ID → `operationId`.
 
-### 16.1. DSL có thể biểu đạt nhiều hơn OpenAPI
+### 16.1. A DSL can express more than OpenAPI
 
-DSL có thể chứa runtime binding, authorization policy, internal workflow, retry strategy hoặc data lineage mà OpenAPI không biểu đạt trực tiếp. Khi export, có thể cần vendor extensions hoặc giữ metadata trong một artifact riêng.
+A DSL can contain runtime bindings, authorization policies, internal workflows, retry strategies, or data lineage that OpenAPI does not express directly. When exporting, vendor extensions or keeping metadata in a separate artifact may be needed.
 
-### 16.2. OpenAPI không thay thế implementation
+### 16.2. OpenAPI does not replace implementation
 
-OpenAPI mô tả contract. Nó không tự bảo đảm server thực thi đúng contract. Cần contract tests hoặc runtime validation để phát hiện sai lệch giữa mô tả và implementation.
+OpenAPI describes the contract. It does not guarantee the server implements the contract properly. Contract tests or runtime validation are needed to detect discrepancies between the description and the implementation.
 
-### 16.3. Import và round-trip
+### 16.3. Import and round-trip
 
-Nếu DSL import OpenAPI, cần xác định construct nào được giữ nguyên, construct nào không hỗ trợ và cách xử lý extension. Round-trip có thể không lossless nếu DSL và OpenAPI có khả năng biểu đạt khác nhau.
+If the DSL imports OpenAPI, it must define which constructs are preserved, which are unsupported, and how extensions are handled. Round-trips may not be lossless if the DSL and OpenAPI differ in expressive power.
 
 ### 16.4. Schema dialect
 
-Cần xác định JSON Schema dialect hoặc schema semantics mà DSL sử dụng. Một từ khóa schema có thể mang semantics khác nhau giữa các dialect hoặc generator.
+The JSON Schema dialect or schema semantics used by the DSL must be specified. A schema keyword can carry different semantics across dialects or generators.
 
-## 17. Từ endpoint contract đến runtime routing
+## 17. From Endpoint Contract to Runtime Routing
 
-Mô tả endpoint có thể được dùng để tạo route table hoặc server stubs.
+Endpoint descriptions can be used to build route tables or server stubs.
 
-Pipeline khái niệm:
+Conceptual pipeline:
 
 ~~~text
 Endpoint DSL
@@ -844,7 +844,7 @@ Handler Binding
 
 ### 17.1. Route registry
 
-Runtime route registry cần biết:
+A runtime route registry needs to know:
 - Method.
 - Normalized path.
 - Path parameter matcher.
@@ -856,7 +856,7 @@ Runtime route registry cần biết:
 
 ### 17.2. Handler binding
 
-Endpoint contract có thể gắn với handler:
+An endpoint contract can bind to a handler:
 
 ~~~text
 endpoint POST "/orders" {
@@ -868,11 +868,11 @@ endpoint POST "/orders" {
 }
 ~~~
 
-Binding cần được kiểm tra khi khởi động hoặc build. Nếu handler không tồn tại, có signature không tương thích hoặc không thể serialize response schema, hệ thống nên báo lỗi rõ.
+Bindings should be checked at startup or build time. If the handler does not exist, has an incompatible signature, or cannot serialize the response schema, the system should report a clear error.
 
 ### 17.3. Middleware
 
-Endpoint có thể kế thừa hoặc chỉ định middleware:
+Endpoints can inherit or specify middleware:
 - Authentication.
 - Authorization.
 - Validation.
@@ -883,120 +883,120 @@ Endpoint có thể kế thừa hoặc chỉ định middleware:
 - Idempotency.
 - Error mapping.
 
-Thứ tự middleware có thể ảnh hưởng behavior. DSL cần định nghĩa precedence và cách override.
+Middleware ordering can affect behavior. The DSL needs to define precedence and override behavior.
 
 ### 17.4. Contract enforcement
 
-Runtime có thể validate request và response theo contract:
-- Request không hợp lệ trả 4xx.
-- Handler trả response không khớp schema được phát hiện.
-- Status code chưa khai báo được cảnh báo hoặc chặn theo policy.
-- Header bắt buộc được kiểm tra.
+The runtime can validate requests and responses against the contract:
+- Invalid requests return 4xx.
+- Handlers returning responses that do not match the schema are detected.
+- Undeclared status codes are warned or blocked according to policy.
+- Required headers are checked.
 
-Response validation có thể tốn chi phí nên cần policy theo môi trường hoặc mức độ quan trọng.
+Response validation can incur overhead, so policies are needed based on environment or criticality.
 
-## 18. Validation khi mô tả endpoint
+## 18. Validation When Describing Endpoints
 
-Validation có thể diễn ra ở nhiều tầng.
+Validation can take place at multiple layers.
 
 ### 18.1. Syntax validation
 
-Kiểm tra grammar:
-- Method hợp lệ.
-- Route string hợp lệ.
-- Block và declaration đúng cú pháp.
-- Field declaration có cấu trúc hợp lệ.
+Checks grammar:
+- Valid method.
+- Valid route string.
+- Syntactically valid blocks and declarations.
+- Validly structured field declarations.
 
 ### 18.2. Semantic validation
 
-Kiểm tra:
-- operationId không trùng.
-- Path placeholder có parameter tương ứng.
-- Parameter location hợp lệ.
-- Request schema tồn tại.
-- Response status không trùng mâu thuẫn.
-- Referenced schema resolve được.
-- Security scheme được khai báo.
-- Route không ambiguity.
-- Handler binding tồn tại.
+Checks:
+- No duplicate `operationId`.
+- Path placeholders have corresponding parameters.
+- Valid parameter locations.
+- Request schema exists.
+- No conflicting duplicate response statuses.
+- Referenced schemas resolve.
+- Security schemes are declared.
+- No route ambiguity.
+- Handler binding exists.
 
 ### 18.3. Contract validation
 
-Kiểm tra schema và protocol:
-- GET/HEAD body theo policy.
-- 204 không có body.
-- Status code hợp lệ.
-- Content type phù hợp.
-- Required field nhất quán.
-- Example khớp schema.
-- Response headers đúng type.
+Checks schema and protocol:
+- GET/HEAD bodies according to policy.
+- 204 has no body.
+- Valid status codes.
+- Appropriate content types.
+- Consistent required fields.
+- Examples match schemas.
+- Response headers have valid types.
 
 ### 18.4. Policy validation
 
-Policy có thể quy định:
-- Mọi endpoint ghi dữ liệu phải yêu cầu authentication.
-- Endpoint public phải được phê duyệt.
-- Operation có side effect cần idempotency strategy.
-- Response lỗi không được chứa stack trace.
-- Endpoint production phải có rate limit.
-- Deprecated endpoint phải có replacement.
+Policies may stipulate:
+- Every data-writing endpoint must require authentication.
+- Public endpoints must be approved.
+- Side-effecting operations require an idempotency strategy.
+- Error responses must not contain stack traces.
+- Production endpoints must have rate limits.
+- Deprecated endpoints must have a replacement.
 
 ### 18.5. Diagnostics
 
-Diagnostic nên có:
+Diagnostics should include:
 - Stable error code.
 - Severity.
 - Source range.
 - Endpoint/operation ID.
 - Message.
 - Related location.
-- Suggested fix nếu xác định được.
+- Suggested fix if determinable.
 
-## 19. Security considerations
+## 19. Security Considerations
 
-Endpoint description là nơi định nghĩa bề mặt tấn công của API. Một contract tốt giúp tooling và reviewer nhìn thấy rủi ro sớm.
+Endpoint descriptions are where the API's attack surface is defined. A good contract helps tooling and reviewers spot risks early.
 
 ### 19.1. Input validation
 
-Xác định type, range, length, enum và format. Không dựa vào client validation vì request có thể được gửi trực tiếp đến server.
+Specify types, ranges, lengths, enums, and formats. Do not rely on client validation because requests can be sent directly to the server.
 
 ### 19.2. Injection
 
-Query, path và body data phải được xem là untrusted. DSL có thể mô tả schema nhưng implementation phải dùng parameterized queries, safe serialization và output encoding phù hợp.
+Query, path, and body data must be treated as untrusted. The DSL can describe the schema, but the implementation must use parameterized queries, safe serialization, and appropriate output encoding.
 
 ### 19.3. Mass assignment
 
-Không bind trực tiếp request object vào toàn bộ domain entity nếu client có thể gửi field nhạy cảm như role, ownerId hoặc internalStatus. Request schema nên chỉ công bố các field client được phép sửa.
+Do not bind request objects directly onto entire domain entities if clients can send sensitive fields such as `role`, `ownerId`, or `internalStatus`. Request schemas should only expose fields clients are permitted to modify.
 
 ### 19.4. Authorization at resource level
 
-Scope ở endpoint-level chưa chắc đủ. Server còn phải kiểm tra principal có quyền truy cập đúng resource ID hay không. Không nên coi việc xác thực token là bằng chứng user được đọc mọi order.
+Endpoint-level scopes may not be sufficient. The server must also check whether the principal has permission to access the specific resource ID. Token verification should not be treated as proof that a user may read every order.
 
-### 19.5. Rate limiting và quotas
+### 19.5. Rate limiting and quotas
 
-Có thể mô tả limit theo:
+Limits can be described by:
 - Client/API key.
 - User.
 - Tenant.
 - Endpoint.
 - Time window.
-- Burst và sustained rate.
+- Burst and sustained rate.
 
-Cần xác định response khi vượt limit, thường kèm status 429 và retry metadata.
+Responses when limits are exceeded must be defined, typically accompanied by status 429 and retry metadata.
 
 ### 19.6. Sensitive data
 
-Schema nên đánh dấu field nhạy cảm để documentation, logs, tracing và generated examples biết cách redaction. Không đưa secret hoặc dữ liệu cá nhân thật vào examples.
+Schemas should mark sensitive fields so documentation, logs, tracing, and generated examples know how to redact them. Do not place real secrets or personal data in examples.
 
-### 19.7. CORS và browser access
+### 19.7. CORS and browser access
 
-Nếu API được gọi từ browser, cần cấu hình CORS ở gateway/server. CORS không thay thế authentication hoặc authorization. Contract có thể ghi metadata liên quan nhưng policy thực tế thường nằm ở API gateway hoặc server configuration.
+If an API is called from a browser, CORS must be configured at the gateway/server. CORS does not replace authentication or authorization. Contracts can record related metadata, though actual policies typically live in API gateway or server configuration.
 
-## 20. Observability và vận hành endpoint
+## 20. Endpoint Observability and Operations
 
-Endpoint contract có thể cung cấp metadata để runtime tạo telemetry nhất quán.
+Endpoint contracts can supply metadata for the runtime to emit consistent telemetry.
 
-Thông tin hữu ích:
+Useful information:
 - Operation ID.
 - API version.
 - Route template.
@@ -1005,18 +1005,18 @@ Thông tin hữu ích:
 - Latency.
 - Error category.
 - Retry count.
-- Consumer/client category nếu được phép.
+- Consumer/client category if permitted.
 
-Không nên dùng raw path có ID động làm metric label vì cardinality cao. Dùng route template như `/orders/{orderId}`.
+Do not use raw paths containing dynamic IDs as metric labels due to high cardinality. Use route templates such as `/orders/{orderId}`.
 
 ### 20.1. Logging
 
-Log có thể ghi operation ID, status, duration và correlation ID. Request/response body cần redaction theo schema và policy.
+Logs can record operation ID, status, duration, and correlation ID. Request/response bodies require redaction per schema and policy.
 
 ### 20.2. Metrics
 
-Các metric phổ biến:
-- Request count theo operation.
+Common metrics:
+- Request count per operation.
 - Error rate.
 - Latency histogram.
 - Rate-limit count.
@@ -1026,19 +1026,19 @@ Các metric phổ biến:
 
 ### 20.3. Distributed tracing
 
-Một HTTP request có thể tạo server span gắn operation ID, rồi propagate trace context đến downstream service. Contract metadata giúp dashboard nhóm trace theo operation.
+An HTTP request can create a server span tagged with the operation ID and propagate trace context to downstream services. Contract metadata helps dashboards group traces by operation.
 
-### 20.4. Health và readiness
+### 20.4. Health and readiness
 
-Health endpoint thường có contract riêng và security policy riêng. Cần tránh trả thông tin nội bộ như database credentials hoặc stack trace trong health response.
+Health endpoints typically have their own contract and security policy. Avoid returning internal details such as database credentials or stack traces in health responses.
 
-## 21. Async operations, callbacks và webhooks
+## 21. Async Operations, Callbacks, and Webhooks
 
-Không phải mọi endpoint đều trả kết quả ngay.
+Not every endpoint returns results immediately.
 
-### 21.1. Long-running operation
+### 21.1. Long-running operations
 
-Endpoint có thể trả 202 Accepted và operation reference:
+An endpoint can return 202 Accepted and an operation reference:
 
 ~~~text
 POST /reports {
@@ -1050,40 +1050,40 @@ GET /operations/{operationId} {
 }
 ~~~
 
-Contract cần mô tả:
+The contract needs to describe:
 - Operation ID.
 - Polling endpoint.
 - Status lifecycle.
 - Retry interval.
 - Expiration.
-- Cancellation nếu hỗ trợ.
+- Cancellation if supported.
 - Final result reference.
 
 ### 21.2. Webhooks
 
-Webhook là endpoint do client cung cấp để server gọi khi có event. Contract cần mô tả:
+A webhook is a client-provided endpoint for the server to call when an event occurs. The contract needs to describe:
 - Event types.
 - Payload schema.
 - Signature verification.
 - Retry policy.
 - Delivery timeout.
 - Duplicate delivery semantics.
-- Ordering guarantee.
+- Ordering guarantees.
 - Replay protection.
 
 ### 21.3. Callback URLs
 
-Nếu request cho phép client gửi callback URL, cần kiểm tra SSRF risk. Server không nên gọi tùy ý URL do người dùng cung cấp mà thiếu allowlist, DNS/IP validation và egress policy.
+If a request allows clients to submit a callback URL, SSRF risks must be checked. The server should not arbitrarily call user-supplied URLs without an allowlist, DNS/IP validation, and egress policies.
 
-### 21.4. Event-driven API
+### 21.4. Event-driven APIs
 
-Với asynchronous messaging, endpoint contract có thể được mở rộng hoặc liên kết với message channel/schema. Cần phân biệt HTTP endpoint với event channel để client hiểu transport và delivery semantics.
+For asynchronous messaging, endpoint contracts can be extended or linked to message channels/schemas. HTTP endpoints must be distinguished from event channels so clients understand transport and delivery semantics.
 
-## 22. Versioning của schema và reusable components
+## 22. Versioning Schemas and Reusable Components
 
-Schema thường được dùng lại bởi nhiều endpoint. DSL nên hỗ trợ component reuse để tránh định nghĩa trùng.
+Schemas are often reused across multiple endpoints. A DSL should support component reuse to avoid duplicate definitions.
 
-Ví dụ:
+Example:
 
 ~~~text
 schema Address {
@@ -1100,62 +1100,62 @@ schema Customer {
 
 ### 22.1. Reusable parameters
 
-Các parameter dùng chung như pageSize, correlationId hoặc locale có thể được định nghĩa một lần và tham chiếu từ nhiều endpoint.
+Shared parameters such as `pageSize`, `correlationId`, or `locale` can be defined once and referenced from multiple endpoints.
 
 ### 22.2. Reusable responses
 
-Response lỗi chung như Unauthorized, Forbidden hoặc InternalServerError có thể được tái sử dụng.
+Common error responses such as `Unauthorized`, `Forbidden`, or `InternalServerError` can be reused.
 
 ### 22.3. Schema composition
 
-Có thể hỗ trợ:
+Can support:
 - Reuse/reference.
-- Composition như allOf/oneOf/anyOf.
-- Enum.
-- Discriminator.
-- Generic schema nếu DSL hỗ trợ.
-- Recursive schema có giới hạn.
+- Composition such as `allOf`/`oneOf`/`anyOf`.
+- Enums.
+- Discriminators.
+- Generic schemas if supported by the DSL.
+- Bounded recursive schemas.
 
-Cần quy định semantics composition để validation và code generation thống nhất.
+Composition semantics must be specified so validation and code generation remain consistent.
 
 ### 22.4. Schema evolution
 
-Khi schema được dùng bởi nhiều endpoint, thay đổi một component có thể ảnh hưởng nhiều operation. Tooling nên hiển thị dependency và breaking change impact.
+When a schema is used by many endpoints, changing a single component can impact multiple operations. Tooling should show dependencies and breaking-change impact.
 
-## 23. Code generation và client SDK
+## 23. Code Generation and Client SDKs
 
-Endpoint DSL có thể sinh client SDK cho các ngôn ngữ khác nhau.
+Endpoint DSLs can generate client SDKs for different languages.
 
-Generated client có thể cung cấp:
-- Method theo operationId.
-- Typed request object.
-- Typed response/result.
-- Error model.
+Generated clients can provide:
+- Methods by `operationId`.
+- Typed request objects.
+- Typed responses/results.
+- Error models.
 - Authentication configuration.
-- Retry behavior theo contract.
+- Retry behavior per contract.
 - Pagination helpers.
 - Async operation polling.
-- Serialization và validation.
+- Serialization and validation.
 
 ### 23.1. Naming
 
-Operation ID và schema names ảnh hưởng public API của SDK. Cần quy tắc chuyển camelCase/PascalCase, reserved words và collision giữa các operation.
+Operation IDs and schema names affect the public API of the SDK. Rules for camelCase/PascalCase conversion, reserved words, and collisions between operations are required.
 
 ### 23.2. Unknown enum values
 
-Client nên có cách xử lý enum value mới nếu server mở rộng. Nếu generator tạo enum đóng, một giá trị mới có thể khiến client cũ lỗi khi deserialize.
+Clients should have a way to handle new enum values if the server expands them. If a generator produces closed enums, a new value may cause older clients to fail during deserialization.
 
 ### 23.3. Error handling
 
-SDK nên giữ status code, error code, request ID và safe details. Không nên biến mọi lỗi thành một exception chung làm mất thông tin cần thiết.
+SDKs should preserve status code, error code, request ID, and safe details. Do not collapse all errors into a single generic exception that loses essential information.
 
 ### 23.4. Generated code compatibility
 
-Version SDK cần liên kết với API contract revision. Khi đổi generator version, có thể tạo diff lớn dù contract không đổi; cần phân biệt generator change với API change.
+SDK versions should be tied to API contract revisions. Upgrading the generator version can produce large diffs even when the contract has not changed; generator changes must be distinguished from API changes.
 
-## 24. Documentation và API portal
+## 24. Documentation and API Portals
 
-Từ endpoint DSL có thể sinh tài liệu:
+Documentation can be generated from the endpoint DSL:
 - API overview.
 - Endpoint list.
 - Request/response schemas.
@@ -1166,66 +1166,65 @@ Từ endpoint DSL có thể sinh tài liệu:
 - Deprecation notices.
 - Rate limit policy.
 
-Tài liệu cần được sinh từ cùng contract model với code generation để tránh drift.
+Documentation should be generated from the same contract model as code generation to prevent drift.
 
 ### 24.1. Try-it-out
 
-API portal có thể cho người dùng thử request. Cần:
-- Dùng environment phù hợp.
-- Không lộ token.
-- Cảnh báo operation có side effect.
-- Giới hạn quyền.
-- Redact response nhạy cảm.
-- Có cơ chế reset dữ liệu test.
+API portals may allow users to test requests. Requirements:
+- Use an appropriate environment.
+- Do not expose tokens.
+- Warn on operations with side effects.
+- Restrict permissions.
+- Redact sensitive responses.
+- Provide a mechanism to reset test data.
 
 ### 24.2. Documentation completeness
 
-Có thể đặt policy yêu cầu endpoint public có summary, description, examples, auth requirements và error responses. Thiếu thông tin có thể là warning hoặc release blocker tùy mức độ.
+Policies can require public endpoints to have summaries, descriptions, examples, auth requirements, and error responses. Missing information can be a warning or release blocker depending on severity.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-1. **Chỉ mô tả method và path:** client không biết request/response contract.
-2. **Không có operation ID ổn định:** generated SDK đổi tên method ngoài ý muốn.
-3. **Không phân biệt required và nullable:** client gửi hoặc bỏ field sai semantics.
-4. **Không mô tả parameter serialization:** array/object query được encode khác nhau.
-5. **Bỏ qua error contract:** client phải parse message không ổn định.
-6. **Dùng một schema cho mọi success response:** không thể hiện 201, 202, 204 hoặc 206 chính xác.
-7. **Không định nghĩa idempotency:** retry có thể tạo side effect trùng.
-8. **Security chỉ ghi ở tài liệu:** runtime không enforce policy.
-9. **Không kiểm tra route ambiguity:** request đi nhầm handler.
-10. **Để handler tự quyết contract:** docs, client và server bị drift.
-11. **Không version schema:** thay đổi component làm vỡ nhiều endpoint.
-12. **Examples không validate:** tài liệu không chạy được.
-13. **Dùng raw URL làm metric label:** cardinality tăng không kiểm soát.
-14. **Lộ secret trong examples/logs:** dữ liệu nhạy cảm bị phát tán.
-15. **Coi OpenAPI là implementation:** contract không được bảo đảm ở runtime.
-16. **Không có deprecation policy:** client không có lộ trình migration.
+1. **Describing only method and path:** clients do not know the request/response contract.
+2. **Lacking a stable operation ID:** generated SDKs unexpectedly rename methods.
+3. **Not distinguishing required and nullable:** clients send or omit fields with incorrect semantics.
+4. **Not describing parameter serialization:** query arrays/objects get encoded differently.
+5. **Omitting the error contract:** clients must parse unstable messages.
+6. **Using one schema for all success responses:** fails to represent 201, 202, 204, or 206 accurately.
+7. **Not defining idempotency:** retries can create duplicate side effects.
+8. **Security documented only in prose:** runtime fails to enforce policies.
+9. **Not checking route ambiguity:** requests go to the wrong handler.
+10. **Letting handlers decide the contract:** docs, clients, and servers drift apart.
+11. **Not versioning schemas:** component changes break multiple endpoints.
+12. **Unvalidated examples:** documentation examples do not work.
+13. **Using raw URLs as metric labels:** cardinality grows uncontrollably.
+14. **Leaking secrets in examples/logs:** sensitive data gets exposed.
+15. **Treating OpenAPI as implementation:** contract is not enforced at runtime.
+16. **Lacking a deprecation policy:** clients have no migration path.
 
-## 26. Quy trình thiết kế và triển khai endpoint DSL
+## 26. Workflow for Designing and Implementing an Endpoint DSL
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Xác định API boundary:** service, namespace, version và server environments.
-2. **Thiết kế resource và route:** method, path, naming và route specificity.
-3. **Định nghĩa operation identity:** operationId ổn định, tags và description.
-4. **Mô tả parameters:** path, query, header, cookie, type và serialization.
-5. **Mô tả request body:** media type, schema, required/nullable và validation.
-6. **Mô tả responses:** status, headers, content type, body và examples.
-7. **Định nghĩa error catalog:** HTTP status, domain code, retryability và safe details.
-8. **Khai báo security:** authentication schemes, scopes, inheritance và public endpoints.
-9. **Định nghĩa behavior:** idempotency, caching, pagination, async operation và webhook semantics.
-10. **Quản lý version:** compatibility, deprecation và sunset.
-11. **Resolve reusable components:** schema, parameters, responses và security schemes.
-12. **Validate contract:** syntax, semantic, route overlap, schema và policy.
-13. **Sinh artifacts:** OpenAPI, docs, SDK, server stubs và mock server.
-14. **Bind runtime handlers:** routing, middleware, request validation và response enforcement.
-15. **Tích hợp observability:** operation IDs, logs, metrics và traces.
-16. **Kiểm thử:** contract, compatibility, security, examples và runtime conformance.
-17. **Review và publish:** version contract, release notes và migration guide.
+1. **Define API boundary:** service, namespace, version, and server environments.
+2. **Design resources and routes:** method, path, naming, and route specificity.
+3. **Define operation identity:** stable `operationId`, tags, and description.
+4. **Describe parameters:** path, query, header, cookie, types, and serialization.
+5. **Describe request body:** media type, schema, required/nullable, and validation.
+6. **Describe responses:** status, headers, content type, body, and examples.
+7. **Define error catalog:** HTTP status, domain code, retryability, and safe details.
+8. **Declare security:** authentication schemes, scopes, inheritance, and public endpoints.
+9. **Define behavior:** idempotency, caching, pagination, async operations, and webhook semantics.
+10. **Manage versions:** compatibility, deprecation, and sunset.
+11. **Resolve reusable components:** schemas, parameters, responses, and security schemes.
+12. **Validate contract:** syntax, semantics, route overlap, schemas, and policies.
+13. **Generate artifacts:** OpenAPI, docs, SDKs, server stubs, and mock servers.
+14. **Bind runtime handlers:** routing, middleware, request validation, and response enforcement.
+15. **Integrate observability:** operation IDs, logs, metrics, and traces.
+16. **Test:** contract, compatibility, security, examples, and runtime conformance.
+17. **Review and publish:** version contract, release notes, and migration guide.
 
-## 27. Kết luận
+## 27. Conclusion
 
-Mô tả endpoint trong DSL API là cách khai báo hợp đồng giao tiếp giữa client và server bằng một mô hình có cấu trúc, có thể kiểm tra và sinh tự động. Một endpoint đầy đủ cần xác định method, path, operation identity, parameters, request body, response status/schema, error contract, security và các hành vi như idempotency, pagination, caching hoặc asynchronous processing.
+Endpoint description in an API DSL is how the communication contract between client and server is declared using a structured model that can be validated and processed automatically. A complete endpoint needs to specify method, path, operation identity, parameters, request body, response statuses/schemas, error contract, security, and behaviors such as idempotency, pagination, caching, or asynchronous processing.
 
-DSL endpoint có giá trị khi cùng một contract model được dùng để sinh OpenAPI, tài liệu, SDK, server routing và contract tests. Điều đó đòi hỏi schema và semantics rõ ràng, validation nhiều tầng, versioning có kiểm soát, runtime enforcement và bảo vệ dữ liệu. Khi endpoint được mô tả nhất quán từ thiết kế đến vận hành, client và server có thể phát triển độc lập hơn mà vẫn giữ được khả năng tương thích.
-
+An endpoint DSL is valuable when the same contract model is used to generate OpenAPI, documentation, SDKs, server routing, and contract tests. This requires clear schemas and semantics, multi-layer validation, controlled versioning, runtime enforcement, and data protection. When endpoints are described consistently from design through operations, clients and servers can evolve more independently while maintaining compatibility.

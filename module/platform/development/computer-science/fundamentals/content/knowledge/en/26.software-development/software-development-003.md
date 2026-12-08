@@ -1,130 +1,130 @@
-# Thiết kế giao diện, hợp đồng và ranh giới thành phần
+# Interface, Contract, and Component Boundary Design
 
-Trong phát triển phần mềm, một hệ thống thường gồm nhiều phần cùng giải quyết một bài toán: giao diện người dùng, xử lý nghiệp vụ, lưu trữ dữ liệu và các dịch vụ bên ngoài. Chúng cần phối hợp nhưng không nên phụ thuộc vào mọi chi tiết bên trong của nhau. **Thiết kế giao diện, hợp đồng và ranh giới thành phần** là cách quy định mỗi phần chịu trách nhiệm gì, được phép trao đổi điều gì và có thể thay đổi độc lập đến mức nào.
+In software development, a system typically consists of multiple parts working together to solve a problem: user interface, business logic processing, data storage, and external services. They need to coordinate without depending on every internal detail of one another. **Designing interfaces, contracts, and component boundaries** is the way to specify what each part is responsible for, what it is allowed to exchange, and how independently it can change.
 
-Bài học thuộc chủ đề **Phát triển phần mềm** của nền tảng **Khoa học máy tính cơ bản (COMPUTER_SCIENCE_FUNDAMENTALS)**. Nó kết nối tư duy phân rã bài toán, kiểu dữ liệu, tính đúng đắn của chương trình, thuật toán, cơ sở dữ liệu, mạng và kiểm thử với công việc thiết kế phần mềm thực tế.
+This lesson belongs to the **Software Development** topic of the **Computer Science Fundamentals (`COMPUTER_SCIENCE_FUNDAMENTALS`)** module. It connects problem decomposition thinking, data types, program correctness, algorithms, databases, networking, and testing to real-world software design work.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt giao diện người dùng với giao diện lập trình và giao diện giữa các thành phần.
-- Mô tả một hợp đồng bằng đầu vào, đầu ra, điều kiện, lỗi và các bảo đảm hành vi.
-- Chia ranh giới theo trách nhiệm và quy tắc nghiệp vụ; nhận diện sự kết dính và phụ thuộc.
-- Thiết kế một API cùng các cổng giao tiếp nội bộ cho ví dụ đặt hàng.
-- Lựa chọn cách kiểm thử, thay đổi phiên bản và xử lý lỗi ở ranh giới.
+- Distinguish user interfaces from programming interfaces and interfaces between components.
+- Describe a contract in terms of inputs, outputs, conditions, errors, and behavioral guarantees.
+- Define boundaries by responsibility and business rules; identify cohesion and coupling.
+- Design an API along with internal communication ports for an order placement example.
+- Choose approaches for testing, versioning, and error handling at boundaries.
 
-## 1. Ba khái niệm liên quan nhưng khác nhau
+## 1. Three related yet distinct concepts
 
-Giả sử người dùng nhấn nút **Đặt hàng** trong ứng dụng bán hàng. Màn hình gửi yêu cầu đến máy chủ, máy chủ kiểm tra sản phẩm, tính tổng tiền và lưu đơn. Mỗi bước đi qua một ranh giới.
+Suppose a user clicks the **Place Order** button in an e-commerce application. The screen sends a request to the server, and the server checks the products, calculates the total amount, and saves the order. Each step crosses a boundary.
 
-| Khái niệm | Câu hỏi chính | Ví dụ trong hệ thống đặt hàng |
+| Concept | Key question | Example in an ordering system |
 | --- | --- | --- |
-| **Giao diện (interface)** | Thành phần khác tương tác với phần này bằng cách nào? | Nút đặt hàng; HTTP POST /orders; phương thức createOrder(...) |
-| **Hợp đồng (contract)** | Khi tương tác, hai bên được phép kỳ vọng và phải tuân thủ điều gì? | Số lượng là số nguyên dương; máy chủ tính tiền; lỗi có mã rõ ràng |
-| **Ranh giới thành phần (component boundary)** | Trách nhiệm, dữ liệu và sự thay đổi thuộc về phần nào? | Giao diện nhập dữ liệu; nghiệp vụ xác nhận đơn; kho dữ liệu lưu đơn |
+| **Interface** | How do other components interact with this part? | Place Order button; HTTP `POST /orders`; `createOrder(...)` method |
+| **Contract** | During interaction, what may both sides expect and what must they obey? | Quantity is a positive integer; the server calculates the price; errors have clear codes |
+| **Component boundary** | Which part owns the responsibilities, data, and changes? | Data-entry UI; order confirmation business logic; data store saving orders |
 
-Một giao diện chỉ liệt kê tên hàm hoặc đường dẫn API là **chưa đủ** để mô tả hợp đồng. Ví dụ, hàm nhận số lượng là kiểu number vẫn cần quy định liệu 0, -1, số thập phân hoặc số quá lớn có hợp lệ hay không.
+An interface that merely lists function names or API paths is **not enough** to describe a contract. For example, a function accepting quantity as a `number` type still needs to specify whether `0`, `-1`, decimals, or overly large numbers are valid.
 
-Từ **giao diện** có hai cách dùng phổ biến:
+The word **interface** has two common usages:
 
-1. **Giao diện người dùng (UI):** màn hình, biểu mẫu, nút, thông báo lỗi; giúp con người tương tác với hệ thống.
-2. **Giao diện lập trình (API/interface/port):** hàm, kiểu dữ liệu, sự kiện hoặc giao thức để các chương trình hay thành phần phối hợp.
+1. **User interface (UI):** screens, forms, buttons, error messages; helps humans interact with the system.
+2. **Programming interface (API/interface/port):** functions, data types, events, or protocols for programs or components to coordinate.
 
-Hai loại giao diện liên quan với nhau nhưng phục vụ những bên sử dụng khác nhau. Thiết kế UI tốt không tự động làm cho API rõ ràng, và ngược lại.
+Both types of interfaces are related but serve different consumers. Good UI design does not automatically make an API clear, and vice versa.
 
-## 2. Vì sao phải xác định ranh giới?
+## 2. Why define boundaries?
 
-Hãy tưởng tượng màn hình giỏ hàng trực tiếp viết câu lệnh SQL để lấy giá, tự tính khuyến mãi rồi lưu bảng đơn hàng. Lúc này, thay đổi quy tắc giảm giá có thể buộc sửa cả giao diện, ứng dụng di động và cấu trúc cơ sở dữ liệu. Lỗi phân quyền cũng dễ xuất hiện vì nhiều nơi có quyền cập nhật cùng dữ liệu.
+Imagine a shopping cart screen directly writing SQL statements to fetch prices, calculating promotions itself, and then saving to the orders table. In that case, changing a discount rule could force updates across the web UI, mobile app, and database structure. Authorization bugs also easily appear because multiple places have permission to update the same data.
 
-Một ranh giới tốt tạo ra các lợi ích sau:
+A good boundary provides the following benefits:
 
-- **Tập trung trách nhiệm:** mỗi quy tắc quan trọng có một nơi chịu trách nhiệm chính.
-- **Giảm phụ thuộc:** thay đổi cách lưu đơn từ SQL sang dịch vụ khác ít ảnh hưởng logic đặt hàng.
-- **Dễ kiểm thử:** thay thế cơ sở dữ liệu thật bằng một cổng giả trong kiểm thử đơn vị.
-- **Dễ phối hợp:** các nhóm biết phần dữ liệu và hành vi mình sở hữu.
-- **An toàn hơn:** phân biệt rõ dữ liệu do người dùng cung cấp với dữ liệu hệ thống xác thực và tính toán.
+- **Focused responsibility:** each important rule has one primary place responsible for it.
+- **Reduced dependency:** changing how orders are stored from SQL to another service minimally affects ordering logic.
+- **Easier testing:** replace a real database with a fake port in unit tests.
+- **Easier coordination:** teams know which data and behaviors they own.
+- **Greater safety:** clearly separate user-supplied data from system-authenticated and system-computed data.
 
-Hai thước đo tư duy thường gặp là:
+Two common mental metrics are:
 
-- **Cohesion (độ kết dính):** các chức năng trong cùng thành phần có cùng mục đích đến mức nào? Thành phần quản lý quy tắc đặt hàng có độ kết dính tốt; một lớp vừa gửi email, truy vấn tài khoản, tính thuế và dựng HTML thường có độ kết dính kém.
-- **Coupling (độ phụ thuộc):** một thành phần cần biết bao nhiêu chi tiết của thành phần khác? Phụ thuộc vào bảng cơ sở dữ liệu, tên cột và thứ tự gọi hàm nội bộ làm coupling tăng; phụ thuộc vào một hợp đồng ổn định có thể giảm tác động của thay đổi.
+- **Cohesion:** how closely related the functions within the same component are to a single purpose. A component managing ordering rules has good cohesion; a class that sends emails, queries accounts, calculates taxes, and renders HTML typically has poor cohesion.
+- **Coupling:** how many details of another component one component needs to know. Depending on database tables, column names, and internal call ordering increases coupling; depending on a stable contract can reduce the impact of changes.
 
-Không có số lượng thành phần “chuẩn” cho mọi hệ thống. Tách quá nhỏ khiến việc gọi qua mạng, theo dõi lỗi và quản lý giao dịch khó hơn. Mục tiêu là **ranh giới phù hợp với trách nhiệm và mức độ thay đổi**, không phải chia hệ thống thành càng nhiều phần càng tốt.
+There is no "standard" number of components for every system. Splitting too small makes network calls, error tracing, and transaction management harder. The goal is **boundaries suited to responsibilities and rates of change**, not dividing the system into as many parts as possible.
 
-## 3. Cách xác định trách nhiệm của thành phần
+## 3. How to determine component responsibilities
 
-Trước khi viết API, hãy viết các quy tắc bằng ngôn ngữ của bài toán:
+Before writing an API, write out the rules in the language of the problem domain:
 
-- Người mua chọn sản phẩm và số lượng.
-- Hệ thống chỉ nhận số lượng hợp lệ.
-- Giá chốt đơn do máy chủ lấy từ nguồn đáng tin cậy.
-- Đơn thuộc về người dùng đã xác thực.
-- Việc đặt hàng phải xử lý được yêu cầu gửi lại do mất kết nối.
-- Tình trạng tồn kho có thể thay đổi bởi các đơn đồng thời.
+- The buyer selects products and quantities.
+- The system accepts only valid quantities.
+- The final order price is retrieved by the server from a trusted source.
+- The order belongs to an authenticated user.
+- Order placement must handle retried requests caused by lost connections.
+- Inventory status can change due to concurrent orders.
 
-Từ đó có thể chọn các trách nhiệm:
+From there, responsibilities can be assigned:
 
-| Thành phần | Chịu trách nhiệm chính | Không nên chịu trách nhiệm |
+| Component | Primary responsibility | Should not be responsible for |
 | --- | --- | --- |
-| **Web/Mobile UI** | Nhập liệu, hiển thị giỏ hàng, báo trạng thái dễ hiểu | Quyết định giá cuối cùng, trực tiếp ghi bảng đơn hàng |
-| **HTTP adapter / controller** | Xác thực, đọc và kiểm tra cú pháp request, ánh xạ lỗi sang HTTP | Viết toàn bộ quy tắc đặt hàng |
-| **Order application service** | Điều phối ca sử dụng tạo đơn, gọi các cổng cần thiết | Biết chi tiết SQL, giao diện màn hình |
-| **Order domain** | Quy tắc và bất biến của đơn hàng | Biết HTTP, JSON hay thư viện giao diện |
-| **Catalog/Inventory** | Thông tin sản phẩm, giá theo chính sách, tồn kho hoặc giữ hàng | Quyết định cách màn hình vẽ nút |
-| **Persistence adapter** | Hiện thực lưu/đọc đơn qua cơ sở dữ liệu | Tự đặt thêm quy tắc nghiệp vụ tùy tiện |
+| **Web/Mobile UI** | Input entry, displaying cart, reporting understandable status | Deciding final price, directly writing to the orders table |
+| **HTTP adapter / controller** | Authentication, reading and syntactically validating requests, mapping errors to HTTP | Containing all ordering rules |
+| **Order application service** | Orchestrating the order creation use case, calling required ports | Knowing SQL details or screen UI |
+| **Order domain** | Order rules and invariants | Knowing HTTP, JSON, or UI libraries |
+| **Catalog/Inventory** | Product information, policy-based pricing, stock or inventory reservation | Deciding how the screen draws buttons |
+| **Persistence adapter** | Implementing saving/reading orders via the database | Arbitrarily adding extra business rules |
 
-Đây là một cách phân chia **minh họa**, không phải cấu trúc bắt buộc. Với ứng dụng nhỏ, các thành phần có thể là các mô-đun trong cùng một tiến trình. Với hệ thống lớn, một số có thể chạy thành dịch vụ riêng. **Ranh giới logic** (ai chịu trách nhiệm) và **ranh giới triển khai** (chạy ở đâu) là hai quyết định khác nhau.
+This is an **illustrative** division, not a mandatory structure. For small applications, components can be modules within a single process. For large systems, some may run as separate services. **Logical boundaries** (who is responsible) and **deployment boundaries** (where it runs) are two separate decisions.
 
-Một quy tắc thực dụng là hỏi: “Nếu quy tắc này thay đổi, nơi nào hợp lý nhất để sửa và nơi nào nên được bảo vệ khỏi thay đổi đó?”
+A practical rule is to ask: "If this rule changes, where is the most reasonable place to modify it, and what places should be shielded from that change?"
 
-## 4. Thiết kế giao diện từ hành vi, không từ cấu trúc dữ liệu
+## 4. Design interfaces from behavior, not from data structures
 
-Giao diện nên nói lên **mục đích sử dụng**, thay vì phơi bày mọi chi tiết nội bộ.
+An interface should express **usage intent**, rather than exposing every internal detail.
 
-Ví dụ, API tạo đơn nhận các dòng hàng và phản hồi đơn mới. Nó không cần trả về tên bảng SQL, khóa ngoại nội bộ, trạng thái transaction hoặc đường dẫn kết nối cơ sở dữ liệu.
+For example, an order creation API receives line items and returns a new order. It does not need to return SQL table names, internal foreign keys, transaction states, or database connection strings.
 
-Một số nguyên tắc:
+Several principles:
 
-1. **Tên biểu thị ý định.** createOrder(input) dễ hiểu hơn process(data) hay updateEverything(data).
-2. **Đầu vào tối thiểu, có kiểu rõ.** Tránh một đối tượng tùy ý chứa hàng chục trường không liên quan.
-3. **Đầu ra chỉ bao gồm thông tin người gọi cần.** Không để lộ mật khẩu băm, token nội bộ hoặc cột dữ liệu nhạy cảm.
-4. **Tách DTO khỏi mô hình nghiệp vụ.** JSON truyền qua mạng có thể thay đổi cách biểu diễn mà không buộc đối tượng miền nghiệp vụ thay đổi giống hệt.
-5. **Tránh phụ thuộc vòng.** UI gọi nghiệp vụ; nghiệp vụ phụ thuộc vào hợp đồng lưu trữ; phần lưu trữ hiện thực hợp đồng đó.
-6. **Thiết kế theo nhu cầu người tiêu dùng.** Có thể tách các giao diện đọc, ghi hoặc quản trị nếu các nhóm cần khả năng khác nhau; tránh một giao diện quá lớn.
+1. **Intent-revealing names.** `createOrder(input)` is easier to understand than `process(data)` or `updateEverything(data)`.
+2. **Minimal, strongly typed inputs.** Avoid an arbitrary object containing dozens of unrelated fields.
+3. **Outputs include only information the caller needs.** Do not expose hashed passwords, internal tokens, or sensitive data columns.
+4. **Separate DTOs from the business model.** JSON transmitted over the network can change its representation without forcing the business domain object to change identically.
+5. **Avoid circular dependencies.** UI calls business logic; business logic depends on a storage contract; the storage layer implements that contract.
+6. **Design for consumer needs.** Read, write, or admin interfaces can be separated if groups need different capabilities; avoid an overly large interface.
 
-**Ví dụ về sự khác nhau giữa cấu trúc nội bộ và hợp đồng bên ngoài:**
+**Example of the difference between internal structure and external contract:**
 
 ~~~text
-Bên ngoài:
+External:
   createOrder(items) -> { orderId, status, totalAmount }
 
-Bên trong:
+Internal:
   ORDERS(id, customer_id, ...)
   ORDER_ITEMS(order_id, product_id, quantity, snapshot_price, ...)
   transaction, index, lock, cache, retry, ...
 ~~~
 
-Người gọi không cần biết hệ thống lưu bằng một bảng hay nhiều bảng, miễn là hợp đồng quan sát được vẫn được giữ.
+Callers do not need to know whether the system stores data in one table or multiple tables, as long as the observable contract is upheld.
 
-## 5. Hợp đồng gồm những gì?
+## 5. What does a contract include?
 
-Một hợp đồng tốt mô tả ít nhất **cú pháp** và **ngữ nghĩa**; tùy loại thành phần còn cần bảo đảm về lỗi, thời gian, quyền hạn và tính nhất quán.
+A good contract describes at least **syntax** and **semantics**; depending on the component type, it may also need guarantees on errors, timing, authorization, and consistency.
 
-### 5.1. Đầu vào, đầu ra và kiểu dữ liệu
+### 5.1. Inputs, outputs, and data types
 
-- Định nghĩa tên trường, kiểu, đơn vị, định dạng, bắt buộc hay tùy chọn.
-- Nêu rõ dữ liệu nào được phép rỗng, vắng mặt hoặc mang giá trị null.
-- Quy định miền giá trị: số lượng là số nguyên từ 1 trở lên, mã sản phẩm không rỗng, danh sách hàng không rỗng.
-- Quy định tiền tệ và cách biểu diễn: ví dụ tổng tiền là **số nguyên VND**, không dùng số thực nhị phân cho phép tính cần độ chính xác cao.
+- Define field names, types, units, formats, and whether they are required or optional.
+- Specify clearly which data may be empty, absent, or `null`.
+- Define value domains: quantity is an integer of `1` or greater, product ID is non-empty, item list is non-empty.
+- Define currency and representation: for example, total amount is an **integer in VND**, avoiding binary floating-point numbers for calculations requiring high precision.
 
-Trong hệ thống có nhiều loại tiền, số tiền nên đi cùng mã tiền tệ; nếu dùng đơn vị nhỏ nhất của tiền tệ thì phải công bố rõ quy ước. Kiểu number của ngôn ngữ lập trình **không tự bảo đảm** một giá trị là số nguyên hợp lệ hay không bị tràn.
+In multi-currency systems, monetary amounts should accompany currency codes; if using the smallest currency unit, the convention must be explicitly published. A programming language's `number` type **does not automatically guarantee** that a value is a valid integer or free from overflow.
 
-### 5.2. Tiền điều kiện, hậu điều kiện và bất biến
+### 5.2. Preconditions, postconditions, and invariants
 
-- **Tiền điều kiện (precondition):** điều phải đúng trước khi thực hiện. Ví dụ: người gọi đã xác thực; danh sách sản phẩm không rỗng; số lượng hợp lệ.
-- **Hậu điều kiện (postcondition):** điều được bảo đảm nếu thao tác thành công. Ví dụ: trả về mã đơn tồn tại; đơn thuộc về người dùng gửi yêu cầu.
-- **Bất biến (invariant):** điều luôn phải đúng đối với trạng thái hợp lệ. Ví dụ: tổng tiền đơn bằng tổng thành tiền của các dòng đã chốt theo chính sách tính giá.
+- **Precondition:** what must be true before execution. Example: caller is authenticated; product list is non-empty; quantities are valid.
+- **Postcondition:** what is guaranteed if the operation succeeds. Example: returns an existing order ID; the order belongs to the requesting user.
+- **Invariant:** what must always hold for valid states. Example: order total equals the sum of line subtotals finalized under the pricing policy.
 
-Có thể hình dung bằng ký pháp:
+This can be visualized notationally:
 
 ~~~text
 require:
@@ -138,40 +138,40 @@ on success:
   order.id is unique
 ~~~
 
-Đầu vào được kiểm tra ở **ranh giới tin cậy**. UI có thể kiểm tra sớm để báo lỗi nhanh, nhưng máy chủ vẫn phải kiểm tra lại. Không được tin số tiền do trình duyệt gửi lên vì người dùng có thể sửa request.
+Inputs are checked at **trust boundaries**. The UI may validate early for quick feedback, but the server must still re-validate. Do not trust monetary amounts sent by the browser because users can modify requests.
 
-### 5.3. Lỗi cũng là một phần của hợp đồng
+### 5.3. Errors are also part of the contract
 
-Hàm hoặc API cần phân biệt lỗi dữ liệu, lỗi nghiệp vụ và lỗi hạ tầng. Một chuỗi chung chung như “Something went wrong” khiến ứng dụng khó quyết định có nên cho sửa biểu mẫu, thử lại hay liên hệ hỗ trợ.
+Functions or APIs must distinguish data errors, business errors, and infrastructure errors. A generic string like "Something went wrong" makes it hard for the application to decide whether to let the user edit the form, retry, or contact support.
 
-Ví dụ:
+Example:
 
-| Tình huống | Mã lỗi nghiệp vụ/ứng dụng | Phản ứng hợp lý |
+| Scenario | Business/application error code | Reasonable reaction |
 | --- | --- | --- |
-| Số lượng không hợp lệ | INVALID_ITEMS | Hiển thị trường cần sửa |
-| Sản phẩm không còn khả dụng | ITEM_UNAVAILABLE | Yêu cầu cập nhật giỏ |
-| Gửi cùng khóa chống trùng với nội dung khác | IDEMPOTENCY_CONFLICT | Báo xung đột, không tạo đơn mới |
-| Người dùng chưa xác thực | UNAUTHENTICATED | Chuyển tới bước đăng nhập |
-| Dịch vụ kho tạm không phản hồi | DEPENDENCY_UNAVAILABLE | Có thể thử lại theo chính sách |
+| Invalid quantity | `INVALID_ITEMS` | Display the field that needs correction |
+| Product no longer available | `ITEM_UNAVAILABLE` | Prompt to update the cart |
+| Same idempotency key sent with different content | `IDEMPOTENCY_CONFLICT` | Report conflict, do not create a new order |
+| User unauthenticated | `UNAUTHENTICATED` | Redirect to login step |
+| Inventory service temporarily unresponsive | `DEPENDENCY_UNAVAILABLE` | May retry according to policy |
 
-Mã lỗi ổn định giúp máy khách xử lý bằng chương trình; câu chữ trong message có thể được bản địa hóa. Không để lộ câu lệnh SQL, stack trace hoặc bí mật hệ thống trong phản hồi công khai.
+Stable error codes help clients handle errors programmatically; wording in `message` can be localized. Do not expose SQL statements, stack traces, or system secrets in public responses.
 
-### 5.4. Bảo đảm phi chức năng
+### 5.4. Non-functional guarantees
 
-Đối với giao tiếp qua mạng, hợp đồng có thể cần quy định thêm:
+For network communication, the contract may also need to specify:
 
-- **Timeout và retry:** đợi bao lâu; lỗi nào có thể thử lại; thử lại tối đa bao nhiêu lần.
-- **Idempotency:** gửi lặp lại một yêu cầu có tạo tác dụng phụ lặp không.
-- **Tính nhất quán:** đọc ngay sau khi ghi có thấy dữ liệu mới không; sự kiện có thể đến trễ không.
-- **Phân quyền:** ai có quyền gọi thao tác và truy cập tài nguyên nào.
-- **Giới hạn tải:** giới hạn kích thước danh sách, tốc độ gọi, thời gian xử lý.
-- **Quan sát:** request ID, mã lỗi và log phục vụ truy vết, đồng thời che dữ liệu nhạy cảm.
+- **Timeouts and retries:** how long to wait; which errors are retryable; maximum retry count.
+- **Idempotency:** whether repeating a request creates duplicate side effects.
+- **Consistency:** whether reading immediately after writing reflects new data; whether events may arrive late.
+- **Authorization:** who has permission to invoke the operation and access which resources.
+- **Load limits:** limits on list size, request rate, and processing time.
+- **Observability:** request IDs, error codes, and logs for tracing, while masking sensitive data.
 
-Các điều kiện này **không tự xuất hiện** chỉ vì đã định nghĩa kiểu dữ liệu hoặc endpoint.
+These conditions **do not appear automatically** just because data types or endpoints have been defined.
 
-## 6. Ví dụ xuyên suốt: thiết kế chức năng tạo đơn hàng
+## 6. Running example: designing order creation
 
-### 6.1. Vẽ đường đi và quyền sở hữu
+### 6.1. Mapping flow and ownership
 
 ~~~mermaid
 flowchart LR
@@ -180,17 +180,17 @@ flowchart LR
     APP --> DOMAIN["Order domain"]
     APP --> CP["CatalogPort"]
     APP --> OP["OrderRepositoryPort"]
-    CAT["Catalog adapter"] -. "hiện thực" .-> CP
-    DB["Database adapter"] -. "hiện thực" .-> OP
+    CAT["Catalog adapter"] -. "implements" .-> CP
+    DB["Database adapter"] -. "implements" .-> OP
     CAT --> CATALOG[("Catalog / Inventory")]
     DB --> DATABASE[("Orders database")]
 ~~~
 
-Mũi tên liền thể hiện lời gọi hoặc phụ thuộc trong luồng ứng dụng; mũi tên nét đứt thể hiện phần adapter hiện thực một cổng. Trong kiến trúc phụ thuộc đảo chiều, nghiệp vụ biết **hợp đồng cổng**, còn lớp adapter biết công nghệ cụ thể. Sơ đồ giản lược các bước xác thực, quản lý giao dịch và kiểm soát đồng thời.
+Solid arrows represent calls or dependencies in the application flow; dashed arrows represent adapters implementing a port. In dependency-inversion architecture, business logic knows **port contracts**, while the adapter layer knows specific technologies. The diagram simplifies authentication, transaction management, and concurrency control steps.
 
-### 6.2. Hợp đồng HTTP
+### 6.2. HTTP contract
 
-**Yêu cầu minh họa:**
+**Illustrative request:**
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -205,7 +205,7 @@ Content-Type: application/json
 }
 ~~~
 
-**Phản hồi khi tạo thành công:**
+**Response on successful creation:**
 
 ~~~http
 HTTP/1.1 201 Created
@@ -220,7 +220,7 @@ Location: /v1/orders/ord_1024
 }
 ~~~
 
-**Phản hồi lỗi nghiệp vụ minh họa:**
+**Illustrative business error response:**
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -228,24 +228,24 @@ Content-Type: application/json
 
 {
   "code": "ITEM_UNAVAILABLE",
-  "message": "Sản phẩm không đủ điều kiện để đặt hàng.",
+  "message": "The product is not eligible to be ordered.",
   "details": { "productId": "SKU-42" }
 }
 ~~~
 
-Trong thiết kế này:
+In this design:
 
-- **customerId không có trong JSON yêu cầu.** Máy chủ lấy danh tính từ thông tin xác thực đã được kiểm tra.
-- **Giá không nằm trong yêu cầu.** Máy chủ quyết định giá và tạo bản chụp giá cho từng dòng đơn.
-- **totalAmount = 198000** chỉ là số liệu của ví dụ, không phải công thức giá chung.
-- **Idempotency-Key** dùng để nhận biết lần gửi lại của cùng thao tác; cần cơ chế lưu và xử lý đồng thời tại máy chủ.
-- **Location** cho biết địa chỉ truy xuất đơn đã tạo; mã phản hồi và trường trong JSON phải nhất quán với tài liệu API.
+- **`customerId` is not in the request JSON.** The server derives identity from verified authentication credentials.
+- **Price is not in the request.** The server determines prices and creates a price snapshot for each order line.
+- **`totalAmount = 198000`** is solely example data, not a general pricing formula.
+- **`Idempotency-Key`** identifies retries of the same operation; requires storage and concurrency handling on the server.
+- **`Location`** indicates the address to retrieve the created order; status codes and JSON fields must be consistent with API documentation.
 
-Ví dụ dùng 409 khi việc tạo đơn xung đột với trạng thái hiện tại của tài nguyên. Một API khác có thể dùng 422 cho một số lỗi nghiệp vụ nếu định nghĩa và áp dụng nhất quán. Trạng thái 400 thường dành cho yêu cầu sai cú pháp/định dạng; 401 khi chưa xác thực; 403 khi bị từ chối quyền; 503 cho phụ thuộc tạm không khả dụng.
+The example uses `409` when order creation conflicts with current resource state. Another API might use `422` for certain business errors if defined and applied consistently. Status `400` is typically for malformed/syntactically invalid requests; `401` when unauthenticated; `403` when permission is denied; `503` for temporarily unavailable dependencies.
 
-### 6.3. Giao diện nội bộ bằng TypeScript
+### 6.3. Internal interfaces in TypeScript
 
-Giả sử ca sử dụng không cần biết giá được lấy từ SQL, bộ nhớ đệm hay một dịch vụ khác. Có thể mô tả các cổng sau:
+Suppose the use case does not need to know whether prices come from SQL, a cache, or another service. The ports can be described as follows:
 
 ~~~ts
 type Item = Readonly<{
@@ -265,14 +265,14 @@ type OrderDraft = Readonly<{
   totalVnd: number;
 }>;
 
-// Hợp đồng: trả một dòng đã định giá tương ứng cho mỗi dòng đầu vào,
-// đúng productId và quantity; ném lỗi có mã nếu không thể định giá.
+// Contract: returns one priced line corresponding to each input line,
+// matching productId and quantity; throws a coded error if unable to price.
 interface CatalogPort {
   quote(items: readonly Item[]): Promise<readonly PricedLine[]>;
 }
 
-// Hợp đồng: lưu đơn và các dòng giá chốt như một kết quả nhất quán;
-// trả về định danh của đơn đã lưu.
+// Contract: saves the order and finalized price lines as a consistent result;
+// returns the identifier of the saved order.
 interface OrderRepositoryPort {
   create(draft: OrderDraft): Promise<string>;
 }
@@ -313,8 +313,8 @@ class CreateOrder {
       throw new OrderProblem("ITEM_UNAVAILABLE");
     }
 
-    // CatalogPort bảo đảm giá VND là số nguyên hợp lệ và
-    // mỗi dòng trả về khớp chính xác với dòng yêu cầu.
+    // CatalogPort guarantees VND prices are valid integers and
+    // each returned line matches the requested line exactly.
     const totalVnd = priced.reduce(
       (sum, line) => sum + line.quantity * line.unitPriceVnd,
       0
@@ -331,66 +331,66 @@ class CreateOrder {
 }
 ~~~
 
-Đây là ví dụ **thiết kế giao diện và luồng điều phối**, không phải mã triển khai thương mại điện tử hoàn chỉnh. Phần controller phải xác thực rồi mới cung cấp customerId; phần CatalogPort phải kiểm tra giá và tính khả dụng; phần lưu trữ phải bảo vệ tính nguyên tử. Ứng dụng thực tế cũng cần xử lý lặp yêu cầu, giới hạn số dòng hàng, quy tắc thuế/khuyến mãi, số tiền vượt miền số an toàn, thay đổi giá đồng thời và lỗi hạ tầng.
+This is an example of **interface design and orchestration flow**, not complete e-commerce implementation code. The controller must authenticate before supplying `customerId`; `CatalogPort` must verify prices and availability; persistence must protect atomicity. A real application also needs to handle request retries, line-item limits, tax/promotion rules, amounts exceeding safe integer bounds, concurrent price changes, and infrastructure failures.
 
-Điểm cần thấy: thay Catalog adapter từ truy vấn cơ sở dữ liệu sang gọi HTTP không đòi sửa CreateOrder nếu hợp đồng CatalogPort vẫn được giữ.
+Key takeaway: changing the Catalog adapter from a database query to an HTTP call does not require modifying `CreateOrder` as long as the `CatalogPort` contract is preserved.
 
-### 6.4. Phân biệt hợp đồng kiểu với hợp đồng hành vi
+### 6.4. Distinguishing type contracts from behavioral contracts
 
-TypeScript giúp phát hiện thiếu trường khi biên dịch, nhưng không chứng minh được:
+TypeScript helps catch missing fields at compile time, but cannot prove:
 
-- Giá trả về có thực sự không âm và khớp đúng sản phẩm?
-- Hai yêu cầu đồng thời có giữ cùng một mặt hàng vượt tồn kho?
-- OrderRepositoryPort có ghi đơn cùng các dòng đơn nguyên tử?
-- Một yêu cầu bị gửi lại có tạo đơn thứ hai?
-- Người dùng A có thể xem đơn của người dùng B không?
+- Are the returned prices actually non-negative and matched to the right products?
+- Do two concurrent requests reserve the same item beyond available stock?
+- Does `OrderRepositoryPort` write the order and order lines atomically?
+- Does a retried request create a second order?
+- Can user A view user B's order?
 
-Đó là các quy tắc **chạy lúc thực thi**, cần được hiện thực, kiểm thử và quan sát. Kiểu tĩnh là một lớp bảo vệ hữu ích, không thay thế hợp đồng hành vi.
+Those are **runtime** rules that must be implemented, tested, and observed. Static typing is a useful safeguard, not a substitute for behavioral contracts.
 
-## 7. Ranh giới tin cậy, giao dịch và đồng thời
+## 7. Trust boundaries, transactions, and concurrency
 
-Ranh giới không chỉ là chỗ đổi từ một module sang module khác. Có những ranh giới liên quan đến **quyền và nguồn dữ liệu**:
+Boundaries are not merely where one module switches to another. Some boundaries involve **permissions and data sources**:
 
-1. **Thiết bị người dùng → máy chủ:** mọi trường trong request là dữ liệu không tin cậy. Phải xác thực, phân quyền, kiểm tra cú pháp và kiểm tra quy tắc.
-2. **Dịch vụ đặt hàng → catalog/inventory:** cần hiểu dữ liệu giá có còn hiệu lực và việc giữ tồn kho có được bảo đảm không.
-3. **Logic nghiệp vụ → cơ sở dữ liệu:** cần quy định thao tác nào phải thành công hoặc thất bại cùng nhau.
+1. **User device → server:** every field in a request is untrusted data. Must authenticate, authorize, check syntax, and validate rules.
+2. **Ordering service → catalog/inventory:** must know whether pricing data is still valid and whether inventory reservation is guaranteed.
+3. **Business logic → database:** must specify which operations must succeed or fail together.
 
-Ví dụ có hai người cùng mua đơn vị hàng cuối cùng. Nếu cả hai chỉ đọc “tồn kho = 1” rồi đồng thời ghi đơn, hệ thống có thể bán quá số lượng. Một giao diện đẹp không giải quyết được lỗi này. Cần cơ chế kiểm soát đồng thời phù hợp, như cập nhật tồn kho có điều kiện trong giao dịch, khóa hợp lý hoặc một cơ chế giữ hàng có thời hạn.
+For instance, two people buy the last remaining unit of an item simultaneously. If both only read "stock = 1" and then concurrently write orders, the system may oversell. A clean interface does not fix this bug. Appropriate concurrency control is needed, such as conditional stock updates inside a transaction, optimistic/pessimistic locking, or a time-bounded reservation mechanism.
 
-Nếu việc tạo đơn và giữ tồn kho nằm ở hai dịch vụ độc lập, giao dịch SQL đơn lẻ thường không đủ bao trùm cả hai. Có thể cần quy trình với các trạng thái trung gian, thao tác bù, sự kiện và quy tắc phục hồi. Khi đó hợp đồng phải nêu trạng thái “đang xử lý” có thể quan sát được và khi nào đơn được coi là xác nhận. Không tuyên bố thao tác đã hoàn tất trong khi phần quan trọng vẫn có thể thất bại mà không được xử lý.
+If order creation and inventory reservation live in two independent services, a single SQL transaction typically cannot span both. A workflow with intermediate states, compensating actions, events, and recovery rules may be required. In that case, the contract must state an observable "processing" state and when the order is considered confirmed. Do not claim an operation is complete while a critical part can still fail unhandled.
 
-## 8. Idempotency và việc gửi lại yêu cầu
+## 8. Idempotency and request retries
 
-Trong hệ thống mạng, có trường hợp máy chủ đã tạo đơn nhưng phản hồi bị mất. Ứng dụng người dùng không biết việc tạo đơn đã thành công nên gửi lại. Nếu mỗi request đều tạo một đơn mới, người dùng bị đặt trùng.
+In networked systems, the server may have created an order while the response gets lost. The client application does not know whether creation succeeded, so it retries. If every request creates a new order, the user gets duplicate orders.
 
-**Idempotency** của thao tác tạo đơn có thể được thiết kế bằng khóa do máy khách cấp và cơ chế phía máy chủ:
+**Idempotency** of order creation can be designed using a client-provided key and server-side mechanism:
 
 ~~~text
-1. Máy khách tạo một Idempotency-Key cho thao tác đặt hàng A.
-2. Máy chủ xác định phạm vi khóa (ví dụ: userId + key),
-   đồng thời ghi nhận dấu vân tay nội dung request.
-3. Lần đầu: chạy nghiệp vụ và lưu kết quả tương ứng với khóa.
-4. Gửi lại cùng khóa + cùng nội dung: trả lại kết quả đã ghi nhận.
-5. Cùng khóa + nội dung khác: trả lỗi xung đột.
+1. Client generates an Idempotency-Key for order placement operation A.
+2. Server determines key scope (e.g., userId + key),
+   and records a fingerprint of the request payload.
+3. First time: run business logic and store the result associated with the key.
+4. Resent with same key + same content: return the recorded result.
+5. Same key + different content: return a conflict error.
 ~~~
 
-Phải phối hợp **đồng thời** giữa bước giữ khóa và bước tạo đơn (chẳng hạn dùng ràng buộc duy nhất cùng một giao dịch hoặc cơ chế tương đương). Nếu chỉ kiểm tra “khóa đã tồn tại?” rồi mới ghi, hai request đến cùng lúc vẫn có thể cùng vượt qua bước kiểm tra. Hợp đồng cũng cần nêu thời gian lưu khóa, hành vi với yêu cầu đang xử lý và cách ứng xử khi lỗi xảy ra trước hoặc sau khi tạo đơn.
+Must coordinate **concurrency** between holding the key and creating the order (for example, using a unique constraint inside the same transaction or equivalent mechanism). If you only check "does the key exist?" before writing, two simultaneous requests can both pass the check. The contract must also specify key retention duration, behavior for in-flight requests, and how failures before or after order creation are handled.
 
-Không phải mọi thao tác HTTP đều có tính idempotent; việc dùng phương thức POST không tự tạo ra tính chất này. Retry chỉ an toàn khi hiểu rõ tác dụng phụ và chính sách chống trùng.
+Not every HTTP operation is idempotent; using the `POST` method does not automatically provide this property. Retrying is only safe when side effects and deduplication policies are clearly understood.
 
-## 9. Thiết kế ranh giới đồng bộ và bất đồng bộ
+## 9. Designing synchronous and asynchronous boundaries
 
-Không phải mọi tương tác đều là gọi hàm có kết quả ngay.
+Not every interaction is a function call with an immediate result.
 
-| Kiểu giao tiếp | Ví dụ | Điều hợp đồng cần nói rõ |
+| Communication style | Example | What the contract must state clearly |
 | --- | --- | --- |
-| **Đồng bộ trong tiến trình** | CreateOrder gọi CatalogPort trong cùng ứng dụng | Tham số, kết quả, ngoại lệ, bất biến |
-| **Đồng bộ qua mạng** | Order API gọi dịch vụ tồn kho | Schema, timeout, retry, phân quyền, tính nhất quán |
-| **Bất đồng bộ qua sự kiện** | OrderCreated được phát để hệ thống gửi email | Dữ liệu sự kiện, định danh, phiên bản, khả năng gửi lại, thứ tự |
+| **In-process synchronous** | `CreateOrder` calls `CatalogPort` within the same application | Parameters, results, exceptions, invariants |
+| **Network synchronous** | Order API calls inventory service | Schema, timeouts, retries, authorization, consistency |
+| **Asynchronous via events** | `OrderCreated` emitted for email sending system | Event data, identifier, version, redelivery, ordering |
 
-Sự kiện như **OrderCreated** nên diễn tả một sự thật nghiệp vụ đã xảy ra, không phải tự ý yêu cầu mọi thành phần cùng thay đổi dữ liệu theo một cách khó kiểm soát. Bên nhận cần có khả năng xử lý **sự kiện lặp**, vì các hệ thống hàng đợi thường có thể phân phối lại thông điệp khi gặp lỗi.
+An event like `OrderCreated` should express a business fact that already occurred, rather than arbitrarily instructing every component to mutate data in hard-to-control ways. Receivers must be able to handle **duplicate events**, since message queues can redeliver messages upon failure.
 
-Ví dụ payload sự kiện:
+Example event payload:
 
 ~~~json
 {
@@ -403,13 +403,13 @@ Ví dụ payload sự kiện:
 }
 ~~~
 
-Bên gửi chỉ nên công bố thông tin cần thiết, tránh phát tán dữ liệu nhạy cảm. Việc lưu đơn và phát sự kiện cần một cơ chế đáng tin cậy, ví dụ **transactional outbox**, để hạn chế tình trạng đơn đã lưu nhưng sự kiện bị mất khi tiến trình dừng đột ngột.
+Senders should publish only necessary information, avoiding leaking sensitive data. Persisting the order and emitting the event need a reliable mechanism, such as a **transactional outbox**, to mitigate the risk of saving an order while losing the event if the process terminates abruptly.
 
-## 10. Thay đổi hợp đồng mà không phá người dùng hiện tại
+## 10. Changing contracts without breaking existing users
 
-Hợp đồng là điểm gặp nhau của các thành phần; thay đổi một bên có thể làm hỏng bên kia. Khi nhiều phiên bản ứng dụng cùng tồn tại, phải xem xét **tương thích ngược**.
+A contract is the meeting point of components; changing one side can break the other. When multiple application versions coexist, **backward compatibility** must be considered.
 
-Ví dụ ban đầu:
+Initial example:
 
 ~~~json
 {
@@ -418,7 +418,7 @@ Ví dụ ban đầu:
 }
 ~~~
 
-Nếu cần thêm trường tùy chọn:
+If an optional field needs to be added:
 
 ~~~json
 {
@@ -428,31 +428,31 @@ Nếu cần thêm trường tùy chọn:
 }
 ~~~
 
-Việc bổ sung trường thường **có thể tương thích** nếu bên nhận chấp nhận trường không biết và trường mới thực sự tùy chọn. Không nên mặc định mọi người tiêu dùng đều chấp nhận thay đổi: một bộ giải mã đặt chế độ “từ chối trường lạ” vẫn có thể hỏng.
+Adding fields is often **compatible** if receivers tolerate unknown fields and the new field is genuinely optional. Do not assume all consumers accept the change: a decoder configured to "reject unknown fields" can still break.
 
-Thay đổi dễ gây phá vỡ hợp đồng gồm:
+Changes prone to breaking contracts include:
 
-- Đổi tên hoặc xóa trường bắt buộc.
-- Đổi đơn vị tiền từ VND sang đơn vị khác mà không thông báo.
-- Đổi kiểu dữ liệu từ số sang chuỗi, hoặc thay ý nghĩa của một mã trạng thái.
-- Siết chặt quy tắc đầu vào khiến yêu cầu trước đây hợp lệ nay bị từ chối.
-- Thay thời điểm một sự kiện được phát, khiến bên nhận hiểu sai trạng thái.
+- Renaming or removing required fields.
+- Changing currency units from VND to another unit without notice.
+- Changing data types from number to string, or changing the meaning of a status code.
+- Tightening input rules so previously valid requests are now rejected.
+- Changing when an event is emitted, causing receivers to misinterpret state.
 
-Một quy trình thay đổi an toàn có thể gồm: ghi nhận người đang dùng hợp đồng; mở rộng hợp đồng để cùng hỗ trợ dạng cũ và mới; triển khai bên nhận trước khi bên gửi bắt đầu dùng dữ liệu mới; theo dõi; thông báo lộ trình ngừng hỗ trợ; cuối cùng loại bỏ dạng cũ theo kế hoạch. Phiên bản trong URL hoặc schemaVersion giúp phân biệt hợp đồng nhưng **không tự giải quyết** tương thích.
+A safe change process can include: identifying active consumers of the contract; expanding the contract to support both old and new forms; deploying receivers before senders start emitting new data; monitoring; announcing a deprecation schedule; and finally removing the old form as planned. Versions in URLs or `schemaVersion` help distinguish contracts but **do not solve** compatibility automatically.
 
-## 11. Kiểm thử theo từng ranh giới
+## 11. Testing across each boundary
 
-Có thể kiểm thử cùng một chức năng ở nhiều mức, mỗi mức phát hiện một nhóm vấn đề.
+The same feature can be tested at multiple levels, each catching a different class of issues.
 
-| Mức kiểm thử | Điều cần kiểm tra | Ví dụ |
+| Testing level | What to verify | Example |
 | --- | --- | --- |
-| **Unit test** | Quy tắc và điều phối độc lập với hạ tầng | quantity = 0 bị từ chối; tính tổng từ giá hợp lệ |
-| **Contract test** | Bên cung cấp và bên gọi hiểu cùng schema/hành vi | CatalogPort luôn trả đúng mã và số lượng; JSON có code lỗi như tài liệu |
-| **Integration test** | Adapter làm việc đúng với phụ thuộc thực | Tạo đơn lưu đủ header và dòng đơn trong một transaction |
-| **End-to-end test** | Toàn bộ luồng từ UI đến dữ liệu cuối | Người dùng nhấn đặt hàng, thấy đúng trạng thái đơn |
-| **Concurrency/resilience test** | Tranh chấp tài nguyên, mất phản hồi, retry | Gửi hai request cùng khóa; hai đơn tranh hàng cuối cùng |
+| **Unit test** | Rules and orchestration independent of infrastructure | `quantity = 0` is rejected; total computed from valid prices |
+| **Contract test** | Provider and caller understand the same schema/behavior | `CatalogPort` always returns matching IDs and quantities; JSON has documented error codes |
+| **Integration test** | Adapters work correctly with real dependencies | Order creation saves both header and order lines in one transaction |
+| **End-to-end test** | Full flow from UI to final data | User clicks place order, sees the right order status |
+| **Concurrency/resilience test** | Resource contention, lost responses, retries | Two requests sent with the same key; two orders competing for the last unit |
 
-Một ví dụ kiểm thử đơn vị dùng cổng giả:
+An example unit test using fake ports:
 
 ~~~ts
 const fakeCatalog: CatalogPort = {
@@ -478,77 +478,77 @@ console.assert(result.orderId === "ord_test_1");
 console.assert(result.totalVnd === 198000);
 ~~~
 
-Bài kiểm thử chỉ chứng minh rằng **ca sử dụng** hoạt động đúng với hai cổng giả đã cung cấp. Nó không chứng minh database adapter có transaction đúng, kho có chống oversell hay API có phân quyền. Các lớp kiểm thử phải bổ sung cho nhau.
+This test only proves that the **use case** behaves properly with the two supplied fake ports. It does not prove that the database adapter handles transactions properly, that inventory prevents overselling, or that the API enforces authorization. Testing layers must complement each other.
 
-**Một cách dùng contract test:** bên tiêu thụ mô tả những yêu cầu mà họ thực sự dựa vào; bên cung cấp chạy kiểm thử để bảo đảm phiên bản mới vẫn đáp ứng. Đây là một lớp bảo vệ khi các thành phần được phát triển hoặc triển khai độc lập.
+**One way to use contract tests:** consumers specify the expectations they genuinely rely on; providers run tests to ensure new versions still satisfy them. This is a safeguard when components are developed or deployed independently.
 
-## 12. Dấu hiệu thiết kế ranh giới chưa tốt
+## 12. Signs of poor boundary design
 
-### 12.1. Giao diện chỉ là vỏ mỏng bọc cơ sở dữ liệu
+### 12.1. Interface is just a thin wrapper around the database
 
-Nếu API công khai câu lệnh kiểu updateColumn(table, rowId, value), người gọi bị ràng buộc vào cấu trúc bảng và có thể vượt qua quy tắc nghiệp vụ. Hãy cung cấp thao tác theo ý định như changeShippingAddress(orderId, address) với quyền và điều kiện cụ thể.
+If an API exposes statements like `updateColumn(table, rowId, value)`, callers become coupled to table structure and can bypass business rules. Provide intent-based operations like `changeShippingAddress(orderId, address)` with specific permissions and conditions.
 
-### 12.2. Lặp quy tắc ở nhiều nơi
+### 12.2. Duplicating rules across multiple places
 
-Nếu UI, API và dịch vụ thanh toán mỗi nơi tự tính tiền theo một thuật toán khác nhau, các kết quả dễ lệch. UI có thể hiển thị giá ước tính, nhưng cần một nguồn có thẩm quyền chốt số tiền theo chính sách và thời điểm rõ ràng.
+If the UI, API, and payment service each compute totals using different algorithms, results easily diverge. The UI may display an estimated price, but one authoritative source must finalize the amount according to clear policies and timing.
 
-### 12.3. Thành phần biết quá nhiều chi tiết của nhau
+### 12.3. Components know too many details about each other
 
-Nếu service A biết schema dữ liệu nội bộ của B, một thay đổi cột có thể lan sang nhiều mô-đun. Hãy đặt một hợp đồng ổn định ở ranh giới và chuyển đổi DTO sang mô hình nội bộ trong adapter.
+If service A knows B's internal data schema, a column change can ripple across multiple modules. Place a stable contract at the boundary and map DTOs to internal models inside the adapter.
 
-### 12.4. Bắt mọi lỗi rồi trả thành công
+### 12.4. Catching all errors and returning success
 
-Việc bắt exception và trả HTTP 200 với thông báo “thất bại” làm cho máy khách, bộ giám sát và chính sách retry khó hiểu. Phân loại lỗi, chọn trạng thái và thông điệp theo hợp đồng; không che lỗi mà hệ thống cần biết để phục hồi.
+Catching exceptions and returning HTTP `200` with a "failed" message confuses clients, monitoring, and retry policies. Classify errors and choose statuses and messages according to the contract; do not hide errors the system needs to know about for recovery.
 
-### 12.5. Chia thành quá nhiều dịch vụ quá sớm
+### 12.5. Splitting into too many services too early
 
-Một lời gọi hàm trong tiến trình rẻ và dễ theo dõi hơn nhiều so với lời gọi qua mạng. Tách dịch vụ chỉ nên thực hiện khi có lợi ích cụ thể như độc lập vận hành, quy mô tải, sở hữu dữ liệu hay tốc độ thay đổi; khi đó phải tính thêm latency, lỗi mạng, triển khai và quan sát.
+An in-process function call is much cheaper and easier to trace than a network call. Service extraction should happen only when there are concrete benefits such as operational independence, load scaling, data ownership, or rate of change; at that point, latency, network failures, deployment, and observability must be accounted for.
 
-## 13. Quy trình thực hành khi thiết kế một thành phần
+## 13. Practical workflow for designing a component
 
-1. **Phát biểu ca sử dụng:** Ai làm gì, kết quả nào có giá trị, khi nào bị từ chối?
-2. **Liệt kê quy tắc bất biến:** Điều gì bắt buộc luôn đúng về dữ liệu và hành vi?
-3. **Xác định chủ sở hữu quy tắc và dữ liệu:** Thành phần nào có quyền quyết định cuối cùng?
-4. **Vẽ luồng tương tác:** Ai gọi ai, dữ liệu đi qua ranh giới tin cậy nào, phần nào cần đồng bộ?
-5. **Định nghĩa giao diện:** Tên thao tác, kiểu đầu vào/đầu ra, schema, đơn vị và trường bắt buộc.
-6. **Viết hợp đồng hành vi:** Tiền điều kiện, hậu điều kiện, mã lỗi, quyền, timeout, retry, idempotency và tính nhất quán.
-7. **Đánh giá tác động thay đổi:** Nếu thay database, thêm trường, có nhiều bản ứng dụng cùng chạy thì ai bị ảnh hưởng?
-8. **Chọn kiểm thử theo rủi ro:** Unit cho quy tắc, contract cho tương thích, integration cho adapter, E2E và đồng thời cho luồng quan trọng.
+1. **State the use case:** Who does what, what outcome is valuable, when is it rejected?
+2. **List invariants:** What must always remain true about data and behavior?
+3. **Identify owners of rules and data:** Which component holds final authority?
+4. **Draw interaction flows:** Who calls whom, which trust boundaries does data cross, which parts must be synchronous?
+5. **Define interfaces:** Operation names, input/output types, schemas, units, and required fields.
+6. **Write behavioral contracts:** Preconditions, postconditions, error codes, permissions, timeouts, retries, idempotency, and consistency.
+7. **Assess change impact:** If the database changes, fields are added, or multiple app versions run concurrently, who is affected?
+8. **Select tests by risk:** Unit for rules, contract for compatibility, integration for adapters, E2E and concurrency for critical flows.
 
-Có thể dùng bảng nhỏ sau như bản nháp hợp đồng trước khi triển khai:
+The following small table can serve as a contract draft before implementation:
 
-| Mục | Ví dụ điền |
+| Item | Example entry |
 | --- | --- |
-| Hành vi | Tạo đơn hàng từ danh sách sản phẩm |
-| Người gọi | Người dùng đã xác thực qua ứng dụng |
-| Input | productId, quantity, Idempotency-Key |
-| Output thành công | orderId, status, totalAmount, currency |
-| Điều kiện | quantity > 0; sản phẩm hợp lệ; giá do máy chủ xác định |
-| Lỗi | INVALID_ITEMS, ITEM_UNAVAILABLE, IDEMPOTENCY_CONFLICT |
-| Quyền sở hữu | Order service tạo đơn; Catalog/Inventory cung cấp giá và khả dụng |
-| Bảo đảm | Chống tạo đơn trùng theo phạm vi/tuổi thọ khóa đã công bố |
-| Cần kiểm thử | Request lặp, sản phẩm hết hàng, lỗi phụ thuộc, đồng thời |
+| Behavior | Create an order from a list of products |
+| Caller | Authenticated user via the application |
+| Input | `productId`, `quantity`, `Idempotency-Key` |
+| Success output | `orderId`, `status`, `totalAmount`, `currency` |
+| Conditions | `quantity > 0`; valid products; server-determined pricing |
+| Errors | `INVALID_ITEMS`, `ITEM_UNAVAILABLE`, `IDEMPOTENCY_CONFLICT` |
+| Ownership | Order service creates orders; Catalog/Inventory provides pricing and availability |
+| Guarantees | Prevents duplicate order creation within published key scope/lifetime |
+| Needed tests | Retried requests, out-of-stock products, dependency failures, concurrency |
 
-## 14. Bài tập tự luyện
+## 14. Practice exercises
 
-**Bài 1 — Tìm ranh giới.** Một ứng dụng học tập có chức năng nộp bài, chấm điểm và gửi thông báo. Hãy đề xuất ba thành phần với trách nhiệm rõ ràng. Giải thích điểm nào cần hợp đồng đồng bộ và điểm nào thích hợp dùng sự kiện.
+**Exercise 1 — Finding boundaries.** A learning application has assignment submission, grading, and notification features. Propose three components with clear responsibilities. Explain where a synchronous contract is needed and where events are appropriate.
 
-**Bài 2 — Hoàn thiện hợp đồng.** Cho giao diện submitAnswer(questionId, answer) trả về score. Hãy xác định: đầu vào nào hợp lệ, quyền truy cập, trường hợp người dùng nộp hai lần, điểm có thể chưa có ngay hay không và các mã lỗi phù hợp.
+**Exercise 2 — Completing a contract.** Given an interface `submitAnswer(questionId, answer)` returning `score`. Determine: what inputs are valid, access permissions, what happens if a user submits twice, whether the score might not be available immediately, and appropriate error codes.
 
-**Bài 3 — Tìm lỗi thiết kế.** Một API nhận JSON gồm userId, items, totalPrice và lưu nguyên trạng vào database. Hãy chỉ ra ranh giới tin cậy bị vi phạm và thiết kế lại để máy chủ có thẩm quyền xác định người dùng và số tiền.
+**Exercise 3 — Finding design flaws.** An API accepts JSON containing `userId`, `items`, and `totalPrice` and stores it verbatim in the database. Point out the violated trust boundaries and redesign so the server authoritatively determines the user and monetary amount.
 
-**Bài 4 — Đánh giá tương thích.** API trả priceVnd dạng số nguyên. Nhóm phát triển đổi tên thành amount và chuyển giá trị thành chuỗi. Hãy đánh giá người dùng phiên bản cũ có thể gặp lỗi gì và đưa ra trình tự chuyển đổi an toàn.
+**Exercise 4 — Assessing compatibility.** An API returns `priceVnd` as an integer. The development team renames it to `amount` and changes the value to a string. Evaluate what errors old client versions might encounter and outline a safe transition sequence.
 
-**Bài 5 — Kiểm thử chống trùng.** Lập bộ ca kiểm thử cho hai request có cùng Idempotency-Key nhưng (a) cùng nội dung, (b) nội dung khác, (c) được gửi đồng thời, (d) lần đầu thành công nhưng mất phản hồi.
+**Exercise 5 — Testing deduplication.** Create a test suite for two requests sharing the same `Idempotency-Key` but with (a) identical payload, (b) different payload, (c) sent concurrently, and (d) first request succeeds but response is lost.
 
-Gợi ý khi giải: hãy viết **quy tắc và quan sát mong đợi** trước khi chọn framework hoặc cơ sở dữ liệu. Một lời giải tốt giải thích được ai sở hữu quy tắc, bên gọi được bảo đảm điều gì và tình huống thất bại được biểu diễn ra sao.
+Hint for solving: write **rules and expected observations** before picking a framework or database. A good solution explains who owns the rules, what callers are guaranteed, and how failure scenarios are represented.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-- **Giao diện** là điểm tương tác; **hợp đồng** là các cam kết tại điểm đó; **ranh giới** xác định trách nhiệm và sự phụ thuộc.
-- Kiểu dữ liệu chỉ thể hiện một phần hợp đồng. Tính đúng đắn còn phụ thuộc vào điều kiện nghiệp vụ, quyền, lỗi, đồng thời và tác dụng phụ.
-- Thiết kế theo hành vi và chủ sở hữu dữ liệu giúp giảm phụ thuộc vào chi tiết triển khai.
-- Mọi dữ liệu đi từ phía không tin cậy vào hệ thống phải được xác thực và kiểm tra ở máy chủ.
-- Hợp đồng ổn định giúp thay đổi từng thành phần; kiểm thử contract, integration và các tình huống lỗi giúp xác minh lời hứa đó.
+- An **interface** is the point of interaction; a **contract** is the commitments at that point; a **boundary** defines responsibilities and dependencies.
+- Data types express only part of a contract. Correctness also depends on business conditions, permissions, errors, concurrency, and side effects.
+- Designing around behavior and data ownership reduces coupling to implementation details.
+- All data entering the system from untrusted sides must be authenticated and validated on the server.
+- Stable contracts allow individual components to change; contract, integration, and failure-case testing verify those promises.
 
-Khi học các phần tiếp theo về cơ sở dữ liệu, hệ điều hành, mạng máy tính và hệ thống phân tán, hãy tiếp tục hỏi: **thành phần nào sở hữu trạng thái, điều gì được bảo đảm khi xảy ra lỗi và người gọi phải biết đến đâu?** Những câu hỏi này giúp nối kiến thức khoa học máy tính với thiết kế phần mềm có thể phát triển và vận hành lâu dài.
+As you continue studying databases, operating systems, computer networks, and distributed systems, keep asking: **which component owns state, what is guaranteed when failures occur, and how much must callers know?** These questions connect computer science fundamentals to software design that can evolve and operate over the long term.

@@ -1,37 +1,37 @@
-# So sánh chi phí xây dựng, cập nhật, duyệt và truy vấn hàng loạt
+# Comparing Build, Update, Traversal, and Batch Query Costs
 
-Một cấu trúc dữ liệu không nên được chọn chỉ vì một thao tác riêng lẻ có độ phức tạp Big-O đẹp. Trong một ứng dụng thực tế, dữ liệu phải được nạp vào, cập nhật, duyệt, tìm kiếm và đôi khi xử lý theo lô. Cấu trúc có truy vấn điểm rất nhanh có thể tốn nhiều chi phí xây dựng hoặc bộ nhớ; cấu trúc cập nhật dễ dàng có thể duyệt và truy vấn theo khoảng kém hiệu quả.
+A data structure should not be chosen solely because one isolated operation has an attractive Big-O complexity. In a real application, data must be loaded, updated, traversed, searched, and sometimes processed in batches. A structure with very fast point queries may incur high build or memory costs; a structure that updates easily may perform poorly on traversals and range queries.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, ta lựa chọn giữa mảng, danh sách liên kết, bảng băm, cây, heap và các cấu trúc liên quan dựa trên bất biến, thao tác và chi phí thời gian, bộ nhớ. Bài này đặt bốn nhóm thao tác vào cùng một khung so sánh: **xây dựng**, **cập nhật**, **duyệt**, và **truy vấn hàng loạt**.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we choose among arrays, linked lists, hash tables, trees, heaps, and related structures based on invariants, operations, and time and memory costs. This lesson places four operation groups into a single comparison framework: **build**, **update**, **traversal**, and **batch queries**.
 
-## 1. Bắt đầu từ workload, không bắt đầu từ tên cấu trúc
+## 1. Start from the Workload, Not the Structure Name
 
-Trước khi chọn cấu trúc, hãy mô tả cách ứng dụng thực sự sử dụng dữ liệu. Một workload (mẫu công việc) có thể được tóm tắt bằng:
+Before picking a structure, describe how the application actually uses the data. A workload can be summarized using:
 
-- \(N\): số phần tử cần lưu.
-- \(B\): số phần tử được nạp hoặc xử lý trong một lô.
-- \(U\): số lần thêm, sửa hoặc xóa trong một khoảng thời gian.
-- \(Q\): số truy vấn cần thực hiện.
-- \(S\): số lượt duyệt toàn bộ hoặc gần toàn bộ dữ liệu.
-- \(K\): tổng số phần tử được trả về bởi các truy vấn.
+- \(N\): number of elements to store.
+- \(B\): number of elements loaded or processed in one batch.
+- \(U\): number of insertions, modifications, or deletions over a period.
+- \(Q\): number of queries to execute.
+- \(S\): number of full or near-full data scans.
+- \(K\): total number of elements returned by queries.
 
-Không phải mọi workload đều cần đủ các tham số này. Điều quan trọng là phân biệt truy vấn điểm với truy vấn khoảng, thao tác đơn lẻ với thao tác theo lô, và cập nhật trực tuyến với cập nhật có thể gom lại.
+Not every workload needs all of these parameters. What matters is distinguishing point queries from range queries, single operations from batch operations, and online updates from updates that can be grouped.
 
-Ví dụ, hai ứng dụng đều lưu một triệu bản ghi nhưng có nhu cầu rất khác:
+For example, two applications both store one million records yet have very different needs:
 
-| Workload | Mẫu thao tác chủ đạo | Hướng lựa chọn ban đầu |
+| Workload | Dominant Operation Pattern | Initial Selection Direction |
 |---|---|---|
-| Bộ đếm theo mã người dùng | Nạp một lần, tra cứu và cập nhật theo khóa | Bảng băm |
-| Danh mục sản phẩm gần như tĩnh | Sắp xếp một lần, tìm kiếm và duyệt theo khoảng giá | Mảng đã sắp xếp |
-| Chỉ mục dữ liệu lớn trên SSD | Cập nhật thường xuyên, tìm kiếm và truy vấn khoảng | B+ tree |
-| Hàng đợi xử lý công việc | Thêm công việc, lấy phần tử ưu tiên cao nhất | Heap |
-| Luồng dữ liệu chỉ duyệt một lần | Nạp và xử lý tuần tự | Mảng hoặc vùng đệm tuần tự |
+| Per-user-ID counters | Load once, look up and update by key | Hash table |
+| Nearly static product catalog | Sort once, search and scan by price range | Sorted array |
+| Large dataset index on SSD | Frequent updates, searches, and range queries | B+ tree |
+| Job processing queue | Add jobs, pop highest-priority element | Heap |
+| Single-pass data stream | Load and process sequentially | Array or sequential buffer |
 
-Đây chỉ là điểm xuất phát. Cần xét cả kích thước dữ liệu, phân bố khóa, tần suất cập nhật, yêu cầu thứ tự, giới hạn bộ nhớ và chi phí I/O.
+This is only a starting point. Data size, key distribution, update frequency, ordering requirements, memory limits, and I/O costs must also be considered.
 
-## 2. Khung chi phí tổng thể
+## 2. Overall Cost Framework
 
-Một cách so sánh thực dụng là ước lượng tổng công việc trong một chu kỳ vận hành:
+A practical way to compare options is to estimate total work across an operating cycle:
 
 \[
 T_{\text{total}} =
@@ -42,228 +42,228 @@ T_{\text{build}}
 + T_{\text{batch}}.
 \]
 
-Đây là mô hình kế toán chi phí, không phải công thức Big-O duy nhất. Các thời gian đơn lẻ có thể khác nhau theo loại thao tác; \(T_{\text{batch}}\) biểu diễn chi phí của những đợt xử lý có thể gom hoặc tối ưu chung.
+This is a cost-accounting model, not a single Big-O formula. Individual operation times can vary by operation type; \(T_{\text{batch}}\) represents the cost of processing passes that can be grouped or jointly optimized.
 
-Với mỗi cấu trúc, hãy trả lời bốn câu hỏi:
+For each structure, answer four questions:
 
-1. **Xây dựng:** tạo cấu trúc từ dữ liệu thô tốn bao nhiêu? Có cần sắp xếp, cấp phát nhiều nút hoặc xây chỉ mục phụ không?
-2. **Cập nhật:** thêm, sửa, xóa một phần tử tốn bao nhiêu? Có phải dịch chuyển phần tử, tái cân bằng, mở rộng bảng hoặc ghi lại trang không?
-3. **Duyệt:** đọc toàn bộ phần tử theo thứ tự nào? Có tận dụng được bộ nhớ liên tục và cache không?
-4. **Truy vấn hàng loạt:** nếu có hàng nghìn khóa hoặc khoảng cần hỏi, có thể sắp xếp truy vấn, quét một lượt, gom I/O hoặc tái sử dụng kết quả trung gian không?
+1. **Build:** how much does it cost to construct the structure from raw data? Is sorting, allocating many nodes, or building secondary indexes needed?
+2. **Update:** how much does inserting, modifying, or deleting one element cost? Does it require shifting elements, rebalancing, expanding a table, or rewriting pages?
+3. **Traversal:** in what order are all elements read? Does it take advantage of contiguous memory and cache?
+4. **Batch queries:** if thousands of keys or ranges need to be queried, can queries be sorted, processed in a single pass, have I/O batched, or reuse intermediate results?
 
-Big-O mô tả tốc độ tăng theo kích thước đầu vào, nhưng chưa thể hiện đầy đủ chi phí cấp phát, cache miss, số lần đọc trang, độ lớn hằng số, tranh chấp khóa hay số byte phải di chuyển. Với dữ liệu nhỏ, những chi phí này có thể quyết định kết quả.
+Big-O describes growth rate with respect to input size, but does not fully capture allocation overhead, cache misses, page reads, constant factors, lock contention, or bytes moved. For small datasets, those costs can decide the outcome.
 
-## 3. So sánh các cấu trúc phổ biến
+## 3. Comparing Common Structures
 
-Bảng dưới đây dùng các giả định phổ biến: vector động có truy cập theo chỉ số; bảng băm có hàm băm tốt và hệ số tải được kiểm soát; cây tìm kiếm được cân bằng; các thao tác cập nhật trên danh sách liên kết đã biết đúng nút đứng trước hoặc vị trí cần thiết theo loại danh sách. Nếu điều kiện giả định thay đổi, chi phí cũng thay đổi.
+The table below uses common assumptions: a dynamic vector has indexed access; a hash table has a good hash function and controlled load factor; search trees are balanced; update operations on a linked list already hold the predecessor node or required position for the list type. If those assumptions change, the costs change as well.
 
-| Cấu trúc | Xây dựng từ \(N\) phần tử | Cập nhật một phần tử | Duyệt toàn bộ | Truy vấn hàng loạt phù hợp |
+| Structure | Build from \(N\) Elements | Single-Element Update | Full Traversal | Suitable Batch Queries |
 |---|---|---|---|---|
-| Vector chưa sắp xếp | \(O(N)\) nếu thêm cuối theo amortized cost | Sửa theo chỉ số \(O(1)\); chèn/xóa giữa \(O(N)\) | \(O(N)\), locality tốt | Quét một lượt cho nhiều điều kiện; mỗi truy vấn tìm tuyến tính có thể tốn \(O(N)\) |
-| Vector đã sắp xếp | \(O(N\log N)\) nếu phải sort; \(O(N)\) nếu đầu vào đã có thứ tự | Tìm vị trí \(O(\log N)\), chèn/xóa \(O(N)\) do dịch chuyển | \(O(N)\), theo thứ tự | \(Q\) truy vấn điểm độc lập \(O(Q\log N)\); truy vấn đã sắp xếp có thể xử lý bằng merge scan |
-| Danh sách liên kết | \(O(N)\) nếu nối nút trong một lượt | Chèn/xóa \(O(1)\) khi đã có nút đứng trước hoặc vị trí phù hợp theo loại danh sách; tìm vị trí vẫn \(O(N)\) | \(O(N)\), locality thường kém | Thường phải quét \(O(N)\); ít lợi thế cho truy vấn theo khóa |
-| Bảng băm | \(O(N)\) kỳ vọng, có thể phát sinh rehash | Tra cứu/thêm/xóa \(O(1)\) kỳ vọng | Thường \(O(N+C)\), với \(C\) là số bucket; không có thứ tự khóa | \(Q\) truy vấn bằng khóa \(O(Q)\) kỳ vọng; truy vấn khoảng không phù hợp |
-| Cây tìm kiếm cân bằng | \(O(N\log N)\) nếu chèn lần lượt; có thể \(O(N)\) khi xây trực tiếp từ dữ liệu đã sắp xếp hợp lệ | \(O(\log N)\) | \(O(N)\) theo thứ tự khóa | Tìm điểm \(O(Q\log N)\); truy vấn khoảng \(O(\log N+K)\) |
-| Heap nhị phân | \(O(N)\) bằng bottom-up heapify | Thêm/lấy cực trị \(O(\log N)\); sửa khóa tùy vị trí và cách theo dõi | \(O(N)\), không theo thứ tự | Lấy \(K\) phần tử ưu tiên \(O(K\log N)\); tìm khóa bất kỳ thường \(O(N)\) |
-| B+ tree | Bulk-load từ dữ liệu đã sắp xếp khoảng \(O(N/B)\) trang ghi sau khi chuẩn bị dữ liệu | Khoảng \(O(\log_F N)\) I/O để tìm lá và cập nhật, chưa kể split/merge | Duyệt theo thứ tự khoảng \(O(N/B)\) I/O | Truy vấn khoảng và lô khóa có thứ tự tận dụng đường lá, khoảng \(O(\log_F N+K/B)\) I/O cho một khoảng liên tục |
+| Unsorted vector | \(O(N)\) when appending at amortized cost | Modify by index \(O(1)\); middle insert/delete \(O(N)\) | \(O(N)\), good locality | Single scan for multiple predicates; each linear search query can cost \(O(N)\) |
+| Sorted vector | \(O(N\log N)\) if sorting is needed; \(O(N)\) if input is already ordered | Find position \(O(\log N)\), insert/delete \(O(N)\) due to shifting | \(O(N)\), in order | \(Q\) independent point queries \(O(Q\log N)\); sorted queries can use merge scan |
+| Linked list | \(O(N)\) if linking nodes in one pass | Insert/delete \(O(1)\) once predecessor node or suitable position is held; finding position is still \(O(N)\) | \(O(N)\), typically poor locality | Often requires \(O(N)\) scan; little advantage for key queries |
+| Hash table | \(O(N)\) expected, may trigger rehash | Lookup/insert/delete \(O(1)\) expected | Typically \(O(N+C)\), where \(C\) is bucket count; no key order | \(Q\) key-equality queries \(O(Q)\) expected; range queries unsuitable |
+| Balanced search tree | \(O(N\log N)\) for sequential inserts; can be \(O(N)\) when built directly from valid sorted data | \(O(\log N)\) | \(O(N)\) in key order | Point lookups \(O(Q\log N)\); range query \(O(\log N+K)\) |
+| Binary heap | \(O(N)\) via bottom-up heapify | Insert/extract extremum \(O(\log N)\); key update depends on position and tracking | \(O(N)\), unsorted | Retrieve \(K\) priority elements \(O(K\log N)\); arbitrary key search typically \(O(N)\) |
+| B+ tree | Bulk-load from sorted data roughly \(O(N/B)\) page writes after data prep | Roughly \(O(\log_F N)\) I/Os to locate leaf and update, excluding splits/merges | Ordered traversal roughly \(O(N/B)\) I/Os | Range queries and ordered key batches use leaf links, roughly \(O(\log_F N+K/B)\) I/Os for a contiguous range |
 
-Trong bảng, \(C\) là dung lượng bucket của bảng băm, \(B\) là số bản ghi mỗi trang, \(F\) là hệ số phân nhánh của B+ tree, còn \(K\) là số phần tử kết quả. Các con số I/O là mô hình xấp xỉ; bộ đệm, cache và vị trí lưu bản ghi ảnh hưởng đến số lần truy cập thiết bị thực tế. Ước lượng truy vấn khoảng của B+ tree thuận lợi nhất khi bản ghi nằm ngay trong trang lá hoặc được bố trí gần nhau theo thứ tự khóa; nếu lá chỉ lưu con trỏ đến các bản ghi phân tán, việc đọc bản ghi thật có thể phát sinh thêm I/O ngẫu nhiên.
+In the table, \(C\) is the hash table's bucket capacity, \(B\) is records per page, \(F\) is the branching factor of the B+ tree, and \(K\) is the number of result elements. I/O counts are approximate models; buffers, caches, and record placement affect actual device accesses. B+ tree range query estimates are most favorable when records reside inside leaf pages or are clustered in key order; if leaves only store pointers to scattered records, reading actual records can incur extra random I/O.
 
-### 3.1. Vector chưa sắp xếp
+### 3.1. Unsorted Vector
 
-Vector phù hợp khi cần lưu dữ liệu liên tục, duyệt nhanh và cập nhật chủ yếu ở cuối. Thêm cuối có chi phí amortized \(O(1)\): đôi khi phải cấp phát vùng mới và sao chép \(N\) phần tử, nhưng chi phí đó được phân bổ trên nhiều lần thêm.
+Vectors fit when contiguous storage, fast traversal, and mostly tail updates are needed. Appending at the end has amortized \(O(1)\) cost: occasionally a new region must be allocated and \(N\) elements copied, but that cost is spread across many appends.
 
-Chèn hoặc xóa giữa vector thường phải dịch chuyển phần tử phía sau, nên tốn \(O(N)\). Nếu chỉ cần tìm một khóa, vector chưa sắp xếp phải quét tuyến tính. Tuy nhiên, nếu có nhiều điều kiện cần áp dụng lên mọi bản ghi, một lượt quét có thể kiểm tra tất cả điều kiện và tránh lặp lại nhiều lượt quét riêng.
+Inserting or deleting in the middle of a vector typically shifts trailing elements, costing \(O(N)\). If only one key needs to be found, an unsorted vector must scan linearly. However, if multiple predicates apply to all records, a single scan can check all conditions and avoid repeating separate scans.
 
-### 3.2. Vector đã sắp xếp
+### 3.2. Sorted Vector
 
-Sắp xếp dữ liệu ban đầu tốn \(O(N\log N)\), nhưng sau đó tìm kiếm điểm bằng binary search chỉ tốn \(O(\log N)\), và truy vấn khoảng có thể trả về \(K\) phần tử với chi phí \(O(\log N+K)\).
+Sorting data initially costs \(O(N\log N)\), after which point lookups via binary search cost only \(O(\log N)\), and range queries can return \(K\) elements at cost \(O(\log N+K)\).
 
-Điểm yếu là cập nhật giữa vector tốn \(O(N)\) do dịch chuyển phần tử. Nếu có một đợt cập nhật lớn, đôi khi hiệu quả hơn khi thu thập các thay đổi, sắp xếp chúng rồi trộn với vector cũ thành vector mới. Chi phí một lần xây lại có thể thấp hơn tổng chi phí của hàng nghìn lần chèn riêng lẻ.
+The weakness is that middle updates cost \(O(N)\) due to shifting elements. If a large batch of updates arrives, it is sometimes more efficient to collect the changes, sort them, and merge with the old vector into a new one. One rebuild can cost less than thousands of individual insertions.
 
-### 3.3. Danh sách liên kết
+### 3.3. Linked List
 
-Danh sách liên kết cho phép nối hoặc tháo nút nhanh khi đã có con trỏ tới đúng vị trí. Nhưng tìm nút theo khóa vẫn phải duyệt từ đầu, và mỗi nút có thêm chi phí lưu con trỏ. Các nút thường nằm ở nhiều vùng bộ nhớ khác nhau, nên duyệt có thể gây nhiều cache miss.
+A linked list allows fast linking or unlinking of nodes when a pointer to the exact position is already held. Yet locating a node by key still requires traversing from the head, and each node incurs extra pointer memory overhead. Nodes often live in scattered memory regions, so traversal can cause many cache misses.
 
-Không nên chọn danh sách liên kết chỉ vì thao tác chèn/xóa là \(O(1)\). Nếu ứng dụng thường xuyên phải tìm vị trí trước khi chèn, chi phí tìm kiếm \(O(N)\) có thể lấn át lợi ích của thao tác cập nhật.
+Do not choose a linked list solely because insert/delete is \(O(1)\). If the application frequently searches for the position before inserting, the \(O(N)\) search cost can outweigh the update benefit.
 
-### 3.4. Bảng băm
+### 3.4. Hash Table
 
-Bảng băm phù hợp khi truy vấn chủ yếu là tìm chính xác theo khóa. Chi phí tra cứu, thêm và xóa thường là \(O(1)\) kỳ vọng, nhưng có thể xấu đi khi hàm băm kém, khóa đối kháng hoặc bảng có hệ số tải quá cao. Rehash làm một lần cập nhật riêng lẻ có thể tốn \(O(N)\), dù chi phí thêm thường được phân bổ theo amortized analysis.
+Hash tables fit when queries are predominantly exact-key lookups. Lookup, insert, and delete costs are typically \(O(1)\) expected, but can degrade with a poor hash function, adversarial keys, or an overly high load factor. Rehashing can make a single update cost \(O(N)\), even though insertion cost is amortized over expansions.
 
-Bảng băm không giữ thứ tự khóa. Muốn lấy tất cả khóa trong một khoảng, thường phải duyệt toàn bộ bảng hoặc duy trì thêm một cấu trúc có thứ tự. Nếu ứng dụng cần cả truy vấn bằng khóa và truy vấn khoảng, hãy tính chi phí và bộ nhớ của việc duy trì hai chỉ mục.
+Hash tables do not preserve key order. Retrieving all keys in a range usually requires scanning the entire table or maintaining an additional ordered structure. If the application needs both key-equality and range queries, account for the cost and memory of maintaining two indexes.
 
-### 3.5. Cây tìm kiếm cân bằng
+### 3.5. Balanced Search Tree
 
-Cây tìm kiếm cân bằng duy trì thứ tự khóa và giới hạn chiều cao \(O(\log N)\). Nó hỗ trợ tìm điểm, chèn, xóa và truy vấn khoảng. Duyệt inorder trả về khóa theo thứ tự trong \(O(N)\).
+A balanced search tree maintains key order and bounds height to \(O(\log N)\). It supports point lookups, insertions, deletions, and range queries. Inorder traversal returns keys in order in \(O(N)\).
 
-Xây cây bằng cách chèn lần lượt \(N\) phần tử thường tốn \(O(N\log N)\). Nếu dữ liệu đã sắp xếp, có thể xây cây cân bằng trực tiếp bằng cách chọn phần tử giữa làm gốc rồi đệ quy trên hai nửa, đạt \(O(N)\). Cách xây trực tiếp phải tạo đúng cấu trúc cân bằng và không được đơn giản chèn theo thứ tự tăng dần vào một cây nhị phân tìm kiếm không tự cân bằng.
+Building a tree by inserting \(N\) elements one by one typically costs \(O(N\log N)\). If the data is already sorted, a balanced tree can be constructed directly by picking the middle element as the root and recursing on the two halves, achieving \(O(N)\). Direct construction must produce a properly balanced structure and must not simply insert in ascending order into a non-self-balancing binary search tree.
 
 ### 3.6. Heap
 
-Heap tối ưu cho việc liên tục lấy phần tử nhỏ nhất hoặc lớn nhất. Xây heap từ một mảng bằng bottom-up heapify tốn \(O(N)\), tốt hơn \(O(N\log N)\) nếu chèn từng phần tử. Tuy nhiên, heap không hỗ trợ tìm một khóa tùy ý hiệu quả và duyệt mảng heap không trả về thứ tự đã sắp xếp.
+Heaps are optimized for repeatedly extracting the minimum or maximum element. Building a heap from an array via bottom-up heapify costs \(O(N)\), better than \(O(N\log N)\) from repeated individual inserts. However, a heap does not support efficient arbitrary key search, and traversing the heap array does not yield sorted order.
 
-Nếu cần lấy toàn bộ phần tử theo thứ tự, có thể lặp pop với tổng chi phí \(O(N\log N)\), hoặc dùng heapsort. Nếu chỉ cần top \(K\), heap thường là lựa chọn tự nhiên.
+If all elements are needed in sorted order, you can repeatedly pop for a total cost of \(O(N\log N)\), or use heapsort. If only the top \(K\) are needed, a heap is usually a natural choice.
 
-## 4. Xây dựng một lần hay cập nhật liên tục?
+## 4. Build Once or Update Continuously?
 
-Chi phí xây dựng cần được tính cùng tần suất cập nhật. Có hai tình huống điển hình:
+Build cost must be weighed together with update frequency. There are two typical scenarios:
 
-**Dữ liệu tĩnh hoặc gần tĩnh.** Dữ liệu được nạp theo lô, sau đó phục vụ nhiều truy vấn đọc. Ta có thể trả chi phí sort hoặc bulk-build một lần để giảm chi phí mỗi truy vấn. Ví dụ, danh mục sản phẩm thay đổi mỗi đêm có thể được sắp xếp và dựng chỉ mục trước khi công bố phiên bản mới.
+**Static or nearly static data.** Data is loaded in batches and then serves many read queries. You can pay the sort or bulk-build cost once to reduce per-query cost. For instance, a product catalog updated nightly can be sorted and indexed before publishing a new version.
 
-**Dữ liệu thay đổi liên tục.** Các thao tác thêm, xóa và sửa diễn ra xen kẽ với truy vấn. Ta cần cấu trúc hỗ trợ cập nhật trực tuyến, chẳng hạn bảng băm cho tra cứu điểm hoặc cây cân bằng cho cả thứ tự và truy vấn khoảng.
+**Continuously changing data.** Insertions, deletions, and edits interleave with queries. You need a structure supporting online updates, such as a hash table for point lookups or a balanced tree for both order and range queries.
 
-Một quy tắc hữu ích là so sánh chi phí cập nhật riêng lẻ với chi phí gom lô:
+A useful rule is to compare the cost of individual updates with the cost of batching:
 
 \[
 T_{\text{individual}} = U \cdot T_{\text{update}}
 \]
 
-và
+and
 
 \[
 T_{\text{rebuild}} =
 T_{\text{collect}} + T_{\text{sort/build}} + T_{\text{publish}}.
 \]
 
-Nếu cập nhật có thể trì hoãn và gom lại, chọn cách có tổng chi phí nhỏ hơn mà vẫn đáp ứng yêu cầu độ trễ và tính nhất quán. Không thể dùng xây lại theo lô nếu ứng dụng cần mọi thay đổi có hiệu lực ngay lập tức.
+If updates can be deferred and batched, choose the approach with the lower total cost that still meets latency and consistency requirements. Batch rebuilding cannot be used if the application requires every change to take effect immediately.
 
-### 4.1. Ví dụ: cập nhật vector đã sắp xếp
+### 4.1. Example: Updating a Sorted Vector
 
-Giả sử vector có \(N\) khóa và cần chèn \(U\) khóa mới. Chèn từng khóa bằng binary search để tìm vị trí vẫn phải dịch chuyển phần tử:
+Suppose a vector has \(N\) keys and \(U\) new keys must be inserted. Inserting each key using binary search to locate the position still requires shifting elements:
 
 \[
 O(U\log N + UN)
 \]
 
-trong trường hợp xấu nếu mỗi lần chèn làm dịch chuyển một đoạn dài.
+in the worst case if each insertion shifts a long segment.
 
-Nếu có thể gom các khóa mới, ta sắp xếp lô mới rồi trộn hai dãy đã sắp xếp:
+If new keys can be batched, sort the new batch and merge the two sorted sequences:
 
 \[
 O(U\log U + N + U).
 \]
 
-Với \(U\) đủ lớn, một lần trộn tuần tự thường tốt hơn nhiều lần dịch chuyển. Nếu \(U\) rất nhỏ và cần cập nhật ngay, chèn riêng có thể vẫn phù hợp.
+When \(U\) is sufficiently large, one sequential merge typically outperforms many shifts. If \(U\) is very small and immediate updates are required, individual insertion may still be appropriate.
 
-## 5. Duyệt toàn bộ: locality và thứ tự truy cập
+## 5. Full Traversal: Locality and Access Order
 
-Hai cấu trúc đều có thể duyệt \(N\) phần tử trong \(O(N)\), nhưng thời gian thực tế có thể khác đáng kể.
+Two structures may both traverse \(N\) elements in \(O(N)\), yet real-world execution times can differ significantly.
 
-- **Vector:** phần tử liên tiếp trong bộ nhớ; CPU thường đọc trước và tận dụng cache line hiệu quả.
-- **Danh sách liên kết:** phải theo con trỏ từ nút này sang nút khác; các nút có thể phân tán, gây cache miss và khó vector hóa.
-- **Bảng băm:** duyệt bucket và các vùng chứa phần tử; thứ tự không ổn định, có thể phải đi qua cả bucket rỗng.
-- **Cây:** duyệt theo con trỏ; inorder có thể trả kết quả theo thứ tự, nhưng cấu trúc nút phân tán có thể kém locality hơn vector.
-- **Heap:** mảng heap có locality tốt, nhưng thứ tự duyệt chỉ bảo đảm quan hệ cha-con chứ không phải thứ tự toàn phần.
+- **Vector:** elements are contiguous in memory; the CPU often prefetches and utilizes cache lines effectively.
+- **Linked list:** must follow pointers from node to node; nodes may be scattered, causing cache misses and hindering vectorization.
+- **Hash table:** traverses buckets and element storage; order is unstable, and empty buckets may have to be scanned.
+- **Tree:** traverses via pointers; inorder can yield sorted results, but scattered node layouts can have worse locality than vectors.
+- **Heap:** the heap array has good locality, though traversal order guarantees only parent-child relationships rather than total order.
 
-Nếu thao tác chủ đạo là quét toàn bộ, hãy quan tâm đến số byte đọc, số lần cấp phát, cache miss và cách bố trí bộ nhớ, bên cạnh \(O(N)\). Một vector có thể thắng danh sách liên kết dù cả hai đều duyệt tuyến tính, vì vector tận dụng bộ nhớ liên tục.
+If full scans are the dominant operation, pay attention to bytes read, allocation count, cache misses, and memory layout alongside \(O(N)\). A vector can beat a linked list even though both perform linear scans, because the vector exploits contiguous memory.
 
-## 6. Truy vấn hàng loạt: gom công việc để giảm chi phí
+## 6. Batch Queries: Grouping Work to Reduce Cost
 
-Một nghìn truy vấn không nhất thiết phải được thực hiện như một nghìn truy vấn độc lập. Nếu biết trước toàn bộ truy vấn, có thể sắp xếp hoặc nhóm chúng để chia sẻ công việc.
+A thousand queries do not have to run as a thousand independent queries. If all queries are known up front, they can be sorted or grouped to share work.
 
-### 6.1. Nhiều truy vấn điểm trên dữ liệu đã sắp xếp
+### 6.1. Multiple Point Queries on Sorted Data
 
-Giả sử dữ liệu \(A\) đã sắp xếp và có \(Q\) khóa truy vấn. Cách đơn giản là chạy binary search cho từng khóa, tốn:
+Suppose dataset \(A\) is sorted and there are \(Q\) query keys. The straightforward approach runs binary search for each key, costing:
 
 \[
 O(Q\log N).
 \]
 
-Nếu có thể sắp xếp bản sao danh sách truy vấn, ta có thể dùng hai con trỏ:
+If a copy of the query list can be sorted, two pointers can be used:
 
-1. Sắp xếp các truy vấn theo khóa, đồng thời giữ chỉ số gốc để trả kết quả đúng thứ tự đầu vào.
-2. Duyệt dữ liệu và danh sách truy vấn đã sắp xếp từ nhỏ đến lớn.
-3. Khi khóa dữ liệu nhỏ hơn khóa truy vấn, tiến con trỏ dữ liệu; khi bằng nhau, ghi nhận kết quả; khi lớn hơn, chuyển sang truy vấn kế tiếp.
+1. Sort the queries by key while preserving original indices to return results in input order.
+2. Scan the data and the sorted query list from smallest to largest.
+3. When the data key is smaller than the query key, advance the data pointer; when equal, record the result; when larger, move to the next query.
 
-Chi phí là:
+The cost is:
 
 \[
 O(Q\log Q + N + Q).
 \]
 
-Khi \(Q\) lớn, dữ liệu có thể được quét một lần thay vì nhảy đến nhiều vị trí bằng binary search. Nếu danh sách truy vấn đã được sắp xếp sẵn, phần sắp xếp \(O(Q\log Q)\) biến mất.
+When \(Q\) is large, the dataset can be scanned once instead of jumping across many positions via binary search. If the query list is already sorted, the \(O(Q\log Q)\) sorting term disappears.
 
-### 6.2. Nhiều truy vấn khoảng
+### 6.2. Multiple Range Queries
 
-Với dữ liệu đã sắp xếp, một truy vấn khoảng \([L,R]\) có thể tìm biên trái và phải bằng hai lần binary search, rồi đọc \(K\) kết quả:
+With sorted data, a single range query \([L,R]\) can find left and right bounds using two binary searches and then read \(K\) results:
 
 \[
 O(\log N + K).
 \]
 
-Nếu có nhiều khoảng không chồng lấn và đã sắp xếp theo \(L\), có thể quét dữ liệu cùng danh sách khoảng bằng hai con trỏ. Khi đó, phần dữ liệu đi qua chỉ được xét một lần. Với các khoảng chồng lấn, cần xác định có cho phép một phần tử xuất hiện trong nhiều kết quả hay không; việc tránh đọc lặp có thể cần bộ đệm hoặc một cách biểu diễn kết quả khác.
+If there are multiple non-overlapping ranges sorted by \(L\), the data and range list can be scanned together with two pointers. Each traversed segment of data is examined once. With overlapping ranges, you must decide whether an element may appear in multiple results; avoiding duplicate reads may require buffers or a different result representation.
 
-### 6.3. Nhiều truy vấn bằng khóa trên bảng băm
+### 6.3. Multiple Key-Equality Queries on a Hash Table
 
-Với \(Q\) khóa độc lập, bảng băm thường có chi phí kỳ vọng \(O(Q)\). Nếu mỗi truy vấn cần tra cứu một khóa, đây có thể là cách tốt hơn quét toàn bộ dữ liệu. Nhưng nếu truy vấn cần tổng hợp theo nhiều điều kiện hoặc kiểm tra mọi bản ghi, một lượt quét bảng có thể rẻ hơn việc lặp lại nhiều thao tác tra cứu và xử lý trùng lặp.
+For \(Q\) independent keys, a hash table typically has \(O(Q)\) expected cost. If each query needs to look up one key, this can outperform scanning the entire dataset. However, if queries aggregate across multiple conditions or inspect every record, a single table scan may be cheaper than repeating many lookups and deduplicating.
 
-### 6.4. Truy vấn tổng hợp theo lô
+### 6.4. Batch Aggregation Queries
 
-Giả sử cần đếm số đơn hàng theo mã khách hàng. Có thể:
+Suppose we need to count orders by customer ID. You can:
 
-- Duyệt một lần và cập nhật bảng băm bộ đếm: kỳ vọng \(O(N)\).
-- Sắp xếp đơn hàng theo mã khách hàng rồi quét các nhóm liên tiếp: \(O(N\log N)\) để sort, sau đó \(O(N)\) để nhóm.
-- Nếu dữ liệu đã nằm trong B+ tree theo mã khách hàng, duyệt các lá theo thứ tự có thể hỗ trợ tổng hợp tuần tự.
+- Scan once and update a counter hash table: expected \(O(N)\).
+- Sort orders by customer ID and scan consecutive groups: \(O(N\log N)\) to sort, then \(O(N)\) to group.
+- If data already resides in a B+ tree keyed by customer ID, traversing leaves in order can support sequential aggregation.
 
-Lựa chọn phụ thuộc việc dữ liệu đã có thứ tự hay chưa, cần giữ thứ tự kết quả hay không, và cấu trúc hiện tại có được tái sử dụng cho nhiều lần tổng hợp không.
+The choice depends on whether the data is already ordered, whether output order must be preserved, and whether the current structure can be reused across multiple aggregations.
 
-## 7. Ví dụ lựa chọn theo workload
+## 7. Example Selection by Workload
 
-Giả sử một dịch vụ lưu \(N=2\,000\,000\) hồ sơ. Trong một ngày, hệ thống:
+Suppose a service stores \(N=2\,000\,000\) profiles. In one day, the system:
 
-- Nạp lại toàn bộ dữ liệu một lần vào đầu ngày.
-- Thực hiện \(Q=1\,500\,000\) truy vấn bằng mã hồ sơ.
-- Thực hiện \(R=30\,000\) truy vấn khoảng theo ngày tạo.
-- Có \(U=2\,000\) cập nhật nhỏ.
-- Cuối ngày cần xuất toàn bộ hồ sơ theo ngày tạo.
+- Reloads the entire dataset once at the start of the day.
+- Executes \(Q=1\,500\,000\) queries by profile ID.
+- Executes \(R=30\,000\) range queries by creation date.
+- Receives \(U=2\,000\) small updates.
+- Exports all profiles ordered by creation date at the end of the day.
 
-Một bảng băm đơn thuần có thể xử lý truy vấn bằng mã hồ sơ nhanh theo kỳ vọng, nhưng không hỗ trợ truy vấn khoảng theo ngày và xuất theo thứ tự. Một vector đã sắp xếp theo ngày hỗ trợ khoảng và xuất tuần tự tốt, nhưng cập nhật chèn/xóa riêng lẻ có thể tốn \(O(N)\). Cây cân bằng hoặc B+ tree theo ngày hỗ trợ cả cập nhật và truy vấn khoảng; một bảng băm phụ theo mã hồ sơ có thể bổ sung tra cứu điểm.
+A standalone hash table handles profile-ID equality queries fast in expectation, but does not support date range queries or ordered exports. A vector sorted by date handles ranges and sequential export well, yet individual insert/delete updates can cost \(O(N)\). A balanced tree or B+ tree by date supports both updates and range queries; a secondary hash table by profile ID can supplement point lookups.
 
-Nếu dữ liệu nằm trong RAM và cần giữ hai kiểu truy vấn, có thể duy trì hai chỉ mục: bảng băm theo mã và cây theo ngày. Chi phí là bộ nhớ tăng và mỗi lần cập nhật phải sửa cả hai chỉ mục trong cùng một thao tác logic. Nếu dữ liệu lớn hơn RAM, B+ tree thường phù hợp hơn cho chỉ mục theo thứ tự trên lưu trữ ngoài bộ nhớ.
+If the data fits in RAM and must serve both query styles, you can maintain two indexes: a hash table by ID and a tree by date. The cost is increased memory and having to update both indexes within the same logical operation on every change. If the data exceeds RAM, a B+ tree is generally more suitable for the ordered index on external storage.
 
-Nếu hồ sơ hầu như không thay đổi trong ngày, một lựa chọn khác là xây hai chỉ mục từ lô dữ liệu đầu ngày, ghi nhận cập nhật mới vào một vùng nhỏ riêng, rồi hợp nhất định kỳ. Cách này giảm chi phí cập nhật trên chỉ mục lớn nhưng làm phức tạp việc đọc nhất quán giữa dữ liệu chính và vùng thay đổi.
+If profiles rarely change during the day, another option is building both indexes from the morning batch, logging new updates into a small separate region, and merging periodically. This reduces update cost on large indexes while complicating consistent reads across the main dataset and the delta region.
 
-Ví dụ cho thấy không phải lúc nào cũng có một cấu trúc duy nhất tối ưu. Một ứng dụng có thể dùng một cấu trúc chính và các chỉ mục phụ, miễn là tính cả chi phí cập nhật đồng bộ, bộ nhớ và xây dựng lại.
+This example shows that a single optimal structure does not always exist. An application can use a primary structure plus secondary indexes, provided synchronized update costs, memory, and rebuild overhead are accounted for.
 
-## 8. Bộ nhớ và chi phí ẩn
+## 8. Memory and Hidden Costs
 
-Ngoài Big-O thời gian, hãy so sánh dung lượng và chi phí vận hành:
+Beyond time Big-O, compare memory footprint and operational costs:
 
-- **Vector:** ít metadata, phần tử liên tục; có thể có dung lượng dự phòng do capacity lớn hơn size.
-- **Danh sách liên kết:** mỗi nút cần một hoặc nhiều con trỏ; cấp phát từng nút làm tăng overhead và phân mảnh.
-- **Bảng băm:** cần bucket dư để giữ hệ số tải hợp lý; rehash tạm thời có thể cần thêm bộ nhớ cho bảng mới.
-- **Cây cân bằng:** mỗi nút có con trỏ con, thông tin cân bằng hoặc màu; cấp phát nút làm tăng overhead.
-- **Heap:** thường lưu trong vector, ít metadata và có locality tốt.
-- **B+ tree:** cần trang nút, khóa phân cách, con trỏ và có thể có vùng trống để hỗ trợ cập nhật mà không split quá thường xuyên.
+- **Vector:** minimal metadata, contiguous elements; may have spare capacity when capacity exceeds size.
+- **Linked list:** each node needs one or more pointers; per-node allocation increases overhead and fragmentation.
+- **Hash table:** requires extra buckets to keep load factor reasonable; temporary rehashing may require memory for the new table.
+- **Balanced tree:** each node holds child pointers and balance or color info; node allocation increases overhead.
+- **Heap:** typically stored in a vector, with low metadata and good locality.
+- **B+ tree:** requires node pages, separator keys, pointers, and possibly free space to accommodate updates without excessive splitting.
 
-Với dữ liệu lớn, số byte trên mỗi phần tử có thể quyết định cấu trúc nào vừa RAM. Nếu cấu trúc vừa RAM, truy vấn có thể tránh I/O ngoài bộ nhớ; nếu vượt RAM, chi phí đọc trang và locality trở nên quan trọng hơn.
+For large datasets, bytes per element can decide which structure fits in RAM. If the structure fits in RAM, queries can avoid out-of-memory I/O; if it exceeds RAM, page reads and locality become far more critical.
 
-## 9. Những sai lầm khi so sánh
+## 9. Common Comparison Mistakes
 
-1. **Chỉ so sánh một thao tác.** Tra cứu \(O(1)\) kỳ vọng không đủ để chọn bảng băm nếu workload chủ yếu là duyệt theo thứ tự hoặc truy vấn khoảng.
-2. **Bỏ qua chi phí xây dựng.** Một cây cân bằng có truy vấn tốt nhưng phải xây lại liên tục có thể đắt hơn vector hoặc bảng băm.
-3. **Bỏ qua cập nhật hàng loạt.** \(U\) lần chèn riêng lẻ có thể đắt hơn một lần sắp xếp và trộn lô cập nhật.
-4. **Đồng nhất \(O(N)\) với thời gian như nhau.** Duyệt vector thường tận dụng cache tốt hơn duyệt danh sách liên kết có nút phân tán.
-5. **Bỏ qua đầu ra.** Nếu truy vấn phải trả \(K\) phần tử, ít nhất cần \(O(K)\) công việc để tạo hoặc chuyển kết quả.
-6. **Dùng trung bình mà không nêu giả định.** Chi phí kỳ vọng của bảng băm phụ thuộc hàm băm, phân bố khóa và hệ số tải; trường hợp xấu có thể khác nhiều.
-7. **Không tính bộ nhớ của chỉ mục phụ.** Duy trì cả bảng băm và cây có thể tăng tốc truy vấn nhưng làm tăng bộ nhớ và chi phí cập nhật.
-8. **Không đo workload đại diện.** Dữ liệu thật, phân bố truy vấn, cache và kích thước bản ghi có thể làm kết quả khác với dự đoán lý thuyết.
+1. **Comparing only one operation.** Expected \(O(1)\) lookup is not enough to pick a hash table if the workload is mainly ordered scans or range queries.
+2. **Ignoring build cost.** A balanced tree with fast queries that must be rebuilt constantly can be costlier than a vector or hash table.
+3. **Ignoring batch updates.** \(U\) individual insertions can cost more than sorting and merging an update batch.
+4. **Equating \(O(N)\) with identical runtime.** Traversing a vector usually exploits cache far better than traversing a linked list with scattered nodes.
+5. **Ignoring output size.** If a query must return \(K\) elements, at least \(O(K)\) work is needed to produce or transfer the results.
+6. **Using average cost without stating assumptions.** Hash table expected cost depends on the hash function, key distribution, and load factor; worst case can differ greatly.
+7. **Forgetting secondary index memory.** Maintaining both a hash table and a tree speeds up queries but raises memory usage and update cost.
+8. **Not measuring a representative workload.** Real data, query distribution, caching, and record sizes can make results diverge from theoretical predictions.
 
-## 10. Quy trình ra quyết định
+## 10. Decision Process
 
-Khi chọn cấu trúc cho một bài toán, hãy thực hiện lần lượt:
+When selecting a structure for a problem, proceed step by step:
 
-1. Viết các thao tác cần hỗ trợ và bất biến phải duy trì.
-2. Ước lượng \(N\), số cập nhật \(U\), số truy vấn \(Q\), số lượt duyệt \(S\), và lượng kết quả \(K\).
-3. Xác định truy vấn cần thứ tự khóa, tìm chính xác, tìm khoảng, top-\(K\), hay tổng hợp toàn bộ.
-4. Tính chi phí xây dựng một lần và chi phí cập nhật trong suốt vòng đời dữ liệu.
-5. Xem xét có thể gom cập nhật hoặc truy vấn thành lô để quét/sắp xếp/trộn một lần hay không.
-6. Ước lượng bộ nhớ, locality, cấp phát, cache miss và I/O.
-7. Chọn cấu trúc đơn giản đáp ứng yêu cầu; chỉ thêm chỉ mục phụ khi lợi ích truy vấn lớn hơn chi phí bộ nhớ và cập nhật.
-8. Đo trên workload đại diện, ghi nhận cả thời gian, bộ nhớ, thông lượng và độ trễ ở phân vị cao.
+1. Write down the operations to support and the invariants to maintain.
+2. Estimate \(N\), update count \(U\), query count \(Q\), scan count \(S\), and result volume \(K\).
+3. Determine whether queries need key order, exact match, ranges, top-\(K\), or full aggregation.
+4. Calculate one-time build cost and update cost over the data lifecycle.
+5. Check whether updates or queries can be batched to scan/sort/merge in a single pass.
+6. Estimate memory, locality, allocations, cache misses, and I/O.
+7. Pick the simplest structure meeting requirements; add secondary indexes only when query gains exceed memory and update costs.
+8. Benchmark on a representative workload, recording time, memory, throughput, and high-percentile latency.
 
-Một mô hình điểm đơn giản có thể gán trọng số cho các nhóm thao tác:
+A simple scoring model can weight the operation groups:
 
 \[
 C =
@@ -274,12 +274,12 @@ w_b C_{\text{build}}
 + w_m C_{\text{memory}},
 \]
 
-trong đó \(w_b,w_u,w_s,w_q,w_m\) biểu diễn tầm quan trọng của từng loại chi phí trong ứng dụng. Đây không phải công thức thay thế benchmark; nó giúp làm rõ vì sao một cấu trúc được chọn. Trọng số phải xuất phát từ yêu cầu sản phẩm, tần suất thao tác và giới hạn tài nguyên.
+where \(w_b,w_u,w_s,w_q,w_m\) represent the importance of each cost category in the application. This is not a formula to replace benchmarking; it clarifies why a structure is selected. Weights must come from product requirements, operation frequencies, and resource constraints.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-Chi phí xây dựng, cập nhật, duyệt và truy vấn hàng loạt phải được đánh giá cùng nhau. Vector phù hợp với dữ liệu liên tục, duyệt nhanh và cập nhật cuối; vector đã sắp xếp phù hợp với tìm kiếm và truy vấn khoảng khi cập nhật ít; bảng băm phù hợp với tra cứu bằng khóa; cây cân bằng giữ thứ tự cùng khả năng cập nhật; heap tối ưu cho lấy phần tử ưu tiên; B+ tree phù hợp với dữ liệu lớn cần truy vấn theo thứ tự và theo khoảng.
+Build, update, traversal, and batch query costs must be evaluated together. Vectors fit contiguous data, fast traversal, and tail updates; sorted vectors fit searches and range queries with rare updates; hash tables fit key lookups; balanced trees preserve order alongside mutability; heaps excel at retrieving priority elements; B+ trees suit large datasets needing ordered and range queries.
 
-Khi biết trước nhiều truy vấn hoặc cập nhật, hãy tìm cách gom chúng: sắp xếp truy vấn rồi merge scan, trộn lô cập nhật vào vector đã sắp xếp, hoặc bulk-load chỉ mục. Cách xử lý theo lô có thể giảm lặp lại công việc và tận dụng locality tốt hơn.
+When multiple queries or updates are known in advance, look for ways to batch them: sort queries for a merge scan, merge an update batch into a sorted vector, or bulk-load an index. Batch processing reduces redundant work and takes better advantage of locality.
 
-Không có cấu trúc dữ liệu tốt nhất cho mọi workload. Hãy bắt đầu từ bất biến và thao tác thực tế, tính tổng chi phí trong suốt vòng đời dữ liệu, xét cả bộ nhớ và locality, rồi đo trên dữ liệu đại diện trước khi chốt thiết kế.
+There is no best data structure for every workload. Start from actual invariants and operations, compute total lifecycle cost, factor in memory and locality, and measure on representative data before finalizing the design.

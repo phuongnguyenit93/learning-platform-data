@@ -1,55 +1,55 @@
-# Kiểu dữ liệu, đơn vị và ràng buộc miền giá trị
+# Data Types, Units, and Domain Constraints
 
-Hãy xem chữ ký phương thức Java sau:
+Consider the following Java method signature:
 
 ```java
 void reserve(String productId, int quantity, long amount, long expiresAt);
 ```
 
-Trình biên dịch biết các kiểu `String`, `int` và `long`, nhưng người đọc vẫn phải đoán: `quantity` có được bằng 0 không, `amount` tính bằng đồng hay xu, `expiresAt` là mili giây Unix hay số giây, và `productId` có được là chuỗi rỗng không? Những câu hỏi này quyết định tính đúng đắn của nghiệp vụ. Nếu câu trả lời chỉ tồn tại trong tài liệu, chú thích hoặc kiến thức của người viết, mỗi điểm gọi đều có nguy cơ hiểu khác nhau.
+The compiler knows the types `String`, `int`, and `long`, but a reader still has to guess: can `quantity` be 0, is `amount` in dong or cents, is `expiresAt` in Unix milliseconds or seconds, and can `productId` be an empty string? These questions determine business correctness. If the answers exist only in documentation, comments, or the author's head, every call site risks interpreting them differently.
 
-Trong chương **Dữ liệu và trạng thái** của module `CODE_QUALITY_FUNDAMENTALS`, lựa chọn kiểu dữ liệu là một phần quan trọng để mã **đáng tin cậy, dễ hiểu và dễ thay đổi**. Kiểu tốt cho người đọc biết giá trị đang đại diện cho khái niệm nào; ràng buộc tốt ngăn trạng thái không hợp lệ xuất hiện hoặc đi sâu vào hệ thống; đơn vị rõ ràng ngăn phép tính hợp lệ về cú pháp nhưng sai về ý nghĩa.
+In the **Data and State** chapter of the `CODE_QUALITY_FUNDAMENTALS` module, choosing data types is an important part of making code **reliable, understandable, and easy to change**. Good types tell readers which concept a value represents; good constraints prevent invalid states from appearing or propagating deep into the system; clear units prevent calculations that are syntactically valid but semantically wrong.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **kiểu lưu trữ kỹ thuật** với **kiểu dữ liệu nghiệp vụ**.
-- Chọn cách biểu diễn đúng cho số lượng, tiền, tỷ lệ, thời điểm và khoảng thời gian.
-- Phát hiện khi hai giá trị cùng kiểu nguyên thủy nhưng khác đơn vị hoặc khác ý nghĩa.
-- Mô tả miền giá trị hợp lệ và thực thi ràng buộc ở nơi thích hợp.
-- Dùng `record`, `enum`, lớp bất biến và kiểm tra ở ranh giới để làm rõ hợp đồng dữ liệu.
-- Nhận diện giới hạn của validation, hệ kiểu và các ràng buộc trong môi trường nhiều luồng hoặc nhiều dịch vụ.
+- Distinguish **technical storage types** from **business domain types**.
+- Choose the right representations for quantities, money, rates, instants in time, and durations.
+- Detect when two values share the same primitive type but have different units or meanings.
+- Describe valid value domains and enforce constraints at the appropriate places.
+- Use `record`, `enum`, immutable classes, and boundary checks to clarify data contracts.
+- Recognize the limits of validation, type systems, and constraints in multithreaded or multi-service environments.
 
-## 1. Một kiểu dữ liệu trả lời nhiều hơn câu hỏi “lưu bằng gì?”
+## 1. A Data Type Answers More Than "How Is It Stored?"
 
-Kiểu dữ liệu trong ngôn ngữ lập trình thường cho biết cách biểu diễn và tập thao tác khả dụng. Ví dụ `int` cho phép số nguyên 32 bit có dấu; `String` cho phép chuỗi; `Instant` đại diện cho một thời điểm trên trục thời gian. Nhưng nghiệp vụ có thể đòi hỏi tập giá trị hẹp hơn:
+Data types in programming languages usually describe representation and available operations. For example, `int` allows 32-bit signed integers; `String` allows text; `Instant` represents a point on the timeline. Yet business rules often require a narrower set of values:
 
-- Số lượng đặt hàng phải từ 1 đến 100.
-- Số tiền thanh toán phải không âm và có đơn vị tiền tệ xác định.
-- Ngày giao hàng không được trước ngày đặt hàng theo lịch nghiệp vụ.
-- Trạng thái thanh toán chỉ được là `PENDING`, `PAID` hoặc `FAILED`.
-- ID đơn hàng không được rỗng và không được hoán đổi với ID người dùng.
+- Order quantity must be from 1 to 100.
+- Payment amount must be non-negative and have a defined currency.
+- Delivery date must not precede order date according to the business calendar.
+- Payment status may only be `PENDING`, `PAID`, or `FAILED`.
+- Order ID must not be empty and must not be swapped with user ID.
 
-Có thể xem thiết kế dữ liệu qua ba câu hỏi:
+We can look at data design through three questions:
 
-| Câu hỏi | Ví dụ | Điều thiết kế cần nói rõ |
+| Question | Example | What the design must make clear |
 | --- | --- | --- |
-| **Nó là gì?** | ID đơn hàng, số lượng, thời điểm | Tên và kiểu diễn tả khái niệm |
-| **Nó dùng đơn vị nào?** | VND, USD, giây, mili giây | Đơn vị ở kiểu, tên hoặc hợp đồng |
-| **Nó được phép mang giá trị nào?** | 1–100, không âm, danh sách trạng thái | Ràng buộc miền giá trị và cách báo lỗi |
+| **What is it?** | Order ID, quantity, point in time | Name and type expressing the concept |
+| **What unit does it use?** | VND, USD, seconds, milliseconds | Unit in the type, name, or contract |
+| **What values is it allowed to hold?** | 1–100, non-negative, list of statuses | Domain constraints and how errors are reported |
 
-Một biến tên `value` có kiểu `long` chỉ nói rất ít. Một giá trị `MoneyVnd`, `Quantity` hoặc `Duration` biểu diễn nhiều thông tin hơn và giúp phát hiện một số sai sót sớm.
+A variable named `value` of type `long` says very little. A `MoneyVnd`, `Quantity`, or `Duration` value conveys much more information and helps catch certain mistakes early.
 
-### Miền giá trị (*domain*) không nhất thiết trùng miền của kiểu nguyên thủy
+### Value Domains Do Not Necessarily Match Primitive Type Ranges
 
-Với `int`, Java cho phép số âm, số 0 và số dương trong phạm vi của kiểu. Nhưng miền của “số lượng mua” có thể chỉ gồm số nguyên dương và giới hạn trên do nghiệp vụ quy định.
+For `int`, Java permits negative numbers, zero, and positive numbers within the type's range. However, the domain of "purchase quantity" may include only positive integers with a business-defined upper bound.
 
-Nếu mỗi nơi tự viết `if (quantity <= 0)`, quy tắc bị phân tán. Nếu một nơi quên kiểm tra, dữ liệu xấu có thể lọt vào. Khi ràng buộc có ý nghĩa rộng và ổn định, có thể đưa nó vào một kiểu hoặc điểm tạo giá trị dùng chung.
+If every call site writes `if (quantity <= 0)` on its own, the rule is scattered. If one place forgets to check, bad data can slip through. When a constraint has broad and stable meaning, you can place it inside a shared type or value-creation point.
 
-**Nguyên tắc:** biểu đạt các ràng buộc chắc chắn của khái niệm ở gần nơi khởi tạo nhất có thể, đồng thời giữ các ràng buộc phụ thuộc bối cảnh tại nơi sở hữu bối cảnh ấy.
+**Principle:** express the inherent constraints of a concept as close to creation as possible, while keeping context-dependent constraints at the place that owns that context.
 
-## 2. Sai đơn vị: chương trình biên dịch nhưng kết quả sai
+## 2. Wrong Units: The Program Compiles, Yet the Result Is Wrong
 
-Hai giá trị cùng kiểu `long` vẫn có thể biểu diễn hai đại lượng không tương thích:
+Two values of the same `long` type can still represent incompatible quantities:
 
 ```java
 long timeout = 3_000;
@@ -60,31 +60,31 @@ if (elapsedSeconds > timeout) {
 }
 ```
 
-Nếu `timeout` là mili giây, điều kiện đang so sánh **giây với mili giây**. Java không báo lỗi vì cả hai đều là `long`. Tương tự, cộng 100 USD với 100 VND hay so sánh kilogram với gram mà không quy đổi có thể tạo kết quả sai dù toán tử hợp lệ.
+If `timeout` is in milliseconds, the condition compares **seconds against milliseconds**. Java reports no error because both are `long`. Likewise, adding 100 USD to 100 VND or comparing kilograms with grams without conversion produces wrong results even though the operators are valid.
 
-Một số loại đơn vị thường gặp:
+Common kinds of units:
 
-| Dữ liệu | Mơ hồ thường gặp | Cách biểu đạt rõ hơn |
+| Data | Common ambiguity | Clearer representation |
 | --- | --- | --- |
-| Số tiền | Đồng, xu, USD, VND | `MoneyVnd`, tiền theo đơn vị nhỏ nhất, hoặc `Money(currency, amount)` |
-| Khoảng thời gian | Giây, mili giây, nano giây | `Duration` |
-| Mốc thời gian | Unix seconds/millis, giờ địa phương | `Instant`, `ZonedDateTime` theo yêu cầu |
-| Ngày trên lịch | Ngày theo múi giờ nào? | `LocalDate` kèm ngữ cảnh lịch |
-| Khoảng cách | Mét hay kilomet | Tên rõ đơn vị hoặc kiểu đo lường |
-| Tỷ lệ | 0,15 hay 15 hay 1.500 basis points | `Percentage` hoặc `DiscountRate` có quy ước cụ thể |
+| Money | Major units, cents, USD, VND | `MoneyVnd`, smallest currency unit, or `Money(currency, amount)` |
+| Time duration | Seconds, milliseconds, nanoseconds | `Duration` |
+| Point in time | Unix seconds/millis, local time | `Instant`, `ZonedDateTime` as required |
+| Calendar date | Date in which time zone? | `LocalDate` paired with calendar context |
+| Distance | Meters or kilometers | Unit-explicit name or measurement type |
+| Rate | 0.15 or 15 or 1,500 basis points | `Percentage` or `DiscountRate` with explicit convention |
 
-Khi chưa có kiểu nghiệp vụ riêng, hậu tố tên như `timeoutMillis`, `amountVnd`, `distanceMeters` có thể giảm nhầm lẫn đáng kể. Khi đơn vị được dùng xuyên nhiều lớp hoặc có phép toán riêng, một kiểu mô tả đại lượng sẽ bảo vệ tốt hơn.
+When no dedicated domain type exists yet, name suffixes such as `timeoutMillis`, `amountVnd`, and `distanceMeters` can significantly reduce confusion. When a unit crosses multiple layers or has its own operations, a type representing the quantity offers stronger protection.
 
-### Dùng kiểu thời gian có sẵn
+### Use Built-In Time Types
 
-Thay vì:
+Instead of:
 
 ```java
 long timeoutMillis = 3_000;
 long startedAtMillis = System.currentTimeMillis();
 ```
 
-có thể diễn đạt bằng:
+you can express it as:
 
 ```java
 import java.time.Duration;
@@ -95,13 +95,13 @@ Instant startedAt = Instant.now();
 Instant deadline = startedAt.plus(paymentTimeout);
 ```
 
-`Duration` là **độ dài khoảng thời gian**; `Instant` là **mốc thời gian**. Hai khái niệm này không thể thay thế trực tiếp cho nhau. Nếu phải đếm thời gian timeout trong tiến trình, đồng hồ đơn điệu phù hợp hơn phép trừ các giá trị `Instant.now()` hoặc `System.currentTimeMillis()` vì đồng hồ thực có thể được điều chỉnh; cách chọn API phụ thuộc mục đích đo.
+`Duration` is a **length of time**; `Instant` is a **point in time**. These two concepts cannot be substituted for each other directly. If you need to measure elapsed timeout inside a process, a monotonic clock is more suitable than subtracting `Instant.now()` or `System.currentTimeMillis()` values because wall-clock time can be adjusted; API choice depends on what is being measured.
 
-Nếu một API yêu cầu mili giây, hãy chuyển tại ranh giới rõ ràng, chẳng hạn `paymentTimeout.toMillis()`, và lưu ý trường hợp tràn số khi chuyển những khoảng thời gian rất lớn.
+If an API requires milliseconds, convert at a clear boundary, such as `paymentTimeout.toMillis()`, and watch out for numeric overflow when converting very large durations.
 
-### Ngày, thời điểm và múi giờ không phải một
+### Dates, Instants, and Time Zones Are Not the Same
 
-Giả sử yêu cầu “đơn hàng hết hạn vào cuối ngày 30/11 theo giờ Việt Nam”. `LocalDate.of(2026, 11, 30)` biểu diễn **ngày trên lịch**, nhưng không có giờ hoặc múi giờ; `Instant` biểu diễn một thời điểm tuyệt đối; `ZonedDateTime` kết hợp giờ địa phương với múi giờ.
+Suppose a requirement states "the order expires at the end of November 30 in Vietnam time." `LocalDate.of(2026, 11, 30)` represents a **calendar date**, without time of day or time zone; `Instant` represents an absolute point in time; `ZonedDateTime` combines local date-time with a time zone.
 
 ```java
 import java.time.Instant;
@@ -116,29 +116,29 @@ Instant exclusiveDeadline = expiryDate.plusDays(1)
         .toInstant();
 ```
 
-Ví dụ chọn **đầu ngày kế tiếp là thời hạn loại trừ**, phù hợp với điều kiện “hợp lệ khi `now.isBefore(exclusiveDeadline)`”. Không nên suy ra thời điểm tuyệt đối từ một `LocalDate` khi chưa biết múi giờ nghiệp vụ. Với những múi giờ có chuyển đổi giờ mùa hè, độ dài một ngày lịch cũng không phải lúc nào cũng đúng 24 giờ.
+This example chooses **the start of the next day as an exclusive deadline**, matching the condition "valid when `now.isBefore(exclusiveDeadline)`". Do not derive an absolute instant from a `LocalDate` without knowing the business time zone. In time zones with daylight saving transitions, the length of a calendar day is not always exactly 24 hours either.
 
-## 3. Tiền: kiểu số đúng chưa đủ khi thiếu quy tắc
+## 3. Money: The Right Numeric Type Is Not Enough Without Rules
 
-Đoạn sau dễ viết nhưng dễ tạo sai số:
+The following snippet is easy to write and easy to get rounding errors from:
 
 ```java
 double total = 0.1 + 0.2;
-boolean exact = total == 0.3; // Thường là false trong IEEE 754.
+boolean exact = total == 0.3; // Often false in IEEE 754.
 ```
 
-`double` là số dấu phẩy động nhị phân, không biểu diễn chính xác mọi phân số thập phân. Vì vậy, dùng `double` cho nhiều phép tính tiền đòi hỏi chính xác theo quy tắc thập phân thường không phù hợp.
+`double` is binary floating-point and cannot represent every decimal fraction exactly. Therefore, using `double` for monetary calculations that require exactness under decimal rules is usually inappropriate.
 
-Hai cách biểu diễn hay dùng:
+Two commonly used representations:
 
-1. **Số nguyên đơn vị nhỏ nhất**: `long amountMinorUnits`, với hợp đồng ghi rõ đơn vị (ví dụ cent của USD hoặc đồng của VND).
-2. **Số thập phân chính xác**: `BigDecimal`, kết hợp mã tiền tệ, quy tắc scale và làm tròn được định nghĩa rõ.
+1. **Integer minor units**: `long amountMinorUnits`, with a contract stating the unit clearly (such as USD cents or VND dong).
+2. **Exact decimal numbers**: `BigDecimal`, combined with currency code and clearly defined scale and rounding rules.
 
-Chọn cách nào phụ thuộc đơn vị tiền, phạm vi số, nghiệp vụ thuế/chiết khấu và cách lưu trữ/giao tiếp. Không tự mặc định mọi đồng tiền đều có hai chữ số sau dấu thập phân.
+Which approach to choose depends on the currency unit, numeric range, tax/discount rules, and storage/communication formats. Do not assume every currency has two decimal places.
 
-### Một kiểu nhỏ cho VND không âm
+### A Small Type for Non-Negative VND
 
-Giả sử miền hiện tại chỉ làm việc với số tiền **không âm, nguyên đồng Việt Nam**:
+Suppose the current domain works only with **non-negative, whole Vietnamese dong** amounts:
 
 ```java
 record MoneyVnd(long amount) {
@@ -164,18 +164,18 @@ record MoneyVnd(long amount) {
 }
 ```
 
-Ở đây:
+Here:
 
-- Tên `MoneyVnd` làm rõ đơn vị.
-- Constructor từ chối giá trị âm theo **miền đã chọn**.
-- `Math.addExact` và `Math.multiplyExact` phát hiện tràn số, tránh kết quả đảo dấu hoặc sai số mà `long` thông thường có thể gây ra.
-- Phép cộng chỉ nhận cùng loại `MoneyVnd`, ngăn cộng trực tiếp tiền VND với một đại lượng khác.
+- The name `MoneyVnd` clarifies the unit.
+- The constructor rejects negative values according to the **chosen domain**.
+- `Math.addExact` and `Math.multiplyExact` detect overflow, avoiding sign flips or silent errors that plain `long` arithmetic can cause.
+- Addition only accepts another `MoneyVnd`, preventing direct addition of VND with another quantity.
 
-**Giới hạn:** kiểu này không đại diện tiền âm dùng trong bút toán, khoản điều chỉnh hoặc nhiều loại tiền. Nếu nghiệp vụ cần các trường hợp đó, nên thiết kế thêm các khái niệm phù hợp, thay vì lách ràng buộc hoặc bỏ kiểm tra một cách tùy tiện.
+**Limitation:** this type does not represent negative amounts used in accounting entries, adjustments, or multiple currencies. If the business needs those cases, design dedicated concepts rather than bypassing constraints or dropping checks arbitrarily.
 
-### Tiền đa loại: làm rõ cả loại tiền và làm tròn
+### Multi-Currency Money: Clarify Both Currency and Rounding
 
-Ví dụ dùng `BigDecimal` với `Currency`:
+Example using `BigDecimal` with `Currency`:
 
 ```java
 import java.math.BigDecimal;
@@ -209,13 +209,13 @@ record Money(Currency currency, BigDecimal amount) {
 }
 ```
 
-`RoundingMode.UNNECESSARY` từ chối giá trị yêu cầu làm tròn để phù hợp scale, thay vì tự âm thầm làm tròn. Đây là một **chính sách minh họa**: trong sản phẩm thật, một phép tính thuế hoặc tỷ giá có thể cần giữ độ chính xác nội bộ lớn hơn rồi chỉ làm tròn tại thời điểm quy định. Không nên dùng constructor trên cho mọi công đoạn tính toán tài chính.
+`RoundingMode.UNNECESSARY` rejects values that would require rounding to fit the scale, rather than silently rounding them. This is an **illustrative policy**: in a real product, a tax or exchange-rate calculation might need to keep higher internal precision and round only at a prescribed point. Do not apply the constructor above blindly to every stage of financial calculation.
 
-Để tạo số thập phân từ văn bản, ưu tiên `new BigDecimal("12.50")` hoặc nguồn thập phân xác định. Tránh `new BigDecimal(0.1)` nếu kỳ vọng đúng giá trị thập phân 0,1. Khi so sánh `BigDecimal`, `equals` còn xét scale (ví dụ `1.0` khác `1.00`), còn `compareTo` so sánh giá trị số; phải chọn phù hợp với hợp đồng của mình.
+To construct decimals from text, prefer `new BigDecimal("12.50")` or a deterministic decimal source. Avoid `new BigDecimal(0.1)` if you expect the exact decimal value 0.1. When comparing `BigDecimal`, `equals` also checks scale (for example, `1.0` differs from `1.00`), whereas `compareTo` compares numeric value; choose whichever matches your contract.
 
-## 4. Miền giá trị và bất biến: đưa điều chắc chắn vào chỗ tạo dữ liệu
+## 4. Domains and Invariants: Put What Must Always Hold Where Data Is Created
 
-Một số lượng đặt hàng phải dương. Nếu quy tắc này áp dụng cho mọi dòng hàng, ta có thể tạo một kiểu với constructor kiểm tra:
+An order quantity must be positive. If this rule applies to every order line, you can create a type whose constructor validates it:
 
 ```java
 record Quantity(int value) {
@@ -228,13 +228,13 @@ record Quantity(int value) {
 }
 ```
 
-Giả định ở đây là mỗi dòng hàng được phép đặt từ 1 tới 100 sản phẩm. Nếu “100” thay đổi theo khách, tồn kho hay chiến dịch thì giới hạn này có thể thuộc về chính sách kiểm tra đơn hàng, không phải tính chất vĩnh viễn của `Quantity`. Kiểu dữ liệu cần bảo vệ **bất biến của khái niệm**, tránh gắn quy tắc thay đổi theo ngữ cảnh vào một constructor được dùng khắp hệ thống.
+The assumption here is that each order line is allowed 1 to 100 items. If "100" varies by customer, stock, or promotion campaign, that limit may belong to order-validation policy rather than being a permanent property of `Quantity`. Data types should protect the **invariants of the concept** and avoid baking context-varying rules into a constructor used across the whole system.
 
-Với `record` trong Java 17, compact constructor nhận tham số cùng tên thành phần. Nếu constructor ném ngoại lệ thì đối tượng không được tạo thành công. Cách này giảm khả năng tồn tại `Quantity(0)` qua các điểm khởi tạo thông thường.
+With `record` in Java 17, the compact constructor receives parameters matching the component names. If the constructor throws an exception, the object is not constructed. This reduces the chance of `Quantity(0)` existing through normal instantiation paths.
 
-### Kiểu dữ liệu nên bảo vệ được điều nó tuyên bố
+### A Data Type Should Protect What It Claims
 
-Với một lớp có getter/setter công khai, việc kiểm tra constructor chưa đủ:
+For a class with public getters and setters, constructor validation alone is not enough:
 
 ```java
 class QuantityBox {
@@ -248,12 +248,12 @@ class QuantityBox {
     }
 
     void setValue(int value) {
-        this.value = value; // Có thể phá bất biến sau khi khởi tạo.
+        this.value = value; // Can break the invariant after construction.
     }
 }
 ```
 
-Để duy trì tính hợp lệ, mọi thao tác thay đổi phải giữ bất biến. Một giá trị bất biến (*immutable value*) với thao tác tạo giá trị mới thường dễ kiểm chứng hơn:
+To maintain validity, every mutating operation must preserve the invariant. An **immutable value** whose operations return new values is usually easier to verify:
 
 ```java
 record InventoryCount(int value) {
@@ -272,21 +272,21 @@ record InventoryCount(int value) {
 }
 ```
 
-`InventoryCount` tự bảo vệ quy tắc không âm **trong một phép tính cục bộ**. Tuy nhiên, hai server cùng đọc tồn kho rồi tính giá trị mới có thể vẫn ghi đè nhau. Bất biến trong object không tự thay thế transaction hoặc cập nhật nguyên tử ở kho dữ liệu dùng chung.
+`InventoryCount` enforces the non-negative rule **within a local computation**. However, two servers reading inventory and computing new values concurrently can still overwrite each other. Object invariants do not by themselves replace transactions or atomic updates in a shared data store.
 
-## 5. Bảo vệ hai khái niệm dùng cùng kiểu nguyên thủy
+## 5. Protecting Two Concepts That Share the Same Primitive Type
 
-Ví dụ API hủy đơn:
+Consider an order cancellation API:
 
 ```java
 void cancelOrder(String orderId, String userId) {
     // ...
 }
 
-cancelOrder(userId, orderId); // Vẫn biên dịch nếu hai biến đều là String.
+cancelOrder(userId, orderId); // Still compiles if both variables are String.
 ```
 
-Hai ID cùng là `String` ở mức lưu trữ nhưng thuộc hai miền giá trị khác nhau. Có thể diễn đạt chúng bằng hai kiểu:
+Both IDs are `String` at the storage level, yet they belong to two different value domains. We can express them with two types:
 
 ```java
 record OrderId(String value) {
@@ -310,27 +310,27 @@ void cancelOrder(OrderId orderId, UserId userId) {
 }
 ```
 
-Giờ đây, truyền một `UserId` vào vị trí `OrderId` là sai kiểu tại thời điểm biên dịch. Lợi ích lớn khi hệ thống dùng nhiều ID, đơn vị hoặc khái niệm giống nhau về cấu trúc nhưng khác về ý nghĩa.
+Now, passing a `UserId` where an `OrderId` is expected is a compile-time type error. The payoff is large when a system uses many IDs, units, or concepts that look structurally identical but differ in meaning.
 
-Đổi lại là chi phí chuyển đổi tại API, database và thư viện. Không cần tạo lớp bọc cho **mọi** chuỗi nếu chỉ làm tăng số tầng mà không bảo vệ một khái niệm thực sự. Nên ưu tiên nơi có nguy cơ truyền nhầm hoặc cần tập trung validation.
+The trade-off is conversion overhead at APIs, databases, and libraries. You do not need wrapper classes for **every** string if they only add layers without protecting a real concept. Prioritize places with high swap risk or where validation needs to be centralized.
 
-### Kiểu là một phần của hợp đồng, không chỉ tên biến
+### Types Are Part of the Contract, Not Just Variable Names
 
-Tên `userId` chỉ hỗ trợ người đọc; trình biên dịch vẫn cho phép truyền `orderId` vào đó khi cùng kiểu `String`. Kiểu `UserId` ngăn được sự hoán đổi này. Nhưng kiểu cũng có giới hạn: một `UserId` được tạo từ chuỗi hợp lệ chưa chứng minh rằng người dùng đó tồn tại, có quyền hủy đơn hay đang hoạt động. Những thông tin đó phụ thuộc dữ liệu và ngữ cảnh tại thời điểm thực hiện.
+The name `userId` only helps human readers; the compiler still allows passing `orderId` there when both are `String`. The `UserId` type prevents that swap. Yet types also have limits: a `UserId` created from a valid string does not prove that the user exists, has permission to cancel the order, or is active. That information depends on data and context at execution time.
 
-## 6. Mô hình tập giá trị hữu hạn bằng enum
+## 6. Modeling Finite Value Sets with Enums
 
-Giả sử hệ thống lưu trạng thái thanh toán bằng mã số:
+Suppose a system stores payment status using numeric codes:
 
 ```java
 int status = 2;
 
 if (status == 2) {
-    // Đã thanh toán?
+    // Paid?
 }
 ```
 
-Một kiểu `enum` thể hiện tập lựa chọn hữu hạn và tên của từng lựa chọn:
+An `enum` expresses a finite set of options and the name of each option:
 
 ```java
 enum PaymentStatus {
@@ -352,19 +352,19 @@ void process(PaymentStatus status) {
 }
 ```
 
-Đây là cú pháp Java 17. Tập giá trị được mô tả ngay ở kiểu, thay vì trông chờ các điểm sử dụng nhớ 1, 2 hoặc 3 nghĩa là gì.
+This is Java 17 syntax. The allowed value set is described right in the type rather than expecting every call site to remember what 1, 2, or 3 means.
 
-Nếu dữ liệu từ hệ thống ngoài dùng chuỗi `"P"`, `"D"`, `"F"`, nên ánh xạ chúng sang `PaymentStatus` tại ranh giới nhập dữ liệu và quyết định rõ cách xử lý mã lạ. Không được mặc định một mã không nhận biết là `PAID` chỉ để tránh lỗi parse.
+If data from an external system uses strings `"P"`, `"D"`, `"F"`, map them to `PaymentStatus` at the data ingestion boundary and decide explicitly how to handle unrecognized codes. Never default an unrecognized code to `PAID` just to avoid a parse error.
 
-### Tránh tập trạng thái không hợp lệ từ nhiều cờ
+### Avoid Invalid State Sets Created by Multiple Flags
 
-Hai boolean như `isPaid` và `isFailed` tạo ra bốn tổ hợp, trong đó `true/true` có thể vô nghĩa. Một enum có thể giới hạn các trạng thái đơn giản còn ba lựa chọn phù hợp. Tuy nhiên, nếu quy trình có nhiều chiều độc lập thật sự, chẳng hạn **trạng thái thanh toán** và **trạng thái vận chuyển**, không nên ép hai chiều vào một enum chứa hàng chục tên ghép. Có thể cần hai trạng thái với ràng buộc liên kết ở cấp đối tượng nghiệp vụ.
+Two booleans such as `isPaid` and `isFailed` produce four combinations, of which `true/true` may be meaningless. An enum can narrow simple statuses down to three valid choices. However, if a workflow has genuinely independent dimensions—such as **payment status** and **shipping status**—do not force two dimensions into one enum containing dozens of combined names. You may need two statuses with cross-constraints enforced at the business object level.
 
-Một enum giúp xác định **tập trạng thái**; nó chưa tự xác định **chuyển trạng thái hợp lệ**. Điều này phải được biểu diễn ở lớp sở hữu hành vi hoặc mô hình trạng thái.
+An enum defines the **set of states**; it does not by itself define **valid state transitions**. That must be expressed in the class owning the behavior or in a state model.
 
-## 7. Ràng buộc liên trường không nằm trong một thuộc tính đơn lẻ
+## 7. Cross-Field Constraints Do Not Belong to a Single Property
 
-Một số bất biến phụ thuộc **nhiều thuộc tính cùng lúc**. Ví dụ, nếu một khoản thanh toán ở trạng thái `PAID` thì phải có mã xác nhận thu tiền, và một mã xác nhận trong mô hình này chỉ hợp lệ khi đã `PAID`:
+Some invariants depend on **multiple properties at once**. For example, if a payment is in the `PAID` state, it must have a capture confirmation reference, and in this model a capture reference is valid only when `PAID`:
 
 ```java
 record PaymentSnapshot(
@@ -398,15 +398,15 @@ record PaymentSnapshot(
 }
 ```
 
-Mô hình này **cố ý đơn giản hóa** nghiệp vụ: chỉ trạng thái đã thu tiền mới có `captureReference`. Trong hệ thống thanh toán thật có thể tồn tại các mã giao dịch ở bước ủy quyền, đang đối soát hoặc hoàn tiền; khi đó tên trường và bất biến phải phản ánh trạng thái thực tế. Không được áp quy tắc minh họa cho mọi hệ thống thanh toán.
+This model **intentionally simplifies** business rules: only the captured state has a `captureReference`. Real payment systems may have transaction references during authorization, settlement, or refunds; in those cases, field names and invariants must reflect actual states. Do not apply this illustrative rule to every payment system.
 
-Nhờ constructor, snapshot không được tạo với `PAID` nhưng thiếu bằng chứng. Phương thức `markPaid` đặt tên rõ chuyển trạng thái và từ chối chuyển từ `FAILED` hoặc trạng thái không cho phép.
+Thanks to the constructor, a snapshot cannot be created with `PAID` while missing proof. The `markPaid` method clearly names the transition and rejects transitions from `FAILED` or other disallowed states.
 
-### Phân biệt trạng thái trong bộ nhớ và trạng thái dùng chung
+### Distinguish In-Memory State from Shared State
 
-Một `PaymentSnapshot` hợp lệ tại thời điểm tạo **không đảm bảo** nó còn mới khi ghi vào cơ sở dữ liệu. Hai yêu cầu đồng thời có thể đọc cùng trạng thái `PENDING` rồi cùng tìm cách chuyển trạng thái.
+A `PaymentSnapshot` that was valid when constructed **does not guarantee** it is still fresh when written to the database. Two concurrent requests may read the same `PENDING` state and both attempt to transition it.
 
-Với dữ liệu chia sẻ, phải có cơ chế kiểm soát đồng thời như cập nhật có điều kiện, phiên bản bản ghi hoặc transaction phù hợp. Ví dụ dạng SQL minh họa:
+For shared data, you need concurrency control such as conditional updates, record versioning, or appropriate transactions. Illustrative SQL example assuming a table with `sku`-like columns `status`, `capture_reference`, and `version`:
 
 ```sql
 UPDATE payments
@@ -418,15 +418,15 @@ WHERE id = :payment_id
   AND version = :expected_version;
 ```
 
-Nếu số hàng được cập nhật bằng 0, có thể trạng thái đã đổi hoặc phiên bản không khớp; phía gọi cần xác định xử lý tiếp dựa trên nghiệp vụ. Các tham số có dấu `:` ở đây là cú pháp minh họa của framework, không phải cú pháp bind chung cho mọi JDBC driver.
+If zero rows are updated, the status may have changed or the version may not match; the caller must determine next steps based on business rules. The `:` parameter syntax here is illustrative framework syntax, not universal bind syntax across all JDBC drivers.
 
-Một mô hình trong Java bảo vệ đối tượng đang được sử dụng; database và transaction bảo vệ cạnh tranh giữa các tiến trình.
+A Java model protects the object currently in use; databases and transactions protect against contention across processes.
 
-## 8. Ranh giới dữ liệu: kiểm tra ở đâu và bao nhiêu lần?
+## 8. Data Boundaries: Where and How Many Times to Validate?
 
-Hầu hết ứng dụng nhận dữ liệu từ JSON, form, file, message queue hay hệ thống ngoài. Đầu vào ban đầu không thể được coi là hợp lệ chỉ vì kiểu Java của DTO đã khớp.
+Most applications receive data from JSON, forms, files, message queues, or external systems. Initial input cannot be assumed valid just because the DTO's Java types match.
 
-Ví dụ request:
+Request example:
 
 ```java
 record CreateOrderRequest(
@@ -436,7 +436,7 @@ record CreateOrderRequest(
 ) {}
 ```
 
-Bản DTO trên vẫn có thể chứa `productId = ""`, `quantity = -10` hoặc `unitPriceVnd = -1`. Trước khi đưa dữ liệu vào nghiệp vụ, một hàm chuyển đổi có thể tạo những kiểu đã kiểm tra:
+That DTO can still contain `productId = ""`, `quantity = -10`, or `unitPriceVnd = -1`. Before passing data into business logic, a conversion function can build validated types:
 
 ```java
 record OrderLine(
@@ -472,31 +472,31 @@ final class OrderLineMapper {
 }
 ```
 
-Ở đây DTO mô tả cấu trúc đi qua mạng; `OrderLine` biểu đạt dữ liệu miền đã được kiểm tra. Không cần bắt mọi exception rồi trả giá trị mặc định. Tầng API có thể chuyển `IllegalArgumentException` thành phản hồi lỗi đầu vào với thông tin thích hợp, trong khi các lỗi không mong đợi cần được xử lý riêng.
+Here the DTO describes the structure crossing the network; `OrderLine` expresses validated domain data. There is no need to catch every exception and return a default value. The API layer can translate `IllegalArgumentException` into an input error response with appropriate information, while unexpected errors should be handled separately.
 
-### Phân biệt ba lớp ràng buộc
+### Distinguish Three Layers of Constraints
 
-| Vị trí | Điều cần bảo vệ | Ví dụ |
+| Layer | What needs protection | Example |
 | --- | --- | --- |
-| **Ranh giới nhận dữ liệu** | Định dạng, trường bắt buộc, giới hạn độ dài/kiểu có thể parse | JSON thiếu `productId`, chuỗi mã quá dài |
-| **Mô hình miền** | Bất biến luôn đúng với khái niệm | `Quantity > 0`, `MoneyVnd >= 0` |
-| **Nghiệp vụ có ngữ cảnh / lưu trữ** | Quyền hạn, tồn kho, ràng buộc liên bản ghi, cập nhật đồng thời | Khách đủ quyền, kho còn hàng, mã đơn duy nhất |
+| **Data ingestion boundary** | Format, required fields, length limits / parseable types | JSON missing `productId`, code string too long |
+| **Domain model** | Invariants always true for the concept | `Quantity > 0`, `MoneyVnd >= 0` |
+| **Context-dependent business logic / storage** | Permissions, inventory, cross-record constraints, concurrent updates | Customer authorized, item in stock, unique order code |
 
-Không nên chỉ kiểm tra ở controller rồi tin mọi điểm gọi nội bộ sẽ luôn đúng. Nhưng cũng không nên kiểm tra quyền truy cập khách hàng ngay trong constructor của một kiểu `Quantity`: đó không phải bất biến của số lượng.
+Do not validate only in the controller and assume every internal caller will always be right. Yet do not check customer access permissions inside the constructor of a `Quantity` type either: that is not an invariant of quantity.
 
-Trong môi trường có nhiều nguồn dữ liệu, kiểm tra tại ranh giới là cần thiết để phản hồi lỗi rõ. Kiểu miền là lớp phòng vệ bổ sung giúp logic bên trong ít phải xử lý các tổ hợp giá trị không hợp lệ.
+In environments with multiple data sources, boundary validation is necessary for clear error responses. Domain types act as an extra defense layer so inner logic rarely has to handle invalid combinations of values.
 
-## 9. Bất biến của tập hợp và dữ liệu có thể thay đổi
+## 9. Collection Invariants and Mutable Data
 
-Một `record` không tự động làm **toàn bộ đồ thị dữ liệu** bất biến. Nếu record chứa danh sách có thể chỉnh sửa, phía gọi có thể thay đổi dữ liệu sau khi validation:
+A `record` does not automatically make an **entire data graph** immutable. If a record contains a mutable list, the caller can change the data after validation:
 
 ```java
 record Cart(List<OrderLine> items) {}
 ```
 
-Nếu `items` là `ArrayList`, người gọi vẫn giữ tham chiếu tới danh sách và có thể thêm hoặc xóa phần tử. Với quy tắc “giỏ hàng phải có ít nhất một dòng”, việc validate lúc tạo chưa đủ nếu danh sách có thể thay đổi sau đó.
+If `items` is an `ArrayList`, the caller still holds a reference to the list and can add or remove elements. For the rule "a cart must have at least one line," validating at creation time is not enough if the list can be mutated afterward.
 
-Một phiên bản kiểm soát tốt hơn:
+A better-controlled version:
 
 ```java
 import java.util.List;
@@ -519,21 +519,21 @@ record Cart(List<OrderLine> items) {
 }
 ```
 
-`List.copyOf` tạo danh sách không thể sửa qua API danh sách và không giữ cùng danh sách có thể sửa bên ngoài. Nó cũng từ chối phần tử `null`. Tuy nhiên, đây là **bản sao nông** (*shallow copy*): nếu phần tử chứa đối tượng mutable thì trạng thái bên trong phần tử vẫn có thể bị thay đổi. Ví dụ trên dùng `OrderLine`, `Quantity` và `MoneyVnd` dưới dạng các record chứa dữ liệu bất biến để tránh nguy cơ đó.
+`List.copyOf` creates a list that cannot be modified through the list API and does not share the same mutable list outside. It also rejects `null` elements. However, this is a **shallow copy**: if elements contain mutable objects, internal element state can still change. The example above uses `OrderLine`, `Quantity`, and `MoneyVnd` as records holding immutable data to avoid that risk.
 
-Nếu lớp cần cho phép cập nhật tập hợp, hãy cung cấp các phương thức nghiệp vụ rõ nghĩa như `addItem` hoặc `removeItem`, bảo đảm mọi trạng thái sau cập nhật vẫn hợp lệ. Không nên chỉ công khai danh sách mutable rồi dựa vào các nơi gọi tự tuân thủ quy tắc.
+If a class needs to allow updating a collection, provide explicit business methods such as `addItem` or `removeItem` that ensure every post-update state remains valid. Do not expose a mutable list and rely on callers to obey the rules on their own.
 
-## 10. Giá trị “không có”, “chưa biết” và “không áp dụng” là những ý nghĩa khác nhau
+## 10. "Absent", "Unknown", and "Not Applicable" Have Different Meanings
 
-Nhiều API dùng `null`, `0` hoặc `-1` để mang nhiều ý nghĩa. Ví dụ:
+Many APIs use `null`, `0`, or `-1` to carry multiple meanings. For example:
 
 ```java
 long shippingFeeVnd = -1;
 ```
 
-`-1` có thể nghĩa là chưa tính, không hỗ trợ giao hàng, chưa có địa chỉ hoặc dịch vụ phí đang lỗi. Các trường hợp đó cần hành vi khác nhau; gộp chúng vào một giá trị đặc biệt làm mã khó hiểu và dễ trả kết quả sai.
+`-1` could mean not yet calculated, delivery unsupported, missing address, or fee service error. Those cases require different behaviors; collapsing them into one special value makes code hard to understand and prone to wrong outputs.
 
-Nếu chỉ cần diễn đạt **có hoặc không có một kết quả**, `Optional<T>` hoặc `OptionalLong` có thể phù hợp:
+If you only need to express **the presence or absence of a result**, `Optional<T>` or `OptionalLong` may be suitable:
 
 ```java
 import java.util.Optional;
@@ -547,7 +547,7 @@ if (fee.isPresent()) {
 }
 ```
 
-Nhưng nếu nghiệp vụ cần phân biệt **chưa tính**, **không hỗ trợ** và **lỗi tạm thời**, `Optional.empty()` vẫn thiếu thông tin. Có thể tạo kết quả riêng có tên:
+However, if the business needs to distinguish **not yet calculated**, **unsupported**, and **temporary failure**, `Optional.empty()` still lacks information. You can create a dedicated named result type:
 
 ```java
 sealed interface ShippingFeeResult
@@ -558,13 +558,13 @@ record UnsupportedDestination(String region) implements ShippingFeeResult {}
 record FeeUnavailable(String reason) implements ShippingFeeResult {}
 ```
 
-Cú pháp `sealed interface` và `record` sử dụng được trong Java 17. Với kết quả này, từng trạng thái có kiểu riêng. Cần chọn cách biểu diễn phù hợp với phiên bản Java và khả năng xử lý của ứng dụng.
+`sealed interface` and `record` syntax works in Java 17. With this result, each state has its own type. Choose a representation suited to your Java version and application needs.
 
-**Không nên biến mọi lỗi hạ tầng thành trạng thái nghiệp vụ bình thường.** Ví dụ timeout hệ thống có thể cần exception hoặc kiểu lỗi vận hành riêng; chỉ chọn kiểu kết quả khi người gọi có trách nhiệm xử lý tình huống đó theo hợp đồng.
+**Do not turn every infrastructure failure into a normal business state.** For example, a system timeout may need an exception or a dedicated operational error type; choose a result type only when the caller is responsible for handling that situation under the contract.
 
-## 11. Kiểu phù hợp giúp giảm trạng thái không thể xảy ra
+## 11. Appropriate Types Reduce Impossible States
 
-Một mô hình yếu có thể lưu nhiều cờ:
+A weak model might store multiple flags:
 
 ```java
 record PaymentFlags(
@@ -574,19 +574,19 @@ record PaymentFlags(
 ) {}
 ```
 
-Ba cờ boolean tạo tới tám tổ hợp, trong khi nghiệp vụ có thể chỉ có ba trạng thái loại trừ nhau. Những tổ hợp như `paid = true` và `failed = true` khiến người đọc phải đoán ưu tiên xử lý.
+Three boolean flags produce eight combinations, whereas the business may only have three mutually exclusive states. Combinations like `paid = true` and `failed = true` force readers to guess handling precedence.
 
-Một `PaymentStatus` duy nhất xóa được các tổ hợp không hợp lệ này ngay ở mô hình. Nếu trạng thái cần mang theo dữ liệu khác nhau, các kiểu con như `PendingPayment`, `PaidPayment(captureId)` và `FailedPayment(reason)` có thể phù hợp hơn.
+A single `PaymentStatus` removes these invalid combinations right in the model. If states need to carry different data, subtypes like `PendingPayment`, `PaidPayment(captureId)`, and `FailedPayment(reason)` may fit better.
 
-Về mặt tư duy, hãy hỏi: **“Có bao nhiêu cách tạo ra trạng thái mà nghiệp vụ nói là không thể có?”** Nếu con số lớn, nên xem liệu mô hình dữ liệu đang biểu diễn quá nhiều tổ hợp vô nghĩa hay không.
+As a mental model, ask: **"How many ways are there to create a state that the business says cannot exist?"** If the number is large, check whether the data model represents too many meaningless combinations.
 
-Tuy vậy, không nên mô hình hóa quá mức. Một biến boolean như `isArchived` vẫn hợp lý khi nó là thuộc tính hai trạng thái độc lập, có ý nghĩa rõ. Việc thêm hàng loạt lớp kiểu chỉ để tránh `boolean` có thể làm tăng độ phức tạp mà không bảo vệ thêm bất biến.
+Still, do not over-model. A boolean variable like `isArchived` remains reasonable when it is an independent two-state attribute with clear meaning. Adding dozens of type wrappers just to avoid `boolean` can increase complexity without protecting any extra invariant.
 
-## 12. Ràng buộc dữ liệu ở database và bảo vệ cạnh tranh
+## 12. Database Constraints and Contention Protection
 
-Mô hình Java bảo vệ các đối tượng được tạo theo đường đi bình thường, nhưng hệ thống còn có dữ liệu nhập từ migration, batch job, script, dịch vụ khác hoặc phiên bản cũ của ứng dụng. Nếu quy tắc quan trọng với dữ liệu lưu trữ, cần cân nhắc thêm ràng buộc ở database.
+A Java model protects objects created along normal paths, but systems also ingest data from migrations, batch jobs, scripts, other services, or older versions of the application. If a rule matters for stored data, consider adding database constraints.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```sql
 CREATE TABLE order_lines (
@@ -599,39 +599,39 @@ CREATE TABLE order_lines (
 );
 ```
 
-Những ràng buộc này ngăn một số dữ liệu sai đi vào bảng bất kể đường ghi. Tùy hệ quản trị, còn có `UNIQUE` cho khóa nghiệp vụ, `FOREIGN KEY` cho liên kết, `NOT NULL` và các cơ chế khác.
+These constraints prevent certain invalid data from entering the table regardless of write path. Depending on the DBMS, there are also `UNIQUE` for business keys, `FOREIGN KEY` for relationships, `NOT NULL`, and other mechanisms.
 
-Nhưng database constraint cũng không thể thay tất cả chính sách nghiệp vụ:
+Yet database constraints cannot replace every business policy either:
 
-- Điều kiện “số lượng tối đa 100” có thể phụ thuộc từng sản phẩm hoặc khách hàng.
-- Bảo vệ “không bán vượt tồn kho” thường cần câu lệnh cập nhật có điều kiện, khóa hoặc transaction phù hợp khi có cạnh tranh.
-- Kiểm tra số tiền bằng loại tiền và quy tắc làm tròn cần mô hình rõ, không chỉ một cột số.
-- Thông tin từ dịch vụ bên ngoài có thể không nằm trong cùng transaction database.
+- A rule like "maximum quantity 100" may depend on specific products or customers.
+- Protecting "do not oversell stock" typically requires conditional updates, locks, or proper transactions under contention.
+- Checking money amounts with currency and rounding rules requires a clear model, not just a numeric column.
+- Information from external services may not participate in the same database transaction.
 
-Một giá trị hợp lệ **đơn lẻ** không có nghĩa cả phép cập nhật **nhiều thực thể** sẽ nhất quán. Kiểu, bất biến, transaction và kiểm soát đồng thời bổ sung cho nhau.
+A valid **single** value does not mean an update spanning **multiple entities** will be consistent. Types, invariants, transactions, and concurrency control complement one another.
 
-## 13. Chọn mức mô hình hóa vừa đủ theo rủi ro
+## 13. Choose Modeling Depth Proportional to Risk
 
-Không phải giá trị nào cũng cần thành một lớp riêng. Có thể chọn mức biểu đạt phù hợp với chi phí thay đổi và nguy cơ lỗi.
+Not every value needs to become its own class. Choose a level of expressiveness matched to the cost of change and risk of bugs.
 
-| Tình huống | Giải pháp thường đủ | Khi nào nâng mức mô hình |
+| Situation | Usually sufficient solution | When to raise the modeling level |
 | --- | --- | --- |
-| Một phép cộng đếm vòng lặp | `int`, tên biến rõ | Nếu xuất hiện quy tắc miền cụ thể cần bảo vệ |
-| Timeout API | `Duration` | Khi có chính sách timeout theo từng loại tác vụ |
-| Tiền trong ứng dụng chỉ dùng VND nguyên đồng | `long amountVnd` hoặc `MoneyVnd` | Khi nhiều hàm truyền tiền, cần bất biến/phép tính chung |
-| Tiền đa loại | `Currency` + `BigDecimal` trong kiểu miền | Khi có quy đổi, làm tròn, nhiều loại bút toán |
-| Trạng thái cố định | `enum` | Khi trạng thái mang dữ liệu hoặc hành vi phức tạp riêng |
-| ID dễ truyền nhầm | `OrderId`, `UserId` | Khi ranh giới lớn, nhiều điểm gọi hoặc rủi ro cao |
-| Danh sách cần luôn hợp lệ | Bản sao bất biến hoặc API thao tác có kiểm tra | Khi có thay đổi theo vòng đời và cạnh tranh |
-| Giá trị tùy chọn | `Optional` | Khi cần nhiều trạng thái vắng mặt khác nhau |
+| A loop counter | `int`, clear variable name | When a specific domain rule emerges to protect |
+| API timeout | `Duration` | When timeout policies vary by operation type |
+| Money in an app using only whole VND | `long amountVnd` or `MoneyVnd` | When many functions pass money around and shared invariants/operations are needed |
+| Multi-currency money | `Currency` + `BigDecimal` in a domain type | When there are conversions, rounding, and multiple entry types |
+| Fixed status set | `enum` | When states carry distinct data or complex behavior |
+| Easily swapped IDs | `OrderId`, `UserId` | When boundaries are broad, call sites are numerous, or risk is high |
+| List that must stay valid | Immutable copy or validated mutation API | When there are lifecycle changes and concurrency |
+| Optional value | `Optional` | When multiple distinct absence states are needed |
 
-Mỗi kiểu miền mới tạo thêm chi phí chuyển đổi dữ liệu, tích hợp thư viện, serialization và học khái niệm. Hãy chọn kiểu khi nó thực sự làm rõ khái niệm, ngăn nhầm lẫn hoặc tập trung quy tắc quan trọng.
+Every new domain type adds conversion cost, library integration, serialization work, and conceptual learning. Choose a type when it genuinely clarifies a concept, prevents mix-ups, or centralizes important rules.
 
-Một chỉ báo hữu ích: nếu một quy tắc phải được nhắc lại ở nhiều chỗ, khó phát hiện khi sửa hoặc thường bị vi phạm, đưa nó thành bất biến tập trung có thể giảm tổng chi phí bảo trì.
+A helpful indicator: if a rule must be repeated in many places, is hard to spot when modified, or is frequently violated, turning it into a centralized invariant can lower total maintenance cost.
 
-## 14. Refactor kiểu dữ liệu mà không làm đổi hành vi ngoài ý muốn
+## 14. Refactoring Data Types Without Unintended Behavior Changes
 
-Giả sử hệ thống hiện dùng:
+Suppose a system currently uses:
 
 ```java
 long price = 25_000;
@@ -639,17 +639,17 @@ int quantity = 2;
 long total = price * quantity;
 ```
 
-Bạn muốn chuyển sang `MoneyVnd` và `Quantity`. Nên thực hiện có kiểm soát:
+You want to migrate to `MoneyVnd` and `Quantity`. Proceed in a controlled manner:
 
-1. **Xác nhận hợp đồng cũ:** giá tính bằng đơn vị gì, có cho phép số âm không, số lượng có cho phép 0 không, có giới hạn trên không.
-2. **Ghi lại ca biên:** số lượng 0, âm, lớn nhất; giá 0; nhân tràn `long`; dữ liệu thiếu hoặc sai kiểu từ API.
-3. **Tạo kiểu mới với ràng buộc đã xác nhận:** tránh tự thêm quy tắc vì “có vẻ hợp lý” nhưng chưa được nghiệp vụ đồng ý.
-4. **Chuyển đổi ở ranh giới:** DTO hoặc tầng lưu trữ vẫn có thể dùng số nguyên trong giai đoạn đầu, chuyển sang kiểu miền khi đi vào xử lý nghiệp vụ.
-5. **Thay từng điểm gọi:** loại bỏ phép tính thô ở nơi đã có thao tác `MoneyVnd.multiply` hoặc `OrderLine.lineTotal`.
-6. **Kiểm thử lại hành vi:** đặc biệt chú ý khác biệt giữa overflow bị bỏ qua trước đây và overflow giờ ném ngoại lệ; đây có thể là thay đổi có chủ ý nhằm ngăn dữ liệu sai.
-7. **Xóa đường biểu diễn cũ khi không còn dùng:** tránh hai cách tính tiền song song dẫn tới sai khác.
+1. **Confirm the old contract:** what unit is price in, are negative numbers allowed, is quantity 0 allowed, is there an upper bound?
+2. **Document boundary cases:** quantity 0, negative, maximum; price 0; `long` multiplication overflow; missing or mistyped API data.
+3. **Create new types with confirmed constraints:** avoid adding rules because they "seem reasonable" without business agreement.
+4. **Convert at boundaries:** DTOs or the persistence layer can still use integers initially, converting to domain types upon entering business processing.
+5. **Replace call sites gradually:** remove raw arithmetic where `MoneyVnd.multiply` or `OrderLine.lineTotal` is already available.
+6. **Re-test behavior:** pay special attention to the difference between previously ignored overflow and overflow that now throws an exception; this may be an intentional change to prevent corrupted data.
+7. **Remove old representations when no longer used:** avoid two parallel money-calculation paths leading to discrepancies.
 
-Ví dụ JUnit 5 kiểm tra các ràng buộc chính:
+JUnit 5 example testing core constraints:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -686,53 +686,52 @@ class OrderLineTest {
 }
 ```
 
-Những test này bảo vệ hành vi cục bộ. Với dữ liệu lưu trữ và nhiều yêu cầu đồng thời, cần thêm test tích hợp cho constraint, transaction và cập nhật cạnh tranh; một unit test trên record không chứng minh được tính nhất quán toàn hệ thống.
+These tests protect local behavior. For stored data and concurrent requests, add integration tests for constraints, transactions, and competing updates; a unit test on a record does not prove system-wide consistency.
 
-## 15. Tình huống vận dụng
+## 15. Practice Scenarios
 
-### Tình huống A: phí vận chuyển theo cân nặng
+### Scenario A: Weight-Based Shipping Fee
 
-Một API nhận `weight = 1_500` và bảng giá ghi “20.000 đồng mỗi kilogram”. Bạn không biết `weight` là gram hay kilogram.
+An API receives `weight = 1_500`, and the rate table says "20,000 VND per kilogram." You do not know whether `weight` is in grams or kilograms.
 
-Hãy đề xuất tên hoặc kiểu biểu đạt khối lượng, điểm chuyển đổi đơn vị, quy tắc làm tròn cân nặng tính phí và các test biên. Chú ý rằng phép chia nguyên `1500 / 1000` cho kết quả `1`, có thể sai nếu chính sách tính tròn lên 2 kg.
+Propose a name or type expressing weight, the unit conversion point, the rounding rule for billable weight, and boundary tests. Note that integer division `1500 / 1000` yields `1`, which may be wrong if policy rounds up to 2 kg.
 
-### Tình huống B: giảm giá với nhiều loại tiền
+### Scenario B: Multi-Currency Discount
 
-Một đơn có `amount = 100` và `currency = "USD"`; một voucher ghi `discount = 50` nhưng thiếu loại tiền.
+An order has `amount = 100` and `currency = "USD"`; a voucher lists `discount = 50` without a currency.
 
-Hãy xác định ràng buộc cần có trước khi trừ, cách biểu diễn loại tiền, xử lý sai khác currency và quy tắc làm tròn. Không nên trừ 50 một cách mù quáng hoặc mặc định voucher cùng loại tiền.
+Identify the constraints required before subtracting, how to represent currency, how to handle currency mismatches, and rounding rules. Do not blindly subtract 50 or assume the voucher shares the order's currency.
 
-### Tình huống C: cập nhật trạng thái đơn
+### Scenario C: Order Status Update
 
-DTO lưu ba cờ `isPaid`, `isCancelled`, `isShipped`. Một bản ghi có cả `isCancelled` và `isShipped` là `true`, trong khi chính sách nói đơn hủy không thể giao.
+A DTO stores three flags: `isPaid`, `isCancelled`, `isShipped`. A record has both `isCancelled` and `isShipped` set to `true`, while policy states a cancelled order cannot be shipped.
 
-Hãy chọn mô hình trạng thái phù hợp, xác định chuyển trạng thái được phép và nơi thực thi ràng buộc nếu có nhiều worker cập nhật đồng thời.
+Choose an appropriate state model, define allowed transitions, and decide where to enforce the constraint if multiple workers update concurrently.
 
-### Tình huống D: thời hạn khuyến mãi
+### Scenario D: Promotion Expiration
 
-Khuyến mãi có hiệu lực đến **hết ngày 31/12** theo giờ của từng thị trường. Hệ thống đang lưu `expiresAt = "2026-12-31"` rồi so sánh trực tiếp với timestamp UTC.
+A promotion is valid through **the end of December 31** in each market's local time. The system stores `expiresAt = "2026-12-31"` and compares it directly against a UTC timestamp.
 
-Hãy xác định những dữ liệu đang thiếu, cách chuyển một ngày lịch sang mốc thời gian theo múi giờ và lý do điều kiện giới hạn trên nên được viết rõ là bao gồm hay loại trừ.
+Identify what data is missing, how to convert a calendar date to a timestamp in a time zone, and why the upper bound condition should be written explicitly as inclusive or exclusive.
 
-### Tình huống E: tìm khách hàng không thấy kết quả
+### Scenario E: Customer Lookup Not Found
 
-Hàm trả `customerLevel = -1` khi không tìm thấy, `0` khi khách mới và số dương cho khách thân thiết. Nhóm khác muốn thêm trạng thái “không được phép xem”.
+A function returns `customerLevel = -1` when not found, `0` for new customers, and positive numbers for loyal customers. Another team wants to add a "not permitted to view" status.
 
-Hãy chọn một kiểu kết quả phân biệt không tìm thấy, không được phép và cấp độ 0 hợp lệ; giải thích tại sao một con số sentinel không đủ.
+Choose a result type distinguishing not found, unauthorized, and valid level 0; explain why a sentinel number is insufficient.
 
-Với mỗi tình huống, hãy trả lời bằng ba bước: **giá trị là gì**, **đơn vị và miền hợp lệ là gì**, **nơi nào chịu trách nhiệm giữ quy tắc đúng**.
+For each scenario, answer in three steps: **what the value is**, **what the unit and valid domain are**, and **where responsibility lies for keeping the rule true**.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Kiểu dữ liệu, đơn vị và ràng buộc miền giá trị là một phần của thiết kế, không chỉ là chi tiết khai báo biến.
+Data types, units, and domain constraints are part of design, not merely variable declaration details.
 
-- Kiểu nguyên thủy mô tả cách lưu; kiểu miền giúp diễn đạt ý nghĩa và ràng buộc quan trọng.
-- Hai giá trị cùng là `long` có thể mang đơn vị và ngữ nghĩa hoàn toàn khác; làm rõ đơn vị trước khi tính.
-- Dùng `Duration`, `Instant`, `LocalDate`, `Currency`, `BigDecimal` hoặc kiểu miền khi chúng khớp bài toán.
-- Đặt các bất biến chắc chắn ở điểm tạo và thay đổi dữ liệu, nhưng để quy tắc phụ thuộc bối cảnh ở nơi có đủ thông tin.
-- Dùng `enum` hoặc các kiểu kết quả có tên để tránh trạng thái mơ hồ và những tổ hợp boolean vô nghĩa.
-- Bảo vệ dữ liệu mutable, ranh giới nhập và quy tắc lưu trữ; đối tượng hợp lệ không thay thế kiểm soát đồng thời.
-- Giữ khả năng đọc và thay đổi bằng cách chọn mức mô hình hóa tương xứng với rủi ro, không tạo kiểu chỉ vì có thể.
+- Primitive types describe storage; domain types express meaning and important constraints.
+- Two `long` values can carry completely different units and semantics; clarify units before computing.
+- Use `Duration`, `Instant`, `LocalDate`, `Currency`, `BigDecimal`, or domain types when they fit the problem.
+- Place inherent invariants at data creation and mutation points, while keeping context-dependent rules where enough information exists.
+- Use `enum` or named result types to avoid ambiguous states and meaningless boolean combinations.
+- Protect mutable data, ingestion boundaries, and storage rules; valid objects do not replace concurrency control.
+- Maintain readability and modifiability by choosing a modeling depth proportional to risk, not creating types just because you can.
 
-Khi tên, kiểu, đơn vị và ràng buộc cùng diễn đạt đúng khái niệm nghiệp vụ, người đọc ít phải đoán hơn, trình biên dịch và validation bắt được nhiều sai sót hơn, và thay đổi mã dễ được kiểm chứng hơn.
-
+When names, types, units, and constraints jointly express the right business concepts, readers have to guess less, the compiler and validation catch more mistakes, and code changes become easier to verify.

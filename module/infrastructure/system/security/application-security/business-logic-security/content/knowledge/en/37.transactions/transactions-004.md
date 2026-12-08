@@ -1,116 +1,116 @@
 # Rollback semantics
 
-## 1. Rollback có ý nghĩa gì đối với bảo mật nghiệp vụ?
+## 1. What does rollback mean for business security?
 
-Rollback là việc hủy các thay đổi chưa commit trong phạm vi một transaction, hoặc hủy một phần thay đổi kể từ savepoint nếu hệ quản trị hỗ trợ. Đối với dữ liệu transactional thuộc phạm vi đó, mục tiêu là không để một thao tác thất bại lưu lại các thay đổi một phần trái với hợp đồng nghiệp vụ.
+Rollback is the cancellation of uncommitted changes within the scope of a transaction, or the cancellation of a portion of changes back to a savepoint if supported by the DBMS. For transactional data within that scope, the goal is to prevent a failed operation from leaving behind partial changes that violate the business contract.
 
-Ví dụ, xác nhận hoàn tiền có thể gồm cập nhật tổng tiền đã hoàn, tạo giao dịch hoàn tiền, tiêu thụ bằng chứng xác nhận và lưu kết quả idempotency. Nếu bước tạo giao dịch thất bại, hệ thống không được giữ lại tổng tiền đã hoàn tăng lên hoặc một response thành công không có giao dịch tương ứng.
+For example, confirming a refund may include updating the total refunded amount, creating a refund transaction, consuming confirmation evidence, and storing an idempotency result. If creating the transaction fails, the system must not retain the incremented total refunded amount or return a success response without a corresponding transaction.
 
-Trong bảo mật logic nghiệp vụ, rollback giúp bảo vệ các bất biến như:
+In business logic security, rollback helps protect invariants such as:
 
-- Không có giao dịch chỉ ghi nợ mà không ghi có khi hai thay đổi phải nguyên tử.
-- Không báo hoàn tiền thành công nếu dữ liệu tài chính cần thiết chưa được lưu đầy đủ.
-- Không tiêu thụ quyền thực thi theo một mô hình rồi vô tình mở lại tác dụng đã xảy ra ở nơi khác.
-- Không để nhánh lỗi bỏ qua phê duyệt, quyền theo đối tượng hoặc giới hạn số tiền.
-- Không biến retry sau lỗi thành một lần thực thi mới không được kiểm soát.
+- No debit-only transaction without a credit when both changes must be atomic.
+- No reporting a refund succeeded if required financial data was not persisted completely.
+- No consuming execution authorization under one model while accidentally leaving an effect alive elsewhere.
+- No allowing error branches to bypass approvals, object-level permissions, or amount limits.
+- No turning post-error retries into uncontrolled new executions.
 
-Tuy nhiên, rollback chỉ có hiệu lực trong ranh giới mà transaction thực sự quản lý. Nó không phải một nút hoàn tác cho mọi hành động mà method Java đã thực hiện.
+However, rollback only takes effect within the boundary that the transaction genuinely manages. It is not an undo button for every action a Java method has performed.
 
-## 2. Định nghĩa chính xác phạm vi được hoàn tác
+## 2. Defining the exact scope that gets undone
 
-Một database transaction thường quản lý những thay đổi được thực hiện qua connection hoặc ngữ cảnh transaction tham gia vào nó, trên các đối tượng có hỗ trợ transaction của hệ quản trị đó.
+A database transaction typically manages changes executed through the connection or transaction context participating in it, on transactional objects supported by that DBMS.
 
 ```text
 BEGIN
-  UPDATE dữ liệu A
-  INSERT dữ liệu B
-  DELETE dữ liệu C
+  UPDATE data A
+  INSERT data B
+  DELETE data C
 ROLLBACK
 ```
 
-Nếu cả ba thay đổi thuộc cùng transaction và chưa commit, rollback hủy chúng theo bảo đảm của database. Nếu thao tác B chạy bằng connection khác đã tự commit, rollback ở connection A không hủy được B.
+If all three changes belong to the same transaction and have not committed, rollback cancels them per the database's guarantees. If operation B ran on a different connection that auto-committed, rolling back connection A cannot undo B.
 
-| Thay đổi hoặc tác dụng | Rollback database có tự hoàn tác không? |
+| Change or effect | Does database rollback undo it automatically? |
 |---|---|
-| Cập nhật bảng transactional trong cùng transaction chưa commit | Có, theo bảo đảm của hệ quản trị |
-| Thay đổi đã commit ở transaction trước | Không |
-| Thay đổi của transaction độc lập trên connection khác | Không |
-| Gọi API thanh toán bên ngoài | Không |
-| Email hoặc thông điệp đã gửi qua kênh không tham gia transaction | Không |
-| File hoặc đối tượng đã ghi vào kho riêng | Không |
-| Biến Java, cache cục bộ hoặc object đã bị thay đổi | Không tự khôi phục |
-| Số đã cấp từ sequence hoặc cơ chế sinh ID | Không mặc định được thu hồi; phụ thuộc cơ chế cụ thể |
-| DDL và tài nguyên đặc thù | Phải kiểm tra ngữ nghĩa của hệ quản trị, không suy rộng từ DML |
+| Updates to transactional tables in the same uncommitted transaction | Yes, per DBMS guarantees |
+| Changes committed in a previous transaction | No |
+| Changes from an independent transaction on another connection | No |
+| External payment API calls | No |
+| Emails or messages sent over a non-transactional channel | No |
+| Files or objects written to an external store | No |
+| Java variables, local caches, or mutated objects | Not automatically restored |
+| Numbers allocated from a sequence or ID generator | Not reverted by default; depends on specific mechanism |
+| DDL and specialized resources | Must check DBMS semantics, do not generalize from DML |
 
-Một khoảng trống trong dãy ID không chứng minh mất dữ liệu. Ví dụ, PostgreSQL sequence có thể đã cấp một số rồi transaction dùng số đó rollback. Không dùng giả định “ID phải liên tục” làm bất biến tài chính hoặc căn cứ kết luận transaction đã commit.
+A gap in an ID sequence does not prove lost data. For instance, a PostgreSQL sequence may allocate a number and the transaction using it then rolls back. Do not treat "IDs must be contiguous" as a financial invariant or proof that a transaction committed.
 
-Các ví dụ SQL trong bài minh họa dữ liệu transactional. Với nhiều database, nhiều dịch vụ hoặc tài nguyên khác loại, cần một thiết kế phối hợp riêng; không giả định chúng tham gia cùng transaction chỉ vì được gọi từ một method.
+SQL examples in this lesson illustrate transactional data. Across multiple databases, multiple services, or heterogeneous resources, a dedicated coordination design is needed; do not assume they share the same transaction simply because they are called from one method.
 
-## 3. Rollback khác với isolation và kiểm tra quyền
+## 3. Rollback differs from isolation and authorization checks
 
-Rollback bảo vệ việc hủy thay đổi trong một transaction thất bại. Nó không tự bảo đảm rằng một transaction được phép commit đã đưa ra quyết định đúng trong điều kiện đồng thời.
+Rollback protects the cancellation of changes inside a failed transaction. It does not guarantee that a transaction allowed to commit made a valid decision under concurrency.
 
-Ví dụ hai request cùng đọc “đã hoàn 0 trên tổng 150.000”, mỗi request quyết định hoàn 100.000 rồi đều commit. Không có exception để kích hoạt rollback, nhưng tổng tiền hoàn có thể vượt giới hạn nếu thiết kế đồng bộ sai.
+For example, two requests both read "0 refunded out of 150,000 total", each decides to refund 100,000, and both commit. No exception occurs to trigger rollback, yet total refunded funds can exceed the limit if concurrency control is wrong.
 
-Cần phối hợp với khóa, cập nhật có điều kiện, ràng buộc dữ liệu hoặc isolation phù hợp. Tương tự, transaction có thể nguyên tử nhưng vẫn thực hiện một hành động trái quyền nếu không kiểm tra quyền theo đối tượng.
+You must coordinate with locks, conditional updates, data constraints, or suitable isolation. Likewise, a transaction can be atomic yet still perform an unauthorized action if object-level authorization is omitted.
 
 ```text
-Atomicity:    các thay đổi thuộc một đơn vị có cùng commit hay bị hủy không?
-Isolation:   các transaction đồng thời quan sát và ảnh hưởng nhau thế nào?
-Authorization: người gọi có được phép thực hiện thay đổi đó không?
-Invariants:  trạng thái kết quả có thỏa quy tắc nghiệp vụ không?
+Atomicity:     do changes in a unit commit together or abort together?
+Isolation:     how do concurrent transactions observe and affect each other?
+Authorization: is the caller permitted to perform that change?
+Invariants:    does the resulting state satisfy business rules?
 ```
 
-Một thiết kế bảo mật cần trả lời cả bốn câu hỏi. Không dùng việc “có transaction” thay cho kiểm tra giá, phê duyệt, đối tượng sở hữu hoặc trạng thái hợp lệ.
+A secure design must answer all four questions. Never use "having a transaction" as a substitute for checking prices, approvals, object ownership, or valid states.
 
-## 4. Vòng đời transaction và ý nghĩa của từng điểm lỗi
+## 4. Transaction lifecycle and the meaning of each failure point
 
 ```mermaid
 flowchart TD
-    A[Bắt đầu transaction] --> B[Kiểm tra và thay đổi dữ liệu]
-    B --> C{Có cần hủy không?}
-    C -->|Có| D[Rollback]
-    C -->|Không| E[Gửi COMMIT]
-    E --> F{Nhận được xác nhận?}
-    F -->|Commit thành công| G[Kết quả đã bền vững]
-    F -->|Database xác nhận hủy| D
-    F -->|Mất kết nối, chưa rõ| H[Tra cứu và đối soát]
+    A[Start transaction] --> B[Verify and modify data]
+    B --> C{Need to abort?}
+    C -->|Yes| D[Rollback]
+    C -->|No| E[Send COMMIT]
+    E --> F{Acknowledgment received?}
+    F -->|Commit succeeded| G[Result is durable]
+    F -->|Database confirms abort| D
+    F -->|Connection lost, unknown| H[Look up and reconcile]
 ```
 
-### 4.1. Trước khi gửi commit
+### 4.1. Before sending commit
 
-Nếu transaction được hủy và toàn bộ tác dụng cần xét nằm bên trong nó, các thay đổi đó không trở thành một kết quả đã commit. Có thể cân nhắc thực hiện lại sau khi transaction cũ kết thúc, nhưng lần thử mới vẫn phải kiểm tra quyền, trạng thái và giới hạn nghiệp vụ hiện tại.
+If the transaction is aborted and all relevant effects lie inside it, those changes do not become a committed outcome. Retrying after the old transaction finishes may be considered, but the new attempt must re-check current permissions, approvals, states, and business limits.
 
-Nếu process chết trong lúc transaction còn mở, database sẽ xử lý transaction chưa kết thúc khi phát hiện connection mất theo cơ chế của nó. Không mặc định khóa được giải phóng ngay lập tức chỉ vì client đã timeout; transaction có thể còn tồn tại một thời gian.
+If a process crashes while a transaction is open, the database handles the unfinished transaction upon detecting the lost connection per its mechanism. Do not assume locks are released instantaneously just because the client timed out; the transaction may still linger for a while.
 
-### 4.2. Sau khi commit thành công
+### 4.2. After a successful commit
 
-Rollback không hủy ngược lại các thay đổi đã commit. Gọi `rollback()` sau đó có thể không làm gì đối với transaction cũ hoặc tác động đến một transaction khác theo trạng thái connection, nhưng không phải bằng chứng giao dịch trước đã được hoàn tác.
+Rollback does not retroactively undo committed changes. Calling `rollback()` afterward may do nothing to the old transaction or affect another transaction depending on connection state, yet it is never proof the earlier transaction was undone.
 
-Nếu cần thay đổi kết quả đã commit, phải dùng một nghiệp vụ mới, có điều kiện và dấu vết riêng, chẳng hạn hủy đơn hoặc tạo giao dịch bù.
+If a committed result needs changing, a new business operation with its own conditions and audit trail is required, such as canceling an order or creating a compensating transaction.
 
-### 4.3. Khi kết quả commit chưa xác định
+### 4.3. When the commit outcome is uncertain
 
-Ứng dụng gửi `COMMIT`, database có thể đã commit, nhưng xác nhận bị mất trên đường truyền. Một exception ở ứng dụng không đủ để kết luận dữ liệu chưa thay đổi.
+The application sends `COMMIT`, the database may have committed, yet the confirmation is lost in transit. An application-side exception is insufficient to conclude data was unchanged.
 
-Trong trường hợp này, phải tra cứu bằng định danh operation hoặc idempotency key ổn định trên nguồn có thẩm quyền. Nếu chưa thể phân biệt đã commit với chưa commit, giữ trạng thái chưa xác định và đối soát; không tạo một lệnh mới bằng key khác.
+In this case, look up by a stable operation identifier or idempotency key on an authoritative source. If committed versus uncommitted cannot yet be distinguished, keep the state uncertain and reconcile; never issue a new command with a different key.
 
-Ngay cả một lời gọi rollback tiếp theo không báo lỗi cũng không tự chứng minh commit trước đó chưa xảy ra. Phải phân biệt kết quả transaction gốc với trạng thái hiện tại của connection.
+Even a subsequent `rollback()` call returning without error does not prove the prior commit never happened. You must distinguish the original transaction's outcome from the current state of the connection.
 
-## 5. Ví dụ hoàn tiền: đơn vị nào cần cùng commit?
+## 5. Refund example: which unit must commit together?
 
-Giả sử một ý định hoàn tiền đã được phê duyệt và có số tiền hợp lệ. Thao tác xác nhận cần thực hiện:
+Suppose a refund intent is approved and has a valid amount. The confirmation operation needs to:
 
-1. Nhận quyền xử lý cùng một ý định hoặc request.
-2. Kiểm tra quyền theo đối tượng, phiên bản ý định và phê duyệt.
-3. Tiêu thụ bằng chứng xác nhận theo chính sách.
-4. Tăng tổng tiền đã hoàn mà không vượt tổng tiền được phép.
-5. Tạo giao dịch hoàn tiền có định danh ổn định.
-6. Chuyển trạng thái ý định và lưu kết quả để retry tra cứu.
+1. Claim handling rights for the same intent or request.
+2. Check object-level permissions, intent version, and approval.
+3. Consume confirmation evidence per policy.
+4. Increment the refunded total without exceeding the allowed total.
+5. Create a refund transaction with a stable identifier.
+6. Transition the intent state and save the result for retry lookups.
 
-Nếu các dữ liệu trên nằm trong một database và hợp đồng yêu cầu nguyên tử, chúng cần nằm trong cùng transaction. Khi bước 5 thất bại, không được giữ riêng bước 3 hoặc 4 đã commit ở một transaction khác rồi vẫn mô tả thao tác là nguyên tử.
+If these data items reside in one database and the contract requires atomicity, they belong in the same transaction. When step 5 fails, steps 3 or 4 must not remain committed in another transaction while still describing the operation as atomic.
 
-Ví dụ cập nhật có điều kiện:
+Example conditional update:
 
 ```sql
 UPDATE order_refund_totals
@@ -121,34 +121,34 @@ WHERE tenant_id = :tenant_id
   AND refunded_minor <= paid_minor - :amount_minor;
 ```
 
-Ví dụ giả định các giá trị tiền nằm trong miền số nguyên phù hợp và các cột được ràng buộc không âm. Ứng dụng phải yêu cầu đúng một dòng cập nhật. Không có dòng nào cập nhật nghĩa là không được tiếp tục tạo một giao dịch thành công trong luồng này.
+The example assumes monetary values are within a valid integer range and columns have non-negative constraints. The application must require exactly one updated row. Zero updated rows means it must not proceed to create a successful transaction in this flow.
 
-Trong PostgreSQL ở `READ COMMITTED`, cập nhật đồng thời trên cùng dòng sẽ được đồng bộ và điều kiện được kiểm tra lại trên phiên bản dòng thích hợp sau khi chờ. Tuy nhiên, quy tắc nhiều dòng hoặc nhiều đối tượng vẫn cần phân tích riêng; không suy ra một câu cập nhật này bảo vệ mọi bất biến của hệ thống.
+In PostgreSQL under `READ COMMITTED`, concurrent updates on the same row are serialized and the condition is re-evaluated against the appropriate row version after waiting. However, multi-row or multi-object rules still need separate analysis; do not infer that this single update statement protects every invariant in the system.
 
-Sau cập nhật, nếu insert giao dịch hoặc lưu trạng thái thất bại, rollback transaction chung sẽ hủy thay đổi tổng tiền. Nếu cùng operation đã tồn tại, cần xử lý đúng ràng buộc duy nhất và luồng idempotency; không coi mọi lỗi duplicate đều là thành công.
+After the update, if inserting the transaction or saving state fails, rolling back the shared transaction cancels the total change. If the same operation already exists, handle the unique constraint and idempotency flow properly; do not treat every duplicate error as success.
 
-## 6. Exception trong Java không đồng nghĩa với rollback
+## 6. An exception in Java does not equal rollback
 
-Một exception là sự kiện điều khiển luồng trong chương trình. Nó chỉ dẫn tới rollback nếu transaction manager hoặc mã ứng dụng thực sự yêu cầu hủy transaction theo quy tắc đã cấu hình.
+An exception is a control-flow event in the program. It only leads to rollback if the transaction manager or application code actually requests aborting the transaction per configured rules.
 
-### 6.1. JDBC và autocommit
+### 6.1. JDBC and autocommit
 
-Connection JDBC thường mặc định ở chế độ autocommit khi mới được tạo. Connection pool có thể đặt lại hoặc cấu hình khác; cần biết trạng thái thực tế thay vì giả định.
+JDBC connections often default to autocommit mode when newly created. Connection pools may reset or configure this differently; verify actual state rather than assuming.
 
-Nếu autocommit đang bật, mỗi statement có thể hoàn tất như một transaction riêng theo ngữ nghĩa JDBC và driver. Method chạy ba câu SQL rồi ném exception ở câu thứ ba không có nghĩa hai câu đầu cùng rollback.
+If autocommit is enabled, each statement can complete as a separate transaction per JDBC and driver semantics. A method executing three SQL statements and throwing an exception on the third does not mean the first two roll back together.
 
 ```text
 autocommit = true
-UPDATE tổng tiền     → có thể đã commit riêng
-INSERT giao dịch     → lỗi
-throw exception      → không hoàn tác UPDATE đã commit
+UPDATE totals        -> may have committed independently
+INSERT transaction   -> fails
+throw exception      -> does not undo the committed UPDATE
 ```
 
-Với transaction do ứng dụng tự quản lý, phải tắt autocommit trước khi bắt đầu đơn vị nghiệp vụ, dùng đúng connection cho các câu lệnh tham gia và quản lý commit/rollback rõ ràng.
+For application-managed transactions, turn off autocommit before starting the business unit, use the same connection for participating statements, and manage commit/rollback explicitly.
 
-### 6.2. Mẫu phân tách lỗi trước commit và lỗi commit
+### 6.2. Pattern separating pre-commit errors and commit errors
 
-Mã giả Java sau nhấn mạnh hai loại kết quả khác nhau:
+The Java pseudocode below highlights two different outcome types:
 
 ```java
 RefundResult executeRefund(OperationId operationId, Command command) {
@@ -183,23 +183,23 @@ RefundResult executeRefund(OperationId operationId, Command command) {
 }
 ```
 
-Đây là mã giả, không phải một transaction utility đầy đủ. Việc lấy connection, xử lý lỗi khi cấu hình, phân loại lỗi database, đóng/trả connection và exception khi cleanup cần được triển khai theo driver, pool và framework đang dùng.
+This is pseudocode, not a complete transaction utility. Acquiring connections, handling setup errors, classifying database errors, closing/returning connections, and cleanup exceptions must be implemented according to the driver, pool, and framework in use.
 
-Các điểm cần giữ là:
+Points to preserve:
 
-- Lỗi nghiệp vụ trước commit phải làm hủy toàn bộ đơn vị cần nguyên tử.
-- Nếu rollback cũng lỗi, không che mất nguyên nhân ban đầu; giữ nguyên nhân phụ và ghi nhận việc cleanup chưa được xác nhận.
-- Lỗi commit cần được phân loại theo bằng chứng; ví dụ này đưa vào nhánh cần xác định kết quả thay vì khẳng định rollback.
-- Nếu lỗi trả connection xảy ra sau commit đã xác nhận, không được suy ra nghiệp vụ thất bại và chạy lại mù quáng.
-- Không phát response thành công trước khi commit được xác nhận.
+- Business errors before commit must abort the entire unit requiring atomicity.
+- If rollback also errors, do not mask the original cause; preserve the secondary cause and record that cleanup was unconfirmed.
+- Commit errors must be classified by evidence; this example routes into an outcome-resolution branch rather than asserting rollback.
+- If a connection-release error occurs after a confirmed commit, never infer business failure and blindly re-run.
+- Do not emit a success response before commit is confirmed.
 
-Khi commit thất bại vì một nguyên nhân database xác nhận transaction đã bị hủy, có thể có kết luận mạnh hơn trường hợp mất kết nối. Không phải mọi exception từ `commit()` đều mang cùng mức độ chưa chắc chắn.
+When commit fails due to a database reason confirming the transaction was aborted, a stronger conclusion can be drawn than in a connection-loss case. Not every exception from `commit()` carries the same level of uncertainty.
 
-## 7. Quy tắc rollback trong Spring cần được hiểu rõ
+## 7. Rollback rules in Spring must be clearly understood
 
-Trong mô hình Spring transaction khai báo thông dụng, mặc định rollback thường áp dụng với `RuntimeException` và `Error`, còn checked exception không mặc nhiên có cùng quy tắc. Cấu hình ứng dụng, annotation và transaction manager có thể thay đổi hành vi này.
+In common declarative Spring transaction models, default rollback typically applies to `RuntimeException` and `Error`, whereas checked exceptions do not carry the same default rule. Application configuration, annotations, and transaction managers can alter this behavior.
 
-Vì vậy, nếu lỗi nghiệp vụ được biểu diễn bằng checked exception mà cần hủy toàn bộ thay đổi, phải cấu hình phù hợp và kiểm tra hành vi thực tế. Ví dụ minh họa một quy tắc có chủ đích:
+Therefore, if a business error is represented by a checked exception that needs to cancel all changes, configure it appropriately and verify real behavior. Example illustrating an intentional rule:
 
 ```java
 @Transactional(rollbackFor = RefundValidationException.class)
@@ -209,11 +209,11 @@ public RefundResult confirmRefund(RefundCommand command)
 }
 ```
 
-Không thêm hoặc loại trừ rollback chỉ để tránh báo lỗi mà chưa xác định dữ liệu nào sẽ còn được commit. Một `noRollbackFor` không làm thay đổi nghiệp vụ trở nên an toàn; nó cho phép transaction tiếp tục theo cấu hình và điều kiện thực tế.
+Do not add or exclude rollback rules just to silence errors without determining what data will remain committed. A `noRollbackFor` does not make a business change safe; it allows the transaction to proceed according to actual configuration and conditions.
 
-### 7.1. Bắt lỗi rồi trả về bình thường
+### 7.1. Catching errors and returning normally
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ```java
 @Transactional
@@ -228,40 +228,40 @@ public ApiResponse confirmRefund(Command command) {
 }
 ```
 
-Nếu exception bị bắt trước khi transaction interceptor thấy nó và transaction chưa bị đánh dấu rollback-only, method có thể trả về bình thường rồi commit thay đổi trước đó. Client nhận response lỗi nhưng dữ liệu đã bị thay đổi một phần.
+If the exception is caught before the transaction interceptor sees it and the transaction has not been marked rollback-only, the method can return normally and commit the earlier change. The client receives an error response while data was partially mutated.
 
-Nếu lỗi đến từ database hoặc một interceptor bên trong đã đánh dấu rollback-only, kết quả lại có thể là rollback khi kết thúc. Không dựa vào một trong hai khả năng theo cảm tính. Cần thiết kế rõ: ném lỗi phù hợp ra ranh giới transaction, đánh dấu rollback-only bằng cơ chế framework khi cần, hoặc biểu diễn từ chối nghiệp vụ trước khi thực hiện các thay đổi phải hủy.
+If the error originated from the database or an inner interceptor already marked rollback-only, the result may instead roll back at completion. Do not rely on either possibility by guesswork. Design explicitly: throw an appropriate error across the transaction boundary, mark rollback-only via the framework mechanism when needed, or express business rejections before making changes that must be undone.
 
-### 7.2. Annotation phải thật sự được áp dụng
+### 7.2. Annotations must genuinely take effect
 
-Trong cấu hình dựa trên proxy, lời gọi nội bộ từ một method sang method khác trên cùng object thường không đi qua proxy như một lời gọi bên ngoài. Nếu thiết kế phụ thuộc vào annotation ở method được gọi nội bộ, transaction có thể không được tạo hoặc propagation không được áp dụng như mong đợi.
+In proxy-based configurations, an internal call from one method to another on the same object usually does not pass through the proxy like an external call. If the design relies on an annotation on the internally called method, the transaction may not be created or propagation may not apply as expected.
 
-Cần xác định đường gọi thực tế và ranh giới transaction hiệu lực. Một method có `@Transactional` trong mã nguồn chưa đủ chứng minh các thao tác database đang ở đúng transaction.
+Determine the actual call path and effective transaction boundary. Having `@Transactional` on a method in source code is not sufficient proof that database operations run in the right transaction.
 
-Transaction cũng không tự đi theo một tác vụ bất đồng bộ chỉ vì tác vụ được tạo bên trong method đang có transaction. Thread hoặc tác vụ mới cần có ranh giới và cơ chế truyền thông tin phù hợp; không chia sẻ connection tùy tiện giữa các thread.
+Transactions also do not follow an asynchronous task just because the task was spawned inside a transactional method. A new thread or task needs its own boundary and context-passing mechanism; never share connections arbitrarily across threads.
 
-## 8. Rollback-only và transaction tham gia chung
+## 8. Rollback-only and participating in a shared transaction
 
-Với propagation kiểu tham gia transaction hiện có, nhiều method có thể cùng thuộc một transaction vật lý. Một method bên trong đánh dấu rollback-only có thể khiến toàn bộ transaction bị hủy khi method ngoài kết thúc.
+With propagation modes that join an existing transaction, multiple methods can share a single physical transaction. An inner method marking rollback-only can cause the entire transaction to abort when the outer method completes.
 
 ```text
-Outer bắt đầu transaction
-  Inner tham gia cùng transaction
-  Inner gặp lỗi và đánh dấu rollback-only
-  Outer bắt exception và tiếp tục
-Outer yêu cầu commit
-  → transaction không còn được phép commit
+Outer starts transaction
+  Inner joins the same transaction
+  Inner encounters error and marks rollback-only
+  Outer catches exception and continues
+Outer requests commit
+  -> transaction is no longer allowed to commit
 ```
 
-Bắt exception không xóa trạng thái rollback-only. Trong một số luồng Spring, outer có thể gặp `UnexpectedRollbackException` ở thời điểm kết thúc. Điều cần hiểu là method ngoài trả về bình thường chưa đồng nghĩa dữ liệu đã commit.
+Catching the exception does not clear the rollback-only status. In some Spring flows, the outer method may hit an `UnexpectedRollbackException` upon completion. The key takeaway is that an outer method returning normally does not automatically mean data committed.
 
-Không cố lưu response thành công trong bộ nhớ hoặc gửi sự kiện ra ngoài sau khi biết transaction chung đã bị đánh dấu hủy. Nếu cần ghi log sự cố, tách rõ log quan sát với dữ liệu nghiệp vụ và không tuyên bố thành công trước khi transaction kết thúc.
+Do not cache a success response in memory or emit external events after knowing the shared transaction was marked for abort. If an incident needs logging, separate operational observability logs from business data and never declare success before the transaction finishes.
 
-Không mặc định mỗi method `@Transactional` là một transaction độc lập. Phải kiểm tra propagation, transaction manager và connection thực tế.
+Never assume every `@Transactional` method is an independent transaction. You must check propagation, transaction manager, and actual connection behavior.
 
-## 9. Savepoint: hoàn tác một phần có điều kiện
+## 9. Savepoint: conditional partial undo
 
-Savepoint đánh dấu một vị trí trong transaction. Khi rollback về savepoint, database hủy những thay đổi thuộc phạm vi được hỗ trợ sau vị trí đó, còn transaction bên ngoài có thể tiếp tục nếu lỗi và hệ quản trị cho phép.
+A savepoint marks a position inside a transaction. When rolling back to a savepoint, the database discards supported changes made after that position, while the outer transaction can continue if the error and DBMS allow it.
 
 ```sql
 BEGIN;
@@ -271,14 +271,14 @@ VALUES (:batch_id, 'PROCESSING');
 
 SAVEPOINT before_optional_note;
 
--- Thực hiện một phần việc được phép thất bại độc lập.
+-- Perform a piece of work allowed to fail independently.
 INSERT INTO optional_import_notes (batch_id, note)
 VALUES (:batch_id, :note);
 
--- Nhánh xử lý khi phần việc đó thất bại:
+-- Branch handling when that piece fails:
 ROLLBACK TO SAVEPOINT before_optional_note;
 
--- Các thay đổi hợp lệ khác của transaction vẫn có thể được thực hiện.
+-- Other valid changes in the transaction can still proceed.
 UPDATE import_batches
 SET state = 'READY'
 WHERE batch_id = :batch_id;
@@ -286,253 +286,253 @@ WHERE batch_id = :batch_id;
 COMMIT;
 ```
 
-Đây là minh họa cho một nhánh điều khiển: ứng dụng chỉ chạy rollback về savepoint khi cần. Không phải một script bắt buộc luôn hủy việc insert ghi chú.
+This illustrates a control branch: the application only rolls back to the savepoint when needed. It is not a script mandating that note insertion always be discarded.
 
-Savepoint chỉ phù hợp khi hợp đồng nghiệp vụ cho phép bỏ phần đó mà vẫn commit phần còn lại. Không dùng savepoint để bỏ qua lỗi kiểm tra phê duyệt, lỗi ghi sổ tài chính bắt buộc hoặc lỗi xác minh quyền rồi vẫn commit phần tác động đến tiền.
+Savepoints are only appropriate when the business contract allows omitting that portion while still committing the rest. Never use a savepoint to bypass failed approval checks, mandatory financial ledger writes, or permission checks and still commit monetary effects.
 
-### 9.1. Savepoint không phải commit trung gian
+### 9.1. A savepoint is not an intermediate commit
 
-Những thay đổi trước savepoint vẫn chưa bền vững độc lập nếu transaction ngoài chưa commit. Rollback toàn bộ transaction sẽ hủy cả chúng.
+Changes before the savepoint are still not independently durable if the outer transaction has not committed. Rolling back the entire transaction discards them as well.
 
-Trong JDBC, savepoint yêu cầu trạng thái transaction phù hợp và sự hỗ trợ của driver/database. Với ORM, rollback về savepoint không mặc nhiên đưa toàn bộ object trong persistence context về đúng trạng thái tương ứng; cần kiểm tra khả năng tích hợp thực tế.
+In JDBC, savepoints require proper transaction state and driver/database support. With an ORM, rolling back to a savepoint does not automatically revert every object in the persistence context to the exact matching state; verify actual integration capabilities.
 
-Một lỗi SQL cũng có thể khiến transaction không còn chạy tiếp bình thường. Ví dụ ở PostgreSQL, sau nhiều loại lỗi statement, phải rollback transaction hoặc rollback về savepoint hợp lệ đã tạo trước lỗi để tiếp tục. Bắt `SQLException` rồi chạy câu tiếp theo mà không xử lý trạng thái transaction có thể thất bại tiếp.
+An SQL error can also prevent a transaction from continuing normally. For instance, in PostgreSQL, after many types of statement errors, you must roll back the transaction or roll back to a valid savepoint created before the error in order to continue. Catching `SQLException` and executing the next statement without handling transaction state can fail again.
 
-Không suy ra mọi lỗi đều phục hồi được bằng savepoint. Lỗi kết nối hoặc sự cố khiến transaction kết thúc cần một quy trình khác.
+Do not assume every error is recoverable via savepoints. Connection failures or incidents terminating the transaction require a different workflow.
 
-## 10. Transaction lồng nhau và transaction độc lập
+## 10. Nested transactions and independent transactions
 
-Hai cách tổ chức thường dễ bị nhầm là một phạm vi lồng dùng savepoint và một transaction độc lập.
+Two organizational approaches often confused are a nested scope using savepoints and an independent transaction.
 
-| Cách tổ chức | Quan hệ với transaction ngoài | Khi outer rollback |
+| Organization | Relationship with outer transaction | When outer rolls back |
 |---|---|---|
-| Tham gia transaction hiện có, ví dụ `REQUIRED` trong ngữ cảnh phù hợp | Cùng transaction vật lý | Thay đổi tham gia cùng bị hủy |
-| Phạm vi lồng bằng savepoint, ví dụ `NESTED` khi được hỗ trợ | Một phần của transaction ngoài | Phần bên trong vẫn bị hủy theo outer |
-| Transaction độc lập, ví dụ `REQUIRES_NEW` khi có hiệu lực | Có commit/rollback riêng | Thay đổi inner đã commit có thể còn tồn tại |
+| Join existing transaction, e.g., `REQUIRED` in appropriate context | Same physical transaction | Participating changes are aborted together |
+| Nested scope via savepoint, e.g., `NESTED` when supported | Part of the outer transaction | Inner changes are still aborted along with outer |
+| Independent transaction, e.g., `REQUIRES_NEW` when effective | Has its own commit/rollback | Already-committed inner changes can remain |
 
-Tên propagation không thay thế việc kiểm tra transaction manager có hỗ trợ ngữ nghĩa đó hay không. Đặc biệt, hỗ trợ savepoint ở JDBC không đồng nghĩa mọi transaction manager hoặc mọi thao tác ORM đều có cùng hành vi lồng nhau.
+Propagation names do not replace checking whether the transaction manager supports those semantics. In particular, JDBC savepoint support does not mean every transaction manager or ORM operation shares identical nested behavior.
 
-### 10.1. Khi nào transaction độc lập gây sai lệch?
-
-```text
-Outer: kiểm tra và xử lý hoàn tiền
-  Inner độc lập: ghi "hoàn tiền thành công" rồi commit
-Outer: lỗi ghi sổ → rollback
-```
-
-Kết quả là tồn tại một bản ghi tuyên bố thành công nhưng không có dữ liệu nghiệp vụ tương ứng. Nếu client hoặc worker dùng bản ghi đó làm nguồn thẩm quyền, hệ thống có thể trả kết quả sai hoặc mất khả năng phục hồi.
-
-Ngược lại, nếu inner độc lập thực sự tạo tác dụng tài chính rồi outer rollback dữ liệu chống lặp, retry có thể gây tác dụng thêm lần nữa.
-
-Không đưa các thay đổi bắt buộc nguyên tử sang transaction độc lập chỉ để chúng “vẫn lưu được khi có lỗi”. Với audit thất bại, có thể cần lưu độc lập, nhưng nội dung phải là “đã nhận yêu cầu” hoặc “đã ghi nhận lỗi” theo bằng chứng, không phải thành công nghiệp vụ chưa commit.
-
-Transaction độc lập còn có thể cần connection bổ sung và bị chặn bởi khóa mà outer đang giữ. Nếu outer chờ inner hoàn tất còn inner chờ dữ liệu bị outer khóa, thiết kế có thể tự gây nghẽn hoặc timeout. Không dùng propagation như một cách tự động giải quyết mọi vấn đề khóa.
-
-## 11. Flush, bộ nhớ và cache không có cùng ngữ nghĩa với commit
-
-### 11.1. Flush không phải commit
-
-Trong ORM, flush có thể đẩy các thay đổi đang chờ thành SQL và làm lỗi ràng buộc xuất hiện sớm. Nếu transaction vẫn chưa commit, những thay đổi transactional đó vẫn có thể bị rollback.
+### 10.1. When do independent transactions cause discrepancies?
 
 ```text
-Sửa entity
-  → flush: SQL được gửi xuống database
-  → transaction vẫn đang mở
-  → rollback: dữ liệu transactional bị hủy
+Outer: check and process refund
+  Independent inner: record "refund succeeded" and commit
+Outer: ledger write fails -> rollback
 ```
 
-Ngược lại, không gọi flush tường minh không có nghĩa database chưa nhận SQL; framework có thể tự flush trước query hoặc lúc commit theo cơ chế của nó.
+The result is a record claiming success without corresponding business data. If a client or worker treats that record as authoritative, the system can return false outcomes or lose recoverability.
 
-### 11.2. Object Java không tự quay về trạng thái cũ
+Conversely, if an independent inner transaction actually produces a financial effect and the outer rolls back the deduplication data, a retry can produce the effect a second time.
+
+Do not move changes requiring atomicity into an independent transaction just so they "still save on error". Failed-attempt audits may need independent storage, but their content must state "request received" or "error recorded" per evidence, not uncommitted business success.
+
+Independent transactions can also require an extra connection and block on locks held by the outer transaction. If outer waits for inner to finish while inner waits on data locked by outer, the design can deadlock itself or time out. Do not treat propagation as an automatic fix for locking issues.
+
+## 11. Flush, memory, and cache do not share commit semantics
+
+### 11.1. Flush is not commit
+
+In an ORM, flushing can push pending changes out as SQL and surface constraint errors early. As long as the transaction has not committed, those transactional changes can still roll back.
+
+```text
+Mutate entity
+  -> flush: SQL sent to database
+  -> transaction still open
+  -> rollback: transactional data discarded
+```
+
+Conversely, not calling flush explicitly does not mean the database hasn't received SQL; the framework may auto-flush before queries or at commit per its mechanism.
+
+### 11.2. Java objects do not automatically revert to old state
 
 ```java
 order.setState(OrderState.REFUNDED);
 entityManager.flush();
-// Một bước bắt buộc phía sau thất bại và transaction rollback.
+// A subsequent mandatory step fails and the transaction rolls back.
 ```
 
-Database có thể trở về trạng thái trước transaction, nhưng một tham chiếu Java đang giữ không nên được giả định đã tự trở về đúng trạng thái đó. Không lấy entity bị ảnh hưởng bởi transaction thất bại làm nguồn quyết định cho lần retry.
+The database may return to pre-transaction state, yet a retained Java reference should not be assumed to have automatically reverted to that exact state. Never use an entity touched by a failed transaction as the decision source for a retry.
 
-Theo vòng đời và cơ chế ORM đang dùng, cần kết thúc ngữ cảnh lỗi, làm sạch hoặc tạo persistence context mới rồi đọc lại dữ liệu cần thiết. Không tái sử dụng session/transaction đã lỗi như thể chỉ cần bắt exception là đủ.
+Per the lifecycle and mechanism of the ORM in use, end the failed context, clear or create a new persistence context, and re-read necessary data. Never reuse a failed session/transaction as if merely catching an exception were enough.
 
-### 11.3. Cache và sự kiện thành công
+### 11.3. Caches and success events
 
-Nếu cập nhật cache thành “đã hoàn tiền” trước commit rồi transaction rollback, cache có thể giữ trạng thái sai. Nếu xóa cache trước commit, một request khác có thể nạp lại dữ liệu cũ và làm cache tiếp tục lỗi sau commit.
+If a cache is updated to "refunded" before commit and the transaction rolls back, the cache can hold stale false state. If the cache is evicted before commit, another request can reload old data and leave the cache stale after commit.
 
-Cần chiến lược nhất quán giữa commit và cache, chẳng hạn invalidation sau commit kèm cơ chế phục hồi phù hợp. Callback sau commit giúp tránh phát thông báo thành công trước commit, nhưng process có thể chết sau commit và trước callback. Khi cần bảo đảm thông báo cuối cùng vẫn được gửi, transactional outbox là một lựa chọn thiết kế.
+A consistent strategy between commit and cache is required, such as post-commit invalidation accompanied by proper recovery mechanisms. Post-commit callbacks help avoid sending success notifications before commit, yet the process can still crash after commit and before the callback. When guaranteed eventual delivery of notifications is required, a transactional outbox is a design option.
 
-Không dùng dữ liệu cache lỗi thời làm căn cứ duy nhất cho quyền theo đối tượng hoặc giới hạn tài chính nếu điều đó có thể phá bất biến.
+Never use stale cache data as the sole basis for object-level permissions or financial limits if doing so could break invariants.
 
-## 12. Tác dụng ngoài database không rollback cùng method
+## 12. Off-database effects do not roll back with the method
 
-Mẫu sau không tạo một đơn vị nguyên tử giữa hai hệ thống:
+The following pattern does not create an atomic unit across two systems:
 
 ```text
 BEGIN database transaction
-  cập nhật trạng thái nội bộ
-  gọi nhà cung cấp hoàn tiền → thành công
-  insert ghi sổ nội bộ → lỗi
+  update internal state
+  call refund provider -> succeeds
+  insert internal ledger -> fails
 ROLLBACK database
 ```
 
-Tiền có thể đã được hoàn ở nhà cung cấp, còn database trở về trạng thái cũ. Nếu request được gửi lại như một ý định mới, tiền có thể bị hoàn thêm lần nữa.
+Funds may already have been refunded at the provider while the database reverts to its old state. If the request is resent as a new intent, money can be refunded a second time.
 
-Giữ transaction database mở trong lúc gọi HTTP không làm API ngoài hệ thống tham gia rollback. Nó còn kéo dài thời gian giữ khóa và sử dụng connection.
+Keeping a database transaction open during an HTTP call does not make an external API participate in rollback. It also prolongs lock retention and connection usage.
 
-### 12.1. Tiếp nhận ý định và transactional outbox
+### 12.1. Intent acceptance and transactional outbox
 
-Một cách tổ chức là:
+One way to organize this:
 
-1. Trong transaction nội bộ, xác minh quyền, phê duyệt và ý định.
-2. Ghi operation cùng outbox event và trạng thái tiếp nhận cần thiết.
-3. Commit rồi trả định danh operation.
-4. Worker gửi lệnh ra ngoài với định danh chống lặp ổn định.
-5. Lưu kết quả hoặc đối soát khi phản hồi bị mất.
+1. Inside the internal transaction, verify permissions, approvals, and intent.
+2. Persist the operation along with an outbox event and necessary acceptance state.
+3. Commit and return the operation identifier.
+4. A worker dispatches the external command with a stable deduplication identifier.
+5. Save the result or reconcile when responses are lost.
 
-Outbox giải quyết khoảng trống giữa commit dữ liệu nội bộ và việc có một ý định phát thông điệp bền vững. Nó không ngăn worker phát lặp khi đã gửi nhưng chưa đánh dấu xong. Phía nhận hoặc consumer vẫn cần cơ chế chống lặp phù hợp.
+Outbox bridges the gap between committing internal data and having a durable message-emission intent. It does not stop a worker from sending duplicates if it crashed after sending but before marking sent. The receiver or consumer still needs appropriate deduplication mechanisms.
 
-Nếu tác dụng bên ngoài chưa rõ kết quả, không rollback logic bằng cách xóa operation rồi gửi lệnh mới. Cần giữ dấu vết và tra cứu bằng định danh ổn định.
+If an external effect's outcome is unknown, do not perform a logical rollback by deleting the operation and sending a new command. Keep the audit trail and query by stable identifier.
 
-### 12.2. Bù là nghiệp vụ mới, không phải rollback database
+### 12.2. Compensation is a new business operation, not database rollback
 
-Nếu một giao dịch đã commit hoặc đã tạo tác dụng ngoài database, muốn đảo ngược cần một thao tác bù có quyền, điều kiện và lịch sử riêng.
+Once a transaction has committed or created an off-database effect, reversing it requires a compensating operation with its own permissions, conditions, and history.
 
-Ví dụ, hủy một khoản thu đã thành công có thể cần tạo giao dịch hoàn tiền. Khoản thu gốc vẫn tồn tại trong lịch sử; không xóa nó để giả vờ chưa từng xảy ra.
+For instance, canceling a successful charge may require creating a refund transaction. The original charge remains in the history; never delete it to pretend it never occurred.
 
-Lệnh bù cũng có thể timeout, bị từ chối hoặc cần phê duyệt. Nó cần idempotency và đối soát riêng. Trong một saga, từng bước và từng lệnh bù phải có trạng thái rõ; không coi mọi bước đã xảy ra đều biến mất khi một bước sau thất bại.
+Compensating commands can also time out, be rejected, or require approval. They need their own idempotency and reconciliation. In a saga, each step and each compensating command must have explicit states; never assume prior steps vanish when a later step fails.
 
-## 13. Rollback, nonce và idempotency
+## 13. Rollback, nonces, and idempotency
 
-### 13.1. Cùng rollback khi tác dụng nằm trong cùng transaction
+### 13.1. Rolling back together when effects share a transaction
 
-Nếu nonce được tiêu thụ để xác nhận một thay đổi nội bộ và chính sách cho phép thử lại khi transaction chưa commit, có thể đặt tiêu thụ nonce, thay đổi nghiệp vụ và kết quả idempotency trong cùng transaction.
+If a nonce is consumed to confirm an internal change and policy permits retrying when the transaction did not commit, nonce consumption, business mutation, and idempotency result can be placed in the same transaction.
 
-Nếu rollback được xác nhận, nonce chưa bị tiêu thụ bền vững, tác dụng nội bộ chưa commit và bản ghi nhận quyền trong transaction đó cũng không còn. Lần sau vẫn phải kiểm tra nonce còn hạn, ý định không thay đổi và quyền còn hợp lệ.
+If rollback is confirmed, the nonce has not been durably consumed, the internal effect was not committed, and the authorization record in that transaction no longer exists. Subsequent attempts must still verify the nonce has not expired, the intent has not changed, and permissions remain valid.
 
-Một giao thức cố ý đốt nonce ở lần thử có chính sách khác. Khi đó phải thiết kế cấp lại và phục hồi, không vừa commit tiêu thụ nonce riêng vừa tuyên bố mọi thứ sẽ quay về khi transaction nghiệp vụ rollback.
+A protocol that intentionally burns a nonce per attempt has a different policy. In that case, design re-issuance and recovery rather than committing nonce consumption separately while claiming everything reverts if the business transaction rolls back.
 
-### 13.2. Không lưu thành công tách khỏi dữ liệu nghiệp vụ
+### 13.2. Never store success separately from business data
 
 ```text
-Transaction A: lưu idempotency = SUCCESS rồi commit
-Transaction B: cập nhật nghiệp vụ rồi rollback
+Transaction A: save idempotency = SUCCESS and commit
+Transaction B: update business data and roll back
 ```
 
-Retry có thể nhận một thành công không tồn tại. Ngược lại, commit nghiệp vụ rồi lỗi trước khi lưu idempotency ở transaction khác có thể khiến retry không nhận ra tác dụng đã xảy ra.
+A retry can receive a non-existent success. Conversely, committing business data and failing before saving idempotency in another transaction can leave retries unable to recognize the effect already occurred.
 
-Khi có thể, ghi kết quả chống lặp và dữ liệu nghiệp vụ trong cùng transaction. Khi không thể, phải có định danh nghiệp vụ ổn định, ràng buộc dữ liệu và quy trình phục hồi có chủ đích.
+Whenever possible, persist deduplication results and business data in the same transaction. When impossible, maintain stable business identifiers, data constraints, and an intentional recovery workflow.
 
-### 13.3. Phân biệt lỗi nghiệp vụ cuối và lỗi cần thử lại
+### 13.3. Distinguishing final business errors from retryable errors
 
-Một từ chối nghiệp vụ không nhất thiết phải ném exception rồi xóa mọi dấu vết. Hệ thống có thể chủ động lưu kết quả từ chối theo hợp đồng idempotency, với điều kiện không commit những thay đổi trái bất biến.
+A business rejection does not necessarily have to throw an exception and erase all traces. The system may intentionally store a rejection outcome per the idempotency contract, provided no invariant-violating changes are committed.
 
-Ví dụ, lệnh bị từ chối vì chưa đủ phê duyệt có thể lưu một kết quả cuối cho ý định đó nếu API công bố như vậy. Khi phê duyệt thay đổi và client muốn một ý định mới, cần một luồng đúng quy tắc; không tự sửa kết quả cũ thành thành công.
+For example, a command rejected due to insufficient approvals can store a final outcome for that intent if the API specifies so. When approvals change and the client wants a new intent, follow proper workflow rules; do not mutate the old result into success.
 
-Lỗi hạ tầng với rollback chắc chắn và kết quả commit chưa rõ lại có chính sách khác. Không dùng một field `FAILED` chung để cho mọi trường hợp thực thi lại.
+Infrastructure failures with confirmed rollback versus uncertain commit outcomes follow different policies. Never use a single generic `FAILED` field to permit re-execution across all cases.
 
-## 14. Retry sau rollback: điều kiện nào mới an toàn?
+## 14. Retrying after rollback: under what conditions is it safe?
 
-Retry không phải hệ quả tự động của việc bắt được exception. Trước khi chạy lại, cần xác định:
+Retrying is not an automatic consequence of catching an exception. Before re-running, determine:
 
-- Transaction cũ đã kết thúc hay còn có thể commit?
-- Tác dụng cần xét có hoàn toàn thuộc transaction bị hủy không?
-- Có lệnh ngoài database, transaction độc lập hoặc callback nào đã tạo tác dụng không?
-- Cùng ý định có được nhận diện bằng operation ID và key ổn định không?
-- Lần thử mới có kiểm tra lại quyền, phê duyệt và dữ liệu hiện tại không?
+- Has the old transaction finished or could it still commit?
+- Did all relevant effects stay strictly inside the aborted transaction?
+- Did any external command, independent transaction, or callback already produce an effect?
+- Is the same intent recognized by a stable operation ID and key?
+- Does the new attempt re-check current permissions, approvals, and data?
 
-Deadlock hoặc serialization failure có thể cho phép thử lại toàn bộ transaction khi database xác nhận transaction đó đã bị hủy. Lần thử mới phải bắt đầu từ ranh giới đúng, không chỉ chạy lại câu SQL cuối bằng dữ liệu đã đọc từ transaction thất bại.
+Deadlocks or serialization failures may allow retrying the entire transaction once the database confirms that transaction was aborted. The new attempt must start from the proper boundary, not re-run just the final SQL statement using data read in the failed transaction.
 
-Không tự động retry toàn bộ một method vừa cập nhật database vừa gọi API bên ngoài nếu việc phát lệnh ra ngoài chưa có chống lặp thích hợp.
+Never automatically retry an entire method that both updates a database and calls an external API unless the external dispatch has proper deduplication.
 
-### 14.1. Giới hạn retry
+### 14.1. Bounding retries
 
-Đặt số lần thử, deadline và backoff phù hợp; có thể thêm jitter để nhiều request không cùng lao vào một khóa. Giải phóng transaction và connection trước khi chờ lần thử kế tiếp.
+Set appropriate attempt limits, deadlines, and backoff; jitter can be added so multiple requests do not hit the same lock simultaneously. Release the transaction and connection before waiting for the next attempt.
 
-Deadline phía client hết không chứng minh server đã dừng. Nếu request đầu còn xử lý, request mới phải chịu cùng cơ chế nhận quyền và ràng buộc dữ liệu, không được đi vào nhánh bỏ qua kiểm tra chỉ vì “đây là retry”.
+A client-side deadline expiring does not prove the server stopped. If the first request is still processing, the new request must pass through the same claiming mechanisms and data constraints, never entering a branch that skips checks just because "this is a retry".
 
-Đối với commit chưa rõ kết quả, ưu tiên tra cứu hoặc gửi lại cùng ý định qua luồng idempotency đúng. Một lần đọc không thấy trên replica có độ trễ không đủ chứng minh có thể thực thi mới.
+For uncertain commit outcomes, prefer looking up or resending the same intent through proper idempotency flows. A miss read from a lagging replica is insufficient to prove a fresh execution is safe.
 
-## 15. Những đường lỗi có thể bị khai thác
+## 15. Exploitable failure paths
 
-| Điểm yếu | Cách bị lợi dụng | Hướng bảo vệ |
+| Weakness | How it can be abused | Protection direction |
 |---|---|---|
-| Autocommit ngoài dự kiến | Gây lỗi ở bước sau để giữ lại thay đổi bước trước | Xác định transaction thực tế và dùng cùng connection/ngữ cảnh |
-| Bắt exception rồi trả response lỗi | Dữ liệu đã thay đổi nhưng transaction vẫn commit | Thiết kế rollback rule và đường điều khiển rõ ràng |
-| Checked exception không có quy tắc phù hợp | Lỗi nghiệp vụ không hủy thay đổi bắt buộc | Cấu hình theo loại lỗi và kiểm tra hành vi |
-| Savepoint bỏ qua kiểm tra bắt buộc | Vẫn commit tác dụng tài chính sau khi phê duyệt thất bại | Chỉ cho partial success khi hợp đồng cho phép |
-| Transaction độc lập ghi thành công sớm | Trạng thái kết quả lệch với dữ liệu thật | Giữ thay đổi nguyên tử cùng transaction hoặc mô hình hóa riêng |
-| Coi timeout là rollback | Gửi lại một lệnh đã commit | Tra cứu bằng định danh ổn định và idempotency |
-| Gọi nhà cung cấp rồi rollback database | Tác dụng ngoài còn tồn tại nhưng dấu vết bị mất | Operation bền vững, chống lặp và đối soát |
-| Tái sử dụng entity sau rollback | Quyết định dựa trên trạng thái bộ nhớ sai | Kết thúc ngữ cảnh lỗi, đọc lại trong transaction phù hợp |
-| Nhiều request đều commit dữ liệu hợp lệ cục bộ | Phá giới hạn tổng hoặc quy tắc nhiều dòng | Đồng bộ và ràng buộc bất biến, không chỉ dựa vào rollback |
+| Unexpected autocommit | Induce an error in a later step to keep earlier changes | Verify real transaction boundaries and share the connection/context |
+| Catch exception and return error response | Data mutated yet transaction still commits | Design clear rollback rules and control paths |
+| Unconfigured checked exception | Business error fails to abort mandatory changes | Configure per error type and verify behavior |
+| Savepoint skipping mandatory checks | Commit financial effect even after approval check fails | Allow partial success only when contract permits |
+| Independent transaction records early success | Outcome state diverges from real data | Keep atomic changes in one transaction or model explicitly |
+| Treating timeout as rollback | Re-send an already committed command | Look up by stable identifier and idempotency |
+| Call provider then roll back database | External effect persists while internal trace is lost | Durable operation, deduplication, and reconciliation |
+| Reusing entities after rollback | Decisions made on corrupt in-memory state | End failed context, re-read in an appropriate transaction |
+| Multiple requests committing locally valid data | Break aggregate limits or multi-row rules | Synchronization and invariant constraints, not just rollback |
 
-Kẻ tấn công không cần điều khiển database để khai thác những lỗi này. Chỉ cần tạo request đúng thời điểm, gây một lỗi có thể dự đoán hoặc gửi lại lệnh khi server đang chưa xác định được kết quả.
+An attacker does not need database control to exploit these bugs. They only need to time requests, trigger predictable errors, or resend commands while the server is uncertain of the outcome.
 
-## 16. Kiểm thử rollback theo tác dụng và bất biến
+## 16. Testing rollback by effects and invariants
 
-### 16.1. Chèn lỗi ở từng ranh giới bắt buộc
+### 16.1. Injecting faults at every mandatory boundary
 
-Với luồng hoàn tiền, chèn sự cố sau mỗi thay đổi: nhận quyền, tiêu thụ nonce, cập nhật tổng tiền, tạo giao dịch, chuyển trạng thái ý định và lưu response.
+In the refund flow, inject failures after every mutation: claiming rights, consuming nonce, updating total amount, creating transaction, transitioning intent state, and saving response.
 
-Sau khi transaction thất bại đã kết thúc, dùng connection hoặc transaction độc lập để đọc trạng thái thật và xác nhận các thay đổi cần nguyên tử không còn tồn tại một phần. Không dùng chính persistence context đang giữ entity đã sửa để suy ra trạng thái database.
+After the failed transaction finishes, use an independent connection or transaction to read true state and verify changes requiring atomicity do not partially exist. Do not use the same persistence context holding modified entities to infer database state.
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Lỗi sau cập nhật tổng tiền nhưng trước insert giao dịch | Tổng tiền không tăng bền vững nếu transaction bị hủy |
-| Lỗi sau tiêu thụ nonce trong mô hình rollback chung | Nonce và nghiệp vụ cùng rollback theo chính sách |
-| Lỗi trước commit | Không có kết quả thành công bền vững nếu transaction đã bị hủy |
-| Mất response sau commit | Retry không tạo giao dịch thứ hai |
-| Mất xác nhận commit | Luồng xác định kết quả không tự kết luận thất bại |
-| Lỗi nhà cung cấp sau tiếp nhận | Operation không bị xóa để mở một lệnh mới |
+| Error after updating total amount but before inserting transaction | Total does not durably increase if transaction aborts |
+| Error after consuming nonce in shared rollback model | Nonce and business mutation roll back together per policy |
+| Error before commit | No durable success result if transaction was aborted |
+| Lost response after commit | Retry does not create a second transaction |
+| Lost commit confirmation | Outcome-resolution flow does not assume failure |
+| Provider error after acceptance | Operation is not deleted to open a new command |
 
-Một exception được ném trước khi gửi `COMMIT` chỉ kiểm tra lỗi trước commit. Nó không đại diện đầy đủ cho trường hợp database đã commit nhưng xác nhận bị mất; cần kịch bản mô phỏng hoặc hạ tầng kiểm thử phù hợp với tình huống đó.
+An exception thrown before sending `COMMIT` only tests pre-commit errors. It does not fully represent the case where the database committed but confirmation was lost; simulation or test infrastructure suited to that scenario is required.
 
-### 16.2. Kiểm thử framework và propagation
+### 16.2. Testing frameworks and propagation
 
-Thử riêng runtime exception, checked exception, exception bị bắt, transaction đã đánh dấu rollback-only, lời gọi nội bộ không qua proxy và lời gọi sang bean khác. Xác nhận kết quả thực tế phù hợp với cấu hình mà luồng nghiệp vụ dựa vào.
+Separately test runtime exceptions, checked exceptions, caught exceptions, transactions marked rollback-only, internal calls bypassing proxies, and cross-bean calls. Confirm actual results match the configuration the business flow relies on.
 
-Thử outer rollback sau khi inner đã commit độc lập; thử inner rollback về savepoint rồi outer commit; thử outer rollback toàn bộ sau một phạm vi lồng. Những kiểm tra này làm rõ thay đổi nào tồn tại, thay đổi nào bị hủy.
+Test outer rollback after inner commits independently; test inner rollback to savepoint followed by outer commit; test full outer rollback after a nested scope. These tests clarify which changes survive and which are aborted.
 
-Không dùng một test vốn đã bao toàn bộ thao tác trong transaction tự rollback rồi kết luận production có cùng ranh giới. Test có thể che lỗi autocommit hoặc khiến không bao giờ quan sát thời điểm commit thật. Chỉ rõ test nào kiểm tra commit thực tế và đọc kết quả bằng ngữ cảnh độc lập.
+Never wrap an entire test case in an auto-rolling-back transaction and conclude production shares the same boundary. That can hide autocommit bugs or prevent ever observing real commit timing. Explicitly designate which tests verify real commits and read results from an independent context.
 
-### 16.3. Kiểm thử đồng thời và quyền
+### 16.3. Testing concurrency and permissions
 
-Gửi hai yêu cầu hoàn tiền đồng thời để xác nhận giới hạn tổng được giữ khi cả hai đều không gặp lỗi lập trình. Sau đó gây lỗi cho một request và cho request kia tiếp tục để kiểm tra khóa, rollback và dữ liệu kết quả.
+Send two concurrent refund requests to verify aggregate limits hold when neither hits programming errors. Then inject a failure into one request while letting the other proceed to verify locks, rollbacks, and resulting data.
 
-Thay đổi quyền hoặc phê duyệt trong lúc request chờ và xác nhận quy tắc thời điểm áp dụng quyền của hệ thống. Retry phải kiểm tra điều kiện phù hợp, không tái sử dụng một kết luận cấp quyền đã lỗi thời ngoài chính sách.
+Modify permissions or approvals while a request waits and confirm the system's timing rules for applying permissions. Retries must re-check appropriate conditions, never reusing a stale authorization decision outside policy.
 
-### 16.4. Kiểm tra cả ngoài database
+### 16.4. Checking outside the database as well
 
-Quan sát mock hoặc môi trường kiểm thử của email, hàng đợi và nhà cung cấp. Một test chỉ thấy bảng đã rollback chưa chứng minh không có tác dụng ngoài database bị thực hiện.
+Inspect mocks or test environments for email, queues, and providers. A test showing only that tables rolled back does not prove no off-database effect occurred.
 
-Đếm giao dịch nghiệp vụ, tổng số tiền, operation và sự kiện được gửi. Không chỉ kiểm tra HTTP status, số exception hoặc một cờ trạng thái duy nhất.
+Count business transactions, total amounts, operations, and emitted events. Do not check only HTTP status codes, exception counts, or a single status flag.
 
-## 17. Quan sát và xử lý sự cố
+## 17. Observability and incident handling
 
-Theo dõi số transaction rollback theo nhóm nguyên nhân, deadlock, serialization failure, thời gian giữ transaction và lỗi commit chưa xác định. Kết hợp với số operation chờ đối soát và sai lệch giữa dữ liệu kết quả với dữ liệu nghiệp vụ.
+Track rolled-back transactions by root-cause category, deadlocks, serialization failures, transaction durations, and unknown commit errors. Combine with counts of operations awaiting reconciliation and mismatches between result data and business data.
 
-Log nên liên kết được operation, lần thử và ranh giới transaction nhưng không chứa token, nonce thô hoặc toàn bộ dữ liệu thanh toán. Một thông điệp “method threw exception” không nên được ghi thành “giao dịch chắc chắn đã hủy” nếu chưa có bằng chứng tương ứng.
+Logs should correlate operations, attempts, and transaction boundaries without containing tokens, raw nonces, or full payment data. A message reading "method threw exception" should not be logged as "transaction definitely aborted" without supporting evidence.
 
-Khi gặp sự cố:
+When handling an incident:
 
-1. Xác định transaction nào thực sự chứa từng thay đổi và có transaction độc lập hay không.
-2. Tìm bằng chứng commit/rollback và kiểm tra transaction cũ còn hoạt động không.
-3. Tra cứu dữ liệu nghiệp vụ bằng định danh ổn định trên nguồn phù hợp.
-4. Kiểm tra tác dụng bên ngoài, outbox, inbox và các lần gửi liên quan.
-5. Chọn phát lại, đối soát, thử lại có điều kiện hoặc tạo lệnh bù có quyền.
-6. Giữ dấu vết quyết định và nguồn bằng chứng; không xóa key hoặc sửa trạng thái chỉ để chạy lại.
+1. Identify which transaction actually contained each change and whether independent transactions existed.
+2. Find commit/rollback evidence and check whether the old transaction is still active.
+3. Look up business data by stable identifiers on an authoritative source.
+4. Inspect external effects, outbox/inbox, and related deliveries.
+5. Choose replay, reconciliation, conditional retry, or authorized compensation commands.
+6. Keep decision trails and evidence sources; never delete keys or edit state merely to re-run.
 
-Nếu đã có tác dụng sai, việc sửa dữ liệu phải theo một phương án nghiệp vụ có thể kiểm tra và đối chiếu. Không giả vờ một thao tác sửa thủ công sau commit là rollback của transaction gốc.
+If an erroneous effect already occurred, data correction must follow an auditable, reconcilable business plan. Never pretend a manual post-commit fix is a rollback of the original transaction.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Những thay đổi nào thật sự dùng chung transaction, connection và transaction manager?
-2. Exception nào kích hoạt rollback, exception nào bị bắt hoặc có quy tắc khác?
-3. Nếu method trả về bình thường nhưng transaction đã rollback-only, client sẽ nhận gì?
-4. Savepoint có đang bỏ qua một bước bắt buộc của bất biến nghiệp vụ không?
-5. Inner transaction độc lập đã commit có còn tồn tại khi outer rollback không?
-6. Sau rollback, entity, cache hoặc sự kiện nào có thể đang phản ánh dữ liệu chưa commit?
-7. Nếu mất xác nhận commit, định danh nào giúp tìm kết quả mà không tạo tác dụng mới?
-8. Tác dụng ngoài database được chống lặp, đối soát hoặc bù như thế nào?
+1. Which changes genuinely share the same transaction, connection, and transaction manager?
+2. Which exceptions trigger rollback, and which are caught or follow different rules?
+3. If a method returns normally yet the transaction is already rollback-only, what will the client receive?
+4. Is a savepoint skipping a mandatory step of a business invariant?
+5. Does an already-committed independent inner transaction still persist when the outer transaction rolls back?
+6. After rollback, which entities, caches, or events might still reflect uncommitted data?
+7. If commit confirmation is lost, which identifier allows locating the outcome without creating a new effect?
+8. How are off-database effects deduplicated, reconciled, or compensated?
 
-Rollback semantics cần được mô tả bằng phạm vi thay đổi và bằng chứng kết thúc transaction, không chỉ bằng việc method có ném exception. Bảo vệ logic nghiệp vụ đòi hỏi ranh giới nguyên tử đúng, kiểm tra quyền và bất biến đầy đủ, cùng một cách phục hồi an toàn cho những tác dụng đã commit hoặc chưa xác định kết quả.
+Rollback semantics must be described in terms of mutation scope and transaction termination evidence, not merely whether a method throws an exception. Securing business logic demands proper atomic boundaries, complete permission and invariant checks, and safe recovery for committed or uncertain outcomes.

@@ -1,71 +1,71 @@
 # Storage cleanup
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xác định dữ liệu nào cần được dọn khi đăng xuất, đổi tài khoản, đổi tenant, hết hạn lưu trữ hoặc người dùng yêu cầu xóa dữ liệu.
-- Chọn đúng API để xóa cookie, `localStorage`, `sessionStorage`, IndexedDB và Cache API theo phạm vi mà ứng dụng sở hữu.
-- Xử lý các trường hợp dữ liệu còn được giữ bởi tab khác, kết nối IndexedDB đang mở hoặc service worker.
-- Kiểm chứng việc dọn dữ liệu bằng DevTools và bằng hành vi của ứng dụng sau khi đăng nhập lại.
-- Nhận biết giới hạn của việc xóa dữ liệu phía trình duyệt và phối hợp với máy chủ để kết thúc phiên, thu hồi quyền truy cập.
+- Identify which data needs to be cleaned up upon logout, account switching, tenant switching, storage expiration, or user data deletion requests.
+- Select the right APIs to clear cookies, `localStorage`, `sessionStorage`, IndexedDB, and the Cache API within the scope owned by the application.
+- Handle cases where data is still held by other tabs, open IndexedDB connections, or service workers.
+- Verify data cleanup using DevTools and application behavior after signing back in.
+- Recognize the limits of browser-side data deletion and coordinate with the server to terminate sessions and revoke access.
 
-## 1. Vì sao cần có chính sách dọn dữ liệu
+## 1. Why a cleanup policy is needed
 
-Dữ liệu trong trình duyệt có thể tồn tại lâu hơn một lần tải trang. `localStorage`, IndexedDB và Cache API thường tồn tại qua nhiều lần đóng mở tab hoặc khởi động lại trình duyệt. Cookie có thể được gửi tự động trong những request phù hợp với domain, path, thuộc tính SameSite và các quy tắc phân vùng của trình duyệt. Một ứng dụng vì thế có thể tiếp tục giữ thông tin của người dùng trước sau khi họ đăng xuất hoặc chuyển sang tài khoản khác.
+Data in the browser can persist beyond a single page load. `localStorage`, IndexedDB, and the Cache API typically survive closing and reopening tabs or restarting the browser. Cookies can be automatically sent in requests matching domain, path, `SameSite` attributes, and browser partitioning rules. An application can therefore continue holding a previous user's information after they log out or switch to another account.
 
-Điều này tạo ra một số rủi ro thực tế:
+This creates several practical risks:
 
-- Người dùng tiếp theo trên cùng thiết bị nhìn thấy tên, hồ sơ, bản nháp hoặc dữ liệu nghiệp vụ của tài khoản trước.
-- Một tab cũ tiếp tục hiển thị dữ liệu đã tải trước khi phiên đăng nhập kết thúc.
-- Service worker trả về bản cache cũ hoặc dữ liệu riêng tư khi ứng dụng đang ở chế độ offline.
-- Token hoặc mã định danh phiên còn tồn tại trong storage dù máy chủ đã hoặc chưa thu hồi phiên.
-- Dữ liệu hết thời hạn lưu giữ vẫn chiếm dung lượng và tiếp tục được xử lý.
+- The next user on the same device sees the previous account's name, profile, drafts, or business data.
+- An older tab continues displaying data loaded before the login session ended.
+- A service worker returns stale cached copies or private data while the application is offline.
+- Tokens or session identifiers remain in storage regardless of whether the server has revoked the session.
+- Data past its retention period continues consuming quota and being processed.
 
-Storage cleanup là một phần của vòng đời dữ liệu. Ứng dụng cần xác định dữ liệu nào được phép tồn tại, dữ liệu thuộc về ai, điều kiện nào kết thúc nhu cầu sử dụng và thành phần nào chịu trách nhiệm xóa. Một lệnh `clear()` duy nhất không thể thay thế chính sách đó vì các API có phạm vi, vòng đời và quyền truy cập khác nhau.
+Storage cleanup is part of the data lifecycle. The application must define which data is allowed to exist, who owns it, which conditions end its useful life, and which component is responsible for deleting it. A single `clear()` call cannot replace that policy because APIs differ in scope, lifecycle, and access permissions.
 
-Việc xóa storage cũng không thay thế kiểm tra quyền ở máy chủ. Nếu máy chủ vẫn chấp nhận session cũ, người dùng có thể tạo request hợp lệ trở lại dù giao diện đã xóa dữ liệu cục bộ. Ngược lại, thu hồi session ở máy chủ không tự động xóa bản sao hồ sơ hoặc bản nháp đã lưu trong IndexedDB.
+Clearing storage also does not replace server-side authorization checks. If the server still accepts an old session, a user can issue valid requests again even after the UI deleted local data. Conversely, revoking a session on the server does not automatically delete profile copies or drafts saved in IndexedDB.
 
-## 2. Xác định phạm vi của từng vùng lưu trữ
+## 2. Identify the scope of each storage area
 
-Trước khi viết cleanup, hãy lập danh sách các vùng mà ứng dụng thực sự sử dụng. Bảng sau mô tả phạm vi thường gặp; trình duyệt có thể áp dụng thêm storage partitioning cho một số ngữ cảnh nhúng.
+Before writing cleanup logic, list the areas the application actually uses. The table below describes common scopes; browsers may apply additional storage partitioning for certain embedded contexts.
 
-| Vùng lưu trữ | Phạm vi và vòng đời | Cách dọn phù hợp |
+| Storage area | Scope and lifecycle | Appropriate cleanup method |
 | --- | --- | --- |
-| Cookie | Được gửi theo domain, path, Secure, SameSite và các thuộc tính liên quan. Cookie có thể là host-only, có Domain hoặc được phân vùng. | Máy chủ gửi `Set-Cookie` hết hạn với cùng tên, domain và path. JavaScript chỉ thao tác được cookie không có `HttpOnly`. |
-| `localStorage` | Theo origin; các tab cùng origin có thể dùng chung dữ liệu. Thường tồn tại sau khi đóng tab và khởi động lại trình duyệt. | Xóa các key do ứng dụng sở hữu bằng `removeItem()`. |
-| `sessionStorage` | Theo origin và browsing context cấp cao nhất, thường tương ứng với từng tab. Tồn tại qua điều hướng trong tab và kết thúc khi tab hoặc cửa sổ đóng. | Xóa các key của phiên hiện tại bằng `removeItem()`. Không coi việc đóng tab là quy trình đăng xuất đầy đủ. |
-| IndexedDB | Theo storage key của ngữ cảnh; thường được dùng chung giữa các trang cùng origin trong cùng phân vùng. Dữ liệu tồn tại lâu dài. | Xóa record theo tài khoản trong transaction, hoặc xóa database riêng của ứng dụng bằng `indexedDB.deleteDatabase()`. |
-| Cache API | Lưu các `Request`/`Response` trong Cache Storage của ngữ cảnh. Tên cache do ứng dụng đặt; service worker thường quản lý cache. | Xóa đúng cache do ứng dụng sở hữu bằng `caches.delete()`. |
-| HTTP cache | Do trình duyệt quản lý theo các HTTP caching header và chính sách của trình duyệt. | Thiết lập `Cache-Control` phù hợp; cân nhắc `Clear-Site-Data` khi cần reset phạm vi rộng. |
-| Bộ nhớ trong JavaScript | State của framework, biến, worker và các object còn được tham chiếu trong trang. | Reset state, hủy tác vụ, gửi thông điệp cho worker và giải phóng tham chiếu do ứng dụng quản lý. Không có API bảo đảm ghi đè tức thời mọi byte trong RAM. |
+| Cookie | Sent by domain, path, `Secure`, `SameSite`, and related attributes. Cookies can be host-only, have `Domain`, or be partitioned. | Server sends an expired `Set-Cookie` with matching name, domain, and path. JavaScript can manipulate only non-`HttpOnly` cookies. |
+| `localStorage` | Per origin; same-origin tabs can share data. Typically persists across closing tabs and restarting the browser. | Delete application-owned keys via `removeItem()`. |
+| `sessionStorage` | Per origin and top-level browsing context, typically corresponding to each tab. Persists across navigations within the tab and ends when the tab or window closes. | Delete current-session keys via `removeItem()`. Do not treat closing a tab as a complete logout flow. |
+| IndexedDB | Per context storage key; typically shared among same-origin pages in the same partition. Data persists long-term. | Delete per-account records inside a transaction, or delete an application-dedicated database via `indexedDB.deleteDatabase()`. |
+| Cache API | Stores `Request`/`Response` pairs in the context's Cache Storage. Cache names are set by the app; service workers often manage caches. | Delete specifically application-owned caches via `caches.delete()`. |
+| HTTP cache | Managed by the browser per HTTP caching headers and browser policies. | Set appropriate `Cache-Control`; consider `Clear-Site-Data` when a broad reset is required. |
+| JavaScript memory | Framework state, variables, workers, and objects still referenced in the page. | Reset state, cancel tasks, message workers, and release app-managed references. No API guarantees immediate overwriting of every byte in RAM. |
 
-Cookie có một điểm khác biệt quan trọng: tên cookie chưa đủ để xác định cookie cần xóa. Một cookie có cùng tên nhưng khác domain hoặc path có thể là cookie khác. Cookie `HttpOnly` không xuất hiện trong `document.cookie`, vì vậy mã JavaScript không thể xóa nó. Cookie phiên xác thực nên được máy chủ kết thúc bằng response `Set-Cookie` tương ứng.
+Cookies have an important distinction: the cookie name alone is insufficient to identify the cookie to delete. Two cookies with the same name but different domains or paths can be distinct cookies. `HttpOnly` cookies do not appear in `document.cookie`, so JavaScript cannot delete them. Authentication session cookies should be terminated by the server with a matching `Set-Cookie` response.
 
-Với cookie có thuộc tính `Partitioned`, dữ liệu còn gắn với partition key của top-level site. Khi kiểm thử cleanup, hãy kiểm tra đúng ngữ cảnh nhúng và phân vùng mà cookie được tạo ra.
+For cookies with the `Partitioned` attribute, data is also bound to the top-level site's partition key. When testing cleanup, test inside the exact embedded context and partition where the cookie was created.
 
-Origin cũng là ranh giới bảo mật của phần lớn Web Storage và IndexedDB. Một trang không thể dùng JavaScript để xóa storage của origin khác. Với nội dung bên thứ ba được nhúng, trình duyệt có thể phân vùng storage theo top-level site. Vì vậy, thao tác trên storage của trang cha không đồng nghĩa đã xóa dữ liệu thuộc phân vùng của iframe bên thứ ba.
+Origin is also the security boundary for most Web Storage and IndexedDB. A page cannot use JavaScript to delete another origin's storage. For embedded third-party content, the browser may partition storage by top-level site. Therefore, acting on the parent page's storage does not mean data belonging to a third-party iframe's partition has been deleted.
 
-## 3. Xây dựng chính sách cleanup theo sự kiện
+## 3. Build an event-driven cleanup policy
 
-Không phải mọi sự kiện đều cần xóa mọi loại dữ liệu. Hãy phân loại dữ liệu thành dữ liệu công khai dùng chung, dữ liệu riêng của tài khoản, dữ liệu tạm thời và dữ liệu xác thực. Sau đó xác định hành động cho từng sự kiện.
+Not every event needs to delete every kind of data. Classify data into shared public data, account-private data, temporary data, and authentication data. Then define actions for each event.
 
-| Sự kiện | Hành động nên thực hiện | Điểm cần kiểm tra |
+| Event | Recommended actions | Points to verify |
 | --- | --- | --- |
-| Đăng xuất | Thu hồi session ở máy chủ; hết hạn cookie xác thực; xóa state, key, record và cache riêng tư của tài khoản; thông báo cho tab khác. | API riêng tư phải từ chối session cũ; trang cũ không được tiếp tục hiển thị dữ liệu nhạy cảm. |
-| Chuyển tài khoản | Hoàn tất logout của tài khoản cũ rồi mới khởi tạo state tài khoản mới; xóa hoặc cô lập dữ liệu cũ. | Không được hiển thị cache của tài khoản A trong giao diện tài khoản B. |
-| Chuyển tenant hoặc tổ chức | Xóa state gắn với tenant cũ hoặc dùng namespace tách biệt có kiểm tra quyền. | Không dùng một cache key chung cho nhiều tenant nếu response chứa dữ liệu riêng. |
-| Hết hạn dữ liệu | Xóa record đã quá hạn theo chính sách retention; thực hiện theo batch nếu tập dữ liệu lớn. | Kiểm tra `expiresAt` ở cả lúc đọc và lúc chạy tác vụ dọn. |
-| Người dùng yêu cầu xóa tài khoản hoặc dữ liệu | Gửi yêu cầu xóa đến máy chủ và các hệ thống xử lý liên quan; dọn bản sao cục bộ thuộc ứng dụng. | Xóa local storage không chứng minh dữ liệu đã bị xóa khỏi máy chủ, bản sao lưu hoặc nhà cung cấp khác. |
-| Đặt lại ứng dụng | Xóa đúng vùng dữ liệu do ứng dụng sở hữu và khởi tạo lại cấu hình mặc định. | Không xóa dữ liệu của ứng dụng khác cùng origin hoặc dữ liệu dùng chung ngoài phạm vi yêu cầu. |
+| Logout | Revoke session on the server; expire auth cookies; delete account-private state, keys, records, and caches; notify other tabs. | Private APIs must reject the old session; old pages must not continue showing sensitive data. |
+| Account switch | Complete logout of the old account before initializing the new account's state; delete or isolate old data. | Account A's caches must never appear in Account B's UI. |
+| Tenant or organization switch | Clear state bound to the old tenant or use isolated namespaces with authorization checks. | Never share a single cache key across tenants if responses hold private data. |
+| Data expiration | Delete records past retention policy; run in batches if datasets are large. | Check `expiresAt` both on read and during cleanup jobs. |
+| User requests account or data deletion | Send deletion request to the server and connected processing systems; clean up app-owned local copies. | Clearing local storage does not prove data was deleted from servers, backups, or third-party providers. |
+| Application reset | Clear strictly the data areas owned by the app and reinitialize defaults. | Do not delete data of other same-origin apps or shared data outside the requested scope. |
 
-Nên đặt tên key, database và cache có namespace rõ ràng, ví dụ `portal:user-profile`, `portal-user-data-v3` và `portal-user-api-v2`. Khi có nhiều tài khoản hoặc tenant, record cần có định danh chủ sở hữu. Với dữ liệu có thể lưu lâu, nên lưu thời điểm hết hạn hoặc phiên bản schema để ứng dụng chủ động dọn dữ liệu cũ.
+Name keys, databases, and caches with clear namespaces, such as `portal:user-profile`, `portal-user-data-v3`, and `portal-user-api-v2`. When multiple accounts or tenants exist, records should carry an owner identifier. For long-lived data, store expiration timestamps or schema versions so the app can proactively purge stale data.
 
-Tránh gọi `localStorage.clear()` hoặc xóa toàn bộ Cache Storage trong một ứng dụng có nhiều module cùng origin. Những thao tác đó có thể xóa cấu hình dùng chung, lựa chọn ngôn ngữ, dữ liệu của module khác hoặc cache tài nguyên tĩnh cần thiết để ứng dụng hoạt động. Hãy ưu tiên xóa đúng key, record, database hoặc cache mà module sở hữu.
+Avoid calling `localStorage.clear()` or wiping all of Cache Storage in an origin hosting multiple modules. Those operations can wipe shared configurations, language preferences, other modules' data, or static asset caches needed for the app to run. Prefer deleting specifically the keys, records, databases, or caches owned by the module.
 
-## 4. Xóa Web Storage theo key
+## 4. Deleting Web Storage by key
 
-Với `localStorage` và `sessionStorage`, hãy duy trì danh sách key do từng module sở hữu. Ví dụ:
+For `localStorage` and `sessionStorage`, maintain lists of keys owned by each module. Example:
 
 ```js
 const ACCOUNT_LOCAL_KEYS = [
@@ -102,18 +102,18 @@ function clearAccountWebStorage() {
 }
 ```
 
-Ví dụ này bắt lỗi theo từng vùng để ứng dụng có thể ghi nhận rằng cleanup chưa hoàn tất. Việc truy cập storage có thể thất bại trong một số ngữ cảnh bị giới hạn quyền hoặc khi trình duyệt áp dụng chính sách riêng tư. Không nên bỏ qua lỗi rồi báo cho người dùng rằng mọi dữ liệu đã được xóa.
+This example catches errors per area so the application can record that cleanup was incomplete. Storage access can fail in restricted contexts or when browsers apply privacy policies. Never ignore errors and report to the user that all data was deleted.
 
-`sessionStorage` thường chỉ đại diện cho tab hiện tại. Nếu người dùng đăng xuất trong một tab, các tab khác vẫn có thể giữ state và dữ liệu đã tải. Cần phối hợp giữa các tab như phần 7, đồng thời yêu cầu máy chủ xác thực lại mọi request cần quyền truy cập.
+`sessionStorage` typically represents only the current tab. If a user logs out in one tab, other tabs can still hold loaded state and data. Coordinate across tabs as in Section 7, and require the server to re-authenticate every request needing access.
 
-## 5. Xóa IndexedDB và xử lý kết nối đang mở
+## 5. Deleting IndexedDB and handling open connections
 
-IndexedDB thường chứa dữ liệu có cấu trúc như hồ sơ, bản nháp, hàng đợi đồng bộ hoặc dữ liệu offline. Có hai cách dọn chính:
+IndexedDB typically holds structured data such as profiles, drafts, sync queues, or offline datasets. There are two main cleanup approaches:
 
-- Nếu database dùng chung cho nhiều tài khoản hoặc module, xóa record thuộc tài khoản hiện tại bằng transaction và điều kiện lọc theo owner ID.
-- Nếu database chỉ chứa dữ liệu riêng của một ứng dụng hoặc một vùng nghiệp vụ, có thể xóa toàn bộ database bằng `indexedDB.deleteDatabase(name)`.
+- If a database is shared across accounts or modules, delete records belonging to the current account inside a transaction filtering by owner ID.
+- If a database holds only data private to one application or business domain, the entire database can be deleted via `indexedDB.deleteDatabase(name)`.
 
-Ví dụ xóa một database riêng của ứng dụng:
+Example deleting an application-dedicated database:
 
 ```js
 function deleteDatabase(name) {
@@ -125,7 +125,7 @@ function deleteDatabase(name) {
       reject(request.error || new Error(`Cannot delete database: ${name}`));
     };
     request.onblocked = () => {
-      // Hiển thị trạng thái: một tab khác vẫn đang giữ kết nối database.
+      // Display status: another tab is still holding a database connection.
       console.warn(`Database deletion is blocked: ${name}`);
     };
   });
@@ -136,7 +136,7 @@ async function clearAccountDatabase() {
 }
 ```
 
-Lệnh xóa có thể phát sinh sự kiện `blocked` nếu một tab hoặc worker khác vẫn giữ kết nối database. Khi đó request chưa hoàn tất. Ứng dụng nên đóng kết nối khi nhận `versionchange`:
+Deletion can fire a `blocked` event if another tab or worker still holds a database connection open. In that case, the request has not finished. Applications should close connections upon receiving `versionchange`:
 
 ```js
 const request = indexedDB.open("portal-user-data-v3");
@@ -149,13 +149,13 @@ request.onsuccess = () => {
 };
 ```
 
-Khi xóa database bị block, giao diện có thể yêu cầu các tab còn lại đóng kết nối hoặc tự chuyển chúng sang trạng thái đăng xuất. Không nên giả định `deleteDatabase()` đã xóa xong chỉ vì hàm đã được gọi; hãy chờ `onsuccess` và xử lý `onerror`/`onblocked`.
+When database deletion is blocked, the UI can ask remaining tabs to close connections or automatically transition them to a signed-out state. Never assume `deleteDatabase()` finished simply because it was called; await `onsuccess` and handle `onerror`/`onblocked`.
 
-Nếu database chứa cả dữ liệu công khai và dữ liệu riêng tư, xóa toàn bộ database khi logout có thể làm mất dữ liệu dùng chung. Khi đó hãy xóa các object store hoặc record gắn với tài khoản bằng transaction. Việc xóa cần được thiết kế cùng schema, không nên dựa vào một thao tác xóa toàn bộ chỉ vì thuận tiện.
+If a database contains both public and private data, deleting the entire database on logout can wipe shared data. Instead, delete account-bound object stores or records inside a transaction. Deletion should be designed alongside the schema rather than relying on a full wipe merely for convenience.
 
-## 6. Dọn Cache API và dữ liệu do service worker quản lý
+## 6. Cleaning up Cache API and service-worker-managed data
 
-Cache API lưu response theo tên cache. Ứng dụng nên đặt tên cache theo mục đích và phiên bản, ví dụ `portal-static-v4` cho tài nguyên tĩnh và `portal-user-api-v2` cho dữ liệu riêng tư. Khi logout, chỉ xóa cache có chứa dữ liệu tài khoản:
+The Cache API stores responses by cache name. Applications should name caches by purpose and version, such as `portal-static-v4` for static assets and `portal-user-api-v2` for private data. On logout, delete only caches containing account data:
 
 ```js
 async function clearAccountCaches() {
@@ -184,27 +184,27 @@ async function clearAccountCaches() {
 }
 ```
 
-Service worker có thể tiếp tục chạy sau khi trang đã điều hướng hoặc đóng. Nếu service worker vẫn có logic ghi lại response riêng tư vào cache, dữ liệu có thể xuất hiện trở lại ngay sau cleanup. Vì vậy:
+A service worker can continue running after pages have navigated away or closed. If the service worker still contains logic that writes private responses back into cache, data can reappear immediately after cleanup. Therefore:
 
-- Không cache response chứa thông tin nhạy cảm hoặc response phụ thuộc session nếu không có yêu cầu offline được thiết kế rõ ràng.
-- Dùng allowlist cho URL được phép cache; tránh cache mọi request chỉ vì request thành công.
-- Khi logout, gửi thông điệp cho service worker để dừng đồng bộ tài khoản cũ và xóa cache riêng tư do nó quản lý.
-- Khi đổi tài khoản, bảo đảm cache key và dữ liệu cache được phân biệt theo tài khoản hoặc tenant.
-- Chỉ unregister service worker khi thực sự muốn gỡ cơ chế worker của ứng dụng. Unregister worker không tự động thay thế việc xóa các cache mà ứng dụng đã tạo.
+- Do not cache responses containing sensitive info or session-dependent responses without an explicitly designed offline requirement.
+- Use an allowlist for cacheable URLs; avoid caching every request merely because it succeeded.
+- On logout, message the service worker to stop syncing for the old account and delete private caches it manages.
+- When switching accounts, ensure cache keys and cached data are separated by account or tenant.
+- Unregister a service worker only when you genuinely want to remove the app's worker mechanism. Unregistering a worker does not automatically replace deleting caches the app created.
 
-`Cache-Control: no-store` trên response nhạy cảm giúp kiểm soát HTTP cache, nhưng không ngăn mã service worker chủ động gọi `cache.put()` để lưu response. Chính sách Cache API phải được kiểm soát trong code của service worker.
+`Cache-Control: no-store` on sensitive responses helps control the HTTP cache, yet does not stop service worker code from explicitly calling `cache.put()` to store responses. Cache API policies must be enforced inside service worker code.
 
-## 7. Phối hợp logout giữa máy chủ và nhiều tab
+## 7. Coordinating logout across server and multiple tabs
 
-Một quy trình logout đáng tin cậy cần kết thúc phiên ở máy chủ trước hoặc đồng thời với cleanup cục bộ. Máy chủ cần thu hồi session hoặc refresh token theo thiết kế xác thực, sau đó gửi cookie hết hạn. Ví dụ với cookie host-only có tiền tố `__Host-`:
+A reliable logout flow must terminate the session on the server before or alongside local cleanup. The server must revoke the session or refresh token per the authentication design, then send expired cookies. Example for a host-only cookie with the `__Host-` prefix:
 
 ```http
 Set-Cookie: __Host-session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Response phải dùng đúng tên, domain và path của cookie cần xóa. Với cookie `__Host-`, `Secure` và `Path=/` là các yêu cầu của tiền tố và không được đặt `Domain`. Nếu ứng dụng đang dùng cookie với thuộc tính khác, máy chủ phải gửi cookie hết hạn khớp phạm vi cookie cũ. JavaScript không thể đọc hoặc xóa cookie `HttpOnly`.
+The response must use the exact name, domain, and path of the cookie to delete. For `__Host-` cookies, `Secure` and `Path=/` are prefix requirements and `Domain` must be omitted. If the application uses cookies with other attributes, the server must send an expired cookie matching the original cookie's scope. JavaScript cannot read or delete `HttpOnly` cookies.
 
-Một luồng logout phía client có thể gọi endpoint đã được bảo vệ bằng cơ chế chống CSRF, rồi dọn các vùng do ứng dụng sở hữu:
+A client-side logout flow can call a CSRF-protected endpoint, then clean up app-owned areas:
 
 ```js
 async function logout() {
@@ -240,9 +240,9 @@ async function logout() {
 }
 ```
 
-Đây là khung tích hợp; `getCsrfToken()`, `notifyOtherTabsOfLogout()`, `resetInMemoryAccountState()` và `reportCleanupFailure()` cần được triển khai theo ứng dụng. Nếu cleanup IndexedDB thất bại hoặc bị block, hệ thống cần hiển thị/truy vết trạng thái đó. Các route và API riêng tư vẫn phải kiểm tra session ở máy chủ, kể cả khi cleanup phía client chưa hoàn tất.
+This is an integration skeleton; `getCsrfToken()`, `notifyOtherTabsOfLogout()`, `resetInMemoryAccountState()`, and `reportCleanupFailure()` must be implemented for the application. If IndexedDB cleanup fails or is blocked, the system must surface/track that status. Private routes and APIs must still validate the session on the server even when client-side cleanup is incomplete.
 
-Có thể dùng `BroadcastChannel` để báo các tab cùng origin khi logout:
+`BroadcastChannel` can be used to notify same-origin tabs on logout:
 
 ```js
 const authChannel = new BroadcastChannel("portal-auth");
@@ -260,54 +260,54 @@ function notifyOtherTabsOfLogout() {
 }
 ```
 
-Các tab nhận thông điệp cần đóng kết nối IndexedDB, hủy request hoặc tác vụ đồng bộ liên quan đến tài khoản cũ, xóa state đang hiển thị và điều hướng đến trang đăng nhập. Với trình duyệt không hỗ trợ `BroadcastChannel`, có thể dùng sự kiện `storage` làm phương án dự phòng. Dù dùng cơ chế nào, đây chỉ là đồng bộ giao diện giữa các tab; máy chủ vẫn là nơi quyết định request có được phép hay không.
+Tabs receiving the message must close IndexedDB connections, cancel requests or sync tasks tied to the old account, clear displayed state, and navigate to the login page. For browsers without `BroadcastChannel`, the `storage` event can serve as a fallback. Regardless of mechanism, this is only UI synchronization across tabs; the server remains the authority deciding whether requests are permitted.
 
-Đối với trang chứa dữ liệu nhạy cảm, hãy cấu hình cache header phù hợp, thường là `Cache-Control: no-store`, và kiểm tra lại trạng thái xác thực khi điều hướng hoặc khôi phục trang từ back-forward cache. Việc xóa local state không bảo đảm nội dung đã render biến mất khỏi mọi bản chụp, log hoặc bộ nhớ của trình duyệt.
+For pages containing sensitive data, configure appropriate cache headers—typically `Cache-Control: no-store`—and re-verify authentication state upon navigation or restoration from back-forward cache. Deleting local state does not guarantee rendered content disappears from every snapshot, log, or browser memory buffer.
 
-## 8. Khi nào dùng Clear-Site-Data
+## 8. When to use Clear-Site-Data
 
-Trên HTTPS, `Clear-Site-Data` là HTTP response header cho phép máy chủ yêu cầu trình duyệt xóa một số nhóm dữ liệu gắn với site/origin. Ví dụ:
+Over HTTPS, `Clear-Site-Data` is an HTTP response header allowing the server to instruct the browser to clear specific groups of data bound to the site/origin. Example:
 
 ```http
 Clear-Site-Data: "cache", "cookies", "storage"
 ```
 
-Đây là biện pháp reset phạm vi rộng, hữu ích trong một số luồng logout hoặc khi cần loại bỏ dữ liệu cũ sau sự cố. Tác động cụ thể phụ thuộc directive và mức hỗ trợ của trình duyệt. Directive `cookies` có thể ảnh hưởng các cookie ngoài cookie của riêng module; directive `storage` có thể xóa nhiều loại dữ liệu phía client; directive `cache` tác động đến cache do trình duyệt quản lý. Header này không phải công cụ chọn từng key hoặc từng record.
+This is a broad-scope reset measure, useful in certain logout flows or when purging stale data after an incident. Exact effects depend on directives and browser support. The `cookies` directive can affect cookies beyond a single module's cookies; the `storage` directive can wipe multiple client-side data types; the `cache` directive affects browser-managed caches. This header is not a tool for selecting individual keys or records.
 
-Chỉ dùng khi phạm vi site có thể được phép reset rộng. Nếu nhiều ứng dụng không liên quan dùng chung domain hoặc origin, thao tác này có thể làm người dùng bị đăng xuất khỏi ứng dụng khác hoặc mất dữ liệu cần giữ. Hãy kiểm thử trên các trình duyệt mục tiêu và không xem header là bằng chứng rằng dữ liệu trên máy chủ đã bị xóa.
+Use it only when the site scope can tolerate a broad reset. If multiple unrelated apps share a domain or origin, this operation can sign users out of other apps or wipe data that needed to be kept. Test on target browsers and never treat the header as proof that server-side data was deleted.
 
-## 9. Dọn dữ liệu hết hạn và giới hạn lưu giữ
+## 9. Cleaning up expired data and retention limits
 
-Không nên đợi đến lúc logout mới dọn mọi dữ liệu. Với dữ liệu offline hoặc bản nháp, hãy định nghĩa thời hạn lưu giữ ngay khi tạo record. Ví dụ record có thể chứa `createdAt`, `updatedAt` và `expiresAt`; ứng dụng kiểm tra `expiresAt` trước khi hiển thị hoặc đồng bộ, sau đó chạy tác vụ dọn theo batch.
+Do not wait until logout to clean up all data. For offline data or drafts, define retention lifetimes when creating records. For example, records can include `createdAt`, `updatedAt`, and `expiresAt`; the application checks `expiresAt` before displaying or syncing, then runs batched cleanup jobs.
 
-Khi dung lượng lưu trữ gần giới hạn, `navigator.storage.estimate()` có thể cung cấp ước lượng dung lượng đã dùng và quota. `navigator.storage.persist()` có thể yêu cầu trình duyệt giảm khả năng tự động eviction trong một số trường hợp. Hai API này không phải API cleanup: persistence không miễn trừ ứng dụng khỏi chính sách retention, và eviction do trình duyệt quyết định không thay thế việc xóa dữ liệu theo yêu cầu của ứng dụng.
+When storage approaches limits, `navigator.storage.estimate()` can provide estimated usage and quota. `navigator.storage.persist()` can ask the browser to reduce automatic eviction in certain cases. Neither API is a cleanup API: persistence does not exempt the app from retention policies, and browser-initiated eviction does not replace application-driven deletion on demand.
 
-Việc trình duyệt eviction dữ liệu do áp lực dung lượng cũng không phải cơ chế bảo đảm xóa an toàn. Ứng dụng không thể dựa vào eviction để kết thúc session, thu hồi quyền hoặc đáp ứng yêu cầu xóa dữ liệu. Nếu dữ liệu được lưu trong OPFS hoặc một vùng lưu trữ riêng khác, hãy bổ sung vùng đó vào danh mục cleanup và dùng API tương ứng để xóa các entry do ứng dụng sở hữu.
+Browser eviction under storage pressure is also not a guaranteed secure-deletion mechanism. Applications cannot rely on eviction to end sessions, revoke privileges, or fulfill data deletion requests. If data is stored in OPFS or another dedicated storage area, include that area in the cleanup inventory and use the corresponding APIs to delete app-owned entries.
 
-## 10. Kiểm chứng bằng DevTools
+## 10. Verifying with DevTools
 
-Hãy kiểm tra cả dữ liệu được lưu và hành vi thực tế của ứng dụng. Một quy trình kiểm thử có thể thực hiện như sau:
+Verify both stored data and actual application behavior. A test procedure can proceed as follows:
 
-1. Đăng nhập bằng tài khoản A, tạo một bản nháp hoặc dữ liệu thử có thể nhận biết rõ.
-2. Mở cùng ứng dụng ở hai tab. Kiểm tra dữ liệu trong Application/Storage: Cookies, Local Storage, Session Storage, IndexedDB và Cache Storage.
-3. Logout ở tab thứ nhất. Kiểm tra response của `/api/logout`, cookie hết hạn và request tiếp theo đến API riêng tư bị từ chối khi dùng session cũ.
-4. Kiểm tra tab thứ hai đã nhận thông báo logout, đóng kết nối cần thiết và không còn hiển thị dữ liệu của A.
-5. Mở lại ứng dụng và đăng nhập bằng tài khoản B. Xác nhận hồ sơ, bản nháp, cache API và dữ liệu offline của A không xuất hiện.
-6. Thử lại khi một tab vẫn giữ kết nối IndexedDB để xác nhận giao diện xử lý `blocked` và chỉ báo hoàn tất sau khi request xóa thành công.
-7. Kiểm tra service worker và Cache Storage sau khi reload hoặc chuyển offline để bảo đảm worker không ghi lại dữ liệu riêng tư đã dọn.
+1. Log in as Account A and create a recognizable draft or test data.
+2. Open the same application in two tabs. Inspect data in Application/Storage: Cookies, Local Storage, Session Storage, IndexedDB, and Cache Storage.
+3. Log out in the first tab. Inspect the `/api/logout` response, expired cookies, and confirm subsequent requests to private APIs are rejected when presenting the old session.
+4. Confirm the second tab received the logout notification, closed needed connections, and no longer displays A's data.
+5. Reopen the app and log in as Account B. Confirm A's profile, drafts, API caches, and offline data do not appear.
+6. Repeat while one tab still holds an open IndexedDB connection to confirm the UI handles `blocked` and reports completion only after the delete request succeeds.
+7. Check service workers and Cache Storage after reloading or going offline to ensure the worker does not rewrite already-cleaned private data.
 
-Trong DevTools, mục Application thường cho phép xem và xóa thủ công storage của site. Đây là công cụ chẩn đoán hữu ích, nhưng thao tác xóa thủ công không chứng minh quy trình logout của ứng dụng hoạt động đúng. Hãy kiểm thử bằng luồng người dùng thực tế và quan sát cả Network lẫn Storage.
+In DevTools, the Application panel typically allows inspecting and manually clearing site storage. This is a helpful diagnostic tool, yet manual clearing does not prove the application's logout workflow works properly. Test with real user flows while observing both Network and Storage.
 
-## 11. Những lỗi thường gặp
+## 11. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `localStorage.clear()` cho logout | Xóa cả key thuộc module hoặc ứng dụng khác cùng origin. | Duy trì danh sách key và xóa theo namespace. |
-| Gán `document.cookie` để xóa mọi cookie | Không xóa được cookie `HttpOnly`; cookie có domain/path khác vẫn tồn tại. | Máy chủ gửi `Set-Cookie` hết hạn với phạm vi khớp cookie gốc. |
-| Xem `sessionStorage` là dữ liệu chỉ có trong một phiên đăng nhập | Tab khác có thể còn state và dữ liệu cũ. | Đồng bộ logout đa tab và xác thực lại ở máy chủ. |
-| Gọi `deleteDatabase()` rồi điều hướng ngay | Database có thể đang bị block hoặc gặp lỗi. | Chờ `onsuccess`, xử lý `onblocked` và đóng kết nối ở tab/worker khác. |
-| Xóa Cache API nhưng không cập nhật service worker | Worker có thể tiếp tục phục vụ hoặc ghi lại response riêng tư. | Thiết kế allowlist cache, thông điệp logout và kiểm thử offline. |
-| Chỉ xóa dữ liệu client | Session máy chủ vẫn có thể còn hiệu lực hoặc dữ liệu vẫn tồn tại ở backend. | Thu hồi session ở máy chủ và thực hiện quy trình xóa dữ liệu ở backend khi cần. |
-| Coi eviction hoặc `persist()` là cleanup | Dữ liệu có thể còn lại hoặc bị xóa theo quyết định của trình duyệt. | Thực hiện retention và xóa chủ động theo vòng đời dữ liệu. |
+| Using `localStorage.clear()` on logout | Deletes keys owned by other modules or apps on the same origin. | Maintain key lists and delete by namespace. |
+| Assigning `document.cookie` to delete all cookies | Cannot delete `HttpOnly` cookies; cookies with other domains/paths persist. | Server sends expired `Set-Cookie` matching the original cookie's scope. |
+| Treating `sessionStorage` as scoped to a single login session | Other tabs may still hold old state and data. | Synchronize multi-tab logout and re-authenticate on the server. |
+| Calling `deleteDatabase()` and navigating immediately | Database may be blocked or encounter errors. | Await `onsuccess`, handle `onblocked`, and close connections in other tabs/workers. |
+| Clearing Cache API without updating service worker | Worker may keep serving or rewriting private responses. | Design cache allowlists, logout messages, and offline testing. |
+| Deleting client data only | Server session may remain valid or backend data still exists. | Revoke sessions on the server and run backend data deletion flows as needed. |
+| Treating eviction or `persist()` as cleanup | Data may linger or be deleted at browser discretion. | Enforce retention and proactively delete according to the data lifecycle. |
 
-Cuối cùng, cleanup trong trình duyệt là thao tác quản lý dữ liệu ứng dụng, không phải cam kết xóa an toàn theo nghĩa pháp chứng. Ứng dụng không kiểm soát được mọi bản sao trong RAM, ảnh chụp màn hình, file người dùng tải xuống, extension, log mạng, hệ thống đồng bộ hoặc bản sao lưu phía máy chủ. Cách giảm rủi ro hiệu quả nhất là không lưu dữ liệu nhạy cảm không cần thiết, giới hạn thời gian lưu, kiểm tra quyền ở máy chủ và xóa các bản sao mà ứng dụng thực sự quản lý khi vòng đời dữ liệu kết thúc.
+Finally, browser-side cleanup is an application data management operation, not a forensic secure-erase guarantee. Applications do not control every copy in RAM, screenshots, user-downloaded files, extensions, network logs, synchronization systems, or server-side backups. The most effective way to reduce risk is to avoid storing unnecessary sensitive data, limit retention times, enforce permissions on the server, and delete the copies the application genuinely manages when the data lifecycle ends.

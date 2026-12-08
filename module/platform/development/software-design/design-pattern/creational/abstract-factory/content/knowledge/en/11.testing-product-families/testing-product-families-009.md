@@ -1,37 +1,37 @@
-# Tránh khẳng định quá chặt tên lớp cụ thể và bổ sung kiểm thử hồi quy khi thêm họ
+# Avoiding Over-Specified Concrete Class Assertions and Adding Regression Tests When Introducing New Families
 
-## 1. Vấn đề kiểm thử thường gặp với Abstract Factory
+## 1. A Common Testing Problem with Abstract Factory
 
-Trong mẫu thiết kế khởi tạo **Abstract Factory**, client sử dụng các sản phẩm thông qua interface, còn **ConcreteFactory** quyết định lớp cụ thể của từng vai trò sản phẩm trong một họ. Vì vậy, kiểm thử cần xác nhận **hành vi và khả năng phối hợp** mà client dựa vào, không chỉ xác nhận tên lớp được tạo.
+In the **Abstract Factory** creational design pattern, the client uses products through interfaces, while each **ConcreteFactory** determines the concrete class for each product role in a family. Consequently, tests should verify the **behavior and collaboration capability** the client relies on, not just the class names instantiated.
 
-Giả sử ứng dụng có ba họ giao diện: **Classic**, **Touch** và **Kiosk**. Mỗi họ cung cấp hai vai trò:
+Suppose an application has three UI families: **Classic**, **Touch**, and **Kiosk**. Each family provides two roles:
 
-| Vai trò | Classic | Touch | Kiosk |
+| Role | Classic | Touch | Kiosk |
 | --- | --- | --- | --- |
-| `Button` | Nút theo giao diện Classic | Nút cho màn hình cảm ứng | Nút trên thiết bị kiosk |
-| `Checkbox` | Ô chọn Classic | Ô chọn Touch | Ô chọn Kiosk |
+| `Button` | Classic-styled button | Button for touchscreens | Button on kiosk hardware |
+| `Checkbox` | Classic checkbox | Touch checkbox | Kiosk checkbox |
 | Concrete factory | `ClassicFactory` | `TouchFactory` | `KioskFactory` |
 
-Một client như `SettingsScreen` chỉ cần yêu cầu `factory.createButton()` và `factory.createCheckbox()`. Client kỳ vọng các vai trò hoạt động đúng và thuộc cùng họ, **không cần biết chính xác concrete class** đứng sau mỗi sản phẩm.
+A client such as `SettingsScreen` simply calls `factory.createButton()` and `factory.createCheckbox()`. The client expects the roles to behave properly and belong to the same family, **without needing to know the exact concrete class** behind each product.
 
-Vậy nếu kiểm thử viết:
+So if a test writes:
 
 ```java
 Button button = new ClassicFactory().createButton();
 assertEquals("ClassicButton", button.getClass().getSimpleName());
 ```
 
-thì có vấn đề gì? Kiểm thử này buộc tên lớp `ClassicButton` trở thành một phần của kỳ vọng, mặc dù client **không sử dụng tên lớp**. Nếu sau này lập trình viên đổi tên thành `DesktopButton`, dùng decorator, proxy hoặc thay bằng một implementation tương đương, kiểm thử sẽ thất bại dù hành vi mà client cần vẫn đúng.
+what is the issue? This test forces the class name `ClassicButton` to become part of the expectation, even though the client **does not use class names**. If a developer later renames it to `DesktopButton`, wraps it in a decorator or proxy, or swaps in an equivalent implementation, the test fails even though the behavior the client needs remains intact.
 
-Đó là **kiểm thử gắn quá chặt với chi tiết triển khai** (*over-specification*). Nó có thể phát hiện thay đổi mã nhưng lại tạo ra nhiều cảnh báo sai khi tái cấu trúc, trong khi vẫn có khả năng bỏ sót lỗi về hành vi hoặc trộn họ sản phẩm.
+That is **testing coupled too tightly to implementation details** (*over-specification*). It catches code edits yet produces false alarms during refactoring, while still potentially missing behavioral bugs or mixed-family products.
 
-> **Nguyên tắc:** Viết khẳng định theo **hợp đồng ổn định mà client quan sát được**. Chỉ khẳng định tên/kiểu lớp cụ thể nếu danh tính lớp thực sự là yêu cầu của API hoặc tích hợp.
+> **Principle:** Write assertions against the **stable contract observable by the client**. Assert concrete class names/types only if class identity is genuinely an API or integration requirement.
 
-## 2. Phân biệt điều phải đúng với cách đang được triển khai
+## 2. Distinguishing What Must Hold True from How It Is Currently Implemented
 
-### 2.1. Chi tiết triển khai dễ thay đổi
+### 2.1. Volatile Implementation Details
 
-Những kiểm thử sau thường quá chặt đối với một client chỉ dùng `Button`:
+The following checks are typically overly strict for a client that only uses `Button`:
 
 ```java
 assertEquals(ClassicButton.class, button.getClass());
@@ -39,9 +39,9 @@ assertEquals("ClassicButton", button.getClass().getSimpleName());
 assertTrue(button.toString().contains("ClassicButton"));
 ```
 
-Các câu trên kiểm tra tên lớp, chính xác class runtime hoặc biểu diễn debug. Nếu hợp đồng công khai chỉ yêu cầu `Button.click()` phát sinh hành động `SAVE`, chúng **không đo được điều quan trọng nhất**.
+These lines check class name, exact runtime class, or debug representation. If the public contract merely requires `Button.click()` to produce `Action.SAVE`, they **do not measure what matters most**.
 
-Thay vào đó, một kiểm thử theo hợp đồng có thể là:
+Instead, a contract-based test can look like:
 
 ```java
 Button button = factory.createButton();
@@ -49,95 +49,95 @@ assertNotNull(button);
 assertEquals(Action.SAVE, button.click());
 ```
 
-`assertEquals` và `assertNotNull` ở hai đoạn này là cú pháp minh họa cho **JUnit**, không phải các lời gọi thuộc chương trình Java độc lập ở phần 5. Cốt lõi là đổi từ kiểm tra *class nào được tạo* sang kiểm tra *sản phẩm làm gì*.
+`assertEquals` and `assertNotNull` in these two snippets are illustrative **JUnit** syntax, not calls from the standalone Java program in section 5. The core shift is moving from checking *which class was created* to checking *what the product does*.
 
-### 2.2. Hợp đồng cần kiểm tra ở nhiều lớp
+### 2.2. Contracts Should Be Verified at Multiple Layers
 
-| Mức hợp đồng | Câu hỏi kiểm thử | Ví dụ khẳng định hữu ích |
+| Contract Layer | Testing Question | Useful Assertion Example |
 | --- | --- | --- |
-| **Vai trò sản phẩm** | Factory có cung cấp đủ `Button`, `Checkbox` không? | Không trả `null`, mỗi sản phẩm dùng được qua interface |
-| **Hành vi sản phẩm** | Sản phẩm có tuân thủ ý nghĩa của thao tác? | `click()` phát sinh `SAVE`; `toggle()` đảo trạng thái đúng |
-| **Tính nhất quán theo họ** | Các vai trò có thuộc biến thể đã chọn? | Mọi sản phẩm của `KioskFactory` tuân thủ hợp đồng Kiosk |
-| **Phối hợp sản phẩm** | Các sản phẩm hoạt động cùng nhau đúng không? | Client dùng nút và ô chọn mà không phải phân nhánh theo concrete class |
-| **Vòng đời và trạng thái** | Có bị chia sẻ trạng thái ngoài ý muốn? | Hai ô chọn độc lập khi hợp đồng yêu cầu tạo mới cho mỗi màn hình |
-| **Lỗi và biên** | Điều gì xảy ra khi đầu vào sai hoặc tạo một sản phẩm thất bại? | Báo lỗi theo hợp đồng, không công bố bộ sản phẩm dùng dở |
+| **Product roles** | Does the factory supply both `Button` and `Checkbox`? | Non-`null` return values, each product usable via its interface |
+| **Product behavior** | Does the product honor the semantics of its operations? | `click()` produces `SAVE`; `toggle()` flips state accurately |
+| **Family consistency** | Do the roles belong to the selected variant? | Every product from `KioskFactory` satisfies the Kiosk contract |
+| **Product collaboration** | Do the products work together properly? | Client uses button and checkbox without branching on concrete classes |
+| **Lifecycle and state** | Is state accidentally shared? | Two checkboxes are independent when the contract requires fresh instances per screen |
+| **Errors and boundaries** | What happens on bad input or if creating one product fails? | Fails per contract without publishing a half-built product suite |
 
-Không cần tất cả họ có hình thức hiển thị giống nhau. Ví dụ, **kích thước nút Kiosk có thể khác nút Classic**. Bộ kiểm thử chung nên kiểm tra ý nghĩa hành động `SAVE`, còn kích thước hoặc khả năng tương tác cảm ứng là **yêu cầu riêng của họ Kiosk**, nên có kiểm thử riêng.
+Not all families need identical visual appearance. For example, **Kiosk button dimensions may differ from Classic buttons**. The shared test suite should verify the semantics of `SAVE`, whereas dimensions or touch ergonomics are **Kiosk-specific requirements** and belong in dedicated tests.
 
-### 2.3. Khi nào khẳng định lớp cụ thể là hợp lý?
+### 2.3. When Is Asserting Concrete Classes Reasonable?
 
-Không có quy tắc “cấm tuyệt đối `instanceof` hoặc `getClass()` trong test”. Chúng có ích nếu:
+There is no absolute rule banning `instanceof` or `getClass()` in tests. They are useful when:
 
-- API tích hợp **bắt buộc** nhận một subclass/concrete class xác định, ví dụ một thư viện bên ngoài kiểm tra class runtime.
-- Một factory có **hợp đồng ánh xạ lớp cụ thể** được công bố rõ và việc thay class được xem là breaking change.
-- Kiểm thử một **adapter, serializer hoặc cơ chế reflection** có yêu cầu rõ về kiểu được tạo.
-- Cần test nội bộ cục bộ cho một constructor hoặc lớp cụ thể, khác với bộ kiểm thử hành vi chung của client.
+- An integration API **mandates** receiving a specific subclass/concrete class, e.g., an external library inspecting runtime classes.
+- A factory has a **published concrete-class mapping contract** where changing the class would be a breaking change.
+- Testing an **adapter, serializer, or reflection mechanism** with explicit requirements on produced types.
+- Needing localized internal unit tests for a specific constructor or class, distinct from shared client behavioral tests.
 
-Trong các trường hợp đó, hãy **giới hạn khẳng định kiểu lớp ở kiểm thử tích hợp/ánh xạ thích hợp**, không lan truyền nó vào mọi test của client. `instanceof` cũng không tự kiểm tra các hành vi mà sản phẩm phải thực hiện.
+In such cases, **confine class-type assertions to appropriate mapping/integration tests**, rather than letting them spread across every client test. Nor does `instanceof` on its own verify any behavior the product must perform.
 
-## 3. Bộ kiểm thử hợp đồng dùng chung cho mọi họ
+## 3. A Shared Contract Test Suite for All Families
 
-Một cách mạnh để kiểm tra Abstract Factory là định nghĩa **bộ kiểm thử hợp đồng** (*contract test suite*) rồi áp dụng cùng các quy tắc cho **tất cả concrete factory**.
+A powerful way to test Abstract Factory is to define a **contract test suite** and apply the same rules to **every concrete factory**.
 
-Giả sử `Button` có thể `click()` để trả về `Action.SAVE`; `Checkbox` có thể `toggle()` trạng thái chọn. Các hành vi cần ổn định:
+Suppose `Button` can `click()` to return `Action.SAVE`, and `Checkbox` can `toggle()` its selected state. The behaviors that must remain stable:
 
-1. `createButton()` và `createCheckbox()` trả về đối tượng không `null`.
-2. Hai sản phẩm mang đúng **họ mong đợi** theo lựa chọn factory của từng ca kiểm thử.
-3. `Button.click()` thực hiện ý nghĩa `SAVE` ở mọi họ.
-4. `Checkbox.toggle()` chuyển `false → true → false`.
-5. Nếu hợp đồng nói mỗi ô chọn có trạng thái riêng, thay đổi một ô chọn không làm ô chọn khác bị thay đổi.
-6. Client có thể dùng cả hai sản phẩm mà không cần biết tên concrete class.
+1. `createButton()` and `createCheckbox()` return non-`null` objects.
+2. Both products carry the **expected family** matching the factory selected for each test case.
+3. `Button.click()` performs `SAVE` across all families.
+4. `Checkbox.toggle()` transitions `false → true → false`.
+5. If the contract says each checkbox has independent state, toggling one checkbox never mutates another.
+6. The client can use both products without knowing concrete class names.
 
-Mỗi quy tắc phải được rút ra từ **hợp đồng sản phẩm thực sự có hiệu lực**. Không nên kiểm tra `a != b` cho mọi loại sản phẩm theo thói quen: một codec bất biến có thể được chia sẻ hợp lệ. Với ô chọn có trạng thái riêng từng màn hình ở ví dụ này, yêu cầu tạo mới lại có ý nghĩa.
+Every rule must derive from the **actual effective product contract**. Do not habitually assert `a != b` for every product type: an immutable codec may legitimately be shared. For checkboxes with per-screen state in this example, requiring fresh instances makes sense.
 
-### Không để factory tự “chấm điểm” chính nó
+### Do Not Let a Factory "Grade" Itself
 
-Nếu test viết:
+If a test writes:
 
 ```java
 assertEquals(factory.familyId(), factory.createButton().familyId());
 ```
 
-thì hai giá trị đều có thể đến từ cùng một hiện thực sai. Chẳng hạn, `KioskFactory` bị viết nhầm để trả cả `ClassicButton` và báo `familyId() = CLASSIC`; phép so sánh vẫn có thể đúng.
+both values could originate from the same faulty implementation. For example, if `KioskFactory` is miswritten to return `ClassicButton` and also report `familyId() = CLASSIC`, the comparison still passes.
 
-Đối với bài kiểm thử theo họ, hãy truyền vào **giá trị kỳ vọng được khai báo độc lập**, ví dụ `verifyFamily(KIOSK, new KioskFactory())`. Khi ấy sản phẩm Classic lọt vào Kiosk có thể bị phát hiện.
+For per-family tests, pass in the **independently declared expected value**, such as `verifyFamily(KIOSK, new KioskFactory())`. Then a Classic product sneaking into Kiosk will be caught.
 
-Tuy nhiên, `familyId()` cũng chỉ là **metadata**; nó có thể bị khai báo sai. Các test hành vi, tích hợp và kiểm tra giao thức/dữ liệu vẫn cần thiết để xác nhận tính tương thích thật.
+Even so, `familyId()` is still just **metadata**; it can be misdeclared. Behavioral, integration, and protocol/data tests remain necessary to confirm real compatibility.
 
-## 4. Kiểm thử theo hai tầng: phần chung và phần riêng
+## 4. Two-Layer Testing: Shared vs. Variant-Specific
 
 ```mermaid
 flowchart TD
-    A["Danh sách các họ phải hỗ trợ"] --> B["Lặp cùng một bộ contract tests"]
+    A["List of families to support"] --> B["Iterate the same contract test suite"]
     B --> C["ClassicFactory"]
     B --> D["TouchFactory"]
-    B --> E["KioskFactory mới"]
-    C --> F["Hợp đồng Button / Checkbox / Client"]
+    B --> E["New KioskFactory"]
+    C --> F["Button / Checkbox / Client contract"]
     D --> F
     E --> F
-    C --> G["Test riêng: giao diện Classic"]
-    D --> H["Test riêng: tương tác Touch"]
-    E --> I["Test riêng: giao diện Kiosk"]
-    F --> J["Hồi quy: các hành vi chung không bị phá vỡ"]
+    C --> G["Dedicated test: Classic UI"]
+    D --> H["Dedicated test: Touch interaction"]
+    E --> I["Dedicated test: Kiosk UI"]
+    F --> J["Regression: shared behaviors stay unbroken"]
     G --> J
     H --> J
     I --> J
 ```
 
-**Tầng 1 — Contract tests chung:** chạy với mọi factory được hỗ trợ. Các test này không được phụ thuộc vào `ClassicButton`, `TouchCheckbox` hoặc tên của concrete product khác.
+**Layer 1 — Shared contract tests:** run across every supported factory. These tests must never depend on `ClassicButton`, `TouchCheckbox`, or any other concrete product name.
 
-**Tầng 2 — Tests theo biến thể:** kiểm tra khác biệt thực sự cần thiết: kích thước vùng chạm của Touch, độ tương phản của Kiosk, trình tự phím của Classic, hoặc định dạng protocol đặc thù. Ở tầng này có thể kiểm tra các giá trị cụ thể vì đó là **hợp đồng riêng của biến thể**.
+**Layer 2 — Variant-specific tests:** verify genuinely required differences: Touch hit-target dimensions, Kiosk contrast ratios, Classic keyboard sequences, or vendor-specific protocol formatting. At this layer, specific values can be asserted because they form **that variant's own contract**.
 
-Điều quan trọng là không biến contract tests chung thành một bản sao của test riêng Classic. Nếu test mặc định rằng mọi nút đều có CSS class `classic-button` hoặc pixel size của Classic, khi thêm Kiosk nó thất bại không phải vì Kiosk sai mà vì **kỳ vọng được chọn sai tầng**.
+Crucially, do not turn shared contract tests into a copy of Classic's dedicated tests. If a test assumes every button has CSS class `classic-button` or Classic's pixel size, adding Kiosk will fail not because Kiosk is broken, but because **expectations were placed at the wrong layer**.
 
-## 5. Ví dụ Java hoàn chỉnh: một bộ kiểm thử lặp qua ba họ
+## 5. Complete Java Example: One Test Suite Iterating Three Families
 
-Ví dụ sau chạy được bằng JDK, không cần JUnit. Phương thức `check(...)` ném `AssertionError` khi hợp đồng bị vi phạm; khác với từ khóa `assert` của Java, nó **không phụ thuộc tùy chọn `-ea`**.
+The following example runs with the JDK alone, without JUnit. `check(...)` throws `AssertionError` on contract violations; unlike Java's `assert` keyword, it **does not depend on the `-ea` flag**.
 
-Ba concrete factory là Classic, Touch và Kiosk. Mỗi họ có implementation cho hai vai trò, nhưng bộ kiểm thử **không có phép so sánh tên concrete class**.
+The three concrete factories are Classic, Touch, and Kiosk. Each family implements both roles, yet the test suite contains **zero concrete class name comparisons**.
 
 ```java
-// Lưu thành FamilyContractTestDemo.java
+// Save as FamilyContractTestDemo.java
 import java.util.Objects;
 
 public class FamilyContractTestDemo {
@@ -160,7 +160,7 @@ public class FamilyContractTestDemo {
         Checkbox createCheckbox();
     }
 
-    // Implementation chung cho hành vi thay đổi trạng thái ô chọn.
+    // Shared implementation for checkbox state-toggling behavior.
     static abstract class StatefulCheckbox implements Checkbox {
         private boolean selected;
 
@@ -193,7 +193,7 @@ public class FamilyContractTestDemo {
         public Family family() { return Family.TOUCH; }
     }
 
-    // Họ bổ sung sau: Kiosk.
+    // Family added later: Kiosk.
     static final class KioskButton implements Button {
         public Family family() { return Family.KIOSK; }
         public Action click() { return Action.SAVE; }
@@ -218,7 +218,7 @@ public class FamilyContractTestDemo {
         public Checkbox createCheckbox() { return new KioskCheckbox(); }
     }
 
-    // Client chỉ sử dụng các interface, không biết tên concrete class.
+    // Client uses only interfaces, unaware of concrete class names.
     static final class SettingsScreen {
         private final Button saveButton;
         private final Checkbox notifications;
@@ -241,7 +241,7 @@ public class FamilyContractTestDemo {
         }
     }
 
-    // Composition root hoặc registry: ánh xạ tên họ sang factory.
+    // Composition root or registry: maps family name to factory.
     static WidgetFactory selectFactory(Family family) {
         switch (family) {
             case CLASSIC: return new ClassicFactory();
@@ -259,20 +259,20 @@ public class FamilyContractTestDemo {
         }
     }
 
-    // Cùng một bộ test áp dụng cho MỌI concrete factory.
+    // Same test suite applied to EVERY concrete factory.
     static void verifyContract(Family expected, WidgetFactory factory) {
         Button button = Objects.requireNonNull(
                 factory.createButton(), "Button must exist");
         Checkbox first = Objects.requireNonNull(
                 factory.createCheckbox(), "Checkbox must exist");
 
-        // Giá trị expected đến từ ca test, không đọc từ factory.
+        // Expected value comes from the test case, not read from the factory.
         check(button.family() == expected,
                 "Wrong button family for " + expected);
         check(first.family() == expected,
                 "Wrong checkbox family for " + expected);
 
-        // Hợp đồng hành vi, không kiểm tra tên class runtime.
+        // Behavioral contract, no runtime class-name checks.
         check(button.click() == Action.SAVE,
                 "Button action must be SAVE");
         check(!first.isSelected(), "Checkbox initially unchecked");
@@ -281,8 +281,8 @@ public class FamilyContractTestDemo {
         first.toggle();
         check(!first.isSelected(), "Checkbox must become unchecked");
 
-        // Ở đây hợp đồng yêu cầu ô chọn theo từng màn hình,
-        // nên hai lần tạo phải có trạng thái độc lập.
+        // Here the contract requires per-screen checkboxes,
+        // so two creations must have independent state.
         Checkbox second = factory.createCheckbox();
         check(second != null, "Second checkbox must exist");
         check(second.family() == expected,
@@ -299,12 +299,12 @@ public class FamilyContractTestDemo {
                 "Screen failed to toggle notifications");
     }
 
-    // Cố ý sai để chứng minh test có thể phát hiện trộn họ.
+    // Intentionally faulty to prove tests catch mixed families.
     static final class BrokenKioskFactory implements WidgetFactory {
         public Button createButton() { return new KioskButton(); }
 
         public Checkbox createCheckbox() {
-            return new ClassicCheckbox(); // Sai họ dù đúng interface!
+            return new ClassicCheckbox(); // Wrong family despite matching interface!
         }
     }
 
@@ -330,14 +330,14 @@ public class FamilyContractTestDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac FamilyContractTestDemo.java
 java FamilyContractTestDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS: CLASSIC
@@ -347,118 +347,118 @@ Checked 3 families
 Detected mismatch: Wrong checkbox family for KIOSK
 ```
 
-### Đọc ví dụ theo mục tiêu hồi quy
+### Reading the Example Through a Regression Lens
 
-- `verifyContract(expected, factory)` là **một bộ kiểm thử chung**. Khi thêm `KioskFactory`, không phải sao chép rồi đổi tên các khẳng định cho riêng Kiosk.
-- `expected` được đưa vào riêng từ ca test. Nếu `KioskFactory` trả sai `ClassicCheckbox`, bộ test phát hiện thay vì tin giá trị được factory tự báo.
-- Client `SettingsScreen` được kiểm thử qua **hành động và trạng thái quan sát được**; bộ test không cần truy cập `KioskButton` hay `ClassicCheckbox`.
-- Việc kiểm tra `second != first` chỉ đúng vì **hợp đồng của ví dụ yêu cầu mỗi checkbox có trạng thái riêng**. Nó không phải luật chung của Abstract Factory.
-- `Family.values()` giúp khi thêm một hằng enum mới, vòng lặp kiểm thử sẽ yêu cầu `selectFactory(...)` hỗ trợ họ đó. Tuy nhiên, nếu có một factory mới mà **không đăng ký vào enum/registry**, vòng lặp sẽ không tự tìm thấy nó.
+- `verifyContract(expected, factory)` is **one shared test suite**. When adding `KioskFactory`, there is no need to copy and rename assertions specifically for Kiosk.
+- `expected` is supplied separately from the test case. If `KioskFactory` mistakenly returns `ClassicCheckbox`, the test catches it rather than trusting a factory-reported value.
+- Client `SettingsScreen` is tested via **observable actions and state**; the suite never needs to access `KioskButton` or `ClassicCheckbox`.
+- Checking `second != first` is valid only because **this example's contract requires per-checkbox state isolation**. It is not a universal rule of Abstract Factory.
+- `Family.values()` ensures that adding a new enum constant prompts the test loop to demand support in `selectFactory(...)`. However, if a new factory exists **without being registered in the enum/registry**, the loop will not discover it automatically.
 
-Chương trình minh họa cách phát hiện một lỗi phổ biến; nó **không chứng minh mọi khía cạnh tương thích**. Trong hệ thống thật, cần bổ sung test tương tác, dữ liệu, lỗi, vòng đời và những yêu cầu đặc thù mỗi họ.
+The program demonstrates catching one common bug; it **does not prove every compatibility aspect**. Real systems need additional interaction, data, error, lifecycle, and family-specific tests.
 
-## 6. Quy trình bổ sung một họ mới mà không mất kiểm thử hồi quy
+## 6. Process for Adding a New Family Without Losing Regression Coverage
 
-Giả sử hệ thống ban đầu có Classic và Touch; nay cần thêm Kiosk. Quy trình nên tách thành **mở rộng triển khai** và **xác minh không phá vỡ hợp đồng**:
+Suppose the system starts with Classic and Touch and now needs Kiosk. Split the workflow into **extending implementations** and **verifying no contract breakage**:
 
-1. **Chốt các bất biến chung:** ghi rõ mọi `Button` phải phát hành hành động `SAVE`, mọi `Checkbox` có cách đổi trạng thái như đã định, và sản phẩm được chọn đúng họ.
-2. **Tạo concrete products mới:** triển khai `KioskButton`, `KioskCheckbox` theo các interface hiện có.
-3. **Tạo `KioskFactory`:** cung cấp đủ mọi vai trò bắt buộc; tránh trả sản phẩm Classic chỉ để “lấp chỗ trống” nếu chúng không tương thích.
-4. **Đăng ký họ mới trong composition root/registry:** cập nhật danh sách họ hỗ trợ và factory tương ứng; không để một concrete factory tồn tại nhưng bị bỏ sót khỏi kiểm thử.
-5. **Chạy lại bộ contract tests với *tất cả* họ:** Classic, Touch và Kiosk. Việc thêm họ mới không được làm thay đổi các kỳ vọng hành vi chung.
-6. **Viết test riêng cho Kiosk:** kiểm tra những đặc thù thật sự là yêu cầu Kiosk, như phạm vi thao tác, độ tương phản hoặc khả năng điều hướng.
-7. **Chạy test client và tích hợp:** client được cấu hình bằng `KioskFactory` phải chạy mà không thêm các nhánh `if (kiosk)` rải rác.
-8. **Chạy hồi quy/CI:** bao gồm unit, contract, integration và các test trực quan cần thiết theo hệ thống; quan sát cả họ cũ và mới.
+1. **Lock down shared invariants:** document that every `Button` emits `Action.SAVE`, every `Checkbox` toggles state as specified, and products match the chosen family.
+2. **Create new concrete products:** implement `KioskButton` and `KioskCheckbox` against the existing interfaces.
+3. **Create `KioskFactory`:** provide every mandatory role; avoid returning Classic products just to "fill gaps" if they are incompatible.
+4. **Register the new family in the composition root/registry:** update the supported family list and matching factory; never let a concrete factory exist unexercised by tests.
+5. **Re-run contract tests against *all* families:** Classic, Touch, and Kiosk. Adding a new family must not alter shared behavioral expectations.
+6. **Write Kiosk-specific tests:** check characteristics genuinely required of Kiosk, such as touch-target size, contrast, or navigation behavior.
+7. **Run client and integration tests:** clients configured with `KioskFactory` must work without scattered `if (kiosk)` branches.
+8. **Run regression/CI:** include unit, contract, integration, and necessary visual checks across the system; inspect both old and new families.
 
-### Ma trận hồi quy khi thêm Kiosk
+### Regression Matrix When Adding Kiosk
 
-| Nhóm kiểm thử | Classic | Touch | Kiosk | Kỳ vọng |
+| Test Group | Classic | Touch | Kiosk | Expectation |
 | --- | :---: | :---: | :---: | --- |
-| Factory trả đủ vai trò bắt buộc | ✓ | ✓ | ✓ | Không trả `null` hoặc bỏ sót phương thức |
-| Hành vi chung `Button`/`Checkbox` | ✓ | ✓ | ✓ | Giữ nguyên hợp đồng |
-| Các sản phẩm thuộc đúng họ | ✓ | ✓ | ✓ | Không trộn biến thể |
-| Client chỉ dùng abstract interfaces | ✓ | ✓ | ✓ | Cùng một kịch bản client hoạt động |
-| Trạng thái/vòng đời theo hợp đồng | ✓ | ✓ | ✓ | Không chia sẻ sai state, xử lý cleanup đúng |
-| Yêu cầu hiển thị/tương tác riêng | Theo Classic | Theo Touch | Theo Kiosk | Không ép mọi họ có cùng hình thức |
+| Factory supplies all mandatory roles | ✓ | ✓ | ✓ | Never returns `null` or skips methods |
+| Shared `Button`/`Checkbox` behavior | ✓ | ✓ | ✓ | Preserves contract |
+| Products belong to the right family | ✓ | ✓ | ✓ | No variant mixing |
+| Client uses only abstract interfaces | ✓ | ✓ | ✓ | Same client scenario works |
+| State/lifecycle per contract | ✓ | ✓ | ✓ | No unintended state sharing, proper cleanup |
+| Dedicated display/interaction requirements | Per Classic | Per Touch | Per Kiosk | Does not force identical appearance across families |
 
-**Đừng chỉ chạy các test mới của Kiosk.** Nếu quá trình thêm một vai trò sản phẩm hay thay đổi interface ảnh hưởng tất cả factory, hồi quy trên Classic và Touch sẽ bắt được các thay đổi vô tình phá vỡ hợp đồng trước đó.
+**Do not run only the new Kiosk tests.** If adding a product role or updating an interface affects all factories, regression runs on Classic and Touch catch accidental breakages to prior contracts.
 
-## 7. Tránh để bộ kiểm thử hồi quy bỏ sót một họ
+## 7. Preventing the Regression Suite from Missing a Family
 
-Một bộ contract tests tốt **chỉ có giá trị với những factory thực sự được đưa vào danh sách test**. Các rủi ro thường gặp:
+A good contract test suite **is only as valuable as the factories actually fed into it**. Common risks:
 
-- Đã tạo `KioskFactory` nhưng quên đăng ký nó trong `FactoryRegistry` hoặc nguồn dữ liệu parameterized test.
-- Danh sách trong test tự lấy từ **một registry bị thiếu phần tử**, nên test vẫn xanh trong khi một factory không bao giờ được chạy.
-- Bộ test chỉ gọi `new ClassicFactory()` mặc dù ứng dụng đã có nhiều họ.
-- Sử dụng `default: return new ClassicFactory()` khi enum có họ mới, khiến lỗi đăng ký bị che giấu.
+- `KioskFactory` was created, yet forgotten in `FactoryRegistry` or the parameterized test data source.
+- The test list pulls from a **registry missing an entry**, leaving tests green while one factory never executes.
+- The suite calls only `new ClassicFactory()` even though the application already supports multiple families.
+- Using `default: return new ClassicFactory()` when an enum gains a new family, masking registration omissions.
 
-Biện pháp nên cân nhắc:
+Countermeasures to consider:
 
-1. Dùng **một danh sách họ được hỗ trợ có chủ đích** (enum hoặc cấu hình được kiểm soát) làm đầu vào cho contract tests.
-2. Yêu cầu việc bổ sung họ luôn đi kèm **đăng ký factory và ca test riêng** trong quy trình review.
-3. Nếu hệ thống dùng plugin discovery, so sánh danh sách họ được công bố với những factory thực tế đã được nạp, thay vì chỉ test một tập hard-code ngầm định.
-4. Cho phép test **thất bại rõ ràng** khi chưa có mapping cho một họ, thay vì âm thầm dùng factory mặc định.
-5. Báo cáo số lượng và danh tính các họ đã chạy ở CI để phát hiện thiếu coverage dễ dàng hơn.
+1. Use an **explicitly curated list of supported families** (enum or controlled configuration) as input to contract tests.
+2. Require every new family addition to include **factory registration and dedicated tests** in code review.
+3. If the system uses plugin discovery, compare the published family list against actually loaded factories rather than testing an implicit hardcoded subset.
+4. Let tests **fail loudly** when a family lacks a mapping, rather than silently falling back to a default factory.
+5. Report the count and identities of executed families in CI so coverage gaps are easy to spot.
 
-Nếu danh sách họ hỗ trợ được lấy từ đúng cùng nguồn cấu hình đang cần kiểm chứng, hãy có một **đối chứng độc lập** (ví dụ danh sách tính năng được công bố hoặc cấu hình triển khai) để tránh tình trạng “thiếu cả ở ứng dụng lẫn test nhưng vẫn xanh”.
+If the supported family list comes from the exact configuration source under test, keep an **independent cross-check** (e.g., published feature list or deployment config) to avoid a "missing from both app and tests yet still green" situation.
 
-## 8. Không viết test theo một biểu diễn thay đổi tự do
+## 8. Do Not Write Tests Against Representations Free to Change
 
-### 8.1. Tên lớp, tên package, thứ tự gọi nội bộ
+### 8.1. Class Names, Package Names, and Internal Call Order
 
-Trừ khi hợp đồng yêu cầu, đừng khẳng định:
+Unless required by the contract, do not assert:
 
 ```java
 assertEquals("com.example.ui.ClassicButton",
              button.getClass().getName());
-verify(factory).createButton(); // Mọi client đều phải gọi đúng 1 lần?
+verify(factory).createButton(); // Must every client call it strictly once?
 ```
 
-Số lần gọi factory **có thể** là một phần hợp đồng nếu cần kiểm soát cấp phát tài nguyên. Nhưng nếu chỉ quan tâm màn hình thực hiện thao tác `SAVE` đúng, bắt buộc gọi chính xác một lần có thể làm test hỏng khi hệ thống thay sang lazy initialization, caching hoặc prefetch hợp lệ.
+Factory call counts **can** be part of a contract when resource allocation must be controlled. However, if you only care that the screen executes `SAVE` properly, forcing exactly one call breaks tests when the system validly adopts lazy initialization, caching, or prefetching.
 
-### 8.2. Nội dung hiển thị và snapshot
+### 8.2. Display Content and Snapshots
 
-Nếu một họ được phép khác về cách render, không nên lấy snapshot của Classic làm chuẩn cho Touch/Kiosk. Có thể kiểm tra:
+If a family is permitted to render differently, do not use Classic's snapshot as the baseline for Touch/Kiosk. You can verify:
 
-- **Phần chung:** nhãn hành động không bị mất, trạng thái chọn được phản ánh đúng, điều hướng hoạt động.
-- **Phần riêng:** kích thước vùng chạm, màu tương phản, quy chuẩn accessibility của họ được chọn.
+- **Shared part:** action labels are present, checked state is reflected accurately, navigation works.
+- **Dedicated part:** touch-target dimensions, contrast colors, accessibility standards for the chosen family.
 
-Snapshot hoặc visual regression tests hữu ích khi hình thức hiển thị **thật sự là yêu cầu được kiểm soát**. Khi dùng, cần baseline riêng cho từng họ/môi trường và cơ chế review thay đổi có chủ đích. Không biến mọi khác biệt hình ảnh hợp lệ thành lỗi hợp đồng chung.
+Snapshot or visual regression tests are useful when visual appearance **truly is a controlled requirement**. When using them, maintain separate baselines per family/environment and a mechanism to review intentional changes. Never treat valid visual differences as shared contract failures.
 
-### 8.3. Lỗi có thể xảy ra dù mọi class đúng tên
+### 8.3. Bugs Can Still Occur Even When Every Class Name Matches
 
-Ví dụ `KioskCheckbox` có đúng tên lớp nhưng `toggle()` luôn để `selected=false`. Test `getClass().getSimpleName()` vẫn xanh; test hành vi sẽ thất bại. Ngược lại, một adapter `AccessibleCheckboxDecorator` thực hiện đúng hợp đồng có thể bị test tên lớp từ chối dù client sử dụng bình thường.
+For example, `KioskCheckbox` has the right class name yet `toggle()` always leaves `selected=false`. A `getClass().getSimpleName()` test stays green; a behavioral test fails. Conversely, an `AccessibleCheckboxDecorator` adapter that upholds the contract can be rejected by class-name assertions even though the client works seamlessly.
 
-Vì thế cần hỏi mỗi khi thêm một assertion: **“Đây là yêu cầu observable của client hay chỉ là cách mã hiện đang được viết?”**
+Therefore, ask whenever adding an assertion: **"Is this an observable client requirement, or just how the code happens to be written today?"**
 
-## 9. Chọn đúng cấp kiểm thử để giảm trùng lặp
+## 9. Choosing the Right Testing Layer to Reduce Duplication
 
-| Cấp | Mục tiêu | Nên tránh |
+| Layer | Purpose | What to Avoid |
 | --- | --- | --- |
-| **Unit test concrete product** | Các quy tắc, biên và hành vi riêng của `Button`, `Checkbox` | Coi tên class là bằng chứng cho hành vi |
-| **Contract test cho AbstractFactory** | Tất cả factory đều cung cấp đủ vai trò, đúng họ và hợp đồng chung | Viết một tập assertion khác nhau cho mỗi họ dù cùng yêu cầu |
-| **Client unit test** | `SettingsScreen` dùng đúng abstraction và hành vi | Buộc client phải tạo `ClassicButton` thật hoặc biết implementation |
-| **Integration test** | Sản phẩm trong cùng họ phối hợp đúng với giao thức/tài nguyên thực | Chỉ dùng mock mà không có test tích hợp cần thiết |
-| **Regression test theo họ mới** | Họ mới thỏa hợp đồng; họ cũ không bị phá khi mở rộng | Chỉ kiểm tra họ mới mà bỏ qua Classic/Touch |
-| **Visual/UI test** | Những thuộc tính trình bày và tương tác có ý nghĩa | Dùng pixel/snapshot của một họ áp cho mọi họ |
+| **Concrete product unit test** | Rules, boundaries, and specific behaviors of `Button`, `Checkbox` | Treating class names as proof of behavior |
+| **AbstractFactory contract test** | Every factory provides all roles, right family, and shared contract | Writing separate assertion sets per family for identical rules |
+| **Client unit test** | `SettingsScreen` uses proper abstractions and behavior | Forcing client to instantiate real `ClassicButton` or know implementations |
+| **Integration test** | Same-family products collaborate properly with real protocols/resources | Using only mocks without needed integration tests |
+| **New-family regression test** | New family satisfies contract; old families stay unbroken when extending | Running only new-family tests and skipping Classic/Touch |
+| **Visual/UI test** | Meaningful presentation and interaction properties | Applying one family's pixels/snapshots to all families |
 
-Trong unit test của client, có thể truyền một `FakeFactory` trả các sản phẩm giả theo interface, giúp kiểm tra client độc lập với UI toolkit hoặc constructor. Nhưng fake **không thay thế** contract test của các concrete factory thật; cả hai cấp phục vụ mục tiêu khác nhau.
+In client unit tests, you can pass a `FakeFactory` returning fake products implementing the interfaces, testing the client independently of UI toolkits or constructors. Yet fakes **do not replace** contract tests on real concrete factories; both layers serve distinct goals.
 
-Đối với hệ thống có đa phiên bản dữ liệu hoặc giao thức, việc kiểm tra `family()` chỉ phát hiện một phần sai sót. Cần thêm kiểm thử trao đổi dữ liệu và quy tắc nghiệp vụ thực, bao gồm trường hợp sai phiên bản hoặc không tương thích.
+For systems with multiple data or protocol versions, checking `family()` catches only part of potential bugs. Add tests for real data exchange and business rules, including version mismatches and incompatibilities.
 
-## 10. Checklist trước khi chấp nhận một họ mới
+## 10. Checklist Before Accepting a New Family
 
-1. Những hành vi nào là **hợp đồng chung** cho tất cả họ? Các assertion có phản ánh đúng những hành vi đó không?
-2. Có assertion nào dựa vào **`getClass()`, `getSimpleName()`, tên package, `toString()` hoặc thứ tự triển khai nội bộ** mà client không quan sát không?
-3. Những yêu cầu **riêng của họ mới** có test riêng, thay vì bị nhét vào bộ contract tests chung không?
-4. Tất cả concrete factory hiện được hỗ trợ có **nằm trong danh sách kiểm thử** không? Có cách nào phát hiện factory chưa được đăng ký không?
-5. Khi thêm họ, suite có chạy lại **mọi họ cũ** để kiểm tra hồi quy không?
-6. Test có kiểm tra đúng **vai trò, hành vi, tính tương thích và vòng đời** theo hợp đồng không?
-7. Giá trị **họ mong đợi** được xác định độc lập với factory đang được kiểm thử chưa?
-8. Có dùng fake để test client nhưng vẫn dùng **factory thật trong contract/integration tests** không?
-9. Có test phủ định cho việc trộn họ, lỗi cấu hình hoặc hành vi sai mà chỉ kiểm tra tên class sẽ bỏ sót không?
-10. Khi thay đổi implementation hợp lệ (đổi tên class, thêm decorator, cache immutable product), test có tiếp tục đúng không?
+1. Which behaviors form the **shared contract** across all families? Do assertions accurately reflect those behaviors?
+2. Are any assertions relying on **`getClass()`, `getSimpleName()`, package names, `toString()`, or internal implementation order** unobservable by the client?
+3. Do **requirements unique to the new family** have dedicated tests rather than being stuffed into the shared contract suite?
+4. Are all currently supported concrete factories **included in the test list**? Is there a way to catch unregistered factories?
+5. When adding a family, does the suite re-run **all existing families** for regression?
+6. Do tests properly check **roles, behavior, compatibility, and lifecycle** per contract?
+7. Is the **expected family** value determined independently of the factory under test?
+8. Are fakes used for client tests while **real factories are still used in contract/integration tests**?
+9. Are there negative tests for family mixing, configuration errors, or faulty behaviors that class-name checks alone would miss?
+10. When valid refactorings occur (renaming classes, adding decorators, caching immutable products), do tests remain valid?
 
-## Ghi nhớ
+## Key Takeaways
 
-Kiểm thử Abstract Factory nên bảo vệ **hợp đồng sản phẩm và khả năng phối hợp của cả họ**, không khóa chặt client vào tên concrete class. Hãy viết **một bộ contract tests chung**, chạy cho mọi factory được hỗ trợ, và tách riêng test cho khác biệt có chủ đích của từng biến thể. Khi thêm một họ mới, phải đăng ký nó vào tập kiểm thử, xác minh hành vi của họ mới **và chạy hồi quy các họ cũ**. Tên lớp có thể thay đổi; những hành vi mà client được hứa mới là điều bộ kiểm thử cần giữ ổn định.
+Abstract Factory tests should protect **product contracts and family-wide collaboration**, rather than locking clients to concrete class names. Write **one shared contract test suite**, run it for every supported factory, and isolate tests for intentional per-variant differences. When introducing a new family, register it in the test suite, verify the new family's behavior, **and run regression checks on existing families**. Class names can change; the behaviors promised to the client are what the test suite must keep stable.

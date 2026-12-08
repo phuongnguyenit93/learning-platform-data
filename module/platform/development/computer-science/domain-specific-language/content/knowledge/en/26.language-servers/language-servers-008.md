@@ -1,79 +1,79 @@
-# Hủy tác vụ
+# Task Cancellation
 
-## 1. Hủy tác vụ trong Language Server là gì?
+## 1. What is task cancellation in a Language Server?
 
-Một Language Server thường xử lý nhiều yêu cầu từ editor: hoàn thành mã, tìm định nghĩa, tìm reference, hover, rename, format, phân tích chẩn đoán và các tác vụ khác. Một số yêu cầu có thể mất thời gian vì phải phân tích nhiều file, lập chỉ mục workspace hoặc gọi dịch vụ bên ngoài.
+A Language Server routinely handles numerous requests from an editor: code completion, go to definition, find references, hover, rename, formatting, diagnostic analysis, and more. Some requests can take significant time because they analyze many files, index a workspace, or call external services.
 
-**Hủy tác vụ (task cancellation)** là cơ chế cho phép client hoặc server thông báo rằng một công việc đang chạy không còn cần thiết và yêu cầu nó dừng. Cơ chế này giúp Language Server phản hồi nhanh, tránh lãng phí CPU và bộ nhớ, đồng thời ngăn kết quả cũ ghi đè kết quả mới.
+**Task cancellation** is the mechanism that allows a client or server to signal that a running operation is no longer needed and ask it to stop. This keeps the Language Server responsive, avoids wasting CPU and memory, and prevents stale results from overwriting newer ones.
 
-Ví dụ, người dùng đang gõ:
+For example, the user is typing:
 
 ~~~text
 customer.addre
 ~~~
 
-Editor gửi yêu cầu completion. Trước khi server hoàn thành, người dùng tiếp tục gõ:
+The editor sends a completion request. Before the server finishes, the user keeps typing:
 
 ~~~text
 customer.address
 ~~~
 
-Yêu cầu completion trước đó có thể không còn hữu ích. Editor có thể hủy request cũ và gửi request mới với nội dung hiện tại. Nếu server vẫn tiếp tục xử lý mọi request cũ đến hết, nó có thể tiêu tốn tài nguyên và trả kết quả đã lỗi thời.
+The earlier completion request is no longer useful. The editor can cancel the old request and issue a new one with the updated content. If the server continues running every stale request to completion, it wastes resources and returns outdated results.
 
-Hủy tác vụ đặc biệt quan trọng trong IDE vì các yêu cầu thường được kích hoạt liên tục khi người dùng gõ, di chuyển con trỏ, mở file hoặc thay đổi project.
+Task cancellation is especially critical in IDEs because requests are triggered continuously as users type, move the cursor, open files, or modify projects.
 
-Một thiết kế cancellation tốt cần:
+A solid cancellation design needs to:
 
-- Theo dõi từng request đang chạy.
-- Nhận thông báo hủy từ client.
-- Truyền tín hiệu hủy đến các bước xử lý bên trong.
-- Kiểm tra tín hiệu tại các điểm phù hợp.
-- Dừng công việc càng sớm càng tốt.
-- Giải phóng tài nguyên và trạng thái tạm.
-- Không phát hành kết quả cũ như thể nó còn hợp lệ.
-- Phân biệt request bị hủy với lỗi cú pháp hoặc lỗi nội bộ.
+- Track each in-flight request.
+- Receive cancellation notifications from the client.
+- Propagate cancellation signals to internal processing stages.
+- Check signals at appropriate points.
+- Stop work as early as possible.
+- Release resources and temporary state.
+- Avoid publishing stale results as if they were still valid.
+- Distinguish cancelled requests from syntax errors or internal failures.
 
-## 2. Vì sao Language Server cần cancellation?
+## 2. Why does a Language Server need cancellation?
 
-Nếu không có cancellation, một thao tác đã lỗi thời vẫn có thể tiếp tục chạy.
+Without cancellation, obsolete operations continue running.
 
-### 2.1 Người dùng tạo request mới liên tục
+### 2.1 Users continuously generate new requests
 
-Completion, signature help và hover có thể được gọi nhiều lần trong vài giây. Request trước thường trở nên không cần thiết khi vị trí con trỏ hoặc nội dung tài liệu thay đổi.
+Completion, signature help, and hover can be invoked many times within a few seconds. Prior requests quickly become irrelevant as the cursor position or document content changes.
 
-### 2.2 Workspace lớn
+### 2.2 Large workspaces
 
-Find references, workspace symbol và indexing có thể phải duyệt nhiều file. Người dùng có thể đóng cửa sổ, đổi project hoặc chuyển sang một thao tác khác trước khi quá trình hoàn tất.
+Find references, workspace symbols, and indexing may scan numerous files. A user might close a window, switch projects, or trigger another action before processing finishes.
 
-### 2.3 Tránh kết quả cũ
+### 2.3 Avoiding stale results
 
-Một kết quả được tính từ document version cũ có thể không còn đúng với nội dung hiện tại. Cancellation giúp dừng tính toán không còn cần thiết; kiểm tra version vẫn cần thiết để ngăn kết quả cũ được công bố.
+A result computed from an older document version may no longer apply to current content. Cancellation stops unneeded computation; version checks are still needed to ensure stale outputs are never published.
 
-### 2.4 Tiết kiệm tài nguyên
+### 2.4 Saving resources
 
-Hủy sớm có thể giảm:
+Early cancellation reduces:
 
-- CPU dùng cho parse và type checking không còn cần thiết.
-- Bộ nhớ của AST, index tạm và danh sách kết quả.
-- Số truy vấn đến database hoặc dịch vụ ngoài.
-- Công việc nền của các worker.
-- Độ trễ của request mới đang chờ tài nguyên.
+- CPU spent on unnecessary parsing and type checking.
+- Memory held by ASTs, temporary indexes, and result lists.
+- Queries sent to databases or external services.
+- Background worker load.
+- Queueing latency for newer requests waiting on resources.
 
-### 2.5 Giữ trải nghiệm editor mượt
+### 2.5 Keeping the editor experience smooth
 
-Một server không phản ứng với cancellation có thể làm completion xuất hiện muộn, diagnostics nhấp nháy hoặc thao tác điều hướng bị chậm. Cancellation là một phần của khả năng phản hồi, không chỉ là tối ưu hiệu năng.
+A server that ignores cancellation causes delayed completion popups, flickering diagnostics, or sluggish navigation. Cancellation is integral to responsiveness, not just a performance optimization.
 
-## 3. Cancellation trong JSON-RPC và LSP
+## 3. Cancellation in JSON-RPC and LSP
 
-Language Server Protocol (LSP) sử dụng JSON-RPC để trao đổi request, response và notification.
+The Language Server Protocol (LSP) uses JSON-RPC to exchange requests, responses, and notifications.
 
-- **Request:** có ID và cần response tương ứng.
-- **Response:** trả kết quả hoặc lỗi cho một request.
-- **Notification:** thông điệp không có response.
+- **Request:** carries an ID and expects a corresponding response.
+- **Response:** returns a result or error for a request.
+- **Notification:** message with no response.
 
-Client hủy một request đang chạy bằng notification **$/cancelRequest**, với tham số id khớp ID của request cần hủy.
+The client cancels an in-flight request with the **$/cancelRequest** notification, passing an `id` matching the request to cancel.
 
-Ví dụ thông điệp khái quát:
+General message example:
 
 ~~~json
 {
@@ -85,7 +85,7 @@ Ví dụ thông điệp khái quát:
 }
 ~~~
 
-Request ban đầu có thể là:
+The original request might have been:
 
 ~~~json
 {
@@ -107,17 +107,17 @@ Request ban đầu có thể là:
 }
 ~~~
 
-Server dùng ID 17 để tìm công việc đang chạy và yêu cầu công việc đó dừng.
+The server uses ID `17` to locate the running work and request it to stop.
 
-### 3.1 Cancellation notification không phải request mới
+### 3.1 A cancellation notification is not a new request
 
-$/cancelRequest là notification. Client không chờ một response riêng cho notification này. Server xử lý tín hiệu hủy đối với request có ID được chỉ định.
+`$/cancelRequest` is a notification. The client does not expect a separate response for this notification itself. The server acts on the cancellation signal for the specified request ID.
 
-### 3.2 Request bị hủy vẫn cần kết thúc đúng giao thức
+### 3.2 Cancelled requests still must finish per protocol
 
-Với một request đã được nhận, server cần hoàn tất vòng đời JSON-RPC theo quy tắc của giao thức. Trong LSP, mã lỗi RequestCancelled là -32800 và được dùng để biểu thị request bị hủy.
+For any request already received, the server must complete its JSON-RPC lifecycle according to protocol rules. In LSP, the `RequestCancelled` error code is `-32800` and indicates the request was cancelled.
 
-Ví dụ response lỗi:
+Error response example:
 
 ~~~json
 {
@@ -130,19 +130,19 @@ Ví dụ response lỗi:
 }
 ~~~
 
-Notification hủy không có response riêng; response lỗi ở trên là kết quả kết thúc request ban đầu.
+The cancellation notification has no response of its own; the error response above terminates the original request.
 
-### 3.3 Server không thể giả định client sẽ luôn chờ
+### 3.3 The server cannot assume the client will always wait
 
-Client có thể hủy request vì người dùng đã đổi ngữ cảnh, nhưng server cũng cần xử lý các tình huống request hoàn tất đúng lúc cancellation đến. Đây là race condition bình thường trong hệ thống bất đồng bộ.
+A client may cancel a request because the user changed context, yet the server must also handle cases where the request finishes right as cancellation arrives. This is a normal race condition in asynchronous systems.
 
-### 3.4 ID phải được quản lý đúng
+### 3.4 IDs must be managed accurately
 
-Request ID có thể là số hoặc chuỗi theo JSON-RPC. Server cần dùng đúng kiểu ID khi tra cứu. Không nên chuyển tất cả ID thành số hoặc so sánh bằng cách ép kiểu khiến hai ID khác nhau bị xem là một.
+In JSON-RPC, a request ID can be a number or a string. The server must preserve exact ID types when looking them up. Avoid converting all IDs to numbers or coercing types in ways that cause two distinct IDs to collide.
 
-## 4. Vòng đời của một request
+## 4. Lifecycle of a request
 
-Một request trong Language Server thường đi qua các giai đoạn:
+A request in a Language Server typically moves through these stages:
 
 ~~~text
 Client sends request
@@ -175,43 +175,43 @@ Send one response
 Remove request state
 ~~~
 
-Các trạng thái nội bộ có thể gồm:
+Internal states can include:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| RECEIVED | Server đã nhận request |
-| RUNNING | Handler đang thực hiện |
-| CANCELLATION_REQUESTED | Đã nhận tín hiệu hủy |
-| COMPLETING | Đang hoàn tất và chuẩn bị response |
-| COMPLETED | Đã gửi response thành công |
-| CANCELLED | Công việc đã dừng do cancellation |
-| FAILED | Công việc kết thúc vì lỗi khác |
+| `RECEIVED` | Server has received the request |
+| `RUNNING` | Handler is executing |
+| `CANCELLATION_REQUESTED` | Cancellation signal received |
+| `COMPLETING` | Finalizing and preparing response |
+| `COMPLETED` | Success response sent |
+| `CANCELLED` | Work stopped due to cancellation |
+| `FAILED` | Work ended due to another error |
 
-Đây là mô hình triển khai minh họa, không phải tập trạng thái bắt buộc của LSP.
+This is an illustrative implementation model, not a mandatory LSP state set.
 
-### 4.1 Đăng ký request trước khi chạy
+### 4.1 Register the request before running
 
-Server cần ghi nhận ID và cancellation handle trước khi bắt đầu công việc bất đồng bộ. Nếu công việc bắt đầu trước khi được đăng ký, một notification hủy đến sớm có thể không tìm thấy request.
+The server must register the ID and cancellation handle before starting asynchronous execution. If work starts prior to registration, an early cancellation notification may fail to find the request.
 
-### 4.2 Kết thúc đúng một lần
+### 4.2 Finish exactly once
 
-Một request không được gửi nhiều response. Khi cancellation và completion xảy ra gần như đồng thời, server cần có cơ chế phối hợp để chỉ một nhánh được quyền hoàn tất request.
+A single request must never send multiple responses. When cancellation and completion occur almost simultaneously, the server needs coordination so only one branch is allowed to conclude the request.
 
-### 4.3 Dọn trạng thái sau khi kết thúc
+### 4.3 Clean up state after completion
 
-Sau khi request hoàn tất, server cần xóa entry khỏi bảng request đang chạy. Nếu giữ lại, bảng có thể tăng không giới hạn hoặc một ID cũ có thể ảnh hưởng request khác.
+Once the request completes, remove its entry from the active-requests table. Retaining entries leaks memory indefinitely or allows an old ID to interfere with a future request.
 
-### 4.4 Cancellation đến quá muộn
+### 4.4 Cancellation arriving too late
 
-Nếu request đã hoàn tất và entry đã bị xóa, cancellation notification đến sau đó không thể dừng công việc đã kết thúc. Server nên xử lý trường hợp này một cách an toàn, không làm lỗi các request khác.
+If a request has already finished and its entry has been removed, a subsequent cancellation notification cannot stop finished work. The server should handle this gracefully without disrupting other requests.
 
-## 5. Cancellation token
+## 5. Cancellation tokens
 
-Một cách phổ biến để truyền tín hiệu hủy trong code là **cancellation token**.
+A common pattern for passing cancellation signals through code is a **cancellation token**.
 
-Token là một đối tượng hoặc handle cho phép phần xử lý kiểm tra xem công việc đã được yêu cầu dừng hay chưa.
+A token is an object or handle that lets processing stages check whether work has been asked to stop.
 
-API khái quát:
+Conceptual API:
 
 ~~~java
 interface CancellationToken {
@@ -221,7 +221,7 @@ interface CancellationToken {
 }
 ~~~
 
-Handler nhận token:
+A handler accepts the token:
 
 ~~~java
 List<Location> findReferences(
@@ -239,29 +239,29 @@ List<Location> findReferences(
 }
 ~~~
 
-Token giúp truyền cancellation qua nhiều lớp mà không cần mỗi hàm truy cập trực tiếp vào bảng request của JSON-RPC.
+Tokens allow cancellation to flow through multiple layers without every function directly accessing the JSON-RPC request table.
 
-### 5.1 Cancellation source
+### 5.1 Cancellation sources
 
-Thông thường có một đối tượng sở hữu quyền phát tín hiệu hủy, gọi là cancellation source. Source tạo token để các thành phần khác đọc trạng thái.
+Usually, a controlling object owns the right to trigger cancellation, called a cancellation source. The source produces tokens for other components to observe.
 
 ~~~java
 CancellationSource source = new CancellationSource();
 CancellationToken token = source.token();
 
-// Một thành phần khác có thể gọi:
+// Another component can call:
 source.cancel();
 ~~~
 
-Tên API trên là minh họa. Java standard library không có sẵn đúng giao diện CancellationSource/CancellationToken này; dự án có thể dùng thư viện, abstraction nội bộ hoặc kết hợp Future, interruption và cờ hủy.
+These API names are illustrative. The Java standard library does not include exact `CancellationSource`/`CancellationToken` classes out of the box; projects can use a library, build an internal abstraction, or combine `Future`, interruption, and cancellation flags.
 
-### 5.2 Token chỉ nên truyền một chiều
+### 5.2 Tokens should flow one way
 
-Thành phần thực thi nhận token để quan sát cancellation. Nó không nên tự ý reset token hoặc xóa tín hiệu hủy. Một source đã hủy thường giữ trạng thái hủy cho toàn bộ token được tạo từ nó.
+Executing components receive tokens purely to observe cancellation. They should not reset tokens or clear cancellation flags. Once a source is cancelled, it normally remains cancelled for every token created from it.
 
-### 5.3 Token dùng chung
+### 5.3 Shared tokens
 
-Các bước con của cùng một request có thể nhận chung token:
+Substeps of the same request can share a token:
 
 ~~~text
 Request token
@@ -275,13 +275,13 @@ Request token
    +--> Reference search
 ~~~
 
-Khi request bị hủy, các bước đang chạy có thể quan sát cùng một tín hiệu.
+When the request is cancelled, every active step observes the same signal.
 
 ## 6. Cooperative cancellation
 
-Phần lớn hệ thống compiler và Language Server dùng **cooperative cancellation**: công việc tự kiểm tra tín hiệu tại các điểm an toàn và chủ động dừng.
+Most compilers and Language Servers rely on **cooperative cancellation**: tasks periodically inspect the signal at safe points and exit voluntarily.
 
-Ví dụ:
+Example:
 
 ~~~java
 for (Node node : ast.nodes()) {
@@ -290,36 +290,36 @@ for (Node node : ast.nodes()) {
 }
 ~~~
 
-Không nên chờ đến cuối toàn bộ AST mới kiểm tra token nếu việc duyệt có thể kéo dài hàng phút.
+Do not wait until the end of traversing an entire AST to check the token if traversal could take minutes.
 
-### 6.1 Chọn cancellation point
+### 6.1 Choosing cancellation points
 
-Điểm kiểm tra phù hợp thường nằm:
+Good check points typically sit:
 
-- Đầu mỗi file khi phân tích workspace.
-- Trong vòng lặp duyệt node lớn.
-- Giữa các phase compiler.
-- Trước truy vấn hoặc thao tác I/O tốn thời gian.
-- Sau khi nhận kết quả từ dịch vụ bên ngoài.
-- Trước khi xây dựng hoặc công bố kết quả lớn.
+- At the start of each file during workspace analysis.
+- Inside loops iterating over large node collections.
+- Between compiler phases.
+- Before expensive queries or I/O operations.
+- After receiving responses from external services.
+- Before building or publishing large results.
 
-Không cần kiểm tra ở mọi lệnh nhỏ nếu chi phí kiểm tra đáng kể. Hãy đặt điểm kiểm tra đủ thường xuyên để độ trễ hủy có thể chấp nhận được.
+You do not need to check on every tiny instruction if check overhead is non-trivial. Place checks frequently enough to keep cancellation latency acceptable.
 
 ### 6.2 Cancellation latency
 
-Cancellation latency là khoảng thời gian từ lúc tín hiệu hủy được phát đến lúc công việc thực sự dừng.
+Cancellation latency is the elapsed time between issuing the cancellation signal and the task actually stopping.
 
-Nếu một vòng lặp xử lý hàng triệu node mà chỉ kiểm tra token ở cuối, cancellation latency có thể rất cao. Nếu kiểm tra quá dày trong một thao tác rất nhỏ, overhead có thể tăng.
+If a loop processes millions of nodes and checks the token only at the end, cancellation latency will be very high. If checked excessively inside tiny operations, overhead grows.
 
-Hãy đo latency trên workload thực tế và chọn tần suất kiểm tra phù hợp.
+Measure latency on realistic workloads and tune check frequency accordingly.
 
-### 6.3 Dừng ở ranh giới an toàn
+### 6.3 Stopping at safe boundaries
 
-Nếu đang cập nhật một cấu trúc dùng chung, không nên dừng giữa một thao tác khiến trạng thái bị hỏng. Có thể hoàn tất một đơn vị nhỏ có tính nguyên tử rồi kiểm tra cancellation trước đơn vị tiếp theo.
+If updating a shared structure, do not abort mid-operation in a way that corrupts state. Complete a small atomic unit of work, then check cancellation before starting the next unit.
 
-### 6.4 Không nuốt tín hiệu hủy
+### 6.4 Do not swallow cancellation signals
 
-Nếu code bắt mọi exception rồi tiếp tục, cancellation có thể bị biến thành lỗi thông thường:
+If code catches all exceptions and continues, cancellation can be accidentally treated like a routine error:
 
 ~~~java
 try {
@@ -330,11 +330,11 @@ try {
 }
 ~~~
 
-Nếu CancellationException cũng bị bắt như trên, request có thể tiếp tục chạy dù đã được yêu cầu dừng. Hãy phân biệt cancellation với lỗi phân tích thông thường và truyền tín hiệu hủy lên tầng điều phối.
+If `CancellationException` is caught like this, the request continues executing despite being cancelled. Distinguish cancellation from normal analysis errors and let the cancellation signal propagate to the coordinator layer.
 
-## 7. Cancellation trong các phase của compiler
+## 7. Cancellation across compiler phases
 
-Một Language Server thường có pipeline:
+A Language Server typically runs a pipeline:
 
 ~~~text
 Text document
@@ -358,41 +358,41 @@ Semantic analysis
 Request result
 ~~~
 
-Cancellation cần được truyền xuyên suốt pipeline.
+Cancellation must propagate throughout the pipeline.
 
 ### 7.1 Lexing
 
-Lexer có thể kiểm tra token định kỳ khi xử lý file lớn. Nếu scanner đọc một đoạn rất dài hoặc xử lý chuỗi đặc biệt, cần có cách dừng mà không giữ tài nguyên tạm.
+The lexer can check the token periodically when scanning large files. If a scanner reads very long spans or special string constructs, ensure it can exit without holding onto temporary buffers.
 
 ### 7.2 Parsing
 
-Parser có thể kiểm tra token trong vòng lặp parse hoặc khi đi qua cấu trúc lồng nhau. Với parser đệ quy sâu, cần tránh việc cancellation chỉ được kiểm tra ở một điểm quá xa.
+The parser can check the token in parsing loops or while descending into nested structures. In deeply recursive parsers, avoid checking cancellation only at overly coarse boundaries.
 
 ### 7.3 Name resolution
 
-Name resolver có thể duyệt scope, import và symbol graph. Đây là nơi cancellation hữu ích khi workspace lớn hoặc có nhiều dependency.
+The name resolver traverses scopes, imports, and symbol graphs. Cancellation is particularly useful here in large workspaces with deep dependency chains.
 
 ### 7.4 Type checking
 
-Type inference hoặc constraint solving có thể tốn thời gian. Các vòng lặp giải constraint nên có cancellation point và giới hạn tài nguyên.
+Type inference or constraint solving can be costly. Constraint-solving loops should include cancellation checks and resource bounds.
 
 ### 7.5 Semantic rules
 
-Rule engine cần truyền token cho từng rule. Một rule plugin chạy lâu mà không kiểm tra cancellation có thể giữ toàn bộ request không kết thúc.
+A rule engine must pass the token to each rule. A slow plugin rule that ignores cancellation can prevent the entire request from terminating.
 
 ### 7.6 Indexing
 
-Indexing thường là công việc nền. Nếu một file thay đổi trong khi index đang xử lý snapshot cũ, server có thể hủy task cũ và lên lịch task mới. Kết quả index chỉ nên được commit nếu snapshot vẫn còn hợp lệ.
+Indexing usually runs in the background. If a file changes while the indexer is still processing an older snapshot, the server can cancel the old task and schedule a new one. Index results must be committed only if the snapshot is still valid.
 
-### 7.7 Sinh kết quả
+### 7.7 Producing results
 
-Ngay trước khi trả response, handler nên kiểm tra request còn hợp lệ và chưa bị hủy. Tuy nhiên, kiểm tra cuối không thay thế các điểm kiểm tra trong quá trình tính toán.
+Right before sending the response, the handler should verify the request is still valid and uncancelled. However, a final check does not replace intermediate checks during computation.
 
-## 8. Propagate cancellation qua nhiều tầng
+## 8. Propagating cancellation across layers
 
-Một lỗi thiết kế thường gặp là chỉ truyền cancellation token đến handler ngoài cùng. Các hàm sâu hơn vẫn chạy mà không biết request đã bị hủy.
+A common design mistake is passing the cancellation token only to the outermost handler. Deeper helper methods keep running unaware the request was cancelled.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~java
 CompletionList complete(
@@ -418,7 +418,7 @@ CompletionList complete(
 }
 ~~~
 
-Các hàm con cũng cần nhận token:
+Sub-methods must also accept the token:
 
 ~~~java
 Scope scopeAt(
@@ -434,58 +434,58 @@ Scope scopeAt(
 }
 ~~~
 
-### 8.1 Không tạo token mới không liên quan
+### 8.1 Do not create disconnected tokens
 
-Nếu mỗi tầng tạo một token độc lập và không liên kết với token request, tín hiệu hủy bên ngoài sẽ không đến được công việc con.
+If each layer invents a fresh token unlinked from the request token, external cancellation signals will never reach sub-tasks.
 
 ### 8.2 Linked cancellation
 
-Một task con có thể cần dừng khi:
+A child task may need to stop when:
 
-- Request cha bị hủy.
-- Server shutdown.
-- Timeout nội bộ.
-- Người dùng đóng workspace.
+- The parent request is cancelled.
+- The server shuts down.
+- An internal timeout expires.
+- The user closes the workspace.
 
-Có thể tạo linked token kết hợp nhiều nguồn. Khi một nguồn phát tín hiệu, task con dừng theo chính sách đã định.
+Linked tokens can combine multiple cancellation sources. When any source fires, the child task stops per defined policy.
 
-### 8.3 Phân biệt lý do hủy
+### 8.3 Distinguishing cancellation reasons
 
-Dù nhiều nguyên nhân cùng dẫn đến trạng thái dừng, hệ thống có thể lưu lý do:
+Although multiple causes lead to stopping, the system can record the reason:
 
-- CLIENT_REQUESTED.
-- SERVER_SHUTDOWN.
-- DOCUMENT_SUPERSEDED.
-- TIMEOUT.
-- RESOURCE_LIMIT.
+- `CLIENT_REQUESTED`.
+- `SERVER_SHUTDOWN`.
+- `DOCUMENT_SUPERSEDED`.
+- `TIMEOUT`.
+- `RESOURCE_LIMIT`.
 
-Lý do giúp logging và xử lý kết quả phù hợp. Không phải mọi lý do đều cần trả cùng một mã lỗi cho client.
+Recording reasons helps logging and response handling. Not every reason should yield the exact same error code back to the client.
 
-## 9. Hủy task bất đồng bộ và thread
+## 9. Cancelling asynchronous tasks and threads
 
-Language Server thường xử lý request trên executor hoặc thread pool. Cancellation cần tương tác đúng với cơ chế concurrency.
+Language Servers commonly execute requests on executors or thread pools. Cancellation must interact cleanly with concurrency primitives.
 
-### 9.1 Future và CompletableFuture
+### 9.1 Future and CompletableFuture
 
-Java Future có phương thức cancel. Với:
+Java's `Future` provides a `cancel` method. With:
 
 ~~~java
 future.cancel(true);
 ~~~
 
-tham số true yêu cầu interrupt thread đang thực thi nếu implementation hỗ trợ. Đây là yêu cầu interrupt, không phải bảo đảm thread dừng ngay.
+passing `true` requests interrupting the executing thread if the implementation supports it. This is an interrupt request, not a guarantee the thread stops instantly.
 
-Một số API hoặc task không kiểm tra interruption có thể tiếp tục chạy.
+APIs or tasks that never inspect interruption can continue running.
 
-### 9.2 Interrupt
+### 9.2 Interrupts
 
-Thread interruption là tín hiệu hợp tác. Code có thể:
+Thread interruption is a cooperative signal. Code can:
 
-- Kiểm tra Thread.currentThread().isInterrupted().
-- Gọi các API blocking có hỗ trợ interruption.
-- Ném InterruptedException.
+- Check `Thread.currentThread().isInterrupted()`.
+- Call blocking APIs that honor interruption.
+- Throw `InterruptedException`.
 
-Nếu bắt InterruptedException, thường cần dọn tài nguyên và khôi phục interrupt flag khi không truyền exception lên:
+When catching `InterruptedException`, usually clean up resources and restore the interrupt flag if not rethrowing:
 
 ~~~java
 try {
@@ -496,21 +496,21 @@ try {
 }
 ~~~
 
-Ví dụ này minh họa cách bảo toàn interrupt status. Thiết kế thực tế cần thống nhất cách chuyển InterruptedException thành cancellation trong toàn ứng dụng.
+This illustrates preserving the interrupt status. A real design should standardize how `InterruptedException` maps to cancellation across the application.
 
-### 9.3 Không interrupt bừa bãi thread dùng chung
+### 9.3 Do not indiscriminately interrupt shared threads
 
-Thread pool có thể tái sử dụng thread cho request khác. Hủy nhầm hoặc xử lý interrupt không đúng có thể ảnh hưởng task tiếp theo.
+Thread pools reuse threads across requests. Misplaced interrupts or mishandled interrupt flags can bleed into subsequent tasks.
 
-Chỉ hủy Future thuộc đúng request và bảo đảm worker không tiếp tục dùng thread sau khi trạng thái bị gián đoạn.
+Cancel only the `Future` belonging to the specific request and ensure workers never carry stale interrupted status into the next task.
 
-### 9.4 CPU-bound và I/O-bound
+### 9.4 CPU-bound vs. I/O-bound
 
-CPU-bound task cần kiểm tra token trong vòng lặp. I/O-bound task cần dùng API hỗ trợ timeout, cancellation hoặc đóng resource phù hợp. Một lời gọi mạng không có timeout có thể khiến cancellation bị trì hoãn rất lâu.
+CPU-bound tasks must check tokens inside loops. I/O-bound tasks must use APIs supporting timeouts, cancellation, or closing underlying resources. A network call without a timeout can stall cancellation indefinitely.
 
-## 10. Quản lý request đang chạy
+## 10. Managing in-flight requests
 
-Server thường cần một bảng theo dõi request:
+The server typically maintains a table tracking active requests:
 
 ~~~text
 Request ID -> RequestContext
@@ -529,7 +529,7 @@ Request ID -> RequestContext
 }
 ~~~
 
-Ví dụ Java đơn giản:
+Simple Java example:
 
 ~~~java
 final class RequestRegistry {
@@ -558,20 +558,20 @@ final class RequestRegistry {
 }
 ~~~
 
-Đây là mô hình minh họa. RequestContext cần cung cấp cancellation source và trạng thái hoàn tất thread-safe. Việc remove(id, context) giúp tránh xóa nhầm entry mới nếu ID được tái sử dụng sau khi request cũ kết thúc.
+This is an illustrative model. `RequestContext` must provide thread-safe cancellation and completion tracking. Using `remove(id, context)` prevents accidentally deleting a newer entry if an ID is reused after an earlier request finished.
 
-### 10.1 Đăng ký và hủy có race condition
+### 10.1 Races between registration and cancellation
 
-Cancellation notification có thể đến sát thời điểm request được đăng ký. Cần thiết kế thứ tự:
+A cancellation notification may arrive right around when a request is registered. Enforce a strict order:
 
-1. Nhận request.
-2. Tạo context.
-3. Đăng ký context.
-4. Bắt đầu worker.
+1. Receive request.
+2. Create context.
+3. Register context.
+4. Start worker.
 
-Nếu giao thức hoặc runtime cho phép cancellation đến trước khi registration hoàn tất, server cần quy định cách xử lý ID chưa được biết.
+If the protocol or runtime allows cancellation to arrive before registration finishes, the server must define how unknown IDs are handled.
 
-### 10.2 Cleanup trong finally
+### 10.2 Cleanup in finally
 
 ~~~java
 try {
@@ -582,28 +582,28 @@ try {
 }
 ~~~
 
-Cleanup không nên phụ thuộc vào việc handler trả kết quả bình thường.
+Cleanup must never depend on the handler returning normally.
 
-### 10.3 Không giữ request đã kết thúc
+### 10.3 Do not retain finished requests
 
-Nếu không xóa entry, server có thể giữ reference đến document, AST, future và token lâu hơn cần thiết. Đây là một nguồn memory leak.
+Failing to remove entries holds references to documents, ASTs, futures, and tokens longer than needed—a classic memory leak.
 
-## 11. Race condition giữa cancellation và completion
+## 11. Race conditions between cancellation and completion
 
-Cancellation và hoàn tất có thể xảy ra gần như đồng thời.
+Cancellation and completion can happen almost simultaneously.
 
-Ví dụ:
+Example:
 
-1. Worker tính xong completion list.
-2. Client gửi notification hủy.
-3. Worker chuẩn bị gửi response.
-4. Handler nhận tín hiệu hủy.
+1. Worker finishes computing the completion list.
+2. Client sends cancellation notification.
+3. Worker prepares to send the response.
+4. Handler receives the cancellation signal.
 
-Server cần có quy tắc xác định request đã hoàn tất hay cancellation thắng.
+The server needs an explicit rule deciding whether the request completed or cancellation won.
 
-### 11.1 Trạng thái terminal
+### 11.1 Terminal states
 
-Có thể dùng atomic state hoặc lock để chỉ một nhánh chuyển request sang terminal state:
+Use an atomic state or lock so only one path transitions the request into a terminal state:
 
 ~~~text
 RUNNING
@@ -613,25 +613,25 @@ RUNNING
 COMPLETED  CANCELLED
 ~~~
 
-Không được chuyển từ COMPLETED sang CANCELLED rồi gửi thêm một response thứ hai.
+Never transition from `COMPLETED` to `CANCELLED` and send a second response.
 
-### 11.2 Cancellation sau khi response đã gửi
+### 11.2 Cancellation after the response was sent
 
-Nếu response đã được gửi, cancellation đến sau không thể thu hồi response. Client cần kiểm tra context và document version để quyết định có sử dụng kết quả hay không.
+If the response has already been transmitted, a late cancellation cannot recall it. The client must inspect context and document version to decide whether to use or discard the result.
 
-### 11.3 Không gửi success giả sau khi đã hủy
+### 11.3 Do not return fake success after cancellation
 
-Nếu handler đã quan sát cancellation và dừng trước khi hoàn tất, nó không nên trả một kết quả rỗng như thể request thành công. Điều đó khiến client khó phân biệt "không có kết quả" với "không hoàn thành".
+If a handler observes cancellation and exits early, it must not return an empty result pretending the request succeeded. That prevents the client from distinguishing "no results exist" from "computation did not finish."
 
 ### 11.4 Exactly-once response
 
-Với mỗi request đã được nhận, tầng giao thức cần bảo đảm một kết quả kết thúc duy nhất: success hoặc error. Cancellation không tạo thêm một request response riêng ngoài response của request gốc.
+For every received request, the protocol layer must guarantee a single terminal outcome: success or error. Cancellation does not generate an extra response separate from the original request's response.
 
-## 12. Cancellation và tài liệu đã thay đổi
+## 12. Cancellation and modified documents
 
-Một trường hợp phổ biến trong editor là request được tính trên document version cũ.
+A common editor scenario is requests computed against older document versions.
 
-Ví dụ:
+Example:
 
 ~~~text
 Version 10: customer.addre
@@ -639,67 +639,67 @@ Version 11: customer.address
 Version 12: customer.address.city
 ~~~
 
-Server có thể đang phân tích version 10 khi version 11 đến. Server nên:
+The server might be analyzing version 10 when version 11 arrives. The server should:
 
-1. Hủy hoặc đánh dấu task version 10 là lỗi thời.
-2. Tạo snapshot cho version 11.
-3. Bắt đầu phân tích mới.
-4. Chỉ công bố kết quả nếu version vẫn phù hợp.
+1. Cancel or mark the version 10 task obsolete.
+2. Create a snapshot for version 11.
+3. Start fresh analysis.
+4. Publish results only if the version still matches.
 
-### 12.1 Cancellation không thay thế version check
+### 12.1 Cancellation does not replace version checks
 
-Một task cũ có thể hoàn tất đúng lúc cancellation được gửi. Vì vậy, server vẫn phải kiểm tra version trước khi publish diagnostics hoặc trả kết quả có phụ thuộc tài liệu.
+An older task can finish right as cancellation is issued. Therefore, the server must still check the version before publishing diagnostics or returning document-dependent results.
 
 ### 12.2 ContentModified
 
-LSP định nghĩa mã lỗi ContentModified là -32801 cho trường hợp nội dung liên quan đã thay đổi khiến request không thể được thực hiện trên trạng thái cũ. Đây là tình huống khác với việc client trực tiếp yêu cầu hủy request.
+LSP defines the `ContentModified` error code `-32801` for cases where relevant content changed such that the request can no longer be fulfilled against the old state. This is distinct from the client explicitly requesting cancellation.
 
-### 12.3 Snapshot bất biến
+### 12.3 Immutable snapshots
 
-Mỗi task nên làm việc trên document snapshot có version cụ thể. Tránh để một worker đọc nội dung đang bị sửa đồng thời mà không có đồng bộ.
+Each task should operate on a document snapshot tied to a specific version. Never allow a worker to read content being concurrently mutated without synchronization.
 
-### 12.4 Publish diagnostics
+### 12.4 Publishing diagnostics
 
-Diagnostics thường được tính từ notification thay đổi tài liệu, không phải request có ID riêng. Khi có thay đổi mới, server có thể hủy computation cũ và lên lịch computation mới. Khi công bố, nên gắn version nếu phù hợp và bỏ qua kết quả không còn là snapshot mới nhất.
+Diagnostics are usually triggered by document-change notifications rather than requests with their own IDs. When a newer change arrives, the server can cancel the old computation and schedule a new one. When publishing, attach the version if applicable and discard results not belonging to the latest snapshot.
 
-## 13. Hủy request và hủy công việc nền
+## 13. Cancelling requests vs. cancelling background work
 
-Không phải mọi task của Language Server đều gắn với một JSON-RPC request.
+Not every Language Server task corresponds to a JSON-RPC request.
 
-Ví dụ:
+Examples:
 
 - Workspace indexing.
 - File watching.
-- Cập nhật diagnostics.
-- Refresh semantic cache.
+- Diagnostic updates.
+- Semantic cache refreshes.
 - Background analysis.
-- Tải metadata hoặc schema.
+- Loading metadata or schemas.
 
-Các task này cần cancellation handle nội bộ hoặc cơ chế supersession.
+These tasks need internal cancellation handles or a supersession mechanism.
 
-### 13.1 Task gắn với request
+### 13.1 Tasks tied to a request
 
-Client gửi request có ID; server quản lý task theo ID. $/cancelRequest có thể tìm và yêu cầu task dừng.
+The client sends a request with an ID; the server tracks the task by ID. `$/cancelRequest` locates the task and asks it to stop.
 
-### 13.2 Task gắn với document version
+### 13.2 Tasks tied to a document version
 
-Task phân tích document version 10 có thể bị thay thế bởi task version 11. Dù client không gửi $/cancelRequest cho task nội bộ, server vẫn có thể hủy computation version 10.
+An analysis task for document version 10 can be superseded by a task for version 11. Even without `$/cancelRequest` from the client for internal tasks, the server can cancel the version 10 computation.
 
-### 13.3 Task gắn với workspace
+### 13.3 Tasks tied to a workspace
 
-Khi workspace đóng hoặc project configuration đổi, các task phụ thuộc snapshot cũ cần dừng hoặc bị đánh dấu stale.
+When a workspace closes or project configuration changes, tasks relying on old snapshots must stop or be marked stale.
 
 ### 13.4 Server shutdown
 
-Khi nhận yêu cầu shutdown, server nên ngừng nhận công việc mới theo lifecycle của giao thức, phát tín hiệu hủy cho task nền và giải phóng tài nguyên. Cần phân biệt shutdown với exit và các thông điệp lifecycle khác của LSP.
+Upon receiving a `shutdown` request, the server must stop accepting new work per protocol lifecycle, signal cancellation to background tasks, and release resources. Distinguish `shutdown` from `exit` and other LSP lifecycle messages.
 
-## 14. Debounce, coalescing và cancellation
+## 14. Debouncing, coalescing, and cancellation
 
-Cancellation thường phối hợp với debounce hoặc coalescing để tránh làm việc quá nhiều khi người dùng gõ liên tục.
+Cancellation often pairs with debouncing or coalescing to avoid redundant work while the user types continuously.
 
-### 14.1 Debounce
+### 14.1 Debouncing
 
-Debounce trì hoãn công việc cho đến khi input ngừng thay đổi trong một khoảng thời gian.
+Debouncing delays starting work until input stops changing for a short interval.
 
 ~~~text
 User types: c
@@ -714,92 +714,92 @@ Wait for short quiet period
 Run analysis for latest text
 ~~~
 
-Debounce giảm số lần bắt đầu task. Cancellation dừng task đã bắt đầu nhưng không còn cần thiết. Hai kỹ thuật bổ trợ nhau.
+Debouncing reduces how often tasks start. Cancellation stops tasks that already started but are no longer needed. The two techniques complement each other.
 
 ### 14.2 Coalescing
 
-Nếu nhiều sự kiện cùng yêu cầu cập nhật index, server có thể gộp chúng thành một công việc mới nhất thay vì chạy từng task riêng.
+If multiple events all require updating an index, the server can coalesce them into a single latest job instead of running each independently.
 
-### 14.3 Không debounce mọi request
+### 14.3 Do not debounce every request
 
-Một số thao tác cần phản hồi ngay như go to definition hoặc rename. Chính sách scheduling cần dựa trên loại request và trải nghiệm mong muốn.
+Some operations need immediate response, such as go to definition or rename. Scheduling policies must match the request type and desired UX.
 
-### 14.4 Cancellation không phải queue management
+### 14.4 Cancellation is not queue management
 
-Hủy task cũ không tự động bảo đảm task mới được chạy ngay. Server vẫn cần quản lý thread pool, queue priority và giới hạn concurrency.
+Cancelling old tasks does not automatically guarantee new tasks run promptly. The server still needs thread pool sizing, queue priorities, and concurrency limits.
 
-## 15. Partial result và progress
+## 15. Partial results and progress
 
-Một số request LSP hỗ trợ partial result hoặc work-done progress. Server có thể gửi tiến độ hoặc từng phần kết quả trong lúc xử lý.
+Some LSP requests support partial results or work-done progress. The server can stream progress or result chunks during processing.
 
-### 15.1 Partial result
+### 15.1 Partial results
 
-Ví dụ workspace symbol có thể trả kết quả theo từng nhóm thay vì đợi toàn bộ workspace được duyệt.
+For example, workspace symbols can return results in batches instead of waiting for the entire workspace to be scanned.
 
-Nếu request bị hủy:
+If the request is cancelled:
 
-- Server nên dừng tạo thêm phần kết quả.
-- Không được giả vờ phần dữ liệu đã gửi là toàn bộ kết quả.
-- Client cần coi request đã bị hủy là không hoàn tất.
-- Phần kết quả từng phần đã nhận có thể cần được bỏ qua theo semantics của method và client.
+- The server must stop generating additional chunks.
+- Never pretend already-sent chunks constitute the complete result.
+- The client must treat the cancelled request as incomplete.
+- Already-received partial results may need to be discarded depending on method and client semantics.
 
 ### 15.2 Work-done progress
 
-Progress giúp client hiển thị trạng thái như indexing hoặc searching. Progress token và request ID là các khái niệm khác nhau; server cần quản lý vòng đời của từng loại token theo giao thức.
+Progress lets the client show indicators such as indexing or searching. Progress tokens and request IDs are separate concepts; the server must manage each token's lifecycle according to the protocol.
 
-### 15.3 Hủy không đồng nghĩa hoàn tất 100%
+### 15.3 Cancellation does not mean 100% complete
 
-Khi hủy, server không nên gửi progress 100% nếu công việc chưa hoàn tất. Có thể kết thúc progress theo quy tắc method/client hỗ trợ và ghi nhận trạng thái bị hủy.
+On cancellation, the server must not send 100% progress if the work did not finish. End progress per method/client support and record the cancelled state.
 
-### 15.4 Không phát hành kết quả từng phần lỗi thời
+### 15.4 Do not emit stale partial results
 
-Nếu tài liệu thay đổi, partial results được tính từ snapshot cũ có thể không còn hữu ích. Server cần kiểm tra version hoặc request context trước khi tiếp tục phát kết quả.
+If the document changes, partial results computed from an older snapshot may no longer be helpful. The server must check version or request context before emitting further chunks.
 
-## 16. Cancellation trong truy vấn và dịch vụ bên ngoài
+## 16. Cancellation in external queries and services
 
-Một Language Server có thể truy cập:
+A Language Server may call:
 
-- Database symbol index.
-- Remote schema registry.
-- Documentation service.
-- Build server.
-- Package metadata.
-- Dịch vụ phân tích bảo mật.
+- A symbol index database.
+- A remote schema registry.
+- A documentation service.
+- A build server.
+- Package metadata services.
+- Security analysis services.
 
-Cancellation cần truyền đến các dịch vụ này nếu API hỗ trợ.
+Cancellation should be propagated to these services if their APIs support it.
 
-### 16.1 Timeout
+### 16.1 Timeouts
 
-Nếu dịch vụ ngoài không hỗ trợ cancellation, cần đặt timeout để request không bị treo vô hạn. Timeout và cancellation là hai nguyên nhân khác nhau nhưng có thể cùng dẫn đến dừng công việc.
+If an external service lacks cancellation support, enforce timeouts so requests cannot hang indefinitely. Timeout and cancellation are distinct causes, though both can stop work.
 
-### 16.2 Hủy HTTP request
+### 16.2 Cancelling HTTP requests
 
-HTTP client có thể cung cấp call cancellation hoặc đóng stream. Chỉ hủy Future ở tầng gọi chưa chắc đã dừng socket hoặc truy vấn đang chạy; cần dùng API cancellation thực tế của client.
+HTTP clients may offer call cancellation or stream closing. Cancelling only the caller's `Future` may not abort the underlying socket or active query; use the client's native cancellation API.
 
-### 16.3 Database query
+### 16.3 Database queries
 
-Nếu driver hỗ trợ cancel query, server có thể gọi cơ chế đó khi token bị hủy. Cần kiểm tra trạng thái connection sau cancellation vì một số driver yêu cầu rollback hoặc reset session.
+If the driver supports query cancellation, invoke it when the token cancels. Check connection state after cancellation because some drivers require rolling back or resetting the session.
 
-### 16.4 Hạn chế side effect
+### 16.4 Limiting side effects
 
-Các request như completion hoặc hover nên chủ yếu đọc dữ liệu. Nếu task đã ghi file, thay đổi database hoặc gửi lệnh đến thiết bị, cancellation không tự hoàn tác tác động đã xảy ra.
+Editor requests like completion or hover should be primarily read-only. If a task has already written files, updated a database, or dispatched device commands, cancellation does not automatically undo those effects.
 
-Hãy tránh thực hiện side effect trước khi request được xác nhận hoặc dùng transaction/compensation phù hợp.
+Avoid side effects before confirmation, or use appropriate transactions/compensation.
 
-## 17. Cancellation và cleanup tài nguyên
+## 17. Cancellation and resource cleanup
 
-Khi task dừng, cần giải phóng tài nguyên:
+When a task stops, release its resources:
 
-- File handle.
-- Stream.
-- Database cursor.
-- Temporary buffer.
-- Lock.
-- Subscription.
-- Child task.
-- Reference đến snapshot và AST.
+- File handles.
+- Streams.
+- Database cursors.
+- Temporary buffers.
+- Locks.
+- Subscriptions.
+- Child tasks.
+- References to snapshots and ASTs.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (InputStream input = openDocumentStream()) {
@@ -814,11 +814,11 @@ try (InputStream input = openDocumentStream()) {
 }
 ~~~
 
-Try-with-resources giúp đóng stream khi thoát bình thường hoặc khi exception/cancellation được truyền ra.
+Try-with-resources ensures streams close on normal exit as well as when exceptions or cancellation propagate out.
 
 ### 17.1 finally
 
-Dùng finally cho cleanup không phụ thuộc kết quả:
+Use `finally` for result-independent cleanup:
 
 ~~~java
 try {
@@ -828,23 +828,23 @@ try {
 }
 ~~~
 
-### 17.2 Không cleanup tài nguyên của task khác
+### 17.2 Do not clean up another task's resources
 
-Task có thể chia sẻ cache hoặc connection pool. Cancellation chỉ được giải phóng tài nguyên mà task sở hữu hoặc được phép release.
+Tasks may share caches or connection pools. Cancellation must only release resources owned by the task or explicitly safe to release.
 
 ### 17.3 Child tasks
 
-Nếu request tạo nhiều task con, cancellation của parent cần truyền xuống child. Parent cũng phải chờ hoặc quản lý việc dừng child để tránh task mồ côi tiếp tục chạy.
+If a request spawns multiple child tasks, parent cancellation must cascade to children. The parent must also await or manage child shutdown so orphaned tasks do not keep running.
 
-### 17.4 Cleanup phải an toàn khi chạy lặp
+### 17.4 Cleanup must be idempotent
 
-Trong một số thiết kế, cleanup có thể được gọi từ nhiều nhánh kết thúc. Hãy làm cho cleanup idempotent hoặc bảo vệ bằng trạng thái để không đóng hai lần tài nguyên không hỗ trợ.
+In some designs, cleanup can be triggered from multiple termination paths. Make cleanup idempotent or state-guarded so resources that do not support double-closing are not closed twice.
 
-## 18. Cancellation không phải rollback
+## 18. Cancellation is not rollback
 
-Đây là điểm quan trọng: **cancellation dừng công việc; nó không tự động hoàn tác những tác động đã xảy ra**.
+This point is critical: **cancellation stops work; it does not automatically undo effects that already happened**.
 
-Ví dụ:
+Example:
 
 ~~~text
 1. Write generated file A
@@ -853,106 +853,106 @@ Ví dụ:
 4. File C is not written
 ~~~
 
-Sau cancellation, A và B vẫn có thể đã tồn tại. Nếu yêu cầu thao tác phải nguyên tử, hệ thống cần một transaction hoặc chiến lược commit riêng.
+After cancellation, A and B may still exist. If an operation must be atomic, the system needs a dedicated transaction or commit strategy.
 
-### 18.1 Prepare rồi commit
+### 18.1 Prepare then commit
 
-Một cách an toàn:
+A safer approach:
 
-1. Tính toàn bộ kết quả vào vùng tạm.
-2. Kiểm tra cancellation.
-3. Xác nhận snapshot còn hợp lệ.
-4. Commit kết quả như một thao tác nhất quán.
+1. Compute all outputs in a staging area.
+2. Check cancellation.
+3. Confirm snapshots are still valid.
+4. Commit the result as one consistent operation.
 
 ### 18.2 Compensation
 
-Với hành động không thể rollback trực tiếp, có thể cần hành động bù (compensation). Ví dụ, nếu một dịch vụ đã tạo tài nguyên, hệ thống có thể gửi yêu cầu xóa tài nguyên đó. Compensation cũng có thể thất bại nên phải được quản lý như một quy trình riêng.
+For actions that cannot roll back directly, compensating actions may be needed. For instance, if a service provisioned a resource, the system can send a delete request. Compensation itself can fail and must be managed as its own workflow.
 
-### 18.3 Request chỉ đọc
+### 18.3 Read-only requests
 
-Các request editor như hover, completion và references nên tránh side effect. Khi chúng bị hủy, việc dừng tính toán thường đơn giản hơn vì không có trạng thái bên ngoài cần khôi phục.
+Editor requests such as hover, completion, and references should avoid side effects. When cancelled, stopping computation is straightforward because no external state needs restoring.
 
-## 19. Error handling và mã lỗi
+## 19. Error handling and error codes
 
-Server cần phân biệt:
+The server must distinguish:
 
-- Request bị client hủy.
-- Server tự hủy vì shutdown hoặc policy.
-- Nội dung tài liệu đã thay đổi.
+- Request cancelled by the client.
+- Request cancelled by the server due to shutdown or policy.
+- Relevant document content modified.
 - Timeout.
-- Lỗi nội bộ.
-- Lỗi từ dịch vụ ngoài.
+- Internal error.
+- External service error.
 
-Một số mã LSP liên quan:
+Relevant LSP codes:
 
-| Mã | Tên | Ý nghĩa khái quát |
+| Code | Name | General meaning |
 |---:|---|---|
-| -32800 | RequestCancelled | Request bị hủy |
-| -32801 | ContentModified | Nội dung liên quan đã thay đổi |
-| -32802 | ServerCancelled | Server hủy request |
-| -32803 | RequestFailed | Request thất bại theo điều kiện được mô tả |
+| `-32800` | `RequestCancelled` | Request was cancelled |
+| `-32801` | `ContentModified` | Relevant content changed |
+| `-32802` | `ServerCancelled` | Server cancelled the request |
+| `-32803` | `RequestFailed` | Request failed under described conditions |
 
-Việc dùng mã cụ thể cần tuân theo phiên bản LSP và semantics của method. Không nên trả RequestCancelled cho mọi lỗi timeout hoặc lỗi nội bộ nếu nguyên nhân khác.
+Use of specific codes must adhere to the LSP version and method semantics. Do not return `RequestCancelled` for timeouts or internal errors caused by something else.
 
-### 19.1 Cancellation exception nội bộ
+### 19.1 Internal cancellation exceptions
 
-Trong code, có thể dùng CancellationException hoặc một kiểu exception riêng. Tầng JSON-RPC chuyển trạng thái đó thành error response phù hợp.
+In code, `CancellationException` or a custom exception type can be used. The JSON-RPC layer translates that status into the appropriate error response.
 
-### 19.2 Không báo cancellation như lỗi cú pháp
+### 19.2 Do not report cancellation as a syntax error
 
-Nếu parser dừng vì token đã bị hủy, server không nên tạo diagnostic "Unexpected end of input" như thể source sai. Cancellation không phải lỗi chương trình DSL.
+If the parser stops because a token was cancelled, the server must not emit an `"Unexpected end of input"` diagnostic as if the source were broken. Cancellation is not a DSL program error.
 
 ### 19.3 Logging
 
-Cancellation thường là sự kiện bình thường khi người dùng gõ liên tục. Không nên log ở mức ERROR cho mọi request bị hủy. Có thể ghi debug/trace hoặc metric tổng hợp.
+Cancellation is routine when users type rapidly. Do not log every cancelled request at `ERROR` level. Log at debug/trace or record aggregate metrics.
 
-### 19.4 Tránh log quá nhiều
+### 19.4 Avoid excessive logging
 
-Một editor có thể hủy hàng trăm request trong một phiên. Log từng request ở mức cao sẽ gây nhiễu và làm phình file log.
+An editor can cancel hundreds of requests in a single session. Logging every cancellation at high severity creates noise and bloats log files.
 
-## 20. Cancellation trong các loại request LSP
+## 20. Cancellation across LSP request types
 
-Mỗi request có đặc điểm và chính sách khác nhau.
+Each request has distinct traits and policies.
 
-| Request hoặc tác vụ | Khi nào có thể hủy | Lưu ý |
+| Request or task | When it can be cancelled | Notes |
 |---|---|---|
-| Completion | Người dùng gõ tiếp hoặc đổi vị trí | Kết quả cũ thường không còn cần |
-| Hover | Con trỏ chuyển sang vị trí khác | Không hiển thị hover stale |
-| Signature help | Người dùng sửa đối số hoặc rời lời gọi | Giữ document version |
-| References | Người dùng đổi symbol hoặc đóng view | Tìm kiếm có thể tốn thời gian |
-| Workspace symbols | Query mới thay thế query cũ | Có thể xử lý partial result |
-| Rename | Người dùng hủy dialog hoặc tài liệu đổi | Không áp dụng workspace edit dở dang |
-| Formatting | Document thay đổi trước khi áp dụng | Kiểm tra version và range |
-| Diagnostics | Có document change mới | Thường là task nội bộ theo version |
-| Indexing | Workspace đổi hoặc đóng | Commit index theo snapshot |
+| Completion | User keeps typing or moves cursor | Prior results quickly lose value |
+| Hover | Cursor moves elsewhere | Never display stale hover |
+| Signature help | User edits arguments or leaves call | Track document version |
+| References | User switches symbol or closes view | Searches can be expensive |
+| Workspace symbols | Newer query supersedes older query | Can stream partial results |
+| Rename | User cancels dialog or document changes | Never apply partial workspace edits |
+| Formatting | Document changes before applying | Check version and range |
+| Diagnostics | Newer document change arrives | Usually an internal versioned task |
+| Indexing | Workspace changes or closes | Commit indexes per snapshot |
 
-Không phải method nào cũng hỗ trợ partial result hoặc có cùng semantics cancellation. Handler cần theo đúng đặc tả method và khả năng client.
+Not all methods support partial results or share identical cancellation semantics. Handlers must follow method specifications and client capabilities.
 
-## 21. Scheduling và ưu tiên request
+## 21. Scheduling and request prioritization
 
-Cancellation giúp dừng công việc cũ, nhưng server vẫn cần chính sách scheduling.
+Cancellation stops old work, while the server still needs scheduling policies.
 
-### 21.1 Thread pool
+### 21.1 Thread pools
 
-Thread pool giới hạn số request chạy đồng thời. Nếu tất cả worker bị chiếm bởi task nền lâu, completion mới có thể phải chờ.
+A thread pool caps concurrent execution. If all workers are tied up by long background tasks, fresh completions may stall.
 
 ### 21.2 Priority
 
-Có thể ưu tiên thao tác tương tác như completion hoặc hover hơn indexing toàn workspace. Tuy nhiên, priority cần được cân bằng để task nền không bị đói tài nguyên mãi mãi.
+Interactive operations like completion or hover can be prioritized over workspace-wide indexing. Still, priorities must be balanced so background tasks do not starve indefinitely.
 
-### 21.3 Bounded queue
+### 21.3 Bounded queues
 
-Queue không giới hạn có thể tích lũy request cũ nhanh hơn khả năng xử lý. Server nên giới hạn queue và loại bỏ hoặc hủy task đã lỗi thời theo chính sách.
+Unbounded queues accumulate stale requests faster than workers drain them. Cap queue sizes and drop or cancel obsolete tasks per policy.
 
 ### 21.4 Latest-wins
 
-Với một số tác vụ theo document, chỉ kết quả của phiên bản mới nhất có ý nghĩa. Server có thể áp dụng latest-wins: hủy task cũ và giữ task mới nhất.
+For certain per-document tasks, only the newest version's output matters. The server can enforce latest-wins: cancel older tasks and retain only the newest one.
 
-Không nên dùng latest-wins cho mọi request. Ví dụ, hai thao tác độc lập trên hai tài liệu khác nhau có thể cần hoàn thành cả hai.
+Do not apply latest-wins to every request. Two independent operations on separate documents may both need to finish.
 
-## 22. Thiết kế cancellation trong Java
+## 22. Designing cancellation in Java
 
-Một mô hình đơn giản có thể kết hợp token, Future và registry.
+A straightforward design can combine tokens, `Future`, and a registry.
 
 ~~~java
 final class RequestContext {
@@ -999,7 +999,7 @@ final class RequestContext {
 }
 ~~~
 
-Đây là ví dụ minh họa ý tưởng. Implementation thực tế cần xử lý race giữa attach/cancel, trạng thái completed/cancelled, việc gửi response và cleanup bằng một state machine hoặc cơ chế đồng bộ đầy đủ. Đoạn mã không phải một implementation LSP hoàn chỉnh.
+This illustrates the concept. A production implementation must resolve races between `attach`/`cancel`, `completed`/`cancelled` states, sending responses, and cleanup via a complete state machine or full synchronization. This snippet is not a complete LSP implementation.
 
 ### 22.1 Handler
 
@@ -1042,9 +1042,9 @@ void handleReferences(
 }
 ~~~
 
-Ví dụ trên thể hiện các thành phần cần phối hợp. Trong triển khai thật, không được để Future.cancel(true) tự hoàn tất request trước khi worker có cơ hội gửi response, cũng không được để worker gửi response sau khi tầng giao thức đã hoàn tất. Cần thiết kế rõ quyền sở hữu response và xử lý task bị hủy trước khi bắt đầu chạy.
+The example illustrates how components coordinate. In real implementations, do not let `Future.cancel(true)` prematurely finalize the request before the worker has a chance to send a response, and do not let the worker send a response after the protocol layer has already finalized it. Define clear response ownership and handle tasks cancelled before starting.
 
-### 22.2 Kiểm tra token trong service
+### 22.2 Checking tokens inside services
 
 ~~~java
 List<Location> find(
@@ -1062,169 +1062,169 @@ List<Location> find(
 }
 ~~~
 
-Từng tầng cần hợp tác với cancellation. Chỉ hủy Future ở handler ngoài cùng chưa đủ nếu service bên trong không kiểm tra tín hiệu.
+Every layer must cooperate with cancellation. Cancelling only the `Future` in the outer handler is insufficient if inner services never inspect the signal.
 
-## 23. Kiểm thử cancellation
+## 23. Testing cancellation
 
-Cancellation cần được kiểm thử như một phần của request lifecycle và concurrency.
+Cancellation must be tested as part of request lifecycle and concurrency.
 
-### 23.1 Kiểm thử cơ bản
+### 23.1 Basic tests
 
-- Request chạy bình thường trả success.
-- Request đang chạy nhận $/cancelRequest.
-- Handler quan sát token và dừng.
-- Request kết thúc bằng cancellation error phù hợp.
-- Request registry được dọn.
-- Request không bị gửi hai response.
+- Normal request returns success.
+- Running request receives `$/cancelRequest`.
+- Handler observes the token and stops.
+- Request terminates with the appropriate cancellation error.
+- Request registry is cleaned up.
+- Request never sends two responses.
 
-### 23.2 Kiểm thử race condition
+### 23.2 Race condition tests
 
-- Cancellation đến trước khi worker bắt đầu.
-- Cancellation đến trong khi handler đang chạy.
-- Cancellation đến ngay trước khi hoàn tất.
-- Cancellation đến sau response.
-- Hai notification hủy cùng một ID.
-- ID không tồn tại hoặc đã hoàn tất.
+- Cancellation arrives before worker starts.
+- Cancellation arrives while handler is executing.
+- Cancellation arrives right before completion.
+- Cancellation arrives after response.
+- Two cancellation notifications for the same ID.
+- Nonexistent or already-completed ID.
 
-### 23.3 Kiểm thử propagation
+### 23.3 Propagation tests
 
-Tạo một pipeline nhiều tầng và xác nhận cancellation đến được lexer, resolver, type checker hoặc rule engine. Một test chỉ kiểm tra token ở handler không chứng minh các task con dừng.
+Build a multi-layer pipeline and verify cancellation reaches the lexer, resolver, type checker, or rule engine. Testing the token only at the handler does not prove sub-tasks stop.
 
-### 23.4 Kiểm thử cleanup
+### 23.4 Cleanup tests
 
-Sau cancellation, xác nhận:
+After cancellation, verify:
 
-- Stream đã đóng.
-- Temporary buffer được giải phóng.
-- Child task đã dừng hoặc được quản lý.
-- Registry không còn entry.
-- Lock được nhả.
-- Không có kết quả stale được publish.
+- Streams are closed.
+- Temporary buffers are freed.
+- Child tasks stopped or are properly managed.
+- Registry holds no lingering entries.
+- Locks are released.
+- No stale results are published.
 
-### 23.5 Kiểm thử document version
+### 23.5 Document version tests
 
-1. Bắt đầu phân tích version 10.
-2. Gửi nội dung version 11.
-3. Hủy hoặc supersede task cũ.
-4. Cho task cũ hoàn tất muộn nếu có thể.
-5. Xác nhận diagnostics version 10 không ghi đè kết quả version 11.
+1. Start analyzing version 10.
+2. Send version 11 content.
+3. Cancel or supersede the old task.
+4. Allow the old task to finish late if possible.
+5. Verify version 10 diagnostics do not overwrite version 11 results.
 
-### 23.6 Kiểm thử latency
+### 23.6 Latency tests
 
-Đo thời gian từ khi phát cancellation đến khi task dừng. Kiểm tra với file nhỏ, file lớn, dependency graph sâu và tác vụ I/O.
+Measure elapsed time from issuing cancellation until the task stops. Test with small files, large files, deep dependency graphs, and I/O tasks.
 
-### 23.7 Kiểm thử không hủy nhầm
+### 23.7 Isolation tests (no collateral cancellation)
 
-Hủy request ID A không được dừng request ID B. Hủy một document task không được ảnh hưởng request độc lập trên document khác.
+Cancelling request ID A must not stop request ID B. Cancelling a document task must not affect independent requests on other documents.
 
-## 24. Quan sát và đo lường
+## 24. Observability and measurement
 
-Một hệ thống cancellation cần metrics để biết nó hoạt động tốt không.
+A cancellation system needs metrics to verify it performs well.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số request bị hủy.
-- Tỷ lệ request bị hủy trên tổng request.
+- Number of cancelled requests.
+- Cancellation rate relative to total requests.
 - Cancellation latency.
-- CPU time tiết kiệm được ước tính.
-- Số task bị hủy nhưng vẫn chạy sau ngưỡng.
-- Số request kết thúc do timeout.
-- Số stale result bị loại bỏ.
-- Số child task còn tồn tại sau khi parent kết thúc.
-- Số lỗi cleanup.
+- Estimated CPU time saved.
+- Tasks cancelled yet still running past a threshold.
+- Requests ending due to timeout.
+- Stale results discarded.
+- Child tasks still alive after parent exit.
+- Cleanup errors.
 
-### 24.1 Tỷ lệ cancellation cao có phải lỗi?
+### 24.1 Is a high cancellation rate a bug?
 
-Không nhất thiết. Completion có thể bị hủy thường xuyên khi người dùng gõ liên tục. Điều cần quan tâm là task có dừng nhanh và server có giữ được độ phản hồi hay không.
+Not necessarily. Completions are frequently cancelled when users type quickly. What matters is that tasks stop promptly and the server stays responsive.
 
-### 24.2 Log có correlation ID
+### 24.2 Logs with correlation IDs
 
-Khi điều tra, log nên liên kết request ID, document URI, version và lý do hủy. Không cần log toàn bộ nội dung tài liệu; tránh ghi source code nhạy cảm vào log.
+When investigating, logs should correlate request ID, document URI, version, and cancellation reason. Do not log full document text; avoid writing sensitive source code to logs.
 
-### 24.3 Trace
+### 24.3 Traces
 
-Distributed trace có thể cho biết cancellation được truyền đến dịch vụ ngoài hay bị dừng ở một tầng. Với task nội bộ, trace span giúp nhận diện bước nào có cancellation latency cao.
+Distributed traces show whether cancellation propagated to external services or stopped at a layer. For internal tasks, trace spans highlight which steps exhibit high cancellation latency.
 
-## 25. Những sai lầm thường gặp
+## 25. Common pitfalls
 
-### Chỉ đánh dấu request là cancelled
+### Marking a request cancelled without stopping it
 
-Đổi trạng thái trong registry nhưng worker vẫn tiếp tục chạy.
+Changing status in the registry while the worker keeps running.
 
-**Cách khắc phục:** truyền token đến mọi tầng và kiểm tra tại cancellation point.
+**Fix:** pass the token through every layer and check at cancellation points.
 
-### Giả định interrupt luôn dừng thread
+### Assuming interrupts always stop threads
 
-Code không kiểm tra interrupt có thể tiếp tục chạy.
+Code that ignores interrupts can keep executing.
 
-**Cách khắc phục:** dùng cooperative cancellation và API I/O hỗ trợ hủy.
+**Fix:** use cooperative cancellation and cancellable I/O APIs.
 
-### Không phân biệt cancellation với lỗi cú pháp
+### Failing to distinguish cancellation from syntax errors
 
-Parser dừng do cancellation nhưng tạo diagnostic source error.
+Parser stops due to cancellation yet emits source error diagnostics.
 
-**Cách khắc phục:** dùng loại kết quả hoặc exception riêng cho cancellation.
+**Fix:** use dedicated result types or exceptions for cancellation.
 
-### Gửi nhiều response
+### Sending multiple responses
 
-Completion và cancellation race khiến cả hai nhánh cùng gửi response.
+A completion-vs.-cancellation race causes both branches to emit responses.
 
-**Cách khắc phục:** dùng state transition nguyên tử để chỉ một nhánh hoàn tất request.
+**Fix:** use atomic state transitions so only one branch concludes the request.
 
-### Không xóa request context
+### Failing to remove request contexts
 
-Entry giữ lại token, future và document sau khi kết thúc.
+Entries retain tokens, futures, and documents after completion.
 
-**Cách khắc phục:** cleanup trong finally và kiểm tra registry sau các đường kết thúc.
+**Fix:** clean up in `finally` and verify the registry across all exit paths.
 
-### Hủy request nhưng vẫn publish kết quả cũ
+### Cancelling a request yet publishing stale results
 
-Worker hoàn tất muộn và gửi diagnostics cho version không còn hiện tại.
+A worker finishes late and publishes diagnostics for an outdated version.
 
-**Cách khắc phục:** kiểm tra cancellation và document version ngay trước khi publish.
+**Fix:** check cancellation and document version immediately before publishing.
 
-### Coi cancellation là rollback
+### Treating cancellation as rollback
 
-File hoặc database đã thay đổi trước khi nhận tín hiệu hủy.
+Files or databases were already modified prior to receiving cancellation.
 
-**Cách khắc phục:** dùng prepare/commit, transaction hoặc compensation nếu có side effect.
+**Fix:** use prepare/commit, transactions, or compensation whenever side effects exist.
 
-### Không truyền cancellation xuống child task
+### Not cascading cancellation to child tasks
 
-Parent dừng nhưng child vẫn chạy.
+Parent stops while children keep running.
 
-**Cách khắc phục:** linked cancellation và quản lý vòng đời child task.
+**Fix:** use linked cancellation and manage child task lifecycles.
 
-### Queue không giới hạn
+### Unbounded queues
 
-Server nhận nhiều request cũ hơn khả năng xử lý.
+Server accepts stale requests faster than it processes them.
 
-**Cách khắc phục:** bounded queue, priority và chính sách supersession.
+**Fix:** bounded queues, priorities, and supersession policies.
 
-## 26. Quy trình thiết kế cancellation cho Language Server
+## 26. Workflow for designing cancellation in a Language Server
 
-Khi xây dựng cancellation, có thể thực hiện:
+When building cancellation, you can follow these steps:
 
-1. **Phân loại task:** request JSON-RPC, document analysis hay background task.
-2. **Xác định owner:** thành phần nào tạo, hủy và hoàn tất task.
-3. **Quản lý ID:** ánh xạ request ID đến context đang chạy.
-4. **Tạo cancellation source:** mỗi request hoặc task có token phù hợp.
-5. **Truyền token:** đi qua handler, parser, resolver, type checker và service.
-6. **Chọn cancellation point:** đặt tại vòng lặp và ranh giới công việc tốn thời gian.
-7. **Kết nối API bên ngoài:** dùng timeout/cancel thực tế của I/O hoặc database.
-8. **Xử lý race:** chỉ cho phép một terminal response.
-9. **Kiểm tra version:** không công bố kết quả từ snapshot lỗi thời.
-10. **Cleanup:** đóng resource, dừng child task và xóa registry.
-11. **Tách cancellation khỏi rollback:** dùng transaction nếu có side effect.
-12. **Đo lường và kiểm thử:** race, propagation, cleanup, latency và stale result.
+1. **Classify tasks:** JSON-RPC requests, document analysis, or background tasks.
+2. **Define ownership:** which component creates, cancels, and completes tasks.
+3. **Manage IDs:** map request IDs to active contexts.
+4. **Create cancellation sources:** each request or task gets a suitable token.
+5. **Propagate tokens:** pass through handlers, parsers, resolvers, type checkers, and services.
+6. **Pick cancellation points:** place inside loops and expensive work boundaries.
+7. **Wire external APIs:** use native I/O or database timeouts/cancellation.
+8. **Handle races:** permit exactly one terminal response.
+9. **Check versions:** never publish results from stale snapshots.
+10. **Clean up:** close resources, stop child tasks, and clear the registry.
+11. **Separate cancellation from rollback:** use transactions if side effects exist.
+12. **Measure and test:** races, propagation, cleanup, latency, and stale results.
 
-Một cancellation design tốt làm cho task dừng nhanh, trạng thái hệ thống vẫn nhất quán và client nhận được kết quả giao thức rõ ràng.
+A strong cancellation design stops tasks quickly, preserves consistent system state, and gives the client clear protocol outcomes.
 
-## 27. Ví dụ tổng hợp: completion bị thay thế bởi request mới
+## 27. End-to-end example: completion superseded by a new request
 
-Giả sử editor đang mở policy.dsl.
+Suppose the editor has `policy.dsl` open.
 
-### 27.1 Request đầu tiên
+### 27.1 First request
 
 Document version 20:
 
@@ -1232,14 +1232,14 @@ Document version 20:
 customer.addre
 ~~~
 
-Editor gửi completion request ID 51. Server đăng ký RequestContext 51 và bắt đầu:
+The editor sends completion request ID 51. The server registers `RequestContext` 51 and begins:
 
-1. Tìm AST node tại vị trí con trỏ.
-2. Resolve kiểu của customer.
-3. Tìm thuộc tính phù hợp.
-4. Xếp hạng completion items.
+1. Finding the AST node at the cursor position.
+2. Resolving `customer`'s type.
+3. Finding matching properties.
+4. Ranking completion items.
 
-### 27.2 Người dùng gõ tiếp
+### 27.2 User keeps typing
 
 Document version 21:
 
@@ -1247,43 +1247,43 @@ Document version 21:
 customer.address
 ~~~
 
-Editor gửi cancellation notification cho ID 51 và một completion request mới ID 52.
+The editor sends a cancellation notification for ID 51 along with a new completion request ID 52.
 
-### 27.3 Server xử lý
+### 27.3 Server processing
 
-- Context 51 nhận cancellation.
-- Completion service kiểm tra token và dừng việc tìm kiếm.
-- Request 51 kết thúc bằng response cancellation nếu chưa hoàn tất.
-- Context 51 được xóa khỏi registry.
-- Request 52 chạy trên snapshot version 21.
+- Context 51 receives cancellation.
+- Completion service inspects the token and aborts the lookup.
+- Request 51 finishes with a cancellation error response if not already completed.
+- Context 51 is removed from the registry.
+- Request 52 runs against snapshot version 21.
 
-### 27.4 Ngăn kết quả stale
+### 27.4 Preventing stale results
 
-Ngay cả khi worker 51 đã tính xong trước khi quan sát cancellation, server vẫn kiểm tra request/document version trước khi công bố. Kết quả của version 20 không được thay thế completion của version 21.
+Even if worker 51 finishes computing before observing cancellation, the server checks the request/document version before publishing. Results from version 20 cannot replace completions for version 21.
 
-### 27.5 Kết quả
+### 27.5 Result
 
-Editor chỉ sử dụng completion phù hợp với nội dung mới nhất. Server không phải tiếp tục xử lý toàn bộ request cũ sau khi người dùng đã thay đổi input.
+The editor uses only completions matching the latest content. The server avoids finishing outdated requests after the user has already changed the input.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-assessment questions
 
-1. Hủy tác vụ trong Language Server giải quyết những vấn đề nào?
-2. Phân biệt JSON-RPC request, response và notification.
-3. $/cancelRequest dùng request ID như thế nào?
-4. Vì sao cancellation notification không có response riêng nhưng request gốc vẫn cần kết thúc?
-5. Cancellation token và cancellation source có vai trò gì?
-6. Cooperative cancellation khác việc cưỡng bức dừng thread như thế nào?
-7. Nên đặt cancellation point ở những phần nào của compiler pipeline?
-8. Vì sao cần truyền token xuống child task?
-9. Future.cancel(true) có bảo đảm thread dừng ngay không?
-10. Race giữa cancellation và completion cần được xử lý ra sao?
-11. Vì sao cancellation không thay thế document version check?
-12. Phân biệt RequestCancelled và ContentModified.
-13. Cancellation của background indexing khác cancellation của request như thế nào?
-14. Debounce và cancellation bổ trợ nhau ra sao?
-15. Vì sao cancellation không đồng nghĩa rollback?
-16. Cần cleanup những tài nguyên nào sau khi task bị hủy?
-17. Làm thế nào để tránh gửi nhiều response cho một request?
-18. Những test nào xác nhận cancellation propagation và cancellation latency?
+1. What problems does task cancellation solve in a Language Server?
+2. Distinguish between a JSON-RPC request, response, and notification.
+3. How does `$/cancelRequest` use the request ID?
+4. Why does a cancellation notification have no response of its own, yet the original request still must terminate?
+5. What roles do cancellation tokens and cancellation sources play?
+6. How does cooperative cancellation differ from forcibly killing a thread?
+7. Where in a compiler pipeline should cancellation points be placed?
+8. Why must tokens be propagated down to child tasks?
+9. Does `Future.cancel(true)` guarantee that a thread stops immediately?
+10. How should races between cancellation and completion be handled?
+11. Why does cancellation not replace document version checks?
+12. Distinguish between `RequestCancelled` and `ContentModified`.
+13. How does cancelling background indexing differ from cancelling a request?
+14. How do debouncing and cancellation complement one another?
+15. Why is cancellation not synonymous with rollback?
+16. Which resources must be cleaned up after a task is cancelled?
+17. How do you avoid sending multiple responses for a single request?
+18. What tests verify cancellation propagation and cancellation latency?
 
-Hủy tác vụ là một phần thiết yếu của Language Server có khả năng phản hồi tốt. Khi request được quản lý theo ID, cancellation được truyền hợp tác qua các tầng xử lý, kết quả được kiểm tra theo document version và tài nguyên được dọn đúng cách, server có thể dừng công việc lỗi thời mà vẫn giữ trạng thái nhất quán cho editor.
+Task cancellation is essential to a responsive Language Server. When requests are tracked by ID, cancellation is cooperatively propagated across processing layers, results are validated against document versions, and resources are properly cleaned up, the server can halt obsolete work while maintaining consistent state for the editor.

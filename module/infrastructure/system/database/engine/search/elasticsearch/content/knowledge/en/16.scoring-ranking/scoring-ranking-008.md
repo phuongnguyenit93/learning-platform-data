@@ -1,46 +1,46 @@
-# Ảnh hưởng của thống kê theo shard và dfs_query_then_fetch
+# Impact of Per-Shard Statistics and `dfs_query_then_fetch`
 
-## 1. Vì sao cùng một truy vấn có thể xếp hạng khác nhau giữa các shard?
+## 1. Why Can the Same Query Rank Differently Across Shards?
 
-Trong chương **Điểm và xếp hạng** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, chúng ta đã tìm hiểu `_score`, BM25, boost theo field và tín hiệu nghiệp vụ. Khi index có nhiều primary shard, Elasticsearch phân phối document lên nhiều shard để mở rộng dung lượng và khả năng xử lý. Điều đó tạo ra một vấn đề quan trọng: **mỗi shard có thể nhìn thấy một phân bố term khác nhau**.
+In the **Scoring and Ranking** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, we examined `_score`, BM25, field boosts, and business signals. When an index has multiple primary shards, Elasticsearch distributes documents across shards to scale storage and processing capacity. This introduces an important issue: **each shard can observe a different term distribution**.
 
-Ví dụ, index sản phẩm có hai shard:
+For example, a product index has two shards:
 
-- Shard 0 chứa phần lớn sản phẩm tai nghe Bluetooth.
-- Shard 1 chỉ chứa một số ít sản phẩm Bluetooth nhưng có nhiều sản phẩm chống ồn.
-- Người dùng tìm `"tai nghe bluetooth chống ồn"`.
-- Một document rất phù hợp nằm ở shard 1, còn nhiều document chỉ khớp một phần nằm ở shard 0.
+- Shard 0 holds most of the Bluetooth headphones.
+- Shard 1 holds only a few Bluetooth products, yet many noise-cancelling products.
+- A user searches `"tai nghe bluetooth chống ồn"`.
+- A highly relevant document sits on shard 1, while many partially matching documents sit on shard 0.
 
-Mặc định, khi thực hiện distributed search, mỗi shard có thể tính relevance score dựa trên thống kê cục bộ của shard đó. Coordinator sau đó so sánh và hợp nhất các hit từ nhiều shard. Nếu phân bố term giữa các shard lệch nhau, các score được tính trên những nền thống kê khác nhau và thứ tự toàn cục có thể chưa phản ánh đúng mức liên quan như mong muốn.
+By default, during distributed search, each shard computes relevance scores using its own local statistics. The coordinator then compares and merges hits across shards. If term distributions skew across shards, scores are calculated on different statistical baselines, and the global order may not reflect true relevance as intended.
 
-Elasticsearch cung cấp search type `dfs_query_then_fetch` (Distributed Frequency Search) để thu thập thống kê term trên các shard tham gia trước khi tính score. Cách này giúp query scoring sử dụng thống kê chung của tập shard trong request.
+Elasticsearch provides the `dfs_query_then_fetch` (Distributed Frequency Search) search type to gather term statistics across participating shards before computing scores. This lets query scoring use shared statistics across all shards in the request.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao shard-local term statistics có thể ảnh hưởng tới BM25 và ranking.
-2. Mô tả các giai đoạn của `query_then_fetch` mặc định.
-3. Mô tả thêm giai đoạn thu thập thống kê của `dfs_query_then_fetch`.
-4. Phân biệt thống kê cục bộ theo shard với thống kê chung trên các shard tham gia tìm kiếm.
-5. Nhận biết workload nào có thể hưởng lợi từ DFS và workload nào hầu như không.
-6. Thiết kế lab có phân bố term lệch giữa hai shard để so sánh kết quả.
-7. Đo độ trễ, score và chất lượng top-k trước khi chọn search type.
-8. Tránh dùng DFS như giải pháp thay thế cho mapping, analyzer, routing hoặc thiết kế shard hợp lý.
+1. Explain how shard-local term statistics affect BM25 and ranking.
+2. Describe the phases of the default `query_then_fetch`.
+3. Describe the additional statistics-gathering phase of `dfs_query_then_fetch`.
+4. Distinguish shard-local statistics from shared statistics across participating search shards.
+5. Recognize which workloads benefit from DFS and which gain little.
+6. Design a lab with skewed term distributions across two shards to compare results.
+7. Measure latency, scores, and top-k quality before choosing a search type.
+8. Avoid using DFS as a substitute for proper mappings, analyzers, routing, or shard design.
 
-## 2. Shard trong distributed search
+## 2. Shards in Distributed Search
 
-Một index Elasticsearch được chia thành các primary shard. Mỗi primary shard là một Lucene index độc lập, có thể có nhiều segment. Replica shard là bản sao của primary shard để tăng khả năng phục vụ đọc và dự phòng.
+An Elasticsearch index is split into primary shards. Each primary shard is an independent Lucene index that may contain multiple segments. Replica shards are copies of primary shards providing read scalability and redundancy.
 
-Khi tìm kiếm trên index có nhiều shard:
+When searching across a multi-shard index:
 
-1. Client gửi request đến một node trong cluster.
-2. Node nhận request trở thành coordinating node cho request đó.
-3. Coordinator xác định các shard cần tham gia và gửi request đến một shard copy phù hợp của từng shard.
-4. Các shard thực hiện query trên dữ liệu cục bộ.
-5. Coordinator nhận top hits từ các shard và hợp nhất chúng.
-6. Giai đoạn fetch lấy nội dung document cần trả về.
-7. Coordinator gửi response cuối cùng về client.
+1. The client sends a request to a node in the cluster.
+2. That node becomes the coordinating node for the request.
+3. The coordinator determines participating shards and routes requests to an appropriate shard copy for each shard.
+4. Shards execute the query over their local data.
+5. The coordinator collects top hits from the shards and merges them.
+6. The fetch phase retrieves document payloads to return.
+7. The coordinator sends the final response back to the client.
 
 ```mermaid
 flowchart TB
@@ -55,38 +55,38 @@ flowchart TB
     F --> C
 ```
 
-Mỗi shard chỉ có dữ liệu mà nó sở hữu. Nếu shard 0 có 1 triệu document và shard 1 có 10 nghìn document, thống kê term cục bộ của hai shard có thể khác đáng kể.
+Each shard holds only its own slice of data. If shard 0 contains 1 million documents and shard 1 contains 10 thousand documents, local term statistics on the two shards can differ markedly.
 
-### 2.1. Shard không phải một phân vùng thống kê đồng nhất
+### 2.1. A Shard Is Not a Uniform Statistical Partition
 
-Elasticsearch không tự bảo đảm mọi term xuất hiện với tỷ lệ giống nhau ở mọi shard. Phân bố phụ thuộc:
+Elasticsearch does not guarantee every term occurs at identical rates across every shard. Distribution depends on:
 
-- Cách document được phân phối.
-- Hash của document ID hoặc routing key.
-- Custom routing theo tenant, khách hàng hay nhóm dữ liệu.
-- Lịch sử ingest và xóa document.
-- Số lượng document và đặc điểm nội dung từng shard.
-- Các index khác nhau nếu request tìm qua alias hoặc nhiều index.
+- How documents are routed/distributed.
+- Hashes of document IDs or routing keys.
+- Custom routing by tenant, customer, or data group.
+- History of document ingestion and deletions.
+- Document counts and content characteristics per shard.
+- Different indices when searching across an alias or multiple indices.
 
-Một hệ thống dùng routing theo tenant có thể khiến tenant lớn tập trung nhiều dữ liệu vào một shard, trong khi tenant nhỏ nằm ở shard khác. Đây là lựa chọn có thể hợp lý cho locality, nhưng làm thống kê theo shard lệch nhau.
+A system routing by tenant can concentrate a large tenant's data onto one shard while small tenants sit on other shards. That can be a sound choice for data locality, yet it skews per-shard statistics.
 
-### 2.2. Coordinator không tự tính lại BM25 từ toàn bộ _source
+### 2.2. The Coordinator Does Not Recompute Global BM25 from All `_source`
 
-Coordinator nhận các kết quả và score do shard tạo ra rồi hợp nhất. Trong chế độ mặc định, nó không đọc toàn bộ document trên mọi shard để tự tính lại BM25 toàn cục.
+The coordinator receives results and scores generated by shards and merges them. In default mode, it does not read every document across all shards to recompute global BM25.
 
-Vì vậy, cần hiểu rõ cách search type ảnh hưởng đến thống kê được dùng trước khi query chạy.
+Therefore, you must understand how search types affect which statistics are used before the query runs.
 
-## 3. BM25 sử dụng những thống kê nào?
+## 3. Which Statistics Does BM25 Use?
 
-BM25 là similarity mặc định phổ biến cho text field trong Elasticsearch. Điểm của một document đối với term truy vấn phụ thuộc vào nhiều yếu tố:
+BM25 is the common default similarity for `text` fields in Elasticsearch. A document's score for a query term depends on several factors:
 
-- **Term frequency (TF):** term xuất hiện bao nhiêu lần trong field của document.
-- **Inverse document frequency (IDF):** term hiếm hay phổ biến trong tập document thống kê.
-- **Field length normalization:** độ dài field so với độ dài trung bình của field trong tập thống kê.
-- **Tham số similarity:** ví dụ `k1` và `b` trong BM25.
-- **Boost:** trọng số query hoặc field nếu được khai báo.
+- **Term frequency (TF):** how many times the term appears in the document field.
+- **Inverse document frequency (IDF):** whether the term is rare or common in the statistical document set.
+- **Field length normalization:** field length relative to the average field length in the statistical set.
+- **Similarity parameters:** e.g., `k1` and `b` in BM25.
+- **Boosts:** query or field weights if specified.
 
-Có thể hình dung công thức BM25 cho một term như sau:
+You can picture the BM25 formula for a term as:
 
 \[
 score(q,d) \propto IDF(q) \times
@@ -94,48 +94,48 @@ score(q,d) \propto IDF(q) \times
 {tf(q,d)+k_1(1-b+b\frac{|d|}{avgdl})}
 \]
 
-Trong đó:
+Where:
 
-- `tf(q,d)` là tần suất term trong document.
-- `|d|` là độ dài field của document.
-- `avgdl` là độ dài field trung bình theo thống kê collection.
-- `k1` điều chỉnh mức bão hòa của term frequency.
-- `b` điều chỉnh ảnh hưởng của độ dài field.
-- `IDF(q)` phản ánh độ hiếm của term.
+- `tf(q,d)` is the term frequency in the document.
+- `|d|` is the document's field length.
+- `avgdl` is the average field length in the collection statistics.
+- `k1` controls term frequency saturation.
+- `b` controls field length impact.
+- `IDF(q)` reflects term rarity.
 
-Đây là công thức giải thích trực giác; cách Elasticsearch/Lucene tính điểm cụ thể còn phụ thuộc similarity và các thống kê được cung cấp.
+This is an intuitive explanatory formula; exact Elasticsearch/Lucene score calculation also depends on similarity configuration and supplied statistics.
 
-### 3.1. Document frequency và inverse document frequency
+### 3.1. Document Frequency and Inverse Document Frequency
 
-Giả sử term `bluetooth` xuất hiện trong:
+Suppose the term `bluetooth` appears in:
 
-- 800.000 document của toàn index.
-- 700.000 document trên shard 0.
-- 100.000 document trên shard 1.
+- 800,000 documents across the whole index.
+- 700,000 documents on shard 0.
+- 100,000 documents on shard 1.
 
-Trên shard 0, term này có thể được xem là rất phổ biến. Trên shard 1, tỷ lệ xuất hiện có thể khác vì shard 1 có ít document hơn hoặc phân bố nội dung khác.
+On shard 0, this term may look very common. On shard 1, the occurrence ratio may differ because shard 1 holds fewer documents or different content.
 
-IDF thường giảm khi term xuất hiện trong nhiều document. Vì vậy, cùng một term có thể nhận giá trị IDF khác nhau khi tính từ các tập thống kê khác nhau.
+IDF generally drops as a term appears in more documents. Thus, the exact same term can receive different IDF values when computed from different statistical pools.
 
-### 3.2. Độ dài field trung bình cũng quan trọng
+### 3.2. Average Field Length Also Matters
 
-Nếu document trên shard 0 có mô tả dài hơn nhiều so với shard 1, `avgdl` giữa hai shard có thể khác. BM25 dùng thông tin độ dài field để điều chỉnh score; do đó khác biệt không chỉ nằm ở việc term phổ biến hay hiếm.
+If documents on shard 0 have much longer descriptions than shard 1, `avgdl` between the two shards can differ. BM25 uses field length statistics to adjust scores, so differences do not stem solely from term rarity.
 
-Khi shard có dữ liệu không đại diện cho nhau, cả document frequency và thống kê field có thể khiến score cục bộ khác nhau.
+When shards do not statistically represent one another, both document frequency and field length statistics can cause local scores to diverge.
 
-### 3.3. Không phải mọi query đều dùng BM25
+### 3.3. Not Every Query Uses BM25
 
-- `match`, `multi_match` và các full-text query thường sử dụng similarity của text field.
-- `term` trên keyword có thể tính score trong query context, nhưng nếu đặt trong filter context thì không dùng score để xếp hạng.
-- `bool.filter`, `must_not` và các điều kiện lọc không đóng góp relevance score.
-- `constant_score` gán điểm cố định theo cấu hình.
-- Vector search và các cơ chế ranking khác có semantics riêng.
+- `match`, `multi_match`, and full-text queries generally use the `text` field's similarity.
+- `term` on `keyword` can score in query context, yet contributes no ranking score in filter context.
+- `bool.filter`, `must_not`, and filter conditions contribute no relevance score.
+- `constant_score` assigns a fixed score as configured.
+- Vector search and other ranking mechanisms have their own semantics.
 
-DFS hữu ích nhất khi ranking phụ thuộc vào thống kê term của các field được scoring. Nó không đem lại lợi ích đáng kể cho một truy vấn chỉ lọc exact trong filter context.
+DFS is most helpful when ranking depends on term statistics of scored fields. It yields no meaningful benefit for queries that only perform exact filtering in filter context.
 
-## 4. query_then_fetch: cách tìm kiếm mặc định
+## 4. `query_then_fetch`: The Default Search Execution
 
-`query_then_fetch` là search type mặc định thường dùng. Có thể gọi rõ:
+`query_then_fetch` is the commonly used default search type. It can be passed explicitly:
 
 ```http
 POST /products/_search?search_type=query_then_fetch
@@ -148,9 +148,9 @@ POST /products/_search?search_type=query_then_fetch
 }
 ```
 
-Nếu không chỉ định `search_type`, Elasticsearch sử dụng chế độ mặc định tương ứng.
+If `search_type` is omitted, Elasticsearch uses the corresponding default mode.
 
-### 4.1. Luồng xử lý
+### 4.1. Execution Flow
 
 ```mermaid
 sequenceDiagram
@@ -171,27 +171,27 @@ sequenceDiagram
     Coordinator-->>Client: Search response
 ```
 
-Ở query phase, mỗi shard tìm kiếm trong dữ liệu cục bộ và tính score theo thống kê mà shard đó có. Coordinator hợp nhất kết quả dựa trên các score đã nhận.
+In the query phase, each shard searches its local data and computes scores using its local statistics. The coordinator merges results based on the received scores.
 
-### 4.2. Ưu điểm
+### 4.2. Advantages
 
-- Ít giai đoạn điều phối hơn DFS.
-- Thường có latency thấp hơn.
-- Phù hợp với phần lớn workload tìm kiếm thông thường.
-- Không cần thu thập thống kê term toàn cục cho mỗi request.
-- Là lựa chọn mặc định nên thường có chi phí vận hành dễ dự đoán hơn.
+- Fewer coordination phases than DFS.
+- Typically lower latency.
+- Fits the majority of standard search workloads.
+- No global term-statistics collection needed on every request.
+- As the default choice, operational costs are generally more predictable.
 
-### 4.3. Hạn chế khi thống kê shard lệch nhau
+### 4.3. Limitations When Shard Statistics Skew
 
-Giả sử shard 0 có nhiều document chứa `bluetooth`, còn shard 1 có rất ít. Score được tính từ thống kê cục bộ có thể khiến hai nhóm document không được so sánh trên cùng một nền thống kê.
+Suppose shard 0 has many documents containing `bluetooth`, while shard 1 has very few. Scores calculated from local statistics mean the two document sets are not compared on an identical statistical baseline.
 
-Điều đó có thể ảnh hưởng thứ tự hit sau khi coordinator hợp nhất kết quả. Đây không có nghĩa mọi index nhiều shard đều gặp vấn đề; mức ảnh hưởng phụ thuộc dữ liệu, query, mapping và similarity.
+This can affect hit ordering after the coordinator merges results. That does not mean every multi-shard index suffers; the impact depends on data, queries, mappings, and similarity.
 
-## 5. dfs_query_then_fetch: thu thập thống kê chung trước khi tính score
+## 5. `dfs_query_then_fetch`: Gathering Shared Statistics Before Scoring
 
-`dfs_query_then_fetch` bổ sung một giai đoạn trước query phase để thu thập thống kê term từ các shard tham gia tìm kiếm.
+`dfs_query_then_fetch` adds a phase prior to the query phase to collect term statistics from the participating shards.
 
-Ví dụ:
+Example:
 
 ```http
 POST /products/_search?search_type=dfs_query_then_fetch
@@ -204,7 +204,7 @@ POST /products/_search?search_type=dfs_query_then_fetch
 }
 ```
 
-### 5.1. Luồng xử lý
+### 5.1. Execution Flow
 
 ```mermaid
 sequenceDiagram
@@ -230,107 +230,107 @@ sequenceDiagram
     Coordinator-->>Client: Search response
 ```
 
-Khác biệt chính là DFS phase trước khi query phase. Các shard cung cấp thống kê liên quan; coordinator kết hợp chúng thành thống kê chung cho request. Query phase sau đó tính score dựa trên thống kê chung này.
+The key difference is the DFS phase before the query phase. Shards supply relevant statistics; the coordinator aggregates them into shared statistics for the request. The query phase then computes scores using those shared statistics.
 
-### 5.2. Thống kê nào được dùng chung?
+### 5.2. Which Statistics Are Shared?
 
-DFS thu thập các thông tin thống kê liên quan tới term và field từ các shard tham gia, chẳng hạn document frequency và các thống kê collection mà similarity cần.
+DFS gathers statistical metrics related to terms and fields from participating shards, such as document frequency and collection statistics required by similarity.
 
-Mục tiêu là để các shard tính score trên một nền thống kê thống nhất hơn thay vì mỗi shard chỉ dùng thống kê riêng của mình.
+The goal is for shards to compute scores on a more uniform statistical baseline rather than each shard using only its own numbers.
 
-DFS không gom toàn bộ `_source` về coordinator và không chạy lại mọi query trên một bản index duy nhất. Nó thu thập **thống kê phục vụ scoring**, sau đó các shard vẫn thực thi query trên dữ liệu cục bộ.
+DFS does not pull full `_source` documents to the coordinator and does not execute every query on a single unified index. It gathers **statistics for scoring**, after which shards still execute the query on local data.
 
-### 5.3. DFS không đồng nghĩa với một chỉ mục toàn cục duy nhất
+### 5.3. DFS Does Not Equal a Single Global Index
 
-Mỗi shard vẫn giữ segment và postings riêng. DFS chỉ cung cấp thống kê chung cho quá trình scoring của search request.
+Each shard still maintains its own segments and postings. DFS only supplies shared statistics for a search request's scoring phase.
 
-Nó không:
+It does not:
 
-- Di chuyển document giữa shard.
-- Cân bằng dung lượng shard.
-- Sửa dữ liệu bị ingest sai.
-- Đồng nhất analyzer hoặc mapping không tương thích.
-- Tạo unique constraint.
-- Thay thế routing hoặc shard allocation.
-- Bảo đảm ranking phù hợp nghiệp vụ nếu query/boost được thiết kế sai.
+- Move documents across shards.
+- Rebalance shard storage size.
+- Fix improperly ingested data.
+- Unify incompatible analyzers or mappings.
+- Enforce unique constraints.
+- Replace routing or shard allocation.
+- Guarantee business-appropriate ranking if queries/boosts are poorly designed.
 
-## 6. So sánh query_then_fetch và dfs_query_then_fetch
+## 6. Comparing `query_then_fetch` and `dfs_query_then_fetch`
 
-| Tiêu chí | `query_then_fetch` | `dfs_query_then_fetch` |
+| Criterion | `query_then_fetch` | `dfs_query_then_fetch` |
 | --- | --- | --- |
-| Search phases | Query, sau đó fetch | DFS statistics, query, sau đó fetch |
-| Thống kê dùng để scoring | Chủ yếu thống kê cục bộ của shard | Thống kê chung từ các shard tham gia |
-| Khả năng so sánh score giữa shard | Có thể bị ảnh hưởng khi phân bố term lệch | Thường nhất quán hơn về nền thống kê |
-| Network/coordination | Ít round trip hơn | Thêm một giai đoạn trao đổi thống kê |
-| Latency | Thường thấp hơn | Thường cao hơn |
-| CPU/điều phối | Thường thấp hơn | Tốn thêm công việc thu thập/kết hợp thống kê |
-| Trường hợp dùng | Phần lớn truy vấn thông thường | Khi shard statistics lệch và ranking cần cải thiện |
-| Thay đổi dữ liệu index | Không | Không |
+| Search phases | Query, then fetch | DFS statistics, query, then fetch |
+| Statistics used for scoring | Primarily shard-local statistics | Shared statistics from participating shards |
+| Cross-shard score comparability | Can be affected when term distribution skews | Usually more consistent statistical baseline |
+| Network/coordination | Fewer round trips | Adds a statistics-exchange phase |
+| Latency | Typically lower | Typically higher |
+| CPU/coordination | Typically lower | Adds statistics collection/merging work |
+| Use case | Most standard queries | When shard stats skew and ranking needs improvement |
+| Alters indexed data | No | No |
 
-### 6.1. DFS có luôn cho kết quả tốt hơn không?
+### 6.1. Does DFS Always Yield Better Results?
 
-Không. DFS làm cho thống kê scoring có tính toàn cục hơn trong phạm vi shard tham gia, nhưng điều đó không đồng nghĩa thứ hạng luôn phù hợp hơn với người dùng.
+No. DFS makes scoring statistics more global across participating shards, which does not automatically mean rankings are better for users.
 
-Ví dụ, một term xuất hiện nhiều trên toàn index nhưng rất hiếm trong một nhóm dữ liệu cụ thể. Nếu người dùng chỉ tìm trong nhóm đó, thống kê toàn cục có thể không phản ánh đúng ý định ranking theo nhóm. Khi đó cần cân nhắc thiết kế index, routing, filter, analyzer hoặc ranking theo use case.
+For instance, a term might be very common index-wide yet rare within a specific data segment. If a user searches only within that segment, global statistics may not reflect the segment's ranking intent. In such cases, review index design, routing, filters, analyzers, or use-case-specific ranking.
 
-### 6.2. DFS có luôn chậm hơn không?
+### 6.2. Is DFS Always Slower?
 
-DFS có thêm giai đoạn thu thập thống kê và điều phối. Vì vậy, nó thường có overhead và có thể tăng latency. Mức tăng phụ thuộc số shard, số term, tải cluster, network và kích thước query.
+DFS adds a statistics-collection and coordination stage. Hence it usually incurs overhead and can raise latency. The overhead depends on shard count, term count, cluster load, network, and query size.
 
-Không nên đưa ra một tỷ lệ chậm cố định. Hãy benchmark trên cluster và dữ liệu thực tế.
+Do not cite a fixed slowdown percentage. Benchmark on your actual cluster and data.
 
-## 7. Khi nào shard-local statistics có thể gây lệch ranking?
+## 7. When Can Shard-Local Statistics Skew Ranking?
 
-Một số tình huống dễ tạo ra thống kê cục bộ không đại diện:
+Several scenarios commonly create non-representative local statistics:
 
-### 7.1. Dữ liệu được phân phối lệch
+### 7.1. Skewed Data Distribution
 
-Một shard chứa phần lớn document của một category hoặc một tenant. Các term của category đó phổ biến trên shard này nhưng hiếm trên shard khác.
+One shard holds most documents of a given category or tenant. Terms for that category are common on that shard yet rare on others.
 
-### 7.2. Custom routing theo tenant
+### 7.2. Custom Routing by Tenant
 
-Nếu document của tenant lớn luôn được ghi vào cùng một shard, shard đó có thể chứa từ vựng và phân bố nội dung khác các shard còn lại.
+If a large tenant's documents always go to one shard, that shard's vocabulary and content distribution can diverge from the remaining shards.
 
-### 7.3. Index có nhiều nhóm dữ liệu khác nhau
+### 7.3. Mixed Document Groups in One Index
 
-Một index chứa cả sản phẩm, tài liệu, ticket hoặc log có thể có thống kê term khác nhau theo shard, nhất là khi ingest được phân phối theo thời gian hoặc nguồn.
+One index holding products, articles, tickets, and logs can develop different per-shard term statistics, especially when ingestion distributes by time or source.
 
-Thiết kế index nên cân nhắc việc tách loại document nếu chúng có schema, lifecycle và workload rất khác nhau.
+Index design should consider splitting document types if their schemas, lifecycles, and workloads differ substantially.
 
-### 7.4. Term hiếm hoặc query dài
+### 7.4. Rare Terms or Long Queries
 
-Với term hiếm, thay đổi nhỏ trong document frequency có thể ảnh hưởng IDF đáng kể. Query dài chứa nhiều term có thể chịu ảnh hưởng tổng hợp từ nhiều khác biệt thống kê.
+For rare terms, tiny shifts in document frequency can swing IDF noticeably. Long queries containing many terms can accumulate multiple statistical discrepancies.
 
-### 7.5. Shard nhỏ hoặc tập dữ liệu không đồng đều
+### 7.5. Small Shards or Uneven Datasets
 
-Một shard chỉ chứa ít document có thể có thống kê rất khác toàn index. Khi một vài document được thêm/xóa, thống kê cục bộ thay đổi tương đối mạnh.
+A shard holding few documents can have statistics very different from the full index. Adding or removing a few documents alters local statistics relatively sharply.
 
-## 8. Khi nào DFS thường hữu ích?
+## 8. When Is DFS Usually Useful?
 
-Có thể cân nhắc `dfs_query_then_fetch` khi:
+Consider `dfs_query_then_fetch` when:
 
-- Index có nhiều shard với phân bố term khác biệt rõ.
-- Custom routing tạo ra nhóm dữ liệu lệch.
-- Search cần xếp hạng document từ nhiều shard trên cùng một index.
-- Relevance của các kết quả đầu quan trọng và đã quan sát ranking bất thường do local statistics.
-- Benchmark cho thấy DFS cải thiện metric ranking đủ để bù latency tăng thêm.
+- An index has multiple shards with clearly distinct term distributions.
+- Custom routing creates skewed data groups.
+- Search ranks documents across multiple shards of the same index.
+- Top-result relevance is critical and anomalies caused by local statistics have been observed.
+- Benchmarks prove DFS improves ranking metrics enough to justify added latency.
 
-DFS thường không cần thiết khi:
+DFS is usually unnecessary when:
 
-- Index chỉ có một primary shard.
-- Các shard có phân bố document và term tương đối đồng đều.
-- Truy vấn chủ yếu dùng filter context hoặc constant score.
-- Ứng dụng cần latency thấp và không quan sát được vấn đề ranking do shard stats.
-- Query được routing chỉ tới một shard.
-- Ranking đã được chi phối bởi sort theo field, không phải BM25 score.
+- The index has only one primary shard.
+- Shards have relatively uniform document and term distributions.
+- Queries mostly use filter context or `constant_score`.
+- The application requires very low latency and shows no shard-stat ranking issues.
+- Queries route to a single shard.
+- Ranking is already dominated by field sorting rather than BM25 scores.
 
-Đây là tiêu chí định hướng; quyết định cuối cùng cần đo trên workload thực tế.
+These are guiding criteria; the final decision must be measured on real workloads.
 
-## 9. Thiết kế lab hai shard với phân bố dữ liệu lệch
+## 9. Designing a Two-Shard Lab with Skewed Data Distribution
 
-Ta tạo index lab có hai primary shard. Mục tiêu là đặt hai nhóm document vào hai shard khác nhau bằng custom routing, sau đó so sánh hai search type.
+Let us create a lab index with two primary shards. The goal is placing two groups of documents onto two distinct shards using custom routing, then comparing the two search types.
 
-Tạo index:
+Create the index:
 
 ```http
 PUT /products-shard-stats-lab
@@ -358,24 +358,24 @@ PUT /products-shard-stats-lab
 }
 ```
 
-### 9.1. Tìm routing key ánh xạ tới hai shard khác nhau
+### 9.1. Finding Routing Keys That Map to Two Different Shards
 
-Routing key được hash để xác định shard. Không nên đoán rằng `route-a` và `route-b` chắc chắn nằm ở hai shard khác nhau.
+Routing keys are hashed to determine the shard. Never guess that `route-a` and `route-b` definitely land on different shards.
 
-Kiểm tra:
+Check:
 
 ```http
 GET /products-shard-stats-lab/_search_shards?routing=route-a
 GET /products-shard-stats-lab/_search_shards?routing=route-b
 ```
 
-Trong response, tìm trường `shard` của primary shard. Nếu hai routing key cùng ánh xạ một shard, thử các giá trị khác, ví dụ `tenant-red`, `tenant-blue`, `group-01` hoặc `group-02`, cho đến khi tìm được hai key nằm ở hai shard khác nhau.
+In the response, find the `shard` field of the primary shard. If both routing keys map to the same shard, try other values—such as `tenant-red`, `tenant-blue`, `group-01`, or `group-02`—until you find two keys landing on different shards.
 
-Ghi lại cặp routing key và shard ID tương ứng. Dùng đúng routing key khi ghi document ở các bước tiếp theo.
+Record the routing keys and their corresponding shard IDs. Use those exact routing keys when indexing documents in the following steps.
 
-### 9.2. Ghi nhóm document thứ nhất
+### 9.2. Ingesting the First Document Group
 
-Giả sử `route-a` đã được xác nhận ánh xạ tới shard 0. Ghi các document vào shard đó:
+Suppose `route-a` is confirmed to map to shard 0. Ingest documents into that shard:
 
 ```http
 PUT /products-shard-stats-lab/_doc/a-1?routing=route-a
@@ -419,11 +419,11 @@ PUT /products-shard-stats-lab/_doc/a-5?routing=route-a
 }
 ```
 
-Nhóm A có nhiều document chứa term `bluetooth`.
+Group A has many documents containing the term `bluetooth`.
 
-### 9.3. Ghi nhóm document thứ hai
+### 9.3. Ingesting the Second Document Group
 
-Giả sử `route-b` đã được xác nhận ánh xạ tới shard 1:
+Suppose `route-b` is confirmed to map to shard 1:
 
 ```http
 PUT /products-shard-stats-lab/_doc/b-1?routing=route-b
@@ -451,13 +451,13 @@ PUT /products-shard-stats-lab/_doc/b-3?routing=route-b
 }
 ```
 
-Nhóm B có ít document hơn và phân bố term khác nhóm A.
+Group B has fewer documents and a different term distribution from Group A.
 
-**Lưu ý:** các document này là dữ liệu lab. Mục đích là tạo phân bố khác nhau để quan sát cơ chế, không phải mô hình dữ liệu sản phẩm chuẩn cho production.
+**Note:** These documents are lab data. The purpose is creating distinct distributions to observe the mechanism, not a standard production product data model.
 
-### 9.4. Refresh và kiểm tra shard distribution
+### 9.4. Refresh and Verify Shard Distribution
 
-Sau khi ghi xong:
+After ingestion completes:
 
 ```http
 POST /products-shard-stats-lab/_refresh
@@ -465,13 +465,13 @@ GET /products-shard-stats-lab/_count
 GET /_cat/shards/products-shard-stats-lab?v
 ```
 
-Nếu mọi thao tác thành công, count dự kiến là 8. Dùng routing key đã ghi để xác nhận các document thuộc đúng shard. Không bỏ qua bước kiểm tra này: nếu hai nhóm vô tình cùng nằm một shard thì lab không tạo được tình huống so sánh mong muốn.
+If all operations succeeded, the expected count is 8. Use the recorded routing keys to verify documents sit on the intended shards. Do not skip this check: if both groups accidentally land on one shard, the lab will not produce the desired comparison scenario.
 
-## 10. So sánh query_then_fetch và dfs_query_then_fetch
+## 10. Comparing `query_then_fetch` and `dfs_query_then_fetch`
 
-Dùng cùng một query trên toàn index, không thêm routing parameter để cả hai shard đều tham gia.
+Run the same query across the entire index, omitting the `routing` parameter so both shards participate.
 
-### 10.1. Query mặc định
+### 10.1. Default Query
 
 ```http
 POST /products-shard-stats-lab/_search?search_type=query_then_fetch
@@ -485,15 +485,15 @@ POST /products-shard-stats-lab/_search?search_type=query_then_fetch
 }
 ```
 
-Ghi lại:
+Record:
 
-- Thứ tự document.
-- `_score` của từng hit.
-- `_shards.total`, `_shards.successful` và `_shards.failed`.
+- Document ordering.
+- `_score` of each hit.
+- `_shards.total`, `_shards.successful`, and `_shards.failed`.
 - `took`.
-- Các document từ nhóm A và B xuất hiện trong top hits.
+- Which documents from groups A and B appear in top hits.
 
-### 10.2. DFS query
+### 10.2. DFS Query
 
 ```http
 POST /products-shard-stats-lab/_search?search_type=dfs_query_then_fetch
@@ -507,25 +507,25 @@ POST /products-shard-stats-lab/_search?search_type=dfs_query_then_fetch
 }
 ```
 
-Ghi lại các trường tương tự. So sánh thứ hạng và score với request trước.
+Record the same fields. Compare rankings and scores with the previous request.
 
-### 10.3. Vì sao không nên khẳng định trước document nào phải đứng đầu?
+### 10.3. Why Should You Not Predict Which Document Must Rank First?
 
-Score phụ thuộc BM25, analyzer, độ dài field, tần suất term, thống kê collection, phiên bản Lucene và dữ liệu cụ thể. Lab chỉ tạo phân bố lệch để bạn quan sát; không nên gán một thứ tự cố định nếu chưa chạy cluster.
+Scores depend on BM25, analyzers, field length, term frequency, collection statistics, Lucene version, and specific data. The lab creates skewed distribution for observation; do not assert a fixed order without running on the cluster.
 
-Điều cần xác minh là:
+What needs verification:
 
-- Query type nào đang dùng local statistics?
-- Query type nào thu thập thống kê chung?
-- Score và thứ hạng có thay đổi không?
-- Thay đổi đó có cải thiện kết quả theo relevance judgment không?
-- Latency tăng bao nhiêu?
+- Which query type uses local statistics?
+- Which query type collects shared statistics?
+- Do scores and rankings change?
+- Does that change improve results according to relevance judgments?
+- How much does latency increase?
 
-Nếu hai lần chạy cho thứ hạng giống nhau, điều đó không chứng minh DFS không hoạt động. Dữ liệu nhỏ hoặc các score có khoảng cách lớn có thể khiến thứ tự không đổi dù score đã khác.
+If both runs yield identical ordering, that does not prove DFS had no effect. Small datasets or wide score gaps can leave ordering unchanged even when scores shifted.
 
-## 11. Quan sát Explain API và score
+## 11. Inspecting the Explain API and Scores
 
-Có thể yêu cầu giải thích score trong Search API:
+You can request score explanations in the Search API:
 
 ```http
 POST /products-shard-stats-lab/_search?search_type=query_then_fetch
@@ -539,7 +539,7 @@ POST /products-shard-stats-lab/_search?search_type=query_then_fetch
 }
 ```
 
-Sau đó thử với DFS:
+Then try with DFS:
 
 ```http
 POST /products-shard-stats-lab/_search?search_type=dfs_query_then_fetch
@@ -553,19 +553,19 @@ POST /products-shard-stats-lab/_search?search_type=dfs_query_then_fetch
 }
 ```
 
-Explain response chứa cây giải thích score. Tập trung vào:
+The Explain response contains the score explanation tree. Focus on:
 
-- Query con và term được phân tích.
-- Term frequency trong document.
-- Thống kê term/collection được dùng.
-- Thành phần IDF và field length normalization.
-- Điểm tổng hợp cuối cùng.
+- Sub-queries and analyzed terms.
+- Term frequency in the document.
+- Term/collection statistics used.
+- IDF and field length normalization components.
+- Final combined score.
 
-Explain có thể dài và tạo overhead. Chỉ dùng trên tập nhỏ trong lab hoặc khi chẩn đoán document cụ thể.
+Explain output can be verbose and costly. Only enable it on small sets in the lab or when diagnosing specific documents.
 
-### 11.1. Explain một document với routing
+### 11.1. Explaining a Document with Routing
 
-Nếu cần giải thích một document đã ghi bằng custom routing, truyền đúng routing key:
+If you need to explain a document indexed with custom routing, pass the matching routing key:
 
 ```http
 GET /products-shard-stats-lab/_explain/b-1?routing=route-b
@@ -578,17 +578,17 @@ GET /products-shard-stats-lab/_explain/b-1?routing=route-b
 }
 ```
 
-Nếu routing không đúng, document có thể không được tìm thấy qua thao tác Get/Explain vì request được gửi đến shard khác. Đây là lỗi routing, không phải bằng chứng document đã bị xóa.
+If routing is wrong or missing, Get/Explain may report the document not found because the request hits a different shard. That is a routing mistake, not proof the document was deleted.
 
-### 11.2. Score không phải thước đo tuyệt đối giữa hai search type
+### 11.2. Score Is Not an Absolute Scale Across Search Types
 
-DFS có thể thay đổi nền thống kê và do đó thay đổi score. Không nên so sánh một ngưỡng score cố định giữa query_then_fetch và dfs_query_then_fetch như thể chúng cùng một thang đo bất biến.
+DFS can change the statistical baseline and thus alter scores. Do not compare a fixed score threshold across `query_then_fetch` and `dfs_query_then_fetch` as if they shared an immutable scale.
 
-Hãy so sánh thứ hạng, relevance judgment và metric top-k. Score hữu ích để chẩn đoán nhưng không phải xác suất.
+Compare rankings, relevance judgments, and top-k metrics. Score is helpful for diagnostics, not a probability.
 
-## 12. Tại sao routing có thể làm thay đổi phạm vi thống kê?
+## 12. Why Can Routing Change the Statistical Scope?
 
-Search request có thể truyền routing để chỉ truy vấn shard tương ứng:
+A search request can pass `routing` to query only the target shard:
 
 ```http
 POST /products-shard-stats-lab/_search?routing=route-a
@@ -601,28 +601,28 @@ POST /products-shard-stats-lab/_search?routing=route-a
 }
 ```
 
-Khi request chỉ tới một routing key, Elasticsearch có thể chỉ truy vấn shard tương ứng. Lúc đó:
+When a request targets a single routing key, Elasticsearch may query only the corresponding shard. Then:
 
-- Query_then_fetch dùng thống kê cục bộ của shard đó.
-- DFS thu thập thống kê từ các shard tham gia request; nếu chỉ một shard tham gia thì không có thống kê từ shard còn lại để hợp nhất.
+- `query_then_fetch` uses that shard's local statistics.
+- DFS collects statistics from the shards participating in the request; if only one shard participates, there are no statistics from other shards to merge.
 
-Đây là điểm quan trọng: DFS không thể lấy thống kê của toàn bộ index nếu request đã chủ động giới hạn phạm vi shard.
+This is a key point: DFS cannot gather statistics from the entire index if the request intentionally restricts shard scope.
 
-### 12.1. Routing và tenant isolation
+### 12.1. Routing and Tenant Isolation
 
-Routing có thể giúp truy vấn dữ liệu tenant hiệu quả hơn, nhưng không phải cơ chế authorization. Người dùng không được tự do chọn routing key để truy cập dữ liệu tenant khác.
+Routing can make single-tenant queries more efficient, yet it is not an authorization mechanism. Users must not freely choose routing keys to read another tenant's data.
 
-Backend phải xác định tenant từ identity đã xác thực, xây query/routing tương ứng và áp dụng quyền index phù hợp. Không tin routing parameter do client gửi nếu nó có thể mở rộng phạm vi truy cập.
+The backend must derive tenant identity from authenticated context, construct appropriate queries/routing, and enforce index-level permissions. Never trust a client-supplied routing parameter if it could broaden access scope.
 
-### 12.2. Có nên bỏ custom routing để DFS hoạt động?
+### 12.2. Should You Remove Custom Routing Just for DFS?
 
-Không. Routing thường được dùng để cải thiện locality, giảm fan-out hoặc bảo đảm quan hệ parent-child. Không thay đổi routing chỉ để dùng DFS.
+No. Routing is usually adopted to improve locality, cut fan-out, or satisfy parent-child relationships. Do not change routing merely to use DFS.
 
-Hãy cân nhắc mục tiêu của request: nếu tìm kiếm trong một tenant, thống kê của tenant đó có thể là điều mong muốn. Nếu tìm toàn catalog và xếp hạng giữa nhiều nhóm, thống kê chung có thể phù hợp hơn.
+Consider the request's purpose: if searching within one tenant, that tenant's statistics may actually be desirable. If searching the full catalog across groups, shared statistics may fit better.
 
-## 13. DFS và các index/alias khác nhau
+## 13. DFS Across Different Indices/Aliases
 
-Một Search API request có thể tìm qua alias hoặc nhiều index:
+A Search API request can search across an alias or multiple indices:
 
 ```http
 POST /products-2025,products-2026/_search?search_type=dfs_query_then_fetch
@@ -635,21 +635,21 @@ POST /products-2025,products-2026/_search?search_type=dfs_query_then_fetch
 }
 ```
 
-DFS thu thập thống kê từ các shard tham gia request trên các index được chọn. Tuy nhiên, tìm nhiều index có thể tạo ra vấn đề khác:
+DFS collects statistics from participating shards across the selected indices. However, multi-index search can introduce other issues:
 
-- Field cùng tên nhưng mapping khác nhau.
-- Analyzer khác nhau.
-- Similarity khác nhau.
-- Dữ liệu có schema hoặc ngữ nghĩa khác nhau.
-- Một index chứa loại document không liên quan.
+- Same-named fields with different mappings.
+- Different analyzers.
+- Different similarities.
+- Data with differing schemas or semantics.
+- One index containing unrelated document types.
 
-DFS không sửa những khác biệt schema này. Trước khi tìm xuyên nhiều index, cần chuẩn hóa mapping/analyzer hoặc dùng alias chỉ gồm các index tương thích.
+DFS does not fix these schema discrepancies. Before searching across multiple indices, standardize mappings/analyzers or keep aliases restricted to compatible indices.
 
-## 14. DFS và filter context
+## 14. DFS and Filter Context
 
-Nếu query chỉ gồm filter, score không phải yếu tố xếp hạng chính.
+If a query consists solely of filters, score is not a primary ranking factor.
 
-Ví dụ:
+Example:
 
 ```http
 POST /products/_search?search_type=query_then_fetch
@@ -675,9 +675,9 @@ POST /products/_search?search_type=query_then_fetch
 }
 ```
 
-Trong filter context, Elasticsearch kiểm tra document có thỏa điều kiện hay không mà không cần BM25 score cho các filter. Chuyển request này sang DFS thường không đem lại lợi ích relevance đáng kể.
+In filter context, Elasticsearch checks whether documents match conditions without needing BM25 scores for filters. Switching this request to DFS generally yields no significant relevance gain.
 
-Nếu query có cả full-text và filter:
+If a query combines full-text and filters:
 
 ```http
 POST /products/_search
@@ -703,17 +703,17 @@ POST /products/_search
 }
 ```
 
-Phần `match` có scoring và có thể chịu ảnh hưởng của shard statistics; filter category không đóng góp score.
+The `match` clause is scored and can be affected by shard statistics; the category filter contributes no score.
 
-## 15. Những yếu tố khác có thể gây khác biệt ranking
+## 15. Other Factors That Cause Ranking Differences
 
-Không phải mọi thay đổi score giữa shard đều chỉ do search type.
+Not every cross-shard score difference is caused solely by search type.
 
-### 15.1. Mapping và analyzer
+### 15.1. Mappings and Analyzers
 
-Nếu field cùng tên có analyzer khác nhau giữa index, term được tạo ra có thể khác. DFS không biến các token khác nhau thành cùng một token.
+If identically named fields have different analyzers across indices, generated terms can differ. DFS does not turn differing tokens into identical tokens.
 
-Kiểm tra:
+Check:
 
 ```http
 GET /products/_mapping
@@ -724,71 +724,71 @@ POST /products/_analyze
 }
 ```
 
-### 15.2. Similarity khác nhau
+### 15.2. Different Similarities
 
-Một field có thể được cấu hình similarity khác mặc định. Nếu các index hoặc field dùng cấu hình khác nhau, không nên giả định điểm có thể so sánh đơn giản chỉ vì dùng DFS.
+A field can be configured with a non-default similarity. If indices or fields use different settings, do not assume scores become directly comparable merely by enabling DFS.
 
-### 15.3. Boost và function_score
+### 15.3. Boosts and `function_score`
 
-Boost, `function_score`, decay, rank_feature và các tín hiệu nghiệp vụ có thể ảnh hưởng score mạnh hơn khác biệt thống kê shard.
+Boosts, `function_score`, decay, `rank_feature`, and business signals can affect scores far more strongly than shard-statistic differences.
 
-Khi ranking sai, kiểm tra query và Explain trước khi kết luận cần DFS.
+When rankings look wrong, inspect the query and Explain before concluding DFS is needed.
 
-### 15.4. Sort theo field
+### 15.4. Sorting by Field
 
-Nếu request sort theo `price` hoặc `created_at` trước `_score`, score không còn là tiêu chí ưu tiên chính. DFS có thể không làm thứ tự kết quả thay đổi.
+If a request sorts by `price` or `created_at` before `_score`, score is no longer the primary criterion. DFS may leave result order untouched.
 
-### 15.5. Shard allocation và dữ liệu chưa đồng bộ
+### 15.5. Shard Allocation and Unsynchronized Data
 
-Replica shard là bản sao dữ liệu của primary. Trong điều kiện cluster bình thường, các shard copy hội tụ về cùng dữ liệu sau replication/refresh. Nếu có sự cố, relocation hoặc trạng thái chưa ổn định, cần kiểm tra shard health và tính đầy đủ của kết quả trước khi phân tích scoring.
+Replica shards copy primary shard data. Under healthy cluster conditions, shard copies converge via replication and refresh. During incidents, relocations, or unstable states, check shard health and result completeness before analyzing scoring.
 
-## 16. Benchmark hai search type
+## 16. Benchmarking the Two Search Types
 
-Không nên chọn DFS chỉ bằng một request. Hãy đo cả relevance lẫn chi phí.
+Do not choose DFS from a single request. Measure both relevance and cost.
 
-### 16.1. Giữ điều kiện so sánh giống nhau
+### 16.1. Hold Comparison Conditions Constant
 
-Khi so sánh, giữ nguyên:
+When comparing, keep identical:
 
-- Cùng index/alias.
-- Cùng dữ liệu và trạng thái refresh.
-- Cùng query body.
-- Cùng routing (hoặc không routing ở cả hai).
-- Cùng size, sort và source filtering.
-- Cùng số shard tham gia.
-- Cùng điều kiện tải và môi trường.
+- Same index/alias.
+- Same data and refresh state.
+- Same query body.
+- Same routing (or no routing on both).
+- Same `size`, `sort`, and source filtering.
+- Same participating shard count.
+- Same load and environment conditions.
 
-Chỉ thay `search_type` giữa `query_then_fetch` và `dfs_query_then_fetch`.
+Change only `search_type` between `query_then_fetch` and `dfs_query_then_fetch`.
 
-### 16.2. Thu thập latency và throughput
+### 16.2. Collect Latency and Throughput
 
-Ghi lại:
+Record:
 
 - Client latency p50, p95, p99.
 - Elasticsearch `took`.
 - Request throughput.
-- CPU và heap.
-- Search thread pool queue/rejections.
-- Số shard thành công/thất bại.
-- Kích thước response và thời gian fetch.
+- CPU and heap.
+- Search thread pool queues/rejections.
+- Successful/failed shard counts.
+- Response size and fetch timing.
 
-`took` không bao gồm toàn bộ network/client overhead. Cần đo ở phía ứng dụng để biết trải nghiệm thực.
+`took` excludes full network/client overhead. Measure on the application side to capture actual user experience.
 
-### 16.3. Đánh giá ranking
+### 16.3. Evaluate Ranking
 
-Tạo tập truy vấn với document relevance judgment. So sánh:
+Build a query set with document relevance judgments. Compare:
 
 - Precision@k.
 - Recall@k.
 - MRR.
 - nDCG@k.
-- Tỷ lệ kết quả mong muốn xuất hiện trong top 5 hoặc top 10.
+- Rate of desired results appearing in top 5 or top 10.
 
-Nếu DFS thay đổi score nhưng không cải thiện metric relevance, overhead có thể không đáng.
+If DFS shifts scores without improving relevance metrics, the overhead may not be worthwhile.
 
-### 16.4. Dùng Profile API có mục tiêu
+### 16.4. Targeted Use of the Profile API
 
-Có thể bật profile cho từng search type để xem query execution:
+You can enable profiling for each search type to inspect query execution:
 
 ```http
 POST /products-shard-stats-lab/_search?search_type=dfs_query_then_fetch
@@ -802,42 +802,42 @@ POST /products-shard-stats-lab/_search?search_type=dfs_query_then_fetch
 }
 ```
 
-Profile hữu ích khi chẩn đoán query phase nhưng có overhead. Không dùng profile time như phép đo latency end-to-end và không bật liên tục trên production.
+Profile helps diagnose the query phase yet carries overhead. Never treat profile timings as end-to-end latency measurements, and never leave it enabled continuously in production.
 
-## 17. Cải thiện shard statistics bằng thiết kế dữ liệu
+## 17. Improving Shard Statistics Through Data Design
 
-DFS là một lựa chọn ở query time. Một số hệ thống có thể giảm vấn đề ngay từ thiết kế index.
+DFS is a query-time option. Many systems can mitigate the issue upfront via index design.
 
-### 17.1. Phân phối dữ liệu cân bằng hơn
+### 17.1. More Balanced Data Distribution
 
-Nếu không có yêu cầu locality đặc biệt, dùng phân phối document hợp lý để các shard có số lượng và đặc điểm dữ liệu tương đối đại diện.
+When no special locality constraint applies, distribute documents cleanly so shards maintain relatively representative document counts and characteristics.
 
-### 17.2. Rà soát custom routing
+### 17.2. Reviewing Custom Routing
 
-Routing theo tenant giúp truy vấn một tenant chỉ đến một shard, nhưng tenant lớn có thể tạo hot shard và thống kê lệch. Cần cân nhắc:
+Routing by tenant restricts single-tenant queries to one shard, yet large tenants can create hot shards and skewed statistics. Consider:
 
-- Kích thước tenant.
-- Số lượng tenant.
-- Mức độ truy vấn theo tenant hay toàn hệ thống.
-- Tốc độ ingest từng tenant.
-- Khả năng chia tenant lớn thành nhiều routing key.
-- Chi phí fan-out khi tìm toàn cục.
+- Tenant sizes.
+- Number of tenants.
+- Share of tenant-scoped vs. global queries.
+- Per-tenant ingestion rates.
+- Ability to shard large tenants across multiple routing keys.
+- Fan-out cost during global search.
 
-### 17.3. Tách index theo loại dữ liệu hoặc lifecycle
+### 17.3. Splitting Indices by Data Type or Lifecycle
 
-Nếu index chứa các loại document có vocabulary, retention và workload rất khác nhau, tách index có thể giúp mapping, analyzer, shard size và lifecycle rõ ràng hơn.
+If an index holds document types with very different vocabularies, retention, and workloads, splitting indices clarifies mappings, analyzers, shard sizing, and lifecycles.
 
-Tuy nhiên, nhiều index nhỏ cũng làm tăng overhead cluster. Cần cân nhắc tổng số shard và quy mô dữ liệu.
+However, many tiny indices increase cluster overhead. Balance total shard count against data scale.
 
-### 17.4. Không tăng số shard chỉ để sửa score
+### 17.4. Do Not Increase Shard Count Just to Fix Scores
 
-Thêm shard không tự động làm thống kê chính xác hơn. Nhiều shard nhỏ có thể làm local statistics nhiễu hơn và tăng chi phí điều phối.
+Adding shards does not automatically make statistics more accurate. Many small shards can make local statistics noisier and raise coordination cost.
 
-Chọn số shard theo dung lượng, throughput, khả năng phục hồi và giới hạn vận hành. DFS chỉ là một công cụ bổ sung khi đã hiểu tác động của phân phối dữ liệu.
+Pick shard count based on storage, throughput, recovery, and operational limits. DFS is only a complementary tool once you understand how data distribution affects scoring.
 
-## 18. Các API hỗ trợ quan sát
+## 18. Observability APIs
 
-### 18.1. Kiểm tra shard
+### 18.1. Checking Shards
 
 ```http
 GET /_cat/shards/products-shard-stats-lab?v
@@ -845,17 +845,17 @@ GET /_cluster/health/products-shard-stats-lab?pretty
 GET /products-shard-stats-lab/_search_shards
 ```
 
-Các API giúp xác nhận số shard, trạng thái và shard tham gia search.
+These APIs confirm shard count, health, and which shards participate in searches.
 
-### 18.2. Kiểm tra index statistics
+### 18.2. Checking Index Statistics
 
 ```http
 GET /products-shard-stats-lab/_stats/docs,search,indexing?level=shards
 ```
 
-Dùng thống kê theo shard để quan sát document count và các metric có sẵn. Cấu trúc response phụ thuộc phiên bản; hãy kiểm tra tên field cụ thể trước khi viết công cụ phân tích tự động.
+Use per-shard stats to inspect document counts and available metrics. Response structures vary by version; verify exact field names before writing automated parsing tools.
 
-### 18.3. Node stats và search thread pool
+### 18.3. Node Stats and Search Thread Pools
 
 ```http
 GET /_nodes/stats/indices/search,thread_pool,jvm?pretty
@@ -863,11 +863,11 @@ GET /_cat/thread_pool/search?v
 GET /_cat/nodes?v&h=name,cpu,heap.percent,ram.percent
 ```
 
-Theo dõi queue, rejection, CPU, heap và GC trong thời gian benchmark. DFS có thêm công việc điều phối thống kê, vì vậy cần quan sát cả coordinator lẫn data node.
+Monitor queues, rejections, CPU, heap, and GC during benchmarks. DFS adds statistics-coordination work, so watch both coordinators and data nodes.
 
-## 19. Tích hợp search type trong Java và Spring Data Elasticsearch
+## 19. Integrating Search Type in Java and Spring Data Elasticsearch
 
-Search type được truyền như một tùy chọn của Search API. Trong REST, nó xuất hiện trên URL:
+Search type is passed as an option on the Search API. In REST, it appears in the URL:
 
 ```http
 POST /products/_search?search_type=dfs_query_then_fetch
@@ -880,10 +880,10 @@ POST /products/_search?search_type=dfs_query_then_fetch
 }
 ```
 
-Trong Java, cách cấu hình phụ thuộc phiên bản Elasticsearch Java API Client hoặc Spring Data Elasticsearch. Mã giả:
+In Java, configuration depends on the version of the Elasticsearch Java API Client or Spring Data Elasticsearch. Pseudocode:
 
 ```java
-// Pseudocode: builder/API cụ thể phụ thuộc phiên bản client.
+// Pseudocode: specific builders/APIs vary by client version.
 SearchRequest request = SearchRequest.of(s -> s
     .index("products")
     .searchType(SearchType.DfsQueryThenFetch)
@@ -895,93 +895,93 @@ SearchRequest request = SearchRequest.of(s -> s
     )
 );
 
-// Gửi request qua Elasticsearch Java API Client.
+// Send the request via the Elasticsearch Java API Client.
 ```
 
-Đây là mã định hướng, không đảm bảo tên enum hoặc builder giống nhau ở mọi phiên bản. Cần kiểm tra API thực tế trong dependency đang dùng.
+This is illustrative code; enum or builder names are not guaranteed identical across every version. Verify actual APIs in your project dependencies.
 
-### 19.1. Không bật DFS mặc định cho mọi repository
+### 19.1. Do Not Enable DFS by Default on Every Repository
 
-Nên để search type theo use case hoặc cấu hình backend có kiểm soát:
+Configure search type per use case or via controlled backend settings:
 
-- Search catalog toàn cục có shard statistics lệch và ranking nhạy cảm: có thể thử DFS.
-- Lookup theo tenant chỉ routing đến một shard: thường không cần DFS.
-- Filter-only query: không có lợi ích relevance rõ ràng.
-- Search latency rất thấp: chỉ dùng DFS khi chất lượng ranking tăng đủ bù overhead.
+- Global catalog search with skewed shard statistics and sensitive ranking: consider testing DFS.
+- Tenant-scoped lookups routing to a single shard: typically no DFS needed.
+- Filter-only queries: no meaningful relevance benefit.
+- Ultra-low-latency search: use DFS only when ranking quality gains outweigh the overhead.
 
-Không cho client tùy ý chuyển search type nếu điều đó có thể tạo thêm tải không kiểm soát.
+Do not let clients freely switch search types if doing so could trigger uncontrolled cluster load.
 
-## 20. Các lỗi hiểu nhầm thường gặp
+## 20. Common Misconceptions
 
-| Hiểu nhầm | Thực tế | Cách xử lý |
+| Misconception | Reality | How to Handle |
 | --- | --- | --- |
-| DFS gom toàn bộ document về coordinator | DFS thu thập thống kê phục vụ scoring | Phân biệt statistics phase với fetch |
-| DFS luôn làm kết quả liên quan hơn | Chỉ tạo nền thống kê chung hơn; ranking vẫn phụ thuộc query/dữ liệu | Đánh giá bằng relevance judgment |
-| DFS không có chi phí | Có thêm giai đoạn trao đổi thống kê | Benchmark latency và CPU |
-| Một index nhiều shard chắc chắn cần DFS | Nếu phân bố tương đối đồng đều, lợi ích có thể nhỏ | Đo trước khi bật |
-| Query filter sẽ được cải thiện nhờ DFS | Filter không dùng BM25 score | Dùng query type mặc định cho filter-only |
-| Routing không ảnh hưởng DFS | Routing giới hạn shard tham gia và tập thống kê | Dùng đúng routing trong benchmark |
-| DFS sửa analyzer khác nhau | DFS không chuẩn hóa token hoặc mapping | Chuẩn hóa mapping/analyzer |
-| Tăng shard làm score chính xác hơn | Có thể tăng overhead và làm shard nhỏ hơn | Chọn shard theo workload |
-| Score giữa hai search type so sánh tuyệt đối được | Nền thống kê thay đổi nên score scale có thể đổi | So sánh thứ hạng và metric |
-| Replica tạo ra thống kê toàn cục | Replica là bản sao của shard, không phải thống kê toàn index | Hiểu rõ primary/replica và shard copy |
+| DFS pulls all documents to the coordinator | DFS gathers statistics for scoring | Distinguish the statistics phase from fetch |
+| DFS always makes results more relevant | It only provides a shared statistical baseline; ranking still depends on queries/data | Evaluate with relevance judgments |
+| DFS is free | Adds a statistics-exchange phase | Benchmark latency and CPU |
+| Every multi-shard index needs DFS | If distribution is fairly uniform, gains may be minimal | Measure before enabling |
+| Filter queries improve with DFS | Filters do not use BM25 scores | Use the default search type for filter-only queries |
+| Routing does not affect DFS | Routing restricts participating shards and statistical scope | Use matching routing in benchmarks |
+| DFS fixes differing analyzers | DFS does not normalize tokens or mappings | Standardize mappings/analyzers |
+| More shards make scores more accurate | Can raise overhead and shrink shards | Size shards for the workload |
+| Scores across search types compare directly | Statistical baseline changes, so score scales shift | Compare rankings and relevance metrics |
+| Replicas create global statistics | Replicas are shard copies, not index-wide statistics | Understand primary/replica and shard copies |
 
-## 21. Bài lab và câu hỏi tự kiểm tra
+## 21. Lab Exercises and Self-Check Questions
 
-### Bài A — Kiểm tra số shard
+### Task A — Checking Shard Count
 
-Tạo index hai primary shard và xác nhận bằng `_cat/shards`. Dùng `_search_shards?routing=...` để tìm hai routing key nằm ở hai shard khác nhau.
+Create an index with two primary shards and verify via `_cat/shards`. Use `_search_shards?routing=...` to find two routing keys landing on two different shards.
 
-Ghi lại routing key, shard ID và document count của mỗi shard.
+Record each routing key, shard ID, and document count per shard.
 
-### Bài B — Tạo phân bố term lệch
+### Task B — Creating Skewed Term Distribution
 
-Ghi nhiều document chứa `bluetooth` vào shard thứ nhất và ít document chứa term này vào shard thứ hai. Dùng cùng mapping/analyzer cho cả hai nhóm.
+Ingest many documents containing `bluetooth` into the first shard and few documents containing that term into the second shard. Use identical mappings/analyzers for both groups.
 
-Kiểm tra số document trên từng shard và xác nhận custom routing hoạt động.
+Inspect per-shard document counts and verify custom routing works.
 
-### Bài C — So sánh query_then_fetch và DFS
+### Task C — Comparing `query_then_fetch` and DFS
 
-Chạy cùng một full-text query trên toàn index với hai search type. Ghi lại score, thứ tự hit, latency và shard status.
+Run the same full-text query across the entire index with both search types. Record scores, hit ordering, latency, and shard status.
 
-### Bài D — Giải thích một document
+### Task D — Explaining a Document
 
-Dùng Explain API với một document ở mỗi shard. Xác định các thống kê scoring có thể khác nhau giữa hai chế độ.
+Use the Explain API on one document from each shard. Identify which scoring statistics differ between the two modes.
 
-### Bài E — Kiểm tra filter-only
+### Task E — Testing Filter-Only Queries
 
-Chạy query chỉ gồm term/range trong filter context với hai search type. Quan sát liệu ranking có thay đổi có ý nghĩa không và giải thích vì sao.
+Run a query containing only `term`/`range` in filter context under both search types. Observe whether rankings change meaningfully and explain why.
 
-### Bài F — Kiểm tra routing
+### Task F — Testing Routing
 
-Chạy request với routing giới hạn một shard, sau đó bỏ routing để tìm trên cả hai shard. Giải thích phạm vi thống kê DFS trong từng trường hợp.
+Run a request with routing restricted to one shard, then drop routing to search both shards. Explain the scope of DFS statistics in each case.
 
-### Bài G — Benchmark
+### Task G — Benchmark
 
-| Search type | p50 | p95 | p99 | took trung vị | nDCG@10 | Ghi chú |
+| Search type | p50 | p95 | p99 | Median `took` | nDCG@10 | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| query_then_fetch | … | … | … | … | … | … |
-| dfs_query_then_fetch | … | … | … | … | … | … |
+| `query_then_fetch` | … | … | … | … | … | … |
+| `dfs_query_then_fetch` | … | … | … | … | … | … |
 
-Điền kết quả thực nghiệm, không dùng số dự đoán. Ghi rõ số document, số shard, routing, phiên bản, query và trạng thái tải cluster.
+Fill in real empirical numbers, never predicted guesses. Record document count, shard count, routing, version, query, and cluster load state.
 
-### Câu hỏi ghi nhớ
+### Review Questions
 
-1. Vì sao mỗi shard có thể có document frequency khác nhau?
-2. BM25 sử dụng IDF và độ dài field như thế nào?
-3. query_then_fetch là search type mặc định hay cần cấu hình?
-4. Coordinator nhận những gì từ shard trong query phase?
-5. DFS phase thu thập thông tin gì?
-6. Vì sao DFS có thể làm score nhất quán hơn giữa shard?
-7. Vì sao DFS thường có latency cao hơn?
-8. Khi index chỉ có một shard, DFS có lợi ích gì?
-9. Routing giới hạn shard tham gia ảnh hưởng thống kê DFS ra sao?
-10. DFS có giúp filter-only query không?
-11. DFS có sửa được mapping/analyzer không tương thích không?
-12. Vì sao không nên tăng số shard chỉ để cải thiện BM25 score?
-13. Nên so sánh hai search type bằng score hay relevance metric?
-14. Explain API và Profile API hỗ trợ chẩn đoán những gì?
-15. Khi nào nên chọn query_then_fetch dù shard statistics có khác biệt?
-16. Khi nào DFS đáng để benchmark trong production?
+1. Why can each shard have different document frequencies?
+2. How does BM25 use IDF and field length?
+3. Is `query_then_fetch` the default search type or does it require configuration?
+4. What does the coordinator receive from shards during the query phase?
+5. What information does the DFS phase gather?
+6. Why can DFS produce more consistent scores across shards?
+7. Why does DFS typically have higher latency?
+8. When an index has only one shard, what benefit does DFS provide?
+9. How does routing that restricts participating shards affect DFS statistics?
+10. Does DFS help filter-only queries?
+11. Can DFS fix incompatible mappings/analyzers?
+12. Why should you not increase shard count solely to improve BM25 scores?
+13. Should you compare two search types by raw scores or relevance metrics?
+14. What do the Explain API and Profile API help diagnose?
+15. When should you pick `query_then_fetch` even if shard statistics differ?
+16. When is DFS worth benchmarking in production?
 
-**Ghi nhớ:** `query_then_fetch` tính score chủ yếu từ thống kê cục bộ của từng shard rồi coordinator hợp nhất kết quả. `dfs_query_then_fetch` thêm giai đoạn thu thập thống kê term và field từ các shard tham gia, giúp các shard tính score trên nền thống kê chung hơn. DFS có thể cải thiện ranking khi dữ liệu phân bố lệch, nhưng phải trả thêm chi phí điều phối và latency. Hãy dùng nó khi benchmark chứng minh chất lượng top-k tăng đủ để bù chi phí; đồng thời kiểm tra routing, mapping, analyzer và thiết kế shard trước khi quy mọi vấn đề relevance cho local statistics.
+**Key Takeaway:** `query_then_fetch` computes scores primarily from each shard's local statistics before the coordinator merges results. `dfs_query_then_fetch` adds a phase collecting term and field statistics from participating shards so shards score against a shared statistical baseline. DFS can improve rankings when data skews across shards, at the cost of extra coordination and latency. Use it when benchmarks prove top-k quality improves enough to justify the overhead, while also checking routing, mappings, analyzers, and shard design before blaming every relevance issue on local statistics.

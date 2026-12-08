@@ -1,12 +1,12 @@
-# Loại trừ mã của chính aspect để tránh đệ quy trong AOP
+# Excluding the Aspect's Own Code to Prevent Recursion in AOP
 
-## 1. Vấn đề cốt lõi
+## 1. Core Problem
 
-Trong **Aspect-Oriented Programming (AOP)**, một **aspect** chứa logic xử lý mối quan tâm xuyên suốt như logging, audit, metrics hoặc kiểm tra quyền. **Pointcut** lựa chọn các **join point** thuộc mô hình của công cụ; **advice** được thực thi khi một join point phù hợp xảy ra.
+In **Aspect-Oriented Programming (AOP)**, an **aspect** contains logic handling cross-cutting concerns such as logging, auditing, metrics, or permission checks. A **pointcut** selects **join points** within the tool's model; **advice** executes when a matching join point occurs.
 
-Một lỗi thường gặp: advice muốn quan sát rất nhiều method, nhưng **mã mà advice tự thực thi** cũng tạo ra join point phù hợp. Điều này có thể khiến aspect **tự kích hoạt chính nó** nhiều lần.
+A common bug: advice wants to observe many methods, yet **the code that the advice itself executes** also produces a matching join point. This can cause the aspect to **re-trigger itself** repeatedly.
 
-Ví dụ:
+For example:
 
 ```text
 Caller -> Business.save()
@@ -18,50 +18,50 @@ Caller -> Business.save()
                       ...
 ```
 
-Nếu không có điều kiện dừng, chuỗi có thể gây `StackOverflowError`, tăng đột biến CPU/log, hoặc bão sự kiện trong bộ ghi audit.
+Without a stopping condition, the chain can cause a `StackOverflowError`, spike CPU/logs, or create an event storm in an audit writer.
 
-**Loại trừ mã của chính aspect** là một nhóm kỹ thuật ngăn những join point phát sinh từ đường hoạt động nội bộ của aspect bị advice của chính nó chọn lại ngoài ý muốn. Nhưng phải làm chính xác: loại trừ **quá hẹp** không hết đệ quy; loại trừ **quá rộng** làm mất advice của những lời gọi nghiệp vụ lồng nhau cần quan sát.
+**Excluding the aspect's own code** is a set of techniques that prevent join points originating from the aspect's internal execution path from being unintentionally re-selected by its own advice. However, it must be done accurately: an exclusion that is **too narrow** fails to stop recursion; an exclusion that is **too broad** drops advice on valid nested business calls that need observation.
 
-Bài tập trung vào AOP nói chung từ cơ bản đến nâng cao. Các ví dụ cú pháp **AspectJ** được nêu rõ là ví dụ **một ngôn ngữ pointcut cụ thể**, không phải quy tắc của mọi công cụ. Ví dụ Java 17 thuần cuối bài minh họa hai chiến lược lọc mà không cần công cụ weaving bên ngoài.
+This article focuses on general AOP from basic to advanced. **AspectJ** syntax examples are explicitly noted as examples of **one specific pointcut language**, not rules for every tool. The pure Java 17 example at the end illustrates two filtering strategies without requiring external weaving tools.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, the learner can:
 
-1. Xác định đường đệ quy bắt đầu ở advice và quay về advice qua một hoặc nhiều helper.
-2. Phân biệt **lời gọi lồng nhau hợp lệ** với **self-interception** ngoài ý muốn.
-3. Phân biệt loại trừ theo **vị trí khai báo mã (lexical scope)**, theo **kiểu/nhóm method** và theo **control flow**.
-4. Đọc đúng ý nghĩa của `within`, `withincode`, `adviceexecution`, `cflow` và `cflowbelow` trong cú pháp công cụ có hỗ trợ.
-5. Hiểu tại sao loại trừ call site bên trong aspect có thể không loại trừ **method execution trong helper ở class khác**.
-6. Dùng guard runtime phạm vi hẹp và khôi phục trạng thái khi có exception.
-7. Giữ lại interception cho business call lồng nhau, không vô hiệu hóa toàn bộ advice.
-8. Kiểm thử cả những điểm **phải loại** và những điểm **vẫn phải áp dụng**.
-9. Thiết kế an toàn khi có nhiều aspect, callback, async, multi-thread và lỗi từ logging.
+1. Identify a recursion path starting in advice and returning to advice via one or more helpers.
+2. Distinguish **valid nested calls** from unintended **self-interception**.
+3. Distinguish exclusions based on **lexical code declaration location (lexical scope)**, **type/method group**, and **control flow**.
+4. Read accurately the meaning of `within`, `withincode`, `adviceexecution`, `cflow`, and `cflowbelow` in supporting tool syntax.
+5. Understand why excluding call sites inside an aspect may fail to exclude **method executions in a helper in another class**.
+6. Use narrowly scoped runtime guards and restore state when exceptions occur.
+7. Preserve interception for nested business calls without disabling all advice.
+8. Test both points that **must be excluded** and points that **must still apply**.
+9. Design safely in the presence of multiple aspects, callbacks, async, multithreading, and logging failures.
 
-## 3. Những khái niệm phải tách bạch
+## 3. Concepts to Keep Separate
 
-| Khái niệm | Câu hỏi cần trả lời |
+| Concept | Question to answer |
 | --- | --- |
-| **Join point** | Loại sự kiện nào có thể nhận advice: call, execution hay loại khác? |
-| **Pointcut** | Tại sự kiện nào điều kiện lựa chọn đúng? |
-| **Shadow** | Vị trí trong chương trình có thể tạo join point theo mô hình weaving tĩnh |
-| **Advice execution** | Bản thân phần thực thi advice có được mô hình hóa thành join point không? |
-| **Lexical scope** | Mã tạo join point được khai báo **ở đâu**? |
-| **Control flow** | Khi join point xảy ra, stack động đang nằm **trong lời gọi nào**? |
-| **Helper/sink** | Hàm phục vụ advice: log, metrics, audit writer, serializer... |
-| **Self-interception** | Advice gọi một thao tác lại bị cùng advice hoặc chain liên quan chặn |
-| **Recursion** | Call graph quay lại thành phần đang chạy trước khi kết thúc |
-| **Reentrancy guard** | Điều kiện runtime ngăn đường tái nhập không mong muốn |
-| **Self-invocation bypass** | Target gọi nội bộ mà không đi qua proxy, làm advice **không chạy** |
-| **Proceed** | Around advice tiếp tục phần bên trong (nếu công cụ hỗ trợ) |
+| **Join point** | Which kind of event can receive advice: call, execution, or another kind? |
+| **Pointcut** | At which events does the selection condition hold? |
+| **Shadow** | Location in the program capable of producing a join point under static weaving |
+| **Advice execution** | Is the execution of advice itself modeled as a join point? |
+| **Lexical scope** | **Where** is the code creating the join point declared? |
+| **Control flow** | When the join point occurs, **inside which call** is the dynamic stack currently running? |
+| **Helper/sink** | Functions serving advice: logs, metrics, audit writers, serializers, etc. |
+| **Self-interception** | Advice calls an operation that gets intercepted again by the same advice or related chain |
+| **Recursion** | The call graph returns to an already-running component before it finishes |
+| **Reentrancy guard** | Runtime condition preventing unwanted re-entry paths |
+| **Self-invocation bypass** | Target makes an internal call without going through a proxy, causing advice **not to run** |
+| **Proceed** | Around advice continues the inner part (if supported by the tool) |
 
-**Mọi self-interception có thể dẫn tới tái nhập**, nhưng không phải lần tái nhập nào cũng gây vòng vô hạn. Ví dụ một logger có counter giới hạn có thể thoát, song hệ thống vẫn ghi log lặp không đúng mục đích.
+**Any self-interception can lead to reentrancy**, though not every re-entry causes an infinite loop. For instance, a logger with a bounded counter might terminate, yet the system still records duplicate unintended logs.
 
-**Nested business calls** như `checkout → reserve → charge` có thể hoàn toàn hợp lệ; không được lọc bỏ chỉ vì chúng chạy khi advice ngoài chưa kết thúc.
+**Nested business calls** such as `checkout → reserve → charge` can be completely valid; they must not be filtered out merely because they run while outer advice has not yet finished.
 
-## 4. Call graph giúp tìm nguồn đệ quy
+## 4. Call Graphs Help Locate the Source of Recursion
 
-Trước khi sửa pointcut, hãy vẽ tất cả cạnh mà advice tạo ra:
+Before fixing a pointcut, draw every edge that advice creates:
 
 ```text
 Business.service()
@@ -78,23 +78,23 @@ TraceAspect.before()
               +--> Repository.insertAudit(event)
 ```
 
-Nếu pointcut đang lựa chọn toàn bộ execution của `toString`, `write` hoặc `insertAudit`, những method đó có thể gọi lại `TraceAspect.before`.
+If the pointcut selects every execution of `toString`, `write`, or `insertAudit`, those methods can invoke `TraceAspect.before` again.
 
-Điểm cần xem:
+Points to check:
 
-- **Từ advice đi tới helper nào?**
-- **Helper thuộc class/package nào?**
-- **Join-point kind** của pointcut là call hay execution?
-- **Vị trí lexical** của điểm được chọn có nằm trong aspect không?
-- **Control flow** tại điểm ấy có bắt nguồn từ advice không?
-- Có guard điều kiện dừng không?
-- Có aspect thứ hai làm đường vòng trở về aspect thứ nhất không?
+- **Which helpers does advice reach?**
+- **Which class/package do the helpers belong to?**
+- **Is the pointcut's join-point kind** call or execution?
+- **Does the lexical location** of the selected point lie inside the aspect?
+- **Does the control flow** at that point originate from advice?
+- Is there a stopping guard condition?
+- Is there a second aspect forming a cycle back to the first aspect?
 
-Không cần thấy một câu lệnh `TraceAspect.before()` gọi trực tiếp chính nó mới có recursion. Một chu trình dài qua hai ba class vẫn là recursion.
+There does not need to be a statement where `TraceAspect.before()` directly calls itself for recursion to happen. A long cycle across two or three classes is still recursion.
 
-## 5. Hai vị trí khác nhau: điểm gọi và phần thực thi
+## 5. Two Different Positions: Call Site and Execution Body
 
-Giả sử advice trong `TraceAspect` gọi `AuditSink.write`:
+Suppose advice in `TraceAspect` calls `AuditSink.write`:
 
 ```text
 TraceAspect code                    AuditSink code
@@ -105,88 +105,88 @@ TraceAspect code                    AuditSink code
 +---------------------+             +-----------------------+
 ```
 
-Một pointcut chọn **method-call join point** ở dòng `sink.write(event)` có thể thấy điểm ấy nằm **trong mã aspect**.
+A pointcut selecting a **method-call join point** at the line `sink.write(event)` sees that point as residing **inside the aspect's code**.
 
-Một pointcut chọn **method-execution join point** của `AuditSink.write` lại có điểm xảy ra trong **mã được khai báo ở AuditSink**, không phải lexical body của aspect.
+A pointcut selecting a **method-execution join point** of `AuditSink.write` has its point occurring inside **code declared in AuditSink**, not the lexical body of the aspect.
 
-Vì vậy:
+Therefore:
 
-- Loại trừ mã **được khai báo trong aspect** có thể chặn call site bên trái.
-- Nó **không tự động loại** mọi method execution của helper bên phải nếu helper thuộc class khác.
-- Muốn loại cả đường helper do advice phát sinh, có thể cần điều kiện control flow hoặc exclusion chính xác hơn theo method/type.
+- Excluding code **declared inside the aspect** can block the call site on the left.
+- It **does not automatically exclude** helper method executions on the right if the helper belongs to another class.
+- To exclude the entire helper path triggered by advice, you may need a control-flow condition or more precise exclusion by method/type.
 
-Điểm khác biệt này đặc biệt quan trọng khi một pointcut rộng chọn `execution(* *(..))` hoặc cùng lúc chọn nhiều loại join point.
+This distinction is especially critical when a broad pointcut selects `execution(* *(..))` or selects multiple join point kinds simultaneously.
 
-## 6. Cách phòng ngừa thứ nhất: thu hẹp pointcut theo nghiệp vụ
+## 6. First Prevention Approach: Narrow the Pointcut to Business Operations
 
-Phương án tốt thường là **chọn đúng những thao tác thực sự cần advice**, thay vì bắt mọi method rồi loại ra hàng loạt.
+A better option is usually to **select exactly the operations that actually need advice**, rather than matching all methods and excluding them in bulk.
 
-Ví dụ mục tiêu là audit khi có thao tác ghi đơn hàng:
+For example, the goal is auditing when order-writing operations occur:
 
 ```text
-Nên chọn:
+Should select:
   OrderService.submit(...)
   PaymentService.capture(...)
   InventoryService.reserve(...)
 
-Không nhất thiết chọn:
+Not necessarily select:
   AuditSink.write(...)
   TraceFormatter.format(...)
   JsonEncoder.encode(...)
   Logger.debug(...)
 ```
 
-Các dòng này là **mô tả lựa chọn**, không phải cú pháp DSL.
+These lines are **selection descriptions**, not DSL syntax.
 
-Ưu điểm:
+Advantages:
 
-- Tập điểm khớp nhỏ, dễ review và kiểm thử.
-- Ít khả năng aspect can thiệp vào dependency của chính nó.
-- Giảm lượng event và overhead.
-- Ít phụ thuộc guard động.
-- Dễ lập báo cáo "advised/unadvised" theo use case.
+- Small set of matching points, easy to review and test.
+- Low likelihood of the aspect interfering with its own dependencies.
+- Reduces event volume and overhead.
+- Less reliance on dynamic guards.
+- Easy to report "advised/unadvised" by use case.
 
-Nhược điểm:
+Disadvantages:
 
-- Khi thêm nghiệp vụ mới, cần cập nhật chính sách lựa chọn.
-- Một số mối quan tâm như profiling toàn ứng dụng thực sự cần phạm vi rộng.
-- Một helper có thể vừa được advice sử dụng, vừa có lời gọi trực tiếp từ nghiệp vụ cần quan sát.
+- When adding new business operations, the selection policy must be updated.
+- Some concerns such as application-wide profiling genuinely need broad scope.
+- A helper may both be used by advice and be called directly from business code that needs observation.
 
-Với helper dùng hai vai trò khác nhau, loại nó **vĩnh viễn** theo class có thể quá mạnh; lúc này điều kiện theo **nguồn phát sinh lời gọi** có giá trị.
+For a helper serving both roles, excluding it **permanently** by class can be too aggressive; in that case, a condition based on **where the call originated** is valuable.
 
-## 7. Loại trừ theo vị trí lexical của mã
+## 7. Excluding by Lexical Code Location
 
-Một số pointcut language có điều kiện "join point nằm trong vùng mã được khai báo ở kiểu X", thường gọi là **lexical selection/exclusion**.
+Some pointcut languages have a condition "the join point lies in code declared in type X," commonly called **lexical selection/exclusion**.
 
-Ý tưởng:
+Idea:
 
 ```text
 businessJoinPoints
 AND NOT codeLexicallyInside(MyAspect)
 ```
 
-Điều này hữu ích nếu advice gọi các phương thức ngay trong body aspect và những call site ấy không được phép tạo advice tiếp.
+This is useful when advice invokes methods right inside the aspect body and those call sites must not trigger further advice.
 
-**Nhưng lexical exclusion không đồng nghĩa loại trừ mọi thao tác xảy ra trong quá trình advice đang chạy.** Một method execution của `AuditSink` được khai báo trong `AuditSink`, dù do aspect gọi tới, vẫn nằm ngoài body của `MyAspect`.
+**However, lexical exclusion does not mean excluding every operation occurring while advice is running.** A method execution of `AuditSink` is declared in `AuditSink`; even when called by the aspect, it still lies outside `MyAspect`'s body.
 
-### 7.1. Lexical và dynamic khác nhau
+### 7.1. Lexical and Dynamic Are Different
 
-Một vị trí source có thể được gọi trong nhiều control flow; lexical scope của nó **không đổi** khi caller thay đổi.
+A single source location can be called in multiple control flows; its lexical scope **does not change** when the caller changes.
 
 ```text
 Business -> SharedHelper.execute()   [lexical: SharedHelper]
 Aspect   -> SharedHelper.execute()   [lexical: SharedHelper]
 ```
 
-Cả hai có cùng execution method được khai báo trong SharedHelper. Nếu muốn chỉ bỏ lời gọi do aspect gây ra nhưng vẫn audit lời gọi từ business, điều kiện dựa **chỉ trên kiểu chứa mã** thường không đủ.
+Both have the same method execution declared in SharedHelper. If you want to skip only calls caused by the aspect while still auditing calls from business code, a condition based **solely on the enclosing type of the code** is usually insufficient.
 
-## 8. Cú pháp minh họa AspectJ: `within`
+## 8. Illustrative AspectJ Syntax: `within`
 
-**Phần này dùng cú pháp AspectJ cụ thể**, không phải Java `javac` thuần và không áp dụng mặc nhiên cho các hệ thống AOP khác.
+**This section uses AspectJ-specific syntax**, not plain `javac` Java, and does not apply automatically to other AOP systems.
 
-Với cú pháp này, `within(TypePattern)` chọn các join point được gắn với mã **được khai báo trong** những type khớp mẫu.
+In this syntax, `within(TypePattern)` selects join points associated with code **declared inside** types matching the pattern.
 
-Mẫu minh họa:
+Illustrative snippet:
 
 ```java
 aspect TraceAspect {
@@ -199,27 +199,27 @@ aspect TraceAspect {
 }
 ```
 
-Đây là **mảnh ngôn ngữ AspectJ** cần compiler/weaver tương ứng; không chạy độc lập bằng `javac TraceAspect.java`. Nó giải thích một tư tưởng: chọn lời gọi method nhưng **không chọn** call site nằm trong mã khai báo của `TraceAspect`.
+This is an **AspectJ language fragment** needing a corresponding compiler/weaver; it does not run standalone with `javac TraceAspect.java`. It illustrates one idea: selecting method calls while **not selecting** call sites residing inside `TraceAspect`'s declared code.
 
-Nếu advice gọi `System.out.println` ngay trong body aspect, call site đó được loại theo lexical scope.
+If advice calls `System.out.println` right inside the aspect body, that call site is excluded by lexical scope.
 
-**Giới hạn:** giả sử aspect gọi `AuditSink.write`, mà bên trong `AuditSink.write` gọi `Repository.save`. Những join point của mã trong AuditSink/Repository **không trở thành lexical code trong TraceAspect** chỉ vì được gọi từ advice. Nếu pointcut chọn execution/call ở các vị trí bên ngoài aspect, điều kiện `!within(TraceAspect)` một mình có thể không chặn hết chu trình.
+**Limitation:** suppose the aspect calls `AuditSink.write`, and inside `AuditSink.write` it calls `Repository.save`. Join points in AuditSink/Repository code **do not become lexical code inside TraceAspect** simply because they were called from advice. If the pointcut selects executions/calls outside the aspect, `!within(TraceAspect)` alone may fail to stop the entire cycle.
 
-### 8.1. Đừng nhầm `within` với `target`
+### 8.1. Do Not Confuse `within` with `target`
 
-Một pointcut lọc **kiểu của receiver/target** không giống lọc **vị trí khai báo code**. Một instance của `AuditSink` được gọi trong body aspect nhưng target type vẫn là `AuditSink`. Cần xác định bài toán đang lọc theo **đối tượng**, **vị trí source** hay **luồng thực thi**.
+A pointcut filtering **the type of receiver/target** is not the same as filtering **where code is declared**. An instance of `AuditSink` may be called inside the aspect body while its target type remains `AuditSink`. You must clarify whether the problem filters by **object**, **source location**, or **execution flow**.
 
-### 8.2. Không có công thức “loại tất cả aspect” cho mọi hệ thống
+### 8.2. There Is No Universal "Exclude All Aspects" Formula for Every System
 
-Mỗi engine có tập join-point kind khác nhau. Với proxy interface chỉ chặn lời gọi vào target được quản lý, body advice có thể không tự được proxy nếu các helper không dùng proxy ấy; nhưng nếu advice gọi một service proxy khác, vẫn có thể tạo vòng. Không được mặc định cần hay không cần `within` ở mọi engine.
+Each engine has a different set of join-point kinds. With interface proxies that only intercept calls to managed targets, an advice body may not automatically get proxied if its helpers do not use that proxy; yet if advice calls another proxied service, a cycle can still form. Do not assume `within` is needed or not needed in every engine.
 
-## 9. Cú pháp minh họa AspectJ: `withincode`
+## 9. Illustrative AspectJ Syntax: `withincode`
 
-Trong một số DSL, thay vì loại cả type, có thể loại một method hoặc constructor theo **vị trí lexical được khai báo**.
+In some DSLs, instead of excluding an entire type, you can exclude a method or constructor by its **declared lexical location**.
 
-Trong AspectJ, `withincode(MethodPattern)` ràng buộc join point nằm trong code của method có chữ ký phù hợp.
+In AspectJ, `withincode(MethodPattern)` constrains join points to lie inside the code of a method matching the signature.
 
-Ví dụ **mảnh minh họa cú pháp đặc thù**, không phải chương trình chạy độc lập:
+Example **syntax-specific illustrative fragment**, not a standalone runnable program:
 
 ```java
 pointcut selected():
@@ -227,33 +227,33 @@ pointcut selected():
     && !withincode(* TraceFormatter.format(..));
 ```
 
-Ý tưởng là loại các call site **nằm trong phần thân** `TraceFormatter.format` theo pattern, không tự loại mọi invocation từ xa có liên quan tới formatter.
+The idea is to exclude call sites **inside the body** of `TraceFormatter.format` per the pattern, without automatically excluding every remote invocation related to the formatter.
 
-**Cảnh báo:** đoạn trên chỉ thể hiện cơ chế lexical. Trong thiết kế thật, cần đối chiếu chữ ký, package, visibility và hạn chế compiler để bảo đảm pattern match đúng method.
+**Warning:** the snippet above illustrates the lexical mechanism only. In real designs, verify signatures, packages, visibility, and compiler constraints to ensure the pattern matches the right method.
 
-### 9.1. Khi nào lexical exclusion đủ?
+### 9.1. When Is Lexical Exclusion Sufficient?
 
-Nó thường đủ khi:
+It is usually sufficient when:
 
-- Điểm đang chọn là **call site** nằm trong aspect hoặc helper được xác định.
-- Vòng đệ quy chỉ được tạo bởi những call site ấy.
-- Không có execution join point khác trong helper tiếp tục khớp pointcut.
-- Call graph và weaving scope đã được kiểm chứng.
-- Negative tests xác nhận không còn self-interception.
+- The selected points are **call sites** located inside the aspect or a well-defined helper.
+- The recursion cycle is created exclusively by those call sites.
+- No other execution join points inside helpers continue matching the pointcut.
+- Call graph and weaving scope have been verified.
+- Negative tests confirm self-interception is gone.
 
-Nó có thể chưa đủ nếu **execution join point của helper** vẫn khớp hoặc aspect gọi qua callback/dispatcher tạo đường kiểm soát gián tiếp.
+It may be insufficient if **helper execution join points** still match or if the aspect invokes via callbacks/dispatchers creating indirect control paths.
 
-## 10. Loại trừ theo control flow
+## 10. Excluding by Control Flow
 
-Khác với lexical filter, **control-flow exclusion** xem một join point có nằm trong quá trình thực thi của một điểm bắt đầu hay không.
+Unlike a lexical filter, **control-flow exclusion** checks whether a join point lies within the execution of a starting point.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Business.save()
    |
    v
-TraceAspect advice starts       <-- nguồn của control flow
+TraceAspect advice starts       <-- source of control flow
    |
    +--> Formatter.format()
    |       +--> input.toString()
@@ -265,31 +265,31 @@ TraceAspect advice starts       <-- nguồn của control flow
 Advice ends
 ```
 
-Một policy có thể nói:
+A policy can state:
 
-> Đối với aspect tracing này, không áp trace lên những join point xảy ra **trong luồng điều khiển của chính advice đang phát trace**.
+> For this tracing aspect, do not apply tracing to join points occurring **inside the control flow of the advice currently emitting the trace**.
 
-Ưu điểm:
+Advantages:
 
-- Bao gồm cả helper khác class được gọi sâu qua nhiều tầng.
-- Không cần biết hết mọi tên helper khi call graph thay đổi.
-- Có thể giữ instrumentation của cùng helper khi helper được gọi **ngoài** control flow advice.
+- Covers helpers in other classes called deeply across multiple layers.
+- Does not require knowing every helper name as the call graph evolves.
+- Can preserve instrumentation of the same helper when called **outside** the advice's control flow.
 
-Rủi ro:
+Risks:
 
-- Có thể loại **quá nhiều** join point: một business callback được advice chủ động gọi cũng ở trong control flow ấy.
-- Có thể cần guard runtime và overhead động.
-- Không nhất thiết tiếp tục có hiệu lực khi công việc chuyển sang **thread/task khác**.
-- Phải hiểu có bao gồm chính điểm bắt đầu hay không.
-- Có thể tương tác phức tạp với nhiều aspect, recursion, proceed và exception.
+- Can exclude **too many** join points: a business callback intentionally invoked by advice also lies in that control flow.
+- May require runtime guards and dynamic overhead.
+- Does not necessarily remain in effect when work moves to **another thread/task**.
+- Requires understanding whether the starting point itself is included.
+- Can interact complexly with multiple aspects, recursion, proceed, and exceptions.
 
-**Điểm mấu chốt:** control-flow exclusion giải quyết **đường phát sinh** chứ không chỉ **vị trí khai báo code**, nhưng cần phạm vi hợp đồng rõ.
+**Key point:** control-flow exclusion addresses **call origin** rather than merely **code declaration location**, but requires a clear scope contract.
 
-## 11. Cú pháp minh họa AspectJ: `adviceexecution` và `cflow`
+## 11. Illustrative AspectJ Syntax: `adviceexecution` and `cflow`
 
-Trong AspectJ có join-point designator `adviceexecution()` để lựa chọn **việc thực thi advice**. Ta có thể kết hợp với `within` để giới hạn **advice thuộc chính aspect cần bảo vệ**.
+AspectJ provides the `adviceexecution()` join-point designator to select **advice execution**. It can be combined with `within` to restrict to **advice belonging to the specific aspect needing protection**.
 
-Ví dụ minh họa dựa trên ngữ nghĩa tài liệu chính thức:
+Illustrative example based on official documentation semantics:
 
 ```java
 aspect TraceAspect {
@@ -302,107 +302,107 @@ aspect TraceAspect {
 }
 ```
 
-Đây là **AspectJ language snippet**, không phải Java standalone. Ý nghĩa:
+This is an **AspectJ language snippet**, not standalone Java. Meaning:
 
-1. `ownAdvice()` chỉ những advice-execution join point được khai báo trong `TraceAspect`.
-2. `cflow(ownAdvice())` chọn các join point thuộc control flow của việc thực thi advice ấy.
-3. `!cflow(ownAdvice())` loại các call join point xảy ra **trong control flow của chính advice**.
-4. Nhờ có `within(TraceAspect)` trong `ownAdvice`, chính sách không tự động lấy mọi advice của **mọi aspect** làm gốc control flow.
+1. `ownAdvice()` selects only advice-execution join points declared in `TraceAspect`.
+2. `cflow(ownAdvice())` selects join points belonging to the control flow of executing that advice.
+3. `!cflow(ownAdvice())` excludes call join points occurring **inside the control flow of that advice itself**.
+4. Because `within(TraceAspect)` is in `ownAdvice`, the policy does not automatically treat advice of **every aspect** as the control-flow root.
 
-Mô hình này có thể ngăn cả lời gọi từ advice tới logger và những lời gọi sâu hơn nảy sinh trong quá trình logger xử lý, trong phạm vi **call stack** mà công cụ mô hình hóa.
+This model can prevent both calls from advice to a logger and deeper calls arising during logger processing, within the **call stack** modeled by the tool.
 
-### 11.1. Vì sao cần giới hạn `ownAdvice`?
+### 11.1. Why Restrict `ownAdvice`?
 
-Nếu chỉ viết ý tưởng tương tự:
+If you instead write something like:
 
 ```java
 call(* *(..)) && !cflow(adviceexecution())
 ```
 
-thì có thể loại cả những join point phát sinh khi **aspect khác** đang hoạt động. Điều đó có thể tắt instrumentation hợp lệ một cách không chủ đích.
+it can exclude join points arising while **another aspect** is active. That can unintentionally disable valid instrumentation.
 
-Tốt hơn phải chỉ ra **nguồn control flow nào thực sự cần tránh**: advice của chính aspect, một logger emission method, hay một nhóm callback.
+It is better to specify **which control-flow source must actually be avoided**: this aspect's own advice, a logger emission method, or a specific group of callbacks.
 
-### 11.2. Tránh diễn giải `cflow` như context async tự động
+### 11.2. Avoid Interpreting `cflow` as Automatic Async Context
 
-Trong ngữ nghĩa AspectJ, `cflow(P)` dựa vào luồng điều khiển động của những join point `P`. Không suy rằng một future/callback chạy ở thread khác vẫn mang cùng cflow như call stack đã tạo nó.
+In AspectJ semantics, `cflow(P)` relies on the dynamic control flow of join points `P`. Do not infer that a future/callback running on another thread still carries the same cflow as the call stack that created it.
 
-Nếu cần theo dõi logical flow qua async, phải xác định **context propagation** và ranh giới task riêng.
+If logical flow must be tracked across async, **context propagation** and task boundaries must be defined separately.
 
-### 11.3. Không dùng cú pháp công cụ làm định nghĩa AOP chung
+### 11.3. Do Not Treat One Tool's Syntax as the Universal AOP Definition
 
-Một số engine proxy không hỗ trợ `adviceexecution` hoặc `cflow`. Khi ấy có thể phải dùng **exclusion dựa trên API/helper**, cấu hình interceptor, guard runtime hoặc thiết kế lại điểm quan sát.
+Some proxy engines do not support `adviceexecution` or `cflow`. In those cases you may need **API/helper-based exclusion**, interceptor configuration, runtime guards, or redesigning observation points.
 
-## 12. `cflow` so với `cflowbelow`
+## 12. `cflow` Versus `cflowbelow`
 
-Theo ngữ nghĩa của AspectJ:
+According to AspectJ semantics:
 
-- `cflow(P)` chọn các join point nằm trong control flow của `P`, **bao gồm** chính join point `P`.
-- `cflowbelow(P)` chọn những join point **nằm bên dưới** trong control flow ấy, **không bao gồm** `P`.
+- `cflow(P)` selects join points in the control flow of `P`, **including** the join point `P` itself.
+- `cflowbelow(P)` selects join points **below** it in that control flow, **excluding** `P`.
 
-Ví dụ:
+For example:
 
 ```text
-P starts                         <-- cflow(P) có P
+P starts                         <-- cflow(P) includes P
     Q                            <-- cflow(P), cflowbelow(P)
         R                        <-- cflow(P), cflowbelow(P)
 P ends
 ```
 
-Trong bài toán tránh self-interception, việc bỏ qua chính root join point hoặc chỉ các descendant là một quyết định cần kiểm tra chính xác. Không thể thay `cflow` bằng `cflowbelow` theo cảm giác rằng tên gọi “dưới” an toàn hơn.
+In the problem of avoiding self-interception, whether to exclude the root join point itself or only descendants is a decision that must be checked precisely. One cannot substitute `cflowbelow` for `cflow` on a hunch that "below" sounds safer.
 
-### 12.1. Phải suy theo *loại* join point
+### 12.1. Reason by Join Point *Kind*
 
-Nếu `P` là `adviceexecution()` còn pointcut cần lọc chỉ chọn `call` join point, root advice-execution join point **không đồng thời là một call join point**. Bởi vậy sự khác biệt bao gồm root có thể không hiện ra trong một số phép kết hợp, nhưng vẫn quan trọng với các tổ hợp pointcut khác.
+If `P` is `adviceexecution()` while the pointcut being filtered selects only `call` join points, the root advice-execution join point **is not simultaneously a call join point**. Hence the root-inclusion difference might not show up in some combinations, yet remains critical in other pointcut combinations.
 
-Không nên dùng các toán tử như `call(..) && execution(..)` rồi tưởng rằng một điểm vừa là call vừa là execution. Thông thường đó là **hai loại join point khác nhau**.
+Do not combine operators like `call(..) && execution(..)` imagining a single point is both a call and an execution. Normally those are **two distinct join point kinds**.
 
-## 13. Dùng exclusion theo helper: khi nào tốt hơn cflow?
+## 13. Helper-Based Exclusion: When Is It Better Than `cflow`?
 
-Giả sử `AuditAspect` chỉ gọi một helper duy nhất `AuditSink.append` để lưu event. Nếu helper này **không bao giờ cần được aspect audit**, có thể chỉ loại nó theo kiểu/method.
+Suppose `AuditAspect` calls only a single helper `AuditSink.append` to store events. If this helper **never needs to be audited by the aspect**, it can simply be excluded by type/method.
 
-Mô tả:
+Description:
 
 ```text
 eligibleBusinessOperations
 AND NOT auditSinkMethods
 ```
 
-Ưu điểm:
+Advantages:
 
-- Dễ đọc và dễ lập danh sách loại trừ.
-- Có thể xác định ở thời điểm weaving.
-- Ít logic runtime hơn một control-flow guard.
-- Không loại những lời gọi nghiệp vụ khác xảy ra trong lời gọi advice.
+- Easy to read and maintain an exclusion list.
+- Can be resolved at weaving time.
+- Less runtime logic than a control-flow guard.
+- Does not exclude other business calls occurring during advice execution.
 
-Nhược điểm:
+Disadvantages:
 
-- Nếu `AuditSink.append` được nghiệp vụ dùng trực tiếp và **cần được audit**, loại theo kiểu làm mất coverage đó.
-- Nếu helper gọi vào một service **khác** vẫn nằm trong pointcut, exclusion chỉ một helper có thể không đủ với execution join points.
-- Helper mới có thể xuất hiện khi refactor, tạo đường vòng mới.
+- If `AuditSink.append` is also called directly by business code and **needs auditing**, type-based exclusion loses that coverage.
+- If the helper calls into **another** service still inside the pointcut, excluding just one helper may be insufficient for execution join points.
+- New helpers may be introduced during refactoring, creating new cycles.
 
-### 13.1. Phối hợp chọn hẹp và guard hẹp
+### 13.1. Combining Narrow Selection and Narrow Guards
 
-Một chiến lược thực tế:
+A practical strategy:
 
-1. Chọn **nghiệp vụ** trước, không chọn toàn hệ thống vô điều kiện.
-2. Loại **các helper instrumentation** nếu chúng không cần advice.
-3. Chỉ bổ sung **control-flow exclusion** hoặc guard động khi có những đường tái nhập không thể mô tả an toàn bằng static scope.
-4. Kiểm thử những nested business calls vẫn được advice.
-5. Theo dõi số lần advice, số lần target và số lần guard skip.
+1. Select **business operations** first, rather than unconditionally matching the entire system.
+2. Exclude **instrumentation helpers** if they do not need advice.
+3. Add **control-flow exclusion** or dynamic guards only when re-entry paths cannot be safely described by static scope.
+4. Test that nested business calls still receive advice.
+5. Track advice counts, target counts, and guard skip counts separately.
 
-Không nên đồng nhất “ít event hơn” với “đã sửa đúng” nếu mất cả event nghiệp vụ bắt buộc.
+Do not equate "fewer events" with "fixed correctly" if mandatory business events were lost.
 
-## 14. Java 17 runnable: exclusion tĩnh và control-flow guard hẹp
+## 14. Runnable Java 17: Static Exclusion and Narrow Control-Flow Guard
 
-Java 17 không tích hợp một DSL pointcut AOP thống nhất trong ngôn ngữ. Để mô phỏng hành vi, ví dụ này dùng **JDK dynamic proxy**. Hai cơ chế được mô phỏng:
+Java 17 does not embed a unified AOP pointcut DSL in the language. To simulate the behavior, this example uses a **JDK dynamic proxy**. Two mechanisms are simulated:
 
-- **Static method exclusion:** method `emit` là helper phát log, nên proxy **không áp advice** cho `emit`.
-- **Dynamic flow guard:** method `inspect` vẫn có thể được advice khi caller gọi trực tiếp qua proxy, **nhưng** được bỏ instrumentation khi nó được advice gọi để hỗ trợ việc phát event.
+- **Static method exclusion:** method `emit` is the log-emitting helper, so the proxy **does not apply advice** to `emit`.
+- **Dynamic flow guard:** method `inspect` can still receive advice when an external caller invokes it via the proxy, **but** skips instrumentation when called by advice to assist event emission.
 
-Đặc biệt, `outer` gọi `inner` qua proxy. `inner` vẫn phải được advice **ngay cả khi đã có một outer advice đang hoạt động**, tránh sai lầm “depth lớn hơn 0 thì bỏ qua mọi advice”.
+Notably, `outer` calls `inner` through the proxy. `inner` must still receive advice **even when outer advice is already active**, avoiding the mistake "skip all advice whenever depth is greater than 0."
 
-Tạo tệp `AspectExclusionDemo.java`:
+Create the file `AspectExclusionDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -475,13 +475,13 @@ public class AspectExclusionDemo {
                 (Object p, Method method, Object[] arguments) -> {
                     String name = method.getName();
 
-                    // Rule 1: helper phát event không nhận advice.
+                    // Rule 1: event-emitting helper does not receive advice.
                     if ("emit".equals(name)) {
                         System.out.println("filter:static:emit");
                         return callTarget(method, target, arguments);
                     }
 
-                    // Rule 2: không instrument inspect khi do advice phát ra.
+                    // Rule 2: do not instrument inspect when triggered by advice.
                     if ("inspect".equals(name) && emitting.get()) {
                         System.out.println("filter:flow:inspect");
                         return callTarget(method, target, arguments);
@@ -548,14 +548,14 @@ public class AspectExclusionDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac AspectExclusionDemo.java
 java AspectExclusionDemo
 ```
 
-**Đầu ra xác định:**
+**Deterministic output:**
 
 ```text
 case:ok
@@ -609,60 +609,60 @@ business:inner:DIRECT
 caller:done:DIRECT
 ```
 
-### 14.1. Giải thích `filter:static:emit`
+### 14.1. Explaining `filter:static:emit`
 
-Handler nhận lời gọi `emit` qua proxy, nhưng filter theo tên cho phép gọi target trực tiếp và **không** phát thêm advice. Nhờ đó phát log một lần không tạo một log của chính log.
+The handler receives the `emit` call through the proxy, yet the name filter lets it call the target directly and **not** emit further advice. Thus emitting a log once does not create a log of the log itself.
 
-Trong production, nếu có overload/method trùng tên cần phân biệt bằng signature/metadata chính xác; filter chỉ theo tên trong demo nhằm minh họa nguyên lý, **không phải mẫu pointcut hoàn chỉnh**.
+In production, if overloads/same-named methods exist, distinguish them by exact signature/metadata; filtering by name alone in the demo illustrates the principle, **not a complete pointcut pattern**.
 
-### 14.2. Giải thích `filter:flow:inspect`
+### 14.2. Explaining `filter:flow:inspect`
 
-Mỗi advice đặt `emitting=true` trong **phạm vi ngắn khi phát event**. Nó gọi `proxy.inspect("sink-check")`. Handler thấy method `inspect` trong đúng scope này nên **chuyển tiếp mà không instrument**.
+Each advice sets `emitting=true` within a **short scope while emitting events**. It calls `proxy.inspect("sink-check")`. The handler sees method `inspect` inside this exact scope and **forwards without instrumenting**.
 
-Sau khối phát event, `emitting` được trả về trạng thái trước đó (hoặc gỡ), rồi mới chạy business. Do vậy:
+After the emission block, `emitting` is restored to its previous state (or removed), and only then does business code run. Therefore:
 
-- `Core.outer` gọi `self.inner` qua proxy vẫn có `advice:before:inner`.
-- Caller ngoài gọi `proxy.inspect("external")` vẫn nhận advice, bởi `emitting` đã false.
-- Một lời gọi trực tiếp `target.inner` không qua proxy nên **không có advice**, đúng giới hạn ví dụ.
+- `Core.outer` calling `self.inner` via proxy still gets `advice:before:inner`.
+- External caller calling `proxy.inspect("external")` still receives advice, because `emitting` is false.
+- A direct call `target.inner` bypasses the proxy so it **has no advice**, per the example's boundaries.
 
-### 14.3. Vì sao không đặt guard quanh toàn bộ `callTarget`?
+### 14.3. Why Not Wrap the Entire `callTarget` with the Guard?
 
-Nếu giữ `emitting=true` cả khi gọi `Core.outer`, lời gọi `self.inner` có thể bị loại nhầm nếu guard áp chung cho mọi method. Thiết kế demo giới hạn guard ở **emission phase** và chỉ dùng nó để loại `inspect` trong phase đó.
+If `emitting=true` remained active while calling `Core.outer`, the `self.inner` call could be wrongly excluded if the guard applied across all methods. The demo design limits the guard to the **emission phase** and uses it only to exclude `inspect` during that phase.
 
-Thực tế, không có nguyên tắc mọi nested business call đều phải được advice; điều quan trọng là **loại có chủ đích, theo hợp đồng**, không biến guard tránh recursion thành cách tắt toàn bộ instrumentation.
+In practice, there is no rule that every nested business call must receive advice; what matters is **deliberate exclusion by contract**, not turning a recursion-avoidance guard into a way to disable all instrumentation.
 
-### 14.4. Lỗi và cleanup
+### 14.4. Errors and Cleanup
 
-Khi `inner("ERR")` ném `IllegalStateException`, `callTarget` bỏ lớp bọc `InvocationTargetException` của reflection và ném lại lỗi gốc. Advice trong ghi `advice:throw:inner` rồi dọn depth; advice ngoài ghi `advice:throw:outer` rồi dọn depth.
+When `inner("ERR")` throws `IllegalStateException`, `callTarget` unwraps reflection's `InvocationTargetException` and rethrows the original error. Inner advice logs `advice:throw:inner` then cleans up depth; outer advice logs `advice:throw:outer` then cleans up depth.
 
-Nhờ `finally`, invocation tiếp theo `inspect("external")` bắt đầu tại `d=0`, không bị nhiễm depth từ lần lỗi.
+Thanks to `finally`, the subsequent invocation `inspect("external")` starts at `d=0`, uncontaminated by depth from the failed call.
 
-### 14.5. Ví dụ này không chứng minh điều gì?
+### 14.5. What Does This Example Not Prove?
 
-- JDK proxy **không dùng** `within`, `withincode` hoặc `cflow` của AspectJ; hai filter thủ công chỉ thể hiện **ý tưởng tương đương về mục tiêu**.
-- Không có bytecode weaving hay parser DSL.
-- Một proxy method call **không** bao mọi lời gọi direct trên target.
-- `ThreadLocal` ở ví dụ không tự truyền context sang task async.
-- Exclusion/guard không tạo thread safety cho target.
-- Demo dùng output đơn luồng; trình tự đa luồng có thể xen kẽ.
+- JDK proxy **does not use** AspectJ's `within`, `withincode`, or `cflow`; the two manual filters only express **an idea equivalent in goal**.
+- There is no bytecode weaving or DSL parser.
+- A proxy method call **does not** cover direct calls on the target.
+- `ThreadLocal` in the example does not automatically propagate context to async tasks.
+- Exclusion/guards do not make the target thread-safe.
+- The demo uses single-threaded output; multithreaded runs can interleave.
 
-## 15. Chọn guard runtime: biến boolean, depth hay invocation token?
+## 15. Choosing a Runtime Guard: Boolean, Depth, or Invocation Token?
 
-### 15.1. Guard boolean cho emission ngắn
+### 15.1. Boolean Guard for Short Emission
 
-Nếu chỉ cần biết "đang ghi telemetry từ advice không?", một boolean **per-thread/per-invocation** có thể đủ cho đường thực thi đồng bộ.
+If you only need to know "are we currently writing telemetry from advice?", a **per-thread/per-invocation** boolean can suffice for synchronous execution paths.
 
-Nhưng phải kiểm tra:
+However, verify:
 
-- Scope đủ hẹp chưa?
-- Có nested emission khi boolean đã true không?
-- Có lưu/khôi phục trạng thái cũ không?
-- Có lỗi ném trước cleanup không?
-- Có nguy cơ guard của một task ảnh hưởng task khác không?
+- Is the scope narrow enough?
+- Can nested emission occur while the boolean is already true?
+- Is the previous state saved and restored?
+- Can an error be thrown before cleanup?
+- Is there any risk a guard from one task affects another task?
 
-### 15.2. Guard theo depth
+### 15.2. Depth-Based Guard
 
-Một `depth` đếm số lần invocation đang hoạt động:
+A `depth` counts how many invocations are currently active:
 
 ```text
 enter outer -> depth 1
@@ -671,11 +671,11 @@ exit inner  -> depth 1
 exit outer  -> depth 0
 ```
 
-Depth hữu ích cho indentation hoặc xác định root span, **không nhất thiết phù hợp để quyết định bỏ qua advice**. Nếu loại mọi invocation có `depth>1`, ta dễ bỏ cả nested business operations.
+Depth is useful for indentation or identifying a root span, **not necessarily suitable for deciding whether to skip advice**. Excluding every invocation with `depth>1` easily drops nested business operations as well.
 
-### 15.3. Invocation token và scope ownership
+### 15.3. Invocation Token and Scope Ownership
 
-Khi nhiều aspect chia sẻ infrastructure, một boolean không cho biết ai đang sở hữu trạng thái guard. Một token hoặc stack scope tường minh giúp khôi phục trạng thái đúng khi có callback lồng nhau:
+When multiple aspects share infrastructure, a single boolean does not show who owns the guard state. An explicit scope token or stack enables restoring state accurately when nested callbacks occur:
 
 ```text
 previousState = guard.capture()
@@ -686,43 +686,43 @@ finally:
     guard.restore(previousState)
 ```
 
-Đây là **mã giả**, không phải Java API chuẩn.
+This is **pseudocode**, not a standard Java API.
 
-### 15.4. Guard toàn cục là lựa chọn nguy hiểm
+### 15.4. Global Guards Are Dangerous
 
-Một `static boolean currentlyLogging` không được bảo vệ có thể tạo race. Kể cả đã đồng bộ, nó còn có thể khiến request của thread B **mất audit** chỉ vì thread A đang ghi log.
+An unprotected `static boolean currentlyLogging` can cause races. Even if synchronized, it can cause thread B's request **to lose auditing** merely because thread A is writing a log.
 
-Guard thường phải thuộc invocation, thread hoặc logical task theo đúng hợp đồng, không tự tạo một cờ cho cả VM.
+Guards should normally belong to an invocation, thread, or logical task per contract, rather than creating a VM-wide flag.
 
-## 16. `ThreadLocal` giúp gì và không giúp gì?
+## 16. What `ThreadLocal` Helps With and What It Does Not
 
-Java 17 có `ThreadLocal<T>` phù hợp cho một số state **đồng bộ theo thread**.
+Java 17 provides `ThreadLocal<T>`, suited for certain **synchronous per-thread** state.
 
-Ưu điểm:
+Advantages:
 
-- Mỗi thread có giá trị guard riêng.
-- Có thể giữ depth hoặc ngữ cảnh từng thread.
-- Dễ dọn bằng `try/finally`.
-- Tránh xung đột trực tiếp giữa thread khác nhau khi truy cập cùng cờ.
+- Each thread has its own guard value.
+- Can hold per-thread depth or context.
+- Easy to clean up via `try/finally`.
+- Avoids direct contention between threads accessing the same flag.
 
-Giới hạn:
+Limitations:
 
-- Thread pool **tái sử dụng** thread; nếu quên `remove`, invocation sau có thể nhận trạng thái cũ.
-- Nested calls trên cùng thread vẫn cần stack/local frame khi có nhiều state.
-- Một logical request có thể chạy qua **nhiều thread**.
-- Future/callback async không nhất thiết thấy guard/context của thread tạo task.
-- `InheritableThreadLocal` không thay thế context propagation theo logical task, đặc biệt với pool.
-- Biến guard có thể ngăn recursion nhưng không đảm bảo log thành công hay thread safety của target.
+- Thread pools **reuse** threads; forgetting `remove` causes subsequent invocations to receive old state.
+- Nested calls on the same thread still need a stack/local frame when multiple states exist.
+- A logical request can run across **multiple threads**.
+- Async futures/callbacks do not necessarily see the guard/context of the task-creating thread.
+- `InheritableThreadLocal` does not replace logical-task context propagation, especially with pools.
+- A guard variable can stop recursion without guaranteeing successful logging or target thread safety.
 
-### 16.1. Không mang guard emission sang task nghiệp vụ
+### 16.1. Do Not Carry Emission Guards into Business Tasks
 
-Trace ID/correlation ID có thể cần truyền sang task mới. Nhưng `emitting=true` chỉ mang ý nghĩa **đang thực hiện emission của advice tại scope hiện tại**. Sao chép cờ này sang async worker có thể khiến một tác vụ nghiệp vụ hợp lệ bị bỏ instrumentation.
+Trace ID/correlation ID may need propagating to a new task. However, `emitting=true` only means **advice emission is currently executing in the present scope**. Copying this flag to an async worker can strip instrumentation from valid business work.
 
-Phân biệt rõ **business context** và **implementation guard**.
+Distinguish **business context** from **implementation guard** clearly.
 
-## 17. Exception trong guard và khôi phục trạng thái
+## 17. Exceptions Inside Guards and State Restoration
 
-Nếu emission helper ném exception, guard cần được reset:
+If the emission helper throws an exception, the guard must be reset:
 
 ```java
 boolean previous = emitting.get();
@@ -738,64 +738,64 @@ try {
 }
 ```
 
-Đây là **mảnh Java minh họa**; giả định `emitting` là `ThreadLocal<Boolean>` và `emitEvent` là method có thể ném lỗi.
+This is an **illustrative Java snippet**; assume `emitting` is a `ThreadLocal<Boolean>` and `emitEvent` is a method that can throw.
 
-### 17.1. Vì sao khôi phục trạng thái cũ thay vì luôn false?
+### 17.1. Why Restore Previous State Instead of Always Setting False?
 
-Nếu có scope ngoài đã đặt guard true rồi scope trong cũng đặt true, scope trong không nên tự xóa guard của scope ngoài. Khôi phục `previous` đúng với **ownership lồng nhau**.
+If an outer scope already set the guard to true and an inner scope also sets it to true, the inner scope must not clear the outer scope's guard. Restoring `previous` respects **nested ownership**.
 
-### 17.2. Lỗi của cleanup có thể che lỗi chính
+### 17.2. Cleanup Errors Can Mask Primary Errors
 
-Một `finally` ném lỗi mới có thể thay exception đang thoát theo ngữ nghĩa Java. Do đó cleanup guard nên đơn giản, không gọi I/O hoặc helper phức tạp. Nếu phát log lỗi trong finally và log lại bị advice chọn, rất dễ lặp đúng tình huống đang cần chữa.
+A `finally` block throwing a new error can replace the exiting exception under Java semantics. Therefore guard cleanup should be simple and avoid I/O or complex helpers. Emitting an error log inside finally when logging itself is selected by advice easily reproduces the exact recursion being fixed.
 
-### 17.3. Phân biệt best-effort và mandatory audit
+### 17.3. Distinguish Best-Effort from Mandatory Auditing
 
-Với metrics best-effort, lỗi exporter có thể được bắt và ghi nhận phụ để **không phá** kết quả business. Nhưng với audit bắt buộc, việc gửi audit thất bại có thể buộc chặn thao tác; hành vi này phải được thiết kế/ghi trong contract, không tùy tiện "nuốt" exception.
+For best-effort metrics, exporter errors can be caught and recorded separately so they **do not break** business results. For mandatory auditing, however, a failed audit write may require blocking the operation; this behavior must be designed/documented in the contract, rather than arbitrarily swallowing exceptions.
 
-## 18. Khi helper trực tiếp nằm trong class aspect
+## 18. When Helpers Reside Directly Inside the Aspect Class
 
-Một aspect có thể tự chứa method `formatEvent` hoặc `emitEvent`. Dùng `!within(MyAspect)` cho **call sites** trong aspect có thể đủ với một số join-point selection.
+An aspect may contain `formatEvent` or `emitEvent` methods itself. Using `!within(MyAspect)` for **call sites** inside the aspect can suffice for certain join-point selections.
 
-Tuy nhiên cần phân biệt:
+However, distinguish:
 
-- **Call** tới `formatEvent` từ code ngoài aspect: call site ở ngoài, nên `!within(MyAspect)` có thể vẫn khớp nếu phương thức đó được gọi từ business.
-- **Execution** của `formatEvent`: code được khai báo trong aspect, nên lexical filter có thể loại nó.
-- **Call** do chính `formatEvent` thực hiện: call site nằm trong body aspect, có thể bị loại.
-- **Execution** của `Logger.write` ở class bên ngoài: không tự bị loại bởi `!within(MyAspect)`.
+- **Call** to `formatEvent` from code outside the aspect: the call site is outside, so `!within(MyAspect)` may still match if that method is called from business code.
+- **Execution** of `formatEvent`: code is declared inside the aspect, so a lexical filter can exclude it.
+- **Call** made by `formatEvent` itself: the call site is inside the aspect body and can be excluded.
+- **Execution** of `Logger.write` in an external class: is not automatically excluded by `!within(MyAspect)`.
 
-Chính loại join point giải thích tại sao cùng một biểu thức lexical có thể cho kết quả khác dự đoán.
+The join point kind itself explains why the same lexical expression can yield unexpected results.
 
-### 18.1. Không dùng exclusion thiếu chính xác theo tên method
+### 18.1. Do Not Use Inaccurate Exclusions by Method Name
 
-Loại mọi method tên `log` trên toàn chương trình có thể vô tình loại một business method `OrderService.log(...)` quan trọng. Ưu tiên pattern có **declaring type**, package hoặc marker được thiết kế rõ, rồi thêm kiểm thử khi refactor.
+Excluding every method named `log` across the entire program can accidentally exclude an important `OrderService.log(...)` business method. Prefer patterns with **declaring type**, package, or explicitly designed markers, and add tests when refactoring.
 
-## 19. Đệ quy do `toString`, getter hoặc serialization
+## 19. Recursion Caused by `toString`, Getters, or Serialization
 
-Một advice muốn ghi tham số:
+Advice wants to log parameters:
 
 ```text
 before:
     logger.info("arg=" + arg.toString())
 ```
 
-Nếu `arg.toString()` tự gọi getter/service mà pointcut đang chọn, advice có thể tiếp tục phát log từ việc chuẩn bị log.
+If `arg.toString()` itself calls getters/services selected by the pointcut, advice can keep emitting logs from log preparation.
 
-Ngay cả khi đã loại `Logger.write`, chu trình có thể nằm ở bước **format dữ liệu** trước khi tới logger.
+Even if `Logger.write` is excluded, the cycle can reside in **formatting data** before reaching the logger.
 
-Biện pháp:
+Countermeasures:
 
-- Tránh gọi `toString()` của object nghiệp vụ phức tạp chỉ để trace.
-- Chỉ ghi những trường đã được cho phép và có cách lấy ổn định.
-- Dùng serializer/formatter nằm ngoài scope cần advice hoặc có guard riêng.
-- Hạn chế độ sâu khi duyệt object graph, chống cycle và giới hạn kích thước event.
-- Không thực hiện API call/IO bất ngờ trong formatter.
-- Kiểm tra cả exception path của formatter khi source object có lỗi.
+- Avoid calling `toString()` on complex business objects solely for tracing.
+- Log only permitted fields with stable accessors.
+- Use serializers/formatters outside the advised scope or with dedicated guards.
+- Bound depth when traversing object graphs, prevent cycles, and limit event size.
+- Do not perform unexpected API calls/I/O inside formatters.
+- Test formatter exception paths when source objects are faulty.
 
-**Không log toàn bộ args/result theo mặc định**: ngoài recursion, còn rủi ro lộ mật khẩu, token, thông tin cá nhân và dữ liệu tài chính.
+**Do not log full args/results by default**: besides recursion, there is a risk of exposing passwords, tokens, personal data, and financial data.
 
-## 20. Đệ quy qua nhiều aspect
+## 20. Recursion Across Multiple Aspects
 
-Một chu trình không nhất thiết chỉ nằm trong một aspect:
+A cycle does not have to stay within a single aspect:
 
 ```text
 AuditAspect
@@ -805,23 +805,23 @@ AuditAspect
                  -> AuditAspect
 ```
 
-Nếu `AuditAspect` chỉ loại call trực tiếp bên trong mình, `AuditClient.write` do `SecurityAspect` khởi tạo vẫn có thể tạo đường quay về.
+If `AuditAspect` excludes only direct calls inside itself, `AuditClient.write` initiated by `SecurityAspect` can still create a cycle back.
 
-Cần thiết kế **graph phụ thuộc của instrumentation**:
+Design the **instrumentation dependency graph**:
 
-- Sink/logging adapter nên nằm ở lớp hạ tầng ít phụ thuộc aspect chính sách.
-- Tránh để kiểm quyền của audit sink lại phụ thuộc việc audit chính nó trừ khi có một protocol bootstrap rõ ràng.
-- Chọn policy cho thao tác nội bộ, khác policy cho operation public.
-- Đánh dấu event theo nguồn và guard scope khi cần.
-- Kiểm thử các chu trình A → B → A, không chỉ A → A.
+- Sink/logging adapters should sit in an infrastructure layer with minimal dependence on policy aspects.
+- Avoid making authorization of the audit sink depend on auditing itself unless an explicit bootstrap protocol exists.
+- Apply one policy to internal operations and another to public operations.
+- Tag events by source and guard scopes where needed.
+- Test A → B → A cycles, not just A → A.
 
-### 20.1. Loại mọi join point khi có bất kỳ advice nào đang chạy là quá mạnh
+### 20.1. Excluding All Join Points Whenever Any Advice Is Running Is Too Strong
 
-Nếu loại toàn bộ `cflow(adviceexecution())` không ràng buộc aspect nguồn, một advice metrics có thể vô tình tắt security advice của business nested call. Các yêu cầu quan trọng về bảo mật hoặc kiểm toán không được phép biến mất chỉ vì một telemetry advice khác đang hoạt động.
+If you exclude all `cflow(adviceexecution())` without constraining the source aspect, a metrics advice could accidentally disable security advice on a nested business call. Critical security or audit requirements must not disappear simply because another telemetry advice is active.
 
-## 21. Phân biệt self-interception và self-invocation bypass
+## 21. Distinguishing Self-Interception from Self-Invocation Bypass
 
-Hai hiện tượng dễ bị đánh đồng:
+Two phenomena easily confused:
 
 **Self-interception:**
 
@@ -829,32 +829,32 @@ Hai hiện tượng dễ bị đánh đồng:
 Advice -> helper -> advice -> helper ...
 ```
 
-Hệ thống bị can thiệp **quá nhiều**.
+The system is intercepted **too much**.
 
-**Self-invocation bypass (trong một số proxy):**
+**Self-invocation bypass (in some proxies):**
 
 ```text
 Caller -> Proxy -> Target.outer()
                     |
                     +-> this.inner()
-                        (không qua proxy)
+                        (not through proxy)
 ```
 
-Hệ thống bị can thiệp **quá ít**.
+The system is intercepted **too little**.
 
-Nếu khắc phục self-interception bằng guard chung `skipWhenNested`, ta có thể làm self-invocation bypass còn trầm trọng hơn hoặc tạo thêm đường bỏ audit.
+If you fix self-interception with a blanket `skipWhenNested` guard, you can worsen self-invocation bypass or create additional audit-skipping paths.
 
-Giải pháp phải xác định:
+The solution must identify:
 
-- **Receiver** của lời gọi (proxy hay target).
-- **Loại join point**.
-- **Điểm kích hoạt advice**.
-- **Nguồn control flow**.
-- **Mục tiêu coverage** của chính sách.
+- **Receiver** of the call (proxy or target).
+- **Join point kind**.
+- **Advice trigger point**.
+- **Control-flow source**.
+- **Coverage goal** of the policy.
 
-## 22. Callback, event bus và reentrancy bất ngờ
+## 22. Callbacks, Event Buses, and Unexpected Reentrancy
 
-Một advice có thể công bố event lên event bus. Listener có thể gọi lại business service được aspect quan sát:
+Advice may publish an event onto an event bus. A listener may call back into a business service observed by the aspect:
 
 ```text
 TraceAdvice
@@ -864,24 +864,24 @@ TraceAdvice
               -> TraceAdvice
 ```
 
-Nếu listener đồng bộ, call stack vẫn nằm trong advice emission. Nếu event bus chạy bất đồng bộ, listener có thể chạy sau khi advice ban đầu kết thúc hoặc trên thread khác.
+If the listener is synchronous, the call stack remains inside advice emission. If the event bus runs asynchronously, the listener may run after initial advice has ended or on another thread.
 
-Có hai vấn đề:
+Two issues arise:
 
-1. Bỏ mọi lời gọi xuất phát trong control flow advice có thể làm **mất business event hợp lệ** ở listener đồng bộ.
-2. Dựa hoàn toàn vào ThreadLocal guard có thể **không chặn** listener bất đồng bộ, vì guard không được mang sang thread khác.
+1. Skipping every call originating inside advice control flow can **lose valid business events** in synchronous listeners.
+2. Relying purely on a ThreadLocal guard may **fail to block** asynchronous listeners, because the guard is not carried across threads.
 
-Đừng tự động coi cả hai là lỗi. Cần quyết định **event handler có là operation độc lập cần audit hay không**, và đặt instrumentation ở boundary phù hợp.
+Do not automatically treat both as bugs. Decide whether **the event handler is an independent operation needing auditing**, and place instrumentation at the appropriate boundary.
 
-### 22.1. Event loop cần đường xử lý không quay lại publisher vô hạn
+### 22.1. Event Loops Need Non-Cyclic Paths Back to Publishers
 
-Nếu sự kiện audit tạo ra một sự kiện audit khác, hệ thống có thể sinh event storm ngay cả khi không có recursion trên một call stack duy nhất. Một guard chỉ dựa trên `cflow` không tự chặn được vòng lặp **bất đồng bộ qua queue**.
+If an audit event produces another audit event, the system can create an event storm even without recursion on a single call stack. A guard relying only on `cflow` cannot automatically stop **asynchronous queue cycles**.
 
-Có thể cần event type/source marker, idempotency key, deduplication, giới hạn attempts, cấu trúc luồng dữ liệu không chu trình hoặc chính sách sink riêng.
+You may need event type/source markers, idempotency keys, deduplication, attempt limits, acyclic dataflow structures, or dedicated sink policies.
 
-## 23. Trong code có nhiều `proceed` hoặc retry
+## 23. When Code Has Multiple `proceed` Calls or Retries
 
-Một around advice có thể gọi continuation hơn một lần nếu engine cho phép:
+An around advice can invoke the continuation more than once if the engine allows:
 
 ```text
 RetryAround
@@ -889,25 +889,25 @@ RetryAround
   -> proceed attempt 2
 ```
 
-Một trace aspect bên trong có thể chạy ở cả hai attempts. Nếu guard được bật quá lâu ở RetryAround, lần 2 có thể bị bỏ instrumentation. Nếu guard chỉ ở trace emission, mỗi attempt vẫn có trace riêng.
+An inner trace aspect can run on both attempts. If a guard is kept on too broadly across RetryAround, attempt 2 can lose instrumentation. If the guard applies only during trace emission, each attempt still gets its own trace.
 
-Phân biệt các sự kiện:
+Distinguish the events:
 
-- **Logical request**: thao tác mà caller muốn thực hiện.
-- **Attempt**: một lần chạy continuation.
-- **Advice invocation**: một lần vào advice.
-- **Business execution**: một lần thân method thực sự chạy.
-- **Emission**: một lần gửi event phụ trợ.
+- **Logical request**: the operation the caller wants to perform.
+- **Attempt**: one execution of the continuation.
+- **Advice invocation**: one entry into advice.
+- **Business execution**: one actual run of the method body.
+- **Emission**: one emission of an auxiliary event.
 
-Không dùng số log lines để khẳng định số lần business thành công. Một lần business có thể tạo nhiều event; một advice có thể không proceed; một retry có thể tạo thêm business executions.
+Do not use log line counts to claim how many times business succeeded. One business call can produce multiple events; one advice may skip proceed; one retry can produce extra business executions.
 
-### 23.1. Retry lỗi sinh sau side effect
+### 23.1. Retrying Errors Raised After Side Effects
 
-Nếu business hoàn tất rồi after advice hoặc sink ném lỗi, một retry ngoài có thể thực hiện business thêm lần nữa. Loại trừ recursion không sửa được rủi ro retry này; cần kiểm soát loại lỗi được retry và idempotency của operation.
+If business completes and then an after advice or sink throws an error, an outer retry may execute the business operation a second time. Recursion exclusion does not fix this retry risk; you must control which error types are retried and operation idempotency.
 
-## 24. Exception và nguồn lỗi trong vòng instrumentation
+## 24. Exceptions and Error Sources in an Instrumentation Cycle
 
-Giả sử:
+Suppose:
 
 ```text
 Business throws E1
@@ -915,24 +915,24 @@ Business throws E1
        -> Logger throws E2
 ```
 
-Nếu handler không quản lý, caller có thể thấy **E2 thay E1**. Nhưng đối với một logging aspect **best effort**, hợp đồng có thể yêu cầu luôn truyền E1.
+If the handler does not manage it, the caller may see **E2 instead of E1**. Yet for a **best-effort** logging aspect, the contract may require always propagating E1.
 
-Các hướng xử lý:
+Handling approaches:
 
-- Bắt lỗi sink trong phạm vi chỉ xử lý logging.
-- Không để việc ghi lỗi quay lại pointcut mà chính nó đang tạo.
-- Khi cần chuyển đổi lỗi, lưu `cause` hoặc `suppressed` theo policy.
-- Không tự ném `Throwable` mới trong cleanup guard nếu không cần.
-- Đảm bảo guard được reset ngay cả khi `proceed` hoặc sink thất bại.
-- Không nuốt `Error` hoặc exception thuộc miền nghiệp vụ ngoài chủ đích chỉ để giảm log.
+- Catch sink errors within the scope that handles logging only.
+- Prevent error logging from re-entering the very pointcut it triggers.
+- When error translation is needed, preserve `cause` or `suppressed` per policy.
+- Do not throw a new `Throwable` inside guard cleanup unless necessary.
+- Ensure the guard is reset even when `proceed` or the sink fails.
+- Do not swallow `Error` or business-domain exceptions unintentionally just to reduce logs.
 
-### 24.1. `finally` không phải một event audit bền vững
+### 24.1. `finally` Is Not Durable Audit Persistence
 
-`finally` giúp dọn state trong control flow bình thường của Java, nhưng không bảo đảm event đã được ghi bền vững hoặc tất cả tiến trình luôn chạy cleanup trong mọi tình huống VM/process bị dừng bất thường.
+`finally` ensures state cleanup during normal Java control flow, yet does not guarantee an event was durably persisted or that cleanup always runs in abnormal VM/process termination scenarios.
 
-## 25. Constructor, static initializer và initialization side effects
+## 25. Constructors, Static Initializers, and Initialization Side Effects
 
-Một số mô hình AOP có thể chọn constructor call/execution, class initialization hoặc các loại join point khác. Nếu aspect rộng chạy ngay trong quá trình khởi tạo hạ tầng logging, nó có thể tạo **bootstrap cycle**:
+Some AOP models can select constructor calls/executions, class initialization, or other join point kinds. If a broad aspect runs during logging infrastructure initialization, it can create a **bootstrap cycle**:
 
 ```text
 Aspect.initialize()
@@ -941,241 +941,241 @@ Aspect.initialize()
             -> Logger.initialize() ...
 ```
 
-Những vấn đề bổ sung:
+Additional issues:
 
-- Singleton/aspect instance chưa khởi tạo hoàn chỉnh.
-- Helper dependency chưa sẵn sàng.
-- Static initialization lock có thể ảnh hưởng liveness.
-- Class loader và module có thể làm điều kiện chọn không như khi runtime ổn định.
-- Logging trong constructor có thể gọi `toString`/getter trên object chưa hoàn tất init.
+- Singleton/aspect instance not yet fully initialized.
+- Helper dependencies not yet ready.
+- Static initialization locks can affect liveness.
+- Classloaders and modules can make selection conditions behave differently than at steady runtime.
+- Logging inside a constructor can invoke `toString`/getters on an object not yet fully initialized.
 
-**Không áp dụng bừa exclusion dành cho method call vào constructor**: mỗi join-point kind có ngữ nghĩa riêng. Tốt hơn xác định bootstrap boundary và không cho helper instrumentation phụ thuộc ngược vào service chưa sẵn sàng.
+**Do not blindly apply method-call exclusions to constructors**: each join-point kind has its own semantics. It is better to define bootstrap boundaries and prevent instrumentation helpers from depending back on unready services.
 
-## 26. Gỡ lỗi khi guard hoạt động quá mạnh
+## 26. Debugging When Guards Act Too Aggressively
 
-Các dấu hiệu:
+Symptoms:
 
-- Không còn đệ quy, nhưng mất log của inner business method.
-- `depth=1` hoặc `depth>0` dẫn đến skip mọi thứ.
-- Request A làm request B không được instrument.
-- Sau một lỗi sink, tất cả invocation sau trên thread pool mất trace.
-- Một aspect bảo mật không chạy khi metrics aspect đang có hoạt động.
-- Khi tách event bus thành async, số event thay đổi bất thường.
+- Recursion stops, yet logs for inner business methods vanish.
+- `depth=1` or `depth>0` skips everything.
+- Request A causes request B not to be instrumented.
+- After a sink error, all subsequent invocations on the thread pool lose tracing.
+- A security aspect fails to run while a metrics aspect is active.
+- Making an event bus async unexpectedly alters event counts.
 
-Quy trình:
+Procedure:
 
-1. Ghi rõ **join point phải được advice**.
-2. Ghi rõ **join point cần loại**.
-3. Phân biệt static exclusion với runtime guard.
-4. Rà soát scope đặt guard: chỉ emission hay toàn continuation?
-5. Kiểm tra guard có được reset khi exception không.
-6. Kiểm tra state được lưu per thread, per invocation hay global.
-7. Kiểm tra callback cùng thread và callback async.
-8. Kiểm tra thứ tự aspect và việc một advice khác gọi helper.
-9. Dùng event collector đếm **business / advised / excluded** riêng.
-10. Chạy negative test và positive test sau mỗi thay đổi pointcut.
+1. Write down **join points that must receive advice**.
+2. Write down **join points that must be excluded**.
+3. Distinguish static exclusion from runtime guards.
+4. Inspect where the guard is placed: only emission or the entire continuation?
+5. Check whether the guard is reset on exceptions.
+6. Check whether state is stored per thread, per invocation, or globally.
+7. Check same-thread callbacks and async callbacks.
+8. Check aspect ordering and whether another advice calls helpers.
+9. Use an event collector counting **business / advised / excluded** separately.
+10. Run negative tests and positive tests after every pointcut change.
 
-Đừng coi số log giảm là bằng chứng đã sửa đúng nếu số event cần thiết cũng giảm.
+Do not take fewer log lines as proof of a correct fix if required events dropped as well.
 
-## 27. Gỡ lỗi khi exclusion quá yếu
+## 27. Debugging When Exclusions Are Too Weak
 
-Các dấu hiệu:
+Symptoms:
 
-- Stack trace có mẫu `Advice → Logger → Advice → Logger` lặp.
-- Tăng CPU/memory dù business rất ít việc.
-- Một request tạo hàng trăm event giống nhau.
-- Pointcut chỉ loại `within(Aspect)` nhưng helper execution trong class khác vẫn khớp.
-- Cơ chế guard đang false khi helper không nằm trong scope guard dự kiến.
-- Vòng async tiếp diễn sau khi call stack ban đầu đã kết thúc.
+- Stack trace shows a repeating `Advice → Logger → Advice → Logger` pattern.
+- CPU/memory spikes even when business work is minimal.
+- One request generates hundreds of identical events.
+- Pointcut only excludes `within(Aspect)`, yet helper execution in another class still matches.
+- Guard stays false when helper lies outside the intended guard scope.
+- Async loops continue after the initial call stack has ended.
 
-Quy trình:
+Procedure:
 
-1. Xác định join-point kind trong stack: call hay execution.
-2. Xác định **lexical declaring type** ở điểm bị advice chọn.
-3. Vẽ đường từ advice tới helper và quay lại.
-4. Rà soát liệu `!within` có loại đúng **vị trí code** chứ không phải chỉ **type receiver**.
-5. Xác định control flow root nên dùng: own advice execution hay emission helper.
-6. Kiểm tra `cflow`/`cflowbelow` và root inclusion theo ngữ nghĩa engine.
-7. Chọn exclusion tĩnh chính xác nếu có thể.
-8. Thêm guard động hẹp khi cần, với rollback state qua `finally`.
-9. Không thử lỗi bằng vòng lặp vô hạn thật trong production.
-10. Kiểm thử regression khi nâng cấp/đổi helper.
+1. Identify the join-point kind in the stack: call or execution.
+2. Identify the **lexical declaring type** at the point selected by advice.
+3. Trace paths from advice to helpers and back.
+4. Check whether `!within` excludes **code location** rather than merely **receiver type**.
+5. Determine the right control-flow root: own advice execution or emission helper.
+6. Check `cflow`/`cflowbelow` and root inclusion per engine semantics.
+7. Prefer exact static exclusion if possible.
+8. Add narrow dynamic guards when needed, with state rollback via `finally`.
+9. Never reproduce infinite loops in production.
+10. Run regression tests when upgrading/changing helpers.
 
-## 28. Ma trận kiểm thử bắt buộc
+## 28. Required Test Matrix
 
-| Test | Mong đợi |
+| Test | Expectation |
 | --- | --- |
-| Caller gọi business qua interception boundary | Advice chạy đúng số lần |
-| Advice tự gọi logger/helper bị loại | Không kích hoạt advice của chính nó ngoài ý định |
-| Helper được gọi trực tiếp từ business | Có/không được instrument đúng theo hợp đồng |
-| Business outer gọi inner qua proxy | Inner vẫn được advice nếu nằm trong scope |
-| Raw target gọi nội bộ `this.inner` | Phản ánh đúng giới hạn cơ chế proxy |
-| Helper ở class khác | Lexical exclusion không bị hiểu nhầm là dynamic exclusion |
-| Advice gọi helper qua nhiều tầng | Control-flow guard/exclusion chặn đúng chu trình |
-| Aspect A gọi helper kích hoạt Aspect B | Không tạo vòng A → B → A ngoài ý muốn |
-| Sink ném exception | Guard được dọn, primary error xử lý theo policy |
-| Business ném exception | Không rò depth hoặc context |
-| Invocation kế tiếp trên cùng thread | Guard trở về trạng thái bình thường |
-| Hai thread đồng thời | Không trộn guard; không bỏ audit thread khác |
-| Retry gọi proceed nhiều lần | Trace theo request/attempt đúng yêu cầu |
-| Callback đồng bộ | Không loại business event hợp lệ nếu policy yêu cầu |
-| Callback bất đồng bộ | Không phụ thuộc sai vào cùng call stack/thread |
-| Init/constructor | Không tạo bootstrap cycle |
-| Pointcut đổi khi refactor | Positive/negative tests phát hiện coverage đổi |
-| Method overload/helper mới | Không loại nhầm method nghiệp vụ do tên giống |
-| Logging args/toString | Không đệ quy, không lộ dữ liệu nhạy cảm |
-| Excessive instrumentation | Event volume và overhead nằm trong phạm vi đã chấp nhận |
+| Caller invokes business across interception boundary | Advice runs exact expected number of times |
+| Advice calls excluded logger/helper | Does not trigger its own advice unintentionally |
+| Helper called directly from business | Instrumented/uninstrumented strictly per contract |
+| Outer business calls inner via proxy | Inner still receives advice if within scope |
+| Raw target makes internal `this.inner` call | Reflects proxy mechanism limitations accurately |
+| Helper in another class | Lexical exclusion is not mistaken for dynamic exclusion |
+| Advice calls helper across multiple layers | Control-flow guard/exclusion stops the cycle |
+| Aspect A calls helper triggering Aspect B | Does not create unintended A → B → A cycle |
+| Sink throws exception | Guard cleaned up, primary error handled per policy |
+| Business throws exception | No depth or context leaks |
+| Subsequent invocation on same thread | Guard returns to normal state |
+| Two concurrent threads | Guards do not mix; other thread's audit is not dropped |
+| Retry calls proceed multiple times | Traces per request/attempt per requirement |
+| Synchronous callback | Does not drop valid business events if policy requires them |
+| Asynchronous callback | Does not falsely depend on same call stack/thread |
+| Init/constructor | Does not create bootstrap cycle |
+| Pointcut changes during refactoring | Positive/negative tests detect coverage drift |
+| Method overloads / new helpers | Does not mistakenly exclude business methods by similar name |
+| Logging args/toString | No recursion, no sensitive data leak |
+| Excessive instrumentation | Event volume and overhead within accepted limits |
 
-### 28.1. Kiểm thử điều cần loại và điều phải giữ
+### 28.1. Testing What to Exclude and What to Keep
 
-Để bảo đảm bài toán được giải quyết, test phải có **hai phía**:
+To ensure the problem is solved, tests must cover **both sides**:
 
-- **Negative test:** join point của sink/helper nội bộ không tạo thêm advice.
-- **Positive test:** nested business join point phù hợp vẫn tạo advice.
+- **Negative test:** internal sink/helper join points produce no extra advice.
+- **Positive test:** eligible nested business join points still trigger advice.
 
-Chỉ test “không bị StackOverflowError” là chưa đủ; một guard tắt toàn bộ aspect cũng có thể làm test ấy PASS.
+Testing only "no StackOverflowError" is insufficient; a guard disabling the entire aspect would pass that test too.
 
-### 28.2. Không dựa vào timestamp làm định danh invocation
+### 28.2. Do Not Rely on Timestamps as Invocation Identifiers
 
-Trong logging concurrent, timestamp có thể trùng hoặc log xen kẽ. Nên có invocation ID, parent ID, attempt ID khi cần, và phân biệt emitter thread với task identity.
+In concurrent logging, timestamps can collide or logs interleave. Use invocation IDs, parent IDs, and attempt IDs when needed, and separate emitter thread from task identity.
 
-## 29. Các hiểu nhầm thường gặp
+## 29. Common Misconceptions
 
-**“Loại `within(MyAspect)` luôn ngăn mọi self-interception.”** Không. Nó là điều kiện lexical; execution của helper class khác có thể vẫn khớp.
+**"Excluding `within(MyAspect)` always prevents all self-interception."** No. It is a lexical condition; executions of helper classes elsewhere can still match.
 
-**“Loại code của aspect đồng nghĩa loại mọi method aspect từng gọi tới.”** Không. Phải xem call site, execution và control flow.
+**"Excluding aspect code means excluding every method the aspect ever calls."** No. You must examine call sites, executions, and control flow.
 
-**“Điều kiện `!cflow(adviceexecution())` luôn là tốt nhất.”** Không. Nó có thể loại quá rộng, bao cả những điểm phát sinh từ các aspect khác; cần giới hạn nguồn và kiểm thử.
+**"Condition `!cflow(adviceexecution())` is always best."** No. It can exclude too broadly, including points arising from other aspects; restrict the source and test.
 
-**“`cflow` và `cflowbelow` giống hệt.”** Không. Theo AspectJ, khác nhau về việc bao gồm root join point.
+**"`cflow` and `cflowbelow` are identical."** No. In AspectJ, they differ in whether the root join point is included.
 
-**“`call` và `execution` là cùng một join point.”** Không. Chúng đại diện cho các ranh giới khác nhau ở những công cụ có hỗ trợ cả hai.
+**"`call` and `execution` are the same join point."** No. They represent different boundaries in tools supporting both.
 
-**“Một guard `insideAspect` global đủ an toàn.”** Không. Nó gây race và có thể tắt advice ở các thread khác.
+**"A global `insideAspect` guard is safe enough."** No. It causes races and can disable advice on other threads.
 
-**“Bỏ mọi lời gọi nested sẽ hết lỗi.”** Có thể hết recursion nhưng cũng bỏ mất logging, security hoặc audit của business inner.
+**"Skipping all nested calls eliminates the bug."** It may eliminate recursion while also dropping logging, security, or auditing of inner business calls.
 
-**“`synchronized` tự chặn recursion.”** Không. Java monitor cho phép reentry cùng thread.
+**"`synchronized` automatically prevents recursion."** No. Java monitors are reentrant on the same thread.
 
-**“ThreadLocal tự truyền qua mọi callback bất đồng bộ.”** Không. Phải xác định task context propagation.
+**"ThreadLocal automatically propagates across all async callbacks."** No. Task context propagation must be defined.
 
-**“Không thấy advice của inner thì inner không chạy.”** Sai khi target tự gọi qua `this` mà không đi qua proxy.
+**"If inner advice isn't seen, inner didn't run."** False when the target calls itself via `this` without passing through the proxy.
 
-**“Aspect chỉ logging không ảnh hưởng kết quả.”** Không chắc nếu formatter/logger ném lỗi hoặc thay đổi state/timing.
+**"Logging-only aspects cannot affect results."** Not guaranteed if formatters/loggers throw errors or alter state/timing.
 
-**“Log nhiều lần chứng minh business chạy nhiều lần.”** Không. Cần đếm business invocation riêng advice events.
+**"Repeated logs prove business ran multiple times."** No. Count business invocations separately from advice events.
 
-**“Exclusion ở một điểm đã đủ cho mọi phiên bản thư viện.”** Không. Call graph và helper class có thể thay khi refactor.
+**"One exclusion point holds for every library version."** No. Call graphs and helper classes can change across refactors.
 
-**“Một lời gọi helper là vô hại vì nó không thuộc domain logic.”** Chưa chắc. Nó có thể có side effect, khóa, I/O và trigger các aspect khác.
+**"A helper call is harmless because it isn't domain logic."** Not certain. It can have side effects, locks, I/O, and trigger other aspects.
 
-## 30. Bài tập có giải thích
+## 30. Exercises with Explanations
 
-### Bài 1: log chính log
+### Exercise 1: Logging the Log
 
-Một advice chọn mọi method-call join point và gọi `System.out.println` trong body. Vì sao có thể xảy ra recursion?
+An advice selects all method-call join points and calls `System.out.println` in its body. Why can recursion occur?
 
-**Đáp án:** Lời gọi `println` từ chính advice cũng thuộc tập điểm được chọn, khiến advice chạy lại rồi gọi `println` tiếp. Với DSL hỗ trợ lexical exclusion, có thể loại call site nằm trong aspect; hoặc thu hẹp tập call phù hợp.
+**Answer:** The `println` call from advice itself also belongs to the selected set, causing advice to re-run and call `println` again. In DSLs supporting lexical exclusion, call sites inside the aspect can be excluded; or the matched call set can be narrowed.
 
-### Bài 2: lexical exclusion không đủ
+### Exercise 2: Lexical Exclusion Is Insufficient
 
-Aspect gọi `AuditSink.write`. Sink gọi `DatabaseClient.insert`. Pointcut chọn execution của `DatabaseClient.insert` và chỉ loại `!within(AuditAspect)`. Có chắc ngăn recursion không?
+Aspect calls `AuditSink.write`. Sink calls `DatabaseClient.insert`. Pointcut selects execution of `DatabaseClient.insert` and excludes only `!within(AuditAspect)`. Is recursion guaranteed to stop?
 
-**Đáp án:** Không. Execution được khai báo trong DatabaseClient, nằm ngoài AuditAspect về lexical scope. Cần xem dynamic control flow hoặc exclusion chính xác của helper execution.
+**Answer:** No. Execution is declared in DatabaseClient, outside AuditAspect in lexical scope. You need dynamic control flow or exact exclusion of the helper execution.
 
-### Bài 3: business và advice cùng dùng helper
+### Exercise 3: Business and Advice Share a Helper
 
-`SharedHelper.process` được cả business lẫn advice gọi. Muốn chỉ loại lời gọi do advice phát sinh nên chọn loại trừ nào?
+`SharedHelper.process` is called by both business and advice. To exclude only calls originating from advice, which exclusion should be chosen?
 
-**Đáp án:** Một điều kiện theo **nguồn control flow** hoặc guard đúng scope có thể phù hợp hơn loại toàn bộ helper. Cần xác định ngữ nghĩa engine và test cả hai đường.
+**Answer:** A condition by **control-flow origin** or a properly scoped guard can be more suitable than excluding the entire helper. Verify engine semantics and test both paths.
 
-### Bài 4: bỏ tất cả invocation có depth > 0
+### Exercise 4: Skipping All Invocations with depth > 0
 
-Outer và inner là hai operation được audit. Nếu guard bỏ mọi invocation nested, kết quả?
+Outer and inner are both audited operations. If a guard skips every nested invocation, what happens?
 
-**Đáp án:** Advice của inner bị bỏ dù yêu cầu audit có thể đòi ghi nó. Chỉ loại đường phát event phụ trợ gây recursion.
+**Answer:** Inner's advice is skipped even though audit requirements may require recording it. Exclude only the auxiliary event-emission path causing recursion.
 
-### Bài 5: một lỗi sink để lại guard
+### Exercise 5: A Sink Error Leaves the Guard Set
 
-Logger ném exception giữa lúc `emitting=true` và code không có `finally`. Request sau chạy trên cùng thread pool sẽ ra sao?
+Logger throws an exception while `emitting=true` and the code has no `finally`. What happens to the next request on the same thread pool?
 
-**Đáp án:** Guard còn kẹt, có thể làm request sau mất instrumentation. Cần cleanup theo scope trong `finally`.
+**Answer:** The guard stays stuck, potentially causing the next request to lose instrumentation. Scoped cleanup in `finally` is required.
 
-### Bài 6: khác biệt `cflow`/`cflowbelow`
+### Exercise 6: Difference Between `cflow`/`cflowbelow`
 
-Với AspectJ, nếu pointcut `P` xác định một root join point, `cflowbelow(P)` có chọn chính root đó không?
+In AspectJ, if pointcut `P` identifies a root join point, does `cflowbelow(P)` select that root itself?
 
-**Đáp án:** Không. `cflow(P)` gồm root và descendants, còn `cflowbelow(P)` không gồm root.
+**Answer:** No. `cflow(P)` includes the root and descendants, whereas `cflowbelow(P)` excludes the root.
 
-### Bài 7: hai aspect
+### Exercise 7: Two Aspects
 
-AuditAspect gọi SecurityService; SecurityAspect gọi AuditSink; AuditSink lại bị AuditAspect chọn. Có thể có recursion không?
+AuditAspect calls SecurityService; SecurityAspect calls AuditSink; AuditSink is in turn selected by AuditAspect. Can recursion occur?
 
-**Đáp án:** Có thể tạo chu trình nhiều aspect. Cần vẽ dependency graph, bảo vệ sink và phân biệt operation nào thật sự phải audit.
+**Answer:** A multi-aspect cycle can form. Draw the dependency graph, protect sinks, and distinguish which operations truly require auditing.
 
-### Bài 8: self-invocation bypass
+### Exercise 8: Self-Invocation Bypass
 
-Caller đi qua interface proxy để gọi target.outer; target gọi `this.inner()`. Có chắc inner nhận advice không?
+Caller goes through an interface proxy to call target.outer; target calls `this.inner()`. Is inner guaranteed to receive advice?
 
-**Đáp án:** Không với proxy delegation vào target riêng, vì lời gọi nội bộ không quay qua proxy. Điều này khác self-interception.
+**Answer:** No for delegation proxies wrapping a separate target, because internal calls do not re-enter the proxy. This differs from self-interception.
 
-### Bài 9: async event bus
+### Exercise 9: Async Event Bus
 
-Advice ghi event vào queue; consumer ở thread khác xử lý và lại ghi event. Guard `ThreadLocal` của producer có chặn chu trình này không?
+Advice writes an event to a queue; a consumer on another thread processes it and writes another event. Will the producer's `ThreadLocal` guard block this cycle?
 
-**Đáp án:** Không thể giả định. Chu trình có thể đi qua queue/task khác. Cần thiết kế event type/source marker, idempotency/deduplication hoặc cấu trúc luồng không tạo vòng.
+**Answer:** Cannot be assumed. The cycle can cross queues/tasks. You need event type/source markers, idempotency/deduplication, or acyclic flow structure.
 
-### Bài 10: hoàn tất sau retry
+### Exercise 10: Completion After Retry
 
-Retry gọi business hai lần, nhưng logger ghi ba event. Có thể kết luận business chạy ba lần không?
+Retry invokes business twice, yet the logger records three events. Can one conclude business ran three times?
 
-**Đáp án:** Không. Số event không tương đương số business execution. Cần correlation request/attempt và counter cụ thể.
+**Answer:** No. Event count is not equivalent to business execution count. Request/attempt correlation and explicit counters are needed.
 
-## 31. Checklist áp dụng trước khi bật aspect trong môi trường thực
+## 31. Checklist Before Enabling an Aspect in Production
 
-- [ ] Xác định đúng **join-point kind** và weaving/proxy boundary.
-- [ ] Viết rõ tập operation cần advice và tập phải loại.
-- [ ] Vẽ call graph từ advice tới logger/metrics/audit/helper/formatter.
-- [ ] Kiểm tra code tự aspect có tạo join point phù hợp hay không.
-- [ ] Phân biệt lexical exclusion với control-flow exclusion.
-- [ ] Với AspectJ, đối chiếu chính xác `within`/`withincode`/`adviceexecution`/`cflow`/`cflowbelow`.
-- [ ] Không dựa vào cú pháp của một DSL khi engine không hỗ trợ.
-- [ ] Ưu tiên pointcut nghiệp vụ hẹp trước wildcard bao mọi method.
-- [ ] Exclusion của helper có căn cứ, không loại nhầm business method.
-- [ ] Guard runtime chỉ bao emission/helper cần ngăn tái nhập.
-- [ ] Không dùng cờ global để tắt advice của thread khác.
-- [ ] Có cleanup bằng `finally`, bảo toàn scope lồng nhau.
-- [ ] Dùng local frame/snapshot per invocation cho thông tin depth/timing.
-- [ ] Không dùng depth để tự động bỏ mọi nested business calls.
-- [ ] Kiểm thử cả self-interception và self-invocation bypass.
-- [ ] Có test exception từ sink và từ business.
-- [ ] Không làm mất lỗi gốc khi logger/formatter thất bại ngoài ý định.
-- [ ] Không lấy `toString`, reflection hay serialization quá rộng để ghi log.
-- [ ] Kiểm tra callback đồng bộ và event loop bất đồng bộ.
-- [ ] Có chính sách riêng cho async context/correlation và guard propagation.
-- [ ] Kiểm tra chu trình A → B → A giữa nhiều aspect.
-- [ ] Kiểm tra constructor/static initialization nếu pointcut bao chúng.
-- [ ] Có test số lần advice, số business invocation và số guard skip riêng.
-- [ ] Có test concurrency và thread-pool reuse.
-- [ ] Xác định retry attempts và idempotency trước khi kết hợp aspect.
-- [ ] Theo dõi event volume, latency, memory và lỗi liên quan instrumentation.
-- [ ] Có đường rollback/disable aspect khi xuất hiện event storm.
-- [ ] Không coi "không còn stack overflow" là đủ nếu mất audit nghiệp vụ.
+- [ ] Identify exact **join-point kind** and weaving/proxy boundary.
+- [ ] Write down clearly the set of operations needing advice and the set to exclude.
+- [ ] Draw the call graph from advice to loggers/metrics/audit/helpers/formatters.
+- [ ] Check whether the aspect's own code generates matching join points.
+- [ ] Distinguish lexical exclusion from control-flow exclusion.
+- [ ] For AspectJ, verify `within`/`withincode`/`adviceexecution`/`cflow`/`cflowbelow` accurately.
+- [ ] Do not rely on one DSL's syntax when the engine does not support it.
+- [ ] Prefer narrow business pointcuts over wildcards matching every method.
+- [ ] Justify helper exclusions so business methods are not accidentally dropped.
+- [ ] Wrap only emission/helpers needing reentrancy protection in runtime guards.
+- [ ] Do not use global flags that disable advice for other threads.
+- [ ] Clean up in `finally`, preserving nested scopes.
+- [ ] Use per-invocation local frames/snapshots for depth/timing info.
+- [ ] Do not use depth to automatically skip all nested business calls.
+- [ ] Test both self-interception and self-invocation bypass.
+- [ ] Include tests for exceptions from both sink and business.
+- [ ] Do not lose the primary error when a logger/formatter fails unexpectedly.
+- [ ] Do not use broad `toString`, reflection, or serialization for logging.
+- [ ] Test synchronous callbacks and asynchronous event loops.
+- [ ] Have explicit policies for async context/correlation and guard propagation.
+- [ ] Check A → B → A cycles across multiple aspects.
+- [ ] Check constructors/static initialization if the pointcut covers them.
+- [ ] Test advice count, business invocation count, and guard skip count separately.
+- [ ] Test concurrency and thread-pool reuse.
+- [ ] Define retry attempts and idempotency before combining aspects.
+- [ ] Monitor event volume, latency, memory, and instrumentation-related errors.
+- [ ] Have a rollback/disable path for the aspect if an event storm appears.
+- [ ] Do not treat "no more stack overflow" as enough if business auditing is lost.
 
-## 32. Tài liệu đối chiếu
+## 32. Reference Documentation
 
-Những tài liệu sau mô tả **ngữ nghĩa của một công cụ AOP cụ thể**, giúp hiểu rõ các mẫu lexical và control-flow exclusion. Khi dùng công cụ khác, cần đối chiếu tài liệu tương ứng:
+The following documents describe **semantics of specific AOP tools**, helping clarify lexical and control-flow exclusion patterns. When using another tool, consult its corresponding documentation:
 
-- [Eclipse AspectJ — Pointcuts](https://eclipse.dev/aspectj/doc/released/progguide/semantics-pointcuts.html): giải thích `within`, `withincode`, `adviceexecution`, `cflow` và `cflowbelow`.
-- [Eclipse AspectJ — Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): có ví dụ `!within` nhằm ngăn lời gọi trong advice tự tạo recursion.
-- [Eclipse AspectJ — Debugging Pointcuts](https://eclipse.dev/aspectj/doc/latest/pdguide/pointcuts.html): cách kiểm từng phần pointcut, các lỗi về join-point kind, lexical scope và runtime constraints.
-- [Java SE 17 — Proxy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): JDK dynamic proxy, giao diện và invocation handler.
-- [Java SE 17 — ThreadLocal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ThreadLocal.html): state theo thread và vòng đời cleanup.
+- [Eclipse AspectJ — Pointcuts](https://eclipse.dev/aspectj/doc/released/progguide/semantics-pointcuts.html): explains `within`, `withincode`, `adviceexecution`, `cflow`, and `cflowbelow`.
+- [Eclipse AspectJ — Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): includes `!within` examples to prevent calls inside advice from creating recursion.
+- [Eclipse AspectJ — Debugging Pointcuts](https://eclipse.dev/aspectj/doc/latest/pdguide/pointcuts.html): how to inspect pointcut parts, join-point kind errors, lexical scope, and runtime constraints.
+- [Java SE 17 — Proxy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): JDK dynamic proxies, interfaces, and invocation handlers.
+- [Java SE 17 — ThreadLocal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ThreadLocal.html): per-thread state and cleanup lifecycle.
 
-## 33. Kết luận
+## 33. Conclusion
 
-**Tránh đệ quy do aspect tự can thiệp không chỉ là đặt một cờ "đang trong advice".** Cần nhận diện đúng **nguồn của join point**, **loại điểm được chọn**, **vị trí khai báo mã** và **control flow đang hoạt động**.
+**Avoiding recursion from aspect self-interception is more than setting an "inside advice" flag.** You must accurately identify **join point origin**, **selected point kind**, **code declaration location**, and **active control flow**.
 
-Loại trừ theo lexical code hữu ích cho call site hoặc join point nằm trong aspect. Nhưng khi advice gọi helper ở class khác, **execution join point của helper** có thể vẫn được chọn; khi đó cần một exclusion đúng helper hoặc một điều kiện dựa control flow. Các công cụ hỗ trợ `adviceexecution` và `cflow` có thể diễn đạt những ranh giới này trực tiếp; các mô hình proxy khác có thể cần handler guard.
+Lexical exclusion works well for call sites or join points inside the aspect. However, when advice calls helpers in other classes, **helper execution join points** may still match; in that case, an exact helper exclusion or a control-flow condition is required. Tools supporting `adviceexecution` and `cflow` can express these boundaries directly; other proxy models may need handler guards.
 
-Giải pháp chất lượng vừa **chặn được đường tự phát event quay lại advice**, vừa **giữ được nested business advice cần thiết**, dọn trạng thái khi lỗi, không làm mất audit bảo mật và có kiểm thử dương/âm chứng minh đúng coverage.
+A quality solution simultaneously **blocks paths emitting events back into advice**, **preserves necessary nested business advice**, cleans up state on errors, avoids dropping security audits, and includes positive/negative tests proving exact coverage.

@@ -1,38 +1,38 @@
-# Vai trò bộ nhớ chính và lưu trữ bền vững trong Redis
+# The Role of Main Memory and Persistent Storage in Redis
 
-Redis thường được gọi là *cơ sở dữ liệu trong bộ nhớ* (*in-memory data store*). Cách gọi này nhấn mạnh rằng Redis phục vụ các thao tác trên dữ liệu chủ yếu từ **RAM**, nhưng không có nghĩa Redis chỉ tồn tại trong RAM hoặc không thể khôi phục dữ liệu khi tiến trình dừng. Redis còn có các cơ chế ghi dữ liệu xuống bộ nhớ lưu trữ bền vững, điển hình là **RDB** và **AOF**.
+Redis is often referred to as an *in-memory data store*. This term emphasizes that Redis serves operations on data primarily from **RAM**, but it does not mean Redis only exists in RAM or cannot recover data when the process stops. Redis also provides mechanisms to write data to persistent storage, notably **RDB** and **AOF**.
 
-Trong phạm vi học về hệ thống dữ liệu khóa–giá trị Redis, việc phân biệt RAM, cơ chế lưu bền và sao lưu giúp trả lời ba câu hỏi quan trọng:
+Within the scope of studying the Redis key–value data system, distinguishing between RAM, persistence mechanisms, and backups helps answer three critical questions:
 
-1. Vì sao Redis phù hợp để phục vụ cache, session, bộ đếm và các cấu trúc dữ liệu cần truy cập nhanh?
-2. Điều gì còn lại sau khi Redis bị dừng đột ngột hoặc máy chủ mất điện?
-3. Nên chọn cách cấu hình nào khi dữ liệu có thể tái tạo và khi dữ liệu phải được phục hồi?
+1. Why is Redis well suited for serving caches, sessions, counters, and data structures requiring fast access?
+2. What remains after Redis stops abruptly or the server loses power?
+3. Which configuration should be chosen when data can be regenerated versus when data must be recovered?
 
-## 1. Hai vai trò khác nhau: RAM để phục vụ, đĩa để khôi phục
+## 1. Two Distinct Roles: RAM for Serving, Disk for Recovery
 
-Trong cách triển khai Redis thông thường, **bộ dữ liệu đang hoạt động** (keyspace) cùng các cấu trúc String, Hash, List, Set, Sorted Set và Streams được duy trì trong RAM. Khi ứng dụng gọi `GET`, `HGET`, `ZADD` hoặc `XREAD`, Redis thao tác trực tiếp với cấu trúc dữ liệu trong bộ nhớ, thay vì tìm và đọc một bản ghi trên đĩa cho từng yêu cầu.
+In a typical Redis deployment, the **active dataset** (keyspace) along with String, Hash, List, Set, Sorted Set, and Streams structures are maintained in RAM. When an application calls `GET`, `HGET`, `ZADD`, or `XREAD`, Redis operates directly on the in-memory data structures instead of seeking and reading a record from disk for every request.
 
-Điều này mang lại độ trễ rất thấp và tốc độ xử lý cao, nhưng bộ nhớ RAM có các giới hạn:
+This delivers very low latency and high throughput, but RAM has constraints:
 
-- **Dung lượng:** dữ liệu, metadata, bộ nhớ cho client, replication và các tác vụ nền cùng tiêu thụ RAM.
-- **Tính dễ mất:** nội dung RAM của tiến trình không còn khi tiến trình kết thúc hoặc máy chủ mất nguồn.
-- **Chi phí:** lưu toàn bộ tập dữ liệu trong RAM đòi hỏi tính toán dung lượng và chính sách loại bỏ khóa phù hợp.
+- **Capacity:** data, metadata, client buffers, replication buffers, and background tasks all consume RAM together.
+- **Volatility:** the process's RAM contents are lost when the process terminates or the machine loses power.
+- **Cost:** keeping the entire dataset in RAM requires capacity planning and appropriate key eviction policies.
 
-Ngược lại, **bộ nhớ lưu trữ bền vững** như SSD/HDD có nhiệm vụ giữ lại trạng thái có thể dùng để nạp lại dữ liệu sau khi Redis khởi động. Redis không biến thành một cơ sở dữ liệu đọc đĩa theo từng truy vấn chỉ vì đã bật persistence: các tệp RDB/AOF chủ yếu phục vụ việc **khôi phục**, còn thao tác đọc/ghi bình thường vẫn diễn ra trên dữ liệu trong RAM.
+Conversely, **persistent storage** such as SSD/HDD is responsible for retaining state that can be used to reload data after Redis starts up. Redis does not turn into a disk-reading-per-query database simply because persistence is enabled: RDB/AOF files primarily serve **recovery**, while normal read/write operations still take place against in-memory data.
 
 ```mermaid
 flowchart LR
-    App["Ứng dụng: GET, SET, HSET, XADD"] -->|Yêu cầu| Mem["Redis: dữ liệu đang phục vụ trong RAM"]
-    Mem -->|Snapshot theo thời điểm| RDB[("Tệp RDB trên đĩa")]
-    Mem -->|Ghi nhật ký các thay đổi| AOF[("Nhật ký AOF trên đĩa")]
-    RDB -->|Nạp khi khởi động nếu dùng RDB| Restore["Khôi phục trạng thái Redis"]
-    AOF -->|Phát lại / nạp nếu dùng AOF| Restore
+    App["Application: GET, SET, HSET, XADD"] -->|Request| Mem["Redis: active data served in RAM"]
+    Mem -->|Point-in-time snapshot| RDB[("RDB file on disk")]
+    Mem -->|Log of changes| AOF[("AOF log on disk")]
+    RDB -->|Load on startup if using RDB| Restore["Recover Redis state"]
+    AOF -->|Replay / load if using AOF| Restore
     Restore --> Mem
 ```
 
-Sơ đồ mô tả **hai con đường lưu bền khác nhau**. Một triển khai có thể tắt cả hai, bật RDB, bật AOF hoặc bật đồng thời. Trình tự phục hồi phụ thuộc cấu hình thực tế; khi cả RDB và AOF được bật và AOF hợp lệ, Redis thường ưu tiên AOF vì nó có khả năng chứa những thay đổi mới hơn snapshot RDB.
+The diagram illustrates **two different persistence paths**. A deployment can disable both, enable RDB, enable AOF, or enable both simultaneously. The recovery sequence depends on the actual configuration; when both RDB and AOF are enabled and AOF is valid, Redis typically prioritizes AOF because it is likely to contain newer changes than the RDB snapshot.
 
-### Ví dụ: một giỏ hàng tồn tại ở đâu?
+### Example: Where Does a Shopping Cart Live?
 
 ```redis
 SET cart:42 "{\"itemIds\":[101,205],\"quantity\":2}"
@@ -41,221 +41,221 @@ GET cart:42
 TTL cart:42
 ```
 
-Khóa `cart:42` được truy cập từ RAM và có thời hạn tồn tại khoảng 30 phút. Có bật persistence hay không là một quyết định **độc lập** với việc khóa có TTL: RDB/AOF có thể lưu thông tin hết hạn, nhưng khi quá thời điểm hết hạn, khóa sẽ không còn hợp lệ sau khi khôi phục. Persistence không có nghĩa mọi khóa được giữ vĩnh viễn.
+The key `cart:42` is accessed from RAM and has a lifetime of about 30 minutes. Whether persistence is enabled is an **independent** decision from whether the key has a TTL: RDB/AOF can store expiration information, so once the expiration time has passed, the key will no longer be valid after recovery. Persistence does not mean every key is kept permanently.
 
-## 2. Vì sao in-memory tạo ra lợi thế hiệu năng?
+## 2. Why Does In-Memory Create a Performance Advantage?
 
-Redis loại bỏ phần lớn chi phí truy xuất ngẫu nhiên tới đĩa trên đường xử lý thông thường. Các thao tác đơn giản trên key/value và các cấu trúc dữ liệu được thiết kế để thực hiện rất nhanh. Độ trễ vẫn phụ thuộc mạng, kích thước giá trị, độ phức tạp của lệnh, số lượng client và tải hệ thống; không phải mọi lệnh Redis đều có chi phí như nhau.
+Redis eliminates most random disk access overhead from the normal processing path. Simple operations on keys/values and data structures are designed to execute very quickly. Latency still depends on the network, value size, command complexity, number of clients, and system load; not every Redis command has the same cost.
 
-Chẳng hạn:
+For example:
 
-| Tình huống | Vai trò của RAM | Hệ quả khi thiết kế |
+| Scenario | Role of RAM | Design Implication |
 | --- | --- | --- |
-| Đọc cache sản phẩm thường xuyên | Trả lời trực tiếp từ dữ liệu trong RAM | Giảm số lần truy vấn cơ sở dữ liệu nguồn |
-| Tăng bộ đếm lượt xem | Cập nhật giá trị của một khóa ngay trong bộ nhớ | Phù hợp với nhiều lượt cập nhật nhỏ |
-| Đọc Hash hồ sơ người dùng | Lấy trường cần thiết trong cấu trúc Hash | Hạn chế phải xử lý cả đối tượng ở ứng dụng |
-| Dùng Sorted Set cho bảng xếp hạng | Duy trì thứ tự có điểm số trong RAM | Truy vấn thứ hạng nhanh nếu thiết kế khóa tốt |
-| Dùng Stream cho luồng sự kiện | Lưu bản ghi và metadata của Stream trong bộ nhớ | Phải quản lý tăng trưởng dữ liệu và chính sách giữ bản ghi |
+| Frequent product cache reads | Responds directly from data in RAM | Reduces query load on the source database |
+| Incrementing a view counter | Updates a key's value directly in memory | Well suited for many small updates |
+| Reading a user profile Hash | Retrieves needed fields inside the Hash structure | Reduces having to process the whole object in the application |
+| Using Sorted Set for leaderboards | Maintains scored ordering in RAM | Fast rank queries with good key design |
+| Using Stream for event flows | Stores Stream records and metadata in memory | Must manage data growth and retention policies |
 
-Điểm cần ghi nhớ: **in-memory là lựa chọn về cách phục vụ dữ liệu; durability là mức độ có thể phục hồi sau sự cố**. Hai đặc tính liên quan nhưng không thay thế cho nhau.
+Point to remember: **in-memory is a choice about how data is served; durability is the degree to which data can be recovered after an incident**. The two properties are related but do not substitute for one another.
 
-## 3. RDB: chụp ảnh dữ liệu tại từng thời điểm
+## 3. RDB: Point-in-Time Data Snapshots
 
-**RDB (Redis Database snapshot)** tạo một ảnh chụp nhất quán của tập dữ liệu tại một thời điểm và lưu thành tệp dạng nhị phân, thường có tên `dump.rdb`. Khi Redis khởi động với cấu hình thích hợp, nó có thể nạp tệp đó vào RAM.
+**RDB (Redis Database snapshot)** creates a consistent snapshot of the dataset at a point in time and saves it as a binary file, commonly named `dump.rdb`. When Redis starts with the appropriate configuration, it can load that file into RAM.
 
-Redis thường tạo snapshot bằng công việc nền (`BGSAVE`). Trên các hệ điều hành hỗ trợ `fork`, tiến trình con ghi snapshot trong khi tiến trình chính tiếp tục phục vụ yêu cầu; cơ chế *copy-on-write* giúp hai tiến trình dùng chung nhiều trang bộ nhớ cho tới khi có thay đổi.
+Redis typically creates snapshots via a background job (`BGSAVE`). On operating systems supporting `fork`, a child process writes the snapshot while the main process continues serving requests; *copy-on-write* allows both processes to share many memory pages until modifications occur.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```conf
-# Ví dụ minh họa, không phải giá trị mặc định cho mọi phiên bản
+# Illustrative example, not default values for every version
 save 300 10
 save 60 10000
 ```
 
-Các điều kiện trên có nghĩa Redis có thể tạo snapshot khi trong khoảng thời gian chỉ định có ít nhất số lần thay đổi tương ứng: 10 lần trong 300 giây **hoặc** 10.000 lần trong 60 giây. Đây là điều kiện kích hoạt snapshot, không phải lời hứa rằng từng lần ghi đã được đồng bộ xuống đĩa ngay lập tức.
+These conditions mean Redis can trigger a snapshot when at least the specified number of changes occur within the given window: 10 changes in 300 seconds **or** 10,000 changes in 60 seconds. These are snapshot trigger conditions, not a promise that every write has been immediately synced to disk.
 
-**Ưu điểm của RDB:**
+**Advantages of RDB:**
 
-- Tệp snapshot gọn, thuận tiện để sao lưu, chuyển bản sao và khởi động lại với một ảnh dữ liệu.
-- Ít phải ghi đĩa liên tục hơn so với nhật ký ghi từng thay đổi.
-- Hữu ích cho khôi phục theo mốc thời gian đã lưu và cho môi trường cần kiểm soát chi phí I/O.
+- Compact snapshot file, convenient for backups, transferring copies, and restarting with a data image.
+- Less continuous disk writing compared to a log recording every change.
+- Useful for restoring to saved checkpoints and environments needing I/O cost control.
 
-**Giới hạn của RDB:**
+**Limitations of RDB:**
 
-- Những thay đổi phát sinh **sau snapshot thành công gần nhất** có thể mất nếu máy chủ gặp sự cố trước snapshot kế tiếp.
-- Tạo snapshot cần CPU, I/O và bộ nhớ bổ sung; khi dữ liệu bị sửa nhiều trong lúc `BGSAVE` chạy, *copy-on-write* có thể làm tăng mức sử dụng RAM.
-- Snapshot chỉ cho biết trạng thái tại mốc chụp, không ghi riêng lịch sử từng thao tác.
+- Changes occurring **after the most recent successful snapshot** can be lost if the server crashes before the next snapshot.
+- Creating snapshots requires extra CPU, I/O, and memory; when data is heavily modified while `BGSAVE` runs, *copy-on-write* can increase RAM usage.
+- A snapshot only captures the state at the moment it was taken, without recording individual operation history.
 
-Ví dụ: snapshot thành công lúc **10:00**, các lệnh ghi tiếp tục đến **10:07**, máy chủ mất nguồn lúc **10:08**. Nếu chỉ sử dụng RDB và chưa có snapshot mới thành công, quá trình phục hồi có thể chỉ đưa dữ liệu về trạng thái lúc **10:00**. Đây là **cửa sổ có thể mất dữ liệu** (*data-loss window*) của RDB.
+Example: a snapshot succeeds at **10:00**, write commands continue until **10:07**, and the server loses power at **10:08**. If using only RDB and no newer snapshot succeeded, recovery may only restore data to its **10:00** state. This is RDB's **data-loss window**.
 
-## 4. AOF: ghi lại những thay đổi để có thể phát lại
+## 4. AOF: Logging Changes for Replay
 
-**AOF (Append Only File)** ghi thông tin các thao tác làm thay đổi dữ liệu vào nhật ký trên đĩa. Khi khởi động lại, Redis sử dụng thông tin trong AOF để dựng lại trạng thái dữ liệu. Sau khi nhật ký tăng kích thước, Redis có thể **rewrite AOF** để tạo biểu diễn gọn hơn của trạng thái hiện tại, giảm lượng dữ liệu phải giữ và khôi phục.
+**AOF (Append Only File)** records data-modifying operations into a log on disk. Upon restart, Redis uses the information in AOF to rebuild data state. As the log grows in size, Redis can **rewrite AOF** to produce a more compact representation of the current state, reducing the amount of data that must be retained and replayed.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```conf
 appendonly yes
 appendfsync everysec
 ```
 
-Ở đây cần phân biệt **ghi lệnh vào bộ đệm/hệ điều hành** với **`fsync` để yêu cầu hệ điều hành đồng bộ xuống thiết bị lưu trữ**. Redis hỗ trợ ba chính sách phổ biến:
+Here we must distinguish between **writing commands to a buffer/OS** and **`fsync` asking the OS to flush to the storage device**. Redis supports three common policies:
 
-| `appendfsync` | Ý nghĩa | Đánh đổi chính |
+| `appendfsync` | Meaning | Key Trade-Off |
 | --- | --- | --- |
-| `always` | Yêu cầu đồng bộ dữ liệu AOF với mỗi lần ghi liên quan | Chi phí I/O và độ trễ cao hơn; tăng mức bảo vệ trước sự cố |
-| `everysec` | Đồng bộ AOF định kỳ, thường khoảng mỗi giây | Cân bằng phổ biến; vẫn có thể mất các cập nhật rất gần thời điểm sự cố |
-| `no` | Để hệ điều hành quyết định thời điểm đồng bộ | Hiệu năng có thể tốt hơn nhưng cửa sổ mất dữ liệu khó dự đoán hơn |
+| `always` | Requests syncing AOF data on every relevant write | Higher I/O cost and latency; stronger protection against crashes |
+| `everysec` | Syncs AOF periodically, typically roughly every second | Common balance; can still lose updates very close to crash time |
+| `no` | Lets the OS decide when to sync | Performance may be better, but data-loss window is harder to predict |
 
-Lựa chọn `everysec` thường được mô tả là có **nguy cơ mất khoảng một giây ghi gần nhất khi xảy ra sự cố**, nhưng đây là mức xấp xỉ, không phải cam kết mất tối đa chính xác một giây trong mọi loại lỗi. `always` cũng không thay thế cho phần cứng đáng tin cậy, sao lưu, giám sát và quy trình kiểm tra phục hồi.
+The `everysec` option is often described as having a **risk of losing roughly the last second of writes on a crash**, but this is an approximation, not a guarantee of losing at most exactly one second across all failure types. `always` also does not replace reliable hardware, backups, monitoring, and recovery testing procedures.
 
-Trong các phiên bản Redis mới, AOF có thể được quản lý dưới dạng nhiều thành phần (chẳng hạn tệp base và các tệp tăng dần) cùng metadata liên quan, thay vì luôn là một tệp đơn giản. Vì vậy khi sao lưu hoặc khôi phục, cần làm theo cách tổ chức tệp AOF của **phiên bản Redis đang chạy**, tránh giả định chỉ cần sao chép tùy ý một tệp.
+In newer Redis versions, AOF can be managed as multiple components (such as a base file and incremental files) along with related metadata, rather than always being a single simple file. Therefore, when backing up or restoring, follow the AOF file layout of the **running Redis version** instead of assuming you can arbitrarily copy a single file.
 
-**Ưu điểm của AOF:**
+**Advantages of AOF:**
 
-- Có thể phục hồi trạng thái gần thời điểm sự cố hơn so với RDB chụp thưa.
-- Có các mức đánh đổi rõ ràng giữa độ trễ ghi và mức bảo vệ dữ liệu thông qua `appendfsync`.
-- Có cơ chế rewrite để kiểm soát dung lượng nhật ký.
+- Can recover state closer to the time of failure compared to infrequent RDB snapshots.
+- Provides clear trade-offs between write latency and data protection via `appendfsync`.
+- Includes a rewrite mechanism to control log size.
 
-**Giới hạn của AOF:**
+**Limitations of AOF:**
 
-- Ghi xuống thiết bị lưu trữ thường xuyên hơn, tạo thêm I/O và có thể ảnh hưởng độ trễ.
-- Nhật ký có thể tăng nhanh, nhất là khi khối lượng cập nhật lớn; rewrite cần tài nguyên.
-- Nếu file hoặc ổ đĩa lỗi, hết dung lượng hay cấu hình không đúng, AOF vẫn có nguy cơ không đảm bảo khả năng phục hồi.
+- Writes to storage more frequently, generating more I/O and potentially affecting latency.
+- The log can grow rapidly, especially under heavy update workloads; rewriting requires resources.
+- If files or disks become corrupted, run out of space, or are misconfigured, AOF still carries risk of failing to guarantee recovery.
 
-## 5. So sánh và kết hợp RDB với AOF
+## 5. Comparing and Combining RDB and AOF
 
-| Tiêu chí | Không bật persistence | Chỉ RDB | Chỉ AOF | RDB + AOF |
+| Criterion | Persistence Disabled | RDB Only | AOF Only | RDB + AOF |
 | --- | --- | --- | --- | --- |
-| Dữ liệu còn sau khi restart | Thường không | Theo snapshot gần nhất | Theo nội dung AOF hợp lệ | Theo cơ chế khôi phục được ưu tiên; thường AOF |
-| Mức dữ liệu có thể mất khi sự cố | Có thể mất toàn bộ dữ liệu trong RAM | Các thay đổi sau snapshot | Phụ thuộc `appendfsync` và điều kiện sự cố | Vẫn phụ thuộc cấu hình AOF và khả năng sử dụng các tệp |
-| Chi phí ghi đĩa | Thấp nhất | Theo mỗi đợt snapshot | Liên tục theo thao tác thay đổi và đợt sync | Có chi phí của cả hai cơ chế |
-| Độ thuận tiện khi sao lưu ảnh dữ liệu | Không có ảnh tự sinh | RDB phù hợp | Cần xử lý theo định dạng/bộ tệp AOF | Có thể dùng snapshot và chiến lược sao lưu AOF phù hợp |
-| Tình huống phù hợp | Cache tái tạo được | Cho phép quay về mốc snapshot | Ưu tiên khôi phục gần thời điểm sự cố | Cần cả snapshot và nhật ký cập nhật |
+| Data remaining after restart | Usually none | As of latest snapshot | Per valid AOF contents | Per prioritized recovery mechanism; usually AOF |
+| Potential data loss on crash | Can lose all data in RAM | Changes after latest snapshot | Depends on `appendfsync` and crash conditions | Still depends on AOF configuration and file usability |
+| Disk write overhead | Lowest | During each snapshot | Continuous per modifying operation and sync cycle | Overhead of both mechanisms |
+| Convenience for data image backups | No auto-generated image | RDB is convenient | Must handle per AOF format/file set | Can use snapshots and appropriate AOF backup strategies |
+| Suitable scenarios | Recomputable cache | Acceptable to roll back to snapshot point | Prioritize recovery close to crash time | Need both snapshots and update log |
 
-**Bật cả RDB và AOF không có nghĩa mọi lệnh ghi đều có hai bản sao an toàn ngay lập tức**. Redis vẫn phục vụ dữ liệu chủ yếu trong RAM, và các mức độ bền vững phụ thuộc thời điểm snapshot, chính sách fsync, trạng thái ổ đĩa và sự cố cụ thể.
+**Enabling both RDB and AOF does not mean every write immediately has two safe copies**. Redis still serves data primarily from RAM, and durability levels depend on snapshot timing, fsync policy, disk state, and the specific failure.
 
-Ngoài cách dùng đồng thời, một số phiên bản/cấu hình còn hỗ trợ lưu phần nền của AOF bằng biểu diễn kiểu RDB trong quá trình rewrite (thường gọi là *RDB preamble*). Đây là một chi tiết tối ưu cơ chế khôi phục AOF, không phải một chế độ cơ sở dữ liệu đọc trực tiếp từ đĩa.
+Besides using them side by side, some versions/configurations support storing the base part of AOF in an RDB-style representation during rewrite (commonly called *RDB preamble*). This is an optimization of the AOF recovery mechanism, not a direct disk-reading database mode.
 
-## 6. Điều gì xảy ra khi Redis dừng hoặc gặp sự cố?
+## 6. What Happens When Redis Stops or Crashes?
 
-Hãy xét chuỗi sự kiện:
+Consider this sequence of events:
 
-1. Lúc **09:00**, Redis có snapshot RDB thành công.
-2. Lúc **09:04**, ứng dụng chạy `SET order:501 pending` và Redis trả lời thành công.
-3. Lúc **09:04:00.5**, máy chủ mất nguồn.
-4. Redis khởi động lại và nạp dữ liệu theo cấu hình persistence.
+1. At **09:00**, Redis completes a successful RDB snapshot.
+2. At **09:04**, the application runs `SET order:501 pending` and Redis replies with success.
+3. At **09:04:00.5**, the server loses power.
+4. Redis restarts and loads data according to its persistence configuration.
 
-Kết quả phụ thuộc chế độ đang bật:
+The outcome depends on the enabled mode:
 
-- **Không có persistence:** `order:501` không thể được dựng lại từ RAM đã mất; ứng dụng phải lấy lại dữ liệu từ nguồn khác nếu có.
-- **Chỉ RDB:** `order:501` sẽ không xuất hiện trong bản snapshot lúc 09:00. Nếu không có snapshot sau thời điểm ghi, cập nhật đó mất khi phục hồi.
-- **AOF `everysec`:** lệnh có thể đã hoặc chưa được đồng bộ xuống đĩa trước khi mất nguồn; vì vậy không thể suy từ phản hồi `OK` rằng cập nhật chắc chắn đã sống sót sau mất điện.
-- **AOF `always`:** Redis nỗ lực đồng bộ thường xuyên hơn, đổi lấy chi phí ghi. Vẫn cần xét lỗi phần cứng, hệ thống tệp và các điều kiện vận hành.
+- **No persistence:** `order:501` cannot be reconstructed from the lost RAM; the application must reload data from another source if available.
+- **RDB only:** `order:501` will not appear in the 09:00 snapshot. Without a snapshot after the write, that update is lost on recovery.
+- **AOF `everysec`:** the command may or may not have been synced to disk before power loss; therefore, an `OK` response does not guarantee the update survived a power outage.
+- **AOF `always`:** Redis attempts to sync more frequently at the cost of write overhead. Hardware failures, filesystem behavior, and operational conditions must still be considered.
 
-Có ba khái niệm cần tách bạch:
+Three concepts need to be separated:
 
-| Khái niệm | Câu hỏi cần trả lời |
+| Concept | Question to Answer |
 | --- | --- |
-| **Acknowledgement** (xác nhận ghi) | Redis đã trả lời lệnh ghi cho client chưa? |
-| **Durability** (lưu bền) | Sau lỗi tiến trình/máy chủ, cập nhật có còn trong dữ liệu phục hồi không? |
-| **Availability** (sẵn sàng phục vụ) | Khi một Redis node bị lỗi, hệ thống có node khác để tiếp tục nhận yêu cầu không? |
+| **Acknowledgement** | Has Redis replied to the client's write command? |
+| **Durability** | After a process/server failure, does the update remain in the recovered data? |
+| **Availability** | When one Redis node fails, does the system have another node to continue serving requests? |
 
-Một lần ghi được xác nhận chưa chắc đã được `fsync`. Replication và failover có thể tăng khả năng sẵn sàng nhưng **không tự động biến mọi ghi thành durable**: Redis replication thông thường là bất đồng bộ nên bản sao có thể chưa nhận được những thay đổi mới nhất khi sự cố xảy ra.
+An acknowledged write is not necessarily `fsync`ed. Replication and failover can increase availability, but **do not automatically make every write durable**: Redis replication is normally asynchronous, so replicas may not have received the latest changes when an incident occurs.
 
-Tương tự, giao dịch `MULTI`/`EXEC` giúp nhóm các lệnh theo ngữ nghĩa thực thi của Redis nhưng **không tự động thay thế cấu hình persistence**.
+Similarly, `MULTI`/`EXEC` transactions group commands under Redis execution semantics, but **do not automatically substitute for persistence configuration**.
 
-## 7. TTL, eviction, replication và backup liên quan thế nào?
+## 7. How Do TTL, Eviction, Replication, and Backups Relate?
 
-Đây là những cơ chế dễ bị nhầm với lưu bền:
+These mechanisms are easily confused with persistence:
 
-| Cơ chế | Mục tiêu chính | Có thay cho persistence không? |
+| Mechanism | Primary Goal | Does It Replace Persistence? |
 | --- | --- | --- |
-| **TTL / expire** | Xác định thời điểm khóa hết hiệu lực | Không. Thông tin hết hạn có thể được lưu, nhưng khóa vẫn hết hạn theo thời gian thực |
-| **Eviction** | Thu hồi RAM khi vượt chính sách giới hạn bộ nhớ | Không. Khóa bị loại khỏi bộ dữ liệu; persistence không phải kho lưu trữ để tự lấy lại khóa đã eviction |
-| **Replication** | Có bản sao dữ liệu ở node khác để hỗ trợ đọc/failover | Không. Độ trễ đồng bộ và thao tác xóa có thể lan sang bản sao |
-| **RDB / AOF** | Tạo dữ liệu cho quá trình phục hồi sau restart/sự cố | Là cơ chế lưu bền của Redis, nhưng không tự động tạo backup ngoại vi |
-| **Backup độc lập** | Giữ bản sao có thể khôi phục từ nơi/thời điểm khác | Bổ sung cho persistence, giúp xử lý lỗi người dùng, hỏng dữ liệu hoặc mất toàn bộ máy chủ |
+| **TTL / expire** | Defines when a key expires | No. Expiration metadata can be persisted, yet keys still expire against real time |
+| **Eviction** | Reclaims RAM when exceeding memory limit policies | No. Keys are removed from the dataset; persistence is not an archive to automatically retrieve evicted keys |
+| **Replication** | Maintains copies on other nodes for reads/failover | No. Replication lag and deletions can propagate to replicas |
+| **RDB / AOF** | Generates data for recovery after restart/crash | Redis's persistence mechanism, but does not automatically create off-node backups |
+| **Independent backups** | Keeps restorable copies from another location/point in time | Complements persistence, handling user error, data corruption, or total server loss |
 
-Khi dùng TTL, Redis lưu thời điểm hết hạn theo cách cho phép đánh giá lại sau khi khởi động. Ví dụ một session còn 5 phút lúc máy dừng, nhưng máy khởi động 20 phút sau thì session đã hết hạn; không được cộng lại 5 phút chỉ vì vừa restart.
+When using TTL, Redis stores expiration timestamps in a way that allows re-evaluation after startup. For example, if a session had 5 minutes left when the machine stopped, and the machine restarts 20 minutes later, the session has already expired; the 5 minutes are not added back just because of a restart.
 
-Khi cấu hình `maxmemory`, Redis có thể từ chối một số lệnh cần cấp phát thêm bộ nhớ (chính sách `noeviction`) hoặc loại bỏ khóa theo một chính sách như `allkeys-lru`, `allkeys-lfu`, `volatile-ttl`. Sử dụng eviction cho cache thường hợp lý hơn so với dùng nó cho dữ liệu nghiệp vụ cần lưu giữ đầy đủ.
+When configuring `maxmemory`, Redis can reject certain commands requiring additional memory (`noeviction` policy) or evict keys under a policy such as `allkeys-lru`, `allkeys-lfu`, or `volatile-ttl`. Using eviction is generally more appropriate for caches than for business data that must be retained intact.
 
-**Không đồng nhất replication với backup.** Nếu ứng dụng vô tình xóa khóa hoặc dữ liệu bị thay đổi không mong muốn, các thay đổi đó có thể được nhân bản sang replica. Một kế hoạch phục hồi tốt cần backup tách khỏi node hiện tại, quản lý thời gian giữ bản sao và diễn tập restore.
+**Do not equate replication with backups.** If an application accidentally deletes keys or data is corrupted unexpectedly, those changes can replicate to replicas. A sound recovery plan requires backups separate from the current node, retention management, and restore drills.
 
-## 8. Theo dõi RAM và tình trạng lưu bền khi vận hành
+## 8. Monitoring RAM and Persistence Health in Operations
 
-Một Redis có persistence vẫn có thể hết RAM. Dung lượng cần dự trù không chỉ gồm tổng kích thước value, mà còn có key, metadata, cấu trúc dữ liệu, memory allocator, client buffers, replication buffers và chi phí phát sinh khi snapshot/AOF rewrite.
+A Redis instance with persistence enabled can still run out of RAM. Capacity planning must include not just total value size, but also keys, metadata, data structures, memory allocator overhead, client buffers, replication buffers, and extra memory used during snapshots/AOF rewrites.
 
-Một số lệnh hữu ích để kiểm tra:
+Useful commands for inspection:
 
 ```bash
-# Xem cấu hình lưu bền hiệu lực (tùy quyền hạn của máy chủ)
+# View effective persistence configuration (subject to server permissions)
 redis-cli CONFIG GET save
 redis-cli CONFIG GET appendonly
 redis-cli CONFIG GET appendfsync
 
-# Xem trạng thái snapshot, AOF, tiến trình lưu nền, lỗi gần đây...
+# View snapshot, AOF, background save progress, recent errors...
 redis-cli INFO persistence
 
-# Xem chỉ số RAM và chính sách giới hạn bộ nhớ
+# View RAM metrics and memory limit policies
 redis-cli INFO memory
 redis-cli CONFIG GET maxmemory
 redis-cli CONFIG GET maxmemory-policy
 
-# Xem mốc RDB save gần nhất và ước lượng bộ nhớ một khóa
+# Check latest RDB save timestamp and estimate memory of a key
 redis-cli LASTSAVE
 redis-cli MEMORY USAGE cart:42
 ```
 
-Những chỉ số nên hiểu:
+Metrics to understand:
 
-- `used_memory`: bộ nhớ do Redis allocator quản lý; không bằng toàn bộ RAM thực tế mà hệ điều hành báo cho tiến trình.
-- `used_memory_rss`: dung lượng bộ nhớ resident theo góc nhìn hệ điều hành; có thể lớn hơn do fragmentation và các overhead.
-- `rdb_last_bgsave_status` và `rdb_last_save_time`: dấu hiệu snapshot gần nhất có thành công và được ghi vào thời điểm nào.
-- `aof_enabled` và `aof_last_write_status`: AOF có bật không và tình trạng ghi gần đây.
-- `rdb_bgsave_in_progress`, `aof_rewrite_in_progress`: liệu tác vụ lưu nền có đang chạy.
+- `used_memory`: memory managed by the Redis allocator; does not equal the total physical RAM reported by the OS for the process.
+- `used_memory_rss`: resident memory size from the OS perspective; can be larger due to fragmentation and overhead.
+- `rdb_last_bgsave_status` and `rdb_last_save_time`: indicate whether the most recent snapshot succeeded and when it was written.
+- `aof_enabled` and `aof_last_write_status`: whether AOF is enabled and recent write status.
+- `rdb_bgsave_in_progress`, `aof_rewrite_in_progress`: whether background persistence tasks are currently running.
 
-Không nên chỉ kiểm tra rằng `appendonly yes` đã được bật rồi xem hệ thống là an toàn. Cần theo dõi lỗi ghi, tình trạng đầy đĩa, thời gian hoàn thành các tác vụ nền, không gian trống, độ trễ và **kiểm tra khả năng restore từ bản sao lưu thật**.
+Do not simply check that `appendonly yes` is set and assume the system is safe. You must monitor write errors, disk fullness, background task completion times, free space, latency, and **test restoring from actual backups**.
 
-### Ví dụ cấu hình minh họa cho dữ liệu cần khôi phục
+### Illustrative Configuration Example for Recoverable Data
 
 ```conf
-# redis.conf - chỉ là ví dụ để học, cần điều chỉnh theo workload và tài nguyên
+# redis.conf - learning example only, must be tuned for workload and resources
 save 300 10
 appendonly yes
 appendfsync everysec
 
-# Giá trị maxmemory phải được tính từ RAM thực tế và phần headroom
+# maxmemory must be calculated from actual RAM plus headroom
 maxmemory 2gb
 maxmemory-policy noeviction
 ```
 
-Cấu hình trên kết hợp snapshot và AOF để phục hồi, đồng thời ưu tiên **báo lỗi khi không còn đủ chỗ cấp phát** thay vì tự động eviction khóa. Nó không đảm bảo không mất dữ liệu trong mọi sự cố; `everysec` vẫn có cửa sổ rủi ro. `maxmemory 2gb` chỉ là ví dụ và không đảm bảo mức sử dụng RAM thực tế của toàn tiến trình luôn dưới 2 GB.
+This configuration combines snapshots and AOF for recovery while prioritizing **returning errors when allocation space runs out** instead of automatically evicting keys. It does not guarantee zero data loss in every incident; `everysec` still carries a risk window. `maxmemory 2gb` is only an example and does not guarantee total process RAM usage always stays below 2 GB.
 
-Nếu Redis chỉ là cache của dữ liệu đã lưu chắc chắn ở nơi khác, chính sách eviction như `allkeys-lru` hoặc `allkeys-lfu` có thể phù hợp hơn. Với Redis làm nơi lưu dữ liệu nghiệp vụ quan trọng, cần đánh giá rõ yêu cầu mất dữ liệu tối đa, độ trễ, sao lưu và phương án dự phòng trước khi dùng làm nguồn dữ liệu chính.
+If Redis is strictly a cache for data reliably stored elsewhere, an eviction policy like `allkeys-lru` or `allkeys-lfu` may be more suitable. When Redis stores critical business data, thoroughly evaluate maximum acceptable data loss, latency, backups, and failover plans before using it as a primary data source.
 
-## 9. Chọn mức lưu bền theo yêu cầu nghiệp vụ
+## 9. Choosing Persistence Levels by Business Requirements
 
-Việc lựa chọn nên bắt đầu từ hai mục tiêu:
+Selection should begin with two targets:
 
-- **RPO (Recovery Point Objective):** hệ thống chấp nhận mất tối đa bao nhiêu dữ liệu khi xảy ra sự cố? RPO càng nhỏ càng đòi hỏi thiết kế và cơ chế ghi bền chặt chẽ hơn.
-- **RTO (Recovery Time Objective):** hệ thống cần khôi phục để phục vụ trở lại nhanh đến mức nào? Khối lượng dữ liệu, cách khôi phục AOF/RDB và hạ tầng dự phòng đều ảnh hưởng RTO.
+- **RPO (Recovery Point Objective):** how much maximum data loss can the system tolerate during an incident? A smaller RPO demands stricter persistence design and write mechanisms.
+- **RTO (Recovery Time Objective):** how fast must the system recover to resume serving? Data volume, AOF/RDB loading speed, and standby infrastructure all affect RTO.
 
-| Trường hợp | Khả năng chấp nhận mất dữ liệu | Gợi ý tiếp cận |
+| Case | Data Loss Tolerance | Suggested Approach |
 | --- | --- | --- |
-| Cache kết quả truy vấn có thể tải lại | Cao, vì nguồn chính vẫn còn | Có thể tắt persistence hoặc dùng RDB thưa; chọn eviction và TTL hợp lý |
-| Session hoặc giỏ hàng có thể khôi phục một phần | Phụ thuộc trải nghiệm người dùng | Cân nhắc AOF `everysec`, đồng thời có chiến lược xử lý session/giỏ hàng bị mất |
-| Bộ đếm thống kê tổng hợp | Tùy khả năng tái tính | Dùng RDB hoặc AOF tùy RPO; định kỳ đồng bộ về nguồn bền vững nếu cần |
-| Queue/Stream phục vụ tác vụ quan trọng | Thường thấp | Bật persistence phù hợp, replica, backup; ứng dụng cần retry, idempotency và xử lý ghi lặp |
-| Số dư tiền hoặc sổ cái cần bảo toàn nghiêm ngặt | Rất thấp hoặc gần như bằng không | Không nên coi cấu hình Redis đơn lẻ là bảo đảm duy nhất; dùng nguồn dữ liệu có cam kết giao dịch và độ bền đáp ứng yêu cầu |
+| Cache of reloadable query results | High, because primary source still exists | Can disable persistence or use sparse RDB; pick appropriate eviction and TTL |
+| Partially recoverable sessions or carts | Depends on user experience | Consider AOF `everysec`, along with a strategy for handling lost sessions/carts |
+| Aggregated statistical counters | Depends on recomputability | Use RDB or AOF per RPO; periodically sync to durable storage if needed |
+| Queues/Streams for critical tasks | Usually low | Enable suitable persistence, replicas, backups; applications need retries, idempotency, and duplicate handling |
+| Monetary balances or strict ledgers | Very low or near zero | Do not treat a standalone Redis config as the sole guarantee; use a data source with transactional and durability guarantees meeting requirements |
 
-Không tồn tại một cấu hình persistence tối ưu cho mọi hệ thống. Ghi xuống đĩa thường xuyên hơn giúp giảm cửa sổ rủi ro nhưng tiêu tốn tài nguyên; snapshot thưa giúp giảm I/O nhưng làm tăng lượng dữ liệu có thể mất; nhiều replica nâng tính sẵn sàng nhưng không thay thế bản sao lưu độc lập.
+There is no single optimal persistence configuration for every system. Writing to disk more frequently reduces the risk window at the cost of resources; sparse snapshots reduce I/O but increase potential data loss; multiple replicas improve availability without replacing independent backups.
 
-## 10. Bài thực hành và câu hỏi tự kiểm tra
+## 10. Practice Lab and Self-Check Questions
 
-Với **Redis chạy trong môi trường thực hành**, có thể quan sát khóa, TTL và các chỉ số lưu bền:
+With **Redis running in a practice environment**, you can observe keys, TTLs, and persistence metrics:
 
 ```bash
 redis-cli SET lab:counter 1
@@ -267,14 +267,14 @@ redis-cli INFO persistence
 redis-cli LASTSAVE
 ```
 
-Sau đó kiểm tra cấu hình RDB/AOF và thử khởi động lại một instance riêng để quan sát dữ liệu có được nạp lại không. Nếu muốn kiểm tra hành vi khi **crash**, cần phân biệt với shutdown bình thường: thao tác tắt Redis có kiểm soát có thể kích hoạt lưu dữ liệu, dẫn tới kết quả khác với sự cố mất nguồn. Không thực hiện thử nghiệm ngắt đột ngột trên Redis đang phục vụ người dùng thật.
+Next, inspect the RDB/AOF configuration and try restarting an isolated instance to observe whether the data reloads. If testing **crash** behavior, distinguish it from a normal shutdown: a controlled Redis shutdown can trigger saving data, producing different results from a power-loss incident. Never run sudden termination tests on a Redis instance serving real users.
 
-Tự trả lời các câu hỏi sau:
+Answer these questions yourself:
 
-1. Redis đang ghi AOF thì dữ liệu có tự động được đọc từ tệp AOF cho mỗi lệnh `GET` không? Vì sao?
-2. Vì sao `SET` trả về `OK` không đủ để khẳng định dữ liệu chắc chắn tồn tại sau khi mất nguồn?
-3. Trong ví dụ snapshot lúc 10:00 và crash lúc 10:08, dữ liệu nào có nguy cơ mất nếu chỉ dùng RDB?
-4. Vì sao một replica và một bản backup độc lập giải quyết hai loại rủi ro khác nhau?
-5. Khi dùng Redis chỉ để cache, vì sao việc chấp nhận eviction có thể hợp lý, trong khi với dữ liệu tài chính thì không?
+1. When Redis is writing AOF, is data automatically read from the AOF file on every `GET` command? Why or why not?
+2. Why is `SET` returning `OK` insufficient to confirm that data will definitely survive a power loss?
+3. In the 10:00 snapshot and 10:08 crash example, which data is at risk of loss if only RDB is used?
+4. Why do a replica and an independent backup address two different categories of risk?
+5. When using Redis strictly for caching, why can accepting eviction make sense, whereas for financial data it does not?
 
-**Điểm cốt lõi:** Redis dùng **RAM để cung cấp tốc độ**, còn **RDB/AOF để hỗ trợ khôi phục trạng thái** sau sự cố. Độ bền thực tế luôn là kết quả của cấu hình, thời điểm dữ liệu được ghi xuống thiết bị, chính sách TTL/eviction, hạ tầng và quy trình backup/restore. Hiểu ranh giới này là nền tảng để thiết kế cache, persistence, replication và kế hoạch vận hành Redis an toàn.
+**Core takeaway:** Redis uses **RAM to deliver speed**, and **RDB/AOF to support state recovery** after incidents. Real durability is always the product of configuration, when data is flushed to storage, TTL/eviction policies, infrastructure, and backup/restore processes. Understanding this boundary is the foundation for designing safe caching, persistence, replication, and Redis operations.

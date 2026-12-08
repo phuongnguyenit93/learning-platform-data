@@ -1,166 +1,166 @@
-# Quota reset load — Kiểm thử tải tại thời điểm đặt lại hạn mức
+# Quota Reset Load
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Một hệ thống có thể kiểm soát quota đúng trong phần lớn thời gian nhưng gặp lỗi ngay lúc chuyển kỳ. Nhiều người dùng cùng chờ hạn mức mới, request cũ chưa kết thúc, cache hết hạn hàng loạt và các instance cùng khởi tạo bộ đếm có thể tạo ra một đợt tải đặc biệt nguy hiểm.
+A system can enforce quota properly most of the time yet fail right at period rollover. Many users waiting for fresh limits together, in-flight old requests, simultaneous cache expirations, and multiple instances initializing counters concurrently can create an especially hazardous load spike.
 
-Trong bảo mật logic nghiệp vụ, hậu quả không chỉ là phản hồi chậm. Hệ thống có thể cấp vượt hạn mức, trừ một thao tác vào hai kỳ, làm mất lượt đã sử dụng hoặc cho phép người dùng tự làm mới quota bằng cách phát lại yêu cầu và thay định danh.
+In business logic security, the consequences are not merely slow responses. The system can over-allocate limits, deduct one operation from two periods, lose already-consumed turns, or allow users to refresh their own quota by replaying requests and swapping identifiers.
 
-**Quota reset load** là kiểm thử tải tập trung vào ranh giới đặt lại hoặc làm mới hạn mức. Bài kiểm thử cần quan sát đồng thời hiệu năng, tính nhất quán và khả năng chống lạm dụng tại ranh giới đó.
+**Quota reset load** is load testing focused on the quota reset or refresh boundary. The test must simultaneously observe performance, consistency, and abuse resistance at that boundary.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, kết nối business invariants với quyền theo đối tượng, state machine, transaction, idempotency và các tình huống tấn công logic. Các cấu hình và luồng tải dưới đây là ví dụ cho môi trường kiểm thử được kiểm soát, không phải yêu cầu chạy tải lên một hệ thống bên ngoài.
+This lesson belongs to the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, connecting business invariants with object-level authorization, state machines, transactions, idempotency, and logic attack scenarios. Configurations and load flows below are examples for controlled test environments, not requests to load-test external systems.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa chính xác quota, kỳ tính hạn mức và thời điểm ghi nhận sử dụng.
-- Thiết kế tải trước, trong và sau ranh giới chuyển kỳ.
-- Kiểm chứng hạn mức theo tổ chức và kỳ, kể cả khi có retry hoặc request chạy qua ranh giới.
-- Phát hiện lỗi reset bộ đếm, mất cập nhật, cache không nhất quán và đường đi bỏ qua kiểm tra.
-- Đánh giá kết quả bằng dữ liệu đã commit, trạng thái thao tác và số đo tải thực tế.
+- Precisely define quota, calculation periods, and the point when usage is recorded.
+- Design load before, during, and after the period transition boundary.
+- Verify limits per organization and per period, including retries and boundary-spanning requests.
+- Detect counter reset bugs, lost updates, stale caches, and check-bypass paths.
+- Evaluate results using committed data, operation states, and actual load measurements.
 
-## 2. Không phải quota nào cũng có một lần reset
+## 2. Not Every Quota Has a Reset Moment
 
-Trước khi thiết kế tải, cần xác định cơ chế hạn mức đang được kiểm tra.
+Before designing load, identify the limit mechanism under test.
 
-| Cơ chế | Đặc điểm | Điểm tải cần chú ý |
+| Mechanism | Characteristics | Load Points to Watch |
 | --- | --- | --- |
-| Cửa sổ cố định | Mỗi kỳ có một mức cấp riêng, chẳng hạn theo ngày hoặc phút | Ranh giới chuyển kỳ và khởi tạo dữ liệu kỳ mới |
-| Cửa sổ trượt | Tính tổng trong một khoảng thời gian lùi từ hiện tại | Nhiều phần sử dụng cũ đồng thời hết hiệu lực |
-| Token bucket | Dung lượng được bổ sung theo tốc độ và giới hạn sức chứa | Tải đồng loạt khi có thêm token hoặc sau thời gian ít sử dụng |
-| Hạn mức theo chu kỳ dịch vụ | Gắn với gói, chu kỳ hợp đồng hoặc cấu hình riêng | Nhiều khách hàng cùng chuyển kỳ, cập nhật gói và công việc nền |
+| Fixed window | Each period has its own allowance, e.g., daily or per minute | Period boundary and initializing new-period data |
+| Sliding window | Sums usage over a lookback interval from now | Many old usages expiring simultaneously |
+| Token bucket | Capacity refills at a rate up to a maximum | Simultaneous load when tokens replenish or after idle time |
+| Service-cycle limit | Tied to plan, billing cycle, or custom config | Multiple customers rolling over together, plan updates, background jobs |
 
-Không áp kỳ vọng “bộ đếm phải về không lúc nửa đêm” lên mọi cơ chế. Bài học dùng cửa sổ cố định làm ví dụ chính, sau đó chỉ ra các biến thể cần điều chỉnh.
+Do not impose "counters must zero out at midnight" onto every mechanism. This lesson uses fixed windows as the primary example, then highlights variations requiring adjustment.
 
-Với quota mềm, hệ thống có thể cho phép một sai lệch được định nghĩa trước. Khi đó phải xác định rõ giới hạn sai lệch, phạm vi và cách đối soát. Không tự đổi quota nghiêm ngặt thành quota mềm sau khi test phát hiện cấp vượt.
+For soft quotas, a system may permit a predefined tolerance. In that case, define the tolerance bound, scope, and reconciliation method explicitly. Do not turn a strict quota into a soft quota after tests uncover oversubscription.
 
-## 3. Viết hợp đồng quota trước khi sinh tải
+## 3. Write the Quota Contract Before Generating Load
 
-### 3.1. Các quyết định cần chốt
+### 3.1. Decisions to Lock Down
 
-Một hợp đồng đủ để kiểm thử cần trả lời:
+A testable contract must answer:
 
-- Quota áp dụng theo người dùng, tổ chức, tài nguyên, loại thao tác hay tổ hợp nào?
-- Một lượt tính theo số request, số thao tác logic, số đơn vị dữ liệu hay giá trị nghiệp vụ?
-- Kỳ được xác định theo múi giờ nào và khoảng thời gian nào?
-- Thời điểm nào quyết định kỳ của thao tác: tiếp nhận hợp lệ, giữ chỗ hay hoàn tất?
-- Thao tác thất bại, bị hủy hoặc bị từ chối có tiêu thụ quota không?
-- Phát lại cùng thao tác có bị tính thêm không?
-- Có giữ chỗ, chuyển phần dư hoặc thay đổi mức cấp giữa kỳ không?
-- Khi kho dữ liệu quota không sẵn sàng, hành vi được phép là gì?
+- Does the quota apply per user, organization, resource, operation type, or a combination?
+- Is one unit counted by requests, logical operations, data units, or business value?
+- Which time zone and interval define a period?
+- Which moment assigns an operation's period: valid admission, reservation, or completion?
+- Do failed, cancelled, or rejected operations consume quota?
+- Do replays of the same operation count again?
+- Are reservations, rollovers, or mid-period allowance changes supported?
+- When the quota store is unavailable, what behavior is permitted?
 
-Không lấy thời điểm client gửi theo lời khai của client làm nguồn sự thật nếu chính sách không cho phép. Người gọi có thể đổi timestamp hoặc gửi lại một yêu cầu cũ để cố chọn kỳ có lợi.
+Do not treat client-claimed send timestamps as the source of truth unless policy explicitly allows it. Callers could alter timestamps or replay old requests to pick a favorable period.
 
-### 3.2. Hợp đồng minh họa trong bài
+### 3.2. Illustrative Contract in This Lesson
 
-Giả sử mỗi tổ chức được thực hiện tối đa `1000` đơn vị thao tác trong mỗi cửa sổ cố định 60 giây. Múi giờ của ví dụ là UTC. Mỗi thao tác hợp lệ tốn một đơn vị, không chuyển phần dư giữa các kỳ.
+Suppose each organization may execute at most `1000` operation units per 60-second fixed window. The example uses UTC. Each valid operation costs one unit, with no rollover between periods.
 
-Kỳ P có khoảng thời gian:
+Period `P` spans:
 
 ```text
 P = [12:00:00, 12:01:00)
 P+1 = [12:01:00, 12:02:00)
 ```
 
-Biên phải không thuộc kỳ trước. Thời điểm tiếp nhận hợp lệ để giữ quota trên server quyết định kỳ; kỳ đó được lưu cùng danh tính thao tác và không thay đổi khi worker hoàn tất sau ranh giới.
+The right endpoint does not belong to the preceding period. Server-side valid admission time to reserve quota determines the period; that period is persisted with the operation identity and does not change if a worker completes after the boundary.
 
-Khoảng 60 giây giúp mô tả test ngắn. Nếu hệ thống thực tế có quota theo ngày, việc rút ngắn kỳ hoặc điều khiển thời gian trong test phải giữ đúng những cơ chế cần kiểm chứng; không mặc định test một phút đại diện đầy đủ cho công việc nền chạy theo ngày.
+A 60-second window keeps tests short. If the real system uses daily quotas, shortening periods or controlling test time must preserve the exact mechanisms under verification; do not assume a one-minute test fully represents daily background jobs.
 
-## 4. Bất biến tại ranh giới chuyển kỳ
+## 4. Invariants at the Period Boundary
 
-Với một tổ chức `T`, kỳ `P`, hạn mức cấp `Q(T,P)` và mô hình có giữ chỗ:
+For organization `T`, period `P`, allowance `Q(T,P)`, and a reservation model:
 
 ```text
 reserved(T,P) + consumed(T,P) <= Q(T,P)
 available(T,P) = Q(T,P) - reserved(T,P) - consumed(T,P)
 ```
 
-Ở đây `reserved` là phần giữ còn hiệu lực; khi hoàn tất, phần tương ứng chuyển sang `consumed`, không được cộng vào cả hai. Các công thức giả định mức cấp cố định trong kỳ và chính sách không có chuyển dư hay khoản điều chỉnh khác.
+Here `reserved` denotes active holds; upon completion, the corresponding amount moves to `consumed` rather than being counted in both. These formulas assume a fixed mid-period allowance and a policy without rollovers or other adjustments.
 
-Các bất biến bổ sung:
+Additional invariants:
 
-1. Mỗi thao tác logic chỉ được ghi nhận sử dụng quota theo số lần mà hợp đồng cho phép.
-2. Thao tác đã gắn với kỳ P không tự bị chuyển sang P+1 chỉ vì phản hồi hoặc xử lý hoàn tất trễ.
-3. Giải phóng phần giữ của P không làm tăng quota của P+1.
-4. Một tổ chức không đọc, tiêu thụ hoặc đặt lại quota của tổ chức khác ngoài quyền được cấp.
-5. Retry, khởi động lại instance và cache hết hạn không xóa lịch sử cần để bảo vệ các điều kiện trên.
-6. Công việc reset không tạo ra khoảng thời gian mà kiểm tra hạn mức bị bỏ qua.
+1. Each logical operation is charged quota only the number of times allowed by contract.
+2. An operation bound to period `P` must not drift into `P+1` merely due to late responses or completion.
+3. Releasing a hold from `P` must not increase quota in `P+1`.
+4. One organization must not read, consume, or reset another organization's quota outside granted permissions.
+5. Retries, instance restarts, and cache expirations must not erase history needed to uphold the conditions above.
+6. Reset jobs must not open a window during which limit checks are skipped.
 
-Nếu giảm mức cấp giữa kỳ xuống dưới phần đã dùng, bất biến cần được diễn đạt theo chính sách thay đổi gói, chẳng hạn ngừng cấp mới và ghi nhận phần vượt do thay đổi cấu hình. Không dùng công thức với mức cấp mới để kết luận mọi phần sử dụng hợp lệ trước đó đều là lỗi.
+If an allowance is reduced mid-period below already-used units, express invariants per plan-change policy—for example, halting new grants and recording the config-induced overage. Do not apply the new limit backward to flag valid prior usage as errors.
 
-## 5. Vì sao tải lúc reset khác tải thông thường?
+## 5. Why Load at Reset Differs from Normal Load
 
-### 5.1. Nhiều người dùng cùng quay lại
+### 5.1. Users Returning Together
 
-Khi quota mới mở, các thao tác bị chặn trước đó có thể được gửi đồng loạt. Client tự retry, tác vụ định kỳ và người dùng bấm lại đều làm tăng tải trong một khoảng ngắn. Tải trung bình cả giờ có thể thấp nhưng tải tại ranh giới rất cao.
+Once fresh quota opens, previously blocked operations may arrive in a burst. Auto-retrying clients, scheduled tasks, and users re-clicking all spike traffic over a short span. Hourly average load may be low while boundary load is intense.
 
-### 5.2. Hết hạn cache và khởi tạo cùng lúc
+### 5.2. Cache Expiration and Concurrent Initialization
 
-Nhiều khóa cache hết hạn có thể khiến các instance cùng truy vấn nguồn dữ liệu, cùng tạo bộ đếm kỳ mới hoặc cùng lấy cấu hình hạn mức. Nếu mỗi instance tạm coi cache trống là “chưa dùng lượt nào”, hệ thống có thể cấp vượt trước khi dữ liệu được đồng bộ.
+Expiring cache keys can drive multiple instances to query the data source, initialize new-period counters, or fetch limit configs together. If each instance treats an empty cache as "zero used so far," the system can over-grant before state synchronizes.
 
-### 5.3. Công việc nền cạnh tranh với request thật
+### 5.3. Background Jobs Contending with Live Requests
 
-Một job cập nhật hàng loạt bộ đếm có thể giữ khóa, tạo tải ghi hoặc làm tăng hàng đợi đúng lúc lượng request tăng. Nếu có nhiều bản sao job chạy, reset có thể diễn ra lặp lại hoặc xóa cả phần sử dụng vừa ghi của kỳ mới.
+A batch counter-reset job can hold locks, generate write load, or deepen queues right as request volume climbs. If duplicate job instances run, resets may repeat or wipe usage just recorded in the new period.
 
-### 5.4. Request chạy qua ranh giới
+### 5.4. Requests Crossing the Boundary
 
-Request được tiếp nhận cuối kỳ có thể hoàn tất ở kỳ sau. Callback, thông điệp hoặc thao tác hủy đến muộn có thể tác động sai bộ đếm nếu hệ thống chỉ tìm “kỳ hiện tại” khi cập nhật.
+A request admitted at the end of a period may finish in the next. Late callbacks, messages, or cancellations can mutate the wrong counter if updates look up only the "current period."
 
-### 5.5. Nhiều đồng hồ và dữ liệu cũ
+### 5.5. Multiple Clocks and Stale Data
 
-Các instance có thể nhìn ranh giới khác nhau vì lệch đồng hồ, cấu hình múi giờ hoặc cache chính sách. Test cần biết nguồn thời gian nào quyết định quota và các sai lệch nào thuộc hợp đồng, thay vì chỉ dựa vào đồng hồ của máy phát tải.
+Instances may disagree on the boundary due to clock skew, time-zone settings, or policy caches. Tests must know which time authority governs quota and what drift is within contract rather than relying solely on the load generator's clock.
 
-## 6. Mô hình dữ liệu và reset cần được kiểm chứng
+## 6. Data and Reset Models Requiring Verification
 
-### 6.1. Bộ đếm bị ghi về không
+### 6.1. Counters Overwritten to Zero
 
-Một triển khai dễ lỗi có thể hoạt động như sau:
+A bug-prone implementation might behave like this:
 
 ```text
-00:00:00  Job bắt đầu reset bộ đếm
-00:00:01  Request mới tiêu thụ 1 lượt
-00:00:02  Job ghi bộ đếm về 0 dựa trên dữ liệu cũ
-00:00:03  Lượt vừa dùng không còn được phản ánh
+00:00:00  Job begins resetting counter
+00:00:01  New request consumes 1 turn
+00:00:02  Job writes counter = 0 based on stale data
+00:00:03  Newly consumed turn is no longer reflected
 ```
 
-Nếu job được chạy lại, phần sử dụng mới có thể tiếp tục bị xóa. Cần sinh tải trong khi job chậm, bị gián đoạn hoặc được thực hiện lại để kiểm tra việc đặt lại không phá dữ liệu đang dùng.
+If the job re-runs, fresh usage can be wiped repeatedly. Generate load while the job is slow, interrupted, or re-executed to verify resetting never clobbers live data.
 
-### 6.2. Bộ đếm gắn với kỳ
+### 6.2. Period-Keyed Counters
 
-Một cách mô hình hóa khác là đặt định danh kỳ vào phạm vi dữ liệu:
+Another modeling approach places the period identifier inside the data key:
 
 ```text
 quotaKey = (tenantId, quotaType, periodId)
 operation = (operationId, tenantId, periodId, reservedUnits, outcome)
 ```
 
-Khi chuyển kỳ, request hợp lệ được ánh xạ vào `periodId` mới; không cần xóa ngay dữ liệu kỳ cũ. Dữ liệu cũ vẫn phục vụ hoàn tất thao tác, giải phóng giữ chỗ và đối soát.
+At rollover, valid requests map to the new `periodId`; old-period data need not be deleted immediately. Old records continue serving operation completions, hold releases, and reconciliation.
 
-Cách mô hình hóa này không tự bảo đảm an toàn. Test vẫn cần kiểm tra khởi tạo đồng thời, cập nhật có điều kiện, ràng buộc duy nhất và việc tất cả instance dùng cùng quy tắc xác định kỳ.
+This design does not guarantee safety automatically. Tests must still verify concurrent initialization, conditional updates, unique constraints, and consistent period computation across all instances.
 
-### 6.3. Cache và nguồn dữ liệu có thẩm quyền
+### 6.3. Cache and Authoritative Data Sources
 
-Xác định nơi quyết định cấp lượt: database, kho đếm dùng chung hay một cơ chế khác. Một cache chỉ phục vụ hiển thị có thể tạm cũ mà không gây cấp vượt; một cache tham gia cấp quyền sử dụng cần có bảo đảm mạnh hơn tương ứng.
+Identify where grant decisions are made: database, shared counter store, or another mechanism. A display-only cache can be temporarily stale without causing over-allocation; a cache involved in authorization/granting needs correspondingly stronger guarantees.
 
-Không chỉ kiểm tra số `remaining` trên giao diện. Giá trị đó có thể là snapshot đã cũ. Bằng chứng về cấp vượt cần dựa trên các thao tác được chấp nhận, phần giữ và phần tiêu thụ đã ghi nhận ở nguồn phù hợp.
+Do not inspect only the UI `remaining` value. That number may be a stale snapshot. Evidence of over-allocation must come from accepted operations, holds, and consumption recorded at the authoritative source.
 
-## 7. Thiết kế tải trước, trong và sau ranh giới
+## 7. Designing Load Before, During, and After the Boundary
 
-Một kịch bản nên có các pha rõ ràng:
+A scenario should have distinct phases:
 
-| Pha | Mục tiêu | Dạng tải minh họa |
+| Phase | Objective | Illustrative Load Shape |
 | --- | --- | --- |
-| Làm nóng | Ổn định kết nối và hiểu đường xử lý thông thường | Tải vừa phải, dữ liệu hợp lệ |
-| Cuối kỳ P | Đưa một số tổ chức gần hoặc tới mức hết quota | Nhiều thao tác riêng biệt, ghi nhận phần còn lại |
-| Sát ranh giới | Tạo request đang xử lý và retry có kiểm soát | Tăng tốc độ đến, trì hoãn một số worker test |
-| Đầu kỳ P+1 | Kiểm tra cấp quota mới dưới tải đồng loạt | Burst trên nhiều tổ chức và nhiều instance |
-| Sau burst | Kiểm tra phục hồi và ảnh hưởng kéo dài | Giảm tải, tiếp tục các thao tác đối chứng |
-| Kết thúc quan sát | Xác định kết quả cuối của các thao tác | Ngừng tạo mới, chờ xử lý và đối soát có thời hạn |
+| Warm-up | Stabilize connections and observe normal path | Moderate load, valid fixtures |
+| End of period P | Bring some organizations near or to quota exhaustion | Distinct operations, track remaining turns |
+| Across boundary | Create in-flight requests and controlled retries | Raise arrival rate, delay selected test workers |
+| Start of period P+1 | Test fresh quota grants under burst load | Burst across multiple organizations and instances |
+| Post-burst | Verify recovery and lingering effects | Lower load, continue control operations |
+| End of observation | Determine final outcomes of operations | Stop new requests, wait and reconcile within deadline |
 
-Không phải tất cả tổ chức đều cần có cùng mức sử dụng ban đầu. Nên có nhóm đã hết quota, nhóm còn ít lượt và nhóm còn nhiều để nhận diện việc reset sai phạm vi hoặc cấp mới không công bằng.
+Not every organization needs identical starting usage. Include exhausted, nearly exhausted, and lightly used groups to detect mis-scoped resets or unfair fresh grants.
 
-Với hệ thống nhiều tổ chức, thử cả ranh giới đồng loạt và ranh giới phân tán theo cấu hình khách hàng nếu có. Hai dạng này tạo đặc tính tải khác nhau; không tự áp phân tán nếu nghiệp vụ thực sự yêu cầu cùng một ranh giới.
+In multi-tenant systems, test both synchronized boundaries and staggered per-customer boundaries if supported. They produce different load profiles; do not assume staggered resets if business rules impose a shared boundary.
 
-Một cấu hình mô tả có thể là:
+An illustrative configuration description:
 
 ```yaml
 scenario: fixed-window-quota-boundary
@@ -182,230 +182,230 @@ variants:
   - cache-expiration
 ```
 
-Các con số chỉ là fixture minh họa, không phải khuyến nghị năng lực cho một hệ thống thật. Không cần tạo thêm tệp cấu hình để học hoặc diễn giải kịch bản này.
+These numbers are illustrative fixtures, not capacity recommendations for a real system. No extra config files are needed to study or interpret this scenario.
 
-## 8. Phân biệt tải đến, số client và tải thực sự được xử lý
+## 8. Distinguishing Offered Load, Client Concurrency, and Processed Load
 
-### 8.1. Mô hình client chờ kết quả
+### 8.1. Wait-for-Response Client Model
 
-Nếu mỗi client gửi một request rồi chờ xong mới gửi tiếp, server chậm sẽ làm tốc độ gửi giảm. Mô hình này hữu ích khi đại diện đúng hành vi người dùng, nhưng có thể che việc hệ thống không chịu được lượng đến cố định tại ranh giới.
+If each client sends a request and waits for completion before sending the next, a slow server reduces send rate. This helps represent realistic user pacing, though it can mask inability to handle fixed arrival spikes at the boundary.
 
-### 8.2. Mô hình tốc độ đến độc lập
+### 8.2. Independent Arrival-Rate Model
 
-Với một lịch phát yêu cầu dự kiến độc lập với thời gian trả lời, có thể quan sát rõ hơn hàng đợi và mức quá tải khi nhiều người cùng quay lại. Bộ phát tải vẫn phải giới hạn số tác vụ đang chờ và ghi nhận khi không thể phát đúng lịch.
+An arrival schedule independent of response latency exposes queueing and overload better when many users return together. The generator must still cap in-flight tasks and record when schedule targets are missed.
 
-Nếu máy phát tải bỏ lỡ lịch, đó là tải chưa được phát, không phải request bị server từ chối. Phân biệt ít nhất:
+If the load generator misses scheduled sends, that is unsent load, not server rejections. Distinguish at least:
 
-- Số yêu cầu dự kiến phát.
-- Số lần gọi thực tế đã phát.
-- Số request tới được điểm quan sát phía server.
-- Số thao tác logic riêng biệt.
-- Số lượt được cấp, bị từ chối và còn chưa xác định kết quả.
+- Scheduled requests.
+- Actually dispatched calls.
+- Requests reaching the server-side observation point.
+- Distinct logical operations.
+- Granted, rejected, and still-undetermined turns.
 
-Retry làm số lần gọi lớn hơn số thao tác logic. Nếu không tách hai đại lượng, một đợt retry có thể bị hiểu nhầm là tăng sử dụng quota hợp lệ hoặc tăng tỷ lệ lỗi nghiệp vụ.
+Retries make call counts exceed logical operation counts. Failing to separate them can mistake a retry storm for higher valid quota consumption or higher business error rates.
 
-### 8.3. Kiểm tra năng lực bộ phát tải
+### 8.3. Checking Generator Capacity
 
-Quan sát tài nguyên và độ trễ lập lịch của bộ phát tải. Một generator bị nghẽn kết nối hoặc CPU có thể làm mất chính burst cần kiểm tra.
+Monitor generator resource usage and scheduling lag. A connection- or CPU-starved generator can drop the very burst under test.
 
-Không chỉ dùng timestamp gửi ở generator để phân loại kỳ. Theo hợp đồng minh họa, thời điểm tiếp nhận hợp lệ trên server mới quyết định kỳ; hàng đợi và độ trễ mạng có thể khiến request tới sau ranh giới dự định.
+Do not classify periods solely by generator send timestamps. Per the illustrative contract, server-side valid admission time determines the period; queues and network latency can land requests after the intended boundary.
 
-## 9. Kịch bản cốt lõi: không cấp vượt ở cả hai kỳ
+## 9. Core Scenario: No Over-Allocation in Either Period
 
-Giả sử một tổ chức có quota `1000` mỗi kỳ, mỗi thao tác mới hợp lệ tốn một lượt. Nếu đủ `1200` thao tác riêng biệt thật sự được đánh giá trong cùng kỳ, không có lỗi khác và tất cả kết quả đã kết thúc, kỳ vọng là `1000` lượt được cấp và `200` thao tác bị từ chối vì hết quota.
+Suppose an organization has quota `1000` per period and each valid new operation costs one turn. If `1200` distinct operations are genuinely evaluated within the same period without other errors and all complete, expect `1000` granted and `200` rejected for quota exhaustion.
 
 ```text
 given:
-  quota của T trong P là 1000
-  chưa có lượt giữ hoặc tiêu thụ
-  các thao tác có quyền, dữ liệu hợp lệ và operationId riêng
+  quota of T in P is 1000
+  no prior holds or consumption
+  operations have valid auth, payload, and distinct operationIds
 
 when:
-  gửi đủ thao tác để cạnh tranh trên cùng quota của P
-  đồng thời đi qua ranh giới sang P+1
-  tiếp tục gửi các thao tác mới ở P+1
-  ngừng tạo mới và chờ kết quả cuối
+  send enough operations to contend on P's quota
+  cross the boundary into P+1 concurrently
+  continue sending new operations in P+1
+  stop generating new work and wait for final outcomes
 
 then, for each persisted period:
   reserved + consumed <= 1000
-  dữ liệu thao tác và bộ đếm khớp nhau
-  không có lượt được cấp ngoài quyền
-  thao tác cũ không bị ghi lại thành thao tác mới của kỳ sau
+  operation records and counters match
+  no unauthorized grants occur
+  old operations are not re-recorded as new operations in the next period
 ```
 
-Để khẳng định đúng `1000` thành công trong một kỳ, phải chứng minh có đủ thao tác có thể được chấp nhận được đánh giá trong kỳ đó và hệ thống có khả năng hoàn tất theo hợp đồng. Nếu một phần request tới sau ranh giới, không gán chúng về kỳ cũ chỉ vì generator dự định gửi trước ranh giới.
+To assert exactly `1000` successes in one period, prove enough admissible operations were evaluated in that period and the system could complete them per contract. If some requests arrive after the boundary, do not reassign them to the old period simply because the generator intended to send earlier.
 
-Với cửa sổ cố định, sử dụng hết quota ngay cuối P rồi dùng hết quota đầu P+1 có thể là hành vi hợp lệ. Tổng gần `2Q` trong một khoảng ngắn đi qua ranh giới không tự chứng minh cấp vượt. Nếu nghiệp vụ muốn giới hạn mọi khoảng 60 giây liên tục, cần cơ chế và oracle khác với cửa sổ cố định.
+With fixed windows, exhausting quota right at the end of `P` and again right at the start of `P+1` can be valid behavior. Nearly `2Q` across a short boundary-spanning window does not automatically prove oversubscription. If business rules require capping every rolling 60-second span, a different mechanism and oracle are required.
 
-## 10. Retry, idempotency và thao tác chạy qua ranh giới
+## 10. Retries, Idempotency, and Boundary-Crossing Operations
 
-### 10.1. Mất phản hồi sau khi đã cấp lượt
+### 10.1. Lost Response After Quota Grant
 
-Cho một thao tác được tiếp nhận hợp lệ ở cuối P, lưu việc giữ quota nhưng làm mất phản hồi. Sang P+1, client gửi lại cùng thao tác theo hợp đồng idempotency.
+Consider an operation validly admitted at the end of `P` whose quota hold commits, while the response is lost. In `P+1`, the client retries the same operation per the idempotency contract.
 
-Kỳ vọng:
+Expectations:
 
-- Nhận diện được thao tác đã tồn tại.
-- Không cấp thêm một lượt cho bản phát lại.
-- Không trừ quota của P+1 chỉ vì lần phát lại tới ở kỳ mới.
-- Trả kết quả hoặc trạng thái theo dõi phù hợp quyền hiện tại.
+- Recognize the existing operation.
+- Do not grant an extra turn for the replay.
+- Do not deduct quota from `P+1` merely because the replay arrived in the new period.
+- Return the outcome or tracking status matching current permissions.
 
-Việc đặt `periodId` hiện tại vào không gian khóa idempotency một cách máy móc có thể khiến cùng khóa ở hai phía ranh giới bị coi là hai thao tác. Thiết kế danh tính cần phù hợp ý định nghiệp vụ; test phải tìm được tình huống này.
+Blindly embedding the current `periodId` into the idempotency key space can make the same key on either side of the boundary look like two distinct operations. Identity design must match business intent; tests must catch this bug.
 
-### 10.2. Hoàn tất và hủy giữ chỗ đến muộn
+### 10.2. Late Completions and Hold Releases
 
-Với mô hình giữ chỗ, thao tác đã giữ ở P hoàn tất trong P+1 phải chuyển phần giữ sang tiêu thụ theo kỳ đã gắn, nếu đó là hợp đồng. Không cộng thêm tiêu thụ ở P+1 mà vẫn để phần giữ ở P tồn tại.
+In a reservation model, an operation reserved in `P` that completes in `P+1` must convert the hold to consumption in its assigned period, if that is the contract. Do not add consumption to `P+1` while leaving the hold in `P` dangling.
 
-Nếu thao tác được hủy, chỉ giải phóng phần giữ tương ứng theo chính sách. Một callback hủy cũ không được tăng quota kỳ mới bằng cách cập nhật bộ đếm “hiện tại”.
+If cancelled, release only the corresponding hold per policy. An old cancellation callback must not inflate the new period's quota by updating the "current" counter.
 
-Phát lại callback hoàn tất hoặc hủy để kiểm tra việc chuyển phần giữ chỉ xảy ra đúng số lần cho phép. Tổng hợp dữ liệu sau cùng phải không có phần giữ âm, lượt trả lại dư hoặc tiêu thụ cộng lặp.
+Replay completion and cancellation callbacks to confirm hold transitions happen only as often as permitted. Final reconciled totals must show no negative holds, surplus returned turns, or double-counted consumption.
 
-### 10.3. Yêu cầu từng bị từ chối
+### 10.3. Previously Rejected Requests
 
-Một người đã hết quota ở P có thể được phép tạo thao tác mới trong P+1. Nhưng phát lại một khóa có kết quả từ chối cuối cùng đã được lưu có thể vẫn trả kết quả cũ, tùy hợp đồng.
+A user who exhausted quota in `P` may submit a new operation in `P+1`. However, replaying a key whose terminal rejection was already persisted may still return the old rejection, depending on the contract.
 
-Test cần tách “hỏi lại kết quả thao tác cũ” với “gửi ý định mới trong kỳ mới”. Không tự ép mọi retry phải được đánh giá lại, cũng không giữ kết quả từ chối cũ cho mọi thao tác mới của người dùng.
+Tests must distinguish "polling/replaying an old operation's result" from "submitting a new intent in the new period." Do not assume every retry must be re-evaluated, nor carry old rejections over to all new user operations.
 
-## 11. Ma trận lỗi và biến thể lạm dụng tại reset
+## 11. Failure Matrix and Reset Abuse Variants
 
-| Biến thể | Rủi ro cần tìm | Bằng chứng quyết định |
+| Variant | Risk to Uncover | Decisive Evidence |
 | --- | --- | --- |
-| Nhiều request đầu tiên của kỳ mới | Khởi tạo nhiều bộ đếm hoặc ghi đè phần đã dùng | Một phạm vi quota nhất quán, tổng cấp không vượt |
-| Hai bản sao job reset | Reset lặp xóa phần sử dụng mới | Lượt đã cấp vẫn được phản ánh đầy đủ |
-| Job reset chậm hoặc chạy lại | Cửa sổ bỏ qua kiểm tra hoặc khóa kéo dài | Không cấp vượt; độ trễ phục hồi theo mục tiêu |
-| Cache hết hạn hàng loạt | Tăng truy vấn nguồn, nhiều instance cùng cấp từ số liệu cũ | Không cấp quota độc lập trái hợp đồng |
-| Kho quota tạm lỗi | Đường dự phòng cho phép không giới hạn | Hành vi lỗi giữ đúng chính sách đã định |
-| Đồng hồ hoặc múi giờ khác nhau | Một thao tác được gắn hai kỳ hoặc chọn sai kỳ | Period ID theo nguồn thời gian và quy tắc đã chốt |
-| Đổi tenant hoặc quota type từ client | Dùng hạn mức của phạm vi khác | Quyền theo đối tượng và phạm vi từ ngữ cảnh đáng tin cậy |
-| Đổi operation ID sau khi đã dùng quyền nghiệp vụ | Bỏ qua giới hạn chỉ bảo vệ bằng idempotency | Bất biến trên đơn hàng, yêu cầu duyệt hoặc tài nguyên vẫn đúng |
-| Giải phóng giữ chỗ cũ sau reset | Tăng quota kỳ mới hoặc làm âm phần giữ | Bút toán gắn đúng kỳ và đúng thao tác |
-| Cập nhật gói cùng lúc chuyển kỳ | Dùng nhiều phiên bản mức cấp không nhất quán | Áp dụng đúng chính sách cấu hình và điểm hiệu lực |
+| Multiple first requests of new period | Initializing multiple counters or overwriting prior usage | One consistent quota scope, total grants within cap |
+| Two reset job instances | Repeated resets wiping fresh usage | Granted turns remain fully reflected |
+| Slow or re-run reset job | Window bypassing checks or prolonged lock contention | No over-allocation; recovery latency meets target |
+| Mass cache expiration | Origin query spike, instances granting from stale counts | No independent unauthorized quota grants |
+| Transient quota store failure | Fallback allowing unlimited access | Failure behavior obeys defined policy |
+| Clock or time-zone skew | One operation bound to two periods or wrong period | `Period ID` matches agreed time authority and rules |
+| Client-supplied tenant or quota type | Consuming another scope's limit | Object and scope auth from trusted context |
+| Changing operation ID after using business right | Bypassing limits protected only by idempotency | Order, approval, or resource invariants remain intact |
+| Releasing old hold after reset | Inflating new period's quota or negative holds | Ledger entries bound to right period and operation |
+| Plan update concurrent with rollover | Inconsistent limit versions applied | Policy config and effective timestamp respected |
 
-Không mặc định mọi lỗi phải dẫn tới một kiểu phản hồi duy nhất. Với hệ thống quota nghiêm ngặt, không được âm thầm cho phép vượt khi mất kho đếm. Nếu có chế độ dự phòng với mức cấp giới hạn, test phải kiểm tra đúng giới hạn và phạm vi dự phòng được đặc tả.
+Do not assume every failure must yield a single response pattern. For strict quotas, never silently allow overruns when the counter store fails. If a bounded fallback mode exists, tests must verify the specified fallback limit and scope.
 
-Với thay đổi gói, ghi lại phiên bản chính sách áp dụng cho quyết định cấp lượt khi cần. Không so mọi thao tác với một con số quota cuối cùng nếu giữa kỳ đã có thay đổi hợp lệ.
+For plan changes, record the policy version applied to each grant decision when needed. Do not compare every operation against one final quota value if a valid mid-period change occurred.
 
-## 12. Đo hiệu năng mà không che lỗi bảo mật
+## 12. Measuring Performance Without Masking Security Bugs
 
-### 12.1. Chia số đo theo loại kết quả
+### 12.1. Split Measurements by Outcome Type
 
-Theo dõi độ trễ và thông lượng riêng cho thao tác được cấp, từ chối vì quota, lỗi kỹ thuật và tra cứu kết quả. Nếu gộp tất cả, nhiều phản hồi từ chối rất nhanh có thể làm số đo chung trông tốt dù thao tác hợp lệ bị treo.
+Track latency and throughput separately for granted operations, quota rejections, technical errors, and status lookups. Merging everything lets fast rejections make overall numbers look healthy while valid operations stall.
 
-Một số số đo hữu ích:
+Useful metrics include:
 
-- Tốc độ đến thực tế và số request đang chờ.
-- Độ trễ p95, p99 theo nhóm thao tác và theo pha tải.
-- Số lượt cấp mới mỗi tổ chức, mỗi kỳ.
-- Lỗi kỹ thuật, timeout và số thao tác chưa xác định kết quả.
-- Thời gian chờ khóa, xung đột cập nhật và retry nội bộ.
-- Mức sử dụng kết nối, tài nguyên lưu trữ và độ dài hàng đợi.
-- Cache miss, khởi tạo bộ đếm và tải vào nguồn dữ liệu.
-- Thời gian từ ranh giới tới khi tổ chức đủ điều kiện dùng được quota mới.
+- Actual arrival rate and in-flight request count.
+- p95 and p99 latency by operation group and load phase.
+- Newly granted turns per organization and per period.
+- Technical errors, timeouts, and undetermined operations.
+- Lock wait time, update conflicts, and internal retries.
+- Connection usage, storage resource utilization, and queue depth.
+- Cache misses, counter initializations, and origin data-source load.
+- Time from the boundary until eligible organizations can consume new quota.
 
-Mục tiêu độ trễ và thông lượng phải do yêu cầu hệ thống xác định. Các ngưỡng đạt hiệu năng không được cho phép bỏ qua bất biến nghiêm ngặt về cấp vượt hoặc truy cập sai phạm vi.
+Latency and throughput targets must be set by system requirements. Passing performance thresholds must never override strict invariants against over-allocation or cross-scope access.
 
-### 12.2. Kiểm tra ảnh hưởng giữa các tổ chức
+### 12.2. Testing Cross-Organization Interference
 
-Cho một nhóm tổ chức phát tải cao, nhóm khác có tải hợp lệ vừa phải. Quan sát tổ chức ít tải có bị chặn lâu hoặc không thể nhận quota mới chỉ vì một nhóm khác chiếm tài nguyên dùng chung hay không.
+Have one group of organizations send heavy load while another sends moderate valid load. Observe whether low-load organizations get blocked long or cannot claim new quota just because another group saturated shared resources.
 
-Phân tích cần tính đến lượng yêu cầu hợp lệ và mức cấp của từng nhóm. Chênh lệch số thành công tuyệt đối không tự chứng minh thiếu công bằng nếu workload đầu vào khác nhau.
+Analysis must account for each group's valid demand and allowance. Differences in absolute success counts do not automatically prove unfairness when input workloads differ.
 
-### 12.3. Giữ khả năng truy vết mà không gây tải quan sát quá mức
+### 12.3. Keeping Traceability Without Excessive Observability Overhead
 
-Gắn thao tác với mã lần chạy để đối soát. Các chi tiết có độ phân biệt cao như operation ID phù hợp với log hoặc dữ liệu kiểm thử được kiểm soát; không nhất thiết đưa tất cả làm nhãn metric.
+Tag operations with a run ID for reconciliation. High-cardinality details such as operation IDs belong in controlled logs or test stores rather than metric labels.
 
-Không ghi token, dữ liệu riêng tư hoặc toàn bộ payload nhạy cảm vào báo cáo. Thu thập đủ mốc để xác định kỳ và hiệu lực mà không để chính việc ghi log làm thay đổi nghiêm trọng tải cần đo.
+Do not write tokens, private data, or full sensitive payloads into reports. Collect enough timestamps to verify period and effects without letting logging itself significantly skew the measured load.
 
-## 13. Đối soát kết quả sau khi ngừng tạo tải
+## 13. Reconciling Outcomes After Stopping Load
 
-### 13.1. Tách lần thử khỏi thao tác
+### 13.1. Separate Attempts from Operations
 
-Một thao tác có thể có nhiều request vì retry. Đếm theo định danh thao tác logic, sau đó phân loại các trạng thái cuối thành các nhóm loại trừ nhau.
+One operation may involve multiple requests due to retries. Count by logical operation identity, then partition final states into mutually exclusive buckets:
 
 ```text
-N thao tác riêng biệt đã được gửi
-  = thành công cuối cùng
-  + từ chối nghiệp vụ cuối cùng
-  + thất bại kỹ thuật cuối cùng đã xác định không có hiệu lực
-  + chưa xác định được kết quả
+N distinct submitted operations
+  = terminal successes
+  + terminal business rejections
+  + terminal technical failures confirmed to have no effect
+  + undetermined outcomes
 ```
 
-Nếu hợp đồng có trạng thái cuối khác, bổ sung nhóm tương ứng mà không đếm hai lần. Timeout giao tiếp không tự thuộc nhóm thất bại không có hiệu lực; cần tra cứu hoặc đối soát trước.
+If the contract has additional terminal states, add matching buckets without double counting. Communication timeouts do not automatically fall into effectless failures; query or reconcile them first.
 
-Những yêu cầu generator chưa phát được phải được báo riêng, không thêm vào số từ chối của server. Những thao tác không có định danh ổn định cần có cách đối soát tương đương đủ tin cậy; nếu không, khó chứng minh retry không tạo trùng.
+Requests the generator failed to send must be reported separately, not added to server rejections. Operations lacking stable identifiers need an equivalently reliable reconciliation method; otherwise, proving retries caused no duplicates is difficult.
 
-### 13.2. Đối soát theo tổ chức và kỳ đã lưu
+### 13.2. Reconcile by Organization and Persisted Period
 
-Với mỗi phạm vi, tính lại tổng giữ còn hiệu lực và tiêu thụ từ nguồn dữ liệu đáng tin cậy, rồi so với bộ đếm và mức cấp tương ứng. Nếu có outbox, worker hoặc dịch vụ ngoài, kiểm tra phần hiệu lực mà chúng chịu trách nhiệm.
+For each scope, recompute active holds and consumption from authoritative data and compare against corresponding counters and allowances. If an outbox, worker, or external service exists, verify the effects they are responsible for.
 
-Không chỉ lấy tổng thành công toàn hệ thống. Một tổ chức vượt `100` lượt và tổ chức khác thiếu `100` lượt vẫn có thể làm tổng chung trông đúng.
+Do not inspect only system-wide totals. One organization over-allocated by `100` turns and another short by `100` turns can still yield a deceptively balanced grand total.
 
-Không loại bỏ các request kết thúc sau khoảng đo hiệu năng. Chúng có thể đã được tiếp nhận trước đó và là nơi lỗi cấp trùng hoặc hạch toán sai kỳ xuất hiện.
+Do not discard requests finishing after the performance measurement window. They may have been admitted earlier and are often where duplicate grants or wrong-period accounting show up.
 
-### 13.3. Tiêu chí kết thúc quan sát
+### 13.3. Observation Termination Criteria
 
-Dừng tạo thao tác mới, tiếp tục xử lý kết quả và chờ các công việc liên quan kết thúc trong thời hạn đã định. Nếu còn thao tác chưa rõ, báo số lượng cùng trạng thái hiện tại; không coi việc chưa thấy vi phạm là bằng chứng hoàn thành kiểm thử.
+Stop creating new operations, continue processing outcomes, and wait for related tasks to finish within the defined deadline. If unknowns remain, report their count and current state; never treat the absence of observed violations as proof of test completion.
 
-Khi một test lỗi hoặc hết thời hạn, xác định các request, worker và job còn chạy trước khi dọn dữ liệu. Xóa fixture trong lúc tác vụ cũ vẫn ghi có thể làm dữ liệu xuất hiện lại hoặc ảnh hưởng lần chạy tiếp theo.
+When a test fails or times out, identify active requests, workers, and jobs before cleaning up data. Deleting fixtures while old tasks are still writing can resurrect stale rows or pollute the next run.
 
-## 14. Quy trình thực hiện và điều kiện đạt
+## 14. Execution Workflow and Pass Criteria
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may include:
 
-1. Chốt hợp đồng quota và các bất biến cùng người phụ trách nghiệp vụ.
-2. Dựng fixture có tổ chức, quyền và số lượt ban đầu xác định.
-3. Kiểm tra từng luồng ở tải thấp, gồm hết quota, kỳ mới, retry và callback muộn.
-4. Xác nhận nguồn thời gian, cấu hình kỳ và ranh giới transaction của môi trường.
-5. Chạy các pha tải với mã lần chạy riêng, ghi số request thực sự được phát.
-6. Thêm từng biến thể lỗi quan trọng để biết nguyên nhân tác động.
-7. Ngừng tạo mới, chờ kết quả và đối soát theo thao tác, tổ chức, kỳ.
-8. Đánh giá cả bất biến, khả năng hoàn thành và mục tiêu hiệu năng.
+1. Lock the quota contract and invariants with business owners.
+2. Build fixtures with explicit organizations, permissions, and opening balances.
+3. Verify each flow at low load, including quota exhaustion, rollover, retries, and late callbacks.
+4. Confirm time authority, period configuration, and transaction boundaries in the environment.
+5. Run load phases under a dedicated run ID, recording actual dispatched requests.
+6. Inject key fault variants one by one to isolate cause and impact.
+7. Stop new generation, wait for outcomes, and reconcile by operation, organization, and period.
+8. Evaluate invariants, completion capability, and performance goals together.
 
-Điều kiện đạt minh họa cho quota nghiêm ngặt:
+Illustrative pass criteria for strict quotas:
 
-- Không có phạm vi nào được cấp vượt mức theo chính sách có hiệu lực.
-- Không có thao tác bị tính hai lần do phát lại hoặc chuyển kỳ.
-- Không có truy cập hoặc reset quota ngoài quyền.
-- Không mất lượt đã cấp hoặc trả lại quota sai kỳ.
-- Thao tác hợp lệ có thể sử dụng quota mới theo mục tiêu phục hồi.
-- Độ trễ, lỗi kỹ thuật và thông lượng đáp ứng ngưỡng đã xác định cho kịch bản.
-- Các thao tác của lần chạy được đối soát, hoặc kết quả được đánh dấu chưa kết luận nếu còn thiếu bằng chứng.
+- No scope is granted beyond active policy limits.
+- No operation is double-charged due to replays or period rollover.
+- No unauthorized quota access or reset occurs.
+- No granted turns are lost or refunded to the wrong period.
+- Valid operations can consume new quota within the recovery target.
+- Latency, technical errors, and throughput meet scenario thresholds.
+- All run operations are reconciled, or the run is marked inconclusive if evidence is incomplete.
 
-Không đặt ngưỡng “cho phép một ít giao dịch cấp vượt” chỉ để bù cho độ khó tái hiện. Nếu thiết kế có sai lệch được chấp thuận, phải mô tả như một chính sách rõ ràng từ trước và kiểm thử giới hạn đó.
+Do not set a threshold like "allow a few over-allocated transactions" merely to compensate for reproduction difficulty. If the design permits bounded drift, specify it as an explicit policy upfront and test that exact bound.
 
-## 15. Chẩn đoán lỗi và tạo ca hồi quy
+## 15. Diagnosing Failures and Creating Regression Cases
 
-Khi phát hiện vấn đề, phân biệt các nhóm nguyên nhân:
+When issues arise, distinguish root-cause categories:
 
-| Dấu hiệu | Hướng điều tra |
+| Symptom | Investigation Direction |
 | --- | --- |
-| Bộ đếm thấp hơn tổng thao tác đã cấp | Mất cập nhật, reset ghi đè, cập nhật không nguyên tử |
-| Một thao tác xuất hiện ở hai kỳ | Danh tính idempotency hoặc quyết định kỳ thay đổi khi retry |
-| Quota kỳ mới tăng sau callback cũ | Giải phóng giữ chỗ dùng kỳ hiện tại thay vì kỳ đã lưu |
-| Tất cả tổ chức cùng chậm ở ranh giới | Hết hạn cache đồng loạt, job reset, tranh chấp nguồn chung |
-| Chỉ nhiều instance mới cấp vượt | Trạng thái cục bộ, đồng hồ hoặc cấu hình không nhất quán |
-| Báo hết quota dù còn khả dụng | Lượt giữ mắc kẹt, cache cũ hoặc hoàn tất thiếu cập nhật |
-| Báo cáo generator đẹp nhưng ít request tới server | Giới hạn phát tải, lỗi mạng hoặc bỏ lỡ lịch phát |
+| Counter lower than total granted operations | Lost updates, reset overwrite, non-atomic updates |
+| One operation appears in two periods | Idempotency identity or period assignment shifted on retry |
+| New period quota grows after old callback | Hold release targeted current period instead of stored period |
+| All organizations slow down at boundary | Simultaneous cache expiration, reset job, shared contention |
+| Over-allocation occurs only with multiple instances | Local state, clock skew, or inconsistent config |
+| Reports quota exhausted despite remaining capacity | Stuck holds, stale cache, or missing completion updates |
+| Clean generator report but few requests reach server | Generator bottleneck, network errors, or missed schedule |
 
-Thu nhỏ một lỗi đã tìm thấy về kịch bản dễ hiểu: một tổ chức, hai kỳ, một thao tác chạy qua biên hoặc hai request cùng khởi tạo kỳ mới. Dùng nguồn thời gian có thể điều khiển và điểm điều khiển test khi phù hợp để tái hiện ranh giới.
+Shrink a discovered bug to an understandable case: one organization, two periods, one boundary-spanning operation, or two requests concurrently initializing a new period. Use controllable time sources and test control hooks where appropriate to reproduce the boundary.
 
-Giữ ca hồi quy chức năng hoặc tích hợp cho lỗi logic tối thiểu, rồi chạy lại kịch bản tải để xác nhận ảnh hưởng ở quy mô cần thiết. Không dùng một lần chạy tải lớn làm bằng chứng duy nhất cho mọi thay đổi về transaction hoặc idempotency.
+Keep a minimal functional or integration regression test for the logic bug, then re-run the load scenario to confirm impact at scale. Do not rely on one big load run as the sole proof for every transaction or idempotency change.
 
-Nếu lỗi chỉ là hiệu năng, không khắc phục bằng cách bỏ kiểm tra quota, tin số dư do client gửi hoặc cho phép đường dự phòng không giới hạn. Mọi thay đổi để giảm tranh chấp vẫn cần giữ các bất biến đã chốt.
+If the issue is purely performance, never fix it by skipping quota checks, trusting client-sent balances, or enabling an unlimited fallback path. Any change reducing contention must still preserve locked invariants.
 
-## 16. Danh sách kiểm tra cho quota reset load
+## 16. Quota Reset Load Checklist
 
-- Đã xác định cơ chế quota và thời điểm nào thật sự có ranh giới làm mới.
-- Đã chốt phạm vi, đơn vị, múi giờ và quy tắc bao gồm biên của kỳ.
-- Đã xác định thời điểm gắn kỳ và lưu kỳ cùng thao tác khi cần.
-- Đã có bất biến cho phần giữ, tiêu thụ, giải phóng và retry.
-- Đã chuẩn bị tải trước biên, tại biên, sau biên và pha đối soát.
-- Đã phân biệt request dự kiến, request thực tế và thao tác logic riêng biệt.
-- Đã kiểm tra nhiều tổ chức, nhiều instance và các phạm vi quyền liên quan.
-- Đã thử cache hết hạn, job chậm hoặc lặp, lỗi kho quota và callback cũ theo rủi ro.
-- Đã đo hiệu năng riêng cho thành công, từ chối quota và lỗi kỹ thuật.
-- Đã đối soát dữ liệu đã commit theo tổ chức và kỳ, không chỉ tổng toàn hệ thống.
-- Đã xác định cách xử lý thao tác chưa rõ kết quả và tác vụ còn chạy.
-- Đã giữ ca hồi quy nhỏ cho lỗi logic được phát hiện trong tải lớn.
+- [ ] Identified the quota mechanism and when refresh boundaries actually occur.
+- [ ] Locked scope, units, time zone, and period boundary inclusivity rules.
+- [ ] Defined when period assignment occurs and persisted period with operations where needed.
+- [ ] Established invariants for holds, consumption, releases, and retries.
+- [ ] Prepared pre-boundary, boundary, post-boundary, and reconciliation phases.
+- [ ] Distinguished scheduled requests, actual dispatched requests, and distinct logical operations.
+- [ ] Tested multiple organizations, multiple instances, and relevant authorization scopes.
+- [ ] Tested cache expiration, slow or repeated jobs, quota store failures, and old callbacks per risk.
+- [ ] Measured performance separately for successes, quota rejections, and technical errors.
+- [ ] Reconciled committed data by organization and period, not only system-wide totals.
+- [ ] Defined handling for undetermined operations and still-running tasks.
+- [ ] Captured minimal regression cases for logic bugs uncovered under heavy load.
 
-Quota reset load đạt mục tiêu khi hệ thống vừa phục vụ được nhu cầu hợp lệ sau ranh giới, vừa giữ đúng giới hạn trong toàn bộ quá trình chuyển kỳ. Bằng chứng cần bao gồm lượng tải thực sự đã đến, danh tính và kỳ của từng thao tác, cùng các hiệu lực đã được ghi nhận nhất quán.
+Quota reset load succeeds when the system serves valid post-boundary demand while strictly holding limits across the entire rollover. Evidence must include actual arrived load, identity and period of each operation, and consistently recorded effects.

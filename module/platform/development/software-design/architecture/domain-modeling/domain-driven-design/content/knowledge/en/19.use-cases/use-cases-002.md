@@ -1,88 +1,88 @@
-# Thiết kế đầu vào, kết quả và ranh giới của ca sử dụng
+# Designing Use Case Inputs, Outputs, and Boundaries
 
-Trong Domain-Driven Design (DDD), ca sử dụng (use case) mô tả một mục tiêu mà actor muốn đạt được thông qua hệ thống. Một ca sử dụng cần xác định rõ dữ liệu đầu vào, kết quả có thể quan sát và phạm vi công việc mà ứng dụng chịu trách nhiệm điều phối. Ba yếu tố này tạo nên hợp đồng giữa bên gọi và application layer.
+In Domain-Driven Design (DDD), a use case describes a goal that an actor wants to achieve through the system. A use case must clearly define its input data, observable outcomes, and the scope of work the application is responsible for coordinating. These three elements form the contract between the caller and the application layer.
 
-Thiết kế hợp đồng không chỉ là chọn các field cho một request DTO. Đầu vào cần thể hiện ý định nghiệp vụ và cung cấp đủ dữ liệu để thực hiện hành động; kết quả cần nói rõ điều gì đã xảy ra; ranh giới cần xác định phần nào được thực hiện trong use case, phần nào thuộc Aggregate, và phần nào phải phối hợp qua hệ thống khác.
+Designing a contract is not just choosing fields for a request DTO. Inputs must express business intent and supply enough data to execute the action; outputs must clearly communicate what happened; boundaries must define what is performed within the use case, what belongs to the Aggregate, and what must be coordinated through other systems.
 
-Nếu đầu vào nhận quá nhiều dữ liệu mà client không có quyền quyết định, hệ thống có thể tin nhầm giá, trạng thái hoặc danh tính. Nếu kết quả trả thẳng Entity hoặc cấu trúc persistence, API sẽ để lộ mô hình nội bộ. Nếu ranh giới không rõ, một thao tác có thể cập nhật nửa chừng, gọi dịch vụ ngoài trong transaction hoặc vô tình thực hiện cùng một yêu cầu nhiều lần.
+If inputs accept too much data that the client has no authority to decide, the system may mistakenly trust prices, statuses, or identities. If outputs directly return an Entity or persistence structure, the API exposes internal models. If boundaries are unclear, an operation might perform partial updates, call external services inside a transaction, or accidentally execute the same request multiple times.
 
-Bài học này dùng ví dụ xác nhận đơn hàng để trình bày cách thiết kế input contract, output contract và use case boundary có thể kiểm thử, bảo vệ quy tắc miền và tiến hóa theo thời gian.
+This lesson uses an order confirmation example to demonstrate how to design input contracts, output contracts, and use case boundaries that are testable, protect domain rules, and evolve cleanly over time.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả use case bằng mục tiêu, actor, điều kiện trước, kết quả và luồng thay thế.
-- Thiết kế command/input contract thể hiện ý định thay vì sao chép toàn bộ dữ liệu màn hình.
-- Phân biệt dữ liệu do client cung cấp với danh tính và metadata do hệ thống xác định.
-- Phân lớp kiểm tra đầu vào, quyền truy cập và bất biến miền.
-- Thiết kế kết quả use case ổn định mà không để lộ Aggregate hoặc persistence model.
-- Phân biệt kết quả nghiệp vụ bị từ chối với lỗi kỹ thuật.
-- Xác định ranh giới transaction, Aggregate và tích hợp bên ngoài.
-- Xử lý optimistic concurrency, idempotency và yêu cầu gửi lại.
-- Kiểm thử hợp đồng đầu vào, đầu ra và các nhánh của use case.
+- Describe a use case by its goal, actor, preconditions, outcomes, and alternative flows.
+- Design command/input contracts that express intent instead of copying all screen data.
+- Distinguish client-supplied data from system-determined identity and metadata.
+- Layer input validation, access authorization, and domain invariants appropriately.
+- Design stable use case outputs without exposing Aggregates or persistence models.
+- Distinguish rejected business outcomes from technical failures.
+- Define transaction, Aggregate, and external integration boundaries.
+- Handle optimistic concurrency, idempotency, and retried requests.
+- Test input contracts, outputs, and use case branches.
 
-## 1. Use case là một mục tiêu có hợp đồng rõ ràng
+## 1. A Use Case Is a Goal with a Clear Contract
 
-Use case mô tả một hành động có ý nghĩa đối với actor hoặc một quy trình khác. Ví dụ:
+A use case describes a meaningful action for an actor or another process. For example:
 
-- Khách hàng đặt hàng.
-- Nhân viên xác nhận đơn.
-- Khách hàng yêu cầu hủy đơn.
-- Nhân viên thay đổi địa chỉ giao hàng.
-- Hệ thống ghi nhận kết quả thanh toán.
+- A customer places an order.
+- A staff member confirms an order.
+- A customer requests an order cancellation.
+- A staff member changes the shipping address.
+- The system records a payment outcome.
 
-Tên use case nên diễn đạt ý định nghiệp vụ bằng động từ rõ nghĩa. Một thao tác như UpdateOrder có thể quá chung chung vì không cho biết người gọi muốn thay đổi điều gì và những quy tắc nào cần áp dụng. ConfirmOrder hoặc ChangeShippingAddress thể hiện ý định cụ thể hơn.
+A use case name should express business intent using a clear verb. An operation like `UpdateOrder` can be too generic because it does not convey what the caller wants to change or which rules apply. `ConfirmOrder` or `ChangeShippingAddress` expresses a much more specific intent.
 
-Một mô tả use case thường có:
+A use case description typically includes:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to answer |
 | --- | --- |
-| Mục tiêu | Actor muốn đạt kết quả gì? |
-| Actor/trigger | Ai hoặc sự kiện nào khởi phát? |
-| Điều kiện trước | Điều gì phải đúng trước khi bắt đầu? |
-| Đầu vào | Hệ thống cần dữ liệu nào để thực hiện? |
-| Luồng chính | Các bước thành công diễn ra thế nào? |
-| Luồng thay thế | Có những kết quả nghiệp vụ nào khác? |
-| Kết quả | Bên gọi quan sát được điều gì sau khi xử lý? |
-| Ranh giới | Những thay đổi nào thuộc use case và transaction này? |
+| Goal | What outcome does the actor want to achieve? |
+| Actor/trigger | Who or which event initiates it? |
+| Preconditions | What must be true before starting? |
+| Input | What data does the system need to execute? |
+| Main flow | How do the successful steps unfold? |
+| Alternative flows | What other business outcomes exist? |
+| Output | What does the caller observe after processing? |
+| Boundary | Which changes belong to this use case and transaction? |
 
-Use case không nhất thiết phải là một lớp cho mỗi màn hình hoặc endpoint. Cùng một use case có thể được gọi từ REST API, message handler, CLI hoặc một giao diện khác. Ngược lại, một màn hình có thể gọi nhiều use case khác nhau.
+A use case does not have to map one-to-one to a screen or an endpoint. The same use case can be invoked from a REST API, a message handler, a CLI, or another interface. Conversely, a single screen can invoke multiple different use cases.
 
-### Ví dụ: xác nhận đơn hàng
+### Example: Confirming an Order
 
-Mục tiêu là chuyển một đơn hợp lệ từ DRAFT sang CONFIRMED theo chính sách bán hàng. Actor có thể là nhân viên bán hàng hoặc một quy trình tự động đã được cấp quyền.
+The goal is to transition a valid order from DRAFT to CONFIRMED according to sales policy. The actor may be a sales representative or an authorized automated workflow.
 
-Điều kiện và quy tắc minh họa:
+Illustrative conditions and rules:
 
-- Đơn phải tồn tại.
-- Actor phải có quyền xác nhận đơn đó.
-- Đơn phải còn ở trạng thái DRAFT.
-- Đơn phải có ít nhất một dòng hàng.
-- Phiên bản đơn mà actor thao tác phải còn hiệu lực.
-- Sau khi xác nhận thành công, hệ thống lưu trạng thái và ghi nhận sự kiện OrderConfirmed.
+- The order must exist.
+- The actor must have permission to confirm that order.
+- The order must still be in DRAFT status.
+- The order must have at least one line item.
+- The order version the actor is acting upon must still be current.
+- After successful confirmation, the system persists the state and records an `OrderConfirmed` event.
 
-Các nhánh thay thế có thể gồm đơn không tồn tại, actor không có quyền, đơn đã được xác nhận, đơn rỗng hoặc dữ liệu đã bị thay đổi bởi một thao tác đồng thời.
+Alternative branches may include order not found, actor unauthorized, order already confirmed, empty order, or data modified by a concurrent operation.
 
-Một use case tốt làm rõ các kết quả này trước khi thiết kế request/response hoặc viết controller.
+A well-designed use case clarifies these outcomes before designing requests/responses or writing controllers.
 
-## 2. Thiết kế đầu vào theo ý định nghiệp vụ
+## 2. Designing Inputs Around Business Intent
 
-Đầu vào của use case thường được biểu diễn bằng command hoặc input model. Command mô tả điều bên gọi muốn hệ thống thực hiện. Nó không nên là một bản sao nguyên vẹn của toàn bộ Entity hoặc dữ liệu hiển thị trên màn hình.
+Use case inputs are usually represented by a command or input model. A command describes what the caller wants the system to do. It should not be a verbatim copy of an entire Entity or UI screen state.
 
-Ví dụ, ConfirmOrder chỉ cần thông tin xác định đơn và dữ liệu điều khiển cần thiết:
+For example, `ConfirmOrder` only needs the information identifying the order and required control metadata:
 
-- orderId: đơn cần xác nhận.
-- expectedVersion: phiên bản mà bên gọi đã đọc, nếu use case dùng optimistic concurrency.
-- idempotencyKey: khóa nhận diện yêu cầu khi client có thể gửi lại.
-- actor identity: danh tính người hoặc hệ thống gọi, lấy từ ngữ cảnh xác thực đáng tin cậy.
-- correlation metadata: thông tin truy vết nếu cần.
+- `orderId`: the order to confirm.
+- `expectedVersion`: the version the caller read, if the use case uses optimistic concurrency.
+- `idempotencyKey`: a request identifier when the client may retry.
+- `actor identity`: the identity of the calling user or system, obtained from a trusted authentication context.
+- `correlation metadata`: tracing information if needed.
 
-Không cần gửi lại toàn bộ danh sách OrderLine, giá từng dòng hoặc trạng thái mới. Những dữ liệu đó đã thuộc về Order và phải được tải từ nguồn có thẩm quyền.
+There is no need to resend the entire list of `OrderLine` items, line prices, or the new status. That data already belongs to `Order` and must be loaded from an authoritative source.
 
-### Command diễn đạt ý định, không cho phép cập nhật tùy ý
+### Commands Express Intent, Not Arbitrary Updates
 
-Một request tổng quát như sau dễ làm lộ quá nhiều quyền:
+A generic request like the following easily exposes too much control:
 
 ```java
 public record UpdateOrderRequest(
@@ -94,9 +94,9 @@ public record UpdateOrderRequest(
 ) {}
 ```
 
-Client có thể gửi status=CONFIRMED hoặc tự thay tổng tiền, dù đây là những giá trị hệ thống phải quyết định theo quy tắc miền. Cách thiết kế này biến use case thành một thao tác ghi dữ liệu tổng quát.
+A client could send `status=CONFIRMED` or alter the total itself, even though those are values the system must decide according to domain rules. This design turns the use case into a generic data-writing operation.
 
-Một input chuyên biệt an toàn và rõ ý định hơn:
+A dedicated input is safer and clearer in intent:
 
 ```java
 public record ConfirmOrderRequest(
@@ -106,7 +106,7 @@ public record ConfirmOrderRequest(
 ) {}
 ```
 
-Request ở ranh giới HTTP vẫn là kiểu transport. Application layer có thể chuyển nó thành command nội bộ:
+The request at the HTTP boundary remains a transport type. The application layer can translate it into an internal command:
 
 ```java
 public record ConfirmOrderCommand(
@@ -121,96 +121,96 @@ public record ConfirmOrderCommand(
 public record CommandFingerprint(String value) {}
 ```
 
-Các kiểu ID riêng giúp tránh truyền nhầm UUID giữa những khái niệm khác nhau. Command có thể bất biến để dữ liệu không bị thay đổi sau khi được tiếp nhận.
+Dedicated ID types help avoid accidentally mixing up UUIDs across different concepts. Commands can be immutable so data cannot be altered after being received.
 
-CommandFingerprint là giá trị được application tạo từ biểu diễn chuẩn hóa của các trường nghiệp vụ có ảnh hưởng đến kết quả. Không nhận fingerprint như một giá trị đáng tin cậy từ request body; nếu có truyền qua header thì vẫn phải tự tính lại hoặc xác minh ở phía server.
+`CommandFingerprint` is a value generated by the application from a canonical representation of the business fields that affect the outcome. Do not accept a fingerprint as a trusted value from the request body; even if passed via a header, the server must compute or verify it itself.
 
-### Không tin danh tính do client tự khai
+### Do Not Trust Client-Declared Identity
 
-Một request không nên được quyền tự quyết định ai đang gọi chỉ bằng cách gửi actorId trong JSON. Adapter lấy danh tính từ security context hoặc thông tin xác thực đã được kiểm tra rồi đưa vào command.
+A request should not be allowed to decide who is calling simply by sending `actorId` in JSON. The adapter extracts the identity from the verified security context or authentication credentials and places it into the command.
 
-Tương tự, không tin các giá trị như:
+Similarly, do not trust values such as:
 
-- Giá cuối cùng mà client tự tính.
-- Trạng thái đơn mà client muốn ghi.
-- Quyền sở hữu hoặc vai trò do client tự khai.
-- Tổng tiền, thuế hoặc mức chiết khấu không được hệ thống xác nhận.
-- Thời điểm hệ thống nếu client có thể tùy ý thay đổi nó.
+- A client-calculated final price.
+- A target order status sent by the client.
+- Self-declared ownership or roles from the client.
+- Unverified totals, taxes, or discount amounts.
+- System timestamps if the client can arbitrarily change them.
 
-Client có thể gửi lựa chọn hoặc dữ liệu đầu vào mà nghiệp vụ cho phép, chẳng hạn mã sản phẩm, số lượng, địa chỉ giao hàng mới hoặc phương thức giao. Hệ thống phải xác thực và tính toán lại những giá trị thuộc thẩm quyền của mình.
+Clients may send choices or input values allowed by the business, such as product codes, quantities, a new shipping address, or a delivery method. The system must validate and recalculate any values under its authority.
 
-### Phân biệt dữ liệu nghiệp vụ và metadata điều khiển
+### Distinguishing Business Data from Control Metadata
 
-| Nhóm | Ví dụ | Nguồn và cách sử dụng |
+| Category | Examples | Source and usage |
 | --- | --- | --- |
-| Dữ liệu nghiệp vụ | orderId, productId, quantity, shippingAddress | Do actor cung cấp hoặc được xác định từ nguồn miền |
-| Danh tính gọi | userId, clientId, service identity | Lấy từ cơ chế xác thực đáng tin cậy |
-| Điều khiển đồng thời | expectedVersion, etag | Dùng phát hiện dữ liệu đã thay đổi |
-| Idempotency | idempotencyKey | Dùng nhận diện yêu cầu gửi lại |
-| Truy vết | correlationId, causationId | Dùng liên kết log, event và workflow |
-| Hạ tầng | traceparent, request timestamp | Được adapter hoặc middleware quản lý |
+| Business data | orderId, productId, quantity, shippingAddress | Supplied by actor or resolved from domain sources |
+| Caller identity | userId, clientId, service identity | Obtained from a trusted authentication mechanism |
+| Concurrency control | expectedVersion, etag | Used to detect stale data |
+| Idempotency | idempotencyKey | Used to identify retried requests |
+| Tracing | correlationId, causationId | Used to link logs, events, and workflows |
+| Infrastructure | traceparent, request timestamp | Managed by adapters or middleware |
 
-Không phải use case nào cũng cần tất cả metadata. Chỉ đưa vào hợp đồng những giá trị có mục đích rõ ràng và xác định ai chịu trách nhiệm tạo chúng.
+Not every use case needs all metadata. Include in the contract only values with a clear purpose and define who is responsible for producing them.
 
-## 3. Kiểm tra đầu vào ở đúng lớp
+## 3. Validating Inputs at the Right Layer
 
-Validation không phải một bước duy nhất. Các loại kiểm tra khác nhau có chủ sở hữu khác nhau.
+Validation is not a single step. Different kinds of checks have different owners.
 
-### Kiểm tra cấu trúc và định dạng ở ranh giới
+### Structural and Format Validation at the Edge
 
-Presentation adapter hoặc input mapper có thể kiểm tra:
+A presentation adapter or input mapper can verify:
 
-- Trường bắt buộc có mặt.
-- UUID, ngày tháng và số có định dạng hợp lệ.
-- Chuỗi không vượt giới hạn kích thước.
-- JSON có cấu trúc đúng.
-- Số lượng dương nếu đó là điều kiện cơ bản của input contract.
-- Giá trị enum có thuộc tập transport được hỗ trợ không.
+- Required fields are present.
+- UUIDs, dates, and numbers have valid formats.
+- Strings do not exceed length limits.
+- JSON is well-formed.
+- Quantities are positive if that is a basic input contract constraint.
+- Enum values belong to the supported transport set.
 
-Các kiểm tra này giúp từ chối request không thể parse hoặc không đáp ứng hợp đồng giao tiếp. Chúng không thay thế quy tắc miền.
+These checks reject unparseable requests or requests that violate the communication contract. They do not replace domain rules.
 
-### Kiểm tra quyền và điều kiện ứng dụng ở Application Service
+### Authorization and Application Preconditions in the Application Service
 
-Application layer có thể kiểm tra actor có quyền gọi use case, tải đúng tài nguyên trong phạm vi tenant, xác định dữ liệu cần thiết và điều phối quy trình.
+The application layer can check whether the actor has permission to invoke the use case, load the right resource within the tenant scope, resolve required data, and coordinate the flow.
 
-Ví dụ, user có thể đăng nhập nhưng không được xác nhận đơn thuộc cửa hàng khác. Đây là kiểm tra quyền truy cập ở cấp ứng dụng. Tuy nhiên, một quy tắc như đơn đã giao không thể bị hủy theo chính sách bán hàng cần được mô hình miền bảo vệ để mọi caller đều tuân thủ.
+For example, a user may be authenticated but not permitted to confirm orders belonging to another store. This is application-level access control. However, a rule such as a shipped order cannot be cancelled under sales policy must be protected by the domain model so all callers obey it.
 
-### Bảo vệ bất biến trong Domain Model
+### Protecting Invariants in the Domain Model
 
-Aggregate hoặc Domain Service kiểm tra các điều kiện nghiệp vụ phải luôn đúng:
+An Aggregate or Domain Service checks business conditions that must always hold true:
 
-- Order chỉ được xác nhận từ trạng thái hợp lệ.
-- Order phải có ít nhất một dòng hàng.
-- Số lượng phải lớn hơn 0.
-- Tổng tiền và loại tiền phải nhất quán.
-- Một hành vi không được làm Aggregate rơi vào trạng thái bất hợp lệ.
+- An Order can only be confirmed from a valid status.
+- An Order must have at least one line item.
+- Quantities must be greater than zero.
+- Totals and currencies must be consistent.
+- No behavior may leave an Aggregate in an invalid state.
 
-Không nên chỉ kiểm tra những điều kiện này trong controller. Một message handler hoặc batch job có thể gọi cùng Aggregate mà không đi qua controller.
+Do not place these checks solely in a controller. A message handler or batch job may interact with the same Aggregate without going through the controller.
 
-| Loại kiểm tra | Ví dụ | Nơi phù hợp |
+| Check type | Example | Appropriate place |
 | --- | --- | --- |
-| Định dạng | UUID sai, JSON thiếu trường | Adapter / input validation |
-| Quyền truy cập | User không có quyền trên orderId | Application/security policy |
-| Tồn tại | Không tìm thấy Order | Application Service / Repository result |
-| Bất biến miền | Không xác nhận đơn rỗng | Aggregate / Domain Service |
-| Đồng thời | Version đã thay đổi | Repository / transaction / concurrency policy |
-| Kỹ thuật | Database unavailable | Infrastructure và error handling |
+| Format | Malformed UUID, missing JSON field | Adapter / input validation |
+| Access control | User lacks permission on orderId | Application/security policy |
+| Existence | Order not found | Application Service / Repository result |
+| Domain invariant | Cannot confirm an empty order | Aggregate / Domain Service |
+| Concurrency | Version has changed | Repository / transaction / concurrency policy |
+| Technical | Database unavailable | Infrastructure and error handling |
 
-Một điều kiện có thể cần được kiểm tra ở nhiều lớp vì mục đích khác nhau. Ví dụ số lượng dương có thể được kiểm tra sớm để trả lỗi request thân thiện, nhưng OrderLine vẫn phải tự bảo vệ bất biến để không phụ thuộc vào adapter.
+A single condition may need to be checked at multiple layers for different reasons. For example, positive quantity can be checked early to return a friendly request error, while `OrderLine` must still protect its own invariant so it never depends on adapters.
 
-## 4. Thiết kế kết quả theo điều bên gọi cần biết
+## 4. Designing Outputs Around What the Caller Needs to Know
 
-Output contract mô tả kết quả use case. Nó không nhất thiết phải trả về toàn bộ Aggregate hoặc Entity vừa được thay đổi.
+An output contract describes the use case outcome. It does not need to return the entire Aggregate or Entity that was modified.
 
-Sau khi xác nhận đơn, bên gọi thường cần biết:
+After confirming an order, the caller typically needs to know:
 
-- Đơn nào đã được xác nhận.
-- Trạng thái mới.
-- Thời điểm xác nhận.
-- Phiên bản mới nếu client cần tiếp tục cập nhật.
-- Mã tham chiếu hoặc thông tin điều hướng tiếp theo.
+- Which order was confirmed.
+- Its new status.
+- The confirmation timestamp.
+- The new version if the client needs to perform subsequent updates.
+- A reference code or next-step navigation details.
 
-Một kết quả gọn có thể là:
+A concise result might look like:
 
 ```java
 public record ConfirmOrderResponse(
@@ -221,19 +221,19 @@ public record ConfirmOrderResponse(
 ) {}
 ```
 
-Application Service hoặc presenter chuyển dữ liệu miền sang output model. Không trả thẳng JPA Entity hoặc Aggregate có collection mutable qua API vì điều đó làm lộ cấu trúc nội bộ, có thể kéo theo lazy loading và ràng buộc client vào mô hình persistence.
+The Application Service or presenter translates domain data into the output model. Never return a JPA Entity or an Aggregate with mutable collections directly across an API, as that exposes internal structure, risks lazy-loading issues, and couples clients to the persistence model.
 
-### Kết quả không nhất thiết là một DTO duy nhất
+### Outputs Do Not Have to Be a Single DTO
 
-Use case có thể có nhiều kết quả nghiệp vụ hợp lệ. Ví dụ:
+A use case can have multiple valid business outcomes. For example:
 
-- Đã xác nhận.
-- Không tìm thấy đơn.
-- Không đủ điều kiện xác nhận.
-- Phiên bản đã cũ.
-- Actor không có quyền.
+- Confirmed.
+- Order not found.
+- Not eligible for confirmation.
+- Stale version.
+- Actor unauthorized.
 
-Có thể biểu diễn bằng result type tường minh:
+These can be represented with explicit result types:
 
 ```java
 public sealed interface ConfirmOrderResult
@@ -265,57 +265,57 @@ public record ConfirmationForbidden()
     implements ConfirmOrderResult {}
 ```
 
-Đây là một lựa chọn thiết kế cho application boundary. Dự án cũng có thể dùng Result/Either, exception có kiểu hoặc một quy ước response khác. Điều quan trọng là các kết quả nghiệp vụ có thể dự đoán phải được biểu diễn rõ và không bị trộn với lỗi hạ tầng bất ngờ.
+This is one design option for the application boundary. A project may also use `Result`/`Either`, typed exceptions, or another response convention. What matters is that predictable business outcomes are expressed explicitly and not mixed with unexpected infrastructure failures.
 
-### Không trả Domain Event như response mặc định
+### Do Not Return Domain Events as the Default Response
 
-Domain Event ghi nhận điều đã xảy ra để các thành phần khác phản ứng. Output contract trả kết quả cho caller của use case. Hai thứ có thể chứa một số dữ liệu giống nhau nhưng mục đích khác nhau.
+A Domain Event records what happened so other components can react. An output contract returns the outcome to the use case caller. They may share some data, but their purposes differ.
 
-Ví dụ, OrderConfirmed có thể được ghi vào Outbox để Billing hoặc Delivery xử lý. API xác nhận đơn có thể chỉ trả orderId, status và version. Caller không cần biết toàn bộ cấu trúc event nội bộ hoặc danh sách consumer.
+For example, `OrderConfirmed` may be written to an Outbox for Billing or Delivery to process. The order confirmation API might only return `orderId`, `status`, and `version`. The caller does not need to know the full internal event structure or the list of consumers.
 
-## 5. Phân biệt kết quả nghiệp vụ và lỗi kỹ thuật
+## 5. Distinguishing Business Outcomes from Technical Failures
 
-Không phải mọi tình huống không thành công đều là exception. Một use case có thể kết thúc bằng kết quả nghiệp vụ bị từ chối nhưng hệ thống vẫn hoạt động bình thường.
+Not every unsuccessful case is an exception. A use case can end in a business-rejected outcome while the system is still operating normally.
 
-| Tình huống | Phân loại | Cách biểu diễn gợi ý |
+| Situation | Classification | Suggested representation |
 | --- | --- | --- |
-| Đơn không tồn tại | Kết quả không tìm thấy | NotFound result |
-| Đơn đã xác nhận | Từ chối theo trạng thái nghiệp vụ | Rejected result hoặc domain error có kiểu |
-| Actor không có quyền | Từ chối truy cập | Forbidden result/security error |
-| Version không còn mới | Xung đột đồng thời | Conflict result |
-| Request sai định dạng | Lỗi hợp đồng đầu vào | Validation response |
-| Database timeout | Lỗi kỹ thuật tạm thời | Exception/error boundary |
-| Broker không khả dụng | Lỗi tích hợp | Retry hoặc lỗi kỹ thuật theo chính sách |
-| Bug hoặc vi phạm giả định nội bộ | Lỗi bất ngờ | Exception và observability |
+| Order does not exist | Not found outcome | NotFound result |
+| Order already confirmed | Business state rejection | Rejected result or typed domain error |
+| Actor lacks permission | Access denial | Forbidden result/security error |
+| Stale version | Concurrency conflict | Conflict result |
+| Malformed request | Input contract error | Validation response |
+| Database timeout | Transient technical failure | Exception/error boundary |
+| Broker unavailable | Integration failure | Retry or technical error per policy |
+| Bug or violated internal assumption | Unexpected failure | Exception and observability |
 
-Không nên bắt client phân tích stack trace hoặc thông điệp exception nội bộ. Adapter chuyển kết quả use case sang HTTP, message response hoặc giao diện phù hợp.
+Do not force clients to parse stack traces or internal exception messages. Adapters translate use case outcomes into HTTP, message responses, or an appropriate interface format.
 
-Ví dụ ánh xạ HTTP thường gặp:
+Common HTTP mapping examples:
 
-- 200/204 cho thao tác thành công không tạo tài nguyên mới.
-- 201 khi use case tạo tài nguyên mới và hợp đồng API dùng semantics đó.
-- 400 hoặc 422 cho input không hợp lệ hoặc điều kiện nghiệp vụ không được chấp nhận, theo quy ước API.
-- 401/403 cho xác thực hoặc quyền truy cập.
-- 404 khi tài nguyên không tồn tại và chính sách bảo mật cho phép tiết lộ điều đó.
-- 409 cho xung đột version hoặc trạng thái.
-- 5xx cho lỗi kỹ thuật mà server không thể xử lý bình thường.
+- `200`/`204` for successful operations that do not create a new resource.
+- `201` when the use case creates a new resource and the API contract uses those semantics.
+- `400` or `422` for invalid input or unaccepted business conditions, per API convention.
+- `401`/`403` for authentication or authorization failures.
+- `404` when a resource does not exist and security policy allows disclosing that fact.
+- `409` for version or state conflicts.
+- `5xx` for technical failures that the server cannot handle normally.
 
-Đây là gợi ý, không phải mapping bắt buộc cho mọi API. Cần định nghĩa nhất quán và không để HTTP status quyết định mô hình miền.
+These are guidelines, not mandatory mappings for every API. Define them consistently and never let HTTP status codes dictate the domain model.
 
-## 6. Xác định ranh giới của use case
+## 6. Defining Use Case Boundaries
 
-Ranh giới use case xác định phần công việc application layer điều phối cho một mục tiêu. Nó thường bắt đầu khi adapter gọi input port và kết thúc khi application trả kết quả hoặc xác nhận đã tiếp nhận một công việc bất đồng bộ.
+A use case boundary defines the portion of work the application layer coordinates for a goal. It typically begins when an adapter invokes an input port and ends when the application returns a result or acknowledges accepting an asynchronous job.
 
-Một luồng xác nhận đơn có thể gồm:
+An order confirmation flow might consist of:
 
-1. REST controller nhận request và actor đã xác thực.
-2. Controller chuyển request thành ConfirmOrderCommand.
-3. Application Service kiểm tra quyền và tải Order.
-4. Order kiểm tra bất biến và thực hiện confirm.
-5. Repository lưu Aggregate trong transaction.
-6. Outbox ghi Integration Event trong cùng transaction.
-7. Application Service trả ConfirmOrderResult.
-8. Publisher gửi event bất đồng bộ sau commit.
+1. The REST controller receives the request and authenticated actor.
+2. The controller converts the request into `ConfirmOrderCommand`.
+3. The Application Service checks permissions and loads `Order`.
+4. `Order` checks invariants and performs confirmation.
+5. The repository persists the Aggregate within a transaction.
+6. The Outbox records the Integration Event in the same transaction.
+7. The Application Service returns `ConfirmOrderResult`.
+8. The publisher dispatches the event asynchronously after commit.
 
 ```mermaid
 sequenceDiagram
@@ -343,54 +343,54 @@ sequenceDiagram
     Pub->>Broker: Publish OrderConfirmed
 ```
 
-Sơ đồ là luồng minh họa. Repository và Outbox có thể cùng dùng một Unit of Work; không nhất thiết phải có một lời gọi database riêng như trong sơ đồ. Điểm quan trọng là thay đổi Aggregate và bản ghi Outbox cần được commit nhất quán nếu hệ thống dùng transactional outbox.
+This diagram illustrates the conceptual flow. The Repository and Outbox may share a single Unit of Work; separate database calls as drawn are not strictly required. The key point is that Aggregate changes and Outbox records must be committed consistently if the system uses a transactional outbox.
 
-### Use case boundary không đồng nghĩa với controller boundary
+### Use Case Boundary Is Not Controller Boundary
 
-Controller là adapter giao tiếp, thường xử lý HTTP, parse request và ánh xạ response. Use case là hợp đồng ứng dụng, có thể được gọi từ nhiều adapter.
+A controller is a communication adapter, typically handling HTTP, request parsing, and response mapping. A use case is an application contract that can be invoked by multiple adapters.
 
-Nếu đặt toàn bộ quy tắc trong controller, một message handler gọi cùng nghiệp vụ có thể bỏ qua các kiểm tra. Nếu application service chỉ được gọi từ một controller cụ thể, khả năng tái sử dụng use case bị hạn chế.
+If all rules are placed inside the controller, a message handler executing the same business logic might bypass checks. If an application service can only be called by a specific controller, use case reusability is restricted.
 
-### Use case boundary không đồng nghĩa với Aggregate boundary
+### Use Case Boundary Is Not Aggregate Boundary
 
-Một use case có thể điều phối một hoặc nhiều Aggregate. Aggregate xác định ranh giới nhất quán của mô hình miền; use case xác định mục tiêu và trình tự công việc của ứng dụng.
+A single use case can coordinate one or more Aggregates. An Aggregate defines the consistency boundary of the domain model; a use case defines the application's goal and sequence of work.
 
-Ví dụ, PlaceOrder có thể tạo Order, yêu cầu Inventory giữ hàng và yêu cầu Billing khởi tạo thanh toán. Các Aggregate vẫn bảo vệ bất biến riêng. Use case điều phối kết quả giữa chúng và cần xử lý trạng thái trung gian hoặc eventual consistency nếu không thể dùng một transaction duy nhất.
+For example, `PlaceOrder` might create `Order`, ask `Inventory` to reserve stock, and ask `Billing` to initiate payment. Each Aggregate still protects its own invariants. The use case coordinates outcomes among them and must handle intermediate states or eventual consistency when a single transaction cannot be used.
 
-## 7. Transaction boundary và tác động bên ngoài
+## 7. Transaction Boundaries and External Side Effects
 
-Một use case thường có một transaction ghi cho các thay đổi cần nguyên tử trong cùng database. Transaction boundary nên bao quanh thao tác tải Aggregate, thực hiện hành vi và lưu thay đổi theo chính sách concurrency.
+A use case typically has one write transaction for changes that must be atomic within the same database. The transaction boundary should wrap loading the Aggregate, executing behavior, and saving changes under the concurrency policy.
 
-Không nên giữ transaction database mở trong khi gọi một API bên ngoài có độ trễ không xác định. Điều đó có thể giữ lock lâu, tăng contention và khiến rollback không thể đảo ngược tác động đã xảy ra ở hệ thống ngoài.
+Do not keep a database transaction open while calling an external API with unpredictable latency. Doing so holds locks longer, increases contention, and makes it impossible for a rollback to undo effects already committed in an external system.
 
-Với thao tác như xác nhận đơn rồi gửi thông báo:
+For an operation like confirming an order and sending a notification:
 
-- Ghi trạng thái Order và Outbox trong một transaction.
-- Commit transaction.
-- Publisher gửi event.
-- Consumer gửi email hoặc thực hiện tác động tiếp theo.
-- Consumer dùng idempotency để chịu được message giao lặp.
+- Write the `Order` state and Outbox entry in one transaction.
+- Commit the transaction.
+- The publisher dispatches the event.
+- A consumer sends the email or performs the next side effect.
+- The consumer uses idempotency to tolerate duplicate message deliveries.
 
-Nếu use case cần gọi provider trước khi có thể hoàn tất, hãy xác định rõ trạng thái trung gian, timeout, retry, idempotency key và cách đối soát. Không thể giả định rollback database sẽ hoàn tác một giao dịch đã được hệ thống bên ngoài chấp nhận.
+If a use case must call an external provider before it can complete, clearly define intermediate states, timeouts, retries, idempotency keys, and reconciliation mechanisms. Never assume a database rollback will revert a transaction already accepted by an external system.
 
-### Một use case có thể gồm nhiều bước nhưng không phải một transaction dài
+### A Use Case May Have Multiple Steps Without One Long Transaction
 
-Quy trình nhiều bước có thể được điều phối bằng Saga hoặc process manager. Mỗi bước có transaction cục bộ, sự kiện hoặc kết quả riêng. Nếu một bước thất bại, hệ thống có thể chạy hành động bù trừ theo chính sách.
+A multi-step process can be coordinated using a Saga or process manager. Each step has its own local transaction, events, or outcomes. If a step fails, the system can run compensating actions according to policy.
 
-Đầu vào và kết quả của use case cần thể hiện rõ việc xử lý đã hoàn tất hay mới được tiếp nhận để chạy nền. Không trả “thành công” theo nghĩa nghiệp vụ nếu hệ thống mới chỉ xếp công việc vào hàng đợi.
+Use case inputs and outputs must clearly indicate whether processing is complete or merely accepted for background execution. Never return a business-level "success" if the system has only enqueued the work.
 
-## 8. Đồng thời và expected version
+## 8. Concurrency and Expected Version
 
-Một client có thể đọc Order version 5, trong lúc một nhân viên khác thay đổi đơn và lưu version 6. Nếu client đầu gửi lệnh xác nhận dựa trên dữ liệu cũ, hệ thống cần chính sách xác định có chấp nhận hay không.
+A client might read `Order` at version 5 while another staff member updates the order and saves version 6. If the first client submits a confirm command based on stale data, the system needs a policy to decide whether to accept it.
 
-Optimistic concurrency thường dùng expectedVersion hoặc ETag:
+Optimistic concurrency commonly uses `expectedVersion` or an ETag:
 
-- Client gửi phiên bản mà nó đã đọc.
-- Repository hoặc persistence layer kiểm tra version hiện tại.
-- Nếu version không khớp, thao tác ghi thất bại hoặc trả kết quả conflict.
-- Application Service có thể tải lại và yêu cầu actor xác nhận lại theo trạng thái mới.
+- The client sends the version it read.
+- The repository or persistence layer checks the current version.
+- If the version does not match, the write fails or returns a conflict result.
+- The Application Service can reload or ask the actor to re-confirm based on the new state.
 
-Ví dụ input:
+Example input:
 
 ```java
 public record ChangeShippingAddressCommand(
@@ -401,47 +401,47 @@ public record ChangeShippingAddressCommand(
 ) {}
 ```
 
-Không phải mọi use case đều cần expectedVersion do client gửi. Một số use case có thể chỉ cần optimistic locking ở persistence layer. Hãy dùng version công khai khi caller cần biết nó đang thao tác trên snapshot nào hoặc khi API cần semantics tương tự HTTP If-Match.
+Not every use case needs a client-supplied `expectedVersion`. Some use cases only need optimistic locking at the persistence layer. Expose a public version when the caller needs to know which snapshot it is acting on or when the API requires HTTP `If-Match`-style semantics.
 
-Không nên tự động retry một command có tác động nghiệp vụ sau conflict mà không đánh giá lại điều kiện. Một thao tác hợp lệ ở version cũ có thể không còn hợp lệ ở version mới.
+Do not automatically retry a command with business side effects after a conflict without re-evaluating conditions. An operation that was valid on the old version might no longer be valid on the new version.
 
-## 9. Idempotency và yêu cầu gửi lại
+## 9. Idempotency and Retried Requests
 
-Client có thể gửi lại request do timeout, mất kết nối hoặc người dùng bấm nút nhiều lần. Nếu use case tạo đơn, thu tiền hoặc đặt chỗ, thực hiện lặp có thể tạo tác động trùng.
+Clients may resend requests due to timeouts, dropped connections, or double clicks. If a use case creates orders, charges payments, or makes reservations, repeated execution can cause duplicate side effects.
 
-Idempotency key cho phép hệ thống nhận diện các lần gửi lại của cùng một ý định. Một cách triển khai thường gặp:
+An idempotency key enables the system to recognize retries of the same intent. A common implementation approach:
 
-1. Client tạo key ổn định cho một thao tác logic.
-2. Application Service tra cứu key trong phạm vi actor/tenant/use case và đối chiếu fingerprint của command.
-3. Nếu đã hoàn tất, trả lại kết quả đã lưu.
-4. Nếu đang xử lý, trả trạng thái phù hợp hoặc yêu cầu thử lại sau.
-5. Nếu chưa có, ghi nhận key và thực hiện use case.
-6. Lưu kết quả cùng trạng thái xử lý theo transaction phù hợp.
+1. The client generates a stable key for one logical operation.
+2. The Application Service looks up the key scoped by actor/tenant/use case and compares the command fingerprint.
+3. If already completed, it returns the stored result.
+4. If still in progress, it returns an appropriate status or asks to try again later.
+5. If not present, it claims the key and executes the use case.
+6. It persists the result alongside processing status in an appropriate transaction.
 
-Idempotency key cần có phạm vi và thời hạn lưu rõ ràng. Phạm vi thường bao gồm tên use case cùng actor hoặc tenant; fingerprint giúp phát hiện trường hợp client vô tình dùng lại một key cho payload khác. Khi cùng key nhưng nội dung command khác, hệ thống nên từ chối thay vì trả kết quả cũ cho một ý định mới. Nếu kết quả replay chứa dữ liệu nhạy cảm, cần áp dụng chính sách xác thực và phân quyền phù hợp trước khi trả lại. Không dùng orderId làm key nếu một đơn có thể nhận nhiều command hợp lệ khác nhau. Không tạo key mới mỗi lần retry vì khi đó hệ thống không nhận ra cùng một yêu cầu.
+Idempotency keys need a clear scope and retention window. The scope typically includes the use case name along with the actor or tenant; the fingerprint detects cases where a client accidentally reuses a key for a different payload. When the same key is sent with different command content, the system should reject it rather than returning an old result for a new intent. If a replayed result contains sensitive data, appropriate authentication and authorization policies must be applied before returning it. Do not use `orderId` as the key if a single order can receive multiple distinct valid commands. Never generate a new key on each retry, as the system will fail to recognize the same request.
 
-Với tác động ngoài như payment provider, cần truyền key tương ứng nếu provider hỗ trợ. Idempotency ở database local không tự bảo đảm một API bên ngoài chỉ thực hiện một lần.
+For external side effects such as a payment provider, pass a corresponding key if the provider supports it. Local database idempotency alone does not guarantee an external API executes only once.
 
-## 10. Kết quả đồng bộ và bất đồng bộ
+## 10. Synchronous and Asynchronous Results
 
-Không phải use case nào cũng có thể trả kết quả cuối cùng ngay trong một request.
+Not every use case can return a final outcome immediately within a single request.
 
-### Xử lý đồng bộ
+### Synchronous Processing
 
-Dùng khi thao tác có thể hoàn thành trong thời gian phù hợp và caller cần kết quả ngay. Ví dụ cập nhật địa chỉ giao hàng hoặc xác nhận một đơn trong cùng một context.
+Use when the operation can complete within an acceptable time and the caller needs the result right away—for example, updating a shipping address or confirming an order within a single context.
 
-Response có thể chứa trạng thái mới và version để caller cập nhật giao diện.
+The response can include the new status and version so the caller can update the UI.
 
-### Tiếp nhận công việc bất đồng bộ
+### Accepting Asynchronous Work
 
-Với tác vụ dài hoặc cần phối hợp nhiều hệ thống, API có thể trả về kết quả đã tiếp nhận:
+For long-running tasks or tasks coordinating multiple systems, the API can return an accepted outcome:
 
-- operationId hoặc jobId.
-- trạng thái ACCEPTED/PENDING.
-- thời điểm tiếp nhận.
-- cách truy vấn trạng thái tiến trình.
+- `operationId` or `jobId`.
+- `ACCEPTED`/`PENDING` status.
+- Acceptance timestamp.
+- A way to query progress status.
 
-Điều này chỉ xác nhận hệ thống đã tiếp nhận công việc, không có nghĩa nghiệp vụ đã hoàn tất. Khi tiến trình kết thúc, kết quả cuối có thể được truy vấn hoặc phát qua notification/event.
+This only confirms that the system has accepted the work; it does not mean the business operation is finished. When the process concludes, the final outcome can be queried or delivered via notifications/events.
 
 ```java
 public record OperationAccepted(
@@ -458,25 +458,25 @@ public record OperationStatus(
 ) {}
 ```
 
-Không dùng cùng một response “success” cho cả hai ý nghĩa: hoàn tất nghiệp vụ và mới tiếp nhận xử lý. Hợp đồng phải làm rõ trạng thái để client không hiển thị kết quả sai.
+Do not use the same "success" response for both meanings: business completion and accepted for processing. The contract must make the status explicit so clients do not display incorrect outcomes.
 
-## 11. Giữ output contract ổn định khi mô hình thay đổi
+## 11. Keeping Output Contracts Stable as the Model Evolves
 
-Aggregate có thể thay đổi cấu trúc nội bộ, nhưng output contract của use case chỉ nên thay đổi khi nhu cầu của caller thay đổi. Một response DTO giúp tách API khỏi các chi tiết như:
+An Aggregate's internal structure may change, but a use case output contract should only change when caller needs change. A response DTO decouples the API from internal details such as:
 
-- Tên field nội bộ của Aggregate.
-- Cấu trúc collection và child entity.
-- ORM proxy hoặc lazy association.
-- Trường audit nội bộ.
-- Cách biểu diễn trạng thái trong database.
+- Internal field names of the Aggregate.
+- Collection structures and child entities.
+- ORM proxies or lazy associations.
+- Internal audit fields.
+- How statuses are represented in the database.
 
-Khi cần bổ sung field, hãy xem xét tính tương thích với client cũ. Thêm field tùy chọn thường dễ tương thích hơn xóa hoặc đổi ý nghĩa field đang tồn tại. Nếu một use case có nhiều adapter, mỗi adapter có thể có response model riêng nhưng vẫn dựa trên cùng kết quả ứng dụng.
+When adding fields, consider backward compatibility with older clients. Adding optional fields is generally more compatible than removing or changing the meaning of existing fields. If a use case has multiple adapters, each adapter can have its own response model while still relying on the same application outcome.
 
-Không nên trả toàn bộ Aggregate chỉ vì response cần một vài trường. Cũng không nên tạo một DTO khổng lồ dùng cho mọi use case. Output nên đủ cho mục tiêu cụ thể và không chứa dữ liệu nhạy cảm mà caller không được phép xem.
+Do not return the entire Aggregate just because a response needs a few fields. Likewise, avoid creating a single giant DTO shared across all use cases. Outputs should be sufficient for the specific goal and exclude sensitive data the caller is not permitted to see.
 
-## 12. Ví dụ Java: triển khai use case ConfirmOrder
+## 12. Java Example: Implementing the ConfirmOrder Use Case
 
-Ví dụ dưới đây ghép command, result, application service và port. Một số interface như Authorizer, UnitOfWork và Repository được giản lược để tập trung vào ranh giới.
+The example below combines command, result, application service, and ports. Interfaces such as `Authorizer`, `UnitOfWork`, and `Repository` are simplified to focus on boundaries.
 
 ```java
 public record ConfirmOrderCommand(
@@ -611,100 +611,100 @@ public final class ConfirmOrderUseCase {
 }
 ```
 
-Đây là phác thảo kiến trúc, không phải implementation hoàn chỉnh của idempotency hoặc optimistic locking. Trong hệ thống thực tế:
+This is an architectural sketch, not a production-complete implementation of idempotency or optimistic locking. In a real system:
 
-- Việc claim idempotency key phải chống được hai request đồng thời.
-- Key cần được scope theo use case và actor/tenant; fingerprint phải khớp với command gốc.
-- Claim phải dùng unique constraint hoặc cơ chế atomic tương đương trong cùng transaction; cùng key nhưng fingerprint khác phải bị từ chối. Các kết quả terminal sau khi claim, kể cả Rejected hoặc Conflict, cần được lưu để lần gửi lại không mắc ở trạng thái đang xử lý.
-- Kết quả và trạng thái idempotency cần được lưu nhất quán.
-- Version thực tế sau khi lưu nên được lấy từ Aggregate/Repository hoặc cơ chế concurrency, không nên giả định luôn tăng đúng một nếu persistence có quy ước khác.
-- Domain Event và Outbox cần được ghi cùng transaction nếu use case phát sự kiện.
-- Lỗi optimistic locking ở database cần được ánh xạ thành Conflict.
-- Việc không tiết lộ sự tồn tại của đơn cho actor không có quyền có thể yêu cầu trả cùng một kết quả NotFound theo chính sách bảo mật.
+- Claiming the idempotency key must protect against two concurrent requests.
+- Keys must be scoped by use case and actor/tenant; the fingerprint must match the original command.
+- Claiming must use a unique constraint or equivalent atomic mechanism within the same transaction; reusing a key with a different fingerprint must be rejected. Terminal outcomes after claiming, including `Rejected` or `Conflict`, must be stored so retries do not get stuck in an in-progress state.
+- Outcomes and idempotency state must be persisted consistently.
+- The actual post-save version should be retrieved from the Aggregate/Repository or concurrency mechanism rather than assuming it always increments by one if persistence uses a different convention.
+- Domain Events and Outbox records must be written in the same transaction if the use case emits events.
+- Database optimistic locking errors must be mapped to `Conflict`.
+- Hiding the existence of an order from unauthorized actors may require returning the same `NotFound` result per security policy.
 
-Ví dụ thể hiện cách phân chia trách nhiệm: command mang ý định, use case điều phối, Aggregate bảo vệ quy tắc, Repository lưu, kết quả trả thông tin ổn định cho caller.
+The example illustrates how responsibilities are separated: the command carries intent, the use case coordinates, the Aggregate protects rules, the Repository persists, and the result returns stable information to the caller.
 
-## 13. Kiểm thử hợp đồng và ranh giới use case
+## 13. Testing Use Case Contracts and Boundaries
 
-Kiểm thử nên bao phủ cả đầu vào hợp lệ, đầu vào sai, kết quả nghiệp vụ và lỗi ở ranh giới.
+Tests should cover valid inputs, invalid inputs, business outcomes, and boundary failures.
 
-### Kiểm thử input contract
+### Testing the Input Contract
 
-- Thiếu orderId hoặc định dạng ID không hợp lệ.
-- expectedVersion âm hoặc không phù hợp với hợp đồng.
-- idempotencyKey thiếu khi use case yêu cầu.
-- Actor identity được lấy từ security context thay vì body do client tự khai.
-- Trường không được phép như status hoặc total bị từ chối hoặc bỏ qua theo hợp đồng.
+- Missing `orderId` or invalid ID format.
+- Negative `expectedVersion` or mismatch with contract rules.
+- Missing `idempotencyKey` when required by the use case.
+- Actor identity obtained from security context rather than a client-supplied body field.
+- Disallowed fields such as `status` or `total` rejected or ignored per contract.
 
-### Kiểm thử kết quả use case
+### Testing Use Case Outcomes
 
-- Order hợp lệ được xác nhận và trả đúng ID, status, timestamp, version.
-- Order không tồn tại trả NotFound.
-- Actor không có quyền trả Forbidden theo chính sách.
-- Order không thỏa bất biến trả Rejected.
-- Version cũ trả Conflict.
-- Lỗi database không bị chuyển thành một kết quả nghiệp vụ giả.
+- Valid order is confirmed and returns the expected ID, status, timestamp, and version.
+- Missing order returns `NotFound`.
+- Unauthorized actor returns `Forbidden` per policy.
+- Order violating invariants returns `Rejected`.
+- Stale version returns `Conflict`.
+- Database errors are not converted into fake business outcomes.
 
-### Kiểm thử ranh giới và tác động
+### Testing Boundaries and Side Effects
 
-- Aggregate được tải và lưu trong transaction phù hợp.
-- Outbox record được ghi cùng transaction với thay đổi Aggregate.
-- Transaction rollback không để lại kết quả idempotency thành công.
-- Gửi lại cùng idempotency key trả kết quả cũ và không lặp tác động.
-- Hai command đồng thời không phá vỡ bất biến.
-- API response không làm lộ Entity, ORM type hoặc field nội bộ.
-- Use case có thể được gọi từ adapter khác mà không sao chép quy tắc miền.
+- Aggregate is loaded and saved within an appropriate transaction.
+- Outbox record is written in the same transaction as the Aggregate change.
+- Transaction rollback leaves no successful idempotency result behind.
+- Resending the same idempotency key returns the previous result without repeating side effects.
+- Two concurrent commands do not break invariants.
+- API responses do not expose Entities, ORM types, or internal fields.
+- The use case can be invoked from another adapter without duplicating domain rules.
 
-Một số kiểm thử cần database thật hoặc test container để xác nhận transaction, unique constraint và optimistic locking. Mock chỉ xác nhận tương tác ở mức code, không chứng minh semantics của persistence.
+Some tests require a real database or test container to verify transactions, unique constraints, and optimistic locking. Mocks only verify code-level interactions, not persistence semantics.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Dùng Entity làm request DTO:** client có thể gửi các field nội bộ và vô tình điều khiển trạng thái miền.
-- **Dùng một UpdateRequest cho mọi hành động:** ý định nghiệp vụ và điều kiện của từng use case bị che khuất.
-- **Tin actorId hoặc role từ request body:** caller có thể giả mạo danh tính.
-- **Để client quyết định giá hoặc trạng thái:** dữ liệu thuộc thẩm quyền của miền bị thay đổi từ bên ngoài.
-- **Chỉ validation trong controller:** các caller khác có thể bỏ qua bất biến.
-- **Đưa mọi lỗi thành exception:** kết quả nghiệp vụ bình thường bị trộn với lỗi kỹ thuật.
-- **Trả thẳng Aggregate hoặc JPA Entity:** API bị ràng buộc với mô hình nội bộ và có thể tải dữ liệu ngoài ý muốn.
-- **Trả “thành công” khi mới enqueue:** caller hiểu nhầm công việc đã hoàn tất.
-- **Giữ transaction mở khi gọi API ngoài:** lock kéo dài và rollback không thể đảo ngược tác động ngoài.
-- **Không kiểm soát request gửi lại:** tạo đơn, thu tiền hoặc gửi thông báo nhiều lần.
-- **Retry command cũ sau conflict mà không đánh giá lại:** hành vi có thể không còn hợp lệ với trạng thái mới.
-- **Đồng nhất use case boundary với Aggregate boundary:** một use case có thể điều phối nhiều Aggregate, mỗi Aggregate vẫn giữ bất biến riêng.
+- **Using an Entity as a request DTO:** clients can send internal fields and unintentionally control domain state.
+- **Using a single UpdateRequest for every action:** obscures business intent and per-use-case preconditions.
+- **Trusting actorId or role from the request body:** callers can spoof identity.
+- **Letting clients decide price or status:** authoritative domain data is altered externally.
+- **Validating only in the controller:** other callers can bypass invariants.
+- **Turning every failure into an exception:** normal business outcomes are mixed with technical errors.
+- **Returning Aggregates or JPA Entities directly:** couples the API to internal models and risks unintended lazy data loading.
+- **Returning "success" when merely enqueued:** callers mistakenly believe the work is complete.
+- **Keeping a transaction open while calling external APIs:** prolongs locks, and rollback cannot undo external side effects.
+- **Not controlling retried requests:** creates duplicate orders, payments, or notifications.
+- **Retrying stale commands after a conflict without re-evaluation:** behavior may no longer be valid under the new state.
+- **Equating use case boundary with Aggregate boundary:** a single use case can coordinate multiple Aggregates while each Aggregate preserves its own invariants.
 
-## 15. Quy trình thiết kế một use case
+## 15. Workflow for Designing a Use Case
 
-Khi bắt đầu một use case mới, có thể thực hiện theo thứ tự:
+When starting a new use case, you can follow this sequence:
 
-1. **Mô tả mục tiêu.** Viết một câu nêu actor muốn đạt điều gì.
-2. **Liệt kê luồng và kết quả.** Ghi luồng thành công, nhánh từ chối, lỗi và điều kiện trước.
-3. **Thiết kế input contract.** Chỉ nhận dữ liệu cần cho ý định; tách actor identity và metadata.
-4. **Phân lớp validation.** Đặt kiểm tra cấu trúc ở adapter, quyền/điều phối ở application và bất biến ở domain.
-5. **Thiết kế output contract.** Trả dữ liệu caller cần và các kết quả nghiệp vụ có thể dự đoán.
-6. **Xác định Aggregate tham gia.** Làm rõ Root nào bảo vệ quy tắc và thao tác nào cần thay đổi.
-7. **Xác định transaction boundary.** Chọn các thay đổi cần nguyên tử; dùng Outbox cho publish nhất quán.
-8. **Đánh giá đồng thời và idempotency.** Thêm version hoặc key khi có nguy cơ cập nhật xung đột hay gửi lặp.
-9. **Chọn giao tiếp đồng bộ/bất đồng bộ.** Phân biệt hoàn tất với tiếp nhận xử lý.
-10. **Viết kiểm thử theo kết quả.** Bao phủ happy path, alternate flow, concurrency và failure.
-11. **Review hợp đồng.** Bảo đảm adapter không làm lộ mô hình miền hoặc dữ liệu nội bộ.
+1. **Describe the goal.** Write one sentence stating what the actor wants to achieve.
+2. **List flows and outcomes.** Document the happy path, rejection branches, errors, and preconditions.
+3. **Design the input contract.** Accept only data needed for the intent; separate actor identity and metadata.
+4. **Layer validation.** Place structural checks at the adapter, permissions/orchestration in application, and invariants in domain.
+5. **Design the output contract.** Return data the caller needs and predictable business outcomes.
+6. **Identify participating Aggregates.** Clarify which Roots protect rules and which operations mutate state.
+7. **Define the transaction boundary.** Select changes that must be atomic; use an Outbox for consistent publishing.
+8. **Assess concurrency and idempotency.** Add versions or keys when there is risk of conflicting updates or duplicate submissions.
+9. **Choose synchronous/asynchronous communication.** Distinguish completion from acceptance for processing.
+10. **Write tests by outcome.** Cover happy paths, alternate flows, concurrency, and failures.
+11. **Review the contract.** Ensure adapters do not leak domain models or internal data.
 
-Checklist review:
+Review checklist:
 
-- [ ] Tên use case diễn đạt rõ một ý định nghiệp vụ?
-- [ ] Input contract chỉ chứa dữ liệu cần thiết?
-- [ ] Actor identity đến từ nguồn xác thực đáng tin cậy?
-- [ ] Client không tự quyết định giá, trạng thái hoặc quyền sở hữu?
-- [ ] Validation được đặt ở đúng lớp?
-- [ ] Output contract không để lộ Aggregate hoặc persistence model?
-- [ ] Kết quả nghiệp vụ và lỗi kỹ thuật được phân biệt?
-- [ ] Ranh giới transaction và Aggregate được xác định?
-- [ ] Tác động ngoài được điều phối sau commit hoặc qua workflow phù hợp?
-- [ ] Có chính sách expectedVersion và idempotency khi cần?
-- [ ] Response phân biệt xử lý hoàn tất với mới được tiếp nhận?
-- [ ] Có kiểm thử các nhánh lỗi, retry và cạnh tranh đồng thời?
+- [ ] Does the use case name clearly express a business intent?
+- [ ] Does the input contract contain only necessary data?
+- [ ] Does actor identity come from a trusted authentication source?
+- [ ] Are clients prevented from deciding price, status, or ownership?
+- [ ] Is validation placed at the right layers?
+- [ ] Does the output contract avoid exposing Aggregates or persistence models?
+- [ ] Are business outcomes and technical failures distinguished?
+- [ ] Are transaction and Aggregate boundaries defined?
+- [ ] Are external side effects coordinated after commit or via an appropriate workflow?
+- [ ] Are `expectedVersion` and idempotency policies applied when needed?
+- [ ] Do responses distinguish completed processing from accepted-for-processing?
+- [ ] Do tests cover error branches, retries, and concurrent contention?
 
-## Kết luận
+## Conclusion
 
-Một use case có hợp đồng rõ ràng khi đầu vào thể hiện đúng ý định, kết quả phản ánh đúng điều đã xảy ra và ranh giới xác định trách nhiệm của application layer, Aggregate và các hệ thống bên ngoài. Input contract không nên cho client quyền sửa tùy ý trạng thái miền; output contract không nên để lộ cấu trúc nội bộ; validation cần được đặt ở đúng lớp để mọi caller đều tuân thủ quy tắc.
+A use case has a clear contract when its inputs accurately express intent, its outcomes accurately reflect what occurred, and its boundaries define the responsibilities of the application layer, Aggregates, and external systems. Input contracts should not grant clients arbitrary control over domain state; output contracts should not expose internal structures; validation must be placed in the right layers so all callers obey business rules.
 
-Hãy thiết kế use case quanh mục tiêu nghiệp vụ, điều phối thay đổi qua Aggregate Root, trả kết quả ổn định và xác định transaction, concurrency, idempotency theo rủi ro thực tế. Khi đó, REST API, message handler hay giao diện khác có thể dùng chung hành vi ứng dụng mà không sao chép quy tắc hoặc làm mờ ranh giới miền.
+Design use cases around business goals, coordinate state changes through Aggregate Roots, return stable results, and determine transaction, concurrency, and idempotency policies based on real risks. When done well, REST APIs, message handlers, and other interfaces can share application behavior without duplicating rules or blurring domain boundaries.

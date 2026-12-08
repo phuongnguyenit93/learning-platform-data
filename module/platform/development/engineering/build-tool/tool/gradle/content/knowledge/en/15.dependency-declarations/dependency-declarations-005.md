@@ -1,30 +1,30 @@
-# annotationProcessor và testAnnotationProcessor trong Gradle: tách processor path cho main và test
+# annotationProcessor and testAnnotationProcessor in Gradle: Separating Processor Paths for Main and Test
 
-## 1. Bài toán và mục tiêu học tập
+## 1. Problem Statement and Learning Objectives
 
-Trong một dự án Java, các annotation như **@GenerateMarker**, **@Mapper**, **@AutoService** hoặc annotation của Lombok có thể được một **annotation processor** xử lý ngay trong quá trình biên dịch để sinh source code, kiểm tra quy tắc hoặc tạo metadata. Người mới thường thêm thư viện chứa processor vào **implementation** rồi thắc mắc tại sao lớp generated không tồn tại, hoặc thấy main compile được nhưng **compileTestJava** thất bại.
+In a Java project, annotations such as **@GenerateMarker**, **@Mapper**, **@AutoService**, or Lombok annotations can be processed by an **annotation processor** during compilation to generate source code, validate rules, or create metadata. Beginners often add the library containing the processor to **implementation** and wonder why the generated class does not exist, or notice that main compiles while **compileTestJava** fails.
 
-Nguyên nhân chủ yếu là Gradle phân biệt **thư viện cần nhìn thấy để biên dịch source** với **công cụ chạy bên trong Java compiler để xử lý annotation**. Hai source set mặc định **main** và **test** còn có **processor path** riêng.
+The primary reason is that Gradle distinguishes **libraries needed visibly to compile sources** from **tools running inside the Java compiler to process annotations**. The two default source sets **main** and **test** also have separate **processor paths**.
 
-Bài học thuộc nhóm **Khai báo dependency** và tập trung trực tiếp vào hai configuration do Java plugin cung cấp:
+This lesson belongs to the **Dependency Declarations** group and focuses directly on two configurations provided by the Java plugin:
 
-- **annotationProcessor**: khai báo annotation processor phục vụ biên dịch source set **main**, thường là task **compileJava**.
-- **testAnnotationProcessor**: khai báo annotation processor phục vụ biên dịch source set **test**, thường là task **compileTestJava**.
+- **annotationProcessor**: declares annotation processors for compiling the **main** source set, typically the **compileJava** task.
+- **testAnnotationProcessor**: declares annotation processors for compiling the **test** source set, typically the **compileTestJava** task.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích annotation processing theo JSR 269, các vòng xử lý của javac và việc sinh source bằng **Filer**.
-2. Phân biệt **annotationProcessor/testAnnotationProcessor**, **compileOnly/testCompileOnly**, **implementation/testImplementation** và runtime classpath.
-3. Thiết lập processor cho source **main**, source **test** hoặc cả hai, tránh nhầm việc main compile được có nghĩa test tự kế thừa processor.
-4. Tạo processor Java 17 có service registration, nối qua Gradle multi-project và chạy ví dụ sinh class riêng cho main/test.
-5. Sử dụng Gradle Wrapper để xem dependency, processor path, generated sources và log lỗi compiler.
-6. Hiểu các vấn đề hiệu năng, incremental compilation, IDE, an toàn chuỗi cung ứng và giới hạn với Kotlin/Android.
+1. Explain JSR 269 annotation processing, javac processing rounds, and source generation using **Filer**.
+2. Distinguish **annotationProcessor/testAnnotationProcessor**, **compileOnly/testCompileOnly**, **implementation/testImplementation**, and the runtime classpath.
+3. Configure processors for **main** sources, **test** sources, or both, avoiding the misconception that compiling main means tests automatically inherit processors.
+4. Build a Java 17 processor with service registration, wire it via a Gradle multi-project build, and run an example generating separate classes for main and test.
+5. Use the Gradle Wrapper to inspect dependencies, processor paths, generated sources, and compiler error logs.
+6. Understand performance, incremental compilation, IDE behavior, supply-chain security, and limitations with Kotlin/Android.
 
-## 2. Annotation processor là gì?
+## 2. What Is an Annotation Processor?
 
-### 2.1. Annotation không tự sinh code
+### 2.1. Annotations Do Not Generate Code on Their Own
 
-Annotation trong Java là metadata gắn với class, method, field, constructor hoặc vị trí khác. Ví dụ:
+An annotation in Java is metadata attached to a class, method, field, constructor, or other element. For example:
 
 ~~~java
 package demo.app;
@@ -36,51 +36,51 @@ public class ProductionExample {
 }
 ~~~
 
-Nếu chỉ định nghĩa annotation **@GenerateMarker** mà không có processor, Java compiler vẫn có thể biên dịch class trên nhưng **không tự sinh thêm class**. Annotation không phải macro hay một chỉ thị mặc định bắt javac tạo code.
+If you only define the **@GenerateMarker** annotation without a processor, the Java compiler can still compile the class above, yet **will not automatically generate additional classes**. An annotation is neither a macro nor a built-in directive forcing javac to generate code.
 
-Một annotation processor là một class triển khai **javax.annotation.processing.Processor**, thông thường kế thừa **AbstractProcessor**, được javac gọi trong lúc biên dịch để đọc phần tử annotated. Processor có thể:
+An annotation processor is a class implementing **javax.annotation.processing.Processor**, commonly extending **AbstractProcessor**, invoked by javac during compilation to inspect annotated elements. A processor can:
 
-- Sinh file Java mới bằng **Filer.createSourceFile(...)**.
-- Sinh tài nguyên phụ trợ bằng **Filer.createResource(...)**.
-- Báo lỗi hoặc cảnh báo qua **Messager** và **Diagnostic.Kind**.
-- Kiểm tra type, method, annotation và các element từ mô hình **javax.lang.model**.
-- Tạo mapper, adapter, builder, registry, metadata... theo quy tắc đã lập trình.
+- Generate new Java files using **Filer.createSourceFile(...)**.
+- Generate auxiliary resources using **Filer.createResource(...)**.
+- Report errors or warnings via **Messager** and **Diagnostic.Kind**.
+- Inspect types, methods, annotations, and elements from the **javax.lang.model** API.
+- Generate mappers, adapters, builders, registries, metadata, and more according to programmed rules.
 
-Processor chạy ở **compile time**, không phải khi chương trình Java main() đang chạy. Kết quả có thể là source Java được javac biên dịch tiếp trong những round sau hoặc một file resource có thể đóng gói vào artifact.
+Processors run at **compile time**, not while the Java main() program is executing. Their output can be Java source code compiled by javac in subsequent rounds or a resource file packaged into an artifact.
 
-### 2.2. Sơ đồ một lần biên dịch có processing
+### 2.2. Diagram of a Compilation with Processing
 
 ~~~text
-Java source main, ví dụ ProductionExample.java
+Main Java source, e.g. ProductionExample.java
                 |
                 v
           task :app:compileJava
                 |
                 +---- compileClasspath
-                |       annotation API và các type cần tham chiếu
+                |       annotation APIs and referenced types
                 |
                 +---- annotationProcessorPath
-                |       processor class + dependencies của processor
+                |       processor classes + processor dependencies
                 |
                 v
-          javac chạy rounds xử lý annotation
+          javac runs annotation processing rounds
                 |
-                +---- tìm processor đã đăng ký
-                +---- gọi process(...)
-                +---- Filer sinh ProductionExampleGenerated.java
+                +---- discovers registered processors
+                +---- calls process(...)
+                +---- Filer generates ProductionExampleGenerated.java
                 |
                 v
-          javac biên dịch source gốc và source generated
+          javac compiles original and generated sources
                 |
                 v
           build/classes/java/main
 ~~~
 
-Với source test, dòng tương ứng là **:app:compileTestJava**, **testCompileClasspath**, **testAnnotationProcessor** và output test classes. **Không nhầm** source set test với task **test**: annotation processing xảy ra khi **biên dịch test source**, còn task **test** dùng các class đã biên dịch để chạy unit test.
+For test sources, the corresponding flow uses **:app:compileTestJava**, **testCompileClasspath**, **testAnnotationProcessor**, and test class outputs. **Do not confuse** the test source set with the **test** task: annotation processing happens when **compiling test sources**, whereas the **test** task uses the already compiled classes to execute unit tests.
 
-### 2.3. Annotation retention và thời điểm processor nhìn thấy dữ liệu
+### 2.3. Annotation Retention and When Processors See Data
 
-Một annotation dành riêng cho compile time thường được định nghĩa với:
+An annotation meant solely for compile time is usually defined with:
 
 ~~~java
 package demo.annotations;
@@ -96,15 +96,15 @@ public @interface GenerateMarker {
 }
 ~~~
 
-**RetentionPolicy.SOURCE** có nghĩa annotation chỉ tồn tại trong source, không cần được giữ lại trong class file hoặc runtime. Annotation processor vẫn nhìn thấy nó trong quá trình javac xử lý source.
+**RetentionPolicy.SOURCE** means the annotation exists only in source code and does not need to be retained in class files or at runtime. Annotation processors still see it while javac processes the source.
 
-Không phải mọi annotation processor đều tạo source. Một processor có thể chỉ xác thực quy tắc và báo lỗi compile; nhiều processor cần các annotation riêng nằm trong một artifact độc lập với artifact triển khai processor.
+Not every annotation processor generates source code. A processor might solely validate rules and emit compile errors; many processors keep their annotations in an artifact separate from the processor implementation artifact.
 
-## 3. Hai configuration cốt lõi của Gradle
+## 3. Gradle's Two Core Configurations
 
-### 3.1. annotationProcessor dành cho source set main
+### 3.1. annotationProcessor for the main Source Set
 
-Khi plugin **java**, **java-library** hoặc **application** được áp dụng, Gradle tạo các source set và configuration phù hợp. Ví dụ:
+When the **java**, **java-library**, or **application** plugin is applied, Gradle creates the corresponding source sets and configurations. For example:
 
 ~~~groovy
 plugins {
@@ -117,13 +117,13 @@ dependencies {
 }
 ~~~
 
-Đây là **ví dụ về cặp cấu hình** cho một processor thông dụng. Chọn version thực sự tương thích với JDK và dự án; không coi một version trong bài là khuyến nghị mới nhất. Với nhiều processor giống Lombok, cùng artifact chứa cả annotation API lẫn processor implementation nên cần khai báo ở **hai vai trò riêng**.
+This is a **configuration-pair example** for a common processor. Choose a version genuinely compatible with your JDK and project; do not treat a version in this article as the latest recommendation. For many processors like Lombok, the same artifact contains both the annotation API and the processor implementation, so it must be declared in **two separate roles**.
 
-**annotationProcessor** được Java plugin dùng cho **annotation processor path** của compile task tương ứng **main**, thay vì trộn processor vào application runtime. Processor artifact không vì thế tự trở thành thư viện của chương trình được chạy hoặc đóng gói vào JAR của ứng dụng.
+**annotationProcessor** is used by the Java plugin for the **annotation processor path** of the **main** compile task, instead of mixing the processor into application runtime. Consequently, the processor artifact does not become a runtime library of the program or get packaged into the application JAR.
 
-### 3.2. testAnnotationProcessor dành cho source set test
+### 3.2. testAnnotationProcessor for the test Source Set
 
-Để processor xử lý những file trong **src/test/java**, cần khai báo:
+To have a processor handle files under **src/test/java**, declare:
 
 ~~~groovy
 dependencies {
@@ -132,7 +132,7 @@ dependencies {
 }
 ~~~
 
-Cùng một processor có thể được yêu cầu cho cả main và test:
+The same processor may be required for both main and test:
 
 ~~~groovy
 dependencies {
@@ -144,28 +144,28 @@ dependencies {
 }
 ~~~
 
-**Không tự suy ra rằng khai báo annotationProcessor cho main làm testAnnotationProcessor được cấu hình theo.** Mỗi source set có processor path riêng. Các dependency test có quy tắc kế thừa classpath riêng, nhưng Gradle không vì vậy tự chuyển tất cả processor main thành processor test.
+**Do not assume declaring annotationProcessor for main automatically configures testAnnotationProcessor.** Each source set has its own processor path. Test dependencies follow their own classpath inheritance rules, yet Gradle does not automatically turn all main processors into test processors.
 
-### 3.3. Bảng phân biệt các vai trò dependency
+### 3.3. Table Distinguishing Dependency Roles
 
-| Configuration | Cung cấp cho đâu? | Dùng khi nào? |
+| Configuration | Provided To? | When Used? |
 | --- | --- | --- |
-| **implementation** | Source compilation và runtime của module theo Java plugin | Library mà ứng dụng dùng khi chạy |
-| **compileOnly** | Compile classpath của main, không đưa vào runtime | Annotation API chỉ cần khi biên dịch, API do môi trường cung cấp |
-| **runtimeOnly** | Runtime classpath | Driver hoặc module chỉ cần khi chạy |
-| **annotationProcessor** | Annotation processor path của main | Processor chạy khi **compileJava** |
-| **testImplementation** | Compile/runtime dependency cho source set test | JUnit, AssertJ hoặc helper dùng khi chạy test |
-| **testCompileOnly** | Chỉ compile classpath của test | Annotation API chỉ dùng trong src/test/java |
-| **testRuntimeOnly** | Runtime của test | JUnit Platform Launcher hoặc test implementation runtime |
-| **testAnnotationProcessor** | Annotation processor path của test | Processor chạy khi **compileTestJava** |
+| **implementation** | Module source compilation and runtime per Java plugin | Libraries the application uses when running |
+| **compileOnly** | Main compile classpath, not added to runtime | Compile-time-only annotation APIs, environment-provided APIs |
+| **runtimeOnly** | Runtime classpath | Drivers or modules needed only at execution time |
+| **annotationProcessor** | Main annotation processor path | Processors run during **compileJava** |
+| **testImplementation** | Compile/runtime dependencies for the test source set | JUnit, AssertJ, or helpers used when running tests |
+| **testCompileOnly** | Test compile classpath only | Annotation APIs used only in src/test/java |
+| **testRuntimeOnly** | Test runtime | JUnit Platform Launcher or test runtime implementations |
+| **testAnnotationProcessor** | Test annotation processor path | Processors run during **compileTestJava** |
 
-**compileOnly** khác **annotationProcessor**: cái đầu cho source code nhìn thấy **annotation type**; cái sau cho javac thực thi **processor implementation**. Nếu một artifact chứa cả hai thì khai báo cùng tọa độ ở hai configuration. Nếu annotation API và processor được xuất bản thành hai artifact khác nhau, khai báo đúng từng artifact.
+**compileOnly** differs from **annotationProcessor**: the former lets source code see the **annotation type**; the latter lets javac execute the **processor implementation**. If one artifact holds both, declare the same coordinates in both configurations. If the annotation API and processor are published as separate artifacts, declare each artifact in its respective place.
 
-Không dùng **testImplementation** để thay một cách tùy ý cho **testAnnotationProcessor**; test source có thể compile được annotation type nhưng processor vẫn không chạy.
+Do not arbitrarily substitute **testImplementation** for **testAnnotationProcessor**; test sources might compile the annotation type, yet the processor will still not run.
 
-### 3.4. Vai trò của testImplementation
+### 3.4. Role of testImplementation
 
-Nếu ứng dụng test dùng JUnit 5, dependency:
+If a test suite uses JUnit 5, the dependency:
 
 ~~~groovy
 dependencies {
@@ -173,18 +173,18 @@ dependencies {
 }
 ~~~
 
-là **thư viện phục vụ test**, không phải annotation processor path. Annotation **@Test** là metadata được JUnit phát hiện khi chạy test; nó không có nghĩa JUnit Jupiter phải đặt trong **testAnnotationProcessor**.
+is a **testing library**, not an annotation processor path. The **@Test** annotation is metadata discovered by JUnit when executing tests; it does not mean JUnit Jupiter belongs in **testAnnotationProcessor**.
 
-Hai khái niệm độc lập:
+Two independent concepts:
 
-- **JUnit**: framework thực thi kiểm thử Java, thường dùng testImplementation và test runtime launcher.
-- **JSR 269 annotation processor**: công cụ javac gọi khi biên dịch và nằm trên annotation processor path.
+- **JUnit**: Java test execution framework, typically using testImplementation and a test runtime launcher.
+- **JSR 269 annotation processor**: tool invoked by javac at compile time and placed on the annotation processor path.
 
-Trong ví dụ chạy được ở mục 7, ta **không yêu cầu tải JUnit** để tránh nhiễu giữa tác vụ kiểm thử và annotation processing. Ta chạy một class trong test source set bằng **JavaExec** để xác minh class được sinh ra.
+In the runnable example in section 7, we **do not require downloading JUnit** so as to avoid mixing test runner concerns with annotation processing. Instead, we execute a class in the test source set using **JavaExec** to verify the generated class.
 
-## 4. Processor path khác compile classpath và runtime classpath
+## 4. Processor Path Differs from Compile Classpath and Runtime Classpath
 
-### 4.1. Ba classpath có mục đích khác nhau
+### 4.1. Three Classpaths with Distinct Purposes
 
 ~~~text
              src/main/java
@@ -205,12 +205,12 @@ Trong ví dụ chạy được ở mục 7, ta **không yêu cầu tải JUnit**
                  |
                  v
            runtimeClasspath
-           (không tự bao gồm processor)
+           (does not automatically include processors)
 ~~~
 
-**options.annotationProcessorPath** của task **JavaCompile** là file collection chứa processor path. Với Java plugin, source set có **annotationProcessorPath** và mặc định trỏ vào configuration annotation processor tương ứng.
+**options.annotationProcessorPath** on the **JavaCompile** task is the file collection holding the processor path. With the Java plugin, a source set has an **annotationProcessorPath** that defaults to the corresponding annotation processor configuration.
 
-Ví dụ để quan sát cấu hình với task do Java plugin cung cấp:
+Example to observe configuration on a task provided by the Java plugin:
 
 ~~~groovy
 tasks.named('compileJava', JavaCompile) {
@@ -221,11 +221,11 @@ tasks.named('compileJava', JavaCompile) {
 }
 ~~~
 
-Đây là **đoạn quan sát mang tính chẩn đoán**, cần đặt trong project đã áp dụng Java plugin; không phải ví dụ độc lập. Tránh in toàn bộ đường dẫn/metadata dependency vào log CI công khai nếu hệ thống dùng repository riêng. Trong thực tế nên kiểm tra compile logs/đường dẫn generated sources và báo cáo cấu hình, thay vì thêm nhiều println vào task build.
+This is a **diagnostic observation snippet**, meant to be placed in a project that already applies the Java plugin; it is not a standalone example. Avoid printing full paths or dependency metadata to public CI logs when using private repositories. In practice, inspect compile logs, generated-source paths, and configuration reports rather than adding println statements to build tasks.
 
-### 4.2. Vì sao implementation không phải nơi đặt processor?
+### 4.2. Why implementation Is Not the Place for a Processor
 
-Nếu một processor JAR chỉ được khai báo trong **implementation**:
+If a processor JAR is declared only in **implementation**:
 
 ~~~groovy
 dependencies {
@@ -233,15 +233,15 @@ dependencies {
 }
 ~~~
 
-JAR đó có thể xuất hiện trong application compile/runtime classpath nhưng **không đồng nghĩa Gradle cấu hình nó trên processor path**. Bạn có thể gặp:
+that JAR may appear on the application's compile/runtime classpaths, yet **it does not cause Gradle to put it on the processor path**. You may encounter:
 
 ~~~text
 cannot find symbol: class ProductionExampleGenerated
 ~~~
 
-vì processor không được compiler phát hiện/chạy. Ngoài ra, vô tình đưa processor và thư viện phụ thuộc của nó vào artifact runtime thường không cần thiết, làm classpath phình to và ảnh hưởng compile avoidance.
+because the compiler never discovers or runs the processor. Moreover, accidentally placing the processor and its dependencies onto the runtime artifact is usually unnecessary, bloating the classpath and harming compile avoidance.
 
-Khi muốn chạy processor cho main, dùng:
+To run the processor for main, use:
 
 ~~~groovy
 dependencies {
@@ -249,7 +249,7 @@ dependencies {
 }
 ~~~
 
-Khi muốn nó chạy cho test, dùng:
+To run it for test, use:
 
 ~~~groovy
 dependencies {
@@ -257,11 +257,11 @@ dependencies {
 }
 ~~~
 
-Đường dẫn **:processor** là project path Gradle đã được include trong settings. Đó là một project dependency trỏ tới artifact chứa processor, **không phải task tên processor**.
+The path **:processor** is a Gradle project path already included in settings. It is a project dependency pointing to the artifact containing the processor, **not a task named processor**.
 
-### 4.3. Vì sao compileOnly một mình cũng chưa đủ?
+### 4.3. Why compileOnly Alone Is Insufficient
 
-Nếu chỉ có:
+If you only have:
 
 ~~~groovy
 dependencies {
@@ -269,9 +269,9 @@ dependencies {
 }
 ~~~
 
-javac nhìn thấy **@GenerateMarker**, nhưng không có processor implementation trên annotation processor path nên nó không tự sinh **ProductionExampleGenerated**. Source code có thể tham chiếu annotation hợp lệ nhưng compilation của code tham chiếu generated class sẽ thất bại.
+javac sees **@GenerateMarker**, yet has no processor implementation on the annotation processor path, so it does not generate **ProductionExampleGenerated**. Source code can reference the annotation validly, yet compiling code that references the generated class will fail.
 
-Với hai artifact riêng:
+With two separate artifacts:
 
 ~~~groovy
 dependencies {
@@ -280,85 +280,85 @@ dependencies {
 }
 ~~~
 
-đây mới là hai nửa cần thiết. Nếu processor tham chiếu annotation API bằng class **GenerateMarker.class**, artifact annotations cũng phải sẵn có khi processor chạy, thông thường qua transitive runtime dependency của artifact processor.
+these are the two required halves. If the processor references the annotation API via the class **GenerateMarker.class**, the annotations artifact must also be available when the processor executes, typically through the processor artifact's transitive runtime dependencies.
 
-### 4.4. Khi nào annotation API cần có ở runtime?
+### 4.4. When Does the Annotation API Need to Be Present at Runtime?
 
-**RetentionPolicy.SOURCE** không cần annotation type ở runtime, nên **compileOnly** thường hợp lý. Nhưng không được áp quy tắc đó cho mọi annotation:
+**RetentionPolicy.SOURCE** does not require the annotation type at runtime, so **compileOnly** is usually appropriate. However, do not apply that rule blindly to every annotation:
 
-- Nếu thư viện runtime dùng reflection để đọc annotation có **RetentionPolicy.RUNTIME**, annotation type có thể cần trên runtime classpath.
-- Nếu generated code tham chiếu một API runtime riêng, API đó phải được khai báo **implementation** hoặc **runtimeOnly** phù hợp.
-- Nếu annotation type xuất hiện trong chữ ký public API của một thư viện, cần xem API exposure và **java-library** thay vì mặc định compileOnly.
+- If a runtime library uses reflection to read annotations with **RetentionPolicy.RUNTIME**, the annotation type may be required on the runtime classpath.
+- If generated code references a separate runtime API, that API must be declared in **implementation** or **runtimeOnly** as appropriate.
+- If the annotation type appears in the public API signature of a library, evaluate API exposure and **java-library** instead of defaulting to compileOnly.
 
-Nên xác định **processor chỉ cần để sinh code**, **annotation chỉ cần để compile**, hay **thư viện thật sự cần khi chạy**. Một artifact chứa nhiều thành phần không thay thế phân tích này.
+Determine whether **the processor is needed only to generate code**, **the annotation is needed only to compile**, or **the library is genuinely needed at runtime**. A single artifact containing multiple parts does not eliminate the need for this analysis.
 
-## 5. JSR 269: processor được phát hiện và gọi ra sao?
+## 5. JSR 269: How Processors Are Discovered and Invoked
 
-### 5.1. Service registration
+### 5.1. Service Registration
 
-Với processor triển khai class:
+Given a processor class:
 
 ~~~java
 package demo.processor;
 
 public final class GenerateMarkerProcessor
         extends javax.annotation.processing.AbstractProcessor {
-    // Phần triển khai thật được trình bày đầy đủ ở mục 7.
+    // Full implementation is presented in section 7.
 }
 ~~~
 
-Đây chỉ là **đoạn cấu trúc minh họa**, chưa đầy đủ để biên dịch. Để javac tự phát hiện processor qua service loader, JAR có file:
+This is an **illustrative structural snippet**, incomplete for compilation. For javac to discover the processor automatically via service loader, the JAR contains the file:
 
 ~~~text
 META-INF/services/javax.annotation.processing.Processor
 ~~~
 
-Nội dung file là **tên class đủ package** trên một dòng:
+The file content is the **fully qualified class name** on a single line:
 
 ~~~text
 demo.processor.GenerateMarkerProcessor
 ~~~
 
-Trong Gradle Java project, đường dẫn source resources tương ứng thường là:
+In a Gradle Java project, the corresponding source resources path is typically:
 
 ~~~text
 processor/src/main/resources/META-INF/services/javax.annotation.processing.Processor
 ~~~
 
-Khi build artifact của **:processor**, resources được đưa vào JAR. Javac tìm processor qua service file trên processor path. Nếu bạn quên file này, class processor vẫn tồn tại nhưng có thể không được tự động phát hiện.
+When building **:processor**'s artifact, resources are packaged into the JAR. Javac looks up processors via the service file on the processor path. If you forget this file, the processor class still exists yet may not be discovered automatically.
 
-Có thể đăng ký processor bằng cơ chế processor discovery khác hoặc chỉ rõ processor qua tham số **-processor**, nhưng ví dụ này dùng service loader để minh họa cách thư viện processor được đóng gói.
+You can register processors through other discovery mechanisms or specify a processor explicitly with **-processor**, but this example uses the service loader to illustrate how processor libraries are packaged.
 
-### 5.2. Mỗi vòng processing làm gì?
+### 5.2. What Does Each Processing Round Do?
 
-Java compiler có thể gọi processor qua nhiều **round**:
+The Java compiler can invoke processors across multiple **rounds**:
 
-1. Phân tích source, phát hiện các annotation được hỗ trợ.
-2. Gọi **process(annotations, roundEnv)** của processor.
-3. Processor dùng **Filer.createSourceFile** tạo source mới.
-4. Javac tiếp tục round để xử lý source vừa sinh và các annotation mới.
-5. Khi không còn source được sinh và quá trình hoàn thành, round cuối có **roundEnv.processingOver() = true**.
+1. Parses sources and discovers supported annotations.
+2. Calls the processor's **process(annotations, roundEnv)**.
+3. The processor uses **Filer.createSourceFile** to create new sources.
+4. Javac runs another round to process newly generated sources and any new annotations.
+5. When no more sources are generated and processing finishes, the final round has **roundEnv.processingOver() = true**.
 
-**Không tự viết lại cùng một generated file ở mỗi round**, vì Filer có thể báo **FilerException: Attempt to recreate a file for type ...**. Processor cần thiết kế tên generated class duy nhất theo từng element và chỉ sinh khi gặp element cần xử lý.
+**Do not rewrite the same generated file on every round**, because Filer may throw **FilerException: Attempt to recreate a file for type ...**. Processors should derive a unique generated class name per element and generate it only when encountering the element to process.
 
-### 5.3. @SupportedAnnotationTypes và @SupportedSourceVersion
+### 5.3. @SupportedAnnotationTypes and @SupportedSourceVersion
 
-Processor có thể khai báo:
+A processor can declare:
 
 ~~~java
 @SupportedAnnotationTypes("demo.annotations.GenerateMarker")
 @SupportedSourceVersion(SourceVersion.RELEASE_17)
 ~~~
 
-- **SupportedAnnotationTypes** chỉ các loại annotation mà processor nhận xử lý.
-- **SupportedSourceVersion** nói processor hỗ trợ mô hình ngôn ngữ đến phiên bản nào.
-- **SourceVersion.RELEASE_17** phù hợp khi ví dụ biên dịch bằng Java toolchain 17.
+- **SupportedAnnotationTypes** specifies which annotation types the processor handles.
+- **SupportedSourceVersion** indicates up to which language model version the processor supports.
+- **SourceVersion.RELEASE_17** fits when compiling the example with a Java 17 toolchain.
 
-**@SupportedSourceVersion không tự chọn JDK cho Gradle.** Toolchain trong build.gradle mới quyết định Java compiler dùng để compile source. Khi nâng source level cao hơn, cần kiểm tra processor/Gradle/JDK tương thích.
+**@SupportedSourceVersion does not select the JDK for Gradle.** The toolchain in build.gradle determines which Java compiler compiles the sources. When raising the source level, verify processor/Gradle/JDK compatibility.
 
-## 6. Cấu hình tách main và test trong build.gradle
+## 6. Configuring Separate Main and Test in build.gradle
 
-Với plugin **java** hoặc **application**, một mô hình thông thường:
+With the **java** or **application** plugin, a standard pattern is:
 
 ~~~groovy
 plugins {
@@ -366,56 +366,56 @@ plugins {
 }
 
 dependencies {
-    // Annotation API chỉ có khi compile main.
+    // Annotation API available only when compiling main.
     compileOnly project(':annotations')
 
-    // Processor được javac dùng trong compileJava.
+    // Processor run by javac during compileJava.
     annotationProcessor project(':processor')
 
-    // Annotation API khi compile test.
+    // Annotation API when compiling tests.
     testCompileOnly project(':annotations')
 
-    // Processor được javac dùng trong compileTestJava.
+    // Processor run by javac during compileTestJava.
     testAnnotationProcessor project(':processor')
 }
 ~~~
 
-Đoạn trên yêu cầu các project **:annotations** và **:processor** được khai báo trong **settings.gradle**. Nó không tự chạy nếu bạn chép vào một project không có các module đó.
+This snippet requires projects **:annotations** and **:processor** to be declared in **settings.gradle**. It will not run if copied into a project lacking those modules.
 
-### 6.1. Sơ đồ theo source set
+### 6.1. Mapping by Source Set
 
-| Java source set | Source | Task compile thường gặp | Processor dependency |
+| Java Source Set | Sources | Common Compile Task | Processor Dependency |
 | --- | --- | --- | --- |
 | **main** | **src/main/java** | **compileJava** | **annotationProcessor** |
 | **test** | **src/test/java** | **compileTestJava** | **testAnnotationProcessor** |
-| **integrationTest** tự tạo | Ví dụ **src/integrationTest/java** | Task compile tương ứng do plugin/source set tạo | Configuration processor tương ứng với source set, thường **integrationTestAnnotationProcessor** |
-| Source set khác | Thư mục theo cấu hình | JavaCompile task tương ứng | Annotation processor path riêng nếu plugin cung cấp |
+| Custom **integrationTest** | e.g., **src/integrationTest/java** | Corresponding compile task created by plugin/source set | Processor configuration matching the source set, typically **integrationTestAnnotationProcessor** |
+| Other source set | Configured directory | Corresponding JavaCompile task | Separate annotation processor path if provided by plugin |
 
-Đừng mặc định mọi plugin JVM/Android tự dùng đúng tên configuration của Java plugin:
+Do not assume every JVM/Android plugin uses the exact Java plugin configuration names:
 
-- Kotlin JVM thường dùng **kapt** hoặc **KSP** nếu processor/generator hỗ trợ và có plugin tương ứng.
-- Android Gradle Plugin có variant-specific task/configuration và quy tắc riêng, nhất là Kotlin/Java mixed modules.
-- Java Module System có module path và processor path/module path cần xem tài liệu riêng.
+- Kotlin JVM typically uses **kapt** or **KSP** if supported by the processor/generator and the corresponding plugin is applied.
+- Android Gradle Plugin has variant-specific tasks/configurations and distinct rules, especially for mixed Kotlin/Java modules.
+- Java Module System involves module paths and processor paths/module paths that require consulting dedicated documentation.
 
-Bài này áp dụng trực tiếp cho **Gradle Java plugin và javac**.
+This article applies directly to the **Gradle Java plugin and javac**.
 
-### 6.2. Khi nào test không cần testAnnotationProcessor?
+### 6.2. When Does Test Not Need testAnnotationProcessor?
 
-Nếu trong **src/test/java** không có annotation cần xử lý và test source chỉ dùng các class generated từ **main**, bạn có thể **không cần** cấu hình testAnnotationProcessor. Class generated từ main đã được biên dịch và nằm trên output main, thường có trong test compile/runtime classpath.
+If **src/test/java** contains no annotations to process and test sources only use generated classes produced in **main**, you may **not need** to configure testAnnotationProcessor. Generated classes from main are already compiled into main's output and are normally on the test compile and runtime classpaths.
 
-Ngược lại, nếu **test source tự dùng annotation cần sinh class riêng cho test**, phải cấu hình processor trên **testAnnotationProcessor**. Trong ví dụ sắp tới, **ProductionExampleGenerated** được sinh khi compile main, còn **TestExampleGenerated** được sinh khi compile test.
+Conversely, if **test sources themselves use annotations that must generate test-specific classes**, you must configure the processor on **testAnnotationProcessor**. In the upcoming example, **ProductionExampleGenerated** is generated when compiling main, while **TestExampleGenerated** is generated when compiling test.
 
-## 7. Ví dụ Java 17 chạy được: tự viết annotation processor và dùng cho main/test
+## 7. Runnable Java 17 Example: Writing Your Own Annotation Processor for Main and Test
 
-Đây là một ví dụ độc lập, không cần tải thư viện JUnit/Lombok/MapStruct từ bên ngoài. Ta tự tạo:
+This is a self-contained example requiring no external downloads of JUnit, Lombok, or MapStruct. We build:
 
-1. **:annotations** chứa annotation **@GenerateMarker**.
-2. **:processor** chứa processor JSR 269 và service file để javac tự phát hiện.
-3. **:app** chứa Java source main và test, trong đó mỗi source set có annotated class riêng.
+1. **:annotations** containing the **@GenerateMarker** annotation.
+2. **:processor** containing the JSR 269 processor and service file for automatic discovery by javac.
+3. **:app** containing main and test Java sources, each with its own annotated class.
 
-Processor sinh một class mới có hậu tố **Generated** cho từng class được gắn **@GenerateMarker**. Ví dụ **ProductionExample** sinh **ProductionExampleGenerated**; **TestExample** sinh **TestExampleGenerated**.
+The processor generates a new class suffixed with **Generated** for each class annotated with **@GenerateMarker**. For instance, **ProductionExample** produces **ProductionExampleGenerated**; **TestExample** produces **TestExampleGenerated**.
 
-### 7.1. Cấu trúc đầy đủ
+### 7.1. Full Structure
 
 ~~~text
 annotation-processing-lab/
@@ -440,7 +440,7 @@ annotation-processing-lab/
     └── src/test/java/demo/app/TestGeneratedCheck.java
 ~~~
 
-Nếu repo mới chưa có Wrapper, hãy dùng một Gradle CLI đáng tin để chạy **gradle wrapper** ở root một lần, rồi dùng **./gradlew** trên Linux/macOS hoặc **.\gradlew.bat** trên Windows. Cần Gradle version tương thích JDK trên máy, và Java 17 toolchain có sẵn hoặc cấu hình cung cấp JDK phù hợp.
+If a fresh repo lacks a Wrapper, use a trusted Gradle CLI to run **gradle wrapper** once at the root, then use **./gradlew** on Linux/macOS or **.\gradlew.bat** on Windows. You need a Gradle version compatible with the local JDK, and a Java 17 toolchain available or toolchain provisioning configured.
 
 ### 7.2. settings.gradle
 
@@ -449,9 +449,9 @@ rootProject.name = 'annotation-processing-lab'
 include ':annotations', ':processor', ':app'
 ~~~
 
-Tất cả project thuộc một build. Không cần tải external dependency nào trong ví dụ, vì chỉ dùng Gradle Java plugins và Java standard library.
+All projects belong to a single build. No external dependencies need to be downloaded in this example, as it uses only Gradle Java plugins and the Java standard library.
 
-### 7.3. build.gradle ở root
+### 7.3. Root build.gradle
 
 ~~~groovy
 plugins {
@@ -459,7 +459,7 @@ plugins {
 }
 ~~~
 
-Root chỉ là project điều phối, không cần áp dụng Java plugin cho mọi subproject.
+The root is just a coordinating project and does not need to apply the Java plugin to every subproject.
 
 ### 7.4. annotations/build.gradle
 
@@ -491,7 +491,7 @@ public @interface GenerateMarker {
 }
 ~~~
 
-Annotation là source-retention, dùng trên type. Module **:annotations** có thể biên dịch thành JAR, để code app compile annotation và để processor nhận dạng annotation class.
+The annotation uses source retention and targets types. The **:annotations** module compiles into a JAR so app code can compile the annotation and the processor can recognize the annotation class.
 
 ### 7.5. processor/build.gradle
 
@@ -511,9 +511,9 @@ dependencies {
 }
 ~~~
 
-**:processor** phụ thuộc **:annotations** vì Java source của processor tham chiếu **GenerateMarker.class**. Dependency **implementation** này phục vụ **biên dịch và chạy chính processor**; nó không có nghĩa app phải dùng **implementation project(':processor')**.
+**:processor** depends on **:annotations** because the processor's Java source references **GenerateMarker.class**. This **implementation** dependency serves **compiling and running the processor itself**; it does not mean app should use **implementation project(':processor')**.
 
-Khi app dùng **annotationProcessor project(':processor')**, Gradle resolve artifact processor cùng các runtime dependencies cần để processor chạy, bao gồm **:annotations** theo metadata từ project dependency.
+When app uses **annotationProcessor project(':processor')**, Gradle resolves the processor artifact together with the runtime dependencies the processor needs to execute, including **:annotations** per the project dependency metadata.
 
 ### 7.6. processor/src/main/java/demo/processor/GenerateMarkerProcessor.java
 
@@ -550,7 +550,7 @@ public final class GenerateMarkerProcessor extends AbstractProcessor {
             if (element.getKind() != ElementKind.CLASS) {
                 processingEnv.getMessager().printMessage(
                         Diagnostic.Kind.ERROR,
-                        "@GenerateMarker chỉ hỗ trợ class",
+                        "@GenerateMarker supports classes only",
                         element);
                 continue;
             }
@@ -585,7 +585,7 @@ public final class GenerateMarkerProcessor extends AbstractProcessor {
             } catch (IOException ex) {
                 processingEnv.getMessager().printMessage(
                         Diagnostic.Kind.ERROR,
-                        "Không thể sinh " + fullName + ": " + ex.getMessage(),
+                        "Unable to generate " + fullName + ": " + ex.getMessage(),
                         element);
             }
         }
@@ -595,35 +595,35 @@ public final class GenerateMarkerProcessor extends AbstractProcessor {
 }
 ~~~
 
-Giải thích những chi tiết quan trọng:
+Key implementation details:
 
-- **AbstractProcessor** đã cung cấp một phần API thông thường của Processor; class khai báo annotation và source version được hỗ trợ.
-- **roundEnv.getElementsAnnotatedWith(GenerateMarker.class)** tìm class được annotate trong round hiện tại.
-- **ElementKind.CLASS** tránh sinh code khi annotation gắn vào loại phần tử không được xử lý bởi logic demo.
-- **createSourceFile(fullName, type)** sinh Java source mới và khai báo **originating element**, hữu ích cho Gradle và công cụ build hiểu nguồn gốc output.
-- **Writer** được đóng bằng try-with-resources, không để file generated ghi dở.
-- Tên class generated lấy từ class gốc, ví dụ **ProductionExampleGenerated**.
-- Generated class có **message()** trả một chuỗi xác định, không chứa thời gian ngẫu nhiên, đường dẫn máy hoặc tác động mạng.
-- Nếu Filer không ghi được file, **Messager** báo lỗi compile rõ ràng thay vì âm thầm bỏ qua.
-- **return true** cho javac biết processor đã nhận trách nhiệm các annotation nó hỗ trợ trong round này.
+- **AbstractProcessor** supplies standard Processor boilerplate; the class declares supported annotations and source version.
+- **roundEnv.getElementsAnnotatedWith(GenerateMarker.class)** finds classes annotated in the current round.
+- **ElementKind.CLASS** prevents code generation if the annotation is attached to an element kind unhandled by the demo logic.
+- **createSourceFile(fullName, type)** creates new Java source while declaring the **originating element**, helping Gradle and build tools track output provenance.
+- **Writer** is closed via try-with-resources so generated files are never left partially written.
+- The generated class name is derived from the original class, e.g., **ProductionExampleGenerated**.
+- The generated class has **message()** returning a deterministic string containing no timestamps, machine paths, or network side effects.
+- If Filer cannot write the file, **Messager** reports a clear compile error instead of silently ignoring it.
+- **return true** informs javac that this processor claims the annotations it supports for this round.
 
-Processor chỉ sinh class cho những class gắn annotation trong source được compile. Nó không tạo file cho mọi class của project và không được chạy khi chương trình main() thực thi.
+The processor only generates classes for annotated classes in the sources being compiled. It does not generate files for every class in the project and does not execute when main() runs.
 
-### 7.7. Service file để javac phát hiện processor
+### 7.7. Service File So javac Discovers the Processor
 
-Tạo chính xác file:
+Create the exact file:
 
 ~~~text
 processor/src/main/resources/META-INF/services/javax.annotation.processing.Processor
 ~~~
 
-Với nội dung một dòng, kết thúc bằng newline:
+With a single-line content ending in a newline:
 
 ~~~text
 demo.processor.GenerateMarkerProcessor
 ~~~
 
-Tên file **javax.annotation.processing.Processor** dùng namespace của **JSR 269**, không phải **jakarta.annotation.processing.Processor**. Khi build **:processor:jar**, service file phải nằm trong JAR tại **META-INF/services/**; nếu thiếu, javac không tự phát hiện processor mặc dù class Java đã được compile.
+The filename **javax.annotation.processing.Processor** uses the **JSR 269** namespace, not **jakarta.annotation.processing.Processor**. When building **:processor:jar**, the service file must reside inside the JAR at **META-INF/services/**; if missing, javac will not automatically discover the processor even though the Java class compiled.
 
 ### 7.8. app/build.gradle
 
@@ -639,16 +639,16 @@ java {
 }
 
 dependencies {
-    // Annotation API cho source main:
+    // Annotation API for main sources:
     compileOnly project(':annotations')
 
-    // Processor chạy khi compileJava:
+    // Processor executed during compileJava:
     annotationProcessor project(':processor')
 
-    // Annotation API cho source test:
+    // Annotation API for test sources:
     testCompileOnly project(':annotations')
 
-    // Processor chạy khi compileTestJava:
+    // Processor executed during compileTestJava:
     testAnnotationProcessor project(':processor')
 }
 
@@ -658,16 +658,16 @@ application {
 
 tasks.register('runGeneratedTest', JavaExec) {
     group = 'verification'
-    description = 'Chạy class test-source sau annotation processing'
+    description = 'Runs test-source class after annotation processing'
     dependsOn tasks.named('testClasses')
     classpath = sourceSets.test.runtimeClasspath
     mainClass.set('demo.app.TestGeneratedCheck')
 }
 ~~~
 
-**application** plugin cung cấp Java plugin và task **run**. **runGeneratedTest** là custom JavaExec task, dùng output **testClasses** và test runtime classpath để chạy một class main đặt trong **src/test/java**.
+The **application** plugin provides the Java plugin and the **run** task. **runGeneratedTest** is a custom JavaExec task using **testClasses** output and the test runtime classpath to execute a class with main placed in **src/test/java**.
 
-Nó **không phải** một task **Test** của JUnit; demo không cần cài JUnit. Ta cố ý phân tách “source set test được biên dịch với processor riêng” khỏi “framework chạy test”. Không chạy **:app:test** trong demo để kết luận annotation processor hoạt động, vì **:app:test** được thiết kế cho test framework, không tự chạy class có main().
+It is **not** a JUnit **Test** task; the demo does not require installing JUnit. We deliberately separate "the test source set compiled with its own processor" from "a testing framework runner". Do not run **:app:test** in this demo to verify annotation processing, since **:app:test** is meant for test frameworks and does not automatically execute a class with main().
 
 ### 7.9. app/src/main/java/demo/app/ProductionExample.java
 
@@ -681,7 +681,7 @@ public class ProductionExample {
 }
 ~~~
 
-Khi biên dịch main, processor sẽ tạo **demo.app.ProductionExampleGenerated**.
+When main compiles, the processor generates **demo.app.ProductionExampleGenerated**.
 
 ### 7.10. app/src/main/java/demo/app/Main.java
 
@@ -699,7 +699,7 @@ public final class Main {
 }
 ~~~
 
-**ProductionExampleGenerated** chưa tồn tại trong Git source tree. Nó được javac tạo và compile trong quá trình **:app:compileJava**. Đó là mục đích cốt lõi của annotation processing.
+**ProductionExampleGenerated** does not exist in the Git source tree. It is generated and compiled by javac during **:app:compileJava**. That is the core purpose of annotation processing.
 
 ### 7.11. app/src/test/java/demo/app/TestExample.java
 
@@ -713,7 +713,7 @@ public class TestExample {
 }
 ~~~
 
-Class này thuộc **source set test**, không thuộc main. Processor trên **testAnnotationProcessor** sẽ tạo **demo.app.TestExampleGenerated** khi chạy **compileTestJava**.
+This class belongs to the **test source set**, not main. The processor on **testAnnotationProcessor** will generate **demo.app.TestExampleGenerated** when **compileTestJava** runs.
 
 ### 7.12. app/src/test/java/demo/app/TestGeneratedCheck.java
 
@@ -731,9 +731,9 @@ public final class TestGeneratedCheck {
 }
 ~~~
 
-Task **runGeneratedTest** sẽ chạy class này sau khi **testClasses** được tạo. Nếu bỏ **testAnnotationProcessor**, **TestExampleGenerated** không được sinh và javac sẽ báo lỗi không tìm thấy symbol.
+The **runGeneratedTest** task executes this class after **testClasses** has been built. If **testAnnotationProcessor** is removed, **TestExampleGenerated** is not generated and javac reports a missing symbol error.
 
-### 7.13. Chạy demo bằng Gradle Wrapper
+### 7.13. Running the Demo with Gradle Wrapper
 
 **Linux/macOS:**
 
@@ -755,23 +755,23 @@ Task **runGeneratedTest** sẽ chạy class này sau khi **testClasses** đượ
 .\gradlew.bat :app:runGeneratedTest
 ~~~
 
-**Stdout chính xác do class Main in khi gọi :app:run:**
+**Exact stdout printed by Main when calling :app:run:**
 
 ~~~text
 main=generated:ProductionExample
 ~~~
 
-**Stdout chính xác do class TestGeneratedCheck in khi gọi :app:runGeneratedTest:**
+**Exact stdout printed by TestGeneratedCheck when calling :app:runGeneratedTest:**
 
 ~~~text
 test=generated:TestExample
 ~~~
 
-Những dòng trên là stdout của Java code, không phải toàn bộ log Gradle. Gradle còn có thể in các dòng về task, daemon, cache, cảnh báo hoặc **BUILD SUCCESSFUL**.
+These lines are the Java code's stdout, not the entire Gradle log. Gradle may also print lines about tasks, daemons, cache, warnings, or **BUILD SUCCESSFUL**.
 
-### 7.14. Tìm generated sources ở đâu?
+### 7.14. Where to Find Generated Sources
 
-Với layout mặc định của Java plugin hiện hành, có thể tìm các file tương tự:
+With the Java plugin's current default layout, you can find the files at paths like:
 
 ~~~text
 app/build/generated/sources/annotationProcessor/java/main/demo/app/
@@ -781,20 +781,20 @@ app/build/generated/sources/annotationProcessor/java/test/demo/app/
     TestExampleGenerated.java
 ~~~
 
-Đường dẫn có thể khác nếu thay **buildDirectory** hoặc compiler generated-source output location. Đừng chỉnh sửa generated sources rồi commit như mã nguồn chính; hãy sửa annotated source hoặc processor và để Gradle sinh lại.
+Paths may differ if **buildDirectory** or the compiler's generated-source output location is customized. Do not manually edit generated sources or commit them like primary source code; modify the annotated source or processor and let Gradle regenerate them.
 
-Class files sau compile thường nằm trong:
+Compiled class files normally reside in:
 
 ~~~text
 app/build/classes/java/main/demo/app/ProductionExampleGenerated.class
 app/build/classes/java/test/demo/app/TestExampleGenerated.class
 ~~~
 
-Có thể dùng **javap -classpath app/build/classes/java/main demo.app.ProductionExampleGenerated** để xem API class đã biên dịch. Nếu Gradle task **UP-TO-DATE**, processor có thể không chạy lại vì không cần, nhưng generated source/class vẫn còn từ lần build đúng trước đó.
+You can use **javap -classpath app/build/classes/java/main demo.app.ProductionExampleGenerated** to inspect the compiled class API. If a Gradle task is **UP-TO-DATE**, the processor may not re-run unnecessarily, while the generated sources/classes remain from the previous valid build.
 
-### 7.15. Xác minh bằng javac không phụ thuộc Gradle task
+### 7.15. Verifying with javac Independent of Gradle Tasks
 
-Có thể kiểm chứng chính compiler API bằng JDK 17. Sau đây là lệnh cho Linux/macOS tại root repo; nó tự chỉ định processor class qua **-processor**, nên không cần copy service file riêng vào classpath thủ công.
+You can verify the compiler API itself with JDK 17. Below are commands for Linux/macOS at the repo root; they pass the processor class directly via **-processor**, so there is no need to copy the service file onto the classpath manually.
 
 ~~~bash
 mkdir -p out/annotations out/processor out/main out/test gen/main gen/test
@@ -825,22 +825,22 @@ java -cp out/main demo.app.Main
 java -cp out/test:out/main demo.app.TestGeneratedCheck
 ~~~
 
-**Đầu ra hai lệnh java cuối** là:
+**Output of the last two java commands:**
 
 ~~~text
 main=generated:ProductionExample
 test=generated:TestExample
 ~~~
 
-Trên Windows PowerShell, dấu phân tách classpath/processorpath là **dấu chấm phẩy**, thay cho dấu hai chấm dùng trên Linux/macOS; các lệnh nhiều dòng cũng dùng cú pháp nối dòng PowerShell thay **\**. Lệnh Gradle Wrapper ở mục 7.13 đã có biến thể PowerShell chạy trực tiếp, nên với người học trên Windows nên ưu tiên các lệnh đó.
+On Windows PowerShell, the classpath/processorpath separator is a **semicolon** instead of the colon used on Linux/macOS; multi-line commands also use PowerShell line-continuation syntax instead of **\**. The Gradle Wrapper commands in section 7.13 already have runnable PowerShell variants, so Windows learners should prefer those commands.
 
-Lệnh javac thủ công xác nhận processor JSR 269 và source Java hợp lệ; lệnh Gradle xác nhận việc wiring **annotationProcessor** và **testAnnotationProcessor** đúng.
+The manual javac commands confirm the JSR 269 processor and Java sources are valid; the Gradle commands confirm proper wiring of **annotationProcessor** and **testAnnotationProcessor**.
 
-## 8. Hai kịch bản sai dễ gặp nhất
+## 8. The Two Most Common Failure Scenarios
 
-### 8.1. Main compile được, test compile lỗi
+### 8.1. Main Compiles, Test Compilation Fails
 
-Giả sử app còn:
+Suppose app has:
 
 ~~~groovy
 dependencies {
@@ -850,13 +850,13 @@ dependencies {
 }
 ~~~
 
-Bỏ **testAnnotationProcessor project(':processor')** có nghĩa test javac không được cung cấp processor path cần thiết trong mô hình demo. Khi compileTestJava, class **TestExampleGenerated** không xuất hiện; **TestGeneratedCheck.java** báo **cannot find symbol**.
+Omitting **testAnnotationProcessor project(':processor')** means test javac is not given the required processor path in the demo model. During compileTestJava, **TestExampleGenerated** never appears; **TestGeneratedCheck.java** fails with **cannot find symbol**.
 
-Đừng tự sửa bằng **testImplementation project(':processor')**: đó là đưa JAR vào test classpath thông thường, không phải khai báo processor path. Giải pháp đúng là khôi phục **testAnnotationProcessor**.
+Do not try to fix this with **testImplementation project(':processor')**: that places the JAR onto the regular test classpath rather than declaring the processor path. The proper fix is restoring **testAnnotationProcessor**.
 
-### 8.2. Có annotation type nhưng không có generated class của main
+### 8.2. Annotation Type Exists, Yet No Main Generated Class
 
-Giả sử app chỉ có:
+Suppose app has only:
 
 ~~~groovy
 dependencies {
@@ -864,21 +864,21 @@ dependencies {
 }
 ~~~
 
-**ProductionExample.java** compile được về mặt annotation syntax; nhưng Main.java tham chiếu **ProductionExampleGenerated** nên compilation thất bại vì file chưa được sinh. Thêm:
+**ProductionExample.java** compiles cleanly with respect to annotation syntax; however, Main.java references **ProductionExampleGenerated**, so compilation fails because the file was never generated. Add:
 
 ~~~groovy
 annotationProcessor project(':processor')
 ~~~
 
-vào **dependencies** của app.
+to app's **dependencies**.
 
-Nếu đã khai báo processor mà vẫn không sinh class, kiểm tra tiếp **service registration file**, version JDK, supported annotation type và lỗi trong processor.
+If the processor is declared yet still generates no class, check the **service registration file**, JDK version, supported annotation types, and errors inside the processor.
 
-## 9. Cách Gradle nối processor path với task compile
+## 9. How Gradle Connects the Processor Path to Compile Tasks
 
-### 9.1. JavaCompile và source sets
+### 9.1. JavaCompile and Source Sets
 
-Java plugin tạo **compileJava** và **compileTestJava**, mỗi task có input sources, classpath, compiler options và output directory. Processor được cấu hình từ source set:
+The Java plugin creates **compileJava** and **compileTestJava**, each with input sources, classpath, compiler options, and an output directory. Processors are configured from the source set:
 
 ~~~text
 sourceSets.main
@@ -898,13 +898,13 @@ sourceSets.test
         compileTestJava
 ~~~
 
-**annotationProcessor** là tên configuration để **khai báo dependency**, không phải tên một task có thể chạy trực tiếp như **./gradlew annotationProcessor**.
+**annotationProcessor** is a configuration name for **declaring dependencies**, not a task name you can run directly like **./gradlew annotationProcessor**.
 
-**compileTestJava** sử dụng output main khi cần, nhưng nguồn annotationProcessor của main không tự trở thành testAnnotationProcessor. Nếu test source không có annotation riêng cần xử lý, việc không khai báo testAnnotationProcessor có thể hoàn toàn hợp lý.
+**compileTestJava** uses main outputs when needed, yet main's annotationProcessor does not automatically become testAnnotationProcessor. If test sources contain no separate annotations requiring processing, omitting testAnnotationProcessor can be completely appropriate.
 
-### 9.2. Kiểm tra report dependency
+### 9.2. Inspecting Dependency Reports
 
-Các lệnh:
+The commands:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration annotationProcessor
@@ -913,13 +913,13 @@ Các lệnh:
 ./gradlew :app:compileTestJava --info
 ~~~
 
-giúp kiểm tra declaration và quá trình compile. Một số Gradle version đánh dấu những configuration chỉ-dùng-để-khai-báo là **không resolvable trực tiếp**, vì thế báo cáo dependencies có thể hiển thị thông tin khai báo mà không đi sâu vào graph đã resolve. Khi cần biết classpath processor thực tế, xem input **JavaCompile.options.annotationProcessorPath** hoặc log compiler phù hợp.
+help verify declarations and the compilation process. Some Gradle versions mark declarable-only configurations as **not directly resolvable**, so the dependencies report may display declared info without traversing a full resolved graph. When you need the actual processor classpath, inspect the **JavaCompile.options.annotationProcessorPath** input or appropriate compiler logs.
 
-Không suy luận chỉ từ việc output class đã tồn tại trên disk rằng processor đã chạy trong lần gọi hiện tại: task có thể **UP-TO-DATE** hoặc **FROM-CACHE**.
+Do not conclude merely from the presence of output classes on disk that the processor ran during the current invocation: the task may have been **UP-TO-DATE** or **FROM-CACHE**.
 
-### 9.3. Tham số javac để điều tra
+### 9.3. javac Flags for Investigation
 
-Trong một JavaCompile task, có thể tạm thêm:
+Inside a JavaCompile task, you can temporarily add:
 
 ~~~groovy
 tasks.named('compileJava', JavaCompile) {
@@ -930,55 +930,55 @@ tasks.named('compileJava', JavaCompile) {
 }
 ~~~
 
-Lệnh này yêu cầu javac in thông tin round và processor. Đây là **chế độ chẩn đoán**, không phải cấu hình cần giữ vĩnh viễn. Khi sửa compilerArgs, fingerprint của task compile có thể thay đổi và buộc compile lại; sau khi điều tra, hãy xóa để tránh log quá lớn.
+This instructs javac to print round and processor details. It is a **diagnostic mode**, not a configuration to keep permanently. Modifying compilerArgs changes the compile task's fingerprint and forces recompilation; remove these flags once done investigating to avoid oversized logs.
 
-**-proc:none** tắt annotation processing. **-proc:only** yêu cầu chỉ xử lý annotation mà không biên dịch bình thường. Đừng vô tình giữ hai flag đó khi bạn muốn javac sinh và compile code ứng dụng đầy đủ.
+**-proc:none** disables annotation processing. **-proc:only** runs annotation processing without performing regular compilation. Do not accidentally leave either flag enabled when you want javac to both generate and compile full application code.
 
-## 10. Incremental annotation processing và hiệu năng
+## 10. Incremental Annotation Processing and Performance
 
-### 10.1. Vì sao phải tách processor khỏi compile classpath?
+### 10.1. Why Separate Processors from the Compile Classpath?
 
-Annotation processor là **mã Java được thực thi trong compiler**. Một thay đổi trong implementation của processor có thể làm generated source khác đi, ngay cả khi ABI của thư viện không đổi. Vì vậy Gradle phải theo dõi processor path như input phù hợp, khác với một số tối ưu compile avoidance cho dependency thường.
+An annotation processor is **Java code executed inside the compiler**. A change in a processor's implementation can alter generated sources even when a library's ABI remains unchanged. Consequently, Gradle must track the processor path as an appropriate input, unlike certain compile-avoidance optimizations for ordinary dependencies.
 
-Khi processor nằm lẫn trên compile classpath, Gradle khó tách phạm vi ảnh hưởng và có thể phải phân tích lại nhiều dependency hơn, làm giảm hiệu năng. Khai báo **annotationProcessor** riêng không chỉ giúp dễ hiểu mà còn hỗ trợ compile avoidance và caching đúng hơn.
+When processors sit mixed into the compile classpath, Gradle struggles to isolate impact scope and may need to re-analyze more dependencies, degrading performance. Declaring **annotationProcessor** separately improves clarity as well as compile avoidance and caching accuracy.
 
-### 10.2. Incremental processor: isolating và aggregating
+### 10.2. Incremental Processors: Isolating and Aggregating
 
-Gradle hỗ trợ các annotation processor có thể tham gia incremental annotation processing khi processor tuân thủ contract và khai báo metadata phù hợp.
+Gradle supports annotation processors participating in incremental annotation processing when the processor follows the contract and declares the appropriate metadata.
 
-Hai nhóm khái niệm:
+Two conceptual categories:
 
-- **Isolating**: generated file có nguồn gốc từ một phần tử đầu vào cụ thể. Khi chỉ phần tử đó thay đổi, processor có thể hỗ trợ giới hạn phần công việc phải làm lại.
-- **Aggregating**: generated file phụ thuộc vào tập hợp nhiều phần tử, chẳng hạn registry tổng hợp tất cả annotated classes. Thay đổi một phần tử có thể làm output tổng hợp cần sinh lại.
+- **Isolating**: a generated file originates from a single specific input element. When only that element changes, the processor can limit how much work is redone.
+- **Aggregating**: a generated file depends on a collection of multiple elements, such as a registry summarizing all annotated classes. Changing one element can require regenerating the aggregated output.
 
-Đoạn demo **GenerateMarkerProcessor** tạo một generated class cho mỗi annotated class và truyền **originating element** vào **createSourceFile(fullName, type)**; đây là bước quan trọng để một processor kiểu isolating có thể hoạt động đúng. Tuy nhiên **demo chưa khai báo metadata incremental của Gradle**, nên không được tuyên bố nó đã được Gradle nhận diện là processor incremental.
+The demo **GenerateMarkerProcessor** creates one generated class per annotated class and passes the **originating element** to **createSourceFile(fullName, type)**; this is an important step toward enabling an isolating processor to work properly. However, **the demo does not declare Gradle incremental metadata**, so do not claim it is recognized by Gradle as an incremental processor.
 
-Với processor thật, cần tham khảo tài liệu Gradle về metadata file **META-INF/gradle/incremental.annotation.processors**, khai báo dạng isolating hoặc aggregating đúng với hành vi của processor và kiểm thử khi đổi/xóa annotated source. **Không gắn nhãn isolating cho processor tổng hợp nhiều nguồn** chỉ để có kết quả benchmark đẹp.
+For real processors, consult Gradle's documentation on the **META-INF/gradle/incremental.annotation.processors** metadata file, declare isolating or aggregating accurately according to processor behavior, and test adding, modifying, and deleting annotated sources. **Do not label a multi-source aggregating processor as isolating** merely for better benchmark numbers.
 
-### 10.3. Generated source cần tính xác định
+### 10.3. Generated Sources Should Be Deterministic
 
-Để build có khả năng tái lập:
+For reproducible builds:
 
-- Không thêm timestamp, đường dẫn máy hoặc ID ngẫu nhiên vào generated source nếu không thật sự cần.
-- Nếu tổng hợp nhiều element, sắp xếp chúng theo thứ tự ổn định.
-- Dùng **Filer** thay vì tự viết file tùy ý sang **src/main/java** hoặc **src/test/java**.
-- Không truy cập internet từ processor trong compilation thông thường nếu có thể tránh.
-- Ghi rõ compiler options làm thay đổi output; dùng API khai báo input tương ứng.
-- Không để generated source phụ thuộc vào state biến đổi ngoài input của compilation.
+- Avoid embedding timestamps, machine paths, or random IDs in generated sources unless genuinely required.
+- When aggregating multiple elements, sort them in a stable order.
+- Use **Filer** instead of writing files directly into **src/main/java** or **src/test/java**.
+- Avoid accessing the Internet from a processor during normal compilation whenever possible.
+- Document compiler options that alter output; use APIs that declare corresponding inputs.
+- Do not let generated sources depend on mutable state outside compilation inputs.
 
-Một processor sinh file ở thư mục source được commit dễ gây stale code, merge conflict và khó dọn sạch. Trong demo, Gradle quản lý generated outputs trong build directory.
+A processor writing files into committed source directories easily causes stale code, merge conflicts, and messy cleanup. In the demo, Gradle manages generated outputs inside the build directory.
 
-### 10.4. Annotation processing và build cache
+### 10.4. Annotation Processing and the Build Cache
 
-Task JavaCompile có thể được Gradle đánh giá up-to-date hoặc lấy output từ build cache khi input đúng và task đủ điều kiện. Processor version, processor classpath, compiler arguments, input sources và các yếu tố liên quan đều có thể ảnh hưởng fingerprint.
+Gradle can mark a JavaCompile task up-to-date or serve outputs from the build cache when inputs are properly modeled and the task is cacheable. Processor version, processor classpath, compiler arguments, input sources, and related factors all affect the fingerprint.
 
-Đừng dùng **--rerun-tasks** để chữa mọi vấn đề sinh code; nó chỉ buộc một số công việc chạy lại. Nếu processor path thiếu hoặc service file sai, chạy lại không tự làm processor xuất hiện. Khi debugging có thể dùng **clean compileJava**, nhưng cần sửa cấu hình gốc trước.
+Do not rely on **--rerun-tasks** to fix code generation bugs; it only forces tasks to re-execute. If the processor path is missing or the service file is wrong, re-running will not conjure the processor. When debugging, **clean compileJava** can help, though the root configuration must still be fixed first.
 
-## 11. Lombok và MapStruct: cấu hình thường gặp
+## 11. Lombok and MapStruct: Common Configurations
 
-### 11.1. Lombok: annotation và processor trong cùng artifact
+### 11.1. Lombok: Annotation and Processor in the Same Artifact
 
-Một cấu hình Groovy DSL quen thuộc:
+A familiar Groovy DSL configuration:
 
 ~~~groovy
 plugins {
@@ -994,13 +994,13 @@ dependencies {
 }
 ~~~
 
-Đây là **ví dụ để nhận diện các scope**, không có nghĩa version minh họa là phiên bản mới nhất hay đã tương thích mọi JDK. Lombok thực hiện các kỹ thuật compiler integration đặc thù ngoài ví dụ JSR 269 đơn giản; với JDK mới, hãy kiểm tra compatibility của Lombok trước khi nâng Gradle/JDK.
+This is an **example for recognizing scopes**, and does not imply the shown version is the latest or compatible with every JDK. Lombok uses specialized compiler integration techniques beyond a simple JSR 269 processor; on newer JDKs, verify Lombok compatibility before upgrading Gradle or the JDK.
 
-Nếu Lombok được dùng trong main mà không trong test, không nhất thiết phải khai báo cả hai test configurations. Ngược lại, nếu test source dùng **@Getter** hoặc **@Builder** của Lombok, phải kiểm tra processor có chạy khi compileTestJava.
+If Lombok is used in main but not in test, declaring both test configurations is not strictly necessary. Conversely, if test sources use Lombok's **@Getter** or **@Builder**, make sure the processor runs during compileTestJava.
 
-### 11.2. MapStruct: annotation/API và processor có thể tách artifact
+### 11.2. MapStruct: Annotations/API and Processor in Separate Artifacts
 
-Ví dụ dạng điển hình:
+Typical configuration:
 
 ~~~groovy
 dependencies {
@@ -1009,9 +1009,9 @@ dependencies {
 }
 ~~~
 
-**org.mapstruct:mapstruct** cung cấp API/annotation mà source tham chiếu; **mapstruct-processor** cung cấp code generator. Cách chọn **implementation** hay **compileOnly** cho API còn tùy việc annotation/API có cần trong runtime/public ABI hay không, và yêu cầu project. Không chuyển processor vào implementation chỉ để “IDE thấy JAR”.
+**org.mapstruct:mapstruct** supplies the API/annotations referenced by source code; **mapstruct-processor** supplies the code generator. Choosing **implementation** vs. **compileOnly** for the API depends on whether the annotations/API are needed in runtime or the public ABI, as well as project requirements. Do not move the processor into implementation just so "the IDE sees the JAR".
 
-Nếu test source tự khai báo **@Mapper** và cần implementation riêng cho test, bổ sung:
+If test sources declare **@Mapper** and need a separate test implementation, add:
 
 ~~~groovy
 dependencies {
@@ -1020,70 +1020,70 @@ dependencies {
 }
 ~~~
 
-Đây là ví dụ scope, không thay thế tài liệu chính thức của MapStruct hoặc yêu cầu JDK/version cụ thể. Với thư viện có processor transitive hoặc plugin companion, cần xem hướng dẫn của thư viện trước khi cấu hình.
+This illustrates scope separation and does not replace official MapStruct documentation or specific JDK/version requirements. For libraries with transitive processors or companion plugins, consult the library's guide before configuring.
 
-### 11.3. JUnit không cần annotationProcessor
+### 11.3. JUnit Does Not Require annotationProcessor
 
-JUnit **@Test** không được dùng theo nghĩa Gradle Java annotation processing để sinh class. Khi muốn chạy JUnit tests, bạn cần test framework và cấu hình task **Test** thích hợp, chẳng hạn JUnit Platform. Không đưa JUnit Jupiter vào **testAnnotationProcessor** nếu mục đích chỉ là chạy unit tests.
+JUnit **@Test** is not used in the Gradle Java annotation-processing sense to generate classes. To run JUnit tests, you need the testing framework and appropriate **Test** task configuration, such as JUnit Platform. Do not put JUnit Jupiter into **testAnnotationProcessor** if the goal is solely running unit tests.
 
-## 12. Các lỗi phổ biến và hướng xử lý
+## 12. Common Errors and How to Resolve Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| **cannot find symbol: FooGenerated** ở compileJava | Thiếu annotationProcessor, service file, annotation type không đúng hoặc processor lỗi | Kiểm tra processor path, JAR META-INF/services, compiler logs |
-| **cannot find symbol: TestFooGenerated** chỉ ở compileTestJava | Thiếu testAnnotationProcessor cho test source | Khai báo processor ở testAnnotationProcessor |
-| **package demo.annotations does not exist** | Thiếu compileOnly/testCompileOnly hoặc API không được expose | Bổ sung annotation API đúng source set |
-| Processor JAR có class nhưng không sinh file | Service registration sai hoặc processor không nhận annotation | Kiểm tra tên class trong META-INF/services và @SupportedAnnotationTypes |
-| **Bad service configuration file** | Service file trỏ class sai, class không load được hoặc có lỗi packaging | Kiểm tra nội dung và dependency runtime của processor |
-| **NoClassDefFoundError** trong processor | Processor runtime path thiếu dependency của chính processor | Thêm runtime dependency ở module processor hoặc sửa metadata |
-| **FilerException: Attempt to recreate a file** | Sinh cùng FQCN nhiều lần hoặc nhiều processor trùng output | Tạo tên duy nhất và tôn trọng processing rounds |
-| Annotation có nhưng không được processor chọn | Target/retention/type hoặc supported type sai | Kiểm tra package FQCN, annotation source, logic process |
-| Main generated code có, test generated code thiếu | Test dùng processor path riêng | Kiểm tra testAnnotationProcessor và compileTestJava |
-| Có generated file nhưng IDE gạch đỏ | IDE chưa sync generated sources/annotation processing | Reimport Gradle project, delegate build hoặc bật processor support phù hợp |
-| IDE chạy nhưng CI compile lỗi | IDE có processor config riêng, CI thiếu Gradle declaration | Đồng bộ cách build qua Gradle Wrapper, tránh lệ thuộc IDE-only config |
-| Nâng JDK thì processor lỗi | Processor/Lombok/MapStruct không tương thích compiler version | Kiểm tra compatibility matrix, nâng processor hoặc dùng toolchain phù hợp |
-| Build quá chậm khi bật processor | Processor non-incremental, scan toàn bộ elements, IO nặng | Kiểm tra incremental metadata, số round, profiling |
-| **-proc:none** khiến không sinh code | Annotation processing bị tắt | Bỏ flag khi cần compiler chạy processor |
-| Processor nằm trên implementation và lọt runtime | Khai báo sai classpath | Chuyển processor sang annotationProcessor/testAnnotationProcessor |
-| Build vẫn dùng generated file cũ | File stale, task up-to-date hoặc output được cache | Kiểm tra input/path; clean có thể hỗ trợ chẩn đoán nhưng không thay sửa cấu hình |
-| Gradle không tìm thấy processor artifact | Repository/version/credential sai | Kiểm tra dependencyResolutionManagement, repository và network |
-| **ClassNotFoundException** khi chạy ứng dụng | Generated class chưa được compile/đóng gói, hoặc runtime API còn thiếu | Kiểm tra compile output, JAR/classpath, runtime dependencies |
+| **cannot find symbol: FooGenerated** in compileJava | Missing annotationProcessor, service file, wrong annotation type, or processor error | Check processor path, JAR META-INF/services, compiler logs |
+| **cannot find symbol: TestFooGenerated** only in compileTestJava | Missing testAnnotationProcessor for test sources | Declare the processor in testAnnotationProcessor |
+| **package demo.annotations does not exist** | Missing compileOnly/testCompileOnly or unexposed API | Add the annotation API to the right source set |
+| Processor JAR contains class yet generates no files | Wrong service registration or processor does not match annotation | Verify class name in META-INF/services and @SupportedAnnotationTypes |
+| **Bad service configuration file** | Service file points to wrong class, class fails to load, or packaging error | Check file contents and processor's runtime dependencies |
+| **NoClassDefFoundError** inside processor | Processor runtime path missing processor's own dependency | Add runtime dependency in the processor module or fix metadata |
+| **FilerException: Attempt to recreate a file** | Generating the same FQCN multiple times or conflicting processors | Generate unique names and respect processing rounds |
+| Annotation present yet ignored by processor | Wrong target/retention/type or supported type mismatch | Check package FQCN, annotation source, and process logic |
+| Main generated code exists, test generated code missing | Tests use a separate processor path | Check testAnnotationProcessor and compileTestJava |
+| Generated files exist yet IDE shows red squiggles | IDE has not synced generated sources or annotation processing | Reimport Gradle project, delegate builds, or enable processor support |
+| IDE passes while CI compilation fails | IDE has separate processor config, CI lacks Gradle declaration | Standardize via Gradle Wrapper; avoid IDE-only config |
+| Processor fails after upgrading JDK | Processor/Lombok/MapStruct incompatible with compiler version | Check compatibility matrix, upgrade processor, or use matching toolchain |
+| Build becomes very slow with processor enabled | Non-incremental processor, scanning all elements, heavy IO | Check incremental metadata, round count, profiling |
+| **-proc:none** stops code generation | Annotation processing is disabled | Remove the flag when the compiler needs to run processors |
+| Processor declared in implementation leaks into runtime | Declared on the wrong classpath | Move processor to annotationProcessor/testAnnotationProcessor |
+| Build still uses stale generated files | Stale files, up-to-date task, or cached outputs | Check inputs/paths; clean can aid diagnosis, not replace fixing config |
+| Gradle cannot find processor artifact | Wrong repository/version/credentials | Check dependencyResolutionManagement, repositories, and network |
+| **ClassNotFoundException** when running app | Generated class not compiled/packaged, or missing runtime API | Check compile outputs, JAR/classpath, runtime dependencies |
 
-### 12.1. Chuỗi kiểm tra có hệ thống
+### 12.1. Systematic Troubleshooting Chain
 
 ~~~text
-Annotation processing không tạo kết quả?
+Annotation processing produces no output?
            |
            v
-1. Đang compile source set main hay test?
+1. Compiling the main or test source set?
            |
            v
-2. Source có annotation type hợp lệ trên compileClasspath?
+2. Does source have a valid annotation type on compileClasspath?
            |
            v
-3. Processor artifact nằm đúng annotationProcessor
-   hoặc testAnnotationProcessor?
+3. Is the processor artifact in annotationProcessor
+   or testAnnotationProcessor?
            |
            v
-4. Processor JAR có META-INF/services đúng tên class?
+4. Does the processor JAR have META-INF/services with the right class name?
            |
            v
-5. @SupportedAnnotationTypes có khớp annotation FQCN?
+5. Does @SupportedAnnotationTypes match the annotation FQCN?
            |
            v
-6. Processor có được javac gọi, có exception/Messager lỗi?
+6. Is the processor invoked by javac, any exceptions or Messager errors?
            |
            v
-7. Filer sinh generated source ở đâu?
+7. Where does Filer emit generated sources?
            |
            v
-8. Generated source đã compile thành class chưa?
+8. Are generated sources compiled into classes?
            |
            v
-9. Test/runtime classpath có chứa output/API cần dùng?
+9. Does the test/runtime classpath contain needed outputs and APIs?
 ~~~
 
-Lệnh điều tra:
+Diagnostic commands:
 
 ~~~bash
 ./gradlew --version
@@ -1094,31 +1094,31 @@ Lệnh điều tra:
 ./gradlew :app:dependencies --configuration testAnnotationProcessor
 ~~~
 
-Tất cả tên project ở đây thuộc lab. Trong repo khác, thay theo **./gradlew projects** và đúng Gradle configuration.
+All project names here belong to the lab. In another repository, adjust according to **./gradlew projects** and the actual Gradle configurations.
 
-## 13. An toàn khi sử dụng annotation processor
+## 13. Security When Using Annotation Processors
 
-Annotation processor là mã Java **thực thi trong quá trình build**, thường được tải như dependency. Nó có thể truy cập file, môi trường và mạng trong phạm vi quyền của tiến trình compiler. Vì vậy processor từ nguồn không đáng tin có thể gây rủi ro chuỗi cung ứng ngay cả khi chương trình ứng dụng không bao giờ load processor ở runtime.
+An annotation processor is Java code **executed during the build**, often downloaded as a dependency. It can access files, environment variables, and the network within the compiler process's permissions. Therefore, a processor from an untrusted source poses a supply-chain risk even if the application never loads the processor at runtime.
 
-Thực hành an toàn:
+Safe practices:
 
-1. Chỉ dùng artifact processor từ repository được phê duyệt; đặt policy ở **dependencyResolutionManagement** khi phù hợp.
-2. Pin version hoặc dùng chiến lược version catalog/locking đã kiểm soát; review nâng processor giống review plugin build.
-3. Bật **dependency verification** và kiểm tra checksum/signature theo chính sách.
-4. Không đưa secret không cần thiết vào compiler environment.
-5. Không cho processor ghi bừa sang source tree hoặc tải code bên ngoài không được kiểm soát.
-6. Kiểm tra generated source khi processor mới được bổ sung hoặc nâng major version.
-7. Phân biệt nguy cơ của **compileOnly annotation API** với **annotationProcessor executable code**: processor nguy hiểm hơn do được chạy trong build.
+1. Use processor artifacts only from approved repositories; enforce policies in **dependencyResolutionManagement** where appropriate.
+2. Pin versions or use controlled version catalogs/locking; review processor upgrades as carefully as build plugin upgrades.
+3. Enable **dependency verification** and check checksums/signatures per policy.
+4. Avoid exposing unnecessary secrets in the compiler environment.
+5. Never allow processors to write arbitrarily into the source tree or download uncontrolled external code.
+6. Inspect generated sources when introducing a new processor or upgrading major versions.
+7. Distinguish the risk profile of a **compileOnly annotation API** from **executable annotationProcessor code**: processors carry greater risk because they execute during the build.
 
-Không tự tắt TLS hoặc bỏ verification để một artifact processor tải được. Nếu Maven repository/proxy gây lỗi, sửa nguồn và credentials phù hợp.
+Never disable TLS or bypass verification just to download a processor artifact. If a Maven repository or proxy fails, fix the repository source and credentials properly.
 
-## 14. Source set tùy chỉnh, Kotlin và Android
+## 14. Custom Source Sets, Kotlin, and Android
 
-### 14.1. Source set khác main/test
+### 14.1. Source Sets Beyond main and test
 
-Một dự án Java có thể tự tạo **integrationTest** source set. Java plugin cung cấp configuration liên quan tới source set đó, trong đó annotation processor path thường nhận từ **integrationTestAnnotationProcessor**.
+A Java project may define a custom **integrationTest** source set. The Java plugin provides configurations associated with that source set, where the annotation processor path is typically fed from **integrationTestAnnotationProcessor**.
 
-Sơ đồ minh họa:
+Illustrative diagram:
 
 ~~~text
 src/integrationTest/java
@@ -1130,84 +1130,84 @@ src/integrationTest/java
 compileIntegrationTestJava
 ~~~
 
-Đây là **sơ đồ ý tưởng**, không phải một build.gradle độc lập có sẵn task trong mọi repo. Bạn phải khai báo source set, configuration và test task theo cách plugin của dự án hỗ trợ. Đừng tự thêm dependency vào main annotationProcessor rồi giả định integrationTest compile được annotation.
+This is a **conceptual diagram**, not a standalone build.gradle with built-in tasks in every repo. You must declare the source set, configurations, and test task as supported by your project's plugins. Do not add dependencies to main annotationProcessor assuming integrationTest can compile annotations automatically.
 
-### 14.2. Kotlin dùng cơ chế khác
+### 14.2. Kotlin Uses Different Mechanisms
 
-Java source biên dịch bằng javac dùng **annotationProcessor**. Trong Kotlin JVM:
+Java sources compiled by javac use **annotationProcessor**. In Kotlin JVM:
 
-- **KAPT** cho phép chạy nhiều Java annotation processors trên Kotlin code theo plugin KAPT.
-- **KSP** là API riêng dành cho symbol processing Kotlin; sử dụng processor KSP, không phải mọi Java JSR 269 processor đều chạy với KSP.
-- Nếu module có Java và Kotlin, cần xem plugin JVM/Kotlin/Android tương ứng xử lý generated sources và classpaths thế nào.
+- **KAPT** allows running many Java annotation processors against Kotlin code via the KAPT plugin.
+- **KSP** is a dedicated API for Kotlin symbol processing; it uses KSP processors, and not all Java JSR 269 processors run under KSP.
+- If a module mixes Java and Kotlin, verify how the corresponding JVM/Kotlin/Android plugins handle generated sources and classpaths.
 
-Không dùng **annotationProcessor** của Java plugin như giải pháp chung thay cho **kapt** hoặc **ksp** khi annotation nằm trong **.kt**.
+Do not use the Java plugin's **annotationProcessor** as a blanket substitute for **kapt** or **ksp** when annotations reside in **.kt** files.
 
-### 14.3. Android có variant-specific processor configurations
+### 14.3. Android Has Variant-Specific Processor Configurations
 
-Android Gradle Plugin quản lý debug/release/flavor và các test variant theo cách riêng. Đối với app Android, **annotationProcessor** có thể tồn tại cho Java source, nhưng test configurations và task có thể khác Java plugin thuần. Đừng lấy demo **testAnnotationProcessor** của Java plugin rồi áp dụng máy móc cho Android unit tests/instrumentation tests.
+The Android Gradle Plugin manages debug/release/flavor and test variants separately. In Android apps, **annotationProcessor** may exist for Java sources, yet test configurations and tasks can differ from the pure Java plugin. Do not copy the pure Java plugin's **testAnnotationProcessor** demo mechanically onto Android unit tests or instrumentation tests.
 
-## 15. Câu hỏi và bài tập thực hành
+## 15. Questions and Hands-On Exercises
 
-### Bài tập A: Processor chỉ chạy cho main
+### Exercise A: Processor Runs Only for Main
 
-Trong lab, tạm bỏ **testAnnotationProcessor project(':processor')** khỏi app rồi chạy **:app:compileTestJava**. Vì sao **compileJava** vẫn hoạt động nhưng **TestGeneratedCheck** không biên dịch được? Khôi phục khai báo sau khi đọc lỗi.
+In the lab, temporarily remove **testAnnotationProcessor project(':processor')** from app and run **:app:compileTestJava**. Why does **compileJava** still work while **TestGeneratedCheck** fails to compile? Restore the declaration after reading the error.
 
-### Bài tập B: Annotation API chỉ có compileOnly
+### Exercise B: Annotation API Only in compileOnly
 
-Tạm bỏ **compileOnly project(':annotations')** nhưng vẫn giữ annotationProcessor. Biên dịch main và giải thích vì sao javac không còn nhìn thấy **demo.annotations.GenerateMarker** trong source. Đưa lại compileOnly sau thử nghiệm.
+Temporarily remove **compileOnly project(':annotations')** while keeping annotationProcessor. Compile main and explain why javac no longer sees **demo.annotations.GenerateMarker** in source. Restore compileOnly after testing.
 
-### Bài tập C: Service registration
+### Exercise C: Service Registration
 
-Đổi nội dung file **META-INF/services/javax.annotation.processing.Processor** thành một tên class không tồn tại, rebuild processor JAR và chạy **compileJava**. Xác định lỗi phát hiện processor, sau đó sửa lại FQCN đúng.
+Change the contents of **META-INF/services/javax.annotation.processing.Processor** to a nonexistent class name, rebuild the processor JAR, and run **compileJava**. Identify the processor discovery failure, then restore the valid FQCN.
 
-### Bài tập D: Generated source phải có classpath đúng
+### Exercise D: Generated Sources Need the Right Classpath
 
-Chạy **:app:compileJava**, tìm **ProductionExampleGenerated.java** và **.class**, rồi chạy **:app:run**. Giải thích cách Gradle khiến class generated được đóng gói cùng output chính mà không phải commit file generated.
+Run **:app:compileJava**, locate **ProductionExampleGenerated.java** and **.class**, then run **:app:run**. Explain how Gradle ensures generated classes are packaged with main outputs without committing generated files.
 
-### Bài tập E: Vòng xử lý
+### Exercise E: Processing Rounds
 
-Thử thêm một annotated class mới trong **src/test/java**. Processor sẽ sinh thêm một **<Name>Generated** riêng trong test generated sources. Quan sát task compileTestJava; không kết luận rằng processor main đã xử lý test class.
+Try adding another annotated class under **src/test/java**. The processor will generate a separate **<Name>Generated** class in test generated sources. Observe the compileTestJava task; do not conclude that main's processor processed the test class.
 
-### Bài tập F: Thiết kế dependency cho Lombok/MapStruct
+### Exercise F: Designing Dependencies for Lombok/MapStruct
 
-Một module dùng Lombok ở main và test; hãy viết bốn dòng **compileOnly**, **annotationProcessor**, **testCompileOnly**, **testAnnotationProcessor**. Module khác dùng MapStruct annotation/API và processor ở main; hãy phân biệt artifact annotation/API và processor. Nêu lý do vì sao processor không nên mặc định nằm trên runtimeClasspath.
+One module uses Lombok in both main and test; write the four lines for **compileOnly**, **annotationProcessor**, **testCompileOnly**, and **testAnnotationProcessor**. Another module uses MapStruct annotations/API and processor in main; distinguish the annotations/API artifact from the processor artifact. Explain why processors should not reside on runtimeClasspath by default.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Annotation có tự sinh code khi chỉ import annotation type không?
-2. **annotationProcessor** và **testAnnotationProcessor** phục vụ hai task compile nào?
-3. **compileOnly** khác **annotationProcessor** ở đâu?
-4. Tại sao **testImplementation JUnit** không phải là **testAnnotationProcessor**?
-5. Mục đích file **META-INF/services/javax.annotation.processing.Processor** là gì?
-6. Khi annotation processor tạo Java source, nó nên dùng API nào và ở thời điểm nào?
-7. Một source test chỉ dùng generated class đã được tạo ở main có luôn cần testAnnotationProcessor không?
-8. Vì sao **-proc:none** làm generated classes biến mất?
-9. Chỉ thêm processor JAR vào **implementation** có bảo đảm javac chạy processor không?
-10. Gradle có thể đánh dấu một compile task **UP-TO-DATE** dù generated source vẫn tồn tại không?
-11. Khi dùng Kotlin/KSP, có thể thay mọi configuration bằng annotationProcessor của Java plugin không?
-12. Vì sao annotation processor dependency là một vấn đề bảo mật build?
+1. Does an annotation automatically generate code if you only import the annotation type?
+2. Which two compile tasks do **annotationProcessor** and **testAnnotationProcessor** serve?
+3. How does **compileOnly** differ from **annotationProcessor**?
+4. Why is **testImplementation JUnit** not **testAnnotationProcessor**?
+5. What is the purpose of **META-INF/services/javax.annotation.processing.Processor**?
+6. When an annotation processor creates Java source files, which API should it use and when?
+7. Does a test source that only uses a generated class created in main always need testAnnotationProcessor?
+8. Why does **-proc:none** make generated classes disappear?
+9. Does merely adding a processor JAR to **implementation** ensure javac runs the processor?
+10. Can Gradle mark a compile task **UP-TO-DATE** while generated sources still exist?
+11. When using Kotlin/KSP, can every configuration be replaced with the Java plugin's annotationProcessor?
+12. Why is an annotation processor dependency a build security concern?
 
-**Đáp án gợi ý:** (1) không; (2) compileJava và compileTestJava; (3) annotation type compile classpath so với processor executable processor path; (4) JUnit là framework runtime/test; (5) service loader discovery; (6) Filer trong JSR 269 processing rounds; (7) không; (8) tắt annotation processing; (9) không; (10) có; (11) không; (12) processor chạy mã ở compile time và có quyền truy cập tài nguyên của compiler.
+**Suggested answers:** (1) no; (2) compileJava and compileTestJava; (3) annotation type on compile classpath vs. processor executable on processor path; (4) JUnit is a test/runtime framework; (5) service loader discovery; (6) Filer during JSR 269 processing rounds; (7) no; (8) disables annotation processing; (9) no; (10) yes; (11) no; (12) processors execute code at compile time with access to the compiler's resources.
 
-## 16. Checklist áp dụng trong dự án thật
+## 16. Checklist for Real Projects
 
-- [ ] Xác nhận module có Java plugin/source set cần annotation processing.
-- [ ] Xác nhận annotation API nằm trên **compileOnly/implementation** hoặc **testCompileOnly/testImplementation** phù hợp với nhu cầu runtime.
-- [ ] Processor nằm đúng **annotationProcessor** cho main và **testAnnotationProcessor** cho test khi cần.
-- [ ] Processor JAR có service registration hoặc một cơ chế chỉ định processor được hỗ trợ.
-- [ ] Tên package của annotation khớp **@SupportedAnnotationTypes**.
-- [ ] Generated source không bị ghi vào thư mục source được commit nếu không có lý do chính đáng.
-- [ ] Generated class được compile vào output đúng source set, Java toolchain tương thích.
-- [ ] Không có **-proc:none** hoặc override processor path vô tình tắt processor.
-- [ ] Processor có lỗi rõ ràng khi không tạo được file hoặc annotation sai cấu trúc.
-- [ ] Runtime classpath không chứa processor chỉ vì khai báo sai configuration.
-- [ ] Test source cần processor được cấu hình độc lập, không dựa vào main processor path.
-- [ ] IDE sync dùng Gradle đúng và CI chạy Wrapper có thể tái lập.
-- [ ] Version processor được kiểm soát, artifact lấy từ repository được phép và được verification.
-- [ ] Xem xét incremental annotation processing, cache và deterministic generation nếu build lớn.
-- [ ] Nếu dùng Kotlin/Android, theo đúng tài liệu plugin cho từng source set/variant.
+- [ ] Confirm the module has the Java plugin/source set needing annotation processing.
+- [ ] Confirm the annotation API is in **compileOnly/implementation** or **testCompileOnly/testImplementation** matching runtime needs.
+- [ ] Place the processor in **annotationProcessor** for main and **testAnnotationProcessor** for test when needed.
+- [ ] Ensure the processor JAR contains service registration or uses a supported explicit processor specification.
+- [ ] Verify the annotation package matches **@SupportedAnnotationTypes**.
+- [ ] Keep generated sources out of committed source directories unless strongly justified.
+- [ ] Confirm generated classes compile into the right source set output with a compatible Java toolchain.
+- [ ] Ensure no **-proc:none** flag or processor-path override accidentally disables processing.
+- [ ] Ensure processors emit clear errors when unable to write files or given malformed annotations.
+- [ ] Confirm runtime classpath does not include processors due to misplaced declarations.
+- [ ] Configure test sources needing processing independently, without relying on main's processor path.
+- [ ] Keep IDE sync aligned with Gradle and run reproducible builds via the CI Wrapper.
+- [ ] Pin/control processor versions, pull from approved repositories, and apply verification.
+- [ ] Evaluate incremental annotation processing, caching, and deterministic generation for large builds.
+- [ ] Follow plugin-specific docs per source set/variant if using Kotlin or Android.
 
-## 17. Tài liệu chính thức
+## 17. Official Documentation
 
 - [Gradle — The Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html)
 - [Gradle — The Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html)
@@ -1219,4 +1219,4 @@ Một module dùng Lombok ở main và test; hãy viết bốn dòng **compileOn
 - [Java SE 17 — Annotation Processing API (JSR 269)](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/annotation/processing/package-summary.html)
 - [Java SE 17 — Filer](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/annotation/processing/Filer.html)
 
-**Kết luận:** **annotationProcessor** và **testAnnotationProcessor** không biểu thị những thư viện “cần khi chạy”, mà là hai **đường dẫn riêng để javac chạy annotation processor lúc biên dịch main và test source**. Annotation API đi vào compile classpath; processor implementation đi vào processor path; generated classes được compiler biên dịch tiếp. Khi hiểu ba lớp này và kiểm tra service registration/processing rounds, bạn sẽ sửa đúng lỗi code generation, tránh kéo processor vào runtime và giữ Gradle build dễ kiểm chứng, bảo trì và mở rộng.
+**Conclusion:** **annotationProcessor** and **testAnnotationProcessor** do not represent libraries "needed at runtime", but rather two **dedicated paths for javac to execute annotation processors when compiling main and test sources**. Annotation APIs go onto the compile classpath; processor implementations go onto the processor path; generated classes are then compiled by the compiler. Understanding these three layers and checking service registration and processing rounds lets you fix code-generation bugs properly, keep processors out of runtime, and maintain verifiable, maintainable, scalable Gradle builds.

@@ -1,142 +1,142 @@
-# Điều chỉnh đầu ra bằng -quiet, -verbose, -debug và -silent
+# Controlling output with -quiet, -verbose, -debug, and -silent
 
-Khi chạy Apache Ant, terminal hiển thị thông tin về project, target, task, cảnh báo, lỗi và kết quả build. Với một build nhỏ, mức đầu ra mặc định thường đủ để theo dõi. Khi build có nhiều target hoặc chạy trên CI, log có thể quá dài; ngược lại, khi gặp lỗi khó tái hiện, thông tin mặc định có thể chưa đủ để tìm nguyên nhân.
+When running Apache Ant, the terminal displays information about the project, targets, tasks, warnings, errors, and the build result. For a small build, the default output level is usually enough to follow along. When a build has many targets or runs in CI, logs can become too long; conversely, when encountering hard-to-reproduce errors, default output may lack enough detail to identify the cause.
 
-Ant cung cấp bốn tùy chọn dòng lệnh để điều chỉnh lượng thông tin chẩn đoán: `-quiet`, `-silent`, `-verbose` và `-debug`. Chúng thay đổi mức log mà logger mặc định của Ant hiển thị. Chúng không thay đổi dependency giữa các target, không bỏ qua task và không tự thay đổi kết quả build.
+Ant provides four command-line options to adjust diagnostic output volume: `-quiet`, `-silent`, `-verbose`, and `-debug`. They change the log level displayed by Ant's default logger. They do not alter dependencies between targets, do not skip tasks, and do not change the build outcome on their own.
 
-## 1. Bốn mức đầu ra của Ant
+## 1. Ant's four output levels
 
-| Tùy chọn | Viết tắt | Mục đích | Thông tin thường thấy |
+| Option | Short form | Purpose | Typical output |
 |---|---|---|---|
-| `-quiet` | `-q` | Giảm log thông thường | Cảnh báo và lỗi vẫn được hiển thị |
-| `-silent` | `-S` | Giảm đầu ra xuống mức tối thiểu | Đầu ra của task và thông tin build thất bại |
-| `-verbose` | `-v` | Hiển thị nhiều thông tin hơn mức mặc định | Thông tin thực thi target/task và các chi tiết verbose |
-| `-debug` | `-d` | Hiển thị thông tin chẩn đoán sâu | Log debug nội bộ và chi tiết phục vụ truy vết |
+| `-quiet` | `-q` | Reduce normal logging | Warnings and errors are still displayed |
+| `-silent` | `-S` | Reduce output to minimum | Task output and build failure details |
+| `-verbose` | `-v` | Display more detail than default | Target/task execution info and verbose details |
+| `-debug` | `-d` | Display deep diagnostic info | Internal debug logs and tracing details |
 
-Có thể hình dung mức độ chi tiết theo chiều tăng dần như sau:
+You can picture verbosity increasing along this scale:
 
 ```text
--silent   Chỉ đầu ra task và build failure
+-silent   Only task output and build failure
    ↓
--quiet    Giảm log; vẫn giữ warning và error
+-quiet    Reduced logging; keeps warnings and errors
    ↓
-default   Mức thông tin thông thường
+default   Normal level of information
    ↓
--verbose  Nhiều chi tiết thực thi hơn
+-verbose  More execution details
    ↓
--debug    Thông tin chẩn đoán sâu nhất
+-debug    Deepest diagnostic information
 ```
 
-Sơ đồ biểu diễn cách chọn mức log theo nhu cầu. `-silent` và `-debug` phục vụ hai mục đích rất khác nhau: một tùy chọn giảm tối đa log của Ant, tùy chọn còn lại mở rộng log để điều tra vấn đề.
+The diagram illustrates how to pick a log level based on your needs. `-silent` and `-debug` serve very different purposes: one minimizes Ant's own logging, while the other expands logging to investigate issues.
 
-## 2. Dùng -quiet khi chỉ cần kết quả và cảnh báo
+## 2. Using -quiet when you only need results and warnings
 
-`-quiet` yêu cầu Ant giảm lượng thông tin thông thường trên terminal. Các cảnh báo và lỗi vẫn được hiển thị, vì vậy đây là lựa chọn phù hợp khi build đã ổn định và người chạy chủ yếu cần biết có vấn đề cần chú ý hay không.
+`-quiet` asks Ant to reduce the amount of normal terminal output. Warnings and errors are still shown, making this a good choice when the build is already stable and the runner mainly needs to know whether anything requires attention.
 
 ```bash
 ant -quiet compile
 ```
 
-Có thể dùng dạng viết tắt:
+You can use the short form:
 
 ```bash
 ant -q compile
 ```
 
-Khi cần chạy nhiều target:
+When running multiple targets:
 
 ```bash
 ant -q clean test jar
 ```
 
-Ant vẫn thực hiện các target và task theo dependency đã khai báo. `-quiet` chỉ giảm thông tin được logger hiển thị; nếu task tự ghi nội dung ra standard output hoặc standard error thì nội dung đó vẫn có thể xuất hiện.
+Ant still executes targets and tasks according to declared dependencies. `-quiet` only reduces information printed by the logger; if a task itself writes to standard output or standard error, that output can still appear.
 
-Nên dùng `-quiet` khi:
+Use `-quiet` when:
 
-- Build chạy thường xuyên và log mặc định làm khó quan sát kết quả quan trọng.
-- Muốn giảm log trong một lệnh CI nhưng vẫn giữ cảnh báo và lỗi của Ant.
-- Chạy một target quen thuộc và không cần xem chi tiết từng bước.
+- The build runs frequently and default logs make it hard to spot important results.
+- You want to trim logs in a CI command while still keeping Ant warnings and errors.
+- You are running a familiar target and do not need step-by-step details.
 
-Không nên dùng `-quiet` để che một lỗi đang điều tra. Khi cần biết task nào được chạy, property nào được sử dụng hoặc file nào được kiểm tra, hãy tăng mức log lên `-verbose`.
+Do not use `-quiet` to hide an error you are investigating. When you need to know which task ran, which property was used, or which files were checked, raise the log level to `-verbose`.
 
-## 3. Dùng -silent khi muốn đầu ra tối thiểu
+## 3. Using -silent when you want minimal output
 
-`-silent` yêu cầu Ant chỉ in đầu ra của task và thông tin về build thất bại. Đây là mức log tối thiểu trong bốn tùy chọn đang học.
+`-silent` tells Ant to print only task output and build failure information. This is the quietest log level among the four options covered here.
 
 ```bash
 ant -silent test
 ```
 
-Hoặc dùng viết tắt:
+Or using the short form:
 
 ```bash
 ant -S test
 ```
 
-Tùy chọn này hữu ích khi một task tự tạo đầu ra mà người chạy cần xem, nhưng không muốn nhìn các thông báo log thông thường của Ant. Ví dụ, một task có thể gọi chương trình bên ngoài và chương trình đó in kết quả ra terminal. `-silent` không có nghĩa là chặn mọi byte được ghi ra terminal; đầu ra do task hoặc tiến trình con tạo ra vẫn có thể xuất hiện.
+This option is useful when a task produces output that the runner wants to read without seeing Ant's regular log messages. For example, a task may invoke an external program that prints results to the terminal. `-silent` does not mean blocking every byte written to the terminal; output produced by tasks or child processes can still appear.
 
-`-silent` cũng có thể làm mất các cảnh báo của Ant mà người vận hành cần biết. Vì vậy, chỉ dùng mức này khi đã hiểu task nào tạo đầu ra và có lý do rõ ràng để ẩn log thông thường. Trong pipeline cần giữ cảnh báo để chẩn đoán, `-quiet` thường phù hợp hơn.
+`-silent` can also suppress Ant warnings that operators need to see. Therefore, only use this level when you already know which tasks produce output and have a clear reason to hide regular logs. In pipelines that need warnings preserved for diagnostics, `-quiet` is usually more appropriate.
 
-## 4. Dùng -verbose để xem chi tiết thực thi
+## 4. Using -verbose to view execution details
 
-`-verbose` yêu cầu Ant hiển thị nhiều thông tin hơn mức mặc định. Mức này hữu ích khi muốn biết target và task đang được thực hiện ra sao, hoặc muốn quan sát thêm thông tin mà chế độ mặc định không hiển thị.
+`-verbose` tells Ant to display more information than the default level. This level is useful when you want to see how targets and tasks are being executed, or observe extra details not shown in default mode.
 
 ```bash
 ant -verbose compile
 ```
 
-Dạng viết tắt:
+Short form:
 
 ```bash
 ant -v compile
 ```
 
-Khi một target có nhiều bước, log verbose giúp lần theo quá trình thực thi và nhận ra bước nào xuất hiện trước khi build thất bại. Nó cũng hữu ích khi tìm hiểu một build script mới hoặc xác minh Ant đang đi theo dependency dự kiến.
+When a target has multiple steps, verbose logs help trace execution and identify which step ran right before the build failed. It is also helpful when learning a new build script or verifying that Ant follows the expected dependencies.
 
-Ví dụ, nếu gọi:
+For example, if you invoke:
 
 ```bash
 ant -verbose jar
 ```
 
-Ant sẽ chạy các dependency của `jar` trước rồi mới thực hiện target `jar`. Log verbose cung cấp thêm thông tin trong quá trình này. Nó không biến `jar` thành một target khác và cũng không bỏ qua các bước như compile hoặc test.
+Ant runs `jar`'s dependencies first and then executes the `jar` target. Verbose logging provides extra detail during this process. It does not turn `jar` into a different target and does not skip steps like compile or test.
 
-Nên dùng `-verbose` khi:
+Use `-verbose` when:
 
-- Cần biết Ant đã đi qua những target nào.
-- Muốn tìm hiểu vì sao một task được thực hiện hoặc vì sao một bước không tạo output như mong đợi.
-- Cần thêm ngữ cảnh trước khi quyết định có phải bật log debug hay không.
+- You need to know which targets Ant traversed.
+- You want to see why a task ran or why a step did not produce the expected output.
+- You need more context before deciding whether to enable debug logging.
 
-Nếu log verbose vẫn chưa chỉ ra nguyên nhân, chuyển sang `-debug`.
+If verbose logs still do not reveal the cause, switch to `-debug`.
 
-## 5. Dùng -debug để điều tra lỗi sâu
+## 5. Using -debug for deep troubleshooting
 
-`-debug` yêu cầu Ant in thông tin chẩn đoán ở mức chi tiết. Log có thể chứa thêm thông tin về quá trình cấu hình project, xử lý property, nạp task, classpath và hoạt động nội bộ của build. Nội dung cụ thể phụ thuộc phiên bản Ant, logger đang dùng và task được thực thi.
+`-debug` tells Ant to print detailed diagnostic information. Logs may include additional details about project configuration, property handling, task loading, classpath, and internal build activity. Exact content depends on the Ant version, active logger, and executed tasks.
 
 ```bash
 ant -debug test
 ```
 
-Dạng viết tắt:
+Short form:
 
 ```bash
 ant -d test
 ```
 
-Hãy dùng `-debug` khi đã có dấu hiệu cho thấy log thông thường hoặc verbose chưa đủ để tìm nguyên nhân. Một số tình huống phù hợp:
+Use `-debug` when normal or verbose logs have already proven insufficient to find the root cause. Appropriate scenarios include:
 
-- Ant không nạp được một task hoặc thư viện mở rộng.
-- Property hoặc đường dẫn được mở rộng thành giá trị không như dự kiến.
-- Classpath thiếu thành phần hoặc có vấn đề khi nạp class.
-- Build thất bại trong một bước phức tạp và cần thêm dữ liệu để xác định điểm lỗi.
+- Ant fails to load a task or extension library.
+- A property or path expands to an unexpected value.
+- A classpath is missing entries or encounters class-loading issues.
+- The build fails in a complex step and needs more data to pinpoint the failure.
 
-Log debug thường dài. Hãy xác định target đang lỗi, lưu log và tìm thông báo lỗi đầu tiên cùng các dòng ngay trước nó. Những lỗi xuất hiện sau đó có thể chỉ là hệ quả của lỗi ban đầu.
+Debug logs are typically long. Identify the failing target, save the log, and search for the first error message along with the lines right before it. Subsequent errors may simply be consequences of the initial failure.
 
-Log debug cũng có thể hiển thị đường dẫn nội bộ, giá trị cấu hình hoặc dữ liệu do task ghi ra. Trước khi chia sẻ log ra ngoài nhóm, hãy kiểm tra và che thông tin bí mật nếu có.
+Debug logs can also expose internal paths, configuration values, or data printed by tasks. Before sharing logs outside your team, inspect and redact any sensitive information.
 
-## 6. So sánh bằng cùng một target
+## 6. Comparing with the same target
 
-Để thấy sự khác nhau, hãy dùng cùng một lệnh build và chỉ thay đổi tùy chọn đầu ra:
+To see the difference, run the same build command while changing only the output option:
 
 ```bash
 ant test
@@ -146,43 +146,43 @@ ant -verbose test
 ant -debug test
 ```
 
-Các lệnh đều gọi target `test`. Nếu target `test` phụ thuộc `compile`, Ant vẫn thực hiện compile trước khi chạy test trong cả năm trường hợp. Điểm thay đổi là lượng thông tin logger hiển thị.
+All five commands invoke the `test` target. If `test` depends on `compile`, Ant still compiles before running tests in all five cases. What changes is how much information the logger displays.
 
-| Tình huống | Lựa chọn nên thử trước | Lý do |
+| Situation | Option to try first | Reason |
 |---|---|---|
-| Chạy build thông thường | Không thêm tùy chọn | Mức mặc định cân bằng giữa thông tin và độ dài log |
-| Log quá nhiều nhưng vẫn cần thấy warning | `-quiet` | Giảm thông tin thường, giữ cảnh báo và lỗi |
-| Chỉ muốn thấy đầu ra task và build failure | `-silent` | Giảm log Ant xuống mức tối thiểu |
-| Cần theo dõi quá trình thực thi | `-verbose` | Cung cấp thêm ngữ cảnh về target và task |
-| Chưa tìm được nguyên nhân sau khi xem verbose | `-debug` | Bổ sung thông tin chẩn đoán sâu |
+| Normal build run | No extra option | Default level balances information and log length |
+| Too much log noise, but warnings still needed | `-quiet` | Reduces normal messages while keeping warnings and errors |
+| Only want task output and build failure | `-silent` | Minimizes Ant logging |
+| Need to trace execution flow | `-verbose` | Provides extra context on targets and tasks |
+| Still cannot find cause after checking verbose | `-debug` | Adds deep diagnostic information |
 
-Không cần bật `-debug` cho mọi lần build. Mức log cao tạo ra nhiều dữ liệu hơn, khiến việc tìm thông báo liên quan khó hơn nếu chưa biết cần tìm gì.
+There is no need to enable `-debug` for every build. Higher log levels generate much more data, making relevant messages harder to locate if you do not yet know what to look for.
 
-## 7. Ghi log ra file để xem lại
+## 7. Writing logs to a file for review
 
-Khi log verbose hoặc debug quá dài, có thể chuyển output của lệnh sang file để tìm kiếm và lưu làm bằng chứng chẩn đoán.
+When verbose or debug logs are too long, you can redirect command output to a file for searching and saving as diagnostic evidence.
 
-Trên shell Bash hoặc Windows Command Prompt:
+In Bash or Windows Command Prompt:
 
 ```bash
 ant -debug test > ant-debug.log 2>&1
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 ant -debug test *> ant-debug.log
 ```
 
-Sau đó có thể tìm từ khóa như `BUILD FAILED`, tên target, tên task hoặc thông báo lỗi của compiler. Việc chuyển hướng output của shell độc lập với tùy chọn log của Ant: `-debug` quyết định mức log Ant tạo ra, còn `>` hoặc `*>` quyết định nơi shell ghi các luồng output.
+You can then search for keywords such as `BUILD FAILED`, target names, task names, or compiler error messages. Shell output redirection is independent of Ant's log option: `-debug` controls the log level Ant produces, while `>` or `*>` controls where the shell writes output streams.
 
-Nếu muốn giữ log thông thường cho lần chạy hàng ngày và chỉ tạo log debug khi gặp lỗi, hãy chạy lại đúng target với `-debug` sau khi ghi nhận lệnh và property đã dùng. Với lỗi chỉ xuất hiện trong một môi trường cụ thể, hãy giữ nguyên các tham số build liên quan để việc điều tra có thể tái hiện được.
+If you want to keep normal logs for daily runs and only generate debug logs on failure, re-run the exact target with `-debug` after recording the command and properties used. For errors that occur only in a specific environment, preserve the relevant build parameters so the investigation stays reproducible.
 
-## 8. Phân biệt log của Ant với output của task
+## 8. Distinguishing Ant logs from task output
 
-Các tùy chọn trên chủ yếu điều chỉnh mức thông điệp của logger Ant. Một task cũng có thể tự ghi dữ liệu ra console hoặc khởi chạy chương trình con có output riêng. Do đó, `-quiet` hoặc `-silent` không bảo đảm terminal hoàn toàn trống.
+These options primarily control the message level of Ant's logger. A task can also write directly to the console or launch a subprocess with its own output. Therefore, `-quiet` or `-silent` does not guarantee a completely empty terminal.
 
-Ví dụ task gọi chương trình Java:
+Example of a task invoking a Java program:
 
 ```xml
 <target name="run" depends="compile">
@@ -196,37 +196,37 @@ Ví dụ task gọi chương trình Java:
 </target>
 ```
 
-Thông báo do Ant ghi về việc chạy target/task chịu ảnh hưởng của mức log. Nội dung chương trình `App` in ra là output của chương trình được gọi và có thể vẫn xuất hiện khi dùng `-quiet` hoặc `-silent`.
+Messages written by Ant about running the target/task are governed by the log level. Text printed by the `App` program is output from the invoked program and may still appear when using `-quiet` or `-silent`.
 
-Ngoài ra, nếu dự án cấu hình logger riêng bằng tùy chọn `-logger`, hoặc có listener tùy chỉnh, cách định dạng và xử lý thông điệp có thể khác logger mặc định. Khi kết quả quan sát không giống mong đợi, hãy kiểm tra cấu hình logger của build trước khi kết luận tùy chọn dòng lệnh không hoạt động.
+In addition, if the project configures a custom logger with the `-logger` option, or registers custom listeners, message formatting and handling can differ from the default logger. When observed output does not match expectations, check the build's logger configuration before concluding that the command-line option does not work.
 
-## 9. Quy trình chọn mức log khi xử lý sự cố
+## 9. Workflow for choosing a log level during troubleshooting
 
-Có thể áp dụng một quy trình ngắn để tránh tạo log lớn hơn mức cần thiết:
+You can apply a short workflow to avoid generating logs larger than necessary:
 
-1. Chạy target với mức mặc định để xác định build có thành công hay không và ghi nhận thông báo lỗi.
-2. Nếu log quá dài trong lần chạy bình thường, thử `-quiet`; nếu chỉ cần output task và thông tin build failure, cân nhắc `-silent`.
-3. Nếu chưa rõ Ant đã thực hiện những bước nào, chạy lại với `-verbose`.
-4. Nếu verbose chưa đủ thông tin, chạy lại target với `-debug` và lưu log vào file.
-5. Tìm lỗi đầu tiên, kiểm tra các dòng log ngay trước lỗi và đối chiếu với target/task tương ứng trong `build.xml`.
-6. Sau khi sửa nguyên nhân, chạy lại test hoặc target bị ảnh hưởng ở mức log phù hợp để xác nhận kết quả.
+1. Run the target at the default level to determine whether the build succeeds and record the error message.
+2. If logs are too long during normal runs, try `-quiet`; if you only want task output and build failure details, consider `-silent`.
+3. If it is unclear which steps Ant executed, re-run with `-verbose`.
+4. If verbose lacks sufficient detail, re-run the target with `-debug` and save the log to a file.
+5. Find the first error, inspect the log lines right before it, and cross-reference the corresponding target/task in `build.xml`.
+6. After fixing the root cause, re-run tests or the affected target at an appropriate log level to confirm the result.
 
-Không nên thay đổi dependency giữa các target chỉ để làm log ngắn hơn. Đầu ra được điều chỉnh bằng tùy chọn dòng lệnh; thứ tự build vẫn phải được mô tả trong `depends` và cấu trúc target.
+Do not change dependencies between targets just to shorten logs. Output is controlled via command-line options; build order must still be described in `depends` and the target structure.
 
-## 10. Bài tập thực hành
+## 10. Practice exercises
 
-Tạo một build script có các target `init`, `compile`, `test`, `jar`, `clean` và một target tổng hợp `build`. Sau đó thực hiện các bài tập:
+Create a build script with targets `init`, `compile`, `test`, `jar`, `clean`, and an aggregate target `build`. Then complete the exercises:
 
-| Bài tập | Lệnh hoặc thao tác | Điều cần quan sát |
+| Exercise | Command or action | What to observe |
 |---|---|---|
-| 1. Mức mặc định | `ant build` | Log thông thường và kết quả build |
-| 2. Quiet | `ant -q build` | Log giảm nhưng warning/error vẫn được giữ |
-| 3. Silent | `ant -S test` | Chỉ còn output task và thông tin build failure |
-| 4. Verbose | `ant -v compile` | Thông tin thực thi chi tiết hơn |
-| 5. Debug | `ant -d test` | Thông tin chẩn đoán sâu hơn |
-| 6. Lưu log | `ant -debug test > ant-debug.log 2>&1` | Có thể mở và tìm kiếm log đã lưu |
-| 7. So sánh kết quả | Chạy cùng target với các mức khác nhau | Target và kết quả build không đổi chỉ vì mức log |
+| 1. Default level | `ant build` | Normal logs and build result |
+| 2. Quiet | `ant -q build` | Reduced logs while warnings/errors remain |
+| 3. Silent | `ant -S test` | Only task output and build failure info |
+| 4. Verbose | `ant -v compile` | More detailed execution info |
+| 5. Debug | `ant -d test` | Deeper diagnostic info |
+| 6. Save log | `ant -debug test > ant-debug.log 2>&1` | Can open and search the saved log |
+| 7. Compare results | Run the same target at different levels | Targets and build outcome do not change just because of log level |
 
-Để kiểm tra việc truyền lỗi, cố tình tạo một test thất bại rồi chạy `ant -q build` và `ant -d build`. Quan sát xem build có báo thất bại ở cả hai lần hay không. Mức log không được dùng để biến một test thất bại thành thành công.
+To verify error propagation, intentionally create a failing test and run `ant -q build` and `ant -d build`. Observe whether the build reports failure in both runs. Log levels must never turn a failing test into a passing build.
 
-Sau bài thực hành, người học cần chọn được mức log phù hợp cho ba mục đích: chạy build thường ngày, giảm độ dài log và điều tra lỗi khó. Cũng cần giải thích được vì sao output của task có thể vẫn xuất hiện khi Ant đang ở chế độ `-quiet` hoặc `-silent`.
+After the practice exercises, learners should be able to pick the right log level for three goals: daily builds, trimming log length, and investigating hard bugs. They should also be able to explain why task output can still appear when Ant is in `-quiet` or `-silent` mode.

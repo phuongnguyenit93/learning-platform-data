@@ -1,19 +1,19 @@
-# Cấu trúc Search API và Query DSL
+# Search API and Query DSL Structure
 
-## 1. Search API và Query DSL giải quyết việc gì?
+## 1. What Do Search API and Query DSL Solve?
 
-Trong chương **Truy vấn chính xác** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, chúng ta cần hiểu cách gửi một yêu cầu tìm kiếm và mô tả điều kiện bằng JSON. Elasticsearch cung cấp khả năng lập chỉ mục và tìm kiếm toàn văn, phân tích document, relevance scoring, aggregation, vector search, đồng thời hỗ trợ quản trị shard, tối ưu truy vấn, bảo mật và tích hợp Java/Spring Data Elasticsearch.
+In the **Exact Match Queries** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, we need to understand how to send a search request and describe conditions in JSON. Elasticsearch provides indexing and full-text search capabilities, document analysis, relevance scoring, aggregation, vector search, while also supporting shard management, query optimization, security, and Java/Spring Data Elasticsearch integration.
 
-Khi ứng dụng cần tìm một sản phẩm theo SKU, lấy đơn hàng theo trạng thái, lọc bản ghi theo khoảng thời gian hoặc tìm tên sản phẩm theo từ khóa, nó gửi một **Search API request** tới Elasticsearch. Phần body thường chứa một biểu thức **Query DSL** để mô tả điều kiện tìm kiếm.
+When an application needs to find a product by SKU, retrieve orders by status, filter records by a time range, or search product names by keyword, it sends a **Search API request** to Elasticsearch. The request body usually contains a **Query DSL** expression to describe the search conditions.
 
-Hai khái niệm có liên quan nhưng không đồng nhất:
+Two related but distinct concepts:
 
-- **Search API** là HTTP API nhận yêu cầu tìm kiếm, xác định index đích, các tùy chọn phân trang, sort, source filtering, timeout, aggregation và trả về response.
-- **Query DSL** là ngôn ngữ truy vấn dạng JSON được đặt trong body của Search API. Nó mô tả document nào phù hợp và cách kết hợp điều kiện.
-- **Term-level query** là nhóm query kiểm tra giá trị đã được lập chỉ mục theo các tiêu chí như term, danh sách term, ID, tồn tại trường hoặc khoảng giá trị. Đây là nhóm thường dùng cho exact lookup và filter.
-- **Full-text query** như `match` phân tích văn bản theo analyzer để tìm nội dung gần với từ khóa người dùng nhập.
+- **Search API** is the HTTP API that receives search requests, specifies the target index, pagination options, sorting, source filtering, timeout, aggregations, and returns the response.
+- **Query DSL** is the JSON-based query language placed in the body of the Search API. It describes which documents match and how conditions are combined.
+- **Term-level queries** are a group of queries that inspect indexed values based on criteria such as a term, a list of terms, ID, field existence, or value ranges. This group is commonly used for exact lookups and filters.
+- **Full-text queries** such as `match` analyze text using an analyzer to find content close to the keywords entered by the user.
 
-Ví dụ một ứng dụng cần tìm SKU chính xác `HP-0007/XL` trong index `products`:
+For example, an application needs to find the exact SKU `HP-0007/XL` in the `products` index:
 
 ```http
 POST /products/_search
@@ -26,24 +26,24 @@ POST /products/_search
 }
 ```
 
-HTTP endpoint `/_search` thuộc Search API; object `query` và `term` thuộc Query DSL. Việc query có thực sự khớp chính xác hay không còn phụ thuộc **mapping của field `sku`**, dữ liệu được gửi khi index và normalizer (nếu có).
+The HTTP endpoint `/_search` belongs to the Search API; the `query` and `term` objects belong to Query DSL. Whether the query actually performs an exact match also depends on the **mapping of the `sku` field**, the data sent during indexing, and the normalizer (if any).
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc cấu trúc một Search API request gồm HTTP method, path, query parameters và JSON body.
-2. Phân biệt Search API với Query DSL và các nhóm query.
-3. Viết query cho exact match bằng `term`, `terms`, `ids` và các filter cần thiết.
-4. Kết hợp điều kiện bằng `bool` với `must`, `filter`, `should` và `must_not`.
-5. Đọc response qua `hits`, `_score`, `_source`, `_shards`, `timed_out` và `aggregations`.
-6. Sử dụng sort, source filtering và pagination đúng mục đích.
-7. Biết cách kiểm tra mapping, validate query, explain và profile khi truy vấn không cho kết quả mong muốn.
-8. Tránh nhầm lẫn giữa exact match, full-text search, query-string syntax và bảo mật truy vấn.
+1. Read the structure of a Search API request consisting of the HTTP method, path, query parameters, and JSON body.
+2. Distinguish the Search API from Query DSL and the query groups.
+3. Write queries for exact matches using `term`, `terms`, `ids`, and the necessary filters.
+4. Combine conditions using `bool` with `must`, `filter`, `should`, and `must_not`.
+5. Read responses via `hits`, `_score`, `_source`, `_shards`, `timed_out`, and `aggregations`.
+6. Use sorting, source filtering, and pagination for the right purpose.
+7. Know how to check mappings, validate queries, explain, and profile when a query does not return the expected results.
+8. Avoid confusion between exact match, full-text search, query-string syntax, and query security.
 
-## 2. Cấu trúc một Search API request
+## 2. Structure of a Search API Request
 
-Một yêu cầu tìm kiếm REST cơ bản có dạng:
+A basic REST search request has the form:
 
 ```http
 POST /<index-or-alias>/_search
@@ -54,16 +54,16 @@ POST /<index-or-alias>/_search
 }
 ```
 
-Có thể phân tích thành bốn phần:
+It can be broken down into four parts:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| HTTP method | `POST` hoặc `GET` | Gửi yêu cầu tìm kiếm |
-| Endpoint | `/products/_search` | Chọn index, alias hoặc phạm vi index |
-| Query parameters | `?routing=tenant-01`, `?allow_partial_search_results=false` | Điều chỉnh cách thực thi request |
-| Request body | `{"query": {...}, "size": 10}` | Query DSL và các tùy chọn search |
+| HTTP method | `POST` or `GET` | Sends the search request |
+| Endpoint | `/products/_search` | Selects the index, alias, or index scope |
+| Query parameters | `?routing=tenant-01`, `?allow_partial_search_results=false` | Adjusts how the request is executed |
+| Request body | `{"query": {...}, "size": 10}` | Query DSL and search options |
 
-Trong ví dụ thực tế:
+In a practical example:
 
 ```http
 POST /products/_search?allow_partial_search_results=false
@@ -77,13 +77,13 @@ POST /products/_search?allow_partial_search_results=false
 }
 ```
 
-Request trên tìm tối đa 10 document có `category` khớp term `audio`. Tham số `allow_partial_search_results=false` yêu cầu request thất bại nếu không thể trả kết quả đầy đủ theo điều kiện shard; chính sách phù hợp tùy yêu cầu nghiệp vụ.
+The request above finds up to 10 documents whose `category` matches the term `audio`. The parameter `allow_partial_search_results=false` requires the request to fail if it cannot return complete results according to the shard condition; the appropriate policy depends on business requirements.
 
-### 2.1. GET hay POST?
+### 2.1. GET or POST?
 
-Search API hỗ trợ cả GET và POST trong nhiều trường hợp. POST là lựa chọn phổ biến khi query có JSON body vì tương thích tốt với HTTP client, proxy và công cụ kiểm thử. Một số client/proxy không xử lý GET body thống nhất, dù Elasticsearch có thể chấp nhận request GET có body.
+The Search API supports both GET and POST in many cases. POST is a common choice when the query has a JSON body because it works well with HTTP clients, proxies, and testing tools. Some clients/proxies do not handle a GET body consistently, even though Elasticsearch may accept a GET request with a body.
 
-Ví dụ POST:
+POST example:
 
 ```http
 POST /products/_search
@@ -96,7 +96,7 @@ POST /products/_search
 }
 ```
 
-Ví dụ GET có body trong Dev Tools:
+Example of GET with a body in Dev Tools:
 
 ```http
 GET /products/_search
@@ -109,39 +109,39 @@ GET /products/_search
 }
 ```
 
-Đối với ứng dụng, ưu tiên HTTP method và cách gửi body được client/server/proxy hỗ trợ rõ ràng. Không nhét Query DSL phức tạp vào URL bằng cách tự nối chuỗi.
+For applications, prefer an HTTP method and body-sending approach clearly supported by the client/server/proxy. Do not cram complex Query DSL into the URL via manual string concatenation.
 
-### 2.2. Chọn index đích
+### 2.2. Selecting the Target Index
 
-Search API có thể tìm trên một index:
+The Search API can search on a single index:
 
 ```http
 POST /products/_search
 ```
 
-Hoặc nhiều index trong cùng cluster:
+Or multiple indices in the same cluster:
 
 ```http
 POST /products-2025,products-2026/_search
 ```
 
-Hoặc dùng wildcard:
+Or using a wildcard:
 
 ```http
 POST /products-*/_search
 ```
 
-Hoặc alias:
+Or an alias:
 
 ```http
 POST /products-read/_search
 ```
 
-Index/alias được chọn trên URL xác định tập dữ liệu có thể được truy vấn. Một Query DSL giống nhau nhưng dùng index khác có thể trả kết quả khác do dữ liệu, mapping, analyzer, shard và quyền truy cập khác nhau.
+The index/alias chosen in the URL determines the dataset that can be queried. The same Query DSL run against different indices may return different results due to differences in data, mappings, analyzers, shards, and access permissions.
 
-**Không nhầm nhiều index với Multi Search API:** `/a,b/_search` chạy một search logic trên tập index đã chọn; `/_msearch` nhận nhiều cặp header/body và trả nhiều response search độc lập.
+**Do not confuse multiple indices with the Multi Search API:** `/a,b/_search` runs a single logical search across the selected set of indices; `/_msearch` accepts multiple header/body pairs and returns multiple independent search responses.
 
-### 2.3. Endpoint không có index
+### 2.3. Endpoint Without an Index
 
 ```http
 POST /_search
@@ -152,11 +152,11 @@ POST /_search
 }
 ```
 
-Khi không ghi index trong path, phạm vi index được quyết định theo quy tắc mặc định và quyền của user/request. Trong ứng dụng nghiệp vụ, nên chỉ định index hoặc alias rõ ràng để tránh truy vấn rộng ngoài dự kiến.
+When no index is specified in the path, the index scope is determined by default rules and the permissions of the user/request. In business applications, you should explicitly specify an index or alias to avoid unexpectedly broad queries.
 
-## 3. Cấu trúc request body: Query DSL nằm ở đâu?
+## 3. Request Body Structure: Where Does Query DSL Live?
 
-Một Search API body có thể chứa nhiều nhóm tùy chọn ở cấp cao nhất:
+A Search API body can contain multiple top-level option groups:
 
 ```json
 {
@@ -184,27 +184,27 @@ Một Search API body có thể chứa nhiều nhóm tùy chọn ở cấp cao n
 }
 ```
 
-Các thành phần thường gặp:
+Common top-level components:
 
-| Thành phần cấp cao nhất | Mục đích |
+| Top-level component | Purpose |
 | --- | --- |
-| `query` | Điều kiện chọn document bằng Query DSL |
-| `from` | Vị trí bắt đầu của phân trang offset |
-| `size` | Số hit tối đa cần trả về |
-| `sort` | Quy tắc sắp xếp kết quả |
-| `_source` | Chọn trường source cần trả về |
-| `track_total_hits` | Kiểm soát việc đếm tổng số hit |
-| `aggs` / `aggregations` | Tính thống kê, bucket hoặc metric |
-| `highlight` | Trả đoạn văn bản có đánh dấu phần khớp |
-| `timeout` | Giới hạn thời gian thực thi search theo semantics của API |
-| `post_filter` | Lọc hits sau khi aggregation đã được tính theo query context |
-| `suggest` | Gợi ý hoàn thành/từ khóa theo cấu hình |
+| `query` | Conditions for selecting documents using Query DSL |
+| `from` | Starting offset position for offset pagination |
+| `size` | Maximum number of hits to return |
+| `sort` | Rules for sorting results |
+| `_source` | Selects source fields to return |
+| `track_total_hits` | Controls counting the total number of hits |
+| `aggs` / `aggregations` | Computes statistics, buckets, or metrics |
+| `highlight` | Returns text snippets with matching portions highlighted |
+| `timeout` | Limits search execution time according to API semantics |
+| `post_filter` | Filters hits after aggregations have been calculated in query context |
+| `suggest` | Suggests completions/keywords according to configuration |
 
-Không phải mọi request đều cần tất cả các phần. Hãy gửi những tùy chọn phục vụ yêu cầu cụ thể; body quá phức tạp có thể làm tăng tài nguyên và khó chẩn đoán.
+Not every request needs all of these sections. Send only the options serving your specific requirement; an overly complex body can increase resource usage and make diagnostics harder.
 
-### 3.1. Query object là một cây biểu thức
+### 3.1. A Query Object Is an Expression Tree
 
-Query DSL có cấu trúc JSON lồng nhau. Mỗi query thường là một object có tên query làm key:
+Query DSL has a nested JSON structure. Each query is typically an object with the query name as its key:
 
 ```json
 {
@@ -214,7 +214,7 @@ Query DSL có cấu trúc JSON lồng nhau. Mỗi query thường là một obje
 }
 ```
 
-Query phức hợp như `bool` chứa các query con:
+A compound query such as `bool` contains child queries:
 
 ```json
 {
@@ -237,18 +237,18 @@ Query phức hợp như `bool` chứa các query con:
 }
 ```
 
-Có thể đọc từ ngoài vào trong:
+You can read it from outside in:
 
-1. `bool` là query kết hợp.
-2. `must` chứa điều kiện full-text phải khớp và có thể đóng góp vào score.
-3. `filter` chứa điều kiện category bắt buộc nhưng không đóng góp vào score.
-4. Một document phải thỏa các điều kiện bắt buộc để xuất hiện trong kết quả.
+1. `bool` is a compound query.
+2. `must` contains full-text conditions that must match and can contribute to the score.
+3. `filter` contains mandatory category conditions that do not contribute to the score.
+4. A document must satisfy the mandatory conditions to appear in the results.
 
-### 3.2. Query DSL không phải SQL
+### 3.2. Query DSL Is Not SQL
 
-Query DSL không dùng trực tiếp cú pháp `SELECT ... WHERE ...`. Thay vào đó, nó biểu diễn điều kiện dưới dạng object JSON. Ví dụ:
+Query DSL does not directly use `SELECT ... WHERE ...` syntax. Instead, it expresses conditions as JSON objects. For example:
 
-SQL tương đương về ý tưởng:
+Conceptually equivalent SQL:
 
 ```sql
 SELECT *
@@ -272,13 +272,13 @@ Query DSL:
 }
 ```
 
-Đây là so sánh về mục tiêu lọc dữ liệu, không phải khẳng định hai engine có cùng transaction, join, null semantics hay kế hoạch thực thi.
+This is a comparison of data-filtering intent, not a claim that the two engines share the same transactions, joins, null semantics, or execution plans.
 
-## 4. Chuẩn bị mapping để exact query hoạt động đúng
+## 4. Preparing Mapping So Exact Queries Work Correctly
 
-Exact query phụ thuộc mapping. Một chuỗi định danh thường cần `keyword`; tên/mô tả cần `text`; giá và tồn kho cần kiểu số; ngày cần `date`.
+Exact queries depend on mapping. An identifier string typically needs `keyword`; names/descriptions need `text`; prices and stock need numeric types; dates need `date`.
 
-Tạo index lab:
+Create the lab index:
 
 ```http
 PUT /products-search-lab
@@ -320,7 +320,7 @@ PUT /products-search-lab
 }
 ```
 
-Tạo document mẫu:
+Create sample documents:
 
 ```http
 PUT /products-search-lab/_doc/1?refresh=wait_for
@@ -372,38 +372,38 @@ PUT /products-search-lab/_doc/4?refresh=wait_for
 }
 ```
 
-Trong lab, `refresh=wait_for` giúp document có thể tìm thấy ngay sau khi ghi. Khi ingest nhiều dữ liệu production, không nên ép refresh sau từng document.
+In the lab, `refresh=wait_for` makes documents immediately searchable after writing. When ingesting large volumes of production data, you should not force a refresh after every document.
 
-### 4.1. Kiểm tra mapping trước khi viết query
+### 4.1. Check the Mapping Before Writing Queries
 
 ```http
 GET /products-search-lab/_mapping
 ```
 
-Xác minh:
+Verify:
 
-- `sku`, `category`, `brand` là `keyword`.
-- `name` là `text`, còn `name.keyword` là subfield `keyword`.
-- `price` là `long` và `stock` là `integer`.
-- `available` là `boolean`.
-- `created_at` là `date`.
+- `sku`, `category`, `brand` are `keyword`.
+- `name` is `text`, while `name.keyword` is a `keyword` subfield.
+- `price` is `long` and `stock` is `integer`.
+- `available` is `boolean`.
+- `created_at` is `date`.
 
-Nếu `category` bị dynamic mapping thành `text`, query exact có thể cần dùng `category.keyword` (nếu mapping tạo subfield đó). Nhưng giải pháp tốt hơn cho schema nghiệp vụ ổn định là khai báo explicit mapping ngay từ đầu.
+If `category` was dynamically mapped as `text`, an exact query might need to use `category.keyword` (if the mapping created that subfield). However, a better solution for a stable business schema is to declare an explicit mapping from the start.
 
-### 4.2. `_source` và indexed value là hai khái niệm
+### 4.2. `_source` and Indexed Value Are Two Separate Concepts
 
-`_source` chứa nội dung document nguồn được lưu theo cấu hình index. Inverted index, doc values và các cấu trúc Lucene phục vụ query có cách biểu diễn riêng.
+`_source` holds the original document content stored according to index settings. The inverted index, doc values, and Lucene structures serving queries have their own representations.
 
-Ví dụ, một keyword field có normalizer có thể được lập chỉ mục dưới dạng lowercase trong khi `_source` vẫn giữ chữ hoa. Do đó, exact match là so khớp theo **term đã lập chỉ mục và quy tắc mapping**, không nhất thiết là so sánh byte-for-byte với JSON source.
+For example, a keyword field with a normalizer can be indexed in lowercase while `_source` still retains uppercase letters. Therefore, an exact match compares against the **indexed term and mapping rules**, not necessarily a byte-for-byte comparison with the JSON source.
 
-## 5. Query context và filter context
+## 5. Query Context and Filter Context
 
-Elasticsearch phân biệt hai ngữ cảnh quan trọng:
+Elasticsearch distinguishes two important contexts:
 
-- **Query context:** đánh giá document phù hợp đến mức nào; kết quả có thể nhận `_score` để xếp hạng.
-- **Filter context:** đánh giá document có thỏa điều kiện hay không; không tính điểm relevance từ điều kiện đó.
+- **Query context:** evaluates how well a document matches; results can receive a `_score` for ranking.
+- **Filter context:** evaluates whether a document satisfies a condition or not; no relevance score is calculated from that condition.
 
-Ví dụ tìm tên có từ “tai nghe” và chỉ lấy sản phẩm thuộc category audio:
+Example: find names containing the words “tai nghe” and only include products in the audio category:
 
 ```http
 POST /products-search-lab/_search
@@ -429,47 +429,47 @@ POST /products-search-lab/_search
 }
 ```
 
-`match` trong `must` tạo điều kiện full-text và tham gia tính score. `term` trong `filter` giới hạn kết quả theo category mà không cộng điểm relevance.
+`match` inside `must` creates a full-text condition and participates in score calculation. `term` inside `filter` restricts results by category without adding relevance points.
 
-### 5.1. Khi nào nên dùng filter?
+### 5.1. When Should You Use Filter?
 
-Các điều kiện như:
+Conditions such as:
 
-- `tenant_id` hoặc `customer_id`.
-- `status` hoặc `category`.
-- Khoảng giá, thời gian.
-- Trạng thái còn hàng.
-- Mã quốc gia hoặc loại document.
+- `tenant_id` or `customer_id`.
+- `status` or `category`.
+- Price range, time range.
+- In-stock status.
+- Country code or document type.
 
-thường là điều kiện lọc bắt buộc, không phải tín hiệu relevance. Vì vậy, `filter` thường phù hợp.
+are typically mandatory filtering conditions rather than relevance signals. Therefore, `filter` is usually appropriate.
 
-Filter context có thể được cache khi điều kiện và workload đáp ứng các tiêu chí cache, nhưng **không bảo đảm mọi filter luôn được cache**. Không nên dùng `filter` chỉ với kỳ vọng một query chắc chắn nhanh hơn; hãy đo.
+Filter context may be cached when conditions and workload meet caching criteria, but **there is no guarantee that every filter is always cached**. Do not use `filter` solely expecting a query to certainly be faster; measure it.
 
-### 5.2. Khi nào nên dùng query context?
+### 5.2. When Should You Use Query Context?
 
-Dùng query context khi mức độ khớp có ý nghĩa xếp hạng:
+Use query context when the degree of match carries ranking meaning:
 
-- Tên sản phẩm khớp từ khóa.
-- Mô tả chứa nội dung liên quan.
-- Các từ xuất hiện gần nhau hoặc có trọng số khác nhau.
-- Một tín hiệu tìm kiếm nên đóng góp vào `_score`.
+- Product name matches keywords.
+- Description contains relevant content.
+- Words appear close together or carry different weights.
+- A search signal should contribute to `_score`.
 
-Một exact term query vẫn có thể nằm trong query context, nhưng nếu chỉ cần điều kiện có/không và không cần score, đặt nó vào `filter` thường rõ nghĩa hơn.
+An exact term query can still be placed in query context, but if you only need a yes/no condition and do not need a score, placing it in `filter` is usually clearer in intent.
 
-## 6. `bool`: kết hợp các điều kiện
+## 6. `bool`: Combining Conditions
 
-`bool` là query phức hợp quan trọng để ghép nhiều điều kiện.
+`bool` is an essential compound query for combining multiple conditions.
 
-| Mệnh đề | Ý nghĩa | Có ảnh hưởng score? |
+| Clause | Meaning | Affects score? |
 | --- | --- | --- |
-| `must` | Document phải khớp query con | Có |
-| `filter` | Document phải khớp query con | Không |
-| `should` | Query con nên khớp; có thể tăng score hoặc trở thành điều kiện tùy ngữ cảnh | Có thể |
-| `must_not` | Document không được khớp query con | Không |
+| `must` | Document must match the child query | Yes |
+| `filter` | Document must match the child query | No |
+| `should` | Child query should match; can boost score or become mandatory depending on context | Possibly |
+| `must_not` | Document must not match the child query | No |
 
-### 6.1. Ví dụ kết hợp must và filter
+### 6.1. Example Combining must and filter
 
-Tìm sản phẩm tên có từ “bluetooth”, category audio, giá không quá 2.000.000 và còn hàng:
+Find products whose name contains “bluetooth”, category is audio, price is at most 2,000,000, and in stock:
 
 ```http
 POST /products-search-lab/_search
@@ -507,11 +507,11 @@ POST /products-search-lab/_search
 }
 ```
 
-Kết quả phải thỏa cả ba filter và query full-text. Document `1` và `4` có tên khớp, category audio và giá trong ngưỡng; nhưng `4` không còn hàng nên bị loại. Kết quả dự kiến chỉ còn document `1`.
+Results must satisfy all three filters and the full-text query. Documents `1` and `4` have matching names, category audio, and prices within the threshold; however, `4` is out of stock and is excluded. The expected result contains only document `1`.
 
-### 6.2. `should` và minimum_should_match
+### 6.2. `should` and minimum_should_match
 
-`should` có thể dùng để thể hiện các điều kiện ưu tiên:
+`should` can be used to express preferred conditions:
 
 ```http
 POST /products-search-lab/_search
@@ -545,13 +545,13 @@ POST /products-search-lab/_search
 }
 ```
 
-Với `minimum_should_match: 1`, document phải khớp ít nhất một query trong `should`. Nếu bỏ thiết lập này, mặc định phụ thuộc việc `bool` có `must`/`filter` hay không: khi có một trong các mệnh đề đó, `should` thường chỉ đóng vai trò tùy chọn tăng score; khi chỉ có `should`, ít nhất một điều kiện phải khớp.
+With `minimum_should_match: 1`, a document must match at least one query in `should`. If this setting is omitted, the default depends on whether `bool` has `must`/`filter`: when one of those clauses is present, `should` usually acts only as an optional score booster; when only `should` is present, at least one condition must match.
 
-Khi nghiệp vụ yêu cầu “phải thỏa một trong các điều kiện A/B”, hãy đặt `minimum_should_match` rõ ràng để tránh kết quả rộng hơn dự kiến.
+When business logic requires “must satisfy one of conditions A/B”, set `minimum_should_match` explicitly to avoid broader results than intended.
 
-### 6.3. `must_not` loại trừ document
+### 6.3. `must_not` to Exclude Documents
 
-Ví dụ tìm sản phẩm audio nhưng loại sản phẩm hết hàng:
+For example, find audio products while excluding out-of-stock products:
 
 ```http
 POST /products-search-lab/_search
@@ -577,13 +577,13 @@ POST /products-search-lab/_search
 }
 ```
 
-`must_not` hoạt động trong filter context. Nếu field có thể thiếu hoặc null, hãy xác định rõ nghiệp vụ: query `must_not term false` có thể bao gồm cả document không có field `available`.
+`must_not` operates in filter context. If a field may be missing or null, clarify the business semantics: `must_not term false` may include documents that do not have the `available` field at all.
 
-## 7. Term-level query: tìm theo giá trị đã lập chỉ mục
+## 7. Term-Level Queries: Searching by Indexed Values
 
-**Term-level queries** phù hợp với các giá trị cần so khớp theo term như keyword, ID, trạng thái, mã hoặc số. Nhóm này không tự phân tích chuỗi thành từ theo cách full-text query thường làm.
+**Term-level queries** are suitable for values that need to be matched by term such as keywords, IDs, statuses, codes, or numbers. This group does not automatically analyze strings into words the way full-text queries typically do.
 
-### 7.1. `term`: một giá trị chính xác
+### 7.1. `term`: A Single Exact Value
 
 ```http
 POST /products-search-lab/_search
@@ -598,9 +598,9 @@ POST /products-search-lab/_search
 }
 ```
 
-Kết quả dự kiến chỉ có document `1`. Dấu gạch nối, gạch chéo và số 0 đầu thuộc chuỗi SKU; mapping `keyword` giữ chúng như một giá trị.
+The expected result is only document `1`. Hyphens, slashes, and leading zeros are part of the SKU string; the `keyword` mapping preserves them as a single value.
 
-Có thể viết ngắn:
+Shorthand syntax can be used:
 
 ```http
 POST /products-search-lab/_search
@@ -613,11 +613,11 @@ POST /products-search-lab/_search
 }
 ```
 
-Dạng object `{"value": ...}` hữu ích khi cần thêm tùy chọn query như `boost`. Dạng ngắn phù hợp cho điều kiện đơn giản.
+The object form `{"value": ...}` is useful when adding query options such as `boost`. The shorthand form works well for simple conditions.
 
-**Chú ý với `text`:** không dùng `term` để tìm một từ trên field `text` nếu không hiểu analyzer đã tạo term nào. Ví dụ `name` được phân tích thành token, còn `name.keyword` là toàn chuỗi keyword. Nếu cần full-text, dùng `match` trên `name`; nếu cần exact toàn tên, dùng `term` trên `name.keyword`.
+**Caution with `text`:** do not use `term` to search for a word on a `text` field unless you understand what terms the analyzer produced. For instance, `name` is analyzed into tokens, whereas `name.keyword` holds the full keyword string. If you need full-text search, use `match` on `name`; if you need an exact match of the entire name, use `term` on `name.keyword`.
 
-### 7.2. `terms`: khớp một trong nhiều giá trị
+### 7.2. `terms`: Matching One of Multiple Values
 
 ```http
 POST /products-search-lab/_search
@@ -633,13 +633,13 @@ POST /products-search-lab/_search
 }
 ```
 
-Query khớp document có SKU bằng một trong hai giá trị. `terms` là phép “OR” theo các term của cùng field; nó không phân tích mỗi giá trị thành từ.
+This query matches documents whose SKU equals either of the two values. `terms` acts as an “OR” across terms on the same field; it does not analyze each value into words.
 
-Với danh sách lớn, cần giới hạn số phần tử và kích thước request theo nhu cầu. Nếu danh sách được lấy từ kết quả của một query khác, có thể nghiên cứu terms lookup theo API/phiên bản hỗ trợ, nhưng phải quản lý quyền và kích thước dữ liệu tham chiếu.
+For large lists, you need to limit the number of elements and request size as needed. If the list comes from the result of another query or document, you can explore terms lookup as supported by the API/version, but you must manage permissions and reference data size.
 
-### 7.3. `terms_set`: yêu cầu một số lượng term tối thiểu
+### 7.3. `terms_set`: Requiring a Minimum Number of Terms
 
-Khi document chứa một mảng keyword và nghiệp vụ yêu cầu khớp ít nhất N giá trị trong danh sách, `terms_set` có thể phù hợp. Ví dụ, một sản phẩm có danh sách tính năng:
+When a document contains an array of keywords and business rules require matching at least N values from a list, `terms_set` can be suitable. For example, a product has a list of features:
 
 ```json
 {
@@ -647,9 +647,9 @@ Khi document chứa một mảng keyword và nghiệp vụ yêu cầu khớp ít
 }
 ```
 
-Query `terms_set` hỗ trợ kiểm tra số term khớp theo ngưỡng cố định hoặc ngưỡng lấy từ một field trong document. Cú pháp chi tiết cần được thiết kế theo mapping và yêu cầu cụ thể; không dùng `terms` nếu bài toán thực sự cần đếm số giá trị khớp.
+The `terms_set` query supports checking the number of matching terms against a fixed threshold or a threshold taken from a field in the document. Detailed syntax should be designed according to the specific mapping and requirements; do not use `terms` if the problem genuinely requires counting matching values.
 
-### 7.4. `ids`: tìm theo Elasticsearch document ID
+### 7.4. `ids`: Searching by Elasticsearch Document ID
 
 ```http
 POST /products-search-lab/_search
@@ -662,17 +662,17 @@ POST /products-search-lab/_search
 }
 ```
 
-`ids` tìm theo `_id` của document. Cần phân biệt:
+`ids` searches by the document's `_id`. Note the distinction:
 
-- `_id` là định danh document trong index.
-- `sku` là mã sản phẩm trong dữ liệu nghiệp vụ.
-- Hai document có thể có cùng SKU nếu ứng dụng không đặt quy tắc ngăn trùng, nhưng chúng vẫn có `_id` khác nhau.
+- `_id` is the document identifier within the index.
+- `sku` is the product code in the business data.
+- Two documents can share the same SKU if the application does not enforce uniqueness, yet they still have different `_id` values.
 
-Không mặc định `_id` chính là SKU hoặc primary key từ database. Quy ước đó phải do ứng dụng triển khai.
+Do not assume `_id` is automatically the SKU or database primary key. Any such convention must be implemented by the application.
 
-## 8. Những query hỗ trợ lọc chính xác khác
+## 8. Other Queries Supporting Exact Filtering
 
-### 8.1. `exists`: field có giá trị được lập chỉ mục hay không?
+### 8.1. `exists`: Does a Field Have an Indexed Value?
 
 ```http
 POST /products-search-lab/_search
@@ -685,9 +685,9 @@ POST /products-search-lab/_search
 }
 ```
 
-`exists` kiểm tra field có giá trị hiện diện trong index theo semantics của Elasticsearch. Nó không chỉ đơn giản kiểm tra key có xuất hiện trong JSON nguồn hay không. Một field có thể không được xem là tồn tại trong index nếu giá trị null, mảng rỗng, bị bỏ qua bởi mapping hoặc không được lập chỉ mục.
+`exists` checks whether a field has a value present in the index according to Elasticsearch semantics. It does not simply check whether the key appears in the source JSON. A field may be considered non-existent in the index if its value is null, an empty array, ignored by the mapping, or not indexed.
 
-Ví dụ lọc document có trường `stock`:
+Example filtering documents that have the `stock` field:
 
 ```http
 POST /products-search-lab/_search
@@ -706,7 +706,7 @@ POST /products-search-lab/_search
 }
 ```
 
-### 8.2. `range`: lọc theo khoảng giá trị
+### 8.2. `range`: Filtering by Value Range
 
 ```http
 POST /products-search-lab/_search
@@ -722,18 +722,18 @@ POST /products-search-lab/_search
 }
 ```
 
-Các toán tử thường dùng:
+Commonly used operators:
 
-| Toán tử | Ý nghĩa |
+| Operator | Meaning |
 | --- | --- |
-| `gt` | Lớn hơn |
-| `gte` | Lớn hơn hoặc bằng |
-| `lt` | Nhỏ hơn |
-| `lte` | Nhỏ hơn hoặc bằng |
+| `gt` | Greater than |
+| `gte` | Greater than or equal to |
+| `lt` | Less than |
+| `lte` | Less than or equal to |
 
-Range query phù hợp với số, ngày và các kiểu field hỗ trợ range. Không so sánh số bằng cách lưu thành keyword rồi kỳ vọng thứ tự từ điển tương đương thứ tự số học.
+Range queries suit numbers, dates, and field types that support ranges. Do not compare numbers by storing them as keywords and expecting lexicographical order to match numerical order.
 
-Ví dụ lọc thời gian:
+Example filtering by time:
 
 ```http
 POST /products-search-lab/_search
@@ -749,9 +749,9 @@ POST /products-search-lab/_search
 }
 ```
 
-Dùng khoảng nửa mở `[gte, lt)` giúp tránh chồng lấn ranh giới khi phân chia theo tháng. Múi giờ và định dạng ngày phải nhất quán giữa ứng dụng và index.
+Using a half-open interval `[gte, lt)` helps avoid boundary overlap when partitioning by month. Timezones and date formats must be consistent between the application and the index.
 
-### 8.3. `prefix`: giá trị bắt đầu bằng chuỗi
+### 8.3. `prefix`: Values Starting with a String
 
 ```http
 POST /products-search-lab/_search
@@ -766,9 +766,9 @@ POST /products-search-lab/_search
 }
 ```
 
-`prefix` phù hợp khi người dùng nhập một phần đầu của mã. Nó không phải exact match toàn chuỗi. Trên dữ liệu lớn, prefix query có chi phí phụ thuộc index, term dictionary và thiết lập; cần benchmark, cân nhắc prefix optimization hoặc thiết kế autocomplete chuyên dụng.
+`prefix` is suitable when users enter the beginning part of a code. It is not a full-string exact match. On large datasets, prefix queries incur costs depending on the index, term dictionary, and settings; you should benchmark and consider prefix optimization or dedicated autocomplete designs.
 
-### 8.4. `wildcard` và `regexp`: pattern query
+### 8.4. `wildcard` and `regexp`: Pattern Queries
 
 ```http
 POST /products-search-lab/_search
@@ -783,25 +783,25 @@ POST /products-search-lab/_search
 }
 ```
 
-Wildcard cho phép pattern như `*` và `?`. Pattern có wildcard ở đầu hoặc regexp phức tạp có thể phải xét rất nhiều term và tốn CPU. Một số query dạng này được coi là expensive query và có thể bị hạn chế theo cấu hình cluster.
+Wildcard allows patterns such as `*` and `?`. Patterns with a leading wildcard or complex regexp may have to scan many terms and consume significant CPU. Some of these queries are considered expensive queries and may be restricted depending on cluster configuration.
 
-Nếu yêu cầu chỉ là exact lookup, dùng `term`; không dùng wildcard chỉ vì nó “có thể tìm được” chuỗi.
+If the requirement is simply an exact lookup, use `term`; do not use wildcard just because it “can find” the string.
 
-## 9. Phân biệt exact match với full-text search
+## 9. Distinguishing Exact Match from Full-Text Search
 
-Hai loại truy vấn có semantics khác nhau:
+These two query types have different semantics:
 
-| Yêu cầu | Mapping phù hợp | Query phù hợp |
+| Requirement | Appropriate mapping | Appropriate query |
 | --- | --- | --- |
-| SKU bằng đúng `HP-0007/XL` | `keyword` | `term` |
-| Category thuộc `audio` hoặc `accessories` | `keyword` | `terms` |
-| Tên có các từ liên quan đến “tai nghe” | `text` | `match` |
-| Mô tả chứa cụm từ gần đúng | `text` | `match_phrase` |
-| Giá từ 900.000 đến 1.500.000 | Kiểu số | `range` |
-| Ngày tạo trong tháng 11 | `date` | `range` |
-| Document có field `brand` | Field phù hợp | `exists` |
+| SKU equals exact `HP-0007/XL` | `keyword` | `term` |
+| Category is `audio` or `accessories` | `keyword` | `terms` |
+| Name contains words related to “tai nghe” | `text` | `match` |
+| Description contains an approximate phrase | `text` | `match_phrase` |
+| Price from 900,000 to 1,500,000 | Numeric type | `range` |
+| Created date in November | `date` | `range` |
+| Document has field `brand` | Appropriate field | `exists` |
 
-Ví dụ cùng một giá trị `name` có hai field:
+Example of the same `name` value having two fields:
 
 ```http
 POST /products-search-lab/_search
@@ -814,7 +814,7 @@ POST /products-search-lab/_search
 }
 ```
 
-Query trên tìm toàn chuỗi keyword nếu field subfield tồn tại và giá trị được lập chỉ mục. Trong khi đó:
+The query above searches the full keyword string if the subfield exists and the value is indexed. Meanwhile:
 
 ```http
 POST /products-search-lab/_search
@@ -827,21 +827,21 @@ POST /products-search-lab/_search
 }
 ```
 
-Query này dùng analyzer của `name` để phân tích văn bản. Nó có thể trả document có tên chứa các token phù hợp mà không yêu cầu toàn bộ chuỗi giống nhau.
+This query uses the analyzer of `name` to analyze the text. It can return documents whose names contain matching tokens without requiring the entire string to be identical.
 
-### 9.1. Normalizer ảnh hưởng exact match như thế nào?
+### 9.1. How Does a Normalizer Affect Exact Match?
 
-Một keyword field có normalizer có thể chuẩn hóa giá trị lúc index và khi xử lý truy vấn term-level phù hợp. Vì vậy exact match là so khớp theo **biểu diễn term đã chuẩn hóa**, không nhất thiết phân biệt mọi khác biệt chữ hoa/thường hoặc dấu.
+A keyword field with a normalizer can normalize values at index time and when processing compatible term-level queries. Thus, an exact match matches against the **normalized term representation**, not necessarily distinguishing every difference in casing or diacritics.
 
-Ví dụ, nếu `category` có lowercase normalizer, truy vấn `term` với `"AUDIO"` có thể khớp term đã index là `"audio"`. Nếu cần phân biệt chính xác giá trị gốc, hãy giữ một field không normalizer hoặc thiết kế field phụ phù hợp.
+For example, if `category` has a lowercase normalizer, a `term` query with `"AUDIO"` can match the indexed term `"audio"`. If you need to distinguish exact original values, keep a field without a normalizer or design an appropriate auxiliary field.
 
-Đừng nhầm normalizer với analyzer: normalizer giữ toàn bộ keyword thành một token, còn analyzer cho text có thể tách thành nhiều token.
+Do not confuse a normalizer with an analyzer: a normalizer keeps the entire keyword as a single token, whereas an analyzer for text can split it into multiple tokens.
 
-## 10. Sort và source filtering
+## 10. Sorting and Source Filtering
 
-Search API không chỉ chọn document. Nó còn cho phép kiểm soát cách kết quả được sắp xếp và trường nào được trả về.
+The Search API does not only select documents. It also lets you control how results are sorted and which fields are returned.
 
-### 10.1. Sắp xếp kết quả
+### 10.1. Sorting Results
 
 ```http
 POST /products-search-lab/_search
@@ -866,17 +866,17 @@ POST /products-search-lab/_search
 }
 ```
 
-Kết quả được sắp xếp giá tăng dần; SKU làm khóa phụ để tạo thứ tự ổn định hơn giữa các document cùng giá.
+Results are sorted by ascending price; SKU serves as a secondary key to create a more deterministic order among documents with the same price.
 
-Một số lưu ý:
+A few notes:
 
-- Field dùng sort cần kiểu và mapping phù hợp, thường là keyword, số hoặc date có doc values.
-- Sort theo `text` thường không phù hợp; dùng subfield `keyword` nếu cần sắp xếp nguyên chuỗi.
-- Sort theo điểm relevance dùng `"_score"`.
-- Khi sort theo field, score có thể không được tính/trả theo cách bạn kỳ vọng; dùng `track_scores` nếu thực sự cần score cùng sort field.
-- Nếu sort value trùng nhau, hãy có khóa phụ duy nhất/ổn định để phân trang không bị trùng hoặc bỏ sót kết quả.
+- Fields used for sorting need an appropriate type and mapping, typically keyword, numeric, or date with doc values.
+- Sorting on `text` is usually unsuitable; use a `keyword` subfield if you need to sort by the full string.
+- Sorting by relevance score uses `"_score"`.
+- When sorting by a field, the score may not be computed/returned as you expect; use `track_scores` if you genuinely need scores alongside field sorting.
+- If sort values can collide, include a unique/deterministic tie-breaker key so pagination does not duplicate or skip results.
 
-### 10.2. Chỉ trả về trường cần thiết
+### 10.2. Returning Only Needed Fields
 
 ```http
 POST /products-search-lab/_search
@@ -894,13 +894,13 @@ POST /products-search-lab/_search
 }
 ```
 
-`_source` filtering giảm lượng JSON phải trả về khi document có nhiều trường. Nó không tự thay thế field-level security; user có quyền đọc index vẫn có thể truy vấn theo những field được phép qua các API khác nếu role không giới hạn phù hợp.
+`_source` filtering reduces the amount of JSON returned when documents have many fields. It does not replace field-level security; a user with index read permission can still query permitted fields via other APIs if roles do not restrict them appropriately.
 
-Có thể dùng `_source: false` khi chỉ cần metadata, hoặc include/exclude theo cú pháp được Search API hỗ trợ. Hãy cân nhắc nhu cầu hiển thị, debugging và bảo mật trước khi trả dữ liệu nhạy cảm.
+You can use `_source: false` when only metadata is needed, or include/exclude syntax supported by the Search API. Consider display needs, debugging, and security before returning sensitive data.
 
-## 11. Aggregation trong Search API
+## 11. Aggregations in the Search API
 
-Search API có thể vừa trả hits vừa tính thống kê. Ví dụ tìm sản phẩm audio và đếm số document theo brand:
+The Search API can simultaneously return hits and compute statistics. For example, find audio products and count documents by brand:
 
 ```http
 POST /products-search-lab/_search
@@ -927,13 +927,13 @@ POST /products-search-lab/_search
 }
 ```
 
-`size: 0` yêu cầu không trả danh sách hits, nhưng vẫn trả aggregation. Query lọc dữ liệu đầu vào cho cả hits và aggregation.
+`size: 0` requests not returning the hits list, while still returning aggregations. The query filters the input data for both hits and aggregations.
 
-### 11.1. Query và post_filter khác nhau
+### 11.1. Difference Between `query` and `post_filter`
 
-`post_filter` lọc hits sau khi aggregation đã được tính theo query context. Điều này hữu ích trong một số giao diện faceted navigation: người dùng chọn một facet để lọc danh sách sản phẩm nhưng muốn giữ thống kê facet ban đầu.
+`post_filter` filters hits after aggregations have already been computed under the query context. This is useful in some faceted navigation UIs: a user selects a facet to filter the product list while wanting to preserve the original facet counts.
 
-Ví dụ:
+Example:
 
 ```http
 POST /products-search-lab/_search
@@ -956,13 +956,13 @@ POST /products-search-lab/_search
 }
 ```
 
-Hits chỉ còn category audio, còn aggregation `all_categories` được tính trên tập document của query `match_all`. Nếu đặt filter category trong `query` thay vì `post_filter`, aggregation cũng sẽ chỉ thấy document audio.
+Hits only include the audio category, while the `all_categories` aggregation is computed over the document set of the `match_all` query. If the category filter were placed in `query` instead of `post_filter`, the aggregation would also see only audio documents.
 
-Đây là khác biệt quan trọng khi xây trang tìm kiếm có bộ lọc và thống kê facet.
+This is an important distinction when building a search page with filters and facet statistics.
 
-## 12. Đọc Search API response
+## 12. Reading a Search API Response
 
-Một response search thường có cấu trúc:
+A search response typically has the structure:
 
 ```json
 {
@@ -997,43 +997,43 @@ Một response search thường có cấu trúc:
 }
 ```
 
-Đây là response minh họa rút gọn. Ý nghĩa các trường:
+This is a shortened illustrative response. Meaning of the fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `took` | Thời gian xử lý search ở phía Elasticsearch, đơn vị mili giây |
-| `timed_out` | Cho biết request có bị timeout hay không |
-| `_shards` | Tổng shard tham gia, thành công, bỏ qua và thất bại |
-| `hits.total.value` | Số hit được báo cáo |
-| `hits.total.relation` | `eq` nếu là số chính xác; `gte` nếu là cận dưới |
-| `hits.max_score` | Điểm score cao nhất trong hits được trả |
-| `hits.hits` | Mảng document phù hợp |
-| `_index` | Index chứa document |
-| `_id` | ID document trong index |
-| `_score` | Điểm relevance nếu có |
-| `_source` | Dữ liệu nguồn được trả về theo cấu hình |
+| `took` | Search processing time on the Elasticsearch side, in milliseconds |
+| `timed_out` | Indicates whether the request timed out |
+| `_shards` | Total participating, successful, skipped, and failed shards |
+| `hits.total.value` | Reported hit count |
+| `hits.total.relation` | `eq` if exact count; `gte` if lower bound |
+| `hits.max_score` | Highest score among the returned hits |
+| `hits.hits` | Array of matching documents |
+| `_index` | Index containing the document |
+| `_id` | Document ID within the index |
+| `_score` | Relevance score, if applicable |
+| `_source` | Source data returned according to configuration |
 
-### 12.1. Vì sao total có thể là gte?
+### 12.1. Why Can `total` Be `gte`?
 
-Đếm tổng số hit chính xác có thể tốn thêm tài nguyên. Tùy cấu hình `track_total_hits`, Elasticsearch có thể trả một cận dưới thay vì tổng chính xác khi số lượng lớn. Nếu ứng dụng cần con số chính xác cho nghiệp vụ, hãy yêu cầu tracking phù hợp và đánh giá chi phí.
+Counting the exact total number of hits can consume extra resources. Depending on the `track_total_hits` setting, Elasticsearch may return a lower bound instead of an exact total when counts are large. If the application requires an exact number for business purposes, request appropriate tracking and evaluate the cost.
 
-Đừng giả định `hits.total.value` luôn là tổng chính xác nếu không kiểm tra `relation`.
+Do not assume `hits.total.value` is always an exact total without checking `relation`.
 
-### 12.2. Score bằng 0 không có nghĩa query sai
+### 12.2. A Score of 0 Does Not Mean the Query Failed
 
-Các query trong filter context không tính relevance score. Vì vậy response có thể có `_score: 0` hoặc score không mang ý nghĩa xếp hạng hữu ích. Nếu ứng dụng chỉ lọc exact, đó có thể là kết quả bình thường.
+Queries in filter context do not compute a relevance score. Therefore, the response may show `_score: 0` or a score without useful ranking meaning. If the application is only doing exact filtering, that can be a normal result.
 
-Ngược lại, full-text query trong query context thường tạo score để sắp xếp độ liên quan. Không dùng `_score` như xác suất hoặc điểm nghiệp vụ nếu chưa thiết kế một mô hình scoring riêng.
+Conversely, full-text queries in query context usually generate scores to rank relevance. Do not use `_score` as a probability or business metric unless you have designed a dedicated scoring model.
 
-### 12.3. Kiểm tra partial results
+### 12.3. Checking Partial Results
 
-Một request có thể trả kết quả trong khi shard bị lỗi nếu chính sách cho phép partial results. Kiểm tra `timed_out` và `_shards.failed`; nếu cần kết quả đầy đủ, cân nhắc `allow_partial_search_results=false` và xử lý lỗi ở ứng dụng.
+A request can return results even when a shard fails if policy allows partial results. Check `timed_out` and `_shards.failed`; if complete results are required, consider `allow_partial_search_results=false` and handle errors in the application.
 
-HTTP success không đồng nghĩa mọi shard đều trả dữ liệu thành công.
+HTTP success does not automatically mean every shard returned data successfully.
 
-## 13. Pagination: from/size và search_after
+## 13. Pagination: `from`/`size` and `search_after`
 
-### 13.1. Phân trang đơn giản bằng from và size
+### 13.1. Simple Pagination with `from` and `size`
 
 ```http
 POST /products-search-lab/_search
@@ -1050,7 +1050,7 @@ POST /products-search-lab/_search
 }
 ```
 
-Trang tiếp theo:
+Next page:
 
 ```json
 {
@@ -1059,15 +1059,15 @@ Trang tiếp theo:
 }
 ```
 
-`from` là số hits bỏ qua ở đầu, `size` là số hits muốn nhận. Cách này đơn giản cho trang đầu và một số trang nông, nhưng trang rất sâu khiến shard phải thu thập và coordinator phải xử lý nhiều ứng viên hơn.
+`from` is the number of hits skipped at the start, and `size` is the number of hits to retrieve. This approach is simple for the first page and shallow pages, but very deep pages force shards to collect and the coordinator to process many more candidates.
 
-Elasticsearch có giới hạn sâu cho `from + size` (thường được kiểm soát bởi `index.max_result_window`). Không nên tăng giới hạn vô hạn chỉ để hỗ trợ pagination sâu.
+Elasticsearch enforces a depth limit for `from + size` (commonly controlled by `index.max_result_window`). You should not raise this limit arbitrarily just to support deep pagination.
 
-### 13.2. Dùng search_after cho phân trang sâu
+### 13.2. Using `search_after` for Deep Pagination
 
-`search_after` tiếp tục từ giá trị sort của hit cuối trang trước. Query phải có sort ổn định và mỗi trang dùng đúng giá trị sort trả về.
+`search_after` continues from the sort values of the last hit on the previous page. The query must have a deterministic sort, and each page uses the exact sort values returned.
 
-Ví dụ trang đầu:
+Example first page:
 
 ```http
 POST /products-search-lab/_search
@@ -1083,7 +1083,7 @@ POST /products-search-lab/_search
 }
 ```
 
-Giả sử hit cuối trang trả `"sort": ["2026-11-02T09:00:00.000Z", "HP-0008/XL"]`. Trang tiếp theo:
+Suppose the last hit on the page returns `"sort": ["2026-11-02T09:00:00.000Z", "HP-0008/XL"]`. Next page:
 
 ```http
 POST /products-search-lab/_search
@@ -1103,19 +1103,19 @@ POST /products-search-lab/_search
 }
 ```
 
-Giá trị `search_after` phải được lấy từ mảng `sort` của hit cuối cùng trong response thật, không tự tính từ `_source`. Trường sort cần tạo thứ tự đủ ổn định; nếu hai document có cùng mọi giá trị sort, cần thêm tie-breaker phù hợp.
+`search_after` values must be taken from the `sort` array of the last hit in the actual response, not computed manually from `_source`. Sort fields need to create a sufficiently deterministic order; if two documents share identical values across all sort fields, add an appropriate tie-breaker.
 
-### 13.3. Point in Time (PIT) khi dữ liệu thay đổi liên tục
+### 13.3. Point in Time (PIT) When Data Changes Continuously
 
-Nếu dữ liệu thay đổi trong lúc client phân trang, kết quả các trang có thể bị dịch chuyển. **Point in Time (PIT)** giữ một góc nhìn nhất quán trong khoảng thời gian được cấp phép, kết hợp với `search_after` để phân trang ổn định hơn.
+If data changes while a client is paginating, page results can shift. **Point in Time (PIT)** preserves a consistent view for an allowed duration, combined with `search_after` for more stable pagination.
 
-Mở PIT:
+Open a PIT:
 
 ```http
 POST /products-search-lab/_pit?keep_alive=1m
 ```
 
-Sau đó dùng ID PIT được response trả về:
+Then use the PIT ID returned by the response:
 
 ```http
 POST /_search
@@ -1135,7 +1135,7 @@ POST /_search
 }
 ```
 
-Các trang sau gửi tiếp `search_after` theo sort values của hit cuối. Nếu response cung cấp PIT ID mới, dùng ID mới nhất theo hướng dẫn API của phiên bản đang chạy. Khi hoàn thành, đóng PIT bằng Close Point in Time API:
+Subsequent pages pass `search_after` using the sort values of the last hit. If the response provides a new PIT ID, use the latest ID according to the API documentation for your running version. When finished, close the PIT using the Close Point in Time API:
 
 ```http
 DELETE /_pit
@@ -1144,11 +1144,11 @@ DELETE /_pit
 }
 ```
 
-PIT giữ tài nguyên liên quan tới các segment đang được tham chiếu; đặt `keep_alive` vừa đủ và luôn đóng khi xong. Cú pháp và khả năng kết hợp cần đối chiếu phiên bản Elasticsearch cụ thể.
+A PIT retains resources tied to the referenced segments; set `keep_alive` appropriately and always close it when done. Syntax and compatibility details should be verified against your specific Elasticsearch version.
 
-## 14. Search API với routing và giới hạn phạm vi
+## 14. Search API with Routing and Scope Limiting
 
-Nếu index dùng custom routing, có thể chỉ định routing trong query parameter để Search API gửi request đến shard phù hợp:
+If an index uses custom routing, you can specify routing in a query parameter so the Search API sends the request to the appropriate shard:
 
 ```http
 POST /orders/_search?routing=tenant-01
@@ -1161,21 +1161,21 @@ POST /orders/_search?routing=tenant-01
 }
 ```
 
-Routing có thể giảm số shard phải truy vấn, nhưng **không phải cơ chế phân quyền**. User vẫn cần role phù hợp; điều kiện tenant trong Query DSL cũng không thay thế kiểm soát bảo mật ở tầng server.
+Routing can reduce the number of shards that must be queried, but **it is not an authorization mechanism**. The user still needs an appropriate role; a tenant condition in Query DSL also does not replace server-tier security controls.
 
-Nếu routing không khớp với cách document đã được index, kết quả có thể bị thiếu. Ứng dụng cần dùng cùng routing key ở cả thao tác ghi và tìm kiếm.
+If routing does not match how the document was indexed, results may be missing. The application must use the same routing key for both write and search operations.
 
-## 15. Phân biệt Query DSL với query string syntax
+## 15. Distinguishing Query DSL from Query String Syntax
 
-Search API có thể nhận tham số URL `q` hoặc dùng query `query_string` để parse một chuỗi biểu thức. Đây là cú pháp khác với Query DSL JSON.
+The Search API can accept a URL parameter `q` or use the `query_string` query to parse an expression string. This is a different syntax from JSON Query DSL.
 
-Ví dụ query string:
+Query string example:
 
 ```http
 GET /products-search-lab/_search?q=category:audio
 ```
 
-Tương đương ý tưởng bằng Query DSL:
+Conceptually equivalent in Query DSL:
 
 ```http
 POST /products-search-lab/_search
@@ -1188,9 +1188,9 @@ POST /products-search-lab/_search
 }
 ```
 
-`query_string` hỗ trợ cú pháp nâng cao, nhưng ký tự như `:`, `+`, `-`, `(`, `)`, `"` và wildcard có thể mang ý nghĩa đặc biệt. Nếu ghép trực tiếp input người dùng vào chuỗi query, có thể gây lỗi cú pháp, mở rộng phạm vi tìm kiếm hoặc tạo query tốn tài nguyên.
+`query_string` supports advanced syntax, where characters like `:`, `+`, `-`, `(`, `)`, `"`, and wildcards can carry special meaning. Directly concatenating user input into a query string can cause syntax errors, broaden the search scope, or generate resource-intensive queries.
 
-Với SKU, email và ID, hãy dùng Query DSL có cấu trúc:
+For SKUs, emails, and IDs, use structured Query DSL:
 
 ```json
 {
@@ -1202,24 +1202,24 @@ Với SKU, email và ID, hãy dùng Query DSL có cấu trúc:
 }
 ```
 
-Giá trị được truyền như dữ liệu JSON thay vì ghép vào ngôn ngữ query text. Vẫn phải validate field được phép truy vấn, độ dài input và quyền truy cập.
+Values are passed as JSON data rather than concatenated into a text query language. You still must validate allowed query fields, input length, and access permissions.
 
-## 16. Kiểm tra query khi không ra kết quả
+## 16. Troubleshooting a Query That Returns No Results
 
-Khi một truy vấn trả 0 hit, đừng lập tức kết luận dữ liệu không tồn tại. Hãy kiểm tra từ mapping đến request.
+When a query returns 0 hits, do not immediately conclude the data does not exist. Check from the mapping to the request.
 
-### 16.1. Kiểm tra document và mapping
+### 16.1. Inspect Document and Mapping
 
 ```http
 GET /products-search-lab/_doc/1
 GET /products-search-lab/_mapping
 ```
 
-Xác nhận document đã được ghi và field có kiểu mong đợi. Nếu `sku` là `text` trong khi bạn dùng exact term, cần xem analyzer/subfield hoặc mapping.
+Confirm the document was written and the field has the expected type. If `sku` is `text` while you are using an exact term query, inspect the analyzer/subfield or mapping.
 
-### 16.2. Kiểm tra Analyze API
+### 16.2. Check with the Analyze API
 
-Đối với field text hoặc keyword có normalizer, dùng `_analyze` để xem chuỗi được biến đổi ra sao:
+For text fields or keyword fields with a normalizer, use `_analyze` to see how a string is transformed:
 
 ```http
 POST /products-search-lab/_analyze
@@ -1229,7 +1229,7 @@ POST /products-search-lab/_analyze
 }
 ```
 
-Với keyword `sku` không normalizer:
+For keyword `sku` without a normalizer:
 
 ```http
 POST /products-search-lab/_analyze
@@ -1239,9 +1239,9 @@ POST /products-search-lab/_analyze
 }
 ```
 
-Kết quả mong đợi cho keyword là một token giữ nguyên giá trị. Nếu field có normalizer, token có thể được chuẩn hóa theo cấu hình.
+The expected result for a keyword is a single token preserving the value. If the field has a normalizer, the token may be normalized according to its configuration.
 
-### 16.3. Validate query trước khi chạy
+### 16.3. Validate the Query Before Running
 
 ```http
 POST /products-search-lab/_validate/query?explain=true
@@ -1267,9 +1267,9 @@ POST /products-search-lab/_validate/query?explain=true
 }
 ```
 
-Validate API giúp kiểm tra tính hợp lệ và có thể giải thích cách query được hiểu. Một query hợp lệ vẫn có thể trả 0 hit nếu giá trị không tồn tại hoặc mapping/data khác kỳ vọng.
+The Validate API helps verify validity and can explain how the query is interpreted. A valid query can still return 0 hits if the value does not exist or the mapping/data differs from expectations.
 
-### 16.4. Explain một document cụ thể
+### 16.4. Explain a Specific Document
 
 ```http
 GET /products-search-lab/_explain/1
@@ -1282,9 +1282,9 @@ GET /products-search-lab/_explain/1
 }
 ```
 
-Explain giúp hiểu vì sao document cụ thể match hoặc không match và score được tính thế nào. Nó không phải công cụ chạy hàng loạt cho toàn bộ traffic.
+Explain helps clarify why a specific document matches or does not match and how its score is calculated. It is not a tool to run in bulk across all traffic.
 
-### 16.5. Profile truy vấn chậm
+### 16.5. Profile Slow Queries
 
 ```http
 POST /products-search-lab/_search
@@ -1311,31 +1311,31 @@ POST /products-search-lab/_search
 }
 ```
 
-Profile cho thông tin thực thi query ở các shard, hữu ích khi điều tra query phức tạp. Nó có overhead và không đại diện đầy đủ cho latency end-to-end như network, queue, fetch và serialization. Không bật profile cho mọi request production.
+Profile provides shard-level query execution details, useful when investigating complex queries. It carries overhead and does not represent full end-to-end latency such as network, queuing, fetching, and serialization. Do not enable profiling on every production request.
 
-## 17. Những lỗi thường gặp khi dùng Search API và Query DSL
+## 17. Common Pitfalls with the Search API and Query DSL
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `term` không khớp giá trị nhìn thấy trong `_source` | Field là text, normalizer, ignore_above hoặc field không được index | Kiểm tra mapping, settings và _analyze |
-| Query trả 0 hit | Sai index, sai field/value, chưa refresh hoặc filter khác loại hết kết quả | Thử query tối giản và kiểm tra document |
-| `match` trả nhiều document hơn mong muốn | Analyzer tách chuỗi thành token | Dùng keyword/term nếu cần exact |
-| `term` trên text không khớp | Giá trị query không phải token đã index | Dùng match hoặc keyword subfield |
-| Bool query trả quá nhiều kết quả | `should` đang là tùy chọn khi có must/filter | Đặt `minimum_should_match` phù hợp |
-| Score không như kỳ vọng | Điều kiện nằm trong filter hoặc sort không dùng score | Xem query context và `track_scores` |
-| Tổng hit chỉ là cận dưới | Total-hit tracking không yêu cầu exact count | Kiểm tra `hits.total.relation` và `track_total_hits` |
-| Search response có hits nhưng thiếu dữ liệu | Timeout hoặc shard failure/partial results | Kiểm tra `timed_out` và `_shards` |
-| Pagination sâu chậm | from/size buộc xử lý nhiều kết quả | Dùng search_after và PIT khi phù hợp |
-| Sort sai thứ tự số | Field được map thành keyword | Sửa mapping sang kiểu số qua migration |
-| Wildcard query làm cluster chậm | Pattern rộng, leading wildcard, nhiều term | Thiết kế prefix/search field hoặc giới hạn query |
-| URL query bị parse sai | Ký tự đặc biệt và encoding | Dùng POST body Query DSL có cấu trúc |
-| Routing search không thấy document | Routing key khác routing khi index | Đồng nhất routing trong write và search |
+| `term` does not match a value visible in `_source` | Field is text, has a normalizer, exceeds `ignore_above`, or is not indexed | Check mapping, settings, and `_analyze` |
+| Query returns 0 hits | Wrong index, wrong field/value, not refreshed yet, or another filter excludes all results | Test a minimal query and inspect documents |
+| `match` returns more documents than expected | Analyzer splits string into tokens | Use `keyword`/`term` if exact match is needed |
+| `term` on text does not match | Query value is not an indexed token | Use `match` or a keyword subfield |
+| Bool query returns too many results | `should` is optional when `must`/`filter` is present | Set `minimum_should_match` appropriately |
+| Score is not as expected | Condition is inside `filter` or sort does not use score | Check query context and `track_scores` |
+| Total hits is only a lower bound | Total-hit tracking does not require an exact count | Check `hits.total.relation` and `track_total_hits` |
+| Search response has hits but is missing data | Timeout or shard failure/partial results | Check `timed_out` and `_shards` |
+| Deep pagination is slow | `from`/`size` forces processing many results | Use `search_after` and PIT when appropriate |
+| Incorrect numeric sort order | Field is mapped as keyword | Change mapping to numeric type via migration |
+| Wildcard query slows down the cluster | Broad pattern, leading wildcard, many terms | Design prefix/search field or restrict query |
+| URL query parsed incorrectly | Special characters and encoding | Use structured POST body Query DSL |
+| Routed search misses documents | Routing key differs from routing at index time | Keep routing consistent across write and search |
 
-## 18. Thực hành tổng hợp: exact lookup, filter và aggregation
+## 18. Comprehensive Lab: Exact Lookup, Filters, and Aggregations
 
-Lab sử dụng index `products-search-lab` ở mục 4. Nếu đã tạo index, kiểm tra mapping trước khi chạy lại.
+This lab uses the `products-search-lab` index from section 4. If the index already exists, check its mapping before re-running.
 
-### Bài A — Tìm SKU chính xác
+### Exercise A — Exact SKU Lookup
 
 ```http
 POST /products-search-lab/_search
@@ -1348,9 +1348,9 @@ POST /products-search-lab/_search
 }
 ```
 
-Kỳ vọng một hit có `_id` là `1`. Thay bằng `HP-0007` và quan sát kết quả: exact term không phải prefix.
+Expected: one hit with `_id` `1`. Replace with `HP-0007` and observe the result: an exact term is not a prefix.
 
-### Bài B — Lọc nhiều giá trị category
+### Exercise B — Filter Multiple Category Values
 
 ```http
 POST /products-search-lab/_search
@@ -1366,11 +1366,11 @@ POST /products-search-lab/_search
 }
 ```
 
-Kỳ vọng cả bốn document vì mỗi document có một trong hai category. Giải thích vì sao `terms` trên `category` khác với `match` trên `name`.
+Expected: all four documents because each document belongs to one of the two categories. Explain why `terms` on `category` differs from `match` on `name`.
 
-### Bài C — Kết hợp điều kiện
+### Exercise C — Combining Conditions
 
-Tìm sản phẩm audio, giá tối đa 1.500.000 và còn hàng:
+Find audio products with price at most 1,500,000 and in stock:
 
 ```http
 POST /products-search-lab/_search
@@ -1391,9 +1391,9 @@ POST /products-search-lab/_search
 }
 ```
 
-Kỳ vọng document `1` và `2`. Document `4` bị loại vì `available=false` và giá vượt ngưỡng. Hãy thử bỏ từng filter để thấy tác động của mỗi điều kiện.
+Expected: documents `1` and `2`. Document `4` is excluded because `available=false` and its price exceeds the threshold. Try removing each filter one by one to see the effect of each condition.
 
-### Bài D — Full-text kết hợp exact filter
+### Exercise D — Full-Text Combined with Exact Filters
 
 ```http
 POST /products-search-lab/_search
@@ -1429,9 +1429,9 @@ POST /products-search-lab/_search
 }
 ```
 
-Quan sát `_score` và `highlight`. Thay `must` bằng `filter` rồi so sánh: khi không cần relevance scoring, điều kiện có thể đặt vào filter context.
+Observe `_score` and `highlight`. Replace `must` with `filter` and compare: when relevance scoring is not needed, conditions can be placed in filter context.
 
-### Bài E — Aggregation theo category và brand
+### Exercise E — Aggregations by Category and Brand
 
 ```http
 POST /products-search-lab/_search
@@ -1459,29 +1459,29 @@ POST /products-search-lab/_search
 }
 ```
 
-Kỳ vọng category audio có ba document, accessories có một document; brand Acme Audio có hai document. Kết quả average price được tính trên bốn document. Nếu dữ liệu đã thay đổi trong lab, hãy đối chiếu theo trạng thái thực tế thay vì mặc định số liệu này.
+Expected: category audio has three documents, accessories has one document; brand Acme Audio has two documents. The average price result is calculated across four documents. If the lab data has been modified, verify against the actual state rather than assuming these numbers.
 
-### Bài F — Đọc response và đánh giá tính đầy đủ
+### Exercise F — Reading the Response and Evaluating Completeness
 
-Với mỗi request, ghi lại:
+For each request, record:
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 | --- | --- |
-| `took` | Server mất bao lâu để xử lý? |
-| `timed_out` | Request có bị timeout không? |
-| `_shards.failed` | Có shard thất bại không? |
-| `hits.total.relation` | Tổng hit chính xác hay chỉ là cận dưới? |
-| `hits.hits` | Document trả về có đúng index/ID/source không? |
-| `_score` | Query có dùng relevance scoring hay chỉ filter? |
-| `aggregations` | Thống kê có được tính trên đúng tập document không? |
+| `took` | How long did the server take to process? |
+| `timed_out` | Did the request time out? |
+| `_shards.failed` | Did any shard fail? |
+| `hits.total.relation` | Is the total hit count exact or only a lower bound? |
+| `hits.hits` | Do the returned documents have the right index/ID/source? |
+| `_score` | Does the query use relevance scoring or only filtering? |
+| `aggregations` | Were the statistics calculated over the right set of documents? |
 
-Không chỉ ghi số hit; hãy giải thích vì sao tập document đó khớp với mapping và Query DSL.
+Do not just record the hit count; explain why that set of documents matches the mapping and Query DSL.
 
-## 19. Tích hợp Search API trong Java và Spring Data Elasticsearch
+## 19. Integrating Search API in Java and Spring Data Elasticsearch
 
-Trong Java, ứng dụng có thể dùng Elasticsearch Java API Client hoặc Spring Data Elasticsearch. Cả hai hướng đều xây dựng Search API request và Query DSL; khác nhau ở cách biểu diễn builder, mapping entity và quản lý vòng đời index.
+In Java, applications can use the Elasticsearch Java API Client or Spring Data Elasticsearch. Both approaches build Search API requests and Query DSL; they differ in how builders, entity mappings, and index lifecycles are expressed.
 
-Một ví dụ định hướng với Spring Data Elasticsearch:
+An illustrative example with Spring Data Elasticsearch:
 
 ```java
 @Document(indexName = "products-search-lab")
@@ -1505,70 +1505,70 @@ public class ProductDocument {
     @Field(type = FieldType.Boolean)
     private Boolean available;
 
-    // Constructor/getter/setter theo thiết kế ứng dụng.
+    // Constructor/getter/setter per application design.
 }
 ```
 
-Ví dụ sử dụng query builder theo ý tưởng:
+Conceptual example using a query builder:
 
 ```java
-// Pseudocode: tên builder/API phụ thuộc phiên bản Spring Data Elasticsearch.
+// Pseudocode: builder/API names depend on the Spring Data Elasticsearch version.
 Criteria criteria = new Criteria("sku").is("HP-0007/XL");
 Query query = new CriteriaQuery(criteria);
 
-// Gửi query qua ElasticsearchOperations phù hợp phiên bản.
+// Execute the query via ElasticsearchOperations appropriate for the version.
 SearchHits<ProductDocument> hits =
     operations.search(query, ProductDocument.class);
 ```
 
-Đây là ví dụ định hướng, cần đối chiếu imports và API với phiên bản thư viện thực tế. Ý nghĩa quan trọng là field `sku` phải được mapping thành `keyword` để exact lookup có semantics mong muốn.
+This is a conceptual example; verify imports and APIs against your actual library version. The key point is that the `sku` field must be mapped as `keyword` so exact lookups have the intended semantics.
 
-### 19.1. Nguyên tắc tích hợp
+### 19.1. Integration Principles
 
-- Dùng builder/serializer để tạo JSON, không nối chuỗi Query DSL từ input người dùng.
-- Tách phương thức exact lookup khỏi full-text search để tránh nhầm semantics.
-- Xác minh mapping thực tế trên server sau khi khởi tạo index.
-- Đặt giới hạn `size`, timeout và độ sâu pagination phù hợp.
-- Dùng `_source` filtering để giảm dữ liệu trả về khi cần.
-- Kiểm tra timeout, shard failure và total-hit relation.
-- Phân quyền index/field ở server; filter tenant trong query không thay thế authorization.
-- Log metadata cần thiết nhưng tránh ghi dữ liệu nhạy cảm từ `_source`.
+- Use builders/serializers to construct JSON; do not concatenate Query DSL strings from user input.
+- Separate exact lookup methods from full-text search to avoid mixing semantics.
+- Verify the actual mapping on the server after creating the index.
+- Set appropriate `size` limits, timeouts, and pagination depths.
+- Use `_source` filtering to reduce returned data when needed.
+- Check timeouts, shard failures, and total-hit relations.
+- Enforce index/field authorization on the server; tenant filters in queries do not replace authorization.
+- Log necessary metadata while avoiding logging sensitive data from `_source`.
 
-## 20. Quy trình thiết kế một Search API request
+## 20. Process for Designing a Search API Request
 
-Khi xây một endpoint tìm kiếm trong ứng dụng, có thể đi theo trình tự:
+When building a search endpoint in an application, you can follow this sequence:
 
-1. **Xác định index/alias:** dữ liệu nằm ở đâu và user được phép truy cập phạm vi nào?
-2. **Đọc mapping:** field là keyword, text, số, date, nested hay vector?
-3. **Chọn loại query:** exact term-level, full-text, range, existence, prefix hay kết hợp?
-4. **Chọn context:** điều kiện nào cần scoring, điều kiện nào chỉ là filter?
-5. **Kết hợp bool:** xác định rõ must/filter/should/must_not và minimum_should_match.
-6. **Giới hạn kết quả:** size, sort, source filtering và pagination.
-7. **Thêm aggregation/highlight nếu cần:** chỉ yêu cầu phần phục vụ giao diện/nghiệp vụ.
-8. **Đánh giá tính đầy đủ:** timeout, partial shard results, total hits.
-9. **Kiểm thử và quan sát:** validate, explain, profile, latency client và tài nguyên cluster.
-10. **Bảo mật:** xác thực, phân quyền, kiểm soát field/query, bảo vệ dữ liệu nhạy cảm.
+1. **Identify the index/alias:** where does the data live and what scope is the user allowed to access?
+2. **Read the mapping:** is the field keyword, text, numeric, date, nested, or vector?
+3. **Choose the query type:** exact term-level, full-text, range, existence, prefix, or a combination?
+4. **Choose the context:** which conditions need scoring, and which are purely filters?
+5. **Combine with `bool`:** clearly define `must`/`filter`/`should`/`must_not` and `minimum_should_match`.
+6. **Limit results:** `size`, `sort`, source filtering, and pagination.
+7. **Add aggregations/highlighting if needed:** request only what serves the UI/business requirements.
+8. **Evaluate completeness:** timeouts, partial shard results, total hits.
+9. **Test and observe:** validate, explain, profile, client latency, and cluster resources.
+10. **Security:** authentication, authorization, field/query controls, and protecting sensitive data.
 
-Không phải mọi request đều cần query phức tạp. Một exact lookup SKU thường chỉ cần một `term` query trên field `keyword` và giới hạn `size` phù hợp. Một trang tìm kiếm sản phẩm có thể cần kết hợp full-text, filter, sort, pagination và aggregation.
+Not every request needs a complex query. An exact SKU lookup usually only needs a `term` query on a `keyword` field and an appropriate `size` limit. A product search page may need to combine full-text, filters, sorting, pagination, and aggregations.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Search API và Query DSL khác nhau ở điểm nào?
-2. Vì sao body của Search API có thể chứa cả `query`, `sort`, `aggs` và `_source`?
-3. Khi nào dùng `term` thay cho `match`?
-4. Vì sao mapping `keyword` quan trọng với SKU và trạng thái?
-5. `must` và `filter` khác nhau về scoring thế nào?
-6. Khi `bool` có `filter`, `should` mặc định có bắt buộc khớp không?
-7. `terms` khác `ids` ở loại giá trị mà chúng kiểm tra thế nào?
-8. `exists` kiểm tra field trong index hay chỉ kiểm tra key trong JSON source?
-9. Tại sao `range` cần field có kiểu số/ngày phù hợp?
-10. `hits.total.relation = gte` có ý nghĩa gì?
-11. Vì sao HTTP success và có hits không bảo đảm mọi shard thành công?
-12. Khi nào dùng `search_after` thay vì `from/size`?
-13. PIT giúp gì khi phân trang trên dữ liệu đang thay đổi?
-14. Vì sao `query_string` không nên dùng để ghép trực tiếp SKU từ input người dùng?
-15. Vì sao filter tenant trong Query DSL không thay thế phân quyền?
-16. `_source` filtering có làm dữ liệu nhạy cảm biến mất khỏi index không?
-17. Khi nào nên dùng `profile` và vì sao không bật liên tục?
+1. How do the Search API and Query DSL differ?
+2. Why can the Search API body contain `query`, `sort`, `aggs`, and `_source` together?
+3. When should you use `term` instead of `match`?
+4. Why is a `keyword` mapping important for SKUs and statuses?
+5. How do `must` and `filter` differ in terms of scoring?
+6. When `bool` has a `filter`, is `should` mandatory to match by default?
+7. How do `terms` and `ids` differ in the type of values they check?
+8. Does `exists` check the field in the index or only check the key in the JSON source?
+9. Why does `range` require fields with appropriate numeric/date types?
+10. What does `hits.total.relation = gte` mean?
+11. Why does HTTP success with hits not guarantee that all shards succeeded?
+12. When should you use `search_after` instead of `from`/`size`?
+13. How does PIT help when paginating over changing data?
+14. Why should `query_string` not be used to directly concatenate a SKU from user input?
+15. Why does a tenant filter in Query DSL not replace authorization?
+16. Does `_source` filtering remove sensitive data from the index?
+17. When should `profile` be used, and why should it not stay enabled continuously?
 
-**Ghi nhớ:** Search API là cổng HTTP nhận yêu cầu tìm kiếm; Query DSL là cây biểu thức JSON mô tả document cần tìm và cách kết hợp điều kiện. Với truy vấn chính xác, mapping phải phù hợp với ý nghĩa dữ liệu: dùng `keyword` cho SKU/trạng thái/ID, số và date cho các phép so sánh tương ứng, rồi chọn `term`/`terms`/`ids` trong filter context khi chỉ cần xác định document có khớp hay không. Luôn đọc response và kiểm tra mapping, shard, timeout, pagination cùng quyền truy cập để Search API trả kết quả đúng và an toàn.
+**Key Takeaways:** The Search API is the HTTP gateway receiving search requests; Query DSL is the JSON expression tree describing which documents to find and how conditions are combined. For exact queries, mappings must match the meaning of the data: use `keyword` for SKUs/statuses/IDs, numbers and dates for corresponding comparisons, and choose `term`/`terms`/`ids` in filter context when you only need to determine whether a document matches. Always read the response and verify mappings, shards, timeouts, pagination, and access permissions so the Search API returns accurate and secure results.

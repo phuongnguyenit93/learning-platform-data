@@ -1,45 +1,45 @@
-# Thiết kế landing zone và quy trình cấp tài nguyên trên Alibaba Cloud
+# Landing Zone Design and Resource Provisioning Workflow on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Khi mới dùng Alibaba Cloud, nhóm kỹ thuật có thể đăng nhập một tài khoản rồi tạo VPC, ECS, cơ sở dữ liệu và OSS để chạy ứng dụng. Khi số hệ thống tăng, cách làm này gây khó khăn: ai sở hữu tài nguyên, quyền nào có thể xóa dữ liệu production, ai kiểm soát Internet exposure, log được giữ ở đâu, tiền được tính cho phòng ban nào và tài nguyên thử nghiệm được thu hồi khi nào?
+When starting out on Alibaba Cloud, a technical team might sign in to a single account and create VPCs, ECS instances, databases, and OSS buckets to run an application. As the number of systems grows, that approach causes problems: who owns each resource, which permissions can delete production data, who controls Internet exposure, where logs are retained, which department is billed, and when test resources are decommissioned?
 
-**Landing zone** là nền tảng quản trị và kỹ thuật được thiết kế trước khi triển khai hàng loạt workload. Nó kết hợp cấu trúc tài khoản, định danh và quyền, mạng, bảo mật dữ liệu, kiểm toán, giám sát, chi phí và tự động hóa cấp phát. Trên Alibaba Cloud, các thành phần liên quan gồm **Resource Directory, Resource Management, Resource Access Management (RAM), CloudSSO, Control Policy, Cloud Config, ActionTrail, CloudMonitor**, cùng blueprint và Account Factory của **Agentic Cloud Governance Center**.
+A **landing zone** is the governance and technical foundation designed before deploying workloads at scale. It combines account structure, identity and permissions, networking, data security, auditing, monitoring, cost controls, and provisioning automation. On Alibaba Cloud, the relevant components include **Resource Directory, Resource Management, Resource Access Management (RAM), CloudSSO, Control Policy, Cloud Config, ActionTrail, CloudMonitor**, along with blueprints and Account Factory in **Agentic Cloud Governance Center**.
 
-Bài thuộc chương **Tài khoản và quản trị tài nguyên** của mô-đun **CLOUD_PROVIDERS_ALIBABA**. Đây là nền tảng để sau đó xây dựng và vận hành ứng dụng với VPC, ECS, OSS, RDS, container, serverless và dịch vụ sự kiện trên Alibaba Cloud một cách an toàn, có khả năng mở rộng, giám sát được và kiểm soát chi phí.
+This lesson belongs to the **Accounts and Resource Governance** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. It forms the foundation for subsequently building and operating applications using VPC, ECS, OSS, RDS, containers, serverless, and event services on Alibaba Cloud in a secure, scalable, observable, and cost-controlled manner.
 
-Kết thúc bài, người học có thể:
+By the end of this lesson, learners can:
 
-1. Giải thích landing zone và phân biệt nó với một VPC hoặc script tạo server.
-2. Thiết kế hệ thống tài khoản production, nonproduction, bảo mật, logging và kết nối mạng dùng chung.
-3. Phân biệt Resource Directory, folder, member account, Resource Group, tag, RAM, CloudSSO và Control Policy.
-4. Xác định account baseline và guardrail cho tài khoản mới.
-5. Thiết kế quy trình từ yêu cầu đến phê duyệt, IaC plan, cấp phát, xác minh, bàn giao và thu hồi.
-6. Gắn trách nhiệm, chi phí, mức độ dữ liệu và thời hạn sử dụng vào từng yêu cầu.
-7. Phát hiện, giải quyết thay đổi ngoài quy trình và lỗi cấp phát.
+1. Explain what a landing zone is and distinguish it from a VPC or a server-creation script.
+2. Design an account structure covering production, nonproduction, security, logging, and shared network connectivity.
+3. Distinguish Resource Directory, folders, member accounts, Resource Groups, tags, RAM, CloudSSO, and Control Policies.
+4. Define an account baseline and guardrails for newly created accounts.
+5. Design an end-to-end workflow from request through approval, IaC plan, provisioning, verification, handover, and decommissioning.
+6. Attach ownership, cost allocation, data classification, and retention period to every request.
+7. Detect and resolve out-of-process changes and provisioning failures.
 
-## 2. Kiến trúc tham chiếu của landing zone
+## 2. Landing Zone Reference Architecture
 
-Landing zone **không phải một tài nguyên độc lập**. Nó là tổ hợp quy định, cấu hình và quy trình có thể tái lập.
+A landing zone **is not a single standalone resource**. It is a repeatable combination of policies, configurations, and workflows.
 
-| Lớp | Câu hỏi thiết kế | Công cụ Alibaba Cloud |
+| Layer | Design question | Alibaba Cloud tools |
 |---|---|---|
-| Tổ chức | Account nào thuộc nhóm nào, ai sở hữu? | Resource Directory, folder, member account, Resource Group |
-| Danh tính | Ai được đăng nhập và thực hiện thao tác? | CloudSSO, RAM user/role, STS |
-| Ranh giới quyền | Những thao tác nào bị chặn ở cấp tổ chức? | Control Policy, tag policy khi hỗ trợ |
-| Mạng | VPC nào kết nối, CIDR và đường Internet ra sao? | VPC, vSwitch, Security Group, CEN, Transit Router, NAT Gateway |
-| Bảo mật dữ liệu | Dữ liệu ở region nào, mã hóa và sao lưu thế nào? | KMS, OSS access control, backup, dịch vụ bảo mật phù hợp |
-| Quan sát và kiểm toán | Ai thao tác, cấu hình có sai chuẩn không? | ActionTrail, Cloud Config, CloudMonitor, Simple Log Service (SLS) |
-| Chi phí và cấp phát | Tài nguyên được duyệt, tạo và thu hồi ra sao? | Cost Analysis, budget, cost allocation tags, IaC, Account Factory |
+| Organization | Which account belongs to which group, and who owns it? | Resource Directory, folders, member accounts, Resource Groups |
+| Identity | Who may sign in and execute operations? | CloudSSO, RAM users/roles, STS |
+| Permission boundaries | Which operations are blocked at the organization level? | Control Policy, tag policy where supported |
+| Networking | Which VPCs connect, and how are CIDRs and Internet paths designed? | VPC, vSwitch, Security Group, CEN, Transit Router, NAT Gateway |
+| Data security | Which region stores data, and how are encryption and backups handled? | KMS, OSS access control, backups, appropriate security services |
+| Observability & audit | Who performed an action, and are configs non-compliant? | ActionTrail, Cloud Config, CloudMonitor, Simple Log Service (SLS) |
+| Cost & provisioning | How are resources approved, created, and decommissioned? | Cost Analysis, budgets, cost allocation tags, IaC, Account Factory |
 
 ~~~mermaid
 flowchart TB
-    GOV["Resource Directory và Control Policy"]
-    IAM["CloudSSO, RAM và quyền truy cập"]
+    GOV["Resource Directory and Control Policy"]
+    IAM["CloudSSO, RAM, and access permissions"]
     LOG["ActionTrail, Cloud Config, SLS"]
-    NET["Thiết kế mạng, kết nối dùng chung"]
-    COST["Billing, budget, cost allocation"]
-    FACTORY["Account Factory và pipeline IaC"]
+    NET["Network design and shared connectivity"]
+    COST["Billing, budgets, cost allocation"]
+    FACTORY["Account Factory and IaC pipelines"]
     W["Workload accounts: prod, staging, dev"]
     RES["VPC, ECS, RDS, OSS, ACK, Function Compute"]
 
@@ -50,56 +50,56 @@ flowchart TB
     LOG --> FACTORY
     FACTORY --> W
     W --> RES
-    RES -. "sự kiện và cấu hình" .-> LOG
-    RES -. "chi phí sử dụng" .-> COST
+    RES -. "events and config" .-> LOG
+    RES -. "usage costs" .-> COST
 ~~~
 
-Mục đích của kiến trúc là cho phép nhóm ứng dụng **tự phục vụ trong phạm vi đã quản trị**: họ không phải tạo mọi thiết lập nền từ đầu, nhưng mọi tài nguyên vẫn có owner, giới hạn quyền, mạng, giám sát và dấu vết kiểm toán.
+The goal of this architecture is enabling application teams to **self-serve within governed boundaries**: they do not have to rebuild foundational controls from scratch, yet every resource retains an owner, permission limits, networking, monitoring, and an audit trail.
 
-## 3. Thu thập yêu cầu đầu vào
+## 3. Gathering Input Requirements
 
-Trước khi chọn số lượng account, phải làm rõ rủi ro và nhu cầu vận hành:
+Before deciding how many accounts to create, clarify operational risks and requirements:
 
-| Nhóm yêu cầu | Câu hỏi cần trả lời | Đầu ra |
+| Requirement group | Questions to answer | Output |
 |---|---|---|
-| Nghiệp vụ | Bao nhiêu sản phẩm, nhóm, cost center? | Cấu trúc tổ chức và quy tắc owner |
-| Môi trường | Production cần cô lập tới mức nào? | Quy tắc phân account prod/nonprod |
-| Dữ liệu | Có dữ liệu cá nhân, nhạy cảm; phải lưu ở đâu? | Region, mã hóa, retention, backup |
-| Tính sẵn sàng | RPO/RTO và downtime chấp nhận được? | Multi-zone, phương án DR |
-| Mạng | Có kết nối on-premises, đối tác hoặc VPC khác? | CIDR, CEN/Transit Router, VPN/Express Connect |
-| Định danh | Có IdP doanh nghiệp và yêu cầu MFA? | CloudSSO, RAM role, phân nhóm quyền |
-| Chi phí | Ngân sách và cách phân bổ hóa đơn ra sao? | Tag, cost allocation, budget, cảnh báo |
-| Tuân thủ | Có quy định audit, không mở public, bảo vệ khóa? | Control Policy, Cloud Config, baseline |
-| Vận hành | Ai xử lý sự cố, thay đổi và đóng tài nguyên? | RACI, runbook, TTL, workflow |
+| Business | How many products, teams, and cost centers? | Organization structure and ownership rules |
+| Environments | How strictly must production be isolated? | Rules for separating prod/nonprod accounts |
+| Data | Is there personal or sensitive data; where must it reside? | Regions, encryption, retention, backups |
+| Availability | What are acceptable RPO/RTO and downtime? | Multi-zone layout, DR plan |
+| Networking | Are there connections to on-premises, partners, or other VPCs? | CIDRs, CEN/Transit Router, VPN/Express Connect |
+| Identity | Is there a corporate IdP and MFA requirement? | CloudSSO, RAM roles, permission groupings |
+| Cost | How are budgets and bill allocations structured? | Tags, cost allocation, budgets, alerts |
+| Compliance | Are there audit rules, no-public-exposure rules, key protection? | Control Policy, Cloud Config, baselines |
+| Operations | Who handles incidents, changes, and decommissioning? | RACI, runbooks, TTL, workflows |
 
-Các tài liệu đầu ra nên được lưu phiên bản: sơ đồ account, ma trận quyền, quy hoạch mạng/region, danh sách baseline, guardrail, ngân sách và quy trình cấp phát. Khi yêu cầu thay đổi, cả thiết kế và mã cấu hình phải được cập nhật qua review.
+Outputs should be version-controlled: account diagrams, permission matrices, network/region plans, baseline checklists, guardrails, budgets, and provisioning workflows. Whenever requirements change, both design documents and configuration code must be updated through review.
 
-## 4. Thiết kế tổ chức nhiều tài khoản
+## 4. Multi-Account Organizational Design
 
-### 4.1. Resource Directory và các cấp quản trị
+### 4.1. Resource Directory and Governance Levels
 
-**Resource Directory (RD)** tổ chức nhiều Alibaba Cloud account theo cây. Một RD có một **management account**, các folder và member account. Management account dùng để quản trị tổ chức; nên hạn chế workload thường nhật trong tài khoản này.
+**Resource Directory (RD)** organizes multiple Alibaba Cloud accounts into a tree. An RD has one **management account**, folders, and member accounts. The management account is used to administer the organization; routine workloads should be avoided in this account.
 
-**Folder** chỉ là cấu trúc quản trị để nhóm member và kế thừa chính sách, không phải VPC hoặc tài khoản tính phí. **Member account** là ranh giới cô lập tài nguyên và quyền giữa các workload.
+A **Folder** is purely a governance structure for grouping members and inheriting policies, not a VPC or billing account. A **Member account** is the isolation boundary for resources and permissions between workloads.
 
-Alibaba Cloud có hai kiểu member:
+Alibaba Cloud provides two member types:
 
-- **Resource account:** được tạo trong RD để chứa tài nguyên. Root user của loại account này bị vô hiệu hóa, phù hợp với cách cấp account tập trung.
-- **Cloud account:** tài khoản Alibaba Cloud hiện có được mời tham gia RD; vẫn có root user. Việc nhận vào tổ chức cần đánh giá quyền, tài nguyên, cấu hình và lịch sử tồn tại.
+- **Resource account:** Created inside RD to host resources. Its root user is disabled, aligning well with centralized account provisioning.
+- **Cloud account:** An existing Alibaba Cloud account invited to join RD; retains a root user. Onboarding into the organization requires evaluating existing permissions, resources, configurations, and history.
 
-**Resource Group** dùng quản lý và phân quyền các tài nguyên **bên trong một account**. **Tag** là nhãn key-value gắn trên loại tài nguyên hỗ trợ để phân loại, tìm kiếm và phân bổ chi phí. Hai công cụ này không thay thế được ranh giới cô lập cấp account.
+**Resource Groups** organize and authorize resources **within a single account**. **Tags** are key-value labels attached to supported resource types for classification, search, and cost allocation. Neither tool replaces account-level isolation boundaries.
 
-| Đơn vị | Phạm vi | Ví dụ |
+| Unit | Scope | Example |
 |---|---|---|
-| Resource Directory | Toàn tổ chức nhiều account | Doanh nghiệp thương mại điện tử |
-| Folder | Nhánh tổ chức, kế thừa Control Policy | Applications, Core, Sandbox |
-| Member account | Cô lập tài nguyên ở cấp account | shop-prod, shop-nonprod |
-| Resource Group | Nhóm resource trong account | rg-shop-api |
-| Tag | Thuộc tính của resource được hỗ trợ | application=shop, owner=commerce |
+| Resource Directory | Entire multi-account organization | E-commerce enterprise |
+| Folder | Organizational branch inheriting Control Policies | Applications, Core, Sandbox |
+| Member account | Resource isolation at the account level | shop-prod, shop-nonprod |
+| Resource Group | Group of resources inside an account | rg-shop-api |
+| Tag | Attribute on supported resources | application=shop, owner=commerce |
 
-### 4.2. Cấu trúc account đề xuất
+### 4.2. Recommended Account Structure
 
-Giả sử doanh nghiệp vận hành sản phẩm **shop** và **analytics**, có môi trường sản xuất, staging và sandbox.
+Suppose an enterprise operates **shop** and **analytics** products with production, staging, and sandbox environments.
 
 ~~~mermaid
 flowchart TB
@@ -131,65 +131,65 @@ flowchart TB
     SAN --> LAB
 ~~~
 
-Đây là **mẫu tham khảo**, không phải số account bắt buộc do Alibaba Cloud quy định. Nhóm nhỏ có thể bắt đầu với ít account hơn; doanh nghiệp nhiều hệ thống có thể cần folder theo đơn vị và account theo ứng dụng.
+This is a **reference pattern**, not a mandatory account count prescribed by Alibaba Cloud. Small teams may start with fewer accounts; enterprises with many systems may need folders by business unit and accounts per application.
 
-Các nguyên tắc:
+Core principles:
 
-1. **Management account** chuyên cho quản trị RD và các tích hợp cấp tổ chức; tài khoản này không nằm trong phạm vi Control Policy áp dụng cho member.
-2. **Log archive account** giúp lưu lịch sử thao tác và log tập trung, giảm nguy cơ người vận hành workload sửa/xóa bằng chính quyền của mình.
-3. **Security account** quản lý công cụ giám sát/bảo mật được ủy quyền, không tự động có quyền đọc mọi dữ liệu ứng dụng.
-4. **Network account** quản lý kết nối và hạ tầng dùng chung khi có nhu cầu tập trung mạng; workload vẫn cần VPC riêng theo kiến trúc.
-5. **Production** nên tách khỏi nonproduction khi quyền, dữ liệu và rủi ro gián đoạn khác nhau.
-6. **Sandbox** có giới hạn chi phí, dữ liệu và thời gian sử dụng; không dùng làm nơi phát triển production lâu dài.
+1. **Management account** is dedicated to RD administration and organization-level integrations; this account falls outside the Control Policy scope applied to members.
+2. **Log archive account** stores action histories and logs centrally, reducing the chance that workload operators modify/delete logs using their own permissions.
+3. **Security account** hosts authorized monitoring/security tools without automatically receiving read permissions to all application data.
+4. **Network account** manages shared connectivity and network infrastructure when centralized networking is required; workloads still require dedicated VPCs per architecture.
+5. **Production** should be separated from nonproduction whenever permissions, data, and outage risks differ.
+6. **Sandbox** has strict limits on cost, data, and duration; do not use it for long-term production development.
 
-**Khi nào tách account?** Khi có chủ sở hữu/ngân sách độc lập, chính sách dữ liệu khác, yêu cầu cô lập production, nhu cầu hạn chế tác động lỗi, cấu hình mạng khác hoặc vòng đời thu hồi riêng. Tránh tạo account không kiểm soát vì account mới cũng cần danh tính, audit, baseline, kết nối và người chịu trách nhiệm.
+**When should you split out an account?** When there is an independent owner/budget, different data policy, production isolation requirement, blast-radius containment need, different network setup, or independent retirement lifecycle. Avoid uncontrolled account sprawl because every new account still requires identities, auditing, baselines, connectivity, and an accountable owner.
 
-## 5. Danh tính, phân quyền và giới hạn tổ chức
+## 5. Identity, Authorization, and Organizational Limits
 
-### 5.1. Ba thành phần có vai trò khác nhau
+### 5.1. Three Components with Distinct Roles
 
-- **CloudSSO:** quản lý danh tính người dùng/nhóm và gán quyền truy cập nhiều account qua **access configuration**; có thể liên kết với hệ thống nhận dạng doanh nghiệp khi được hỗ trợ.
-- **RAM:** định nghĩa quyền truy cập (permission policy), user/role và cơ chế ủy quyền trong tài khoản.
-- **Control Policy của Resource Directory:** đặt ranh giới quyền ở cấp folder/member; **không tự cấp quyền** cho RAM user hoặc role.
+- **CloudSSO:** Manages user/group identities and assigns multi-account access via **access configurations**; can federate with enterprise identity systems where supported.
+- **RAM:** Defines access permissions (permission policies), users/roles, and delegation mechanisms inside an account.
+- **Control Policy in Resource Directory:** Sets permission boundaries at the folder/member level; **does not grant permissions** to RAM users or roles on its own.
 
 ~~~mermaid
 flowchart TD
-    USER["Người dùng / nhóm"] --> SSO["CloudSSO và IdP"]
-    SSO --> ASSIGN["Access configuration được gán vào account"]
-    ASSIGN --> RAM["RAM permission cho principal"]
-    RAM --> POLICY["Kiểm tra Control Policy áp dụng"]
-    POLICY --> DEC{"Được phép?"}
-    DEC -->|Có| API["Thao tác với tài nguyên"]
-    DEC -->|Không| DENY["Từ chối"]
+    USER["Users / groups"] --> SSO["CloudSSO and IdP"]
+    SSO --> ASSIGN["Access configuration assigned to account"]
+    ASSIGN --> RAM["RAM permissions for principal"]
+    RAM --> POLICY["Applicable Control Policy check"]
+    POLICY --> DEC{"Allowed?"}
+    DEC -->|Yes| API["Operate on resources"]
+    DEC -->|No| DENY["Denied"]
 ~~~
 
-Sơ đồ diễn tả các điều kiện cần của kiểm soát truy cập, không phải thứ tự đánh giá nội bộ của mọi API. Một request chỉ thực hiện được khi vừa có quyền thích hợp vừa không bị chặn bởi chính sách tổ chức và các cơ chế kiểm soát khác.
+The diagram illustrates the necessary conditions for access control, not the exact internal evaluation order of every API. A request succeeds only when it holds sufficient permissions and is not blocked by organizational policies or other control mechanisms.
 
-**Giới hạn phải biết:** Control Policy không áp dụng cho root user của member cloud account, các principal thuộc management account hoặc service-linked role trong phạm vi được tài liệu mô tả. Vì vậy cần bảo vệ danh tính đặc quyền, quản trị root riêng, kiểm toán và quy trình phê duyệt thay vì cho rằng một policy sẽ kiểm soát được mọi cách truy cập.
+**Limits to know:** Control Policies do not apply to root users of member cloud accounts, principals in the management account, or service-linked roles within documented boundaries. Therefore, protect privileged identities, govern root accounts separately, and maintain auditing and approval processes rather than assuming one policy controls all access paths.
 
-### 5.2. Ma trận vai trò tham khảo
+### 5.2. Reference Role Matrix
 
-| Vai trò | Phạm vi hợp lý | Tránh cấp mặc định |
+| Role | Appropriate scope | Avoid granting by default |
 |---|---|---|
-| Landing zone admin | Quản trị RD, baseline, policy tổ chức | Chạy workload hằng ngày bằng quyền cao |
-| Security auditor | Đọc audit, compliance, báo cáo | Xóa log hoặc sửa dữ liệu ứng dụng |
-| Network operator | VPC, route, CEN theo phạm vi giao | Quản trị database ứng dụng |
-| Platform engineer | IaC và resource được phân account | Quản trị mọi account không liên quan |
-| Application deployer | Triển khai ứng dụng tại account dự án | Sửa policy cấp tổ chức |
-| Billing viewer | Xem chi phí, phân bổ, budget | Đọc dữ liệu kinh doanh |
-| Emergency operator | Quyền đặc biệt theo sự cố | Sử dụng thường nhật không có audit |
+| Landing zone admin | RD governance, baselines, org policies | Running routine workloads with high privileges |
+| Security auditor | Read audit logs, compliance, reports | Deleting logs or altering application data |
+| Network operator | VPC, routes, CEN within assigned scope | Administering application databases |
+| Platform engineer | IaC and resources in assigned accounts | Administering unrelated accounts |
+| Application deployer | Deploy applications in project accounts | Modifying organization-level policies |
+| Billing viewer | View costs, allocations, budgets | Reading business application data |
+| Emergency operator | Incident-based special privileges | Routine unaudited usage |
 
-Con người nên truy cập qua SSO với chính sách xác thực phù hợp, ưu tiên phiên làm việc có thời hạn. Workload có thể dùng RAM role và thông tin xác thực tạm thời qua STS khi dịch vụ hỗ trợ; không đưa AccessKey dài hạn vào repository, image, log hoặc ticket.
+Humans should access accounts via SSO with appropriate authentication policies, preferring time-bounded sessions. Workloads can use RAM roles and temporary STS credentials where supported by services; never embed long-term AccessKeys in repositories, container images, logs, or tickets.
 
-### 5.3. Guardrail phòng ngừa, phát hiện và xử lý
+### 5.3. Preventive, Detective, and Corrective Guardrails
 
-| Lớp kiểm soát | Ví dụ | Kết quả mong muốn |
+| Control layer | Examples | Desired outcome |
 |---|---|---|
-| Preventive | RAM least privilege, Control Policy, tag policy có chặn, policy-as-code trong CI | Ngăn thao tác sai trước khi triển khai |
-| Detective | ActionTrail, Cloud Config, CloudMonitor, SLS, cost anomaly | Phát hiện thay đổi và vi phạm |
-| Corrective | Ticket, chỉnh IaC, rollback, thu hồi quyền theo runbook | Khôi phục baseline có ghi nhận |
+| Preventive | Least-privilege RAM, Control Policy, blocking tag policies, policy-as-code in CI | Block missteps prior to deployment |
+| Detective | ActionTrail, Cloud Config, CloudMonitor, SLS, cost anomalies | Detect changes and violations |
+| Corrective | Tickets, IaC updates, rollbacks, access revocation per runbook | Restore baseline with audit trail |
 
-Ví dụ minh họa một **Control Policy chặn thao tác xóa ECS**:
+Illustrative example of a **Control Policy blocking ECS deletion**:
 
 ~~~json
 {
@@ -204,153 +204,154 @@ Ví dụ minh họa một **Control Policy chặn thao tác xóa ECS**:
 }
 ~~~
 
-Policy này không phân biệt ECS quan trọng hay không và có thể cản trở thu hồi tài nguyên. Chỉ thử ở member/folder có kiểm soát và chuẩn bị cơ chế ngoại lệ/rollback. Trước khi áp dụng thực tế, phải rà soát action, phạm vi tài nguyên, quyền quản trị và ảnh hưởng đến dịch vụ tự động. Một thay đổi Control Policy gắn ở folder sẽ ảnh hưởng cả các member nằm trong nhánh đó.
+This policy does not distinguish critical ECS instances from disposable ones and can hinder resource cleanup. Test only on controlled members/folders and prepare exception/rollback mechanisms. Before real rollout, review actions, resource scopes, admin permissions, and impact on automated services. A Control Policy change attached to a folder affects all members inside that branch.
 
-## 6. Quy hoạch mạng trong landing zone
+## 6. Network Planning in a Landing Zone
 
-Một landing zone cần quy hoạch mạng cùng lúc với account: mỗi workload sẽ sử dụng VPC nào, CIDR ra sao, kết nối Internet và on-premises ở đâu, các dịch vụ dùng chung được truy cập theo đường nào?
+A landing zone must plan networking alongside accounts: which VPC will each workload use, what are the CIDRs, where are Internet and on-premises paths, and how are shared services reached?
 
-**Nguyên tắc triển khai:**
+**Implementation principles:**
 
-1. Lập bản đồ CIDR theo account, VPC và region; tránh chồng lấn nếu cần kết nối qua Cloud Enterprise Network (CEN), Transit Router hoặc datacenter.
-2. VPC thuộc phạm vi region; vSwitch thuộc zone. Chọn zone mà loại ECS, RDS, cân bằng tải và dịch vụ cần thiết thực sự hỗ trợ.
-3. Phân chia vùng public ingress, private application và private data theo yêu cầu. ECS không có public IP vẫn có thể có đường Internet egress thông qua NAT/route.
-4. Kiểm soát luồng mạng qua route, Security Group, ACL/firewall và chính sách kết nối dùng chung; cấp ít cổng/nguồn truy cập cần thiết nhất.
-5. Có owner rõ ràng cho hạ tầng CEN, DNS, NAT, kết nối on-premises và phí liên vùng.
-6. Dùng template IaC và danh mục CIDR được cấp để tránh tạo VPC thủ công tùy tiện.
+1. Map CIDRs by account, VPC, and region; avoid overlaps if connecting via Cloud Enterprise Network (CEN), Transit Router, or datacenters.
+2. VPCs are regional; vSwitches are zonal. Choose zones that actually support the required ECS, RDS, load balancer, and service types.
+3. Separate public ingress, private application, and private data tiers as needed. An ECS without a public IP can still have Internet egress through NAT/routing.
+4. Control network flows via routes, Security Groups, ACLs/firewalls, and shared connectivity policies; open only the minimum required ports and sources.
+5. Assign clear owners for CEN, DNS, NAT, on-premises connectivity, and cross-region data transfer fees.
+6. Use IaC templates and an allocated CIDR registry to prevent ad-hoc VPC creation.
 
-Ví dụ quy hoạch mạng tham khảo:
+Reference network plan example:
 
-| Account | Region | VPC CIDR | Chức năng |
+| Account | Region | VPC CIDR | Function |
 |---|---|---|---|
-| network-shared | Singapore | 10.40.0.0/16 | Kết nối và dịch vụ mạng dùng chung |
-| shop-prod | Singapore | 10.41.0.0/16 | Ứng dụng sản xuất |
+| network-shared | Singapore | 10.40.0.0/16 | Shared network connectivity and services |
+| shop-prod | Singapore | 10.41.0.0/16 | Production applications |
 | shop-nonprod | Singapore | 10.42.0.0/16 | Dev/staging |
-| analytics-prod | Singapore | 10.43.0.0/16 | Phân tích sản xuất |
+| analytics-prod | Singapore | 10.43.0.0/16 | Production analytics |
 
-Các CIDR trên chỉ minh họa. Trước khi sử dụng thật phải đối chiếu toàn bộ dải mạng đã dùng trong doanh nghiệp, đối tác, datacenter và chiến lược kết nối đa region.
-## 7. Account baseline: điều kiện để workload được triển khai
+These CIDRs are illustrative only. Before actual deployment, reconcile against all ranges used across the enterprise, partners, datacenters, and multi-region connectivity plans.
 
-**Account baseline** là tập cấu hình và bằng chứng tối thiểu bắt buộc trước khi account mới được phép chạy ứng dụng. Alibaba Cloud cung cấp **Account Factory** của Agentic Cloud Governance Center để định nghĩa baseline và dùng chúng khi tạo resource account. Có thể áp dụng baseline thích hợp cho account hiện có tùy tính năng được hỗ trợ.
+## 7. Account Baseline: Prerequisites for Deploying Workloads
 
-| Nhóm | Baseline tối thiểu đề xuất | Bằng chứng cần có |
+An **account baseline** is the mandatory minimum set of configurations and evidence required before a new account is permitted to run applications. Alibaba Cloud provides **Account Factory** in Agentic Cloud Governance Center to define baselines and apply them when creating resource accounts. Appropriate baselines can also be applied to existing accounts depending on supported capabilities.
+
+| Group | Suggested minimum baseline | Required evidence |
 |---|---|---|
-| Tổ chức | Account vào đúng folder, có owner, mục đích, environment | Member ID, RDPath, hồ sơ owner |
-| Định danh | CloudSSO assignment, RAM role đúng vai trò, MFA theo chính sách | Danh sách quyền, kiểm tra truy cập thực tế |
-| Kiểm toán | ActionTrail và Cloud Config được cấu hình/phân phối log phù hợp | Có bản ghi từ chính account đó ở nơi lưu đích |
-| Quan sát | Metric/log/cảnh báo, người nhận cảnh báo | Test cảnh báo và truy vấn log |
-| Mạng | VPC, vSwitch, route và Security Group đúng template khi workload cần | Sơ đồ, cấu hình, thử đường kết nối |
-| Dữ liệu | Mã hóa, quyền OSS/RDS, backup, thời gian giữ và secret | Kết quả kiểm tra backup/permission |
-| Guardrail | Control Policy của folder/member; tag policy/compliance nếu dùng | Policy attachment, kết quả kiểm tra |
-| Chi phí | Billing owner, cost center, budget, tag phân bổ | Budget, tag, chi phí có thể tra cứu |
-| Vận hành | Đội hỗ trợ, runbook, địa chỉ cảnh báo, quy trình thu hồi | Hồ sơ account và đầu mối chịu trách nhiệm |
+| Organization | Account in right folder with owner, purpose, environment | Member ID, RDPath, owner record |
+| Identity | CloudSSO assignments, role-based RAM roles, MFA per policy | Permission list, actual access test |
+| Auditing | ActionTrail and Cloud Config configured with proper log delivery | Records from that account verified in destination |
+| Observability | Metrics/logs/alerts and alert recipients | Alert test and log query |
+| Networking | VPC, vSwitch, routes, and Security Groups per template when needed | Diagrams, configs, connectivity checks |
+| Data | Encryption, OSS/RDS permissions, backups, retention, and secrets | Backup/permission verification results |
+| Guardrails | Folder/member Control Policies; tag/compliance policies if used | Policy attachments, evaluation results |
+| Cost | Billing owner, cost center, budget, allocation tags | Budgets, tags, queryable costs |
+| Operations | Support team, runbook, alert contact, decommissioning process | Account record and accountable contacts |
 
-Khi một account vừa tạo xong, nó **chưa tự động đạt Ready for Workload**. Ví dụ: đã có OSS bucket chứa log không chứng minh ActionTrail từ account mới đang chuyển log vào đúng bucket; một policy đã gắn không chứng minh phiên truy cập CloudSSO thực sự đủ và đúng quyền.
+When a new account finishes creating, it is **not automatically Ready for Workload**. For example, having a log OSS bucket does not prove ActionTrail from the new account is delivering logs to it; attaching a policy does not prove CloudSSO sessions actually have exact working permissions.
 
-### 7.1. Blueprint và Account Factory
+### 7.1. Blueprints and Account Factory
 
-Luồng thiết lập tham khảo:
+Reference setup flow:
 
 ~~~mermaid
 flowchart TD
-    A["Kiểm tra điều kiện management account"] --> B["Chọn blueprint landing zone"]
-    B --> C["Cấu hình RD, CloudSSO, log, policy"]
-    C --> D["Triển khai landing zone"]
-    D --> E["Định nghĩa account baseline"]
-    E --> F["Tạo account qua Account Factory"]
-    F --> G["Xác minh identity, audit, network, billing"]
+    A["Check management account prerequisites"] --> B["Select landing zone blueprint"]
+    B --> C["Configure RD, CloudSSO, logging, policies"]
+    C --> D["Deploy landing zone"]
+    D --> E["Define account baseline"]
+    E --> F["Provision account via Account Factory"]
+    F --> G["Verify identity, audit, network, billing"]
     G --> H["Ready for Workload"]
 ~~~
 
-Alibaba Cloud có các blueprint gợi ý như **Standard Blueprint** và biến thể tích hợp kết nối mạng/cloud-native. Blueprint là điểm khởi đầu, không thay thế việc hiểu hệ thống tạo ra những gì, quyền tích hợp được cấp, chi phí liên quan và phương án rollback. Quy tắc riêng của doanh nghiệp phải được bổ sung vào baseline và xác minh sau triển khai.
+Alibaba Cloud offers suggested blueprints such as **Standard Blueprint** and variants integrating networking/cloud-native capabilities. A blueprint is a starting point; it does not replace understanding what the system creates, what integration permissions are granted, associated costs, and rollback plans. Enterprise-specific rules must be added to the baseline and verified post-deployment.
 
-## 8. Phân biệt cấp tài khoản và cấp tài nguyên
+## 8. Distinguishing Account Provisioning from Resource Provisioning
 
-**Cấp account** là tạo hoặc tiếp nhận một member account, đặt vào folder, gắn quyền, baseline, log và cấu hình tài chính.
+**Account provisioning** is creating or onboarding a member account, placing it in a folder, and attaching permissions, baselines, logging, and financial configurations.
 
-**Cấp resource** là tạo ECS, RDS, OSS bucket, VPC, ACK cluster, Function Compute hoặc nguồn sự kiện trong account đã phù hợp.
+**Resource provisioning** is creating ECS, RDS, OSS buckets, VPCs, ACK clusters, Function Compute, or event sources inside an already-prepared account.
 
-Có hai luồng phổ biến:
+Two common paths:
 
-- **Nhánh A — Cần account mới:** xét lý do cô lập → duyệt owner/budget → dùng Account Factory hoặc IaC quản trị → áp dụng baseline → kiểm tra Ready for Workload → cấp resource.
-- **Nhánh B — Dùng account hiện có:** kiểm tra account đúng môi trường, còn owner và baseline đang hiệu lực → cấp resource theo template.
+- **Path A — New account needed:** evaluate isolation rationale → approve owner/budget → use Account Factory or governance IaC → apply baseline → verify Ready for Workload → provision resources.
+- **Path B — Use existing account:** confirm account matches environment, active owner, and valid baseline → provision resources per template.
 
-Không tạo account mới cho từng ECS nếu cô lập không đem lại giá trị, nhưng cũng không cấp workload production nhạy cảm vào tài khoản sandbox chỉ vì đã có sẵn mạng và máy chủ.
+Do not create a new account for every ECS instance if isolation brings no benefit, yet never deploy sensitive production workloads into a sandbox account merely because networking and servers already exist there.
 
-## 9. Quy trình cấp tài nguyên từ yêu cầu tới bàn giao
+## 9. Resource Provisioning Workflow: From Request to Handover
 
 ~~~mermaid
 flowchart TD
-    REQ["1. Tạo yêu cầu có mã ticket"] --> VAL["2. Kiểm tra owner, account, chính sách"]
-    VAL --> ENOUGH{"Thông tin hợp lệ?"}
-    ENOUGH -->|Không| FIX["Yêu cầu bổ sung hoặc sửa"]
+    REQ["1. Create request with ticket ID"] --> VAL["2. Check owner, account, policies"]
+    VAL --> ENOUGH{"Valid details?"}
+    ENOUGH -->|No| FIX["Request additions or corrections"]
     FIX --> REQ
-    ENOUGH -->|Có| RISK["3. Đánh giá rủi ro, dữ liệu, chi phí"]
-    RISK --> APPROVE{"4. Đủ phê duyệt?"}
-    APPROVE -->|Không| REJECT["Chuyển phê duyệt hoặc từ chối"]
-    APPROVE -->|Có| PLAN["5. IaC plan và policy check"]
-    PLAN --> CHECK{"Plan đạt?"}
-    CHECK -->|Không| REWORK["Sửa cấu hình, tạo plan mới"]
+    ENOUGH -->|Yes| RISK["3. Assess risk, data, cost"]
+    RISK --> APPROVE{"4. Approvals complete?"}
+    APPROVE -->|No| REJECT["Route for approval or reject"]
+    APPROVE -->|Yes| PLAN["5. IaC plan and policy check"]
+    PLAN --> CHECK{"Plan passes?"}
+    CHECK -->|No| REWORK["Adjust config, generate new plan"]
     REWORK --> PLAN
-    CHECK -->|Có| APPLY["6. Triển khai qua pipeline"]
-    APPLY --> VERIFY["7. Readback, health, tag, log, security"]
-    VERIFY --> READY{"Kiểm thử đạt?"}
-    READY -->|Không| REMEDY["Khắc phục hoặc rollback"]
+    CHECK -->|Yes| APPLY["6. Deploy via pipeline"]
+    APPLY --> VERIFY["7. Readback, health, tags, logs, security"]
+    VERIFY --> READY{"Checks pass?"}
+    READY -->|No| REMEDY["Remediate or roll back"]
     REMEDY --> VERIFY
-    READY -->|Có| HANDOFF["8. Bàn giao resource ID, cảnh báo, runbook"]
-    HANDOFF --> LIFECYCLE["9. Vận hành, thay đổi, thu hồi"]
+    READY -->|Yes| HANDOFF["8. Hand over resource IDs, alerts, runbook"]
+    HANDOFF --> LIFECYCLE["9. Operate, change, decommission"]
 ~~~
 
-### 9.1. Tiếp nhận yêu cầu
+### 9.1. Request Intake
 
-Mỗi request cần có: mã ticket, tên ứng dụng, account, môi trường, dịch vụ/tài nguyên, vùng triển khai, mục đích và tải dự kiến, owner, dữ liệu và phân loại bảo mật, luồng mạng, thời hạn sử dụng, ngân sách và người phê duyệt. Nếu đề nghị account mới, bổ sung lý do tách tài khoản và folder dự kiến.
+Every request needs: ticket ID, application name, account, environment, service/resource, deployment region, purpose and expected load, owner, data and security classification, network flows, usage duration, budget, and approver. If requesting a new account, include the account-separation rationale and intended folder.
 
-Yêu cầu kiểu “cấp máy mạnh” hoặc “cho full admin để tiện làm” phải được chuyển thành tiêu chí kiểm chứng được: CPU/RAM/dung lượng, tải dự kiến, cổng/nguồn truy cập, quyền thao tác và thời gian tồn tại. Secret không được dán trực tiếp vào ticket.
+Vague requests such as "give me a beefy machine" or "give full admin for convenience" must be translated into verifiable criteria: CPU/RAM/storage, expected load, ports/sources, operational permissions, and TTL. Secrets must never be pasted directly into tickets.
 
-### 9.2. Kiểm tra điều kiện tự động
+### 9.2. Automated Pre-Checks
 
-Các kiểm tra hữu ích:
+Useful automated checks:
 
-1. Account thuộc tổ chức, đúng folder/environment và đạt baseline.
-2. Bắt buộc có owner, cost center, application, data classification và TTL khi phù hợp.
-3. Region và zone được phép với dữ liệu, loại dịch vụ và chiến lược DR.
-4. CIDR không trùng; có quota; SKU đang hỗ trợ và đáp ứng nhu cầu.
-5. Không mở public endpoint hoặc quyền wildcard trái chính sách.
-6. RDS/OSS có cấu hình backup, mã hóa, quyền và lưu log thích hợp.
-7. Dự toán không vượt hạn mức hoặc có phê duyệt bổ sung.
-8. Thông tin xác thực được quản lý bằng role, STS hoặc secret manager thích hợp.
-9. Template IaC và module được duyệt, không dùng phiên bản tự phát trong production.
+1. Account belongs to the organization, is in the right folder/environment, and meets baseline.
+2. Required owner, cost center, application, data classification, and TTL (when applicable) are present.
+3. Region and zone are allowed for the data type, service type, and DR strategy.
+4. No CIDR overlaps; quota available; SKU supported and meets requirements.
+5. No public endpoints or wildcard permissions violating policy.
+6. RDS/OSS include appropriate backup, encryption, permissions, and log retention settings.
+7. Cost estimate does not exceed limit or has supplemental approval.
+8. Credentials managed via roles, STS, or appropriate secret managers.
+9. Approved IaC templates and modules used; no ad-hoc unreviewed versions in production.
 
-### 9.3. Đánh giá và phê duyệt theo rủi ro
+### 9.3. Risk-Based Review and Approval
 
-Có thể **duyệt tự động** các request tiêu chuẩn, ít rủi ro và không vượt ngân sách. Những yêu cầu có thay đổi mạng dùng chung, mở public endpoint, truy cập dữ liệu nhạy cảm, thay đổi role quan trọng, tạo mới production database hoặc nâng quota lớn cần sự tham gia của owner, security, finance và platform theo chính sách tổ chức.
+Low-risk, standardized requests within budget can be **auto-approved**. Requests modifying shared networks, opening public endpoints, accessing sensitive data, altering critical roles, creating new production databases, or significantly raising quotas require participation from owners, security, finance, and platform per organizational policy.
 
-| Loại request | Ví dụ | Cơ chế tham khảo |
+| Request type | Example | Reference mechanism |
 |---|---|---|
-| Tiêu chuẩn, phạm vi thấp | ECS sandbox theo catalog, TTL 7 ngày | Auto-approve nếu mọi policy đạt |
-| Thay đổi thông thường | Mở rộng staging, bucket private | App owner/platform reviewer |
-| Rủi ro cao | RDS production, public ALB, kết nối đối tác | App owner + security/operations |
-| Cấp tổ chức | Account mới, thay Control Policy, mạng liên account | Landing zone owner và bên chịu tác động |
+| Standard, low scope | Catalog sandbox ECS, 7-day TTL | Auto-approve if all policy checks pass |
+| Routine change | Scale staging, private bucket | App owner / platform reviewer |
+| High risk | Production RDS, public ALB, partner connectivity | App owner + security/operations |
+| Organization-level | New account, Control Policy edit, cross-account network | Landing zone owner and impacted parties |
 
-Đây là mẫu workflow nội bộ; không phải bốn loại phê duyệt được Alibaba Cloud tự động đặt sẵn. Phải xác định rõ người phê duyệt **trước** khi ghi nhận yêu cầu là Approved.
+This is an internal workflow pattern, not four built-in Alibaba Cloud approval types. Approvers must be explicitly identified **before** marking a request Approved.
 
-### 9.4. Tạo kế hoạch thay đổi
+### 9.4. Generating the Change Plan
 
-IaC plan phải cho thấy tài nguyên nào được tạo, sửa, thay thế hoặc hủy. Đặc biệt, thay đổi cấu hình trông nhỏ có thể đòi hỏi tạo lại một resource đang chứa dữ liệu.
+An IaC plan must clearly show which resources will be created, modified, replaced, or destroyed. In particular, an apparently small config edit might force recreating a resource that holds live data.
 
-Lưu **commit, phiên bản module/provider, plan, ticket ID, kết quả kiểm tra chính sách**. Với production, phê duyệt nên gắn với **bản plan cụ thể**, vì sau khi sửa code, plan mới có thể mang tác động khác plan được duyệt.
+Save the **commit, module/provider versions, plan, ticket ID, and policy check results**. For production, approvals should bind to a **specific plan**, because code changes afterward can produce a new plan with different impact.
 
-### 9.5. Triển khai, xác minh và bàn giao
+### 9.5. Deployment, Verification, and Handover
 
-Pipeline dùng quyền tối thiểu và credential có thời hạn khi hỗ trợ. API trả kết quả tạo chưa đủ để đánh dấu thành công; phải đọc lại ID, account/region, trạng thái cuối, tag, quyền, kết nối, log, backup, cảnh báo và health ở tầng ứng dụng.
+Pipelines use least privilege and short-lived credentials where supported. An API returning success for creation is not enough to declare success; read back IDs, account/region, final state, tags, permissions, connectivity, logs, backups, alerts, and application-layer health.
 
-Nếu apply gián đoạn, xác minh resource đã được cấp trước khi retry để tránh trùng lặp. Nếu tài nguyên tạo xong nhưng sai baseline, mở luồng khắc phục/rollback và bảo toàn dữ liệu theo mức độ quan trọng.
+If an apply is interrupted, inspect already-created resources before retrying to avoid duplicates. If a resource is created yet violates baseline, initiate remediation/rollback while preserving data according to criticality.
 
-Bàn giao có **resource ID**, owner, account/region, dashboard, cảnh báo, dự toán, chính sách backup/retention, đường dẫn IaC, runbook, người hỗ trợ và ngày rà soát/thu hồi. Đóng ticket sau khi đã có bằng chứng kiểm tra.
+Handover includes **resource IDs**, owner, account/region, dashboards, alerts, cost estimates, backup/retention policies, IaC paths, runbooks, support contacts, and review/retirement dates. Close the ticket only after verification evidence is recorded.
 
-## 10. Mẫu yêu cầu cấp tài nguyên dùng cho cổng self-service
+## 10. Sample Resource Request Schema for a Self-Service Portal
 
-Đây là **schema minh họa cho hệ thống nội bộ**, không phải một request API chính thức của Alibaba Cloud:
+This is an **illustrative schema for an internal system**, not an official Alibaba Cloud API request:
 
 ~~~yaml
 apiVersion: platform.example/v1
@@ -391,22 +392,22 @@ spec:
     financeReview: pending-budget-check
 ~~~
 
-Các giá trị như zone, instanceFamily, giá và quota phải được kiểm tra với catalog thực tế của region. Trường **monthlyBudgetUsd** là ngưỡng quản trị theo yêu cầu, **không phải hard cap** khiến Alibaba Cloud tự dừng mọi dịch vụ. Trường **expiresAt** phải được quy trình theo dõi và thu hồi diễn giải; chỉ gắn tag ngày hết hạn không khiến tài nguyên tự biến mất.
+Values such as zone, instanceFamily, pricing, and quotas must be validated against the region's live catalog. The **monthlyBudgetUsd** field is a governance threshold per the request, **not a hard cap** that causes Alibaba Cloud to automatically stop all services. The **expiresAt** field must be interpreted by tracking and decommissioning workflows; simply attaching an expiration tag does not make a resource disappear.
 
-Giả mã một tập validation:
+Pseudocode for a validation set:
 
 ~~~text
 if account not in approved_accounts:
-    reject("Account chưa được quản trị")
+    reject("Account is not governed")
 
 if owner_missing or cost_center_missing:
-    reject("Thiếu chủ sở hữu hoặc thông tin chi phí")
+    reject("Missing owner or cost center info")
 
 if region not in allowed_regions_for_data:
-    reject("Region không phù hợp chính sách dữ liệu")
+    reject("Region violates data policy")
 
 if environment == "prod" and approval_not_recorded:
-    require_approval("Production cần chủ ứng dụng duyệt")
+    require_approval("Production requires application owner approval")
 
 if public_access_requested and data_classification == "restricted":
     escalate_to_security_review()
@@ -421,11 +422,11 @@ deploy_with_scoped_role()
 readback_and_register_resources()
 ~~~
 
-Trong thực tế, phải phân loại rủi ro tổng thể chứ không dựa riêng vào một trường publicIp hoặc một con số ngân sách.
+In practice, evaluate overall risk rather than relying solely on a single publicIp field or budget figure.
 
-## 11. Ví dụ Terraform: cấp mạng theo mẫu đã duyệt
+## 11. Terraform Example: Provisioning Approved Networking
 
-Một pipeline được ủy quyền có thể cấp một VPC và vSwitch theo region/zone, CIDR và tag đã thống nhất:
+An authorized pipeline can provision a VPC and vSwitch with agreed region/zone, CIDRs, and tags:
 
 ~~~hcl
 terraform {
@@ -465,214 +466,215 @@ resource "alicloud_vswitch" "app" {
 }
 ~~~
 
-Tham chiếu **alicloud_vpc.app.id** hình thành quan hệ VPC trước vSwitch. Đây là ví dụ phụ thuộc và metadata, **chưa** thiết lập firewall, route, backup, monitoring, account baseline hoặc tính phí. Hệ thống thực tế cần tham số hóa tên, tag và các lựa chọn theo policy của tổ chức; kiểm tra khả năng gắn tag của từng loại resource.
+Referencing **alicloud_vpc.app.id** establishes the dependency ordering VPC before vSwitch. This illustrates dependencies and metadata; it **does not yet** configure firewalls, routing, backups, monitoring, account baselines, or billing. Real implementations must parameterize names, tags, and options per organizational policy and verify tag support for each resource type.
 
-Quy trình triển khai:
+Deployment pipeline flow:
 
 ~~~text
-Nhận ResourceRequest
-    → kiểm tra account baseline, quota, network, cost
-    → chọn module IaC có phiên bản
-    → kiểm tra mã/policy, tạo plan
-    → phê duyệt plan đúng phạm vi
-    → apply bằng role được ủy quyền
-    → truy vấn trạng thái, quyền, tag và health
-    → đăng ký resource ID + owner + TTL + cost center
+Receive ResourceRequest
+    → verify account baseline, quota, network, cost
+    → select versioned IaC module
+    → check code/policy, generate plan
+    → approve plan within exact scope
+    → apply with authorized role
+    → query status, permissions, tags, and health
+    → register resource ID + owner + TTL + cost center
 ~~~
 
-Bảo vệ Terraform state, khóa phiên bản provider đã kiểm thử, phân quyền pipeline, kiểm soát chạy đồng thời và không lưu secret dạng plaintext trong mã/state không được bảo vệ. Đối với dịch vụ như ACK, RDS hoặc Function Compute, module provisioning phải bổ sung các điều kiện riêng về mạng, bảo mật và vận hành.
-## 12. Kiểm soát chi phí và trách nhiệm tài nguyên
+Protect Terraform state, pin tested provider versions, restrict pipeline permissions, control concurrency, and never store plaintext secrets in unprotected code/state. For services like ACK, RDS, or Function Compute, provisioning modules must include service-specific network, security, and operational conditions.
 
-Mỗi tài nguyên mới phải trả lời: **ai trả tiền, người nào chịu trách nhiệm vận hành, có thể tồn tại đến khi nào, ai nhận cảnh báo và ai xác minh đã thu hồi?**
+## 12. Cost Control and Resource Accountability
 
-Một quy ước tag tham khảo:
+Every new resource must answer: **who pays, who operates it, how long may it exist, who receives alerts, and who verifies decommissioning?**
 
-| Tag | Ví dụ | Mục đích |
+Reference tag convention:
+
+| Tag | Example | Purpose |
 |---|---|---|
-| application | shop-api | Liên kết resource với ứng dụng |
-| environment | prod | Xác định mức độ bảo vệ |
-| owner | team-commerce | Gắn trách nhiệm vận hành |
-| cost-center | CC-COMMERCE | Phân bổ chi phí |
-| managed-by | terraform | Chỉ ra phương thức quản lý |
-| expires-at | 2026-12-31 | Hỗ trợ theo dõi hạn dùng |
-| data-class | internal | Kích hoạt kiểm tra dữ liệu |
+| application | shop-api | Tie resource to application |
+| environment | prod | Determine protection level |
+| owner | team-commerce | Assign operational accountability |
+| cost-center | CC-COMMERCE | Cost allocation |
+| managed-by | terraform | Indicate management method |
+| expires-at | 2026-12-31 | Track expiration |
+| data-class | internal | Trigger data controls |
 
-Tag hỗ trợ tìm kiếm/kiểm kê; không phải mọi loại resource đều hỗ trợ cùng tập tính năng tag. Để **phân bổ hóa đơn theo tag**, phải xác nhận dịch vụ hỗ trợ và **bật tag làm cost allocation tag** trong tính năng chi phí của Alibaba Cloud. Tag được thêm hoặc bật sau đó không tự động phân bổ lại mọi hóa đơn đã phát hành trước ngày bật.
+Tags aid search/inventory; not every resource type supports the same tag features. To **split bills by tag**, verify service support and **enable the tag as a cost allocation tag** in Alibaba Cloud billing features. Tags added or enabled later do not automatically reallocate all bills issued prior to activation.
 
-Đặt budget và cảnh báo cho account, project hoặc cost center theo khả năng dịch vụ. Cảnh báo giúp phát hiện vượt ngưỡng nhưng **không bảo đảm dừng việc tính phí**. Cần theo dõi cả chi phí gián tiếp:
+Set budgets and alerts per account, project, or cost center where supported. Alerts detect threshold breaches but **do not guarantee stopping charges**. Track indirect costs as well:
 
-- ECS, disk và snapshot có thể tiếp tục phát sinh phí trong một số trạng thái stop/release hoặc khi còn tài nguyên độc lập.
-- EIP, NAT Gateway, load balancer và lưu lượng mạng có thể tính phí riêng.
-- OSS object, phiên bản object, log, backup và lưu trữ lâu dài cần tính vào ngân sách.
-- Dữ liệu trao đổi liên region/Internet, cơ sở dữ liệu quản lý và hoạt động serverless có mô hình định giá khác ECS.
-- Savings Plan, subscription và các lựa chọn cam kết sử dụng phải được tính theo nhu cầu thực tế, chính sách hủy/gia hạn và thời gian cam kết.
+- ECS instances, disks, and snapshots may continue incurring fees in certain stopped/released states or when standalone resources remain.
+- EIPs, NAT Gateways, load balancers, and network traffic may bill separately.
+- OSS objects, object versions, logs, backups, and long-term archival must be budgeted.
+- Cross-region/Internet traffic, managed databases, and serverless workloads have different pricing models than ECS.
+- Savings Plans, subscriptions, and commitment options must reflect real demand, cancellation/renewal rules, and commitment terms.
 
-**Kiểm soát liên tục:** mỗi kỳ rà soát tài nguyên thiếu owner, thiếu cost center, dư công suất, môi trường quá TTL, thay đổi vượt budget và tài nguyên còn phí sau khi hoàn tất dự án. Cảnh báo phải dẫn tới người xử lý và hành động cụ thể.
+**Continuous control:** Periodically audit resources missing owners, missing cost centers, over-provisioned capacity, environments past TTL, over-budget changes, and lingering charges after projects end. Alerts must route to specific responders and actions.
 
-## 13. Audit, compliance và phát hiện drift
+## 13. Auditing, Compliance, and Drift Detection
 
-Một landing zone có thể xây dựng đúng ban đầu nhưng nhanh chóng lệch chuẩn nếu người vận hành thay đổi Console hoặc automation trực tiếp ngoài quy trình.
+A landing zone built correctly at launch can quickly drift if operators make direct Console or ad-hoc automation changes outside workflow.
 
-- **ActionTrail** hỗ trợ truy vết thao tác quản lý và hành vi qua API/Console. Với lưu trữ tập trung dài hạn và loại sự kiện cần thiết, phải cấu hình trail và nơi nhận phù hợp.
-- **Cloud Config** cung cấp thông tin cấu hình, quan hệ, lịch sử và kiểm tra tuân thủ trên **những loại tài nguyên được hỗ trợ**. Không giả định mọi thuộc tính và mọi dịch vụ đều được quan sát.
-- **CloudMonitor** dùng theo dõi chỉ số, sự kiện và cảnh báo; **SLS** có thể lưu, truy vấn và phân tích log sau khi cấu hình nguồn ghi.
-- **IaC state/plan** giúp đối chiếu cấu hình khai báo với thực tế; khi xảy ra configuration drift, phải điều tra trước khi khôi phục lại trạng thái mong muốn.
+- **ActionTrail** supports tracing administrative operations and API/Console actions. For centralized long-term storage and required event types, configure appropriate trails and destinations.
+- **Cloud Config** provides configuration details, relationships, history, and compliance evaluation across **supported resource types**. Do not assume every attribute and service is observed.
+- **CloudMonitor** tracks metrics, events, and alerts; **SLS** stores, queries, and analyzes logs once ingestion sources are configured.
+- **IaC state/plan** compares declared configuration against live state; when configuration drift occurs, investigate before restoring desired state.
 
-**Tình huống:** kỹ sư mở tạm cổng SSH trên Security Group để sửa sự cố. Nếu làm trực tiếp trên Console, nhóm cần ticket ngoại lệ với lý do/thời hạn, sự kiện audit, đánh giá tác động, cập nhật hoặc khôi phục IaC và bằng chứng đã đóng quyền. Một lần Cloud Config báo compliant không bảo đảm tuyệt đối rằng chưa từng có thời gian ngắn cấu hình vi phạm.
+**Scenario:** An engineer temporarily opens an SSH port in a Security Group to fix an outage. If done directly in the Console, the team needs an exception ticket with rationale/expiration, audit event trace, impact check, IaC update or reversion, and proof the port was closed. One Cloud Config `Compliant` check does not guarantee a brief non-compliant window never occurred.
 
-Phân loại tín hiệu giám sát thành:
+Classify monitoring signals into:
 
-| Tín hiệu | Điều cần phát hiện | Cách xử lý |
+| Signal | What to detect | Response |
 |---|---|---|
-| Identity | Đăng nhập nhạy cảm, quyền mới quá rộng | Rà soát role, session và sự kiện liên quan |
-| Network | Cổng public ngoài thiết kế, route bất thường | Kiểm tra owner/ticket, giới hạn lưu lượng |
-| Data | Bucket/DB bị mở quyền hoặc thiếu backup | Khôi phục quyền, backup và kiểm tra dữ liệu |
-| IaC | Resource có cấu hình khác source | Điều tra drift, chỉnh qua pipeline |
-| Cost | Chi phí tăng bất thường, thiếu owner/TTL | Gán trách nhiệm, giảm hoặc thu hồi |
-| Logging | Account không phát log theo baseline | Chặn đưa workload mới vào account đến khi sửa |
+| Identity | Sensitive logins, overly broad new permissions | Review roles, sessions, and related events |
+| Network | Unapproved public ports, unusual routes | Check owner/ticket, restrict traffic |
+| Data | Publicly exposed buckets/DBs or missing backups | Restore permissions, backups, and inspect data |
+| IaC | Resources diverging from source definitions | Investigate drift, reconcile via pipeline |
+| Cost | Unexpected cost spikes, missing owner/TTL | Assign accountability, downsize or release |
+| Logging | Account not emitting logs per baseline | Block new workloads in account until fixed |
 
-## 14. Ngoại lệ, quyền khẩn cấp và phương án phục hồi
+## 14. Exceptions, Emergency Access, and Recovery Plans
 
-Một tổ chức cần hỗ trợ các trường hợp có lý do chính đáng: mở endpoint tạm để hỗ trợ khách hàng, tăng quota trong đợt cao điểm hoặc dùng dịch vụ chưa có template. Ngoại lệ phải được quản lý chặt:
+An organization must accommodate justified exceptions: temporarily opening an endpoint for customer support, raising quotas for peak traffic, or adopting a service lacking a template yet. Exceptions must be tightly managed:
 
-1. Ghi ticket ID, account/resource cụ thể, phạm vi quyền/chính sách được nới.
-2. Nêu lý do, dữ liệu chịu tác động, người duyệt và thời hạn.
-3. Chỉ triển khai ngoại lệ cho đúng tài nguyên, theo dõi log và metric.
-4. Khi hết hạn, tự nhắc hoặc kích hoạt quy trình gỡ ngoại lệ.
-5. Kiểm tra rằng baseline được khôi phục, lưu bằng chứng và đóng ticket.
+1. Record ticket ID, specific account/resource, and relaxed permission/policy scope.
+2. Document rationale, affected data, approver, and expiration date.
+3. Apply the exception strictly to the target resource and monitor logs and metrics.
+4. At expiration, trigger reminders or automated removal of the exception.
+5. Verify the baseline is restored, retain evidence, and close the ticket.
 
-Với quyền quản trị khẩn cấp (**break-glass**), cần danh tính và quy trình riêng, xác thực mạnh nếu áp dụng được, kiểm soát việc truy cập, giám sát việc sử dụng và hậu kiểm sự cố. Không phân phối mật khẩu root hay AccessKey trong chat, tài liệu công khai hoặc repository.
+For emergency administrative privileges (**break-glass**), maintain dedicated identities and workflows, strong authentication where applicable, strict access controls, usage alerting, and post-incident auditing. Never distribute root passwords or AccessKeys in chat, public docs, or repositories.
 
-**Khả năng khôi phục landing zone** cũng phải được thiết kế: cấu hình IaC phiên bản hóa, quyền quản trị thay thế có kiểm soát, bản sao log không phụ thuộc workload account, backup dữ liệu và tài liệu khôi phục identity/network. Guardrail có thể làm lỗi quá trình phục hồi nếu chính sách mới ngăn cả các automation và role cứu hộ; luôn thử chính sách trên phạm vi nhỏ và có đường rollback.
+**Landing zone recoverability** must also be engineered: version-controlled IaC configurations, controlled backup admin privileges, log copies isolated from workload accounts, data backups, and identity/network recovery documentation. Guardrails can break recovery if new policies block rescue automation and emergency roles; always test policies on a small scope with a rollback path.
 
-## 15. Quy trình thay đổi, gia hạn và thu hồi
+## 15. Change, Renewal, and Decommissioning Workflows
 
-Cấp phát là đầu vòng đời. Workload có thể được nâng cấp, thay máy, thay region, mở rộng mạng hoặc kết thúc. Các thay đổi này cần áp dụng lại nguyên tắc owner, review, plan, kiểm tra sau apply và dữ liệu cần bảo vệ.
+Provisioning is just the start of the lifecycle. Workloads may scale up, replace instances, expand regions, change networks, or retire. These changes must reapply ownership, review, planning, post-apply verification, and data-protection rules.
 
-Một mô hình trạng thái quản trị nội bộ:
+An internal governance state model:
 
-| Trạng thái | Ý nghĩa | Điều kiện chuyển tiếp |
+| State | Meaning | Transition condition |
 |---|---|---|
-| Requested | Có request với mã định danh | Đủ thông tin owner và mục đích |
-| Validated | Đạt các kiểm tra kỹ thuật/chính sách | Không còn lỗi account, data, quota |
-| Approved | Được duyệt đúng cấp | Lưu danh tính/mã duyệt |
-| Planned | Có IaC plan cụ thể | Plan được kiểm tra và chấp nhận |
-| Provisioning | Pipeline cấp phát đang chạy | Log và resource ID được ghi nhận |
-| Ready | Tài nguyên hoạt động và đạt baseline | Health, tag, quyền, audit pass |
-| In Use | Workload đang vận hành | Có owner, monitoring và kỳ rà soát |
-| Retiring | Ngừng sử dụng, chuẩn bị tháo liên kết | Xác nhận phụ thuộc và retention |
-| Released | Đã thu hồi theo thiết kế | Kiểm kê và đối soát chi phí |
+| Requested | Request exists with identifier | Owner and purpose details complete |
+| Validated | Passed technical/policy checks | No account, data, or quota errors |
+| Approved | Approved at required level | Approver identity/ID recorded |
+| Planned | Concrete IaC plan generated | Plan reviewed and accepted |
+| Provisioning | Provisioning pipeline running | Logs and resource IDs recorded |
+| Ready | Resources active and baseline-compliant | Health, tags, permissions, audit pass |
+| In Use | Workload operating | Owner, monitoring, and review cycle active |
+| Retiring | Decommissioning underway, detaching links | Dependencies and retention confirmed |
+| Released | Decommissioned per design | Inventory and cost reconciliation complete |
 
-Khi thu hồi một ứng dụng:
+When decommissioning an application:
 
-1. Xác nhận người chịu trách nhiệm cho phép thu hồi; xem dữ liệu phải giữ, retention và khả năng khôi phục.
-2. Ngừng traffic mới, dừng job/trigger còn ghi dữ liệu; di chuyển người dùng nếu có.
-3. Sao lưu RDS, export dữ liệu hoặc snapshot ECS/đĩa cần thiết; kiểm tra bản backup có thể dùng.
-4. Gỡ backend khỏi load balancer và các liên kết tới VPC, EIP, network interface hay nguồn sự kiện.
-5. Hủy bằng IaC theo phụ thuộc thực tế; kiểm tra các dịch vụ dùng chung trước khi xóa.
-6. Kiểm kê EIP, disk, snapshot, OSS object/version, backup, log và hóa đơn còn lại.
-7. Cập nhật tài nguyên trong registry thành Released nhưng giữ audit theo chính sách.
+1. Confirm owner authorization to retire; verify required data retention and recovery needs.
+2. Stop incoming traffic and halt jobs/triggers still writing data; migrate users if applicable.
+3. Back up RDS, export data, or snapshot necessary ECS/disks; verify backups are usable.
+4. Detach backends from load balancers and links to VPCs, EIPs, network interfaces, or event sources.
+5. Destroy via IaC respecting real dependencies; check shared services before deleting.
+6. Inventory remaining EIPs, disks, snapshots, OSS objects/versions, backups, logs, and trailing bills.
+7. Update the resource registry status to Released while retaining audit records per policy.
 
-Khi **đóng một member account**, cần thêm quy trình riêng về resource, billing, tài khoản/quyền, dữ liệu, liên kết RD và điều kiện của từng loại member. Việc đổi folder hoặc gỡ một account khỏi Resource Directory không đồng nghĩa toàn bộ resource và nghĩa vụ thanh toán bên trong đã tự động biến mất.
+When **closing a member account**, follow a dedicated procedure covering resources, billing, accounts/permissions, data, RD links, and member-type prerequisites. Moving folders or removing an account from Resource Directory does not automatically erase internal resources or billing obligations.
 
-## 16. Ma trận trách nhiệm của các nhóm
+## 16. Team Responsibility Matrix
 
-Dùng khái niệm RACI: **R** là nhóm trực tiếp làm, **A** là nhóm chịu trách nhiệm cuối cùng, **C** là nhóm được tham vấn, **I** là nhóm được thông báo.
+Using the RACI convention: **R** = Responsible (does the work), **A** = Accountable (final authority), **C** = Consulted, **I** = Informed.
 
-| Hoạt động | Platform | Security | App owner | Finance |
+| Activity | Platform | Security | App owner | Finance |
 |---|---|---|---|---|
-| Thiết kế cấu trúc account/network | A/R | C | C | I |
-| Định nghĩa baseline quyền và guardrail | R | A | C | I |
-| Duyệt yêu cầu workload | C | C nếu rủi ro | A/R | C nếu vượt budget |
-| Áp dụng IaC và bàn giao resource | A/R | C | C | I |
-| Rà soát audit/compliance | R | A | C | I |
-| Giám sát chi phí ứng dụng | R | I | A | C |
-| Gia hạn hoặc đề xuất thu hồi | R | C | A | C |
-| Xử lý sự cố bảo mật liên account | R | A | C | I |
+| Design account/network structure | A/R | C | C | I |
+| Define permission baselines and guardrails | R | A | C | I |
+| Approve workload requests | C | C if risky | A/R | C if over budget |
+| Apply IaC and hand over resources | A/R | C | C | I |
+| Review audit/compliance | R | A | C | I |
+| Monitor application costs | R | I | A | C |
+| Renew or propose decommissioning | R | C | A | C |
+| Handle cross-account security incidents | R | A | C | I |
 
-Đây là ma trận tham khảo; cần sửa theo tổ chức. Việc thay Control Policy ở folder production, ngắt log audit hay xóa account phải có quy trình thay đổi riêng với những bên chịu tác động.
+This is a reference matrix; adapt it to your organization. Changing Control Policies on production folders, stopping audit logs, or deleting accounts requires dedicated change procedures involving affected stakeholders.
 
-## 17. Bài thực hành: cấp môi trường staging cho shop-api
+## 17. Practice Exercise: Provisioning a Staging Environment for shop-api
 
-**Bối cảnh:** doanh nghiệp có Resource Directory và folder Applications, account **shop-nonprod**. Nhóm cần một ECS chạy API, kết nối RDS staging và đọc dữ liệu OSS private, với ngân sách mục tiêu **90 USD/tháng**. ECS không được nhận public IP.
+**Context:** The enterprise has a Resource Directory, an Applications folder, and a **shop-nonprod** account. The team needs an ECS instance running an API, connecting to staging RDS, and reading private OSS data, with a target budget of **90 USD/month**. The ECS must not receive a public IP.
 
-### Phần A — Kiểm tra account đã sẵn sàng
+### Part A — Verify Account Readiness
 
-Cho danh sách tài nguyên và baseline giả lập, xác định:
+Given a mock resource inventory and baseline, determine:
 
-- Account có owner, folder, đăng nhập CloudSSO và role deploy chưa?
-- Audit từ account có được chuyển về nơi lưu log tập trung chưa?
-- VPC/vSwitch, chính sách Security Group và dải CIDR đã được duyệt chưa?
-- Chi phí, retention và người nhận cảnh báo đã định nghĩa chưa?
+- Does the account have an owner, folder, CloudSSO login, and deployment role?
+- Are audit logs from the account forwarded to centralized log storage?
+- Are the VPC/vSwitch, Security Group policy, and CIDR range approved?
+- Are cost limits, retention, and alert recipients defined?
 
-Nếu thiếu audit hoặc quyền đúng, ghi **Blocked: Baseline Missing**. Không đi thẳng sang tạo ECS.
+If auditing or proper permissions are missing, record **Blocked: Baseline Missing**. Do not jump straight to creating the ECS.
 
-### Phần B — Chuẩn hóa request
+### Part B — Standardize the Request
 
-Soạn một phiếu tương tự YAML ở mục 10. Ghi rõ service, cấu hình tải, region/zone, luồng đến RDS/OSS, backup, owner, dữ liệu, ngân sách và TTL. Phân biệt quyền của **người deploy** với quyền **runtime application**. Runtime chỉ nên được truy cập những tài nguyên và thao tác OSS/DB cần cho nghiệp vụ.
+Draft a request similar to the YAML in Section 10. Specify service, load profile, region/zone, paths to RDS/OSS, backups, owner, data classification, budget, and TTL. Distinguish **deployer** permissions from **application runtime** permissions. Runtime should receive access only to the OSS/DB resources and actions needed for business logic.
 
-### Phần C — Xây dựng kế hoạch cấp phát
+### Part C — Build the Provisioning Plan
 
-1. Liệt kê chi phí dự kiến gồm ECS, đĩa, RDS, OSS, backup, log và mạng. Nếu vượt 90 USD, đề xuất giảm tài nguyên hoặc yêu cầu phê duyệt bổ sung.
-2. Lập sơ đồ phụ thuộc từ account/network tới ECS, RDS và OSS.
-3. Viết tiêu chí Security Group: chỉ chấp nhận lưu lượng từ thành phần ứng dụng được phép, đúng cổng, với đường tới RDS phù hợp; ECS không có public IP.
-4. Tạo danh sách resource ID dự kiến sau plan và các bước xác minh trạng thái.
-5. Liệt kê kiểm thử sau apply: ứng dụng healthy, đúng quyền, tag đầy đủ, ActionTrail/Cloud Config nhận dữ liệu khi hỗ trợ, backup và cảnh báo hoạt động.
-6. Nêu phương án sửa hoặc rollback khi health check thất bại mà vẫn giữ dữ liệu cần thiết.
+1. List expected costs covering ECS, disks, RDS, OSS, backups, logs, and networking. If exceeding 90 USD, propose downsizing or requesting supplemental approval.
+2. Draw a dependency diagram from account/network down to ECS, RDS, and OSS.
+3. Write Security Group rules: accept traffic only from permitted app components on the exact ports, with proper paths to RDS; ECS has no public IP.
+4. Create a list of expected resource IDs post-plan and status verification steps.
+5. List post-apply tests: application healthy, proper permissions, complete tags, ActionTrail/Cloud Config receiving data where supported, backups and alerts working.
+6. Outline remediation or rollback steps if health checks fail while preserving needed data.
 
-### Phần D — Thu hồi
+### Part D — Decommissioning
 
-Giả định môi trường hết hạn trong 30 ngày. Mô tả cách xác nhận owner, dừng luồng ghi, sao lưu, gỡ tài nguyên phụ thuộc, release, đối soát phí và giữ audit. Phải đánh giá liệu RDS hoặc OSS bucket có đang được workload khác dùng chung trước khi hủy.
+Assume the environment expires in 30 days. Describe how to confirm ownership, stop write streams, back up, detach dependent resources, release, reconcile costs, and preserve audits. Evaluate whether RDS or OSS buckets are shared with other workloads before destroying them.
 
-**Tiêu chí hoàn thành:** có request hợp lệ; xác định được vì sao không triển khai vào management account; phân biệt RAM/Control Policy; trình bày được ít nhất ba guardrail; lập được thứ tự cấp phát/thu hồi, kiểm tra audit và chi phí.
+**Completion criteria:** Valid request; explains why deployment does not target the management account; distinguishes RAM/Control Policy; presents at least three guardrails; establishes provisioning/decommissioning order, audit checks, and cost verification.
 
-## 18. Lỗi thiết kế thường gặp
+## 18. Common Design Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Dùng một account cho quản trị, prod và thử nghiệm | Quyền lẫn lộn, lỗi lan rộng | Thiết kế cô lập theo rủi ro và environment |
-| Coi Resource Group như một account độc lập | Hiểu sai ranh giới tài nguyên | Phân biệt RD, folder, member và RG |
-| Coi Control Policy là policy cấp quyền | Thiếu quyền RAM hoặc đánh giá sai bảo vệ | Phân tích cả RAM và guardrail |
-| Cho rằng Control Policy ngăn mọi root/service-linked role | Để sót quyền đặc biệt | Quản trị root, bảo vệ role, audit |
-| Tạo account xong lập tức cho chạy production | Thiếu logging, backup, danh tính | Kiểm tra Ready for Workload |
-| Gắn tag nhưng không bật cost allocation | Không phân bổ được hóa đơn như mong muốn | Bật và xác minh tag phân bổ chi phí |
-| Xem budget là giới hạn phí cứng | Chi phí có thể tiếp tục tăng | Cảnh báo, dự toán, hành động xử lý |
-| Gắn quyền admin toàn tổ chức cho pipeline | Sai cấu hình có thể tác động nhiều account | Role giới hạn, review plan |
-| Chỉnh Console ngoài IaC không có ticket | Drift, không thể tái lập trạng thái | ActionTrail, Cloud Config, kiểm soát ngoại lệ |
-| Thu hồi workload mà không kiểm tra dữ liệu/phụ thuộc | Mất dữ liệu hoặc còn tài nguyên tính phí | Runbook thu hồi và đối soát sau xóa |
+| Using one account for management, prod, and testing | Mixed permissions, wide blast radius | Isolate by risk and environment |
+| Treating Resource Group as an independent account | Misunderstanding resource boundaries | Distinguish RD, folders, members, and RGs |
+| Treating Control Policy as a permission-granting policy | Missing RAM permissions or misjudged protection | Analyze both RAM and guardrails |
+| Assuming Control Policy blocks all root/service-linked roles | Overlooked special privileges | Govern root, protect roles, audit |
+| Running production immediately after creating an account | Missing logging, backups, identities | Enforce Ready for Workload checks |
+| Attaching tags without enabling cost allocation | Bills cannot be split as expected | Enable and verify cost allocation tags |
+| Treating a budget as a hard spending cap | Costs can continue climbing | Alerts, forecasts, response actions |
+| Granting organization-wide admin to pipelines | Misconfiguration can impact many accounts | Scoped roles, plan reviews |
+| Editing Console outside IaC without a ticket | Drift, irreproducible state | ActionTrail, Cloud Config, exception controls |
+| Decommissioning workloads without checking data/dependencies | Data loss or lingering billable resources | Decommissioning runbooks and post-delete reconciliation |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Landing zone giải quyết những vấn đề gì ngoài việc tạo VPC và ECS?
-2. Khác biệt giữa Resource Directory, folder, member account, Resource Group và tag là gì?
-3. Vì sao resource account phù hợp với quy trình account factory tập trung?
-4. Vai trò của CloudSSO, RAM và Control Policy khác nhau thế nào? Những danh tính nào nằm ngoài Control Policy?
-5. Tiêu chí nào khiến một nhóm phải yêu cầu account mới thay vì thêm resource vào account hiện có?
-6. Vì sao account tạo thành công chưa chắc đã sẵn sàng nhận workload?
-7. Request cấp resource tối thiểu cần thông tin nào về chủ sở hữu, dữ liệu và chi phí?
-8. Vì sao budget 90 USD trong request không ngăn hóa đơn tự động vượt 90 USD?
-9. Yêu cầu nào có thể auto-approve, yêu cầu nào cần security review?
-10. Nếu kỹ sư mở cổng trực tiếp trên Console, cần tìm sự kiện ở đâu và xử lý drift thế nào?
-11. Thu hồi một ECS khác gì so với đóng cả member account?
-12. Nêu ba chỉ số đo hiệu quả quy trình cấp phát.
+1. What problems does a landing zone solve beyond creating VPCs and ECS?
+2. What are the differences among Resource Directory, folders, member accounts, Resource Groups, and tags?
+3. Why do resource accounts fit centralized Account Factory workflows well?
+4. How do CloudSSO, RAM, and Control Policy roles differ? Which identities fall outside Control Policies?
+5. What criteria require a team to request a new account instead of adding resources to an existing account?
+6. Why might a newly created account not yet be ready for workloads?
+7. What minimum information must a resource request include regarding ownership, data, and cost?
+8. Why doesn't a 90 USD budget in a request automatically prevent billing from exceeding 90 USD?
+9. Which requests can be auto-approved, and which require security review?
+10. If an engineer opens a port directly in the Console, where do you find the event and how do you resolve the drift?
+11. How does decommissioning an ECS differ from closing an entire member account?
+12. Name three metrics to measure provisioning workflow effectiveness.
 
-**Gợi ý:** (1) tổ chức, danh tính, bảo mật, mạng, audit, chi phí và vận hành; (2) tổ chức nhiều account, nhánh quản trị, ranh giới account, nhóm nội account, nhãn resource; (3) root vô hiệu hóa và baseline quản trị tập trung; (4) danh tính/gán quyền/ranh giới quyền, chú ý root và service-linked role; (5) mức cô lập, owner, dữ liệu, môi trường; (6) thiếu bằng chứng baseline; (7) account, region, owner, loại dữ liệu, TTL, ngân sách, approval; (8) budget/alert không phải hard cap; (9) tùy template và tác động; (10) ActionTrail, Cloud Config, IaC plan và ticket; (11) resource, dữ liệu, chi phí và tư cách member có quy trình riêng; (12) thời gian cấp phát, tỷ lệ request đạt baseline, tỷ lệ tag/chi phí đúng owner, tỷ lệ drift.
+**Hints:** (1) Organization, identity, security, networking, auditing, cost, and operations; (2) multi-account org, governance branch, account boundary, intra-account group, resource label; (3) disabled root and centralized governance baseline; (4) identity/permission assignment/permission boundary—note root and service-linked roles; (5) isolation level, owner, data, environment; (6) missing baseline evidence; (7) account, region, owner, data type, TTL, budget, approval; (8) budgets/alerts are not hard caps; (9) depends on templates and impact; (10) ActionTrail, Cloud Config, IaC plans, and tickets; (11) resources, data, billing, and membership have separate closing processes; (12) provisioning lead time, baseline pass rate, owner-attributed tag/cost rate, drift rate.
 
-## 20. Nguồn tham khảo chính thức
+## 20. Official Reference Sources
 
-Các tên dịch vụ, API, giá, quota, blueprint và điều kiện sử dụng có thể thay đổi theo region và phiên bản; đối chiếu tài liệu Alibaba Cloud trước khi áp dụng vào production.
+Service names, APIs, pricing, quotas, blueprints, and prerequisites may vary by region and version; verify against Alibaba Cloud documentation before production use.
 
-- [Agentic Cloud Governance Center — Landing zone setup](https://www.alibabacloud.com/help/en/cgc/user-guide/build-a-landing-zone-1): khái niệm landing zone, blueprint và quy trình triển khai.
-- [Configure account baseline](https://www.alibabacloud.com/help/en/cgc/user-guide/configure-the-account-baseline): baseline của Account Factory.
-- [Create an account from the baseline](https://www.alibabacloud.com/help/en/cgc/user-guide/create-an-account): cấp member account theo baseline.
-- [What is Resource Directory?](https://www.alibabacloud.com/help/en/resource-management/resource-directory/product-overview/resource-directory-overview): quản trị tài khoản cấp tổ chức.
-- [Account and user types in Resource Directory](https://www.alibabacloud.com/help/en/resource-management/resource-directory/support/what-are-the-differences-between-a-management-account-a-member-a-resource-account-an-alibaba-cloud-account-a-root-user-and-a-ram-user): resource account, cloud account, management account và root user.
-- [Control Policy overview](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/control-policy-overview): phạm vi, đánh giá quyền và giới hạn guardrail.
-- [Get started with CloudSSO](https://www.alibabacloud.com/help/en/cloudsso/getting-started/getting-started-with-cloudsso) và [Access configuration overview](https://www.alibabacloud.com/help/en/cloudsso/user-guide/overview-1): cấp danh tính/quyền trên nhiều account.
-- [Comparing Resource Directory, Resource Group and tags](https://www.alibabacloud.com/help/en/resource-management/product-overview/differences-and-relationships-among-the-resource-directory-resource-group-and-tag-services): khác biệt về phạm vi quản lý.
-- [Tag policies](https://www.alibabacloud.com/help/en/resource-management/tag/user-guide/overview): chuẩn hóa tag và tính năng ngăn vi phạm khi hỗ trợ.
-- [Cost allocation tags](https://www.alibabacloud.com/help/en/user-center/cost-label): bật tag phân bổ và các giới hạn dữ liệu hóa đơn.
-- [Alibaba Cloud Terraform provider](https://registry.terraform.io/providers/aliyun/alicloud/latest/docs): định nghĩa tài nguyên IaC.
-- [ActionTrail](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail) và [Cloud Config](https://www.alibabacloud.com/help/en/cloud-config/): truy vết hành động, cấu hình và tuân thủ.
+- [Agentic Cloud Governance Center — Landing zone setup](https://www.alibabacloud.com/help/en/cgc/user-guide/build-a-landing-zone-1): landing zone concepts, blueprints, and deployment flow.
+- [Configure account baseline](https://www.alibabacloud.com/help/en/cgc/user-guide/configure-the-account-baseline): Account Factory baselines.
+- [Create an account from the baseline](https://www.alibabacloud.com/help/en/cgc/user-guide/create-an-account): provisioning member accounts from a baseline.
+- [What is Resource Directory?](https://www.alibabacloud.com/help/en/resource-management/resource-directory/product-overview/resource-directory-overview): organization-level account governance.
+- [Account and user types in Resource Directory](https://www.alibabacloud.com/help/en/resource-management/resource-directory/support/what-are-the-differences-between-a-management-account-a-member-a-resource-account-an-alibaba-cloud-account-a-root-user-and-a-ram-user): resource accounts, cloud accounts, management accounts, and root users.
+- [Control Policy overview](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/control-policy-overview): scope, evaluation, and guardrail limits.
+- [Get started with CloudSSO](https://www.alibabacloud.com/help/en/cloudsso/getting-started/getting-started-with-cloudsso) and [Access configuration overview](https://www.alibabacloud.com/help/en/cloudsso/user-guide/overview-1): multi-account identity/permission provisioning.
+- [Comparing Resource Directory, Resource Group and tags](https://www.alibabacloud.com/help/en/resource-management/product-overview/differences-and-relationships-among-the-resource-directory-resource-group-and-tag-services): governance scope differences.
+- [Tag policies](https://www.alibabacloud.com/help/en/resource-management/tag/user-guide/overview): tag standardization and violation prevention where supported.
+- [Cost allocation tags](https://www.alibabacloud.com/help/en/user-center/cost-label): enabling allocation tags and billing data limits.
+- [Alibaba Cloud Terraform provider](https://registry.terraform.io/providers/aliyun/alicloud/latest/docs): IaC resource definitions.
+- [ActionTrail](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail) and [Cloud Config](https://www.alibabacloud.com/help/en/cloud-config/): action auditing, configuration history, and compliance.
 
-Landing zone là một nền tảng **vận hành liên tục**. Khi ứng dụng mới ra đời hoặc chiến lược dữ liệu thay đổi, đội platform phải cập nhật baseline, quyền, network, kiểm toán, cost và luồng cấp phát để mọi workload vẫn triển khai và thu hồi được theo cách nhất quán.
+A landing zone is a **continuous operational** foundation. As new applications emerge or data strategies evolve, the platform team must update baselines, permissions, networking, auditing, cost rules, and provisioning flows so every workload continues to deploy and decommission consistently.

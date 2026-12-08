@@ -1,86 +1,86 @@
-# Tính tái lập
+# Reproducibility
 
-## 1. Tính tái lập là gì?
+## 1. What Is Reproducibility?
 
-Tính tái lập (reproducibility) là khả năng tạo lại cùng một kết quả từ cùng một tập đầu vào, cấu hình và quy trình đã được xác định. Trong quá trình xây dựng và triển khai DSL (Domain-Specific Language), tính tái lập giúp developer, CI và môi trường phát hành tạo ra artifact có thể kiểm chứng, giải thích và phục hồi.
+Reproducibility is the ability to recreate the same result from the same defined set of inputs, configuration, and processes. In building and deploying a Domain-Specific Language (DSL), reproducibility enables developers, CI, and release environments to produce verifiable, explainable, and recoverable artifacts.
 
-Ví dụ, một project DSL có source, schema, compiler, runtime, plugin build và dependency. Nếu tất cả đầu vào giống nhau nhưng hai lần build tạo ra bytecode hoặc generated source khác nhau, kết quả chưa tái lập ở mức byte. Nếu hai artifact khác byte nhưng có cùng semantics và hành vi theo hợp đồng, chúng có thể tái lập về mặt chức năng nhưng không phải bit-for-bit reproducible.
+For example, a DSL project includes source, schemas, compiler, runtime, build plugins, and dependencies. If all inputs are identical yet two builds yield different bytecode or generated sources, the output is not yet byte-level reproducible. If two artifacts differ in bytes yet share identical semantics and behavior per contract, they may be functionally reproducible without being bit-for-bit reproducible.
 
-Một quy trình tái lập cần xác định rõ:
+A reproducible workflow must clearly define:
 
-- Những đầu vào nào quyết định kết quả.
-- Phiên bản compiler, runtime và toolchain nào được sử dụng.
-- Dependency nào được resolve và từ nguồn nào.
-- Môi trường build có những thuộc tính gì.
-- Cách xử lý timestamp, random value, thứ tự file và locale.
-- Artifact nào được tạo và cách xác minh artifact.
-- Cấu hình triển khai nào được dùng khi chạy artifact.
+- Which inputs determine the outcome.
+- Which compiler, runtime, and toolchain versions are used.
+- Which dependencies are resolved and from which sources.
+- What properties the build environment has.
+- How timestamps, random values, file ordering, and locales are handled.
+- Which artifacts are produced and how they are verified.
+- Which deployment configuration is used when running artifacts.
 
-Tính tái lập không chỉ dành cho compiler. Nó còn áp dụng cho code generation, documentation generation, packaging, container image, workflow deployment, schema migration và các bước phát hành khác.
+Reproducibility is not only for compilers. It also applies to code generation, documentation generation, packaging, container images, workflow deployments, schema migrations, and other release steps.
 
-## 2. Vì sao tính tái lập quan trọng với DSL?
+## 2. Why Does Reproducibility Matter for DSLs?
 
-Một DSL có thể tạo ra nhiều loại artifact:
+A DSL can generate many kinds of artifacts:
 
-- Bytecode hoặc executable package.
+- Bytecode or executable packages.
 - Generated source code.
-- AST hoặc IR đã tuần tự hóa.
-- Schema và migration script.
-- Workflow definition hoặc rule bundle.
-- Documentation và API reference.
-- Container image hoặc deployment package.
-- Metadata và manifest dùng ở runtime.
+- Serialized ASTs or IR.
+- Schemas and migration scripts.
+- Workflow definitions or rule bundles.
+- Documentation and API references.
+- Container images or deployment packages.
+- Metadata and manifests used at runtime.
 
-Nếu không thể tái tạo các artifact này, nhóm phát triển sẽ khó điều tra sự cố, so sánh release, xác minh nguồn gốc hoặc phục hồi môi trường cũ.
+Without the ability to recreate these artifacts, development teams struggle to investigate incidents, compare releases, verify provenance, or restore older environments.
 
-Tính tái lập mang lại:
+Reproducibility provides:
 
-1. **Build nhất quán:** cùng source và toolchain tạo cùng kết quả theo mức cam kết đã chọn.
-2. **Debug đáng tin cậy:** có thể tái tạo artifact gây lỗi từ revision và cấu hình đã ghi nhận.
-3. **Review rõ ràng:** thay đổi generated output phản ánh thay đổi đầu vào có chủ đích.
-4. **Deployment an toàn:** môi trường staging và production triển khai cùng một artifact đã được kiểm thử.
-5. **Cache chính xác:** build cache có thể tái sử dụng kết quả khi toàn bộ đầu vào liên quan giống nhau.
-6. **Audit và provenance:** biết artifact được tạo từ source, dependency và công cụ nào.
-7. **Khôi phục:** có thể tái tạo hoặc triển khai lại release đã phát hành.
-8. **Supply-chain security:** có cơ sở kiểm chứng thành phần và nguồn tải.
+1. **Consistent builds:** identical sources and toolchains yield identical results per the chosen commitment level.
+2. **Reliable debugging:** faulty artifacts can be reproduced from recorded revisions and configurations.
+3. **Clear reviews:** changes in generated outputs reflect intentional input changes.
+4. **Safe deployments:** staging and production deploy the exact same tested artifact.
+5. **Accurate caching:** build caches safely reuse outputs when all relevant inputs match.
+6. **Auditing and provenance:** knowing which source, dependencies, and tools produced an artifact.
+7. **Recovery:** ability to rebuild or redeploy previously released versions.
+8. **Supply-chain security:** a basis for verifying components and download sources.
 
-Với DSL nghiệp vụ, tính tái lập còn giúp bảo đảm cùng một rule bundle hoặc workflow definition được diễn giải nhất quán giữa các môi trường, trong phạm vi semantics và runtime đã cam kết.
+For business DSLs, reproducibility also ensures the same rule bundle or workflow definition is interpreted consistently across environments within committed semantics and runtimes.
 
-## 3. Các mức độ tái lập
+## 3. Levels of Reproducibility
 
-Không phải mọi hệ thống đều cần cùng một mức tái lập. Cần xác định rõ mục tiêu:
+Not every system needs the same level of reproducibility. Goals must be clearly defined:
 
-| Mức | Cam kết | Ví dụ |
+| Level | Commitment | Example |
 |---|---|---|
-| Source reproducibility | Có thể lấy lại đúng source và cấu hình | Checkout cùng revision và manifest |
-| Build reproducibility | Có thể chạy lại quy trình build với đầu vào đã khóa | Cùng compiler và dependency |
-| Bit-for-bit reproducibility | Artifact có byte giống hệt | SHA-256 của hai package giống nhau |
-| Functional reproducibility | Artifact có cùng semantics hoặc hành vi theo contract | Bytecode khác nhưng kết quả chương trình tương đương |
-| Environment reproducibility | Có thể tái tạo môi trường chạy | Cùng container image, runtime và config schema |
-| Deployment reproducibility | Có thể triển khai lại cùng artifact và cấu hình đã xác định | Cùng image digest và deployment manifest |
+| Source reproducibility | Exact source and config can be retrieved | Checking out the same revision and manifest |
+| Build reproducibility | Build process can be re-run with locked inputs | Same compiler and dependencies |
+| Bit-for-bit reproducibility | Artifacts are byte-identical | SHA-256 hashes of two packages match |
+| Functional reproducibility | Artifacts have identical semantics or behavior per contract | Bytecode differs, but program results are equivalent |
+| Environment reproducibility | Execution environment can be recreated | Same container image, runtime, and config schema |
+| Deployment reproducibility | Same artifact and defined config can be redeployed | Same image digest and deployment manifest |
 
-Bit-for-bit reproducibility là mục tiêu mạnh và dễ xác minh bằng hash, nhưng có thể khó đạt nếu toolchain ghi timestamp, random identifier hoặc đường dẫn máy local vào output.
+Bit-for-bit reproducibility is a strong goal and easy to verify with hashes, though it can be hard to achieve if toolchains embed timestamps, random identifiers, or local machine paths into outputs.
 
-Functional reproducibility phù hợp khi artifact chứa metadata không ổn định nhưng semantics vẫn giống nhau. Tuy nhiên, cần có cách so sánh đáng tin cậy như normalized output, semantic test hoặc conformance test.
+Functional reproducibility fits when artifacts contain volatile metadata while semantics remain identical. However, reliable comparison methods are needed, such as normalized outputs, semantic tests, or conformance tests.
 
-Không nên tuyên bố "reproducible" mà không nêu rõ mức nào và phạm vi nào được bảo đảm.
+Never claim "reproducible" without stating which level and scope are guaranteed.
 
-## 4. Đầu vào quyết định kết quả build
+## 4. Inputs That Determine Build Output
 
-Build output phụ thuộc vào nhiều yếu tố hơn source file. Một build model nên xem xét:
+Build output depends on more than source files. A build model should account for:
 
-- DSL source và generated source đầu vào.
-- Schema, grammar và module manifest.
-- Compiler, parser generator và code generator.
-- Runtime SDK và build plugin.
-- Dependency trực tiếp và dependency bắc cầu.
-- Cấu hình compiler và target platform.
-- Environment variable được phép ảnh hưởng build.
-- JDK, native compiler và hệ điều hành nếu liên quan.
-- Locale, timezone, encoding và line ending.
-- Template và resource được đóng gói.
+- DSL source and input generated source.
+- Schemas, grammars, and module manifests.
+- Compilers, parser generators, and code generators.
+- Runtime SDKs and build plugins.
+- Direct and transitive dependencies.
+- Compiler options and target platforms.
+- Environment variables permitted to influence builds.
+- JDK, native compilers, and OS where relevant.
+- Locale, timezone, encoding, and line endings.
+- Packaged templates and resources.
 
-Một build có thể được mô hình hóa:
+A build can be modeled as:
 
 ~~~text
 artifact = build(
@@ -93,23 +93,23 @@ artifact = build(
 )
 ~~~
 
-Nếu một yếu tố có thể làm thay đổi output, nó phải được khóa, được ghi nhận hoặc được loại bỏ khỏi build. Những đầu vào không được kiểm soát là nguồn phổ biến của build không tái lập.
+If a factor can change the output, it must be pinned, recorded, or eliminated from the build. Uncontrolled inputs are the primary source of non-reproducible builds.
 
-## 5. Quản lý source revision
+## 5. Managing Source Revisions
 
-Source revision xác định nội dung đầu vào của build. Thường dùng commit ID của version control, nhưng cần lưu ý source tree có thể chứa thay đổi chưa commit hoặc file generated không được quản lý.
+Source revisions identify build input contents. Version control commit IDs are typically used, though the source tree may contain uncommitted changes or unmanaged generated files.
 
-Một quy trình build phát hành nên ghi:
+A release build process should record:
 
 - Repository identity.
-- Commit hoặc revision ID.
-- Branch hoặc tag dùng để tạo release.
-- Trạng thái working tree có sạch hay không.
-- Submodule revision nếu có.
-- Git LFS object hoặc file lớn đã được tải đúng hay chưa.
+- Commit or revision ID.
+- Branch or tag used for the release.
+- Whether the working tree is clean.
+- Submodule revisions if applicable.
+- Whether Git LFS objects or large files were properly fetched.
 - Source archive checksum.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 source:
@@ -118,23 +118,23 @@ source:
   dirty: false
 ~~~
 
-Nếu build từ working tree có thay đổi chưa commit, revision ID không đủ để tái tạo source. CI phát hành nên build từ checkout sạch hoặc lưu patch và checksum của mọi đầu vào bổ sung.
+If building from a working tree with uncommitted changes, a revision ID alone cannot recreate the source. Release CI should build from clean checkouts or save patches and checksums for all extra inputs.
 
-### 5.1. Generated source
+### 5.1. Generated Source
 
-Generated source có thể được commit hoặc tạo lại trong build. Cả hai cách đều có thể dùng được, nhưng cần quy định nguồn sự thật:
+Generated source can be committed or regenerated during the build. Either approach works, provided the source of truth is defined:
 
-- Nếu generated source được commit, cần kiểm tra nó đồng bộ với source và generator.
-- Nếu generated source được tạo trong build, cần khóa generator version và input.
-- Nếu generated source phụ thuộc vào environment, cần đưa các yếu tố đó vào build model hoặc loại bỏ sự phụ thuộc.
+- If generated source is committed, verify it stays in sync with source and generator.
+- If generated source is produced during the build, lock generator versions and inputs.
+- If generated source depends on environment factors, incorporate them into the build model or remove the dependency.
 
-Không nên vừa sửa generated file thủ công vừa mong generator tạo lại cùng kết quả. Thay đổi cần được thực hiện ở source hoặc template có thẩm quyền.
+Do not edit generated files manually while expecting the generator to reproduce the same result. Changes belong in authoritative sources or templates.
 
-## 6. Pinning toolchain và dependency
+## 6. Pinning Toolchains and Dependencies
 
-Compiler hoặc runtime thay đổi có thể làm output khác dù DSL source không đổi. Vì vậy, project cần khai báo phiên bản chính xác cho các công cụ quan trọng.
+Changing a compiler or runtime can alter output even if DSL source stays unchanged. Projects should therefore declare exact versions for critical tools.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 toolchain:
@@ -146,21 +146,21 @@ toolchain:
   documentationGenerator: 2.6.0
 ~~~
 
-Manifest cần được build tool đọc và xác minh. Chỉ ghi version trong README không bảo đảm build thực sự sử dụng đúng công cụ.
+Manifests must be read and enforced by the build tool. Writing versions only in a README does not ensure the build actually uses those tools.
 
-### 6.1. Dependency lockfile
+### 6.1. Dependency Lockfiles
 
-Manifest có thể khai báo version range, còn lockfile ghi kết quả resolve cụ thể cho cả dependency bắc cầu.
+Manifests can declare version ranges, while lockfiles record exact resolved versions including transitive dependencies.
 
-Lockfile thường cần lưu:
+Lockfiles typically need to store:
 
-- Package name và exact version.
-- Repository hoặc registry.
-- Checksum của artifact.
+- Package names and exact versions.
+- Repositories or registries.
+- Artifact checksums.
 - Dependency graph.
-- Platform variant nếu package có nhiều bản.
+- Platform variants if packages ship multiple builds.
 
-Ví dụ:
+Example:
 
 ~~~text
 dsl-compiler 4.2.1
@@ -171,33 +171,33 @@ dsl-runtime 5.0.2
   money-types 2.2.0
 ~~~
 
-Commit lockfile giúp các lần build resolve cùng dependency. Khi cập nhật dependency, diff lockfile cần được review để phát hiện package mới, version thay đổi hoặc nguồn tải bất thường.
+Committing lockfiles ensures builds resolve identical dependencies. When updating dependencies, review lockfile diffs to spot new packages, version bumps, or unexpected download sources.
 
-### 6.2. Không dùng latest trong build phát hành
+### 6.2. Avoid `latest` in Release Builds
 
-Dependency kiểu latest có thể thay đổi giữa hai lần chạy. Một package mới có thể được phát hành mà project không thay đổi source. Build phát hành nên dùng exact version hoặc lockfile đã xác minh.
+Dependencies marked `latest` can change between runs. A new package might be published without any change to project source. Release builds should use exact versions or verified lockfiles.
 
-### 6.3. Checksum và chữ ký
+### 6.3. Checksums and Signatures
 
-Version pinning xác định tên và version package, nhưng checksum xác nhận nội dung package thực tế. Nếu registry trả về nội dung khác cho cùng tọa độ package, checksum sẽ phát hiện sự khác biệt.
+Version pinning fixes package names and versions, while checksums confirm actual package contents. If a registry serves different bytes for the same package coordinates, checksums catch the discrepancy.
 
-Chữ ký package hoặc provenance attestation có thể bổ sung bằng chứng về nguồn phát hành. Cần dùng cơ chế xác minh được hỗ trợ bởi hệ sinh thái package, không tự thiết kế thuật toán kiểm tra.
+Package signatures or provenance attestations add evidence of publisher origin. Use verification mechanisms supported by the package ecosystem rather than inventing custom checks.
 
-## 7. Hermetic build
+## 7. Hermetic Builds
 
-Hermetic build là build chỉ sử dụng những đầu vào đã khai báo và kiểm soát. Nó không âm thầm lấy dữ liệu từ môi trường bên ngoài như package chưa khóa, file ngoài workspace, network resource thay đổi hoặc biến môi trường không được quản lý.
+A hermetic build uses only declared and controlled inputs. It never silently pulls data from the external environment, such as unpinned packages, files outside the workspace, mutable network resources, or unmanaged environment variables.
 
-Một build hermetic thường:
+A hermetic build typically:
 
-- Chạy trong sandbox hoặc môi trường cô lập.
-- Chỉ đọc source và dependency đã khai báo.
-- Không tải dependency tùy ý trong lúc compile.
-- Kiểm soát environment variable.
-- Khóa toolchain và platform.
-- Ghi output vào thư mục xác định.
-- Không phụ thuộc trạng thái máy developer.
+- Runs inside a sandbox or isolated environment.
+- Reads only declared sources and dependencies.
+- Never downloads arbitrary dependencies during compilation.
+- Controls environment variables.
+- Locks toolchains and platforms.
+- Writes outputs to designated directories.
+- Does not depend on developer machine state.
 
-Ví dụ pipeline:
+Pipeline illustration:
 
 ~~~text
 declared inputs
@@ -212,40 +212,40 @@ DSL compiler and generators
 declared outputs
 ~~~
 
-Hermetic không nhất thiết có nghĩa không bao giờ dùng network. Dependency có thể được tải trước vào cache có checksum hoặc được cung cấp qua artifact store đã kiểm soát. Điểm quan trọng là build không tự ý lấy đầu vào không khai báo trong lúc thực thi.
+Hermetic does not necessarily mean zero network usage. Dependencies can be pre-fetched into checksum-verified caches or served from controlled artifact stores. The key is that builds do not pull undeclared inputs during execution.
 
-### 7.1. Network access
+### 7.1. Network Access
 
-Network access trong build có thể tạo kết quả thay đổi theo thời gian:
+Network access during builds can yield time-varying results:
 
-- Download schema từ URL trỏ tới nội dung mới.
-- Lấy package không khóa version.
-- Gọi API lấy dữ liệu mẫu.
-- Truy cập service tạo code hoặc metadata.
+- Downloading schemas from URLs pointing to updated content.
+- Fetching unpinned packages.
+- Calling APIs for sample data.
+- Accessing remote services generating code or metadata.
 
-Nên tải và khóa dữ liệu cần thiết trước build, lưu checksum và sử dụng snapshot có version. Nếu build cần network, endpoint và response liên quan phải được xem là input có thể ảnh hưởng output.
+Fetch and pin required data before the build, store checksums, and use versioned snapshots. If a build requires network calls, endpoints and responses must be treated as inputs capable of affecting outputs.
 
-### 7.2. Build sandbox
+### 7.2. Build Sandboxes
 
-Sandbox giới hạn file system, process, network và quyền truy cập. Nó giúp phát hiện build script đọc file ngoài khai báo hoặc phụ thuộc vào trạng thái local.
+Sandboxes restrict filesystems, processes, networks, and permissions. They catch build scripts reading undeclared files or depending on local state.
 
-Sandbox cũng giảm rủi ro từ dependency hoặc plugin độc hại. Quyền của build process nên tối thiểu, đặc biệt trong CI xử lý pull request từ nguồn không tin cậy.
+Sandboxes also limit blast radius from malicious dependencies or plugins. Build process privileges should be minimal, especially in CI handling pull requests from untrusted sources.
 
-## 8. Môi trường build được kiểm soát
+## 8. Controlled Build Environments
 
-Ngay cả khi source và dependency giống nhau, môi trường có thể làm output khác:
+Even with identical sources and dependencies, environments can cause outputs to differ:
 
-- Hệ điều hành và filesystem.
-- Kiến trúc CPU.
-- JDK hoặc native toolchain.
-- Locale và timezone.
+- Operating system and filesystem.
+- CPU architecture.
+- JDK or native toolchain.
+- Locale and timezone.
 - Character encoding.
-- Line ending.
-- Umask và file permission.
-- Environment variable.
-- Path separator và thứ tự file.
+- Line endings.
+- Umask and file permissions.
+- Environment variables.
+- Path separators and file ordering.
 
-Một build environment manifest có thể ghi:
+A build environment manifest might record:
 
 ~~~yaml
 environment:
@@ -257,56 +257,56 @@ environment:
   fileEncoding: UTF-8
 ~~~
 
-Không phải mọi thuộc tính đều cần pin cho mọi project. Chỉ cần xác định những thuộc tính có ảnh hưởng đến output hoặc hành vi.
+Not every attribute needs pinning for every project. Identify those attributes that actually affect output or behavior.
 
-### 8.1. Locale và timezone
+### 8.1. Locale and Timezone
 
-Nếu compiler hoặc generator sắp xếp tên theo locale, format ngày hoặc ghi timestamp local, output có thể khác giữa máy. Dùng locale và timezone cố định hoặc định dạng độc lập môi trường.
+If compilers or generators sort names by locale, format dates, or embed local timestamps, outputs can vary across machines. Use fixed locales and timezones or environment-independent formats.
 
-### 8.2. Encoding và line ending
+### 8.2. Encoding and Line Endings
 
-Source có thể dùng UTF-8 nhưng máy khác đọc theo code page khác. Line ending LF và CRLF cũng có thể tạo diff byte. Nên quy định encoding, line ending và cách xử lý Unicode trong repository.
+Source files might be UTF-8 while another machine reads with a different code page. LF vs. CRLF line endings also create byte diffs. Standardize encoding, line endings, and Unicode handling in the repository.
 
-### 8.3. Đường dẫn tuyệt đối
+### 8.3. Absolute Paths
 
-Compiler có thể ghi source path tuyệt đối vào debug metadata hoặc generated file. Build trên hai máy sẽ khác nhau vì đường dẫn khác. Dùng relative path hoặc prefix mapping nếu toolchain hỗ trợ.
+Compilers may embed absolute source paths into debug metadata or generated files. Builds on two machines will differ because paths differ. Use relative paths or prefix mapping if supported by the toolchain.
 
-## 9. Deterministic compilation
+## 9. Deterministic Compilation
 
-Deterministic compilation là khả năng compiler tạo output ổn định từ cùng source, cấu hình và toolchain.
+Deterministic compilation is a compiler's ability to produce stable outputs from the same source, configuration, and toolchain.
 
-Các nguồn không xác định thường gặp:
+Common sources of non-determinism:
 
-- Duyệt collection không có thứ tự.
-- Parallel task ghi output theo thứ tự hoàn thành.
-- Timestamp được thêm vào artifact.
-- Random ID hoặc UUID.
-- Absolute path của máy.
-- Hash map iteration order không được cam kết.
+- Iterating unordered collections.
+- Parallel tasks writing outputs in completion order.
+- Timestamps added to artifacts.
+- Random IDs or UUIDs.
+- Machine absolute paths.
+- Unspecified hash map iteration orders.
 - Locale-dependent sorting.
-- Generated source chứa thông tin môi trường.
+- Generated source containing environment metadata.
 
-### 9.1. Sắp xếp đầu vào ổn định
+### 9.1. Stable Input Ordering
 
-Nếu compiler duyệt file theo thứ tự filesystem, hai hệ điều hành có thể tạo output khác. Hãy sắp xếp source path theo quy tắc canonical trước khi xử lý nếu thứ tự không có ý nghĩa ngữ nghĩa.
+If a compiler walks files in filesystem order, two operating systems may yield different outputs. Sort source paths canonically before processing whenever order carries no semantic meaning.
 
-Nếu thứ tự module hoặc rule có ý nghĩa, phải dùng thứ tự được khai báo trong DSL hoặc manifest thay vì sắp xếp tùy tiện.
+Where module or rule order is semantically significant, follow the order declared in the DSL or manifest rather than sorting arbitrarily.
 
-### 9.2. Parallel build
+### 9.2. Parallel Builds
 
-Build song song không nhất thiết không xác định. Nó có thể deterministic nếu mỗi task ghi output riêng và bước tổng hợp dùng thứ tự ổn định. Nếu nhiều task cùng ghi một file hoặc kết quả phụ thuộc thứ tự hoàn thành, cần thiết kế lại dependency và output ownership.
+Parallel builds need not be non-deterministic. They can be deterministic when each task writes isolated outputs and aggregation steps use deterministic ordering. If multiple tasks write one file or results depend on completion order, redesign dependencies and output ownership.
 
-### 9.3. Timestamp
+### 9.3. Timestamps
 
-Một số archive hoặc package ghi thời điểm tạo. Có thể dùng timestamp chuẩn hóa như source epoch hoặc bỏ timestamp nếu format cho phép. Nếu timestamp là thông tin nghiệp vụ cần thiết, phải xem nó là input rõ ràng thay vì lấy giờ hiện tại ngầm định.
+Some archives or packages embed creation timestamps. Use normalized timestamps such as source epoch or omit timestamps if the format permits. If a timestamp is required business data, pass it as an explicit input rather than implicitly reading wall-clock time.
 
 ### 9.4. Randomness
 
-Nếu code generation dùng random identifier, cần inject seed cố định hoặc dùng ID được tạo từ nội dung ổn định khi phù hợp. Không nên dùng seed cố định cho randomness có mục đích bảo mật; build determinism và cryptographic randomness là hai yêu cầu khác nhau.
+If code generation uses random identifiers, inject a fixed seed or derive IDs deterministically from content where appropriate. Never use fixed seeds for security-sensitive randomness; build determinism and cryptographic randomness are separate requirements.
 
-## 10. Tái lập các bước xử lý DSL
+## 10. Reproducing DSL Processing Stages
 
-Một DSL toolchain có thể gồm nhiều giai đoạn:
+A DSL toolchain may span several stages:
 
 ~~~mermaid
 flowchart TD
@@ -319,22 +319,22 @@ flowchart TD
     G --> H["Artifact verification"]
 ~~~
 
-Mỗi giai đoạn cần có đầu vào và đầu ra xác định:
+Each stage needs well-defined inputs and outputs:
 
-- Parser nhận source và grammar version.
-- Semantic analysis nhận AST, symbol index và dependency metadata.
-- IR generation nhận typed AST và target version.
-- Optimizer nhận IR và optimization options.
-- Code generator nhận IR và target runtime ABI.
-- Packaging nhận generated files và package metadata.
+- Parser takes source and grammar version.
+- Semantic analysis takes AST, symbol index, and dependency metadata.
+- IR generation takes typed AST and target version.
+- Optimizer takes IR and optimization options.
+- Code generator takes IR and target runtime ABI.
+- Packaging takes generated files and package metadata.
 
-Nếu một bước đọc thêm file hoặc gọi service không được khai báo, toàn pipeline có thể không tái lập.
+If any step reads extra files or calls undeclared services, the entire pipeline becomes non-reproducible.
 
-### 10.1. AST và IR
+### 10.1. AST and IR
 
-Nếu AST hoặc IR được lưu làm cache, format của nó cần có version. Cache được tạo bởi compiler mới không nên được nạp bởi compiler cũ nếu schema hoặc semantics không tương thích.
+If ASTs or IR are cached, their formats must be versioned. Caches created by newer compilers must not be loaded by older compilers if schemas or semantics are incompatible.
 
-Một cache key có thể gồm:
+A cache key might include:
 
 - Source content hash.
 - Grammar version.
@@ -343,19 +343,19 @@ Một cache key có thể gồm:
 - Dependency symbol hash.
 - Compiler options.
 
-### 10.2. Optimization flags
+### 10.2. Optimization Flags
 
-Optimization level có thể làm thay đổi bytecode hoặc generated code. Manifest nên ghi rõ optimization flags và target platform. Nếu hai build dùng mức tối ưu khác nhau, không thể giả định output giống nhau chỉ vì source giống nhau.
+Optimization levels can alter bytecode or generated code. Manifests should record optimization flags and target platforms. When two builds use different optimization levels, identical outputs cannot be assumed from identical source alone.
 
-### 10.3. Generated source và formatter
+### 10.3. Generated Source and Formatters
 
-Formatter version có thể thay đổi whitespace, line wrapping hoặc thứ tự import. Nếu generated source được commit hoặc package, formatter version là một đầu vào build cần khóa.
+Formatter versions can alter whitespace, line wrapping, or import ordering. If generated source is committed or packaged, the formatter version is a build input that must be pinned.
 
-## 11. Build cache và cache correctness
+## 11. Build Caches and Cache Correctness
 
-Build cache lưu output của một bước để tái sử dụng khi các đầu vào không thay đổi. Cache có thể tăng tốc đáng kể nhưng chỉ đúng khi cache key bao gồm mọi yếu tố ảnh hưởng output.
+Build caches store step outputs for reuse when inputs have not changed. Caches significantly speed up builds, yet remain correct only when cache keys encompass every output-affecting factor.
 
-Ví dụ cache key:
+Example cache key:
 
 ~~~text
 key = hash(
@@ -368,26 +368,26 @@ key = hash(
 )
 ~~~
 
-Nếu bỏ compilerOptions khỏi key, build có thể trả output được tạo với flag khác. Nếu bỏ dependency lock hash, thay đổi API của thư viện có thể không kích hoạt compile lại.
+Omitting `compilerOptions` from the key allows returning outputs built with different flags. Omitting the dependency lock hash means library API changes might fail to trigger recompilation.
 
-### 11.1. Cache local và remote
+### 11.1. Local vs. Remote Caches
 
-- Local cache giúp tăng tốc trên cùng máy.
-- Remote cache chia sẻ kết quả giữa developer và CI.
-- Shared cache cần xác minh input key và output integrity.
-- Cache của build không tin cậy cần được cách ly hoặc xác minh trước khi dùng.
+- Local caches speed up builds on the same machine.
+- Remote caches share results between developers and CI.
+- Shared caches must verify input keys and output integrity.
+- Caches from untrusted builds must be isolated or verified before consumption.
 
-### 11.2. Cache invalidation
+### 11.2. Cache Invalidation
 
-Khi compiler, schema, dependency hoặc build configuration thay đổi, cache liên quan phải bị vô hiệu hóa. Cache key có version là cách quan trọng để tránh dùng artifact cũ.
+When compilers, schemas, dependencies, or build configurations change, affected caches must be invalidated. Versioned cache keys are essential to prevent stale artifacts.
 
-### 11.3. Cache không thay thế provenance
+### 11.3. Caches Do Not Replace Provenance
 
-Cache hit chỉ chứng minh có output cho một key. Release vẫn cần ghi nhận artifact được tạo từ input nào, cache result có được xác minh hay không và output hash là gì.
+A cache hit proves only that an output exists for a key. Releases still need records showing which inputs built the artifact, whether cached results were verified, and the output hash.
 
-## 12. Artifact identity và checksum
+## 12. Artifact Identity and Checksums
 
-Sau build, mỗi artifact có thể được định danh bằng cryptographic hash:
+After building, each artifact can be identified by cryptographic hash:
 
 ~~~text
 artifact: pricing-rules.bundle
@@ -395,30 +395,30 @@ algorithm: SHA-256
 digest: 8f...c2
 ~~~
 
-Hash giúp:
+Hashes help:
 
-- Phát hiện artifact bị thay đổi.
-- So sánh kết quả giữa hai lần build.
-- Xác minh artifact được tải xuống đúng.
-- Liên kết artifact với release manifest.
-- Kiểm tra image hoặc package trước khi triển khai.
+- Detect altered artifacts.
+- Compare results across two builds.
+- Verify downloaded artifacts are intact.
+- Link artifacts to release manifests.
+- Check images or packages prior to deployment.
 
-Hash không tự chứng minh source hoặc compiler là đáng tin cậy. Nó chỉ xác nhận nội dung khớp với digest đã biết. Muốn xác minh nguồn gốc cần provenance hoặc chữ ký từ pipeline tin cậy.
+Hashes alone do not prove sources or compilers are trustworthy. They confirm only that contents match known digests. Proving origin requires provenance or signatures from trusted pipelines.
 
-## 13. Build provenance và attestation
+## 13. Build Provenance and Attestations
 
-Build provenance mô tả artifact được tạo như thế nào. Nó có thể chứa:
+Build provenance describes how an artifact was built. It may include:
 
-- Source repository và revision.
-- Build system và workflow identity.
-- Compiler, runtime và plugin version.
+- Source repository and revision.
+- Build system and workflow identity.
+- Compiler, runtime, and plugin versions.
 - Dependency lockfile hash.
 - Builder image digest.
 - Build parameters.
-- Artifact name và digest.
-- Thời điểm build và danh tính pipeline.
+- Artifact name and digest.
+- Build timestamp and pipeline identity.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 provenance:
@@ -433,29 +433,29 @@ provenance:
     sha256: ...
 ~~~
 
-Attestation là bằng chứng được ký hoặc xác thực về provenance hay một thuộc tính của artifact. Consumer có thể kiểm tra attestation trước khi triển khai.
+An attestation is signed or authenticated evidence of provenance or an artifact property. Consumers can check attestations before deployment.
 
-### 13.1. Ai tạo provenance?
+### 13.1. Who Generates Provenance?
 
-Provenance nên được tạo bởi build service hoặc pipeline có identity đáng tin cậy. Nếu source tự khai báo compiler version trong file rồi tự tạo attestation mà không có xác minh độc lập, thông tin đó không đủ để chứng minh build thực tế đã dùng compiler ấy.
+Provenance should be generated by a build service or pipeline with a trusted identity. If source files declare a compiler version and self-attest without independent verification, that claim cannot prove the build actually used that compiler.
 
-### 13.2. Artifact và source mapping
+### 13.2. Artifacts and Source Mapping
 
-Nếu compiler sinh bytecode hoặc code, source map có thể liên kết artifact với DSL source. Cần lưu source revision và mapping version để debugger hoặc incident response truy nguyên đúng nội dung.
+If a compiler emits bytecode or code, source maps link artifacts back to DSL sources. Store source revisions and mapping versions so debuggers or incident responders trace exact sources.
 
-## 14. Tái lập container image
+## 14. Container Image Reproducibility
 
-Container image có thể đóng gói runtime, dependency hệ thống và application artifact. Để tái lập image:
+Container images package runtimes, system dependencies, and application artifacts. To reproduce images:
 
-- Pin base image bằng digest.
-- Khóa package version.
-- Kiểm soát package repository.
-- Không tải dependency không khóa trong build stage.
-- Chuẩn hóa file metadata nếu cần bit-for-bit output.
-- Ghi build arguments có ảnh hưởng.
-- Tạo SBOM và image digest.
+- Pin base images by digest.
+- Pin package versions.
+- Control package repositories.
+- Avoid downloading unpinned dependencies during build stages.
+- Normalize file metadata if bit-for-bit output is required.
+- Record influential build arguments.
+- Generate SBOMs and image digests.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre@sha256:<approved-digest>
@@ -464,27 +464,27 @@ COPY dist/pricing-rules.bundle /app/
 ENTRYPOINT ["java", "-jar", "/app/pricing-runtime.jar"]
 ~~~
 
-Digest ở ví dụ là placeholder; project cần dùng digest thực tế đã xác minh. Tag image có thể trỏ tới nội dung mới theo thời gian, còn digest định danh nội dung cụ thể.
+The digest in this example is a placeholder; projects must use actual verified digests. Image tags can drift to new contents over time, whereas digests pinpoint exact contents.
 
-Container giúp đóng gói môi trường nhưng không tự bảo đảm build tái lập. Nếu image build tải package mới nhất hoặc dùng timestamp hiện tại, kết quả vẫn có thể khác.
+Containers package environments but do not automatically make builds reproducible. If an image build fetches the latest packages or embeds timestamps, results can still diverge.
 
-## 15. Tái lập deployment
+## 15. Deployment Reproducibility
 
-Deployment reproducibility là khả năng triển khai lại cùng artifact và cùng cấu hình có chủ đích vào một môi trường tương đương.
+Deployment reproducibility is the ability to redeploy the exact same artifact and intended configuration into an equivalent environment.
 
-Một deployment gồm:
+A deployment comprises:
 
-- Artifact hoặc container image.
+- Artifact or container image.
 - Runtime platform.
 - Deployment manifest.
 - Configuration.
-- Secret reference.
-- Network và identity policy.
+- Secret references.
+- Network and identity policies.
 - Schema version.
 - Resource limits.
 - Rollout strategy.
 
-Manifest có thể mô tả:
+Manifests can specify:
 
 ~~~yaml
 application: pricing-service
@@ -501,23 +501,23 @@ resources:
   memory: 1Gi
 ~~~
 
-Deployment cần tham chiếu artifact bất biến bằng digest hoặc version đã khóa, không chỉ dùng tag mutable như latest.
+Deployments should reference immutable artifacts by digest or locked version, not mutable tags like `latest`.
 
-### 15.1. Cấu hình và secret
+### 15.1. Configuration and Secrets
 
-Cùng artifact có thể hoạt động khác nhau nếu configuration khác. Vì vậy, cần ghi version hoặc hash của cấu hình không nhạy cảm, đồng thời quản lý secret bằng secret manager.
+Identical artifacts behave differently under different configurations. Record versions or hashes of non-sensitive configs while managing secrets via a secret manager.
 
-Không nên ghi giá trị secret vào provenance hoặc log. Có thể ghi secret reference, version hoặc metadata đủ để xác định phiên bản secret mà không làm lộ nội dung.
+Never record secret values in provenance or logs. Record secret references, versions, or metadata sufficient to identify secret versions without exposing contents.
 
 ### 15.2. Infrastructure as Code
 
-Hạ tầng có thể được mô tả bằng configuration hoặc DSL riêng. Tính tái lập cần kiểm soát version của provider, module, plugin và state schema.
+Infrastructure can be described via configuration or a dedicated DSL. Reproducibility requires controlling versions of providers, modules, plugins, and state schemas.
 
-Infrastructure plan cần được review trước khi apply. Một lệnh deploy tái lập không có nghĩa mọi tác động môi trường đều có thể đảo ngược; thay đổi database, network hoặc resource bên ngoài có thể có side effect.
+Infrastructure plans must be reviewed before apply. A reproducible deploy command does not imply every environmental effect is reversible; database, network, or external resource changes can have lasting side effects.
 
-## 16. Cấu hình môi trường và tách biệt artifact
+## 16. Environment Configuration and Artifact Separation
 
-Một nguyên tắc hữu ích là build artifact một lần rồi promote cùng artifact qua các môi trường:
+A helpful principle is building an artifact once and promoting that same artifact across environments:
 
 ~~~text
 Build once
@@ -535,45 +535,45 @@ Approve release
 Deploy same artifact to production
 ~~~
 
-Nếu build lại riêng cho production, output có thể khác staging dù source revision giống nhau. Dùng cùng digest giúp bảo đảm artifact đã kiểm thử chính là artifact được phát hành.
+Rebuilding separately for production can yield outputs differing from staging despite identical source revisions. Using the same digest ensures the tested artifact is the released artifact.
 
-Configuration theo môi trường vẫn có thể khác, nhưng schema, nguồn cấu hình, version và policy cần được quản lý. Cần tách biến môi trường hợp lệ khỏi những biến có thể làm thay đổi artifact build.
+Environment configurations can still vary, yet schemas, config sources, versions, and policies must be managed. Separate valid runtime environment variables from variables that alter build artifacts.
 
-## 17. Tái lập runtime semantics
+## 17. Runtime Semantic Reproducibility
 
-Cùng artifact chưa chắc tạo hành vi giống nhau nếu runtime environment khác:
+Identical artifacts do not guarantee identical behavior if runtime environments differ:
 
-- Runtime library hoặc ABI khác.
-- Timezone hoặc locale khác.
-- Clock hoặc random source khác.
-- Database state khác.
-- External API trả dữ liệu khác.
-- Feature flag khác.
-- Policy hoặc schema registry khác.
+- Different runtime libraries or ABIs.
+- Different timezones or locales.
+- Different clocks or random sources.
+- Different database states.
+- External APIs returning different data.
+- Different feature flags.
+- Different policy or schema registries.
 
-Vì vậy, cần phân biệt build reproducibility với execution reproducibility. Build tái lập tạo cùng artifact; execution tái lập cần kiểm soát thêm state và các dependency lúc chạy.
+Distinguish build reproducibility from execution reproducibility. Build reproducibility creates identical artifacts; execution reproducibility additionally controls runtime state and dependencies.
 
-### 17.1. Thời gian và randomness
+### 17.1. Time and Randomness
 
-Workflow hoặc query có thể gọi now(), currentDate() hoặc random(). Để test và replay có thể tái lập, runtime có thể inject clock và random provider.
+Workflows or queries may call `now()`, `currentDate()`, or `random()`. For reproducible testing and replay, runtimes can inject clock and random providers.
 
-Trong production, clock cần đáng tin cậy và random dùng cho bảo mật không được thay bằng seed cố định chỉ để làm output dễ lặp lại. Tách clock của nghiệp vụ, clock của test và cryptographic randomness.
+In production, clocks must be trustworthy and security-critical randomness must never be replaced with fixed seeds merely to make outputs repeatable. Separate business clocks, test clocks, and cryptographic randomness.
 
-### 17.2. External services
+### 17.2. External Services
 
-Một workflow gọi API bên ngoài có thể nhận response khác ở hai lần chạy. Muốn replay có thể tái lập, cần ghi event hoặc response đã được phép lưu, dùng stub/fixture trong test, hoặc định nghĩa contract rõ về external state.
+A workflow calling external APIs can receive different responses across runs. For reproducible replay, record responses or events permitted for storage, use stubs/fixtures in tests, or define explicit contracts for external state.
 
-Không nên khẳng định execution hoàn toàn tái lập khi kết quả phụ thuộc dịch vụ bên ngoài hoặc dữ liệu thay đổi mà không có snapshot.
+Never claim execution is fully reproducible when results depend on external services or mutable data without snapshots.
 
-### 17.3. Database state
+### 17.3. Database State
 
-Query trên cùng source code nhưng database state khác sẽ trả kết quả khác. Nếu cần test tái lập, dùng fixture hoặc snapshot có version. Với production workflow, ghi correlation ID và event history có thể hỗ trợ điều tra mà không cần giả định dữ liệu vẫn nguyên trạng.
+Queries running on identical source code against different database states yield different results. Use versioned fixtures or snapshots for reproducible testing. For production workflows, recording correlation IDs and event histories aids investigation without assuming data stays static.
 
-## 18. Workflow replay và event history
+## 18. Workflow Replay and Event History
 
-Workflow engine có thể lưu event history để replay quyết định và trạng thái. Một workflow deterministic cần cùng event history và cùng semantics để tái tạo state.
+Workflow engines can store event histories to replay decisions and states. Deterministic workflows need identical event histories and semantics to reconstruct state.
 
-Ví dụ event log:
+Example event log:
 
 ~~~text
 OrderReceived(order-100)
@@ -582,61 +582,61 @@ PaymentAuthorized(payment-55)
 OrderConfirmed(order-100)
 ~~~
 
-Replay có thể tái dựng trạng thái workflow từ chuỗi event. Tuy nhiên, code workflow mới có thể tạo quyết định khác khi replay history cũ. Vì vậy, engine cần version workflow definition hoặc replay compatibility mechanism.
+Replay reconstructs workflow state from the event sequence. However, updated workflow code may make different decisions when replaying older histories. Engines must therefore version workflow definitions or provide replay compatibility mechanisms.
 
-### 18.1. Workflow versioning
+### 18.1. Workflow Versioning
 
-Khi logic workflow thay đổi, instance đang chạy có thể tiếp tục theo version cũ hoặc migrate sang version mới theo chính sách. Không nên âm thầm chạy history cũ bằng semantics mới nếu điều đó làm thay đổi quyết định đã được ghi nhận.
+When workflow logic changes, in-flight instances can continue under the old version or migrate to the new version per policy. Never silently replay old histories under new semantics if that alters recorded decisions.
 
-### 18.2. Deterministic activity boundary
+### 18.2. Deterministic Activity Boundaries
 
-Hoạt động gọi service bên ngoài thường không deterministic. Workflow engine có thể ghi kết quả activity vào history và dùng lại kết quả đó khi replay thay vì gọi service lần nữa.
+Calls to external services are typically non-deterministic. Workflow engines can record activity results in history and reuse stored results during replay rather than re-invoking external services.
 
-Side effect cần idempotency và correlation để replay không tạo thao tác lặp.
+Side effects require idempotency and correlation so replays do not duplicate operations.
 
-## 19. Tái lập documentation và generated artifacts
+## 19. Documentation and Generated Artifact Reproducibility
 
-Documentation generator, formatter, schema generator và code generator cũng là một phần của toolchain.
+Documentation generators, formatters, schema generators, and code generators are part of the toolchain too.
 
-Để tài liệu tái lập:
+For reproducible documentation:
 
-- Pin template và renderer version.
-- Sắp xếp symbol và module theo thứ tự ổn định.
-- Chuẩn hóa anchor.
-- Không chèn timestamp hoặc absolute path nếu không cần.
-- Khóa locale và encoding.
-- Kiểm soát plugin và extension.
+- Pin template and renderer versions.
+- Sort symbols and modules in stable order.
+- Normalize anchors.
+- Avoid inserting timestamps or absolute paths unless required.
+- Lock locale and encoding.
+- Control plugins and extensions.
 
-Nếu cùng source tạo ra documentation diff lớn chỉ vì thứ tự symbol thay đổi, review sẽ khó nhận ra thay đổi thực sự. Deterministic output giúp diff phản ánh nội dung có ý nghĩa.
+If identical source produces huge documentation diffs merely because symbol ordering shifted, reviewers struggle to spot real changes. Deterministic output ensures diffs reflect meaningful content updates.
 
-Generated schema hoặc migration script cũng cần được version hóa và có checksum nếu dùng trong release.
+Generated schemas or migration scripts must also be versioned and checksummed when included in releases.
 
-## 20. Schema migration và dữ liệu
+## 20. Schema Migrations and Data
 
-Deployment có thể đi kèm schema migration. Muốn tái lập quá trình nâng cấp, cần lưu:
+Deployments may include schema migrations. To make upgrades reproducible, store:
 
-- Schema version trước và sau.
-- Migration script và checksum.
-- Tool version dùng để chạy migration.
-- Thứ tự migration.
-- Trạng thái đã áp dụng.
-- Precondition và postcondition.
+- Before and after schema versions.
+- Migration scripts and checksums.
+- Tool versions running migrations.
+- Migration order.
+- Applied state.
+- Preconditions and postconditions.
 
-Migration nên được thiết kế idempotent khi có thể, hoặc có cơ chế ghi nhận chính xác đã chạy hay chưa. Chạy lại migration có side effect mà không kiểm tra trạng thái có thể làm hỏng dữ liệu.
+Migrations should be designed idempotently where possible, or accurately tracked for completion. Re-running migrations with side effects without checking state can corrupt data.
 
-Rollback application không tự động rollback schema. Cần compatibility window để phiên bản ứng dụng cũ và mới có thể cùng hoạt động trong giai đoạn rollout, hoặc có kế hoạch migration ngược được kiểm thử.
+Rolling back applications does not automatically roll back schemas. Compatibility windows are needed so old and new application versions coexist during rollout, or tested reverse-migration plans are required.
 
-## 21. Kiểm tra tính tái lập bằng hash và diff
+## 21. Verifying Reproducibility with Hashes and Diffs
 
-Một cách kiểm tra bit-for-bit:
+A bit-for-bit verification workflow:
 
-1. Build từ checkout sạch với toolchain đã khóa.
-2. Tạo checksum của artifact.
-3. Build lại trong môi trường độc lập tương đương.
-4. So sánh checksum.
-5. Nếu khác, so sánh file và metadata để tìm nguồn biến động.
+1. Build from a clean checkout with a locked toolchain.
+2. Compute artifact checksums.
+3. Rebuild in an equivalent independent environment.
+4. Compare checksums.
+5. If they differ, inspect files and metadata to locate sources of variance.
 
-Ví dụ:
+Example:
 
 ~~~text
 build A -> SHA256: abc...
@@ -644,240 +644,240 @@ build B -> SHA256: abc...
 result: byte-identical
 ~~~
 
-Nếu hash khác, chưa thể kết luận semantics khác. Có thể khác timestamp hoặc metadata archive. Cần phân tích diff và xác định mức cam kết.
+If hashes differ, do not immediately conclude semantics differ. Archive timestamps or metadata may differ. Analyze diffs and clarify the commitment level.
 
-### 21.1. Normalize trước khi so sánh
+### 21.1. Normalizing Before Comparison
 
-Với format không canonical, có thể normalize:
+For non-canonical formats, normalize:
 
-- Sắp xếp key.
-- Loại bỏ timestamp không có ý nghĩa.
-- Chuẩn hóa line ending.
-- Chuẩn hóa path.
-- Parse và so sánh AST hoặc structured output.
+- Sort keys.
+- Strip insignificant timestamps.
+- Normalize line endings.
+- Normalize paths.
+- Parse and compare ASTs or structured outputs.
 
-Normalization phải được định nghĩa rõ và không được xóa những khác biệt có ý nghĩa ngữ nghĩa.
+Normalization must be clearly defined and never strip semantically meaningful differences.
 
-### 21.2. Independent rebuild
+### 21.2. Independent Rebuilds
 
-Để tăng độ tin cậy, có thể build trên hai worker hoặc môi trường độc lập. Nếu cả hai tạo cùng digest, bằng chứng mạnh hơn so với việc build hai lần trên cùng workspace có thể chia sẻ cache hoặc trạng thái.
+For higher confidence, build across two independent workers or environments. If both produce the same digest, evidence is stronger than building twice in the same workspace where caches or state might be shared.
 
-## 22. CI/CD cho quy trình tái lập
+## 22. CI/CD for Reproducible Workflows
 
-Một pipeline CI/CD có thể gồm:
+A CI/CD pipeline can follow:
 
-1. Checkout source revision sạch.
-2. Xác minh toolchain manifest.
-3. Resolve dependency bằng lockfile.
-4. Khởi tạo builder image theo digest.
-5. Chạy parser, compiler và generator.
-6. Chạy test và conformance checks.
-7. Tạo package và checksum.
-8. Tạo provenance và SBOM.
-9. Thực hiện independent rebuild nếu policy yêu cầu.
-10. Đẩy artifact vào registry bất biến.
-11. Deploy đúng digest lên staging.
-12. Promote cùng digest sang production sau phê duyệt.
+1. Check out a clean source revision.
+2. Verify the toolchain manifest.
+3. Resolve dependencies via lockfile.
+4. Start a builder image pinned by digest.
+5. Run parser, compiler, and generators.
+6. Run tests and conformance checks.
+7. Package artifacts and compute checksums.
+8. Generate provenance and SBOM.
+9. Run independent rebuilds if required by policy.
+10. Push artifacts to an immutable registry.
+11. Deploy the exact digest to staging.
+12. Promote the same digest to production after approval.
 
-CI nên fail sớm nếu version hoặc checksum không khớp. Không nên tự tải compiler mới hoặc tự sửa lockfile trong build phát hành.
+CI should fail fast on version or checksum mismatches. Never auto-download newer compilers or mutate lockfiles during release builds.
 
-### 22.1. Build và deploy tách biệt
+### 22.1. Separating Build and Deploy
 
-Build tạo artifact; deploy đưa artifact vào môi trường. Tách hai bước giúp:
+Building creates artifacts; deploying places artifacts into environments. Separating these steps enables:
 
-- Kiểm thử artifact trước khi phát hành.
-- Promote cùng digest qua môi trường.
-- Audit ai đã build và ai đã deploy.
-- Rollback bằng artifact đã biết.
+- Testing artifacts prior to release.
+- Promoting the same digest across environments.
+- Auditing who built and who deployed.
+- Rolling back with known artifacts.
 
-Deploy có thể dùng config khác theo môi trường, nhưng config cần version và schema validation.
+Deployment can use per-environment configs, provided configs are versioned and schema-validated.
 
-### 22.2. Release manifest
+### 22.2. Release Manifests
 
-Release manifest có thể liên kết:
+A release manifest can link:
 
 - Source revision.
 - Artifact digest.
-- Toolchain version.
+- Toolchain versions.
 - Dependency lock hash.
 - Schema version.
 - Deployment config version.
 - SBOM reference.
 - Provenance attestation.
 
-Release manifest giúp xác định một deployment đang chạy chính xác thành phần nào.
+Release manifests show precisely which components a deployment is running.
 
-## 23. Rollback và phục hồi
+## 23. Rollback and Recovery
 
-Tái lập giúp phục hồi release đã biết, nhưng rollback cần được thiết kế cùng deployment và data migration.
+Reproducibility enables recovering known releases, though rollbacks must be designed alongside deployment and data migrations.
 
-Một quy trình rollback có thể:
+A rollback workflow can:
 
-1. Xác định release và artifact digest ổn định trước đó.
-2. Xác minh runtime tương thích với artifact.
-3. Xác định schema và data migration đã diễn ra.
-4. Kiểm tra configuration và secret version.
-5. Deploy lại artifact cũ.
-6. Xác minh health và behavior.
-7. Ghi audit event và trạng thái rollback.
+1. Identify the prior stable release and artifact digest.
+2. Verify runtime compatibility with the artifact.
+3. Check which schema and data migrations occurred.
+4. Verify configuration and secret versions.
+5. Redeploy the older artifact.
+6. Verify health and behavior.
+7. Record audit events and rollback state.
 
-Không phải thay đổi nào cũng rollback an toàn. Một workflow đã gửi email hoặc charge payment không thể được hoàn tác chỉ bằng cách triển khai image cũ. Side effect cần compensation hoặc quy trình nghiệp vụ riêng.
+Not every change rolls back safely. A workflow that already sent emails or charged payments cannot be undone simply by redeploying an old image. Side effects require compensation or dedicated business procedures.
 
-## 24. Supply-chain security và SBOM
+## 24. Supply-Chain Security and SBOMs
 
-Tính tái lập hỗ trợ bảo mật chuỗi cung ứng vì nhóm có thể xác định dependency và nguồn tạo artifact.
+Reproducibility supports supply-chain security because teams can identify every dependency and artifact origin.
 
-Các thực hành:
+Practices:
 
-- Pin package version và checksum.
-- Dùng registry được phê duyệt.
-- Xác minh chữ ký package khi có.
-- Tạo SBOM cho release.
-- Quét vulnerability theo policy.
-- Giới hạn quyền build plugin.
-- Cô lập build từ pull request không tin cậy.
-- Lưu provenance và artifact digest.
-- Không để credential xuất hiện trong log hoặc image layer.
+- Pin package versions and checksums.
+- Use approved registries.
+- Verify package signatures where available.
+- Generate SBOMs for releases.
+- Scan vulnerabilities per policy.
+- Restrict build plugin privileges.
+- Isolate builds from untrusted pull requests.
+- Store provenance and artifact digests.
+- Keep credentials out of logs and image layers.
 
-SBOM liệt kê các thành phần phần mềm trong artifact. Lockfile mô tả dependency resolution của project; SBOM mô tả thành phần thực tế được đóng gói. Hai loại dữ liệu bổ sung cho nhau.
+An SBOM lists software components inside an artifact. Lockfiles describe project dependency resolution; SBOMs describe actual packaged components. Both complement each other.
 
-Reproducibility không đồng nghĩa an toàn. Một build có thể tái lập hoàn hảo nhưng vẫn chứa dependency độc hại. Cần kết hợp provenance với kiểm tra nguồn, chữ ký và vulnerability.
+Reproducibility does not equal security. A build can be perfectly reproducible while still containing a malicious dependency. Pair provenance with source checks, signatures, and vulnerability scanning.
 
-## 25. Quan sát và chẩn đoán sai khác giữa các lần build
+## 25. Observing and Diagnosing Build Divergences
 
-Khi output khác nhau, cần có đủ dữ liệu để xác định nguyên nhân:
+When outputs differ, gather enough data to pinpoint causes:
 
-- Source revision và trạng thái working tree.
-- Compiler/runtime/build plugin version.
+- Source revision and working tree status.
+- Compiler/runtime/build plugin versions.
 - Lockfile hash.
 - Builder image digest.
-- Build flags và environment.
-- Artifact hash.
-- Generated file diff.
-- Build log và provenance.
+- Build flags and environment.
+- Artifact hashes.
+- Diffs of generated files.
+- Build logs and provenance.
 
-Các loại sai khác thường gặp:
+Common divergence symptoms:
 
-| Dấu hiệu | Nguyên nhân có thể |
+| Symptom | Possible cause |
 |---|---|
-| Chỉ khác timestamp | Archive hoặc generated metadata ghi giờ hiện tại |
-| Khác thứ tự file | Filesystem traversal hoặc collection order |
-| Khác path | Absolute path hoặc workspace root khác |
-| Khác bytecode | Compiler, optimization flag hoặc target ABI |
-| Khác documentation | Renderer, template, locale hoặc symbol order |
-| Khác dependency | Lockfile không được dùng hoặc registry thay đổi |
-| Khác runtime behavior | Runtime, config, clock, data hoặc external service khác |
+| Only timestamps differ | Archive or generated metadata embeds wall-clock time |
+| File order differs | Filesystem traversal or collection ordering |
+| Paths differ | Different absolute paths or workspace roots |
+| Bytecode differs | Compiler, optimization flags, or target ABI |
+| Documentation differs | Renderer, template, locale, or symbol ordering |
+| Dependencies differ | Lockfile unused or registry changed |
+| Runtime behavior differs | Different runtime, config, clock, data, or external service |
 
-Không nên chỉ so sánh file cuối cùng. Cần so sánh provenance và intermediate artifact để tìm giai đoạn tạo ra sai khác.
+Do not compare only final files. Compare provenance and intermediate artifacts to isolate which stage introduced divergence.
 
-## 26. Kiểm thử tính tái lập
+## 26. Testing Reproducibility
 
-Có thể tổ chức kiểm thử theo các lớp:
+Testing can be layered:
 
-### 26.1. Clean build test
+### 26.1. Clean Build Tests
 
-Build từ checkout sạch, không dựa vào output cũ hoặc trạng thái local. Xác nhận build không cần file ngoài khai báo.
+Build from a clean checkout without relying on old outputs or local state. Verify the build requires no undeclared files.
 
-### 26.2. Double build test
+### 26.2. Double Build Tests
 
-Build hai lần với cùng input và so sánh checksum hoặc normalized output.
+Build twice with identical inputs and compare checksums or normalized outputs.
 
-### 26.3. Cross-worker test
+### 26.3. Cross-Worker Tests
 
-Build trên worker độc lập hoặc container khác có cùng image digest để phát hiện phụ thuộc vào cache và trạng thái máy.
+Build on independent workers or separate containers sharing the same image digest to detect machine state or cache leaks.
 
-### 26.4. Dependency lock test
+### 26.4. Dependency Lock Tests
 
-Xác nhận build không resolve version mới ngoài lockfile và checksum được kiểm tra.
+Verify the build never resolves newer versions outside the lockfile and checks checksums.
 
-### 26.5. Environment variation test
+### 26.5. Environment Variation Tests
 
-Thay đổi locale, timezone, working directory hoặc thứ tự file để xác định những yếu tố nào đang ảnh hưởng output ngoài dự kiến.
+Vary locale, timezone, working directory, or file order to uncover unintended factors influencing outputs.
 
-### 26.6. Cache correctness test
+### 26.6. Cache Correctness Tests
 
-Thay từng input quan trọng như compiler flag, schema hoặc dependency và xác nhận cache bị invalidated đúng.
+Vary key inputs like compiler flags, schemas, or dependencies and verify caches invalidate accurately.
 
-### 26.7. Deployment promotion test
+### 26.7. Deployment Promotion Tests
 
-Xác nhận staging và production dùng cùng artifact digest, đồng thời config và secret reference được ghi nhận riêng.
+Confirm staging and production use the exact same artifact digest while config and secret references are tracked separately.
 
-### 26.8. Replay test
+### 26.8. Replay Tests
 
-Với workflow có event history, replay bằng workflow version được hỗ trợ và xác nhận state transition không tạo side effect lặp.
+For workflows with event histories, replay under supported workflow versions and confirm state transitions do not duplicate side effects.
 
-### 26.9. Migration test
+### 26.9. Migration Tests
 
-Chạy migration trên fixture có version xác định, kiểm tra precondition, postcondition và khả năng phục hồi.
+Run migrations against versioned fixtures, verifying preconditions, postconditions, and recovery paths.
 
-## 27. Những lỗi thiết kế thường gặp
+## 27. Common Design Mistakes
 
-### Chỉ khóa source nhưng không khóa toolchain
+### Locking Source Without Locking the Toolchain
 
-Cùng source được compile bằng compiler khác và tạo output khác. Ghi và xác minh compiler, runtime, generator và build plugin.
+Identical source compiled by different compilers produces different outputs. Record and verify compilers, runtimes, generators, and build plugins.
 
-### Dùng dependency version range không có lockfile
+### Using Dependency Version Ranges Without Lockfiles
 
-Dependency bắc cầu thay đổi theo thời gian. Commit lockfile và xác minh checksum.
+Transitive dependencies shift over time. Commit lockfiles and verify checksums.
 
-### Build phụ thuộc network không kiểm soát
+### Uncontrolled Network Dependencies in Builds
 
-Schema, package hoặc dữ liệu tải về có thể thay đổi. Đưa chúng thành input có version và checksum.
+Downloaded schemas, packages, or data can change. Turn them into versioned, checksummed inputs.
 
-### Đưa timestamp hoặc path máy vào artifact
+### Embedding Timestamps or Machine Paths in Artifacts
 
-Hai build khác môi trường tạo package khác nhau. Chuẩn hóa metadata và dùng relative path khi phù hợp.
+Builds in different environments yield different packages. Normalize metadata and use relative paths where suitable.
 
-### Parallel build ghi chung output
+### Parallel Builds Writing Shared Outputs
 
-Thứ tự hoàn thành làm nội dung thay đổi. Tách output theo task và hợp nhất theo thứ tự xác định.
+Completion order alters contents. Separate outputs per task and merge in deterministic order.
 
-### Cache key thiếu đầu vào
+### Cache Keys Missing Inputs
 
-Cache trả kết quả được tạo từ compiler flag hoặc dependency khác. Đưa mọi input ảnh hưởng output vào key.
+Caches return outputs built with different compiler flags or dependencies. Include all output-affecting inputs in keys.
 
-### Dùng tag container có thể thay đổi
+### Using Mutable Container Tags
 
-Image tag có thể trỏ tới nội dung mới. Dùng digest đã xác minh cho build và deployment quan trọng.
+Image tags can point to updated contents. Use verified digests for critical builds and deployments.
 
-### Build lại ở production
+### Rebuilding in Production
 
-Artifact production có thể khác artifact đã kiểm thử ở staging. Build một lần, xác minh và promote cùng digest.
+Production artifacts may differ from artifacts tested in staging. Build once, verify, and promote the same digest.
 
-### Chỉ lưu artifact mà không lưu provenance
+### Storing Artifacts Without Provenance
 
-Không biết artifact đến từ revision hoặc toolchain nào. Lưu manifest, checksum và attestation.
+Unknown which revision or toolchain produced an artifact. Save manifests, checksums, and attestations.
 
-### Nhầm reproducible build với reproducible execution
+### Confusing Reproducible Builds with Reproducible Execution
 
-Cùng package nhưng dữ liệu hoặc external service khác tạo hành vi khác. Kiểm soát runtime context và ghi nhận event/state khi cần replay.
+Identical packages behave differently with different data or external services. Control runtime context and record events/states where replay is needed.
 
-### Rollback application mà quên schema
+### Rolling Back Applications While Forgetting Schemas
 
-Runtime cũ có thể không đọc được dữ liệu đã migrate. Thiết kế compatibility window và rollback data riêng.
+Older runtimes may fail to read migrated data. Design compatibility windows and separate data rollback plans.
 
-## 28. Quy trình xây dựng tính tái lập cho DSL
+## 28. Workflow for Building Reproducibility for a DSL
 
-Một quy trình triển khai có thể thực hiện theo thứ tự:
+An implementation sequence:
 
-1. **Xác định mức cam kết.** Bit-for-bit, functional, environment hay deployment reproducibility?
-2. **Lập danh sách đầu vào.** Source, schema, grammar, compiler, dependency, config và platform.
-3. **Pin toolchain.** Dùng manifest có thể thực thi và lockfile.
-4. **Kiểm soát môi trường.** Khóa image, JDK, locale, timezone, encoding và biến môi trường liên quan.
-5. **Làm deterministic compiler.** Ổn định thứ tự, loại bỏ timestamp ngầm và kiểm soát random.
-6. **Thiết kế cache key đầy đủ.** Bao gồm mọi input có thể làm thay đổi output.
-7. **Tạo artifact bất biến.** Gắn checksum và metadata version.
-8. **Ghi provenance và SBOM.** Liên kết artifact với source và toolchain.
-9. **Tách build khỏi deploy.** Promote cùng digest qua các môi trường.
-10. **Version hóa config và migration.** Giữ compatibility giữa application và schema.
-11. **Kiểm thử độc lập.** Double build, cross-worker, cache và deployment promotion.
-12. **Lập kế hoạch rollback.** Giữ artifact, manifest và quy trình phục hồi dữ liệu.
+1. **Define the commitment level.** Bit-for-bit, functional, environment, or deployment reproducibility?
+2. **Inventory inputs.** Sources, schemas, grammars, compilers, dependencies, configs, and platforms.
+3. **Pin the toolchain.** Use executable manifests and lockfiles.
+4. **Control the environment.** Lock images, JDK, locale, timezone, encoding, and relevant environment variables.
+5. **Make compilation deterministic.** Stabilize ordering, remove implicit timestamps, and control randomness.
+6. **Design complete cache keys.** Cover every input capable of changing outputs.
+7. **Produce immutable artifacts.** Attach checksums and version metadata.
+8. **Record provenance and SBOMs.** Link artifacts to sources and toolchains.
+9. **Separate build from deploy.** Promote the same digest across environments.
+10. **Version configs and migrations.** Maintain compatibility between applications and schemas.
+11. **Test independently.** Double builds, cross-worker builds, cache checks, and deployment promotion.
+12. **Plan rollbacks.** Retain artifacts, manifests, and data recovery procedures.
 
-Nên bắt đầu bằng việc khóa toolchain và dependency, sau đó kiểm tra double build để tìm nguồn không xác định. Khi build đã ổn định, có thể mở rộng sang provenance, container digest, deployment manifest và workflow replay.
+Start by pinning toolchains and dependencies, then run double-build checks to expose non-determinism. Once builds stabilize, extend to provenance, container digests, deployment manifests, and workflow replay.
 
-## 29. Ví dụ end-to-end: build và triển khai DSL bundle
+## 29. End-to-End Example: Building and Deploying a DSL Bundle
 
-Giả sử project chứa các rule pricing và cần triển khai cùng một bundle lên staging rồi production.
+Suppose a project contains pricing rules and must deploy the same bundle to staging and then production.
 
 Toolchain manifest:
 
@@ -888,20 +888,20 @@ runtimeAbi: 2
 formatterVersion: 1.8.3
 ~~~
 
-Quy trình:
+Workflow:
 
-1. CI checkout commit 7f31c2a trong working tree sạch.
-2. Xác minh compiler 4.2.1 và runtime ABI 2.
-3. Resolve dependency bằng lockfile đã commit.
-4. Build trong builder image được pin bằng digest.
-5. Compile DSL thành pricing-rules.bundle.
-6. Chạy semantic test và integration test trên bundle.
-7. Tạo SHA-256, provenance và SBOM.
-8. Chạy independent rebuild và so sánh digest theo policy.
-9. Đẩy bundle vào artifact registry bất biến.
-10. Deploy đúng digest lên staging.
-11. Chạy smoke test và phê duyệt release.
-12. Promote cùng digest sang production với configuration version đã xác định.
+1. CI checks out commit `7f31c2a` in a clean working tree.
+2. Verifies compiler `4.2.1` and runtime ABI `2`.
+3. Resolves dependencies using the committed lockfile.
+4. Builds inside a builder image pinned by digest.
+5. Compiles the DSL into `pricing-rules.bundle`.
+6. Runs semantic tests and integration tests against the bundle.
+7. Generates SHA-256, provenance, and SBOM.
+8. Runs an independent rebuild and compares digests per policy.
+9. Pushes the bundle to an immutable artifact registry.
+10. Deploys the exact digest to staging.
+11. Runs smoke tests and release approval.
+12. Promotes the same digest to production with a defined configuration version.
 
 Release manifest:
 
@@ -918,14 +918,14 @@ release:
     configVersion: pricing-prod-18
 ~~~
 
-Nếu có sự cố, nhóm có thể xác định bundle đang chạy, source revision, compiler và configuration đã dùng. Rollback có thể triển khai lại digest trước đó sau khi xác nhận runtime và schema tương thích.
+If an incident occurs, the team can identify the running bundle, source revision, compiler, and configuration used. Rollback can redeploy a prior digest after verifying runtime and schema compatibility.
 
-Ví dụ này thể hiện tính tái lập xuyên suốt từ source tới deployment, đồng thời giữ riêng artifact identity và cấu hình môi trường.
+This example demonstrates end-to-end reproducibility from source to deployment while keeping artifact identity separate from environment configuration.
 
-## 30. Kết luận
+## 30. Conclusion
 
-Tính tái lập trong xây dựng và triển khai DSL là khả năng tái tạo hoặc xác minh kết quả từ source, toolchain, dependency, môi trường và cấu hình đã được kiểm soát. Nó giúp build nhất quán, debug đáng tin cậy, cache chính xác, release có provenance và deployment có thể phục hồi.
+Reproducibility in building and deploying DSLs is the ability to recreate or verify results from controlled sources, toolchains, dependencies, environments, and configurations. It delivers consistent builds, reliable debugging, accurate caching, provenance-backed releases, and recoverable deployments.
 
-Một quy trình vững chắc cần pin compiler và dependency, dùng lockfile, kiểm soát môi trường, làm deterministic các bước compile/generate, tạo artifact bất biến và lưu checksum cùng provenance. Với deployment, cần promote cùng artifact digest qua các môi trường và version hóa configuration, schema cùng migration. Với workflow runtime, cần kiểm soát clock, external input và event history nếu muốn replay hành vi.
+A solid workflow pins compilers and dependencies, uses lockfiles, controls environments, makes compilation/generation deterministic, produces immutable artifacts, and stores checksums alongside provenance. For deployment, promote the same artifact digest across environments and version configurations, schemas, and migrations. For runtime workflows, control clocks, external inputs, and event histories if replay is required.
 
-Tính tái lập không tự động bảo đảm artifact an toàn hoặc mọi lần thực thi cho cùng kết quả. Nó cần đi cùng kiểm tra supply chain, policy, test, observability và định nghĩa rõ mức cam kết. Khi những yếu tố đó được quản lý, nhóm có thể giải thích artifact được tạo ra như thế nào, tái tạo release đã biết và triển khai DSL một cách nhất quán.
+Reproducibility alone does not guarantee artifact safety or identical execution outcomes everywhere. It must pair with supply-chain checks, policies, testing, observability, and clear commitment definitions. When these elements are governed, teams can explain how artifacts were created, recreate known releases, and deploy DSLs consistently.

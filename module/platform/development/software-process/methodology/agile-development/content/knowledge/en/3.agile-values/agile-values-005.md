@@ -1,347 +1,347 @@
-# Hiểu đúng việc coi trọng hai phía trong mỗi cặp giá trị
+# Properly Valuing Both Sides of Each Agile Value Pair
 
-Trong **Agile Manifesto**, bốn cặp giá trị đều có cùng một cấu trúc: **ưu tiên điều được nêu ở vế trái hơn điều được nêu ở vế phải**, đồng thời khẳng định vế phải **vẫn có giá trị**. Đây là điểm rất dễ bị hiểu sai. Agile không yêu cầu bỏ quy trình, không viết tài liệu, né hợp đồng hay không lập kế hoạch. Agile yêu cầu cân nhắc cách dùng những thứ ấy sao cho phục vụ con người, sản phẩm vận hành được, sự hợp tác và khả năng thích ứng.
+In the **Agile Manifesto**, all four value pairs share the exact same structure: **prioritizing what is stated on the left over what is stated on the right**, while affirming that the right side **still has value**. This is very easy to misunderstand. Agile does not demand abandoning processes, writing zero documentation, avoiding contracts, or skipping planning. Agile asks teams to think carefully about how to use those things so they serve people, working software, collaboration, and adaptability.
 
-Bài thuộc chương **Giá trị Agile** của module **AGILE_DEVELOPMENT**, nơi người học tìm hiểu phát triển phần mềm thích ứng nhờ phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục. Hiểu đúng hai vế giúp nhóm vận dụng user story, backlog, Scrum, Kanban, XP và các thước đo dòng công việc theo mục tiêu tạo giá trị, thay vì biến phương pháp thành nghi thức.
+This lesson belongs to the **Agile Values** chapter of the **AGILE_DEVELOPMENT** module, where learners explore adaptive software development through early feedback, incremental delivery, and continuous improvement. Understanding both sides properly helps teams apply user stories, backlogs, Scrum, Kanban, XP, and workflow metrics toward value creation rather than turning methods into rituals.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nêu đúng bốn cặp giá trị của Agile Manifesto và giải thích ý nghĩa của câu kết chung cho cả bốn cặp.
-- Chỉ ra giá trị thực tế của **cả vế trái lẫn vế phải** trong mỗi cặp.
-- Phân biệt **ưu tiên tương đối khi cần đánh đổi** với việc **loại bỏ tuyệt đối** một phía.
-- Nhận diện quyết định cực đoan mang nhãn “Agile” nhưng làm tăng rủi ro, giảm chất lượng hoặc gây mất phối hợp.
-- Dùng một khung câu hỏi thực tế để điều chỉnh quy trình, tài liệu, hợp đồng và kế hoạch dựa trên bối cảnh, phản hồi và trách nhiệm.
+- State all four value pairs of the Agile Manifesto accurately and explain the meaning of the closing sentence shared by all four pairs.
+- Point out the practical value of **both the left side and the right side** in each pair.
+- Distinguish between **relative priority when making trade-offs** and **absolute elimination** of one side.
+- Spot extreme decisions labeled "Agile" that increase risk, lower quality, or break coordination.
+- Use a practical question framework to adjust processes, documentation, contracts, and plans based on context, feedback, and accountability.
 
-## 2. Đọc đầy đủ tuyên bố của Agile Manifesto
+## 2. Reading the Full Statement of the Agile Manifesto
 
-Agile Manifesto (2001) nêu bốn ưu tiên:
+The Agile Manifesto (2001) sets forth four priorities:
 
-| Vế được coi trọng hơn | Vế vẫn có giá trị |
+| Valued More | Still Has Value |
 | --- | --- |
-| **Cá nhân và tương tác** (*Individuals and interactions*) | Quy trình và công cụ (*Processes and tools*) |
-| **Phần mềm hoạt động được** (*Working software*) | Tài liệu đầy đủ, toàn diện (*Comprehensive documentation*) |
-| **Hợp tác với khách hàng** (*Customer collaboration*) | Đàm phán hợp đồng (*Contract negotiation*) |
-| **Đáp ứng thay đổi** (*Responding to change*) | Tuân theo kế hoạch (*Following a plan*) |
+| **Individuals and interactions** | Processes and tools |
+| **Working software** | Comprehensive documentation |
+| **Customer collaboration** | Contract negotiation |
+| **Responding to change** | Following a plan |
 
-Ý quan trọng nằm trong câu kết của tuyên bố:
+The crucial insight lies in the manifesto's closing sentence:
 
-> Dù những điều ở vế phải có giá trị, chúng tôi vẫn coi trọng những điều ở vế trái hơn.
+> That is, while there is value in the items on the right, we value the items on the left more.
 
-Đây là một **lựa chọn về mức độ ưu tiên**, không phải phép chia giữa “đúng” và “sai”. Khi hai phía cùng hỗ trợ một mục tiêu, hãy tận dụng cả hai. Khi việc làm quá mức ở phía phải cản trở kết quả thiết yếu ở phía trái, cần xem xét giảm hoặc điều chỉnh phần cản trở đó. Ngược lại, không được viện dẫn giá trị phía trái để bỏ qua nghĩa vụ bắt buộc, an toàn, chất lượng hay sự tin cậy.
+This is a **choice of priority**, not a binary split between "right" and "wrong." When both sides support a goal, leverage both. When excess on the right side impedes essential outcomes on the left side, review and reduce or adjust the impediment. Conversely, never invoke the left-side values to skip mandatory obligations, safety, quality, or reliability.
 
-### Ba tầng cần phân biệt
+### Three Layers to Distinguish
 
-1. **Giá trị** trả lời “khi phải cân nhắc, điều gì nên được chú trọng hơn?”. Bốn cặp trên thuộc tầng này.
-2. **Nguyên tắc** giải thích cách biến giá trị thành hành vi, ví dụ giao phần mềm có giá trị thường xuyên, hợp tác chặt chẽ và chú ý đến sự xuất sắc kỹ thuật.
-3. **Thực hành/công cụ** cụ thể hóa trong bối cảnh nhóm: user story, Product Backlog, Sprint Review, bảng Kanban, giới hạn WIP, kiểm thử tự động, CI, tài liệu API, kế hoạch phát hành...
+1. **Values** answer "when weighing options, what deserves greater emphasis?" The four pairs above sit at this layer.
+2. **Principles** explain how to turn values into behavior—for example, delivering valuable software frequently, close collaboration, and attention to technical excellence.
+3. **Practices/tools** make them concrete in the team's context: user stories, Product Backlog, Sprint Review, Kanban boards, WIP limits, automated testing, CI, API docs, release plans, and more.
 
-Không có công cụ hay nghi thức nào tự bảo đảm nhóm đã làm việc theo giá trị Agile. Cần xem **cách nhóm ra quyết định** và **kết quả đối với người dùng**, chứ không chỉ việc nhóm đã tổ chức họp hay sử dụng công cụ nào.
+No tool or ceremony guarantees a team is working by Agile values. You must look at **how the team makes decisions** and **outcomes for users**, not merely which meetings the team holds or which tools it uses.
 
-## 3. Nguyên tắc chung: “hơn” không có nghĩa “thay cho”
+## 3. General Principle: "Over" Does Not Mean "Instead Of"
 
-So sánh hai cách diễn đạt:
+Compare two phrasings:
 
-- **Hiểu sai:** “Agile coi trọng con người nên quy trình không cần thiết”.
-- **Hiểu đúng:** “Quy trình cần hỗ trợ con người phối hợp hiệu quả; nếu một quy trình máy móc đang cản trở trao đổi và giải quyết vấn đề, nhóm phải xem lại nó”.
+- **Misconception:** "Agile values people, so processes are unnecessary."
+- **Accurate understanding:** "Processes should help people coordinate effectively; if a mechanical process is blocking conversation and problem-solving, the team must revisit it."
 
-Vế phải thường giải quyết những nhu cầu hoàn toàn chính đáng:
+The right side usually addresses completely legitimate needs:
 
-| Nhu cầu cần bảo đảm | Vế phải thường giúp bằng cách nào? |
+| Need to Safeguard | How the Right Side Usually Helps |
 | --- | --- |
-| Phối hợp ổn định giữa nhiều người | Quy trình và công cụ làm rõ trạng thái, trách nhiệm và cách bàn giao |
-| Lưu giữ tri thức, vận hành và bảo trì | Tài liệu ghi lại quyết định, giao diện, giới hạn, hướng dẫn xử lý sự cố |
-| Rõ quyền lợi, trách nhiệm và giới hạn rủi ro | Hợp đồng xác định phạm vi pháp lý, thanh toán, bảo mật, tiêu chí nghiệm thu |
-| Có định hướng sử dụng nguồn lực và thực hiện cam kết | Kế hoạch xác định mục tiêu, thứ tự ưu tiên, ngân sách, mốc thời gian và phụ thuộc |
+| Stable coordination among many people | Processes and tools clarify status, accountability, and handoffs |
+| Preserving knowledge, operations, and maintenance | Documentation records decisions, interfaces, limits, and incident recovery guides |
+| Clear rights, duties, and risk limits | Contracts define legal scope, payment, security, and acceptance criteria |
+| Direction for resource use and fulfilling commitments | Plans define goals, priority order, budgets, milestones, and dependencies |
 
-Nếu thiếu những yếu tố này, công việc có thể phụ thuộc vào vài cá nhân, mất dấu quyết định, gây tranh chấp hoặc không thể phối hợp với đối tác. Mặt khác, **quy trình quá dày, tài liệu tạo cho đủ, hợp đồng quá cứng hoặc kế hoạch không chịu cập nhật** cũng có thể làm nhóm giao sản phẩm chậm và mất phản hồi.
+Without these elements, work can become dependent on a few individuals, lose track of decisions, trigger disputes, or fail to coordinate with partners. On the other hand, **overly heavy processes, documentation written just to check boxes, rigid contracts, or unmaintained plans** can slow delivery and starve feedback.
 
-Một cách đọc hữu ích là: **mỗi thứ ở vế phải nên giúp ích cho điều gì ở vế trái, với mức độ vừa đủ cho rủi ro và bối cảnh hiện tại**. “Vừa đủ” không có một con số cố định; hệ thống y tế, ngân hàng và trò chơi thử nghiệm sẽ cần mức kiểm soát khác nhau.
+A helpful reading is: **each item on the right should support something on the left, at a level sufficient for current risk and context**. "Sufficient" has no universal number; healthcare systems, banking systems, and experimental games require different levels of control.
 
 ~~~mermaid
 flowchart TD
-    A["Mục tiêu tạo giá trị và ràng buộc thực tế"] --> B{"Hai phía có thể hỗ trợ nhau?"}
-    B -->|"Có"| C["Giữ cơ chế ở vế phải<br/>đang giúp vế trái hiệu quả"]
-    B -->|"Có mâu thuẫn"| D["Xác định phần gây chậm,<br/>tốn công hoặc thiếu phản hồi"]
-    D --> E["Bảo toàn yêu cầu bắt buộc:<br/>an toàn, pháp lý, chất lượng, cam kết"]
-    E --> F["Điều chỉnh quy trình/tài liệu/<br/>hợp đồng/kế hoạch"]
-    C --> G["Kiểm tra kết quả, lấy phản hồi"]
+    A["Value creation goal and real constraints"] --> B{"Can both sides support each other?"}
+    B -->|"Yes"| C["Keep right-side mechanisms<br/>that effectively help the left side"]
+    B -->|"Conflict exists"| D["Identify what causes delay,<br/>waste, or missing feedback"]
+    D --> E["Preserve mandatory requirements:<br/>safety, legal, quality, commitments"]
+    E --> F["Adjust process/documentation/<br/>contract/plan"]
+    C --> G["Inspect outcomes, gather feedback"]
     F --> G
     G --> A
 ~~~
 
-Sơ đồ mô tả **cách cân nhắc**, không phải thuật toán quyết định cứng. Nếu một nghĩa vụ bảo mật là bắt buộc, nhóm không thể lấy lý do muốn giao sớm để bỏ qua nghĩa vụ đó. Nhóm vẫn có thể tìm cách kiểm thử, tự động hóa và phản hồi sớm hơn **trong phạm vi các yêu cầu bắt buộc**.
+The diagram illustrates **how to weigh trade-offs**, not a rigid decision algorithm. If a security obligation is mandatory, the team cannot use "delivering early" as an excuse to bypass it. The team can still find ways to test, automate, and gather feedback earlier **within mandatory requirements**.
 
-## 4. Cặp 1 — Cá nhân và tương tác hơn quy trình và công cụ
+## 4. Pair 1 — Individuals and Interactions over Processes and Tools
 
-### Vế trái có giá trị gì?
+### What Value Does the Left Side Hold?
 
-Phát triển phần mềm đòi hỏi cùng hiểu một vấn đề còn thay đổi. Con người cần trao đổi, làm rõ giả định, chia sẻ kiến thức và phối hợp ra quyết định. Một cuộc nói chuyện đúng người, đúng thời điểm có thể giải quyết điều mơ hồ mà hàng chục bình luận trên ticket chưa làm rõ.
+Software development requires building shared understanding of an evolving problem. People need to talk, surface assumptions, share knowledge, and coordinate decisions. A conversation among the right people at the right time can resolve ambiguity that dozens of ticket comments never clear up.
 
-Ví dụ: yêu cầu “học viên tiếp tục bài học ở vị trí cũ” chưa nói rõ trường hợp học trên điện thoại rồi mở máy tính. Developers, người hiểu sản phẩm và người kiểm thử thảo luận trực tiếp để chốt hành vi mong muốn, sau đó ghi lại quyết định cần thiết. Sự tương tác làm giảm hiểu sai trước khi nhóm viết mã.
+Example: the requirement "learners resume the lesson at their previous position" leaves unclear what happens if someone studies on mobile and then opens a laptop. Developers, product people, and testers discuss directly to agree on expected behavior, then record the necessary decision. Interaction reduces misunderstanding before code is written.
 
-### Vế phải có giá trị gì?
+### What Value Does the Right Side Hold?
 
-Quy trình và công cụ giúp phối hợp lặp lại được, đặc biệt khi nhóm lớn, làm việc từ xa, có nhân sự mới hoặc cần truy vết:
+Processes and tools enable repeatable coordination, especially when teams are large, remote, onboarding new members, or needing traceability:
 
-- Bảng Kanban và giới hạn WIP cho mọi người thấy công việc đang ở đâu, mục nào bị chặn.
-- Product Backlog giúp minh bạch thứ tự ưu tiên và các mục đang chờ làm rõ.
-- Quy tắc review mã, kiểm thử CI và tiêu chí hoàn thành ngăn lỗi bị bỏ sót khi nhiều người cùng thay đổi hệ thống.
-- Biên bản quyết định ngắn giúp người vắng mặt hiểu vì sao một lựa chọn được đưa ra.
+- Kanban boards and WIP limits show everyone where work stands and which items are blocked.
+- The Product Backlog keeps priority order and items awaiting refinement transparent.
+- Code review rules, CI checks, and completion criteria prevent defects from slipping through when many people edit the system.
+- Brief decision notes help absent members understand why a choice was made.
 
-**Lệch về vế phải:** nhóm buộc đi qua sáu cấp duyệt dù thay đổi rất nhỏ; các thành viên chỉ chuyển ticket mà không trao đổi với nhau; công cụ quyết định cách làm dù thực tế đã khác.
+**Over-indexing on the right:** a team forces six approval layers even for tiny fixes; members merely push tickets around without talking to one another; tools dictate the workflow even when reality differs.
 
-**Lệch về vế trái:** mọi quyết định đều nói miệng, không ghi lại, người khác không biết trạng thái; thiếu điểm kiểm soát khiến lỗi nghiêm trọng đi qua; chỉ người dự họp mới biết cần làm gì.
+**Over-indexing on the left:** all decisions stay verbal and unrecorded so others lack visibility; missing checkpoints let critical bugs slip through; only meeting attendees know what to do.
 
-**Cân bằng thực tế:** ưu tiên hội thoại để giải quyết sự mơ hồ và vấn đề phức tạp, sau đó lưu thông tin cần thiết ở chỗ dùng chung. Dùng quy trình tối thiểu nhưng đủ rõ để hỗ trợ trách nhiệm và chất lượng. Một nhóm làm việc phân tán có thể ưu tiên trao đổi không đồng bộ bằng văn bản hơn cuộc họp trực tiếp ở nhiều trường hợp; giá trị vẫn là **tương tác hiệu quả giữa con người**.
+**Practical balance:** prioritize conversation to resolve ambiguity and complex problems, then store essential info in shared places. Use minimal yet clear processes to support accountability and quality. A distributed team may favor asynchronous written discussion over live calls in many cases; the value remains **effective human interaction**.
 
-### Tình huống quyết định
+### Decision Scenario
 
-Một lỗi đăng nhập đang ảnh hưởng nhiều người dùng. Quy trình bình thường yêu cầu tạo ticket, chờ ba cấp xét duyệt rồi mới phân công xử lý. Nhóm có thể mở kênh phối hợp tức thời giữa kỹ thuật, vận hành và người ra quyết định, kích hoạt quy trình xử lý sự cố đã được phê duyệt, ghi nhận thay đổi và làm hậu kiểm. Như vậy, **tương tác nhanh và quy trình an toàn hỗ trợ nhau**.
+A login bug is impacting many users. Normal workflow requires opening a ticket, waiting through three approval tiers, and then assigning work. The team can open an immediate coordination channel across engineering, operations, and decision-makers, trigger the pre-approved incident response procedure, log the change, and run a postmortem. Thus, **fast interaction and safe process reinforce each other**.
 
-## 5. Cặp 2 — Phần mềm hoạt động được hơn tài liệu toàn diện
+## 5. Pair 2 — Working Software over Comprehensive Documentation
 
-### Vế trái có giá trị gì?
+### What Value Does the Left Side Hold?
 
-Phần mềm tạo phản hồi đáng tin hơn khi người dùng hoặc bên liên quan **thấy và trải nghiệm hành vi thật**. Một mô tả yêu cầu có thể nghe hợp lý nhưng chỉ khi sử dụng tính năng, người học mới nhận ra nút “Học tiếp” đặt quá xa hoặc tiến độ hiển thị không đúng.
+Software produces far more reliable feedback when users or stakeholders **see and experience real behavior**. A requirement description may sound reasonable, yet only while using the feature do learners notice the "Continue Learning" button is too hard to reach or progress displays inaccurately.
 
-“Hoạt động được” không đồng nghĩa một bản demo tạm bợ chỉ chạy trên máy lập trình viên. Với sản phẩm cụ thể, nhóm cần xác định tiêu chuẩn chất lượng như kiểm thử, khả năng tích hợp, bảo mật, khả năng sử dụng và điều kiện triển khai. Trong Scrum, Increment phải đáp ứng **Definition of Done** trước khi được xem là đã hoàn thành. Một Increment sử dụng được cũng không nhất thiết phải được phát hành ngay.
+"Working" does not mean a fragile demo running only on a developer's laptop. For any given product, the team must define quality standards such as testing, integrability, security, usability, and deployment readiness. In Scrum, an Increment must meet the **Definition of Done** before being considered complete. A usable Increment also does not necessarily have to be released immediately.
 
-### Vế phải có giá trị gì?
+### What Value Does the Right Side Hold?
 
-Tài liệu giúp tri thức sống lâu hơn cuộc trò chuyện và hỗ trợ những người không trực tiếp viết mã:
+Documentation helps knowledge outlive conversations and supports people who do not write code directly:
 
-| Loại tài liệu | Giá trị khi được viết đúng nhu cầu |
+| Document Type | Value When Written for Real Needs |
 | --- | --- |
-| User story kèm tiêu chí chấp nhận | Làm rõ hành vi mong đợi và giới hạn phạm vi |
-| Hướng dẫn chạy, triển khai, khôi phục | Giúp vận hành và xử lý sự cố |
-| Tài liệu API hoặc hợp đồng dữ liệu | Giúp các nhóm tích hợp chính xác |
-| Ghi chú quyết định kiến trúc | Giúp người đến sau hiểu lý do và các đánh đổi |
-| Hồ sơ kiểm thử, bảo mật, truy vết | Cung cấp bằng chứng khi quy định, hợp đồng hoặc mức rủi ro yêu cầu |
-| Hướng dẫn sử dụng | Giúp người dùng thực sự tiếp cận tính năng |
+| User stories with acceptance criteria | Clarifies expected behavior and scope boundaries |
+| Run, deployment, and recovery guides | Supports operations and incident response |
+| API docs or data contracts | Enables teams to integrate accurately |
+| Architecture Decision Records | Helps future maintainers understand rationale and trade-offs |
+| Testing, security, and traceability records | Provides evidence when regulations, contracts, or risk levels demand it |
+| User guides | Helps users actually adopt and use features |
 
-Độ chi tiết hợp lý phụ thuộc vào đối tượng đọc, tuổi thọ kiến thức và mức độ rủi ro. Với dịch vụ tài chính hoặc hệ thống có yêu cầu pháp lý, một số tài liệu và bằng chứng kiểm soát là **điều kiện bắt buộc để sản phẩm có thể sử dụng an toàn**, không phải phần thừa cần bỏ.
+The right level of detail depends on the audience, knowledge lifespan, and risk level. For financial services or regulated systems, certain documents and control evidence are **mandatory conditions for safe product use**, not excess baggage to discard.
 
-**Lệch về vế phải:** nhóm mất nhiều tuần hoàn thiện bộ tài liệu đặc tả chi tiết cho các giả định chưa kiểm chứng, nhưng chưa tạo được một chức năng dùng được để lấy phản hồi.
+**Over-indexing on the right:** the team spends weeks perfecting detailed specs for unverified assumptions without creating a single usable feature to gather feedback.
 
-**Lệch về vế trái:** nhóm giao mã không có hướng dẫn triển khai, tài liệu API sai, thiếu bằng chứng kiểm thử bắt buộc; tính năng chạy trong demo nhưng không thể vận hành hoặc bảo trì.
+**Over-indexing on the left:** the team ships code with no deployment instructions, wrong API docs, and missing mandatory test evidence; the feature runs in demos yet cannot be operated or maintained.
 
-**Cân bằng thực tế:** viết tài liệu để hỗ trợ hiểu đúng, vận hành và tuân thủ; cập nhật cùng những thay đổi có ý nghĩa của phần mềm. Xem xét dùng ví dụ thực thi, kiểm thử tự động và schema để giữ một phần đặc tả gần với sản phẩm, nhưng vẫn cung cấp phần giải thích cho con người khi cần.
+**Practical balance:** write documentation to support understanding, operations, and compliance; update it alongside meaningful software changes. Consider executable examples, automated tests, and schemas to keep part of the spec close to the product, while still providing human explanations where needed.
 
-### Tình huống quyết định
+### Decision Scenario
 
-Nhóm có yêu cầu xây tính năng “Học tiếp”. Hai phương án được đề xuất:
+A team receives a request to build a "Continue Learning" feature. Two options are proposed:
 
-1. Viết ngay bộ đặc tả 80 trang cho tất cả trường hợp dùng trong một năm.
-2. Làm rõ mục tiêu, ghi tiêu chí chấp nhận cho lát cắt đầu tiên, xây phần mềm có thể dùng được, kiểm thử, ghi lại những quyết định quan trọng và lấy phản hồi trước khi thiết kế chi tiết các khả năng chưa chắc cần.
+1. Immediately write an 80-page specification covering every use case for a full year.
+2. Clarify the goal, record acceptance criteria for the first slice, build usable software, test it, document key decisions, and gather feedback before detailing capabilities that may not be needed.
 
-Trong bối cảnh nhu cầu chưa chắc chắn, phương án 2 thường giúp học sớm hơn. Tuy nhiên, nếu ứng dụng phải đáp ứng chuẩn lưu trữ dữ liệu hoặc kiểm toán, phần tài liệu bắt buộc vẫn phải được tạo và xác minh. Agile không biến mọi tài liệu thành tùy chọn.
+Under uncertain requirements, option 2 usually accelerates learning. However, if the application must comply with data retention or audit standards, mandatory documentation must still be produced and verified. Agile does not make every document optional.
 
-## 6. Cặp 3 — Hợp tác với khách hàng hơn đàm phán hợp đồng
+## 6. Pair 3 — Customer Collaboration over Contract Negotiation
 
-### Vế trái có giá trị gì?
+### What Value Does the Left Side Hold?
 
-Người làm sản phẩm cần hiểu vấn đề, kiểm chứng giải pháp và trao đổi khi ưu tiên thay đổi. **Hợp tác với khách hàng** bao gồm làm rõ nhu cầu, cùng quyết định đánh đổi, xem sản phẩm đang chạy, thảo luận phản hồi và điều chỉnh hướng đi.
+Product builders need to understand problems, verify solutions, and communicate when priorities shift. **Customer collaboration** includes clarifying needs, making trade-off decisions together, reviewing running software, discussing feedback, and adjusting direction.
 
-Ở đây, “khách hàng” có thể là người đặt hàng, người đại diện nhu cầu sản phẩm hoặc các bên liên quan đủ thẩm quyền; nhóm cũng cần tiếp xúc với **người dùng cuối thực tế** khi có thể. Người ký hợp đồng chưa chắc là người trực tiếp sử dụng sản phẩm. Để tránh xung đột, phải làm rõ ai cung cấp phản hồi, ai ưu tiên backlog và ai có quyền quyết định phạm vi, chi phí hoặc nghiệm thu.
+Here, "customer" can mean the buyer, product representative, or authorized stakeholders; the team should also engage **actual end users** whenever possible. The contract signer is not always the daily user. To avoid conflict, clarify who supplies feedback, who orders the backlog, and who holds authority over scope, cost, or acceptance.
 
-### Vế phải có giá trị gì?
+### What Value Does the Right Side Hold?
 
-Hợp đồng tạo khung hợp tác đáng tin cậy, đặc biệt giữa những tổ chức độc lập. Nó có thể quy định:
+Contracts establish a trustworthy framework for partnership, especially across independent organizations. They may specify:
 
-- Mục tiêu dịch vụ hoặc phạm vi ban đầu và cách quản lý thay đổi.
-- Ngân sách, thanh toán, giới hạn trách nhiệm và quyền sở hữu trí tuệ.
-- Bảo mật, bảo vệ dữ liệu, yêu cầu pháp lý, tiêu chuẩn chất lượng.
-- Cách nghiệm thu, giải quyết bất đồng, thời hạn và điều kiện chấm dứt.
+- Service goals or initial scope and how changes are managed.
+- Budget, payment terms, liability limits, and intellectual property.
+- Security, data protection, legal requirements, and quality standards.
+- Acceptance methods, dispute resolution, timelines, and termination clauses.
 
-Không thể bỏ qua các nội dung này chỉ bằng lời nói “chúng ta làm Agile”. Khi có hợp đồng hoặc nghĩa vụ pháp lý, mọi thay đổi phải đi theo **cơ chế được phép và được ghi nhận**. Sự hợp tác liên tục giúp phát hiện sớm thay đổi cần thương lượng, chứ không loại bỏ nhu cầu thương lượng.
+These provisions cannot be brushed aside simply by saying "we are Agile." When contracts or legal obligations apply, every change must follow **authorized and recorded mechanisms**. Ongoing collaboration surfaces changes needing negotiation early rather than removing the need for negotiation.
 
-**Lệch về vế phải:** hợp đồng được xem như danh sách tính năng cố định bất biến; khách hàng đến cuối dự án mới thấy sản phẩm; việc trao đổi chỉ xảy ra khi có tranh chấp hoặc yêu cầu thay đổi chính thức.
+**Over-indexing on the right:** the contract is treated as an immutable feature checklist; the customer sees the product only at final acceptance; communication occurs mainly during disputes or formal change requests.
 
-**Lệch về vế trái:** các bên liên tục bổ sung yêu cầu qua cuộc trò chuyện mà không thống nhất ảnh hưởng đến ngân sách, thời gian, dữ liệu và tiêu chí nghiệm thu; cuối cùng không ai rõ đâu là cam kết chính thức.
+**Over-indexing on the left:** parties continually add requests in casual conversations without aligning on budget, timeline, data, or acceptance criteria impact; eventually nobody knows what the official commitments are.
 
-**Cân bằng thực tế:** thỏa thuận nguyên tắc minh bạch về mục tiêu, trách nhiệm, giới hạn, chất lượng và cơ chế thay đổi; duy trì nhịp xem kết quả thực tế và ra quyết định cùng nhau. Với hợp đồng theo giá cố định, có thể thương lượng **phạm vi ưu tiên trong các giới hạn đã thỏa thuận**, hoặc làm thủ tục thay đổi chính thức khi vượt giới hạn.
+**Practical balance:** agree on transparent principles for goals, responsibilities, limits, quality, and change mechanisms; maintain a cadence of inspecting real outcomes and deciding together. In fixed-price contracts, teams can negotiate **priority scope within agreed bounds**, or invoke formal change procedures when exceeding limits.
 
-### Tình huống quyết định
+### Decision Scenario
 
-Một công ty thuê nhà cung cấp phát triển cổng đăng ký khóa học. Sau bản chạy thử đầu tiên, người dùng muốn đăng ký bằng điện thoại thay vì chỉ email. Cách làm có tinh thần Agile là cùng đánh giá lợi ích, rủi ro và chi phí; kiểm tra liệu có thể đổi thứ tự các tính năng trong phạm vi hợp đồng hay không; ghi nhận thỏa thuận và triển khai lát cắt phù hợp. Không có nghĩa nhà cung cấp phải nhận mọi yêu cầu mới miễn phí, hoặc khách hàng không được thay đổi bất cứ điều gì.
+A company hires a vendor to build a course enrollment portal. After the first trial build, users ask to register via phone number rather than email only. An Agile-minded approach is to evaluate benefits, risks, and costs together; check whether features can be reordered within contractual bounds; record the agreement; and implement an appropriate slice. It does not mean the vendor must build every new request for free, or that the customer can never adjust anything.
 
-## 7. Cặp 4 — Đáp ứng thay đổi hơn tuân theo kế hoạch
+## 7. Pair 4 — Responding to Change over Following a Plan
 
-### Vế trái có giá trị gì?
+### What Value Does the Left Side Hold?
 
-Trong sản phẩm phức tạp, giả định ban đầu có thể sai hoặc nhanh chóng lỗi thời. Phản hồi người dùng, lỗi mới phát hiện, biến động kinh doanh và phát hiện kỹ thuật là những đầu vào cần được xem xét. **Đáp ứng thay đổi** nghĩa là có khả năng cập nhật quyết định có chủ đích khi xuất hiện bằng chứng tốt hơn.
+In complex products, initial assumptions can be wrong or quickly become outdated. User feedback, newly discovered defects, business shifts, and technical findings are inputs worth considering. **Responding to change** means deliberately updating decisions when stronger evidence appears.
 
-Khả năng thay đổi không tự có: sản phẩm chia thành các Increment nhỏ, kiểm thử đáng tin, tích hợp thường xuyên, thiết kế dễ sửa, backlog có thứ tự ưu tiên và các vòng phản hồi ngắn giúp nhóm điều chỉnh với chi phí thấp hơn.
+Adaptability does not appear by magic: splitting the product into small Increments, reliable testing, frequent integration, modifiable design, a prioritized backlog, and short feedback loops allow teams to adjust at lower cost.
 
-### Vế phải có giá trị gì?
+### What Value Does the Right Side Hold?
 
-Kế hoạch giúp nhóm:
+Plans help teams:
 
-- Biết mục tiêu, phạm vi đang dự kiến và tiêu chí thành công.
-- Sắp xếp ngân sách, năng lực, lịch phát hành và các phụ thuộc giữa nhóm.
-- Chủ động chuẩn bị kiểm thử, triển khai, đào tạo, truyền thông và hỗ trợ vận hành.
-- Nêu rõ giả định, rủi ro, mốc bắt buộc và thời điểm cần đánh giá lại.
+- Know the goal, projected scope, and success criteria.
+- Coordinate budgets, capacity, release schedules, and cross-team dependencies.
+- Proactively prepare testing, deployment, training, communications, and operational support.
+- Make assumptions, risks, mandatory milestones, and review points explicit.
 
-Kế hoạch trong Agile vẫn quan trọng, nhưng cần được **xem như dự báo và cam kết có bối cảnh**, tùy phần nào đã xác định chắc chắn, phần nào chỉ là giả định. Khi thông tin thay đổi, nhóm nên trao đổi tác động và cập nhật kế hoạch một cách minh bạch. Không phải mọi thay đổi được đề xuất đều có giá trị hoặc nên chấp thuận.
+Planning remains important in Agile, yet plans should be **treated as forecasts and context-aware commitments**, distinguishing what is certain from what is assumed. When information changes, the team communicates impacts and updates the plan transparently. Not every proposed change is valuable or worth approving.
 
-**Lệch về vế phải:** vẫn xây tính năng không còn được người dùng cần chỉ vì nó nằm trong kế hoạch quý; biết rủi ro mới nhưng không cập nhật thứ tự ưu tiên.
+**Over-indexing on the right:** building a feature users no longer need just because it sits in the quarterly plan; seeing new risks without updating priority order.
 
-**Lệch về vế trái:** đổi hướng liên tục theo ý kiến mới nhất, không kiểm chứng lợi ích, liên tục ngắt việc đang làm và không thể bảo đảm bất kỳ mục tiêu hay mốc quan trọng nào.
+**Over-indexing on the left:** constantly pivoting on the latest opinion without verifying benefits, repeatedly interrupting active work, and failing to meet any goal or key milestone.
 
-**Cân bằng thực tế:** giữ mục tiêu và ràng buộc minh bạch, kiểm tra giả định định kỳ, điều chỉnh chi tiết dựa trên bằng chứng. Phân biệt **thay đổi mục tiêu** với **thay đổi phương án để đạt mục tiêu**. Trong Scrum, Sprint Goal tạo trọng tâm; nếu phát hiện điều mới, Developers và Product Owner có thể làm rõ, thương lượng phạm vi Sprint mà không làm suy yếu Sprint Goal. Những thay đổi ảnh hưởng đến cam kết bên ngoài cần được trao đổi với người có thẩm quyền.
+**Practical balance:** keep goals and constraints transparent, test assumptions periodically, and refine details based on evidence. Distinguish **changing the goal** from **changing the approach to reach the goal**. In Scrum, the Sprint Goal provides focus; when new findings emerge, Developers and the Product Owner can clarify and renegotiate Sprint scope without undermining the Sprint Goal. Changes affecting external commitments must be discussed with authorized stakeholders.
 
-### Tình huống quyết định
+### Decision Scenario
 
-Kế hoạch dự kiến phát triển chức năng xuất báo cáo PDF sau chức năng “Học tiếp”. Dữ liệu sử dụng bản đầu cho thấy học viên bỏ dở nhiều vì khó xem trên màn hình nhỏ. Nhóm và người quyết định sản phẩm có thể ưu tiên sửa trải nghiệm di động ở đợt tiếp theo, lùi báo cáo PDF và cập nhật dự báo. Nếu báo cáo PDF là nghĩa vụ pháp lý có hạn cố định, nhóm phải bảo vệ hạn đó và tìm phương án phù hợp với năng lực còn lại.
+The plan schedules PDF report export right after "Continue Learning." Usage data from the initial build shows learners drop off often due to poor readability on small screens. The team and product decision-makers can prioritize improving the mobile experience next, defer the PDF report, and update forecasts. If the PDF report is a fixed-deadline legal obligation, the team must protect that deadline and find a solution fitting remaining capacity.
 
-## 8. Bốn cặp hỗ trợ nhau trong cùng một quyết định
+## 8. The Four Pairs Support Each Other in a Single Decision
 
-Không nên xem từng cặp như một khẩu hiệu riêng lẻ. Chúng thường tác động đồng thời:
+Each pair should not be treated as an isolated slogan. They frequently interact simultaneously:
 
-| Vấn đề phát sinh | Cặp giá trị cần soi chiếu | Câu hỏi giúp ra quyết định |
+| Emerging Issue | Value Pair to Examine | Guiding Question for Decisions |
 | --- | --- | --- |
-| Yêu cầu còn mơ hồ, các bên liên tục hiểu khác nhau | Cá nhân & tương tác / Quy trình & công cụ | Ai cần trao đổi trực tiếp? Quyết định nào cần lưu lại? |
-| Nhiều tài liệu hoàn thành nhưng chưa có phần mềm trải nghiệm được | Phần mềm hoạt động / Tài liệu toàn diện | Lát cắt nhỏ nhất có thể kiểm chứng là gì? Tài liệu nào giúp làm và dùng lát cắt đó an toàn? |
-| Khách hàng chỉ xuất hiện ở buổi nghiệm thu | Hợp tác khách hàng / Đàm phán hợp đồng | Có thể tổ chức phản hồi sớm theo cơ chế hợp đồng nào? |
-| Một phản hồi quan trọng trái với dự kiến quý | Đáp ứng thay đổi / Theo kế hoạch | Bằng chứng đủ mạnh chưa? Ai quyết định, chi phí đổi hướng và các cam kết là gì? |
+| Requirements stay vague; parties keep interpreting differently | Individuals & interactions / Processes & tools | Who needs to talk directly? Which decisions need recording? |
+| Lots of docs finished, yet no software users can try | Working software / Comprehensive documentation | What is the smallest verifiable slice? Which docs help build and operate it safely? |
+| Customer appears only at final acceptance | Customer collaboration / Contract negotiation | How can early feedback be structured within contractual mechanisms? |
+| Major feedback contradicts the quarterly plan | Responding to change / Following a plan | Is evidence strong enough? Who decides, and what are the switching costs and commitments? |
 
-Vì vậy, “coi trọng vế trái hơn” là **hướng ưu tiên cho hành động**. Nó không miễn trách nhiệm quản lý chất lượng, công việc, tài chính hoặc rủi ro. Nếu một lựa chọn được gọi là Agile nhưng khiến người dùng không thể sử dụng sản phẩm, đội ngũ không hiểu nhau hoặc cam kết bị phá vỡ vô cớ, cần xem lại cách diễn giải.
+Thus, "valuing the left more" is **an action-guiding priority**. It never excuses neglecting quality, work management, financial discipline, or risk control. If a choice labeled "Agile" leaves users unable to use the product, teams misaligned, or commitments broken arbitrarily, the interpretation needs correcting.
 
-## 9. Ví dụ xuyên suốt: phát triển tính năng “Học tiếp”
+## 9. End-to-End Example: Building the "Continue Learning" Feature
 
-Giả sử một nhóm phát triển nền tảng học trực tuyến nhận thấy học viên khó quay lại bài học đang dở. Nhóm có Product Owner, Developers, người kiểm thử, người thiết kế và đại diện hỗ trợ học viên. Mục tiêu là tăng tỷ lệ người học quay lại, nhưng chưa biết giao diện nào hiệu quả.
+Suppose an e-learning platform team notices learners struggle to return to an in-progress lesson. The team includes a Product Owner, Developers, testers, a designer, and a learner support representative. The goal is to increase learner return rates, though it is not yet clear which interface works best.
 
-### Giai đoạn A — Làm rõ vấn đề, chọn Increment đầu tiên
+### Phase A — Clarify the Problem, Choose the First Increment
 
-Nhóm mời người hiểu sản phẩm và đại diện hỗ trợ thảo luận cùng Developers. Họ viết một user story:
+The team invites product specialists and support representatives to discuss with Developers. They write a user story:
 
-> **Là** học viên đang học dở, **tôi muốn** vào lại đúng bài và vị trí đang học, **để** tiếp tục mà không cần tìm thủ công.
+> **As** a learner mid-course, **I want** to jump back to the exact lesson and position I was studying, **so that** I can continue without searching manually.
 
-Họ xác định tiêu chí chấp nhận: hệ thống lưu tiến độ sau thao tác học, hiển thị đúng bài tiếp theo và không làm lộ dữ liệu tiến độ của tài khoản khác. Trường hợp chưa học bài nào phải được xử lý có chủ đích. Các quyết định được ghi ngắn gọn trong backlog để người vắng mặt vẫn hiểu.
+They define acceptance criteria: the system saves progress after study actions, surfaces the right next lesson, and never exposes another account's progress data. The case where a user has not started any lesson must be handled intentionally. Decisions are captured concisely in the backlog so absent members stay aligned.
 
-- **Cặp 1:** cuộc trao đổi làm rõ giả định; backlog và tiêu chí chấp nhận giúp lưu hiểu biết chung.
-- **Cặp 2:** nhóm không chờ hoàn thành bộ tài liệu cho toàn bộ hệ thống gợi ý học tập; họ vẫn ghi đặc tả hành vi, dữ liệu và kiểm thử cần thiết.
-- **Cặp 3:** Product Owner xác nhận ưu tiên với khách hàng/bên liên quan; nếu có hợp đồng bên ngoài, nhóm xác nhận phạm vi có thể thực hiện.
-- **Cặp 4:** nhóm giữ mục tiêu giúp học viên quay lại học, còn thiết kế chi tiết được phép điều chỉnh khi có dữ liệu.
+- **Pair 1:** the conversation surfaced assumptions; the backlog and acceptance criteria preserve shared understanding.
+- **Pair 2:** the team did not wait to finish documentation for an entire recommendation engine; they still recorded behavior specs, data rules, and needed tests.
+- **Pair 3:** the Product Owner confirms priority with customers/stakeholders; if an external contract applies, the team verifies permissible scope.
+- **Pair 4:** the team holds steady on helping learners resume study, while allowing UI details to adjust as data arrives.
 
-### Giai đoạn B — Xây và kiểm tra phần mềm thực
+### Phase B — Build and Verify Real Software
 
-Nhóm lấy một lát cắt đủ nhỏ từ Product Backlog, triển khai giao diện và dịch vụ lưu tiến độ. Developers viết kiểm thử phù hợp, tích hợp thay đổi thường xuyên và sử dụng tiêu chí hoàn thành đã thống nhất. Với Scrum, Increment phải đạt Definition of Done; với Kanban, nhóm có thể trực quan hóa và giới hạn công việc đang làm để giảm việc dở dang. Các thực hành như kiểm thử tự động, refactoring của XP giúp giảm chi phí đổi hướng.
+The team pulls a small enough slice from the Product Backlog and implements the UI and progress-saving service. Developers write suitable tests, integrate changes frequently, and apply the agreed completion criteria. With Scrum, the Increment must satisfy the Definition of Done; with Kanban, the team can visualize and limit work in progress to curb half-finished work. XP practices like automated testing and refactoring lower the cost of pivoting.
 
-Sau bản chạy thử, học viên nhận xét nút “Học tiếp” khó tìm trên di động. Nhóm ghi nhận ý kiến cùng dữ liệu sử dụng thay vì tranh luận dựa vào bản đặc tả ban đầu. Họ sửa giao diện ở đợt tiếp theo và cập nhật những tài liệu có liên quan.
+After the trial build, learners comment that the "Continue Learning" button is hard to spot on mobile. The team records the feedback alongside usage data instead of arguing based on the initial specification. They refine the UI in the next cycle and update relevant documentation.
 
-### Giai đoạn C — Điều chỉnh kế hoạch một cách có trách nhiệm
+### Phase C — Adapt the Plan Responsibly
 
-Nếu tăng độ ưu tiên của cải tiến di động làm lùi một tính năng dự kiến khác, Product Owner minh bạch đánh đổi với bên liên quan và cập nhật backlog/dự báo. Nếu tính năng bị lùi gắn với hạn cam kết, nhóm phải đánh giá phụ thuộc, thống nhất thay đổi hoặc tìm phương án giữ hạn. Nhóm đo kết quả thực tế như tỷ lệ quay lại học và lỗi sử dụng, chứ không coi số ticket đóng là bằng chứng đủ về giá trị.
+If raising the priority of the mobile improvement delays another planned feature, the Product Owner transparently explains the trade-off to stakeholders and updates the backlog/forecast. If the delayed feature carries a committed deadline, the team assesses dependencies, agrees on changes, or finds ways to keep the date. The team measures real outcomes like return-to-study rates and usability errors, rather than treating closed ticket counts as proof of value.
 
-Qua ba giai đoạn, cả bốn vế phải **đều đang được sử dụng**: công cụ backlog, tài liệu hành vi, thỏa thuận trách nhiệm và kế hoạch. Điểm khác biệt là chúng được thiết kế để **hỗ trợ hợp tác, phần mềm hoạt động, phản hồi và thích ứng**.
+Across all three phases, all four right-side items **were actively used**: backlog tools, behavioral docs, accountability agreements, and plans. The difference is that they were designed to **support collaboration, working software, feedback, and adaptation**.
 
-## 10. Khung câu hỏi khi phải cân nhắc hai phía
+## 10. Question Framework When Balancing Both Sides
 
-Khi có ý kiến “Làm Agile thì bỏ bước này đi”, đừng kết luận ngay. Nhóm có thể dùng sáu câu hỏi:
+When someone says "Being Agile means dropping this step," do not jump to conclusions. Use six questions:
 
-1. **Giá trị cần tạo là gì?** Ai được lợi, dấu hiệu nào chứng minh kết quả tốt hơn?
-2. **Điều gì đang cản trở?** Quy trình, tài liệu, đàm phán hay kế hoạch đang gây chậm ở bước nào? Có dữ liệu hay ví dụ cụ thể không?
-3. **Vế phải đang bảo vệ nhu cầu nào?** Tri thức, an toàn, tuân thủ, trách nhiệm, ngân sách, chất lượng hay một phụ thuộc quan trọng?
-4. **Điều gì là bắt buộc và điều gì linh hoạt?** Xác định nghĩa vụ pháp lý/hợp đồng và yêu cầu chất lượng; đừng tự xem mọi quy định là tùy ý.
-5. **Có thể thay đổi nhỏ như thế nào?** Rút ngắn quy trình, tự động hóa kiểm tra, viết tài liệu sát mục đích, thêm buổi xem sản phẩm, chia nhỏ phạm vi hoặc cập nhật dự báo?
-6. **Kiểm chứng bằng gì và khi nào?** Dùng phản hồi khách hàng, sản phẩm chạy được, số lỗi, thời gian hoàn tất, mức đáp ứng cam kết để quyết định giữ hay điều chỉnh thử nghiệm.
+1. **What value needs to be created?** Who benefits, and what signal proves a better outcome?
+2. **What is getting in the way?** Where are processes, docs, negotiation, or plans causing delay? Are there concrete data or examples?
+3. **What need is the right side protecting?** Knowledge, safety, compliance, accountability, budget, quality, or a key dependency?
+4. **What is mandatory versus flexible?** Identify legal/contractual obligations and quality standards; do not assume every rule is arbitrary.
+5. **What small change can we try?** Streamline approval, automate checks, focus docs on purpose, add product reviews, trim scope, or update forecasts?
+6. **How and when will we verify?** Use customer feedback, running software, defect counts, cycle times, and commitment fulfillment to decide whether to keep or adjust the experiment.
 
-Ví dụ áp dụng:
+Applied examples:
 
-| Quan sát | Không nên kết luận vội | Thử nghiệm hợp lý |
+| Observation | Avoid Knee-Jerk Conclusion | Reasonable Experiment |
 | --- | --- | --- |
-| Chờ duyệt thủ công bốn ngày cho mỗi bản sửa nhỏ | “Agile không cần duyệt” | Phân loại theo rủi ro, tự động hóa kiểm thử, áp dụng quy trình duyệt nhanh cho thay đổi đủ điều kiện |
-| Tài liệu API luôn sai so với hệ thống thực | “Bỏ viết tài liệu là xong” | Sinh schema/API reference từ mã nguồn khi phù hợp; kiểm tra tài liệu trong CI và bổ sung hướng dẫn sử dụng |
-| Khách hàng thường yêu cầu thay đổi cuối dự án | “Khách hàng không biết họ muốn gì” | Tổ chức xem Increment sớm và thường xuyên, nêu quy tắc quyết định, cập nhật các thỏa thuận liên quan |
-| Kế hoạch Sprint liên tục xáo trộn | “Chấp nhận thay đổi là phải đổi ngay” | Làm rõ Sprint Goal, chính sách việc khẩn cấp, khả năng xử lý, ưu tiên và chi phí ngắt dòng công việc |
+| Waiting four days for manual approval on every tiny fix | "Agile needs no approvals" | Classify by risk, automate tests, apply fast-track approval for qualifying changes |
+| API documentation always drifts from the live system | "Stop writing docs altogether" | Generate schemas/API references from source code where fitting; validate docs in CI and keep usage guides |
+| Customers often request changes near project end | "Customers don't know what they want" | Hold early, frequent Increment reviews; clarify decision rules; update relevant agreements |
+| Sprint plan keeps getting disrupted | "Welcoming change means switching immediately" | Clarify Sprint Goal, expedite policy, capacity, priorities, and interruption costs |
 
-Điều cần đo không chỉ là tốc độ thực thi một bước riêng lẻ. Ví dụ, cắt bỏ toàn bộ bước review có thể giảm thời gian chờ trước mắt nhưng tăng lỗi sau phát hành và thời gian sửa lại. Cần xem **toàn bộ dòng tạo giá trị**, chất lượng và khả năng học từ kết quả.
+Look beyond the execution speed of one isolated step. For example, removing all code reviews may cut short-term wait time yet increase post-release bugs and rework. Evaluate the **entire value stream**, quality, and ability to learn from outcomes.
 
-## 11. Những hiểu nhầm thường gặp
+## 11. Common Misconceptions
 
-### “Ưu tiên vế trái nghĩa là vế phải không có giá trị”
+### "Valuing the left means the right has no value"
 
-Sai với câu kết rõ ràng của Agile Manifesto. Bản tuyên ngôn nói hai phía đều có giá trị và chỉ nêu mức độ ưu tiên. Việc loại bỏ hoàn toàn quy trình, tài liệu, hợp đồng hay kế hoạch thường tạo thêm rủi ro.
+This directly contradicts the closing sentence of the Agile Manifesto. The statement explicitly declares both sides have value and sets relative priority. Completely discarding processes, documentation, contracts, or plans usually adds risk.
 
-### “Agile chống quy trình và công cụ”
+### "Agile opposes processes and tools"
 
-Không. Scrum có trách nhiệm, sự kiện và artifact; Kanban có chính sách workflow và giới hạn WIP; XP có thực hành kỹ thuật rất kỷ luật. Vấn đề là **quy trình và công cụ có thực sự giúp con người phối hợp và tạo sản phẩm tốt hơn không**.
+No. Scrum defines accountabilities, events, and artifacts; Kanban defines workflow policies and WIP limits; XP prescribes highly disciplined engineering practices. The real question is **whether processes and tools actually help people collaborate and build better products**.
 
-### “Code chạy được thì không cần viết gì”
+### "If code runs, nothing needs to be written"
 
-Chạy một demo chưa chắc đạt yêu cầu bảo mật, vận hành, kiểm thử hoặc pháp lý. Tài liệu cần thiết có thể là một phần của điều kiện hoàn thành và khả năng sử dụng sản phẩm. Ưu tiên phần mềm hoạt động có nghĩa tài liệu cần phục vụ kết quả thực, không chỉ hoàn thành để đánh dấu.
+Running a demo does not guarantee security, operability, testing, or legal compliance. Required documentation can be part of completion criteria and product usability. Prioritizing working software means documentation must serve real outcomes, not just check boxes.
 
-### “Hợp tác với khách hàng tức là đáp ứng mọi yêu cầu”
+### "Customer collaboration means fulfilling every request"
 
-Hợp tác bao gồm giải thích ràng buộc, phản biện, trao đổi đánh đổi và cùng ra quyết định. Không phải mọi ý tưởng đều đáng thực hiện; không phải thay đổi nào cũng nằm trong phạm vi thỏa thuận. Hợp tác tốt cần rõ thẩm quyền và kỳ vọng.
+Collaboration includes explaining constraints, offering critique, discussing trade-offs, and deciding together. Not every idea is worth building; not every change fits within agreed scope. Good collaboration requires clear authority and expectations.
 
-### “Làm Agile là không cần kế hoạch”
+### "Working Agile means no planning"
 
-Không có định hướng, dự báo hay quản lý phụ thuộc thì việc phối hợp rất khó. Agile khuyến khích lập kế hoạch phù hợp, cập nhật khi hiểu biết tăng lên, tránh coi bản dự đoán ban đầu là chân lý bất biến.
+Without direction, forecasts, or dependency management, coordination becomes very hard. Agile encourages right-sized planning that updates as knowledge grows, avoiding treating initial guesses as immutable truth.
 
-### “Vế trái phải luôn thắng trong mọi tình huống”
+### "The left side must always win in every situation"
 
-Câu “coi trọng hơn” không cho phép bỏ yêu cầu bắt buộc. Chất lượng, pháp lý, bảo mật, khả năng tiếp cận, an toàn và nghĩa vụ đã cam kết vẫn phải được xử lý. Nếu có xung đột thật sự, nhóm cần điều chỉnh thiết kế, phạm vi, thời gian hoặc thương lượng có thẩm quyền; không nên tự ý vi phạm ràng buộc.
+"Valuing more" does not allow dropping mandatory obligations. Quality, legal, security, accessibility, safety, and committed obligations still apply. When genuine conflicts occur, adjust design, scope, timing, or negotiate with authorized roles; never unilaterally break constraints.
 
-### “Chỉ cần đọc đúng khẩu hiệu là đã Agile”
+### "Reciting the right slogans makes us Agile"
 
-Điều quan trọng là hành vi: nhóm có sẵn sàng trao đổi với người cần thiết, giao các Increment dùng được, lấy phản hồi sớm, ra quyết định minh bạch và cải tiến liên tục hay không. Những câu trả lời này phải được chứng minh qua cách làm và kết quả.
+What matters is behavior: whether the team willingly communicates with the right people, delivers usable Increments, gathers early feedback, makes transparent decisions, and improves continuously. Those answers must be demonstrated through practice and results.
 
-## 12. Tự kiểm tra cách hiểu
+## 12. Check Your Understanding
 
-### Câu 1
+### Question 1
 
-Một nhóm dùng bảng Kanban và checklist review mã. Thành viên nói: “Agile ưu tiên cá nhân và tương tác nên nên xóa hết hai thứ này”. Bạn phản hồi thế nào?
+A team uses a Kanban board and a code-review checklist. A member says: "Agile prioritizes individuals and interactions, so we should delete both." How would you respond?
 
-**Gợi ý:** Hỏi hai công cụ đang phục vụ việc phối hợp và chất lượng ra sao. Giữ phần có ích, sửa phần gây trở ngại. Giá trị ở vế trái không yêu cầu bỏ vế phải.
+**Hint:** Ask how those two tools currently serve coordination and quality. Keep what helps; fix what creates friction. Left-side values do not require deleting the right side.
 
-### Câu 2
+### Question 2
 
-Một nhóm đã viết 100 trang thiết kế nhưng chưa kiểm tra được hành vi chính với người dùng; nhóm khác giao tính năng nhưng không có khả năng khôi phục khi sự cố xảy ra. Hai nhóm lệch ở đâu?
+One team wrote 100 pages of design specs yet has not verified core behavior with users; another team shipped a feature with zero incident recovery capability. Where is each team off balance?
 
-**Gợi ý:** Nhóm thứ nhất có thể quá chú trọng tài liệu trước khi kiểm chứng phần mềm; nhóm thứ hai đang thiếu khả năng vận hành và tri thức cần thiết. Cả hai cần cân bằng việc giao phần mềm hoạt động và tài liệu phục vụ sử dụng, bảo trì, an toàn.
+**Hint:** The first team may be over-investing in documentation before validating software; the second lacks operational readiness and essential knowledge. Both need balance between delivering working software and maintaining docs that support usage, maintenance, and safety.
 
-### Câu 3
+### Question 3
 
-Khách hàng muốn thêm xác thực hai yếu tố trong khi hợp đồng ban đầu chỉ yêu cầu đăng nhập mật khẩu. Nhà cung cấp nên chấp nhận ngay hay từ chối ngay?
+A customer asks to add two-factor authentication, whereas the initial contract specified password login only. Should the vendor immediately say yes or no?
 
-**Gợi ý:** Cùng xem lợi ích bảo mật, nghĩa vụ bắt buộc, chi phí, phạm vi, thời hạn và quyền quyết định; sau đó thống nhất và ghi nhận thay đổi theo cơ chế đã thỏa thuận. Hợp tác và hợp đồng hỗ trợ nhau.
+**Hint:** Review security benefits, mandatory obligations, cost, scope, timeline, and decision authority together; then agree and record the change per agreed mechanisms. Collaboration and contracts support each other.
 
-### Câu 4
+### Question 4
 
-Kế hoạch quý nêu chức năng A phải làm trước B. Bản thử nghiệm cho thấy B giải quyết vấn đề người dùng cấp thiết hơn, nhưng A có mốc tuân thủ pháp lý. Nhóm nên làm gì?
+The quarterly plan states Feature A must precede Feature B. Trial testing shows B solves a more pressing user problem, yet A carries a legal compliance deadline. What should the team do?
 
-**Gợi ý:** Kiểm tra dữ liệu về giá trị B, xác định chính xác mốc và phạm vi nghĩa vụ A, đánh giá năng lực và các phương án chia nhỏ. Điều chỉnh phần linh hoạt, bảo vệ phần bắt buộc và công khai dự báo.
+**Hint:** Verify data on B's value, confirm exact deadline and scope of A's obligation, evaluate capacity and slicing options. Adjust what is flexible, protect what is mandatory, and share updated forecasts transparently.
 
-### Câu 5
+### Question 5
 
-Nhận xét nào đúng nhất?
+Which statement is most accurate?
 
-A. “Agile chọn vế trái nên loại bỏ vế phải.”  
-B. “Bốn cặp giá trị cho thấy cả hai vế quan trọng, nhưng vế trái được ưu tiên hơn khi cân nhắc cách làm.”  
-C. “Agile bắt buộc dùng Scrum, không cần hợp đồng và kế hoạch.”  
-D. “Đã dùng đúng công cụ thì không cần đo kết quả người dùng.”
+A. "Agile picks the left side and therefore eliminates the right side."  
+B. "The four value pairs show both sides matter, with the left side prioritized when weighing how to work."  
+C. "Agile mandates Scrum and removes the need for contracts and plans."  
+D. "Using the right tools removes the need to measure user outcomes."
 
-**Đáp án:** **B**. Các phương án còn lại biến định hướng giá trị thành quy tắc tuyệt đối hoặc đánh đồng phương pháp với kết quả.
+**Answer:** **B**. The remaining options turn value guidance into absolute rules or confuse methods with outcomes.
 
-## 13. Tóm tắt và áp dụng
+## 13. Summary and Application
 
-| Nếu muốn... | Hãy coi trọng... | Và sử dụng vế phải để... |
+| If You Want To... | Value More... | And Use the Right Side To... |
 | --- | --- | --- |
-| Phối hợp nhanh, giảm hiểu sai | **Con người và tương tác** | Quy trình, công cụ giúp minh bạch và duy trì chất lượng |
-| Kiểm chứng giá trị sớm | **Phần mềm hoạt động được** | Tài liệu hỗ trợ đúng hành vi, vận hành, bảo trì, tuân thủ |
-| Hiểu và đáp ứng nhu cầu có trách nhiệm | **Hợp tác với khách hàng** | Hợp đồng làm rõ ranh giới, trách nhiệm, cơ chế thay đổi |
-| Giữ sản phẩm phù hợp khi thông tin đổi | **Đáp ứng thay đổi** | Kế hoạch định hướng, dự báo, phối hợp và quản lý cam kết |
+| Coordinate fast and cut misunderstandings | **Individuals and interactions** | Let processes and tools create transparency and maintain quality |
+| Verify value early | **Working software** | Let documentation support accurate behavior, operations, maintenance, and compliance |
+| Understand and meet needs responsibly | **Customer collaboration** | Let contracts clarify boundaries, duties, and change mechanisms |
+| Keep the product fit as info shifts | **Responding to change** | Let plans guide direction, forecasts, coordination, and commitment management |
 
-Khi đưa những giá trị này vào thực hành, nhóm có thể dùng **user story và backlog** để làm rõ giá trị, **Scrum** để kiểm tra và thích ứng theo Sprint, **Kanban** để thấy các điểm nghẽn trong dòng công việc, **XP** để xây chất lượng kỹ thuật và những thước đo phù hợp để đánh giá khả năng giao hàng. Không thực hành nào tự thay thế câu hỏi trung tâm: **chúng ta có đang tạo ra phần mềm có ích, học đủ sớm và phối hợp tốt hơn theo thời gian không?**
+When putting these values into practice, teams can use **user stories and backlogs** to clarify value, **Scrum** to inspect and adapt in Sprints, **Kanban** to spot workflow bottlenecks, **XP** to build technical quality, and appropriate metrics to evaluate delivery capability. No practice replaces the central question: **are we building useful software, learning early enough, and collaborating better over time?**
 
-Nguồn định hướng gốc:
+Original guiding references:
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — bốn cặp giá trị và câu khẳng định vế phải cũng có giá trị.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — các nguyên tắc về giao phần mềm, hợp tác, thay đổi, chất lượng và cải tiến.
-- [The Scrum Guide](https://scrumguides.org/) — tham khảo thêm về Scrum Team, Increment, Definition of Done và thích ứng trong Sprint.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — the four value pairs and the statement affirming value on the right.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — principles on software delivery, collaboration, change, quality, and improvement.
+- [The Scrum Guide](https://scrumguides.org/) — further reference on the Scrum Team, Increment, Definition of Done, and adaptation within a Sprint.
 
-**Điểm cần nhớ:** Agile không thay thế một cực đoan bằng cực đoan ngược lại. Agile nhắc nhóm đặt con người, sản phẩm thực, quan hệ hợp tác và khả năng thích ứng **lên trước**, đồng thời tổ chức quy trình, tài liệu, hợp đồng và kế hoạch **đủ tốt để giúp bốn ưu tiên ấy thành hiện thực**.
+**Key takeaway:** Agile does not replace one extreme with the opposite extreme. Agile reminds teams to put people, real products, collaborative relationships, and adaptability **first**, while organizing processes, documentation, contracts, and plans **well enough to make those four priorities real**.

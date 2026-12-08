@@ -1,17 +1,17 @@
-# Hàm thuần, dữ liệu bất biến và khả năng suy luận chuỗi xử lý
+# Pure Functions, Immutable Data, and Pipeline Reasoning
 
-Một pipeline reactive có thể xử lý nhiều sự kiện trên các thread khác nhau, nối các thao tác bất đồng bộ và tiếp tục chạy trong khi trạng thái ứng dụng thay đổi. Nếu mỗi bước tùy ý sửa dữ liệu dùng chung hoặc tạo tác dụng phụ khó quan sát, việc xác định kết quả của pipeline trở nên khó khăn: cùng một đầu vào có thể cho kết quả khác nhau tùy thời điểm, thứ tự thread hoặc lần subscribe.
+A reactive pipeline can process many events across different threads, chain asynchronous operations, and continue running while application state changes. If each step arbitrarily mutates shared data or produces hard-to-observe side effects, determining the pipeline's outcome becomes difficult: the same input can yield different results depending on timing, thread ordering, or subscription.
 
-Hàm thuần và dữ liệu bất biến giúp giảm sự phụ thuộc ẩn đó. Hàm thuần cho cùng một đầu vào luôn cho cùng một đầu ra và không thay đổi trạng thái bên ngoài. Dữ liệu bất biến không bị sửa sau khi tạo; muốn biểu diễn trạng thái mới, chương trình tạo một giá trị mới. Khi kết hợp hai nguyên tắc này với `map`, `filter`, `scan`, `flatMap` và các publisher của Reactor, mỗi bước trong chuỗi xử lý có đầu vào và đầu ra rõ ràng hơn, dễ kiểm thử và dễ suy luận hơn.
+Pure functions and immutable data reduce that hidden dependency. A pure function always returns the same output for the same input and does not alter external state. Immutable data is never modified after creation; to represent a new state, the program creates a new value. When combining these two principles with `map`, `filter`, `scan`, `flatMap`, and Reactor publishers, each step in the processing chain has clearer inputs and outputs, making it easier to test and reason about.
 
-## 1. Hàm thuần có hai đặc tính cốt lõi
+## 1. Pure functions have two core properties
 
-Một hàm được xem là thuần khi:
+A function is considered pure when:
 
-1. **Kết quả chỉ phụ thuộc vào đối số:** gọi hàm nhiều lần với cùng đầu vào sẽ nhận cùng kết quả.
-2. **Không có tác dụng phụ quan sát được:** hàm không sửa biến toàn cục, không ghi file, không gửi request, không cập nhật database, không thay đổi đối tượng đầu vào hoặc trạng thái dùng chung.
+1. **Its result depends only on its arguments:** calling the function multiple times with the same inputs produces the same result.
+2. **It has no observable side effects:** the function does not mutate global variables, write files, send requests, update a database, or modify input objects or shared state.
 
-Ví dụ một hàm thuần tính tổng tiền sau giảm giá:
+Example of a pure function calculating a discounted price:
 
 ```java
 static BigDecimal discountedPrice(BigDecimal price, BigDecimal rate) {
@@ -19,9 +19,9 @@ static BigDecimal discountedPrice(BigDecimal price, BigDecimal rate) {
 }
 ```
 
-Với cùng `price` và `rate`, hàm luôn tính ra cùng kết quả. Hàm không cần biết database, thời gian hệ thống, cấu hình toàn cục hay trạng thái của thread hiện tại.
+Given the same `price` and `rate`, the function always computes the same result. It does not need to know about a database, system time, global configuration, or the state of the current thread.
 
-Ngược lại, hàm sau không thuần:
+Conversely, the following function is impure:
 
 ```java
 private static BigDecimal lastPrice;
@@ -32,11 +32,11 @@ static BigDecimal calculateAndRemember(BigDecimal price) {
 }
 ```
 
-Hàm này sửa biến tĩnh `lastPrice`. Lời gọi có thể ảnh hưởng tới code khác và kết quả quan sát được phụ thuộc thứ tự gọi giữa các thread. Một hàm đọc thời gian hệ thống, sinh số ngẫu nhiên hoặc gọi dịch vụ ngoài cũng không thuần nếu kết quả không chỉ phụ thuộc đối số.
+This function mutates the static variable `lastPrice`. Calling it can affect other code, and the observed state depends on the call order across threads. A function that reads system time, generates random numbers, or calls an external service is also impure if its result does not depend solely on its arguments.
 
-## 2. Tính bất biến làm rõ quyền sở hữu dữ liệu
+## 2. Immutability clarifies data ownership
 
-Đối tượng mutable có thể bị sửa sau khi được truyền qua nhiều tầng. Nếu hai phần của pipeline cùng giữ một tham chiếu, một bên sửa đối tượng có thể làm bên kia nhìn thấy trạng thái mới mà không có tín hiệu nào thể hiện thay đổi đó.
+A mutable object can be modified after being passed through multiple layers. If two parts of a pipeline hold the same reference, one side modifying the object can cause the other side to observe a new state without any signal representing that change.
 
 ```java
 class MutableOrder {
@@ -48,9 +48,9 @@ class MutableOrder {
 }
 ```
 
-Giả sử một pipeline phát `MutableOrder` cho hai subscriber. Một subscriber gọi `setStatus("PAID")`; subscriber còn lại có thể quan sát trạng thái đã đổi dù nó không thực hiện thao tác đó. Nếu các subscriber xử lý trên nhiều thread, việc đọc và ghi đồng thời còn có thể tạo race condition.
+Suppose a pipeline emits a `MutableOrder` to two subscribers. One subscriber calls `setStatus("PAID")`; the other subscriber may observe the changed status even though it never performed that action. If subscribers process on multiple threads, concurrent reads and writes can also create a race condition.
 
-Với dữ liệu bất biến, trạng thái mới được biểu diễn bằng một đối tượng mới:
+With immutable data, a new state is represented by a new object:
 
 ```java
 record Order(String id, String status, BigDecimal total) {
@@ -63,9 +63,9 @@ Order pending = new Order("ORD-42", "PENDING", new BigDecimal("120.00"));
 Order paid = pending.withStatus("PAID");
 ```
 
-`pending` vẫn giữ trạng thái `PENDING`; `paid` là một giá trị khác mang trạng thái `PAID`. Không có bước nào âm thầm sửa dữ liệu mà subscriber khác đang giữ.
+`pending` keeps the `PENDING` status; `paid` is another value carrying the `PAID` status. No step silently mutates data held by another subscriber.
 
-`record` tạo các field final và cung cấp accessor, `equals`, `hashCode` cùng `toString`, nhưng tính bất biến chỉ ở mức nông. Nếu một field tham chiếu tới `List`, `Map` hoặc đối tượng mutable khác, nội dung bên trong vẫn có thể bị thay đổi. Hãy sao chép dữ liệu mutable khi tạo đối tượng và chỉ công khai các cấu trúc không thể sửa:
+A `record` creates final fields and provides accessors, `equals`, `hashCode`, and `toString`, but its immutability is shallow. If a field references a `List`, `Map`, or another mutable object, the inner contents can still be modified. Copy mutable data on object creation and expose only unmodifiable structures:
 
 ```java
 record OrderSnapshot(String id, List<String> itemIds) {
@@ -75,21 +75,21 @@ record OrderSnapshot(String id, List<String> itemIds) {
 }
 ```
 
-`List.copyOf` tạo danh sách không thể sửa thông qua tham chiếu trả về. Nếu phần tử trong danh sách cũng mutable, cần bảo đảm chúng bất biến hoặc sao chép sâu theo yêu cầu của miền dữ liệu.
+`List.copyOf` creates a list that cannot be modified through the returned reference. If elements inside the list are also mutable, ensure they are immutable or deep-copied according to the domain requirements.
 
-## 3. Referential transparency giúp suy luận bằng thay thế
+## 3. Referential transparency enables equational reasoning
 
-Một biểu thức có tính *referential transparency* nếu có thể thay biểu thức đó bằng giá trị kết quả của nó mà không làm thay đổi hành vi chương trình. Hàm thuần trên dữ liệu bất biến thường có tính chất này.
+An expression has *referential transparency* if it can be replaced with its resulting value without changing the program's behavior. Pure functions over immutable data usually exhibit this property.
 
-Ví dụ:
+For example:
 
 ```java
 BigDecimal total = discountedPrice(new BigDecimal("100"), new BigDecimal("0.1"));
 ```
 
-Vì đầu vào cố định và hàm thuần, có thể suy luận biểu thức tương đương với giá trị `90`. Việc đọc code không cần xét tới trạng thái ẩn hoặc thời điểm gọi.
+Because the inputs are fixed and the function is pure, you can reason that the expression is equivalent to the value `90`. Reading the code does not require considering hidden state or call timing.
 
-Trong pipeline reactive, điều này làm cho từng phép biến đổi dễ hiểu hơn:
+In a reactive pipeline, this makes each transformation easier to understand:
 
 ```java
 Mono<OrderView> view = orderRepository.findById(orderId)
@@ -97,13 +97,13 @@ Mono<OrderView> view = orderRepository.findById(orderId)
     .map(orderMapper::toView);
 ```
 
-Nếu `withStatus` và `toView` là các hàm thuần, mỗi bước chỉ biến đổi giá trị nhận được. Chúng không sửa đối tượng nguồn và không phụ thuộc vào trạng thái bên ngoài. Khi cần kiểm tra kết quả, có thể gọi trực tiếp các hàm đó trong unit test mà không cần khởi tạo Reactor hoặc mock database.
+If `withStatus` and `toView` are pure functions, each step simply transforms the value it receives. They do not mutate the source object and do not depend on external state. When verifying the result, you can call those functions directly in unit tests without initializing Reactor or mocking a database.
 
-Tính thuần không đồng nghĩa với tính lười (lazy) hay bất đồng bộ. Một hàm thuần có thể chạy ngay và một publisher lazy vẫn có thể thực hiện tác dụng phụ khi subscribe. Đây là hai khía cạnh khác nhau: purity nói về quan hệ đầu vào/đầu ra và tác dụng phụ; laziness nói về thời điểm thực thi.
+Purity is not synonymous with laziness or asynchronicity. A pure function can execute eagerly, and a lazy publisher can still perform side effects upon subscription. These are two distinct dimensions: purity concerns input/output relationships and side effects; laziness concerns execution timing.
 
-## 4. map và filter là nơi phù hợp cho phép biến đổi thuần
+## 4. map and filter are suitable places for pure transformations
 
-`map` biến đổi từng payload. `filter` quyết định giữ hay bỏ phần tử dựa trên predicate. Khi hàm truyền vào là hàm thuần, ý nghĩa của pipeline dễ đọc và kết quả không phụ thuộc thứ tự thực thi giữa các thread:
+`map` transforms each payload. `filter` decides whether to keep or drop an element based on a predicate. When the passed functions are pure, the pipeline's intent is easy to read and the outcome does not depend on thread execution order:
 
 ```java
 Flux<OrderView> visibleOrders = orderRepository.findAll()
@@ -111,9 +111,9 @@ Flux<OrderView> visibleOrders = orderRepository.findAll()
     .map(orderMapper::toView);
 ```
 
-Ở đây, `isVisible` và `toView` nên chỉ đọc dữ liệu và trả kết quả. Nếu mapper sửa đối tượng gốc, subscriber khác có thể nhận dữ liệu đã bị thay đổi. Nếu predicate đọc một biến cấu hình mutable, cùng một phần tử có thể được giữ hoặc loại tùy thời điểm đánh giá.
+Here, `isVisible` and `toView` should only read data and return a result. If the mapper mutates the original object, another subscriber might receive altered data. If the predicate reads a mutable configuration variable, the same element might be kept or dropped depending on evaluation timing.
 
-Khi cần cấu hình thay đổi, hãy đưa giá trị cấu hình vào đầu vào một cách rõ ràng hoặc tạo một snapshot bất biến cho lần xử lý:
+When configuration needs to change, pass the configuration values explicitly as inputs or create an immutable snapshot for the processing run:
 
 ```java
 record VisibilityPolicy(Set<String> allowedStatuses) {
@@ -131,13 +131,13 @@ VisibilityPolicy policy = new VisibilityPolicy(Set.of("PAID", "SHIPPED"));
 Flux<Order> visible = orders.filter(policy::allows);
 ```
 
-Pipeline sử dụng một policy snapshot có thể được kiểm thử và suy luận độc lập. Nếu muốn cập nhật policy, tạo policy mới và xác định rõ subscription nào sử dụng phiên bản nào.
+A pipeline using a policy snapshot can be tested and reasoned about independently. If you want to update the policy, create a new policy and clearly determine which subscription uses which version.
 
-## 5. Tác dụng phụ nên nằm ở ranh giới có chủ đích
+## 5. Side effects belong at intentional boundaries
 
-Ứng dụng thực tế vẫn cần đọc database, gửi thông báo, ghi log hoặc cập nhật hệ thống bên ngoài. Mục tiêu không phải loại bỏ mọi tác dụng phụ mà là đặt chúng ở ranh giới dễ nhận biết, để phần biến đổi dữ liệu ở giữa giữ được tính thuần.
+Real applications still need to read databases, send notifications, write logs, or update external systems. The goal is not to eliminate all side effects, but to place them at clearly recognizable boundaries so that the data transformations in between remain pure.
 
-Ví dụ, service có thể đọc dữ liệu, biến đổi thuần, rồi ghi kết quả:
+For example, a service can read data, transform it purely, and then write the result:
 
 ```java
 Mono<OrderView> updateOrder(String orderId) {
@@ -148,24 +148,24 @@ Mono<OrderView> updateOrder(String orderId) {
 }
 ```
 
-`map` đầu tiên tạo một giá trị mới. `flatMap` nối thao tác lưu bất đồng bộ. Mapper cuối tạo view. Tác dụng phụ lưu database được thể hiện bằng một publisher riêng và lỗi của nó được truyền xuống caller.
+The first `map` creates a new value. `flatMap` chains the asynchronous save operation. The final mapper builds the view. The database save side effect is represented by a dedicated publisher, and its errors propagate to the caller.
 
-Các hook như `doOnNext`, `doOnSuccess` và `doOnError` phù hợp cho quan sát như log hoặc metric:
+Hooks such as `doOnNext`, `doOnSuccess`, and `doOnError` are appropriate for observability such as logging or metrics:
 
 ```java
 Mono<Order> order = orderRepository.findById(orderId)
     .doOnNext(value -> metrics.recordOrderRead(value.id()))
-    .doOnError(error -> log.warn("Không tải được đơn hàng {}", orderId, error));
+    .doOnError(error -> log.warn("Failed to load order {}", orderId, error));
 ```
 
-Hook `doOn...` vẫn là nơi thực hiện tác dụng phụ. Dùng nó cho quan sát nhỏ, không dùng để giấu một quy trình nghiệp vụ bất đồng bộ cần được chờ. Nếu cần gửi thông báo và chỉ hoàn tất khi gửi xong, hãy compose publisher bằng `flatMap` hoặc `then`, không gọi `subscribe()` bên trong hook.
+`doOn...` hooks are still places where side effects happen. Use them for lightweight observation, not to hide an asynchronous business workflow that needs to be awaited. If you need to send a notification and complete only after it finishes sending, compose its publisher using `flatMap` or `then`; do not call `subscribe()` inside a hook.
 
-## 6. Dữ liệu bất biến giúp xử lý đồng thời an toàn hơn
+## 6. Immutable data makes concurrency safer
 
-Reactive pipeline có thể chạy các nhánh trên nhiều thread, đặc biệt khi dùng `flatMap`, `publishOn` hoặc các nguồn bất đồng bộ. Nếu nhiều nhánh cùng sửa một đối tượng mutable, kết quả có thể phụ thuộc lịch chạy:
+Reactive pipelines can run branches across multiple threads, especially when using `flatMap`, `publishOn`, or asynchronous sources. If multiple branches mutate a single mutable object, the result can depend on scheduling:
 
 ```java
-// Rủi ro: nhiều nhánh cùng sửa một đối tượng dùng chung.
+// Risk: multiple branches mutate a single shared object.
 AtomicOrder shared = new AtomicOrder(orderId);
 
 Flux<Update> updates = updateSources.flatMap(source ->
@@ -173,9 +173,9 @@ Flux<Update> updates = updateSources.flatMap(source ->
 );
 ```
 
-`AtomicOrder` có thể cần khóa hoặc cơ chế đồng bộ để bảo vệ state. Ngay cả khi không có data race, thứ tự áp dụng các update vẫn có thể không xác định.
+`AtomicOrder` may need locks or synchronization to protect its state. Even without a data race, the order in which updates are applied can still be non-deterministic.
 
-Một hướng khác là mỗi nhánh tạo giá trị mới và kết hợp kết quả sau đó:
+An alternative is for each branch to produce a new value and combine the results afterward:
 
 ```java
 Flux<OrderUpdate> updates = updateSources.flatMap(source ->
@@ -183,13 +183,13 @@ Flux<OrderUpdate> updates = updateSources.flatMap(source ->
 );
 ```
 
-Mỗi nhánh chỉ tạo `OrderUpdate` bất biến. Tầng tổng hợp quyết định cách kết hợp chúng, ví dụ sắp xếp theo sequence number rồi áp dụng vào một snapshot mới. Việc hợp nhất state trở thành một phép biến đổi rõ ràng thay vì một loạt mutation cạnh tranh.
+Each branch only creates an immutable `OrderUpdate`. The aggregation layer decides how to combine them, such as sorting by sequence number and applying them into a new snapshot. Merging state becomes an explicit transformation rather than a series of competing mutations.
 
-Lưu ý: bất biến làm giảm nhu cầu khóa khi chia sẻ dữ liệu đọc, nhưng không tự giải quyết xung đột nghiệp vụ. Hai cập nhật cùng thay đổi một trường vẫn cần quy tắc ưu tiên, versioning hoặc optimistic locking. Tính bất biến giúp nhìn thấy xung đột và xử lý nó tại một bước tổng hợp có chủ đích.
+Note: immutability reduces the need for locking when sharing data for reads, but it does not automatically resolve business conflicts. Two updates modifying the same field still require precedence rules, versioning, or optimistic locking. Immutability makes conflicts visible so they can be handled at an intentional aggregation step.
 
-## 7. scan và reduce với accumulator bất biến
+## 7. scan and reduce with an immutable accumulator
 
-`scan` phát ra các trạng thái tích lũy sau từng phần tử; `reduce` chỉ phát trạng thái cuối khi nguồn hoàn tất. Khi accumulator tạo state mới thay vì sửa state cũ, chuỗi chuyển trạng thái có thể được kiểm tra từng bước:
+`scan` emits accumulated states after each element; `reduce` emits only the final state when the source completes. When the accumulator creates a new state instead of mutating the old one, state transitions can be inspected step by step:
 
 ```java
 record CartState(List<CartItem> items, BigDecimal total) {
@@ -213,18 +213,18 @@ Flux<CartState> states = cartEvents
     .scan(initial, CartState::add);
 ```
 
-Mỗi `CartState` là một snapshot mới. Subscriber có thể giữ snapshot trước đó mà không lo nó bị thay đổi khi sự kiện tiếp theo đến. Với `reduce`, có thể tính trạng thái cuối:
+Each `CartState` is a new snapshot. A subscriber can retain a previous snapshot without worrying that it will be mutated when the next event arrives. With `reduce`, the final state can be computed:
 
 ```java
 Mono<CartState> finalState = cartEvents
     .reduce(initial, CartState::add);
 ```
 
-Accumulator nên thuần và không sửa `initial` hoặc accumulator trước đó. Nếu mutate một `ArrayList` dùng chung trong accumulator, các snapshot được phát từ `scan` có thể cùng tham chiếu tới một list đang thay đổi, làm mất ý nghĩa của việc phát trạng thái theo thời gian.
+The accumulator should be pure and must not mutate `initial` or a previous accumulator. If you mutate a shared `ArrayList` inside the accumulator, the snapshots emitted by `scan` may all reference the same mutating list, defeating the purpose of emitting state over time.
 
-## 8. Không nhầm immutable state với state không bao giờ thay đổi
+## 8. Do not confuse immutable state with state that never changes
 
-Một ứng dụng quản lý trạng thái vẫn cần cập nhật state. Tính bất biến chỉ yêu cầu mỗi phiên bản state không bị sửa sau khi được tạo. State mới được tạo từ state cũ và sự kiện mới:
+A stateful application still needs to update state. Immutability only requires that each version of state is not modified after creation. A new state is derived from the old state and the new event:
 
 ```java
 record AccountState(BigDecimal balance, long version) {
@@ -237,20 +237,20 @@ record AccountState(BigDecimal balance, long version) {
 }
 ```
 
-Chuỗi sự kiện có thể được fold qua state:
+An event stream can be folded over state:
 
 ```java
 Mono<AccountState> currentState = deposits
     .reduce(initialState, AccountState::apply);
 ```
 
-Điều cần chú ý là thứ tự sự kiện. Nếu nguồn có thể phát đồng thời hoặc merge từ nhiều partition, thứ tự đến downstream có thể khác thứ tự nghiệp vụ. Khi thứ tự ảnh hưởng kết quả, cần sequence number, timestamp có quy tắc rõ hoặc partition key để đảm bảo các sự kiện của cùng aggregate được xử lý theo thứ tự.
+What requires attention is event ordering. If a source can emit concurrently or merge from multiple partitions, the arrival order downstream may differ from business order. When ordering affects the outcome, use a sequence number, a well-defined timestamp rule, or a partition key to ensure events for the same aggregate are processed in order.
 
-Không nên lưu state mới vào một biến toàn cục từ bên trong `map` hoặc `scan`. Hãy trả state mới trong publisher và để một ranh giới sở hữu state quyết định cách công bố snapshot mới. Với nhiều subscriber, có thể dùng một store hoặc sink được thiết kế để quản lý cập nhật và đồng bộ; không biến mọi toán tử thành nơi tự sửa state dùng chung.
+Do not store the new state into a global variable from inside `map` or `scan`. Return the new state in the publisher and let a state-owning boundary decide how to publish the new snapshot. For multiple subscribers, use a store or sink designed to manage updates and synchronization; do not turn every operator into a place that mutates shared state.
 
-## 9. Clock, random và cấu hình cần được đưa thành đầu vào
+## 9. Clock, random, and configuration must be passed as inputs
 
-Một hàm gắn timestamp bằng `Instant.now()` hoặc sinh mã ngẫu nhiên trực tiếp không còn thuần vì kết quả thay đổi theo môi trường và thời điểm. Để kiểm thử và suy luận, hãy đưa nguồn thời gian hoặc bộ sinh giá trị vào như dependency:
+A function that attaches a timestamp via `Instant.now()` or generates a random code directly is no longer pure because its output varies with the environment and time. For testability and reasoning, pass the time source or value generator as a dependency:
 
 ```java
 static OrderSnapshot markReviewed(OrderSnapshot order, Instant reviewedAt) {
@@ -262,13 +262,13 @@ Mono<OrderSnapshot> review(OrderSnapshot order, Clock clock) {
 }
 ```
 
-Hàm `markReviewed` thuần vì `reviewedAt` là đầu vào tường minh. Việc đọc clock được đặt ở ranh giới và có thể thay bằng `Clock.fixed(...)` trong test. Cách tương tự áp dụng cho random generator, cấu hình và user context: lấy giá trị tại ranh giới rồi truyền snapshot cần thiết vào hàm biến đổi.
+`markReviewed` is pure because `reviewedAt` is an explicit input. Reading the clock sits at the boundary and can be replaced with `Clock.fixed(...)` in tests. The same approach applies to random generators, configuration, and user context: capture the values at the boundary and pass the required snapshot into the transformation function.
 
-Đưa dependency vào đầu vào không làm mọi dependency trở thành dữ liệu bất biến. Nó làm rõ nơi lấy giá trị và cho phép test thay thế bằng implementation xác định. Nếu dependency có trạng thái nội bộ, cần quản lý thread safety và lifecycle riêng.
+Passing dependencies as inputs does not make every dependency immutable data. It clarifies where values are obtained and lets tests substitute deterministic implementations. If a dependency holds internal state, its thread safety and lifecycle must be managed separately.
 
-## 10. Kiểm thử hàm thuần và pipeline reactive
+## 10. Testing pure functions and reactive pipelines
 
-Hàm thuần có thể kiểm thử bằng unit test thông thường, không cần khởi chạy scheduler hoặc mock framework:
+Pure functions can be tested with ordinary unit tests, without running a scheduler or a mocking framework:
 
 ```java
 @Test
@@ -283,7 +283,7 @@ void withStatusCreatesNewOrderWithoutChangingOriginal() {
 }
 ```
 
-Với pipeline, `StepVerifier` xác minh chuỗi tín hiệu và giá trị được tạo:
+For pipelines, `StepVerifier` verifies the signal sequence and produced values:
 
 ```java
 StepVerifier.create(
@@ -301,23 +301,23 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Khi test state accumulation, kiểm tra cả snapshot trước và sau để bảo đảm accumulator không mutate state cũ. Khi test nhánh bất đồng bộ, dùng publisher giả lập hoặc `TestPublisher` để điều khiển thời điểm phát và lỗi. Tránh dựa vào thời gian hệ thống hoặc thread scheduling không xác định nếu không phải nội dung đang được kiểm thử.
+When testing state accumulation, check both the previous and next snapshots to verify that the accumulator does not mutate prior state. When testing asynchronous branches, use simulated publishers or `TestPublisher` to control emission timing and errors. Avoid relying on system time or non-deterministic thread scheduling unless that is what is being tested.
 
-## 11. Dấu hiệu pipeline khó suy luận
+## 11. Signs of a pipeline that is hard to reason about
 
-Một pipeline thường khó đọc hoặc dễ lỗi khi có các dấu hiệu sau:
+A pipeline is often hard to read or error-prone when it exhibits the following signs:
 
-- `map` hoặc `filter` sửa đối tượng đầu vào thay vì tạo giá trị mới.
-- Callback thay đổi biến ngoài pipeline hoặc một collection được chia sẻ.
-- Kết quả phụ thuộc `Instant.now()`, random hoặc cấu hình toàn cục được đọc ở nhiều vị trí.
-- Nhiều nhánh `flatMap` cùng cập nhật một state mutable.
-- `doOnNext` chứa logic nghiệp vụ hoặc gọi `subscribe()` cho một công việc khác.
-- Accumulator của `scan`/`reduce` tái sử dụng một đối tượng mutable làm các snapshot cũ thay đổi theo.
+- `map` or `filter` mutates input objects instead of creating new values.
+- Callbacks modify variables outside the pipeline or a shared collection.
+- Results depend on `Instant.now()`, randomness, or global configuration read in multiple places.
+- Multiple `flatMap` branches update the same mutable state.
+- `doOnNext` contains business logic or calls `subscribe()` for another piece of work.
+- A `scan`/`reduce` accumulator reuses a mutable object, causing past snapshots to mutate along with it.
 
-Khi gặp những trường hợp đó, hãy xác định tác dụng phụ thuộc về thành phần nào, đưa dependency thành đầu vào rõ ràng, tạo snapshot bất biến và compose publisher của thao tác I/O ở ranh giới phù hợp. Nếu state thật sự cần cập nhật dùng chung, gom quyền sở hữu state vào một component có hợp đồng đồng bộ và thứ tự cập nhật rõ ràng.
+When encountering these cases, identify which component owns the side effect, pass dependencies as explicit inputs, create immutable snapshots, and compose the I/O operation's publisher at the appropriate boundary. If state truly requires shared updates, consolidate state ownership into a single component with a clear synchronization and update-ordering contract.
 
-## 12. Áp dụng vào thiết kế pipeline reactive
+## 12. Applying this to reactive pipeline design
 
-Trong một pipeline Java reactive, hãy cố gắng giữ phần lớn bước xử lý ở dạng hàm thuần trên dữ liệu bất biến: `map` để chuyển đổi, `filter` để chọn phần tử, `scan` hoặc `reduce` để tính state mới. Đặt I/O và tác dụng phụ tại các ranh giới có thể quan sát, trả publisher để caller quản lý subscription, lỗi và cancellation. Khi cần trạng thái dùng chung, phát các phiên bản bất biến và xác định rõ thành phần chịu trách nhiệm công bố phiên bản tiếp theo.
+In a reactive Java pipeline, try to keep most processing steps as pure functions over immutable data: `map` to transform, `filter` to select elements, and `scan` or `reduce` to compute new state. Place I/O and side effects at observable boundaries, returning publishers so the caller manages subscription, errors, and cancellation. When shared state is required, emit immutable versions and clearly define which component is responsible for publishing the next version.
 
-Hàm thuần giúp biết một bước sẽ trả gì từ đầu vào của nó. Dữ liệu bất biến giúp biết một giá trị đã phát sẽ không bị thay đổi âm thầm sau đó. Kết hợp hai đặc tính này làm giảm phụ thuộc vào thứ tự thread và trạng thái ẩn, từ đó giúp chuỗi xử lý bất đồng bộ dễ kiểm thử, dễ gỡ lỗi và dễ mở rộng hơn trong Project Reactor và hệ sinh thái Reactive Streams.
+Pure functions make it clear what a step returns from its input. Immutable data guarantees that an emitted value will not be silently altered afterward. Combining these two properties reduces reliance on thread ordering and hidden state, making asynchronous processing chains easier to test, debug, and scale in Project Reactor and the Reactive Streams ecosystem.

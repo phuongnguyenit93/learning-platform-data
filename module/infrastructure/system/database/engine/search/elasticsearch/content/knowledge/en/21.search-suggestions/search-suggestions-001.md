@@ -1,167 +1,167 @@
-# Phân biệt autocomplete, sửa lỗi chính tả và gợi ý truy vấn
+# Distinguishing Autocomplete, Spell Correction, and Query Suggestions
 
-## 1. Ba nhu cầu thường bị gọi chung là “search suggestions”
+## 1. Three Needs Often Grouped Together as “Search Suggestions”
 
-Trong một ô tìm kiếm, người dùng có thể mong đợi ba kiểu trợ giúp khác nhau:
+In a search box, users may expect three different types of assistance:
 
-1. **Autocomplete (hoàn thành khi nhập):** người dùng mới gõ một phần từ khóa, hệ thống đề xuất tên sản phẩm, tiêu đề hoặc cụm từ có thể chọn ngay. Ví dụ gõ “tai nghe blu”, giao diện đề xuất “Tai nghe Bluetooth chống ồn”.
-2. **Sửa lỗi chính tả (spell correction):** người dùng đã nhập một từ hoặc cụm từ sai, hệ thống đưa ra cách viết có khả năng đúng. Ví dụ “tai nge bluetooth” có thể được gợi ý thành “tai nghe bluetooth”.
-3. **Gợi ý truy vấn (query suggestions):** hệ thống đề xuất các câu truy vấn hoàn chỉnh, thường dựa trên truy vấn phổ biến, xu hướng, danh mục hoặc danh sách biên tập. Ví dụ gõ “tai nghe”, giao diện gợi ý “tai nghe bluetooth chống ồn”, “tai nghe gaming không dây” và “tai nghe cho học online”.
+1. **Autocomplete (completion as you type):** the user has only typed part of a keyword, and the system proposes a product name, title, or phrase that can be selected immediately. For example, typing “tai nghe blu” prompts the UI to suggest “Tai nghe Bluetooth chống ồn”.
+2. **Spell correction:** the user has entered a misspelled word or phrase, and the system suggests a likely correct spelling. For example, “tai nge bluetooth” can be suggested as “tai nghe bluetooth”.
+3. **Query suggestions:** the system proposes complete search queries, usually based on popular queries, trends, categories, or curated editorial lists. For example, typing “tai nghe” causes the UI to suggest “tai nghe bluetooth chống ồn”, “tai nghe gaming không dây”, and “tai nghe cho học online”.
 
-Ba tính năng có thể xuất hiện cùng lúc trong một search box, nhưng mục tiêu và dữ liệu đầu vào khác nhau. Nếu dùng một cơ chế duy nhất cho cả ba, kết quả thường không đúng kỳ vọng: autocomplete không tự sửa lỗi; spell suggester không biết câu truy vấn nào đang phổ biến; query suggestion không nhất thiết trả về document phù hợp.
+All three features can appear simultaneously in a single search box, but their goals and input data differ. If a single mechanism is used for all three, results often miss expectations: autocomplete does not automatically fix typos; a spell suggester does not know which queries are popular; a query suggestion does not necessarily return matching documents.
 
-Elasticsearch cung cấp nhiều cách triển khai:
+Elasticsearch provides multiple implementation options:
 
-- Completion suggester cho autocomplete dạng prefix, tối ưu độ trễ thấp.
-- search_as_you_type field kết hợp multi_match bool_prefix cho tìm kiếm khi đang gõ, bao gồm prefix và infix.
-- Term suggester để đề xuất từ thay thế theo edit distance.
-- Phrase suggester để xếp hạng cách sửa cho toàn cụm từ dựa trên thống kê n-gram.
-- Một index truy vấn phổ biến hoặc được biên tập, dùng completion field hoặc search_as_you_type để gợi ý câu truy vấn.
-- Fuzzy query để tìm document có term gần giống, nhưng đây là truy vấn tìm document chứ không phải API tạo câu sửa lỗi.
+- Completion suggester for prefix-based autocomplete optimized for low latency.
+- `search_as_you_type` field combined with `multi_match` `bool_prefix` for searching as you type, including prefix and infix matching.
+- Term suggester to suggest replacement words by edit distance.
+- Phrase suggester to rank corrections for an entire phrase based on n-gram statistics.
+- An index of popular or curated queries using a `completion` field or `search_as_you_type` to suggest search queries.
+- Fuzzy query to find documents containing similar terms, though this is a document retrieval query rather than an API for generating correction phrases.
 
-Bài thuộc chương **Gợi ý tìm kiếm** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối mapping, analyzer, suggest API, Query DSL, relevance, dữ liệu truy vấn, bảo mật và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Search Suggestions** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The content connects mapping, analyzers, the suggest API, Query DSL, relevance, query data, security, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt autocomplete, spell correction và query suggestions.
-2. Chọn completion suggester hay search_as_you_type cho từng UX.
-3. Thiết kế completion field với input, weight và contexts.
-4. Dùng term suggester và phrase suggester đúng phạm vi.
-5. Phân biệt suggest API với fuzzy query và full-text search.
-6. Xây dựng index gợi ý truy vấn từ dữ liệu đã tổng hợp.
-7. Kiểm soát ranking, duplicate, stale suggestions và query quality.
-8. Thiết kế gợi ý cho tiếng Việt và dữ liệu đa ngôn ngữ bằng analyzer phù hợp.
-9. Tránh rò rỉ dữ liệu tenant hoặc truy vấn nhạy cảm.
-10. Tích hợp, kiểm thử và đo latency của search suggestion endpoint.
+1. Distinguish between autocomplete, spell correction, and query suggestions.
+2. Choose between the completion suggester and `search_as_you_type` for each UX.
+3. Design a `completion` field with `input`, `weight`, and `contexts`.
+4. Use the term suggester and phrase suggester within their proper scopes.
+5. Distinguish the suggest API from fuzzy queries and full-text search.
+6. Build a query suggestion index from aggregated data.
+7. Control ranking, duplicates, stale suggestions, and query quality.
+8. Design suggestions for Vietnamese and multilingual data using appropriate analyzers.
+9. Prevent leaking tenant data or sensitive queries.
+10. Integrate, test, and measure the latency of a search suggestion endpoint.
 
-**Nguyên tắc thiết kế:** autocomplete hoàn thành phần người dùng đang gõ; spell correction đề xuất cách viết có khả năng đúng; query suggestions đưa ra truy vấn hoàn chỉnh đáng chọn. Hãy chọn index, analyzer và ranking signals theo mục tiêu đó.
+**Design principle:** autocomplete completes what the user is typing; spell correction proposes a more likely spelling; query suggestions offer complete queries worth selecting. Choose your index, analyzer, and ranking signals according to that goal.
 
-## 2. Mô hình tổng thể của một search box
+## 2. Overall Model of a Search Box
 
-Một search box có thể triển khai nhiều nhánh suggestion:
+A search box can implement multiple suggestion branches:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng nhập text"] --> B["Chuẩn hóa input"]
+    A["User types text"] --> B["Normalize input"]
     B --> C["Autocomplete"]
     B --> D["Spell correction"]
     B --> E["Query suggestions"]
     C --> F["Completion / search_as_you_type"]
     D --> G["Term / phrase suggester"]
     E --> H["Query catalog + popularity"]
-    F --> I["Hợp nhất, xếp hạng và giới hạn"]
+    F --> I["Merge, rank, and limit"]
     G --> I
     H --> I
-    I --> J["Hiển thị suggestions"]
-    J --> K["Người dùng chọn hoặc tiếp tục nhập"]
-    K --> L["Chạy search query chính"]
+    I --> J["Display suggestions"]
+    J --> K["User selects or continues typing"]
+    K --> L["Run main search query"]
 ~~~
 
-Các nhánh có thể chạy đồng thời hoặc theo điều kiện:
+These branches can run concurrently or conditionally:
 
-- Khi input còn quá ngắn, chỉ chạy autocomplete prefix nhẹ hoặc chưa gợi ý.
-- Khi input có đủ ký tự, truy vấn completion/query catalog.
-- Khi không có kết quả hoặc có dấu hiệu gõ sai, chạy spell suggestion.
-- Khi người dùng chọn một query suggestion, chạy search query chính với câu truy vấn hoàn chỉnh.
-- Khi người dùng tiếp tục gõ, debounce request và hủy request cũ nếu có thể.
+- When the input is still too short, run only lightweight prefix autocomplete or do not suggest yet.
+- When the input has enough characters, query completion/query catalog.
+- When there are no results or signs of a typo, run spell suggestion.
+- When the user selects a query suggestion, run the main search query with the complete query string.
+- When the user keeps typing, debounce requests and cancel older requests if possible.
 
-Không cần chạy mọi suggester trên mọi phím bấm. Search suggestion là endpoint có tần suất gọi cao; ngân sách latency và số shard phải được thiết kế riêng.
+There is no need to run every suggester on every keystroke. Search suggestion is a high-frequency endpoint; its latency budget and shard count must be designed specifically for it.
 
-## 3. Phân biệt ba loại tính năng
+## 3. Distinguishing the Three Feature Types
 
 ### 3.1. Autocomplete
 
-Autocomplete trả về nội dung có thể hoàn thành từ prefix người dùng đã nhập.
+Autocomplete returns content that can complete the prefix the user has entered.
 
-Ví dụ:
+Examples:
 
-| Input | Gợi ý |
+| Input | Suggestion |
 |---|---|
 | tai nghe blu | Tai nghe Bluetooth chống ồn |
 | sam | Samsung Galaxy |
 | lap top | Laptop văn phòng |
 | spring da | Spring Data Elasticsearch |
 
-Autocomplete thường lấy dữ liệu từ:
+Autocomplete typically draws data from:
 
-- Tên sản phẩm.
-- Tiêu đề bài viết.
-- Tên thương hiệu.
-- Tên địa điểm.
-- Tên API hoặc class.
-- Cụm từ đã được chuẩn hóa để người dùng chọn.
+- Product names.
+- Article titles.
+- Brand names.
+- Place names.
+- API or class names.
+- Normalized phrases for the user to select.
 
-Kết quả có thể là document cụ thể hoặc cụm text. Nếu gợi ý tên sản phẩm, UI thường cần ID và metadata để mở trang sản phẩm. Nếu gợi ý câu truy vấn, UI cần chuỗi query có thể đưa vào search box.
+Results can be specific documents or text strings. When suggesting product names, the UI usually needs an ID and metadata to open the product page. When suggesting search queries, the UI needs a query string that can be placed into the search box.
 
-### 3.2. Spell correction
+### 3.2. Spell Correction
 
-Spell correction nhận input có khả năng sai chính tả và đề xuất một hoặc nhiều cách sửa.
+Spell correction receives input that may be misspelled and proposes one or more corrections.
 
-Ví dụ:
+Examples:
 
-| Input sai | Candidate sửa |
+| Misspelled input | Correction candidate |
 |---|---|
 | tai nge bluetooth | tai nghe bluetooth |
 | elsticsearch | elasticsearch |
 | wireles headphons | wireless headphones |
 | spring data elstic | spring data elastic |
 
-Spell correction không nên tự động thay mọi từ lạ. Tên thương hiệu, model, SKU, tên người và thuật ngữ kỹ thuật có thể không có trong từ điển phổ thông nhưng vẫn đúng.
+Spell correction should not automatically replace every unfamiliar word. Brand names, models, SKUs, proper names, and technical terms may not appear in a general dictionary yet still be valid.
 
-Hệ thống nên đưa candidate dưới dạng “Có phải bạn muốn tìm …?” hoặc dùng như tín hiệu hỗ trợ, tùy mức tin cậy. Không tự sửa âm thầm các truy vấn có thể là mã định danh.
+The system should present candidates as “Did you mean …?” or use them as supporting signals depending on confidence. Do not silently rewrite queries that may be identifiers.
 
-### 3.3. Query suggestions
+### 3.3. Query Suggestions
 
-Query suggestion đề xuất truy vấn hoàn chỉnh mà người dùng có thể chưa nghĩ tới.
+Query suggestion proposes complete queries that the user might not have thought of yet.
 
-Ví dụ khi nhập “tai nghe”:
+For example, when typing “tai nghe”:
 
 - tai nghe bluetooth chống ồn
 - tai nghe gaming không dây
 - tai nghe cho học online
 - tai nghe dưới 1 triệu
 
-Nguồn dữ liệu có thể gồm:
+Data sources may include:
 
-- Truy vấn phổ biến đã được tổng hợp từ search logs.
-- Truy vấn tăng trưởng theo thời gian.
-- Cụm từ được biên tập hoặc do merchandising quản lý.
-- Truy vấn theo danh mục hoặc ngữ cảnh trang.
-- Truy vấn được liên kết với campaign hoặc bộ lọc có sẵn.
+- Popular queries aggregated from search logs.
+- Queries trending over time.
+- Phrases curated or managed by merchandising.
+- Queries scoped by category or page context.
+- Queries linked to campaigns or prebuilt filters.
 
-Query suggestions nên tối ưu theo chất lượng và tính hữu ích, không chỉ theo tần suất. Một query rất phổ biến nhưng lỗi thời, không có kết quả hoặc vi phạm chính sách không nên được đề xuất.
+Query suggestions should optimize for quality and usefulness, not solely for frequency. A very popular query that is outdated, yields no results, or violates policies should not be suggested.
 
-### 3.4. Bảng so sánh
+### 3.4. Comparison Table
 
-| Tiêu chí | Autocomplete | Spell correction | Query suggestions |
+| Criterion | Autocomplete | Spell correction | Query suggestions |
 |---|---|---|---|
-| Input | Prefix chưa hoàn chỉnh | Từ/cụm từ có thể sai | Prefix của một query hoàn chỉnh |
-| Output | Tên document hoặc phần còn lại của cụm | Candidate viết đúng hơn | Câu truy vấn hoàn chỉnh |
-| Mục tiêu | Giảm thao tác gõ | Khôi phục ý định | Khám phá truy vấn hữu ích |
-| Dữ liệu | Document/title catalog | Terms và thống kê ngôn ngữ | Query catalog, popularity, editorial |
-| Elasticsearch | completion hoặc search_as_you_type | term/phrase suggester | completion/search_as_you_type trên query index |
+| Input | Incomplete prefix | Potentially misspelled word/phrase | Prefix of a complete query |
+| Output | Document name or remainder of phrase | More accurately spelled candidate | Complete search query |
+| Goal | Reduce typing effort | Recover user intent | Discover useful queries |
+| Data | Document/title catalog | Terms and language statistics | Query catalog, popularity, editorial |
+| Elasticsearch | `completion` or `search_as_you_type` | `term`/`phrase` suggester | `completion`/`search_as_you_type` on a query index |
 | Ranking | Prefix match, weight, context | Edit distance, frequency, n-gram | Popularity, recency, conversion, quality |
-| Rủi ro | Suggest quá rộng hoặc trùng | Sửa nhầm tên riêng | Đề xuất query nhạy cảm hoặc lỗi thời |
+| Risk | Overly broad or duplicate suggestions | Miscorrecting proper nouns | Suggesting sensitive or stale queries |
 
-## 4. Autocomplete với completion suggester
+## 4. Autocomplete with Completion Suggester
 
-### 4.1. Khi nào dùng completion?
+### 4.1. When to Use Completion?
 
-Completion suggester được thiết kế cho autocomplete có độ trễ thấp. Field kiểu completion tạo cấu trúc tìm kiếm riêng cho các input được index. Cấu trúc này hỗ trợ prefix lookup nhanh nhưng có chi phí xây dựng và lưu trong memory.
+The completion suggester is designed for low-latency autocomplete. A `completion` field builds a dedicated search structure for indexed inputs. This structure supports fast prefix lookups but carries build and memory costs.
 
-Phù hợp khi:
+Suitable when:
 
-- Cần gợi ý ngay trong lúc người dùng gõ.
-- Candidate list tương đối được kiểm soát.
-- Muốn gán weight cho từng input.
-- Muốn lọc hoặc boost theo category/geo context.
-- Không cần tìm chuỗi ở giữa bất kỳ token nào.
+- Instant suggestions are needed while the user types.
+- The candidate list is relatively controlled.
+- You want to assign a weight to each input.
+- You want to filter or boost by category/geo context.
+- You do not need to match a substring starting in the middle of an arbitrary token.
 
-Completion suggester thiên về prefix của input. Nếu cần tìm phần bắt đầu ở giữa tiêu đề hoặc hỗ trợ nhiều token linh hoạt, cân nhắc search_as_you_type.
+The completion suggester favors prefixes of the input. If you need matches starting in the middle of a title or flexible multi-token matching, consider `search_as_you_type`.
 
-### 4.2. Mapping completion field
+### 4.2. Mapping a Completion Field
 
-Ví dụ index sản phẩm:
+Example product index:
 
 ~~~http
 PUT products-suggest
@@ -187,9 +187,9 @@ Content-Type: application/json
 }
 ~~~
 
-Field product_suggest có kiểu completion. Nó có thể lưu một input hoặc nhiều input cho cùng document.
+The `product_suggest` field has type `completion`. It can store one input or multiple inputs for the same document.
 
-### 4.3. Index một candidate có nhiều input
+### 4.3. Indexing a Candidate with Multiple Inputs
 
 ~~~http
 PUT products-suggest/_doc/p-101?refresh=true
@@ -210,15 +210,15 @@ Content-Type: application/json
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- input: các chuỗi có thể được hoàn thành.
-- weight: tín hiệu trọng số để xếp hạng candidate.
-- Nhiều input cho phép gợi ý từ các cách gọi phổ biến, tên ngắn hoặc tên đa ngôn ngữ.
+- `input`: strings that can be completed.
+- `weight`: numeric weight signal for ranking candidates.
+- Multiple inputs enable suggestions from common aliases, short names, or multilingual names.
 
-Không index mọi biến thể tùy tiện. Input nên được chuẩn hóa, có ý nghĩa và tránh làm completion structure phình to.
+Do not index arbitrary variants indiscriminately. Inputs should be normalized, meaningful, and avoid bloating the completion structure.
 
-### 4.4. Query completion
+### 4.4. Querying Completion
 
 ~~~http
 POST products-suggest/_search
@@ -238,13 +238,13 @@ Content-Type: application/json
 }
 ~~~
 
-Response nằm trong suggest.product-autocomplete. Mỗi option có thể chứa text được gợi ý, score, và _source hoặc metadata tùy cấu hình.
+The response resides under `suggest.product-autocomplete`. Each option can contain the suggested text, score, and `_source` or metadata depending on configuration.
 
-skip_duplicates giúp tránh trả nhiều option trùng text trong cùng kết quả. Nếu nhiều document dùng chung một input, hãy xác định document nào cần đại diện và liệu UI có cần nhiều sản phẩm khác nhau hay chỉ một cụm gợi ý.
+`skip_duplicates` helps avoid returning multiple options with identical text in the same result. If multiple documents share an input, determine which document should represent it and whether the UI needs distinct products or just a single suggested phrase.
 
-### 4.5. Completion với category contexts
+### 4.5. Completion with Category Contexts
 
-Nếu muốn gợi ý theo danh mục, có thể cấu hình context:
+To suggest within a category, configure a context:
 
 ~~~http
 PUT products-context-suggest
@@ -267,7 +267,7 @@ Content-Type: application/json
 }
 ~~~
 
-Index candidate với context:
+Index a candidate with context:
 
 ~~~http
 PUT products-context-suggest/_doc/p-201?refresh=true
@@ -288,7 +288,7 @@ Content-Type: application/json
 }
 ~~~
 
-Query theo context:
+Query by context:
 
 ~~~http
 POST products-context-suggest/_search
@@ -312,48 +312,48 @@ Content-Type: application/json
 }
 ~~~
 
-Contexts có thể lọc hoặc boost candidate. Khi một completion field được cấu hình contexts, context tương ứng phải được cung cấp khi index và query. Elasticsearch hỗ trợ category và geo contexts; mỗi completion field có giới hạn số context mappings.
+Contexts can filter or boost candidates. When a completion field is configured with contexts, the corresponding contexts must be provided at index and query time. Elasticsearch supports `category` and `geo` contexts; each completion field has a limit on the number of context mappings.
 
-**Context không tự thay thế authorization.** Với dữ liệu đa tenant, backend phải kiểm soát context và phạm vi index từ server-side identity. Không tin category/tenant do client tùy ý gửi để quyết định quyền xem dữ liệu.
+**Contexts do not replace authorization.** For multi-tenant data, the backend must enforce contexts and index scope from server-side identity. Never trust an arbitrary category/tenant sent by the client to decide data visibility.
 
-### 4.6. Weight và ranking
+### 4.6. Weight and Ranking
 
-Weight giúp ưu tiên candidate, ví dụ:
+Weight helps prioritize candidates, for example:
 
-| Candidate | Weight minh họa | Lý do |
+| Candidate | Illustrative Weight | Reason |
 |---|---:|---|
-| Tai nghe Bluetooth chống ồn | 120 | Truy vấn phổ biến, sản phẩm quan trọng |
-| Tai nghe gaming không dây | 90 | Có nhu cầu ổn định |
-| Tai nghe adapter hiếm | 10 | Ít được chọn |
+| Tai nghe Bluetooth chống ồn | 120 | Popular query, key product |
+| Tai nghe gaming không dây | 90 | Steady demand |
+| Tai nghe adapter hiếm | 10 | Rarely selected |
 
-Weight không phải xác suất click hoặc relevance score chuẩn hóa. Hãy coi nó là tín hiệu ranking. Nếu weight quá lớn, candidate có thể xuất hiện trước dù prefix match hoặc ngữ cảnh không phù hợp.
+Weight is not a click probability or a normalized relevance score. Treat it as a ranking signal. If weight is too large, a candidate may appear ahead of others even when its prefix match or context is less appropriate.
 
-Có thể tính weight từ tín hiệu đã tổng hợp như click count, conversion hoặc editorial priority, sau đó giới hạn miền giá trị và cập nhật theo batch.
+Weight can be computed from aggregated signals such as click count, conversion, or editorial priority, then clamped to a range and updated in batches.
 
-### 4.7. Chi phí và giới hạn completion
+### 4.7. Completion Costs and Limits
 
-Completion suggester dùng cấu trúc được giữ trong memory để lookup nhanh. Điều đó tạo các trade-off:
+The completion suggester uses an in-memory structure for fast lookup. This introduces trade-offs:
 
-- Nhiều input và biến thể làm tăng index/memory footprint.
-- Update thường xuyên có thể tăng chi phí indexing và refresh.
-- Candidate list quá lớn làm response và UI khó sử dụng.
-- Completion không phải công cụ lý tưởng để tìm substring ở mọi vị trí.
-- Duplicate input trên nhiều document cần được xử lý.
+- Many inputs and variants increase index and memory footprint.
+- Frequent updates can increase indexing and refresh costs.
+- Overly large candidate lists make responses and UIs harder to use.
+- Completion is not ideal for matching substrings at arbitrary positions.
+- Duplicate inputs across multiple documents must be handled.
 
-Nên giới hạn số candidate, số input mỗi document, độ dài input và số trường completion. Theo dõi heap, refresh latency và search latency sau khi thêm completion fields.
+Limit the number of candidates, inputs per document, input length, and number of completion fields. Monitor heap, refresh latency, and search latency after adding completion fields.
 
-## 5. Autocomplete với search_as_you_type
+## 5. Autocomplete with `search_as_you_type`
 
-### 5.1. Khi nào search_as_you_type phù hợp?
+### 5.1. When Is `search_as_you_type` Suitable?
 
-search_as_you_type là field kiểu text được tối ưu cho truy vấn khi người dùng đang nhập. Elasticsearch tự tạo các subfields với shingle và prefix indexing để hỗ trợ:
+`search_as_you_type` is a text field type optimized for queries while the user is typing. Elasticsearch automatically creates subfields with shingle and prefix indexing to support:
 
 - Prefix completion.
-- Infix completion, tức match bắt đầu ở vị trí khác trong tiêu đề.
-- Nhiều token được gõ theo thứ tự hoặc thứ tự linh hoạt.
-- Relevance tốt hơn khi các token xuất hiện gần nhau theo thứ tự.
+- Infix completion, i.e., matches starting at another position in the title.
+- Multiple tokens typed in order or flexible order.
+- Better relevance when tokens appear close together in order.
 
-Khác completion suggester, search_as_you_type chạy như query trả về document hits. Nó phù hợp khi UI muốn hiển thị kết quả document kèm title, ảnh, giá hoặc snippet.
+Unlike the completion suggester, `search_as_you_type` runs as a query returning document hits. It fits when the UI wants to show document results with title, image, price, or snippet.
 
 ### 5.2. Mapping
 
@@ -382,11 +382,11 @@ Content-Type: application/json
 }
 ~~~
 
-max_shingle_size có thể từ 2 đến 4; mặc định là 3. Giá trị lớn hơn tạo thêm subfields và có thể tăng index size. Mặc định thường đủ cho use case autocomplete.
+`max_shingle_size` can range from 2 to 4; the default is 3. Larger values create additional subfields and can increase index size. The default is usually sufficient for autocomplete use cases.
 
-Nếu dùng cùng title để hiển thị và tìm kiếm, có thể index giá trị vào cả title và title_suggest; ứng dụng cần bảo đảm hai field được cập nhật đồng bộ.
+If the same title is used for display and search, you can index the value into both `title` and `title_suggest`; the application must ensure both fields stay synchronized on updates.
 
-### 5.3. Query multi_match bool_prefix
+### 5.3. `multi_match` `bool_prefix` Query
 
 ~~~http
 POST products-as-you-type/_search
@@ -413,49 +413,49 @@ Content-Type: application/json
 }
 ~~~
 
-bool_prefix tạo match_bool_prefix query trên từng field và kết hợp score. Query có thể match các term theo thứ tự linh hoạt; document có các term xuất hiện liền nhau/đúng thứ tự trong shingle subfield thường được ưu tiên hơn.
+`bool_prefix` creates a `match_bool_prefix` query on each field and combines scores. The query can match terms in flexible order; documents where terms appear consecutively or in order within shingle subfields typically rank higher.
 
-Nếu cần strict phrase prefix theo đúng thứ tự, có thể dùng match_phrase_prefix trên root field, nhưng phrase-style query có thể tốn kém hơn bool_prefix.
+If strict phrase-prefix order is required, you can use `match_phrase_prefix` on the root field, though phrase-style queries can be more expensive than `bool_prefix`.
 
-### 5.4. Completion hay search_as_you_type?
+### 5.4. Completion or `search_as_you_type`?
 
-| Yêu cầu | Completion suggester | search_as_you_type |
+| Requirement | Completion suggester | `search_as_you_type` |
 |---|---|---|
-| Prefix autocomplete nhanh | Rất phù hợp | Phù hợp |
-| Infix/match token ở giữa | Không phải mục tiêu chính | Hỗ trợ |
-| Trả document hits | Suggest options | Search hits |
-| Weight theo input | Có | Dùng query boost/field signals |
-| Context filtering | Category/geo contexts | Query filters thông thường |
-| Cấu trúc index | Completion structure trong memory | Text/shingle/prefix subfields |
-| Tìm kiếm phrase linh hoạt | Không phải mục tiêu | bool_prefix/phrase queries |
-| Phù hợp | Candidate phrase nhỏ, autocomplete tức thì | Search-as-you-type trên catalog |
+| Fast prefix autocomplete | Very suitable | Suitable |
+| Infix/middle-token matching | Not the primary goal | Supported |
+| Returning document hits | Suggest options | Search hits |
+| Per-input weight | Yes | Use query boost/field signals |
+| Context filtering | Category/geo contexts | Standard query filters |
+| Index structure | In-memory completion structure | Text/shingle/prefix subfields |
+| Flexible phrase search | Not the primary goal | `bool_prefix`/phrase queries |
+| Best fit | Small phrase candidates, instant autocomplete | Search-as-you-type over a catalog |
 
-Có thể dùng cả hai: completion suggester để gợi ý phrase nhanh và search_as_you_type để hiển thị sản phẩm khớp nội dung đang nhập.
+Both can be used together: the completion suggester for fast phrase suggestions and `search_as_you_type` to display products matching what is being typed.
 
-## 6. Sửa lỗi chính tả với term suggester
+## 6. Spell Correction with Term Suggester
 
-### 6.1. Term suggester hoạt động thế nào?
+### 6.1. How Does the Term Suggester Work?
 
-Term suggester đề xuất các term thay thế dựa trên edit distance. Input được analyzer tách thành token; suggester tạo candidate cho từng token riêng.
+The term suggester proposes replacement terms based on edit distance. The input is split into tokens by an analyzer; the suggester generates candidates for each token independently.
 
-Ví dụ input:
+Example input:
 
 ~~~text
 tai nge bluetooh
 ~~~
 
-Term suggester có thể đề xuất:
+The term suggester may suggest:
 
 - nge → nghe
 - bluetooh → bluetooth
 
-Điểm quan trọng: term suggester xử lý từng token, không chọn một câu sửa hoàn chỉnh dựa trên ngữ cảnh toàn câu. Nó cũng không dùng phần query chính của cùng search request để quyết định candidate.
+Key point: the term suggester processes each token individually and does not select an optimal full-sentence correction using whole-sentence context. Nor does it use the main `query` clause of the same search request to decide candidates.
 
-Vì vậy, term suggester hữu ích để tìm các từ gần giống, nhưng ứng dụng phải tự quyết định có ghép candidate thành câu hoàn chỉnh hay không.
+Therefore, the term suggester is useful for finding similar words, but the application must decide whether and how to assemble candidates into a full query.
 
-### 6.2. Query term suggester
+### 6.2. Term Suggester Query
 
-Giả sử field title là text đã được phân tích:
+Assuming `title` is an analyzed `text` field:
 
 ~~~http
 POST products/_search
@@ -476,56 +476,56 @@ Content-Type: application/json
 }
 ~~~
 
-Các tùy chọn quan trọng:
+Important options:
 
-- field: field chứa terms để tìm candidate.
-- analyzer: analyzer áp dụng cho suggest text; mặc định lấy search analyzer của field.
-- size: số candidate tối đa cho mỗi token.
-- suggest_mode: missing chỉ gợi ý cho token không có trong index; popular ưu tiên term phổ biến hơn term gốc; always luôn tìm candidate phù hợp.
-- sort: score ưu tiên similarity score trước; frequency ưu tiên document frequency trước.
+- `field`: field containing terms to search for candidates.
+- `analyzer`: analyzer applied to the suggest text; defaults to the field's search analyzer.
+- `size`: maximum number of candidates per token.
+- `suggest_mode`: `missing` only suggests for tokens absent from the index; `popular` prefers terms more frequent than the original token; `always` always searches for matching candidates.
+- `sort`: `score` prioritizes similarity score first; `frequency` prioritizes document frequency first.
 
-Term suggester không phải một query thay thế hits. Response correction nằm trong suggest, còn hits vẫn phụ thuộc query nếu request có query.
+The term suggester is not a query that replaces hits. Correction options are returned under `suggest`, while `hits` still depend on `query` if the request includes one.
 
-### 6.3. Edit distance và giới hạn
+### 6.3. Edit Distance and Limits
 
-Edit distance đo số thao tác ký tự cần để biến một chuỗi thành chuỗi khác, thường gồm chèn, xóa hoặc thay ký tự. Candidate có edit distance nhỏ thường gần với input hơn.
+Edit distance measures the number of character operations needed to turn one string into another, typically insertions, deletions, or substitutions. Candidates with smaller edit distance are closer to the input.
 
-Nhưng khoảng cách ký tự không đồng nghĩa ý định người dùng:
+However, character distance does not equal user intent:
 
-- “iphone” và “ipone” có thể gần nhau.
-- SKU hoặc mã model bị sai một ký tự có thể trở thành một mã hoàn toàn khác.
-- Tên riêng có thể giống một từ phổ biến nhưng không phải lỗi.
-- Từ ngắn thường có nhiều candidate nhiễu.
+- “iphone” and “ipone” may be close.
+- A single-character typo in a SKU or model code can become a completely different code.
+- A proper name may resemble a common word without being an error.
+- Short words often produce many noisy candidates.
 
-Cần giới hạn độ dài tối thiểu, số candidate và ngưỡng tin cậy. Với mã định danh, nên dùng exact/prefix matching riêng và không áp spell correction phổ thông.
+Enforce minimum word length, candidate limits, and confidence thresholds. For identifiers, use dedicated exact/prefix matching and avoid general spell correction.
 
-### 6.4. Khi nào dùng suggest_mode?
+### 6.4. When to Use `suggest_mode`?
 
-| Mode | Hành vi | Trường hợp phù hợp |
+| Mode | Behavior | Suitable case |
 |---|---|---|
-| missing | Chỉ gợi ý nếu token gốc không có trong index | Phát hiện lỗi chính tả rõ ràng |
-| popular | Candidate cần phổ biến hơn token gốc | Ưu tiên cách viết thông dụng |
-| always | Luôn tìm candidate theo edit distance | Công cụ kiểm tra chính tả hoặc UX muốn hiện lựa chọn dù token tồn tại |
+| `missing` | Only suggest if the original token is absent from the index | Detecting clear misspellings |
+| `popular` | Candidate must be more frequent than the original token | Preferring common spellings |
+| `always` | Always find candidates by edit distance | Spell-check tools or UX that shows alternatives even when the token exists |
 
-Một token có thể tồn tại trong index nhưng người dùng vẫn gõ nhầm thành một từ hợp lệ khác. missing sẽ không đề xuất thay thế cho token đó. Nếu muốn xử lý trường hợp này, cân nhắc phrase suggester, always mode hoặc logic ứng dụng có kiểm soát.
+A token can exist in the index even when the user mistyped it into another valid word. `missing` will not suggest a replacement for that token. To handle this case, consider the phrase suggester, `always` mode, or controlled application logic.
 
-## 7. Sửa cả cụm từ với phrase suggester
+## 7. Correcting Entire Phrases with Phrase Suggester
 
-### 7.1. Vì sao phrase suggester khác term suggester?
+### 7.1. Why Is Phrase Suggester Different from Term Suggester?
 
-Term suggester tạo candidate riêng cho từng token. Phrase suggester sử dụng candidate generator cùng mô hình ngôn ngữ n-gram để xếp hạng cả cụm từ. Nó có thể chọn tổ hợp candidate hợp lý dựa trên tần suất đồng xuất hiện.
+The term suggester generates candidates independently for each token. The phrase suggester uses candidate generators together with an n-gram language model to rank the entire phrase. It can pick sensible candidate combinations based on co-occurrence frequency.
 
-Ví dụ:
+Example:
 
 ~~~text
 noble prize
 ~~~
 
-Candidate term-level có thể chứa “nobel” cho “noble”. Phrase suggester đánh giá cả cụm và có thể xếp “nobel prize” cao hơn các tổ hợp khác.
+Term-level candidates may include “nobel” for “noble”. The phrase suggester evaluates the whole phrase and can rank “nobel prize” above other combinations.
 
-Phrase suggester cần mapping/index field phù hợp, thường dùng shingle (bigram/trigram) để cung cấp thống kê n-gram.
+The phrase suggester requires an appropriate field mapping/index, typically using shingles (bigrams/trigrams) to supply n-gram statistics.
 
-### 7.2. Tạo trigram analyzer
+### 7.2. Creating a Trigram Analyzer
 
 ~~~http
 PUT spelling-products
@@ -569,9 +569,9 @@ Content-Type: application/json
 }
 ~~~
 
-Field title.trigram được phân tích thành shingles để phrase suggester sử dụng. Với dữ liệu đa ngôn ngữ hoặc tiếng Việt, analyzer cần được kiểm tra kỹ; standard tokenizer không tự động thực hiện mọi quy tắc phân đoạn từ của tiếng Việt.
+The `title.trigram` field is analyzed into shingles for use by the phrase suggester. For multilingual or Vietnamese data, test the analyzer carefully; the `standard` tokenizer does not automatically apply all Vietnamese word segmentation rules.
 
-### 7.3. Phrase suggester request
+### 7.3. Phrase Suggester Request
 
 ~~~http
 POST spelling-products/_search
@@ -601,39 +601,39 @@ Content-Type: application/json
 }
 ~~~
 
-Phrase suggester trả candidate cho toàn phrase, có score riêng theo mô hình. highlight giúp đánh dấu phần đã thay đổi.
+The phrase suggester returns candidates for the entire phrase with a model-based score. `highlight` marks the parts that were changed.
 
-### 7.4. Các tham số quan trọng
+### 7.4. Important Parameters
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| field | Field chứa n-gram statistics |
-| gram_size | Kích thước n-gram lớn nhất; Elasticsearch có thể suy ra từ shingle analyzer |
-| size | Số candidate phrase trả về |
-| direct_generator | Nguồn candidate cho từng token |
-| confidence | Ngưỡng so với score của input phrase |
-| max_errors | Số/tỷ lệ token được phép xem là lỗi trong candidate |
-| real_word_error_likelihood | Khả năng một từ có thật vẫn là lỗi chính tả |
-| smoothing | Mô hình làm trơn xác suất n-gram |
-| highlight | Đánh dấu phần candidate khác input |
+| `field` | Field containing n-gram statistics |
+| `gram_size` | Maximum n-gram size; Elasticsearch can infer it from a shingle analyzer |
+| `size` | Number of candidate phrases returned |
+| `direct_generator` | Candidate source for each token |
+| `confidence` | Threshold relative to the input phrase's score |
+| `max_errors` | Number/percentage of tokens allowed to be considered errors in a candidate |
+| `real_word_error_likelihood` | Likelihood that a real word is still a spelling error |
+| `smoothing` | N-gram probability smoothing model |
+| `highlight` | Marks parts of the candidate that differ from the input |
 
-Đừng tăng max_errors hoặc size quá cao chỉ để lấy nhiều candidate. Nhiều candidate có thể làm suggest phase chậm và tạo nhiều lựa chọn kém liên quan. Bắt đầu với size nhỏ và đo trên truy vấn thực tế.
+Do not raise `max_errors` or `size` too high just to fetch more candidates. Many candidates can slow down the suggest phase and produce less relevant choices. Start with a small `size` and measure on real queries.
 
-### 7.5. Smoothing models
+### 7.5. Smoothing Models
 
-Phrase suggester hỗ trợ các mô hình smoothing để kết hợp thống kê n-gram:
+The phrase suggester supports smoothing models to combine n-gram statistics:
 
-- **stupid_backoff:** khi n-gram bậc cao không có thống kê, lùi về bậc thấp hơn với hệ số discount.
-- **laplace:** cộng một hằng số vào counts để tránh xác suất bằng 0.
-- **linear_interpolation:** kết hợp unigram, bigram và trigram theo trọng số do người dùng cung cấp.
+- **`stupid_backoff`:** when a higher-order n-gram lacks statistics, backs off to a lower order with a discount factor.
+- **`laplace`:** adds a constant to counts to avoid zero probabilities.
+- **`linear_interpolation`:** combines unigram, bigram, and trigram using user-supplied weights.
 
-Không có một smoothing model tốt nhất cho mọi corpus. Đánh giá bằng bộ truy vấn có ground truth, đặc biệt với tên sản phẩm, thuật ngữ chuyên ngành và ngôn ngữ có phân đoạn từ phức tạp.
+There is no single best smoothing model for every corpus. Evaluate using a query set with ground truth, especially for product names, domain terminology, and languages with complex word segmentation.
 
-## 8. Fuzzy query không phải spell suggestion
+## 8. Fuzzy Query Is Not Spell Suggestion
 
-Fuzzy query dùng edit distance để mở rộng term và tìm document có term gần giống. Nó có thể giúp truy vấn chịu lỗi gõ, nhưng không nhất thiết trả một candidate phrase để hiển thị “Có phải bạn muốn tìm…?”.
+A fuzzy query uses edit distance to expand terms and find documents with similar terms. It can make searches typo-tolerant, but it does not necessarily return a candidate phrase to display as “Did you mean…?”.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST products/_search
@@ -653,20 +653,20 @@ Content-Type: application/json
 }
 ~~~
 
-Khác biệt:
+Differences:
 
-- Fuzzy query trả document hits.
-- Term/phrase suggester trả candidate corrections trong suggest response.
-- Autocomplete trả candidate bắt đầu bằng prefix.
-- Query suggestions trả câu truy vấn được chọn từ query catalog.
+- Fuzzy query returns document hits.
+- Term/phrase suggesters return candidate corrections in the `suggest` response.
+- Autocomplete returns candidates starting with a prefix.
+- Query suggestions return curated or selected queries from a query catalog.
 
-Fuzzy matching có thể là fallback khi search không có kết quả, nhưng không nên bật rộng trên mọi field mà không đo số term expansion, latency và chất lượng. Với bool_prefix search-as-you-type, fuzziness không tác động lên prefix query tạo từ token cuối; chỉ các term query trước đó mới có thể nhận fuzziness.
+Fuzzy matching can serve as a fallback when search returns no results, but it should not be enabled broadly across every field without measuring term expansions, latency, and quality. With `bool_prefix` search-as-you-type, `fuzziness` does not apply to the prefix query generated from the last token; only preceding term queries can accept `fuzziness`.
 
-## 9. Query suggestions từ truy vấn phổ biến
+## 9. Query Suggestions from Popular Queries
 
-### 9.1. Vì sao nên có query catalog riêng?
+### 9.1. Why Maintain a Dedicated Query Catalog?
 
-Một query suggestion index lưu các câu truy vấn đã được chuẩn hóa và đánh giá. Ví dụ document:
+A query suggestion index stores normalized and evaluated queries. Example document:
 
 ~~~json
 {
@@ -680,19 +680,19 @@ Một query suggestion index lưu các câu truy vấn đã được chuẩn hó
 }
 ~~~
 
-Từ nguồn search logs, pipeline có thể:
+From search logs, a pipeline can:
 
-1. Loại query rỗng, quá ngắn hoặc không có ý nghĩa.
-2. Chuẩn hóa chữ hoa/thường, khoảng trắng và Unicode.
-3. Gom các biến thể tương đương theo quy tắc phù hợp.
-4. Tổng hợp tần suất theo cửa sổ thời gian.
-5. Tính tín hiệu click, conversion hoặc success rate.
-6. Loại query lỗi thời, spam, dữ liệu nhạy cảm hoặc vi phạm chính sách.
-7. Đưa candidate đủ điều kiện vào index suggestions.
+1. Remove empty, overly short, or meaningless queries.
+2. Normalize letter case, whitespace, and Unicode.
+3. Group equivalent variants according to appropriate rules.
+4. Aggregate frequencies over a time window.
+5. Compute click, conversion, or success rate signals.
+6. Filter out stale queries, spam, sensitive data, or policy violations.
+7. Index eligible candidates into the suggestions index.
 
-Không index raw search logs nguyên trạng vào completion field. Search logs có thể chứa email, số điện thoại, thông tin cá nhân, câu hỏi nhạy cảm hoặc dữ liệu tenant. Chỉ dùng dữ liệu đã được lọc/aggregate theo chính sách quyền riêng tư và retention của hệ thống.
+Never index raw search logs verbatim into a completion field. Search logs may contain emails, phone numbers, personal information, sensitive questions, or tenant data. Only use data filtered and aggregated in compliance with privacy and retention policies.
 
-### 9.2. Mapping query catalog
+### 9.2. Query Catalog Mapping
 
 ~~~http
 PUT query-suggestions
@@ -730,7 +730,7 @@ Content-Type: application/json
 }
 ~~~
 
-### 9.3. Index query suggestion với weight
+### 9.3. Indexing a Query Suggestion with Weight
 
 ~~~http
 PUT query-suggestions/_doc/q-001?refresh=true
@@ -753,11 +753,11 @@ Content-Type: application/json
 }
 ~~~
 
-Weight có thể được tính từ popularity, recency và business quality. Ví dụ log-transform click count để giảm tác động của truy vấn quá phổ biến, sau đó clamp về miền integer phù hợp với completion weight.
+Weight can be computed from popularity, recency, and business quality. For instance, log-transform click counts to dampen dominant queries, then clamp to an integer range suitable for completion weight.
 
-Không nên chỉ xếp theo raw frequency: query có tần suất lớn nhưng không có click hoặc conversion có thể là query kém chất lượng.
+Do not rank solely by raw frequency: a high-frequency query with no clicks or conversions may be a low-quality query.
 
-### 9.4. Query phrase suggestions
+### 9.4. Querying Phrase Suggestions
 
 ~~~http
 POST query-suggestions/_search
@@ -777,39 +777,39 @@ Content-Type: application/json
 }
 ~~~
 
-Response là các câu query hoàn chỉnh. Khi người dùng chọn một option, frontend gửi normalized query về endpoint search chính. Backend vẫn áp dụng tenant, authorization, filters và query policy; không dùng suggestion option như một quyền truy cập.
+The response returns complete queries. When the user selects an option, the frontend sends the normalized query to the main search endpoint. The backend still enforces tenant scope, authorization, filters, and query policies; never treat a suggestion option as an access grant.
 
-### 9.5. Gợi ý theo danh mục
+### 9.5. Category-Scoped Suggestions
 
-Nếu query catalog có category context, có thể lọc/boost theo trang hiện tại. Ví dụ người dùng đang ở trang audio thì ưu tiên query audio.
+If the query catalog has a category context, results can be filtered or boosted by the current page. For example, a user on the audio page prioritizes audio queries.
 
-Tuy nhiên:
+However:
 
-- Category context là tín hiệu gợi ý, không phải kiểm soát quyền.
-- Tenant scope phải do backend xác định.
-- Candidate không còn sản phẩm/kết quả phù hợp nên được giảm weight hoặc loại khỏi index.
-- Query suggestion cần có thời hạn hoặc freshness policy để tránh hiển thị cụm từ lỗi thời.
+- Category context is a suggestion signal, not access control.
+- Tenant scope must be determined by the backend.
+- Candidates with no remaining matching products/results should have their weight reduced or be removed from the index.
+- Query suggestions need an expiration or freshness policy to avoid displaying outdated phrases.
 
-## 10. Kết hợp autocomplete, spell correction và query suggestions
+## 10. Combining Autocomplete, Spell Correction, and Query Suggestions
 
-### 10.1. Gọi theo giai đoạn
+### 10.1. Phased Execution
 
-Một chiến lược hợp lý:
+A sensible strategy:
 
-| Trạng thái input | Hành động |
+| Input state | Action |
 |---|---|
-| 0–1 ký tự | Không gọi hoặc chỉ hiển thị lịch sử cá nhân đã được phép |
-| Prefix đủ dài | Completion hoặc search_as_you_type |
-| Có candidate phổ biến | Thêm query suggestions |
-| Không có kết quả | Chạy term/phrase suggestion |
-| Candidate sửa có confidence cao | Hiển thị “Có phải bạn muốn tìm…” |
-| Người dùng chọn suggestion | Chạy search chính |
+| 0–1 characters | Do not call, or show only permitted personal history |
+| Sufficient prefix length | Completion or `search_as_you_type` |
+| Popular candidates exist | Add query suggestions |
+| No results | Run term/phrase suggestion |
+| High-confidence correction candidate | Show “Did you mean…” |
+| User selects suggestion | Run main search |
 
-Ngưỡng ký tự cần phù hợp với ngôn ngữ. Với tiếng Việt, người dùng có thể gõ từng âm tiết có dấu hoặc không dấu; không nên áp một ngưỡng cứng mà chưa kiểm thử UX.
+Character thresholds must suit the language. In Vietnamese, users may type syllables with or without diacritics; do not hardcode a threshold without UX testing.
 
-### 10.2. Kết hợp trong một Search API request
+### 10.2. Combining in One Search API Request
 
-Search API có thể chứa query và suggest cùng lúc:
+The Search API can contain both `query` and `suggest`:
 
 ~~~http
 POST products/_search
@@ -840,24 +840,24 @@ Content-Type: application/json
 }
 ~~~
 
-Response có hai vùng độc lập:
+The response has two independent sections:
 
-- hits: document khớp query.
-- suggest.spelling: candidate phrase correction.
+- `hits`: documents matching the query.
+- `suggest.spelling`: phrase correction candidates.
 
-Có thể chạy autocomplete trên một index và spelling trên index khác nếu kiến trúc yêu cầu; khi đó cân nhắc fan-out, latency và consistency. Nếu suggest nhiều index trong cùng request, các field được dùng cho suggester cần có analysis chain tương thích.
+You can run autocomplete on one index and spelling on another if the architecture requires it; in that case, consider fan-out, latency, and consistency. If suggesting across multiple indices in the same request, fields used by the suggester should have compatible analysis chains.
 
-### 10.3. Không tự động hợp nhất mọi candidate
+### 10.3. Do Not Blindly Merge All Candidates
 
-Một candidate có thể xuất hiện từ nhiều nhánh:
+A candidate may come from multiple branches:
 
-- Product autocomplete trả tên sản phẩm.
-- Query catalog trả câu truy vấn phổ biến.
-- Phrase suggester trả câu sửa chính tả.
+- Product autocomplete returns a product name.
+- Query catalog returns a popular query.
+- Phrase suggester returns a spelling correction.
 
-Nếu text giống nhau, có thể gộp hiển thị nhưng phải giữ loại suggestion và metadata nguồn. Nếu không, UI có thể hiển thị một query như thể đó là tên sản phẩm.
+If texts are identical, they can be deduplicated in display while preserving suggestion type and source metadata. Otherwise, the UI could present a query as if it were a product name.
 
-Một response ứng dụng có thể chuẩn hóa:
+An application response can be normalized as:
 
 ~~~json
 {
@@ -884,21 +884,21 @@ Một response ứng dụng có thể chuẩn hóa:
 }
 ~~~
 
-Đây là response contract của ứng dụng, không phải response mặc định Elasticsearch.
+This is an application response contract, not Elasticsearch's default response.
 
-## 11. Analyzer và tiếng Việt
+## 11. Analyzers and Vietnamese
 
-### 11.1. Cùng input nhưng analyzer khác có thể cho kết quả khác
+### 11.1. Same Input, Different Analyzers Can Yield Different Results
 
-Autocomplete, term suggester và phrase suggester phụ thuộc cách text được token hóa. Với tiếng Việt:
+Autocomplete, term suggester, and phrase suggester depend on how text is tokenized. For Vietnamese:
 
-- Nhiều từ ghép được viết thành nhiều âm tiết cách nhau bằng dấu cách.
-- Tên thương hiệu, model và thuật ngữ kỹ thuật có thể trộn chữ/số.
-- Người dùng có thể gõ có dấu hoặc không dấu.
-- Viết hoa/thường và Unicode normalization có thể tạo biến thể.
-- Analyzer standard không tự động thực hiện phân đoạn từ tiếng Việt đầy đủ.
+- Many compound words consist of multiple space-separated syllables.
+- Brand names, models, and technical terms may mix letters and digits.
+- Users may type with or without diacritics.
+- Letter casing and Unicode normalization can create variants.
+- The `standard` analyzer does not automatically perform full Vietnamese word segmentation.
 
-Cần kiểm tra analyzer bằng Analyze API trước khi index corpus lớn:
+Verify the analyzer using the Analyze API before indexing a large corpus:
 
 ~~~http
 POST products/_analyze
@@ -910,31 +910,31 @@ Content-Type: application/json
 }
 ~~~
 
-Đọc tokens, offsets và positions để biết term suggester sẽ làm việc trên đơn vị nào. Nếu dùng plugin phân tích tiếng Việt hoặc analyzer tùy chỉnh, hãy kiểm thử cả index-time và search-time, bao gồm query không dấu và có dấu.
+Inspect tokens, offsets, and positions to see which units the term suggester operates on. If using a Vietnamese analysis plugin or custom analyzer, test both index-time and search-time behavior, including diacritic and non-diacritic queries.
 
-### 11.2. Chuẩn hóa không dấu
+### 11.2. Diacritic-Free Normalization
 
-Nếu sản phẩm cần hỗ trợ người dùng gõ không dấu, có thể cân nhắc thêm field normalized/folded riêng dùng asciifolding hoặc một bước transliteration phù hợp. Không nên giả định mọi dấu tiếng Việt có thể được xử lý hoàn hảo bằng một filter đơn giản; test các ký tự ă, â, đ, ê, ô, ơ, ư và dấu thanh.
+If the product needs to support users typing without diacritics, consider adding a separate normalized/folded field using `asciifolding` or an appropriate transliteration step. Do not assume all Vietnamese characters and tone marks are handled perfectly by a single simple filter; test characters `ă`, `â`, `đ`, `ê`, `ô`, `ơ`, `ư` and tone marks.
 
-Giữ field gốc để hiển thị. Field normalized chỉ phục vụ matching; không trả chuỗi đã bỏ dấu thay cho title thật.
+Keep the original field for display. The normalized field is only for matching; never return a stripped string in place of the real title.
 
-### 11.3. Không làm mất ý nghĩa token trong phrase suggester
+### 11.3. Do Not Lose Token Meaning in the Phrase Suggester
 
-Phrase suggester dựa trên thống kê n-gram. Nếu analyzer tạo shingles trên các token không phù hợp, candidate phrase có thể sai dù edit distance thấp.
+The phrase suggester relies on n-gram statistics. If the analyzer creates shingles over unsuitable tokens, candidate phrases may be wrong even with low edit distance.
 
-Đặc biệt với tên sản phẩm và thuật ngữ:
+Especially for product names and terminology:
 
-- Giữ nguyên model code khi cần.
-- Không xóa stopwords nếu chúng quan trọng trong tên.
-- Không ghép token vượt ranh giới field.
-- Đánh giá candidate bằng truy vấn thật và bộ nhãn đúng/sai.
-- Có danh sách từ không được tự sửa như SKU, model, thương hiệu.
+- Preserve model codes when needed.
+- Do not strip stopwords if they are meaningful in names.
+- Do not merge tokens across field boundaries.
+- Evaluate candidates using real queries and a labeled true/false test set.
+- Maintain a do-not-autocorrect list for SKUs, models, and brands.
 
-## 12. Ranking và chất lượng suggestions
+## 12. Ranking and Suggestion Quality
 
-### 12.1. Tín hiệu ranking cho autocomplete
+### 12.1. Ranking Signals for Autocomplete
 
-Có thể kết hợp:
+You can combine:
 
 - Prefix match quality.
 - Completion weight.
@@ -944,11 +944,11 @@ Có thể kết hợp:
 - Editorial priority.
 - Freshness.
 
-Không để popularity lấn át prefix. Một candidate phổ biến nhưng không khớp phần người dùng đã nhập sẽ gây UX kém.
+Do not let popularity overwhelm prefix relevance. A popular candidate that does not match what the user typed creates a poor UX.
 
-### 12.2. Tín hiệu ranking cho query suggestions
+### 12.2. Ranking Signals for Query Suggestions
 
-Một công thức ứng dụng minh họa:
+An illustrative application formula:
 
 ~~~text
 query_quality =
@@ -958,72 +958,72 @@ query_quality =
     × freshness_factor
 ~~~
 
-Đây là công thức business scoring minh họa, không phải thuật toán Elasticsearch mặc định. Cần chuẩn hóa từng tín hiệu và clamp để tránh query hiếm nhưng có conversion ngẫu nhiên chiếm top.
+This is an illustrative business scoring formula, not a built-in Elasticsearch algorithm. Normalize and clamp each signal to prevent rare queries with accidental conversions from dominating top positions.
 
-Nên theo dõi:
+Track:
 
-- Suggest impression.
+- Suggest impressions.
 - Suggest selection/click-through.
 - Search success rate.
-- Conversion hoặc downstream task completion.
+- Conversion or downstream task completion.
 - No-result rate.
 - Query reformulation rate.
 - Latency p50/p95/p99.
 
-### 12.3. Confidence cho spell correction
+### 12.3. Confidence for Spell Correction
 
-Không phải candidate đầu tiên luôn đúng. Có thể dùng:
+The first candidate is not always right. You can use:
 
 - Phrase suggester confidence.
-- Chênh lệch score giữa candidate đầu và các candidate tiếp theo.
+- Score gap between the top candidate and subsequent candidates.
 - Term frequency.
-- Có kết quả cho query gốc hay không.
-- Có kết quả tốt cho query đã sửa hay không.
-- Danh sách từ riêng/stop-correction.
+- Whether the original query has results.
+- Whether the corrected query yields good results.
+- A protected list of proper nouns/do-not-correct terms.
 
-Nếu confidence thấp, hiển thị candidate dưới dạng lựa chọn. Nếu confidence cao và query gốc không có kết quả, có thể gợi ý mạnh hơn. Không âm thầm thay query nếu hành động có thể gây hiểu sai.
+If confidence is low, show the candidate as an option. If confidence is high and the original query has zero results, suggest it more prominently. Do not silently rewrite the query if doing so might cause confusion.
 
-## 13. Bảo mật và quản trị dữ liệu suggestion
+## 13. Security and Governance of Suggestion Data
 
-### 13.1. Query logs có thể chứa dữ liệu nhạy cảm
+### 13.1. Query Logs Can Contain Sensitive Data
 
-Không đưa raw search logs vào suggestion catalog mà không kiểm soát. Pipeline cần:
+Never feed raw search logs into the suggestion catalog without controls. The pipeline must:
 
-- Loại hoặc che PII như email, số điện thoại, địa chỉ và mã định danh.
-- Loại truy vấn chứa thông tin bí mật hoặc dữ liệu tenant.
-- Áp dụng retention và deletion policy.
-- Tổng hợp tần suất trước khi index.
-- Ngưỡng tối thiểu số người dùng/phiên trước khi một query được công khai.
-- Duyệt hoặc blacklist candidate theo policy.
-- Xóa candidate hết hạn hoặc không còn phù hợp.
+- Remove or mask PII such as emails, phone numbers, addresses, and identifiers.
+- Exclude queries containing confidential information or tenant data.
+- Enforce retention and deletion policies.
+- Aggregate frequencies before indexing.
+- Require a minimum threshold of distinct users/sessions before a query becomes public.
+- Review or blocklist candidates per policy.
+- Remove expired or no longer relevant candidates.
 
-### 13.2. Tenant isolation
+### 13.2. Tenant Isolation
 
-Completion contexts có thể hỗ trợ lọc/boost theo category hoặc geo, nhưng không phải ranh giới bảo mật. Với dữ liệu suggestion riêng theo tenant:
+Completion contexts can support filtering/boosting by category or geo, but they are not a security boundary. For tenant-specific suggestion data:
 
-- Dùng index/alias theo tenant hoặc filter server-side phù hợp.
-- Không để client tự chọn tenant context.
-- Xác thực quyền trước khi truy vấn suggestion.
-- Không đưa query cá nhân vào global catalog.
-- Kiểm thử chéo tenant bằng dữ liệu fixture.
+- Use per-tenant indices/aliases or appropriate server-side filters.
+- Never allow clients to supply their own tenant context.
+- Verify permissions before querying suggestions.
+- Never put personal queries into a global catalog.
+- Test cross-tenant isolation with fixture data.
 
-### 13.3. Abuse và spam
+### 13.3. Abuse and Spam
 
-Kẻ xấu có thể cố tình tạo nhiều query lặp để tăng popularity hoặc làm nhiễu suggestion. Cần:
+Malicious actors may repeatedly issue queries to inflate popularity or pollute suggestions. Implement:
 
-- Rate limit nguồn logs.
-- Loại bot traffic.
-- Deduplicate theo normalized query.
-- Giới hạn contribution từ một user/session.
-- Kiểm duyệt query có nội dung không phù hợp.
-- Có cơ chế disable candidate nhanh.
-- Theo dõi đột biến weight và số lượng candidate.
+- Rate limiting on log ingestion sources.
+- Bot traffic filtering.
+- Deduplication by normalized query.
+- Per-user/session contribution caps.
+- Moderation for inappropriate query content.
+- Fast candidate kill-switch/disable capability.
+- Monitoring for spikes in weight and candidate counts.
 
-## 14. REST lab: autocomplete, spell correction và query suggestions
+## 14. REST Lab: Autocomplete, Spell Correction, and Query Suggestions
 
-Lab sử dụng index riêng với dữ liệu giả. Cần endpoint Elasticsearch HTTPS và API key có quyền tạo index, ghi document và search.
+This lab uses an isolated index with synthetic data. You need an HTTPS Elasticsearch endpoint and an API key with permissions to create indices, write documents, and search.
 
-### 14.1. Chuẩn bị
+### 14.1. Setup
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -1031,9 +1031,9 @@ export ES_API_KEY="your-api-key"
 export INDEX="lab_search_suggestions_001"
 ~~~
 
-Không commit API key hoặc đưa secret vào URL/log. Nếu index cùng tên đã tồn tại, chọn tên lab khác; không xóa dữ liệu không rõ quyền sở hữu.
+Do not commit API keys or expose secrets in URLs/logs. If an index with the same name already exists, choose another lab name; do not delete data whose ownership is unclear.
 
-### 14.2. Tạo mapping và analyzers
+### 14.2. Creating Mapping and Analyzers
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1092,7 +1092,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-### 14.3. Index product candidates
+### 14.3. Indexing Product Candidates
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1117,9 +1117,9 @@ curl --fail-with-body --silent --show-error \
 NDJSON
 ~~~
 
-Bulk response phải báo không có lỗi. Bốn document đầu là product candidates; ba document sau là query suggestions. Dữ liệu lab trộn chung index để minh họa field độc lập; production thường nên tách catalog sản phẩm và query suggestion index để quản trị vòng đời, quyền và refresh riêng.
+The bulk response must report no errors. The first four documents are product candidates; the next three are query suggestions. The lab mixes them in one index to demonstrate independent fields; in production, separate the product catalog and query suggestion index to manage lifecycles, permissions, and refresh independently.
 
-### 14.4. Autocomplete bằng completion suggester
+### 14.4. Autocomplete with Completion Suggester
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1143,9 +1143,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng candidate audio gồm “Tai nghe Bluetooth chống ồn” và “Tai nghe Bluetooth thể thao”. Candidate gaming không thuộc context audio. Weight cao hơn có thể được ưu tiên khi các candidate cùng phù hợp.
+Expected audio candidates include “Tai nghe Bluetooth chống ồn” and “Tai nghe Bluetooth thể thao”. Gaming candidates are excluded from the `audio` context. Higher weights can be prioritized when multiple candidates match.
 
-### 14.5. Autocomplete bằng search_as_you_type
+### 14.5. Autocomplete with `search_as_you_type`
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1169,9 +1169,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng product hits liên quan tới tai nghe Bluetooth được ưu tiên. Vì đây là search hits trên index lab trộn cả query documents, production nên dùng index riêng hoặc filter theo document type.
+Expected product hits related to Bluetooth headphones are prioritized. Because this runs a search hit query on a lab index mixing query documents, production systems should use separate indices or filter by document type.
 
-### 14.6. Query suggestions từ query catalog
+### 14.6. Query Suggestions from the Query Catalog
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1192,9 +1192,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng các câu query bắt đầu bằng “tai nghe” được đề xuất theo weight: chống ồn, gaming và thể thao. Completion response chỉ chứa query candidates; backend có thể lấy normalized query và gọi search endpoint chính khi người dùng chọn.
+Expected queries starting with “tai nghe” are suggested by weight: noise-cancelling, gaming, and sports. The completion response contains only query candidates; the backend can extract the normalized query and invoke the main search endpoint when selected.
 
-### 14.7. Term suggester
+### 14.7. Term Suggester
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1216,9 +1216,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Quan sát options theo từng token. Với corpus nhỏ, candidate có thể không xuất hiện nếu tần suất hoặc edit distance không đủ; tăng dữ liệu fixture và kiểm tra analyzer trước khi kết luận suggester không hoạt động.
+Inspect options per token. With a small corpus, candidates might not appear if term frequency or edit distance is insufficient; expand fixture data and check the analyzer before concluding the suggester does not work.
 
-### 14.8. Phrase suggester
+### 14.8. Phrase Suggester
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1249,9 +1249,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng candidate phrase gần với “tai nghe bluetooth”. Điểm và thứ tự phụ thuộc thống kê n-gram thực tế; không hardcode score tuyệt đối.
+Expected candidate phrases close to “tai nghe bluetooth”. Scores and ordering depend on actual n-gram statistics; do not hardcode absolute scores.
 
-### 14.9. Fuzzy query để so sánh
+### 14.9. Fuzzy Query for Comparison
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1274,9 +1274,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Request này tìm document phù hợp với fuzzy-expanded terms. Nó không trả một câu correction trong suggest section. So sánh hits với phrase-correction options để thấy hai API giải quyết hai mục tiêu khác nhau.
+This request finds documents matching fuzzy-expanded terms. It does not return a correction phrase in the `suggest` section. Compare `hits` with `phrase-correction` options to see how the two APIs serve different purposes.
 
-### 14.10. Kiểm tra analyzer
+### 14.10. Checking the Analyzer
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1289,11 +1289,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kiểm tra token stream và positions. Nếu dùng analyzer tiếng Việt tùy chỉnh, thay field/analyzer tương ứng và so sánh cả có dấu/không dấu.
+Check the token stream and positions. If using a custom Vietnamese analyzer, swap the corresponding field/analyzer and compare diacritic and non-diacritic inputs.
 
-### 14.11. Dọn index lab
+### 14.11. Cleaning Up the Lab Index
 
-Chỉ chạy khi xác nhận index do bạn tạo và không còn cần:
+Run only when you confirm the index was created by you and is no longer needed:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1301,30 +1301,30 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Lệnh này xóa toàn bộ index lab. Không chạy trên index nghiệp vụ hoặc index dùng chung.
+This command deletes the entire lab index. Do not run it on production or shared indices.
 
-## 15. Tích hợp Java và Spring Data Elasticsearch
+## 15. Java and Spring Data Elasticsearch Integration
 
-### 15.1. Tách endpoint suggestion khỏi search endpoint chính
+### 15.1. Separating the Suggestion Endpoint from the Main Search Endpoint
 
-Một API suggestion thường cần latency thấp và response nhỏ:
+A suggestion API typically needs low latency and a compact payload:
 
 ~~~text
 GET /api/search/suggestions?q=tai%20nghe
 ~~~
 
-Backend có thể thực hiện:
+The backend can perform:
 
-1. Xác thực người dùng và lấy tenant/security context.
-2. Chuẩn hóa input và áp giới hạn độ dài.
-3. Chọn nhánh autocomplete/query suggestion.
-4. Chỉ gọi spell correction khi điều kiện phù hợp.
-5. Hợp nhất candidate, loại duplicate và giới hạn top N.
-6. Trả response DTO đã chuẩn hóa.
+1. User authentication and tenant/security context extraction.
+2. Input normalization and length limits.
+3. Autocomplete/query suggestion branch selection.
+4. Conditional spell correction only when criteria are met.
+5. Candidate merging, deduplication, and top-N limiting.
+6. Returning a normalized response DTO.
 
-Search endpoint chính xử lý filters, pagination, ranking và document retrieval sau khi người dùng chọn suggestion hoặc submit query.
+The main search endpoint handles filters, pagination, ranking, and document retrieval after the user chooses a suggestion or submits a query.
 
-### 15.2. DTO gợi ý
+### 15.2. Suggestion DTOs
 
 ~~~java
 public enum SuggestionType {
@@ -1348,9 +1348,9 @@ public record SuggestionResponse(
 ) {}
 ~~~
 
-DTO là contract ứng dụng minh họa. Không trả nguyên response nội bộ Elasticsearch nếu frontend không cần.
+These DTOs are an illustrative application contract. Do not return raw internal Elasticsearch responses if the frontend does not need them.
 
-### 15.3. Điều phối các nhánh
+### 15.3. Orchestrating the Branches
 
 Pseudocode:
 
@@ -1384,183 +1384,183 @@ public SuggestionResponse suggest(
 }
 ~~~
 
-Pseudocode mô tả orchestration, không phải implementation hoàn chỉnh. Các hàm gọi Elasticsearch cần có timeout riêng, giới hạn concurrency và metrics.
+This pseudocode describes orchestration, not a complete implementation. Calls to Elasticsearch require dedicated timeouts, concurrency limits, and metrics.
 
-### 15.4. Spring Data Elasticsearch và Java API Client
+### 15.4. Spring Data Elasticsearch and Java API Client
 
-Spring Data Elasticsearch cung cấp abstraction cho repository, query và SearchHits. Completion suggester và suggest API có thể cần native query/API builder phù hợp với version đang dùng. Nếu abstraction không biểu diễn đầy đủ suggestion section, dùng Elasticsearch Java API Client trong repository adapter/service chuyên trách.
+Spring Data Elasticsearch provides abstractions for repositories, queries, and `SearchHits`. The completion suggester and suggest API may require native queries or API builders depending on the version in use. If the abstraction cannot express the full suggest section, use the Elasticsearch Java API Client directly inside a dedicated repository adapter or service.
 
-Kiểm tra:
+Verify:
 
-- Version Spring Data và Elasticsearch Java API Client tương thích.
-- Completion field mapping và contexts.
-- Prefix và size.
-- suggest response parsing.
-- Term/phrase suggester field và analyzer.
-- Timeout, shard failures và latency.
-- Tenant context được tạo ở backend.
-- DTO không làm lộ query logs hoặc metadata nhạy cảm.
+- Compatibility between Spring Data and Elasticsearch Java API Client versions.
+- Completion field mapping and contexts.
+- Prefix and size.
+- `suggest` response parsing.
+- Term/phrase suggester field and analyzer.
+- Timeouts, shard failures, and latency.
+- Tenant context created on the backend.
+- DTOs not leaking query logs or sensitive metadata.
 
-Không giả định repository method findByTitleContaining tự triển khai completion suggester hoặc phrase correction.
+Do not assume a repository method like `findByTitleContaining` automatically implements completion suggester or phrase correction.
 
 ### 15.5. Caching
 
-Suggestion thường được gọi nhiều lần với prefix giống nhau. Có thể cache ngắn hạn theo key:
+Suggestions are often called repeatedly with identical prefixes. Short-lived caching can key on:
 
-- normalized input.
-- tenant/context.
-- locale/language.
-- suggestion type.
-- index/catalog version.
+- Normalized input.
+- Tenant/context.
+- Locale/language.
+- Suggestion type.
+- Index/catalog version.
 
-Không cache kết quả riêng tenant dưới key thiếu tenant ID. Khi query catalog hoặc product catalog thay đổi, cần invalidation/versioning hoặc TTL ngắn. Không dùng cache để giữ candidate đã bị disable.
+Never cache tenant-specific results under a key lacking the tenant ID. When the query catalog or product catalog changes, use invalidation/versioning or a short TTL. Do not allow caches to keep serving disabled candidates.
 
-## 16. Hiệu năng và vận hành
+## 16. Performance and Operations
 
-### 16.1. Debounce và minimum input length
+### 16.1. Debounce and Minimum Input Length
 
-Frontend nên debounce key strokes để không gửi request cho từng ký tự trong mọi trường hợp. Ví dụ chờ một khoảng ngắn sau lần gõ cuối, nhưng vẫn giữ cảm giác phản hồi nhanh.
+The frontend should debounce keystrokes to avoid firing a request on every single character in all cases. For example, wait a short interval after the last keystroke while maintaining a responsive feel.
 
-Minimum input length nên được xác định theo ngôn ngữ và loại dữ liệu. Với prefix một ký tự, candidate có thể rất rộng. Với mã sản phẩm, có thể cần ít ký tự hơn so với query ngôn ngữ tự nhiên.
+Minimum input length should fit the language and data type. With a one-character prefix, candidates can be overly broad. For product codes, fewer characters may be needed than for natural-language queries.
 
-### 16.2. Giới hạn size và fan-out
+### 16.2. Limiting Size and Fan-Out
 
-- Completion size nhỏ, thường vài candidate.
-- search_as_you_type chỉ trả vài hits và field cần hiển thị.
-- Term/phrase suggester chỉ gọi khi input đủ dài hoặc search không có kết quả.
-- Hạn chế số index và shard tham gia.
-- Tránh chạy nhiều phrase suggesters với size lớn trên mỗi key stroke.
-- Hủy request cũ nếu input mới đã được gửi.
+- Keep completion `size` small, typically a few candidates.
+- `search_as_you_type` should return only a few hits and display fields.
+- Call term/phrase suggesters only when the input is long enough or search yields no results.
+- Limit the number of participating indices and shards.
+- Avoid running multiple phrase suggesters with large sizes on every keystroke.
+- Cancel older requests when new input has been sent.
 
-### 16.3. Completion memory và indexing cost
+### 16.3. Completion Memory and Indexing Cost
 
-Completion field dùng cấu trúc in-memory cho lookup. Theo dõi:
+Completion fields use an in-memory structure for lookup. Monitor:
 
 - Heap pressure.
-- Số input trên mỗi document.
-- Số document suggestion.
+- Number of inputs per document.
+- Number of suggestion documents.
 - Refresh/indexing latency.
 - Suggest latency p95/p99.
-- Duplicate rate và candidate count.
+- Duplicate rate and candidate count.
 
-Không thêm completion field cho mọi text field. Chỉ tạo trên các field có UX autocomplete cụ thể.
+Do not add a `completion` field to every text field. Create them only on fields serving a specific autocomplete UX.
 
-### 16.4. Query catalog freshness
+### 16.4. Query Catalog Freshness
 
-Query suggestions dựa trên logs cần cập nhật theo chu kỳ:
+Log-based query suggestions require periodic updates:
 
-- Window ngắn để phát hiện xu hướng mới.
-- Window dài để tránh dao động quá mạnh.
-- Giảm weight khi query đã lâu không được chọn.
-- Disable candidate không còn sản phẩm hoặc kết quả.
-- Giữ curated candidates độc lập với popularity nếu cần.
+- Short windows to detect emerging trends.
+- Long windows to avoid excessive oscillation.
+- Decay weight when a query has not been selected for a while.
+- Disable candidates with no remaining products or results.
+- Maintain curated candidates independently of popularity if needed.
 
-### 16.5. Monitoring chất lượng
+### 16.5. Monitoring Quality
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Suggest latency p50/p95/p99 | Độ nhanh của autocomplete |
-| Suggest requests/sec | Tải theo phím gõ |
-| Empty suggestion rate | Tỷ lệ không có candidate |
-| Suggest click-through rate | Tỷ lệ người dùng chọn gợi ý |
-| Search success rate | Query được chọn có tạo kết quả hữu ích không |
-| Correction acceptance rate | Người dùng có chọn câu sửa không |
-| Correction rejection rate | Candidate sửa sai hoặc không phù hợp |
-| Duplicate rate | Gợi ý trùng lặp |
-| No-result rate after suggestion | Gợi ý có dẫn đến query rỗng kết quả không |
-| Candidate freshness | Tỷ lệ candidate lỗi thời |
-| Heap/refresh metrics | Chi phí completion structures |
+| Suggest latency p50/p95/p99 | Speed of autocomplete |
+| Suggest requests/sec | Keystroke-driven load |
+| Empty suggestion rate | Proportion with no candidates |
+| Suggest click-through rate | Proportion of users selecting a suggestion |
+| Search success rate | Whether selected queries produce useful results |
+| Correction acceptance rate | Whether users select the suggested correction |
+| Correction rejection rate | Incorrect or irrelevant correction candidates |
+| Duplicate rate | Repeated suggestions |
+| No-result rate after suggestion | Whether suggestions lead to empty search results |
+| Candidate freshness | Proportion of stale candidates |
+| Heap/refresh metrics | Cost of completion structures |
 
-Không tối ưu click-through đơn lẻ. Một suggestion gây tò mò có thể có CTR cao nhưng không giúp người dùng hoàn thành tác vụ.
+Do not optimize click-through rate in isolation. A curiosity-inducing suggestion may have high CTR without helping the user complete their task.
 
-## 17. Các lỗi thường gặp
+## 17. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Completion không trả candidate | Field chưa map completion hoặc prefix không khớp | Kiểm tra mapping, indexed inputs và prefix |
-| Candidate sai category | Context thiếu hoặc query context không đúng | Kiểm tra context khi index và suggest |
-| Candidate trùng lặp | Nhiều document có cùng input | Dùng skip_duplicates hoặc quản lý catalog |
-| Completion không tìm substring ở giữa | Dùng prefix suggester cho infix | Dùng search_as_you_type |
-| search_as_you_type index tăng nhanh | Nhiều shingle subfields | Giữ max_shingle_size cần thiết |
-| Term suggester sửa từng từ nhưng cả câu sai | Term suggester không xếp hạng phrase | Dùng phrase suggester hoặc logic ứng dụng |
-| Phrase suggester không có candidate | Thiếu shingle field hoặc corpus quá nhỏ | Kiểm tra analyzer, gram_size và dữ liệu |
-| Fuzzy query trả hits nhưng không có correction | Fuzzy query là query tìm document | Dùng term/phrase suggester |
-| Tên model bị sửa sai | Spell correction không biết mã định danh | Bảo vệ field/token riêng, dùng exact matching |
-| Gợi ý tiếng Việt thiếu dấu/không dấu không ổn định | Analyzer/normalization không phù hợp | Test Analyze API và field normalized |
-| Query suggestions cũ | Query catalog không cập nhật | Dùng freshness window và disable stale candidate |
-| Query nhạy cảm xuất hiện trong suggestions | Index raw logs không được lọc | Aggregate, redact, retention và moderation |
-| Gợi ý lộ giữa tenant | Context bị xem như authorization | Kiểm soát scope ở backend hoặc index riêng |
-| Suggest endpoint chậm | Chạy mọi suggester trên mỗi key stroke | Điều phối theo giai đoạn, giới hạn size và fan-out |
-| Popular query lấn át prefix | Weight quá cao | Clamp weight và đánh giá prefix relevance |
-| Người dùng thấy correction không đúng | Candidate score không phản ánh intent | Chỉ gợi ý khi confidence đủ cao, cho phép bỏ qua |
+| Completion returns no candidates | Field not mapped as `completion` or prefix mismatch | Check mapping, indexed inputs, and prefix |
+| Candidate from wrong category | Missing context or wrong query context | Check context at index and suggest time |
+| Duplicate candidates | Multiple documents share the same input | Use `skip_duplicates` or curate the catalog |
+| Completion misses middle substrings | Prefix suggester used for infix matching | Use `search_as_you_type` |
+| `search_as_you_type` index grows rapidly | Many shingle subfields | Keep `max_shingle_size` to what is needed |
+| Term suggester fixes individual words into an awkward sentence | Term suggester does not rank phrases | Use phrase suggester or application logic |
+| Phrase suggester returns no candidates | Missing shingle field or corpus too small | Check analyzer, `gram_size`, and data |
+| Fuzzy query returns hits but no correction | Fuzzy query is a document search query | Use term/phrase suggester |
+| Model names get miscorrected | Spell correction unaware of identifiers | Protect identifier fields/tokens; use exact matching |
+| Inconsistent Vietnamese diacritic/non-diacritic suggestions | Unsuitable analyzer/normalization | Test with Analyze API and normalized fields |
+| Stale query suggestions | Query catalog not updated | Use freshness windows and disable stale candidates |
+| Sensitive queries appear in suggestions | Raw logs indexed unfiltered | Aggregate, redact, apply retention, and moderate |
+| Cross-tenant suggestion leaks | Context treated as authorization | Enforce scope in backend or separate indices |
+| Slow suggest endpoint | Running all suggesters on every keystroke | Stage execution, limit size, and reduce fan-out |
+| Popular queries overshadow prefix relevance | Weight too high | Clamp weights and evaluate prefix relevance |
+| Users see poor corrections | Candidate score does not reflect intent | Suggest only above high confidence; allow skipping |
 
-### 17.1. Trình tự chẩn đoán
+### 17.1. Diagnostic Sequence
 
-1. Xác định tính năng cần sửa là autocomplete, correction hay query suggestion.
-2. Kiểm tra mapping field và dữ liệu candidate đã index.
-3. Dùng Analyze API để xác nhận tokenization.
-4. Kiểm tra prefix, analyzer, completion contexts và size.
-5. Với phrase suggester, kiểm tra shingle field, gram_size và corpus.
-6. So sánh candidate với bộ truy vấn có nhãn đúng/sai.
-7. Đọc response suggest riêng với hits.
-8. Kiểm tra tenant, privacy và candidate freshness.
-9. Đo latency, heap và số request theo key stroke.
-10. Giảm fan-out hoặc chuyển nhánh correction thành fallback nếu cần.
+1. Identify whether the issue is autocomplete, correction, or query suggestion.
+2. Check field mapping and indexed candidate data.
+3. Use the Analyze API to confirm tokenization.
+4. Check prefix, analyzer, completion contexts, and `size`.
+5. For phrase suggester, verify the shingle field, `gram_size`, and corpus.
+6. Compare candidates against a labeled true/false query set.
+7. Read the `suggest` response separately from `hits`.
+8. Check tenant isolation, privacy, and candidate freshness.
+9. Measure latency, heap, and request rate per keystroke.
+10. Reduce fan-out or move correction branches to a fallback if needed.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-1. Autocomplete khác query suggestion ở mục tiêu đầu ra nào?
-2. Vì sao completion suggester không phải công cụ spell correction?
-3. Completion field lưu input và weight như thế nào?
-4. Khi nào search_as_you_type phù hợp hơn completion suggester?
-5. bool_prefix kết hợp root field và shingle subfields có tác dụng gì?
-6. Term suggester đề xuất candidate ở cấp nào?
-7. Vì sao term suggester không chọn được cả câu sửa tối ưu?
-8. Phrase suggester dùng shingle/ngram statistics để làm gì?
-9. suggest_mode missing, popular và always khác nhau ra sao?
-10. Fuzzy query khác phrase suggester như thế nào?
-11. Vì sao query suggestions nên có index/catalog riêng?
-12. Tính weight từ popularity và recency cần tránh vấn đề gì?
-13. Làm sao tránh gợi ý query nhạy cảm từ search logs?
-14. Vì sao completion contexts không thay thế tenant authorization?
-15. Với tiếng Việt, cần kiểm tra gì trước khi dùng term/phrase suggester?
-16. Thiết kế API trả product autocomplete, query suggestion và correction thành ba loại khác nhau.
-17. Khi nào nên gọi phrase suggester để tránh tăng latency mỗi key stroke?
-18. Đề xuất metrics để đo suggestion quality ngoài click-through rate.
+1. How does autocomplete differ from query suggestion in its output goal?
+2. Why is the completion suggester not a spell-correction tool?
+3. How does a `completion` field store `input` and `weight`?
+4. When is `search_as_you_type` more suitable than the completion suggester?
+5. What is the effect of `bool_prefix` combining the root field and shingle subfields?
+6. At what level does the term suggester propose candidates?
+7. Why can the term suggester fail to pick the optimal full-sentence correction?
+8. What does the phrase suggester use shingle/n-gram statistics for?
+9. How do `suggest_mode` values `missing`, `popular`, and `always` differ?
+10. How does a fuzzy query differ from the phrase suggester?
+11. Why should query suggestions have a separate index/catalog?
+12. What pitfall must be avoided when computing weights from popularity and recency?
+13. How do you prevent sensitive queries from search logs from appearing as suggestions?
+14. Why do completion contexts not replace tenant authorization?
+15. For Vietnamese, what should be verified before using term/phrase suggesters?
+16. Design an API returning product autocomplete, query suggestions, and corrections as three distinct types.
+17. When should the phrase suggester be called to avoid increasing latency on every keystroke?
+18. Propose metrics for measuring suggestion quality beyond click-through rate.
 
-## 19. Checklist trước khi đưa suggestions vào production
+## 19. Production Readiness Checklist
 
-- [ ] Đã xác định endpoint đang phục vụ autocomplete, spell correction hay query suggestions.
-- [ ] Chọn completion hoặc search_as_you_type theo prefix/infix và UX.
-- [ ] Completion fields chỉ chứa input đã chuẩn hóa và có ý nghĩa.
-- [ ] Weight được tính, giới hạn và kiểm thử.
-- [ ] Context mappings được cung cấp khi index và query.
-- [ ] Context không được dùng thay authorization.
-- [ ] Search_as_you_type field có max_shingle_size phù hợp.
-- [ ] bool_prefix query nhắm root và shingle subfields đúng mapping.
-- [ ] Term suggester có analyzer/field phù hợp.
-- [ ] Phrase suggester có shingle field và corpus đủ thống kê.
-- [ ] Fuzzy query không bị nhầm với correction suggestion.
-- [ ] Query catalog được deduplicate và cập nhật freshness.
-- [ ] Search logs được lọc PII và dữ liệu nhạy cảm trước khi index.
-- [ ] Tenant isolation được kiểm thử.
-- [ ] Tên riêng, SKU và model code có chính sách không tự sửa.
-- [ ] Có bộ truy vấn mẫu và nhãn candidate đúng/sai.
-- [ ] Response phân biệt product, query và correction suggestions.
-- [ ] Debounce, minimum input length, timeout và cancellation được thiết kế.
-- [ ] Suggest size nhỏ và shard fan-out được giới hạn.
-- [ ] Heap, refresh latency và suggest latency được theo dõi.
-- [ ] Có cơ chế disable candidate lỗi thời hoặc không phù hợp.
+- [ ] Clarified whether the endpoint serves autocomplete, spell correction, or query suggestions.
+- [ ] Selected `completion` or `search_as_you_type` based on prefix/infix needs and UX.
+- [ ] Completion fields contain only normalized, meaningful inputs.
+- [ ] Weights are computed, clamped, and tested.
+- [ ] Context mappings are supplied at both index and query time.
+- [ ] Contexts are not used in place of authorization.
+- [ ] `search_as_you_type` fields use an appropriate `max_shingle_size`.
+- [ ] `bool_prefix` queries target root and shingle subfields matching the mapping.
+- [ ] Term suggester uses an appropriate analyzer and field.
+- [ ] Phrase suggester has a shingle field and a corpus with sufficient statistics.
+- [ ] Fuzzy queries are not confused with correction suggestions.
+- [ ] Query catalog is deduplicated and refreshed for freshness.
+- [ ] Search logs are scrubbed of PII and sensitive data prior to indexing.
+- [ ] Tenant isolation is tested.
+- [ ] Proper nouns, SKUs, and model codes have a no-autocorrect policy.
+- [ ] Sample query set and true/false candidate labels exist.
+- [ ] Responses distinguish product, query, and correction suggestions.
+- [ ] Debounce, minimum input length, timeouts, and cancellation are designed.
+- [ ] Suggest `size` is small and shard fan-out is bounded.
+- [ ] Heap, refresh latency, and suggest latency are monitored.
+- [ ] Mechanism exists to disable stale or inappropriate candidates.
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official References
 
-- [Elasticsearch — Suggester examples](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters): term, phrase, completion suggesters, options và response.
-- [Elasticsearch — Completion field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/completion): mapping completion, input, weight, contexts và giới hạn.
-- [Elasticsearch — Search-as-you-type field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-as-you-type): subfields, shingle, prefix và bool_prefix query.
-- [Elasticsearch — Multi-match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query): bool_prefix và cách kết hợp field.
-- [Elasticsearch — Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query): fuzziness và các tùy chọn match.
-- [Elasticsearch — Match phrase query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query-phrase): tìm cụm từ và analyzer.
-- [Elasticsearch — Analyzer mapping parameter](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/analyzer): index/search analyzer.
-- [Elasticsearch — Search UI autocomplete configuration](https://www.elastic.co/docs/reference/search-ui/api-core-configuration): ví dụ autocomplete UX và query suggestions.
+- [Elasticsearch — Suggester examples](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters): term, phrase, completion suggesters, options, and responses.
+- [Elasticsearch — Completion field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/completion): completion mapping, `input`, `weight`, `contexts`, and limits.
+- [Elasticsearch — Search-as-you-type field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-as-you-type): subfields, shingles, prefix, and `bool_prefix` query.
+- [Elasticsearch — Multi-match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query): `bool_prefix` and combining fields.
+- [Elasticsearch — Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query): `fuzziness` and match options.
+- [Elasticsearch — Match phrase query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query-phrase): phrase matching and analyzers.
+- [Elasticsearch — Analyzer mapping parameter](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/analyzer): index/search analyzers.
+- [Elasticsearch — Search UI autocomplete configuration](https://www.elastic.co/docs/reference/search-ui/api-core-configuration): autocomplete UX and query suggestion examples.
 
-**Ghi nhớ:** completion và search_as_you_type giúp hoàn thành input; term và phrase suggesters đề xuất cách sửa; query catalog đưa ra các câu truy vấn phổ biến hoặc được biên tập. Chọn đúng cơ chế, kiểm tra analyzer, giới hạn candidate, bảo vệ dữ liệu truy vấn và đánh giá chất lượng bằng hành vi tìm kiếm thực tế.
+**Takeaway:** `completion` and `search_as_you_type` help complete inputs; term and phrase suggesters propose corrections; a query catalog provides popular or curated queries. Choose the right mechanism, verify analyzers, limit candidates, protect query data, and evaluate quality using real search behavior.

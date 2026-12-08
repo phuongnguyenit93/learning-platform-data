@@ -1,23 +1,23 @@
-# Quan hệ sở hữu, sử dụng chung và chuyển giao tham chiếu đối tượng
+# Object Ownership, Sharing, and Reference Passing Relationships
 
-## 1. Vì sao cần phân biệt các quan hệ này?
+## 1. Why Distinguish These Relationships?
 
-Trong **Dependency Injection (DI)**, một đối tượng nhận các cộng tác viên (dependency) từ bên ngoài, thường qua constructor, thay vì tự `new` chúng. Việc truyền dependency tưởng như đơn giản nhưng dẫn đến một số câu hỏi thiết kế quan trọng:
+In **Dependency Injection (DI)**, an object receives its collaborators (dependencies) from outside, typically via constructor, instead of calling `new` on them itself. Passing dependencies seems simple, yet it leads to several important design questions:
 
-- Ai quyết định tạo dependency, cấu hình nó và kết thúc vòng đời của nó?
-- Đối tượng nhận dependency được **sử dụng** nó đến mức nào? Có được đóng hoặc thay đổi trạng thái của nó không?
-- Hai đối tượng có thể giữ tham chiếu tới cùng một instance hay cần hai instance độc lập?
-- Khi một tham chiếu được truyền qua constructor, tham số hoặc kết quả trả về, **trách nhiệm quản lý** có chuyển theo không?
+- Who decides when to create a dependency, configure it, and end its lifecycle?
+- To what extent may the object receiving the dependency **use** it? Is it allowed to close it or mutate its state?
+- Can two objects hold references to the same instance, or do they need two independent instances?
+- When a reference is passed via constructor, method parameter, or return value, does **management responsibility** transfer along with it?
 
-Đây là phần cốt lõi của **mô hình phụ thuộc**: tách quan hệ *biết đến và sử dụng một đối tượng* khỏi quan hệ *sở hữu và quản lý vòng đời đối tượng*. Trong Java thuần, việc phân biệt này dựa trên hợp đồng thiết kế và cấu trúc chương trình; Java không có cơ chế ownership tĩnh như một số ngôn ngữ khác.
+This is the core of the **dependency model**: separating the relationship of *knowing and using an object* from the relationship of *owning and managing the object's lifecycle*. In plain Java, this distinction relies on design contracts and program structure; Java has no static ownership system like some other languages.
 
-Sau bài này, bạn có thể xác định chủ sở hữu một dependency, giải thích khi nào dùng chung instance là hợp lý, phân biệt truyền tham chiếu với chuyển giao quyền sở hữu, xây dựng một **composition root** quản lý vòng đời và kiểm thử các quan hệ đó mà chưa cần DI container.
+After this lesson, you will be able to identify the owner of a dependency, explain when sharing an instance makes sense, distinguish passing a reference from transferring ownership, build a lifecycle-managing **composition root**, and test those relationships without needing a DI container yet.
 
-## 2. Từ đối tượng, tham chiếu đến trách nhiệm sở hữu
+## 2. From Objects and References to Ownership Responsibility
 
-### 2.1. Tham chiếu không đồng nghĩa với đối tượng
+### 2.1. A Reference Is Not the Object Itself
 
-Xét đoạn Java:
+Consider the Java snippet:
 
 ```java
 List<String> first = new ArrayList<>();
@@ -28,35 +28,35 @@ System.out.println(first);          // [A]
 System.out.println(first == second); // true
 ```
 
-Hai biến `first` và `second` giữ tham chiếu đến **cùng một đối tượng `ArrayList`**. Phép gán `second = first` sao chép *giá trị tham chiếu*, không tạo thêm danh sách. Tương tự, `new OrderService(auditLog)` truyền tham chiếu đến `auditLog`; bản thân thao tác truyền không quyết định ai phải đóng hoặc có quyền thay đổi nó.
+Both `first` and `second` hold references to **the same `ArrayList` object**. The assignment `second = first` copies the *reference value*, without creating another list. Likewise, `new OrderService(auditLog)` passes a reference to `auditLog`; the act of passing alone does not determine who must close it or who is permitted to mutate it.
 
-Trong bài này, **sở hữu (ownership)** là khái niệm thiết kế: thành phần nào chịu trách nhiệm tạo hoặc tiếp nhận một tài nguyên, xác định phạm vi sử dụng hợp lệ và thực hiện bước kết thúc vòng đời nếu cần. Đây **không** phải khẳng định rằng chỉ chủ sở hữu mới có tham chiếu, cũng không phải quy tắc mà trình biên dịch Java sẽ tự kiểm tra.
+In this lesson, **ownership** is a design concept: which component is responsible for creating or taking charge of a resource, defining its valid usage scope, and performing lifecycle termination when needed. It is **not** a claim that only the owner holds a reference, nor is it a rule the Java compiler automatically enforces.
 
-### 2.2. Bốn quan hệ thường gặp
+### 2.2. Four Common Relationships
 
-| Quan hệ | Ý nghĩa | Ví dụ trong DI | Trách nhiệm kết thúc vòng đời |
+| Relationship | Meaning | Example in DI | Lifecycle termination responsibility |
 | --- | --- | --- | --- |
-| **Sở hữu** | Một thành phần quản lý vòng đời của đối tượng/tài nguyên | Composition root tạo `FileAuditLog` | Root đóng logger khi ứng dụng ngừng dùng |
-| **Mượn để sử dụng** (*borrow*) | Giữ hoặc nhận tham chiếu để gọi API theo hợp đồng | `OrderService` nhận `AuditLog` qua constructor | Service không tự đóng logger được cấp |
-| **Sử dụng chung** (*share*) | Nhiều thành phần cùng trỏ tới một instance | `OrderService` và `ReportService` cùng nhận một logger | Chủ sở hữu đã xác định vẫn chịu trách nhiệm đóng |
-| **Chuyển giao quyền sở hữu** (*transfer*) | Chuyển rõ ràng trách nhiệm quản lý sang bên nhận | Hàm nhận một `InputStream` và cam kết đóng nó | Bên nhận đóng; bên gửi ngừng sử dụng theo hợp đồng |
+| **Ownership** | One component manages the lifecycle of an object/resource | Composition root creates `FileAuditLog` | Root closes the logger when the application stops using it |
+| **Borrowing to use** (*borrow*) | Holding or receiving a reference to call APIs per contract | `OrderService` receives `AuditLog` via constructor | The service does not close the supplied logger itself |
+| **Sharing** (*share*) | Multiple components point to the same instance | `OrderService` and `ReportService` both receive the same logger | The designated owner still bears responsibility for closing |
+| **Ownership transfer** (*transfer*) | Explicitly transferring management responsibility to the receiver | A method receives an `InputStream` and commits to closing it | Receiver closes it; caller stops using it per contract |
 
-**Sử dụng chung** và **mượn** có thể đồng thời xảy ra: hai service cùng mượn một dependency do root sở hữu. **Chuyển giao tham chiếu** là thao tác truyền một giá trị tham chiếu; **chuyển giao quyền sở hữu** chỉ xảy ra khi hợp đồng API quy định trách nhiệm cũng chuyển đi.
+**Sharing** and **borrowing** can occur together: two services both borrow a dependency owned by the root. **Reference passing** is the operation of passing a reference value; **ownership transfer** occurs only when the API contract specifies that responsibility transfers too.
 
-### 2.3. Sở hữu, thời gian sống và garbage collection là ba vấn đề khác nhau
+### 2.3. Ownership, Lifetime, and Garbage Collection Are Three Different Concerns
 
-- **Sở hữu** trả lời: *ai chịu trách nhiệm quản lý tài nguyên?*
-- **Thời gian sống** (*lifetime*) trả lời: *đối tượng còn được sử dụng hợp lệ trong khoảng nào?*
-- **Garbage collection (GC)** liên quan đến khả năng thu hồi bộ nhớ của đối tượng không còn được truy cập. GC không bảo đảm đóng file, socket, transaction hoặc kết nối tại thời điểm nghiệp vụ cần.
+- **Ownership** answers: *who is responsible for managing the resource?*
+- **Lifetime** answers: *over what interval is the object still valid to use?*
+- **Garbage collection (GC)** concerns reclaiming memory of objects that are no longer reachable. GC does not guarantee closing files, sockets, transactions, or connections at the business-required moment.
 
-Một dependency thuần tính toán, không nắm tài nguyên ngoài heap, có thể không cần thao tác `close()`. Ngược lại, `InputStream`, `Connection` hay đối tượng có `AutoCloseable` thường cần quy tắc đóng cụ thể, ngay cả khi chúng sẽ có lúc không còn tham chiếu.
+A purely computational dependency holding no off-heap resources may not need a `close()` operation. Conversely, an `InputStream`, `Connection`, or `AutoCloseable` object usually requires explicit closing rules, even if it will eventually become unreachable.
 
-## 3. Constructor injection: service được dùng nhưng không mặc nhiên sở hữu
+## 3. Constructor Injection: Services Use Without Implicitly Owning
 
-Ví dụ dưới đây sử dụng một logger ghi sự kiện. Hai service chỉ biết đến **hợp đồng sử dụng** `AuditLog`. Composition root tạo, lắp ghép và đóng hiện thực `FileAuditLog`.
+The example below uses an event-recording logger. Two services know only the **usage contract** `AuditLog`. The composition root creates, wires, and closes the `FileAuditLog` implementation.
 
 ```java
-// File: App.java — Java thuần, không dùng DI container
+// File: App.java — Plain Java, no DI container
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -121,86 +121,86 @@ final class ReportService {
 
 public class App {
     public static void main(String[] args) throws IOException {
-        // Composition root: tạo và sở hữu tài nguyên có thể đóng.
+        // Composition root: creates and owns the closeable resource.
         try (FileAuditLog log = new FileAuditLog(Path.of("audit.log"))) {
-            // Hai service mượn cùng một instance qua constructor.
+            // Both services borrow the same instance via constructor.
             OrderService orders = new OrderService(log);
             ReportService reports = new ReportService(log);
 
             orders.place("O-17");
             reports.exported("R-07");
-        } // Root đóng log sau khi cả hai service dùng xong.
+        } // Root closes log after both services finish using it.
     }
 }
 ```
 
-Chạy ví dụ bằng `javac App.java` rồi `java App`. File `audit.log` nhận hai dòng sự kiện; `try-with-resources` bảo đảm root gọi `close()` khi rời khối, kể cả nếu có ngoại lệ trong khối.
+Run the example with `javac App.java` and `java App`. The file `audit.log` receives two event lines; `try-with-resources` guarantees the root calls `close()` when exiting the block, even if an exception occurs inside the block.
 
 ```mermaid
 flowchart TB
     Root[Composition root / App]
-    Log[(Một FileAuditLog)]
+    Log[(One FileAuditLog)]
     Order[OrderService]
     Report[ReportService]
 
-    Root -->|Tạo, cấu hình, đóng| Log
-    Root -->|Khởi tạo và inject| Order
-    Root -->|Khởi tạo và inject| Report
-    Order -.->|Mượn AuditLog| Log
-    Report -.->|Mượn AuditLog| Log
+    Root -->|Creates, configures, closes| Log
+    Root -->|Instantiates and injects| Order
+    Root -->|Instantiates and injects| Report
+    Order -.->|Borrows AuditLog| Log
+    Report -.->|Borrows AuditLog| Log
 ```
 
-Các điểm cần quan sát:
+Points to observe:
 
-1. `OrderService` **phụ thuộc vào hợp đồng `AuditLog`**, không gọi `new FileAuditLog(...)` và không biết cách mở file.
-2. `FileAuditLog` triển khai `AutoCloseable`, còn interface `AuditLog` chỉ cấp thao tác `append`. Service không được trao API `close()` qua hợp đồng dependency.
-3. Cả hai service cùng giữ tham chiếu đến một instance; không có hai file writer và không ai trong hai service nhận trách nhiệm đóng.
-4. Root quản lý thứ tự: tạo tài nguyên → lắp ghép → sử dụng → đóng. Đây là ví dụ của **Inversion of Control (IoC)**: việc quyết định hiện thực và vòng đời được chuyển ra khỏi các service nghiệp vụ.
+1. `OrderService` **depends on the `AuditLog` contract**, never calls `new FileAuditLog(...)`, and does not know how files are opened.
+2. `FileAuditLog` implements `AutoCloseable`, while the `AuditLog` interface exposes only `append`. The services are not handed a `close()` API through the dependency contract.
+3. Both services hold references to the same instance; there are not two file writers, and neither service assumes closing responsibility.
+4. The root manages the sequence: create resource → wire → use → close. This is an example of **Inversion of Control (IoC)**: choosing the implementation and managing lifecycle are moved out of the business services.
 
-Ví dụ trên chạy **tuần tự**. `BufferedWriter` trong `FileAuditLog` không được thiết kế ở đây để nhiều luồng gọi `append` đồng thời; nếu chia sẻ logger giữa nhiều luồng, phải bổ sung cơ chế đồng bộ hoặc chọn hiện thực hỗ trợ concurrency. *Dùng chung được về mặt tham chiếu* không đồng nghĩa với *an toàn khi chạy đồng thời*.
+The example above runs **sequentially**. `BufferedWriter` inside `FileAuditLog` is not designed here for concurrent `append` calls across threads; if sharing the logger across multiple threads, synchronization or a concurrency-safe implementation must be added. *Shareable by reference* is not synonymous with *thread-safe under concurrent execution*.
 
-## 4. Chuyển tham chiếu không tự chuyển quyền sở hữu
+## 4. Passing a Reference Does Not Automatically Transfer Ownership
 
-### 4.1. Constructor nhận tham chiếu và lưu lại
+### 4.1. Constructor Receives and Stores a Reference
 
-Với constructor injection:
+With constructor injection:
 
 ```java
-AuditLog log = /* đối tượng do composition root chuẩn bị */;
+AuditLog log = /* object prepared by the composition root */;
 OrderService service = new OrderService(log);
 ```
 
-Sau lời gọi, cả `log` tại root và trường `service.auditLog` (nội bộ service) vẫn trỏ đến **cùng instance**. Đây là truyền tham chiếu để sử dụng; không phải một thao tác *move* tự động. Java không khiến biến `log` của root mất hiệu lực sau khi gọi constructor.
+After the call, both `log` at the root and the `service.auditLog` field (internal to the service) still point to **the same instance**. This is passing a reference for use, not an automatic *move* operation. Java does not invalidate the root's `log` variable after the constructor runs.
 
-Vì vậy, không thể suy luận rằng "đã inject thì service phải đóng dependency", hoặc "service giữ trường `final` nên nó là chủ sở hữu". `final` chỉ ngăn gán lại trường tham chiếu sau khi khởi tạo; nếu đối tượng được trỏ tới có thể thay đổi thì trạng thái của nó vẫn có thể bị sửa.
+Therefore, you cannot deduce that "because it was injected, the service must close the dependency", or "because the service holds a `final` field, it is the owner". `final` only prevents reassigning the reference field after initialization; if the referenced object is mutable, its state can still be modified.
 
-### 4.2. Mượn tham chiếu: bên gọi tiếp tục sở hữu
+### 4.2. Borrowing a Reference: Caller Retains Ownership
 
 ```java
 final class FileHeaderReader {
-    // Mượn stream; không đóng tài nguyên của bên gọi.
+    // Borrows the stream; does not close the caller's resource.
     int readFirstByte(java.io.InputStream source) throws java.io.IOException {
         return source.read();
     }
 }
 
-// Bên gọi sở hữu stream, kể cả khi chuyển nó vào phương thức.
+// Caller owns the stream, even when passing it into the method.
 try (java.io.InputStream input = java.nio.file.Files.newInputStream(path)) {
     int first = new FileHeaderReader().readFirstByte(input);
-    // input vẫn dùng được trong phạm vi try nếu chưa tới EOF/close.
+    // input remains usable within the try block if not yet at EOF/closed.
 }
 ```
 
-Hợp đồng của `readFirstByte` là **borrow**: nhận quyền đọc trong lúc gọi nhưng không quyết định lúc kết thúc vòng đời của stream. Bên gọi tiếp tục kiểm soát `close()`.
+`readFirstByte`'s contract is **borrow**: it receives read permission during the call without deciding when the stream's lifecycle ends. The caller keeps control over `close()`.
 
-### 4.3. Chuyển giao sở hữu: phải thể hiện rõ hợp đồng
+### 4.3. Ownership Transfer: Must Be Clearly Stated in the Contract
 
 ```java
 final class InputConsumer {
     /**
-     * Nhận quyền sở hữu source. Hàm đóng source trước khi trả về,
-     * kể cả khi đọc hoặc xử lý dữ liệu bị lỗi.
-     * Bên gọi không tiếp tục dùng source sau khi truyền vào.
+     * Takes ownership of source. Closes source before returning,
+     * even if reading or processing data fails.
+     * The caller must not continue using source after passing it in.
      */
     byte[] consumeAndClose(java.io.InputStream source)
             throws java.io.IOException {
@@ -212,13 +212,13 @@ final class InputConsumer {
 }
 ```
 
-Phần `try-with-resources` biểu diễn **trách nhiệm đóng đã được bên nhận chấp nhận**. Tuy nhiên, Java không ngăn bên gọi lưu một alias khác hoặc tiếp tục sử dụng `source`. Để hợp đồng này đúng, bên gọi phải chủ động ngừng sử dụng các tham chiếu cũ, và tất cả bên liên quan phải thống nhất ai đóng. Không nên dùng API nhận sở hữu kiểu này khi cùng một stream đang được chia sẻ cho các consumer khác.
+The `try-with-resources` block expresses **closing responsibility accepted by the receiver**. However, Java does not prevent the caller from keeping another alias or continuing to use `source`. For this contract to hold, the caller must actively stop using old references, and all parties must agree on who closes. Avoid ownership-taking APIs like this when the same stream is shared among other consumers.
 
-Đặt tên như `consumeAndClose`, Javadoc về quyền sở hữu và kiểu API phù hợp giúp giảm hiểu nhầm. Chỉ đặt tên phương thức `getX()` hay `createX()` không đủ để chứng minh quyền sở hữu; tài liệu hợp đồng mới là cơ sở.
+Names like `consumeAndClose`, Javadoc on ownership, and suitable API types help prevent misunderstandings. Merely naming a method `getX()` or `createX()` is not enough to establish ownership; documented contract semantics are the basis.
 
-### 4.4. Truyền tham chiếu khác với sao chép đối tượng
+### 4.4. Reference Passing vs. Object Copying
 
-Khi cần cô lập trạng thái, ta có thể dùng defensive copy:
+When state isolation is needed, defensive copying can be used:
 
 ```java
 final class RuleEngine {
@@ -230,11 +230,11 @@ final class RuleEngine {
 }
 ```
 
-`List.copyOf` giúp `RuleEngine` giữ một danh sách không sửa được từ API của nó và không bị tác động bởi việc thêm/xóa phần tử trong danh sách gốc. Nhưng đây là **sao chép nông**: nếu phần tử là các đối tượng mutable, hai danh sách vẫn có thể cùng trỏ tới từng phần tử. Sao chép cũng không tự giải quyết quyền sở hữu tài nguyên trong mỗi phần tử.
+`List.copyOf` ensures `RuleEngine` holds a list that cannot be modified via its API and is unaffected by additions/removals in the original list. However, this is a **shallow copy**: if elements are mutable objects, both lists can still point to the same individual elements. Copying also does not automatically resolve resource ownership inside each element.
 
-## 5. Sử dụng chung dependency: khi nào hợp lý?
+## 5. Sharing a Dependency: When Does It Make Sense?
 
-Giả sử `A` và `B` đều cần `Dependency d`:
+Suppose `A` and `B` both need `Dependency d`:
 
 ```java
 Dependency d = createDependency();
@@ -242,39 +242,39 @@ A a = new A(d);
 B b = new B(d);
 ```
 
-Về mặt mô hình, ta có đồ thị `A → d ← B`. Mỗi cạnh là một quan hệ sử dụng; chỉ một nơi được giao trách nhiệm quản lý vòng đời `d`. Cách chia sẻ này phù hợp khi dependency có vòng đời đủ dài, có hợp đồng sử dụng ổn định và cách sử dụng chung không tạo xung đột trạng thái.
+Conceptually, we have the graph `A → d ← B`. Each edge is a usage relationship; only one place is assigned lifecycle management responsibility for `d`. This sharing pattern makes sense when the dependency has a sufficiently long lifecycle, a stable usage contract, and shared usage causes no state conflicts.
 
-Ví dụ thường dễ chia sẻ là bộ chuyển đổi dữ liệu **không có trạng thái thay đổi**, cấu hình đã bất biến hoặc service bất biến chỉ thực hiện phép tính. Với đối tượng giữ trạng thái mutable, cache, bộ đệm, transaction hay kết nối, phải xem lại đồng bộ, ranh giới giao dịch và quy tắc hủy tài nguyên trước khi cho nhiều consumer dùng chung.
+Easily shareable examples include **stateless** data converters, immutable configuration, or immutable calculation-only services. For objects holding mutable state, caches, buffers, transactions, or connections, you must review synchronization, transaction boundaries, and resource disposal rules before sharing across consumers.
 
-| Dependency | Có thể dùng chung? | Điều kiện trọng yếu |
+| Dependency | Shareable? | Key condition |
 | --- | --- | --- |
-| `PriceCalculator` stateless | Thường có | Không ghi trạng thái dùng chung giữa các lời gọi |
-| Cấu hình bất biến | Thường có | Giá trị không đổi trong phạm vi dự kiến |
-| `FileAuditLog` | Có thể | Root quản lý đóng; nếu đa luồng phải xử lý an toàn ghi |
-| `List` mutable làm nơi lưu kết quả tạm | Cần cân nhắc | Các bên có thể nhìn thấy/sửa trạng thái của nhau |
-| `Connection`/transaction của một thao tác | Thường không chia sẻ xuyên thao tác | Gắn với một đơn vị công việc và thời điểm kết thúc xác định |
+| Stateless `PriceCalculator` | Usually yes | Does not write shared state across calls |
+| Immutable configuration | Usually yes | Values do not change within the expected scope |
+| `FileAuditLog` | Possible | Root manages closing; if multithreaded, write safety must be handled |
+| Mutable `List` used for temporary results | Requires care | Parties can observe/modify each other's state |
+| Per-operation `Connection`/transaction | Usually not shared across operations | Tied to one unit of work and a deterministic end time |
 
-**Chia sẻ instance không đồng nghĩa với chia sẻ quyền sở hữu.** Nếu hai service cùng gọi `close()` lên tài nguyên được inject thì service còn lại có thể đang giữ tham chiếu tới tài nguyên đã đóng; nhiều API sẽ lỗi khi dùng tiếp. Quy tắc rõ ràng hơn là root sở hữu tài nguyên chung và các consumer chỉ thực hiện thao tác nghiệp vụ.
+**Sharing an instance is not sharing ownership.** If two services both call `close()` on an injected resource, the other service may end up holding a reference to a closed resource; many APIs will fail on subsequent use. A clearer rule is for the root to own shared resources while consumers perform only business operations.
 
-## 6. Ownership đi cùng scope và vòng đời
+## 6. Ownership Goes Hand in Hand With Scope and Lifecycle
 
-Trong thực hành DI, **scope** mô tả khoảng thời gian hoặc bối cảnh một instance được tái sử dụng. **Owner** là nơi chịu trách nhiệm kết thúc vòng đời phù hợp với scope đó.
+In DI practice, **scope** describes the duration or context over which an instance is reused. The **owner** is the party responsible for ending the lifecycle appropriately for that scope.
 
-| Scope minh họa | Ví dụ instance | Chủ sở hữu hợp lý | Ràng buộc |
+| Illustrative scope | Example instances | Appropriate owner | Constraints |
 | --- | --- | --- | --- |
-| Toàn ứng dụng (*application*) | Logger, cấu hình bất biến | Application composition root | Chỉ đóng sau khi các consumer đã ngừng |
-| Theo request/phiên làm việc | Request context, transaction | Cơ chế tạo và kết thúc request/phiên | Không để đối tượng sống vượt quá request |
-| Theo một thao tác (*operation*) | Input stream, unit of work | Phương thức tạo/nhận quyền sở hữu | Đóng ngay khi thao tác kết thúc |
-| Tạo riêng cho consumer (*transient*) | Stateless helper hoặc đối tượng riêng | Thành phần tạo/lắp ghép theo hợp đồng | Nếu có tài nguyên, vẫn phải xác định ai đóng |
+| Application-wide (*application*) | Logger, immutable configuration | Application composition root | Close only after all consumers have stopped |
+| Per request/session | Request context, transaction | Mechanism that creates and ends the request/session | Do not let the object outlive the request |
+| Per operation (*operation*) | Input stream, unit of work | Method that creates/receives ownership | Close as soon as the operation finishes |
+| Per consumer (*transient*) | Stateless helper or private object | Component creating/wiring per contract | If it holds resources, still determine who closes |
 
-Lưu ý: các nhãn trên là **mô hình vòng đời**, không phải cú pháp riêng của Java. Một DI container có thể giúp thực thi scope sau này, nhưng scope không tự trả lời mọi câu hỏi ownership; đặc biệt khi một dependency `AutoCloseable` được tạo bởi factory hoặc được chuyển ra khỏi phạm vi container.
+Note: the labels above are **lifecycle models**, not special Java syntax. A DI container can help enforce scopes later, yet scope does not automatically answer every ownership question—especially when an `AutoCloseable` dependency is created by a factory or handed out beyond the container's boundary.
 
-### 6.1. Tránh dependency sống ngắn bị giữ bởi đối tượng sống dài
+### 6.1. Avoiding Short-Lived Dependencies Retained by Long-Lived Objects
 
-Xét tình huống một `ReportScheduler` tồn tại suốt thời gian chạy ứng dụng nhưng lưu trực tiếp `RequestContext` được tạo cho một request cụ thể:
+Consider a `ReportScheduler` that lives for the entire application runtime yet directly stores a `RequestContext` created for a specific request:
 
 ```java
-// Ví dụ SAI về vòng đời nếu scheduler sống lâu hơn request.
+// INCORRECT lifecycle example if the scheduler outlives the request.
 final class ReportScheduler {
     private final RequestContext request;
 
@@ -284,13 +284,13 @@ final class ReportScheduler {
 }
 ```
 
-Sau khi request kết thúc, scheduler vẫn giữ tham chiếu; context có thể chứa dữ liệu không còn hợp lệ hoặc tài nguyên đã đóng. Vấn đề này thường được gọi là **captive dependency**: đối tượng sống dài giữ dependency thuộc scope sống ngắn.
+After the request ends, the scheduler still holds the reference; the context may contain stale data or already-closed resources. This issue is commonly called a **captive dependency**: a long-lived object capturing a dependency from a shorter-lived scope.
 
-Cách xử lý là thay đổi ranh giới tạo và sử dụng: truyền context vào từng lần xử lý khi nó còn hợp lệ, hoặc inject một *factory/provider* có hợp đồng mở và kết thúc scope rõ ràng. Không giữ trực tiếp một instance request-scoped tại application singleton.
+The fix is to adjust creation and usage boundaries: pass the context into each invocation while it is valid, or inject a *factory/provider* with clear scope opening and closing contracts. Do not store a request-scoped instance directly inside an application singleton.
 
-### 6.2. Dùng factory không phủ nhận Dependency Injection
+### 6.2. Using a Factory Does Not Negate Dependency Injection
 
-Không phải dependency nào cũng phải được tạo một lần tại startup. Với resource sống theo thao tác, có thể inject **factory** thay vì inject trực tiếp resource:
+Not every dependency must be created once at startup. For operation-scoped resources, you can inject a **factory** instead of injecting the resource directly:
 
 ```java
 interface SourceFactory {
@@ -305,7 +305,7 @@ final class ImportService {
     }
 
     int countBytes() throws java.io.IOException {
-        // Service sở hữu stream do factory trao cho mỗi lần gọi.
+        // Service owns the stream supplied by the factory on each call.
         try (java.io.InputStream source = sourceFactory.open()) {
             int count = 0;
             while (source.read() != -1) {
@@ -317,34 +317,34 @@ final class ImportService {
 }
 ```
 
-Composition root quyết định hiện thực `SourceFactory`; `ImportService` chỉ biết hợp đồng mở stream. **Factory chuyển quyền sở hữu stream mới** cho `countBytes()`, còn chính `SourceFactory` vẫn là dependency được inject. Đoạn này minh họa việc chủ sở hữu của resource ngắn hạn có thể là một thao tác, không nhất thiết là root.
+The composition root chooses the `SourceFactory` implementation; `ImportService` knows only the contract for opening a stream. **The factory transfers ownership of the new stream** to `countBytes()`, while `SourceFactory` itself remains an injected dependency. This illustrates that the owner of a short-lived resource can be an operation, not necessarily the root.
 
-## 7. Thiết kế API để quyền sở hữu dễ nhận biết
+## 7. Designing APIs So Ownership Is Easy to Recognize
 
-Khi thiết kế một ranh giới dependency, hãy trả lời rõ các câu hỏi sau:
+When designing a dependency boundary, answer these questions clearly:
 
-1. **Ai tạo instance?** Root, factory, consumer hay một API bên ngoài?
-2. **Ai dùng và dùng đến khi nào?** Có consumer nào còn hoạt động sau khi tài nguyên kết thúc không?
-3. **Có được chia sẻ không?** Dependency có mutable state, giới hạn theo request/transaction hoặc yêu cầu đồng bộ không?
-4. **Ai đóng hoặc giải phóng?** Hãy gắn hành động này vào một phạm vi có điểm kết thúc xác định.
-5. **Khi truyền qua API, bên nhận đang mượn hay nhận sở hữu?** Ghi thành hợp đồng rõ ràng, đặc biệt đối với `AutoCloseable`.
+1. **Who creates the instance?** Root, factory, consumer, or an external API?
+2. **Who uses it and until when?** Can any consumer remain active after the resource ends?
+3. **Can it be shared?** Does the dependency have mutable state, request/transaction limits, or synchronization requirements?
+4. **Who closes or releases it?** Bind that action to a scope with a well-defined endpoint.
+5. **When passed across an API, is the receiver borrowing or taking ownership?** Document the contract explicitly, especially for `AutoCloseable`.
 
-Một số nguyên tắc triển khai cụ thể:
+Concrete implementation guidelines:
 
-- Inject **giao diện thao tác tối thiểu** cho consumer, ví dụ `AuditLog` với `append`; giữ API quản trị vòng đời ở nơi sở hữu, ví dụ `FileAuditLog.close()` tại root.
-- Dùng `try-with-resources` ở nơi chịu trách nhiệm đóng `AutoCloseable`. Nếu quyền sở hữu được chuyển giao, thể hiện rõ trong tài liệu phương thức và tổ chức code để tránh đóng trùng.
-- Giữ dependency bắt buộc ở constructor và dùng `Objects.requireNonNull` nếu `null` không hợp lệ; quan hệ phụ thuộc trở nên tường minh từ khi tạo service.
-- Tránh để service tự lấy dependency từ biến toàn cục, singleton tĩnh hoặc service locator: các cách đó che giấu bên lắp ghép và làm mơ hồ người quản lý vòng đời.
-- Không xem từ khóa `final`, `private` hoặc việc có nhiều alias là bằng chứng về ownership; chúng chỉ quy định khả năng truy cập hoặc gán lại tham chiếu.
+- Inject a **minimal operational interface** into consumers, such as `AuditLog` with `append`; keep lifecycle-management APIs at the owner, such as `FileAuditLog.close()` at the root.
+- Use `try-with-resources` wherever closing an `AutoCloseable` is owned. If ownership is transferred, document it clearly in the method specification and structure code to avoid double-closing.
+- Keep required dependencies in the constructor and use `Objects.requireNonNull` if `null` is invalid; dependency relationships become explicit upon service creation.
+- Avoid letting services fetch dependencies from global variables, static singletons, or a service locator: those hide the assembler and obscure who manages lifecycles.
+- Do not treat `final`, `private`, or multiple aliases as proof of ownership; they only govern accessibility or reference reassignment.
 
-Đối với dependency có thể đóng, một thỏa thuận đơn giản đáng áp dụng là: **"Dependency được inject là tài nguyên mượn, trừ khi hợp đồng nói rõ bên nhận tiếp quản ownership."** Đây là quy ước của hệ thống, không phải luật do Java hay DI tự áp đặt.
+For closeable dependencies, a simple convention worth adopting is: **"An injected dependency is a borrowed resource unless the contract explicitly states the receiver assumes ownership."** This is a system convention, not a rule enforced automatically by Java or DI.
 
-## 8. Kiểm thử quan hệ phụ thuộc với Java thuần
+## 8. Testing Dependency Relationships in Plain Java
 
-Không cần mở file thật để kiểm tra `OrderService`: tạo test double thực thi cùng hợp đồng `AuditLog`, truyền qua constructor và kiểm tra hành vi quan sát được.
+You do not need to open a real file to test `OrderService`: create a test double implementing the same `AuditLog` contract, pass it through the constructor, and verify observable behavior.
 
 ```java
-// File: AppTest.java — biên dịch cùng App.java
+// File: AppTest.java — compile alongside App.java
 import java.util.ArrayList;
 import java.util.List;
 
@@ -372,36 +372,36 @@ public class AppTest {
 }
 ```
 
-Chạy `javac App.java AppTest.java` và `java AppTest`. Test này chứng minh service chỉ cần **hợp đồng được inject** và không phải khởi tạo `FileAuditLog`, mở file hay tự giải phóng tài nguyên. Khi cần xác minh ownership của `AutoCloseable`, có thể tạo một fake đếm số lần `close()` rồi kiểm tra *root/factory/operation* đóng ở đúng thời điểm; không đặt yêu cầu đóng lên một service chỉ đang mượn.
+Run `javac App.java AppTest.java` and `java AppTest`. This test proves the service needs only **the injected contract** and does not instantiate `FileAuditLog`, open files, or release resources itself. When verifying ownership of an `AutoCloseable`, you can build a fake that counts `close()` calls and verify the *root/factory/operation* closes at the right time; do not impose closing expectations on a service that is merely borrowing.
 
-## 9. Những lỗi thiết kế dễ gặp
+## 9. Common Design Mistakes
 
-| Dấu hiệu | Hậu quả | Hướng sửa |
+| Symptom | Consequence | Fix |
 | --- | --- | --- |
-| Service gọi `new FileAuditLog(...)` ngay trong constructor | Tạo tài nguyên lặp, khó thay thế khi test, khó thống nhất vòng đời | Đưa việc tạo/lắp ghép vào composition root |
-| Hai consumer cùng cho rằng mình sở hữu một stream | Một bên đóng sớm khiến bên còn lại lỗi; có thể đóng lặp | Chỉ định một nơi đóng, các bên khác mượn |
-| Consumer giữ dependency đã bị root đóng | Có tham chiếu nhưng đối tượng không còn dùng hợp lệ | Sắp xếp phạm vi sử dụng nằm trong vòng đời chủ sở hữu |
-| Đưa request context vào singleton application | Giữ trạng thái cũ hoặc tài nguyên đã kết thúc scope | Truyền theo lần gọi hoặc dùng provider có scope rõ |
-| Chia sẻ đối tượng mutable cho nhiều luồng | Race condition, dữ liệu không nhất quán | Dùng đối tượng bất biến, cách ly theo scope hoặc đồng bộ thích hợp |
-| Tưởng `final`/copy tham chiếu tạo ra bản sao | Các consumer vô tình ảnh hưởng lẫn nhau | Phân biệt alias với defensive/deep copy |
-| Trông chờ GC thay cho `close()` | Tài nguyên ngoài bộ nhớ có thể bị giữ quá lâu | Dùng hợp đồng và điểm đóng xác định, thường là `try-with-resources` |
+| Service calls `new FileAuditLog(...)` directly inside constructor | Duplicate resource creation, hard to swap in tests, hard to unify lifecycle | Move creation/wiring to the composition root |
+| Two consumers both assume they own the same stream | One closes early, causing the other to fail; possible double close | Designate one closer; all other parties borrow |
+| Consumer retains a dependency already closed by the root | Holds a reference, yet the object is no longer valid to use | Align usage scope within the owner's lifetime |
+| Passing a request context into an application singleton | Retains stale state or resources whose scope already ended | Pass per call or use a properly scoped provider |
+| Sharing a mutable object across multiple threads | Race conditions, inconsistent data | Use immutable objects, isolate by scope, or synchronize appropriately |
+| Assuming `final`/copying a reference creates a clone | Consumers unintentionally affect one another | Distinguish aliasing from defensive/deep copies |
+| Relying on GC instead of `close()` | Off-heap resources may be held too long | Use explicit contracts and deterministic close points, typically `try-with-resources` |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Tình huống A.** `Application` tạo một `MetricsClient` và inject nó vào ba service. Một service tự `close()` client sau khi xử lý xong một request, trong khi hai service còn lại vẫn dùng client.
+**Scenario A.** `Application` creates one `MetricsClient` and injects it into three services. One service calls `close()` on the client after finishing a request, while the other two services are still using it.
 
-Hãy xác định lỗi ownership và cách điều chỉnh. **Gợi ý đáp án:** cả ba service đang dùng chung một instance; nếu root sở hữu client thì service chỉ mượn, không được tự đóng. Root đóng client sau khi cả ba ngừng sử dụng. Nếu muốn client theo request, hãy đổi phạm vi tạo thay vì để các service tùy ý đóng instance chung.
+Identify the ownership flaw and how to adjust it. **Suggested answer:** all three services share one instance; if the root owns the client, services only borrow it and must not close it themselves. The root closes the client after all three finish using it. If you want a per-request client, change the creation scope instead of letting services arbitrarily close a shared instance.
 
-**Tình huống B.** `DataImporter` nhận `InputStream` qua constructor. Bên gọi giữ stream trong `try-with-resources`; `DataImporter` cũng đóng stream khi xong việc.
+**Scenario B.** `DataImporter` receives an `InputStream` via its constructor. The caller keeps the stream in a `try-with-resources`; `DataImporter` also closes the stream when done.
 
-Đâu là điểm mơ hồ? **Gợi ý đáp án:** hai nơi có trách nhiệm đóng cùng resource. Cần chọn và ghi rõ một trong hai hợp đồng: importer chỉ mượn, để bên gọi đóng; hoặc importer nhận sở hữu, khi đó bên gọi không tiếp tục dùng và phải tổ chức việc đóng nhất quán. Đừng dựa vào việc một `close()` cụ thể có thể chạy lặp mà bỏ qua thỏa thuận.
+Where is the ambiguity? **Suggested answer:** two places claim closing responsibility for the same resource. Choose and clearly document one contract: either the importer borrows and lets the caller close, or the importer takes ownership, in which case the caller stops using it and organizes closing consistently. Do not rely on a specific `close()` implementation happening to be idempotent as an excuse to skip the agreement.
 
-**Tình huống C.** Một worker ứng dụng cần xử lý từng file độc lập, mỗi file có stream riêng. Có nên inject sẵn một stream dùng chung vào worker?
+**Scenario C.** An application worker needs to process independent files, each with its own stream. Should a single shared stream be pre-injected into the worker?
 
-**Gợi ý đáp án:** thường không. Inject `SourceFactory`, mở stream cho từng thao tác và đóng trong cùng phạm vi. Cách này giúp mỗi file có vòng đời riêng mà vẫn tách việc chọn nguồn dữ liệu khỏi logic xử lý.
+**Suggested answer:** usually no. Inject a `SourceFactory`, open a stream per operation, and close it within the same scope. This gives each file its own lifecycle while keeping data-source selection decoupled from processing logic.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-DI và IoC giúp **tách việc sử dụng dependency khỏi việc tạo và lắp ghép nó**. Constructor injection truyền một tham chiếu và công khai quan hệ phụ thuộc; nó không tự chuyển quyền sở hữu. Composition root là nơi phù hợp để quản lý các dependency dùng chung có vòng đời ứng dụng, còn tài nguyên ngắn hạn có thể được tạo qua factory và do từng thao tác sở hữu.
+DI and IoC **separate using a dependency from creating and wiring it**. Constructor injection passes a reference and makes the dependency relationship explicit; it does not automatically transfer ownership. The composition root is the right place to manage shared application-lifetime dependencies, while short-lived resources can be created via factories and owned per operation.
 
-Khi xem xét bất kỳ cạnh nào trong đồ thị đối tượng, luôn xác định ba điều riêng biệt: **ai sử dụng**, **ai sở hữu**, và **đối tượng còn hợp lệ đến khi nào**. Nếu ba điều này rõ ràng, việc mở rộng từ Java thuần sang DI container, quản lý scope và kiểm thử sẽ dễ kiểm soát hơn.
+When inspecting any edge in an object graph, always determine three separate things: **who uses it**, **who owns it**, and **until when the object remains valid**. When these three are clear, scaling from plain Java to DI containers, scope management, and testing becomes much easier to control.

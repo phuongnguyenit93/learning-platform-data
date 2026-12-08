@@ -1,32 +1,32 @@
-# Đóng gói và triển khai ứng dụng Servlet tối thiểu
+# Packaging and Deploying a Minimal Servlet Application
 
-Một ứng dụng Servlet chỉ có thể chạy khi được đặt trong một servlet container tương thích. Apache Tomcat đảm nhiệm việc nhận HTTP request, tìm Servlet theo URL mapping, quản lý vòng đời Servlet và trả HTTP response. Để kiểm chứng luồng này, ta sẽ tạo một ứng dụng Java nhỏ, đóng gói thành tệp WAR rồi triển khai lên Tomcat.
+A Servlet application can only run inside a compatible servlet container. Apache Tomcat handles receiving HTTP requests, matching a Servlet by URL mapping, managing the Servlet lifecycle, and returning the HTTP response. To verify this flow, we will build a small Java application, package it as a WAR file, and deploy it to Tomcat.
 
-Bài thực hành đi theo một quy trình hoàn chỉnh: chuẩn bị dự án Maven, khai báo Servlet API đúng phiên bản, viết Servlet và trang HTML, build WAR, triển khai, gửi request kiểm tra, đọc log và gỡ ứng dụng. Ví dụ chọn Tomcat 10.1 cùng Jakarta Servlet 6.0. Đây là tổ hợp phù hợp để học cách triển khai ứng dụng Servlet hiện đại trên Tomcat.
+This lab follows a complete workflow: preparing a Maven project, declaring the right Servlet API version, writing a Servlet and an HTML page, building the WAR, deploying, sending test requests, reading logs, and undeploying the application. The examples use Tomcat 10.1 with Jakarta Servlet 6.0. This is a suitable combination for learning modern Servlet deployment on Tomcat.
 
-## 1. Mục tiêu và môi trường thực hành
+## 1. Lab Objectives and Environment
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you will be able to:
 
-- Giải thích vai trò của WAR và servlet container trong quá trình triển khai ứng dụng Java web.
-- Tạo Servlet bằng annotation @WebServlet và xử lý HTTP GET.
-- Khai báo Servlet API là dependency do container cung cấp.
-- Đóng gói dự án Maven thành WAR và kiểm tra nội dung artifact.
-- Triển khai WAR vào Tomcat, xác định context path và kiểm tra endpoint.
-- Tìm lỗi triển khai thông qua log và trạng thái HTTP.
+- Explain the roles of a WAR file and a servlet container in deploying Java web applications.
+- Create a Servlet using the @WebServlet annotation and handle HTTP GET requests.
+- Declare the Servlet API as a container-provided dependency.
+- Package a Maven project into a WAR and inspect the artifact contents.
+- Deploy a WAR to Tomcat, determine the context path, and test the endpoint.
+- Diagnose deployment issues using logs and HTTP status codes.
 
-Môi trường được dùng trong bài:
+Environment used in this lab:
 
-| Thành phần | Lựa chọn |
+| Component | Choice |
 |---|---|
-| JDK | JDK 11 trở lên |
-| Build tool | Apache Maven 3.8 trở lên |
+| JDK | JDK 11 or later |
+| Build tool | Apache Maven 3.8 or later |
 | Servlet container | Apache Tomcat 10.1.x |
 | Servlet API | Jakarta Servlet 6.0 |
 | Artifact | WAR |
 | HTTP endpoint | /hello |
 
-Tomcat 10.1 yêu cầu Java 11 trở lên và triển khai Jakarta Servlet 6.0. Bạn cần kiểm tra phiên bản JDK và Tomcat thực tế trước khi bắt đầu:
+Tomcat 10.1 requires Java 11 or later and implements Jakarta Servlet 6.0. Verify your actual JDK and Tomcat versions before starting:
 
 ~~~bash
 java -version
@@ -34,19 +34,19 @@ mvn -version
 $CATALINA_HOME/bin/catalina.sh version
 ~~~
 
-Trên Windows, lệnh kiểm tra Tomcat là:
+On Windows, the command to check Tomcat is:
 
 ~~~powershell
 & "$env:CATALINA_HOME\bin\catalina.bat" version
 ~~~
 
-Các ví dụ Linux/macOS dùng catalina.sh; Windows dùng catalina.bat. Hãy đặt biến CATALINA_HOME trỏ đến thư mục cài đặt Tomcat. Nếu đang dùng một CATALINA_BASE riêng, các thư mục cấu hình, ứng dụng và log của instance nằm dưới CATALINA_BASE.
+Linux/macOS examples use catalina.sh; Windows examples use catalina.bat. Set the CATALINA_HOME variable to point to the Tomcat installation directory. If you are using a separate CATALINA_BASE, the instance's configuration, applications, and logs directories live under CATALINA_BASE.
 
-**Chú ý tương thích API:** Tomcat 9 sử dụng Servlet API thuộc namespace javax.servlet; Tomcat 10 trở lên chuyển sang namespace jakarta.servlet. Không thể lấy ứng dụng biên dịch với jakarta.servlet rồi triển khai trực tiếp lên Tomcat 9. Nếu dự án bắt buộc dùng Tomcat 9, cần dùng javax.servlet:javax.servlet-api:4.0.1 và đổi import trong mã nguồn sang javax.servlet.*. Không trộn hai namespace trong cùng một ứng dụng.
+**API compatibility note:** Tomcat 9 uses the Servlet API under the javax.servlet namespace; Tomcat 10 and later switched to the jakarta.servlet namespace. You cannot compile an application against jakarta.servlet and deploy it directly to Tomcat 9. If your project must target Tomcat 9, use javax.servlet:javax.servlet-api:4.0.1 and change source imports to javax.servlet.*. Do not mix both namespaces in the same application.
 
-## 2. Tạo cấu trúc dự án Maven
+## 2. Creating the Maven Project Structure
 
-Tạo thư mục dự án tên minimal-servlet với cấu trúc:
+Create a project directory named minimal-servlet with this layout:
 
 ~~~text
 minimal-servlet/
@@ -61,9 +61,9 @@ minimal-servlet/
             └── index.html
 ~~~
 
-Maven dùng src/main/java cho mã nguồn Java và src/main/webapp cho nội dung web. Khi build với packaging là war, Maven tập hợp các thành phần này thành một web application archive có cấu trúc mà Tomcat hiểu được.
+Maven uses src/main/java for Java source code and src/main/webapp for web content. When built with war packaging, Maven assembles these parts into a web application archive structured for Tomcat.
 
-Tạo file pom.xml:
+Create pom.xml:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -116,19 +116,19 @@ Tạo file pom.xml:
 </project>
 ~~~
 
-Một số cấu hình cần hiểu rõ:
+Key configuration details to understand:
 
-- packaging=war yêu cầu Maven tạo web application archive thay vì JAR thông thường.
-- jakarta.servlet-api cung cấp các kiểu dữ liệu như HttpServlet, HttpServletRequest và HttpServletResponse để biên dịch mã nguồn.
-- scope=provided cho biết dependency này có sẵn trong môi trường chạy. Tomcat cung cấp Servlet API, vì vậy ứng dụng không nên đóng gói một bản Servlet API riêng trong WEB-INF/lib.
-- maven.compiler.release=11 giới hạn bytecode và API Java được phép sử dụng ở mức Java 11.
-- failOnMissingWebXml=false cho phép dự án không có web.xml vì Servlet sẽ được khai báo bằng annotation.
+- packaging=war tells Maven to produce a web application archive instead of a standard JAR.
+- jakarta.servlet-api provides types such as HttpServlet, HttpServletRequest, and HttpServletResponse for compiling the source code.
+- scope=provided indicates that this dependency is already supplied by the runtime environment. Tomcat provides the Servlet API, so the application should not bundle its own copy of the Servlet API inside WEB-INF/lib.
+- maven.compiler.release=11 constrains bytecode and Java API usage to Java 11.
+- failOnMissingWebXml=false allows the project to omit web.xml because the Servlet is declared using an annotation.
 
-Tên file WAR được cố định thành minimal-servlet.war qua finalName. Khi triển khai file này vào thư mục webapps, Tomcat thường dùng tên file làm context path, tức ứng dụng có địa chỉ bắt đầu bằng /minimal-servlet.
+The WAR filename is fixed to minimal-servlet.war via finalName. When deployed into the webapps directory, Tomcat typically uses the filename as the context path, meaning the application URL starts with /minimal-servlet.
 
-## 3. Viết Servlet xử lý HTTP GET
+## 3. Writing a Servlet to Handle HTTP GET
 
-Tạo file src/main/java/vn/example/HelloServlet.java:
+Create src/main/java/vn/example/HelloServlet.java:
 
 ~~~java
 package vn.example;
@@ -163,107 +163,107 @@ public class HelloServlet extends HttpServlet {
 }
 ~~~
 
-Lớp HelloServlet kế thừa HttpServlet. Annotation @WebServlet đăng ký Servlet với container và ánh xạ URL /hello trong phạm vi ứng dụng. Khi request GET đến URL này, Tomcat gọi phương thức doGet().
+The HelloServlet class extends HttpServlet. The @WebServlet annotation registers the Servlet with the container and maps the /hello URL within the application scope. When a GET request arrives at this URL, Tomcat invokes doGet().
 
-Phương thức nhận hai đối tượng do container tạo và truyền vào:
+The method receives two objects created and passed by the container:
 
-- HttpServletRequest chứa thông tin request như tham số, header, method và URI.
-- HttpServletResponse cho phép thiết lập status, header, content type và nội dung trả về.
+- HttpServletRequest holds request details such as parameters, headers, method, and URI.
+- HttpServletResponse lets you set the status, headers, content type, and response body.
 
-Ứng dụng đọc tham số name; nếu không có thì dùng giá trị mặc định. Response đặt content type là text/plain và charset UTF-8 trước khi lấy writer để ghi nội dung.
+The application reads the name parameter; if absent, it uses a default value. The response sets the content type to text/plain with UTF-8 charset before obtaining the writer to output content.
 
-Servlet instance thường được container tạo và phục vụ nhiều request. Các request đồng thời có thể đi vào cùng một instance thông qua các luồng khác nhau. Vì vậy, không lưu dữ liệu riêng của request vào field có thể thay đổi trong Servlet. Hãy giữ dữ liệu request trong biến cục bộ hoặc một phạm vi lưu trữ có quản lý vòng đời phù hợp.
+A Servlet instance is typically created once by the container and serves many requests. Concurrent requests can enter the same instance on different threads. Therefore, do not store request-specific data in mutable fields on the Servlet. Keep request data in local variables or a storage scope with an appropriate lifecycle.
 
-## 4. Tạo trang web để gọi Servlet
+## 4. Creating a Web Page to Call the Servlet
 
-Tạo file src/main/webapp/index.html:
+Create src/main/webapp/index.html:
 
 ~~~html
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Ứng dụng Servlet tối thiểu</title>
+    <title>Minimal Servlet Application</title>
 </head>
 <body>
-    <h1>Ứng dụng Servlet tối thiểu</h1>
-    <p>Tomcat đang phục vụ nội dung tĩnh của ứng dụng.</p>
-    <p><a href="hello?name=Servlet">Gọi HelloServlet</a></p>
+    <h1>Minimal Servlet Application</h1>
+    <p>Tomcat is serving the application's static content.</p>
+    <p><a href="hello?name=Servlet">Call HelloServlet</a></p>
 </body>
 </html>
 ~~~
 
-Khi người dùng mở trang chủ của ứng dụng, Tomcat trả về nội dung tĩnh index.html. Đường dẫn tương đối hello?name=Servlet được trình duyệt phân giải bên trong context path hiện tại và gọi Servlet.
+When a user opens the application's home page, Tomcat returns the static index.html content. The relative path hello?name=Servlet is resolved by the browser within the current context path and invokes the Servlet.
 
-Ứng dụng này dùng annotation để khai báo mapping nên không cần tự tạo web.xml. Trong dự án lớn, bạn có thể dùng deployment descriptor để khai báo Servlet, filter, listener, security constraint hoặc cấu hình khác. Khi chuyển một mapping từ annotation sang web.xml, hãy kiểm tra để không tạo cấu hình trùng lặp hoặc xung đột.
+This application uses annotations for mappings, so a manual web.xml is unnecessary. In larger projects, you can use a deployment descriptor to declare Servlets, filters, listeners, security constraints, or other settings. When migrating a mapping from an annotation to web.xml, verify that you do not create duplicate or conflicting configurations.
 
-## 5. Build và kiểm tra WAR
+## 5. Building and Inspecting the WAR
 
-Mở terminal tại thư mục gốc minimal-servlet, chạy:
+Open a terminal in the minimal-servlet root directory and run:
 
 ~~~bash
 mvn clean package
 ~~~
 
-Nếu build thành công, Maven tạo:
+If the build succeeds, Maven creates:
 
 ~~~text
 target/
 └── minimal-servlet.war
 ~~~
 
-Kiểm tra cấu trúc WAR:
+Inspect the WAR structure:
 
 ~~~bash
 jar tf target/minimal-servlet.war
 ~~~
 
-Trong danh sách kết quả, cần thấy các thành phần tương tự:
+In the output list, you should see entries similar to:
 
 ~~~text
 index.html
 WEB-INF/classes/vn/example/HelloServlet.class
 ~~~
 
-Vì dự án này không khai báo web.xml, WAR có thể không chứa WEB-INF/web.xml. Servlet API hiện đại hỗ trợ annotation scanning nên Tomcat vẫn nhận diện mapping @WebServlet. Nếu một dự án cần deployment descriptor, hãy tạo file src/main/webapp/WEB-INF/web.xml và quản lý mapping trong đó theo cấu hình của dự án.
+Because this project does not declare web.xml, the WAR may omit WEB-INF/web.xml. Modern Servlet APIs support annotation scanning, so Tomcat still detects the @WebServlet mapping. If a project requires a deployment descriptor, create src/main/webapp/WEB-INF/web.xml and manage mappings there according to project standards.
 
-Kiểm tra các điểm sau trước khi triển khai:
+Verify the following points before deploying:
 
-1. File WAR tồn tại và có kích thước lớn hơn 0.
-2. File HelloServlet.class nằm đúng package trong WEB-INF/classes.
-3. File index.html nằm ở thư mục gốc của WAR.
-4. Servlet API không bị đóng gói như một thư viện ứng dụng trong WEB-INF/lib.
-5. Build không có lỗi biên dịch hoặc cảnh báo tương thích API cần xử lý.
+1. The WAR file exists and its size is greater than 0.
+2. HelloServlet.class is located under the right package inside WEB-INF/classes.
+3. index.html is located at the root of the WAR.
+4. The Servlet API is not packaged as an application library inside WEB-INF/lib.
+5. The build has no compilation errors or API compatibility warnings that need attention.
 
-Nếu cần kiểm tra checksum để lưu dấu artifact, dùng:
+If you need a checksum to track the artifact, run:
 
 ~~~bash
 sha256sum target/minimal-servlet.war
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath ".\target\minimal-servlet.war"
 ~~~
 
-Checksum giúp xác định chính xác file WAR đã triển khai. Nếu hai môi trường được cho là dùng cùng một bản build, checksum là một trong các bằng chứng đơn giản để đối chiếu.
+Checksums help uniquely identify the deployed WAR file. If two environments are supposed to run the same build, the checksum is one of the simplest pieces of evidence to compare.
 
-## 6. Triển khai ứng dụng lên Tomcat
+## 6. Deploying the Application to Tomcat
 
-### 6.1. Triển khai bằng thư mục webapps
+### 6.1. Deploying via the webapps Directory
 
-Đây là cách triển khai đơn giản phù hợp với môi trường thực hành. Tomcat theo dõi thư mục ứng dụng của Host, thường là webapps. Khi đặt WAR vào thư mục này, Tomcat có thể tự triển khai ứng dụng theo cấu hình Host.
+This is a simple deployment method suitable for lab environments. Tomcat monitors the Host's application base directory, typically webapps. Placing a WAR in this directory allows Tomcat to deploy the application automatically according to Host settings.
 
-Trước tiên, xác định đúng instance Tomcat. Nếu không cấu hình CATALINA_BASE, Tomcat thường dùng CATALINA_HOME làm base mặc định. Nếu đã thiết lập CATALINA_BASE riêng, hãy đặt WAR vào webapps của base đó.
+First, make sure you target the right Tomcat instance. If CATALINA_BASE is unset, Tomcat defaults to using CATALINA_HOME as its base. If a separate CATALINA_BASE is configured, place the WAR in that base's webapps directory.
 
-Một CATALINA_BASE riêng phải được khởi tạo với cấu hình Tomcat hợp lệ, đặc biệt là thư mục conf và server.xml. Không trỏ biến này đến một thư mục trống rồi kỳ vọng Tomcat tự lấy toàn bộ cấu hình từ CATALINA_HOME.
+A separate CATALINA_BASE must be initialized with a valid Tomcat configuration, especially the conf directory and server.xml. Do not point this variable to an empty directory and expect Tomcat to pull all configuration automatically from CATALINA_HOME.
 
-Ví dụ trên Linux/macOS:
+Linux/macOS example:
 
 ~~~bash
 export CATALINA_HOME=/opt/apache-tomcat-10.1
-# Nếu dùng base riêng, đặt CATALINA_BASE trước khi chạy các lệnh.
+# If using a separate base, set CATALINA_BASE before running commands.
 # export CATALINA_BASE=/opt/tomcat-instances/lab
 
 "$CATALINA_HOME/bin/catalina.sh" configtest
@@ -280,9 +280,9 @@ cp target/minimal-servlet.war "$WEBAPPS_DIR/minimal-servlet.war"
 "$CATALINA_HOME/bin/catalina.sh" run
 ~~~
 
-Lệnh configtest kiểm tra khả năng đọc cấu hình trước khi khởi động. Lệnh run chạy Tomcat ở foreground, giúp bạn quan sát log trực tiếp trong terminal. Mở một terminal khác để gửi request kiểm tra. Dùng Ctrl+C ở terminal đang chạy Tomcat để dừng instance trong môi trường thực hành.
+The configtest command checks configuration readability before startup. The run command starts Tomcat in the foreground so you can watch logs directly in the terminal. Open another terminal to send test requests. Use Ctrl+C in the terminal running Tomcat to stop the instance during the lab.
 
-Trên Windows PowerShell, có thể triển khai bằng:
+On Windows PowerShell, you can deploy with:
 
 ~~~powershell
 $webapps = if ($env:CATALINA_BASE) {
@@ -298,52 +298,52 @@ Copy-Item -LiteralPath ".\target\minimal-servlet.war" -Destination (Join-Path $w
 & "$env:CATALINA_HOME\bin\catalina.bat" run
 ~~~
 
-Nếu đang chạy Tomcat như một Windows Service, việc khởi động và dừng service phụ thuộc cách cài đặt. Hãy triển khai WAR vào đúng CATALINA_BASE của service và xem log của instance đó.
+If Tomcat runs as a Windows Service, starting and stopping the service depends on how it was installed. Deploy the WAR into the service's actual CATALINA_BASE and check that instance's logs.
 
-Với cấu hình mặc định, Tomcat có thể tự bung WAR thành thư mục webapps/minimal-servlet. Thuộc tính unpackWARs trong cấu hình Host quyết định việc bung WAR; autoDeploy ảnh hưởng đến việc phát hiện và triển khai ứng dụng khi Tomcat đang chạy. Hành vi thực tế phụ thuộc cấu hình của instance.
+With default settings, Tomcat automatically unpacks the WAR into webapps/minimal-servlet. The unpackWARs attribute in the Host configuration controls WAR unpacking; autoDeploy governs detecting and deploying applications while Tomcat is running. Actual behavior depends on the instance configuration.
 
-### 6.2. Xác định context path
+### 6.2. Determining the Context Path
 
-Context path thường được lấy từ tên WAR:
+The context path is normally derived from the WAR filename:
 
-| Tên artifact | Context path | URL trang chủ |
+| Artifact Name | Context Path | Home Page URL |
 |---|---|---|
 | minimal-servlet.war | /minimal-servlet | /minimal-servlet/ |
 | ROOT.war | / | / |
 | customer-portal.war | /customer-portal | /customer-portal/ |
 
-Với WAR hiện tại, URL đầy đủ trong môi trường cục bộ mặc định là:
+With the current WAR, the full default local URLs are:
 
 ~~~text
 http://localhost:8080/minimal-servlet/
 http://localhost:8080/minimal-servlet/hello
 ~~~
 
-Nếu Tomcat dùng cổng khác, thay 8080 bằng cổng Connector thực tế. Nếu ứng dụng được triển khai dưới một context path tùy chỉnh qua Context descriptor, hãy dùng context path đã cấu hình thay vì suy ra từ tên WAR.
+If Tomcat listens on another port, replace 8080 with the actual Connector port. If the application is deployed under a custom context path via a Context descriptor, use the configured context path rather than inferring it from the WAR name.
 
-### 6.3. Triển khai qua Tomcat Manager
+### 6.3. Deploying via Tomcat Manager
 
-Tomcat Manager có thể triển khai WAR từ giao diện web hoặc qua endpoint quản trị. Đây là lựa chọn tiện lợi cho môi trường phát triển và kiểm thử có kiểm soát.
+Tomcat Manager can deploy WARs via a web UI or an administrative endpoint. This is convenient for development and controlled testing environments.
 
-Trước khi dùng Manager, cần cấu hình tài khoản và role phù hợp trong conf/tomcat-users.xml của đúng Tomcat instance. Chỉ cấp role cần thiết cho thao tác; không dùng tài khoản quản trị toàn quyền cho ứng dụng thông thường. Manager không nên được mở công khai ra Internet. Hãy giới hạn địa chỉ truy cập, dùng HTTPS khi truy cập qua mạng và bảo vệ thông tin đăng nhập.
+Before using Manager, configure an account and appropriate role in conf/tomcat-users.xml of the target Tomcat instance. Grant only the role needed for the operation; do not use a full-privilege administrative account for routine application deployments. Manager should not be exposed publicly on the Internet. Restrict source IP addresses, use HTTPS over the network, and protect credentials.
 
-Trong môi trường tự động hóa, có thể dùng giao diện script của Manager với tài khoản có quyền manager-script. Không ghi username/password vào mã nguồn hoặc log CI; sử dụng secret store của pipeline. Nếu chính sách môi trường không cho phép Manager, triển khai qua quy trình phát hành hoặc thư mục ứng dụng được quản lý.
+In automated environments, you can use Manager's scripted interface with an account holding the manager-script role. Do not store usernames/passwords in source code or CI logs; use the pipeline's secret store. If environment policy prohibits Manager, deploy through your release pipeline or managed application directory.
 
-## 7. Kiểm tra ứng dụng sau triển khai
+## 7. Verifying the Deployed Application
 
-Gửi request đến trang chủ:
+Send a request to the home page:
 
 ~~~bash
 curl -i http://localhost:8080/minimal-servlet/
 ~~~
 
-Kết quả mong đợi là HTTP 200 và nội dung HTML có tiêu đề “Ứng dụng Servlet tối thiểu”. Tiếp theo gọi Servlet:
+The expected result is HTTP 200 and HTML content titled "Minimal Servlet Application". Next, call the Servlet:
 
 ~~~bash
 curl -i "http://localhost:8080/minimal-servlet/hello"
 ~~~
 
-Response dự kiến:
+Expected response:
 
 ~~~text
 HTTP/1.1 200
@@ -353,26 +353,26 @@ Hello, Tomcat!
 Servlet container: Apache Tomcat
 ~~~
 
-Thử truyền query parameter:
+Try passing a query parameter:
 
 ~~~bash
 curl -i "http://localhost:8080/minimal-servlet/hello?name=Lan"
 ~~~
 
-Nội dung dự kiến:
+Expected body:
 
 ~~~text
 Hello, Lan!
 Servlet container: Apache Tomcat
 ~~~
 
-Có thể kiểm tra trực tiếp trên trình duyệt bằng cách mở trang chủ rồi nhấn liên kết gọi Servlet. Nếu trang chủ hoạt động nhưng endpoint /hello trả 404, cần kiểm tra mapping annotation và log triển khai. Nếu cả hai URL đều trả 404, hãy kiểm tra context path, tên WAR và đúng Tomcat instance.
+You can also test directly in a browser by opening the home page and clicking the link to call the Servlet. If the home page works but the /hello endpoint returns 404, check the annotation mapping and deployment logs. If both URLs return 404, verify the context path, WAR filename, and target Tomcat instance.
 
-Không chỉ dựa vào HTTP 200 để kết luận ứng dụng đã sẵn sàng cho production. Bài thực hành này chỉ xác minh một luồng HTTP GET cơ bản. Ứng dụng thực tế còn cần kiểm tra dữ liệu, session, xác thực, phân quyền, TLS, kết nối dịch vụ và hành vi dưới tải.
+Do not rely solely on HTTP 200 to conclude the application is production-ready. This lab only verifies a basic HTTP GET flow. Real-world applications also need testing for data persistence, sessions, authentication, authorization, TLS, downstream connections, and behavior under load.
 
-## 8. Hiểu luồng xử lý và vòng đời Servlet
+## 8. Understanding the Request Flow and Servlet Lifecycle
 
-Khi request đến Tomcat, luồng xử lý ở mức khái quát như sau:
+When a request arrives at Tomcat, the high-level processing flow is as follows:
 
 ~~~mermaid
 sequenceDiagram
@@ -381,58 +381,58 @@ sequenceDiagram
     participant H as Host / Context
     participant S as HelloServlet
     C->>T: HTTP GET /minimal-servlet/hello
-    T->>H: Chuyển request vào web application
-    H->>S: Tìm Servlet mapping /hello
+    T->>H: Route request to web application
+    H->>S: Match Servlet mapping /hello
     S->>S: doGet(request, response)
-    S-->>H: Ghi nội dung response
-    H-->>T: Hoàn tất response
+    S-->>H: Write response content
+    H-->>T: Complete response
     T-->>C: HTTP 200 + response body
 ~~~
 
-Servlet container quản lý vòng đời của Servlet:
+The servlet container manages the Servlet lifecycle:
 
-1. **Load và instantiate:** container nạp lớp Servlet và tạo instance khi cần theo cấu hình tải lớp.
-2. **Khởi tạo:** container gọi init() một lần cho instance trước khi phục vụ request.
-3. **Phục vụ request:** container gọi service(); với HttpServlet, phương thức này phân phối theo HTTP method đến doGet(), doPost() và các phương thức tương ứng.
-4. **Hủy:** khi ứng dụng bị undeploy hoặc container dừng, container gọi destroy() để Servlet giải phóng tài nguyên.
+1. **Loading and instantiation:** the container loads the Servlet class and creates an instance as needed according to loading configuration.
+2. **Initialization:** the container calls init() once for the instance before serving requests.
+3. **Request handling:** the container calls service(); for HttpServlet, this dispatches by HTTP method to doGet(), doPost(), and corresponding methods.
+4. **Destruction:** when the application is undeployed or the container stops, the container calls destroy() so the Servlet can release resources.
 
-Trong ví dụ, ta chỉ override doGet(); các bước quản lý instance vẫn do Tomcat thực hiện. Không tự tạo thread để xử lý request nếu chưa có yêu cầu rõ ràng và cơ chế quản lý vòng đời phù hợp. Không đóng tài nguyên do container quản lý. Với kết nối database hoặc tài nguyên dùng chung, hãy sử dụng cơ chế pool/JNDI thích hợp và giải phóng tài nguyên mượn theo đúng hợp đồng.
+In the example, we only override doGet(); instance management is still handled by Tomcat. Do not spawn threads to process requests without a clear requirement and proper lifecycle management. Do not close container-managed resources. For database connections or shared resources, use an appropriate pooling/JNDI mechanism and release borrowed resources according to contract.
 
-## 9. Đọc log khi triển khai gặp lỗi
+## 9. Reading Logs When Deployment Fails
 
-Khi WAR được triển khai, Tomcat ghi thông tin khởi động và triển khai vào log. Vị trí log thường nằm trong:
+When a WAR is deployed, Tomcat logs startup and deployment details. Logs are typically located under:
 
 ~~~text
 $CATALINA_BASE/logs/
 ~~~
 
-Các file thường gặp gồm catalina.out trên môi trường Unix nếu cấu hình khởi chạy ghi stdout/stderr vào file, các file log theo ngày và log ứng dụng. Tên file cụ thể phụ thuộc logging configuration và cách chạy Tomcat.
+Common files include catalina.out on Unix environments when startup redirects stdout/stderr to a file, daily rotating logs, and application logs. Exact filenames depend on the logging configuration and how Tomcat is launched.
 
-Khi điều tra, hãy xem log của đúng instance và đúng khoảng thời gian:
+When investigating, inspect the logs of the right instance and the right time window:
 
-- Log khởi động để xác nhận Tomcat dùng đúng JDK, cổng và cấu hình.
-- Log Host/Context để biết WAR có được phát hiện và triển khai thành công không.
-- Log ứng dụng để tìm exception phát sinh trong quá trình khởi tạo hoặc xử lý request.
-- Access log nếu được bật để xác nhận request đã đến Tomcat, URL và HTTP status.
+- Startup logs to confirm Tomcat uses the expected JDK, ports, and configuration.
+- Host/Context logs to see whether the WAR was detected and deployed cleanly.
+- Application logs to find exceptions thrown during initialization or request handling.
+- Access logs, if enabled, to confirm requests reached Tomcat along with URLs and HTTP statuses.
 
-Bảng sau tổng hợp các lỗi thường gặp:
+The following table summarizes common errors:
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| HTTP 404 ở mọi URL của ứng dụng | WAR chưa được triển khai, sai tên/context path hoặc đang gọi nhầm instance | Kiểm tra thư mục webapps, log triển khai, cổng và CATALINA_BASE |
-| Trang chủ 200 nhưng /hello là 404 | Sai urlPatterns, annotation không được phát hiện hoặc class không nằm trong WAR | Kiểm tra @WebServlet, cấu trúc WEB-INF/classes và log khởi tạo |
-| HTTP 500 | Exception trong Servlet hoặc lỗi khởi tạo ứng dụng | Đọc stack trace trong log tại thời điểm request |
-| NoClassDefFoundError: jakarta/servlet/... | Ứng dụng được triển khai trên container không cung cấp Jakarta Servlet API tương ứng hoặc cấu hình classloader sai | Kiểm tra phiên bản Tomcat và namespace API |
-| ClassNotFoundException: javax.servlet... | Ứng dụng dùng API javax.servlet nhưng runtime không tương thích hoặc dependency thiếu khi biên dịch | Kiểm tra mục tiêu Tomcat 9 hay Tomcat 10+ và dependency |
-| UnsupportedClassVersionError | Bytecode được biên dịch bằng Java mới hơn JRE đang chạy Tomcat | Đối chiếu maven.compiler.release và java -version của tiến trình Tomcat |
-| Tomcat không khởi động | Cổng đã được sử dụng, cấu hình XML sai, thiếu quyền hoặc JDK không phù hợp | Chạy configtest, kiểm tra log và quyền thư mục |
-| WAR không được bung hoặc triển khai | Quyền ghi, dung lượng, WAR hỏng hoặc cấu hình Host | Kiểm tra checksum, quyền webapps, log triển khai và unpackWARs |
+| HTTP 404 on every application URL | WAR not deployed, wrong name/context path, or wrong instance targeted | Check webapps directory, deployment logs, port, and CATALINA_BASE |
+| Home page returns 200 but /hello returns 404 | Wrong urlPatterns, annotation not scanned, or class missing from WAR | Check @WebServlet, WEB-INF/classes structure, and startup logs |
+| HTTP 500 | Exception in Servlet or application initialization error | Read stack traces in logs at the request timestamp |
+| NoClassDefFoundError: jakarta/servlet/... | Application deployed to a container lacking the matching Jakarta Servlet API or misconfigured classloader | Check Tomcat version and API namespace |
+| ClassNotFoundException: javax.servlet... | Application uses javax.servlet API on an incompatible runtime or missing compile dependency | Check whether target is Tomcat 9 or Tomcat 10+ and verify dependencies |
+| UnsupportedClassVersionError | Bytecode compiled with a newer Java version than the JRE running Tomcat | Compare maven.compiler.release with java -version of the Tomcat process |
+| Tomcat fails to start | Port already in use, invalid XML config, missing permissions, or incompatible JDK | Run configtest, check logs and directory permissions |
+| WAR is not unpacked or deployed | Write permissions, disk space, corrupted WAR, or Host configuration | Check checksum, webapps permissions, deployment logs, and unpackWARs |
 
-Một lỗi quan trọng là chạy Maven bằng một JDK nhưng Tomcat service lại chạy bằng JDK khác. Lệnh java -version trong terminal chỉ phản ánh Java trên PATH của terminal đó. Để xác định Java mà Tomcat thực sự dùng, kiểm tra startup log, thông tin tiến trình hoặc lệnh version chạy trong đúng môi trường service/container.
+A critical pitfall is running Maven with one JDK while the Tomcat service runs on another JDK. Running java -version in a terminal only reflects Java on that terminal's PATH. To identify the Java runtime Tomcat actually uses, check the startup log, process command line, or run the version command within the actual service/container environment.
 
-## 10. Cập nhật ứng dụng và rollback
+## 10. Updating the Application and Rolling Back
 
-Khi sửa Servlet, hãy build lại WAR và lưu checksum của artifact mới. Trong môi trường thực hành, có thể dừng Tomcat, thay WAR rồi khởi động lại để bảo đảm quá trình triển khai rõ ràng:
+When modifying the Servlet, rebuild the WAR and record the new artifact's checksum. In a lab environment, you can stop Tomcat, replace the WAR, and start Tomcat again to keep deployment deterministic:
 
 ~~~bash
 "$CATALINA_HOME/bin/catalina.sh" stop
@@ -440,47 +440,46 @@ cp target/minimal-servlet.war "$CATALINA_HOME/webapps/minimal-servlet.war"
 "$CATALINA_HOME/bin/catalina.sh" start
 ~~~
 
-Ví dụ trên giả định CATALINA_BASE mặc định trùng với CATALINA_HOME. Nếu dùng base riêng, thay đường dẫn đích bằng $CATALINA_BASE/webapps. Với môi trường đang chạy thật, cần theo quy trình phát hành của hệ thống để tránh thay file trong lúc request đang được xử lý hoặc làm mất dữ liệu cần giữ.
+The example assumes the default CATALINA_BASE equals CATALINA_HOME. If using a separate base, change the destination path to $CATALINA_BASE/webapps. In live environments, follow your system's release procedure to avoid swapping files while requests are in flight or losing persistent state.
 
-Trước khi thay artifact, lưu lại WAR hiện tại và checksum. Nếu bản mới gây lỗi, dừng hoặc undeploy bản mới theo quy trình, khôi phục WAR đã lưu, triển khai lại và xác minh endpoint. Mỗi bản phát hành nên có version hoặc build identifier để log, manifest và artifact có thể liên hệ với nhau.
+Before replacing an artifact, save the current WAR and its checksum. If the new release fails, stop or undeploy the new version per procedure, restore the saved WAR, redeploy, and verify endpoints. Each release should carry a version or build identifier so logs, manifests, and artifacts can be correlated.
 
-Không chỉnh trực tiếp file class trong thư mục đã bung WAR để sửa lỗi. Thay đổi như vậy không được quản lý cùng artifact, có thể bị ghi đè khi redeploy và khiến môi trường không thể tái tạo. Hãy sửa mã nguồn, build lại WAR và phát hành artifact mới.
+Do not edit class files directly inside an unpacked WAR directory to fix bugs. Such changes are untracked outside the artifact, can be overwritten on redeploy, and make environments non-reproducible. Fix the source code, rebuild the WAR, and release a new artifact.
 
-## 11. Gỡ ứng dụng sau thực hành
+## 11. Removing the Application After the Lab
 
-Dừng Tomcat nếu instance chỉ dùng cho bài lab. Nếu Tomcat còn phục vụ ứng dụng khác, chỉ undeploy ứng dụng minimal-servlet theo quy trình phù hợp.
+Stop Tomcat if the instance is dedicated to this lab. If Tomcat also serves other applications, undeploy only the minimal-servlet application using the appropriate procedure.
 
-Với môi trường thực hành dùng thư mục webapps, có thể dừng Tomcat rồi xóa WAR và thư mục đã bung:
+In a lab environment using the webapps directory, you can stop Tomcat and delete the WAR and unpacked directory:
 
 ~~~bash
 rm -f "$CATALINA_HOME/webapps/minimal-servlet.war"
 rm -rf "$CATALINA_HOME/webapps/minimal-servlet"
 ~~~
 
-Nếu dùng CATALINA_BASE riêng, thay đường dẫn bằng thư mục webapps của base đó. Chỉ xóa đúng ứng dụng của bài thực hành; không xóa toàn bộ thư mục webapps hoặc thư mục dữ liệu của instance đang dùng chung.
+If using a separate CATALINA_BASE, change the paths to that base's webapps directory. Remove only the lab application; do not delete the entire webapps folder or data directories of a shared instance.
 
-## 12. Bài tập mở rộng và tiêu chí hoàn thành
+## 12. Extension Exercises and Completion Criteria
 
-Sau khi hoàn thành luồng GET cơ bản, có thể mở rộng bài thực hành theo các hướng:
+After completing the basic GET flow, you can extend the lab in these directions:
 
-- Thêm doPost() để nhận dữ liệu form và kiểm tra cách Servlet xử lý HTTP method.
-- Thêm một Servlet thứ hai với URL mapping khác để quan sát cách Tomcat định tuyến request.
-- Thêm filter ghi thời gian xử lý request và correlation ID.
-- Khai báo một listener để quan sát sự kiện khởi tạo và hủy web application.
-- Tạo một bản WAR mới, lưu checksum, triển khai và thực hiện rollback để kiểm chứng quy trình phát hành.
-- Thử triển khai cùng ứng dụng trên Tomcat 9 sau khi chuyển API sang javax.servlet, rồi so sánh khác biệt với Tomcat 10.1.
+- Add doPost() to accept form data and inspect how the Servlet handles HTTP methods.
+- Add a second Servlet with another URL mapping to observe how Tomcat routes requests.
+- Add a filter to log request processing time and a correlation ID.
+- Declare a listener to observe web application initialization and destruction events.
+- Build a new WAR version, record its checksum, deploy it, and perform a rollback to verify the release process.
+- Try deploying the same application on Tomcat 9 after switching the API to javax.servlet, and compare the differences against Tomcat 10.1.
 
-Checklist hoàn thành:
+Completion checklist:
 
-- [ ] JDK, Maven và Tomcat đã được xác định phiên bản.
-- [ ] Dự án Maven khai báo packaging=war và Servlet API đúng namespace.
-- [ ] Servlet HelloServlet biên dịch thành công và có mapping /hello.
-- [ ] WAR chứa trang HTML và lớp Servlet trong đúng cấu trúc.
-- [ ] Servlet API được khai báo với scope provided.
-- [ ] Tomcat triển khai WAR thành context path dự kiến.
-- [ ] Request đến trang chủ và endpoint Servlet trả kết quả mong đợi.
-- [ ] Đã biết cách đọc log, nhận diện các lỗi 404, 500 và lỗi tương thích Java/API.
-- [ ] Đã biết cách thay artifact, xác minh phiên bản và rollback trong môi trường thực hành.
+- [ ] JDK, Maven, and Tomcat versions have been verified.
+- [ ] The Maven project declares packaging=war and the Servlet API with the right namespace.
+- [ ] HelloServlet compiles cleanly and maps /hello.
+- [ ] The WAR contains the HTML page and Servlet class in the right layout.
+- [ ] The Servlet API is declared with provided scope.
+- [ ] Tomcat deploys the WAR at the expected context path.
+- [ ] Requests to the home page and Servlet endpoint return expected results.
+- [ ] You know how to read logs and recognize 404, 500, and Java/API compatibility errors.
+- [ ] You know how to replace artifacts, verify versions, and roll back in a lab environment.
 
-Qua bài thực hành này, bạn đã đi hết vòng đời cơ bản của một ứng dụng Servlet: viết mã nguồn, khai báo API, đóng gói WAR, triển khai lên Tomcat, nhận HTTP request và trả response. Đây là nền tảng để tiếp tục học cấu hình Context, Filter, Listener, session, JNDI, bảo mật và vận hành ứng dụng Tomcat trong môi trường production.
-
+Through this lab, you have walked through the basic lifecycle of a Servlet application: writing source code, declaring the API, packaging a WAR, deploying to Tomcat, receiving HTTP requests, and returning responses. This provides the foundation for learning Context configuration, Filters, Listeners, sessions, JNDI, security, and operating Tomcat applications in production.

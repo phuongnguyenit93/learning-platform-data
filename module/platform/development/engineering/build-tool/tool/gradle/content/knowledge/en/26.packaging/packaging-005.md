@@ -1,117 +1,117 @@
-# Gộp service descriptor, tài nguyên trùng và giới hạn của fat JAR trong Gradle
+# Merging Service Descriptors, Duplicate Resources, and Fat JAR Limitations in Gradle
 
-## 1. Fat JAR là gì và vì sao việc “gộp mọi JAR” có thể làm ứng dụng hỏng?
+## 1. What Is a Fat JAR and Why Can "Merging All JARs" Break an Application?
 
-**Fat JAR**, còn gọi là **uber JAR** hoặc **shaded JAR**, là một archive JAR chứa class và resource của ứng dụng cùng với class/resource từ các dependency được chọn. Mục tiêu thường là mang một artifact duy nhất đến máy chạy:
+A **fat JAR**, also known as an **uber JAR** or **shaded JAR**, is a JAR archive holding an application's classes and resources together with classes/resources from selected dependencies. The typical goal is delivering a single artifact to the runtime host:
 
 ```bash
 java -jar app-1.0.0-all.jar
 ```
 
-Tuy nhiên JAR là file ZIP có cấu trúc tên đường dẫn, không phải “thư mục cộng dồn” với quy tắc hợp nhất tự nhiên. Nếu hai dependency đều có resource tên `META-INF/services/demo.spi.Greeting`, `config.properties`, `META-INF/spring.factories` hoặc `META-INF/LICENSE`, chúng **đụng nhau ở cùng đường dẫn trong output JAR**.
+However, a JAR is a ZIP file keyed by entry path names, not an "additive directory" with built-in merge semantics. If two dependencies both contain a resource named `META-INF/services/demo.spi.Greeting`, `config.properties`, `META-INF/spring.factories`, or `META-INF/LICENSE`, they **collide at the same path inside the output JAR**.
 
-Một thao tác giải nén rồi sao chép thiếu chính sách có thể:
+Extracting and copying files without an explicit merge policy can:
 
-- **Giữ file đầu tiên** và bỏ phần đóng góp của dependency còn lại.
-- **Cho phép hai ZIP entries cùng tên**, nhưng nhiều Java API chỉ đọc một entry hoặc xử lý không thống nhất.
-- **Báo lỗi duplicate** và dừng build.
-- **Ghép byte theo cách không đúng định dạng**, làm mất metadata hoặc tạo resource không hợp lệ.
-- **Làm chữ ký JAR mất hiệu lực** hoặc phá multi-release JAR / Java module metadata.
-- **Khiến ServiceLoader chỉ thấy một provider**, dù trên runtime classpath thông thường có hai providers.
+- **Keep the first file** and discard the other dependency's contribution.
+- **Allow two ZIP entries with the same name**, causing many Java APIs to read only one entry or behave inconsistently.
+- **Fail with a duplicate error** and abort the build.
+- **Concatenate bytes in an invalid format**, corrupting metadata or producing an unreadable resource.
+- **Invalidate JAR signatures** or break multi-release JAR / Java module metadata.
+- **Cause `ServiceLoader` to see only one provider**, even though a normal runtime classpath sees two providers.
 
-Chủ đề này tập trung vào cách **gộp Java service descriptors**, quyết định chính sách cho **các loại tài nguyên trùng khác nhau** và nhận diện **giới hạn kỹ thuật của fat JAR** trong Gradle. Không nên mặc định rằng cứ đặt `duplicatesStrategy = EXCLUDE` hoặc `mergeServiceFiles()` là giải quyết được mọi vấn đề.
+This topic focuses on **merging Java service descriptors**, choosing policies for **different kinds of duplicate resources**, and recognizing the **technical limitations of fat JARs** in Gradle. Never assume that simply setting `duplicatesStrategy = EXCLUDE` or `mergeServiceFiles()` solves every case.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này bạn có thể: giải thích `META-INF/services` và `ServiceLoader`; phân biệt thin JAR/fat JAR; dựng multi-project Java 17 với hai provider cùng đóng góp một descriptor; so sánh JAR naïve và Shadow JAR; sử dụng `mergeServiceFiles()` cùng duplicate handling đúng thứ tự; kiểm tra nội dung archive và runtime; nhận biết các metadata khác cần transformer riêng; đánh giá module-info, signature, ZIP64, minimization, relocation và reproducibility.
+After this lesson, you will be able to: explain `META-INF/services` and `ServiceLoader`; distinguish thin JARs and fat JARs; build a multi-project Java 17 workspace where two providers contribute to the same descriptor; compare a naive JAR against a Shadow JAR; use `mergeServiceFiles()` with proper duplicate handling order; inspect archive contents and runtime behavior; recognize other metadata requiring dedicated transformers; and evaluate `module-info`, signatures, ZIP64, minimization, relocation, and reproducibility.
 
-## 2. Thin JAR, distribution và fat JAR khác nhau thế nào?
+## 2. How Thin JARs, Distributions, and Fat JARs Differ
 
-| Hình thức | Cấu trúc | Ưu điểm | Đánh đổi |
+| Form | Structure | Advantages | Trade-offs |
 | --- | --- | --- | --- |
-| **Thin JAR** | JAR ứng dụng chỉ chứa class/resource của app; dependency ở các JAR riêng trên classpath. | Giữ nguyên metadata, chữ ký và cấu trúc dependency; dễ update thư viện riêng. | Cần quản lý cả thư mục lib/classpath khi triển khai. |
-| **Application distribution** | Script chạy + app JAR + nhiều dependency JAR trong `lib/`. | Gradle `application` plugin có `installDist`/`distZip`; giữ các JAR riêng. | Không phải một file JAR độc lập để chạy `java -jar` theo mọi cấu trúc. |
-| **Fat/uber JAR** | Gộp class và resource từ app/dependencies vào một JAR. | Phân phối một artifact, thuận tiện với JVM ứng dụng đơn giản. | Đụng tài nguyên, chữ ký, JPMS, SPI, licensing, kích thước, classpath isolation. |
-| **Executable framework archive** | Ví dụ Spring Boot `bootJar` dùng launcher/layout riêng. | Tích hợp framework và dependency management. | Không tương đương “unzip mọi lib vào root”; dùng công cụ theo framework. |
+| **Thin JAR** | App JAR holds only app classes/resources; dependencies sit in separate JARs on the classpath. | Preserves metadata, signatures, and dependency structure; easy to update individual libs. | Must manage the `lib` directory/classpath during deployment. |
+| **Application distribution** | Launch scripts + app JAR + multiple dependency JARs under `lib/`. | Gradle `application` plugin provides `installDist`/`distZip`; keeps JARs separate. | Not a single standalone JAR file for `java -jar` across all setups. |
+| **Fat/uber JAR** | Combines classes and resources from app and dependencies into one JAR. | Single-artifact delivery, convenient for simple JVM apps. | Resource collisions, signatures, JPMS, SPI, licensing, size, classpath isolation. |
+| **Executable framework archive** | E.g., Spring Boot `bootJar` using a custom launcher/layout. | Integrates framework and dependency management. | Not equivalent to "unzipping all libs into root"; use framework tooling. |
 
-Gradle core `jar` task bình thường tạo **thin JAR**; core `application` plugin tạo distribution. Để tạo fat JAR có merge/relocation nâng cao, một lựa chọn phổ biến là **Shadow** của GradleUp (`com.gradleup.shadow`). Fat JAR không phải yêu cầu bắt buộc của Java: khi cần giữ JARs riêng, dùng distribution/classpath có thể **an toàn và đơn giản hơn**.
+Gradle's core `jar` task normally builds a **thin JAR**; the core `application` plugin builds a distribution. For building fat JARs with advanced merging/relocation, a popular choice is GradleUp **Shadow** (`com.gradleup.shadow`). A fat JAR is not mandatory in Java: when JARs should stay separate, a distribution/classpath can be **safer and simpler**.
 
-## 3. Cơ chế Java SPI: service descriptor là dữ liệu có cấu trúc
+## 3. Java SPI Mechanism: Service Descriptors Are Structured Data
 
-Java `ServiceLoader` triển khai cơ chế Service Provider Interface (SPI). Consumer khai báo một **service type** (interface/abstract class), còn provider JAR chứa implementation và một resource descriptor trong:
+Java `ServiceLoader` implements the Service Provider Interface (SPI) pattern. A consumer declares a **service type** (interface or abstract class), while provider JARs supply implementations and a resource descriptor at:
 
 ```text
 META-INF/services/<fully-qualified-binary-name-of-service>
 ```
 
-Giả sử service interface là `demo.spi.Greeting`, đường dẫn resource **phải đúng**:
+If the service interface is `demo.spi.Greeting`, the resource path **must be**:
 
 ```text
 META-INF/services/demo.spi.Greeting
 ```
 
-File descriptor chứa **tên lớp provider đủ package**, mỗi dòng một tên, mã hóa UTF-8 theo cơ chế service provider configuration files. Ví dụ một provider:
+The descriptor file contains **fully qualified provider class names**, one per line, UTF-8 encoded per service provider configuration file rules. For instance, one provider has:
 
 ```text
 demo.providers.en.EnglishGreeting
 ```
 
-Provider khác có descriptor **cùng tên đường dẫn**:
+Another provider has a descriptor at **the exact same path**:
 
 ```text
 demo.providers.vi.VietnameseGreeting
 ```
 
-Trên **classpath thông thường** với hai JAR riêng, `ServiceLoader` có thể đọc cả hai resources qua class loader, từ đó nhìn thấy hai providers. Nhưng khi dựng fat JAR naïve mà **chỉ giữ một descriptor**, provider còn lại vẫn có thể tồn tại dưới dạng `.class` song **không được khám phá qua ServiceLoader**.
+On a **standard classpath** with two separate JARs, `ServiceLoader` reads both resources through the class loader and discovers both providers. Yet when building a naive fat JAR that **keeps only one descriptor**, the second provider's `.class` file may still be present in the archive while remaining **invisible to `ServiceLoader`**.
 
-### 3.1. Quy tắc nội dung descriptor
+### 3.1. Descriptor Content Rules
 
-- Mỗi tên provider nằm trên một dòng, ví dụ `com.example.impl.ProviderA`.
-- Dòng trống và comment mở đầu bằng `#` được xử lý theo quy tắc `ServiceLoader`.
-- Tên service type trong đường dẫn phải khớp **binary name** mà code dùng khi gọi `ServiceLoader.load(ServiceType.class)`.
-- Lớp provider phải thực sự được đóng gói, load được và đáp ứng hợp đồng provider. Với classpath providers phổ biến, dùng class public implement service và constructor không tham số public.
-- Các dependency của provider cũng phải có sẵn trên runtime classpath/fat JAR; merge descriptor **không tự giải quyết missing class**.
-- Nếu thực hiện relocation package, phải xem xét đổi **cả tên service descriptor lẫn tên class trong nội dung**, không chỉ đổi bytecode.
-- Với **Java modules đặt trên module path**, service declaration có thể dựa vào `module-info.java` và các câu lệnh `uses`/`provides ... with ...`; chỉ gộp file `META-INF/services` không giải quyết mọi vấn đề JPMS.
+- Each provider class name sits on its own line, e.g., `com.example.impl.ProviderA`.
+- Blank lines and comments starting with `#` follow `ServiceLoader` parsing rules.
+- The service type name in the path must match the **binary name** passed to `ServiceLoader.load(ServiceType.class)`.
+- The provider class must actually be packaged, loadable, and satisfy the provider contract. For common classpath providers, use a public class implementing the service with a public no-arg constructor.
+- Dependencies of the provider must also exist on the runtime classpath/fat JAR; merging descriptors **does not resolve missing classes**.
+- When relocating packages, consider rewriting **both the descriptor filename and the class names inside it**, not just bytecode.
+- For **Java modules placed on the module path**, service declarations may rely on `module-info.java` with `uses`/`provides ... with ...`; merging `META-INF/services` alone does not solve all JPMS concerns.
 
-### 3.2. ServiceLoader không bảo đảm thứ tự business logic
+### 3.2. `ServiceLoader` Does Not Guarantee Business Ordering
 
-Nếu app cần output ổn định, đừng phụ thuộc thứ tự khám phá providers. Sau khi lấy các implementations, hãy sắp xếp theo khóa business rõ ràng. Ví dụ dưới đây dùng `TreeMap` để luôn in ngôn ngữ `en` trước `vi`. Provider discovery order có thể thay đổi theo class loader/archive và cách merge; không nên dựa vào “JAR A xuất hiện trước JAR B” để điều khiển nghiệp vụ.
+If the app needs stable output, never rely on provider discovery order. After loading implementations, sort them by an explicit business key. In the example below, `TreeMap` ensures `en` always prints before `vi`. Discovery order can vary by class loader, archive layout, and merge implementation; never rely on "JAR A appearing before JAR B" for business logic.
 
-## 4. DuplicatesStrategy: những lựa chọn khác nhau có hậu quả khác nhau
+## 4. `DuplicatesStrategy`: Different Choices Have Different Consequences
 
-Gradle `Jar`/`Copy` tasks sử dụng `DuplicatesStrategy` để xử lý hai input files có **cùng path đầu ra**.
+Gradle `Jar`/`Copy` tasks use `DuplicatesStrategy` to handle two input files mapping to **the same output path**.
 
-| Strategy | Tác dụng | Khi nào hợp lý? | Rủi ro với service descriptors |
+| Strategy | Effect | When appropriate? | Risk for service descriptors |
 | --- | --- | --- | --- |
-| `EXCLUDE` | Giữ resource xuất hiện trước, bỏ resource trùng phía sau. | Có thể hợp lý cho một số file thực sự tương đương hoặc được ưu tiên rõ. | Bỏ provider declarations trong resource trùng. |
-| `FAIL` | Dừng khi phát hiện duplicate path. | Tốt cho audit hoặc resource không được phép xung đột. | Dừng cả khi hai descriptor cần được **merge**, nếu chưa cho phép transformer xử lý. |
-| `INCLUDE` | Cho các duplicate entries đi tiếp trong pipeline. | Khi có transformer nhận đủ inputs và tạo output hợp lệ. | Nếu không có transformer, có thể giữ nhiều entries cùng path; không phải “merge text”. |
-| `WARN` | Cho đi tiếp và ghi cảnh báo theo semantics của task/plugin. | Cần quan sát duplicates trong quá trình migration. | Vẫn cần xác định transformer/policy và kiểm tra output. |
-| `INHERIT` | Nhận policy từ copy spec cha. | Khi tổ chức hóa copy specs có chủ đích. | Có thể gây lỗi nếu không có policy cha phù hợp. |
+| `EXCLUDE` | Keeps the first resource encountered and drops later duplicates. | Reasonable for truly equivalent files or when precedence is clear. | Drops provider declarations in colliding resources. |
+| `FAIL` | Stops the build when a duplicate path is detected. | Good for auditing or resources that must never collide. | Fails even when two descriptors should be **merged**, unless transformers can process them. |
+| `INCLUDE` | Passes duplicate entries onward through the pipeline. | When a transformer consumes all inputs and emits one valid output. | Without a transformer, multiple entries with the same path may remain; not "text merging." |
+| `WARN` | Lets duplicates proceed while logging warnings per task/plugin semantics. | Useful for observing duplicates during migration. | Still requires configuring a transformer/policy and inspecting output. |
+| `INHERIT` | Inherits the policy from the parent copy spec. | When structuring nested copy specs intentionally. | Can fail if no suitable parent policy exists. |
 
-**Với Shadow 9.x**, tài liệu nêu `ShadowJar` có default `duplicatesStrategy = EXCLUDE`. Quy tắc duplicate được áp dụng **trước** một số resource transformers; vì vậy cấu hình:
+**With Shadow 9.x**, documentation states `ShadowJar` defaults to `duplicatesStrategy = EXCLUDE`. Duplicate rules apply **before** certain resource transformers; therefore, writing:
 
 ```kotlin
-// Sai nếu có nhiều descriptor cùng path và kỳ vọng gộp đầy đủ.
+// Incorrect if multiple descriptors share a path and full merging is expected.
 tasks.named<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar>("shadowJar") {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     mergeServiceFiles()
 }
 ```
 
-có thể **chỉ đưa descriptor đầu tiên** tới `ServiceFileTransformer`. Việc có dòng `mergeServiceFiles()` **không đủ** nếu bạn đã bỏ duplicate inputs trước đó.
+may **pass only the first descriptor** to `ServiceFileTransformer`. Having `mergeServiceFiles()` **is not enough** if duplicate inputs were already dropped beforehand.
 
-Có hai chiến lược đúng để phối hợp:
+There are two valid ways to combine them:
 
-1. `INCLUDE` tổng thể, `mergeServiceFiles()`, rồi xử lý **những resource không phải service descriptors** bằng policy riêng.
-2. `EXCLUDE` tổng thể, `mergeServiceFiles()` và **override riêng `META-INF/services/**` thành `INCLUDE` để transformer nhìn đủ đầu vào.
+1. Global `INCLUDE`, `mergeServiceFiles()`, and handle **non-service-descriptor resources** with a separate policy.
+2. Global `EXCLUDE`, `mergeServiceFiles()`, and **explicitly override `META-INF/services/**` to `INCLUDE` so the transformer sees all inputs**.
 
-Trong bài lab, chúng ta chọn **cách 2**: bảo thủ với những resource chưa rõ ý nghĩa, nhưng **cho phép service descriptors trùng đi qua transformer**.
+In this lab, we choose **approach 2**: conservative for unknown resources, yet **allowing duplicate service descriptors through to the transformer**.
 
-## 5. Shadow plugin: phiên bản, compatibility và các task liên quan
+## 5. Shadow Plugin: Version, Compatibility, and Related Tasks
 
-Dùng GradleUp Shadow plugin ID:
+Use the GradleUp Shadow plugin ID:
 
 ```kotlin
 plugins {
@@ -119,34 +119,34 @@ plugins {
 }
 ```
 
-Phiên bản **9.6.1** là bản phát hành đã được đăng trên Gradle Plugin Portal trong năm 2026; theo compatibility matrix của Shadow, nhánh **9.5+ yêu cầu Gradle 9.2+ và Java 17+ để chạy plugin**. Để thực hành đúng cấu hình ở đây, nên dùng **Gradle Wrapper 9.2+ tương thích** và JDK 17+ để chạy Gradle. Project Java trong lab dùng Java toolchain 17. Không dùng plugin version tương lai/không tồn tại; không đổi plugin ID về `com.github.johnrengelman.shadow` vì đó là ID lịch sử của plugin trước khi chuyển sang GradleUp.
+Version **9.6.1** is a release published on the Gradle Plugin Portal in 2026; per Shadow's compatibility matrix, the **9.5+ line requires Gradle 9.2+ and Java 17+ to run the plugin**. To follow this configuration accurately, use a **compatible Gradle 9.2+ Wrapper** and JDK 17+ to run Gradle. The Java projects in the lab use a Java 17 toolchain. Do not invent future/nonexistent plugin versions, and do not revert the plugin ID to `com.github.johnrengelman.shadow`, which is the historical ID prior to the move to GradleUp.
 
-Shadow thường cung cấp task `shadowJar`, với archive classifier mặc định `all`: khi project `:app` có `version = "1.0.0"`, đầu ra thông thường là:
+Shadow normally provides the `shadowJar` task with default archive classifier `all`: when subproject `:app` has `version = "1.0.0"`, the typical output is:
 
 ```text
 app/build/libs/app-1.0.0-all.jar
 ```
 
-Lệnh build:
+Build command:
 
 ```bash
 ./gradlew :app:shadowJar
 ```
 
-**Đừng giả định `jar` và `shadowJar` là cùng task.** `:app:jar` tạo artifact chuẩn; `:app:shadowJar` đóng gói dependencies theo policy Shadow. Phụ thuộc Gradle/plugin wiring, `build` có thể kéo thêm tasks nhưng pipeline quan trọng nên gọi task artifact mong muốn rõ ràng.
+**Do not assume `jar` and `shadowJar` are the same task.** `:app:jar` builds the standard thin artifact; `:app:shadowJar` bundles dependencies per Shadow policy. Depending on Gradle/plugin wiring, `build` may pull in additional tasks, so critical pipelines should invoke the desired artifact task explicitly.
 
-## 6. Bài lab Java 17 đầy đủ: hai provider cùng một service descriptor
+## 6. Complete Java 17 Lab: Two Providers Contributing One Service Descriptor
 
-Lab gồm **bốn Gradle subprojects**:
+The lab contains **four Gradle subprojects**:
 
-1. `:spi` định nghĩa interface `Greeting`.
-2. `:english-provider` implement `Greeting`, cung cấp descriptor cùng đường dẫn.
-3. `:vietnamese-provider` implement `Greeting`, cung cấp descriptor cùng đường dẫn.
-4. `:app` gọi `ServiceLoader` để tìm providers và sử dụng Shadow đóng gói.
+1. `:spi` defines the `Greeting` interface.
+2. `:english-provider` implements `Greeting` and supplies a descriptor at the shared path.
+3. `:vietnamese-provider` implements `Greeting` and supplies a descriptor at the shared path.
+4. `:app` calls `ServiceLoader` to discover providers and uses Shadow for packaging.
 
-Đây là ví dụ có thể chạy thực tế với Gradle Wrapper đúng compatibility và Plugin Portal truy cập được. Không cần external Java libraries ngoài Shadow **build plugin**.
+This example runs cleanly with a compatible Gradle Wrapper and reachable Plugin Portal. It needs no external Java libraries beyond the Shadow **build plugin**.
 
-### 6.1. Cây thư mục chính xác
+### 6.1. Exact Directory Tree
 
 ```text
 fat-jar-services-lab/
@@ -167,9 +167,9 @@ fat-jar-services-lab/
     └── src/main/java/demo/app/Main.java
 ```
 
-**Lưu ý:** hai descriptor files nằm trong **hai module khác nhau** nhưng tên **đường dẫn bên trong JAR trùng nhau**. Đây là điều kiện để minh họa mất provider khi naïve merge.
+**Note:** the two descriptor files live in **two different modules**, yet share **the exact same resource path inside the JAR**. This setup demonstrates provider loss during a naive merge.
 
-### 6.2. Root settings.gradle.kts
+### 6.2. Root `settings.gradle.kts`
 
 ```kotlin
 pluginManagement {
@@ -182,9 +182,9 @@ rootProject.name = "fat-jar-services-lab"
 include(":spi", ":english-provider", ":vietnamese-provider", ":app")
 ```
 
-Chúng ta dùng `pluginManagement.repositories` để tải **Shadow plugin**, khác với project dependency repositories. Toàn bộ Java code ở ví dụ dùng Gradle project dependencies nội bộ nên không cần `mavenCentral()`. Nếu tổ chức dùng plugin mirror, đặt đúng repository chứa plugin marker/implementation thay cho hoặc trước Plugin Portal.
+We use `pluginManagement.repositories` to fetch the **Shadow plugin**, which is separate from project dependency repositories. All Java code in this example uses internal Gradle project dependencies, so `mavenCentral()` is not needed. If your organization uses a plugin mirror, configure the repository containing plugin markers and implementations instead of or ahead of the Plugin Portal.
 
-### 6.3. SPI interface
+### 6.3. SPI Interface
 
 **`spi/build.gradle.kts`:**
 
@@ -212,9 +212,9 @@ public interface Greeting {
 }
 ```
 
-Module này chỉ chứa contract. Nó **không tự triển khai** một provider và không có service descriptor. Hai provider modules đều compile dependency vào `:spi`.
+This module holds only the contract. It **does not implement** a provider itself and has no service descriptor. Both provider modules declare a compile dependency on `:spi`.
 
-### 6.4. English provider
+### 6.4. English Provider
 
 **`english-provider/build.gradle.kts`:**
 
@@ -263,9 +263,9 @@ public final class EnglishGreeting implements Greeting {
 demo.providers.en.EnglishGreeting
 ```
 
-Service descriptor phải được lưu như resource, không phải file Java và không thêm đuôi `.txt`. Java plugin sẽ chép nó từ `src/main/resources` vào JAR của provider khi đóng gói.
+The service descriptor must be saved as a resource, not a Java source file, and without a `.txt` extension. The Java plugin copies it from `src/main/resources` into the provider's JAR during packaging.
 
-### 6.5. Vietnamese provider
+### 6.5. Vietnamese Provider
 
 **`vietnamese-provider/build.gradle.kts`:**
 
@@ -314,9 +314,9 @@ public final class VietnameseGreeting implements Greeting {
 demo.providers.vi.VietnameseGreeting
 ```
 
-Hai modules provider dùng **cùng resource path** nhưng **nội dung khác nhau**. Nếu cả hai JAR nằm riêng trên classpath, `ServiceLoader` có thể khám phá cả hai. Nếu fat JAR chỉ giữ resource từ English provider, service Vietnamese sẽ bị “ẩn” khỏi discovery dù class `VietnameseGreeting.class` vẫn được đóng gói.
+Both provider modules share **the same resource path** with **different contents**. When both JARs sit separately on the classpath, `ServiceLoader` discovers both. If a fat JAR keeps only the English provider's resource, the Vietnamese service is "hidden" from discovery even though `VietnameseGreeting.class` is still in the archive.
 
-### 6.6. Ứng dụng sử dụng ServiceLoader
+### 6.6. Application Using `ServiceLoader`
 
 **`app/src/main/java/demo/app/Main.java`:**
 
@@ -354,13 +354,13 @@ public final class Main {
 }
 ```
 
-- App chỉ biết interface `demo.spi.Greeting`, không trực tiếp `new EnglishGreeting()` hoặc `new VietnameseGreeting()`.
-- Provider implementation modules sẽ nằm trên **runtime classpath** và cung cấp service descriptors.
-- `TreeMap` sắp xếp kết quả theo `language()` nên output **ổn định**, không phụ thuộc thứ tự ServiceLoader tìm thấy các JAR.
-- Nếu descriptor Vietnamese mất, app thường vẫn chạy nhưng chỉ in provider còn lại. Đây là **lỗi chức năng âm thầm**, không nhất thiết là `ClassNotFoundException`.
-- Hai providers ở demo có key khác nhau, nên không rơi vào nhánh báo duplicate language.
+- The app knows only the `demo.spi.Greeting` interface and never instantiates `new EnglishGreeting()` or `new VietnameseGreeting()` directly.
+- Provider implementation modules sit on the **runtime classpath** and supply service descriptors.
+- `TreeMap` sorts results by `language()`, making output **deterministic** regardless of the order `ServiceLoader` finds JARs.
+- If the Vietnamese descriptor is dropped, the app still runs yet prints only the remaining provider. This is a **silent functional bug**, not necessarily a `ClassNotFoundException`.
+- The two demo providers have distinct keys, so they do not trigger the duplicate language branch.
 
-### 6.7. app/build.gradle.kts: cả JAR naïve và Shadow JAR đúng
+### 6.7. `app/build.gradle.kts`: Both Naive JAR and Proper Shadow JAR
 
 **`app/build.gradle.kts`:**
 
@@ -392,17 +392,17 @@ dependencies {
     runtimeOnly(project(":vietnamese-provider"))
 }
 
-// Fat JAR chuẩn: để mọi descriptor đi tới ServiceFileTransformer.
+// Proper fat JAR: let all descriptors reach ServiceFileTransformer.
 tasks.named<ShadowJar>("shadowJar") {
-    // Giữ first-found cho resource khác nếu không có transformer riêng.
+    // Keep first-found for other resources without dedicated transformers.
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 
-    // Chỉ cho phép duplicate service descriptors vào merge pipeline.
+    // Allow duplicate service descriptors only into the merge pipeline.
     filesMatching("META-INF/services/**") {
         duplicatesStrategy = DuplicatesStrategy.INCLUDE
     }
 
-    // Gộp tất cả provider lines cùng service type thành một descriptor.
+    // Merge all provider lines for each service type into one descriptor.
     mergeServiceFiles()
 
     manifest {
@@ -410,8 +410,8 @@ tasks.named<ShadowJar>("shadowJar") {
     }
 }
 
-// Đối chứng có chủ đích: giải nén mọi runtime JAR một cách naïve,
-// giữ descriptor đầu tiên và làm mất provider còn lại.
+// Deliberate counterexample: unpacks every runtime JAR naively,
+// keeping the first descriptor and dropping the other provider.
 val runtimeJars = configurations.named("runtimeClasspath")
 
 tasks.register<Jar>("naiveFatJar") {
@@ -426,7 +426,7 @@ tasks.register<Jar>("naiveFatJar") {
     }
 
     from(sourceSets.main.get().output)
-    // Lấy cả task dependencies xây JAR từ project dependencies.
+    // Preserve task dependencies building JARs from project dependencies.
     dependsOn(runtimeJars)
     from({
         runtimeJars.get().files.map { file ->
@@ -436,33 +436,33 @@ tasks.register<Jar>("naiveFatJar") {
 }
 ```
 
-**Những quyết định đáng chú ý:**
+**Notable decisions:**
 
-1. `implementation(project(":spi"))` đưa SPI interface vào **compile** và runtime classpath của app.
-2. `runtimeOnly(project(":english-provider"))` và `runtimeOnly(project(":vietnamese-provider"))` đưa provider JAR vào runtime (và vào Shadow input), không lộ implementation vào compile source của app.
-3. `tasks.named<ShadowJar>("shadowJar")` cấu hình task của Shadow đã được plugin tạo.
-4. `mergeServiceFiles()` khai báo ResourceTransformer cho `META-INF/services`.
-5. `filesMatching("META-INF/services/**") { duplicatesStrategy = INCLUDE }` đảm bảo **hai resources trùng tên không bị loại trước khi transformer đọc**.
-6. `duplicatesStrategy = EXCLUDE` tổng thể vẫn chỉ giữ file đầu tiên đối với **những resource chưa có transformer**. Điều này là policy ví dụ, **không đủ an toàn chung cho production** nếu những resource khác cũng cần hợp nhất.
-7. `manifest` cung cấp `Main-Class` để có thể chạy `java -jar`.
-8. `naiveFatJar` dùng core `Jar`, giải nén dependencies bằng `zipTree` và `EXCLUDE`. Nó chỉ để **chứng minh lỗi phổ biến**, không phải một mẫu fat-JAR production.
-9. `dependsOn(runtimeJars)` ở task naïve là nỗ lực giữ task dependencies của artifacts từ project runtimeClasspath; trong build lớn nên dùng mô hình artifact/provenance của plugin chuyên dụng thay vì tự xử lý `zipTree`.
-10. `filesMatching` là API CopySpec; tài liệu Shadow cảnh báo việc dùng một số CopySpec hooks có thể ảnh hưởng output caching. Đánh đổi này phù hợp cho lab; với pipeline lớn nên review policy/transformers và cache behavior.
+1. `implementation(project(":spi"))` places the SPI interface on both **compile** and runtime classpaths of `:app`.
+2. `runtimeOnly(project(":english-provider"))` and `runtimeOnly(project(":vietnamese-provider"))` place provider JARs on runtime (and Shadow input) without exposing implementations to `:app` compilation.
+3. `tasks.named<ShadowJar>("shadowJar")` configures the `shadowJar` task registered by the Shadow plugin.
+4. `mergeServiceFiles()` registers the `ResourceTransformer` for `META-INF/services`.
+5. `filesMatching("META-INF/services/**") { duplicatesStrategy = INCLUDE }` ensures **colliding resource names are not discarded before the transformer reads them**.
+6. Global `duplicatesStrategy = EXCLUDE` still retains only the first file for **resources without a transformer**. This is an illustrative example policy and **is not generally safe for production** if other resources also require merging.
+7. `manifest` supplies `Main-Class` so `java -jar` can run.
+8. `naiveFatJar` uses the core `Jar` task, unpacking dependencies with `zipTree` and `EXCLUDE`. It exists solely to **demonstrate the common bug**, not as a production fat-JAR pattern.
+9. `dependsOn(runtimeJars)` on the naive task attempts to preserve producer dependencies for `runtimeClasspath` artifacts; in larger builds, use a dedicated plugin's artifact/provenance model instead of manual `zipTree`.
+10. `filesMatching` is a `CopySpec` API; Shadow documentation warns that using certain `CopySpec` hooks can disable output caching. That trade-off is fine for a lab; in large pipelines, review dedicated transformers and cacheability.
 
-**Không copy đoạn naïve vào dự án thật** để thay thế Shadow. Giải nén JAR bằng `zipTree` ở mức Gradle core làm bạn phải tự chịu trách nhiệm về service descriptors, signed metadata, multi-release paths và resource transformations.
+**Do not copy the naive task into real projects** as a replacement for Shadow. Unpacking JARs with `zipTree` in core Gradle leaves you responsible for service descriptors, signed metadata, multi-release paths, and resource transformations.
 
-## 7. Chạy lab và kiểm tra sự khác biệt
+## 7. Running the Lab and Observing the Difference
 
-### 7.1. Thin classpath: cả hai providers có mặt
+### 7.1. Thin Classpath: Both Providers Present
 
-Từ root project có Gradle Wrapper tương thích:
+From the root project with a compatible Gradle Wrapper:
 
 ```bash
 ./gradlew --version
 ./gradlew -q :app:run
 ```
 
-Stdout từ ứng dụng:
+Stdout from the application:
 
 ```text
 en=Hello
@@ -470,39 +470,39 @@ vi=Xin chào
 providers=2
 ```
 
-`application` plugin chạy app với runtime classpath gồm `:spi` và hai provider dependencies ở các JAR riêng. `ServiceLoader` thấy cả hai service descriptors.
+The `application` plugin runs the app with a runtime classpath holding `:spi` and the two provider dependencies in separate JARs. `ServiceLoader` finds both service descriptors.
 
-### 7.2. Naïve fat JAR: duplicate descriptor bị mất
+### 7.2. Naive Fat JAR: Duplicate Descriptor Lost
 
 ```bash
 ./gradlew :app:naiveFatJar
 java -jar app/build/libs/app-1.0.0-naive.jar
 ```
 
-Từ cấu trúc lab chỉ có hai providers cùng đóng góp một descriptor, `EXCLUDE` sẽ khiến fat JAR naïve **chỉ giữ một trong hai descriptors**. Output minh họa **có thể** là:
+With the lab structure where two providers contribute to the same descriptor, `EXCLUDE` causes the naive fat JAR to **keep only one of the two descriptors**. Illustrative output **could** be:
 
 ```text
 en=Hello
 providers=1
 ```
 
-Hoặc:
+Or:
 
 ```text
 vi=Xin chào
 providers=1
 ```
 
-**Không khẳng định provider nào “luôn thắng”** trên mọi Gradle version, task order hoặc source ordering. Điều quan trọng, với đúng cấu trúc demo, là chỉ còn **một provider** được khám phá qua ServiceLoader. Hai classes provider có thể vẫn tồn tại trong JAR, nhưng một provider thiếu tên trong descriptor và không được discover.
+**Do not claim one provider "always wins"** across all Gradle versions, task orders, or source orderings. The key takeaway in this demo is that only **one provider** is discovered via `ServiceLoader`. Both provider classes may still sit in the JAR, yet one provider is missing from the descriptor and is never discovered.
 
-### 7.3. Shadow JAR: descriptor được hợp nhất
+### 7.3. Shadow JAR: Descriptor Merged
 
 ```bash
 ./gradlew :app:shadowJar
 java -jar app/build/libs/app-1.0.0-all.jar
 ```
 
-Stdout từ ứng dụng:
+Stdout from the application:
 
 ```text
 en=Hello
@@ -510,28 +510,28 @@ vi=Xin chào
 providers=2
 ```
 
-Đó là kỳ vọng quan trọng: **số provider và behavior khi chạy fat JAR khớp với application chạy trên thin runtime classpath**.
+That is the essential expectation: **provider count and runtime behavior of the fat JAR match the application running on the thin runtime classpath**.
 
-### 7.4. Lưu ý về môi trường chạy
+### 7.4. Runtime Environment Notes
 
-- Dùng **Gradle Wrapper 9.2+** và Java 17+ để chạy phiên bản Shadow 9.6.1 đã pin; Java toolchain của modules chọn JDK 17 cho compile/run.
-- Nếu chưa có Wrapper, dùng Gradle đã cài tương thích để chạy `gradle wrapper` một lần, sau đó lưu Wrapper scripts và `gradle/wrapper` trong Git.
-- Lần đầu Gradle phải resolve Shadow plugin và dependencies của plugin từ Gradle Plugin Portal (hoặc mirror).
-- Trên Windows dùng `gradlew.bat`/`.\gradlew.bat`.
-- Lệnh `java -jar` dùng runtime Java trên PATH: với mã Java 17, cần Java 17 hoặc mới hơn. Kiểm tra `java -version` khi gặp `UnsupportedClassVersionError`.
+- Use **Gradle Wrapper 9.2+** and Java 17+ to run the pinned Shadow 9.6.1 version; module Java toolchains target JDK 17 for compiling/running.
+- If no Wrapper exists yet, run `gradle wrapper` once with a compatible installed Gradle, then commit Wrapper scripts and `gradle/wrapper` to Git.
+- On the first run, Gradle must resolve the Shadow plugin and its dependencies from the Gradle Plugin Portal (or mirror).
+- On Windows, use `gradlew.bat`/`.\gradlew.bat`.
+- `java -jar` uses the Java runtime on `PATH`: for Java 17 bytecode, Java 17 or newer is required. Check `java -version` if `UnsupportedClassVersionError` occurs.
 
-## 8. Kiểm tra thật nội dung service descriptor trong JAR
+## 8. Inspecting Actual Service Descriptor Contents in the JAR
 
-Chỉ nhìn `providers=2` đã hữu ích, nhưng khi audit production artifact hãy kiểm tra **resource entries** và nội dung descriptor.
+Seeing `providers=2` is helpful, yet auditing a production artifact requires inspecting **resource entries** and descriptor contents directly.
 
-### 8.1. Dùng JDK jar tool
+### 8.1. Using the JDK `jar` Tool
 
 ```bash
 jar tf app/build/libs/app-1.0.0-naive.jar
 jar tf app/build/libs/app-1.0.0-all.jar
 ```
 
-Tìm những dòng:
+Look for these lines:
 
 ```text
 META-INF/services/demo.spi.Greeting
@@ -539,11 +539,11 @@ demo/providers/en/EnglishGreeting.class
 demo/providers/vi/VietnameseGreeting.class
 ```
 
-Các class files cần tồn tại, nhưng **sự tồn tại của class không chứng minh service descriptor chứa tên class**. `jar tf` liệt kê entries chứ không hiển thị contents. Không cần trông chờ output đầy đủ của `jar tf` giống nhau giữa phiên bản Gradle, vì archive còn manifest/Gradle resources khác.
+Both class files must exist, yet **the presence of a class file does not prove the service descriptor contains its name**. `jar tf` lists entries without printing contents. Do not expect identical full `jar tf` outputs across Gradle versions, as archives contain other manifest/Gradle metadata.
 
-### 8.2. Viết tool Java 17 độc lập để audit descriptor
+### 8.2. Writing a Standalone Java 17 Tool to Audit the Descriptor
 
-Tạo một file tại root **`JarServiceAudit.java`**:
+Create a file at the root named **`JarServiceAudit.java`**:
 
 ```java
 import java.io.BufferedReader;
@@ -594,7 +594,7 @@ public final class JarServiceAudit {
 }
 ```
 
-Với Java 17 JDK cài sẵn, biên dịch **không cần Gradle**:
+With JDK 17 installed, compile **without Gradle**:
 
 ```bash
 mkdir -p audit-out
@@ -602,7 +602,7 @@ javac -encoding UTF-8 -d audit-out JarServiceAudit.java
 java -cp audit-out JarServiceAudit app/build/libs/app-1.0.0-all.jar
 ```
 
-Kết quả đối với Shadow JAR được merge đúng:
+Output for the properly merged Shadow JAR:
 
 ```text
 descriptor.entries=1
@@ -611,13 +611,13 @@ demo.providers.en.EnglishGreeting
 demo.providers.vi.VietnameseGreeting
 ```
 
-Với JAR naïve, kết quả sẽ có `descriptor.entries=1`, `declared.providers=1` và **một trong hai class names**. Việc dùng `JarFile.getJarEntry()` với archive có nhiều entries trùng tên có thể chọn một entry cụ thể; vì thế **đếm ZIP entries** là phép đo riêng với **đếm provider lines**. Trong final Shadow JAR đúng, ta kỳ vọng **một descriptor hợp nhất** chứa **hai lines**.
+For the naive JAR, the result will have `descriptor.entries=1`, `declared.providers=1`, and **only one of the two class names**. Note that `JarFile.getJarEntry()` on an archive with multiple duplicate-named entries may select one specific entry; hence **counting ZIP entries** is a distinct check from **counting provider lines**. In the final valid Shadow JAR, we expect **one merged descriptor** containing **two lines**.
 
-Đoạn tool audit là chương trình Java độc lập; nó không cần dependency Gradle, JUnit hay Shadow khi chạy. Chạy `javac` và `java` từ JDK 17+; dùng `java` trên PATH khác phiên bản nếu cần sẽ không thay logic đọc ZIP/UTF-8 ở đây.
+This audit tool is a standalone Java program; it needs no Gradle, JUnit, or Shadow dependencies to run. Run `javac` and `java` from JDK 17+; using another Java version on `PATH` if needed will not alter the ZIP/UTF-8 reading logic here.
 
-## 9. Cấu hình Groovy DSL tương đương cho lab
+## 9. Equivalent Groovy DSL Configuration for the Lab
 
-Giữ nguyên các **Java files** và resource files từ mục 6. Thay `settings.gradle.kts` bằng **`settings.gradle`**:
+Keep the same **Java files** and resource files from section 6. Replace `settings.gradle.kts` with **`settings.gradle`**:
 
 ```groovy
 pluginManagement {
@@ -630,7 +630,7 @@ rootProject.name = 'fat-jar-services-lab'
 include 'spi', 'english-provider', 'vietnamese-provider', 'app'
 ```
 
-Ở `spi/build.gradle`:
+In `spi/build.gradle`:
 
 ```groovy
 plugins {
@@ -644,7 +644,7 @@ java {
 }
 ```
 
-Ở **`english-provider/build.gradle`** và **`vietnamese-provider/build.gradle`**, dùng cùng nội dung:
+In **`english-provider/build.gradle`** and **`vietnamese-provider/build.gradle`**, use the same contents:
 
 ```groovy
 plugins {
@@ -728,28 +728,28 @@ tasks.register('naiveFatJar', Jar) {
 }
 ```
 
-Lưu ý:
-- Đây là **một bộ build scripts thay thế Kotlin DSL**, không dán đồng thời cả hai phiên bản vào cùng project.
-- Plugin ID/Shadow version và resource paths **giống nhau**, chỉ thay cú pháp.
-- Các lệnh `./gradlew -q :app:run`, `:app:naiveFatJar` và `:app:shadowJar` vẫn có cùng kết quả chính theo cấu trúc demo.
-- Groovy `Jar` class là task type do Gradle cung cấp; Kotlin dùng import `org.gradle.jvm.tasks.Jar`. Cả hai cấu hình `duplicatesStrategy` tại task.
-- Nếu chỉ muốn dùng Shadow trong production, **bỏ task `naiveFatJar`** vì nó chỉ để chứng minh lỗi.
+Notes:
+- This is an **alternative set of build scripts replacing Kotlin DSL**; do not place both versions into the same project simultaneously.
+- Plugin ID, Shadow version, and resource paths are **identical**; only syntax changes.
+- `./gradlew -q :app:run`, `:app:naiveFatJar`, and `:app:shadowJar` yield the same main outputs for the demo structure.
+- Groovy's `Jar` class is a Gradle-provided task type; Kotlin imports `org.gradle.jvm.tasks.Jar`. Both configure `duplicatesStrategy` on the task.
+- If you only want Shadow for production, **omit the `naiveFatJar` task**, which exists solely to demonstrate the bug.
 
-## 10. Một cấu hình Shadow thay thế: INCLUDE toàn bộ rồi chọn policy riêng
+## 10. An Alternative Shadow Configuration: Global `INCLUDE` with Selective Policy
 
-Ở mục 6.7 chúng ta đặt `EXCLUDE` tổng thể nhưng cho service descriptors `INCLUDE`. Shadow documentation còn có mẫu:
+In section 6.7 we set global `EXCLUDE` while giving service descriptors `INCLUDE`. Shadow documentation also illustrates:
 
-**Kotlin (thay cấu hình `shadowJar` trong lab):**
+**Kotlin (replacing the `shadowJar` configuration in the lab):**
 
 ```kotlin
 tasks.named<ShadowJar>("shadowJar") {
-    // Cho tất cả duplicates đi tới transformers ban đầu.
+    // Allow all duplicates to reach transformers initially.
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
 
-    // Gộp service descriptors thành một resource theo service type.
+    // Merge service descriptors into one resource per service type.
     mergeServiceFiles()
 
-    // Các resources không thuộc META-INF/services: chọn chính sách riêng.
+    // Non-META-INF/services resources: apply a separate policy.
     filesNotMatching("META-INF/services/**") {
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     }
@@ -769,87 +769,87 @@ tasks.named('shadowJar', ShadowJar) {
 }
 ```
 
-Hai cách nhìn tương đương về mục tiêu **cho service descriptors được merge, những tài nguyên còn lại có policy rõ**. Khi dùng transformer khác (Spring metadata, Log4j plugin cache...), phải thay policy cho từng resource đó tương ứng; một global `EXCLUDE` cho mọi thứ khác có thể vẫn phá chức năng.
+Both approaches express the same goal: **let service descriptors merge while giving other resources an explicit policy**. When adding other transformers (Spring metadata, Log4j plugin cache, etc.), adjust the policy for those resources accordingly; a blanket `EXCLUDE` for everything else can still break functionality.
 
-**Quan trọng:** các lời gọi `filesMatching`/`filesNotMatching` từ `CopySpec` có thể làm vô hiệu hóa output caching của Shadow task theo cảnh báo tài liệu. Hãy đo lường hoặc dùng resource transformer chuyên dụng như `PreserveFirstFoundResourceTransformer` khi cần, thay vì tùy tiện thêm nhiều copy actions vào production. Không phải mọi build cần tối đa cacheability bằng mọi giá; tính đúng đắn của artifact ưu tiên trước.
+**Important:** `filesMatching`/`filesNotMatching` calls from `CopySpec` can disable output caching on the Shadow task per documentation warnings. Measure or use specialized resource transformers such as `PreserveFirstFoundResourceTransformer` when needed instead of adding arbitrary copy hooks in production. Not every build requires maximum cacheability at any cost; artifact correctness comes first.
 
-## 11. Vì sao chỉ để INCLUDE mà không merge cũng sai?
+## 11. Why Leaving `INCLUDE` Without Merging Is Also Wrong
 
-Một phản xạ phổ biến khi thấy duplicates là:
+A common knee-jerk reaction to duplicates is:
 
 ```kotlin
 tasks.named<ShadowJar>("shadowJar") {
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
-    // Không gọi mergeServiceFiles().
+    // Did not call mergeServiceFiles().
 }
 ```
 
-Với service descriptor trùng path, thao tác này **có thể tạo nhiều ZIP entries có tên giống nhau**. Nó không tạo một danh sách providers đã ghép. Một số Zip APIs chọn entry đầu/entry cuối, một số tool xử lý khác nhau; không nên dựa vào hành vi không thống nhất.
+For colliding service descriptor paths, this **can create multiple ZIP entries with identical names**. It does not produce a merged list of providers. Some Zip APIs pick the first or last entry, and different tools handle it differently; never rely on inconsistent behavior.
 
-Đặc biệt, `ServiceLoader` khi chạy từ **fat JAR chứa duplicate entries** có thể chỉ thấy một resource theo tên, chứ không bảo đảm nhìn thấy mọi bản descriptor giống như khi hai JAR **riêng** cùng nằm trên classpath.
+Specifically, **`ServiceLoader` running against a fat JAR containing duplicate entries** may see only one resource by name rather than discovering every descriptor copy as it would when two **separate** JARs sit on the classpath.
 
-Cơ chế đúng là:
-1. Cho đủ duplicate inputs tới transformer.
-2. Transformer hiểu định dạng và tạo **một resource hợp lệ**.
-3. Kiểm tra bằng `JarFile`, `jar tf` và **behavior runtime**.
+The proper mechanism is:
+1. Pass all duplicate inputs to a transformer.
+2. Have the transformer understand the format and emit **one valid resource**.
+3. Verify with `JarFile`, `jar tf`, and **runtime behavior**.
 
-## 12. Phân loại tài nguyên trùng: không có một policy cho mọi file
+## 12. Classifying Duplicate Resources: No Single Policy Fits Every File
 
-Bảng sau là cơ sở xây một duplicate-resource policy trong team.
+The table below provides a baseline for designing a team duplicate-resource policy.
 
-| Loại entry | Rủi ro khi trùng | Policy cần cân nhắc |
+| Entry type | Risk when duplicated | Policy to consider |
 | --- | --- | --- |
-| `META-INF/services/*` (Java SPI) | Mất một hoặc nhiều providers. | **Merge theo dòng** bằng `mergeServiceFiles()`; kiểm thử `ServiceLoader`. |
-| `META-INF/spring.factories` | Nhiều properties keys và danh sách class implementations. | Dùng transformer/logic chuyên cho định dạng và version Spring; không ghép byte tùy tiện. |
-| `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` | Mất auto-configuration registrations. | Hợp nhất danh sách class names theo semantic của Spring Boot version; test startup. |
-| `META-INF/spring.handlers`, `META-INF/spring.schemas` | Trùng keys ánh xạ Spring namespaces/schema. | Merge properties có kiểm tra xung đột key. |
-| `Log4j2Plugins.dat` | Cache nhị phân cho Log4j 2 plugins. | Dùng transformer tương thích như Log4j2 plugin-cache transformer; không concat text. |
-| `META-INF/services/org.codehaus.groovy.runtime.ExtensionModule` | Format riêng của Groovy extension modules. | Dùng Groovy extension module transformer; generic ServiceFileTransformer có ngoại lệ. |
-| `reference.conf`/`application.conf` | Dữ liệu config phân cấp/priority; kết hợp có thể thay hành vi. | Dựa vào thư viện/framework config API hoặc transformer hiểu định dạng. |
-| `META-INF/native-image/**` | Reflection/resource configs của GraalVM Native Image. | Merge JSON/config có kiểm tra để không mất metadata. |
-| `module-info.class` | Các module descriptors khác nhau cùng path; JPMS graph. | Không “giữ ngẫu nhiên một module-info”; ưu tiên modular jars riêng hoặc xử lý module strategy có chủ đích. |
-| `META-INF/versions/**` | Multi-release classes cùng đường dẫn versioned. | Bảo toàn `Multi-Release: true`, version paths và bytecode compatibility; kiểm thử runtime. |
-| `META-INF/MANIFEST.MF` | Main-Class, Class-Path, sealing, Multi-Release, package metadata. | Tạo manifest đích rõ ràng, không gộp bằng copy raw. |
-| `META-INF/*.SF`, `*.DSA`, `*.RSA`, `*.EC` | Metadata chữ ký của JAR nguồn. | Không giữ chữ ký đã mất hiệu lực; xác định policy xác minh/re-sign final artifact. |
-| `META-INF/INDEX.LIST` | Chỉ mục classpath của JAR nguồn có thể không phù hợp với archive mới. | Xem xét loại bỏ/cập nhật theo chính sách. |
-| `LICENSE`, `NOTICE`, `META-INF/LICENSE*` | Nghĩa vụ pháp lý của nhiều dependencies. | Bảo toàn, tổng hợp và kiểm tra thông báo bản quyền; **không xóa âm thầm**. |
-| `log4j2.xml`, `application.properties` | Config chạy app có thể bị override ngoài ý muốn. | Quyết định file canonical; tránh “first wins” nếu chưa biết semantics. |
-| `META-INF/gradle-plugins/*.properties` | Gradle plugin marker metadata. | Hạn chế gộp vào runtime ứng dụng nếu không cần; kiểm tra classloader/resource requirements. |
-| Identical PNG/font/static resource paths | Một resource có thể bị mất. | So sánh bytes/hash; giữ một bản nếu đồng nhất và được chấp thuận, báo FAIL nếu khác. |
+| `META-INF/services/*` (Java SPI) | Loss of one or more providers. | **Line-by-line merge** via `mergeServiceFiles()`; test `ServiceLoader`. |
+| `META-INF/spring.factories` | Multiple property keys and implementation class lists. | Use transformer/logic suited to Spring's format and version; never concat bytes arbitrarily. |
+| `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` | Missing auto-configuration registrations. | Merge class name lists per Spring Boot version semantics; test startup. |
+| `META-INF/spring.handlers`, `META-INF/spring.schemas` | Colliding keys mapping Spring namespaces/schemas. | Merge properties while checking key conflicts. |
+| `Log4j2Plugins.dat` | Binary cache for Log4j 2 plugins. | Use a compatible transformer such as a Log4j2 plugin-cache transformer; never concat text. |
+| `META-INF/services/org.codehaus.groovy.runtime.ExtensionModule` | Custom format for Groovy extension modules. | Use a Groovy extension module transformer; generic `ServiceFileTransformer` has exceptions. |
+| `reference.conf`/`application.conf` | Hierarchical/priority config data; combining may alter behavior. | Rely on library/framework config APIs or a format-aware transformer. |
+| `META-INF/native-image/**` | GraalVM Native Image reflection/resource configs. | Merge JSON/configs carefully so metadata is not lost. |
+| `module-info.class` | Different module descriptors at the same path; JPMS graph. | Never "randomly keep one `module-info`"; prefer separate modular JARs or an explicit module strategy. |
+| `META-INF/versions/**` | Versioned multi-release classes sharing paths. | Preserve `Multi-Release: true`, version paths, and bytecode compatibility; test at runtime. |
+| `META-INF/MANIFEST.MF` | `Main-Class`, `Class-Path`, sealing, `Multi-Release`, package metadata. | Generate the target manifest explicitly; never merge via raw copy. |
+| `META-INF/*.SF`, `*.DSA`, `*.RSA`, `*.EC` | Signature metadata from source JARs. | Do not retain invalidated signatures; define a policy to verify and re-sign the final artifact. |
+| `META-INF/INDEX.LIST` | Classpath index of a source JAR that may no longer match the new archive. | Consider removing or updating per policy. |
+| `LICENSE`, `NOTICE`, `META-INF/LICENSE*` | Legal obligations of multiple dependencies. | Preserve, aggregate, and review copyright notices; **never drop silently**. |
+| `log4j2.xml`, `application.properties` | Runtime app configs may be unintentionally overridden. | Decide a canonical file; avoid "first wins" without understanding semantics. |
+| `META-INF/gradle-plugins/*.properties` | Gradle plugin marker metadata. | Avoid bundling into app runtime unless needed; check classloader/resource needs. |
+| Identical PNG/font/static resource paths | A resource may be lost. | Compare bytes/hashes; keep one if identical and approved, `FAIL` if different. |
 
-**Không phải tất cả entries trong bảng đều hiện diện ở mọi ứng dụng.** Hãy scan các dependency JAR thật để chọn policies có ý nghĩa, thay vì loại toàn bộ `META-INF/**` theo kiểu “cho sạch”.
+**Not all entries in this table appear in every application.** Scan actual dependency JARs to pick meaningful policies rather than wiping all of `META-INF/**` just "to keep things clean."
 
-## 13. Gộp resource text, binary và properties là ba chuyện khác nhau
+## 13. Merging Text, Binary, and Properties Resources Are Three Different Problems
 
-### 13.1. Java service descriptor: danh sách provider class names
+### 13.1. Java Service Descriptors: Lists of Provider Class Names
 
-Có thể hợp nhất các dòng non-empty/comment đã làm sạch, với lưu ý semantics của ServiceLoader và relocation. Shadow `mergeServiceFiles()` được thiết kế cho trường hợp này.
+Cleaned non-empty/non-comment lines can be merged, keeping `ServiceLoader` semantics and relocation in mind. Shadow's `mergeServiceFiles()` is designed for this case.
 
-### 13.2. Plain-text resource: chỉ append khi format cho phép
+### 13.2. Plain-Text Resources: Append Only When the Format Allows
 
-Một file `config.txt` do hai dependencies cung cấp có thể **không** cho phép nối nội dung. Nếu bạn cần append thật, phải biết ngữ pháp: newline boundary, comment format và ý nghĩa khi trùng key.
+A `config.txt` supplied by two dependencies might **not** permit concatenation. If appending is truly desired, understand its syntax: newline boundaries, comment conventions, and duplicate-key semantics.
 
-Shadow có các resource transformers hỗ trợ append text files và XML trong một số trường hợp. Ví dụ `append("...")` chỉ nên dùng khi **định dạng và thứ tự** cho phép. Không append JSON hoặc YAML bừa bãi, vì hai documents liền nhau có thể không phải một document hợp lệ.
+Shadow includes resource transformers for appending text and XML files in certain scenarios. For example, `append("...")` should only be used when **format and ordering** permit. Never blindly append JSON or YAML, because two adjacent documents do not necessarily form one valid document.
 
-### 13.3. Binary metadata: không nối bytes
+### 13.3. Binary Metadata: Do Not Concatenate Bytes
 
-`Log4j2Plugins.dat` là cache nhị phân; ghép raw bytes của hai file gần như không có ý nghĩa. Tương tự metadata JSON của native image cần merge theo keys/arrays, không nối hai JSON objects thành một file. Dùng transformer mà plugin/framework khuyến nghị và kiểm tra behavior thực tế.
+`Log4j2Plugins.dat` is a binary cache; concatenating raw bytes of two files is almost certainly invalid. Likewise, native-image JSON metadata must be merged by keys/arrays rather than concatenating two JSON objects into one file. Use the transformer recommended by the plugin/framework and test actual runtime behavior.
 
-### 13.4. Properties-like resources: quyết định xung đột keys
+### 13.4. Properties-Like Resources: Resolve Key Conflicts Explicitly
 
-Với `spring.factories`, `spring.handlers` hay một file `config.properties` tự viết, các key trùng có thể có semantics khác nhau:
+For `spring.factories`, `spring.handlers`, or a custom `config.properties`, colliding keys can carry different semantics:
 
-- Có key là danh sách cần append/union.
-- Có key là mapping một-một và trùng giá trị là lỗi cấu hình.
-- Có key được ưu tiên theo application override.
+- Some keys represent lists to append/union.
+- Some keys are one-to-one mappings where conflicting values indicate a configuration error.
+- Some keys allow intentional application overrides.
 
-Một transformer chỉ “lấy file cuối” hoặc “lấy file đầu” không biết ý nghĩa nghiệp vụ. Chính sách phải được chốt theo framework version và kiểm chứng bằng test.
+A transformer that merely "takes the last file" or "takes the first file" does not understand domain semantics. Establish the policy per framework version and verify with tests.
 
-## 14. Gộp service descriptors và relocation package
+## 14. Merging Service Descriptors and Package Relocation
 
-Shadow hỗ trợ **relocation** để đổi namespace package trong output, chẳng hạn đổi một package thư viện nhằm tránh xung đột class names. Relocation cũng đặt ra yêu cầu sửa metadata.
+Shadow supports **relocation** to move a package namespace in the output, such as relocating a library package to avoid class name collisions. Relocation also requires updating metadata.
 
-Ví dụ minh họa Kotlin (chỉ dùng khi bạn thật sự cần relocate một library):
+Illustrative Kotlin example (use only when you genuinely need to relocate a library):
 
 ```kotlin
 tasks.named<ShadowJar>("shadowJar") {
@@ -859,40 +859,40 @@ tasks.named<ShadowJar>("shadowJar") {
 }
 ```
 
-Với service descriptor:
-- Nếu service type `com.vendor.alpha.Service` được relocate, **tên file descriptor** có thể cần đổi theo.
-- Nếu provider class `com.vendor.alpha.Provider` được relocate, **dòng bên trong descriptor** phải chỉ tới class name mới.
-- Transformer/relocator của plugin có thể hỗ trợ remapping một số metadata, nhưng không nên suy luận tất cả file text/XML/binary được sửa tự động.
-- Khi có reflection qua `Class.forName("...")`, resource URLs, JNI/native libraries, serialization, protobuf hoặc class-name strings trong metadata, cần audit thêm.
+For service descriptors:
+- If the service type `com.vendor.alpha.Service` is relocated, **the descriptor filename** may need to change accordingly.
+- If the provider class `com.vendor.alpha.Provider` is relocated, **the line inside the descriptor** must point to the new class name.
+- Plugin transformers/relocators may remap some metadata, yet do not assume every text, XML, or binary file is rewritten automatically.
+- Whenever reflection via `Class.forName("...")`, resource URLs, JNI/native libraries, serialization, protobuf, or class-name strings in metadata exist, conduct additional audits.
 
-Đây là ví dụ policy, **không chạy trong lab chính** vì lab không có package `com.vendor.alpha`. Với sản phẩm thật, luôn kiểm tra `ServiceLoader`/runtime behavior sau relocation, không chỉ kiểm tra JAR build thành công.
+This is a policy example and **does not run in the main lab** since the lab has no `com.vendor.alpha` package. In real products, always test `ServiceLoader` and runtime behavior after relocation rather than checking only that the JAR built.
 
-## 15. Minimization: nhỏ JAR nhưng có thể xóa mất provider
+## 15. Minimization: Smaller JAR, Yet Providers Can Be Stripped
 
-Một số shading tools hỗ trợ loại lớp dependency “không được dùng” nhằm giảm kích thước archive. Shadow có cơ chế **minimize**, và các phiên bản mới có lựa chọn liên quan R8/ProGuard khi được cấu hình.
+Some shading tools can strip "unused" dependency classes to reduce archive size. Shadow includes **minimization**, and newer versions have options related to R8/ProGuard when configured.
 
-Rủi ro lớn của SPI:
-- App chỉ gọi `ServiceLoader.load(Greeting.class)`.
-- Implementation `EnglishGreeting` được tham chiếu **bằng tên trong resource** `META-INF/services/...`, không phải bằng `new EnglishGreeting()` trong code.
-- Một phân tích static reachability không hiểu service metadata hoặc reflection có thể kết luận provider class “không được dùng”, loại `.class` khỏi JAR.
-- Descriptor vẫn còn, nhưng runtime ném `ServiceConfigurationError` vì provider được liệt kê không load được.
+Major risk for SPI:
+- The app only calls `ServiceLoader.load(Greeting.class)`.
+- Implementation `EnglishGreeting` is referenced **by name inside the resource** `META-INF/services/...`, not via `new EnglishGreeting()` in code.
+- Static reachability analysis unaware of service metadata or reflection may conclude the provider class is "unused" and drop its `.class` from the JAR.
+- The descriptor remains, yet runtime throws `ServiceConfigurationError` because the listed provider cannot be loaded.
 
-**Không bật minimize chỉ để giảm vài MB khi chưa có integration test chạy thực tế từ final JAR.** Nếu cần tối ưu, bảo toàn những packages/provider classes sử dụng qua SPI/reflection, framework component scanning, annotation processing output, JNI và dynamic classloading. So sánh content JAR và chạy suite smoke/integration test sau minimize.
+**Do not enable minimization just to shave off a few MBs without integration tests exercising the final JAR.** When optimizing, preserve packages and provider classes loaded via SPI/reflection, framework component scanning, annotation processing outputs, JNI, and dynamic classloading. Compare JAR contents and run smoke/integration suites after minimization.
 
-## 16. Signed JAR, manifest và rủi ro security khi shading
+## 16. Signed JARs, Manifests, and Security Risks When Shading
 
-### 16.1. Chữ ký của dependency JAR thường không còn hợp lệ sau khi gộp
+### 16.1. Dependency JAR Signatures Usually Become Invalid After Merging
 
-JAR ký số có thể có `META-INF/*.SF`, `*.RSA`, `*.DSA` hoặc các entry liên quan. Khi thay đổi bytes/manifest/nội dung archive, chữ ký nguồn **không còn đại diện cho JAR mới**.
+Signed JARs can carry `META-INF/*.SF`, `*.RSA`, `*.DSA`, or related entries. Modifying archive bytes, manifest, or contents means source signatures **no longer represent the new JAR**.
 
-Dùng nguyên metadata chữ ký của các thư viện đã bị repack có thể làm Java báo `SecurityException: Invalid signature file digest for Manifest main attributes` hoặc lỗi xác minh khác.
+Leaving original signature metadata inside repacked libraries can cause Java to throw `SecurityException: Invalid signature file digest for Manifest main attributes` or other verification errors.
 
-Một phương án tùy use case là loại signature metadata nguồn **không còn hợp lệ**, sau đó **ký artifact cuối cùng** theo quy trình release/signing của tổ chức. Nhưng:
-- Loại signature không thay thế việc kiểm chứng **nguồn dependency** trước build.
-- Không loại toàn bộ `META-INF/**` vì có thể làm mất services, licenses và framework metadata.
-- Nếu tổ chức bắt buộc giữ chữ ký gốc của từng JAR, **thin distribution** thường là kiến trúc phù hợp hơn.
+Depending on the use case, one approach is removing **now-invalid** source signature metadata and then **signing the final artifact** per your organization's release/signing workflow. However:
+- Stripping signatures does not replace verifying **dependency origins** prior to building.
+- Never drop all of `META-INF/**`, as that removes services, licenses, and framework metadata.
+- If your organization requires preserving original per-JAR signatures, a **thin distribution** is usually the better architecture.
 
-Ví dụ policy chọn lọc (minh họa, không thêm vào lab chính khi chưa audit):
+Selective policy example (illustrative; do not add to the main lab without auditing):
 
 ```kotlin
 tasks.named<ShadowJar>("shadowJar") {
@@ -900,49 +900,49 @@ tasks.named<ShadowJar>("shadowJar") {
 }
 ```
 
-Không dùng mẫu exclude như lời khuyên bao quát: cách nhận dạng chữ ký và luật bảo toàn cần phù hợp với dependencies, compliance và release pipeline cụ thể.
+Do not treat this exclude pattern as universal advice: signature matching and retention rules must align with specific dependencies, compliance rules, and release pipelines.
 
-### 16.2. Manifest của fat JAR cần chính xác
+### 16.2. The Fat JAR Manifest Must Be Accurate
 
-`META-INF/MANIFEST.MF` có thể chứa `Main-Class`, `Class-Path`, `Multi-Release`, package sealing, build info hoặc metadata khác. Khi bạn hợp nhất nhiều JAR, không thể lấy manifest từ mọi dependency rồi “ghép” các thuộc tính theo thứ tự tùy ý.
+`META-INF/MANIFEST.MF` can hold `Main-Class`, `Class-Path`, `Multi-Release`, package sealing, build info, or other metadata. When merging multiple JARs, you cannot simply take manifests from every dependency and concatenate attributes arbitrarily.
 
-Trong lab, `manifest { attributes["Main-Class"] = "demo.app.Main" }` quyết định entry point. Nếu Java runtime nói `no main manifest attribute`, vấn đề nằm ở manifest của **archive đang chạy**, không phải chỉ ở source Main.java.
+In the lab, `manifest { attributes["Main-Class"] = "demo.app.Main" }` sets the entry point. If the Java runtime reports `no main manifest attribute`, the issue lies in the manifest of **the archive being executed**, not only in `Main.java`.
 
-Kiểm tra:
+Inspect:
 
 ```bash
 jar tf app/build/libs/app-1.0.0-all.jar
 java -jar app/build/libs/app-1.0.0-all.jar
 ```
 
-Chạy `jar tf` cho biết manifest có mặt nhưng không in nội dung thuộc tính; dùng `jar xf` vào thư mục riêng hoặc `JarFile.getManifest()` bằng Java nếu cần audit sâu.
+`jar tf` shows the manifest is present without printing its attributes; extract via `jar xf` into a separate directory or inspect via `JarFile.getManifest()` in Java for deep audits.
 
-### 16.3. SBOM, provenance và licensing
+### 16.3. SBOM, Provenance, and Licensing
 
-Gộp code vào một file **không làm mất trách nhiệm**:
-- Ghi lại versions của tất cả dependencies đã đóng gói.
-- Tạo SBOM (theo chính sách CycloneDX/SPDX hoặc tương đương).
-- Quét license và NOTICE; tránh bỏ mất text quan trọng khi hai JAR cùng có `LICENSE`.
-- Kiểm tra CVE trên **thành phần nguồn** ngay cả khi class names đã relocate.
-- Ký và lưu provenance của final build artifact nếu chuỗi cung ứng yêu cầu.
+Merging code into one file **does not remove compliance responsibilities**:
+- Record versions of all bundled dependencies.
+- Generate an SBOM (per CycloneDX/SPDX or equivalent policy).
+- Scan licenses and `NOTICE` files; avoid dropping essential text when two JARs both have `LICENSE`.
+- Track CVEs against **source components** even when class names are relocated.
+- Sign and retain provenance for the final build artifact if required by supply-chain policy.
 
-Fat JAR là một hình thức distribution, **không phải cơ chế ẩn danh dependency**.
+A fat JAR is a distribution format, **not a dependency anonymizer**.
 
-## 17. module-info.class, JPMS và multi-release JAR
+## 17. `module-info.class`, JPMS, and Multi-Release JARs
 
-### 17.1. JPMS module descriptors không cộng cơ học
+### 17.1. JPMS Module Descriptors Cannot Be Added Mechanically
 
-Nếu nhiều dependency là named modules với `module-info.class`, fat JAR root không thể giữ nhiều module descriptors cùng path rồi hy vọng JVM vẫn hiểu như ban đầu. Bỏ hoặc giữ một descriptor có thể làm sai module graph, `requires`, `exports`, `uses` và `provides`.
+If multiple dependencies are named modules with `module-info.class`, a fat JAR root cannot hold multiple module descriptors at the same path and expect the JVM to interpret them as before. Dropping or keeping one descriptor can break the module graph, `requires`, `exports`, `uses`, and `provides`.
 
-Khi cần đúng Java Module System behavior:
-- Ưu tiên giữ modular JARs riêng trên module path.
-- Cân nhắc `jlink`/runtime image hoặc bản phân phối hỗ trợ JPMS.
-- Nếu bắt buộc shade, cần chiến lược module metadata rõ và test với **module-path**, không chỉ classpath.
-- Dùng `META-INF/services` trong unnamed module/classpath context **không tự thay thế** đầy đủ `module-info.java` trong named modules.
+When strict Java Module System behavior is required:
+- Prefer keeping modular JARs separate on the module path.
+- Consider `jlink`/runtime images or distributions supporting JPMS.
+- If shading is unavoidable, define an explicit module metadata strategy and test with **`--module-path`**, not just classpath.
+- Using `META-INF/services` in an unnamed module/classpath context **does not fully replace** `module-info.java` in named modules.
 
-### 17.2. Multi-release JAR có versioned entries
+### 17.2. Multi-Release JARs Have Versioned Entries
 
-Multi-release JAR có thể chứa:
+A multi-release JAR can contain:
 
 ```text
 META-INF/MANIFEST.MF        (Multi-Release: true)
@@ -950,15 +950,15 @@ META-INF/versions/9/...
 META-INF/versions/17/...
 ```
 
-Khi shading, phải bảo toàn relation giữa versioned class paths và manifest attribute `Multi-Release: true`. Nếu mất attribute/đường dẫn hoặc ghép sai các versioned classes, runtime Java có thể dùng implementation không mong muốn.
+When shading, preserve the relationship between versioned class paths and the manifest attribute `Multi-Release: true`. Losing the attribute/paths or merging versioned classes incorrectly can cause the Java runtime to load the wrong implementation.
 
-Không gộp `module-info.class` hoặc versioned resources bằng một global first-wins policy thiếu kiểm chứng. Chạy tests ít nhất trên Java runtimes mà artifact cam kết hỗ trợ.
+Never merge `module-info.class` or versioned resources using an unverified global first-wins policy. Run tests on at least all Java runtimes the artifact claims to support.
 
-## 18. Giới hạn kích thước ZIP/JAR: ZIP64, số entries và bộ nhớ
+## 18. ZIP/JAR Size Limits: ZIP64, Entry Counts, and Memory
 
-JAR sử dụng container ZIP. ZIP truyền thống có giới hạn về số entries và kích thước; extension **ZIP64** hỗ trợ archives rất lớn.
+JARs use the ZIP container. Classic ZIP has limits on entry count and size; the **ZIP64** extension supports much larger archives.
 
-Trong Gradle, `Jar`/`ShadowJar` có property `zip64`. Ví dụ minh họa:
+In Gradle, `Jar`/`ShadowJar` exposes `zip64`. Illustrative example:
 
 ```kotlin
 tasks.named<ShadowJar>("shadowJar") {
@@ -966,26 +966,26 @@ tasks.named<ShadowJar>("shadowJar") {
 }
 ```
 
-Chỉ bật khi có nhu cầu và đã kiểm tra toolchain/consumer hỗ trợ. Tài liệu Gradle nhắc tới giới hạn ZIP thông thường khi vượt **65.535 entries** hoặc cần xử lý file/archive lớn hơn mức khoảng **4 GiB**. Dù ZIP64 giải quyết giới hạn container, một fat JAR khổng lồ vẫn có các vấn đề khác:
+Enable it only when needed and after verifying toolchain/consumer support. Gradle documentation notes standard ZIP limits when exceeding **65,535 entries** or handling files/archives larger than roughly **4 GiB**. Although ZIP64 lifts container limits, a massive fat JAR brings other issues:
 
-- Khởi động classpath scan chậm, thời gian deploy/upload/download lớn.
-- CI cache và registry lưu artifact nặng.
-- JVM classloading/reflection/resource scanning tăng chi phí.
-- Công cụ bên thứ ba có thể không hỗ trợ ZIP64 hay một số ZIP features.
-- Lỗi duplicate resource vẫn tồn tại; ZIP64 **không phải** transformer.
+- Slow startup classpath scanning and lengthy deploy/upload/download times.
+- Heavy CI caches and artifact registries.
+- Increased JVM classloading, reflection, and resource-scanning overhead.
+- Third-party tools may lack ZIP64 or advanced ZIP feature support.
+- Duplicate resource bugs still apply; ZIP64 **is not** a transformer.
 
-Nếu kích thước tăng bất thường, kiểm tra runtime dependencies được gộp, loại test-only dependencies khỏi runtimeClasspath và cân nhắc thin distribution/container layers thay vì chỉ bật ZIP64.
+If size grows unexpectedly, audit bundled runtime dependencies, remove test-only dependencies from `runtimeClasspath`, and consider a thin distribution or container layers instead of merely toggling ZIP64.
 
-## 19. Reproducible fat JAR: thứ tự file và timestamps
+## 19. Reproducible Fat JARs: File Order and Timestamps
 
-Một artifact có nội dung logic tương tự vẫn có thể khác **byte-for-byte** giữa hai build do:
-- Thứ tự entries trong ZIP.
-- Timestamps từ source files/dependency JARs.
-- Manifest/build info gắn thời gian, hostname hoặc đường dẫn máy.
-- Phiên bản/metadata dependencies và Gradle/plugin versions khác nhau.
-- Chiến lược first-wins khi duplicate input order không ổn định.
+An artifact with identical logical contents can still differ **byte-for-byte** across two builds due to:
+- ZIP entry ordering.
+- Timestamps from source files or dependency JARs.
+- Manifest/build metadata containing timestamps, hostnames, or local paths.
+- Different dependency versions/metadata or Gradle/plugin versions.
+- First-wins strategies when duplicate input ordering is unstable.
 
-Gradle `Jar` có những properties thường dùng:
+Gradle `Jar` exposes common properties:
 
 ```kotlin
 tasks.named<ShadowJar>("shadowJar") {
@@ -994,138 +994,138 @@ tasks.named<ShadowJar>("shadowJar") {
 }
 ```
 
-Gradle mới có defaults hỗ trợ reproducibility cho archive tasks, nhưng **khai báo explicit vẫn nên được xem trong ngữ cảnh plugin/task/version**. Không hứa 100% deterministic archive chỉ vì hai flags này: transformers, ZIP metadata, build scripts, resolved dependency graph và environment cũng cần được kiểm soát.
+Modern Gradle provides defaults supporting archive task reproducibility, yet **explicit declarations should still be evaluated against plugin, task, and version context**. Do not promise 100% deterministic archives from these two flags alone: transformers, ZIP metadata, build scripts, the resolved dependency graph, and the environment must also be controlled.
 
-Với duplicate policy kiểu `EXCLUDE`, “first-found” chỉ là một **lựa chọn**, không phải semantics business đã được xác định. Sử dụng transformers/validation rõ ràng và kiểm tra số providers/resource nội dung để tránh thứ tự đầu vào làm thay đổi chức năng ứng dụng.
+With an `EXCLUDE` duplicate policy, "first-found" is just an **arbitrary pick**, not deterministic business semantics. Use explicit transformers/validation and check provider counts and resource contents so input ordering never alters application functionality.
 
-## 20. Shadow và Gradle configurations: gộp dependency nào?
+## 20. Shadow and Gradle Configurations: Which Dependencies Get Bundled?
 
-Shadow thường lấy dependency từ **`runtimeClasspath`** của project có ShadowJar. Vì vậy:
+Shadow normally pulls dependencies from **`runtimeClasspath`** of the project owning `ShadowJar`. Therefore:
 
-- `implementation` đưa dependency vào compile + runtime.
-- `runtimeOnly` đưa provider implementation vào runtime mà app compile không cần trực tiếp biết provider class.
-- `testImplementation` không tự thuộc `runtimeClasspath` của app. Không nên cố nhét JUnit/test dependencies vào fat JAR production.
-- `compileOnly` không nằm trên runtime theo mặc định; nếu ứng dụng thật sự cần dependency lúc chạy, phải bảo đảm nó được cung cấp bởi deployment hoặc runtime scope.
-- `api` của java-library có semantics của outgoing variants; app vẫn cần resolve runtime dependencies tương ứng qua variant-aware resolution.
-- Gradle `runtimeClasspath` có thể chứa JARs, directories hoặc project outputs; tự `zipTree` mọi file mà không phân loại sẽ lỗi nếu gặp directories. Demo naïve đã phân biệt `file.isDirectory` nhưng vẫn không đầy đủ về resource semantics.
+- `implementation` puts dependencies on compile + runtime.
+- `runtimeOnly` puts provider implementations on runtime without exposing provider classes at compile time.
+- `testImplementation` does not automatically enter the app's `runtimeClasspath`. Never stuff JUnit/test dependencies into a production fat JAR.
+- `compileOnly` is absent from runtime by default; if the app truly needs a dependency at runtime, ensure the deployment environment provides it or adjust the scope.
+- `api` in `java-library` carries outgoing variant semantics; the app still resolves matching runtime dependencies via variant-aware resolution.
+- Gradle's `runtimeClasspath` can contain JARs, directories, or project outputs; blindly applying `zipTree` to every file fails on directories. The naive demo checked `file.isDirectory`, yet still lacked proper resource semantics.
 
-Để xem graph thật:
+To inspect the real graph:
 
 ```bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ./gradlew :app:dependencyInsight --dependency spi --configuration runtimeClasspath
 ```
 
-`dependencyInsight --dependency spi` chỉ là minh họa cách điều tra project/module có tên phù hợp; với lab này `:spi` là project dependency. Output reports phụ thuộc Gradle version, không có stdout cố định.
+`dependencyInsight --dependency spi` simply illustrates inspecting a matching project/module name; in this lab, `:spi` is a project dependency. Report output depends on the Gradle version and has no fixed stdout.
 
-**Cảnh giác với optional dependencies.** Một JAR đã được shade không tự cung cấp những module optional không có trong resolved runtimeClasspath; các framework tạo class bằng reflection vẫn có thể thiếu implementation lúc chạy.
+**Beware optional dependencies.** A shaded JAR does not supply optional modules absent from the resolved `runtimeClasspath`; frameworks instantiating classes by reflection can still hit missing implementations at runtime.
 
-## 21. Kiểm tra đầu ra bằng automation thay vì nhìn log thủ công
+## 21. Automating Output Verification Instead of Eyeballing Logs
 
-### 21.1. Smoke test luôn chạy từ FINAL artifact
+### 21.1. Always Smoke Test the FINAL Artifact
 
-Một pipeline tốt có thể:
+A solid pipeline can:
 
-1. `./gradlew :app:shadowJar`.
-2. Chạy `java -jar app/build/libs/app-1.0.0-all.jar` từ môi trường sạch.
-3. Khẳng định stdout chứa đúng:
+1. Run `./gradlew :app:shadowJar`.
+2. Execute `java -jar app/build/libs/app-1.0.0-all.jar` from a clean environment.
+3. Assert stdout matches:
    - `en=Hello`
    - `vi=Xin chào`
    - `providers=2`
-4. Chạy `JarServiceAudit`, khẳng định `descriptor.entries=1` và `declared.providers=2`.
-5. Kiểm tra tập dependencies/license/signature policy và SBOM.
+4. Run `JarServiceAudit` and assert `descriptor.entries=1` and `declared.providers=2`.
+5. Verify dependency/license/signature policies and the SBOM.
 
-Kiểm tra `./gradlew :app:run` **chưa đủ**: nó chạy trên nhiều JARs riêng, có thể pass ngay cả khi fat JAR đã làm mất service descriptor. Cần kiểm tra **archive sau khi package**.
+Running `./gradlew :app:run` **is insufficient**: it runs across multiple separate JARs and can pass even if the fat JAR dropped a service descriptor. You must test **the packaged archive itself**.
 
-### 21.2. Gắn QA task vào lifecycle khi có chủ đích
+### 21.2. Wiring QA Tasks into the Lifecycle Intentionally
 
-Bạn có thể tạo task `verifyShadedJar` chạy sau `shadowJar` và kiểm tra archive như một phần release gate. Cách đơn giản là dùng một JavaExec task hoặc test process nhận đường dẫn `shadowJar.archiveFile` qua Provider, rồi dùng JDK APIs để đếm descriptors/providers.
+You can create a `verifyShadedJar` task running after `shadowJar` to inspect the archive as a release gate. A simple approach uses a `JavaExec` task or test process receiving `shadowJar.archiveFile` via a `Provider`, using JDK APIs to count descriptors and providers.
 
-Trong production, không nên truy cập `shadowJar.archiveFile.get().asFile` ở configuration phase khi không cần. Hãy dùng Provider để nối output của task producer vào input của consumer task, vừa giữ lazy configuration vừa bảo toàn task dependency.
+In production, avoid calling `shadowJar.archiveFile.get().asFile` unnecessarily during the configuration phase. Use `Provider` to wire the producer task's output to the consumer task's input, preserving lazy configuration and task dependencies.
 
-**Không tự nối mọi smoke test tốn kém vào `build` nếu team cần vòng phát triển nhanh**; có thể nối vào `check`/`releaseCheck` theo policy hoặc một CI stage riêng. Điều quan trọng là build phát hành final artifact **bắt buộc** đi qua artifact-level tests trước deploy.
+**Do not wire expensive smoke tests into `build` if the team needs fast local iteration**; wire them into `check`/`releaseCheck` per policy or run them in a dedicated CI stage. What matters is that release builds **must** pass artifact-level checks before deployment.
 
-### 21.3. Không dựa vào unzip tool cụ thể của hệ điều hành
+### 21.3. Do Not Rely on an OS-Specific `unzip` Tool
 
-Một số tài liệu dùng:
+Some guides use:
 
 ```bash
 unzip -p app/build/libs/app-1.0.0-all.jar META-INF/services/demo.spi.Greeting
 ```
 
-Lệnh này hữu ích trên Unix khi có `unzip`, nhưng trên Windows tối giản có thể không có. Bài lab cung cấp `JarServiceAudit.java` dùng **JDK chuẩn**, chạy cross-platform khi có JDK 17+, tránh phụ thuộc `unzip` trong QA bắt buộc.
+This works on Unix when `unzip` is installed, yet minimal Windows environments may lack it. This lab provides `JarServiceAudit.java` using the **standard JDK**, running cross-platform wherever JDK 17+ is installed without depending on `unzip` in mandatory QA checks.
 
-## 22. Các lỗi phổ biến và cách đọc đúng nguyên nhân
+## 22. Common Errors and Identifying Root Causes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng khắc phục |
+| Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `ServiceLoader` chỉ thấy 1 provider sau shading | Một descriptor bị `EXCLUDE` hoặc merge transformer không nhận đủ inputs. | Cho `META-INF/services/**` đi qua transformer bằng `INCLUDE`, gọi `mergeServiceFiles()`, audit output. |
-| Build pass nhưng `ServiceConfigurationError: Provider ... not found` | Descriptor còn tên nhưng class provider đã bị loại/minimize/relocate sai. | So sánh class entries, disable minimize để thử, kiểm tra relocation mapping. |
-| JAR có hai entries cùng tên descriptor | Global `INCLUDE` nhưng thiếu merge transformer. | Dùng `mergeServiceFiles()` và audit `descriptor.entries=1`. |
-| `DuplicateFileCopyingException` | `FAIL` không cho phép duplicate path. | Chỉ cho phép/merge các loại resource hợp lệ; giữ FAIL cho collisions không mong muốn. |
-| `META-INF/services` đã gộp nhưng Spring config mất | `mergeServiceFiles` không xử lý mọi metadata frameworks. | Dùng transformer/chính sách riêng cho Spring resources theo version. |
-| Log4j 2 không tìm plugin sau shading | `Log4j2Plugins.dat` bị mất/ghi đè. | Dùng Log4j plugin-cache transformer tương thích. |
-| Groovy extension module không chạy | Descriptor `ExtensionModule` dùng format khác SPI thông thường. | Dùng Groovy extension module transformer. |
-| `SecurityException` khi mở JAR | Signed metadata nguồn không còn khớp sau repack. | Audit signatures, loại metadata không hợp lệ theo policy và re-sign final archive nếu cần. |
-| `no main manifest attribute` | Fat JAR thiếu `Main-Class`. | Cấu hình manifest của task JAR thực sự được chạy. |
-| `ClassNotFoundException` sau shading | Dependency không có trong runtimeClasspath, relocate/duplicate policy loại class, hoặc classloader khác. | Kiểm tra graph và `jar tf`, test final artifact. |
-| `NoClassDefFoundError` chỉ khi chạy fat JAR | Optional/runtime dependency thiếu hoặc metadata bị mất. | Xem runtime dependencies và stacktrace, không dựa vào compile success. |
-| `UnsupportedClassVersionError` | Build/run với JVM quá cũ so với classfile. | Chọn JDK/toolchain target phù hợp, chạy Java 17+ cho demo. |
-| Một file `reference.conf` bị mất | Global EXCLUDE chọn bản đầu tiên. | Chọn config merge strategy hiểu định dạng. |
-| `ZipException: duplicate entry` ở tool ngoài | Archive chứa duplicate entries do `INCLUDE` không transform. | Loại duplicates ngoài ý muốn, merge resource tương ứng. |
-| Fat JAR quá lớn | RuntimeClasspath kéo theo nhiều artifacts, resources, transitive dependencies. | Audit dependency graph/size, loại không cần thiết một cách có căn cứ; cân nhắc thin distribution. |
-| Không bật được ZIP64 hoặc tool khác không đọc | Giới hạn ZIP/ZIP64 compatibility. | Bật `isZip64` khi thực sự cần và test readers/deployment tools. |
-| `java -jar` chạy nhưng ServiceLoader có 0 providers | Descriptor không đóng gói, tên file/service type sai hoặc provider load error. | Kiểm tra `src/main/resources`, descriptor paths, JAR entries và stderr. |
-| `:app:run` đúng nhưng `java -jar all.jar` sai | Thin runtime classpath giữ hai descriptors riêng; shading mất metadata. | Đưa artifact-level smoke test vào release pipeline. |
-| Shadow plugin không tải được | Thiếu Plugin Portal/mirror, Gradle/JDK không đủ version. | Kiểm tra `pluginManagement.repositories`, Wrapper và Shadow compatibility. |
-| Spring Boot bootJar bị xung đột với shadowJar | Hai cơ chế packaging/launcher khác nhau. | Chọn workflow được framework hỗ trợ; không gộp plugins bừa bãi. |
+| `ServiceLoader` sees only 1 provider after shading | One descriptor was `EXCLUDE`d or merge transformer lacked all inputs. | Pass `META-INF/services/**` via `INCLUDE`, call `mergeServiceFiles()`, audit output. |
+| Build passes, yet `ServiceConfigurationError: Provider ... not found` | Descriptor lists the name, yet provider class was stripped/minimized/relocated wrongly. | Check class entries, try disabling minimize, verify relocation mapping. |
+| JAR has two entries with the same descriptor name | Global `INCLUDE` without a merge transformer. | Call `mergeServiceFiles()` and audit `descriptor.entries=1`. |
+| `DuplicateFileCopyingException` | `FAIL` forbids duplicate paths. | Allow/merge only valid resource types; keep `FAIL` for unintended collisions. |
+| `META-INF/services` merged, yet Spring configs missing | `mergeServiceFiles` does not process all framework metadata. | Use version-appropriate transformers/policies for Spring resources. |
+| Log4j 2 fails to find plugins after shading | `Log4j2Plugins.dat` lost or overwritten. | Use a compatible Log4j plugin-cache transformer. |
+| Groovy extension module does not run | `ExtensionModule` descriptor uses a non-SPI format. | Use a Groovy extension module transformer. |
+| `SecurityException` when opening JAR | Original signed metadata no longer matches after repacking. | Audit signatures, exclude stale metadata per policy, re-sign final archive if required. |
+| `no main manifest attribute` | Fat JAR lacks `Main-Class`. | Configure the manifest on the JAR task actually being executed. |
+| `ClassNotFoundException` after shading | Dependency missing from `runtimeClasspath`, stripped by relocate/duplicate policy, or wrong classloader. | Inspect graph and `jar tf`; test final artifact. |
+| `NoClassDefFoundError` only in fat JAR | Optional/runtime dependency missing or metadata dropped. | Inspect runtime dependencies and stack trace rather than relying on compile success. |
+| `UnsupportedClassVersionError` | Building/running on a JVM older than the classfile target. | Align JDK/toolchain target; run Java 17+ for the demo. |
+| One `reference.conf` missing | Global `EXCLUDE` kept only the first copy. | Use a format-aware config merge strategy. |
+| `ZipException: duplicate entry` in external tool | Archive has duplicate entries from untransformed `INCLUDE`. | Remove unintended duplicates and merge appropriate resources. |
+| Fat JAR is huge | `runtimeClasspath` pulls in excess artifacts, resources, transitive deps. | Audit dependency graph/size, prune reasonably; consider thin distribution. |
+| Cannot enable ZIP64 or external tool fails to read | ZIP/ZIP64 compatibility limit. | Enable `isZip64` only when needed and test readers/deployment tools. |
+| `java -jar` runs yet `ServiceLoader` finds 0 providers | Descriptor unpackaged, wrong filename/service type, or provider load failure. | Check `src/main/resources`, descriptor paths, JAR entries, and stderr. |
+| `:app:run` works yet `java -jar all.jar` fails | Thin runtime classpath keeps two separate descriptors; shading lost metadata. | Add artifact-level smoke tests to the release pipeline. |
+| Shadow plugin fails to download | Missing Plugin Portal/mirror or incompatible Gradle/JDK version. | Check `pluginManagement.repositories`, Wrapper, and Shadow compatibility. |
+| Spring Boot `bootJar` conflicts with `shadowJar` | Two different packaging/launcher mechanisms. | Use the framework-supported workflow; do not mix plugins arbitrarily. |
 
-## 23. Checklist trước khi phát hành fat JAR
+## 23. Checklist Before Releasing a Fat JAR
 
-1. **Phạm vi đầu vào:** `runtimeClasspath` chứa chính xác dependencies nào, có lẫn test/optional/untrusted không?
-2. **SPI:** các service descriptors trùng đã gộp thành **một resource trên mỗi service type** chưa? Có còn đủ provider lines không?
-3. **Classes:** các lớp provider còn trong final archive không, package names và constructor đúng không?
-4. **Resources khác:** Spring, Log4j, Groovy, native-image, XML/properties/JSON có transformer/duplicate policy đúng semantics không?
-5. **Manifest:** `Main-Class` và các attributes bắt buộc có đúng trong final JAR không?
-6. **Chữ ký:** các signed dependency entries có bị repack mà giữ signature invalid không? Có release signing/provenance phù hợp không?
-7. **License:** các license/NOTICE của dependencies có được bảo toàn và tổng hợp đúng policy pháp lý không?
-8. **JPMS/multi-release:** module descriptors, versioned paths và `Multi-Release` metadata được xử lý có chủ đích chưa?
-9. **Relocation/minimize:** các names trong descriptors và classes có tương ứng không? Có classes chỉ được gọi qua reflection bị loại không?
-10. **Reproducibility:** dependency versions, Wrapper/Shadow plugin version, manifest dynamic fields, timestamps và file order có được kiểm soát không?
-11. **Kích thước/ZIP64:** JAR có cần Zip64 không, runtime/tools có hỗ trợ và có chấp nhận kích thước deploy không?
-12. **Smoke/integration test:** đã chạy **java -jar final artifact** trên Java runtime mục tiêu, không chỉ chạy `:app:run`?
-13. **CI gate:** failure của artifact-level test có ngăn publish/deploy không?
-14. **SBOM/vulnerability scanning:** nguồn dependencies đã được ghi nhận dù chúng bị shade/relocate?
-15. **Plan B:** khi fat JAR phá behavior hoặc vượt yêu cầu compliance, đã cân nhắc `installDist`/`distZip` hoặc image/container giữ dependencies riêng chưa?
+1. **Input scope:** What exact dependencies are in `runtimeClasspath`—are any test/optional/untrusted items mixed in?
+2. **SPI:** Have duplicate service descriptors been merged into **one resource per service type**? Are all provider lines intact?
+3. **Classes:** Are all provider classes present in the final archive with valid package names and constructors?
+4. **Other resources:** Do Spring, Log4j, Groovy, native-image, XML/properties/JSON files have semantically valid transformers/duplicate policies?
+5. **Manifest:** Are `Main-Class` and required attributes accurate in the final JAR?
+6. **Signatures:** Were signed dependency entries repacked with stale invalid signatures? Are release signing and provenance handled properly?
+7. **Licenses:** Are dependency `LICENSE`/`NOTICE` files preserved and aggregated per legal policy?
+8. **JPMS/multi-release:** Are module descriptors, versioned paths, and `Multi-Release` metadata handled intentionally?
+9. **Relocation/minimization:** Do descriptor names match relocated class names? Were any reflection-only classes stripped?
+10. **Reproducibility:** Are dependency versions, Wrapper/Shadow plugin versions, dynamic manifest fields, timestamps, and file order controlled?
+11. **Size/ZIP64:** Does the JAR require Zip64, do runtime/tools support it, and is deployment size acceptable?
+12. **Smoke/integration tests:** Have you run **`java -jar` on the final artifact** on the target Java runtime, not just `:app:run`?
+13. **CI gate:** Does an artifact-level test failure block publishing/deployment?
+14. **SBOM/vulnerability scanning:** Are source dependencies tracked even if shaded or relocated?
+15. **Plan B:** When a fat JAR breaks runtime behavior or compliance, have you considered `installDist`/`distZip` or an image/container keeping dependencies separate?
 
-## 24. Bảng quyết định: chọn chiến lược nào?
+## 24. Decision Table: Which Strategy Should You Pick?
 
-| Câu hỏi | Cách làm |
+| Question | Approach |
 | --- | --- |
-| Hai thư viện có `META-INF/services/demo.spi.Greeting` cùng tên? | Cho cả hai inputs tới `ServiceFileTransformer` bằng `mergeServiceFiles` và duplicate policy phù hợp. |
-| `mergeServiceFiles` nhưng vẫn mất provider? | Kiểm tra `duplicatesStrategy=EXCLUDE` có loại file trước transformer không. |
-| Muốn chỉ service descriptors được phép trùng? | Global `EXCLUDE`, riêng `filesMatching("META-INF/services/**")` dùng `INCLUDE`; xem ảnh hưởng cache. |
-| Muốn xử lý nhiều resource transformers? | Global `INCLUDE`/`WARN`, transformer phù hợp từng format, duplicate policy riêng cho phần còn lại. |
-| Hai file `config.properties` khác giá trị? | Không tự merge theo tên file; quyết định precedence/key policy hoặc FAIL. |
-| Metadata Log4j2 là binary cache? | Dùng transformer dành riêng; không concat. |
-| JAR đã ký hoặc có `module-info.class`? | Audit signature/JPMS và cân nhắc giữ dependencies riêng. |
-| Chỉ cần app chạy với dependencies, không bắt buộc một JAR? | Dùng Java Application distribution (thin JAR + lib/ + start scripts). |
-| Muốn biết SPI còn đủ providers? | `java -jar` và `JarServiceAudit` trên **final JAR**. |
-| Muốn so sánh trước/sau khi gộp? | Chạy `:app:run`, `:app:naiveFatJar`, `:app:shadowJar` rồi đối chiếu `providers`. |
-| Muốn giảm kích thước bằng minimize? | Test reflection/ServiceLoader và dependencies trước khi loại classes. |
-| Build reproducible? | Pin dependencies/versions, ổn định resource ordering và ZIP timestamps, kiểm tra bytewise artifact. |
-| Vượt giới hạn ZIP thường? | Cân nhắc `isZip64=true` và compatibility; không coi đây là cách chữa mất resource. |
+| Two libraries share `META-INF/services/demo.spi.Greeting`? | Feed both inputs to `ServiceFileTransformer` via `mergeServiceFiles` and a proper duplicate policy. |
+| `mergeServiceFiles` is set, yet a provider is still missing? | Check whether `duplicatesStrategy=EXCLUDE` dropped the file before the transformer ran. |
+| Want only service descriptors allowed to duplicate? | Global `EXCLUDE`, with `filesMatching("META-INF/services/**")` using `INCLUDE`; note cache impact. |
+| Need multiple resource transformers? | Global `INCLUDE`/`WARN`, appropriate transformer per format, explicit duplicate policy for everything else. |
+| Two `config.properties` files have conflicting values? | Never merge blindly by filename; define precedence/key policy or `FAIL`. |
+| Log4j2 metadata is a binary cache? | Use its dedicated transformer; never concatenate. |
+| JAR is signed or has `module-info.class`? | Audit signatures/JPMS and consider keeping dependencies separate. |
+| Just need the app to run with dependencies, no single-JAR mandate? | Use a Java Application distribution (thin JAR + `lib/` + start scripts). |
+| Want to verify SPI still has all providers? | Run `java -jar` and `JarServiceAudit` on the **final JAR**. |
+| Want to compare before and after merging? | Run `:app:run`, `:app:naiveFatJar`, and `:app:shadowJar` and compare `providers`. |
+| Want to shrink size with `minimize`? | Test reflection/`ServiceLoader` and dependencies before stripping classes. |
+| Need reproducible builds? | Pin dependencies/versions, stabilize resource order and ZIP timestamps, verify bytewise artifacts. |
+| Exceeding standard ZIP limits? | Consider `isZip64=true` and compatibility; do not treat it as a fix for missing resources. |
 
-**Kết luận:** Một fat JAR không đơn giản là phép hợp ZIP. **Service descriptors có semantics danh sách provider registrations**, nên những resource cùng `META-INF/services/<service>` phải được **merge hợp lệ** để `ServiceLoader` tìm đủ implementations. Với Shadow, việc đặt `mergeServiceFiles()` phải đi kèm `DuplicatesStrategy` phù hợp vì **EXCLUDE có thể chặn duplicate resources trước transformer**. Những resource khác — signatures, Spring/Log4j metadata, manifest, multi-release và module descriptors — cần chính sách riêng; không có một “global duplicate switch” chữa tất cả. Hãy luôn kiểm tra **JAR đã đóng gói cuối cùng** bằng cả archive inspection lẫn runtime smoke test, và chọn thin distribution nếu yêu cầu kỹ thuật/pháp lý khiến shading quá rủi ro.
+**Conclusion:** A fat JAR is not a simple ZIP union. **Service descriptors carry provider-registration list semantics**, so resources sharing `META-INF/services/<service>` must be **merged validly** for `ServiceLoader` to find all implementations. With Shadow, calling `mergeServiceFiles()` must be paired with an appropriate `DuplicatesStrategy`, because **`EXCLUDE` can filter out duplicate resources before the transformer sees them**. Other resources—signatures, Spring/Log4j metadata, manifests, multi-release entries, and module descriptors—require dedicated policies; no single "global duplicate switch" fixes everything. Always verify the **final packaged JAR** via both archive inspection and runtime smoke tests, and choose a thin distribution whenever technical or legal constraints make shading too risky.
 
-### Tài liệu chính thức và tham khảo
+### Official Documentation and References
 
-- [GradleUp Shadow — Controlling JAR Content Merging](https://gradleup.com/shadow/configuration/merging/): `mergeServiceFiles`, default duplicates strategy, transformer ordering, `filesMatching`/`filesNotMatching` và các transformer đặc biệt.
-- [GradleUp Shadow — Getting Started](https://gradleup.com/shadow/): fat JAR, plugin ID và overview.
-- [GradleUp Shadow — Change Log](https://gradleup.com/shadow/changes/): hành vi duplicate handling và compatibility theo release.
-- [Gradle Plugin Portal — com.gradleup.shadow](https://plugins.gradle.org/plugin/com.gradleup.shadow): plugin ID và version phát hành.
+- [GradleUp Shadow — Controlling JAR Content Merging](https://gradleup.com/shadow/configuration/merging/): `mergeServiceFiles`, default duplicates strategy, transformer ordering, `filesMatching`/`filesNotMatching`, and specialized transformers.
+- [GradleUp Shadow — Getting Started](https://gradleup.com/shadow/): fat JAR, plugin ID, and overview.
+- [GradleUp Shadow — Change Log](https://gradleup.com/shadow/changes/): duplicate handling behavior and compatibility across releases.
+- [Gradle Plugin Portal — com.gradleup.shadow](https://plugins.gradle.org/plugin/com.gradleup.shadow): plugin ID and released versions.
 - [Gradle — Jar Task DSL](https://docs.gradle.org/current/dsl/org.gradle.jvm.tasks.Jar.html): `duplicatesStrategy`, `zip64`, timestamps, reproducible file order, manifest.
 - [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `installDist`, `distZip`, thin distribution.
-- [Gradle — Working With Files / Copying](https://docs.gradle.org/current/userguide/working_with_files.html): CopySpec, `DuplicatesStrategy` và JAR content.
-- [Java SE 17 — ServiceLoader API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ServiceLoader.html): provider configuration files, discovery và module behavior.
-- [Java SE 17 — JarFile API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/jar/JarFile.html): inspect JAR entries, manifest, ZIP resources.
+- [Gradle — Working With Files / Copying](https://docs.gradle.org/current/userguide/working_with_files.html): `CopySpec`, `DuplicatesStrategy`, and JAR content.
+- [Java SE 17 — ServiceLoader API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ServiceLoader.html): provider configuration files, discovery, and module behavior.
+- [Java SE 17 — JarFile API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/jar/JarFile.html): inspecting JAR entries, manifest, and ZIP resources.

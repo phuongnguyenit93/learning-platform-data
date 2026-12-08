@@ -1,18 +1,18 @@
-# Đăng ký muộn và nguy cơ bỏ lỡ phần tử
+# Late Subscription and the Risk of Missing Elements
 
-Trong Reactive Programming, thời điểm một subscriber đăng ký có thể quyết định những dữ liệu mà nó quan sát được. Với một cold publisher, mỗi subscription thường khởi chạy một lần tạo dữ liệu riêng, vì vậy subscriber đến sau vẫn có thể nhận luồng từ đầu. Với một hot publisher đang phát dữ liệu dùng chung, subscriber đăng ký muộn thường chỉ nhận những phần tử được phát sau thời điểm nó tham gia. Các phần tử đã đi qua trước đó không tự động được phát lại.
+In Reactive Programming, the moment a subscriber subscribes can determine which data it observes. With a cold publisher, each subscription usually starts an independent data-generation run, so a later subscriber can still receive the stream from the beginning. With a hot publisher emitting shared data, a late-subscribing subscriber typically receives only elements emitted after the moment it joins. Elements that passed earlier are not automatically replayed.
 
-Đây là khác biệt quan trọng khi xây hệ thống sự kiện. Một màn hình giám sát có thể chỉ cần trạng thái mới nhất, trong khi bộ xử lý thanh toán hoặc lịch sử đơn hàng có thể cần nhận đủ mọi sự kiện. Chọn sai semantics có thể khiến consumer bỏ lỡ sự kiện khởi tạo, thiếu dữ liệu để dựng trạng thái hoặc xử lý một chuỗi sự kiện không đầy đủ. Reactor cung cấp các lựa chọn multicast, replay và cache để điều khiển hành vi của subscriber đến muộn, nhưng mỗi lựa chọn có giới hạn về bộ nhớ, thời gian lưu và độ bền dữ liệu.
+This is a critical distinction when building event-driven systems. A monitoring screen might need only the latest state, whereas a payment processor or order history service might need to receive every single event. Choosing the wrong semantics can cause a consumer to miss initialization events, lack data to reconstruct state, or process an incomplete event sequence. Reactor offers multicast, replay, and cache options to control late-subscriber behavior, though each comes with limits on memory, retention duration, and data durability.
 
-## 1. Điều gì xảy ra khi subscriber đăng ký muộn?
+## 1. What Happens When a Subscriber Subscribes Late?
 
-Giả sử một nguồn đang phát các sự kiện theo thứ tự `A`, `B`, `C`, `D`. Subscriber thứ nhất đã đăng ký trước khi nguồn phát. Subscriber thứ hai chỉ đăng ký sau khi `C` đã được phát.
+Suppose a source is emitting events in order: `A`, `B`, `C`, `D`. The first subscriber subscribed before the source started emitting. The second subscriber subscribes only after `C` has already been emitted.
 
 ```mermaid
 sequenceDiagram
     participant P as Hot Publisher
     participant S1 as Subscriber 1
-    participant S2 as Subscriber 2 (đến muộn)
+    participant S2 as Subscriber 2 (late)
     S1->>P: subscribe
     P->>S1: onNext(A)
     P->>S1: onNext(B)
@@ -22,15 +22,15 @@ sequenceDiagram
     P->>S2: onNext(D)
 ```
 
-Trong mô hình multicast không replay, subscriber 1 nhận `A`, `B`, `C`, `D`; subscriber 2 chỉ nhận `D`. Việc đăng ký thành công không có nghĩa là publisher sẽ phát lại lịch sử. Subscriber đến muộn nhận các tín hiệu kể từ thời điểm nó tham gia, cùng với terminal signal nếu nguồn đã kết thúc.
+In a multicast model without replay, subscriber 1 receives `A`, `B`, `C`, `D`; subscriber 2 receives only `D`. A successful subscription does not mean the publisher will replay history. A late subscriber receives signals from the moment it joins, along with a terminal signal if the source has finished.
 
-Nếu publisher đã phát `onComplete` trước khi subscriber đăng ký, subscriber mới thường chỉ nhận `onSubscribe` rồi `onComplete`, không nhận lại các phần tử cũ. Nếu nguồn đã kết thúc bằng lỗi, subscriber đến muộn có thể nhận tín hiệu lỗi đã lưu hoặc hành vi phụ thuộc loại publisher/replay được cấu hình. Cần kiểm tra semantics cụ thể của nguồn thay vì suy ra chỉ từ tên `hot`.
+If the publisher already emitted `onComplete` before the subscriber subscribed, the new subscriber typically receives only `onSubscribe` followed by `onComplete`, without receiving earlier elements. If the source terminated with an error, a late subscriber may receive the stored error signal or behavior depending on the configured publisher/replay type. Check the specific semantics of the source rather than inferring purely from the label `hot`.
 
-## 2. Cold publisher: subscription mới thường bắt đầu một lần thực thi mới
+## 2. Cold Publisher: A New Subscription Usually Starts a New Execution
 
-Cold publisher tạo dữ liệu theo từng subscriber. Khi subscriber mới đăng ký, publisher thường khởi động lại nguồn từ đầu. Đây là hành vi phù hợp với một phép tính hoặc một thao tác có thể thực hiện riêng cho từng người tiêu thụ.
+A cold publisher produces data per subscriber. When a new subscriber subscribes, the publisher usually restarts the source from the beginning. This behavior fits a computation or operation that can be performed independently for each consumer.
 
-Ví dụ với một collection:
+Example with a collection:
 
 ```java
 Flux<String> products = Flux.fromIterable(List.of("book", "pen", "lamp"));
@@ -39,9 +39,9 @@ products.subscribe(product -> System.out.println("A: " + product));
 products.subscribe(product -> System.out.println("B: " + product));
 ```
 
-Cả hai subscriber đều nhận `book`, `pen`, `lamp`. Subscriber B không cần đăng ký đúng lúc A đăng ký vì mỗi subscription duyệt lại collection.
+Both subscribers receive `book`, `pen`, `lamp`. Subscriber B does not need to subscribe at the same time as A because each subscription re-iterates the collection.
 
-Một lời gọi HTTP reactive cũng thường được thực hiện lại cho mỗi subscription:
+A reactive HTTP call also typically re-executes for each subscription:
 
 ```java
 Mono<Customer> customer = webClient.get()
@@ -53,17 +53,17 @@ customer.subscribe(this::showCustomer);
 customer.subscribe(this::writeAuditEntry);
 ```
 
-Trong ví dụ, hai subscription thường tạo hai lần request độc lập. Chúng có thể nhận dữ liệu khác nhau nếu trạng thái trên server thay đổi giữa hai lần gọi. Vì vậy, cold không đồng nghĩa với “phát lại cùng một bản ghi lịch sử”; nó thường có nghĩa là nguồn được thực thi lại. Với truy vấn cơ sở dữ liệu, lần đăng ký thứ hai có thể thấy trạng thái mới hơn lần đầu.
+In this example, two subscriptions normally trigger two independent requests. They may receive different data if server state changes between calls. Thus, cold is not synonymous with "replaying the exact same historical record"; it usually means the source is re-executed. With a database query, the second subscription may see newer state than the first.
 
-Cold publisher hữu ích khi mỗi consumer cần một lần thực thi riêng, chẳng hạn đọc file, truy vấn dữ liệu hoặc tính toán. Nó cũng có thể gây chi phí không mong muốn nếu nhiều subscriber vô tình kích hoạt cùng một request đắt tiền hoặc side effect. Hãy xác định rõ số lần subscription và liệu nguồn có an toàn khi chạy lại hay không.
+Cold publishers are useful when each consumer needs its own execution, such as reading a file, querying data, or computing values. They can also cause unwanted cost if multiple subscribers accidentally trigger the same expensive request or side effect. Be clear about the number of subscriptions and whether the source is safe to run repeatedly.
 
-## 3. Hot publisher: subscriber mới tham gia vào luồng đang diễn ra
+## 3. Hot Publisher: A New Subscriber Joins an Ongoing Stream
 
-Hot publisher chia sẻ một nguồn phát chung. Nguồn có thể hoạt động độc lập với subscriber cụ thể; khi một subscriber đăng ký sau khi luồng đã bắt đầu, nó thường không nhận lại các phần tử đã phát.
+A hot publisher shares a single common emitter. The source can operate independently of specific subscribers; when a subscriber subscribes after the stream has started, it typically does not receive previously emitted elements.
 
-Trong Reactor, có thể tạo nguồn hot dùng chung bằng `Sinks.Many` hoặc chuyển một nguồn thành luồng chia sẻ bằng `publish`, `share` hay `replay`. Các toán tử này có semantics khác nhau, vì vậy cần chọn đúng chính sách lịch sử.
+In Reactor, you can build a shared hot source using `Sinks.Many` or convert a source into a shared stream using `publish`, `share`, or `replay`. These operators have different semantics, so choose the right history policy.
 
-Ví dụ multicast sink:
+Multicast sink example:
 
 ```java
 Sinks.Many<String> sink = Sinks.many()
@@ -87,13 +87,13 @@ first.dispose();
 late.dispose();
 ```
 
-Subscriber 1 nhận cả ba sự kiện. Subscriber 2 tham gia sau `PaymentReceived`, nên chỉ nhận `OrderPacked`. `multicast()` phân phối tín hiệu cho các subscriber hiện tại; nó không giữ lịch sử để phát lại cho subscriber đến muộn. `onBackpressureBuffer()` xử lý chênh lệch demand của các subscriber đang tham gia theo chính sách buffer của sink; nó không biến multicast thành replay history.
+Subscriber 1 receives all three events. Subscriber 2 joins after `PaymentReceived`, so it receives only `OrderPacked`. `multicast()` distributes signals to active subscribers; it does not keep history to replay for late subscribers. `onBackpressureBuffer()` handles demand differences among participating subscribers according to the sink's buffering policy; it does not turn multicast into replay history.
 
-`tryEmitNext` trả về kết quả phát. Ví dụ dùng `orThrow()` để làm rõ rằng lỗi phát sẽ được ném ra trong đoạn minh họa. Trong ứng dụng thật, nên xử lý `EmitResult` theo nguyên nhân như sink đã kết thúc, không còn subscriber phù hợp hoặc cạnh tranh phát đồng thời; không nên bỏ qua kết quả phát nếu việc mất sự kiện có ý nghĩa nghiệp vụ.
+`tryEmitNext` returns an emission result. The example uses `orThrow()` to make clear that emission failures throw an exception in the demonstration. In production applications, handle `EmitResult` according to causes such as a terminated sink, no remaining eligible subscribers, or concurrent emission contention; do not ignore emission results if losing an event has business impact.
 
-## 4. Chuyển nguồn thành luồng chia sẻ bằng publish và share
+## 4. Turning a Source into a Shared Stream with `publish` and `share`
 
-Một nguồn cold có thể được chia sẻ để nhiều subscriber quan sát cùng một lần thực thi. `publish()` tạo `ConnectableFlux`, cho phép kiểm soát thời điểm bắt đầu kết nối với nguồn. Subscriber có thể đăng ký trước, sau đó caller gọi `connect()` để khởi động upstream.
+A cold source can be shared so multiple subscribers observe the same execution. `publish()` creates a `ConnectableFlux`, allowing control over when connection to the source begins. Subscribers can subscribe beforehand, and then the caller invokes `connect()` to start upstream.
 
 ```java
 ConnectableFlux<Long> sharedTicks = Flux.interval(Duration.ofMillis(500))
@@ -104,25 +104,25 @@ Disposable first = sharedTicks.subscribe(value ->
 
 Disposable connection = sharedTicks.connect();
 
-// Đăng ký sau khi luồng đã bắt đầu.
+// Subscribe after the stream has started.
 Disposable late = sharedTicks.subscribe(value ->
     System.out.println("B: " + value));
 
-// Khi không còn cần nguồn dùng chung:
+// When the shared source is no longer needed:
 late.dispose();
 first.dispose();
 connection.dispose();
 ```
 
-Nguồn interval được kết nối một lần và phát các tick cho những subscriber hiện tại. Subscriber B đến sau nên không nhận lại những tick đã phát trước lúc đăng ký. Việc đăng ký subscriber trước `connect()` giúp subscriber đầu tiên sẵn sàng khi nguồn bắt đầu. Nếu gọi `connect()` trước và nguồn phát ngay, dữ liệu ban đầu có thể không có consumer nào quan sát.
+The interval source is connected once and emits ticks to current subscribers. Subscriber B arrives late and therefore does not receive ticks emitted before it subscribed. Subscribing initial subscribers before `connect()` ensures the first subscriber is ready when the source starts. Calling `connect()` first on a source that emits immediately can cause initial data to go unobserved by any consumer.
 
-`autoConnect(n)` có thể tự kết nối khi đủ số subscriber đăng ký; `refCount(n)` quản lý kết nối dựa trên số subscriber đang hoạt động và có thể ngắt upstream khi số lượng giảm dưới ngưỡng. `share()` thường được dùng để chia sẻ một nguồn theo semantics ref-count. Các subscriber đến khi nguồn đang chạy chỉ nhận phần tử từ thời điểm họ tham gia; khi kết nối bị ngắt và được tạo lại, hành vi nguồn có thể bắt đầu một chu kỳ mới. Cần hiểu rõ chính sách connect/disconnect trước khi dựa vào nó cho dữ liệu nghiệp vụ.
+`autoConnect(n)` automatically connects once enough subscribers subscribe; `refCount(n)` manages the connection based on the number of active subscribers and can disconnect upstream when the count drops below the threshold. `share()` is commonly used to share a source with ref-count semantics. Subscribers arriving while the source is running receive only elements from the moment they join; when the connection drops and is recreated, the source may begin a new cycle. Understand the connect/disconnect policy thoroughly before relying on it for business data.
 
-Chia sẻ một lần thực thi giúp tránh gọi lại nguồn cho mỗi subscriber, nhưng cũng làm cho các subscriber phụ thuộc vào cùng một luồng thời gian. Nếu một consumer đến muộn cần lịch sử, `publish` hoặc `share` đơn thuần không đáp ứng yêu cầu đó.
+Sharing a single execution avoids calling the source again for each subscriber, but it also ties subscribers to the same timeline. If a late consumer needs history, plain `publish` or `share` does not meet that requirement.
 
-## 5. Replay: giữ một phần lịch sử cho subscriber đến muộn
+## 5. Replay: Keeping Partial History for Late Subscribers
 
-Replay publisher lưu lại một phần dữ liệu đã phát để subscriber mới có thể nhận lại. Reactor cung cấp replay sink với các chính sách lưu giữ khác nhau. Ví dụ dưới đây giữ hai phần tử gần nhất:
+A replay publisher stores a portion of emitted data so new subscribers can receive it again. Reactor provides replay sinks with different retention policies. The example below retains the two most recent elements:
 
 ```java
 Sinks.Many<String> replaySink = Sinks.many()
@@ -139,40 +139,40 @@ replayedEvents.subscribe(value ->
     System.out.println("Late subscriber: " + value));
 ```
 
-Subscriber đăng ký sau ba lần phát sẽ nhận hai phần tử gần nhất: `PaymentReceived` và `OrderPacked`. Phần tử cũ hơn đã bị loại khỏi vùng replay do giới hạn là hai phần tử.
+A subscriber subscribing after three emissions receives the two most recent elements: `PaymentReceived` and `OrderPacked`. The older element was evicted from the replay buffer due to the limit of two elements.
 
-Một số chiến lược replay thường dùng:
+Commonly used replay strategies:
 
-| Chiến lược | Subscriber đến muộn nhận gì? | Khi phù hợp |
+| Strategy | What Late Subscribers Receive | When Appropriate |
 | --- | --- | --- |
-| `replay().all()` | Toàn bộ phần tử đã được lưu | Lịch sử nhỏ, hữu hạn và có giới hạn vòng đời rõ ràng |
-| `replay().limit(n)` | Tối đa `n` phần tử gần nhất | Cần một cửa sổ lịch sử theo số lượng |
-| `replay().limit(Duration)` | Phần tử nằm trong cửa sổ thời gian | Dữ liệu gần đây có thời hạn hữu ích |
-| `replay().latest()` | Giá trị mới nhất | Consumer cần trạng thái hiện tại hơn là toàn bộ chuỗi thay đổi |
+| `replay().all()` | All stored elements | Small, finite history with a clear lifecycle boundary |
+| `replay().limit(n)` | Up to the `n` most recent elements | Need a count-based history window |
+| `replay().limit(Duration)` | Elements within the time window | Recent data with a limited useful lifetime |
+| `replay().latest()` | The latest value | Consumers need current state rather than the full change sequence |
 
-Replay giải quyết việc subscriber đến muộn cần một phần lịch sử, nhưng không nên mặc định lưu tất cả. Một nguồn phát liên tục có thể tạo lượng dữ liệu không giới hạn; replay toàn bộ sẽ làm bộ nhớ tăng theo thời gian. Cần chọn giới hạn số phần tử, thời gian lưu hoặc chỉ giữ trạng thái mới nhất theo yêu cầu nghiệp vụ.
+Replay solves the need for late subscribers to receive partial history, but you should not default to retaining everything. A continuously emitting source can produce unbounded data; full replay causes memory to grow over time. Choose a count limit, retention duration, or keep only the latest state according to business requirements.
 
-Replay cũng không tự tạo độ bền dữ liệu. Dữ liệu được giữ trong bộ nhớ của process có thể mất khi ứng dụng khởi động lại hoặc gặp sự cố. Nếu cần phát lại sau restart, cần một kho lưu trữ hoặc message broker có retention và offset phù hợp.
+Replay also does not automatically create data durability. Data kept in process memory is lost when the application restarts or crashes. If replay across restarts is needed, use a storage system or message broker with appropriate retention and offsets.
 
-## 6. Phân biệt replay với buffer dành cho backpressure
+## 6. Distinguishing Replay from Backpressure Buffers
 
-Hai khái niệm thường bị nhầm là buffer để xử lý consumer chậm và replay để phục vụ subscriber đến muộn. Chúng giải quyết hai tình huống khác nhau.
+Two concepts often confused are buffers for handling slow consumers and replay for serving late subscribers. They solve different problems.
 
-**Backpressure buffer** giữ phần tử cho subscriber đã đăng ký nhưng chưa có đủ demand để nhận ngay. Mục đích là điều tiết chênh lệch tốc độ giữa producer và consumer hiện tại. **Replay buffer** giữ lịch sử đã phát để một subscriber đăng ký sau vẫn có thể nhận lại phần tử cũ.
+A **backpressure buffer** holds elements for an already-subscribed subscriber that does not yet have enough demand to receive them immediately. Its purpose is to absorb rate differences between the producer and current consumers. A **replay buffer** holds already emitted history so a subscriber subscribing later can still receive past elements.
 
-| Tiêu chí | Backpressure buffer | Replay buffer |
+| Criterion | Backpressure Buffer | Replay Buffer |
 | --- | --- | --- |
-| Đối tượng phục vụ | Subscriber hiện tại đang thiếu demand | Subscriber đến sau |
-| Mục đích | Giữ phần tử chưa được giao do consumer chậm | Phát lại phần tử đã phát trong quá khứ |
-| Thời điểm sử dụng | Trong lúc subscription đang hoạt động | Khi subscriber mới đăng ký |
-| Rủi ro | Buffer tăng nếu producer nhanh hơn consumer | Lịch sử tăng nếu retention không giới hạn |
-| Cấu hình cần xem | Capacity, overflow policy, demand | Số phần tử, thời gian lưu, replay policy |
+| Target served | Current subscribers lacking demand | Later-arriving subscribers |
+| Purpose | Hold undelivered items due to a slow consumer | Replay elements already emitted in the past |
+| When used | While a subscription is active | When a new subscriber subscribes |
+| Risk | Buffer grows if producer outpaces consumer | History grows if retention is unbounded |
+| Settings to inspect | Capacity, overflow policy, demand | Element count, retention duration, replay policy |
 
-Ví dụ `Sinks.many().multicast().onBackpressureBuffer()` có buffer cho các subscriber hiện tại theo demand. Nó không có nghĩa là mọi subscriber mới đều nhận lại các phần tử đã phát trước đó. Nếu cần cả multicast lẫn lịch sử cho subscriber mới, hãy chọn replay sink hoặc một cơ chế lưu trữ phù hợp, đồng thời đặt giới hạn rõ ràng.
+For example, `Sinks.many().multicast().onBackpressureBuffer()` buffers for current subscribers according to demand. It does not mean every new subscriber receives elements emitted previously. If you need both multicast and history for new subscribers, choose a replay sink or an appropriate storage mechanism, and set explicit limits.
 
-## 7. Cache một kết quả Mono cho nhiều subscriber
+## 7. Caching a `Mono` Result for Multiple Subscribers
 
-Với một kết quả đơn lẻ, `Mono.cache()` có thể chia sẻ và lưu tín hiệu để các subscriber tiếp theo nhận cùng kết quả đã được cache, thay vì kích hoạt lại nguồn mỗi lần. Có thể đặt TTL để giới hạn thời gian lưu:
+For a single result, `Mono.cache()` can share and store the signal so subsequent subscribers receive the cached result instead of triggering the source each time. A TTL can be set to limit retention duration:
 
 ```java
 Mono<Product> cachedProduct = productClient.findById(productId)
@@ -182,53 +182,53 @@ cachedProduct.subscribe(this::showProduct);
 cachedProduct.subscribe(this::recordView);
 ```
 
-Trong khoảng TTL, subscriber tiếp theo có thể nhận lại tín hiệu đã cache. Cần nhớ rằng cache có thể lưu cả tín hiệu rỗng hoặc lỗi theo semantics của operator; TTL và chính sách cache cần được chọn theo dữ liệu. Nếu dữ liệu thay đổi nhanh, cache lâu có thể trả kết quả cũ. Nếu kết quả phụ thuộc người dùng hoặc quyền truy cập, không chia sẻ cache giữa các ngữ cảnh có thể làm lộ dữ liệu hoặc dùng sai danh tính.
+Within the TTL window, subsequent subscribers can receive the cached signal. Keep in mind that cache can store empty signals or errors depending on the operator's semantics; TTL and caching policies must be chosen according to the data. If data changes rapidly, caching too long can return stale results. If the result depends on user or access permissions, never share a cached publisher across contexts that could leak data or use the wrong identity.
 
-Với `Flux`, cache toàn bộ luồng có thể giữ tất cả phần tử và terminal signal cho subscriber sau. Nếu nguồn lớn hoặc liên tục, cách này dễ tiêu tốn bộ nhớ không giới hạn. Thường nên dùng replay có giới hạn hoặc lưu lịch sử trong hệ thống chuyên dụng thay vì cache toàn bộ một stream vô hạn.
+With `Flux`, caching the entire stream retains all elements and the terminal signal for later subscribers. If the source is large or continuous, this easily consumes unbounded memory. Usually, bounded replay or storing history in a dedicated system is preferable to caching an infinite stream in full.
 
-## 8. Đăng ký muộn trong ứng dụng thực tế
+## 8. Late Subscription in Real-World Applications
 
-### Màn hình dashboard
+### Dashboard Screens
 
-Một dashboard có thể cần hiển thị trạng thái hiện tại của thiết bị. Nếu subscriber chỉ nhận các cập nhật mới kể từ lúc mở màn hình, nó có thể không biết trạng thái ban đầu. Có thể giải quyết bằng cách lấy snapshot hiện tại trước rồi đăng ký luồng cập nhật, hoặc dùng nguồn replay giá trị mới nhất. Nếu lấy snapshot và đăng ký stream riêng biệt, cần xử lý khoảng thời gian giữa hai thao tác để không bỏ sót thay đổi; một cách phổ biến là dùng version/sequence hoặc giao thức snapshot-plus-offset.
+A dashboard may need to show the current state of a device. If the subscriber receives only new updates from the moment the screen opens, it may not know the initial state. This can be solved by fetching the current snapshot first and then subscribing to the update stream, or by using a source that replays the latest value. If fetching a snapshot and subscribing to the stream separately, handle the gap between the two operations so changes are not missed; a common approach uses a version/sequence number or a snapshot-plus-offset protocol.
 
-### Thông báo và sự kiện nghiệp vụ
+### Business Events and Notifications
 
-Một consumer xử lý `OrderCreated`, `PaymentReceived` và `OrderShipped` cần biết đầy đủ các sự kiện liên quan. Nếu nó đăng ký muộn vào một hot stream chỉ multicast, nó có thể bỏ lỡ `OrderCreated` rồi nhận `PaymentReceived` mà không có ngữ cảnh. Điều đó có thể khiến consumer không dựng được trạng thái hợp lệ.
+A consumer processing `OrderCreated`, `PaymentReceived`, and `OrderShipped` needs complete visibility into related events. If it subscribes late to a multicast-only hot stream, it could miss `OrderCreated` and then receive `PaymentReceived` without context. That can prevent the consumer from building valid state.
 
-Nếu sự kiện phải được xử lý đầy đủ, hãy dùng nguồn lưu giữ bền vững như message broker có retention/consumer offset hoặc event store. Consumer có thể tiếp tục từ offset đã xác nhận, phát lại sự kiện chưa xử lý và xử lý trùng bằng idempotency. In-memory replay hữu ích cho lịch sử ngắn trong một process, nhưng không thay thế lưu trữ bền vững.
+If events must be processed completely, use a durable source such as a message broker with retention/consumer offsets or an event store. The consumer can resume from its committed offset, replay unprocessed events, and handle duplicates using idempotency. In-memory replay is useful for short history within a single process, but it does not replace durable storage.
 
-### Tác vụ giám sát
+### Monitoring Tasks
 
-Một màn hình giám sát thường chỉ cần giá trị mới nhất, chẳng hạn CPU hiện tại hoặc nhiệt độ mới nhất. Replay toàn bộ lịch sử có thể lãng phí bộ nhớ. Một sink replay giữ giá trị mới nhất hoặc một snapshot được cập nhật có thể phù hợp hơn. Ngược lại, hệ thống cảnh báo cần phát hiện mọi lần vượt ngưỡng thì không nên chỉ giữ latest nếu các chuyển trạng thái trung gian mang ý nghĩa.
+A monitoring screen often needs only the latest value, such as current CPU usage or latest temperature. Replaying full history can waste memory. A replay sink retaining the latest value or an updated snapshot may be more suitable. Conversely, an alerting system that must detect every threshold breach should not keep only the latest value if intermediate state transitions matter.
 
-## 9. Các rủi ro khi xử lý subscriber đến muộn
+## 9. Risks When Handling Late Subscribers
 
-### Bỏ lỡ sự kiện khởi tạo
+### Missing Initialization Events
 
-Consumer có thể nhận một sự kiện cập nhật nhưng chưa nhận sự kiện tạo đối tượng. Trước khi xử lý, cần xác định consumer có thể dựng trạng thái từ sự kiện hiện tại hay phải lấy snapshot/historical event trước.
+A consumer may receive an update event without having received the object-creation event. Before processing, determine whether the consumer can reconstruct state from the current event or must fetch a snapshot/historical events first.
 
-### Nhận dữ liệu không đủ để dựng trạng thái
+### Receiving Insufficient Data to Reconstruct State
 
-Replay giới hạn chỉ cung cấp một cửa sổ lịch sử. Nếu consumer cần toàn bộ chuỗi để tính trạng thái, replay `limit(10)` không bảo đảm đủ dữ liệu. Cần định nghĩa checkpoint hoặc snapshot để consumer bắt đầu từ một trạng thái nhất quán.
+Bounded replay provides only a window of history. If a consumer needs the full sequence to compute state, `replay().limit(10)` does not guarantee enough data. Define checkpoints or snapshots so the consumer starts from a consistent state.
 
-### Trùng lặp khi kết hợp snapshot và stream
+### Duplicates When Combining Snapshot and Stream
 
-Nếu ứng dụng lấy snapshot rồi đăng ký stream, sự kiện có thể xảy ra trong khoảng giữa hai bước. Nếu đăng ký stream trước rồi lấy snapshot, một sự kiện có thể xuất hiện cả trong snapshot lẫn stream. Dùng sequence number, event version hoặc offset giúp xác định điểm bắt đầu và loại bỏ trùng lặp một cách có kiểm soát.
+If the application fetches a snapshot and then subscribes to the stream, events may occur between the two steps. If it subscribes to the stream first and then fetches a snapshot, an event may appear in both the snapshot and the stream. Using a sequence number, event version, or offset helps establish the starting point and deduplicate in a controlled manner.
 
-### Cache dữ liệu cũ hoặc sai ngữ cảnh
+### Caching Stale Data or Wrong Context
 
-Cache/replay có thể phát lại kết quả cũ. Với dữ liệu nhạy theo tenant, user hoặc quyền truy cập, không chia sẻ publisher cache giữa các ngữ cảnh nếu khóa cache không thể hiện đầy đủ phạm vi. Đặt TTL, invalidation và giới hạn retention theo yêu cầu dữ liệu.
+Cache/replay can replay stale results. For data sensitive to tenant, user, or access permissions, do not share a cached publisher across contexts if the cache key does not fully capture the scope. Configure TTL, invalidation, and retention bounds according to data requirements.
 
-### Mất dữ liệu khi process dừng
+### Data Loss When the Process Stops
 
-Sinks và replay cache trong bộ nhớ thường không tồn tại qua restart. Nếu yêu cầu là xử lý sự kiện đáng tin cậy, hãy dùng broker hoặc event store có cơ chế lưu bền, acknowledgement và offset. Đừng nhầm việc replay trong RAM với khả năng phục hồi sau sự cố.
+In-memory Sinks and replay caches do not survive restarts. If reliable event processing is required, use a broker or event store with durable storage, acknowledgements, and offsets. Do not mistake in-memory replay for crash recovery.
 
-## 10. Kiểm thử hành vi của subscriber đến muộn
+## 10. Testing Late-Subscriber Behavior
 
-Kiểm thử cần chứng minh subscriber thứ hai không nhận lịch sử ở multicast, nhưng nhận phần tử được lưu ở replay. Có thể dùng `Sinks.Many` và `StepVerifier` để điều khiển thời điểm phát.
+Tests should prove that a second subscriber does not receive history with multicast, yet receives stored elements with replay. `Sinks.Many` and `StepVerifier` can be used to control emission timing.
 
-### Multicast không phát lại lịch sử
+### Multicast Without History Replay
 
 ```java
 Sinks.Many<Integer> multicast = Sinks.many()
@@ -251,9 +251,9 @@ assertEquals(List.of(1, 2), firstValues);
 first.dispose();
 ```
 
-Subscriber đầu tiên đã nhận `1` trước khi subscriber do `StepVerifier` tạo đăng ký. Subscriber thứ hai chỉ nhận `2`, là phần tử phát sau khi nó tham gia. Ví dụ giả định test chạy tuần tự và emission thành công; trong test tích hợp có cạnh tranh thread, cần đồng bộ thời điểm đăng ký/phát rõ ràng.
+The first subscriber already received `1` before the subscriber created by `StepVerifier` subscribed. The second subscriber receives only `2`, the element emitted after it joined. The example assumes the test runs sequentially and emissions succeed; in integration tests with thread contention, synchronize subscribe/emit timing explicitly.
 
-### Replay giới hạn lịch sử
+### Count-Bounded Replay
 
 ```java
 Sinks.Many<Integer> replay = Sinks.many()
@@ -271,47 +271,47 @@ StepVerifier.create(history)
     .verify();
 ```
 
-Subscriber mới nhận hai phần tử gần nhất vì replay được giới hạn ở hai. Test này kiểm tra chính sách retention theo số lượng. Có thể bổ sung test cho `latest`, TTL, terminal signal và trường hợp nguồn kết thúc trước khi subscriber đăng ký.
+The new subscriber receives the two most recent elements because replay is limited to two. This test verifies the count-based retention policy. You can add tests for `latest`, TTL, terminal signals, and the case where the source terminates before the subscriber subscribes.
 
-Ngoài ra, nên kiểm thử:
+Additionally, you should test:
 
-- Subscriber đến trước nguồn, đúng lúc nguồn bắt đầu và sau khi nguồn đã phát nhiều phần tử.
-- Subscriber đến sau `onComplete` hoặc `onError`.
-- Nhiều subscriber đến ở các thời điểm khác nhau.
-- Subscriber chậm có demand thấp trong khi subscriber khác nhận nhanh.
-- Buffer đầy hoặc replay đạt giới hạn retention.
-- Nguồn hot bị disconnect/reconnect khi dùng `refCount` hoặc `share`.
-- Cache hết TTL hoặc dữ liệu bị invalidation.
-- Nguồn process restart nếu ứng dụng tuyên bố có khả năng phục hồi lịch sử.
+- Subscribers arriving before the source starts, right as the source starts, and after the source has emitted multiple elements.
+- Subscribers arriving after `onComplete` or `onError`.
+- Multiple subscribers arriving at different times.
+- A slow subscriber with low demand while another subscriber consumes quickly.
+- Full buffers or replay reaching its retention limit.
+- Hot sources disconnecting/reconnecting when using `refCount` or `share`.
+- Cache TTL expiration or data invalidation.
+- Process restarts if the application claims historical recovery capabilities.
 
-Không dùng `Thread.sleep` để đoán thời điểm subscriber đăng ký. Dùng `StepVerifier`, sink phát thủ công, virtual time hoặc latch chỉ ở test harness để điều khiển thứ tự sự kiện.
+Do not use `Thread.sleep` to guess when a subscriber has subscribed. Use `StepVerifier`, manually triggered sinks, virtual time, or test-harness-only latches to control event ordering.
 
-## 11. Chọn chiến lược phù hợp
+## 11. Choosing the Right Strategy
 
-Trước khi chọn hot, cold, replay hoặc cache, hãy trả lời các câu hỏi:
+Before choosing hot, cold, replay, or cache, answer these questions:
 
-| Câu hỏi | Hướng lựa chọn |
+| Question | Direction to Choose |
 | --- | --- |
-| Mỗi subscriber có cần thực hiện nguồn riêng? | Cold publisher |
-| Nhiều subscriber cần cùng một lần phát trực tiếp? | Hot multicast, `publish` hoặc `share` |
-| Subscriber đến muộn cần một số phần tử gần nhất? | Replay có giới hạn theo số lượng hoặc thời gian |
-| Consumer chỉ cần trạng thái hiện tại? | Replay latest hoặc snapshot trạng thái |
-| Cần dùng lại một kết quả đơn lẻ trong thời gian ngắn? | `Mono.cache` với TTL phù hợp |
-| Cần phát lại sau restart hoặc xử lý đủ mọi sự kiện? | Broker/event store bền vững với offset hoặc checkpoint |
-| Consumer chậm nhưng đã đăng ký? | Backpressure và buffer/overflow policy; replay không giải quyết thay |
+| Does each subscriber need its own source execution? | Cold publisher |
+| Do multiple subscribers need the same live emission? | Hot multicast, `publish`, or `share` |
+| Do late subscribers need a number of recent elements? | Count-bounded or time-bounded replay |
+| Do consumers need only the current state? | Replay latest or state snapshot |
+| Need to reuse a single result for a short period? | `Mono.cache` with an appropriate TTL |
+| Need replay after restarts or processing every event? | Durable broker/event store with offsets or checkpoints |
+| Consumer is slow but already subscribed? | Backpressure and buffer/overflow policy; replay does not solve this |
 
-Đừng chọn replay toàn bộ chỉ để “chắc chắn không mất dữ liệu”. Cần xác định retention có thể tăng đến đâu, consumer bắt đầu từ điểm nào và dữ liệu nào có thể dựng lại từ snapshot. Cũng đừng dùng multicast không replay cho một consumer cần lịch sử đầy đủ. Hành vi subscriber đến muộn phải là một quyết định rõ ràng trong hợp đồng của nguồn dữ liệu.
+Do not choose full replay just to "be sure no data is lost." Determine how far retention can grow, where consumers start from, and what data can be rebuilt from snapshots. Likewise, do not use multicast without replay for a consumer that needs complete history. Late-subscriber behavior must be an explicit decision in the data source's contract.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-- **Cho rằng mọi publisher hot đều replay lịch sử:** hot multicast thường chỉ phát cho subscriber hiện tại; cần cấu hình replay nếu subscriber mới phải nhận phần tử cũ.
-- **Cho rằng cold luôn phát lại cùng dữ liệu:** nguồn cold có thể được thực thi lại và trả dữ liệu mới ở mỗi subscription.
-- **Nhầm backpressure buffer với replay:** buffer giữ phần tử cho subscriber hiện tại đang thiếu demand; replay giữ lịch sử cho subscriber đến sau.
-- **Dùng `share()` khi cần lịch sử:** share giúp dùng chung nguồn đang hoạt động nhưng không tự giữ lịch sử cho subscriber mới.
-- **Replay toàn bộ một stream vô hạn:** retention không giới hạn có thể làm heap tăng liên tục.
-- **Dùng in-memory replay cho yêu cầu durable:** cache trong process không bảo đảm dữ liệu tồn tại qua restart.
-- **Ghép snapshot và stream mà không có version/offset:** có thể bỏ sót hoặc xử lý trùng sự kiện ở ranh giới đăng ký.
-- **Không kiểm tra kết quả `tryEmitNext`:** sự kiện có thể không được phát như mong đợi khi sink đã kết thúc hoặc gặp tình trạng cạnh tranh.
-- **Chia sẻ cache giữa các ngữ cảnh người dùng:** có thể trả dữ liệu cũ hoặc dữ liệu sai phạm vi bảo mật.
+- **Assuming every hot publisher replays history:** hot multicast usually emits only to current subscribers; configure replay if new subscribers must receive older elements.
+- **Assuming cold always replays identical data:** a cold source may re-execute and return fresh data on each subscription.
+- **Confusing backpressure buffers with replay:** buffers hold elements for current subscribers lacking demand; replay retains history for late-arriving subscribers.
+- **Using `share()` when history is needed:** share enables sharing an active source but does not retain history for new subscribers.
+- **Replaying an entire infinite stream:** unbounded retention can cause heap usage to grow continuously.
+- **Using in-memory replay for durability requirements:** in-process caches do not guarantee data survives restarts.
+- **Combining snapshot and stream without version/offset:** can drop or duplicate events across the subscription boundary.
+- **Ignoring `tryEmitNext` results:** emissions may fail silently when a sink has terminated or experiences contention.
+- **Sharing caches across user contexts:** can return stale data or data outside the intended security scope.
 
-Subscriber đăng ký muộn là một tình huống bình thường trong hệ thống phát sự kiện. Cold publisher thường tạo lại luồng cho mỗi subscription; hot multicast thường chỉ cung cấp phần tử mới từ thời điểm đăng ký; replay và cache cho phép chia sẻ một phần lịch sử theo chính sách retention. Cần phân biệt lịch sử được replay với buffer phục vụ backpressure, xác định yêu cầu về trạng thái và độ bền dữ liệu, rồi chọn cơ chế phù hợp. Khi hành vi đăng ký muộn được thiết kế và kiểm thử rõ ràng, ứng dụng Reactor có thể tránh bỏ lỡ sự kiện quan trọng mà vẫn kiểm soát được bộ nhớ và vòng đời của publisher.
+Late subscription is a normal occurrence in event-driven systems. Cold publishers usually recreate the stream per subscription; hot multicast usually delivers only new elements from subscription time; replay and cache allow sharing partial history according to a retention policy. Distinguish replayed history from buffers serving backpressure, identify state and durability requirements, and choose the matching mechanism. When late-subscription behavior is explicitly designed and tested, Reactor applications avoid missing critical events while keeping memory and publisher lifecycles under control.

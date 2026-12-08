@@ -1,17 +1,17 @@
-# Quản lý vòng đời bộ lập lịch do ứng dụng tạo
+# Managing the Lifecycle of Application-Created Schedulers
 
-Trong chương **Luồng thực thi**, bài học này tập trung vào việc tạo, tái sử dụng và giải phóng scheduler do ứng dụng sở hữu. Khi cần tách tác vụ blocking khỏi event-loop hoặc dành một nhóm thread riêng cho công việc của một thành phần, ứng dụng có thể tạo scheduler riêng bằng Reactor. Scheduler đó là tài nguyên có vòng đời: phải được giữ lại trong thời gian sử dụng và được dispose khi thành phần sở hữu kết thúc.
+In the **Execution Schedulers** chapter, this lesson focuses on creating, reusing, and disposing schedulers owned by the application. When blocking tasks must be separated from the event loop or a dedicated group of threads is needed for a component's work, an application can create its own scheduler using Reactor. That scheduler is a resource with a lifecycle: it must be retained while in use and disposed when its owning component terminates.
 
-Bài học thuộc module **REACTIVE_PROGRAMMING**. Module hướng dẫn: “Học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Thực hành Mono, Flux, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.” Việc quản lý vòng đời scheduler giúp pipeline thực thi đúng nơi, giới hạn tài nguyên thread và đóng ứng dụng một cách có kiểm soát.
+This lesson belongs to the **REACTIVE_PROGRAMMING** module. The module guide states: "Learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. Practice Mono, Flux, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem." Managing scheduler lifecycles ensures pipelines execute in the right place, bounds thread resources, and shuts down the application in a controlled manner.
 
-## 1. Scheduler là tài nguyên thực thi có vòng đời
+## 1. A Scheduler is an execution resource with a lifecycle
 
-Trong Reactor, `Scheduler` cung cấp môi trường để lên lịch tác vụ. Nó có thể quản lý một hoặc nhiều thread, hàng đợi tác vụ và các tác vụ được hẹn giờ. Những toán tử như `subscribeOn`, `publishOn`, `delayElements` hoặc `subscribe` với scheduler có thể sử dụng scheduler để điều phối công việc.
+In Reactor, `Scheduler` provides an environment for scheduling tasks. It can manage one or more threads, task queues, and scheduled timed tasks. Operators such as `subscribeOn`, `publishOn`, `delayElements`, or `subscribe` with a scheduler can use a scheduler to coordinate work.
 
-Có hai nhóm scheduler cần phân biệt:
+Two groups of schedulers must be distinguished:
 
-- **Scheduler dùng chung do Reactor quản lý:** lấy từ các factory như `Schedulers.parallel()`, `Schedulers.boundedElastic()` và `Schedulers.single()`. Đây là tài nguyên chia sẻ toàn ứng dụng theo chính sách của Reactor; thông thường thành phần sử dụng không tự dispose chúng.
-- **Scheduler do ứng dụng tạo:** lấy từ các factory như `Schedulers.newParallel(...)`, `Schedulers.newSingle(...)` hoặc `Schedulers.newBoundedElastic(...)`. Thành phần tạo scheduler chịu trách nhiệm quản lý và dispose nó.
+- **Shared schedulers managed by Reactor:** obtained from factories such as `Schedulers.parallel()`, `Schedulers.boundedElastic()`, and `Schedulers.single()`. These are application-wide shared resources managed under Reactor's policy; consuming components normally do not dispose them themselves.
+- **Application-created schedulers:** obtained from factories such as `Schedulers.newParallel(...)`, `Schedulers.newSingle(...)`, or `Schedulers.newBoundedElastic(...)`. The component creating the scheduler is responsible for managing and disposing it.
 
 ```java
 Scheduler shared = Schedulers.parallel();
@@ -20,29 +20,29 @@ Scheduler dedicated =
     Schedulers.newParallel("report-cpu", 4);
 ```
 
-`shared` là scheduler chia sẻ do Reactor quản lý. `dedicated` là scheduler riêng được tạo cho ứng dụng; ứng dụng phải lưu tham chiếu và giải phóng nó khi không còn cần.
+`shared` is a shared scheduler managed by Reactor. `dedicated` is a dedicated scheduler created for the application; the application must retain a reference and release it when no longer needed.
 
-Không nên tạo scheduler mới cho từng request. Việc đó có thể tạo ra quá nhiều thread, hàng đợi và tài nguyên hệ điều hành. Hãy tạo scheduler ở cấp thành phần hoặc ứng dụng, tái sử dụng trong nhiều pipeline, rồi dispose theo vòng đời của thành phần đó.
+Do not create a new scheduler per request. Doing so can spawn excessive threads, queues, and operating system resources. Create schedulers at the component or application level, reuse them across pipelines, and dispose them according to the component's lifecycle.
 
-## 2. Chọn factory phù hợp với loại công việc
+## 2. Choosing the right factory for the workload type
 
-Reactor cung cấp các factory tạo scheduler riêng với mục đích khác nhau:
+Reactor provides dedicated scheduler factories for different purposes:
 
-| Factory | Đặc điểm | Trường hợp sử dụng |
+| Factory | Characteristics | Use case |
 |---|---|---|
-| `Schedulers.newSingle(name)` | Một thread riêng, xử lý tuần tự | Thành phần cần một luồng xử lý tuần tự |
-| `Schedulers.newParallel(name, parallelism)` | Nhóm thread cố định theo mức song song | Tác vụ CPU-bound |
-| `Schedulers.newBoundedElastic(threadCap, queuedTaskCap, name)` | Thread linh hoạt có giới hạn và hàng đợi có giới hạn | Tích hợp với API blocking |
-| `Schedulers.fromExecutorService(executorService)` | Tạo scheduler từ ExecutorService do ứng dụng cung cấp | Tái sử dụng executor hiện có |
+| `Schedulers.newSingle(name)` | A single dedicated thread, sequential processing | Components needing one sequential processing lane |
+| `Schedulers.newParallel(name, parallelism)` | Fixed thread pool matching parallelism level | CPU-bound tasks |
+| `Schedulers.newBoundedElastic(threadCap, queuedTaskCap, name)` | Elastic threads within bounds and bounded queues | Integrating with blocking APIs |
+| `Schedulers.fromExecutorService(executorService)` | Creates a scheduler from an application-supplied ExecutorService | Reusing an existing executor |
 
-Ví dụ tạo scheduler cho tác vụ CPU:
+Example creating a scheduler for CPU tasks:
 
 ```java
 Scheduler reportScheduler =
     Schedulers.newParallel("report-cpu", 4);
 ```
 
-Ví dụ tạo scheduler cho lời gọi blocking:
+Example creating a scheduler for blocking calls:
 
 ```java
 Scheduler legacyIoScheduler =
@@ -53,13 +53,13 @@ Scheduler legacyIoScheduler =
     );
 ```
 
-Các tham số của `newBoundedElastic` giới hạn số thread và số tác vụ có thể chờ theo cấu hình. Giới hạn giúp hệ thống không tạo thread vô hạn khi nhiều tác vụ blocking cùng đến. Khi hàng đợi hoặc giới hạn thread bị chạm, ứng dụng cần xử lý việc tác vụ không thể được tiếp nhận theo chính sách phù hợp.
+The parameters of `newBoundedElastic` bound the thread count and waiting task count per configuration. Bounding prevents the system from creating unbounded threads when many blocking tasks arrive together. When queue or thread limits are hit, the application must handle rejected tasks according to an appropriate policy.
 
-Đối với `newParallel`, chọn mức song song theo khả năng CPU và đặc tính công việc. Không tăng số thread tùy tiện với tác vụ CPU-bound vì quá nhiều thread có thể làm tăng chi phí chuyển ngữ cảnh mà không tăng thông lượng.
+For `newParallel`, choose parallelism based on CPU capacity and workload characteristics. Do not arbitrarily raise thread counts for CPU-bound tasks, because too many threads can increase context-switching costs without increasing throughput.
 
-## 3. Lưu scheduler ở đúng phạm vi sở hữu
+## 3. Storing the scheduler at the proper ownership scope
 
-Một thành phần sử dụng scheduler riêng nên tạo nó một lần, giữ tham chiếu trong field và dùng lại cho nhiều pipeline.
+A component using a dedicated scheduler should create it once, hold a reference in a field, and reuse it across pipelines.
 
 ```java
 public final class ReportService implements AutoCloseable {
@@ -73,7 +73,7 @@ public final class ReportService implements AutoCloseable {
     }
 
     private Report buildReport(String reportId) {
-        // Tính toán báo cáo
+        // Compute report
         return new Report(reportId);
     }
 
@@ -84,16 +84,16 @@ public final class ReportService implements AutoCloseable {
 }
 ```
 
-Trong ví dụ này, `ReportService` sở hữu scheduler. Mọi lần gọi `generate` đều dùng cùng scheduler. Khi ứng dụng đóng thành phần, phương thức `close()` dispose scheduler.
+In this example, `ReportService` owns the scheduler. Every call to `generate` uses the same scheduler. When the application closes the component, `close()` disposes the scheduler.
 
-Cách tổ chức này có một số lợi ích:
+This structure offers several benefits:
 
-- Số scheduler và thread được kiểm soát theo số thành phần sở hữu.
-- Các pipeline không phải tạo rồi bỏ scheduler sau mỗi lần chạy.
-- Vòng đời scheduler gắn với vòng đời của thành phần tạo ra nó.
-- Có một vị trí rõ ràng để giải phóng tài nguyên khi ứng dụng dừng.
+- The number of schedulers and threads is controlled by the number of owning components.
+- Pipelines do not create and discard a scheduler on every run.
+- Scheduler lifecycle is tied to the lifecycle of the component that created it.
+- There is a clear place to release resources when the application stops.
 
-Nếu dùng dependency injection, hãy để container quản lý vòng đời bean và gọi phương thức đóng tương ứng. Ví dụ với Spring, có thể dùng `@PreDestroy` trên phương thức dispose scheduler:
+If using dependency injection, let the container manage the bean lifecycle and invoke the corresponding close method. For example, in Spring, you can use `@PreDestroy` on the scheduler-disposing method:
 
 ```java
 @Component
@@ -116,13 +116,13 @@ public final class LegacyGateway {
 }
 ```
 
-Đảm bảo phương thức vòng đời được container gọi khi bean bị đóng. Không tạo scheduler trong phương thức `fetch`, vì mỗi request sẽ tạo thêm một scheduler mà không có cơ chế sở hữu và giải phóng rõ ràng.
+Ensure the lifecycle method is invoked by the container when the bean is closed. Do not create a scheduler inside the `fetch` method, because each request would create another scheduler with no clear ownership or cleanup mechanism.
 
-## 4. Dùng scheduler riêng trong pipeline
+## 4. Using a dedicated scheduler in a pipeline
 
-Scheduler có thể được sử dụng qua `subscribeOn` hoặc `publishOn`, tùy vị trí muốn điều phối thực thi.
+A scheduler can be used via `subscribeOn` or `publishOn`, depending on where execution should be scheduled.
 
-`subscribeOn(scheduler)` ảnh hưởng đến quá trình subscription và cách nguồn bắt đầu thực thi. Nó thường được dùng để đưa một nguồn blocking như `fromCallable` sang scheduler phù hợp.
+`subscribeOn(scheduler)` affects the subscription process and how the source begins executing. It is commonly used to move a blocking source like `fromCallable` onto an appropriate scheduler.
 
 ```java
 Mono<Customer> customer =
@@ -130,7 +130,7 @@ Mono<Customer> customer =
         .subscribeOn(legacyIoScheduler);
 ```
 
-`publishOn(scheduler)` tạo ranh giới để các tín hiệu downstream tiếp tục được xử lý trên scheduler được chỉ định:
+`publishOn(scheduler)` establishes a boundary so downstream signals continue processing on the specified scheduler:
 
 ```java
 Mono<ReportView> view =
@@ -140,13 +140,13 @@ Mono<ReportView> view =
         .map(this::enrichView);
 ```
 
-Cả hai toán tử đều có thể dùng cùng một scheduler riêng đã được thành phần sở hữu. Không cần tạo scheduler mới cho từng pipeline.
+Both operators can use the same dedicated scheduler owned by the component. There is no need to create a new scheduler per pipeline.
 
-Hãy chú ý vị trí của ranh giới. Đặt `publishOn` sau nguồn không làm cho thao tác nguồn đã xảy ra trước đó chuyển sang scheduler mới. Nếu cần chuyển thao tác blocking ở nguồn, hãy đặt `subscribeOn` phù hợp với nguồn, thường là ngay sau publisher được tạo từ `fromCallable`.
+Pay attention to boundary placement. Placing `publishOn` after a source does not move a source operation that already occurred onto the new scheduler. If a blocking source operation must be moved, place `subscribeOn` appropriately with the source, usually right after a publisher created via `fromCallable`.
 
-## 5. Dispose scheduler khi thành phần kết thúc
+## 5. Disposing the scheduler when the component terminates
 
-`Scheduler` triển khai hợp đồng `Disposable`. Với scheduler do ứng dụng tạo, gọi `dispose()` khi thành phần sở hữu không còn nhận công việc mới và các pipeline không cần dùng scheduler nữa.
+`Scheduler` implements the `Disposable` contract. For an application-created scheduler, call `dispose()` when the owning component stops accepting new work and pipelines no longer need the scheduler.
 
 ```java
 Scheduler scheduler =
@@ -163,22 +163,22 @@ try {
 }
 ```
 
-Ví dụ trên minh họa việc giải phóng scheduler sau khi công việc hoàn tất. Trong ứng dụng server, thường không nên dùng `block()` như cách điều phối request; hãy để vòng đời ứng dụng hoặc container quản lý thời điểm dừng thành phần. Khối `try/finally` phù hợp hơn với một tác vụ độc lập có thời điểm bắt đầu và kết thúc rõ ràng.
+The example illustrates releasing a scheduler after work completes. In a server application, you usually should not use `block()` to coordinate requests; let the application lifecycle or container manage when components stop. A `try/finally` block fits an independent task with a clear start and end.
 
-Khi gọi `dispose()`, scheduler ngừng nhận hoặc thực thi các tác vụ theo chính sách dispose của implementation. Các tác vụ đang chờ có thể bị hủy hoặc từ chối; không nên giả định rằng mọi công việc đang xếp hàng đều sẽ hoàn tất. Vì vậy, hãy dừng tiếp nhận công việc mới và chờ các pipeline cần thiết hoàn thành trước khi dispose nếu nghiệp vụ yêu cầu hoàn tất có kiểm soát.
+When `dispose()` is called, the scheduler stops accepting or executing tasks per the implementation's disposal policy. Pending tasks may be cancelled or rejected; do not assume every queued task will complete. Therefore, stop accepting new work and wait for necessary pipelines to finish before disposing if business rules require controlled completion.
 
-Nếu phiên bản Reactor đang dùng cung cấp `disposeGracefully()`, có thể dùng publisher mà phương thức này trả về để chờ quá trình giải phóng theo cơ chế graceful của scheduler:
+If your Reactor version provides `disposeGracefully()`, you can use the publisher returned by this method to await graceful shutdown of the scheduler:
 
 ```java
 scheduler.disposeGracefully()
     .block();
 ```
 
-Đoạn này chỉ phù hợp ở ranh giới shutdown đồng bộ của ứng dụng hoặc thành phần sở hữu, nơi việc chờ kết thúc là có chủ đích. Không gọi `block()` trong event-loop hoặc bên trong một pipeline reactive đang xử lý request.
+This snippet is only suitable at a synchronous shutdown boundary of the application or owning component, where waiting for termination is intentional. Do not call `block()` on an event loop or inside a reactive pipeline handling requests.
 
-## 6. Quản lý Scheduler.Worker riêng
+## 6. Managing dedicated Scheduler.Workers
 
-Ngoài scheduler, Reactor còn có khái niệm `Scheduler.Worker`. Worker là một đơn vị thực thi được tạo từ scheduler, thường dùng để lên lịch một chuỗi tác vụ tuần tự trên cùng worker.
+In addition to schedulers, Reactor has the `Scheduler.Worker` concept. A worker is an execution unit created from a scheduler, typically used to schedule a sequence of tasks sequentially on the same worker.
 
 ```java
 Scheduler scheduler =
@@ -189,20 +189,20 @@ Scheduler.Worker worker = scheduler.createWorker();
 worker.schedule(() -> process("batch-1"));
 worker.schedule(() -> process("batch-2"));
 
-// Khi worker không còn cần dùng:
+// When the worker is no longer needed:
 worker.dispose();
 
-// Khi thành phần sở hữu scheduler kết thúc:
+// When the scheduler-owning component terminates:
 scheduler.dispose();
 ```
 
-Worker và scheduler có vòng đời riêng. Nếu ứng dụng tự gọi `createWorker()`, ứng dụng cần dispose worker khi không còn dùng, đồng thời dispose scheduler khi thành phần sở hữu kết thúc. Chỉ dispose worker không giải phóng toàn bộ scheduler; chỉ dispose scheduler cũng không thay thế việc quản lý rõ ràng các worker mà ứng dụng đã tạo.
+Workers and schedulers have separate lifecycles. If an application calls `createWorker()` directly, it must dispose the worker when no longer needed, as well as dispose the scheduler when the owning component terminates. Disposing only the worker does not release the entire scheduler; disposing only the scheduler does not substitute for explicit management of workers created by the application.
 
-Không tạo worker mới cho mỗi phần tử của một luồng nếu không có lý do cụ thể. Hãy cân nhắc tái sử dụng worker hoặc dùng các toán tử Reactor có sẵn để quản lý việc điều phối.
+Do not create a new worker for every element in a stream without a specific reason. Consider reusing workers or using built-in Reactor operators to manage scheduling.
 
-## 7. Scheduler bọc ExecutorService
+## 7. Schedulers wrapping an ExecutorService
 
-Nếu ứng dụng đã có `ExecutorService`, có thể tạo scheduler từ executor đó:
+If an application already has an `ExecutorService`, you can create a scheduler from that executor:
 
 ```java
 ExecutorService executor =
@@ -212,9 +212,9 @@ Scheduler scheduler =
     Schedulers.fromExecutorService(executor);
 ```
 
-Cách này hữu ích khi hệ thống có sẵn cấu hình executor và muốn dùng nó trong pipeline Reactor. Cần xác định rõ ai sở hữu executor và ai chịu trách nhiệm shutdown. Khi scheduler được tạo từ một `ExecutorService` do ứng dụng quản lý, việc dispose scheduler có thể tác động đến executor được bọc. Hãy tuân theo hợp đồng của phiên bản Reactor đang dùng và tránh shutdown cùng một executor từ nhiều nơi theo cách không phối hợp.
+This is useful when the system has an existing executor configuration and wants to use it inside Reactor pipelines. Clearly define who owns the executor and who is responsible for shutting it down. When a scheduler is created from an application-managed `ExecutorService`, disposing the scheduler can affect the wrapped executor. Follow the contract of your Reactor version and avoid shutting down the same executor from multiple places in an uncoordinated manner.
 
-Nếu muốn quản lý executor trực tiếp, hãy giữ cả hai tham chiếu và đóng theo thứ tự được thiết kế:
+If you want to manage the executor directly, retain both references and close them in the designed order:
 
 ```java
 ExecutorService executor =
@@ -223,16 +223,16 @@ ExecutorService executor =
 Scheduler scheduler =
     Schedulers.fromExecutorService(executor);
 
-// Dừng nhận công việc, hoàn tất phần việc cần giữ lại,
-// sau đó giải phóng scheduler/executor theo ownership đã chọn.
+// Stop accepting work, complete tasks that must finish,
+// then release the scheduler/executor per chosen ownership.
 scheduler.dispose();
 ```
 
-Không bọc một executor dùng chung của thành phần khác rồi tùy tiện dispose scheduler, vì điều đó có thể làm gián đoạn công việc của thành phần không sở hữu scheduler wrapper.
+Do not wrap an executor shared with another component and arbitrarily dispose the scheduler, as that can disrupt work belonging to components that do not own the scheduler wrapper.
 
-## 8. Không dispose scheduler dùng chung của Reactor
+## 8. Do not dispose Reactor's shared schedulers
 
-Các factory như `Schedulers.parallel()`, `Schedulers.boundedElastic()` và `Schedulers.single()` trả về scheduler dùng chung do Reactor quản lý. Nhiều pipeline trong ứng dụng có thể cùng sử dụng các tài nguyên này.
+Factories like `Schedulers.parallel()`, `Schedulers.boundedElastic()`, and `Schedulers.single()` return shared schedulers managed by Reactor. Multiple pipelines in the application may share these resources.
 
 ```java
 Mono<Result> result =
@@ -240,39 +240,39 @@ Mono<Result> result =
         .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Không gọi `Schedulers.boundedElastic().dispose()` sau mỗi request. Việc dispose scheduler dùng chung có thể ảnh hưởng đến các pipeline khác trong cùng ứng dụng. Hãy để Reactor quản lý scheduler dùng chung và chỉ giải phóng scheduler được tạo riêng bởi thành phần sở hữu.
+Do not call `Schedulers.boundedElastic().dispose()` after every request. Disposing a shared scheduler can break other pipelines in the same application. Let Reactor manage shared schedulers and dispose only dedicated schedulers created by owning components.
 
-Tương tự, không dùng `Schedulers.shutdownNow()` như cách dừng một scheduler riêng lẻ. Đây là thao tác ở phạm vi các tài nguyên scheduler toàn cục do Reactor quản lý, phù hợp với tình huống shutdown toàn ứng dụng được điều phối tập trung, không phải thao tác cleanup của một service.
+Similarly, do not use `Schedulers.shutdownNow()` as a way to stop an individual scheduler. This is an operation targeting global Reactor-managed scheduler resources, suited for centrally coordinated full-application shutdown rather than cleanup of a single service.
 
-| Tài nguyên | Ai quản lý vòng đời? | Hành động của thành phần sử dụng |
+| Resource | Who manages the lifecycle? | Action of consuming component |
 |---|---|---|
-| `Schedulers.parallel()` | Reactor | Dùng và không tự dispose |
-| `Schedulers.boundedElastic()` | Reactor | Dùng và không tự dispose |
-| `Schedulers.single()` | Reactor | Dùng và không tự dispose |
-| `Schedulers.newParallel(...)` | Thành phần tạo | Giữ tham chiếu và dispose |
-| `Schedulers.newSingle(...)` | Thành phần tạo | Giữ tham chiếu và dispose |
-| `Schedulers.newBoundedElastic(...)` | Thành phần tạo | Giữ tham chiếu và dispose |
-| `Schedulers.fromExecutorService(...)` | Theo ownership executor và scheduler wrapper | Phối hợp shutdown theo hợp đồng đã chọn |
+| `Schedulers.parallel()` | Reactor | Use and do not dispose yourself |
+| `Schedulers.boundedElastic()` | Reactor | Use and do not dispose yourself |
+| `Schedulers.single()` | Reactor | Use and do not dispose yourself |
+| `Schedulers.newParallel(...)` | Creating component | Hold reference and dispose |
+| `Schedulers.newSingle(...)` | Creating component | Hold reference and dispose |
+| `Schedulers.newBoundedElastic(...)` | Creating component | Hold reference and dispose |
+| `Schedulers.fromExecutorService(...)` | Per ownership of executor and scheduler wrapper | Coordinate shutdown per chosen contract |
 
-## 9. Cancellation, shutdown và tác vụ đang chạy
+## 9. Cancellation, shutdown, and in-flight tasks
 
-Dispose scheduler là một phần của quy trình dừng ứng dụng, nhưng không thay thế cancellation của từng subscription. Nếu một pipeline đang chạy và downstream hủy, tín hiệu hủy được truyền ngược qua pipeline để các nguồn và tác vụ hỗ trợ cancellation có thể dừng công việc.
+Disposing a scheduler is part of application shutdown, yet does not replace per-subscription cancellation. If a pipeline is running and downstream cancels, the cancellation signal propagates back through the pipeline so cancellation-aware sources and tasks can stop work.
 
-Khi chuẩn bị shutdown:
+When preparing for shutdown:
 
-1. Ngừng nhận công việc mới ở thành phần sở hữu.
-2. Hủy hoặc chờ các subscription theo chính sách của ứng dụng.
-3. Chờ những tác vụ cần hoàn tất nếu nghiệp vụ yêu cầu.
-4. Dispose worker và scheduler do thành phần tạo.
-5. Hoàn tất việc đóng các executor hoặc tài nguyên liên quan theo ownership đã xác định.
+1. Stop accepting new work at the owning component.
+2. Cancel or await active subscriptions according to application policy.
+3. Wait for tasks that must finish if business rules require it.
+4. Dispose workers and schedulers created by the component.
+5. Complete closing related executors or resources per established ownership.
 
-Không nên dispose scheduler ngay khi ứng dụng vừa bắt đầu shutdown nếu vẫn còn request hợp lệ cần hoàn tất trên scheduler đó. Ngược lại, giữ scheduler sống vô thời hạn sau khi thành phần đã dừng có thể để lại thread và tác vụ không cần thiết.
+Do not dispose a scheduler the instant the application begins shutting down if valid requests still need to finish on that scheduler. Conversely, keeping a scheduler alive indefinitely after a component stops can leave unnecessary threads and tasks behind.
 
-Các tác vụ blocking có thể không phản hồi cancellation ngay lập tức. Nếu scheduler hoặc executor bị dispose trong khi một tác vụ blocking vẫn chạy, hành vi dừng phụ thuộc implementation và khả năng đáp ứng interrupt của tác vụ. Thiết kế tác vụ nên có timeout, giới hạn thời gian và cơ chế dừng phù hợp.
+Blocking tasks may not respond to cancellation immediately. If a scheduler or executor is disposed while a blocking task is still running, stopping behavior depends on the implementation and the task's responsiveness to interrupts. Task designs should include timeouts, duration bounds, and appropriate stopping mechanisms.
 
-## 10. Kiểm thử vòng đời scheduler
+## 10. Testing scheduler lifecycle
 
-Các test tạo scheduler riêng cần giải phóng scheduler sau khi hoàn tất. Có thể dùng `try/finally` để bảo đảm cleanup ngay cả khi assertion hoặc pipeline phát lỗi:
+Tests that create dedicated schedulers must release them upon completion. Use `try/finally` to guarantee cleanup even when assertions or pipelines emit errors:
 
 ```java
 Scheduler scheduler =
@@ -290,9 +290,9 @@ try {
 }
 ```
 
-Test trên xác nhận pipeline phát giá trị rồi hoàn tất, đồng thời scheduler được dispose dù test thành công hay thất bại.
+The test above verifies that the pipeline emits a value and completes, while the scheduler is disposed whether the test passes or fails.
 
-Có thể kiểm tra trạng thái dispose:
+You can check the disposed state:
 
 ```java
 Scheduler scheduler =
@@ -305,33 +305,33 @@ scheduler.dispose();
 assertTrue(scheduler.isDisposed());
 ```
 
-Với scheduler tùy chỉnh, `StepVerifier.withVirtualTime` không tự động thay thế scheduler đó bằng đồng hồ ảo. Đồng hồ ảo chủ yếu điều khiển các toán tử sử dụng scheduler ảo mà Reactor cài đặt trong test. Nếu pipeline truyền scheduler riêng vào toán tử hoặc dùng scheduler riêng để chạy tác vụ, cần kiểm thử tài nguyên đó theo cách phù hợp, và vẫn dispose nó sau test.
+With custom schedulers, `StepVerifier.withVirtualTime` does not automatically replace that scheduler with a virtual clock. The virtual clock primarily controls operators using the virtual scheduler Reactor installs during the test. If a pipeline passes a dedicated scheduler to operators or uses a dedicated scheduler to run tasks, test that resource appropriately and still dispose it after the test.
 
-Không nên dựa vào `Thread.sleep` để chờ scheduler thực hiện công việc trong unit test. Hãy dùng `StepVerifier`, latch hoặc cơ chế đồng bộ phù hợp với test; đảm bảo mọi scheduler và executor được tạo trong test đều được giải phóng.
+Do not rely on `Thread.sleep` to wait for a scheduler to execute work in unit tests. Use `StepVerifier`, latches, or appropriate test synchronization mechanisms; ensure every scheduler and executor created in tests is released.
 
-## 11. Những lỗi quản lý vòng đời thường gặp
+## 11. Common lifecycle management mistakes
 
-- **Tạo scheduler theo từng request.** Điều này làm tăng số thread và tài nguyên. Hãy tạo ở phạm vi service hoặc ứng dụng và tái sử dụng.
-- **Quên dispose scheduler do ứng dụng tạo.** Thread và tác vụ có thể còn tồn tại sau khi thành phần đã dừng.
-- **Dispose scheduler dùng chung.** Có thể làm hỏng pipeline của các thành phần khác đang dùng cùng tài nguyên Reactor.
-- **Dispose quá sớm khi pipeline còn hoạt động.** Tác vụ đang chờ có thể bị hủy hoặc bị từ chối; hãy điều phối shutdown theo vòng đời công việc.
-- **Quên dispose Worker.** Worker được tạo thủ công cũng có vòng đời riêng.
-- **Không xác định ownership của ExecutorService.** Scheduler wrapper và executor có thể cùng liên quan đến shutdown; cần một chủ sở hữu rõ ràng.
-- **Dùng scheduler không phù hợp.** CPU-bound và blocking I/O có đặc tính khác nhau; chọn loại scheduler và giới hạn tài nguyên tương ứng.
-- **Dùng virtual time cho scheduler riêng mà không kiểm soát nó.** Scheduler tùy chỉnh không tự động được đồng hồ ảo điều khiển.
+- **Creating schedulers per request.** This increases thread and resource counts. Create at the service or application scope and reuse.
+- **Forgetting to dispose application-created schedulers.** Threads and tasks may persist after the component stops.
+- **Disposing shared schedulers.** Can break pipelines in other components using the same Reactor resources.
+- **Disposing too early while pipelines are active.** Pending tasks can be cancelled or rejected; coordinate shutdown around work lifecycle.
+- **Forgetting to dispose Workers.** Manually created workers also have their own lifecycle.
+- **Failing to define ExecutorService ownership.** Both the scheduler wrapper and executor may be involved in shutdown; establish a clear owner.
+- **Using an inappropriate scheduler.** CPU-bound and blocking I/O have different characteristics; pick scheduler types and resource limits accordingly.
+- **Using virtual time on a dedicated scheduler without controlling it.** Custom schedulers are not automatically governed by the virtual clock.
 
-## 12. Bài tập vận dụng
+## 12. Practice exercise
 
-Một ứng dụng có hai thành phần: dịch vụ tạo báo cáo cần bốn thread cho tác vụ CPU-bound, và gateway tích hợp hệ thống cũ cần tối đa tám thread cho lời gọi blocking. Cả hai thành phần có nhiều request đồng thời và có thể bị dừng độc lập trong quá trình shutdown.
+An application has two components: a report-generation service needing four threads for CPU-bound tasks, and a legacy-integration gateway needing at most eight threads for blocking calls. Both components handle many concurrent requests and may be stopped independently during shutdown.
 
-Hãy thiết kế cách quản lý scheduler cho hai thành phần:
+Design the scheduler management for both components:
 
-1. Chọn factory phù hợp cho từng loại công việc và giải thích giới hạn thread.
-2. Tạo scheduler một lần ở cấp thành phần, giữ trong field và tái sử dụng trong nhiều pipeline.
-3. Đưa phép tính báo cáo sang scheduler CPU bằng `subscribeOn` hoặc `publishOn` ở đúng vị trí.
-4. Đưa lời gọi blocking của gateway sang scheduler bounded elastic.
-5. Thiết kế phương thức đóng thành phần để ngừng nhận việc mới, xử lý subscription còn hoạt động và dispose scheduler.
-6. Giải thích vì sao không dispose `Schedulers.parallel()` hoặc `Schedulers.boundedElastic()` sau mỗi request.
-7. Viết test dùng scheduler riêng, kiểm tra kết quả và bảo đảm cleanup kể cả khi test thất bại.
+1. Choose the appropriate factory for each workload type and explain the thread limits.
+2. Create the scheduler once at the component level, store it in a field, and reuse it across multiple pipelines.
+3. Move report calculation onto the CPU scheduler using `subscribeOn` or `publishOn` in the right place.
+4. Move the gateway's blocking calls onto a bounded elastic scheduler.
+5. Design component shutdown methods to stop accepting new work, handle active subscriptions, and dispose schedulers.
+6. Explain why `Schedulers.parallel()` or `Schedulers.boundedElastic()` must not be disposed after every request.
+7. Write a test using a dedicated scheduler, verify the result, and guarantee cleanup even if the test fails.
 
-Sau khi hoàn thành, hãy xác định ai sở hữu từng scheduler, khi nào nó được tạo, được tái sử dụng ở đâu và được dispose ở thời điểm nào. Một thiết kế tốt giữ số thread trong giới hạn, không làm gián đoạn pipeline của thành phần khác và giải phóng tài nguyên khi vòng đời ứng dụng kết thúc.
+Once complete, identify who owns each scheduler, when it is created, where it is reused, and when it is disposed. A solid design keeps thread counts bounded, avoids disrupting other components' pipelines, and releases resources when the application lifecycle ends.

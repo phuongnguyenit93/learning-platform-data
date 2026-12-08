@@ -1,16 +1,16 @@
-# Kết xuất phía máy chủ, SPA và ranh giới giao diện–API
+# Server-Side Rendering, SPAs, and the UI–API Boundary
 
-Ứng dụng MVC có thể trình bày giao diện bằng HTML được tạo ở máy chủ, bằng một ứng dụng JavaScript chạy trong trình duyệt hoặc kết hợp cả hai cách. Dù chọn cách nào, kiến trúc vẫn cần phân biệt rõ nơi xử lý nghiệp vụ, nơi giữ trạng thái giao diện và hợp đồng trao đổi dữ liệu giữa giao diện với máy chủ.
+An MVC application can present its interface using HTML generated on the server, a JavaScript application running in the browser, or a combination of both. Whichever approach is chosen, the architecture must still clearly distinguish where business logic executes, where UI state resides, and the data exchange contract between the UI and the server.
 
-Với kết xuất phía máy chủ (Server-Side Rendering, SSR), trình duyệt gửi request, Controller gọi use case, sau đó View engine tạo HTML để trả về. Với ứng dụng một trang (Single-Page Application, SPA), máy chủ thường cung cấp HTML/JavaScript ban đầu; trình duyệt tải dữ liệu qua API rồi cập nhật giao diện mà không tải lại toàn bộ tài liệu cho mỗi lần điều hướng. Ứng dụng lai có thể render HTML ban đầu ở máy chủ rồi hydrate bằng JavaScript, hoặc dùng SSR cho một số trang và SPA cho những khu vực tương tác cao.
+With Server-Side Rendering (SSR), the browser sends a request, the Controller invokes a use case, and a View engine generates HTML to return. With a Single-Page Application (SPA), the server typically delivers initial HTML/JavaScript; the browser loads data via APIs and updates the UI without reloading the entire document on every navigation. Hybrid apps may render initial HTML on the server and hydrate with JavaScript, or use SSR for some pages and an SPA for highly interactive areas.
 
-Không có một lựa chọn phù hợp cho mọi sản phẩm. SSR thường đơn giản cho biểu mẫu và trang nội dung, tận dụng HTTP và khả năng truy cập cơ bản của HTML. SPA hữu ích khi giao diện có nhiều tương tác liên tục, trạng thái cục bộ phong phú hoặc cần trải nghiệm gần ứng dụng desktop. Cả hai đều cần API/hợp đồng rõ ràng khi giao diện và nghiệp vụ tách thành các thành phần độc lập.
+No single option fits every product. SSR is typically straightforward for forms and content pages, leveraging HTTP and HTML's built-in accessibility. SPAs are valuable when the UI has continuous interaction, rich local state, or needs a desktop-like experience. Both require clear APIs/contracts when the UI and business logic are separated into independent components.
 
-## Ba cách tổ chức giao diện phổ biến
+## Three Common UI Organization Approaches
 
-### Kết xuất phía máy chủ (SSR truyền thống)
+### Server-Side Rendering (Traditional SSR)
 
-Trong SSR truyền thống, Controller xử lý request và đưa dữ liệu trình bày vào View Model. Template engine như Thymeleaf, FreeMarker hoặc JSP tạo HTML trên máy chủ. Trình duyệt nhận tài liệu đã có nội dung, sau đó có thể gửi form hoặc theo liên kết để thực hiện request tiếp theo.
+In traditional SSR, the Controller handles requests and puts presentation data into a View Model. A template engine such as Thymeleaf, FreeMarker, or JSP generates HTML on the server. The browser receives a populated document and can then submit forms or follow links for subsequent requests.
 
 ```mermaid
 flowchart TD
@@ -26,11 +26,11 @@ flowchart TD
     I -->|HTML document| A
 ```
 
-Trong mô hình này, View được render cho từng request. Một thao tác tạo công việc có thể dùng POST, lưu dữ liệu, rồi redirect về trang danh sách theo mẫu Post/Redirect/Get (PRG). Trình duyệt không cần tự gọi API để dựng lại toàn bộ màn hình.
+In this model, the View is rendered per request. A task creation action can use POST, save data, and redirect back to the list page following the Post/Redirect/Get (PRG) pattern. The browser does not need to call APIs itself to reconstruct the whole screen.
 
-### Ứng dụng một trang (SPA)
+### Single-Page Application (SPA)
 
-SPA thường tải một HTML shell và các bundle JavaScript/CSS. Router phía trình duyệt xử lý điều hướng nội bộ; component gọi API để lấy dữ liệu hoặc gửi command. Máy chủ vẫn xác thực, phân quyền, thực hiện use case và truy cập dữ liệu. Việc render component xảy ra trong trình duyệt.
+An SPA typically loads an HTML shell along with JavaScript/CSS bundles. A browser-side router handles internal navigation; components call APIs to fetch data or send commands. The server still authenticates, authorizes, executes use cases, and accesses data. Component rendering happens in the browser.
 
 ```mermaid
 flowchart TD
@@ -46,53 +46,53 @@ flowchart TD
     D --> I[Update DOM]
 ```
 
-SPA không có nghĩa là nghiệp vụ chạy ở trình duyệt. Client có thể kiểm tra dữ liệu để phản hồi nhanh, nhưng mọi quy tắc có ý nghĩa bảo mật hoặc tính toàn vẹn phải được xác minh lại ở máy chủ. Không tin role, giá tiền, owner ID hoặc trạng thái do JavaScript gửi lên.
+An SPA does not mean business logic runs in the browser. The client may validate inputs for fast feedback, yet every rule concerning security or data integrity must be re-verified on the server. Never trust roles, prices, owner IDs, or statuses sent by JavaScript.
 
-### Mô hình lai (Hybrid)
+### Hybrid Model
 
-Ứng dụng lai dùng nhiều kỹ thuật tùy trang hoặc tùy giai đoạn. Ví dụ:
+Hybrid applications combine techniques by page or lifecycle phase. For example:
 
-- trang giới thiệu và tài liệu được SSR để nội dung xuất hiện ngay và dễ được lập chỉ mục;
-- trang quản trị có nhiều bộ lọc, kéo thả và cập nhật liên tục dùng SPA;
-- trang chi tiết render HTML ban đầu ở máy chủ, sau đó hydrate component để bổ sung tương tác;
-- một ứng dụng Spring MVC có thể render HTML cho browser nhưng đồng thời cung cấp REST API cho mobile client.
+- Landing pages and documentation use SSR so content appears immediately and is easily indexed;
+- Admin pages with rich filters, drag-and-drop, and continuous updates use an SPA;
+- Detail pages render initial HTML on the server, then hydrate components to add interactivity;
+- A Spring MVC application renders HTML for browsers while simultaneously serving a REST API for mobile clients.
 
-Hybrid có thể cải thiện trải nghiệm nhưng làm tăng số đường đi dữ liệu và cách quản lý trạng thái. Cần xác định trang nào do server render, trang nào do client render, API nào được dùng và ai chịu trách nhiệm cho từng phần trạng thái.
+Hybrid setups can improve experience but increase the number of data paths and state-management modes. You must clearly define which pages are server-rendered, which are client-rendered, which APIs are used, and who owns each piece of state.
 
-## So sánh SSR và SPA
+## Comparing SSR and SPA
 
-| Tiêu chí | SSR truyền thống | SPA |
+| Criterion | Traditional SSR | SPA |
 |---|---|---|
-| HTML ban đầu | Server trả HTML đã có nội dung | Thường bắt đầu từ HTML shell; JavaScript dựng nội dung, trừ khi có SSR/hydration |
-| Điều hướng | Thường tải tài liệu mới hoặc redirect | Router client cập nhật view mà không tải lại toàn bộ tài liệu |
-| Xử lý form | HTML form, binding và validation ở server | Component quản lý form, gửi request API |
-| Trạng thái giao diện | Chủ yếu tái tạo từ URL, request và session | Có thêm state trong component/store ở trình duyệt |
-| Hợp đồng dữ liệu | Có thể truyền View Model trực tiếp cho template | Thường dùng DTO/JSON API rõ ràng |
-| SEO và nội dung công khai | Thuận lợi vì HTML đã có nội dung | Cần SSR/prerender hoặc chiến lược crawler phù hợp |
-| Tương tác phức tạp | Có thể cần JavaScript bổ sung và request từng bước | Thuận lợi cho tương tác liên tục, cập nhật cục bộ |
-| Phân phối | Có thể triển khai cùng ứng dụng web | Static assets có thể triển khai riêng với API |
-| Bảo mật | Server kiểm soát session và render; vẫn cần CSRF/XSS protection | Cùng yêu cầu server-side authorization; cần quyết định cách lưu credentials và CORS/CSRF |
-| Kiểm thử | Controller, template và browser flow | API, component, router và browser flow |
+| Initial HTML | Server returns populated HTML | Usually starts from an HTML shell; JavaScript builds content unless SSR/hydration is used |
+| Navigation | Usually loads a new document or redirects | Client router updates the view without reloading the whole document |
+| Form handling | HTML forms, binding, and validation on server | Components manage forms and send API requests |
+| UI state | Mostly reconstructed from URL, request, and session | Adds state inside browser components/stores |
+| Data contract | Can pass View Models directly to templates | Typically uses explicit DTO/JSON APIs |
+| SEO and public content | Advantageous because HTML already contains content | Requires SSR/prerendering or a suitable crawler strategy |
+| Complex interactivity | May require extra JavaScript and step-by-step requests | Well-suited to continuous interaction and local updates |
+| Distribution | Can be deployed together with the web application | Static assets can be deployed separately from the API |
+| Security | Server controls sessions and rendering; still needs CSRF/XSS protection | Same server-side authorization needs; must decide credential storage and CORS/CSRF |
+| Testing | Controllers, templates, and browser flows | APIs, components, routers, and browser flows |
 
-SSR không tự động nhanh hơn SPA trong mọi trường hợp; SPA cũng không tự động mang lại trải nghiệm tốt hơn. Hiệu năng phụ thuộc kích thước HTML/JavaScript, dữ liệu tải về, mạng, cache, truy vấn, render và thiết bị. Hãy đo các luồng quan trọng trên thiết bị/mạng đại diện cho người dùng thực tế.
+SSR is not automatically faster than an SPA in every case; nor does an SPA automatically provide a better experience. Performance depends on HTML/JavaScript size, payload volume, network, caching, queries, rendering, and client devices. Measure critical flows on devices and networks representative of real users.
 
-## Ranh giới giao diện–API
+## The UI–API Boundary
 
-Khi giao diện và máy chủ trao đổi qua HTTP, cần một hợp đồng dữ liệu ổn định. Hợp đồng này mô tả:
+When the UI and server communicate over HTTP, a stable data contract is essential. This contract specifies:
 
-- endpoint, HTTP method và mục đích use case;
-- request DTO, kiểu dữ liệu, trường bắt buộc và quy tắc validation;
-- response DTO, mã lỗi và cấu trúc lỗi;
-- cách phân trang, lọc, sắp xếp và giới hạn kích thước;
-- cách xác thực, phân quyền và truyền ngữ cảnh người dùng;
-- cách xử lý retry, idempotency và cập nhật đồng thời;
-- quy tắc tương thích khi API thay đổi.
+- Endpoints, HTTP methods, and use case purpose;
+- Request DTOs, data types, required fields, and validation rules;
+- Response DTOs, error codes, and error structures;
+- Pagination, filtering, sorting, and size limits;
+- Authentication, authorization, and how user context is passed;
+- Retry handling, idempotency, and concurrent updates;
+- Compatibility rules when the API evolves.
 
-Không nên để giao diện phụ thuộc trực tiếp vào entity JPA hoặc cấu trúc bảng database. Entity có thể chứa quan hệ lazy, field nội bộ hoặc trạng thái persistence không phù hợp để công khai. API nên trả DTO được thiết kế cho nhu cầu của client.
+Never let the UI depend directly on JPA entities or database table structures. Entities may contain lazy relationships, internal fields, or persistence state unsuitable for exposure. APIs should return DTOs designed for client needs.
 
-### DTO là hợp đồng, không phải bản sao entity
+### DTOs Are Contracts, Not Entity Copies
 
-Ví dụ request tạo công việc:
+Example create-task request:
 
 ```java
 public record CreateTaskRequest(
@@ -101,7 +101,7 @@ public record CreateTaskRequest(
 }
 ```
 
-Response dành cho giao diện:
+Response for the UI:
 
 ```java
 public record TaskResponse(
@@ -113,9 +113,9 @@ public record TaskResponse(
 }
 ```
 
-`CreateTaskRequest` chỉ chứa dữ liệu mà client được phép gửi. `TaskResponse` chỉ công khai dữ liệu cần hiển thị. Không thêm `ownerId`, `createdBy`, `role`, `price` hoặc trạng thái nhạy cảm vào request nếu những giá trị đó phải do server xác định. Khi trả dữ liệu, không serialize entity ORM trực tiếp chỉ để tiết kiệm một lớp mapping.
+`CreateTaskRequest` includes only the data the client is permitted to supply. `TaskResponse` exposes only the data needed for display. Do not add `ownerId`, `createdBy`, `role`, `price`, or sensitive states to requests when the server must determine those values. When returning data, never serialize ORM entities directly just to save a mapping layer.
 
-### Controller API gọi use case
+### API Controller Calling Use Cases
 
 ```java
 @RestController
@@ -146,11 +146,11 @@ public class TaskApiController {
 }
 ```
 
-Đây là ví dụ cấu trúc; các command, query, principal và mapper cần được định nghĩa trong ứng dụng. Controller lấy actor từ principal đã xác thực, không lấy người tạo từ request body. Application service vẫn kiểm tra quyền và quy tắc trên tài nguyên. Với use case thực tế, có thể trả trực tiếp dữ liệu cần thiết từ command handler để tránh đọc lại; ví dụ tách query ở đây chỉ để minh họa ranh giới.
+This is a structural example; commands, queries, principal, and mappers must be defined in the application. The Controller gets the actor from the authenticated principal, never from the request body. The application service still checks permissions and resource rules. In real use cases, needed data can be returned directly from the command handler to avoid re-reading; separating the query here simply illustrates the boundary.
 
-## SSR với Spring MVC và template
+## SSR with Spring MVC and Templates
 
-Với SSR truyền thống, Controller có thể trả tên template và đưa dữ liệu vào `Model` của Spring MVC:
+In traditional SSR, Controllers can return template names and place data into Spring MVC's `Model`:
 
 ```java
 @Controller
@@ -174,9 +174,9 @@ public class TaskPageController {
 }
 ```
 
-Trong template, dữ liệu được hiển thị theo cơ chế escape mặc định của template engine. Không dùng cú pháp render raw HTML cho nội dung người dùng nhập nếu chưa sanitize theo ngữ cảnh. View Model nên chứa dữ liệu trình bày đã được chuẩn bị; template không nên tự gọi repository hoặc quyết định quy tắc nghiệp vụ.
+In templates, data is rendered using the template engine's default escaping. Never use raw HTML output syntax for user-supplied content unless contextually sanitized. View Models should contain prepared presentation data; templates should never invoke repositories or decide business rules.
 
-### Form POST và Post/Redirect/Get
+### Form POST and Post/Redirect/Get
 
 ```java
 @PostMapping
@@ -192,24 +192,24 @@ public String create(
 
     TaskId id = createTask.handle(new CreateTaskCommand(
             form.getTitle(), form.getDueDate(), principal.userId()));
-    redirectAttributes.addFlashAttribute("message", "Đã tạo công việc");
+    redirectAttributes.addFlashAttribute("message", "Task created");
     return "redirect:/tasks/" + id.value();
 }
 ```
 
-PRG tránh việc refresh trang kết quả gửi lại POST trong nhiều luồng biểu mẫu. Khi validation thất bại, Controller trả lại template cùng dữ liệu form và lỗi trường. Khi thành công, redirect về URL GET. Với form dùng session cookie, cần CSRF token theo cấu hình Spring Security.
+PRG prevents refreshing the result page from resubmitting POST requests in many form flows. When validation fails, the Controller returns the template along with form data and field errors. On success, it redirects to a GET URL. For forms using session cookies, CSRF tokens are required per Spring Security configuration.
 
 ### Progressive Enhancement
 
-SSR có thể hoạt động ngay cả khi JavaScript chưa tải hoặc bị tắt, nếu các thao tác chính dùng liên kết và HTML form chuẩn. JavaScript sau đó bổ sung tìm kiếm tức thời, preview hoặc cập nhật một phần trang. Cách tiếp cận này gọi là Progressive Enhancement.
+SSR can work even before JavaScript loads or when JavaScript is disabled, provided core actions use standard links and HTML forms. JavaScript then layers on instant search, previews, or partial page updates. This approach is called Progressive Enhancement.
 
-Progressive Enhancement hữu ích cho trang nội dung, biểu mẫu quan trọng và trải nghiệm cần hỗ trợ nhiều loại thiết bị. Tuy nhiên, không phải mọi giao diện phức tạp đều cần hoạt động đầy đủ khi thiếu JavaScript; hãy xác định rõ chức năng cốt lõi và fallback cần hỗ trợ.
+Progressive Enhancement is helpful for content pages, critical forms, and experiences needing broad device support. However, not every complex UI needs full functionality without JavaScript; define core functionality and required fallbacks clearly.
 
-## SPA gọi API và cập nhật giao diện
+## SPAs Calling APIs and Updating the UI
 
-Trong SPA, component chịu trách nhiệm hiển thị trạng thái giao diện và gọi API thông qua một lớp client/service. Không nên để mọi component tự ghép URL, tự xử lý token và tự diễn giải mọi dạng lỗi theo cách khác nhau. Một lớp API client chung có thể chuẩn hóa base URL, header, timeout, serialization, correlation ID và ánh xạ lỗi giao thức.
+In an SPA, components display UI state and call APIs through a client/service layer. Do not let every component assemble URLs, handle tokens, and interpret error shapes inconsistently. A shared API client layer can standardize base URLs, headers, timeouts, serialization, correlation IDs, and protocol error mapping.
 
-Ví dụ JavaScript dùng `fetch`:
+JavaScript `fetch` example:
 
 ```javascript
 async function createTask(request, csrfToken) {
@@ -233,144 +233,144 @@ async function createTask(request, csrfToken) {
 }
 ```
 
-Ví dụ giả định SPA dùng cookie/session cùng CSRF token do server cung cấp. Tên header CSRF phải khớp cấu hình bảo mật của ứng dụng. Nếu dùng bearer token, cơ chế lấy, lưu và gửi token sẽ khác; không copy ví dụ này mà bỏ qua mô hình xác thực thực tế. `fetch` không tự ném exception chỉ vì response có status 4xx/5xx, vì vậy client cần kiểm tra `response.ok`.
+This example assumes the SPA uses cookies/sessions with a server-provided CSRF token. The CSRF header name must match the application's security configuration. If bearer tokens are used, obtaining, storing, and sending tokens works differently; do not copy this snippet blindly without matching your actual authentication model. `fetch` does not reject on 4xx/5xx responses, so the client must check `response.ok`.
 
-### Các trạng thái giao diện cần biểu diễn
+### UI States to Represent
 
-Một component gọi API thường cần quản lý các trạng thái:
+A component calling an API typically needs to manage these states:
 
-- **Idle:** chưa gửi request;
-- **Loading:** request đang chờ;
-- **Success:** dữ liệu đã được nhận;
-- **Empty:** request thành công nhưng không có dữ liệu;
-- **Validation error:** dữ liệu form không hợp lệ;
-- **Business rejection:** hành động bị từ chối theo quy tắc;
-- **Unauthorized/forbidden:** cần đăng nhập hoặc không có quyền;
-- **Technical error:** server hoặc dependency không thể xử lý;
-- **Retrying/offline:** có cơ chế thử lại hoặc mạng đang gián đoạn.
+- **Idle:** no request sent yet;
+- **Loading:** request in flight;
+- **Success:** data received;
+- **Empty:** request succeeded with no items;
+- **Validation error:** form data invalid;
+- **Business rejection:** action rejected by rules;
+- **Unauthorized/forbidden:** login required or lacking permissions;
+- **Technical error:** server or dependency failed to process;
+- **Retrying/offline:** retry mechanism active or network disrupted.
 
-Không nên hiển thị cùng một thông báo “Có lỗi xảy ra” cho tất cả trường hợp. Lỗi validation cần chỉ rõ trường; business rejection cần giải thích hành động không được phép; lỗi kỹ thuật cần thông báo có thể thử lại nếu phù hợp, không lộ chi tiết nội bộ.
+Avoid showing the same generic "Something went wrong" message for all cases. Validation errors should pinpoint fields; business rejections should explain why the action is disallowed; technical errors should offer retry guidance where appropriate without exposing internal details.
 
-## Tách trạng thái giao diện, trạng thái server và trạng thái URL
+## Separating UI State, Server State, and URL State
 
-Một nguồn gây lỗi thường gặp là lưu cùng một dữ liệu ở nhiều nơi mà không xác định nơi nào là nguồn sự thật.
+A common source of bugs is storing the same data in multiple places without establishing which is the source of truth.
 
-| Loại trạng thái | Ví dụ | Nơi phù hợp |
+| State Type | Examples | Appropriate Location |
 |---|---|---|
-| Trạng thái miền bền vững | Trạng thái công việc, đơn hàng, số dư | Database/Domain Model phía server |
-| Trạng thái server được cache ở client | Danh sách công việc, chi tiết hồ sơ | Query cache hoặc data store có chính sách stale/refetch |
-| Trạng thái UI tạm thời | Modal đang mở, tab đang chọn, input chưa lưu | Component hoặc UI store |
-| Trạng thái điều hướng/chia sẻ | Trang hiện tại, bộ lọc, sort, page | URL path/query parameters |
-| Ngữ cảnh xác thực | Session hoặc principal | Cơ chế bảo mật phía server; client chỉ giữ credential theo chính sách |
+| Durable domain state | Task status, order, balance | Server-side Database/Domain Model |
+| Client-cached server state | Task list, profile details | Query cache or data store with stale/refetch policy |
+| Transient UI state | Open modal, active tab, unsaved input | Component or UI store |
+| Navigation/shareable state | Current page, filters, sort, page size | URL path/query parameters |
+| Auth context | Session or principal | Server-side security mechanism; client holds credentials per policy |
 
-Không lưu bản sao trạng thái miền rồi coi đó là sự thật cuối cùng. Client có thể hiển thị trạng thái lạc hậu do người dùng khác vừa cập nhật; server cần xác minh lại khi nhận command. Với dữ liệu có cập nhật đồng thời, API có thể dùng version, ETag/`If-Match` hoặc optimistic locking để phát hiện xung đột.
+Never store a copy of domain state and treat it as the final truth. The client may display stale state because another user updated it; the server must re-verify on receiving commands. For concurrently updated data, APIs can use versions, ETag/`If-Match`, or optimistic locking to detect conflicts.
 
-### Đưa bộ lọc và phân trang vào URL
+### Putting Filters and Pagination in the URL
 
-Ví dụ URL:
+Example URL:
 
 ```text
 /tasks?status=IN_PROGRESS&sort=dueDate&page=2&size=20
 ```
 
-Đặt bộ lọc và trang trong URL giúp người dùng bookmark, chia sẻ và dùng nút Back/Forward. API có thể nhận query tương ứng, kiểm tra `size` tối đa và chỉ cho phép các trường sort được allowlist. Không nối tên cột SQL trực tiếp từ tham số `sort`.
+Keeping filters and pages in the URL lets users bookmark, share, and use Back/Forward buttons. The API can accept matching query parameters, cap maximum `size`, and allow only allowlisted sort fields. Never concatenate SQL column names directly from a `sort` parameter.
 
-### Cache dữ liệu server ở client
+### Caching Server Data on the Client
 
-SPA có thể dùng query cache để giảm request lặp, nhưng cần xác định:
+An SPA can use a query cache to reduce redundant requests, provided it defines:
 
-- thời gian dữ liệu được coi là mới;
-- khi nào invalidate sau mutation;
-- khi nào refetch khi focus hoặc reconnect;
-- cách phân biệt dữ liệu theo user/tenant;
-- cách xóa dữ liệu cache khi logout hoặc đổi tài khoản;
-- cách xử lý optimistic update nếu server từ chối.
+- How long data is considered fresh;
+- When to invalidate after mutations;
+- When to refetch on window focus or reconnect;
+- How cached data is isolated by user/tenant;
+- How cached data is cleared on logout or account switch;
+- How optimistic updates are handled if the server rejects.
 
-Không lưu dữ liệu nhạy cảm trong persistent browser storage chỉ để tiện cache. Cache trong trình duyệt không phải ranh giới bảo mật; người dùng có thể xem dữ liệu mà ứng dụng đã tải về.
+Never store sensitive data in persistent browser storage purely for caching convenience. Browser caches are not security boundaries; users can inspect any data the application downloads.
 
-## Bảo vệ ranh giới UI–API
+## Protecting the UI–API Boundary
 
-### Client validation không thay thế server validation
+### Client Validation Does Not Replace Server Validation
 
-Client validation cải thiện trải nghiệm bằng phản hồi sớm. Nhưng request có thể được tạo bằng công cụ khác hoặc sửa trực tiếp, nên server phải kiểm tra lại:
+Client validation improves UX through immediate feedback. Because requests can be crafted with other tools or modified directly, the server must re-check:
 
-- kiểu dữ liệu, độ dài và định dạng;
-- giá trị nằm trong allowlist;
-- quyền truy cập trên tài nguyên;
-- tenant/owner được xác định từ ngữ cảnh tin cậy;
-- bất biến và chuyển trạng thái nghiệp vụ;
-- kích thước, số lượng và giới hạn tần suất.
+- Data types, lengths, and formats;
+- Values belonging to allowlists;
+- Access permissions on resources;
+- Tenant/owner derived from trusted context;
+- Business invariants and state transitions;
+- Sizes, quantities, and rate limits.
 
-Ví dụ, SPA có thể disable nút “Hoàn thành” khi task đang `CANCELLED`, nhưng API vẫn phải kiểm tra trạng thái trong Model. Ẩn nút hoặc disable control chỉ là hành vi giao diện, không phải authorization.
+For example, an SPA might disable the "Complete" button when a task is `CANCELLED`, yet the API must still check status in the Model. Hiding or disabling controls is UI behavior, not authorization.
 
-### Authentication và Authorization
+### Authentication and Authorization
 
-Với SSR truyền thống, session cookie là lựa chọn phổ biến. Trình duyệt tự gửi cookie theo phạm vi domain/path, vì vậy request thay đổi trạng thái cần CSRF protection. Với SPA, có thể dùng session cookie hoặc OAuth2/OIDC bearer token tùy kiến trúc. Bearer token cần được bảo vệ khỏi XSS và không nên lưu trong `localStorage` một cách tùy tiện; cookie `HttpOnly` giảm khả năng JavaScript đọc credential nhưng yêu cầu thiết kế CSRF phù hợp.
+With traditional SSR, session cookies are common. Browsers automatically attach cookies within domain/path scope, so state-changing requests require CSRF protection. With SPAs, session cookies or OAuth2/OIDC bearer tokens may be used depending on architecture. Bearer tokens must be protected from XSS and should not be stored casually in `localStorage`; `HttpOnly` cookies reduce JavaScript's ability to read credentials but require proper CSRF design.
 
-Mọi API phải xác minh danh tính và quyền phía server. Không tin `role`, `userId`, `ownerId`, `tenantId` hoặc `isAdmin` do client gửi. Khi client được chọn tenant, server phải kiểm tra membership và quyền của user đối với tenant đó.
+Every API must verify identity and permissions server-side. Never trust client-supplied `role`, `userId`, `ownerId`, `tenantId`, or `isAdmin`. When clients select a tenant, the server must check the user's membership and permissions for that tenant.
 
-### CORS và CSRF là hai vấn đề khác nhau
+### CORS and CSRF Solve Different Problems
 
-CORS quyết định browser có cho JavaScript ở một origin đọc response từ origin khác hay không. CORS không xác thực người dùng và không thay thế authorization. CSRF bảo vệ request được trình duyệt tự gửi kèm credentials như cookie. Nếu SPA và API cùng origin, cấu hình CORS có thể không cần thiết; nếu khác origin, chỉ cho phép origin, method và header cụ thể, tránh wildcard với credentials.
+CORS controls whether browsers let JavaScript on one origin read responses from another origin. CORS does not authenticate users and does not replace authorization. CSRF protects requests that browsers send automatically with ambient credentials such as cookies. If the SPA and API share the same origin, CORS configuration may not be needed; if cross-origin, allow only explicit origins, methods, and headers, and avoid wildcards with credentials.
 
-Không tắt CSRF chỉ vì API trả JSON. Nếu browser dùng cookie/session, request có thể vẫn bị CSRF. Nếu dùng bearer token trong Authorization header và không dùng cookie tự động cho API, chiến lược CSRF có thể khác; cần dựa trên cách credentials thực sự được gửi.
+Do not disable CSRF just because an API returns JSON. If browsers send cookies/sessions, requests can still suffer CSRF. If using bearer tokens in the Authorization header without automatic cookies for the API, the CSRF strategy differs; base it on how credentials are actually transmitted.
 
-### XSS và nội dung không đáng tin cậy
+### XSS and Untrusted Content
 
-SSR template cần escape output theo ngữ cảnh HTML, attribute, URL hoặc JavaScript. SPA cũng cần tránh chèn chuỗi không tin cậy bằng API render raw HTML. Nếu cần hiển thị rich text, dùng sanitizer phù hợp và allowlist phần tử/thuộc tính. Content Security Policy là lớp phòng vệ bổ sung, không thay thế escaping và sanitization.
+SSR templates must escape output appropriately for HTML, attribute, URL, or JavaScript contexts. SPAs must likewise avoid inserting untrusted strings via raw-HTML APIs. When rich text is required, use a proven sanitizer and allowlist elements/attributes. Content Security Policy is an additional defense-in-depth layer, not a replacement for escaping and sanitization.
 
-## Thiết kế hợp đồng API cho lỗi
+## Designing an API Error Contract
 
-API nên trả cấu trúc lỗi ổn định để SSR Controller và SPA có thể diễn giải nhất quán. Có thể dùng `ProblemDetail` theo RFC 9457 hoặc một schema tương đương.
+APIs should return stable error structures so both SSR Controllers and SPAs can interpret them consistently. You can use `ProblemDetail` per RFC 9457 or an equivalent schema.
 
-Ví dụ:
+Example:
 
 ```json
 {
   "type": "about:blank",
-  "title": "Không thể thực hiện thao tác",
+  "title": "Action cannot be performed",
   "status": 409,
-  "detail": "Công việc đã bị hủy nên không thể hoàn thành.",
+  "detail": "The task has been cancelled and cannot be completed.",
   "code": "TASK_STATE_INVALID",
   "category": "business",
   "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
 }
 ```
 
-Không trả stack trace, câu SQL, tên class nội bộ hoặc secret. `code` nên là mã ổn định để client ánh xạ thông báo; `detail` là nội dung công khai đã được kiểm soát. Với validation error, có thể bổ sung danh sách lỗi theo field nhưng không phản chiếu nguyên văn dữ liệu nhạy cảm.
+Never return stack traces, SQL queries, internal class names, or secrets. `code` should be a stable identifier for client message mapping; `detail` is curated public text. For validation errors, field-level lists can be included without echoing raw sensitive input.
 
-Ví dụ cấu trúc lỗi validation:
+Example validation error payload:
 
 ```json
 {
   "type": "about:blank",
-  "title": "Dữ liệu không hợp lệ",
+  "title": "Invalid input",
   "status": 400,
   "code": "VALIDATION_FAILED",
   "errors": [
-    { "field": "title", "code": "NotBlank", "message": "Tiêu đề là bắt buộc." }
+    { "field": "title", "code": "NotBlank", "message": "Title is required." }
   ]
 }
 ```
 
-Client nên xử lý theo status và code, không phân tích chuỗi `detail` để quyết định logic. Nội dung thông báo có thể được bản địa hóa hoặc thay đổi mà không làm hỏng code.
+Clients should branch on status and `code`, not by parsing `detail` strings. Display prose can be localized or updated without breaking client code.
 
-## Phân trang, lọc và kích thước response
+## Pagination, Filtering, and Response Sizes
 
-API danh sách nên có giới hạn rõ:
+List APIs should enforce clear bounds:
 
-- page/offset và size hoặc cursor;
-- kích thước trang tối đa;
-- tập sort field được phép;
-- bộ lọc được hỗ trợ và cách kết hợp;
-- metadata về trang tiếp theo hoặc tổng số nếu cần.
+- Page/offset and size, or cursor;
+- Maximum page size;
+- Allowed sort fields;
+- Supported filters and combination rules;
+- Next-page metadata or total count if needed.
 
-Ví dụ response:
+Example response:
 
 ```json
 {
   "items": [
-    { "id": 42, "title": "Viết tài liệu", "status": "IN_PROGRESS" }
+    { "id": 42, "title": "Write documentation", "status": "IN_PROGRESS" }
   ],
   "page": 0,
   "size": 20,
@@ -378,24 +378,24 @@ Ví dụ response:
 }
 ```
 
-Không nhất thiết phải trả tổng số bản ghi nếu việc đếm tốn kém hoặc không cần cho giao diện. Với dữ liệu thay đổi liên tục, cursor pagination có thể ổn định hơn offset pagination. Client không nên tự tải toàn bộ dữ liệu rồi phân trang trong bộ nhớ khi tập dữ liệu có thể tăng lớn.
+Returning total record counts is not mandatory when counting is expensive or unnecessary for the UI. For rapidly changing datasets, cursor pagination can be more stable than offset pagination. Clients should not download the entire dataset and paginate in memory when datasets can grow large.
 
-## Versioning và khả năng tương thích API
+## Versioning and API Compatibility
 
-Giao diện và API có thể được triển khai ở thời điểm khác nhau. Nếu server đổi schema trước khi client mới được phát hành, client cũ vẫn có thể gọi API. Hãy ưu tiên thay đổi tương thích ngược:
+UIs and APIs can be deployed at different times. If the server changes schemas before new clients roll out, older clients may still hit the API. Prefer backward-compatible changes:
 
-- thêm field tùy chọn thay vì đổi nghĩa field hiện có;
-- không đổi kiểu dữ liệu hoặc xóa field mà client đang dùng nếu chưa có kế hoạch;
-- thêm enum value có thể khiến client cũ không xử lý được; client nên có nhánh unknown/fallback;
-- không đổi status/error code một cách âm thầm;
-- công bố thời gian deprecation và kế hoạch ngừng hỗ trợ;
-- dùng version path/header khi cần thay đổi phá vỡ tương thích.
+- Add optional fields instead of changing existing field meanings;
+- Do not change data types or remove fields clients rely on without a transition plan;
+- Adding enum values can break older clients; clients should include an unknown/fallback branch;
+- Do not silently change status/error codes;
+- Announce deprecation timelines and sunset schedules;
+- Use versioned paths/headers when breaking changes are unavoidable.
 
-Không phải mọi API đều cần version cho mỗi thay đổi nhỏ. Versioning là công cụ quản lý thay đổi không tương thích; hợp đồng rõ và kiểm thử tương thích thường quan trọng hơn việc tăng số version liên tục.
+Not every API needs a new version for minor tweaks. Versioning is a tool for managing breaking changes; clear contracts and compatibility testing often matter more than constantly bumping version numbers.
 
 ## Backend for Frontend (BFF)
 
-Khi một sản phẩm có nhiều client khác nhau, như web SPA, mobile app và giao diện quản trị, một API chung có thể trả quá nhiều dữ liệu hoặc buộc mỗi client phải gọi nhiều endpoint. Backend for Frontend (BFF) là một lớp API được thiết kế theo nhu cầu của một loại giao diện.
+When a product has diverse clients—such as a web SPA, mobile app, and admin UI—a single general-purpose API may over-fetch data or force clients into multiple round trips. A Backend for Frontend (BFF) is an API layer tailored to the needs of a specific UI type.
 
 ```mermaid
 flowchart TD
@@ -409,149 +409,149 @@ flowchart TD
     H --> I[(Database)]
 ```
 
-BFF có thể tổng hợp dữ liệu từ nhiều use case, chuyển đổi response cho client, xử lý session hoặc che giấu topology nội bộ. Nó không nên chứa bản sao quy tắc nghiệp vụ hoặc trở thành nơi bỏ qua application service. Quy tắc cốt lõi vẫn thuộc Model/application layer và phải được dùng chung giữa các adapter.
+A BFF can aggregate data across multiple use cases, adapt responses for a client, manage sessions, or hide internal topology. It should not duplicate business rules or bypass application services. Core rules remain in the Model/application layer and must be shared across adapters.
 
-BFF hữu ích khi nhu cầu dữ liệu hoặc cách xác thực của các client khác biệt rõ. Nếu chỉ có một client và API đơn giản, thêm BFF có thể làm tăng độ phức tạp triển khai, latency và điểm lỗi mà không mang lại lợi ích tương xứng.
+A BFF helps when client data needs or auth models diverge sharply. With a single client and simple API, adding a BFF increases deployment complexity, latency, and failure points without matching benefit.
 
-## Hiệu năng và phân phối tài nguyên
+## Performance and Asset Delivery
 
 ### SSR
 
-SSR cần xử lý template trên server cho từng request, vì vậy hãy chú ý:
+SSR processes templates on the server per request, so watch:
 
-- thời gian truy vấn và số lượng dữ liệu đưa vào View Model;
-- tránh N+1 khi template truy cập quan hệ lazy;
-- cache template và dữ liệu công khai khi phù hợp;
-- không cache trang riêng tư dùng chung giữa người dùng;
-- giới hạn kích thước HTML và số lượng component;
-- dùng CDN cho static assets và cache có version/hash.
+- Query times and data volume loaded into View Models;
+- Avoiding N+1 queries when templates touch lazy relationships;
+- Caching templates and public data where appropriate;
+- Never caching private pages under keys shared across users;
+- Bounding HTML size and component count;
+- Using CDNs for static assets with versioned/hashed cache headers.
 
 ### SPA
 
-SPA có thể giảm tải điều hướng sau lần tải đầu nhưng bundle ban đầu có thể lớn. Hãy cân nhắc:
+SPAs reduce navigation overhead after initial load, yet initial bundles can be large. Consider:
 
-- code splitting theo route;
-- lazy load component không cần thiết ngay;
-- cache static asset có content hash;
-- nén và tối ưu ảnh/font;
-- tránh tải lặp dữ liệu đã có trong query cache;
-- hủy request cũ khi người dùng đổi bộ lọc nhanh;
-- tránh render lại component không cần thiết;
-- đo Core Web Vitals và thời gian tương tác trên thiết bị thực tế.
+- Route-based code splitting;
+- Lazy loading components not needed immediately;
+- Caching static assets with content hashes;
+- Compressing and optimizing images/fonts;
+- Avoiding redundant fetches for data already in query cache;
+- Cancelling stale requests when users change filters rapidly;
+- Avoiding unnecessary component re-renders;
+- Measuring Core Web Vitals and interaction latency on real devices.
 
-### Cache và dữ liệu cá nhân
+### Caching and Personal Data
 
-HTML hoặc JSON công khai có thể cache ở CDN nếu header và chính sách cho phép. Response phụ thuộc session, cookie, authorization hoặc dữ liệu cá nhân cần cache riêng tư hoặc không cache. Cấu hình `Vary`, `Cache-Control` và cache key phải phản ánh đúng yếu tố làm thay đổi response.
+Public HTML or JSON can be cached on CDNs when headers and policies allow. Responses depending on sessions, cookies, authorization, or personal data need private caching or no caching. `Vary`, `Cache-Control`, and cache keys must reflect every factor that alters the response.
 
-Không dùng cache shared cho response chứa dữ liệu người dùng nếu cache key không phân biệt danh tính. Khi logout hoặc đổi tenant, xóa hoặc vô hiệu hóa client cache liên quan.
+Never use a shared cache for user-specific responses unless the cache key distinguishes identity. On logout or tenant switch, clear or invalidate relevant client caches.
 
-## SEO, accessibility và trải nghiệm tải trang
+## SEO, Accessibility, and Page Load Experience
 
-SSR thường thuận lợi cho nội dung công khai vì HTML ban đầu có sẵn nội dung, title và metadata. SPA có thể cần prerender/SSR hoặc giải pháp khác để crawler nhận được nội dung quan trọng. Với trang yêu cầu SEO, kiểm tra kết quả thực tế của crawler và thẻ canonical, title, description, structured data nếu có.
+SSR is typically favorable for public content because initial HTML contains content, titles, and metadata. SPAs may need prerendering/SSR or other solutions for crawlers to index key pages. For SEO-sensitive pages, verify actual crawler output as well as canonical tags, titles, descriptions, and structured data.
 
-Dù SSR hay SPA, giao diện nên dùng semantic HTML, label cho input, heading theo thứ bậc, keyboard navigation, focus management và thông báo lỗi có thể được công nghệ hỗ trợ đọc. SPA cần quản lý focus khi route thay đổi, thông báo loading/error qua live region phù hợp và bảo đảm nút Back/Forward hoạt động đúng.
+Whether SSR or SPA, UIs should use semantic HTML, labeled inputs, proper heading hierarchy, keyboard navigation, focus management, and error notices readable by assistive technology. SPAs must manage focus across route transitions, announce loading/error updates via appropriate live regions, and preserve working Back/Forward behavior.
 
-SSR có thể hiển thị nội dung sớm nhưng vẫn có thể chậm nếu server render hoặc database chậm. SPA có thể tải nhanh sau lần đầu nhưng tạo màn hình trắng nếu bundle lớn hoặc JavaScript lỗi. Đo trải nghiệm người dùng thực tế thay vì suy luận từ mô hình kiến trúc.
+SSR can render initial content early yet still feel slow if server rendering or database queries lag. SPAs can navigate quickly after first load yet leave a blank screen if bundles are huge or JavaScript fails. Measure real user experience instead of inferring it from architecture diagrams.
 
-## Triển khai và định tuyến
+## Deployment and Routing
 
-### Cùng origin
+### Same Origin
 
-Một cách triển khai đơn giản là phục vụ frontend và API dưới cùng origin:
+A simple deployment serves frontend and API under the same origin:
 
 ```text
 https://app.example.com/          -> HTML / SPA assets
 https://app.example.com/api/...   -> API Controller
 ```
 
-Cùng origin giúp đơn giản hóa cookie và tránh cấu hình CORS cho luồng browser cùng origin. Reverse proxy có thể định tuyến `/api` đến ứng dụng backend và các đường dẫn còn lại đến static hosting. Cần cấu hình SPA fallback sao cho route client như `/tasks/42` trả HTML shell, trong khi `/api/tasks/42` vẫn trả response API và lỗi API không bị rewrite thành HTML.
+Same-origin simplifies cookies and avoids CORS configuration for same-origin browser calls. A reverse proxy can route `/api` to the backend application and remaining paths to static hosting. Configure SPA fallback carefully so client routes like `/tasks/42` return the HTML shell while `/api/tasks/42` reaches the API and API errors are not rewritten into HTML.
 
-### Khác origin
+### Cross Origin
 
-Frontend và API có thể triển khai riêng:
+Frontend and API can also be deployed separately:
 
 ```text
 https://ui.example.com       -> SPA
 https://api.example.com      -> API
 ```
 
-Khi đó, cần cấu hình CORS chính xác nếu browser gọi trực tiếp API. Nếu dùng cookie cross-site, cần xem xét `SameSite=None; Secure`, CSRF và chính sách trình duyệt; nếu dùng bearer token, cần bảo vệ token và kiểm tra CORS/authorization riêng. Không bật `Access-Control-Allow-Origin: *` cùng credentials.
+In this setup, configure CORS accurately when browsers call the API directly. If using cross-site cookies, account for `SameSite=None; Secure`, CSRF, and browser policies; if using bearer tokens, protect tokens and verify CORS/authorization separately. Never enable `Access-Control-Allow-Origin: *` alongside credentials.
 
-Static asset của SPA có thể được triển khai qua CDN, còn API có thể phát hành độc lập. Điều này giúp scale từng phần nhưng yêu cầu quản lý version, cache invalidation, base URL, CSP, secrets build-time và tương thích client/server.
+SPA static assets can deploy via CDN while the API ships independently. This enables independent scaling, but requires managing versioning, cache invalidation, base URLs, CSP, build-time config, and client/server compatibility.
 
-## Kiểm thử theo mô hình giao diện
+## Testing by UI Model
 
-Không dùng một loại test để thay thế tất cả:
+Do not rely on one test type to replace all others:
 
-| Mức kiểm thử | SSR | SPA / Hybrid |
+| Test Level | SSR | SPA / Hybrid |
 |---|---|---|
-| Unit test | Application service, mapper, View Model assembler | Component logic, state reducer, API client |
-| Controller/API test | Route, binding, validation, View name, redirect, status | API contract, auth, DTO, error response |
-| Template/component test | Render template, escaping, conditional display | Component rendering, loading/error/empty states |
-| Contract test | Form/request-response contract nếu có API | Schema và tương thích API giữa frontend/backend |
-| Browser E2E | Form submit, PRG, validation, navigation | Router, API interaction, session, state updates |
-| Accessibility test | Semantic HTML, keyboard và label | Focus, live region, keyboard, route transitions |
+| Unit tests | Application services, mappers, View Model assemblers | Component logic, state reducers, API clients |
+| Controller/API tests | Routes, binding, validation, View names, redirects, statuses | API contracts, auth, DTOs, error responses |
+| Template/component tests | Template rendering, escaping, conditional display | Component rendering, loading/error/empty states |
+| Contract tests | Form/request-response contracts if APIs exist | Schema and API compatibility between frontend/backend |
+| Browser E2E | Form submits, PRG, validation, navigation | Router, API interaction, sessions, state updates |
+| Accessibility tests | Semantic HTML, keyboard, and labels | Focus, live regions, keyboard, route transitions |
 
-### Kiểm thử SSR
+### Testing SSR
 
-Với Spring MockMvc, xác minh GET trả đúng View và model attribute; POST validation thất bại trả lại form; POST thành công redirect đến URL dự kiến; CSRF được yêu cầu với cấu hình session. Template test cần kiểm tra nội dung quan trọng được render và dữ liệu không tin cậy được escape.
+With Spring `MockMvc`, verify GET returns the expected View and model attributes; invalid POST returns the form; successful POST redirects to the expected URL; CSRF is enforced with session configuration. Template tests should verify critical content renders and untrusted data is escaped.
 
-### Kiểm thử API contract
+### Testing API Contracts
 
-Kiểm tra request DTO, response DTO, status code, mã lỗi, phân trang và quy tắc validation. Contract test có thể dùng OpenAPI schema hoặc công cụ contract testing để bảo đảm frontend và backend không âm thầm lệch nhau. Đặc biệt kiểm tra enum value mới, field nullable và ngày/giờ/múi giờ.
+Verify request DTOs, response DTOs, status codes, error codes, pagination, and validation rules. Contract tests can use OpenAPI schemas or contract-testing tools to keep frontend and backend from drifting silently. Pay special attention to new enum values, nullable fields, and date/time/timezone formats.
 
-### Kiểm thử SPA
+### Testing SPAs
 
-Component test cần bao phủ loading, success, empty, validation error, business rejection, unauthorized và technical error. Test API client cần xác minh header, credentials, CSRF/token handling, parsing lỗi và timeout. Browser E2E xác minh route, refresh, Back/Forward, logout, cập nhật dữ liệu và request trực tiếp không vượt qua authorization.
+Component tests should cover loading, success, empty, validation error, business rejection, unauthorized, and technical error states. API client tests should verify headers, credentials, CSRF/token handling, error parsing, and timeouts. Browser E2E tests verify routes, refreshes, Back/Forward, logout, data updates, and that direct requests cannot bypass authorization.
 
-### Kiểm thử hybrid
+### Testing Hybrid
 
-Với SSR + hydration, kiểm tra HTML server và DOM sau hydrate có cùng dữ liệu/ý nghĩa. Tránh mismatch do thời gian, random, locale hoặc dữ liệu thay đổi giữa server render và client hydrate. Nếu JavaScript không tải, xác định rõ chức năng nào vẫn hoạt động.
+For SSR + hydration, verify server HTML and post-hydration DOM match in data and semantics. Avoid mismatches caused by timestamps, randomness, locales, or data changing between server render and client hydration. If JavaScript fails to load, verify which core features remain functional.
 
-## Những dấu hiệu ranh giới UI–API đang không rõ
+## Warning Signs of a Blurry UI–API Boundary
 
-- Controller trả trực tiếp entity ORM và frontend phụ thuộc tên field persistence.
-- Client gửi `ownerId`, `role`, `price` hoặc trạng thái mà server không xác minh.
-- Cùng một quy tắc nghiệp vụ được cài đặt riêng ở SPA và SSR Controller.
-- Component tự ghép URL và xử lý authentication theo cách khác nhau.
-- API trả exception message hoặc stack trace cho client.
-- API đổi field hoặc enum khiến client cũ hỏng mà không có deprecation/versioning.
-- SPA lưu bản sao trạng thái miền và coi đó là nguồn sự thật.
-- SSR template truy cập repository/lazy relation trong lúc render.
-- CORS được bật rộng hoặc CSRF bị tắt mà không dựa trên cơ chế credentials.
-- Client cache giữ dữ liệu người dùng sau logout hoặc đổi tenant.
-- Route SPA bị reverse proxy rewrite nhầm vào API hoặc ngược lại.
+- Controllers return ORM entities directly and the frontend depends on persistence field names.
+- Clients send `ownerId`, `role`, `price`, or status without server verification.
+- The same business rule is implemented separately in the SPA and SSR Controllers.
+- Components build URLs and handle authentication inconsistently.
+- APIs return exception messages or stack traces to clients.
+- API field or enum changes break older clients with no deprecation/versioning.
+- The SPA stores a copy of domain state and treats it as the source of truth.
+- SSR templates invoke repositories or lazy relations during rendering.
+- CORS is overly permissive or CSRF is disabled without matching the credential model.
+- Client caches retain user data after logout or tenant switches.
+- SPA routes are misrouted by reverse proxies into the API or vice versa.
 
-Khi gặp các dấu hiệu này, hãy làm rõ hợp đồng dữ liệu, xác định nguồn sự thật cho trạng thái, chuyển quy tắc về Model/application layer và để adapter UI chỉ xử lý giao tiếp, trình bày.
+When these signs appear, clarify data contracts, establish the source of truth for state, move rules back into the Model/application layer, and keep UI adapters limited to communication and presentation.
 
-## Quy trình chọn SSR, SPA hay Hybrid
+## Process for Choosing SSR, SPA, or Hybrid
 
-Khi bắt đầu một chức năng hoặc sản phẩm mới, hãy trả lời lần lượt:
+When starting a new feature or product, answer in order:
 
-1. **Loại trải nghiệm:** nội dung đọc, form CRUD, dashboard hay giao diện tương tác liên tục?
-2. **Yêu cầu tải ban đầu:** nội dung cần xuất hiện ngay, SEO hoặc hỗ trợ thiết bị yếu ở mức nào?
-3. **Độ phức tạp tương tác:** có cần state cục bộ phong phú, cập nhật realtime hoặc thao tác kéo thả không?
-4. **Kênh client:** chỉ browser hay còn mobile/desktop cần dùng cùng use case?
-5. **Hợp đồng dữ liệu:** có thể định nghĩa request/response DTO ổn định và lỗi có mã không?
-6. **Xác thực:** session cookie hay bearer token; CSRF/CORS được xử lý ra sao?
-7. **Trạng thái:** phần nào thuộc server, URL, query cache và component?
-8. **Vận hành:** frontend/API deploy cùng hay riêng; cache, CDN và fallback route được cấu hình thế nào?
-9. **Kiểm thử:** có test contract, browser flow, accessibility và bảo mật không?
-10. **Đo lường:** theo dõi request/API latency, bundle size, Core Web Vitals và lỗi client như thế nào?
+1. **Experience type:** read-heavy content, CRUD forms, dashboards, or continuous interactive UI?
+2. **Initial load requirements:** how critical are immediate content visibility, SEO, or low-end device support?
+3. **Interaction complexity:** do you need rich local state, real-time updates, or drag-and-drop?
+4. **Client channels:** browser only, or mobile/desktop clients sharing the same use cases?
+5. **Data contract:** can you define stable request/response DTOs and coded errors?
+6. **Authentication:** session cookies or bearer tokens; how are CSRF/CORS handled?
+7. **State:** which state belongs on the server, URL, query cache, and components?
+8. **Operations:** are frontend and API deployed together or separately; how are caching, CDN, and fallback routes configured?
+9. **Testing:** are there contract, browser flow, accessibility, and security tests?
+10. **Measurement:** how will you track request/API latency, bundle size, Core Web Vitals, and client errors?
 
-Một ứng dụng có thể bắt đầu bằng SSR cho form và trang nội dung, sau đó bổ sung JavaScript cho một số tương tác. Chỉ chuyển sang SPA khi lợi ích về trải nghiệm hoặc tổ chức client đủ rõ. Ngược lại, SPA có thể dùng SSR/prerender cho các route công khai. Chọn theo đặc điểm từng luồng thay vì biến một công nghệ thành quy tắc bắt buộc cho toàn bộ hệ thống.
+An application can begin with SSR for forms and content pages, then add JavaScript for targeted interactions. Switch to an SPA only when experience or client-organization benefits are clear. Conversely, SPAs can adopt SSR/prerendering for public routes. Choose based on the characteristics of each flow rather than forcing one technology across the whole system.
 
-## Câu hỏi tự đánh giá
+## Self-Assessment Questions
 
-1. SSR truyền thống và SPA khác nhau ở nơi tạo HTML và điều hướng như thế nào?
-2. Vì sao SPA không có nghĩa nghiệp vụ hoặc authorization được chuyển sang trình duyệt?
-3. Hybrid rendering có thể kết hợp những mô hình nào?
-4. Vì sao API nên trả DTO thay vì entity JPA?
-5. Những dữ liệu nào cần lấy từ principal thay vì request body?
-6. Trạng thái nào nên nằm trong URL, component, query cache hoặc database?
-7. Vì sao client validation không thay thế server validation?
-8. CORS và CSRF giải quyết hai vấn đề gì khác nhau?
-9. Khi nào BFF hữu ích và khi nào nó chỉ làm tăng độ phức tạp?
-10. Cần kiểm thử những gì để frontend và backend giữ tương thích khi API thay đổi?
+1. How do traditional SSR and SPAs differ in where HTML is generated and how navigation works?
+2. Why does an SPA not mean business logic or authorization moves to the browser?
+3. Which models can hybrid rendering combine?
+4. Why should APIs return DTOs instead of JPA entities?
+5. Which data should come from the principal instead of the request body?
+6. Which state belongs in the URL, components, query cache, or database?
+7. Why does client validation not replace server validation?
+8. What distinct problems do CORS and CSRF solve?
+9. When is a BFF useful, and when does it only add complexity?
+10. What should be tested to keep frontend and backend compatible as APIs evolve?
 
-SSR, SPA và Hybrid là các cách tổ chức phần giao diện của ứng dụng MVC. Dù HTML được tạo ở máy chủ hay component được render trong trình duyệt, nghiệp vụ và dữ liệu có thẩm quyền vẫn thuộc phía server. Ranh giới UI–API cần DTO, mã lỗi, quy tắc xác thực, phân trang và chính sách tương thích rõ ràng. Khi trạng thái được đặt đúng nơi, client không tự quyết định quy tắc bảo mật và các adapter dùng chung application service, ứng dụng có thể thay đổi cách trình bày mà không làm nghiệp vụ phụ thuộc vào một công nghệ giao diện cụ thể.
+SSR, SPA, and Hybrid are ways of organizing the UI portion of an MVC application. Whether HTML is generated on the server or components render in the browser, business logic and authoritative data remain on the server. The UI–API boundary needs clear DTOs, error codes, auth rules, pagination, and compatibility policies. When state lives in the right place, clients do not decide security rules, and adapters share application services, the application can change presentation without coupling business logic to any single UI technology.

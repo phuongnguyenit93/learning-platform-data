@@ -1,28 +1,28 @@
-# Endpoint, phiên WebSocket và vòng đời kết nối
+# Endpoint, WebSocket Session, and Connection Lifecycle
 
-Trong ứng dụng Java web chạy trên **Apache Tomcat**, WebSocket cho phép client và server trao đổi dữ liệu **hai chiều, gần thời gian thực trên một kết nối duy trì lâu dài**. Khác với HTTP request/response truyền thống, sau khi kết nối WebSocket được thiết lập, cả client lẫn server đều có thể chủ động gửi message. Điều này phù hợp cho chat, thông báo tức thời, dashboard giám sát, bảng cộng tác, trò chơi hoặc trạng thái tiến trình.
+In Java web applications running on **Apache Tomcat**, WebSocket allows client and server to exchange data **bidirectionally, in near-real time over a long-lived connection**. Unlike traditional HTTP request/response, once a WebSocket connection is established, both client and server can proactively send messages. This suits chat, instant notifications, monitoring dashboards, collaboration boards, games, or progress tracking.
 
-Tomcat cung cấp WebSocket implementation theo API Java/Jakarta tương ứng với phiên bản container. Để vận hành đúng, cần hiểu ba đối tượng trọng tâm:
+Tomcat provides a WebSocket implementation per the Java/Jakarta API corresponding to the container version. To operate it properly, you need to understand three core concepts:
 
-- **Endpoint:** điểm xử lý logic WebSocket của ứng dụng; xác định đường dẫn và các callback.
-- **WebSocket Session:** một kết nối WebSocket cụ thể với client, khác với HTTP HttpSession.
-- **Vòng đời kết nối:** từ HTTP handshake/upgrade, mở session, trao đổi message đến đóng kết nối và dọn tài nguyên.
+- **Endpoint:** the entry point handling the application's WebSocket logic; defines the path and callbacks.
+- **WebSocket Session:** a specific WebSocket connection with a client, distinct from HTTP HttpSession.
+- **Connection lifecycle:** from HTTP handshake/upgrade, opening the session, exchanging messages, to closing the connection and cleaning up resources.
 
-Bài học thuộc chương **WebSocket** trong module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, tập trung vào cơ chế Endpoint, Session và lifecycle, đồng thời kết nối với những yêu cầu vận hành Tomcat production: TLS, proxy, thread/concurrency, bảo mật, load balancing, logging và troubleshooting.
+This lesson belongs to the **WebSocket** chapter of the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module, focusing on Endpoint, Session, and lifecycle mechanisms, while connecting them to production Tomcat operational requirements: TLS, proxies, threads/concurrency, security, load balancing, logging, and troubleshooting.
 
-## 1. WebSocket giải quyết vấn đề gì?
+## 1. What problem does WebSocket solve?
 
-HTTP truyền thống thường theo mẫu:
+Traditional HTTP typically follows this pattern:
 
 ~~~text
 Client -> HTTP request  -> Server
 Client <- HTTP response <- Server
-Request kết thúc; các request sau là các trao đổi riêng
+Request ends; subsequent requests are separate exchanges
 ~~~
 
-Với nhu cầu cập nhật liên tục, một ứng dụng có thể dùng polling hoặc long polling. Nhưng việc định kỳ tạo request có thể gây lãng phí, tăng latency hoặc khiến code phức tạp.
+For continuous update needs, an application might use polling or long polling. However, periodically creating requests can cause overhead, increase latency, or complicate code.
 
-WebSocket cung cấp một kênh lâu dài:
+WebSocket provides a long-lived channel:
 
 ~~~mermaid
 sequenceDiagram
@@ -39,39 +39,39 @@ sequenceDiagram
     T-->>C: Close frame
 ~~~
 
-Sau handshake thành công, dữ liệu đi qua **WebSocket frames** trên kết nối đã nâng cấp; mỗi message không phải là một HTTP request độc lập.
+After a successful handshake, data flows through **WebSocket frames** over the upgraded connection; each message is not an independent HTTP request.
 
-### 1.1. Những trường hợp sử dụng phù hợp
+### 1.1. Suitable use cases
 
-- Chat và các thông báo cần đẩy dữ liệu tức thời.
-- Dashboard giám sát cập nhật nhiều lần trong một phút/giây.
-- Theo dõi tiến trình một tác vụ dài.
-- Ứng dụng cộng tác cần đồng bộ trạng thái giữa nhiều người.
-- Luồng sự kiện tương tác hai chiều.
+- Chat and notifications requiring instant push delivery.
+- Monitoring dashboards updating multiple times per minute/second.
+- Tracking progress of a long-running task.
+- Collaborative applications needing state synchronization across multiple users.
+- Bidirectional interactive event streams.
 
-Không nhất thiết phải dùng WebSocket cho mọi trường hợp real-time. Nếu chỉ cần server gửi dữ liệu một chiều, **Server-Sent Events (SSE)** có thể đơn giản hơn. Nếu tải thấp và tần suất cập nhật thưa, HTTP polling có thể dễ mở rộng và vận hành hơn.
+WebSocket is not strictly necessary for every real-time case. If only the server needs to send data unidirectionally, **Server-Sent Events (SSE)** can be simpler. If load is low and updates are infrequent, HTTP polling can be easier to scale and operate.
 
-### 1.2. WebSocket không thay thế HTTP API
+### 1.2. WebSocket does not replace HTTP APIs
 
-Một ứng dụng thường kết hợp:
+An application often combines both:
 
 ~~~text
-REST API: tạo đơn hàng, lấy dữ liệu ban đầu, lưu dữ liệu
-WebSocket: thông báo có đơn hàng mới, trạng thái thay đổi, tin nhắn
+REST API: create orders, fetch initial data, save data
+WebSocket: notify of new orders, status changes, messages
 ~~~
 
-Với thao tác nghiệp vụ cần transaction, idempotency và retry, REST/HTTP có thể vẫn là điểm thực hiện chính; WebSocket chỉ phát sự kiện đã được xác nhận. Đừng để một event WebSocket được hiểu nhầm thành một giao dịch đã commit thành công.
+For business operations requiring transactions, idempotency, and retries, REST/HTTP can remain the primary execution point; WebSocket only broadcasts confirmed events. Never let a WebSocket event be mistaken for a successfully committed transaction.
 
-## 2. WebSocket nằm ở đâu trong Tomcat?
+## 2. Where does WebSocket sit inside Tomcat?
 
-Ở tầng web container:
+At the web container layer:
 
 ~~~mermaid
 flowchart TD
-    Client["Client ws:// hoặc wss://"]
+    Client["Client ws:// or wss://"]
     Connector["Tomcat HTTP Connector"]
     Handshake["WebSocket handshake / upgrade"]
-    Endpoint["ServerEndpoint hoặc Endpoint"]
+    Endpoint["ServerEndpoint or Endpoint"]
     Session["WebSocket Session"]
     App["Service, DB, messaging, cache"]
 
@@ -82,27 +82,27 @@ flowchart TD
     Endpoint --> App
 ~~~
 
-Đầu tiên client kết nối tới HTTP Connector của Tomcat. Khi request hợp lệ cho WebSocket endpoint, Tomcat có thể thực hiện chuyển từ HTTP sang giao thức WebSocket, tạo session và giao quyền xử lý message cho endpoint của ứng dụng.
+First the client connects to Tomcat's HTTP Connector. When the request is valid for a WebSocket endpoint, Tomcat can transition from HTTP to the WebSocket protocol, create a session, and hand off message handling to the application's endpoint.
 
-Sau khi upgrade, connection tiếp tục được Tomcat quản lý nhưng **không còn theo mô hình một Servlet request mới cho từng WebSocket message**.
+After the upgrade, the connection continues to be managed by Tomcat, **no longer following the model of a new Servlet request per WebSocket message**.
 
-### 2.1. Các tầng cần tách biệt
+### 2.1. Layers to separate
 
-| Tầng | Trách nhiệm |
+| Layer | Responsibility |
 |---|---|
-| HTTP Connector | Tiếp nhận TCP/TLS, phân tích opening handshake |
-| WebSocket implementation | Xác minh handshake, điều khiển frame, ping/pong, close |
-| Endpoint | Nhận callback kết nối và message |
-| WebSocket Session | Đại diện một peer connection, hỗ trợ gửi/đóng và metadata |
-| Service ứng dụng | Kiểm tra quyền nghiệp vụ, quản lý room/subscription và xử lý dữ liệu |
+| HTTP Connector | Accepts TCP/TLS, parses opening handshake |
+| WebSocket implementation | Validates handshake, handles frames, ping/pong, close |
+| Endpoint | Receives connection and message callbacks |
+| WebSocket Session | Represents a peer connection, supports sending/closing and metadata |
+| Application service | Checks business permissions, manages rooms/subscriptions, and processes data |
 
-Một Endpoint không cần tự đọc raw TCP frame; implementation WebSocket của Tomcat làm phần giao thức đó. Ứng dụng chỉ cần xử lý message và chính sách kết nối ở mức API.
+An Endpoint does not need to read raw TCP frames itself; Tomcat's WebSocket implementation handles that protocol work. The application only needs to handle messages and connection policies at the API level.
 
-## 3. Opening handshake: HTTP trước, WebSocket sau
+## 3. Opening handshake: HTTP first, WebSocket second
 
-Với WebSocket qua HTTP/1.1, client bắt đầu bằng request upgrade.
+With WebSocket over HTTP/1.1, the client starts with an upgrade request.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~http
 GET /orders/ws/updates HTTP/1.1
@@ -114,7 +114,7 @@ Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==
 Origin: https://app.example.com
 ~~~
 
-Server chấp nhận sẽ phản hồi tương tự:
+An accepting server responds similarly to:
 
 ~~~http
 HTTP/1.1 101 Switching Protocols
@@ -123,40 +123,40 @@ Connection: Upgrade
 Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
 ~~~
 
-Các giá trị khóa trong ví dụ là giá trị tài liệu minh họa theo giao thức, **không phải token đăng nhập**.
+The key values in the example are illustrative protocol documentation values, **not login tokens**.
 
-Những điểm chính:
+Key points:
 
-1. URL ban đầu là HTTP(S) và có một đường dẫn endpoint.
-2. Các header upgrade/handshake cần đúng.
-3. Tomcat xác định ứng dụng/endpoint phù hợp.
-4. Các bước authentication, origin/subprotocol hoặc policy tương ứng phải được áp dụng.
-5. Nếu chấp nhận, kết nối HTTP/1.1 chuyển sang WebSocket với status **101**.
-6. Nếu thất bại trước upgrade, server có thể trả status HTTP thông thường như 400, 401, 403 hoặc 404 tùy nguyên nhân.
+1. The initial URL is HTTP(S) and has an endpoint path.
+2. The upgrade/handshake headers must be valid.
+3. Tomcat identifies the matching application/endpoint.
+4. Corresponding authentication, origin/subprotocol, or policy steps must be applied.
+5. If accepted, the HTTP/1.1 connection transitions to WebSocket with status **101**.
+6. If it fails before upgrade, the server may return a normal HTTP status such as 400, 401, 403, or 404 depending on the cause.
 
-Với các giao thức HTTP mới hơn, có những cơ chế thiết lập WebSocket khác như extended CONNECT theo RFC tương ứng. **Không giả định mọi proxy, trình duyệt và Tomcat đều hỗ trợ WebSocket qua HTTP/2 theo cùng một cách**; ví dụ ở đây dùng HTTP/1.1 upgrade phổ biến.
+With newer HTTP protocols, there are other WebSocket setup mechanisms such as extended CONNECT per the corresponding RFC. **Do not assume every proxy, browser, and Tomcat supports WebSocket over HTTP/2 identically**; the examples here use the common HTTP/1.1 upgrade.
 
-### 3.1. ws:// và wss://
+### 3.1. ws:// and wss://
 
-| Scheme | Ý nghĩa | Khuyến nghị |
+| Scheme | Meaning | Recommendation |
 |---|---|---|
-| ws:// | WebSocket không dùng TLS ở chặng hiện tại | Chỉ cân nhắc trong mạng thử nghiệm hoặc kênh nội bộ được đánh giá bảo mật |
-| wss:// | WebSocket qua TLS | Dùng khi client truy cập qua Internet hoặc trang HTTPS |
+| ws:// | WebSocket without TLS on the current leg | Consider only in test networks or security-reviewed internal channels |
+| wss:// | WebSocket over TLS | Use when clients connect over the Internet or HTTPS pages |
 
-Khi trang web được phục vụ qua HTTPS, client trình duyệt thông thường nên kết nối bằng **wss://** để tránh mixed-content và bảo đảm confidentiality/integrity ở chặng public.
+When a web page is served over HTTPS, browser clients should normally connect using **wss://** to avoid mixed-content and ensure confidentiality/integrity on the public leg.
 
-### 3.2. Context path và endpoint path
+### 3.2. Context path and endpoint path
 
-Giả sử WAR **orders.war** được deploy tại Context **/orders**, còn endpoint khai báo:
+Suppose WAR **orders.war** is deployed at Context **/orders**, and the endpoint declares:
 
 ~~~java
 @ServerEndpoint("/ws/updates")
 public class UpdatesEndpoint {
-    // Các callback
+    // Callbacks
 }
 ~~~
 
-URL public thông thường là:
+The typical public URL is:
 
 ~~~text
 wss://app.example.com/orders/ws/updates
@@ -164,48 +164,48 @@ wss://app.example.com/orders/ws/updates
                      Context Endpoint path
 ~~~
 
-Nếu application deploy dưới ROOT Context, đường dẫn sẽ khác. Không hardcode đường dẫn thiếu context path nếu ứng dụng có thể chạy ở nhiều môi trường.
+If the application is deployed under the ROOT Context, the path will differ. Do not hardcode paths missing the context path if the application can run across multiple environments.
 
-### 3.3. Header Upgrade không phải authentication
+### 3.3. The Upgrade header is not authentication
 
-Việc một client gửi **Upgrade: websocket** chỉ yêu cầu đổi giao thức. Nó **không chứng minh danh tính**, không cấp role và không kiểm tra quyền truy cập room/dữ liệu.
+A client sending **Upgrade: websocket** only requests a protocol switch. It **does not prove identity**, does not grant roles, and does not verify permissions to access rooms/data.
 
-Handshake hợp lệ về kỹ thuật vẫn cần những lớp kiểm soát bảo mật phù hợp.
+A technically valid handshake still requires appropriate security control layers.
 
-## 4. Hai mô hình Endpoint của Jakarta WebSocket
+## 4. Two Endpoint models in Jakarta WebSocket
 
-API server hỗ trợ hai cách tổ chức chủ yếu:
+The server API supports two primary ways of organizing endpoints:
 
-| Cách | Tính chất | Khi phù hợp |
+| Approach | Characteristics | When suitable |
 |---|---|---|
-| Annotated Endpoint | Dùng @ServerEndpoint và callback @OnOpen/@OnMessage/... | Dễ học, ít boilerplate |
-| Programmatic Endpoint | Kế thừa Endpoint và đăng ký bằng ServerEndpointConfig/ServerContainer | Cần cấu hình linh hoạt, lifecycle/integration đặc biệt |
+| Annotated Endpoint | Uses @ServerEndpoint and @OnOpen/@OnMessage/... callbacks | Easy to learn, minimal boilerplate |
+| Programmatic Endpoint | Extends Endpoint and registers via ServerEndpointConfig/ServerContainer | Needs flexible configuration, special lifecycle/integration |
 
-Hai cách đều dùng **jakarta.websocket.Session** ở Tomcat thuộc dòng Jakarta và đều có vòng đời kết nối tương tự.
+Both approaches use **jakarta.websocket.Session** on Jakarta-line Tomcat and have a similar connection lifecycle.
 
-### 4.1. Phiên bản Javax và Jakarta
+### 4.1. Javax and Jakarta versions
 
-Với Tomcat 9, API thường ở namespace:
+With Tomcat 9, the API is typically in namespace:
 
 ~~~java
 import javax.websocket.Session;
 import javax.websocket.server.ServerEndpoint;
 ~~~
 
-Với Tomcat 10.1+:
+With Tomcat 10.1+:
 
 ~~~java
 import jakarta.websocket.Session;
 import jakarta.websocket.server.ServerEndpoint;
 ~~~
 
-Tomcat 9 và Tomcat 10.1 không cùng namespace Servlet/WebSocket API. Một WAR sử dụng javax.websocket thường cần được chuyển đổi source/dependencies phù hợp trước khi deploy lên dòng Tomcat Jakarta.
+Tomcat 9 and Tomcat 10.1 do not share the same Servlet/WebSocket API namespace. A WAR using javax.websocket typically needs appropriate source/dependency migration before deploying onto the Jakarta line of Tomcat.
 
-Ứng dụng nên khai báo WebSocket API ở dependency compile theo cách **không đóng gói bản API trùng với bản container cung cấp** (ví dụ scope provided khi dùng Maven), theo đúng phiên bản Tomcat mục tiêu.
+Applications should declare the WebSocket API as a compile dependency in a way that **does not package a duplicate API alongside the container-provided one** (e.g., Maven scope provided), matching the target Tomcat version.
 
-## 5. Ví dụ Annotated Endpoint hoàn chỉnh
+## 5. Complete Annotated Endpoint example
 
-Ví dụ một Echo Endpoint tối giản trên Tomcat 10.1+:
+Example of a minimal Echo Endpoint on Tomcat 10.1+:
 
 ~~~java
 package com.example.orders.websocket;
@@ -271,7 +271,7 @@ public class EchoEndpoint {
 }
 ~~~
 
-Với WAR ở Context **/orders**, một browser client có thể kết nối:
+With the WAR at Context **/orders**, a browser client can connect:
 
 ~~~javascript
 const socket = new WebSocket(
@@ -295,44 +295,44 @@ socket.addEventListener("error", () => {
 });
 ~~~
 
-Đây là ví dụ học tập, **không phải endpoint production hoàn chỉnh**: chưa có xác thực, kiểm tra dữ liệu nghiệp vụ, quota, distributed messaging hay quản lý slow consumers.
+This is a learning example, **not a complete production endpoint**: it lacks authentication, business data validation, quotas, distributed messaging, or slow consumer management.
 
-### 5.1. Vì sao dùng @OnOpen?
+### 5.1. Why use @OnOpen?
 
-**@OnOpen** được gọi sau khi endpoint và WebSocket Session được thiết lập thành công. Đây là thời điểm phù hợp để:
+**@OnOpen** is called after the endpoint and WebSocket Session are successfully established. This is the right time to:
 
-- Ghi event kết nối vào log/metrics.
-- Đặt idle timeout và một số giới hạn session.
-- Xác nhận trạng thái danh tính hoặc subscription ở tầng ứng dụng.
-- Đăng ký session vào registry nếu cần phát sự kiện.
-- Khởi tạo resource **thuộc riêng connection**, nếu ứng dụng thật sự cần.
+- Record connection events in logs/metrics.
+- Set idle timeout and session limits.
+- Confirm identity state or application-level subscriptions.
+- Register the session in a registry if events need to be emitted.
+- Initialize **connection-specific** resources, if the application truly needs them.
 
-Không nên chạy truy vấn blocking rất lâu trong @OnOpen hoặc thực hiện công việc có thể làm cạn tài nguyên Connector/worker threads.
+Do not run very long blocking queries in @OnOpen or perform work that could exhaust Connector/worker thread resources.
 
-### 5.2. Vì sao dùng @OnMessage?
+### 5.2. Why use @OnMessage?
 
-**@OnMessage** nhận nội dung WebSocket message tương ứng kiểu handler. Trong ví dụ, handler nhận text message và gửi phản hồi bằng **AsyncRemote**.
+**@OnMessage** receives WebSocket message contents matching the handler type. In the example, the handler receives a text message and sends a response using **AsyncRemote**.
 
-Không coi message đã nhận là đáng tin: phải kiểm tra loại message, kích thước, cấu trúc JSON, role, quyền trên room/object, và giới hạn tần suất nếu cần.
+Do not treat received messages as trustworthy: validate message type, size, JSON structure, roles, permissions on rooms/objects, and rate limits if needed.
 
-### 5.3. Vì sao phải có @OnError?
+### 5.3. Why must @OnError exist?
 
-**@OnError** cho phép quan sát lỗi trong quá trình xử lý endpoint hoặc kết nối. Tuy nhiên:
+**@OnError** lets you observe errors during endpoint or connection processing. However:
 
-- Không phải mọi network failure sẽ được phát hiện ngay.
-- @OnError không nhất thiết đồng nghĩa session đã đóng.
-- Lỗi có thể xảy ra trong khi gửi asynchronous; cần xử lý kết quả send.
-- Không được để việc ghi log lỗi lại làm lộ payload, token hoặc dữ liệu cá nhân.
+- Not every network failure is detected immediately.
+- @OnError does not necessarily mean the session is closed.
+- Errors can occur during asynchronous sends; send results must be handled.
+- Error logging must not leak payloads, tokens, or personal data.
 
-### 5.4. Vì sao phải có @OnClose?
+### 5.4. Why must @OnClose exist?
 
-**@OnClose** là nơi dọn tài nguyên theo connection: loại session khỏi registry, hủy subscription, cập nhật metric, giải phóng tham chiếu và tài nguyên liên quan.
+**@OnClose** is where per-connection resources are cleaned up: removing the session from registries, canceling subscriptions, updating metrics, and releasing references and associated resources.
 
-Phải viết cleanup **idempotent** vì lỗi và đường đóng kết nối có thể xuất hiện theo thứ tự khác nhau. Đồng thời phải tính đến việc TCP bị cắt bất ngờ: callback đóng chỉ xảy ra khi container nhận biết kết nối đã kết thúc; có thể có độ trễ đáng kể.
+Write cleanup to be **idempotent** because errors and connection close paths can occur in varying orders. Also account for sudden TCP drops: the close callback only runs when the container detects the connection has ended; there can be significant delay.
 
-## 6. Lifecycle của một kết nối WebSocket
+## 6. Lifecycle of a WebSocket connection
 
-Có thể mô hình hóa vòng đời:
+The lifecycle can be modeled as:
 
 ~~~mermaid
 stateDiagram-v2
@@ -342,52 +342,52 @@ stateDiagram-v2
     Rejected --> [*]
     Open --> Open: Receive / send message
     Open --> Open: Ping / pong
-    Open --> Closing: Local close hoặc peer close
+    Open --> Closing: Local close or peer close
     Open --> Closing: Fatal error / timeout detected
-    Closing --> Closed: Close handshake hoặc transport ends
+    Closing --> Closed: Close handshake or transport ends
     Closed --> [*]
 ~~~
 
-Trong thuật toán thực tế, lỗi có thể xảy ra ở bất kỳ giai đoạn nào và có những hành vi không được đảm bảo chỉ bằng sơ đồ.
+In real execution, errors can happen at any stage and some behaviors are not guaranteed by a diagram alone.
 
-### 6.1. Trước @OnOpen
+### 6.1. Before @OnOpen
 
-- Client mở TCP/TLS connection.
-- Gửi HTTP opening handshake.
-- Tomcat và các thành phần bảo mật/handshake liên quan kiểm tra request.
-- Nếu handshake bị từ chối, **không tạo WebSocket Session mở** cho endpoint và @OnOpen không được gọi.
+- Client opens a TCP/TLS connection.
+- Sends the HTTP opening handshake.
+- Tomcat and relevant security/handshake components inspect the request.
+- If the handshake is rejected, **no open WebSocket Session is created** for the endpoint and @OnOpen is not invoked.
 
-Vì vậy, một lỗi HTTP 401/403 trong handshake không thể được xử lý hoàn toàn bằng @OnMessage của endpoint.
+Therefore, an HTTP 401/403 error during the handshake cannot be handled solely inside the endpoint's @OnMessage.
 
-### 6.2. Trong trạng thái mở
+### 6.2. In the open state
 
-Endpoint có thể nhận nhiều message trong một kết nối. Các message có thể được gửi bởi client hoặc server; chúng có thể chứa text/binary payload, còn ping/pong là WebSocket control frames.
+The endpoint can receive many messages over one connection. Messages can be sent by client or server; they may contain text/binary payloads, while ping/pong are WebSocket control frames.
 
-**Session ID** chỉ đại diện connection trong phạm vi API/container; không phải user ID, session login token hoặc một định danh lâu dài cho nghiệp vụ.
+**Session ID** only represents the connection within API/container scope; it is not a user ID, login session token, or a long-lived business identifier.
 
-### 6.3. Khi đóng kết nối
+### 6.3. When closing the connection
 
-Đóng chuẩn thường liên quan đến WebSocket Close frame và close handshake. Khi phía peer hoặc application yêu cầu đóng, container chuyển sang trạng thái kết thúc, rồi xử lý cleanup.
+Standard closure usually involves a WebSocket Close frame and close handshake. When the peer or application requests closing, the container transitions to closing state and handles cleanup.
 
-Khi mạng bị mất đột ngột, không nhất thiết có Close frame; một phía có thể chưa biết peer đã biến mất cho đến khi phát hiện lỗi đọc/ghi, heartbeat hoặc idle timeout.
+When the network drops suddenly, there may not be a Close frame; one side may not know the peer vanished until a read/write error, heartbeat, or idle timeout occurs.
 
-## 7. WebSocket Session khác HTTP HttpSession
+## 7. WebSocket Session differs from HTTP HttpSession
 
-Đây là điểm rất dễ gây lỗi khi xây dựng tính năng chat hoặc notification.
+This is a very common source of bugs when building chat or notification features.
 
-| Đặc điểm | WebSocket Session | HTTP HttpSession |
+| Aspect | WebSocket Session | HTTP HttpSession |
 |---|---|---|
-| Class API | jakarta.websocket.Session | jakarta.servlet.http.HttpSession |
-| Đại diện | Một kết nối WebSocket | Phiên HTTP phía server thường gắn với session cookie |
-| Tạo khi | WebSocket handshake thành công | Ứng dụng/container tạo HTTP session theo nhu cầu |
+| API class | jakarta.websocket.Session | jakarta.servlet.http.HttpSession |
+| Represents | One WebSocket connection | Server-side HTTP session usually tied to a session cookie |
+| Created when | WebSocket handshake succeeds | Application/container creates HTTP session as needed |
 | ID | session.getId() | httpSession.getId() |
-| Kết thúc | Close/transport failure/timeout | Invalidate/timeout của HTTP session |
-| Vai trò | Gửi/nhận WebSocket, metadata connection | Lưu trạng thái phiên web theo thiết kế |
-| Quan hệ với user | Có thể gắn Principal nhưng không đồng nhất user | Có thể chứa login/session state |
+| Terminates | Close/transport failure/timeout | HTTP session invalidation/timeout |
+| Role | Sending/receiving WebSocket, connection metadata | Storing web session state per design |
+| User relationship | May carry Principal, not identical to user | May hold login/session state |
 
-**Một user có thể mở nhiều WebSocket Session**: nhiều tab, thiết bị hoặc reconnect. Một HTTP session có thể liên hệ với nhiều WebSocket connections, nhưng không được suy ra mỗi HttpSession tương ứng một WebSocket Session.
+**One user can open multiple WebSocket Sessions**: multiple tabs, devices, or reconnects. One HTTP session can relate to multiple WebSocket connections, but you must not infer a one-to-one mapping between HttpSession and WebSocket Session.
 
-### 7.1. Các API quan trọng trên WebSocket Session
+### 7.1. Important APIs on WebSocket Session
 
 ~~~java
 String id = session.getId();
@@ -410,11 +410,11 @@ session.getMaxIdleTimeout();
 session.close();
 ~~~
 
-Không phải mọi property đều có giá trị; ví dụ getUserPrincipal() có thể trả null khi endpoint không có cơ chế xác thực.
+Not every property always has a value; for example getUserPrincipal() may return null when the endpoint has no authentication mechanism.
 
-### 7.2. userProperties để lưu metadata ngắn hạn
+### 7.2. userProperties for short-lived metadata
 
-Session cung cấp map metadata:
+Session provides a metadata map:
 
 ~~~java
 session.getUserProperties().put("roomId", "room-123");
@@ -423,28 +423,28 @@ Object roomId =
         session.getUserProperties().get("roomId");
 ~~~
 
-Nên lưu những giá trị **nhỏ, cần thiết và thuộc connection** như roomId, subscription ID hoặc user ID đã được xác minh.
+Store only **small, necessary, connection-scoped** values such as roomId, subscription IDs, or verified user IDs.
 
-Không đặt password, token bí mật, entity chứa dữ liệu nhạy cảm hoặc object lớn vào userProperties. Khi kết nối kết thúc, cần giải phóng tham chiếu và resource liên quan theo lifecycle.
+Do not place passwords, secret tokens, entities holding sensitive data, or large objects into userProperties. When the connection ends, release references and related resources per lifecycle.
 
-### 7.3. HttpSession logout có tự đóng WebSocket không?
+### 7.3. Does HttpSession logout automatically close WebSockets?
 
-**Không nên giả định** invalidating HttpSession hoặc logout HTTP sẽ lập tức đóng mọi kết nối WebSocket đã được thiết lập. Việc xác thực handshake chỉ là một thời điểm; connection đã mở có thể tồn tại lâu hơn thay đổi quyền.
+**Do not assume** invalidating HttpSession or logging out over HTTP will immediately close all established WebSocket connections. Handshake authentication is only a point-in-time check; an open connection can outlive permission changes.
 
-Nếu ứng dụng cần revoke quyền ngay:
+If the application needs to revoke permissions immediately:
 
-1. Liên kết các WebSocket Session đang mở với user/session identity phù hợp.
-2. Khi logout/revoke, phát sự kiện đóng connection có liên quan.
-3. Kiểm tra authorization cho từng message hoặc mỗi thao tác nhạy cảm.
-4. Thực hiện cleanup và không để token/role cũ tiếp tục điều khiển nghiệp vụ.
+1. Associate open WebSocket Sessions with the appropriate user/session identity.
+2. On logout/revocation, emit an event to close the relevant connections.
+3. Check authorization for every message or every sensitive operation.
+4. Perform cleanup and prevent stale tokens/roles from continuing to drive business actions.
 
-Với nhiều node Tomcat, logout/revoke cần được truyền tới những node khác qua cơ chế chia sẻ sự kiện.
+With multiple Tomcat nodes, logout/revocation must be propagated to other nodes via an event-sharing mechanism.
 
-## 8. Vòng đời của Endpoint instance và thread safety
+## 8. Endpoint instance lifecycle and thread safety
 
-Theo mô hình annotated endpoint thông thường, WebSocket container tạo **một Endpoint instance cho mỗi peer connection**. Điều này làm field của instance có thể phù hợp cho một số state chỉ thuộc connection.
+Under the typical annotated endpoint model, the WebSocket container creates **one Endpoint instance per peer connection**. This makes instance fields suitable for certain connection-only state.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ServerEndpoint("/ws/counter")
@@ -460,51 +460,51 @@ public class CounterEndpoint {
 }
 ~~~
 
-Đây là ví dụ minh họa, không phải một giải pháp đồng thời tổng quát cho mọi runtime/extension.
+This is an illustrative example, not a general concurrency solution for all runtimes/extensions.
 
-### 8.1. Custom Configurator có thể thay đổi quy tắc instance
+### 8.1. A custom Configurator can change instance rules
 
-Một cấu hình programmatic hoặc **ServerEndpointConfig.Configurator** có thể tùy biến cách tạo Endpoint instance. Nếu application chủ động trả về một singleton instance cho nhiều kết nối, dữ liệu trong field instance có thể trở thành shared mutable state.
+A programmatic configuration or **ServerEndpointConfig.Configurator** can customize how Endpoint instances are created. If the application deliberately returns a singleton instance for multiple connections, data in instance fields becomes shared mutable state.
 
-Không giả định mọi @ServerEndpoint đều được cô lập theo connection nếu project đã thay đổi cơ chế khởi tạo endpoint.
+Do not assume every @ServerEndpoint is isolated per connection if the project has altered endpoint instantiation.
 
-### 8.2. Static fields luôn cần xem xét tính đồng thời
+### 8.2. Static fields always require concurrency consideration
 
-Ví dụ registry:
+Registry example:
 
 ~~~java
 private static final Map<String, Session> SESSIONS =
         new ConcurrentHashMap<>();
 ~~~
 
-Nhiều connection có thể thêm/xóa cùng lúc, vì vậy dùng HashMap thường với mutation đồng thời không an toàn.
+Multiple connections can add/remove concurrently, so using a regular HashMap with concurrent mutations is unsafe.
 
-ConcurrentHashMap chỉ giúp bảo vệ các thao tác map theo hợp đồng concurrency của nó; **không tự bảo đảm WebSocket send an toàn**, không kiểm soát backpressure và không đồng bộ dữ liệu nghiệp vụ trong database.
+ConcurrentHashMap only protects map operations per its concurrency contract; **it does not automatically make WebSocket sends thread-safe**, does not control backpressure, and does not synchronize business data in the database.
 
-### 8.3. Callback không đồng nghĩa một thread cố định
+### 8.3. Callbacks do not mean one fixed thread
 
-Các callback của cùng một session không nên được thiết kế dựa trên giả định "luôn được gọi trên cùng thread". Server container quản lý các thread phục vụ I/O và dispatch.
+Callbacks for the same session must not be designed around the assumption "always invoked on the same thread." The server container manages threads for I/O and dispatching.
 
-Một Endpoint dùng thêm scheduler, async send callback hoặc message broker có thể có công việc song song với callback nhận message. Vì vậy, mọi shared state cần được thiết kế thread-safe và có lifecycle rõ ràng.
+An Endpoint using an additional scheduler, async send callbacks, or a message broker may have work executing in parallel with message-receiving callbacks. Therefore, all shared state must be thread-safe with a clear lifecycle.
 
-Không sử dụng **ThreadLocal** làm nơi lưu connection identity xuyên nhiều WebSocket messages; callback sau có thể chạy trên thread khác, còn thread của Tomcat thường được tái sử dụng.
+Do not use **ThreadLocal** to store connection identity across multiple WebSocket messages; later callbacks may run on different threads, and Tomcat threads are routinely reused.
 
-## 9. Nhận text và binary message
+## 9. Receiving text and binary messages
 
-WebSocket có thể mang text hoặc binary data. API endpoint có nhiều kiểu message handler.
+WebSocket can carry text or binary data. The endpoint API has multiple message handler styles.
 
-### 9.1. Text message
+### 9.1. Text messages
 
 ~~~java
 @OnMessage
 public void onText(String text, Session session) {
-    // Parse JSON, kiểm tra quyền và xử lý nghiệp vụ
+    // Parse JSON, check permissions, and execute business logic
 }
 ~~~
 
-Text payload thường chứa JSON, nhưng JSON **không tự được WebSocket xác minh**. Hãy kiểm tra schema, độ dài, kiểu dữ liệu, thứ tự event và các giá trị cho phép.
+Text payloads often contain JSON, but JSON **is not automatically validated by WebSocket**. Validate schema, length, data types, event order, and allowed values.
 
-### 9.2. Binary message
+### 9.2. Binary messages
 
 ~~~java
 @OnMessage
@@ -513,17 +513,17 @@ public void onBinary(
         Session session) {
 
     int bytes = payload.remaining();
-    // Xử lý binary theo protocol riêng của ứng dụng.
+    // Process binary per the application's own protocol.
 }
 ~~~
 
-Không mặc định mọi binary message là ảnh, file hoặc dữ liệu được nén. Cần xác định content format ở mức application protocol.
+Do not assume every binary message is an image, file, or compressed data. Define the content format at the application protocol level.
 
-### 9.3. Whole message và partial message
+### 9.3. Whole messages and partial messages
 
-Một WebSocket message có thể gồm nhiều frames. API cho phép xử lý message ở dạng **whole** hoặc **partial**, tùy handler.
+A WebSocket message can consist of multiple frames. The API allows handling messages as **whole** or **partial**, depending on the handler.
 
-Ví dụ một handler partial text theo kiểu minh họa:
+Example of an illustrative partial text handler:
 
 ~~~java
 @OnMessage
@@ -532,61 +532,61 @@ public void onPartialText(
         boolean last,
         Session session) {
 
-    // Tích lũy dữ liệu có giới hạn theo connection,
-    // xử lý khi last == true.
+    // Accumulate data within per-connection limits,
+    // process when last == true.
 }
 ~~~
 
-Nếu tự tích lũy fragment, phải giới hạn tổng dung lượng và xử lý lỗi giữa chừng. **Không tạo StringBuilder không giới hạn** vì một client có thể gửi dữ liệu kéo dài làm cạn heap.
+If accumulating fragments manually, cap total size and handle mid-stream errors. **Do not create an unbounded StringBuilder** because a client could send prolonged data and exhaust the heap.
 
-Không khai báo nhiều handler mâu thuẫn cho cùng loại message ở một endpoint mà không theo hợp đồng API.
+Do not declare multiple conflicting handlers for the same message type on one endpoint outside the API contract.
 
-### 9.4. Decoder và Encoder
+### 9.4. Decoders and Encoders
 
-Jakarta WebSocket có khái niệm **Decoder** và **Encoder** để chuyển giữa message payload với object ứng dụng. Ví dụ có thể khai báo encoder/decoder tại @ServerEndpoint.
+Jakarta WebSocket has **Decoder** and **Encoder** concepts to convert between message payloads and application objects. For example, encoders/decoders can be declared on @ServerEndpoint.
 
-Dù dùng decoder, vẫn cần validate schema và quyền. Decoder chỉ là bước chuyển dữ liệu, không được hiểu là đã làm sạch mọi payload hoặc xác thực người gửi.
+Even when using a decoder, you still need to validate schemas and permissions. A decoder is only a data conversion step, not payload sanitization or sender authentication.
 
-## 10. Gửi message: BasicRemote và AsyncRemote
+## 10. Sending messages: BasicRemote and AsyncRemote
 
-Một WebSocket Session cung cấp hai hình thức gửi:
+A WebSocket Session provides two sending modes:
 
-| API | Cách sử dụng | Cảnh báo |
+| API | Usage | Caveat |
 |---|---|---|
-| session.getBasicRemote() | Gửi theo lời gọi đồng bộ/blocking tùy operation | Có thể giữ thread trong lúc I/O |
-| session.getAsyncRemote() | Gửi bất đồng bộ và nhận kết quả qua callback/Future | Phải quản lý lỗi, queue và tiến độ send |
-| @OnMessage trả về giá trị | Container có thể gửi kết quả như response message | Phù hợp handler đơn giản, không thay cơ chế dispatch phức tạp |
+| session.getBasicRemote() | Sends synchronously/blocking depending on operation | May hold the thread during I/O |
+| session.getAsyncRemote() | Sends asynchronously and gets result via callback/Future | Must manage errors, queues, and send progress |
+| @OnMessage return value | Container can send return value as response message | Fits simple handlers; does not replace complex dispatch |
 
-Ví dụ gửi một text message đồng bộ:
+Example sending a synchronous text message:
 
 ~~~java
 try {
     session.getBasicRemote().sendText("hello");
 } catch (IOException e) {
-    // Ghi log có kiểm soát và dọn connection nếu cần.
+    // Log in a controlled manner and clean up connection if needed.
 }
 ~~~
 
-Ví dụ bất đồng bộ:
+Asynchronous example:
 
 ~~~java
 session.getAsyncRemote().sendText(
     "hello",
     result -> {
         if (!result.isOK()) {
-            // Thu thập send failure, áp dụng chính sách cleanup.
+            // Collect send failure, apply cleanup policy.
         }
     }
 );
 ~~~
 
-### 10.1. Không gửi đồng thời một cách thiếu kiểm soát
+### 10.1. Do not send concurrently without coordination
 
-Nếu hai thread gửi message vào cùng một Session cùng lúc, có thể phát sinh lỗi trạng thái gửi hoặc trộn thao tác không hợp lệ. Cách xử lý phụ thuộc implementation và loại send.
+If two threads send messages to the same Session at the same time, send state errors or invalid interleaved operations may occur. Exact behavior depends on the implementation and send type.
 
-Với hệ thống production, thường cần **hàng đợi gửi theo connection** và chiến lược serialize các send operations theo đúng API/container mà ứng dụng sử dụng.
+In production systems, you generally need a **per-connection send queue** and a strategy to serialize send operations per the API/container the application uses.
 
-Một thiết kế:
+One design:
 
 ~~~text
 Events / business producers
@@ -595,19 +595,19 @@ Events / business producers
 Per-session bounded outbound queue
          |
          v
-Một send operation đang thực hiện
+One send operation in-flight
          |
     send completion callback
          |
          v
-Gửi message tiếp theo hoặc đóng khi lỗi
+Send next message or close on error
 ~~~
 
-Đừng dùng một lock giữ suốt thời gian gửi blocking đến client chậm trong thread xử lý nghiệp vụ.
+Do not hold a lock throughout a blocking send to a slow client on a business processing thread.
 
-### 10.2. isOpen() không bảo đảm send chắc chắn thành công
+### 10.2. isOpen() does not guarantee send will succeed
 
-Ví dụ:
+Example:
 
 ~~~java
 if (session.isOpen()) {
@@ -615,19 +615,19 @@ if (session.isOpen()) {
 }
 ~~~
 
-Giữa lúc kiểm tra isOpen() và lúc gửi, peer có thể đóng connection. Vì vậy cần xử lý send failure ngay cả khi isOpen() vừa trả true.
+Between checking isOpen() and sending, the peer may close the connection. Therefore you must handle send failures even when isOpen() just returned true.
 
-### 10.3. Thứ tự gửi message
+### 10.3. Message sending order
 
-Nếu ứng dụng cần thứ tự tuyệt đối của các sự kiện, nó phải định nghĩa một thứ tự tại tầng nghiệp vụ và quản lý hàng đợi send tương ứng.
+If the application requires strict ordering of events, it must define an ordering at the business layer and manage the send queue accordingly.
 
-Không nên để nhiều worker threads gọi AsyncRemote cùng lúc rồi ngầm giả định thứ tự thông điệp đúng theo thứ tự hoàn tất transaction.
+Do not let multiple worker threads call AsyncRemote concurrently and implicitly assume message order matches transaction completion order.
 
-## 11. Quản lý nhiều kết nối và broadcast
+## 11. Managing multiple connections and broadcasting
 
-Một chat room thường có nhiều connection cần nhận cùng sự kiện.
+A chat room often has many connections needing to receive the same event.
 
-Registry khái niệm:
+Conceptual registry:
 
 ~~~java
 private static final
@@ -635,34 +635,34 @@ private static final
         new java.util.concurrent.ConcurrentHashMap<>();
 ~~~
 
-Trong @OnOpen:
+In @OnOpen:
 
 ~~~java
 CLIENTS.put(session.getId(), session);
 ~~~
 
-Trong @OnClose và các nhánh lỗi kết thúc:
+In @OnClose and terminal error branches:
 
 ~~~java
 CLIENTS.remove(session.getId(), session);
 ~~~
 
-Đây chỉ là phác thảo logic, không phải toàn bộ chương trình production.
+This is only a logic sketch, not a full production program.
 
-### 11.1. Tại sao không lưu session mà không có cleanup?
+### 11.1. Why not store sessions without cleanup?
 
-Session giữ tham chiếu đến tài nguyên connection và metadata. Nếu registry giữ Session sau khi client đóng, ứng dụng có thể:
+A Session holds references to connection resources and metadata. If the registry retains a Session after the client closes, the application can:
 
-- Tăng heap theo thời gian.
-- Liên tục gửi vào connection không còn hoạt động.
-- Giữ classloader của phiên WAR cũ sau redeploy.
-- Làm sai số liệu users online.
+- Grow heap over time.
+- Repeatedly attempt to send to inactive connections.
+- Retain the old WAR's classloader after redeploy.
+- Skew online user counts.
 
-Cleanup cần idempotent và được gắn với lifecycle, timeout, logout/revoke hoặc quá trình undeploy.
+Cleanup must be idempotent and tied to lifecycle, timeouts, logout/revocation, or undeployment.
 
-### 11.2. Broadcast không đồng nghĩa gửi vô hạn
+### 11.2. Broadcasting does not mean unbounded sending
 
-Một vòng lặp:
+A loop:
 
 ~~~java
 for (Session client : CLIENTS.values()) {
@@ -670,35 +670,35 @@ for (Session client : CLIENTS.values()) {
 }
 ~~~
 
-mang tính minh họa và **chưa xử lý concurrency/backpressure/send completion**. Nếu có hàng chục nghìn client và một số client quá chậm, bộ đệm outbound có thể tăng mạnh.
+is illustrative and **does not handle concurrency/backpressure/send completion**. With tens of thousands of clients where some are very slow, outbound buffers can surge rapidly.
 
-Cần giới hạn queue, theo dõi send latency, có retry/skip/close policy và không để một client chậm cản trở các client khác.
+Bound queues, monitor send latency, apply retry/skip/close policies, and prevent one slow client from hindering other clients.
 
-### 11.3. Mỗi node Tomcat chỉ biết session của chính mình
+### 11.3. Each Tomcat node only knows its own sessions
 
-Nếu có Tomcat A và B sau load balancer:
+If you have Tomcat A and B behind a load balancer:
 
 ~~~text
 Client A --> Tomcat A (Session A)
 Client B --> Tomcat B (Session B)
 ~~~
 
-Registry trong JVM A không nhìn thấy Session B ở JVM B. Muốn broadcast cross-node, cần dùng một **message broker/pub-sub/shared event layer** phù hợp, còn mỗi node chỉ gửi tới connection mà nó đang sở hữu.
+The registry in JVM A does not see Session B in JVM B. To broadcast cross-node, use a suitable **message broker/pub-sub/shared event layer**, while each node sends only to the connections it owns.
 
-Không nhân bản hoặc serialize trực tiếp WebSocket Session để truyền sang node khác.
+Do not replicate or directly serialize WebSocket Sessions to transfer them to another node.
 
-## 12. Giới hạn message và phòng chống dùng quá nhiều tài nguyên
+## 12. Message limits and preventing resource exhaustion
 
-Một kết nối duy trì lâu có thể tiêu thụ:
+A long-lived connection can consume:
 
-- TCP connection và socket/file descriptor.
-- Buffer nhận/gửi.
-- Metadata Session và Endpoint.
-- Queue outbound.
-- Thread/CPU khi xử lý message.
-- Memory cho payload, decoder và subscription.
+- TCP connection and socket/file descriptor.
+- Receive/send buffers.
+- Session and Endpoint metadata.
+- Outbound queue.
+- Threads/CPU when processing messages.
+- Memory for payloads, decoders, and subscriptions.
 
-Đặt giới hạn theo tải thực tế:
+Set limits based on actual load:
 
 ~~~java
 @OnOpen
@@ -709,36 +709,36 @@ public void configure(Session session) {
 }
 ~~~
 
-Các giá trị là ví dụ. Cần hiểu đơn vị và hợp đồng của WebSocket API/runtime khi chọn ngưỡng; giới hạn message ở tầng application vẫn cần thiết, đặc biệt đối với dữ liệu nén, fragment hoặc payload sau khi decode.
+Values are examples. Understand the units and contract of the WebSocket API/runtime when picking thresholds; application-layer message limits remain necessary, especially for compressed data, fragments, or decoded payloads.
 
-### 12.1. Kiểm soát inbound
+### 12.1. Inbound controls
 
-- Giới hạn message size và số message mỗi giây.
-- Giới hạn số connection trên user/IP khi phù hợp.
-- Giới hạn số room/subscription mỗi connection.
-- Validate JSON schema và data types.
-- Dừng connection vi phạm policy thay vì tiếp tục cấp phát vô hạn.
-- Không dùng nội dung message làm tên file/SQL/command trực tiếp.
+- Limit message size and messages per second.
+- Limit connections per user/IP where appropriate.
+- Limit rooms/subscriptions per connection.
+- Validate JSON schemas and data types.
+- Terminate policy-violating connections instead of allocating indefinitely.
+- Never use message contents directly as filenames/SQL/commands.
 
-### 12.2. Kiểm soát outbound
+### 12.2. Outbound controls
 
-- Dùng bounded queue theo connection.
-- Có timeout khi send.
-- Ưu tiên bỏ thông báo không quan trọng hoặc đóng slow consumer theo chính sách.
-- Chỉ giữ state cần thiết.
-- Quan sát độ sâu queue và tốc độ gửi thành công.
+- Use bounded per-connection queues.
+- Set send timeouts.
+- Prefer dropping non-critical notifications or closing slow consumers per policy.
+- Retain only necessary state.
+- Observe queue depth and successful send rate.
 
-### 12.3. Compression và memory
+### 12.3. Compression and memory
 
-WebSocket extension như **permessage-deflate** có thể giảm bandwidth nhưng tốn CPU/memory và ảnh hưởng giới hạn payload sau giải nén.
+WebSocket extensions like **permessage-deflate** can reduce bandwidth but cost CPU/memory and affect decompressed payload limits.
 
-Chỉ bật extension khi hiểu hành vi của client/server/proxy và đã kiểm thử lưu lượng thực. Không mặc định dữ liệu nén từ client là vô hại.
+Enable extensions only when you understand client/server/proxy behavior and have tested real traffic. Do not assume compressed client data is harmless.
 
-## 13. Ping, pong và phát hiện connection chết
+## 13. Ping, pong, and detecting dead connections
 
-WebSocket có **Ping** và **Pong** control frames. Chúng giúp hai phía kiểm tra đường truyền còn hoạt động hoặc phát hiện peer không phản hồi.
+WebSocket has **Ping** and **Pong** control frames. They help both sides check whether the path is still alive or detect an unresponsive peer.
 
-Ví dụ server gửi Ping qua BasicRemote:
+Example of server sending a Ping via BasicRemote:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -748,35 +748,35 @@ session.getBasicRemote().sendPing(
 );
 ~~~
 
-Đây là ví dụ thao tác, không nên gọi liên tục trong request handler. Cần cơ chế scheduler/lifecycle phù hợp, giới hạn tần suất và xử lý lỗi send.
+This is an operational example and should not be called repeatedly inside a request handler. Use a proper scheduler/lifecycle mechanism, rate-limit pings, and handle send errors.
 
-### 13.1. Browser WebSocket API và ping/pong
+### 13.1. Browser WebSocket API and ping/pong
 
-JavaScript WebSocket API của browser không cung cấp phương thức chung để application trực tiếp gửi WebSocket Ping control frame hoặc đọc mọi Pong control frame. Browser/network stack xử lý một phần logic protocol.
+The browser's JavaScript WebSocket API provides no standard method for applications to directly send WebSocket Ping control frames or read every Pong control frame. The browser/network stack handles part of the protocol logic.
 
-Nếu ứng dụng cần heartbeat ở tầng nghiệp vụ xuyên browser, có thể định nghĩa message JSON:
+If an application needs business-layer heartbeats across browsers, it can define JSON messages:
 
 ~~~json
 {"type": "ping", "requestId": "heartbeat-123"}
 ~~~
 
-và phản hồi:
+and respond:
 
 ~~~json
 {"type": "pong", "requestId": "heartbeat-123"}
 ~~~
 
-Đây là **application-level ping/pong**, khác với WebSocket control frames của giao thức.
+This is an **application-level ping/pong**, distinct from protocol WebSocket control frames.
 
-### 13.2. Idle timeout không phải heartbeat
+### 13.2. Idle timeout is not a heartbeat
 
-**setMaxIdleTimeout** giới hạn khoảng thời gian không hoạt động theo điều kiện implementation/API. Nó không phải luôn tương đương một heartbeat được gửi tự động.
+**setMaxIdleTimeout** limits the inactivity window per implementation/API rules. It does not always equate to an automatically sent heartbeat.
 
-Nếu peer bị mất mạng mà không có traffic, phía server có thể chưa biết ngay. Heartbeat và timeout ở Tomcat, proxy và LB cần được cấu hình nhất quán.
+If a peer loses network without traffic, the server may not know immediately. Heartbeats and timeouts across Tomcat, proxies, and LBs must be configured consistently.
 
-### 13.3. Một ping/pong handler trong API
+### 13.3. A ping/pong handler in the API
 
-Endpoint cũng có thể xử lý PongMessage theo Jakarta WebSocket API:
+Endpoints can also handle PongMessage per the Jakarta WebSocket API:
 
 ~~~java
 @OnMessage
@@ -784,15 +784,15 @@ public void onPong(jakarta.websocket.PongMessage pong) {
     java.nio.ByteBuffer payload =
             pong.getApplicationData();
 
-    // Ghi thời điểm nhận pong hoặc cập nhật heartbeat state.
+    // Record pong arrival time or update heartbeat state.
 }
 ~~~
 
-Hạn chế log toàn bộ payload ping/pong. Chỉ giữ metadata cần thiết để phát hiện connection quá hạn.
+Avoid logging full ping/pong payloads. Keep only metadata needed to detect overdue connections.
 
-## 14. Close handshake và CloseReason
+## 14. Close handshake and CloseReason
 
-Khi ứng dụng chủ động đóng WebSocket Session:
+When an application intentionally closes a WebSocket Session:
 
 ~~~java
 session.close(
@@ -803,67 +803,67 @@ session.close(
 );
 ~~~
 
-Phương thức close có thể ném IOException, cần xử lý trong code production. Reason nên ngắn và không chứa dữ liệu nhạy cảm.
+The close method can throw IOException, which must be handled in production code. The reason should be short and contain no sensitive data.
 
-### 14.1. Các close code thường gặp
+### 14.1. Common close codes
 
-| Code | Ý nghĩa thực tế thường gặp |
+| Code | Common practical meaning |
 |---|---|
-| 1000 | Đóng bình thường |
-| 1001 | Endpoint rời đi, ví dụ service shutdown |
-| 1002 | Lỗi giao thức |
-| 1003 | Loại dữ liệu không được hỗ trợ |
-| 1008 | Vi phạm chính sách |
-| 1009 | Message quá lớn |
-| 1011 | Server gặp điều kiện không mong đợi |
-| 1006 | Phía client quan sát đóng bất thường; **không được gửi 1006 trong Close frame** |
+| 1000 | Normal closure |
+| 1001 | Endpoint going away, e.g., service shutdown |
+| 1002 | Protocol error |
+| 1003 | Unsupported data type |
+| 1008 | Policy violation |
+| 1009 | Message too big |
+| 1011 | Server encountered an unexpected condition |
+| 1006 | Client observes abnormal closure; **must not send 1006 in a Close frame** |
 
-Code 1005 và 1006 là những giá trị dành riêng cho biểu diễn trạng thái theo giao thức, không phải mọi code đều được gửi trên wire.
+Codes 1005 and 1006 are reserved for representing protocol status conditions; not every code may be sent on the wire.
 
-Với custom application close code, sử dụng dải dành cho application theo RFC và hợp đồng API được chọn; không tùy ý sử dụng mã reserved.
+For custom application close codes, use the application range defined by the RFC and chosen API contract; do not arbitrarily use reserved codes.
 
-### 14.2. Lỗi thường gặp: nhầm error với close
+### 14.2. Common mistake: confusing error with close
 
-Không nên code:
+Do not code:
 
 ~~~text
-@OnError xảy ra
-  => luôn đóng ngay mà không xét trạng thái/lý do
+@OnError occurs
+  => always close immediately without inspecting state/cause
 ~~~
 
-Một lỗi trong xử lý message có thể được ứng dụng kiểm soát hoặc là lỗi fatal. Cần chính sách rõ: ghi nhận lỗi, phản hồi lỗi nghiệp vụ phù hợp, đóng connection nếu không thể tiếp tục an toàn.
+A message-processing error may be application-handled or fatal. Define a clear policy: record the error, reply with an appropriate business error, and close the connection if it cannot continue safely.
 
-Dù ứng dụng đóng hay container đóng, cleanup cuối cùng phải tránh giữ session cũ.
+Whether the application or container closes it, final cleanup must avoid retaining the old session.
 
-### 14.3. Client reconnect không phải continuation của Session cũ
+### 14.3. Client reconnect is not a continuation of the old Session
 
-Khi browser tạo connection mới, Tomcat tạo một **WebSocket Session mới**. ID có thể khác, state connection ban đầu không tự được khôi phục.
+When a browser opens a new connection, Tomcat creates a **new WebSocket Session**. The ID may differ, and initial connection state is not automatically restored.
 
-Nếu sản phẩm cần tiếp tục luồng sự kiện, application protocol phải có cơ chế:
+If the product needs to continue an event stream, the application protocol must provide mechanisms for:
 
-- Re-authentication hoặc xác minh lại danh tính.
-- Resubscribe room/topic.
-- Resume cursor/last event ID nếu hỗ trợ.
-- Chống xử lý trùng và mất event theo yêu cầu nghiệp vụ.
-- Reconciliation với HTTP API hoặc datastore.
+- Re-authentication or re-verifying identity.
+- Resubscribing to rooms/topics.
+- Resuming cursor/last event ID if supported.
+- Preventing duplicate processing and lost events per business requirements.
+- Reconciliation with HTTP APIs or datastores.
 
-Không coi reconnect là "mở lại cùng Session" của Jakarta WebSocket.
+Do not treat a reconnect as "reopening the same Session" in Jakarta WebSocket.
 
-## 15. Xác thực và phân quyền tại WebSocket handshake
+## 15. Authentication and authorization at the WebSocket handshake
 
-WebSocket ban đầu đi qua HTTP, nên cookie/session và cơ chế security của ứng dụng có thể liên quan đến quá trình handshake. Nhưng WebSocket không tự tạo authorization chỉ vì đường dẫn được upgrade.
+WebSocket initially goes through HTTP, so cookies/sessions and application security mechanisms can be involved during the handshake. However, WebSocket does not automatically create authorization just because the path upgrades.
 
-Các rủi ro:
+Risks:
 
-- Endpoint công khai chưa yêu cầu authentication.
-- Client truy cập room hoặc tenant khác bằng một roomId tùy ý.
-- Cookie phiên đăng nhập được browser gửi kèm từ một website khác.
-- Token được đưa trong query URL và bị ghi vào access log.
-- Quyền bị revoke sau khi session đã mở nhưng server vẫn cho gửi message.
+- Public endpoint lacking required authentication.
+- Client accessing another room or tenant via an arbitrary roomId.
+- Login session cookie sent by the browser from another website.
+- Token placed in the URL query and recorded in access logs.
+- Permissions revoked after the session opened while the server still lets messages flow.
 
-### 15.1. Kiểm tra Principal
+### 15.1. Checking Principal
 
-Nếu endpoint được xác thực bằng cơ chế tích hợp phù hợp, có thể đọc Principal từ WebSocket Session:
+If the endpoint is authenticated via an appropriate integrated mechanism, you can read the Principal from the WebSocket Session:
 
 ~~~java
 @OnOpen
@@ -881,7 +881,7 @@ public void onOpen(Session session) throws IOException {
         return;
     }
 
-    // Gắn user ID an toàn vào connection metadata.
+    // Attach verified user ID safely to connection metadata.
     session.getUserProperties().put(
         "principalName",
         principal.getName()
@@ -889,43 +889,43 @@ public void onOpen(Session session) throws IOException {
 }
 ~~~
 
-Đây là **defense-in-depth trong @OnOpen**, không phải cách duy nhất hay sớm nhất để chặn handshake. Nếu cần từ chối **trước khi upgrade**, hãy thiết kế bảo vệ URL/handshake ở Servlet/container/gateway và kiểm tra áp dụng thật.
+This is **defense-in-depth in @OnOpen**, not the only or earliest way to block a handshake. If you need to reject **before upgrade**, design URL/handshake protection at the Servlet/container/gateway layer and verify real enforcement.
 
-### 15.2. Phân quyền trên từng message
+### 15.2. Per-message authorization
 
-Ví dụ:
+Example:
 
 ~~~json
 {"type":"subscribe","roomId":"finance-room"}
 ~~~
 
-Không chấp nhận roomId chỉ vì client gửi JSON đúng cú pháp. Endpoint phải:
+Do not accept roomId just because the client sent syntactically valid JSON. The endpoint must:
 
-1. Xác định user từ một nguồn đã xác thực.
-2. Kiểm tra user có quyền subscribe finance-room không.
-3. Chỉ đăng ký subscription sau khi kiểm tra pass.
-4. Kiểm tra lại quyền khi thao tác nhạy cảm xảy ra hoặc khi quyền thay đổi.
-5. Revoke/close subscription khi account/logout bị vô hiệu hóa.
+1. Identify the user from an authenticated source.
+2. Verify the user has permission to subscribe to finance-room.
+3. Register the subscription only after the check passes.
+4. Re-check permissions when sensitive operations occur or permissions change.
+5. Revoke/close subscriptions when the account/logout is invalidated.
 
-Một người có role thông thường không có nghĩa được xem mọi room hoặc tenant.
+Having a regular user role does not imply access to every room or tenant.
 
-### 15.3. Query parameters không phải kho secret
+### 15.3. Query parameters are not a secret store
 
-Ví dụ không nên dùng làm mặc định:
+Example not to use by default:
 
 ~~~text
 wss://app.example.com/orders/ws/chat?access_token=SECRET
 ~~~
 
-URL có thể đi vào browser history, access logs, proxy tracing hoặc diagnostic data. Nếu cần token cho WebSocket, nên thiết kế cơ chế xác thực phù hợp với browser/client, vòng đời token và mức độ bảo vệ log; tránh truyền secret dài hạn trong query string.
+URLs can end up in browser history, access logs, proxy tracing, or diagnostics. If a token is needed for WebSocket, design an authentication mechanism suited to the browser/client, token lifetime, and log protection level; avoid passing long-lived secrets in query strings.
 
-## 16. Origin và Cross-Site WebSocket Hijacking
+## 16. Origin and Cross-Site WebSocket Hijacking
 
-WebSocket từ browser có thể mang cookie tương ứng domain kết nối, nhưng WebSocket **không chịu cùng mô hình CORS preflight như fetch/XHR**. Vì vậy, cần kiểm tra **Origin** ở bước handshake nếu sử dụng browser cookie authentication.
+WebSockets from browsers can carry cookies matching the target domain, yet WebSocket **is not subject to the same CORS preflight model as fetch/XHR**. Therefore, you must check **Origin** at the handshake step if using browser cookie authentication.
 
-Một trang độc hại có thể thử mở WebSocket tới dịch vụ khác bằng cookie mà browser tự đính kèm. Nếu server không kiểm tra Origin và không kiểm soát session/authorization, có nguy cơ **Cross-Site WebSocket Hijacking (CSWSH)**.
+A malicious page can attempt to open a WebSocket to another service using cookies the browser attaches automatically. If the server does not check Origin and control session/authorization, there is a risk of **Cross-Site WebSocket Hijacking (CSWSH)**.
 
-### 16.1. Ví dụ Configurator kiểm tra Origin
+### 16.1. Configurator example checking Origin
 
 ~~~java
 package com.example.orders.websocket;
@@ -943,7 +943,7 @@ public class AllowedOriginConfigurator
 }
 ~~~
 
-Gắn vào endpoint:
+Attach to endpoint:
 
 ~~~java
 @ServerEndpoint(
@@ -951,25 +951,25 @@ Gắn vào endpoint:
     configurator = AllowedOriginConfigurator.class
 )
 public class SecureEndpoint {
-    // Callback và logic xác thực/phân quyền.
+    // Callbacks and authn/authz logic.
 }
 ~~~
 
-Giới hạn của ví dụ:
+Limitations of the example:
 
-- Origin kiểm tra **nguồn trang web của browser**, không phải danh tính user.
-- Origin header có thể vắng mặt ở một số non-browser client; phải quyết định policy cụ thể.
-- Non-browser clients có thể tự đặt Origin; không dùng nó làm authentication.
-- Proxy có thể thay đổi hostname public; danh sách origin hợp lệ phải khớp kiến trúc thực.
-- Nếu cần nhiều origin, dùng một allowlist chính xác về scheme, host và port.
+- Origin checks the **browser web page origin**, not user identity.
+- The Origin header may be absent on some non-browser clients; define an explicit policy.
+- Non-browser clients can set Origin themselves; do not use it as authentication.
+- Proxies can alter public hostnames; the allowed origin list must match the real architecture.
+- If multiple origins are needed, use an exact allowlist covering scheme, host, and port.
 
-Cần kết hợp Origin validation với session/token authentication và quyền của từng message.
+Combine Origin validation with session/token authentication and per-message permissions.
 
-## 17. Subprotocol và extension negotiation
+## 17. Subprotocol and extension negotiation
 
-WebSocket có thể thương lượng **application subprotocol** và các extension khi handshake.
+WebSocket can negotiate an **application subprotocol** and extensions during the handshake.
 
-Ví dụ endpoint hỗ trợ subprotocol:
+Example endpoint supporting a subprotocol:
 
 ~~~java
 @ServerEndpoint(
@@ -977,7 +977,7 @@ Ví dụ endpoint hỗ trợ subprotocol:
     subprotocols = { "chat.v1" }
 )
 public class ChatEndpoint {
-    // Xử lý message tuân theo contract chat.v1.
+    // Handle messages conforming to the chat.v1 contract.
 }
 ~~~
 
@@ -994,25 +994,25 @@ ws.addEventListener("open", () => {
 });
 ~~~
 
-Chỉ chọn subprotocol khi client và server đã thống nhất schema, message types và version tương ứng.
+Only choose a subprotocol when client and server agree on the corresponding schema, message types, and version.
 
-**Sec-WebSocket-Protocol không phải một nơi lưu bearer token tùy ý theo mặc định.** Dùng nó để thương lượng giao thức ứng dụng hoặc khi có một thiết kế xác thực rõ ràng, được kiểm chứng và có chính sách che log.
+**Sec-WebSocket-Protocol is not an arbitrary bearer token carrier by default.** Use it to negotiate the application protocol or only when backed by a clear, verified authentication design and log-redaction policy.
 
 ### 17.1. Extensions
 
-WebSocket extensions như permessage-deflate được thương lượng giữa hai phía. Ứng dụng cần hiểu tác động lên:
+WebSocket extensions like permessage-deflate are negotiated between both sides. Applications must understand their impact on:
 
-- CPU và heap.
-- Kích thước dữ liệu sau giải nén.
-- Buffer allocation và fragmentation.
-- Tương thích client/proxy.
-- Lỗi framing hoặc extension negotiation.
+- CPU and heap.
+- Uncompressed data size.
+- Buffer allocation and fragmentation.
+- Client/proxy compatibility.
+- Framing or extension negotiation errors.
 
-Không bật extension chỉ vì browser hỗ trợ nếu tải production và policy bảo mật chưa được kiểm thử.
+Do not enable extensions simply because browsers support them if production load and security policies have not been tested.
 
-## 18. Programmatic Endpoint và ServerContainer
+## 18. Programmatic Endpoint and ServerContainer
 
-Ngoài annotation, có thể xây dựng Endpoint theo API:
+Besides annotations, Endpoints can be built programmatically via the API:
 
 ~~~java
 package com.example.orders.websocket;
@@ -1040,9 +1040,9 @@ public class ProgrammaticEchoEndpoint extends Endpoint {
 }
 ~~~
 
-Để đăng ký endpoint bằng chương trình, ứng dụng có thể dùng **jakarta.websocket.server.ServerContainer** và **ServerEndpointConfig** trong giai đoạn startup được container hỗ trợ.
+To register endpoints programmatically, the application can use **jakarta.websocket.server.ServerContainer** and **ServerEndpointConfig** during container-supported startup.
 
-Một ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 ServerEndpointConfig config =
@@ -1053,11 +1053,11 @@ ServerEndpointConfig config =
 serverContainer.addEndpoint(config);
 ~~~
 
-Những thao tác này có thể ném DeploymentException và phải thực hiện ở **thời điểm deployment/startup hợp lệ** theo API, không tùy tiện thêm endpoint sau khi web application đã triển khai hoàn tất.
+These operations can throw DeploymentException and must run at a **valid deployment/startup phase** per API, rather than arbitrarily adding endpoints after the web application has finished deploying.
 
-### 18.1. Lấy ServerContainer trong ứng dụng
+### 18.1. Obtaining ServerContainer in the application
 
-Container thường công bố ServerContainer qua ServletContext attribute được Jakarta WebSocket specification định nghĩa, với key tương ứng namespace API:
+The container typically publishes ServerContainer via a ServletContext attribute defined by the Jakarta WebSocket specification, with a key matching the API namespace:
 
 ~~~java
 Object value = servletContext.getAttribute(
@@ -1068,28 +1068,28 @@ if (value instanceof jakarta.websocket.server.ServerContainer) {
     jakarta.websocket.server.ServerContainer container =
         (jakarta.websocket.server.ServerContainer) value;
 
-    // Chỉ đăng ký endpoint ở giai đoạn hợp lệ.
+    // Register endpoints only during a valid phase.
 }
 ~~~
 
-Trên Tomcat 9, tên thuộc tính và types thuộc namespace javax tương ứng.
+On Tomcat 9, the attribute name and types belong to the corresponding javax namespace.
 
-Không thay thế WebSocket implementation của Tomcat bằng cách đóng gói tùy tiện các API/server implementation JAR trùng nhau vào WAR.
+Do not replace Tomcat's WebSocket implementation by arbitrarily packaging conflicting API/server implementation JARs inside the WAR.
 
-### 18.2. Khi nào cần programmatic endpoint?
+### 18.2. When is a programmatic endpoint needed?
 
-- Cần cấu hình động có kiểm soát tại startup.
-- Cần custom Encoder/Decoder/Configurator phức tạp.
-- Có integration với lifecycle/service framework.
-- Cần mô hình khởi tạo endpoint khác annotated endpoint mặc định.
+- Controlled dynamic configuration at startup.
+- Complex custom Encoders/Decoders/Configurators.
+- Integration with lifecycle/service frameworks.
+- Needing an endpoint instantiation model different from the default annotated endpoint.
 
-Nếu một endpoint đơn giản chỉ nhận/gửi message và không cần dynamic registration, annotated @ServerEndpoint thường dễ hiểu hơn.
+If a simple endpoint only sends/receives messages and needs no dynamic registration, annotated @ServerEndpoint is usually easier to understand.
 
-## 19. Handshake metadata và mối liên hệ với HTTP session
+## 19. Handshake metadata and relationship with HTTP session
 
-Một **ServerEndpointConfig.Configurator** có thể điều chỉnh handshake bằng các hook của API.
+A **ServerEndpointConfig.Configurator** can customize the handshake via API hooks.
 
-Ví dụ lấy danh tính Principal trong handshake và lưu bản sao thông tin tối thiểu:
+Example retrieving Principal identity during handshake and saving a minimal copy of the info:
 
 ~~~java
 public class IdentityConfigurator
@@ -1114,32 +1114,32 @@ public class IdentityConfigurator
 }
 ~~~
 
-Trong Endpoint, metadata có thể được lấy từ userProperties của WebSocket Session theo cách container triển khai hợp đồng handshake.
+In the Endpoint, metadata can be retrieved from the WebSocket Session's userProperties per the container's handshake contract implementation.
 
-**Chú ý:** tên Principal chỉ là dữ liệu định danh, không nhất thiết đủ để kiểm tra mọi quyền. Cần một cơ chế authorization có hiệu lực, bao gồm refresh/revocation nếu role có thể thay đổi.
+**Note:** Principal name is only identity data, not necessarily sufficient to authorize every action. An effective authorization mechanism is needed, including refresh/revocation if roles can change.
 
-### 19.1. Không giữ HttpSession dài hạn một cách vô ý
+### 19.1. Do not inadvertently retain HttpSession long-term
 
-HandshakeRequest có thể cung cấp tham chiếu đến HTTP session liên quan, nhưng không nên giữ một HttpSession mutable như kho dữ liệu lớn trong mọi WebSocket Session mà không có nhu cầu/lifecycle rõ ràng.
+HandshakeRequest may provide a reference to the associated HTTP session, but do not keep a mutable HttpSession as a large data store across every WebSocket Session without a clear need/lifecycle.
 
-Rủi ro:
+Risks:
 
-- Giữ object/attribute lâu hơn thời hạn HTTP login.
-- Race condition giữa Servlet request và WebSocket callback.
-- Session serialization/replication trở nên phức tạp.
-- Rò rỉ tham chiếu khi redeploy.
-- State cũ bị dùng sau logout.
+- Holding objects/attributes longer than the HTTP login lifetime.
+- Race conditions between Servlet requests and WebSocket callbacks.
+- Complicated session serialization/replication.
+- Reference leaks during redeploy.
+- Stale state used after logout.
 
-Ưu tiên lưu ID hoặc claims đã xác minh ở dạng nhỏ và có cơ chế revalidation theo chính sách.
+Prefer storing small IDs or verified claims with a policy-driven revalidation mechanism.
 
-## 20. Reverse proxy và WebSocket Upgrade trên Tomcat
+## 20. Reverse proxy and WebSocket Upgrade on Tomcat
 
-Trong production, client có thể truy cập WebSocket qua Nginx/HAProxy hoặc ingress trước Tomcat.
+In production, clients may access WebSocket through Nginx/HAProxy or an ingress in front of Tomcat.
 
-Ví dụ Nginx qua HTTP/1.1:
+Nginx example over HTTP/1.1:
 
 ~~~nginx
-# Phần map được đặt trong context http.
+# The map block is placed in the http context.
 map $http_upgrade $connection_upgrade {
     default upgrade;
     ''      close;
@@ -1168,19 +1168,19 @@ server {
 }
 ~~~
 
-Đây là cấu hình minh họa, cần bổ sung chính sách TLS, proxy trust, timeouts và bảo vệ backend phù hợp thực tế.
+This is an illustrative configuration; add TLS policies, proxy trust, timeouts, and backend protection suited to your real environment.
 
-### 20.1. Vì sao cần Upgrade và Connection?
+### 20.1. Why are Upgrade and Connection needed?
 
-HTTP/1.1 sử dụng những header này để thiết lập chuyển đổi giao thức. Nếu proxy không chuyển handshake đúng cách, browser có thể không nhận 101 và WebSocket không mở được.
+HTTP/1.1 uses these headers to establish the protocol switch. If the proxy does not forward the handshake properly, the browser may not receive 101 and WebSocket cannot open.
 
-Khi request đã upgrade, proxy cần chuyển dữ liệu hai chiều cho kết nối kéo dài, không chỉ xử lý như một HTTP response thông thường.
+Once the request has upgraded, the proxy must pass bidirectional data for the long-lived connection rather than treating it like a normal HTTP response.
 
-### 20.2. Giữ đúng Context path
+### 20.2. Preserving the Context path
 
-Ví dụ Tomcat deploy WAR **orders** tại /orders, endpoint path /ws/echo.
+Suppose Tomcat deploys WAR **orders** at /orders, endpoint path /ws/echo.
 
-Nginx dùng:
+Nginx uses:
 
 ~~~nginx
 location /orders/ws/ {
@@ -1188,82 +1188,82 @@ location /orders/ws/ {
 }
 ~~~
 
-để giữ path tương ứng theo nguyên tắc proxy_pass không có URI thay thế.
+to preserve the corresponding path per the rule of proxy_pass without a replacement URI.
 
-Nếu thêm dấu / sau upstream theo cơ chế rewrite khác, Tomcat có thể nhận path thiếu prefix /orders và trả 404 cho handshake.
+If a trailing / is added after the upstream under a different rewrite rule, Tomcat may receive a path missing the /orders prefix and return 404 for the handshake.
 
-### 20.3. Timeout và heartbeat
+### 20.3. Timeouts and heartbeat
 
-WebSocket có thể ít traffic nhưng phải duy trì kết nối. Nếu proxy timeout quá ngắn, một connection không gửi frame trong thời gian đó có thể bị đóng dù phía ứng dụng còn muốn giữ.
+WebSockets may carry low traffic while needing to stay connected. If the proxy timeout is too short, a connection that sends no frames during that window may be closed even though the application wants to keep it open.
 
-Không đơn giản đặt timeout rất dài trên tất cả endpoint. Cần thiết kế heartbeat, idle timeout, giới hạn số connection, resource capacity và thời gian drain khi deploy.
+Do not simply set huge timeouts on all endpoints. Design heartbeats, idle timeouts, connection limits, resource capacity, and deployment drain times.
 
 ### 20.4. TLS termination
 
-Nếu client dùng **wss://app.example.com**, chứng chỉ public có thể nằm ở proxy. Nếu proxy → Tomcat dùng HTTP, đó là một hop riêng không mã hóa bằng TLS. Nếu backend cần TLS, proxy phải kiểm tra chứng chỉ backend theo hostname tương ứng.
+If the client uses **wss://app.example.com**, the public certificate may sit on the proxy. If proxy → Tomcat uses HTTP, that is a separate leg unencrypted by TLS. If the backend requires TLS, the proxy must verify the backend certificate against the appropriate hostname.
 
-Forwarded headers chỉ truyền metadata; **không tạo TLS cho chặng backend**.
+Forwarded headers only carry metadata; **they do not create TLS on the backend leg**.
 
-## 21. Load balancing, sticky connection và reconnect
+## 21. Load balancing, sticky connections, and reconnect
 
-Khi WebSocket connection đã upgrade, các frame của connection đó đi qua cùng tuyến TCP/proxy tới backend được chọn trong suốt thời gian connection còn sống.
+Once a WebSocket connection has upgraded, frames of that connection travel over the same TCP/proxy route to the chosen backend for the lifetime of the connection.
 
-Nhưng **khi client reconnect**, load balancer có thể chọn node khác.
+However, **when a client reconnects**, the load balancer may pick a different node.
 
 ~~~text
-Lần 1:
+Attempt 1:
 Browser -> LB -> Tomcat A (WebSocket Session A)
 
-Mạng đứt / deploy:
-Browser -> LB -> Tomcat B (WebSocket Session B mới)
+Network drop / deploy:
+Browser -> LB -> Tomcat B (New WebSocket Session B)
 ~~~
 
-Hệ quả:
+Consequences:
 
-- Session Java WebSocket ở A không được chuyển sang B.
-- Registry local của A không chứa Session B.
-- Subscription và state theo connection phải được tạo lại.
-- Broadcast giữa nhiều node cần pub/sub hoặc broker chung.
-- Authentication/authorization phải được kiểm tra lại.
-- Client cần xử lý duplicate/missing events theo application protocol.
+- Java WebSocket Session on A is not transferred to B.
+- A's local registry does not contain Session B.
+- Per-connection subscriptions and state must be recreated.
+- Cross-node broadcasting requires pub/sub or a shared broker.
+- Authentication/authorization must be re-checked.
+- Clients must handle duplicate/missing events per the application protocol.
 
-### 21.1. Sticky load balancing có cần thiết?
+### 21.1. Is sticky load balancing necessary?
 
-Affinity có thể giúp ổn định HTTP session hoặc giảm chuyển node ở những reconnect gần nhau, nhưng không phải điều kiện mặc định để WebSocket frame đi đúng backend sau upgrade: **một connection đã được proxy gắn vào một upstream**.
+Affinity can help stabilize HTTP sessions or reduce node hops across close reconnects, but it is not a prerequisite for WebSocket frames reaching the same backend after upgrade: **a connection is already pinned by the proxy to one upstream**.
 
-Không coi sticky session là giải pháp cho mọi yêu cầu state sharing. Node lỗi vẫn có thể làm connection đứt; cần reconnect và cơ chế khôi phục trạng thái ứng dụng.
+Do not treat sticky sessions as a solution for all state-sharing requirements. A node failure can still sever the connection; reconnection and application state recovery mechanisms are required.
 
-### 21.2. Graceful shutdown khi redeploy
+### 21.2. Graceful shutdown during redeploy
 
-Trong rolling deployment:
+In a rolling deployment:
 
-1. Đưa node ra khỏi pool cho connection mới.
-2. Thông báo cho client nếu protocol hỗ trợ.
-3. Cho phép một khoảng thời gian drain phù hợp.
-4. Đóng WebSocket connections có kiểm soát.
-5. Dọn session registry, scheduler và message subscriptions.
-6. Undeploy/redeploy WAR.
-7. Chỉ đưa node vào pool khi startup/health check đạt.
+1. Remove the node from the pool for new connections.
+2. Notify clients if supported by the protocol.
+3. Allow an appropriate drain period.
+4. Close WebSocket connections cleanly.
+5. Clean up session registries, schedulers, and message subscriptions.
+6. Undeploy/redeploy the WAR.
+7. Return the node to the pool only after startup/health checks pass.
 
-**WebSocket có thể giữ connection rất lâu**, nên việc chờ mọi client tự đóng trước khi deploy không phải lúc nào khả thi. Cần policy về thời gian drain, close reason và reconnect backoff.
+**WebSocket can hold connections very long**, so waiting for every client to close naturally before deploying is not always feasible. Define policies for drain duration, close reason, and reconnect backoff.
 
-## 22. Cleanup, memory leak và redeploy
+## 22. Cleanup, memory leaks, and redeploy
 
-WebSocket endpoint có thể giữ session, callback, queue và scheduler trong toàn bộ đời kết nối. Khi ứng dụng undeploy, nếu còn thread hoặc static object ở loader sống lâu hơn webapp giữ tham chiếu, ClassLoader cũ có thể không được thu hồi.
+WebSocket endpoints can hold sessions, callbacks, queues, and schedulers throughout a connection's life. When an application undeploys, if threads or static objects in a loader outliving the webapp still hold references, the old ClassLoader may not be garbage-collected.
 
-Những nguyên nhân thường gặp:
+Common causes:
 
-- Static session registry không loại session đã đóng.
-- Scheduler tự tạo và không shutdown.
-- Listener trong message broker chưa unregister.
-- ThreadLocal giữ object thuộc WAR.
-- Shared classloader cache giữ Endpoint Class hoặc callback.
-- Queue chứa message và context của session chết.
-- Custom configurator singleton giữ state qua nhiều lần deploy.
+- Static session registries failing to remove closed sessions.
+- Custom schedulers not shut down.
+- Listeners in message brokers not unregistered.
+- ThreadLocals holding objects belonging to the WAR.
+- Shared classloader caches holding Endpoint classes or callbacks.
+- Queues holding messages and contexts of dead sessions.
+- Singleton custom configurators retaining state across deployments.
 
-### 22.1. Cleanup idempotent
+### 22.1. Idempotent cleanup
 
-Một mẫu cleanup khái niệm:
+Conceptual cleanup pattern:
 
 ~~~java
 private static final
@@ -1277,75 +1277,75 @@ private static void forget(Session session) {
 }
 ~~~
 
-Gọi forget khi @OnClose và ở những nhánh phát hiện connection không còn hợp lệ. Không chỉ dựa vào @OnError vì callback lỗi không phải lời bảo đảm connection đã đóng.
+Call forget in @OnClose and in branches detecting an invalid connection. Do not rely solely on @OnError because an error callback does not guarantee the connection has closed.
 
-### 22.2. Dọn resource ở lifecycle ứng dụng
+### 22.2. Cleaning up resources on application lifecycle
 
-Nếu ứng dụng có ExecutorService hoặc subscription broker riêng, cần giải phóng chúng ở **ServletContextListener.contextDestroyed** hoặc lifecycle hook được framework quản lý.
+If the application has its own ExecutorService or broker subscriptions, release them in **ServletContextListener.contextDestroyed** or a framework-managed lifecycle hook.
 
-Không dùng một unmanaged thread chạy vĩnh viễn chỉ để giữ WebSocket alive; hãy dùng cơ chế scheduler có lifecycle và shutdown rõ ràng.
+Do not use an unmanaged thread running forever just to keep WebSockets alive; use a scheduler with an explicit lifecycle and shutdown.
 
-## 23. Chẩn đoán các lỗi thường gặp
+## 23. Diagnosing common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| HTTP 404 trong handshake | Context path/endpoint path sai, endpoint không được deploy | WAR, @ServerEndpoint, servlet context và proxy rewrite |
-| HTTP 400 khi upgrade | Header handshake/WebSocket version không hợp lệ | Request headers và proxy Upgrade/Connection |
-| HTTP 401/403 | Authentication, Origin hoặc security policy từ chối | Container/framework logs, Origin, cookies, role |
-| Không thấy HTTP 101 | Proxy chặn Upgrade hoặc route không đúng | Browser network inspector, proxy access/error logs |
-| Browser báo mixed content | Trang HTTPS mở ws:// | Dùng wss:// hoặc policy phù hợp |
-| @OnOpen chạy nhưng @OnMessage không chạy | Client chưa gửi, sai handler type, lỗi protocol | Client events, message format, log callback |
-| Message bị cắt/đóng với 1009 | Quá giới hạn message/buffer | Session limits, payload size, compressed data |
-| Send thất bại ngẫu nhiên | Peer đóng, concurrent sends, network failure | Async send callback, per-session send queue |
-| Browser đóng 1006 | Mất transport/close frame hoặc proxy cắt kết nối | Proxy idle timeout, TLS/network, heartbeat |
-| 1008 policy violation | Server từ chối theo policy ứng dụng | Authentication/authorization và protocol schema |
-| Connection chết sau vài phút idle | Proxy/LB/Tomcat timeout | Idle timeout của từng hop, ping/pong |
-| Nhiều connection cùng user | Nhiều tab/reconnect, registry không cleanup | Session registry và browser lifecycle |
-| Broadcast chỉ đến một phần users | Session chia giữa nhiều Tomcat node | Pub/sub/shared broker và node assignment |
-| Memory tăng sau redeploy | Session/static/thread/scheduler rò | Heap dump, thread dump, lifecycle cleanup |
-| Cookie login có nhưng WebSocket bị từ chối | Origin, SameSite, path hoặc auth check | Handshake headers và session policy |
-| WebSocket hoạt động trực tiếp, lỗi qua proxy | Upgrade headers, path rewrite, timeout | Proxy config và request logs |
-| Endpoint duplicate/deploy exception | Khai báo annotation và programmatic path trùng | Deployment logs, scanning và ServerContainer |
-| Cannot find jakarta.websocket.* | Sai namespace/API dependency | Tomcat 9 vs Tomcat 10+, dependency provided |
+| HTTP 404 during handshake | Wrong context path/endpoint path, endpoint not deployed | WAR, @ServerEndpoint, servlet context, and proxy rewrite |
+| HTTP 400 on upgrade | Invalid handshake headers/WebSocket version | Request headers and proxy Upgrade/Connection |
+| HTTP 401/403 | Authentication, Origin, or security policy denied | Container/framework logs, Origin, cookies, role |
+| No HTTP 101 seen | Proxy blocking Upgrade or wrong routing | Browser network inspector, proxy access/error logs |
+| Browser reports mixed content | HTTPS page opening ws:// | Use wss:// or appropriate policy |
+| @OnOpen runs but @OnMessage does not | Client hasn't sent, wrong handler type, protocol error | Client events, message format, callback logs |
+| Message truncated/closed with 1009 | Exceeded message/buffer limit | Session limits, payload size, compressed data |
+| Random send failures | Peer closed, concurrent sends, network failure | Async send callbacks, per-session send queue |
+| Browser closes with 1006 | Transport/close frame lost or proxy cut connection | Proxy idle timeout, TLS/network, heartbeat |
+| 1008 policy violation | Server rejected per application policy | Authentication/authorization and protocol schema |
+| Connection dies after a few idle minutes | Proxy/LB/Tomcat timeout | Idle timeout at each hop, ping/pong |
+| Multiple connections for same user | Multiple tabs/reconnects, registry missing cleanup | Session registry and browser lifecycle |
+| Broadcast only reaches some users | Sessions split across multiple Tomcat nodes | Pub/sub/shared broker and node assignment |
+| Memory grows after redeploy | Leaked sessions/statics/threads/schedulers | Heap dump, thread dump, lifecycle cleanup |
+| Login cookie present yet WebSocket rejected | Origin, SameSite, path, or auth check | Handshake headers and session policy |
+| WebSocket works directly, fails via proxy | Upgrade headers, path rewrite, timeout | Proxy config and request logs |
+| Duplicate endpoint/deploy exception | Annotation and programmatic path collision | Deployment logs, scanning, and ServerContainer |
+| Cannot find jakarta.websocket.* | Wrong namespace/API dependency | Tomcat 9 vs Tomcat 10+, provided dependency |
 
-### 23.1. Khác biệt HTTP error và WebSocket close code
+### 23.1. Difference between HTTP error and WebSocket close code
 
-Nếu upgrade chưa thành công, client nhận **HTTP status** như 400/401/403/404.
+If the upgrade has not succeeded, the client receives an **HTTP status** such as 400/401/403/404.
 
-Nếu connection đã mở rồi mới kết thúc, client có thể quan sát **WebSocket CloseEvent code** hoặc lỗi transport, ví dụ 1000, 1008 hoặc 1006.
+If the connection already opened and then ended, the client may observe a **WebSocket CloseEvent code** or transport error, e.g., 1000, 1008, or 1006.
 
-Không nên nhầm 403 trong handshake với WebSocket close code 1008; chúng thuộc hai giai đoạn khác nhau.
+Do not confuse HTTP 403 during the handshake with WebSocket close code 1008; they belong to two different phases.
 
-### 23.2. Vì sao browser nhận 1006?
+### 23.2. Why does the browser receive 1006?
 
-**1006** là giá trị biểu diễn đóng bất thường ở phía client, không phải close code được peer gửi bình thường trên wire. Có thể do:
+**1006** is a value representing abnormal closure on the client side, not a close code normally sent by the peer on the wire. It can be caused by:
 
-- Proxy hoặc load balancer đóng connection.
+- Proxy or load balancer closing the connection.
 - Tomcat node restart/kill.
 - TLS/network interruption.
 - Resource exhaustion.
-- Kết nối bị cắt trước close handshake.
+- Connection severed before the close handshake.
 
-Cần xem đồng thời log proxy, Tomcat và client; không thể kết luận nguyên nhân chỉ từ số 1006.
+Inspect proxy, Tomcat, and client logs together; you cannot deduce the root cause from the number 1006 alone.
 
-## 24. Kiểm thử endpoint và vòng đời kết nối
+## 24. Testing the endpoint and connection lifecycle
 
-Một bài test cơ bản nên bao phủ từ handshake đến cleanup:
+A baseline test should cover from handshake through cleanup:
 
-1. Deploy WAR vào Context dự kiến.
-2. Xác minh endpoint được Tomcat tìm thấy.
-3. Kết nối từ WebSocket client với ws:// trong môi trường test hoặc wss:// ngoài môi trường nội bộ.
-4. Kiểm tra HTTP 101 khi handshake hợp lệ.
-5. Gửi text message và nhận response tương ứng.
-6. Gửi dữ liệu invalid hoặc payload quá lớn để xác minh policy.
-7. Kiểm tra close bình thường và callback @OnClose.
-8. Kiểm tra phía client đóng tab hoặc network interruption.
-9. Kiểm tra idle timeout, heartbeat và reconnect.
-10. Kiểm tra số session đang mở trở về mức ban đầu sau khi test.
+1. Deploy the WAR into the expected Context.
+2. Verify Tomcat discovers the endpoint.
+3. Connect from a WebSocket client using ws:// in test environments or wss:// outside internal environments.
+4. Verify HTTP 101 on valid handshake.
+5. Send a text message and receive the corresponding response.
+6. Send invalid data or an oversized payload to verify policies.
+7. Test normal close and @OnClose callback.
+8. Test client closing a tab or network interruption.
+9. Test idle timeout, heartbeat, and reconnect.
+10. Verify open session count returns to baseline after tests.
 
-### 24.1. Test bằng browser
+### 24.1. Testing via browser
 
-Ví dụ:
+Example:
 
 ~~~javascript
 const ws = new WebSocket(
@@ -1371,36 +1371,36 @@ ws.onerror = () => {
 };
 ~~~
 
-Cần kiểm tra tab Network → WS trong browser developer tools: request URL, response handshake, headers, frames/messages và close reason. Không dùng developer tools để log token/password thực ra báo cáo public.
+Inspect the Network → WS tab in browser developer tools: request URL, handshake response, headers, frames/messages, and close reason. Do not use developer tools to print real tokens/passwords into public reports.
 
-### 24.2. Test đa client
+### 24.2. Multi-client testing
 
-Mở nhiều tab hoặc tạo nhiều client riêng:
+Open multiple tabs or create multiple separate clients:
 
-- Xác minh mỗi kết nối có Session ID riêng.
-- Mỗi tab đóng không làm đóng tab khác ngoài chính sách.
-- Broadcast tới đúng danh sách subscriptions.
-- User không có quyền room bị từ chối.
-- Đóng một connection dọn đúng registry entry.
-- Sau reconnect, client nhận Session mới và cần resubscribe.
+- Verify each connection gets a distinct Session ID.
+- Closing one tab does not close other tabs unless policy dictates.
+- Broadcast reaches the exact list of subscriptions.
+- Unauthorized user for a room is rejected.
+- Closing one connection removes the right registry entry.
+- After reconnect, the client gets a new Session and must resubscribe.
 
-### 24.3. Test bằng cách ngắt kết nối
+### 24.3. Disconnect testing
 
-Trong môi trường kiểm thử, có thể:
+In a test environment, you can:
 
-- Tắt trình duyệt hoặc ngắt mạng.
-- Restart reverse proxy hoặc Tomcat test node.
-- Tạm giảm idle timeout để quan sát close behavior.
-- Gửi nhiều message và kiểm tra queue/memory.
-- Chuyển LB backend sau khi connection cũ mất.
+- Close the browser or cut the network.
+- Restart the reverse proxy or Tomcat test node.
+- Temporarily lower the idle timeout to observe close behavior.
+- Send many messages and monitor queue/memory.
+- Fail over the LB backend after the old connection drops.
 
-Không cố tình ngắt node production đang phục vụ traffic thực nếu chưa có kế hoạch bảo trì.
+Do not intentionally kill a production node serving real traffic without a maintenance plan.
 
-## 25. Thiết kế protocol ứng dụng trên WebSocket
+## 25. Designing an application protocol over WebSocket
 
-WebSocket chỉ cung cấp framing và kết nối, **không tự định nghĩa protocol nghiệp vụ**. Một ứng dụng nên có schema thông điệp rõ ràng.
+WebSocket only provides framing and a connection; **it does not define a business protocol automatically**. An application should have an explicit message schema.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -1426,7 +1426,7 @@ Server response:
 }
 ~~~
 
-Event chủ động:
+Server-pushed event:
 
 ~~~json
 {
@@ -1440,29 +1440,29 @@ Event chủ động:
 }
 ~~~
 
-### 25.1. Các nguyên tắc protocol
+### 25.1. Protocol principles
 
-- Có version và message type rõ ràng.
-- Validate schema ở cả client và server.
-- Có requestId hoặc correlation ID khi cần.
-- Dùng event ID/sequence để hỗ trợ resume/deduplicate.
-- Phân biệt command, acknowledgement và event.
-- Xác định error payload không tiết lộ stack trace.
-- Dùng authorization với từng loại message.
-- Quy định maximum payload size và throughput.
-- Không log token, dữ liệu nhạy cảm hoặc full payload tùy tiện.
+- Include explicit version and message type.
+- Validate schema on both client and server.
+- Include requestId or correlation ID when needed.
+- Use event ID/sequence to support resume/deduplication.
+- Distinguish commands, acknowledgements, and events.
+- Define error payloads that do not leak stack traces.
+- Apply authorization for each message type.
+- Specify maximum payload size and throughput.
+- Never log tokens, sensitive data, or full payloads indiscriminately.
 
 ### 25.2. Delivery semantics
 
-Một message được gửi qua WebSocket **không tự bảo đảm đã được lưu vào database hoặc được client xử lý nghiệp vụ thành công**.
+A message sent over WebSocket **is not automatically guaranteed to have been saved to the database or business-processed successfully by the client**.
 
-Nếu ứng dụng yêu cầu at-least-once/exactly-once ở mức nghiệp vụ, cần cơ chế acknowledgement, idempotency, event log hoặc transactional outbox phù hợp.
+If the application requires business-level at-least-once/exactly-once semantics, implement appropriate acknowledgements, idempotency, event logs, or transactional outbox patterns.
 
-Kết nối mở không đồng nghĩa dữ liệu đã được đồng bộ đầy đủ.
+An open connection does not mean data is fully synchronized.
 
-## 26. Tình huống thực hành: realtime order notifications
+## 26. Hands-on scenario: real-time order notifications
 
-Giả sử hệ thống Orders có REST API và WebSocket:
+Suppose an Orders system has a REST API and WebSocket:
 
 ~~~text
 REST:
@@ -1473,7 +1473,7 @@ WebSocket:
   wss://app.example.com/orders/ws/updates
 ~~~
 
-Client đăng nhập, mở WebSocket rồi subscribe channel của chính mình. Khi một đơn hàng thay đổi trạng thái, service ghi database và phát event tới broker; các Tomcat node nhận event và chuyển tới những WebSocket Session đang subscribe.
+The client logs in, opens WebSocket, and subscribes to its own channel. When an order changes status, the service writes to the database and emits an event to the broker; Tomcat nodes receive the event and forward it to subscribed WebSocket Sessions.
 
 ~~~mermaid
 flowchart LR
@@ -1493,85 +1493,84 @@ flowchart LR
     TB <--> Broker
 ~~~
 
-### 26.1. Các bước xây dựng
+### 26.1. Implementation steps
 
-1. Tạo @ServerEndpoint("/ws/updates").
-2. Kiểm tra authentication và Origin khi handshake.
-3. Trong @OnOpen, ghi connection ID và tạo metadata nhỏ.
-4. Khi nhận subscribe, xác minh user có quyền theo order/tenant.
-5. Lưu subscriptions vào registry thread-safe của node.
-6. Khi broker phát order.updated, đưa event tới queue của đúng sessions.
-7. Dùng AsyncRemote với completion/error handling và backpressure policy.
-8. Theo dõi heartbeat, idle timeout và session count.
-9. Khi @OnClose, loại subscriptions và session.
-10. Khi user logout/revoke, đóng những connections liên quan.
-11. Khi redeploy, drain connections và shutdown listeners/scheduler.
-12. Khi client reconnect, thực hiện resubscribe và replay khi cần.
+1. Create @ServerEndpoint("/ws/updates").
+2. Validate authentication and Origin during the handshake.
+3. In @OnOpen, record connection ID and create minimal metadata.
+4. On subscribe, verify the user has permission for the order/tenant.
+5. Store subscriptions in the node's thread-safe registry.
+6. When the broker emits order.updated, enqueue the event to the matching sessions' queues.
+7. Use AsyncRemote with completion/error handling and a backpressure policy.
+8. Monitor heartbeat, idle timeout, and session count.
+9. In @OnClose, remove subscriptions and the session.
+10. When a user logs out/is revoked, close the related connections.
+11. During redeploy, drain connections and shut down listeners/schedulers.
+12. When clients reconnect, perform resubscribe and replay as needed.
 
-### 26.2. Những lỗi cố tình cần kiểm thử
+### 26.2. Failure cases to deliberately test
 
-- Client subscribe room không có quyền.
-- Client gửi message JSON sai schema.
-- Client gửi payload vượt giới hạn.
-- Client mở nhiều tab rồi đóng từng tab.
-- Tomcat A mất giữa khi đang gửi event.
-- Load balancer chuyển reconnect sang Tomcat B.
-- Một client tiêu thụ quá chậm, queue outbound đầy.
-- Quyền user bị thu hồi khi connection còn mở.
-- Proxy đóng idle connection do timeout.
-- Sau redeploy, số session cũ và listener phải về không.
+- Client subscribes to an unauthorized room.
+- Client sends a JSON message violating the schema.
+- Client sends a payload exceeding limits.
+- Client opens multiple tabs and closes them one by one.
+- Tomcat A dies while sending events.
+- Load balancer routes reconnect to Tomcat B.
+- One client consumes too slowly, filling its outbound queue.
+- User permissions are revoked while the connection remains open.
+- Proxy closes an idle connection due to timeout.
+- After redeploy, old session and listener counts must drop to zero.
 
-### 26.3. Tiêu chí hoàn thành
+### 26.3. Completion criteria
 
-- Endpoint xử lý open/message/close đúng lifecycle.
-- Session/Principal không bị nhầm với HttpSession hoặc user ID.
-- Không gửi event trái quyền object/tenant.
-- Concurrency và outbound queue có giới hạn.
-- Lỗi send và disconnect được phát hiện, cleanup an toàn.
-- Multi-node broadcast hoạt động nhờ broker, không phụ thuộc static map một JVM.
-- Client reconnect có thể khôi phục subscription theo protocol.
-- Có log/metrics nhưng không lộ secret hoặc payload nhạy cảm.
+- Endpoint handles open/message/close per lifecycle.
+- Session/Principal is never confused with HttpSession or user ID.
+- Never sends events violating object/tenant permissions.
+- Concurrency and outbound queues are bounded.
+- Send failures and disconnects are detected and cleaned up safely.
+- Multi-node broadcasting works via broker without relying on a single-JVM static map.
+- Reconnecting clients can restore subscriptions per protocol.
+- Logs/metrics exist without exposing secrets or sensitive payloads.
 
-## 27. Checklist vận hành production
+## 27. Production operations checklist
 
-- [ ] URL WebSocket tính đúng Context path và hostname public.
-- [ ] Dùng **wss://** cho kết nối bên ngoài môi trường thử nghiệm.
-- [ ] Tomcat và dependency WebSocket dùng đúng namespace javax/jakarta.
-- [ ] Endpoint được phát hiện/đăng ký đúng; không trùng path.
-- [ ] Handshake hợp lệ nhận HTTP 101; request sai bị từ chối có kiểm soát.
-- [ ] Kiểm tra authentication và Origin phù hợp client.
-- [ ] Role và quyền trên từng room/tenant/message được kiểm tra.
-- [ ] Không chứa token dài hạn trong WebSocket URL hoặc log.
-- [ ] @OnOpen tạo state nhỏ, không blocking lâu.
-- [ ] @OnMessage validate schema, độ dài và tần suất.
-- [ ] Session registry thread-safe; cleanup idempotent trong các đường đóng.
-- [ ] Không nhầm WebSocket Session với HttpSession.
-- [ ] Logout/revocation ảnh hưởng đến connection đang mở theo chính sách.
-- [ ] Outbound sends có serialization và bounded queue.
-- [ ] Async send completion/error được quan sát.
-- [ ] Message size, binary buffer, idle timeout có giá trị phù hợp.
-- [ ] Ping/pong hoặc application heartbeat được thiết kế và đo.
-- [ ] Close codes/reasons phù hợp; không gửi code reserved như 1006.
-- [ ] Proxy hỗ trợ HTTP/1.1 Upgrade và đúng Connection header.
-- [ ] Proxy/LB timeouts đủ cho heartbeat và thời lượng kết nối mong muốn.
-- [ ] TLS frontend/backend và forwarded headers có trust policy đúng.
-- [ ] Multiple Tomcat nodes dùng event broker cho broadcast cross-node.
-- [ ] Reconnect không giả định Session cũ còn tồn tại.
-- [ ] Rolling deployment có drain/close và client reconnect strategy.
-- [ ] Thread, scheduler, broker listener và session registry được shutdown khi undeploy.
-- [ ] Có metrics connection count, close reasons, send failure, queue depth và latency.
-- [ ] Đã kiểm thử multi-tab, slow client, đứt mạng, node restart và quyền thay đổi.
+- [ ] WebSocket URL calculates Context path and public hostname accurately.
+- [ ] Use **wss://** for connections outside test environments.
+- [ ] Tomcat and WebSocket dependencies use the matching javax/jakarta namespace.
+- [ ] Endpoints are discovered/registered properly; no duplicate paths.
+- [ ] Valid handshakes receive HTTP 101; invalid requests are rejected cleanly.
+- [ ] Authentication and Origin checks match the client type.
+- [ ] Roles and permissions on each room/tenant/message are enforced.
+- [ ] No long-lived tokens in WebSocket URLs or logs.
+- [ ] @OnOpen creates small state and does not block long.
+- [ ] @OnMessage validates schema, length, and frequency.
+- [ ] Session registry is thread-safe; cleanup is idempotent across close paths.
+- [ ] Do not confuse WebSocket Session with HttpSession.
+- [ ] Logout/revocation affects open connections per policy.
+- [ ] Outbound sends use serialization and bounded queues.
+- [ ] Async send completion/errors are observed.
+- [ ] Message size, binary buffer, and idle timeout have appropriate values.
+- [ ] Ping/pong or application heartbeat is designed and measured.
+- [ ] Close codes/reasons are appropriate; never send reserved codes like 1006.
+- [ ] Proxy supports HTTP/1.1 Upgrade and proper Connection header.
+- [ ] Proxy/LB timeouts accommodate heartbeats and desired connection durations.
+- [ ] Frontend/backend TLS and forwarded headers have a proper trust policy.
+- [ ] Multiple Tomcat nodes use an event broker for cross-node broadcasting.
+- [ ] Reconnects do not assume the old Session still exists.
+- [ ] Rolling deployments include drain/close and a client reconnect strategy.
+- [ ] Threads, schedulers, broker listeners, and session registries shut down on undeploy.
+- [ ] Metrics exist for connection count, close reasons, send failures, queue depth, and latency.
+- [ ] Tested multi-tab, slow client, network drop, node restart, and permission changes.
 
-## 28. Tổng kết
+## 28. Summary
 
-**Endpoint, WebSocket Session và vòng đời kết nối** là ba mảnh ghép cốt lõi của WebSocket trên Tomcat:
+**Endpoint, WebSocket Session, and connection lifecycle** are the three core building blocks of WebSocket on Tomcat:
 
-1. **Endpoint** là nơi triển khai logic và các callback như @OnOpen, @OnMessage, @OnError và @OnClose. Có thể sử dụng annotated hoặc programmatic API.
-2. **WebSocket Session** đại diện một connection đang mở, cung cấp metadata và kênh gửi message; nó **khác HttpSession**, khác user ID và không tự sống sót sau reconnect.
-3. **Vòng đời WebSocket** bắt đầu bằng HTTP handshake, chuyển thành kết nối hai chiều sau khi upgrade, tiếp tục qua message/ping/pong và kết thúc bằng close hoặc network failure được phát hiện.
-4. **Concurrency, backpressure và cleanup** quan trọng ngang việc xử lý message: một client chậm hoặc registry không được dọn có thể làm cạn tài nguyên của Tomcat.
-5. **Handshake authentication không thay thế authorization liên tục**, đặc biệt với room, tenant, logout/revocation và browser Origin.
-6. **Reverse proxy và multi-node deployment** yêu cầu Upgrade, timeout, TLS, routing, reconnect và pub/sub đúng; static session map chỉ áp dụng trong một JVM.
+1. **Endpoint** is where logic and callbacks such as @OnOpen, @OnMessage, @OnError, and @OnClose are implemented. Either the annotated or programmatic API can be used.
+2. **WebSocket Session** represents an open connection, providing metadata and message-sending channels; it **differs from HttpSession**, differs from user ID, and does not survive reconnects automatically.
+3. **The WebSocket lifecycle** starts with an HTTP handshake, transitions to a bidirectional connection after upgrade, continues through messages/ping/pong, and ends via close or detected network failure.
+4. **Concurrency, backpressure, and cleanup** are just as critical as message processing: a slow client or an uncleaned registry can exhaust Tomcat's resources.
+5. **Handshake authentication does not replace continuous authorization**, especially regarding rooms, tenants, logout/revocation, and browser Origin.
+6. **Reverse proxies and multi-node deployments** require proper Upgrade, timeouts, TLS, routing, reconnect, and pub/sub; static session maps apply only within a single JVM.
 
-Một endpoint hoạt động tốt không chỉ echo được message. Nó phải **thiết lập kết nối an toàn, xử lý thông điệp đúng hợp đồng, giới hạn tài nguyên, đóng và dọn dẹp đúng lúc, rồi phục hồi được ở tầng ứng dụng khi kết nối mất**.
-
+A well-built endpoint does not merely echo messages. It must **establish connections securely, process messages per contract, bound resources, close and clean up on time, and recover at the application layer when connections drop**.

@@ -1,72 +1,72 @@
-# Kiểm tra trách nhiệm của Model, View và Controller
+# Reviewing the Responsibilities of Model, View, and Controller
 
-Design review trong một ứng dụng Model–View–Controller (MVC) không chỉ là kiểm tra xem dự án có ba thư mục mang tên Model, View và Controller hay không. Mục tiêu là xác minh mỗi phần đang làm đúng công việc của nó, dữ liệu đi qua các ranh giới có chủ đích, và một thay đổi ở giao diện không làm hỏng quy tắc nghiệp vụ hoặc persistence. Một dự án có thể dùng đúng framework MVC nhưng vẫn có thiết kế khó bảo trì nếu Controller chứa SQL, template tự gọi repository, hoặc Model chỉ là tập hợp getter/setter trong khi mọi quy tắc nằm rải rác ở nơi khác.
+A design review in a Model–View–Controller (MVC) application is not just checking whether the project has three folders named Model, View, and Controller. The goal is to verify that each part does its proper job, data crosses boundaries intentionally, and a UI change does not break business rules or persistence. A project can use an MVC framework correctly and still have a hard-to-maintain design if the Controller contains SQL, templates call repositories directly, or the Model is merely a collection of getters/setters while all rules are scattered elsewhere.
 
-Bài học này đưa ra cách review có thể áp dụng cho một ứng dụng web quản lý sách. Người review sẽ lần theo một request từ trình duyệt tới database và quay lại, kiểm tra trách nhiệm của từng thành phần, nhận diện dấu hiệu phân lớp sai, đánh giá bảo mật và transaction, rồi ghi nhận phát hiện đủ rõ để nhóm có thể sửa theo mức độ ưu tiên.
+This lesson presents a review approach applicable to a book management web application. The reviewer traces a request from the browser to the database and back, checks each component's responsibilities, identifies signs of improper layering, evaluates security and transactions, and records findings clearly enough for the team to fix by priority.
 
-## 1. Mục tiêu của một lần MVC design review
+## 1. Goals of an MVC design review
 
-Một lần review tốt cần trả lời được các câu hỏi:
+A good review should answer these questions:
 
-- Controller có tiếp nhận request, kiểm tra đầu vào ở biên và điều phối đúng ca sử dụng không?
-- View có tập trung trình bày dữ liệu và thu thập tương tác không?
-- Model có bảo vệ trạng thái và quy tắc nghiệp vụ không?
-- Repository có giới hạn trách nhiệm ở việc đọc/ghi dữ liệu không?
-- Các lớp có phụ thuộc theo hướng hợp lý không?
-- Quyền truy cập, transaction, lỗi và concurrency có được xử lý ở đúng ranh giới không?
-- Có thể kiểm thử từng hành vi mà không phải khởi chạy toàn bộ ứng dụng không?
-- Một thay đổi về giao diện có buộc sửa domain hoặc database khi ý nghĩa nghiệp vụ không đổi không?
+- Does the Controller receive the request, validate input at the boundary, and orchestrate the right use case?
+- Does the View focus on presenting data and collecting interaction?
+- Does the Model protect state and business rules?
+- Does the Repository limit its responsibility to reading/writing data?
+- Do classes depend on each other in a sensible direction?
+- Are access permissions, transactions, errors, and concurrency handled at the right boundaries?
+- Can each behavior be tested without starting the entire application?
+- Does a UI change force modifications to the domain or database when the business meaning has not changed?
 
-Review không nhằm áp đặt số lượng lớp hoặc mẫu kiến trúc giống nhau cho mọi dự án. Một ứng dụng CRUD nhỏ có thể cần ít abstraction; hệ thống có nhiều kênh truy cập, nhiều quy tắc và nhiều nhóm phát triển có thể cần application service, repository port, presenter và các module rõ ràng hơn. Tiêu chí quan trọng là trách nhiệm có rõ, có thể kiểm chứng và phù hợp độ phức tạp của hệ thống hay không.
+A review does not aim to impose the same number of layers or architectural patterns on every project. A small CRUD application may need few abstractions; a system with multiple access channels, many rules, and multiple development teams may need clearer application services, repository ports, presenters, and modules. The key criterion is whether responsibilities are clear, verifiable, and appropriate to the system's complexity.
 
-## 2. Phân biệt ba thành phần trước khi review
+## 2. Distinguishing the three components before reviewing
 
 ### Model
 
-Model đại diện cho dữ liệu và hành vi mà ứng dụng cần quản lý. Trong MVC, thuật ngữ Model có thể chỉ phần trạng thái/logic của ứng dụng theo nghĩa rộng; ở một hệ thống phân lớp, phần này có thể bao gồm domain model, application model, query result và các abstraction truy cập dữ liệu.
+The Model represents the data and behavior the application needs to manage. In MVC, the term Model can refer broadly to the application's state/logic; in a layered system, this part may include the domain model, application model, query results, and data access abstractions.
 
-Với ví dụ quản lý sách:
+In the book management example:
 
-- Domain `Book` giữ ISBN, tiêu đề, số bản và trạng thái lưu trữ.
-- Domain methods kiểm tra số lượng hợp lệ và chuyển trạng thái.
-- Application service điều phối hành động như tạo sách hoặc điều chỉnh tồn kho.
-- Repository đọc và lưu aggregate.
-- Query projection cung cấp dữ liệu cần thiết cho danh sách.
+- The `Book` domain holds the ISBN, title, copy count, and archive status.
+- Domain methods validate copy counts and transition states.
+- The application service orchestrates actions such as creating a book or adjusting stock.
+- The repository reads and saves aggregates.
+- Query projections provide the data needed for list views.
 
-Không nên đồng nhất Model với một entity JPA duy nhất. Entity persistence có thể là một cách triển khai domain model, nhưng Model còn bao gồm quy tắc và các đối tượng dữ liệu ứng dụng cần thiết.
+Do not equate the Model with a single JPA entity. A persistence entity can be one implementation of a domain model, but the Model also includes the rules and data objects the application needs.
 
-Trong Spring MVC, tham số `org.springframework.ui.Model` của Controller là vùng chứa thuộc tính để chuyển dữ liệu sang View. Nó không phải domain Model và cũng không phải entity `Book`. Khi review, cần phân biệt ba khái niệm: domain model giữ quy tắc, Spring UI model mang dữ liệu của request hiện tại, còn ViewModel/DTO mô tả dữ liệu trình bày.
+In Spring MVC, the Controller's `org.springframework.ui.Model` parameter is an attribute container for passing data to the View. It is neither the domain Model nor the `Book` entity. When reviewing, distinguish three concepts: the domain model holds rules, the Spring UI model carries data for the current request, and the ViewModel/DTO describes presentation data.
 
 ### View
 
-View trình bày dữ liệu cho người dùng. Với server-rendered MVC, đó thường là template HTML; với SPA, đó là component; với API, response mapper/serializer là phần chuyển dữ liệu ứng dụng thành hợp đồng giao tiếp.
+The View presents data to the user. For server-rendered MVC, this is usually an HTML template; for an SPA, it is a component; for an API, the response mapper/serializer is what turns application data into the communication contract.
 
-View có thể:
+The View can:
 
-- Hiển thị dữ liệu đã được chuẩn bị.
-- Lặp danh sách, định dạng đơn giản và hiển thị thông báo.
-- Thu thập dữ liệu biểu mẫu.
-- Gửi request khi người dùng thực hiện hành động.
-- Ẩn hoặc hiện điều khiển theo dữ liệu quyền được cung cấp để cải thiện trải nghiệm.
+- Display prepared data.
+- Iterate over lists, perform simple formatting, and display messages.
+- Collect form data.
+- Send requests when the user performs an action.
+- Show or hide controls based on provided permission data to improve the experience.
 
-View không được làm nguồn quyết định cuối cùng về quyền, không truy vấn persistence và không thực hiện side effect nghiệp vụ chỉ vì trang được render.
+The View must not act as the final authority on permissions, query persistence, or perform business side effects simply because a page is rendered.
 
 ### Controller
 
-Controller tiếp nhận request và điều phối tương tác:
+The Controller receives requests and coordinates interactions:
 
-- Đọc path, query parameter, header và body.
-- Bind dữ liệu vào request DTO/form.
-- Kích hoạt validation ở biên.
-- Gọi application service/use case hoặc query service.
-- Chuyển kết quả thành ViewModel, redirect hoặc HTTP response.
-- Ánh xạ lỗi ứng dụng thành phản hồi phù hợp với giao thức.
+- Reads path variables, query parameters, headers, and the body.
+- Binds data into a request DTO/form.
+- Triggers validation at the boundary.
+- Calls an application service/use case or query service.
+- Converts the result into a ViewModel, redirect, or HTTP response.
+- Maps application errors into protocol-appropriate responses.
 
-Controller không nên trở thành nơi chứa SQL, tính toán nghiệp vụ, quy tắc trạng thái hoặc transaction orchestration phức tạp. Một Controller có thể có một ít logic điều phối giao thức; “Controller mỏng” không có nghĩa là phải tách mọi dòng code thành một class mới.
+The Controller should not become a place for SQL, business calculations, state rules, or complex transaction orchestration. A Controller may contain a small amount of protocol coordination logic; a "thin Controller" does not mean splitting every line of code into a new class.
 
-## 3. Sơ đồ trách nhiệm cần kiểm tra
+## 3. Responsibility diagram to inspect
 
-Một luồng đọc danh sách sách có thể đi qua các thành phần như sau:
+A flow for reading a book list can pass through the components as follows:
 
 ```mermaid
 flowchart TD
@@ -82,7 +82,7 @@ flowchart TD
     V --> B
 ```
 
-Một luồng cập nhật sách:
+A flow for updating a book:
 
 ```mermaid
 flowchart TD
@@ -100,23 +100,23 @@ flowchart TD
     PRG --> V["View displays new state"]
 ```
 
-Trong thực tế, repository có thể tải entity trước khi domain behavior được gọi; sơ đồ thể hiện trách nhiệm chính chứ không ép một thứ tự kỹ thuật duy nhất. Điểm cần xác minh là View không đi thẳng tới database, Controller không tự thực hiện mọi quy tắc và domain không phụ thuộc HTTP.
+In practice, the repository may load the entity before domain behavior is invoked; the diagram illustrates core responsibilities rather than enforcing a single technical order. What needs verification is that the View does not go straight to the database, the Controller does not execute all rules itself, and the domain does not depend on HTTP.
 
-## 4. Review trách nhiệm của Controller
+## 4. Reviewing Controller responsibilities
 
-### Những dấu hiệu tích cực
+### Positive signs
 
-Một Controller có ranh giới tốt thường:
+A Controller with good boundaries usually:
 
-- Có phương thức gắn với route hoặc hành động giao thức cụ thể.
-- Nhận DTO/form thay vì bind trực tiếp toàn bộ entity persistence.
-- Chuyển request thành command/query có tên rõ.
-- Gọi một use case cho một mục tiêu nghiệp vụ.
-- Đưa kết quả vào model hoặc response DTO.
-- Trả đúng view, redirect và HTTP status.
-- Để exception handler hoặc adapter xử lý lỗi nhất quán.
+- Has methods bound to specific routes or protocol actions.
+- Accepts DTOs/forms instead of binding an entire persistence entity directly.
+- Converts requests into clearly named commands/queries.
+- Calls one use case for one business goal.
+- Puts results into the model or response DTO.
+- Returns the right view, redirect, and HTTP status.
+- Lets an exception handler or adapter handle errors consistently.
 
-Ví dụ:
+Example:
 
 ```java
 @Controller
@@ -160,39 +160,39 @@ public class BookController {
             )
         );
 
-        redirect.addFlashAttribute("message", "Đã thêm sách");
+        redirect.addFlashAttribute("message", "Book added");
         return "redirect:/books/" + result.bookId();
     }
 }
 ```
 
-Đây là ví dụ rút gọn; import, DTO và cấu hình Spring được lược bỏ. Controller nhận form, kiểm tra lỗi binding/validation, chuyển thành command và gọi use case. Nó không tự tính tồn kho, kiểm tra ISBN bằng SQL hay lưu entity.
+This is a condensed example; imports, DTOs, and Spring configuration are omitted. The Controller receives the form, checks binding/validation errors, converts it to a command, and calls the use case. It does not calculate stock itself, check ISBNs with SQL, or save entities.
 
-### Dấu hiệu Controller đang làm quá nhiều
+### Signs a Controller is doing too much
 
-| Dấu hiệu | Vì sao đáng xem xét | Hướng xử lý |
+| Sign | Why it warrants scrutiny | How to address |
 |---|---|---|
-| Gọi nhiều repository theo chuỗi | Quy trình nghiệp vụ nằm trong adapter HTTP | Đưa orchestration vào application service |
-| Chứa điều kiện trạng thái dài | Quy tắc bị gắn với một route | Đưa invariant vào domain/use case |
-| Tự mở transaction và commit | Khó tái sử dụng từ adapter khác | Đặt transaction ở application boundary |
-| Tự tính giá, thuế hoặc tồn kho | Business rule bị lặp ở nhiều Controller | Tạo domain behavior/service |
-| Trả entity trực tiếp thành JSON | Lộ trường và phụ thuộc ORM | Dùng response DTO |
-| Có nhánh `if (isMobile)`, `if (isAdmin)` cho nhiều response | Một Controller ôm nhiều giao thức và trải nghiệm | Tách adapter theo kênh nếu trách nhiệm khác nhau |
-| Bắt mọi exception rồi trả cùng một thông báo | Mất ngữ nghĩa lỗi và che lỗi hệ thống | Ánh xạ lỗi có chủ đích |
+| Calling multiple repositories in sequence | Business workflow lives inside the HTTP adapter | Move orchestration into an application service |
+| Containing long state conditionals | Rules are tied to a single route | Move invariants into the domain/use case |
+| Opening and committing transactions itself | Hard to reuse from other adapters | Place transaction boundaries at the application boundary |
+| Calculating prices, taxes, or stock itself | Business rules get duplicated across Controllers | Create domain behavior/services |
+| Returning entities directly as JSON | Exposes fields and couples to ORM | Use a response DTO |
+| Having `if (isMobile)`, `if (isAdmin)` branches for multiple responses | One Controller handles multiple protocols and experiences | Split adapters by channel if responsibilities differ |
+| Catching all exceptions and returning the same message | Loses error semantics and hides system errors | Map errors intentionally |
 
-Không phải mọi lời gọi repository từ Controller đều tự động là lỗi nghiêm trọng trong ứng dụng rất nhỏ. Hãy đánh giá số lượng bước, quy tắc, transaction, khả năng tái sử dụng và test. Nếu Controller chỉ đọc một tham chiếu đơn giản cho một trang nội bộ, một lớp query service riêng có thể chưa tạo thêm giá trị. Nhưng khi có phân quyền, phân trang, nhiều query hoặc quy tắc, nên chuyển trách nhiệm ra khỏi Controller.
+Not every repository call from a Controller is automatically a serious flaw in a very small application. Evaluate the number of steps, rules, transactions, reusability, and testability. If a Controller only reads a simple reference list for an internal page, a separate query service class may not add value yet. However, when authorization, pagination, multiple queries, or rules are involved, move that responsibility out of the Controller.
 
-### Controller có thể làm gì với validation?
+### What can a Controller do with validation?
 
-Controller/DTO có thể kiểm tra định dạng và cấu trúc request: trường bắt buộc, độ dài, kiểu, số lượng phần tử hoặc định dạng email. Các kiểm tra này giúp phản hồi sớm và chỉ ra lỗi ở trường nhập.
+A Controller/DTO can validate request format and structure: required fields, length, type, element count, or email format. These checks provide early feedback and pinpoint errors on input fields.
 
-Các điều kiện như “không được giảm tồn kho thấp hơn số bản đang cho mượn”, “sách đã archive không thể chỉnh sửa” hoặc “chỉ nhân viên của chi nhánh sở hữu mới được thay đổi sách” thuộc application/domain policy. Không để validation annotation hoặc một nhánh trong Controller trở thành nơi duy nhất bảo vệ các quy tắc đó.
+Conditions such as "stock cannot be reduced below the number of copies currently on loan," "an archived book cannot be edited," or "only staff of the owning branch can modify the book" belong to application/domain policy. Never let validation annotations or a branch in the Controller be the only place enforcing those rules.
 
-## 5. Review trách nhiệm của View
+## 5. Reviewing View responsibilities
 
-### Những dấu hiệu tích cực
+### Positive signs
 
-View nhận dữ liệu đã chuẩn bị và tập trung vào cách trình bày:
+The View receives prepared data and focuses on presentation:
 
 ```html
 <table>
@@ -206,18 +206,18 @@ View nhận dữ liệu đã chuẩn bị và tập trung vào cách trình bày
 </table>
 ```
 
-Template đọc `books.items` và các trường hiển thị. Nó không biết dữ liệu được lấy bằng JPQL, JDBC hay API khác.
+The template reads `books.items` and display fields. It does not know whether the data was fetched via JPQL, JDBC, or another API.
 
-### Dấu hiệu View đang làm việc của lớp khác
+### Signs the View is doing another layer's job
 
-- Gọi repository, `EntityManager`, ORM session hoặc service có side effect.
-- Truy cập quan hệ lazy khiến render kích hoạt query.
-- Tính giá, thuế, tồn kho hoặc quyết định trạng thái nghiệp vụ.
-- Thay đổi dữ liệu trong lúc render.
-- Gửi email, tạo giao dịch hoặc ghi audit như hệ quả của GET.
-- Tự xác định actor/tenant hoặc coi việc ẩn nút là phân quyền.
+- Calling repositories, `EntityManager`, ORM sessions, or services with side effects.
+- Accessing lazy relationships that cause rendering to trigger queries.
+- Calculating prices, taxes, stock, or deciding business state.
+- Mutating data during rendering.
+- Sending emails, creating transactions, or writing audit logs as a consequence of a GET.
+- Determining the actor/tenant itself or treating button hiding as authorization.
 
-Ví dụ cần sửa:
+Example needing a fix:
 
 ```html
 <tr th:each="book : ${@bookRepository.findAll()}">
@@ -226,33 +226,33 @@ Ví dụ cần sửa:
 </tr>
 ```
 
-Template đang gọi repository và có thể kích hoạt truy vấn lazy cho từng tác giả. Nếu có nhiều sách, query count có thể tăng theo số dòng hiển thị. Nên đưa truy vấn sang query service, chọn đúng trường qua projection/DTO rồi truyền vào ViewModel.
+The template is calling a repository and may trigger a lazy query for each author. If there are many books, query count can grow with the number of displayed rows. Move the query to a query service, select only needed fields via a projection/DTO, and pass it into a ViewModel.
 
-### Biểu thức trình bày có giới hạn
+### Bounded presentation expressions
 
-Không cần chuyển mọi biểu thức khỏi template. Lặp danh sách, hiển thị nhãn, chọn CSS class, định dạng đơn giản và ẩn/hiện phần tử dựa trên dữ liệu đã có thường phù hợp với View.
+There is no need to remove every expression from templates. Iterating lists, displaying labels, choosing CSS classes, simple formatting, and showing/hiding elements based on already-provided data generally belong in the View.
 
-Hãy chuyển ra ngoài khi biểu thức:
+Move an expression out when it:
 
-- Truy cập persistence hoặc mạng.
-- Có thể thay đổi dữ liệu.
-- Chứa quy tắc quyết định hành vi nghiệp vụ.
-- Lặp lại ở nhiều View và có khả năng lệch nhau.
-- Khó kiểm thử độc lập hoặc làm phát sinh chi phí truy vấn không rõ ràng.
+- Accesses persistence or the network.
+- Can mutate data.
+- Contains rules deciding business behavior.
+- Repeats across multiple Views and can drift out of sync.
+- Is hard to test independently or introduces unclear query costs.
 
-Một ViewModel có thể có `canArchive` để quyết định có hiển thị nút hay không. Tuy nhiên, use case archive vẫn phải kiểm tra quyền và trạng thái ở server khi nhận request.
+A ViewModel can include `canArchive` to decide whether to display a button. However, the archive use case must still check permissions and state on the server when receiving the request.
 
-### Kiểm tra GET và side effect
+### Checking GET and side effects
 
-GET phải giữ tính an toàn: mở trang chi tiết, tìm kiếm hoặc tải danh sách không được hủy sách hay thay đổi tồn kho. Hành động thay đổi dùng phương thức phù hợp như POST/PATCH/DELETE, có xác thực, authorization và CSRF protection khi dùng cookie/session.
+GET must remain safe: opening a detail page, searching, or loading a list must not cancel a book or change stock. Mutating actions use appropriate methods such as POST/PATCH/DELETE, with authentication, authorization, and CSRF protection when cookies/sessions are used.
 
-Post/Redirect/Get giúp refresh trang kết quả không gửi lại form POST trong luồng thông thường. PRG không thay thế idempotency hoặc xử lý request lặp từ retry và nhiều tab.
+Post/Redirect/Get prevents refreshing the result page from resubmitting a POST form in normal flows. PRG does not replace idempotency or handling duplicate requests from retries and multiple tabs.
 
-## 6. Review trách nhiệm của Model
+## 6. Reviewing Model responsibilities
 
-### Model có hành vi, không chỉ là dữ liệu
+### A Model has behavior, not just data
 
-Một Model tốt bảo vệ trạng thái hợp lệ. Ví dụ:
+A good Model protects valid state. Example:
 
 ```java
 public class Book {
@@ -286,38 +286,38 @@ public class Book {
 }
 ```
 
-Ví dụ chỉ thể hiện một phần hành vi. Review cần xác minh invariant phù hợp với miền: số lượng không âm, sách archive không được thay đổi, không thể lưu trữ khi còn bản đang được mượn, ISBN duy nhất và các chuyển trạng thái hợp lệ.
+This example shows only part of the behavior. A review needs to verify domain-appropriate invariants: non-negative quantities, archived books cannot be modified, books cannot be archived while copies are on loan, unique ISBNs, and valid state transitions.
 
-### Dấu hiệu Model quá nghèo hoặc quá tải
+### Signs a Model is anemic or overloaded
 
-| Dấu hiệu | Rủi ro | Điều cần xem |
+| Sign | Risk | What to inspect |
 |---|---|---|
-| Chỉ có getter/setter, mọi quy tắc ở Controller | Bất biến không được bảo vệ khi có adapter khác | Đưa hành vi vào domain model hoặc domain service |
-| Setter công khai cho mọi trạng thái | Bất kỳ code nào cũng có thể tạo trạng thái không hợp lệ | Dùng phương thức có ý nghĩa nghiệp vụ |
-| Entity chứa `HttpServletRequest`, `Model` hoặc HTTP status | Domain phụ thuộc giao thức | Chuyển dữ liệu giao thức sang adapter |
-| Model gọi trực tiếp template hoặc gửi response | Trộn domain với presentation | Dùng presenter/Controller |
-| Entity vừa quản lý persistence vừa chứa quá nhiều orchestration | Khó hiểu ranh giới aggregate | Chuyển điều phối nhiều đối tượng sang application service |
-| Model tự gọi repository khác để hoàn tất quy trình | Transaction và phụ thuộc bị ẩn | Xem xét domain service/application service |
+| Only getters/setters, all rules in Controller | Invariants are unprotected when another adapter exists | Move behavior into the domain model or domain service |
+| Public setters for every state | Any code can create invalid state | Use methods with business meaning |
+| Entity holds `HttpServletRequest`, `Model`, or HTTP status | Domain depends on protocol | Keep protocol data in adapters |
+| Model calls templates directly or sends responses | Mixes domain with presentation | Use a presenter/Controller |
+| Entity manages persistence while containing too much orchestration | Aggregate boundaries become unclear | Move multi-object orchestration to an application service |
+| Model calls other repositories itself to complete a workflow | Transactions and dependencies become hidden | Consider a domain service/application service |
 
-Không phải mọi quy tắc đều phải nằm trong một entity. Quy tắc liên quan nhiều aggregate hoặc chính sách ứng dụng có thể thuộc domain service hoặc application service. Review cần xác định quy tắc được đặt ở nơi có đủ ngữ cảnh và được bảo vệ trong mọi đường gọi.
+Not every rule has to live inside a single entity. Rules spanning multiple aggregates or application policies may belong in a domain service or application service. The review needs to verify that rules live where sufficient context exists and are enforced across all call paths.
 
-## 7. Kiểm tra ranh giới Repository và Application Service
+## 7. Reviewing Repository and Application Service boundaries
 
-Repository là abstraction truy cập dữ liệu. Nó có thể tải aggregate, lưu aggregate hoặc trả projection phục vụ truy vấn. Repository không nên biết về HTML, redirect, JSON schema hoặc quyết định quyền của người dùng.
+A repository is a data access abstraction. It can load aggregates, save aggregates, or return projections for queries. A repository should not know about HTML, redirects, JSON schemas, or user permission decisions.
 
-Application service đại diện cho một use case và thường:
+An application service represents a use case and typically:
 
-1. Nhận command/query.
-2. Lấy actor hoặc ngữ cảnh đã xác thực.
-3. Kiểm tra authorization theo tài nguyên/hành động.
-4. Tải aggregate qua repository.
-5. Gọi hành vi domain.
-6. Lưu thay đổi hoặc trả dữ liệu truy vấn.
-7. Quản lý transaction ở ranh giới cần thiết.
+1. Receives a command/query.
+2. Obtains the authenticated actor or context.
+3. Checks authorization against the resource/action.
+4. Loads the aggregate via the repository.
+5. Invokes domain behavior.
+6. Saves changes or returns query data.
+7. Manages transactions at the required boundary.
 
-Một use case cập nhật thông tin sách:
+A use case for updating book details:
 
-Command của use case có thể được định nghĩa như sau:
+The use case command can be defined as follows:
 
 ```java
 public record UpdateBookCommand(
@@ -355,219 +355,219 @@ public class UpdateBookService implements UpdateBookUseCase {
 }
 ```
 
-Đây là ví dụ minh họa. Nếu `Book` đang được quản lý bởi JPA persistence context, dirty checking có thể tự lưu khi transaction commit; repository `save` có thể được gọi rõ ràng nếu abstraction hoặc cách triển khai yêu cầu. Review nên kiểm tra transaction và persistence lifecycle thực tế thay vì yêu cầu máy móc một lời gọi `save`.
+This is an illustrative example. If `Book` is managed by a JPA persistence context, dirty checking can save changes automatically upon transaction commit; repository `save` can be called explicitly if the abstraction or implementation requires it. A review should inspect actual transaction and persistence lifecycle behavior rather than mechanically demanding a `save` call.
 
-Ví dụ cập nhật và tăng tồn kho bên dưới dựa trên JPA dirty checking trong transaction. Nếu repository không trả entity đang được quản lý hoặc persistence adapter không dùng JPA, application service cần gọi thao tác lưu rõ ràng theo hợp đồng repository.
+The update and stock-increase examples below rely on JPA dirty checking within a transaction. If the repository does not return a managed entity or the persistence adapter does not use JPA, the application service must call an explicit save operation according to the repository contract.
 
-### Review hướng phụ thuộc và cohesion
+### Reviewing dependency direction and cohesion
 
-Kiểm tra cả hướng phụ thuộc lẫn mức độ tập trung trách nhiệm:
+Check both dependency direction and cohesion:
 
-- View có phụ thuộc trực tiếp repository hoặc domain entity không cần thiết không?
-- Domain có import Spring MVC, servlet, template engine hoặc HTTP type không?
-- Application service có phụ thuộc abstraction của giao diện hay chỉ vào command/query, policy và port?
-- Persistence adapter có triển khai repository port mà application định nghĩa khi cần đảo chiều phụ thuộc không?
-- Một class có nhiều lý do độc lập để thay đổi, ví dụ vừa đổi khi route đổi, vừa đổi khi quy tắc tồn kho đổi, vừa đổi khi schema database đổi không?
-- Một thay đổi về HTML có buộc sửa domain model không? Một thay đổi quy tắc tồn kho có buộc sửa template không?
+- Does the View depend directly on repositories or domain entities unnecessarily?
+- Does the domain import Spring MVC, servlet, template engine, or HTTP types?
+- Does the application service depend on UI abstractions, or only on commands/queries, policies, and ports?
+- Does the persistence adapter implement the repository port defined by the application when dependency inversion is needed?
+- Does a class have multiple independent reasons to change—for instance, changing when routes change, when stock rules change, and when the database schema changes?
+- Does an HTML change force changes to the domain model? Does a stock rule change force changes to a template?
 
-Không phải mọi dependency từ application sang Spring Data đều là blocker trong một ứng dụng Spring MVC nhỏ. Hãy ghi nhận đó là lựa chọn kiến trúc và đánh giá theo yêu cầu thay thế persistence, kiểm thử, số adapter và mức độ độc lập framework cần có.
+Not every dependency from application to Spring Data is a blocker in a small Spring MVC application. Record it as an architectural choice and evaluate it based on persistence replacement needs, testing, number of adapters, and desired framework independence.
 
-### Những câu hỏi khi review Repository
+### Questions when reviewing a Repository
 
-- Tên phương thức diễn tả nhu cầu dữ liệu rõ không?
-- Truy vấn có lọc theo tenant/owner khi cần không?
-- Query danh sách có phân trang và projection thay vì tải toàn bộ entity không?
-- Repository có trả `Optional`/result rõ thay vì `null` mơ hồ không?
-- Có unique/check constraint bảo vệ invariant ở database không?
-- Repository có tránh gửi email, kiểm tra quyền hoặc điều phối use case không?
-- Có integration test cho query và hành vi phụ thuộc database không?
+- Do method names clearly express data needs?
+- Do queries filter by tenant/owner where required?
+- Do list queries use pagination and projections instead of loading entire entities?
+- Does the repository return clear `Optional`/results instead of ambiguous `null`?
+- Are there unique/check constraints protecting invariants in the database?
+- Does the repository avoid sending emails, checking permissions, or orchestrating use cases?
+- Are there integration tests for queries and database-dependent behavior?
 
-### Những câu hỏi khi review Application Service
+### Questions when reviewing an Application Service
 
-- Một service có mục tiêu/use case rõ không?
-- Có phụ thuộc trực tiếp vào `Model`, `HttpServletRequest` hoặc template engine không?
-- Transaction bao trùm các thao tác cần nguyên tử không?
-- Authorization được kiểm tra ở server và gắn với tài nguyên cụ thể không?
-- Có retry hoặc side effect cần idempotency/outbox không?
-- Có thể unit test service với dependency giả mà không khởi tạo web server không?
+- Does one service have a clear goal/use case?
+- Does it depend directly on `Model`, `HttpServletRequest`, or a template engine?
+- Does the transaction cover operations that must be atomic?
+- Is authorization checked on the server and tied to the specific resource?
+- Are there retries or side effects that require idempotency/outbox?
+- Can the service be unit tested with fake dependencies without starting a web server?
 
-## 8. Kiểm tra luồng request từ đầu đến cuối
+## 8. Tracing the request flow end-to-end
 
-Đừng review từng file riêng lẻ rồi kết luận. Chọn một hành trình người dùng và lần theo tất cả bước.
+Do not review individual files in isolation and draw conclusions. Pick a user journey and trace every step.
 
-Ví dụ hành trình “thêm sách”:
+Example "add book" journey:
 
-1. Người quản lý mở trang tạo sách bằng GET.
-2. Controller trả form trống và View render.
-3. Người dùng nhập ISBN, tiêu đề, tác giả và số bản rồi gửi POST.
-4. Spring bind dữ liệu vào `CreateBookForm`.
-5. Controller kiểm tra lỗi binding/validation.
-6. Controller chuyển form thành `CreateBookCommand`.
-7. `CreateBookUseCase` xác minh quyền, chuẩn hóa ISBN và kiểm tra xung đột.
-8. Domain tạo `Book` hợp lệ.
-9. Repository lưu sách trong transaction.
-10. Controller redirect tới trang chi tiết.
-11. Query service lấy `BookDetailsView` và View render kết quả.
+1. Manager opens the create-book page via GET.
+2. Controller returns an empty form and View renders it.
+3. User enters ISBN, title, author, and copy count, then submits POST.
+4. Spring binds the data into `CreateBookForm`.
+5. Controller checks binding/validation errors.
+6. Controller converts the form into `CreateBookCommand`.
+7. `CreateBookUseCase` verifies permissions, normalizes the ISBN, and checks for conflicts.
+8. Domain creates a valid `Book`.
+9. Repository saves the book inside a transaction.
+10. Controller redirects to the detail page.
+11. Query service fetches `BookDetailsView` and View renders the result.
 
-Với mỗi bước, hãy ghi nhận:
+For each step, note:
 
-- Dữ liệu nào đi qua ranh giới?
-- Ai là chủ sở hữu của quyết định?
-- Có kiểm tra quyền hoặc invariant ở đâu?
-- Có truy vấn hoặc side effect nào xảy ra?
-- Nếu bước thất bại, ai chuyển lỗi thành response?
-- Có test nào chứng minh hành vi?
+- What data crosses the boundary?
+- Who owns the decision?
+- Where are permissions or invariants checked?
+- What queries or side effects occur?
+- If the step fails, who converts the error into a response?
+- What tests prove the behavior?
 
-Nếu không thể chỉ ra rõ một quyết định thuộc lớp nào, đó là tín hiệu cần xem xét thêm.
+If you cannot clearly identify which layer owns a decision, that is a signal to investigate further.
 
-## 9. Review bảo mật và quyền truy cập
+## 9. Reviewing security and access control
 
-Phân lớp đúng hỗ trợ bảo mật nhưng không tự động làm ứng dụng an toàn. Cần kiểm tra:
+Proper layering supports security, but does not make an application secure automatically. Check:
 
-### Authentication và actor
+### Authentication and actor
 
-- Danh tính lấy từ security context/credential đã xác minh.
-- Không tin `userId`, `role`, `tenantId` trong body/query như bằng chứng xác thực.
-- Tác vụ nền có service identity rõ ràng.
-- Không phụ thuộc thread-local security context trong luồng async nếu context không được truyền an toàn.
+- Identity is taken from a verified security context/credential.
+- Never trust `userId`, `role`, or `tenantId` in the body/query as proof of identity.
+- Background tasks have a clear service identity.
+- Do not rely on a thread-local security context in async flows unless context is propagated safely.
 
 ### Authorization
 
-- Controller/security filter bảo vệ endpoint ở biên.
-- Application/domain policy kiểm tra quyền trên tài nguyên và hành động.
-- Query giới hạn dữ liệu theo tenant/owner.
-- View ẩn nút chỉ phục vụ UX, không thay thế kiểm tra server.
-- Lỗi 403/404 được chọn theo chính sách tiết lộ sự tồn tại của tài nguyên.
+- Controllers/security filters protect endpoints at the boundary.
+- Application/domain policies check permissions on resources and actions.
+- Queries scope data by tenant/owner.
+- Hiding buttons in the View is solely for UX, not a replacement for server checks.
+- 403/404 errors are chosen according to the resource-existence disclosure policy.
 
-### Input và output
+### Input and output
 
-- Request DTO có validation phù hợp.
-- Domain vẫn bảo vệ invariant dù request đi qua adapter nào.
-- Template escape output theo mặc định; không đưa dữ liệu không tin cậy vào HTML/JavaScript thô.
-- Response không lộ entity nội bộ, credential, stack trace hoặc trường nhạy cảm.
-- Form dùng cookie/session có CSRF protection.
+- Request DTOs have appropriate validation.
+- The domain still protects invariants regardless of which adapter delivers the request.
+- Templates escape output by default; untrusted data is never inserted into raw HTML/JavaScript.
+- Responses do not leak internal entities, credentials, stack traces, or sensitive fields.
+- Forms using cookies/sessions have CSRF protection.
 
-## 10. Review transaction, concurrency và side effect
+## 10. Reviewing transactions, concurrency, and side effects
 
-Một hành động có thể thay đổi nhiều bản ghi. Hãy xác định transaction boundary ở application service và kiểm tra tất cả thao tác cần thành công cùng nhau.
+An action can modify multiple records. Identify the transaction boundary at the application service and verify all operations that must succeed together.
 
-Ví dụ tạo phiếu nhập sách có thể cần:
+For example, creating a stock receipt might need to:
 
-- Tạo phiếu nhập.
-- Tạo các dòng nhập.
-- Cập nhật số lượng sách.
-- Ghi audit/event.
+- Create the receipt.
+- Create the receipt line items.
+- Update book quantities.
+- Write an audit/event record.
 
-Nếu các thao tác database phải nhất quán, chúng cần cùng transaction hoặc một thiết kế nhất quán tương ứng. Không để Controller gọi từng repository với transaction riêng mà không có xử lý khi một bước thất bại.
+If database operations must be consistent, they need the same transaction or an equivalent consistency design. Do not let a Controller call separate repositories with separate transactions without handling partial failure.
 
-Các điểm cần review:
+Points to review:
 
-- Optimistic locking/version khi nhiều người cùng sửa một sách.
-- Atomic update hoặc lock khi thay đổi số lượng cạnh tranh.
-- Unique constraint cho ISBN và mã phiếu.
-- Rollback khi một phần use case thất bại.
-- Idempotency khi client retry thao tác tạo hoặc nhập kho.
-- Outbox/deduplication nếu phát message hoặc gọi dịch vụ bên ngoài.
-- Không giữ transaction trong lúc gọi mạng lâu hoặc chờ người dùng.
+- Optimistic locking/versioning when multiple users edit the same book concurrently.
+- Atomic updates or locks when modifying contended quantities.
+- Unique constraints for ISBN and receipt codes.
+- Rollback when part of a use case fails.
+- Idempotency when clients retry create or stock-intake operations.
+- Outbox/deduplication if publishing messages or calling external services.
+- Never hold transactions open during long network calls or while waiting for user input.
 
-## 11. Review hiệu năng và khả năng quan sát
+## 11. Reviewing performance and observability
 
-Một thiết kế phân lớp tốt giúp nhìn rõ truy vấn và chi phí. Khi review, hãy kiểm tra:
+A well-layered design makes queries and costs visible. During review, check:
 
-- Template có vô tình kích hoạt lazy loading không?
-- Danh sách có N+1 query không?
-- Query có trả nhiều trường hơn View cần không?
-- Pagination được áp dụng ở database hay sau khi tải hết dữ liệu?
-- Filter/sort có allowlist và có index phù hợp không?
-- Có query count, thời gian response và log đủ để điều tra lỗi không?
-- Correlation/request ID có giúp nối request với log application và persistence không?
+- Does the template accidentally trigger lazy loading?
+- Do list views suffer from N+1 queries?
+- Do queries return more fields than the View needs?
+- Is pagination applied in the database or after loading all data?
+- Do filters/sorts use allowlists and appropriate indexes?
+- Are query counts, response times, and logs sufficient to investigate failures?
+- Does a correlation/request ID link requests across application and persistence logs?
 
-Không tối ưu dựa trên phỏng đoán. Hãy xem SQL thực tế, execution plan, query count và dữ liệu có kích thước gần thực tế. Cũng tránh thêm cache trước khi xác định được quyền truy cập, độ mới dữ liệu và chiến lược invalidation.
+Do not optimize based on guesswork. Inspect actual SQL, execution plans, query counts, and realistic data sizes. Also avoid adding caching before defining access permissions, data freshness, and invalidation strategies.
 
-## 12. Đánh giá testability
+## 12. Assessing testability
 
-Review nên tìm bằng chứng rằng mỗi trách nhiệm có thể được kiểm tra ở mức phù hợp:
+A review should look for evidence that each responsibility can be tested at the appropriate level:
 
-| Tầng | Kiểm thử phù hợp | Bằng chứng mong đợi |
+| Layer | Appropriate testing | Expected evidence |
 |---|---|---|
-| Domain Model | Unit test | Invariant, chuyển trạng thái và lỗi miền |
-| Application service | Unit test | Điều phối, policy, transaction intent và kết quả |
-| Repository | Integration test | Mapping, query, constraint, lock và paging |
-| Controller | MVC slice test/MockMvc | Binding, validation, status, redirect và model |
-| View | Template/component test | Render đúng với ViewModel, không cần database |
-| End-to-end | Browser/API test | Hành trình người dùng và tích hợp thật |
+| Domain Model | Unit test | Invariants, state transitions, and domain errors |
+| Application service | Unit test | Orchestration, policies, transaction intent, and outcomes |
+| Repository | Integration test | Mapping, queries, constraints, locks, and paging |
+| Controller | MVC slice test/MockMvc | Binding, validation, status, redirects, and model |
+| View | Template/component test | Correct rendering with a ViewModel, no database needed |
+| End-to-end | Browser/API test | User journeys and real integration |
 
-Không cần một end-to-end test cho mọi nhánh domain. Đặt test ở lớp rẻ nhất có thể chứng minh hành vi; dùng integration test cho hành vi ORM/database và test adapter cho hợp đồng HTTP.
+There is no need for an end-to-end test for every domain branch. Put tests at the cheapest layer that can prove the behavior; use integration tests for ORM/database behavior and adapter tests for HTTP contracts.
 
-Một dấu hiệu thiết kế kém là muốn test một quy tắc tồn kho nhưng phải khởi chạy Spring MVC, dựng database và render template. Có thể domain rule đang bị đặt sai ranh giới hoặc các dependency bị ghép quá chặt.
+A sign of poor design is needing to start Spring MVC, spin up a database, and render templates just to test a stock rule. Either a domain rule is placed at the wrong boundary or dependencies are too tightly coupled.
 
-## 13. Thang mức độ phát hiện
+## 13. Finding severity scale
 
-Để review có thể hành động, hãy phân loại phát hiện theo ảnh hưởng và khả năng khai thác:
+To make reviews actionable, classify findings by impact and exploitability:
 
-| Mức | Ý nghĩa | Ví dụ |
+| Level | Meaning | Example |
 |---|---|---|
-| Critical | Có thể gây lộ dữ liệu nghiêm trọng, thay đổi trái phép hoặc hỏng dữ liệu diện rộng | View/Controller bỏ qua tenant khiến người dùng sửa dữ liệu người khác |
-| High | Có lỗi nghiệp vụ hoặc dữ liệu có khả năng xảy ra trong luồng chính | Hai request có thể tạo ISBN trùng do thiếu unique constraint |
-| Medium | Tăng coupling, khó kiểm thử hoặc có nguy cơ hiệu năng đáng kể | Template truy cập lazy relation gây N+1 |
-| Low | Vấn đề cục bộ, ảnh hưởng bảo trì hoặc độ rõ ràng | Controller đặt tên không rõ hoặc mapper bị trùng nhẹ |
-| Suggestion | Cải tiến tùy chọn, không phải lỗi cần chặn | Có thể tách query DTO khi số trường tăng |
+| Critical | Can cause severe data exposure, unauthorized modification, or widespread data corruption | View/Controller skips tenant check, letting users edit others' data |
+| High | Likely business or data bug in a primary flow | Two requests can create duplicate ISBNs due to missing unique constraint |
+| Medium | Increases coupling, harms testability, or poses significant performance risk | Template accesses lazy relation causing N+1 |
+| Low | Localized issue affecting maintainability or clarity | Unclear Controller naming or minor mapper duplication |
+| Suggestion | Optional improvement, not a blocking defect | Could split query DTO as field count grows |
 
-Mức độ phải dựa trên tác động và bối cảnh. Một Controller có 100 dòng chưa chắc là lỗi; một Controller 20 dòng vẫn có thể tạo lỗ hổng nếu tin `ownerId` do client gửi. Không đánh giá chỉ dựa vào số dòng hoặc số class.
+Severity must be based on impact and context. A 100-line Controller is not necessarily a bug; a 20-line Controller can still introduce a vulnerability if it trusts a client-sent `ownerId`. Do not judge solely by line count or class count.
 
-## 14. Cách viết một phát hiện review có chất lượng
+## 14. How to write a high-quality review finding
 
-Một phát hiện hữu ích nên có bốn phần:
+A useful finding should have four parts:
 
-1. **Vị trí:** file, phương thức hoặc luồng cụ thể.
-2. **Vấn đề:** trách nhiệm nào đang đặt sai hoặc thiếu bảo vệ.
-3. **Tác động:** hậu quả có thể xảy ra với dữ liệu, bảo mật, hiệu năng hoặc khả năng thay đổi.
-4. **Hướng xử lý:** thay đổi đủ cụ thể để nhóm biết bước tiếp theo.
+1. **Location:** specific file, method, or flow.
+2. **Issue:** which responsibility is misplaced or lacks protection.
+3. **Impact:** potential consequences for data, security, performance, or modifiability.
+4. **Recommendation:** concrete enough change for the team to know the next step.
 
-Ví dụ phát hiện:
+Example finding:
 
 ```text
-[High] Tạo sách có thể lưu ISBN trùng khi hai request chạy đồng thời
+[High] Creating a book can save duplicate ISBNs under concurrent requests
 
-Vị trí: CreateBookService.execute()
+Location: CreateBookService.execute()
 
-Vấn đề:
-Service chỉ gọi existsByIsbn() rồi mới insert. Hai transaction có thể
-cùng nhận kết quả false trước khi transaction nào ghi dữ liệu.
+Issue:
+The service only calls existsByIsbn() before inserting. Two transactions
+can both receive false before either transaction writes data.
 
-Tác động:
-Hai đầu sách có thể cùng ISBN nếu database không có unique constraint.
+Impact:
+Two books can share the same ISBN if the database lacks a unique constraint.
 
-Đề xuất:
-Chuẩn hóa ISBN trước khi ghi, thêm unique constraint trên cột ISBN,
-bắt đúng lỗi constraint và ánh xạ thành lỗi trùng ISBN. Bổ sung
-integration test với hai transaction cạnh tranh.
+Recommendation:
+Normalize the ISBN before writing, add a unique constraint on the ISBN column,
+catch the specific constraint error, and map it to a duplicate ISBN error. Add
+an integration test with two concurrent transactions.
 ```
 
-Ví dụ phát hiện View:
+Example View finding:
 
 ```text
-[Medium] Template truy vấn tác giả trong lúc render danh sách
+[Medium] Template queries authors while rendering the list
 
-Vị trí: books/list.html
+Location: books/list.html
 
-Vấn đề:
-Template nhận entity Book và đọc book.author.name; quan hệ author
-là lazy nên có thể phát sinh một query cho mỗi dòng.
+Issue:
+The template receives the Book entity and reads book.author.name; the author
+relation is lazy, so it can issue one query per row.
 
-Tác động:
-Trang danh sách chậm khi số sách tăng và query count khó dự đoán.
+Impact:
+The list page slows down as book count grows and query count becomes unpredictable.
 
-Đề xuất:
-Tạo projection chứa title, authorName và availableCopies; query service
-trả BookListItem rồi truyền cho template.
+Recommendation:
+Create a projection containing title, authorName, and availableCopies; have the
+query service return BookListItem and pass it to the template.
 ```
 
-Tránh viết nhận xét chung như “Controller quá lớn” hoặc “MVC chưa chuẩn”. Nêu hành vi và hậu quả giúp người viết code xác định đúng chỗ cần thay đổi.
+Avoid vague comments like "Controller is too big" or "not proper MVC." Stating the behavior and consequence helps the author pinpoint exactly what needs to change.
 
-## 15. Ví dụ review một thiết kế chưa tốt
+## 15. Example review of a flawed design
 
-Giả sử Controller được viết như sau:
+Suppose a Controller is written as follows:
 
 ```java
 @Controller
@@ -596,17 +596,17 @@ public class BookController {
 }
 ```
 
-Nhận xét review:
+Review comments:
 
-- Controller truy cập repository trực tiếp và tự điều phối thay đổi dữ liệu.
-- Quy tắc archived và quantity được đặt trong Controller, có thể bị bỏ qua ở adapter khác.
-- Setter công khai cho phép những lớp khác tạo trạng thái không hợp lệ.
-- Không thấy authorization cho người thực hiện hành động.
-- Không thấy transaction boundary rõ ở application use case.
-- Chưa có bằng chứng xử lý concurrent update.
-- Lỗi kỹ thuật và lỗi nghiệp vụ chưa được phân loại.
+- The Controller accesses the repository directly and orchestrates data mutation itself.
+- Archived and quantity rules are placed in the Controller and can be bypassed by another adapter.
+- Public setters allow other classes to create invalid state.
+- There is no visible authorization check for the actor performing the action.
+- There is no clear transaction boundary at an application use case.
+- There is no evidence of handling concurrent updates.
+- Technical errors and business errors are not separated.
 
-Một cách tổ chức rõ hơn:
+A clearer organization:
 
 ```java
 public record IncreaseBookStockCommand(UUID bookId, int quantity) {}
@@ -651,128 +651,128 @@ public class BookStockController {
 }
 ```
 
-Ở ví dụ này, `Book.increaseStock` bảo vệ invariant; use case kiểm tra quyền, tải aggregate và chạy trong transaction; Controller chuyển request thành command. Nếu entity đang được quản lý, JPA dirty checking có thể ghi thay đổi khi commit. Repository vẫn phải có version/lock phù hợp nếu có cập nhật đồng thời.
+In this example, `Book.increaseStock` protects invariants; the use case checks permissions, loads the aggregate, and runs inside a transaction; the Controller turns the request into a command. If the entity is managed, JPA dirty checking can write changes on commit. The repository still needs appropriate versioning/locking if concurrent updates occur.
 
-## 16. Quy trình tiến hành design review
+## 16. Design review workflow
 
-Có thể dùng quy trình sau cho một tính năng hoặc một pull request:
+You can use the following workflow for a feature or pull request:
 
-1. **Xác định phạm vi.** Chọn hành trình hoặc use case cần review, ví dụ thêm sách, chỉnh sửa sách hoặc tìm kiếm.
-2. **Đọc luồng trước khi đọc từng class.** Lần từ route tới View, application service, domain và repository.
-3. **Ghi chủ sở hữu từng quyết định.** Định dạng ở View, giao thức ở Controller, quy tắc ở Model, điều phối ở application service, persistence ở repository.
-4. **Kiểm tra dependency.** Tìm các lời gọi trực tiếp xuyên tầng và framework dependency đi vào domain.
-5. **Kiểm tra rủi ro.** Authorization, validation, transaction, concurrency, side effect và N+1.
-6. **Xem test và bằng chứng runtime.** Xác định hành vi đã được kiểm tra ở đâu; xem query/log/metrics nếu có vấn đề hiệu năng.
-7. **Phân loại phát hiện.** Critical/High/Medium/Low/Suggestion dựa trên tác động.
-8. **Đề xuất thay đổi theo bước nhỏ.** Ưu tiên sửa lỗi dữ liệu/bảo mật trước, sau đó giảm coupling và cải thiện cấu trúc.
-9. **Xác nhận sau sửa.** Kiểm tra test liên quan và xem phát hiện đã được giải quyết bằng bằng chứng nào.
+1. **Define the scope.** Pick the journey or use case to review, such as adding, editing, or searching books.
+2. **Read the flow before individual classes.** Trace from the route to the View, application service, domain, and repository.
+3. **Record the owner of each decision.** Formatting in View, protocol in Controller, rules in Model, orchestration in application service, persistence in repository.
+4. **Check dependencies.** Look for direct cross-layer calls and framework dependencies entering the domain.
+5. **Check risks.** Authorization, validation, transactions, concurrency, side effects, and N+1.
+6. **Inspect tests and runtime evidence.** Identify where behavior is verified; inspect queries/logs/metrics if performance issues exist.
+7. **Classify findings.** Critical/High/Medium/Low/Suggestion based on impact.
+8. **Propose small incremental changes.** Fix data/security bugs first, then reduce coupling and improve structure.
+9. **Verify after fixes.** Check relevant tests and confirm what evidence resolved each finding.
 
-Review có thể kết luận “không cần thay đổi” nếu ranh giới đang hợp lý. Không tạo refactor chỉ để tăng số lượng pattern.
+A review can conclude "no changes needed" if boundaries are already sound. Do not refactor merely to increase pattern count.
 
-## 17. Mẫu checklist dùng trong buổi review
+## 17. Checklist template for review sessions
 
 ### Controller
 
-- [ ] Route và HTTP method phù hợp với hành vi?
-- [ ] Request DTO/form tách khỏi entity persistence?
-- [ ] Validation cấu trúc ở biên và lỗi được phản hồi rõ?
-- [ ] Controller gọi use case/query thay vì tự điều phối repository?
-- [ ] Không chứa quy tắc domain hoặc tính toán nghiệp vụ?
-- [ ] Authorization không chỉ dựa vào việc ẩn nút trên View?
-- [ ] Response, redirect và status đúng hợp đồng?
+- [ ] Are route and HTTP method appropriate for the action?
+- [ ] Are request DTOs/forms separated from persistence entities?
+- [ ] Is structural validation performed at the boundary with clear error feedback?
+- [ ] Does the Controller call use cases/queries instead of orchestrating repositories itself?
+- [ ] Does it avoid containing domain rules or business calculations?
+- [ ] Does authorization avoid relying solely on hiding buttons in the View?
+- [ ] Do responses, redirects, and statuses match the contract?
 
 ### View
 
-- [ ] Chỉ render dữ liệu đã chuẩn bị?
-- [ ] Không gọi repository/ORM hoặc truy cập lazy relation?
-- [ ] Không cập nhật dữ liệu khi render hoặc qua GET?
-- [ ] Không chứa quy tắc giá, tồn kho, trạng thái hoặc quyền?
-- [ ] Output được escape và không lộ trường nhạy cảm?
-- [ ] Form thay đổi dữ liệu có CSRF protection khi cần?
+- [ ] Does it only render prepared data?
+- [ ] Does it avoid calling repositories/ORM or accessing lazy relations?
+- [ ] Does it avoid mutating data during render or via GET?
+- [ ] Does it avoid containing pricing, stock, state, or permission rules?
+- [ ] Is output escaped and free of sensitive fields?
+- [ ] Do data-mutating forms have CSRF protection where required?
 
-### Model và application
+### Model and application
 
-- [ ] Domain bảo vệ invariant bằng hành vi có tên rõ?
-- [ ] Không phụ thuộc HTTP, template hoặc framework web?
-- [ ] Use case có mục tiêu và hợp đồng command/query rõ?
-- [ ] Authorization kiểm tra actor, tài nguyên và hành động?
-- [ ] Transaction bao trùm các thao tác cần nguyên tử?
-- [ ] Concurrency và idempotency được xử lý theo nghiệp vụ?
+- [ ] Does the domain protect invariants through clearly named behavior?
+- [ ] Is it free of dependencies on HTTP, templates, or web frameworks?
+- [ ] Does the use case have a clear goal and command/query contract?
+- [ ] Does authorization verify actor, resource, and action?
+- [ ] Do transactions cover operations requiring atomicity?
+- [ ] Are concurrency and idempotency handled per business requirements?
 
-### Repository và dữ liệu
+### Repository and data
 
-- [ ] Repository chỉ chịu trách nhiệm persistence?
-- [ ] Query lọc đúng tenant/owner và dùng projection khi phù hợp?
-- [ ] Có pagination, index và tránh N+1?
-- [ ] Constraint/version bảo vệ invariant ở database?
-- [ ] Integration test xác minh hành vi ORM/database?
+- [ ] Is the repository responsible solely for persistence?
+- [ ] Do queries filter properly by tenant/owner and use projections where appropriate?
+- [ ] Are pagination, indexes, and N+1 avoidance in place?
+- [ ] Do constraints/versions protect invariants in the database?
+- [ ] Do integration tests verify ORM/database behavior?
 
-### Kiểm thử và vận hành
+### Testing and operations
 
-- [ ] Domain/application có unit test phù hợp?
-- [ ] Controller có test cho binding, validation và response?
-- [ ] View/component có thể render bằng ViewModel mẫu?
-- [ ] Security test xác minh truy cập trái phép bị từ chối?
-- [ ] Có log/correlation ID và metrics đủ để điều tra?
+- [ ] Do domain/application layers have appropriate unit tests?
+- [ ] Does the Controller have tests for binding, validation, and responses?
+- [ ] Can the View/component render using a sample ViewModel?
+- [ ] Do security tests verify unauthorized access is rejected?
+- [ ] Are logs/correlation IDs and metrics sufficient for investigation?
 
-## 18. Mẫu ghi kết quả review
+## 18. Template for recording review outcomes
 
-Một bản ghi ngắn sau buổi review có thể dùng cấu trúc:
+A short record after a review session can use this structure:
 
 ```text
-Phạm vi:
+Scope:
 - Use case:
-- Các route/View liên quan:
-- Các service/model/repository liên quan:
+- Related routes/Views:
+- Related services/models/repositories:
 
-Kết quả:
+Summary:
 - Critical:
 - High:
 - Medium:
 - Low:
 - Suggestions:
 
-Điểm đang làm tốt:
+What is working well:
 - ...
 
-Việc cần xử lý trước khi merge:
+Items required before merge:
 - ...
 
-Bằng chứng xác minh sau sửa:
-- Test:
-- Quan sát/log/query:
-- Người xác nhận:
+Post-fix verification evidence:
+- Tests:
+- Observations/logs/queries:
+- Reviewer sign-off:
 ```
 
-Hãy ghi cả điểm đang làm tốt để nhóm biết ranh giới nào nên được giữ. Với phát hiện không chặn merge, nêu rõ điều kiện hoặc thời điểm xử lý tiếp theo để tránh biến review thành danh sách ý kiến không có thứ tự.
+Also record what is working well so the team knows which boundaries to preserve. For non-blocking findings, specify the conditions or timeline for follow-up so the review does not become an unordered list of opinions.
 
-## 19. Những sai lầm khi review MVC
+## 19. Common mistakes when reviewing MVC
 
-| Sai lầm | Vì sao không hữu ích | Cách review tốt hơn |
+| Mistake | Why it is unhelpful | Better review approach |
 |---|---|---|
-| Đòi mọi Controller chỉ có vài dòng | Số dòng không phản ánh trách nhiệm | Kiểm tra số quyết định nghiệp vụ và dependency |
-| Yêu cầu mọi dự án phải có đủ interface cho từng class | Tạo abstraction không cần thiết | Tách khi có ranh giới hoặc lợi ích kiểm thử/thay thế rõ |
-| Coi mọi entity JPA là domain model tốt | Persistence annotation không bảo vệ invariant | Kiểm tra hành vi và điều kiện trạng thái |
-| Coi ẩn nút là authorization | Request có thể gửi trực tiếp | Kiểm tra policy phía server |
-| Chỉ review tên package | Không thấy luồng dữ liệu thực tế | Lần theo một use case từ request đến database |
-| Chỉ yêu cầu thêm unit test | Mock không chứng minh constraint hoặc query thật | Bổ sung integration test đúng nơi cần |
-| Refactor toàn bộ trong một lần | Khó kiểm soát rủi ro và regression | Chia nhỏ theo use case, giữ test và behavior |
-| Đưa ý kiến chủ quan thành blocker | Làm giảm chất lượng thảo luận | Gắn mức độ với tác động và bằng chứng |
+| Demanding every Controller be only a few lines | Line count does not reflect responsibility | Inspect business decisions and dependencies |
+| Requiring an interface for every single class | Creates unnecessary abstraction | Split when there is a clear boundary or testing/replacement benefit |
+| Treating every JPA entity as a good domain model | Persistence annotations do not protect invariants | Inspect behavior and state invariants |
+| Treating hidden buttons as authorization | Requests can be sent directly | Inspect server-side policies |
+| Reviewing only package names | Misses actual data flow | Trace a use case from request to database |
+| Demanding only more unit tests | Mocks do not prove constraints or real queries | Add integration tests where needed |
+| Refactoring everything at once | Hard to control risk and regressions | Split by use case, preserving tests and behavior |
+| Turning personal preference into a blocker | Degrades discussion quality | Tie severity to impact and evidence |
 
-## 20. Checklist quyết định thiết kế
+## 20. Design decision checklist
 
-Trước khi chấp thuận thiết kế hoặc pull request, hãy tự trả lời:
+Before approving a design or pull request, ask yourself:
 
-1. Nếu đổi template HTML sang API JSON, quy tắc nghiệp vụ có phải viết lại không?
-2. Nếu một batch job cần điều chỉnh tồn kho, có thể gọi cùng use case mà không giả lập HTTP request không?
-3. Nếu một người dùng gửi request trực tiếp bỏ qua View, server có còn bảo vệ quyền và invariant không?
-4. Nếu database trả lỗi hoặc có hai request cạnh tranh, transaction và lỗi có được xử lý rõ không?
-5. Nếu cần kiểm tra domain rule, có thể test mà không dựng Spring MVC và template engine không?
-6. Nếu trang danh sách tăng từ 20 lên 2.000 sách, query có còn kiểm soát được không?
-7. Nếu thay đổi một trường trình bày, có buộc sửa entity hoặc schema khi ý nghĩa dữ liệu không đổi không?
+1. If switching from HTML templates to a JSON API, would business rules have to be rewritten?
+2. If a batch job needs to adjust stock, can it call the same use case without faking an HTTP request?
+3. If a user sends a direct request bypassing the View, does the server still protect permissions and invariants?
+4. If the database returns an error or two requests race, are transactions and errors handled clearly?
+5. If you need to test a domain rule, can you test it without starting Spring MVC and the template engine?
+6. If the list page grows from 20 to 2,000 books, do queries remain controlled?
+7. If a presentation field changes, does it force editing an entity or schema when data meaning has not changed?
 
-Các câu trả lời không nhất thiết phải dẫn đến một kiến trúc nhiều tầng phức tạp. Chúng giúp phát hiện coupling ẩn và xác định nơi cần bảo vệ hành vi.
+The answers do not necessarily require a complex multi-tier architecture. They help expose hidden coupling and identify where behavior needs protection.
 
-## Kết luận
+## Conclusion
 
-Kiểm tra trách nhiệm Model, View và Controller là kiểm tra đường đi của dữ liệu và quyền quyết định trong ứng dụng. View trình bày và thu thập tương tác; Controller xử lý giao thức và gọi use case; application service điều phối hành động; Model bảo vệ quy tắc và trạng thái; repository quản lý truy cập dữ liệu. Một design review có chất lượng lần theo use case thật, kiểm tra bảo mật, transaction, concurrency, hiệu năng và testability, rồi ghi phát hiện bằng vị trí, tác động và hướng sửa cụ thể. Mục tiêu là giữ ranh giới đủ rõ để ứng dụng MVC có thể thay đổi mà không làm lan truyền trách nhiệm qua toàn bộ hệ thống.
+Reviewing the responsibilities of Model, View, and Controller means inspecting the path of data and decision-making authority in an application. The View presents data and collects interactions; the Controller handles protocol concerns and invokes use cases; the application service orchestrates actions; the Model protects rules and state; and the repository manages data access. A quality design review traces real use cases, inspects security, transactions, concurrency, performance, and testability, and records findings with specific locations, impacts, and fixes. The goal is to keep boundaries clear enough that an MVC application can evolve without leaking responsibilities across the entire system.

@@ -1,47 +1,47 @@
-# Khóa bi quan: điều kiện sử dụng và chi phí
+# Pessimistic Locking: Conditions for Use and Costs
 
-Trong Domain-Driven Design (DDD), Aggregate bảo vệ những bất biến nghiệp vụ cần được duy trì khi một hành động hoàn tất. Tuy nhiên, việc kiểm tra invariant trong bộ nhớ chưa đủ nếu nhiều giao dịch có thể cùng đọc và thay đổi một dữ liệu. Hai yêu cầu đồng thời có thể đều thấy trạng thái hợp lệ, cùng vượt qua kiểm tra rồi ghi kết quả khiến trạng thái cuối cùng vi phạm quy tắc.
+In Domain-Driven Design (DDD), an Aggregate protects business invariants that must hold when an action completes. However, checking invariants in memory is not enough when multiple transactions can read and modify the same data concurrently. Two concurrent requests may both observe valid state, pass checks together, and write results that leave the final state violating the rule.
 
-**Khóa bi quan (pessimistic locking)** là cách kiểm soát đồng thời trong đó một giao dịch giành quyền khóa dữ liệu trước khi đọc hoặc thay đổi nó. Giao dịch cạnh tranh phải chờ, bị từ chối hoặc bỏ qua tài nguyên tùy cơ chế được chọn. Cách này hữu ích khi xung đột xảy ra thường xuyên, tài nguyên khan hiếm và invariant cần được quyết định ngay tại một điểm ghi nhận.
+**Pessimistic locking** is a concurrency control approach in which a transaction acquires a lock on data before reading or modifying it. Competing transactions must wait, fail, or skip the resource depending on the selected mechanism. This approach is useful when conflicts occur frequently, resources are scarce, and invariants must be decided immediately at a single point of record.
 
-Khóa bi quan cũng có chi phí: giao dịch phải giữ khóa trong một khoảng thời gian, các yêu cầu khác có thể bị chặn, throughput giảm khi cạnh tranh cao và hệ thống có thể gặp deadlock hoặc timeout. Vì vậy, quyết định dùng khóa cần dựa trên mức độ tranh chấp, thời gian giao dịch, hậu quả của xung đột và khả năng dùng một cơ chế khác như optimistic locking, cập nhật có điều kiện hoặc reservation.
+Pessimistic locking also carries costs: transactions hold locks for a period of time, other requests can be blocked, throughput drops under high contention, and the system can encounter deadlocks or timeouts. Therefore, the decision to use locking should be based on contention levels, transaction duration, conflict consequences, and whether alternatives such as optimistic locking, conditional updates, or reservations are viable.
 
-## 1. Khóa bi quan là gì?
+## 1. What is Pessimistic Locking?
 
-Khóa bi quan giả định rằng xung đột có khả năng xảy ra và cần được ngăn chặn trước khi một giao dịch thay đổi dữ liệu. Một transaction yêu cầu khóa một hoặc nhiều hàng dữ liệu; khi khóa được cấp, transaction có thể đọc trạng thái cần thiết, kiểm tra điều kiện, cập nhật và commit. Giao dịch khác muốn lấy khóa xung đột phải đợi cho đến khi khóa được giải phóng hoặc nhận kết quả timeout/deadlock.
+Pessimistic locking assumes conflicts are likely and should be prevented before a transaction modifies data. A transaction requests a lock on one or more data rows; once the lock is granted, the transaction reads the necessary state, validates conditions, updates, and commits. Another transaction requesting a conflicting lock must wait until the lock is released or receive a timeout/deadlock error.
 
-Trong cơ sở dữ liệu quan hệ, cách dùng phổ biến là đọc hàng với `SELECT ... FOR UPDATE`. Câu lệnh này yêu cầu database khóa các hàng được chọn theo ngữ nghĩa của hệ quản trị cơ sở dữ liệu. Sau khi transaction commit hoặc rollback, khóa giao dịch được giải phóng.
+In relational databases, a common pattern is reading rows with `SELECT ... FOR UPDATE`. This statement instructs the database to lock the selected rows according to the DBMS's semantics. Once the transaction commits or rolls back, the transaction locks are released.
 
-Ví dụ, một kho có 5 sản phẩm khả dụng. Hai đơn hàng cùng yêu cầu giữ 4 sản phẩm. Nếu cả hai giao dịch chỉ đọc số lượng mà không khóa hoặc dùng cơ chế cập nhật nguyên tử, chúng có thể cùng thấy 5 và cùng xác nhận. Với khóa bi quan trên hàng tồn kho, giao dịch đầu tiên lấy khóa và xử lý; giao dịch thứ hai phải đợi. Sau khi giao dịch đầu tiên commit, giao dịch thứ hai đọc lại trạng thái mới và thấy chỉ còn 1 sản phẩm khả dụng.
+For example, a warehouse has 5 units available. Two orders simultaneously request to reserve 4 units each. If both transactions simply read the quantity without locking or an atomic update mechanism, both can see 5 and both confirm. With pessimistic locking on the inventory row, the first transaction acquires the lock and proceeds; the second transaction must wait. After the first transaction commits, the second transaction reads the fresh state and sees only 1 unit available.
 
-### 1.1. Khóa là cơ chế phối hợp giữa các giao dịch
+### 1.1. Locking is a coordination mechanism between transactions
 
-Khóa bi quan không thay thế invariant trong domain model. Aggregate vẫn cần kiểm tra điều kiện nghiệp vụ, chẳng hạn số lượng yêu cầu phải dương và lượng giữ không được vượt tồn khả dụng. Database lock bổ sung cơ chế để các giao dịch cạnh tranh không cùng đưa ra quyết định dựa trên một trạng thái cũ.
+Pessimistic locking does not replace invariants in the domain model. The Aggregate must still enforce business conditions, such as requiring a positive requested quantity and ensuring reserved quantity does not exceed available stock. Database locks add a mechanism so competing transactions do not make decisions based on stale state.
 
-Có thể phân biệt:
+You can distinguish:
 
-- **Domain rule:** điều gì được phép xảy ra theo nghiệp vụ.
-- **Aggregate behavior:** nơi kiểm tra và thực hiện quy tắc trong mô hình miền.
-- **Transaction:** phạm vi các thay đổi dữ liệu được commit hoặc rollback cùng nhau.
-- **Lock:** cơ chế điều phối truy cập cạnh tranh trong thời gian transaction hoạt động.
+- **Domain rule:** what is permitted to happen according to the business.
+- **Aggregate behavior:** where rules are checked and enforced in the domain model.
+- **Transaction:** the scope of data changes committed or rolled back together.
+- **Lock:** the mechanism coordinating concurrent access while a transaction is active.
 
-Một thiết kế đúng thường cần cả quy tắc miền và cơ chế lưu trữ phù hợp. Chỉ thêm `FOR UPDATE` mà không kiểm tra điều kiện nghiệp vụ vẫn có thể cho phép một hành động sai; chỉ kiểm tra trong Java mà không kiểm soát ghi đồng thời vẫn có thể tạo race condition.
+A sound design usually requires both domain rules and an appropriate storage mechanism. Adding `FOR UPDATE` without checking business conditions can still allow an invalid action; checking only in Java without controlling concurrent writes can still produce a race condition.
 
-## 2. Cách khóa bi quan xử lý tranh chấp
+## 2. How Pessimistic Locking Handles Contention
 
-Xét invariant tồn kho:
+Consider the inventory invariant:
 
 \[
 available = onHand - reserved
 \]
 
-với điều kiện:
+subject to:
 
 \[
 onHand \geq 0,\quad reserved \geq 0,\quad reserved \leq onHand
 \]
 
-Giả sử `onHand = 5`, `reserved = 0`. Hai transaction A và B đều muốn giữ 4 đơn vị.
+Suppose `onHand = 5`, `reserved = 0`. Two transactions A and B both want to reserve 4 units.
 
 ```mermaid
 sequenceDiagram
@@ -60,79 +60,79 @@ sequenceDiagram
     B->>DB: ROLLBACK
 ```
 
-Điểm quan trọng là transaction B phải đánh giá lại trạng thái sau khi lấy được khóa. Không được đọc trước khi khóa rồi sử dụng giá trị cũ sau thời gian chờ. Thứ tự đúng là lấy khóa, đọc dữ liệu đã được bảo vệ, kiểm tra invariant, cập nhật và kết thúc transaction.
+Crucially, transaction B must evaluate the state after acquiring the lock. It must never read before locking and then use the stale value after waiting. The proper order is: acquire the lock, read protected data, check invariants, update, and finish the transaction.
 
-## 3. Các loại khóa thường gặp
+## 3. Common Types of Locks
 
-Tên gọi và ngữ nghĩa chi tiết phụ thuộc vào database, driver và ORM. Một số khái niệm phổ biến:
+Exact names and detailed semantics depend on the database, driver, and ORM. Some common concepts:
 
-| Loại khóa | Mục đích khái quát | Ghi chú |
+| Lock type | General purpose | Notes |
 |---|---|---|
-| Shared/read lock | Cho phép nhiều giao dịch cùng đọc theo cơ chế khóa, hạn chế ghi xung đột | Cách tương tác với các loại khóa khác tùy hệ quản trị |
-| Exclusive/write lock | Bảo vệ dữ liệu đang được ghi | Giao dịch khác muốn ghi thường phải chờ |
-| Row-level lock | Khóa hàng được chọn | Giảm phạm vi chặn so với khóa bảng khi truy vấn phù hợp |
-| Table-level lock | Khóa phạm vi bảng | Có thể chặn nhiều thao tác không liên quan |
-| Predicate/range/gap lock | Bảo vệ một điều kiện hoặc khoảng khóa | Có thể liên quan đến isolation level và cách database thực thi truy vấn |
-| Advisory lock | Khóa theo một khóa logic do ứng dụng quy ước | Thường đặc thù database; ứng dụng phải thống nhất giao thức sử dụng |
+| Shared/read lock | Allows multiple transactions to read under locking while restricting conflicting writes | Interaction with other lock types depends on the DBMS |
+| Exclusive/write lock | Protects data being written | Other transactions wanting to write typically must wait |
+| Row-level lock | Locks selected rows | Narrows blocking scope compared to table locks when queries are selective |
+| Table-level lock | Locks at table scope | Can block many unrelated operations |
+| Predicate/range/gap lock | Protects a predicate or key range | May relate to isolation levels and how the database executes queries |
+| Advisory lock | Locks an application-defined logical key | Typically database-specific; the application must agree on usage conventions |
 
-Với ứng dụng nghiệp vụ, `SELECT ... FOR UPDATE` thường được dùng để lấy khóa ghi trên các hàng cụ thể. Không nên suy luận rằng mọi database đều khóa giống nhau. Một số hệ thống dùng MVCC, một số dùng khóa theo phạm vi khác nhau; isolation level, chỉ mục và câu truy vấn có thể làm thay đổi tập dữ liệu bị khóa.
+In business applications, `SELECT ... FOR UPDATE` is commonly used to acquire write locks on specific rows. Do not assume every database locks identically. Some systems use MVCC, others use different range locks; isolation levels, indexes, and query plans can alter which data is locked.
 
-## 4. Khi nào nên dùng khóa bi quan?
+## 4. When Should Pessimistic Locking Be Used?
 
-Khóa bi quan phù hợp khi có đủ lý do để ưu tiên tuần tự hóa các thao tác cạnh tranh trên cùng tài nguyên.
+Pessimistic locking is suitable when there is sufficient reason to prioritize serializing competing operations on the same resource.
 
-### 4.1. Tỷ lệ xung đột cao
+### 4.1. High conflict rates
 
-Nếu nhiều người dùng hoặc tiến trình thường xuyên cập nhật cùng một hàng hay cùng một tài nguyên, optimistic locking có thể gây nhiều lần thất bại và retry. Khóa bi quan có thể giúp tuần tự hóa từ đầu, tránh nhiều transaction cùng thực hiện tính toán rồi mới phát hiện xung đột.
+If multiple users or processes frequently update the same row or resource, optimistic locking can trigger many failures and retries. Pessimistic locking can serialize upfront, avoiding situations where many transactions compute work only to detect a conflict later.
 
-Ví dụ:
+Examples:
 
-- Nhiều đơn cùng giữ những đơn vị cuối cùng của một SKU tại cùng kho.
-- Nhiều nhân viên cùng xử lý một hồ sơ đang chờ phê duyệt.
-- Nhiều lệnh cùng cập nhật hạn mức hoặc số dư của một tài khoản.
-- Nhiều worker cùng nhận một công việc cần được xử lý bởi một worker tại một thời điểm.
+- Multiple orders simultaneously reserving the last units of a SKU at the same warehouse.
+- Multiple staff members processing the same dossier awaiting approval.
+- Multiple commands updating an account's limit or balance.
+- Multiple workers claiming a job that must be processed by only one worker at a time.
 
-Tỷ lệ xung đột cần được đo từ dữ liệu thực tế như số lần optimistic conflict, lock wait, deadlock, timeout và số yêu cầu đồng thời trên cùng khóa.
+Conflict rates should be measured from production metrics such as optimistic conflict counts, lock waits, deadlocks, timeouts, and concurrent requests targeting the same key.
 
-### 4.2. Tài nguyên khan hiếm và hậu quả sai lệch cao
+### 4.2. Scarce resources and high cost of inconsistency
 
-Khi một tài nguyên chỉ có số lượng hữu hạn, hai giao dịch cùng xác nhận có thể gây bán vượt, cấp phát vượt hoặc sử dụng trùng. Nếu hậu quả nghiệp vụ lớn và cần quyết định ngay, khóa trên tài nguyên có thẩm quyền là một lựa chọn đáng cân nhắc.
+When a resource has finite capacity, two transactions confirming simultaneously can cause overselling, overallocation, or duplicate usage. If the business consequences are severe and an immediate decision is required, locking the authoritative resource is a strong option.
 
-Ví dụ: giữ ghế cuối cùng trên chuyến bay, đặt phòng cuối cùng, giữ hàng tồn kho hoặc phân bổ một hạn mức còn lại. Cần xác định đúng hàng hoặc khóa logic đại diện cho tài nguyên cần bảo vệ.
+Examples: reserving the last seat on a flight, booking the last room, reserving inventory, or allocating a remaining quota. You must identify the exact row or logical key representing the resource to protect.
 
-### 4.3. Giao dịch ngắn và có phạm vi khóa rõ
+### 4.3. Short transactions with clear lock scope
 
-Khóa bi quan hiệu quả hơn khi transaction:
+Pessimistic locking works better when transactions:
 
-- Thực hiện nhanh và kết thúc trong thời gian ngắn.
-- Chỉ khóa số lượng hàng nhỏ, có chỉ mục phù hợp.
-- Không chờ người dùng nhập liệu.
-- Không gọi API hoặc dịch vụ mạng chậm trong khi giữ khóa.
-- Có thứ tự lấy khóa nhất quán nếu phải khóa nhiều hàng.
+- Execute quickly and finish in a short time.
+- Lock only a small number of rows with proper indexes.
+- Do not wait for user input.
+- Do not call slow APIs or network services while holding locks.
+- Acquire locks in a consistent order when locking multiple rows.
 
-Một transaction ngắn giúp giảm thời gian các giao dịch khác phải chờ và giảm xác suất deadlock.
+A short transaction reduces how long other transactions wait and lowers deadlock probability.
 
-### 4.4. Cần tuần tự hóa một quyết định nghiệp vụ
+### 4.4. Need to serialize a business decision
 
-Đôi khi điều quan trọng không chỉ là phát hiện xung đột mà là bảo đảm các quyết định được đưa ra lần lượt trên trạng thái mới nhất. Khóa bi quan làm rõ điểm tuần tự hóa: giao dịch nào lấy khóa trước sẽ xử lý trước trong phạm vi cơ chế database cung cấp. Tuy nhiên, không nên giả định thứ tự chờ luôn công bằng hoặc phản ánh đúng thứ tự nghiệp vụ; nếu thứ tự ưu tiên quan trọng, cần mô hình hóa nó riêng.
+Sometimes what matters is not only detecting conflicts, but ensuring decisions are made sequentially against the latest state. Pessimistic locking makes the serialization point explicit: whichever transaction acquires the lock first proceeds first within the bounds of what the database provides. However, do not assume wait queues are strictly fair or reflect business priority; if priority order matters, model it explicitly.
 
-## 5. Khi nào không nên dùng khóa bi quan?
+## 5. When Should Pessimistic Locking NOT Be Used?
 
-Khóa bi quan thường không phù hợp khi:
+Pessimistic locking is generally unsuitable when:
 
-- Xung đột hiếm và optimistic locking có tỷ lệ thành công cao.
-- Giao dịch kéo dài hoặc cần người dùng xác nhận sau nhiều phút.
-- Hệ thống có nhiều request đọc nhưng ít cập nhật.
-- Một thao tác cần gọi dịch vụ ngoài hoặc chờ message trong lúc transaction đang mở.
-- Một hàng nóng bị hàng trăm hoặc hàng nghìn request cùng khóa, tạo hàng đợi dài.
-- Quy tắc thực tế cho phép xử lý bất đồng bộ qua reservation, event hoặc compensation.
-- Không thể xác định rõ dữ liệu cần khóa hoặc mọi đường ghi không tuân theo cùng một giao thức.
+- Conflicts are rare and optimistic locking achieves high success rates.
+- Transactions are long-running or require user confirmation minutes later.
+- The system is read-heavy with few updates.
+- An operation must call external services or wait for messages while the transaction is open.
+- A hot row is locked by hundreds or thousands of concurrent requests, forming a long queue.
+- Real business rules permit asynchronous handling via reservations, events, or compensation.
+- The data needing locks cannot be clearly scoped, or not all write paths follow the same protocol.
 
-Không nên giữ khóa database trong lúc khách hàng điền biểu mẫu, chờ xác nhận thanh toán, gọi đơn vị vận chuyển hoặc chờ một hệ thống bên ngoài phản hồi. Thay vào đó, hãy tạo trạng thái reservation hoặc pending có thời hạn, commit nhanh rồi tiếp tục quy trình ở bước khác.
+Never hold database locks while a customer fills out a form, awaits payment confirmation, calls a shipping carrier, or waits for an external system response. Instead, create a time-bounded reservation or pending state, commit quickly, and continue the workflow in subsequent steps.
 
-## 6. Ví dụ SQL: giữ hàng bằng SELECT FOR UPDATE
+## 6. SQL Example: Reserving Stock with SELECT FOR UPDATE
 
-Giả sử bảng `stock_item` có một hàng cho mỗi cặp SKU và địa điểm:
+Suppose table `stock_item` has one row per SKU and location pair:
 
 ```sql
 CREATE TABLE stock_item (
@@ -145,7 +145,7 @@ CREATE TABLE stock_item (
 );
 ```
 
-Transaction giữ hàng có thể được triển khai theo trình tự sau. Cú pháp `FOR UPDATE` phổ biến trong PostgreSQL và nhiều hệ quản trị quan hệ khác, nhưng chi tiết khóa và cú pháp có thể khác giữa các hệ thống.
+The reservation transaction can be implemented in the following sequence. `FOR UPDATE` syntax is common in PostgreSQL and many other relational databases, though locking details and syntax can vary across systems.
 
 ```sql
 BEGIN;
@@ -156,8 +156,8 @@ WHERE sku = :sku
   AND location_id = :location_id
 FOR UPDATE;
 
--- Ứng dụng kiểm tra quantity > 0 và
--- quantity <= on_hand - reserved trên hàng vừa khóa.
+-- Application checks quantity > 0 and
+-- quantity <= on_hand - reserved on the locked row.
 
 UPDATE stock_item
 SET reserved = reserved + :quantity
@@ -174,36 +174,36 @@ VALUES (
 COMMIT;
 ```
 
-Trong triển khai thực tế, ứng dụng chỉ chạy `UPDATE` và `INSERT` nếu kiểm tra số lượng thành công. Nếu không đủ hàng, transaction rollback hoặc kết thúc mà không ghi thay đổi. `stock_item` và `stock_reservation` phải được cập nhật trong cùng transaction database nếu invariant phụ thuộc vào cả hai. Nếu chúng nằm ở các resource độc lập, cần thiết kế cơ chế nhất quán khác.
+In a real implementation, the application executes `UPDATE` and `INSERT` only if the quantity check succeeds. If stock is insufficient, the transaction rolls back or finishes without writing changes. `stock_item` and `stock_reservation` must be updated within the same database transaction if the invariant depends on both. If they reside on independent resources, design another consistency mechanism.
 
-### 6.1. Vì sao cần khóa trước khi đọc?
+### 6.1. Why lock before reading?
 
-Nếu đọc `on_hand` và `reserved` bằng một truy vấn bình thường rồi mới lấy khóa, một giao dịch khác có thể thay đổi dữ liệu trong khoảng giữa hai bước. Khi đó ứng dụng đang kiểm tra trên snapshot cũ.
+If you read `on_hand` and `reserved` with a normal query and acquire the lock afterward, another transaction can alter the data between the two steps. The application would then be validating against a stale snapshot.
 
-Thứ tự an toàn cho mẫu này là:
+The safe order for this pattern is:
 
-1. Bắt đầu transaction.
-2. Lấy khóa trên hàng tồn kho đại diện cho tài nguyên.
-3. Đọc trạng thái sau khi khóa được cấp.
-4. Kiểm tra invariant.
-5. Cập nhật tồn và ghi reservation.
-6. Commit nhanh để giải phóng khóa.
+1. Begin transaction.
+2. Acquire lock on the inventory row representing the resource.
+3. Read state after the lock is granted.
+4. Check invariants.
+5. Update stock and insert reservation.
+6. Commit quickly to release the lock.
 
-### 6.2. Nếu hàng tồn kho chưa tồn tại thì sao?
+### 6.2. What if the inventory row does not exist yet?
 
-`SELECT ... FOR UPDATE` không thể khóa một hàng chưa tồn tại theo cách thông thường. Hai transaction có thể cùng không tìm thấy hàng rồi cùng cố tạo mới. Cần bảo vệ trường hợp này bằng một cơ chế phù hợp, chẳng hạn:
+`SELECT ... FOR UPDATE` cannot normally lock a row that does not yet exist. Two transactions can both find no row and both try to insert a new one. Protect this case with an appropriate mechanism, such as:
 
-- Unique constraint trên `(sku, location_id)` để ngăn tạo bản ghi trùng.
-- `INSERT ... ON CONFLICT` hoặc cơ chế upsert phù hợp với database.
-- Khóa một hàng cha hoặc một khóa logic đã tồn tại.
-- Advisory lock theo khóa SKU/địa điểm nếu database hỗ trợ và mọi writer tuân thủ cùng quy ước.
-- Isolation level và range/gap locking phù hợp nếu database cung cấp ngữ nghĩa đó.
+- A unique constraint on `(sku, location_id)` to prevent duplicate records.
+- `INSERT ... ON CONFLICT` or an appropriate database upsert mechanism.
+- Locking an existing parent row or logical key.
+- An advisory lock on the SKU/location key if the database supports it and all writers obey the same convention.
+- Appropriate isolation levels and range/gap locking if the database provides those semantics.
 
-Không nên giả định rằng một câu `SELECT FOR UPDATE` không trả hàng đã khóa được “khoảng trống” nơi hàng sẽ được tạo. Hành vi với predicate và gap phụ thuộc hệ quản trị, chỉ mục và isolation level.
+Never assume that a `SELECT FOR UPDATE` returning zero rows has locked the "empty space" where a row will be inserted. Predicate and gap behavior depends on the DBMS, indexes, and isolation level.
 
-## 7. Ví dụ Spring Data JPA
+## 7. Spring Data JPA Example
 
-Trong ứng dụng Java dùng Spring Data JPA, repository có thể yêu cầu khóa ghi khi truy vấn Aggregate:
+In a Java application using Spring Data JPA, a repository can request a write lock when querying an Aggregate:
 
 ```java
 public interface StockItemRepository
@@ -223,7 +223,7 @@ public interface StockItemRepository
 }
 ```
 
-Application service mở transaction và giữ transaction trong suốt quá trình đọc, kiểm tra và lưu:
+The application service opens a transaction and keeps it active throughout reading, checking, and saving:
 
 ```java
 @Service
@@ -255,110 +255,110 @@ public class ReserveStockHandler {
 }
 ```
 
-Ví dụ minh họa cách lấy khóa và giữ transaction; một ứng dụng DDD hoàn chỉnh nên ánh xạ dữ liệu thành Aggregate domain, gọi hành vi `reserve`, rồi lưu qua repository thay vì để application service tự sửa field của entity persistence. Việc đặt `@Transactional` ở đúng boundary cũng quan trọng: transaction phải còn hoạt động khi truy vấn khóa được thực thi và cho đến khi thay đổi được commit.
+This example illustrates acquiring a lock and holding a transaction; a complete DDD application should map the data to a domain Aggregate, invoke the `reserve` behavior, and save through the repository instead of letting the application service mutate persistence entity fields directly. Placing `@Transactional` at the right boundary is also essential: the transaction must be active when the locking query executes and remain open until changes commit.
 
-### 7.1. Khóa trong JPA không có nghĩa mọi thao tác đều bị khóa
+### 7.1. Locking in JPA does not lock every operation
 
-`PESSIMISTIC_WRITE` yêu cầu provider/JPA lấy khóa ghi phù hợp với database. Hành vi cụ thể phụ thuộc dialect, provider và database. Một truy vấn khác không yêu cầu khóa có thể vẫn đọc được dữ liệu theo MVCC ở một số hệ quản trị, nhưng việc ghi xung đột thường phải chờ hoặc thất bại. Cần kiểm tra hành vi trên database thực tế, không chỉ dựa vào unit test với mock.
+`PESSIMISTIC_WRITE` asks the JPA provider to acquire an appropriate database write lock. Exact behavior depends on the dialect, provider, and database. Another query that does not request a lock may still read data via MVCC in some DBMSs, whereas conflicting writes usually must wait or fail. Verify behavior against the real database rather than relying solely on unit tests with mocks.
 
-### 7.2. Timeout khóa
+### 7.2. Lock timeouts
 
-JPA có thể truyền hint như `jakarta.persistence.lock.timeout`, nhưng cách diễn giải và mức hỗ trợ tùy provider/database. Hãy xác định rõ ứng dụng muốn chờ bao lâu, nhận lỗi gì khi hết thời gian và có retry hay trả lỗi tạm thời cho caller.
+JPA can pass hints such as `jakarta.persistence.lock.timeout`, though interpretation and support vary by provider and database. Explicitly define how long the application is willing to wait, which error it receives on timeout, and whether to retry or return a temporary failure to the caller.
 
-Không đặt timeout quá dài chỉ để tránh lỗi hiển thị. Thời gian chờ dài có thể làm cạn connection pool và tạo hàng đợi request phía trên.
+Do not set overly long timeouts just to suppress visible errors. Long waits can exhaust connection pools and build up upstream request queues.
 
-## 8. Phạm vi khóa và tác động của truy vấn
+## 8. Lock Scope and Query Impact
 
-Khóa bi quan có thể chặn nhiều hơn dự kiến nếu truy vấn không chọn đúng hàng hoặc database cần quét một phạm vi lớn.
+Pessimistic locking can block more than intended if a query fails to target the right rows or forces the database to scan a wide range.
 
-### 8.1. Khóa đúng tài nguyên
+### 8.1. Lock the right resource
 
-Nếu invariant được xác định cho một SKU tại một kho, hãy khóa hàng đại diện cho cặp SKU/địa điểm đó. Không khóa toàn bộ bảng tồn kho chỉ vì cách viết truy vấn thuận tiện.
+If an invariant is defined per SKU at a warehouse, lock the row representing that `(SKU, location)` pair. Do not lock the entire inventory table just because a query is convenient to write.
 
-Chỉ mục phù hợp trên các cột lọc giúp database tìm đúng hàng hiệu quả. Khóa rộng, scan nhiều hàng hoặc thiếu index có thể làm tăng thời gian truy vấn và phạm vi tranh chấp. Cần kiểm tra execution plan và lock monitoring trên hệ quản trị thật.
+Proper indexes on filter columns help the database locate the exact row efficiently. Broad locks, multi-row scans, or missing indexes increase query duration and contention scope. Inspect execution plans and lock monitoring on the real database engine.
 
-### 8.2. Khóa một hàng không tự bảo vệ mọi dữ liệu liên quan
+### 8.2. Locking one row does not automatically protect all related data
 
-Nếu invariant phụ thuộc nhiều bảng hoặc nhiều hàng, khóa một hàng tùy ý chưa chắc bảo vệ được nó. Ví dụ, khóa một reservation không ngăn giao dịch khác tạo reservation mới nếu giao thức ghi không khóa cùng tài nguyên đại diện.
+If an invariant depends on multiple tables or multiple rows, locking an arbitrary row will not necessarily protect it. For example, locking one reservation does not stop another transaction from inserting a new reservation if the write protocol does not lock the same representative resource.
 
-Mọi đường ghi có thể ảnh hưởng invariant phải tuân thủ cùng cơ chế bảo vệ hoặc bị ràng buộc bởi database. Nếu một job nền, script vận hành hoặc consumer khác ghi thẳng vào bảng mà không lấy khóa, invariant có thể bị phá vỡ.
+Every write path capable of affecting the invariant must follow the same protection mechanism or be constrained by the database. If a background job, operational script, or another consumer writes directly to the table without acquiring locks, the invariant can be broken.
 
-### 8.3. Predicate và phantom rows
+### 8.3. Predicates and phantom rows
 
-Một truy vấn khóa các hàng hiện có không nhất thiết khóa những hàng mới có thể được thêm vào để thỏa predicate. Ví dụ, khóa tất cả reservation đang hoạt động của một khách hàng không đảm bảo một transaction khác không thể chèn thêm reservation mới. Muốn bảo vệ quy tắc trên một tập hợp hoặc khoảng giá trị, cần hiểu isolation level, range/gap locks, predicate locking hoặc khóa một hàng đại diện phù hợp của database đang dùng.
+A query locking existing rows does not necessarily lock new rows that could be inserted to satisfy the predicate. For example, locking all active reservations of a customer does not guarantee another transaction cannot insert a new reservation. To protect rules over a set or range of values, you must understand your database's isolation levels, range/gap locks, predicate locking, or lock an appropriate representative parent row.
 
-Đây là lý do phải thiết kế từ invariant và truy vấn thực tế, không chỉ thêm `FOR UPDATE` vào một câu SQL rồi xem quy tắc đã an toàn.
+This is why you must design from invariants and actual queries, rather than simply appending `FOR UPDATE` to a SQL query and assuming the rule is safe.
 
-## 9. Chi phí của khóa bi quan
+## 9. Costs of Pessimistic Locking
 
-Khóa bi quan đổi khả năng xử lý song song lấy tính tuần tự hóa trên tài nguyên bị tranh chấp. Chi phí tăng theo thời gian giữ khóa, số giao dịch cạnh tranh và phạm vi khóa.
+Pessimistic locking trades concurrency for serialization on contended resources. Costs grow with lock duration, number of competing transactions, and lock scope.
 
-### 9.1. Thời gian chờ và giảm throughput
+### 9.1. Wait latency and reduced throughput
 
-Khi một transaction giữ khóa lâu, các transaction khác phải chờ. Một hàng nóng có thể trở thành điểm nghẽn dù phần còn lại của hệ thống còn nhiều tài nguyên. Throughput của tài nguyên đó bị giới hạn bởi tốc độ hoàn tất các transaction nối tiếp.
+When a transaction holds a lock for a long time, other transactions must wait. One hot row can become a bottleneck even when the rest of the system has plenty of capacity. Throughput for that resource is bounded by the rate at which serialized transactions complete.
 
-### 9.2. Deadlock
+### 9.2. Deadlocks
 
-Deadlock xảy ra khi các transaction giữ khóa mà transaction khác cần, tạo thành vòng chờ. Ví dụ:
+Deadlocks happen when transactions hold locks that other transactions need, forming a wait cycle. Example:
 
-1. Transaction A khóa hàng X rồi chờ hàng Y.
-2. Transaction B khóa hàng Y rồi chờ hàng X.
-3. Không transaction nào có thể tiếp tục.
+1. Transaction A locks row X and waits for row Y.
+2. Transaction B locks row Y and waits for row X.
+3. Neither transaction can proceed.
 
-Database thường phát hiện deadlock và hủy một transaction làm nạn nhân. Ứng dụng phải xử lý lỗi và có thể retry toàn bộ transaction nếu thao tác có tính idempotent và chính sách cho phép.
+Databases typically detect deadlocks and abort one transaction as the victim. The application must handle the error and may retry the entire transaction if the operation is idempotent and policy allows.
 
-### 9.3. Lock timeout và request timeout
+### 9.3. Lock timeouts and request timeouts
 
-Một transaction có thể chờ khóa lâu hơn thời gian request hoặc SLA cho phép. Khi timeout, ứng dụng phải rollback và giải phóng tài nguyên. Nếu timeout ở tầng HTTP xảy ra trước khi database hoàn tất, caller có thể không biết transaction đã commit hay chưa; cần request ID hoặc cơ chế tra cứu kết quả để tránh thực hiện trùng.
+A transaction may wait for a lock longer than the request SLA allows. On timeout, the application must roll back and release resources. If an HTTP-level timeout fires before the database finishes, the caller may not know whether the transaction committed; use a request ID or outcome-lookup mechanism to avoid duplicate execution.
 
-### 9.4. Chi phí connection và transaction
+### 9.4. Connection and transaction overhead
 
-Transaction giữ khóa thường cũng giữ connection và tài nguyên database. Nếu ứng dụng mở nhiều transaction chờ khóa, connection pool có thể cạn, làm các request không liên quan cũng bị chậm.
+Transactions holding locks also hold database connections and resources. If the application opens many transactions waiting on locks, the connection pool can be exhausted, slowing down unrelated requests as well.
 
-### 9.5. Giảm khả năng mở rộng theo chiều ngang
+### 9.5. Reduced horizontal scalability
 
-Nhiều application instance vẫn có thể phối hợp qua khóa trong cùng một database, nhưng tất cả cùng tranh chấp tài nguyên database. Tăng số instance không làm một hàng nóng xử lý nhanh hơn; đôi khi còn tăng số transaction cạnh tranh và chi phí chờ.
+Multiple application instances can still coordinate via locks in a shared database, yet all compete for the same database resources. Adding more instances does not make a hot row process faster; sometimes it increases competing transactions and wait overhead.
 
-## 10. Deadlock: nguyên nhân và cách giảm thiểu
+## 10. Deadlocks: Causes and Mitigation
 
-Không phải deadlock nào cũng có thể loại bỏ hoàn toàn, nhưng thiết kế có thể giảm xác suất và giới hạn tác động.
+Not every deadlock can be eliminated completely, but design can reduce probability and limit impact.
 
-### 10.1. Lấy khóa theo thứ tự ổn định
+### 10.1. Acquire locks in a deterministic order
 
-Nếu một transaction cần khóa nhiều hàng, hãy sắp xếp khóa theo một thứ tự xác định, chẳng hạn theo ID tăng dần. Các transaction khác cũng phải dùng cùng thứ tự. Điều này giảm khả năng A khóa X rồi Y trong khi B khóa Y rồi X.
+If a transaction must lock multiple rows, sort the keys in a deterministic order, such as ascending ID. All other transactions must use the same ordering. This reduces the chance of A locking X then Y while B locks Y then X.
 
-### 10.2. Giữ transaction ngắn
+### 10.2. Keep transactions short
 
-- Chỉ thực hiện công việc cần thiết khi đang giữ khóa.
-- Chuẩn bị dữ liệu đầu vào trước khi mở transaction nếu an toàn.
-- Không gọi HTTP, gửi email hoặc chờ message trong transaction.
-- Không chờ người dùng xác nhận.
-- Commit hoặc rollback ngay khi hoàn thành quyết định.
+- Perform only essential work while holding locks.
+- Prepare input data before opening the transaction if safe.
+- Never make HTTP calls, send emails, or wait for messages inside a transaction.
+- Never wait for user confirmation.
+- Commit or roll back immediately once the decision is made.
 
-### 10.3. Khóa đúng số hàng và có index
+### 10.3. Lock the exact rows needed with proper indexes
 
-Truy vấn cần lọc bằng khóa định danh và chỉ mục phù hợp. Tránh khóa cả danh sách lớn nếu chỉ cần cập nhật một tài nguyên. Kiểm tra execution plan và lock wait để xác định truy vấn thực sự đang khóa gì.
+Queries should filter by identifying keys and appropriate indexes. Avoid locking a large list when only one resource needs updating. Check execution plans and lock waits to see what queries are actually locking.
 
-### 10.4. Retry có giới hạn
+### 10.4. Bounded retries
 
-Khi database chọn transaction làm deadlock victim, ứng dụng có thể retry toàn bộ transaction với số lần giới hạn và backoff ngắn. Chỉ retry nếu:
+When the database picks a transaction as a deadlock victim, the application can retry the entire transaction with a bounded attempt count and short backoff. Retry only if:
 
-- Transaction trước đã rollback hoàn toàn hoặc kết quả được xác định.
-- Command có thể thực hiện lại an toàn hoặc có idempotency key.
-- Trạng thái được tải lại và invariant được đánh giá lại.
-- Không lặp lại tác động bên ngoài đã xảy ra ngoài transaction.
+- The previous transaction rolled back completely or its outcome is known.
+- The command can be re-executed safely or carries an idempotency key.
+- State is reloaded and invariants are re-evaluated.
+- External side effects that occurred outside the transaction are not repeated.
 
-Không retry vô hạn và không retry lỗi nghiệp vụ như hết tồn. Retry quá mức có thể làm tình trạng nghẽn nặng hơn.
+Do not retry indefinitely and do not retry business errors such as out-of-stock. Excessive retries can worsen congestion.
 
-## 11. NOWAIT và SKIP LOCKED
+## 11. NOWAIT and SKIP LOCKED
 
-Một số database cung cấp biến thể để điều chỉnh hành vi khi hàng đã bị khóa. Cú pháp và ngữ nghĩa không hoàn toàn portable.
+Some databases offer variants to adjust behavior when a row is already locked. Exact syntax and semantics are not fully portable.
 
 ### 11.1. NOWAIT
 
-`NOWAIT` yêu cầu truy vấn thất bại ngay nếu không thể lấy khóa, thay vì chờ. Cách này phù hợp khi ứng dụng muốn trả thông báo “tài nguyên đang được xử lý” hoặc thử lại ở một thời điểm khác.
+`NOWAIT` instructs the query to fail immediately if the lock cannot be acquired, instead of waiting. This suits cases where the application prefers to return "resource is currently busy" or retry at another time.
 
-Ví dụ cú pháp trên PostgreSQL:
+Example syntax in PostgreSQL:
 
 ```sql
 SELECT *
@@ -367,13 +367,13 @@ WHERE sku = :sku AND location_id = :location_id
 FOR UPDATE NOWAIT;
 ```
 
-Ứng dụng cần phân biệt lỗi không lấy được khóa với lỗi không đủ hàng. Đây là hai tình huống có ý nghĩa khác nhau.
+The application must distinguish failure to acquire a lock from insufficient stock. Those two situations have different meanings.
 
 ### 11.2. SKIP LOCKED
 
-`SKIP LOCKED` bỏ qua những hàng đang bị transaction khác khóa. Nó hữu ích cho hàng đợi công việc: nhiều worker có thể lấy các job khác nhau mà không phải chờ cùng một job.
+`SKIP LOCKED` skips rows currently locked by other transactions. It is useful for job queues: multiple workers can pick up different jobs without waiting on the same job.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT id
@@ -384,28 +384,28 @@ LIMIT 10
 FOR UPDATE SKIP LOCKED;
 ```
 
-Không nên dùng `SKIP LOCKED` một cách máy móc cho truy vấn tồn kho hoặc số dư mà caller cần biết trạng thái đầy đủ. Việc bỏ qua một hàng đang khóa có thể khiến ứng dụng kết luận không có tài nguyên, trong khi thực tế tài nguyên đang được giao dịch khác xử lý. Chỉ dùng khi ngữ nghĩa nghiệp vụ chấp nhận bỏ qua bản ghi đang bận.
+Do not mechanically apply `SKIP LOCKED` to inventory or balance queries where the caller needs the complete authoritative state. Skipping a locked row could cause the application to conclude a resource does not exist when it is actually being processed by another transaction. Use it only when business semantics allow skipping busy records.
 
-## 12. So sánh Pessimistic Locking và Optimistic Locking
+## 12. Comparing Pessimistic Locking and Optimistic Locking
 
-Hai cách tiếp cận giải quyết tranh chấp theo hướng khác nhau.
+The two approaches resolve contention in different ways.
 
-| Tiêu chí | Pessimistic Locking | Optimistic Locking |
+| Criterion | Pessimistic Locking | Optimistic Locking |
 |---|---|---|
-| Giả định | Xung đột có khả năng xảy ra | Xung đột tương đối hiếm |
-| Thời điểm phát hiện | Lấy khóa trước khi xử lý | Phát hiện khi ghi/commit nếu version đã đổi |
-| Hành vi cạnh tranh | Giao dịch chờ, bị từ chối hoặc bỏ qua | Giao dịch xung đột thất bại và cần tải lại/retry |
-| Chi phí chính | Lock wait, deadlock, giữ connection/transaction | Retry, tính toán lại và xử lý conflict |
-| Phù hợp | Tài nguyên khan hiếm, hàng nóng, transaction ngắn | Nhiều đọc, ít ghi xung đột, transaction đơn giản |
-| Rủi ro | Chặn dây chuyền và giảm throughput | Retry storm hoặc người dùng phải xử lý conflict |
+| Assumption | Conflicts are likely to happen | Conflicts are relatively rare |
+| Detection timing | Acquires lock before processing | Detects at write/commit if version changed |
+| Contention behavior | Transactions wait, fail, or skip | Conflicting transaction fails and must reload/retry |
+| Primary cost | Lock wait, deadlocks, holding connections/transactions | Retries, recomputation, and conflict handling |
+| Best suited for | Scarce resources, hot rows, short transactions | Read-heavy workloads, low write contention, simple transactions |
+| Risk | Cascading blocking and reduced throughput | Retry storms or forcing users to resolve conflicts |
 
-Không có lựa chọn tốt nhất cho mọi hệ thống. Hãy đo tỷ lệ xung đột và thời gian chờ trên workload thực. Một số use case có thể dùng optimistic locking; use case khác dùng pessimistic locking; một số trường hợp có thể dùng cập nhật nguyên tử có điều kiện.
+There is no single best choice for every system. Measure conflict rates and wait times on realistic workloads. Some use cases fit optimistic locking; others fit pessimistic locking; still others can use conditional atomic updates.
 
-## 13. Cập nhật nguyên tử có điều kiện như một lựa chọn khác
+## 13. Conditional Atomic Updates as an Alternative
 
-Nếu invariant có thể diễn đạt bằng một câu `UPDATE` có điều kiện, database có thể thực hiện phép kiểm tra và thay đổi nguyên tử mà không cần ứng dụng đọc rồi khóa riêng.
+If an invariant can be expressed as a conditional `UPDATE` statement, the database can perform the check and update atomically without the application reading and explicitly locking separately.
 
-Ví dụ:
+Example:
 
 ```sql
 UPDATE stock_item
@@ -416,28 +416,28 @@ WHERE sku = :sku
   AND on_hand - reserved >= :quantity;
 ```
 
-Ứng dụng kiểm tra số hàng bị cập nhật:
+The application checks the affected row count:
 
-- `1` hàng: yêu cầu giữ hàng được chấp nhận.
-- `0` hàng: không tìm thấy tài nguyên hoặc điều kiện không thỏa; cần phân biệt hai trường hợp nếu nghiệp vụ yêu cầu.
+- `1` row: reservation request accepted.
+- `0` rows: resource not found or condition unsatisfied; distinguish the two cases if the business requires it.
 
-Phương pháp này ngắn và có thể giảm thời gian giữ khóa tường minh. Database vẫn cần khóa nội bộ để thực hiện update; đây không phải cơ chế “không có khóa”. Điểm khác biệt là kiểm tra và cập nhật được gói trong một thao tác nguyên tử, tránh khoảng thời gian giữa đọc và ghi ở application.
+This approach is concise and can shorten explicit lock hold times. The database still takes internal locks to perform the update; this is not a "lock-free" mechanism. The difference is that check and update are combined in one atomic operation, eliminating the application-level gap between reading and writing.
 
-Nếu cần tạo thêm reservation record trong cùng transaction, hãy ghi nó sau khi update thành công và rollback nếu insert thất bại. Nếu quy tắc phụ thuộc nhiều dữ liệu hoặc cần logic phức tạp trong domain model, một thao tác cập nhật có điều kiện đơn lẻ có thể không đủ.
+If an additional reservation record must be inserted in the same transaction, write it after the update succeeds and roll back if the insert fails. If the rule depends on multiple datasets or complex domain logic, a single conditional update operation may not be enough.
 
-## 14. Khóa bi quan trong thiết kế Aggregate
+## 14. Pessimistic Locking in Aggregate Design
 
-Aggregate xác định ranh giới logic cần bảo vệ invariant; khóa bi quan là một cách hiện thực concurrency control cho ranh giới đó trong persistence layer.
+An Aggregate defines the logical boundary that protects invariants; pessimistic locking is one way to implement concurrency control for that boundary in the persistence layer.
 
-Một cách tổ chức trách nhiệm:
+One way to organize responsibilities:
 
-1. Application service mở transaction.
-2. Repository tải Aggregate bằng phương thức yêu cầu khóa.
-3. Aggregate Root thực hiện hành vi và kiểm tra invariant.
-4. Repository lưu thay đổi.
-5. Transaction commit và database giải phóng khóa.
+1. The application service opens a transaction.
+2. The repository loads the Aggregate using a locking method.
+3. The Aggregate Root executes behavior and checks invariants.
+4. The repository saves changes.
+5. The transaction commits and the database releases the lock.
 
-Ví dụ interface repository:
+Repository interface example:
 
 ```java
 public interface StockItemRepository {
@@ -446,104 +446,104 @@ public interface StockItemRepository {
 }
 ```
 
-Tên `getForUpdate` thể hiện rõ use case cần một Aggregate được nạp trong chế độ khóa. Implementation có thể dùng JPA pessimistic lock hoặc SQL cụ thể. Domain model không cần biết database đang sử dụng loại khóa nào.
+The name `getForUpdate` makes it explicit that the use case needs an Aggregate loaded in locked mode. The implementation can use JPA pessimistic locks or specific SQL. The domain model does not need to know which locking mechanism the database uses.
 
-### 14.1. Đảm bảo mọi đường ghi đều tuân thủ
+### 14.1. Ensure all write paths comply
 
-Nếu một luồng dùng `getForUpdate` nhưng một luồng khác tải Aggregate bình thường rồi ghi đè dữ liệu, cơ chế bảo vệ có thể không còn hiệu quả như dự định. Mọi command có thể làm thay đổi invariant phải dùng cùng cơ chế hoặc một cơ chế tương thích.
+If one flow uses `getForUpdate` while another loads the Aggregate normally and overwrites data, protection may fail to hold as intended. Every command capable of altering the invariant must use the same mechanism or a compatible one.
 
-Điều này áp dụng cho REST API, message consumer, batch job, tác vụ quản trị và script vận hành. Nên giới hạn quyền ghi trực tiếp vào bảng và kiểm thử các đường vào quan trọng.
+This applies to REST APIs, message consumers, batch jobs, admin tasks, and operational scripts. Restrict direct table writes and test all critical entry points.
 
-### 14.2. Không để Aggregate Root phụ thuộc vào lock API
+### 14.2. Keep the Aggregate Root independent of lock APIs
 
-Domain model nên diễn đạt hành vi như `reserve`, `release` hoặc `adjustQuantity`. Repository và transaction boundary quyết định cách tải và đồng bộ. Điều này giữ mô hình miền độc lập với JPA, SQL dialect hoặc cơ chế khóa cụ thể.
+The domain model should express behaviors like `reserve`, `release`, or `adjustQuantity`. Repositories and transaction boundaries decide how to load and synchronize. This keeps the domain model decoupled from JPA, SQL dialects, or specific locking APIs.
 
-## 15. Reservation không phải là giữ khóa lâu dài
+## 15. A Reservation Is Not a Long-Held Lock
 
-Một lỗi thiết kế thường gặp là dùng database lock để giữ tài nguyên trong suốt một quy trình kéo dài, chẳng hạn từ lúc khách hàng bắt đầu checkout cho đến khi thanh toán hoàn tất. Một giao dịch database không nên mở trong nhiều phút để chờ người dùng hoặc hệ thống ngoài.
+A common design mistake is using a database lock to hold a resource across a long-running workflow, such as from the moment a customer starts checkout until payment completes. A database transaction must never remain open for minutes waiting on users or external systems.
 
-Thay vào đó, mô hình hóa reservation có thời hạn:
+Instead, model a time-bounded reservation:
 
-1. Transaction ngắn khóa Aggregate tồn kho.
-2. Kiểm tra invariant và tạo reservation với trạng thái `ACTIVE`, thời hạn hết hiệu lực.
-3. Cập nhật lượng đã giữ và commit.
-4. Thanh toán diễn ra ngoài transaction tồn kho.
-5. Khi thanh toán thành công, quy trình xác nhận reservation hoặc tiếp tục xử lý đơn.
-6. Khi thanh toán thất bại hoặc hết hạn, một hành động riêng giải phóng reservation.
+1. A short transaction locks the inventory Aggregate.
+2. Checks invariants and creates a reservation with status `ACTIVE` and an expiration timestamp.
+3. Updates reserved quantity and commits.
+4. Payment takes place outside the inventory transaction.
+5. When payment succeeds, the workflow confirms the reservation or continues order processing.
+6. When payment fails or expires, a separate action releases the reservation.
 
-Database lock chỉ được giữ trong transaction ngắn để tạo hoặc thay đổi reservation. Reservation là khái niệm nghiệp vụ có trạng thái và thời hạn; lock là cơ chế kỹ thuật tạm thời để bảo vệ cập nhật. Hai thứ không nên bị nhầm lẫn.
+The database lock is held only during the short transaction that creates or modifies the reservation. A reservation is a domain concept with state and expiration; a lock is a transient technical mechanism protecting an update. The two must not be confused.
 
-## 16. Quan sát và đo lường trước khi chọn khóa
+## 16. Observe and Measure Before Choosing Locking
 
-Quyết định dùng pessimistic locking nên dựa trên số liệu. Có thể theo dõi:
+The decision to use pessimistic locking should be data-driven. You can monitor:
 
-- Thời gian chờ khóa trung bình và phân vị cao (p95/p99).
-- Số transaction bị timeout khi lấy khóa.
-- Số deadlock và transaction bị database hủy.
-- Tỷ lệ optimistic conflict nếu đang dùng versioning.
-- Thời gian transaction giữ khóa.
-- Số hàng hoặc tài nguyên thường xuyên bị tranh chấp.
-- Throughput và latency theo từng use case.
-- Connection pool utilization và số request chờ.
-- Tỷ lệ lỗi nghiệp vụ do tài nguyên đã hết hoặc đã được xử lý.
+- Average and high-percentile (p95/p99) lock wait times.
+- Number of transactions timing out while acquiring locks.
+- Number of deadlocks and database-aborted transactions.
+- Optimistic conflict rates if versioning is currently in use.
+- Transaction lock hold durations.
+- Which rows or resources experience frequent contention.
+- Throughput and latency per use case.
+- Connection pool utilization and queued requests.
+- Business error rates due to exhausted or already-processed resources.
 
-Log và trace nên có correlation ID, Aggregate ID hoặc business key phù hợp để tìm ra tài nguyên nóng. Tránh ghi dữ liệu nhạy cảm không cần thiết.
+Logs and traces should carry correlation IDs, Aggregate IDs, or relevant business keys to pinpoint hot resources. Avoid logging unnecessary sensitive data.
 
-Khi thử thay đổi chiến lược locking, cần so sánh trên workload đại diện. Một cơ chế có thể giảm conflict nhưng làm tăng p99 latency; cơ chế khác có thể tăng throughput nhưng cần nhiều retry. Đánh giá cả tính đúng đắn và trải nghiệm người dùng.
+When experimenting with locking strategies, compare them on representative workloads. One mechanism may cut conflicts at the cost of higher p99 latency; another may boost throughput while requiring more retries. Evaluate both correctness and user experience.
 
-## 17. Kiểm thử hành vi khóa bi quan
+## 17. Testing Pessimistic Locking Behavior
 
-Unit test của Aggregate kiểm tra invariant trong một luồng đơn. Nó không chứng minh hai transaction đồng thời không thể vi phạm invariant. Cần integration test với database cùng loại hoặc cùng ngữ nghĩa khóa với môi trường chạy thật.
+Aggregate unit tests verify invariants in a single thread. They do not prove that two concurrent transactions cannot break an invariant. Integration tests against a database with the same engine or locking semantics as production are essential.
 
-### 17.1. Kiểm thử hai transaction cạnh tranh
+### 17.1. Testing two competing transactions
 
-Thiết lập:
+Setup:
 
-- Tồn kho ban đầu là 5.
-- Hai transaction độc lập cùng yêu cầu giữ 4.
-- Cả hai chạy đồng thời trên hai connection khác nhau.
+- Initial stock is 5.
+- Two independent transactions both request to reserve 4.
+- Both run concurrently on two separate connections.
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Chỉ một yêu cầu giữ hàng thành công.
-- Yêu cầu còn lại chờ rồi bị từ chối hoặc nhận kết quả không lấy được khóa theo chính sách.
-- `reserved` cuối cùng bằng 4, không phải 8.
-- Reservation record phản ánh đúng yêu cầu đã thành công.
+- Only one reservation request succeeds.
+- The other request waits and is then rejected, or receives a lock-acquisition failure according to policy.
+- Final `reserved` is 4, not 8.
+- The reservation record accurately reflects the winning request.
 
-### 17.2. Kiểm thử timeout và rollback
+### 17.2. Testing timeouts and rollbacks
 
-Giữ khóa trong transaction A, sau đó cho transaction B yêu cầu cùng hàng với timeout ngắn. Xác minh B nhận lỗi phù hợp, transaction được rollback và connection được giải phóng. Sau khi A kết thúc, một yêu cầu mới có thể tiếp tục.
+Hold a lock in transaction A, then have transaction B request the same row with a short timeout. Verify B receives the expected error, its transaction rolls back, and its connection is released. Once A finishes, a new request can proceed.
 
-### 17.3. Kiểm thử deadlock và retry
+### 17.3. Testing deadlocks and retries
 
-Tạo hai transaction khóa nhiều hàng theo thứ tự ngược để kiểm tra ứng dụng xử lý deadlock. Sau đó sửa implementation để lấy khóa theo thứ tự ổn định và xác minh số deadlock giảm. Không nên chỉ dùng mock repository vì mock không thể mô phỏng hành vi khóa của database.
+Create two transactions locking multiple rows in opposite orders to verify deadlock handling. Then update the implementation to acquire locks in a deterministic order and verify deadlock occurrences drop. Do not rely solely on mock repositories because mocks cannot simulate real database locking behavior.
 
-### 17.4. Kiểm thử đường ghi khác
+### 17.4. Testing alternative write paths
 
-Kiểm tra message consumer, batch job hoặc thao tác quản trị có thể thay đổi cùng invariant. Nếu chúng bỏ qua giao thức locking, cần điều chỉnh hoặc bảo vệ ở database.
+Audit message consumers, batch jobs, or administrative operations capable of altering the same invariant. If they bypass the locking protocol, adjust them or enforce protection at the database level.
 
-## 18. Checklist quyết định dùng Pessimistic Locking
+## 18. Decision Checklist for Using Pessimistic Locking
 
-Trước khi triển khai, hãy trả lời:
+Before implementing, verify:
 
-- [ ] Invariant cần bảo vệ được mô tả rõ và có ví dụ cạnh tranh cụ thể.
-- [ ] Đã xác định chính xác hàng hoặc tài nguyên cần khóa.
-- [ ] Có bằng chứng về tỷ lệ xung đột hoặc hậu quả cao nếu không tuần tự hóa.
-- [ ] Transaction đủ ngắn và không chờ người dùng hay dịch vụ mạng.
-- [ ] Truy vấn có index phù hợp và phạm vi khóa đã được kiểm tra.
-- [ ] Mọi đường ghi liên quan đều tuân thủ cùng cơ chế bảo vệ.
-- [ ] Đã xử lý trường hợp hàng chưa tồn tại và tạo đồng thời nếu có.
-- [ ] Có timeout và cách phản hồi khi không lấy được khóa.
-- [ ] Đã xem xét thứ tự lấy nhiều khóa để giảm deadlock.
-- [ ] Retry có giới hạn và chỉ áp dụng khi an toàn/idempotent.
-- [ ] Đã cân nhắc optimistic locking và conditional update.
-- [ ] Có metric theo dõi lock wait, deadlock, timeout và latency.
-- [ ] Có integration test với database phù hợp.
+- [ ] The invariant to protect is clearly documented with concrete contention examples.
+- [ ] The exact rows or resources requiring locks have been identified.
+- [ ] There is evidence of high conflict rates or severe consequences without serialization.
+- [ ] Transactions are short enough and never wait on users or network calls.
+- [ ] Queries use proper indexes and lock scope has been verified.
+- [ ] Every related write path obeys the same protection mechanism.
+- [ ] Missing rows and concurrent creation are handled if applicable.
+- [ ] Timeouts and failure handling when locks cannot be acquired are defined.
+- [ ] Lock acquisition ordering across multiple locks has been addressed to reduce deadlocks.
+- [ ] Retries are bounded and apply only when safe/idempotent.
+- [ ] Optimistic locking and conditional updates have been evaluated.
+- [ ] Metrics track lock waits, deadlocks, timeouts, and latency.
+- [ ] Integration tests exist against an appropriate database.
 
-## 19. Kết nối với các khái niệm DDD khác
+## 19. Connecting with Other DDD Concepts
 
-Invariant giúp xác định điều kiện mà Aggregate Root phải bảo vệ. Repository nạp và lưu Aggregate; transaction xác định phạm vi commit/rollback; pessimistic locking có thể tuần tự hóa các thao tác trên tài nguyên mà Aggregate sở hữu. Domain Event thông báo thay đổi đã được ghi nhận, còn process manager hoặc saga điều phối các bước kéo dài qua nhiều Aggregate hay bounded context.
+Invariants define the conditions an Aggregate Root must protect. Repositories load and persist Aggregates; transactions define commit/rollback scope; pessimistic locking can serialize operations on resources owned by an Aggregate. Domain Events announce committed changes, while process managers or sagas coordinate long-running steps spanning multiple Aggregates or bounded contexts.
 
-Khóa bi quan phù hợp nhất khi một invariant cần được bảo vệ tức thời trên một tài nguyên có thể khóa, xung đột đủ thường xuyên và transaction có thể giữ ngắn. Khi quy trình kéo dài, có nhiều context hoặc cần chờ hệ thống ngoài, hãy dùng reservation và phối hợp bất đồng bộ thay vì giữ database lock trong suốt quy trình.
+Pessimistic locking fits best when an invariant needs immediate protection on a lockable resource, conflicts occur frequently enough, and transactions can stay short. When workflows span long durations, multiple contexts, or external systems, use reservations and asynchronous coordination rather than holding database locks across the entire workflow.
 
-Mục tiêu cuối cùng không phải khóa càng nhiều càng an toàn. Mục tiêu là bảo vệ đúng invariant với phạm vi khóa nhỏ nhất và thời gian giữ ngắn nhất có thể, đồng thời đo lường chi phí để chọn cơ chế phù hợp với tải thực tế.
+The ultimate goal is not locking as much as possible to feel safe. The goal is protecting the right invariants with the smallest lock scope and shortest hold time possible, while measuring costs to choose the mechanism suited to real load.

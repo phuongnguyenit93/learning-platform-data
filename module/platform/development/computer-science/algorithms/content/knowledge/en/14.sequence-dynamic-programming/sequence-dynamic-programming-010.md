@@ -1,115 +1,115 @@
-# Khớp chuỗi với ký tự đại diện và ngữ nghĩa mẫu
+# Wildcard Pattern Matching and Pattern Semantics
 
-**Khớp chuỗi với ký tự đại diện** (*wildcard matching*) là bài toán xác định một chuỗi văn bản có phù hợp với một **mẫu** (*pattern*) chứa các ký hiệu đặc biệt hay không. Đây là ví dụ điển hình của **quy hoạch động trên dãy** (*sequence DP*): kết quả so khớp hai tiền tố được suy ra từ kết quả so khớp những tiền tố ngắn hơn.
+**Wildcard matching** is the problem of determining whether a text string matches a **pattern** containing special symbols. It is a classic example of **sequence dynamic programming** (*sequence DP*): the matching result for two prefixes is derived from the matching results of shorter prefixes.
 
-Điều quan trọng nhất là **định nghĩa chính xác ngữ nghĩa của mẫu trước khi viết thuật toán**. Ký hiệu **?** có thể có nghĩa “đúng một ký tự”, **\*** có thể có nghĩa “không hoặc nhiều ký tự”; nhưng trong các ngôn ngữ mẫu khác nhau, cùng ký hiệu có thể mang ý nghĩa hoàn toàn khác. Chỉ sau khi chốt các quy tắc đó, ta mới thiết kế công thức chuyển trạng thái, chọn thứ tự tính, chứng minh kết quả và kiểm tra mã Java.
+The most important step is **precisely defining pattern semantics before writing the algorithm**. The symbol **?** can mean "exactly one character" and **\*** can mean "zero or more characters"; yet in different pattern languages, those same symbols can carry completely different meanings. Only after locking down those rules do we design the state transition recurrence, choose computation order, prove correctness, and test the Java code.
 
-Bài này chọn một hợp đồng **wildcard đơn giản, khớp toàn bộ chuỗi**. Nó **không phải** cú pháp biểu thức chính quy (*regular expression – regex*) của Java, không tự có cú pháp escape và không có quy tắc phân cách thư mục đặc biệt. Để tránh nhập nhằng với emoji và các ký tự bổ sung Unicode, ví dụ Java 17+ định nghĩa “một ký tự” theo **Unicode code point**, không phải đơn vị UTF-16 \`char\`.
+This lesson adopts a **simple, full-string wildcard matching** contract. It is **not** Java's *regular expression (regex)* syntax, has no built-in escape syntax, and has no special directory-separator rules. To avoid ambiguity with emojis and supplementary Unicode characters, the Java 17+ examples define "one character" as a **Unicode code point**, rather than a UTF-16 `char` unit.
 
-## 1. Chốt ngữ nghĩa trước khi giải
+## 1. Lock Down Semantics Before Solving
 
-Cho văn bản \`text\` và mẫu \`pattern\`. Ta định nghĩa ba loại thành phần mẫu:
+Given a `text` and a `pattern`, we define three kinds of pattern components:
 
-| Thành phần mẫu | Ý nghĩa trong bài này | Số ký tự văn bản được khớp |
+| Pattern component | Meaning in this lesson | Text characters matched |
 |---|---|---|
-| Ký tự thông thường, ví dụ \`a\`, \`.\`, \`[\` | Phải trùng **chính xác** ký tự đó | **Đúng 1** |
-| \`?\` | Khớp **bất kỳ một** Unicode code point | **Đúng 1** |
-| \`*\` | Khớp **bất kỳ chuỗi** Unicode code point, kể cả rỗng | **Từ 0 trở lên** |
+| Ordinary character, e.g., `a`, `.`, `[` | Must match that **exact** character | **Exactly 1** |
+| `?` | Matches **any single** Unicode code point | **Exactly 1** |
+| `*` | Matches **any sequence** of Unicode code points, including empty | **0 or more** |
 
-Một mẫu được coi là khớp **chỉ khi toàn bộ mẫu giải thích được toàn bộ chuỗi văn bản**, không phải chỉ tìm thấy một đoạn con ở giữa.
+A pattern matches **only when the entire pattern accounts for the entire text string**, not merely finding a matching substring in the middle.
 
-**Ví dụ về cách hiểu:**
+**Examples of interpretation:**
 
-- \`a?c\` khớp \`abc\`, \`axc\`, nhưng **không** khớp \`ac\`, vì \`?\` không được khớp chuỗi rỗng.
-- \`a*c\` khớp \`ac\` (dấu sao khớp rỗng), \`abc\`, \`abbbc\`.
-- \`*.txt\` khớp \`file.txt\` nhưng không khớp \`file.TXT\` nếu giữ phân biệt chữ hoa/thường.
-- \`*\` khớp cả chuỗi rỗng \`""\`.
-- \`*?*\` yêu cầu **ít nhất một ký tự**, vì hai dấu sao có thể khớp rỗng nhưng \`?\` không thể.
-- Mẫu rỗng \`""\` chỉ khớp văn bản rỗng.
-- \`abc\` không khớp \`xabc\` hoặc \`abcd\` vì bài toán yêu cầu khớp **toàn bộ**.
+- `a?c` matches `abc`, `axc`, but **not** `ac`, because `?` cannot match the empty string.
+- `a*c` matches `ac` (asterisk matches empty), `abc`, `abbbc`.
+- `*.txt` matches `file.txt` but not `file.TXT` when case sensitivity is preserved.
+- `*` matches even the empty string `""`.
+- `*?*` requires **at least one character**, because the two asterisks can match empty while `?` cannot.
+- Empty pattern `""` matches only empty text.
+- `abc` does not match `xabc` or `abcd` because the problem requires **full** matching.
 
-**Một ký hiệu mẫu không mặc nhiên “ăn” tất cả.** Ví dụ \`a*c\` với văn bản \`abbbc\`: có thể cho \`*\` khớp \`bbb\` để phần \`c\` còn lại đúng; không thể cứ cho sao ăn đến cuối rồi kết luận thất bại. Thuật toán DP xem xét khả năng phân chia một cách hệ thống.
+**A pattern symbol does not automatically "eat" everything.** For example, `a*c` against `abbbc`: `*` can match `bbb` so the remaining `c` matches; you cannot blindly let `*` consume to the end and declare failure. DP systematically considers all valid splits.
 
-### Các giả định khác phải được công bố
+### Other assumptions that must be stated explicitly
 
-Trong bài này:
+In this lesson:
 
-1. **Phân biệt chữ hoa/thường:** \`A\` khác \`a\`; không chuẩn hóa chuỗi tự động.
-2. **Toàn chuỗi, không phải tìm đoạn con:** cần tiêu thụ hết cả text và pattern.
-3. **Dấu gạch chéo cũng là ký tự bình thường:** \`*\` có thể khớp \`/\` trong \`a/b\`. Đây **không** phải mọi loại glob đường dẫn của hệ điều hành.
-4. **Không có cú pháp escape:** dấu \`*\` và \`?\` luôn là toán tử. Dấu gạch chéo ngược \`\\\` được hiểu là ký tự thông thường, không tự chuyển \`\\*\` thành dấu sao theo nghĩa chữ.
-5. **Đơn vị ký tự là Unicode code point:** \`?\` khớp một code point, có thể được Java biểu diễn bằng một hoặc hai đơn vị \`char\` UTF-16.
-6. **Không tự chuẩn hóa Unicode:** hai chuỗi hiển thị giống nhau nhưng có biểu diễn code point khác nhau có thể không khớp.
+1. **Case-sensitive:** `A` differs from `a`; no automatic string normalization.
+2. **Full string, not substring search:** must consume both `text` and `pattern` completely.
+3. **Slash is an ordinary character:** `*` can match `/` in `a/b`. This is **not** an OS path-globbing rule.
+4. **No escape syntax:** `*` and `?` are always operators. Backslash `\` is treated as an ordinary character and does not turn `\*` into a literal asterisk.
+5. **Character unit is Unicode code point:** `?` matches one code point, which Java may represent as one or two UTF-16 `char` units.
+6. **No automatic Unicode normalization:** two visually identical strings with different code point representations may fail to match.
 
-Nếu đề bài thật yêu cầu dấu sao **không** vượt qua dấu \`/\`, cho phép escape, dùng so khớp không phân biệt hoa/thường hoặc cần **tìm đoạn con**, phải thay đổi đặc tả và thuật toán tương ứng. Không được giữ nguyên lời giải rồi giả định rằng nó tự đáp ứng các ngữ nghĩa mới.
+If an actual problem requires `*` **not** to cross `/`, supports escaping, uses case-insensitive matching, or asks for **substring search**, you must update the specification and algorithm accordingly. Do not keep the exact same solution and assume it satisfies new semantics.
 
-## 2. Phân biệt wildcard đơn giản, glob và regex
+## 2. Distinguishing Simple Wildcards, Globs, and Regex
 
-Cần tránh một nguồn nhầm lẫn phổ biến: ký hiệu \`?\` và \`*\` **không có ý nghĩa giống nhau trong tất cả các hệ thống mẫu**.
+Avoid a common source of confusion: `?` and `*` **do not share the same meaning across all pattern systems**.
 
-| Cú pháp | Ý nghĩa điển hình |
+| Syntax | Typical meaning |
 |---|---|
-| Wildcard của bài học: \`?\` | Bất kỳ **đúng một** code point |
-| Wildcard của bài học: \`*\` | Bất kỳ **0 hoặc nhiều** code point |
-| Regex Java: \`.\` | Một ký tự theo quy tắc dấu chấm regex và chế độ dòng |
-| Regex Java: \`.*\` | Lặp ký hiệu \`.\` từ 0 lần trở lên |
-| Regex Java: \`x?\` | Phần tử **x** ngay trước dấu hỏi là tùy chọn |
-| Regex Java: \`x*\` | Lặp phần tử **x** ngay trước dấu sao từ 0 lần trở lên |
+| Lesson wildcard: `?` | Any **single** code point |
+| Lesson wildcard: `*` | Any **0 or more** code points |
+| Java Regex: `.` | One character per regex dot rules and line mode |
+| Java Regex: `.*` | Repeat `.` symbol 0 or more times |
+| Java Regex: `x?` | Preceding item **`x`** is optional |
+| Java Regex: `x*` | Repeat preceding item **`x`** 0 or more times |
 
-Chẳng hạn mẫu wildcard \`a*b\` cho phép **bất kỳ dãy ký tự nào** nằm giữa a và b. Trong regex, \`a*b\` lại cho phép lặp **chữ a** rồi tới b; đó là hai ngôn ngữ mẫu khác nhau.
+For instance, wildcard `a*b` allows **any character sequence** between `a` and `b`. In regex, `a*b` allows repeating the **letter `a`** followed by `b`; those are two distinct pattern languages.
 
-Lệnh Java \`String.matches(...)\` nhận **regex**, không trực tiếp nhận wildcard trong bài này. Không nên gọi \`"abc".matches("a*c")\` rồi coi kết quả là kiểm thử của mẫu wildcard \`a*c\`: regex \`a*c\` nói đến việc lặp chữ a, không phải một dãy ký tự tùy ý.
+Java's `String.matches(...)` takes a **regex**, not the wildcard of this lesson. Do not call `"abc".matches("a*c")` and treat it as a test of wildcard `a*c`: regex `a*c` refers to repeated `'a'`s, not an arbitrary character sequence.
 
-Các **glob** cho tên file/đường dẫn cũng không có một tiêu chuẩn thống nhất: một số API xử lý \`*\`, \`**\`, dấu \`/\`, dấu \`\\\` hoặc dấu chấm đầu tên file theo quy tắc riêng. Mẫu ở đây là **ngôn ngữ nhỏ do bài toán định nghĩa**, không tự kế thừa hành vi của \`PathMatcher\`, shell hoặc regex.
+Filename/path **globs** also lack a universal standard: different APIs handle `*`, `**`, `/`, `\`, or leading dots according to their own rules. The pattern here is a **small language defined by the problem**, without automatically inheriting behaviors of `PathMatcher`, shells, or regex.
 
-## 3. Định nghĩa trạng thái DP trên hai tiền tố
+## 3. Two-Prefix DP State Definition
 
-Gọi:
+Let:
 
-- \(T\) là dãy code point của văn bản, dài \(n\).
-- \(P\) là dãy code point của mẫu, dài \(m\).
-- \(dp[i][j]\) là **true** nếu **i code point đầu tiên của T** khớp toàn bộ **j code point đầu tiên của P**, và **false** nếu không.
+- \(T\) be the code point sequence of the text, of length \(n\).
+- \(P\) be the code point sequence of the pattern, of length \(m\).
+- \(dp[i][j]\) be **true** if the **first `i` code points of `T`** match the entire **first `j` code points of `P`**, and **false** otherwise.
 
-Chỉ số:
+Indices:
 
 \[
 0\le i\le n,\qquad 0\le j\le m.
 \]
 
-Ta dùng \(T[i-1]\) và \(P[j-1]\) cho ký tự cuối của những tiền tố không rỗng. Giá trị cần trả về là:
+We use \(T[i-1]\) and \(P[j-1]\) for the last characters of non-empty prefixes. The answer to return is:
 
 \[
 \boxed{dp[n][m]}.
 \]
 
-Cách định nghĩa này đặc biệt hữu ích vì cho phép các tiền tố rỗng \(i=0\) hoặc \(j=0\) xuất hiện tự nhiên trong bảng, giúp tránh nhiều điều kiện biên khó.
+This definition is especially helpful because it lets empty prefixes \(i=0\) or \(j=0\) appear naturally in the table, avoiding tricky boundary conditions.
 
-### Trạng thái cơ sở
+### Base states
 
-Hai tiền tố rỗng luôn khớp nhau:
+Two empty prefixes always match:
 
 \[
 dp[0][0]=true.
 \]
 
-Một mẫu rỗng **không** khớp một văn bản không rỗng:
+An empty pattern **does not** match non-empty text:
 
 \[
 dp[i][0]=false\qquad(i>0).
 \]
 
-Văn bản rỗng chỉ có thể khớp mẫu gồm **toàn dấu sao** (mỗi sao chọn khớp rỗng). Do đó:
+Empty text can match only a pattern consisting **solely of asterisks** (each choosing to match empty). Thus:
 
 \[
 dp[0][j]=
 \begin{cases}
 dp[0][j-1], & P[j-1]=*,\\
-false, & \text{ngược lại}.
+false, & \text{otherwise}.
 \end{cases}
 \quad(j>0).
 \]
 
-Vì vậy:
+Therefore:
 
 ~~~text
 text = ""
@@ -120,15 +120,15 @@ pattern = "*?*"    -> false
 pattern = "a*"     -> false
 ~~~
 
-**Không khởi tạo cả hàng 0 thành true.** Chỉ các tiền tố mẫu gồm toàn dấu sao mới khớp văn bản rỗng. Đặc biệt, \`?\` luôn đòi đúng một code point, nên \`dp[0][j]\` phải false khi mẫu chứa dấu hỏi hoặc ký tự thường chưa được tiêu thụ.
+**Do not initialize all of row 0 to `true`.** Only pattern prefixes made entirely of `*` match empty text. Specifically, `?` always demands one code point, so `dp[0][j]` must be `false` once the pattern contains `?` or any unconsumed ordinary character.
 
-## 4. Công thức chuyển trạng thái theo ký hiệu cuối của mẫu
+## 4. State Transition Formula by Last Pattern Symbol
 
-Giả sử \(i>0,j>0\). Xét code point cuối \(p=P[j-1]\) của tiền tố mẫu.
+Suppose \(i>0,j>0\). Examine the last code point \(p=P[j-1]\) of the pattern prefix.
 
-### Trường hợp 1: p là ký tự thông thường
+### Case 1: `p` is an ordinary character
 
-Nó phải bằng code point cuối của tiền tố văn bản. Đồng thời, hai tiền tố còn lại phải khớp:
+It must equal the last code point of the text prefix, and the two remaining prefixes must match:
 
 \[
 dp[i][j]
@@ -136,81 +136,81 @@ dp[i][j]
 (T[i-1]=p)\land dp[i-1][j-1].
 \]
 
-Ví dụ \`abc\` khớp \`abc\` vì ký tự c cuối trùng và tiền tố \`ab\` khớp \`ab\`. Ngược lại, \`abx\` không thể khớp \`abc\`, vì ký tự cuối khác nhau.
+For instance, `abc` matches `abc` because the last `c` matches and prefixes `ab` match `ab`. Conversely, `abx` cannot match `abc` since the last characters differ.
 
-### Trường hợp 2: p là dấu hỏi \`?\`
+### Case 2: `p` is question mark `?`
 
-Dấu hỏi thay thế **đúng một** code point bất kỳ. Sau khi tiêu thụ code point cuối của văn bản, hai tiền tố trước đó phải khớp:
+The question mark stands for **any single** code point. After consuming the last code point of the text, the two preceding prefixes must match:
 
 \[
 dp[i][j]=dp[i-1][j-1].
 \]
 
-Không cần so sánh giá trị \(T[i-1]\) vì dấu hỏi chấp nhận mọi code point. Tuy nhiên trường hợp \(i=0\) đã được xử lý riêng: dấu hỏi **không** khớp rỗng.
+No value comparison on \(T[i-1]\) is needed because `?` accepts any code point. However, \(i=0\) was handled separately: `?` does **not** match empty.
 
-### Trường hợp 3: p là dấu sao \`*\`
+### Case 3: `p` is asterisk `*`
 
-Dấu sao chấp nhận chuỗi rỗng **hoặc** chuỗi không rỗng. Có hai khả năng:
+The asterisk accepts an empty string **or** a non-empty string. There are two possibilities:
 
-1. **Sao khớp 0 ký tự:** bỏ dấu sao cuối mẫu, giữ nguyên i. Trạng thái cần kiểm tra là \(dp[i][j-1]\).
-2. **Sao khớp ít nhất 1 ký tự:** cho sao tiêu thụ code point cuối của văn bản, nhưng **giữ dấu sao** trong mẫu để nó có thể khớp thêm các code point trước đó. Trạng thái cần kiểm tra là \(dp[i-1][j]\).
+1. **`*` matches 0 characters:** drop the last `*` of the pattern, keeping `i` unchanged. The state to check is \(dp[i][j-1]\).
+2. **`*` matches at least 1 character:** let `*` consume the last code point of the text while **keeping `*`** in the pattern so it can also match earlier code points. The state to check is \(dp[i-1][j]\).
 
-Do đó:
+Hence:
 
 \[
-\boxed{dp[i][j]=dp[i][j-1]\lor dp[i-1][j]\quad\text{khi }P[j-1]=*.}
+\boxed{dp[i][j]=dp[i][j-1]\lor dp[i-1][j]\quad\text{when }P[j-1]=*.}
 \]
 
-Đây là điểm quan trọng nhất của thuật toán. Nhánh **dp[i][j-1]** tương ứng \`*\` ăn rỗng; nhánh **dp[i-1][j]** tương ứng \`*\` ăn thêm một code point. Phải dùng **OR** vì chỉ cần tồn tại một cách phân chia làm toàn chuỗi khớp.
+This is the most crucial point of the algorithm. Branch **`dp[i][j-1]`** corresponds to `*` consuming empty; branch **`dp[i-1][j]`** corresponds to `*` consuming one more code point. Use **OR** because only one valid split needs to exist for the whole string to match.
 
-**Lỗi rất phổ biến:** viết \`dp[i-1][j-1]\` cho dấu sao, khiến dấu sao bị giới hạn đúng một ký tự, gần như trùng vai trò \`?\`. Một lỗi khác là chỉ dùng \`dp[i-1][j]\`, khiến \`*\` không còn khớp rỗng. Hai lỗi đều trái với hợp đồng ở phần 1.
+**Very common mistake:** writing `dp[i-1][j-1]` for `*`, restricting `*` to matching one character just like `?`. Another mistake is using only `dp[i-1][j]`, preventing `*` from matching empty. Both violate the contract in Section 1.
 
-### Tổng hợp chuyển trạng thái
+### Summary of transitions
 
-Với \(i,j>0\):
+For \(i,j>0\):
 
 \[
 dp[i][j]=
 \begin{cases}
 dp[i][j-1]\lor dp[i-1][j], & P[j-1]=*,\\
 dp[i-1][j-1], & P[j-1]=?,\\
-dp[i-1][j-1]\land(T[i-1]=P[j-1]), & \text{ký tự thường}.
+dp[i-1][j-1]\land(T[i-1]=P[j-1]), & \text{ordinary character}.
 \end{cases}
 \]
 
-Nhìn vào các trạng thái phụ thuộc:
+Looking at the dependent states:
 
-- **Trên:** \(dp[i-1][j]\).
-- **Trái:** \(dp[i][j-1]\).
-- **Chéo trên-trái:** \(dp[i-1][j-1]\).
+- **Above:** \(dp[i-1][j]\).
+- **Left:** \(dp[i][j-1]\).
+- **Top-left diagonal:** \(dp[i-1][j-1]\).
 
-Vì vậy khi tính **hàng i tăng và cột j tăng**, mọi trạng thái cần thiết đều đã được tính trước. Đây chính là một ví dụ của việc **chọn thứ tự tính theo quan hệ phụ thuộc** trong DP dãy.
+Thus when iterating **row `i` ascending and column `j` ascending**, every required state is already computed. This is a direct example of **choosing evaluation order from the dependency relation** in sequence DP.
 
-## 5. Mô phỏng bảng: văn bản "ab", mẫu "a*"
+## 5. Table Trace: Text `"ab"`, Pattern `"a*"`
 
-Đặt các hàng tương ứng tiền tố của \`text="ab"\`, các cột tương ứng tiền tố của \`pattern="a*"\`.
+Let rows correspond to prefixes of `text="ab"`, and columns to prefixes of `pattern="a*"`.
 
-| Tiền tố text \ Tiền tố pattern | \`""\` | \`"a"\` | \`"a*"\` |
+| Text prefix \ Pattern prefix | `""` | `"a"` | `"a*"` |
 |---|---|---|---|
-| \`""\` | **T** | F | F |
-| \`"a"\` | F | **T** | **T** |
-| \`"ab"\` | F | F | **T** |
+| `""` | **T** | F | F |
+| `"a"` | F | **T** | **T** |
+| `"ab"` | F | F | **T** |
 
-Giải thích từng ô cần chú ý:
+Notable cells explained:
 
-- **dp[0][0]=true**: hai tiền tố rỗng khớp nhau.
-- **dp[0][1]=false**: chữ a không thể khớp văn bản rỗng.
-- **dp[0][2]=false**: dù mẫu kết thúc bằng sao, tiền tố trước nó là chữ a nên không thể chỉ dùng sao để khớp rỗng.
-- **dp[1][1]=true**: chữ a khớp chính xác chữ a.
-- **dp[1][2]=true**: dấu sao khớp rỗng, vì \(dp[1][1]=true\).
-- **dp[2][1]=false**: chỉ mẫu a không thể tiêu thụ toàn bộ ab.
-- **dp[2][2]=true**: dấu sao khớp thêm chữ b, vì \(dp[1][2]=true\).
+- **`dp[0][0]=true`**: two empty prefixes match.
+- **`dp[0][1]=false`**: `'a'` cannot match empty text.
+- **`dp[0][2]=false`**: even though the pattern ends in `*`, the prefix before it is `'a'`, so `*` alone cannot match empty.
+- **`dp[1][1]=true`**: `'a'` matches `'a'` exactly.
+- **`dp[1][2]=true`**: `*` matches empty, since \(dp[1][1]=true\).
+- **`dp[2][1]=false`**: pattern `"a"` alone cannot consume all of `"ab"`.
+- **`dp[2][2]=true`**: `*` matches `'b'` as well, since \(dp[1][2]=true\).
 
-Từ đó \`"ab"\` khớp \`"a*"\`. Nếu sửa mẫu thành \`"a?"\`, \`"ab"\` vẫn khớp nhưng \`"a"\` **không** khớp, vì \`?\` không được rỗng.
+Thus `"ab"` matches `"a*"`. Changing the pattern to `"a?"`, `"ab"` still matches while `"a"` does **not**, because `?` cannot be empty.
 
-### Sao liên tiếp và nhiều cách khớp
+### Consecutive asterisks and multiple matching ways
 
-Hai dấu sao liền nhau **có ngữ nghĩa tương đương một dấu sao** trong hợp đồng này, vì cả hai đều chấp nhận một chuỗi có độ dài bất kỳ:
+Two adjacent asterisks **have the same semantics as a single asterisk** in this contract, since both accept any sequence of arbitrary length:
 
 ~~~text
 "*"       ~ "**"
@@ -218,77 +218,77 @@ Hai dấu sao liền nhau **có ngữ nghĩa tương đương một dấu sao** 
 "**?**"   ~ "*?*"
 ~~~
 
-Dấu \`~\` ở đây biểu thị **hai mẫu chấp nhận cùng một tập văn bản**, không phải ký hiệu có trong ngôn ngữ mẫu. Có thể **gộp các dấu sao liên tiếp** thành một dấu sao để giảm độ dài mẫu trước khi chạy DP; đó là tối ưu tùy chọn, không phải yêu cầu về tính đúng.
+Here `~` denotes **two patterns accepting the exact same set of texts**, not an operator in the pattern language. You can **collapse consecutive `*`s** into a single `*` to shorten the pattern before running DP; that is an optional optimization, not a correctness requirement.
 
-Một mẫu có thể có **nhiều cách phân chia ký tự** cho các dấu sao. DP chỉ cần trả true/false, nên không cần chọn xem dấu sao nào “tham lam” khớp nhiều nhất hoặc khớp ít nhất. Nếu bài toán cần **trích xuất chuỗi mà từng dấu sao đã khớp**, ta phải bổ sung quy tắc chọn lời giải và dữ liệu truy vết; không thể suy ra duy nhất từ một giá trị boolean.
+A pattern can have **multiple ways of partitioning characters** among asterisks. DP only needs to return `true`/`false`, so it does not have to decide which asterisk "greedily" consumes the most or fewest characters. If a task requires **extracting the substring matched by each asterisk**, you must add a tie-breaking policy and reconstruction data; it cannot be deduced uniquely from a boolean result.
 
-## 6. Chứng minh DP khớp đúng ngữ nghĩa mẫu
+## 6. Proof That DP Matches the Pattern Semantics
 
-Ta chứng minh bằng quy nạp theo tổng \(i+j\) rằng **dp[i][j] đúng khi và chỉ khi tiền tố văn bản dài i khớp tiền tố mẫu dài j**.
+We prove by induction on \(i+j\) that **`dp[i][j]` is true if and only if the text prefix of length `i` matches the pattern prefix of length `j`**.
 
-**Cơ sở.** Khi i=j=0, hai chuỗi rỗng khớp. Khi j=0 nhưng i>0, mẫu không có thành phần nào để tiêu thụ văn bản nên không khớp. Khi i=0, chỉ các dấu sao có thể tiêu thụ rỗng; quy tắc \(dp[0][j]=dp[0][j-1]\) cho sao và false cho ký hiệu khác xác định đúng mọi trường hợp.
+**Base cases.** When `i=j=0`, two empty strings match. When `j=0` and `i>0`, the pattern has nothing to consume the text, so no match. When `i=0`, only `*`s can consume empty; the rule \(dp[0][j]=dp[0][j-1]\) for `*` and `false` otherwise covers every case accurately.
 
-**Bước quy nạp.** Giả sử các trạng thái nhỏ hơn theo tổng chỉ số đã chính xác. Với i,j>0:
+**Inductive step.** Assume all states with smaller index sum are accurate. For `i,j>0`:
 
-- Nếu ký tự mẫu cuối là ký tự thường c, một khớp toàn phần tồn tại **khi và chỉ khi** ký tự văn bản cuối bằng c **và** hai tiền tố trước chúng khớp. Đó chính là công thức chéo.
-- Nếu mẫu cuối là \`?\`, nó bắt buộc tiêu thụ đúng một code point cuối của văn bản; các phần trước phải khớp. Đó là công thức chéo không cần so c.
-- Nếu mẫu cuối là \`*\`, trong mọi khớp hợp lệ, sao cuối hoặc tiêu thụ **0** code point (khi ấy bỏ sao giữ văn bản) hoặc tiêu thụ **ít nhất 1** code point (khi ấy bỏ một code point cuối của văn bản và giữ sao). Hai khả năng chính là hai trạng thái bên trái và phía trên. Ngược lại, nếu một trong hai trạng thái ấy đúng, ta luôn mở rộng được thành một khớp hợp lệ của hai tiền tố hiện tại.
+- If the last pattern symbol is ordinary character `c`, a full match exists **if and only if** the last text character equals `c` **and** the two preceding prefixes match. That is the diagonal transition.
+- If the last pattern symbol is `?`, it must consume exactly the last code point of the text; the preceding parts must match. That is the diagonal transition without comparing `c`.
+- If the last pattern symbol is `*`, in any valid match, that final `*` either consumes **0** code points (drop `*`, keep text) or consumes **at least 1** code point (drop the last text code point, keep `*`). Those two possibilities are exactly the left and above states. Conversely, if either of those states is true, we can always extend it to a valid match of the current two prefixes.
 
-Do đó công thức DP bao quát **đủ và chỉ** những trường hợp mà mẫu cho phép. Suy ra \`dp[n][m]\` là kết quả đúng của bài toán **khớp toàn bộ chuỗi**.
+Thus the DP formula covers **if and only if** what the pattern permits. Consequently `dp[n][m]` is the exact answer for **full-string matching**.
 
-Một điểm cần để ý: cạnh phụ thuộc của ô sao **dp[i][j-1]** nằm bên trái trong cùng hàng, còn **dp[i-1][j]** ở hàng trước; cả hai có tổng chỉ số nhỏ hơn. Vì vậy thứ tự duyệt **hàng tăng, cột tăng** không có phụ thuộc vòng, và mã bottom-up có thể hoàn tất mọi trạng thái.
+One detail to notice: the `*` transition's dependency **`dp[i][j-1]`** sits to the left in the same row, while **`dp[i-1][j]`** sits in the previous row; both have smaller index sums. Therefore iterating **rows ascending, columns ascending** has no cyclic dependencies, and bottom-up code finishes all states cleanly.
 
-## 7. Độ phức tạp và kích thước trạng thái
+## 7. Complexity and State Space Size
 
-Đặt \(n\) là số **Unicode code point** trong văn bản và \(m\) là số **Unicode code point** trong mẫu.
+Let \(n\) be the number of **Unicode code points** in the text and \(m\) be the number of **Unicode code points** in the pattern.
 
-Bảng DP có **\((n+1)(m+1)\)** ô. Mỗi ô được xác định bằng tối đa hai trạng thái đã có, phép so sánh và phép OR/AND, đều tốn O(1). Vì vậy:
+The DP table has **`(n+1)(m+1)`** cells. Each cell is computed using at most two prior states, equality checks, and OR/AND, all taking `O(1)`. Hence:
 
 \[
 T(n,m)=O((n+1)(m+1)).
 \]
 
-Thường viết ngắn gọn **O(nm)** khi cả n và m dương. **Bộ nhớ của bảng 2D** là \(O((n+1)(m+1))\).
+Usually written simply as **`O(nm)`** when both `n` and `m` are positive. **Memory for the 2D table** is \(O((n+1)(m+1))\).
 
-Các trường hợp n=0 hoặc m=0 cũng đã được tính đúng trong công thức đầy đủ, không nên dùng biểu thức O(nm) một cách máy móc để suy luận rằng đầu vào một chiều rỗng thì thuật toán không tốn thời gian.
+Cases `n=0` or `m=0` are already covered accurately in the full formula; do not mechanically read `O(nm)` to infer the algorithm takes zero time when one input is empty.
 
-Nếu chuỗi có độ dài hàng chục nghìn code point, bảng 2D có thể quá lớn, dù công thức DP đúng. Có thể **nén bộ nhớ xuống một hàng** vì chỉ cần hàng trước và phần đã tính của hàng hiện tại. Phần tiếp theo giải thích cách giữ đúng quan hệ phụ thuộc khi làm như vậy.
+If strings span tens of thousands of code points, a 2D table can be too large even though the recurrence is correct. We can **compress memory down to a single row**, since only the previous row and the already-computed prefix of the current row are needed. The next section explains how to preserve dependencies when doing so.
 
-**Lưu ý tiền xử lý Unicode trong Java:** chuyển một String thành mảng \`int[]\` code point bằng \`codePoints().toArray()\` cũng tốn O(n) hoặc O(m) thời gian và bộ nhớ. Do đó triển khai dùng mảng code point có thêm O(n+m) bộ nhớ ngoài bảng DP; khi đánh giá bộ nhớ cần tính cả phần này. Mã rolling sử dụng **O(m) cho trạng thái boolean**, nhưng toàn bộ chương trình vẫn có hai mảng code point O(n+m).
+**Java Unicode preprocessing note:** converting a `String` to an `int[]` code point array via `codePoints().toArray()` also takes `O(n)` or `O(m)` time and memory. Hence an implementation using code point arrays allocates an extra `O(n+m)` memory beyond the DP table; account for this when assessing memory. The rolling code uses **`O(m)` for boolean state**, while the program as a whole still holds both `O(n+m)` code point arrays.
 
-## 8. Nén DP từ 2D xuống một hàng
+## 8. Compressing 2D DP Down to a Single Row
 
-Quan sát một ô:
+Look at a cell:
 
 \[
 dp[i][j]\leftarrow dp[i][j-1],\ dp[i-1][j],\ dp[i-1][j-1].
 \]
 
-Ta có thể lưu một mảng \`row[j]\`, ban đầu biểu diễn **hàng i=0**. Mỗi lần chuyển sang ký tự văn bản thứ i, duyệt **j tăng** từ 1 tới m.
+We can maintain a single array `row[j]`, initialized to represent **row `i=0`**. As we advance to the `i`-th text character, iterate **`j` ascending** from 1 to `m`.
 
-Tại thời điểm cập nhật \`row[j]\`:
+At the moment `row[j]` is updated:
 
-- \`row[j]\` **trước cập nhật** là \(dp[i-1][j]\) – giá trị **phía trên**.
-- \`row[j-1]\` **đã cập nhật** là \(dp[i][j-1]\) – giá trị **bên trái**.
-- Một biến \`previousDiagonal\` giữ \(dp[i-1][j-1]\) – giá trị **chéo trên-trái** được lưu từ trước.
+- `row[j]` **before update** is \(dp[i-1][j]\) – the value **above**.
+- `row[j-1]` **already updated** is \(dp[i][j-1]\) – the value **to the left**.
+- A variable `previousDiagonal` holds \(dp[i-1][j-1]\) – the **top-left diagonal** value saved earlier.
 
-Thuật toán nén:
+Compressed algorithm:
 
 ~~~text
 row[0] = true
 for j = 1..m:
-    row[j] = (pattern[j-1] là '*') AND row[j-1]
+    row[j] = (pattern[j-1] is '*') AND row[j-1]
 
 for i = 1..n:
     previousDiagonal = row[0]   // dp[i-1][0]
-    row[0] = false              // dp[i][0], vì text hiện không rỗng
+    row[0] = false              // dp[i][0], since text is now non-empty
 
-    for j = 1..m:               // BẮT BUỘC DUYỆT j TĂNG
-        above = row[j]          // dp[i-1][j], chưa ghi đè
+    for j = 1..m:               // MUST ITERATE j ASCENDING
+        above = row[j]          // dp[i-1][j], not yet overwritten
 
-        if pattern[j-1] là '*':
+        if pattern[j-1] is '*':
             row[j] = row[j-1] OR above
-        else if pattern[j-1] là '?':
+        else if pattern[j-1] is '?':
             row[j] = previousDiagonal
         else:
             row[j] = previousDiagonal
@@ -299,22 +299,22 @@ for i = 1..n:
 return row[m]
 ~~~
 
-Đặt \`previousDiagonal = above\` **sau** khi tính ô hiện tại giúp biến này trở thành \(dp[i-1][j]\), tức chéo của cột j+1 tiếp theo.
+Setting `previousDiagonal = above` **after** computing the current cell makes it hold \(dp[i-1][j]\), which is the diagonal for the next column `j+1`.
 
-**Tại sao duyệt j tăng?** Với \`*\`, giá trị \`row[j-1]\` phải là trạng thái **cùng hàng hiện tại** \(dp[i][j-1]\). Nếu duyệt giảm, nó vẫn là trạng thái hàng trước, làm sai công thức. Với dấu hỏi và ký tự thường, cần lưu giá trị chéo từ hàng trước trước khi ghi đè \`row[j]\`.
+**Why iterate `j` ascending?** For `*`, `row[j-1]` must be the **current row's** state \(dp[i][j-1]\). If iterated descending, it would still be the previous row's state, breaking the transition. For `?` and ordinary characters, saving the diagonal from the previous row before overwriting `row[j]` is essential.
 
-Đây là bài học quan trọng của **DP dãy có nén bộ nhớ**: không chỉ chọn hướng lặp sao cho các chỉ số nhìn có vẻ hợp lý, mà phải kiểm tra **phiên bản của từng trạng thái** trước và sau phép cập nhật.
+This is a core lesson of **space-compressed sequence DP**: do not merely pick loop directions that look neat on indices—verify the **layer version of every state** before and after each update.
 
-## 9. Java 17+: hai cách DP cho cùng một ngữ nghĩa
+## 9. Java 17+: Two DP Approaches for the Same Semantics
 
-Chương trình sau triển khai đồng thời:
+The program below implements both simultaneously:
 
-- **matches2D:** bảng boolean hai chiều, trực tiếp theo công thức.
-- **matchesRolling:** mảng boolean một chiều, giữ biến giá trị chéo.
+- **`matches2D`:** 2D boolean table, following the recurrence directly.
+- **`matchesRolling`:** 1D boolean array, tracking the diagonal variable.
 
-Hai hàm dùng chung một định nghĩa: \`?\` khớp đúng một **Unicode code point**, \`*\` khớp không hoặc nhiều code point; các ký tự còn lại là ký tự thường; so khớp **toàn bộ** chuỗi; phân biệt chữ hoa/thường; **không hỗ trợ escape**. Đầu vào null bị từ chối.
+Both share the same contract: `?` matches one **Unicode code point**, `*` matches zero or more code points; all other characters are ordinary literals; **full-string** matching; case-sensitive; **no escaping supported**. Null inputs are rejected.
 
-Lưu tệp **WildcardDpDemo.java**:
+Save file **WildcardDpDemo.java**:
 
 ~~~java
 import java.util.Objects;
@@ -427,14 +427,14 @@ public class WildcardDpDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac WildcardDpDemo.java
 java WildcardDpDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 "" ~ "" = true
@@ -456,86 +456,86 @@ java WildcardDpDemo
 "abc" ~ ".*" = false
 ~~~
 
-### Đọc kết quả và những điểm dễ hiểu nhầm
+### Interpreting the output and common misunderstandings
 
-- **\`"" ~ "**"\` là true:** cả hai sao cùng chọn khớp rỗng.
-- **\`"ac" ~ "a*c"\` là true:** dấu sao có thể khớp **0** code point, nên a ngay cạnh c vẫn hợp lệ.
-- **\`"abbbc" ~ "a*c"\` là true:** dấu sao có thể khớp cả ba chữ b.
-- **\`"file.txt" ~ "*.TXT"\` là false:** ví dụ không bật quy tắc bỏ qua khác biệt hoa/thường.
-- **\`"猫😊" ~ "??"\` là true:** chuỗi gồm hai Unicode code point (chữ 猫 và emoji 😊). Một cách dùng \`char\` UTF-16 có thể đếm emoji thành hai đơn vị và cho kết quả khác; mã này đã chốt code point làm đơn vị.
-- **\`"a/b" ~ "a*b"\` là true:** sao khớp dấu gạch chéo vì bài học **không có quy tắc tách thành phần đường dẫn**.
-- **\`"abc" ~ ".*"\` là false:** dấu chấm là ký tự thường trong wildcard này, không phải dấu chấm của regex.
-- **\`"abc" ~ "a*c?"\` là false:** sau khi đã đặt chữ c để khớp ký tự c của mẫu, dấu hỏi vẫn cần thêm một code point nhưng văn bản đã hết.
+- **`"" ~ "**"` is true:** both asterisks choose to match empty.
+- **`"ac" ~ "a*c"` is true:** the asterisk can match **0** code points, so `a` adjacent to `c` is valid.
+- **`"abbbc" ~ "a*c"` is true:** the asterisk can match all three `b`s.
+- **`"file.txt" ~ "*.TXT"` is false:** the example does not enable case-insensitive matching.
+- **`"猫😊" ~ "??"` is true:** the string consists of two Unicode code points (character `猫` and emoji `😊`). An approach using UTF-16 `char` would count the emoji as two units and produce a different result; this code commits to code points as the unit.
+- **`"a/b" ~ "a*b"` is true:** `*` matches the slash because this lesson has **no path-separator splitting rule**.
+- **`"abc" ~ ".*"` is false:** the dot is an ordinary literal character in this wildcard syntax, not a regex dot.
+- **`"abc" ~ "a*c?"` is false:** after matching `c` to the pattern's `c`, `?` still needs one more code point while the text has run out.
 
-Chương trình không biến đổi dữ liệu đầu vào. Hai bản thực thi được so sánh với nhau cho mọi ví dụ: nếu có sai khác, chương trình ném AssertionError thay vì in một kết quả khó phát hiện. Đối với tập kiểm thử thực tế, vẫn nên **đối chiếu với một oracle độc lập** hoặc exhaustive tests trên chuỗi ngắn, vì hai triển khai có thể cùng chia sẻ một lỗi thiết kế nếu ngữ nghĩa được hiểu sai.
+The program does not mutate inputs. Both implementations are cross-checked against each other on every example: if they disagree, the program throws `AssertionError` rather than silently printing a wrong value. In real test suites, still **cross-check against an independent oracle** or exhaustive short-string tests, since two implementations can share a design bug if semantics were misunderstood.
 
-## 10. Thử nhiều ca biên theo ngữ nghĩa
+## 10. Testing Edge Cases Against Semantics
 
-| Văn bản | Mẫu | Khớp? | Lý do |
+| Text | Pattern | Match? | Reason |
 |---|---|---|---|
-| \`""\` | \`""\` | True | Hai chuỗi rỗng |
-| \`""\` | \`"***"\` | True | Mọi sao khớp rỗng |
-| \`""\` | \`"?*"\` | False | Hỏi cần đúng một ký tự |
-| \`"a"\` | \`"*"\` | True | Sao khớp một ký tự |
-| \`"abc"\` | \`"a?c"\` | True | Hỏi khớp b |
-| \`"ac"\` | \`"a?c"\` | False | Thiếu một ký tự cho hỏi |
-| \`"ac"\` | \`"a*c"\` | True | Sao khớp rỗng |
-| \`"abbbc"\` | \`"a*c"\` | True | Sao khớp bbb |
-| \`"abc"\` | \`"a*d"\` | False | Ký tự d ở cuối không khớp |
-| \`"abc"\` | \`"abc*"\` | True | Sao cuối khớp rỗng |
-| \`"abc"\` | \`"*bc"\` | True | Sao đầu khớp a |
-| \`"xabc"\` | \`"abc"\` | False | Chỉ khớp đoạn cuối, không khớp toàn bộ |
-| \`"abcx"\` | \`"abc"\` | False | Còn ký tự x chưa tiêu thụ |
-| \`"aaa"\` | \`"a*a"\` | True | Sao khớp một chữ a |
-| \`"aba"\` | \`"a*a"\` | True | Sao khớp b |
-| \`"😊"\` | \`"?"\` | True | Emoji là một code point |
-| \`"😊"\` | \`"??"\` | False | Chỉ có một code point |
-| \`"a/b"\` | \`"a*b"\` | True | Sao được khớp dấu / trong hợp đồng này |
+| `""` | `""` | True | Both strings empty |
+| `""` | `"***"` | True | All asterisks match empty |
+| `""` | `"?*"` | False | `?` needs one character |
+| `"a"` | `"*"` | True | `*` matches one character |
+| `"abc"` | `"a?c"` | True | `?` matches `b` |
+| `"ac"` | `"a?c"` | False | Missing one character for `?` |
+| `"ac"` | `"a*c"` | True | `*` matches empty |
+| `"abbbc"` | `"a*c"` | True | `*` matches `bbb` |
+| `"abc"` | `"a*d"` | False | Trailing `d` mismatches |
+| `"abc"` | `"abc*"` | True | Trailing `*` matches empty |
+| `"abc"` | `"*bc"` | True | Leading `*` matches `a` |
+| `"xabc"` | `"abc"` | False | Matches only a suffix, not full string |
+| `"abcx"` | `"abc"` | False | Unconsumed trailing `x` |
+| `"aaa"` | `"a*a"` | True | `*` matches one `a` |
+| `"aba"` | `"a*a"` | True | `*` matches `b` |
+| `"😊"` | `"?"` | True | Emoji is one code point |
+| `"😊"` | `"??"` | False | Only one code point |
+| `"a/b"` | `"a*b"` | True | `*` can match `/` in this contract |
 
-Một bảng kiểm thử tốt nên bao gồm: mẫu rỗng, văn bản rỗng, nhiều sao liên tiếp, sao ở đầu/cuối/giữa, nhiều dấu hỏi, khóa chữ thường có phân biệt hoa/thường, Unicode, và các trường hợp **chỉ khớp một đoạn con**.
+A good test suite includes: empty pattern, empty text, multiple consecutive `*`s, `*` at start/end/middle, multiple `?`s, case-sensitivity checks, Unicode, and cases that **match only a substring**.
 
-### Một khác biệt Unicode cần biết
+### A Unicode distinction worth knowing
 
-Trong Java, \`String.length()\` đếm **đơn vị mã hóa UTF-16**, không phải số Unicode code point hay số “ký tự nhìn thấy được” (*grapheme cluster*). Emoji 😊 thường chiếm **hai** đơn vị \`char\` nhưng **một** code point. Do đó \`"?":\` theo code point có thể khớp 😊.
+In Java, `String.length()` counts **UTF-16 code units**, not Unicode code points or user-perceived "characters" (*grapheme clusters*). Emoji 😊 takes **two** `char` units yet **one** code point. Thus `?` by code point matches 😊.
 
-Mặt khác, một ký tự nhìn thấy được có thể gồm **nhiều code point**. Ví dụ chữ e + dấu sắc kết hợp (một chữ e và một dấu kết hợp riêng) có thể chiếm hai code point dù hiển thị như **é**. Nếu mẫu \`?\` có nghĩa “một grapheme cluster theo cảm nhận người dùng”, dùng \`codePoints()\` **chưa đủ**: phải phân đoạn grapheme theo quy tắc Unicode phù hợp và cân nhắc chuẩn hóa. Bài học **chủ động chọn code point**, không ngầm cam kết mọi khái niệm “ký tự” đều tương đương nhau.
+On the other hand, a visible character can span **multiple code points**. For example, `e` + combining acute accent takes two code points while rendering like **é**. If `?` is meant to mean "one user-perceived grapheme cluster", `codePoints()` is **not enough**: segment graphemes using Unicode segmentation rules and consider normalization. This lesson **explicitly chooses code points**, rather than pretending all notions of "character" are identical.
 
-## 11. Vì sao không thể chỉ dùng tìm kiếm tham lam đơn giản?
+## 11. Why Can't Simple Greedy Search Be Used?
 
-Một cách nghĩ tự nhiên khi gặp dấu sao là cho nó khớp **nhiều ký tự nhất** rồi so phần còn lại. Nhưng điều đó có thể thất bại dù tồn tại một cách khớp khác.
+A natural impulse upon seeing `*` is to let it match **as many characters as possible** and then match the remainder. That can fail even when a valid match exists.
 
-Ví dụ:
+Example:
 
 ~~~text
 text    = "abbbc"
 pattern = "a*c"
 ~~~
 
-Nếu \`*\` lập tức tiêu thụ toàn bộ đoạn \`bbbc\`, mẫu còn chữ c nhưng văn bản đã hết, dẫn đến thất bại giả. Cách khớp đúng là để sao tiêu thụ \`bbb\` và giữ chữ c cuối cho ký tự c của mẫu.
+If `*` immediately consumes all of `bbbc`, the pattern still has `c` left while the text is exhausted, causing a false failure. The right match lets `*` consume `bbb` and leaves the final `c` for the pattern's `c`.
 
-Có những thuật toán **tham lam kết hợp quay lui có kiểm soát** (*greedy with remembered star*) giải bài toán wildcard đơn giản này bằng ít bộ nhớ hơn, nhưng không thể khẳng định mọi biến thể đều chạy O(n+m) trong trường hợp xấu nhất. Phải phân tích hành vi quay lui trên đầu vào đối kháng.
+There are **greedy-with-backtracking** algorithms (*greedy with remembered star*) that solve this simple wildcard problem in less memory, yet you cannot assume every variant runs in `O(n+m)` worst-case time. Backtracking behavior on adversarial inputs must be analyzed carefully.
 
-DP ưu tiên **tính đúng dễ kiểm chứng**: mỗi cặp tiền tố được xét tối đa một lần, không cần đoán dấu sao phải tiêu thụ bao nhiêu ký tự. Khi chỉ cần yes/no, bản rolling dùng ít bộ nhớ trạng thái; khi cần truy vết cách khớp, bảng 2D có thể tiện hơn.
+DP prioritizes **easily verifiable correctness**: every prefix pair is evaluated at most once without guessing how many characters `*` should consume. When only yes/no is needed, rolling DP uses little state space; when tracing the match split is needed, the 2D table can be handier.
 
-### Top-down với memoization cũng hợp lệ
+### Top-down with memoization is also valid
 
-Có thể định nghĩa hàm \`match(i,j)\` trả lời **hai hậu tố** bắt đầu ở i và j có khớp hay không:
+You can define `match(i,j)` answering whether the **two suffixes** starting at `i` and `j` match:
 
-- Nếu j đã tới cuối mẫu, chỉ đúng khi i cũng tới cuối văn bản.
-- Nếu ký hiệu hiện tại là sao, thử **bỏ sao** hoặc **ăn một ký tự và giữ sao**.
-- Nếu là hỏi hoặc ký tự thường phù hợp, tiến đồng thời i+1, j+1.
+- If `j` reaches the end of the pattern, true only if `i` also reaches the end of the text.
+- If the current symbol is `*`, try **skipping `*`** or **consuming one character and keeping `*`**.
+- If `?` or a matching ordinary character, advance `i+1, j+1` together.
 
-Ghi nhớ kết quả cho mỗi cặp (i,j) giúp tránh tính lặp vô số nhánh giống nhau, tạo cận **O((n+1)(m+1))** trạng thái. Nhưng đệ quy có thể sâu và gây StackOverflowError trên văn bản dài; bottom-up hoặc rolling DP phù hợp hơn khi cần kiểm soát ngăn xếp. Với top-down, cần bảo đảm mỗi lời gọi chuyển sang cặp chỉ số có tiến triển, thay vì gọi lại chính trạng thái.
+Memoizing each `(i,j)` avoids re-solving identical branches, bounding states to **`O((n+1)(m+1))`**. Still, recursion can grow deep and cause `StackOverflowError` on long texts; bottom-up or rolling DP is better when stack depth matters. With top-down, ensure every call transitions to a strictly advancing index pair rather than calling the same state again.
 
-## 12. Mở rộng đặc tả: escape, tìm đoạn con và glob đường dẫn
+## 12. Specification Extensions: Escaping, Substring Search, and Path Globs
 
-Các yêu cầu dưới đây **khác** bài toán đã cài; nếu đề bài thực tế cần, phải bổ sung ngữ nghĩa và kiểm thử riêng.
+The requirements below **differ** from the problem implemented above; if an actual problem needs them, add dedicated semantics and tests.
 
-### 12.1. Muốn khớp dấu sao hoặc hỏi theo nghĩa chữ
+### 12.1. Matching literal `*` or `?`
 
-Ngôn ngữ mẫu hiện tại **không có escape**: dấu sao và hỏi luôn là toán tử. Muốn mẫu biểu thị **dấu sao literal**, có thể thiết kế cú pháp escape, ví dụ một dấu gạch chéo ngược đứng trước \`*\` khiến nó thành ký tự thường.
+The current pattern language **has no escaping**: `*` and `?` are always operators. To match a **literal asterisk**, you can design an escape syntax, e.g., a preceding backslash turns `*` into a literal character.
 
-Khi đó nên **phân tích mẫu thành token trước khi DP**, ví dụ:
+In that case, **tokenize the pattern before running DP**, such as:
 
 ~~~text
 LITERAL('*')
@@ -545,22 +545,22 @@ ANY_MANY
 LITERAL('a')
 ~~~
 
-Mỗi token mang **loại** riêng, không chỉ code point. Lúc này một token LITERAL('*') phải được xử lý như ký tự thường dù hình dạng ký hiệu giống dấu sao. Cần quy định escape dấu gạch chéo ngược, escape ở cuối mẫu, và các chuỗi escape không hợp lệ. Không được đơn giản xóa dấu \`\\\` rồi tiếp tục coi dấu \`*\` sau nó là wildcard.
+Each token carries its own **type**, not just a code point. A `LITERAL('*')` token must then be treated like an ordinary character despite sharing the asterisk glyph. Specify escaping of backslashes, trailing backslashes at the end of a pattern, and invalid escape sequences. Never simply strip `\` and then treat the following `*` as a wildcard.
 
-### 12.2. Muốn tìm mẫu ở bất kỳ đoạn con nào
+### 12.2. Searching for a pattern as any substring
 
-Khớp **toàn bộ** văn bản với pattern khác với câu hỏi “có tồn tại một đoạn con khớp pattern không?”.
+Matching the **entire** text against a pattern differs from "does there exist a substring matching the pattern?".
 
-Ví dụ văn bản \`"xabcx"\` và mẫu \`"abc"\`:
+For example, text `"xabcx"` and pattern `"abc"`:
 
-- **Full match:** false.
-- **Substring search:** true, vì đoạn con từ chỉ số 1 đến 3 theo vị trí code point khớp.
+- **Full match:** `false`.
+- **Substring search:** `true`, since the substring from code point index 1 to 3 matches.
 
-Có thể thiết kế DP cho tìm đoạn con, dùng thuật toán tìm kiếm phù hợp hoặc bao pattern bằng dấu sao **nếu hợp đồng cho phép sao khớp mọi ký tự**. Nhưng thao tác biến đổi đó không phải quy tắc tự động khi mẫu dùng regex hoặc glob đường dẫn.
+You can design DP for substring search, use an appropriate search algorithm, or wrap the pattern with asterisks **if the contract lets `*` match every character**. That wrapping trick is not automatic when using regex or path globs.
 
-### 12.3. Muốn khớp đường dẫn có dấu phân cách
+### 12.3. Matching paths with separators
 
-Một số glob đường dẫn dùng \`*\` để khớp ký tự **trong cùng một thành phần đường dẫn** còn \`**\` có thể khớp qua nhiều thành phần. Trong bài học này cả \`*\` và \`**\` đều khớp một dãy code point bất kỳ, kể cả \`/\`. Vì thế:
+Some path globs use `*` to match characters **within a single path segment** while `**` matches across segments. In this lesson both `*` and `**` match any code point sequence, including `/`. Hence:
 
 ~~~text
 text = "a/b"
@@ -568,82 +568,82 @@ pattern = "a*b"
 result = true
 ~~~
 
-Nếu dùng trong hệ thống file, cần định nghĩa rõ dấu phân cách, cách xử lý đường dẫn tuyệt đối/tương đối, chữ hoa/thường, escape và cấu trúc thư mục; không nên tái sử dụng nguyên xi hàm ở trên mà không thay hợp đồng.
+If used in a filesystem, define separators, absolute/relative paths, case sensitivity, escaping, and directory structure explicitly; do not reuse the function above unchanged without updating the contract.
 
-### 12.4. Muốn chuẩn hóa Unicode hoặc bỏ phân biệt hoa/thường
+### 12.4. Unicode normalization or case-insensitive matching
 
-Hai chuỗi có thể trông giống nhau nhưng khác biểu diễn Unicode (ví dụ một code point dựng sẵn so với chữ cái cộng dấu kết hợp). Nếu ứng dụng cần coi chúng tương đương, hãy công bố quy tắc chuẩn hóa, áp dụng nhất quán cho **văn bản và phần literal của mẫu** mà không làm thay đổi ý nghĩa wildcard; lưu ý việc case folding/normalization trong Unicode có thể làm thay đổi số lượng code point. Không nên áp dụng một phép chuyển chuỗi rồi khẳng định nó giữ nguyên mọi quy tắc về \`?\` nếu chưa xét ảnh hưởng tới đơn vị khớp.
+Two strings can look alike yet have different Unicode representations (e.g., precomposed code point vs. letter plus combining mark). If the application considers them equivalent, state the normalization rule and apply it consistently to **both text and literal parts of the pattern** without altering wildcard meanings; note that Unicode case folding/normalization can change code point counts. Do not apply a string transform and assume all `?` rules stay unchanged without checking its effect on the matching unit.
 
-## 13. Chi phí thực tế và các lựa chọn triển khai
+## 13. Practical Cost and Implementation Choices
 
-| Cách giải | Thời gian | Bộ nhớ trạng thái DP | Ưu điểm / giới hạn |
+| Solution | Time | DP state memory | Pros / limits |
 |---|---|---|---|
-| DP hai chiều | O((n+1)(m+1)) | **O((n+1)(m+1))** | Rõ ràng, dễ truy vết và chứng minh |
-| DP một chiều | O((n+1)(m+1)) | **O(m+1)** | Hợp với trả true/false; cần nắm rõ giá trị hàng cũ/mới |
-| Top-down + memo | O((n+1)(m+1)) trạng thái | O(nm) cache + stack | Chỉ duyệt trạng thái cần tới, nhưng có nguy cơ stack sâu |
-| Greedy có nhớ dấu sao | Phụ thuộc cài đặt; cần phân tích riêng | Có thể O(1) biến trạng thái | Hữu ích khi cần rất ít bộ nhớ, nhưng dễ sai khi quay lui |
+| 2D DP | O((n+1)(m+1)) | **O((n+1)(m+1))** | Clear, easy to trace and prove |
+| 1D DP | O((n+1)(m+1)) | **O(m+1)** | Good for true/false; requires careful old/new row tracking |
+| Top-down + memo | O((n+1)(m+1)) states | O(nm) cache + stack | Visits only needed states, but risks deep stack |
+| Greedy with remembered star | Implementation-dependent; analyze separately | Can use O(1) state vars | Useful under tiny memory, yet easy to get wrong on backtracking |
 
-Các dòng DP trên còn có chi phí lưu \`int[]\` code point **O(n+m)** trong ví dụ Java; cột bộ nhớ trạng thái DP **chưa bao gồm** mảng chuyển Unicode. Nếu cần tiết kiệm hơn, có thể thay đổi cách lặp qua văn bản/mẫu mà vẫn đảm bảo truy cập code point đúng cách, nhưng phải giữ bất biến chỉ số và chú ý UTF-16.
+The DP approaches above also allocate `int[]` code point arrays taking **`O(n+m)`** in the Java example; the DP state memory column **excludes** Unicode conversion arrays. To save more memory, you can iterate directly over text/pattern while carefully preserving code point access, index invariants, and UTF-16 handling.
 
-Có thể tối ưu thêm bằng cách **gộp sao liên tiếp** trước khi tính, hoặc sớm từ chối nếu mẫu chứa nhiều token không-sao hơn số code point văn bản: mỗi token không-sao tiêu thụ đúng một code point, nên nếu số đó lớn hơn n thì chắc chắn không khớp. Đây là các tối ưu **không thay đổi ngữ nghĩa** trong hợp đồng đã chọn, nhưng không cần thiết để thuật toán cơ bản đúng.
+You can optimize further by **collapsing consecutive `*`s** beforehand, or rejecting early when the pattern has more non-`*` tokens than text code points: each non-`*` token consumes one code point, so if that count exceeds `n`, a match is impossible. These optimizations **preserve semantics** under the chosen contract, though they are not required for basic correctness.
 
-Không nên đánh giá “DP chậm” chỉ dựa trên độ dài String Java: số **code point** có thể khác String.length(), và số trạng thái phụ thuộc n,m sau khi thống nhất đơn vị. Với dữ liệu quá lớn, cần ước lượng \((n+1)(m+1)\) trước khi cấp phát bảng 2D.
+Do not judge "DP is slow" solely from Java `String` length: **code point** count can differ from `String.length()`, and state count depends on `n,m` under the chosen unit. For very large inputs, estimate `(n+1)(m+1)` before allocating a 2D table.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-1. **Không định nghĩa \`?\` và \`*\`** mà mặc nhiên hiểu theo regex, glob hoặc shell khác nhau.
-2. **Dùng \`String.matches(pattern)\` của Java** cho wildcard đơn giản và mong \`*\` tự khớp mọi chuỗi: \`String.matches\` dùng regex.
-3. **Quên yêu cầu khớp toàn bộ:** trả true khi chỉ một đoạn con khớp.
-4. **Cho \`?\` khớp rỗng:** làm sai các mẫu như \`?*\` trên văn bản rỗng.
-5. **Cho \`*\` bắt buộc khớp ít nhất một ký tự:** làm \`ac\` không khớp \`a*c\`.
-6. **Viết sai chuyển sao thành chéo trên-trái:** dấu sao sẽ hành xử gần như dấu hỏi, không thể khớp nhiều ký tự.
-7. **Chỉ thử nhánh sao ăn một ký tự** mà quên nhánh sao ăn 0 ký tự.
-8. **Dùng AND thay OR cho hai nhánh sao:** đòi cả hai cách phân chia cùng đúng, trong khi chỉ cần một cách.
-9. **Khởi tạo sai hàng dp[0][j]:** chỉ tiền tố pattern toàn dấu sao mới khớp text rỗng.
-10. **Khởi tạo dp[i][0] thành true khi i>0:** làm mẫu rỗng khớp chuỗi khác rỗng.
-11. **Nhầm chỉ số tiền tố với chỉ số ký tự:** dp[i][j] dùng T[i-1],P[j-1] ở công thức không rỗng.
-12. **Duyệt rolling DP theo cột giảm:** nhánh sao cần giá trị **bên trái ở hàng hiện tại**, không phải hàng trước.
-13. **Ghi đè dp[j] trước khi lưu giá trị chéo:** mất dp[i-1][j] cần cho cột tiếp theo.
-14. **Coi Java \`char\` luôn là một Unicode code point:** emoji bổ sung có thể gồm cặp surrogate UTF-16.
-15. **Nhầm code point với grapheme nhìn thấy:** một chữ có dấu kết hợp có thể gồm nhiều code point.
-16. **Mặc nhiên hỗ trợ escape hoặc phân cách thư mục:** nếu chưa định nghĩa trong ngôn ngữ mẫu, chương trình không có các quy tắc đó.
-17. **Không kiểm thử trường hợp chỉ khớp đoạn con:** ví dụ \`"xabc"\` với \`"abc"\` phải false trong full matching.
-18. **Khẳng định thời gian O(n+m) cho DP hai tiền tố:** số cặp trạng thái lên đến \((n+1)(m+1)\).
-19. **Không kiểm tra null đầu vào:** có thể gây lỗi khó hiểu hoặc ngầm thay đổi hợp đồng.
-20. **Gộp quá nhiều tính năng ngoài đặc tả** (nhóm regex, escape, dấu ngoặc, tính hoa/thường) khiến công thức chuyển không còn tương ứng với ngữ nghĩa được chứng minh.
+1. **Not defining `?` and `*`** and implicitly assuming different regex, glob, or shell conventions.
+2. **Using Java's `String.matches(pattern)`** for simple wildcards expecting `*` to match anything: `String.matches` expects regex.
+3. **Forgetting full-string matching:** returning `true` when only a substring matches.
+4. **Letting `?` match empty:** breaks patterns like `?*` on empty text.
+5. **Forcing `*` to match at least one character:** makes `ac` fail against `a*c`.
+6. **Writing `*` transition as diagonal only:** makes `*` behave like `?`, unable to match multiple characters.
+7. **Trying only the `*`-consumes-one branch** while forgetting the `*`-consumes-zero branch.
+8. **Using AND instead of OR for the two `*` branches:** demands both splits succeed simultaneously when only one is needed.
+9. **Wrong initialization of `dp[0][j]`:** only pattern prefixes consisting solely of `*` match empty text.
+10. **Initializing `dp[i][0]` to `true` for `i>0`:** lets an empty pattern match non-empty text.
+11. **Confusing prefix indices with character indices:** `dp[i][j]` reads `T[i-1]`, `P[j-1]` in non-empty transitions.
+12. **Iterating rolling DP columns descending:** `*` needs the **left value on the current row**, not the previous row.
+13. **Overwriting `dp[j]` before saving diagonal:** loses `dp[i-1][j]` needed for the next column.
+14. **Assuming Java `char` is always one Unicode code point:** supplementary emojis can be UTF-16 surrogate pairs.
+15. **Confusing code points with visible graphemes:** a base letter with combining mark can span multiple code points.
+16. **Assuming escaping or path separators work automatically:** unless defined in the pattern language, those rules do not exist.
+17. **Not testing substring-only matches:** e.g. `"xabc"` against `"abc"` must be `false` in full matching.
+18. **Claiming `O(n+m)` time for two-prefix DP:** state pairs scale up to `(n+1)(m+1)`.
+19. **Not checking null inputs:** causes confusing errors or silently violates contract.
+20. **Mixing un-specified features** (regex groups, escapes, brackets, case folding) so the transitions no longer match the proven semantics.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Bài 1 — Sao khớp rỗng.** Văn bản \`"ac"\` có khớp mẫu \`"a*c"\` không? Trong bảng DP, chọn nhánh nào cho dấu sao?
+**Exercise 1 — Asterisk matching empty.** Does text `"ac"` match pattern `"a*c"`? In the DP table, which branch is taken for `*`?
 
-*Đáp án:* **Có.** Dấu sao tiêu thụ **0** code point, nên dùng nhánh bỏ sao \`dp[i][j-1]\` tại thời điểm thích hợp.
+*Answer:* **Yes.** The asterisk consumes **0** code points, using the drop-asterisk branch `dp[i][j-1]` at the appropriate step.
 
-**Bài 2 — Dấu hỏi bắt buộc một ký tự.** Mẫu \`"*?*"\` có khớp chuỗi rỗng không? Có khớp \`"x"\` không?
+**Exercise 2 — Question mark requires one character.** Does `"*?*"` match the empty string? Does it match `"x"`?
 
-*Đáp án:* **Không** khớp rỗng, vì dấu hỏi cần đúng một code point. **Có** khớp \`"x"\`, vì hai dấu sao khớp rỗng và dấu hỏi khớp x.
+*Answer:* **Does not** match empty, because `?` requires one code point. **Does** match `"x"`, because both asterisks match empty and `?` matches `x`.
 
-**Bài 3 — Công thức dấu sao.** Giải thích hai trạng thái cần dùng khi token cuối của mẫu là \`*\`.
+**Exercise 3 — Asterisk formula.** Explain the two states used when the last pattern token is `*`.
 
-*Đáp án:* **dp[i][j-1]** là trường hợp sao ăn 0 ký tự; **dp[i-1][j]** là trường hợp sao ăn thêm ít nhất một ký tự cuối của văn bản và vẫn còn có thể ăn tiếp. Hai nhánh kết hợp bằng **OR**.
+*Answer:* **`dp[i][j-1]`** is the case where `*` consumes 0 characters; **`dp[i-1][j]`** is the case where `*` consumes at least the last text character and stays available to consume more. Both branches combine with **OR**.
 
-**Bài 4 — Duyệt bảng.** Vì sao duyệt i tăng, j tăng là một thứ tự hợp lệ để tính bảng DP?
+**Exercise 4 — Table traversal.** Why is iterating `i` ascending, `j` ascending a valid order for computing the DP table?
 
-*Đáp án:* Mỗi ô chỉ phụ thuộc **trên**, **trái** hoặc **chéo trên-trái**, đều đã hoàn tất trước khi tới ô hiện tại theo thứ tự đó.
+*Answer:* Each cell depends only on **above**, **left**, or **top-left diagonal**, all of which are completed before reaching the current cell in that order.
 
-**Bài 5 — Nén hàng.** Trong rolling DP, ngay trước khi cập nhật row[j] ở hàng i, ba giá trị tương ứng ô trên, trái, chéo là gì?
+**Exercise 5 — Row compression.** In rolling DP, right before updating `row[j]` on row `i`, what are the three values corresponding to above, left, and diagonal?
 
-*Đáp án:* Ô **trên** là row[j] cũ; ô **trái** là row[j-1] vừa cập nhật; ô **chéo** là biến previousDiagonal giữ giá trị hàng trước ở cột j-1. Sau cập nhật phải đưa row[j] cũ vào previousDiagonal cho bước kế tiếp.
+*Answer:* **Above** is old `row[j]`; **left** is newly updated `row[j-1]`; **diagonal** is `previousDiagonal` holding the previous row's value at column `j-1`. After updating, store old `row[j]` into `previousDiagonal` for the next step.
 
-**Bài 6 — Regex và wildcard.** \`"abc"\` có khớp wildcard \`".*"\` trong hợp đồng bài này không? Vì sao khác regex?
+**Exercise 6 — Regex vs. wildcard.** Does `"abc"` match wildcard `".*"` under this lesson's contract? Why does it differ from regex?
 
-*Đáp án:* **Không.** Dấu chấm wildcard ở đây là ký tự literal, nên chuỗi phải bắt đầu bằng dấu chấm mới có thể khớp mẫu đó. Trong regex, \`.\` mang ý nghĩa đặc biệt khác.
+*Answer:* **No.** The wildcard dot here is a literal character, so a text must begin with a dot to match that pattern. In regex, `.` has a different special meaning.
 
-**Bài 7 — Unicode.** Vì sao \`"😊"\` khớp \`"?"\` với mã Java trong bài, trong khi \`String.length()\` của emoji có thể bằng 2?
+**Exercise 7 — Unicode.** Why does `"😊"` match `"?"` with the Java code in this lesson, even though the emoji's `String.length()` is 2?
 
-*Đáp án:* Mã chuyển String thành **Unicode code point** trước khi DP; 😊 là một code point nhưng được Java biểu diễn bằng hai đơn vị UTF-16 \`char\`. Dấu hỏi trong hợp đồng đòi một **code point**, không phải một đơn vị \`char\`.
+*Answer:* The code converts `String` to **Unicode code points** before DP; `😊` is one code point though represented in Java by two UTF-16 `char` units. `?` under this contract asks for one **code point**, not one `char` unit.
 
-**Bài 8 — Thiết kế escape.** Nếu cần mẫu khớp dấu sao literal, có thể giữ nguyên cách nhận dạng \`*\` trong DP không?
+**Exercise 8 — Designing escaping.** If patterns must match literal asterisks, can you keep recognizing `*` as-is inside DP?
 
-*Đáp án:* **Không.** Phải bổ sung cú pháp escape hoặc token hóa mẫu để phân biệt **LITERAL('*')** với toán tử **ANY_MANY**. Sau đó mỗi token được xử lý theo đúng ngữ nghĩa của nó.
+*Answer:* **No.** You must add escape syntax or tokenize the pattern to distinguish **`LITERAL('*')`** from operator **`ANY_MANY`**. Each token is then handled according to its own semantics.
 
-**Ghi nhớ:** Bắt đầu bằng **đặc tả ngôn ngữ mẫu**, không bắt đầu bằng vòng lặp. Với full-match wildcard \`?\` = đúng một code point, \`*\` = không hoặc nhiều code point, đặt **dp[i][j] = hai tiền tố dài i và j khớp nhau**. Ký tự thường và hỏi phụ thuộc ô chéo; sao phụ thuộc **ô trái OR ô trên**. Tính bảng theo **hàng tăng, cột tăng** để tôn trọng phụ thuộc; có thể nén xuống một hàng nếu giữ đúng giá trị trên/trái/chéo. Tính đúng đến từ việc **ngữ nghĩa mẫu và công thức chuyển trạng thái nhất quán với nhau**.
+**Key Takeaway:** Start with the **pattern language specification**, not with loops. For full-match wildcard `?` = one code point, `*` = zero or more code points, define **`dp[i][j]` = prefixes of length `i` and `j` match**. Ordinary characters and `?` depend on the diagonal cell; `*` depends on **left OR above**. Compute the table **row ascending, column ascending** to respect dependencies; you can compress to one row if tracking above/left/diagonal properly. Correctness comes from **keeping pattern semantics and state transitions consistent**.

@@ -1,23 +1,23 @@
-# Truyền phụ thuộc qua tham số của phương thức
+# Method Parameter Injection
 
-**Truyền phụ thuộc qua tham số của phương thức** (*method parameter injection*, thường được gọi là *method injection* theo nghĩa rộng) là cách để một đối tượng nhận cộng tác viên cần thiết **ngay tại thời điểm thực hiện một thao tác**, qua tham số của phương thức. Đối tượng sử dụng cộng tác viên đó mà không tự khởi tạo hoặc tự tra cứu nó.
+**Method parameter injection** (often referred to broadly as *method injection*) is a way for an object to receive the collaborator it needs **at the exact moment an operation is executed**, via a method parameter. The object uses that collaborator without instantiating or looking it up itself.
 
-Đây là một kỹ thuật **Dependency Injection (DI)** áp dụng trực tiếp bằng Java thuần. Trong bối cảnh **Inversion of Control (IoC)**, quyền chọn và cung cấp cộng tác viên được trao cho mã gọi phương thức. Kỹ thuật này đặc biệt phù hợp khi một phụ thuộc **khác nhau giữa các lần gọi** hoặc chỉ cần thiết trong **một thao tác cụ thể**.
+This is a **Dependency Injection (DI)** technique applied directly in plain Java. In the context of **Inversion of Control (IoC)**, the authority to choose and supply the collaborator is handed to the calling code. This technique is especially suitable when a dependency **varies across calls** or is only needed within **one specific operation**.
 
-Bài học nằm trong phần **Các cách truyền phụ thuộc** của module **Dependency Injection**. Mục tiêu là hiểu khi nào nên truyền dependency theo từng lời gọi, khi nào nên ưu tiên constructor injection, hệ quả đối với composition root, scope, vòng đời và cách viết kiểm thử không cần DI container.
+This lesson belongs to the **Injection Methods** section of the **Dependency Injection** module. The goal is to understand when to pass dependencies per call, when to prefer constructor injection, the implications for the composition root, scope, and lifecycle, and how to write tests without a DI container.
 
-## 1. Vấn đề: cùng một dịch vụ, mỗi lần xử lý cần một cộng tác viên khác
+## 1. The problem: the same service needs a different collaborator on each call
 
-Giả sử ứng dụng tạo báo cáo từ dữ liệu đã lưu. Một `ReportService` cần:
+Suppose an application generates reports from stored data. A `ReportService` needs:
 
-- `ReportRepository` để tải nội dung báo cáo. Đây là phụ thuộc tương đối ổn định của service.
-- `ReportFormatter` để chuyển báo cáo sang HTML, văn bản thuần hoặc định dạng khác. Người gọi có thể chọn **một formatter khác cho mỗi lần xuất**.
+- `ReportRepository` to load report content. This is a relatively stable dependency of the service.
+- `ReportFormatter` to convert the report into HTML, plain text, or another format. The caller may choose **a different formatter for each export**.
 
-Nếu `ReportService` tự khởi tạo formatter, nó phải biết từng implementation và cách lựa chọn chúng:
+If `ReportService` instantiates the formatter itself, it must know every implementation and how to choose among them:
 
 ```java
-// Minh họa thiết kế gắn chặt: HtmlReportFormatter và
-// TextReportFormatter là các lớp giả định đã được định nghĩa.
+// Illustrating tight coupling: HtmlReportFormatter and
+// TextReportFormatter are assumed to be defined classes.
 final class ReportService {
     private final ReportRepository repository;
 
@@ -35,9 +35,9 @@ final class ReportService {
 }
 ```
 
-Lớp nghiệp vụ hiện quyết định **cách tạo** formatter, phải sửa khi có một implementation mới và khó buộc formatter phát sinh tình huống lỗi đặc biệt trong unit test. Thay `boolean` bằng `enum` có thể làm giao diện rõ hơn, nhưng nếu logic vẫn tạo tất cả formatter bên trong thì quyền lắp ghép vẫn nằm ở đó.
+The business class currently decides **how to create** the formatter, has to be modified whenever a new implementation is introduced, and makes it hard to force the formatter to trigger special error cases in unit tests. Replacing `boolean` with an `enum` may make the interface clearer, but if the logic still creates all formatters internally, wiring control stays inside it.
 
-Một cách khác là **truyền formatter vào phương thức**:
+An alternative is to **pass the formatter into the method**:
 
 ```java
 final class ReportService {
@@ -54,26 +54,26 @@ final class ReportService {
 }
 ```
 
-Lúc này `ReportService` biết **phải định dạng báo cáo** nhưng không quyết định dùng implementation nào. Mã gọi `render` chọn formatter cho thao tác đang thực hiện:
+Now `ReportService` knows **it must format the report**, but does not decide which implementation to use. The code calling `render` selects the formatter for the current operation:
 
 ```java
 String html = service.render("Q1", htmlFormatter);
 String text = service.render("Q1", textFormatter);
 ```
 
-Điểm cốt lõi là **dependency được cung cấp từ bên ngoài đúng lúc gọi phương thức**, không cần được giữ thành trường của service.
+The key point is that **the dependency is supplied from outside right when the method is called**, without needing to be stored as a field of the service.
 
-## 2. Cơ chế hoạt động và ranh giới trách nhiệm
+## 2. Mechanism and responsibility boundaries
 
-Một lời gọi có method injection gồm ba vai trò:
+A call using method injection involves three roles:
 
-1. **Bên sử dụng:** phương thức có một tham số kiểu hợp đồng cộng tác viên, chẳng hạn `ReportFormatter`.
-2. **Bên lắp ghép hoặc gọi:** chọn instance cụ thể đáp ứng hợp đồng và truyền instance đó vào.
-3. **Cộng tác viên:** thực hiện thao tác mà bên sử dụng yêu cầu, chẳng hạn `format(report)`.
+1. **Consumer:** the method has a parameter typed as the collaborator contract, such as `ReportFormatter`.
+2. **Assembler or caller:** selects a concrete instance satisfying the contract and passes that instance in.
+3. **Collaborator:** performs the operation requested by the consumer, such as `format(report)`.
 
 ```mermaid
 sequenceDiagram
-    participant Caller as Mã gọi / composition root
+    participant Caller as Caller / composition root
     participant Service as ReportService
     participant Repo as ReportRepository
     participant Formatter as ReportFormatter
@@ -85,25 +85,25 @@ sequenceDiagram
     Service-->>Caller: HTML
 ```
 
-Lưu ý rằng method injection **không làm đảo ngược toàn bộ hướng gọi phương thức**: `ReportService` vẫn chủ động gọi `repository.findById(...)` rồi `formatter.format(...)`. Quyền được chuyển ra ngoài là **quyền chọn formatter cụ thể cho lời gọi hiện tại**. Đây là ứng dụng của IoC về việc cung cấp phụ thuộc.
+Note that method injection **does not reverse the entire direction of method calls**: `ReportService` still actively calls `repository.findById(...)` and then `formatter.format(...)`. The authority moved outward is **the choice of the concrete formatter for the current call**. This is an application of IoC regarding dependency provision.
 
-Một tham số chỉ được xem là *dependency* khi nó đóng vai trò **cộng tác viên cung cấp hành vi hoặc dịch vụ** mà phương thức cần, không đơn thuần là dữ liệu đang được xử lý. Trong ví dụ:
+A parameter is only considered a *dependency* when it acts as a **collaborator providing behavior or a service** needed by the method, not merely data being processed. In the example:
 
-| Tham số | Vai trò |
+| Parameter | Role |
 | --- | --- |
-| `reportId` | Dữ liệu đầu vào: xác định báo cáo cần tạo |
-| `formatter` | Dependency: cộng tác viên cung cấp hành vi định dạng |
+| `reportId` | Input data: identifies which report to generate |
+| `formatter` | Dependency: collaborator providing formatting behavior |
 
-Không phải mọi phương thức nhận tham số đều là ví dụ về DI. Chuyển một `String`, một `Order` hoặc một DTO thông thường vào phương thức thường chỉ là **truyền dữ liệu**. Ngược lại, truyền một `Comparator`, `Clock`, `Validator`, `Formatter` hoặc `OutputSink` để chúng thực hiện hành vi có thể là cung cấp dependency, tùy trách nhiệm thực sự trong thiết kế.
+Not every method accepting parameters is an example of DI. Passing a `String`, an `Order`, or a regular DTO into a method is normally just **passing data**. By contrast, passing a `Comparator`, `Clock`, `Validator`, `Formatter`, or `OutputSink` so they perform behavior can be dependency provision, depending on the actual responsibilities in the design.
 
-## 3. Ví dụ Java 17 chạy độc lập: thay formatter theo mỗi lần gọi
+## 3. Standalone Java 17 example: swapping the formatter per call
 
-Đoạn mã dưới đây dùng Java thuần, không cần framework, thư viện mock hay máy chủ bên ngoài. Chương trình có hai loại injection:
+The code below uses plain Java, without any framework, mocking library, or external server. The program uses two types of injection:
 
-- `ReportRepository` được cung cấp **một lần qua constructor**, vì service dùng nó cho mọi lần tạo báo cáo.
-- `ReportFormatter` được cung cấp **mỗi lần gọi `render`**, vì người gọi chọn định dạng cho từng yêu cầu.
+- `ReportRepository` is provided **once via the constructor**, because the service uses it for every report generation.
+- `ReportFormatter` is provided **on each call to `render`**, because the caller chooses the format per request.
 
-Lưu toàn bộ ví dụ vào một tệp `Main.java`:
+Save the entire example in a single file `Main.java`:
 
 ```java
 import java.util.ArrayList;
@@ -140,7 +140,7 @@ final class ReportService {
 
 public class Main {
     public static void main(String[] args) {
-        // Bên lắp ghép chọn các dependency của bài thử.
+        // The assembler chooses the test dependencies.
         List<String> calls = new ArrayList<>();
         ReportRepository repository = id -> {
             calls.add("load:" + id);
@@ -159,22 +159,22 @@ public class Main {
 
         ReportService service = new ReportService(repository);
 
-        // Cùng service và repository, hai lần gọi chọn hai formatter.
+        // Same service and repository; two calls pick two formatters.
         String html = service.render("R-01", htmlFormatter);
         String text = service.render("R-01", textFormatter);
 
-        check(html.equals("<h1>Doanh thu</h1>"), "Sai kết quả HTML");
-        check(text.equals("Doanh thu"), "Sai kết quả văn bản");
+        check(html.equals("<h1>Doanh thu</h1>"), "Incorrect HTML result");
+        check(text.equals("Doanh thu"), "Incorrect text result");
         check(calls.equals(List.of(
                 "load:R-01", "format:html",
                 "load:R-01", "format:text")),
-                "Sai thứ tự gọi cộng tác viên");
+                "Incorrect collaborator call order");
 
-        // Tình huống lỗi: nếu tải báo cáo thất bại,
-        // formatter không được gọi.
+        // Error scenario: if loading the report fails,
+        // the formatter must not be called.
         List<String> formatCallsOnFailure = new ArrayList<>();
         ReportRepository failingRepository = id -> {
-            throw new IllegalStateException("Không đọc được báo cáo");
+            throw new IllegalStateException("Cannot read report");
         };
         ReportFormatter recordingFormatter = report -> {
             formatCallsOnFailure.add(report.id());
@@ -189,9 +189,9 @@ public class Main {
             failed = true;
         }
 
-        check(failed, "Phải nhận lỗi từ repository");
+        check(failed, "Must receive error from repository");
         check(formatCallsOnFailure.isEmpty(),
-                "Không được định dạng khi tải báo cáo thất bại");
+                "Must not format when loading the report fails");
 
         System.out.println("PASS");
     }
@@ -204,39 +204,39 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-Điều cần quan sát: `ReportService` **không giữ `ReportFormatter` trong trường**, không tự `new` formatter và không thay đổi trạng thái của service giữa hai lần gọi. Chính người gọi chọn cách xử lý theo từng thao tác. Các đối tượng thử nghiệm cũng cho phép quan sát **thứ tự gọi** và mô phỏng một lỗi mà không cần cơ sở dữ liệu thật.
+What to observe: `ReportService` **does not store `ReportFormatter` in a field**, does not `new` the formatter itself, and does not mutate the service's state between calls. It is the caller that chooses how to process each operation. Test objects also let us observe **call order** and simulate a failure without needing a real database.
 
-Ví dụ cố ý giữ đơn giản: `ReportRepository` luôn trả về báo cáo khi thành công. Ứng dụng thực tế cần xác định rõ cách xử lý báo cáo không tồn tại (chẳng hạn `Optional` hoặc ngoại lệ được quy ước), đồng thời viết integration test cho adapter truy cập dữ liệu thật.
+The example is kept intentionally simple: `ReportRepository` always returns a report when successful. Real applications need to clearly define how missing reports are handled (such as `Optional` or an agreed-upon exception), as well as write integration tests for real data-access adapters.
 
-## 4. So sánh method, constructor và setter injection
+## 4. Comparing method, constructor, and setter injection
 
-Ba kỹ thuật đều có thể nhận dependency từ ngoài, nhưng thời điểm và nơi lưu dependency khác nhau.
+All three techniques can receive dependencies from outside, but the timing and storage location of the dependency differ.
 
-| Tiêu chí | Constructor injection | Method parameter injection | Setter injection |
+| Criterion | Constructor injection | Method parameter injection | Setter injection |
 | --- | --- | --- | --- |
-| **Thời điểm nhận** | Khi tạo đối tượng | Mỗi lần gọi thao tác cần dependency | Khi mã bên ngoài gọi setter |
-| **Vị trí lưu thông thường** | Trường của đối tượng (`final` nếu phù hợp) | Biến tham số, thường chỉ dùng trong lời gọi | Trường của đối tượng có thể thay đổi |
-| **Tính bắt buộc** | Có thể buộc cung cấp ngay khi tạo đối tượng | Bắt buộc đối với từng lời gọi có tham số đó | Có thể tạo trạng thái chưa được cấu hình nếu không kiểm soát |
-| **Phù hợp với** | Phụ thuộc ổn định, dùng ở nhiều phương thức | Phụ thuộc theo từng yêu cầu hoặc chỉ một thao tác | Cấu hình lại hoặc cung cấp phụ thuộc tùy chọn có kiểm soát |
-| **Điểm cần chú ý** | Constructor quá dài có thể báo hiệu trách nhiệm quá lớn | API lặp tham số nếu dependency thật ra ổn định | Thay đổi trạng thái có thể ảnh hưởng lời gọi đồng thời |
+| **Time of provision** | At object creation | Each time an operation needing the dependency is called | When external code calls the setter |
+| **Typical storage location** | Object field (`final` if appropriate) | Parameter variable, usually used only during the call | Mutable object field |
+| **Mandatory nature** | Can enforce provision right when creating the object | Required for each call having that parameter | Can create an unconfigured state if uncontrolled |
+| **Best suited for** | Stable dependencies used across multiple methods | Per-request or single-operation dependencies | Reconfiguration or controlled provision of optional dependencies |
+| **Watch out for** | Overly long constructors may signal too many responsibilities | Repeated API parameters if the dependency is actually stable | State mutation can affect concurrent calls |
 
-Ví dụ ba cách thể hiện cùng một vai trò `ReportFormatter`:
+Example showing three ways to express the same `ReportFormatter` role:
 
 ```java
-// Constructor injection: một formatter gắn với instance.
+// Constructor injection: one formatter tied to the instance.
 final class ConstructorReportService {
     private final ReportFormatter formatter;
 
@@ -249,14 +249,14 @@ final class ConstructorReportService {
     }
 }
 
-// Method parameter injection: mỗi lần gọi chọn một formatter.
+// Method parameter injection: each call chooses a formatter.
 final class MethodReportService {
     String render(Report report, ReportFormatter formatter) {
         return Objects.requireNonNull(formatter).format(report);
     }
 }
 
-// Setter injection: thay formatter được giữ trong trạng thái object.
+// Setter injection: swaps the formatter held in object state.
 final class SetterReportService {
     private ReportFormatter formatter;
 
@@ -266,80 +266,80 @@ final class SetterReportService {
 
     String render(Report report) {
         if (formatter == null) {
-            throw new IllegalStateException("Chưa cấu hình formatter");
+            throw new IllegalStateException("Formatter is not configured");
         }
         return formatter.format(report);
     }
 }
 ```
 
-Các kiểu `Report` và `ReportFormatter` được hiểu như trong ví dụ trước; đoạn trên nhằm **so sánh cấu trúc**, không phải một tệp hoàn chỉnh độc lập.
+The `Report` and `ReportFormatter` types are understood as in the previous example; the snippet above is for **structural comparison**, not an independent complete file.
 
-Điểm khác biệt đáng chú ý là **method injection không cần cập nhật trạng thái giữ trong service**. Nếu nhiều request cùng sử dụng một `ReportService`, mỗi lời gọi có tham số formatter riêng của nó; nguy cơ request này vô tình thay formatter của request kia thấp hơn cách dùng setter để thay đổi một trường dùng chung. Tuy nhiên, thread safety vẫn phụ thuộc vào trạng thái của repository, formatter và các cộng tác viên khác: chỉ truyền qua tham số không tự bảo đảm mọi đối tượng an toàn khi dùng đồng thời.
+A notable difference is that **method injection does not need to update state stored inside the service**. If multiple requests use a single `ReportService` concurrently, each call has its own formatter parameter; the risk of one request accidentally replacing another request's formatter is lower than using a setter to mutate a shared field. Still, thread safety depends on the state of the repository, formatter, and other collaborators: passing via parameter alone does not guarantee every object is safe under concurrent use.
 
-## 5. Chọn method injection khi nào?
+## 5. When should you choose method injection?
 
-Method parameter injection hữu ích khi có một hoặc nhiều đặc điểm sau:
+Method parameter injection is useful when one or more of the following characteristics apply:
 
-1. **Phụ thuộc phụ thuộc vào yêu cầu hiện tại.** Ví dụ, `render(report, formatter)` dùng formatter được chọn từ định dạng xuất mà người dùng yêu cầu.
-2. **Phụ thuộc chỉ cần cho một thao tác.** Ví dụ, `write(document, OutputStream destination)` nhận đích ghi được người gọi mở cho lần xuất hiện tại; service không cần giữ đích ghi cho các lần sau.
-3. **Người gọi sở hữu hoặc kiểm soát vòng đời của phụ thuộc.** Người gọi tạo một đối tượng theo request, truyền vào, rồi chịu trách nhiệm đóng nó nếu hợp đồng yêu cầu.
-4. **Muốn thay cộng tác viên trực tiếp trong test.** Test truyền formatter giả, bộ ghi nhận lời gọi hoặc một implementation ném lỗi mà không phải sửa nội bộ service.
+1. **The dependency depends on the current request.** For example, `render(report, formatter)` uses a formatter selected from the export format requested by the user.
+2. **The dependency is only needed for a single operation.** For example, `write(document, OutputStream destination)` takes an output destination opened by the caller for the current export; the service does not need to keep the destination for subsequent calls.
+3. **The caller owns or controls the lifecycle of the dependency.** The caller creates a per-request object, passes it in, and takes responsibility for closing it if the contract requires.
+4. **You want to swap collaborators directly in tests.** A test passes a fake formatter, a call recorder, or a throwing implementation without touching the service's internals.
 
-Tuy nhiên, nếu dependency được sử dụng ở nhiều phương thức và gần như không thay đổi giữa các lần gọi, hãy cân nhắc **constructor injection**. Ví dụ, thay vì bắt mọi phương thức `create`, `update`, `delete` đều nhận `UserRepository` lặp đi lặp lại, một `UserService` thường rõ ràng hơn khi nhận repository trong constructor.
+However, if a dependency is used across multiple methods and rarely changes between calls, consider **constructor injection**. For example, instead of forcing every `create`, `update`, and `delete` method to repeatedly take `UserRepository`, a `UserService` is usually clearer when receiving the repository in its constructor.
 
-### Ví dụ kết hợp đúng trách nhiệm
+### Example of properly combining responsibilities
 
 ```java
-// Repository là collaborator ổn định của service.
+// Repository is a stable collaborator of the service.
 ReportService service = new ReportService(reportRepository);
 
-// Formatter được chọn riêng cho từng thao tác xuất báo cáo.
+// Formatter is chosen individually for each report export operation.
 String html = service.render("R-01", htmlFormatter);
 String text = service.render("R-01", textFormatter);
 ```
 
-Đây là một ví dụ kết hợp **constructor injection** và **method parameter injection**; cả hai đều có thể được điều phối ở **composition root**, hoặc một thành phần gọi được composition root cung cấp các đối tượng cần thiết. Người gọi trực tiếp không nhất thiết phải tự `new` formatter: nó cũng có thể nhận hoặc tra cứu formatter từ một phần lắp ghép cấp cao đã được thiết kế rõ ràng.
+This is an example combining **constructor injection** and **method parameter injection**; both can be coordinated at the **composition root**, or by a calling component supplied with the needed objects by the composition root. The direct caller does not necessarily `new` the formatter itself: it can also receive or retrieve the formatter from a well-designed higher-level assembler.
 
-### Method injection khác tham số điều khiển thông thường ra sao?
+### How does method injection differ from ordinary control parameters?
 
-Giả sử API chỉ cần hỗ trợ hai định dạng và việc chọn định dạng hoàn toàn là chi tiết của chức năng. Phương thức `render(id, OutputFormat.HTML)` có thể là thiết kế gọn hơn `render(id, formatter)` đối với người dùng API. Không nên tạo một interface và thêm DI chỉ vì có một nhánh `if`.
+Suppose the API only needs to support two formats and choosing the format is purely an internal detail of the feature. `render(id, OutputFormat.HTML)` might be a cleaner design for API consumers than `render(id, formatter)`. Do not create an interface and add DI merely because there is an `if` branch.
 
-Đánh giá nên dựa trên việc formatter có thực sự là **cộng tác viên cần chọn hoặc thay thế** hay không: có nhiều thuật toán độc lập, cấu hình khác nhau, vòng đời khác nhau, yêu cầu thử nghiệm riêng hoặc khả năng mở rộng qua implementation mới. Nếu chỉ có dữ liệu đầu vào đơn giản, truyền dữ liệu thường dễ hiểu hơn.
+The evaluation should be based on whether the formatter is truly a **collaborator that needs to be selected or substituted**: whether there are multiple independent algorithms, varying configurations, different lifecycles, separate testing needs, or extensibility via new implementations. If it is just simple input data, passing data is usually easier to understand.
 
-## 6. Scope và vòng đời của dependency truyền vào phương thức
+## 6. Scope and lifecycle of method-injected dependencies
 
-Vì service nhận dependency tại lúc gọi, người đọc mã cần biết **ai tạo, ai được phép giữ và ai đóng** dependency đó. Method injection không tự xác định các quy tắc vòng đời.
+Because the service receives the dependency at call time, code readers need to know **who creates, who is allowed to retain, and who closes** that dependency. Method injection does not define lifecycle rules on its own.
 
 ```mermaid
 flowchart TD
-    Caller["Caller / mã điều phối"] -->|"tạo hoặc nhận resource"| Sink["OutputStream / Writer"]
-    Caller -->|"truyền resource"| Service["Report export method"]
-    Service -->|"sử dụng trong lời gọi"| Sink
-    Caller -->|"đóng khi hoàn tất nếu sở hữu"| Sink
+    Caller["Caller / coordinator code"] -->|"creates or obtains resource"| Sink["OutputStream / Writer"]
+    Caller -->|"passes resource"| Service["Report export method"]
+    Service -->|"uses during the call"| Sink
+    Caller -->|"closes when finished if owned"| Sink
 ```
 
-Ví dụ nếu người gọi mở file để ghi báo cáo:
+For example, if the caller opens a file to write a report:
 
 ```java
-// Minh họa: exporter.write(...) có hợp đồng KHÔNG đóng stream.
+// Illustration: exporter.write(...) has a contract NOT to close the stream.
 try (java.io.OutputStream output =
              java.nio.file.Files.newOutputStream(targetPath)) {
     exporter.write(report, output);
 }
 ```
 
-Trong trường hợp này, **người gọi sở hữu stream** và `try-with-resources` bảo đảm đóng stream sau thao tác, kể cả khi `write` ném lỗi. Nếu API quy định phương thức nhận quyền sở hữu rồi tự đóng resource, hợp đồng phải nói rõ điều đó; không có một quy tắc mặc định áp dụng cho mọi API.
+In this case, **the caller owns the stream** and `try-with-resources` ensures the stream is closed after the operation, even if `write` throws an error. If an API specifies that the method takes ownership and closes the resource itself, the contract must state that explicitly; there is no default rule that applies to every API.
 
-Ba điểm cần cân nhắc:
+Three points to consider:
 
-- **Không giữ tùy tiện dependency theo request vào trường lâu sống.** Nếu service singleton giữ reference tới stream hoặc đối tượng request, nguy cơ rò rỉ tài nguyên và dùng sai scope tăng lên.
-- **Không mặc định đóng dependency do bên ngoài cung cấp.** Hãy thỏa thuận rõ quyền sở hữu và điều kiện đóng; có trường hợp caller tiếp tục dùng dependency sau lời gọi.
-- **Không suy ra thread safety từ hình thức tiêm.** Một formatter stateless có thể được chia sẻ; formatter có trạng thái mutable có thể phải tạo riêng hoặc đồng bộ hóa. Method parameter injection chỉ làm ranh giới từng lời gọi rõ hơn.
+- **Do not arbitrarily store per-request dependencies in long-lived fields.** If a singleton service retains a reference to a stream or request object, the risk of resource leaks and scope mismatches increases.
+- **Do not close externally provided dependencies by default.** Clearly agree upon ownership and closing conditions; sometimes the caller continues using the dependency after the call returns.
+- **Do not infer thread safety from the injection method.** A stateless formatter can be shared; a formatter with mutable state may need to be created separately or synchronized. Method parameter injection only clarifies per-call boundaries.
 
-## 7. Những lỗi thiết kế thường gặp
+## 7. Common design mistakes
 
-### 7.1. Tạo dependency trong phương thức rồi gọi nó là method injection
+### 7.1. Creating the dependency inside the method and calling it method injection
 
 ```java
 String render(String id) {
@@ -348,9 +348,9 @@ String render(String id) {
 }
 ```
 
-Đây **không phải** tiêm dependency qua tham số. Bên sử dụng vẫn chủ động tạo implementation; quyền lựa chọn không được chuyển ra ngoài.
+This is **not** injecting a dependency via parameter. The consumer still actively creates the implementation; the power of choice has not been moved outside.
 
-### 7.2. Dùng Service Locator trong thân phương thức
+### 7.2. Using a Service Locator inside the method body
 
 ```java
 String render(String id) {
@@ -359,68 +359,68 @@ String render(String id) {
 }
 ```
 
-Đoạn này chuyển việc lưu trữ instance sang registry nhưng service vẫn **tự tra cứu** phụ thuộc. Phụ thuộc không xuất hiện trong chữ ký method hoặc constructor, nên dễ bị ẩn khỏi người gọi và khó hiểu khi test. Một Service Locator có thể có lý do tồn tại ở ranh giới đặc biệt, nhưng nó không tương đương với method parameter injection.
+This snippet moves instance storage to a registry, yet the service still **looks up** the dependency itself. The dependency does not appear in the method or constructor signature, so it is easily hidden from callers and harder to understand in tests. A Service Locator may have reasons to exist at special boundaries, but it is not equivalent to method parameter injection.
 
-### 7.3. Truyền quá nhiều dependency qua mỗi lần gọi
+### 7.3. Passing too many dependencies on every call
 
 ```java
-// Dấu hiệu nên xem lại thiết kế nếu đa số dependency luôn giống nhau.
+// A sign to review the design if most dependencies are always the same.
 void checkout(Order order, Repository repo, Validator validator,
               TaxCalculator tax, AuditLogger audit, Clock clock);
 ```
 
-Khi phần lớn cộng tác viên ổn định và cùng phục vụ nhiều thao tác, việc bắt caller chuyển chúng lặp lại làm API cồng kềnh, tăng khả năng truyền nhầm instance và phân tán trách nhiệm lắp ghép. Hãy đưa các dependency ổn định qua constructor; giữ method parameter cho những cộng tác viên thật sự thay đổi theo lời gọi.
+When most collaborators are stable and serve multiple operations together, forcing callers to pass them repeatedly makes the API cumbersome, increases the chance of passing the wrong instance, and scatters wiring responsibility. Move stable dependencies to the constructor; reserve method parameters for collaborators that genuinely vary per call.
 
-### 7.4. Dùng setter để đổi phụ thuộc cho từng request
+### 7.4. Using a setter to swap dependencies per request
 
 ```java
-// Không phù hợp nếu cùng một service được nhiều request dùng đồng thời.
+// Unsuitable if the same service is used by multiple requests concurrently.
 sharedService.setFormatter(htmlFormatter);
 String html = sharedService.render(report);
 ```
 
-Một request khác có thể gọi `setFormatter(textFormatter)` giữa hai lệnh trên. Nếu formatter nên do từng thao tác quyết định, `sharedService.render(report, htmlFormatter)` trực tiếp hơn và tránh phụ thuộc vào trạng thái cấu hình chung đang thay đổi.
+Another request could call `setFormatter(textFormatter)` between those two statements. If the formatter should be decided per operation, `sharedService.render(report, htmlFormatter)` is more direct and avoids relying on mutable shared configuration state.
 
-### 7.5. Không xác định cách xử lý null hoặc sai hợp đồng
+### 7.5. Not defining null handling or violating the contract
 
-Tham số dependency bắt buộc nên được kiểm tra sớm, chẳng hạn `Objects.requireNonNull(formatter, "formatter")`. Có thể sử dụng `Objects.requireNonNull(...)` trong constructor cho dependency ổn định. Nếu cho phép không truyền dependency, hãy thể hiện tính tùy chọn rõ ràng bằng overload hoặc một hợp đồng có ý nghĩa; tránh dùng `null` để ngầm bật một chế độ không được tài liệu hóa.
+Required dependency parameters should be checked early, such as `Objects.requireNonNull(formatter, "formatter")`. `Objects.requireNonNull(...)` can be used in the constructor for stable dependencies. If omitting a dependency is allowed, express optionality explicitly via overloads or a meaningful contract; avoid using `null` to implicitly enable an undocumented mode.
 
-### 7.6. Nhầm với framework method injection
+### 7.6. Confusing it with framework method injection
 
-Một số tài liệu framework dùng tên *method injection* cho những cơ chế khác, như container gọi setter hoặc một phương thức cấu hình để cấp dependency, hay container ghi đè phương thức nhằm tra cứu bean. Bài này sử dụng nghĩa rõ ràng hơn là **dependency xuất hiện như tham số của một thao tác nghiệp vụ và được caller cung cấp tại thời điểm gọi**. Khi gặp tài liệu về framework, cần kiểm tra chính xác cơ chế nào đang được nói đến; không mặc định mọi cơ chế được gọi “method injection” đều có cùng vòng đời hoặc cách sử dụng.
+Some framework documentation uses the name *method injection* for other mechanisms, such as the container invoking a setter or configuration method to supply a dependency, or the container overriding a method to look up a bean. This lesson uses the clearer meaning where **the dependency appears as a parameter of a business operation and is supplied by the caller at call time**. When reading framework documentation, verify which exact mechanism is being discussed; do not assume every mechanism called "method injection" has the same lifecycle or usage.
 
-## 8. Bài tập thực hành
+## 8. Practice exercises
 
-**Bài 1 — Refactor.** Cho `InvoiceService` có phương thức `export(String id)` tự tạo `new CsvFormatter()` và gọi `format(invoice)`. Hãy đổi API thành `export(String id, InvoiceFormatter formatter)`; giữ repository ổn định trong constructor, tạo `CsvFormatter` ở nơi gọi và truyền vào từng lần xuất.
+**Exercise 1 — Refactor.** Given `InvoiceService` with a method `export(String id)` that creates `new CsvFormatter()` itself and calls `format(invoice)`. Change the API to `export(String id, InvoiceFormatter formatter)`; keep the stable repository in the constructor, create `CsvFormatter` at the call site, and pass it in on each export.
 
-**Bài 2 — Kiểm thử.** Viết formatter giả trả về một chuỗi cố định và ghi nhận dữ liệu nhận được. Xác minh service chuyển đúng đối tượng `Invoice` sang formatter, và khi repository ném ngoại lệ thì formatter không được gọi.
+**Exercise 2 — Testing.** Write a fake formatter that returns a fixed string and records received data. Verify that the service passes the correct `Invoice` object to the formatter, and that when the repository throws an exception, the formatter is not called.
 
-**Bài 3 — Lựa chọn kỹ thuật.** Với ba phụ thuộc sau, chọn nơi cung cấp hợp lý rồi giải thích:
+**Exercise 3 — Choosing the technique.** For the following three dependencies, choose a reasonable provision point and explain why:
 
-| Phụ thuộc | Phương án khởi đầu nên cân nhắc | Lý do |
+| Dependency | Initial option to consider | Reason |
 | --- | --- | --- |
-| `UserRepository` dùng trong mọi thao tác của `UserService` | Constructor injection | Ổn định trong vòng đời service |
-| `OutputStream` mở riêng cho mỗi lần tải xuống | Method parameter injection | Thuộc thao tác cụ thể, vòng đời thường do caller quản lý |
-| `ReportFormatter` được chọn riêng cho từng định dạng xuất | Method parameter injection | Có thể thay đổi theo yêu cầu |
+| `UserRepository` used across all `UserService` operations | Constructor injection | Stable throughout the service's lifecycle |
+| `OutputStream` opened separately for each download | Method parameter injection | Specific to the operation; lifecycle is typically managed by the caller |
+| `ReportFormatter` selected individually per export format | Method parameter injection | Can vary per request |
 
-Các phương án trên là gợi ý thiết kế, không phải luật tuyệt đối. Chẳng hạn nếu một instance `ReportService` luôn tạo duy nhất HTML, constructor injection cho formatter lại có thể hợp lý hơn.
+These options are design suggestions, not absolute laws. For example, if a `ReportService` instance exclusively generates HTML, constructor injection for the formatter may make more sense.
 
-## 9. Tự kiểm tra mức độ hiểu
+## 9. Self-check questions
 
-**Câu 1.** Lệnh `service.render("R-01", htmlFormatter)` có phải DI không? **Có**, nếu `htmlFormatter` là cộng tác viên cung cấp hành vi định dạng, được chọn từ bên ngoài và service chỉ sử dụng nó.
+**Question 1.** Is `service.render("R-01", htmlFormatter)` DI? **Yes**, if `htmlFormatter` is a collaborator providing formatting behavior, chosen from the outside and merely used by the service.
 
-**Câu 2.** Có nên truyền `ReportRepository` qua mọi lần gọi `render` không? **Có thể**, nhưng nếu repository là dependency bắt buộc và không thay đổi giữa các lời gọi, constructor injection thường giúp API gọn và rõ hơn.
+**Question 2.** Should `ReportRepository` be passed on every `render` call? **You could**, but if the repository is a required dependency that does not change between calls, constructor injection generally keeps the API cleaner and clearer.
 
-**Câu 3.** Tại sao `setFormatter` rồi `render` thường kém phù hợp cho chọn định dạng theo request? **Vì** setter thay đổi trạng thái chung của đối tượng, có thể khiến các lời gọi đồng thời ảnh hưởng nhau. Đưa formatter vào chính lời gọi `render` biểu thị rõ lựa chọn cho request đó.
+**Question 3.** Why is `setFormatter` followed by `render` usually a poor fit for per-request format selection? **Because** the setter mutates shared object state, which can cause concurrent calls to interfere with each other. Passing the formatter directly into `render` explicitly expresses the choice for that request.
 
-**Câu 4.** Method parameter injection có bắt buộc dùng DI container không? **Không.** Người gọi có thể khởi tạo hoặc nhận instance bằng Java thuần rồi truyền vào phương thức.
+**Question 4.** Does method parameter injection require a DI container? **No.** Callers can instantiate or obtain instances in plain Java and pass them into the method.
 
-**Câu 5.** Nếu `render(report, formatter)` thành công, có thể kết luận formatter thread-safe không? **Không.** Cần xem formatter có trạng thái dùng chung và có được nhiều luồng truy cập đồng thời hay không.
+**Question 5.** If `render(report, formatter)` succeeds, can we conclude the formatter is thread-safe? **No.** You must examine whether the formatter has shared state and whether it is accessed concurrently by multiple threads.
 
-## Ghi nhớ
+## Takeaways
 
-- **Method parameter injection** cung cấp cộng tác viên qua tham số **ở mỗi lần gọi phương thức**. Nó chuyển quyền chọn dependency cho caller và là một cách thực hành DI/IoC bằng Java thuần.
-- Phân biệt **dependency** (cung cấp hành vi, dịch vụ) với **dữ liệu đầu vào** của thao tác; không phải tham số nào cũng là dependency.
-- **Constructor injection** thường phù hợp với phụ thuộc bắt buộc, ổn định; **method injection** phù hợp với phụ thuộc chỉ cần trong một thao tác hoặc thay đổi theo từng yêu cầu.
-- Việc truyền tham số **không tự quyết định scope, quyền sở hữu, thời điểm đóng tài nguyên hoặc thread safety**; các quy tắc này phải được thiết kế rõ.
-- Composition root và caller có thể lắp ghép bằng `new` trong Java thuần; DI container chỉ là bước mở rộng hỗ trợ công việc lắp ghép khi hệ thống lớn hơn.
+- **Method parameter injection** supplies collaborators via parameters **on each method call**. It hands dependency selection to the caller and is a way to practice DI/IoC in plain Java.
+- Distinguish **dependencies** (providing behavior or services) from **input data** for an operation; not every parameter is a dependency.
+- **Constructor injection** generally fits required, stable dependencies; **method injection** fits dependencies needed only for a single operation or varying per request.
+- Passing parameters **does not automatically determine scope, ownership, resource closing timing, or thread safety**; these rules must be designed explicitly.
+- The composition root and callers can wire objects with `new` in plain Java; a DI container is only an extension to assist wiring as the system grows.

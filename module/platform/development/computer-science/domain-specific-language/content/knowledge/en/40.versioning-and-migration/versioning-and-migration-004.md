@@ -1,8 +1,8 @@
-# Đánh dấu ngừng dùng
+# Deprecation Markers
 
-Trong quản lý phiên bản và di trú của ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), **đánh dấu ngừng dùng (deprecation marker)** là metadata hoặc cú pháp được gắn vào một thành phần để thông báo rằng thành phần đó vẫn còn được nhận diện trong một giai đoạn chuyển tiếp nhưng không còn được khuyến nghị sử dụng. Thành phần được đánh dấu có thể là keyword, directive, field, option, type, function, annotation, API, event, schema field hoặc một dạng cấu hình. Mục tiêu là cho người dùng biết lựa chọn hiện tại sẽ được thay thế, vì sao cần thay đổi, cách chuyển sang lựa chọn mới và mốc thời gian dự kiến loại bỏ.
+In Domain-Specific Language (DSL) versioning and migration management, a **deprecation marker** is metadata or syntax attached to an element to announce that it remains recognized during a transition period but is no longer recommended for use. The marked element can be a keyword, directive, field, option, type, function, annotation, API, event, schema field, or configuration form. The goal is to inform users that the current option will be replaced, why the change is needed, how to move to the new alternative, and the planned removal timeline.
 
-Ví dụ, một DSL triển khai từng dùng option cũ:
+For example, a deployment DSL might previously have used an old option:
 
 ~~~text
 service billing {
@@ -11,7 +11,7 @@ service billing {
 }
 ~~~
 
-Ở phiên bản DSL mới, option legacyHealthCheck có thể được thay bằng healthProbe. Thay vì xóa ngay option cũ và khiến mọi project hiện tại lỗi, compiler có thể tiếp tục chấp nhận nó nhưng phát diagnostic deprecation, chỉ ra vị trí, giải thích lựa chọn thay thế và liên kết đến hướng dẫn di trú.
+In a new DSL version, `legacyHealthCheck` may be replaced by `healthProbe`. Instead of immediately deleting the old option and breaking every existing project, the compiler can continue accepting it while emitting a deprecation diagnostic showing the location, explaining the replacement, and linking to a migration guide.
 
 ~~~text
 service billing {
@@ -23,210 +23,210 @@ service billing {
 }
 ~~~
 
-Deprecation marker là một phần của contract tiến hóa DSL. Nó tạo ra khoảng thời gian để người dùng, nhóm phát triển và hệ thống tích hợp cập nhật dần. Một chính sách deprecation tốt cần nêu rõ phạm vi, lý do, replacement, phiên bản bắt đầu cảnh báo, phiên bản dự kiến loại bỏ, mức độ nghiêm trọng và cách tắt hoặc xử lý cảnh báo trong các trường hợp được cho phép. Nếu marker chỉ nói “đã lỗi thời” mà không chỉ ra cách chuyển đổi, nó không giúp giảm chi phí di trú.
+Deprecation markers are part of the DSL's evolution contract. They create a transition window for users, development teams, and integrated systems to update incrementally. A sound deprecation policy states the scope, reason, replacement, version where warnings begin, target removal version, severity, and how warnings may be suppressed or handled where permitted. A marker that merely says "obsolete" without showing how to migrate fails to reduce migration cost.
 
-## 1. Deprecation là gì?
+## 1. What Is Deprecation?
 
-Deprecation là trạng thái một tính năng vẫn tồn tại để tương thích trong một giai đoạn nhưng đã được công bố là không nên dùng cho phát triển mới. Nó báo hiệu hướng thay đổi của DSL mà không buộc tất cả consumer phải nâng cấp ngay lập tức.
+Deprecation is a state in which a feature remains present for compatibility over a period of time but is announced as discouraged for new development. It signals the direction of DSL evolution without forcing every consumer to upgrade instantaneously.
 
-### 1.1. Deprecated khác với removed
+### 1.1. Deprecated vs. Removed
 
-Deprecated nghĩa là tính năng vẫn được hỗ trợ theo policy hiện tại nhưng người dùng được khuyến nghị chuyển sang lựa chọn khác. Removed nghĩa là tính năng không còn được parser, compiler hoặc runtime chấp nhận. Hai trạng thái này cần được phân biệt trong tài liệu và diagnostic.
+Deprecated means the feature is still supported under current policy while users are advised to switch to an alternative. Removed means the feature is no longer accepted by the parser, compiler, or runtime. Documentation and diagnostics must keep these two states distinct.
 
-### 1.2. Deprecated khác với obsolete
+### 1.2. Deprecated vs. Obsolete
 
-Obsolete thường được dùng như từ đồng nghĩa trong tài liệu thông thường, nhưng một DSL có thể định nghĩa semantics riêng. Nếu có cả hai trạng thái, cần nêu rõ khác biệt về mức cảnh báo, hỗ trợ và thời điểm loại bỏ.
+Obsolete is often used synonymously in general prose, though a DSL may define distinct semantics for it. If both states exist, clearly document differences in warning level, support, and removal timing.
 
-### 1.3. Deprecated khác với experimental
+### 1.3. Deprecated vs. Experimental
 
-Experimental là tính năng đang thử nghiệm và có thể thay đổi. Deprecated là tính năng đã có người dùng nhưng đang được thay thế hoặc loại bỏ. Một tính năng experimental có thể chưa bao giờ trở thành stable; một tính năng deprecated thường cần kế hoạch chuyển tiếp cho consumer hiện tại.
+Experimental denotes an early-stage feature subject to change. Deprecated denotes a feature with existing users that is being replaced or phased out. An experimental feature may never become stable; a deprecated feature generally requires a transition plan for current consumers.
 
-### 1.4. Deprecation là một quá trình
+### 1.4. Deprecation Is a Process
 
-Một vòng đời thường gồm stable, deprecated, sunset hoặc removal-planned, removed và có thể có trạng thái archived trong tài liệu. Các mốc phải gắn với phiên bản hoặc thời điểm có thể kiểm chứng.
+A lifecycle typically spans stable, deprecated, sunset or removal-planned, removed, and optionally archived in documentation. Milestones should be tied to verifiable versions or dates.
 
-### 1.5. Mục tiêu tương thích
+### 1.5. Compatibility Goal
 
-Deprecation giúp giảm breaking change đột ngột, cho phép migration theo từng project và giúp nhóm phát triển đo mức độ sử dụng trước khi loại bỏ tính năng cũ.
+Deprecation prevents abrupt breaking changes, enables per-project migration, and lets maintainers measure usage before removing legacy features.
 
-## 2. Vì sao DSL cần deprecation markers?
+## 2. Why Do DSLs Need Deprecation Markers?
 
-DSL thường là contract được lưu trong repository, được tạo tự động hoặc được chia sẻ giữa nhiều nhóm. Một thay đổi cú pháp có thể ảnh hưởng hàng trăm project và pipeline.
+DSLs are often contracts stored in repositories, generated automatically, or shared across multiple teams. A single syntax change can affect hundreds of projects and pipelines.
 
-### 2.1. Tiến hóa ngôn ngữ có kiểm soát
+### 2.1. Controlled Language Evolution
 
-DSL cần sửa cú pháp khó hiểu, thay đổi semantics chưa hợp lý hoặc loại bỏ tính năng trùng lặp. Deprecation tạo giai đoạn chuyển tiếp trước khi thay đổi có hiệu lực.
+DSLs must refine confusing syntax, fix flawed semantics, or eliminate redundant features. Deprecation provides a transition period before changes take effect.
 
-### 2.2. Thay thế API hoặc cấu hình cũ
+### 2.2. Replacing Legacy APIs or Configurations
 
-Một directive có thể được thay bằng cấu trúc rõ ràng hơn. Marker giúp người dùng biết cách chuyển và tránh tiếp tục tạo cấu hình mới dựa trên thiết kế cũ.
+A directive may be superseded by a clearer structure. Markers show users how to transition and prevent new configurations from adopting legacy patterns.
 
-### 2.3. Sửa semantics nguy hiểm
+### 2.3. Fixing Unsafe Semantics
 
-Một option cũ có thể có default không an toàn hoặc hành vi mơ hồ. Deprecation cho phép khuyến nghị cách viết an toàn hơn trước khi buộc mọi consumer nâng cấp.
+An old option may have unsafe defaults or ambiguous behavior. Deprecation promotes safer alternatives before forcing every consumer to upgrade.
 
-### 2.4. Chuẩn hóa cách khai báo
+### 2.4. Standardizing Declarations
 
-DSL có thể thay nhiều cách viết tương đương bằng một cú pháp chuẩn. Marker giúp thống nhất dần source mà không yêu cầu sửa toàn bộ project trong một lần.
+A DSL may consolidate several equivalent notations into one canonical syntax. Markers unify source gradually without requiring simultaneous edits across all projects.
 
-### 2.5. Giảm chi phí hỗ trợ
+### 2.5. Reducing Support Overhead
 
-Diagnostic có replacement và migration guide giúp người dùng tự sửa, giảm câu hỏi lặp lại và giảm lỗi do hiểu nhầm.
+Diagnostics that include replacements and migration guides help users self-remediate, reducing repeated questions and misunderstanding errors.
 
-### 2.6. Quản lý dependency bên ngoài
+### 2.6. Managing External Dependencies
 
-DSL có thể wrapper một package, provider hoặc protocol sắp ngừng hỗ trợ. Deprecation marker cho biết cấu hình nào cần chuyển trước khi dependency bị loại bỏ.
+A DSL may wrap a package, provider, or protocol nearing end-of-life. Deprecation markers identify which configurations must move before the dependency is dropped.
 
-### 2.7. Đo mức độ sẵn sàng loại bỏ
+### 2.7. Measuring Removal Readiness
 
-Compiler hoặc telemetry có thể đếm số lần marker được kích hoạt. Số liệu này hỗ trợ quyết định có nên chuyển sang removal ở major version tiếp theo hay cần kéo dài thời gian.
+Compilers or telemetry can count how often a marker triggers. These metrics inform whether to proceed with removal in the next major version or extend the window.
 
-## 3. Những thành phần có thể được đánh dấu
+## 3. Elements That Can Be Marked
 
-Deprecation không chỉ áp dụng cho một keyword. Mọi phần tử có contract với người dùng đều có thể cần lifecycle.
+Deprecation applies beyond keywords. Any element forming a user-facing contract may need a lifecycle.
 
-| Thành phần | Ví dụ | Phạm vi tác động |
+| Element | Example | Impact scope |
 |---|---|---|
-| Keyword | old-service | Cú pháp nguồn |
-| Directive | legacyHealthCheck | Cấu hình |
-| Field | retryCount | Schema/model |
-| Option | enableCompatMode | Hành vi runtime |
-| Type | OldIdentifier | Type system |
-| Function | resolveLegacyName | Expression API |
-| Annotation | @OldMapping | Metadata |
-| Module/API | v1 adapter | Tích hợp |
-| Event/schema field | customerName | Message contract |
-| Plugin/provider | oldCloudProvider | Build/deploy |
-| CLI flag | --legacy-mode | Developer tooling |
-| Environment variable | OLD_ENDPOINT | Runtime configuration |
-| Generated API | OldClient | Code generation |
+| Keyword | `old-service` | Source syntax |
+| Directive | `legacyHealthCheck` | Configuration |
+| Field | `retryCount` | Schema/model |
+| Option | `enableCompatMode` | Runtime behavior |
+| Type | `OldIdentifier` | Type system |
+| Function | `resolveLegacyName` | Expression API |
+| Annotation | `@OldMapping` | Metadata |
+| Module/API | `v1 adapter` | Integration |
+| Event/schema field | `customerName` | Message contract |
+| Plugin/provider | `oldCloudProvider` | Build/deploy |
+| CLI flag | `--legacy-mode` | Developer tooling |
+| Environment variable | `OLD_ENDPOINT` | Runtime configuration |
+| Generated API | `OldClient` | Code generation |
 
-### 3.1. Cú pháp nguồn
+### 3.1. Source Syntax
 
-Keyword, directive hoặc shorthand cũ có thể tiếp tục parse nhưng phát warning tại source span tương ứng.
+Legacy keywords, directives, or shorthands can keep parsing while emitting warnings on the corresponding source span.
 
-### 3.2. Schema field
+### 3.2. Schema Fields
 
-Field cũ có thể được giữ để đọc file cấu hình trước đây. Parser có thể ánh xạ field cũ sang field mới trong compatibility layer.
+Old fields can be retained to read existing config files. The parser can map old fields to new fields in a compatibility layer.
 
-### 3.3. Semantic API
+### 3.3. Semantic APIs
 
-Function hoặc type được gọi trong biểu thức có thể được đánh dấu để IDE và compiler thông báo replacement.
+Functions or types referenced in expressions can be marked so IDEs and compilers surface replacements.
 
-### 3.4. Generated API
+### 3.4. Generated APIs
 
-Generator có thể tiếp tục tạo method cũ trong một thời gian nhưng gắn annotation deprecated của target language, đồng thời sinh method mới.
+Generators can keep emitting legacy methods temporarily with the target language's deprecation annotation while generating the new methods alongside them.
 
-### 3.5. CLI và build options
+### 3.5. CLI and Build Options
 
-Flag cũ có thể được chấp nhận trong một phiên bản để không phá script tự động. Tool nên chỉ ra flag thay thế và phiên bản dự kiến loại bỏ.
+Legacy flags may remain accepted for a version to avoid breaking automation scripts. Tools should report the replacement flag and planned removal version.
 
-### 3.6. Integration contract
+### 3.6. Integration Contracts
 
-Event field, endpoint, plugin capability hoặc provider config có thể được đánh dấu để consumer biết thời hạn chuyển đổi.
+Event fields, endpoints, plugin capabilities, or provider configs can be marked so consumers know the migration deadline.
 
-## 4. Vòng đời của một thành phần
+## 4. Element Lifecycle
 
-Một DSL nên định nghĩa lifecycle rõ ràng để người dùng hiểu trạng thái hiện tại và bước tiếp theo.
+A DSL should define an explicit lifecycle so users understand the current state and next step.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Experimental
-    Experimental --> Stable: API được cam kết
-    Stable --> Deprecated: Có replacement hoặc lý do loại bỏ
-    Deprecated --> RemovalPlanned: Đã công bố mốc loại bỏ
-    RemovalPlanned --> Removed: Đến phiên bản loại bỏ
+    Experimental --> Stable: API committed
+    Stable --> Deprecated: Replacement or removal reason defined
+    Deprecated --> RemovalPlanned: Removal milestone announced
+    RemovalPlanned --> Removed: Removal version reached
     Removed --> [*]
 ~~~
 
 ### 4.1. Experimental
 
-Tính năng đang được thử nghiệm, có thể thay đổi và chưa có cam kết tương thích dài hạn. Không nên dùng experimental làm trạng thái deprecation.
+The feature is under evaluation, subject to change, and carries no long-term compatibility guarantee. Never use `experimental` as a deprecation state.
 
 ### 4.2. Stable
 
-Tính năng được hỗ trợ theo compatibility policy. Thay đổi phá vỡ cần tuân thủ quy trình versioning.
+The feature is supported under the compatibility policy. Breaking changes must follow the versioning process.
 
 ### 4.3. Deprecated
 
-Tính năng vẫn hoạt động trong phạm vi được công bố nhưng không còn được khuyến nghị. Diagnostic nên chỉ ra replacement hoặc lý do vì sao chưa có replacement.
+The feature still works within the published scope but is no longer recommended. Diagnostics should indicate the replacement or explain why none exists.
 
-### 4.4. Removal planned
+### 4.4. Removal Planned
 
-Nhà phát triển đã công bố phiên bản hoặc thời điểm loại bỏ. Giai đoạn này giúp người dùng lập kế hoạch nâng cấp.
+Maintainers have announced the removal version or date. This stage helps users schedule upgrades.
 
 ### 4.5. Removed
 
-Parser hoặc runtime không còn chấp nhận tính năng. Nếu người dùng vẫn khai báo, tool nên phát lỗi có hướng dẫn nếu có thể nhận diện cú pháp cũ.
+The parser or runtime no longer accepts the feature. If a user still declares it, the tool should emit a helpful error when old syntax can be recognized.
 
 ### 4.6. Archived
 
-Một số hệ thống giữ tài liệu hoặc migration note của tính năng đã bị loại bỏ. Archived không có nghĩa runtime còn hỗ trợ.
+Some systems retain documentation or migration notes for removed features. Archived does not mean the runtime still supports them.
 
-### 4.7. Trạng thái có thể khác theo phiên bản
+### 4.7. Status Can Vary by Version
 
-Một tính năng có thể stable trong DSL 2.x, deprecated từ 3.0 và removed trong 4.0. Metadata lifecycle cần gắn với version range, không chỉ một boolean deprecated.
+A feature may be stable in DSL 2.x, deprecated as of 3.0, and removed in 4.0. Lifecycle metadata should bind to version ranges rather than a single boolean `deprecated` flag.
 
-## 5. Metadata của deprecation marker
+## 5. Deprecation Marker Metadata
 
-Marker hữu ích cần chứa đủ thông tin cho compiler, IDE, tài liệu và công cụ migration.
+Useful markers carry enough detail for compilers, IDEs, documentation, and migration tools.
 
-Một metadata model có thể gồm:
+A metadata model may include:
 
-- Element identity: tên, namespace và loại thành phần.
-- Deprecated since: phiên bản bắt đầu đánh dấu.
-- Removal target: phiên bản dự kiến hoặc mốc sunset.
-- Message: lý do ngắn gọn.
-- Replacement: phần tử thay thế.
-- Migration guide: tài liệu hoặc hướng dẫn chuyển đổi.
-- Severity: mức cảnh báo.
-- Scope: source, schema, runtime, CLI hoặc generated API.
-- Owner: nhóm chịu trách nhiệm.
-- Compatibility behavior: cách xử lý trong thời gian chuyển tiếp.
-- Exception policy: trường hợp được phép tiếp tục sử dụng.
+- Element identity: name, namespace, and element kind.
+- Deprecated since: version when marking started.
+- Removal target: planned version or sunset milestone.
+- Message: concise reason.
+- Replacement: substitute element.
+- Migration guide: documentation or conversion instructions.
+- Severity: warning level.
+- Scope: source, schema, runtime, CLI, or generated API.
+- Owner: responsible team.
+- Compatibility behavior: transition handling.
+- Exception policy: conditions permitting continued use.
 
-### 5.1. Deprecated since
+### 5.1. Deprecated Since
 
-Phiên bản bắt đầu phát diagnostic cần được ghi rõ. Người dùng có thể xác định khi nào cảnh báo xuất hiện và tại sao project cũ chưa từng thấy nó.
+The version where diagnostics begin must be documented. Users can determine when the warning appeared and why older builds did not report it.
 
-### 5.2. Removal target
+### 5.2. Removal Target
 
-Mốc loại bỏ có thể là phiên bản cụ thể, ví dụ 5.0, hoặc một thời điểm sunset. Tránh ghi mốc không có cơ sở hoặc không được duy trì.
+The removal milestone can be a specific version, such as `5.0`, or a sunset date. Avoid publishing ungrounded or unmaintained targets.
 
 ### 5.3. Replacement
 
-Replacement nên chỉ ra identifier mới hoặc cấu trúc thay thế. Nếu cần nhiều bước, liên kết đến migration guide.
+The replacement should name the new identifier or construct. If multiple steps are required, link to the migration guide.
 
 ### 5.4. Reason
 
-Lý do nên nói rõ vấn đề: cú pháp mơ hồ, API không an toàn, trùng chức năng, dependency hết hỗ trợ hoặc semantics không còn phù hợp.
+The reason should explain the issue: ambiguous syntax, unsafe API, duplicate functionality, end-of-life dependency, or outdated semantics.
 
 ### 5.5. Severity
 
-Warning có thể là mức mặc định; một số tính năng có rủi ro cao có thể phát error trong strict mode hoặc ở phiên bản gần removal. Severity phải có semantics ổn định.
+Warning can serve as the default; high-risk features may emit errors in strict mode or in versions close to removal. Severity must have stable semantics.
 
 ### 5.6. Owner
 
-Owner giúp người dùng tìm đúng nhóm khi replacement chưa đáp ứng một trường hợp sử dụng đặc biệt.
+An owner helps users contact the right team when the replacement does not cover a specialized use case.
 
-## 6. Cú pháp khai báo marker trong DSL
+## 6. Marker Declaration Syntax in DSLs
 
-Có nhiều cách biểu diễn deprecation metadata. Lựa chọn phụ thuộc vào DSL có annotation, schema metadata hay registry tập trung.
+Deprecation metadata can be expressed in multiple ways depending on whether the DSL uses annotations, schema metadata, or a central registry.
 
-### 6.1. Annotation trên declaration
+### 6.1. Annotations on Declarations
 
 ~~~text
 @deprecated(
     since = "3.2",
     replacement = "healthProbe",
-    message = "Dùng healthProbe để khai báo kiểm tra sức khỏe."
+    message = "Use healthProbe to declare health checks."
 )
 option legacyHealthCheck: Boolean
 ~~~
 
-Annotation gắn marker trực tiếp với declaration và có thể được compiler đọc trong semantic model.
+Annotations attach markers directly to declarations so the compiler can read them into the semantic model.
 
-### 6.2. Metadata trong schema
+### 6.2. Metadata in Schemas
 
 ~~~yaml
 fields:
@@ -238,13 +238,13 @@ fields:
       message: "Use healthProbe instead."
 ~~~
 
-Cách này phù hợp với DSL có schema ngoài source.
+This suits DSLs with external schema definitions.
 
-### 6.3. Registry trung tâm
+### 6.3. Central Registry
 
-Một registry có thể lưu deprecation metadata theo element ID. Cách này giúp quản lý nhiều phiên bản và nhiều target nhưng cần đồng bộ registry với compiler.
+A registry can store deprecation metadata by element ID. This helps manage multiple versions and targets but requires keeping the registry synchronized with the compiler.
 
-### 6.4. Directive cho version compatibility
+### 6.4. Version Compatibility Directives
 
 ~~~text
 compatibility {
@@ -253,9 +253,9 @@ compatibility {
 }
 ~~~
 
-Directive này minh họa policy ở cấp project. Nó không nên xóa metadata hoặc làm biến mất deprecation khỏi report.
+This directive illustrates project-level policy. It should not erase metadata or hide deprecations from reports.
 
-### 6.5. Marker trên generated API
+### 6.5. Markers on Generated APIs
 
 ~~~java
 @Deprecated(since = "3.2", forRemoval = true)
@@ -264,25 +264,25 @@ public boolean legacyHealthCheck() {
 }
 ~~~
 
-Generator có thể truyền deprecation metadata của DSL sang target language nếu semantics tương thích.
+Generators can propagate DSL deprecation metadata into the target language if semantics are compatible.
 
-### 6.6. Syntax và metadata cần tách biệt
+### 6.6. Separating Syntax from Metadata
 
-Cú pháp marker trong source là một cách biểu diễn. Metadata lifecycle có thể được lưu trong model trung gian để nhiều backend và tool dùng chung.
+Source marker syntax is one representation. Lifecycle metadata can be stored in an intermediate model shared across backends and tools.
 
-## 7. Diagnostic cho thành phần deprecated
+## 7. Diagnostics for Deprecated Elements
 
-Diagnostic là cách người dùng nhận biết việc đang sử dụng một thành phần đã được đánh dấu.
+Diagnostics are how users discover they are using a marked element.
 
-### 7.1. Source location
+### 7.1. Source Location
 
-Diagnostic nên trỏ đến identifier hoặc toàn bộ declaration liên quan, không chỉ dòng đầu file.
+Diagnostics should point to the identifier or relevant declaration rather than line 1 of the file.
 
-### 7.2. Message có hành động
+### 7.2. Actionable Messages
 
-Thông báo tốt gồm tên phần tử, trạng thái, lý do, replacement và mốc loại bỏ nếu đã công bố.
+Good messages include element name, status, reason, replacement, and planned removal milestone if announced.
 
-Ví dụ:
+Example:
 
 ~~~text
 warning DSL-DP001:
@@ -292,119 +292,119 @@ warning DSL-DP001:
   See migration guide: /migration/health-probe
 ~~~
 
-### 7.3. Diagnostic code ổn định
+### 7.3. Stable Diagnostic Codes
 
-Mã như DSL-DP001 giúp IDE, CI và suppression config tham chiếu mà không phụ thuộc câu chữ message.
+Codes like `DSL-DP001` allow IDEs, CI, and suppression configs to match diagnostics without depending on message wording.
 
 ### 7.4. Severity
 
-Warning phù hợp trong giai đoạn chuyển tiếp. Strict mode có thể nâng warning thành error để ngăn source mới dùng API cũ.
+Warnings suit the transition period. Strict mode can promote warnings to errors to stop new source from adopting legacy APIs.
 
-### 7.5. Replacement hint
+### 7.5. Replacement Hints
 
-IDE có thể hiển thị quick fix hoặc code action. Hint nên được tạo từ migration rule đã xác minh, không suy đoán chỉ từ tên.
+IDEs can offer quick fixes or code actions. Hints should derive from verified migration rules rather than guessing from names alone.
 
-### 7.6. Diagnostic không lặp
+### 7.6. Avoiding Duplicate Diagnostics
 
-Một declaration được tham chiếu ở nhiều nơi có thể tạo nhiều diagnostic. Tool nên chọn cách báo phù hợp: tại declaration, tại từng use site hoặc kết hợp cả hai với grouping.
+A declaration referenced in many places can emit many diagnostics. Tools should choose an appropriate reporting strategy: at the declaration, at each use site, or grouped across both.
 
-### 7.7. Không che lỗi khác
+### 7.7. Do Not Obscure Other Errors
 
-Deprecation warning không nên làm mất syntax/type error thực sự. Diagnostic engine cần phân loại và sắp xếp để lỗi blocking dễ nhận biết.
+Deprecation warnings must not hide real syntax or type errors. The diagnostic engine should categorize and prioritize blocking errors clearly.
 
-## 8. Deprecation policy và severity
+## 8. Deprecation Policy and Severity
 
-Policy xác định mức độ nghiêm trọng, thời gian chuyển tiếp và điều kiện sử dụng.
+Policies define severity, transition duration, and usage conditions.
 
-### 8.1. Warning mặc định
+### 8.1. Default Warnings
 
-Khi thành phần lần đầu deprecated, compiler thường phát warning nhưng vẫn cho phép build. Điều này tạo cơ hội di trú mà không phá pipeline ngay.
+When an element is first deprecated, compilers typically emit warnings while allowing builds to succeed. This allows migration without immediately breaking pipelines.
 
-### 8.2. Warning as error
+### 8.2. Warnings as Errors
 
-Project có thể bật chế độ coi warning là error. Chế độ này hữu ích để ngăn thêm usage mới trong repository đã sẵn sàng chuyển đổi.
+Projects can enable treating warnings as errors. This prevents introducing new legacy usages in repositories ready to transition.
 
-### 8.3. Strict mode
+### 8.3. Strict Mode
 
-Strict mode có thể từ chối deprecated feature hoặc chỉ cho phép trong phạm vi compatibility được cấu hình. Cần phân biệt strict validation với việc tính năng đã bị remove toàn cục.
+Strict mode can reject deprecated features or permit them only within configured compatibility scopes. Distinguish strict validation from global removal.
 
-### 8.4. Security deprecation
+### 8.4. Security Deprecations
 
-Nếu một option có hành vi không an toàn, policy có thể rút ngắn thời gian chuyển tiếp hoặc phát error ngay ở môi trường production. Lý do và tác động cần được công bố.
+If an option has unsafe behavior, policy may shorten the transition window or error immediately in production environments. Reasons and impact must be publicized.
 
-### 8.5. No replacement
+### 8.5. No Replacement
 
-Không phải tính năng nào cũng có replacement. Diagnostic cần giải thích tính năng bị loại vì không còn cần thiết, không an toàn hoặc không có cách hỗ trợ tiếp.
+Not every feature has a direct replacement. Diagnostics must explain whether the feature was dropped because it was unnecessary, unsafe, or unmaintainable.
 
-### 8.6. Exception
+### 8.6. Exceptions
 
-Một số consumer có thể cần dùng tính năng cũ trong thời gian dài. Exception phải có phạm vi, owner, lý do và thời hạn; không nên tạo suppression vô thời hạn.
+Some consumers may need legacy features longer. Exceptions must specify scope, owner, reason, and expiration; never create indefinite suppressions.
 
-### 8.7. Policy nhất quán
+### 8.7. Consistent Policies
 
-Các module của cùng DSL nên dùng cách phân loại và mã diagnostic nhất quán để người dùng không phải học một quy tắc khác cho từng plugin.
+Modules within the same DSL should use consistent classifications and diagnostic codes so users do not need to learn different rules per plugin.
 
-## 9. Quy tắc thời gian chuyển tiếp
+## 9. Transition Timeline Rules
 
-Thời gian từ deprecation đến removal cần đủ để người dùng nâng cấp và kiểm thử.
+The window from deprecation to removal must give users enough time to upgrade and test.
 
-### 9.1. Theo semantic version
+### 9.1. By Semantic Version
 
-Một policy có thể đánh dấu trong minor release và loại bỏ ở major release tiếp theo. Tuy nhiên, DSL cần công bố compatibility policy cụ thể.
+A policy may deprecate in a minor release and remove in the next major release. However, the DSL must publish its concrete compatibility policy.
 
-### 9.2. Theo ngày sunset
+### 9.2. By Sunset Date
 
-API hoặc dịch vụ tích hợp có thể dùng ngày sunset vì consumer không phải lúc nào cũng nâng cấp theo version compiler.
+APIs or integration services may use sunset dates because consumers do not always upgrade in lockstep with compiler versions.
 
-### 9.3. Theo mức sử dụng
+### 9.3. By Usage Level
 
-Telemetry có thể cho biết mức độ sử dụng, nhưng dữ liệu cần được thu thập hợp pháp, minh bạch và không chứa nội dung nhạy cảm.
+Telemetry can indicate adoption levels, provided data is collected lawfully, transparently, and without sensitive contents.
 
-### 9.4. Không thay đổi mốc tùy tiện
+### 9.4. Avoid Arbitrary Milestone Shifts
 
-Nếu removal target thay đổi, release note và migration guide cần cập nhật. Dời mốc liên tục làm người dùng mất niềm tin.
+If a removal target changes, update release notes and migration guides. Repeatedly pushing dates back erodes user trust.
 
-### 9.5. Consumer cũ và mới
+### 9.5. Old and New Consumers
 
-Trong thời gian chuyển tiếp, producer và consumer có thể chạy version khác nhau. Compatibility layer cần hỗ trợ tổ hợp version được công bố.
+During transitions, producers and consumers may run different versions. Compatibility layers must support published version combinations.
 
-### 9.6. Hỗ trợ LTS
+### 9.6. LTS Support
 
-Một số DSL có phiên bản hỗ trợ dài hạn. Tính năng deprecated có thể được giữ lâu hơn trong nhánh LTS, trong khi nhánh mới tiến tới removal.
+Some DSLs maintain Long-Term Support releases. Deprecated features may remain longer in LTS branches while mainline branches proceed toward removal.
 
-### 9.7. End-of-support
+### 9.7. End of Support
 
-Removal khỏi DSL và kết thúc hỗ trợ cho runtime/provider là hai mốc có thể khác nhau. Tài liệu cần nói rõ compiler còn nhận cú pháp nhưng service phía sau không còn được hỗ trợ hay không.
+Removal from the DSL and end of support for the underlying runtime/provider are two milestones that may differ. Documentation must clarify if the compiler still accepts syntax whose backing service is no longer supported.
 
-## 10. Replacement và migration guidance
+## 10. Replacement and Migration Guidance
 
-Marker có giá trị nhất khi người dùng biết phải làm gì tiếp theo.
+Markers are most effective when users know what action to take next.
 
-### 10.1. Replacement trực tiếp
+### 10.1. Direct Replacements
 
-Nếu oldOption được thay một-một bằng newOption, metadata có thể cung cấp replacement identifier và quick fix.
+If `oldOption` maps one-to-one to `newOption`, metadata can supply the replacement identifier and a quick fix.
 
-### 10.2. Replacement có cấu trúc
+### 10.2. Structured Replacements
 
-Một field boolean có thể được thay bằng object nhiều field. Migration cần chuyển semantics, không chỉ đổi tên.
+A boolean field may be replaced by a multi-field object. Migration must translate semantics, not merely rename identifiers.
 
-### 10.3. Replacement phụ thuộc ngữ cảnh
+### 10.3. Context-Dependent Replacements
 
-Cùng một API cũ có thể được thay bằng hai API mới tùy cách sử dụng. Không thể cung cấp một quick fix duy nhất cho mọi trường hợp.
+One legacy API may map to two different new APIs depending on usage context. A single universal quick fix cannot cover every case.
 
-### 10.4. Migration guide
+### 10.4. Migration Guides
 
-Guide nên mô tả lý do, trước/sau, thay đổi semantics, điều kiện cần, các trường hợp không tự động chuyển được và cách xác minh.
+Guides should describe rationale, before/after examples, semantic shifts, prerequisites, non-automatable cases, and verification steps.
 
-### 10.5. Migration example
+### 10.5. Migration Example
 
 ~~~text
-# Cú pháp cũ
+# Legacy syntax
 service api {
     legacyHealthCheck = true
 }
 
-# Cú pháp mới
+# New syntax
 service api {
     healthProbe {
         path = "/health"
@@ -413,29 +413,29 @@ service api {
 }
 ~~~
 
-### 10.6. Behavior mapping
+### 10.6. Behavior Mapping
 
-Nếu option cũ có default hoặc behavior khác option mới, migration phải nêu cách giữ nguyên behavior. Chỉ đổi cú pháp có thể làm thay đổi vận hành.
+If the old option has different defaults or behavior from the new option, migration must show how to preserve behavior. Changing syntax alone can alter operations.
 
-### 10.7. Manual steps
+### 10.7. Manual Steps
 
-Một số migration cần tạo resource, thay credential, cập nhật endpoint hoặc điều chỉnh deployment. Guide phải đánh dấu các bước không thể tự động.
+Some migrations require provisioning resources, rotating credentials, updating endpoints, or adjusting deployments. Guides must call out steps that cannot be automated.
 
 ### 10.8. Verification
 
-Sau migration, chạy parser, validator, tests và plan preview. Người dùng cần biết cách xác nhận cấu hình mới tương đương hoặc chấp nhận thay đổi có chủ đích.
+After migration, run parsers, validators, tests, and plan previews. Users need clear ways to verify behavioral equivalence or accept intentional changes.
 
-## 11. Automatic migration và code actions
+## 11. Automatic Migration and Code Actions
 
-Công cụ có thể tự động sửa một số trường hợp đơn giản.
+Tools can automate straightforward cases.
 
-### 11.1. Quick fix
+### 11.1. Quick Fixes
 
-IDE có thể cung cấp action chuyển identifier cũ sang identifier mới khi mapping chắc chắn.
+IDEs can offer actions converting old identifiers to new ones when the mapping is unambiguous.
 
-### 11.2. Rewrite rule
+### 11.2. Rewrite Rules
 
-Migration tool có thể định nghĩa pattern cũ và replacement mới, kèm điều kiện áp dụng.
+Migration tools can define old patterns and new replacements along with applicability conditions.
 
 ~~~text
 rewrite {
@@ -444,473 +444,473 @@ rewrite {
 }
 ~~~
 
-### 11.3. AST-based migration
+### 11.3. AST-Based Migration
 
-Nên sửa AST hoặc syntax tree có source span thay vì dùng tìm/thay chuỗi toàn văn. Cách này giảm nguy cơ sửa comment, string literal hoặc identifier không liên quan.
+Modify ASTs or syntax trees carrying source spans rather than running full-text search/replace. This lowers the risk of altering comments, string literals, or unrelated identifiers.
 
-### 11.4. Semantic migration
+### 11.4. Semantic Migration
 
-Nếu thay đổi cần hiểu type, scope hoặc context, migration tool nên dùng semantic model để xác định đúng target.
+When changes depend on types, scopes, or context, migration tools should use the semantic model to pinpoint targets accurately.
 
-### 11.5. Idempotent migration
+### 11.5. Idempotent Migration
 
-Chạy migration nhiều lần không nên tiếp tục làm source thay đổi. Tool cần nhận diện source đã được chuyển đổi.
+Running a migration repeatedly should not keep modifying already migrated source. Tools must recognize source that has already been converted.
 
-### 11.6. Preview diff
+### 11.6. Diff Previews
 
-Hiển thị diff trước khi ghi file. Người dùng có thể review các thay đổi và từ chối phần không phù hợp.
+Show diffs before writing files. Users can review changes and reject inappropriate edits.
 
-### 11.7. Backup và rollback
+### 11.7. Backup and Rollback
 
-Migration tool nên hỗ trợ version control diff hoặc backup theo policy. Nếu migration tạo lỗi, người dùng cần phục hồi dễ dàng.
+Migration tools should rely on version control diffs or policy-compliant backups. If migration introduces errors, users need easy recovery.
 
-### 11.8. Partial migration
+### 11.8. Partial Migration
 
-Tool có thể chuyển những trường hợp rõ ràng và báo các trường hợp cần thao tác thủ công. Không nên giả vờ migration hoàn tất nếu còn usage cũ chưa xử lý.
+Tools can convert clear-cut cases and flag complex cases for manual action. Never claim migration is complete while unresolved legacy usages remain.
 
-## 12. Deprecation trong parser và compiler
+## 12. Deprecation in Parsers and Compilers
 
-Compiler cần nhận diện thành phần deprecated ở đúng giai đoạn và tạo diagnostic mà không làm sai semantics trong giai đoạn chuyển tiếp.
+Compilers must detect deprecated elements at the appropriate stage and emit diagnostics without breaking semantics during the transition window.
 
-### 12.1. Parser compatibility
+### 12.1. Parser Compatibility
 
-Parser có thể tiếp tục chấp nhận cú pháp cũ. AST node có thể giữ source span và element identity để semantic analyzer phát warning.
+Parsers can continue accepting legacy syntax. AST nodes can preserve source spans and element identities so semantic analyzers emit warnings.
 
-### 12.2. Semantic resolution
+### 12.2. Semantic Resolution
 
-Deprecation có thể chỉ được xác định sau khi resolve symbol. Một identifier có cùng tên nhưng thuộc namespace khác không nhất thiết là API deprecated.
+Deprecation may only be determinable after symbol resolution. An identifier sharing a name in another namespace is not necessarily the deprecated API.
 
-### 12.3. Type checker
+### 12.3. Type Checkers
 
-Type hoặc function deprecated có thể được đánh dấu trong symbol metadata. Khi expression tham chiếu nó, type checker hoặc diagnostic pass phát warning.
+Deprecated types or functions can be flagged in symbol metadata. When expressions reference them, the type checker or diagnostic pass emits warnings.
 
 ### 12.4. Lowering
 
-Compiler có thể chuyển cú pháp cũ sang cùng IR với cú pháp mới. Điều này giúp giữ behavior trong thời gian chuyển tiếp.
+The compiler can lower legacy syntax into the same IR as the new syntax, keeping behavior consistent during transitions.
 
-### 12.5. Error recovery
+### 12.5. Error Recovery
 
-Khi thành phần đã removed, parser có thể tạo diagnostic chuyên biệt nếu nhận diện được cú pháp cũ. Không nên âm thầm bỏ qua declaration.
+Once an element is removed, the parser can emit specialized diagnostics if it recognizes the old syntax rather than silently skipping the declaration.
 
-### 12.6. Version gates
+### 12.6. Version Gates
 
-Parser hoặc semantic analyzer cần biết DSL language version. Cùng một token có thể hợp lệ ở version cũ, deprecated ở version giữa và lỗi ở version mới.
+Parsers or semantic analyzers must know the DSL language version. The same token may be valid in an older version, deprecated in an intermediate version, and an error in a newer version.
 
-### 12.7. Compiler plugin
+### 12.7. Compiler Plugins
 
-Plugin có thể cung cấp deprecation metadata cho declaration của nó. Compiler cần xác định plugin nào sở hữu element và cách hiển thị source location.
+Plugins can attach deprecation metadata to their declarations. The compiler must track which plugin owns an element and how to render source locations.
 
-### 12.8. Generated code
+### 12.8. Generated Code
 
-Nếu DSL deprecated feature được lower sang code mới, compiler có thể phát warning ở DSL source mà không nhất thiết tạo warning ở generated source. Tránh nhân đôi diagnostic khó hiểu.
+If a deprecated DSL feature lowers to newer code, the compiler can emit warnings on the DSL source without necessarily emitting warnings on generated code, avoiding confusing duplicate diagnostics.
 
-## 13. Deprecation và versioning của DSL
+## 13. Deprecation and DSL Versioning
 
-Deprecation phải gắn với chính sách versioning của ngôn ngữ và công cụ.
+Deprecation must align with language and tooling versioning policies.
 
-### 13.1. Language version
+### 13.1. Language Version
 
-File DSL có thể khai báo version hoặc được project cấu hình version. Compiler dùng version này để quyết định feature nào stable, deprecated hoặc removed.
+DSL files can declare a version or inherit a project-configured version. The compiler uses this to decide which features are stable, deprecated, or removed.
 
-### 13.2. Compiler version
+### 13.2. Compiler Version
 
-Compiler mới có thể hỗ trợ nhiều language version. Cần tách compiler implementation version khỏi DSL language version.
+A newer compiler may support multiple language versions. Separate the compiler implementation version from the DSL language version.
 
-### 13.3. Semantic versioning
+### 13.3. Semantic Versioning
 
-Nếu DSL tuân theo SemVer, việc đánh dấu deprecated thường có thể xuất hiện trong minor release; removal có thể là breaking change ở major release. Đây là policy cần được công bố, không phải quy luật tự động cho mọi DSL.
+If a DSL follows SemVer, deprecations typically appear in minor releases and removals as breaking changes in major releases. This is an explicit policy to publish rather than an automatic rule for all DSLs.
 
-### 13.4. Compatibility mode
+### 13.4. Compatibility Mode
 
-Compiler có thể cung cấp mode để đọc source cũ. Compatibility mode cần giới hạn rõ version range và không nên tồn tại vô thời hạn.
+Compilers can offer modes to read legacy source. Compatibility modes need explicit version bounds and should not persist indefinitely.
 
-### 13.5. Version matrix
+### 13.5. Version Matrix
 
-Tài liệu có thể thể hiện element được giới thiệu, deprecated và removed ở từng version. Matrix giúp người dùng xác định bước nâng cấp.
+Documentation can display when elements were introduced, deprecated, and removed per version, helping users plan upgrade steps.
 
-### 13.6. Version pinning
+### 13.6. Version Pinning
 
-Project nên pin language version hoặc compiler toolchain để build không đổi behavior bất ngờ khi cài phiên bản mới.
+Projects should pin language versions or compiler toolchains so builds do not shift behavior unexpectedly upon tool upgrades.
 
-### 13.7. Default language version
+### 13.7. Default Language Version
 
-Nếu compiler tự chọn language version mới nhất, project cũ có thể gặp warning hoặc error mới. Việc nâng default cần có kế hoạch và thông báo.
+If the compiler defaults to the latest language version automatically, existing projects may encounter new warnings or errors. Raising the default requires planning and communication.
 
-## 14. Deprecation trong schema và configuration
+## 14. Deprecation in Schemas and Configurations
 
-DSL cấu hình thường có nhiều file được lưu lâu dài. Schema evolution cần hỗ trợ đọc cấu hình cũ và khuyến khích ghi cấu hình mới.
+Configuration DSLs often accumulate long-lived files. Schema evolution must support reading old configs while encouraging writing new ones.
 
-### 14.1. Deprecated field
+### 14.1. Deprecated Fields
 
-Một field cũ có thể được nhận khi đọc nhưng không được sinh ra trong output mới. Parser phát warning và ánh xạ sang model mới.
+An old field can be accepted on read while omitted from newly generated output. The parser emits a warning and maps it into the new model.
 
-### 14.2. Deprecated default
+### 14.2. Deprecated Defaults
 
-Một default cũ có thể được thay bằng default an toàn hơn. Thay đổi default có thể ảnh hưởng behavior ngay cả khi người dùng không khai báo field, vì vậy cần migration note.
+An old default can be replaced by a safer one. Changing defaults alters behavior even when users omit the field, requiring explicit migration notes.
 
-### 14.3. Alias
+### 14.3. Aliases
 
-Schema có thể hỗ trợ alias từ tên cũ sang tên mới. Alias cần có diagnostic để source không tiếp tục dùng tên cũ mãi.
+Schemas can support aliases from old names to new names. Aliases must emit diagnostics so source does not stay on legacy names forever.
 
-### 14.4. Unknown fields
+### 14.4. Unknown Fields
 
-Khi field đã removed, nên phát error có hướng dẫn thay thế nếu compiler còn nhận diện được tên cũ. Không âm thầm bỏ qua field có thể ảnh hưởng semantics.
+Once a field is removed, emit an error pointing to the replacement if the compiler still recognizes the old name. Never silently ignore fields that affect semantics.
 
-### 14.5. Configuration normalization
+### 14.5. Configuration Normalization
 
-Sau khi đọc source cũ, model nội bộ có thể được chuẩn hóa về schema hiện tại. Cần giữ source provenance để diagnostic và formatter vẫn trỏ đúng chỗ.
+After reading legacy source, the internal model can normalize to the current schema. Preserve source provenance so diagnostics and formatters point to the right locations.
 
-### 14.6. Read compatibility và write compatibility
+### 14.6. Read Compatibility vs. Write Compatibility
 
-Một tool có thể đọc schema cũ nhưng chỉ ghi schema mới. Phân biệt hai khả năng này giúp migration tool hoạt động mà không tạo thêm cấu hình legacy.
+A tool may read old schemas while writing only new schemas. Separating these capabilities allows migration tools to operate without generating new legacy configs.
 
-### 14.7. Round-trip behavior
+### 14.7. Round-Trip Behavior
 
-Nếu formatter đọc file cũ rồi ghi lại, cần quyết định có giữ cú pháp cũ hay chuyển sang cú pháp mới. Hành vi này phải được công bố và test.
+If a formatter reads an old file and writes it back, decide whether it preserves legacy syntax or upgrades to new syntax. Document and test this behavior explicitly.
 
-## 15. Deprecation của API, plugin và generated code
+## 15. Deprecation of APIs, Plugins, and Generated Code
 
-DSL thường tạo ra hoặc gọi các API bên ngoài. Deprecation có thể truyền qua nhiều lớp.
+DSLs often generate or invoke external APIs. Deprecation can propagate across multiple layers.
 
-### 15.1. API wrapper
+### 15.1. API Wrappers
 
-Nếu DSL wrapper một API runtime đã deprecated, marker nên chỉ rõ cả DSL replacement và runtime dependency version cần có.
+If a DSL wraps a deprecated runtime API, markers should state both the DSL replacement and the required runtime dependency version.
 
-### 15.2. Plugin API
+### 15.2. Plugin APIs
 
-Plugin author có thể đánh dấu extension point cũ và cung cấp extension point mới. Host compiler cần hiển thị warning khi plugin hoặc project sử dụng extension cũ.
+Plugin authors can deprecate old extension points and provide new ones. The host compiler must warn when plugins or projects use old extensions.
 
-### 15.3. Generated API annotation
+### 15.3. Generated API Annotations
 
-Generator có thể phát annotation tương ứng của target language, ví dụ Java Deprecated. Cần kiểm tra semantics annotation ở target version.
+Generators can emit the target language's native annotations, such as Java `@Deprecated`. Verify annotation semantics in the target version.
 
-### 15.4. Compatibility adapter
+### 15.4. Compatibility Adapters
 
-Có thể giữ adapter hoặc forwarding method để code cũ tiếp tục hoạt động. Adapter nên có test bảo đảm behavior tương đương và có removal plan.
+Adapters or forwarding methods can keep legacy code running. Adapters need tests confirming equivalent behavior and a removal plan.
 
-### 15.5. Dependency deprecation
+### 15.5. Dependency Deprecation
 
-Nếu package bị deprecated upstream, dependency analyzer có thể hiển thị warning trong build report. Cần phân biệt upstream deprecation với deprecation do DSL project tự đặt.
+If a package is deprecated upstream, dependency analyzers can surface warnings in build reports. Distinguish upstream deprecations from deprecations authored by the DSL project.
 
-### 15.6. Binary compatibility
+### 15.6. Binary Compatibility
 
-Xóa method hoặc class được generated code public hóa có thể phá binary consumer. Cần API/ABI compatibility test trước removal.
+Deleting public methods or classes from generated code can break binary consumers. Run API/ABI compatibility tests before removal.
 
-### 15.7. Plugin ecosystem
+### 15.7. Plugin Ecosystems
 
-Trước khi loại extension point, cần thông báo cho plugin authors và có thể cung cấp compatibility shim hoặc migration window riêng.
+Before removing extension points, notify plugin authors and consider offering compatibility shims or dedicated migration windows.
 
-## 16. Deprecation trong event và integration contract
+## 16. Deprecation in Events and Integration Contracts
 
-Event schema và API contract thường có nhiều consumer triển khai độc lập.
+Event schemas and API contracts often serve independently deployed consumers.
 
-### 16.1. Deprecated event field
+### 16.1. Deprecated Event Fields
 
-Producer có thể tiếp tục phát field cũ trong giai đoạn chuyển tiếp, đồng thời phát field mới. Consumer mới chuyển sang field mới trước khi producer ngừng field cũ.
+Producers can keep emitting old fields alongside new fields during transitions. New consumers switch to new fields before producers drop old ones.
 
-### 16.2. Deprecated event type
+### 16.2. Deprecated Event Types
 
-Một event type cũ có thể được thay bằng event mới có semantics rõ hơn. Cần mapping và thời gian song song để consumer di trú.
+An old event type may be replaced by a new event with clearer semantics. Provide mappings and an overlap period for consumers to migrate.
 
-### 16.3. Schema registry
+### 16.3. Schema Registries
 
-Registry có thể lưu deprecated metadata và enforce compatibility policy. Build pipeline có thể từ chối thêm consumer dependency mới vào field đã deprecated.
+Registries can store deprecation metadata and enforce compatibility policies. Build pipelines can block new consumer dependencies on deprecated fields.
 
-### 16.4. Consumer inventory
+### 16.4. Consumer Inventory
 
-Cần biết consumer nào còn dùng field hoặc event cũ. Không nên xóa contract chỉ dựa trên việc producer không còn dùng nội bộ.
+Identify which consumers still read old fields or events. Never delete contracts solely because the producer no longer uses them internally.
 
-### 16.5. Dual publish
+### 16.5. Dual Publishing
 
-Trong một số migration, producer có thể publish event cũ và mới song song. Cần tránh consumer xử lý cả hai và tạo side effect trùng.
+In some migrations, producers publish old and new events concurrently. Prevent consumers from processing both and causing duplicate side effects.
 
-### 16.6. Sunset date
+### 16.6. Sunset Dates
 
-Webhook endpoint hoặc API version có thể công bố sunset date. Cần thông báo trước và cung cấp hướng dẫn chuyển sang endpoint mới.
+Webhook endpoints or API versions can publish sunset dates. Announce in advance and provide migration instructions to the new endpoint.
 
-### 16.7. Contract testing
+### 16.7. Contract Testing
 
-Consumer-driven contract test giúp xác định consumer còn phụ thuộc field cũ trước khi removal.
+Consumer-driven contract tests help identify consumers still depending on old fields before removal.
 
-## 17. Deprecation trong CLI và automation
+## 17. Deprecation in CLI and Automation
 
-CLI flags và environment variables thường nằm trong script CI/CD hoặc automation khó phát hiện bằng cách tìm source DSL đơn thuần.
+CLI flags and environment variables often live inside CI/CD scripts or automation that simple DSL source searches miss.
 
-### 17.1. Deprecated flag
+### 17.1. Deprecated Flags
 
-CLI có thể tiếp tục nhận flag cũ và in warning đến stderr. Warning nên xuất hiện một lần theo command invocation hoặc được group để không gây nhiễu.
+The CLI can keep accepting legacy flags while printing warnings to `stderr`. Warnings should appear once per invocation or be grouped to avoid noise.
 
-### 17.2. Replacement flag
+### 17.2. Replacement Flags
 
-Thông báo cần chỉ ra flag mới và cách giữ nguyên behavior. Nếu flag cũ có nhiều semantics, migration có thể cần sửa nhiều tham số.
+Messages should name the new flag and explain how to preserve behavior. If the old flag combined multiple semantics, migration may require several parameters.
 
-### 17.3. Environment variable
+### 17.3. Environment Variables
 
-Tên biến môi trường cũ có thể được hỗ trợ tạm thời. Nếu cả tên cũ và mới đều được đặt, cần quy định precedence và phát diagnostic.
+Legacy environment variable names may be supported temporarily. If both old and new variables are set, define precedence and emit a diagnostic.
 
-### 17.4. Script compatibility
+### 17.4. Script Compatibility
 
-Automation có thể chạy ở môi trường không tương tác. Warning nên có mã ổn định và chế độ CI để nâng thành error khi nhóm đã sẵn sàng.
+Automation may run non-interactively. Warnings need stable codes and a CI mode to elevate them to errors once teams are ready.
 
-### 17.5. Machine-readable output
+### 17.5. Machine-Readable Output
 
-CLI có thể xuất deprecation findings dưới dạng JSON hoặc SARIF để CI tổng hợp và theo dõi theo repository.
+CLIs can export deprecation findings as JSON or SARIF for CI aggregation and repository tracking.
 
-### 17.6. Shell completion và help
+### 17.6. Shell Completion and Help
 
-Help và completion nên ưu tiên option mới, đánh dấu option cũ deprecated hoặc ẩn khỏi gợi ý thông thường nhưng vẫn nhận trong compatibility period.
+Help text and completions should prioritize new options, marking legacy options as deprecated or hiding them from standard suggestions while still accepting them during the compatibility window.
 
-## 18. Suppression và exception management
+## 18. Suppression and Exception Management
 
-Đôi khi người dùng chưa thể di trú ngay. Suppression cho phép quản lý cảnh báo có kiểm soát.
+Users cannot always migrate immediately. Suppression enables controlled management of warnings.
 
-### 18.1. Suppress theo element
+### 18.1. Element-Level Suppression
 
-Có thể suppress một diagnostic cụ thể tại declaration hoặc use site. Phạm vi cần nhỏ để không che warning khác.
+Suppress a specific diagnostic at a declaration or use site. Keep scopes narrow so other warnings are not masked.
 
-### 18.2. Suppress theo file hoặc project
+### 18.2. File- or Project-Level Suppression
 
-Project có thể có baseline cho legacy usage. Baseline nên có owner, lý do và thời hạn review.
+Projects can maintain baselines for legacy usage. Baselines need owners, reasons, and review dates.
 
-### 18.3. Expiring suppression
+### 18.3. Expiring Suppressions
 
-Suppression có ngày hết hạn hoặc target version để không trở thành giải pháp vĩnh viễn.
+Suppressions with expiration dates or target versions prevent temporary exemptions from becoming permanent.
 
-### 18.4. Không suppress security-critical removal
+### 18.4. Never Suppress Security-Critical Removals
 
-Với tính năng nguy hiểm hoặc đã bị cấm, suppression không nên khôi phục khả năng thực thi trong production nếu policy không cho phép.
+For dangerous or prohibited features, suppression must not restore runtime execution in production if policy forbids it.
 
-### 18.5. Suppression metadata
+### 18.5. Suppression Metadata
 
-Lưu diagnostic code, scope, reason, owner và expiry. Không chỉ tắt warning mà không để lại dấu vết.
+Record diagnostic code, scope, reason, owner, and expiry. Never silence warnings without an audit trail.
 
-### 18.6. CI policy
+### 18.6. CI Policies
 
-CI có thể cho phép baseline hiện tại nhưng chặn số usage deprecated tăng thêm. Cách này giúp giảm nợ di trú theo từng pull request.
+CI can permit an existing baseline while blocking any increase in deprecated usage, steadily shrinking migration debt pull request by pull request.
 
-### 18.7. Review exception
+### 18.7. Reviewing Exceptions
 
-Exception nên được xem xét lại khi nâng major version hoặc đến gần removal target.
+Review exceptions when upgrading major versions or approaching removal targets.
 
-## 19. Theo dõi mức sử dụng và mức độ di trú
+## 19. Tracking Usage and Migration Progress
 
-Đội phát triển cần dữ liệu để biết deprecation có thể tiến tới removal hay chưa.
+Maintainers need data to decide whether a deprecation is ready for removal.
 
-### 19.1. Static usage scan
+### 19.1. Static Usage Scans
 
-Quét repository để tìm identifier, directive hoặc field deprecated. Static scan có thể phát hiện source usage nhưng có thể bỏ sót dynamic config.
+Scan repositories for deprecated identifiers, directives, or fields. Static scans catch source usage though they may miss dynamic configs.
 
-### 19.2. Compiler diagnostics
+### 19.2. Compiler Diagnostics
 
-Compiler report số lần từng diagnostic xuất hiện theo project hoặc build. Có thể dùng dữ liệu cục bộ trong CI mà không gửi source ra ngoài.
+Compilers report diagnostic counts per project or build. Local CI metrics can be collected without sending source externally.
 
-### 19.3. Runtime telemetry
+### 19.3. Runtime Telemetry
 
-Runtime có thể ghi nhận việc sử dụng API cũ nếu policy cho phép. Telemetry cần tôn trọng privacy, tenant isolation và data retention.
+Runtimes can record legacy API calls when policy permits. Telemetry must respect privacy, tenant isolation, and data retention rules.
 
-### 19.4. Consumer inventory
+### 19.4. Consumer Inventories
 
-Với event/API contract, catalog có thể theo dõi consumer và version đang sử dụng. Đây là dữ liệu quan trọng trước khi ngừng endpoint hoặc field.
+For event/API contracts, catalogs track consumers and active versions. This data is essential before retiring endpoints or fields.
 
-### 19.5. Migration progress
+### 19.5. Migration Progress
 
-Dashboard có thể cho biết số project đã chuyển, số warning còn lại, exception đang mở và owner chịu trách nhiệm.
+Dashboards can show migrated project counts, remaining warnings, open exceptions, and responsible owners.
 
-### 19.6. Không dựa vào số liệu thiếu
+### 19.6. Do Not Rely on Missing Telemetry
 
-Không thấy usage trong telemetry không chứng minh không còn consumer. Cần kết hợp repository scan, contract registry, support channel và thông báo chính thức.
+Zero observed usage in telemetry does not prove zero consumers exist. Combine repository scans, contract registries, support channels, and formal notices.
 
-### 19.7. Removal readiness
+### 19.7. Removal Readiness
 
-Tiêu chí có thể gồm không còn internal usage, consumer quan trọng đã chuyển, replacement ổn định, migration tool sẵn sàng và support window đã kết thúc.
+Criteria may include zero internal usage, key consumers migrated, stable replacement, ready migration tools, and elapsed support window.
 
-## 20. Quy trình deprecate một tính năng
+## 20. Process for Deprecating a Feature
 
-Một quy trình có thể chuẩn hóa việc đưa marker, truyền thông và loại bỏ.
+A structured process standardizes marking, communication, and removal.
 
-### 20.1. Xác định lý do
+### 20.1. Identify Rationale
 
-Ghi nhận vấn đề của tính năng cũ và lợi ích của replacement. Phân biệt cải tiến tiện ích với vấn đề bảo mật hoặc correctness khẩn cấp.
+Document problems with the legacy feature and benefits of the replacement. Distinguish convenience improvements from urgent security or correctness issues.
 
-### 20.2. Thiết kế replacement
+### 20.2. Design the Replacement
 
-Đảm bảo replacement có semantics rõ, tài liệu và test. Tránh deprecate API cũ trước khi có con đường thay thế khả dụng nếu không có lý do cấp thiết.
+Ensure the replacement has clear semantics, documentation, and tests. Avoid deprecating an old API before an actionable alternative exists unless urgent.
 
-### 20.3. Đánh giá tác động
+### 20.3. Assess Impact
 
-Tìm internal usage, public consumer, plugin, generated code, example, tutorial và automation. Xác định phạm vi breaking change.
+Locate internal usages, public consumers, plugins, generated code, examples, tutorials, and automation. Scope the breaking change.
 
-### 20.4. Thêm metadata và diagnostic
+### 20.4. Add Metadata and Diagnostics
 
-Đánh dấu declaration, cung cấp diagnostic code, message, replacement và version target. Test rằng warning xuất hiện đúng source span.
+Annotate declarations, define diagnostic codes, messages, replacements, and version targets. Test that warnings highlight exact source spans.
 
-### 20.5. Cung cấp migration tool
+### 20.5. Provide Migration Tooling
 
-Nếu có thể, tạo quick fix hoặc migration command. Với migration phức tạp, cung cấp hướng dẫn từng bước và ví dụ.
+Where feasible, provide quick fixes or migration commands. For complex migrations, supply step-by-step guides and examples.
 
-### 20.6. Công bố thay đổi
+### 20.6. Announce Changes
 
-Release note, migration guide, API reference và deprecation catalog cần được cập nhật cùng release.
+Update release notes, migration guides, API references, and the deprecation catalog alongside the release.
 
-### 20.7. Theo dõi usage
+### 20.7. Monitor Usage
 
-Thu thập số liệu phù hợp và xử lý phản hồi từ consumer. Nếu replacement chưa đủ, điều chỉnh kế hoạch có công bố.
+Collect appropriate metrics and address consumer feedback. If the replacement proves insufficient, adjust the schedule publicly.
 
-### 20.8. Xác nhận removal readiness
+### 20.8. Verify Removal Readiness
 
-Kiểm tra compatibility, test, consumer inventory và support commitments trước khi xóa.
+Confirm compatibility, tests, consumer inventories, and support commitments before deletion.
 
-### 20.9. Remove và dọn adapter
+### 20.9. Remove and Clean Up Adapters
 
-Loại parser branch, compatibility shim, test fixture legacy và documentation cũ theo kế hoạch. Giữ migration note lịch sử.
+Remove parser branches, compatibility shims, legacy test fixtures, and outdated docs as planned. Retain historical migration notes.
 
-## 21. Migration tool và codemod
+## 21. Migration Tools and Codemods
 
-Codemod là công cụ chuyển đổi source theo quy tắc có cấu trúc.
+A codemod transforms source according to structured rules.
 
-### 21.1. Pattern matching
+### 21.1. Pattern Matching
 
-Codemod nhận diện AST pattern cũ và thay bằng pattern mới. Pattern cần đủ cụ thể để tránh sửa nhầm.
+Codemods match legacy AST patterns and substitute new patterns. Patterns must be specific enough to avoid false rewrites.
 
-### 21.2. Semantic rewrite
+### 21.2. Semantic Rewrites
 
-Nếu replacement phụ thuộc type hoặc symbol resolution, codemod cần semantic model chứ không chỉ parse syntax.
+When replacements depend on types or symbol resolution, codemods require the semantic model rather than syntax parsing alone.
 
-### 21.3. Batch migration
+### 21.3. Batch Migration
 
-Có thể chạy trên toàn workspace hoặc repository. Tool cần báo số file đã sửa, số trường hợp bỏ qua và lý do.
+Can run across entire workspaces or repositories. Tools should report modified file counts, skipped cases, and reasons.
 
-### 21.4. Dry run
+### 21.4. Dry Run
 
-Dry run hiển thị diff mà không ghi file. Đây là bước hữu ích trước migration hàng loạt.
+Dry runs display diffs without writing files—an essential step prior to bulk migrations.
 
-### 21.5. Partial success
+### 21.5. Partial Success
 
-Codemod có thể chuyển phần an toàn và để lại TODO cho trường hợp phức tạp. Report phải chỉ rõ phần chưa chuyển.
+Codemods can transform safe cases while leaving `TODO` markers for complex cases. Reports must clearly list unconverted usages.
 
-### 21.6. Idempotence
+### 21.6. Idempotency
 
-Chạy codemod lần thứ hai không nên thay đổi source đã được chuyển đổi.
+Running a codemod a second time must not alter already migrated source.
 
-### 21.7. Versioned rules
+### 21.7. Versioned Rules
 
-Migration rule nên gắn với source version và target version. Điều này giúp chuỗi migration nhiều major release có thể được áp dụng tuần tự.
+Migration rules should bind to source and target versions so multi-major-release upgrade chains apply sequentially.
 
-### 21.8. Validation after rewrite
+### 21.8. Validation After Rewrite
 
-Sau codemod, parse, type-check và chạy tests trên source mới. Migration thành công về mặt text chưa bảo đảm semantics.
+After running a codemod, parse, type-check, and run tests on the new source. Textually successful migrations do not guarantee semantic correctness.
 
-## 22. Tương thích ngược và compatibility layer
+## 22. Backward Compatibility and Compatibility Layers
 
-Compatibility layer giữ cho consumer cũ hoạt động trong giai đoạn chuyển tiếp.
+Compatibility layers keep legacy consumers operating during transition periods.
 
-### 22.1. Parser alias
+### 22.1. Parser Aliases
 
-Parser nhận tên cũ và ánh xạ sang model mới. Warning giúp người dùng biết alias sẽ không tồn tại mãi.
+The parser accepts old names and maps them to the new model. Warnings remind users that aliases are temporary.
 
-### 22.2. Forwarding API
+### 22.2. Forwarding APIs
 
-Method cũ có thể gọi method mới. Cần kiểm tra tham số, default và exception semantics tương đương.
+Legacy methods can delegate to new methods. Verify that parameters, defaults, and exception semantics remain equivalent.
 
-### 22.3. Adapter
+### 22.3. Adapters
 
-Adapter chuyển object hoặc config cũ sang contract mới. Adapter nên được cô lập để dễ theo dõi usage và loại bỏ.
+Adapters translate legacy objects or configs to new contracts. Isolate adapters so usage is easy to track and remove.
 
-### 22.4. Dual read
+### 22.4. Dual Read
 
-Một service có thể đọc cả schema cũ và mới trong giai đoạn migration. Cần xác định precedence khi cả hai field cùng xuất hiện.
+A service can read both old and new schemas during migration. Define precedence when both fields are present.
 
-### 22.5. Dual write
+### 22.5. Dual Write
 
-Ghi cả field cũ và mới có thể hỗ trợ consumer chưa nâng cấp, nhưng có nguy cơ hai giá trị lệch nhau. Cần chọn một nguồn sự thật và quy tắc đồng bộ.
+Writing both old and new fields supports un-upgraded consumers, though the values risk diverging. Establish a single source of truth and synchronization rules.
 
-### 22.6. Compatibility cost
+### 22.6. Compatibility Costs
 
-Mỗi adapter tăng code, test và bề mặt bảo trì. Cần có removal date để compatibility layer không tồn tại vô thời hạn.
+Every adapter increases code, tests, and maintenance surface. Set removal dates so compatibility layers do not live forever.
 
-### 22.7. Compatibility test matrix
+### 22.7. Compatibility Test Matrix
 
-Test các tổ hợp producer/consumer/compiler version được hỗ trợ. Không nên tuyên bố tương thích rộng hơn phạm vi đã kiểm chứng.
+Test supported combinations of producer, consumer, and compiler versions. Never claim broader compatibility than verified.
 
-## 23. Tài liệu và truyền thông deprecation
+## 23. Documentation and Deprecation Communication
 
-Deprecation chỉ có hiệu quả nếu người dùng biết và hiểu cách hành động.
+Deprecation works only if users know about it and understand how to act.
 
-### 23.1. API reference
+### 23.1. API Reference
 
-Trang API cần đánh dấu rõ trạng thái, phiên bản deprecated, replacement và removal target.
+API reference pages must clearly mark status, deprecated version, replacement, and removal target.
 
-### 23.2. Migration guide
+### 23.2. Migration Guides
 
-Guide nên có ví dụ trước/sau, thay đổi semantics, bước thủ công và cách kiểm thử sau chuyển đổi.
+Guides should provide before/after examples, semantic changes, manual steps, and post-migration verification instructions.
 
-### 23.3. Release notes
+### 23.3. Release Notes
 
-Release note cần nêu phần tử nào mới deprecated, tại sao, ai bị ảnh hưởng và mốc dự kiến removal.
+Release notes must list newly deprecated elements, rationale, affected parties, and planned removal milestones.
 
-### 23.4. Deprecation catalog
+### 23.4. Deprecation Catalog
 
-Một catalog tập trung giúp tìm tất cả phần tử deprecated theo version, module, owner và replacement.
+A centralized catalog helps search all deprecated elements by version, module, owner, and replacement.
 
-### 23.5. IDE support
+### 23.5. IDE Support
 
-Hover, completion, quick fix và diagnostic panel giúp cảnh báo xuất hiện ngay trong workflow của developer.
+Hover info, completions, quick fixes, and diagnostic panels surface warnings directly in the developer's workflow.
 
-### 23.6. CI report
+### 23.6. CI Reports
 
-CI có thể tổng hợp warning theo repository và tạo issue hoặc report cho owner. Cần tránh tạo noise cho mỗi lần build.
+CI can aggregate warnings by repository and open issues or reports for owners. Avoid flooding every build with excessive noise.
 
-### 23.7. Communication timeline
+### 23.7. Communication Timelines
 
-Với thay đổi lớn, thông báo trước trong roadmap hoặc release candidate để consumer có thời gian thử nghiệm.
+For major changes, announce early in roadmaps or release candidates so consumers have time to test.
 
-## 24. Kiểm thử deprecation markers
+## 24. Testing Deprecation Markers
 
-Marker cũng là behavior của compiler và tooling, vì vậy cần được kiểm thử.
+Markers are compiler and tooling behavior and must be tested accordingly.
 
-### 24.1. Diagnostic presence
+### 24.1. Diagnostic Presence
 
-Sử dụng element deprecated phải tạo diagnostic đúng code, severity và source span.
+Using a deprecated element must emit a diagnostic with the expected code, severity, and source span.
 
-### 24.2. Non-deprecated usage
+### 24.2. Non-Deprecated Usage
 
-Element thay thế không được phát warning cũ. Test này tránh marker lan nhầm sang declaration khác.
+The replacement element must not emit the legacy warning. This prevents markers from leaking onto other declarations.
 
-### 24.3. Version boundary
+### 24.3. Version Boundaries
 
-Kiểm tra behavior ở version trước deprecation, version bắt đầu deprecated và version removal.
+Test behavior in the pre-deprecation version, the deprecation version, and the removal version.
 
-### 24.4. Replacement hint
+### 24.4. Replacement Hints
 
-Xác minh replacement identifier, guide link và migration hint chính xác.
+Verify that replacement identifiers, guide links, and migration hints are accurate.
 
-### 24.5. Suppression scope
+### 24.5. Suppression Scopes
 
-Kiểm tra suppression chỉ áp dụng cho diagnostic được chỉ định và hết hạn theo policy.
+Verify that suppressions apply strictly to the specified diagnostic and expire according to policy.
 
-### 24.6. Strict mode
+### 24.6. Strict Mode
 
-Kiểm tra warning được nâng thành error đúng khi bật strict policy, và compatibility mode hoạt động đúng phạm vi.
+Verify that warnings elevate to errors under strict policy and that compatibility modes apply within their intended scope.
 
-### 24.7. Migration tests
+### 24.7. Migration Tests
 
-Chạy codemod trên fixture cũ, so sánh output mới, xác minh idempotence và parse/type-check sau chuyển đổi.
+Run codemods on old fixtures, compare output, and verify idempotency alongside post-migration parsing and type checking.
 
-### 24.8. Compatibility tests
+### 24.8. Compatibility Tests
 
-Kiểm tra source cũ vẫn hoạt động trong version được cam kết hỗ trợ và bị từ chối ở version đã remove.
+Verify that legacy source still works in supported versions and fails properly in versions where it is removed.
 
-### 24.9. Generated API tests
+### 24.9. Generated API Tests
 
-Xác minh annotation hoặc metadata deprecated được truyền sang generated code đúng target language.
+Verify that deprecation annotations or metadata propagate into generated code in the target language.
 
-### 24.10. Documentation consistency
+### 24.10. Documentation Consistency
 
-Có thể kiểm tra catalog, release note và API metadata không mâu thuẫn về since, replacement và removal target.
+Verify that catalogs, release notes, and API metadata agree on `since`, `replacement`, and removal targets.
 
-## 25. Ví dụ tổng hợp: thay thế directive triển khai cũ
+## 25. End-to-End Example: Replacing a Legacy Deployment Directive
 
-Giả sử DSL có directive timeout cũ:
+Suppose a DSL has an old timeout directive:
 
 ~~~text
 service reportApi {
@@ -918,7 +918,7 @@ service reportApi {
 }
 ~~~
 
-Thiết kế mới gom timeout theo từng operation:
+The new design groups timeouts by operation:
 
 ~~~text
 service reportApi {
@@ -930,41 +930,41 @@ service reportApi {
 }
 ~~~
 
-### 25.1. Đánh dấu directive cũ
+### 25.1. Marking the Old Directive
 
 ~~~text
 @deprecated(
     since = "2.6",
     replacement = "timeouts.request",
     removal = "4.0",
-    message = "Dùng timeouts.request để phân biệt các loại timeout."
+    message = "Use timeouts.request to distinguish timeout types."
 )
 option requestTimeout: Duration
 ~~~
 
-### 25.2. Giữ behavior trong compatibility layer
+### 25.2. Preserving Behavior in the Compatibility Layer
 
-Trong DSL 2.6 và 3.x, compiler có thể chuyển requestTimeout sang timeouts.request nếu người dùng chưa khai báo giá trị mới.
+In DSL 2.6 and 3.x, the compiler can map `requestTimeout` to `timeouts.request` if the user has not declared the new value.
 
-### 25.3. Xử lý khi cả hai được khai báo
+### 25.3. Handling When Both Are Declared
 
-Nếu requestTimeout và timeouts.request cùng xuất hiện, compiler cần phát conflict diagnostic hoặc áp dụng precedence được công bố. Không nên âm thầm chọn một giá trị.
+If both `requestTimeout` and `timeouts.request` appear, the compiler must emit a conflict diagnostic or follow a published precedence rule. Never silently pick one value.
 
-### 25.4. Migration command
+### 25.4. Migration Command
 
-Migration tool có thể chuyển directive cũ thành block mới và giữ nguyên duration. Nếu source có biểu thức động hoặc override theo environment, tool có thể yêu cầu review thủ công.
+A migration tool can convert the old directive into the new block while preserving the duration. If source contains dynamic expressions or per-environment overrides, the tool may require manual review.
 
-### 25.5. Kiểm tra tương đương
+### 25.5. Verifying Equivalence
 
-Chạy plan preview trước và sau migration để xác minh timeout hiệu lực giống nhau. Nếu semantics mới bổ sung connect/read timeout, chỉ request timeout được giữ nguyên và các giá trị mới cần được cấu hình theo nhu cầu.
+Run plan previews before and after migration to verify identical effective timeouts. If new semantics add connect/read timeouts, only the request timeout carries over and the new fields are configured as needed.
 
 ### 25.6. Removal
 
-Ở DSL 4.0, parser từ chối requestTimeout với diagnostic chỉ ra timeouts.request. Compatibility alias được xóa sau khi support window kết thúc.
+In DSL 4.0, the parser rejects `requestTimeout` with a diagnostic pointing to `timeouts.request`. Compatibility aliases are deleted once the support window closes.
 
-## 26. Ví dụ tổng hợp: deprecate event schema field
+## 26. End-to-End Example: Deprecating an Event Schema Field
 
-Giả sử event CustomerRegistered từng có field name nhưng cần tách thành givenName và familyName.
+Suppose `CustomerRegistered` previously had a `name` field that must be split into `givenName` and `familyName`.
 
 ~~~text
 event CustomerRegistered version 1 {
@@ -975,7 +975,7 @@ event CustomerRegistered version 1 {
 }
 ~~~
 
-Schema mới:
+New schema:
 
 ~~~text
 event CustomerRegistered version 2 {
@@ -987,158 +987,158 @@ event CustomerRegistered version 2 {
 }
 ~~~
 
-### 26.1. Mark field cũ
+### 26.1. Marking the Old Field
 
-Schema registry đánh dấu name deprecated và cung cấp replacement fields. Consumer có thể kiểm tra warning trong contract validation.
+The schema registry marks `name` deprecated and lists the replacement fields. Consumers see warnings during contract validation.
 
-### 26.2. Dual representation
+### 26.2. Dual Representation
 
-Trong thời gian chuyển tiếp, producer có thể phát cả name và hai field mới nếu mapping đủ rõ. Nếu không thể tách name một cách chắc chắn, cần policy dữ liệu thay vì tự đoán.
+During the transition, producers can emit both `name` and the two new fields if mapping is unambiguous. If `name` cannot be split reliably, apply a data policy instead of guessing.
 
-### 26.3. Consumer migration
+### 26.3. Consumer Migration
 
-Consumer chuyển sang givenName và familyName, sau đó cập nhật contract test để không còn phụ thuộc name.
+Consumers move to `givenName` and `familyName`, then update contract tests so they no longer depend on `name`.
 
-### 26.4. Usage inventory
+### 26.4. Usage Inventory
 
-Registry hoặc consumer inventory xác định consumer còn đọc field cũ. Không remove chỉ vì producer đã ngừng dùng field nội bộ.
+The registry or consumer inventory identifies consumers still reading the old field. Never remove a field solely because the producer stopped using it internally.
 
 ### 26.5. Removal
 
-Khi consumer đã chuyển và support window kết thúc, schema version mới có thể loại name. Consumer dùng schema cũ vẫn cần được quản lý theo retention và compatibility policy.
+Once consumers have migrated and the support window closes, a new schema version can drop `name`. Consumers on legacy schema versions remain governed by retention and compatibility policies.
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-### 27.1. Đánh dấu nhưng không có replacement
+### 27.1. Marking Without a Replacement
 
-Người dùng biết tính năng cũ không nên dùng nhưng không biết phải chuyển sang đâu. Nếu không có replacement, cần nói rõ lý do và lựa chọn thay thế ở cấp kiến trúc nếu có.
+Users learn the old feature is discouraged without knowing what to adopt instead. If no replacement exists, explain why and list architectural alternatives if any.
 
-### 27.2. Không công bố removal target
+### 27.2. Omitting the Removal Target
 
-Warning không có mốc khiến người dùng không biết phải ưu tiên migration khi nào. Nếu chưa xác định được version, hãy nói rõ mốc chưa được công bố.
+Warnings without timelines leave users unsure how to prioritize migration. If no version is set yet, state explicitly that the removal milestone is unannounced.
 
-### 27.3. Remove quá sớm
+### 27.3. Removing Too Early
 
-Consumer có thể chưa kịp nâng cấp, đặc biệt khi contract được dùng bởi nhiều tổ chức. Cần đánh giá dependency và support window.
+Consumers may lack time to upgrade, especially when contracts cross organizational boundaries. Account for dependencies and support windows.
 
-### 27.4. Giữ deprecated vô thời hạn
+### 27.4. Keeping Deprecated Features Indefinitely
 
-Compatibility layer tăng chi phí và làm API phức tạp. Cần owner và tiêu chí removal.
+Compatibility layers increase cost and API surface complexity. Assign owners and removal criteria.
 
-### 27.5. Quick fix chỉ thay chuỗi
+### 27.5. String-Only Quick Fixes
 
-Text replacement có thể sửa nhầm comment, literal hoặc identifier khác. Dùng AST và semantic information.
+Text replacement can corrupt comments, literals, or unrelated identifiers. Use ASTs and semantic information.
 
-### 27.6. Không giữ behavior
+### 27.6. Failing to Preserve Behavior
 
-Replacement có thể có default hoặc semantics khác. Migration phải xác minh behavior, không chỉ làm source compile.
+Replacements may carry different defaults or semantics. Migration must verify behavior rather than merely making source compile.
 
-### 27.7. Warning quá nhiều
+### 27.7. Excessive Warning Noise
 
-Phát warning ở mọi reference có thể gây noise. Grouping và severity phù hợp giúp người dùng tập trung vào hành động cần thiết.
+Emitting warnings on every reference can overwhelm users. Proper grouping and severity keep focus on actionable steps.
 
-### 27.8. Suppression không có hạn
+### 27.8. Unbounded Suppressions
 
-Suppression vĩnh viễn che nợ kỹ thuật và khiến removal khó thực hiện. Dùng expiry, owner và review.
+Permanent suppressions hide technical debt and stall removal. Require expiry dates, owners, and reviews.
 
-### 27.9. Không theo dõi consumer
+### 27.9. Ignoring External Consumers
 
-Event field hoặc API có thể vẫn được consumer bên ngoài sử dụng dù repository nội bộ không còn reference. Cần catalog và consumer inventory.
+Event fields or APIs may still have external consumers even when internal repositories show zero references. Maintain catalogs and consumer inventories.
 
-### 27.10. Không test version boundary
+### 27.10. Skipping Version Boundary Tests
 
-Một tính năng có thể vô tình bị remove ở minor release hoặc vẫn được chấp nhận sau mốc removal. Test matrix phát hiện lỗi lifecycle.
+A feature might accidentally be removed in a minor release or remain accepted past its removal milestone. Test matrices catch lifecycle bugs.
 
-### 27.11. Không cập nhật tài liệu
+### 27.11. Letting Documentation Drift
 
-Compiler phát warning nhưng API reference vẫn nói tính năng được khuyến nghị. Tài liệu và metadata cần được phát hành đồng bộ.
+The compiler emits warnings while API reference pages still recommend the old feature. Docs and metadata must ship in sync.
 
-### 27.12. Đổi nghĩa nhưng không đổi version
+### 27.12. Changing Meaning Without Changing Version
 
-Giữ tên và type nhưng đổi semantics có thể khiến consumer không phát hiện. Thay đổi contract cần version hoặc element mới.
+Keeping names and types while altering semantics can slip past consumers undetected. Contract changes require new versions or new elements.
 
-## 28. Nguyên tắc thiết kế deprecation cho DSL
+## 28. Deprecation Design Principles for DSLs
 
-Một chính sách deprecation tốt cần rõ ràng, có thể hành động và có thể kiểm chứng.
+A sound deprecation policy is clear, actionable, and verifiable.
 
-### 28.1. Marker có metadata đầy đủ
+### 28.1. Complete Marker Metadata
 
-Ghi deprecated since, lý do, replacement, removal target, owner và migration guide.
+Record `deprecated since`, reason, replacement, removal target, owner, and migration guide.
 
-### 28.2. Tách deprecated khỏi removed
+### 28.2. Separate Deprecated from Removed
 
-Giữ semantics riêng cho giai đoạn chuyển tiếp và giai đoạn không còn hỗ trợ. Version gate phải được kiểm thử.
+Maintain distinct semantics for the transition phase and the unsupported phase. Version gates must be tested.
 
-### 28.3. Diagnostic hữu ích
+### 28.3. Actionable Diagnostics
 
-Cung cấp source span, diagnostic code ổn định, severity và hành động tiếp theo. Tránh warning chỉ nói “deprecated”.
+Provide source spans, stable diagnostic codes, severities, and next steps. Avoid warnings that merely say "deprecated".
 
-### 28.4. Replacement sẵn sàng
+### 28.4. Ready Replacements
 
-Đảm bảo lựa chọn thay thế có contract và tài liệu trước khi yêu cầu consumer chuyển đổi, trừ trường hợp bảo mật cần xử lý khẩn cấp.
+Ensure replacements have documented contracts and tests before asking consumers to migrate, except in urgent security situations.
 
-### 28.5. Migration có kiểm soát
+### 28.5. Controlled Migrations
 
-Dùng AST rewrite, semantic migration, preview diff, idempotence và validation sau chuyển đổi.
+Use AST rewrites, semantic migrations, diff previews, idempotency, and post-migration validation.
 
-### 28.6. Compatibility có thời hạn
+### 28.6. Time-Bounded Compatibility
 
-Adapter, alias và dual-read/write cần owner, phạm vi version và removal plan.
+Adapters, aliases, and dual-read/write mechanisms require owners, version scopes, and removal plans.
 
-### 28.7. Quản lý consumer
+### 28.7. Consumer Management
 
-Theo dõi usage trong source, plugin, API, event và automation. Không coi thiếu telemetry là bằng chứng không còn consumer.
+Track usage across source, plugins, APIs, events, and automation. Never treat missing telemetry as proof of zero consumers.
 
-### 28.8. Policy suppression
+### 28.8. Suppression Policies
 
-Cho phép exception có lý do, owner và expiry. Không để suppression che security-critical removal.
+Allow exceptions with rationale, owner, and expiration. Never let suppressions bypass security-critical removals.
 
-### 28.9. Đồng bộ công cụ và tài liệu
+### 28.9. Synchronize Tools and Docs
 
-Compiler, IDE, CLI, schema registry, migration tool và API docs cần dùng cùng metadata để tránh thông tin mâu thuẫn.
+Compilers, IDEs, CLIs, schema registries, migration tools, and API docs must share metadata to avoid contradictions.
 
-### 28.10. Test lifecycle
+### 28.10. Test the Lifecycle
 
-Kiểm thử stable/deprecated/removed ở các version boundary, compatibility mode, warning-as-error và migration output.
+Test stable/deprecated/removed states across version boundaries, compatibility modes, warning-as-error settings, and migration outputs.
 
-### 28.11. Công bố thay đổi
+### 28.11. Communicate Changes
 
-Thông báo trong release notes, migration guide và deprecation catalog đủ sớm để consumer lập kế hoạch.
+Announce in release notes, migration guides, and the deprecation catalog early enough for consumers to plan.
 
-### 28.12. Loại bỏ có trách nhiệm
+### 28.12. Responsible Removal
 
-Chỉ remove sau khi replacement ổn định, support window kết thúc, consumer quan trọng đã chuyển và compatibility policy được tuân thủ.
+Remove only after replacements stabilize, support windows close, key consumers migrate, and compatibility policies are satisfied.
 
-## 29. Thuật ngữ cần nhớ
+## 29. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Deprecation | Trạng thái không còn khuyến nghị dùng nhưng còn được hỗ trợ trong giai đoạn chuyển tiếp |
-| Deprecation Marker | Metadata hoặc annotation đánh dấu thành phần deprecated |
-| Deprecated Since | Phiên bản bắt đầu đánh dấu ngừng dùng |
-| Removal Target | Phiên bản hoặc thời điểm dự kiến loại bỏ |
-| Replacement | Thành phần hoặc cú pháp được khuyến nghị thay thế |
-| Sunset Date | Ngày kết thúc hỗ trợ của API hoặc integration |
-| Compatibility Layer | Lớp chuyển đổi để giữ consumer cũ hoạt động |
-| Migration Guide | Tài liệu hướng dẫn chuyển sang cách dùng mới |
-| Codemod | Công cụ tự động sửa source theo quy tắc có cấu trúc |
-| Quick Fix | Hành động sửa nhanh được IDE cung cấp |
-| AST Rewrite | Chuyển đổi source thông qua cây cú pháp |
-| Warning as Error | Chính sách nâng warning thành lỗi |
-| Strict Mode | Chế độ áp dụng policy nghiêm ngặt với deprecated usage |
-| Suppression | Cơ chế ẩn hoặc miễn một diagnostic trong phạm vi xác định |
-| Deprecation Catalog | Danh mục tập trung các thành phần deprecated |
-| Consumer Inventory | Danh sách hệ thống hoặc project đang dùng contract |
-| Schema Evolution | Quá trình thay đổi schema theo thời gian |
-| Backward Compatibility | Consumer mới vẫn đọc hoặc dùng được contract cũ |
-| Forward Compatibility | Consumer cũ vẫn xử lý được contract mới trong phạm vi hỗ trợ |
-| Dual Read | Đọc đồng thời schema hoặc field cũ và mới |
-| Dual Write | Ghi cả representation cũ và mới trong giai đoạn chuyển tiếp |
-| Semantic Versioning | Quy ước version biểu thị mức độ thay đổi tương thích |
-| Version Gate | Quy tắc bật/tắt feature theo language hoặc tool version |
-| Removal | Giai đoạn tính năng không còn được chấp nhận |
-| Experimental | Tính năng thử nghiệm chưa có cam kết ổn định |
-| API/ABI Compatibility | Mức tương thích ở giao diện nguồn hoặc nhị phân |
-| Migration Verification | Kiểm tra source và behavior sau khi chuyển đổi |
+| Deprecation | State in which a feature is no longer recommended but remains supported during a transition window |
+| Deprecation Marker | Metadata or annotation flagging an element as deprecated |
+| Deprecated Since | Version where deprecation marking begins |
+| Removal Target | Planned version or milestone for removal |
+| Replacement | Recommended substitute element or syntax |
+| Sunset Date | End-of-support date for an API or integration |
+| Compatibility Layer | Translation layer keeping legacy consumers operational |
+| Migration Guide | Documentation guiding users to the new usage |
+| Codemod | Tool automating structured source transformations |
+| Quick Fix | Automated repair action surfaced in an IDE |
+| AST Rewrite | Source transformation performed via syntax trees |
+| Warning as Error | Policy elevating warnings to build errors |
+| Strict Mode | Mode enforcing strict policies on deprecated usage |
+| Suppression | Mechanism hiding or exempting a diagnostic within a defined scope |
+| Deprecation Catalog | Central registry of deprecated elements |
+| Consumer Inventory | List of systems or projects relying on a contract |
+| Schema Evolution | Process of changing schemas over time |
+| Backward Compatibility | Newer consumers can still read or use older contracts |
+| Forward Compatibility | Older consumers can still handle newer contracts within supported bounds |
+| Dual Read | Reading both old and new schemas or fields concurrently |
+| Dual Write | Writing both old and new representations during transitions |
+| Semantic Versioning | Versioning convention signaling compatibility impact |
+| Version Gate | Rule toggling features based on language or tool version |
+| Removal | Stage where a feature is no longer accepted |
+| Experimental | Trial feature without stability guarantees |
+| API/ABI Compatibility | Compatibility at the source or binary interface level |
+| Migration Verification | Validating source and behavior after conversion |
 
-Đánh dấu ngừng dùng giúp DSL tiến hóa mà vẫn cho người dùng thời gian chuyển đổi. Một marker có giá trị cần xác định chính xác phần tử, phiên bản bắt đầu, lý do, replacement và mốc loại bỏ; compiler và IDE cần phát diagnostic có vị trí cùng hướng dẫn hành động. Khi kết hợp compatibility layer có thời hạn, migration tool dựa trên AST, consumer inventory, version-boundary tests và tài liệu đồng bộ, nhóm phát triển có thể loại bỏ cú pháp hoặc API cũ một cách dự đoán được mà giảm nguy cơ phá vỡ project đang vận hành.
+Deprecation markers let a DSL evolve while giving users time to transition. Valuable markers precisely identify the element, starting version, reason, replacement, and removal milestone; compilers and IDEs emit located diagnostics with actionable guidance. When combined with time-bounded compatibility layers, AST-based migration tools, consumer inventories, version-boundary tests, and synchronized documentation, maintainers can retire legacy syntax or APIs predictably while reducing the risk of breaking running projects.

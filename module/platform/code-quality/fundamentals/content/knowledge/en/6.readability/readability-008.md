@@ -1,57 +1,57 @@
-# Phân biệt mã ngắn với mã dễ hiểu
+# Distinguishing Short Code from Understandable Code
 
-Một phương thức chỉ có ba dòng chưa chắc dễ đọc hơn phương thức có mười dòng. Ba dòng đó có thể chứa nhiều điều kiện lồng nhau, các tên viết tắt khó đoán hoặc những tác động phụ bị giấu trong biểu thức. Ngược lại, một đoạn mã ngắn dùng cấu trúc quen thuộc, tên rõ nghĩa và một quy tắc đơn giản có thể rất dễ hiểu.
+A three-line method is not automatically easier to read than a ten-line method. Those three lines might pack nested conditions, cryptic abbreviations, or side effects hidden inside an expression. Conversely, a short snippet using familiar constructs, clear names, and a single simple rule can be very easy to understand.
 
-Trong chương **Khả năng đọc** của module **CODE_QUALITY_FUNDAMENTALS**, điều quan trọng là nhận diện những thuộc tính khiến mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi. Vì thế, cần phân biệt **độ ngắn của mã** với **nỗ lực cần thiết để người khác hiểu đúng mã**. Mục tiêu không phải kéo dài mọi đoạn mã, mà là biểu đạt ý định, điều kiện và kết quả đủ rõ để người đọc có thể sửa đổi an toàn.
+In the **Readability** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, it is vital to identify the properties that make code reliable, easy to understand, and easy to change. Therefore, we must distinguish **code brevity** from the **effort required for another person to understand the code accurately**. The goal is not to lengthen every snippet, but to express intent, conditions, and outcomes clearly enough that readers can modify code safely.
 
-## 1. Hai khái niệm liên quan nhưng khác nhau
+## 1. Two Related but Distinct Concepts
 
-**Mã ngắn** thường được hiểu là mã có ít dòng, ít ký tự hoặc ít cấu trúc nhìn thấy. Đây là đặc điểm có thể đếm được, nhưng tự nó chưa phản ánh người đọc có hiểu đúng hay không.
+**Short code** generally means code with fewer lines, fewer characters, or fewer visible constructs. It is a countable property, yet on its own it says nothing about whether a reader understands it accurately.
 
-**Mã dễ hiểu** là mã giúp người đọc nhanh chóng xây dựng được hình dung chính xác về:
+**Understandable code** lets readers quickly build an accurate mental model of:
 
-- **Mục đích:** Đoạn mã thực hiện quy tắc nghiệp vụ nào?
-- **Đầu vào và đầu ra:** Dữ liệu mang ý nghĩa gì, có đơn vị và ràng buộc nào?
-- **Luồng điều khiển:** Khi nào đi vào từng nhánh, khi nào thoát hoặc ném lỗi?
-- **Thay đổi trạng thái:** Có cập nhật đối tượng, lưu dữ liệu hoặc gọi hệ thống bên ngoài không?
-- **Trường hợp biên:** Điều gì xảy ra với giá trị bằng ngưỡng, rỗng, âm hoặc không hợp lệ?
-- **Vị trí cần sửa:** Nếu quy tắc thay đổi, nên sửa ở đâu và cần kiểm tra gì?
+- **Purpose:** Which business rule does this code carry out?
+- **Inputs and outputs:** What does the data mean, and what units and constraints apply?
+- **Control flow:** When does execution enter each branch, exit early, or throw an error?
+- **State changes:** Does it mutate objects, persist data, or call external systems?
+- **Boundary cases:** What happens at exact thresholds, empty values, negatives, or invalid inputs?
+- **Where to edit:** If the rule changes, where should edits go and what must be checked?
 
-Một đoạn mã dễ hiểu giúp người đọc trả lời các câu hỏi đó **dựa trên bằng chứng trong mã và hợp đồng liên quan**, thay vì suy đoán.
+Understandable code lets readers answer these questions **based on evidence in the code and related contracts**, rather than guessing.
 
-| Góc nhìn | Mã ngắn | Mã dễ hiểu |
+| Perspective | Short code | Understandable code |
 | --- | --- | --- |
-| Cách nhận diện | Ít dòng, ít ký tự hoặc ít lời gọi | Ý định, dữ liệu và nhánh xử lý rõ ràng |
-| Lợi ích có thể có | Ít nội dung phải nhìn, giảm lặp đơn giản | Giảm hiểu nhầm, hỗ trợ review và thay đổi an toàn |
-| Rủi ro khi tối ưu quá mức | Nén nhiều ý vào một biểu thức; tên khó đoán | Trừu tượng hóa quá mức nếu “làm rõ” thiếu chọn lọc |
-| Cách đánh giá | Đếm dòng hoặc ký tự | Thử giải thích quy tắc, lần theo nhánh, xác định lỗi và điểm sửa |
-| Quan hệ với tính đúng | Không bảo đảm đúng | Dễ kiểm chứng hơn nhưng vẫn không bảo đảm đúng |
+| How to recognize | Few lines, characters, or calls | Clear intent, data semantics, and control branches |
+| Potential benefit | Less text on screen, cuts trivial repetition | Reduces misunderstanding, supports review and safe edits |
+| Risk when over-optimized | Cramming multiple ideas into one expression; cryptic names | Over-abstraction if “clarifying” is done indiscriminately |
+| How to evaluate | Count lines or characters | Explain the rule, trace branches, locate error paths and edit points |
+| Relation to correctness | Does not guarantee correctness | Easier to verify, yet still does not guarantee correctness |
 
-Độ dài vẫn có ý nghĩa: mã quá dài thường khiến người đọc phải giữ nhiều chi tiết trong đầu. Tuy nhiên, **số dòng là tín hiệu để xem xét, không phải thước đo độc lập của khả năng đọc**.
+Length still matters: overly long code often forces readers to hold too many details in working memory. Still, **line count is a signal to inspect, not a standalone measure of readability**.
 
-## 2. Vì sao mã càng nén có thể càng khó đọc?
+## 2. Why Overly Compact Code Can Become Harder to Read
 
-Khi đọc mã, lập trình viên phải xây dựng một mô hình trong đầu: biến nào đại diện cho điều gì, điều kiện nào ưu tiên, trạng thái nào có thể xảy ra. Mã càng đòi hỏi nhiều bước suy luận ngầm, khả năng hiểu sai càng cao.
+When reading code, developers build a mental model: which variable stands for what, which condition takes precedence, and which states can occur. The more implicit inferences code demands, the higher the risk of misreading.
 
-### 2.1. Mật độ ý nghĩa cao
+### 2.1. High Semantic Density
 
-Một dòng có thể chứa nhiều quyết định:
+A single line can pack multiple decisions:
 
 ~~~java
 return (vip && total >= 300_000) || total >= 500_000 ? 0 : 30_000;
 ~~~
 
-Để hiểu, người đọc phải tự xác định:
+To understand it, readers must determine on their own:
 
-1. **vip** có ý nghĩa và phạm vi áp dụng gì?
-2. Hai ngưỡng **300.000** và **500.000** đại diện cho chính sách nào?
-3. Toán tử **&&**, **||** và **?:** kết hợp như thế nào?
-4. Giá trị **0** và **30.000** đại diện cho phí, điểm hay đơn vị khác?
-5. Điều kiện biên dùng **>=** có đúng với yêu cầu không?
+1. What does **vip** mean and where does it apply?
+2. Which policies do the thresholds **300,000** and **500,000** represent?
+3. How do **&&**, **||**, and **?:** combine in precedence?
+4. Do **0** and **30,000** represent fees, points, or another unit?
+5. Does the boundary check **>=** match the specification?
 
-Biểu thức này không nhất thiết sai, nhưng ngắn về mặt ký tự trong khi chứa nhiều ý nghĩa cần giải mã.
+This expression is not necessarily wrong, yet it is short in characters while packing multiple meanings that must be decoded.
 
-### 2.2. Tên ngắn làm thiếu thông tin
+### 2.2. Short Names Omit Information
 
 ~~~java
 int a = 500_000;
@@ -59,36 +59,36 @@ int b = 30_000;
 int c = x >= a ? 0 : b;
 ~~~
 
-Nếu không có ngữ cảnh, không rõ **a**, **b**, **c**, **x** là gì. Đổi thành **freeShippingThresholdVnd**, **standardShippingFeeVnd**, **subtotalVnd** giúp người đọc hiểu quy tắc và đơn vị tiền mà không cần nhớ bảng đối chiếu tên.
+Without context, **a**, **b**, **c**, and **x** are opaque. Renaming them to **freeShippingThresholdVnd**, **standardShippingFeeVnd**, and **subtotalVnd** lets readers grasp both the rule and the currency unit without memorizing a legend.
 
-Tên dài hơn đôi chút có thể giảm đáng kể lượng thông tin phải suy luận. Nhưng không cần đặt tên như một câu văn hoàn chỉnh hoặc lặp lại tên lớp ở mọi biến cục bộ.
+Slightly longer names can dramatically reduce mental lookup. Still, there is no need to write full sentences or repeat class names in every local variable.
 
-### 2.3. Biểu thức có tác động phụ bị che giấu
+### 2.3. Expressions with Hidden Side Effects
 
-Khi một biểu thức vừa tính kết quả vừa thay đổi đối tượng, ghi log, gửi thông điệp hoặc lưu dữ liệu, người đọc phải theo dõi thêm **thứ tự thực thi** và **trạng thái sau mỗi bước**.
+When a single expression both computes a value and mutates an object, writes logs, sends messages, or saves data, readers must also track **execution order** and **state after each step**.
 
-Ví dụ, một chuỗi xử lý Stream có lời gọi **peek** dùng để sửa đối tượng có thể trông gọn nhưng che giấu tác động phụ. Stream là cơ chế xử lý lười; một số thao tác có thể được tối ưu và không phải mọi hành động trong pipeline đều được thực thi theo trực giác của người mới. Vì vậy, **peek** không nên được dùng làm nơi đặt tác động nghiệp vụ quan trọng.
+For instance, a Stream pipeline containing **peek** to mutate objects may look concise yet hides side effects. Streams use lazy evaluation; some operations can be optimized away and not every action in a pipeline executes as a beginner might expect. Therefore, **peek** should not be used to perform important business side effects.
 
-### 2.4. Trừu tượng hóa có thể che giấu quy tắc
+### 2.4. Abstractions Can Conceal Rules
 
 ~~~java
 return policy.execute(context);
 ~~~
 
-Dòng này rất ngắn, nhưng người đọc chưa thể biết **policy** chứa những quy tắc nào hoặc **execute** có tác động gì. Nó có thể là một thiết kế tốt nếu giao diện và tên gọi diễn đạt đúng trách nhiệm, hoặc là thiết kế khó hiểu nếu phải mở qua nhiều lớp mới tìm thấy một phép so sánh đơn giản.
+This line is very short, yet readers cannot tell what rules **policy** contains or what effects **execute** triggers. It can be a good design if the interface and naming accurately reflect a clear responsibility, or a confusing design if readers must drill through five classes to find a simple comparison.
 
-**Ẩn chi tiết triển khai** có ích khi chi tiết đó thuộc một trách nhiệm độc lập. **Ẩn ý nghĩa nghiệp vụ** sau các tên mơ hồ lại khiến mã khó đọc hơn.
+**Hiding implementation details** helps when those details belong to an independent responsibility. **Hiding business semantics** behind vague names makes code harder to read.
 
-## 3. Ví dụ Java: cùng hành vi nhưng khác khả năng đọc
+## 3. Java Example: Same Behavior, Different Readability
 
-Giả sử một cửa hàng có chính sách phí vận chuyển:
+Suppose a store has the following shipping fee policy:
 
-1. Tổng giá trị đơn hàng âm là đầu vào không hợp lệ.
-2. Khách VIP được miễn phí khi tổng giá trị từ **300.000 VND** trở lên.
-3. Mọi khách hàng được miễn phí khi tổng giá trị từ **500.000 VND** trở lên.
-4. Những đơn hàng hợp lệ còn lại phải trả **30.000 VND** phí vận chuyển.
+1. A negative order subtotal is invalid input.
+2. VIP customers get free shipping when the subtotal is **300,000 VND** or more.
+3. All customers get free shipping when the subtotal is **500,000 VND** or more.
+4. All other valid orders pay **30,000 VND** for shipping.
 
-### 3.1. Phiên bản ngắn
+### 3.1. Short Version
 
 ~~~java
 public final class ShippingFeeCalculator {
@@ -102,9 +102,9 @@ public final class ShippingFeeCalculator {
 }
 ~~~
 
-Mã này đúng theo quy tắc đã nêu. Tuy nhiên, ba con số và một biểu thức điều kiện gộp buộc người đọc tự đối chiếu ý nghĩa của từng trường hợp.
+This code obeys the stated rules. However, three raw numbers and a combined conditional expression force readers to work out each case themselves.
 
-### 3.2. Phiên bản diễn đạt quy tắc
+### 3.2. Version Expressing the Rules
 
 ~~~java
 public final class ShippingFeeCalculator {
@@ -130,31 +130,31 @@ public final class ShippingFeeCalculator {
 }
 ~~~
 
-Phiên bản này dài hơn nhưng cho thấy các quy tắc theo thứ tự:
+This version is longer, yet presents the rules in clear order:
 
-- **subtotalVnd** nói rõ đây là tổng giá trị tính bằng VND.
-- Tên hằng số chỉ ra chính sách nào đang được áp dụng.
-- Mỗi nhánh **if** diễn đạt một lý do miễn phí cụ thể.
-- Đường xử lý mặc định là phí vận chuyển tiêu chuẩn.
-- Trường hợp không hợp lệ được xử lý ngay, tránh lan truyền xuống các nhánh còn lại.
+- **subtotalVnd** states explicitly that the subtotal is measured in VND.
+- Constant names identify which policy is being applied.
+- Each **if** branch expresses one concrete free-shipping reason.
+- The default return path gives the standard shipping fee.
+- Invalid inputs are rejected up front instead of propagating downward.
 
-Hai phiên bản được viết thành hai đoạn độc lập để so sánh; trong mã dự án chỉ chọn **một** phiên bản của lớp **ShippingFeeCalculator**.
+Both versions are written separately for comparison; in an actual codebase, choose **one** implementation of **ShippingFeeCalculator**.
 
-### 3.3. Kiểm tra sự tương đương
+### 3.3. Verifying Equivalence
 
-| Khách VIP | Tổng đơn (VND) | Phí đúng (VND) | Ý nghĩa |
+| VIP customer | Order subtotal (VND) | Expected fee (VND) | Meaning |
 | --- | ---: | ---: | --- |
-| Không | 0 | 30.000 | Đơn hợp lệ dưới ngưỡng |
-| Có | 299.999 | 30.000 | Sát dưới ngưỡng VIP |
-| Có | 300.000 | 0 | Đúng ngưỡng VIP |
-| Không | 499.999 | 30.000 | Sát dưới ngưỡng chung |
-| Không | 500.000 | 0 | Đúng ngưỡng chung |
-| Có | 500.000 | 0 | Đồng thời thỏa hai điều kiện |
-| Bất kỳ | -1 | Ném IllegalArgumentException | Đầu vào không hợp lệ |
+| No | 0 | 30,000 | Valid order below threshold |
+| Yes | 299,999 | 30,000 | Just below VIP threshold |
+| Yes | 300,000 | 0 | Exact VIP threshold |
+| No | 499,999 | 30,000 | Just below standard threshold |
+| No | 500,000 | 0 | Exact standard threshold |
+| Yes | 500,000 | 0 | Satisfies both conditions |
+| Any | -1 | Throws IllegalArgumentException | Invalid input |
 
-Những ca biên cho thấy vì sao **rõ nghĩa** giúp review tốt hơn: khi chính sách là “từ 300.000 trở lên”, người đọc dễ nhận ra việc đổi **>=** thành **>** sẽ làm sai đơn hàng đúng 300.000 VND.
+These boundary cases show why **clarity** improves review: when the policy states “300,000 or more”, readers immediately notice that changing **>=** to **>** breaks orders at exactly 300,000 VND.
 
-Ví dụ kiểm thử với JUnit 5 cho cả giá trị thường và giá trị biên:
+JUnit 5 test example covering normal and boundary values:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -193,11 +193,11 @@ class ShippingFeeCalculatorTest {
 }
 ~~~
 
-Kiểm thử giúp phát hiện thay đổi hành vi ngoài ý muốn; chúng **không thay thế việc đọc mã** để đánh giá người phát triển có hiểu và sửa quy tắc dễ dàng hay không.
+Tests catch unintended behavior changes; they **do not replace reading the code** to judge whether developers can easily understand and update the rules.
 
-### 3.4. Một điểm cân bằng khác cũng có thể hợp lý
+### 3.4. Another Reasonable Balance
 
-Nếu nhóm đã quen với biểu thức Boolean và muốn một phương thức ngắn, có thể đặt tên cho kết quả điều kiện:
+If a team is comfortable with boolean expressions and wants a concise method, naming the condition outcomes works well:
 
 ~~~java
 boolean qualifiesAsVip =
@@ -210,11 +210,11 @@ return qualifiesAsVip || qualifiesByOrderValue
         : STANDARD_SHIPPING_FEE_VND;
 ~~~
 
-Đoạn này giả định đầu vào đã được kiểm tra trước đó. Việc chọn giữa hai nhánh **if** và biểu thức có tên tùy phong cách dự án, mức độ quen thuộc và khả năng thay đổi của quy tắc. Cả hai đều có thể dễ hiểu khi ý nghĩa được diễn đạt rõ.
+This snippet assumes input validation has already run. Choosing between two **if** branches and named boolean variables depends on project style, team familiarity, and how likely rules are to change. Both can be clear when intent is expressed explicitly.
 
-## 4. Không phải cứ thêm dòng là cải thiện khả năng đọc
+## 4. Adding Lines Does Not Automatically Improve Readability
 
-Xét một quy tắc đơn giản:
+Consider a simple rule:
 
 ~~~java
 boolean isAdult(int age) {
@@ -222,7 +222,7 @@ boolean isAdult(int age) {
 }
 ~~~
 
-Viết lại thành nhiều biến trung gian chỉ để “dễ đọc hơn” có thể gây nhiễu:
+Rewriting it with multiple intermediate variables just to “look more readable” creates noise:
 
 ~~~java
 boolean isAdult(int age) {
@@ -233,9 +233,9 @@ boolean isAdult(int age) {
 }
 ~~~
 
-Ở đây, phần lớn biến trung gian không thêm ý nghĩa. Nếu **18** là chính sách có thể thay đổi, nên cân nhắc một hằng số có tên phù hợp; nếu ngữ cảnh không cần, một phép so sánh đơn giản có thể đã đủ sáng rõ.
+Here, most intermediate variables add no new meaning. If **18** is a policy that may change, consider a well-named constant; otherwise, a direct comparison is already crystal clear.
 
-Một số mẫu ngắn thường rất dễ đọc:
+Several short idioms are naturally very readable:
 
 ~~~java
 if (customer == null) {
@@ -247,18 +247,18 @@ return items.isEmpty();
 return Math.max(minimum, requested);
 ~~~
 
-Mục tiêu là **giữ lại những thông tin giúp người đọc hiểu**, đồng thời bỏ các bước chỉ lặp lại điều đã rõ.
+The goal is to **keep details that help readers understand**, while trimming boilerplate that merely repeats the obvious.
 
-## 5. Điều kiện phức tạp: đặt tên để giảm suy luận
+## 5. Complex Conditions: Name Parts to Reduce Inference
 
-Giả sử một bài viết chỉ được xuất bản khi:
+Suppose an article can only be published when:
 
-- Đã được duyệt.
-- Không bị khóa.
-- Có nội dung.
-- Người thao tác có quyền xuất bản.
+- It has been reviewed.
+- It is not locked.
+- It has content.
+- The actor has publishing permission.
 
-Một điều kiện nén dễ khiến người đọc bỏ sót nhánh:
+A packed condition makes it easy to miss a check:
 
 ~~~java
 if (doc.isReviewed() && !doc.isLocked()
@@ -267,7 +267,7 @@ if (doc.isReviewed() && !doc.isLocked()
 }
 ~~~
 
-Có thể tạo các tên diễn đạt ý nghĩa trước khi dùng:
+Meaningful local names can clarify each part before evaluating:
 
 ~~~java
 boolean approved = doc.isReviewed();
@@ -280,9 +280,9 @@ if (approved && editable && hasContent && authorized) {
 }
 ~~~
 
-Hai phiên bản giả định **doc**, **user** không null và các lời gọi kiểm tra không có tác động phụ đáng kể. **Lưu ý quan trọng:** Phiên bản đầu dùng **short-circuit evaluation** và có thể không gọi những điều kiện phía sau khi điều kiện trước sai; phiên bản thứ hai luôn đánh giá cả bốn phép kiểm tra. Nếu **getBody()** có thể null hoặc **canPublish()** có tác động phụ/chi phí lớn, thay đổi trên có thể ảnh hưởng hành vi hoặc hiệu năng.
+Both versions assume **doc** and **user** are non-null and none of the checks have notable side effects. **Important note:** The first version uses **short-circuit evaluation** and may skip later checks when an earlier one is false; the second always evaluates all four calls. If **getBody()** could be null or **canPublish()** has side effects or high cost, that rewrite alters behavior or performance.
 
-Một cách tách điều kiện mà vẫn giữ thứ tự kiểm tra là đặt tên cho một phương thức có hợp đồng rõ:
+One way to factor conditions while preserving evaluation order is naming a method with a clear contract:
 
 ~~~java
 boolean canBePublished(Document doc, User user) {
@@ -293,13 +293,13 @@ boolean canBePublished(Document doc, User user) {
 }
 ~~~
 
-Phương thức này có thể được dùng tại nhiều vị trí khi **quy tắc xét quyền xuất bản** thực sự là một khái niệm của miền nghiệp vụ. Tuy nhiên, nếu phương thức chỉ được dùng một lần và tên khó tìm hơn điều kiện gốc, tách hàm có thể không tạo thêm giá trị.
+This method can be reused across places when **publication eligibility** is a genuine domain concept. However, if the method is called only once and its name is harder to locate than the inline checks, extracting it may add little value.
 
-**Bài học:** Đặt tên để giảm suy luận, nhưng khi sửa cấu trúc điều kiện phải kiểm tra cả thứ tự đánh giá, ngoại lệ và tác động phụ.
+**Lesson:** Name conditions to reduce guesswork, and always verify evaluation order, exceptions, and side effects when restructuring them.
 
-## 6. Đoạn mã ngắn với Stream và lambda
+## 6. Concise Code with Streams and Lambdas
 
-Java Stream có thể giúp diễn đạt gọn gàng một phép biến đổi dữ liệu:
+Java Streams can express data transformations cleanly:
 
 ~~~java
 List<String> normalizedNames = names.stream()
@@ -309,11 +309,11 @@ List<String> normalizedNames = names.stream()
         .toList();
 ~~~
 
-Đoạn mã này ngắn và tương đối dễ đọc nếu người đọc quen với Stream: bỏ phần tử null, cắt khoảng trắng đầu/cuối, loại chuỗi trống và thu kết quả. Với Java 16 trở lên, **Stream.toList()** trả về một danh sách không thể sửa đổi bằng các phương thức thay đổi cấu trúc danh sách; đây là chi tiết hợp đồng cần lưu ý khi thay thế bằng vòng lặp.
+This snippet is brief and quite readable to anyone familiar with Streams: drop nulls, trim whitespace, exclude blanks, and collect results. In Java 16+, **Stream.toList()** returns an unmodifiable list whose structure cannot be mutated; keep that contract detail in mind when replacing loops.
 
-Ngược lại, nhồi nhiều phép biến đổi, điều kiện lồng nhau hoặc tác động phụ vào một pipeline có thể khiến việc kiểm tra khó hơn.
+Conversely, stuffing many transformations, nested conditions, or side effects into one pipeline makes verification harder.
 
-Ví dụ về việc **che một tác động nghiệp vụ** trong pipeline:
+Example of **hiding a domain side effect** inside a pipeline:
 
 ~~~java
 List<String> startedIds = orders.stream()
@@ -323,9 +323,9 @@ List<String> startedIds = orders.stream()
         .toList();
 ~~~
 
-Ở đây, **markProcessing()** thay đổi trạng thái đơn hàng. Người đọc có thể nhầm pipeline chỉ dùng để tính danh sách ID. Mặt khác, **peek()** được thiết kế chủ yếu để hỗ trợ quan sát/debug, không phải chỗ tin cậy để thực hiện các tác động nghiệp vụ.
+Here, **markProcessing()** mutates order state. Readers might assume the pipeline merely computes IDs. Moreover, **peek()** is designed primarily for observing/debugging, not reliably driving business mutations.
 
-Nếu chủ đích là chuyển những đơn hàng đang chờ sang trạng thái xử lý rồi thu ID, viết rõ các thao tác:
+If the intent is transitioning pending orders to processing and collecting their IDs, write the operations explicitly:
 
 ~~~java
 List<String> startedIds = new ArrayList<>();
@@ -339,22 +339,22 @@ for (Order order : orders) {
 }
 ~~~
 
-**Order** và các phương thức trong hai ví dụ là kiểu miền nghiệp vụ minh họa. Phiên bản vòng lặp dài hơn nhưng cho thấy rõ **kiểm tra → thay đổi trạng thái → thu kết quả**. Đây chưa phải một giải pháp giao dịch hay đồng thời hoàn chỉnh: nếu một thao tác giữa chừng thất bại, một số đơn hàng có thể đã đổi trạng thái; nghiệp vụ cần cơ chế kiểm soát riêng.
+**Order** and its methods in both examples are illustrative domain types. The loop version is longer yet explicitly reveals **check → mutate state → collect result**. Note that this is not yet a complete transactional or concurrency solution: if one step fails mid-loop, earlier orders may already be updated; domain logic needs dedicated consistency controls.
 
-### Khi nào dùng Stream, khi nào dùng vòng lặp?
+### When to Use Streams vs. Loops
 
-| Công việc | Lựa chọn thường dễ hiểu |
+| Task | Usually clearer choice |
 | --- | --- |
-| Lọc, ánh xạ, nhóm dữ liệu bằng các phép biến đổi thuần | Stream với pipeline có tên thao tác rõ |
-| Nhiều bước thay đổi trạng thái theo thứ tự | Vòng lặp minh bạch hoặc phương thức nghiệp vụ có tên |
-| Có nhiều nhánh rẽ và xử lý lỗi khác nhau | Khối điều khiển rõ ràng, đôi khi tách phương thức |
-| Cần giải thích quy tắc đơn giản bằng một biểu thức quen thuộc | Biểu thức ngắn, trực tiếp |
+| Filtering, mapping, grouping data with pure transforms | Stream with well-named pipeline operations |
+| Multiple sequential state-changing steps | Explicit loop or named domain method |
+| Diverse branching and distinct error handling | Clear control blocks, occasionally extracted methods |
+| Expressing a simple rule with a familiar expression | Short, direct expression |
 
-Không nên áp dụng máy móc “Stream luôn tốt hơn vòng lặp” hoặc “vòng lặp luôn dễ đọc hơn Stream”. Hãy dựa vào **ý định được bộc lộ**, **đặc tính của dữ liệu**, **hợp đồng kết quả** và mức độ quen thuộc của đội ngũ.
+Never apply dogma like “Streams are always cleaner than loops” or “loops are always more readable than Streams”. Base your choice on **revealed intent**, **data characteristics**, **result contracts**, and team familiarity.
 
-## 7. Tên hàm và mức trừu tượng phù hợp
+## 7. Method Names and Appropriate Abstraction Levels
 
-Tách phương thức có thể cải thiện khả năng đọc khi mỗi phương thức đại diện cho một bước có ý nghĩa:
+Extracting methods improves readability when each method represents a meaningful step:
 
 ~~~java
 public Receipt completeOrder(Order order) {
@@ -365,9 +365,9 @@ public Receipt completeOrder(Order order) {
 }
 ~~~
 
-Một người đọc ở cấp quy trình có thể nhìn thấy thứ tự nghiệp vụ mà không cần biết chi tiết cách lưu tồn kho hoặc tính tiền. Tuy nhiên, đoạn mã này **chỉ minh họa cấu trúc dễ đọc**, không tự bảo đảm tính nguyên tử hay khả năng phục hồi: nếu **chargePayment** thất bại sau **reserveInventory**, còn phải có thiết kế xử lý trạng thái đã giữ chỗ.
+A process-level reader sees the business sequence immediately without needing details of inventory storage or billing. However, this snippet **only illustrates readable structure**—it does not automatically guarantee atomicity or recovery: if **chargePayment** fails after **reserveInventory**, reserved stock handling must still be designed.
 
-Ngược lại, phân tách một phép toán đơn giản thành nhiều hàm không có tên mang ý nghĩa sẽ tăng số lần người đọc phải chuyển vị trí:
+Conversely, splitting a simple calculation into multiple uninformative functions increases reader jumping:
 
 ~~~java
 int calculate(int input) {
@@ -383,46 +383,46 @@ int stepTwo(int value) {
 }
 ~~~
 
-Người đọc phải đi qua ba phương thức chỉ để hiểu phép nhân đôi. Việc thêm các lớp hoặc hàm trung gian nên có lý do như **tách trách nhiệm**, **đặt tên cho quy tắc nghiệp vụ**, **quản lý phụ thuộc** hoặc **khả năng kiểm thử**.
+Readers must traverse three methods just to see multiplication by two. Introducing intermediate classes or methods should have a reason such as **separating responsibilities**, **naming a business rule**, **managing dependencies**, or **enabling testing**.
 
-### Tiêu chí để quyết định có tách hay không
+### Criteria for Deciding Whether to Extract
 
-Đáng cân nhắc tách hàm khi:
+Extracting a method is worthwhile when:
 
-- Có **một khái niệm nghiệp vụ** có thể đặt tên chính xác.
-- Đoạn mã dài vì phải xử lý nhiều trách nhiệm khác nhau.
-- Một quy tắc cần được kiểm tra hoặc thay đổi độc lập.
-- Có nhiều nơi dùng **cùng một quy tắc** và cần tránh sự khác nhau ngoài ý muốn.
-- Tên hàm diễn đạt được **điều gì được bảo đảm**, thay vì chỉ mô tả thao tác máy móc.
+- There is a **domain concept** that can be named precisely.
+- Code has grown long because it handles multiple distinct responsibilities.
+- A rule needs to be tested or changed independently.
+- Multiple call sites share the **exact same rule** and must stay consistent.
+- The method name states **what is guaranteed**, rather than describing mechanical steps.
 
-Không nên tách chỉ vì số dòng vượt một ngưỡng tùy ý. Một phương thức dài với luồng xử lý thẳng, tên rõ, ít trạng thái có thể dễ đọc hơn chuỗi nhiều hàm nhỏ bị phân mảnh.
+Do not split solely because line count crosses an arbitrary limit. A longer method with a straight flow, clear names, and minimal mutable state can be far easier to read than a fragmented chain of tiny helpers.
 
-## 8. Bình luận, định dạng và khả năng giải thích
+## 8. Comments, Formatting, and Explainability
 
-### 8.1. Bình luận nên bổ sung lý do, không lặp lại cú pháp
+### 8.1. Comments Should Add Rationale, Not Repeat Syntax
 
-Ví dụ bình luận ít giá trị:
+Low-value comment example:
 
 ~~~java
-// Tăng biến count lên một.
+// Increment count by one.
 count++;
 ~~~
 
-Ví dụ bình luận có ích:
+Useful comment example:
 
 ~~~java
-// Đối tác gửi mã đơn không theo thứ tự; chỉ dùng thời điểm xác nhận
-// từ hệ thống nội bộ để quyết định bản ghi nào mới hơn.
+// Partner sends order IDs out of sequence; use only internal confirmation
+// timestamp to determine which record is newer.
 if (internalConfirmedAt.isAfter(lastConfirmedAt)) {
     updateStatus();
 }
 ~~~
 
-Bình luận thứ hai giải thích **lý do của quyết định** mà mã không tự nói hết. Bình luận có thể sai lệch sau thay đổi, vì vậy cần giữ nó đồng bộ với quy tắc thực tế.
+The second comment explains **the reason behind the decision** that syntax cannot convey on its own. Comments can go stale after edits, so keep them synced with actual rules.
 
-### 8.2. Định dạng giúp nhìn thấy cấu trúc
+### 8.2. Formatting Reveals Structure
 
-Khoảng trắng và xuống dòng phù hợp giúp người đọc nhận diện từng nhánh, từng bước và các nhóm thao tác liên quan. Chẳng hạn:
+Consistent whitespace and line breaks help readers scan branches, steps, and related operations. For example:
 
 ~~~java
 if (customer.isVip()
@@ -431,11 +431,11 @@ if (customer.isVip()
 }
 ~~~
 
-Định dạng nhất quán giúp giảm công sức tìm cấu trúc, nhưng **format đẹp không thể sửa một tên mơ hồ hoặc logic sai**. Công cụ formatter nên thống nhất phong cách trình bày để reviewer dành sự chú ý cho ý nghĩa.
+Consistent formatting cuts structural scanning effort, yet **pretty formatting cannot rescue vague names or buggy logic**. Use automated formatters to standardize layout so reviewers can focus on semantics.
 
-### 8.3. Tránh “mật mã” viết tắt
+### 8.3. Avoid Cryptic Abbreviations
 
-Một biến cục bộ cực ngắn trong vòng lặp đơn giản có thể rõ theo ngữ cảnh:
+A very short local index in a simple loop can be clear from context:
 
 ~~~java
 for (int i = 0; i < values.length; i++) {
@@ -443,53 +443,53 @@ for (int i = 0; i < values.length; i++) {
 }
 ~~~
 
-Nhưng trong logic nghiệp vụ với nhiều trạng thái, **st**, **x1**, **tmp2**, **f** khó truyền đạt ý nghĩa. Khi đặt tên, ưu tiên thuật ngữ được hiểu chung trong miền nghiệp vụ, và bổ sung đơn vị khi thiếu đơn vị dễ gây sai.
+In multi-state business logic, however, **st**, **x1**, **tmp2**, and **f** fail to convey meaning. Prefer shared domain terms, and add units wherever missing units could cause mistakes.
 
-## 9. Đánh giá khả năng đọc bằng cách thực hành
+## 9. Evaluating Readability in Practice
 
-Không có một công thức duy nhất cho khả năng đọc. Có thể kiểm tra bằng những câu hỏi cụ thể trong code review:
+There is no single formula for readability. You can test it with concrete code review questions:
 
-| Câu hỏi | Tín hiệu tốt | Tín hiệu cần xem lại |
+| Question | Good sign | Sign to revisit |
 | --- | --- | --- |
-| Có thể nói một câu đoạn mã làm gì? | Tên và cấu trúc thể hiện nhiệm vụ | Phải suy ra từ nhiều biểu thức rời |
-| Quy tắc nghiệp vụ ở đâu? | Thể hiện trực tiếp hoặc nằm trong hàm có tên rõ | Rải rác, ẩn sau các hàm chung chung |
-| Trường hợp biên có rõ? | Ngưỡng, kiểm tra null, lỗi được thể hiện | Phụ thuộc vào giả định ngầm |
-| Có cần nhẩm nhiều điều kiện cùng lúc? | Nhánh được tổ chức dễ theo dõi | Toán tử lồng sâu, phủ định kép |
-| Có tác động phụ? | Gọi tên rõ và theo thứ tự dễ nhận thấy | Nằm trong getter, lambda hoặc pipeline |
-| Nếu yêu cầu đổi, sửa ở đâu? | Quy tắc tập trung, kiểm thử liên quan | Nhiều chỗ có “mã giống mà khác” |
+| Can I summarize what the code does in one sentence? | Names and structure state the job | Must deduce it from scattered expressions |
+| Where is the business rule? | Directly visible or in a clearly named method | Scattered or buried under generic helpers |
+| Are boundary cases clear? | Thresholds, null checks, errors are explicit | Relies on unstated assumptions |
+| Must I track many conditions at once? | Branches are organized to follow easily | Deeply nested operators, double negations |
+| Are there side effects? | Clearly named and in visible order | Hidden inside getters, lambdas, or pipelines |
+| If requirements change, where do I edit? | Centralized rules, matching tests | Multiple places with “similar-but-different” code |
 
-Cách thử đơn giản trong review là yêu cầu một người **không viết đoạn mã** giải thích ba tình huống: đầu vào bình thường, đầu vào sát giá trị biên và đầu vào gây lỗi. Nếu người đọc không thể diễn đạt điều gì xảy ra mà phải chạy thử từng nhánh, đoạn mã có thể cần đặt lại tên, tách quy tắc hoặc làm rõ hợp đồng.
+A simple review check is asking someone who **did not write the code** to explain three scenarios: normal input, input right at a boundary, and error input. If the reader cannot explain what happens without stepping through branches in a debugger, the code may benefit from renaming, extracting a rule, or clarifying contracts.
 
-Một hướng cải thiện thực dụng:
+A pragmatic improvement workflow:
 
-1. **Ghi rõ hành vi và quy tắc cần giữ:** Đầu vào, đầu ra, ngoại lệ và tác động phụ.
-2. **Tìm nơi khó suy luận:** Biểu thức nhiều ý, biến thiếu nghĩa, nhánh lồng sâu hoặc trách nhiệm trộn lẫn.
-3. **Chọn thay đổi nhỏ có mục đích:** Đặt tên, đưa hằng số nghiệp vụ ra riêng, dùng guard clause hoặc tách một khái niệm rõ ràng.
-4. **Đọc lại ở cấp người mới:** Có còn phải liên tục nhảy qua các hàm chỉ để hiểu một thao tác đơn giản không?
-5. **Kiểm tra hành vi:** Chạy kiểm thử liên quan, đặc biệt giá trị biên, ngoại lệ, tác động phụ và thứ tự đánh giá.
-6. **Nhìn lại chi phí bảo trì:** Mã mới có giúp xác định đúng nơi thay đổi khi yêu cầu nghiệp vụ đổi không?
+1. **State behavior and rules to preserve:** inputs, outputs, exceptions, and side effects.
+2. **Locate hard-to-infer spots:** overloaded expressions, meaningless names, deep nesting, or mixed responsibilities.
+3. **Make small, purposeful edits:** rename, extract business constants, apply guard clauses, or isolate a clear concept.
+4. **Re-read as a newcomer:** do you still have to jump repeatedly across methods just to follow one simple operation?
+5. **Verify behavior:** run relevant tests, especially boundary values, exceptions, side effects, and evaluation order.
+6. **Reassess maintenance cost:** does the new code make it easier to locate edit points when requirements change?
 
-Các chỉ số như số dòng, độ phức tạp điều khiển hoặc số cảnh báo phân tích tĩnh có thể gợi ý nơi cần xem xét. Chúng **không thay thế** khả năng giải thích đúng mã và năng lực thay đổi mà không gây hồi quy.
+Metrics such as line count, cyclomatic complexity, or static analysis warnings can highlight spots worth checking. They **do not replace** being able to explain code accurately and change it without regressions.
 
-## 10. Những hiểu nhầm thường gặp
+## 10. Common Misconceptions
 
-**“Càng ít dòng càng sạch.”** Rút ngắn có thể giúp khi loại bỏ lặp thừa, nhưng có thể làm tăng số ý phải giữ trong đầu nếu gộp nhiều quy tắc vào một biểu thức.
+**“Fewer lines always means cleaner code.”** Shortening helps when removing duplication, yet increases mental effort if multiple rules are jammed into one dense expression.
 
-**“Càng nhiều hàm nhỏ càng dễ đọc.”** Nếu hàm chỉ chuyển tiếp hoặc mang tên chung chung, người đọc phải mở quá nhiều nơi để theo dõi một luồng đơn giản.
+**“More small methods always make code easier to read.”** If methods merely forward calls or have generic names, readers must open too many places to trace a simple flow.
 
-**“Mọi biến trung gian đều là thừa.”** Biến đặt tên cho một khái niệm nghiệp vụ quan trọng có thể giảm suy luận. Biến chỉ chuyển một giá trị sang tên khác không thêm ý nghĩa thì có thể bỏ.
+**“All intermediate variables are redundant.”** A variable naming an important domain concept reduces mental inference. A variable that merely aliases a value without adding meaning can be dropped.
 
-**“Không cần comment vì mã tự giải thích hoàn toàn.”** Mã nên biểu đạt điều nó làm; bình luận vẫn cần thiết để ghi lại lý do, ràng buộc bất thường hoặc quyết định thiết kế mà cú pháp không thể hiện hết.
+**“No comments are needed because code is completely self-explanatory.”** Code should show what it does; comments remain essential for recording rationales, unusual constraints, or design decisions syntax cannot express.
 
-**“Dùng Stream luôn đẹp hơn vòng lặp.”** Stream thích hợp cho biến đổi dữ liệu rõ ràng; các tác động phụ và nhánh nghiệp vụ phức tạp có thể dễ hiểu hơn khi viết tuần tự.
+**“Streams are always cleaner than loops.”** Streams shine for clear pure data transformations; side effects and complex business branches are often clearer and safer written imperatively.
 
-**“Dễ đọc thì chắc chắn chạy đúng.”** Tên tốt và cấu trúc rõ giúp phát hiện lỗi, nhưng không thay thế kiểm thử và xem xét hợp đồng. Một điều kiện **>** thay vì **>=** vẫn có thể sai dù được đặt tên đẹp.
+**“Readable code is guaranteed to work right.”** Good names and clear structure help catch bugs, yet do not replace testing and contract review. A **>** instead of **>=** can still be wrong even with pristine naming.
 
-**“Đổi cách viết mà kết quả cuối giống nhau là đủ.”** Khi refactor, cần lưu ý thứ tự đánh giá, ngoại lệ, mutability của dữ liệu trả về, chi phí I/O và tác động phụ; đây có thể là phần hợp đồng hành vi.
+**“Changing phrasing is fine as long as the final return value matches.”** During refactoring, check evaluation order, exceptions, mutability of returned data, I/O cost, and side effects; all of these can form part of the behavioral contract.
 
-## 11. Tình huống luyện tập
+## 11. Practice Scenario
 
-Một hệ thống phân loại yêu cầu hỗ trợ có mã sau:
+A support-ticket routing system contains this code:
 
 ~~~java
 String route(Ticket t) {
@@ -498,17 +498,17 @@ String route(Ticket t) {
 }
 ~~~
 
-Quy tắc nghiệp vụ được mô tả: yêu cầu **nghiêm trọng** luôn có ưu tiên cao; yêu cầu **chưa xử lý** và **đã quá 24 giờ** cũng được ưu tiên cao. Các yêu cầu còn lại là bình thường.
+Business rule specification: **critical** tickets always receive high priority; **unresolved** tickets **older than 24 hours** also receive high priority. All other tickets are normal.
 
-Hãy thử trả lời:
+Answer the following:
 
-1. Mã đang có bao nhiêu điều kiện tạo ra ưu tiên cao? Toán tử nào được đánh giá trước?
-2. Trường hợp tuổi yêu cầu **đúng 24 giờ** có được ưu tiên không? Tại sao?
-3. Tên **t**, **route**, chuỗi **PRIORITY** và **NORMAL** có đủ thông tin trong phạm vi hệ thống thật hay chưa?
-4. Có thể viết lại để quy tắc dễ đọc hơn nhưng không thay đổi hành vi như thế nào?
-5. Nếu hệ thống yêu cầu tuổi từ **24 giờ trở lên**, thay đổi nào là **sửa quy tắc** thay vì chỉ thay đổi khả năng đọc?
+1. How many conditions currently trigger high priority? Which operator evaluates first?
+2. Is a ticket aged **exactly 24 hours** prioritized? Why?
+3. Are the names **t**, **route**, and strings **PRIORITY** and **NORMAL** informative enough in a real system?
+4. How can you rewrite this to make rules easier to read without changing behavior?
+5. If policy changes to **24 hours or older**, which edit is a **rule fix** rather than a readability improvement?
 
-**Một cách viết rõ ràng hơn nhưng giữ nguyên điều kiện hiện tại:**
+**A clearer version preserving the exact current conditions:**
 
 ~~~java
 String classifyTicket(Ticket ticket) {
@@ -525,14 +525,14 @@ String classifyTicket(Ticket ticket) {
 }
 ~~~
 
-Ví dụ giả định đối tượng **Ticket** và các phương thức đọc dữ liệu đều hợp lệ, ổn định và không có tác động phụ. Phiên bản tách nhánh làm rõ hai lý do được ưu tiên và vẫn giữ trường hợp **đúng 24 giờ** là bình thường. Nếu chính sách mới yêu cầu từ 24 giờ, phải chủ động đổi điều kiện thành **>= 24** và cập nhật kiểm thử; đó là **thay đổi hành vi**, không chỉ chỉnh cách trình bày.
+This example assumes **Ticket** and its accessor methods are valid, stable, and side-effect-free. The branched version clarifies both priority reasons while keeping **exactly 24 hours** normal. If the new policy requires 24 hours or more, intentionally update the comparison to **>= 24** and update tests; that is a **behavior change**, not merely reformatting.
 
-Cũng cần để ý rằng ở phiên bản ban đầu, biểu thức **getAgeHours()** được gọi trước **isResolved()** khi **isCritical()** là false; ở phiên bản minh họa, thứ tự gọi vẫn tương ứng. Khi thay đổi thứ tự điều kiện để tiện đọc, cần bảo đảm những phép kiểm tra có thể ném lỗi hoặc có tác động phụ vẫn được xử lý đúng hợp đồng.
+Also notice that in the original version, **getAgeHours()** executed before **isResolved()** whenever **isCritical()** was false; in the illustrative version above, the call order remains aligned. Whenever reordering conditions for readability, ensure checks that might throw exceptions or produce side effects still obey the contract.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **Mã ngắn** mô tả số lượng ký tự hoặc dòng; **mã dễ hiểu** cho phép người đọc nhanh chóng nắm đúng ý định, nhánh xử lý và tác động.
-- Độ ngắn có ích khi loại bỏ thông tin thừa. Nó gây hại khi làm mất tên gọi, giấu quy tắc hoặc nén nhiều quyết định vào một biểu thức khó theo dõi.
-- Khả năng đọc thường cải thiện nhờ **tên rõ nghĩa**, **điều kiện dễ theo dõi**, **trách nhiệm hợp lý** và **hợp đồng hành vi cụ thể**.
-- Tránh cả hai cực đoan: viết mọi thứ thành một dòng và tách một ý đơn giản thành hàng loạt lớp, hàm, biến trung gian.
-- Khi chỉnh mã để dễ đọc, cần **kiểm chứng rằng hành vi vẫn đúng**, kể cả ở giá trị biên, ngoại lệ, thứ tự đánh giá và tác động phụ.
+- **Short code** measures character or line count; **understandable code** lets readers quickly grasp intent, branches, and effects.
+- Brevity helps when eliminating redundancy. It harms readability when dropping names, hiding rules, or packing multiple decisions into hard-to-trace expressions.
+- Readability improves through **meaningful names**, **clear conditions**, **well-bounded responsibilities**, and **explicit behavioral contracts**.
+- Avoid both extremes: cramming everything onto one line and splitting one simple idea into dozens of classes, functions, and intermediate variables.
+- When editing code for readability, **verify that behavior remains unchanged**, including boundary values, exceptions, evaluation order, and side effects.

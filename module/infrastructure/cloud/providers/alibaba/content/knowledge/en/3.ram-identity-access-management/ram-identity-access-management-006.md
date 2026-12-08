@@ -1,70 +1,70 @@
-# STS AssumeRole và vòng đời thông tin xác thực tạm thời
+# STS AssumeRole and temporary credential lifecycle
 
-## 1. Bài toán: ứng dụng cần gọi API cloud mà không giữ khóa dài hạn
+## 1. Problem: applications need to call cloud APIs without holding long-term keys
 
-Trong một ứng dụng triển khai trên Alibaba Cloud, backend có thể cần tải tệp lên Object Storage Service (OSS), tra cứu thông tin ECS, ghi thông điệp hoặc tự động hóa tài nguyên. Để gọi các API Alibaba Cloud được bảo vệ, ứng dụng phải chứng minh **danh tính** và **quyền**. Cách đơn giản nhưng rủi ro là tạo một AccessKey lâu dài, lưu trong file cấu hình và cấp nhiều quyền để khỏi gặp lỗi.
+In an application deployed on Alibaba Cloud, a backend may need to upload files to Object Storage Service (OSS), query ECS information, write messages, or automate resources. To call protected Alibaba Cloud APIs, the application must prove its **identity** and **permissions**. A simple yet risky approach is creating a long-term AccessKey, storing it in a configuration file, and granting broad permissions to avoid errors.
 
-Nếu AccessKey đó lọt vào Git, image container, log hoặc máy phát triển, bên thứ ba có thể tiếp tục sử dụng cho đến khi khóa bị vô hiệu hóa. Quyền càng rộng và thời gian tồn tại càng dài thì phạm vi ảnh hưởng càng lớn. **Security Token Service (STS) với `AssumeRole`** giải quyết một phần quan trọng của vấn đề bằng cách phát hành **bộ thông tin xác thực tạm thời** cho một phiên sử dụng RAM role, với quyền và thời điểm hết hạn đã xác định.
+If that AccessKey leaks into Git, container images, logs, or developer machines, external parties can continue using it until the key is disabled. The broader the permissions and the longer the lifetime, the larger the blast radius. **Security Token Service (STS) with `AssumeRole`** solves a crucial part of this problem by issuing a **set of temporary credentials** for a RAM role usage session, with defined permissions and expiration timestamp.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học triển khai và vận hành ứng dụng Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless, sự kiện, giám sát và chi phí. Bài thuộc chương **Danh tính và phân quyền RAM** này tập trung vào cách một ứng dụng nhận, dùng, gia hạn và xử lý sự cố liên quan đến credential tạm thời; đây là thành phần nền tảng của kiến trúc an toàn khi mở rộng hoặc tự động triển khai.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners deploy and operate Alibaba Cloud applications from accounts, RAM, VPC, ECS, OSS, and databases to containers, serverless, events, monitoring, and costs. This lesson in the **RAM Identity and Access Management** chapter focuses on how an application obtains, uses, renews, and troubleshoots temporary credentials; this is a foundational component of secure architecture when scaling or automating deployments.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích khác nhau giữa **RAM role**, **trust policy**, **permission policy**, **STS AssumeRole** và **session credential**.
-- Mô tả điều kiện để một principal được assume role, kể cả kịch bản liên account.
-- Nhận biết ý nghĩa `AccessKeyId`, `AccessKeySecret`, `SecurityToken` và `Expiration` trong kết quả STS.
-- Thiết kế vòng đời credential từ cấp phát, cache, sử dụng, refresh, hết hạn đến ứng cứu lộ thông tin.
-- Chọn mô hình nhận quyền phù hợp cho ECS, container, serverless, CI/CD và luồng upload trình duyệt.
-- Chẩn đoán lỗi `AccessDenied`, token hết hạn, clock skew, policy sai và lỗi làm mới credential.
+- Explain the differences between **RAM role**, **trust policy**, **permission policy**, **STS AssumeRole**, and **session credential**.
+- Describe the conditions for a principal to assume a role, including cross-account scenarios.
+- Identify the meaning of `AccessKeyId`, `AccessKeySecret`, `SecurityToken`, and `Expiration` in STS responses.
+- Design the credential lifecycle from issuance, caching, usage, refresh, and expiration to exposure response.
+- Choose an appropriate authorization model for ECS, containers, serverless, CI/CD, and browser upload flows.
+- Diagnose `AccessDenied`, expired tokens, clock skew, wrong policies, and credential refresh failures.
 
-## 2. Các khái niệm cốt lõi
+## 2. Core concepts
 
-| Thành phần | Vai trò | Lưu ý |
+| Component | Role | Notes |
 |---|---|---|
-| **Alibaba Cloud account** | Phạm vi sở hữu tài nguyên và quản trị RAM | Có thể là account nguồn hoặc account đích trong liên account |
-| **RAM user** | Danh tính thường dành cho người dùng hoặc một tác nhân cụ thể | Có thể có credential dài hạn, nhưng nên tránh dùng khi có cơ chế ngắn hạn phù hợp |
-| **RAM role** | Danh tính có thể được principal hợp lệ đảm nhận trong một phiên | Role không tự có một cặp AccessKey cố định để phát cho ứng dụng |
-| **Trust policy / AssumeRole policy** | Quy định **ai** được phép nhận vai trò | Áp dụng cho role ở account đích; cần kiểm tra principal và điều kiện |
-| **Permission policy** | Quy định **role được làm gì** trên tài nguyên | Quyền hiệu lực còn chịu giới hạn bởi các chính sách liên quan |
-| **STS `AssumeRole`** | API xin một phiên dùng RAM role | STS xác minh yêu cầu và trả credential ngắn hạn nếu được phép |
-| **Session policy** | Chính sách giới hạn thêm quyền của một phiên, nếu truyền vào | Không thể mở rộng vượt quá quyền role có sẵn |
-| **Temporary credentials** | `AccessKeyId` + `AccessKeySecret` + `SecurityToken` + hạn dùng | Phải sử dụng **đủ ba giá trị xác thực** khi ký/gọi API được hỗ trợ |
+| **Alibaba Cloud account** | Boundary of resource ownership and RAM governance | Can be source account or target account in cross-account scenarios |
+| **RAM user** | Identity typically intended for a human user or specific agent | Can have long-term credentials, but should be avoided when a short-term mechanism fits |
+| **RAM role** | Identity that eligible principals can assume for a session | A role does not have a fixed AccessKey pair to distribute to applications |
+| **Trust policy / AssumeRole policy** | Specifies **who** is allowed to assume the role | Applied to the role in the target account; inspect principals and conditions |
+| **Permission policy** | Specifies **what the role can do** on resources | Effective permissions are also constrained by related policies |
+| **STS `AssumeRole`** | API to request a session using a RAM role | STS verifies the request and returns short-term credentials if permitted |
+| **Session policy** | Policy further restricting a session's permissions, if passed | Cannot expand beyond the role's existing permissions |
+| **Temporary credentials** | `AccessKeyId` + `AccessKeySecret` + `SecurityToken` + expiration | **All three credential values** must be used when signing/calling supported APIs |
 
-**Phân biệt rất quan trọng:** AssumeRole là một **thao tác nhận danh tính tạm thời**; role là **đối tượng IAM có sẵn**; token STS là **thành phần credential của phiên**, không phải mật khẩu database, token đăng nhập người dùng cuối hay một refresh token.
+**Critical distinction:** AssumeRole is an **operation to acquire a temporary identity**; a role is an **existing IAM entity**; an STS token is a **session credential component**, not a database password, an end-user login token, or a refresh token.
 
-Ví dụ, backend cần `oss:PutObject` để ghi ảnh vào một bucket. RAM role mang quyền ghi object giới hạn; STS phát thông tin xác thực dùng role đó; Alibaba Cloud OSS kiểm tra chữ ký yêu cầu, session token và quyền khi backend gọi API. Việc dùng STS không thay thế xác thực người dùng đã đăng nhập vào website.
+For example, a backend needs `oss:PutObject` to write images into a bucket. A RAM role carries restricted object-write permissions; STS issues credentials using that role; Alibaba Cloud OSS checks the request signature, session token, and permissions when the backend calls the API. Using STS does not replace authenticating users logged into the website.
 
-## 3. Điều kiện để AssumeRole thành công
+## 3. Conditions for AssumeRole to succeed
 
-Muốn principal A assume role B, phải xét **hai mặt**:
+For principal A to assume role B, **two sides** must be examined:
 
-1. **Role B tin cậy A:** trust policy/assume-role policy của B nhận diện đúng principal và thỏa mọi điều kiện.
-2. **A được quyền gọi `sts:AssumeRole` đối với B:** khi principal thuộc loại cần permission policy từ phía gọi, chính sách phải cho phép hành động trên role đích; các cơ chế chặn quyền ở tổ chức/account cũng phải cho phép.
+1. **Role B trusts A:** B's trust policy/assume-role policy identifies the principal accurately and satisfies all conditions.
+2. **A has permission to call `sts:AssumeRole` on B:** when the principal belongs to a type requiring caller-side permission policies, the policy must permit the action on the target role; organization/account-level blocking mechanisms must also allow it.
 
-Sau khi AssumeRole thành công, **permission policy gắn với B** quyết định các thao tác API mà phiên có thể thực hiện, kết hợp với session policy (nếu được hỗ trợ và cung cấp), resource policy và các giới hạn áp dụng khác. Được AssumeRole thành công **không có nghĩa** có quyền tùy ý truy cập tài nguyên.
+After AssumeRole succeeds, **permission policies attached to B** decide which API operations the session can perform, combined with any session policy (if supported and provided), resource policies, and other applicable constraints. Succeeding at AssumeRole **does not mean** arbitrary access to resources is granted.
 
 ```mermaid
 flowchart LR
-    A["Principal A: người dùng, ứng dụng hoặc pipeline"]
-    Q["Gọi STS AssumeRole"]
-    T{"Trust policy của role B cho phép?"}
-    P{"Quyền sts:AssumeRole và điều kiện khác đạt?"}
-    C["STS cấp credential tạm thời của role B"]
-    E{"API tài nguyên có được phép?"}
-    R["OSS / ECS / dịch vụ khác"]
-    X["Từ chối"]
+    A["Principal A: user, app, or pipeline"]
+    Q["Call STS AssumeRole"]
+    T{"Does role B's trust policy allow?"}
+    P{"Are sts:AssumeRole permission and other conditions met?"}
+    C["STS issues temporary credentials of role B"]
+    E{"Is resource API permitted?"}
+    R["OSS / ECS / other services"]
+    X["Deny"]
     A --> Q --> T
-    T -- "Có" --> P
-    T -- "Không" --> X
-    P -- "Có" --> C --> E
-    P -- "Không" --> X
-    E -- "Có" --> R
-    E -- "Không" --> X
+    T -- "Yes" --> P
+    T -- "No" --> X
+    P -- "Yes" --> C --> E
+    P -- "No" --> X
+    E -- "Yes" --> R
+    E -- "No" --> X
 ```
 
-### 3.1. Ví dụ policy phía caller
+### 3.1. Caller-side policy example
 
-Giả sử pipeline trong account nguồn được phép assume đúng một role deploy thuộc account đích. Policy sau minh họa ý định giới hạn quyền của **principal gọi**:
+Suppose a pipeline in the source account is allowed to assume exactly one deploy role in the target account. The following policy illustrates the intent to restrict the **calling principal's** permissions:
 
 ```json
 {
@@ -81,11 +81,11 @@ Giả sử pipeline trong account nguồn được phép assume đúng một rol
 }
 ```
 
-Các giá trị `<TARGET_ACCOUNT_ID>` là **placeholder**, phải thay bằng account/role thật. Đây là policy minh họa; cần xác minh ARN, tên action, điều kiện và cách áp policy theo tài liệu dịch vụ đang dùng. Không dùng ký tự `*` để mở quyền AssumeRole trên mọi role nếu không có nhu cầu thật.
+`<TARGET_ACCOUNT_ID>` values are **placeholders** and must be replaced with real account/role details. This is an illustrative policy; verify ARNs, action names, conditions, and policy attachment methods against the documentation of the service in use. Do not use `*` to open AssumeRole permissions across all roles without a genuine need.
 
-### 3.2. Trust policy của role đích
+### 3.2. Target role trust policy
 
-Phía account đích cần cấu hình role chỉ tin cậy principal được chỉ định. Ví dụ dưới đây mô tả **hình dạng** của chính sách trust khi tin cậy một RAM user được định danh từ account nguồn:
+The target account must configure the role to trust only the designated principal. The example below depicts the **shape** of a trust policy when trusting an identified RAM user from the source account:
 
 ```json
 {
@@ -104,11 +104,11 @@ Phía account đích cần cấu hình role chỉ tin cậy principal được c
 }
 ```
 
-Trên thực tế principal có thể thuộc loại khác như RAM role, account hoặc một loại định danh liên kết được Alibaba Cloud hỗ trợ. Cú pháp, điều kiện trust và cách ủy quyền giữa loại principal khác nhau phải được kiểm chứng cho kịch bản cụ thể. Nếu trust cả một account, ví dụ bằng principal account-level, hãy nhận thức rằng phạm vi trust có thể rộng hơn một user; khi đó **kiểm tra policy phía caller** và các điều kiện bổ sung là thiết yếu.
+In practice, the principal may belong to another type such as a RAM role, an account, or a federated identity type supported by Alibaba Cloud. Syntax, trust conditions, and delegation across different principal types must be verified for the specific scenario. If trusting an entire account, e.g., using an account-level principal, recognize that the trust scope can be broader than one user; in that case **checking caller-side policies** and additional conditions is essential.
 
-### 3.3. Permission policy của role đích
+### 3.3. Target role permission policy
 
-Trust chỉ trả lời “ai được nhận role”. Role còn cần chính sách cho phép đúng thao tác nghiệp vụ, ví dụ upload object vào thư mục riêng của bucket:
+Trust only answers "who can receive the role." The role also needs a policy allowing the exact business operations, for example uploading objects into a specific directory of a bucket:
 
 ```json
 {
@@ -125,56 +125,56 @@ Trust chỉ trả lời “ai được nhận role”. Role còn cần chính s�
 }
 ```
 
-Ví dụ này cấp quyền ghi object trong prefix `uploads/` của bucket `commerce-media`. Nó không có quyền liệt kê bucket, đọc object, xóa object hoặc thay đổi cấu hình bucket. Trước khi dùng thực tế, cần kiểm tra **action có hỗ trợ phạm vi Resource và điều kiện dự định hay không**, policy ở bucket, yêu cầu mã hóa và đặc điểm API OSS đang gọi. Nếu một SDK cần thêm thao tác phụ trợ, cấp bổ sung có kiểm soát sau khi xác minh bằng log.
+This example grants object-write permissions under the `uploads/` prefix of bucket `commerce-media`. It grants no permission to list the bucket, read objects, delete objects, or change bucket settings. Before real-world use, verify **whether the action supports the intended Resource scope and conditions**, bucket policies, encryption requirements, and characteristics of the OSS API being called. If an SDK needs auxiliary operations, add them under control after verifying via logs.
 
-## 4. Luồng AssumeRole từ lúc yêu cầu đến lúc gọi dịch vụ
+## 4. AssumeRole flow from request to service call
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant App as Ứng dụng / CI
-    participant Base as Nguồn identity hợp lệ
+    participant App as App / CI
+    participant Base as Valid identity source
     participant STS as Alibaba Cloud STS
-    participant RAM as RAM & chính sách
-    participant OSS as Dịch vụ OSS
+    participant RAM as RAM & policies
+    participant OSS as OSS Service
 
-    App->>Base: Nhận credential nguồn qua provider
-    Base-->>App: Identity/credential nguồn
+    App->>Base: Obtain source credentials via provider
+    Base-->>App: Source identity/credentials
     App->>STS: AssumeRole(RoleArn, RoleSessionName, DurationSeconds...)
-    STS->>RAM: Kiểm tra trust, quyền và điều kiện
-    RAM-->>STS: Cho phép / từ chối
+    STS->>RAM: Verify trust, permissions, and conditions
+    RAM-->>STS: Allow / deny
     STS-->>App: AccessKeyId, AccessKeySecret, SecurityToken, Expiration
-    App->>OSS: Yêu cầu API được ký kèm SecurityToken
-    OSS-->>App: Kết quả hoặc AccessDenied
-    Note over App,STS: Trước hạn dùng: xin phiên mới, thay credential đang dùng
+    App->>OSS: Signed API request with SecurityToken
+    OSS-->>App: Result or AccessDenied
+    Note over App,STS: Before expiry: request new session, swap active credentials
 ```
 
-Diễn giải:
+Explanation:
 
-1. Ứng dụng khởi tạo **nguồn danh tính ban đầu** đáng tin cậy, chẳng hạn RAM role gắn với tài nguyên tính toán, đăng nhập liên kết hoặc một principal cho hệ thống CI. Nếu platform đã cấp role mong muốn bằng credential provider tự động, có thể **không cần ứng dụng tự gọi AssumeRole**.
-2. Principal gửi yêu cầu STS có chữ ký hợp lệ, chỉ rõ role đích và tên phiên.
-3. STS kiểm tra trust, quyền và các điều kiện liên quan.
-4. Nếu thành công, STS trả bộ credential tạm thời và `Expiration` theo UTC.
-5. Client dùng credential đó để gọi API thuộc phạm vi role. Các API tiếp tục thực hiện kiểm tra quyền, bao gồm resource/bucket policy nếu liên quan.
-6. Trước khi hết hạn, client/provider cần nhận phiên mới và chuyển sang credential mới. Bộ credential cũ tự hết hạn; không gia hạn trực tiếp các giá trị cũ bằng một “refresh token” riêng.
+1. The application initializes a trusted **initial identity source**, such as a RAM role attached to compute resources, federated sign-in, or a principal for a CI system. If the platform already provides the desired role via an automatic credential provider, the application may **not need to call AssumeRole itself**.
+2. The principal sends a validly signed STS request specifying the target role and session name.
+3. STS checks trust, permissions, and relevant conditions.
+4. If successful, STS returns temporary credentials and `Expiration` in UTC.
+5. The client uses those credentials to call APIs within the role's scope. Those APIs continue performing authorization checks, including resource/bucket policies if relevant.
+6. Before expiration, the client/provider must obtain a new session and switch to the new credentials. Old credentials expire naturally; old values are not directly renewed via a separate "refresh token."
 
-Tên phiên (`RoleSessionName`) có thể xuất hiện trong thông tin chủ thể giả định và audit. Chọn tên hỗ trợ truy vết như `commerce-api-prod` hoặc `deploy-build-1842`, **không** đặt email, token, số thẻ hoặc dữ liệu nhạy cảm vào đó.
+The session name (`RoleSessionName`) can appear in assumed-principal information and audits. Pick names that aid traceability such as `commerce-api-prod` or `deploy-build-1842`; **do not** place emails, tokens, card numbers, or sensitive data there.
 
-## 5. Tham số và kết quả của AssumeRole
+## 5. AssumeRole parameters and response
 
-### 5.1. Các trường thường cần quan tâm
+### 5.1. Key fields to pay attention to
 
-| Trường yêu cầu | Ý nghĩa | Cách dùng an toàn |
+| Request field | Meaning | Safe usage |
 |---|---|---|
-| `RoleArn` | ARN của RAM role cần nhận | Cố định/allowlist theo môi trường; không để người dùng tùy ý truyền ARN bất kỳ |
-| `RoleSessionName` | Tên nhận diện phiên | Ngắn, có cấu trúc, hỗ trợ audit, không chứa bí mật |
-| `DurationSeconds` | Thời gian mong muốn của phiên | Theo giới hạn STS/role và đặc điểm workload; không mặc định yêu cầu giá trị lớn nhất |
-| `Policy` *(nếu dùng)* | Session policy giới hạn thêm quyền | Chỉ thu hẹp, không nâng quyền; kiểm tra kích thước/cú pháp/giới hạn áp dụng |
-| `ExternalId` *(kịch bản thích hợp)* | Giá trị bổ sung theo ràng buộc trust để giảm nguy cơ confused deputy | Dùng trong tích hợp bên thứ ba khi thiết kế trust yêu cầu; không coi là credential độc lập |
+| `RoleArn` | ARN of the RAM role to assume | Fixed/allowlisted per environment; never let users pass arbitrary ARNs |
+| `RoleSessionName` | Session identifier name | Short, structured, supports auditing, contains no secrets |
+| `DurationSeconds` | Desired duration of the session | Within STS/role limits and workload traits; do not default to requesting the maximum |
+| `Policy` *(if used)* | Session policy further restricting permissions | Only narrows, never elevates; check size/syntax/applicable limits |
+| `ExternalId` *(applicable scenarios)* | Additional value per trust constraint to reduce confused deputy risk | Use in third-party integrations when trust design requires it; do not treat as a standalone credential |
 
-Thời lượng phiên được cấp có thể bị giới hạn bởi cấu hình role, loại principal, endpoint/dịch vụ hoặc chính sách của Alibaba Cloud. Không hard-code quy tắc “luôn 1 giờ” hay “luôn 12 giờ”; phải đọc giá trị `Expiration` **thực tế trong response** và kiểm tra hạn mức phiên của dịch vụ đang dùng.
+Granted session duration can be capped by role configuration, principal type, endpoint/service, or Alibaba Cloud policies. Do not hardcode rules like "always 1 hour" or "always 12 hours"; read the **actual `Expiration` value in the response** and check session limits for the service in use.
 
-### 5.2. Hình dạng response minh họa
+### 5.2. Illustrative response shape
 
 ```json
 {
@@ -190,58 +190,58 @@ Thời lượng phiên được cấp có thể bị giới hạn bởi cấu h�
 }
 ```
 
-Đây là cấu trúc **rút gọn** để giải thích các trường quan trọng, không đại diện toàn bộ JSON thực tế của SDK/API. Response thật thường có thêm metadata và trường định danh phiên. Nếu ứng dụng ký request bằng `AccessKeyId` và `AccessKeySecret` tạm thời nhưng **quên `SecurityToken`**, xác thực có thể thất bại. Không log hoặc gửi bộ credential này vào hệ thống analytics, lỗi frontend, issue tracker hay trace.
+This is a **condensed** structure to explain key fields, not the complete real SDK/API JSON. Real responses usually contain additional metadata and session identifier fields. If an application signs requests with the temporary `AccessKeyId` and `AccessKeySecret` yet **forgets `SecurityToken`**, authentication can fail. Never log or send these credentials into analytics systems, frontend errors, issue trackers, or traces.
 
-### 5.3. Quyền hiệu lực của phiên
+### 5.3. Effective permissions of a session
 
-Có thể tư duy theo nguyên tắc tập hợp:
+You can reason using set operations:
 
 ```text
-Quyền mà phiên có thể sử dụng
-  = quyền role cho phép
-    ∩ session policy (nếu khai báo)
-    ∩ các ràng buộc từ resource policy / guardrail liên quan
-    - các quyền bị explicit deny hoặc cơ chế kiểm soát chặn
+Permissions usable by the session
+  = permissions allowed by the role
+    ∩ session policy (if declared)
+    ∩ constraints from relevant resource policies / guardrails
+    - permissions blocked by explicit deny or blocking mechanisms
 ```
 
-Đây là mô hình tư duy, **không phải công thức tính policy chính thức** cho mọi dịch vụ. Một session policy chỉ giới hạn thêm; không nên giả định nó có thể cấp thao tác mà permission policy của role không cấp. Khi phân quyền phức tạp, kiểm tra bằng request thực tế với role phiên và audit thay vì chỉ đọc tên policy.
+This is a mental model, **not an official policy calculation formula** for every service. A session policy only restricts further; do not assume it can grant an operation not granted by the role's permission policy. For complex authorization, verify via real requests using the role session and audits rather than just reading policy names.
 
-## 6. Vòng đời credential: cấp phát, dùng, làm mới và hết hạn
+## 6. Credential lifecycle: issuance, usage, refresh, and expiration
 
-Credential STS là một đối tượng có **thời hạn**. Ứng dụng có thể chạy hàng tháng, còn một phiên chỉ có hiệu lực trong khoảng được cấp; vì vậy chiến lược làm mới là yêu cầu vận hành bắt buộc.
+An STS credential is a **time-bounded** object. An application can run for months while a single session is valid only for its granted window; therefore a refresh strategy is a mandatory operational requirement.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Absent: Khởi động
-    Absent --> Requesting: Cần quyền gọi API
-    Requesting --> Active: STS cấp phiên thành công
-    Requesting --> Backoff: STS lỗi tạm thời
-    Backoff --> Requesting: Retry có giới hạn
-    Active --> RefreshDue: Gần Expiration
-    RefreshDue --> Requesting: Xin phiên mới
-    Active --> Expired: Hết thời hạn
-    Expired --> Requesting: Xin phiên mới
-    Requesting --> Failed: Bị từ chối / hết retry
-    Failed --> [*]: Báo lỗi và cảnh báo
+    [*] --> Absent: Startup
+    Absent --> Requesting: Need permission to call API
+    Requesting --> Active: STS issues session successfully
+    Requesting --> Backoff: STS transient error
+    Backoff --> Requesting: Bounded retry
+    Active --> RefreshDue: Approaching Expiration
+    RefreshDue --> Requesting: Request new session
+    Active --> Expired: Window elapsed
+    Expired --> Requesting: Request new session
+    Requesting --> Failed: Denied / retries exhausted
+    Failed --> [*]: Report error and alert
 ```
 
-Sơ đồ mô tả trạng thái logic. Khi làm mới thất bại nhưng credential cũ **chưa hết hạn**, ứng dụng có thể tiếp tục dùng phiên còn hợp lệ cho tới thời điểm cần thiết theo chính sách của ứng dụng; không nên vô điều kiện chuyển sang trạng thái hết quyền. Khi đã hết hạn, không sử dụng lại token cũ.
+The diagram depicts logical states. When a refresh fails yet the old credential **has not expired**, the application can continue using the valid session until the threshold defined by application policy; do not unconditionally drop into an unauthenticated state. Once expired, never reuse the old token.
 
-### 6.1. Các thời điểm cần quản lý
+### 6.1. Milestones to manage
 
-| Mốc | Việc nên làm | Lý do |
+| Milestone | What to do | Why |
 |---|---|---|
-| Trước lần gọi đầu tiên | Lấy credential qua provider/STS | Tránh giả định file cấu hình luôn có key |
-| Trong thời gian có hiệu lực | Tái sử dụng an toàn nếu role và scope không đổi | Tránh gọi STS cho từng request |
-| Trước `Expiration` | Làm mới với khoảng đệm và jitter | Hạn chế hết hạn giữa một đợt tải hoặc khi mạng chập chờn |
-| Sau refresh thành công | Thay credential atomically cho request mới | Tránh trộn AK của phiên cũ với SecurityToken phiên mới |
-| Khi refresh thất bại tạm thời | Retry có backoff, cảnh báo khi sát hạn, vẫn tuân theo TTL | Tránh STS throttling và vòng lỗi liên tục |
-| Khi hết hạn | Không dùng credential cũ; retry qua provider để nhận phiên hợp lệ | Request dùng token hết hạn sẽ bị từ chối |
-| Khi bị nghi lộ | Dừng nguồn phát, đánh giá các phiên đang hoạt động, hạn chế quyền và xử lý theo hướng dẫn STS/RAM | Hạn chế thiệt hại; không giả định token vừa phát có thể “thu hồi” ngay theo một thao tác chung |
+| Before first call | Obtain credentials via provider/STS | Avoid assuming config files always contain keys |
+| During validity period | Reuse safely if role and scope are unchanged | Avoid calling STS for every request |
+| Before `Expiration` | Refresh with a buffer window and jitter | Prevent expiration mid-burst or during transient network glitches |
+| After successful refresh | Swap credentials atomically for new requests | Avoid mixing old session AK with new session SecurityToken |
+| When refresh fails transiently | Retry with backoff, alert near expiry, still honor TTL | Avoid STS throttling and continuous error loops |
+| When expired | Do not use old credentials; retry via provider for a valid session | Requests using expired tokens will be rejected |
+| When exposure suspected | Stop issuance source, assess active sessions, restrict permissions, and follow STS/RAM guidance | Limit damage; do not assume a just-issued token can be universally "revoked" by one generic call |
 
-### 6.2. Thuật toán refresh an toàn
+### 6.2. Safe refresh algorithm
 
-Giả sử phiên thực tế hết hạn vào `expiration`, ứng dụng đặt khoảng đệm `refreshWindow` theo thời gian sống của phiên và mức độ chấp nhận lỗi. Logic **giả mã**:
+Suppose the actual session expires at `expiration`, and the application sets a buffer `refreshWindow` according to session lifetime and error tolerance. **Pseudocode** logic:
 
 ```text
 current() -> TemporaryCredentials:
@@ -252,44 +252,44 @@ current() -> TemporaryCredentials:
 
     acquire refreshLock
     try:
-        snapshot = cache.read()          # kiểm tra lại sau khi lấy khóa
+        snapshot = cache.read()          # re-check after acquiring lock
         if snapshot exists AND clock.utcNow() + refreshWindow < snapshot.expiration:
             return snapshot
 
         next = sts.assumeRole(configuredRoleArn, sessionName, requestedDuration)
         verify next has AccessKeyId, AccessKeySecret, SecurityToken, Expiration
         verify next.expiration > clock.utcNow() + minimumUsableWindow
-        cache.publishAtomically(next)     # thay cả bộ 3 credential + expiry
+        cache.publishAtomically(next)     # replace all 3 credentials + expiry together
         return next
     catch temporaryError:
         if snapshot exists AND clock.utcNow() < snapshot.expiration - safetyMargin:
             schedule bounded retry with jitter
-            return snapshot               # chỉ khi chính sách và thời hạn cho phép
+            return snapshot               # only when policy and lifetime allow
         raise CredentialUnavailable
     finally:
         release refreshLock
 ```
 
-Các điểm thực hiện:
+Implementation notes:
 
-- **Đồng bộ refresh:** nhiều thread/request không nên đồng thời gọi AssumeRole khi cache gần hết hạn. Dùng single-flight hoặc lock; nếu có nhiều pod/instance, mỗi instance có thể tự quản lý credential ngắn hạn và giới hạn tốc độ tổng thể.
-- **Không tính TTL bằng đồng hồ tự tăng thiếu kiểm chứng:** sử dụng timestamp `Expiration` từ STS, đồng hồ hệ thống được đồng bộ và khoảng đệm đủ cho network delay/clock skew.
-- **Không ghép các trường credential:** thay nguyên tử cả bộ AccessKey ID, secret, security token và expiry; một cặp không đồng bộ sẽ gây lỗi chữ ký.
-- **Không refresh sau mọi lỗi 403:** lỗi `AccessDenied` vì policy hoặc bucket policy không được chữa bằng AssumeRole lặp lại.
-- **Ưu tiên credential provider có chức năng tự refresh** của SDK Alibaba Cloud khi tương thích runtime; viết cache thủ công chỉ khi có nhu cầu được kiểm chứng.
+- **Synchronize refreshes:** multiple threads/requests must not call AssumeRole concurrently when the cache nears expiration. Use single-flight or a lock; if multiple pods/instances exist, each instance can manage its own short-term credentials while keeping aggregate rate bounded.
+- **Do not calculate TTL via an unverified self-incrementing clock:** use the `Expiration` timestamp from STS, a synchronized system clock, and sufficient buffer for network delay/clock skew.
+- **Do not mix credential fields:** replace the entire tuple of AccessKey ID, secret, security token, and expiry atomically; a mismatched pair causes signature errors.
+- **Do not refresh on every 403 error:** `AccessDenied` due to policy or bucket policy is not fixed by repeating AssumeRole.
+- **Prefer auto-refreshing credential providers** from the Alibaba Cloud SDK when compatible with your runtime; build manual caches only when there is a verified need.
 
-## 7. Sử dụng với ứng dụng Java / Spring Boot
+## 7. Usage with Java / Spring Boot applications
 
-Một backend Spring Boot thường có hai cách nhận credential:
+A Spring Boot backend typically has two ways to obtain credentials:
 
-**Cách A — Workload đã được gắn role:** khi chạy trên ECS (instance RAM role), trong container/orchestrator có cơ chế identity cho workload phù hợp, hoặc môi trường serverless hỗ trợ role, nên dùng **credential provider chain** của SDK để tự nhận và làm mới credential. Cần xác minh SDK, cấu hình role và phương thức lấy thông tin xác thực của runtime đang dùng. Không cần thêm tầng AssumeRole thủ công nếu role hiện tại đã có đúng quyền.
+**Approach A — Workload already has an attached role:** when running on ECS (instance RAM role), in a container/orchestrator with an appropriate workload identity mechanism, or a role-supporting serverless environment, use the SDK's **credential provider chain** to automatically obtain and refresh credentials. Verify the SDK, role setup, and credential retrieval method of the runtime in use. Do not add a manual AssumeRole layer if the current role already has the right permissions.
 
-**Cách B — Cần role đích khác hoặc role liên account:** sử dụng credential nguồn từ provider được cấp sẵn, gọi STS AssumeRole để nhận phiên role đích. SDK client gọi OSS/ECS/nhà cung cấp khác phải được khởi tạo bằng **STS credentials provider có khả năng refresh** hoặc một lớp quản lý phiên tương đương.
+**Approach B — Need a different target role or cross-account role:** use source credentials from a pre-configured provider and call STS AssumeRole to obtain the target role session. SDK clients calling OSS/ECS/other providers must be initialized with a **refresh-capable STS credentials provider** or an equivalent session management layer.
 
-Ví dụ cấu hình nghiệp vụ trong Spring Boot (không lưu secret):
+Example business configuration in Spring Boot (no secrets stored):
 
 ```yaml
-# application.yml: cấu hình ví dụ, tên thuộc tính do ứng dụng tự định nghĩa
+# application.yml: example configuration, property names are application-defined
 cloud:
   alibaba:
     oss:
@@ -301,26 +301,26 @@ cloud:
       refresh-skew-seconds: 180
 ```
 
-Đoạn này **không phải cấu hình tự động có hiệu lực của Spring Cloud Alibaba**; ứng dụng phải ánh xạ các thuộc tính sang code hoặc provider đang dùng. Cũng không hard-code `AccessKeySecret` vào YAML, kể cả tách theo profile `prod` hoặc `test`.
+This snippet is **not an active Spring Cloud Alibaba auto-configuration**; the application must map these properties to code or the provider in use. Also never hardcode `AccessKeySecret` in YAML, even separated by `prod` or `test` profiles.
 
-### 7.1. Kiến trúc một lớp cấp credential
+### 7.1. Layered credential delivery architecture
 
 ```text
 Spring Boot service
-  -> BusinessService (ví dụ upload ảnh)
+  -> BusinessService (e.g., upload image)
      -> OSS client
         -> RefreshingCredentialsProvider
-           -> runtime role credentials (nếu dùng trực tiếp)
-           -> hoặc STS AssumeRole(role đích)
+           -> runtime role credentials (if used directly)
+           -> or STS AssumeRole(target role)
               -> source credentials provider
 ```
 
-Đặt chính sách refresh trong một lớp credential provider chung; nghiệp vụ `uploadImage()` không cần biết token hết hạn lúc nào. Nếu SDK tự quản lý việc đổi credential, tránh tạo client mới cho mỗi HTTP request. Kiểm thử luồng refresh bằng clock giả lập, response STS ngắn hạn và lỗi tạm thời.
+Place refresh policy inside a shared credential provider layer; `uploadImage()` business logic does not need to know when a token expires. If the SDK manages credential rotation itself, avoid creating a new client for every HTTP request. Test the refresh flow using simulated clocks, short-lived STS responses, and transient failures.
 
-### 7.2. Giả mã sử dụng STS trong Java
+### 7.2. Pseudocode for using STS in Java
 
 ```java
-// Giả mã thể hiện thứ tự thao tác, KHÔNG phải API Java SDK chạy trực tiếp.
+// Pseudocode showing operation order, NOT directly runnable Java SDK API.
 var source = credentialProviderChain.forCurrentRuntime();
 var assumeRole = stsProvider(source)
     .roleArn(configuredRoleArn)
@@ -335,204 +335,204 @@ var oss = ossClient()
 oss.putObject(configuredBucket, "uploads/image-42.jpg", imageBytes);
 ```
 
-Khi hiện thực thật, phải tra phiên bản SDK Alibaba Cloud và chữ ký của credential provider tương ứng. Trong ứng dụng production, endpoint và bucket phải trỏ đến môi trường đã định, role phải đúng trust/permissions, request tới OSS phải được ký kèm session token và upload phải có giới hạn loại/kích thước tệp.
+In real implementation, check the Alibaba Cloud SDK version and corresponding credential provider signatures. In production applications, endpoints and buckets must point to the designated environment, roles must have exact trust/permissions, requests to OSS must be signed with the session token, and uploads must restrict file type/size.
 
-**STS khác xác thực tới RDS:** token STS cho phép ký **API Alibaba Cloud** trong phạm vi role, chứ không tự động thay username/password hay cơ chế xác thực của giao thức MySQL/PostgreSQL. Nếu ứng dụng kết nối RDS, phải dùng hình thức xác thực database phù hợp và quản lý secret DB riêng.
+**STS differs from RDS authentication:** STS tokens authorize signing **Alibaba Cloud APIs** within the role's scope; they do not automatically replace the username/password or authentication mechanism of MySQL/PostgreSQL protocols. If an application connects to RDS, use the appropriate database authentication method and manage DB secrets separately.
 
-## 8. Mẫu thiết kế 1: backend phát credential upload OSS giới hạn
+## 8. Design pattern 1: backend issuing scoped OSS upload credentials
 
-Một ứng dụng thương mại điện tử muốn cho người dùng tải avatar/ảnh sản phẩm lên OSS mà không chuyển AccessKey dài hạn xuống trình duyệt.
+An e-commerce application wants to let users upload avatars/product images to OSS without passing long-term AccessKeys down to the browser.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant U as Browser/mobile
-    participant API as Backend đã xác thực user
+    participant API as User-authenticated Backend
     participant STS as Alibaba Cloud STS
     participant OSS as OSS
-    U->>API: Xin quyền upload tệp
-    API->>API: Kiểm tra user, tenant, kích thước và prefix
-    API->>STS: AssumeRole với scope và TTL giới hạn
-    STS-->>API: Credential tạm thời
-    API-->>U: Credential + bucket/endpoint/prefix được phép
-    U->>OSS: Upload đã ký kèm SecurityToken
-    OSS-->>U: Kết quả upload
-    U->>API: Xác nhận object key
-    API->>API: Xác minh metadata, quyền sở hữu và liên kết nghiệp vụ
+    U->>API: Request file upload permission
+    API->>API: Verify user, tenant, size, and prefix
+    API->>STS: AssumeRole with bounded scope and TTL
+    STS-->>API: Temporary credentials
+    API-->>U: Credentials + permitted bucket/endpoint/prefix
+    U->>OSS: Signed upload with SecurityToken
+    OSS-->>U: Upload result
+    U->>API: Confirm object key
+    API->>API: Verify metadata, ownership, and business linkage
 ```
 
-Các nguyên tắc bắt buộc:
+Mandatory principles:
 
-1. **User phải được xác thực và ủy quyền bởi backend trước khi xin token.** STS không tự hiểu quyền theo tenant/user của sản phẩm.
-2. Token chỉ được ghi trong bucket và prefix phù hợp, ví dụ `uploads/tenant-42/user-17/`, không cấp quyền đọc/xóa toàn bộ bucket.
-3. Giới hạn thời lượng, scope, kích thước file, kiểu nội dung và rate limit cấp token. Giới hạn kích thước/content type có thể cần policy, kỹ thuật upload hoặc xác minh phía backend tùy API OSS, không coi permission `PutObject` tự thực thi mọi ràng buộc.
-4. Giao token chỉ qua HTTPS, không ghi vào localStorage lâu dài hoặc log. Trình duyệt vẫn có rủi ro XSS, nên giữ quyền và TTL ở mức nhỏ nhất.
-5. Sử dụng CORS của OSS theo origin và phương thức thực sự cần; CORS **không phải** cơ chế cấp quyền truy cập.
-6. Server xác minh object đã tải lên trước khi gắn nó vào tài khoản/đơn hàng, tránh giả mạo object key hoặc ghi đè dữ liệu không thuộc user.
+1. **The user must be authenticated and authorized by the backend before requesting a token.** STS does not natively understand your product's per-tenant/per-user permissions.
+2. Tokens may only write within the appropriate bucket and prefix, e.g., `uploads/tenant-42/user-17/`, without granting read/delete permissions for the whole bucket.
+3. Restrict duration, scope, file size, content type, and token issuance rate limits. Enforcing size/content type may require policies, upload techniques, or backend verification depending on the OSS API; do not treat `PutObject` permission as automatically enforcing all constraints.
+4. Deliver tokens only over HTTPS; never store them in persistent localStorage or logs. Browsers still face XSS risks, so keep permissions and TTL minimal.
+5. Configure OSS CORS for the exact origins and methods actually needed; CORS is **not** an access authorization mechanism.
+6. The server verifies the uploaded object before attaching it to an account/order, preventing object key spoofing or overwriting data belonging to another user.
 
-**Lựa chọn thay thế:** backend có thể phát **presigned URL hoặc form POST có chính sách** để browser upload trực tiếp mà không thấy bộ STS credential. Chọn mô hình tùy tính năng, SDK, giới hạn security và trải nghiệm upload; URL ký cũng là một capability có thời hạn nên phải bảo vệ.
+**Alternative option:** the backend can issue a **presigned URL or policy-protected POST form** so the browser uploads directly without seeing STS credentials. Choose the model based on features, SDK, security limits, and upload experience; signed URLs are also time-bounded capabilities and must be protected.
 
-## 9. Mẫu thiết kế 2: AssumeRole liên account cho pipeline CI/CD
+## 9. Design pattern 2: cross-account AssumeRole for CI/CD pipelines
 
-Giả sử account `build-platform` chạy pipeline, còn account `commerce-prod` sở hữu ứng dụng. Yêu cầu: pipeline không giữ AccessKey production dài hạn và chỉ triển khai tài nguyên cần thiết.
+Suppose the `build-platform` account runs the pipeline, while the `commerce-prod` account owns the application. Requirement: the pipeline holds no long-term production AccessKeys and deploys only necessary resources.
 
 ```mermaid
 flowchart LR
-    PIPE["CI/CD trong account build-platform"]
-    SRC["Principal hoặc role nguồn"]
+    PIPE["CI/CD in build-platform account"]
+    SRC["Source principal or role"]
     STS["STS AssumeRole"]
-    DST["RAM role deploy trong commerce-prod"]
-    DEP["API triển khai / thay image, cấu hình cho phép"]
-    AUDIT["Audit: ai nhận role, phiên nào, thay đổi gì"]
+    DST["Deploy RAM role in commerce-prod"]
+    DEP["Deploy APIs / update allowed image, config"]
+    AUDIT["Audit: who assumed role, which session, what changed"]
     PIPE --> SRC --> STS --> DST --> DEP
-    STS -. "Log sự kiện khi được cấu hình" .-> AUDIT
-    DEP -. "Log thao tác khi được cấu hình" .-> AUDIT
+    STS -. "Log event when configured" .-> AUDIT
+    DEP -. "Log operations when configured" .-> AUDIT
 ```
 
-**Điều kiện cần kiểm chứng:**
+**Conditions to verify:**
 
-- Role deploy production **tin cậy đúng** principal nguồn; tránh trust quá rộng tất cả principal từ account khác khi không cần.
-- Principal nguồn được phép `sts:AssumeRole` vào đúng role prod. Nếu dùng OIDC/federated identity thì quy trình nhận role và trust khác với RAM credential truyền thống; cần cấu hình provider và xác minh claims.
-- Role đích chỉ cấp quyền deploy ứng dụng và đọc trạng thái liên quan; không mặc nhiên cho phép sửa RAM, xóa RDS, mở public bucket hoặc thay mạng.
-- Quy trình kiểm thử, phê duyệt, kiểm tra account ID/region, artifact digest và rollback nằm **trước** bước cấp quyền production.
-- Session name chứa mã build/release an toàn để phục vụ điều tra; audit được bật theo account/region và lưu tại vị trí bảo vệ.
+- The production deploy role **trusts the exact** source principal; avoid overly broad trust of all principals from another account when unnecessary.
+- The source principal is allowed `sts:AssumeRole` on the exact prod role. If using OIDC/federated identity, the role-assumption workflow and trust differ from traditional RAM credentials; configure the provider and verify claims.
+- The target role grants only application deploy permissions and related status reads; do not implicitly permit modifying RAM, deleting RDS, opening public buckets, or altering networking.
+- Testing, approval, account ID/region verification, artifact digest checks, and rollback procedures occur **before** the step that exercises production permissions.
+- The session name includes a safe build/release identifier for investigations; auditing is enabled by account/region and stored in a protected location.
 
-Nếu tích hợp với một nhà cung cấp bên thứ ba có nhiều khách hàng, cân nhắc `ExternalId` cùng trust condition để giảm nguy cơ **confused deputy** (bên được ủy quyền bị lừa sử dụng quyền sai khách hàng). ExternalId không thay thế quyền assume role, không phải token duy nhất đủ để truy cập account, và không phải lúc nào cũng cần cho pipeline nội bộ.
+If integrating with a third-party vendor serving multiple customers, consider `ExternalId` alongside a trust condition to reduce **confused deputy** risks (an authorized party tricked into acting on behalf of the wrong customer). ExternalId does not replace assume-role permissions, is not a standalone token sufficient to access an account, and is not always necessary for internal pipelines.
 
-## 10. Mẫu thiết kế 3: role cho ECS, ACK và serverless
+## 10. Design pattern 3: roles for ECS, ACK, and serverless
 
-| Môi trường chạy | Cách nhận quyền thường nên ưu tiên | Điểm phải kiểm chứng |
+| Runtime environment | Preferred way to receive permissions | What must be verified |
 |---|---|---|
-| **ECS** | RAM role gắn với instance và credential provider tương thích | Role gắn đúng máy, metadata credential được bảo vệ, quyền tối thiểu |
-| **ACK/Kubernetes** | Cơ chế identity gắn theo workload/service account, chẳng hạn RRSA nếu cluster/SDK hỗ trợ | Ánh xạ service account → role, token projection, trust và boundary theo namespace |
-| **SAE hoặc dịch vụ quản lý ứng dụng** | Cơ chế cấp role/service identity do nền tảng hỗ trợ | Quyền của runtime, loại credential provider và cách refresh |
-| **Function Compute** | Role dành cho function/resource với provider do runtime hỗ trợ | Phân biệt role thực thi nghiệp vụ và quyền quản lý function |
-| **CI/CD ngoài Alibaba Cloud** | OIDC federation hoặc AssumeRole qua credential nguồn an toàn tùy tích hợp | Audience/issuer, trust, phiên ngắn, quyền deploy đúng đích |
+| **ECS** | Instance-attached RAM role and compatible credential provider | Role attached to right machine, metadata credentials protected, least privilege |
+| **ACK/Kubernetes** | Workload/service-account identity mechanism, such as RRSA if cluster/SDK supports | Service account → role mapping, token projection, trust and namespace boundary |
+| **SAE or managed app services** | Platform-supported role/service identity mechanism | Runtime permissions, credential provider type, and refresh behavior |
+| **Function Compute** | Function/resource role with runtime-supported provider | Separate execution business role from function management permissions |
+| **CI/CD outside Alibaba Cloud** | OIDC federation or AssumeRole via secure source credentials depending on integration | Audience/issuer, trust, short sessions, exact target deploy permissions |
 
-Không mặc định tất cả nền tảng dùng cùng một endpoint metadata hoặc cùng API cấu hình role. Cần tra cơ chế identity chính xác theo runtime và phiên bản. Nếu role được gắn trực tiếp vào workload đáp ứng nhu cầu, thêm một bước AssumeRole trong code có thể chỉ tạo thêm độ phức tạp và điểm lỗi.
+Do not assume all platforms use the same metadata endpoint or the same role configuration API. Look up the exact identity mechanism for your runtime and version. If a role attached directly to the workload meets the need, adding another AssumeRole step in code may only add complexity and failure points.
 
-Trong Kubernetes, không đặt AccessKey dùng chung trong Secret cho tất cả namespace chỉ để đơn giản hóa việc deploy. Dùng phân quyền workload phù hợp; RBAC Kubernetes và RAM là **hai hệ phân quyền khác nhau**, cần kiểm tra cả hai.
+In Kubernetes, do not place a shared AccessKey in a Secret across all namespaces merely to simplify deployment. Use proper workload authorization; Kubernetes RBAC and RAM are **two different authorization systems**, and both must be checked.
 
-## 11. Xử lý lỗi có hệ thống
+## 11. Systematic troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách điều tra |
+| Symptom | Common cause | Investigation method |
 |---|---|---|
-| `AccessDenied` tại AssumeRole | Trust policy không nhận principal; thiếu `sts:AssumeRole`; điều kiện không đạt | Kiểm tra ARN principal nguồn, role ARN, trust, caller policy và các policy chặn |
-| AssumeRole thành công nhưng OSS trả `AccessDenied` | Role/session thiếu `oss:PutObject`, bucket policy hoặc prefix không khớp | Kiểm tra action/resource/condition, key object và log request |
-| Token hết hạn khi đang chạy | Không có refresh, refresh quá muộn, đồng hồ sai | So sánh UTC hiện tại với `Expiration`, kiểm tra provider và metric refresh |
-| Request báo thiếu/không hợp lệ session token | Client chỉ dùng AK/SK mà quên `SecurityToken`, hoặc ghép nhầm phiên | Kiểm tra adapter credentials; luôn thay cả bộ |
-| Lỗi signature | Sai secret/token, endpoint, cấu hình ký hoặc clock skew | Kiểm tra cấu hình client và đồng bộ thời gian, tuyệt đối không log secret |
-| Nhiều lỗi STS khi tăng tải | Mỗi request gọi AssumeRole, hết quota hoặc throttling | Dùng cache/provider refresh và backoff với jitter |
-| Role hoạt động ở dev nhưng lỗi ở prod | Trust, ARN, account ID, resource/bucket policy khác nhau | So sánh policy tối thiểu theo từng môi trường và chạy thử bằng identity thật |
-| Quyền không thay đổi ngay như kỳ vọng | Phiên hiện hữu, cache policy hoặc độ trễ hiệu lực cấu hình | Đo hiệu lực, xem hướng dẫn chính thức, giới hạn TTL và xử lý theo quy trình sự cố |
+| `AccessDenied` at AssumeRole | Trust policy rejects principal; missing `sts:AssumeRole`; condition unmet | Check source principal ARN, role ARN, trust, caller policy, and blocking policies |
+| AssumeRole succeeds yet OSS returns `AccessDenied` | Role/session lacks `oss:PutObject`, bucket policy, or prefix mismatch | Check action/resource/condition, object key, and request logs |
+| Token expires while running | No refresh, refresh too late, clock skew | Compare current UTC time with `Expiration`, inspect provider and refresh metrics |
+| Request reports missing/invalid session token | Client uses only AK/SK without `SecurityToken`, or mixes sessions | Check credential adapter; always swap the entire tuple |
+| Signature error | Wrong secret/token, endpoint, signing config, or clock skew | Check client config and time synchronization; never log secrets |
+| Multiple STS errors under load | Calling AssumeRole per request, quota exhaustion, or throttling | Use cache/refreshing provider and backoff with jitter |
+| Role works in dev but fails in prod | Different trust, ARN, account ID, resource/bucket policy | Compare minimal policies per environment and test with the real identity |
+| Permission changes do not take effect as expected | Existing session, policy cache, or config propagation delay | Measure propagation, consult official docs, cap TTL, and follow incident procedure |
 
-**Phân loại lỗi trước khi retry:**
+**Classify errors before retrying:**
 
-- Lỗi kết nối/throttling/tạm thời: retry có giới hạn, exponential backoff và jitter; cảnh báo nếu ảnh hưởng đến refresh.
-- Lỗi ủy quyền/policy sai: dừng vòng retry vô ích, trả lỗi phù hợp cho người gọi và yêu cầu chỉnh quyền qua review.
-- Credential đã hết hạn: làm mới qua provider; nếu không thể nhận phiên mới, fail closed cho thao tác cần quyền.
-- Nghi ngờ rò rỉ: kích hoạt incident response; không xử lý bằng cách âm thầm tăng thời lượng token hoặc cấp role admin.
+- Connectivity/throttling/transient errors: bounded retry, exponential backoff, and jitter; alert if refresh is impacted.
+- Authorization/wrong policy errors: stop pointless retry loops, return an appropriate error to callers, and request a reviewed permission fix.
+- Expired credentials: refresh via provider; if a new session cannot be obtained, fail closed for privileged operations.
+- Suspected leak: trigger incident response; never respond by silently increasing token lifetime or granting an admin role.
 
-Các mã lỗi và ngữ nghĩa chi tiết có thể khác theo API, SDK và dịch vụ đích; tra `RequestId` và thông báo lỗi từ Alibaba Cloud khi điều tra. Ghi log tối thiểu `requestId`, loại thao tác, role/session identifier an toàn, thời gian hết hạn, account/region và kết quả. **Không ghi giá trị AccessKeySecret, SecurityToken hoặc header ký.**
+Specific error codes and detailed semantics may vary by API, SDK, and target service; look up `RequestId` and Alibaba Cloud error messages during investigation. Log at minimum `requestId`, operation type, safe role/session identifier, expiration timestamp, account/region, and result. **Never log `AccessKeySecret`, `SecurityToken`, or signing headers.**
 
-## 12. Bảo mật vòng đời credential và phương án ứng cứu
+## 12. Credential lifecycle security and incident response
 
-### 12.1. Giảm rủi ro trước khi cấp
+### 12.1. Reducing risk before issuance
 
-Đặt role theo chức năng và môi trường: `commerce-upload-prod`, `commerce-readonly-prod`, `ci-deploy-prod`. Chỉ cấp action/resource cần thiết, giới hạn thời gian phiên, bổ sung điều kiện trust và session policy khi phù hợp. Với upload đa tenant, prefix của tenant phải được quyết định từ identity đã xác thực trong backend, không dựa thuần vào chuỗi do client gửi.
+Name roles by function and environment: `commerce-upload-prod`, `commerce-readonly-prod`, `ci-deploy-prod`. Grant only needed actions/resources, cap session duration, and add trust conditions and session policies when appropriate. For multi-tenant uploads, the tenant prefix must be derived from the backend-authenticated identity, not blindly trusted from client-supplied strings.
 
-Nguồn credential ban đầu cũng cần an toàn: role của instance/workload, federated identity hoặc secret manager; nếu buộc dùng key dài hạn cho một hệ thống cũ thì phải có quản lý vòng đời, rotation, phạm vi quyền và kế hoạch thay thế. Không đặt AccessKey nguồn của account prod vào environment variable trên máy dev.
+The initial credential source must also be secure: instance/workload role, federated identity, or secret manager; if a long-term key is unavoidable for a legacy system, it must have lifecycle management, rotation, scoped permissions, and a replacement plan. Never place a prod account's source AccessKey in environment variables on dev machines.
 
-### 12.2. Bảo vệ khi sử dụng
+### 12.2. Protection during use
 
-- Lưu credential tạm thời trong bộ nhớ runtime hoặc provider phù hợp, tránh ghi file, crash dump và log ngoài ý muốn.
-- Hạn chế API debug, APM, exception serializer hoặc `toString()` làm lộ object credentials.
-- Dùng HTTPS/TLS và endpoint phù hợp; bảo vệ metadata endpoint/identity token khỏi truy cập không mong muốn từ mã ứng dụng hoặc SSRF.
-- Không truyền credential từ backend sang frontend trừ khi đó là kiến trúc cấp quyền trực tiếp đã được thiết kế, giới hạn và kiểm thử.
-- Thu thập số đo **số lần refresh thành công/thất bại, độ trễ STS, thời gian còn lại đến expiration**, nhưng không thu thập nội dung token.
+- Keep temporary credentials in runtime memory or an appropriate provider, avoiding unintended writes to files, crash dumps, and logs.
+- Restrict debug APIs, APM, exception serializers, or `toString()` methods from exposing credential objects.
+- Use HTTPS/TLS and appropriate endpoints; protect metadata endpoints/identity tokens from unintended access via application code or SSRF.
+- Do not pass credentials from backend to frontend unless it is an explicitly designed, scoped, and tested direct-authorization architecture.
+- Collect metrics for **successful/failed refresh counts, STS latency, and seconds remaining until expiration**, without collecting token contents.
 
-### 12.3. Khi credential bị lộ
+### 12.3. When credentials are exposed
 
-1. Xác định loại credential bị lộ: STS tạm thời hay AccessKey nguồn dài hạn; role nào, môi trường nào, quyền nào.
-2. Ngăn tiếp tục phát credential từ nguồn bị xâm phạm, thu hồi/chỉnh quyền đầu vào theo quy trình ứng cứu.
-3. Hạn chế quyền truy cập rủi ro (role policy, trust policy hoặc chính sách tài nguyên) và xử lý phiên hiện hữu theo **cơ chế thu hồi/giảm thiểu được Alibaba Cloud hỗ trợ**. Không giả định xóa role hoặc đổi trust sẽ vô hiệu hóa tức thì mọi request từ token đã cấp.
-4. Dựa vào audit log để xác định API đã gọi, tài nguyên bị truy cập, đường mạng và khoảng thời gian liên quan.
-5. Khôi phục credential nguồn/identity an toàn, phát hành quyền tối thiểu mới, kiểm tra sự cố dữ liệu, bổ sung alert và bài kiểm thử chống tái diễn.
+1. Identify the leaked credential type: temporary STS or long-term source AccessKey; which role, which environment, which permissions.
+2. Prevent further credential issuance from the compromised source, revoking/adjusting input permissions per incident response workflow.
+3. Restrict risky access permissions (role policy, trust policy, or resource policies) and handle active sessions via **revocation/mitigation mechanisms supported by Alibaba Cloud**. Do not assume deleting a role or editing trust instantly invalidates every request from already-issued tokens.
+4. Use audit logs to determine APIs called, resources accessed, network paths, and affected time window.
+5. Restore secure source credentials/identity, issue new least-privilege permissions, verify data integrity, and add alerts and regression tests.
 
-Giới hạn thời gian tồn tại giúp giảm cửa sổ khai thác, nhưng credential tạm thời **vẫn là bí mật có giá trị** cho tới khi hết hạn hoặc mất hiệu lực.
+Limited lifetime shrinks the exploitation window, yet temporary credentials **remain valuable secrets** until they expire or become invalid.
 
-## 13. Giám sát, kiểm toán và chi phí vận hành
+## 13. Monitoring, auditing, and operational cost
 
-AssumeRole là điểm kiểm soát quan trọng của hệ thống danh tính. Cần kết nối nó với **ActionTrail**, log ứng dụng, CloudMonitor/SLS hoặc dịch vụ quan sát tương ứng theo kiến trúc đã chọn. Sự kiện có được ghi đủ hay không phụ thuộc việc bật audit, phạm vi account/region và chính sách lưu giữ.
+AssumeRole is a critical control point of the identity system. Connect it with **ActionTrail**, application logs, CloudMonitor/SLS, or equivalent observability services per your chosen architecture. Whether events are sufficiently recorded depends on audit enablement, account/region scope, and retention policies.
 
-Một dashboard vận hành có thể theo dõi:
+An operations dashboard can track:
 
-| Metric hoặc dấu vết | Ý nghĩa | Cảnh báo ví dụ |
+| Metric or trace | Meaning | Example alert |
 |---|---|---|
-Tỷ lệ STS AssumeRole thành công/thất bại | Tính sẵn sàng của đường cấp quyền | Lỗi tăng nhanh trong 5 phút |
-Độ trễ nhận credential | Ảnh hưởng cold start/refresh | p95 cao hơn mức nền đã đo |
-Giây còn lại đến expiration | Phát hiện refresh không kịp | Token gần hết hạn mà không refresh được |
-Số request STS mỗi giây | Phát hiện client gọi lặp hoặc lỗi stampede | Vọt bất thường so với lưu lượng ứng dụng |
-Các lần AssumeRole vào role nhạy cảm | Điều tra truy cập đặc quyền | Role prod được dùng ngoài lịch deploy |
-Số lần `AccessDenied` ở tài nguyên đích | Sai quyền hoặc bị khai thác | Tỷ lệ deny tăng theo role/prefix |
+| STS AssumeRole success/failure rate | Availability of the authorization path | Error spike over 5 minutes |
+| Credential retrieval latency | Impact on cold starts/refreshes | p95 higher than measured baseline |
+| Seconds remaining to expiration | Detects missed refreshes | Token near expiry unable to refresh |
+| STS requests per second | Detects clients calling repeatedly or stampede bugs | Unusual spike relative to application traffic |
+| AssumeRole calls into sensitive roles | Investigates privileged access | Prod role used outside deploy schedule |
+| `AccessDenied` count at target resources | Misconfigured permissions or exploitation attempt | Deny rate increases by role/prefix |
 
-Về chi phí, request STS có thể chịu giới hạn/ràng buộc sử dụng và phát sinh chi phí gián tiếp vì retry, log hoặc API được credential cho phép; cần xem biểu phí hiện hành của từng dịch vụ, không mặc định chi phí bằng không. Việc gọi STS cho mỗi HTTP request làm tăng độ trễ và rủi ro throttling ngay cả khi số request thấp.
+Regarding cost, STS requests may be subject to usage limits/constraints and incur indirect costs due to retries, logs, or APIs enabled by the credentials; review current pricing schedules for each service rather than assuming zero cost. Calling STS on every HTTP request increases latency and throttling risk even at low request volumes.
 
-## 14. Bài thực hành: cấp quyền upload OSS ngắn hạn
+## 14. Hands-on practice: issuing short-lived OSS upload permissions
 
-**Bối cảnh:** ứng dụng Spring Boot lưu ảnh sản phẩm trong OSS. API chạy trong môi trường dev/test/prod tách biệt. Chỉ backend được phép yêu cầu STS. Trình duyệt có thể upload qua URL ký hoặc credential tạm thời giới hạn prefix; tuyệt đối không nhận RAM AccessKey dài hạn.
+**Context:** a Spring Boot application stores product images in OSS. APIs run in isolated dev/test/prod environments. Only the backend may request STS. Browsers may upload via signed URLs or prefix-restricted temporary credentials; never deliver long-term RAM AccessKeys.
 
-### 14.1. Nhiệm vụ
+### 14.1. Tasks
 
-1. Xác định account, role nguồn và role đích của môi trường **test**. Viết rõ vì sao dev/prod không dùng chung role hoặc bucket.
-2. Tạo role `commerce-upload-test` với permission policy chỉ cho `oss:PutObject` trong prefix upload thử nghiệm của bucket test. Ghi rõ principal tin cậy trong trust policy.
-3. Cấu hình principal nguồn chỉ được `sts:AssumeRole` role này. Thử một request AssumeRole với tên phiên chứa mã test nhưng không chứa dữ liệu nhạy cảm.
-4. Đọc giá trị expiration thực tế; thử upload một object trong prefix được cấp và thử thao tác ngoài phạm vi như ghi prefix khác hoặc xóa object.
-5. Tích hợp credential provider vào Spring Boot hoặc một client thử nghiệm. Kiểm tra rằng token được làm mới trước khi hết hạn mà không log secret.
-6. Mô phỏng lỗi mạng lúc refresh, token hết hạn và thiếu `SecurityToken`; kiểm tra hành vi retry và cảnh báo.
-7. Bật audit phù hợp, xác nhận nhận diện được phiên và các thao tác; dọn object/role thử nghiệm qua quy trình được phép.
+1. Identify the account, source role, and target role for the **test** environment. Write down clearly why dev/prod do not share roles or buckets.
+2. Create role `commerce-upload-test` with a permission policy allowing only `oss:PutObject` in the test upload prefix of the test bucket. Specify the trusted principal in the trust policy.
+3. Configure the source principal to only `sts:AssumeRole` this role. Test an AssumeRole request with a session name containing a test ID but no sensitive data.
+4. Read the actual expiration value; test uploading an object inside the granted prefix and test out-of-scope operations such as writing to another prefix or deleting an object.
+5. Integrate a credential provider into Spring Boot or a test client. Verify the token refreshes before expiration without logging secrets.
+6. Simulate network errors during refresh, expired tokens, and missing `SecurityToken`; verify retry and alerting behavior.
+7. Enable appropriate auditing, confirm session and operation traceability, and clean up test objects/roles via approved workflow.
 
-### 14.2. Bảng kết quả mong đợi
+### 14.2. Expected results table
 
-| Phép thử | Kỳ vọng |
+| Test | Expectation |
 |---|---|
-Caller hợp lệ AssumeRole | STS trả đủ ba trường credential và expiration |
-Caller không được trust hoặc thiếu quyền AssumeRole | Yêu cầu bị từ chối |
-Upload đúng bucket và prefix | Thành công nếu các policy và cấu hình OSS liên quan cho phép |
-Xóa object hoặc upload ngoài prefix | Bị từ chối khi không có quyền tương ứng |
-Client bỏ `SecurityToken` | Xác thực tạm thời không hợp lệ |
-Refresh trước expiration | Phiên mới có các giá trị và hạn dùng mới; request tiếp tục thành công |
-STS lỗi tạm thời | Có retry giới hạn; không gọi vô hạn và không chuyển sang key admin |
-Token hết hạn không refresh được | Request cần quyền thất bại an toàn, có thông báo/metric |
+| Authorized caller calls AssumeRole | STS returns all three credential fields and expiration |
+| Untrusted caller or missing AssumeRole permission | Request is denied |
+| Upload to right bucket and prefix | Succeeds if related OSS policies and settings allow |
+| Delete object or upload outside prefix | Denied when lacking corresponding permissions |
+| Client omits `SecurityToken` | Temporary authentication fails |
+| Refresh before expiration | New session has new values and expiry; requests continue succeeding |
+| STS transient error | Bounded retry occurs; no infinite loop and no fallback to admin key |
+| Expired token unable to refresh | Privileged request fails safely, with message/metric |
 
-**Lưu ý khi kiểm thử:** sử dụng bucket và đối tượng thử nghiệm, tránh dùng dữ liệu người dùng thật; không công khai payload chứa credential trong ảnh chụp màn hình, log terminal hoặc báo cáo.
+**Testing note:** use test buckets and objects, avoiding real user data; never expose payloads containing credentials in screenshots, terminal logs, or reports.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common misconceptions
 
-| Hiểu nhầm | Điều cần hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-“AssumeRole thành công là có toàn quyền.” | Quyền ở tài nguyên đích do role, session/resource policy và các guardrail quyết định. |
-“STS chỉ cần AccessKeyId và AccessKeySecret.” | Với phiên tạm thời còn có `SecurityToken` và thời điểm hết hạn. |
-“Temporary token giống refresh token của OAuth.” | STS credential tạm thời không có cơ chế refresh token như OAuth; client phải nhận phiên mới theo luồng được phép. |
-“Role giống RAM user có AccessKey cố định.” | Role là danh tính có thể assume; credential của phiên được cấp động. |
-“Nếu có role rồi thì ứng dụng luôn phải tự gọi AssumeRole.” | Nhiều runtime/SDK đã hỗ trợ workload role/provider tự cấp và làm mới credential. |
-“Giới hạn TTL là đủ an toàn.” | Phải giới hạn cả quyền, trust, data scope, nơi lưu token và kiểm toán. |
-“Session policy cho phép nâng quyền tạm thời.” | Session policy chỉ giới hạn trong quyền role đã được cấp. |
-“Có thể dùng STS token làm mật khẩu kết nối MySQL trên RDS.” | STS dùng cho xác thực API cloud, không mặc định thay thế thông tin xác thực của giao thức database. |
-“Đổi trust policy sẽ lập tức vô hiệu hóa mọi token cũ.” | Cần xác minh cơ chế hiệu lực/thu hồi phiên và xử lý sự cố theo hướng dẫn của Alibaba Cloud. |
-“Lỗi AccessDenied nào cũng nên xin token mới.” | Phải phân biệt token hết hạn với sai policy, scope hoặc cấu hình tài nguyên. |
+| "Succeeding at AssumeRole gives full permissions." | Permissions at target resources are determined by role, session/resource policies, and guardrails. |
+| "STS only needs AccessKeyId and AccessKeySecret." | Temporary sessions also include `SecurityToken` and an expiration timestamp. |
+| "Temporary tokens work like OAuth refresh tokens." | STS temporary credentials do not have an OAuth-style refresh token mechanism; clients must acquire a new session via permitted flows. |
+| "A role is like a RAM user with a fixed AccessKey." | A role is an assumable identity; session credentials are issued dynamically. |
+| "If a role exists, the application must always call AssumeRole itself." | Many runtimes/SDKs support workload roles/providers that automatically obtain and refresh credentials. |
+| "Limiting TTL alone makes it secure." | Permissions, trust, data scope, token storage, and auditing must all be constrained. |
+| "Session policies allow temporary privilege escalation." | Session policies only restrict within permissions already granted to the role. |
+| "STS tokens can be used as MySQL connection passwords on RDS." | STS is for cloud API authentication, not a default replacement for database protocol credentials. |
+| "Changing a trust policy immediately invalidates all old tokens." | Verify session validity/revocation mechanisms and handle incidents per Alibaba Cloud guidance. |
+| "Every AccessDenied error means a new token should be requested." | Distinguish token expiration from wrong policy, scope, or resource configuration. |
 
-## 16. Câu hỏi ôn tập và quyết định thiết kế
+## 16. Review questions and design decisions
 
-1. Vì sao credential tạm thời với TTL ngắn vẫn cần scope quyền tối thiểu?
-2. Trust policy và permission policy khác nhau như thế nào trong luồng AssumeRole liên account?
-3. Vai trò của `RoleArn`, `RoleSessionName`, `DurationSeconds`, `Policy` và `ExternalId` là gì?
-4. Nếu STS trả phiên có `Expiration`, ứng dụng chạy liên tục cần làm gì để không phát sinh lỗi khi phiên hết hạn?
-5. Vì sao không nên gọi AssumeRole ở đầu mỗi request HTTP? Nên tổ chức cache và refresh ra sao?
-6. Một client dùng AK/SK tạm thời nhưng bỏ `SecurityToken` có thể gặp lỗi gì?
-7. Hãy thiết kế trust và permission policy cho pipeline account A chỉ deploy một ứng dụng trong account B.
-8. Vì sao backend cần kiểm tra quyền user trước khi phát STS token upload OSS?
-9. Trường hợp nào nên dùng role gắn ECS/ACK/Function Compute thay vì tự lưu AccessKey nguồn?
-10. Khi nghi ngờ token bị lộ, cần kiểm tra phiên, nguồn cấp, log và các quyền nào trước khi khôi phục?
+1. Why do short-TTL temporary credentials still need least-privilege permission scope?
+2. How do trust policies and permission policies differ in a cross-account AssumeRole flow?
+3. What are the roles of `RoleArn`, `RoleSessionName`, `DurationSeconds`, `Policy`, and `ExternalId`?
+4. If STS returns a session with `Expiration`, what must a continuously running application do to avoid failures when the session expires?
+5. Why should AssumeRole not be called at the start of every HTTP request? How should caching and refreshing be organized?
+6. What error might a client encounter if it uses temporary AK/SK yet omits `SecurityToken`?
+7. Design trust and permission policies for an account A pipeline deploying only one application into account B.
+8. Why must the backend check user permissions before issuing an OSS upload STS token?
+9. When should a role attached to ECS/ACK/Function Compute be used instead of storing a source AccessKey?
+10. When token leakage is suspected, which sessions, issuance sources, logs, and permissions must be checked before recovery?
 
-**Thông điệp thực hành:** STS AssumeRole là cơ chế nhận một phiên RAM role có thời hạn. Một thiết kế production tốt phải kết hợp **trust đúng principal, permission policy giới hạn, credential provider tự làm mới, phân tách môi trường, bảo vệ token và audit đủ để truy vết**. Nhờ đó ứng dụng Alibaba Cloud có thể gọi các dịch vụ như OSS, ECS và API quản trị bằng quyền cần thiết trong thời gian cần thiết, giảm rủi ro khi mở rộng, triển khai tự động và vận hành dài hạn.
+**Practical takeaway:** STS AssumeRole is the mechanism for obtaining a time-bounded RAM role session. A sound production design must combine **exact principal trust, restricted permission policies, auto-refreshing credential providers, environment isolation, token protection, and sufficient audit traceability**. That enables Alibaba Cloud applications to invoke services like OSS, ECS, and management APIs with only the required permissions for the required time, lowering risk during scaling, automated deployments, and long-term operations.

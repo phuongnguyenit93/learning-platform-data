@@ -1,149 +1,149 @@
-# Ảnh hưởng của AOP tới tối ưu hóa, khởi động và nạp mã
+# Impact of AOP on Optimization, Startup, and Code Loading
 
-## 1. Bối cảnh: AOP làm thay đổi đường thực thi ở đâu?
+## 1. Context: Where Does AOP Alter the Execution Path?
 
-**Aspect-Oriented Programming (AOP)** tách các mối quan tâm xuyên suốt (logging, đo thời gian, kiểm tra quyền, giao dịch, theo dõi lỗi...) khỏi phần nghiệp vụ. Một *aspect* diễn tả hành vi bổ sung (*advice*) và nơi áp dụng qua *pointcut*; một *join point* là vị trí thực thi có thể được tác động. Tùy cơ chế AOP, mã bổ sung có thể được chèn vào bytecode trước khi chạy, lúc JVM nạp lớp, hoặc được thực hiện qua một đối tượng trung gian ở thời gian chạy.
+**Aspect-Oriented Programming (AOP)** separates cross-cutting concerns (logging, timing, authorization checks, transactions, error tracking, etc.) from business logic. An *aspect* expresses additional behavior (*advice*) and where it applies via *pointcuts*; a *join point* is an execution location that can be affected. Depending on the AOP mechanism, additional code may be inserted into bytecode before running, when the JVM loads classes, or executed through an intermediate object at runtime.
 
-Chủ đề này tập trung vào ba hệ quả liên quan nhau:
+This topic focuses on three interrelated consequences:
 
-- **Tối ưu hóa:** các lớp gọi, nhánh điều kiện, phép phản chiếu, đối tượng tạm, đồng bộ hóa hoặc advice bổ sung có thể thay đổi những gì JIT nhìn thấy và có thể tối ưu.
-- **Khởi động:** việc phân tích pointcut, tạo proxy, biến đổi bytecode, xác minh lớp và khởi tạo hạ tầng có thể đẩy chi phí từ mỗi lời gọi sang giai đoạn chuẩn bị.
-- **Nạp mã:** can thiệp vào bytecode/lớp tương tác với class loader, liên kết, khởi tạo lớp, Java Platform Module System (JPMS), metadata và cơ chế biến đổi lớp đang chạy.
+- **Optimization:** call layers, conditional branches, reflection, temporary objects, synchronization, or extra advice can change what the JIT sees and can optimize.
+- **Startup:** parsing pointcuts, generating proxies, transforming bytecode, verifying classes, and initializing infrastructure can shift costs from per-call execution to preparation phases.
+- **Code loading:** intervening in bytecode/classes interacts with class loaders, linking, class initialization, the Java Platform Module System (JPMS), metadata, and live class retransformation mechanisms.
 
-Không tồn tại kết luận chung rằng “AOP luôn chậm” hay “weaving luôn nhanh hơn proxy”. Tác động phụ thuộc **thời điểm can thiệp, kiểu advice, độ nóng của phương thức, công cụ JVM và hình dạng đường gọi thực tế**.
+There is no universal conclusion that "AOP is always slow" or "weaving is always faster than proxies". The impact depends on **when intervention occurs, advice type, method hotness, JVM implementation, and actual call-path shape**.
 
-## 2. Ba thời điểm can thiệp và sự phân bổ chi phí
+## 2. Three Intervention Times and Cost Distribution
 
-| Cách thực hiện | Khi nào thêm logic AOP? | Chi phí thường nổi bật | Khả năng tối ưu khi chạy |
+| Implementation Approach | When Is AOP Logic Added? | Typical Prominent Costs | Runtime Optimization Potential |
 |---|---|---|---|
-| **Compile-time weaving (CTW)** | Trong quá trình biên dịch hoặc xử lý bytecode khi build | Build lâu hơn, artifact được biến đổi; ít việc weaving lúc khởi động | JIT thấy bytecode cuối cùng và có cơ hội tối ưu cả mã nghiệp vụ lẫn advice, tùy trường hợp |
-| **Load-time weaving (LTW)** | Khi lớp được loader định nghĩa, thường qua bộ biến đổi bytecode/Java agent | Phân tích, biến đổi và xác minh lớp có thể kéo dài startup hoặc lần tải lớp đầu | Sau khi nạp, JIT vẫn làm việc với bytecode đã biến đổi; cách chèn mã ảnh hưởng đến kết quả |
-| **Runtime interception/proxy** | Khi tạo proxy hoặc lúc lời gọi đi qua đối tượng trung gian | Tạo/lưu metadata proxy; mỗi lời gọi có thể thêm dispatch, handler, reflection hay allocation | JVM có thể inline đường gọi ổn định, nhưng tầng gián tiếp và độ đa hình cũng có thể cản tối ưu |
+| **Compile-time weaving (CTW)** | During compilation or bytecode post-processing at build time | Longer builds, transformed artifacts; little weaving work at startup | JIT sees final bytecode and can optimize both business code and advice, depending on the case |
+| **Load-time weaving (LTW)** | When classes are defined by a loader, often via a bytecode transformer/Java agent | Analyzing, transforming, and verifying classes can lengthen startup or first class load | Once loaded, JIT works with transformed bytecode; code insertion style affects results |
+| **Runtime interception/proxy** | When creating proxies or when calls pass through an intermediate object | Creating/caching proxy metadata; each call may add dispatch, handler, reflection, or allocation | JVM can inline stable call paths, though indirection and polymorphism can hinder optimizations |
 
-Đây là các **mô hình**, không phải lời hứa về một thư viện cụ thể. Một ứng dụng có thể phối hợp nhiều cách; một cơ chế bytecode weaving không nhất thiết dùng proxy và ngược lại. Chẳng hạn, JDK dynamic proxy chặn lời gọi **qua interface**; cơ chế bytecode weaving có thể tác động ngay trong thân phương thức. Phạm vi join point hỗ trợ và giới hạn phương thức `final`, `private`, lời gọi nội bộ... khác nhau theo cơ chế.
+These are **models**, not promises about a specific library. An application can combine multiple approaches; a bytecode weaving mechanism does not necessarily use proxies and vice versa. For example, JDK dynamic proxies intercept calls **through interfaces**; bytecode weaving can act directly inside method bodies. Supported join point scopes and limits around `final`, `private`, self-invocation, etc. vary by mechanism.
 
-Có thể hình dung đường thực thi:
+One can visualize the execution paths:
 
 ```text
-Không AOP:
+Without AOP:
 Caller ──> BusinessMethod
 
 Proxy/interception:
 Caller ──> Proxy ──> Advice/Handler ──> Target ──> BusinessMethod
 
 Weaving:
-Caller ──> [BusinessMethod + mã advice đã chèn vào bytecode]
+Caller ──> [BusinessMethod + advice code inserted into bytecode]
 ```
 
-Sơ đồ trên chỉ mô tả cấu trúc, **không biểu diễn thời lượng**. Đặc biệt, không nên giả định bytecode đã weave tự động tương đương “một lời gọi không tốn chi phí”: chính advice vẫn phải thực thi.
+The diagram above depicts structure only, **not elapsed duration**. In particular, never assume woven bytecode automatically equals "a zero-cost call": the advice itself still has to execute.
 
-## 3. Ảnh hưởng tới tối ưu hóa ở JVM
+## 3. Impact on JVM Optimizations
 
-### 3.1. JIT tối ưu mã đã thực sự được thực thi
+### 3.1. The JIT Optimizes Code That Actually Executes
 
-HotSpot thường bắt đầu với diễn giải và/hoặc biên dịch ở các mức khác nhau, thu thập profile rồi tối ưu các đoạn mã nóng. Trình biên dịch JIT xem bytecode và thông tin kiểu tại đường thực thi thực tế. Một advice rẻ trên đường ít được gọi có thể gần như không đáng kể; một advice rất nhỏ đặt trong vòng lặp chạy hàng triệu lần lại có thể chi phối thời gian CPU.
+HotSpot typically starts with interpretation and/or tiered compilation, collecting profiles and then optimizing hot code paths. The JIT compiler inspects bytecode and type profiles along actual execution paths. A cheap advice on a rarely called path may be nearly negligible; a tiny advice inside a loop running millions of times can dominate CPU time.
 
-Một mô hình phân tích, **không phải công thức đo lường tuyệt đối**:
+An analytical model, **not an absolute measurement formula**:
 
 ```text
-Tổng chi phí quan sát
-  ≈ khởi tạo/weaving/proxy một lần
-  + số lượt gọi × (dispatch bổ sung + advice + tương tác với target)
-  + hệ quả lên JIT, GC, cache và đồng bộ hóa
+Total observed cost
+  ≈ one-time initialization/weaving/proxy setup
+  + call count × (extra dispatch + advice + interaction with target)
+  + side effects on JIT, GC, caches, and synchronization
 ```
 
-Các hạng tử có thể phụ thuộc lẫn nhau: chẳng hạn phân bổ tạm gây GC, hoặc advice làm phương thức phình to khiến ngưỡng inline khác đi.
+Terms can depend on one another: for example, temporary allocations trigger GC, or advice inflates a method beyond inlining thresholds.
 
-### 3.2. Inlining, kiểu gọi và kích thước mã
+### 3.2. Inlining, Call Styles, and Code Size
 
-- **Inlining:** JIT có thể ghép mã một phương thức được gọi vào caller nếu đủ thông tin và có lợi. Một chuỗi proxy → handler → reflection → target dài hoặc biến động có thể khó inline hơn đường gọi trực tiếp; **vẫn có trường hợp JIT tối ưu được một phần hoặc nhiều phần**.
-- **Đa hình:** khi một call site lần lượt thấy nhiều kiểu proxy/handler/target, suy đoán kiểu và devirtualization kém ổn định hơn. Không nên mặc định mọi proxy đều tạo call site “megamorphic”.
-- **Kích thước và cấu trúc bytecode:** advice chèn trực tiếp có thể làm phương thức dài hơn, thêm `try/finally`, nhánh điều kiện hoặc xử lý ngoại lệ; điều đó có thể thay đổi quyết định inline và bố trí mã máy.
-- **Tối ưu xuyên qua ranh giới:** dùng `Method.invoke`, boxing/unboxing, đóng gói `Object[]` có thể xuất hiện trên một số đường interception. Những chi phí này **không phải lúc nào cũng giữ nguyên** sau warmup; JIT và thư viện lõi có thể giảm bớt chúng.
-- **Escape analysis và phân bổ:** advice tạo đối tượng ngắn hạn (context, log event, wrapper, mảng tham số) có thể làm tăng allocation; JIT đôi khi khử được, nhưng không có bảo đảm, nhất là khi đối tượng thoát ra ngoài hoặc bị giữ lại.
-- **Đồng bộ hóa và bộ nhớ:** lời gọi tới logging, I/O, khóa `synchronized`, biến `volatile` hoặc `ThreadLocal` có thể ảnh hưởng latency và khả năng tối ưu nhiều hơn bản thân lớp proxy.
+- **Inlining:** the JIT can inline a callee into its caller given sufficient information and benefit. A long or volatile chain of proxy → handler → reflection → target can be harder to inline than a direct call; **still, the JIT can sometimes optimize part or much of it**.
+- **Polymorphism:** when a call site successively sees many proxy/handler/target types, type speculation and devirtualization become less stable. Do not assume every proxy makes call sites "megamorphic".
+- **Bytecode size and structure:** directly woven advice can lengthen methods and add `try/finally`, conditional branches, or exception handlers; this can change inlining decisions and machine-code layout.
+- **Cross-boundary optimization:** `Method.invoke`, boxing/unboxing, and `Object[]` packing may appear on some interception paths. These costs **do not always remain intact** after warm-up; the JIT and core libraries can reduce them.
+- **Escape analysis and allocation:** advice creating short-lived objects (contexts, log events, wrappers, argument arrays) can raise allocations; the JIT can sometimes eliminate them, though without guarantee, especially if objects escape or are retained.
+- **Synchronization and memory:** calls to logging, I/O, `synchronized` locks, `volatile` variables, or `ThreadLocal` can affect latency and optimizability far more than the proxy layer itself.
 
-**Hệ quả thực tế:** đo *đường gọi có advice đang bật*, với dữ liệu và mức tranh chấp đại diện; không lấy thời gian gọi một phương thức trống để suy ra chi phí của hệ thống thật.
+**Practical takeaway:** measure *call paths with advice enabled*, using representative data and contention levels; do not time an empty method call to extrapolate real-system costs.
 
-### 3.3. Advice làm phát sinh công việc ngay cả khi logic nghiệp vụ không đổi
+### 3.3. Advice Creates Work Even When Business Logic Does Not Change
 
-Ví dụ, một advice đo thời gian có thể gọi `System.nanoTime()` hai lần; advice ghi log có thể định dạng chuỗi, kiểm tra mức log hoặc truyền dữ liệu sang thiết bị ghi. Nếu advice thực hiện quanh mỗi lần gọi (*around advice*), cần xét cả việc kiểm soát ngoại lệ, giá trị trả về và trường hợp có hoặc không gọi `proceed`. Khi advice vô tình gọi cùng một join point lần nữa, có thể phát sinh nhiều tầng advice hoặc đệ quy ngoài ý muốn.
+For example, a timing advice may call `System.nanoTime()` twice; a logging advice may format strings, check log levels, or pass data to a sink. If advice wraps every call (*around advice*), consider exception control, return values, and cases with or without calling `proceed`. When advice accidentally invokes the same join point again, multiple advice layers or unintended recursion can arise.
 
-Tối ưu quan trọng thường là **giảm số join point bị chặn** và **giảm lượng công việc trong advice**, trước khi tìm cách tinh chỉnh vài nano giây ở proxy.
+Important optimizations usually come from **reducing how many join points are intercepted** and **reducing work inside advice**, before trying to shave a few nanoseconds off proxies.
 
-## 4. Tác động lên thời gian khởi động
+## 4. Impact on Startup Time
 
-“Startup” có thể chỉ từ lúc khởi chạy tiến trình đến khi `main` bắt đầu, hoặc đến khi dịch vụ thật sự sẵn sàng phục vụ yêu cầu. Phải thống nhất mốc đo.
+"Startup" can mean from process launch until `main` begins, or until the service is genuinely ready to serve requests. Agree on the milestone being measured.
 
-### 4.1. Chi phí trả ở các giai đoạn khác nhau
+### 4.1. Costs Paid at Different Phases
 
 ```text
 Build/deployment
-  └─ [CTW: phân tích pointcut và weave bytecode trước]
+  └─ [CTW: analyze pointcuts and weave bytecode upfront]
 Process start
-  ├─ JVM tạo runtime, khởi tạo agent/hạ tầng liên quan
-  ├─ Loader yêu cầu lớp → [LTW: biến đổi nếu lớp phù hợp] → define/link
-  ├─ [Runtime proxy: tìm metadata, tạo/cache proxy khi được yêu cầu]
-  └─ Chương trình sẵn sàng
+  ├─ JVM creates runtime, initializes agents/related infrastructure
+  ├─ Loader requests class → [LTW: transform if matching] → define/link
+  ├─ [Runtime proxy: look up metadata, create/cache proxies on demand]
+  └─ Program ready
 First requests
-  ├─ Có thể kích hoạt nạp/khởi tạo lớp hoặc proxy còn lazy
-  └─ JIT warmup, lazy initialization và cache được làm nóng
+  ├─ May trigger loading/initializing remaining lazy classes or proxies
+  └─ JIT warm-up, lazy initialization, and caches warm up
 Steady state
-  └─ Các lời gọi AOP lặp lại, cùng hoạt động GC/JIT thông thường
+  └─ Repeated AOP calls alongside normal GC/JIT activity
 ```
 
-- **CTW:** dời phần lớn việc tìm điểm chèn và thay bytecode sang lúc build, nhưng mã đã weave có thể lớn hơn và vẫn chịu verification/class loading và các static initializer khi chạy. Chi phí build, cache build và thời gian phát hành trở thành phần của lựa chọn kiến trúc.
-- **LTW:** mỗi lớp phù hợp có thể cần transformer làm việc **trước khi được define**. Nếu rất nhiều lớp khớp bộ lọc hoặc pointcut quá rộng, startup/first-use có thể tăng đáng kể. Chỉ nạp một phần lớp lúc startup thì chi phí khác sẽ dời sang lần sử dụng đầu tiên.
-- **Proxy runtime:** tạo proxy, lấy metadata phương thức, dựng chuỗi advice/interceptor và các cache có thể được làm sớm hoặc lười. Tạo lười cải thiện startup hiển thị nhưng có thể tăng **độ trễ request đầu tiên**.
-- **Advice khởi tạo tài nguyên:** tạo appender ghi log, kết nối mạng, metrics exporter, bộ đệm, thread hoặc đăng ký hook thường tốn nhiều thời gian hơn việc tạo proxy; đây là chi phí của chức năng kèm theo, phải đo riêng.
+- **CTW:** shifts most insertion-point discovery and bytecode rewriting to build time, yet woven code can be larger and still undergoes verification/class loading and static initializers at runtime. Build time, build caching, and release time become part of architectural trade-offs.
+- **LTW:** each matching class may need transformer work **before being defined**. If many classes match filters or pointcuts are overly broad, startup/first-use time can grow substantially. If only a subset of classes loads at startup, the remaining cost shifts to first use.
+- **Runtime proxy:** generating proxies, fetching method metadata, building advice/interceptor chains, and populating caches can happen eagerly or lazily. Lazy creation improves visible startup while potentially raising **first-request latency**.
+- **Resource-initializing advice:** creating log appenders, network connections, metrics exporters, buffers, threads, or registering hooks often takes much longer than creating proxies; this is feature cost and must be measured separately.
 
-### 4.2. Cold start, first use và warm state khác nhau
+### 4.2. Cold Start, First Use, and Warm State Differ
 
-Đừng gom ba đại lượng thành một:
+Do not lump three quantities into one:
 
-1. **Cold startup:** tiến trình JVM mới, lớp/metadata/JIT còn lạnh, hệ điều hành và ổ đĩa có trạng thái riêng.
-2. **First-use latency:** request đầu tiên chạm một proxy, một class loader, một lớp chưa khởi tạo hoặc logic advice mới.
-3. **Steady-state throughput/latency:** sau giai đoạn warmup đại diện, với tải liên tục.
+1. **Cold startup:** fresh JVM process, cold classes/metadata/JIT, with specific OS and disk cache states.
+2. **First-use latency:** the first request touching a proxy, a class loader, an uninitialized class, or new advice logic.
+3. **Steady-state throughput/latency:** after a representative warm-up phase under sustained load.
 
-Lazy initialization thường **dời** chi phí từ mốc (1) sang (2), chứ không xóa chi phí. Nếu ứng dụng có SLA khắt khe cho request đầu, một số điểm nóng cần chủ động warmup trong pha sẵn sàng. Ngược lại, khởi tạo mọi aspect ngay từ đầu có thể làm cold start nặng hơn mà không đem lại lợi ích nếu ít chức năng được dùng.
+Lazy initialization usually **shifts** cost from milestone (1) to (2) rather than eliminating it. If an app has strict first-request SLAs, critical hot paths may need proactive warm-up during readiness. Conversely, initializing every aspect upfront can weigh down cold starts needlessly if few features are exercised.
 
-## 5. AOP và vòng đời nạp lớp
+## 5. AOP and the Class Loading Lifecycle
 
-### 5.1. Loading, linking, initialization: phân biệt rõ
+### 5.1. Loading, Linking, Initialization: Distinguish Clearly
 
-Trong Java, ba nhóm bước khác nhau:
+In Java, three step groups are distinct:
 
-1. **Loading:** class loader tìm hoặc tạo biểu diễn lớp từ bytecode và JVM định nghĩa đối tượng `Class`.
-2. **Linking:** gồm verification, preparation và (có thể thực hiện lười) resolution các tham chiếu tượng trưng.
-3. **Initialization:** thực thi bộ khởi tạo lớp như static field initializer và khối `static` khi có trigger tương ứng.
+1. **Loading:** a class loader finds or generates class bytecode and the JVM defines the `Class` object.
+2. **Linking:** comprises verification, preparation, and (potentially lazy) resolution of symbolic references.
+3. **Initialization:** runs class initializers such as static field initializers and `static` blocks when triggered appropriately.
 
-Ví dụ `Class.forName("pkg.Type", false, loader)` yêu cầu tìm lớp mà **không yêu cầu khởi tạo nó**; dạng `Class.forName("pkg.Type")` thường yêu cầu khởi tạo. Đây không phải bảo đảm rằng lớp chưa được load trước đó hoặc rằng mọi bước resolution đều diễn ra tại cùng một thời điểm.
+For instance, `Class.forName("pkg.Type", false, loader)` requests finding/loading the class **without initializing it**; `Class.forName("pkg.Type")` typically requests initialization. This does not guarantee the class was not previously loaded or that all resolution steps happen at the same moment.
 
-Với LTW, transformer thông thường nhận bytecode khi lớp sắp được JVM định nghĩa, rồi trả lại bytecode đã biến đổi. JVM vẫn phải xác minh và liên kết mã hợp lệ. **Class loading** và **class initialization** là hai mốc khác nhau: weave lúc load không đồng nghĩa chạy advice hay static initializer ngay lúc đó.
+With LTW, a transformer typically receives bytecode right when the class is about to be defined by the JVM and returns transformed bytecode. The JVM still must verify and link valid code. **Class loading** and **class initialization** are separate milestones: load-time weaving does not mean running advice or static initializers right then.
 
-### 5.2. Những ràng buộc kỹ thuật dễ gặp
+### 5.2. Common Technical Constraints
 
-- **Danh tính lớp:** cùng tên nhị phân do hai class loader định nghĩa tạo ra hai kiểu khác nhau. Cache aspect/proxy hoặc metadata phải xét cả loader (và khả năng giải phóng loader), không chỉ tên lớp.
-- **Loader visibility:** proxy cần loader nhìn thấy các interface/kiểu liên quan. Lớp được transform có thể tham chiếu helper/advice mà loader đích không tìm được; lỗi như `ClassNotFoundException`, `NoClassDefFoundError` hoặc `LinkageError` có thể xảy ra.
-- **JPMS và đóng gói:** module readability/exports/opens ảnh hưởng việc truy cập kiểu và phản chiếu sâu. `--add-opens` hoặc quyền agent đặc thù chỉ nên dùng khi thật sự cần, sau khi hiểu tác động đóng gói và triển khai.
-- **Bytecode hợp lệ:** chèn instruction phải bảo toàn stack, control flow, exception handler, stack-map frame, kiểu trả về và các điều kiện verifier. Lỗi biến đổi có thể biểu hiện là `VerifyError` hoặc lỗi linkage.
-- **Thứ tự transformers:** nhiều agent/công cụ quan sát có thể cùng biến đổi một lớp. Thứ tự và tương thích phiên bản bytecode/JDK cần kiểm tra; tracing và coverage cũng có thể tương tác với weaving.
-- **`final`, `private`, constructor và self-invocation:** proxy dựa trên kế thừa có thể gặp hạn chế ở `final`; proxy qua interface chỉ chặn những lời gọi **đi qua proxy**. Weaving vào bytecode có tập join point và ngữ nghĩa riêng, không nên gộp các giới hạn này làm một.
-- **Tải lớp và cấp phát bộ nhớ:** lớp proxy được tạo ra cần metadata và có thể thêm footprint trong metaspace, code cache, heap. Tạo vô hạn biến thể proxy hay giữ class loader bằng cache mạnh có thể làm bộ nhớ tăng kéo dài.
+- **Class identity:** the same binary name defined by two class loaders produces two distinct types. Aspect/proxy or metadata caches must account for the loader (and loader reclaimability), not just the class name.
+- **Loader visibility:** proxies need loaders that see the relevant interfaces/types. Transformed classes may reference helper/advice classes unreachable from the target loader, causing `ClassNotFoundException`, `NoClassDefFoundError`, or `LinkageError`.
+- **JPMS and encapsulation:** module readability/exports/opens affect type access and deep reflection. `--add-opens` or special agent privileges should be used only when truly necessary, after understanding encapsulation and deployment implications.
+- **Valid bytecode:** inserted instructions must preserve operand stacks, control flow, exception handlers, stack-map frames, return types, and verifier rules. Transformation bugs can surface as `VerifyError` or linkage errors.
+- **Transformer ordering:** multiple agents/observability tools can transform the same class. Ordering and bytecode/JDK version compatibility must be tested; tracing and coverage tools can also interact with weaving.
+- **`final`, `private`, constructors, and self-invocation:** inheritance-based proxies face limits on `final`; interface proxies intercept only calls **passing through the proxy**. Bytecode weaving has its own join point set and semantics; do not conflate these limits.
+- **Class loading and memory allocation:** generated proxy classes consume metadata and can add footprint in metaspace, code cache, and heap. Generating unbounded proxy variants or holding class loaders via strong caches can cause sustained memory growth.
 
-### 5.3. Java agent, biến đổi sau khi đã load và JIT
+### 5.3. Java Agents, Post-Load Transformation, and JIT
 
-Với JVM Java 17, một Java agent có thể dùng API `java.lang.instrument` để đăng ký `ClassFileTransformer` ở thời điểm thích hợp. Việc đổi một lớp **đã được load** yêu cầu cơ chế retransformation hoặc redefinition được JVM/agent hỗ trợ; phạm vi thay đổi cấu trúc lớp chịu hạn chế (ví dụ không mặc nhiên được thêm/xóa field, method hoặc đổi hệ kế thừa). Không thể suy từ “thay bytecode” rằng JVM cho phép thay bất kỳ cấu trúc lớp nào vào bất kỳ lúc nào.
+In a Java 17 JVM, a Java agent can use the `java.lang.instrument` API to register a `ClassFileTransformer` at an appropriate time. Modifying an **already loaded** class requires JVM/agent-supported retransformation or redefinition; structural class changes are restricted (for example, generally cannot add/remove fields, methods, or change inheritance hierarchies). Do not infer from "replacing bytecode" that the JVM allows arbitrary structural mutations at any time.
 
-Thay đổi thân phương thức đã biên dịch có thể khiến JVM **vô hiệu hóa mã JIT đã tối ưu, chuyển về đường thực thi khác và biên dịch lại**. Đây là một nguồn spike ngắn hạn có thể xảy ra khi attach agent hoặc retransform lớp nóng; mức độ phụ thuộc phiên bản JVM và cách công cụ hoạt động.
+Changing the body of an already compiled method can force the JVM to **invalidate optimized JIT code, fall back to another execution tier, and recompile**. This is a short-term spike source that can occur when attaching agents or retransforming hot classes; severity depends on JVM version and tooling behavior.
 
-Các kỹ thuật chia sẻ/lưu trữ dữ liệu lớp, cache hoặc archive (ví dụ Class Data Sharing) cũng có thể chịu ảnh hưởng tùy cách ứng dụng dùng agent, bytecode và classpath/module path. Phải đo trên cấu hình triển khai thực, tránh tuyên bố rằng chỉ cần bật LTW là mọi tối ưu startup/archiving đều bị tắt.
+Class-data sharing, caching, or archiving techniques (such as Class Data Sharing) can also be affected depending on how the app uses agents, bytecode, and classpath/module path. Measure on the real deployment configuration; avoid claiming that merely enabling LTW disables all startup/archiving optimizations.
 
-## 6. Ví dụ Java 17+: proxy được tạo trước, target được khởi tạo khi cần
+## 6. Java 17+ Example: Proxy Created Upfront, Target Initialized on Demand
 
-Ví dụ sau minh họa **runtime interception qua JDK dynamic proxy**, không yêu cầu một thư viện AOP ngoài JDK. Handler đếm các lời gọi tới interface và tạo target lười; nó **không minh họa toàn bộ khả năng join point của bytecode weaving**.
+The following example illustrates **runtime interception via JDK dynamic proxy**, requiring no AOP library outside the JDK. The handler counts interface calls and lazily creates the target; it **does not illustrate all join point capabilities of bytecode weaving**.
 
-Tạo tệp `AopStartupDemo.java`:
+Create file `AopStartupDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -212,14 +212,14 @@ public class AopStartupDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac AopStartupDemo.java
 java AopStartupDemo
 ```
 
-Kết quả chuẩn đối với chương trình chạy độc lập:
+Exact output for the standalone program:
 
 ```text
 01 - before proxy
@@ -230,99 +230,99 @@ OK:B
 calls=2
 ```
 
-**Đọc kết quả đúng bản chất:**
+**Reading the output accurately:**
 
-- `Proxy.newProxyInstance` tạo một proxy khi thực thi dòng tương ứng. Sau `after proxy`, target vẫn chưa **được khởi tạo**; lần đầu `factory.get()` gọi constructor khiến lớp `RealTask` được khởi tạo rồi tạo đối tượng. Việc *nạp* hoặc *resolve* lớp này có thể đã xảy ra sớm hơn; output không chứng minh lớp chưa được load.
-- Mỗi lời gọi `proxy.run(...)` đi qua `InvocationHandler`, tăng `calls`, rồi chuyển tiếp tới target qua `Method.invoke`. Counter là bằng chứng hành vi chặn, **không phải số đo throughput**.
-- Handler cố ý tối giản cho ví dụ chạy **một luồng**. Với nhiều luồng, việc tạo target lười và counter cần điều phối thích hợp (`synchronized`, `volatile`, atomic...), làm thay đổi đặc điểm chi phí.
-- Nếu gọi trực tiếp `new RealTask().run(...)` thay vì qua proxy thì handler không được gọi. Điều này minh họa lý do phải kiểm tra tuyến lời gọi có thật sự đi qua interception point hay không.
+- `Proxy.newProxyInstance` creates a proxy when that line executes. After `after proxy`, the target is still **not initialized**; the first `factory.get()` constructor call triggers initializing `RealTask` and instantiating the object. *Loading* or *resolving* this class might have happened earlier; the output does not prove the class was not yet loaded.
+- Each `proxy.run(...)` call goes through `InvocationHandler`, increments `calls`, and forwards to the target via `Method.invoke`. The counter is evidence of interception behavior, **not a throughput measurement**.
+- The handler is intentionally minimal for a **single-threaded** demo. With multiple threads, lazy target creation and counters need proper coordination (`synchronized`, `volatile`, atomics, etc.), changing cost characteristics.
+- Calling `new RealTask().run(...)` directly instead of through the proxy does not invoke the handler. This illustrates why you must verify call routes actually pass through interception points.
 
-Muốn quan sát thêm việc nạp lớp, có thể chạy riêng:
+To inspect class loading further, run separately:
 
 ```bash
 java -Xlog:class+load=info AopStartupDemo
 ```
 
-Log nạp lớp sẽ nhiều hơn đáng kể so với stdout ở trên. Sự xuất hiện của một dòng nạp lớp **không chứng minh thời điểm khởi tạo lớp** hoặc chi phí của riêng advice; cần kết hợp log và phép đo được thiết kế đúng.
+Class-loading logs will be considerably more verbose than the stdout above. A class-load log line **does not prove class initialization timing** or advice-only cost; combine logs with properly designed measurements.
 
-## 7. Tối ưu AOP theo nguồn chi phí thật sự
+## 7. Optimizing AOP by Actual Cost Source
 
-### 7.1. Lựa chọn pointcut và advice
+### 7.1. Choosing Pointcuts and Advice
 
-- **Thu hẹp phạm vi:** áp dụng advice cho những phương thức cần thiết; tránh chặn getter, phép toán cực ngắn hoặc lời gọi trong vòng lặp nóng nếu không có nhu cầu quan sát cụ thể.
-- **Lọc sớm và rẻ:** nếu không cần logging/tracing ở mức hiện tại, bỏ qua định dạng chuỗi, serialize tham số và tạo sự kiện; kiểm tra điều kiện trước phần xử lý đắt.
-- **Tránh I/O đồng bộ trên đường nóng:** chuyển ghi log/telemetry sang cơ chế có giới hạn và backpressure phù hợp. Queue bất đồng bộ cũng có chi phí bộ nhớ, độ trễ và rủi ro mất sự kiện nên phải có chính sách rõ ràng.
-- **Kiểm soát allocation:** tránh sao chép đối số lớn, giữ tham chiếu dài hạn, capture context không cần thiết. Nếu tham số chứa dữ liệu nhạy cảm, xác định rõ liệu có được ghi/quan sát hay không.
-- **Tính đúng trước hiệu năng:** around advice phải giữ đúng giá trị trả về/ngoại lệ, thứ tự advice, phạm vi đồng bộ hóa và bảo toàn trạng thái ngay cả khi target ném lỗi.
+- **Narrow scope:** apply advice only to necessary methods; avoid intercepting getters, tiny computations, or calls inside hot loops unless specifically needed for observability.
+- **Filter early and cheaply:** if logging/tracing is disabled at the current level, skip string formatting, parameter serialization, and event allocation; check conditions ahead of expensive processing.
+- **Avoid synchronous I/O on hot paths:** offload log/telemetry emission to bounded mechanisms with proper backpressure. Asynchronous queues also carry memory cost, latency, and event-loss risks requiring explicit policies.
+- **Control allocations:** avoid copying large arguments, holding long-lived references, or capturing unneeded context. If arguments contain sensitive data, decide explicitly whether they may be logged or observed.
+- **Correctness before performance:** around advice must preserve return values/exceptions, advice ordering, synchronization scope, and state integrity even when the target throws.
 
-### 7.2. Chọn thời điểm weaving theo yêu cầu vận hành
+### 7.2. Choosing Weaving Time by Operational Requirements
 
-**CTW phù hợp khi** build artifact có thể quản lý, kiểm thử, truy vết chính xác và muốn hạn chế công việc transform lúc runtime. Đổi lại, pipeline build và kiểm soát bytecode đầu ra phức tạp hơn.
+**CTW fits well when** build artifacts can be controlled, tested, and traced accurately and runtime transformation work should be minimized. The trade-off is a more complex build pipeline and output bytecode management.
 
-**LTW phù hợp khi** cần áp dụng cross-cutting concern trước khi lớp được định nghĩa, hoặc không dễ thay đổi một số artifact đã biên dịch. Cần kiểm soát phạm vi transformer, độ tương thích JDK/loader và hành vi cold start.
+**LTW fits well when** cross-cutting concerns must apply before classes are defined, or compiled artifacts cannot be easily modified. It requires controlling transformer scope, JDK/loader compatibility, and cold-start behavior.
 
-**Proxy runtime phù hợp khi** interception qua ranh giới interface/đối tượng đáp ứng đúng semantics và cần cấu hình mềm dẻo. Cần hiểu call path, trường hợp bỏ qua proxy, việc cache proxy và chi phí handler trong đường nóng.
+**Runtime proxies fit well when** interception across interface/object boundaries satisfies semantics and flexible runtime configuration is needed. Understand call paths, proxy-bypass cases, proxy caching, and handler costs on hot paths.
 
-Đây là các tiêu chí phân tích, **không phải bảng xếp hạng cố định**. Đôi khi advice quá đắt đến mức đổi cơ chế weaving gần như không tạo khác biệt đáng kể.
+These are analytical criteria, **not a fixed ranking**. Sometimes advice is so expensive that switching weaving mechanisms makes virtually no measurable difference.
 
-## 8. Đo lường có kiểm soát
+## 8. Controlled Measurements
 
-### 8.1. Tách startup khỏi steady state
+### 8.1. Separating Startup from Steady State
 
-Thiết lập ít nhất hai cấu hình có cùng logic nghiệp vụ, dữ liệu, JDK, heap, CPU và traffic: **baseline không bật advice** và **cấu hình AOP đang dùng**. Nếu cần chẩn đoán tiếp, tách chi phí tạo proxy/weaving khỏi chi phí làm việc thực của advice, chẳng hạn đo advice tối giản và advice đầy đủ.
+Set up at least two configurations with identical business logic, data, JDK, heap, CPU, and traffic: **baseline with advice off** and **the active AOP configuration**. For deeper diagnosis, separate proxy/weaving creation cost from actual advice work, such as measuring minimal advice vs. full advice.
 
-| Chỉ số | Cách quan sát | Câu hỏi cần trả lời |
+| Metric | How to Observe | Question to Answer |
 |---|---|---|
-| Cold start đến ready | timestamp/điểm ready nhất quán trên tiến trình mới; lặp nhiều lần | AOP có làm tăng thời gian sẵn sàng không? |
-| First-request latency | đo request đầu trên tiến trình lạnh, báo rõ trạng thái cache/lazy | Có dời chi phí sang lần dùng đầu không? |
-| Throughput, p50/p95/p99 latency | tải đại diện, phân bố request và concurrency giống nhau | Advice có tăng tail latency dưới tải thực không? |
-| Allocation rate, GC | JFR, profiler hoặc JVM metrics | Có thêm đối tượng trung gian, buffer hay áp lực GC không? |
-| CPU/profile stack | JFR, async-profiler tương thích, sampling profiler | Thời gian tập trung ở logic advice, handler hay target? |
-| Class loading, metaspace, code cache | unified logging, JFR, chỉ số JVM | Có tăng số lớp, thời gian define/transform hoặc footprint? |
-| JIT compilation/deoptimization | JFR và diagnostic phù hợp phiên bản | Proxy/weaving có làm thay đổi đường biên dịch nóng không? |
+| Cold start to ready | Consistent timestamps/readiness marks on fresh processes; repeat trials | Does AOP increase time to readiness? |
+| First-request latency | Measure first request on a cold process, noting cache/lazy state | Is cost shifted to first use? |
+| Throughput, p50/p95/p99 latency | Representative load, identical request mix and concurrency | Does advice raise tail latency under realistic load? |
+| Allocation rate, GC | JFR, profiler, or JVM metrics | Are intermediate objects, buffers, or GC pressure added? |
+| CPU/profile stacks | JFR, compatible async-profiler, sampling profilers | Is time spent in advice logic, handlers, or targets? |
+| Class loading, metaspace, code cache | Unified logging, JFR, JVM metrics | Are class count, define/transform time, or footprint increased? |
+| JIT compilation/deoptimization | JFR and version-appropriate diagnostics | Do proxies/weaving alter hot compilation paths? |
 
-Ví dụ bật log nạp lớp:
+Example enabling class-load logging:
 
 ```bash
 java -Xlog:class+load=info:file=classes.log:uptime,level,tags AopStartupDemo
 ```
 
-Ví dụ bắt đầu Java Flight Recorder khi chạy chương trình tương thích JDK 17:
+Example starting Java Flight Recorder on a JDK 17-compatible run:
 
 ```bash
 java -XX:StartFlightRecording=filename=aop.jfr,dumponexit=true AopStartupDemo
 ```
 
-Các lệnh này tạo dữ liệu để **điều tra**, không tự kết luận nguyên nhân. Đối với microbenchmark Java, dùng JMH với warmup, forks, trạng thái và kết quả tiêu thụ được, tránh dead-code elimination; chạy đủ biến thể phù hợp. Không dùng `System.nanoTime()` quanh một lời gọi đơn lẻ hay phép đo một lần lúc cold start để kết luận overhead ổn định. Khi đang cân nhắc tối ưu, quan sát cả mức nhiễu giữa các lần chạy, GC, throttling CPU và cache.
+These commands produce data for **investigation**, not automatic root-cause conclusions. For Java microbenchmarks, use JMH with warm-up, forks, state management, and consumed outputs to avoid dead-code elimination; run all relevant variants. Never wrap a single call or one cold-start run with `System.nanoTime()` to claim steady-state overhead. When evaluating optimizations, watch run-to-run noise, GC, CPU throttling, and caching.
 
-### 8.2. Cách đọc kết quả và xử lý nguyên nhân
+### 8.2. Interpreting Results and Addressing Root Causes
 
-- **Startup tăng, steady state gần như không đổi:** nghi ngờ khởi tạo metadata, transformer, lớp bổ sung hoặc initializers. Xem trace nạp lớp và đoạn thời gian trước ready.
-- **Startup nhanh nhưng request đầu chậm:** điều tra lazy proxy/target, nạp lớp muộn, JIT warmup hoặc khởi tạo sink của advice.
-- **CPU/latency tăng tỷ lệ với lượt gọi:** xem tần suất advice, đường handler, logging, serialization và tranh chấp; thử thu hẹp pointcut.
-- **Tail latency/GC tăng:** tìm đối tượng tạm, batch queue telemetry, allocation spikes, lock contention và áp lực memory.
-- **Vấn đề chỉ xuất hiện sau agent attach/retransform:** kiểm tra lớp đã transform, profile/JIT warmup lại, giới hạn redefine, thứ tự agent và tương thích JVM.
-- **Chỉ xảy ra ở một môi trường triển khai:** so sánh JDK, module path, class loader, agents, ứng dụng đã package, cấu hình log/JFR và các tùy chọn runtime.
+- **Startup rises while steady state stays nearly unchanged:** suspect metadata initialization, transformers, extra classes, or initializers. Inspect class-load traces and pre-readiness timing.
+- **Fast startup yet slow first request:** investigate lazy proxies/targets, late class loading, JIT warm-up, or advice sink initialization.
+- **CPU/latency scales linearly with calls:** check advice frequency, handler paths, logging, serialization, and contention; try narrowing pointcuts.
+- **Tail latency/GC rises:** look for temporary objects, telemetry queue batching, allocation spikes, lock contention, and memory pressure.
+- **Issues appear only after agent attach/retransformation:** inspect transformed classes, re-profiling/JIT warm-up, redefine limits, agent order, and JVM compatibility.
+- **Occurs only in one deployment environment:** compare JDK, module path, class loaders, agents, packaged artifacts, logging/JFR settings, and runtime flags.
 
-## 9. Những ngộ nhận và lỗi thường gặp
+## 9. Common Misconceptions and Mistakes
 
-1. **“Weave sẵn thì advice miễn phí.”** CTW có thể giảm thao tác lúc startup nhưng mỗi advice vẫn tiêu thụ CPU/bộ nhớ/I/O tại join point.
-2. **“Có proxy là mất hoàn toàn inlining.”** JIT có thể tối ưu các call site ổn định; mức tối ưu tùy profile và cách interceptor cài đặt.
-3. **“Đã tạo proxy tức đã tạo target.”** Tạo proxy và khởi tạo target là hai sự kiện độc lập nếu target được tạo lười. Việc tải lớp cũng độc lập với chạy static initializer.
-4. **“LTW xảy ra tại lần gọi phương thức đầu tiên.”** Thông thường biến đổi khi lớp được define; việc lớp được yêu cầu load có thể muộn, khiến nhầm lẫn với chi phí lời gọi đầu.
-5. **“Mọi lời gọi nội bộ đều được advice chặn.”** Với cơ chế proxy, gọi trực tiếp nội bộ không đi qua proxy có thể bỏ qua advice; với weaving trực tiếp, phạm vi lại khác.
-6. **“Có thể đổi bất kỳ bytecode/lớp nào khi JVM đang chạy.”** Redefinition/retransformation chịu giới hạn API và JVM; loader, verifier và JPMS vẫn áp dụng.
-7. **“Một vòng `nanoTime` đã chứng minh AOP nhanh/chậm.”** Kết quả dễ bị warmup, dead-code elimination, noise và tải hệ thống bóp méo.
-8. **“Chỉ cần xem average latency.”** AOP chứa I/O, lock hoặc allocation thường tác động đặc biệt tới p95/p99 và biến động dưới tải.
+1. **"Pre-woven means advice is free."** CTW can reduce startup work, yet every advice execution still consumes CPU/memory/I/O at join points.
+2. **"Proxies completely kill inlining."** The JIT can optimize stable call sites; optimization depends on profiles and interceptor implementation.
+3. **"Creating a proxy means creating the target."** Proxy creation and target initialization are independent if the target is created lazily. Class loading is also distinct from running static initializers.
+4. **"LTW happens on the first method call."** Transformation normally happens when the class is defined; class loading may happen late, making it look like first-call overhead.
+5. **"All internal calls are intercepted by advice."** With proxies, direct internal calls bypassing the proxy skip advice; direct bytecode weaving has a different scope.
+6. **"Any bytecode/class can be modified in a running JVM."** Redefinition/retransformation obeys API and JVM limits; loaders, verifiers, and JPMS still apply.
+7. **"One `nanoTime` loop proves AOP is fast/slow."** Results are easily distorted by warm-up, dead-code elimination, noise, and system load.
+8. **"Looking only at average latency is enough."** AOP involving I/O, locks, or allocations often hits p95/p99 and under-load variance hardest.
 
-## 10. Checklist áp dụng vào một hệ thống cụ thể
+## 10. Checklist for Applying to a Concrete System
 
-1. Xác định **advice nào, join point nào, tần suất gọi bao nhiêu**, và đúng semantics mong muốn.
-2. Xác định cơ chế can thiệp: **CTW, LTW hay proxy**; ghi rõ đối tượng/lớp nào bị tác động và khi nào.
-3. Phân biệt **startup, first use, warm steady state**; chốt cùng tiêu chí sẵn sàng và cấu hình JVM khi so sánh.
-4. Kiểm tra class loader, JPMS, dependency/helper của transformer, bytecode verifier và thứ tự agent nếu có weaving.
-5. Profile để tìm chi phí chính: **advice, dispatch, I/O, allocation, lock, class loading hoặc JIT**.
-6. Sửa nguyên nhân có tác động lớn nhất: thu hẹp pointcut, giảm việc thừa, tối ưu telemetry, cache hợp lý hoặc đổi chiến lược weaving khi bằng chứng ủng hộ.
-7. Chạy kiểm thử chức năng và đo lại cả **cold start, first call, tail latency, throughput, memory**, đồng thời xác nhận advice vẫn chạy đúng ở những join point cần thiết.
+1. Identify **which advice, which join points, at what call frequencies**, and the exact desired semantics.
+2. Identify the intervention mechanism: **CTW, LTW, or proxy**; document which objects/classes are affected and when.
+3. Separate **startup, first use, and warm steady state**; lock down readiness criteria and JVM flags when comparing.
+4. Verify class loaders, JPMS, transformer dependencies/helpers, bytecode verifier, and agent ordering when weaving.
+5. Profile to find the main cost: **advice, dispatch, I/O, allocation, locks, class loading, or JIT**.
+6. Fix the highest-impact cause: narrow pointcuts, cut redundant work, optimize telemetry, cache appropriately, or switch weaving strategies when evidence supports it.
+7. Run functional tests and re-measure **cold start, first call, tail latency, throughput, and memory**, verifying advice still fires at all required join points.
 
-**Điều cần nắm vững:** AOP làm thay đổi *đường thực thi* và đôi khi cả *bytecode*, vì thế có thể ảnh hưởng đồng thời đến tối ưu hóa JIT, thời gian sẵn sàng và vòng đời lớp. Muốn đánh giá đúng, phải chỉ rõ **chi phí nào được dời sang giai đoạn nào**, rồi đo bằng một workload đại diện thay vì kết luận từ tên kỹ thuật AOP.
+**Key principle to master:** AOP modifies *execution paths* and sometimes *bytecode*, so it can simultaneously impact JIT optimization, time to readiness, and class lifecycles. To evaluate properly, pinpoint **which cost is shifted to which phase**, then measure with a representative workload rather than judging from the AOP technique's name.

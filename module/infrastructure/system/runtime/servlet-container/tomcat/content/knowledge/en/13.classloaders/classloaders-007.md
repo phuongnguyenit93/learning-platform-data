@@ -1,49 +1,49 @@
-# ClassNotFoundException, NoClassDefFoundError và nguyên nhân khác nhau
+# ClassNotFoundException, NoClassDefFoundError, and Their Different Causes
 
-Trong ứng dụng web Java chạy trên Apache Tomcat, lỗi thiếu class thường xuất hiện lúc deploy WAR, khi Servlet xử lý request đầu tiên, hoặc sau khi nâng cấp dependency. Hai thông báo dễ bị nhầm lẫn nhất là `ClassNotFoundException` và `NoClassDefFoundError`. Cả hai liên quan đến việc JVM không sử dụng được một class, nhưng chúng biểu thị **những tình huống khác nhau trong cơ chế nạp, liên kết và khởi tạo class**. Cách sửa cũng phụ thuộc việc class bị thiếu khỏi runtime, classloader không nhìn thấy nó, hay quá trình khởi tạo class đã thất bại.
+In Java web applications running on Apache Tomcat, missing-class errors often appear when deploying a WAR, when a Servlet processes its first request, or after upgrading dependencies. The two most frequently confused messages are `ClassNotFoundException` and `NoClassDefFoundError`. Both indicate that the JVM cannot use a class, yet they represent **different situations in class loading, linking, and initialization**. The fix also depends on whether the class is missing from runtime, invisible to the classloader, or failed during initialization.
 
-Bài này tập trung vào cơ chế classloader trong Tomcat, bố cục WAR/JAR, dependency runtime và quy trình tìm nguyên nhân từ stack trace. Mục tiêu là xác định **class nào cần được tìm**, **classloader nào đang tìm**, **giai đoạn nào thất bại** và **thay đổi nào đã làm runtime khác với môi trường build**.
+This lesson focuses on Tomcat's classloader mechanism, WAR/JAR layout, runtime dependencies, and a workflow for tracing root causes from stack traces. The goal is to determine **which class needs to be found**, **which classloader is searching**, **which phase failed**, and **what change caused runtime to differ from the build environment**.
 
-## 1. Phân biệt nhanh hai lỗi
+## 1. Quick comparison of the two errors
 
-| Tiêu chí | `ClassNotFoundException` | `NoClassDefFoundError` |
+| Criterion | `ClassNotFoundException` | `NoClassDefFoundError` |
 |---|---|---|
-| Kiểu Java | Checked exception; kế thừa `ReflectiveOperationException` | `Error`; kế thừa `LinkageError` |
-| Tình huống điển hình | Một API được yêu cầu tìm class theo tên nhưng không tìm thấy | JVM không có định nghĩa class cần thiết khi liên kết/sử dụng, hoặc class đã khởi tạo thất bại trước đó |
-| Vị trí thường gặp | `Class.forName()`, `ClassLoader.loadClass()`, cơ chế plugin/reflection | `new`, truy cập class/field/method, liên kết dependency, hoặc lần sử dụng sau lỗi `<clinit>` |
-| Dạng thông báo | `java.lang.ClassNotFoundException: com.acme.feature.ReportPlugin` | `java.lang.NoClassDefFoundError: com/acme/pdf/PdfRenderer` hoặc `Could not initialize class ...` |
-| Cách xử lý đầu tiên | Kiểm tra tên class, loader được gọi và nơi đặt JAR | Kiểm tra class/dependency thật sự có trong runtime và đọc `Caused by` cùng lỗi đầu tiên |
-| Có thể do classloader isolation? | Có | Có |
+| Java type | Checked exception; extends `ReflectiveOperationException` | `Error`; extends `LinkageError` |
+| Typical situation | An API was asked to look up a class by name and could not find it | The JVM lacks a required class definition during linking/usage, or the class previously failed initialization |
+| Common locations | `Class.forName()`, `ClassLoader.loadClass()`, plugin/reflection mechanisms | `new`, accessing a class/field/method, dependency linking, or subsequent usage after a `<clinit>` failure |
+| Message format | `java.lang.ClassNotFoundException: com.acme.feature.ReportPlugin` | `java.lang.NoClassDefFoundError: com/acme/pdf/PdfRenderer` or `Could not initialize class ...` |
+| First troubleshooting step | Check class name, invoked loader, and JAR placement | Check whether the class/dependency actually exists at runtime and read `Caused by` and the first error |
+| Can it be caused by classloader isolation? | Yes | Yes |
 
-**Không có quy tắc “exception là lúc biên dịch, error là lúc chạy”.** Cả hai có thể phát sinh lúc runtime. Một `ClassNotFoundException` cũng có thể nằm trong chuỗi nguyên nhân của `NoClassDefFoundError` hoặc lỗi deploy do container/framework bọc lại. Phải đọc toàn bộ stack trace, kể cả `Caused by`.
+**There is no rule saying "exceptions happen at compile time and errors happen at runtime."** Both can occur at runtime. A `ClassNotFoundException` can also appear inside the cause chain of a `NoClassDefFoundError` or a deploy error wrapped by the container/framework. Always read the entire stack trace, including `Caused by`.
 
-Một tình huống đặc biệt quan trọng: **`NoClassDefFoundError: Could not initialize class ...` không nhất thiết là thiếu file `.class`.** Class có thể đã được tìm thấy và nạp thành công, nhưng static initializer đã ném exception ở lần sử dụng trước.
+One particularly important case: **`NoClassDefFoundError: Could not initialize class ...` does not necessarily mean a missing `.class` file.** The class may have been found and loaded successfully, yet its static initializer threw an exception on a prior use.
 
-## 2. JVM làm gì khi gặp một class?
+## 2. What does the JVM do when encountering a class?
 
-Quá trình sử dụng class gồm nhiều bước khái quát:
+Using a class involves several high-level steps:
 
 ```mermaid
 flowchart LR
-    A[Code yêu cầu class] --> B[Loading: tìm bytecode và tạo Class]
+    A[Code requests class] --> B[Loading: locate bytecode and create Class]
     B --> C[Linking: verify, prepare, resolve]
-    C --> D[Initialization: chạy static initializer]
-    D --> E[Sử dụng class]
-    B --> F[ClassNotFoundException từ API nạp theo tên]
-    C --> G[LinkageError như NoClassDefFoundError]
-    D --> H[ExceptionInInitializerError hoặc lỗi gốc]
-    H --> I[Lần dùng sau có thể NoClassDefFoundError]
+    C --> D[Initialization: run static initializer]
+    D --> E[Use class]
+    B --> F[ClassNotFoundException from name-based load API]
+    C --> G[LinkageError such as NoClassDefFoundError]
+    D --> H[ExceptionInInitializerError or original error]
+    H --> I[Later use may throw NoClassDefFoundError]
 ```
 
-- **Loading:** classloader tìm định nghĩa class bằng tên nhị phân, ví dụ `com.acme.pdf.PdfRenderer`, đọc bytecode và tạo đối tượng `Class`.
-- **Linking:** JVM xác minh bytecode, cấp phát các cấu trúc tĩnh và giải quyết tham chiếu đến những class, interface, field hoặc method liên quan. Việc resolve có thể diễn ra theo nhu cầu, không bắt buộc giải quyết mọi tham chiếu ngay lúc nạp.
-- **Initialization:** JVM chạy `<clinit>` sinh từ static field initializer và static block khi class cần được khởi tạo lần đầu. Lỗi trong bước này có thể khiến class bị đánh dấu khởi tạo thất bại trong classloader đó.
+- **Loading:** the classloader finds the class definition by binary name, e.g., `com.acme.pdf.PdfRenderer`, reads bytecode, and creates the `Class` object.
+- **Linking:** the JVM verifies bytecode, allocates static structures, and resolves references to related classes, interfaces, fields, or methods. Resolution can occur lazily rather than resolving all references immediately upon load.
+- **Initialization:** the JVM runs `<clinit>` generated from static field initializers and static blocks when the class first needs initialization. A failure in this step can mark the class as failed initialization within that classloader.
 
-`ClassLoader.loadClass(name)` theo cách gọi thông thường chỉ yêu cầu nạp class; nó **không mặc định chạy static initializer**. Ngược lại, `Class.forName(name)` dạng một tham số thường yêu cầu khởi tạo class. Overload `Class.forName(name, false, loader)` cho phép tìm class mà chưa chủ động khởi tạo nó. Sự khác biệt này rất hữu ích khi chẩn đoán lỗi chỉ xuất hiện trong static initializer.
+`ClassLoader.loadClass(name)` in its standard call only requests loading the class; it **does not run static initializers by default**. Conversely, the single-argument `Class.forName(name)` typically requests class initialization. The `Class.forName(name, false, loader)` overload allows locating a class without actively initializing it. This distinction is very useful when diagnosing errors that occur only inside static initializers.
 
-## 3. ClassNotFoundException: không tìm được class theo tên
+## 3. ClassNotFoundException: failing to find a class by name
 
-Ví dụ ứng dụng cho phép bật một plugin tùy chọn bằng tên class:
+For example, an application allows enabling an optional plugin by class name:
 
 ```java
 String pluginClassName = "com.example.plugins.AuditExporter";
@@ -52,22 +52,22 @@ try {
     Class<?> pluginClass = Class.forName(pluginClassName);
     Object plugin = pluginClass.getDeclaredConstructor().newInstance();
 } catch (ClassNotFoundException e) {
-    // Tên class hoặc vị trí JAR không phù hợp với classloader đang dùng.
-    throw new IllegalStateException("Không nạp được plugin: " + pluginClassName, e);
+    // Class name or JAR location does not match the active classloader.
+    throw new IllegalStateException("Failed to load plugin: " + pluginClassName, e);
 }
 ```
 
-Nếu không có `AuditExporter.class` trong phạm vi mà classloader này có thể tìm thấy, API ném `ClassNotFoundException`.
+If `AuditExporter.class` is not within the scope visible to this classloader, the API throws `ClassNotFoundException`.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-1. Tên class trong cấu hình hoặc `web.xml` bị sai package, sai chữ hoa/thường hoặc đã đổi tên khi refactor.
-2. JAR chứa class không được đóng gói trong WAR hoặc không có ở runtime classpath.
-3. JAR nằm ở classloader khác không nhìn thấy được từ classloader đang thực hiện tra cứu.
-4. Một thư viện plugin tự dùng classloader riêng nhưng không thêm đường dẫn plugin vào loader đó.
-5. Khác biệt giữa máy phát triển và Linux production: tên file hoặc tài nguyên có phân biệt chữ hoa/thường.
+1. The class name in configuration or `web.xml` has a wrong package, wrong casing, or was renamed during refactoring.
+2. The JAR containing the class was not packaged into the WAR or is absent from the runtime classpath.
+3. The JAR resides in another classloader invisible to the classloader performing the lookup.
+4. A plugin library uses its own classloader without adding the plugin path to that loader.
+5. Differences between developer machines and Linux production: filenames or resources are case-sensitive.
 
-Ví dụ log:
+Example log:
 
 ```text
 java.lang.ClassNotFoundException: com.example.plugins.AuditExporter
@@ -76,13 +76,13 @@ java.lang.ClassNotFoundException: com.example.plugins.AuditExporter
     at com.example.plugins.PluginRegistry.load(...)
 ```
 
-Ở đây, dòng đầu nêu class được tìm theo tên; stack trace cho biết `WebappClassLoaderBase` và logic plugin có tham gia tìm class. Cần kiểm tra WAR của **đúng ứng dụng** đang nhận request, cùng vị trí các JAR của plugin.
+Here, the first line states the class looked up by name; the stack trace shows `WebappClassLoaderBase` and plugin logic participated in the lookup. Inspect the WAR of the **exact application** receiving the request, along with the location of plugin JARs.
 
-`ClassNotFoundException` là checked exception nên khi gọi API khai báo ném nó, mã nguồn phải xử lý hoặc khai báo `throws`. Điều này khác với `NoClassDefFoundError`, vốn là `Error` và thông thường không nên được bắt để tiếp tục chạy ứng dụng như thể không có lỗi.
+`ClassNotFoundException` is a checked exception, so when calling an API declared to throw it, source code must handle it or declare `throws`. This differs from `NoClassDefFoundError`, which is an `Error` and should not normally be caught to keep running the application as if nothing failed.
 
-## 4. NoClassDefFoundError: class cần dùng không khả dụng
+## 4. NoClassDefFoundError: required class is unavailable
 
-Giả sử `ReportService` được biên dịch với thư viện `pdf-engine.jar`:
+Suppose `ReportService` was compiled against `pdf-engine.jar`:
 
 ```java
 import com.acme.pdf.PdfRenderer;
@@ -95,7 +95,7 @@ public class ReportService {
 }
 ```
 
-Khi build, compiler thấy `PdfRenderer`. Nhưng nếu file WAR chạy trên Tomcat không chứa thư viện đó và class cũng không có trong classloader parent thích hợp, lúc JVM cần giải quyết tham chiếu có thể xuất hiện:
+During the build, the compiler sees `PdfRenderer`. However, if the WAR running on Tomcat omits that library and the class is also absent from the appropriate parent classloader, when the JVM needs to resolve the reference you may see:
 
 ```text
 java.lang.NoClassDefFoundError: com/acme/pdf/PdfRenderer
@@ -104,15 +104,15 @@ Caused by: java.lang.ClassNotFoundException: com.acme.pdf.PdfRenderer
     at org.apache.catalina.loader.WebappClassLoaderBase.loadClass(...)
 ```
 
-Tên có dấu `/` trong `NoClassDefFoundError` là cách biểu diễn internal name của JVM, tương ứng với `com.acme.pdf.PdfRenderer`. Tên có dấu `.` trong `ClassNotFoundException` là binary name Java thường gặp.
+The slash-separated name in `NoClassDefFoundError` is the JVM internal name representation, corresponding to `com.acme.pdf.PdfRenderer`. The dot-separated name in `ClassNotFoundException` is the standard Java binary name.
 
-Trong tình huống này, **class trực tiếp gọi là `ReportService` có thể tồn tại đầy đủ**. Class thiếu thật sự là `PdfRenderer` hoặc một dependency khác mà `ReportService` tham chiếu. Sửa bằng cách bảo đảm dependency runtime được đóng gói và được classloader thích hợp nhìn thấy; chỉ copy thêm `ReportService.class` không giải quyết nguyên nhân.
+In this situation, **the directly calling class `ReportService` may exist intact**. The truly missing class is `PdfRenderer` or another dependency referenced by `ReportService`. Fix it by ensuring runtime dependencies are packaged and visible to the appropriate classloader; copying `ReportService.class` again will not resolve the root cause.
 
-Một `NoClassDefFoundError` cũng có thể xuất hiện khi JAR chứa class tồn tại nhưng class phụ thuộc của nó thiếu, khi binary không còn tương thích, hoặc sau khi class được tìm thấy mà initialization thất bại. Đừng chỉ suy luận “không tìm thấy file” từ tên error.
+A `NoClassDefFoundError` can also appear when the JAR containing the class exists yet a class it depends on is missing, when binary compatibility is broken, or after a class was found but its initialization failed. Do not infer solely "file not found" from the error name.
 
-## 5. Trường hợp khó: class có tồn tại nhưng static initialization thất bại
+## 5. Tricky case: the class exists, yet static initialization failed
 
-Xét class sau:
+Consider the following class:
 
 ```java
 package com.example.config;
@@ -120,7 +120,7 @@ package com.example.config;
 public final class Settings {
     static {
         if (Boolean.getBoolean("demo.failInit")) {
-            throw new IllegalStateException("Cấu hình không hợp lệ");
+            throw new IllegalStateException("Invalid configuration");
         }
     }
 
@@ -130,26 +130,26 @@ public final class Settings {
 }
 ```
 
-Nếu chạy với `-Ddemo.failInit=true`, khi class được khởi tạo lần đầu, JVM chạy static block và nhận `IllegalStateException`. Lỗi ban đầu có thể được bao bởi:
+If run with `-Ddemo.failInit=true`, when the class is initialized for the first time, the JVM runs the static block and hits `IllegalStateException`. The initial failure may be wrapped in:
 
 ```text
 java.lang.ExceptionInInitializerError
-Caused by: java.lang.IllegalStateException: Cấu hình không hợp lệ
+Caused by: java.lang.IllegalStateException: Invalid configuration
 ```
 
-Sau thất bại này, JVM đánh dấu class là khởi tạo lỗi đối với defining classloader đang dùng. Lần sử dụng tiếp theo của class trong cùng classloader có thể tạo:
+After this failure, the JVM marks the class as failed initialization for the active defining classloader. Subsequent uses of the class within the same classloader can produce:
 
 ```text
 java.lang.NoClassDefFoundError: Could not initialize class com.example.config.Settings
 ```
 
-Ở đây `Settings.class` **có mặt** và đã được nạp. Việc thêm JAR lần nữa không xử lý được vấn đề. Cần truy tìm **lần lỗi đầu tiên**, thường nằm trong log khởi động hoặc request đầu tiên, để xem database, secret, cấu hình hay tài nguyên nào làm static initializer thất bại.
+Here `Settings.class` **is present** and has already been loaded. Adding the JAR again will not fix the problem. Track down the **very first failure**, usually in startup logs or the first request, to see which database, secret, configuration, or resource caused the static initializer to fail.
 
-Trong môi trường Tomcat, lỗi khởi tạo class thường có thể liên quan tới static field tạo connection, đọc file cấu hình, đăng ký native library hoặc gọi service từ static block. Tránh I/O nặng và dependency không ổn định trong static initializer; nên khởi tạo tài nguyên theo vòng đời ứng dụng có log, timeout, cleanup và thông báo lỗi rõ ràng.
+In a Tomcat environment, class initialization errors often relate to static fields opening connections, reading config files, loading native libraries, or calling services from a static block. Avoid heavy I/O and unstable dependencies inside static initializers; initialize resources via the application lifecycle with clear logging, timeouts, cleanup, and error messages.
 
-## 6. Ranh giới classloader của Tomcat
+## 6. Tomcat classloader boundaries
 
-Tomcat tách classloader của container khỏi classloader của các web application. Cấu trúc được giản lược như sau:
+Tomcat separates the container's classloader from web applications' classloaders. A simplified structure is:
 
 ```mermaid
 flowchart TD
@@ -157,27 +157,27 @@ flowchart TD
     S --> C[Common classloader: Tomcat lib]
     C --> W1[WebappClassLoader: orders.war]
     C --> W2[WebappClassLoader: catalog.war]
-    W1 --> L1[WEB-INF/classes và WEB-INF/lib]
-    W2 --> L2[WEB-INF/classes và WEB-INF/lib]
+    W1 --> L1[WEB-INF/classes and WEB-INF/lib]
+    W2 --> L2[WEB-INF/classes and WEB-INF/lib]
 ```
 
-Về nơi đặt class:
+Regarding class placement:
 
-| Vị trí | Vai trò và khả năng nhìn thấy |
+| Location | Role and visibility |
 |---|---|
-| `WEB-INF/classes` của một WAR | Class do ứng dụng đó định nghĩa, thuộc phạm vi web application |
-| `WEB-INF/lib/*.jar` của WAR | Thư viện dành cho web application đó |
-| `$CATALINA_BASE/lib` | Thư viện bổ sung cho Common classloader của instance theo cấu hình chuẩn |
-| `$CATALINA_HOME/lib` | Thư viện chung của bản cài Tomcat |
-| `WEB-INF/lib` của WAR khác | Không tự động khả kiến với ứng dụng hiện tại |
+| `WEB-INF/classes` of a WAR | Classes defined by that application, scoped to the web application |
+| `WEB-INF/lib/*.jar` of a WAR | Libraries dedicated to that web application |
+| `$CATALINA_BASE/lib` | Additional libraries for the instance's Common classloader per standard config |
+| `$CATALINA_HOME/lib` | Shared libraries of the Tomcat installation |
+| `WEB-INF/lib` of another WAR | Not automatically visible to the current application |
 
-Tomcat web application classloader có các quy tắc delegation đặc thù. Với class ứng dụng thông thường, Tomcat mặc định ưu tiên tìm trong `WEB-INF/classes` và `WEB-INF/lib` trước khi tìm phần lớn thư viện parent; các class Java SE và một số API do container quản lý được xử lý theo quy tắc parent trước. Tùy chọn `delegate="true"` thay đổi thứ tự delegation cho webapp, nhưng không nên bật tùy tiện như một cách chữa mọi lỗi classpath.
+Tomcat's web application classloader has specialized delegation rules. For regular application classes, Tomcat defaults to searching `WEB-INF/classes` and `WEB-INF/lib` before searching most parent libraries; Java SE classes and certain container-managed APIs follow parent-first rules. The `delegate="true"` option alters webapp delegation order, but should not be enabled casually as a cure-all for classpath errors.
 
-**Thư viện trong Common loader không thể tùy tiện tham chiếu class chỉ nằm trong một webapp loader con.** Ngược lại, webapp có thể sử dụng những thư viện chung được cho phép từ parent. Hai webapp cùng chứa một JAR trong `WEB-INF/lib` có thể nạp hai định nghĩa class độc lập, dù tên và bytecode trùng nhau.
+**A library in the Common loader cannot arbitrarily reference classes residing only in a child webapp loader.** Conversely, a webapp can use permitted shared libraries from its parent. Two webapps containing the same JAR in `WEB-INF/lib` can load two independent class definitions, even with identical names and bytecode.
 
-### 6.1. Ví dụ: servlet-class bị sai hoặc thiếu dependency
+### 6.1. Example: wrong servlet-class or missing dependency
 
-Trong `web.xml`:
+In `web.xml`:
 
 ```xml
 <servlet>
@@ -187,15 +187,15 @@ Trong `web.xml`:
 </servlet>
 ```
 
-Nếu `ReportServlet.class` không có trong `WEB-INF/classes` hay các JAR của WAR, Tomcat có thể không tải được Servlet khi khởi tạo Context. Nếu `ReportServlet` tồn tại nhưng class cha hoặc interface của nó không tồn tại, lỗi lại có thể là `NoClassDefFoundError` khi JVM liên kết class.
+If `ReportServlet.class` is missing from `WEB-INF/classes` and the WAR's JARs, Tomcat fails to load the Servlet while initializing the Context. If `ReportServlet` exists yet its superclass or interface is missing, the error may instead be `NoClassDefFoundError` when the JVM links the class.
 
-`load-on-startup` khiến vấn đề được phát hiện khi deploy thay vì đợi request đầu tiên, nhưng không tự sửa lỗi. Đọc log deploy đầy đủ để biết lỗi nằm ở class Servlet, dependency hay static initializer.
+`load-on-startup` causes the issue to surface at deploy time rather than waiting for the first request, though it does not fix the error itself. Read the full deploy log to see whether the failure is in the Servlet class, a dependency, or a static initializer.
 
-### 6.2. Ví dụ: JDBC driver và JNDI DataSource
+### 6.2. Example: JDBC driver and JNDI DataSource
 
-Nếu ứng dụng tạo JDBC connection bằng driver do chính nó quản lý, driver thường được đóng gói trong `WEB-INF/lib`. Nếu Tomcat quản lý `DataSource` qua JNDI và khởi tạo pool ở tầng container, cần bảo đảm driver khả kiến với classloader dùng để tạo pool; cách triển khai phổ biến là đặt JDBC driver trong `$CATALINA_BASE/lib` hoặc `$CATALINA_HOME/lib` theo thiết kế instance.
+If the application opens JDBC connections using a driver it manages itself, the driver is usually packaged in `WEB-INF/lib`. If Tomcat manages the `DataSource` via JNDI and initializes the pool at the container tier, ensure the driver is visible to the classloader creating the pool; a common deployment pattern is placing the JDBC driver in `$CATALINA_BASE/lib` or `$CATALINA_HOME/lib` per instance design.
 
-Ví dụ cấu hình resource:
+Example resource configuration:
 
 ```xml
 <Resource name="jdbc/OrdersDB"
@@ -206,28 +206,28 @@ Ví dụ cấu hình resource:
           username="orders_runtime" />
 ```
 
-Nếu Tomcat không nhìn thấy `org.postgresql.Driver`, có thể gặp `ClassNotFoundException` hoặc một lỗi resource/pool bọc nguyên nhân này. Lưu ý `javax.sql.DataSource` là API thuộc Java SE nên vẫn mang namespace `javax.sql` trên các phiên bản Tomcat Jakarta; không đổi thành `jakarta.sql.DataSource`.
+If Tomcat cannot see `org.postgresql.Driver`, you may hit `ClassNotFoundException` or a resource/pool error wrapping that cause. Note that `javax.sql.DataSource` is a Java SE API and therefore keeps the `javax.sql` namespace on Jakarta-based Tomcat versions; do not change it to `jakarta.sql.DataSource`.
 
-Không copy mọi dependency của ứng dụng vào thư mục Tomcat `lib`: việc đưa thư viện ứng dụng lên Common loader có thể tạo xung đột version giữa nhiều WAR và khiến nâng cấp độc lập khó hơn.
+Do not copy all application dependencies into Tomcat's `lib` directory: lifting application libraries into the Common loader can cause version conflicts across multiple WARs and make independent upgrades harder.
 
 ### 6.3. Thread Context ClassLoader (TCCL)
 
-Một số framework và cơ chế SPI dùng classloader của thread hiện tại:
+Some frameworks and SPI mechanisms use the current thread's classloader:
 
 ```java
 ClassLoader loader = Thread.currentThread().getContextClassLoader();
 Class<?> type = Class.forName("com.example.spi.PluginImpl", false, loader);
 ```
 
-TCCL giúp code thư viện ở tầng chung tìm provider của web application khi được cấu hình phù hợp. Tuy nhiên, nếu một thread tự tạo, thread trong Executor dùng chung hoặc callback không giữ đúng TCCL, class có thể không được tìm thấy dù JAR nằm trong WAR. Những cơ chế như `ServiceLoader`, driver SPI, logging provider và framework plugin đặc biệt nhạy cảm với loader đang được dùng.
+The TCCL allows library code at the shared tier to locate web application providers when properly configured. However, if a manually spawned thread, a shared Executor thread, or a callback does not hold the right TCCL, the class may not be found even though the JAR resides in the WAR. Mechanisms such as `ServiceLoader`, driver SPIs, logging providers, and framework plugins are particularly sensitive to which loader is active.
 
-Không tự đổi TCCL trên thread dùng chung mà quên khôi phục giá trị trước đó; có thể gây lỗi xuyên ứng dụng hoặc giữ tham chiếu đến webapp classloader cũ sau redeploy.
+Do not change the TCCL on shared threads and forget to restore its previous value; doing so can cause cross-application failures or retain references to an old webapp classloader after redeploy.
 
-## 7. Sai namespace Servlet API: javax và jakarta
+## 7. Wrong Servlet API namespace: javax vs. jakarta
 
-Một nguyên nhân thực tế khi chuyển từ Tomcat 9 sang Tomcat 10 trở lên là namespace Servlet API thay đổi từ `javax.servlet.*` sang `jakarta.servlet.*`.
+A practical cause when migrating from Tomcat 9 to Tomcat 10 and later is that the Servlet API namespace changed from `javax.servlet.*` to `jakarta.servlet.*`.
 
-Ví dụ ứng dụng cũ khai báo:
+Example legacy application declaration:
 
 ```java
 import javax.servlet.http.HttpServlet;
@@ -236,15 +236,15 @@ public class LegacyServlet extends HttpServlet {
 }
 ```
 
-Nếu mang nguyên WAR cũ sang Tomcat 10+ mà không migration, JVM có thể không tìm thấy class cha `javax.servlet.http.HttpServlet` trong runtime Jakarta và báo:
+If an old WAR is dropped unchanged onto Tomcat 10+ without migration, the JVM cannot find the superclass `javax.servlet.http.HttpServlet` in the Jakarta runtime and reports:
 
 ```text
 java.lang.NoClassDefFoundError: javax/servlet/http/HttpServlet
 ```
 
-Đây không chỉ là lỗi thiếu JAR thông thường. Ứng dụng và toàn bộ thư viện liên quan cần tương thích với Servlet API mà container cung cấp. Không chữa bằng cách nhét nhiều phiên bản `javax.servlet-api` và `jakarta.servlet-api` vào cùng WAR; việc này dễ tạo xung đột type/API và hành vi không tương thích.
+This is not merely a missing-JAR issue. The application and all related libraries must be compatible with the Servlet API provided by the container. Do not try to fix it by stuffing multiple versions of `javax.servlet-api` and `jakarta.servlet-api` into the same WAR; that invites type/API conflicts and incompatible behavior.
 
-Với Maven, Servlet API do Tomcat cung cấp thường khai báo scope `provided`. Ví dụ sau dành cho ứng dụng chạy trên **Tomcat 10.1 (Jakarta Servlet 6.0)**:
+With Maven, the Tomcat-provided Servlet API is usually declared with `provided` scope. The following example targets **Tomcat 10.1 (Jakarta Servlet 6.0)**:
 
 ```xml
 <dependency>
@@ -255,11 +255,11 @@ Với Maven, Servlet API do Tomcat cung cấp thường khai báo scope `provide
 </dependency>
 ```
 
-Đây là ví dụ về **phạm vi dependency**, không phải một `pom.xml` hoàn chỉnh. Với Tomcat 10.0, Tomcat 11 hoặc nhánh khác, hãy chọn phiên bản Servlet API phù hợp với container đích và cập nhật dependency tương ứng.
+This is an example of **dependency scope**, not a complete `pom.xml`. For Tomcat 10.0, Tomcat 11, or another branch, select the Servlet API version matching your target container and update dependencies accordingly.
 
-## 8. Đóng gói WAR và dependency scope
+## 8. WAR packaging and dependency scope
 
-Cấu trúc WAR chuẩn thường gồm:
+Standard WAR layout typically includes:
 
 ```text
 orders.war
@@ -273,92 +273,92 @@ orders.war
         └── jackson-databind-....jar
 ```
 
-Lỗi hay xảy ra khi dependency có mặt ở compile classpath nhưng bị loại khỏi runtime artifact:
+Errors often occur when a dependency is present on the compile classpath yet excluded from the runtime artifact:
 
-- Maven dùng `provided` cho thư viện mà Tomcat **không** cung cấp, chẳng hạn parser/driver riêng của ứng dụng.
-- Gradle dùng `compileOnly` thay vì `implementation` cho thư viện cần lúc runtime.
-- Packaging plugin loại nhầm dependency transitively cần thiết hoặc cấu hình exclude quá rộng.
-- Copy nhầm WAR cũ, WAR rỗng thư viện hoặc artifact build từ profile khác lên server.
-- Dependency bị shade/relocate nhưng cấu hình reflection hoặc `META-INF/services` vẫn dùng tên class trước khi relocate.
-- File JAR nằm ở thư mục tùy ý ngoài `WEB-INF/lib` mà không có cơ chế classloader nạp nó.
+- Maven uses `provided` for a library that Tomcat does **not** provide, such as an application-specific parser/driver.
+- Gradle uses `compileOnly` instead of `implementation` for a library needed at runtime.
+- A packaging plugin accidentally omits a required transitive dependency or has overly broad exclusions.
+- An outdated WAR, a WAR missing libraries, or an artifact built from a different profile was copied to the server.
+- A dependency was shaded/relocated while reflection configs or `META-INF/services` still reference pre-relocation class names.
+- A JAR sits in an arbitrary directory outside `WEB-INF/lib` without any classloader loading it.
 
-Kiểm tra trực tiếp WAR đã triển khai, không chỉ kiểm tra dependency tree ở máy build:
+Inspect the deployed WAR directly rather than checking only the dependency tree on the build machine:
 
 ```bash
 jar tf orders.war | grep '^WEB-INF/'
 
-# Kiểm tra JAR dự kiến có nằm trong WAR không:
+# Check whether the expected JAR is inside the WAR:
 jar tf orders.war | grep 'WEB-INF/lib/pdf-engine'
 
-# Nếu WAR đã được bung vào thư mục ứng dụng:
+# If the WAR has been exploded into the application directory:
 jar tf /srv/tomcat/orders/webapps/orders/WEB-INF/lib/pdf-engine-2.1.jar \
     | grep 'com/acme/pdf/PdfRenderer.class'
 ```
 
-Lệnh đầu chỉ liệt kê entry trong WAR; nó không tự liệt kê class nằm *bên trong* JAR lồng dưới `WEB-INF/lib`. Muốn kiểm tra một class cụ thể trong nested JAR, cần mở/extract JAR đó hoặc xem thư mục WAR đã bung như ví dụ trên.
+The first command only lists entries in the WAR; it does not automatically list classes *inside* JARs nested under `WEB-INF/lib`. To inspect a specific class inside a nested JAR, open/extract that JAR or inspect the exploded WAR directory as shown above.
 
-Kiểm tra nguồn dependency:
+Inspect dependency resolution:
 
 ```bash
-# Maven: phát hiện version, scope, dependency bị kéo vào hoặc bị loại
+# Maven: identify version, scope, and included or excluded dependencies
 mvn dependency:tree
 
-# Gradle: xem dependency tại runtime của module tạo WAR
+# Gradle: view runtime dependencies of the module producing the WAR
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Trên production, có thể không có Maven/Gradle. Dùng artifact manifest/checksum và cấu trúc WAR thực tế để đối chiếu với bản build kỳ vọng.
+In production, Maven/Gradle may not be installed. Use artifact manifests/checksums and the actual WAR structure to compare against the expected build.
 
-## 9. Các lỗi liên quan nhưng cần xử lý khác
+## 9. Related errors requiring different handling
 
-Không phải mọi lỗi classloading đều là `ClassNotFoundException` hoặc `NoClassDefFoundError`.
+Not every classloading error is `ClassNotFoundException` or `NoClassDefFoundError`.
 
-| Lỗi | Gợi ý nguyên nhân | Bước kiểm tra |
+| Error | Likely cause clue | Verification step |
 |---|---|---|
-| `NoSuchMethodError` | Class có tồn tại nhưng method/signature runtime khác với bản biên dịch | So sánh version của JAR chứa class và dependency tree |
-| `NoSuchFieldError` | Field đã bị đổi hoặc thiếu ở runtime | Kiểm tra binary compatibility, JAR thực tế |
-| `UnsupportedClassVersionError` | Bytecode được biên dịch cho Java mới hơn JVM đang chạy | Xác minh `java.version` của đúng tiến trình Tomcat và Java target của build |
-| `ClassCastException` | Hai type không tương thích; đôi khi cùng FQCN do hai classloader khác nhau định nghĩa | Log defining classloader của hai đối tượng/type |
-| `LinkageError: loader constraint violation` | Cùng một tên type bị resolve không nhất quán qua các loader | Kiểm tra JAR trùng và ranh giới Common/webapp |
-| `ExceptionInInitializerError` | Static initializer ném exception trong lần khởi tạo | Tìm `Caused by` của lỗi đầu tiên |
-| `ServiceConfigurationError` | SPI provider thiếu, không nạp được hoặc không phải subtype hợp lệ | Kiểm tra `META-INF/services`, TCCL và version SPI |
-| `UnsatisfiedLinkError` | Native library thiếu, sai kiến trúc hoặc không load được | Kiểm tra `java.library.path`, library/OS architecture |
-| `InaccessibleObjectException` | Reflection bị hạn chế bởi Java module system | Xác định module/package và sửa library hoặc cấu hình mở module có kiểm soát |
+| `NoSuchMethodError` | Class exists, but runtime method/signature differs from compile time | Compare JAR version containing the class against the dependency tree |
+| `NoSuchFieldError` | Field was changed or is missing at runtime | Check binary compatibility and actual JARs |
+| `UnsupportedClassVersionError` | Bytecode was compiled for a newer Java than the running JVM | Verify `java.version` of the exact Tomcat process and build Java target |
+| `ClassCastException` | Two incompatible types; sometimes identical FQCN defined by two classloaders | Log defining classloaders of both objects/types |
+| `LinkageError: loader constraint violation` | Same type name resolved inconsistently across loaders | Inspect duplicate JARs and Common/webapp boundaries |
+| `ExceptionInInitializerError` | Static initializer threw an exception during initialization | Find `Caused by` of the first failure |
+| `ServiceConfigurationError` | SPI provider missing, unloadable, or not a valid subtype | Check `META-INF/services`, TCCL, and SPI version |
+| `UnsatisfiedLinkError` | Native library missing, wrong architecture, or failed to load | Check `java.library.path` and library/OS architecture |
+| `InaccessibleObjectException` | Reflection restricted by the Java module system | Identify module/package and fix library or controlled module-open flags |
 
-Ví dụ `NoSuchMethodError` có thể xuất hiện khi Tomcat nạp bản cũ của một thư viện từ Common loader trong khi code ứng dụng được biên dịch với bản mới. Thêm chính JAR đó vào WAR chưa chắc giải quyết nếu loader đang ưu tiên một bản khác. Cần kiểm tra **nơi class được nạp thực tế** và loại bỏ xung đột.
+For example, `NoSuchMethodError` can occur when Tomcat loads an older copy of a library from the Common loader while application code was compiled against a newer copy. Adding that same JAR to the WAR may not resolve it if the loader prioritizes another copy. Determine **where the class is actually loaded from** and remove the conflict.
 
-## 10. Quy trình chẩn đoán theo stack trace
+## 10. Diagnostic workflow from stack traces
 
-Một quy trình có thể lặp lại giúp tránh sửa sai classpath:
+A repeatable workflow prevents misguided classpath edits:
 
-1. **Ghi lại lỗi đầu tiên:** xác định thời điểm deploy, startup hay request đầu tiên; tìm exception gốc trước các lần retry. Với `Could not initialize class`, ưu tiên tìm `ExceptionInInitializerError` hoặc exception phát sinh trước đó.
-2. **Xác định class thiếu hoặc class khởi tạo lỗi:** lấy binary name từ message; đọc các phần `Caused by` và những class phụ thuộc xuất hiện trong trace.
-3. **Xác định loader:** WebappClassLoader, Common loader, TCCL, custom plugin loader hay bootstrap/platform. Class hiện diện ở máy nhưng sai loader vẫn không thể được nạp.
-4. **Xác định artifact và môi trường:** WAR nào, Context nào, Tomcat instance nào, bản Java nào; kiểm tra build ID và checksum của WAR đang chạy.
-5. **Kiểm tra đóng gói:** kiểm tra `WEB-INF/classes`, `WEB-INF/lib` và các `lib` của Tomcat; đối chiếu dependency scope với runtime artifact.
-6. **Kiểm tra version/API:** nhận diện xung đột JAR, Java bytecode, `javax`/`jakarta` và các SPI provider.
-7. **Thử sửa tối thiểu:** đưa dependency về classloader thích hợp hoặc sửa cấu hình/initializer; build và triển khai artifact có version rõ ràng.
-8. **Xác minh:** restart/redeploy theo quy trình, xác nhận ứng dụng startup thành công, smoke test endpoint liên quan, rồi quan sát log và metric sau phát hành.
+1. **Capture the first failure:** identify whether it occurred at deploy, startup, or first request; locate the initial exception before retries. For `Could not initialize class`, prioritize finding the earlier `ExceptionInInitializerError` or preceding exception.
+2. **Identify the missing or failing-init class:** extract the binary name from the message; inspect `Caused by` sections and dependent classes appearing in the trace.
+3. **Identify the loader:** WebappClassLoader, Common loader, TCCL, custom plugin loader, or bootstrap/platform. A class present on the machine still cannot be loaded by the wrong loader.
+4. **Identify the artifact and environment:** which WAR, Context, Tomcat instance, and Java version; verify the build ID and checksum of the running WAR.
+5. **Inspect packaging:** check `WEB-INF/classes`, `WEB-INF/lib`, and Tomcat's `lib` directories; compare dependency scopes with the runtime artifact.
+6. **Check version/API compatibility:** spot JAR version conflicts, Java bytecode levels, `javax`/`jakarta` mismatches, and SPI providers.
+7. **Apply minimal fix:** move the dependency to the appropriate classloader or fix configuration/initializers; build and deploy a clearly versioned artifact.
+8. **Verify:** restart/redeploy procedurally, confirm successful application startup, smoke-test relevant endpoints, and monitor post-release logs and metrics.
 
 ```mermaid
 flowchart TD
-    A[Nhận stack trace classloading] --> B{Thông báo chính?}
-    B -->|ClassNotFoundException| C[Kiểm tra tên class, loader, JAR runtime]
+    A[Receive classloading stack trace] --> B{Primary message?}
+    B -->|ClassNotFoundException| C[Check class name, loader, runtime JARs]
     B -->|NoClassDefFoundError| D{Could not initialize class?}
-    D -->|Có| E[Tìm lỗi static initializer đầu tiên]
-    D -->|Không| F[Kiểm tra dependency thiếu và linkage]
-    C --> G[Đối chiếu WAR và classloader Tomcat]
-    E --> H[Sửa cấu hình/I-O/dependency của initializer]
+    D -->|Yes| E[Find first static initializer failure]
+    D -->|No| F[Check missing dependencies and linkage]
+    C --> G[Compare WAR and Tomcat classloaders]
+    E --> H[Fix initializer config/I-O/dependencies]
     F --> G
-    G --> I[Kiểm tra version, scope và Java/API compatibility]
-    H --> J[Build + deploy có kiểm soát]
+    G --> I[Check versions, scopes, and Java/API compatibility]
+    H --> J[Controlled build + deploy]
     I --> J
-    J --> K[Readiness, smoke test và log xác minh]
+    J --> K[Readiness, smoke tests, and log verification]
 ```
 
-### 10.1. Xem class được nạp từ đâu
+### 10.1. Seeing where a class is loaded from
 
-Khi class vẫn nạp được nhưng nghi ngờ JAR trùng hoặc loader sai, có thể ghi diagnostic có kiểm soát:
+When a class still loads yet duplicate JARs or the wrong loader is suspected, add controlled diagnostics:
 
 ```java
 Class<?> type = Class.forName(
@@ -374,19 +374,19 @@ System.out.println("codeSource=" +
         (source == null ? "(not available)" : source.getLocation()));
 ```
 
-`Class.getClassLoader()` có thể trả `null` cho class do bootstrap loader định nghĩa. `CodeSource` cũng có thể không có cho một số class; không dùng đoạn code trên để in toàn bộ classpath hay secret của production. Nếu lệnh `Class.forName` ở đây đã ném `ClassNotFoundException`, hãy kiểm tra TCCL được chọn thay vì giả định JAR không tồn tại ở mọi nơi.
+`Class.getClassLoader()` can return `null` for classes defined by the bootstrap loader. `CodeSource` may also be unavailable for certain classes; never use the snippet above to print the entire classpath or production secrets. If `Class.forName` here already throws `ClassNotFoundException`, inspect the selected TCCL instead of assuming the JAR is missing everywhere.
 
-Trên Java 9+, có thể bật class-load logging một cách giới hạn khi tái hiện lỗi:
+On Java 9+, you can enable bounded class-load logging while reproducing the error:
 
 ```text
 -Xlog:class+load=info
 ```
 
-Với Java 8, tùy chọn cũ là `-verbose:class`. Những log này có thể rất lớn; chỉ bật trong môi trường chẩn đoán phù hợp hoặc trong cửa sổ giới hạn, rồi tắt sau khi xác nhận nguồn class.
+On Java 8, the legacy flag is `-verbose:class`. These logs can be very large; enable them only in an appropriate diagnostic environment or bounded window, then disable them once the class source is confirmed.
 
-### 10.2. Kiểm tra JVM của đúng Tomcat instance
+### 10.2. Verifying the JVM of the exact Tomcat instance
 
-Một máy có thể cài nhiều JDK. `java -version` trong terminal không khẳng định Tomcat service dùng cùng phiên bản. Trên Linux, sau khi tìm đúng PID:
+A host may have multiple JDKs installed. `java -version` in a terminal does not prove the Tomcat service uses the same version. On Linux, after finding the exact PID:
 
 ```bash
 readlink -f /proc/24680/exe
@@ -394,62 +394,62 @@ jcmd 24680 VM.version
 jcmd 24680 VM.command_line
 ```
 
-Thay `24680` bằng PID thật. Một số lệnh `jcmd` cần quyền của user chạy Tomcat. Lệnh `jcmd <PID> help` cho biết các diagnostic command hiện có; không tự giả định mọi JVM đều hỗ trợ cùng một lệnh. Tránh dump toàn bộ system properties hoặc environment lên hệ thống log vì chúng có thể chứa credential.
+Replace `24680` with the actual PID. Some `jcmd` commands require the permissions of the user running Tomcat. `jcmd <PID> help` lists available diagnostic commands; do not assume every JVM supports the exact same command set. Avoid dumping all system properties or environment variables to log systems because they may contain credentials.
 
-## 11. Các tình huống thực tế trong Tomcat
+## 11. Real-world scenarios in Tomcat
 
-| Triệu chứng | Khả năng cao | Cách kiểm chứng đầu tiên |
+| Symptom | High-probability cause | First check |
 |---|---|---|
-| Deploy báo `ClassNotFoundException` cho servlet class | Sai `servlet-class`, thiếu `.class` hoặc JAR trong WAR | Đối chiếu `web.xml`/annotation với `WEB-INF/classes` và JAR |
-| Request đầu tiên báo `NoClassDefFoundError` cho thư viện PDF/JSON | Dependency có lúc compile nhưng bị thiếu lúc runtime | Kiểm tra nested JAR trong WAR, dependency scope |
-| Sau restart báo `Could not initialize class` | Static initializer lỗi từ lần khởi tạo đầu tiên | Tìm `ExceptionInInitializerError` và `Caused by` đầu tiên |
-| JNDI DataSource không tạo được vì JDBC driver | Driver không hiện diện ở loader của pool | Kiểm tra driver tại Tomcat `lib`, JNDI config và log pool |
-| Nâng Tomcat 9 lên 10+ gặp thiếu `javax/servlet/...` | WAR/thư viện chưa migration sang Jakarta | Đối chiếu target Servlet API của ứng dụng với Tomcat |
-| Cùng FQCN nhưng không cast được sau redeploy | Classloader cũ và mới tồn tại đồng thời | Ghi defining loader, kiểm tra thread/static cache giữ classloader cũ |
-| Chỉ lỗi ở một backend trong cụm | WAR/JAR/config/JDK của node đó lệch | So sánh artifact checksum, startup log và Java version giữa các node |
-| Plugin chạy trong terminal nhưng lỗi trong Tomcat | Khác runtime classpath/TCCL/classloader | Kiểm tra plugin loader, class source và cấu trúc WAR |
+| Deploy reports `ClassNotFoundException` for servlet class | Wrong `servlet-class`, missing `.class`, or missing JAR in WAR | Compare `web.xml`/annotations with `WEB-INF/classes` and JARs |
+| First request reports `NoClassDefFoundError` for PDF/JSON library | Dependency present at compile time but missing at runtime | Check nested JARs in WAR and dependency scopes |
+| Subsequent requests report `Could not initialize class` | Static initializer failed during first initialization | Find the first `ExceptionInInitializerError` and `Caused by` |
+| JNDI DataSource cannot be created due to JDBC driver | Driver absent from pool's loader | Check driver in Tomcat `lib`, JNDI config, and pool logs |
+| Upgrading Tomcat 9 to 10+ hits missing `javax/servlet/...` | WAR/libraries not migrated to Jakarta | Check application's target Servlet API against Tomcat |
+| Same FQCN cannot be cast after redeploy | Old and new classloaders coexist | Log defining loaders; check threads/static caches holding old classloader |
+| Fails on only one backend node in a cluster | WAR/JAR/config/JDK drifted on that node | Compare artifact checksums, startup logs, and Java versions across nodes |
+| Plugin runs in terminal yet fails in Tomcat | Different runtime classpath/TCCL/classloader | Check plugin loader, class source, and WAR structure |
 
-### 11.1. Classloader leak sau redeploy
+### 11.1. Classloader leaks after redeploy
 
-Mỗi lần web application được redeploy, Tomcat có thể tạo webapp classloader mới. Nếu thread tự tạo, `ThreadLocal`, scheduler, JDBC driver registration, static cache ở Common loader hoặc callback còn giữ tham chiếu tới class/object của lần triển khai cũ, classloader cũ có thể không được giải phóng. Ngoài tăng Metaspace, điều này còn có thể tạo các lỗi type identity và reference đến code cũ.
+Each time a web application is redeployed, Tomcat can create a new webapp classloader. If self-created threads, `ThreadLocal` values, schedulers, JDBC driver registrations, static caches in the Common loader, or callbacks retain references to classes/objects of the previous deployment, the old classloader may not be freed. Beyond Metaspace growth, this can also cause type identity errors and references to stale code.
 
-Thiết kế cleanup trong `ServletContextListener.contextDestroyed()` hoặc lifecycle của framework: dừng thread/Executor, đóng pool, unregister listener/driver phù hợp và giải phóng resource. Không trộn object từ hai phiên bản webapp khi truyền qua thành phần chung. Nếu thấy thông báo Tomcat cảnh báo web application tạo thread mà chưa dừng, cần xử lý nguyên nhân của leak thay vì chỉ tăng Metaspace.
+Design cleanup inside `ServletContextListener.contextDestroyed()` or the framework's lifecycle: stop threads/Executors, close pools, unregister appropriate listeners/drivers, and release resources. Do not mix objects from two webapp generations when passing through shared components. If Tomcat logs warnings that a web application started a thread and failed to stop it, fix the cause of the leak instead of simply increasing Metaspace.
 
-### 11.2. Vì sao restart đôi khi làm lỗi biến mất tạm thời?
+### 11.2. Why does a restart sometimes make the error vanish temporarily?
 
-Restart tạo tiến trình/JVM mới và đưa classloader trở về trạng thái ban đầu. Nó có thể làm lỗi do class initialization hoặc classloader leak tạm thời biến mất; nhưng nếu artifact và cấu hình vẫn sai, lỗi sẽ tái diễn khi class được nạp hoặc khởi tạo lần tiếp theo. Vì thế restart chỉ là bước khôi phục tạm trong một số sự cố, không thay cho phân tích root cause.
+A restart creates a fresh process/JVM and resets classloaders to their initial state. It can temporarily make errors caused by failed class initialization or classloader leaks disappear; however, if the artifact or configuration remains wrong, the error will recur the next time the class is loaded or initialized. Thus, a restart is only a temporary recovery step in some incidents, not a substitute for root-cause analysis.
 
-## 12. Những cách sửa cần tránh
+## 12. Fixes to avoid
 
-- **Copy mọi JAR vào `$CATALINA_HOME/lib`:** có thể khiến thư viện của một ứng dụng ảnh hưởng toàn bộ WAR khác và làm tăng rủi ro xung đột version.
-- **Thêm `servlet-api.jar` vào WAR chỉ vì thiếu class:** Servlet API do Tomcat cung cấp; phải chọn đúng namespace/phiên bản, đặc biệt khi nâng sang Tomcat 10+.
-- **Bắt `NoClassDefFoundError` rồi tiếp tục phục vụ request:** thiếu class hoặc lỗi initialization thường khiến chức năng không thể hoạt động an toàn; cần fail rõ ràng, chẩn đoán và sửa artifact/config.
-- **Chỉ nhìn tên error, bỏ qua `Caused by`:** dễ nhầm dependency bị thiếu với static initializer thất bại hoặc loader không thấy class.
-- **Đổi `delegate` hoặc TCCL toàn cục để thử vận may:** có thể làm thay đổi cách chọn JAR và gây lỗi ở nhiều ứng dụng khác.
-- **Đổi JDK hoặc chỉ restart mà không đối chiếu artifact:** có thể che giấu lỗi trong lần thử nhưng không chứng minh nguyên nhân đã được xử lý.
+- **Copying every JAR into `$CATALINA_HOME/lib`:** can cause one application's libraries to affect all other WARs and heighten version conflict risks.
+- **Adding `servlet-api.jar` to the WAR just because a class is missing:** Tomcat provides the Servlet API; choose the right namespace/version, especially when upgrading to Tomcat 10+.
+- **Catching `NoClassDefFoundError` and continuing to serve requests:** missing classes or initialization failures normally leave features unable to run safely; fail clearly, diagnose, and fix the artifact/config.
+- **Reading only the error name and skipping `Caused by`:** makes it easy to confuse a missing dependency with a failed static initializer or an invisible loader.
+- **Toggling `delegate` or global TCCL out of guesswork:** can alter JAR selection and break multiple other applications.
+- **Swapping JDKs or just restarting without inspecting artifacts:** may mask the error on a test run without proving the root cause was fixed.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-**Tình huống A.** `Class.forName("com.example.plugins.InventoryPlugin")` ném `ClassNotFoundException`, nhưng plugin JAR có trên server. Hãy xác định API đang dùng loader nào, JAR nằm trong `WEB-INF/lib` của WAR nào và có đang dùng plugin classloader/TCCL khác không.
+**Scenario A.** `Class.forName("com.example.plugins.InventoryPlugin")` throws `ClassNotFoundException`, yet the plugin JAR exists on the server. Determine which loader the API uses, which WAR's `WEB-INF/lib` contains the JAR, and whether a separate plugin classloader/TCCL is involved.
 
-**Tình huống B.** `ReportService` chạy được trong IDE, nhưng WAR trên Tomcat báo `NoClassDefFoundError: com/acme/pdf/PdfRenderer`. Hãy so sánh compile/runtime dependency scope, nội dung WAR đã deploy và các thư viện từ Common loader; kiểm tra JAR chứa class phụ thuộc thực sự.
+**Scenario B.** `ReportService` runs in the IDE, yet the WAR on Tomcat throws `NoClassDefFoundError: com/acme/pdf/PdfRenderer`. Compare compile/runtime dependency scopes, the deployed WAR contents, and libraries from the Common loader; check which JAR contains the actual dependent class.
 
-**Tình huống C.** Lúc khởi động có `ExceptionInInitializerError` do không đọc được file cấu hình; các request sau báo `Could not initialize class com.example.config.Settings`. Hãy tìm và sửa lỗi I/O ban đầu, tránh đặt đọc cấu hình dễ lỗi trong static initializer, sau đó triển khai/restart có kiểm soát.
+**Scenario C.** Startup hits `ExceptionInInitializerError` from failing to read a config file; subsequent requests throw `Could not initialize class com.example.config.Settings`. Locate and fix the initial I/O error, avoid placing fragile config loading in a static initializer, and perform a controlled deploy/restart.
 
-**Tình huống D.** Chỉ Tomcat 10 gặp `NoClassDefFoundError: javax/servlet/Filter`, còn Tomcat 9 chạy được. Hãy xác nhận ứng dụng và mọi thư viện Servlet liên quan đã chuyển sang Jakarta namespace, và bảo đảm dependency Servlet API được đặt đúng phạm vi.
+**Scenario D.** Only Tomcat 10 hits `NoClassDefFoundError: javax/servlet/Filter`, while Tomcat 9 runs fine. Confirm the application and all related Servlet libraries have migrated to the Jakarta namespace, and ensure the Servlet API dependency has the right scope.
 
-## 14. Checklist chẩn đoán trước khi đóng sự cố
+## 14. Diagnostic checklist before closing an incident
 
-- [ ] Đã phân biệt rõ `ClassNotFoundException`, `NoClassDefFoundError` và `ExceptionInInitializerError`.
-- [ ] Đã tìm lỗi đầu tiên và đầy đủ chuỗi `Caused by`.
-- [ ] Đã xác nhận class thực sự thiếu, dependency thiếu hay class initialization thất bại.
-- [ ] Đã xác nhận classloader đang tìm hoặc định nghĩa class, kể cả TCCL khi dùng SPI.
-- [ ] Đã kiểm tra đúng WAR, Context, Tomcat instance và checksum artifact production.
-- [ ] Đã kiểm tra `WEB-INF/classes`, `WEB-INF/lib`, Common `lib` và dependency runtime scope.
-- [ ] Đã loại trừ xung đột version, Java bytecode và sai `javax`/`jakarta` namespace.
-- [ ] Đã kiểm tra classloader leak/thread cleanup nếu lỗi xuất hiện sau redeploy.
-- [ ] Đã build/deploy lại artifact có version, smoke test và theo dõi log sau thay đổi.
+- [ ] Clearly distinguished `ClassNotFoundException`, `NoClassDefFoundError`, and `ExceptionInInitializerError`.
+- [ ] Found the very first failure and full `Caused by` chain.
+- [ ] Confirmed whether the class itself is missing, a dependency is missing, or class initialization failed.
+- [ ] Identified the classloader searching for or defining the class, including TCCL when SPI is used.
+- [ ] Verified the right WAR, Context, Tomcat instance, and production artifact checksum.
+- [ ] Checked `WEB-INF/classes`, `WEB-INF/lib`, Common `lib`, and runtime dependency scopes.
+- [ ] Ruled out version conflicts, Java bytecode mismatches, and wrong `javax`/`jakarta` namespaces.
+- [ ] Checked for classloader leaks/thread cleanup if the error appeared after redeploy.
+- [ ] Rebuilt/redeployed a versioned artifact, smoke-tested, and monitored logs after the change.
 
-## Kết luận
+## Conclusion
 
-`ClassNotFoundException` thường báo một lời gọi nạp class theo tên không tìm được class trong phạm vi loader đang dùng. `NoClassDefFoundError` thường xuất hiện khi JVM cần một định nghĩa class nhưng không thể sử dụng nó tại runtime, hoặc khi class đã khởi tạo thất bại trước đó. Trong Tomcat, cần xét thêm ranh giới giữa Common classloader và từng webapp classloader, dependency được đóng trong WAR, sự tương thích Servlet API và TCCL. Cách chẩn đoán đáng tin cậy là bắt đầu từ **lỗi đầu tiên, tên class, defining/initiating loader, classpath của đúng runtime và nguyên nhân gốc trong stack trace**, rồi sửa ở tầng đã thất bại.
+`ClassNotFoundException` generally signals that a name-based class load call could not find the class within the active loader's scope. `NoClassDefFoundError` generally occurs when the JVM requires a class definition yet cannot use it at runtime, or when the class previously failed initialization. In Tomcat, you must also consider the boundary between the Common classloader and individual webapp classloaders, dependencies packaged inside the WAR, Servlet API compatibility, and the TCCL. The reliable diagnostic approach starts from **the first failure, class name, defining/initiating loader, exact runtime classpath, and root cause in the stack trace**, then fixes the layer that failed.

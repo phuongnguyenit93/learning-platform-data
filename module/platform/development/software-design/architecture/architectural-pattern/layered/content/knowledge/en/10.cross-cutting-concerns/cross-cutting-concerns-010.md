@@ -1,25 +1,25 @@
-# Sử dụng middleware, filter, interceptor và decorator đúng trách nhiệm
+# Using Middleware, Filters, Interceptors, and Decorators According to Their Responsibilities
 
-Một request trong ứng dụng thường cần nhiều xử lý bên cạnh nghiệp vụ chính: xác thực, ghi log, đo thời gian, gắn mã tương quan, kiểm tra quyền truy cập, xử lý lỗi hoặc cache. Nếu chép những xử lý này vào từng controller và service, mã nguồn bị lặp và các endpoint có thể áp dụng quy tắc không nhất quán. Nếu gom tất cả vào một thành phần duy nhất, thành phần đó lại trở nên khó hiểu và khó kiểm thử.
+A request in an application often requires multiple operations alongside core business logic: authentication, logging, timing, attaching correlation IDs, checking access permissions, error handling, or caching. Copying these operations into every controller and service duplicates code and leads to inconsistent rule enforcement across endpoints. Dumping all of them into a single component makes that component hard to understand and hard to test.
 
-Middleware, filter, interceptor và decorator là những cơ chế thường dùng để tổ chức các mối quan tâm xuyên tầng. Chúng có điểm chung là bổ sung xử lý quanh một luồng chính, nhưng khác nhau về vị trí, hợp đồng và phạm vi. Chọn đúng cơ chế giúp giữ kiến trúc phân tầng rõ ràng: giao tiếp HTTP được xử lý gần biên HTTP, hook của MVC chỉ làm việc với vòng đời handler, còn hành vi bổ sung cho một dịch vụ ứng dụng có thể được đóng gói bằng decorator.
+Middleware, filters, interceptors, and decorators are common mechanisms for organizing cross-cutting concerns. They share the idea of wrapping behavior around a main flow, yet they differ in placement, contract, and scope. Picking the right mechanism keeps a layered architecture clean: HTTP concerns stay near the HTTP boundary, MVC hooks work only with the handler lifecycle, and additional behavior around an application service can be encapsulated in a decorator.
 
-Trong module SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED, mục tiêu là học tổ chức phần mềm theo kiến trúc phân tầng. Bài này dùng Java và Spring để minh họa, đồng thời giải thích middleware như một khái niệm pipeline tổng quát. Không phải mọi ứng dụng đều cần cả bốn cơ chế; hãy chọn dựa trên điểm cần can thiệp và trách nhiệm thực tế.
+In the SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED module, the goal is learning how to organize software using layered architecture. This lesson uses Java and Spring for illustration while explaining middleware as a general pipeline concept. Not every application needs all four mechanisms; choose based on the interception point and actual responsibility.
 
-## 1. Mối quan tâm xuyên tầng và pipeline xử lý
+## 1. Cross-Cutting Concerns and Processing Pipelines
 
-Một mối quan tâm xuyên tầng (cross-cutting concern) ảnh hưởng đến nhiều thành phần hoặc nhiều ca sử dụng, dù không phải logic nghiệp vụ cốt lõi. Ví dụ:
+A cross-cutting concern affects multiple components or use cases even though it is not core business logic. Examples:
 
-- Ghi log và tạo mã tương quan để lần theo một request qua nhiều thành phần.
-- Đo thời gian, thu thập metrics và tracing.
-- Xác thực danh tính và kiểm tra quyền truy cập.
-- Áp dụng CORS, giới hạn tốc độ hoặc chuẩn hóa header HTTP.
-- Chuyển exception thành phản hồi theo hợp đồng giao tiếp.
-- Cache kết quả, retry hoặc ghi audit quanh một dịch vụ cụ thể.
+- Logging and generating correlation IDs to trace a request across components.
+- Timing, collecting metrics, and tracing.
+- Authenticating identity and checking access permissions.
+- Enforcing CORS, rate limiting, or normalizing HTTP headers.
+- Translating exceptions into responses per the communication contract.
+- Caching results, retrying, or recording audits around a specific service.
 
-Các mối quan tâm này không có cùng phạm vi. CORS và header HTTP thuộc biên giao tiếp; kiểm tra quyền theo endpoint có thể thuộc security filter chain; cache kết quả truy vấn thuộc hành vi của một dịch vụ; còn quy tắc như “khách hàng không được đặt quá số lượng cho phép” vẫn là logic nghiệp vụ.
+These concerns do not share the same scope. CORS and HTTP headers belong at the communication boundary; endpoint-level permission checks can belong in the security filter chain; caching query results belongs to a service's behavior; meanwhile, a rule like "customers may not order above the allowed quantity" remains business logic.
 
-Pipeline là cách tổ chức nhiều bước xử lý thành một chuỗi. Mỗi bước có thể thực hiện công việc trước khi chuyển quyền điều khiển cho bước tiếp theo, và có thể thực hiện công việc sau khi bước tiếp theo trả về. Một bước cũng có thể từ chối request và kết thúc chuỗi sớm.
+A pipeline organizes multiple processing steps into a chain. Each step can run work before passing control to the next step and run work after the next step returns. A step can also reject the request and short-circuit the chain early.
 
 ~~~mermaid
 flowchart LR
@@ -34,21 +34,21 @@ flowchart LR
     M --> X["Client"]
 ~~~
 
-Sơ đồ khái quát thứ tự đi vào và quay ra. Trong Spring MVC, servlet filter bao quanh DispatcherServlet; HandlerInterceptor được gọi trong vòng đời xử lý handler của MVC; decorator bao quanh một đối tượng cộng tác cụ thể và không nhất thiết xuất hiện như một bước HTTP. Sơ đồ không có nghĩa mọi concern đều nên được triển khai ở tất cả các điểm.
+This diagram outlines the inbound and outbound ordering. In Spring MVC, servlet filters wrap `DispatcherServlet`; `HandlerInterceptor` is invoked within the MVC handler lifecycle; decorators wrap a specific collaborating object and do not necessarily appear as an HTTP step. The diagram does not imply every concern should be implemented at all points.
 
-## 2. Middleware — khái niệm pipeline ở biên xử lý
+## 2. Middleware — Pipeline Concept at the Processing Boundary
 
-Middleware là một thành phần nằm trong pipeline, nhận ngữ cảnh request hoặc message, thực hiện xử lý trước/sau và chuyển quyền cho thành phần tiếp theo. Middleware có thể:
+Middleware is a component sitting in a pipeline that receives a request or message context, executes pre/post processing, and delegates to the next component. Middleware can:
 
-- Bổ sung dữ liệu vào ngữ cảnh, ví dụ correlation ID.
-- Kiểm tra điều kiện và từ chối xử lý.
-- Đo thời gian trước và sau bước tiếp theo.
-- Bắt lỗi ở một ranh giới chung rồi chuẩn hóa kết quả.
-- Chuyển request đến bước kế tiếp trong pipeline.
+- Enrich context, such as adding a correlation ID.
+- Evaluate conditions and reject processing.
+- Measure elapsed time before and after the next step.
+- Catch errors at a shared boundary and normalize outcomes.
+- Forward the request to the next step in the pipeline.
 
-Middleware là khái niệm kiến trúc, không phải tên của một API Java duy nhất. Trong ứng dụng web Java Servlet, Filter thường đóng vai trò middleware cho HTTP request. Một số framework khác có middleware pipeline riêng; trong ứng dụng message-driven, consumer middleware có thể bao quanh bước nhận và xử lý message.
+Middleware is an architectural concept rather than the name of a single Java API. In Java Servlet web applications, `Filter` commonly acts as middleware for HTTP requests. Other frameworks have their own middleware pipelines; in message-driven applications, consumer middleware can wrap message receipt and handling.
 
-Ví dụ pipeline khái quát:
+Conceptual pipeline example:
 
 ~~~java
 public interface Middleware {
@@ -61,7 +61,7 @@ public interface Next {
 }
 ~~~
 
-Một middleware đo thời gian có thể gọi bước kế tiếp rồi ghi nhận thời lượng:
+A timing middleware can call the next step and record duration:
 
 ~~~java
 public class TimingMiddleware implements Middleware {
@@ -86,15 +86,15 @@ public class TimingMiddleware implements Middleware {
 }
 ~~~
 
-Đây là mô hình minh họa, không phải API middleware chuẩn của Spring. Ý chính là middleware bao quanh một bước tiếp theo và có thể thực hiện công việc trong cả hai chiều của pipeline.
+This is an illustrative model, not Spring's standard middleware API. The key idea is that middleware wraps a next step and can perform work in both directions of the pipeline.
 
-Thứ tự middleware có ý nghĩa. Ví dụ, request ID nên được thiết lập trước khi các bước logging cần ghi nó; một middleware xử lý lỗi ở ngoài có thể bắt lỗi phát sinh từ các bước ở trong. Nếu thay đổi thứ tự, dữ liệu log hoặc phạm vi xử lý lỗi có thể thay đổi. Hãy khai báo thứ tự rõ ràng và kiểm thử các trường hợp từ chối sớm, exception và request bình thường.
+Middleware ordering matters. For instance, a request ID must be established before logging steps need to record it; an outer error-handling middleware can catch errors thrown by inner steps. Changing order can alter log data or error-handling scope. Declare ordering explicitly and test early rejection, exceptions, and normal requests.
 
-## 3. Filter — can thiệp ở biên Servlet/HTTP
+## 3. Filter — Intervening at the Servlet/HTTP Boundary
 
-Trong Java Servlet, Filter nhận HttpServletRequest và HttpServletResponse trước hoặc sau servlet đích. Một filter có thể sửa header, kiểm tra request, ghi log, gắn thông tin vào request context hoặc chặn request trước khi nó tới DispatcherServlet.
+In Java Servlets, a `Filter` receives `HttpServletRequest` and `HttpServletResponse` before and after the target servlet. A filter can modify headers, inspect requests, log, attach information to request context, or block requests before they reach `DispatcherServlet`.
 
-Các ứng dụng Spring Boot có thể dùng OncePerRequestFilter để tạo một filter thường chỉ chạy một lần cho một lần dispatch phù hợp. Ví dụ sau tạo mã tương quan cho request, đưa mã đó vào MDC để log có thể đính kèm và trả mã trong response:
+Spring Boot applications can use `OncePerRequestFilter` to create a filter that normally runs once per appropriate dispatch. The following example creates a request correlation ID, puts it into MDC for logging, and returns it in the response:
 
 ~~~java
 @Component
@@ -120,35 +120,35 @@ public class RequestIdFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Khối finally rất quan trọng. Servlet container thường tái sử dụng thread; nếu không xóa giá trị MDC, request sau có thể ghi log bằng request ID của request trước. Trong hệ thống cần chấp nhận request ID do gateway truyền vào, hãy kiểm tra định dạng và độ dài trước khi dùng; không nên tin mù quáng một header tùy ý từ client.
+The `finally` block is critical. Servlet containers typically reuse threads; failing to clear MDC values can cause a subsequent request to log with the previous request's request ID. In systems accepting gateway-supplied request IDs, validate format and length before use; never blindly trust arbitrary client headers.
 
-Filter có thể kết thúc chuỗi mà không gọi filterChain.doFilter, chẳng hạn khi request không đáp ứng điều kiện ở biên HTTP. Nó cũng có thể bọc request/response để đọc hoặc biến đổi nội dung, nhưng việc đọc body cần chú ý stream chỉ đọc một lần và kích thước payload.
+A filter can terminate the chain without calling `filterChain.doFilter`, such as when a request fails an HTTP-boundary condition. It can also wrap request/response streams to read or transform bodies, though reading bodies requires careful handling of single-read streams and payload size limits.
 
-### 3.1. Filter phù hợp với việc gì?
+### 3.1. What is a Filter well-suited for?
 
-Filter phù hợp khi xử lý không cần biết controller hoặc handler MVC cụ thể:
+Filters fit processing that does not need to know the specific MVC controller or handler:
 
-- Gắn request ID, logging ở biên, metrics tổng quát.
-- Chuẩn hóa header hoặc xử lý CORS.
-- Áp dụng các quy tắc HTTP trước khi vào MVC.
-- Bọc request/response hoặc chặn request theo điều kiện chung.
-- Security filter chain để xác thực và phân quyền ở biên bảo mật.
+- Attaching request IDs, boundary logging, general metrics.
+- Normalizing headers or handling CORS.
+- Enforcing HTTP-level rules prior to entering MVC.
+- Wrapping request/response or blocking requests under general conditions.
+- Security filter chains for authentication and authorization at the security boundary.
 
-Với Spring Security, nên cấu hình các bộ lọc bảo mật chuyên dụng trong SecurityFilterChain. Không nên tự viết một filter đơn giản để thay thế toàn bộ cơ chế xác thực, quản lý session, CSRF, exception translation và authorization của framework.
+With Spring Security, configure dedicated security filters inside `SecurityFilterChain`. Do not write a custom simple filter to replace the framework's entire authentication, session management, CSRF, exception translation, and authorization machinery.
 
-Filter không nên tự thực hiện quy tắc nghiệp vụ như kiểm tra tồn kho, tính giá hoặc quyết định một đơn hàng có được chấp nhận hay không. Filter cũng không nên truy cập repository để thay controller gọi use case; làm như vậy sẽ đưa nghiệp vụ vào biên HTTP và làm luồng xử lý khó lần theo.
+Filters should not execute business rules such as checking inventory, calculating prices, or deciding whether an order is accepted. Filters should also not access repositories to invoke use cases on behalf of controllers; doing so pushes business logic into the HTTP boundary and obscures control flow.
 
-## 4. Interceptor — hook trong vòng đời handler MVC
+## 4. Interceptor — Hook in the MVC Handler Lifecycle
 
-Spring MVC cung cấp HandlerInterceptor để can thiệp quanh việc thực thi handler sau khi DispatcherServlet đã tìm được handler phù hợp. Interceptor biết thông tin handler và có thể truy cập request/response, nên phù hợp với xử lý gắn với vòng đời MVC.
+Spring MVC provides `HandlerInterceptor` to intervene around handler execution after `DispatcherServlet` has resolved a matching handler. An interceptor knows handler metadata and has access to request/response, making it suited for MVC lifecycle processing.
 
-Ba hook chính:
+Three primary hooks:
 
-- preHandle chạy trước handler. Trả về false sẽ ngăn handler được gọi; interceptor cần tự hoàn tất phản hồi nếu chặn request.
-- postHandle chạy sau handler thành công nhưng trước bước render view. Với REST response được ghi qua HttpMessageConverter, thời điểm này không nên được hiểu là một hook tổng quát để sửa response body đã serialize.
-- afterCompletion chạy sau khi request hoàn tất xử lý, kể cả khi có exception được chuyển qua lifecycle MVC; có thể dùng để dọn context hoặc ghi nhận kết quả cuối.
+- `preHandle` runs before the handler. Returning `false` stops the handler from being invoked; the interceptor must complete the response itself if blocking.
+- `postHandle` runs after the handler succeeds but before view rendering. For REST responses written via `HttpMessageConverter`, this point should not be treated as a general hook to modify an already serialized response body.
+- `afterCompletion` runs after request processing finishes, including when an exception goes through the MVC lifecycle; useful for context cleanup or recording final results.
 
-Ví dụ interceptor ghi nhận thời điểm bắt đầu và thời lượng xử lý handler:
+Example interceptor recording handler start time and elapsed duration:
 
 ~~~java
 @Component
@@ -173,13 +173,13 @@ public class HandlerTimingInterceptor implements HandlerInterceptor {
         Object value = request.getAttribute(START_ATTR);
         if (value instanceof Long started) {
             long elapsed = System.nanoTime() - started;
-            // Gửi elapsed, status và loại handler đến metrics.
+            // Send elapsed, status, and handler kind to metrics.
         }
     }
 }
 ~~~
 
-Đăng ký interceptor với MVC:
+Register the interceptor with MVC:
 
 ~~~java
 @Configuration
@@ -199,24 +199,24 @@ public class WebMvcConfiguration implements WebMvcConfigurer {
 }
 ~~~
 
-### 4.1. Interceptor phù hợp với việc gì?
+### 4.1. What is an Interceptor well-suited for?
 
-Interceptor hữu ích khi concern phụ thuộc vào handler MVC:
+Interceptors are useful when a concern depends on the MVC handler:
 
-- Ghi nhận loại handler hoặc endpoint đang được gọi.
-- Gắn metadata phục vụ audit hoặc metrics theo handler.
-- Kiểm tra một điều kiện giao tiếp gắn với nhóm endpoint.
-- Đo thời gian riêng cho phần xử lý handler.
+- Recording the handler type or endpoint being invoked.
+- Attaching metadata for per-handler auditing or metrics.
+- Checking a communication condition tied to a group of endpoints.
+- Measuring timing specifically for handler execution.
 
-Interceptor không thay thế filter cho mọi concern. Ví dụ, filter có thể chạy trước DispatcherServlet và áp dụng cho cả tài nguyên không phải controller MVC; interceptor chỉ tham gia khi MVC đã chọn handler. Nếu cần xác thực và phân quyền, Spring Security filter chain thường là nơi thích hợp hơn. Interceptor cũng không phải nơi tốt để triển khai giao dịch nghiệp vụ hoặc kiểm tra quyền sở hữu tài nguyên phức tạp; hãy để application service hoặc security authorization phù hợp đảm nhiệm.
+Interceptors do not replace filters for all concerns. For instance, filters can run before `DispatcherServlet` and cover non-MVC-controller resources; interceptors only participate once MVC has selected a handler. For authentication and authorization, Spring Security's filter chain is usually a better fit. Interceptors are also not the right place for business transactions or complex resource-ownership checks; leave those to application services or proper security authorization.
 
-Với xử lý bất đồng bộ, async dispatch và nhiều lần dispatch, vòng đời hook có thể khác so với request đồng bộ đơn giản. Nếu metrics phải đo toàn bộ thời gian bao gồm async completion, cần hiểu rõ async lifecycle của Servlet và cấu hình interceptor/filter tương ứng, không giả định afterCompletion luôn là thời điểm hoàn tất mọi công việc nền.
+With asynchronous processing, async dispatches, and multiple dispatches, hook lifecycles differ from simple synchronous requests. If metrics must cover full duration including async completion, understand the Servlet async lifecycle and configure interceptors/filters accordingly rather than assuming `afterCompletion` always marks final completion of background work.
 
-## 5. Decorator — bổ sung hành vi quanh một abstraction
+## 5. Decorator — Adding Behavior Around an Abstraction
 
-Decorator là mẫu thiết kế cấu trúc: một đối tượng triển khai cùng interface với đối tượng được bọc, giữ tham chiếu đến đối tượng đó và bổ sung hành vi trước/sau khi ủy quyền lời gọi. Khác với filter/interceptor gắn vào lifecycle HTTP/MVC, decorator bao quanh một dependency cụ thể. Nó có thể được dùng trong ứng dụng web, tác vụ nền hoặc unit test mà không cần có request HTTP.
+Decorator is a structural design pattern: an object implements the same interface as the wrapped object, holds a reference to it, and adds behavior before/after delegating calls. Unlike filters/interceptors tied to the HTTP/MVC lifecycle, a decorator wraps a specific dependency. It can be used in web apps, background jobs, or unit tests without an HTTP request.
 
-Giả sử ứng dụng có cổng truy vấn thông tin sản phẩm:
+Suppose the application has a port for querying product details:
 
 ~~~java
 public interface ProductCatalog {
@@ -237,7 +237,7 @@ public class JpaProductCatalog implements ProductCatalog {
 }
 ~~~
 
-Có thể thêm decorator ghi thời gian mà không sửa lớp JPA:
+You can add a timing decorator without modifying the JPA class:
 
 ~~~java
 public class TimingProductCatalog implements ProductCatalog {
@@ -264,7 +264,7 @@ public class TimingProductCatalog implements ProductCatalog {
 }
 ~~~
 
-Decorator thực hiện cùng interface ProductCatalog nên client không cần biết nó đang gọi trực tiếp JpaProductCatalog hay TimingProductCatalog. Có thể xếp nhiều decorator:
+The decorator implements the same `ProductCatalog` interface, so clients do not need to know whether they are calling `JpaProductCatalog` or `TimingProductCatalog`. Multiple decorators can be stacked:
 
 ~~~java
 ProductCatalog catalog =
@@ -277,13 +277,13 @@ ProductCatalog catalog =
     );
 ~~~
 
-Trong cấu trúc này, cache kiểm tra trước khi gọi adapter; timing đo toàn bộ thời gian mà decorator bên trong sử dụng. Nếu đổi thứ tự, phạm vi thời gian được đo và phần công việc được cache cũng thay đổi. Vì vậy, thứ tự decorator là một quyết định có ý nghĩa.
+In this composition, caching checks before calling the adapter; timing measures the total duration used by inner decorators. Reversing the order changes both the measured duration scope and what work gets cached. Thus, decorator ordering is a meaningful design decision.
 
-Decorator phù hợp với cache, metrics, audit, retry có chính sách rõ ràng hoặc ghi log quanh một dịch vụ. Nó cũng có thể dùng để thay thế dependency bằng fake trong kiểm thử. Decorator không nên biến thành nơi chứa logic nghiệp vụ mới hoặc thay đổi ngầm ý nghĩa của hợp đồng.
+Decorators suit caching, metrics, auditing, policy-governed retries, or logging around a service. They can also wrap dependencies with fakes in tests. Decorators must not turn into a place for new business logic or silently alter contract semantics.
 
-### 5.1. Lắp ráp decorator
+### 5.1. Assembling decorators
 
-Trong Spring, có thể lắp ráp decorator tường minh ở cấu hình:
+In Spring, decorators can be wired explicitly in configuration:
 
 ~~~java
 @Configuration
@@ -298,79 +298,79 @@ public class CatalogConfiguration {
 }
 ~~~
 
-Đây là ví dụ giản lược về composition. Cần bảo đảm chỉ có một bean ProductCatalog phù hợp để inject hoặc dùng qualifier/primary rõ ràng. Nếu vừa component-scan adapter như ProductCatalog vừa khai báo decorator bean cùng kiểu mà không cấu hình lựa chọn, Spring có thể báo nhiều bean ứng viên. Một cách khác là khai báo implementation bên trong cấu hình và chỉ expose decorator ra ngoài.
+This is a simplified composition example. Ensure only one eligible `ProductCatalog` bean exists for injection, or use explicit qualifiers/`@Primary`. If you both component-scan the adapter as `ProductCatalog` and declare a decorator bean of the same type without a selection rule, Spring may report multiple candidate beans. Another approach is instantiating the inner implementation inside the configuration and exposing only the decorator as a bean.
 
-## 6. So sánh bốn cơ chế
+## 6. Comparing the Four Mechanisms
 
-| Cơ chế | Điểm can thiệp | Ngữ cảnh biết được | Ví dụ phù hợp |
+| Mechanism | Interception Point | Available Context | Suitable Examples |
 |---|---|---|---|
-| Middleware | Một bước trong pipeline tổng quát | Request/message và bước tiếp theo | Đo thời gian, xử lý lỗi chung, thêm metadata |
-| Servlet Filter | Biên Servlet trước/sau servlet | HttpServletRequest/Response, FilterChain | Request ID, header, CORS, security chain |
-| Spring MVC HandlerInterceptor | Vòng đời handler sau khi MVC định tuyến | Handler, request/response, hook MVC | Metrics theo endpoint, metadata theo handler |
-| Decorator | Quanh một dependency theo interface | Hợp đồng của dịch vụ được bọc | Cache, metrics, audit hoặc retry quanh repository/service |
+| Middleware | A step in a general pipeline | Request/message and next step | Timing, generic error handling, adding metadata |
+| Servlet Filter | Servlet boundary before/after servlet | HttpServletRequest/Response, FilterChain | Request ID, headers, CORS, security chain |
+| Spring MVC HandlerInterceptor | Handler lifecycle after MVC routing | Handler, request/response, MVC hooks | Per-endpoint metrics, per-handler metadata |
+| Decorator | Around an interface-based dependency | Contract of the wrapped service | Caching, metrics, auditing, or retries around repository/service |
 
-Middleware là khái niệm rộng; Filter là một cơ chế cụ thể trong Servlet có thể đảm nhận vai trò middleware HTTP. HandlerInterceptor là hook riêng của Spring MVC. Decorator là mẫu thiết kế áp dụng cho một đối tượng cộng tác. Chúng có thể cùng xuất hiện trong một ứng dụng nhưng không thay thế nhau một cách máy móc.
+Middleware is a broad concept; Filter is a concrete Servlet mechanism that can serve as HTTP middleware. HandlerInterceptor is a Spring MVC hook. Decorator is a design pattern applied to a collaborating object. All of them can coexist in one application, yet they are not mechanically interchangeable.
 
-## 7. Chọn đúng vị trí theo trách nhiệm
+## 7. Choosing the Right Place by Responsibility
 
-Khi cần thêm một concern, hãy bắt đầu bằng câu hỏi nó cần biết điều gì:
+When adding a concern, start by asking what it needs to know:
 
-- Nếu chỉ cần biết request HTTP và cần chạy trước khi MVC chọn handler, cân nhắc Filter.
-- Nếu cần biết handler MVC nào đang được gọi và can thiệp quanh lifecycle của handler, cân nhắc HandlerInterceptor.
-- Nếu cần bọc một dịch vụ theo hợp đồng Java để bổ sung cache, metrics hoặc audit ở mọi nơi sử dụng dịch vụ đó, cân nhắc Decorator.
-- Nếu concern thuộc pipeline tổng quát của một framework hoặc message processing, dùng middleware mechanism mà framework cung cấp.
-- Nếu đó là quy tắc nghiệp vụ, đặt ở tầng miền hoặc application service theo quyền sở hữu; đừng chuyển nó thành filter chỉ vì muốn áp dụng ở nhiều endpoint.
+- If it only needs the HTTP request and must run before MVC selects a handler, consider a Filter.
+- If it needs to know which MVC handler is invoked and hook into the handler lifecycle, consider a HandlerInterceptor.
+- If it needs to wrap a service by its Java contract to add caching, metrics, or auditing everywhere that service is used, consider a Decorator.
+- If the concern belongs to a framework's general pipeline or message processing, use the middleware mechanism provided by that framework.
+- If it is a business rule, place it in the domain layer or application service according to ownership; never turn it into a filter merely because you want it applied across multiple endpoints.
 
-Ví dụ, request ID thường phù hợp với filter vì cần có trước khi controller chạy và cần hiện diện trong log của toàn bộ request. Metrics theo loại controller có thể phù hợp với interceptor. Cache truy vấn danh mục có thể phù hợp với decorator của ProductCatalog vì dịch vụ đó có thể được gọi từ HTTP controller, job nền hoặc message consumer.
+For example, request IDs usually belong in a filter because they are needed before controllers run and across all request logs. Per-controller-type metrics fit an interceptor. Caching catalog lookups fits a `ProductCatalog` decorator because that service may be called from HTTP controllers, background jobs, or message consumers.
 
-## 8. Thứ tự, phạm vi và vòng đời
+## 8. Ordering, Scope, and Lifecycle
 
-Các cơ chế bao quanh luồng đều nhạy với thứ tự và phạm vi:
+Flow-wrapping mechanisms are sensitive to ordering and scope:
 
-- Filter có thứ tự trong servlet filter chain. Filter ngoài có thể bao quanh toàn bộ thời gian thực thi của các filter trong và DispatcherServlet.
-- Interceptor được đăng ký theo MVC configuration và có thể áp dụng theo path pattern hoặc ngoại lệ. Nhiều interceptor sẽ có thứ tự preHandle và các hook quay ra tương ứng.
-- Decorator được xếp theo thứ tự composition. Lớp ngoài cùng nhận lời gọi trước và có thể xử lý kết quả hoặc exception từ lớp bên trong.
-- Middleware pipeline có thứ tự do framework hoặc cấu hình ứng dụng quyết định.
+- Filters have an ordering in the servlet filter chain. Outer filters wrap the full execution duration of inner filters and `DispatcherServlet`.
+- Interceptors are registered in MVC configuration and can apply by path patterns or exclusions. Multiple interceptors follow corresponding `preHandle` and exit-hook ordering.
+- Decorators follow composition order. The outermost layer receives calls first and can handle results or exceptions from inner layers.
+- Middleware pipeline order is governed by framework or application configuration.
 
-Hãy kiểm tra cả đường thành công lẫn đường lỗi. Nếu bước tiếp theo ném exception, khối finally vẫn có thể dọn context và ghi metrics. Nếu một bước từ chối request, các bước phía sau không được gọi. Với context gắn vào thread như MDC, luôn dọn ở finally; với tác vụ bất đồng bộ, cần truyền context rõ ràng thay vì giả định thread-local tự đi theo.
+Test both success paths and failure paths. When a downstream step throws an exception, `finally` blocks can still clean up context and record metrics. When a step rejects a request, downstream steps are skipped. For thread-bound contexts such as MDC, always clean up in `finally`; for asynchronous tasks, propagate context explicitly rather than assuming thread-locals follow automatically.
 
-Đừng để một concern bị thực hiện nhiều lần ngoài ý muốn. Ví dụ, nếu cả filter và interceptor đều ghi một bản log access hoàn chỉnh, mỗi request có thể tạo hai bản ghi trùng lặp. Nếu cả decorator lẫn service đều retry, số lần gọi có thể nhân lên. Hãy xác định một nơi sở hữu hành vi và quy định rõ các concern nào chỉ quan sát, concern nào có quyền chặn hoặc thử lại.
+Avoid executing a concern multiple times unintentionally. For example, if both a filter and an interceptor write a full access log entry, each request produces two duplicate records. If both a decorator and a service retry, call counts multiply. Designate one owner per behavior and clarify which concerns only observe versus which may block or retry.
 
-## 9. Các lỗi thường gặp
+## 9. Common Mistakes
 
-- **Đưa nghiệp vụ vào Filter:** filter truy vấn database để kiểm tra tồn kho hoặc tính phí. Điều này làm HTTP layer nắm giữ chính sách nghiệp vụ và khó tái sử dụng từ nguồn gọi khác.
-- **Dùng Interceptor thay Spring Security:** tự kiểm tra token hoặc quyền trong interceptor có thể bỏ sót tài nguyên, async dispatch hoặc các đường truy cập không qua MVC. Dùng security filter chain và authorization mechanism thích hợp.
-- **Dùng Interceptor để sửa mọi response body:** postHandle không phải hook chung để chỉnh body REST đã được serialize. Dùng HttpMessageConverter, ResponseBodyAdvice hoặc một abstraction đúng với mục tiêu nếu thực sự cần biến đổi body.
-- **Để Filter đọc body mà không xử lý stream:** controller có thể không đọc được body nữa. Nếu cần đọc lại, phải dùng cơ chế wrapper/caching phù hợp và giới hạn kích thước.
-- **Decorator thay đổi hợp đồng:** cache trả dữ liệu cũ quá thời hạn hoặc retry một thao tác không idempotent có thể làm sai kết quả. Hành vi bổ sung phải tôn trọng semantics của interface.
-- **Lắp ráp bean không rõ ràng:** có nhiều implementation hoặc decorator cùng kiểu nhưng không có quy tắc chọn, dẫn đến lỗi khởi động hoặc inject sai bean.
-- **Không dọn context:** MDC hoặc ThreadLocal bị giữ lại sau request và rò sang request khác trên cùng thread.
-- **Tạo một interceptor khổng lồ:** gom logging, auth, transaction, cache, audit và business validation vào một lớp khiến thay đổi một concern ảnh hưởng tất cả phần còn lại.
+- **Putting business logic into Filters:** A filter queries the database to check stock or calculate fees. This gives the HTTP layer business policy and makes reuse from other callers difficult.
+- **Using Interceptors instead of Spring Security:** Rolling your own token or permission checks in an interceptor can miss resources, async dispatches, or non-MVC entry points. Use security filter chains and proper authorization mechanisms.
+- **Using Interceptors to edit all response bodies:** `postHandle` is not a general hook for modifying already-serialized REST bodies. Use `HttpMessageConverter`, `ResponseBodyAdvice`, or a purposeful abstraction if body transformation is genuinely needed.
+- **Letting a Filter read the request body without stream handling:** The controller may fail to read the body afterward. If re-reading is required, use proper wrapper/caching mechanisms with size limits.
+- **Decorators altering contracts:** Caches returning overly stale data or retrying non-idempotent operations can corrupt outcomes. Added behavior must respect interface semantics.
+- **Ambiguous bean wiring:** Multiple implementations or decorators of the same type without selection rules cause startup failures or wrong bean injection.
+- **Failing to clean up context:** MDC or `ThreadLocal` lingers after a request and leaks into another request on the same thread.
+- **Building a monolithic interceptor:** Packing logging, auth, transactions, caching, auditing, and business validation into one class causes changes in one concern to impact everything else.
 
-## 10. Kiểm thử các mối quan tâm xuyên tầng
+## 10. Testing Cross-Cutting Concerns
 
-Kiểm thử nên xác nhận đúng điểm can thiệp và đúng phạm vi:
+Tests should verify the right interception point and scope:
 
-| Thành phần | Cách kiểm thử | Điều cần xác nhận |
+| Component | How to Test | What to Verify |
 |---|---|---|
-| Filter | Mock request/response và FilterChain hoặc dùng integration test Servlet | Header được thiết lập, chain được gọi đúng, context được dọn kể cả khi có exception |
-| HandlerInterceptor | Gọi MVC test với handler phù hợp | preHandle, afterCompletion và path exclusion hoạt động đúng |
-| Decorator | Unit test với delegate giả lập | Delegate được gọi đúng, kết quả/exception được giữ, metrics/cache/audit theo hợp đồng |
-| Middleware pipeline | Test chuỗi nhiều middleware | Thứ tự chạy, short-circuit, xử lý lỗi và finally đúng |
-| Tích hợp toàn ứng dụng | Gửi request qua Spring test context | Filter, interceptor, controller và service được lắp ráp đúng, không lặp xử lý ngoài ý muốn |
+| Filter | Mock request/response and FilterChain or use Servlet integration test | Headers set, chain invoked properly, context cleaned even on exception |
+| HandlerInterceptor | Run MVC test with matching handlers | `preHandle`, `afterCompletion`, and path exclusions behave properly |
+| Decorator | Unit test with fake/mock delegate | Delegate invoked properly, results/exceptions preserved, metrics/cache/audit honor contract |
+| Middleware pipeline | Test chain of multiple middlewares | Execution order, short-circuiting, error handling, and `finally` work properly |
+| Full application integration | Send request through Spring test context | Filters, interceptors, controllers, and services wire properly without unintended duplicate processing |
 
-Không nên chỉ kiểm thử rằng một method đã được gọi. Hãy kiểm tra các trường hợp quan trọng: request bị chặn, delegate ném exception, response đã commit, async dispatch, cache hit/miss hoặc nhiều request chạy trên cùng thread pool. Với concern bảo mật, cần kiểm thử cả trường hợp được phép và bị từ chối, bao gồm các đường dẫn và phương thức HTTP liên quan.
+Do not merely assert that a method was called. Test important edge cases: blocked requests, delegates throwing exceptions, committed responses, async dispatches, cache hits/misses, or multiple requests on the same thread pool. For security concerns, test both allowed and denied cases across relevant paths and HTTP methods.
 
-## 11. Checklist trước khi thêm một cơ chế
+## 11. Checklist Before Adding a Mechanism
 
-Trước khi viết filter, interceptor, middleware hoặc decorator, hãy trả lời:
+Before writing a filter, interceptor, middleware, or decorator, answer:
 
-1. Concern này thuộc biên HTTP, vòng đời MVC, pipeline tổng quát hay một dịch vụ cụ thể?
-2. Nó cần biết request, handler hay chỉ một interface Java?
-3. Nó có quyền chặn luồng, sửa dữ liệu, thử lại hay chỉ quan sát?
-4. Thứ tự chạy với các bước khác có ảnh hưởng đến kết quả không?
-5. Context và tài nguyên được dọn thế nào khi có exception hoặc async dispatch?
-6. Có nguy cơ xử lý trùng, retry lặp hoặc làm thay đổi semantics của hợp đồng không?
-7. Có test cho đường thành công, đường lỗi và trường hợp bị short-circuit không?
+1. Does this concern belong to the HTTP boundary, MVC lifecycle, general pipeline, or a specific service?
+2. Does it need to know the request, handler, or only a Java interface?
+3. May it block flow, modify data, retry, or only observe?
+4. Does execution order relative to other steps affect the outcome?
+5. How are context and resources cleaned up upon exceptions or async dispatches?
+6. Is there any risk of duplicate handling, amplified retries, or altering contract semantics?
+7. Are there tests for success paths, failure paths, and short-circuit cases?
 
-Middleware, filter, interceptor và decorator đều giúp tách mối quan tâm xuyên tầng khỏi logic chính, nhưng mỗi cơ chế có một điểm can thiệp riêng. Đặt xử lý đúng điểm giúp code dễ hiểu, dễ kiểm thử và giữ cho các tầng trong kiến trúc phân tầng tập trung vào trách nhiệm mà chúng sở hữu.
+Middleware, filters, interceptors, and decorators all help separate cross-cutting concerns from core logic, yet each has its own interception point. Placing handling at the right point keeps code understandable, testable, and lets layers in a layered architecture focus on the responsibilities they own.

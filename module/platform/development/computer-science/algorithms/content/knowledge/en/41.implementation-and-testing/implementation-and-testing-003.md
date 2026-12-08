@@ -1,88 +1,88 @@
-# Tràn số nguyên, giá trị vô cực và tính toán modulo
+# Integer Overflow, Infinity Sentinels, and Modular Arithmetic
 
-**Tràn số nguyên** (*integer overflow*), **giá trị vô cực giả lập** (*infinity sentinel*) và **tính toán modulo** là ba nguồn lỗi lặng lẽ thường làm sai thuật toán dù ý tưởng và độ phức tạp đã đúng. Một phép cộng trong Dijkstra có thể biến khoảng cách không thể tới thành số âm; một tích hai số `int` có thể tràn trước khi được gán vào `long`; hoặc công thức `(a*b)%m` có thể tràn `long` trước khi phép `%` xảy ra. Các lỗi này thường khó phát hiện nếu bộ kiểm thử chỉ dùng số nhỏ và đồ thị liên thông.
+**Integer overflow**, **infinity sentinels**, and **modular arithmetic** are three silent sources of bugs that frequently break algorithms even when the idea and time complexity are right. One addition in Dijkstra can turn an unreachable distance into a negative number; a product of two `int`s can overflow before being assigned to a `long`; or `(a*b)%m` can overflow `long` before `%` executes. Such bugs are hard to catch if tests only use small numbers and connected graphs.
 
-Bài thuộc chủ đề **Cài đặt và kiểm thử**, hướng dẫn thiết kế **hợp đồng miền giá trị** và kiểm tra bằng Java 17 trở lên. Ta sẽ xem rõ sự khác nhau giữa số nguyên toán học và số nguyên máy, giới hạn `int`/`long`, `Math.addExact`/`multiplyExact`/`toIntExact`, dùng `BigInteger` khi cần kết quả chính xác lớn, lựa chọn `INF` trong đồ thị/DP, phép chia dư với số âm, chuẩn hóa modulo, cộng/nhân/lũy thừa modulo không tràn và điều kiện tồn tại nghịch đảo modulo.
+This lesson belongs to **Implementation and Testing**, guiding you to design **value-domain contracts** and verify them in Java 17 or higher. We examine the difference between mathematical integers and machine integers, `int`/`long` limits, `Math.addExact`/`multiplyExact`/`toIntExact`, when to use `BigInteger` for large exact results, choosing `INF` in graphs/DP, remainder vs. negative numbers, modulo normalization, overflow-free modular addition/multiplication/exponentiation, and existence conditions for modular inverses.
 
-Chương trình Java 17+ độc lập **`IntegerInfinityModuloDemo.java`** ở cuối bài kiểm chứng thực tế những rủi ro đó, bao gồm một Dijkstra dùng `INF` có kiểm tra và nhiều phép toán modulo lớn gần `Long.MAX_VALUE`. Các phép kiểm thử ngẫu nhiên đối chiếu với **`BigInteger`** và **Bellman–Ford số nguyên chính xác** để tránh dùng lại cùng thuật toán làm oracle.
+The standalone Java 17+ program **`IntegerInfinityModuloDemo.java`** at the end tests those hazards in practice, including a checked-`INF` Dijkstra and large modular operations near `Long.MAX_VALUE`. Randomized tests compare against **`BigInteger`** and **exact-integer Bellman–Ford** to avoid reusing the same algorithm as its own oracle.
 
-## 1. Số nguyên toán học khác kiểu dữ liệu có độ rộng cố định
+## 1. Mathematical Integers vs. Fixed-Width Types
 
-Trong toán học, nếu hai số nguyên a và b xác định, phép `a+b` và `a*b` cho một số nguyên có thể dài tùy ý. Trong Java, kiểu nguyên thủy thông dụng chỉ có số bit hữu hạn:
+In mathematics, for any two integers a and b, `a+b` and `a*b` yield an integer of arbitrary length. In Java, common primitive types have a finite bit width:
 
-| Kiểu | Số bit | Miền giá trị |
+| Type | Bits | Value Range |
 | --- | ---: | --- |
-| `byte` | 8 | −128 đến 127 |
-| `short` | 16 | −32.768 đến 32.767 |
-| `char` | 16 | 0 đến 65.535 (một code unit UTF-16, không phải luôn một ký tự Unicode hoàn chỉnh) |
-| `int` | 32 | −2.147.483.648 đến 2.147.483.647 |
-| `long` | 64 | −9.223.372.036.854.775.808 đến 9.223.372.036.854.775.807 |
+| `byte` | 8 | −128 to 127 |
+| `short` | 16 | −32,768 to 32,767 |
+| `char` | 16 | 0 to 65,535 (a UTF-16 code unit, not always a complete Unicode character) |
+| `int` | 32 | −2,147,483,648 to 2,147,483,647 |
+| `long` | 64 | −9,223,372,036,854,775,808 to 9,223,372,036,854,775,807 |
 
-`int` và `long` là **số nguyên có dấu** (*signed integer*) với biểu diễn bù hai. Khi thực hiện **cộng, trừ hoặc nhân nguyên thủy** và kết quả nằm ngoài miền kiểu dữ liệu, Java giữ các bit thấp của kết quả toán học (tương đương phép tính trên vòng `2^32` hoặc `2^64`) và diễn giải lại theo số có dấu. Không có ngoại lệ tự động chỉ vì `int`/`long` bị tràn.
+`int` and `long` are **signed integers** in two's-complement representation. When **primitive addition, subtraction, or multiplication** produces a mathematical result outside the type's range, Java keeps the low bits (equivalent to arithmetic modulo `2^32` or `2^64`) and reinterprets them as a signed value. No exception is automatically thrown when `int`/`long` wraps.
 
-Ví dụ:
+Example:
 
 ```java
 int max = Integer.MAX_VALUE;
 int wrapped = max + 1;  // -2147483648
 ```
 
-Và:
+And:
 
 ```java
 long max = Long.MAX_VALUE;
 long wrapped = max + 1; // -9223372036854775808
 ```
 
-Giá trị âm đột ngột không phải lỗi trong runtime Java: đó là **ngữ nghĩa của phép cộng nguyên thủy**. Lỗi xảy ra khi **thuật toán của ta kỳ vọng phép cộng toán học không giới hạn**.
+The sudden negative value is not a bug in the Java runtime: it is **the semantics of primitive addition**. The bug happens when **our algorithm expects unbounded mathematical addition**.
 
-### 1.1. Underflow cũng nguy hiểm
+### 1.1. Underflow Is Just as Dangerous
 
-Nếu số nhỏ hơn `Integer.MIN_VALUE` hoặc `Long.MIN_VALUE`, phép trừ/đảo dấu cũng có thể tràn. Ví dụ:
+Below `Integer.MIN_VALUE` or `Long.MIN_VALUE`, subtraction or negation can also wrap. For example:
 
 ```java
 int min = Integer.MIN_VALUE;
 int wrong = min - 1;  // Integer.MAX_VALUE
 ```
 
-Đảo dấu giá trị âm nhỏ nhất là trường hợp đặc biệt:
+Negating the minimum negative value is a special trap:
 
 ```java
 long min = Long.MIN_VALUE;
-long result = -min;       // vẫn là Long.MIN_VALUE (tràn)
+long result = -min;       // still Long.MIN_VALUE (overflow)
 ```
 
-Vì miền số âm chứa nhiều hơn miền dương một đơn vị, không có giá trị `long` dương biểu diễn được `-Long.MIN_VALUE`. Điều đó cũng giải thích vì sao:
+Because the negative range contains one more value than the positive range, no positive `long` can represent `-Long.MIN_VALUE`. That also explains why:
 
 ```java
 Math.abs(Long.MIN_VALUE) == Long.MIN_VALUE
 ```
 
-là `true`. **Không dùng `Math.abs(x)` để mặc định khẳng định kết quả không âm** nếu x có thể là giá trị MIN.
+is `true`. **Do not assume `Math.abs(x)` guarantees a nonnegative result** if x can be the MIN value.
 
-### 1.2. Tại sao kiểm thử chỉ dùng số nhỏ rất dễ bỏ lọt?
+### 1.2. Why Do Small-Number Tests Miss These Bugs?
 
-Với số nhỏ:
+With small numbers:
 
 ```text
 a=100, b=200, a+b=300
 a*b=20000
 ```
 
-mọi kiểu int/long đều chứa được. Thuật toán trông đúng. Nhưng khi input có:
+both `int` and `long` hold everything. The algorithm looks right. Yet when input contains:
 
 ```text
 a=2,000,000,000
 b=2,000,000,000
 ```
 
-phép cộng `int` đã vượt `Integer.MAX_VALUE`, còn tích vượt rất xa int. Bộ test nên chứa **số sát biên**, giá trị MIN/MAX, zero, số âm, phép cộng lặp, trường hợp không thể tới và kết quả modulo của số rất lớn.
+`int` addition already exceeds `Integer.MAX_VALUE`, and the product exceeds `int` by far. Test suites should include **boundary-adjacent values**, MIN/MAX values, zero, negatives, repeated additions, unreachable cases, and modular operations on very large numbers.
 
-## 2. Lỗi “gán vào long thì sẽ an toàn” — sai vì thứ tự đánh giá
+## 2. The "Assigning to `long` Makes It Safe" Fallacy — Evaluation Order
 
-Java quyết định kiểu số học theo **kiểu của các toán hạng khi biểu thức được tính**, không theo kiểu của biến nhận kết quả.
+Java determines arithmetic precision from **the types of the operands when the expression is evaluated**, not from the target variable's type.
 
-Ví dụ:
+Example:
 
 ```java
 int a = 50_000;
@@ -91,67 +91,67 @@ int b = 50_000;
 long wrong = a * b;
 ```
 
-`a*b` được tính bằng **int**, tràn thành:
+`a*b` is evaluated in **`int`**, overflows to:
 
 ```text
 -1794967296
 ```
 
-sau đó mới được mở rộng (*widening conversion*) sang long, nên biến `wrong` chứa một giá trị long **đã sai**.
+and is only then widened (*widening conversion*) to `long`, leaving `wrong` holding a `long` value that is **already incorrect**.
 
-Cách đúng:
+Correct way:
 
 ```java
 long correct = (long) a * b;  // 2500000000
 ```
 
-Ép **ít nhất một toán hạng lên long trước phép nhân**. Một cách khác:
+Cast **at least one operand to `long` before multiplying**. Another way:
 
 ```java
 long correct = 1L * a * b;
 ```
 
-Với phép cộng cũng tương tự:
+The same applies to addition:
 
 ```java
 int x = 2_000_000_000;
 int y = 2_000_000_000;
 
-long bad = x + y;          // int tràn trước
-long good = (long)x + y;   // long chứa được 4000000000
+long bad = x + y;          // int overflows first
+long good = (long)x + y;   // long holds 4000000000
 ```
 
-### 2.1. `long` chưa chắc chứa được mọi tích
+### 2.1. `long` Cannot Hold Every Product Either
 
-Hai giá trị `long` lớn có tích vượt xa 64 bit. Khi cần tính chính xác:
+Two large `long` values have a product far exceeding 64 bits. When exactness is required:
 
 ```java
 BigInteger product = BigInteger.valueOf(a)
     .multiply(BigInteger.valueOf(b));
 ```
 
-Nếu mục tiêu là **lấy modulo m**, có thể dùng thuật toán nhân modulo tránh tạo tích đầy đủ, hoặc dùng `BigInteger` và `.mod(...)`.
+If the goal is **computing modulo m**, use a modular multiplication algorithm that avoids forming the full product, or use `BigInteger` and `.mod(...)`.
 
-### 2.2. Khác nhau giữa ép kiểu mở rộng và ép kiểu thu hẹp
+### 2.2. Widening vs. Narrowing Casts
 
 ```java
-long wide = Integer.MAX_VALUE;   // không mất thông tin
-int narrow = (int) 3_000_000_000L; // cắt bớt bit cao
+long wide = Integer.MAX_VALUE;   // lossless
+int narrow = (int) 3_000_000_000L; // truncates high bits
 ```
 
-Ép từ `long` sang `int` không tự kiểm tra vùng. Nếu bắt buộc kết quả nằm trong int:
+Casting `long` to `int` performs no range check. If the result must fit in `int`:
 
 ```java
 int safe = Math.toIntExact(wideValue);
 ```
 
-`Math.toIntExact` ném `ArithmeticException` khi long nằm ngoài miền int.
+`Math.toIntExact` throws `ArithmeticException` when the `long` falls outside the `int` range.
 
-**Không nhầm:** `Long.parseLong` có thể ném lỗi khi chuỗi ngoài miền long, nhưng sau khi đã có số long rồi, các phép cộng/nhân tiếp theo vẫn có thể tràn.
+**Do not confuse:** `Long.parseLong` throws when a string falls outside `long`, but once you hold `long` values, subsequent additions and multiplications can still overflow.
 
-## 3. Phát hiện overflow thay vì im lặng wrap
+## 3. Detecting Overflow Instead of Silently Wrapping
 
-Java cung cấp các hàm kiểm tra chính xác:
+Java provides exact arithmetic methods:
 
 ```java
 Math.addExact(a,b)
@@ -163,75 +163,75 @@ Math.decrementExact(a)
 Math.toIntExact(value)
 ```
 
-Ví dụ:
+Example:
 
 ```java
 try {
     long x = Math.addExact(Long.MAX_VALUE, 1);
 } catch (ArithmeticException ex) {
-    // Xử lý trường hợp vượt miền long.
+    // Handle value exceeding long range.
 }
 ```
 
-Với `Math.multiplyExact`, cùng nguyên tắc:
+The same applies to `Math.multiplyExact`:
 
 ```java
 long product = Math.multiplyExact(a, b);
 ```
 
-Nếu phép toán không biểu diễn được trong kiểu đã chọn, chương trình ném `ArithmeticException` thay vì âm thầm wrap.
+If the result cannot be represented in the chosen type, the program throws `ArithmeticException` instead of silently wrapping.
 
-### 3.1. Dùng `Exact` khi nào?
+### 3.1. When to Use `Exact`?
 
-**Nên dùng** khi:
+**Use it** when:
 
-- Giá trị là tiền, tổng độ dài, tổng số lượng hoặc đáp án cần đúng tuyệt đối.
-- Input có thể sát giới hạn kiểu số.
-- Một lỗi overflow phải được báo cho caller thay vì thành “đáp án hợp lệ”.
-- Muốn đảm bảo thuật toán đồ thị/DP không diễn giải số âm do tràn thành giá trị tối ưu.
+- Values represent money, total length, total counts, or answers requiring strict exactness.
+- Inputs can approach type limits.
+- Overflow must be surfaced to the caller instead of turning into a "valid answer."
+- You want to ensure graph/DP algorithms never misinterpret wrapped negative numbers as optimal paths.
 
-**Có thể không dùng** khi phép toán theo thiết kế thực sự làm việc trên vòng số học bù hai (ví dụ một số hàm trộn hash 64 bit). Tuy nhiên cần ghi rõ wrap là **chủ ý toán học**, tránh tái sử dụng cho biến đại diện tần suất/khoảng cách thật.
+**You may omit it** when an operation is intentionally designed over two's-complement wraparound arithmetic (for instance, certain 64-bit hash mixers). Still, document wraparound as **mathematically intentional**, and never reuse such arithmetic for variables representing real frequencies or distances.
 
-### 3.2. Bảo vệ trước một phép cộng không âm
+### 3.2. Guarding Nonnegative Addition Before Adding
 
-Nếu `0<=a`, `0<=b` và giới hạn trên là `LIMIT`, cần đảm bảo:
+If `0<=a`, `0<=b`, and the upper bound is `LIMIT`, verify:
 
 ```text
 a + b < LIMIT
 ```
 
-mà **không cộng trước**, hãy kiểm tra:
+**without adding first**, by checking:
 
 ```text
 b < LIMIT - a
 ```
 
-với điều kiện `0<=a<LIMIT`. Điều này đặc biệt hữu ích khi `LIMIT` là một **sentinel dành riêng** như INF.
+assuming `0<=a<LIMIT`. This is especially useful when `LIMIT` is a **reserved sentinel** such as `INF`.
 
-Nếu yêu cầu `a+b<=LIMIT` thay vì `<`, điều kiện thay thành `b<=LIMIT-a`. **Dấu bằng rất quan trọng**: nếu `LIMIT` đồng thời biểu thị “không có đáp án”, giá trị đúng bằng LIMIT không được gán cho một kết quả hữu hạn.
+If the requirement is `a+b<=LIMIT` rather than `<`, change the condition to `b<=LIMIT-a`. **The equality sign matters**: if `LIMIT` also signifies "no answer," an exact value equal to `LIMIT` must never be assigned to a finite result.
 
-### 3.3. Cộng nhiều số vẫn phải kiểm tra từng bước
+### 3.3. Multi-Operand Sums Still Need Step-by-Step Checks
 
-Cộng ba số:
+Adding three numbers:
 
 ```java
 long result = Math.addExact(
     Math.addExact(a, b), c);
 ```
 
-Nếu tổng cuối vừa long nhưng một tổng trung gian theo thứ tự tính **không vừa**, `addExact` vẫn ném lỗi. Ví dụ tổng toán học của `Long.MAX_VALUE + 1 - 1` là Long.MAX_VALUE, nhưng tổng hai số đầu đã vượt long. Nếu bài toán thực sự cho phép các trung gian vượt miền dù kết quả cuối vừa, dùng `BigInteger` hoặc thay đổi thứ tự tính với chứng minh hợp lệ.
+If the final sum fits in `long` but an intermediate sum in evaluation order **does not**, `addExact` still throws. For instance, the mathematical sum of `Long.MAX_VALUE + 1 - 1` is `Long.MAX_VALUE`, yet the sum of the first two exceeds `long`. If a problem allows intermediate values to exceed the range even when the final result fits, use `BigInteger` or reorder evaluation with a proof of validity.
 
-## 4. Khi nào chuyển sang `BigInteger`?
+## 4. When to Switch to `BigInteger`?
 
-`java.math.BigInteger` là kiểu số nguyên độ dài tùy ý (giới hạn thực tế bởi bộ nhớ và thời gian). Nó thích hợp cho:
+`java.math.BigInteger` is an arbitrary-precision integer type (practically bounded by memory and CPU time). It is suitable for:
 
-- Tổ hợp rất lớn (`n choose k`, giai thừa).
-- Đếm số cách lớn hơn `Long.MAX_VALUE`.
-- Phép nhân chính xác nhiều chữ số.
-- Oracle độc lập để kiểm thử phép toán long tối ưu.
-- Các kết quả không thể được đại diện bằng một sentinel long.
+- Very large combinatorics (`n choose k`, factorials).
+- Counting ways exceeding `Long.MAX_VALUE`.
+- Exact multi-digit multiplication.
+- Independent oracles for testing optimized `long` operations.
+- Results that cannot be represented alongside a `long` sentinel.
 
-Ví dụ:
+Example:
 
 ```java
 BigInteger a = BigInteger.valueOf(Long.MAX_VALUE);
@@ -240,96 +240,96 @@ System.out.println(b);
 // 9223372036854775808
 ```
 
-Không thể viết `BigInteger` bằng `+` hoặc `*`:
+`BigInteger` does not support `+` or `*`:
 
 ```java
 BigInteger sum = a.add(b);
 BigInteger product = a.multiply(b);
 ```
 
-Khi chuyển ngược sang long:
+When converting back to `long`:
 
 ```java
 long checked = bigValue.longValueExact();
 ```
 
-`longValueExact()` ném lỗi nếu không biểu diễn được; `longValue()` chỉ lấy những bit thấp và **có thể trả kết quả bị cắt**.
+`longValueExact()` throws if unrepresentable; `longValue()` keeps only the low bits and **can return a truncated value**.
 
-### 4.1. Ví dụ tổ hợp vượt long
+### 4.1. Example of Combinatorics Exceeding `long`
 
 ```text
 C(67,33)=14226520737620288370
 ```
 
-Giá trị này lớn hơn:
+This value exceeds:
 
 ```text
 Long.MAX_VALUE=9223372036854775807
 ```
 
-nên không dùng long nếu muốn kết quả chính xác. Công thức tích chia từng bước với `BigInteger` có thể tính đúng:
+so `long` cannot produce the exact answer. Stepwise multiply-and-divide with `BigInteger` computes it accurately:
 
 ```java
 result = result.multiply(BigInteger.valueOf(n-k+i))
                .divide(BigInteger.valueOf(i));
 ```
 
-sau khi quy k về `min(k,n-k)` trong cách tính tổ hợp chuẩn. Các thương từng bước là số nguyên khi xây dựng theo công thức tổ hợp.
+after reducing k to `min(k,n-k)` in the standard binomial formula. Each intermediate quotient is an exact integer by construction.
 
-### 4.2. `BigInteger` không có nghĩa là luôn cần thiết
+### 4.2. `BigInteger` Is Not Always Necessary
 
-`BigInteger` tạo đối tượng và tốn CPU/bộ nhớ hơn phép toán primitive trong nhiều trường hợp. Nếu bài toán chứng minh được tổng nằm trong long, `long` với `Math.*Exact` có thể đủ và nhanh hơn. Nếu chỉ cần kết quả modulo m, có thể không cần biểu diễn số nguyên lớn đầy đủ; phép modular arithmetic có thể tránh overflow trực tiếp.
+`BigInteger` allocates objects and uses more CPU/memory than primitive operations in many workloads. If a problem guarantees sums fit in `long`, `long` with `Math.*Exact` is sufficient and faster. If only a result modulo m is needed, full big integers may be unnecessary; modular arithmetic can prevent overflow directly.
 
-**Thiết kế số học đúng là chọn kiểu từ cận trên của bài toán**, không chọn BigInteger một cách máy móc hoặc chọn int chỉ vì ví dụ nhỏ.
+**Sound numeric design chooses types from the problem's upper bound**, neither reaching blindly for `BigInteger` nor picking `int` just because sample inputs are small.
 
-## 5. Giá trị INF trong thuật toán đồ thị và quy hoạch động
+## 5. `INF` Values in Graph and Dynamic Programming Algorithms
 
-Các thuật toán tìm đường đi ngắn, DP min-cost, khoảng cách chưa khởi tạo, hoặc giải bài toán tối ưu thường cần một giá trị biểu thị:
+Shortest-path algorithms, min-cost DP, uninitialized distances, or optimization problems often require a value denoting:
 
 ```text
-"chưa thể tới"
-"chưa tìm được lời giải"
-"không có khoảng cách hữu hạn"
+"not yet reachable"
+"no solution found"
+"no finite distance"
 ```
 
-Trong ngôn ngữ toán học dùng `+∞`. Trong `long`, **không có số nguyên vô cực thật**. Lập trình viên thường chọn một **sentinel**:
+Mathematically this is `+∞`. In `long`, **there is no true integer infinity**. Programmers typically pick a **sentinel**:
 
 ```java
 static final long INF = Long.MAX_VALUE / 4;
 ```
 
-Giá trị này bằng:
+This value equals:
 
 ```text
 2305843009213693951
 ```
 
-và được dành riêng cho trạng thái **không thể tới**.
+and is reserved exclusively for **unreachable** states.
 
-### 5.1. Vì sao không dùng thẳng `Long.MAX_VALUE` rồi cộng?
+### 5.1. Why Not Use `Long.MAX_VALUE` Directly and Add?
 
-Giả sử:
+Suppose:
 
 ```java
 long dist = Long.MAX_VALUE; // unreachable
 long candidate = dist + 10;
 ```
 
-Phép cộng long overflow; candidate trở thành giá trị âm, có thể làm thuật toán tin đó là đường đi rất ngắn.
+The `long` addition overflows; `candidate` turns negative, tricking the algorithm into treating it as a very short path.
 
-Đối với `INF=Long.MAX_VALUE/4`, cộng một vài trọng số nhỏ có thể không overflow, nhưng **không được dựa vào phép cộng với INF**:
+Even with `INF=Long.MAX_VALUE/4`, adding small weights might not overflow, yet **you must never rely on adding to `INF`**:
 
 ```java
-long candidate = INF + weight; // sai ngữ nghĩa, dù chưa overflow
+long candidate = INF + weight; // semantically wrong, even without overflow
 ```
 
-Vì INF là **ký hiệu trạng thái**, không phải khoảng cách thật. Nếu `dist[u]==INF`, không được relax từ u như thể có một đường đi dài INF.
+Because `INF` is a **state marker**, not an actual distance. If `dist[u]==INF`, do not relax from `u` as if it had a path of length `INF`.
 
-### 5.2. `INF=MAX/4` không phải phép thuật chống overflow
+### 5.2. `INF=MAX/4` Is Not Overflow Magic
 
-Chọn một sentinel nhỏ hơn MAX có thể tạo vùng an toàn cho một số phép cộng dự kiến, nhưng chỉ khi **có chứng minh giới hạn tổng**. Nếu trọng số rất lớn hoặc đường đi dài, cộng nhiều lần vẫn có thể vượt vùng dành cho giá trị hữu hạn.
+Picking a sentinel smaller than MAX leaves headroom for expected additions, **only when a bound on the sum is proved**. With huge weights or long paths, repeated additions can still cross into the finite/reserved threshold.
 
-Hợp đồng an toàn trong demo:
+Safe contract in our demo:
 
 ```text
 0 <= finite distance < INF
@@ -337,7 +337,7 @@ Hợp đồng an toàn trong demo:
 INF reserved only for unreachable.
 ```
 
-Để cộng khoảng cách hữu hạn d với trọng số w:
+To add finite distance d and weight w:
 
 ```java
 if (w >= INF-d) {
@@ -347,17 +347,17 @@ if (w >= INF-d) {
 long candidate = d+w;
 ```
 
-Như vậy **không bao giờ** trả `INF` cho một đường đi hữu hạn trong miền hợp đồng. Nếu phát hiện đường đi đạt hoặc vượt INF, demo **fail-fast** thay vì âm thầm coi nó là không thể tới. Chương trình có thể từ chối cả một đồ thị mà **đường tối ưu vẫn nhỏ nhưng có một đường ứng viên quá lớn được xét**; đó là giới hạn thiết kế minh bạch của demo, không phải tính chất toán học bắt buộc của Dijkstra.
+Thus it **never** returns `INF` for a finite path within the contract domain. If a path reaches or exceeds `INF`, the demo **fails fast** instead of silently treating it as unreachable. The program can reject a graph even when **the optimal path is small if a huge candidate path is inspected**; that is a transparent design limitation of the demo, not a mandatory mathematical property of Dijkstra.
 
-### 5.3. Có nên bão hòa về INF (*saturating addition*)?
+### 5.3. Should You Saturate at `INF` (Saturating Addition)?
 
-Một số code viết:
+Some code writes:
 
 ```java
 candidate = Math.min(INF, dist[u] + weight);
 ```
 
-Cách này **không an toàn** nếu `dist[u]+weight` đã overflow thành âm trước khi min. Có thể kiểm tra trước:
+This is **unsafe** if `dist[u]+weight` overflows negative before `min`. One could check beforehand:
 
 ```text
 if weight >= INF-dist:
@@ -366,37 +366,37 @@ else:
     candidate = dist+weight
 ```
 
-nhưng bão hòa như thế **mất phân biệt** giữa “có đường đi hữu hạn rất lớn” và “không có đường đi”. Nó chỉ đúng nếu **đề bài và output chấp nhận cắt ngưỡng**, hoặc ta đã chứng minh mọi đường đi cần quan tâm đều nhỏ hơn INF.
+but such saturation **erases the distinction** between "a very long finite path exists" and "no path exists." It is valid only if **the problem and output accept clamping**, or if every relevant path is proved to stay below `INF`.
 
-Bài này chủ trương **throw** khi gặp giá trị hữu hạn không biểu diễn được theo hợp đồng, nhằm không trả một kết quả sai có vẻ hợp lệ.
+This lesson favors **throwing** when a finite value leaves the representable contract range, avoiding returning a plausible-looking wrong answer.
 
-### 5.4. Phân biệt khoảng cách 0, INF và lớn bất thường
+### 5.4. Distinguishing Distance 0, `INF`, and Abnormally Large Distances
 
-Nếu đỉnh nguồn là s:
+For source vertex s:
 
 ```text
 distance[s]=0.
 ```
 
-Một đỉnh khác có đường đi trọng số 0 cũng có thể có distance 0; **zero không nghĩa unreachable**.
+Another vertex reachable via zero-weight edges can also have distance 0; **zero does not mean unreachable**.
 
-Nếu không thể tới:
+If unreachable:
 
 ```text
 distance[v]=INF.
 ```
 
-Nếu có đường đi hữu hạn gần INF, phải biết hợp đồng cho phép hay từ chối. Không sử dụng dấu âm để biểu diễn unreachable trong thuật toán có khoảng cách không âm nếu nó có thể lẫn với lỗi overflow hoặc với bài toán cho trọng số âm.
+If finite paths approach `INF`, decide whether the contract allows or rejects them. Do not use negative values to represent unreachable in a nonnegative-distance algorithm if they can collide with overflow bugs or negative-weight variants.
 
-### 5.5. Trong DP cần phân biệt min và max sentinel
+### 5.5. Distinguishing Min vs. Max Sentinels in DP
 
-Với bài toán **min** và trạng thái không hợp lệ, thường dùng `+INF` rồi lấy min. Với bài toán **max**, thường dùng `-INF` cho trạng thái không thể đạt rồi lấy max. Không tự cộng giá trị sentinel với transition cost trong cả hai trường hợp.
+In **min** problems with invalid states, `+INF` is typically used with `min`. In **max** problems, `-INF` is used for unreachable states with `max`. Never blindly add transition costs to sentinel values in either case.
 
-Nếu bài toán cho kết quả âm thật, `-1` có thể là giá trị hợp lệ; dùng `-1` làm “không thể tới” cần chứng minh miền đáp án không chứa -1. Một mô hình dùng `boolean[] reachable` cùng `long[] value` hoặc kiểu `OptionalLong`/`BigInteger` có thể rõ ràng hơn nếu miền giá trị dài.
+If a problem allows real negative answers, `-1` may be a valid output; using `-1` for "unreachable" requires proving `-1` cannot appear in the answer domain. Pairing `boolean[] reachable` with `long[] value`, or using `OptionalLong`/`BigInteger`, can be clearer over wide value ranges.
 
-## 6. Dijkstra với số nguyên an toàn
+## 6. Dijkstra with Safe Integers
 
-Dijkstra áp dụng khi **mọi cạnh có trọng số không âm**. Cài đặt minh họa dùng:
+Dijkstra applies when **all edges have nonnegative weights**. The demonstration implementation uses:
 
 ```java
 long[] dist;
@@ -404,7 +404,7 @@ Arrays.fill(dist, INF);
 dist[source]=0;
 ```
 
-Mỗi lần xét cạnh `(u,v,w)` từ một đỉnh đang có khoảng cách hữu hạn:
+Whenever inspecting edge `(u,v,w)` from a vertex with a finite distance:
 
 ```text
 candidate = addFiniteDistance(dist[u],w)
@@ -413,45 +413,45 @@ if candidate < dist[v]:
     dist[v] = candidate.
 ```
 
-### 6.1. Ưu tiên hàng đợi không được trừ để so sánh
+### 6.1. Priority Queue Comparators Must Not Subtract
 
-Một comparator có nguy cơ tràn:
+A comparator prone to overflow:
 
 ```java
 (a,b) -> (int)(a.distance - b.distance)
 ```
 
-Vì chênh lệch của hai long có thể vượt int hoặc long, comparator có thể vi phạm thứ tự tổng quát và làm `PriorityQueue` hỏng.
+Because the difference of two `long`s can exceed `int` or `long`, the comparator can violate total ordering and corrupt `PriorityQueue`.
 
-Cách đúng:
+Correct way:
 
 ```java
 Comparator.comparingLong(State::distance)
 ```
 
-hoặc:
+or:
 
 ```java
 Long.compare(a.distance, b.distance)
 ```
 
-Sự an toàn của comparator **độc lập** với việc phép cộng trọng số đã được kiểm tra overflow.
+Comparator safety is **independent** of overflow checks on weight addition.
 
-### 6.2. Đỉnh unreachable và stale entries
+### 6.2. Unreachable Vertices and Stale Entries
 
-Nếu hàng đợi ưu tiên chứa một trạng thái cũ cho đỉnh v, bỏ qua khi:
+When the priority queue pops a stale entry for vertex v, skip it with:
 
 ```java
 if (top.distance != dist[top.vertex]) continue;
 ```
 
-Đây là kỹ thuật lazy priority queue thường dùng với Dijkstra. Nó không liên quan trực tiếp đến overflow nhưng cần cho tính đúng/hiệu năng của ví dụ.
+This is the standard lazy priority-queue pattern for Dijkstra. It does not directly concern overflow, but is necessary for correctness and performance.
 
-Trong demo, chỉ đưa vào queue những đỉnh đang có khoảng cách **hữu hạn**. Đỉnh không thể tới không có phần tử queue, và kết quả ở `dist[v]` tiếp tục là INF.
+In the demo, only vertices with **finite** distances are pushed into the queue. Unreachable vertices receive no queue entries, and `dist[v]` stays `INF`.
 
-### 6.3. Ví dụ sáu đỉnh
+### 6.3. Six-Vertex Example
 
-Đồ thị có hướng:
+Directed graph:
 
 ```text
 0 -> 1 (6)
@@ -461,10 +461,10 @@ Trong demo, chỉ đưa vào queue những đỉnh đang có khoảng cách **h�
 2 -> 3 (12)
 3 -> 4 (1)
 
-Đỉnh 5 không có đường đi từ 0.
+Vertex 5 has no path from 0.
 ```
 
-Kết quả:
+Result:
 
 ```text
 dist[0]=0
@@ -475,118 +475,118 @@ dist[4]=7  (0->2->1->3->4)
 dist[5]=INF (unreachable).
 ```
 
-Mã in:
+Program prints:
 
 ```text
 [0, 3, 2, 6, 7, INF]
 ```
 
-Không in số thô `2305843009213693951` ở vị trí đỉnh 5, vì đó là **nhãn trạng thái** chứ không phải độ dài đường đi.
+Do not print the raw number `2305843009213693951` for vertex 5, because it is a **state label**, not a path length.
 
-### 6.4. Dijkstra không giải được cạnh âm chỉ bằng kiểu long lớn
+### 6.4. A Large `long` Does Not Make Dijkstra Work on Negative Edges
 
-Ngay cả khi tất cả phép cộng được làm chính xác bằng BigInteger, Dijkstra vẫn không đúng cho đồ thị có cạnh âm trong trường hợp tổng quát. Nếu cạnh âm có thể xuất hiện, chọn Bellman–Ford hoặc thuật toán phù hợp với hợp đồng input. **Kiểm soát số học không thay thế điều kiện toán học của thuật toán**.
+Even if every addition uses exact `BigInteger`, Dijkstra remains incorrect in general on graphs with negative edge weights. When negative edges may occur, choose Bellman–Ford or an algorithm suited to the input contract. **Arithmetic safeguards never replace an algorithm's mathematical preconditions.**
 
-### 6.5. Giới hạn ở các đường ứng viên
+### 6.5. Candidate-Path Restriction
 
-Trong demo, `addFiniteDistance` được gọi **trước khi so sánh với dist[v]**. Nếu một đường ứng viên có tổng đạt INF, chương trình ném lỗi **ngay cả khi** đỉnh v đã có một đường khác ngắn hơn. Tính chất này là lựa chọn **fail-fast bảo toàn hợp đồng** trên mọi phép relaxation được xét.
+In the demo, `addFiniteDistance` is called **before comparing against `dist[v]`**. If a candidate path sum reaches `INF`, the program throws **even if** vertex `v` already has a shorter path. This is a **fail-fast contract-preserving** design choice across every relaxation attempted.
 
-Nếu bài toán yêu cầu tiếp tục tìm những đường ngắn trong đồ thị có các đường đi rất lớn, ta có thể dùng `BigInteger` hoặc một thiết kế `reachable` riêng và so sánh các giá trị lớn không mất thông tin. Không giải quyết bằng cách âm thầm bỏ một cạnh mà chưa chứng minh nó không ảnh hưởng đáp án.
+If a problem requires continuing to find short paths in graphs containing huge alternative paths, use `BigInteger` or a separate `reachable` flag so large values compare losslessly. Never fix this by silently ignoring an edge without proving it cannot affect the answer.
 
-## 7. Đếm số cách và DP: overflow có thể xuất hiện trước giới hạn
+## 7. Counting Ways and DP: Overflow Can Strike Before Input Limits
 
-Nhiều bài DP đếm số cách yêu cầu:
+Many counting DP problems compute:
 
 ```text
 dp[i] = dp[j] + dp[k] + ...
 ```
 
-Số phương án có thể tăng nhanh hơn độ dài input. Dùng int chỉ vì `n<=100` không chứng minh đủ: có những bài tổ hợp với số cách cỡ `2^n` hoặc lớn hơn, vượt cả long.
+The number of ways can grow far faster than input size. Choosing `int` just because `n<=100` is insufficient: combinatorial counts can reach `2^n` or higher, exceeding even `long`.
 
-Có ba hợp đồng đáp án khác nhau:
+There are three distinct answer contracts:
 
-1. **Đáp án chính xác:** dùng BigInteger nếu upper bound vượt long.
-2. **Đáp án modulo m:** lưu phần dư được chuẩn hóa và dùng phép toán modulo đúng.
-3. **Chỉ cần biết có vượt ngưỡng T:** có thể dùng saturating count tới T+1 nếu đề bài chỉ hỏi `count>T` và công thức/threshold cho phép.
+1. **Exact answer:** use `BigInteger` when the upper bound exceeds `long`.
+2. **Answer modulo m:** store normalized residues and use overflow-safe modular arithmetic.
+3. **Only need whether count exceeds threshold T:** saturate counts at T+1 if the problem only asks `count>T` and the recurrence permits clamping.
 
-Không được dùng một đáp án modulo để trả lời câu hỏi “có bao nhiêu cách chính xác?” hoặc để so sánh thứ tự lớn–bé của hai số cách thật. Hai giá trị lớn khác nhau có thể có cùng phần dư.
+Never use a modular answer to answer "how many exact ways?" or to compare the magnitudes of two true counts. Distinct large counts can share the same remainder.
 
-### 7.1. Đếm số cách và trạng thái unreachable là hai vấn đề
+### 7.1. Counting Ways vs. Reachability Are Separate Questions
 
-Với bài toán min-cost, INF thường biểu thị **không thể đạt**. Với bài toán count, zero có thể biểu thị **không có cách**. Nếu đếm modulo m, một số cách thật dương có thể chia hết m và có phần dư 0. Do đó `waysMod==0` **không chứng minh** không có cách; nếu cần kiểm tra có/không có cách, lưu một trạng thái reachability riêng.
+In min-cost problems, `INF` typically denotes **unreachable**. In counting problems, zero can denote **zero ways**. Under modulo m, a positive count divisible by m reduces to 0. Therefore `waysMod==0` **does not prove** zero ways exist; if reachability must be checked, track a separate reachability flag.
 
-## 8. Phép `%` trong Java là phần dư, không luôn là modulo không âm
+## 8. `%` in Java Is Remainder, Not Always Nonnegative Modulo
 
-Trong toán học, phần dư chuẩn modulo m dương thường thuộc:
+In mathematics, the canonical residue modulo positive m lies in:
 
 ```text
 0,1,...,m-1.
 ```
 
-Java `%` là phép **remainder**; dấu của kết quả theo số bị chia, nên:
+Java's `%` is the **remainder** operator; its sign follows the dividend, so:
 
 ```java
 -7 % 5 == -2
 ```
 
-và:
+and:
 
 ```java
 Math.floorMod(-7,5) == 3
 ```
 
-vì:
+because:
 
 ```text
 -7 = (-2)*5 + 3
 ```
 
-với thương lấy floor là −2.
+with floored quotient −2.
 
-Nếu bài toán yêu cầu khóa bucket nằm trong `[0,m)`, dùng:
+When bucket keys must lie in `[0,m)`, use:
 
 ```java
 long normalized = Math.floorMod(value, modulus);
 ```
 
-khi `modulus>0`.
+with `modulus>0`.
 
-### 8.1. Công thức chuẩn hóa hai lần `%`
+### 8.1. The Double-`%` Normalization Idiom
 
-Một cách viết phổ biến:
+A common idiom:
 
 ```java
 ((x % m) + m) % m
 ```
 
-với m>0. Nhưng nếu `x%m` không âm và m gần `Long.MAX_VALUE`, phép cộng thêm m **có thể overflow**; vì vậy công thức này không an toàn tổng quát cho long lớn.
+for m>0. However, if `x%m` is nonnegative and m is close to `Long.MAX_VALUE`, adding m **can overflow**; hence this idiom is not universally safe for large `long`s.
 
-An toàn hơn:
+Safer:
 
 ```java
 Math.floorMod(x,m)
 ```
 
-hoặc nếu cần tự viết với m>0:
+or if written manually for m>0:
 
 ```java
 long r = x % m;
 if (r < 0) r += m;
 ```
 
-Ở nhánh `r<0`, `r+m` nằm từ 1 tới m-1 nên không tràn long. Nếu r=0 thì giữ nguyên 0.
+In the `r<0` branch, `r+m` lies in `[1, m-1]` and cannot overflow `long`. When r=0, it stays 0.
 
-### 8.2. Trường hợp `Long.MIN_VALUE`
+### 8.2. The `Long.MIN_VALUE` Case
 
-Không viết:
+Do not write:
 
 ```java
 Math.abs(x) % m
 ```
 
-để “lấy modulo dương”. Với x=`Long.MIN_VALUE`, `Math.abs(x)` vẫn âm. Phương thức `floorMod` không đòi lấy trị tuyệt đối, nên xử lý được x nhỏ nhất.
+to "get a positive modulo." For x=`Long.MIN_VALUE`, `Math.abs(x)` remains negative. `Math.floorMod` does not take an absolute value, so it handles the minimum `long` cleanly.
 
-Ví dụ:
+Example:
 
 ```text
 Long.MIN_VALUE = -9223372036854775808
@@ -596,36 +596,36 @@ floorMod(Long.MIN_VALUE, Long.MAX_VALUE)
     = 9223372036854775806.
 ```
 
-### 8.3. Modulo m=1
+### 8.3. Modulus m=1
 
-Mọi số nguyên đều đồng dư 0 theo modulo 1:
+Every integer is congruent to 0 modulo 1:
 
 ```text
 x mod 1 = 0.
 ```
 
-Đây là trường hợp biên phải được các hàm cộng, nhân, lũy thừa modulo hỗ trợ. Chẳng hạn:
+This is a boundary case that modular addition, multiplication, and exponentiation must support. For instance:
 
 ```text
 a^0 mod 1 = 1 mod 1 = 0.
 ```
 
-Lưu ý: phép **nghịch đảo modulo** thông thường được xét với m>1; demo từ chối m<=1 để tránh diễn giải ring tầm thường như trường hợp thông thường.
+Note: **modular inverse** is normally defined for m>1; the demo rejects m<=1 to avoid treating the trivial ring like a general modulus.
 
-### 8.4. Modulo 0 và số âm
+### 8.4. Zero and Negative Moduli
 
-Mã demo yêu cầu **m>0** cho mọi hàm modular arithmetic. Modulo 0 là không xác định trong toán học và phép `%0` trong Java ném `ArithmeticException`. Modulo âm có những quy ước khác nhau giữa ngôn ngữ; muốn code có thể kiểm tra dễ dàng, đặt hợp đồng `modulus>0`.
+The demo requires **m>0** for all modular arithmetic functions. Modulo 0 is mathematically undefined and `%0` in Java throws `ArithmeticException`. Negative moduli follow varying conventions across languages; to keep contracts straightforward to verify, enforce `modulus>0`.
 
-## 9. Quy tắc cộng, trừ và nhân modulo
+## 9. Rules for Modular Addition, Subtraction, and Multiplication
 
-Cho m>0 và hai phần dư đã chuẩn hóa:
+Given m>0 and two normalized residues:
 
 ```text
 0 <= a < m
 0 <= b < m.
 ```
 
-Trong toán học:
+Mathematically:
 
 ```text
 (a+b) mod m
@@ -633,34 +633,34 @@ Trong toán học:
 (a*b) mod m.
 ```
 
-Không được giả định Java có số nguyên chính xác không giới hạn.
+Never assume Java has unbounded exact integers.
 
-### 9.1. Cộng modulo vẫn có thể tràn
+### 9.1. Modular Addition Can Still Overflow
 
-Sai khi m lớn:
+Incorrect for large m:
 
 ```java
 long result = (a + b) % m;
 ```
 
-Dù a,b nhỏ hơn m, tổng có thể lên tới `2m-2`, vượt Long.MAX_VALUE nếu m lớn.
+Even though a,b<m, their sum can reach `2m-2`, overflowing `Long.MAX_VALUE` when m is large.
 
-Một phương pháp **không cần BigInteger** là:
+A method **without `BigInteger`**:
 
 ```java
 long room = m - b;
 return a >= room ? a - room : a + b;
 ```
 
-Với `0<=a,b<m`, `room=m-b` nằm `[1,m]`. Nếu `a<room`, thì `a+b<m`, nên cộng không tràn. Nếu `a>=room`, thì:
+For `0<=a,b<m`, `room=m-b` lies in `[1,m]`. If `a<room`, then `a+b<m`, so addition does not overflow. If `a>=room`, then:
 
 ```text
 a+b-m = a-(m-b)
 ```
 
-và kết quả nằm `[0,m-1]`, được tính bằng phép trừ an toàn.
+which lies in `[0,m-1]` and is computed by safe subtraction.
 
-Ví dụ với:
+Example with:
 
 ```text
 m = Long.MAX_VALUE
@@ -668,24 +668,24 @@ a = m-2
 b = m-3
 ```
 
-toán học cho:
+mathematically:
 
 ```text
 a+b = 2m-5
 (a+b) mod m = m-5 = 9223372036854775802.
 ```
 
-Hàm `addMod` trong Java trả giá trị này mà **không hề tạo 2m-5 trong long**.
+The `addMod` method in Java returns this value **without ever forming 2m-5 in `long`**.
 
-### 9.2. Trừ modulo
+### 9.2. Modular Subtraction
 
-Với a,b chuẩn hóa:
+For normalized a,b:
 
 ```text
 (a-b) mod m
 ```
 
-có thể tính an toàn:
+can be computed safely:
 
 ```java
 long subtractMod(long a, long b, long m) {
@@ -694,23 +694,23 @@ long subtractMod(long a, long b, long m) {
 }
 ```
 
-với `0<=a,b<m` và m>0. Không cần lấy `%` nếu kết quả đã trong `[0,m)`.
+with `0<=a,b<m` and m>0. No `%` is needed since the result already lies in `[0,m)`.
 
-Hãy tránh `a-b+m` khi chưa phân tích overflow: mặc dù `a-b` an toàn do hai số trong `[0,m)`, cộng m sau đó có thể được viết sai thứ tự hoặc mở rộng sang trường hợp input chưa chuẩn hóa. Nên giữ hợp đồng rõ ràng và kiểm thử số sát m.
+Avoid writing `a-b+m` without overflow analysis: even though `a-b` is safe for values in `[0,m)`, adding m afterward can easily be reordered wrongly or extended to unnormalized inputs. Keep the contract strict and test values near m.
 
-### 9.3. Nhân modulo — phép nhân trước `%` có thể tràn
+### 9.3. Modular Multiplication — Multiplying Before `%` Can Overflow
 
-Sai với long lớn:
+Incorrect for large `long`s:
 
 ```java
 long product = (a*b) % m;
 ```
 
-Toán học có thể cần tới 126 bit để chứa tích hai số 63 bit, trong khi Java long chỉ 64 bit. `%m` diễn ra **sau khi tích đã bị wrap**, nên phần dư thường sai.
+Mathematically, multiplying two 63-bit numbers can need up to 126 bits, while Java `long` has only 64 bits. `%m` runs **after the product has already wrapped**, yielding a wrong remainder.
 
-Có hai hướng an toàn:
+Two safe approaches:
 
-**Hướng A — BigInteger:**
+**Approach A — `BigInteger`:**
 
 ```java
 long r = BigInteger.valueOf(a)
@@ -719,9 +719,9 @@ long r = BigInteger.valueOf(a)
     .longValueExact();
 ```
 
-m>0. Cách này dễ audit, phù hợp khi hiệu năng cho phép.
+m>0. Easy to audit and suitable when performance permits.
 
-**Hướng B — nhân nhị phân bằng cộng modulo an toàn:**
+**Approach B — Binary multiplication via safe modular addition:**
 
 ```text
 result=0
@@ -734,45 +734,45 @@ while b>0:
 return result
 ```
 
-Với a,b đã chuẩn hóa, m>0, vòng lặp khoảng số bit của b, tối đa 63 vòng khi m<=Long.MAX_VALUE. Độ phức tạp O(log b) phép cộng modulo; không hình thành tích a*b trực tiếp. Demo dùng hướng B và đối chiếu với BigInteger trên 2.500 input ngẫu nhiên.
+For normalized a,b and m>0, the loop runs for the bit-length of b, at most 63 iterations when m<=Long.MAX_VALUE. Time complexity is O(log b) modular additions; the raw product `a*b` is never formed. The demo uses Approach B and verifies it against `BigInteger` across 2,500 random inputs.
 
-### 9.4. Bất biến của nhân nhị phân
+### 9.4. Invariant of Binary Multiplication
 
-Ban đầu:
+Initially:
 
 ```text
 result=0, factor=a, remaining=b.
 ```
 
-Tại mọi vòng có thể xem:
+At every iteration:
 
 ```text
 result + factor*remaining ≡ a_original*b_original (mod m).
 ```
 
-Nếu remaining lẻ, chuyển một factor sang result, sau đó chia đôi remaining. Nếu remaining chẵn, chỉ nhân đôi factor và chia đôi remaining. Dùng `addMod` để tính các phép cộng/nhân đôi phần dư, giữ mọi trạng thái trong `[0,m)`.
+When `remaining` is odd, add one `factor` into `result`, then halve `remaining`. When `remaining` is even, double `factor` and halve `remaining`. Using `addMod` for additions and doublings keeps all values in `[0,m)`.
 
-Vì remaining giảm theo chia đôi, thuật toán kết thúc sau O(log b) vòng. Khi remaining=0, bất biến cho:
+Because `remaining` halves each step, the algorithm terminates in O(log b) iterations. When `remaining=0`, the invariant gives:
 
 ```text
 result ≡ a_original*b_original (mod m)
 ```
 
-và do result đã chuẩn hóa, đó là phần dư cần trả.
+and since `result` is normalized, it is the desired remainder.
 
-### 9.5. `Long.remainderUnsigned` có thay thế nhân modulo không?
+### 9.5. Does `Long.remainderUnsigned` Replace Modular Multiplication?
 
-`Long.remainderUnsigned` giúp diễn giải số nguyên long như số unsigned trong phép chia dư, nhưng **không khôi phục các bit cao của tích 128-bit** đã bị mất vì phép nhân 64-bit. Nếu trước đó đã tính `a*b` bằng long và tràn, đổi `%m` sang `Long.remainderUnsigned` không biến nó thành phép nhân modulo chính xác.
+`Long.remainderUnsigned` treats `long` values as unsigned in division/remainder, yet it **cannot recover the lost upper bits of a 128-bit product** discarded by 64-bit multiplication. If `a*b` already overflowed in `long`, switching `%m` to `Long.remainderUnsigned` will not make it exact modular multiplication.
 
-## 10. Lũy thừa modulo bằng binary exponentiation
+## 10. Modular Exponentiation via Binary Exponentiation
 
-Muốn tính:
+To compute:
 
 ```text
 base^exponent mod m
 ```
 
-với `exponent>=0`, `m>0`, không tạo `base^exponent` nguyên trước. Ta dùng bình phương nhanh (*exponentiation by squaring*):
+with `exponent>=0`, `m>0`, without first forming `base^exponent`, use exponentiation by squaring:
 
 ```text
 result = 1 mod m
@@ -787,194 +787,194 @@ while exponent>0:
 return result
 ```
 
-Bất biến:
+Invariant:
 
 ```text
 result * factor^remaining
     ≡ base_original^exponent_original (mod m).
 ```
 
-Vòng lặp số bước O(log exponent). Vì `multiplyMod` bằng cộng nhị phân có O(log m) bước trong trường hợp tổng quát, chi phí demo là:
+The loop runs O(log exponent) steps. Since binary `multiplyMod` takes O(log m) steps in general, the demo's cost is:
 
 ```text
 O(log exponent * log m)
 ```
 
-phép cộng modulo. Nếu dùng nhân modulo nhanh hơn hoặc BigInteger được tối ưu, chi phí thực tế khác, nhưng vẫn phải kiểm soát overflow.
+modular additions. Faster modular multiplication or optimized `BigInteger` changes the practical cost, yet overflow control remains mandatory.
 
-### 10.1. Các trường hợp biên
+### 10.1. Edge Cases
 
 ```text
 exponent=0:
     base^0 mod m = 1 mod m.
 
 m=1:
-    mọi kết quả modulo = 0.
+    every modular result = 0.
 
-base âm:
-    trước tiên chuẩn hóa floorMod(base,m).
+negative base:
+    first normalize with floorMod(base,m).
 ```
 
-Ví dụ demo:
+Demo example:
 
 ```text
 powMod(-2,63,1000000007)=708828003
 ```
 
-Đầu vào âm không gây phần dư âm ở cuối vì code chuẩn hóa base.
+Negative inputs do not produce a negative final remainder because the base is normalized first.
 
-### 10.2. Vì sao không dùng `Math.pow`?
+### 10.2. Why Not Use `Math.pow`?
 
-`Math.pow` trả về `double` và có thể mất chính xác nguyên khi số lớn; sau đó ép sang long và `%m` không phục hồi các chữ số đã bị làm tròn. Ngoài ra, `double` có thể thành Infinity. Đối với modular exponentiation số nguyên, dùng thuật toán lũy thừa modulo hoặc `BigInteger.modPow` thay vì `Math.pow`.
+`Math.pow` returns `double` and loses integer precision for large values; casting to `long` and applying `%m` afterward cannot restore rounded digits. Moreover, `double` can overflow to Infinity. For integer modular exponentiation, use modular exponentiation or `BigInteger.modPow` instead of `Math.pow`.
 
-## 11. Nghịch đảo modulo và phép chia
+## 11. Modular Inverse and Division
 
-Muốn giải:
+To solve:
 
 ```text
 a*x ≡ 1 (mod m)
 ```
 
-ta tìm **nghịch đảo modulo** của a, ký hiệu `a^(-1) mod m`. Với m>1, nghịch đảo tồn tại **khi và chỉ khi**:
+we find the **modular inverse** of a, denoted `a^(-1) mod m`. For m>1, the inverse exists **if and only if**:
 
 ```text
 gcd(a,m)=1.
 ```
 
-Ví dụ:
+Example:
 
 ```text
 3*4 =12 ≡1 mod 11
 inverse(3,11)=4.
 ```
 
-Nhưng:
+However:
 
 ```text
 gcd(6,9)=3
 ```
 
-nên `6` **không có nghịch đảo modulo 9**. Việc chia thông thường `a/b` rồi lấy `%m` không tương đương nhân với nghịch đảo trong số học modulo.
+so `6` **has no modular inverse modulo 9**. Ordinary division `a/b` followed by `%m` is not equivalent to multiplying by the inverse in modular arithmetic.
 
-### 11.1. Cách tìm nghịch đảo
+### 11.1. Methods for Finding the Inverse
 
-Các phương pháp thường dùng:
+Common methods:
 
-- **Extended Euclidean algorithm**: tìm x,y sao cho `a*x+m*y=gcd(a,m)`; khi gcd=1, x chính là nghịch đảo theo modulo m.
-- **Fermat nhỏ**: nếu m=p là **số nguyên tố** và a không chia hết cho p, có thể tính `a^(p-2) mod p`.
-- **BigInteger.modInverse**: dùng thư viện cho số nguyên lớn và tránh overflow trong hệ số Euclid tự cài bằng long.
+- **Extended Euclidean algorithm**: finds x,y such that `a*x+m*y=gcd(a,m)`; when gcd=1, x is the modular inverse modulo m.
+- **Fermat's little theorem**: if m=p is **prime** and a is not divisible by p, compute `a^(p-2) mod p`.
+- **`BigInteger.modInverse`**: library implementation for large integers that avoids coefficient overflow in a hand-rolled `long` Euclid.
 
-Demo dùng:
+The demo uses:
 
 ```java
 BigInteger.valueOf(a)
     .modInverse(BigInteger.valueOf(m))
 ```
 
-sau khi chuẩn hóa và kiểm tra gcd=1. Không cần chứng minh m nguyên tố, vì điều kiện tổng quát là **coprime**. Nếu gcd≠1, mã ném `ArithmeticException`.
+after normalizing and verifying gcd=1. Primality of m is not required because the general condition is **coprimality**. If gcd≠1, the code throws `ArithmeticException`.
 
-### 11.2. Modulo không phải phép chia trường số thực
+### 11.2. Modulo Is Not Real-Field Division
 
-Ta có:
+We have:
 
 ```text
 a/b (mod m)
 ```
 
-chỉ hợp lệ dưới cách hiểu:
+valid only when interpreted as:
 
 ```text
 a * inverse(b,m) mod m
 ```
 
-khi nghịch đảo tồn tại. Nếu m không nguyên tố, có nhiều b không khả nghịch. Nếu b chia hết m, phép nghịch đảo không tồn tại. Đối với những bài toán có m nguyên tố, cần biết **m thực sự là prime** và b không tương đương 0.
+provided the inverse exists. When m is composite, many values b have no inverse. If b divides m (or shares a factor >1), no inverse exists. Problems assuming prime m require confirming **m is genuinely prime** and b≢0 (mod m).
 
-### 11.3. Có thể chia cả hai vế cho gcd không?
+### 11.3. Can Both Sides Be Divided by gcd?
 
-Với đồng dư tuyến tính:
+For a linear congruence:
 
 ```text
 b*x ≡ a (mod m)
 ```
 
-nếu `d=gcd(b,m)`, nghiệm tồn tại khi `d` chia a. Khi đó có thể rút gọn phương trình theo d và tìm nghiệm trong modulo `m/d`, nhưng không đồng nghĩa “b có nghịch đảo modulo m”. Bài toán giải đồng dư tuyến tính là việc khác với phép chia modulo trực tiếp. Hãy nêu rõ ngữ nghĩa yêu cầu trước khi code.
+if `d=gcd(b,m)`, solutions exist when `d` divides `a`. One can reduce the equation by d and solve modulo `m/d`, which is not the same as saying "b has an inverse modulo m." Solving a linear congruence is a different task from direct modular division; state the required semantics clearly before coding.
 
-## 12. Overflow trong trung gian thuật toán tối ưu
+## 12. Intermediate Overflow in Optimization Algorithms
 
-### 12.1. Cộng đường đi trong đồ thị
+### 12.1. Path Addition in Graphs
 
-Khi tính:
+When computing:
 
 ```text
 candidate = dist[u] + edgeWeight
 ```
 
-cần xét:
+check:
 
-- `dist[u]` có phải INF không?
-- `edgeWeight` có không âm nếu dùng Dijkstra không?
-- Tổng toán học có nằm trong miền hữu hạn không?
-- Phép cộng có overflow kiểu số không?
-- Comparator có ổn khi khoảng cách lớn không?
+- Is `dist[u]` equal to `INF`?
+- Is `edgeWeight` nonnegative when using Dijkstra?
+- Does the mathematical sum stay in the finite range?
+- Can the addition overflow the numeric type?
+- Does the comparator remain valid for large distances?
 
-Một lỗi trong bất kỳ điểm nào có thể tạo đường đi ngắn giả.
+A flaw in any of these can fabricate fake shortest paths.
 
-### 12.2. Tổng prefix và sliding window
+### 12.2. Prefix Sums and Sliding Windows
 
 ```java
 long prefix[i] = prefix[i-1] + a[i];
 ```
 
-Nếu `a[i]` có cả số âm và dương, tổng cuối có thể nhỏ nhưng prefix trung gian có thể vượt long. Dùng BigInteger nếu giới hạn input không đảm bảo. Nếu chỉ cần modulo m, cập nhật prefix bằng phép cộng modulo an toàn.
+If `a[i]` mixes negative and positive values, the final total might be small while intermediate prefix sums exceed `long`. Use `BigInteger` if input bounds are not guaranteed. If only a modulo m answer is needed, update prefix sums with safe modular addition.
 
-### 12.3. Binary search tính midpoint
+### 12.3. Midpoint Calculation in Binary Search
 
-Sai trong môi trường có thể tràn:
+Unsafe where sums can overflow:
 
 ```java
 int mid = (lo + hi) / 2;
 ```
 
-Nếu `lo,hi>=0` và tổng vượt Integer.MAX_VALUE, midpoint bị âm. Cách thường dùng khi `0<=lo<=hi`:
+If `lo,hi>=0` and their sum exceeds `Integer.MAX_VALUE`, midpoint turns negative. Standard form for `0<=lo<=hi`:
 
 ```java
 int mid = lo + (hi - lo) / 2;
 ```
 
-vì `hi-lo` không âm và <=Integer.MAX_VALUE trong hợp đồng đó. Nếu lo có thể âm rất lớn và hi rất lớn, ngay cả `hi-lo` có thể overflow; khi đó phải chọn phương thức tính trung điểm theo miền giá trị đã chứng minh hoặc dùng số rộng hơn.
+since `hi-lo` is nonnegative and <=Integer.MAX_VALUE under that contract. If `lo` can be hugely negative and `hi` hugely positive, even `hi-lo` can overflow; in that case choose a midpoint formula proved for that domain or a wider type.
 
-Trong Java hiện đại, một cách cẩn thận cho indices không âm có thể là:
+In modern Java, a careful idiom for nonnegative indices is:
 
 ```java
 int mid = (lo + hi) >>> 1;
 ```
 
-được dùng ở một số thư viện để khử tràn theo ngữ nghĩa unsigned, nhưng **không được tự áp dụng cho khoảng có chỉ số âm** mà chưa phân tích. Hãy chọn cách đơn giản nhất phù hợp hợp đồng index.
+used in some libraries for unsigned overflow-safe averaging, though it **must not be blindly applied to ranges with negative indices** without analysis. Pick the simplest form matching the index contract.
 
-### 12.4. Comparator dựa trên phép trừ
+### 12.4. Subtraction-Based Comparators
 
-Không viết:
+Do not write:
 
 ```java
 (a,b) -> a-b
 ```
 
-để so sánh int có thể sát hai đầu miền. `a-b` có thể overflow, gây comparator không nhất quán. Dùng:
+to compare `int` values near domain extremes. `a-b` can overflow, producing an inconsistent comparator. Use:
 
 ```java
 Integer.compare(a,b)
 Long.compare(a,b)
 ```
 
-hoặc các `Comparator.comparingInt/comparingLong` tương ứng.
+or `Comparator.comparingInt`/`comparingLong`.
 
-### 12.5. Hash dùng overflow cố ý khác tổng chi phí
+### 12.5. Intentional Overflow in Hashing vs. Total Cost Sums
 
-Nhiều hash/mixer 64-bit cố ý cho phép phép nhân/cộng wrap. Điều đó **hợp lệ trong thiết kế hash** nếu phép toán trên bit được chứng minh hoặc kiểm thử. Nhưng không nên “tái sử dụng kiểu hash-safe long arithmetic” làm arithmetic cho tiền/khoảng cách/tần suất. Ngữ nghĩa yêu cầu khác nhau.
+Many 64-bit hashes/mixers intentionally allow multiplication and addition to wrap. That is **valid in hash design** when bit-level behavior is proved or tested. Never reuse "hash-style wraparound `long` arithmetic" for money, distances, or frequencies; their semantic contracts differ.
 
-## 13. Vô cực với số thực `double` và `float`
+## 13. Infinity with Floating-Point `double` and `float`
 
-Java có các giá trị IEEE-754:
+Java has IEEE-754 special values:
 
 ```java
 Double.POSITIVE_INFINITY
@@ -982,14 +982,14 @@ Double.NEGATIVE_INFINITY
 Double.NaN
 ```
 
-Khác với `long INF` chỉ là **sentinel được người viết chọn**, `Double.POSITIVE_INFINITY` là một giá trị dấu phẩy động có biểu diễn đặc biệt.
+Unlike `long INF`, which is a **programmer-chosen sentinel**, `Double.POSITIVE_INFINITY` is a floating-point value with a dedicated representation.
 
 ```java
 double x = 1.0 / 0.0; // +Infinity
 double y = 0.0 / 0.0; // NaN
 ```
 
-Có thể kiểm tra:
+Check them with:
 
 ```java
 Double.isInfinite(x)
@@ -997,54 +997,54 @@ Double.isNaN(y)
 Double.isFinite(value)
 ```
 
-### 13.1. NaN làm hỏng các so sánh trực giác
+### 13.1. `NaN` Breaks Intuitive Comparisons
 
-Với `NaN`, các phép `<`, `>`, `==` thông thường đều không phản ánh thứ tự như số thực: `NaN==NaN` là false. Nếu một thuật toán tối ưu dùng `double`, phải xác định cách xử lý NaN thay vì trộn NaN vào comparators một cách im lặng.
+For `NaN`, ordinary `<`, `>`, `==` comparisons do not behave like real numbers: `NaN==NaN` is false. If an optimization algorithm uses `double`, define how `NaN` is handled instead of silently feeding `NaN` into comparators.
 
-### 13.2. `double` không thay thế số nguyên 64-bit chính xác
+### 13.2. `double` Does Not Replace Exact 64-Bit Integers
 
-`double` chỉ có 53 bit độ chính xác nhị phân cho các số nguyên (bao gồm bit ẩn) và không thể biểu diễn **mọi** số nguyên 64-bit. Dùng double để “tránh tràn long” có thể làm hai khoảng cách nguyên khác nhau bị làm tròn thành cùng số. Nếu yêu cầu đếm/chấm điểm chính xác, dùng long với hợp đồng cận hoặc BigInteger.
+`double` has only 53 bits of binary integer precision (including the implicit bit) and cannot represent **every** 64-bit integer. Using `double` to "avoid `long` overflow" can round two distinct integer distances to the same value. When exact counting or scoring is required, use `long` with bounded contracts or `BigInteger`.
 
-### 13.3. Khi nào dùng vô cực IEEE?
+### 13.3. When to Use IEEE Infinity?
 
-Trong một số thuật toán số thực, `Double.POSITIVE_INFINITY` là giá trị khởi tạo thuận tiện cho min-distance, nhưng phải kiểm soát NaN, số thực không chính xác, overflow sang Infinity, và giả thiết về trọng số. Không thể áp dụng quy tắc `long==INF` cho double không thay đổi, cũng không nên dùng phép so `==` cho các kết quả số thực tích lũy cần sai số.
+In some floating-point algorithms, `Double.POSITIVE_INFINITY` is a convenient initial min-distance, provided you control `NaN`, rounding inaccuracy, overflow to Infinity, and weight assumptions. You cannot transfer `long==INF` rules unchanged to `double`, nor use `==` for accumulated floating-point results needing tolerance.
 
-## 14. Xác định cận kiểu số trước khi cài đặt
+## 14. Determining Numeric Bounds Before Implementation
 
-Một checklist phân tích miền:
+A domain-analysis checklist:
 
-1. **Giới hạn đầu vào:** từng giá trị có thể lớn/nhỏ đến đâu?
-2. **Số lần tích lũy:** tổng có thể chứa tối đa bao nhiêu số?
-3. **Tích:** hai hệ số có thể lớn đến đâu? Có cần 128 bit trung gian?
-4. **Cực trị:** có thể gặp MIN_VALUE/MAX_VALUE hoặc số âm không?
-5. **Trạng thái đặc biệt:** INF được dành riêng cho “không tới” hay cho một giá trị thật?
-6. **Đáp án:** chính xác, modulo m hay so sánh tới một ngưỡng?
-7. **Comparator:** có dùng phép trừ có thể tràn không?
-8. **Oracle:** có công cụ độc lập (`BigInteger`, brute force, Bellman–Ford) kiểm tra trường hợp nhỏ?
-9. **Giới hạn dịch chuyển:** ép `long->int` có thể mất dữ liệu không?
-10. **Trách nhiệm lỗi:** nếu input vượt hợp đồng, throw, trả status riêng hay dùng BigInteger?
+1. **Input bounds:** how large or small can each value be?
+2. **Accumulation count:** how many terms at most can a sum hold?
+3. **Products:** how large can two factors be? Are 128-bit intermediates needed?
+4. **Extremes:** can `MIN_VALUE`/`MAX_VALUE` or negative numbers appear?
+5. **Special states:** is `INF` reserved for "unreachable" or could it be a real value?
+6. **Answer type:** exact, modulo m, or threshold comparison?
+7. **Comparator:** does it use subtraction that can overflow?
+8. **Oracle:** is there an independent check (`BigInteger`, brute force, Bellman–Ford) for small cases?
+9. **Narrowing casts:** can casting `long->int` lose data?
+10. **Error responsibility:** if input violates the contract, throw, return a distinct status, or use `BigInteger`?
 
-Nếu không chứng minh được một cận hữu hạn, dùng `BigInteger` cho phần tính chính xác hoặc nêu rõ rằng phiên bản tối ưu có giới hạn dữ liệu. **Không đoán cỡ số dựa vào vài ví dụ hoặc test mẫu.**
+If a finite bound cannot be proved, use `BigInteger` for exact arithmetic or document the optimized version's data limits explicitly. **Do not guess number sizes from a few sample tests.**
 
-## 15. Bộ quy tắc modulo an toàn trong Java
+## 15. Safe Modular Arithmetic Rules in Java
 
-Với `m>0` và phần dư chuẩn hóa `0<=a,b<m`:
+For `m>0` and normalized residues `0<=a,b<m`:
 
-| Phép toán | Cách làm an toàn | Giới hạn |
+| Operation | Safe Implementation | Constraint |
 | --- | --- | --- |
-| Chuẩn hóa số có dấu | `Math.floorMod(x,m)` | M phải dương |
-| Cộng modulo | So `a` với `m-b`, rồi cộng hoặc trừ | a,b đã chuẩn hóa |
-| Trừ modulo | `a>=b ? a-b : m-(b-a)` | a,b đã chuẩn hóa |
-| Nhân modulo | Binary multiply bằng `addMod`, hoặc BigInteger | Không tạo `a*b` trong long |
-| Lũy thừa modulo | Binary exponentiation + `multiplyMod` | exp không âm, m dương |
-| Nghịch đảo modulo | Extended Euclid hoặc BigInteger `.modInverse()` | Chỉ có khi gcd(a,m)=1, m>1 |
-| Phép chia modulo | Nhân với nghịch đảo | Phải tồn tại nghịch đảo |
+| Normalize signed integer | `Math.floorMod(x,m)` | `m` must be positive |
+| Modular addition | Compare `a` vs. `m-b`, then add or subtract | `a,b` already normalized |
+| Modular subtraction | `a>=b ? a-b : m-(b-a)` | `a,b` already normalized |
+| Modular multiplication | Binary multiply via `addMod`, or `BigInteger` | Never form `a*b` in `long` |
+| Modular exponentiation | Binary exponentiation + `multiplyMod` | Nonnegative exp, positive m |
+| Modular inverse | Extended Euclid or `BigInteger.modInverse()` | Exists iff `gcd(a,m)=1`, `m>1` |
+| Modular division | Multiply by inverse | Inverse must exist |
 
-Đừng gọi `Math.floorMod` mỗi lần cho một giá trị đã chuẩn hóa nếu vấn đề hiệu năng rất nhạy, nhưng **đừng hy sinh correctness** trước khi có benchmark và chứng minh.
+Avoid calling `Math.floorMod` repeatedly on already-normalized values in performance-critical loops, yet **never sacrifice correctness** prior to benchmarking and proving bounds.
 
-### 15.1. Bảo vệ tính đúng cho số gần `Long.MAX_VALUE`
+### 15.1. Preserving Correctness Near `Long.MAX_VALUE`
 
-Với:
+With:
 
 ```text
 m = 9223372036854775807
@@ -1052,7 +1052,7 @@ a = m-2
 b = m-3
 ```
 
-Tích toán học của a và b quá lớn cho long. Tuy nhiên:
+the mathematical product of a and b far exceeds `long`. However:
 
 ```text
 a ≡ -2 (mod m)
@@ -1061,68 +1061,68 @@ b ≡ -3 (mod m)
 a*b ≡ 6 (mod m).
 ```
 
-Hàm `multiplyMod` demo trả 6 bằng cộng modulo nhị phân, không tạo tích.
+The demo's `multiplyMod` returns 6 using binary modular addition without ever forming the product.
 
-Tổng:
+Sum:
 
 ```text
 a+b ≡ -5 (mod m) = m-5
                   = 9223372036854775802.
 ```
 
-Hàm `addMod` demo trả đúng mà không overflow.
+The demo's `addMod` returns the exact result without overflow.
 
-## 16. Đánh giá độ phức tạp các giải pháp
+## 16. Complexity Analysis of the Approaches
 
-Giả sử mô hình máy coi cộng/so sánh long là O(1), `m>0` và b đã chuẩn hóa:
+Assuming a machine model where `long` addition/comparison is O(1), `m>0`, and `b` is normalized:
 
-| Tác vụ | Thời gian theo số bước | Bộ nhớ phụ |
+| Task | Step Complexity | Auxiliary Space |
 | --- | --- | --- |
-| `normalize` với `Math.floorMod` | O(1) | O(1) |
+| `normalize` with `Math.floorMod` | O(1) | O(1) |
 | `addMod` | O(1) | O(1) |
-| `multiplyMod` | O(log b) vòng | O(1) |
-| `powerMod` | O(log exponent × log m) cộng modulo | O(1) |
-| `inverseMod` qua BigInteger | Phụ thuộc bit length và thuật toán Euclid trong thư viện | BigInteger temporaries |
-| `choose(n,k)` BigInteger | O(k) bước nhân/chia số lớn | Tăng theo số bit của đáp án |
-| Dijkstra với binary heap | O((V+E) log V) hoặc thường viết O((V+E) log V) với lazy duplicate heap (điều chỉnh log theo số entries) | O(V+E) |
-| Bellman–Ford oracle | O(VE) | O(V) ngoài graph |
+| `multiplyMod` | O(log b) iterations | O(1) |
+| `powerMod` | O(log exponent × log m) modular adds | O(1) |
+| `inverseMod` via `BigInteger` | Depends on bit length and library Euclid algorithm | `BigInteger` temporaries |
+| `choose(n,k)` `BigInteger` | O(k) big-integer multiply/divide steps | Grows with answer bit-length |
+| Dijkstra with binary heap | O((V+E) log V) or typically written O((V+E) log V) with lazy-duplicate heap (log adjusted by entry count) | O(V+E) |
+| Bellman–Ford oracle | O(VE) | O(V) beyond graph |
 
-**Chi tiết Dijkstra:** Khi dùng priority queue không có decrease-key, số phần tử queue có thể là O(E) nên phân tích cẩn thận là `O((V+E) log(V+E))` trong mô hình graph tổng quát. Với simple graph E<=V², ta có log E=O(log V), thường rút thành `O((V+E) log V)`. Với multigraph có vô số cạnh song song theo V, không tự đồng nhất log E với log V. Code demo dùng lazy insertion và bỏ stale entries.
+**Dijkstra detail:** With a priority queue lacking decrease-key, queue size can reach O(E), so a careful bound in general graphs is `O((V+E) log(V+E))`. On simple graphs E<=V², giving log E=O(log V), commonly simplified to `O((V+E) log V)`. On multigraphs with arbitrarily many parallel edges relative to V, do not equate log E with log V. The demo uses lazy insertion and skips stale entries.
 
-**Chi tiết BigInteger:** Nếu kích thước bit không còn cố định, các phép nhân/chia BigInteger không còn O(1); chi phí phụ thuộc số chữ số và thuật toán nội bộ. Vì bài nói về tràn số và cận bộ nhớ, cần phân biệt cận trên **mô hình từ máy 64-bit** với mô hình bit complexity.
+**`BigInteger` detail:** When bit lengths are unbounded, `BigInteger` multiplications and divisions are no longer O(1); cost depends on digit count and internal algorithms. Because this lesson addresses overflow and memory limits, distinguish **64-bit word-RAM bounds** from bit-complexity models.
 
-### 16.1. Khi nào tối ưu nhân modulo hơn repeated doubling?
+### 16.1. When to Optimize Modular Multiplication Beyond Repeated Doubling?
 
-Nếu phải thực hiện hàng triệu phép nhân modulo với m lớn, O(log m) phép cộng cho mỗi phép có thể tốn CPU. Có thể nghiên cứu:
+If millions of modular multiplications with large m are needed, O(log m) additions per multiplication can become CPU-heavy. Options to explore include:
 
-- `BigInteger` đã tối ưu trên số lớn;
-- Montgomery multiplication khi modulus phù hợp;
+- `BigInteger` already tuned for large numbers;
+- Montgomery multiplication when the modulus fits;
 - Barrett reduction;
-- Các thủ thuật dùng unsigned multiplication high bits hoặc phần cứng hỗ trợ, với chứng minh cẩn thận.
+- Techniques using unsigned high-bit multiplication or hardware intrinsics, with careful proofs.
 
-Không sao chép một mẹo nhân 128-bit/64-bit phụ thuộc ngôn ngữ khác vào Java rồi tin rằng ép kiểu `long` là đủ. Ưu tiên **đúng trước** và chỉ tối ưu sau khi benchmark.
+Never copy a 128-bit/64-bit multiplication trick from another language into Java assuming a `long` cast suffices. Prioritize **correctness first** and optimize only after benchmarking.
 
-## 17. Ví dụ chạy độc lập Java 17+
+## 17. Standalone Java 17+ Example
 
-Tệp **`IntegerInfinityModuloDemo.java`** chứa:
+The file **`IntegerInfinityModuloDemo.java`** contains:
 
-- `normalize`: đưa số nguyên có dấu về phần dư không âm bằng `Math.floorMod`.
-- `addMod`: cộng hai phần dư theo phép so sánh, **không bao giờ cộng quá m−1 trong long**.
-- `multiplyMod`: nhân theo bit bằng cộng modulo an toàn.
-- `powerMod`: lũy thừa nhị phân với số mũ không âm.
-- `inverseMod`: dùng `BigInteger.modInverse`, chỉ khi gcd=1.
-- `choose`: tính tổ hợp chính xác bằng BigInteger.
-- `INF` và `addFiniteDistance`: giữ bất biến mọi khoảng cách hữu hạn `<INF`.
-- `dijkstra`: weighted directed graph, chỉ trọng số không âm, dùng comparator không trừ.
-- `exactDistances`: oracle Bellman–Ford dùng BigInteger trên đồ thị nhỏ.
-- `randomOracles`: 2.500 phép cộng/nhân modulo lớn, 700 phép lũy thừa, 400 phép nghịch đảo và 350 đồ thị để kiểm tra kết quả Dijkstra.
-- `expectFailure`: xác nhận các input không hợp lệ/overflow bị phát hiện đúng lớp lỗi.
+- `normalize`: maps signed integers to nonnegative residues via `Math.floorMod`.
+- `addMod`: adds two residues by comparison, **never producing a value above m−1 in `long`**.
+- `multiplyMod`: bitwise multiplication via safe modular addition.
+- `powerMod`: binary exponentiation for nonnegative exponents.
+- `inverseMod`: uses `BigInteger.modInverse`, only when gcd=1.
+- `choose`: computes exact combinations with `BigInteger`.
+- `INF` and `addFiniteDistance`: enforces the invariant that all finite distances are `<INF`.
+- `dijkstra`: weighted directed graph, nonnegative weights only, non-subtracting comparator.
+- `exactDistances`: Bellman–Ford oracle using `BigInteger` on small graphs.
+- `randomOracles`: 2,500 large modular add/multiply checks, 700 modular powers, 400 modular inverses, and 350 graphs testing Dijkstra.
+- `expectFailure`: confirms invalid inputs and overflows trigger the expected exception types.
 
-Trong `randomOracles`, các phép toán modulo được so với `BigInteger` **độc lập** với thuật toán tối ưu. Các đồ thị ngẫu nhiên có trọng số không âm nhỏ và số đỉnh không quá 9; oracle Bellman–Ford đúng trong phạm vi đó và không dùng lại Dijkstra để tự kiểm.
+In `randomOracles`, modular operations are compared against `BigInteger` **independently** of the optimized algorithm. Random graphs have small nonnegative weights and at most 9 vertices; the Bellman–Ford oracle is exact within that domain and avoids using Dijkstra to check itself.
 
-**Không có phép đo hiệu năng thời gian thực**, không sinh số ngẫu nhiên bảo mật và không tạo file/thư viện ngoài Java standard library.
+**No wall-clock performance benchmarks are run**, no cryptographic RNG is used, and no external files or libraries beyond the Java standard library are required.
 
-### 17.1. Mã đầy đủ
+### 17.1. Full Source Code
 
 ```java
 import java.math.BigInteger;
@@ -1461,16 +1461,16 @@ public class IntegerInfinityModuloDemo {
 }
 ```
 
-### 17.2. Cách biên dịch và chạy
+### 17.2. Compile and Run
 
-Dùng JDK 17+:
+With JDK 17+:
 
 ```bash
 javac IntegerInfinityModuloDemo.java
 java IntegerInfinityModuloDemo
 ```
 
-**Stdout chính xác của chương trình với seed cố định:**
+**Exact stdout of the program with the fixed seed:**
 
 ```text
 int wrap: -2147483648, long wrap: -9223372036854775808
@@ -1487,351 +1487,351 @@ Reserved INF range guard: PASS
 Random oracle QA: PASS (2500 mod-add/multiply, 700 mod-powers, 400 inverse cases, 350 graphs)
 ```
 
-### 17.3. Phân tích từng dòng kết quả
+### 17.3. Line-by-Line Result Analysis
 
-**`int wrap` và `long wrap`:** Cộng 1 vào giá trị nguyên dương lớn nhất của mỗi kiểu sinh giá trị âm nhỏ nhất theo ngữ nghĩa wrap. Đây là minh chứng Java không tự throw khi dùng phép `+` nguyên thủy.
+**`int wrap` and `long wrap`:** Adding 1 to the maximum positive value of each type wraps to the minimum negative value. This shows Java does not automatically throw on primitive `+`.
 
-**`Promotion`:** `50_000*50_000` trong int tràn thành −1.794.967.296 rồi mới được gán vào long; ép một toán hạng lên long **trước phép nhân** trả 2.500.000.000.
+**`Promotion`:** `50_000*50_000` in `int` overflows to −1,794,967,296 before assignment to `long`; casting one operand to `long` **before multiplication** returns 2,500,000,000.
 
-**`Exact arithmetic guards`:** Chương trình xác nhận bốn trường hợp overflow/thu hẹp không hợp lệ làm `Math.addExact`, `Math.multiplyExact`, `Math.negateExact` và `Math.toIntExact` báo `ArithmeticException`.
+**`Exact arithmetic guards`:** The program verifies four overflow/invalid narrowing cases cause `Math.addExact`, `Math.multiplyExact`, `Math.negateExact`, and `Math.toIntExact` to throw `ArithmeticException`.
 
-**`Negative modulo`:** Toán tử `%` Java của -7 với 5 trả -2, còn `floorMod` trả 3 chuẩn hóa.
+**`Negative modulo`:** Java's `%` operator on −7 and 5 yields −2, whereas `floorMod` returns the normalized 3.
 
-**`Long.MIN_VALUE mod Long.MAX_VALUE`:** Xử lý số âm nhỏ nhất mà không dùng `Math.abs`, trả 9.223.372.036.854.775.806.
+**`Long.MIN_VALUE mod Long.MAX_VALUE`:** Handles the minimum negative `long` without `Math.abs`, returning 9,223,372,036,854,775,806.
 
-**`Large mod`:** Cộng hai phần dư sát modulus lớn nhất không overflow và nhân hai phần dư sát modulus cho ra 6 đúng theo đồng dư (−2)×(−3)=6.
+**`Large mod`:** Adding two residues near the maximum modulus without overflow and multiplying two residues near the modulus yields 6 per `(−2)×(−3)=6`.
 
-**`powMod`:** Lũy thừa modulo của base âm, số mũ 63 và modulus 1.000.000.007 trả 708.828.003, được tính bằng binary exponentiation và nhân modulo an toàn.
+**`powMod`:** Modular exponentiation of a negative base, exponent 63, and modulus 1,000,000,007 returns 708,828,003, computed via binary exponentiation and safe modular multiplication.
 
-**`inverse` và `C(67,33)`:** Nghịch đảo của 3 modulo 11 là 4. Giá trị tổ hợp vượt long được in chính xác bằng BigInteger.
+**`inverse` and `C(67,33)`:** The inverse of 3 modulo 11 is 4. The binomial value exceeding `long` is printed accurately using `BigInteger`.
 
-**`Inverse existence`:** Nghịch đảo của 6 modulo 9 bị từ chối vì gcd≠1. Modulus 0 cũng bị từ chối.
+**`Inverse existence`:** The inverse of 6 modulo 9 is rejected because gcd≠1. Modulus 0 is also rejected.
 
-**`Dijkstra`:** Đường đi hữu hạn được in bằng số, đỉnh 5 không thể tới được in ký hiệu INF. Phép cộng đạt/qua miền sentinel được phát hiện và throw.
+**`Dijkstra`:** Finite paths print numerically, while unreachable vertex 5 prints `INF`. Additions reaching or crossing the sentinel range are caught and thrown.
 
-**`Random oracle QA`:** 2.500 cặp phép cộng/nhân modulo long được so với BigInteger, trong đó 700 trường hợp còn có lũy thừa modulo; 400 trường hợp nghịch đảo có hoặc không tồn tại được kiểm tra theo gcd; 350 đồ thị có trọng số nhỏ so Dijkstra với Bellman–Ford BigInteger. **Đây là kiểm thử tính đúng, không phải bảo đảm xác suất rằng mọi phép toán trên tất cả đầu vào đều đúng chỉ vì test random qua.** Các bất biến/điều kiện đã được trình bày riêng.
+**`Random oracle QA`:** 2,500 pairs of modular `long` additions and multiplications are compared with `BigInteger`, 700 of which also test modular exponentiation; 400 inverse existence/non-existence cases are checked via gcd; 350 small weighted graphs compare Dijkstra against `BigInteger` Bellman–Ford. **This is correctness testing, not a probabilistic guarantee that every input in the domain is bug-free merely because random tests passed.** Invariants and conditions are stated separately.
 
-## 18. Bất biến và tính đúng của các thành phần
+## 18. Invariants and Correctness of Components
 
 ### 18.1. `addMod`
 
-Tiền điều kiện:
+Preconditions:
 
 ```text
 m>0, 0<=a,b<m.
 ```
 
-Nếu `a<m-b`, `a+b<m` và `a+b` không overflow. Nếu `a>=m-b`, kết quả cần là `a+b-m=a-(m-b)`, dùng phép trừ hai số hợp lệ nên không overflow và nằm trong `[0,m)`. Kết quả đồng dư a+b trong cả hai nhánh.
+If `a<m-b`, `a+b<m` and `a+b` does not overflow. If `a>=m-b`, the desired result is `a+b-m=a-(m-b)`, computed by subtracting two valid values without overflow and yielding a result in `[0,m)`. Both branches stay congruent to a+b.
 
 ### 18.2. `multiplyMod`
 
-Tại mỗi vòng, giữ quan hệ đồng dư:
+Each iteration preserves the congruence:
 
 ```text
 result + a*remaining ≡ A*B (mod m).
 ```
 
-Khi remaining lẻ, cộng a vào result; sau đó chia đôi remaining và nhân đôi a. Các phép cộng dùng `addMod`, kết quả luôn chuẩn hóa. Khi remaining thành 0, result là phần dư tích.
+When `remaining` is odd, add `a` to `result`; then halve `remaining` and double `a`. Additions use `addMod`, keeping values normalized. When `remaining` becomes 0, `result` is the modular product.
 
 ### 18.3. `powerMod`
 
-Tại mỗi vòng:
+Each iteration preserves:
 
 ```text
 result * factor^remaining
     ≡ base_original^exponent_original (mod m).
 ```
 
-Nếu remaining lẻ, nhân factor vào result; sau đó bình phương factor và giảm remaining. Mọi phép nhân dùng `multiplyMod`, không tạo lũy thừa nguyên khổng lồ. Cuối vòng remaining=0, result là phần dư mong muốn.
+When `remaining` is odd, multiply `result` by `factor`; then square `factor` and halve `remaining`. All multiplications use `multiplyMod`, avoiding huge raw integer powers. When `remaining=0`, `result` is the desired remainder.
 
 ### 18.4. `addFiniteDistance`
 
-Tiền điều kiện distance và weight không âm, nhỏ hơn INF. Nếu `weight>=INF-distance`, phép cộng không có đại diện hợp lệ `<INF`, nên ném lỗi. Nếu ngược lại, `distance+weight<INF` và vì INF<MAX, phép cộng nằm trong miền long. Như vậy **không nhầm đường đi hữu hạn với unreachable sentinel** trên mọi kết quả trả thành công.
+Preconditions: distance and weight are nonnegative and strictly less than `INF`. If `weight>=INF-distance`, the sum has no valid representation `<INF`, so an exception is thrown. Otherwise `distance+weight<INF`, and since `INF<MAX`, the sum fits in `long`. Thus **finite paths are never confused with the unreachable sentinel** on any successful return.
 
 ### 18.5. Dijkstra
 
-Mọi cạnh có trọng số không âm và mọi relaxation được biểu diễn chính xác trong miền `<INF` nếu chương trình trả thành công. Khi lấy một đỉnh có khoảng cách nhỏ nhất khỏi priority queue, tính chất nonnegative weights đảm bảo khoảng cách ấy không thể cải thiện bằng một đường đi qua đỉnh chưa xử lý có khoảng cách lớn hơn. Các relaxation an toàn và comparator đúng thứ tự, nên kết quả hữu hạn là shortest distances; các đỉnh không có đường đi vẫn giữ INF.
-
-Một thuật toán đúng trong số học toán học có thể thất bại ở máy nếu không bảo vệ biểu diễn. Do đó chứng minh tính đúng ở đây phải kèm **hợp đồng số học**, không chỉ định lý Dijkstra trừu tượng.
-
-## 19. Các lỗi thường gặp
-
-1. Dùng `int` cho tổng mà cận lớn nhất có thể vượt 2.147.483.647.
-2. Nghĩ phép cộng int/long overflow trong Java tự ném exception.
-3. Viết `long answer=intA*intB` rồi tin không overflow.
-4. Ép kết quả sau khi phép nhân đã tràn thay vì ép toán hạng trước.
-5. Dùng long nhưng không tính trường hợp tích hai long vẫn vượt miền.
-6. Dùng `Math.abs(Long.MIN_VALUE)` rồi tin kết quả không âm.
-7. Dùng dấu `-` để đảo `Long.MIN_VALUE` mà không xử lý overflow.
-8. Tưởng `longValue()` của BigInteger luôn giữ đúng giá trị.
-9. Dùng `(int)largeLong` mà không kiểm tra phạm vi cần thiết.
-10. Dùng `Math.pow` double để tính số nguyên lớn chính xác.
-11. Dùng `double` để biểu diễn chính xác mọi số nguyên 64-bit.
-12. Coi `Double.POSITIVE_INFINITY` giống hệt một sentinel long.
-13. Không kiểm tra NaN khi tính toán số thực có comparators.
-14. Dùng `Long.MAX_VALUE` làm INF rồi cộng trọng số trực tiếp.
-15. Chọn `INF=Long.MAX_VALUE/4` rồi cho rằng mọi phép cộng đều an toàn.
-16. Relax một cạnh từ trạng thái unreachable mà không kiểm tra.
-17. Cho phép kết quả hữu hạn đúng bằng INF nhưng lại dùng INF nghĩa unreachable.
-18. Dùng `Math.min(INF,dist+w)` khi `dist+w` có thể tràn trước.
-19. Bão hòa kết quả về INF rồi mặc định trả lời shortest path chính xác.
-20. Dùng -1 cho unreachable khi -1 có thể là đáp án hợp lệ.
-21. Dùng Dijkstra cho trọng số âm vì tin kiểu long rộng đủ.
-22. Dùng comparator `(int)(a.distance-b.distance)` cho long.
-23. Dùng `a-b` comparator int có thể overflow.
-24. Không bỏ stale entries của Dijkstra lazy queue.
-25. Nhầm INF dành riêng với khoảng cách hữu hạn rất lớn.
-26. Không tính đường đi ứng viên vượt INF dù đường tối ưu có thể vẫn nhỏ.
-27. Không kiểm thử đồ thị rời rạc hoặc đỉnh không thể tới.
-28. Dùng phần dư Java `%` và tin kết quả với số âm luôn không âm.
-29. Dùng `Math.abs(x)%m` để chuẩn hóa modulo, hỏng với MIN_VALUE.
-30. Viết `((x%m)+m)%m` mà không xét overflow khi m sát MAX.
-31. Để modulus bằng 0 hoặc âm mà không kiểm tra hợp đồng.
-32. Quên `x mod 1=0`.
-33. Viết `(a+b)%m` với a,b gần long MAX mà không xử lý overflow.
-34. Viết `(a*b)%m` dù a*b vượt long.
-35. Đổi `%` sang `remainderUnsigned` sau tích long đã tràn rồi tưởng đúng.
-36. Dùng cộng modulo với a,b chưa chuẩn hóa nhưng bỏ kiểm tra đầu vào.
-37. Viết binary multiplication mà không giữ invariant đồng dư.
-38. Dùng `Math.pow` để tính `a^b mod m`.
-39. Quên `a^0 mod m=1 mod m`.
-40. Bỏ chuẩn hóa base âm trước lũy thừa modulo.
-41. Cho rằng mọi số khác 0 đều có nghịch đảo modulo m.
-42. Chia hai phần dư modulo như phép chia số nguyên thông thường.
-43. Dùng Fermat `a^(m-2)` khi m không được chứng minh nguyên tố.
-44. Dùng nghịch đảo modulo cho a chia hết m.
-45. Coi `waysMod==0` là chứng minh có đúng 0 cách thật.
-46. Coi phần dư modulo là số cách chính xác thay vì kết quả đã rút gọn.
-47. Tính tổ hợp bằng long mà không kiểm tra cận.
-48. Bỏ exception trong `Math.addExact` rồi thay bằng một giá trị 0 giả.
-49. Dùng chính hàm modular multiplication làm oracle kiểm tra nó.
-50. Không thử số sát MIN/MAX, modulus=1 và khóa/đỉnh không thể tới.
-51. Chỉ kiểm thử số dương nhỏ nên bỏ lọt overflow âm/dương.
-52. Nhầm một test random thành chứng minh toàn bộ miền long.
-53. Không phân biệt lỗi đầu vào vượt hợp đồng với lỗi thuật toán.
-54. Tối ưu sang bit tricks mà chưa chứng minh phép toán giữ được phần dư.
-55. Viết lại biểu thức toán học tương đương nhưng không xét overflow của **trung gian**.
-56. Không tính chi phí BigInteger trong phân tích bộ nhớ/thời gian.
-57. Giữ INF ở mảng long nhưng in giá trị thô như khoảng cách thật.
-58. Không ghi rõ modulus là dương và phần dư thuộc `[0,m)`.
-59. Dùng phép cộng dồn của `Arrays.stream(int[]).sum()` mà không biết trả int.
-60. Quên thử `Long.MIN_VALUE / -1` và phân biệt overflow chia với chia cho 0.
+All edges have nonnegative weights and every relaxation stays strictly `<INF` if the program returns normally. When popping the unvisited vertex with minimum label from the priority queue, nonnegativity guarantees its distance cannot be improved through any unvisited vertex with a larger label. Safe relaxations and a properly ordered comparator ensure finite results are exact shortest distances, while unreachable vertices keep `INF`.
+
+An algorithm that is sound in mathematical integer arithmetic can still fail on a machine unless representations are guarded. Therefore a correctness proof here must include the **numeric contract**, not just abstract Dijkstra's theorem.
+
+## 19. Common Mistakes
+
+1. Using `int` for sums whose upper bound can exceed 2,147,483,647.
+2. Thinking `int`/`long` overflow in Java automatically throws an exception.
+3. Writing `long answer=intA*intB` and assuming it cannot overflow.
+4. Casting the result after multiplication has already overflowed instead of casting operands beforehand.
+5. Using `long` without considering that the product of two `long`s can still overflow.
+6. Calling `Math.abs(Long.MIN_VALUE)` and assuming a nonnegative result.
+7. Negating `Long.MIN_VALUE` with `-` without handling overflow.
+8. Assuming `BigInteger.longValue()` always preserves the exact value.
+9. Using `(int)largeLong` without required range checks.
+10. Using `double`-returning `Math.pow` for exact large-integer powers.
+11. Using `double` to represent all 64-bit integers accurately.
+12. Treating `Double.POSITIVE_INFINITY` identically to a `long` sentinel.
+13. Ignoring `NaN` in floating-point algorithms with comparators.
+14. Using `Long.MAX_VALUE` as `INF` and adding edge weights directly.
+15. Choosing `INF=Long.MAX_VALUE/4` and assuming every addition is safe.
+16. Relaxing edges out of an unreachable state without checking.
+17. Allowing finite results equal to `INF` while using `INF` to mean unreachable.
+18. Using `Math.min(INF,dist+w)` when `dist+w` can overflow beforehand.
+19. Clamping results to `INF` and assuming shortest-path answers remain exact.
+20. Using `-1` for unreachable when `-1` can be a valid answer.
+21. Running Dijkstra with negative weights assuming `long` is wide enough.
+22. Using comparator `(int)(a.distance-b.distance)` for `long`s.
+23. Using `a-b` comparator on `int`s that can overflow.
+24. Forgetting to skip stale entries in lazy Dijkstra priority queues.
+25. Confusing reserved `INF` with very large finite distances.
+26. Failing to account for candidate paths exceeding `INF` even when the optimal path is small.
+27. Not testing disconnected graphs or unreachable vertices.
+28. Using Java's `%` operator and assuming negative dividends yield nonnegative remainders.
+29. Writing `Math.abs(x)%m` to normalize modulo, failing on `MIN_VALUE`.
+30. Writing `((x%m)+m)%m` without checking overflow when m is near `MAX`.
+31. Leaving modulus 0 or negative unchecked against the contract.
+32. Forgetting `x mod 1=0`.
+33. Writing `(a+b)%m` with a,b near `long` MAX without handling overflow.
+34. Writing `(a*b)%m` when `a*b` exceeds `long`.
+35. Switching `%` to `remainderUnsigned` after `long` multiplication has already overflowed.
+36. Calling modular addition on unnormalized a,b while skipping input validation.
+37. Implementing binary multiplication without preserving the congruence invariant.
+38. Using `Math.pow` to compute `a^b mod m`.
+39. Forgetting `a^0 mod m=1 mod m`.
+40. Skipping normalization of negative bases prior to modular exponentiation.
+41. Assuming every nonzero number has a modular inverse modulo m.
+42. Dividing two modular residues like ordinary integer division.
+43. Using Fermat's `a^(m-2)` when m is not proved prime.
+44. Requesting a modular inverse for `a` divisible by `m`.
+45. Treating `waysMod==0` as proof that exact ways equal 0.
+46. Treating a modular remainder as an exact count instead of a reduced value.
+47. Computing combinatorics in `long` without checking bounds.
+48. Catching `Math.addExact` exceptions and substituting a fake 0.
+49. Using the modular multiplication function as its own oracle.
+50. Omitting tests near MIN/MAX, `modulus=1`, and unreachable vertices.
+51. Testing only small positive integers and missing signed overflows.
+52. Mistaking passing random tests for a proof over the entire `long` domain.
+53. Failing to separate out-of-contract input errors from algorithm bugs.
+54. Optimizing with bit tricks without proving remainder preservation.
+55. Rewriting an algebraically equivalent expression without checking **intermediate** overflow.
+56. Omitting `BigInteger` bit-length costs from time/space analysis.
+57. Keeping `INF` in a `long` array and printing the raw sentinel as a real distance.
+58. Failing to document that modulus is positive and residues lie in `[0,m)`.
+59. Using `Arrays.stream(int[]).sum()` unaware that it returns `int`.
+60. Forgetting to test `Long.MIN_VALUE / -1` and distinguishing division overflow from division by 0.
 
-## 20. Bài tập tự luyện kèm đáp án
+## 20. Practice Exercises with Answers
 
-**Bài 1.** Miền giá trị của int trong Java?
+**Q1.** Value range of `int` in Java?
 
-**Đáp án:** `[-2^31,2^31-1]`, tức −2.147.483.648 đến 2.147.483.647.
+**Answer:** `[-2^31,2^31-1]`, i.e., −2,147,483,648 to 2,147,483,647.
 
-**Bài 2.** `Integer.MAX_VALUE + 1` cho kết quả gì khi dùng phép cộng int nguyên thủy?
+**Q2.** What does `Integer.MAX_VALUE + 1` yield with primitive `int` addition?
 
-**Đáp án:** `Integer.MIN_VALUE`, tức −2.147.483.648.
+**Answer:** `Integer.MIN_VALUE`, i.e., −2,147,483,648.
 
-**Bài 3.** `Long.MAX_VALUE+1` kết quả gì?
+**Q3.** What does `Long.MAX_VALUE+1` yield?
 
-**Đáp án:** `Long.MIN_VALUE` khi wrap.
+**Answer:** `Long.MIN_VALUE` upon wraparound.
 
-**Bài 4.** `int a=50000,b=50000; long x=a*b;` kết quả?
+**Q4.** `int a=50000,b=50000; long x=a*b;` result?
 
-**Đáp án:** −1.794.967.296, vì phép nhân được tính bằng int trước.
+**Answer:** −1,794,967,296, because multiplication runs in `int` first.
 
-**Bài 5.** Sửa bài 4 để có tích chính xác?
+**Q5.** Fix Q4 to get the exact product?
 
-**Đáp án:** `long x=(long)a*b`, cho 2.500.000.000.
+**Answer:** `long x=(long)a*b`, giving 2,500,000,000.
 
-**Bài 6.** `Math.addExact(Integer.MAX_VALUE,1)` cho kết quả?
+**Q6.** What does `Math.addExact(Integer.MAX_VALUE,1)` do?
 
-**Đáp án:** Ném `ArithmeticException`, không trả số int wrap.
+**Answer:** Throws `ArithmeticException` instead of returning a wrapped `int`.
 
-**Bài 7.** `Math.negateExact(Long.MIN_VALUE)`?
+**Q7.** `Math.negateExact(Long.MIN_VALUE)`?
 
-**Đáp án:** Ném `ArithmeticException`, vì giá trị đối dấu không vừa long.
+**Answer:** Throws `ArithmeticException`, because the negated value does not fit in `long`.
 
-**Bài 8.** `Math.abs(Long.MIN_VALUE)` là số dương không?
+**Q8.** Is `Math.abs(Long.MIN_VALUE)` positive?
 
-**Đáp án:** Không; nó vẫn là Long.MIN_VALUE do giới hạn biểu diễn.
+**Answer:** No; it remains `Long.MIN_VALUE` due to representation limits.
 
-**Bài 9.** Vì sao `BigInteger.longValue()` không phải phép chuyển chính xác được kiểm chứng?
+**Q9.** Why is `BigInteger.longValue()` not a checked exact conversion?
 
-**Đáp án:** Nó có thể chỉ giữ 64 bit thấp; dùng `longValueExact()` khi bắt buộc không mất dữ liệu.
+**Answer:** It keeps only the low 64 bits; use `longValueExact()` when losslessness is mandatory.
 
-**Bài 10.** `C(67,33)` có vừa long signed không?
+**Q10.** Does `C(67,33)` fit in a signed `long`?
 
-**Đáp án:** Không; 14.226.520.737.620.288.370 > Long.MAX_VALUE.
+**Answer:** No; 14,226,520,737,620,288,370 > `Long.MAX_VALUE`.
 
-**Bài 11.** Tại sao dùng `INF=Long.MAX_VALUE` rồi cộng trọng số có thể sai?
+**Q11.** Why can using `INF=Long.MAX_VALUE` and adding weights fail?
 
-**Đáp án:** Vì INF là sentinel, phép cộng có thể tràn thành âm và làm sai relaxation.
+**Answer:** Because `INF` is a sentinel; addition can wrap negative and corrupt relaxations.
 
-**Bài 12.** Trong demo, INF bằng bao nhiêu?
+**Q12.** In the demo, what is `INF`?
 
-**Đáp án:** `Long.MAX_VALUE/4=2305843009213693951`.
+**Answer:** `Long.MAX_VALUE/4=2305843009213693951`.
 
-**Bài 13.** Vì sao đường đi hữu hạn bằng INF không được mã demo chấp nhận?
+**Q13.** Why does the demo reject a finite path equal to `INF`?
 
-**Đáp án:** Vì INF đã được dành riêng cho unreachable, hai trạng thái không thể cùng dùng một giá trị.
+**Answer:** Because `INF` is reserved for unreachable; two states cannot share one value.
 
-**Bài 14.** `addFiniteDistance(INF-1,1)` làm gì?
+**Q14.** What does `addFiniteDistance(INF-1,1)` do?
 
-**Đáp án:** Ném `ArithmeticException`, vì tổng đạt sentinel dành riêng.
+**Answer:** Throws `ArithmeticException`, because the sum hits the reserved sentinel.
 
-**Bài 15.** Một đỉnh unreachable trong ví dụ Dijkstra được in gì?
+**Q15.** What is printed for an unreachable vertex in the Dijkstra example?
 
-**Đáp án:** Ký hiệu `INF`.
+**Answer:** The label `INF`.
 
-**Bài 16.** Đường đi tốt nhất 0→2→1 trong ví dụ dài bao nhiêu?
+**Q16.** How long is the best path 0→2→1 in the example?
 
-**Đáp án:** 2+1=3.
+**Answer:** 2+1=3.
 
-**Bài 17.** Dijkstra có áp dụng cho cạnh trọng số âm không?
+**Q17.** Does Dijkstra apply to negative-weight edges?
 
-**Đáp án:** Không trong trường hợp tổng quát; cần thuật toán phù hợp như Bellman–Ford.
+**Answer:** No in general; use an appropriate algorithm like Bellman–Ford.
 
-**Bài 18.** Vì sao comparator dựa trên `a-b` nguy hiểm?
+**Q18.** Why are `a-b` comparators dangerous?
 
-**Đáp án:** Phép trừ có thể overflow và sai thứ tự; dùng `Integer.compare`/`Long.compare`.
+**Answer:** Subtraction can overflow and invert ordering; use `Integer.compare`/`Long.compare`.
 
-**Bài 19.** `-7 % 5` trong Java là bao nhiêu?
+**Q19.** What is `-7 % 5` in Java?
 
-**Đáp án:** −2.
+**Answer:** −2.
 
-**Bài 20.** `Math.floorMod(-7,5)` là bao nhiêu?
+**Q20.** What is `Math.floorMod(-7,5)`?
 
-**Đáp án:** 3.
+**Answer:** 3.
 
-**Bài 21.** `Math.floorMod(Long.MIN_VALUE, Long.MAX_VALUE)` là bao nhiêu?
+**Q21.** What is `Math.floorMod(Long.MIN_VALUE, Long.MAX_VALUE)`?
 
-**Đáp án:** `9223372036854775806`.
+**Answer:** `9223372036854775806`.
 
-**Bài 22.** Modulo 1 của mọi x là bao nhiêu?
+**Q22.** What is any x modulo 1?
 
-**Đáp án:** 0.
+**Answer:** 0.
 
-**Bài 23.** `(a+b)%m` có thể overflow không nếu `0<=a,b<m`?
+**Q23.** Can `(a+b)%m` overflow if `0<=a,b<m`?
 
-**Đáp án:** Có, vì a+b có thể gần 2m khi m lớn.
+**Answer:** Yes, because a+b can approach 2m when m is large.
 
-**Bài 24.** Cho m=10, a=8, b=7. `addMod` trả gì?
+**Q24.** Given m=10, a=8, b=7, what does `addMod` return?
 
-**Đáp án:** 5; `8+7=15`, phần dư 5.
+**Answer:** 5; `8+7=15`, remainder 5.
 
-**Bài 25.** Cho m=10, a=1, b=7, nhánh nào của `addMod` được dùng?
+**Q25.** Given m=10, a=1, b=7, which branch of `addMod` executes?
 
-**Đáp án:** `room=10-7=3`, `a=1<3`, nên trả `a+b=8`.
+**Answer:** `room=10-7=3`, `a=1<3`, so it returns `a+b=8`.
 
-**Bài 26.** Cho m=Long.MAX_VALUE, a=m−2, b=m−3. Tổng modulo?
+**Q26.** Given m=`Long.MAX_VALUE`, a=m−2, b=m−3, what is the modular sum?
 
-**Đáp án:** `m−5=9223372036854775802`.
+**Answer:** `m−5=9223372036854775802`.
 
-**Bài 27.** Cùng a,b của bài 26, tích modulo?
+**Q27.** With the same a,b from Q26, what is the modular product?
 
-**Đáp án:** `(-2)*(-3) mod m = 6`.
+**Answer:** `(-2)*(-3) mod m = 6`.
 
-**Bài 28.** Nhân modulo nhị phân có bao nhiêu vòng theo b?
+**Q28.** How many loop iterations does binary modular multiplication take in terms of b?
 
-**Đáp án:** O(log b) vòng nếu b>0, dùng cộng modulo an toàn.
+**Answer:** O(log b) iterations for b>0, using safe modular addition.
 
-**Bài 29.** `powerMod(7,0,13)` bằng bao nhiêu?
+**Q29.** What is `powerMod(7,0,13)`?
 
-**Đáp án:** `1 mod 13=1`.
+**Answer:** `1 mod 13=1`.
 
-**Bài 30.** `powerMod(7,0,1)` bằng bao nhiêu?
+**Q30.** What is `powerMod(7,0,1)`?
 
-**Đáp án:** 0 vì mọi số modulo 1 đều 0.
+**Answer:** 0 because every integer modulo 1 is 0.
 
-**Bài 31.** Tại sao không dùng Math.pow cho lũy thừa modulo lớn?
+**Q31.** Why avoid `Math.pow` for large modular exponentiation?
 
-**Đáp án:** Math.pow trả double có sai số và có thể Infinity; cần lũy thừa modulo bằng số nguyên.
+**Answer:** `Math.pow` returns imprecise `double` and can reach Infinity; use integer modular exponentiation.
 
-**Bài 32.** `inverse(3,11)` là bao nhiêu?
+**Q32.** What is `inverse(3,11)`?
 
-**Đáp án:** 4, vì 3×4≡1 mod 11.
+**Answer:** 4, since 3×4≡1 mod 11.
 
-**Bài 33.** `inverse(6,9)` có tồn tại không?
+**Q33.** Does `inverse(6,9)` exist?
 
-**Đáp án:** Không, vì gcd(6,9)=3.
+**Answer:** No, because gcd(6,9)=3.
 
-**Bài 34.** Điều kiện để a có nghịch đảo modulo m>1?
+**Q34.** Existence condition for a modular inverse of `a` modulo m>1?
 
-**Đáp án:** `gcd(a,m)=1`.
+**Answer:** `gcd(a,m)=1`.
 
-**Bài 35.** Có thể tính nghịch đảo bằng `a^(m−2)` với m=9 không?
+**Q35.** Can you compute the inverse using `a^(m−2)` for m=9?
 
-**Đáp án:** Không thể dùng công thức Fermat một cách tổng quát vì 9 không nguyên tố.
+**Answer:** Fermat's formula does not apply in general because 9 is not prime.
 
-**Bài 36.** Khi phép đếm modulo cho phần dư 0, số cách thật có bắt buộc bằng 0 không?
+**Q36.** When modular counting returns 0, is the true count necessarily 0?
 
-**Đáp án:** Không; số cách có thể là một bội dương của modulus.
+**Answer:** No; the count can be a positive multiple of the modulus.
 
-**Bài 37.** Vì sao cần oracle BigInteger cho modular multiplication?
+**Q37.** Why use a `BigInteger` oracle for modular multiplication?
 
-**Đáp án:** Để tính tích chính xác mà không dùng cùng thuật toán cộng nhị phân, phát hiện lỗi trung gian/modulo.
+**Answer:** To compute the exact product without repeating the binary-addition logic, catching intermediate/modulo bugs.
 
-**Bài 38.** Bộ kiểm thử chương trình so bao nhiêu phép cộng/nhân modulo?
+**Q38.** How many modular add/multiply pairs does the test suite compare?
 
-**Đáp án:** 2.500 trường hợp cặp cộng và nhân, cùng oracle BigInteger.
+**Answer:** 2,500 add-and-multiply pairs against the `BigInteger` oracle.
 
-**Bài 39.** Bộ kiểm thử có bao nhiêu đồ thị Dijkstra?
+**Q39.** How many Dijkstra graphs are in the test suite?
 
-**Đáp án:** 350 đồ thị ngẫu nhiên nhỏ, đối chiếu Bellman–Ford BigInteger.
+**Answer:** 350 small random graphs compared against `BigInteger` Bellman–Ford.
 
-**Bài 40.** Hãy nêu ba bảo đảm quan trọng khi dùng INF trong shortest path.
+**Q40.** Name three key guarantees when using `INF` in shortest paths.
 
-**Đáp án:** Không relax từ unreachable; mọi khoảng cách hữu hạn biểu diễn được và **khác** INF; mọi phép cộng khoảng cách được kiểm tra trước khi vượt miền/sentinel.
+**Answer:** Never relax from unreachable vertices; every finite distance is representable and **distinct** from `INF`; every distance addition is checked before exceeding the domain/sentinel.
 
-**Bài 41.** `long s=(long)Integer.MAX_VALUE+Integer.MAX_VALUE` có tràn không?
+**Q41.** Does `long s=(long)Integer.MAX_VALUE+Integer.MAX_VALUE` overflow?
 
-**Đáp án:** Không; giá trị 4.294.967.294 vừa long.
+**Answer:** No; 4,294,967,294 fits in `long`.
 
-**Bài 42.** `long s=Integer.MAX_VALUE+Integer.MAX_VALUE` có đúng không?
+**Q42.** Is `long s=Integer.MAX_VALUE+Integer.MAX_VALUE` correct?
 
-**Đáp án:** Không; phép cộng hai int tràn trước, cho -2 rồi mới gán long.
+**Answer:** No; the two `int`s overflow first to −2 before assignment to `long`.
 
-**Bài 43.** Một phép cộng trung gian bị tràn nhưng tổng cuối toán học vừa long, `Math.addExact` có thể throw không?
+**Q43.** If an intermediate addition overflows while the final mathematical sum fits in `long`, can `Math.addExact` throw?
 
-**Đáp án:** Có; phải tính số trung gian chính xác bằng BigInteger hoặc thiết kế lại thứ tự với chứng minh.
+**Answer:** Yes; compute intermediates exactly with `BigInteger` or redesign evaluation order with a proof.
 
-**Bài 44.** Dùng `Long.remainderUnsigned(a*b,m)` có sửa được tích tràn long không?
+**Q44.** Can `Long.remainderUnsigned(a*b,m)` fix an already-overflowed `long` product?
 
-**Đáp án:** Không; những bit cao của tích toán học đã mất khi tính a*b.
+**Answer:** No; the high bits of the mathematical product were already lost when `a*b` was computed.
 
-**Bài 45.** Mối nguy khi dùng `Math.abs(x)%m` trên x=Long.MIN_VALUE?
+**Q45.** What is the danger of `Math.abs(x)%m` when x=`Long.MIN_VALUE`?
 
-**Đáp án:** Math.abs vẫn âm, không cho phần dư chuẩn hóa như kỳ vọng.
+**Answer:** `Math.abs` remains negative, failing to produce the expected normalized residue.
 
-## 21. Checklist kiểm thử và đưa vào production
+## 21. Testing and Production Readiness Checklist
 
-- [ ] Có bảng giới hạn `int`/`long` của biến đầu vào và kết quả?
-- [ ] Mọi phép cộng/nhân với khả năng overflow đã dùng `Exact`, guard hoặc BigInteger?
-- [ ] Đã ép sang kiểu rộng **trước** khi đánh giá biểu thức?
-- [ ] Không chuyển BigInteger sang long bằng `.longValue()` khi cần chính xác?
-- [ ] Đã kiểm tra `Integer.MIN_VALUE`, `Long.MIN_VALUE`, `MAX_VALUE` và số âm?
-- [ ] Có phân biệt overflow là chủ ý của bit hash và overflow là lỗi của kết quả toán học?
-- [ ] Nếu dùng INF, đã định nghĩa rõ trạng thái và cận **hữu hạn `<INF`**?
-- [ ] Có kiểm tra `dist[u]!=INF` trước relax?
-- [ ] Có phát hiện tổng đường đi đạt/vượt sentinel trước khi cộng?
-- [ ] Có xét đồ thị rời rạc, cạnh trọng số 0, nhiều cạnh song song và cạnh âm?
-- [ ] Comparator đã dùng `Long.compare` thay phép trừ?
-- [ ] Modulus luôn dương, và phép nghịch đảo chỉ dùng với m>1?
-- [ ] Số âm được chuẩn hóa bằng `Math.floorMod` hoặc công thức có chứng minh?
-- [ ] Mọi phần dư đầu vào cho `addMod`/`multiplyMod` đều nằm `[0,m)`?
-- [ ] Không dùng `(a+b)%m` hoặc `(a*b)%m` trực tiếp khi a,b,m sát long MAX?
-- [ ] `powMod` kiểm tra số mũ âm và xử lý exponent=0, modulus=1?
-- [ ] Nếu chia modulo, đã kiểm tra gcd=1 hoặc bài toán đồng dư riêng?
-- [ ] Nếu dùng Fermat, đã biết m nguyên tố và a không chia hết m?
-- [ ] Bộ test có số sát MIN/MAX, modulo 1, modulo lớn, số âm và kết quả 0?
-- [ ] Có oracle **độc lập** BigInteger và brute force/Bellman–Ford cho trường hợp nhỏ?
-- [ ] Đã phân biệt đáp án modulo với giá trị chính xác hoặc reachability?
-- [ ] Những giới hạn của sentinel/kiểu số được trình bày rõ để caller biết khi nào throw?
-- [ ] Có test các trường hợp lỗi mong đợi, không chỉ happy path?
-- [ ] Có tách benchmark hiệu năng khỏi kiểm thử tính đúng?
+- [ ] Is there a range table of `int`/`long` bounds for inputs and results?
+- [ ] Do all potentially overflowing additions/multiplications use `Exact`, guards, or `BigInteger`?
+- [ ] Are operands cast to wider types **before** expression evaluation?
+- [ ] Is `.longValue()` avoided on `BigInteger` when exactness is required?
+- [ ] Are `Integer.MIN_VALUE`, `Long.MIN_VALUE`, `MAX_VALUE`, and negative values tested?
+- [ ] Is intentional bit-hash wraparound separated from mathematical-result overflow?
+- [ ] When using `INF`, are state meaning and **finite `<INF`** bounds clearly defined?
+- [ ] Is `dist[u]!=INF` checked before relaxing?
+- [ ] Are path sums reaching/exceeding the sentinel detected before addition?
+- [ ] Are disconnected graphs, zero-weight edges, parallel edges, and negative edges considered?
+- [ ] Do comparators use `Long.compare` instead of subtraction?
+- [ ] Is modulus always positive, and inverse restricted to m>1?
+- [ ] Are negative numbers normalized using `Math.floorMod` or a proved formula?
+- [ ] Are all residue inputs to `addMod`/`multiplyMod` within `[0,m)`?
+- [ ] Are direct `(a+b)%m` or `(a*b)%m` avoided when values approach `long` MAX?
+- [ ] Does `powMod` check negative exponents and handle exponent=0, modulus=1?
+- [ ] For modular division, is gcd=1 checked or a linear congruence solver used?
+- [ ] If Fermat's theorem is used, is m proved prime and a not divisible by m?
+- [ ] Do tests cover MIN/MAX, mod 1, large moduli, negatives, and zero outcomes?
+- [ ] Are **independent** `BigInteger` and brute-force/Bellman–Ford oracles used on small cases?
+- [ ] Are modular answers kept distinct from exact counts or reachability?
+- [ ] Are sentinel/numeric limits documented so callers know when exceptions are thrown?
+- [ ] Are expected failure cases tested, not just happy paths?
+- [ ] Are performance benchmarks separated from correctness tests?
 
-## Kết luận
+## Conclusion
 
-Ba tư tưởng chính của **Tràn số nguyên, giá trị vô cực và tính toán modulo**:
+Three core principles of **Integer Overflow, Infinity Sentinels, and Modular Arithmetic**:
 
-1. **Kiểu nguyên thủy không phải số nguyên vô hạn.** Java int/long cộng/nhân có thể wrap; gán vào long quá muộn không cứu được phép nhân int đã tràn. Dùng giới hạn dữ liệu, `Math.*Exact` hoặc `BigInteger` tùy hợp đồng bài toán.
-2. **INF là trạng thái đặc biệt, không phải khoảng cách lớn để cộng tùy ý.** Dijkstra/DP cần phân biệt unreachable với mọi giá trị hữu hạn, dùng guard trước cộng, comparator đúng kiểu và từ chối các giá trị nằm ngoài miền đã cam kết.
-3. **Modulo phải giữ chuẩn hóa và tránh overflow trung gian.** `%` với số âm trong Java không luôn dương; `(a+b)%m`, `(a*b)%m` có thể sai với long lớn. Hãy dùng `floorMod`, cộng modulo có guard, nhân nhị phân/BigInteger, lũy thừa nhanh và kiểm tra gcd khi tính nghịch đảo.
+1. **Primitive types are not unbounded integers.** Java `int`/`long` additions and multiplications can wrap; assigning to `long` too late cannot rescue an already-overflowed `int` product. Choose data bounds, `Math.*Exact`, or `BigInteger` according to the problem contract.
+2. **`INF` is a special state, not a large distance you can freely add to.** Dijkstra/DP must distinguish unreachable from all finite values, guard additions beforehand, use type-safe comparators, and reject out-of-contract values.
+3. **Modular arithmetic must preserve normalization and avoid intermediate overflow.** Java `%` on negative values is not always nonnegative; `(a+b)%m` and `(a*b)%m` fail on large `long`s. Use `floorMod`, guarded modular addition, binary multiplication or `BigInteger`, fast exponentiation, and gcd checks for inverses.
 
-Các phương pháp này quan trọng không chỉ cho một bài toán cụ thể mà cho **mọi thuật toán có chi phí, số lượng, khoảng cách hoặc phép đếm lớn**. Kiểm thử với các biên và oracle độc lập là cách thực hành giúp phát hiện những lỗi số học vốn hiếm khi xuất hiện trên dữ liệu ví dụ nhỏ.
+These practices matter not only for one problem, but for **any algorithm dealing with large costs, quantities, distances, or counts**. Boundary testing with independent oracles is the practical safeguard that catches arithmetic bugs rarely visible in small sample data.

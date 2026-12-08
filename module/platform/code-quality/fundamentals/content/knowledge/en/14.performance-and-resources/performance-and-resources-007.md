@@ -1,194 +1,194 @@
-# Hiệu năng khi tải tăng và dữ liệu lệch phân bố
+# Performance Under Rising Load and Skewed Data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một hệ thống chạy nhanh ở tải nhỏ vẫn có thể chậm hoặc mất ổn định khi số yêu cầu, kích thước dữ liệu và mức đồng thời tăng.
-2. Phân biệt **thông lượng (throughput)**, **độ trễ (latency)**, **độ trễ đuôi (tail latency)**, **mức sử dụng tài nguyên (utilization)** và **điểm bão hòa (saturation)**.
-3. Nhận diện **dữ liệu lệch phân bố (data skew)**, **hot key**, **hot partition**, **khóa có kích thước nhóm bất thường** và những truy vấn bị ảnh hưởng bởi phân bố dữ liệu.
-4. Đọc biểu đồ tải, phân vị p95/p99, độ dài hàng đợi, CPU, bộ nhớ và số kết nối để tìm điểm nghẽn thay vì chỉ nhìn thời gian trung bình.
-5. Lựa chọn cách đo, kiểm thử tải và phương án cải thiện phù hợp trong Java; giải thích những đánh đổi với tính đúng đắn, tính công bằng và khả năng bảo trì.
+1. Explain why a system that runs fast under light load can become slow or unstable as request rates, data sizes, and concurrency grow.
+2. Distinguish **throughput**, **latency**, **tail latency**, **resource utilization**, and **saturation**.
+3. Identify **data skew**, **hot keys**, **hot partitions**, **abnormally large groups**, and queries sensitive to data distribution.
+4. Read load charts, p95/p99 percentiles, queue depths, CPU, memory, and connection counts to locate bottlenecks instead of relying solely on averages.
+5. Choose appropriate measurement methods, load tests, and Java-level improvements; explain trade-offs with correctness, fairness, and maintainability.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chất lượng mã nguồn được xem xét qua những thuộc tính quyết định mã **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Hiệu năng cũng góp phần vào chất lượng: một thao tác đúng nhưng mất quá nhiều thời gian, giữ quá nhiều tài nguyên hoặc chỉ chạy ổn với dữ liệu mẫu đều có thể khiến sản phẩm không đáp ứng nhu cầu.
+In the **CODE_QUALITY_FUNDAMENTALS** module, code quality is examined through the attributes that determine whether code is **reliable, understandable, and easy to change**. Performance contributes to quality too: an operation that is correct yet takes too long, retains excessive resources, or only works on sample data can still fail product needs.
 
-**Ý chính:** Hiệu năng phải được đánh giá khi **tải và phân bố dữ liệu thay đổi**, không chỉ khi chạy một yêu cầu đơn lẻ trên tập dữ liệu đều và nhỏ. Tăng số máy, tăng số thread hay đổi một vòng lặp chưa chắc xử lý được điểm nghẽn thực sự.
+**Core idea:** Performance must be evaluated as **load and data distribution change**, not just by running a single request on a small, uniform dataset. Adding machines, adding threads, or tweaking one loop will not necessarily fix the actual bottleneck.
 
-## 1. Vì sao kết quả benchmark ở tải nhỏ có thể đánh lừa?
+## 1. Why Light-Load Benchmarks Can Mislead
 
-Hãy hình dung dịch vụ tìm kiếm đơn hàng:
+Consider an order search service:
 
-- Trong môi trường phát triển có 1.000 đơn, một truy vấn trả kết quả trong 10 ms.
-- Trong môi trường thật có 10 triệu đơn, truy vấn có thể phải quét nhiều dữ liệu nếu thiếu chỉ mục hoặc bộ lọc không chọn lọc.
-- Khi 300 người dùng truy vấn đồng thời, connection pool bị sử dụng hết và yêu cầu mới phải đợi.
-- Một khách hàng lớn sở hữu 40% số đơn, trong khi đa số khách có vài đơn; truy vấn theo khách hàng lớn xử lý lượng dữ liệu khác biệt hoàn toàn.
-- Khi có một đợt nhập dữ liệu hoặc chương trình khuyến mại, lưu lượng có thể dồn vào cùng một mã sản phẩm, một khóa cache hoặc một partition.
+- In development with 1,000 orders, a query returns in 10 ms.
+- In production with 10 million orders, the query may scan huge amounts of data if indexes are missing or filters lack selectivity.
+- With 300 concurrent users querying, the connection pool saturates and new requests wait.
+- One enterprise customer owns 40% of all orders, while most customers have a few; querying that large customer processes a completely different volume of data.
+- During a bulk import or promotion, traffic can concentrate on a single SKU, cache key, or partition.
 
-Những thay đổi trên không nhất thiết xuất hiện trong một unit test với ba đơn hàng hay một microbenchmark gọi một hàm 100 lần.
+These shifts do not naturally show up in a unit test with three orders or a microbenchmark calling a method 100 times.
 
-Hiệu năng có ít nhất **ba chiều phải quan sát cùng nhau**:
+Performance has at least **three dimensions to observe together**:
 
-| Chiều | Câu hỏi | Ví dụ |
+| Dimension | Question | Example |
 | --- | --- | --- |
-| **Kích thước đầu vào** | Một thao tác tốn gì khi số bản ghi hoặc kích thước payload tăng? | Truy vấn 10 nghìn hay 10 triệu bản ghi |
-| **Mức tải và đồng thời** | Điều gì xảy ra khi nhiều thao tác cần tài nguyên cùng lúc? | 10 hay 500 yêu cầu đồng thời |
-| **Phân bố dữ liệu và công việc** | Có những khóa, nhóm hoặc truy vấn nặng vượt trội số còn lại không? | Một tenant chiếm phần lớn traffic |
+| **Input size** | What does an operation cost as record counts or payload sizes grow? | Querying 10 thousand vs. 10 million records |
+| **Load & concurrency** | What happens when many operations need resources simultaneously? | 10 vs. 500 concurrent requests |
+| **Data & workload distribution** | Do certain keys, groups, or queries outweigh the rest? | One tenant generating most of the traffic |
 
-Đo cả ba mới giúp tránh kết luận quá sớm “hệ thống đã nhanh” chỉ vì kết quả trung bình trên dữ liệu thử nhỏ.
+Measuring all three prevents declaring "the system is fast" prematurely based on averages over small test data.
 
-## 2. Những chỉ số cần hiểu đúng
+## 2. Metrics to Understand Properly
 
-### 2.1. Throughput: lượng công việc hoàn thành
+### 2.1. Throughput: Completed Work
 
-**Thông lượng** là số công việc hoàn tất trên một đơn vị thời gian, chẳng hạn **request/giây**, **bản ghi/giây** hoặc **đơn hàng/phút**.
+**Throughput** is the volume of work completed per unit of time, such as **requests/second**, **records/second**, or **orders/minute**.
 
-Thông lượng phải đi cùng **định nghĩa công việc**: một request đọc dữ liệu cache khác xa một request tổng hợp báo cáo lớn. Một dịch vụ có thể xử lý 1.000 request/giây ở bài test chỉ đọc cache nhưng chỉ xử lý được 100 request/giây ở kịch bản ghi nhiều dữ liệu.
+Throughput must be paired with **the definition of work**: a cached read request is vastly different from a large report aggregation request. A service might achieve 1,000 requests/second in a cache-read test yet only 100 requests/second in a write-heavy scenario.
 
-Ngoài request đến, cần quan sát **request hoàn tất** và **tỷ lệ lỗi**. Việc chấp nhận được nhiều request vào queue không đồng nghĩa hệ thống đang xử lý được nhiều request thành công.
+Besides arriving requests, monitor **completed requests** and **error rates**. Accepting many requests into a queue does not mean the system is completing them successfully.
 
-### 2.2. Latency: thời gian hoàn tất một công việc
+### 2.2. Latency: Time to Complete One Unit of Work
 
-**Độ trễ** thường được đo từ khi bắt đầu một hoạt động đến khi có kết quả theo hợp đồng. Với API, cần phân biệt:
+**Latency** is normally measured from the start of an activity until a result is delivered per contract. For APIs, distinguish:
 
-- Thời gian client quan sát, gồm truyền mạng và các tầng trung gian.
-- Thời gian request ở service, gồm đợi queue, gọi phụ thuộc và xử lý nội bộ.
-- Thời gian riêng từng đoạn như truy vấn DB, khóa đồng bộ, serialization hoặc cache.
+- Client-observed time, including network and intermediate hops.
+- In-service request time, covering queue wait, dependency calls, and internal work.
+- Breakdown by segment, such as DB queries, synchronized locks, serialization, or caches.
 
-Một tối ưu làm phần tính toán giảm từ 8 ms xuống 4 ms có thể không cải thiện đáng kể trải nghiệm nếu request còn phải đợi database 300 ms. Để biết nên sửa ở đâu, phải **đo và chia nhỏ thời gian**.
+Optimizing computation from 8 ms down to 4 ms will barely improve user experience if requests still wait 300 ms on the database. To know where to fix, **measure and break down time**.
 
-### 2.3. Mean, median, p95 và p99
+### 2.3. Mean, Median, p95, and p99
 
-Nếu một trăm request gồm 99 request mất 10 ms và một request mất 1.000 ms:
+Suppose 100 requests consist of 99 requests taking 10 ms and one taking 1,000 ms:
 
-- **Trung bình** = (99 × 10 + 1 × 1.000) / 100 = **19,9 ms**.
-- **Trung vị** (p50) = **10 ms**.
-- Có **một request rất chậm**, dù trung bình nhìn vẫn khá nhỏ.
+- **Mean** = (99 × 10 + 1 × 1,000) / 100 = **19.9 ms**.
+- **Median** (p50) = **10 ms**.
+- There is **one very slow request**, even though the mean still looks fairly small.
 
-**p95** và **p99** là các phân vị: theo một quy ước tính cụ thể, p99 gần giá trị mà khoảng 99% quan sát không vượt quá. Các thư viện/biểu đồ có thể dùng cách nội suy và cửa sổ tổng hợp khác nhau nên con số chính xác ở mẫu nhỏ không nhất thiết giống nhau.
+**p95** and **p99** are percentiles: under a chosen computation rule, p99 approximates the value not exceeded by roughly 99% of observations. Libraries and dashboards may differ in interpolation and aggregation windows, so exact values on small samples need not match.
 
-Độ trễ đuôi quan trọng vì người dùng vẫn phải trải qua những request chậm, đặc biệt khi một trang gọi nhiều dịch vụ. Nếu một thao tác phải chờ tất cả các lời gọi song song, xác suất gặp ít nhất một nhánh chậm tăng khi số nhánh tăng, trong giả định độc lập phù hợp. Trong thực tế các nhánh thường **có tương quan**, ví dụ cùng dùng database hoặc cùng chịu một sự cố mạng.
+Tail latency matters because real users still hit those slow requests, especially when a page fans out to multiple services. If an operation awaits all parallel calls, the odds of hitting at least one slow branch rise with branch count under independence assumptions. In practice, branches are often **correlated**, for instance sharing a database or suffering the same network blip.
 
-### 2.4. Utilization và saturation
+### 2.4. Utilization and Saturation
 
-**Mức sử dụng** mô tả phần năng lực tài nguyên đang bận: CPU, worker thread, connection, bộ nhớ hoặc I/O.
+**Utilization** describes the fraction of resource capacity currently busy: CPU, worker threads, connections, memory, or I/O.
 
-**Bão hòa** xảy ra khi nhu cầu đến gần/vượt khả năng xử lý, làm queue kéo dài, độ trễ tăng hoặc lỗi/từ chối xuất hiện. CPU chưa đạt 100% không chứng minh hệ thống còn dư năng lực: connection pool có thể đầy, các thread đang đợi mạng, một lock bị tranh chấp hoặc một partition đơn lẻ đã bão hòa.
+**Saturation** occurs when demand approaches or exceeds processing capacity, causing queues to grow, latency to spike, or errors/rejections to appear. CPU below 100% does not prove spare capacity: connection pools can be full, threads can be waiting on network, a lock can be contended, or a single partition can be saturated.
 
-Ví dụ: một pool chỉ có 20 kết nối DB. Dù CPU ứng dụng đang ở 30%, 100 request đồng thời cần kết nối có thể khiến nhiều request chờ lấy connection. **Đo đúng tài nguyên bị tranh chấp** quan trọng hơn chỉ nhìn CPU.
+Example: a pool has only 20 DB connections. Even with app CPU at 30%, 100 concurrent requests needing connections force many to wait. **Measuring the contended resource** matters more than looking only at CPU.
 
-### 2.5. Các chỉ số nên đi cùng nhau
+### 2.5. Metrics That Should Be Read Together
 
-| Chỉ số | Cho biết | Dễ hiểu sai khi chỉ nhìn riêng |
+| Metric | What It Shows | Easy Misreading in Isolation |
 | --- | --- | --- |
-| Request hoàn tất/giây | Năng lực phục vụ thực | Không cho biết tỷ lệ thành công hoặc độ trễ |
-| p50/p95/p99 | Trải nghiệm đa số và đuôi chậm | Phụ thuộc khoảng thời gian, mẫu và nhóm request |
-| Số yêu cầu đang xử lý | Mức concurrency | Có thể tăng do chờ I/O, không chỉ do tính toán |
-| Queue depth và queue wait | Mức công việc bị tích tụ | Queue lớn không tạo thêm công suất |
-| Connection pool active/wait | Cạnh tranh kết nối | Cần xét cả độ trễ truy vấn và thời gian giữ connection |
-| CPU, GC, heap, phân bổ bộ nhớ | Áp lực tài nguyên JVM | Không phải mọi chậm trễ đều do JVM |
-| Lock contention | Chờ khóa hoặc cạnh tranh dữ liệu | Có thể chỉ xuất hiện với một hot key |
-| Lỗi, timeout, từ chối | Độ tin cậy khi tải lớn | Throughput cao có thể đạt được bằng cách trả lỗi nhanh |
-| Tỷ trọng tải theo key/tenant/partition | Mức lệch phân bố | Giá trị trung bình trên toàn cụm che giấu điểm nóng |
+| Completed requests/second | Actual serving capacity | Does not tell success rate or latency |
+| p50/p95/p99 | Typical experience and slow tail | Depends on window, sample count, and request cohorts |
+| In-flight requests | Concurrency level | Can rise from waiting on I/O, not just computation |
+| Queue depth & queue wait | Backlog buildup | Large queues do not add capacity |
+| Connection pool active/wait | Connection contention | Must examine query duration and connection hold time |
+| CPU, GC, heap, allocation | JVM resource pressure | Not all slowness originates in the JVM |
+| Lock contention | Waiting on locks or data contention | Might appear only on a single hot key |
+| Errors, timeouts, rejections | Reliability under heavy load | High throughput can come from failing fast |
+| Load share by key/tenant/partition | Distribution skew | Cluster-wide averages hide hotspots |
 
-## 3. Khi tải tăng, độ trễ thường không tăng tuyến tính
+## 3. Under Rising Load, Latency Rarely Scales Linearly
 
-Một dịch vụ có năng lực xử lý hữu hạn. Khi tốc độ request đến thấp hơn đáng kể khả năng phục vụ, hầu hết request bắt đầu xử lý ngay. Khi tải tiến gần giới hạn, **thời gian chờ** thường tăng nhanh và biến động lớn hơn.
+A service has finite capacity. When arrival rate is well below serving capacity, most requests start right away. As load nears the limit, **wait time** usually rises sharply and becomes far more erratic.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~mermaid
 flowchart LR
-    A[Yêu cầu đến] --> B[Queue giới hạn]
-    B --> C[Worker hoặc connection pool]
-    C --> D[Database / dịch vụ khác]
-    D --> E[Phản hồi]
-    F[Tải tăng] -.-> B
-    G[Phụ thuộc chậm] -.-> C
+    A[Incoming requests] --> B[Bounded queue]
+    B --> C[Workers or connection pool]
+    C --> D[Database / other services]
+    D --> E[Response]
+    F[Rising load] -.-> B
+    G[Slow dependency] -.-> C
 ~~~
 
-Nếu công việc đến nhanh hơn công việc hoàn tất trong thời gian dài, backlog tiếp tục tăng cho đến khi hệ thống giới hạn, từ chối hoặc cạn tài nguyên. Không có giải pháp nào khiến một hàng đợi vô hạn tự tạo ra năng lực xử lý.
+If work arrives faster than it completes over a sustained period, backlogs keep growing until the system throttles, rejects, or exhausts resources. No mechanism makes an unbounded queue manufacture processing capacity.
 
-### 3.1. Định luật Little và điều kiện sử dụng
+### 3.1. Little's Law and Conditions for Using It
 
-Với một hệ thống ở **trạng thái ổn định**, định luật Little liên hệ:
+For a system in **steady state**, Little's Law states:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
-- \(L\): số công việc trung bình trong hệ thống;
-- \(\lambda\): tốc độ hoàn tất trung bình của công việc ở trạng thái ổn định;
-- \(W\): thời gian trung bình một công việc ở trong hệ thống, bao gồm cả chờ và xử lý.
+Where:
+- \(L\): average number of work items in the system;
+- \(\lambda\): average steady-state completion rate of work;
+- \(W\): average time an item spends in the system, including waiting and processing.
 
-Ví dụ minh họa, hệ thống hoàn tất 200 request/giây với thời gian trung bình 0,25 giây, số request trong hệ thống trung bình xấp xỉ **50**. Nếu thời gian tăng thành 1 giây nhưng tốc độ hoàn tất vẫn giữ được 200 request/giây, số request đang chờ/xử lý trung bình xấp xỉ **200**.
+Illustrative example: a system completing 200 requests/second with an average in-system time of 0.25 seconds holds roughly **50** concurrent requests on average. If duration climbs to 1 second while completion rate still holds at 200 requests/second, average waiting/processing requests rise to roughly **200**.
 
-Không được áp dụng phép tính một cách máy móc trong giai đoạn queue đang tăng không ổn định. Khi tải đến vượt năng lực hoàn tất, các giả định dùng để suy từ ba đại lượng ổn định không còn đáp ứng.
+Do not apply this formula mechanically while queues are growing unstably. When arrival rate exceeds completion capacity, steady-state assumptions break down.
 
-### 3.2. Tăng concurrency không đồng nghĩa tăng throughput vô hạn
+### 3.2. Raising Concurrency Does Not Raise Throughput Forever
 
-Thêm thread có thể tăng số request chạy song song khi hệ thống đang chưa dùng hết CPU hoặc tài nguyên I/O. Nhưng sau một ngưỡng:
+Adding threads can increase parallel execution while CPU or I/O has spare headroom. Past a threshold, however:
 
-- CPU phải chuyển ngữ cảnh nhiều hơn.
-- Thread/connection cạnh tranh lock hoặc cùng một bảng dữ liệu.
-- GC chịu thêm áp lực từ object tồn tại lâu.
-- Database hoặc dịch vụ ngoài đạt quota/tốc độ tối đa.
-- Tail latency tăng, khiến các request giữ tài nguyên lâu hơn.
+- The CPU spends more time context switching.
+- Threads/connections contend on locks or the same data rows.
+- GC faces higher pressure from longer-lived objects.
+- Databases or external services hit quotas or maximum throughput.
+- Tail latency rises, keeping resources held even longer.
 
-Vì vậy, số thread, connection và concurrency nên được lựa chọn bằng **load test** và giới hạn của phụ thuộc, không theo công thức “càng nhiều càng nhanh”.
+Choose thread counts, connection counts, and concurrency limits using **load tests** and dependency bounds, not a "more is faster" rule.
 
-### 3.3. Deadline và từ chối có kiểm soát
+### 3.3. Deadlines and Controlled Rejection
 
-Khi service đã quá tải, nhận thêm mọi request và để chúng chờ quá deadline có thể tạo lãng phí. **Bounded queue**, **concurrency limit**, **backpressure** và **load shedding** giúp hệ thống không nhận vượt khả năng.
+Once a service is overloaded, admitting every request only to let them expire past deadlines wastes resources. **Bounded queues**, **concurrency limits**, **backpressure**, and **load shedding** stop the system from accepting more work than it can handle.
 
-Tuy nhiên, từ chối là một phần của hợp đồng vận hành: client phải biết request **chưa được chấp nhận**, không được báo thành công giả. Với công việc nền quan trọng cần bảo đảm xử lý, có thể cần hàng đợi bền vững và cơ chế giao nhận khác với queue RAM.
+Rejection is part of the operational contract: clients must learn the request **was not accepted**, never receive fake success. For critical background jobs requiring guaranteed execution, durable queues and different delivery semantics from in-memory queues are needed.
 
-## 4. Dữ liệu lệch phân bố là gì?
+## 4. What Is Skewed Data?
 
-**Data skew** xảy ra khi dữ liệu hoặc công việc không được phân bổ gần đều như mô hình thiết kế đã giả định. Một số khóa, nhóm, phân vùng hay truy vấn tập trung phần lớn bản ghi và chi phí.
+**Data skew** occurs when data or work is not distributed nearly as evenly as the design assumed. A few keys, groups, partitions, or queries concentrate most records and cost.
 
-Ví dụ, một bảng có một triệu đơn hàng:
-- 90% khách hàng có dưới 10 đơn.
-- Một khách hàng doanh nghiệp có 300.000 đơn.
-- Những khách còn lại chia sẻ phần dữ liệu khác.
+For instance, an orders table has one million rows:
+- 90% of customers have fewer than 10 orders.
+- One enterprise customer has 300,000 orders.
+- Remaining customers share the rest.
 
-Một truy vấn theo **customerId** có thể rất nhanh cho khách hàng bình thường nhưng chậm đối với khách lớn nếu ứng dụng trả toàn bộ đơn hoặc phải tính tổng mà không giới hạn. Chỉ lấy thời gian trung bình trên các khách nhỏ sẽ bỏ sót vấn đề.
+A query by **customerId** can be very fast for normal customers yet slow for the large customer if the app returns all orders or aggregates without bounds. Measuring only average times over small customers misses the problem.
 
-**Skew không chỉ là số lượng bản ghi.** Một số bản ghi có payload rất lớn; một loại request phải gọi thêm dịch vụ ngoài; một khách hàng có 1.000 request nhẹ, người khác có 50 request rất nặng. Phân bố **chi phí thực thi** có thể lệch khác phân bố số request.
+**Skew is not just record count.** Some records carry huge payloads; one request type calls extra external services; one customer sends 1,000 light requests while another sends 50 very heavy ones. The distribution of **execution cost** can skew differently from request count.
 
-### 4.1. Những kiểu skew thường gặp
+### 4.1. Common Types of Skew
 
-| Kiểu lệch | Biểu hiện | Hậu quả |
+| Skew Type | Symptom | Consequence |
 | --- | --- | --- |
-| **Hot key** | Một khóa nhận phần lớn truy vấn/cập nhật | Lock contention, cache stampede, một partition quá tải |
-| **Hot partition/shard** | Dữ liệu hoặc request tập trung vào một phân vùng | Một node nghẽn dù toàn cụm còn tài nguyên |
-| **Nhóm có cardinality lớn** | Một customer/category có rất nhiều bản ghi | Group by, join hoặc truy vấn theo khóa rất nặng |
-| **Bản ghi kích thước bất thường** | Một số payload lớn hơn nhiều so với bình thường | Tăng bộ nhớ, băng thông, serialization và GC |
-| **Skew do quan hệ join** | Một khóa xuất hiện rất nhiều ở cả hai phía join | Số dòng kết quả có thể phình lớn, tràn bộ nhớ |
-| **Skew theo thời gian** | Tải dồn vào giờ cao điểm hoặc cùng thời khắc | Queue tăng đột ngột, thundering herd |
-| **Skew theo tenant** | Một khách hàng dùng nhiều tài nguyên hơn đa số | Người dùng nhỏ bị ảnh hưởng bởi “noisy neighbor” |
-| **Skew theo loại thao tác** | Một số request tốn CPU/I/O gấp nhiều lần | Số request/giây không còn đại diện cho chi phí |
+| **Hot key** | One key receives most queries/updates | Lock contention, cache stampede, one overloaded partition |
+| **Hot partition/shard** | Data or requests concentrate on one partition | One node chokes even while cluster capacity remains |
+| **High-cardinality group** | One customer/category has huge record counts | Group-by, join, or per-key queries become heavy |
+| **Abnormally large records** | Some payloads are vastly larger than typical | Higher memory, bandwidth, serialization, and GC |
+| **Join skew** | One key appears heavily on both sides of a join | Result rows explode, exhausting memory |
+| **Temporal skew** | Load spikes at peak hours or exact clock boundaries | Sudden queue buildup, thundering herd |
+| **Tenant skew** | One customer consumes far more resources than most | Smaller users suffer from the "noisy neighbor" |
+| **Operation-type skew** | Some requests cost many times more CPU/I/O | Requests/second no longer represents true cost |
 
-Một phân phối thường được gọi là **long-tailed** hoặc **heavy-tailed** khi có một số giá trị cực lớn so với phần lớn còn lại; trong các hệ thống có độ phổ biến theo hạng, đôi khi gặp phân bố gần Zipf. Không nên mặc định dữ liệu thật luôn tuân theo một phân phối toán học cụ thể; hãy **đo dữ liệu và tải của hệ thống**.
+A distribution is often called **long-tailed** or **heavy-tailed** when a few values are orders of magnitude larger than most; popularity-ranked systems sometimes approximate a Zipf distribution. Never assume real data matches a specific mathematical distribution; **measure your actual data and load**.
 
-## 5. Ví dụ: số request không phản ánh toàn bộ lượng việc
+## 5. Example: Request Count Does Not Reflect Total Work
 
-Giả sử API xử lý ba tenant trong một cửa sổ thời gian:
+Suppose an API serves three tenants over a time window:
 
-| Tenant | Số request | Chi phí trung bình ước lượng mỗi request | Tổng đơn vị công việc ước lượng |
+| Tenant | Request Count | Estimated Avg Cost / Request | Estimated Total Work Units |
 | --- | ---: | ---: | ---: |
-| A | 700 | 3 | 2.100 |
+| A | 700 | 3 | 2,100 |
 | B | 150 | 1 | 150 |
 | C | 150 | 1 | 150 |
-| **Tổng** | **1.000** | — | **2.400** |
+| **Total** | **1,000** | — | **2,400** |
 
-Tenant A chiếm **70% số request** nhưng chiếm **87,5% đơn vị công việc ước lượng**. Nếu hệ thống chia đều request mà bỏ qua độ nặng, có thể vẫn không cân bằng tài nguyên.
+Tenant A accounts for **70% of requests** yet **87.5% of estimated work units**. Splitting requests evenly without considering weight can still leave resources imbalanced.
 
-Đơn vị công việc ở đây là một **ước lượng có trọng số**, không phải kết quả đo CPU chính xác. Trong thực tế, trọng số có thể được suy từ thời gian CPU, số bản ghi duyệt, kích thước payload, chi phí DB hoặc metric theo loại request. Không nên cộng trực tiếp những đại lượng có đơn vị khác nhau mà không có mô hình rõ ràng.
+Work units here are a **weighted estimate**, not exact CPU measurements. In practice, weights may derive from CPU time, scanned rows, payload size, DB cost, or per-operation metrics. Never sum quantities with incompatible units without an explicit model.
 
-### 5.1. Code Java 17 để tóm tắt mức lệch
+### 5.1. Java 17 Code to Summarize Workload Skew
 
-Ví dụ dưới đây không tối ưu hệ thống tự động; nó minh họa cách **đọc phân bố tải** thay vì chỉ nhìn tổng request.
+The example below does not auto-optimize a system; it illustrates **reading work distribution** rather than looking only at total request counts.
 
 ~~~java
 import java.util.HashMap;
@@ -198,8 +198,8 @@ import java.util.Objects;
 
 final class WorkloadSkewAnalyzer {
 
-    // estimatedCostPerRequest là đơn vị công việc tương đối,
-    // không được giả định là mili giây hoặc CPU time thực đo.
+    // estimatedCostPerRequest is a relative work unit,
+    // not to be assumed as milliseconds or measured CPU time.
     record Sample(
             String key,
             long requests,
@@ -265,7 +265,7 @@ final class WorkloadSkewAnalyzer {
 }
 ~~~
 
-Với bộ mẫu minh họa:
+With the sample dataset:
 
 ~~~java
 var summary = WorkloadSkewAnalyzer.analyze(List.of(
@@ -279,11 +279,11 @@ System.out.println(summary.hottestKey());      // A
 System.out.println(summary.hottestWorkShare()); // 0.875
 ~~~
 
-**Điểm quan trọng:** Giả sử mỗi record đại diện một tenant trong một cửa sổ thời gian. Đoạn mã cho phép nhiều sample cùng key và sẽ cộng tổng công việc của chúng. **Math.multiplyExact** và **Math.addExact** báo lỗi nếu số lượng ước lượng vượt khả năng của kiểu long thay vì âm thầm tràn số.
+**Important point:** Suppose each record represents a tenant in a time window. The code allows multiple samples for the same key and sums their work. **`Math.multiplyExact`** and **`Math.addExact`** fail loudly if estimates exceed `long` capacity rather than overflowing silently.
 
-Trong sản phẩm thật, thuật toán gom toàn bộ key vào **HashMap** sẽ dùng bộ nhớ tỷ lệ với số key duy nhất. Với cardinality cực lớn, có thể cần tổng hợp phía nguồn, sampling, top-k hoặc thuật toán streaming có sai số được kiểm soát. Dữ liệu định danh tenant cũng cần bảo vệ khi đưa vào log, dashboard hoặc báo cáo.
+In production, collecting every key into a **`HashMap`** uses memory proportional to unique key count. At massive cardinality, you may need upstream aggregation, sampling, top-K tracking, or bounded-error streaming algorithms. Protect tenant identifiers when exposing logs, dashboards, or reports.
 
-### 5.2. Unit test bảo vệ phân tích dữ liệu
+### 5.2. Unit Tests Protecting Data Analysis
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -328,466 +328,466 @@ class WorkloadSkewAnalyzerTest {
 }
 ~~~
 
-Test dùng **JUnit Jupiter (JUnit 5)** và kiểm tra cả phép cộng cùng key. Nó **không chứng minh** rằng ước lượng chi phí tương đối tương ứng chính xác với CPU hoặc độ trễ trong production. Việc thiết lập trọng số cần quan sát workload thực tế.
+These tests use **JUnit Jupiter (JUnit 5)** and verify summing across matching keys. They **do not prove** that relative cost estimates map cleanly to production CPU or latency. Assigning weights requires observing real workloads.
 
-### 5.3. Từ số liệu tới hành động
+### 5.3. From Metrics to Action
 
-Nếu tenant A thực sự chiếm phần lớn tải, nhóm cần hỏi tiếp:
+If tenant A genuinely drives most of the load, ask further:
 
-- A có nhiều request nhẹ hay ít request nặng?
-- A bị dồn vào một partition vì cách tạo khóa không?
-- Có thể cache phần đọc thường xuyên và có chính sách vô hiệu hóa rõ ràng không?
-- Có thể phân trang/batch hoặc tách xử lý nền không?
-- Hành vi theo key có đòi hỏi thứ tự, transaction hoặc tính chính xác tức thời không?
-- Có cần giới hạn concurrency theo tenant để bảo vệ người dùng khác không?
+- Does A send many light requests or a few heavy requests?
+- Is A pinned to one partition because of key design?
+- Can frequent reads be cached with clear invalidation policies?
+- Can queries be paginated/batched or offloaded to background processing?
+- Does per-key behavior require ordering, transactions, or immediate consistency?
+- Is per-tenant concurrency limiting needed to protect other users?
 
-Chỉ kết luận “A là hot key” chưa chỉ ra cách sửa. Một phương án tối ưu phải phù hợp với **ngữ nghĩa nghiệp vụ** và **ràng buộc dữ liệu**.
+Concluding "A is a hot key" alone does not prescribe the fix. Any optimization must match **business semantics** and **data constraints**.
 
-## 6. Hot partition: vì sao thêm máy vẫn chưa chắc giải quyết được?
+## 6. Hot Partitions: Why Adding Machines May Not Help
 
-Giả sử dữ liệu được chia partition theo **hash(customerId) % N**. Mỗi customer luôn rơi vào cùng một partition để giữ dữ liệu liên quan gần nhau.
+Suppose data is partitioned via **`hash(customerId) % N`**. Each customer always lands on the same partition to keep related records co-located.
 
-Nếu một khách doanh nghiệp chiếm 40% yêu cầu, toàn bộ tải của khách đó có thể vẫn đi tới **một partition**, dù hệ thống tăng từ 4 node lên 8 node. Những node khác ít bận hơn không làm partition nóng tự chạy nhanh hơn.
+If one enterprise customer generates 40% of requests, all of that customer's load still hits **a single partition**, even if the cluster scales from 4 nodes to 8 nodes. Less busy nodes cannot make the hot partition run faster on its own.
 
 ~~~mermaid
 flowchart TD
-    A[Request theo customerId] --> H[Hash partition key]
-    H --> P1[Partition 1 - rất nóng]
+    A[Request by customerId] --> H[Hash partition key]
+    H --> P1[Partition 1 - very hot]
     H --> P2[Partition 2]
     H --> P3[Partition 3]
     H --> P4[Partition 4]
-    K[Khách hàng lớn A] -.-> P1
+    K[Large customer A] -.-> P1
 ~~~
 
-**Hash tốt giúp phân tán nhiều key**, nhưng không thể chia một key đơn lẻ thành nhiều key nếu mọi yêu cầu của nó phải cùng đích. Muốn xử lý hot key, có thể cần đổi mô hình công việc, cách đặt khóa hoặc chính sách phục vụ.
+**Good hashing spreads many keys**, yet cannot split a single key if all its requests must land on the same target. Mitigating a hot key may require changing the workload model, key structure, or serving policy.
 
-### Các lựa chọn xử lý và đánh đổi
+### Options and Trade-Offs
 
-| Giải pháp | Khi có thể phù hợp | Rủi ro hoặc điều kiện cần xem xét |
+| Solution | When Appropriate | Risks or Conditions to Check |
 | --- | --- | --- |
-| **Cache đọc** | Nhiều request đọc cùng dữ liệu ổn định | Dữ liệu cũ, cache stampede, invalidation |
-| **Phân trang / giới hạn kết quả** | Một key có số lượng bản ghi rất lớn | Thay hợp đồng trả dữ liệu; phải có thứ tự phân trang ổn định |
-| **Tách batch hoặc tác vụ nền** | Một request phải quét/xử lý lượng dữ liệu lớn | Cần trạng thái tiến trình, retry, idempotency và kết quả cuối |
-| **Giới hạn concurrency theo key/tenant** | Muốn ngăn một khách chiếm hết tài nguyên | Có thể từ chối/chờ nhiều request của khách nóng; cần chính sách công bằng |
-| **Sharding một key thành nhiều subkey** | Công việc có thể xử lý song song độc lập | Khó giữ thứ tự, tổng hợp và giao dịch nguyên tử; có chi phí fan-out |
-| **Đổi partition key** | Key hiện tại có phân bố quá lệch | Migration, truy vấn lại, tương thích và dữ liệu liên quan |
-| **Tiền tổng hợp (pre-aggregation)** | Nhiều lần đọc cùng kết quả tổng hợp | Đồng bộ bản cập nhật, tính mới của dữ liệu, sửa sai khi replay |
-| **Đọc bản sao / replica** | Tải chủ yếu là đọc và hệ lưu trữ hỗ trợ | Độ trễ đồng bộ, dữ liệu có thể stale; không giúp mọi loại ghi |
+| **Read caching** | Many requests read the same stable data | Stale data, cache stampedes, invalidation |
+| **Pagination / result limits** | One key holds huge record counts | Changes response contract; requires stable sort order |
+| **Split into batch or background jobs** | Single request scans/processes huge data | Needs progress state, retries, idempotency, and final delivery |
+| **Per-key/tenant concurrency cap** | Prevent one customer from exhausting shared resources | May reject/delay the hot customer; needs fairness policy |
+| **Sharding a key into subkeys** | Work can run independently in parallel | Hard to preserve order, aggregation, and atomic transactions; fan-out cost |
+| **Changing partition key** | Current key distribution is overly skewed | Migration, re-querying, compatibility, and related data |
+| **Pre-aggregation** | Frequent reads of the same aggregated totals | Syncing updates, data freshness, replay corrections |
+| **Read replicas** | Read-heavy workload supported by storage engine | Replication lag, potentially stale reads; does not help writes |
 
-**Không dùng salted key hoặc subkey một cách máy móc.** Nếu tất cả giao dịch trên một tài khoản phải giữ thứ tự tuyệt đối và kiểm tra số dư nguyên tử, chia chúng ra nhiều partition có thể phá hợp đồng. Cách điều chỉnh partition phải bắt đầu từ yêu cầu nhất quán và khả năng kết hợp kết quả.
+**Never apply salted keys or subkeys mechanically.** If all transactions on an account must preserve strict order and atomic balance checks, splitting them across partitions can break the contract. Partition changes must start from consistency and aggregation requirements.
 
-## 7. Skew cũng xuất hiện trong database và truy vấn
+## 7. Skew Also Appears in Databases and Queries
 
-### 7.1. Một cột có nhiều giá trị lặp
+### 7.1. A Column with Skewed Value Frequencies
 
-Giả sử bảng giao dịch có cột **status**, phần lớn bản ghi là **COMPLETED**, chỉ 0,1% là **PENDING**. Truy vấn lọc theo trạng thái PENDING có thể chọn rất ít dòng, còn COMPLETED chọn gần như toàn bảng.
+Suppose a transactions table has a **`status`** column where most rows are **`COMPLETED`** and only 0.1% are **`PENDING`**. Filtering for `PENDING` selects very few rows, whereas `COMPLETED` selects nearly the whole table.
 
-Nếu chỉ đo một giá trị status hiếm, nhóm có thể nghĩ chỉ mục luôn hiệu quả. Với giá trị phổ biến, kế hoạch truy vấn và chi phí I/O có thể khác.
+If you only benchmark the rare status, you might assume an index is always fast. For the common value, the query plan and I/O cost can look very different.
 
-**Selectivity** là mức bộ lọc thu hẹp dữ liệu. Chỉ mục có thể hữu ích hoặc không tùy phân bố, thống kê, điều kiện truy vấn và khả năng dùng index của hệ quản trị. Không thể khẳng định “cứ có index thì truy vấn nhanh” mà không xem **execution plan** và dữ liệu thực.
+**Selectivity** measures how narrowly a filter reduces rows. An index may help or hurt depending on distribution, statistics, query predicates, and DBMS index usage. Never claim "an index guarantees fast queries" without inspecting the **execution plan** on real data.
 
-### 7.2. Bản ghi cùng khóa ở hai phía join
+### 7.2. Matching Keys on Both Sides of a Join
 
-Nếu bảng A có 1.000 dòng cùng khóa **K** và bảng B có 500 dòng cùng khóa **K**, một join theo đúng khóa đó có thể tạo **1.000 × 500 = 500.000** cặp dòng chỉ cho K, nếu không có điều kiện khác thu hẹp.
+If table A has 1,000 rows with key **`K`** and table B has 500 rows with key **`K`**, joining solely on that key produces **1,000 × 500 = 500,000** pairs for `K` alone unless narrowed by additional predicates.
 
-Hậu quả có thể là:
-- Kết quả lớn hơn nhiều lần so với dự kiến.
-- Tăng CPU, bộ nhớ trung gian, truyền dữ liệu.
-- Phép tổng hợp phía sau bị nhân đôi giá trị nghiệp vụ.
-- Một partition xử lý join mất lâu hơn các partition khác.
+Consequences can include:
+- Result sets vastly larger than expected.
+- Surging CPU, intermediate memory, and network transfer.
+- Downstream aggregations double-counting business figures.
+- One partition taking far longer to execute the join than others.
 
-Cần kiểm tra **cardinality và tính duy nhất của khóa**, không chỉ cú pháp SQL. Giải pháp có thể là sửa khóa join, giới hạn phiên bản bản ghi, lọc trước khi join hoặc thiết kế bước tổng hợp phù hợp. Nếu quan hệ nhiều-nhiều là yêu cầu nghiệp vụ thật, không thể “loại trùng” tùy tiện mà không làm sai kết quả.
+Check **key cardinality and uniqueness**, not just SQL syntax. Fixes might involve refining join keys, scoping record versions, filtering before joining, or redesigning aggregation. If many-to-many relationships are genuinely required by business rules, you cannot arbitrarily apply `DISTINCT` without corrupting results.
 
-### 7.3. Truy vấn theo một tenant rất lớn
+### 7.3. Querying for a Very Large Tenant
 
-Nếu một API trả toàn bộ 300.000 đơn của một tenant dưới dạng một JSON response, vấn đề không chỉ nằm ở SQL. Nó còn liên quan tới:
-- Số hàng phải đọc và giữ trong bộ nhớ.
-- Cách ánh xạ ORM, có gây **N+1 query** không.
-- Serialization, kích thước response và băng thông.
-- Timeout phía client và gateway.
-- Khả năng người dùng có thật sự cần xem toàn bộ dữ liệu cùng lúc không.
+If an API returns all 300,000 orders for one tenant in a single JSON response, the issue goes beyond SQL. It also affects:
+- Rows read and retained in memory.
+- ORM mapping, potentially triggering **N+1 queries**.
+- Serialization, response size, and network bandwidth.
+- Client and gateway timeouts.
+- Whether users genuinely need all records simultaneously.
 
-Trong trường hợp đó, **phân trang theo khóa ổn định, lọc theo thời gian, API xuất dữ liệu nền** có thể mang lại lợi ích lớn hơn một micro-optimization trong Java.
+In such cases, **stable keyset pagination, time-range filters, and async export APIs** deliver far greater gains than Java micro-optimizations.
 
-### 7.4. Xem execution plan trên dữ liệu đại diện
+### 7.4. Inspecting Execution Plans on Representative Data
 
-Khi tối ưu database, nên quan sát:
-- Số hàng dự tính và số hàng thực tế ở các bước truy vấn.
-- Thời gian từng bước, số hàng được lọc hoặc join.
-- Index scan, full scan, sort, hash join và spill ra disk, tùy DBMS.
-- Phân bố giá trị cột và thống kê có còn phù hợp không.
-- Số lần truy vấn do ứng dụng phát ra.
+When tuning databases, inspect:
+- Estimated vs. actual row counts at each query step.
+- Step timings and rows filtered or joined.
+- Index scans, full scans, sorts, hash joins, and disk spills, depending on the DBMS.
+- Column value distributions and whether table statistics are up to date.
+- How many queries the application issues.
 
-Cú pháp và chỉ số cụ thể khác nhau giữa PostgreSQL, MySQL và các DBMS khác. **Không đưa kết luận từ execution plan của một tập dữ liệu nhỏ** sang tập có phân bố lệch hàng triệu bản ghi mà không kiểm chứng.
+Exact syntax and counters differ across PostgreSQL, MySQL, and other engines. **Never extrapolate an execution plan from a tiny dataset** to a skewed dataset with millions of rows without verifying.
 
-## 8. Tail latency: khi số ít yêu cầu chậm chi phối trải nghiệm
+## 8. Tail Latency: When a Few Slow Requests Dominate Experience
 
-Một vấn đề đặc biệt của hệ thống phân tán là một thao tác người dùng có thể gọi nhiều phụ thuộc:
+In distributed systems, a single user action often calls multiple dependencies:
 
 ~~~mermaid
 flowchart TD
-    A[API tổng hợp] --> B[Giá]
-    A --> C[Tồn kho]
-    A --> D[Khuyến mại]
-    A --> E[Gợi ý]
-    B --> F[Ghép kết quả]
+    A[Aggregator API] --> B[Pricing]
+    A --> C[Inventory]
+    A --> D[Promotions]
+    A --> E[Recommendations]
+    B --> F[Combine results]
     C --> F
     D --> F
     E --> F
 ~~~
 
-Nếu API đợi tất cả nhánh, thời gian trả lời bị giới hạn bởi **nhánh chậm nhất** cộng chi phí kết hợp. Một phụ thuộc có p99 không tốt có thể ảnh hưởng đáng kể đến p99 của toàn luồng. Khi tất cả nhánh cùng chia sẻ một tài nguyên, các độ trễ có thể tăng **cùng lúc**, khiến giả định độc lập không còn phù hợp.
+If the API waits for every branch, response time is governed by the **slowest branch** plus assembly overhead. One dependency with poor p99 can noticeably drag down end-to-end p99. When branches share underlying resources, slowdowns can correlate **simultaneously**, invalidating independence assumptions.
 
-Những nguyên nhân thường gặp của tail latency:
-- Một số payload hoặc nhóm dữ liệu lớn bất thường.
-- Lỗi mạng ngắn, DNS, timeout, retry.
-- GC pause hoặc áp lực bộ nhớ.
-- Chờ lock, thread pool hoặc connection pool.
-- Lưu lượng tăng đột biến tại một key.
-- Cache miss hoặc truy vấn ít chọn lọc.
-- Một instance hay shard chậm hơn phần còn lại.
+Common causes of tail latency:
+- Abnormally large payloads or data groups.
+- Transient network errors, DNS, timeouts, retries.
+- GC pauses or memory pressure.
+- Lock, thread pool, or connection pool waits.
+- Traffic spikes on a hot key.
+- Cache misses or low-selectivity queries.
+- A single degraded instance or shard.
 
-### Tối ưu p99 khác tối ưu thời gian trung bình
+### Optimizing p99 Differs from Optimizing Averages
 
-Nếu p50 là 10 ms, p99 là 2.000 ms, tối ưu 2 ms trong code path nhanh có thể không giải quyết trải nghiệm chậm. Trước tiên cần phân tích **những request thuộc đuôi chậm có điểm chung gì**: key, tenant, loại endpoint, kích thước payload, phiên bản instance, trạng thái cache hoặc thời gian chờ phụ thuộc.
+If p50 is 10 ms and p99 is 2,000 ms, shaving 2 ms off the fast path will not fix slow user experiences. First analyze **what requests in the slow tail have in common**: key, tenant, endpoint type, payload size, instance version, cache state, or dependency wait time.
 
-Không nên chỉ tính p99 chung cho tất cả endpoint. Nếu gom một API nhẹ với một API xuất báo cáo nặng, phân vị chung có thể che khuất vấn đề riêng. Nên nhóm theo **operation**, mức tải, loại dữ liệu và các thuộc tính có cardinality phù hợp, đồng thời tránh đưa ID người dùng duy nhất vào nhãn metric gây bùng nổ cardinality.
+Do not compute only a single blended p99 across all endpoints. Mixing a lightweight lookup API with a heavy report export hides distinct behaviors. Group metrics by **operation**, load level, data cohort, and bounded-cardinality attributes—never putting unique user IDs into metric labels where cardinality explodes.
 
-## 9. Các điểm nghẽn thường gặp trong JVM/Java
+## 9. Common JVM/Java Bottlenecks
 
-Phân bố tải lệch có thể khuếch đại những chi phí nhỏ trong mã Java:
+Skewed workloads can amplify small costs in Java code:
 
-| Khu vực | Dấu hiệu | Hướng điều tra |
+| Area | Symptom | Investigation Direction |
 | --- | --- | --- |
-| **Object allocation / GC** | Young GC nhiều, GC pause hoặc phân bổ bộ nhớ tăng theo tải | Allocation profile, kích thước object, vòng đời dữ liệu |
-| **Lock contention** | Nhiều thread chờ một synchronized block hoặc lock | Thread dump, Java Flight Recorder, contention profile |
-| **Thread pool** | Active threads chạm ngưỡng, queue tăng | Tách phần đợi I/O với phần CPU, giới hạn queue |
-| **HTTP/DB connection pool** | Chờ lấy connection cao trong khi CPU rảnh | Pool metrics, thời gian giữ connection, giới hạn phụ thuộc |
-| **Serialization** | Response lớn, CPU và bytes tăng | Kích thước payload, giới hạn trang, format và streaming |
-| **Collections** | Bộ nhớ tăng theo số key hoặc số bản ghi | Data structure, cardinality, vòng đời Map/cache |
-| **Hot key trong cache** | Nhiều request cùng tính lại khi cache hết hạn | Single-flight/coalescing, TTL jitter, giới hạn fan-out |
-| **Blocking I/O** | Thread sống lâu nhưng ít CPU | Timeout, concurrency limit, cấu trúc async nếu phù hợp |
-| **Tạo nhiều truy vấn nhỏ** | Số query tăng theo số dòng | N+1, batching, chọn dữ liệu trước khi ánh xạ |
+| **Object allocation / GC** | Frequent Young GC, GC pauses, or rising allocations under load | Allocation profiles, object sizes, data lifetimes |
+| **Lock contention** | Many threads waiting on a `synchronized` block or lock | Thread dumps, Java Flight Recorder, contention profiles |
+| **Thread pools** | Active threads hit ceiling, queues grow | Separate I/O waits from CPU work, bound queues |
+| **HTTP/DB connection pools** | High connection wait while CPU is idle | Pool metrics, connection hold times, dependency limits |
+| **Serialization** | Large responses, rising CPU and bytes | Payload sizes, page limits, formats, streaming |
+| **Collections** | Memory grows with key count or record count | Data structures, cardinality, Map/cache lifecycles |
+| **Hot keys in cache** | Many concurrent requests recompute on expiry | Single-flight/coalescing, TTL jitter, fan-out limits |
+| **Blocking I/O** | Long-lived threads with low CPU | Timeouts, concurrency limits, async structure where appropriate |
+| **Many small queries** | Query count scales with row count | N+1, batching, filtering before mapping |
 
-### Chọn công cụ đo đúng câu hỏi
+### Matching Tools to Questions
 
-- **JDK Flight Recorder (JFR)** và **Java Mission Control** giúp quan sát phân bổ bộ nhớ, GC, lock, CPU và hoạt động JVM tùy cấu hình.
-- **Thread dump** hỗ trợ phát hiện thread đang chờ lock hoặc I/O, nhưng cần xem nhiều mẫu và biết trạng thái không đồng nghĩa nguyên nhân cuối cùng.
-- **Profiler** giúp xác định phần CPU hoặc allocation đáng kể.
-- **Micrometer/OpenTelemetry** hoặc hệ metric/tracing tương tự có thể đo request, phụ thuộc và tài nguyên trong ứng dụng.
-- **JMH** thích hợp cho microbenchmark đoạn Java nhỏ; nó không thay thế load test cả dịch vụ.
+- **JDK Flight Recorder (JFR)** and **Java Mission Control** observe memory allocation, GC, locks, CPU, and JVM internals depending on configuration.
+- **Thread dumps** spot threads waiting on locks or I/O, though multiple samples are needed and state alone does not prove root cause.
+- **Profilers** identify major CPU or allocation hotspots.
+- **Micrometer/OpenTelemetry** or similar telemetry measure requests, dependencies, and application resources.
+- **JMH** suits microbenchmarking small Java snippets; it does not replace service-wide load testing.
 
-Khi điều tra, tránh chạy profiler quá nặng trực tiếp trong giờ cao điểm mà không đánh giá tác động. Cần sử dụng cấu hình đo và môi trường phù hợp.
+During investigations, avoid running heavy profiling directly at peak traffic without assessing overhead. Use appropriate measurement configs and environments.
 
-## 10. Lựa chọn thuật toán và cấu trúc dữ liệu phải xét phân bố thật
+## 10. Algorithm and Data Structure Choices Must Reflect Real Distributions
 
-Hai thuật toán có cùng độ phức tạp Big O vẫn có thể khác đáng kể về:
-- Hằng số chi phí và cache locality.
-- Phân bổ bộ nhớ.
-- Kích thước đầu vào điển hình so với cực trị.
-- Mức độ tương tranh.
-- Độ chọn lọc dữ liệu và khóa trùng.
-- Chi phí I/O bên ngoài.
+Two algorithms with identical Big-O complexity can differ markedly in:
+- Constant factors and cache locality.
+- Memory allocation.
+- Typical vs. extreme input sizes.
+- Concurrency contention.
+- Data selectivity and duplicate keys.
+- External I/O costs.
 
-Ví dụ, dùng **HashMap** để nhóm theo key có thời gian kỳ vọng tốt cho nhiều thao tác, nhưng cần bộ nhớ tỷ lệ với **số key khác nhau**. Nếu số key có thể tăng vô hạn theo dữ liệu người dùng, việc gom toàn bộ vào RAM có thể không phù hợp.
+For example, grouping by key with **`HashMap`** offers good expected time for many operations, yet consumes memory proportional to **distinct key count**. If user-supplied keys can grow without bound, accumulating everything in RAM may be unsafe.
 
-Nếu dùng **ConcurrentHashMap<String, LongAdder>** để đếm lượt xuất hiện từng key, thao tác tăng một bộ đếm nóng có thể hưởng lợi từ LongAdder trong một số tình huống cạnh tranh. Nhưng:
-- LongAdder không tự giới hạn số key được tạo.
-- **sum()** không phải snapshot nguyên tử với các cập nhật đồng thời.
-- Việc đếm theo key không giải quyết một công việc cực nặng nằm sau key đó.
-- Chỉ số kiểu counter có thể phù hợp cho thống kê, nhưng không nhất thiết phù hợp làm số dư hoặc trạng thái giao dịch cần tính nhất quán chặt.
+Using **`ConcurrentHashMap<String, LongAdder>`** to count occurrences per key lets hot counters benefit from `LongAdder` under certain contention patterns. However:
+- `LongAdder` does not bound how many keys get created.
+- **`sum()`** is not an atomic snapshot across concurrent updates.
+- Counting per key does not fix extremely heavy work attached to that key.
+- Counter metrics may suit statistics, yet fail consistency requirements for account balances or transaction states.
 
-**Không chọn cấu trúc dữ liệu chỉ dựa trên lời khuyên “nhanh hơn”.** Bảo vệ hợp đồng đúng đắn trước, sau đó đo trên workload có dữ liệu và phân bố đại diện.
+**Never pick data structures solely from "faster" advice.** Protect the correctness contract first, then measure on representative workloads and distributions.
 
-## 11. Tăng tài nguyên hay giảm công việc?
+## 11. Add Resources or Reduce Work?
 
-Khi hệ thống chậm, nhóm thường nghĩ tới tăng instance, CPU hoặc kích thước pool. Có thể đúng nếu công việc **chia được** và điểm nghẽn là tài nguyên có thể bổ sung. Nhưng trước đó cần hỏi liệu ứng dụng đang làm **công việc không cần thiết** hay không.
+When a system slows down, teams often reach for more instances, CPU, or larger pools. That helps when work is **divisible** and the bottleneck is a scalable resource. First, though, ask whether the app is doing **unnecessary work**.
 
-Một số câu hỏi:
+Questions to ask:
 
-1. Có truy vấn lại cùng dữ liệu trong một request không?
-2. Có trả toàn bộ danh sách trong khi UI chỉ hiển thị 20 bản ghi không?
-3. Có tạo một object/SQL query cho từng dòng thay vì batch không?
-4. Có gọi dịch vụ ngoài theo thứ tự khi các lời gọi độc lập có thể chạy song song không?
-5. Có dùng cache cho dữ liệu đủ ổn định, với invalidation và TTL phù hợp không?
-6. Có phải mọi request đều đọc một tập dữ liệu lớn để tính cùng một chỉ số không?
-7. Có thể chuyển công việc nặng sang job bất đồng bộ với hợp đồng kết quả rõ ràng không?
+1. Is the same data queried multiple times within one request?
+2. Is the backend returning full lists when the UI displays only 20 rows?
+3. Is it issuing one object/SQL query per line instead of batching?
+4. Are independent external service calls running sequentially instead of concurrently?
+5. Can stable data use caching with appropriate invalidation and TTLs?
+6. Is every request scanning a huge dataset to recompute the exact same metric?
+7. Can heavy operations move to asynchronous jobs with clear outcome contracts?
 
-Giảm lượng công việc mỗi request có thể cải thiện cả throughput lẫn độ trễ. Nhưng **giảm không đúng** có thể làm sai kết quả, ví dụ bỏ qua kiểm tra quyền để tiết kiệm thời gian hoặc trả dữ liệu cache đã lỗi thời ở nghiệp vụ cần nhất quán tức thời.
+Reducing work per request improves both throughput and latency. However, **reducing the wrong work** breaks correctness—such as skipping authorization checks to save time or returning stale cached values where immediate consistency is required.
 
-### Phân biệt scale up, scale out và tối ưu luồng
+### Distinguishing Scale Up, Scale Out, and Flow Optimization
 
-- **Scale up:** thêm CPU/RAM cho instance, hữu ích khi máy hiện tại bị giới hạn và phần mềm sử dụng được tài nguyên đó.
-- **Scale out:** tăng instance/partition, hữu ích khi công việc có thể chia và hạ tầng chung chưa trở thành điểm nghẽn.
-- **Giảm công việc:** tối ưu truy vấn, batching, caching, pre-aggregation, phân trang và giảm fan-out khi không cần thiết.
-- **Điều tiết:** quota, concurrency limit hoặc ưu tiên công việc để tránh một nguồn tải chiếm hết năng lực.
+- **Scale up:** add CPU/RAM to an instance; helps when single-node resources cap performance and software can use them.
+- **Scale out:** add instances/partitions; helps when work partitions cleanly and shared infrastructure is not yet the bottleneck.
+- **Reduce work:** optimize queries, batching, caching, pre-aggregation, pagination, and unnecessary fan-out.
+- **Throttle/shape:** quotas, concurrency limits, or work prioritization so one traffic source cannot starve others.
 
-Những lựa chọn này có thể kết hợp, nhưng mỗi lựa chọn giải quyết một loại vấn đề. Một hot partition không tự được chia nhỏ bằng cách thêm node; một truy vấn N+1 không trở nên tốt chỉ vì thêm RAM.
+These can combine, yet each solves a distinct problem. A hot partition does not split automatically by adding nodes; an N+1 query does not become efficient just by adding RAM.
 
-## 12. Cách kiểm thử khi tải tăng và dữ liệu lệch phân bố
+## 12. How to Test Under Rising Load and Skewed Data
 
-Một bài load test hữu ích cần mô phỏng đúng **mức đến, độ đồng thời, kích thước và độ lệch dữ liệu**. Không chỉ tăng số request tới một endpoint với cùng payload giả.
+A useful load test must simulate realistic **arrival rates, concurrency, payload sizes, and data skew**—not just blast one endpoint with identical dummy payloads.
 
-### 12.1. Xác định mục tiêu trước khi chạy
+### 12.1. Define Targets Before Running
 
-Ví dụ giả định:
-- Ở 200 request/giây, ít nhất 99,5% yêu cầu nghiệp vụ thành công.
-- p95 nhỏ hơn 300 ms và p99 nhỏ hơn 1 giây cho endpoint tương tác.
-- Không để queue chờ tăng liên tục trong giai đoạn tải ổn định.
-- Tỷ lệ lỗi và số công việc bị từ chối không vượt ngân sách đã đặt.
-- Không có một tenant chiếm toàn bộ connection pool khiến các tenant khác mất khả năng phục vụ.
+Hypothetical targets:
+- At 200 requests/second, at least 99.5% of business requests succeed.
+- p95 < 300 ms and p99 < 1 second for interactive endpoints.
+- Waiting queues do not grow steadily during the steady-load phase.
+- Error and rejection rates stay within budget.
+- No single tenant exhausts the connection pool and starves other tenants.
 
-Các con số trên **chỉ để minh họa**, không phải ngưỡng mặc định. SLO cần xuất phát từ trải nghiệm người dùng, ràng buộc sản phẩm và khả năng phụ thuộc.
+These numbers are **purely illustrative**, not universal defaults. SLOs must derive from user experience, product constraints, and dependency capabilities.
 
-### 12.2. Xây các tập dữ liệu thử
+### 12.2. Build Test Datasets
 
-| Kịch bản | Phân bố dữ liệu | Mục tiêu |
+| Scenario | Data Distribution | Purpose |
 | --- | --- | --- |
-| **Uniform baseline** | Các key có tần suất gần đều | Kiểm tra trường hợp lý tưởng và năng lực nền |
-| **Hot-key** | 1 key nhận 50–90% request theo kịch bản | Phát hiện lock/partition/cache contention |
-| **Heavy tenant** | Một tenant có số bản ghi lớn hơn nhiều | Kiểm tra truy vấn, phân trang và bộ nhớ |
-| **Large payload** | Một số request có dữ liệu rất lớn | Kiểm tra serialization, queue và giới hạn kích thước |
-| **Burst** | Lưu lượng tăng mạnh trong thời gian ngắn | Kiểm tra autoscaling, queue, từ chối và thời gian phục hồi |
-| **Soak/endurance** | Tải ổn định kéo dài | Phát hiện leak, tích tụ bộ nhớ hoặc suy giảm theo thời gian |
-| **Mixed read/write** | Tỷ lệ đọc/ghi và key bị cập nhật giống thực tế | Kiểm tra contention, cache invalidation và DB |
-| **Dependency slow/failure** | Một phụ thuộc chậm hoặc trả lỗi tạm thời | Kiểm tra timeout, retry budget, bulkhead và tail latency |
+| **Uniform baseline** | Keys accessed at roughly equal frequencies | Check ideal behavior and baseline capacity |
+| **Hot-key** | 1 key receives 50–90% of requests per scenario | Uncover lock/partition/cache contention |
+| **Heavy tenant** | One tenant holds vastly more records | Verify queries, pagination, and memory |
+| **Large payload** | Select requests carry huge data | Check serialization, queues, and size limits |
+| **Burst** | Sharp traffic surge over a short interval | Check autoscaling, queues, rejections, and recovery time |
+| **Soak/endurance** | Sustained steady load | Detect leaks, memory buildup, or gradual degradation |
+| **Mixed read/write** | Realistic read/write ratio and mutated keys | Check contention, cache invalidation, and DB load |
+| **Dependency slow/failure** | A dependency slows down or returns transient errors | Verify timeouts, retry budgets, bulkheads, and tail latency |
 
-Cần xác định **seed** hoặc cách tái tạo tập dữ liệu để so sánh trước/sau. Một bộ dữ liệu “ngẫu nhiên” quá đều có thể làm biến mất hot key vốn là đặc điểm quan trọng của hệ thống.
+Specify **seeds** or deterministic generation so before/after runs are comparable. Overly uniform "random" data can erase hot keys that define real system behavior.
 
-### 12.3. Open-loop và closed-loop load generation
+### 12.3. Open-Loop vs. Closed-Loop Load Generation
 
-Hai kiểu tạo tải phổ biến cần phân biệt:
+Distinguish two load generation models:
 
-- **Closed-loop:** một client đợi request hoàn tất rồi mới gửi tiếp. Khi server chậm, tốc độ gửi request có thể tự giảm, khiến tải phát sinh không còn giống lượng request thực muốn đến.
-- **Open-loop:** request được phát theo lịch hoặc tốc độ đến được xác định độc lập tương đối với thời gian phản hồi. Kiểu này giúp quan sát điều gì xảy ra khi khách hàng vẫn gửi yêu cầu dù service chậm.
+- **Closed-loop:** virtual clients wait for each request to finish before sending the next. When the server slows down, **the send rate automatically drops**, masking true arrival rates.
+- **Open-loop:** requests follow a schedule or target arrival rate largely independent of response time. This better shows what happens when users keep arriving even while the service slows down.
 
-Việc chọn mô hình phụ thuộc mục tiêu. Một bài test chỉ có số user đồng thời cố định có thể không phát hiện đầy đủ **saturation dưới tốc độ đến cao**. Đồng thời, công cụ tạo tải cũng có giới hạn CPU, socket và kết nối; nếu load generator nghẽn thì số liệu về server có thể bị sai.
+Choosing the model depends on the goal. Testing only with a fixed concurrency of virtual users can miss **saturation under fixed arrival rates**. Note also that load generators have their own CPU, socket, and connection limits; if the generator bottlenecks, server measurements become unreliable.
 
-Cần lưu ý **coordinated omission**: nếu quá trình đo không tính đúng những yêu cầu lẽ ra phải đến trong lúc server đang chậm, độ trễ đuôi có thể bị báo thấp hơn thực tế. Chọn công cụ và cách phát tải có thể phản ánh lịch request dự kiến khi cần đo hiện tượng này.
+Watch out for **coordinated omission**: if measurements omit timestamps where requests *should* have arrived while the server was stalled, tail latency looks artificially lower. Choose tools and schedules that reflect expected arrivals when evaluating this phenomenon.
 
-### 12.4. Warm-up và điều kiện chạy
+### 12.4. Warm-Up and Execution Conditions
 
-Với Java, thời gian chạy đầu có thể khác giai đoạn ổn định do JIT compilation, class loading và cache. Ngược lại, cache được làm nóng quá mức với tập dữ liệu nhỏ có thể khiến bài test thiếu đại diện.
+In Java, initial execution differs from steady state due to JIT compilation, class loading, and caches. Conversely, warming up caches excessively on tiny datasets makes tests unrepresentative.
 
-Nên mô tả:
-- JVM và tham số heap/GC.
-- Số instance, vCPU, RAM, connection/worker pool.
-- Dữ liệu thử, số key, tỉ lệ key nóng, kích thước payload.
-- Thời gian warm-up và đo.
-- Tỷ lệ lỗi, retry, timeout và cách tính latency.
-- Các yếu tố bên ngoài: DB, network, shared resource, quota.
+Document:
+- JVM version and heap/GC parameters.
+- Instance counts, vCPU, RAM, connection/worker pools.
+- Test dataset, key count, hot-key ratio, payload sizes.
+- Warm-up and measurement durations.
+- Error rates, retries, timeouts, and latency calculation method.
+- External factors: DB, network, shared resources, quotas.
 
-Để so sánh hai phiên bản, giữ cấu hình và phân bố dữ liệu tương đương; tránh đồng thời thay nhiều biến rồi gán mọi cải thiện cho một đoạn code.
+When comparing two builds, hold configuration and data distribution constant; avoid changing multiple variables at once and attributing everything to a single code change.
 
-## 13. Phân tích kết quả: tìm nguyên nhân thay vì đổ lỗi cho “Java chậm”
+## 13. Analyzing Results: Find Root Causes Instead of Blaming "Java Is Slow"
 
-Giả sử một bài test cho thấy:
+Suppose a test shows:
 
-| Tải đến | Request thành công/giây | p95 | p99 | Queue trung bình |
+| Arrival Load | Successful Req/s | p95 | p99 | Avg Queue |
 | --- | ---: | ---: | ---: | ---: |
 | 50 req/s | 50 | 60 ms | 100 ms | 0 |
 | 100 req/s | 100 | 90 ms | 160 ms | 1 |
 | 150 req/s | 149 | 250 ms | 700 ms | 20 |
-| 200 req/s | 152 | 1.800 ms | 4.500 ms | 300 |
+| 200 req/s | 152 | 1,800 ms | 4,500 ms | 300 |
 
-Đây là **số liệu giả định** minh họa hành vi bão hòa. Khi tải đến tăng từ 150 lên 200 req/s, thông lượng hoàn tất không tăng tương ứng nhưng p95/p99 và queue tăng mạnh. Có thể hệ thống đã đến gần **năng lực phục vụ hiện tại**.
+These are **hypothetical numbers** illustrating saturation. From 150 to 200 req/s, completed throughput barely rises while p95/p99 and queue depth spike. The system appears close to **current serving capacity**.
 
-Chưa thể chỉ ra nguyên nhân bằng bảng này. Các giả thuyết cần kiểm chứng:
+This table alone does not identify the culprit. Hypotheses to verify:
 
-- DB query chậm theo dữ liệu hoặc pool kết nối đầy.
-- Một tenant hoặc key nóng chiếm nhiều worker.
-- Một lock trở thành điểm tranh chấp.
-- CPU đạt giới hạn, hoặc GC tăng mạnh.
-- Lời gọi ngoài có timeout quá dài khiến worker bị giữ.
-- Một số request kích thước lớn làm p99 xấu đi.
+- Slow DB queries under specific data or saturated connection pool.
+- A hot tenant or hot key occupying many workers.
+- A contended lock.
+- CPU hitting its limit, or surging GC activity.
+- External calls with long timeouts tying up workers.
+- Large-payload requests distorting p99.
 
-### Quy trình điều tra thực dụng
+### Pragmatic Investigation Sequence
 
-1. **Khoanh thời điểm và operation** có p99/tỷ lệ lỗi tăng.
-2. **Xác định đâu là chờ và đâu là xử lý**: queue wait, DB wait, network wait, CPU và GC.
-3. **Chia dữ liệu thành nhóm**: tenant, loại endpoint, kích thước request, partition, hit/miss cache, lỗi phụ thuộc. Cân nhắc riêng tư và cardinality metric.
-4. **Tìm tương quan**: chỉ một shard nóng, hay toàn bộ instance chậm như nhau?
-5. **Đưa ra một giả thuyết có thể bác bỏ**: “Index thiếu khiến truy vấn tenant lớn quét quá nhiều hàng”, thay vì “SQL có vẻ chậm”.
-6. **Đo lại sau một thay đổi có mục tiêu** với cùng cấu hình và workload.
-7. **Giữ test đúng đắn và kiểm thử tải hồi quy** để tránh tối ưu bằng cách bỏ chức năng.
+1. **Pinpoint when and which operation** sees p99 or errors climb.
+2. **Separate waiting from processing:** queue wait, DB wait, network wait, CPU, and GC.
+3. **Slice data by cohort:** tenant, endpoint type, payload size, partition, cache hit/miss, dependency errors—respecting privacy and metric cardinality.
+4. **Check correlation:** is only one shard hot, or are all instances equally slow?
+5. **Form a falsifiable hypothesis:** "A missing index forces the large-tenant query to scan too many rows", rather than "SQL seems slow".
+6. **Re-measure after one targeted change** under the same configuration and workload.
+7. **Keep correctness and load regression tests** to ensure optimizations never drop functionality.
 
-Không nhất thiết phải xây hệ thống đo hoàn hảo trước khi sửa một lỗi đã rõ. Nhưng khi nguyên nhân chưa rõ, **đo đúng chỗ** thường tiết kiệm thời gian hơn nhiều vòng refactor phỏng đoán.
+You do not need perfect observability before fixing an obvious bug. Yet when causes are unclear, **measuring the right spot** saves far more time than blind refactoring loops.
 
-## 14. Những đánh đổi khó tránh
+## 14. Unavoidable Trade-Offs
 
-### 14.1. Cache giúp nhanh nhưng không miễn phí
+### 14.1. Caching Helps Speed, But Is Not Free
 
-Cache hữu ích với dữ liệu đọc nhiều và ít đổi. Nhưng tăng cache có thể:
-- Làm người dùng nhận dữ liệu cũ.
-- Tốn bộ nhớ, tăng GC hoặc tạo hiệu ứng eviction.
-- Gây **cache stampede** nếu nhiều request cùng tính lại một giá trị khi TTL hết.
-- Tạo hot key trên chính cache hoặc tại cơ chế khóa chống tính lại.
+Caching helps read-heavy, slow-changing data. Yet expanding caches can:
+- Serve stale data to users.
+- Consume memory, raise GC pressure, or trigger eviction churn.
+- Cause **cache stampedes** when many requests recompute an expired key simultaneously.
+- Create hot keys on the cache itself or on recomputation locks.
 
-Có thể dùng TTL jitter, request coalescing/single-flight, prewarming hoặc phân cấp cache theo yêu cầu. Những giải pháp này cũng phải được kiểm tra về độ mới của dữ liệu và khả năng phục hồi sau lỗi.
+Techniques like TTL jitter, request coalescing/single-flight, prewarming, or tiered caching can help, provided they are tested for data freshness and failure recovery.
 
-### 14.2. Batch làm giảm overhead nhưng tăng độ trễ chờ
+### 14.2. Batching Cuts Overhead, But Increases Wait Latency
 
-Gộp 100 bản ghi vào một batch có thể giảm số network round trip và số transaction. Nhưng:
-- Bản ghi đầu tiên phải đợi đủ batch hoặc đến timeout flush.
-- Một batch lỗi có thể cần tách, retry hoặc xử lý bản ghi riêng.
-- Batch lớn có thể gây memory spike và lock lâu.
-- Với dữ liệu skew, một batch chứa toàn job nặng có thể vượt deadline.
+Grouping 100 records into one batch lowers network round trips and transactions. However:
+- The first record must wait until the batch fills or a flush timeout expires.
+- A failing batch may require splitting, retrying, or individual error handling.
+- Large batches can cause memory spikes and long locks.
+- With skewed data, a batch full of heavy jobs can miss deadlines.
 
-Cần chọn kích thước batch và chính sách flush dựa trên throughput, p99, bộ nhớ và hợp đồng độ trễ.
+Pick batch sizes and flush policies based on throughput, p99, memory, and latency contracts.
 
-### 14.3. Parallelism có thể phá thứ tự hoặc tăng tranh chấp
+### 14.3. Parallelism Can Break Ordering or Raise Contention
 
-Chạy song song những phép tính độc lập thường hữu ích. Nhưng nếu nhiều tác vụ cập nhật cùng tài khoản hoặc cùng inventory item, chúng có thể cạnh tranh lock; bỏ ràng buộc để tăng throughput có nguy cơ sai số liệu.
+Running independent computations concurrently often helps. Yet if multiple tasks update the same account or inventory item, lock contention rises; dropping locks to boost throughput risks corrupting totals.
 
-Không được chia nhỏ một hot key chỉ vì mục tiêu cân bằng tải nếu nghiệp vụ đòi thứ tự tuyệt đối hoặc transaction nguyên tử. Muốn scale, có thể cần thay đổi mô hình nghiệp vụ hoặc chọn một biện pháp bảo vệ khác.
+Never split a hot key just to balance load if business rules require strict ordering or atomic transactions. Scaling there may require redesigning the domain model or choosing different safeguards.
 
-### 14.4. Fairness và throughput
+### 14.4. Fairness vs. Throughput
 
-Một tenant rất lớn có thể xử lý hiệu quả khi dùng toàn bộ tài nguyên rảnh. Giới hạn cứng từng tenant có thể cải thiện tính công bằng nhưng làm giảm tận dụng công suất khi các tenant khác nhàn rỗi.
+One huge tenant can run efficiently using all idle resources. Hard per-tenant caps improve fairness yet reduce capacity utilization when other tenants are quiet.
 
-Có thể cân nhắc quota động, weighted fair queuing, giới hạn concurrency theo tenant hoặc ưu tiên loại công việc. Mục tiêu phải được diễn đạt rõ: **bảo vệ người dùng khác, đáp ứng SLO hay tối đa tổng công việc?** Các mục tiêu này có thể xung đột.
+Consider dynamic quotas, weighted fair queuing, per-tenant concurrency limits, or workload prioritization. State the goal clearly: **protect other tenants, meet SLOs, or maximize total throughput?** Those goals can conflict.
 
-### 14.5. Tiền tổng hợp và tính nhất quán
+### 14.5. Pre-Aggregation and Consistency
 
-Duy trì sẵn tổng doanh thu theo ngày giúp báo cáo nhanh hơn, nhưng cần cập nhật khi giao dịch bị hủy, hoàn tiền hoặc dữ liệu đến trễ. Nếu logic bù trừ sai, kết quả “nhanh” nhưng không đúng. Phải xác định khi nào kết quả cập nhật, cách đối soát với dữ liệu gốc và cơ chế tính lại khi cần.
+Maintaining precomputed daily revenue totals speeds up reports, yet must update on cancellations, refunds, or late-arriving events. If compensation logic is flawed, answers are "fast" but wrong. Define update timing, source reconciliation, and recomputation mechanisms.
 
-## 15. Một checklist review mã nguồn trước khi tối ưu
+## 15. A Pre-Optimization Code Review Checklist
 
-Khi review một pull request có tuyên bố “cải thiện hiệu năng”, hãy tự hỏi:
+When reviewing a pull request claiming "improves performance", ask:
 
-1. **Vấn đề được đo ở đâu?** p95/p99, throughput, CPU, allocation, DB hay tài nguyên khác?
-2. **Tải và dữ liệu đo có đại diện không?** Có key nóng, tenant lớn, payload bất thường và burst không?
-3. **Nút thắt có nằm ở đoạn code được sửa không?** Có profiler, trace hoặc execution plan hỗ trợ không?
-4. **Hợp đồng có giữ nguyên không?** Đầu vào/đầu ra, thứ tự, thời điểm, độ chính xác, lỗi, quyền và tác dụng phụ?
-5. **Tối ưu có tăng chi phí bảo trì không?** Có thêm cache invalidation, trạng thái ngầm, cấu hình hoặc concurrency khó hiểu?
-6. **Có biện pháp nào giảm lượng việc trước khi tăng tài nguyên?** Pagination, batching, cải thiện truy vấn hoặc bỏ thao tác lặp?
-7. **Điểm nghẽn mới là gì?** Sau khi tối ưu một bước, DB, connection pool hoặc network có trở thành giới hạn?
-8. **Khi tải vượt năng lực, hệ thống phản ứng thế nào?** Chờ vô hạn, từ chối có kiểm soát, hay có cơ chế điều tiết?
-9. **Có khả năng đo lại và rollback không?** Cấu hình/feature flag, telemetry và test hồi quy phù hợp?
-10. **Kết quả có đáng kể ở quy mô vận hành thực tế không?** Một microbenchmark nhanh hơn 20% có làm p99 của endpoint tốt hơn không?
+1. **Where was the issue measured?** p95/p99, throughput, CPU, allocation, DB, or another resource?
+2. **Are test load and data representative?** Including hot keys, large tenants, outlier payloads, and bursts?
+3. **Is the bottleneck inside the modified code?** Backed by profiler, trace, or execution plan?
+4. **Is the contract preserved?** Inputs/outputs, order, timing, precision, errors, permissions, and side effects?
+5. **Does it increase maintenance cost?** Added cache invalidation, hidden state, tricky config, or concurrency?
+6. **Can work be reduced before adding resources?** Pagination, batching, better queries, or removing redundant calls?
+7. **What becomes the next bottleneck?** After speeding up one step, do DB, connection pool, or network become the limit?
+8. **How does the system behave past capacity?** Unbounded waiting, controlled rejection, or throttling?
+9. **Can we re-measure and roll back?** Config/feature flags, telemetry, and regression tests?
+10. **Does it matter at real operational scale?** Does a 20% faster microbenchmark actually improve endpoint p99?
 
-Một tối ưu đáng tin không chỉ đi kèm một con số “nhanh hơn”, mà còn có **bối cảnh tải, phương pháp đo, kiểm chứng tính đúng đắn và phạm vi tác động**.
+A credible optimization never presents just a "faster" number; it includes **load context, measurement method, correctness checks, and impact scope**.
 
-## 16. Tình huống thực hành: báo cáo theo khách hàng lớn
+## 16. Case Study: Large-Customer Reporting
 
-Một hệ thống quản lý đơn hàng có 500.000 khách hàng. Phần lớn khách có dưới 20 đơn; 20 khách doanh nghiệp có hơn 100.000 đơn mỗi người. API **GET /customers/{id}/orders** trả toàn bộ danh sách đơn trong một lần gọi.
+An order management system has 500,000 customers. Most have under 20 orders; 20 enterprise customers each have over 100,000 orders. `GET /customers/{id}/orders` returns a customer's entire order list in one call.
 
-Nhóm nhận thấy:
+The team observes:
 
-- p50 toàn API vẫn thấp, nhưng p99 vào giờ cao điểm tăng đến vài giây.
-- Database CPU không luôn cao; đôi khi JVM dùng nhiều bộ nhớ để ánh xạ danh sách lớn.
-- Các request của khách doanh nghiệp tập trung ở một số partition.
-- Nhóm thử tăng kích thước thread pool gấp đôi nhưng p99 không giảm bền vững.
-- Một chương trình nền đồng thời tổng hợp đơn hàng theo customerId, cũng gặp các key lớn.
+- Overall API p50 stays low, yet peak-hour p99 climbs to several seconds.
+- Database CPU is not always high; occasionally the JVM consumes heavy memory mapping huge lists.
+- Enterprise customer requests concentrate on a handful of partitions.
+- The team doubled the thread pool size, yet p99 failed to improve sustainably.
+- A background job aggregating orders by `customerId` also hits those huge keys.
 
-### Câu hỏi
+### Questions
 
-1. Những dấu hiệu nào cho thấy workload bị **skew**, không chỉ thiếu CPU?
-2. Tại sao tăng thread pool có thể làm tình hình tệ hơn?
-3. Bạn sẽ đo thêm những thông tin gì để tách nguyên nhân DB, bộ nhớ, serialization và queue?
-4. Những thay đổi nào có thể giảm công việc mỗi request mà vẫn bảo vệ nhu cầu người dùng?
-5. Nếu công việc tổng hợp phải giữ đúng tất cả giao dịch, có nên chia một customerId thành nhiều subkey ngay không?
-6. Bạn sẽ thiết kế load test ra sao để chứng minh cải thiện cho cả khách thường và khách lớn?
+1. Which signs indicate workload **skew**, rather than merely insufficient CPU?
+2. Why might enlarging the thread pool make things worse?
+3. What additional measurements separate DB, memory, serialization, and queue causes?
+4. What changes reduce per-request work while still meeting user needs?
+5. If aggregation must preserve all transactions accurately, should you immediately split `customerId` into subkeys?
+6. How would you design load tests to prove gains for both regular and enterprise customers?
 
-### Hướng phân tích
+### Analysis Guide
 
-**Skew:** Có ít khách với tập dữ liệu khổng lồ, một số partition nóng và p99 lớn hơn nhiều so với median. Cần xem phân bố số đơn/khách, thời gian truy vấn theo nhóm khách và số bản ghi thực được trả.
+**Skew:** A few customers hold massive datasets, certain partitions run hot, and p99 is far higher than median. Inspect order count distribution per customer, query times by customer tier, and actual returned row counts.
 
-**Thread pool:** Tăng số thread không làm database hoặc bộ nhớ có thêm năng lực thực. Nó có thể tăng số request nặng chạy đồng thời, khiến GC, connection contention và queue tiếp tục xấu.
+**Thread pool:** More threads do not add real database or memory capacity. They can let more heavy requests run concurrently, worsening GC, connection contention, and queues.
 
-**Đo:** Dùng trace có kích thước tập kết quả, số hàng DB trả, thời gian truy vấn, pool wait, allocation, GC và thời gian serialization. Tách số liệu theo tenant size hoặc bucket, tránh xem một biểu đồ p99 toàn hệ thống.
+**Measurements:** Trace result-set sizes, DB rows returned, query times, pool wait, allocations, GC, and serialization times. Slice metrics by tenant size or bucket instead of viewing one system-wide p99 chart.
 
-**Giảm công việc:** Phân trang có thứ tự ổn định, lọc theo thời gian, truy vấn được index theo nhu cầu, API xuất dữ liệu bất đồng bộ và các bảng tổng hợp phù hợp. Việc đổi API phải xét client đang phụ thuộc vào hành vi cũ.
+**Reducing work:** Stable keyset pagination, time-range filters, indexes matching query predicates, async export APIs, and suitable summary tables. API changes must respect existing client contracts.
 
-**Chia key:** Chỉ làm khi có thể bảo vệ thứ tự, transaction và cách tổng hợp kết quả. Đối với công việc đọc hoặc tính tổng có thể chia độc lập, fan-out rồi reduce có thể có ích; đối với cập nhật cần tuần tự, không được bỏ bảo đảm để chạy nhanh.
+**Splitting keys:** Only do so if ordering, transactions, and aggregation semantics remain intact. For independent reads or commutative sums, fan-out/reduce can work; for ordered updates, never drop guarantees for speed.
 
-**Kiểm thử:** Dùng cả khách thường, khách lớn, request lặp trên một key, nhiều khách lớn đồng thời và burst. So sánh p50/p95/p99, số request thành công, DB rows scanned, memory và tỷ lệ từ chối dưới cùng mức tải.
+**Testing:** Include typical customers, enterprise customers, repeated hot-key traffic, concurrent enterprise customers, and bursts. Compare p50/p95/p99, successful requests, DB rows scanned, memory, and rejection rates at equal load.
 
-## 17. Bài tập tự luyện
+## 17. Self-Practice Exercises
 
-### Bài tập 1 — Tính ảnh hưởng của một hot key
+### Exercise 1 — Calculating Hot-Key Impact
 
-Một hệ thống nhận 10.000 request/phút theo 1.000 key. Một key chiếm 6.000 request, 999 key còn lại chia nhau 4.000 request.
+A system receives 10,000 requests/minute across 1,000 keys. One key receives 6,000 requests, while the remaining 999 keys share 4,000 requests.
 
-Hãy trả lời:
-- Key nóng chiếm bao nhiêu phần trăm số request?
-- Nếu partition theo hash(key), thêm partition có tự phân tán được request của key đó không?
-- Nếu mỗi request của key nóng đắt gấp ba request thường, tỷ trọng công việc tương đối của key nóng là bao nhiêu?
+Answer:
+- What percentage of requests hit the hot key?
+- If partitioned via `hash(key)`, will adding partitions spread that key's requests automatically?
+- If each hot-key request costs three times a normal request, what is the hot key's share of relative work?
 
-*Gợi ý:* Hot key chiếm **60% request**. Với cùng đơn vị công việc thường, công việc nóng là 18.000 đơn vị so với 4.000 đơn vị còn lại, nên tỷ trọng là **18.000 / 22.000 ≈ 81,8%**. Việc chia partition không tự tách một key nếu hợp đồng routing luôn đưa nó tới một partition.
+*Hint:* The hot key takes **60% of requests**. At 3x unit cost, hot work is 18,000 units vs. 4,000 for the rest, so its work share is **18,000 / 22,000 ≈ 81.8%**. Adding partitions will not split one key if routing maps it deterministically to one partition.
 
-### Bài tập 2 — Giải thích p99
+### Exercise 2 — Explaining p99
 
-Trong một bài test, p50 = 20 ms, p95 = 100 ms, p99 = 2.000 ms. Tỷ lệ request trả lỗi là 0,2%.
+In a test, p50 = 20 ms, p95 = 100 ms, p99 = 2,000 ms, with a 0.2% error rate.
 
-Hãy nêu ít nhất ba giả thuyết gây độ trễ đuôi và cách đo để phân biệt chúng. Giải thích vì sao chỉ cải thiện p50 từ 20 ms xuống 15 ms chưa chứng minh người dùng gặp ít request chậm hơn.
+State at least three hypotheses for the tail latency and measurements to distinguish them. Explain why improving p50 from 20 ms to 15 ms does not prove users see fewer slow requests.
 
-*Gợi ý:* Xem cache miss, payload lớn, hot partition, GC, lock contention, DB pool wait và timeout/retry. Đo theo từng loại request, theo kích thước và giai đoạn xử lý.
+*Hint:* Check cache misses, large payloads, hot partitions, GC, lock contention, DB pool waits, and timeouts/retries. Slice measurements by request type, size, and processing stage.
 
-### Bài tập 3 — SQL join và cardinality
+### Exercise 3 — SQL Joins and Cardinality
 
-Bảng **orders** có 100 dòng cùng customerId = A; bảng **customer_labels** có 20 dòng cũng thuộc A. Một truy vấn join chỉ bằng customerId cho kết quả bao nhiêu cặp ở A nếu không có điều kiện khác?
+Table **orders** has 100 rows with `customerId = A`; table **customer_labels** has 20 rows also belonging to A. Joining strictly on `customerId` with no other filter produces how many rows for A?
 
-*Gợi ý:* Có thể tạo **100 × 20 = 2.000** dòng kết quả cho A. Hãy xem đây có đúng quan hệ nghiệp vụ cần không; nếu không, cần sửa khóa/điều kiện chứ không chỉ thêm DISTINCT.
+*Hint:* It can produce **100 × 20 = 2,000** rows for A. Check whether that matches the business relationship; if not, fix join keys/predicates rather than blindly slapping on `DISTINCT`.
 
-### Bài tập 4 — Thiết kế load test
+### Exercise 4 — Designing Load Tests
 
-Một API đơn hàng chạy ổn ở 300 req/s với các SKU ngẫu nhiên gần đều. Nhưng trong giờ bán hàng giới hạn, 70% request cùng hỏi một SKU.
+An order API handles 300 req/s smoothly with roughly uniform random SKUs. During a flash sale, 70% of requests hit one SKU.
 
-Hãy đề xuất hai bài test có **cùng tốc độ đến**, một phân bố đều và một có hot key, rồi nêu chỉ số nên so sánh: p95/p99, cache hit/miss, DB query, lock, số connection và lỗi. Hãy giải thích vì sao hai bài test có cùng request/giây vẫn có thể cho kết quả rất khác.
+Propose two tests at **equal arrival rates**—one uniform and one hot-key—and list metrics to compare: p95/p99, cache hit/miss, DB queries, locks, connection counts, and errors. Explain why equal requests/second can yield starkly different outcomes.
 
-### Bài tập 5 — Quyết định caching
+### Exercise 5 — Caching Decisions
 
-Nhóm muốn cache số dư tài khoản vì mỗi truy vấn gốc mất 30 ms. Mọi người nói “cache luôn nhanh hơn nên cứ làm”.
+A team wants to cache account balances because each origin query takes 30 ms. Someone says "caching is always faster, so let's do it".
 
-Hãy nêu:
-- Những yêu cầu nào về độ mới và tính chính xác của số dư phải xác định trước?
-- Cache stale có thể gây hậu quả gì?
-- Liệu nên cache dữ liệu trực tiếp hay chỉ những kết quả phụ không ảnh hưởng quyết định chuyển tiền?
-- Cần đo gì trước khi chọn?
+List:
+- Freshness and accuracy requirements that must be clarified upfront?
+- Consequences of stale cached balances?
+- Whether to cache balances directly for transfer decisions or only secondary views?
+- What must be measured before deciding?
 
-*Gợi ý:* Mục tiêu hiệu năng không được thay thế hợp đồng nhất quán và quyền truy cập. Tối ưu cần phù hợp rủi ro nghiệp vụ.
+*Hint:* Performance goals must never override consistency and access-control contracts. Optimizations must match business risk.
 
-### Bài tập 6 — Đánh giá cấu trúc dữ liệu
+### Exercise 6 — Evaluating Data Structures
 
-Một service dùng **HashMap<String, List<Order>>** để nhóm tất cả đơn theo tenant trong RAM trước khi tính tổng. Với tenant lớn, mỗi List rất dài; với nhiều tenant, số key cũng lớn.
+A service uses **`HashMap<String, List<Order>>`** to group all orders by tenant in RAM before summing. For large tenants, each `List` is huge; with many tenants, key counts are large too.
 
-Hãy đề xuất cách điều tra và phương án khác có thể cân nhắc, như aggregation phía database, streaming/batch, external sort hoặc tiền tổng hợp. Phân biệt trường hợp dữ liệu phải lưu đủ chi tiết với trường hợp chỉ cần tổng.
+Propose how to investigate and list alternatives such as database-side aggregation, streaming/batching, external sorting, or pre-aggregation. Distinguish when full details must remain in memory vs. when only totals are needed.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Knowledge Check
 
-**Câu 1.** Nếu CPU trung bình toàn cụm là 40%, hệ thống chắc chắn chưa bão hòa?
+**Question 1.** If cluster average CPU is 40%, is the system guaranteed not to be saturated?
 
-*Trả lời:* Không. Một partition, lock, connection pool hoặc phụ thuộc bên ngoài có thể là điểm nghẽn; CPU trung bình che giấu bất cân bằng giữa node.
+*Answer:* No. A single partition, lock, connection pool, or external dependency can be saturated; cluster averages hide node imbalance.
 
-**Câu 2.** Vì sao tốc độ 1.000 request/giây không mô tả đầy đủ tải?
+**Question 2.** Why does "1,000 requests/second" fail to fully describe a load?
 
-*Trả lời:* Request có thể khác nhau về dữ liệu, CPU, I/O, payload và tác dụng phụ. Cần biết workload mix và phân bố theo key/tenant.
+*Answer:* Requests vary in data volume, CPU, I/O, payload size, and side effects. You need the workload mix and distribution across keys/tenants.
 
-**Câu 3.** Một key có 80% lưu lượng. Tăng gấp đôi số partition theo cùng hàm hash(key) có giải quyết được hot key không?
+**Question 3.** One key carries 80% of traffic. Does doubling partitions under the same `hash(key)` fix the hot key?
 
-*Trả lời:* Không tự động. Một key vẫn ánh xạ tới một partition theo quy tắc đó; cần xem có thể thay caching, công việc, routing hoặc chia key mà vẫn giữ hợp đồng không.
+*Answer:* Not automatically. One key still hashes to one partition under that rule; explore caching, work reduction, routing changes, or key splitting while preserving contracts.
 
-**Câu 4.** Vì sao cần đo p95/p99 ngoài trung bình?
+**Question 4.** Why measure p95/p99 alongside averages?
 
-*Trả lời:* Trung bình có thể che giấu một nhóm ít request rất chậm. Những request đó có thể ảnh hưởng trải nghiệm và giữ tài nguyên lâu.
+*Answer:* Averages hide small cohorts of very slow requests that hurt user experience and hold resources longer.
 
-**Câu 5.** Một query có index chắc chắn nhanh cho mọi giá trị của điều kiện lọc?
+**Question 5.** Does an indexed query run fast for every filter value?
 
-*Trả lời:* Không. Hiệu quả phụ thuộc độ chọn lọc, phân bố dữ liệu, thống kê, kế hoạch truy vấn và lượng dữ liệu phải đọc.
+*Answer:* No. Effectiveness depends on selectivity, data distribution, statistics, execution plans, and how much data must be read.
 
-**Câu 6.** Load test với dữ liệu gần đều có thể bỏ sót điều gì?
+**Question 6.** What can a uniform-data load test miss?
 
-*Trả lời:* Hot key, partition skew, nhóm dữ liệu lớn, lock contention, cache stampede và đuôi chậm của một số tenant.
+*Answer:* Hot keys, partition skew, huge data groups, lock contention, cache stampedes, and slow tails for specific tenants.
 
-**Câu 7.** LongAdder thích hợp với thống kê lượt gọi có thể dùng thay số dư giao dịch cần snapshot chính xác không?
+**Question 7.** `LongAdder` works well for call counters; can it replace transaction balances requiring exact snapshots?
 
-*Trả lời:* Không nên suy luận như vậy. LongAdder tối ưu cho một số mẫu đếm đồng thời; **sum()** không phải snapshot nguyên tử khi có cập nhật, nên không đáp ứng mọi yêu cầu nhất quán giao dịch.
+*Answer:* Do not assume so. `LongAdder` optimizes specific concurrent counter patterns; **`sum()`** is not an atomic snapshot during concurrent updates, so it does not satisfy transactional consistency requirements.
 
-**Câu 8.** Làm sao biết một tối ưu Java thật sự giúp API?
+**Question 8.** How do you verify a Java optimization truly helps an API?
 
-*Trả lời:* Kiểm tra bằng profiler và số đo toàn luồng trên tải đại diện, đối chiếu p95/p99, throughput, tài nguyên, tỷ lệ lỗi và tính đúng đắn, không chỉ microbenchmark của một phương thức.
+*Answer:* Check via profilers and end-to-end measurements on representative loads, comparing p95/p99, throughput, resources, error rates, and correctness—not just a single method's microbenchmark.
 
-## Ghi nhớ
+## Takeaways
 
-**Hiệu năng khi tải tăng và dữ liệu lệch phân bố** không thể đánh giá bằng một request nhanh hoặc một con số trung bình. Cần quan sát **thông lượng, độ trễ đuôi, mức bão hòa, hàng đợi, phụ thuộc và phân bố công việc theo key/tenant/partition**. Một hot key có thể làm một partition quá tải trong khi toàn cụm còn dư CPU; một nhóm dữ liệu lớn hoặc một phép join thiếu chọn lọc có thể làm p99 xấu đi dù phần lớn request vẫn nhanh. Cách cải thiện đáng tin cậy là **đo trên workload đại diện, xác định điểm nghẽn, giảm công việc không cần thiết, điều tiết tài nguyên và kiểm chứng lại tính đúng đắn**. Mỗi lựa chọn như cache, batching, partitioning hay tăng song song đều phải được xem xét theo hợp đồng nghiệp vụ và khả năng vận hành thực tế.
+**Performance under rising load and skewed data** cannot be evaluated from one fast request or a single average. Observe **throughput, tail latency, saturation, queues, dependencies, and work distribution across keys/tenants/partitions**. One hot key can overload a single partition while the cluster still has spare CPU; one large data group or unselective join can degrade p99 even while most requests stay fast. Reliable improvements come from **measuring on representative workloads, pinpointing bottlenecks, cutting unnecessary work, bounding resources, and re-verifying correctness**. Choices like caching, batching, partitioning, or added parallelism must align with business contracts and real operational capabilities.

@@ -1,47 +1,47 @@
-# Anti-Corruption Layer: bảo vệ mô hình bằng lớp chuyển đổi
+# Anti-Corruption Layer: Protecting a Model with a Translation Layer
 
-Trong một hệ thống doanh nghiệp, một bounded context thường phải trao đổi với hệ thống cũ, dịch vụ của nhà cung cấp hoặc một bounded context khác. Các hệ thống này có thể dùng thuật ngữ, cấu trúc dữ liệu và quy tắc khác với mô hình mà nhóm đang xây dựng. Nếu để mô hình bên ngoài đi thẳng vào bên trong, các khái niệm và cách tổ chức của hệ thống kia dần xuất hiện trong mã nguồn của context hiện tại. Theo thời gian, mô hình nội bộ trở nên khó hiểu, khó thay đổi và phụ thuộc vào những quyết định mà nhóm không kiểm soát.
+In an enterprise system, a bounded context frequently must communicate with legacy systems, vendor services, or other bounded contexts. Those systems may use different terminology, data structures, and rules than the model the team is building. If external models are allowed directly inside, concepts and organizational patterns from the other system gradually appear in the current context's codebase. Over time, the internal model becomes hard to understand, hard to change, and dependent on decisions the team does not control.
 
-Domain-Driven Design (DDD) sử dụng **Anti-Corruption Layer (ACL, lớp chống ăn mòn)** để bảo vệ mô hình của một bounded context trước ảnh hưởng từ mô hình bên ngoài. ACL nằm tại ranh giới tích hợp, diễn giải thông tin của hệ thống đối tác và chuyển nó thành khái niệm phù hợp với ngôn ngữ nội bộ. Khi cần gửi thông tin ra ngoài, lớp này cũng có thể chuyển mô hình nội bộ thành hợp đồng mà đối tác hiểu được.
+Domain-Driven Design (DDD) uses an **Anti-Corruption Layer (ACL)** to protect a bounded context's model from influence by external models. An ACL sits at the integration boundary, interprets information from the partner system, and translates it into concepts suited to the internal language. When sending information outward, this layer can also convert the internal model into a contract the partner understands.
 
-ACL không chỉ đổi tên trường dữ liệu. Nó làm rõ ý nghĩa, trạng thái, đơn vị đo, danh tính, quy tắc và cách biểu diễn của hai mô hình. Nhờ đó, context có thể hợp tác với hệ thống khác mà vẫn giữ được ngôn ngữ và các bất biến của chính mình.
+An ACL does more than rename data fields. It clarifies meaning, statuses, units of measure, identities, rules, and representations across both models. As a result, a context can collaborate with other systems while preserving its own language and invariants.
 
-## 1. Vấn đề ACL giải quyết
+## 1. The Problem an ACL Solves
 
-Giả sử một doanh nghiệp phát triển hệ thống bán hàng mới nhưng vẫn phải kết nối với ERP cũ. Hệ thống bán hàng sử dụng khái niệm `Order` để biểu diễn cam kết mua hàng của khách. ERP lại lưu một chứng từ tổng hợp với mã loại, mã trạng thái và các trường được thiết kế theo lịch sử kế toán.
+Suppose a business is developing a new sales system that still must connect to a legacy ERP. The sales system uses the concept `Order` to represent a customer's purchase commitment. Meanwhile, the ERP stores a consolidated voucher with type codes, status codes, and fields designed around accounting history.
 
-Trong ERP, một mã trạng thái có thể vừa thể hiện tình trạng ghi sổ vừa thể hiện tiến trình xử lý nội bộ. Một trường `customer_code` có thể chỉ đến tài khoản công nợ, trong khi context bán hàng cần biết người mua hoặc tổ chức đặt hàng. Nếu nhóm dùng trực tiếp các kiểu dữ liệu và thuật ngữ của ERP trong mô hình bán hàng, những quy tắc của ERP sẽ dần chi phối thiết kế mới.
+In the ERP, a single status code might represent both ledger posting state and internal processing progress. A `customer_code` field might point to an accounts-receivable account, whereas the sales context needs to know the buyer or placing organization. If the team directly uses the ERP's data types and terminology inside the sales model, ERP rules will gradually dominate the new design.
 
-Ví dụ, mã trạng thái `C` trong ERP có thể có nghĩa là chứng từ đã được ghi sổ. Nếu hệ thống bán hàng gán trực tiếp `Order.status = C`, người đọc không biết đơn hàng đã được xác nhận, đã thanh toán hay đã hoàn tất giao hàng. Nếu sau này ERP đổi mã hoặc bổ sung trạng thái, mô hình bán hàng cũng bị ảnh hưởng.
+For example, status code `C` in the ERP might mean the voucher has been posted to the ledger. If the sales system directly sets `Order.status = C`, readers cannot tell whether the order was confirmed, paid, or delivered. If the ERP later changes codes or adds statuses, the sales model is impacted as well.
 
-Những vấn đề thường gặp khi không bảo vệ ranh giới gồm:
+Common problems when boundaries are unprotected include:
 
-- **Rò rỉ ngôn ngữ:** tên trường, trạng thái và thuật ngữ của hệ thống bên ngoài xuất hiện trong entity, aggregate hoặc service nội bộ.
-- **Lệch ý nghĩa:** hai bên dùng cùng một từ nhưng định nghĩa khác nhau, hoặc dùng từ khác nhau cho cùng một khái niệm.
-- **Rò rỉ quy tắc:** chính sách và cách xử lý đặc thù của đối tác trở thành điều kiện bắt buộc trong mô hình nội bộ.
-- **Phụ thuộc kỹ thuật:** mã nghiệp vụ gọi trực tiếp API, SDK, kiểu dữ liệu hoặc cấu trúc database của đối tác.
-- **Khó thay đổi:** thay đổi phiên bản, nhà cung cấp hoặc hệ thống cũ buộc nhiều phần của mô hình nội bộ phải sửa theo.
-- **Khó kiểm thử:** kiểm thử nghiệp vụ cần khởi tạo kiểu dữ liệu phức tạp hoặc giả lập hành vi của hệ thống bên ngoài.
+- **Language leakage:** external system field names, statuses, and terms appear inside internal entities, aggregates, or services.
+- **Semantic mismatch:** both sides use the same word with different definitions, or different words for the same concept.
+- **Rule leakage:** partner-specific policies and edge handling become mandatory conditions in the internal model.
+- **Technical coupling:** business code directly calls the partner's APIs, SDKs, data types, or database structures.
+- **Hard to change:** version upgrades, vendor switches, or legacy changes force edits across many parts of the internal model.
+- **Hard to test:** business tests require constructing complex data types or mocking external system behavior.
 
-ACL tạo một ranh giới diễn giải để những khác biệt đó được xử lý tại nơi tích hợp.
+An ACL establishes an interpretation boundary so these differences are handled at the integration point.
 
-## 2. ACL là gì và nằm ở đâu?
+## 2. What Is an ACL and Where Does It Sit?
 
-**Anti-Corruption Layer** là một lớp chuyển đổi và điều phối ở ranh giới giữa hai mô hình. Nó nhận thông tin theo ngôn ngữ của hệ thống bên ngoài, diễn giải thông tin đó và cung cấp cho mô hình nội bộ một biểu diễn phù hợp. Khi context nội bộ cần gọi hệ thống ngoài, ACL chuyển yêu cầu và kết quả theo hợp đồng tương ứng.
+An **Anti-Corruption Layer** is a translation and orchestration layer at the boundary between two models. It receives information in the external system's language, interprets it, and provides the internal model with an appropriate representation. When the internal context needs to call the external system, the ACL translates requests and responses according to the respective contract.
 
-Thông thường, ACL được đặt ở phía context muốn bảo vệ. Trong quan hệ giữa một hệ thống cũ và một context mới, context mới thường là phía cần giữ mô hình độc lập khỏi cấu trúc cũ. ACL có thể gồm nhiều thành phần, chẳng hạn:
+Typically, an ACL is placed on the side of the context seeking protection. In a relationship between a legacy system and a new context, the new context is usually the side needing to keep its model independent of legacy structures. An ACL may consist of multiple components, such as:
 
-- **Adapter hoặc gateway:** giao tiếp với API, message broker, SDK, file hoặc database bên ngoài.
-- **DTO/contract model:** biểu diễn cấu trúc dữ liệu theo hợp đồng của đối tác.
-- **Translator/mapper:** chuyển thuật ngữ, giá trị, trạng thái và cấu trúc giữa hai mô hình.
-- **Facade hoặc application service tại ranh giới:** điều phối lời gọi và trả về kết quả theo ngôn ngữ của context nội bộ.
-- **Chính sách xử lý lỗi:** diễn giải lỗi của đối tác thành kết quả có ý nghĩa đối với ứng dụng nội bộ.
+- **Adapter or gateway:** communicates with external APIs, message brokers, SDKs, files, or databases.
+- **DTO/contract model:** represents data structures matching the partner's contract.
+- **Translator/mapper:** converts terminology, values, statuses, and structures between the two models.
+- **Boundary facade or application service:** orchestrates calls and returns results in the internal context's language.
+- **Error translation policy:** interprets partner errors into meaningful outcomes for the internal application.
 
-Các thành phần này không nhất thiết phải là những lớp riêng trong mọi dự án. Tổ chức mã phụ thuộc vào độ phức tạp của tích hợp. Điều quan trọng là mã giao tiếp và chuyển đổi nằm ở ranh giới, còn mô hình miền không phụ thuộc trực tiếp vào kiểu dữ liệu của đối tác.
+These components do not have to be separate classes in every project. Code organization depends on integration complexity. What matters is keeping communication and translation code at the boundary while ensuring the domain model does not directly depend on partner data types.
 
 ```text
-       Hệ thống đối tác / mô hình bên ngoài
-       (API, ERP, dịch vụ nhà cung cấp)
+       Partner system / external model
+       (API, ERP, vendor service)
                        |
                        v
        +-------------------------------+
@@ -54,7 +54,7 @@ Các thành phần này không nhất thiết phải là những lớp riêng tr
                        |
                        v
        +-------------------------------+
-       |     Bounded Context nội bộ    |
+       |   Internal Bounded Context    |
        |                               |
        |  Application / Domain Model   |
        |  Entity, Value Object,        |
@@ -62,52 +62,52 @@ Các thành phần này không nhất thiết phải là những lớp riêng tr
        +-------------------------------+
 ```
 
-Sơ đồ cho thấy ACL bảo vệ mô hình nội bộ khỏi cách biểu diễn bên ngoài. Nó không phải là một domain model mới và cũng không thay thế trách nhiệm nghiệp vụ của context.
+The diagram shows the ACL shielding the internal model from external representations. It is not a new domain model and does not replace the context's business responsibilities.
 
-## 3. ACL chuyển đổi ý nghĩa, không chỉ chuyển đổi cấu trúc
+## 3. An ACL Translates Meaning, Not Just Structure
 
-Chuyển đổi JSON thành object hoặc đổi tên `cust_no` thành `customerNumber` có thể là một phần của tích hợp, nhưng chưa đủ để tạo thành ACL có ý nghĩa. Vấn đề cốt lõi là xác định hai bên đang nói về khái niệm gì và ý nghĩa nào cần được giữ lại.
+Converting JSON into objects or renaming `cust_no` to `customerNumber` can be part of an integration, yet is insufficient to form a meaningful ACL. The core issue is determining what concepts both sides are talking about and what meaning must be preserved.
 
-### 3.1. Chuyển đổi thuật ngữ
+### 3.1. Translating Terminology
 
-Một hệ thống cũ có thể gọi đối tượng là `Debtor`, trong khi context mới sử dụng `PayerAccount`. Hai tên có thể liên quan nhưng không nhất thiết đồng nghĩa hoàn toàn. ACL cần xác định đối tượng bên ngoài đại diện cho chủ thể chịu nghĩa vụ thanh toán, tài khoản công nợ hay một hồ sơ tổng hợp.
+A legacy system might call an object `Debtor`, while the new context uses `PayerAccount`. The two names may relate yet are not necessarily synonymous. The ACL must clarify whether the external object represents the party bearing payment obligation, an accounts-receivable account, or a composite profile.
 
-Nếu ngữ nghĩa đã được xác nhận, translator có thể chuyển dữ liệu sang kiểu nội bộ như `PayerAccountId`. Nếu chưa rõ, nhóm cần hỏi chuyên gia nghiệp vụ thay vì suy ra từ tên trường.
+Once semantics are confirmed, the translator can map data to internal types like `PayerAccountId`. If unclear, the team must ask domain experts rather than guessing from field names.
 
-### 3.2. Chuyển đổi trạng thái
+### 3.2. Translating Statuses
 
-Giả sử ERP có các mã `N`, `P`, `C`, `X`. Context nội bộ dùng `Draft`, `Approved`, `Posted` và `Voided`. Ánh xạ cần dựa trên định nghĩa và điều kiện chuyển trạng thái của hai hệ thống.
+Suppose the ERP has codes `N`, `P`, `C`, `X`. The internal context uses `Draft`, `Approved`, `Posted`, and `Voided`. Mapping must rely on the definitions and state transition conditions of both systems.
 
-Không nên viết một phép thay thế tùy tiện như `C -> Completed`. `Posted` có thể chỉ có nghĩa chứng từ đã ghi sổ, trong khi `Completed` trong mô hình đơn hàng có thể yêu cầu hàng đã được giao. Hai trạng thái giống nhau về cảm giác ngôn ngữ nhưng khác nhau về sự kiện nghiệp vụ.
+Avoid arbitrary substitutions like `C -> Completed`. `Posted` might only mean the voucher was recorded in the ledger, whereas `Completed` in an order model might require goods to have been delivered. Two statuses that sound similar linguistically may represent different business events.
 
-### 3.3. Chuyển đổi đơn vị và giá trị
+### 3.3. Translating Units and Values
 
-Hệ thống đối tác có thể gửi số tiền dưới dạng số nguyên theo đơn vị nhỏ nhất, chẳng hạn xu, trong khi mô hình nội bộ sử dụng `Money` với số tiền và tiền tệ. Một API khác có thể gửi khối lượng theo gram, còn mô hình nội bộ dùng kilogram.
+A partner system may send monetary amounts as integers in minor units, such as cents, while the internal model uses `Money` with an amount and currency. Another API may send weight in grams while the internal model uses kilograms.
 
-Translator cần chuyển đổi đơn vị, làm rõ quy tắc làm tròn và kiểm tra dữ liệu hợp lệ. Không nên chỉ đổi kiểu số mà bỏ qua tiền tệ, đơn vị đo hoặc độ chính xác.
+The translator must convert units, clarify rounding rules, and validate data. Never merely convert numeric types while ignoring currency, units of measure, or precision.
 
-### 3.4. Chuyển đổi danh tính và quan hệ
+### 3.4. Translating Identities and Relationships
 
-Một đối tác có thể dùng mã khách hàng `C-1002`, còn context nội bộ dùng UUID. Hai mã không thể thay thế trực tiếp. ACL có thể tra cứu bảng ánh xạ hoặc gọi dịch vụ định danh để tìm đối tượng nội bộ tương ứng.
+A partner may use customer code `C-1002`, while the internal context uses a UUID. The two identifiers cannot substitute directly for one another. The ACL can query a mapping table or call an identity resolution service to find the corresponding internal object.
 
-Tương tự, một chứng từ bên ngoài có thể gom nhiều đơn hàng, trong khi mô hình nội bộ theo dõi từng đơn riêng. ACL cần xác định quan hệ một-nhiều, nhiều-một hoặc các trường hợp không thể ánh xạ một-một.
+Similarly, an external document might bundle multiple orders, whereas the internal model tracks each order individually. The ACL needs to handle one-to-many, many-to-one relationships, or cases without a one-to-one mapping.
 
-### 3.5. Chuyển đổi lỗi và kết quả
+### 3.5. Translating Errors and Outcomes
 
-Đối tác có thể trả lỗi `E17`, `INVALID_DOC` hoặc một thông báo kỹ thuật. Context nội bộ cần diễn giải lỗi thành kết quả có ý nghĩa, ví dụ “tài khoản thanh toán không tồn tại”, “chứng từ đã được ghi sổ” hoặc “đối tác tạm thời không khả dụng”.
+A partner might return error `E17`, `INVALID_DOC`, or a technical message. The internal context needs errors interpreted into meaningful outcomes, such as "payer account does not exist", "document already posted", or "partner temporarily unavailable".
 
-Không nên làm mất thông tin chẩn đoán cần thiết. ACL có thể giữ mã lỗi gốc và thông tin tương quan trong log, đồng thời cung cấp một kiểu lỗi nội bộ ổn định cho application layer.
+Do not discard essential diagnostic info. The ACL can retain original error codes and correlation details in logs while exposing stable internal error types to the application layer.
 
-## 4. Ví dụ: bảo vệ context thanh toán trước ERP cũ
+## 4. Example: Protecting the Payment Context from a Legacy ERP
 
-Giả sử context thanh toán của một hệ thống thương mại điện tử cần ghi nhận khoản phải thu trong ERP. Mô hình nội bộ sử dụng:
+Suppose the payment context of an e-commerce system needs to record receivables in an ERP. The internal model uses:
 
-- `PayerAccount`: tài khoản của chủ thể chịu nghĩa vụ thanh toán.
-- `Money`: giá trị tiền cùng loại tiền tệ.
-- `Receivable`: khoản phải thu phát sinh từ giao dịch.
-- `ReceivableStatus`: trạng thái nghiệp vụ của khoản phải thu.
+- `PayerAccount`: account of the entity bearing payment obligation.
+- `Money`: monetary value alongside currency.
+- `Receivable`: receivable arising from a transaction.
+- `ReceivableStatus`: business status of the receivable.
 
-ERP cũ lại yêu cầu một request có các trường `debtor_no`, `doc_type`, `amount_minor`, `currency_code` và `posting_flag`. Nhóm không nên đưa các tên trường này vào aggregate `Receivable`. Thay vào đó, ACL chuyển mô hình nội bộ sang hợp đồng ERP.
+Meanwhile, the legacy ERP requires a request with fields `debtor_no`, `doc_type`, `amount_minor`, `currency_code`, and `posting_flag`. The team should not bring those field names into the `Receivable` aggregate. Instead, the ACL converts the internal model into the ERP contract.
 
 ```text
 Payment context
@@ -123,10 +123,10 @@ Legacy ERP
   debtor_no, doc_type, amount_minor, currency_code, posting_flag
 ```
 
-Một ví dụ Java đơn giản:
+A simple Java example:
 
 ```java
-// Mô hình nội bộ
+// Internal model
 public record Money(BigDecimal amount, Currency currency) {}
 
 public record PayerAccountId(UUID value) {}
@@ -137,7 +137,7 @@ public record Receivable(
         Money amount
 ) {}
 
-// Hợp đồng riêng của ERP
+// ERP's proprietary contract
 public record ErpReceivableRequest(
         String debtorNo,
         String docType,
@@ -146,12 +146,12 @@ public record ErpReceivableRequest(
         boolean postingFlag
 ) {}
 
-// Cổng giao tiếp mà application layer sử dụng
+// Port used by the application layer
 public interface ReceivableLedger {
     void record(Receivable receivable);
 }
 
-// ACL chuyển mô hình nội bộ sang hợp đồng ERP
+// ACL translating internal model to ERP contract
 public final class ErpReceivableLedger implements ReceivableLedger {
     private final ErpClient erpClient;
     private final PayerAccountNumberResolver accountResolver;
@@ -191,15 +191,15 @@ public final class ErpReceivableLedger implements ReceivableLedger {
 }
 ```
 
-Đoạn mã minh họa ranh giới chuyển đổi, không phải một triển khai hoàn chỉnh. Trong hệ thống thực tế, nhóm cần xác định cách làm tròn theo từng loại tiền, cách tra cứu mã ERP, tính lũy đẳng khi gửi lại yêu cầu, xử lý timeout và phản hồi lỗi. Các lớp `ErpClient` và `PayerAccountNumberResolver` là cổng kỹ thuật cần được triển khai riêng.
+This snippet illustrates the translation boundary, not a production-complete implementation. In a real system, the team must define rounding per currency, ERP code resolution, idempotency on retries, timeout handling, and error reporting. `ErpClient` and `PayerAccountNumberResolver` are technical ports requiring separate implementations.
 
-Điểm quan trọng là aggregate `Receivable` không cần biết `debtor_no`, `doc_type` hay `posting_flag`. Nếu ERP thay đổi cấu trúc request, phần lớn thay đổi được xử lý trong ACL và adapter. Nếu quy tắc ghi nhận khoản phải thu thay đổi, nhóm vẫn sửa mô hình thanh toán theo nghiệp vụ của mình.
+The key takeaway is that the `Receivable` aggregate does not need to know `debtor_no`, `doc_type`, or `posting_flag`. If the ERP changes its request structure, most changes are absorbed in the ACL and adapter. If rules for recording receivables change, the team modifies the payment model according to its own domain logic.
 
-## 5. ACL khi nhận dữ liệu từ hệ thống bên ngoài
+## 5. ACL When Receiving Data from External Systems
 
-ACL thường được nhắc đến trong trường hợp context nội bộ gọi một hệ thống khác, nhưng nó cũng rất quan trọng khi nhận dữ liệu qua webhook, message hoặc file import.
+ACLs are often discussed when an internal context calls another system, yet they are equally crucial when receiving data via webhooks, messages, or file imports.
 
-Ví dụ, một cổng thanh toán gửi webhook:
+For example, a payment gateway sends a webhook:
 
 ```json
 {
@@ -214,7 +214,7 @@ Ví dụ, một cổng thanh toán gửi webhook:
 }
 ```
 
-Context thanh toán nội bộ có thể sử dụng thuật ngữ `PaymentCaptured` và `PaymentId`. ACL cần xác thực cấu trúc webhook, kiểm tra ý nghĩa sự kiện, tra cứu mã tham chiếu, chuyển số tiền sang `Money`, sau đó gửi một command hoặc application request phù hợp vào context.
+The internal payment context might use terms `PaymentCaptured` and `PaymentId`. The ACL needs to validate webhook structure, verify event meaning, resolve reference IDs, convert amounts to `Money`, and dispatch an appropriate command or application request into the context.
 
 ```text
 Payment provider webhook
@@ -236,187 +236,187 @@ Payment provider webhook
   Payment domain model
 ```
 
-Không nên để entity hoặc aggregate nội bộ phụ thuộc vào tên event, kiểu object hay SDK của nhà cung cấp. Khi nhà cung cấp đổi phiên bản API, nhóm chỉ cần cập nhật phần adapter và translator nếu ngữ nghĩa nghiệp vụ không thay đổi.
+Do not let internal entities or aggregates depend on the vendor's event names, object types, or SDKs. When the vendor upgrades API versions, the team only updates the adapter and translator if business semantics remain unchanged.
 
-Webhook có thể được gửi lặp lại hoặc đến không theo thứ tự. ACL và application layer cần phối hợp với cơ chế idempotency, kiểm tra trạng thái và xử lý sự kiện trùng để tránh ghi nhận một khoản thanh toán nhiều lần. Đây là yêu cầu vận hành của tích hợp; ACL giúp diễn giải dữ liệu nhưng không tự động giải quyết mọi vấn đề phân phối thông điệp.
+Webhooks may arrive duplicated or out of order. The ACL and application layer must coordinate with idempotency mechanisms, state checks, and duplicate handling to avoid recording a payment multiple times. This is an operational requirement of integration; an ACL helps interpret data yet does not automatically solve all message delivery issues.
 
-## 6. ACL và các chiều chuyển đổi
+## 6. ACL and Translation Directions
 
-ACL có thể thực hiện chuyển đổi theo cả chiều nhận và chiều gửi, tùy hợp đồng tích hợp.
+An ACL can translate in both inbound and outbound directions depending on the integration contract.
 
-| Chiều | Công việc | Ví dụ |
+| Direction | Work Performed | Example |
 | --- | --- | --- |
-| Bên ngoài vào context nội bộ | Chuyển dữ liệu, thuật ngữ và trạng thái của đối tác thành mô hình nội bộ | Webhook `charge.succeeded` thành thông tin thanh toán đã thu |
-| Context nội bộ ra bên ngoài | Chuyển yêu cầu nội bộ thành hợp đồng mà đối tác chấp nhận | `Receivable` thành request ghi sổ ERP |
-| Kết quả bên ngoài quay về | Chuyển phản hồi hoặc lỗi đối tác thành kết quả nội bộ | Mã lỗi ERP thành lỗi nghiệp vụ hoặc lỗi tích hợp có thể xử lý |
+| External into internal context | Convert partner data, terms, and statuses into internal model | Webhook `charge.succeeded` into captured payment info |
+| Internal context to external | Convert internal requests into contracts accepted by partner | `Receivable` into ERP ledger posting request |
+| External result returning | Convert partner responses or errors into internal outcomes | ERP error code into actionable business or integration error |
 
-Việc chuyển đổi hai chiều không có nghĩa hai mô hình phải đối xứng. Có thể chỉ một phần thông tin được gửi ra ngoài, hoặc một số giá trị không thể khôi phục chính xác khi chuyển ngược. Nhóm cần xác định rõ dữ liệu nào là nguồn sự thật, dữ liệu nào chỉ là bản chiếu và quy tắc đồng bộ thuộc về context nào.
+Bidirectional translation does not mean the two models must be symmetrical. Only part of the data might be sent outward, or certain values cannot be accurately reconstructed when converting back. Teams must clarify which data is the source of truth, which is merely a projection, and which context owns synchronization rules.
 
-Nếu một context nội bộ là bên cung cấp mô hình cho context khác, nhóm cũng cần xem xét hợp đồng công bố của mình. ACL thường hữu ích nhất ở phía phải thích nghi với mô hình của đối tác. Phía cung cấp nên công bố một ngôn ngữ và hợp đồng ổn định thay vì bắt mọi bên tiêu thụ phải hiểu cấu trúc nội bộ.
+If an internal context supplies a model to another context, the team should also review its published contract. An ACL is typically most useful on the side forced to adapt to a partner's model. The supplying side should publish a stable language and contract rather than forcing every consumer to understand internal structures.
 
-## 7. Phân biệt ACL với các cơ chế tích hợp khác
+## 7. Distinguishing ACL from Other Integration Mechanisms
 
-Một số mẫu thiết kế có vẻ giống ACL vì đều nằm ở ranh giới hệ thống, nhưng mục đích của chúng khác nhau.
+Several design patterns resemble an ACL because they all sit at system boundaries, yet their purposes differ.
 
-| Cơ chế | Mục đích chính | Quan hệ với ACL |
+| Mechanism | Primary Purpose | Relationship to ACL |
 | --- | --- | --- |
-| Adapter | Chuyển đổi giao diện hoặc cách gọi để hai thành phần tương thích | Có thể là một thành phần bên trong ACL; adapter đơn giản chưa chắc đã bảo vệ ý nghĩa mô hình |
-| Facade | Cung cấp một giao diện đơn giản hơn cho một hệ thống phức tạp | Có thể được dùng cùng ACL để che giấu chi tiết giao tiếp |
-| DTO/Mapper | Truyền và chuyển đổi cấu trúc dữ liệu | Hỗ trợ ACL, nhưng chỉ đổi cấu trúc mà không diễn giải nghiệp vụ thì chưa đủ |
-| Published Language | Định nghĩa ngôn ngữ hoặc hợp đồng được công bố để các bên trao đổi | Có thể là hợp đồng mà ACL tiêu thụ hoặc tạo ra |
-| Shared Kernel | Chia sẻ một phần mô hình hoặc mã giữa các context theo thỏa thuận | Là lựa chọn khác; cần quản lý thay đổi chung và phụ thuộc chặt chẽ |
-| Open Host Service | Cung cấp một giao diện dịch vụ công khai để các context khác sử dụng | Có thể giảm nhu cầu mỗi bên tự tích hợp theo cách riêng; phía tiêu thụ vẫn có thể cần ACL |
-| Conformist | Context phía sau chấp nhận mô hình của nhà cung cấp mà không chuyển đổi đáng kể | Khác với ACL, vì không đặt lớp bảo vệ mô hình phía nhận |
+| Adapter | Convert interfaces or call styles so two components are compatible | Can be a component inside an ACL; a simple adapter does not necessarily protect model meaning |
+| Facade | Provide a simpler interface to a complex system | Can be used alongside an ACL to hide communication details |
+| DTO/Mapper | Transfer and transform data structures | Supports ACL, yet changing structure without business interpretation is insufficient |
+| Published Language | Define a published language or contract for parties to exchange | Can be the contract that an ACL consumes or produces |
+| Shared Kernel | Share part of a model or code between contexts by agreement | An alternative option; requires joint change management and tight coupling |
+| Open Host Service | Provide a public service interface for other contexts to use | Reduces the need for each party to build custom integrations; consumers may still need an ACL |
+| Conformist | Downstream context accepts the provider's model without major translation | Differs from ACL, as no model protection layer is placed on the receiving side |
 
-Một adapter có thể chuyển `ExternalCustomerDto` thành `CustomerData`, nhưng nếu `CustomerData` vẫn chứa những khái niệm và quy tắc không phù hợp từ đối tác, mô hình nội bộ vẫn bị ảnh hưởng. ACL cần đưa ra một mô hình đích có ý nghĩa trong bounded context và xử lý khác biệt một cách có chủ đích.
+An adapter can convert `ExternalCustomerDto` into `CustomerData`, yet if `CustomerData` still carries unsuitable concepts and rules from the partner, the internal model remains affected. An ACL must yield a target model meaningful inside the bounded context and intentionally reconcile differences.
 
-Ngược lại, không phải tích hợp nào cũng cần ACL đầy đủ. Nếu hai bên đã thống nhất cùng một ngôn ngữ, hợp đồng đơn giản, ổn định và không kéo theo quy tắc ngoại lai, một adapter hoặc mapper mỏng có thể là đủ.
+Conversely, not every integration needs a full ACL. If both sides already share a language, and the contract is simple, stable, and carries no alien rules, a thin adapter or mapper may suffice.
 
-## 8. Khi nào nên sử dụng ACL?
+## 8. When Should an ACL Be Used?
 
-ACL đặc biệt hữu ích trong các trường hợp sau:
+An ACL is particularly useful in the following scenarios:
 
-- **Tích hợp hệ thống cũ:** hệ thống legacy có cấu trúc dữ liệu, thuật ngữ hoặc quy tắc được hình thành từ lâu và khó thay đổi.
-- **Tích hợp nhà cung cấp:** API hoặc SDK bên ngoài có mô hình không phù hợp với ngôn ngữ nội bộ, hoặc nhà cung cấp có thể thay đổi phiên bản.
-- **Tách bounded context:** hai context có mô hình khác nhau và cần chuyển đổi thông tin qua hợp đồng.
-- **Thay thế hệ thống theo từng phần:** context mới cần hoạt động song song với hệ thống cũ trong một giai đoạn chuyển đổi.
-- **Bảo vệ miền cốt lõi:** mô hình chứa quy tắc quan trọng cần độc lập với các quyết định kỹ thuật hoặc chính sách của hệ thống ngoài.
-- **Tích hợp dữ liệu không đồng nhất:** dữ liệu đi qua nhiều nguồn có cách biểu diễn, đơn vị, mã định danh hoặc trạng thái khác nhau.
+- **Legacy system integration:** legacy systems have data structures, terminology, or rules formed long ago that are hard to change.
+- **Third-party vendor integration:** external APIs or SDKs have models ill-suited to internal language, or vendors may change versions.
+- **Splitting bounded contexts:** two contexts have different models and must translate information across contracts.
+- **Gradual system replacement:** a new context must operate alongside a legacy system during a transition period.
+- **Protecting a core domain:** a model containing vital rules needs independence from technical decisions or policies of external systems.
+- **Heterogeneous data integration:** data flows across multiple sources with differing representations, units, identifiers, or statuses.
 
-Trước khi xây dựng ACL, nhóm nên trả lời:
+Before building an ACL, the team should answer:
 
-1. Mô hình nội bộ nào cần được bảo vệ?
-2. Mô hình hoặc hợp đồng bên ngoài khác ở thuật ngữ, quy tắc, danh tính hay cấu trúc nào?
-3. Context nào sở hữu từng quy tắc và dữ liệu nguồn?
-4. Dữ liệu nào cần chuyển đổi, dữ liệu nào có thể bỏ qua?
-5. Điều gì xảy ra khi giá trị bên ngoài không ánh xạ được sang mô hình nội bộ?
-6. Hệ thống có cần gửi yêu cầu ngược lại và xử lý kết quả không?
-7. Mức độ thay đổi và rủi ro có đủ lớn để biện minh cho một lớp chuyển đổi riêng không?
+1. Which internal model needs protection?
+2. How does the external model or contract differ in terminology, rules, identities, or structure?
+3. Which context owns each rule and source data?
+4. What data needs translation, and what data can be ignored?
+5. What happens when external values cannot be mapped to the internal model?
+6. Does the system need to send requests back and process results?
+7. Are change levels and risks large enough to justify a separate translation layer?
 
-Nếu không có sự khác biệt đáng kể về ngữ nghĩa hoặc mô hình, ACL phức tạp có thể tạo thêm mã, độ trễ và điểm lỗi mà không đem lại lợi ích tương xứng.
+If there are no substantial differences in semantics or models, a complex ACL can add code, latency, and failure points without commensurate benefit.
 
-## 9. Thiết kế và triển khai ACL có kiểm soát
+## 9. Designing and Implementing a Controlled ACL
 
-Một ACL tốt cần có ranh giới rõ, trách nhiệm dễ hiểu và khả năng kiểm chứng. Có thể thực hiện theo các bước sau.
+A good ACL needs clear boundaries, understandable responsibilities, and verifiability. It can be built through the following steps.
 
-### Bước 1: Xác định mô hình cần bảo vệ
+### Step 1: Identify the Model to Protect
 
-Mô tả bounded context nội bộ, những khái niệm cốt lõi, các bất biến và ngôn ngữ chung. Xác định phần nào không được phụ thuộc vào cấu trúc bên ngoài.
+Describe the internal bounded context, core concepts, invariants, and shared language. Determine what must remain independent of external structures.
 
-### Bước 2: Khám phá hợp đồng của đối tác
+### Step 2: Explore the Partner's Contract
 
-Thu thập tài liệu API, schema message, mẫu file, mã trạng thái, quy tắc xác thực và ví dụ dữ liệu thực tế. Trao đổi với chủ sở hữu hệ thống để làm rõ những trường có tên khó hiểu hoặc ý nghĩa phụ thuộc vào quy trình.
+Gather API docs, message schemas, file samples, status codes, validation rules, and real data samples. Talk with the system owner to clarify fields with confusing names or workflow-dependent meanings.
 
-Không nên chỉ dựa vào tên trường hoặc tài liệu kỹ thuật. Một trường `status`, `type` hoặc `customer_id` thường không đủ để suy ra ý nghĩa nghiệp vụ.
+Do not rely solely on field names or technical docs. Fields like `status`, `type`, or `customer_id` are rarely enough to deduce business meaning.
 
-### Bước 3: Lập bảng ánh xạ ngữ nghĩa
+### Step 3: Build a Semantic Mapping Table
 
-Với từng trường hoặc khái niệm quan trọng, ghi rõ ý nghĩa nguồn, ý nghĩa đích, quy tắc chuyển đổi, trường hợp không hợp lệ và cách xử lý khi không thể ánh xạ.
+For each key field or concept, document source meaning, target meaning, conversion rules, invalid cases, and handling when mapping fails.
 
-| Dữ liệu bên ngoài | Khái niệm nội bộ | Quy tắc chuyển đổi cần xác nhận |
+| External Data | Internal Concept | Conversion Rule to Confirm |
 | --- | --- | --- |
-| `debtor_no` | `PayerAccountId` | Tra cứu mã tài khoản đối tác sang định danh nội bộ |
-| `amount_minor` | `Money` | Xác định đơn vị nhỏ nhất theo tiền tệ và quy tắc làm tròn |
-| `currency_code` | `Currency` | Kiểm tra mã tiền tệ được hỗ trợ |
-| `posting_flag` | Kết quả ghi sổ | Làm rõ cờ này xác nhận đã ghi sổ hay chỉ yêu cầu ghi sổ |
-| `doc_status` | Trạng thái chứng từ nội bộ | Ánh xạ theo định nghĩa và vòng đời, không theo tên gần giống |
+| `debtor_no` | `PayerAccountId` | Resolve partner account code to internal identifier |
+| `amount_minor` | `Money` | Identify minor unit per currency and rounding rules |
+| `currency_code` | `Currency` | Validate supported currency codes |
+| `posting_flag` | Ledger posting outcome | Clarify whether this flag confirms posting or merely requests it |
+| `doc_status` | Internal document status | Map by definition and lifecycle, not by similar names |
 
-### Bước 4: Định nghĩa mô hình hợp đồng riêng
+### Step 4: Define Separate Contract Models
 
-Tạo DTO hoặc contract type phản ánh đúng giao thức bên ngoài. Không dùng trực tiếp các kiểu này trong aggregate hoặc domain service. Nếu có nhiều phiên bản API, có thể giữ các contract type riêng theo phiên bản rồi chuyển về cùng mô hình nội bộ khi ý nghĩa không đổi.
+Create DTOs or contract types accurately reflecting the external protocol. Do not use these types directly in aggregates or domain services. If multiple API versions exist, separate contract types can be kept per version and converted into the same internal model when meaning is unchanged.
 
-### Bước 5: Viết translator và chính sách lỗi
+### Step 5: Write Translators and Error Policies
 
-Translator thực hiện chuyển đổi có kiểm tra. Khi dữ liệu không hợp lệ hoặc không thể ánh xạ, nó phải trả về lỗi có ý nghĩa và giữ đủ thông tin chẩn đoán. Không nên tự gán giá trị mặc định cho một trạng thái hoặc danh tính không xác định, vì điều đó có thể làm thay đổi nghiệp vụ một cách âm thầm.
+Translators perform validated conversions. When data is invalid or unmappable, return meaningful errors while preserving sufficient diagnostic info. Avoid assigning default values to unknown statuses or identities, as doing so can silently alter business behavior.
 
-### Bước 6: Đặt giao tiếp bên ngoài sau một cổng nội bộ
+### Step 6: Place External Communication Behind an Internal Port
 
-Application layer nên phụ thuộc vào interface thể hiện mục đích nghiệp vụ, chẳng hạn `ReceivableLedger` hoặc `PaymentProvider`. Adapter và ACL triển khai interface đó bằng cách gọi API hoặc SDK cụ thể. Nhờ vậy, application service không cần biết nhà cung cấp nào đang được sử dụng.
+The application layer should depend on an interface expressing business intent, such as `ReceivableLedger` or `PaymentProvider`. The adapter and ACL implement that interface by calling specific APIs or SDKs. Thus, application services do not need to know which vendor is used.
 
-### Bước 7: Kiểm thử các trường hợp ánh xạ
+### Step 7: Test Mapping Cases
 
-Kiểm thử translator với dữ liệu hợp lệ, giá trị biên, trạng thái không biết, mã định danh không tồn tại, tiền tệ không hỗ trợ và phản hồi lỗi. Kiểm thử adapter riêng cho giao thức và kiểm thử tích hợp với sandbox hoặc môi trường kiểm thử của đối tác khi cần.
+Test translators with valid data, boundary values, unknown statuses, missing identifiers, unsupported currencies, and error responses. Test adapters separately for protocols, and run integration tests against partner sandboxes or test environments when needed.
 
-### Bước 8: Theo dõi thay đổi hợp đồng
+### Step 8: Track Contract Changes
 
-Theo dõi phiên bản API, schema và thông báo thay đổi từ nhà cung cấp. Khi hợp đồng thay đổi, kiểm tra xem đó chỉ là thay đổi cấu trúc hay đã thay đổi ý nghĩa nghiệp vụ. Cập nhật ACL và kiểm thử tương ứng.
+Monitor API versions, schemas, and change announcements from providers. When a contract changes, check whether it is merely structural or alters business meaning. Update the ACL and tests accordingly.
 
-## 10. Kiểm thử, vận hành và các giới hạn của ACL
+## 10. Testing, Operations, and Limitations of an ACL
 
-ACL giảm sự phụ thuộc giữa các mô hình, nhưng nó không loại bỏ các vấn đề của tích hợp phân tán. Nhóm vẫn cần thiết kế cho timeout, retry, dữ liệu trùng, lỗi mạng, thay đổi schema và sự không đồng bộ giữa các hệ thống.
+An ACL reduces coupling between models, yet does not eliminate distributed integration challenges. Teams must still design for timeouts, retries, duplicate data, network errors, schema changes, and asynchronous drift between systems.
 
-### 10.1. Kiểm thử translator độc lập
+### 10.1. Testing Translators Independently
 
-Translator nên có các kiểm thử xác nhận từng quy tắc ánh xạ. Ví dụ:
+Translators should have tests verifying every mapping rule. For example:
 
-- Mã trạng thái ERP đã biết được chuyển thành trạng thái nội bộ đúng.
-- Mã trạng thái mới hoặc không xác định được xử lý theo chính sách rõ ràng.
-- Số tiền và tiền tệ được chuyển đổi chính xác, không mất độ chính xác.
-- Mã khách hàng bên ngoài được ánh xạ đến đúng định danh nội bộ.
-- Lỗi từ đối tác được chuyển thành lỗi nội bộ có thể phân loại.
+- Known ERP status codes convert to the exact internal statuses.
+- New or unknown status codes are handled per explicit policy.
+- Amounts and currencies convert accurately without precision loss.
+- External customer codes map to the right internal identifiers.
+- Partner errors convert into categorizable internal errors.
 
-Những kiểm thử này giúp phát hiện thay đổi ngữ nghĩa sớm hơn việc chỉ kiểm tra API trả HTTP 200.
+These tests catch semantic shifts earlier than merely checking that an API returns HTTP 200.
 
-### 10.2. Kiểm thử hợp đồng tích hợp
+### 10.2. Integration Contract Testing
 
-Khi có thể, nhóm nên xác nhận request và response tuân theo hợp đồng của đối tác. Với hệ thống do nhóm kiểm soát, contract test giúp phát hiện hai phía hiểu khác nhau về schema hoặc hành vi. Với nhà cung cấp bên ngoài, kiểm thử trên sandbox và theo dõi phiên bản API giúp giảm rủi ro.
+Where possible, verify that requests and responses adhere to the partner's contract. For team-controlled systems, contract tests detect diverging interpretations of schemas or behaviors. For external vendors, testing in sandboxes and tracking API versions reduce risk.
 
-### 10.3. Quan sát và truy vết
+### 10.3. Observability and Tracing
 
-Log nên giữ mã tương quan, mã giao dịch bên ngoài và thông tin lỗi cần thiết để truy vết. Không ghi dữ liệu nhạy cảm vượt quá nhu cầu vận hành. Metric có thể theo dõi tỷ lệ ánh xạ thất bại, lỗi đối tác, timeout, retry và độ trễ của tích hợp.
+Logs should retain correlation IDs, external transaction IDs, and error info needed for tracing. Do not log sensitive data beyond operational need. Metrics can monitor mapping failure rates, partner errors, timeouts, retries, and integration latency.
 
-### 10.4. Quản lý lỗi và tính lũy đẳng
+### 10.4. Error Management and Idempotency
 
-Một yêu cầu gửi sang đối tác có thể timeout dù đối tác đã xử lý thành công. Nếu gửi lại mà không có cơ chế lũy đẳng, khoản phải thu hoặc giao dịch có thể bị tạo trùng. ACL cần phối hợp với application layer để sử dụng idempotency key, mã tham chiếu và quy trình đối soát phù hợp.
+A request sent to a partner may time out even though the partner processed it successfully. Retrying without idempotency mechanisms can create duplicate receivables or transactions. The ACL must coordinate with the application layer to use idempotency keys, reference codes, and appropriate reconciliation workflows.
 
-ACL cũng cần phân biệt lỗi nghiệp vụ có thể xử lý, lỗi dữ liệu không hợp lệ và lỗi hạ tầng tạm thời. Không phải lỗi nào cũng nên retry; retry vô hạn có thể làm hệ thống quá tải hoặc tạo ra tác dụng phụ lặp lại.
+The ACL must also distinguish actionable business errors, invalid data errors, and transient infrastructure errors. Not every error should be retried; unbounded retries can overload systems or trigger repeated side effects.
 
-### 10.5. Chi phí và giới hạn
+### 10.5. Cost and Limits
 
-ACL bổ sung mã chuyển đổi, kiểm thử, giám sát và trách nhiệm duy trì hợp đồng. Nếu có quá nhiều đối tác hoặc mỗi bên có hàng trăm quy tắc ánh xạ, lớp này có thể trở thành một subsystem đáng kể. Nhóm cần giữ ranh giới rõ và tránh để ACL biến thành nơi chứa mọi logic nghiệp vụ.
+An ACL adds translation code, tests, monitoring, and contract maintenance responsibilities. With too many partners or hundreds of mapping rules each, this layer can become a substantial subsystem. Teams must maintain clear boundaries and prevent the ACL from becoming a dumping ground for all business logic.
 
-Các quy tắc quyết định một khoản phải thu có hợp lệ hay không thuộc về mô hình thanh toán. ACL chỉ chuyển đổi và điều phối thông tin cần thiết để mô hình đó làm việc với bên ngoài. Nếu chính sách nghiệp vụ bị đặt trong translator, nhóm sẽ khó biết quy tắc nào thuộc context và quy tắc nào chỉ là cách thích nghi với đối tác.
+Rules determining whether a receivable is valid belong to the payment model. The ACL merely translates and coordinates necessary information so that model can work with outside systems. If business policies sit inside translators, teams struggle to tell which rules belong to the context versus mere partner adaptations.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ đổi tên trường rồi gọi đó là ACL | Ngữ nghĩa và quy tắc của đối tác vẫn rò rỉ vào mô hình nội bộ | Xác minh ý nghĩa, trạng thái, danh tính và đơn vị trước khi ánh xạ |
-| Để domain model phụ thuộc SDK hoặc DTO bên ngoài | Mô hình nội bộ bị khóa vào nhà cung cấp | Đặt cổng nội bộ và chuyển đổi tại adapter/ACL |
-| Đưa mọi logic nghiệp vụ vào translator | ACL trở thành nơi chứa quy tắc không có chủ sở hữu rõ | Giữ bất biến trong aggregate/domain service; ACL chỉ thích nghi hợp đồng |
-| Gán mặc định khi không hiểu trạng thái bên ngoài | Dữ liệu sai có thể được chấp nhận âm thầm | Từ chối hoặc đưa vào luồng xử lý ngoại lệ có quan sát |
-| Không quản lý phiên bản hợp đồng | Thay đổi API làm hỏng tích hợp bất ngờ | Theo dõi schema, contract test và quản lý phiên bản |
-| Chuyển đổi danh tính bằng cách đoán | Liên kết nhầm khách hàng hoặc tài khoản | Dùng resolver hoặc bảng ánh xạ có kiểm soát |
-| Bỏ qua timeout và gửi lặp | Có thể tạo giao dịch hoặc chứng từ trùng | Thiết kế idempotency, retry có giới hạn và đối soát |
-| Xây ACL quá lớn cho tích hợp đơn giản | Tăng chi phí và độ phức tạp không cần thiết | Chọn mức chuyển đổi tương xứng với khác biệt thực tế |
+| Merely renaming fields and calling it an ACL | Partner semantics and rules still leak into internal model | Verify meanings, statuses, identities, and units before mapping |
+| Letting domain model depend on external SDKs or DTOs | Internal model gets locked to the vendor | Place internal ports and translate inside adapter/ACL |
+| Putting all business logic into translators | ACL becomes a rule container lacking clear ownership | Keep invariants in aggregates/domain services; ACL only adapts contracts |
+| Assigning defaults when failing to understand external statuses | Bad data may be accepted silently | Reject or route to observed exception workflows |
+| Failing to manage contract versions | API changes break integration unexpectedly | Track schemas, contract tests, and manage versions |
+| Guessing identity translations | Wrong customer or account gets linked | Use controlled resolvers or mapping tables |
+| Ignoring timeouts and retries | Duplicate transactions or documents can be created | Design idempotency, bounded retries, and reconciliation |
+| Building an oversized ACL for simple integrations | Adds unnecessary cost and complexity | Match translation depth to actual differences |
 
-## 12. Nguyên tắc thực hành
+## 12. Practical Guidelines
 
-Khi xây dựng ACL, nhóm nên duy trì các nguyên tắc sau:
+When building an ACL, teams should uphold these principles:
 
-- **Bảo vệ một mô hình cụ thể.** Xác định bounded context và các bất biến cần giữ trước khi viết mapper.
-- **Chuyển đổi ý nghĩa có chủ đích.** Không suy ra quy tắc từ tên trường, mã trạng thái hoặc cấu trúc dữ liệu đơn thuần.
-- **Giữ hợp đồng bên ngoài ở ranh giới.** DTO, SDK và mã lỗi của đối tác không nên xuất hiện trong domain model.
-- **Để context sở hữu quy tắc của mình.** ACL thích nghi với hệ thống ngoài; aggregate và domain service bảo vệ chính sách nội bộ.
-- **Xử lý rõ dữ liệu không thể ánh xạ.** Không tự tạo giá trị mặc định có thể làm sai ý nghĩa nghiệp vụ.
-- **Quản lý danh tính và đơn vị.** Mã tham chiếu, tiền tệ, độ chính xác và đơn vị đo cần được chuyển đổi chính xác.
-- **Thiết kế cho lỗi tích hợp.** Có timeout, retry có kiểm soát, idempotency, log và khả năng đối soát khi phù hợp.
-- **Kiểm thử hợp đồng và translator.** Xác nhận cả cấu trúc lẫn ngữ nghĩa của dữ liệu trao đổi.
-- **Giữ ACL vừa đủ.** Chỉ thêm mức chuyển đổi cần thiết để bảo vệ mô hình và quản lý rủi ro.
+- **Protect a specific model.** Identify the bounded context and invariants to preserve before writing mappers.
+- **Translate meaning intentionally.** Do not infer rules solely from field names, status codes, or data structures.
+- **Keep external contracts at the boundary.** Partner DTOs, SDKs, and error codes should not appear in domain models.
+- **Let the context own its rules.** The ACL adapts to external systems; aggregates and domain services guard internal policies.
+- **Explicitly handle unmappable data.** Do not fabricate defaults that silently alter business meaning.
+- **Manage identities and units.** Reference codes, currencies, precision, and units of measure must convert accurately.
+- **Design for integration failures.** Include timeouts, controlled retries, idempotency, logging, and reconciliation where appropriate.
+- **Test contracts and translators.** Verify both structure and semantics of exchanged data.
+- **Keep the ACL lean.** Add only the translation needed to protect the model and manage risk.
 
-Anti-Corruption Layer giúp một bounded context duy trì ngôn ngữ và quy tắc của mình khi phải hợp tác với hệ thống có mô hình khác. Giá trị của ACL nằm ở việc chuyển đổi đúng ý nghĩa tại ranh giới, giữ cho mô hình nội bộ không bị chi phối bởi cấu trúc bên ngoài và làm cho thay đổi của hệ thống đối tác có phạm vi ảnh hưởng rõ ràng.
+An Anti-Corruption Layer enables a bounded context to preserve its language and rules when collaborating with systems holding different models. The value of an ACL lies in translating accurate meaning at the boundary, keeping the internal model free from domination by external structures, and scoping the impact of partner system changes.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Anti-Corruption Layer giải quyết vấn đề gì khi một bounded context tích hợp với hệ thống cũ hoặc dịch vụ bên ngoài?
-2. Vì sao ACL cần chuyển đổi ý nghĩa nghiệp vụ thay vì chỉ đổi tên trường dữ liệu?
-3. ACL thường được đặt ở phía nào của quan hệ tích hợp và vì sao?
-4. Phân biệt trách nhiệm của adapter, translator và domain model trong một ACL.
-5. Vì sao mã trạng thái của ERP không nên được gán trực tiếp cho trạng thái của aggregate nội bộ?
-6. Khi chuyển số tiền từ đơn vị nhỏ nhất của API sang `Money`, nhóm cần xác nhận những quy tắc nào?
-7. Vì sao cùng một mã khách hàng bên ngoài không thể luôn được dùng làm định danh nội bộ?
-8. Phân biệt ACL với Adapter, Facade, Published Language, Shared Kernel và Conformist.
-9. Khi nào một mapper đơn giản là đủ và khi nào cần một ACL có trách nhiệm rõ ràng?
-10. ACL cần phối hợp với idempotency và xử lý lỗi như thế nào khi gọi hệ thống bên ngoài?
-11. Những kiểm thử nào giúp xác nhận translator đang bảo toàn đúng ý nghĩa của dữ liệu?
-12. Hãy chọn một hệ thống bên ngoài mà ứng dụng của bạn cần tích hợp, xác định khác biệt về thuật ngữ, trạng thái và danh tính, rồi phác thảo ACL để bảo vệ mô hình nội bộ.
+1. What problem does an Anti-Corruption Layer solve when a bounded context integrates with a legacy system or external service?
+2. Why must an ACL translate business meaning rather than merely renaming data fields?
+3. On which side of an integration relationship is an ACL usually placed and why?
+4. Distinguish the responsibilities of adapters, translators, and domain models in an ACL.
+5. Why should ERP status codes not be assigned directly to internal aggregate statuses?
+6. When converting monetary amounts from an API's minor units to `Money`, what rules must the team confirm?
+7. Why can the same external customer code not always serve as an internal identifier?
+8. Distinguish ACL from Adapter, Facade, Published Language, Shared Kernel, and Conformist.
+9. When is a simple mapper enough and when is an ACL with clear responsibilities required?
+10. How must an ACL coordinate with idempotency and error handling when calling external systems?
+11. What tests help verify that a translator preserves accurate data meaning?
+12. Choose an external system your application must integrate with, identify differences in terminology, statuses, and identities, then outline an ACL to protect your internal model.

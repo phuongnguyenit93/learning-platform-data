@@ -1,78 +1,78 @@
-# Stale-while-revalidate và phục vụ dữ liệu cũ có kiểm soát trong Redis
+# Stale-While-Revalidate and Controlled Stale Data Serving in Redis
 
-## 1. Bài toán: dữ liệu cache hết hạn đúng lúc lượng truy cập tăng
+## 1. The Problem: Cache Expiring Right During Traffic Spikes
 
-Redis thường đóng vai trò bộ nhớ đệm tốc độ cao trước PostgreSQL, một dịch vụ HTTP hoặc một hệ thống xử lý dữ liệu tốn kém. Trong module `DATABASE_ENGINE_KEY_VALUE_REDIS`, chúng ta đã biết Redis lưu `String`, `Hash`, `Set`, `Sorted Set`, `Streams`, hỗ trợ TTL và các cơ chế lưu bền. Khi **thiết kế bộ nhớ đệm**, chỉ chọn kiểu dữ liệu và đặt TTL chưa đủ: cần quyết định người dùng sẽ nhận kết quả nào trong thời gian cache hết hạn, dữ liệu nguồn chậm hoặc tạm thời không truy cập được.
+Redis frequently serves as a high-speed cache in front of PostgreSQL, an HTTP service, or an expensive data pipeline. Earlier in the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, we saw that Redis stores `String`, `Hash`, `Set`, `Sorted Set`, and `Streams`, with TTL and persistence mechanisms. In **cache design**, picking data types and setting TTLs is not enough: you must decide what users receive when cache expires, the origin slows down, or the origin is temporarily unreachable.
 
-Giả sử API đọc thông tin sản phẩm có 1.000 request/giây cho một mã hàng được quan tâm:
+Suppose a product read API receives 1,000 requests/second for a popular SKU:
 
-- Khi cache còn hiệu lực, Redis trả dữ liệu trong vài mili giây.
-- Đến đúng thời điểm TTL hết hạn, nhiều request cùng thấy cache miss và lập tức gọi database.
-- Database tăng tải đột ngột; thời gian đáp ứng và lỗi tăng mặc dù **giá trị vừa hết TTL có thể vẫn đủ tốt để hiển thị thêm một thời gian ngắn**.
+- While cache is valid, Redis responds in a few milliseconds.
+- The instant TTL expires, many requests see a cache miss and hit the database together.
+- Database load jumps suddenly; latency and errors climb even though **the just-expired value was still good enough to display briefly**.
 
-**Stale-while-revalidate (SWR)** giải quyết trường hợp nghiệp vụ cho phép một độ trễ cập nhật có giới hạn: khi dữ liệu đã hết thời gian *fresh* nhưng chưa vượt thời gian *stale* tối đa, ứng dụng **trả bản cache cũ ngay** và **kích hoạt làm mới bất đồng bộ**. Khi refresh thành công, các lượt đọc tiếp theo nhận bản mới.
+**Stale-while-revalidate (SWR)** addresses cases where business rules allow bounded update lag: once data passes its *fresh* window but stays within its maximum *stale* window, the application **returns the stale cached copy immediately** and **triggers asynchronous background refresh**. Once refresh succeeds, subsequent reads receive the fresh copy.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-1. Phân biệt `fresh`, `stale` và `expired`; tính đúng cửa sổ phục vụ dữ liệu cũ.
-2. Thiết kế SWR bằng Redis TTL, metadata trong value, refresh nền và kiểm soát đồng thời.
-3. Bảo đảm không trả dữ liệu quá cũ, không làm tăng tải nguồn dữ liệu và không ghi đè phiên bản mới bằng phiên bản cũ.
-4. Tích hợp logic đọc trong ứng dụng Java, xây dựng kiểm thử, metrics và quy trình xử lý lỗi.
+1. Distinguish `fresh`, `stale`, and `expired`; compute stale-serving windows accurately.
+2. Implement SWR using Redis TTL, value metadata, background refresh, and concurrency control.
+3. Guarantee that overly stale data is never served, origin load stays bounded, and older versions never overwrite newer ones.
+4. Integrate read logic in Java, build tests and metrics, and define error-handling workflows.
 
-SWR **không phù hợp cho mọi dữ liệu**. Một số màn hình báo cáo chấp nhận kết quả cũ vài phút; quyền truy cập bị thu hồi, giá khớp lệnh hay số dư dùng để quyết định giao dịch có thể không chấp nhận kết quả cũ dù chỉ một khoảng rất ngắn.
+SWR is **not suitable for all data**. Reporting screens may tolerate several minutes of lag; revoked permissions, order execution prices, or transaction-deciding balances may tolerate zero lag.
 
-## 2. Mô hình ba trạng thái của một giá trị cache
+## 2. Three-State Model of a Cached Value
 
-Thay vì chỉ có “hit” và “miss”, ứng dụng phân biệt ba trạng thái:
+Instead of binary "hit" and "miss," the application distinguishes three states:
 
-| Trạng thái | Điều kiện tại thời điểm đọc | Phản hồi | Tác vụ với nguồn gốc |
+| State | Condition at Read Time | Response | Origin Action |
 |---|---|---|---|
-| **Fresh hit** | `now < freshUntil` | Trả giá trị cache ngay | Không refresh vì chỉ mới đọc |
-| **Stale hit** | `freshUntil ≤ now < staleUntil` | Trả giá trị cache cũ theo chính sách | Lên lịch refresh nền nếu chưa có refresh phù hợp đang chạy |
-| **Hard expired / miss** | Không có khóa hoặc `now ≥ staleUntil` | Không được trả bản stale từ cache đó | Tải nguồn có timeout và giới hạn đồng thời; nếu không thể tải thì dùng fallback hoặc báo lỗi theo nghiệp vụ |
+| **Fresh hit** | `now < freshUntil` | Return cached value immediately | No refresh needed on read |
+| **Stale hit** | `freshUntil ≤ now < staleUntil` | Return stale cached value per policy | Schedule background refresh if no valid refresh is already running |
+| **Hard expired / miss** | Key absent or `now ≥ staleUntil` | Must not serve stale copy from this cache | Load origin with timeout and concurrency limits; fall back or error per business policy |
 
-Trong đó:
+Where:
 
-- **Fresh TTL** là khoảng ứng dụng tin dữ liệu còn đủ mới để sử dụng trực tiếp.
-- **Stale window** là khoảng *sau fresh TTL* mà nghiệp vụ vẫn cho phép dùng giá trị cũ.
-- **Hard TTL / hard expiry** là thời điểm chặn trả bản dữ liệu cũ theo chính sách.
+- **Fresh TTL** is the window where data is trusted directly.
+- **Stale window** is the period *after fresh TTL* during which business rules still allow serving the stale copy.
+- **Hard TTL / hard expiry** is the cutoff beyond which stale copies are forbidden by policy.
 
-Ví dụ: một bản ghi được tải lúc **10:00:00**, fresh TTL = **60 giây** và stale window = **5 phút**.
+Example: a record is fetched at **10:00:00**, fresh TTL = **60 seconds**, and stale window = **5 minutes**.
 
 ~~~text
 10:00:00                 10:01:00                           10:06:00
    |------------------------|----------------------------------|
-       FRESH: 60 giây           STALE: tối đa 5 phút
-       trả cache ngay           trả cũ, làm mới ở nền
+       FRESH: 60 seconds        STALE: up to 5 minutes
+       return cache now         return stale, refresh in bg
                                                             ^
-                                             HARD EXPIRE: từ đây không trả bản cũ
+                                             HARD EXPIRE: never return stale past here
 ~~~
 
-Đến 10:02:00, request có thể nhận bản 10:00:00 ngay và kích hoạt refresh. Nếu refresh hoàn tất lúc 10:02:01, giá trị mới có cửa sổ fresh/stale mới được tính từ **thời điểm dữ liệu mới được ghi** (hoặc theo thời điểm cập nhật nguồn khi chính sách yêu cầu). Nếu nguồn lỗi liên tục, bản cũ chỉ được phục vụ đến trước 10:06:00; **không tự kéo dài vô hạn** vì mỗi lần đọc hay mỗi lần refresh thất bại.
+At 10:02:00, requests immediately receive the 10:00:00 copy and trigger refresh. If refresh finishes at 10:02:01, the new value gets fresh/stale bounds computed from **when the new data was fetched/written** (or origin update timestamp when policy requires). If the origin stays down, the stale copy serves only until before 10:06:00; **never extend it infinitely** on reads or failed refreshes.
 
-Điều cần phân biệt là **tuổi dữ liệu** (đã bao lâu từ lúc lấy/cập nhật nguồn) với **tuổi từ lần ghi Redis**. Một kết quả đọc từ replica dữ liệu nguồn đang trễ có thể đã cũ ngay khi vừa đưa vào Redis. Nếu nghiệp vụ yêu cầu tính mới chặt chẽ, hãy dùng `sourceUpdatedAt` hoặc revision của nguồn để kiểm tra thay vì chỉ nhìn thời gian ghi cache.
+Distinguish **data age** (elapsed time since fetched/updated at the origin) from **time since Redis write**. Reading from a lagging DB replica can put already-stale data into Redis. If strict freshness matters, compare `sourceUpdatedAt` or origin revisions instead of only cache write timestamps.
 
-### 2.1. Vì sao một TTL Redis thông thường chưa đủ?
+### 2.1. Why One Plain Redis TTL Is Not Enough
 
-Redis chỉ biết “khóa còn tồn tại hay đã hết hạn” theo TTL vật lý. Khi dùng:
+Redis only knows "key exists or expired" via physical TTL. If you write:
 
 ~~~redis
 SET product:42 "{...}" EX 60
 ~~~
 
-Redis có thể xóa/không trả khóa sau 60 giây; từ đó ứng dụng **không còn bản cũ** để phục vụ trong 5 phút tiếp theo. Vì vậy SWR cần hai mốc:
+Redis deletes or stops returning the key after 60 seconds; the app **no longer has a stale copy** to serve over the next 5 minutes. SWR therefore needs two boundaries:
 
-1. **Hạn mềm (soft expiry):** đặt bên trong payload hoặc metadata đi kèm, ví dụ `freshUntilEpochMs`.
-2. **Hạn cứng (hard expiry):** đặt TTL vật lý của khóa Redis bằng tổng fresh TTL và stale window, đồng thời nên ghi `staleUntilEpochMs` trong metadata để kiểm tra ở lớp ứng dụng.
+1. **Soft expiry:** stored inside the payload or companion metadata, e.g., `freshUntilEpochMs`.
+2. **Hard expiry:** Redis physical key TTL set to fresh TTL plus stale window, alongside `staleUntilEpochMs` in metadata for application-layer enforcement.
 
-Ví dụ một envelope JSON:
+Example JSON envelope:
 
 ~~~json
 {
   "schemaVersion": 2,
   "value": {
     "productId": "42",
-    "name": "Đèn bàn",
+    "name": "Desk Lamp",
     "displayPrice": 219000
   },
   "fetchedAtEpochMs": 1793500000000,
@@ -82,205 +82,205 @@ Ví dụ một envelope JSON:
 }
 ~~~
 
-Các mốc thời gian và revision trong JSON chỉ là dữ liệu minh họa. Redis sẽ lưu JSON như một chuỗi `String` (hoặc cấu trúc tương đương do ứng dụng tự chọn). Nếu giá trị là `Hash`, `Set` hoặc `Sorted Set` có nhiều phần cần đồng bộ, có thể sử dụng một envelope `String` hoặc một giao thức snapshot/version riêng, miễn là việc đọc giá trị và metadata không tạo ra tổ hợp hai phiên bản khác nhau.
+Timestamps and revisions above are illustrative. Redis stores this JSON as a `String` (or equivalent app structure). For `Hash`, `Set`, or `Sorted Set` data with multi-part state, wrap in a `String` envelope or use a dedicated snapshot/version protocol so reading values and metadata never mixes two versions.
 
-Khi ghi envelope, TTL Redis được đặt bằng **360 giây** (= 60 giây fresh + 300 giây stale). Với TTL kiểu Redis, nên dùng `SET ... PX 360000` hoặc API Java tương đương để xác định thời gian tồn tại từ lúc ghi. Ứng dụng vẫn kiểm tra `staleUntilEpochMs`; TTL Redis giúp dọn bộ nhớ và hạn chế lưu quá lâu, còn metadata là rào chắn logic khi thời gian hệ thống, độ trễ thao tác hoặc cơ chế copy làm mốc tồn tại khác dự kiến.
+When writing the envelope, set Redis TTL to **360 seconds** (60s fresh + 300s stale) using `SET ... PX 360000` or the Java client equivalent. The app still checks `staleUntilEpochMs`; Redis TTL handles memory cleanup and upper-bound retention, while metadata acts as the logical guard against clock drift, operation latency, or copy delays.
 
-**Không dùng `GETEX` để gia hạn TTL mỗi lần đọc stale** nếu chính sách có hard expiry tuyệt đối: làm vậy có thể giữ dữ liệu cũ mãi khi nguồn đang lỗi.
+**Never call `GETEX` to extend TTL on stale reads** when an absolute hard expiry is required: doing so could keep stale data alive forever while the origin is down.
 
-## 3. Luồng đọc và refresh nền
+## 3. Read and Background Refresh Flow
 
 ~~~mermaid
 flowchart TD
-    A["Request GET /products/42"] --> B["Đọc cache Redis"]
-    B --> C{"Có envelope hợp lệ?"}
-    C -- "Không" --> M["Miss: load nguồn với giới hạn đồng thời"]
-    C -- "Có" --> D{"now < freshUntil?"}
-    D -- "Có" --> F["Trả giá trị fresh"]
-    D -- "Không" --> E{"now < staleUntil?"}
-    E -- "Không" --> M
-    E -- "Có" --> S["Trả giá trị stale ngay"]
-    S --> Q["Thử lên lịch refresh nền"]
-    Q --> L{"Đã có refresh / lock?"}
-    L -- "Có" --> X["Không tạo tác vụ trùng"]
-    L -- "Chưa" --> R["Gọi nguồn có timeout"]
-    R --> H{"Refresh thành công và phiên bản hợp lệ?"}
-    H -- "Có" --> W["Ghi value + mốc mới + hard TTL"]
-    H -- "Không" --> Z["Giữ bản cũ đến hard expiry, ghi metrics"]
-    M --> N{"Nguồn trả về hợp lệ?"}
-    N -- "Có" --> W
-    N -- "Không" --> Y["Fallback / lỗi theo chính sách nghiệp vụ"]
+    A["Request GET /products/42"] --> B["Read Redis cache"]
+    B --> C{"Valid envelope exists?"}
+    C -- "No" --> M["Miss: load origin with concurrency limit"]
+    C -- "Yes" --> D{"now < freshUntil?"}
+    D -- "Yes" --> F["Return fresh value"]
+    D -- "No" --> E{"now < staleUntil?"}
+    E -- "No" --> M
+    E -- "Yes" --> S["Return stale value immediately"]
+    S --> Q["Attempt to schedule bg refresh"]
+    Q --> L{"Refresh / lock already active?"}
+    L -- "Yes" --> X["Do not spawn duplicate task"]
+    L -- "No" --> R["Call origin with timeout"]
+    R --> H{"Refresh succeeded and valid version?"}
+    H -- "Yes" --> W["Write value + new bounds + hard TTL"]
+    H -- "No" --> Z["Keep stale copy until hard expiry, log metrics"]
+    M --> N{"Origin returned valid data?"}
+    N -- "Yes" --> W
+    N -- "No" --> Y["Fallback / error per business policy"]
 ~~~
 
-Sơ đồ tách **đường trả lời request** khỏi **đường refresh** khi gặp stale:
+This diagram separates the **request response path** from the **refresh path** on stale hits:
 
-- Request stale không đợi database; nó trả ngay sau khi đọc Redis và kích hoạt refresh.
-- Một refresh thất bại không biến stale thành fresh; mốc hết hạn cũ vẫn giữ nguyên.
-- Khi hard expired, ứng dụng không được lấy lại bản cũ rồi âm thầm tiếp tục trả như chưa có giới hạn. Có thể áp dụng `stale-if-error` như một **chính sách khác**, có ngưỡng và loại dữ liệu riêng, nhưng không tự mở rộng stale window của SWR.
-- Đường miss có thể cần chờ một loader trong thời gian ngắn; nếu quá hạn phải dùng fallback đã thống nhất hoặc trả lỗi có kiểm soát.
+- Stale requests never block on the database; they return immediately after reading Redis and kick off refresh.
+- A failed refresh never promotes stale data back to fresh; original expiration timestamps remain unchanged.
+- Past hard expiry, never silently serve the old copy as if unbounded. You may configure `stale-if-error` as a **separate policy** with its own caps and eligible datasets, never by silently stretching SWR's stale window.
+- Hard misses may wait briefly on a loader; past the wait budget, return the agreed fallback or controlled error.
 
-### 3.1. Phân biệt SWR, cache-aside và stale-if-error
+### 3.1. Comparing SWR, Cache-Aside, and Stale-If-Error
 
-| Chiến lược | Khi cache hết hạn | Điểm mạnh | Giới hạn |
+| Strategy | On Cache Expiration | Strengths | Limitations |
 |---|---|---|---|
-| **Cache-aside thông thường** | Request đồng bộ tải nguồn rồi cập nhật cache | Đơn giản, dễ hiểu | Có thể tăng độ trễ và cache stampede tại thời điểm hết TTL |
-| **SWR** | Trong stale window, trả cache cũ và refresh nền | Giữ latency thấp, giảm bùng tải nguồn | Có khoảng chấp nhận dữ liệu cũ; cần kiểm soát refresh và hard expiry |
-| **Stale-if-error** | Chỉ dùng dữ liệu cũ khi nguồn lỗi và còn trong ngưỡng được phép | Cải thiện khả năng phục vụ khi nguồn lỗi | Phải đặt trần tuổi dữ liệu và phân biệt lỗi tạm thời với dữ liệu đã bị thu hồi |
-| **Refresh-ahead** | Chủ động làm mới trước khi hết fresh TTL | Có thể giữ nhiều yêu cầu luôn fresh | Tốn tài nguyên cho khóa ít truy cập, cần lịch và dự đoán nhu cầu |
+| **Standard cache-aside** | Request synchronously loads origin and updates cache | Simple, easy to reason about | Latency spikes and cache stampedes at TTL expiry |
+| **SWR** | Within stale window, returns stale copy and refreshes in background | Keeps latency low, smooths origin spikes | Bounded staleness window; requires refresh and hard-expiry control |
+| **Stale-if-error** | Uses stale copy only when origin fails and age stays within cap | Improves availability during origin outages | Requires strict max-age cap and separation from revoked data |
+| **Refresh-ahead** | Proactively refreshes before fresh TTL expires | Keeps most reads fresh | Wastes work on low-traffic keys; needs scheduling/demand prediction |
 
-SWR có thể kết hợp refresh-ahead cho một số khóa nóng. Không nên bật SWR cho mọi namespace chỉ vì “đọc nhanh hơn”; chính sách cache phải đi từ hậu quả của **trả dữ liệu cũ**.
+SWR can be combined with refresh-ahead for selected hot keys. Never enable SWR across every namespace purely for speed; cache policy must follow the impact of **serving stale data**.
 
-## 4. Chọn fresh TTL và stale window từ yêu cầu nghiệp vụ
+## 4. Choosing Fresh TTL and Stale Window from Business Requirements
 
-### 4.1. Câu hỏi cần thống nhất
+### 4.1. Questions to Align On
 
-Trước khi chọn thông số, ghi rõ:
+Before picking numbers, document:
 
-- **Nguồn chân lý:** PostgreSQL, service định giá, search index, Redis giữ dữ liệu gốc hay nơi khác?
-- **Độ trễ cập nhật tối đa:** người dùng được phép thấy dữ liệu cũ bao lâu kể từ lúc nguồn thay đổi?
-- **Hậu quả của stale:** chỉ sai nhãn hiển thị, hay có thể mở quyền đã thu hồi, bán vượt tồn kho, tính sai tiền?
-- **Chi phí refresh:** DB query, gọi API bị rate limit, tính toán báo cáo hay đọc hệ thống từ xa?
-- **Mẫu truy cập:** vài khóa rất nóng hay hàng triệu khóa ít đọc? Tải tăng theo giờ hay đột biến?
-- **Lỗi nguồn:** timeout, `5xx`, mất kết nối, dữ liệu không hợp lệ, trả `404`; loại nào được phép giữ dữ liệu cũ?
-- **Cập nhật chủ động:** hệ thống có sự kiện thay đổi để vô hiệu hóa khóa ngay khi dữ liệu nguồn thay đổi không?
+- **Source of truth:** PostgreSQL, pricing service, search index, Redis primary store, or elsewhere?
+- **Maximum update lag:** how stale may users see data after an origin mutation?
+- **Staleness consequences:** minor display lag, or granting revoked access, overselling stock, or mischarging money?
+- **Refresh cost:** DB query, rate-limited API call, report aggregation, or cross-region RPC?
+- **Access pattern:** a few ultra-hot keys or millions of cold keys? Diurnal peaks or sudden spikes?
+- **Origin failures:** timeouts, `5xx`, disconnects, invalid payloads, `404`; which allow keeping stale data?
+- **Proactive updates:** do change events exist to invalidate keys promptly upon origin mutation?
 
-Ví dụ định hướng cho từng loại dữ liệu:
+Guiding classification by data type:
 
-| Dữ liệu trong Redis | Có thể dùng SWR? | Điều kiện/thận trọng |
+| Data in Redis | SWR Suitable? | Conditions / Cautions |
 |---|---|---|
-| Danh mục, mô tả, ảnh, nhãn sản phẩm | Thường có thể | Chấp nhận nội dung chưa cập nhật trong cửa sổ rõ ràng; có invalidation khi sửa quan trọng |
-| Bảng xếp hạng `Sorted Set`, tổng hợp số lượt xem | Có thể nếu mang tính hiển thị | Thông báo thời điểm cập nhật, không lấy bản tổng hợp cũ làm số liệu tài chính quyết toán |
-| Feature flags không nhạy cảm | Phụ thuộc yêu cầu rollout | Phải xét thay đổi khẩn cấp và khả năng thu hồi tính năng |
-| Giá hiển thị tham khảo | Có điều kiện | Giá thanh toán phải xác nhận lại ở nguồn có thẩm quyền khi checkout |
-| Tồn kho | Rất thận trọng | Chỉ xem stale để hiển thị tham khảo; quyết định trừ tồn kho phải kiểm tra nguồn chính |
-| Session, quyền truy cập, token thu hồi | Thường **không nên** | Trả giá trị stale có thể mở lại quyền đã hết hiệu lực hoặc bỏ qua thu hồi |
-| Khóa phân tán, idempotency thanh toán | **Không dùng** như bản đọc stale | Yêu cầu đúng thời điểm, chống thực thi lặp; cần cơ chế nhất quán/nguồn dữ liệu bền vững |
+| Catalogs, descriptions, images, product tags | Usually yes | Bounded display lag acceptable; invalidate on major edits |
+| `Sorted Set` leaderboards, view summaries | Yes if display-only | Show "as-of" timestamp; never settle financial accounts from stale aggregates |
+| Non-sensitive feature flags | Depends on rollout needs | Account for emergency kill-switch propagation speed |
+| Reference display prices | Conditionally | Checkout price must re-verify against authoritative source at checkout |
+| Inventory counts | Very cautiously | Display reference only; inventory deduction must check authoritative source |
+| Sessions, permissions, revoked tokens | Generally **no** | Stale values can reopen revoked access or bypass revocation |
+| Distributed locks, payment idempotency | **Never** use as stale reads | Requires real-time accuracy and replay safety; use durable consistent stores |
 
-**TTL không phải giới hạn độ cũ được bảo đảm nếu nguồn đã stale.** Ví dụ giá trị được tính lúc 09:00 nhưng API nguồn trả về bản sao từ 08:55, rồi Redis gắn fresh TTL 60 giây: dữ liệu khách hàng xem lúc 09:00 thực tế đã cũ 5 phút. Nếu SLA nói “tối đa cũ 2 phút kể từ thay đổi tại nguồn”, ứng dụng cần timestamp/version của nguồn hoặc xác nhận cập nhật bằng sự kiện.
+**TTL does not cap total age if the origin itself was already stale.** If data was computed at 09:00 but an upstream API returned an 08:55 snapshot and Redis sets a 60s fresh TTL, users at 09:00 see 5-minute-old data. If the SLA specifies "at most 2 minutes old since origin mutation," enforce origin timestamps/versions or event-driven invalidation.
 
-### 4.2. Công thức ngân sách độ cũ
+### 4.2. Staleness Budget Formula
 
-Nếu nguồn trả dữ liệu mới tại lúc fetch và việc ghi cache xảy ra ngay, tuổi dữ liệu tối đa trong trường hợp không refresh thành công xấp xỉ:
+When the origin returns fresh data at fetch time and Redis stores it immediately, maximum age without a successful refresh is roughly:
 
 `maxCacheAge ≈ freshTTL + staleWindow`
 
-Ví dụ fresh 60 giây + stale 300 giây => có thể hiển thị bản fetch **gần 360 giây** tuổi. Đặt `staleWindow=300s` **không có nghĩa** dữ liệu tổng cộng chỉ cũ tối đa 300 giây.
+For example, 60s fresh + 300s stale => users can see data fetched **nearly 360 seconds** ago. Setting `staleWindow=300s` **does not mean** total age caps at 300 seconds.
 
-Nếu nguồn trả dữ liệu có độ trễ sẵn là `sourceLag`, ngân sách độ cũ tối đa gần bằng:
+If the origin itself has lag `sourceLag`, maximum observed age approaches:
 
 `maxObservedDataAge ≈ sourceLag + freshTTL + staleWindow`
 
-Đây là mô hình giản lược để thiết kế; cần đo với `sourceUpdatedAt` thật, tính thêm clock skew giữa các máy và chính sách invalidation. Cần phân biệt mục tiêu **sự kiện cập nhật tới người dùng trong X giây** với mục tiêu **giữ độ trễ API dưới Y mili giây**.
+This is a simplified planning model; verify against real `sourceUpdatedAt` values, clock skew across hosts, and invalidation policies. Distinguish "updates reach users within X seconds" from "API latency stays below Y milliseconds."
 
-### 4.3. TTL jitter và giới hạn RAM
+### 4.3. TTL Jitter and RAM Limits
 
-Nếu một triệu khóa được tạo cùng lúc với fresh TTL 60 giây, tất cả có thể stale gần đồng thời. Thêm jitter nhỏ cho **fresh TTL**, chẳng hạn:
+If one million keys are written simultaneously with a 60s fresh TTL, all may turn stale together. Adding small jitter to **fresh TTL**, such as:
 
-`freshTTL = baseTTL × U(0,9; 1,1)`
+`freshTTL = baseTTL × U(0.9, 1.1)`
 
-với `U` là mẫu ngẫu nhiên đều trong khoảng 0,9–1,1, giúp rải tải refresh. Phải tính lại `staleUntil` và TTL vật lý theo fresh TTL thực tế của **mỗi khóa**; không chọn hard TTL ngắn hơn cửa sổ stale đã công bố. Jitter chỉ giải quyết sự đồng bộ hết hạn giữa **các khóa**; nó không chống hàng nghìn request đồng thời refresh **cùng một khóa**.
+where `U` is uniform over 0.9–1.1, spreads refresh waves. Recompute `staleUntil` and physical Redis TTL from each key's **actual** fresh TTL; never set hard TTL shorter than the advertised stale window. Jitter desynchronizes expiration **across keys**; it does not stop thousands of concurrent stale reads on **one hot key**.
 
-Giữ key thêm vài phút tăng số khóa còn lưu và chi phí RAM. Dùng `MEMORY USAGE`, `INFO memory`, `used_memory`, eviction counters, hot-key distribution và thử tải để kiểm soát. Redis có thể loại key sớm theo `maxmemory-policy` trước hard TTL; khi đó ứng dụng thấy miss và phải tải nguồn an toàn. Không tính rằng tất cả stale luôn còn sẵn đến hard expiry.
+Keeping keys extra minutes increases resident key count and RAM footprint. Monitor via `MEMORY USAGE`, `INFO memory`, `used_memory`, eviction counters, hot-key distributions, and load tests. Redis may evict keys before hard TTL under `maxmemory-policy`, turning reads into hard misses. Never assume stale copies always survive to hard expiry.
 
-## 5. Chống cache stampede và refresh trùng lặp
+## 5. Preventing Cache Stampedes and Duplicate Refreshes
 
-### 5.1. Hai lớp giới hạn đồng thời
+### 5.1. Two Concurrency Guard Layers
 
-SWR cần ít nhất hai cơ chế:
+SWR needs at least two guards:
 
-1. **Đồng bộ trong một tiến trình Java:** mỗi key chỉ có tối đa một tác vụ refresh đang chờ/chạy trong cùng instance; executor có thread/queue hữu hạn, có timeout và theo dõi số việc bị từ chối.
-2. **Đồng bộ giữa nhiều instance:** dùng Redis lease/lock ngắn bằng lệnh nguyên tử `SET lockKey token NX PX leaseMs` để một instance được quyền chạy refresh cho khóa đó trong cửa sổ nhất định.
+1. **In-process JVM coordination:** at most one queued/active refresh per key inside each instance; use a bounded executor with timeouts and rejection metrics.
+2. **Cross-instance coordination:** use a short Redis lease via atomic `SET lockKey token NX PX leaseMs` so only one instance refreshes a given key per window.
 
-Ví dụ với lệnh Redis (minh họa; thay token bằng UUID tạo riêng cho từng lần khóa):
+Redis command example (illustrative; generate a unique UUID per attempt):
 
 ~~~redis
 SET cache:refresh-lock:product:42 "uuid-unique-per-attempt" NX PX 30000
 ~~~
 
-Nếu lệnh trả `OK`, request đang nắm lease 30 giây. Nếu trả nil, một tiến trình khác đã giữ khóa, nên request hiện tại **không tạo thêm refresh** và tiếp tục trả stale (nếu còn trong ngưỡng). Chọn lease dài hơn deadline gọi nguồn và ghi kết quả có biên dự phòng; với refresh kéo dài cần thiết kế gia hạn lease an toàn. Không ghép `SETNX` rồi `PEXPIRE` thành hai lệnh rời rạc vì nếu tiến trình chết giữa chúng có thể bỏ lại khóa không hết hạn.
+`OK` grants a 30-second lease. `nil` means another process holds the lock, so the caller **skips spawning another refresh** and returns the still-eligible stale value. Set lease duration longer than the origin call deadline plus write margin; long refreshes require safe lease extension. Never split `SETNX` and `PEXPIRE` into two commands, as crashing between them leaks an immortal lock.
 
-### 5.2. Nhả lock đúng chủ sở hữu
+### 5.2. Releasing Locks Safely by Owner
 
-Không gọi `DEL lockKey` mù quáng sau khi làm mới. Lease cũ có thể đã hết hạn và tiến trình khác đã lấy khóa mới; xóa trực tiếp sẽ xóa nhầm khóa của người mới. Dùng Lua kiểm tra token và xóa nguyên tử:
+Never call blind `DEL lockKey` after refreshing. Your lease may have expired and another process acquired a fresh lock; bare `DEL` deletes the new owner's lock. Compare token and delete atomically in Lua:
 
 ~~~lua
 -- KEYS[1] = refresh lock
--- ARGV[1] = token mà tiến trình tạo khi SET NX PX
+-- ARGV[1] = token created during SET NX PX
 if redis.call("GET", KEYS[1]) == ARGV[1] then
   return redis.call("DEL", KEYS[1])
 end
 return 0
 ~~~
 
-Trong Redis Cluster, Lua chạy trên node sở hữu key, vì vậy một script chỉ nên thao tác các key cùng hash slot khi cần truy cập nhiều key. Luồng trên chỉ chạm **một lock key**, không vướng giao dịch chéo slot. Nếu phiên bản Redis hỗ trợ cơ chế compare-and-delete tích hợp, có thể dùng cơ chế tương đương đã được kiểm thử.
+In Redis Cluster, Lua executes on the node owning the key, so multi-key scripts require shared hash slots. This script touches **only one lock key**, avoiding cross-slot issues. If your Redis version supports built-in compare-and-delete, a tested equivalent can be used.
 
-Lock **giảm refresh trùng**, nhưng chưa đủ chống ghi đè kết quả: nếu tiến trình A giữ lease, gọi nguồn quá lâu, lease hết, B refresh và ghi kết quả mới trước, A có thể hoàn thành muộn rồi ghi bản cũ lên trên. Cần cơ chế kiểm soát phiên bản như phần sau.
+Locks **curb duplicate refreshes**, yet cannot prevent stale overwrites alone: if process A holds the lease, stalls past lease expiry, B refreshes and writes newer data, and A finishes late, A could overwrite B. Version control (next section) closes this gap.
 
-### 5.3. Hard miss và bounded waiting
+### 5.3. Hard Misses and Bounded Waiting
 
-Khi key đã biến mất, không còn stale để trả. Nếu mọi request đồng loạt đi thẳng DB, vẫn xảy ra stampede. Chiến lược:
+Once a key vanishes, no stale copy remains. If all requests hit the DB together, a stampede strikes. Strategy:
 
-1. Một request chiếm single-flight/lease và gọi nguồn.
-2. Các request khác **đợi tối đa một khoảng ngắn** (ví dụ 50–200 ms, tùy SLO) rồi đọc lại Redis.
-3. Nếu chưa có kết quả, dùng fallback có giới hạn: trả `503 Retry-After`, nội dung dự phòng được phép, hoặc truy vấn nguồn qua bộ giới hạn đồng thời theo quota. Không đợi lock vô hạn.
-4. Sau load thành công, cache kết quả với TTL; sau lỗi, giải phóng lock đúng token và ghi metrics.
+1. One request wins single-flight/lease and queries the origin.
+2. Other requests **wait up to a short cap** (e.g., 50–200 ms per SLO) and re-read Redis.
+3. If still empty, apply a bounded fallback: return `503 Retry-After`, approved fallback content, or quota-limited origin reads. Never wait indefinitely on locks.
+4. On load success, cache with TTL; on failure, release the lock matching your token and record metrics.
 
-Nếu nguồn trả “không tồn tại”, cân nhắc **negative caching** với TTL rất ngắn để giảm hot miss; phân biệt `404` hợp lệ với timeout/`500`. Nếu nguồn lỗi, không cache một lỗi bất kỳ trong thời gian dài như thể đó là dữ liệu hợp lệ.
+If the origin confirms "not found," consider short-TTL **negative caching** to blunt hot misses; distinguish valid `404` from timeouts/`500` errors. Never long-cache transient errors as valid data.
 
-### 5.4. Backoff sau refresh thất bại
+### 5.4. Backoff After Failed Refreshes
 
-Một khóa stale nóng có thể sinh request liên tục. Nếu refresh lỗi nhanh và lock được nhả, request tiếp theo lập tức khởi động refresh mới. Cần cooldown theo key hoặc exponential backoff có jitter, kết hợp circuit breaker khi nguồn đang lỗi. Cooldown khác với việc kéo dài stale TTL: **lịch thử lại có thể lùi**, nhưng hard expiry của dữ liệu cũ vẫn không thay đổi.
+A hot stale key receives continuous traffic. If refresh fails fast and releases the lock immediately, the very next request immediately retries refresh. Apply per-key cooldown or jittered exponential backoff, paired with circuit breakers when the origin is unhealthy. Cooldown differs from extending stale TTL: **retry attempts back off**, while the stale entry's hard expiry stays fixed.
 
-Đặt timeout tổng cho tải nguồn và cập nhật cache; nếu refresh gần hard expiry, nên chuyển request tiếp theo sang miss/hard expiry theo chính sách thay vì tự cho rằng refresh đã thành công.
+Set an overall timeout on origin loading and cache updates; if refresh runs right up against hard expiry, subsequent requests should follow the miss/hard-expiry policy instead of assuming refresh succeeded.
 
-## 6. Race condition giữa refresh, invalidation và write
+## 6. Race Conditions Between Refresh, Invalidation, and Writes
 
-### 6.1. Kịch bản dữ liệu mới bị ghi đè
+### 6.1. Newer Data Overwritten Scenario
 
 ~~~text
-T0  Giá sản phẩm revision=50 có trong cache
-T1  Refresh A đọc nguồn revision=50 nhưng xử lý chậm
-T2  Người quản trị đổi giá; nguồn commit revision=51
-T3  Cập nhật/invalidation B ghi hoặc xóa cache cho revision=51
-T4  Refresh A trả về, SET cache revision=50
-T5  Request sau nhìn thấy giá cũ dù nguồn đã cập nhật
+T0  Product price revision=50 is cached
+T1  Refresh A reads origin revision=50 but stalls
+T2  Admin changes price; origin commits revision=51
+T3  Update/invalidation B writes or deletes cache for revision=51
+T4  Refresh A resumes, SETs cache revision=50
+T5  Subsequent requests see stale price despite origin update
 ~~~
 
-**Xóa cache ngay sau write không đủ** để loại toàn bộ race này: một refresh đã bắt đầu trước khi xóa có thể ghi lại giá trị cũ sau đó. Nếu nội dung quan trọng, cần protocol chống ghi đè:
+**Deleting cache right after write is insufficient** to prevent this race: a refresh started prior to deletion can write stale data afterward. For important data, enforce an overwrite-protection protocol:
 
-- Nguồn trả **revision tăng đơn điệu** (ví dụ version của bản ghi hoặc offset sự kiện) cùng dữ liệu.
-- Writer ghi cache bằng điều kiện: chỉ chấp nhận revision **không thấp hơn** revision đã biết của key; dùng transaction/CAS hoặc Lua atomic trên cùng shard.
-- Khi invalidation xảy ra, lưu **version watermark** hoặc dùng **versioned cache key** để refresh trước cập nhật không thể “hồi sinh” bản cũ vào key đang được đọc. Nếu chỉ `DEL`, revision đã biết cũng biến mất; bước kiểm tra revision đơn thuần trên key trống **không đủ**.
-- Tác vụ refresh phải xác nhận token/fencing generation phù hợp; nếu không có nguồn version thì có thể dùng generation do hệ thống thống nhất, nhưng cần xác định nơi lưu generation bền vững và cách xử lý khi nhiều node cùng cập nhật.
+- Origin returns a **monotonically increasing revision** (row version or event offset) alongside data.
+- Cache writers perform conditional updates: accept only revisions **not lower than** the key's known revision via atomic Lua/CAS on the same shard.
+- On invalidation, store a **version watermark** or use **versioned cache keys** so pre-update refreshes cannot resurrect older data onto the active key. Plain `DEL` erases the known revision, making bare cache-side revision checks on empty keys **insufficient**.
+- Refreshes must validate appropriate fencing tokens/generations; without origin versions, system-managed generations require durable storage and strict multi-node update coordination.
 
-Ví dụ tổ chức khóa theo thế hệ:
+Generation-keyed layout example:
 
 ~~~text
 catalog:product:42:current-version -> 51
-catalog:product:42:v50             -> envelope cho revision 50
-catalog:product:42:v51             -> envelope cho revision 51
+catalog:product:42:v50             -> envelope for revision 50
+catalog:product:42:v51             -> envelope for revision 51
 ~~~
 
-Ứng dụng luôn xác định version hiện hành trước khi đọc cache; refresh bị trễ của v50 chỉ có thể ghi vào key v50, không thay thế v51. Cách này tăng số lần đọc Redis và cần dọn key phiên bản cũ; nếu version hiện hành đến từ chính Redis thì vẫn phải bảo đảm cập nhật version và nguồn dữ liệu có thứ tự đúng. Với Redis Cluster, các khóa cần thao tác nguyên tử phải sử dụng hash tag để nằm cùng slot hoặc thiết kế tránh thao tác chéo slot.
+The app resolves the current version before reading; a delayed v50 refresh can only write to key v50, leaving v51 untouched. This adds a Redis lookup and requires letting TTL clean old keys; if `current-version` lives in Redis, updates to it and the origin must still stay properly ordered. In Redis Cluster, keys involved in atomic operations need shared hash tags or non-cross-slot designs.
 
-**Độ nhất quán cần theo nghiệp vụ:** bảng thông tin sản phẩm dùng để hiển thị có thể chỉ cần SWR + invalidation tốt; giá checkout và thanh toán phải xác nhận lại với nguồn authoritative, không thể lấy revision của cache làm căn cứ cuối cùng.
+**Match consistency to business needs:** display product sheets may only need SWR + solid invalidation; checkout and payment totals must re-verify against the authoritative source rather than trusting cached revisions alone.
 
-### 6.2. Cache key phải chứa đầy đủ ngữ cảnh
+### 6.2. Cache Keys Must Carry Full Context
 
-Một key như `product:42` chỉ an toàn khi nội dung giống nhau với mọi người đọc. Nếu dữ liệu phụ thuộc tenant, locale, currency, quyền truy cập hay phiên bản API, đưa các chiều đó vào key:
+A key like `product:42` is safe only when content is identical for every reader. If output varies by tenant, locale, currency, permissions, or API version, include all those dimensions:
 
 ~~~text
 cache:product:v3:{tenantA}:en-US:USD:42
 cache:product:v3:{tenantB}:vi-VN:VND:42
 ~~~
 
-`{tenantA}` trong ví dụ được dùng làm Redis Cluster hash tag: các key cùng thẻ có thể vào cùng hash slot. Không tự động sử dụng một hash tag quá chung cho mọi dữ liệu tenant lớn nếu gây phân bố tải lệch; chỉ cần hash tag khi giao dịch/Lua nhiều key thực sự đòi hỏi cùng slot. Nếu dữ liệu mang tính phân quyền hoặc cá nhân hóa, nên đánh giá việc **không cache shared**, hoặc dùng key có scope thật sự tách biệt, mã hóa dữ liệu và chính sách invalidation thích hợp.
+`{tenantA}` serves as a Redis Cluster hash tag so keys sharing the tag land in one hash slot. Avoid slapping a broad hash tag onto every key of a huge tenant if it creates shard hot spots; use hash tags only when multi-key Lua/transactions genuinely require co-location. For personalized or permission-gated data, evaluate **not sharing cache**, or enforce isolated scoped keys, payload encryption, and strict invalidation.
 
-## 7. Hiện thực hóa trong ứng dụng Java dùng Redis
+## 7. Implementation in a Java Application Using Redis
 
-### 7.1. Mô hình dữ liệu và luồng chính
+### 7.1. Data Model and Main Flow
 
-Một ứng dụng Java/Spring dùng `StringRedisTemplate` hoặc Lettuce có thể lưu envelope JSON. Phần dưới là **mã giả theo cú pháp Java**, làm rõ nơi đặt chính sách; các helper `cache.read`, `refreshCoordinator`, `loadWithSingleFlight` và `cache.writeIfVersionValid` phải được hiện thực và kiểm thử theo Redis client/topology thực tế.
+A Java/Spring service using `StringRedisTemplate` or Lettuce can store JSON envelopes. Below is **Java-syntax pseudocode** highlighting policy placement; implement and test `cache.read`, `refreshCoordinator`, `loadWithSingleFlight`, and `cache.writeIfVersionValid` against your real Redis client and topology.
 
 ~~~java
 record CacheEntry<T>(
@@ -305,38 +305,38 @@ Product getProduct(String tenant, String productId) {
         metrics.increment("cache_hit_stale");
         metrics.observe("cache_stale_age_ms", now - entry.fetchedAtEpochMs());
 
-        // Tối đa một job đang chờ/chạy trên cùng JVM; queue có giới hạn.
+        // At most one queued/running job per JVM; bounded queue.
         refreshCoordinator.trySubmitUnique(
             key,
             () -> refreshWithRedisLease(key, tenant, productId)
         );
 
-        // Response hiện tại không đợi database.
+        // Current response does not wait on database.
         return entry.value();
     }
 
     metrics.increment("cache_hard_miss");
-    // Chặn stampede, chờ hữu hạn, áp dụng timeout và fallback đã định nghĩa.
+    // Prevent stampede, bound waiting, enforce timeout and defined fallback.
     return loadWithSingleFlight(key, tenant, productId);
 }
 ~~~
 
-Trong `refreshWithRedisLease` cần thực hiện tuần tự:
+Inside `refreshWithRedisLease`, execute sequentially:
 
-1. `SET refreshLockKey randomToken NX PX leaseMs`; nếu không chiếm được lock thì thoát.
-2. Gọi nguồn authoritative với timeout, deadline và retry có giới hạn; nhận cả `sourceRevision` nếu có.
-3. Xác nhận revision/generation và ghi envelope mới **nguyên tử theo quy tắc version**, đồng thời đặt Redis TTL vật lý đến hard expiry tương ứng.
-4. Ghi duration, success/failure, version và lý do lỗi; hoàn tất bằng nhả lock theo token trong `finally`.
-5. Nếu executor từ chối job hoặc nguồn trả lỗi, giữ nguyên bản stale cho tới hard expiry; không cập nhật `freshUntil` và không gia hạn hard TTL.
+1. `SET refreshLockKey randomToken NX PX leaseMs`; exit if lock not acquired.
+2. Query authoritative origin with timeout, deadline, and bounded retry; collect `sourceRevision` if available.
+3. Verify revision/generation and write the new envelope **atomically per version rules**, setting physical Redis TTL to the matching hard expiry.
+4. Record duration, success/failure, version, and failure reason; release the token-verified lock in `finally`.
+5. If the executor rejects the task or the origin fails, leave the existing stale copy intact until hard expiry without extending `freshUntil` or hard TTL.
 
-Không nên tạo `CompletableFuture.runAsync(...)` với executor mặc định/unbounded cho mỗi stale request. Khi key nóng và nguồn chậm, số job xếp hàng có thể tăng mất kiểm soát trước cả khi chúng cố tranh Redis lock.
+Never spawn `CompletableFuture.runAsync(...)` on an unbounded default executor for every stale request. On hot keys with a slow origin, queued tasks can explode before even attempting to acquire the Redis lock.
 
-### 7.2. Ghi envelope với hard TTL
+### 7.2. Writing the Envelope with Hard TTL
 
-Ví dụ Java với Spring Data Redis thể hiện thao tác ghi cơ bản; `sourceRevision` và kiểm tra version cần bổ sung theo chính sách mục 6:
+Java example with Spring Data Redis showing the basic write; add `sourceRevision` and version checks per Section 6:
 
 ~~~java
-// Minh họa trong một lớp đã được inject StringRedisTemplate, ObjectMapper, Clock.
+// Illustrative method inside a class injected with StringRedisTemplate, ObjectMapper, Clock.
 void storeEnvelope(
     String key,
     Product value,
@@ -352,7 +352,7 @@ void storeEnvelope(
         value, now, freshUntilMs, staleUntilMs, sourceRevision
     );
 
-    // Giá trị và TTL đặt trong cùng lệnh SET của Redis.
+    // Value and TTL set atomically in one Redis SET command.
     redis.opsForValue().set(
         key,
         objectMapper.writeValueAsString(entry),
@@ -361,188 +361,188 @@ void storeEnvelope(
 }
 ~~~
 
-Phương thức này dùng để minh họa **cách lưu value + TTL** và không có chống ghi đè revision. Trong hệ thống có invalidation và refresh đồng thời, writer production cần CAS/Lua hoặc key thế hệ để bảo đảm tính đúng đắn. `Duration` phải dương, có giới hạn; nếu source fetch quá chậm, tính mốc theo thời gian nào cần tuân thủ cam kết tuổi dữ liệu thực của nghiệp vụ.
+This method demonstrates **writing value + TTL**, without overwrite protection for concurrent revisions. In systems with concurrent invalidations and refreshes, production writers require CAS/Lua or generation keys for correctness. `Duration` values must be positive and bounded; if origin fetches are slow, base age timestamps on what honors your real business freshness SLA.
 
-Với TTL:
+Inspecting TTLs:
 
 ~~~bash
-# Quan sát thời gian tồn tại vật lý của một key.
+# Check physical remaining lifetime of a key.
 redis-cli -h redis.internal -p 6379 PTTL cache:product:v3:tenantA:42
 
-# Kiểm tra trạng thái tồn tại và nội dung ở môi trường thử nghiệm.
+# Inspect existence and payload in a test environment.
 redis-cli -h redis.internal -p 6379 GET cache:product:v3:tenantA:42
 
-# Kiểm tra giới hạn memory/eviction trong Redis.
+# Check Redis memory limits and eviction stats.
 redis-cli -h redis.internal -p 6379 INFO memory
 redis-cli -h redis.internal -p 6379 INFO stats
 ~~~
 
-`PTTL` trả về mili giây còn lại; `-2` nghĩa key không tồn tại, `-1` nghĩa key tồn tại mà không có thời hạn. Nếu một key SWR dự kiến có hard TTL nhưng trả `-1`, đó là dấu hiệu thiết kế/ghi cache cần sửa. Lưu ý nếu cache key dùng Redis Cluster, lệnh đọc phải gửi đến đúng slot hoặc client có hỗ trợ chuyển hướng.
+`PTTL` returns remaining milliseconds; `-2` means key absent, `-1` means key exists with no expiry. An SWR key returning `-1` indicates a cache-write bug to fix. Note that under Redis Cluster, reads must target the key's slot or use a cluster-aware client.
 
-### 7.3. Ví dụ tích hợp luồng HTTP
+### 7.3. HTTP Integration Example
 
-Giả sử Spring controller phục vụ `GET /api/products/{id}`. Ứng dụng có thể công bố độ tuổi dữ liệu theo chính sách, ví dụ metadata nội bộ:
+Suppose a Spring controller serves `GET /api/products/{id}`. It can expose data age per API policy, such as internal metadata:
 
 ~~~json
 {
   "productId": "42",
-  "name": "Đèn bàn",
+  "name": "Desk Lamp",
   "dataUpdatedAt": "2026-11-29T02:00:00Z",
   "cacheState": "STALE",
   "stalenessSeconds": 74
 }
 ~~~
 
-Chỉ xuất `cacheState`/`stalenessSeconds` nếu API contract cần và thông tin đó không làm lộ chi tiết hạ tầng không mong muốn. UI có thể hiển thị “Cập nhật cách đây 74 giây” với dữ liệu báo cáo, nhưng không nên làm người dùng hiểu đây là kết quả xác nhận thời gian thực nếu giao dịch thực sự yêu cầu dữ liệu mới nhất.
+Expose `cacheState`/`stalenessSeconds` only if required by the API contract and safe against leaking internal infrastructure details. UIs might display "Updated 74s ago" on dashboards, but should never mislead users into thinking stale previews are real-time transaction confirmations.
 
-**SWR tại Redis và SWR trong HTTP là hai lớp khác nhau.** Chỉ thị HTTP:
+**Redis SWR and HTTP SWR are two separate layers.** The HTTP header:
 
 ~~~http
 Cache-Control: public, max-age=60, stale-while-revalidate=300
 ~~~
 
-điều khiển hành vi của cache HTTP (trình duyệt/CDN/proxy hỗ trợ chỉ thị đó) chứ **không tự triển khai** refresh nền trong Redis. Nếu API cá nhân hóa hoặc cần phân quyền, `public` có thể hoàn toàn sai; phải dùng chính sách `private`/`no-store` hoặc cấu hình phù hợp. Khi vừa có CDN vừa có Redis, phải tính ngân sách độ cũ **qua cả hai lớp**; không được lặng lẽ cộng hai khoảng stale vượt SLA nghiệp vụ.
+governs HTTP caches (browsers/CDNs/proxies supporting it) and **does not trigger** background refreshes inside Redis. For personalized or permissioned APIs, `public` is dangerously wrong; use `private`/`no-store` or appropriate directives. When stacking CDN and Redis caches, budget total staleness **across both layers**; never blindly add two stale windows past your business SLA.
 
-## 8. Xử lý lỗi: khi nào được tiếp tục phục vụ stale?
+## 8. Error Handling: When Can You Keep Serving Stale Data?
 
-Quy định rõ cách ứng dụng ứng xử khi refresh gặp từng loại lỗi:
+Define exact behavior for each refresh failure mode:
 
-| Tình huống | Khi vẫn trong stale window | Khi hard expired |
+| Scenario | Within Stale Window | Past Hard Expiry |
 |---|---|---|
-| Nguồn timeout hoặc `5xx` | Có thể trả stale ngay, refresh lại có backoff | Chờ nguồn có timeout; nếu lỗi thì fallback/`503` theo policy |
-| Redis tạm mất kết nối | Không thể lấy stale từ Redis lúc đó; fallback theo thiết kế | Fallback hoặc tải nguồn có giới hạn; tránh tăng tải bất thường |
-| Nguồn trả `404` hợp lệ vì đối tượng bị xóa | Xác minh tính đúng đắn rồi **vô hiệu hóa bản cũ** theo yêu cầu nghiệp vụ | Không phục vụ bản cũ; cân nhắc negative cache ngắn |
-| Nguồn trả revision thấp hơn bản đang có | Bỏ kết quả refresh; ghi metrics về lag/đọc replica trễ | Tải lại từ nguồn đáng tin cậy hoặc báo lỗi dữ liệu |
-| Thay đổi quyền truy cập, thu hồi token, xóa dữ liệu nhạy cảm | Ưu tiên thu hồi/invalidation ngay, không giữ stale nếu gây lộ thông tin | Từ chối theo chính sách quyền |
-| Redis eviction xóa key trước hard TTL | Xem như miss; SWR không có bản cũ để trả | Load có giới hạn và fallback |
-| Refresh quá thời hạn lease | Không cho worker cũ xóa lock của worker mới; kiểm tra version trước ghi | Không giả định refresh cũ còn sở hữu quyền ghi |
+| Origin timeout or `5xx` | Return stale immediately; retry refresh with backoff | Wait on origin with timeout; fall back / `503` per policy |
+| Redis temporarily disconnected | Cannot fetch stale from Redis then; run fallback design | Fallback or rate-limited origin load; prevent load spikes |
+| Origin returns valid `404` (deleted object) | Verify correctness and **invalidate stale entry** per business needs | Stop serving stale; consider short negative cache |
+| Origin returns older revision than cached | Discard refresh result; log replica-lag metrics | Reload from authoritative source or raise data error |
+| Access change, token revocation, sensitive deletion | Prioritize immediate revocation/invalidation; never serve stale if it leaks | Deny per authorization policy |
+| Redis evicts key before hard TTL | Treated as miss; SWR has no stale entry left | Bounded origin load and fallback |
+| Refresh outlasts lock lease | Old worker must not delete new worker's lock; check version pre-write | Never assume expired refresh still owns write permission |
 
-SWR không thay thế **circuit breaker**, **bulkhead**, retry có giới hạn, timeout và rate limit đến nguồn gốc. Nó chỉ cho phép làm chậm thời điểm phải đợi nguồn trong phạm vi tuổi dữ liệu mà nghiệp vụ đồng ý. Khi hard expiry và nguồn thật sự không hoạt động, chọn giữa trả lỗi hoặc một chính sách stale-if-error mở rộng **được phê duyệt rõ**, có giới hạn thời gian và không áp dụng cho dữ liệu nhạy cảm.
+SWR does not replace **circuit breakers**, **bulkheads**, bounded retries, timeouts, and origin rate limits. It merely defers waiting on the origin within business-approved staleness bounds. Past hard expiry during real origin outages, choose explicitly between returning errors or an **approved, time-bounded** `stale-if-error` policy—never for sensitive data.
 
-## 9. Thiết kế metrics và cảnh báo
+## 9. Designing Metrics and Alerts
 
-Một hệ thống SWR tốt cần thấy rõ **tốc độ**, **độ cũ** và **sức khỏe refresh**. Tách metrics theo nhóm dữ liệu/namespace, tránh label bằng product ID, session ID hoặc tenant ID có cardinality rất cao.
+A healthy SWR setup tracks **speed**, **staleness**, and **refresh health**. Tag metrics by key family/namespace, avoiding high-cardinality labels like product ID, session ID, or tenant ID.
 
-| Metric | Ý nghĩa | Khi nào cần chú ý |
+| Metric | Meaning | When to Investigate |
 |---|---|---|
-| `cache_hit_fresh_total`, `cache_hit_stale_total` | Tỷ lệ fresh/stale trên tổng yêu cầu | Stale tăng liên tục cho thấy refresh hoặc nguồn đang chậm |
-| `cache_hard_miss_total` | Yêu cầu phải chờ tải nguồn | Tăng đột biến có nguy cơ stampede |
-| `cache_refresh_started_total`, `cache_refresh_success_total`, `cache_refresh_failed_total` | Khả năng cập nhật dữ liệu | Success thấp hoặc failure tăng |
-| `cache_refresh_duration_seconds` | Độ trễ gọi nguồn và ghi cache | p95/p99 tiến gần hoặc vượt lease/timeout |
-| `cache_stale_age_seconds` | Tuổi của bản được trả khi stale | Vượt ngân sách đã cam kết; cần so với `sourceUpdatedAt` nếu có |
-| `cache_refresh_lock_contended_total` | Nhiều instance cùng định refresh key | Có thể bình thường với hot key nhưng cần theo dõi |
-| `cache_refresh_queue_depth`, `refresh_jobs_rejected_total` | Khả năng thực thi refresh nền | Hàng đợi đầy khiến bản stale kéo dài tới hard expiry |
-| `cache_origin_requests_total`, `origin_error_rate` | Tải lên database/API gốc | Cache stampede, quá tải, thắt nút cổ chai |
-| `cache_rejected_old_revision_total` | Kết quả refresh bị loại do thấp version | Race/invalidation hoặc replica nguồn trễ |
-| `redis_evicted_keys`, `used_memory` | Redis có đủ bộ nhớ giữ các giá trị stale? | Eviction sớm khiến hard miss tăng |
+| `cache_hit_fresh_total`, `cache_hit_stale_total` | Fresh vs. stale share of total requests | Rising stale share points to slow refreshes or origin lag |
+| `cache_hard_miss_total` | Requests forced to wait on origin | Sudden spikes indicate stampede risk |
+| `cache_refresh_started_total`, `cache_refresh_success_total`, `cache_refresh_failed_total` | Refresh pipeline reliability | Low success rate or climbing failures |
+| `cache_refresh_duration_seconds` | Latency of origin call + cache write | p95/p99 nearing or exceeding lease/timeout |
+| `cache_stale_age_seconds` | Age of returned stale values | Exceeding budget; compare against `sourceUpdatedAt` if available |
+| `cache_refresh_lock_contended_total` | Instances competing to refresh a key | Normal on hot keys, still worth monitoring |
+| `cache_refresh_queue_depth`, `refresh_jobs_rejected_total` | Background refresh execution headroom | Full queues push stale keys past hard expiry |
+| `cache_origin_requests_total`, `origin_error_rate` | Load on origin DB/API | Stampedes, saturation, bottlenecks |
+| `cache_rejected_old_revision_total` | Refreshes dropped due to older version | Invalidation races or origin replica lag |
+| `redis_evicted_keys`, `used_memory` | Whether Redis has RAM to keep stale copies | Early evictions drive up hard misses |
 
-Ví dụ mục tiêu đo lường **được định nghĩa theo từng workload**, không mặc định chung cho Redis:
+Example **workload-specific** SLO targets (not generic Redis defaults):
 
-- 99% request tra cứu mô tả sản phẩm trả phản hồi trong 100 ms khi Redis sẵn sàng.
-- Không có phản hồi mô tả sản phẩm lấy từ cache cũ hơn 360 giây nếu nguồn trả dữ liệu tức thời, hoặc một ngưỡng nhỏ hơn theo `sourceUpdatedAt`.
-- 99% refresh nền thành công trong 2 giây khi nguồn khỏe; lỗi retry được giới hạn theo key.
-- Không quá 1 refresh đồng thời cho một cache key theo cơ chế đã định trong các instance phối hợp; trường hợp lease hết hạn được ghi nhận và không cho ghi đè version mới.
+- 99% of product description lookups respond within 100 ms when Redis is healthy.
+- No product description response comes from cache older than 360 seconds assuming timely origin responses, or tighter bounds via `sourceUpdatedAt`.
+- 99% of background refreshes finish within 2 seconds when the origin is healthy; error retries are capped per key.
+- At most 1 concurrent refresh per cache key across coordinated instances; expired leases are logged and blocked from overwriting newer versions.
 
-Để đo độ cũ, cần đồng hồ có sai lệch được kiểm soát. Không dùng `TTL` Redis thay cho `fetchedAt` hoặc `sourceUpdatedAt`; TTL chỉ đo khoảng thời gian key còn tồn tại.
+Measuring staleness accurately requires bounded clock skew. Never use Redis `TTL` as a proxy for `fetchedAt` or `sourceUpdatedAt`; TTL measures only remaining key lifetime.
 
-## 10. Kịch bản thiết kế đầy đủ: API danh mục sản phẩm
+## 10. Full Design Case Study: Product Catalog API
 
-### 10.1. Yêu cầu
+### 10.1. Requirements
 
-Hệ thống Java/Spring truy vấn PostgreSQL qua một repository để dựng chi tiết sản phẩm. Có 200 request/giây trung bình và đỉnh 1.000 request/giây, tập trung vào một số mã sản phẩm. Màn hình danh mục cho phép **hiển thị thông tin cũ tối đa 6 phút tính từ lúc nguồn trả dữ liệu hợp lệ**. Giá dùng để thanh toán phải lấy lại từ PostgreSQL hoặc dịch vụ giá tại bước checkout.
+A Java/Spring service queries PostgreSQL through a repository to assemble product details. Traffic averages 200 requests/second with spikes to 1,000 requests/second concentrated on popular SKUs. Catalog views tolerate **stale data up to 6 minutes from the time the origin returned valid data**. Checkout pricing must re-query PostgreSQL or the pricing service at checkout time.
 
-Thiết kế mẫu:
+Sample design:
 
-| Thành phần | Quyết định |
+| Component | Decision |
 |---|---|
-| Redis value | Envelope JSON `String` có `value`, `fetchedAt`, `freshUntil`, `staleUntil`, `sourceRevision` |
-| Cache key | `cache:product:v3:{tenant}:locale:currency:productId` (điều chỉnh hash tag khi cần) |
-| Fresh TTL | 60 giây, có jitter 10% |
-| Stale window | 300 giây |
-| Hard TTL Redis | Fresh TTL thực tế + 300 giây |
-| Refresh nền | Executor hữu hạn, in-process single-flight, Redis `SET NX PX` lease |
-| Deadline nguồn | Chọn theo p99 của repository và SLO; nhỏ hơn lease với biên dự phòng |
-| Lỗi refresh | Giữ nguyên bản stale đến hard expiry, cooldown/backoff theo key |
-| Hard miss | Single-flight, bounded waiting; fallback/`503` nếu không thể lấy nguồn |
-| Cập nhật sản phẩm | Invalidation/version có thứ tự; checkout xác nhận giá với nguồn |
-| Quan sát | Fresh/stale/miss ratio, source QPS, refresh p95/p99, stale age, lock contention, Redis eviction |
+| Redis value | JSON `String` envelope with `value`, `fetchedAt`, `freshUntil`, `staleUntil`, `sourceRevision` |
+| Cache key | `cache:product:v3:{tenant}:locale:currency:productId` (adjust hash tags as needed) |
+| Fresh TTL | 60 seconds with 10% jitter |
+| Stale window | 300 seconds |
+| Redis hard TTL | Actual fresh TTL + 300 seconds |
+| Background refresh | Bounded executor, in-process single-flight, Redis `SET NX PX` lease |
+| Origin deadline | Sized from repository p99 and SLO; shorter than lease with safety margin |
+| Refresh errors | Keep stale copy until hard expiry, per-key cooldown/backoff |
+| Hard misses | Single-flight, bounded wait; fallback/`503` if origin unavailable |
+| Product updates | Ordered invalidation/versioning; checkout verifies price with origin |
+| Observability | Fresh/stale/miss ratios, origin QPS, refresh p95/p99, stale age, lock contention, Redis eviction |
 
-### 10.2. Diễn tiến
+### 10.2. Timeline Walkthrough
 
-Tại 10:00:00, ứng dụng tải sản phẩm revision 812 và lưu envelope. Từ 10:00 đến trước 10:01:00 các request trả fresh. Lúc 10:01:20 có 300 request đến gần nhau, bản cũ còn trong stale window:
+At 10:00:00, the app loads product revision 812 and writes the envelope. From 10:00 until before 10:01:00, reads return fresh. At 10:01:20, 300 requests arrive together inside the stale window:
 
-1. Tất cả request có thể nhận bản revision 812 ngay, với độ trễ chủ yếu là đọc Redis.
-2. Instance Java A được phép tạo một refresh job; lock Redis ngăn các instance B/C cùng refresh.
-3. Repository trả revision 813 sau 600 ms; A ghi envelope mới khi version hợp lệ. Những request sau đó nhận revision 813 fresh.
-4. Nếu repository lỗi, không thay đổi mốc 10:06:00 của bản cũ. Refresh sau có thể chạy lại theo cooldown; khi hết hard TTL, request chuyển sang hard miss.
+1. All requests immediately get revision 812 at Redis-read latency.
+2. Java instance A starts one refresh job; Redis lock blocks instances B/C from duplicating it.
+3. The repository returns revision 813 after 600 ms; A writes the new envelope after validating the version. Subsequent reads receive fresh revision 813.
+4. If the repository fails, the 10:06:00 hard cutoff on the old copy stays unchanged. Retries wait out cooldown; past hard TTL, requests switch to the hard-miss flow.
 
-Nếu cập nhật quyền, sản phẩm bị gỡ vì vi phạm hoặc có sự kiện cần thu hồi ngay, quy trình invalidation phải có ưu tiên cao hơn SWR. Bất biến an toàn cần được ghi thành quy tắc nghiệp vụ: “Không tiếp tục xuất bản sản phẩm đã bị cấm”, bất kể TTL còn bao nhiêu.
+For permission updates, policy takedowns, or urgent revocations, invalidation must take precedence over SWR. Document safety invariants as business rules: "Never serve a banned product," regardless of remaining TTL.
 
-### 10.3. Đo hiệu quả sau triển khai
+### 10.3. Post-Rollout Evaluation
 
-Chạy thử với cùng một bộ dữ liệu và lưu lượng có đỉnh:
+Compare under identical datasets and spiky traffic:
 
-| Chỉ số | Cache-aside TTL 60s | SWR 60s + 300s | Cách đánh giá |
+| Metric | Cache-Aside 60s TTL | SWR 60s + 300s | How to Evaluate |
 |---|---|---|---|
-| p95/p99 latency tại thời điểm hết hạn | Dễ tăng khi nhiều request cùng miss | Có thể giữ thấp cho request đang trong stale window | Đo thực tế từ k6/JMeter hoặc công cụ tải tương đương |
-| QPS đến PostgreSQL khi key nóng hết hạn | Có nguy cơ bùng nổ | Giới hạn nếu single-flight/lease hoạt động | Theo dõi query count tại nguồn |
-| Tỷ lệ dữ liệu cũ | Thấp hơn khi chỉ trả fresh | Có chủ đích khác 0 | Phải nằm trong ngưỡng freshness và hiển thị phù hợp |
-| Số refresh nền đồng thời | Không có luồng refresh riêng | Bị giới hạn theo key và hệ thống | Quan sát lock contention, executor depth |
-| Chi phí RAM Redis | Ít thời gian giữ key hơn | Cao hơn vì giữ key đến hard TTL | Kiểm tra memory/eviction và chiến lược eviction |
+| p95/p99 latency at expiry | Spikes when requests miss together | Remains low inside stale window | Measure directly with k6/JMeter or similar load tool |
+| PostgreSQL QPS when hot keys expire | Risk of sharp bursts | Bounded if single-flight/leases work | Track origin query counts |
+| Stale response ratio | Lower when only fresh data served | Intentionally non-zero | Must stay inside freshness SLA and UI rules |
+| Concurrent background refreshes | No dedicated refresh path | Capped per key and globally | Track lock contention, executor depth |
+| Redis RAM cost | Keys live shorter | Higher because keys live to hard TTL | Check memory, evictions, and eviction policy |
 
-Đây là kỳ vọng kiến trúc, **không phải số đo thực nghiệm**. SWR không luôn giảm QPS nguồn nếu tự kích hoạt refresh cho mọi lượt stale, thiếu dedupe hoặc refresh nhiều khóa ít truy cập. Thực nghiệm phải kiểm tra cả hiệu năng lẫn **tính đúng đắn của dữ liệu**.
+These are architectural expectations, **not benchmark numbers**. SWR does not automatically lower origin QPS if every stale read spawns a refresh, dedupe breaks, or cold keys get refreshed needlessly. Always validate both performance and **data correctness** empirically.
 
-## 11. Kiểm thử bắt buộc trước khi dùng production
+## 11. Mandatory Tests Before Production Rollout
 
-| Ca kiểm thử | Dữ kiện đầu vào | Kết quả cần đạt |
+| Test Case | Input Conditions | Expected Result |
 |---|---|---|
-| Fresh hit | `now` trước `freshUntil` | Trả cache, không tạo refresh |
-| Stale hit | `now` sau soft expiry nhưng trước hard expiry | Trả cache ngay, lên lịch tối đa một refresh hợp lệ |
-| Hard expired | `now ≥ staleUntil` hoặc Redis key mất | Không trả bản stale; kích hoạt load/fallback |
-| 1.000 request cùng stale một khóa | Nhiều JVM cùng đọc | Refresh không nhân lên tương ứng với số request; nguồn không bị đánh quá tải |
-| 1.000 request cùng hard miss | Lock holder chưa tải xong | Bounded waiting, không chờ vô hạn, có fallback/timeout |
-| Refresh trả `500` | Bản stale còn hợp lệ | Trả stale đến hard expiry, ghi lỗi và backoff; không gia hạn TTL |
-| Refresh mất lease trước khi hoàn tất | Worker A chậm, B đã nhận lease | A không xóa lock B, và version cũ không ghi đè mới |
-| Update nguồn + invalidation trong lúc refresh | Revision 813 đến sau 812 | Không hồi sinh revision 812 ở key đang phục vụ |
-| Redis eviction sớm | Key biến mất trước hard TTL | Ứng dụng xử lý miss; không giả định stale còn tồn tại |
-| Xóa sản phẩm / thu hồi quyền | Nguồn commit trạng thái cấm | Không dùng stale làm lộ hoặc xuất bản dữ liệu đã bị thu hồi |
-| Clock skew | Hai JVM lệch đồng hồ | Kiểm tra policy dùng timestamp/version đáng tin cậy, tránh vượt tuổi dữ liệu |
-| Hai tầng CDN và Redis | CDN có `stale-while-revalidate` riêng | Tổng độ cũ thực tế không vượt SLA |
+| Fresh hit | `now` before `freshUntil` | Returns cache, spawns zero refreshes |
+| Stale hit | `now` past soft expiry, before hard expiry | Returns cache immediately, schedules at most one valid refresh |
+| Hard expired | `now ≥ staleUntil` or Redis key gone | Does not return stale; triggers load/fallback |
+| 1,000 concurrent stale reads on 1 key | Multiple JVMs reading together | Refreshes do not scale with request count; origin stays protected |
+| 1,000 concurrent hard misses | Lock holder still loading | Bounded waiting, no infinite blocking, fallback/timeout works |
+| Refresh returns `500` | Stale copy still valid | Serves stale until hard expiry, logs error and backs off; never extends TTL |
+| Refresh loses lease mid-flight | Worker A stalls, B takes lease | A neither deletes B's lock nor overwrites newer version |
+| Origin update + invalidation mid-refresh | Revision 813 arrives after 812 | Revision 812 never resurrects on the active key |
+| Early Redis eviction | Key evicted before hard TTL | App handles miss cleanly; never assumes stale copy persists |
+| Product deletion / permission revocation | Origin commits banned state | Stale cache never exposes or publishes revoked data |
+| Clock skew | Two JVMs with skewed clocks | Verify policies use reliable timestamps/versions without breaching age cap |
+| Two layers: CDN + Redis | CDN has own `stale-while-revalidate` | Combined end-to-end staleness stays within SLA |
 
-Đối với kiểm thử thời gian, dùng đồng hồ giả lập trong unit test và kiểm thử Redis thật ở integration test. Cần bao gồm tình huống replica Redis, Redis Cluster và mất kết nối nguồn nếu hệ thống triển khai các chế độ này; cách phân bố key/slot, read replica lag và kết nối Java client ảnh hưởng khả năng nhận bản mới sau refresh.
+For time-dependent tests, inject fake clocks in unit tests and test against real Redis in integration suites. Cover Redis replicas, Redis Cluster, and origin disconnects if deployed; slot distribution, replica lag, and client connections all impact refresh visibility.
 
-### 11.1. Những lỗi triển khai hay gặp
+### 11.1. Frequent Implementation Bugs
 
-- **Dùng TTL Redis đúng bằng fresh TTL:** khi stale window bắt đầu, value đã không còn trong Redis.
-- **Reset TTL mỗi lần trả stale hoặc refresh lỗi:** biến giới hạn cũ thành vô hạn.
-- **Không có single-flight/lease:** tất cả request stale cùng gọi nguồn, SWR mất tác dụng bảo vệ database.
-- **Chỉ dùng lock mà không có version control:** refresh chậm có thể ghi đè dữ liệu vừa được invalidated/cập nhật.
-- **Bỏ qua stale age của nguồn:** một kết quả mới fetch từ nguồn đã lag vẫn là dữ liệu cũ.
-- **Đưa dữ liệu nhạy cảm vào shared cache:** key thiếu tenant/user/permission scope có thể gây rò rỉ giữa người dùng.
-- **Refresh với hàng đợi không giới hạn:** tăng RAM, quá tải thread pool và delay tới lúc key đã hard expired.
-- **Tin rằng AOF/RDB/replication đảm bảo freshness:** persistence phục vụ khôi phục Redis, không xác nhận một sản phẩm trong nguồn đã được refresh.
-- **Cho thanh toán dựa vào giá, tồn kho stale:** quyết định giao dịch phải có bước xác nhận tại nguồn dữ liệu authoritative.
+- **Setting Redis TTL equal to fresh TTL:** by the time the stale window begins, Redis has already deleted the value.
+- **Resetting TTL on stale hits or failed refreshes:** turns a bounded stale window into infinite staleness.
+- **Omitting single-flight/leases:** every stale request hits the origin, defeating SWR's database protection.
+- **Locking without version checks:** slow refreshes overwrite recently invalidated or updated data.
+- **Ignoring origin lag:** a freshly fetched response from a lagging replica is already stale.
+- **Putting sensitive data in shared cache:** missing tenant/user/permission scope leaks data across users.
+- **Unbounded refresh queues:** balloons memory, starves thread pools, and delays updates past hard expiry.
+- **Assuming AOF/RDB/replication guarantees freshness:** persistence aids Redis recovery, not origin freshness.
+- **Using stale prices or stock for checkout:** transactional steps must re-verify against the authoritative origin.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercise
 
-Hệ thống đặt hàng dùng Java, PostgreSQL và Redis. API hiển thị sản phẩm đang đặt fresh TTL = 90 giây, stale window = 4 phút. Lần cập nhật cache thành công lúc **14:00:00**. Tại **14:02:15**, 200 request đồng thời truy cập cùng một key; nguồn chậm 2 giây. Tới **14:05:10**, có một request khác và nguồn vẫn đang lỗi. Đúng **14:05:20**, Redis có eviction khiến key biến mất.
+An ordering system uses Java, PostgreSQL, and Redis. The product display API uses fresh TTL = 90 seconds and stale window = 4 minutes. A cache update succeeds at **14:00:00**. At **14:02:15**, 200 concurrent requests hit the same key while the origin lags by 2 seconds. At **14:05:10**, another request arrives while the origin is still failing. At exactly **14:05:20**, Redis evicts the key.
 
-Hãy giải quyết các câu hỏi:
+Answer the following:
 
-1. Bản cache fresh đến mốc nào và **hard expired** lúc nào? Yêu cầu 14:02:15 nên trả dữ liệu nào?
-2. Tại 14:05:10 ứng dụng có được trả bản cache ban đầu không? Nếu refresh vẫn thất bại, hành vi sau hard expiry là gì?
-3. Tại 14:05:20 nếu key đã bị eviction, hệ thống xử lý ra sao dù hard expiry lẽ ra còn ở tương lai?
-4. Dùng `SET NX PX` và executor hữu hạn như thế nào để 200 request không tạo 200 truy vấn PostgreSQL?
-5. Một worker refresh lấy revision 101 trước khi sản phẩm được sửa thành revision 102; worker hoàn thành muộn sau một invalidation. Làm sao bảo đảm revision 101 không ghi đè phiên bản 102?
-6. Có nên dùng bản giá stale này để trừ tiền và chốt đơn không? Vì sao?
+1. Until when is the entry fresh, and when does it **hard expire**? What should the 14:02:15 requests return?
+2. At 14:05:10, may the app return the original cached value? If refreshes keep failing, what happens after hard expiry?
+3. At 14:05:20, once evicted, how must the system respond even though logical hard expiry lies in the future?
+4. How do `SET NX PX` and a bounded executor keep 200 requests from firing 200 PostgreSQL queries?
+5. A refresh worker fetched revision 101 before the product updated to revision 102 and finishes late after invalidation. How do you stop revision 101 from overwriting revision 102?
+6. Should this stale price be used to charge payment and finalize an order? Why or why not?
 
-**Gợi ý đáp án:** fresh đến 14:01:30; stale được phép từ 14:01:30 đến **trước 14:05:30** (90 giây + 240 giây = 330 giây). Vì thế 14:02:15 và 14:05:10 vẫn trong cửa sổ stale, có thể trả bản cũ và thử refresh theo chính sách. Đến 14:05:20, nếu Redis đã eviction, không còn bản cũ để trả dù thời hạn logic chưa đến; xử lý như hard miss. Sau 14:05:30, không được phục vụ bản 14:00:00 nữa theo SWR đã định. Dùng single-flight cục bộ + lock Redis và giới hạn executor, version watermark/key thế hệ để tránh race. Giá thanh toán phải được xác nhận tại nguồn.
+**Answer hints:** fresh until 14:01:30; stale allowed from 14:01:30 **until before 14:05:30** (90s + 240s = 330s). Hence 14:02:15 and 14:05:10 fall inside the stale window, allowing stale reads and policy-driven refresh attempts. At 14:05:20, eviction leaves no stale value despite future logical expiry; treat as a hard miss. Past 14:05:30, never serve the 14:00:00 copy under the SWR contract. Use local single-flight + Redis lock + bounded executor + version watermark/generation keys to prevent races. Checkout pricing must be verified at the origin.
 
-## 13. Ghi nhớ và áp dụng
+## 13. Key Takeaways and Application
 
-- **SWR = trả stale có giới hạn + refresh nền**. Giới hạn độ cũ là một phần hợp đồng dữ liệu, không phải tác dụng phụ của Redis TTL.
-- Thiết kế **soft expiry** trong metadata và **hard expiry** bằng TTL Redis cùng kiểm tra thời gian ở ứng dụng. `freshTTL + staleWindow` quyết định tuổi tối đa của bản fetch trong mô hình đơn giản.
-- Chống stampede phải xử lý cả stale hit lẫn hard miss, bằng single-flight, Redis lease, bounded waiting, timeout và backoff.
-- Lock chỉ điều phối refresh; **revision/generation và invalidation đúng** bảo vệ khỏi ghi đè bản mới bằng bản cũ.
-- Chọn dữ liệu được phép stale từ tác động nghiệp vụ; không dùng stale để bỏ qua quyền truy cập, thu hồi, idempotency hoặc xác nhận giao dịch.
-- Đánh giá triển khai bằng latency, origin QPS, tỉ lệ fresh/stale/miss, tuổi dữ liệu, lỗi refresh, bộ nhớ Redis và bài kiểm thử race/khôi phục.
+- **SWR = bounded stale serving + background refresh.** The staleness cap is part of the data contract, not an accidental side effect of Redis TTL.
+- Implement **soft expiry** in metadata and **hard expiry** via Redis TTL plus application-side checks. `freshTTL + staleWindow` sets max fetch age in the basic model.
+- Stampede protection must cover both stale hits and hard misses via single-flight, Redis leases, bounded waiting, timeouts, and backoff.
+- Locks coordinate refreshes; **revisions/generations and proper invalidation** protect newer data from stale overwrites.
+- Decide stale eligibility from business impact; never use stale data to bypass authorization, revocations, idempotency, or transaction validation.
+- Validate rollouts with latency, origin QPS, fresh/stale/miss ratios, data age, refresh errors, Redis memory, and race/recovery tests.

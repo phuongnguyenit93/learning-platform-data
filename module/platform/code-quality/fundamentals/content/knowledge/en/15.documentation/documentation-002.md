@@ -1,139 +1,139 @@
-# Giải thích mục tiêu, phạm vi và cách sử dụng
+# Explaining Purpose, Scope, and Usage
 
-> **Chương:** Tài liệu  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — Hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Documentation  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — Understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-Một lớp Java có tên rõ ràng và mã nguồn dễ đọc giúp người khác biết nó **đang làm gì**, nhưng chưa chắc giúp họ biết **vì sao thành phần tồn tại, tình huống nào nên sử dụng và những điều gì nằm ngoài trách nhiệm của nó**. Thiếu các thông tin đó, người dùng có thể gọi đúng phương thức về mặt cú pháp nhưng sai nghiệp vụ: lấy phí giao hàng hiện tại để tính lại hóa đơn cũ, dùng tổng tiền trước giảm giá thay cho sau giảm giá hoặc hiểu một ngoại lệ như kết quả thành công.
+A Java class with a clear name and readable source code tells others **what it is doing**, but does not necessarily tell them **why the component exists, in which situations it should be used, and what lies outside its responsibilities**. Without that information, consumers may call a method syntactically correctly yet semantically wrong: using current shipping fees to recalculate an old invoice, passing pre-discount totals instead of post-discount totals, or treating an exception as a successful outcome.
 
-**Tài liệu kỹ thuật tốt cần giải thích ba điều cốt lõi: mục tiêu (*why*), phạm vi (*what and boundaries*) và cách sử dụng (*how*).** Tài liệu không thay mã nguồn hay kiểm thử; nó bổ sung ngữ cảnh, cam kết và hướng dẫn mà người đọc khó suy ra đầy đủ từ câu lệnh. Khi các thông tin quan trọng được đặt đúng chỗ và được cập nhật cùng phần mềm, mã trở nên **dễ hiểu, đáng tin cậy và dễ thay đổi** hơn.
+**Good technical documentation needs to explain three core things: purpose (*why*), scope (*what and boundaries*), and usage (*how*).** Documentation does not replace source code or tests; it supplies the context, guarantees, and guidance that readers cannot easily deduce completely from statements alone. When key information is placed in the right location and updated alongside the software, code becomes **more understandable, reliable, and easier to change**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết mô tả mục tiêu xuất phát từ một vấn đề và người dùng cụ thể, thay vì chỉ nhắc lại tên lớp.
-- Phân định trách nhiệm, đầu vào, đầu ra, điều kiện áp dụng và **những việc không được hỗ trợ**.
-- Trình bày quy trình sử dụng bằng ví dụ Java có thể đối chiếu, kèm điều kiện lỗi và trường hợp biên.
-- Lựa chọn nơi đặt thông tin: Javadoc, README/hướng dẫn module, tài liệu quyết định kỹ thuật hoặc hướng dẫn vận hành.
-- Đánh giá liệu tài liệu có giúp người mới dùng thành phần **đúng ngay lần đầu** và giúp người bảo trì sửa đổi có căn cứ hay không.
+- Write a purpose description grounded in a specific problem and user group, rather than merely repeating the class name.
+- Define responsibilities, inputs, outputs, applicability conditions, and **what is not supported**.
+- Present usage workflows with verifiable Java examples, accompanied by error conditions and edge cases.
+- Choose where to place information: Javadoc, module README/guides, technical decision records, or operational runbooks.
+- Evaluate whether documentation helps newcomers use a component **correctly the first time** and helps maintainers make changes on a solid basis.
 
-## 1. Ba câu hỏi mà tài liệu cần trả lời
+## 1. Three Questions Documentation Must Answer
 
-Hãy tưởng tượng bạn được giao tích hợp một thư viện tính phí giao hàng vào luồng thanh toán. Bạn tìm được:
+Imagine you are tasked with integrating a shipping fee calculation library into the checkout flow. You find:
 
 ```java
 long calculateFeeVnd(long amountVnd, boolean express);
 ```
 
-Chữ ký này cho thấy kết quả là một số `long`, nhưng chưa trả lời:
+This signature shows the return value is a `long`, but leaves unanswered:
 
-- `amountVnd` là tổng tiền **trước** hay **sau** giảm giá? Có gồm thuế và phí khác không?
-- Thư viện được dùng cho **báo giá mới** hay được phép tính lại đơn đã chốt?
-- Khu vực nào được hỗ trợ? Phí cho giao hàng nhanh được quyết định thế nào?
-- Đầu vào âm, loại giao hàng không biết hoặc tràn số được xử lý ra sao?
-- Hàm chỉ tính toán hay còn ghi dữ liệu, gọi dịch vụ bên ngoài?
+- Is `amountVnd` the subtotal **before** or **after** discounts? Does it include taxes and other fees?
+- Is the library meant for **new quotes** or allowed to recalculate finalized orders?
+- Which regions are supported? How is the express delivery fee determined?
+- How are negative inputs, unknown delivery types, or integer overflows handled?
+- Does the function only compute, or does it also persist data or call external services?
 
-Mô tả mục tiêu, phạm vi và cách sử dụng giúp trả lời ba lớp câu hỏi:
+Describing purpose, scope, and usage answers three layers of questions:
 
-| Lớp thông tin | Câu hỏi người đọc muốn biết | Nội dung nên ghi |
+| Information Layer | Questions Readers Want Answered | What Should Be Documented |
 | --- | --- | --- |
-| **Mục tiêu** | Vì sao thành phần được tạo ra, giải quyết vấn đề cho ai? | Bối cảnh, nhu cầu, kết quả mong muốn, nguyên tắc thiết kế |
-| **Phạm vi** | Thành phần bảo đảm điều gì, không bảo đảm điều gì? | Trách nhiệm, loại dữ liệu, quy tắc, giả định, giới hạn, phụ thuộc |
-| **Cách sử dụng** | Làm sao dùng đúng và nhận biết sai? | Điều kiện tiên quyết, ví dụ gọi, kết quả, lỗi, kiểm thử, lưu ý tích hợp |
+| **Purpose** | Why was the component created, and whose problem does it solve? | Context, need, desired outcome, design principles |
+| **Scope** | What does the component guarantee, and what does it not guarantee? | Responsibilities, data types, rules, assumptions, limits, dependencies |
+| **Usage** | How to use it properly and recognize misuse? | Prerequisites, call examples, results, errors, tests, integration notes |
 
-Một tài liệu chỉ viết “đây là lớp tính phí giao hàng” đã **lặp lại tên lớp**, chưa giải thích mục tiêu. Một tài liệu chỉ có đoạn code mẫu nhưng không nói điều kiện áp dụng có thể tạo ra một ví dụ **đúng với dữ liệu mẫu nhưng sai với dữ liệu thực**.
+Documentation that merely says "this is the shipping fee calculation class" **repeats the class name** without explaining its purpose. Documentation containing only a code snippet without stating applicability conditions can produce an example that is **right for sample data yet wrong for real data**.
 
-> **Nguyên tắc:** Tài liệu chất lượng giúp người đọc đưa ra quyết định chính xác tại ranh giới sử dụng, không chỉ giúp họ tìm được tên phương thức.
+> **Principle:** Quality documentation helps readers make accurate decisions at the usage boundary, not just find method names.
 
-## 2. Viết mục tiêu: giải thích “vì sao”, không chỉ “làm gì”
+## 2. Writing Purpose: Explain "Why", Not Just "What"
 
-### 2.1. Mục tiêu nên gắn với nhu cầu và kết quả
+### 2.1. Purpose Should Connect to a Need and an Outcome
 
-Hai cách mô tả cùng một thành phần:
+Two ways to describe the same component:
 
-**Mô tả chưa hữu ích:**
+**Unhelpful description:**
 
-> `ShippingFeePolicy` có các phương thức tính phí giao hàng.
+> `ShippingFeePolicy` has methods to calculate shipping fees.
 
-**Mô tả rõ mục tiêu hơn:**
+**Clearer purpose description:**
 
-> `ShippingFeePolicy` cung cấp một nơi áp dụng chính sách phí giao hàng cho **báo giá đơn hàng mới**. Checkout và màn hình xem trước dùng cùng cách tính để tránh lệch mức phí. Thành phần chỉ thực hiện phép tính; việc xác nhận và lưu giá trị phí đã chốt thuộc quy trình tạo đơn.
+> `ShippingFeePolicy` provides a single place to apply shipping fee rules for **new order quotes**. Checkout and preview screens use the same calculation to prevent fee discrepancies. The component only performs the calculation; confirming and persisting the finalized fee belongs to the order creation workflow.
 
-Mô tả thứ hai cho thấy **lý do tồn tại** (tránh nhiều bản tính phí lệch nhau), **người sử dụng** (checkout và màn hình xem trước), **giới hạn** (báo giá mới) và **ranh giới trách nhiệm** (không lưu hóa đơn).
+The second description reveals **why it exists** (preventing diverging fee calculations), **who uses it** (checkout and preview screens), **its limit** (new quotes), and **its responsibility boundary** (does not save invoices).
 
-Một mẫu câu ngắn có thể dùng:
+A short sentence template you can use:
 
 ```text
-[Tên thành phần] giúp [nhóm người dùng/thành phần sử dụng]
-thực hiện [mục tiêu] trong [bối cảnh]
-bằng [khả năng chính], nhằm tránh/đạt [hậu quả có ý nghĩa].
+[Component name] helps [target users / consuming components]
+achieve [goal] in [context]
+by providing [core capability], in order to avoid/achieve [meaningful outcome].
 ```
 
-Ví dụ:
+Example:
 
-> `OrderPermissionChecker` cho phép tầng API xác nhận quyền xem đơn hàng trước khi trả dữ liệu, nhằm tránh truy cập đơn không thuộc về người gọi.
+> `OrderPermissionChecker` allows the API layer to verify order read permissions before returning data, preventing unauthorized access to orders not owned by the caller.
 
-Không nên diễn đạt mục tiêu thành lời hứa vượt quá trách nhiệm. Chẳng hạn, một lớp kiểm tra quyền theo danh tính đã xác thực không thể tự bảo đảm **toàn bộ ứng dụng an toàn** nếu các endpoint khác bỏ qua bước kiểm tra.
+Do not phrase purpose as a promise beyond the component's responsibility. For instance, a class checking permissions against an authenticated identity cannot by itself guarantee that **the entire application is secure** if other endpoints bypass the check.
 
-### 2.2. Khi nào cần ghi lý do chọn giải pháp?
+### 2.2. When Should Rationale for a Solution Be Recorded?
 
-Có những quyết định không hiển nhiên trong mã, ví dụ:
+There are decisions not obvious from code, such as:
 
-- Dùng `long` biểu diễn số tiền theo đơn vị VND thay vì `double`.
-- Không tự gọi mạng khi tính phí vì checkout cần đường tính toán nhanh và có thể kiểm thử độc lập.
-- Lưu mức phí đã chốt trong đơn hàng vì chính sách hiện tại có thể thay đổi.
-- Dùng dữ liệu bất biến để các lần tính không bị ảnh hưởng bởi trạng thái toàn cục.
+- Using `long` to represent amounts in VND instead of `double`.
+- Avoiding network calls during fee calculation because checkout needs a fast, independently testable calculation path.
+- Storing the finalized fee on the order because the current policy may change later.
+- Using immutable data so calculations are not affected by global state.
 
-Lý do như vậy nên được ghi ở nơi người bảo trì có thể tìm thấy, nhất là khi người sửa dễ vô tình “đơn giản hóa” và làm mất một bất biến. Tuy nhiên, không cần biến mọi lựa chọn cú pháp bình thường thành một tài liệu quyết định dài.
+Such rationale should be recorded where maintainers can find it, especially when someone making an edit might accidentally "simplify" away an invariant. However, there is no need to turn every ordinary syntax choice into a long decision document.
 
-## 3. Viết phạm vi: nêu cả điều được hỗ trợ và điều không được hỗ trợ
+## 3. Writing Scope: State Both What Is Supported and What Is Not
 
-Một phạm vi rõ ràng nên mô tả **trách nhiệm**, **ranh giới dữ liệu**, **điều kiện áp dụng** và **phụ thuộc**. Đặc biệt, phần **ngoài phạm vi** (*non-goals*) giúp ngăn cách dùng sai dù tên API trông có vẻ phù hợp.
+A clear scope should describe **responsibilities**, **data boundaries**, **applicability conditions**, and **dependencies**. In particular, an **out of scope** (*non-goals*) section prevents misuse even when an API name looks fitting.
 
-Với chính sách phí giao hàng giả định:
+For the hypothetical shipping fee policy:
 
-| Nội dung | Thuộc phạm vi | Ngoài phạm vi |
+| Aspect | In Scope | Out of Scope |
 | --- | --- | --- |
-| **Mục đích sử dụng** | Báo giá phí giao hàng cho đơn mới | Tính lại phí của hóa đơn lịch sử |
-| **Kiểu giao hàng** | `STANDARD` và `EXPRESS` | Các kiểu chưa được định nghĩa như giao hàng quốc tế |
-| **Căn cứ tính phí** | Tổng tiền hàng **sau giảm giá**, đơn vị VND | Tổng tiền trước giảm giá hoặc đã cộng các loại phí khác |
-| **Quy tắc phí** | Tiêu chuẩn 30.000 VND, miễn từ 500.000 VND; nhanh 50.000 VND | Thuế, phí xử lý, bảo hiểm và chiết khấu riêng theo vùng |
-| **Tác dụng phụ** | Không có; chỉ tạo kết quả | Lưu đơn, thu tiền, gửi thông báo |
-| **Đầu vào sai** | Ném ngoại lệ theo hợp đồng | Tự đổi giá trị sai về 0 để tiếp tục |
+| **Intended use** | Shipping fee quotes for new orders | Recalculating fees on historical invoices |
+| **Delivery modes** | `STANDARD` and `EXPRESS` | Undefined modes such as international shipping |
+| **Calculation basis** | Merchandise subtotal **after discount**, in VND | Pre-discount totals or totals already including other fees |
+| **Fee rules** | Standard 30,000 VND, free from 500,000 VND; express 50,000 VND | Taxes, handling fees, insurance, and region-specific discounts |
+| **Side effects** | None; only produces a result | Saving orders, charging payments, sending notifications |
+| **Invalid inputs** | Throws exceptions per contract | Silently coercing bad values to 0 to continue |
 
-Các con số trong bảng **chỉ là chính sách minh họa của bài học**, không phải chính sách thật của một tổ chức.
+The numbers in the table are **illustrative lesson rules only**, not the real policy of any organization.
 
-### 3.1. Phạm vi cũng phải nói rõ dữ liệu và đơn vị
+### 3.1. Scope Must Also Clarify Data and Units
 
-Hai biến cùng kiểu `long` có thể mang ý nghĩa hoàn toàn khác:
+Two variables with the same type `long` can carry completely different meanings:
 
 ```java
 long subtotalVnd;
 long subtotalAfterDiscountVnd;
 ```
 
-Nếu API yêu cầu giá trị thứ hai nhưng bên gọi truyền giá trị thứ nhất, mã vẫn biên dịch. Tài liệu phải nêu **ngữ nghĩa của dữ liệu**. Tên tham số tốt giúp ích, nhưng đôi khi chỉ tài liệu mới có thể giải thích đầy đủ cách tính và thời điểm dữ liệu được xác nhận.
+If the API requires the second value yet the caller passes the first, the code still compiles. Documentation must state **data semantics**. Good parameter names help, but sometimes only documentation can fully explain how a value is computed and when it is finalized.
 
-Tương tự, với ngày giờ cần ghi rõ múi giờ và quy tắc về ngày hiệu lực; với tỷ lệ phần trăm cần phân biệt `0.15` và `15`; với mã định danh cần nói rõ nó thuộc người dùng, đơn hàng hay giao dịch.
+Similarly, for dates/times, specify timezone and effective-date rules; for percentages, distinguish `0.15` from `15`; for identifiers, clarify whether they belong to a user, order, or transaction.
 
-### 3.2. Ranh giới phạm vi giúp tránh phụ thuộc sai
+### 3.2. Scope Boundaries Prevent Wrong Dependencies
 
-Nếu một hàm tính phí được mô tả là **không thay đổi trạng thái**, bên sử dụng có thể gọi lại để xem trước khi chưa tạo đơn. Nếu sau này người phát triển thêm lời gọi `orderRepository.save(...)` trong hàm, đó không còn là thay đổi nội bộ vô hại: hợp đồng tác dụng phụ đã thay đổi.
+If a fee calculation function is documented as **stateless / non-mutating**, consumers may call it repeatedly for previews before creating an order. If a developer later adds `orderRepository.save(...)` inside the function, that is no longer a harmless internal change: the side-effect contract has changed.
 
-Khi viết phạm vi, hãy hỏi: **người gọi được phép giả định điều gì mà không phải mở mã bên trong?** Những giả định có ý nghĩa đó phải được công bố và được kiểm thử phù hợp.
+When writing scope, ask: **what is the caller allowed to assume without opening the internal code?** Those meaningful assumptions must be published and tested accordingly.
 
-## 4. Ví dụ Java xuyên suốt: hợp đồng rõ cho chính sách giao hàng
+## 4. End-to-End Java Example: A Clear Contract for Shipping Policy
 
-Ta sẽ dùng một phiên bản Java tối giản nhưng đủ để minh họa Javadoc, ví dụ sử dụng và giới hạn:
+We will use a minimal Java version that is sufficient to illustrate Javadoc, usage examples, and boundaries:
 
 ```java
 // ShippingFeePolicy.java
 import java.util.Objects;
 
 /**
- * Tính phí giao hàng cho báo giá mới theo chính sách minh họa.
+ * Calculates shipping fees for new quotes under the illustrative policy.
  *
- * <p>Đầu vào là tổng tiền hàng sau giảm giá, tính bằng VND. Lớp không
- * thực hiện I/O và không thay đổi trạng thái bên ngoài. Phí đã chốt
- * trong đơn hàng lịch sử phải được đọc từ bản ghi giao dịch.</p>
+ * <p>Input is the merchandise subtotal after discounts, in VND. This class
+ * performs no I/O and mutates no external state. Finalized fees on historical
+ * orders must be read from transaction records.</p>
  */
 public final class ShippingFeePolicy {
     private static final long STANDARD_FEE_VND = 30_000L;
@@ -172,15 +172,15 @@ public final class ShippingFeePolicy {
     }
 
     /**
-     * Tạo báo giá bằng VND cho một đơn hàng mới.
+     * Produces a quote in VND for a new order.
      *
-     * @param subtotalAfterDiscountVnd tổng tiền hàng đã trừ giảm giá,
-     *                                 không âm và chưa cộng phí giao hàng
-     * @param mode chế độ giao hàng được hỗ trợ; không được null
-     * @return báo giá chứa tiền hàng, phí giao hàng và tổng phải trả
-     * @throws IllegalArgumentException nếu tổng tiền âm
-     * @throws NullPointerException nếu mode là null
-     * @throws ArithmeticException nếu cộng phí làm tràn kiểu long
+     * @param subtotalAfterDiscountVnd merchandise subtotal after discounts,
+     *                                 non-negative and excluding shipping fee
+     * @param mode supported delivery mode; must not be null
+     * @return quote containing merchandise subtotal, shipping fee, and total payable
+     * @throws IllegalArgumentException if subtotal is negative
+     * @throws NullPointerException if mode is null
+     * @throws ArithmeticException if adding the fee overflows long
      */
     public ShippingQuote quote(long subtotalAfterDiscountVnd,
                                DeliveryMode mode) {
@@ -210,25 +210,25 @@ public final class ShippingFeePolicy {
 }
 ```
 
-Đoạn mã có những lựa chọn có chủ đích:
+The code reflects intentional choices:
 
-1. **Tên và tham số** xác định tổng tiền được tính **sau giảm giá**.
-2. **Kiểu `DeliveryMode`** hạn chế các giá trị chế độ giao hàng được hỗ trợ trong ví dụ.
-3. **`ShippingQuote`** trả ba trường có đơn vị rõ, để bên gọi không tự đoán phí đã cộng vào tổng hay chưa.
-4. **Ngoại lệ** thể hiện điều kiện đầu vào sai hoặc phép cộng vượt miền số nguyên.
-5. **Không có lời gọi I/O** trong phương thức tính; đây là một phần hợp đồng, không chỉ là lựa chọn về hiệu năng.
-6. **Tài liệu Javadoc** giải thích mục tiêu dùng cho báo giá mới và ranh giới với dữ liệu lịch sử.
+1. **Names and parameters** clarify that the subtotal is measured **after discounts**.
+2. **The `DeliveryMode` type** restricts supported delivery modes in the example.
+3. **`ShippingQuote`** returns three fields with clear units so callers do not have to guess whether the fee has already been added to the total.
+4. **Exceptions** represent invalid input conditions or integer overflow during addition.
+5. **No I/O calls** inside the calculation method; this is part of the contract, not merely a performance choice.
+6. **Javadoc documentation** explains the purpose for new quotes and the boundary with historical data.
 
-Các phần của lớp đều được trình bày trong một ví dụ Java. Nếu đặt trong dự án có package, cần khai báo package và sắp xếp tệp theo quy ước của dự án; ví dụ này không đòi hỏi thư viện bên ngoài ngoài JDK.
+All parts of the class are shown in one Java example. When placed in a project with packages, declare the package and organize files according to project conventions; this example requires no external libraries beyond the JDK.
 
-## 5. Viết “cách sử dụng”: ví dụ phải đủ ngữ cảnh để làm đúng
+## 5. Writing "Usage": Examples Need Enough Context to Get It Right
 
-Một tài liệu hữu ích cần cho người mới biết **tạo đối tượng ở đâu, chuẩn bị đầu vào nào, gọi thế nào và kết quả có nghĩa gì**. Ví dụ:
+Useful documentation needs to tell newcomers **where to instantiate objects, which inputs to prepare, how to call the API, and what the result means**. Example:
 
 ```java
 ShippingFeePolicy policy = new ShippingFeePolicy();
 
-// Đơn có hàng trị giá 600.000 VND và giảm 100.000 VND.
+// Order with merchandise worth 600,000 VND and a 100,000 VND discount.
 long subtotalAfterDiscountVnd = 600_000L - 100_000L;
 
 ShippingFeePolicy.ShippingQuote quote = policy.quote(
@@ -239,30 +239,30 @@ System.out.println(quote.getShippingFeeVnd()); // 0
 System.out.println(quote.getTotalVnd());       // 500000
 ```
 
-Ví dụ này chứa đủ những yếu tố có ý nghĩa:
+This example contains the necessary meaningful elements:
 
-- **Đầu vào từ đâu:** giá trị 500.000 VND là số tiền hàng **sau giảm giá**, không phải số trước khuyến mại.
-- **Cách gọi:** tạo `ShippingFeePolicy`, truyền tiền và chế độ giao hàng.
-- **Kỳ vọng:** ở đúng ngưỡng, phí giao hàng tiêu chuẩn là `0`, tổng thanh toán bằng tiền hàng sau giảm giá.
-- **Phạm vi:** đây là báo giá; ví dụ không lưu đơn, thu tiền hoặc phát hành hóa đơn.
+- **Where the input comes from:** the 500,000 VND value is the merchandise amount **after discounts**, not the pre-promotion amount.
+- **How to call it:** instantiate `ShippingFeePolicy`, pass the amount and delivery mode.
+- **Expectation:** right at the threshold, standard shipping fee is `0`, and total payable equals the post-discount merchandise amount.
+- **Scope:** this is a quote; the example does not save an order, charge payment, or issue an invoice.
 
-### 5.1. Ghi cả ví dụ không được dùng
+### 5.1. Show Examples Not to Use as Well
 
-Một ví dụ **sai ngữ nghĩa** nhưng vẫn biên dịch:
+A **semantically wrong** example that still compiles:
 
 ```java
 long subtotalBeforeDiscountVnd = 600_000L;
 long discountVnd = 100_000L;
 
-// Sai: truyền tổng tiền trước giảm giá vào API yêu cầu sau giảm giá.
+// Wrong: passing pre-discount subtotal to an API expecting post-discount.
 ShippingFeePolicy.ShippingQuote quote = policy.quote(
         subtotalBeforeDiscountVnd,
         ShippingFeePolicy.DeliveryMode.STANDARD);
 ```
 
-Tại 600.000 VND, ví dụ trên vẫn có thể cho phí `0` như trường hợp đúng, nên lỗi truyền dữ liệu **khó nhận thấy nếu chỉ nhìn phí**. Tổng phải trả lại bị tính thành 600.000 VND thay vì 500.000 VND.
+At 600,000 VND, the snippet above still yields a fee of `0` like the valid case, making the data-passing bug **hard to spot if you only check the fee**. Yet the total payable is computed as 600,000 VND instead of 500,000 VND.
 
-Ví dụ **đúng**:
+The **correct** example:
 
 ```java
 long subtotalAfterDiscountVnd =
@@ -273,154 +273,154 @@ ShippingFeePolicy.ShippingQuote quote = policy.quote(
         ShippingFeePolicy.DeliveryMode.STANDARD);
 ```
 
-Trong ứng dụng thật, việc tính giảm giá phải tuân theo hợp đồng riêng, chẳng hạn `discountVnd >= 0` và không lớn hơn tổng tiền trước giảm giá. Ví dụ ở đây tập trung vào **ranh giới dữ liệu của API báo giá**, không xây dựng toàn bộ hệ thống tính khuyến mại.
+In a real application, discount calculation must follow its own contract, such as `discountVnd >= 0` and not exceeding the pre-discount subtotal. The example here focuses on the **data boundary of the quoting API**, not building an entire promotion engine.
 
-### 5.2. Bảng tình huống giúp nhận diện trường hợp biên
+### 5.2. Scenario Table to Highlight Boundary Cases
 
-| Đầu vào | Chế độ | Phí giao hàng | Tổng VND / Kết quả |
+| Input | Mode | Shipping Fee | Total VND / Outcome |
 | --- | --- | ---: | --- |
-| 499.999 VND sau giảm giá | `STANDARD` | 30.000 | 529.999 |
-| **500.000 VND** sau giảm giá | `STANDARD` | **0** | 500.000 |
-| 600.000 VND sau giảm giá | `EXPRESS` | 50.000 | 650.000 |
-| -1 VND sau giảm giá | `STANDARD` | — | `IllegalArgumentException` |
-| 100.000 VND sau giảm giá | `null` | — | `NullPointerException` |
-| `Long.MAX_VALUE` VND | `EXPRESS` | — | `ArithmeticException` do tổng tràn |
+| 499,999 VND after discount | `STANDARD` | 30,000 | 529,999 |
+| **500,000 VND** after discount | `STANDARD` | **0** | 500,000 |
+| 600,000 VND after discount | `EXPRESS` | 50,000 | 650,000 |
+| -1 VND after discount | `STANDARD` | — | `IllegalArgumentException` |
+| 100,000 VND after discount | `null` | — | `NullPointerException` |
+| `Long.MAX_VALUE` VND | `EXPRESS` | — | `ArithmeticException` from total overflow |
 
-Người viết tài liệu không nhất thiết phải liệt kê mọi giá trị; nên chọn các trường hợp giải thích được **hành vi quan trọng, ranh giới và lỗi dễ hiểu sai**. Các con số trong bảng khớp với chính sách minh họa đã nêu.
+Documentation writers do not need to list every possible value; choose cases that explain **important behavior, boundaries, and easily misunderstood errors**. The numbers in the table match the illustrative policy stated earlier.
 
-## 6. Lỗi và giới hạn phải được ghi trong phần sử dụng
+## 6. Errors and Limits Must Be Documented in Usage
 
-Hướng dẫn chỉ mô tả đường đi thành công có thể khiến người sử dụng không biết nên làm gì khi thao tác thất bại. Với ví dụ báo giá:
+Guides that only describe the happy path leave users unsure what to do when an operation fails. For the quoting example:
 
-| Tình huống | Hành vi API | Phản ứng phù hợp ở phía gọi |
+| Scenario | API Behavior | Appropriate Caller Reaction |
 | --- | --- | --- |
-| Số tiền âm | `IllegalArgumentException` | Xem lại dữ liệu đầu vào, không tự đổi về 0 |
-| Chế độ giao hàng bằng `null` | `NullPointerException` | Sửa dữ liệu hoặc lỗi tích hợp; không ngầm chọn chế độ khác |
-| Tổng tiền vượt `Long.MAX_VALUE` khi cộng phí | `ArithmeticException` | Báo không tính được báo giá; không dùng tổng bị tràn |
-| Đầu vào hợp lệ | Trả `ShippingQuote` | Dùng phí và tổng theo đúng ngữ nghĩa công bố |
+| Negative amount | `IllegalArgumentException` | Review input data; do not silently coerce to 0 |
+| Delivery mode is `null` | `NullPointerException` | Fix data or integration bug; do not implicitly pick another mode |
+| Total exceeds `Long.MAX_VALUE` when adding fee | `ArithmeticException` | Report quote calculation failure; do not use an overflowed total |
+| Valid input | Returns `ShippingQuote` | Use fee and total according to published semantics |
 
-Không nên hướng dẫn:
+Do not guide callers to do this:
 
 ```java
 try {
     return policy.quote(amountVnd, mode).getTotalVnd();
 } catch (Exception ignored) {
-    return 0L; // Không được dùng giá trị hợp lệ để che thất bại.
+    return 0L; // Never use a valid value to mask a failure.
 }
 ```
 
-Nếu 0 VND có nghĩa “không phải trả tiền”, cách xử lý trên biến một lỗi thành thành công giả. Tài liệu cần nêu **lỗi nào là lỗi đầu vào**, **lỗi nào người gọi có thể xử lý** và **điều gì không được phép giả định**.
+If 0 VND means "nothing to pay", that handling turns a failure into a fake success. Documentation must clarify **which errors are input errors**, **which errors callers can handle**, and **what must not be assumed**.
 
-Ở ranh giới HTTP hoặc thanh toán có tác dụng phụ, phải nói thêm về timeout, trạng thái chưa xác định, retry và idempotency khi phù hợp. Ví dụ `ShippingFeePolicy` là phép tính cục bộ **không gọi mạng**, nên không nên bịa thêm cơ chế timeout vào hợp đồng của chính lớp này.
+At HTTP or payment boundaries with side effects, also document timeouts, unknown states, retries, and idempotency when applicable. In this example, `ShippingFeePolicy` is a local computation with **no network calls**, so do not invent timeout mechanics in this class's contract.
 
-## 7. Chọn nơi đặt tài liệu để người cần dùng có thể tìm thấy
+## 7. Place Documentation Where Readers Can Find It
 
-Không phải mọi thông tin đều nên dồn vào một tệp README dài hoặc mỗi phương thức đều có Javadoc vài trang. Chọn nơi đặt theo **người đọc và thời điểm họ cần thông tin**.
+Not every piece of information should be crammed into one long README, nor should every method carry pages of Javadoc. Choose placement based on **who the reader is and when they need the information**.
 
-| Loại thông tin | Nơi đặt thường phù hợp | Mục đích |
+| Information Type | Usually Appropriate Location | Purpose |
 | --- | --- | --- |
-| Mục tiêu module, trách nhiệm và phạm vi | README hoặc trang giới thiệu module | Người mới biết vì sao module tồn tại và nên dùng khi nào |
-| Cách khởi tạo và ví dụ sử dụng | README / hướng dẫn tích hợp | Người dùng nhanh chóng gọi thành phần đúng cách |
-| Tham số, kết quả, ngoại lệ và tác dụng phụ của API | Javadoc hoặc tài liệu API gần chữ ký | Người gọi hiểu hợp đồng mà không đọc cài đặt |
-| Lý do quyết định thiết kế quan trọng, phương án thay thế | ADR (*Architecture Decision Record*) hoặc ghi chú quyết định | Người bảo trì biết tại sao chọn giải pháp và điều kiện xem xét lại |
-| Cách cấu hình, triển khai, vận hành và xử lý sự cố | Runbook / hướng dẫn vận hành | Người vận hành ứng phó an toàn |
-| Quy tắc và ca biên quan trọng | Kiểm thử với tên rõ và đặc tả liên quan | Bảo vệ hành vi khi code thay đổi |
+| Module purpose, responsibilities, and scope | README or module overview page | Newcomers learn why the module exists and when to use it |
+| Instantiation and usage examples | README / integration guide | Users quickly call the component correctly |
+| Parameters, return values, exceptions, and API side effects | Javadoc or API docs near the signature | Callers understand the contract without reading the implementation |
+| Rationale for key design decisions, alternatives | ADR (*Architecture Decision Record*) or decision notes | Maintainers know why a solution was chosen and when to revisit it |
+| Configuration, deployment, operations, troubleshooting | Runbook / operations guide | Operators respond safely |
+| Important rules and boundary cases | Well-named tests and linked specs | Protects behavior when code changes |
 
-Tài liệu có thể tồn tại ở nhiều nơi với **mức chi tiết khác nhau**: README tóm tắt mục tiêu và liên kết tới Javadoc chi tiết; ADR lưu lý do ra quyết định; test kiểm tra hành vi cụ thể. Tránh copy nguyên một chính sách thành nhiều bản mô tả **độc lập không được quản lý**, vì chúng có thể lệch nhau khi chính sách đổi.
+Documentation can exist in multiple places at **varying levels of detail**: the README summarizes purpose and links to detailed Javadoc; ADRs preserve decision rationale; tests verify concrete behavior. Avoid copying the same policy into multiple **unmanaged independent** descriptions, because they will drift apart when the policy changes.
 
-### 7.1. Javadoc: hợp đồng ở gần phương thức
+### 7.1. Javadoc: Contract Close to the Method
 
-Ví dụ về một Javadoc có ích:
+Example of a useful Javadoc:
 
 ```java
 /**
- * Tính phí giao hàng cho báo giá mới.
+ * Calculates shipping fee for a new quote.
  *
- * @param subtotalAfterDiscountVnd tổng tiền hàng sau giảm giá,
- *                                 chưa cộng phí, đơn vị VND, không âm
- * @param mode loại giao hàng được hỗ trợ, không null
- * @return phí giao hàng không âm, đơn vị VND
- * @throws IllegalArgumentException nếu số tiền âm
- * @throws NullPointerException nếu mode là null
+ * @param subtotalAfterDiscountVnd merchandise subtotal after discounts,
+ *                                 excluding fee, in VND, non-negative
+ * @param mode supported delivery mode, non-null
+ * @return non-negative shipping fee, in VND
+ * @throws IllegalArgumentException if amount is negative
+ * @throws NullPointerException if mode is null
  */
 long calculateFeeVnd(
         long subtotalAfterDiscountVnd,
         DeliveryMode mode);
 ```
 
-Trong ví dụ chữ ký rút gọn, `DeliveryMode` được giả định đã khai báo ở phạm vi thích hợp. Nếu thư viện công bố kiểu kết quả phức tạp, Javadoc cần giải thích thêm tính bất biến, quyền sở hữu dữ liệu, tác dụng phụ hoặc lỗi từ phụ thuộc bên ngoài.
+In this abbreviated signature example, `DeliveryMode` is assumed to be declared in an appropriate scope. If a library exposes complex return types, Javadoc should also explain immutability, data ownership, side effects, or errors from external dependencies.
 
-Javadoc nên ghi **thứ người gọi cần dựa vào**, không mô tả lại từng dòng thuật toán. Ví dụ “cộng phí rồi trả về” không nói được trường hợp tràn số; trong khi mô tả về `ArithmeticException` có thể rất quan trọng cho người dùng.
+Javadoc should state **what the caller needs to rely on**, not narrate each line of the algorithm. For instance, "adds the fee and returns" fails to mention integer overflow; whereas documenting `ArithmeticException` can be very important for consumers.
 
-### 7.2. README: đường vào cho người mới
+### 7.2. README: Entry Point for Newcomers
 
-Một README tốt thường trả lời được: module làm gì, yêu cầu môi trường nào, cách chạy ví dụ ngắn nhất, giới hạn lớn nhất và nơi xem hợp đồng chi tiết.
+A good README generally answers: what the module does, environment prerequisites, how to run the shortest example, major limits, and where to view the detailed contract.
 
-Ví dụ bố cục **mẫu**, không phải lệnh cài đặt của một thư viện thật:
+A **template** layout example, not real installation commands for an existing library:
 
 ```markdown
 # Shipping Fee Policy
 
-## Mục tiêu
-Tính phí giao hàng nhất quán cho báo giá đơn hàng mới.
+## Purpose
+Consistently calculates shipping fees for new order quotes.
 
-## Phạm vi
-- Hỗ trợ STANDARD và EXPRESS.
-- Đầu vào là tổng tiền hàng sau giảm giá, đơn vị VND.
-- Không lưu đơn, thu tiền hoặc tính lại hóa đơn lịch sử.
+## Scope
+- Supports STANDARD and EXPRESS.
+- Input is merchandise subtotal after discounts, in VND.
+- Does not save orders, collect payment, or recalculate historical invoices.
 
-## Bắt đầu
-Tạo ShippingFeePolicy và gọi quote(amountVnd, mode).
-Xem ví dụ Java tại mục "Cách sử dụng".
+## Getting Started
+Instantiate ShippingFeePolicy and call quote(amountVnd, mode).
+See the Java example in the "Usage" section.
 
-## Xử lý lỗi
-Giá trị âm: IllegalArgumentException.
-mode null: NullPointerException.
-Tràn số: ArithmeticException.
+## Error Handling
+Negative value: IllegalArgumentException.
+null mode: NullPointerException.
+Overflow: ArithmeticException.
 
-## Tham khảo
-Xem Javadoc của ShippingFeePolicy và bộ test quy tắc phí.
+## References
+See ShippingFeePolicy Javadoc and the fee rule test suite.
 ```
 
-README có thể liên kết đến các trang chi tiết phù hợp dự án. Không nên đưa địa chỉ môi trường, lệnh build hay thông tin cấu hình **không được xác minh** chỉ để làm tài liệu trông đầy đủ.
+A README can link to project-appropriate detailed pages. Do not include **unverified** environment URLs, build commands, or configuration details just to make the documentation look complete.
 
-### 7.3. ADR: lưu lý do khó suy ra từ mã
+### 7.3. ADR: Preserving Rationale Hard to Infer From Code
 
-Nếu nhóm chọn tính phí bằng phép tính thuần thay vì gọi dịch vụ từ xa, một ADR ngắn có thể ghi:
+If the team chooses to calculate fees with pure local logic instead of calling a remote service, a short ADR can record:
 
 ```text
-Quyết định: Thành phần báo giá tính phí tại chỗ từ chính sách được cung cấp.
-Lý do: Giảm phụ thuộc mạng khi hiển thị báo giá; dễ kiểm thử biên.
-Hệ quả: Phải kiểm soát phiên bản chính sách khi phát hành nhiều dịch vụ.
-Không áp dụng: Giá trị phí đã chốt trong hóa đơn lịch sử.
-Điều kiện xem xét lại: Chính sách trở nên phụ thuộc dữ liệu thời gian thực.
+Decision: Quote component calculates fees locally from provided policy.
+Rationale: Reduce network dependency when showing quotes; easy boundary testing.
+Consequences: Must version-control the policy across multi-service releases.
+Does not apply to: Finalized fees stored in historical invoices.
+Revisit conditions: Policy becomes dependent on real-time data.
 ```
 
-Đây là ví dụ **một quyết định giả định**, không phải một quyết định đã tồn tại trong dự án. Việc ghi cả *hệ quả* và *điều kiện xem xét lại* giúp người bảo trì hiểu được đánh đổi, thay vì tưởng cách thiết kế là chân lý vĩnh viễn.
+This is an example of **a hypothetical decision**, not an existing decision in the project. Recording both *consequences* and *revisit conditions* helps maintainers understand the trade-offs rather than treating the design as eternal truth.
 
-## 8. Tài liệu cần trả lời cho từng nhóm người đọc
+## 8. Documentation Must Answer Each Reader Group
 
-Cùng một thành phần được dùng bởi nhiều vai trò:
+The same component is used by multiple roles:
 
-| Người đọc | Cần gì nhất? | Tài liệu cần giúp họ làm gì? |
+| Reader | What Do They Need Most? | What Should Documentation Help Them Do? |
 | --- | --- | --- |
-| Lập trình viên tích hợp | Điều kiện đầu vào, kiểu trả về, lỗi, ví dụ gọi | Gọi đúng mà không cần đọc mã nội bộ |
-| Người review | Mục tiêu nghiệp vụ, giả định, giới hạn và tác dụng phụ | Đối chiếu cài đặt với hợp đồng |
-| Người bảo trì | Lý do thiết kế, nơi sở hữu quy tắc, tác động khi đổi | Sửa đúng nơi và không phá người gọi |
-| Người kiểm thử | Các ca thành công, điều kiện biên, ngoại lệ | Viết kỳ vọng độc lập với thuật toán |
-| Người vận hành | Cấu hình, tín hiệu lỗi, cách xác định ảnh hưởng | Nhận biết và xử lý sự cố trong phạm vi hỗ trợ |
+| Integrating developer | Input conditions, return types, errors, call examples | Call it correctly without reading internal code |
+| Reviewer | Business goal, assumptions, limits, and side effects | Verify implementation against the contract |
+| Maintainer | Design rationale, rule ownership, impact of changes | Edit in the right place without breaking callers |
+| Tester | Success cases, boundary conditions, exceptions | Write expectations independent of the algorithm |
+| Operator | Configuration, error signals, how to gauge impact | Detect and handle incidents within supported scope |
 
-Không cần viết một tài liệu dài riêng cho từng vai trò nếu thông tin đã được tổ chức rõ ràng. Nhưng nếu README chỉ có lệnh chạy còn Javadoc chỉ nhắc lại tên phương thức, mỗi nhóm người đọc vẫn phải tự suy đoán thông tin quan trọng.
+You do not need a separate long document for each role if the information is clearly organized. However, if the README only lists run commands and Javadoc only echoes method names, every reader group still has to guess critical information.
 
-### 8.1. Kiểm tra tài liệu từ góc nhìn người chưa biết code
+### 8.1. Testing Documentation From an Unfamiliar Reader's Perspective
 
-Một bài kiểm tra rất thực dụng: đưa hướng dẫn cho đồng nghiệp **chưa tham gia viết thành phần**, yêu cầu họ dùng nó cho một tình huống hợp lệ và một tình huống không được hỗ trợ. Quan sát họ có phải hỏi tác giả về **đơn vị, điều kiện biên, kiểu lỗi hay tác dụng phụ** không.
+A very practical test: hand the documentation to a colleague **who was not involved in writing the component**, and ask them to use it for one valid scenario and one unsupported scenario. Observe whether they have to ask the author about **units, boundary conditions, error types, or side effects**.
 
-Nếu có, đó là tín hiệu cần bổ sung tài liệu hoặc cải thiện chính API. Không nên viết tài liệu quá dài chỉ để che tên phương thức và mô hình dữ liệu vốn đã mơ hồ.
+If they do, that signals a need to improve the documentation or the API itself. Do not write overly long documentation merely to compensate for vague method names and data models.
 
-## 9. Liên kết tài liệu với kiểm thử và hành vi thật
+## 9. Linking Documentation to Tests and Real Behavior
 
-Tài liệu tốt phải **phù hợp với mã được phát hành**, không chỉ diễn đạt một ý tưởng mong muốn. Ví dụ, nếu Javadoc nói miễn phí giao hàng từ 500.000 VND, bộ kiểm thử cần bảo vệ điểm biên đó.
+Good documentation must **match the released code**, not merely express a wishful idea. For example, if Javadoc states free shipping starts at 500,000 VND, the test suite must protect that boundary.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -466,11 +466,11 @@ class ShippingFeePolicyTest {
 }
 ```
 
-Những kiểm thử trên minh họa cách **biến mô tả thành bằng chứng có thể thực thi**. Tuy nhiên, một bộ test xanh không tự bảo đảm rằng tài liệu hoàn chỉnh: nội dung “ngoài phạm vi” và lý do quyết định thiết kế nhiều khi cần review của người hiểu nghiệp vụ.
+These tests illustrate how to **turn descriptions into executable evidence**. However, a passing test suite does not automatically guarantee complete documentation: "out of scope" sections and design decision rationale often require review by someone who understands the business domain.
 
-### 9.1. Tránh dùng cài đặt làm kỳ vọng của chính test
+### 9.1. Avoid Using the Implementation as the Test's Own Expectation
 
-Không nên viết:
+Do not write:
 
 ```java
 long expected = policy.quote(500_000L,
@@ -480,115 +480,115 @@ long actual = policy.quote(500_000L,
 assertEquals(expected, actual);
 ```
 
-Ví dụ này chỉ so sánh hàm với chính nó. Ngay cả khi cả hai lần cùng sai ngưỡng, test có thể vẫn xanh. Kỳ vọng kiểm thử phải xuất phát từ **quy tắc nghiệp vụ độc lập**, ví dụ “phí bằng 0 tại đúng ngưỡng”.
+This example only compares the function against itself. Even if both calls use the wrong threshold, the test still passes. Test expectations must come from **an independent business rule**, such as "fee is 0 at the exact threshold".
 
-### 9.2. Tài liệu không phải đặc tả duy nhất nếu hệ thống có nhiều nguồn
+### 9.2. Documentation Is Not the Sole Spec If Multiple Sources Exist
 
-Với quy tắc thay đổi thường xuyên, có thể cần một đặc tả hoặc chính sách được quản lý tập trung. README/Javadoc nên mô tả ý nghĩa và chỉ dẫn đến nguồn có thẩm quyền, trong khi kiểm thử bảo vệ hành vi của phiên bản được dùng.
+For frequently changing rules, a centrally managed specification or policy may be needed. README/Javadoc should describe meaning and point to the authoritative source, while tests guard the behavior of the version in use.
 
-Nếu tài liệu và phần mềm mâu thuẫn, không nên mặc định **mã luôn đúng** hoặc **tài liệu luôn đúng**. Cần đối chiếu với yêu cầu và quyết định nghiệp vụ thực tế, rồi cập nhật cả những nơi có trách nhiệm.
+If documentation and software contradict each other, do not assume **code is always right** or **documentation is always right**. Cross-check against actual requirements and business decisions, then update all responsible places.
 
-## 10. Những rủi ro khi tài liệu thiếu hoặc sai
+## 10. Risks When Documentation Is Missing or Wrong
 
-| Thiếu sót | Hậu quả có thể xảy ra | Cách cải thiện |
+| Deficiency | Possible Consequence | How to Improve |
 | --- | --- | --- |
-| Chỉ mô tả tên lớp, không có mục tiêu | Người dùng chọn sai thành phần | Nêu vấn đề được giải quyết và đối tượng dùng |
-| Không xác định phạm vi | Người gọi dùng API để làm việc nó không hỗ trợ | Ghi rõ *in scope* và *out of scope* |
-| Không ghi đơn vị hoặc điều kiện đầu vào | Cùng kiểu dữ liệu nhưng truyền sai nghĩa | Đặt tên rõ, ghi đơn vị và ví dụ đúng/sai |
-| Không nói về tác dụng phụ | Caller retry hoặc gọi nhiều lần không an toàn | Công bố thay đổi trạng thái và ngữ nghĩa lặp lại |
-| Không nói trường hợp lỗi | Giá trị mặc định có thể che thất bại | Mô tả lỗi, ngoại lệ và hướng xử lý |
-| Ví dụ sử dụng không chạy được hoặc đã cũ | Người mới mất thời gian, có thể sao chép mã sai | Review ví dụ cùng thay đổi code; kiểm thử ví dụ khi phù hợp |
-| Sao chép chính sách ở nhiều nơi | README, wiki và Javadoc có thể lệch nhau | Quy định nguồn có thẩm quyền và liên kết |
-| Đưa thông tin bí mật vào hướng dẫn | Rò rỉ khóa, token, thông tin nội bộ | Dùng giá trị mẫu an toàn và nơi quản lý secrets phù hợp |
+| Only echoes class name, no purpose | Users pick the wrong component | State the solved problem and target audience |
+| Scope undefined | Callers use the API for unsupported tasks | Explicitly state *in scope* and *out of scope* |
+| Units or input conditions omitted | Same data type passed with wrong meaning | Use clear names, document units, and give valid/invalid examples |
+| Side effects unmentioned | Callers retry or call repeatedly unsafely | Publish state mutations and repeatability semantics |
+| Error cases omitted | Default values mask failures | Describe errors, exceptions, and handling guidance |
+| Usage examples unrunnable or stale | Newcomers waste time and may copy buggy code | Review examples alongside code changes; test examples when suitable |
+| Policy copied in multiple places | README, wiki, and Javadoc drift apart | Establish an authoritative source and link to it |
+| Secrets included in guides | Leaks keys, tokens, internal details | Use safe sample values and proper secrets management |
 
-Tài liệu sai có thể **nguy hiểm hơn việc thiếu tài liệu**, vì nó tạo cảm giác chắc chắn sai. Do đó, chất lượng tài liệu bao gồm **độ đúng, phạm vi áp dụng và khả năng duy trì**.
+Wrong documentation can be **more dangerous than missing documentation**, because it creates a false sense of certainty. Therefore, documentation quality includes **accuracy, applicability scope, and maintainability**.
 
-## 11. Duy trì tài liệu khi mã và hợp đồng thay đổi
+## 11. Maintaining Documentation When Code and Contracts Change
 
-Tài liệu không phải một bước chỉ làm khi kết thúc dự án. Khi thay đổi tính năng, các câu hỏi review nên gồm:
+Documentation is not a step done only at the end of a project. When changing a feature, review questions should include:
 
-1. **Mục tiêu có thay đổi không?** Ví dụ từ tính phí giao hàng tiêu chuẩn sang hỗ trợ thêm khu vực quốc tế.
-2. **Phạm vi có thay đổi không?** Thêm loại giao hàng, tính thuế hay có gọi hệ thống khác?
-3. **Đầu vào/đầu ra có đổi nghĩa không?** Đổi từ tiền sau giảm giá sang tiền trước giảm giá, hoặc thêm loại tiền tệ?
-4. **Lỗi có thay đổi không?** Từ trả giá trị rỗng sang ngoại lệ, thêm timeout hay trạng thái chưa xác định?
-5. **Ví dụ còn đúng không?** Giá trị biên, kết quả in ra và đường khởi tạo có phù hợp phiên bản mới?
-6. **Người sử dụng cũ có bị ảnh hưởng không?** API có nhiều module hoặc nhiều phiên bản client cần hướng dẫn chuyển đổi?
-7. **Những nơi nào phải cập nhật cùng?** Javadoc, README, tài liệu tích hợp, quyết định thiết kế và test liên quan.
+1. **Did the purpose change?** For example, shifting from standard shipping quotes to supporting international regions.
+2. **Did the scope change?** Adding delivery modes, calculating taxes, or calling another system?
+3. **Did inputs/outputs change meaning?** Changing from post-discount to pre-discount, or adding currency types?
+4. **Did errors change?** Switching from returning empty to throwing exceptions, adding timeouts or unknown states?
+5. **Are examples still accurate?** Do boundary values, printed outputs, and initialization paths match the new version?
+6. **Are existing consumers affected?** Do multi-module APIs or multiple client versions need a migration guide?
+7. **Which places must be updated together?** Javadoc, README, integration guides, design decisions, and related tests.
 
-Một quy trình cập nhật thực dụng:
+A pragmatic update workflow:
 
 ```mermaid
 flowchart TD
-    A["Thay đổi yêu cầu hoặc API"] --> B["Xác định hợp đồng chịu ảnh hưởng"]
-    B --> C["Sửa mã và kiểm thử liên quan"]
-    C --> D["Cập nhật mục tiêu, phạm vi, ví dụ, lỗi"]
-    D --> E["Review tài liệu cùng thay đổi code"]
-    E --> F["Phát hành đúng phiên bản tài liệu"]
+    A["Requirement or API change"] --> B["Identify affected contracts"]
+    B --> C["Update code and related tests"]
+    C --> D["Update purpose, scope, examples, errors"]
+    D --> E["Review docs alongside code changes"]
+    E --> F["Release matching documentation version"]
 ```
 
-Với API được nhiều nhóm dùng, cần biết tài liệu thuộc **phiên bản nào**. Một ví dụ đúng cho API v2 có thể sai với client v1; hãy đánh dấu điều kiện tương thích và hướng dẫn chuyển đổi khi có thay đổi phá vỡ hợp đồng.
+For APIs used by many teams, readers need to know **which version** the documentation belongs to. An example valid for API v2 may be wrong for a v1 client; mark compatibility conditions and provide migration guides when breaking contract changes occur.
 
-### 11.1. Không biến tài liệu thành gánh nặng lặp lại
+### 11.1. Do Not Turn Documentation Into a Burden of Repetition
 
-Nếu cùng ngưỡng chính sách được sao chép ở quá nhiều nơi, mọi lần đổi đều có nguy cơ sót một bản. Nên chọn **nguồn sở hữu quy tắc** rõ ràng và dùng tài liệu ở những nơi khác để giải thích ý nghĩa, phạm vi hoặc liên kết đến nguồn đó. Tài liệu không cần chứa mọi chi tiết thuật toán mà mã đã thể hiện rõ.
+If the same policy threshold is copied into too many places, every change risks missing a copy. Choose a clear **rule owner** and use documentation elsewhere to explain meaning, scope, or link to that source. Documentation does not need to contain every algorithmic detail already clear in code.
 
-Tốt hơn là có **một hướng dẫn ngắn, chính xác, dễ tìm** hơn một wiki hàng trăm dòng không còn phù hợp với phần mềm đang chạy.
+It is better to have **a short, accurate, easy-to-find guide** than a hundred-line wiki that no longer matches the running software.
 
-## 12. Checklist viết và review một tài liệu “mục tiêu – phạm vi – cách dùng”
+## 12. Checklist for Writing and Reviewing "Purpose – Scope – Usage" Docs
 
-| Câu hỏi | Dấu hiệu đạt |
+| Question | Sign of Passing |
 | --- | --- |
-| Người đọc có hiểu tại sao thành phần tồn tại? | Nêu vấn đề, người sử dụng và giá trị mong muốn |
-| Có thể nói một câu về trách nhiệm chính? | Mục tiêu và ranh giới đủ cụ thể |
-| Có liệt kê những gì được và không được hỗ trợ? | Không để người dùng tự đoán phạm vi |
-| Đầu vào có kiểu, đơn vị và tiền điều kiện rõ? | Không nhầm tiền trước/sau giảm giá hay giá trị `null` |
-| Kết quả và tác dụng phụ có hợp đồng rõ? | Biết phương thức trả gì và thay đổi gì |
-| Ví dụ có thể đối chiếu với API hiện tại? | Có khởi tạo, gọi hàm, dữ liệu mẫu và kỳ vọng |
-| Trường hợp lỗi quan trọng có được giải thích? | Biết khi nào phải dừng, sửa dữ liệu hoặc xử lý ngoại lệ |
-| Lý do quyết định khó hiểu có thể tìm thấy? | Có ghi chú/ADR khi cần, không phụ thuộc trí nhớ tác giả |
-| Có liên kết với kiểm thử và quy tắc nguồn? | Trường hợp biên được bảo vệ, không có nhiều bản quy tắc độc lập |
-| Tài liệu có thông tin nhạy cảm hoặc chi tiết môi trường sai? | Dùng placeholder an toàn; thông tin vận hành được kiểm chứng |
-| Có người sở hữu và quy trình cập nhật? | Review tài liệu cùng code và quản lý theo phiên bản |
-| Người mới có thể dùng đúng mà không hỏi tác giả? | Hướng dẫn đủ để tự tích hợp và nhận biết giới hạn |
+| Does the reader understand why the component exists? | States the problem, users, and desired value |
+| Can the primary responsibility be stated in one sentence? | Purpose and boundaries are sufficiently concrete |
+| Are supported and unsupported capabilities listed? | Leaves no scope guesswork for users |
+| Do inputs have clear types, units, and preconditions? | Prevents mixing pre/post-discount amounts or `null` values |
+| Do results and side effects have a clear contract? | Clear on what the method returns and mutates |
+| Can examples be verified against the current API? | Includes initialization, method call, sample data, and expectations |
+| Are key error cases explained? | Clear when to stop, fix data, or handle exceptions |
+| Is rationale for non-obvious decisions findable? | Has notes/ADRs as needed, not reliant on author memory |
+| Is it linked to tests and source rules? | Boundary cases protected; no duplicate independent rule copies |
+| Are docs free of sensitive info or wrong environment details? | Uses safe placeholders; operational info is verified |
+| Is there an owner and an update process? | Docs reviewed alongside code and version-managed |
+| Can a newcomer use it properly without asking the author? | Guide suffices to self-integrate and recognize limits |
 
-Không cần tài liệu nào cũng dài bằng bài học này. Với một phương thức nội bộ đơn giản, một tên tốt và vài dòng Javadoc có thể đủ. Với API được nhiều module hoặc nhóm sử dụng, việc ghi rõ phạm vi và cách dùng thường đáng đầu tư hơn.
+Not every document needs to be as long as this lesson. For a simple internal method, a good name and a few lines of Javadoc may be enough. For an API used across multiple modules or teams, explicitly documenting scope and usage is usually worth the investment.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-Một lớp Java dùng để tra cứu số lượng sản phẩm còn hàng có API:
+A Java class used to look up available product stock has the API:
 
 ```java
 int getAvailableQuantity(String productId);
 ```
 
-Tác giả chỉ ghi bình luận:
+The author only wrote the comment:
 
 ```java
-// Lấy số lượng hàng.
+// Get stock quantity.
 ```
 
-Giả sử người thiết kế cung cấp những quy tắc **của tình huống bài tập**:
+Suppose the designer provides the rules **for this exercise scenario**:
 
-- API trả số lượng **đã trừ lượng hàng được giữ cho đơn khác**.
-- Chỉ dùng để **hiển thị ước tính** trên trang sản phẩm; không đảm bảo quyền mua hàng tại thời điểm thanh toán.
-- `productId` phải khác `null`, không rỗng và tồn tại trong hệ thống danh mục.
-- Không tìm thấy sản phẩm là tình huống khác với lỗi kho không khả dụng.
-- Nếu không truy vấn được kho, API phải **báo thất bại rõ ràng**, không trả `0` như thể hết hàng.
-- API không tự thực hiện thao tác giữ hàng.
+- The API returns the quantity **after subtracting stock reserved for other orders**.
+- Used only for **displaying an estimate** on the product page; does not guarantee purchase rights at checkout time.
+- `productId` must be non-null, non-blank, and exist in the catalog system.
+- Product not found is a different scenario from inventory service unavailability.
+- If inventory cannot be queried, the API must **fail explicitly**, not return `0` as if out of stock.
+- The API does not perform a stock reservation itself.
 
-Hãy thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Viết lại **mục tiêu** bằng một hoặc hai câu, nêu ai sử dụng và mục đích hiển thị.
-2. Lập bảng **trong phạm vi/ngoài phạm vi**, đặc biệt phân biệt **hiển thị số lượng ước tính** với **xác nhận giữ hàng khi thanh toán**.
-3. Đề xuất một hợp đồng API rõ hơn cho trường hợp sản phẩm không tồn tại và kho không khả dụng. Có thể chọn kiểu kết quả hoặc các loại ngoại lệ phù hợp, nhưng phải nêu ý nghĩa.
-4. Viết Javadoc cho phương thức mới: đầu vào, kết quả, điều kiện không hợp lệ, ngoại lệ, tác dụng phụ.
-5. Soạn một hướng dẫn ngắn có ví dụ gọi thành công và cách xử lý lỗi, không biến lỗi kết nối thành số lượng `0`.
-6. Nêu ít nhất bốn test: còn hàng, hết hàng hợp lệ, mã sản phẩm không hợp lệ/không tồn tại và lỗi nguồn kho.
-7. Giải thích vì sao một thay đổi từ “số lượng khả dụng hiện tại” sang “số lượng tối đa có thể đặt trước” là **thay đổi ngữ nghĩa**, dù API vẫn trả `int`.
-8. Xác định nơi phù hợp để đặt mục tiêu module, Javadoc và lý do quyết định không giữ hàng ngay trong bước hiển thị.
+1. Rewrite the **purpose** in one or two sentences, stating who uses it and the display goal.
+2. Create an **in scope / out of scope** table, specifically distinguishing **displaying an estimated quantity** from **confirming stock reservation at checkout**.
+3. Propose a clearer API contract for missing products and unavailable inventory. You may choose an appropriate result type or exception types, provided you state their meaning.
+4. Write Javadoc for the new method: inputs, return value, invalid conditions, exceptions, side effects.
+5. Draft a short guide with a successful call example and error handling that does not turn connection errors into a quantity of `0`.
+6. List at least four tests: in stock, legitimately out of stock, invalid/non-existent product ID, and inventory source failure.
+7. Explain why changing from "currently available quantity" to "maximum quantity that can be pre-ordered" is a **semantic change**, even if the API still returns `int`.
+8. Identify appropriate places to put the module purpose, Javadoc, and the rationale for not reserving stock immediately during the display step.
 
-**Gợi ý:** tài liệu cần giúp người tích hợp hiểu **khi nào có thể tin giá trị số lượng**, khi nào phải báo lỗi và khi nào cần một API khác để bảo đảm giao dịch. Tên hàm và chữ ký chỉ là một phần của thông tin đó.
+**Hint:** documentation must help integrators understand **when they can trust the quantity value**, when they must report an error, and when they need a different API to guarantee a transaction. Method name and signature are only part of that information.
 
-## Ghi nhớ
+## Takeaways
 
-Tài liệu kỹ thuật có chất lượng không chỉ mô tả “mã làm gì”, mà còn giải thích **mục tiêu tồn tại, phạm vi trách nhiệm và cách sử dụng đúng**. Hãy gắn mục tiêu với vấn đề thật, ghi ranh giới và điều không hỗ trợ, cung cấp ví dụ có đầu vào/kết quả rõ, đồng thời công bố lỗi và tác dụng phụ quan trọng. Đặt thông tin ở nơi người dùng dễ tìm, giữ nhất quán với kiểm thử và cập nhật cùng phiên bản mã. Khi người khác có thể dùng và thay đổi thành phần mà không cần đoán ý tác giả, tài liệu đã góp phần thực chất vào chất lượng phần mềm.
+Quality technical documentation does not just describe "what the code does", but explains **why it exists, its scope of responsibility, and how to use it properly**. Tie purpose to real problems, state boundaries and unsupported cases, provide examples with clear inputs/outcomes, and publish important errors and side effects. Place information where users can easily find it, keep it consistent with tests, and update it with code versions. When others can use and change a component without guessing the author's intent, documentation makes a genuine contribution to software quality.

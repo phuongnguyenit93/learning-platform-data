@@ -1,89 +1,89 @@
-# Kết nối nhiều VPC trong cùng Region
+# Connecting Multiple VPCs in the Same Region
 
-## 1. Bài toán và kết quả học tập
+## 1. Problem Statement and Learning Outcomes
 
-Mỗi **Virtual Private Cloud (VPC)** trên Alibaba Cloud là một miền mạng riêng. Hai ứng dụng có địa chỉ IP riêng thuộc hai VPC khác nhau, dù cùng Region và cùng tài khoản, **không mặc nhiên liên lạc với nhau bằng địa chỉ riêng**. Muốn kết nối, người thiết kế phải chọn cơ chế interconnect phù hợp, lập kế hoạch địa chỉ, định tuyến hai chiều và cấu hình các lớp kiểm soát lưu lượng.
+Each **Virtual Private Cloud (VPC)** on Alibaba Cloud is an isolated private network domain. Two applications with private IP addresses in different VPCs, even within the same Region and the same account, **do not communicate with each other via private IPs by default**. To connect them, architects must choose an appropriate interconnect mechanism, plan non-overlapping addressing, configure bidirectional routing, and set up traffic control layers.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản, phân quyền, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless, sự kiện, giám sát và quản lý chi phí. Một kiến trúc thực tế có thể dùng VPC riêng cho frontend/backend, VPC chứa dịch vụ chia sẻ, VPC cho dữ liệu và VPC cho sandbox. Bài này tập trung vào **kết nối nhiều VPC trong một Region**, làm nền cho thiết kế mạng lai và liên vùng ở các bài tiếp theo.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud spanning accounts, permissions, VPCs, ECS, OSS, and databases through containers, serverless, events, monitoring, and cost management. A real-world architecture may use separate VPCs for frontend/backend, shared services, data, and sandboxes. This lesson focuses on **connecting multiple VPCs within a single Region**, laying the groundwork for hybrid and inter-region network designs in subsequent lessons.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao hai VPC cùng Region vẫn tách biệt; phân biệt Region, Zone, VPC, vSwitch, route table, security group và network ACL.
-- So sánh **VPC Peering Connection**, **Cloud Enterprise Network (CEN) với Transit Router (TR)** và **PrivateLink** theo phạm vi, định tuyến, mở rộng và chi phí.
-- Lập kế hoạch CIDR không chồng lấn; xác định đường đi và đường về của gói tin.
-- Kết nối hai VPC bằng VPC Peering và nhiều VPC bằng Enterprise Edition Transit Router trong cùng Region.
-- Thiết kế bảng định tuyến TR, **route table association**, **route propagation** và **route synchronization** để hạn chế kết nối ngoài ý muốn.
-- Chẩn đoán lỗi kết nối bằng route table, SG/NACL, Reachability Analyzer và quan sát traffic.
-- Đề xuất kiến trúc mở rộng, bảo mật và chi phí cho hệ thống nhiều nhóm ứng dụng.
+- Explain why two VPCs in the same Region remain isolated; distinguish Region, Zone, VPC, vSwitch, route table, security group, and network ACL.
+- Compare **VPC Peering Connection**, **Cloud Enterprise Network (CEN) with Transit Router (TR)**, and **PrivateLink** by scope, routing, scalability, and cost.
+- Plan non-overlapping CIDRs; trace the forward and return paths of packets.
+- Connect two VPCs using VPC Peering and multiple VPCs using an Enterprise Edition Transit Router in the same Region.
+- Design TR route tables, **route table association**, **route propagation**, and **route synchronization** to prevent unintended connectivity.
+- Diagnose connectivity failures using route tables, SGs/NACLs, Reachability Analyzer, and traffic observation.
+- Propose a scalable, secure, and cost-effective architecture for systems spanning multiple application groups.
 
-**Phạm vi:** tất cả VPC trong ví dụ đều ở **cùng một Region**. Kết nối liên Region yêu cầu thiết kế thêm và không được mặc định chỉ vì những VPC đã nằm trong cùng CEN.
+**Scope:** all VPCs in the examples are in the **same Region**. Inter-region connectivity requires additional design and is not implied merely because VPCs belong to the same CEN.
 
-## 2. Những khái niệm mạng cần phân biệt
+## 2. Network Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Ảnh hưởng tới kết nối nhiều VPC |
+| Concept | Meaning | Impact on Multi-VPC Connectivity |
 | --- | --- | --- |
-| **Region** | Khu vực địa lý triển khai | Bài này giả định cùng một Region; dịch vụ và giá vẫn phụ thuộc Region cụ thể |
-| **Availability Zone (AZ)** | Vùng hạ tầng trong Region | Chọn nhiều AZ để giảm rủi ro lỗi một AZ |
-| **VPC** | Mạng ảo độc lập với khối IPv4 CIDR riêng | Cần interconnect khi tài nguyên hai VPC giao tiếp qua IP riêng |
-| **vSwitch** | Phân mạng đặt trong một AZ thuộc VPC | Liên kết với route table; chứa ECS/ENI/endpoint |
-| **Route table** | Tập tuyến chọn next hop cho gói tin | Phải có tuyến đến VPC đối tác **và** tuyến quay về |
-| **Security group (SG)** | Lọc lưu lượng ở cấp instance/ENI tùy dịch vụ | Quy định nguồn, đích, giao thức và cổng được phép |
-| **Network ACL (NACL)** | Bộ lọc lưu lượng ở cấp vSwitch | Stateless; cần rule cho cả lượt đi và lượt về |
-| **Peering connection** | Kết nối riêng giữa một cặp VPC | Không có định tuyến bắc cầu (*non-transitive*) |
-| **CEN / Transit Router** | Mô hình kết nối các network instance qua bộ định tuyến trung tâm | Hỗ trợ nhiều VPC; có chính sách bảng tuyến tập trung |
-| **PrivateLink** | Công bố/tiêu thụ một dịch vụ qua endpoint riêng | Phù hợp chia sẻ API/dịch vụ cụ thể, không kết nối toàn bộ CIDR VPC |
+| **Region** | Geographic deployment area | This lesson assumes a single Region; services and pricing still depend on the specific Region |
+| **Availability Zone (AZ)** | Infrastructure zone within a Region | Choose multiple AZs to reduce single-AZ failure risk |
+| **VPC** | Independent virtual network with its own IPv4 CIDR block | Requires an interconnect when resources in two VPCs communicate via private IP |
+| **vSwitch** | Subnet placed in one AZ inside a VPC | Associated with a route table; hosts ECS/ENI/endpoints |
+| **Route table** | Set of routes selecting the next hop for packets | Must have a route to the peer VPC **and** a return route |
+| **Security group (SG)** | Traffic filter at the instance/ENI level depending on service | Specifies allowed source, destination, protocol, and ports |
+| **Network ACL (NACL)** | Traffic filter at the vSwitch level | Stateless; requires rules for both outbound and return traffic |
+| **Peering connection** | Private link between a pair of VPCs | No transitive routing (*non-transitive*) |
+| **CEN / Transit Router** | Model connecting network instances through a central router | Supports many VPCs; provides centralized route table policies |
+| **PrivateLink** | Exposes/consumes a single service via a private endpoint | Suitable for sharing specific APIs/services without connecting full VPC CIDRs |
 
-Kết nối riêng không đồng nghĩa mọi port được phép. **Routing quyết định nơi gói tin đi**, còn **SG/NACL, host firewall và quyền ứng dụng** quyết định lưu lượng có được xử lý hay không.
+Private connectivity does not mean all ports are open. **Routing determines where packets go**, whereas **SGs/NACLs, host firewalls, and application permissions** determine whether traffic is processed.
 
-Ví dụ: một máy ECS trong VPC ứng dụng gọi RDS qua địa chỉ nội bộ của RDS thuộc VPC khác. Trước khi kết nối DB thành công, cần ít nhất: RDS hỗ trợ mô hình kết nối từ VPC nguồn và cung cấp endpoint phù hợp; tuyến hai chiều hợp lệ; kiểm soát mạng cho cổng DB; quyền truy cập DB đúng; tên miền/địa chỉ DB trả về đích có thể truy cập.
+For example, an ECS instance in an application VPC calls RDS via the private address of an RDS instance in another VPC. Before the DB connection succeeds, at minimum: RDS must support connectivity from the source VPC and provide an appropriate endpoint; bidirectional routes must be valid; network controls must allow the DB port; DB access permissions must be correct; and the DB domain name/address must resolve to a reachable target.
 
-## 3. So sánh ba cách kết nối
+## 3. Comparing Three Connectivity Approaches
 
-| Tiêu chí | **VPC Peering** | **CEN Enterprise Edition TR** | **PrivateLink** |
+| Criterion | **VPC Peering** | **CEN Enterprise Edition TR** | **PrivateLink** |
 | --- | --- | --- | --- |
-| Mục đích | Kết nối IP riêng giữa **hai VPC** | Kết nối **nhiều VPC** cùng hub định tuyến | Cho client gọi **một dịch vụ** qua endpoint |
-| Số lượng kết nối | Mỗi cặp VPC cần peering nếu muốn trực tiếp liên lạc | Mỗi VPC gắn vào TR, chính sách route quyết định ai nhìn thấy ai | Mỗi dịch vụ có endpoint service và endpoint phù hợp |
-| Định tuyến bắc cầu | **Không** | Có thể định tuyến qua TR theo bảng route và policy | Không mang ý nghĩa transit toàn mạng |
-| Quản trị tuyến | Tuyến trên route table hai VPC | TR route table + association/propagation + VPC routes | DNS/endpoint, chính sách dịch vụ, SG |
-| Kết nối khác tài khoản | Có, cần bên nhận chấp nhận | Có, cần ủy quyền từ account sở hữu VPC | Có, theo cơ chế cho phép kết nối endpoint |
-| Cô lập giữa nhóm | Quản lý theo từng cặp và route | Nhiều TR route table để phân đoạn | Cô lập ở mức dịch vụ cung cấp |
-| Chi phí cùng Region | Theo tài liệu hiện hành: **không tính phí peering intra-region** | **Phí VPC connection và data forwarding** | Phí endpoint/service; tra báo giá hiện hành |
-| Lựa chọn điển hình | 2 VPC cần trao đổi nội bộ đơn giản | Nhiều VPC, nhiều tài khoản, chính sách mạng tập trung | Chỉ cần truy cập API chia sẻ giữa VPCs |
+| Purpose | Private IP connectivity between **two VPCs** | Connect **multiple VPCs** via a shared routing hub | Allow clients to call **one service** via an endpoint |
+| Number of connections | Each VPC pair needs a peering link for direct communication | Each VPC attaches to the TR; route policies decide who sees whom | Each service has an endpoint service and corresponding endpoints |
+| Transitive routing | **No** | Can route through TR per route tables and policies | Does not provide full-network transit |
+| Route management | Routes on both VPC route tables | TR route tables + association/propagation + VPC routes | DNS/endpoints, service policies, SGs |
+| Cross-account support | Yes, requires accepter approval | Yes, requires authorization from the VPC-owning account | Yes, via endpoint connection allowance mechanisms |
+| Isolation between groups | Managed per pair and per route | Multiple TR route tables for segmentation | Isolated at the exposed service level |
+| Intra-region cost | Per current documentation: **no intra-region peering fee** | **VPC connection and data forwarding fees** | Endpoint/service fees; check current pricing |
+| Typical choice | 2 VPCs needing simple internal exchange | Many VPCs, multiple accounts, centralized network policies | Only needing access to a shared API across VPCs |
 
-**Quy tắc chọn nhanh:** hai VPC có nhu cầu rõ ràng và route đơn giản có thể dùng Peering; ba VPC trở lên, nhiều nhóm vận hành hoặc cần phân đoạn tập trung thì đánh giá CEN Enterprise Edition TR; chỉ xuất bản một backend API cho nhiều bên tiêu thụ có thể cân nhắc PrivateLink.
+**Quick rule of thumb:** two VPCs with clear needs and simple routes can use Peering; three or more VPCs, multiple operating teams, or centralized segmentation requirements warrant evaluating CEN Enterprise Edition TR; exposing a single backend API to many consumers can leverage PrivateLink.
 
-CEN không tự tạo bảo mật Zero Trust; Peering không tự mở quyền truy cập mọi cổng; PrivateLink chỉ phù hợp khi dạng dịch vụ và sản phẩm hỗ trợ endpoint.
+CEN does not automatically create Zero Trust security; Peering does not automatically open all ports; PrivateLink applies only when the service type and product support endpoints.
 
-## 4. Thiết kế địa chỉ IP trước khi triển khai
+## 4. Designing IP Addressing Before Deployment
 
-**CIDR chồng lấn** là lỗi nền tảng khiến kết nối không hoạt động hoặc route không thể phân giải đúng. Hai VPC có thể tồn tại độc lập với CIDR giống nhau, nhưng nếu cần định tuyến trực tiếp giữa chúng, phải dùng khối địa chỉ **không chồng lấn**. Việc cùng Region không tự giải quyết xung đột.
+**Overlapping CIDRs** are a foundational error that prevents connectivity or makes routes unresolvable. Two VPCs can exist independently with identical CIDRs, but if direct routing between them is needed, they must use **non-overlapping** address blocks. Being in the same Region does not resolve CIDR conflicts.
 
-Ví dụ hệ thống thương mại điện tử đặt tại Region Singapore (`ap-southeast-1`), **các giá trị chỉ để học**:
+Example e-commerce system in the Singapore Region (`ap-southeast-1`), **values are for learning only**:
 
-| VPC | Mục đích | VPC CIDR | vSwitch AZ A | vSwitch AZ B |
+| VPC | Purpose | VPC CIDR | vSwitch AZ A | vSwitch AZ B |
 | --- | --- | --- | --- | --- |
-| `vpc-app` | ECS/ACK cho API | `10.10.0.0/16` | `10.10.1.0/24` | `10.10.2.0/24` |
-| `vpc-data` | Dịch vụ lưu trữ giao dịch | `10.20.0.0/16` | `10.20.1.0/24` | `10.20.2.0/24` |
-| `vpc-shared` | DNS, monitoring, dịch vụ chung | `10.30.0.0/16` | `10.30.1.0/24` | `10.30.2.0/24` |
-| `vpc-dev` | Lab và CI thử nghiệm | `10.40.0.0/16` | `10.40.1.0/24` | `10.40.2.0/24` |
+| `vpc-app` | ECS/ACK for APIs | `10.10.0.0/16` | `10.10.1.0/24` | `10.10.2.0/24` |
+| `vpc-data` | Transaction storage services | `10.20.0.0/16` | `10.20.1.0/24` | `10.20.2.0/24` |
+| `vpc-shared` | DNS, monitoring, shared services | `10.30.0.0/16` | `10.30.1.0/24` | `10.30.2.0/24` |
+| `vpc-dev` | Labs and CI testing | `10.40.0.0/16` | `10.40.1.0/24` | `10.40.2.0/24` |
 
-**Lưu ý:** AZ A/B chỉ biểu thị hai AZ khác nhau có hỗ trợ sản phẩm tại Region được chọn, **không phải tên AZ thực tế**. Khi tạo Enterprise Edition TR cần chọn vSwitch tại các AZ được hỗ trợ và để lại đủ địa chỉ IP trống cho ENI của TR.
+**Note:** AZ A/B only denote two distinct AZs that support the product in the selected Region, **not actual AZ names**. When creating an Enterprise Edition TR, select vSwitches in supported AZs and leave enough free IP addresses for TR ENIs.
 
-Khi lập địa chỉ cho dự án thực:
+When planning addressing for a real project:
 
-1. Kiểm kê VPC hiện có, subnet/vSwitch, mạng on-premises, VPN, kết nối thuê riêng và CIDR đối tác.
-2. Dành dải CIDR không trùng nhau cho từng môi trường và có khoảng dự phòng mở rộng.
-3. Thiết kế đủ không gian cho vSwitch, ACK pod/service CIDR, IP của node, endpoint và tăng trưởng.
-4. Kiểm tra tuyến hiện hành như `0.0.0.0/0`, tuyến NAT, peering và tuyến CEN trước khi tạo route mới.
-5. Ghi chủ sở hữu CIDR, Region, account và mục đích để review kiến trúc.
+1. Inventory existing VPCs, subnets/vSwitches, on-premises networks, VPNs, leased lines, and partner CIDRs.
+2. Reserve non-overlapping CIDR blocks for each environment with room for expansion.
+3. Allocate sufficient space for vSwitches, ACK pod/service CIDRs, node IPs, endpoints, and growth.
+4. Check existing routes such as `0.0.0.0/0`, NAT routes, peering routes, and CEN routes before adding new ones.
+5. Document CIDR owners, Regions, accounts, and purposes for architecture review.
 
-Các dải IPv4 riêng theo RFC 1918 gồm `10.0.0.0/8`, `172.16.0.0/12` và `192.168.0.0/16`. Khi bật một số **advanced settings mặc định** của Enterprise Edition TR, CEN có thể thêm ba tuyến tổng quát tới chính các dải này vào route table VPC. Phải kiểm tra tương tác với VPN/on-premises hoặc route đã tồn tại. Nếu route trùng đích, cần cấu hình thủ công hoặc điều chỉnh thiết kế. **Không mặc định rằng TR chỉ thêm tuyến chính xác tới từng VPC đối tác.**
+Private IPv4 ranges per RFC 1918 include `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16`. When certain **default advanced settings** of Enterprise Edition TR are enabled, CEN may add three broad routes for these ranges to VPC route tables. You must check interactions with VPN/on-premises or existing routes. If destination routes conflict, configure manually or adjust the design. **Do not assume the TR only adds exact routes to each peer VPC.**
 
-Nếu hai VPC đã trùng CIDR, ưu tiên **đổi địa chỉ hoặc di trú** một VPC. Một số trường hợp có thể dùng VPC NAT Gateway để dịch địa chỉ, nhưng NAT tăng chi phí, thay đổi cách quan sát IP nguồn và không tương đương định tuyến trực tiếp; cần thiết kế riêng.
+If two VPCs already have overlapping CIDRs, prioritize **re-addressing or migrating** one VPC. In some cases a VPC NAT Gateway can translate addresses, but NAT adds cost, changes source IP visibility, and is not equivalent to direct routing; it requires a separate design.
 
-## 5. Mô hình 1: VPC Peering cho kết nối từng cặp
+## 5. Pattern 1: VPC Peering for Pairwise Connectivity
 
-**VPC Peering Connection** cho phép tài nguyên ở hai VPC dùng IP riêng để liên lạc mà không cần internet gateway. Peering hỗ trợ **cùng tài khoản** hoặc **khác tài khoản**, cùng hoặc khác Region. Trong bài này chỉ dùng **cùng Region**.
+**VPC Peering Connection** enables resources in two VPCs to communicate using private IPs without an internet gateway. Peering supports **same-account** or **cross-account**, same-region or inter-region connections. This lesson uses **same-region** only.
 
 ~~~mermaid
 flowchart LR
@@ -97,64 +97,64 @@ flowchart LR
     RA --> P["Peering connection"]
     P --> RB["VPC data route table"]
     RB --> EB
-    EB -. "Đường về bằng route ngược" .-> EA
+    EB -. "Return path via reverse route" .-> EA
 ~~~
 
-### 5.1. Điều kiện chuẩn bị
+### 5.1. Prerequisites
 
-- Hai VPC tồn tại trong **cùng Region** và có CIDR không trùng.
-- Có quyền RAM phù hợp để tạo peering connection và quản lý route table. Với kết nối khác account, chủ VPC phía nhận cần **Accept** yêu cầu kết nối.
-- Xác định các vSwitch chứa tài nguyên sẽ giao tiếp, cùng route table gắn với từng vSwitch.
-- Thiết kế SG, NACL và host firewall theo **source CIDR/cổng cụ thể**, tránh cấp `0.0.0.0/0` khi không cần.
-- Nếu áp dụng lần đầu, kiểm tra yêu cầu kích hoạt **Cloud Data Transfer (CDT)** hoặc điều kiện sản phẩm theo console hiện hành.
+- Both VPCs exist in the **same Region** and have non-overlapping CIDRs.
+- Appropriate RAM permissions to create peering connections and manage route tables. For cross-account connections, the accepter VPC owner must **Accept** the connection request.
+- Identify the vSwitches hosting the communicating resources along with the route tables bound to each vSwitch.
+- Design SGs, NACLs, and host firewalls with **specific source CIDRs/ports**, avoiding `0.0.0.0/0` unless needed.
+- If using for the first time, check **Cloud Data Transfer (CDT)** activation requirements or current console product conditions.
 
-### 5.2. Các bước triển khai trên console
+### 5.2. Console Deployment Steps
 
-1. Mở **VPC Console → VPC Peering Connection**, chọn Region.
-2. Chọn **Create VPC Peering Connection**; khai báo VPC yêu cầu (`vpc-app`) và VPC nhận (`vpc-data`).
-3. Nếu cùng account, yêu cầu tự được chấp nhận. Nếu khác account, chủ VPC nhận phải **Accept** yêu cầu.
-4. Thêm **route hai chiều** trên đúng route table gắn với vSwitch chứa nguồn và đích; nếu console hỗ trợ tự thêm route thì kiểm tra kết quả thực tế.
-5. Cấu hình SG/NACL cho lưu lượng nghiệp vụ.
-6. Kiểm tra TCP/ICMP từ ECS nguồn và chiều ngược; sử dụng **Reachability Analyzer** khi có hỗ trợ.
+1. Open **VPC Console → VPC Peering Connection** and select the Region.
+2. Click **Create VPC Peering Connection**; specify the requester VPC (`vpc-app`) and accepter VPC (`vpc-data`).
+3. If same-account, the request is accepted automatically. If cross-account, the accepter VPC owner must **Accept** the request.
+4. Add **bidirectional routes** on the exact route tables bound to the vSwitches containing source and destination; if the console offers automatic route addition, verify the actual result.
+5. Configure SGs/NACLs for business traffic.
+6. Test TCP/ICMP from the source ECS and in reverse; use **Reachability Analyzer** when supported.
 
-Bảng tuyến ví dụ:
+Example route table:
 
-| Route table | Destination CIDR | Next hop | Lý do |
+| Route Table | Destination CIDR | Next Hop | Reason |
 | --- | --- | --- | --- |
-| Của vSwitch app | `10.20.0.0/16` | Peering `pcx-app-data` | App tới data |
-| Của vSwitch data | `10.10.0.0/16` | Cùng peering `pcx-app-data` | Data trả lời app |
+| App vSwitch route table | `10.20.0.0/16` | Peering `pcx-app-data` | App to data |
+| Data vSwitch route table | `10.10.0.0/16` | Same peering `pcx-app-data` | Data replies to app |
 
-Tên `pcx-app-data` ở đây là **bí danh minh họa**, không phải ID tài nguyên thật. Với mỗi route table đang gắn cho vSwitch có nguồn/đích, kiểm tra route riêng; tuyến đặt vào route table không sử dụng sẽ không giúp lưu lượng.
+The name `pcx-app-data` here is an **illustrative alias**, not a real resource ID. Inspect the specific route table bound to each vSwitch containing source/destination resources; routes placed in an unused route table will not carry traffic.
 
-### 5.3. Peering không chuyển tiếp bắc cầu
+### 5.3. Peering Is Non-Transitive
 
 ~~~mermaid
 flowchart LR
     A["VPC A"] <-->|Peering A-B| B["VPC B"]
     B <-->|Peering B-C| C["VPC C"]
-    A -.- X["Không có tuyến transit A → C qua B"]
+    A -.- X["No transit route A → C via B"]
     X -.- C
 ~~~
 
-Nếu VPC A peering với B và B peering với C, **A không thể dùng B như router để tới C** qua hai peering đó. Muốn A và C liên lạc trực tiếp phải tạo peering A–C và tuyến hai chiều, hoặc chọn kiến trúc CEN phù hợp.
+If VPC A peers with B and B peers with C, **A cannot use B as a router to reach C** across those two peering connections. For A and C to communicate directly, you must create an A–C peering connection with bidirectional routes, or choose a suitable CEN architecture.
 
-Với `n` VPC cần kết nối đầy đủ theo từng cặp, số peering tối đa là:
+With `n` VPCs requiring full pairwise connectivity, the maximum number of peering connections is:
 
 \[
   N_{\text{peering}} = \frac{n(n-1)}{2}
 \]
 
-Ví dụ 5 VPC trong full mesh cần **10 peering**, cùng nhiều route table phải quản lý. Peering đơn giản với hai VPC nhưng dễ tăng gánh nặng điều hành khi mạng lớn.
+For example, 5 VPCs in a full mesh require **10 peering connections**, plus many route tables to manage. Peering is simple for two VPCs but quickly increases operational overhead as the network grows.
 
-## 6. Mô hình 2: CEN Enterprise Edition Transit Router
+## 6. Pattern 2: CEN Enterprise Edition Transit Router
 
-**Cloud Enterprise Network (CEN)** kết nối các **network instance**. Trong mỗi CEN instance, một Region có **một Transit Router**; những VPC muốn giao tiếp qua cùng TR phải có kết nối (**attachment / VPC connection**) đến TR đó. Trong cùng Region, chúng dùng **intra-region connections**; **không cần inter-region connection hoặc bandwidth plan liên vùng**.
+**Cloud Enterprise Network (CEN)** connects **network instances**. Within each CEN instance, a Region has **one Transit Router**; VPCs that need to communicate through the same TR must have connections (**attachments / VPC connections**) to that TR. Within the same Region, they use **intra-region connections**; **no inter-region connection or inter-region bandwidth plan is needed**.
 
-Alibaba Cloud có **Basic Edition** và **Enterprise Edition** TR. Enterprise Edition là mô hình được khuyến nghị cho thiết kế mới; Basic Edition thuộc loại cũ, không còn mua mới tại đa số Region ngoài những Region CCN được hỗ trợ. Một số hành vi định tuyến khác nhau giữa hai phiên bản; phần tiếp theo nói về **Enterprise Edition TR**.
+Alibaba Cloud offers **Basic Edition** and **Enterprise Edition** TRs. Enterprise Edition is the recommended model for new designs; Basic Edition is legacy and is no longer available for new purchases in most Regions outside supported CCN Regions. Some routing behaviors differ between the two editions; the following sections cover **Enterprise Edition TR**.
 
 ~~~mermaid
 flowchart TB
-    subgraph R["Cùng một Region – CEN instance cen-company"]
+    subgraph R["Same Region – CEN instance cen-company"]
       TR["Enterprise Edition Transit Router"]
       A["VPC app: 10.10.0.0/16"] <-->|Attachment app| TR
       D["VPC data: 10.20.0.0/16"] <-->|Attachment data| TR
@@ -163,102 +163,102 @@ flowchart TB
     end
 ~~~
 
-Bốn attachment **không có nghĩa bốn VPC tự động được phép truy cập mọi VPC còn lại**. Khả năng liên lạc phụ thuộc TR route table association, propagation, tuyến từ VPC tới TR, SG, NACL và chính sách ứng dụng.
+Four attachments **do not mean all four VPCs are automatically allowed to access every other VPC**. Reachability depends on TR route table association, propagation, routes from VPC to TR, SGs, NACLs, and application policies.
 
-### 6.1. CEN TR có ba yếu tố định tuyến
+### 6.1. Three Routing Elements of CEN TR
 
-**(a) Attachment — kết nối VPC vào TR.** Enterprise Edition TR dùng ENI đặt trong vSwitch hỗ trợ ở VPC. Với Region nhiều AZ, thường phải chọn **ít nhất hai vSwitch ở hai AZ khác nhau** mà TR hỗ trợ và còn IP trống; cấu hình này hỗ trợ khôi phục trước sự cố AZ.
+**(a) Attachment — connecting a VPC to a TR.** Enterprise Edition TR places ENIs in supported vSwitches within the VPC. In multi-AZ Regions, you are typically required to select **at least two vSwitches in two different AZs** supported by the TR with available IPs; this configuration supports recovery from an AZ failure.
 
-**(b) Route table association — chọn bảng tuyến cho lưu lượng đi vào.** Một attachment liên kết với **một** TR route table. Khi packet đến TR từ attachment đó, TR dùng bảng tuyến đã association để quyết định next hop.
+**(b) Route table association — selecting the route table for inbound traffic.** An attachment associates with **one** TR route table. When a packet arrives at the TR from that attachment, the TR uses the associated route table to determine the next hop.
 
-**(c) Route propagation — đưa tuyến vào TR route table.** Attachment có thể quảng bá các tuyến của VPC vào TR route table. Một route table chỉ chuyển tiếp tới đích nếu có tuyến phù hợp (học được hoặc tĩnh).
+**(c) Route propagation — populating routes into a TR route table.** An attachment can advertise its VPC routes into TR route tables. A route table forwards to a destination only if it contains a matching route (learned or static).
 
 ~~~text
-Nguồn ECS trong VPC A
-  ↓ (VPC A route table: đích VPC B → TR)
+Source ECS in VPC A
+  ↓ (VPC A route table: dest VPC B → TR)
 Attachment A / ENI
-  ↓ (Association quyết định tra TR route table nào)
+  ↓ (Association decides which TR route table to look up)
 Transit Router route table
-  ↓ (Tìm tuyến đã propagate hoặc static tới attachment B)
+  ↓ (Finds propagated or static route to attachment B)
 Attachment B / ENI
   ↓ (VPC B / vSwitch / SG / NACL)
-ECS đích trong VPC B
+Destination ECS in VPC B
 
-Reply từ B về A: cần tuyến và chính sách hợp lệ theo chiều ngược.
+Reply from B to A: requires valid routes and policies in the reverse direction.
 ~~~
 
-**Association không giống propagation.** Attachment liên kết với bảng tuyến X để **đọc tuyến khi gửi traffic vào TR**, nhưng có thể quảng bá CIDR của mình vào một hoặc nhiều bảng tuyến khác. Tách hai thao tác này giúp xây dựng phân đoạn mạng.
+**Association is not the same as propagation.** An attachment associates with route table X to **read routes when sending traffic into the TR**, yet it can propagate its own CIDR into one or more other route tables. Separating these two operations enables network segmentation.
 
-### 6.2. Route synchronization và tuyến trong VPC
+### 6.2. Route Synchronization and VPC Routes
 
-Một lỗi phổ biến là **TR đã học CIDR của VPC B**, nhưng ECS ở VPC A không gửi gói tin tới TR do route table của VPC A thiếu next hop. Với Enterprise Edition TR:
+A common mistake is that **the TR has learned VPC B's CIDR**, yet ECS instances in VPC A fail to send packets to the TR because VPC A's route table lacks the next hop. With Enterprise Edition TR:
 
-- Khi tạo VPC connection, tùy **advanced settings**, hệ thống có thể tự đặt **ba route tổng quát RFC 1918** với next hop trỏ TR vào các VPC route table. Những tuyến này không thay thế kiểm tra route conflict.
-- Khi **Route Synchronization** được bật, tuyến từ TR route table được đồng bộ xuống các route table VPC theo cơ chế được hỗ trợ. Tính năng này **không mặc định bật** chỉ vì bạn đã tạo attachment.
-- Nếu không dùng hai cơ chế trên, tạo route VPC cần thiết **thủ công** với đích cụ thể và next hop là VPC connection/TR tương ứng.
-- Route synchronization sử dụng quota tuyến; tắt nó có thể **rút các tuyến đã đồng bộ**, làm gián đoạn đường mạng.
+- When creating a VPC connection, depending on **advanced settings**, the system may automatically add **three broad RFC 1918 routes** pointing to the TR in the VPC route tables. These routes do not replace route conflict checks.
+- When **Route Synchronization** is enabled, routes from the TR route table are synchronized down to VPC route tables via supported mechanisms. This feature is **not enabled by default** simply because you created an attachment.
+- If neither mechanism is used, create the required VPC routes **manually** with specific destinations and the corresponding VPC connection/TR as the next hop.
+- Route synchronization consumes route quotas; disabling it can **withdraw synchronized routes**, disrupting network paths.
 
-| Thao tác | Điểm đặt | Câu hỏi phải trả lời |
+| Operation | Where It Applies | Question It Answers |
 | --- | --- | --- |
-| **TR route propagation** | Từ VPC attachment vào TR route table | TR có biết địa chỉ mạng đích không? |
-| **TR route table association** | Attachment sử dụng TR route table nào | Gói tin vào TR sẽ tra bảng tuyến nào? |
-| **VPC route / route synchronization** | Tuyến từ nguồn trong VPC hướng đến TR | Gói tin từ ECS có đi đến TR ngay từ đầu không? |
+| **TR route propagation** | From VPC attachment into a TR route table | Does the TR know the destination network address? |
+| **TR route table association** | Which TR route table an attachment uses | Which route table will a packet entering the TR consult? |
+| **VPC route / route synchronization** | Routes from sources inside the VPC toward the TR | Do packets from ECS reach the TR in the first place? |
 
-Không tự động gộp các khái niệm trên thành một thao tác “bật CEN”. Khi troubleshooting, kiểm tra từng bảng tuyến theo **đường đi cụ thể**.
+Do not lump these concepts into a single "enable CEN" step. When troubleshooting, inspect each route table along the **specific path**.
 
-## 7. Thực hành CEN: kết nối ba VPC cùng Region
+## 7. CEN Hands-On: Connecting Three VPCs in the Same Region
 
-Giả sử chỉ ba VPC `vpc-app`, `vpc-data`, `vpc-shared` cần giao tiếp qua IP riêng. Môi trường là **lab với tài khoản và tài nguyên thử nghiệm**, tại một Region có hỗ trợ Enterprise Edition TR.
+Suppose only three VPCs—`vpc-app`, `vpc-data`, and `vpc-shared`—need to communicate over private IPs. The environment is a **lab with test accounts and resources**, in a Region supporting Enterprise Edition TR.
 
-### 7.1. Điều kiện trước khi tạo
+### 7.1. Prerequisites
 
-1. Đã có ba VPC với CIDR **không chồng lấn** (`10.10.0.0/16`, `10.20.0.0/16`, `10.30.0.0/16`).
-2. Mỗi VPC có vSwitch tại AZ được TR hỗ trợ; với Region đa AZ, ưu tiên hai AZ và còn IP cho ENI của TR.
-3. Có RAM permission đủ để tạo CEN, TR, VPC connection và cấu hình tuyến. Trong môi trường nhiều account, có ủy quyền từ chủ VPC.
-4. Đã xác định endpoint/port để kiểm thử (ví dụ ECS app → ECS mock DB qua TCP 3306), không thử trên database thật chưa phê duyệt.
-5. Đã biết route mặc định, peering và VPN hiện có để tránh xung đột.
+1. Three existing VPCs with **non-overlapping** CIDRs (`10.10.0.0/16`, `10.20.0.0/16`, `10.30.0.0/16`).
+2. Each VPC has vSwitches in AZs supported by the TR; in multi-AZ Regions, prefer two AZs with free IPs for TR ENIs.
+3. Sufficient RAM permissions to create CEN, TR, VPC connections, and configure routes. In multi-account setups, obtain authorization from the VPC owners.
+4. Defined endpoints/ports for testing (e.g., app ECS → mock DB ECS over TCP 3306); do not test against unapproved live databases.
+5. Known default routes, peering connections, and VPNs to avoid conflicts.
 
-### 7.2. Tạo CEN và TR
+### 7.2. Create CEN and TR
 
-1. Mở **CEN Console**, chọn **Create CEN Instance**; đặt tên `cen-company-lab`.
-2. Trong CEN instance, chọn **Create Transit Router** ở Region chứa ba VPC.
-3. Chọn **Enterprise Edition** khi Region hỗ trợ; ghi lại TR ID và Region.
-4. Kiểm tra trạng thái TR sẵn sàng trước khi kết nối VPC.
+1. Open the **CEN Console**, select **Create CEN Instance**, and name it `cen-company-lab`.
+2. Inside the CEN instance, select **Create Transit Router** in the Region hosting the three VPCs.
+3. Choose **Enterprise Edition** when supported by the Region; record the TR ID and Region.
+4. Verify that the TR status is active/ready before attaching VPCs.
 
-### 7.3. Tạo các VPC connection
+### 7.3. Create VPC Connections
 
-1. Mở chi tiết TR, chọn **Create Connection → Intra-region Connection**.
-2. Chọn loại **VPC**, chọn `vpc-app`, đặt attachment name như `app-attach`.
-3. Chọn vSwitch ở AZ được hỗ trợ và đủ IP. Xác minh account thanh toán nếu có lựa chọn **payer**.
-4. Với lab full connectivity, có thể giữ **association với default TR route table** và **propagation vào bảng mặc định** để đơn giản; kiểm tra tùy chọn **auto-add routes to VPC** vì có thể tạo ba tuyến RFC 1918.
-5. Lặp lại cho `vpc-data` và `vpc-shared`; vào **Intra-region Connections** xem đủ ba connection ở trạng thái hoạt động.
-6. Vào **TR route tables → route entries** xem đã học CIDR của ba VPC. Vào route table của từng VPC xem tuyến tới các CIDR đối tác có next hop trỏ về TR.
+1. Open TR details and select **Create Connection → Intra-region Connection**.
+2. Choose type **VPC**, select `vpc-app`, and set an attachment name such as `app-attach`.
+3. Choose vSwitches in supported AZs with sufficient IPs. Verify the billing account if a **payer** option is present.
+4. For a full-connectivity lab, you may keep **association with the default TR route table** and **propagation to the default table** for simplicity; check the **auto-add routes to VPC** option because it may create three RFC 1918 routes.
+5. Repeat for `vpc-data` and `vpc-shared`; check **Intra-region Connections** to verify all three connections are active.
+6. Go to **TR route tables → route entries** to confirm the three VPC CIDRs are learned. Check each VPC's route table to confirm routes to peer CIDRs have the TR as next hop.
 
-**Không làm trực tiếp trên production theo hướng dẫn lab.** Default route table đủ cho lab nhưng có thể khiến tất cả attachment có tuyến tới nhau. Môi trường thật nên chọn route table/propagation theo nguyên tắc **chỉ những luồng được phép mới có tuyến**, rồi tiếp tục kiểm soát ở SG/NACL và ứng dụng.
+**Do not follow lab full-connectivity shortcuts directly on production.** The default route table suffices for a lab but can give every attachment routes to every other attachment. Real environments should configure route tables/propagation on the principle that **only permitted flows have routes**, then enforce further controls in SGs/NACLs and applications.
 
-### 7.4. Kiểm tra các lớp mạng
+### 7.4. Verify Network Layers
 
-| Kiểm tra | Vị trí | Kết quả mong đợi |
+| Check | Location | Expected Result |
 | --- | --- | --- |
-| Attachment A/B/C | TR → Intra-region Connections | Cả ba connection hoạt động |
-| TR association | TR route table | Mỗi attachment gắn với bảng đúng dự kiến |
-| TR propagation / route entry | TR route table | CIDR ba VPC ở bảng cần thiết, không overlap/conflict |
-| Tuyến từ VPC A | Route table vSwitch ECS A | Có tuyến tới `10.20.0.0/16` và `10.30.0.0/16` qua TR |
-| Tuyến từ VPC B | Route table vSwitch ECS B | Có route quay về `10.10.0.0/16` |
-| SG và NACL | ECS/vSwitch mỗi bên | Cho phép đúng traffic và chiều trả lời |
-| Connectivity test | ECS A → ECS B | Kết nối TCP trên cổng nghiệp vụ được phép |
+| Attachments A/B/C | TR → Intra-region Connections | All three connections active |
+| TR association | TR route table | Each attachment bound to the expected table |
+| TR propagation / route entry | TR route table | Three VPC CIDRs present in needed tables, no overlap/conflict |
+| Routes from VPC A | Route table of ECS A's vSwitch | Routes to `10.20.0.0/16` and `10.30.0.0/16` via TR |
+| Routes from VPC B | Route table of ECS B's vSwitch | Return route to `10.10.0.0/16` |
+| SGs and NACLs | ECS/vSwitch on each side | Allow expected traffic and return direction |
+| Connectivity test | ECS A → ECS B | TCP connection succeeds on the business port |
 
-Nếu lab dùng **advanced settings tự động**, tuyến VPC có thể là các mạng RFC 1918 tổng quát thay vì CIDR cụ thể. Khi kiểm tra, đánh giá **tuyến thực tế khớp đích và next hop**, không dựa vào giả định route phải có đúng ký hiệu `/16`.
+If the lab used **automatic advanced settings**, VPC routes may appear as broad RFC 1918 prefixes instead of specific CIDRs. When verifying, evaluate **actual routes matching the destination and next hop**, rather than assuming the route must literally use `/16` notation.
 
-## 8. Phân đoạn lưu lượng bằng TR route table
+## 8. Traffic Segmentation Using TR Route Tables
 
-Trong mô hình nhiều tài khoản, kết nối thành công **không đồng nghĩa mọi mạng nên truy cập chéo nhau**. Một mô hình phổ biến là *hub-and-spoke*: `vpc-app`, `vpc-data`, `vpc-dev` là các nhánh; `vpc-shared` chứa dịch vụ DNS, monitoring hoặc inspection được duyệt.
+In multi-account models, successful connectivity **does not mean every network should cross-access every other network**. A common pattern is *hub-and-spoke*: `vpc-app`, `vpc-data`, and `vpc-dev` are spokes; `vpc-shared` holds approved DNS, monitoring, or inspection services.
 
-Ví dụ mục tiêu:
+Example objectives:
 
-- `app` cần liên lạc `data` trên cổng ứng dụng quy định, và dùng một số dịch vụ trong `shared`.
-- `dev` chỉ cần một số dịch vụ `shared`, **không** cần đường mạng tới `data` production.
-- `data` chỉ trả lời những luồng hợp lệ từ `app`, không cho nhánh thử nghiệm truy cập.
+- `app` needs to reach `data` on designated application ports and use certain services in `shared`.
+- `dev` only needs certain `shared` services and must **not** have a network path to production `data`.
+- `data` only replies to valid flows from `app` and does not allow access from the test spoke.
 
 ~~~mermaid
 flowchart TB
@@ -266,175 +266,175 @@ flowchart TB
     D["Attachment data"] --> TD["TR route table: rt-data"]
     S["Attachment shared"] --> TS["TR route table: rt-shared"]
     DEV["Attachment dev"] --> TV["TR route table: rt-dev"]
-    TA -. "Các tuyến cho phép" .-> D
-    TA -. "Các tuyến cho phép" .-> S
-    TD -. "Đường về được cho phép" .-> A
-    TV -. "Chỉ có tuyến shared" .-> S
-    TV -.- X["Không học tuyến data-prod"]
+    TA -. "Allowed routes" .-> D
+    TA -. "Allowed routes" .-> S
+    TD -. "Allowed return path" .-> A
+    TV -. "Shared routes only" .-> S
+    TV -.- X["Does not learn data-prod routes"]
 ~~~
 
-Ma trận **mong muốn**, cần hiện thực bằng association + propagation/static route tại **các bảng cụ thể**:
+**Target** matrix, implemented via association + propagation/static routes on **specific tables**:
 
-| Nguồn → đích | App | Data | Shared | Dev |
+| Source → Destination | App | Data | Shared | Dev |
 | --- | ---: | ---: | ---: | ---: |
-| **App** | Nội bộ | Có | Có | Không |
-| **Data** | Có, cho luồng trả lời hợp lệ | Nội bộ | Có nếu cần | Không |
-| **Shared** | Có theo dịch vụ | Có nếu cần | Nội bộ | Có theo dịch vụ |
-| **Dev** | Không | Không | Có | Nội bộ |
+| **App** | Internal | Yes | Yes | No |
+| **Data** | Yes, for valid return flows | Internal | Yes if needed | No |
+| **Shared** | Yes per service | Yes if needed | Internal | Yes per service |
+| **Dev** | No | No | Yes | Internal |
 
-**Lưu ý kỹ thuật:** route table chỉ giới hạn khả năng định tuyến, **không biết trạng thái session**. Nếu một route B→A tồn tại để trả lời, theo định tuyến thuần túy B cũng có thể chủ động gửi gói tới A. Dùng SG (stateful), NACL (stateless), firewall hoặc policy dịch vụ để đảm bảo hướng truy cập và port đúng mục tiêu.
+**Technical note:** route tables only restrict routing reachability and are **unaware of session state**. If a B→A route exists for replies, purely at the routing layer B can also initiate packets toward A. Use SGs (stateful), NACLs (stateless), firewalls, or service policies to enforce access direction and ports.
 
-**Quy trình hiện thực:**
+**Implementation procedure:**
 
-1. Tạo các TR route table cho từng miền bảo mật hoặc nhóm có cùng quyền kết nối.
-2. **Associate** attachment mỗi nhóm vào bảng tuyến mà traffic **đi từ** nhóm đó sẽ sử dụng.
-3. Cấu hình **propagation** hoặc static routes vào từng bảng chỉ cho đích cần thiết, bao gồm tuyến trả lời.
-4. Cấu hình tuyến từ VPC vào TR phù hợp; nếu dùng route synchronization, xác nhận tuyến đồng bộ từ đúng TR route table.
-5. Đặt SG/NACL với nguồn và cổng tối thiểu; kiểm thử cả **positive** và **negative** theo ma trận.
+1. Create TR route tables for each security domain or group sharing the same connectivity permissions.
+2. **Associate** each group's attachment with the route table that traffic **originating from** that group will consult.
+3. Configure **propagation** or static routes into each table only for necessary destinations, including return routes.
+4. Configure appropriate VPC-to-TR routes; if using route synchronization, confirm routes sync from the intended TR route table.
+5. Configure SGs/NACLs with minimal sources and ports; run both **positive** and **negative** tests against the matrix.
 
-Trong doanh nghiệp lớn, có thể triển khai **inspection VPC** và Cloud Firewall, nhưng cần thiết kế đường đi/đường về tránh bất đối xứng và bảo đảm HA cho điểm kiểm tra. Chỉ gắn firewall ở VPC shared không bảo đảm mọi traffic qua firewall.
+In large enterprises, an **inspection VPC** and Cloud Firewall can be deployed, but forward and return paths must be designed to avoid asymmetry and ensure HA at the inspection point. Simply placing a firewall in the shared VPC does not guarantee all traffic passes through it.
 
-## 9. Kết nối VPC khác tài khoản trong cùng Region
+## 9. Connecting Cross-Account VPCs in the Same Region
 
-Một tổ chức dùng **Resource Directory** có thể có các member account riêng cho production, development, security và network hub. Kết nối cross-account hỗ trợ Peering hoặc CEN, nhưng phải phân biệt quyền quản trị và quyền truy cập dữ liệu.
+An organization using **Resource Directory** may have separate member accounts for production, development, security, and a network hub. Cross-account connectivity supports Peering or CEN, but administrative permissions must be separated from data access permissions.
 
-**VPC Peering cross-account:**
+**Cross-account VPC Peering:**
 
-1. Account chủ VPC gửi tạo peering connection tới account/VPC bên nhận.
-2. Chủ VPC bên nhận **Accept** yêu cầu.
-3. Mỗi bên định cấu hình route trên route table mình sở hữu.
-4. Cả hai bên kiểm tra SG, NACL, route và policy dịch vụ.
+1. The requester VPC's account creates a peering connection pointing to the accepter account/VPC.
+2. The accepter VPC owner **Accepts** the request.
+3. Each side configures routes on the route tables it owns.
+4. Both sides verify SGs, NACLs, routes, and service policies.
 
-**CEN cross-account:**
+**Cross-account CEN:**
 
-1. Chọn account sở hữu **CEN/TR** (thường network-hub account) và account sở hữu VPC.
-2. Account sở hữu VPC **ủy quyền** cho account/TR được chỉ định kết nối VPC qua cơ chế Alibaba Cloud hỗ trợ.
-3. Từ CEN/TR, tạo attachment tới VPC đã được ủy quyền.
-4. Cấu hình association, propagation, tuyến VPC và kiểm soát lưu lượng; chỉ ủy quyền **không tự tạo kết nối mạng**.
-5. Xác nhận account chịu phí connection/data forwarding và quy trình phê duyệt thay đổi.
+1. Identify the account owning the **CEN/TR** (typically a network-hub account) and the accounts owning the VPCs.
+2. The VPC-owning account **authorizes** the designated account/TR to connect to its VPC via supported Alibaba Cloud mechanisms.
+3. From the CEN/TR, create attachments to the authorized VPCs.
+4. Configure association, propagation, VPC routes, and traffic controls; authorization alone **does not automatically establish network connectivity**.
+5. Confirm which account pays connection/data forwarding fees and establish a change approval process.
 
-RAM permission để **quản trị** kết nối (ai được attach, sửa route) khác với SG/NACL và quyền ứng dụng để **sử dụng** kết nối. Nếu developer có quyền đọc CEN, điều đó không đồng nghĩa ECS của họ kết nối được DB; cấu hình mạng mở cũng không tự cấp tài khoản DB hay quyền OSS.
+RAM permissions to **administer** connectivity (who can attach or edit routes) are distinct from SGs/NACLs and application permissions to **use** connectivity. If a developer has read access to CEN, that does not mean their ECS can connect to a DB; open network paths also do not grant DB accounts or OSS permissions.
 
-Với cùng Region, không cần inter-region connection chỉ vì hai VPC thuộc **khác account**; cần ủy quyền đúng, attachment và tuyến đúng.
+Within the same Region, no inter-region connection is needed simply because two VPCs belong to **different accounts**; proper authorization, attachments, and routes are what is required.
 
-## 10. Bảo mật: kết nối IP không bằng quyền truy cập ứng dụng
+## 10. Security: IP Connectivity Does Not Equal Application Access
 
-| Lớp | Kiểm tra thiết yếu | Ví dụ |
+| Layer | Essential Check | Example |
 | --- | --- | --- |
-| CEN TR / Peering routes | Chỉ có tuyến giữa nhóm được phép | `dev` không có route tới `data-prod` |
-| SG nguồn | Cho phép egress đến đích/cổng cần thiết | ECS app → TCP 3306 trên data-test |
-| SG đích | Cho phép ingress từ CIDR/SG hợp lệ theo khả năng sản phẩm | ECS mock DB nhận TCP 3306 từ `10.10.1.0/24` |
-| NACL hai phía | Cho phép cả request và response ở vSwitch | Stateless: mở port trả lời phù hợp |
-| Host firewall | Không chặn gói tin khi đã qua mạng | `firewalld`/`iptables`/Windows Firewall |
-| DNS | Tên nội bộ trỏ đúng IP riêng trong VPC đích | `db.internal.example` → `10.20.1.20` |
-| TLS và xác thực ứng dụng | Mã hóa, định danh dịch vụ, secret tối thiểu | Kết nối DB qua TLS, account DB chỉ có quyền cần |
-| RAM/Resource policy | Quyền truy cập API điều khiển/OSS/RDS | RAM role gọi API quản trị; bucket policy cho object |
-| Log và giám sát | Quan sát lưu lượng và thay đổi cấu hình | Flow logs, ActionTrail, CloudMonitor, alert |
+| CEN TR / Peering routes | Routes exist only between permitted groups | `dev` has no route to `data-prod` |
+| Source SG | Allow egress to required destination/port | App ECS → TCP 3306 on data-test |
+| Destination SG | Allow ingress from valid CIDR/SG per product support | Mock DB ECS allows TCP 3306 from `10.10.1.0/24` |
+| Both-side NACLs | Allow both request and response at the vSwitch | Stateless: open appropriate reply ports |
+| Host firewall | Does not drop packets after network transit | `firewalld`/`iptables`/Windows Firewall |
+| DNS | Internal name resolves to the right private IP in target VPC | `db.internal.example` → `10.20.1.20` |
+| TLS and app auth | Encryption, service identity, least-privilege secrets | DB connection over TLS, DB account with minimal privileges |
+| RAM/Resource policy | Permissions to access control/OSS/RDS APIs | RAM role calling management APIs; bucket policy for objects |
+| Logging and monitoring | Observe traffic and configuration changes | Flow logs, ActionTrail, CloudMonitor, alerts |
 
-**Security group là stateful**: lưu lượng phản hồi của kết nối hợp lệ được xử lý theo trạng thái. **Network ACL là stateless**: phải thiết lập rule ingress/egress theo cả hai chiều và cổng trả lời (thường ephemeral ports). Nếu cả SG và NACL cùng tồn tại, các điều kiện cần thiết đều phải cho phép.
+**Security groups are stateful**: return traffic for valid connections is permitted by state tracking. **Network ACLs are stateless**: ingress/egress rules must be configured in both directions including reply ports (typically ephemeral ports). When both SG and NACL are present, all required conditions in both must permit the traffic.
 
-Với backend dùng **OSS hoặc RDS**, đường giao tiếp có thể có **endpoint và chính sách riêng**. Không suy rằng mọi dịch vụ managed đều dùng cùng mô hình IP như ECS. Kiểm tra hướng dẫn của chính sản phẩm: kết nối RDS từ VPC khác có thể cần tính năng/endpoint hỗ trợ và whitelist hoặc cấu hình bổ sung; OSS dùng endpoint theo Region, có thể không cần luồng VPC-to-VPC như kết nối ECS trực tiếp.
+For backends using **OSS or RDS**, communication paths may use **dedicated endpoints and policies**. Do not assume every managed service follows the same IP model as ECS. Check the specific product guide: accessing RDS from another VPC may require supported features/endpoints and whitelists or extra configuration; OSS uses regional endpoints and may not require VPC-to-VPC routing like direct ECS communication.
 
-**Nên thử cổng thật** thay vì chỉ dùng `ping`: nhiều host/SG không cho ICMP, và ping thành công không chứng minh TCP 3306 hoặc HTTPS 443 thông suốt.
+**Test the actual port** rather than relying solely on `ping`: many hosts/SGs block ICMP, and a successful ping does not prove TCP 3306 or HTTPS 443 is open.
 
-## 11. Quan sát, thử đường đi và xử lý sự cố
+## 11. Observation, Path Testing, and Troubleshooting
 
-### 11.1. Thử kết nối từ ECS nguồn
+### 11.1. Testing Connectivity from a Source ECS
 
-Lệnh trên ECS Linux trong lab, thay địa chỉ giả định bằng IP thực của máy đích:
+Commands on a Linux ECS in a lab—replace placeholder addresses with real target host IPs:
 
 ~~~bash
-# ICMP chỉ có ý nghĩa khi SG/NACL/OS máy đích cho phép.
+# ICMP is only meaningful if allowed by the target SG/NACL/OS.
 ping -c 4 10.20.1.20
 
-# Thử cổng TCP nghiệp vụ trên service test thật đang lắng nghe.
-# nc cần cài sẵn hoặc dùng công cụ tương đương.
+# Test the business TCP port on a real listening test service.
+# nc must be pre-installed, or use an equivalent tool.
 nc -vz -w 3 10.20.1.20 3306
 
-# Nếu thử HTTP(S), cần endpoint ứng dụng thực.
+# If testing HTTP(S), a real application endpoint is required.
 curl --connect-timeout 5 --max-time 10 -v http://10.30.1.30:8080/health
 ~~~
 
-Ví dụ PowerShell trên Windows ECS:
+PowerShell example on a Windows ECS:
 
 ~~~powershell
 Test-NetConnection -ComputerName 10.20.1.20 -Port 3306
 ~~~
 
-Lệnh trên **không phải kết quả chạy thật**; IP và cổng phải thay theo môi trường lab. Nếu port 3306 không có service lắng nghe thì connection refused có thể chứng minh đường mạng đến host, nhưng **không** chứng minh kết nối database thành công.
+The commands above **are not live execution output**; IPs and ports must be replaced for your lab environment. If nothing is listening on port 3306, "connection refused" can prove the network path reaches the host, but it does **not** prove database connectivity works.
 
-### 11.2. Dùng Reachability Analyzer và logs
+### 11.2. Using Reachability Analyzer and Logs
 
-- **Network Intelligence Service (NIS) Reachability Analyzer** giúp phân tích cấu hình đường mạng, route, SG/NACL, peering để tìm chỗ không tới được mà không nhất thiết gửi lưu lượng thật.
-- Với CEN, xem **Network Topology**, trạng thái VPC attachments, **TR route table**, route conflict và **CEN flow logs** nếu Region/sản phẩm hỗ trợ.
-- Với lưu lượng và chi phí, xem chỉ số **monitoring/metering** của VPC connection trên TR và đối chiếu CloudMonitor.
-- **ActionTrail** giúp truy nguyên ai đổi route, attachment hoặc SG khi cấu hình và API tương ứng được ghi nhận.
-- Thu **thời điểm, nguồn IP/vSwitch/SG, đích IP/cổng, VPC/route table ID, attachment ID và hướng lưu lượng** khi mở ticket.
+- **Network Intelligence Service (NIS) Reachability Analyzer** analyzes network path configurations, routes, SGs/NACLs, and peering to pinpoint blocks without necessarily sending live traffic.
+- For CEN, inspect **Network Topology**, VPC attachment status, **TR route tables**, route conflicts, and **CEN flow logs** if supported by the Region/product.
+- For traffic and cost, check **monitoring/metering** metrics on the TR's VPC connections and cross-reference CloudMonitor.
+- **ActionTrail** helps trace who modified routes, attachments, or SGs when corresponding configurations and API calls are logged.
+- Collect **timestamp, source IP/vSwitch/SG, destination IP/port, VPC/route table ID, attachment ID, and traffic direction** when opening a support ticket.
 
-### 11.3. Runbook khoanh vùng từ ngoài vào trong
+### 11.3. Outside-In Isolation Runbook
 
-| Triệu chứng | Nguyên nhân hay gặp | Nơi kiểm tra |
+| Symptom | Common Cause | Where to Check |
 | --- | --- | --- |
-| Tạo Peering không thành công | CIDR chồng lấn, thiếu quyền, khác account chưa Accept | VPC Peering, RAM, account nhận |
-| Peering Active nhưng không kết nối được | Thiếu tuyến một chiều hoặc route đặt sai bảng | Route table vSwitch mỗi phía |
-| CEN có hai attachment Active nhưng không ping được | Association/propagation sai, thiếu tuyến VPC→TR | TR route tables, VPC route tables |
-| Một số subnet đi được, subnet khác không | vSwitch dùng route table khác; CIDR overlap từng phần | vSwitch, route conflict |
-| Traffic chỉ đi một chiều | Route quay về thiếu hoặc NACL chặn gói trả lời | Route hai chiều, SG/NACL, firewall |
-| TCP timeout nhưng ICMP được | Cổng bị chặn hoặc server không lắng nghe | SG, NACL, host firewall, service port |
-| Sau khi thêm peering bắt đầu lỗi | Route giữa peering và CEN chồng lấn/ưu tiên khác | System/custom routes, route conflict |
-| CEN cross-account đã ủy quyền nhưng không đi được | Hai VPC chưa attach cùng CEN/TR, thiếu tuyến | CEN instance/Region/TR/attachment |
-| Độ trễ tăng ở một AZ | ENI TR nằm AZ khác hoặc đường đi vòng | AZ/vSwitch gắn TR, latency từng AZ |
-| Bật route sync rồi mất đường mạng | Route mới/rút route, quota, đổi TR route table | Đồng bộ route, quota, diff trước/sau |
-| Chi phí tăng khi thêm VPC | Phí connection + data forwarding của Enterprise Edition TR | Báo giá, metering, payer account |
+| Peering creation fails | Overlapping CIDRs, missing permissions, cross-account not Accepted | VPC Peering, RAM, accepter account |
+| Peering Active but no connectivity | Missing one-way route or route placed in wrong table | Each side's vSwitch route table |
+| CEN has two Active attachments but ping fails | Wrong association/propagation, missing VPC→TR route | TR route tables, VPC route tables |
+| Some subnets work, others fail | vSwitches use different route tables; partial CIDR overlap | vSwitch bindings, route conflicts |
+| Traffic works in one direction only | Missing return route or NACL blocks reply packets | Bidirectional routes, SGs/NACLs, firewalls |
+| TCP times out while ICMP works | Port blocked or service not listening | SGs, NACLs, host firewall, service port |
+| Breaks after adding peering | Overlapping/prioritized routes between peering and CEN | System/custom routes, route conflicts |
+| Cross-account CEN authorized but unreachable | Both VPCs not attached to same CEN/TR, missing routes | CEN instance/Region/TR/attachments |
+| Higher latency in one AZ | TR ENI in a different AZ or hairpin path | AZ/vSwitch attached to TR, per-AZ latency |
+| Path lost after enabling route sync | Routes added/withdrawn, quota hit, TR route table changed | Route synchronization, quotas, before/after diff |
+| Cost rises after adding VPCs | Enterprise Edition TR connection + data forwarding fees | Pricing, metering, payer account |
 
-**Quy trình kết luận:** xác nhận `source → destination` cụ thể, xem route trên vSwitch nguồn, TR/peering, vSwitch đích, chiều về, cuối cùng SG/NACL/host/service. Một `timeout` đơn lẻ chưa đủ khẳng định lỗi CEN.
+**Diagnostic conclusion workflow:** confirm the exact `source → destination`, check the source vSwitch route, TR/peering, destination vSwitch, return path, and finally SG/NACL/host/service. A single `timeout` alone is insufficient to blame CEN.
 
-## 12. CEN route conflict và CIDR trùng lặp
+## 12. CEN Route Conflicts and Overlapping CIDRs
 
-Alibaba Cloud có thể báo **Route Conflict** trên VPC hoặc CEN khi:
+Alibaba Cloud may report a **Route Conflict** on a VPC or CEN when:
 
-- Hai VPC có **CIDR hoặc vSwitch CIDR trùng** và được kết nối cùng CEN.
-- VPC đồng thời dùng CEN và VPC Peering có **route đích chồng lấn** (chi tiết ưu tiên/ảnh hưởng khác nhau theo Basic/Enterprise Edition).
-- Vượt **route quota** hoặc cấu hình mạng có nhiều prefix trùng.
+- Two VPCs have **overlapping CIDRs or vSwitch CIDRs** and are connected to the same CEN.
+- A VPC uses both CEN and VPC Peering with **overlapping destination routes** (exact precedence/behavior varies between Basic and Enterprise Edition).
+- **Route quotas** are exceeded or the network configuration contains duplicate overlapping prefixes.
 
-Hướng xử lý:
+Resolution steps:
 
-1. Xác định route xung đột, CIDR gốc và vSwitch sử dụng CIDR.
-2. Nếu hai VPC overlap, ưu tiên thiết kế lại CIDR hoặc di trú. Không thêm một route `/16` trùng để “ghi đè”.
-3. Nếu peering và CEN cùng tồn tại, xem **system route** và **custom route**, độ đặc hiệu prefix và quy tắc ưu tiên của phiên bản.
-4. Nếu quota hết, xem CloudMonitor system event hoặc Quota Center; tránh nhân bản tuyến không cần thiết.
-5. Nếu dùng NAT Gateway, xác nhận luồng một/nhiều chiều và nguyên tắc dịch địa chỉ.
+1. Identify the conflicting route, origin CIDR, and vSwitches using that CIDR.
+2. If two VPCs overlap, prioritize redesigning CIDRs or migrating. Do not add an overlapping `/16` route to "override" it.
+3. If peering and CEN coexist, inspect **system routes** and **custom routes**, prefix specificity, and edition-specific priority rules.
+4. If quotas are exhausted, check CloudMonitor system events or Quota Center; avoid unnecessary route duplication.
+5. If using a NAT Gateway, verify one-way/multi-way flows and address translation rules.
 
-Không trộn Peering và CEN vào cùng một cặp mạng mà không ghi lại **ý định route**: đường song song có thể gây bất đối xứng và khó debug.
+Do not mix Peering and CEN for the same network pair without documenting **routing intent**: parallel paths can cause asymmetry and become difficult to debug.
 
-## 13. Khả năng sẵn sàng và vận hành thay đổi
+## 13. Availability and Change Operations
 
-### 13.1. Nhiều AZ
+### 13.1. Multi-AZ
 
-Đối với Enterprise Edition TR trong Region đa AZ, Alibaba Cloud yêu cầu vSwitch tại **hai AZ được hỗ trợ** khi tạo VPC connection. Mỗi vSwitch dùng IP cho ENI của TR; chọn các AZ/vSwitch đang chứa workload để tránh đường đi qua AZ khác gây tăng độ trễ. Kiểm tra subnet còn đủ IP và khả năng một AZ mất điện/mạng.
+For Enterprise Edition TR in multi-AZ Regions, Alibaba Cloud requires vSwitches in **two supported AZs** when creating a VPC connection. Each vSwitch consumes an IP for a TR ENI; choose the AZs/vSwitches hosting your workloads to avoid cross-AZ hops that increase latency. Ensure subnets have free IPs and can withstand an AZ power/network outage.
 
-Với VPC Peering, tính sẵn sàng ứng dụng còn phụ thuộc số ECS, database, load balancer và AZ bố trí. Kết nối mạng tốt không cứu hệ thống có toàn bộ instance trong một AZ lỗi.
+With VPC Peering, application availability still depends on ECS count, databases, load balancers, and AZ placement. Good network connectivity cannot save a system whose instances all reside in one failed AZ.
 
-### 13.2. Quy trình thay đổi an toàn
+### 13.2. Safe Change Procedures
 
-- Đổi **TR route table association** khi có route synchronization làm thay đổi route đồng bộ.
-- **Tắt route synchronization** có thể rút tất cả route đã đồng bộ.
-- Thay vSwitch của VPC connection có thể gây gián đoạn ngắn; đọc cảnh báo sản phẩm.
-- Xóa peering/attachment hoặc sửa route trên production có thể làm mất đường giữa hệ thống.
+- Changing **TR route table association** while route synchronization is enabled alters synchronized routes.
+- **Disabling route synchronization** can withdraw all synchronized routes.
+- Changing vSwitches of a VPC connection may cause brief interruption; read product warnings.
+- Deleting peering/attachments or editing routes in production can sever connectivity between systems.
 
-Trước khi đổi: lưu cấu hình route và sơ đồ dependency, duyệt cửa sổ bảo trì, chuẩn bị rollback, giám sát metric và connectivity test từ nhiều điểm. Sau thay đổi: kiểm tra **đường đi** và **đường về**, TCP nghiệp vụ, metrics/flow logs, cập nhật tài liệu mạng.
+Before changing: export route configs and dependency maps, approve a maintenance window, prepare a rollback plan, and monitor metrics and connectivity tests from multiple points. After changing: verify **forward** and **return** paths, business TCP checks, metrics/flow logs, and update network documentation.
 
-### 13.3. Giám sát định kỳ
+### 13.3. Ongoing Monitoring
 
-Theo dõi trạng thái connection, route synchronization, route conflicts, dropped traffic, packet loss, latency p95/p99 giữa các AZ, lỗi ứng dụng và tăng trưởng dung lượng mạng. Gắn nhãn VPC/attachment theo ứng dụng, môi trường, account và chủ sở hữu để phân bổ chi phí.
+Track connection status, route synchronization, route conflicts, dropped traffic, packet loss, inter-AZ p95/p99 latency, application errors, and network capacity growth. Tag VPCs/attachments by application, environment, account, and owner for cost allocation.
 
-## 14. Mô hình chi phí và cách lựa chọn
+## 14. Cost Models and Selection Guidance
 
-Với **VPC Peering cùng Region**, tài liệu sản phẩm hiện hành nêu **không tính phí peering** dù cùng hay khác account. Tuy nhiên ECS, endpoint, log, đường truyền và sản phẩm phụ trợ khác vẫn có thể phát sinh chi phí riêng.
+For **intra-region VPC Peering**, current product documentation states **no peering fee** applies regardless of same-account or cross-account usage. However, ECS, endpoints, logs, data transfer, and supporting products may still incur separate charges.
 
-Với **Enterprise Edition TR**, kịch bản cùng Region có ít nhất hai nhóm phí: **connection** và **data forwarding**. Xác định **payer account** khi gắn VPC khác account. Không đưa **bandwidth plan liên Region** vào ước tính khi thiết kế chỉ cùng Region.
+For **Enterprise Edition TR**, intra-region scenarios include at least two fee categories: **connection** and **data forwarding**. Identify the **payer account** when attaching cross-account VPCs. Do not include an **inter-region bandwidth plan** in estimates for a single-Region design.
 
-Mô hình TCO tham khảo (không phải hóa đơn chính thức):
+Reference TCO model (not an official invoice):
 
 ~~~text
 TCO_network_per_month =
@@ -445,56 +445,56 @@ TCO_network_per_month =
   + network_inspection_and_operations
 ~~~
 
-| Mẫu nhu cầu | Phương án nên đánh giá | Đánh đổi |
+| Requirement Pattern | Option to Evaluate | Trade-offs |
 | --- | --- | --- |
-| 2 VPC, 1 luồng giao tiếp, tiết kiệm | Peering | Route hai chiều, không transit |
-| 5–20 VPC, nhiều account, route tập trung | CEN Enterprise Edition TR | Phí connection/traffic, cần quản trị propagation/association |
-| Nhiều VPC chỉ cần một API từ shared | PrivateLink | Kiểm tra endpoint service, DNS, giá và quyền |
-| VPC trùng CIDR | Đổi CIDR/di trú; cân nhắc NAT khi cần | NAT tăng phức tạp và mất tính trong suốt IP |
-| Yêu cầu inspection tập trung | CEN/TR, VPC bảo mật, firewall | Cần đường đối xứng, HA, route, chi phí |
+| 2 VPCs, 1 traffic flow, cost-sensitive | Peering | Bidirectional routes, non-transitive |
+| 5–20 VPCs, multi-account, centralized routes | CEN Enterprise Edition TR | Connection/traffic fees, requires propagation/association governance |
+| Many VPCs needing one API from shared | PrivateLink | Check endpoint service support, DNS, pricing, and permissions |
+| VPCs with overlapping CIDRs | Re-address/migrate; consider NAT if required | NAT adds complexity and loses IP transparency |
+| Centralized inspection required | CEN/TR, security VPC, firewall | Needs symmetric paths, HA, routes, and cost budgeting |
 
-Khi chuyển Peering sang CEN, so sánh số cặp kết nối, tần suất thêm/bớt VPC, nhu cầu cô lập, lưu lượng và công sức vận hành. Đừng chỉ đếm giá thuê kết nối: xử lý route conflict cũng tốn thời gian.
+When migrating from Peering to CEN, compare the number of connection pairs, frequency of adding/removing VPCs, isolation needs, traffic volume, and operational effort. Do not count connection rental fees alone: troubleshooting route conflicts also consumes engineering time.
 
-## 15. Case study: VPC ứng dụng, dữ liệu và nền tảng chung
+## 15. Case Study: Application, Data, and Shared Platform VPCs
 
-**Tình huống giả định:** nền tảng bán hàng tại Alibaba Cloud Singapore có:
+**Hypothetical scenario:** an e-commerce platform in Alibaba Cloud Singapore has:
 
-- `vpc-app`: API chạy trên ECS/ACK.
-- `vpc-data`: ECS giả lập kho dữ liệu; dịch vụ DB được cấp endpoint phù hợp.
-- `vpc-shared`: DNS và monitoring.
-- `vpc-dev`: môi trường học tập/thử nghiệm.
+- `vpc-app`: APIs running on ECS/ACK.
+- `vpc-data`: mock data store ECS; DB services provided with appropriate endpoints.
+- `vpc-shared`: DNS and monitoring.
+- `vpc-dev`: learning/testing environment.
 
-**Yêu cầu:** API cần TCP tới dịch vụ dữ liệu; monitoring cần metrics từ app/data; dev chỉ dùng dịch vụ chung, không nhìn thấy data production; network team quản lý nhiều account.
+**Requirements:** API needs TCP access to data services; monitoring needs metrics from app/data; dev only uses shared services and must not see production data; the network team manages multiple accounts.
 
-Thiết kế đề xuất:
+Proposed design:
 
-1. Giữ CIDR không chồng lấn: app `10.10.0.0/16`, data `10.20.0.0/16`, shared `10.30.0.0/16`, dev `10.40.0.0/16`.
-2. Dùng **CEN Enterprise Edition TR** trong network-hub account cùng Region, có ủy quyền từ member VPC.
-3. Gắn mỗi VPC qua attachment, chọn AZ phù hợp, tổ chức TR route table theo miền bảo mật.
-4. Đảm bảo tuyến trả lời giữa app/data/shared nhưng không quảng bá tuyến data tới TR route table dev. **Không** chỉ dựa vào absence of route nếu có tuyến RFC 1918 tổng quát trên VPC; rà next hop/TR table cùng SG/NACL.
-5. SG dữ liệu chỉ mở cổng DB từ subnet app cần; SG shared chỉ mở cổng dịch vụ; giữ host firewall, DB auth/TLS.
-6. Dùng NIS Reachability Analyzer, TCP tests, CEN topology/flow logs chứng minh luồng hợp lệ và **dev → data** bị chặn.
-7. Theo dõi phí, Route Conflict, thay đổi route và thời gian phản hồi.
+1. Keep CIDRs non-overlapping: app `10.10.0.0/16`, data `10.20.0.0/16`, shared `10.30.0.0/16`, dev `10.40.0.0/16`.
+2. Use **CEN Enterprise Edition TR** in a network-hub account in the same Region, with authorization from member VPCs.
+3. Attach each VPC via attachments, select appropriate AZs, and organize TR route tables by security domain.
+4. Ensure return routes among app/data/shared while not propagating data routes to the dev TR route table. Do **not** rely solely on the absence of a specific route if broad RFC 1918 routes exist on the VPC; verify next hops/TR tables alongside SGs/NACLs.
+5. Data SG opens the DB port only from needed app subnets; shared SG opens only required service ports; maintain host firewalls and DB auth/TLS.
+6. Use NIS Reachability Analyzer, TCP tests, and CEN topology/flow logs to prove valid flows work and **dev → data** is blocked.
+7. Monitor costs, Route Conflicts, route changes, and response times.
 
-### Bảng acceptance test
+### Acceptance Test Table
 
-| Test | Nguồn | Đích/cổng | Kỳ vọng |
+| Test | Source | Destination/Port | Expected Result |
 | --- | --- | --- | --- |
-| A1 | ECS app | ECS mock DB `10.20.1.20:3306` | Được phép |
-| A2 | ECS data | ECS app, cổng health | Theo matrix, có thể chặn kết nối mới; traffic trả lời A1 vẫn hoạt động |
-| A3 | ECS app | Shared metrics `10.30.1.30:8080` | Được phép nếu service lắng nghe |
-| A4 | ECS dev | ECS mock DB `10.20.1.20:3306` | Bị chặn |
-| A5 | ECS dev | Shared metrics được duyệt | Được phép |
-| A6 | ECS app sau khi tắt một AZ lab | Dịch vụ dự phòng AZ khác | Hoạt động trong RTO đã định |
+| A1 | ECS app | Mock DB ECS `10.20.1.20:3306` | Allowed |
+| A2 | ECS data | ECS app, health port | Per matrix, new connections may be blocked; A1 return traffic still works |
+| A3 | ECS app | Shared metrics `10.30.1.30:8080` | Allowed if service is listening |
+| A4 | ECS dev | Mock DB ECS `10.20.1.20:3306` | Blocked |
+| A5 | ECS dev | Approved shared metrics | Allowed |
+| A6 | ECS app after disabling one lab AZ | Redundant service in another AZ | Operates within defined RTO |
 
-Kết quả kiểm thử phải ghi **cấu hình và bằng chứng môi trường lab**, không dùng độ trễ hoặc trạng thái thành công trong tài liệu Alibaba Cloud làm số đo thật.
+Test results must record **lab environment configuration and evidence**; do not cite latency or success statuses from Alibaba Cloud documentation as real measurements.
 
-## 16. Bài tập tự thực hành
+## 16. Self-Practice Exercise
 
-Cho bốn VPC cùng Region:
+Given four VPCs in the same Region:
 
 ~~~yaml
-# Dữ liệu bài tập, không phải manifest cấu hình trực tiếp cho Alibaba Cloud.
+# Exercise data, not a direct configuration manifest for Alibaba Cloud.
 region: ap-southeast-1
 vpcs:
   - { name: app, cidr: 10.11.0.0/16 }
@@ -508,52 +508,52 @@ requirements:
   - sandbox -> data: DENY
 ~~~
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Vẽ sơ đồ **CEN TR** với bốn attachment và ít nhất hai TR route table. Ghi association và propagation.
-2. Viết bảng tuyến cần ở vSwitch app, data, shared, sandbox; giải thích đường về và nguy cơ các tuyến `10.0.0.0/8`.
-3. Soạn **test matrix** với source IP, destination IP, TCP port, SG/NACL và cả hai chiều.
-4. Giả sử `sandbox` và `data` cùng CIDR `10.14.0.0/16`: nêu vì sao trực tiếp thất bại và hai cách thay đổi kiến trúc.
-5. Nếu mỗi VPC khác account: ai ủy quyền, ai tạo attachment, ai thanh toán?
-6. So sánh số Peering cần cho **4 VPC full mesh** với số TR attachment; giải thích route và chi phí.
-7. Viết runbook 6–10 bước cho lỗi “mọi attachment Active nhưng app không truy cập được data”.
+1. Draw a **CEN TR** diagram with four attachments and at least two TR route tables. Label associations and propagations.
+2. Write the required route tables for the app, data, shared, and sandbox vSwitches; explain return paths and the risk of `10.0.0.0/8` routes.
+3. Draft a **test matrix** with source IP, destination IP, TCP port, SG/NACL, and both directions.
+4. Suppose `sandbox` and `data` share CIDR `10.14.0.0/16`: explain why direct routing fails and describe two architectural changes to resolve it.
+5. If each VPC is in a different account: who authorizes, who creates attachments, and who pays?
+6. Compare the number of Peering connections needed for a **4-VPC full mesh** against TR attachments; explain routing and cost.
+7. Write a 6–10 step runbook for the issue: "all attachments are Active, yet app cannot reach data."
 
-**Tiêu chí đạt:** không CIDR overlap; hiểu VPC-to-TR, association, propagation, return route; nêu SG/NACL; phân đoạn sandbox/data hợp lý; biết non-transitive peering, phí intra-region và kiểm thử tích cực/tiêu cực.
+**Pass criteria:** no CIDR overlap; understands VPC-to-TR, association, propagation, and return routes; specifies SGs/NACLs; isolates sandbox/data properly; knows peering non-transitivity, intra-region pricing, and positive/negative testing.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1. Hai VPC cùng Region có mặc nhiên ping nhau bằng private IP không?** Không. Cần peering hoặc CEN với route và bộ lọc mạng phù hợp.
+**1. Can two VPCs in the same Region ping each other by private IP by default?** No. They require peering or CEN with appropriate routes and network filters.
 
-**2. Tại sao A peering B, B peering C nhưng A không tới C?** Peering **không hỗ trợ transitive routing**; phải tạo A–C hoặc dùng kiến trúc khác.
+**2. Why does A peering with B and B peering with C not allow A to reach C?** Peering **does not support transitive routing**; you must create A–C or use a different architecture.
 
-**3. CEN đã có hai attachment nhưng vẫn không truyền được dữ liệu?** Kiểm tra CIDR, attachment, TR association/propagation, tuyến VPC→TR, đường về và SG/NACL.
+**3. CEN has two attachments up, why can't data still flow?** Check CIDRs, attachments, TR association/propagation, VPC→TR routes, return routes, and SGs/NACLs.
 
-**4. TR route propagation có tự thêm mọi route vào VPC route table không?** Không. Propagation vào TR khác với tuyến trong VPC; route synchronization hoặc auto-add/manual route là thao tác khác.
+**4. Does TR route propagation automatically add every route to VPC route tables?** No. Propagation into TR differs from VPC routes; route synchronization or auto-add/manual routes are separate mechanisms.
 
-**5. SG mở TCP 443 ở VPC đích đã đủ chưa?** Chưa. Cần route, chiều về, NACL/host firewall và dịch vụ đang lắng nghe, cùng xác thực ứng dụng.
+**5. Is opening TCP 443 in the destination VPC's SG enough?** No. You also need routes, return paths, NACL/host firewall rules, a listening service, and application authentication.
 
-**6. Vì sao CIDR không nên chồng lấn?** Router không thể phân biệt chính xác đích cùng prefix nếu không có chiến lược NAT hoặc đổi kiến trúc.
+**6. Why should CIDRs not overlap?** Routers cannot unambiguously distinguish destinations sharing the same prefix without a NAT strategy or architectural change.
 
-**7. Kết nối hai VPC cùng Region bằng Enterprise Edition TR có phí không?** Có, connection và data forwarding. Peering intra-region hiện được tài liệu nêu miễn phí peering.
+**7. Does connecting two VPCs in the same Region with Enterprise Edition TR cost money?** Yes, connection and data forwarding fees apply. Intra-region peering is currently documented with no peering fee.
 
-**8. CEN có thay TLS/DB authentication không?** Không. CEN tạo đường mạng; tầng ứng dụng vẫn cần quyền, mã hóa và audit.
+**8. Does CEN replace TLS or DB authentication?** No. CEN builds network paths; the application layer still needs permissions, encryption, and auditing.
 
-## 18. Tài liệu Alibaba Cloud để kiểm chứng trước khi triển khai
+## 18. Alibaba Cloud Documentation to Verify Before Deployment
 
-Các nguồn chính thức sau mô tả bước và giới hạn theo phiên bản. Tên console, quota, Region hỗ trợ và giá có thể đổi; đối chiếu đúng account và ngày triển khai.
+The following official sources describe edition-specific steps and limits. Console names, quotas, supported Regions, and pricing may change; verify against your exact account and deployment date.
 
-1. [CEN – Connect VPCs in the same region](https://www.alibabacloud.com/help/en/cen/getting-started/connect-vpcs-in-same-region-with-transit-router): lab kết nối VPC cùng Region qua TR.
-2. [CEN – Create a VPC connection](https://www.alibabacloud.com/help/en/cen/user-guide/connect-vpcs): ENI/vSwitch, AZ, cross-account, advanced settings và route mặc định.
-3. [CEN – How transit routers work](https://www.alibabacloud.com/help/en/cen/product-overview/how-transit-routers-work): Enterprise Edition và Basic Edition.
-4. [CEN – Associated forwarding](https://www.alibabacloud.com/help/en/cen/user-guide/associated-forwarding): attachment association với TR route table.
-5. [CEN – Route synchronization](https://www.alibabacloud.com/help/en/cen/user-guide/route-synchronization): đồng bộ route từ TR xuống network instance, quota và cảnh báo.
-6. [CEN – Configure route entries for a network instance](https://www.alibabacloud.com/help/en/cen/user-guide/configure-a-route-for-a-network-instance): tuyến thủ công cho VPC/VBR.
-7. [VPC – VPC peering connection](https://www.alibabacloud.com/help/en/vpc/vpc-peer-to-peer-connection): cùng Region, cross-account, tuyến hai chiều, non-transitive, Reachability Analyzer và giá.
-8. [CEN – Troubleshoot route conflict](https://www.alibabacloud.com/help/en/cen/why-does-a-vpc-route-table-or-cen-prompt-the-route-conflict-error-message): xung đột CIDR/peering/CEN và quota.
+1. [CEN – Connect VPCs in the same region](https://www.alibabacloud.com/help/en/cen/getting-started/connect-vpcs-in-same-region-with-transit-router): lab connecting VPCs in the same Region via TR.
+2. [CEN – Create a VPC connection](https://www.alibabacloud.com/help/en/cen/user-guide/connect-vpcs): ENI/vSwitch, AZs, cross-account, advanced settings, and default routes.
+3. [CEN – How transit routers work](https://www.alibabacloud.com/help/en/cen/product-overview/how-transit-routers-work): Enterprise Edition vs. Basic Edition.
+4. [CEN – Associated forwarding](https://www.alibabacloud.com/help/en/cen/user-guide/associated-forwarding): attachment association with TR route tables.
+5. [CEN – Route synchronization](https://www.alibabacloud.com/help/en/cen/user-guide/route-synchronization): synchronizing routes from TR to network instances, quotas, and caveats.
+6. [CEN – Configure route entries for a network instance](https://www.alibabacloud.com/help/en/cen/user-guide/configure-a-route-for-a-network-instance): manual routes for VPC/VBR.
+7. [VPC – VPC peering connection](https://www.alibabacloud.com/help/en/vpc/vpc-peer-to-peer-connection): intra-region, cross-account, bidirectional routes, non-transitive behavior, Reachability Analyzer, and pricing.
+8. [CEN – Troubleshoot route conflict](https://www.alibabacloud.com/help/en/cen/why-does-a-vpc-route-table-or-cen-prompt-the-route-conflict-error-message): CIDR/peering/CEN conflicts and quotas.
 9. [CEN – Why VPCs in different accounts cannot communicate](https://www.alibabacloud.com/help/en/cen/why-do-vpcs-within-different-alibaba-cloud-accounts-fail-to-access-each-other-after-the-required-authorization-is-completed): cross-account authorization.
-10. [CEN – FAQ about billing](https://www.alibabacloud.com/help/en/cen/product-overview/billing-rules-faq): phí connection/data forwarding, Basic Edition.
-11. [VPC – Access control](https://www.alibabacloud.com/help/en/vpc/access-control): SG stateful và NACL stateless.
-12. [PrivateLink – Overview](https://www.alibabacloud.com/help/en/privatelink/what-is-a-private-network-connection): truy cập dịch vụ so với kết nối mạng.
-13. [CEN – View network instance connections](https://www.alibabacloud.com/help/en/cen/user-guide/view-network-instance-connections): trạng thái, monitoring và route association.
+10. [CEN – FAQ about billing](https://www.alibabacloud.com/help/en/cen/product-overview/billing-rules-faq): connection/data forwarding fees, Basic Edition.
+11. [VPC – Access control](https://www.alibabacloud.com/help/en/vpc/access-control): stateful SGs and stateless NACLs.
+12. [PrivateLink – Overview](https://www.alibabacloud.com/help/en/privatelink/what-is-a-private-network-connection): service access vs. network connectivity.
+13. [CEN – View network instance connections](https://www.alibabacloud.com/help/en/cen/user-guide/view-network-instance-connections): status, monitoring, and route association.
 
-**Điểm cần mang sang bài tiếp theo:** thiết kế nhiều VPC bắt đầu từ **địa chỉ không trùng**, chọn **topology**, xây dựng **định tuyến hai chiều**, áp dụng **kiểm soát lưu lượng**, đo **khả năng kết nối** và theo dõi **chi phí**. Các nguyên tắc này tiếp tục đúng khi thêm mạng on-premises hoặc liên Region, nhưng cần xem sản phẩm và giới hạn riêng từng kịch bản.
+**Key takeaways for the next lesson:** multi-VPC design starts with **non-overlapping addressing**, choosing the **topology**, building **bidirectional routing**, applying **traffic controls**, measuring **reachability**, and tracking **costs**. These principles remain true when adding on-premises networks or inter-Region links, though product specifics and limits must be checked for each scenario.

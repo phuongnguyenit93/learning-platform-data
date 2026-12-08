@@ -1,44 +1,44 @@
-# Phân hoạch dãy và gom nhóm tại chỗ
+# Array Partitioning and In-Place Grouping
 
-**Phân hoạch dãy (array partitioning)** là sắp xếp lại các phần tử sao cho chúng nằm trong những **vùng liên tiếp** thỏa một tiêu chí, chẳng hạn số chẵn đứng trước số lẻ, số nhỏ hơn một mốc đứng trước số lớn hơn hoặc bằng mốc, hay chia dữ liệu thành ba nhóm nhỏ hơn/bằng/lớn hơn giá trị chốt. Phân hoạch thường là một bước hỗ trợ bên trong thuật toán lớn hơn, ví dụ quicksort, quickselect và các bài toán lọc dữ liệu.
+**Array partitioning** rearranges elements so they lie in **contiguous regions** satisfying a criterion—for example, even numbers before odd numbers, numbers smaller than a pivot before numbers greater than or equal to the pivot, or splitting data into three groups: less than, equal to, and greater than a pivot. Partitioning is often a subroutine inside larger algorithms such as quicksort, quickselect, and data filtering tasks.
 
-**Tại chỗ (in-place)** nghĩa là thuật toán thao tác trực tiếp trên dãy đầu vào và chỉ cần lượng **bộ nhớ phụ O(1)** trong các ví dụ của bài. Việc đổi chỗ phần tử có thể làm thay đổi thứ tự xuất hiện ban đầu; vì vậy phải phân biệt yêu cầu **phân nhóm** với yêu cầu **phân nhóm ổn định**.
+**In-place** means the algorithm operates directly on the input array and requires only **O(1) auxiliary space** in the examples of this lesson. Swapping elements can change their original relative order; therefore, **grouping** requirements must be distinguished from **stable grouping** requirements.
 
-## 1. Đặc tả chính xác của phân hoạch
+## 1. Precise Specification of Partitioning
 
-Cho mảng `A` dài `n` và một điều kiện phân loại `P(x)` nhận kết quả đúng/sai. Bài toán **phân hoạch hai nhóm** yêu cầu tìm ranh giới `k` sao cho:
+Given an array `A` of length `n` and a boolean predicate `P(x)`, the **two-way partitioning** problem asks for a boundary `k` such that:
 
-- Các phần tử trong đoạn chỉ số **`[0, k)`** đều thỏa `P`.
-- Các phần tử trong đoạn **`[k, n)`** đều không thỏa `P`.
-- Kết quả chứa **đúng các phần tử ban đầu, kể cả số lần trùng lặp**; thuật toán chỉ được đổi vị trí.
-- Nếu yêu cầu in-place, các thao tác sắp xếp lại diễn ra trên chính mảng `A`, không tạo một mảng phụ có kích thước tăng theo `n`.
+- Every element in index range **`[0, k)`** satisfies `P`.
+- Every element in **`[k, n)`** does not satisfy `P`.
+- The result contains **the exact original elements, including duplicate counts**; the algorithm may only permute positions.
+- If required to be in-place, rearrangements happen directly inside `A`, without allocating an auxiliary array whose size grows with `n`.
 
-Quy ước đoạn **`[a, b)`** gồm chỉ số `a, a+1, ..., b-1`, không gồm `b`. Nhờ cách viết này, `k` vừa là vị trí bắt đầu nhóm thứ hai vừa là **số phần tử thuộc nhóm thứ nhất**.
+The half-open interval **`[a, b)`** covers indices `a, a + 1, ..., b - 1`, excluding `b`. With this notation, `k` is both the starting index of the second group and the **number of elements in the first group**.
 
-Ví dụ, phân hoạch theo điều kiện `P(x) = x chẵn` với `A = [4, 5, 2, 1, 6, 3]` có thể cho `[4, 2, 6, 1, 5, 3]` và `k = 3`. Đầu ra này đúng vì ba giá trị đầu chẵn và ba giá trị sau lẻ. **Phân hoạch không yêu cầu mỗi nhóm phải được sắp xếp tăng dần.**
+For example, partitioning by `P(x) = "x is even"` on `A = [4, 5, 2, 1, 6, 3]` can produce `[4, 2, 6, 1, 5, 3]` with `k = 3`. This output is valid because the first three values are even and the last three are odd. **Partitioning does not require each group to be sorted in ascending order.**
 
-Hai mảng kết quả khác nhau vẫn có thể cùng thỏa đặc tả. Nếu bài toán còn yêu cầu **giữ thứ tự tương đối của các phần tử trong mỗi nhóm** thì phải ghi rõ tính ổn định (stability).
+Two different output arrays can both satisfy the specification. If the problem also requires **preserving the relative order of elements within each group**, stability must be stated explicitly.
 
-## 2. Kỹ thuật hai con trỏ (two pointers)
+## 2. Two-Pointer Technique
 
-Một cách phân hoạch tại chỗ là giữ hai con trỏ `left` và `right` ở hai đầu **đoạn chưa phân loại**. Trong quá trình chạy, dãy được chia thành ba vùng:
+One in-place partitioning approach maintains two pointers `left` and `right` bounding the **unclassified segment**. During execution, the array is divided into three regions:
 
-| Vùng | Ý nghĩa |
+| Region | Meaning |
 | --- | --- |
-| `A[0 .. left-1]` | Đã xác nhận thuộc nhóm thứ nhất, thỏa `P`. |
-| `A[left .. right]` | Chưa phân loại, cần tiếp tục xử lý. |
-| `A[right+1 .. n-1]` | Đã xác nhận thuộc nhóm thứ hai, không thỏa `P`. |
+| `A[0 .. left-1]` | Confirmed in first group, satisfies `P`. |
+| `A[left .. right]` | Unclassified, still to be processed. |
+| `A[right+1 .. n-1]` | Confirmed in second group, does not satisfy `P`. |
 
-Các vùng rỗng là hợp lệ. Ban đầu `left = 0`, `right = n-1`: toàn mảng nằm trong vùng chưa phân loại.
+Empty regions are valid. Initially `left = 0`, `right = n - 1`: the entire array is unclassified.
 
-Quy tắc xử lý:
+Processing rules:
 
-1. Nếu `A[left]` thỏa `P`, giữ nguyên phần tử ở phía trái và tăng `left`.
-2. Nếu `A[left]` không thỏa `P`, đổi chỗ `A[left]` với `A[right]`, sau đó giảm `right`. Phần tử không thỏa `P` đã được đưa vào vùng phải.
-3. **Chưa tăng `left` ở bước 2**, vì phần tử vừa chuyển từ `right` sang `left` chưa được kiểm tra.
-4. Dừng khi `left > right`; trả `left` làm ranh giới.
+1. If `A[left]` satisfies `P`, keep it on the left side and increment `left`.
+2. If `A[left]` does not satisfy `P`, swap `A[left]` with `A[right]`, then decrement `right`. The non-matching element has been placed into the right region.
+3. **Do not increment `left` in step 2**, because the element just moved from `right` to `left` has not been inspected yet.
+4. Stop when `left > right`; return `left` as the boundary.
 
-Giả mã:
+Pseudocode:
 
 ```text
 ALGORITHM PARTITION(A, P)
@@ -58,40 +58,40 @@ ALGORITHM PARTITION(A, P)
 END ALGORITHM
 ```
 
-`P` trong giả mã là một phép kiểm tra xác định cho mỗi phần tử, không phải ký hiệu bắt buộc của Java. Điều kiện `left <= right` cho phép xử lý phần tử cuối cùng khi hai con trỏ gặp nhau, kể cả trường hợp nhóm thứ nhất hoặc thứ hai rỗng.
+`P` in the pseudocode represents a deterministic predicate per element, not mandatory Java syntax. The condition `left <= right` ensures the final element is processed when the two pointers meet, including when either group ends up empty.
 
-### Mô phỏng với số chẵn và số lẻ
+### Simulation with Even and Odd Numbers
 
-Lấy `A = [4, 2, 5, 1, 6, 3]`, `P(x)` là “`x` chẵn”:
+Take `A = [4, 2, 5, 1, 6, 3]`, where `P(x)` is "`x` is even":
 
-| Trạng thái | `left` | `right` | Hành động |
+| State | `left` | `right` | Action |
 | --- | ---: | ---: | --- |
-| `[4, 2, 5, 1, 6, 3]` | 0 | 5 | `4` chẵn: tăng `left` lên 1. |
-| `[4, 2, 5, 1, 6, 3]` | 1 | 5 | `2` chẵn: tăng `left` lên 2. |
-| `[4, 2, 5, 1, 6, 3]` | 2 | 5 | `5` lẻ: đổi `5` với `3`, giảm `right` xuống 4. |
-| `[4, 2, 3, 1, 6, 5]` | 2 | 4 | `3` lẻ: đổi `3` với `6`, giảm `right` xuống 3. |
-| `[4, 2, 6, 1, 3, 5]` | 2 | 3 | `6` chẵn: tăng `left` lên 3. |
-| `[4, 2, 6, 1, 3, 5]` | 3 | 3 | `1` lẻ: đổi vị trí 3 với chính nó, giảm `right` xuống 2. |
+| `[4, 2, 5, 1, 6, 3]` | 0 | 5 | `4` even: increment `left` to `1`. |
+| `[4, 2, 5, 1, 6, 3]` | 1 | 5 | `2` even: increment `left` to `2`. |
+| `[4, 2, 5, 1, 6, 3]` | 2 | 5 | `5` odd: swap `5` with `3`, decrement `right` to `4`. |
+| `[4, 2, 3, 1, 6, 5]` | 2 | 4 | `3` odd: swap `3` with `6`, decrement `right` to `3`. |
+| `[4, 2, 6, 1, 3, 5]` | 2 | 3 | `6` even: increment `left` to `3`. |
+| `[4, 2, 6, 1, 3, 5]` | 3 | 3 | `1` odd: swap index `3` with itself, decrement `right` to `2`. |
 
-Lúc này `left = 3 > right = 2`, trả `k = 3`. Mảng sau xử lý là **`[4, 2, 6, 1, 3, 5]`**. Việc đổi chỗ một phần tử với chính nó không làm dữ liệu sai; có thể tối ưu tránh thao tác này nhưng không cần thiết cho tính đúng đắn.
+Now `left = 3 > right = 2`, returning `k = 3`. The array after processing is **`[4, 2, 6, 1, 3, 5]`**. Swapping an element with itself causes no harm; you can optimize to skip self-swaps, though it is unnecessary for correctness.
 
-## 3. Vì sao hai con trỏ đúng và luôn kết thúc?
+## 3. Why Are Two Pointers Correct and Guaranteed to Terminate?
 
-Một thuật toán phân hoạch phải bảo đảm hai đặc tính độc lập: **không đặt sai nhóm** và **không chạy vô hạn**.
+A partitioning algorithm must guarantee two independent properties: **never misclassifying elements** and **never looping infinitely**.
 
-**Bất biến vòng lặp:** trước mỗi lượt, tất cả phần tử thuộc `[0,left)` thỏa `P`, mọi phần tử thuộc `(right,n)` không thỏa `P`, còn đoạn `[left,right]` chưa được khẳng định.
+**Loop invariant:** before each iteration, all elements in `[0, left)` satisfy `P`, all elements in `(right, n)` do not satisfy `P`, and `[left, right]` is unexamined.
 
-- **Khởi tạo:** hai vùng đã phân loại đều rỗng nên bất biến đúng.
-- **Duy trì:** nếu `P(A[left])` đúng, đưa phần tử đó vào vùng trái bằng cách tăng `left`. Nếu sai, đổi nó sang vị trí `right`; sau khi giảm `right`, vùng phải vừa mở rộng chứa một phần tử không thỏa `P`. Giá trị được đưa về `left` vẫn nằm trong vùng chưa phân loại và sẽ được kiểm tra sau.
-- **Kết thúc:** khi `left > right`, vùng chưa phân loại rỗng. Hai vùng còn lại chính là phân hoạch thỏa đặc tả với ranh giới `k = left`.
+- **Initialization:** both classified regions are empty, so the invariant holds.
+- **Maintenance:** if `P(A[left])` is true, move that element into the left region by incrementing `left`. If false, swap it to `right`; after decrementing `right`, the expanded right region holds an element failing `P`. The value moved into `left` remains in the unclassified region and will be checked next.
+- **Termination:** when `left > right`, the unclassified region is empty. The remaining two regions form the exact specified partition with boundary `k = left`.
 
-Phép `SWAP` chỉ hoán đổi hai phần tử, nên **không làm mất, thêm hoặc nhân bản giá trị**. Đó là lý do đầu ra giữ đúng tập đa trị (multiset) của đầu vào.
+`SWAP` only exchanges two elements, so it **never loses, adds, or duplicates values**. That is why the output preserves the exact multiset of the input.
 
-Đặt số phần tử chưa phân loại là `U = max(0, right - left + 1)`. Mỗi lượt lặp hoặc tăng `left` một đơn vị, hoặc giảm `right` một đơn vị, nên khi còn phần tử, `U` giảm đúng một. Do `U` là số nguyên không âm, vòng lặp chắc chắn dừng. Với mảng dài `n`, vòng lặp thực hiện tối đa `n` lượt: **thời gian O(n)**, **bộ nhớ phụ O(1)**. Đổi chỗ phần tử chỉ cần một biến tạm.
+Let the number of unclassified elements be `U = max(0, right - left + 1)`. Each iteration either increments `left` by `1` or decrements `right` by `1`, so while elements remain, `U` decreases by `1`. Since `U` is a non-negative integer, the loop must stop. For an array of length `n`, the loop executes at most `n` iterations: **O(n) time**, **O(1) auxiliary space**. Swapping elements needs only a single temporary variable.
 
-## 4. Cài đặt Java 17+: phân hoạch hai nhóm và ba nhóm
+## 4. Java 17+ Implementation: Two-Way and Three-Way Partitioning
 
-Tạo tệp **`InPlacePartitionDemo.java`**. Chương trình có hai thuật toán: đặt số chẵn trước số lẻ và phân chia ba nhóm so với một giá trị chốt (pivot).
+Create the file **`InPlacePartitionDemo.java`**. The program provides two algorithms: placing even numbers before odd numbers, and splitting into three groups relative to a pivot.
 
 ```java
 import java.util.Arrays;
@@ -167,14 +167,14 @@ public class InPlacePartitionDemo {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa tệp:
+Compile and run in the directory containing the file:
 
 ```bash
 javac InPlacePartitionDemo.java
 java InPlacePartitionDemo
 ```
 
-Đầu ra xác định của chương trình:
+Deterministic output of the program:
 
 ```text
 evenSplit=3
@@ -185,32 +185,32 @@ negativeSplit=3
 negativeGrouped=[4, -2, 0, 7, -3]
 ```
 
-**Giải thích về số âm:** điều kiện `(a[left] & 1) == 0` kiểm tra bit thấp nhất để phân biệt chẵn/lẻ với cả số âm và số không trong biểu diễn số nguyên Java. Dùng `x % 2 == 0` cũng kiểm tra chẵn đúng; riêng kiểm tra số lẻ bằng `x % 2 == 1` là **sai với số lẻ âm** trong Java, vì `-3 % 2 == -1`.
+**Note on negative numbers:** the condition `(a[left] & 1) == 0` checks the lowest bit to distinguish even/odd for negative numbers and zero in Java's integer representation. Using `x % 2 == 0` also checks evenness accurately; however, checking oddness with `x % 2 == 1` is **wrong for negative odd numbers** in Java, because `-3 % 2 == -1`.
 
-**Giải thích về ranh giới:** `evenFirst` trả vị trí bắt đầu của nhóm lẻ, đồng thời là số lượng số chẵn. `threeWay` trả mảng hai phần tử `{lt, gt+1}` để chỉ hai ranh giới giữa ba vùng. Mảng ranh giới có độ dài cố định là 2, nên vẫn chỉ cần O(1) bộ nhớ phụ.
+**Note on boundaries:** `evenFirst` returns the start index of the odd group, which is also the count of even numbers. `threeWay` returns a two-element array `{lt, gt + 1}` marking the two boundaries between the three regions. The boundary array has fixed length `2`, so auxiliary space remains O(1).
 
-Chương trình xử lý trực tiếp mảng đã được truyền vào. Người gọi quan sát được các phần tử bị đổi chỗ, ngay cả khi chỉ số ranh giới được trả về dưới dạng một giá trị riêng.
+The program mutates the passed array directly. The caller observes the swapped elements, even while the boundary index is returned separately.
 
-## 5. Phân hoạch ba hướng (Dutch National Flag)
+## 5. Three-Way Partitioning (Dutch National Flag)
 
-Khi dữ liệu cần chia **ba nhóm**, ví dụ nhỏ hơn, bằng và lớn hơn một pivot, thuật toán ba hướng thường hiệu quả hơn việc chỉ phân tách hai nhóm rồi tiếp tục tìm những phần tử bằng pivot. Kỹ thuật này còn được biết đến với tên **Dutch National Flag**.
+When data must be split into **three groups**—less than, equal to, and greater than a pivot—a three-way algorithm is typically more effective than partitioning into two groups and then isolating elements equal to the pivot. This technique is also known as the **Dutch National Flag** algorithm.
 
-Với `pivot`, đặc tả kết quả gồm ba đoạn liên tiếp:
+Given `pivot`, the output specification consists of three contiguous segments:
 
-- `A[0 .. lt-1]`: mọi giá trị **`< pivot`**.
-- `A[lt .. gt]`: mọi giá trị **`== pivot`**.
-- `A[gt+1 .. n-1]`: mọi giá trị **`> pivot`**.
+- `A[0 .. lt-1]`: all values **`< pivot`**.
+- `A[lt .. gt]`: all values **`== pivot`**.
+- `A[gt+1 .. n-1]`: all values **`> pivot`**.
 
-Trong quá trình chạy, dùng ba chỉ số `lt`, `i`, `gt` để duy trì bốn vùng:
+During execution, three indices `lt`, `i`, `gt` maintain four regions:
 
-| Vùng trong khi chạy | Bất biến |
+| Active region | Invariant |
 | --- | --- |
-| `[0, lt)` | Đã phân loại: nhỏ hơn pivot. |
-| `[lt, i)` | Đã phân loại: bằng pivot. |
-| `[i, gt]` | Chưa phân loại. |
-| `(gt, n)` | Đã phân loại: lớn hơn pivot. |
+| `[0, lt)` | Classified: less than pivot. |
+| `[lt, i)` | Classified: equal to pivot. |
+| `[i, gt]` | Unclassified. |
+| `(gt, n)` | Classified: greater than pivot. |
 
-Giả mã:
+Pseudocode:
 
 ```text
 ALGORITHM THREE_WAY_PARTITION(A, pivot)
@@ -235,12 +235,12 @@ ALGORITHM THREE_WAY_PARTITION(A, pivot)
 END ALGORITHM
 ```
 
-**Vì sao ở nhánh lớn hơn pivot không tăng `i`?** Phần tử đổi từ `A[gt]` sang `A[i]` chưa được kiểm tra. Nếu tăng `i` ngay, ta có thể bỏ sót một phần tử chưa phân loại. Ngược lại, trong nhánh nhỏ hơn pivot, giá trị đổi từ `A[lt]` (nếu `lt < i`) thuộc nhóm bằng pivot, nên sau khi tăng cả `lt` và `i`, hai vùng đã phân loại vẫn đúng.
+**Why is `i` not incremented in the greater-than-pivot branch?** The element swapped from `A[gt]` into `A[i]` has not been examined yet. Incrementing `i` right away could skip an unclassified element. Conversely, in the less-than-pivot branch, the value swapped from `A[lt]` (when `lt < i`) belongs to the equal-to-pivot group, so incrementing both `lt` and `i` preserves both classified regions.
 
-Với `A = [4, 2, 5, 2, 7, 2, 1]` và `pivot = 2`, mảng có thể biến đổi:
+With `A = [4, 2, 5, 2, 7, 2, 1]` and `pivot = 2`, the array transforms as:
 
 ```text
-Ban đầu:       [4, 2, 5, 2, 7, 2, 1]
+Initial:       [4, 2, 5, 2, 7, 2, 1]
 4 > 2:         [1, 2, 5, 2, 7, 2, 4]
 1 < 2:         [1, 2, 5, 2, 7, 2, 4]
 2 = 2:         [1, 2, 5, 2, 7, 2, 4]
@@ -248,29 +248,29 @@ Ban đầu:       [4, 2, 5, 2, 7, 2, 1]
 2 = 2:         [1, 2, 2, 2, 7, 5, 4]
 2 = 2:         [1, 2, 2, 2, 7, 5, 4]
 7 > 2:         [1, 2, 2, 2, 7, 5, 4]
-Kết quả:       [1, 2, 2, 2, 7, 5, 4]
-Ranh giới:     [1, 4]
+Result:        [1, 2, 2, 2, 7, 5, 4]
+Bounds:        [1, 4]
 ```
 
-Hai ranh giới trả về là **`[1, 4]`**; các đoạn là `[0,1)` nhỏ hơn 2, `[1,4)` bằng 2 và `[4,7)` lớn hơn 2. Một nhóm có thể rỗng, ví dụ không có phần tử bằng pivot thì hai ranh giới bằng nhau.
+The returned bounds are **`[1, 4]`**; the segments are `[0, 1)` less than `2`, `[1, 4)` equal to `2`, and `[4, 7)` greater than `2`. Any group can be empty; for example, if no element equals the pivot, both bounds are equal.
 
-**Chứng minh kết thúc:** số phần tử chưa phân loại là `gt - i + 1` khi `i ≤ gt`. Mỗi lượt hoặc tăng `i`, hoặc giảm `gt`, nên độ dài vùng chưa biết giảm một. Vì vậy thời gian là **O(n)** trong trường hợp xấu nhất với phép so sánh/đổi chỗ hằng số, và bộ nhớ phụ **O(1)**.
+**Termination proof:** the number of unclassified elements is `gt - i + 1` while `i ≤ gt`. Each iteration either increments `i` or decrements `gt`, reducing the unclassified region's length by `1`. Thus worst-case time is **O(n)** assuming constant-time comparisons and swaps, with **O(1)** auxiliary space.
 
-Phân hoạch ba hướng **không sắp xếp tăng dần** các phần tử trong từng nhóm. Nó hữu ích khi dữ liệu có nhiều giá trị trùng pivot, chẳng hạn một bước chia vùng trong quicksort ba hướng, nhưng không nên nhầm kết quả phân hoạch với mảng đã sắp xếp.
+Three-way partitioning **does not sort** elements within each group in ascending order. It is useful when data contains many values equal to the pivot, such as the partitioning step of three-way quicksort, but a partitioned array must not be mistaken for a sorted array.
 
-## 6. Tại chỗ và ổn định là hai yêu cầu khác nhau
+## 6. In-Place and Stable Are Two Different Requirements
 
-**Phân hoạch ổn định (stable partition)** giữ nguyên thứ tự tương đối ban đầu của các phần tử trong **cùng một nhóm**.
+**Stable partitioning** preserves the original relative order of elements within **each group**.
 
-Ví dụ, phân nhóm chẵn trước lẻ trên `[5, 2, 3, 4, 1]`:
+For example, grouping even before odd on `[5, 2, 3, 4, 1]`:
 
-- Đầu vào có nhóm chẵn xuất hiện lần lượt là `[2, 4]` và nhóm lẻ là `[5, 3, 1]`.
-- Kết quả ổn định phải có thứ tự các nhóm đúng như thế, tức **`[2, 4, 5, 3, 1]`**.
-- Kỹ thuật đổi chỗ hai đầu ở mục 2 **không cam kết** giữ thứ tự bên trong mỗi nhóm, mặc dù vẫn phân hoạch đúng.
+- In the input, the even group appears in order `[2, 4]` and the odd group in order `[5, 3, 1]`.
+- A stable output must preserve those exact orders, yielding **`[2, 4, 5, 3, 1]`**.
+- The two-ended swapping technique in Section 2 **does not guarantee** preserving order inside each group, even though it partitions accurately.
 
-Một cách phân hoạch ổn định đơn giản là quét mảng và ghi phần tử thỏa điều kiện vào mảng phụ trước, rồi ghi các phần tử còn lại sau. Cách này dễ đạt **O(n)** thời gian nhưng sử dụng **O(n)** bộ nhớ phụ, nên không phải in-place theo nghĩa bộ nhớ phụ O(1).
+A simple stable partition scans the array, writing matching elements into an auxiliary array first and non-matching elements afterward. This easily achieves **O(n)** time, yet uses **O(n)** auxiliary space, so it is not in-place in the O(1) auxiliary space sense.
 
-Vẫn có cách phân hoạch **vừa ổn định vừa tại chỗ** với thuật toán đơn giản, nhưng thường phải đánh đổi thời gian. Ví dụ, quét từ trái sang phải; khi gặp phần tử chẵn, **dịch phải toàn bộ đoạn phần tử lẻ đã thấy** một vị trí để chèn phần tử chẵn vào ranh giới. Giả mã:
+A simple **both stable and in-place** partition also exists, though typically trading off time. For instance, scan left to right; upon encountering an even element, **shift the entire seen block of odd elements right** by one slot to insert the even element at the boundary. Pseudocode:
 
 ```text
 ALGORITHM STABLE_EVEN_FIRST_IN_PLACE(A)
@@ -295,69 +295,69 @@ ALGORITHM STABLE_EVEN_FIRST_IN_PLACE(A)
 END ALGORITHM
 ```
 
-Dịch chuyển chỉ tác động đến đoạn đã quét, nên thứ tự các phần tử lẻ vẫn giữ, còn các phần tử chẵn được chèn theo đúng thứ tự xuất hiện. Thuật toán dùng **O(1)** bộ nhớ phụ nhưng trong trường hợp nhiều phần tử chẵn phải vượt qua nhiều phần tử lẻ, tổng số lần dịch chuyển có thể là **O(n²)**.
+Shifting only affects the already-scanned segment, so odd elements keep their order while even elements are inserted in order of appearance. The algorithm uses **O(1)** auxiliary space, yet if many even elements must cross many odd elements, total shifts can reach **O(n²)**.
 
-Không nên kết luận phân hoạch ổn định in-place luôn bắt buộc O(n²): có những thuật toán tinh vi hơn. Điều cần nhớ là **không thể mặc nhiên gán tính ổn định cho thuật toán hoán đổi hai đầu O(n)**; yêu cầu ổn định phải được xét riêng khi chọn hoặc thiết kế thuật toán.
+Do not conclude that in-place stable partitioning always forces O(n²): more sophisticated algorithms exist. The point to remember is that **stability cannot be assumed by default for an O(n) two-ended swap algorithm**; any stability requirement must be handled explicitly when choosing or designing an algorithm.
 
-## 7. Một số trường hợp biên cần kiểm tra
+## 7. Edge Cases to Test
 
-| Trường hợp | Kỳ vọng phân hoạch chẵn–lẻ | Ranh giới `k` |
+| Case | Expected even–odd partition | Boundary `k` |
 | --- | --- | ---: |
-| `[]` | Mảng vẫn rỗng. | 0 |
-| `[2, 4]` | Tất cả phần tử nằm nhóm chẵn. | 2 |
-| `[1, 3]` | Tất cả phần tử nằm nhóm lẻ (thứ tự có thể thay đổi). | 0 |
-| `[0]` | Số 0 là chẵn. | 1 |
-| `[-3, -2, 0, 7, 4]` | Ba số chẵn `-2,0,4` được đưa lên đầu. | 3 |
-| `[5]` | Một số lẻ; nhóm chẵn rỗng. | 0 |
+| `[]` | Array remains empty. | 0 |
+| `[2, 4]` | All elements in even group. | 2 |
+| `[1, 3]` | All elements in odd group (order may change). | 0 |
+| `[0]` | `0` is even. | 1 |
+| `[-3, -2, 0, 7, 4]` | Three evens `-2, 0, 4` placed at the front. | 3 |
+| `[5]` | One odd number; even group is empty. | 0 |
 
-Trong ba hướng, phải kiểm tra ít nhất: mảng rỗng, mọi phần tử `< pivot`, mọi phần tử `== pivot`, mọi phần tử `> pivot`, các giá trị trùng lặp và pivot không xuất hiện trong mảng. Trả về ranh giới phải nhất quán dù một hoặc hai nhóm rỗng.
+For three-way partitioning, test at least: empty array, all elements `< pivot`, all elements `== pivot`, all elements `> pivot`, duplicate values, and pivot absent from the array. Returned boundaries must stay consistent even when one or two groups are empty.
 
-Nếu một thuật toán dùng chỉ số cuối **bao gồm** phần tử (inclusive), còn thuật toán khác dùng cận cuối **loại trừ** (exclusive), việc chuyển đổi không cẩn thận dễ làm sai một phần tử. Trong bài, các khoảng kết quả đều dùng dạng `[start,end)` để giảm nhầm lẫn.
+If one algorithm uses an **inclusive** end index while another uses an **exclusive** upper bound, careless conversion easily causes off-by-one errors. In this lesson, output intervals all use `[start, end)` to reduce confusion.
 
-## 8. Khi nào áp dụng cách nào?
+## 8. When to Apply Which Approach?
 
-| Bài toán | Cách tiếp cận | Ưu điểm, giới hạn |
+| Problem | Approach | Pros and limitations |
 | --- | --- | --- |
-| Chia hai nhóm theo `P(x)` và không cần giữ thứ tự | Hai con trỏ với đoạn chưa phân loại | O(n) thời gian, O(1) bộ nhớ phụ. |
-| Chia ba nhóm `<, =, >` theo pivot | Ba hướng Dutch National Flag | Một lượt quét, O(n), O(1), hiệu quả khi nhiều giá trị trùng pivot. |
-| Phải giữ thứ tự trong từng nhóm và có thể dùng bộ nhớ phụ | Quét hai lượt vào mảng đệm | Đơn giản, O(n) thời gian, O(n) bộ nhớ phụ. |
-| Phải giữ thứ tự nhưng bộ nhớ phụ O(1) | Chèn tại ranh giới bằng dịch chuyển | Dễ hiểu, O(1) bộ nhớ phụ nhưng có thể O(n²) thời gian. |
-| Cần toàn bộ mảng tăng dần | Thuật toán sắp xếp phù hợp | Phân hoạch chỉ là bước trung gian, chưa giải quyết mục tiêu sắp xếp. |
-| Cần tìm phần tử thứ `k` theo thứ tự | Thuật toán lựa chọn sử dụng phân hoạch | Phân hoạch hỗ trợ giảm miền xét; cần phân tích thêm lựa chọn pivot và trường hợp xấu nhất. |
+| Split into two groups by `P(x)` without needing to keep order | Two pointers over unclassified segment | O(n) time, O(1) auxiliary space. |
+| Split into three groups `<, =, >` around pivot | Three-way Dutch National Flag | Single pass, O(n), O(1), efficient with many duplicates of pivot. |
+| Must preserve order within each group and auxiliary space is allowed | Two-pass scan into buffer array | Simple, O(n) time, O(n) auxiliary space. |
+| Must preserve order with O(1) auxiliary space | Insert at boundary via shifting | Easy to understand, O(1) space, but can take O(n²) time. |
+| Need entire array sorted ascending | Appropriate sorting algorithm | Partitioning is only an intermediate step, not full sorting. |
+| Need the `k`-th order statistic | Selection algorithm using partitioning | Partitioning narrows the search range; analyze pivot selection and worst case. |
 
-Đối với bài toán có nhiều loại hơn ba, có thể đếm kích thước từng nhóm rồi bố trí các đoạn hoặc sử dụng các thuật toán phân phối khác. Khi số nhóm thay đổi theo đầu vào, **bộ nhớ lưu các bộ đếm/ranh giới** phải được tính vào chi phí, không tự nhận là O(1).
+For problems with more than three categories, you can count group sizes first and place segments, or use other distribution algorithms. When the number of groups varies with the input, **memory for counters/boundaries** must be counted in space complexity, not claimed as O(1).
 
-## 9. Lỗi thường gặp và cách tự kiểm tra
+## 9. Common Mistakes and Self-Checks
 
-1. **Tăng cả hai con trỏ sau mỗi lần hoán đổi:** phần tử vừa chuyển đến chưa được kiểm tra có thể bị bỏ sót. Cần duy trì đúng ranh giới vùng chưa phân loại.
-2. **Nhầm `left < right` và `left <= right`:** nếu dùng điều kiện khác, phải bảo đảm phần tử cuối khi hai con trỏ gặp nhau vẫn được phân loại.
-3. **Đổi chỗ nhưng làm mất dữ liệu:** cần dùng biến tạm hoặc phép hoán đổi đúng; không gán đè một phần tử trước khi lưu giá trị cũ.
-4. **Đếm sai nhóm với dữ liệu âm:** trong Java, `x % 2 == 1` không nhận ra `-3` là số lẻ; dùng `(x & 1) != 0` hoặc `x % 2 != 0`.
-5. **Tăng `i` sau khi đổi một giá trị lớn hơn pivot với `A[gt]` trong ba hướng:** giá trị mới ở `i` chưa được phân loại và có thể bị bỏ sót.
-6. **Nhầm kết quả phân hoạch với kết quả sắp xếp:** điều kiện nhóm đúng không yêu cầu giá trị trong nhóm tăng/giảm.
-7. **Bỏ quên tính ổn định:** kết quả đúng theo tiêu chí nhóm vẫn có thể sai nếu bài toán yêu cầu giữ thứ tự ban đầu.
-8. **Tạo mảng phụ rồi gọi là O(1) bộ nhớ:** nếu kích thước mảng phụ tăng theo `n`, chi phí là O(n), ngay cả khi chạy nhanh.
-9. **Không xét dãy rỗng, một phần tử hoặc tất cả cùng một nhóm:** đây là những trường hợp dễ làm sai chỉ số và điều kiện dừng.
-10. **Bỏ qua bất biến:** trước khi tối ưu số phép đổi chỗ, hãy mô tả rõ vùng nào đã đúng và vùng nào chưa xử lý.
+1. **Advancing both pointers after every swap:** the newly moved element has not been inspected and may be skipped. Maintain the exact bounds of the unclassified region.
+2. **Confusing `left < right` and `left <= right`:** if using a different condition, verify the last element when pointers meet still gets classified.
+3. **Swapping while losing data:** use a temporary variable or proper swap; do not overwrite one element before saving its old value.
+4. **Misclassifying negative numbers:** in Java, `x % 2 == 1` fails to recognize `-3` as odd; use `(x & 1) != 0` or `x % 2 != 0`.
+5. **Incrementing `i` after swapping a `> pivot` value with `A[gt]` in three-way partition:** the new value at `i` is unclassified and could be skipped.
+6. **Confusing partitioned output with sorted output:** satisfying group predicates does not order values inside each group.
+7. **Forgetting stability:** an output matching group criteria can still fail if the problem requires preserving original order.
+8. **Allocating an auxiliary array and claiming O(1) space:** if buffer size grows with `n`, space cost is O(n) regardless of runtime speed.
+9. **Omitting empty arrays, single-element arrays, or all-same-group inputs:** these cases frequently expose index and termination bugs.
+10. **Skipping invariants:** before optimizing away swaps, clearly document which regions are already finalized and which remain unprocessed.
 
-## 10. Bài tập tự kiểm tra có lời giải
+## 10. Self-Check Exercises with Solutions
 
-**Câu 1.** Sau phân hoạch chẵn–lẻ tại chỗ của `[4,2,5,1,6,3]` theo mã Java ở trên, ranh giới và kết quả là gì? **Đáp án:** `k=3`, kết quả `[4,2,6,1,3,5]`.
+**Question 1.** After in-place even–odd partitioning of `[4, 2, 5, 1, 6, 3]` per the Java code above, what are the boundary and result? **Answer:** `k = 3`, result `[4, 2, 6, 1, 3, 5]`.
 
-**Câu 2.** Vì sao nhánh gặp số lẻ ở `A[left]` không tăng `left` sau khi hoán đổi? **Đáp án:** phần tử được chuyển từ `A[right]` sang `A[left]` có thể chẵn hoặc lẻ và chưa được xét; tăng ngay có thể để lại số lẻ trong vùng chẵn.
+**Question 2.** Why doesn't the odd branch at `A[left]` increment `left` after swapping? **Answer:** the element moved from `A[right]` to `A[left]` could be even or odd and has not been checked yet; incrementing immediately could leave an odd number in the even region.
 
-**Câu 3.** Với `A=[3,3,3]` và pivot `3`, `threeWay` trả ranh giới nào? **Đáp án:** `[0,3]`. Vùng nhỏ hơn và lớn hơn pivot rỗng, toàn bộ ba phần tử ở nhóm bằng pivot.
+**Question 3.** With `A = [3, 3, 3]` and `pivot = 3`, what bounds does `threeWay` return? **Answer:** `[0, 3]`. Both the less-than and greater-than regions are empty; all three elements sit in the equal-to-pivot group.
 
-**Câu 4.** Với `A=[]`, `evenFirst` và `threeWay(A,2)` trả gì? **Đáp án:** lần lượt `0` và `[0,0]`; không có phần tử nào để xử lý.
+**Question 4.** For `A = []`, what do `evenFirst` and `threeWay(A, 2)` return? **Answer:** `0` and `[0, 0]` respectively; there are no elements to process.
 
-**Câu 5.** Phân hoạch `[5,2,3,4,1]` sao cho chẵn trước lẻ **và giữ thứ tự tương đối**. Đáp án là gì? **Đáp án:** `[2,4,5,3,1]`. Nếu dùng thuật toán hai con trỏ, không thể mặc nhiên khẳng định tính ổn định.
+**Question 5.** Partition `[5, 2, 3, 4, 1]` so evens come before odds **while preserving relative order**. What is the answer? **Answer:** `[2, 4, 5, 3, 1]`. A two-pointer swap algorithm cannot be assumed stable.
 
-**Câu 6.** Vì sao phân hoạch ba hướng có thể kết thúc sau O(n) lượt dù khi gặp `> pivot` không tăng `i`? **Đáp án:** mỗi lượt hoặc `i` tăng hoặc `gt` giảm; độ dài vùng `[i,gt]` chưa phân loại vì thế giảm một.
+**Question 6.** Why does three-way partitioning still terminate in O(n) iterations even though `i` is not incremented when encountering `> pivot`? **Answer:** every iteration either increments `i` or decrements `gt`; thus the length of the unclassified region `[i, gt]` decreases by `1`.
 
-**Câu 7.** Khi bài toán yêu cầu các số tăng dần, có thể chỉ gọi `threeWay` với pivot `2` rồi coi như đã sắp xếp không? **Đáp án:** không. Ba nhóm được đặt đúng vị trí tương đối nhưng các phần tử trong nhóm `<2` và `>2` vẫn có thể chưa có thứ tự.
+**Question 7.** When a problem asks for numbers sorted ascending, can you just call `threeWay` with `pivot = 2` and treat it as sorted? **Answer:** no. The three groups are placed in relative order, but elements within the `< 2` and `> 2` groups can still be unsorted.
 
-## 11. Quy trình áp dụng vào một bài xử lý dãy mới
+## 11. Workflow for Applying Partitioning to a New Sequence Problem
 
-Trước khi cài đặt, hãy viết rõ **tiêu chí nhóm**, **số nhóm**, **có yêu cầu giữ thứ tự không** và **có cho phép sửa trực tiếp đầu vào không**. Tiếp theo chọn quy ước ranh giới (ưu tiên đoạn nửa mở), đặt bất biến cho các vùng đã phân loại và vùng chưa biết, rồi xây dựng nhánh cập nhật chỉ số sao cho vùng chưa biết **nhỏ đi ở mỗi lượt**.
+Before implementing, explicitly write down the **group criterion**, **number of groups**, **whether order must be preserved**, and **whether mutating the input in-place is allowed**. Next, pick a boundary convention (prefer half-open intervals), state the invariants for classified and unclassified regions, and construct index update branches so the unclassified region **shrinks on every iteration**.
 
-Sau đó mô phỏng một mảng có phần tử ở tất cả nhóm, một mảng có nhiều phần tử trùng và các biên rỗng/một phần tử. Khi kết thúc, kiểm tra cả **tiêu chí nhóm**, **số lượng từng giá trị được bảo toàn**, **ranh giới trả về** và **chi phí bộ nhớ thật sự**. Bốn kiểm tra này giúp phân biệt một phép hoán đổi có vẻ hợp lý với một thuật toán phân hoạch đúng.
+Then trace an array containing elements from every group, an array with many duplicates, and empty/single-element edge cases. At the end, verify **group membership**, **multiset preservation**, **returned boundaries**, and **actual space cost**. These four checks separate an ad-hoc swap loop from a provably correct partitioning algorithm.

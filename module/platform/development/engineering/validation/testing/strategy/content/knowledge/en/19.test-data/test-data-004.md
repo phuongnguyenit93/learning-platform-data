@@ -1,105 +1,105 @@
-# Quản lý tài khoản, vai trò, vùng khách hàng (tenant) và quan hệ giữa các thực thể
+# Managing Accounts, Roles, Tenants, and Inter-Entity Relationships
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Dữ liệu kiểm thử quyết định liệu một bài kiểm thử có thể xác minh đúng hành vi của sản phẩm hay không. Với hệ thống nhiều khách hàng hoặc nhiều tổ chức cùng sử dụng, chỉ tạo một vài tài khoản mẫu là chưa đủ. Nhóm cần mô hình hóa người dùng, tài khoản, vai trò, quyền, tenant và các quan hệ giữa thực thể sao cho phản ánh đúng quy tắc nghiệp vụ, đồng thời có thể kiểm tra quyền truy cập, ranh giới dữ liệu và tính toàn vẹn.
+Test data determines whether a test can accurately verify product behavior. For multi-customer or multi-organization systems, creating just a few sample accounts is not enough. The team must model users, accounts, roles, permissions, tenants, and inter-entity relationships so they accurately reflect business rules, while enabling verification of access controls, data boundaries, and integrity.
 
-Trong chiến lược VALIDATION_TESTING_STRATEGY, dữ liệu kiểm thử cần được thiết kế như một phần của phạm vi kiểm thử. Mỗi fixture phải trả lời được câu hỏi: ai đang thực hiện hành động, thuộc tenant nào, có vai trò gì, được phép thao tác trên dữ liệu nào và quan hệ giữa các bản ghi có hợp lệ không. Một bộ dữ liệu tốt giúp tạo ra cả trường hợp được phép lẫn bị từ chối, trường hợp bình thường lẫn ngoại lệ, và có thể tái tạo trong nhiều lần chạy.
+In the VALIDATION_TESTING_STRATEGY, test data should be designed as part of the test scope. Every fixture must answer: who is performing the action, which tenant do they belong to, what role do they hold, which data are they permitted to operate on, and are relationships between records valid. A well-designed dataset produces both allowed and denied cases, normal and exceptional cases, and can be reproduced across multiple runs.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt tài khoản, danh tính người dùng, vai trò, quyền và tenant.
-- Mô hình hóa quan hệ giữa người dùng, tenant, vai trò và các thực thể nghiệp vụ.
-- Thiết kế dữ liệu để kiểm tra quyền truy cập và cô lập dữ liệu giữa tenant.
-- Tạo fixture đại diện cho quan hệ một-một, một-nhiều và nhiều-nhiều.
-- Kiểm tra các trường hợp hợp lệ, không hợp lệ, biên và dữ liệu tham chiếu bị thiếu.
-- Quản lý dữ liệu tổng hợp, dữ liệu nhạy cảm, vòng đời và khả năng tái lập.
-- Xây dựng bộ dữ liệu có thể mở rộng, độc lập và dễ chẩn đoán cho kiểm thử tự động.
+- Distinguish accounts, user identities, roles, permissions, and tenants.
+- Model relationships among users, tenants, roles, and business entities.
+- Design data to verify access control and cross-tenant data isolation.
+- Create fixtures representing one-to-one, one-to-many, and many-to-many relationships.
+- Test valid, invalid, boundary, and missing reference data cases.
+- Manage synthetic data, sensitive data, lifecycle, and reproducibility.
+- Build scalable, independent, and easily diagnosable datasets for automated testing.
 
-## 1. Vì sao cần quản lý dữ liệu tài khoản và quan hệ thực thể?
+## 1. Why Manage Account Data and Entity Relationships?
 
-Một hệ thống quản lý khách hàng, nền tảng SaaS hoặc ứng dụng doanh nghiệp thường có nhiều loại đối tượng liên kết với nhau. Một người dùng có thể tham gia nhiều tổ chức; mỗi tổ chức có chính sách quyền riêng; một vai trò có thể cấp nhiều quyền; một hồ sơ hoặc đơn hàng thuộc về một tenant; một người dùng có thể được giao phụ trách nhiều hồ sơ.
+A customer management system, SaaS platform, or enterprise application typically has many interconnected object types. A user may belong to multiple organizations; each organization has its own permission policies; a role may grant multiple permissions; a profile or order belongs to a tenant; a user may be assigned to handle multiple profiles.
 
-Nếu dữ liệu kiểm thử chỉ có một tài khoản quản trị và một bản ghi đơn giản, bộ kiểm thử khó phát hiện những lỗi như:
+If test data contains only one admin account and one simple record, the test suite struggles to catch defects such as:
 
-- Người dùng tenant A đọc được hồ sơ thuộc tenant B.
-- Người dùng có vai trò nhân viên thực hiện được thao tác chỉ dành cho quản trị viên.
-- Một người dùng bị gán hai vai trò xung đột nhưng hệ thống xử lý sai.
-- Tài khoản đã bị vô hiệu hóa vẫn truy cập được dữ liệu qua phiên cũ.
-- Bản ghi con được gắn với tenant khác với bản ghi cha.
-- Xóa người dùng làm mất lịch sử giao dịch cần lưu.
-- Một quan hệ nhiều-nhiều bị tạo trùng hoặc không được thu hồi đúng cách.
-- Truy vấn chỉ lọc theo ID mà quên điều kiện tenant.
-- Dữ liệu seed không nhất quán khiến test phụ thuộc thứ tự chạy.
+- A user in tenant A reading profiles belonging to tenant B.
+- A user with a staff role performing an admin-only operation.
+- A user assigned two conflicting roles where the system handles the conflict incorrectly.
+- A disabled account still accessing data via an old session.
+- A child record attached to a different tenant than its parent record.
+- Deleting a user destroying transaction history that should be retained.
+- A many-to-many relationship being duplicated or improperly revoked.
+- A query filtering only by ID while omitting the tenant condition.
+- Inconsistent seed data causing tests to depend on execution order.
 
-Những lỗi này thường nằm ở ranh giới giữa danh tính, quyền và quan hệ dữ liệu. Do đó, bộ dữ liệu kiểm thử cần mô tả được nhiều tenant, nhiều người dùng, nhiều vai trò và những quan hệ có ý nghĩa, thay vì chỉ tạo các bản ghi độc lập.
+These defects typically lie at the boundaries between identity, permissions, and data relationships. Therefore, test datasets must describe multiple tenants, multiple users, multiple roles, and meaningful relationships rather than creating isolated records.
 
-## 2. Phân biệt các khái niệm dữ liệu cốt lõi
+## 2. Distinguishing Core Data Concepts
 
-Các khái niệm sau có liên quan nhưng không nên đồng nhất:
+The following concepts are related but should not be conflated:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Người dùng (user/person) | Chủ thể con người hoặc danh tính được hệ thống nhận diện. | Nhân viên Nguyễn A, khách hàng B. |
-| Tài khoản (account) | Thông tin đăng nhập và trạng thái truy cập của một danh tính trong hệ thống. | Tài khoản đang hoạt động, bị khóa hoặc chờ kích hoạt. |
-| Tenant | Không gian dữ liệu và cấu hình của một khách hàng, tổ chức hoặc đơn vị sử dụng chung nền tảng. | Công ty Alpha, Công ty Beta. |
-| Vai trò (role) | Nhóm trách nhiệm hoặc tập quyền được gán cho người dùng trong một phạm vi. | Tenant Admin, Manager, Staff, Viewer. |
-| Quyền (permission) | Hành động cụ thể được cho phép trên một loại tài nguyên hoặc phạm vi dữ liệu. | order.read, order.approve, user.manage. |
-| Membership | Quan hệ cho biết một người dùng là thành viên của tenant nào và có trạng thái gì. | User 12 là Manager tại tenant Alpha. |
-| Tài nguyên (resource) | Đối tượng nghiệp vụ mà người dùng có thể xem hoặc thao tác. | Đơn hàng, hóa đơn, hồ sơ khách hàng. |
-| Quan hệ (relationship) | Liên kết giữa các thực thể, có thể mang thuộc tính và quy tắc riêng. | Người dùng phụ trách hồ sơ; đơn hàng thuộc khách hàng. |
+| User / Person | Human subject or identity recognized by the system. | Employee Nguyen A, customer B. |
+| Account | Login credentials and access state of an identity in the system. | Active, locked, or pending-activation account. |
+| Tenant | Data and configuration space of a customer, organization, or unit sharing the platform. | Company Alpha, Company Beta. |
+| Role | Responsibility group or set of permissions assigned to a user within a scope. | Tenant Admin, Manager, Staff, Viewer. |
+| Permission | Specific action permitted on a resource type or data scope. | order.read, order.approve, user.manage. |
+| Membership | Relationship indicating which tenant a user belongs to and in what state. | User 12 is a Manager at tenant Alpha. |
+| Resource | Business object that a user can view or act upon. | Order, invoice, customer profile. |
+| Relationship | Link between entities, potentially carrying its own attributes and rules. | User assigned to profile; order belonging to customer. |
 
-Một người có thể có một danh tính nhưng nhiều membership. Vai trò của họ có thể khác nhau ở từng tenant. Ví dụ, cùng một người là quản trị viên ở tổ chức Alpha nhưng chỉ là người xem ở tổ chức Beta. Vì vậy, vai trò thường cần được gắn với membership hoặc phạm vi tài nguyên, không nên luôn lưu như thuộc tính toàn cục của tài khoản.
+One person can have a single identity yet multiple memberships. Their role may differ in each tenant. For example, the same person is an administrator in organization Alpha yet only a viewer in organization Beta. Therefore, roles usually need to be tied to a membership or resource scope rather than always stored as a global account attribute.
 
-### 2.1. Danh tính, xác thực và phân quyền
+### 2.1. Identity, Authentication, and Authorization
 
-Ba khái niệm này cần được tách rõ:
+These three concepts must be clearly separated:
 
-- **Danh tính (identity):** xác định ai đang sử dụng hệ thống.
-- **Xác thực (authentication):** kiểm tra người dùng có chứng minh được danh tính hay không.
-- **Phân quyền (authorization):** quyết định danh tính đã xác thực có được thực hiện hành động trên tài nguyên cụ thể hay không.
+- **Identity:** identifies who is using the system.
+- **Authentication:** verifies whether the user can prove their identity.
+- **Authorization:** determines whether the authenticated identity is allowed to perform an action on a specific resource.
 
-Kiểm thử đăng nhập thành công không chứng minh phân quyền đúng. Một tài khoản hợp lệ vẫn có thể không được xem dữ liệu của tenant khác. Bộ dữ liệu nên cho phép kiểm tra riêng xác thực, trạng thái tài khoản, membership, vai trò, quyền và phạm vi tài nguyên.
+Testing successful login does not prove authorization works correctly. A valid account may still be forbidden from viewing another tenant's data. Datasets should allow testing authentication, account state, membership, role, permission, and resource scope separately.
 
-### 2.2. Tenant là ranh giới dữ liệu
+### 2.2. Tenant as a Data Boundary
 
-Trong kiến trúc multi-tenant, tenant thường đại diện cho một khách hàng hoặc tổ chức dùng chung hạ tầng ứng dụng. Mỗi tenant có thể có người dùng, cấu hình, dữ liệu và chính sách riêng.
+In multi-tenant architectures, a tenant typically represents a customer or organization sharing application infrastructure. Each tenant can have its own users, configurations, data, and policies.
 
-Một số mô hình lưu trữ phổ biến:
+Common storage models:
 
-- **Database riêng cho mỗi tenant:** mức cô lập cao nhưng quản lý vận hành phức tạp hơn.
-- **Schema riêng cho mỗi tenant:** phân tách ở cấp schema, vẫn dùng chung một database.
-- **Bảng dùng chung có tenant_id:** các bản ghi mang định danh tenant và truy vấn cần lọc đúng phạm vi.
+- **Separate database per tenant:** high isolation, but more complex operational management.
+- **Separate schema per tenant:** separation at schema level while sharing one database.
+- **Shared tables with `tenant_id`:** records carry a tenant identifier and queries must filter to the proper scope.
 
-Mỗi mô hình tạo ra rủi ro khác nhau. Với bảng dùng chung, thiếu điều kiện tenant trong truy vấn có thể làm lộ dữ liệu. Với database hoặc schema riêng, lỗi định tuyến kết nối hoặc cấu hình tenant có thể đưa request đến nhầm nơi. Kiểm thử cần phản ánh mô hình thực tế của sản phẩm.
+Each model carries different risks. With shared tables, omitting the tenant condition in a query can leak data. With separate databases or schemas, connection routing or tenant configuration errors can send requests to the wrong place. Testing must reflect the product's actual model.
 
-## 3. Mô hình hóa quan hệ giữa các thực thể
+## 3. Modeling Relationships Between Entities
 
-Dữ liệu kiểm thử nên tuân thủ quan hệ và ràng buộc giống hệ thống. Quan hệ sai có thể khiến test thất bại vì fixture không hợp lệ hoặc che giấu lỗi sản phẩm.
+Test data should follow the same relationships and constraints as the system. Invalid relationships can cause tests to fail due to bad fixtures or mask product bugs.
 
-### 3.1. Quan hệ một-một, một-nhiều và nhiều-nhiều
+### 3.1. One-to-One, One-to-Many, and Many-to-Many Relationships
 
-| Kiểu quan hệ | Ý nghĩa | Ví dụ | Rủi ro cần kiểm tra |
+| Relationship type | Meaning | Example | Risks to test |
 |---|---|---|---|
-| Một-một (1:1) | Một thực thể liên kết tối đa một thực thể khác trong phạm vi quy định. | User và hồ sơ cá nhân. | Tạo trùng, thiếu hồ sơ hoặc liên kết nhầm. |
-| Một-nhiều (1:N) | Một thực thể cha có nhiều thực thể con. | Tenant có nhiều membership; khách hàng có nhiều đơn hàng. | Bản ghi con mồ côi, sai khóa ngoại, thiếu lọc tenant. |
-| Nhiều-nhiều (N:M) | Nhiều thực thể ở hai phía có thể liên kết với nhau thông qua bảng liên kết. | User tham gia nhiều tenant; role được gán cho nhiều membership. | Quan hệ trùng, thu hồi sai hoặc áp dụng quyền ngoài phạm vi. |
+| One-to-one (1:1) | One entity links to at most one other entity within the specified scope. | User and personal profile. | Duplicate creation, missing profile, or wrong link. |
+| One-to-many (1:N) | One parent entity has multiple child entities. | Tenant has many memberships; customer has many orders. | Orphaned child records, bad foreign keys, missing tenant filter. |
+| Many-to-many (N:M) | Multiple entities on both sides can link via a join table. | Users join multiple tenants; roles assigned to multiple memberships. | Duplicate relationships, improper revocation, or out-of-scope permissions. |
 
-### 3.2. Quan hệ có thuộc tính riêng
+### 3.2. Relationships with Their Own Attributes
 
-Một quan hệ không phải lúc nào cũng chỉ là hai khóa ngoại. Membership có thể chứa:
+A relationship is not always just two foreign keys. A Membership may contain:
 
-- Trạng thái tham gia: invited, active, suspended, removed.
-- Ngày bắt đầu và ngày kết thúc.
-- Người mời hoặc người phê duyệt.
-- Vai trò trong tenant.
-- Nhóm hoặc phòng ban.
-- Cờ xác nhận lời mời.
-- Nguồn gán quyền hoặc lý do thay đổi.
+- Membership status: invited, active, suspended, removed.
+- Start date and end date.
+- Inviter or approver.
+- Role within the tenant.
+- Group or department.
+- Invitation acceptance flag.
+- Permission grant source or reason for change.
 
-Khi quan hệ mang thuộc tính, nên mô hình hóa nó thành thực thể riêng thay vì lưu một danh sách đơn giản trong User. Điều này cho phép kiểm thử trạng thái và lịch sử của quan hệ một cách rõ ràng.
+When a relationship carries attributes, model it as a distinct entity rather than storing a simple list inside User. This enables clear testing of the relationship's state and history.
 
-### 3.3. Sơ đồ quan hệ minh họa
+### 3.3. Illustrative Relationship Diagram
 
 ~~~mermaid
 erDiagram
@@ -115,174 +115,174 @@ erDiagram
     ORDER ||--o{ RESOURCE_ASSIGNMENT : linked
 ~~~
 
-Sơ đồ thể hiện một mô hình ví dụ: người dùng có thể tham gia nhiều tenant; mỗi membership có thể có một hoặc nhiều vai trò; vai trò liên kết với quyền; dữ liệu nghiệp vụ thuộc tenant. Một hệ thống cụ thể có thể dùng cấu trúc khác, nhưng các ranh giới và bất biến cần được xác định tương đương.
+The diagram illustrates an example model: users can join multiple tenants; each membership can hold one or more roles; roles link to permissions; business data belongs to a tenant. A specific system may use a different structure, but boundaries and invariants must be equivalently defined.
 
-## 4. Thiết kế dữ liệu kiểm thử cho nhiều tenant
+## 4. Designing Test Data for Multiple Tenants
 
-Để kiểm tra tenant isolation, ít nhất cần có hai tenant độc lập và các tài nguyên có thể phân biệt. Chỉ có một tenant thì không thể chứng minh hệ thống ngăn truy cập chéo tenant.
+To test tenant isolation, at least two independent tenants and distinguishable resources are required. With only one tenant, it is impossible to prove the system prevents cross-tenant access.
 
-Một bộ dữ liệu cơ sở có thể gồm:
+A baseline dataset may include:
 
-| Mã | Tenant | Người dùng | Membership | Vai trò | Tài nguyên |
+| Code | Tenant | User | Membership | Role | Resource |
 |---|---|---|---|---|---|
-| A1 | Alpha | Alice | Active | Tenant Admin | Khách hàng A, đơn hàng A |
-| A2 | Alpha | An | Active | Staff | Khách hàng A2, đơn hàng A2 |
-| A3 | Alpha | Anh | Suspended | Manager | Không được thao tác khi bị đình chỉ |
-| B1 | Beta | Bình | Active | Tenant Admin | Khách hàng B, đơn hàng B |
-| B2 | Beta | Bảo | Active | Viewer | Chỉ xem tài nguyên Beta |
-| C1 | Gamma | Chi | Invited | Staff | Chưa kích hoạt membership |
+| A1 | Alpha | Alice | Active | Tenant Admin | Customer A, order A |
+| A2 | Alpha | An | Active | Staff | Customer A2, order A2 |
+| A3 | Alpha | Anh | Suspended | Manager | Cannot act while suspended |
+| B1 | Beta | Binh | Active | Tenant Admin | Customer B, order B |
+| B2 | Beta | Bao | Active | Viewer | Read-only on Beta resources |
+| C1 | Gamma | Chi | Invited | Staff | Membership not yet activated |
 
-Dữ liệu này cho phép kiểm tra:
+This data enables testing:
 
-- Alice có thể quản trị tenant Alpha nhưng không được truy cập Beta.
-- An có thể thực hiện các thao tác dành cho Staff trong Alpha.
-- Anh có vai trò Manager nhưng membership bị Suspended nên không được thao tác.
-- Bình có quyền quản trị Beta nhưng không có quyền trên Alpha.
-- Bảo chỉ xem được tài nguyên Beta, không được sửa.
-- Chi chưa kích hoạt membership nên không được truy cập tenant Gamma.
+- Alice can administer tenant Alpha but cannot access Beta.
+- An can perform Staff actions inside Alpha.
+- Anh holds the Manager role, but membership is Suspended and therefore cannot act.
+- Binh has administrative rights in Beta but none in Alpha.
+- Bao can only view Beta resources, not edit them.
+- Chi has not activated membership and therefore cannot access tenant Gamma.
 
-### 4.1. Kiểm tra truy cập cùng tenant và khác tenant
+### 4.1. Testing Same-Tenant and Cross-Tenant Access
 
-Với mỗi loại tài nguyên, cần có cả trường hợp hợp lệ và không hợp lệ:
+For each resource type, include both valid and invalid cases:
 
-| Chủ thể | Tài nguyên | Kết quả mong đợi |
+| Subject | Resource | Expected result |
 |---|---|---|
-| Alice (Alpha Admin) | Đơn hàng Alpha | Được phép theo quyền quản trị. |
-| An (Alpha Staff) | Đơn hàng Alpha được phép xem | Được phép. |
-| An (Alpha Staff) | Thao tác quản trị người dùng Alpha | Bị từ chối nếu không có quyền. |
-| Alice (Alpha Admin) | Đơn hàng Beta | Bị từ chối hoặc không tìm thấy theo chính sách API. |
-| Bình (Beta Admin) | Đơn hàng Alpha | Bị từ chối. |
-| Bảo (Beta Viewer) | Đọc đơn hàng Beta | Được phép. |
-| Bảo (Beta Viewer) | Sửa đơn hàng Beta | Bị từ chối. |
-| Anh (Alpha Manager, Suspended) | Đơn hàng Alpha | Bị từ chối do membership không hoạt động. |
+| Alice (Alpha Admin) | Alpha order | Allowed per admin permissions. |
+| An (Alpha Staff) | Alpha order permitted for viewing | Allowed. |
+| An (Alpha Staff) | Alpha user management action | Denied if lacking permission. |
+| Alice (Alpha Admin) | Beta order | Denied or not found per API policy. |
+| Binh (Beta Admin) | Alpha order | Denied. |
+| Bao (Beta Viewer) | Read Beta order | Allowed. |
+| Bao (Beta Viewer) | Edit Beta order | Denied. |
+| Anh (Alpha Manager, Suspended) | Alpha order | Denied due to inactive membership. |
 
-Cần kiểm tra cả đường truy cập trực tiếp bằng ID, truy vấn danh sách, tìm kiếm, xuất dữ liệu, tải tệp đính kèm và API phụ trợ. Lọc tenant ở màn hình danh sách không đủ nếu endpoint chi tiết hoặc export vẫn có thể truy cập dữ liệu ngoài phạm vi.
+Check direct ID access, list queries, search, data export, attachment downloads, and auxiliary APIs. Filtering by tenant on the list screen is insufficient if detail or export endpoints can still access out-of-scope data.
 
-### 4.2. Không chỉ kiểm tra phản hồi HTTP
+### 4.2. Do Not Check Only the HTTP Response
 
-Khi truy cập chéo tenant bị từ chối, cần xác minh dữ liệu không bị lộ qua:
+When cross-tenant access is denied, verify data is not leaked through:
 
-- Nội dung response.
-- Thông báo lỗi chứa tên hoặc thông tin của tài nguyên.
-- Metadata, số lượng bản ghi hoặc gợi ý tìm kiếm.
-- File export hoặc URL tải xuống.
-- Log hoặc event được gửi đến consumer không có quyền.
-- Cache dùng chung giữa tenant.
+- Response body content.
+- Error messages containing the resource's name or details.
+- Metadata, record counts, or search suggestions.
+- Export files or download URLs.
+- Logs or events dispatched to unauthorized consumers.
+- Caches shared across tenants.
 
-Tùy chính sách sản phẩm, API có thể trả 403 hoặc 404. Điều quan trọng là hành vi được thống nhất và không tiết lộ thông tin trái phép. Test nên kiểm tra cả mã phản hồi và tác dụng phụ liên quan.
+Depending on product policy, the API may return 403 or 404. What matters is consistent behavior and no unauthorized information disclosure. Tests should check both status codes and relevant side effects.
 
-## 5. Thiết kế ma trận vai trò và quyền
+## 5. Designing Role and Permission Matrices
 
-Vai trò giúp gom nhóm quyền theo trách nhiệm. Tuy nhiên, tên vai trò không đủ để chứng minh quyền đúng. Nhóm cần có ma trận quyền xác định hành động nào được phép trên tài nguyên nào và trong phạm vi nào.
+Roles group permissions by responsibility. However, role names alone do not prove permissions are right. The team needs a permission matrix specifying which actions are allowed on which resources and within which scopes.
 
-### 5.1. Ma trận quyền cơ bản
+### 5.1. Basic Permission Matrix
 
-Ví dụ cho một ứng dụng quản lý đơn hàng:
+Example for an order management application:
 
-| Hành động | Viewer | Staff | Manager | Tenant Admin |
+| Action | Viewer | Staff | Manager | Tenant Admin |
 |---|---:|---:|---:|---:|
-| Xem đơn hàng trong tenant | Có | Có | Có | Có |
-| Tạo đơn hàng | Không | Có | Có | Có |
-| Sửa đơn hàng của người khác | Không | Theo quy tắc | Có | Có |
-| Phê duyệt đơn hàng | Không | Không | Có | Có |
-| Hoàn tiền | Không | Theo ủy quyền | Có | Có |
-| Quản lý thành viên | Không | Không | Theo phạm vi | Có |
-| Thay đổi cấu hình tenant | Không | Không | Không | Có |
+| View orders in tenant | Yes | Yes | Yes | Yes |
+| Create order | No | Yes | Yes | Yes |
+| Edit another user's order | No | By rule | Yes | Yes |
+| Approve order | No | No | Yes | Yes |
+| Refund | No | By delegation | Yes | Yes |
+| Manage members | No | No | By scope | Yes |
+| Change tenant settings | No | No | No | Yes |
 
-Ma trận chỉ là ví dụ. Quyền thực tế phải đến từ chính sách sản phẩm. Nếu quyền phụ thuộc sở hữu tài nguyên, phòng ban, hạn mức hoặc trạng thái giao dịch, cần bổ sung các điều kiện đó.
+This matrix is an example. Actual permissions must come from product policy. If permissions depend on resource ownership, department, monetary limits, or transaction status, add those conditions.
 
-### 5.2. Kiểm tra quyền theo hành động và phạm vi
+### 5.2. Testing Permissions by Action and Scope
 
-Một người dùng có thể có quyền order.update nhưng chỉ trên đơn hàng do họ phụ trách hoặc trong một nhóm cụ thể. Vì vậy, kiểm thử cần phân biệt:
+A user may have `order.update` permission, yet only on orders they manage or within a specific group. Therefore, testing must distinguish:
 
-- Có quyền ở mức chức năng.
-- Có quyền trên loại tài nguyên.
-- Có quyền trong tenant.
-- Có quyền trên tài nguyên cụ thể.
-- Có quyền trong trạng thái nghiệp vụ hiện tại.
-- Có quyền trong giới hạn thời gian hoặc hạn mức.
+- Function-level permission.
+- Resource-type permission.
+- Tenant-level permission.
+- Specific-resource permission.
+- Permission in the current business state.
+- Permission within time or monetary limits.
 
-Ví dụ, Manager có thể phê duyệt đơn hàng thuộc tenant của mình nhưng không thể phê duyệt đơn hàng đã bị hủy hoặc đơn hàng thuộc tenant khác.
+For instance, a Manager can approve orders belonging to their tenant, but cannot approve cancelled orders or orders belonging to another tenant.
 
-### 5.3. Quyền kế thừa và xung đột
+### 5.3. Inherited and Conflicting Permissions
 
-Nếu sản phẩm hỗ trợ nhiều vai trò, nhóm cần xác định cách hợp nhất quyền:
+If the product supports multiple roles, the team must determine how permissions merge:
 
-- Quyền được cộng dồn hay có quy tắc ưu tiên?
-- Một quyền bị từ chối có thể ghi đè quyền được cấp từ vai trò khác không?
-- Vai trò cấp tenant có áp dụng cho mọi tài nguyên trong tenant không?
-- Quyền tạm thời hết hiệu lực lúc nào?
-- Thu hồi một vai trò có làm mất quyền ngay lập tức hay sau khi phiên được làm mới?
+- Are permissions additive or governed by precedence rules?
+- Can an explicit deny override a permission granted by another role?
+- Does a tenant-level role apply to every resource in the tenant?
+- When do temporary permissions expire?
+- Does revoking a role take effect immediately or after session refresh?
 
-Không nên tự giả định rằng nhiều vai trò luôn cộng dồn quyền. Cần kiểm thử theo chính sách đã thống nhất, đặc biệt khi có deny rule, quyền tạm thời hoặc quyền kế thừa.
+Do not assume multiple roles are always purely additive. Test according to agreed policy, especially when deny rules, temporary permissions, or inherited permissions exist.
 
-## 6. Kiểm thử vòng đời tài khoản và membership
+## 6. Testing Account and Membership Lifecycles
 
-Tài khoản và membership có vòng đời riêng. Một tài khoản có thể đang hoạt động nhưng membership trong một tenant đã bị đình chỉ. Ngược lại, người dùng có thể có lời mời vào tenant nhưng chưa kích hoạt tài khoản.
+Accounts and memberships have independent lifecycles. An account may be active while its membership in one tenant is suspended. Conversely, a user may have a tenant invitation without an activated account yet.
 
-### 6.1. Trạng thái tài khoản
+### 6.1. Account States
 
-Các trạng thái thường gặp:
+Common states:
 
-- Pending activation: chờ kích hoạt.
-- Active: đang hoạt động.
-- Locked: bị khóa do chính sách bảo mật.
-- Disabled: bị vô hiệu hóa.
-- Password reset required: cần đổi mật khẩu.
-- Deleted hoặc anonymized: đã xóa hoặc ẩn danh theo chính sách.
+- Pending activation: awaiting activation.
+- Active: currently active.
+- Locked: locked due to security policy.
+- Disabled: deactivated.
+- Password reset required: requires password change.
+- Deleted or anonymized: deleted or anonymized per policy.
 
-### 6.2. Trạng thái membership
+### 6.2. Membership States
 
-- Invited: đã được mời nhưng chưa chấp nhận.
-- Active: đang là thành viên.
-- Suspended: tạm đình chỉ.
-- Removed: đã bị gỡ khỏi tenant.
-- Expired: quyền tham gia đã hết hạn.
+- Invited: invited but not yet accepted.
+- Active: currently a member.
+- Suspended: temporarily suspended.
+- Removed: removed from the tenant.
+- Expired: membership access has expired.
 
-Cần kiểm tra sự kết hợp giữa trạng thái account và membership. Ví dụ:
+Test combinations of account and membership states. Examples:
 
-| Account | Membership | Kết quả kỳ vọng |
+| Account | Membership | Expected result |
 |---|---|---|
-| Active | Active | Có thể truy cập nếu quyền phù hợp. |
-| Active | Suspended | Không được truy cập tenant đó. |
-| Disabled | Active | Không được đăng nhập hoặc thao tác. |
-| Pending | Invited | Chỉ được thực hiện luồng chấp nhận lời mời nếu chính sách cho phép. |
-| Active | Removed | Không còn quyền trong tenant. |
-| Locked | Active | Không thể dùng tài khoản trong thời gian khóa. |
+| Active | Active | Can access if permissions match. |
+| Active | Suspended | Cannot access that tenant. |
+| Disabled | Active | Cannot log in or perform actions. |
+| Pending | Invited | Can only execute invitation acceptance flow if policy permits. |
+| Active | Removed | No longer has permissions in the tenant. |
+| Locked | Active | Cannot use the account during the lock period. |
 
-### 6.3. Phiên đăng nhập và thu hồi quyền
+### 6.3. Login Sessions and Permission Revocation
 
-Thay đổi trạng thái tài khoản hoặc membership có thể cần vô hiệu hóa phiên hoặc token đang tồn tại. Kiểm thử nên xác minh:
+Changes to account or membership state may require invalidating active sessions or tokens. Testing should verify:
 
-- Tài khoản bị khóa không thể tạo phiên mới.
-- Membership bị đình chỉ làm mất quyền truy cập tenant tương ứng.
-- Thu hồi vai trò có hiệu lực theo thời gian đã quy định.
-- Token cũ không tiếp tục cấp quyền ngoài chính sách.
-- Người dùng vẫn có thể truy cập tenant khác nếu tài khoản và membership ở tenant đó còn hợp lệ.
+- Locked accounts cannot establish new sessions.
+- Suspended membership revokes access to the corresponding tenant.
+- Role revocation takes effect within the specified timeframe.
+- Old tokens do not continue granting out-of-policy permissions.
+- Users can still access other tenants if their account and memberships in those tenants remain valid.
 
-Trường hợp cuối đặc biệt quan trọng với người dùng tham gia nhiều tenant: đình chỉ ở một tổ chức không nhất thiết đồng nghĩa vô hiệu hóa toàn bộ danh tính.
+The last case is especially important for multi-tenant users: suspension in one organization does not necessarily mean disabling the entire identity.
 
-## 7. Thiết kế fixture cho quan hệ thực thể
+## 7. Designing Fixtures for Entity Relationships
 
-Fixture là tập dữ liệu và trạng thái được tạo để phục vụ một hoặc nhiều kiểm thử. Fixture cần đủ nhỏ để hiểu, đủ thực tế để kiểm tra và có thể tái tạo.
+A fixture is a dataset and state created to serve one or more tests. Fixtures must be small enough to understand, realistic enough to test, and reproducible.
 
-### 7.1. Tạo theo cụm nghiệp vụ
+### 7.1. Building in Business Clusters
 
-Thay vì tạo từng bản ghi rời rạc, có thể tạo một cụm gồm:
+Rather than creating isolated records, create a cluster comprising:
 
 1. Tenant.
-2. Người dùng và tài khoản.
+2. User and account.
 3. Membership.
-4. Vai trò và quyền.
-5. Khách hàng hoặc đối tượng nghiệp vụ.
-6. Tài nguyên thuộc tenant.
-7. Quan hệ phân công hoặc sở hữu.
+4. Roles and permissions.
+5. Customer or business object.
+6. Tenant-owned resources.
+7. Assignment or ownership relationships.
 
-Cụm dữ liệu giúp người đọc thấy rõ ngữ cảnh. Tuy nhiên, không nên tạo toàn bộ hệ thống cho mỗi test nếu test chỉ cần một phần nhỏ. Tạo fixture theo mục tiêu và chỉ thêm thực thể có liên quan.
+Data clusters help readers see context clearly. However, avoid creating the entire system for each test when a test only needs a small portion. Build fixtures by objective and include only relevant entities.
 
-### 7.2. Dùng factory hoặc builder
+### 7.2. Using Factories or Builders
 
-Ví dụ minh họa bằng Java:
+Illustrative example in Java:
 
 ~~~java
 Tenant alpha = tenantFactory.create("tenant-alpha");
@@ -298,155 +298,155 @@ Customer customer = customerFactory.createInTenant(alpha);
 Order order = orderFactory.createFor(customer);
 ~~~
 
-Các factory cần bảo đảm khóa ngoại, tenant và trạng thái nhất quán. Test nên nhìn thấy những thuộc tính quan trọng như tenant, role và membership status thay vì để helper tạo ngầm các giá trị có ảnh hưởng đến kết quả.
+Factories must keep foreign keys, tenants, and states consistent. Tests should visibly show critical attributes such as tenant, role, and membership status rather than letting helpers implicitly set values that affect outcomes.
 
-### 7.3. Dữ liệu mặc định an toàn
+### 7.3. Safe Default Data
 
-Một builder có thể cung cấp mặc định hợp lệ để giảm lặp, nhưng mặc định không nên cấp quyền cao nhất hoặc gắn mọi thực thể vào một tenant chung. Mặc định quá rộng có thể khiến test vô tình vượt qua vì tài khoản được cấp quyền không cần thiết.
+A builder can provide valid defaults to reduce boilerplate, but defaults should not grant the highest privileges or attach every entity to one shared tenant. Overly permissive defaults can cause tests to pass accidentally because accounts have unnecessary rights.
 
-Nên chọn nguyên tắc:
+Follow these principles:
 
-- Vai trò mặc định là quyền tối thiểu cần thiết.
-- Tenant phải được chỉ định rõ với dữ liệu thuộc tenant.
-- Trạng thái account và membership phải hiển thị khi liên quan.
-- ID và email kiểm thử phải duy nhất hoặc có namespace.
-- Quan hệ được tạo rõ ràng, không phụ thuộc dữ liệu tồn dư.
-- Mỗi test chỉ tạo dữ liệu cần cho mục tiêu của nó.
+- Default role is the least privilege needed.
+- Tenant must be explicitly specified for tenant-owned data.
+- Account and membership states must be visible when relevant.
+- Test IDs and emails must be unique or namespaced.
+- Relationships are created explicitly without relying on leftover data.
+- Each test creates only the data needed for its objective.
 
-## 8. Kiểm tra tính toàn vẹn và các quan hệ bất thường
+## 8. Testing Integrity and Abnormal Relationships
 
-Ngoài quyền truy cập, cần kiểm tra các quy tắc dữ liệu bảo đảm quan hệ hợp lệ.
+Beyond access control, test data rules that ensure valid relationships.
 
-### 8.1. Khóa ngoại và bản ghi mồ côi
+### 8.1. Foreign Keys and Orphaned Records
 
-Các trường hợp cần kiểm tra:
+Cases to test:
 
-- Membership không được tham chiếu đến user hoặc tenant không tồn tại.
-- Đơn hàng không được tham chiếu đến khách hàng đã bị xóa theo cách vi phạm chính sách.
-- Quan hệ phân công không được gắn đến tài nguyên không tồn tại.
-- Vai trò được gán phải tồn tại và được phép dùng trong tenant.
-- Xóa tenant cần xử lý các bản ghi con theo chính sách lưu trữ hoặc xóa.
+- Membership must not reference a non-existent user or tenant.
+- Order must not reference a deleted customer in a way that violates policy.
+- Assignment relationship must not attach to a non-existent resource.
+- Assigned role must exist and be permitted within the tenant.
+- Deleting a tenant must handle child records per retention or deletion policy.
 
-### 8.2. Quan hệ trùng lặp
+### 8.2. Duplicate Relationships
 
-Nếu một user chỉ được có một membership active trong một tenant, cần kiểm tra ràng buộc duy nhất. Nếu một membership không thể được gán cùng một role hai lần, hệ thống phải từ chối hoặc xử lý idempotent theo thiết kế.
+If a user may only have one active membership per tenant, verify the uniqueness constraint. If a membership cannot be assigned the same role twice, the system must reject or handle it idempotently per design.
 
-Ví dụ các trường hợp:
+Example cases:
 
-- Tạo membership trùng cho cùng user và tenant.
-- Gán cùng role nhiều lần.
-- Gán một user vào cùng nhóm hai lần.
-- Tạo hai quan hệ sở hữu trái ngược cho một tài nguyên chỉ có một chủ sở hữu.
-- Gán một tài nguyên cho hai tenant khác nhau.
+- Creating a duplicate membership for the same user and tenant.
+- Assigning the same role multiple times.
+- Adding a user to the same group twice.
+- Creating two conflicting ownership links for a single-owner resource.
+- Assigning one resource to two different tenants.
 
-### 8.3. Quan hệ bị thay đổi theo thời gian
+### 8.3. Relationships Changing Over Time
 
-Một số quan hệ cần lịch sử thay vì ghi đè. Ví dụ, một đơn hàng đổi người phụ trách hoặc một nhân viên chuyển phòng ban. Kiểm thử nên xác minh:
+Some relationships require history instead of overwriting. For example, an order changes assignee or an employee transfers departments. Testing should verify:
 
-- Lịch sử cũ được giữ theo chính sách.
-- Quan hệ hiện tại được cập nhật đúng.
-- Báo cáo lịch sử phản ánh thời điểm hiệu lực.
-- Thu hồi quan hệ không xóa nhầm tài nguyên.
-- Thời gian bắt đầu/kết thúc không tạo khoảng trống hoặc chồng lấn trái phép.
+- Historical records are retained per policy.
+- Current relationship is updated accurately.
+- Historical reports reflect effective dates.
+- Revoking a relationship does not accidentally delete the resource.
+- Start/end times do not leave illegal gaps or overlaps.
 
-### 8.4. Xóa mềm và ẩn danh
+### 8.4. Soft Deletion and Anonymization
 
-Xóa user hoặc tenant có thể không đồng nghĩa xóa mọi dữ liệu liên quan. Hệ thống có thể phải giữ lịch sử giao dịch, audit log hoặc hồ sơ theo nghĩa vụ lưu trữ. Test cần phân biệt:
+Deleting a user or tenant may not mean deleting all related data. The system may need to retain transaction history, audit logs, or profiles under retention obligations. Tests must distinguish:
 
-- Vô hiệu hóa tài khoản.
-- Gỡ membership.
-- Xóa mềm thực thể.
-- Ẩn danh dữ liệu cá nhân.
-- Xóa vật lý khi được phép.
-- Giữ lại dữ liệu nghiệp vụ cần thiết.
+- Disabling an account.
+- Removing a membership.
+- Soft-deleting an entity.
+- Anonymizing personal data.
+- Hard deletion when permitted.
+- Retaining necessary business data.
 
-Không nên viết fixture cleanup xóa toàn bộ bản ghi liên quan nếu điều đó không phản ánh chính sách sản phẩm. Dữ liệu dùng trong kiểm thử cần được dọn dẹp an toàn, nhưng logic xóa của sản phẩm phải được kiểm tra theo quy tắc riêng.
+Do not write fixture cleanup that deletes all related records if that does not reflect product policy. Test data must be cleaned up safely, while product deletion logic must be tested against its own rules.
 
-## 9. Kiểm thử truy vấn và ranh giới tenant
+## 9. Testing Queries and Tenant Boundaries
 
-Với mô hình bảng dùng chung, mọi truy vấn truy cập tài nguyên cần áp dụng phạm vi tenant theo chính sách. Kiểm thử nên kiểm tra cả truy vấn đọc và thao tác ghi.
+In a shared-table model, every query accessing resources must apply tenant scoping per policy. Testing should cover both read queries and write operations.
 
-### 9.1. Đọc và tìm kiếm
+### 9.1. Reads and Search
 
-- Danh sách chỉ trả về tài nguyên trong tenant hiện tại.
-- Truy vấn chi tiết bằng ID không vượt qua ranh giới tenant.
-- Bộ lọc, tìm kiếm, phân trang và sắp xếp không trộn dữ liệu.
-- Số lượng tổng hợp và dashboard không tính dữ liệu tenant khác.
-- Export và báo cáo chỉ bao gồm phạm vi được phép.
+- Lists return only resources within the current tenant.
+- Detail lookups by ID do not cross tenant boundaries.
+- Filters, search, pagination, and sorting do not mix data.
+- Aggregated counts and dashboards do not include other tenants' data.
+- Exports and reports include only the permitted scope.
 
-### 9.2. Ghi và cập nhật
+### 9.2. Writes and Updates
 
-- Tạo tài nguyên phải gắn với tenant hợp lệ.
-- Client không thể tự gửi tenant_id tùy ý để ghi sang tenant khác.
-- Cập nhật không thể đổi tenant của tài nguyên nếu chính sách không cho phép.
-- Quan hệ giữa bản ghi cha và con phải thuộc cùng phạm vi tenant khi yêu cầu.
-- Thao tác hàng loạt không được tác động đến ID ngoài tenant.
+- Creating a resource must attach it to a valid tenant.
+- Clients cannot supply an arbitrary `tenant_id` to write into another tenant.
+- Updates cannot change a resource's tenant if policy forbids it.
+- Parent-child record relationships must remain in the same tenant scope when required.
+- Bulk operations must not affect IDs outside the tenant.
 
-### 9.3. Tác vụ nền và cache
+### 9.3. Background Jobs and Caches
 
-Ranh giới tenant không chỉ áp dụng cho request đồng bộ. Cần kiểm tra:
+Tenant boundaries do not apply only to synchronous requests. Verify:
 
-- Job nền mang đúng tenant context khi chạy.
-- Event hoặc message có đủ định danh tenant và được consumer xác minh.
-- Cache key phân biệt tenant khi dữ liệu phụ thuộc tenant.
-- File hoặc object storage dùng đường dẫn và quyền truy cập đúng tenant.
-- Search index và báo cáo phân vùng dữ liệu đúng.
-- Retry hoặc dead-letter processing không làm mất tenant context.
+- Background jobs carry the correct tenant context when executing.
+- Events or messages include tenant identifiers and are verified by consumers.
+- Cache keys distinguish tenants when data is tenant-dependent.
+- File or object storage uses tenant-appropriate paths and access controls.
+- Search indexes and reports partition data properly.
+- Retries or dead-letter processing do not lose tenant context.
 
-Một test API pass không chứng minh mọi tác vụ nền và cache đều cô lập đúng. Hãy chọn kiểm thử tại các ranh giới có rủi ro.
+An API test passing does not prove all background jobs and caches isolate correctly. Select tests at high-risk boundaries.
 
-## 10. Dữ liệu tổng hợp và bảo vệ thông tin nhạy cảm
+## 10. Synthetic Data and Protecting Sensitive Information
 
-Dữ liệu kiểm thử cần đại diện cho thực tế nhưng không nên tạo rủi ro lộ thông tin. Ưu tiên dữ liệu tổng hợp (synthetic data) được tạo cho kiểm thử.
+Test data must be realistic without creating exposure risks. Prefer synthetic data generated specifically for testing.
 
-### 10.1. Nguyên tắc tạo dữ liệu tổng hợp
+### 10.1. Principles for Generating Synthetic Data
 
-- Dùng tên, email, số điện thoại và địa chỉ giả lập với miền hoặc dải được dành cho kiểm thử.
-- Không dùng mật khẩu production hoặc bí mật thật.
-- Tạo dữ liệu có định dạng hợp lệ để kiểm tra luồng, nhưng không trùng dữ liệu cá nhân thật.
-- Tạo giá trị biên và dữ liệu không hợp lệ có chủ đích.
-- Dùng ID dễ nhận biết trong log nhưng không chứa thông tin cá nhân.
-- Kiểm soát seed để có thể tái tạo cùng tập dữ liệu.
-- Gắn nhãn hoặc namespace cho dữ liệu kiểm thử để tránh nhầm với dữ liệu thật.
+- Use simulated names, emails, phone numbers, and addresses with test-reserved domains or ranges.
+- Do not use production passwords or real secrets.
+- Generate validly formatted data to test flows without colliding with real personal data.
+- Intentionally generate boundary values and invalid data.
+- Use IDs easily identifiable in logs without containing personal info.
+- Control seeds to reproduce the same dataset.
+- Label or namespace test data to avoid confusion with real data.
 
-### 10.2. Khi cần dữ liệu gần thực tế
+### 10.2. When Near-Real Data Is Needed
 
-Nếu cần kiểm tra khối lượng, phân bố hoặc cấu trúc dữ liệu giống production, có thể dùng dữ liệu tổng hợp theo thống kê hoặc dữ liệu đã được ẩn danh đúng cách. Cần đánh giá khả năng tái nhận diện và tuân thủ chính sách dữ liệu trước khi sử dụng.
+If testing volume, distribution, or production-like structures is required, use statistically generated synthetic data or properly anonymized data. Assess re-identification risk and policy compliance before use.
 
-Không nên coi việc thay tên là ẩn danh đầy đủ nếu các trường khác vẫn có thể xác định một cá nhân. Cũng không nên đưa dữ liệu nhạy cảm vào log, screenshot, báo cáo hoặc artifact CI.
+Do not treat renaming fields as full anonymization if other fields can still identify an individual. Likewise, do not place sensitive data into logs, screenshots, reports, or CI artifacts.
 
-## 11. Vòng đời dữ liệu kiểm thử
+## 11. Test Data Lifecycle
 
-Dữ liệu kiểm thử cần có quy trình từ tạo đến dọn dẹp:
+Test data requires a process from creation to cleanup:
 
-1. **Thiết kế:** xác định thực thể, quan hệ, trạng thái và ràng buộc cần kiểm tra.
-2. **Tạo:** dùng factory, builder, seed hoặc fixture có phiên bản.
-3. **Gán phạm vi:** đặt namespace, tenant hoặc mã lần chạy để cô lập.
-4. **Xác minh:** kiểm tra fixture hợp lệ trước khi chạy test chính.
-5. **Sử dụng:** chỉ cho phép test sở hữu hoặc nhóm test được chỉ định thao tác.
-6. **Thu thập bằng chứng:** lưu mã tham chiếu, trạng thái và log cần thiết.
-7. **Dọn dẹp:** xóa hoặc reset đúng tài nguyên do test tạo.
-8. **Rà soát:** kiểm tra dữ liệu tồn dư, fixture lỗi thời và thay đổi schema.
+1. **Design:** identify entities, relationships, states, and constraints to test.
+2. **Create:** use factories, builders, seeds, or versioned fixtures.
+3. **Scope:** assign namespaces, tenants, or run IDs for isolation.
+4. **Verify:** validate fixtures before running the main test.
+5. **Use:** allow only owning tests or designated test groups to operate on them.
+6. **Collect evidence:** save necessary reference IDs, states, and logs.
+7. **Clean up:** delete or reset only test-created resources.
+8. **Review:** check for leftover data, outdated fixtures, and schema changes.
 
-### 11.1. Tái lập và độc lập
+### 11.1. Reproducibility and Independence
 
-Một test không nên phụ thuộc vào dữ liệu được tạo bởi một test khác. Mỗi test cần tạo tenant, user, membership và tài nguyên cần thiết hoặc dùng fixture dùng chung chỉ đọc, được quản lý rõ ràng.
+A test should not depend on data created by another test. Each test must create its own required tenant, users, memberships, and resources, or use clearly managed read-only shared fixtures.
 
-Nếu nhiều test chạy song song, namespace nên bao gồm mã lần chạy hoặc worker. Cleanup phải chỉ xóa namespace của test hiện tại. Tránh lệnh xóa rộng theo tenant dùng chung vì có thể làm hỏng test khác đang chạy.
+If tests run in parallel, namespaces should include the run ID or worker ID. Cleanup must delete only the current test's namespace. Avoid broad deletion commands across shared tenants that can break other running tests.
 
-### 11.2. Seed dữ liệu có phiên bản
+### 11.2. Versioned Seed Data
 
-Seed hoặc factory có thể thay đổi khi schema và quy tắc nghiệp vụ thay đổi. Cần quản lý phiên bản fixture, bảo đảm dữ liệu seed tương thích với schema đang kiểm thử và có cách cập nhật có kiểm soát.
+Seeds or factories may change as schemas and business rules evolve. Version fixtures, ensure seed data matches the schema under test, and maintain a controlled update process.
 
-Không nên để một file seed khổng lồ chứa nhiều thực thể và trạng thái không liên quan. Chia fixture theo mục tiêu như tenant-isolation, role-permission, membership-lifecycle hoặc relationship-integrity để dễ hiểu và bảo trì.
+Avoid one giant seed file containing many unrelated entities and states. Split fixtures by purpose—such as `tenant-isolation`, `role-permission`, `membership-lifecycle`, or `relationship-integrity`—for clarity and maintainability.
 
-## 12. Ví dụ bộ dữ liệu cho một hệ thống SaaS
+## 12. Example Dataset for a SaaS System
 
-Giả sử hệ thống SaaS phục vụ ba tổ chức Alpha, Beta và Gamma. Mỗi tổ chức có người dùng và dữ liệu khách hàng riêng. Một số người dùng tham gia nhiều tenant.
+Suppose a SaaS system serves three organizations: Alpha, Beta, and Gamma. Each organization has its own users and customer data. Some users belong to multiple tenants.
 
-### 12.1. Dữ liệu nền
+### 12.1. Baseline Data
 
-| Thực thể | Định danh | Thuộc tenant | Trạng thái/quan hệ |
+| Entity | Identifier | Belongs to tenant | State / relationship |
 |---|---|---|---|
 | Tenant | T-ALPHA | — | Active |
 | Tenant | T-BETA | — | Active |
@@ -457,88 +457,88 @@ Giả sử hệ thống SaaS phục vụ ba tổ chức Alpha, Beta và Gamma. M
 | Membership | M-1 | T-ALPHA | Alice, Admin, Active |
 | Membership | M-2 | T-BETA | Alice, Viewer, Active |
 | Membership | M-3 | T-ALPHA | An, Staff, Active |
-| Membership | M-4 | T-BETA | Bảo, Manager, Active |
+| Membership | M-4 | T-BETA | Bao, Manager, Active |
 | Membership | M-5 | T-GAMMA | An, Staff, Suspended |
 
-Alice có hai membership và hai vai trò khác nhau. Điều này cho phép kiểm tra việc chọn tenant hiện hành và việc quyền không bị rò từ Alpha sang Beta. An có membership bị đình chỉ ở Gamma nhưng vẫn hoạt động tại Alpha.
+Alice has two memberships and two different roles. This allows verifying current-tenant selection and ensuring permissions do not leak from Alpha to Beta. An has a suspended membership in Gamma while remaining active in Alpha.
 
-### 12.2. Các ca kiểm thử đại diện
+### 12.2. Representative Test Cases
 
-| Ca kiểm thử | Điều kiện | Kết quả mong đợi |
+| Test case | Condition | Expected result |
 |---|---|---|
-| Tạo tài nguyên trong tenant hiện hành | Alice chọn Alpha và tạo khách hàng mới. | Tài nguyên thuộc Alpha. |
-| Chuyển tenant | Alice chuyển từ Alpha sang Beta. | Quyền được tính lại theo membership Beta là Viewer. |
-| Truy cập chéo tenant | Alice ở Beta yêu cầu ID tài nguyên thuộc Alpha. | Không truy xuất được dữ liệu Alpha. |
-| Membership bị đình chỉ | An chọn Gamma. | Bị từ chối dù tài khoản toàn cục còn Active. |
-| Vai trò Viewer ghi dữ liệu | Alice ở Beta thử sửa hồ sơ. | Bị từ chối theo ma trận quyền. |
-| Gán vai trò trùng | Gán Manager hai lần cho cùng membership. | Không tạo quan hệ trùng; xử lý theo hợp đồng. |
-| Quan hệ cha-con sai tenant | Tạo order Beta nhưng gắn customer Alpha. | Bị từ chối hoặc vi phạm ràng buộc. |
-| Xóa membership | Gỡ Alice khỏi Alpha. | Quyền Alpha bị thu hồi; membership Beta vẫn còn. |
-| Tài khoản bị vô hiệu hóa | Disable Alice. | Không thể đăng nhập; các membership không cấp quyền truy cập qua tài khoản bị vô hiệu hóa. |
+| Create resource in active tenant | Alice selects Alpha and creates a new customer. | Resource belongs to Alpha. |
+| Switch tenant | Alice switches from Alpha to Beta. | Permissions recalculate per Beta membership as Viewer. |
+| Cross-tenant access | Alice in Beta requests a resource ID belonging to Alpha. | Alpha data cannot be retrieved. |
+| Suspended membership | An selects Gamma. | Denied even though global account is Active. |
+| Viewer role writes data | Alice in Beta attempts to edit a profile. | Denied per permission matrix. |
+| Duplicate role assignment | Assign Manager twice to the same membership. | No duplicate relation created; handled per contract. |
+| Cross-tenant parent-child link | Create Beta order attached to Alpha customer. | Rejected or constraint violation. |
+| Remove membership | Remove Alice from Alpha. | Alpha permissions revoked; Beta membership remains. |
+| Disabled account | Disable Alice. | Cannot log in; memberships do not grant access through disabled account. |
 
-### 12.3. Kiểm tra bất biến dữ liệu
+### 12.3. Verifying Data Invariants
 
-Ngoài từng ca, nhóm có thể xác minh các bất biến:
+Beyond individual cases, the team can verify invariants:
 
-- Mọi membership tham chiếu đến một user và tenant tồn tại.
-- Không có hai membership active trùng user-tenant nếu chính sách yêu cầu duy nhất.
-- Mọi role assignment thuộc một membership hợp lệ.
-- Mọi resource có tenant owner rõ ràng.
-- Quan hệ giữa resource và thực thể cha không vượt tenant nếu quy tắc yêu cầu cùng tenant.
-- Người dùng không có membership active không thể truy cập tenant.
-- Thay đổi membership ở tenant này không làm thay đổi quyền tại tenant khác.
-- Xóa hoặc vô hiệu hóa không phá hủy lịch sử cần lưu.
+- Every membership references an existing user and tenant.
+- No two active memberships exist for the same user-tenant pair if policy requires uniqueness.
+- Every role assignment belongs to a valid membership.
+- Every resource has a clear tenant owner.
+- Relationships between resources and parent entities do not cross tenants if rules require same-tenant.
+- Users without an active membership cannot access a tenant.
+- Changing membership in one tenant does not alter permissions in another tenant.
+- Deletion or deactivation does not destroy history that must be retained.
 
-## 13. Đo lường chất lượng dữ liệu kiểm thử
+## 13. Measuring Test Data Quality
 
-Không chỉ đo số lượng tài khoản hoặc bản ghi. Cần đánh giá bộ dữ liệu có bao phủ các quan hệ và rủi ro cần thiết hay không.
+Do not measure only the count of accounts or records. Evaluate whether the dataset covers the necessary relationships and risks.
 
-| Chỉ số | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | How to use |
 |---|---|---|
-| Bao phủ trạng thái tài khoản | Các trạng thái account quan trọng đã có dữ liệu chưa? | Phát hiện thiếu trường hợp active, locked, disabled hoặc pending. |
-| Bao phủ membership | Có dữ liệu cho các trạng thái invited, active, suspended, removed không? | Kiểm tra vòng đời thành viên tenant. |
-| Bao phủ vai trò/quyền | Các vai trò và hành động quan trọng có cặp cho phép/từ chối chưa? | Đánh giá ma trận phân quyền. |
-| Bao phủ tenant | Có ít nhất hai tenant độc lập và dữ liệu riêng không? | Bảo vệ tenant isolation. |
-| Bao phủ quan hệ | Các quan hệ 1:1, 1:N, N:M và trạng thái quan hệ quan trọng đã được kiểm tra chưa? | Phát hiện lỗi liên kết và dữ liệu mồ côi. |
-| Tính nhất quán | Fixture có tuân thủ khóa ngoại, tenant và bất biến nghiệp vụ không? | Tránh test thất bại do dữ liệu tự tạo sai. |
-| Khả năng tái lập | Cùng fixture/seed có tạo được cùng trạng thái không? | Hỗ trợ điều tra và chạy lại. |
-| Dữ liệu tồn dư | Có tài nguyên bị bỏ lại sau test không? | Ngăn xung đột và tăng chi phí môi trường. |
+| Account state coverage | Are critical account states represented in data? | Detect missing active, locked, disabled, or pending cases. |
+| Membership coverage | Is there data for invited, active, suspended, and removed states? | Verify tenant member lifecycles. |
+| Role/permission coverage | Do key roles and actions have allow/deny pairs? | Evaluate the permission matrix. |
+| Tenant coverage | Are there at least two independent tenants with separate data? | Safeguard tenant isolation. |
+| Relationship coverage | Have 1:1, 1:N, N:M, and key relationship states been tested? | Catch linking bugs and orphaned data. |
+| Consistency | Do fixtures obey foreign keys, tenants, and business invariants? | Avoid test failures caused by bad self-created data. |
+| Reproducibility | Does the same fixture/seed produce the same state? | Support investigation and reruns. |
+| Leftover data | Are resources left behind after tests? | Prevent conflicts and rising environment costs. |
 
-Một bộ dữ liệu có nhiều bản ghi nhưng chỉ một tenant hoặc một vai trò không tạo được bằng chứng về cô lập và phân quyền. Hãy đo theo trạng thái, quan hệ, hành động và ranh giới cần bảo vệ.
+A dataset with many records but only one tenant or one role provides no evidence of isolation or authorization. Measure by states, relationships, actions, and boundaries needing protection.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Dùng một tenant duy nhất:** không thể kiểm tra truy cập chéo tenant.
-- **Gán vai trò toàn cục cho người dùng:** bỏ qua việc một người có quyền khác nhau ở từng tenant.
-- **Chỉ kiểm tra vai trò, không kiểm tra tài nguyên:** bỏ sót quyền theo sở hữu, nhóm hoặc trạng thái nghiệp vụ.
-- **Dùng tài khoản quản trị cho mọi test:** che giấu lỗi phân quyền và tạo quyền quá rộng.
-- **Tạo quan hệ không nhất quán:** fixture có khóa ngoại hoặc tenant sai nhưng test vẫn cố chạy.
-- **Chỉ kiểm tra API danh sách:** bỏ sót endpoint chi tiết, export, cache, job và event.
-- **Không kiểm tra trạng thái membership:** tài khoản Active có thể bị hiểu nhầm là được truy cập mọi tenant.
-- **Dùng dữ liệu production không kiểm soát:** tạo rủi ro quyền riêng tư và bảo mật.
-- **Dùng ID cố định trong test song song:** gây va chạm và xung đột dữ liệu.
-- **Cleanup quá rộng:** xóa dữ liệu do test khác hoặc nhóm khác tạo.
-- **Không kiểm tra thu hồi quyền:** người dùng tiếp tục truy cập bằng phiên hoặc token cũ.
-- **Chỉ đếm số lượng fixture:** bỏ qua chất lượng và tính đại diện của quan hệ.
+- **Using a single tenant:** makes cross-tenant access testing impossible.
+- **Assigning global roles to users:** ignores that a person can hold different permissions in each tenant.
+- **Testing only roles without testing resources:** misses ownership, group, or business-state permissions.
+- **Using admin accounts for every test:** hides authorization bugs and grants excessive privileges.
+- **Creating inconsistent relationships:** fixtures have invalid foreign keys or tenants yet tests still attempt to run.
+- **Testing only list APIs:** misses detail endpoints, exports, caches, jobs, and events.
+- **Not checking membership state:** an Active account can be mistakenly treated as able to access every tenant.
+- **Using production data without controls:** creates privacy and security risks.
+- **Using hardcoded IDs in parallel tests:** causes collisions and data conflicts.
+- **Overly broad cleanup:** deletes data created by other tests or teams.
+- **Not testing permission revocation:** users continue accessing via old sessions or tokens.
+- **Counting only fixture quantity:** ignores relationship quality and representativeness.
 
-## 15. Checklist trước khi chốt bộ dữ liệu kiểm thử
+## 15. Checklist Before Finalizing Test Datasets
 
-- [ ] Đã xác định các thực thể, khóa và quan hệ trong phạm vi kiểm thử.
-- [ ] Đã phân biệt user, account, tenant, membership, role và permission.
-- [ ] Có ít nhất hai tenant độc lập cho kiểm tra cô lập dữ liệu.
-- [ ] Có người dùng thuộc nhiều tenant với vai trò khác nhau nếu sản phẩm hỗ trợ.
-- [ ] Có trạng thái account và membership bình thường, biên và ngoại lệ.
-- [ ] Ma trận quyền bao phủ cả thao tác được phép và bị từ chối.
-- [ ] Có dữ liệu kiểm tra truy cập chéo tenant ở nhiều loại endpoint.
-- [ ] Quan hệ cha-con, một-một, một-nhiều và nhiều-nhiều được tạo hợp lệ.
-- [ ] Có trường hợp quan hệ trùng, thiếu, hết hạn, thu hồi hoặc bị xóa.
-- [ ] Fixture tuân thủ khóa ngoại, ràng buộc duy nhất và bất biến nghiệp vụ.
-- [ ] Dữ liệu tổng hợp không chứa thông tin nhạy cảm không cần thiết.
-- [ ] ID, namespace và cleanup an toàn khi chạy song song.
-- [ ] Có thể tái tạo fixture bằng seed hoặc factory có kiểm soát.
-- [ ] Test kiểm tra cả quyền, dữ liệu trả về và tác dụng phụ.
-- [ ] Dữ liệu và fixture được rà soát khi schema hoặc chính sách quyền thay đổi.
+- [ ] Entities, keys, and relationships within the test scope have been identified.
+- [ ] User, account, tenant, membership, role, and permission are clearly distinguished.
+- [ ] At least two independent tenants exist for data isolation testing.
+- [ ] Users belonging to multiple tenants with different roles are included if supported by the product.
+- [ ] Normal, boundary, and exceptional account and membership states are covered.
+- [ ] Permission matrix covers both permitted and denied actions.
+- [ ] Data exists to test cross-tenant access across multiple endpoint types.
+- [ ] Parent-child, one-to-one, one-to-many, and many-to-many relationships are validly constructed.
+- [ ] Duplicate, missing, expired, revoked, or deleted relationship cases exist.
+- [ ] Fixtures obey foreign keys, uniqueness constraints, and business invariants.
+- [ ] Synthetic data contains no unnecessary sensitive information.
+- [ ] IDs, namespaces, and cleanup are safe for parallel execution.
+- [ ] Fixtures can be reproduced via controlled seeds or factories.
+- [ ] Tests check permissions, returned data, and side effects.
+- [ ] Data and fixtures are reviewed when schemas or permission policies change.
 
-## Kết luận
+## Conclusion
 
-Quản lý dữ liệu kiểm thử cho tài khoản, vai trò, tenant và quan hệ thực thể cần phản ánh đúng ranh giới danh tính, quyền và sở hữu dữ liệu. Hãy tạo nhiều tenant độc lập, mô hình hóa membership và vai trò theo phạm vi, kiểm tra cả hành động được phép lẫn bị từ chối, đồng thời bảo vệ tính toàn vẹn của quan hệ. Fixture cần an toàn, nhất quán, có thể tái lập và độc lập khi chạy song song. Một bộ dữ liệu được thiết kế có chủ đích giúp phát hiện sớm lỗi phân quyền, rò rỉ chéo tenant, quan hệ sai và các vấn đề vòng đời tài khoản trước khi ảnh hưởng đến người dùng thật.
+Managing test data for accounts, roles, tenants, and entity relationships must accurately reflect identity, permission, and data ownership boundaries. Create multiple independent tenants, model memberships and roles by scope, test both allowed and denied actions, and protect relationship integrity. Fixtures must be safe, consistent, reproducible, and independent under parallel execution. A purposefully designed dataset helps catch authorization bugs, cross-tenant leaks, invalid relationships, and account lifecycle issues early before they impact real users.

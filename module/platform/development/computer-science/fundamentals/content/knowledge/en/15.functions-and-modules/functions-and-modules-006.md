@@ -1,135 +1,135 @@
-# Mô-đun, giao diện công khai và chi tiết nội bộ
+# Modules, Public Interfaces, and Internal Details
 
-Khi một chương trình chỉ có vài chục dòng, đặt mọi hàm vào một tệp có thể còn dễ hiểu. Nhưng khi ứng dụng phải xử lý đơn hàng, tính giá, ghi cơ sở dữ liệu, gửi thông báo và giao tiếp mạng, việc để mọi phần cùng biết cách hoạt động của nhau sẽ làm thay đổi một nơi gây hỏng nhiều nơi khác.
+When a program is only a few dozen lines, placing every function in one file may still be readable. Yet once an application handles orders, pricing, database writes, notifications, and networking, letting every part know how every other part works internally causes a change in one place to break many others.
 
-Giả sử một hàm tính tổng tiền ban đầu dùng vòng lặp, sau đó được tối ưu bằng một cách cộng khác. Phần chương trình gọi hàm ấy có nhất thiết phải sửa không? **Không, nếu giao diện và những hành vi được cam kết vẫn giữ nguyên.** Ngược lại, nếu hàm tự ý đổi đơn vị từ đồng sang xu, trả `None` thay vì số nguyên hoặc phát sinh lỗi mới mà không công bố, người gọi có thể hỏng dù tên hàm không đổi.
+Suppose a total-calculation function initially uses a loop, then gets optimized using another summation strategy. Must the code calling that function change? **No, provided the interface and committed behaviors stay intact.** Conversely, if the function arbitrarily switches units from dollars to cents, returns `None` instead of an integer, or raises an undocumented new error, callers can break even though the function name did not change.
 
-Đó là lý do phải phân biệt **mô-đun (module)**, **giao diện công khai (public interface/API)** và **chi tiết nội bộ (implementation details)**. Tư duy này thuộc nền tảng khoa học máy tính vì nó kết nối trừu tượng hóa với hợp đồng hàm, tính đúng chương trình, đồ thị phụ thuộc, kiểm thử, độ phức tạp và cách phần mềm tương tác với hệ điều hành, mạng, cơ sở dữ liệu.
+That is why we separate **modules**, **public interfaces (APIs)**, and **implementation details**. This mindset belongs to computer science foundations because it connects abstraction with function contracts, program correctness, dependency graphs, testing, complexity, and how software interacts with operating systems, networks, and databases.
 
-Mục tiêu của bài là thiết kế được ranh giới mô-đun rõ ràng, sử dụng được mô-đun mà không lệ thuộc vào cách cài đặt, và biết khi nào một thay đổi là **tái cấu trúc an toàn** hoặc **thay đổi hợp đồng cần phối hợp**.
+The goal of this lesson is designing clear module boundaries, using modules without depending on their implementation, and knowing when a change is a **safe refactor** versus a **contract change requiring coordination**.
 
-## 1. Mô-đun là đơn vị tổ chức và ranh giới trách nhiệm
+## 1. Modules as Organizational Units and Responsibility Boundaries
 
-Ở mức khái niệm, **mô-đun** là một đơn vị phần mềm gom các thành phần liên quan — hàm, kiểu, hằng số, đối tượng hoặc trạng thái — và cung cấp một cách xác định để phần khác sử dụng chúng.
+Conceptually, a **module** is a software unit grouping related elements—functions, types, constants, objects, or state—and providing a defined way for other parts to use them.
 
-Trong **Python**, một tệp `pricing.py` là một module thông thường; một package có thể chứa nhiều module và package con. Trong những ngôn ngữ khác, module có thể tương ứng với namespace, thư viện, đơn vị biên dịch hoặc một cơ chế module riêng của ngôn ngữ. **Không được đồng nhất mô-đun với một tệp trong mọi ngôn ngữ.**
+In **Python**, a file `pricing.py` is a standard module; a package can hold multiple modules and subpackages. In other languages, a module may correspond to a namespace, library, compilation unit, or language-specific module construct. **Do not equate "module" with "a single file" in every language.**
 
-Một mô-đun tốt thường có:
+A well-designed module typically has:
 
-- **Trách nhiệm tương đối rõ:** ví dụ tính giá, xác thực đầu vào, lưu trữ đơn hàng.
-- **Giao diện sử dụng được:** người gọi biết cần truyền gì, nhận gì, xử lý lỗi ra sao.
-- **Chi tiết nội bộ được cô lập:** thuật toán, cấu trúc dữ liệu, cách tổ chức tệp hoặc cơ chế tối ưu không phải kiến thức bắt buộc của người gọi.
-- **Phụ thuộc có kiểm soát:** thành phần nào được gọi tới, và phụ thuộc theo chiều nào.
+- **Clear responsibility:** e.g., pricing calculation, input validation, order persistence.
+- **Usable interface:** callers know what to pass, what comes back, and how errors work.
+- **Isolated internals:** algorithms, data structures, file layouts, or optimization mechanisms are not mandatory knowledge for callers.
+- **Controlled dependencies:** which components are called, and in which direction dependencies point.
 
-### Ba tầng của một ví dụ
+### Three Layers of an Example
 
-Một chương trình quản lý đơn hàng có thể được nhìn thành:
+An order-management program can be viewed as:
 
 ```text
-       Ứng dụng đặt hàng
+       Ordering Application
                |
                | calculate_total(lines)
                v
    +--------------------------+
-   | Giao diện công khai      |
-   | của mô-đun pricing       |
+   | Public interface         |
+   | of the pricing module    |
    +--------------------------+
                |
                v
    +--------------------------+
-   | Chi tiết nội bộ          |
-   | - duyệt dữ liệu          |
-   | - kiểm tra từng dòng     |
-   | - cộng tổng              |
-   | - tối ưu nếu cần         |
+   | Internal details         |
+   | - iterate data           |
+   | - validate each line     |
+   | - accumulate subtotal    |
+   | - optimize if needed     |
    +--------------------------+
 ```
 
-Ứng dụng cần phụ thuộc vào ý nghĩa của `calculate_total`, không cần biết bên dưới hàm dùng `for`, `sum` hay chiến lược tính toán khác. Nhờ vậy, ta có thể thay chi tiết nội bộ **mà không sửa mọi nơi sử dụng** nếu hợp đồng không đổi.
+The application should depend on the meaning of `calculate_total`, not whether it uses `for`, `sum`, or another strategy underneath. That lets us change internals **without updating every call site**, as long as the contract holds.
 
-### Mô-đun không nhất thiết tạo tường bảo mật
+### Modules Do Not Automatically Build Security Walls
 
-Ranh giới mô-đun là công cụ **tổ chức và đóng gói thiết kế**. Nó không tự biến mọi dữ liệu bên trong thành bí mật được bảo vệ khỏi mã độc hoặc mã có quyền truy cập cùng tiến trình. Đặc biệt trong Python, dấu gạch dưới ở đầu tên chỉ là **quy ước riêng tư**, không phải cơ chế phân quyền bảo mật.
+Module boundaries are **design organization and encapsulation** tools. They do not turn internal data into secrets shielded from malicious code or code running in the same process. In Python especially, a leading underscore is a **privacy convention**, not a security access-control mechanism.
 
-## 2. Giao diện công khai là gì?
+## 2. What Is a Public Interface?
 
-**Giao diện công khai** là phần mô-đun chủ động cho phép thành phần khác sử dụng và cam kết ở một mức độ nào đó rằng cách sử dụng ấy sẽ tiếp tục có ý nghĩa.
+A **public interface** is what a module deliberately permits other components to use, along with a commitment that such usage will continue to hold meaning.
 
-Giao diện có thể bao gồm:
+An interface may include:
 
-| Thành phần | Ví dụ | Điều người gọi thường cần biết |
+| Element | Example | What callers usually need to know |
 | --- | --- | --- |
-| Tên hàm | `calculate_total` | Tên và cách gọi |
-| Tham số | `lines`, `discount_minor` | Kiểu, miền giá trị, đơn vị và ý nghĩa |
-| Kiểu trả về | `int` | Đơn vị, trường hợp đặc biệt, giới hạn |
-| Lỗi có chủ đích | `ValueError` | Khi nào phát sinh và người gọi xử lý thế nào |
-| Tác dụng phụ | Ghi dữ liệu, gửi thông báo | Có làm thay đổi trạng thái ngoài hàm không |
-| Thứ tự hoặc thời điểm | Thêm vào hàng đợi, xử lý đồng bộ | Điều gì được bảo đảm sau khi gọi |
-| Chi phí hoặc giới hạn được công bố | `O(n)`, dung lượng tối đa | Ảnh hưởng đến việc chọn giải pháp |
+| Function name | `calculate_total` | Name and how to call it |
+| Parameters | `lines`, `discount_minor` | Types, value domains, units, and meaning |
+| Return type | `int` | Units, special cases, bounds |
+| Intended errors | `ValueError` | When raised and how callers handle them |
+| Side effects | Write data, send alerts | Does it modify state outside the function? |
+| Ordering or timing | Enqueue task, synchronous processing | What is guaranteed upon return |
+| Published cost or limits | `O(n)`, max payload | Affects caller's solution choice |
 
-**Chữ ký hàm không phải toàn bộ hợp đồng.** Hai hàm cùng ký hiệu `calculate_total(lines) -> int` vẫn khác nhau nếu một hàm trả số tiền theo **đồng**, hàm kia trả theo **đơn vị nhỏ nhất**, hoặc nếu một hàm sửa đầu vào còn hàm kia không.
+**A function signature is not the entire contract.** Two functions both typed `calculate_total(lines) -> int` still differ if one returns **major currency units** and the other **minor units (cents)**, or if one mutates inputs and the other does not.
 
-### Giao diện ở nhiều cấp độ
+### Interfaces Exist at Multiple Levels
 
-Một mô-đun có thể có giao diện đối với:
+A module can have interfaces toward:
 
-- **Người lập trình dùng thư viện:** hàm, lớp, hằng số, ngoại lệ được công bố.
-- **Một thành phần của cùng ứng dụng:** các phương thức giữa những lớp/module.
-- **Hệ thống ngoài tiến trình:** HTTP endpoint, RPC, sự kiện, cấu trúc thông điệp.
-- **Môi trường vận hành:** lệnh CLI, biến cấu hình hoặc file định dạng đầu vào.
+- **Programmers consuming a library:** exported functions, classes, constants, exceptions.
+- **Another component in the same app:** methods between classes/modules.
+- **Out-of-process systems:** HTTP endpoints, RPCs, events, message schemas.
+- **Operational environment:** CLI flags, config variables, input file formats.
 
-Trong bài này, trọng tâm là **giao diện lập trình của module**, nhưng tư duy “bên ngoài chỉ phụ thuộc vào hợp đồng, không phụ thuộc vào chi tiết” cũng áp dụng cho API mạng và cơ sở dữ liệu.
+This lesson focuses on **module programming interfaces**, yet the principle "outsiders depend only on contracts, not internals" applies equally to network APIs and databases.
 
-## 3. Chi tiết nội bộ không đồng nghĩa thứ không quan trọng
+## 3. Internal Details Do Not Mean Unimportant Details
 
-**Chi tiết nội bộ** là những lựa chọn để hiện thực hành vi đã cam kết, nhưng người dùng mô-đun không nên buộc phải dựa vào chúng.
+**Internal details** are implementation choices used to fulfill committed behavior, which module consumers should not be forced to rely upon.
 
-Ví dụ, để cộng tiền các dòng hàng, cài đặt có thể:
+For instance, to sum line totals, the implementation might:
 
-1. Duyệt từng dòng và tăng biến tổng.
-2. Dùng hàm tổng hợp có sẵn.
-3. Chia dữ liệu thành các lô và tổng hợp kết quả.
-4. Chuyển một phần phép tính sang cơ sở dữ liệu khi hợp đồng và ngữ cảnh cho phép.
+1. Loop line-by-line and increment a total.
+2. Call a built-in summation helper.
+3. Split data into batches and aggregate.
+4. Push part of the calculation into the database when the contract and context allow.
 
-Các lựa chọn có thể khác đáng kể về **thời gian, bộ nhớ và I/O**, nhưng đều có thể cùng trả tổng nếu giữ đúng ý nghĩa và các điều kiện đã công bố.
+Choices can differ significantly in **time, memory, and I/O**, yet all can return the same sum if semantics and published conditions hold.
 
-Tuy nhiên, “nội bộ” **không có nghĩa được thay tùy tiện**. Ví dụ:
+However, "internal" **does not mean freely changeable without care**. For example:
 
-- Đổi thuật toán làm kết quả trên đầu vào hợp lệ khác đi → **vi phạm hợp đồng**.
-- Đổi từ không ghi log sang ghi thông tin cá nhân vào log → có thể vi phạm yêu cầu quyền riêng tư hoặc bảo mật.
-- Đổi từ thời gian đáp ứng có giới hạn sang chờ vô hạn → có thể vi phạm hợp đồng vận hành.
-- Đổi từ không sửa đầu vào sang sắp xếp đầu vào tại chỗ → người gọi có thể quan sát được khác biệt.
+- Switching algorithms so valid inputs produce different values → **breaks contract**.
+- Switching from no logging to logging personal data → may violate privacy or security requirements.
+- Switching from bounded response times to unbounded blocking → may violate operational contracts.
+- Switching from non-mutating to sorting the input in place → callers observe differences.
 
-Một thay đổi chỉ thực sự là **thay đổi cài đặt tương thích** khi mọi hành vi và bảo đảm mà người gọi được quyền phụ thuộc vẫn được giữ.
+A change is truly a **compatible implementation change** only when every behavior and guarantee callers may rely upon stays intact.
 
-### Bảng phân loại thay đổi
+### Change Classification Table
 
-| Thay đổi | Thường thuộc phần nào? | Cần kiểm tra gì? |
+| Change | Usually belongs to? | What to verify? |
 | --- | --- | --- |
-| Đổi tên biến cục bộ | Nội bộ | Không làm thay đổi kết quả |
-| Đổi `for` thành `sum` | Có thể là nội bộ | Kết quả, lỗi, thứ tự và độ phức tạp được cam kết |
-| Đổi tên hàm công khai | Giao diện | Có phá mã người gọi không? |
-| Đổi đơn vị giá trị trả về | Hợp đồng công khai | Mọi nơi gọi có thể phải cập nhật |
-| Thêm tham số **bắt buộc** | Giao diện | Lời gọi cũ có còn hợp lệ? |
-| Đổi quy tắc làm tròn tiền | Ngữ nghĩa công khai | Có thay số tiền thực tế? |
-| Đổi cấu trúc lưu `list` sang cây | Có thể là nội bộ | Thứ tự duyệt, kết quả, thời gian, lỗi |
-| Đổi ngoại lệ khi dữ liệu không hợp lệ | Có thể là thay đổi công khai | Người gọi có đang bắt lỗi cũ? |
+| Renaming local variables | Internal | Does not alter results |
+| Switching `for` to `sum` | Potentially internal | Results, errors, ordering, promised complexity |
+| Renaming a public function | Interface | Does it break callers? |
+| Changing return value units | Public contract | Every call site may need updates |
+| Adding a **required** parameter | Interface | Are existing calls still valid? |
+| Changing currency rounding rule | Public semantics | Do actual monetary totals change? |
+| Switching internal `list` to a tree | Potentially internal | Traversal order, results, timing, errors |
+| Changing exceptions on invalid data | Potentially public change | Are callers catching the old exception? |
 
-## 4. Ví dụ xuyên suốt: mô-đun tính giá với hợp đồng rõ ràng
+## 4. Running Example: A Pricing Module with an Explicit Contract
 
-Giả sử ta muốn mô-đun tính **tổng tiền hàng theo đơn vị nhỏ nhất** của một loại tiền có đơn vị nhỏ nhất là số nguyên, không xử lý thuế hay quy đổi tiền tệ.
+Suppose we want a module calculating **total order price in minor currency units** (integers), without handling taxes or currency conversion.
 
-**Đặc tả yêu cầu:**
+**Requirements specification:**
 
-- Đầu vào là một dãy `(unit_price_minor, quantity)`.
-- Mỗi `unit_price_minor` và `quantity` là số nguyên không âm.
-- `discount_minor` là số nguyên không âm, không lớn hơn tổng trước giảm.
-- Kết quả là số nguyên đơn vị nhỏ nhất: tổng tiền hàng trừ chiết khấu.
-- Không sửa những phần tử đầu vào.
-- Đầu vào sai hợp đồng bị từ chối bằng `TypeError` hoặc `ValueError`.
-- Danh sách rỗng và giảm giá bằng 0 cho kết quả 0.
+- Input is a sequence of `(unit_price_minor, quantity)` pairs.
+- Each `unit_price_minor` and `quantity` is a non-negative integer.
+- `discount_minor` is a non-negative integer, no larger than subtotal before discount.
+- Output is an integer in minor units: subtotal minus discount.
+- Input elements are not mutated.
+- Contract-violating inputs are rejected with `TypeError` or `ValueError`.
+- Empty sequence with zero discount returns 0.
 
-Một cài đặt Python:
+A Python implementation:
 
 ```python
 # pricing.py
@@ -140,9 +140,9 @@ __all__ = ["calculate_total"]
 
 def _require_nonnegative_int(name: str, value: int) -> None:
     if type(value) is not int:
-        raise TypeError(f"{name} phải là số nguyên")
+        raise TypeError(f"{name} must be an integer")
     if value < 0:
-        raise ValueError(f"{name} phải không âm")
+        raise ValueError(f"{name} must be non-negative")
 
 
 def _line_subtotal(unit_price_minor: int, quantity: int) -> int:
@@ -155,7 +155,7 @@ def calculate_total(
     lines: Iterable[tuple[int, int]],
     discount_minor: int = 0,
 ) -> int:
-    """Tổng tiền ở đơn vị nhỏ nhất; không sửa các dòng đầu vào."""
+    """Total amount in minor units; does not mutate input lines."""
     _require_nonnegative_int("discount_minor", discount_minor)
 
     subtotal = 0
@@ -163,11 +163,11 @@ def calculate_total(
         subtotal += _line_subtotal(unit_price_minor, quantity)
 
     if discount_minor > subtotal:
-        raise ValueError("Chiết khấu lớn hơn tiền hàng")
+        raise ValueError("Discount exceeds subtotal")
     return subtotal - discount_minor
 ```
 
-Phần chương trình sử dụng:
+Caller code:
 
 ```python
 # app.py
@@ -178,39 +178,39 @@ print(calculate_total(lines, discount_minor=200))
 # (1250 * 2 + 300 * 3) - 200 = 3200
 ```
 
-Ở đây:
+Here:
 
-- **`calculate_total`** là thao tác công khai mà ứng dụng sử dụng.
-- **`_require_nonnegative_int`** và **`_line_subtotal`** là các hàm hỗ trợ nội bộ theo quy ước đặt tên.
-- **`__all__`** liệt kê những tên được xuất khi dùng `from pricing import *` trong Python; nó giúp thể hiện chủ ý về bề mặt công khai, **không ngăn** việc import trực tiếp tên khác.
-- Cấu trúc của các hàm nội bộ có thể được thay đổi mà phần `app.py` không cần biết, miễn giữ hợp đồng `calculate_total`.
+- **`calculate_total`** is the public operation used by the application.
+- **`_require_nonnegative_int`** and **`_line_subtotal`** are internal helpers by naming convention.
+- **`__all__`** lists names exported by `from pricing import *` in Python; it signals intended public surface, **not blocking** direct imports of other names.
+- Internal helpers can be restructured without `app.py` knowing, as long as `calculate_total`'s contract holds.
 
-**Chú ý quan trọng:** Python `int` có độ chính xác tùy ý trong giới hạn tài nguyên. Nếu đưa thuật toán này sang kiểu nguyên 32/64 bit trong ngôn ngữ khác, hợp đồng phải bổ sung giới hạn/tràn số trước phép nhân và phép cộng. Việc biểu diễn tiền bằng số nguyên tránh sai số nhị phân với các phép cộng/nhân nguyên, nhưng không tự giải quyết mọi phép tính thuế, chia tỷ lệ hoặc làm tròn.
+**Important note:** Python `int` has arbitrary precision within resource bounds. Porting this algorithm to fixed 32/64-bit integers in another language requires adding overflow bounds before multiplication and addition. Integer minor units avoid binary float rounding on integer sums/products, though they do not solve taxes, percentage splits, or rounding by themselves.
 
-### Một đầu vào sai hợp đồng
+### Invalid-Contract Inputs
 
 ```python
 calculate_total([(100, -2)])  # ValueError
 calculate_total([(100, 1)], discount_minor=200)  # ValueError
 ```
 
-Người gọi có thể thiết kế biểu mẫu để từ chối số lượng âm hoặc trình bày thông báo lỗi phù hợp. Vì mô-đun quy định rõ hành vi này, chương trình không cần dựa vào cách các biến nội bộ được tính.
+Callers can design forms to reject negative quantities or present clear error messages. Because the module specifies this behavior, callers need not inspect internal variables.
 
-## 5. Hợp đồng hàm: chữ ký, ngữ nghĩa, lỗi và tác dụng phụ
+## 5. Function Contracts: Signatures, Semantics, Errors, and Side Effects
 
-Muốn một mô-đun được sử dụng ổn định, tài liệu API cần giải thích **đủ để người gọi biết mình được phép kỳ vọng gì**. Cách nhìn quen thuộc trong độ đúng chương trình là:
+For a module to remain stable in use, API docs must explain **enough for callers to know what they may expect**. A standard view in program correctness is:
 
 \[
 \{P\}\ C\ \{Q\},
 \]
 
-trong đó `P` là tiền điều kiện, `C` là thao tác/chương trình và `Q` là hậu điều kiện nếu thao tác kết thúc bình thường. Hợp đồng thực tế còn cần mô tả các nhánh lỗi và tác dụng phụ.
+where `P` is the precondition, `C` is the operation/program, and `Q` is the postcondition if the operation finishes normally. Real contracts also specify error paths and side effects.
 
-Với `calculate_total` ở mục 4:
+For `calculate_total` in Section 4:
 
-**Tiền điều kiện:** các dòng có dạng hai số nguyên không âm; chiết khấu là số nguyên không âm và không vượt tổng trước giảm.
+**Preconditions:** lines are pairs of non-negative integers; discount is a non-negative integer not exceeding subtotal.
 
-**Hậu điều kiện:** trả giá trị:
+**Postconditions:** returns:
 
 \[
 \mathrm{total}
@@ -218,35 +218,35 @@ Với `calculate_total` ở mục 4:
 -\mathrm{discount}.
 \]
 
-**Tác dụng phụ:** không sửa các tuple, số nguyên hay nguồn dữ liệu đầu vào; nhưng nếu đối số `lines` là một iterator/generator, việc duyệt **tiêu thụ iterator**. Do đó mô tả “không sửa đầu vào” **không đồng nghĩa có thể lặp lại cùng iterator tùy ý**.
+**Side effects:** mutates no tuples, integers, or input data sources; however, if `lines` is an iterator/generator, traversing **consumes the iterator**. Thus "does not mutate input" **does not mean the same iterator can be traversed repeatedly**.
 
-**Nhánh lỗi:** phần tử hoặc chiết khấu sai miền giá trị gây lỗi đã nêu; một iterable sinh ra lỗi I/O hoặc lỗi tùy ý trong lúc duyệt có thể làm lỗi lan ra và không tạo ra kết quả.
+**Error paths:** out-of-range items or discounts raise the documented errors; an iterable raising I/O or arbitrary errors mid-iteration propagates the error without producing a result.
 
-### Những yếu tố hợp đồng thường bị quên
+### Often-Forgotten Contract Elements
 
-| Câu hỏi | Ví dụ cần ghi rõ |
+| Question | Example needing specification |
 | --- | --- |
-| Có cần thứ tự đầu vào không? | Sắp xếp, tính tổng số thực, kết quả trả theo thứ tự nào |
-| Có được sửa dữ liệu không? | Hàm `sort_inplace` sửa mảng, hàm `sorted_copy` không sửa |
-| Kết quả là bản sao hay tham chiếu? | Trả danh sách nội bộ có thể khiến người gọi sửa trạng thái |
-| Có thể gọi nhiều lần không? | Hàm đọc stream sẽ tiến vị trí đọc |
-| Khi dữ liệu rỗng thì sao? | Tổng rỗng = 0; trung bình rỗng cần chính sách |
-| Thao tác có an toàn đồng thời không? | Hai luồng có thể gọi trên cùng một đối tượng? |
-| Lỗi được truyền như thế nào? | Ngoại lệ, kiểu `Result`, mã lỗi hoặc trạng thái trả về |
-| Có ràng buộc hiệu năng không? | `O(n)`, bộ nhớ phụ, timeout, giới hạn số mục |
+| Does input order matter? | Sorting, floating-point summation, output ordering |
+| Can data be mutated? | `sort_inplace` mutates array, `sorted_copy` does not |
+| Is the result a copy or reference? | Returning an internal list lets callers alter state |
+| Can it be called repeatedly? | Reading a stream advances read position |
+| What about empty inputs? | Empty sum = 0; empty average needs a policy |
+| Is it concurrency-safe? | Can two threads call on the same object? |
+| How are errors reported? | Exceptions, `Result` types, error codes, status flags |
+| Are there performance constraints? | `O(n)`, auxiliary memory, timeouts, item limits |
 
-Không phải hàm nào cũng cần một bản đặc tả dài. Mức chi tiết phải đủ để **người dùng API không đoán** những hành vi sẽ ảnh hưởng tính đúng.
+Not every function needs a long spec. Detail should simply prevent **API users from guessing** behaviors that affect correctness.
 
-### Docstring là một chỗ đặt hợp đồng, không phải máy kiểm chứng
+### Docstrings Hold Contracts, Not Automated Verification
 
 ```python
 def normalize_range(value: float, minimum: float, maximum: float) -> float:
-    """Đưa value về [minimum, maximum].
+    """Clamp value into [minimum, maximum].
 
-    Yêu cầu: minimum <= maximum và các giá trị là số hữu hạn.
-    Trả: minimum nếu value nhỏ hơn minimum, maximum nếu lớn hơn
-         maximum, ngược lại giữ value.
-    Không sửa trạng thái ngoài hàm.
+    Requires: minimum <= maximum and all values are finite numbers.
+    Returns: minimum if value < minimum, maximum if value > maximum,
+             otherwise value.
+    Modifies no external state.
     """
     if value < minimum:
         return minimum
@@ -255,9 +255,9 @@ def normalize_range(value: float, minimum: float, maximum: float) -> float:
     return value
 ```
 
-**Phân tích một thiếu sót cố ý:** docstring đòi `minimum <= maximum` và giá trị hữu hạn, nhưng mã **chưa xác thực** điều đó. Nếu người gọi truyền NaN hoặc khoảng ngược, kết quả có thể trái lời hứa. Tài liệu, type hint và cài đặt phải được **đối chiếu**; không có cơ chế nào trong ba thứ tự động bảo đảm hai thứ còn lại đúng.
+**Analyzing an intentional gap:** the docstring requires `minimum <= maximum` and finite values, yet the code **does not validate** them. Passing `NaN` or an inverted range violates the promise. Docs, type hints, and implementation must be **cross-checked**; none of the three automatically verifies the other two.
 
-Một phiên bản muốn bảo đảm kiểm tra điều kiện này có thể thêm:
+A version enforcing these checks adds:
 
 ```python
 import math
@@ -265,17 +265,17 @@ import math
 
 def normalize_range_checked(value: float, minimum: float, maximum: float) -> float:
     if not all(math.isfinite(x) for x in (value, minimum, maximum)):
-        raise ValueError("Các giá trị phải hữu hạn")
+        raise ValueError("Values must be finite")
     if minimum > maximum:
-        raise ValueError("minimum không được lớn hơn maximum")
+        raise ValueError("minimum cannot exceed maximum")
     return min(max(value, minimum), maximum)
 ```
 
-Ví dụ cho thấy **chi tiết triển khai** gồm kiểm tra miền, nhưng **hành vi công khai** gồm cam kết với đầu vào hợp lệ và quy tắc với đầu vào sai.
+This shows **implementation details** include range validation, while **public behavior** encompasses commitments for valid inputs and rules for invalid inputs.
 
-## 6. Namespace, import và sự phụ thuộc giữa các mô-đun
+## 6. Namespaces, Imports, and Inter-Module Dependencies
 
-**Không gian tên (namespace)** giúp phân biệt các tên định danh thuộc về những nhóm chức năng khác nhau. Nếu hai module đều có hàm `parse`, dùng tên có tiền tố module giúp tránh nhập nhằng:
+**Namespaces** separate identifiers belonging to distinct functional areas. If two modules both define `parse`, module-prefixed names prevent ambiguity:
 
 ```python
 import json
@@ -285,9 +285,9 @@ data = json.loads('{"count": 3}')
 parts = urllib.parse.urlparse("https://example.org/items?page=2")
 ```
 
-Tên `json.loads` và `urllib.parse.urlparse` nói rõ thao tác thuộc module nào. Trong Python, dấu chấm còn thể hiện truy cập **thuộc tính** của đối tượng module hoặc package.
+`json.loads` and `urllib.parse.urlparse` show clearly which module owns each operation. In Python, dots also signify accessing **attributes** of a module or package object.
 
-### `import module` và `from module import name`
+### `import module` vs. `from module import name`
 
 ```python
 import pricing
@@ -295,7 +295,7 @@ import pricing
 print(pricing.calculate_total([(250, 2)]))
 ```
 
-so với:
+compared with:
 
 ```python
 from pricing import calculate_total
@@ -303,13 +303,13 @@ from pricing import calculate_total
 print(calculate_total([(250, 2)]))
 ```
 
-Hai cách đều có thể hợp lệ, nhưng có khác biệt:
+Both are valid, with trade-offs:
 
-- `import pricing` giữ tên module trong nơi gọi; khi cần phân biệt nhiều API, `pricing.calculate_total` làm ngữ cảnh rõ hơn.
-- `from pricing import calculate_total` đưa tên hàm trực tiếp vào namespace hiện tại; ngắn gọn nhưng dễ đụng tên với các hàm khác.
-- Một tên được lấy bằng `from ... import name` là một **ràng buộc tới đối tượng tại thời điểm import**, không phải lời hứa tự cập nhật nếu sau đó gán lại thuộc tính tương ứng của module.
+- `import pricing` keeps the module name at call sites; when disambiguating multiple APIs, `pricing.calculate_total` clarifies context.
+- `from pricing import calculate_total` brings the function directly into the current namespace; concise, yet more prone to name collisions.
+- A name imported via `from ... import name` is a **binding to the object at import time**, not a live link that updates if the module attribute is later rebound.
 
-Ví dụ:
+For example:
 
 ```python
 # config.py
@@ -326,21 +326,21 @@ print(config.TIMEOUT_SECONDS)  # 10
 print(TIMEOUT_SECONDS)         # 5
 ```
 
-Giá trị 5 là một số nguyên bất biến được ràng buộc vào tên `TIMEOUT_SECONDS` trong module sử dụng; việc gán lại thuộc tính `config.TIMEOUT_SECONDS` không cập nhật tên đã import riêng. Điều này khác với **sửa nội dung của một đối tượng có thể thay đổi** mà hai tên cùng tham chiếu.
+`5` is an immutable integer bound to `TIMEOUT_SECONDS` inside the consumer module; rebinding `config.TIMEOUT_SECONDS` does not update the separately imported name. This differs from **mutating contents of a mutable object** referenced by two names.
 
-### Hạn chế sử dụng `import *`
+### Avoid `import *`
 
 ```python
 from pricing import *
 ```
 
-Python sẽ dùng `__all__` nếu module công bố nó; nếu không, tên công khai được chọn theo quy tắc import-star của ngôn ngữ. Nhưng câu lệnh ấy **che giấu nguồn gốc các tên**, dễ gây đè tên và làm quan hệ phụ thuộc khó quan sát.
+Python uses `__all__` if defined, or selects public names per wildcard-import rules. However, `import *` **obscures where names come from**, risks shadowing names, and hides dependency graphs.
 
-Trong mã ứng dụng, `import pricing` hoặc import có chọn lọc thường rõ hơn, nhất là khi dự án có nhiều module tên gần giống nhau.
+In application code, `import pricing` or explicit selective imports are clearer, especially across projects with similarly named modules.
 
-## 7. Module, package và cấu trúc thư mục Python
+## 7. Modules, Packages, and Python Directory Structure
 
-Khi phần mềm tăng kích thước, một module có thể trở thành package chứa nhiều phần trách nhiệm liên quan. Ví dụ minh họa:
+As software grows, a module can become a package grouping related responsibilities. Illustrative layout:
 
 ```text
 shop/
@@ -353,30 +353,30 @@ shop/
 app.py
 ```
 
-`shop` là package kiểu thông thường có tệp `__init__.py`. Python cũng có **namespace package** có thể không cần `__init__.py` trong những điều kiện phù hợp, nhưng ví dụ ở đây dùng package thông thường cho dễ theo dõi.
+`shop` is a regular package with `__init__.py`. Python also supports **namespace packages** without `__init__.py` under suitable conditions, though this example uses a regular package for clarity.
 
-### Phân biệt tên import và đường dẫn tương đối
+### Import Names vs. Relative Paths
 
-Trong một cấu trúc được cài đặt và chạy đúng theo package path:
+Inside a properly configured package layout:
 
 ```python
 # shop/orders.py
 from .pricing import calculate_total
 ```
 
-Dấu chấm đầu trong `.pricing` chỉ **relative import** trong package hiện tại. Nếu chạy riêng tệp `shop/orders.py` như một script độc lập ngoài ngữ cảnh package, import tương đối có thể thất bại vì không có thông tin package như mong đợi.
+The leading dot in `.pricing` specifies a **relative import** within the current package. Running `shop/orders.py` directly as a standalone script outside package context can fail on relative imports because package context is missing.
 
-Một cách chạy ứng dụng dùng package là chạy module trong đúng môi trường Python path/package đã cấu hình; ví dụ:
+One way to execute a package module with properly configured Python path/package context is:
 
 ```text
 python -m shop.orders
 ```
 
-Lệnh này chỉ có ý nghĩa nếu `shop.orders` được thiết kế để chạy như chương trình và môi trường tìm module được thiết lập đúng. **Không có quy tắc rằng mọi module thư viện đều phải chạy trực tiếp được.**
+This only makes sense when `shop.orders` is designed to run as an executable module and module search paths are configured. **There is no rule that every library module must be directly runnable.**
 
-### Dùng `__init__.py` để xác định bề mặt package
+### Using `__init__.py` to Define the Package Surface
 
-Ta có thể công bố một hàm ở cấp package:
+We can expose a function at package level:
 
 ```python
 # shop/__init__.py
@@ -385,41 +385,41 @@ from .pricing import calculate_total
 __all__ = ["calculate_total"]
 ```
 
-Khi đó người sử dụng có thể viết:
+Users can then write:
 
 ```python
 from shop import calculate_total
 ```
 
-Việc tái xuất (**re-export**) giúp người gọi không cần biết hàm ở tệp `pricing.py` nào. Nhưng nó cũng tạo **cam kết ở cấp package**: nếu sau này đổi tên tệp hoặc tách module, package vẫn phải cung cấp `calculate_total` nếu muốn giữ tương thích.
+**Re-exporting** spares callers from knowing which submodule (`pricing.py`) holds the function. However, it creates a **package-level commitment**: if you later rename or split `pricing.py`, the package must keep providing `calculate_total` to preserve compatibility.
 
-### Package không nhất thiết có cùng ranh giới với service
+### Packages Do Not Necessarily Match Service Boundaries
 
-Một package Python có thể chứa nhiều module cùng tiến trình, còn một **service** trong hệ phân tán là thành phần vận hành có giao tiếp qua mạng. Thư viện, module, package, tiến trình và service là **những đơn vị tổ chức ở các tầng khác nhau**.
+A Python package groups modules in one process, whereas a **service** in distributed systems is an independently deployed component communicating over a network. Libraries, modules, packages, processes, and services are **organizational units at different layers**.
 
-Chuyển một hàm trong package thành API HTTP là thay đổi lớn: có serialize dữ liệu, latency, timeout, xác thực, retry và khả năng mất kết nối. Không thể coi nó là “đổi nơi đặt mã” thuần túy.
+Turning a package function into an HTTP API is a major shift: it adds serialization, latency, timeouts, authentication, retries, and network failures. Never treat it as merely "moving code somewhere else."
 
-## 8. Vòng đời import và tác dụng phụ khi nạp module
+## 8. Import Lifecycle and Module-Load Side Effects
 
-Trong Python, khi module được import lần đầu theo cơ chế chuẩn, **mã ở cấp module** được thực thi để tạo các tên, đối tượng và trạng thái module. Module thường được lưu trong `sys.modules` để các lần import tiếp theo sử dụng lại, trừ các trường hợp reload hoặc cơ chế nhập tùy biến.
+In Python, when a module is first imported normally, **module-level code** executes to create names, objects, and module state. The module is cached in `sys.modules` so subsequent imports reuse it, barring explicit reloads or custom loaders.
 
-Ví dụ dễ gây tác dụng phụ:
+Example prone to side-effect issues:
 
 ```python
 # bad_notifications.py
-print("Đang nạp module")
+print("Loading module")
 connection = connect_to_external_service()
 send_startup_notification(connection)
 ```
 
-Nếu một bài kiểm thử chỉ cần import một hàm từ file này, nó có thể **mở kết nối hoặc gửi thông báo ngay khi import**, dù chưa gọi thao tác nghiệp vụ nào. Điều đó làm chương trình khó đoán, khó test và dễ phát sinh lỗi do cấu hình môi trường chưa sẵn sàng.
+If a test file merely imports one function from this file, it **opens connections or sends alerts at import time** before any business call runs. That makes programs unpredictable, hard to test, and prone to failing when environment configs are absent.
 
-### Tách định nghĩa và khởi chạy
+### Separating Definitions from Execution
 
 ```python
 # notifications.py
 def send_startup_notification(connection) -> None:
-    # Thực hiện hành vi khi được yêu cầu rõ ràng.
+    # Performs behavior only when explicitly requested.
     connection.send("service started")
 
 
@@ -432,80 +432,80 @@ if __name__ == "__main__":
     main()
 ```
 
-Các hàm `create_connection_from_config` và `connection.send` ở đây là **minh họa giao diện**, cần có cài đặt cụ thể trong ứng dụng thật. Điểm chính: khi **import module**, phần trong `if __name__ == "__main__":` không chạy trong trường hợp import thông thường; khi chạy như chương trình chính, nó chạy.
+`create_connection_from_config` and `connection.send` are **interface illustrations** needing concrete implementations in a real app. The point: on ordinary **module import**, code inside `if __name__ == "__main__":` does not execute; when run as the main program, it executes.
 
-### Những việc có thể hợp lý ở cấp module
+### What Is Reasonable at Module Top Level
 
-- Khai báo hằng số bất biến.
-- Định nghĩa hàm, lớp, kiểu và ngoại lệ.
-- Thiết lập cấu hình nhẹ, thuần túy, không phụ thuộc tài nguyên bên ngoài.
+- Declaring immutable constants.
+- Defining functions, classes, types, and exceptions.
+- Lightweight, pure configuration independent of external resources.
 
-Những việc nên cân nhắc kỹ:
+What warrants caution:
 
-- Mở kết nối mạng hoặc cơ sở dữ liệu.
-- Ghi/xóa tệp.
-- Khởi động worker hoặc thread.
-- Đọc secret và phát sinh lỗi vì môi trường chưa cấu hình.
-- Thực hiện tính toán rất tốn kém.
+- Opening network or database connections.
+- Writing/deleting files.
+- Starting workers or threads.
+- Reading secrets and crashing on unconfigured environments.
+- Running expensive computations.
 
-Không phải mọi tác dụng phụ khi import đều bị cấm tuyệt đối, nhưng chúng phải **có chủ đích, được tài liệu hóa và phù hợp với vòng đời ứng dụng**.
+Import-time side effects are not forbidden under all circumstances, yet they must be **intentional, documented, and aligned with application lifecycle**.
 
-## 9. Đồ thị phụ thuộc: ai được phép biết về ai?
+## 9. Dependency Graphs: Who May Know About Whom?
 
-Một dự án có nhiều module có thể được biểu diễn bằng **đồ thị có hướng**:
+A multi-module project can be modeled as a **directed graph**:
 
-- Mỗi đỉnh là một module hoặc một nhóm module.
-- Cạnh `A → B` nghĩa là `A` sử dụng một giao diện của `B` hoặc phụ thuộc vào `B`.
+- Each vertex is a module or module group.
+- An edge `A → B` means `A` uses an interface of `B` or depends on `B`.
 
-Ví dụ:
+For example:
 
 ```mermaid
 flowchart TD
-    UI["Ứng dụng / giao diện người dùng"] --> Checkout["checkout"]
+    UI["Application / user interface"] --> Checkout["checkout"]
     Checkout --> Pricing["pricing"]
-    Checkout --> OrderAPI["Giao diện lưu đơn hàng"]
-    SQLite["Cài đặt SQLite"] --> OrderAPI
-    Memory["Cài đặt trong bộ nhớ"] --> OrderAPI
+    Checkout --> OrderAPI["Order storage interface"]
+    SQLite["SQLite implementation"] --> OrderAPI
+    Memory["In-memory implementation"] --> OrderAPI
 ```
 
-Đây là **sơ đồ phụ thuộc khái niệm**, không khẳng định Python tự động đảo import từ cài đặt SQLite tới một lớp giao thức. Một cài đặt cụ thể có thể import giao diện để kiểm tra kiểu hoặc chỉ tuân theo giao thức bằng cách cung cấp phương thức tương ứng.
+This is a **conceptual dependency diagram**, not claiming Python automatically reverses imports from SQLite toward a protocol layer. Concrete implementations may import the protocol for static type checks or simply implement matching methods structurally.
 
-### Độ kết dính và độ phụ thuộc
+### Cohesion and Coupling
 
-Hai đặc tính hữu ích khi phân chia module:
+Two helpful properties when splitting modules:
 
-**Cohesion (độ kết dính):** những chức năng trong một module có phục vụ một trách nhiệm liên quan hay không? `pricing` chứa quy tắc tính giá là hợp lý; `pricing` chứa cả xử lý giao diện màn hình, mạng và ghi log hệ thống có thể đang ôm quá nhiều vai trò.
+**Cohesion:** do functions inside one module serve one related responsibility? `pricing` holding pricing rules makes sense; `pricing` also handling UI rendering, networking, and system logging mixes too many roles.
 
-**Coupling (mức độ phụ thuộc):** module này biết và phụ thuộc bao nhiêu chi tiết của module kia? Nếu `checkout` trực tiếp truy cập `database._connection._cursor`, việc đổi thư viện database có thể làm `checkout` hỏng.
+**Coupling:** how many details of another module does this module know and rely on? If `checkout` accesses `database._connection._cursor`, swapping database libraries breaks `checkout`.
 
-Mục tiêu không phải **loại mọi phụ thuộc** — chương trình vẫn phải phối hợp để làm việc — mà là **giữ phụ thuộc hướng tới những hợp đồng ổn định và đủ nhỏ**.
+The goal is not **eliminating all dependencies**—programs must collaborate to work—but **pointing dependencies toward small, stable contracts**.
 
-### Thay đổi lan truyền thế nào?
+### How Changes Propagate
 
-Xét hai cách tổ chức:
+Compare two layouts:
 
 ```text
-Cách phụ thuộc chi tiết:
-UI -> checkout -> sqlite_driver -> schema cụ thể
+Detail-coupled design:
+UI -> checkout -> sqlite_driver -> concrete schema
                  \-> pricing._internal_discount_table
 
-Cách phụ thuộc hợp đồng:
-UI -> checkout -> OrderRepository (giao diện)
-               -> calculate_total (giao diện pricing)
+Contract-coupled design:
+UI -> checkout -> OrderRepository (interface)
+               -> calculate_total (pricing interface)
 SQLiteRepository -> OrderRepository
 ```
 
-Ở cách thứ hai, đổi SQLite sang công nghệ khác **có thể** chỉ cần thay cài đặt Repository và cách khởi tạo, nếu những cam kết về giao dịch, lỗi và dữ liệu được giữ. Nếu công nghệ mới không đáp ứng cùng bảo đảm nhất quán, việc thay thế không còn là thuần túy nội bộ.
+In the second layout, swapping SQLite for another technology **can** require replacing only the Repository implementation and startup wiring, provided transaction, error, and data guarantees hold. If the new backend lacks equivalent consistency guarantees, swapping is no longer purely internal.
 
-### Đồ thị phụ thuộc có chu trình
+### Cyclic Dependency Graphs
 
-Một đồ thị module dễ hiểu hơn khi những quan hệ chính có thể sắp thành tầng và tránh các chu trình không cần thiết. Nếu `A` phụ thuộc `B` và `B` lại phụ thuộc `A`, hai phần có thể khó khởi tạo riêng, khó kiểm thử và dễ bị ràng buộc thay đổi.
+A module graph is easier to understand when major relationships form layers without needless cycles. If `A` depends on `B` and `B` depends on `A`, both become hard to initialize independently, test, and evolve separately.
 
-**Không phải mọi hệ thống có chu trình đều sai**, nhưng chu trình phụ thuộc là tín hiệu cần xem lại ranh giới trách nhiệm và các tên được sử dụng khi import.
+**Not every cycle is automatically buggy**, yet dependency cycles are a strong signal to re-examine responsibility boundaries and import choices.
 
-## 10. Import vòng: ví dụ sai và cách sửa
+## 10. Circular Imports: Broken Example and Fixes
 
-Giả sử có hai module Python:
+Suppose we have two Python modules:
 
 ```python
 # a.py
@@ -525,37 +525,37 @@ def make_b():
     return "B"
 ```
 
-Khi `a.py` đang import `b`, `b` cố lấy `make_a` từ `a` trong lúc `a` chưa chạy tới dòng định nghĩa `make_a`. Trong tình huống chạy thông thường, điều đó có thể tạo lỗi liên quan tới **module được khởi tạo một phần** (*partially initialized module*).
+While `a.py` is importing `b`, `b` tries to fetch `make_a` from `a` before `a` has reached the `def make_a()` line. In normal execution, this triggers a **partially initialized module** error.
 
-### Vì sao không chỉ “import lại”?
+### Why Not Just "Re-import"?
 
-Trong Python, một module được đăng ký vào cơ chế cache import khi quá trình nạp/khởi tạo đang diễn ra. Việc module A import B trong lúc A chưa hoàn tất có thể khiến B nhìn thấy A ở trạng thái chưa có những tên mong đợi.
+In Python, a module enters the import cache while its loading/initialization is still underway. Module A importing B before A finishes leaves B seeing A missing expected names.
 
-Thay đổi thời điểm import vào trong hàm đôi khi tránh lỗi ở thời điểm khởi tạo, nhưng **không giải quyết nhất thiết vấn đề thiết kế**: hai module vẫn có thể bị ràng buộc và khó tách riêng.
+Moving imports inside functions sometimes sidesteps startup failures, yet **does not necessarily fix the design flaw**: the two modules remain tightly coupled and hard to isolate.
 
-### Các cách tổ chức lại có ý nghĩa
+### Meaningful Ways to Reorganize
 
-1. **Tách phần dùng chung** sang module thứ ba không phụ thuộc vào A hoặc B.
-2. **Hướng phụ thuộc về giao diện** đặt ở tầng chung, rồi truyền một cài đặt từ bên ngoài vào.
-3. **Gộp hai module** nếu thực chất chúng cùng phục vụ một trách nhiệm không có ranh giới hợp lý.
-4. **Chuyển một số import dùng riêng cho kiểu** sang cách biểu diễn type hint không gây import runtime khi phù hợp với phiên bản Python và bộ kiểm tra kiểu.
+1. **Extract shared definitions** into a third module depending on neither A nor B.
+2. **Invert dependencies toward an interface** placed in a common layer, passing concrete implementations from outside.
+3. **Merge the two modules** if they actually serve one cohesive responsibility lacking a meaningful seam.
+4. **Guard type-only imports** using non-runtime typing syntax where supported by Python version and static type checkers.
 
-Ví dụ rút phần dùng chung:
+Extracting shared definitions:
 
 ```text
-Trước: a -> b -> a
+Before: a -> b -> a
 
-Sau:   a -> shared
-       b -> shared
+After:  a -> shared
+        b -> shared
 ```
 
-Không phải cứ tách ra thêm file là tốt. Nếu xuất hiện một module `shared.py` khổng lồ chứa đủ thứ không liên quan, vấn đề **kết dính** có thể lại xấu đi. Cần chọn ranh giới theo khái niệm và mục tiêu thay đổi.
+Creating extra files is not always better. If a giant `shared.py` accumulates unrelated scraps, **cohesion** worsens. Choose boundaries around concepts and reasons to change.
 
-## 11. Tiêm phụ thuộc: truyền năng lực thay vì đóng đinh cài đặt
+## 11. Dependency Injection: Supplying Capabilities Instead of Hard-Coding Implementations
 
-**Dependency injection (tiêm phụ thuộc)** là cách cung cấp thành phần phụ thuộc từ bên ngoài thay vì tạo cứng bên trong module sử dụng. Nó giúp phần mã chính phụ thuộc vào **giao diện**, còn ứng dụng quyết định chọn cài đặt cụ thể lúc khởi tạo.
+**Dependency injection (DI)** provides needed dependencies from outside rather than hard-coding their creation inside the consuming module. Core logic depends on an **interface**, while the application chooses concrete implementations at initialization.
 
-Ví dụ, nghiệp vụ thanh toán đơn hàng có thể cần lưu một bản ghi. Ta xác định một giao thức:
+For instance, order checkout needs to save a record. We define a protocol:
 
 ```python
 # repository_api.py
@@ -564,11 +564,11 @@ from typing import Protocol
 
 class OrderRepository(Protocol):
     def save(self, order_id: str, total_minor: int) -> None:
-        """Lưu đơn theo ID theo ngữ nghĩa đã công bố."""
+        """Save order by ID per published semantics."""
         ...
 ```
 
-Module nghiệp vụ không tự tạo kết nối SQLite:
+Business module does not construct a SQLite connection itself:
 
 ```python
 # checkout.py
@@ -582,14 +582,14 @@ def checkout(
     lines: list[tuple[int, int]],
 ) -> int:
     if not order_id:
-        raise ValueError("Mã đơn không được rỗng")
+        raise ValueError("Order ID cannot be empty")
 
     total_minor = calculate_total(lines)
     repository.save(order_id, total_minor)
     return total_minor
 ```
 
-Một cài đặt chỉ dùng trong bộ nhớ:
+An in-memory implementation:
 
 ```python
 # memory_repository.py
@@ -601,7 +601,7 @@ class MemoryOrderRepository:
         self.orders[order_id] = total_minor
 ```
 
-Ở điểm ghép ứng dụng:
+At application assembly:
 
 ```python
 # app.py
@@ -614,39 +614,39 @@ print(total)                 # 4500
 print(repo.orders["ORDER-001"])  # 4500
 ```
 
-Hàm `checkout` không cần đọc `repo.orders` và không biết cách `save` được triển khai. Khi thay bằng một repository dùng SQL, `checkout` có thể được giữ nguyên nếu cài đặt mới tuân theo **hợp đồng lưu trữ** cần thiết.
+`checkout` never inspects `repo.orders` and does not know how `save` works. Swapping in a SQL repository leaves `checkout` untouched if the new implementation honors the required **storage contract**.
 
-### Phân biệt cú pháp và hợp đồng thật
+### Distinguishing Syntax from True Contract
 
-`Protocol` ở trên xác định chữ ký, nhưng chưa nêu hết các câu hỏi:
+The `Protocol` above defines method signatures, yet leaves key questions unanswered:
 
-- Nếu `order_id` đã có, `save` ghi đè, từ chối hay kiểm tra phiên bản?
-- Khi hàm `save` trả về, dữ liệu đã được ghi bền vững hay chỉ nằm trong bộ đệm?
-- Nếu cơ sở dữ liệu mất kết nối, ngoại lệ nào được công bố?
-- Có bảo đảm một giao dịch bao gồm nhiều thao tác khác không?
+- If `order_id` already exists, does `save` overwrite, reject, or check version?
+- When `save` returns, is data durably flushed or merely buffered?
+- If the DB disconnects, what exceptions are raised?
+- Are multi-step transactions supported across operations?
 
-Vì vậy hai repository có cùng `save` **chưa chắc thay thế hoàn toàn** nếu bảo đảm về giao dịch và lỗi khác nhau. Tiêm phụ thuộc giúp thay đổi **cấu trúc phần mềm**, nhưng không tự giải quyết sự khác biệt **ngữ nghĩa hệ thống**.
+Thus two repositories sharing `save` **are not necessarily drop-in replacements** if transaction and failure semantics differ. DI improves **software modularity**, yet cannot reconcile differing **system semantics**.
 
-### Khi không cần tiêm phụ thuộc phức tạp?
+### When Is Complex DI Unnecessary?
 
-Một chương trình ngắn, chỉ có một đường thực thi và không cần thay hay kiểm thử nguồn dữ liệu có thể gọi trực tiếp một hàm nhỏ. Tạo một giao diện và nhiều lớp cho mọi phép cộng sẽ tăng mã và chi phí hiểu.
+A short script with a single execution path and no need to swap/mock data sources can call small functions directly. Building interfaces and adapters around every addition adds code and cognitive overhead.
 
-Hãy sử dụng ranh giới khi có **lý do cụ thể**: nhiều cài đặt, cần kiểm thử độc lập, nguồn dữ liệu có khả năng thay đổi hoặc cần cô lập I/O và trạng thái.
+Introduce abstraction boundaries when there is a **concrete reason**: multiple implementations, isolated testability, likely changing data sources, or isolating I/O and state.
 
-## 12. Mô-đun thuần túy và mô-đun có tác dụng phụ
+## 12. Pure Modules vs. Side-Effecting Modules
 
-Một hàm được gọi là **thuần túy (pure)** khi, trong mô hình đang xét, cùng đầu vào cho cùng kết quả và nó không gây tác dụng phụ quan sát được ngoài giá trị trả về.
+A function is **pure** when, in the chosen model, identical inputs produce identical outputs and it causes no observable side effects beyond its return value.
 
-Ví dụ:
+For example:
 
 ```python
 def apply_discount(subtotal_minor: int, discount_minor: int) -> int:
     if subtotal_minor < 0 or not 0 <= discount_minor <= subtotal_minor:
-        raise ValueError("Giá trị không hợp lệ")
+        raise ValueError("Invalid values")
     return subtotal_minor - discount_minor
 ```
 
-Hàm này dễ kiểm thử vì không cần database, đồng hồ hay mạng. Ngược lại:
+This is trivial to test without a DB, clock, or network. Conversely:
 
 ```python
 def store_payment(database, order_id: str, amount_minor: int) -> None:
@@ -656,46 +656,46 @@ def store_payment(database, order_id: str, amount_minor: int) -> None:
     )
 ```
 
-Đoạn thứ hai phụ thuộc vào **giao diện database cụ thể**, có tác dụng phụ, có thể lỗi do I/O và còn cần giao dịch. Cú pháp `?` là placeholder của một số API SQL (ví dụ SQLite), không được mặc định mọi driver đều dùng như vậy.
+depends on a **concrete database interface**, has side effects, can fail on I/O, and needs transaction management. The `?` placeholder syntax belongs to certain SQL APIs (like SQLite); never assume every driver shares it.
 
-### Tách lõi tính toán khỏi biên I/O
+### Separating the Pure Core from the I/O Boundary
 
-Một cách tổ chức thực dụng:
+A pragmatic organization:
 
 ```text
                     +------------------+
-HTTP / CLI / UI --->| Điều phối        |
-                    | nhập và kiểm tra |
+HTTP / CLI / UI --->| Input/validation |
+                    | orchestration    |
                     +--------+---------+
                              |
                      +-------v-------+
-                     | Tính toán     |
-                     | thuần túy     |
+                     | Pure          |
+                     | computation   |
                      +-------+-------+
                              |
                     +--------v--------+
-                    | Lưu trữ / mạng  |
-                    | tác dụng phụ    |
+                    | Storage/network |
+                    | side effects    |
                     +-----------------+
 ```
 
-Khi đó, có thể kiểm thử quy tắc tính toán trên hàng nghìn đầu vào mà **không cần kết nối thật**. Phần kết nối được kiểm thử riêng bằng các phép thử tích hợp, nơi độ trễ, transaction, timeout và quyền truy cập trở thành đối tượng cần xác minh.
+Business calculation rules can be tested across thousands of inputs **without real connections**. Connection layers are verified separately with integration tests checking latency, transactions, timeouts, and permissions.
 
-Không có quy tắc rằng mọi module phải hoàn toàn thuần túy. Mô-đun ghi file hay gửi HTTP vốn tồn tại để thực hiện I/O. Điểm quan trọng là **nhận diện rõ tác dụng phụ** và giữ chúng trong ranh giới mà hệ thống có thể quản lý.
+There is no rule that every module must be pure. File-writing and HTTP modules exist to perform I/O. What matters is **identifying side effects clearly** and keeping them inside manageable boundaries.
 
-### Xử lý tài nguyên là một phần của hợp đồng
+### Resource Handling Is Part of the Contract
 
-Ví dụ một hàm `read_report(path)` có thể hứa rằng nó **tự đóng tệp** sau khi đọc. Nếu thay cài đặt rồi vô tình để file descriptor mở, đó là lỗi quản lý tài nguyên dù chuỗi trả về đúng.
+A function `read_report(path)` might promise to **close the file** upon reading. If a refactor accidentally leaves file descriptors open, that is a resource-management bug even if the returned string matches.
 
-Các cấu trúc như `with open(...) as file:` trong Python giúp xác định vòng đời tài nguyên. Với module database hoặc mạng, cần tương tự làm rõ ai mở, ai đóng kết nối, có tái sử dụng connection pool không và có được gọi đồng thời không.
+Constructs like `with open(...) as file:` in Python clarify resource lifetimes. Database and network modules likewise must specify who opens/closes connections, connection-pool reuse, and concurrency safety.
 
-## 13. Kiểm thử theo giao diện công khai thay vì cấu trúc bên trong
+## 13. Testing Through the Public Interface Instead of Internal Structure
 
-Một mô-đun có thể được tái cấu trúc nhiều lần: đổi vòng lặp, chuyển sang cấu trúc dữ liệu mới, thay tên các hàm hỗ trợ. Nếu test phụ thuộc vào **biến cục bộ hoặc các hàm có tiền tố gạch dưới**, những test đó có thể hỏng dù hành vi công khai vẫn đúng.
+A module may be refactored repeatedly: changing loops, introducing new data structures, renaming helpers. If tests depend on **local variables or underscore-prefixed helpers**, those tests break even when public behavior stays intact.
 
-### Kiểm thử hộp đen theo hợp đồng
+### Black-Box Contract Testing
 
-Với `pricing.calculate_total`:
+For `pricing.calculate_total`:
 
 ```python
 from pricing import calculate_total
@@ -708,9 +708,9 @@ def test_calculate_total() -> None:
     assert calculate_total([(250, 2), (100, 3)], 50) == 750
 ```
 
-Test không cần biết `_line_subtotal` có tồn tại hay không. Nó chỉ kiểm tra kết quả theo công thức đã công bố.
+The test need not know whether `_line_subtotal` exists. It tests outputs against the published formula.
 
-### Kiểm thử đường lỗi cũng là kiểm thử giao diện
+### Testing Error Paths Is Also Interface Testing
 
 ```python
 import pytest
@@ -727,39 +727,39 @@ def test_negative_quantity() -> None:
         calculate_total([(100, -1)])
 ```
 
-Đây là mã kiểm thử theo cú pháp **pytest**; để chạy cần môi trường đã cài pytest. Điều quan trọng là lỗi `ValueError` trên các trường hợp này được xem như một phần của hợp đồng mà người gọi có quyền dựa vào.
+This test code uses **pytest** syntax and requires pytest installed to run. Crucially, `ValueError` on these inputs is part of the contract callers rely on.
 
-### Property-based testing: kiểm tra quy luật thay vì vài ví dụ
+### Property-Based Testing: Checking Laws Beyond Examples
 
-Với số nguyên không âm và chiết khấu bằng 0, tổng của việc ghép hai danh sách dòng phải bằng tổng riêng của từng danh sách:
+With non-negative integers and zero discount, the total of two concatenated line lists equals the sum of each list's total:
 
 \[
 \operatorname{total}(A+B,0)
 =\operatorname{total}(A,0)+\operatorname{total}(B,0).
 \]
 
-Một quan hệ khác:
+Another relation:
 
 \[
 \operatorname{total}(A,0)\ge0.
 \]
 
-Những thuộc tính này có thể được thử trên nhiều bộ dữ liệu sinh ngẫu nhiên trong miền hợp lệ. **Tập test hữu hạn không phải chứng minh toán học đầy đủ**, nhưng giúp tìm phản ví dụ khi thay cài đặt.
+These properties can be tested across many randomly generated valid datasets. **A finite test suite is not a full mathematical proof**, yet it excels at finding counterexamples when implementations change.
 
-### Test cài đặt nội bộ có ích khi nào?
+### When Are Tests on Internals Useful?
 
-Không có quy tắc “cấm tuyệt đối test hàm riêng tư”. Với thuật toán nội bộ khó, test trực tiếp có thể giúp gỡ lỗi, kiểm chứng tính chất hoặc phát hiện sai số trước khi tích hợp. Tuy nhiên, những test ấy **gắn với cách tổ chức cài đặt**, nên không nên coi mọi thất bại của chúng là bằng chứng API đã bị phá vỡ.
+There is no absolute ban on testing private helpers. For complex internal algorithms, direct unit tests assist debugging, verify algorithmic invariants, and catch precision bugs early. Still, remember those tests **couple to internal organization**, so failures during refactoring do not necessarily mean the public API broke.
 
-Một chiến lược cân bằng:
+A balanced strategy:
 
-1. **Contract tests** bảo vệ hành vi công khai qua những lần thay cài đặt.
-2. **Unit tests nội bộ** hỗ trợ phát triển thuật toán và dữ liệu phức tạp.
-3. **Integration tests** kiểm tra các module phối hợp với database, mạng, tệp thật.
-4. **End-to-end tests** kiểm tra luồng nghiệp vụ dưới những giả định môi trường được công bố.
+1. **Contract tests** protect public behavior across implementation changes.
+2. **Internal unit tests** support developing tricky algorithms and structures.
+3. **Integration tests** verify modules collaborating with real databases, networks, and files.
+4. **End-to-end tests** validate business flows under stated environment assumptions.
 
-## 14. Giao diện trong những ngôn ngữ khác nhau
+## 14. Interfaces Across Different Languages
 
-Phân biệt public/internal không phải đặc thù của Python. Mỗi ngôn ngữ có cách biểu diễn ranh giới khác nhau.
+Separating public from internal is not Python-specific. Different languages express boundaries differently.
 
 ### JavaScript ES Modules
 
@@ -767,18 +767,18 @@ Phân biệt public/internal không phải đặc thù của Python. Mỗi ngôn
 // pricing.js
 function validateQuantity(quantity) {
   if (!Number.isSafeInteger(quantity) || quantity < 0) {
-    throw new RangeError("quantity không hợp lệ");
+    throw new RangeError("Invalid quantity");
   }
 }
 
 export function lineTotalMinor(priceMinor, quantity) {
   if (!Number.isSafeInteger(priceMinor) || priceMinor < 0) {
-    throw new RangeError("priceMinor không hợp lệ");
+    throw new RangeError("Invalid priceMinor");
   }
   validateQuantity(quantity);
   const result = priceMinor * quantity;
   if (!Number.isSafeInteger(result)) {
-    throw new RangeError("Kết quả vượt miền nguyên an toàn");
+    throw new RangeError("Result exceeds safe integer range");
   }
   return result;
 }
@@ -791,13 +791,13 @@ import { lineTotalMinor } from "./pricing.js";
 console.log(lineTotalMinor(1250, 3)); // 3750
 ```
 
-Trong ví dụ này, `lineTotalMinor` được **export** và `validateQuantity` không được export. Người dùng ESM bình thường không thể import trực tiếp tên không xuất qua giao diện module ấy.
+Here `lineTotalMinor` is **exported** while `validateQuantity` is not. Standard ESM consumers cannot import unexported names through the module interface.
 
-**Lưu ý về số học:** JavaScript `Number` biểu diễn số nguyên chính xác chỉ trong miền safe integer. Việc kiểm tra `Number.isSafeInteger(result)` giúp phát hiện kết quả không an toàn theo phép nhân ở đây, nhưng để tính **đúng tổng toán học trong mọi trường hợp đầu vào lớn**, cần sử dụng `BigInt` hoặc một thiết kế số học thích hợp **trước** khi có phép tính làm mất độ chính xác. Không nên xem một phép kiểm tra sau khi kết quả đã làm tròn là giải pháp tổng quát cho mọi tính toán số nguyên.
+**Arithmetic note:** JavaScript `Number` represents integers exactly only within the safe integer range. Checking `Number.isSafeInteger(result)` catches unsafe products here, yet for **exact mathematical sums across arbitrarily large inputs**, use `BigInt` or appropriate arithmetic **before** precision-losing operations occur. Do not rely on post-rounding checks as a general integer-arithmetic solution.
 
-### Java và mức truy cập
+### Java and Access Modifiers
 
-Trong Java, các mức `public`, `protected`, không khai báo (package-private), `private` giúp giới hạn quyền truy cập đến các thành viên theo quy tắc ngôn ngữ. Một lớp công khai có thể giữ trạng thái `private` và chỉ công bố thao tác `public`.
+In Java, `public`, `protected`, package-private (no modifier), and `private` restrict member access per language rules. A public class can keep state `private` and expose only `public` methods.
 
 ```java
 public final class Counter {
@@ -813,11 +813,11 @@ public final class Counter {
 }
 ```
 
-Đoạn mã bảo vệ cách truy cập thuộc tính `value` ở mức nguồn Java thông thường, nhưng **không tự bảo đảm an toàn đồng thời**: hai luồng gọi `increment()` cùng lúc có thể làm mất cập nhật. Ngoài ra `int` vẫn có giới hạn và có thể tràn. Ranh giới truy cập và hợp đồng đúng/hiệu năng là những chiều khác nhau.
+This guards access to `value` in ordinary Java source code, yet **does not ensure concurrency safety**: two threads calling `increment()` simultaneously can lose updates. Moreover, `int` can overflow. Access boundaries and correctness/concurrency contracts are separate dimensions.
 
-### C/C++ và header/source
+### C/C++ and Header/Source Files
 
-Trong nhiều dự án C/C++, tệp header công bố **khai báo** của hàm/type mà module khác được phép sử dụng; tệp source giữ phần cài đặt.
+In many C/C++ projects, header files publish **declarations** of functions/types usable by other modules, while source files hold implementations.
 
 ```c
 /* pricing.h */
@@ -842,55 +842,55 @@ int line_total_checked(int unit_price, int quantity, int *out) {
 }
 ```
 
-Giao diện ở ví dụ này trả mã trạng thái **0 khi thành công, −1 khi lỗi**, và ghi kết quả qua `out`. Phải công bố rõ giá trị `*out` có thay đổi khi lỗi không; trong cài đặt trên, lỗi được phát hiện trước phép gán nên không thay `*out`.
+This interface returns status **0 on success, −1 on error**, writing the result via `out`. Document clearly whether `*out` changes on error; above, errors return before assigning, leaving `*out` untouched.
 
-Tách header/source có ý nghĩa tổ chức và biên dịch, nhưng **không tự đóng kín mọi ký hiệu** ở mức liên kết nhị phân. Trong thư viện đã biên dịch, còn có vấn đề **ABI (Application Binary Interface)**, symbol visibility và tương thích bố trí struct giữa các phiên bản.
+Header/source separation aids organization and compilation, yet **does not automatically seal all symbols** at binary link level. Compiled libraries also involve **ABI (Application Binary Interface)** concerns, symbol visibility, and struct layout compatibility across versions.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Ngôn ngữ/cơ chế | Công cụ biểu diễn public/internal | Điểm cần nhớ |
+| Language/mechanism | Tools for public/internal | Key reminder |
 | --- | --- | --- |
-| Python | Module, package, `__all__`, quy ước `_name` | Nội bộ chủ yếu là quy ước, không phải tường bảo mật |
-| JavaScript ESM | `export` và `import` | Chỉ tên được export mới là giao diện module ESM bình thường |
-| Java | `public`, `private`, module/package | Kiểm soát truy cập khác với bảo đảm hành vi hoặc đồng thời |
-| C/C++ | Header, phạm vi liên kết, namespace, visibility, cơ chế module khi hỗ trợ | API nguồn và ABI nhị phân cần xem riêng |
+| Python | Modules, packages, `__all__`, `_name` convention | Internals are largely convention, not a security barrier |
+| JavaScript ESM | `export` and `import` | Only exported names form the standard ESM module interface |
+| Java | `public`, `private`, modules/packages | Access modifiers differ from behavioral or concurrency guarantees |
+| C/C++ | Headers, linkage, namespaces, visibility, modules where supported | Source API and binary ABI require separate care |
 
-Mục tiêu chung là **để người dùng biết phần nào được cam kết**, không phải chọn một cú pháp duy nhất cho mọi ngôn ngữ.
+The shared goal is **letting users know what is committed**, not forcing one syntax across all languages.
 
-## 15. Thay đổi API và tương thích ngược
+## 15. API Evolution and Backward Compatibility
 
-Khi một module có người dùng khác — kể cả các module trong cùng dự án — thay đổi giao diện có thể buộc họ sửa mã. Một cách tư duy là phân loại:
+When other consumers—including sibling modules in the same repo—use a module, changing its interface can force caller updates. Classify changes as:
 
-- **Thay đổi tương thích:** lời gọi cũ hợp lệ tiếp tục cho hành vi được cam kết, ví dụ cải thiện tốc độ mà không đổi kết quả.
-- **Thay đổi có thể tương thích với điều kiện:** thêm tham số tùy chọn với giá trị mặc định hợp lý, nhưng vẫn phải xét cách gọi theo vị trí, hành vi lỗi và môi trường.
-- **Thay đổi phá vỡ (breaking change):** xóa tên công khai, đổi thứ tự tham số bắt buộc, đổi đơn vị trả về, đổi ngữ nghĩa ngoại lệ hoặc thay hợp đồng tác dụng phụ.
+- **Compatible change:** existing valid calls keep receiving committed behavior, e.g., faster speed with identical outputs.
+- **Conditionally compatible change:** adding optional parameters with sensible defaults, while checking positional calls, error paths, and environments.
+- **Breaking change:** removing public names, reordering required parameters, changing return units, altering exception semantics, or changing side-effect contracts.
 
-### Ví dụ thay đổi không tương thích
+### Example Incompatible Change
 
-Ban đầu:
+Initially:
 
 ```python
 def calculate_total(lines, discount_minor=0) -> int:
     ...
 ```
 
-Một người sửa thành:
+Someone changes it to:
 
 ```python
 def calculate_total(lines, tax_rate, discount_minor=0) -> int:
     ...
 ```
 
-Lời gọi cũ `calculate_total(lines, 200)` giờ hiểu `200` là `tax_rate` thay vì `discount_minor`. Ngay cả khi mã vẫn chạy, kết quả có thể **sai nghĩa**.
+Existing calls like `calculate_total(lines, 200)` now pass `200` as `tax_rate` instead of `discount_minor`. Even if the code runs, results are **semantically wrong**.
 
-Một cách phát triển an toàn hơn có thể:
+Safer evolution strategies:
 
-- Giữ chữ ký cũ và thêm tham số **keyword-only** có mặc định phù hợp.
-- Tạo hàm mới thể hiện quy tắc mới, đồng thời giữ hàm cũ trong một giai đoạn chuyển đổi.
-- Cảnh báo loại bỏ `deprecation` kèm hướng dẫn chuyển đổi.
-- Có các test hồi quy cho những lời gọi từ phiên bản trước.
+- Keep the old signature and add **keyword-only** parameters with defaults.
+- Introduce a new function for the new rule while keeping the old one during a transition period.
+- Emit `deprecation` warnings with migration guidance.
+- Keep regression tests for prior-version call patterns.
 
-### Ví dụ thêm tham số keyword-only
+### Example Adding a Keyword-Only Parameter
 
 ```python
 def calculate_total(
@@ -902,21 +902,21 @@ def calculate_total(
     ...
 ```
 
-`shipping_minor` chỉ được truyền bằng tên, nên không làm thay đổi cách diễn giải tham số vị trí thứ hai của lời gọi cũ. Tuy nhiên, người bảo trì vẫn phải xác định các quy tắc về đơn vị, tính hợp lệ, thời điểm cộng và xử lý lỗi; **cú pháp tương thích chưa đủ để kết luận ngữ nghĩa tương thích**.
+`shipping_minor` can only be passed by name, leaving the second positional argument of existing calls intact. Maintainers must still specify units, validity, ordering, and errors; **syntactic compatibility does not prove semantic compatibility**.
 
-### Semantic Versioning và giới hạn
+### Semantic Versioning and Its Limits
 
-Một số thư viện dùng **Semantic Versioning** theo quy ước `MAJOR.MINOR.PATCH` để biểu đạt mức thay đổi đối với **public API đã định nghĩa**:
+Libraries often use **Semantic Versioning** (`MAJOR.MINOR.PATCH`) to communicate change levels for a **defined public API**:
 
-- MAJOR: thay đổi không tương thích.
-- MINOR: thêm tính năng tương thích.
-- PATCH: sửa lỗi tương thích.
+- MAJOR: incompatible changes.
+- MINOR: compatible feature additions.
+- PATCH: compatible bug fixes.
 
-Đây là **quy ước quản lý phiên bản**, không phải cơ chế máy tự bảo đảm tính đúng. Một bản cập nhật PATCH vẫn có thể vô tình gây regression; và nếu public API không được định nghĩa, không thể phân loại thay đổi một cách rõ ràng.
+This is a **versioning convention**, not an automated correctness guarantee. A PATCH release can still introduce regressions; if no public API is defined, changes cannot be classified meaningfully.
 
-### “Hành vi lỗi” cũng là API
+### "Error Behavior" Is Also Part of the API
 
-Giả sử module trước đây trả `None` khi không tìm được khóa, sau đó chuyển sang ném `KeyError`. Những nơi gọi có thể đang viết:
+Suppose a module used to return `None` when a key was missing, then switches to raising `KeyError`. Callers may have written:
 
 ```python
 result = repository.find("ID-100")
@@ -924,170 +924,170 @@ if result is None:
     show_not_found()
 ```
 
-Sau thay đổi, nhánh `if` không còn chạy khi thiếu khóa vì ngoại lệ đã thoát khỏi hàm. Đây là **thay đổi công khai** ngay cả khi tên phương thức và kiểu thành công giống nhau.
+After the change, the `if` branch never runs on missing keys because the exception unwinds past it. That is a **public change** even though the method name and success return type stayed identical.
 
-### Khi nào thay đổi nội bộ cũng gây vấn đề?
+### When Can Internal Changes Still Break Consumers?
 
-Nếu người gọi đang **lén phụ thuộc** vào `pricing._line_subtotal`, một lần đổi tên nội bộ có thể làm họ hỏng. Điều này cho thấy hai việc cần làm:
+If callers **secretly depended** on `pricing._line_subtotal`, renaming that internal helper breaks them. Two lessons follow:
 
-1. Người cung cấp API phải **công bố ranh giới** và cố gắng giữ phần cam kết.
-2. Người sử dụng phải **tránh phụ thuộc vào chi tiết không cam kết** khi không có lý do chấp nhận rủi ro.
+1. API providers must **publish boundaries** and honor commitments.
+2. Consumers must **avoid depending on uncommitted details** unless knowingly accepting the risk.
 
-Việc “đã chạy được trong phiên bản trước” không tự biến mọi thuộc tính nội bộ thành một cam kết được hỗ trợ lâu dài.
+"It worked in the previous version" does not turn every internal attribute into a supported long-term commitment.
 
-## 16. Mô-đun ở ranh giới hệ điều hành, mạng và cơ sở dữ liệu
+## 16. Modules at OS, Network, and Database Boundaries
 
-Một ranh giới mô-đun giúp phần nghiệp vụ **không phải biết mọi chi tiết hạ tầng**, nhưng bản chất của I/O không biến mất. Hợp đồng module phải phản ánh những trường hợp hệ thống có thể gặp.
+Module boundaries shield business code from **low-level infrastructure mechanics**, yet I/O realities do not disappear. Module contracts must reflect system failure modes.
 
-### 16.1. Hệ điều hành và tài nguyên tệp
+### 16.1. Operating System and File Resources
 
-Giả sử API công khai:
+Suppose the public API is:
 
 ```python
 def load_settings(path: str) -> dict[str, str]:
     ...
 ```
 
-Một lời hứa “đọc cài đặt từ tệp và trả từ điển” còn thiếu:
+Simply promising "reads settings from a file and returns a dict" omits:
 
-- Tệp dùng mã hóa nào? UTF-8 hay định dạng khác?
-- Nếu tệp không tồn tại, báo `FileNotFoundError`, trả mặc định hay tạo tệp mới?
-- Dữ liệu sai cấu trúc gây lỗi nào?
-- API có mở/đóng file descriptor trong phạm vi lời gọi không?
-- Có đọc được tệp rất lớn hay giới hạn kích thước?
-- Nếu tệp bị tiến trình khác sửa trong lúc đọc, có cần nhất quán snapshot?
+- Which encoding? UTF-8 or something else?
+- If the file is missing, raise `FileNotFoundError`, return defaults, or create a new file?
+- What error fires for malformed content?
+- Does the API open and close the file descriptor within the call?
+- Can it handle huge files, or are there size limits?
+- If another process edits the file mid-read, is snapshot consistency needed?
 
-**Cách lưu file** (dùng `open`, bộ đệm, parser từng dòng) có thể là chi tiết nội bộ, nhưng **định dạng đầu vào, kết quả, lỗi và điều kiện nhất quán** là phần hợp đồng nếu người gọi dựa vào chúng.
+**How the file is read** (`open`, buffering, line parser) can stay internal, whereas **input format, outputs, errors, and consistency guarantees** belong in the contract if callers depend on them.
 
-### 16.2. Cơ sở dữ liệu và giao dịch
+### 16.2. Databases and Transactions
 
-Một giao diện:
+An interface call:
 
 ```python
 repository.save(order_id, total_minor)
 ```
 
-có vẻ giống thao tác gán trong Map, nhưng khi cài bằng SQL:
+looks like setting a key in a Map, yet when backed by SQL:
 
-- Có thể mất kết nối hoặc timeout.
-- Có thể vi phạm khóa duy nhất hoặc ràng buộc dữ liệu.
-- Một thao tác có thể cần transaction để bảo đảm nguyên tử.
-- Kết quả đọc ngay sau ghi phụ thuộc cơ chế nhất quán, transaction isolation và kết nối sử dụng.
-- Có thể xảy ra cạnh tranh khi hai tiến trình cùng cập nhật một bản ghi.
+- Connections can drop or time out.
+- Unique constraints or foreign keys can fail.
+- Operations may require transactions for atomicity.
+- Reading immediately after writing depends on consistency, transaction isolation, and connections used.
+- Concurrent processes can race on the same record.
 
-Nếu ứng dụng cần “ghi đơn và trừ tồn kho hoặc cùng thành công hoặc cùng thất bại”, phương thức `save` đơn lẻ chưa nói đủ. Cần thiết kế **ranh giới giao dịch** rõ ràng hoặc API mức cao thực hiện trọn nghiệp vụ.
+If the application needs "save order and deduct stock, or fail both together," a lone `save` method is insufficient. Design explicit **transaction boundaries** or higher-level transactional operations.
 
-### 16.3. Mạng và thời gian chờ
+### 16.3. Networks and Timeouts
 
-Giao diện gọi từ xa:
+A remote call interface:
 
 ```python
 result = payment_service.charge(request)
 ```
 
-khác lời gọi tính toán trong bộ nhớ vì có thể gặp:
+differs from in-memory computation because it can suffer:
 
-1. **Timeout:** bên gọi không nhận phản hồi đúng thời hạn.
-2. **Không chắc trạng thái:** máy chủ đã xử lý xong nhưng phản hồi bị mất.
-3. **Retry:** gửi lại có thể khiến tác dụng phụ bị lặp.
-4. **Rate limit:** dịch vụ không chấp nhận tốc độ gọi hiện tại.
-5. **Partial failure:** một bước thành công, bước khác thất bại.
+1. **Timeouts:** caller receives no reply in time.
+2. **Uncertain outcomes:** server processed the work, yet the response dropped.
+3. **Retries:** resending can duplicate side effects.
+4. **Rate limits:** downstream service rejects current request rate.
+5. **Partial failure:** one step succeeds while another fails.
 
-Một hợp đồng tốt phải phân biệt ít nhất **thành công, thất bại xác định và kết quả chưa biết vì lỗi truyền thông** khi nghiệp vụ cần. Với thao tác có tác dụng phụ như thu tiền, cần khóa idempotency hoặc cơ chế đối soát phù hợp, không chỉ “cứ lỗi thì gọi lại”.
+A good contract distinguishes **success, definite failure, and unknown outcome due to transport failure** when the business requires it. For side-effecting calls like charging money, use idempotency keys or reconciliation—never blind "retry on every error."
 
-### 16.4. Giao diện đồng bộ và bất đồng bộ
+### 16.4. Synchronous vs. Asynchronous Interfaces
 
-Một hàm đồng bộ trả kết quả trực tiếp:
+A synchronous function returns the value directly:
 
 ```python
 def read_record(record_id: str) -> dict:
     ...
 ```
 
-Một coroutine bất đồng bộ:
+An asynchronous coroutine:
 
 ```python
 async def read_record_async(record_id: str) -> dict:
     ...
 ```
 
-không thể thay thế bằng việc đổi mỗi từ khóa `def` thành `async def` mà không sửa người gọi. Trong Python, gọi coroutine function tạo **coroutine object**; người gọi thường phải `await` nó trong ngữ cảnh phù hợp hoặc lên lịch chạy. Đó là **khác biệt giao diện** và vòng đời thao tác, không đơn thuần tối ưu nội bộ.
+cannot be swapped in by merely changing `def` to `async def` without updating callers. In Python, calling a coroutine function returns a **coroutine object**; callers generally must `await` it in an async context or schedule it. That is an **interface and lifecycle change**, not an internal optimization.
 
-Ngoài ra, một module thực thi lệnh `async` nhưng bên trong gọi I/O đồng bộ chặn lâu vẫn có thể làm nghẽn event loop. Mức bất đồng bộ phải được thiết kế và kiểm thử thực tế.
+Furthermore, an `async` module performing long blocking synchronous I/O inside still stalls the event loop. Asynchrony must be designed and tested end to end.
 
-### Bảng tổng kết ranh giới hệ thống
+### System Boundary Summary Table
 
-| Hạ tầng | Chi tiết có thể giấu | Hành vi thường cần công bố |
+| Infrastructure | Details that can stay hidden | Behaviors usually needing disclosure |
 | --- | --- | --- |
-| File / hệ điều hành | Parser, bộ đệm, cách đọc theo khối | Mã hóa, quyền, lỗi I/O, giới hạn và đóng tài nguyên |
-| SQL/database | Driver, lệnh SQL nội bộ, kết nối cụ thể | Kiểu dữ liệu, khóa, transaction, nhất quán, lỗi |
-| HTTP/RPC | Thư viện client, định dạng nội bộ, pool | Timeout, retry, auth, idempotency, giới hạn payload |
-| Cache | Hash table, chính sách thay thế nội bộ | Độ mới dữ liệu, TTL, lỗi cache và quyền truy cập |
-| Message queue | Broker, lưu trữ, số partition | Thứ tự, giao lại, xác nhận, độ bền và xử lý trùng |
+| Files / OS | Parser, buffering, chunked reading | Encoding, permissions, I/O errors, limits, resource closure |
+| SQL / Database | Driver, internal SQL, specific connections | Types, locks, transactions, consistency, errors |
+| HTTP / RPC | Client library, internal serialization, pools | Timeouts, retries, auth, idempotency, payload limits |
+| Cache | Hash tables, eviction internals | Freshness, TTL, cache errors, access scoping |
+| Message queue | Broker, storage, partition count | Ordering, redelivery, acks, durability, deduplication |
 
-## 17. Hiệu năng: ranh giới mô-đun không miễn phí nhưng có thể cải thiện thiết kế
+## 17. Performance: Module Boundaries Have Costs, Yet Can Improve Design
 
-Một lời gọi hàm nhỏ trong cùng tiến trình thường có chi phí khác hẳn một lời gọi module tạo đối tượng lớn hoặc gọi HTTP. Vì vậy, không nên dùng **“mỗi hàm là một module”** hoặc **“mọi module là một service”** như những quy tắc máy móc.
+A small in-process function call costs orders of magnitude less than allocating large objects or making HTTP calls. Never treat **"every function is a module"** or **"every module is a service"** as mechanical rules.
 
-### Đừng chỉ đếm số dòng hàm
+### Do Not Just Count Lines of Code
 
-Độ phức tạp tính toán của `calculate_total` với `n` dòng là `O(n)` thao tác cộng/nhân trong mô hình số học đơn vị. Nhưng nếu phiên bản khác gọi database **cho từng dòng hàng**, thời gian đầu–cuối có thể bị chi phối bởi:
+`calculate_total` over `n` lines takes `O(n)` additions/multiplications in a unit-cost arithmetic model. Yet if another implementation queries the database **for each line item**, end-to-end latency is dominated by:
 
 \[
 T(n)\approx n\cdot L_{\mathrm{roundtrip}}+T_{\mathrm{CPU}}+T_{\mathrm{transfer}},
 \]
 
-với `L_{\mathrm{roundtrip}}` là overhead/độ trễ mỗi lượt trao đổi theo giả định gọi tuần tự. Cả hai vẫn có thể trông như “một vòng `for`”, nhưng chi phí thực rất khác.
+where `L_{\mathrm{roundtrip}}` is per-roundtrip overhead/latency assuming sequential calls. Both might look like "one `for` loop," yet real performance differs drastically.
 
-### Giao diện có thể giúp tối ưu
+### Interfaces Can Enable Optimization
 
-Giả sử mô-đun lưu trữ công bố:
+Suppose a storage module exposes:
 
 ```text
 load_one(id) -> record
 load_many(ids) -> list[record]
 ```
 
-Một ứng dụng có 1.000 khóa có thể dùng `load_many` để giảm số round trip nếu backend hỗ trợ. Việc bổ sung thao tác theo lô là **mở rộng bề mặt công khai vì nhu cầu thực tế**, không phải chỉ là chi tiết nội bộ.
+An application needing 1,000 keys can call `load_many` to cut round trips if the backend supports batching. Adding a batch operation **expands the public surface for real operational need**, rather than staying purely internal.
 
-Tuy nhiên, `load_many` cần quy định:
+However, `load_many` must specify:
 
-- Thứ tự kết quả có trùng thứ tự khóa đầu vào không?
-- Khóa thiếu được bỏ qua hay có entry đánh dấu thiếu?
-- Một khóa xuất hiện hai lần trả một hay hai kết quả?
-- Lỗi một phần có làm thất bại toàn bộ batch?
-- Giới hạn số khóa trong một lần gọi là bao nhiêu?
+- Does output order match input key order?
+- Are missing keys omitted or marked with missing entries?
+- Does a duplicated key return one or two entries?
+- Does a partial failure abort the entire batch?
+- What is the maximum keys per call?
 
-Nếu bỏ qua hợp đồng mới, tối ưu số request có thể tạo lỗi sai dữ liệu.
+Skipping the new contract while optimizing requests invites data bugs.
 
-### Có nên công bố bảo đảm Big O?
+### Should You Publish Big-O Guarantees?
 
-Nếu một cấu trúc công bố `find` có `O(\log n)` trường hợp xấu và người gọi dựa vào giới hạn đó, thay cấu trúc bằng quét tuyến tính `O(n)` có thể là **thay đổi bảo đảm**, dù kết quả tra cứu đúng. Cần phân biệt:
+If a lookup structure promises `O(\log n)` worst-case and callers rely on that bound, swapping to a linear `O(n)` scan **breaks a guarantee** even though lookup values match. Distinguish:
 
-- **Hành vi chức năng:** giá trị tìm được đúng.
-- **Hành vi phi chức năng được cam kết:** giới hạn thời gian, bộ nhớ hoặc độ trễ.
+- **Functional behavior:** returned values are accurate.
+- **Committed non-functional behavior:** time, memory, or latency bounds.
 
-Không nên hứa `O(1)` cho mọi thao tác nếu thực tế chỉ là **`O(1)` trung bình/kỳ vọng hoặc phân bổ**. Một lời hứa hiệu năng thiếu điều kiện có thể khiến người gọi thiết kế sai.
+Do not promise `O(1)` universally when true complexity is **expected/amortized `O(1)`**. Unqualified performance claims mislead callers.
 
-### Tránh tối ưu quá sớm
+### Avoid Premature Optimization
 
-Tách module theo trách nhiệm trước giúp dễ đo hiệu năng từng phần. Khi profiling cho thấy bottleneck ở truy vấn database, có thể cải thiện cách lưu hoặc số round trip **sau ranh giới repository**. Nhưng nếu ranh giới quá chặt cắt mỗi phép tính nhỏ thành một RPC, chính kiến trúc module/service có thể tạo overhead lớn.
+Splitting modules by responsibility makes profiling each part straightforward. When profiling finds a DB bottleneck, optimize storage or round trips **behind the repository boundary**. Conversely, slicing every small calculation into an RPC introduces severe overhead.
 
-Quy trình đúng: **đặc tả → thiết kế ranh giới → kiểm thử tính đúng → đo → tối ưu điểm nghẽn → kiểm thử hồi quy**.
+Proper workflow: **specify → design boundaries → test correctness → measure → optimize bottlenecks → regression test**.
 
-## 18. Quy trình thiết kế một mô-đun từ yêu cầu mới
+## 18. Designing a Module from a New Requirement
 
-Giả sử nhóm cần bổ sung chức năng **tìm danh sách đơn hàng quá hạn** để hiển thị cho người quản trị và gửi nhắc nhở.
+Suppose the team needs a feature **finding overdue orders** to display to admins and send reminders.
 
-### Bước 1 — Viết yêu cầu người gọi
+### Step 1 — Write Caller Requirements
 
-Ví dụ:
+For example:
 
-> “Cho danh sách những đơn chưa hoàn thành có `deadline` trước thời điểm `now`, theo thứ tự deadline tăng, với số lượng tối đa `limit`.”
+> "Return incomplete orders whose `deadline` precedes `now`, ordered by ascending deadline, up to `limit` items."
 
-Cần làm rõ ngày giờ, múi giờ, cách phân biệt `<` và `<=`, quyền truy cập và liệu người gọi cần kết quả ổn định khi dữ liệu đang thay đổi.
+Clarify dates/times, time zones, `<` vs. `<=`, permissions, and whether stable snapshots are needed while data mutates.
 
-### Bước 2 — Đề xuất API công khai
+### Step 2 — Propose the Public API
 
 ```python
 def find_overdue_orders(
@@ -1097,217 +1097,217 @@ def find_overdue_orders(
     ...
 ```
 
-Trong ví dụ, `now_utc` được quy ước là số nguyên giây UTC kể từ một epoch đã công bố; kiểu `OrderSummary` là một kiểu bản ghi cần được định nghĩa/công bố cùng giao diện.
+Here `now_utc` is agreed to be integer UTC seconds since a published epoch; `OrderSummary` is a record type defined/published alongside the interface.
 
-Đặc tả thêm:
+Additional specification:
 
-- `limit` là số nguyên trong khoảng `1..500`.
-- Chỉ lấy đơn chưa hoàn thành và `deadline < now_utc`.
-- Kết quả sắp theo `deadline` tăng, nếu bằng nhau thì theo `order_id` tăng.
-- Trường hợp không có đơn phù hợp trả danh sách rỗng.
-- Lỗi kết nối được chuyển thành một loại lỗi riêng mà người gọi có thể xử lý.
+- `limit` is an integer in `1..500`.
+- Only incomplete orders with `deadline < now_utc`.
+- Sorted by ascending `deadline`, ties broken by ascending `order_id`.
+- Empty list if no orders match.
+- Connection failures map to a documented error type callers can handle.
 
-### Bước 3 — Giữ chi tiết truy vấn sau giao diện
+### Step 3 — Keep Query Details Behind the Interface
 
-Bên trong có thể:
+Internally, the implementation may:
 
-- Dùng SQL với chỉ mục theo trạng thái, deadline và ID.
-- Dùng một Map cùng cấu trúc dữ liệu sắp thứ tự trong bộ nhớ.
-- Gọi một API lưu trữ ở dịch vụ khác.
+- Use SQL with indexes on status, deadline, and ID.
+- Use an in-memory Map with an ordered data structure.
+- Call another storage service API.
 
-Các cách này có thể khác tốc độ và chi phí, nhưng khi thay cài đặt phải bảo toàn **lọc, thứ tự, giới hạn và quy tắc lỗi**.
+These differ in speed and cost, yet swapping implementations must preserve **filtering, ordering, limits, and error rules**.
 
-### Bước 4 — Tách trách nhiệm gửi nhắc nhở
+### Step 4 — Separate Reminder Sending
 
-Tìm đơn quá hạn và **gửi nhắc nhở** không nhất thiết nên bị buộc trong cùng một hàm:
+Finding overdue orders and **sending reminders** do not belong forced inside one function:
 
 ```text
-find_overdue_orders(...) -> danh sách đơn
-send_reminder(order_id)   -> kết quả gửi
+find_overdue_orders(...) -> list of orders
+send_reminder(order_id)   -> delivery outcome
 ```
 
-Nếu gộp chúng, một lời gọi chỉ muốn xem danh sách có thể vô tình gửi thông báo cho khách hàng. Khi tách thao tác, người gọi kiểm soát **khi nào tác dụng phụ xảy ra**.
+Combining them causes a caller simply viewing the list to accidentally email customers. Separating operations lets callers control **when side effects occur**.
 
-### Bước 5 — Thiết kế đường kiểm thử
+### Step 5 — Plan Test Paths
 
-- Test quy tắc lọc bằng dữ liệu đơn giản, không cần SQL.
-- Test ngưỡng `deadline == now_utc`.
-- Test thứ tự khi hai đơn có deadline bằng nhau.
-- Test `limit=0`, `limit=500` và `limit=501`.
-- Test database lỗi, timeout hoặc kết quả trống.
-- Test quyền truy cập nếu API còn được gọi từ môi trường bên ngoài.
+- Test filter logic on plain data without SQL.
+- Test boundary `deadline == now_utc`.
+- Test tie-breaking when two orders share a deadline.
+- Test `limit=0`, `limit=500`, and `limit=501`.
+- Test DB failure, timeout, and empty result sets.
+- Test authorization if exposed externally.
 
-Đây là ví dụ một **giao diện công khai đủ cụ thể** để người dùng tin cậy, trong khi vẫn cho phép người triển khai thay đổi database hoặc thuật toán bên trong.
+This exemplifies a **public interface specific enough** for callers to trust while leaving internal storage and algorithms replaceable.
 
-## 19. Những ngộ nhận dễ gây thiết kế khó bảo trì
+## 19. Misconceptions Leading to Hard-to-Maintain Designs
 
-### “Cứ tách mỗi hàm vào một tệp là có kiến trúc module tốt”
+### "Putting every function in its own file gives good modular architecture"
 
-Không. Việc tách thành nhiều tệp có thể giúp sắp xếp mã nhưng không tự tạo **ranh giới trách nhiệm**. Nếu một thay đổi nhỏ buộc sửa 20 tệp chỉ vì chúng gọi lẫn nhau, module hóa có thể đã làm tăng coupling thay vì giảm.
+No. Splitting into many files organizes code, yet does not create **responsibility boundaries**. If a tiny change forces edits across 20 mutually calling files, modularization increased coupling instead of reducing it.
 
-### “Hàm bắt đầu bằng dấu gạch dưới trong Python không thể gọi từ ngoài”
+### "Functions starting with an underscore in Python cannot be called outside"
 
-Không đúng. `_helper` là **quy ước** không thuộc API hỗ trợ chính thức; Python vẫn cho phép `from module import _helper` trong nhiều trường hợp. Quy ước này giúp người dùng nhận biết ranh giới, không phải cơ chế bảo mật.
+False. `_helper` is a **convention** signaling non-supported internals; Python still allows `from module import _helper` in most cases. Naming conventions communicate boundaries, not security enforcement.
 
-### “Có `__all__` tức là những tên khác đã bị khóa”
+### "Having `__all__` locks down everything else"
 
-Không. `__all__` điều khiển những tên được import bởi `from module import *`, đồng thời thể hiện chủ ý thiết kế. Nó không chặn truy cập trực tiếp `module._helper`. Muốn kiểm soát quyền thực thi hoặc dữ liệu, cần cơ chế phân quyền ngoài quy ước tên.
+No. `__all__` controls wildcard imports (`from module import *`) and documents public intent. It does not block `module._helper`. Access control requires actual authorization mechanisms beyond naming conventions.
 
-### “Chỉ cần type hints là đã chứng minh API đúng”
+### "Type hints alone prove an API is correct"
 
-Không. Type hints giúp công cụ tĩnh phát hiện một lớp lỗi về kiểu, nhưng không bảo đảm các điều kiện như `quantity >= 0`, “trả đơn theo thời hạn tăng”, “không sửa đầu vào” hay “lưu dữ liệu bền vững”.
+No. Static type hints catch type mismatches, yet cannot enforce `quantity >= 0`, "sorted by ascending deadline," "never mutates input," or "durable persistence."
 
-### “Hai phương thức cùng tên và cùng kiểu trả về là tương đương”
+### "Two methods with the same name and return type are interchangeable"
 
-Không. `save(id,value)` của repository ghi vào RAM và của repository ghi SQL có thể khác nhau về transaction, timeout, độ bền và nhất quán. Khả năng thay thế cần dựa trên **những hành vi mà ứng dụng yêu cầu**.
+No. `save(id,value)` in RAM vs. SQL differ in transactions, timeouts, durability, and consistency. Substitutability depends on **all behaviors the application relies upon**.
 
-### “Tất cả thứ viết trong module là public nếu có thể import”
+### "Everything in a module is public if it can be imported"
 
-Không nên thiết kế theo cách đó. **Public API là phần được công bố hỗ trợ**, khác với danh sách mọi đối tượng tình cờ có thể truy cập lúc chạy. Người dùng nên dựa trên tài liệu và hợp đồng chính thức của thư viện.
+Do not design that way. **The public API is the supported, documented surface**, distinct from arbitrary runtime symbols reachable via import. Consumers should stick to official docs and contracts.
 
-### “Đổi công thức tính từ `for` sang `sum` luôn chỉ là refactor”
+### "Switching `for` to `sum` is always just a refactor"
 
-Có thể là refactor, nhưng phải kiểm tra kiểu số, thứ tự xử lý, ngoại lệ và tác dụng phụ của nguồn dữ liệu. Ví dụ, thay thứ tự cộng số thực có thể thay đổi kết quả ở bit cuối; dùng một iterator chỉ duyệt được một lần có thể tạo khác biệt nếu phiên bản mới duyệt hai lần.
+Often yes, yet verify numeric types, order of evaluation, exceptions, and source side effects. For example, changing floating-point addition order alters trailing bits; iterating twice over a single-pass iterator breaks on the second pass.
 
-### “Một module được import một lần nên mã khởi tạo nào cũng an toàn”
+### "A module imports once, so any initialization code is safe"
 
-Không. Import có thể xảy ra trong môi trường kiểm thử, nạp lại, tiến trình khác hoặc thông qua cơ chế tùy biến. Mã mở kết nối, gửi thông báo hay ghi file ở cấp module có thể gây tác dụng phụ khó kiểm soát ngay lúc sử dụng thư viện.
+No. Imports happen in test runners, reloads, worker processes, or custom hooks. Opening connections, sending notifications, or writing files at module scope creates hard-to-control import side effects.
 
-### “Mọi vòng import đều xử lý bằng chuyển import vào trong hàm”
+### "All circular imports are solved by moving imports inside functions"
 
-Chuyển import có thể trì hoãn một lỗi khởi tạo, nhưng thường không thay đổi ranh giới trách nhiệm. Nếu hai module phụ thuộc qua lại về ý nghĩa, cần xem xét **tách phần chung, đảo chiều phụ thuộc hoặc gộp module**.
+Deferring imports delays startup errors, yet leaves responsibility coupling intact. If two modules mutually depend conceptually, **extract shared parts, invert dependencies, or merge the modules**.
 
-### “Cứ thêm nhiều interface là code càng dễ bảo trì”
+### "More interfaces always make code more maintainable"
 
-Không. Một giao diện không có nhu cầu thay thế, không có hợp đồng khác với hàm đơn giản và chỉ có một cài đặt duy nhất có thể tạo thêm mã khó hiểu. Mỗi lớp trừu tượng cần **lý do sử dụng và nghĩa vụ rõ**.
+No. An interface with no substitutability need, no distinct contract, and only one implementation adds indirection noise. Every abstraction layer needs a **clear purpose and obligation**.
 
-### “Bất đồng bộ chỉ là cách tăng tốc cài đặt mà không đổi API”
+### "Async is just an internal speedup without API changes"
 
-Đổi `def` sang `async def` trong Python thay đổi cách người gọi nhận và chờ kết quả. Cần kiểm thử và có thể thay mã gọi; không được coi đây là thay đổi nội bộ tuyệt đối.
+Changing `def` to `async def` in Python alters how callers invoke and await results. Callers and tests must adapt; it is not a purely internal change.
 
-### “Không cần ghi lỗi trong tài liệu vì người dùng có thể bắt `Exception`”
+### "No need to document errors because callers can catch `Exception`"
 
-Một khối bắt mọi ngoại lệ có thể che lỗi lập trình, lỗi hạ tầng và trạng thái không chắc chắn. Hợp đồng cần phân biệt những lỗi **người dùng có thể xử lý** với lỗi nội bộ không được nuốt một cách mù quáng.
+Catch-all exception blocks hide programming bugs, infrastructure outages, and ambiguous failures. Contracts must distinguish **actionable caller errors** from internal faults that should not be blindly swallowed.
 
-### “Test qua giao diện công khai thì chắc chắn module đã đúng”
+### "Testing through the public interface guarantees the module is bug-free"
 
-Không. Test có thể thiếu giá trị biên, dữ liệu lỗi, thứ tự thao tác hoặc tải thực tế. Kiểm thử hợp đồng là công cụ mạnh để giữ khả năng thay thế, nhưng còn cần phân tích bất biến, test tích hợp và các lập luận phù hợp.
+No. Tests may miss edge cases, invalid data, call ordering, or realistic loads. Contract tests preserve substitutability, yet must pair with invariant reasoning and integration tests.
 
-### “Module có thể giấu mọi chi phí hiệu năng”
+### "Modules can hide all performance costs"
 
-Không. Nếu ứng dụng phải gọi API qua mạng hàng nghìn lần, latency trở thành yếu tố chính. Khi đó có thể cần **mở rộng giao diện** bằng thao tác batch, streaming hoặc thiết kế khác. Trừu tượng hóa tốt không phủ nhận các ràng buộc vật lý.
+No. If an app calls a network API thousands of times, latency dominates. You may need to **expand the interface** with batching, streaming, or redesign. Good abstraction does not erase physical constraints.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-Hãy tự làm trước khi xem phần đáp án. Mỗi bài nên chỉ rõ: **đối tượng nào là người dùng mô-đun, phần nào là giao diện được cam kết, phần nào là lựa chọn cài đặt và khi nào thay đổi có thể phá hợp đồng**.
+Work through each exercise before reading the answers. Specify: **who uses the module, what is committed on the interface, what is an implementation choice, and when a change breaks the contract.**
 
-**Bài 1 — Phân loại thành phần.** Với module `pricing.py` ở mục 4, hãy phân loại `calculate_total`, `_line_subtotal`, `__all__` và biến cục bộ `subtotal` theo vai trò public/internal. `__all__` có chặn được `from pricing import _line_subtotal` không?
+**Exercise 1 — Classifying Components.** For `pricing.py` in Section 4, classify `calculate_total`, `_line_subtotal`, `__all__`, and local variable `subtotal` as public or internal. Does `__all__` block `from pricing import _line_subtotal`?
 
-**Bài 2 — Đổi cách tính.** Một nhóm chuyển `calculate_total` từ vòng `for` sang dùng hàm `sum`. Điều kiện nào phải được giữ để đó là thay đổi cài đặt tương thích? Nêu một ví dụ lỗi có thể phát sinh nếu nguồn `lines` là generator có tác dụng phụ.
+**Exercise 2 — Changing Computation.** A team converts `calculate_total` from a `for` loop to `sum`. Which invariants must hold for this to be a compatible implementation change? Give an error scenario if `lines` is a generator with side effects.
 
-**Bài 3 — Xác thực dữ liệu.** Với `calculate_total([(100, 2)], discount_minor=300)`, tổng trước giảm là bao nhiêu, và hàm phải làm gì theo hợp đồng? Với danh sách rỗng và giảm bằng 0 thì sao?
+**Exercise 3 — Input Validation.** For `calculate_total([(100, 2)], discount_minor=300)`, what is the subtotal, and what must the function do per contract? What about an empty list with 0 discount?
 
-**Bài 4 — Namespace.** Hai module `json_codec` và `binary_codec` đều có hàm `decode`. So sánh `import json_codec` với `from json_codec import decode` khi một chương trình cũng cần dùng `binary_codec.decode`.
+**Exercise 4 — Namespaces.** `json_codec` and `binary_codec` both define `decode`. Compare `import json_codec` vs. `from json_codec import decode` when a program also uses `binary_codec.decode`.
 
-**Bài 5 — Import ràng buộc tên.** Giả sử `config.TIMEOUT_SECONDS = 5`. Một module khác chạy `from config import TIMEOUT_SECONDS`, sau đó `config.TIMEOUT_SECONDS = 10` trong cùng tiến trình. Nếu giá trị 5 là một `int`, tên `TIMEOUT_SECONDS` đã import riêng có tự chuyển thành 10 không?
+**Exercise 5 — Import Name Binding.** Suppose `config.TIMEOUT_SECONDS = 5`. Another module runs `from config import TIMEOUT_SECONDS`, then `config.TIMEOUT_SECONDS = 10` in the same process. If `5` is an `int`, does the separately imported `TIMEOUT_SECONDS` become `10`?
 
-**Bài 6 — Import vòng.** `orders.py` import một hàm từ `notifications.py` ngay đầu file; `notifications.py` lại import một hằng số chỉ được khai báo sau lệnh import của `orders.py`. Có thể xảy ra lỗi gì? Hãy nêu hai hướng sửa từ góc nhìn thiết kế.
+**Exercise 6 — Circular Imports.** `orders.py` imports a function from `notifications.py` at the top; `notifications.py` imports a constant defined after that import in `orders.py`. What error can occur? Propose two architectural fixes.
 
-**Bài 7 — Phát hiện thay đổi phá vỡ.** Một hàm ban đầu khai báo `def find_user(id: str) -> User | None` và trả `None` khi không tìm được. Phiên bản mới ném `KeyError` khi thiếu khóa. Đây có thể coi là chỉ thay đổi nội bộ không? Vì sao?
+**Exercise 7 — Spotting Breaking Changes.** A function initially has `def find_user(id: str) -> User | None` returning `None` if absent. The new version raises `KeyError`. Is this purely internal? Why?
 
-**Bài 8 — Tiêm phụ thuộc.** Với `checkout(repository, order_id, lines)` ở mục 11, việc truyền `MemoryOrderRepository` khi kiểm thử và `SQLiteOrderRepository` khi chạy thật mang lại lợi ích gì? Nêu ít nhất hai vấn đề về ngữ nghĩa vẫn phải đối chiếu trước khi thay thế.
+**Exercise 8 — Dependency Injection.** With `checkout(repository, order_id, lines)` in Section 11, what benefits come from passing `MemoryOrderRepository` in tests and `SQLiteOrderRepository` in production? Name at least two semantic differences to verify before swapping.
 
-**Bài 9 — Tác dụng phụ lúc import.** Một module tự gửi email “Service started” ngay khi được import. Điều gì có thể xảy ra khi test runner import module để lấy một hàm? Đề xuất cách tổ chức lại.
+**Exercise 9 — Import-Time Side Effects.** A module sends a "Service started" email upon import. What happens when a test runner imports it to test one function? Propose a reorganization.
 
-**Bài 10 — Lỗi và đầu ra có ý nghĩa.** Một hàm có chữ ký `get(k) -> Value | None`. Nếu `None` cũng là một giá trị được phép lưu trong Map, vì sao chữ ký này có thể không đủ để phân biệt “khóa thiếu” với “giá trị đúng bằng `None`”? Đề xuất một hợp đồng thay thế.
+**Exercise 10 — Errors vs. Meaningful Outputs.** A Map has `get(k) -> Value | None`. If `None` is also a storable value in the Map, why is this signature insufficient to distinguish "missing key" from "stored value is `None`"? Propose an alternative contract.
 
-**Bài 11 — Test hợp đồng.** Viết tối thiểu năm tình huống kiểm thử `calculate_total` qua API công khai, bao gồm ca thành công, rỗng và đầu vào lỗi. Vì sao không nên chỉ test `_line_subtotal` rồi kết luận API đã đúng?
+**Exercise 11 — Contract Tests.** Write at least five test scenarios for `calculate_total` via its public API, covering success, empty, and error inputs. Why is testing `_line_subtotal` alone insufficient?
 
-**Bài 12 — Số học qua API.** Một phiên bản trả tổng bằng **đơn vị nhỏ nhất**; phiên bản mới tự chia cho 100 và trả `float` đơn vị lớn. Tại sao đó là thay đổi ngữ nghĩa, ngay cả khi người dùng nhìn thấy “cùng số tiền”?
+**Exercise 12 — Arithmetic Across APIs.** Version 1 returns totals in **minor units**; version 2 divides by 100 and returns a `float` in major units. Why is this a semantic break even if users see "the same monetary amount"?
 
-**Bài 13 — Hợp đồng hiệu năng.** Một module tra cứu cam kết `O(\log n)` trường hợp xấu, sau đó đổi từ cây cân bằng sang quét tuyến tính. Nếu giá trị trả vẫn đúng, liệu nó có thể vi phạm hợp đồng không?
+**Exercise 13 — Performance Contracts.** A lookup module promises `O(\log n)` worst-case, then switches from a balanced tree to a linear scan. Even if returned values match, can it violate its contract?
 
-**Bài 14 — Đồng bộ/bất đồng bộ.** Với một hàm Python chuyển từ `def read_item(id)` sang `async def read_item(id)`, mã gọi cũ `item = read_item("A")` có tiếp tục nhận bản ghi ngay không? Cần thay đổi gì?
+**Exercise 14 — Sync vs. Async.** Switching a Python function from `def read_item(id)` to `async def read_item(id)`, does `item = read_item("A")` still receive the record immediately? What must change?
 
-**Bài 15 — Phụ thuộc hệ thống.** Tại sao một Map trong RAM và một kho khóa–giá trị qua mạng cùng có `get` và `put` vẫn không được mặc định thay thế hoàn toàn? Nêu ít nhất ba yêu cầu bổ sung cần xác định.
+**Exercise 15 — System Dependencies.** Why are an in-memory Map and a networked key–value store with identical `get` and `put` signatures not automatically drop-in replacements? Name at least three extra requirements to specify.
 
-**Bài 16 — Thiết kế module.** Ứng dụng cần tìm các đơn quá hạn và gửi email nhắc. Vì sao tách `find_overdue_orders` và `send_reminder` thường giúp tránh một lớp tác dụng phụ không mong đợi? Nếu muốn gửi chính xác một lần, còn phải giải quyết vấn đề gì?
+**Exercise 16 — Module Design.** An app finds overdue orders and sends reminder emails. Why does splitting `find_overdue_orders` and `send_reminder` prevent unintended side effects? If reminders must send at most/exactly once, what else is required?
 
-**Bài 17 — Ranh giới package.** Một package `shop` muốn công bố `calculate_total` ở cấp package. Có thể tổ chức `__init__.py` thế nào? Nếu sau này đổi tên file `pricing.py`, điều gì cần giữ để ứng dụng import theo cấp package không hỏng?
+**Exercise 17 — Package Boundaries.** A package `shop` wants to expose `calculate_total` at package level. How should `__init__.py` be structured? If `pricing.py` is later renamed, what must stay intact so package-level imports don't break?
 
-**Bài 18 — Bài toán thiết kế.** Một API ban đầu chỉ có `load_one(id)`. Khách hàng liên tục lấy 5.000 mục qua mạng. Có nên bổ sung `load_many(ids)` không? Hãy phân tích cả hiệu năng, hợp đồng khi thiếu khóa, thứ tự kết quả và giới hạn request.
+**Exercise 18 — Design Problem.** An API initially has only `load_one(id)`. Clients repeatedly fetch 5,000 items over the network. Should `load_many(ids)` be added? Analyze performance, missing keys, result ordering, and request limits.
 
-### Đáp án và gợi ý đối chiếu
+### Answers and Reference Notes
 
-**Bài 1.** `calculate_total` là tên API công khai; `_line_subtotal` là hàm hỗ trợ nội bộ theo quy ước Python; `subtotal` là biến cục bộ không thuộc giao diện. `__all__` công bố tên để dùng khi `from pricing import *`, nhưng **không chặn** việc import trực tiếp `_line_subtotal`. Người gọi vẫn không nên phụ thuộc tên riêng tư nếu muốn khả năng tương thích lâu dài.
+**Exercise 1.** `calculate_total` is public API; `_line_subtotal` is an internal helper by Python convention; `subtotal` is a local variable outside the interface. `__all__` controls `from pricing import *` exports, yet **does not block** direct import of `_line_subtotal`. Callers should still avoid relying on private names for long-term compatibility.
 
-**Bài 2.** Phải giữ giá trị và đơn vị đầu ra, kiểm tra lỗi, quy tắc xử lý đầu vào, tác dụng phụ và những bảo đảm hiệu năng đã cam kết. Ví dụ dùng `sum(f(x) for x in lines)` có thể tương thích; nhưng nếu cài đặt mới duyệt `lines` một lần để đếm rồi lần thứ hai để cộng, **generator đã bị tiêu thụ ở lượt đầu**, có thể làm kết quả sai. Nếu chuyển thứ tự thao tác và `lines` sinh ra giá trị qua I/O, thứ tự tác dụng phụ cũng có thể thay đổi.
+**Exercise 2.** Output values and units, error checks, input handling, side effects, and promised complexity guarantees must hold. Using `sum(f(x) for x in lines)` may be compatible; however, if the new implementation iterates `lines` once to count and a second time to sum, **a generator is exhausted on the first pass**, corrupting results. Reordering steps when `lines` yields items via I/O can also alter side-effect ordering.
 
-**Bài 3.** Tiền hàng `100*2=200` đơn vị nhỏ; chiết khấu 300 vượt tiền hàng nên hàm phải **ném `ValueError`** thay vì trả số âm. Với danh sách rỗng và chiết khấu bằng 0, kết quả là **0**.
+**Exercise 3.** Subtotal is `100*2=200` minor units; discount `300` exceeds subtotal, so the function must **raise `ValueError`** rather than returning a negative total. For an empty list and zero discount, the result is **0**.
 
-**Bài 4.** `import json_codec` cho phép `json_codec.decode(...)`, ít nhập nhằng với `binary_codec.decode(...)`. `from json_codec import decode` đưa tên `decode` trực tiếp vào namespace, có thể bị đè nếu import tiếp tên `decode` từ module khác. Nên chọn cách giúp nguồn gốc rõ ràng.
+**Exercise 4.** `import json_codec` enables `json_codec.decode(...)`, avoiding confusion with `binary_codec.decode(...)`. `from json_codec import decode` places `decode` directly in the namespace, risking shadowing if `decode` is imported from the second module. Prefer clear origin qualification.
 
-**Bài 5.** Không. Tên `TIMEOUT_SECONDS` đã import riêng tiếp tục ràng buộc tới số nguyên 5 trong ví dụ, còn `config.TIMEOUT_SECONDS` là 10. Để luôn tham chiếu tới giá trị thuộc module lúc truy cập, có thể dùng `import config` rồi đọc `config.TIMEOUT_SECONDS`.
+**Exercise 5.** No. The separately imported `TIMEOUT_SECONDS` stays bound to integer `5`, whereas `config.TIMEOUT_SECONDS` is `10`. To always read the module's current attribute value, use `import config` and read `config.TIMEOUT_SECONDS`.
 
-**Bài 6.** Có thể xảy ra lỗi import tên từ **module được khởi tạo một phần**, vì tên chưa được định nghĩa khi module kia cần. Hướng sửa: tách hằng số/chức năng chung sang module thứ ba không phụ thuộc hai module kia, hoặc đảo chiều phụ thuộc bằng cách truyền giao diện/callback vào nơi dùng. Nếu thực chất là một trách nhiệm, cũng có thể cân nhắc gộp.
+**Exercise 6.** Importing from a **partially initialized module** can fail because the constant is not yet defined when the second module loads. Fixes: extract the shared constant/logic into a third module depending on neither, or invert dependencies by passing interfaces/callbacks. Merging may also make sense if both belong to one responsibility.
 
-**Bài 7.** Đây là **thay đổi hành vi lỗi công khai**. Người gọi có thể đã xử lý `None` bằng một nhánh điều kiện; phiên bản mới làm ngoại lệ thoát ra trước khi đến nhánh ấy. Cần thông báo thay đổi, chiến lược chuyển đổi hoặc API mới nếu muốn giữ tương thích.
+**Exercise 7.** This is a **public error-behavior change**. Callers handling `None` via conditionals now exit via an unhandled exception before reaching that branch. Announce the change, provide a migration path, or introduce a new API to preserve compatibility.
 
-**Bài 8.** Tiêm phụ thuộc giúp kiểm thử `checkout` mà không cần database thật, đồng thời cho phép chọn backend ở điểm khởi tạo. Phải đối chiếu tối thiểu: **quy tắc khi ID trùng**, **lỗi lưu**, **giao dịch/độ bền**, và có thể cả **tính nhất quán đọc sau ghi**; cùng chữ ký `save` chưa bảo đảm các đặc tính đó giống nhau.
+**Exercise 8.** DI enables testing `checkout` without a live database and swapping backends at startup. At minimum, align semantics on: **duplicate-ID behavior**, **storage errors**, **transactions/durability**, and **read-after-write consistency**; identical `save` signatures do not guarantee matching behavior.
 
-**Bài 9.** Chỉ import để kiểm thử có thể **gửi email thật ngoài ý muốn**. Nên đặt chức năng gửi vào một hàm được gọi có chủ đích, tách khởi tạo ứng dụng và dùng `if __name__ == "__main__":` nếu module có điểm chạy trực tiếp phù hợp. Test có thể truyền một cổng email giả để không gửi ra bên ngoài.
+**Exercise 9.** Simply importing the module during testing can **send real unintended emails**. Move sending into an explicitly invoked function, separate app startup, and use `if __name__ == "__main__":` for script entry. Tests can inject a fake mail gateway.
 
-**Bài 10.** `None` có thể mang hai nghĩa: khóa không có và khóa có giá trị `None`. Có thể dùng `KeyError` cho khóa thiếu, hoặc một kiểu kết quả có **cờ `found` và giá trị `value`**, hoặc đối tượng `Result`/`Option` phân biệt hai trạng thái theo thiết kế ngôn ngữ.
+**Exercise 10.** `None` becomes ambiguous between absent key and stored `None` value. Raise `KeyError` on missing keys, return a result record with **`found` flag and `value`**, or use an `Option`/`Result` type per language design.
 
-**Bài 11.** Ít nhất nên test: danh sách rỗng; một dòng; nhiều dòng; số lượng bằng 0; chiết khấu đúng bằng tổng; chiết khấu vượt tổng; giá âm; số lượng âm; kiểu sai; đầu vào iterable/generator được tiêu thụ một lần. Chỉ kiểm tra `_line_subtotal` không xác nhận được **phép cộng nhiều dòng, giảm giá và lỗi ở cấp public API**.
+**Exercise 11.** Test at least: empty list; single line; multiple lines; zero quantity; discount equal to subtotal; discount exceeding subtotal; negative price; negative quantity; wrong types; single-pass iterable/generator inputs. Testing `_line_subtotal` alone fails to verify **multi-line summation, discounts, and public API errors**.
 
-**Bài 12.** `3200` đơn vị nhỏ khác về kiểu và đơn vị so với `32.0` đơn vị lớn; người gọi đang cộng/trừ/ghi database theo số nguyên có thể hiểu sai dữ liệu hoặc gặp sai số `float`. Đổi cách biểu diễn trả về là **breaking change** trừ khi có cơ chế tương thích đã công bố.
+**Exercise 12.** `3200` minor units differs in type and scale from `32.0` major units; callers summing/storing integer minor amounts break or suffer `float` precision errors. Changing return representation is a **breaking change** absent an explicit compatibility layer.
 
-**Bài 13.** Có. Nếu `O(\log n)` **trường hợp xấu** là bảo đảm công khai, đổi sang `O(n)` có thể vi phạm hợp đồng phi chức năng trên tập dữ liệu lớn, dù tìm được đúng khóa.
+**Exercise 13.** Yes. If `O(\log n)` **worst-case** is a published guarantee, switching to `O(n)` violates non-functional commitments on large datasets even if answers match.
 
-**Bài 14.** Không. Khi gọi `async def`, mã nhận một **coroutine object**, chưa phải bản ghi hoàn tất. Người gọi thường cần `await read_item("A")` trong một hàm bất đồng bộ hoặc đưa coroutine vào cơ chế chạy thích hợp. Đó là thay đổi giao diện.
+**Exercise 14.** No. Calling `async def` returns a **coroutine object**, not the finished record. Callers generally need `await read_item("A")` inside an async function or an event-loop scheduler. That is an interface change.
 
-**Bài 15.** Ngoài ý nghĩa tra khóa, phải quy định timeout/lỗi mạng, quy tắc retry, độ bền ghi, mức nhất quán, quyền truy cập, cách tuần tự hóa, giới hạn kích thước và chính sách khi máy chủ không phản hồi. Ít nhất ba yếu tố trong số này là những cam kết cần thiết tùy ứng dụng.
+**Exercise 15.** Beyond key lookup semantics, specify network timeouts/errors, retry rules, write durability, consistency levels, access permissions, serialization, size limits, and outage behavior. At least three of these are critical operational commitments depending on the app.
 
-**Bài 16.** Tách tìm kiếm và gửi email ngăn việc **chỉ đọc danh sách** lại tạo tác dụng phụ gửi email. Nếu muốn mỗi đơn chỉ được nhắc một lần trong môi trường mạng/đa tiến trình, cần thêm định danh/idempotency, lưu trạng thái gửi, quản lý retry và khả năng hồi phục khi phản hồi bị mất; không thể dựa vào mỗi việc “gọi hàm một lần” để bảo đảm hiệu ứng chính xác một lần.
+**Exercise 16.** Separating lookup from emailing stops **merely reading the list** from triggering email side effects. For exactly-once delivery across networks/workers, add tracking identifiers/idempotency, persisted delivery status, retry control, and recovery for lost responses; calling a function once does not ensure exactly-once delivery.
 
-**Bài 17.** Ví dụ trong `shop/__init__.py` viết `from .pricing import calculate_total` và `__all__ = ["calculate_total"]`. Người gọi dùng `from shop import calculate_total` sẽ không cần biết file con. Nếu đổi `pricing.py` sang nơi khác, cần sửa **re-export nội bộ** để cấp package vẫn có tên và ngữ nghĩa `calculate_total` cũ.
+**Exercise 17.** In `shop/__init__.py`, write `from .pricing import calculate_total` and `__all__ = ["calculate_total"]`. Callers using `from shop import calculate_total` remain insulated from submodule layout. If `pricing.py` moves, update the **internal re-export** so the package keeps exposing `calculate_total` with identical semantics.
 
-**Bài 18.** Có thể đáng bổ sung `load_many` để giảm từ hàng nghìn round trip xuống ít request hơn nếu backend hỗ trợ. Nhưng phải mô tả: kết quả có giữ thứ tự ID không, ID thiếu được biểu diễn ra sao, ID trùng có được giữ, lỗi từng phần thế nào, giới hạn batch và việc phân trang/chia lô. Cần đo chi phí và kiểm tra tính đúng chứ không chỉ tối thiểu hóa số request.
+**Exercise 18.** Adding `load_many` is worthwhile to cut thousands of round trips down to fewer requests if the backend supports batching. Specify: whether output preserves input order, how missing IDs are represented, duplicate-ID handling, partial errors, batch size limits, and pagination/chunking. Measure cost and verify correctness rather than blindly minimizing request counts.
 
-## 21. Checklist khi thiết kế và sử dụng mô-đun
+## 21. Module Design and Usage Checklist
 
-Trước khi công bố hoặc thay đổi một module, hãy tự trả lời:
+Before publishing or modifying a module, ask:
 
-1. **Trách nhiệm của module có rõ không?** Những hàm bên trong có liên quan tới cùng một khái niệm hay đang gộp quá nhiều vai trò?
-2. **Người gọi cần biết những tên nào?** Có thể giảm bề mặt API mà vẫn phục vụ đầy đủ nhu cầu không?
-3. **Giao diện công khai được mô tả bằng gì?** Chữ ký, kiểu, đơn vị, tiền/hậu điều kiện, lỗi và tác dụng phụ đã đủ chưa?
-4. **Những tên nào là nội bộ?** Có quy ước và tài liệu để người dùng không phụ thuộc vào chúng không?
-5. **Các ràng buộc của Python/ngôn ngữ đang dùng là gì?** `__all__`, `export`, `public/private` có ý nghĩa chính xác nào và giới hạn nào?
-6. **Module import có an toàn và ít tác dụng phụ không?** Có tự mở kết nối, ghi file hoặc gửi thông điệp ngay lúc import không?
-7. **Phụ thuộc có đi theo chiều hợp lý không?** Có import vòng hoặc module cấp cao phụ thuộc trực tiếp cấu trúc riêng tư của module cấp thấp không?
-8. **Có cần tiêm phụ thuộc không?** Có nguồn dữ liệu/mạng cần thay trong test hoặc trong môi trường triển khai khác không?
-9. **Có thể giữ phần tính toán thuần túy tách khỏi I/O không?** Mô-đun nào sở hữu vòng đời tài nguyên?
-10. **Thay cài đặt có giữ kết quả, lỗi và hiệu ứng không?** Có thay thứ tự, đơn vị, tính nhất quán hoặc hành vi với đầu vào rỗng không?
-11. **Có thay đổi tương thích ngược không?** Lời gọi theo vị trí, tham số mặc định, loại ngoại lệ và kiểu trả về có thay đổi không?
-12. **Giao diện có chi phí phù hợp không?** Có tạo quá nhiều round trip, bản sao dữ liệu hoặc lời gọi nhỏ không cần thiết?
-13. **Hợp đồng phi chức năng nào là bắt buộc?** Thời gian, giới hạn kích thước, đồng thời, an toàn dữ liệu và tính bền vững?
-14. **Test có dựa trên hành vi công khai không?** Có ca rỗng, biên, lỗi và các thuộc tính quan trọng không?
-15. **Phần hạ tầng đã được kiểm thử tích hợp chưa?** Database, mạng, timeout và transaction cần phép thử khác với hàm thuần túy.
-16. **Tài liệu có nêu điều không được bảo đảm không?** Ví dụ thứ tự khi bằng ưu tiên, an toàn nhiều luồng hoặc trạng thái khi mạng mất phản hồi.
-17. **Phiên bản và quy trình chuyển đổi đã rõ chưa?** Khi thay đổi public API, người sử dụng có hướng dẫn chuyển đổi và thời gian chuẩn bị không?
-18. **Có thể thay cách cài đặt mà không sửa mọi người gọi không?** Đây là phép thử thực dụng của một ranh giới trừu tượng tốt.
+1. **Is the module's responsibility clear?** Do internal functions relate to one concept, or mix unrelated roles?
+2. **Which names must callers know?** Can we narrow the API surface while still meeting needs?
+3. **How is the public interface documented?** Are signatures, types, units, pre/postconditions, errors, and side effects clear?
+4. **Which names are internal?** Do conventions and docs discourage depending on them?
+5. **What are the language's actual enforcement rules?** What do `__all__`, `export`, or `public/private` enforce and not enforce?
+6. **Is importing safe and minimal in side effects?** Does importing open connections, write files, or send messages?
+7. **Do dependencies point in a clean direction?** Are there circular imports or high-level modules reaching into low-level privates?
+8. **Is dependency injection needed?** Must data/network sources be swapped in tests or across environments?
+9. **Can pure computation be separated from I/O?** Which module owns resource lifecycles?
+10. **Do implementation swaps preserve values, errors, and effects?** Could ordering, units, consistency, or empty-input behavior shift?
+11. **Are changes backward-compatible?** Could positional calls, defaults, exception types, or return types break?
+12. **Does the interface have reasonable cost?** Does it force excessive round trips, copies, or tiny chatty calls?
+13. **Which non-functional contracts apply?** Latency bounds, size limits, concurrency safety, durability?
+14. **Do tests verify public behavior?** Are empty, boundary, error, and property cases covered?
+15. **Is infrastructure integration-tested?** Databases, networks, timeouts, and transactions need separate tests from pure logic.
+16. **Do docs state what is NOT guaranteed?** E.g., tie-break order, thread safety, or unknown states on dropped responses?
+17. **Are versioning and migration paths clear?** Do consumers have notice and transition guidance for breaking API changes?
+18. **Can implementations swap without editing callers?** This is the practical test of a clean abstraction boundary.
 
-### Bảng ghi nhớ cuối bài
+### End-of-Lesson Summary Table
 
-| Câu hỏi | Giao diện công khai | Chi tiết nội bộ |
+| Question | Public interface | Internal details |
 | --- | --- | --- |
-| Người dùng gọi gì? | Tên hàm, tham số, kiểu và kết quả | Hàm trợ giúp, biến cục bộ |
-| Điều gì phải đúng? | Hợp đồng giá trị, lỗi, tác dụng phụ | Thuật toán duy trì các bất biến |
-| Khi đổi thuật toán? | Lý tưởng là không cần đổi ở bên gọi | Có thể đổi vòng lặp, dữ liệu, chiến lược |
-| Khi đổi database? | Giữ hợp đồng Repository nếu khả thi | Đổi driver, SQL, pool, cấu trúc bảng |
-| Khi tối ưu hiệu năng? | Giữ mọi bảo đảm được cam kết | Thay cache, batch, indexing, bố trí bộ nhớ |
-| Khi nâng phiên bản? | Công bố thay đổi phá vỡ và cách chuyển đổi | Có thể refactor nhiều lần không công bố từng biến |
-| Khi kiểm thử? | Contract tests kiểm tra hành vi từ bên ngoài | Unit tests có thể hỗ trợ kiểm chứng thuật toán |
+| What do callers invoke? | Function names, parameters, types, results | Helper functions, local variables |
+| What must stay true? | Value, error, and side-effect contracts | Algorithms preserving invariants |
+| When swapping algorithms? | Ideally zero caller changes | Swap loops, structures, strategies |
+| When swapping databases? | Preserve Repository contract if feasible | Swap drivers, SQL, pools, table layouts |
+| When optimizing performance? | Preserve all committed guarantees | Change caches, batching, indexing, memory layout |
+| When bumping versions? | Announce breaking changes and migration | Refactor freely without publishing internals |
+| When testing? | Contract tests verify external behavior | Unit tests assist verifying tricky internals |
 
-**Mô-đun** giúp tổ chức phần mềm theo những trách nhiệm có thể hiểu và kiểm soát. **Giao diện công khai** cho phép các phần của hệ thống hợp tác trên những cam kết rõ ràng; **chi tiết nội bộ** là nơi có thể thay đổi cấu trúc dữ liệu, thuật toán, cơ chế tối ưu hoặc công nghệ lưu trữ. Ranh giới ấy phát huy giá trị khi người dùng không phải biết điều không thuộc hợp đồng, người cài đặt không phá hành vi đã cam kết và các phép kiểm thử có thể kiểm tra sự tương thích. Nhờ đó, chương trình vừa có khả năng thay đổi để phù hợp với thực tế, vừa giữ được **tính đúng, khả năng bảo trì và độ tin cậy** của toàn hệ thống.
+**Modules** structure software around understandable, controllable responsibilities. **Public interfaces** let parts of a system collaborate over clear commitments; **internal details** are where data structures, algorithms, optimizations, and storage technologies evolve. Those boundaries deliver value when consumers avoid relying on unpromised details, implementers uphold committed behavior, and tests verify compatibility—enabling software to adapt to real-world change while preserving **correctness, maintainability, and reliability**.

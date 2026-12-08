@@ -1,137 +1,137 @@
-# Đo lại chất lượng xếp hạng sau mỗi thay đổi hiệu năng
+# Re-Measuring Ranking Quality After Every Performance Change
 
-Tối ưu tìm kiếm thường bắt đầu từ một mục tiêu dễ đo: giảm thời gian phản hồi, tăng số truy vấn xử lý mỗi giây hoặc giảm tài nguyên tiêu thụ. Tuy nhiên, một thay đổi làm truy vấn chạy nhanh hơn vẫn có thể khiến kết quả kém hữu ích. Ví dụ, chuyển một điều kiện từ `must` sang `filter`, thay đổi cách chia shard, rút ngắn tập ứng viên hoặc sửa cấu trúc truy vấn có thể tác động đến tập tài liệu được trả về và thứ tự xếp hạng.
+Search optimization often starts with an easy-to-measure goal: reducing response time, increasing queries handled per second, or lowering resource consumption. However, a change that makes a query run faster can still make results less useful. For example, moving a clause from `must` to `filter`, changing shard routing, narrowing the candidate set, or altering query structure can affect both the matched document set and ranking order.
 
-Vì vậy, mỗi lần thay đổi hiệu năng cần được đánh giá trên hai trục độc lập:
+Therefore, every performance change should be evaluated along two independent axes:
 
-- **Hiệu năng thực thi:** truy vấn nhanh hơn bao nhiêu, hệ thống chịu tải tốt hơn ra sao và tài nguyên tiêu thụ thay đổi thế nào.
-- **Chất lượng xếp hạng:** các tài liệu phù hợp có còn xuất hiện trong top kết quả và có giữ được vị trí mong muốn hay không.
+- **Execution performance:** how much faster queries run, how well the system handles load, and how resource usage shifts.
+- **Ranking quality:** whether relevant documents still appear in the top results and retain their expected positions.
 
-Mục tiêu là xác nhận thay đổi đạt lợi ích hiệu năng mà không làm suy giảm trải nghiệm tìm kiếm vượt quá mức chấp nhận được. Elasticsearch cung cấp Ranking Evaluation API qua endpoint `_rank_eval` để đo chất lượng xếp hạng trên một tập truy vấn mẫu và các đánh giá mức độ liên quan đã chuẩn bị trước.
+The objective is confirming the change delivers performance gains without degrading search quality beyond an acceptable threshold. Elasticsearch provides the Ranking Evaluation API via the `_rank_eval` endpoint to measure ranking quality across a sample query set and pre-labeled relevance judgments.
 
-## 1. Vì sao phải đo lại sau thay đổi hiệu năng?
+## 1. Why Re-Measure After Performance Changes?
 
-Kết quả tìm kiếm được hình thành từ nhiều thành phần: cách phân tích truy vấn, Query DSL, bộ lọc, similarity, thống kê term, cấu trúc index, shard routing, rescore và dữ liệu hiện có. Một thay đổi ở bất kỳ thành phần nào cũng có thể ảnh hưởng đến kết quả cuối cùng.
+Search results emerge from many components: query analysis, Query DSL, filters, similarity, term statistics, index layout, shard routing, rescoring, and existing data. Changing any of these can alter final results.
 
-Một số ví dụ thường gặp:
+Common examples:
 
-| Thay đổi | Lợi ích hiệu năng kỳ vọng | Rủi ro với chất lượng tìm kiếm |
+| Change | Expected Performance Benefit | Risk to Search Quality |
 |---|---|---|
-| Chuyển điều kiện phù hợp chính xác sang filter context | Tránh tính điểm cho điều kiện chỉ dùng để lọc | Nếu chuyển nhầm điều kiện vốn cần đóng góp vào `_score`, thứ tự kết quả có thể đổi |
-| Giảm số shard được truy vấn bằng routing | Giảm fan-out và lượng công việc trên cluster | Có thể bỏ sót tài liệu nằm ngoài shard được chọn; thống kê scoring phân tán cũng có thể khác |
-| Giảm `size` hoặc giới hạn số ứng viên trước bước rescore | Ít tài liệu cần thu thập và xử lý hơn | Tài liệu tốt có thể bị loại trước khi được xếp hạng lại |
-| Thay đổi `minimum_should_match`, boost hoặc cấu trúc `bool` | Giảm nhánh truy vấn hoặc điều chỉnh chi phí thực thi | Thay đổi tập tài liệu khớp hoặc trọng số relevance |
-| Thay đổi analyzer, mapping hoặc cách lập chỉ mục | Có thể giảm chi phí tìm kiếm hoặc lưu trữ | Token, term statistics và khả năng khớp truy vấn có thể thay đổi |
-| Thay đổi số shard hoặc cách phân bố dữ liệu | Điều chỉnh song song hóa và chi phí quản lý shard | Thống kê term theo shard có thể ảnh hưởng đến điểm BM25 và thứ tự kết quả |
-| Tắt hoặc giảm một bước rescore | Giảm chi phí tính điểm ở giai đoạn sau | Các tài liệu cần mô hình hoặc tín hiệu bổ sung có thể tụt hạng |
+| Moving exact-match clauses into filter context | Skips scoring clauses meant purely for filtering | If a clause intended to contribute to `_score` is moved mistakenly, result ordering can shift |
+| Reducing queried shards via routing | Cuts fan-out and cluster work | May miss documents stored outside the selected shard; distributed scoring statistics may also differ |
+| Lowering `size` or candidate window before rescoring | Fewer documents collected and processed | Good documents may be dropped before rescoring runs |
+| Changing `minimum_should_match`, boosts, or `bool` structure | Reduces query branches or execution cost | Alters matched document set or relevance weights |
+| Changing analyzers, mappings, or indexing layout | Can reduce search or storage cost | Tokens, term statistics, and query matching behavior can change |
+| Changing shard counts or data distribution | Tunes parallelism and shard overhead | Per-shard term statistics can affect BM25 scores and result ordering |
+| Disabling or shrinking a rescore step | Cuts late-stage scoring cost | Documents relying on rescore models or secondary signals can drop in rank |
 
-Không phải thay đổi hiệu năng nào cũng làm đổi thứ hạng. Chẳng hạn, giảm trường trả về trong `_source` thường chỉ giảm payload. Dù vậy, kiểm tra hồi quy vẫn hữu ích: nó xác nhận giả định rằng thay đổi chỉ tác động đến chi phí truyền dữ liệu là đúng với bộ truy vấn đang dùng.
+Not every performance optimization alters ranking. For instance, trimming fields returned in `_source` usually only reduces payload size. Even then, regression checks remain valuable: they confirm the assumption that the change only touched data transfer cost holds for your query set.
 
-Không nên dùng riêng `_score` để kết luận chất lượng tốt hơn. Điểm số là giá trị nội bộ phục vụ sắp xếp trong một lần truy vấn; thang điểm có thể thay đổi khi query, index hoặc thống kê thay đổi. Điều cần kiểm tra là tài liệu nào xuất hiện, thứ tự tương đối của chúng và mức độ phù hợp với nhu cầu của người tìm kiếm.
+Never use `_score` alone to conclude quality improved. Scores are internal numbers used to rank within a single query execution; score scales shift whenever queries, indices, or statistics change. What matters is which documents appear, their relative ordering, and how well they satisfy searcher intent.
 
-## 2. Chuẩn bị bộ đánh giá cố định
+## 2. Building a Fixed Evaluation Set
 
-Độ tin cậy của kết quả đo phụ thuộc nhiều vào bộ truy vấn và nhãn relevance hơn là số lượng metric. Trước khi tối ưu, hãy xây dựng một bộ kiểm thử đại diện cho cách người dùng thực sự tìm kiếm.
+Evaluation reliability depends far more on the query set and relevance labels than on the number of metrics tracked. Before optimizing, build a test suite representing how real users search.
 
-### 2.1. Chọn truy vấn đại diện
+### 2.1. Selecting Representative Queries
 
-Thu thập truy vấn từ log tìm kiếm đã được xử lý phù hợp với chính sách dữ liệu của ứng dụng, phản hồi người dùng, các luồng nghiệp vụ quan trọng và những tình huống khó. Phân nhóm để tránh bộ kiểm thử chỉ chứa các truy vấn phổ biến.
+Collect queries from search logs processed in accordance with your application's data policies, user feedback, critical business flows, and known difficult cases. Stratify queries so the test suite does not consist solely of head queries.
 
-Ví dụ với một cửa hàng trực tuyến, bộ truy vấn có thể gồm:
+For an online store, a query set might include:
 
-- **Truy vấn tên sản phẩm:** `tai nghe bluetooth X200`.
-- **Truy vấn theo thuộc tính:** `sạc usb c 65w`.
-- **Truy vấn nhu cầu:** `tai nghe chống ồn khi đi máy bay`.
-- **Truy vấn rộng:** `bàn phím cơ`.
-- **Truy vấn ít phổ biến:** một mã sản phẩm hoặc tên thương hiệu ít được tìm.
-- **Truy vấn có lỗi nhập liệu hoặc biến thể:** dấu tiếng Việt, viết tắt, thứ tự từ khác nhau.
-- **Truy vấn kết hợp điều kiện:** sản phẩm đang bán, một thương hiệu, một khoảng giá hoặc một danh mục.
+- **Product-name queries:** `tai nghe bluetooth X200`.
+- **Attribute queries:** `sạc usb c 65w`.
+- **Intent/use-case queries:** `tai nghe chống ồn khi đi máy bay`.
+- **Broad queries:** `bàn phím cơ`.
+- **Long-tail queries:** a product SKU or rarely searched brand name.
+- **Queries with typos or variants:** Vietnamese diacritics, abbreviations, reordered words.
+- **Filtered queries:** in-stock items, specific brand, price range, or category.
 
-Nên phân tầng theo ý định tìm kiếm, tần suất, độ khó và nhóm sản phẩm. Giữ một tập truy vấn riêng làm **holdout** để kiểm tra cuối cùng; tránh liên tục tinh chỉnh theo cùng một tập rồi xem điểm tăng trên tập đó là bằng chứng duy nhất về cải thiện thực tế.
+Stratify across search intent, frequency, difficulty, and product categories. Keep a separate **holdout** set for final validation; avoid tuning repeatedly against one fixed set and treating gains on that single set as complete proof of real-world improvement.
 
-### 2.2. Gán nhãn mức độ liên quan
+### 2.2. Labeling Relevance Judgments
 
-Mỗi truy vấn cần có danh sách tài liệu được đánh giá theo đúng ý định mà truy vấn thể hiện. Một tài liệu có thể rất phù hợp với truy vấn này nhưng không phù hợp với truy vấn khác. Không gán một nhãn relevance toàn cục cho tài liệu rồi dùng lại cho mọi truy vấn.
+Each query needs a list of documents judged against the exact intent expressed by that query. A document can be highly relevant for one query and irrelevant for another. Never assign one global relevance label to a document and reuse it across every query.
 
-Có thể dùng thang điểm có thứ bậc như sau:
+You can use a graded rating scale such as:
 
-| Rating | Ý nghĩa | Ví dụ với truy vấn `tai nghe chống ồn` |
+| Rating | Meaning | Example for Query `tai nghe chống ồn` |
 |---:|---|---|
-| 0 | Không liên quan | Cáp sạc điện thoại |
-| 1 | Có liên quan một phần | Tai nghe có dây, không có chống ồn |
-| 2 | Phù hợp | Tai nghe Bluetooth có chống ồn cơ bản |
-| 3 | Rất phù hợp | Tai nghe chống ồn chủ động, đúng loại nhu cầu |
+| 0 | Irrelevant | Phone charging cable |
+| 1 | Partially relevant | Wired earphones without noise cancellation |
+| 2 | Relevant | Bluetooth headphones with basic noise cancellation |
+| 3 | Highly relevant | Active noise-canceling headphones matching the exact need |
 
-Thang điểm cần được thống nhất bằng hướng dẫn gán nhãn và ví dụ cụ thể. Nếu nhiều người đánh giá, nên có bước xử lý bất đồng và kiểm tra tính nhất quán. Khi mục tiêu chỉ là phân biệt có liên quan hay không, nhãn nhị phân `0` và `1` có thể đủ. Khi cần phân biệt tài liệu rất phù hợp với tài liệu chỉ hữu ích một phần, hãy dùng nhãn nhiều mức.
+Standardize the scale with labeling guidelines and concrete examples. When multiple raters label data, include disagreement resolution and consistency checks. When the goal is strictly binary relevant vs. irrelevant, `0` and `1` labels may suffice. When distinguishing top matches from partially helpful ones matters, use graded labels.
 
-### 2.3. Tránh đánh giá thiếu tài liệu liên quan
+### 2.3. Avoiding Incomplete Relevance Pooling
 
-Một lỗi phổ biến là chỉ gán nhãn cho kết quả của phiên bản hiện tại. Khi phiên bản mới tìm thấy một tài liệu tốt mà phiên bản cũ chưa từng trả về, tài liệu đó sẽ chưa có nhãn. Khi ấy, hệ thống đánh giá có thể xem kết quả mới là chưa liên quan hoặc bỏ qua nó tùy cấu hình metric.
+A common mistake is labeling only results returned by the current baseline. When a candidate version retrieves a great document the baseline never surfaced, that document lacks a rating. Depending on metric configuration, the evaluator may treat the new result as irrelevant or ignore it.
 
-Để giảm thiên lệch:
+To reduce bias:
 
-1. Thu thập tài liệu ứng viên từ nhiều phiên bản truy vấn hoặc nhiều cấu hình tìm kiếm.
-2. Hợp nhất danh sách ứng viên theo từng truy vấn.
-3. Đánh giá các tài liệu trong danh sách hợp nhất theo cùng một hướng dẫn relevance.
-4. Bổ sung nhãn cho các tài liệu mới xuất hiện trong trường `unrated_docs` của kết quả `_rank_eval`.
-5. Lưu bộ nhãn cùng phiên bản dữ liệu, truy vấn và quy tắc đánh giá để có thể tái sử dụng.
+1. Pool candidate documents from multiple query versions or search configurations.
+2. Merge candidate lists per query.
+3. Rate documents in the pooled list using consistent relevance guidelines.
+4. Add ratings for newly surfaced documents reported in `_rank_eval`'s `unrated_docs` field.
+5. Version and store judgments alongside dataset versions, queries, and labeling rules for reproducibility.
 
-Với Recall@k, cần đặc biệt chú ý rằng mẫu số phụ thuộc vào tổng số tài liệu liên quan đã được biết trong bộ đánh giá. Nếu bỏ sót nhiều tài liệu liên quan, recall tính được chỉ là ước lượng trên tập nhãn thiếu và có thể gây hiểu nhầm.
+For Recall@k, pay special attention because the denominator depends on the total known relevant documents in the judgment set. Missing many relevant documents turns computed recall into an estimate over an incomplete label set and can mislead conclusions.
 
-## 3. Chọn metric phù hợp với mục tiêu tìm kiếm
+## 3. Choosing Metrics Matching Search Goals
 
-Không có một metric duy nhất đại diện cho mọi trải nghiệm tìm kiếm. Chọn metric chính theo hành vi mà ứng dụng mong muốn, sau đó dùng thêm metric phụ để phát hiện đánh đổi.
+No single metric captures every search experience. Pick a primary metric aligned with desired application behavior, then add secondary metrics to catch trade-offs.
 
-| Metric | Câu hỏi metric trả lời | Khi nên dùng | Giới hạn cần nhớ |
+| Metric | Question Answered | When to Use | Caveats to Remember |
 |---|---|---|---|
-| Precision@k | Trong k kết quả đầu có bao nhiêu kết quả liên quan? | Người dùng chủ yếu xem một trang kết quả ngắn, cần giảm kết quả nhiễu | Không xét vị trí tương đối bên trong top k |
-| Recall@k | Trong các tài liệu liên quan đã biết, có bao nhiêu tài liệu xuất hiện trong top k? | Ứng dụng cần tìm đủ tài liệu, ví dụ tra cứu hoặc khám phá | Phụ thuộc mạnh vào độ đầy đủ của nhãn relevance |
-| MRR@k | Kết quả liên quan đầu tiên xuất hiện sớm đến mức nào? | Truy vấn điều hướng hoặc câu hỏi thường có một đáp án chính | Chỉ xét vị trí của kết quả liên quan đầu tiên |
-| nDCG@k | Các tài liệu có mức liên quan khác nhau được xếp đúng thứ tự đến đâu? | Tìm kiếm có nhiều mức relevance, cần ưu tiên tài liệu rất phù hợp | Cần thang nhãn có thứ bậc nhất quán |
-| ERR@k | Người dùng có khả năng gặp tài liệu thỏa mãn sớm đến đâu theo mô hình dừng đọc? | Trải nghiệm dạng người dùng xem tuần tự và có thể dừng khi đã thỏa mãn | Giả định mô hình hành vi dừng đọc cần phù hợp với sản phẩm |
+| Precision@k | How many of the top k results are relevant? | Users mainly inspect a short results page and noise must stay low | Ignores relative ordering inside the top k |
+| Recall@k | Out of known relevant docs, how many appear in the top k? | Applications needing comprehensive retrieval, e.g., lookup or discovery | Strongly depends on completeness of relevance labels |
+| MRR@k | How early does the first relevant result appear? | Navigational queries or questions with one main right answer | Evaluates only the position of the first relevant hit |
+| nDCG@k | How well are docs of varying relevance ordered? | Multi-level relevance search prioritizing top matches first | Requires a consistent graded rating scale |
+| ERR@k | How likely is a user to find a satisfying doc early under a stopping model? | Sequential browsing where users stop once satisfied | Stopping-behavior model assumptions should fit the product |
 
 ### 3.1. Precision@k
 
-Precision@k đo tỷ lệ kết quả liên quan trong k vị trí đầu. Nếu 4 trong 5 kết quả đầu được đánh giá là liên quan, Precision@5 là `4/5 = 0,8`.
+Precision@k measures the fraction of relevant results within the top k positions. If 4 out of the top 5 results are relevant, Precision@5 is `4/5 = 0.8`.
 
-Metric này dễ giải thích và phù hợp khi người dùng chỉ xem một số kết quả đầu. Tuy nhiên, nó không phân biệt tài liệu liên quan ở vị trí 1 với tài liệu liên quan ở vị trí 5. Nếu vị trí hiển thị rất quan trọng, cần kết hợp với MRR hoặc nDCG.
+This metric is intuitive and suits interfaces where users view only the first few results. However, it does not distinguish a relevant document at rank 1 from one at rank 5. When top positioning matters heavily, pair it with MRR or nDCG.
 
-Trong Elasticsearch, `relevant_rating_threshold` xác định mức rating tối thiểu để tài liệu được tính là liên quan. Với thang 0–3 ở trên, đặt ngưỡng `2` nghĩa là chỉ rating 2 và 3 được xem là liên quan.
+In Elasticsearch, `relevant_rating_threshold` sets the minimum rating considered relevant. On the 0–3 scale above, setting threshold `2` means only ratings 2 and 3 count as relevant.
 
 ### 3.2. Recall@k
 
-Recall@k đo tỷ lệ tài liệu liên quan đã biết được tìm thấy trong k kết quả đầu. Nếu có 8 tài liệu liên quan trong bộ nhãn và 4 tài liệu xuất hiện trong top 10, Recall@10 là `4/8 = 0,5`.
+Recall@k measures the fraction of known relevant documents retrieved within the top k positions. If 8 relevant documents exist in the judgment set and 4 appear in the top 10, Recall@10 is `4/8 = 0.5`.
 
-Precision và Recall thường có sự đánh đổi. Một bộ lọc chặt hơn có thể tăng tỷ lệ kết quả phù hợp trong top k nhưng đồng thời bỏ sót tài liệu hữu ích. Vì thế, khi thay đổi bộ lọc hoặc routing, nên theo dõi cả hai nếu ứng dụng cần cân bằng độ chính xác và độ bao phủ.
+Precision and Recall commonly trade off against each other. Tighter filters can boost precision in the top k while dropping useful documents. Therefore, when changing filters or routing, monitor both if the application balances accuracy and coverage.
 
 ### 3.3. Mean Reciprocal Rank (MRR)
 
-MRR lấy nghịch đảo vị trí của kết quả liên quan đầu tiên cho từng truy vấn rồi tính trung bình trên toàn bộ truy vấn. Nếu kết quả liên quan đầu tiên ở vị trí 1, điểm của truy vấn là `1`; ở vị trí 2 là `1/2`; ở vị trí 4 là `1/4`. Truy vấn không có kết quả liên quan trong phạm vi k đóng góp `0`.
+MRR takes the reciprocal rank of the first relevant result per query and averages across all queries. If the first relevant result is at rank 1, the query scores `1`; at rank 2, `1/2`; at rank 4, `1/4`. Queries with no relevant results within k contribute `0`.
 
-MRR hữu ích khi người dùng thường cần một kết quả đúng đầu tiên, chẳng hạn tìm trang đăng nhập, mã sản phẩm cụ thể hoặc câu trả lời cho câu hỏi ngắn.
+MRR shines when users want a single right result at the top—such as finding a login page, exact product SKU, or short-question answer.
 
 ### 3.4. nDCG@k
 
-Discounted Cumulative Gain (DCG) tính đến cả mức độ liên quan và vị trí của tài liệu. Tài liệu có rating cao đóng góp nhiều hơn, nhưng đóng góp giảm khi tài liệu nằm sâu hơn trong danh sách. Khi chuẩn hóa DCG theo thứ tự lý tưởng, ta có nDCG; giá trị thường nằm trong khoảng `0` đến `1`, với giá trị càng cao càng gần thứ tự lý tưởng.
+Discounted Cumulative Gain (DCG) accounts for both document relevance grade and rank position. Higher-rated documents contribute more, while contributions decay as items fall deeper down the list. Normalizing DCG by the ideal ordering gives nDCG, typically ranging from `0` to `1`, where higher values lie closer to the ideal ranking.
 
-nDCG phù hợp với bộ nhãn nhiều mức `0–3`, vì nó phân biệt việc đưa một tài liệu rất phù hợp lên đầu với việc chỉ đưa một tài liệu liên quan một phần lên đầu. Trong Elasticsearch, dùng metric `dcg` với `normalize: true` để yêu cầu tính normalized DCG.
+nDCG suits graded `0–3` label sets because it rewards placing a highly relevant document at rank 1 above placing a partially relevant document there. In Elasticsearch, use the `dcg` metric with `normalize: true` to request normalized DCG.
 
 ### 3.5. Expected Reciprocal Rank (ERR)
 
-ERR mô hình hóa khả năng người dùng tiếp tục xem danh sách sau mỗi kết quả. Tài liệu rất phù hợp ở vị trí cao làm tăng khả năng người dùng dừng lại, do đó giảm đóng góp của các kết quả phía sau. Metric này có thể hữu ích cho truy vấn hỏi đáp hoặc điều hướng, nơi người dùng thường dừng khi đã tìm được câu trả lời.
+ERR models the probability that a user continues scanning down the list after each result. A highly relevant hit near the top raises the chance the user stops, discounting downstream positions. This suits Q&A or navigational searches where users stop once answered.
 
-Elasticsearch yêu cầu `maximum_relevance` khi tính ERR. Giá trị này phải khớp mức rating cao nhất trong hướng dẫn gán nhãn, ví dụ `3` với thang điểm `0–3`.
+Elasticsearch requires `maximum_relevance` when computing ERR. This value must match the highest rating in your labeling guidelines—for example, `3` on a `0–3` scale.
 
-## 4. Dùng Ranking Evaluation API (`_rank_eval`)
+## 4. Using the Ranking Evaluation API (`_rank_eval`)
 
-`_rank_eval` chạy một tập truy vấn mẫu trên index được chỉ định, đối chiếu kết quả với các rating đã cung cấp và tính metric đã chọn. Tài khoản gọi API cần quyền đọc index.
+`_rank_eval` executes a set of sample queries against the target index, compares results against supplied ratings, and computes the chosen metric. The caller needs read permission on the index.
 
-Một yêu cầu gồm hai phần chính:
+A request has two main sections:
 
-- `requests`: các truy vấn cần đánh giá. Mỗi phần tử có `id`, `request` chứa Query DSL và `ratings` chứa nhãn relevance của tài liệu đối với truy vấn đó.
-- `metric`: metric cần tính cùng các tham số như `k`, ngưỡng relevance hoặc mức relevance cao nhất.
+- `requests`: queries to evaluate. Each entry includes `id`, `request` holding Query DSL, and `ratings` holding document relevance judgments for that query.
+- `metric`: the metric to compute along with parameters such as `k`, relevance threshold, or maximum relevance.
 
-Ví dụ dưới đây đánh giá hai truy vấn sản phẩm bằng nDCG@5. Các ID tài liệu chỉ là dữ liệu minh họa; trong môi trường thực tế, thay chúng bằng `_id` và `_index` có thật trong index.
+The example below evaluates two product queries using nDCG@5. Document IDs are illustrative; in real environments, replace them with actual `_id` and `_index` values from your index.
 
 ```http
 POST /catalog/_rank_eval
@@ -200,13 +200,13 @@ Content-Type: application/json
 }
 ```
 
-`k` quy định số kết quả đầu được dùng để tính metric và thay cho giới hạn `size` thông thường của truy vấn trong phép đánh giá. Khi chạy các truy vấn này trực tiếp để kiểm tra bằng mắt, hãy dùng cùng phạm vi top k để việc đối chiếu nhất quán.
+`k` determines how many top results are evaluated and overrides standard query `size` during evaluation. When running queries directly for visual inspection, use the same top-k window so comparisons match.
 
-### 4.1. Chạy các metric khác
+### 4.1. Running Other Metrics
 
-`metric` xác định phép đo cho một lần gọi. Có thể chạy lại cùng bộ `requests` với metric khác để quan sát các khía cạnh khác nhau.
+`metric` selects the measurement for a single call. You can re-run the same `requests` payload with different metrics to inspect distinct aspects.
 
-Precision@5, chỉ xem rating từ 2 trở lên là liên quan:
+Precision@5, counting ratings of 2 or higher as relevant:
 
 ```json
 {
@@ -246,7 +246,7 @@ MRR@5:
 }
 ```
 
-ERR@5 với thang relevance 0–3:
+ERR@5 on a 0–3 relevance scale:
 
 ```json
 {
@@ -259,178 +259,178 @@ ERR@5 với thang relevance 0–3:
 }
 ```
 
-Các đoạn JSON trên minh họa riêng phần `metric`; khi gọi API, đặt chúng cùng `requests` trong body của yêu cầu.
+The JSON snippets above show the `metric` section only; when calling the API, place them alongside `requests` in the request body.
 
-### 4.2. Đọc phản hồi
+### 4.2. Reading the Response
 
-Phản hồi của `_rank_eval` cung cấp điểm tổng thể và thông tin chi tiết theo từng truy vấn:
+The `_rank_eval` response returns an overall score and per-query breakdowns:
 
-| Trường | Ý nghĩa | Cách sử dụng |
+| Field | Meaning | How to Use |
 |---|---|---|
-| `metric_score` | Điểm metric tổng thể trên tập truy vấn | So sánh baseline với candidate khi dùng cùng bộ truy vấn và nhãn |
-| `details` | Kết quả theo từng `id` truy vấn | Tìm nhóm truy vấn bị giảm điểm hoặc cải thiện bất thường |
-| `details.<id>.metric_score` | Điểm metric của truy vấn tương ứng | Xác định hồi quy cục bộ bị che khuất bởi điểm trung bình |
-| `details.<id>.took` | Thời gian thực thi truy vấn tìm kiếm, tính bằng mili giây | Tham khảo thời gian của từng truy vấn trong lần đánh giá |
-| `details.<id>.hits` | Các kết quả tìm thấy cùng rating tương ứng nếu có | Kiểm tra thứ tự tài liệu và nhãn relevance |
-| `details.<id>.unrated_docs` | Tài liệu xuất hiện trong kết quả nhưng chưa có rating | Bổ sung đánh giá để bộ nhãn đầy đủ hơn |
-| `details.<id>.metric_details` | Thông tin bổ sung tùy metric | Hiểu thành phần tạo nên điểm số |
-| `failures` | Lỗi của các truy vấn riêng lẻ nếu có | Không kết luận từ điểm tổng thể khi một phần truy vấn không chạy thành công |
+| `metric_score` | Overall metric score across the query set | Compare baseline vs. candidate using identical queries and labels |
+| `details` | Results keyed by each query `id` | Find query groups experiencing drops or unusual gains |
+| `details.<id>.metric_score` | Metric score for that specific query | Spot localized regressions masked by the overall average |
+| `details.<id>.took` | Search execution time in milliseconds | Reference individual query runtime during evaluation |
+| `details.<id>.hits` | Retrieved hits alongside matching ratings if present | Inspect document ordering and relevance ratings |
+| `details.<id>.unrated_docs` | Documents appearing in results without a rating | Add judgments to improve label coverage |
+| `details.<id>.metric_details` | Metric-specific extra details | Understand components behind the score |
+| `failures` | Errors for individual queries, if any | Never draw conclusions from the overall score when some queries failed |
 
-`took` hữu ích để xem truy vấn nào chậm trong lần đánh giá, nhưng không thay thế phép đo tải. Nó không cung cấp phân phối latency p50/p95/p99 và không mô phỏng đầy đủ số lượng người dùng đồng thời trong môi trường thật.
+`took` helps spot slow queries during evaluation, but does not replace load benchmarking. It provides no p50/p95/p99 latency distribution and does not simulate production concurrency.
 
-### 4.3. Xử lý tài liệu chưa được gán nhãn
+### 4.3. Handling Unrated Documents
 
-Nếu một kết quả không có rating, tài liệu sẽ xuất hiện trong `unrated_docs`. Với Precision, tham số `ignore_unlabeled` điều khiển cách tính tài liệu chưa có nhãn:
+If a retrieved hit has no rating, it appears in `unrated_docs`. For Precision, `ignore_unlabeled` controls how unrated hits are treated:
 
-- `false` (mặc định): xem tài liệu chưa gán nhãn là không liên quan.
-- `true`: bỏ qua tài liệu chưa gán nhãn khi tính metric.
+- `false` (default): treats unrated documents as irrelevant.
+- `true`: skips unrated documents when computing the metric.
 
-Không nên bật `ignore_unlabeled: true` chỉ để làm điểm số đẹp hơn. Hãy dùng nó khi có lý do rõ ràng về phạm vi nhãn, đồng thời theo dõi tỷ lệ tài liệu chưa gán nhãn. Trong bộ đánh giá hồi quy, hướng tốt hơn là bổ sung nhãn cho các tài liệu thường xuyên xuất hiện ở top kết quả.
+Do not set `ignore_unlabeled: true` simply to make scores look nicer. Use it only with clear justification regarding label coverage, while tracking the unrated share. In regression suites, the better practice is labeling documents that frequently surface in top results.
 
-## 5. Quy trình so sánh trước và sau tối ưu
+## 5. Before-and-After Optimization Comparison Workflow
 
-Một lần đánh giá có thể tổ chức thành quy trình lặp lại sau. Mỗi lần chỉ thay đổi một nhóm yếu tố chính để có thể quy nguyên nhân khi kết quả thay đổi.
+An evaluation cycle can be organized into the repeatable workflow below. Change one major factor group per iteration so changes can be attributed clearly.
 
-### Bước 1: Chốt baseline
+### Step 1: Lock the Baseline
 
-Ghi lại phiên bản truy vấn, cấu hình index, analyzer, similarity, shard và dữ liệu được dùng. Lưu bộ truy vấn, nhãn relevance, metric, giá trị k và kết quả baseline. Nếu thay đổi index hoặc mapping, tạo baseline và candidate từ cùng một tập dữ liệu nguồn để tránh so sánh hai tập dữ liệu khác nhau.
+Record query versions, index settings, analyzers, similarity, shards, and dataset used. Save the query set, relevance judgments, metric, `k` value, and baseline scores. When testing index or mapping changes, build both baseline and candidate from the same source dataset so you never compare mismatched data.
 
-### Bước 2: Đo hiệu năng baseline
+### Step 2: Measure Baseline Performance
 
-Chạy benchmark với tải đại diện và lưu tối thiểu:
+Run a benchmark under representative load and capture at least:
 
-- Latency p50, p95 và p99 ở phía client hoặc công cụ benchmark.
-- Throughput, thường biểu diễn bằng request/second.
-- Tỷ lệ lỗi và timeout.
-- CPU, heap, garbage collection, I/O đĩa và mức sử dụng tài nguyên liên quan.
-- Phân loại truy vấn nhanh/chậm để nhận biết nhóm chịu ảnh hưởng.
+- Client or benchmark-tool p50, p95, and p99 latency.
+- Throughput, typically in requests/second.
+- Error and timeout rates.
+- CPU, heap, garbage collection, disk I/O, and related resource usage.
+- Breakdown of fast vs. slow query groups to see which classes are affected.
 
-Giữ điều kiện thử nghiệm ổn định: cùng phiên bản dữ liệu, phần cứng, số node, cấu hình concurrency, thời gian warm-up và trạng thái cache. Nếu cần đánh giá cả cache lạnh và cache ấm, chạy thành hai kịch bản riêng. Không trộn số đo của hai trạng thái vào cùng một kết luận.
+Keep test conditions steady: identical data version, hardware, node count, concurrency settings, warm-up duration, and cache state. If evaluating both cold and warm caches, run them as separate scenarios. Never mix measurements from both states into one conclusion.
 
-### Bước 3: Thực hiện một thay đổi có giả thuyết rõ ràng
+### Step 3: Apply One Change With a Clear Hypothesis
 
-Ghi rõ thay đổi dự kiến giảm chi phí ở đâu và có thể ảnh hưởng relevance như thế nào. Ví dụ: “Giới hạn số shard theo tenant để giảm fan-out; cần kiểm tra tài liệu của tenant có còn được truy xuất đầy đủ và thứ hạng theo truy vấn phổ biến có ổn định không.”
+State where the change should cut cost and how it might affect relevance. For example: "Route queries to tenant shards to cut fan-out; verify tenant documents still retrieve completely and ranking on popular queries remains stable."
 
-Giữ nguyên các yếu tố khác trong khả năng có thể. Nếu đồng thời đổi analyzer, query boost, shard count và số lượng ứng viên, một lần đo không thể chỉ ra yếu tố nào tạo ra cải thiện hoặc hồi quy.
+Hold all other factors steady wherever possible. If you simultaneously alter analyzers, query boosts, shard count, and candidate window sizes, one measurement cannot tell which factor caused an improvement or regression.
 
-### Bước 4: Chạy lại bộ đánh giá relevance
+### Step 4: Re-Run Relevance Evaluation
 
-Chạy cùng truy vấn, nhãn, metric và k trên candidate. Với thay đổi index, đảm bảo trường `_index` trong `ratings` trỏ tới index chứa tài liệu candidate; `_id` cũng phải xác định đúng tài liệu tương ứng. Nếu ID thay đổi trong quá trình tái lập index, cần ánh xạ ID cũ sang ID mới trước khi đánh giá.
+Run the exact same queries, ratings, metric, and `k` against the candidate. For index changes, make sure `_index` in `ratings` points to the candidate index and `_id` matches the corresponding documents. If document IDs changed during reindexing, map old IDs to new IDs before evaluating.
 
-So sánh điểm tổng thể và điểm theo từng truy vấn. Kiểm tra `failures`, `unrated_docs` và danh sách `hits`; một điểm trung bình tăng không đủ để kết luận nếu nhóm truy vấn quan trọng bị giảm mạnh.
+Compare both overall scores and per-query scores. Inspect `failures`, `unrated_docs`, and `hits`; an improved average score is insufficient if a critical business query group regressed sharply.
 
-### Bước 5: Chạy lại benchmark hiệu năng
+### Step 5: Re-Run Performance Benchmarks
 
-Dùng đúng kịch bản đã đo baseline. Chạy nhiều lượt đủ để giảm ảnh hưởng của nhiễu và so sánh phân vị latency thay vì chỉ lấy một lần chạy nhanh nhất. Với hệ thống có tải biến động, nên dùng môi trường kiểm thử riêng hoặc khoảng thời gian có tải được kiểm soát.
+Use the identical scenario measured for the baseline. Execute enough iterations to smooth out noise and compare latency percentiles rather than picking the single fastest run. Under variable shared loads, use an isolated test environment or controlled load windows.
 
-### Bước 6: Đánh giá đánh đổi và quyết định
+### Step 6: Evaluate Trade-Offs and Decide
 
-Đặt ngưỡng chấp nhận trước khi xem kết quả. Ví dụ:
+Define acceptance criteria before viewing results. For example:
 
-- p95 phải giảm ít nhất 15%.
-- nDCG@10 không được giảm quá 0,01 trên tập tổng thể.
-- Không nhóm truy vấn nghiệp vụ quan trọng nào được giảm nDCG@10 quá 0,03.
-- Tỷ lệ lỗi và timeout không tăng.
+- p95 must drop by at least 15%.
+- Overall nDCG@10 must not drop by more than 0.01.
+- No critical business query group may drop in nDCG@10 by more than 0.03.
+- Error and timeout rates must not increase.
 
-Các con số trên chỉ là ví dụ. Mỗi ứng dụng cần đặt ngưỡng dựa trên mục tiêu kinh doanh, mức độ nhạy cảm với relevance và độ nhiễu của phép đo. Nếu chất lượng giảm ngoài ngưỡng, hãy điều tra các truy vấn bị ảnh hưởng trước khi phát hành thay đổi.
+These numbers are examples only. Each application must set thresholds based on business goals, relevance sensitivity, and measurement noise. If quality drops beyond threshold, investigate affected queries before shipping.
 
 ```mermaid
 flowchart TD
-    A[Chốt dữ liệu, truy vấn và nhãn] --> B[Đo baseline: relevance và hiệu năng]
-    B --> C[Thực hiện một thay đổi tối ưu]
-    C --> D[Chạy lại _rank_eval]
-    D --> E[Chạy benchmark tải]
-    E --> F{Đạt ngưỡng chất lượng và hiệu năng?}
-    F -->|Có| G[Lưu kết quả và tiếp tục kiểm thử]
-    F -->|Không| H[Phân tích truy vấn hồi quy]
-    H --> I[Điều chỉnh hoặc hoàn tác thay đổi]
+    A[Lock dataset, queries, and labels] --> B[Measure baseline: relevance and performance]
+    B --> C[Apply one optimization change]
+    C --> D[Re-run _rank_eval]
+    D --> E[Run load benchmark]
+    E --> F{Meets quality and performance thresholds?}
+    F -->|Yes| G[Save results and continue testing]
+    F -->|No| H[Analyze regressed queries]
+    H --> I[Adjust or revert change]
     I --> C
 ```
 
-## 6. Phân tích khi điểm xếp hạng giảm
+## 6. Diagnosing Drops in Ranking Score
 
-Khi metric giảm, hãy bắt đầu từ các truy vấn có mức giảm lớn nhất thay vì lập tức sửa toàn bộ query. Dùng `details` để lấy ID truy vấn, sau đó xem thứ tự `hits` và rating tương ứng.
+When a metric drops, start with the queries suffering the largest drop rather than rewriting the entire query immediately. Use `details` to fetch query IDs, then inspect `hits` ordering and corresponding ratings.
 
-Một số mẫu hồi quy và hướng điều tra:
+Common regression patterns and diagnostic steps:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Inspect |
 |---|---|---|
-| Precision giảm, Recall gần như giữ nguyên | Kết quả nhiễu chen vào top k | Kiểm tra boost, điều kiện filter, `minimum_should_match` và các nhánh `should` |
-| Recall giảm rõ rệt | Tập ứng viên bị thu hẹp hoặc routing bỏ sót tài liệu | Kiểm tra routing, filter, giới hạn ứng viên, `terminate_after` và dữ liệu index |
-| MRR giảm nhưng Precision@k ít đổi | Kết quả liên quan đầu tiên bị đẩy xuống dưới | Kiểm tra thứ tự boost, tie-break, rescore và mức độ ưu tiên trường |
-| nDCG giảm | Tài liệu rating cao tụt xuống dưới tài liệu rating thấp | So sánh vị trí theo từng truy vấn, similarity, field boost và tín hiệu xếp hạng |
-| Chỉ một nhóm truy vấn giảm | Thay đổi tác động mạnh đến một kiểu ý định hoặc trường dữ liệu | Phân nhóm theo loại truy vấn, danh mục, ngôn ngữ hoặc bộ lọc |
-| Chất lượng tăng nhưng p95 xấu đi | Cải thiện relevance làm tăng chi phí scoring hoặc rescore | Kiểm tra số ứng viên, số shard, phần rescore và profile truy vấn trong môi trường kiểm thử |
+| Precision drops, Recall roughly steady | Noisy results pushed into top k | Check boosts, filters, `minimum_should_match`, and `should` clauses |
+| Recall drops noticeably | Candidate set narrowed or routing missed docs | Check routing, filters, candidate limits, `terminate_after`, and index data |
+| MRR drops while Precision@k barely shifts | First relevant result pushed lower | Check boost weights, tie-breaking, rescoring, and field priority |
+| nDCG drops | High-rated docs fall below lower-rated docs | Compare per-query positions, similarity, field boosts, and ranking signals |
+| Only one query group drops | Change disproportionately impacts one intent or field | Segment by query class, category, language, or filter |
+| Quality rises while p95 worsens | Relevance improvements added scoring/rescore cost | Check candidate counts, shards, rescoring, and profile query in test env |
 
-Đối với một truy vấn cụ thể, thực hiện thêm các bước:
+For an individual query, perform these additional steps:
 
-1. Chạy truy vấn baseline và candidate trên cùng dữ liệu, cùng kích thước top k.
-2. So sánh `_id`, thứ tự và rating của từng hit; tập trung vào tài liệu có rating cao bị mất hoặc tụt hạng.
-3. Kiểm tra điều kiện nào làm tài liệu bị loại khỏi tập ứng viên.
-4. Dùng `explain` cho một tài liệu cụ thể khi cần hiểu vì sao tài liệu khớp và điểm được tính như thế nào.
-5. Chỉ thay đổi một yếu tố, sau đó chạy lại bộ đánh giá để xác nhận nguyên nhân.
+1. Run baseline and candidate queries against the same data and top-k size.
+2. Compare `_id`, rank, and rating of each hit; focus on rating-3 docs that vanished or dropped.
+3. Check which condition filtered a document out of the candidate set.
+4. Use `explain` on a specific document when needed to see why it matched and how its score was calculated.
+5. Change one factor at a time, then re-run evaluation to confirm the cause.
 
-Không so sánh trực tiếp trị số `_score` giữa hai truy vấn khác nhau hoặc giữa hai phiên bản query rồi suy ra chất lượng. Hãy so sánh thứ tự và đối chiếu với nhãn relevance.
+Do not compare raw `_score` values directly across different queries or query versions to infer quality. Compare rank orderings against relevance labels instead.
 
-## 7. Đưa kiểm tra relevance vào quy trình phát triển
+## 7. Integrating Relevance Checks Into Development Workflows
 
-Khi bộ đánh giá đã ổn định, có thể đưa nó vào CI hoặc quy trình phát hành để phát hiện hồi quy sớm.
+Once the evaluation suite stabilizes, integrate it into CI or release pipelines to catch regressions early.
 
-Một quy trình thực tế nên có các lớp sau:
+A practical workflow has these layers:
 
-1. **Kiểm tra nhanh theo pull request:** chạy tập truy vấn nhỏ, đại diện cho các luồng tìm kiếm cốt lõi. Chặn thay đổi nếu metric chính giảm vượt ngưỡng đã thống nhất.
-2. **Kiểm tra đầy đủ trước phát hành:** chạy toàn bộ bộ đánh giá, phân tích theo nhóm truy vấn và lưu báo cáo baseline/candidate.
-3. **Benchmark tải riêng:** chạy công cụ benchmark với concurrency và dữ liệu đại diện để đo latency, throughput và tài nguyên. Không coi `_rank_eval` là công cụ benchmark tải.
-4. **Theo dõi sau phát hành:** theo dõi latency, lỗi, zero-result rate, hành vi click hoặc tín hiệu phản hồi phù hợp với sản phẩm. Dữ liệu production giúp phát hiện trường hợp bộ đánh giá offline chưa bao phủ.
-5. **Cập nhật bộ đánh giá có kiểm soát:** thêm truy vấn mới và nhãn mới khi sản phẩm hoặc hành vi người dùng thay đổi; lưu phiên bản để kết quả giữa các lần chạy có thể giải thích được.
+1. **Fast pull-request check:** run a small query subset representing core search flows. Block changes if primary metrics regress beyond agreed thresholds.
+2. **Full pre-release check:** run the entire evaluation suite, segment by query group, and store baseline/candidate reports.
+3. **Separate load benchmark:** run a load generator with production-like concurrency and data to measure latency, throughput, and resources. Never treat `_rank_eval` as a load benchmarking tool.
+4. **Post-release monitoring:** watch latency, errors, zero-result rates, click behavior, or product-appropriate feedback signals. Production telemetry catches gaps not covered by offline judgments.
+5. **Controlled suite updates:** add new queries and ratings as products or user behavior evolve; version the suite so score changes across runs remain explainable.
 
-Nếu dùng query template, `_rank_eval` cho phép khai báo template rồi tham chiếu bằng `template_id` và `params` trong từng request. Cách này hữu ích khi nhiều truy vấn dùng chung cấu trúc Query DSL và chỉ khác giá trị đầu vào. Nó giúp bộ đánh giá phản ánh các mẫu truy vấn thực tế mà không phải lặp lại toàn bộ cấu trúc cho từng trường hợp.
+When using query templates, `_rank_eval` lets you define templates and reference them via `template_id` and `params` in each request. This is helpful when many queries share one Query DSL structure and vary only in input parameters, keeping the evaluation suite aligned with real query patterns without repeating full JSON bodies everywhere.
 
-Một báo cáo tối thiểu cho mỗi lần tối ưu nên lưu:
+A minimal report for each optimization should capture:
 
-| Nhóm | Nội dung |
+| Section | Contents |
 |---|---|
-| Nhận diện | Mã thay đổi, commit, thời điểm, phiên bản Elasticsearch và cấu hình index |
-| Phạm vi | Index hoặc data stream, tập dữ liệu, số lượng truy vấn và phiên bản relevance judgments |
-| Cấu hình đánh giá | Metric, k, ngưỡng relevance, quy tắc xử lý tài liệu chưa gán nhãn |
-| Chất lượng | Điểm tổng thể, điểm theo nhóm, các truy vấn giảm mạnh, số `unrated_docs` và `failures` |
-| Hiệu năng | p50/p95/p99, throughput, tỷ lệ lỗi, tài nguyên và điều kiện benchmark |
-| Quyết định | Chấp nhận, điều chỉnh hay hoàn tác; lý do và người chịu trách nhiệm |
+| Identification | Change ID, commit, timestamp, Elasticsearch version, and index configuration |
+| Scope | Index or data stream, dataset, query count, and relevance judgments version |
+| Evaluation config | Metric, `k`, relevance threshold, and unrated-document handling rule |
+| Quality | Overall score, per-group scores, top regressed queries, `unrated_docs`, and `failures` |
+| Performance | p50/p95/p99, throughput, error rate, resources, and benchmark conditions |
+| Decision | Accept, adjust, or revert; rationale and owner |
 
-## 8. Những sai lầm cần tránh
+## 8. Mistakes to Avoid
 
-- **Chỉ nhìn điểm tổng thể:** một số truy vấn tăng mạnh có thể che khuất hồi quy ở luồng tìm kiếm quan trọng. Luôn xem điểm theo truy vấn và theo nhóm.
-- **Thay đổi bộ nhãn giữa hai lần đo:** khi truy vấn, dữ liệu hoặc cách gán rating thay đổi, điểm baseline và candidate không còn so sánh trực tiếp được. Hãy cố định phiên bản bộ đánh giá trong một phép so sánh.
-- **Chỉ gán nhãn kết quả baseline:** candidate có thể tìm thấy tài liệu tốt chưa được đánh giá. Hãy dùng pool kết quả từ nhiều cấu hình và xử lý `unrated_docs`.
-- **Dùng một metric cho mọi ý định:** MRR phù hợp với truy vấn cần một đáp án đầu tiên; Recall phù hợp khi cần tìm đủ tài liệu; nDCG phù hợp khi có mức relevance khác nhau.
-- **Bỏ qua trạng thái cache và tải:** một lần chạy nhanh do cache ấm không chứng minh thay đổi cải thiện hiệu năng dưới tải thật. Chuẩn hóa điều kiện benchmark.
-- **Gộp nhiều thay đổi:** nếu thay query, analyzer, shard và rescore cùng lúc, rất khó tìm nguyên nhân của thay đổi điểm số.
-- **Dùng `ignore_unlabeled` để che dữ liệu thiếu:** metric có thể tăng hoặc giảm theo cách xử lý nhãn chưa đầy đủ. Theo dõi số lượng tài liệu chưa gán nhãn và hoàn thiện bộ judgments.
-- **Đánh đồng `took` với latency production:** `took` trong kết quả đánh giá là thời gian thực thi truy vấn riêng lẻ; cần benchmark tải để đo phân vị latency và concurrency.
-- **Tối ưu theo tập test duy nhất:** tinh chỉnh lặp lại trên cùng bộ truy vấn có thể khiến hệ thống khớp với bộ test nhưng kém tổng quát. Giữ holdout và kiểm tra bằng tín hiệu production.
+- **Looking only at the overall score:** sharp gains on some queries can hide severe regressions on critical flows. Always inspect per-query and per-group scores.
+- **Changing the judgment set between runs:** if queries, data, or ratings change, baseline and candidate scores are no longer directly comparable. Lock the evaluation suite version for each comparison.
+- **Labeling only baseline results:** a candidate may discover great documents that were never rated. Pool candidates across configurations and monitor `unrated_docs`.
+- **Using one metric for every intent:** MRR fits queries needing one top answer; Recall fits comprehensive retrieval; nDCG fits graded relevance levels.
+- **Ignoring cache and load state:** one fast run with warm caches does not prove real-world load improvement. Standardize benchmark conditions.
+- **Bundling multiple changes:** changing queries, analyzers, shards, and rescorers together makes it nearly impossible to trace what shifted scores.
+- **Using `ignore_unlabeled` to mask missing labels:** scores can artificially rise or fall when labels are sparse. Track unrated counts and expand judgments.
+- **Equating `took` with production latency:** `took` inside evaluation measures single-query execution time; load testing is still required for latency percentiles and concurrency.
+- **Overfitting to a single test set:** repeatedly tuning on one fixed query set risks overfitting without generalizing. Keep a holdout set and monitor production signals.
 
-## 9. Bài thực hành
+## 9. Practice Exercise
 
-Giả sử một ứng dụng catalog có bộ đánh giá 100 truy vấn, nhãn relevance từ 0 đến 3 và metric chính là nDCG@10. Nhóm phát triển thay đổi cách giới hạn shard theo tenant để giảm thời gian tìm kiếm.
+Suppose a catalog application has a 100-query evaluation suite, relevance ratings from 0 to 3, and nDCG@10 as its primary metric. The engineering team changes tenant shard routing to cut search latency.
 
-Hãy thực hiện các nhiệm vụ sau:
+Complete these tasks:
 
-1. Chọn 10 truy vấn đại diện cho nhiều tenant, nhiều danh mục và cả truy vấn ít phổ biến. Giải thích vì sao 10 truy vấn này không chỉ là 10 truy vấn có tần suất cao nhất.
-2. Chạy `_rank_eval` trên baseline và lưu `metric_score`, `details`, `unrated_docs` cùng `failures`.
-3. Tạo candidate từ cùng dữ liệu nguồn, áp dụng routing mới và chạy lại cùng bộ đánh giá.
-4. So sánh nDCG@10 tổng thể và theo từng nhóm tenant. Kiểm tra các tài liệu rating 3 bị mất khỏi top 10.
-5. Chạy benchmark tải với cùng concurrency, warm-up và trạng thái cache; ghi p50/p95/p99, throughput và tỷ lệ lỗi.
-6. Đề xuất quyết định phát hành dựa trên ngưỡng chất lượng và hiệu năng được thống nhất trước.
+1. Select 10 representative queries spanning multiple tenants, categories, and long-tail queries. Explain why these 10 queries are not simply the 10 highest-frequency queries.
+2. Run `_rank_eval` on the baseline and record `metric_score`, `details`, `unrated_docs`, and `failures`.
+3. Build a candidate from the exact same source data, apply the new routing, and re-run the same evaluation suite.
+4. Compare overall nDCG@10 and per-tenant group scores. Inspect any rating-3 documents missing from the top 10.
+5. Run a load benchmark with identical concurrency, warm-up, and cache state; record p50/p95/p99, throughput, and error rates.
+6. Propose a release decision based on pre-agreed quality and performance thresholds.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Vì sao không thể kết luận chất lượng xếp hạng tốt hơn chỉ vì `_score` của kết quả đầu tiên cao hơn?
-2. Khi nào nên ưu tiên Recall@k thay vì Precision@k?
-3. `unrated_docs` cho biết điều gì và nên xử lý ra sao trước khi tin vào kết quả đánh giá?
-4. Vì sao `took` trong `_rank_eval` không đủ để kết luận p95 của hệ thống đã giảm?
-5. Nếu nDCG tổng thể tăng nhưng nhóm truy vấn tên sản phẩm giảm mạnh, cần xem xét những dữ liệu nào trước khi phát hành?
+1. Why can't you conclude ranking quality improved solely because the top result's `_score` increased?
+2. When should Recall@k be prioritized over Precision@k?
+3. What does `unrated_docs` indicate, and how should it be handled before trusting evaluation results?
+4. Why is `took` inside `_rank_eval` insufficient to conclude system p95 dropped?
+5. If overall nDCG rises while product-name queries drop sharply, what data should you inspect before releasing?
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [Elasticsearch Reference: Ranking evaluation](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-rank-eval) — cách chuẩn bị query, relevance judgments, metric và đọc phản hồi `_rank_eval`.
-- [Elasticsearch API: Evaluate ranked search results](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-rank-eval) — cú pháp request, tham số metric và cấu trúc phản hồi API.
+- [Elasticsearch Reference: Ranking evaluation](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-rank-eval) — preparing queries, relevance judgments, metrics, and reading `_rank_eval` responses.
+- [Elasticsearch API: Evaluate ranked search results](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-rank-eval) — request syntax, metric parameters, and API response structure.

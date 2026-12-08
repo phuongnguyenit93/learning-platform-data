@@ -1,88 +1,88 @@
-# Khai thác cấu trúc khóa để vượt khỏi mô hình chỉ so sánh
+# Exploiting Key Structure to Go Beyond the Comparison-Only Model
 
-> **Chủ đề:** Computer Science Algorithms → Sắp xếp phân phối.  
-> **Mục tiêu:** Hiểu tại sao sắp xếp chỉ dựa trên so sánh có cận dưới `Ω(n log n)`, nhận diện thông tin bổ sung về **miền giá trị, chữ số, thứ tự từ điển và phân phối khóa**, rồi chọn và chứng minh counting sort, radix sort hoặc bucket sort đúng. Biết phân tích cả **thời gian, bộ nhớ, tính ổn định, ràng buộc đầu vào** và cài đặt bằng Java 17+.
+> **Topic:** Computer Science Algorithms → Distribution Sorting.  
+> **Goal:** Understand why comparison-based sorting has an `Ω(n log n)` lower bound, identify additional information about **key domain, digits, lexicographic order, and key distribution**, then choose and prove counting sort, radix sort, or bucket sort correct. Know how to analyze **time, memory, stability, and input constraints** and implement in Java 17+.
 
-## 1. “Vượt khỏi mô hình chỉ so sánh” có nghĩa gì?
+## 1. What Does “Going Beyond the Comparison-Only Model” Mean?
 
-Trong **mô hình sắp xếp so sánh** (*comparison sorting*), thuật toán tìm thứ tự của các phần tử chỉ bằng hỏi những câu như `a < b`, `a == b` hoặc `a > b`. Merge sort, heapsort và quicksort thông dụng thuộc nhóm này.
+In the **comparison sorting model**, an algorithm determines the order of elements solely by asking questions such as `a < b`, `a == b`, or `a > b`. Merge sort, heapsort, and standard quicksort belong to this group.
 
-Với `n` khóa **phân biệt**, có `n!` hoán vị đầu vào có thể tương ứng với `n!` trật tự cần phân biệt. Một **cây quyết định so sánh nhị phân** phải có ít nhất `n!` lá để xác định mọi khả năng. Nếu chiều cao là `h`, cây có tối đa `2^h` lá, nên:
+With `n` **distinct** keys, there are `n!` possible input permutations corresponding to `n!` orderings to distinguish. A **binary comparison decision tree** must have at least `n!` leaves to identify every possibility. If its height is `h`, the tree has at most `2^h` leaves, so:
 
-`2^h >= n!`, do đó `h >= log2(n!) = Ω(n log n)`.
+`2^h >= n!`, therefore `h >= log2(n!) = Ω(n log n)`.
 
-Vì thế, trong trường hợp xấu nhất, **mọi thuật toán sắp xếp chỉ dùng so sánh** cần `Ω(n log n)` phép so sánh cho các khóa phân biệt. Đây là cận dưới của **mô hình thao tác** đã nêu, **không phải** quy định rằng mọi cách sắp xếp trên máy tính đều phải mất `Ω(n log n)` thời gian.
+Therefore, in the worst case, **every comparison-only sorting algorithm** requires `Ω(n log n)` comparisons for distinct keys. This is a lower bound of the stated **operation model**, **not** a rule that every sorting method on a computer must take `Ω(n log n)` time.
 
-Nếu khóa là **số nguyên trong miền hữu hạn**, dãy **chữ số với độ dài xác định**, hay điểm số nằm trong các khoảng biết trước, thuật toán có thể đọc trực tiếp cấu trúc khóa:
+If keys are **integers in a finite domain**, sequences of **digits of bounded length**, or scores lying in known intervals, an algorithm can read the key structure directly:
 
-- Dùng giá trị khóa làm chỉ số trong **mảng đếm**.
-- Tách khóa thành các **chữ số/byte** rồi phân phối qua nhiều lượt.
-- Ánh xạ khóa vào **các xô (*bucket*)** và chỉ sắp xếp bên trong từng xô.
+- Use the key value as an index in a **counting array**.
+- Split keys into **digits/bytes** and distribute across multiple passes.
+- Map keys into **buckets** and only sort inside each bucket.
 
-Những thuật toán đó dựa thêm vào phép truy cập mảng, đếm, tách byte, phép toán số học và cấp phát bộ nhớ, chứ không chỉ so sánh hai phần tử tùy ý. Do đó chúng **không mâu thuẫn** với chứng minh cận dưới ở trên.
+Those algorithms additionally rely on array access, counting, byte extraction, arithmetic operations, and memory allocation, rather than only comparing two arbitrary elements. Thus they **do not contradict** the lower-bound proof above.
 
-**Điểm cốt lõi:** lợi thế về thời gian không đến miễn phí. Cần một giả định về miền khóa, số chữ số, chi phí thao tác từ máy hoặc phân phối dữ liệu; phải tính đầy đủ chi phí của các giả định đó.
+**Key takeaway:** the time advantage does not come for free. It requires an assumption about the key domain, number of digits, machine-word operation cost, or data distribution; the full cost of those assumptions must be accounted for.
 
-## 2. Nhìn vào khóa trước khi chọn thuật toán
+## 2. Inspecting the Keys Before Choosing an Algorithm
 
-Xét bốn dạng dữ liệu khác nhau:
+Consider four different data shapes:
 
-| Dữ liệu | Cấu trúc khóa khai thác được | Hướng tiếp cận |
+| Data | Exploitable Key Structure | Approach |
 |---|---|---|
-| Điểm kiểm tra nguyên từ `0` tới `100` | Miền khóa có `101` giá trị | Counting sort hoặc đếm rồi xuất |
-| Mã nguyên có dấu 32 bit | Chính xác `4` byte mỗi khóa | Radix sort 4 lượt với cơ số `256` |
-| Chuỗi chỉ gồm chữ in hoa ASCII, cùng độ dài `d` | `d` ký tự, mỗi ký tự có 26 khả năng | LSD radix theo vị trí ký tự |
-| Số thực trong `[0,1)` gần phân phối đều | Biết miền và đặc điểm phân phối | Bucket sort, kèm thuật toán trong xô |
+| Integer test scores from `0` to `100` | Key domain has `101` values | Counting sort or count-and-emit |
+| 32-bit signed integer IDs | Exactly `4` bytes per key | 4-pass radix sort with base `256` |
+| Strings of uppercase ASCII letters only, equal length `d` | `d` characters, 26 possibilities per character | LSD radix by character position |
+| Real numbers in `[0,1)` nearly uniformly distributed | Known range and distribution characteristics | Bucket sort, with an in-bucket sorting algorithm |
 
-Ngược lại, nếu khóa là đối tượng tùy ý chỉ có `Comparator`, không có cách gán vào **số lượng xô hợp lý**, hoặc tính chữ số tốn kém, không nên gượng ép sắp xếp phân phối.
+Conversely, if keys are arbitrary objects with only a `Comparator`, have no way to be assigned to a **reasonable number of buckets**, or computing digits is expensive, you should not force distribution sorting.
 
-Ba câu hỏi phải trả lời trước khi dùng nhóm thuật toán này:
+Three questions must be answered before using this family of algorithms:
 
-1. **Có biểu diễn khóa hữu hạn và có thể truy cập không?** Phải xác định miền `min..max`, độ dài chữ số `d` hoặc hàm ánh xạ xô.
-2. **Cần bảo toàn những gì?** Kết quả phải đúng thứ tự, đủ phần tử và đúng số lần xuất hiện. Với bản ghi có khóa trùng, có cần **ổn định** (*stable*) không?
-3. **Giá phải trả là bao nhiêu?** Mảng đếm dài `K`, bộ đệm đầu ra dài `n`, số lượt `d`, số xô `b` và độ lệch phân phối đều là chi phí thực.
+1. **Is there a finite and accessible key representation?** You must identify the domain `min..max`, digit length `d`, or bucket mapping function.
+2. **What needs to be preserved?** The result must be in the right order, contain all elements, and preserve exact multiplicities. For records with duplicate keys, is **stability** required?
+3. **What is the price paid?** A counting array of length `K`, an output buffer of length `n`, `d` passes, `b` buckets, and distribution skew are all real costs.
 
-Các phép sắp xếp phân phối thường tận dụng **miền khóa nhỏ hoặc chiều dài khóa bị chặn**. Khi các đại lượng đó phát triển theo đầu vào, cách viết đơn giản “`O(n)`” có thể không còn chính xác.
+Distribution sorts typically leverage a **small key domain or bounded key length**. When those quantities grow with the input, simply writing “`O(n)`” may no longer be accurate.
 
-## 3. Counting sort: phân phối theo giá trị nguyên
+## 3. Counting Sort: Distributing by Integer Value
 
-### 3.1. Bài toán và ý tưởng
+### 3.1. Problem and Idea
 
-Cho `n` phần tử có **khóa nguyên** trong miền bao gồm hai đầu mút `[minKey, maxKey]`. Đặt:
+Given `n` elements with **integer keys** in the inclusive range `[minKey, maxKey]`. Let:
 
 `K = maxKey - minKey + 1`.
 
-Tạo mảng `count[0..K-1]`, trong đó phần tử có khóa `x` tương ứng chỉ số `x - minKey`.
+Create an array `count[0..K-1]`, where an element with key `x` corresponds to index `x - minKey`.
 
-Ví dụ các khóa:
+Example keys:
 
 ```text
 Input: [2, -1, 2, 0, -1]
-Miền:  [-1, 2]  →  K = 4
+Domain: [-1, 2]  →  K = 4
 
-Khóa:       -1   0   1   2
-Số lần:      2   1   0   2
+Key:        -1   0   1   2
+Count:       2   1   0   2
 Output:     -1  -1   0   2   2
 ```
 
-Nếu chỉ cần sắp xếp **giá trị số** và không cần giữ bản ghi gốc, ta có thể đếm tần suất rồi xuất mỗi giá trị đúng số lần tương ứng. Nhưng nếu mỗi phần tử là một bản ghi `(key,id)`, muốn **ổn định** phải phân phối nguyên bản ghi đến vị trí thích hợp.
+If we only need to sort **numeric values** and do not need to preserve original records, we can count frequencies and emit each value the corresponding number of times. However, if each element is a record `(key,id)`, achieving **stability** requires distributing the actual records to their proper positions.
 
-### 3.2. Counting sort ổn định bằng tổng tích lũy
+### 3.2. Stable Counting Sort Using Prefix Sums
 
-Gọi `count[t]` là số lần xuất hiện khóa có chỉ số `t`.
+Let `count[t]` be the number of occurrences of the key at index `t`.
 
-1. **Đếm:** tăng `count[key-minKey]` với mỗi bản ghi.
-2. **Cộng dồn:** biến `count[t]` thành tổng số phần tử có khóa **không lớn hơn** khóa `t`. Đây là **vị trí kết thúc độc quyền** (*exclusive end*) của nhóm đó trong mảng đầu ra.
-3. **Quét đầu vào từ phải sang trái:** với bản ghi có chỉ số khóa `t`, giảm `count[t]`, rồi đặt bản ghi tại `out[count[t]]`.
-4. Sao chép/trả mảng kết quả.
+1. **Count:** increment `count[key-minKey]` for each record.
+2. **Accumulate:** turn `count[t]` into the total number of elements with key **less than or equal to** key `t`. This is the **exclusive end** position of that group in the output array.
+3. **Scan input from right to left:** for a record with key index `t`, decrement `count[t]`, then place the record at `out[count[t]]`.
+4. Copy/return the result array.
 
-Ví dụ hai bản ghi có cùng khóa `2` là `(2,A)` rồi `(2,C)`. Khi quét ngược, `(2,C)` được đặt vào **ô cuối** dành cho khóa `2`; `(2,A)` được đặt vào ô ngay trước. Do đó kết quả vẫn có thứ tự **A trước C**.
+For example, two records with the same key `2` are `(2,A)` then `(2,C)`. When scanning backwards, `(2,C)` is placed into the **last slot** reserved for key `2`; `(2,A)` is placed into the slot immediately before it. Hence the result still has **A before C**.
 
-**Bất biến ổn định:** các ô dành cho mỗi khóa tạo thành một đoạn liên tiếp; khi quét ngược, bản ghi đứng về sau trong dữ liệu gốc được đặt vào vị trí trống cuối cùng của đoạn khóa đó. Mọi bản ghi cùng khóa có thứ tự sau cùng như ban đầu.
+**Stability invariant:** the slots reserved for each key form a contiguous segment; when scanning backwards, a record appearing later in the original data is placed in the last unoccupied position of that key's segment. All records with the same key keep their original relative order.
 
-### 3.3. Java 17: counting sort ổn định, có khóa âm
+### 3.3. Java 17: Stable Counting Sort with Negative Keys
 
-Lưu tệp **StableCountingSortDemo.java**:
+Save as **StableCountingSortDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -102,7 +102,7 @@ public class StableCountingSortDemo {
             throw new IllegalArgumentException("Invalid key domain");
         }
 
-        // Tính bằng long để tránh tràn số khi trừ hai int.
+        // Compute in long to avoid overflow when subtracting two ints.
         long span = (long) maxKey - minKey + 1L;
         if (span > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("Key range too large");
@@ -118,7 +118,7 @@ public class StableCountingSortDemo {
             count[slot]++;
         }
 
-        // count[t] là số phần tử có khóa <= khóa tại t.
+        // count[t] is the number of elements with key <= key at t.
         for (int t = 1; t < count.length; t++) {
             count[t] += count[t - 1];
         }
@@ -147,7 +147,7 @@ public class StableCountingSortDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 StableCountingSortDemo.java
@@ -161,83 +161,83 @@ Input:  [2:A, -1:B, 2:C, 0:D, -1:E]
 Sorted: [-1:B, -1:E, 0:D, 2:A, 2:C]
 ```
 
-Ở khóa `-1`, B đứng trước E; ở khóa `2`, A đứng trước C. Mảng đầu vào không bị thay đổi. Ví dụ này có thể áp dụng cho bản ghi vì **chỉ khóa** được dùng để tính vị trí, còn toàn bộ đối tượng được chuyển nguyên vẹn.
+For key `-1`, B comes before E; for key `2`, A comes before C. The input array is not modified. This example applies to records because **only the key** is used to compute positions, while the entire object is moved intact.
 
-**Lưu ý phạm vi:** ví dụ yêu cầu miền `[minKey,maxKey]` hợp lệ ngay cả khi `input` rỗng. Nếu `K` rất lớn dù `n` nhỏ, việc tạo `int[K]` có thể không khả thi trong bộ nhớ thực tế. Việc `span <= Integer.MAX_VALUE` chỉ là điều kiện về khả năng đánh chỉ số Java; **không bảo đảm** RAM đủ để cấp phát.
+**Range note:** the example requires a valid domain `[minKey,maxKey]` even when `input` is empty. If `K` is very large even though `n` is small, allocating `int[K]` may be infeasible in real memory. Having `span <= Integer.MAX_VALUE` is only a condition on Java array indexing; it **does not guarantee** enough RAM to allocate.
 
-### 3.4. Chứng minh tính đúng
+### 3.4. Proof of Correctness
 
-Đặt `F(t)` là số phần tử có chỉ số khóa bằng `t`, `P(t)` là tổng `F(0)+...+F(t)`, và `P(-1)=0`.
+Let `F(t)` be the number of elements with key index equal to `t`, `P(t)` be the sum `F(0)+...+F(t)`, and `P(-1)=0`.
 
-- Sau bước đếm, `count[t]=F(t)` vì mỗi phần tử đóng góp chính xác một lần vào vị trí ứng với khóa của nó.
-- Sau bước cộng dồn, `count[t]=P(t)`. Vùng dành riêng cho khóa `t` là `[P(t-1),P(t))` và có chính xác `F(t)` ô.
-- Khi quét ngược, mỗi lần gặp khóa `t`, `--count[t]` cấp một ô **chưa sử dụng** trong vùng đó; không có hai bản ghi nhận cùng ô.
-- Có đúng `F(t)` bản ghi khóa `t`, nên mọi ô của vùng `[P(t-1),P(t))` được lấp đầy, không bỏ hoặc thêm bản ghi.
-- Các vùng của khóa nhỏ hơn nằm hoàn toàn trước vùng của khóa lớn hơn, vì các `P(t)` không giảm. Do đó đầu ra được sắp xếp.
-- Quét từ phải sang trái cộng với điền từ cuối vùng về đầu giữ đúng thứ tự tương đối trong mỗi nhóm khóa; thuật toán ổn định.
+- After the counting step, `count[t]=F(t)` because each element contributes exactly once to the slot corresponding to its key.
+- After the accumulation step, `count[t]=P(t)`. The region reserved for key `t` is `[P(t-1),P(t))` and has exactly `F(t)` slots.
+- When scanning backwards, each time key `t` is encountered, `--count[t]` assigns an **unused** slot within that region; no two records receive the same slot.
+- There are exactly `F(t)` records with key `t`, so every slot of `[P(t-1),P(t))` is filled, with no records dropped or duplicated.
+- Regions for smaller keys lie completely before regions for larger keys, because `P(t)` is non-decreasing. Therefore the output is sorted.
+- Scanning from right to left combined with filling from the end of the region toward the start preserves the relative order within each key group; the algorithm is stable.
 
-**Chi phí:** đếm `O(n)`, cộng dồn `O(K)`, phân phối `O(n)` → **`O(n+K)` thời gian**, **`O(n+K)` bộ nhớ phụ** cho mảng output và count. Nếu chỉ cần xuất các giá trị nguyên (không phải bản ghi), có thể không cần bộ đệm output phụ khi đầu ra ghi đè hợp lệ, nhưng vẫn cần mảng đếm `O(K)`.
+**Cost:** counting `O(n)`, prefix sum `O(K)`, distribution `O(n)` → **`O(n+K)` time**, **`O(n+K)` auxiliary space** for the output and count arrays. If we only need to emit integer values (not records), an extra output buffer may not be needed when overwriting the input is allowed, though the `O(K)` count array is still required.
 
-**Cảnh báo khi dùng khóa âm:** chỉ số phải được dịch bằng `key - minKey` và phép trừ/tính `K` phải tránh tràn `int`. Nếu `minKey = Integer.MIN_VALUE`, `maxKey = Integer.MAX_VALUE`, miền có `2^32` giá trị, không thể cấp mảng đếm theo cách trên. Khi miền cực rộng nhưng chỉ có vài khóa xuất hiện, cân nhắc cấu trúc thưa hoặc thuật toán khác.
+**Warning for negative keys:** indices must be shifted by `key - minKey` and subtracting/computing `K` must avoid `int` overflow. If `minKey = Integer.MIN_VALUE`, `maxKey = Integer.MAX_VALUE`, the domain has `2^32` values, so a counting array cannot be allocated this way. When the domain is extremely wide while only a few keys appear, consider a sparse structure or another algorithm.
 
-## 4. Radix sort: phân phối lần lượt theo chữ số
+## 4. Radix Sort: Distributing Digit by Digit
 
-### 4.1. Khóa có nhiều chữ số
+### 4.1. Multi-Digit Keys
 
-Thay vì tạo một mảng đếm đủ cho toàn bộ miền khóa, **radix sort** tách mỗi khóa thành các chữ số thuộc cơ số `b` (ví dụ `10`, `16`, `256`). Mỗi chữ số nhận giá trị `0..b-1`, vì vậy ở mỗi lượt chỉ cần đếm **`b` nhóm**.
+Instead of creating a counting array large enough for the entire key domain, **radix sort** splits each key into digits in base `b` (for example `10`, `16`, `256`). Each digit takes values `0..b-1`, so each pass only needs to count **`b` buckets**.
 
-Hai hướng chính:
+Two main approaches:
 
-- **LSD (*least significant digit*)**: xử lý chữ số **ít quan trọng nhất** trước, rồi đến chữ số quan trọng hơn; **mọi lượt phải ổn định** để bảo toàn thứ tự do các chữ số đã xử lý tạo ra.
-- **MSD (*most significant digit*)**: phân phối theo chữ số quan trọng nhất trước, rồi xử lý **đệ quy bên trong từng nhóm** theo chữ số kế tiếp; phải xử lý ký hiệu kết thúc chuỗi và trường hợp dừng đúng.
+- **LSD (*least significant digit*)**: processes the **least significant** digit first, moving toward more significant digits; **every pass must be stable** to preserve the ordering established by previously processed digits.
+- **MSD (*most significant digit*)**: distributes by the most significant digit first, then processes **recursively inside each group** on the next digit; must handle end-of-string sentinels and base cases properly.
 
-Radix sort không phải một phép so sánh trực tiếp của toàn bộ các khóa. Nó dựa trên việc đọc chữ số độc lập với kích thước khóa, thường kết hợp **counting sort ổn định** cho mỗi lượt.
+Radix sort is not a direct comparison of full keys. It relies on reading digits independently of key magnitude, typically combined with **stable counting sort** for each pass.
 
-### 4.2. Ví dụ LSD bằng hai chữ số thập phân
+### 4.2. LSD Example with Two Decimal Digits
 
-Cho `[31,12,21,13]`, các khóa có hai chữ số:
+Given `[31,12,21,13]`, two-digit keys:
 
 ```text
-Ban đầu:                     [31, 12, 21, 13]
-Lượt chữ số hàng đơn vị:      [31, 21, 12, 13]
-                               ^1  ^1  ^2  ^3
-Lượt chữ số hàng chục:       [12, 13, 21, 31]
-                               ^1  ^1  ^2  ^3
+Initial:                     [31, 12, 21, 13]
+Ones digit pass:             [31, 21, 12, 13]
+                              ^1  ^1  ^2  ^3
+Tens digit pass:             [12, 13, 21, 31]
+                              ^1  ^1  ^2  ^3
 ```
 
-Ở lượt đơn vị, `31` đứng trước `21` vì cùng đơn vị `1` và lượt phân phối ổn định. Ở lượt chục, `12` vẫn đứng trước `13` vì cùng chữ số hàng chục `1`; quy tắc ổn định giữ lại thứ tự theo đơn vị từ lượt trước. Đây là lý do **mỗi lượt LSD cần ổn định**.
+In the ones pass, `31` stays before `21` because both have ones digit `1` and the distribution pass is stable. In the tens pass, `12` stays before `13` because both have tens digit `1`; stability preserves the ones-digit order from the previous pass. This is why **every LSD pass must be stable**.
 
-### 4.3. Bất biến của LSD radix sort
+### 4.3. Invariant of LSD Radix Sort
 
-Giả sử mỗi khóa có `d` chữ số theo cùng quy ước số 0 ở đầu khi cần. Sau khi xử lý `r` chữ số thấp nhất bằng các lượt phân phối ổn định, dãy được sắp xếp đúng theo **`r` chữ số thấp nhất** của khóa.
+Suppose every key has `d` digits under the same leading-zero convention where needed. After processing the `r` least significant digits using stable distribution passes, the sequence is correctly sorted by the **`r` least significant digits** of the keys.
 
-- **Cơ sở:** sau lượt chữ số thấp nhất, dãy có thứ tự theo chữ số đó.
-- **Bước:** lượt chữ số kế tiếp sắp theo chữ số mới; trong nhóm có chữ số mới bằng nhau, tính ổn định giữ thứ tự theo các chữ số thấp hơn từ trước. Vì vậy dãy đúng theo `r+1` chữ số thấp nhất.
-- **Kết luận:** sau `d` lượt, mọi chữ số đã tham gia nên dãy có thứ tự theo toàn bộ khóa.
+- **Base case:** after the least significant digit pass, the sequence is ordered by that digit.
+- **Inductive step:** the next digit pass sorts by the new digit; within groups sharing the same new digit, stability preserves the order by the lower digits from earlier passes. Thus the sequence is correct on the `r+1` least significant digits.
+- **Conclusion:** after `d` passes, all digits have participated, so the sequence is ordered by the entire key.
 
-Nếu các khóa có cùng tiền tố hoặc hậu tố tương ứng, thứ tự ổn định giúp tránh đảo các bản ghi có khóa hoàn toàn bằng nhau.
+If keys share the same prefix or suffix accordingly, stable ordering avoids reordering records with completely equal keys.
 
-**Chi phí tổng quát:** với `n` phần tử, `d` lượt, `b` nhóm, một lượt counting sort ổn định tốn `O(n+b)`. Tổng là **`O(d(n+b))` thời gian**, bộ nhớ phụ thường **`O(n+b)`** (tái sử dụng mảng). Chỉ khi `d` và `b` bị chặn bởi hằng số trong mô hình chi phí phù hợp mới có thể gọi nó là **tuyến tính theo n**.
+**General cost:** with `n` elements, `d` passes, and `b` buckets, one stable counting sort pass takes `O(n+b)`. Total is **`O(d(n+b))` time**, auxiliary space is typically **`O(n+b)`** (reusing arrays). Only when `d` and `b` are bounded by constants in the appropriate cost model can it be called **linear in n**.
 
-### 4.4. Số nguyên âm và bit dấu trong Java
+### 4.4. Negative Integers and the Sign Bit in Java
 
-Java `int` là số nguyên **có dấu 32 bit**; việc chỉ đọc bốn byte từ thấp lên cao như số không dấu sẽ đặt các số âm sau số dương nếu không sửa cách diễn giải bit dấu.
+Java `int` is a **32-bit signed** integer; simply reading its four bytes from low to high as unsigned numbers would place negative numbers after positive numbers unless sign-bit interpretation is fixed.
 
-Có thể biến đổi khóa bằng:
+Keys can be transformed using:
 
 `mapped = value ^ Integer.MIN_VALUE`.
 
-Phép XOR này **đảo bit dấu**:
+This XOR operation **flips the sign bit**:
 
-- Các số âm được ánh xạ vào nửa thấp của không gian **không dấu**.
-- Các số không âm được ánh xạ vào nửa cao.
-- Bên trong từng nửa, thứ tự theo số nguyên có dấu được giữ nguyên khi so theo các bit không dấu.
+- Negative numbers map to the lower half of the **unsigned** space.
+- Non-negative numbers map to the upper half.
+- Within each half, signed integer order is preserved when compared as unsigned bits.
 
-Vì vậy, sắp xếp bốn byte của `mapped` theo thứ tự số **không dấu** cho đúng thứ tự tăng của các `int` gốc. Ta chỉ dùng `mapped` để đọc chữ số, còn mảng kết quả giữ nguyên giá trị `int` ban đầu. Không dùng `Math.abs(value)` để xử lý dấu: `Math.abs(Integer.MIN_VALUE)` vẫn âm do không biểu diễn được giá trị dương tương ứng bằng `int`.
+Therefore, sorting the four bytes of `mapped` in **unsigned** order yields the exact ascending order of the original `int` values. We only use `mapped` to extract digits, while the result array keeps the original `int` values. Do not use `Math.abs(value)` to handle signs: `Math.abs(Integer.MIN_VALUE)` remains negative because its corresponding positive value cannot be represented in `int`.
 
-### 4.5. Java 17: LSD radix sort cho toàn bộ miền `int`
+### 4.5. Java 17: LSD Radix Sort for the Full `int` Domain
 
-Lưu tệp **RadixSignedIntDemo.java**:
+Save as **RadixSignedIntDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -250,7 +250,7 @@ public class RadixSignedIntDemo {
         int[] buffer = new int[a.length];
         final int RADIX = 256;
 
-        // int có 32 bit: 4 lượt, mỗi lượt xử lý 8 bit.
+        // int has 32 bits: 4 passes, each processing 8 bits.
         for (int shift = 0; shift < 32; shift += 8) {
             int[] count = new int[RADIX];
 
@@ -260,13 +260,13 @@ public class RadixSignedIntDemo {
                 count[digit]++;
             }
 
-            // next[d] là ô bắt đầu ghi cho nhóm digit d.
+            // next[d] is the starting write slot for digit group d.
             int[] next = new int[RADIX];
             for (int d = 1; d < RADIX; d++) {
                 next[d] = next[d - 1] + count[d - 1];
             }
 
-            // Quét trái sang phải + next[d]++ => phân phối ổn định.
+            // Left-to-right scan + next[d]++ => stable distribution.
             for (int value : a) {
                 int mapped = value ^ Integer.MIN_VALUE;
                 int digit = (mapped >>> shift) & 0xFF;
@@ -292,7 +292,7 @@ public class RadixSignedIntDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 RadixSignedIntDemo.java
@@ -306,25 +306,25 @@ Sorted: [-2147483648, -9, -1, 0, 0, 3, 12, 2147483647]
 Empty: []
 ```
 
-Đoạn mã dùng phép `>>>` để **dịch phải không giữ dấu**. `& 0xFF` giữ đúng một byte từ `0` tới `255`. Mỗi lượt có `256` nhóm; vị trí đầu nhóm được tính bằng tổng số phần tử của các nhóm **nhỏ hơn**, và quét trái sang phải duy trì ổn định.
+The code uses `>>>` for **unsigned right shift**. `& 0xFF` keeps exactly one byte from `0` to `255`. Each pass has `256` buckets; the start position of a group is computed as the total number of elements in **smaller** groups, and a left-to-right scan maintains stability.
 
-**Độ phức tạp:** đúng bốn lượt nên `O(4(n+256))`, thường viết `O(n)` khi coi kích thước khóa `int` 32 bit và cơ số `256` là hằng số; thêm mảng `buffer[n]` và hai mảng 256 phần tử mỗi lượt, tức **`O(n+256)`** bộ nhớ phụ. Điều này không có nghĩa mọi kiểu số dài tùy ý cũng được sắp xếp với bốn lượt.
+**Complexity:** exactly four passes give `O(4(n+256))`, often written `O(n)` when treating the 32-bit `int` key width and base `256` as constants; plus `buffer[n]` and two 256-element arrays per pass, i.e., **`O(n+256)`** auxiliary space. This does not mean arbitrary-length numbers can also be sorted in four passes.
 
-**Trường hợp `Integer.MIN_VALUE` và `Integer.MAX_VALUE`:** đã được ví dụ bao quát, không có phép trừ để tính chữ số nên tránh tràn. Với số `long` 64 bit có thể dùng **tám lượt byte**, đảo bit dấu bằng `Long.MIN_VALUE`, dùng dịch `>>>` trên `long`.
+**`Integer.MIN_VALUE` and `Integer.MAX_VALUE` cases:** covered by the example; there is no subtraction to compute digits, avoiding overflow. For 64-bit `long`, **eight byte passes** can be used, flipping the sign bit with `Long.MIN_VALUE` and using `>>>` on `long`.
 
-**Lưu ý về ổn định:** với dữ liệu `int[]`, các khóa bằng nhau không có nhãn nên khó quan sát. Cùng cách phân phối ổn định có thể áp dụng cho bản ghi bằng cách lưu **bản ghi** trong buffer và trích khóa để lấy byte; nếu mọi lượt đều ổn định, các bản ghi cùng khóa sẽ giữ thứ tự gốc.
+**Stability note:** with `int[]` data, equal keys carry no labels so stability is hard to observe. The same stable distribution can be applied to records by storing **records** in the buffer and extracting the key to read bytes; if every pass is stable, records with the same key preserve their original order.
 
-## 5. Radix sort trên chuỗi: khai thác vị trí ký tự
+## 5. Radix Sort on Strings: Exploiting Character Positions
 
-Khi dữ liệu là chuỗi, “chữ số” có thể là **ký tự tại một vị trí**. Nhưng điều kiện không đơn giản như với số nguyên.
+When data consists of strings, a “digit” can be the **character at a position**. However, the conditions are not as simple as with integers.
 
-**Ví dụ đặc biệt dễ:** tất cả chuỗi có cùng độ dài `d`, chỉ gồm chữ in hoa ASCII `'A'..'Z'`, và thứ tự mong muốn là **thứ tự từ điển theo các ký tự ASCII đó**. Mỗi vị trí chỉ có 26 giá trị, có thể dùng LSD radix từ ký tự cuối đến ký tự đầu.
+**An especially easy case:** all strings have the same length `d`, consist only of uppercase ASCII letters `'A'..'Z'`, and the desired order is **lexicographic order on those ASCII characters**. Each position has only 26 values, so LSD radix can be run from the last character to the first.
 
-Nếu chuỗi có độ dài **khác nhau**, ta phải xử lý rõ **ký hiệu kết thúc** (*end-of-string sentinel*) sao cho `"AB"` đứng trước `"ABA"` trong thứ tự từ điển; không thể tự đệm dấu cách hoặc ký tự `'Z'` tùy ý mà không xét ảnh hưởng đến thứ tự. Với tiếng Việt, Unicode, chữ hoa/thường, chuẩn hóa và so sánh theo ngôn ngữ, thứ tự ký tự có thể khác thứ tự mã Unicode; phải định nghĩa comparator/chuẩn hóa cụ thể trước khi thiết kế radix.
+If strings have **different lengths**, we must explicitly handle an **end-of-string sentinel** so that `"AB"` comes before `"ABA"` in lexicographic order; we cannot arbitrarily pad with spaces or `'Z'` without considering the effect on ordering. For Vietnamese text, Unicode, case sensitivity, normalization, and locale-specific collation, character order may differ from Unicode code point order; a specific comparator/normalization must be defined before designing radix sort.
 
-### 5.1. Java 17: các chuỗi ASCII cùng độ dài
+### 5.1. Java 17: Fixed-Width ASCII Strings
 
-Lưu tệp **FixedWidthStringRadixDemo.java**:
+Save as **FixedWidthStringRadixDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -348,19 +348,19 @@ public class FixedWidthStringRadixDemo {
         }
 
         String[] buffer = new String[words.length];
-        // Từ ký tự cuối về ký tự đầu.
+        // From the last character back to the first character.
         for (int p = width - 1; p >= 0; p--) {
             int[] count = new int[26];
 
             for (String s : words) {
                 count[s.charAt(p) - 'A']++;
             }
-            // count[d] là vị trí kết thúc độc quyền của nhóm d.
+            // count[d] is the exclusive end position of group d.
             for (int d = 1; d < 26; d++) {
                 count[d] += count[d - 1];
             }
 
-            // Quét ngược để phân phối ổn định.
+            // Reverse scan for stable distribution.
             for (int i = words.length - 1; i >= 0; i--) {
                 String s = words[i];
                 int d = s.charAt(p) - 'A';
@@ -378,7 +378,7 @@ public class FixedWidthStringRadixDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 FixedWidthStringRadixDemo.java
@@ -391,21 +391,21 @@ Stdout:
 [AAA, ABA, ABC, BAA, CAB, CAB]
 ```
 
-**Chi phí:** nếu `n` chuỗi đều có chiều dài `d` và bảng ký tự `R=26`, kiểm tra đầu vào `O(nd)`, mỗi lượt phân phối `O(n+R)`, tổng **`O(d(n+R))` thời gian**. Bộ nhớ phụ là `O(n+R)` tham chiếu/biến đếm, ngoài vùng lưu nội dung các chuỗi. Nếu `d` tăng theo kích thước đầu vào, **không** được gộp nó thành hằng số và tuyên bố `O(n)` một cách vô điều kiện.
+**Cost:** if `n` strings each have length `d` and alphabet size `R=26`, input validation takes `O(nd)`, each distribution pass takes `O(n+R)`, totaling **`O(d(n+R))` time**. Auxiliary memory is `O(n+R)` references/counters, excluding storage for string contents. If `d` grows with input size, you **must not** collapse it into a constant and claim `O(n)` unconditionally.
 
-**Tính ổn định:** các bản sao `"CAB"` vẫn giữ thứ tự tương đối vì mỗi lượt phân phối dùng phép đếm cộng dồn và quét ngược. Nếu chuỗi là bản ghi có cùng `key`, ta có thể phân phối bản ghi thay vì `String`, tương tự counting sort.
+**Stability:** duplicate `"CAB"` entries keep their relative order because each distribution pass uses prefix sums and reverse scanning. If strings are records sharing a `key`, we can distribute records instead of `String`, just as in counting sort.
 
-## 6. Bucket sort: khai thác miền và phân phối
+## 6. Bucket Sort: Exploiting Range and Distribution
 
-**Bucket sort** chia miền khóa thành `b` khoảng (*bucket*), đưa mỗi phần tử vào một khoảng, sắp xếp các phần tử **bên trong từng bucket**, rồi nối các bucket theo thứ tự.
+**Bucket sort** partitions the key domain into `b` intervals (*buckets*), places each element into an interval, sorts the elements **inside each bucket**, and concatenates the buckets in order.
 
-Với số thực hữu hạn trong **`[0,1)`**, một ánh xạ phổ biến là:
+For finite real numbers in **`[0,1)`**, a common mapping is:
 
-`bucketIndex(x) = floor(b * x)` với `b` bucket và `0 <= x < 1`.
+`bucketIndex(x) = floor(b * x)` with `b` buckets and `0 <= x < 1`.
 
-Bucket 0 chứa khóa gần 0; bucket cuối chứa khóa gần 1. Nếu mọi bucket tương ứng các khoảng không giao nhau và có thứ tự từ thấp tới cao, **mọi phần tử của bucket i nhỏ hơn mọi phần tử của bucket j khi i < j**. Do đó chỉ cần sắp xếp bên trong từng bucket, rồi nối.
+Bucket 0 holds keys near 0; the last bucket holds keys near 1. If all buckets correspond to disjoint intervals ordered from low to high, **every element in bucket i is smaller than every element in bucket j whenever i < j**. Hence we only need to sort inside each bucket and concatenate.
 
-Ví dụ với `b=5`:
+Example with `b=5`:
 
 ```text
 Input: [0.78, 0.17, 0.39, 0.26, 0.72, 0.94, 0.21, 0.17]
@@ -416,17 +416,17 @@ Bucket 2 [0.4, 0.6):  []
 Bucket 3 [0.6, 0.8):  [0.78, 0.72]
 Bucket 4 [0.8, 1.0):  [0.94]
 
-Sắp từng bucket, nối: [0.17, 0.17, 0.21, 0.26,
-                        0.39, 0.72, 0.78, 0.94]
+Sort each bucket, concatenate: [0.17, 0.17, 0.21, 0.26,
+                                0.39, 0.72, 0.78, 0.94]
 ```
 
-Nhận xét quan trọng: một bucket có thể chứa nhiều phần tử, nên **không thể** chỉ đếm số phần tử rồi đặt ra kết quả nếu các khóa trong bucket khác nhau. Mỗi bucket cần cách sắp thứ tự bên trong, ví dụ insertion sort, hoặc một phép phân phối sâu hơn.
+Important observation: a bucket can hold multiple elements, so we **cannot** just count elements and output them if keys inside a bucket differ. Each bucket needs an internal sorting method, such as insertion sort, or a deeper distribution step.
 
-### 6.1. Java 17: bucket sort trên `double` trong `[0,1)`
+### 6.1. Java 17: Bucket Sort on `double` in `[0,1)`
 
-Ví dụ chọn `b=n` bucket để minh họa giả thiết phân phối đều và dùng insertion sort trong từng bucket.
+The example chooses `b=n` buckets to illustrate the uniform-distribution assumption and uses insertion sort within each bucket.
 
-Lưu tệp **BucketSort01Demo.java**:
+Save as **BucketSort01Demo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -449,7 +449,7 @@ public class BucketSort01Demo {
                     || v >= 1.0) {
                 throw new IllegalArgumentException("Expected 0 <= x < 1");
             }
-            // Chặn sai số làm tròn tại biên cao nhất.
+            // Clamp rounding error at the upper boundary.
             int index = Math.min(n - 1, (int) (v * n));
             buckets.get(index).add(v);
         }
@@ -457,7 +457,7 @@ public class BucketSort01Demo {
         double[] result = new double[n];
         int write = 0;
         for (List<Double> bucket : buckets) {
-            // Insertion sort ổn định bên trong từng bucket.
+            // Stable insertion sort inside each bucket.
             for (int i = 1; i < bucket.size(); i++) {
                 double key = bucket.get(i);
                 int j = i - 1;
@@ -485,7 +485,7 @@ public class BucketSort01Demo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 BucketSort01Demo.java
@@ -499,224 +499,224 @@ Stdout:
 []
 ```
 
-Hàm từ chối `NaN`, vô cực, giá trị âm (bao gồm `-0.0` theo thứ tự `Double.compare`) và giá trị từ `1.0` trở lên. Với đầu vào rỗng, không có bucket và kết quả là mảng rỗng. Điều kiện miền này là **hợp đồng của ví dụ**, không phải giới hạn bắt buộc của mọi thuật toán bucket sort.
+The method rejects `NaN`, infinities, negative values (including `-0.0` under `Double.compare`), and values `1.0` or greater. For an empty input, there are no buckets and the result is an empty array. This domain condition is the **contract of the example**, not a mandatory restriction of every bucket sort algorithm.
 
-**Độ phức tạp:**
+**Complexity:**
 
-- Tạo `b` bucket `O(b)`, phân phối `O(n)`, nối `O(n)`.
-- Nếu bucket `i` chứa `n_i` phần tử và sắp bằng insertion sort, chi phí tổng là `O(b+n+Σ n_i²)`.
-- **Xấu nhất:** mọi phần tử rơi vào cùng một bucket, khi đó có thể là **`O(n²+b)`**.
-- **Kỳ vọng:** nếu các khóa là những mẫu **độc lập, phân phối đều** trên `[0,1)` và dùng `b=Θ(n)`, số phần tử trong các bucket khá cân đối về kỳ vọng; tổng `Σ n_i²` có kỳ vọng `O(n)`, nên thời gian kỳ vọng **`O(n)`**.
-- **Bộ nhớ:** `O(n+b)` để lưu các bucket, tham chiếu/giá trị và kết quả, chưa kể chi phí đối tượng `ArrayList`/boxing `Double` của Java.
+- Creating `b` buckets `O(b)`, distributing `O(n)`, concatenating `O(n)`.
+- If bucket `i` contains `n_i` elements and is sorted with insertion sort, total cost is `O(b+n+Σ n_i²)`.
+- **Worst case:** all elements fall into the same bucket, which can be **`O(n²+b)`**.
+- **Expected:** if keys are **independent, uniformly distributed** samples on `[0,1)` and `b=Θ(n)` is used, bucket sizes are well-balanced in expectation; the sum `Σ n_i²` has expectation `O(n)`, so expected time is **`O(n)`**.
+- **Memory:** `O(n+b)` to store buckets, references/values, and result, not counting Java's `ArrayList`/boxed `Double` object overhead.
 
-**Không tuyên bố bucket sort luôn `O(n)`**: lệch phân phối, nhiều phần tử trùng hoặc ánh xạ xô kém có thể làm một bucket rất lớn. Nếu bên trong dùng thuật toán có chặn `O(t log t)` thay insertion sort, chặn thời gian xấu của toàn bộ thuật toán sẽ khác.
+**Do not claim bucket sort is always `O(n)`**: skewed distributions, many duplicate elements, or a poor bucket mapping can make one bucket huge. If an `O(t log t)` algorithm is used internally instead of insertion sort, the overall worst-case time bound changes.
 
-### 6.2. Tính đúng và tính ổn định của bucket sort
+### 6.2. Correctness and Stability of Bucket Sort
 
-1. Mỗi phần tử hợp lệ được đưa vào **đúng một** bucket theo hàm ánh xạ; vì thế không mất hay nhân đôi phần tử.
-2. Các miền bucket phải có thứ tự: nếu `i<j`, mọi khóa trong bucket `i` không lớn hơn mọi khóa trong bucket `j`.
-3. Sau khi mỗi bucket được sắp xếp đúng, nối các bucket từ nhỏ đến lớn tạo toàn bộ dãy có thứ tự và bảo toàn đa tập.
-4. Nếu cần ổn định, thuật toán bên trong bucket phải ổn định, và các phần tử có cùng khóa phải rơi vào cùng bucket; khi đó thứ tự tương đối các bản ghi bằng khóa được bảo toàn. Mã dùng phép `>` khi chèn nên không đảo các khóa bằng nhau.
+1. Every valid element is placed into **exactly one** bucket by the mapping function; thus no element is lost or duplicated.
+2. Bucket intervals must be ordered: if `i<j`, every key in bucket `i` is no greater than every key in bucket `j`.
+3. After each bucket is sorted properly, concatenating buckets from smallest to largest yields a globally ordered sequence preserving the multiset.
+4. If stability is needed, the in-bucket sorting algorithm must be stable, and elements with equal keys must land in the same bucket; then the relative order of equal-key records is preserved. The code uses `>` during insertion so equal keys are not swapped past each other.
 
-Phân tích tính đúng **không cần** giả định phân phối đều; giả định đó chỉ dùng khi **ước lượng thời gian kỳ vọng**. Phân biệt hai mục tiêu này là một kỹ năng quan trọng khi đánh giá thuật toán.
+Correctness analysis **does not require** the uniform distribution assumption; that assumption is only used to **estimate expected time**. Distinguishing these two purposes is an essential skill when evaluating algorithms.
 
-## 7. Khai thác cấu trúc khóa không phải lúc nào cũng nhanh hơn
+## 7. Exploiting Key Structure Is Not Always Faster
 
-### 7.1. Counting sort với miền quá rộng
+### 7.1. Counting Sort with an Overly Wide Domain
 
-`n=1_000` bản ghi nhưng khóa rải từ `-1_000_000_000` đến `1_000_000_000` ⇒ `K≈2×10^9`; việc tạo mảng đếm cực lớn không hợp lý. `O(n+K)` lớn hơn nhiều `O(n log n)` trên `n` phần tử.
+`n=1_000` records, but keys span from `-1_000_000_000` to `1_000_000_000` ⇒ `K≈2×10^9`; allocating an enormous counting array makes no sense. `O(n+K)` is far larger than `O(n log n)` on `n` elements.
 
-Nếu chỉ có vài giá trị khóa khác nhau, dùng **map đếm** có thể tiết kiệm bộ nhớ, nhưng vẫn phải **sắp xếp các khóa phân biệt** để xuất thứ tự; bước này có chi phí phụ. Không thể tuyên bố một `HashMap` tự động tạo ra kết quả đã sắp xếp vì hash table không cung cấp thứ tự tăng của khóa.
+If only a few distinct key values appear, a **counting map** can save memory, but we still must **sort the distinct keys** to emit them in order; this step adds cost. You cannot claim a `HashMap` automatically yields sorted output because a hash table does not maintain keys in ascending order.
 
-### 7.2. “Nén tọa độ” không xóa cận dưới so sánh
+### 7.2. “Coordinate Compression” Does Not Erase the Comparison Lower Bound
 
-Giả sử khóa ban đầu là các số nguyên rất lớn. Ta muốn thay mỗi giá trị bằng **rank** `0..u-1` theo thứ tự tăng rồi counting sort.
+Suppose the initial keys are very large integers. We want to replace each value with its **rank** `0..u-1` in ascending order and then run counting sort.
 
-Nếu tạo rank bằng cách **sắp xếp các giá trị phân biệt theo comparator**, việc nén tọa độ đã trả chi phí sắp xếp, thường `O(n log n)` khi không khai thác cấu trúc khóa khác. Không được tính riêng bước counting rồi khẳng định toàn bộ lời giải chạy `O(n)`.
+If ranks are produced by **sorting distinct values using a comparator**, coordinate compression already pays the sorting cost, typically `O(n log n)` when no other key structure is exploited. You cannot count only the counting step and claim the entire solution runs in `O(n)`.
 
-Nén tọa độ vẫn rất hữu ích khi rank đã có sẵn, được dùng lại qua nhiều phép toán, hoặc có cách xây rank phù hợp hơn.
+Coordinate compression remains very useful when ranks are already available, reused across many operations, or computed via a more suitable method.
 
-### 7.3. Radix sort và số chữ số
+### 7.3. Radix Sort and Digit Count
 
-Với số nguyên 32 bit, bốn lượt byte là hằng số. Nhưng với khóa dài `d` ký tự, độ phức tạp là `O(d(n+b))`, và việc **đọc/ghi toàn bộ ký tự** đã tốn thời gian theo tổng chiều dài.
+For 32-bit integers, four byte passes are constant. But for keys of length `d` characters, complexity is `O(d(n+b))`, and simply **reading/writing all characters** already takes time proportional to total length.
 
-Nếu các chuỗi cực dài, dữ liệu Unicode phải chuẩn hóa, hoặc phép truy cập chữ số không có chi phí hằng, chi phí thực tế khác rõ rệt. Trên Java, `String.length()` là số **đơn vị UTF-16**, không luôn bằng số ký tự Unicode mà người dùng nhìn thấy; không nên áp dụng trực tiếp radix ASCII cho từ tiếng Việt khi yêu cầu sắp theo ngôn ngữ.
+If strings are very long, Unicode data must be normalized, or digit access is not constant-time, actual cost differs significantly. In Java, `String.length()` counts **UTF-16 code units**, not always the user-perceived Unicode characters; you should not directly apply ASCII radix sort to Vietnamese words when locale-aware ordering is required.
 
-### 7.4. Bucket sort và phân phối thực tế
+### 7.4. Bucket Sort and Real-World Distributions
 
-Với dữ liệu tập trung gần một giá trị, dùng các bucket độ rộng bằng nhau có thể khiến hầu hết phần tử dồn một xô. Có thể:
+With data clustered near a single value, equal-width buckets may send almost every element into one bucket. Possible responses:
 
-- Điều chỉnh hàm chia xô theo phân phối đã biết.
-- Dùng thuật toán sắp xếp tốt hơn trong bucket lớn.
-- Chọn thuật toán khác nếu không có giả định đủ mạnh về phân phối.
+- Adjust the bucket mapping function to match the known distribution.
+- Use a better sorting algorithm inside large buckets.
+- Choose another algorithm if there is no sufficiently strong assumption on the distribution.
 
-Nếu cần bảo đảm thời gian **xấu nhất**, không nên dùng riêng kết luận kỳ vọng tuyến tính làm cam kết.
+If a **worst-case** time guarantee is required, do not rely solely on a linear expected-time result as a guarantee.
 
-### 7.5. Không bỏ qua truy cập bộ nhớ và cấp phát
+### 7.5. Do Not Ignore Memory Access and Allocation
 
-Trong thực tế, counting/radix/bucket thường cấp phát bộ đệm và quét nhiều lượt. Với mảng nhỏ, một thuật toán so sánh tại chỗ có thể nhanh hơn do chi phí cố định, cache và GC. “Ít phép so sánh hơn” không đồng nghĩa luôn “ít thời gian thực thi hơn”. Bên cạnh Big-O, cần thử benchmark **trên đúng loại dữ liệu và giới hạn bộ nhớ**.
+In practice, counting/radix/bucket sorts typically allocate buffers and perform multiple passes. For small arrays, an in-place comparison sort can be faster due to constant factors, cache behavior, and GC. “Fewer comparisons” does not always mean “less execution time”. Alongside Big-O, benchmark **on the actual data shape and memory budget**.
 
-## 8. Bảng chọn thuật toán và độ phức tạp
+## 8. Algorithm Selection and Complexity Table
 
-Ký hiệu: `n` là số phần tử, `K` là số giá trị nguyên trong miền, `d` số chữ số, `b` số nhóm/chữ số, và `n_i` số phần tử thuộc bucket `i`.
+Notation: `n` is the number of elements, `K` is the number of integer values in the domain, `d` is the number of digits, `b` is the number of buckets/radix values, and `n_i` is the number of elements in bucket `i`.
 
-| Thuật toán | Điều kiện/khóa khai thác | Thời gian | Bộ nhớ phụ | Ổn định? |
+| Algorithm | Exploitable Condition / Key | Time | Auxiliary Space | Stable? |
 |---|---|---|---|---|
-| **Counting sort ổn định** | Khóa nguyên trong miền `K` đủ nhỏ | `O(n+K)` | `O(n+K)` | Có, khi phân phối đúng cách |
-| **LSD radix + counting** | Khóa có `d` chữ số cơ số `b` | `O(d(n+b))` | `O(n+b)` | Có nếu mỗi lượt ổn định |
-| **MSD radix** | Có thể xét chữ số quan trọng trước và chia tiếp nhóm | Tùy phân phối/chiều dài khóa | Tùy cách cài đặt | Phải xét rõ từng nhánh |
-| **Bucket + insertion** | Có thể ánh xạ khóa vào các khoảng có thứ tự | `O(b+n+Σ n_i²)`; kỳ vọng `O(n)` khi giả thiết phù hợp | `O(n+b)` | Có nếu bucket con ổn định |
-| **Merge sort** | Chỉ cần comparator | `O(n log n)` | Thường `O(n)` cho mảng | Có nếu merge ổn định |
-| **Heapsort** | Chỉ cần comparator | `O(n log n)` | `O(1)` tại chỗ | Thường không |
-| **Quicksort thông dụng** | Chỉ cần comparator | Kỳ vọng/trung bình `O(n log n)`, xấu nhất `O(n²)` | Tùy đệ quy | Thường không |
+| **Stable counting sort** | Integer keys in a sufficiently small domain `K` | `O(n+K)` | `O(n+K)` | Yes, when distributed properly |
+| **LSD radix + counting** | Keys with `d` digits in base `b` | `O(d(n+b))` | `O(n+b)` | Yes if every pass is stable |
+| **MSD radix** | Can inspect most significant digit first and subdivide groups | Depends on distribution/key length | Depends on implementation | Must analyze each branch explicitly |
+| **Bucket + insertion** | Keys can be mapped into ordered intervals | `O(b+n+Σ n_i²)`; expected `O(n)` under suitable assumptions | `O(n+b)` | Yes if sub-bucket sort is stable |
+| **Merge sort** | Needs only a comparator | `O(n log n)` | Usually `O(n)` for arrays | Yes if merge is stable |
+| **Heapsort** | Needs only a comparator | `O(n log n)` | `O(1)` in-place | Usually no |
+| **Standard quicksort** | Needs only a comparator | Expected/avg `O(n log n)`, worst `O(n²)` | Depends on recursion | Usually no |
 
-Bảng giả sử thao tác truy cập chữ số/khóa có chi phí thích hợp theo mô hình đã nói. Các trường hợp biên (`n=0`, `K=0` không hợp lệ khi có khóa, `b=0`, khóa không có chữ số) phải được xác định riêng trong cài đặt.
+The table assumes key/digit access operations have appropriate cost under the stated model. Edge cases (`n=0`, invalid `K=0` when keys exist, `b=0`, zero-digit keys) must be defined explicitly in the implementation.
 
-**Về ổn định:** counting/radix không tự động ổn định chỉ vì “không dùng so sánh”. Cần cách phân phối bảo toàn thứ tự trong từng nhóm. Bucket sort cũng phụ thuộc thuật toán dùng bên trong và cách xử lý phần tử bằng nhau.
+**On stability:** counting/radix sort is not automatically stable just because it “does not use comparisons”. You need a distribution mechanism that preserves order within each group. Bucket sort likewise depends on the in-bucket algorithm and how equal elements are handled.
 
-## 9. Những lỗi thường gặp trong thiết kế và Java
+## 9. Common Design and Java Pitfalls
 
-### 9.1. Dùng giá trị âm làm chỉ số mảng
+### 9.1. Using Negative Values as Array Indices
 
-Sai:
+Wrong:
 
 ```java
 count[key]++; // key = -3 => ArrayIndexOutOfBoundsException.
 ```
 
-Đúng với miền khai báo `[minKey,maxKey]`: dùng chỉ số `key-minKey`, kiểm tra miền và tính chênh lệch bằng `long` nếu hai đầu có thể ở biên `int`.
+Right for a declared domain `[minKey,maxKey]`: use index `key-minKey`, validate the domain, and compute the difference in `long` if endpoints may lie near `int` limits.
 
-### 9.2. Đếm rồi phân phối nhưng mất ổn định
+### 9.2. Counting and Distributing While Losing Stability
 
-Khi `count[t]` giữ **vị trí kết thúc độc quyền**, phải **quét đầu vào từ phải sang trái** và gán `out[--count[t]] = item`, hoặc dùng một mảng vị trí **bắt đầu** và quét xuôi. Quét xuôi kết hợp giảm từ vị trí kết thúc có thể đảo các bản ghi cùng khóa.
+When `count[t]` holds the **exclusive end position**, you must **scan the input from right to left** and assign `out[--count[t]] = item`, or use an array of **start** positions and scan forward. Scanning forward while decrementing from the end position reverses records with equal keys.
 
-### 9.3. Lạm dụng bộ nhớ vì `K` quá lớn
+### 9.3. Memory Abuse from an Overly Large `K`
 
-Cần tính `K` bằng `long` trước khi cấp phát. `K` lớn hơn số phần tử thực nhiều bậc có thể khiến counting sort chậm hoặc hết bộ nhớ. Không giả định rằng `K` vừa trong `int` là sẽ vừa trong RAM.
+Compute `K` in `long` before allocating. A `K` orders of magnitude larger than the actual element count can make counting sort slow or run out of memory. Do not assume that a `K` fitting in `int` will fit in RAM.
 
-### 9.4. Cho rằng radix sort không cần ổn định
+### 9.4. Assuming Radix Sort Does Not Need Stability
 
-Trong LSD radix, ở lượt chữ số cao hơn, các phần tử có chữ số cao bằng nhau phải giữ trật tự đã hình thành từ chữ số thấp hơn. Nếu một lượt phân phối đảo thứ tự hòa, kết quả cuối có thể sai.
+In LSD radix sort, on a higher-digit pass, elements sharing the same higher digit must keep the ordering formed by lower digits. If a distribution pass breaks ties in reverse or arbitrarily, the final result can be wrong.
 
-### 9.5. Xử lý `int` âm bằng `Math.abs`
+### 9.5. Handling Negative `int` Values with `Math.abs`
 
-`Math.abs(Integer.MIN_VALUE)` không trả số dương mong đợi vì không thể biểu diễn `2147483648` bằng `int`. Bản Java dùng `x ^ Integer.MIN_VALUE` để ánh xạ thứ tự có dấu vào thứ tự bit không dấu, áp dụng thống nhất trên cả bốn byte.
+`Math.abs(Integer.MIN_VALUE)` does not return the expected positive number because `2147483648` cannot be represented as an `int`. The Java version uses `x ^ Integer.MIN_VALUE` to map signed order into unsigned bit order, applied uniformly across all four bytes.
 
-### 9.6. Nhầm `>>` và `>>>`
+### 9.6. Confusing `>>` and `>>>`
 
-Dịch phải có dấu `>>` điền bit dấu, còn `>>>` điền 0. Khi rút byte từ một số có thể âm, dùng `>>>` cùng mặt nạ `& 0xFF` để lấy đúng một chữ số từ `0..255`.
+Signed right shift `>>` fills with the sign bit, whereas `>>>` fills with 0. When extracting a byte from a possibly negative number, use `>>>` together with `& 0xFF` to obtain a digit in `0..255`.
 
-### 9.7. Bỏ qua đầu mút của khoảng
+### 9.7. Ignoring Interval Endpoints
 
-Bucket sort ví dụ yêu cầu **`0 <= x < 1`**, không nhận `x=1`. Nếu dùng `floor(b*x)` với `x=1`, chỉ số thành `b`, nằm ngoài `0..b-1`. Cũng phải xét `NaN`, vô cực và sai số làm tròn số thực. Với số thực gần đầu mút, code có thể chặn chỉ số sau khi xác thực miền.
+The bucket sort example requires **`0 <= x < 1`**, rejecting `x=1`. Using `floor(b*x)` with `x=1` produces index `b`, outside `0..b-1`. You must also handle `NaN`, infinities, and floating-point rounding error. For values near the upper endpoint, code may clamp the index after validating the domain.
 
-### 9.8. Cho rằng các xô đã có thứ tự nội bộ
+### 9.8. Assuming Buckets Are Already Internally Sorted
 
-Bucket chỉ bảo đảm **thứ tự giữa các miền** nếu ánh xạ đúng. Các phần tử trong cùng xô vẫn có thể lộn xộn; cần sắp nội bộ trước khi nối.
+Buckets only guarantee **ordering across intervals** when the mapping is valid. Elements within the same bucket can still be unordered; internal sorting is required before concatenation.
 
-### 9.9. Không thống nhất ngữ nghĩa chuỗi
+### 9.9. Inconsistent String Semantics
 
-Thứ tự ASCII của ký tự không thay thế thứ tự ngôn ngữ tự nhiên; `'A'..'Z'` cùng độ dài là tiền điều kiện cụ thể của ví dụ. Với Unicode, chuỗi có độ dài khác nhau hoặc ký tự có dấu, cần xác định chuẩn hóa, cách so sánh và ký hiệu kết thúc nếu dùng radix.
+ASCII character order does not replace natural-language collation; fixed-length `'A'..'Z'` is a specific precondition of the example. For Unicode, variable-length strings, or accented characters, normalization, comparison rules, and end-of-string sentinels must be defined when using radix sort.
 
-### 9.10. Đếm nhầm chi phí khi lập luận vượt `n log n`
+### 9.10. Miscounting Cost When Claiming to Beat `n log n`
 
-Chỉ nói “mỗi phần tử được duyệt một lần” là thiếu: counting sort duyệt mảng đếm `K`, radix thực hiện `d` lượt, bucket sort còn có chi phí sắp nội bộ. Phải tính đủ **`n`, `K`, `d`, `b` và phân phối**.
+Saying only “each element is visited once” is incomplete: counting sort traverses the `K`-sized count array, radix performs `d` passes, and bucket sort also pays for internal sorting. You must account for **`n`, `K`, `d`, `b`, and the distribution**.
 
-### 9.11. Đánh đồng ổn định với bảo toàn đa tập
+### 9.11. Equating Stability with Multiset Preservation
 
-Một thuật toán có thể trả đầy đủ phần tử và đúng thứ tự khóa nhưng **đảo ID của bản ghi cùng khóa**. Muốn kiểm thử ổn định phải lưu nhãn/ID, không chỉ so sánh mảng các khóa số.
+An algorithm can return all elements in sorted key order yet **scramble the IDs of equal-key records**. Testing stability requires keeping labels/IDs, not merely comparing arrays of numeric keys.
 
-### 9.12. Bỏ qua chi phí chuyển đổi khóa
+### 9.12. Ignoring Key Transformation Costs
 
-Nếu phải chuyển chuỗi phức tạp thành số, parse JSON, chuẩn hóa Unicode hay tính hash, chi phí chuyển đổi có thể chiếm ưu thế. Hash **không bảo toàn thứ tự** theo mặc định, vì thế không thể thay khóa so sánh bằng hash rồi counting sort để có thứ tự gốc.
+If complex strings must be converted to numbers, JSON parsed, Unicode normalized, or hashes computed, transformation cost can dominate. Hashing **does not preserve order** by default, so you cannot replace comparison keys with hashes and counting-sort to recover the original order.
 
-## 10. Kiểm thử đúng theo hợp đồng
+## 10. Contract-Based Testing
 
-### Counting sort
+### Counting Sort
 
-| Input | Miền | Output kỳ vọng | Điểm cần kiểm tra |
+| Input | Domain | Expected Output | What to Check |
 |---|---|---|---|
-| `[]` | `[0,2]` | `[]` | Mảng rỗng |
-| `[0]` | `[0,0]` | `[0]` | Một khóa duy nhất |
-| `[-2,0,-2,3]` | `[-2,3]` | `[-2,-2,0,3]` | Chỉ số bù, giá trị âm |
-| `[4,4,4]` | `[4,4]` | `[4,4,4]` | Khóa trùng |
-| `[(1,A),(0,B),(1,C)]` | `[0,1]` | `[(0,B),(1,A),(1,C)]` | Ổn định |
+| `[]` | `[0,2]` | `[]` | Empty array |
+| `[0]` | `[0,0]` | `[0]` | Single unique key |
+| `[-2,0,-2,3]` | `[-2,3]` | `[-2,-2,0,3]` | Offset index, negative values |
+| `[4,4,4]` | `[4,4]` | `[4,4,4]` | Duplicate keys |
+| `[(1,A),(0,B),(1,C)]` | `[0,1]` | `[(0,B),(1,A),(1,C)]` | Stability |
 
-Mảng đầu vào có khóa nằm **ngoài miền** là lỗi tiền điều kiện; cài đặt minh họa ném ngoại lệ, không âm thầm bỏ phần tử.
+An input array containing a key **outside the domain** is a precondition violation; the illustrative implementation throws an exception rather than silently dropping elements.
 
-### Radix sort cho `int`
+### Radix Sort for `int`
 
-Dùng các bộ dữ liệu: rỗng, toàn số 0, âm/dương trộn nhau, trùng giá trị, `Integer.MIN_VALUE`, `Integer.MAX_VALUE`, các giá trị chỉ khác byte cao. Với mỗi bộ, so sánh kết quả với `Arrays.sort` trên **bản sao** để bắt lỗi chuyển bit dấu và phân phối từng lượt.
+Use test suites covering: empty, all zeros, mixed negative/positive, duplicates, `Integer.MIN_VALUE`, `Integer.MAX_VALUE`, and values differing only in the high byte. For each case, compare the output against `Arrays.sort` on a **copy** to catch sign-bit and per-pass distribution bugs.
 
-### Bucket sort
+### Bucket Sort
 
-Thử giá trị gần `0`, gần `1` nhưng vẫn nhỏ hơn `1`, các phần tử bằng nhau, mọi phần tử dồn cùng xô, mảng rỗng và dữ liệu sai miền (`NaN`, `1.0`, số âm). Ca **mọi phần tử cùng xô** rất hữu ích để xác nhận bộ đếm thời gian thực tế có thể đạt trường hợp xấu.
+Test values near `0`, near `1` while still less than `1`, equal elements, all elements falling into one bucket, empty arrays, and out-of-domain inputs (`NaN`, `1.0`, negatives). The **all-elements-in-one-bucket** case is especially useful to confirm runtime can hit the worst case.
 
-**Các bất biến cần kiểm tra:**
+**Invariants to verify:**
 
-1. **Thứ tự:** với mọi vị trí kề nhau, khóa trước không lớn hơn khóa sau.
-2. **Bảo toàn đa tập:** mọi phần tử/bản ghi xuất hiện đúng số lần ban đầu.
-3. **Ổn định nếu cần:** nhãn của các bản ghi cùng khóa giữ thứ tự xuất hiện.
-4. **An toàn miền:** không có chỉ số âm, ngoài mảng đếm, ngoài số bucket.
-5. **Chi phí:** đo cả kích thước miền và số lượt/phân phối, không chỉ số phần tử.
+1. **Order:** for all adjacent positions, the preceding key is no greater than the following key.
+2. **Multiset preservation:** every element/record appears with its exact original multiplicity.
+3. **Stability if required:** labels of equal-key records retain their input order of appearance.
+4. **Domain safety:** no negative indices, no out-of-bounds access on count arrays or buckets.
+5. **Cost:** measure domain size and number of passes/distributions, not just element count.
 
-Kiểm thử giúp phát hiện lỗi cài đặt; **chứng minh** cần dựa vào bất biến phân phối, cấu trúc khóa và các giả thiết đầu vào rõ ràng.
+Testing helps catch implementation bugs; **proofs** must rely on distribution invariants, key structure, and explicit input assumptions.
 
-## 11. Bài tập có lời giải
+## 11. Worked Exercises
 
-### Bài 1 — Khi nào counting sort có lợi?
+### Exercise 1 — When Is Counting Sort Advantageous?
 
-Dữ liệu gồm `n=200_000` điểm nguyên từ `0` đến `100`. Có cần một thuật toán so sánh `O(n log n)` không?
+Data consists of `n=200_000` integer scores from `0` to `100`. Is an `O(n log n)` comparison algorithm necessary?
 
-**Gợi ý đáp án:** không bắt buộc. Miền chỉ có `K=101` khóa, counting sort chạy `O(n+101)` và dùng mảng đếm rất nhỏ. Nếu các bản ghi khác nhau có cùng điểm và cần ổn định, dùng bản phân phối ổn định với bộ đệm `O(n)` như phần 3.
+**Answer hint:** not required. The domain has only `K=101` keys, so counting sort runs in `O(n+101)` and uses a tiny counting array. If distinct records share scores and stability is needed, use the stable distribution version with an `O(n)` buffer as in Section 3.
 
-### Bài 2 — Counting sort với khóa âm
+### Exercise 2 — Counting Sort with Negative Keys
 
-Cho `[-3, 1, -3, 0]` và miền `[-3,1]`. Hãy viết chỉ số mỗi giá trị vào count.
+Given `[-3, 1, -3, 0]` and domain `[-3,1]`. Write the index of each value into `count`.
 
-**Đáp án:** dùng `index=value-(-3)=value+3`: `-3→0`, `0→3`, `1→4`. Mảng đếm cuối có `K=5` ô và số lần tương ứng `[2,0,0,1,1]`.
+**Answer:** use `index=value-(-3)=value+3`: `-3→0`, `0→3`, `1→4`. The final count array has `K=5` slots with frequencies `[2,0,0,1,1]`.
 
-### Bài 3 — Tại sao LSD cần ổn định?
+### Exercise 3 — Why Does LSD Need Stability?
 
-Cho các số có hai chữ số `[31,12,21,13]`. Sau lượt hàng đơn vị ổn định có kết quả nào? Nếu lượt hàng chục không ổn định thì có nguy cơ gì?
+Given two-digit numbers `[31,12,21,13]`. What is the result after a stable ones-digit pass? What is the risk if the tens-digit pass is unstable?
 
-**Đáp án:** `[31,21,12,13]`. Nếu lượt hàng chục đảo thứ tự nhóm chữ số chục bằng nhau, `12` và `13` có thể bị đảo, hoặc `31` và `21` bị đảo. Kết quả sai thứ tự toàn số dù mỗi lượt dường như đã phân nhóm.
+**Answer:** `[31,21,12,13]`. If the tens-digit pass reorders elements sharing the same tens digit, `12` and `13` could be swapped, or `31` and `21` could be swapped. The final result becomes wrongly ordered overall even though each pass appears to group digits.
 
-### Bài 4 — Radix sort 32 bit có chấp nhận số âm không?
+### Exercise 4 — Does 32-Bit Radix Sort Handle Negative Numbers Automatically?
 
-Một bạn cho rằng chỉ sắp lần lượt bốn byte của biểu diễn `int` nguyên gốc, coi mỗi byte là không dấu, đủ để thu thứ tự tăng của mọi `int`.
+Someone claims that sorting the four bytes of the raw `int` representation in turn, treating each byte as unsigned, suffices to obtain ascending order for all `int` values.
 
-**Đáp án:** chưa đúng với số âm. Bit cao nhất của số âm là 1 nên nhóm byte cao sẽ bị đặt sau nhóm dương nếu diễn giải không dấu. Có thể đảo bit dấu bằng `x ^ Integer.MIN_VALUE` để trích các byte sắp theo thứ tự phù hợp.
+**Answer:** incorrect for negative numbers. The highest bit of a negative number is 1, so negative high-byte groups would be placed after positive groups under unsigned interpretation. Flipping the sign bit with `x ^ Integer.MIN_VALUE` produces bytes that sort in the desired order.
 
-### Bài 5 — Bucket sort có luôn tuyến tính?
+### Exercise 5 — Is Bucket Sort Always Linear?
 
-Có `n` số thực đều bằng `0.51`, dùng `n` bucket và insertion sort bên trong. Có thể khẳng định `O(n)` xấu nhất không?
+There are `n` real numbers all equal to `0.51`, using `n` buckets and internal insertion sort. Can we claim `O(n)` worst case?
 
-**Đáp án:** không. Tất cả rơi một bucket; insertion sort có chặn xấu `O(n²)` trên dữ liệu tổng quát (dù trường hợp **mọi khóa thật sự bằng nhau** thì insertion sort ổn định với điều kiện `>` chạy nhanh trên bộ này). Muốn tạo ví dụ thực sự đạt thời gian xấu, dùng **n khóa phân biệt nhưng cùng thuộc một bucket và xếp giảm dần**; khi đó insertion sort nội bộ làm `Θ(n²)` bước.
+**Answer:** no. All fall into one bucket; insertion sort has an `O(n²)` worst-case bound on general data (even though when **all keys are truly equal**, stable insertion sort with `>` runs fast on that input). To construct an input that actually hits the quadratic worst case, use **`n` distinct keys falling into the same bucket in descending order**; internal insertion sort then performs `Θ(n²)` steps.
 
-### Bài 6 — Chi phí của nén tọa độ
+### Exercise 6 — Cost of Coordinate Compression
 
-Có `n` số nguyên lớn, trước hết sắp các giá trị phân biệt để gán rank, sau đó counting sort theo rank. Có được tuyên bố tổng thời gian `O(n)` không?
+Given `n` large integers, we first sort distinct values to assign ranks, then run counting sort on the ranks. May we claim `O(n)` total time?
 
-**Đáp án:** không nếu bước tạo rank dựa trên sắp xếp so sánh `O(n log n)`. Counting sort sau đó có thể tuyến tính nhưng **toàn pipeline** không tuyến tính.
+**Answer:** no if the ranking step relies on `O(n log n)` comparison sorting. The subsequent counting sort may be linear, but the **entire pipeline** is not linear.
 
-### Bài 7 — Chọn phương pháp cho chuỗi
+### Exercise 7 — Choosing a Method for Strings
 
-Có một triệu mã ba ký tự, mỗi ký tự chỉ thuộc `'A'..'Z'`, cần thứ tự ASCII từ điển. Những thông tin nào có thể tận dụng?
+There are one million three-character codes, each character only in `'A'..'Z'`, requiring ASCII lexicographic order. What information can be exploited?
 
-**Gợi ý đáp án:** độ dài cố định `d=3`, bảng chữ số `R=26`, có thể LSD radix 3 lượt phân phối ổn định; thời gian `O(3(n+26))`, bộ nhớ phụ `O(n+26)`. Nếu mã dài biến thiên hoặc yêu cầu collation tiếng Việt, thiết kế phải đổi tương ứng.
+**Answer hint:** fixed length `d=3`, digit alphabet `R=26`; a 3-pass stable LSD radix sort can be used, taking `O(3(n+26))` time and `O(n+26)` auxiliary space. If codes vary in length or Vietnamese collation is required, the design must change accordingly.
 
-## 12. Checklist lựa chọn trước khi triển khai
+## 12. Pre-Implementation Selection Checklist
 
-1. **Khóa là gì?** Số nguyên, chữ số cố định, chuỗi, số thực theo miền hay đối tượng tùy ý?
-2. **Thông tin nào được phép dùng ngoài so sánh?** Miền `K`, cơ số `b`, độ dài `d`, ánh xạ bucket có được xác định và rẻ không?
-3. **Miền rộng hơn số phần tử bao nhiêu?** Counting sort tốt khi `K` hợp lý; miền cực rộng thì không.
-4. **Độ dài khóa có bị chặn không?** Radix sort trên `int` 32 bit có bốn lượt byte; chuỗi dài `d` phải tính theo `d`.
-5. **Đầu vào có phân phối phù hợp không?** Bucket sort kỳ vọng nhanh khi phân phối không dồn lệch, không phải bảo đảm mọi trường hợp.
-6. **Có phần tử âm, dấu, đầu mút hoặc Unicode không?** Cần xử lý đúng chỉ số bù, bit dấu, miền `[0,1)`, ký tự kết thúc.
-7. **Có cần ổn định không?** Chọn cách tính vùng đích và chiều quét phù hợp; kiểm thử với bản ghi có ID.
-8. **Bộ nhớ có đủ không?** Tính cả count, bucket, bộ đệm, boxing, số lượt và overhead thực tế.
-9. **Số liệu độ phức tạp có đủ tham số không?** Viết `O(n+K)`, `O(d(n+b))` hoặc `O(b+n+Σ n_i²)` trước khi rút gọn trong điều kiện cụ thể.
-10. **Có thể chứng minh đúng không?** Mọi phần tử được phân phối đúng một lần; thứ tự các nhóm đúng; nội bộ nhóm đúng; mối quan hệ ổn định/tiền điều kiện được giữ.
+1. **What are the keys?** Integers, fixed-width digits, strings, bounded reals, or arbitrary objects?
+2. **What non-comparison information is available?** Are domain `K`, radix `b`, length `d`, or bucket mapping well-defined and cheap?
+3. **How wide is the domain relative to element count?** Counting sort shines when `K` is reasonable; not when the domain is huge.
+4. **Is key length bounded?** Radix sort on 32-bit `int` has four byte passes; strings of length `d` must be accounted for in terms of `d`.
+5. **Does the input have a suitable distribution?** Bucket sort is fast in expectation when data is not skewed, not guaranteed for every case.
+6. **Are there negative values, sign bits, endpoints, or Unicode?** Handle offsets, sign bits, `[0,1)` bounds, and end-of-string sentinels properly.
+7. **Is stability required?** Choose target-region calculation and scan direction accordingly; test with labeled/ID records.
+8. **Is memory sufficient?** Account for counts, buckets, buffers, boxing, passes, and practical overhead.
+9. **Do complexity figures include all parameters?** State `O(n+K)`, `O(d(n+b))`, or `O(b+n+Σ n_i²)` before simplifying under specific conditions.
+10. **Can you prove correctness?** Every element distributed exactly once; inter-group order is valid; intra-group order is valid; stability and preconditions hold.
 
-**Kết luận:** cận dưới `Ω(n log n)` ràng buộc **thuật toán chỉ nhận thông tin từ so sánh khóa tùy ý**. Nếu khai thác được **cấu trúc đã biết của khóa**, counting/radix/bucket sort có thể cải thiện đáng kể thời gian cho những miền dữ liệu phù hợp. Đổi lại, phải chứng minh đúng cả ánh xạ khóa, phân phối, tính ổn định và tính đủ phần tử; đồng thời tính chính xác **`K`, `d`, `b`, phân phối và bộ nhớ**. Không tồn tại một “sắp xếp tuyến tính cho mọi khóa tùy ý” chỉ bằng đổi tên thuật toán.
+**Conclusion:** the `Ω(n log n)` lower bound constrains **algorithms that obtain order information solely from comparing arbitrary keys**. When **known key structure** can be exploited, counting/radix/bucket sort can dramatically improve runtime on suitable data domains. In return, you must prove correctness of key mapping, distribution, stability, and element preservation, while accurately accounting for **`K`, `d`, `b`, distribution, and memory**. There is no “linear sort for all arbitrary keys” just by renaming the algorithm.

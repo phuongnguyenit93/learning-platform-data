@@ -1,253 +1,253 @@
-# Chấp nhận, theo dõi hoặc xử lý nợ theo điều kiện rõ ràng
+# Accepting, Monitoring, or Paying Down Debt Under Explicit Conditions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **nợ kỹ thuật (technical debt)** là gì và vì sao nó không đồng nghĩa với mọi đoạn code xấu, mọi bug hoặc mọi tính năng chưa làm.
-2. Phân biệt ba quyết định có chủ đích: **chấp nhận nợ**, **theo dõi nợ** và **xử lý nợ**, dựa trên rủi ro, tác động, bằng chứng và thời hạn.
-3. Xác định các **điều kiện chấp nhận**, **chỉ số quan sát**, **ngưỡng kích hoạt xử lý (trigger)**, **người chịu trách nhiệm** và **phương án quay lui** cho một khoản nợ cụ thể.
-4. Ưu tiên việc xử lý nợ theo chi phí thay đổi tương lai, độ tin cậy, bảo mật, hiệu năng và mục tiêu sản phẩm, thay vì chỉ theo cảm giác “mã trông chưa đẹp”.
-5. Thiết kế bước giảm thiểu rủi ro có kiểm thử trong Java khi chưa thể làm lại toàn bộ, và nhận ra khi biện pháp tạm thời không còn đủ.
-6. Ghi một quyết định nợ kỹ thuật đủ rõ để người khác có thể đánh giá lại khi bối cảnh thay đổi.
+1. Explain what **technical debt** is and why it is not synonymous with all ugly code, every bug, or every unbuilt feature.
+2. Distinguish three intentional decisions: **accepting debt**, **monitoring debt**, and **paying down debt**, based on risk, impact, evidence, and timeframe.
+3. Define **acceptance conditions**, **observed metrics**, **action triggers**, **accountable owners**, and **fallback plans** for a specific debt item.
+4. Prioritize debt paydown by future change cost, reliability, security, performance, and product goals rather than just feeling "the code looks rough."
+5. Design tested risk-mitigation steps in Java when a full rework is not yet feasible, and recognize when temporary measures are no longer enough.
+6. Document a technical debt decision clearly enough for others to re-evaluate when context changes.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, mục tiêu là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Nợ kỹ thuật liên quan trực tiếp tới cả ba: một lối tắt giúp giao hàng hôm nay có thể khiến thay đổi ngày mai khó hơn; một kiến trúc phức tạp gây ra nhiều lỗi vận hành có thể tiêu tốn thời gian và sự tin cậy của người dùng.
+In the **CODE_QUALITY_FUNDAMENTALS** module, the goal is understanding the attributes that determine whether source code is **reliable, understandable, and easy to change**. Technical debt connects directly to all three: a shortcut that ships today can make tomorrow's edits harder; a tangled architecture causing operational incidents can drain team time and user trust.
 
-**Thông điệp chính:** Không phải khoản nợ nào cũng phải xóa ngay. Nhưng nợ được **chấp nhận một cách có trách nhiệm** cần có phạm vi, điều kiện và người sở hữu. Nợ được **theo dõi một cách có trách nhiệm** cần có tín hiệu và ngưỡng dẫn đến hành động. Nợ được **xử lý một cách có trách nhiệm** cần có mục tiêu, cách kiểm chứng và đánh đổi rõ ràng.
+**Core message:** Not every debt item must be erased immediately. Yet debt **accepted responsibly** needs scope, conditions, and an owner. Debt **monitored responsibly** needs signals and thresholds leading to action. Debt **remediated responsibly** needs clear goals, verification methods, and explicit trade-offs.
 
-## 1. Nợ kỹ thuật là gì?
+## 1. What Is Technical Debt?
 
-**Nợ kỹ thuật** là cách diễn đạt những đánh đổi kỹ thuật hiện tại có thể làm **tăng chi phí hoặc rủi ro của công việc trong tương lai**. Ví dụ:
+**Technical debt** expresses current technical trade-offs that can **increase the cost or risk of future work**. Examples:
 
-- Chọn cách tích hợp trực tiếp với một dịch vụ ngoài thay vì xây một adapter vì chưa biết có nhà cung cấp thứ hai hay không.
-- Giữ một lớp quá nhiều trách nhiệm trong giai đoạn chuyển đổi, làm các thay đổi sau phải chạm tới nhiều logic không liên quan.
-- Tạm sử dụng báo cáo đồng bộ vì dữ liệu hiện còn ít, dù biết cần phân trang hoặc xử lý nền khi quy mô tăng.
-- Chưa có test tích hợp cho một adapter cũ, khiến mỗi lần nâng phiên bản thư viện phải kiểm tra thủ công và khó xác định hồi quy.
-- Hai luồng nghiệp vụ có bản sao của một chính sách, làm tăng khả năng cập nhật sót khi chính sách thay đổi.
+- Choosing direct integration with an external service instead of building an adapter because it is unknown whether a second vendor will ever exist.
+- Keeping a class with too many responsibilities during a transition period, forcing later edits to touch unrelated logic.
+- Temporarily using synchronous reporting while data is small, knowing pagination or background processing will be needed at scale.
+- Lacking integration tests for an old adapter, making every library bump require manual checks and hard regression diagnosis.
+- Two business flows keeping copies of a policy, raising the chance of missing an update when policy changes.
 
-Ẩn dụ “nợ” nhấn mạnh **chi phí duy trì hoặc thay đổi** có thể tiếp tục xuất hiện, tương tự “lãi”. Tuy nhiên, đây **không phải khoản vay tài chính với lãi suất cố định**. Mức “lãi” phụ thuộc vào tần suất thay đổi, số người sử dụng, khối lượng dữ liệu, mức tải, kiến trúc và khả năng dự đoán tương lai.
+The "debt" metaphor highlights **ongoing maintenance or change costs** that may keep appearing, like "interest." However, this is **not a financial loan with a fixed interest rate**. The "interest" level depends on change frequency, user count, data volume, load, architecture, and predictability of the future.
 
-Một lối tắt có thể gần như không gây tác động nếu đoạn code không đổi trong thời gian dài. Ngược lại, cùng lối tắt ấy có thể trở thành rào cản lớn khi tính năng bỗng được mở rộng cho nhiều khách hàng hoặc chịu yêu cầu pháp lý mới.
+A shortcut may have nearly zero impact if the code stays untouched for a long time. Conversely, that same shortcut can become a major barrier when the feature suddenly scales to many customers or faces new legal requirements.
 
-### Ba điều dễ nhầm với nợ kỹ thuật
+### Three Things Often Confused with Technical Debt
 
-| Hiện tượng | Có mặc nhiên là nợ kỹ thuật không? | Cách nhìn phù hợp |
+| Phenomenon | Inherently Technical Debt? | Appropriate Perspective |
 | --- | --- | --- |
-| Một **bug hiện hữu** làm sai số tiền thanh toán | Không nên chỉ gọi là nợ để trì hoãn | Trước hết là vấn đề đúng đắn, phải xử lý theo mức độ ảnh hưởng |
-| Một **tính năng mới** khách hàng chưa được cung cấp | Không mặc nhiên | Thuộc backlog sản phẩm; có thể chịu ảnh hưởng của nợ hiện có |
-| Mã ít đẹp theo sở thích cá nhân | Không tự động | Cần bằng chứng về khó hiểu, rủi ro hoặc chi phí thay đổi |
-| Không có test cho đường xử lý quan trọng | Có thể là nợ với rủi ro cao | Xem mức ảnh hưởng, thay đổi thường xuyên, khả năng phát hiện hồi quy |
-| Chọn cách làm đơn giản để kiểm chứng nhu cầu | Có thể là nợ có chủ đích, hoặc chỉ là lựa chọn phù hợp | Ghi giả định và điều kiện phải xem xét lại |
-| Hệ thống đang chạy sai hoặc có lỗ hổng khai thác thực tế | Không nên lấy nhãn “technical debt” để giảm ưu tiên | Xử lý theo quy trình sự cố/bảo mật tương ứng |
+| An **existing bug** miscalculating payment amounts | Should not merely be labeled debt to delay | Primarily a correctness issue; handle by impact |
+| A **new feature** customers do not yet have | Not inherently | Product backlog item; may be affected by existing debt |
+| Code unappealing to personal taste | Not automatically | Needs evidence of confusion, risk, or change cost |
+| Missing tests on a critical processing path | Likely high-risk debt | Assess impact, frequent changes, regression detection |
+| Choosing a simple approach to validate demand | Can be intentional debt, or just a fitting choice | Record assumptions and conditions requiring re-evaluation |
+| System currently misbehaving or having an active exploit | Never use "technical debt" to downgrade priority | Handle via corresponding incident/security process |
 
-Điều kiện quan trọng là **có sự đánh đổi cụ thể giữa lợi ích hiện tại và chi phí/rủi ro kỹ thuật trong tương lai**, chứ không chỉ “thiếu thứ gì đó”.
+The key condition is **a concrete trade-off between present benefit and future technical cost/risk**, not merely "something is missing."
 
-## 2. Vì sao không nên xử lý mọi khoản nợ ngay lập tức?
+## 2. Why Not Fix Every Debt Item Immediately?
 
-Một quyết định kỹ thuật luôn có **chi phí cơ hội**. Dành hai tuần loại bỏ abstraction chưa đẹp nghĩa là hai tuần đó không được dùng cho lỗi đang ảnh hưởng khách hàng, nâng cấp bảo mật hoặc một nhu cầu sản phẩm quan trọng.
+Every technical decision carries an **opportunity cost**. Spending two weeks removing an ugly abstraction means those two weeks are not spent on customer-impacting bugs, security upgrades, or vital product needs.
 
-Một số khoản nợ:
-- Nằm trong tính năng sắp bị loại bỏ.
-- Gây khó chịu nhưng ít thay đổi, ít người phụ thuộc.
-- Chỉ trở nên đáng kể khi tải hoặc số biến thể tăng.
-- Có thể kiểm soát tạm bằng giới hạn, test và quan sát.
-- Cần dữ liệu thật để xác định kiến trúc đích; viết lại quá sớm có thể chọn sai hướng.
+Some debt items:
+- Reside inside a feature scheduled for removal.
+- Are annoying yet rarely edited with few dependents.
+- Only become significant as load or variants grow.
+- Can be temporarily controlled via limits, tests, and observability.
+- Need real data to pick the target architecture; rewriting too early can pick the wrong direction.
 
-Ở chiều ngược lại, có khoản nợ **không thể chờ**:
-- Dẫn tới lỗi tính tiền hoặc mất dữ liệu ở luồng quan trọng.
-- Làm lộ dữ liệu hoặc bỏ qua kiểm tra quyền.
-- Gây timeout/sự cố nghiêm trọng đã lặp lại.
-- Khiến một thay đổi bắt buộc không thể thực hiện an toàn.
-- Đã vượt giới hạn vận hành được xác nhận.
+On the flip side, some debt **cannot wait**:
+- Leads to billing bugs or data loss in critical flows.
+- Leaks data or bypasses authorization checks.
+- Causes repeated severe timeouts/incidents.
+- Prevents mandatory changes from being made safely.
+- Has already breached confirmed operational limits.
 
-Vì thế, câu hỏi hữu ích không phải “Có nợ không?” mà là:
+Therefore, the helpful question is not "Is there debt?" but:
 
-> **Với bằng chứng và bối cảnh hiện tại, nên chấp nhận, tiếp tục theo dõi hay xử lý khoản nợ này; điều gì sẽ khiến quyết định thay đổi?**
+> **Given current evidence and context, should we accept, monitor, or pay down this debt; and what would flip that decision?**
 
-## 3. Ba quyết định khác nhau
+## 3. Three Distinct Decisions
 
-### 3.1. Chấp nhận nợ có điều kiện
+### 3.1. Conditional Acceptance of Debt
 
-**Chấp nhận** nghĩa là nhóm biết hạn chế, đã đánh giá rủi ro và **chủ động không xử lý ngay**. Quyết định này không đồng nghĩa bỏ quên.
+**Accepting** means the team recognizes the limitation, assessed the risk, and **deliberately chooses not to remediate now**. This decision does not mean forgetting it.
 
-Chấp nhận có thể hợp lý khi:
-- Phạm vi ảnh hưởng nhỏ và được xác định.
-- Rủi ro được kiểm soát bằng biện pháp hiện có.
-- Tác động khi chưa sửa thấp hơn chi phí cơ hội của sửa ngay.
-- Hạn chế không vi phạm điều kiện bắt buộc về an toàn, bảo mật hoặc đúng đắn.
-- Có sự kiện hoặc thời điểm để **đánh giá lại** nếu điều kiện thay đổi.
+Acceptance can be sensible when:
+- Blast radius is small and bounded.
+- Risk is controlled by existing safeguards.
+- Unfixed impact is lower than the opportunity cost of fixing immediately.
+- The limitation violates no mandatory safety, security, or correctness rules.
+- An event or timeframe exists to **re-evaluate** if conditions shift.
 
-Ví dụ: một công cụ nội bộ chỉ được phép xử lý tối đa vài trăm dòng dữ liệu, được kiểm soát đầu vào và không nằm trong luồng giao dịch quan trọng. Việc chuyển ngay sang pipeline phân tán có thể là đầu tư vượt nhu cầu. Nhóm có thể chấp nhận cách xử lý đơn giản trong giới hạn đã công bố.
+Example: an internal tool is restricted to processing at most a few hundred rows, has validated inputs, and sits outside critical transaction paths. Moving immediately to a distributed pipeline could be over-engineering. The team can accept the simple approach within declared bounds.
 
-**Chấp nhận không có điều kiện** như “để đó khi nào rảnh sửa” không giúp người tiếp theo biết khi nào cần hành động.
+**Unconditional acceptance** like "leave it until someone has time" gives future maintainers no clue when action is required.
 
-### 3.2. Theo dõi nợ theo tín hiệu
+### 3.2. Monitoring Debt by Signals
 
-**Theo dõi** phù hợp khi rủi ro phụ thuộc vào điều chưa chắc chắn, ví dụ tăng trưởng tải, số lần thay đổi chính sách hoặc tần suất lỗi.
+**Monitoring** fits when risk depends on uncertain factors, such as load growth, policy edit counts, or error frequency.
 
-Theo dõi có nghĩa:
-- Xác định **tín hiệu quan sát được**.
-- Đặt **ngưỡng hoặc sự kiện kích hoạt**.
-- Giao người xem tín hiệu và ra quyết định.
-- Quy định hành động khi ngưỡng xuất hiện.
-- Đặt thời điểm đánh giá định kỳ nếu tín hiệu chưa đủ.
+Monitoring means:
+- Defining **observable signals**.
+- Setting **thresholds or trigger events**.
+- Assigning someone to watch signals and decide.
+- Specifying the action when thresholds fire.
+- Setting periodic review checkpoints if signals stay inconclusive.
 
-Ví dụ, API xuất báo cáo hiện đủ nhanh với tối đa 500 dòng/khách. Nhóm biết việc trả toàn bộ danh sách sẽ thành vấn đề khi khách lớn hơn, nhưng chưa có bằng chứng cần thiết kế xuất nền ngay. Có thể theo dõi **số dòng trên mỗi báo cáo, p95/p99, bộ nhớ và lỗi timeout**. Nếu một trong các điều kiện đã xác nhận xảy ra, chuyển sang kế hoạch phân trang hoặc xuất bất đồng bộ.
+Example: a report export endpoint is currently fast enough up to 500 rows/customer. The team knows returning the full list will fail for larger customers, yet lacks evidence to build background exports immediately. They can track **rows per report, p95/p99, memory, and timeouts**. Once a confirmed condition triggers, move to pagination or async export.
 
-**Một dashboard không có chủ sở hữu hoặc không có ngưỡng hành động** chỉ là quan sát thụ động, chưa phải quản lý nợ có hiệu quả.
+**A dashboard with no owner or action threshold** is passive watching, not effective debt management.
 
-### 3.3. Xử lý nợ
+### 3.3. Paying Down Debt
 
-**Xử lý** nghĩa là thực hiện thay đổi giảm hoặc loại bỏ chi phí/rủi ro của khoản nợ. Tùy trường hợp, hành động có thể là:
-- Refactor để tách trách nhiệm và giảm coupling.
-- Viết characterization tests, contract tests hoặc integration tests cho ranh giới thiếu bảo vệ.
-- Chuyển sang API có hợp đồng rõ hơn.
-- Di chuyển dữ liệu theo migration an toàn.
-- Bổ sung giới hạn tài nguyên, timeout hoặc khả năng chống trùng.
-- Thay đổi kiến trúc có kiểm chứng để đáp ứng tải đã tăng.
-- Loại bỏ hoàn toàn phần code cũ không còn được sử dụng.
+**Paying down** means making changes that reduce or remove the debt's cost/risk. Depending on the case, actions include:
+- Refactoring to separate responsibilities and reduce coupling.
+- Writing characterization tests, contract tests, or integration tests for unprotected boundaries.
+- Migrating to an API with a clearer contract.
+- Moving data via safe migrations.
+- Adding resource limits, timeouts, or idempotency.
+- Making verified architectural shifts to handle increased load.
+- Completely removing unused legacy code.
 
-“Xử lý nợ” **không nhất thiết là viết lại toàn bộ**. Nhiều khi bước nhỏ có kiểm thử giải quyết phần gây rủi ro lớn nhất, trong khi viết lại hệ thống từ đầu sẽ mở thêm nhiều rủi ro không cần thiết.
+"Paying down debt" **does not necessarily mean a full rewrite**. Often a small tested step solves the biggest risk, whereas rebuilding from scratch opens unnecessary new risks.
 
-### Bảng so sánh nhanh
+### Quick Comparison Table
 
-| Hành động | Điều kiện phù hợp | Việc bắt buộc phải làm rõ | Sai lầm thường gặp |
+| Action | When Appropriate | Mandatory Clarifications | Common Mistakes |
 | --- | --- | --- | --- |
-| **Chấp nhận** | Rủi ro có thể kiểm soát, lợi ích xử lý ngay chưa đủ | Lý do, phạm vi, giới hạn, thời điểm xem lại | Ghi “accepted” rồi không ai chịu trách nhiệm |
-| **Theo dõi** | Rủi ro có thể tăng, cần dữ liệu để quyết định | Metric/sự kiện, ngưỡng, người theo dõi, phản ứng | Chỉ tạo dashboard, không gắn trigger |
-| **Xử lý** | Rủi ro đã đáng kể, chặn thay đổi hoặc nghĩa vụ bắt buộc | Mục tiêu, giải pháp, thử nghiệm, rollback, tiêu chí hoàn tất | Refactor diện rộng thiếu test và không đo kết quả |
+| **Accept** | Controllable risk, immediate fix benefit insufficient | Rationale, scope, limits, review point | Marking "accepted" with zero accountability |
+| **Monitor** | Risk can grow, data needed to decide | Metrics/events, thresholds, watcher, response | Creating dashboards without triggers |
+| **Pay down** | Risk already significant, blocks changes, or mandatory duty | Goal, solution, tests, rollback, closure criteria | Broad refactors lacking tests or post-measurement |
 
-## 4. Điều kiện rõ ràng gồm những gì?
+## 4. What Do Explicit Conditions Include?
 
-Một quyết định nợ nên đủ cụ thể để người khác không phải hỏi lại “đến lúc nào thì sửa?”.
+A debt decision should be specific enough that nobody has to ask "so when do we actually fix it?"
 
-Một bộ điều kiện hữu ích có thể gồm:
+A useful set of conditions can cover:
 
-1. **Phạm vi:** đoạn code, API, luồng nghiệp vụ, dữ liệu và nhóm người dùng liên quan.
-2. **Giả định hiện tại:** số người dùng, kích thước dữ liệu, mức tải hoặc số biến thể chính sách.
-3. **Rủi ro đã nhận diện:** điều gì có thể sai, hậu quả là gì và ai bị ảnh hưởng.
-4. **Biện pháp hiện tại:** test, giới hạn đầu vào, rollback, cảnh báo, kiểm tra quyền hoặc bước vận hành thủ công.
-5. **Tín hiệu:** metric, sự kiện, số lần thay đổi hoặc lỗi nào cho thấy giả định không còn đúng.
-6. **Ngưỡng kích hoạt:** giá trị cụ thể hoặc sự kiện bắt buộc phải tái đánh giá/triển khai.
-7. **Chủ sở hữu:** ai có trách nhiệm xem tín hiệu và quyết định; không chỉ “team” vô danh.
-8. **Thời điểm:** lần xem xét tiếp theo hoặc hạn phải xử lý trước một mốc đã biết.
-9. **Phương án xử lý:** hướng thay đổi dự kiến, phạm vi cần test và phụ thuộc cần phối hợp.
-10. **Điều kiện đóng:** bằng chứng gì cho thấy rủi ro đã được giảm đủ, không chỉ ticket đã được chuyển trạng thái Done.
+1. **Scope:** affected code, APIs, business flows, data, and user groups.
+2. **Current assumptions:** user count, data size, load level, or policy variant count.
+3. **Identified risks:** what can fail, consequences, and who is affected.
+4. **Current safeguards:** tests, input limits, rollback, alerts, permission checks, or manual ops steps.
+5. **Signals:** which metrics, events, edit counts, or errors show assumptions no longer hold.
+6. **Triggers:** concrete values or events mandating re-evaluation/implementation.
+7. **Owner:** who is accountable for checking signals and deciding; not just an anonymous "team."
+8. **Timing:** next review checkpoint or deadline ahead of a known milestone.
+9. **Treatment plan:** expected change direction, test scope, and dependencies needing coordination.
+10. **Closure criteria:** what evidence shows risk dropped sufficiently, not merely a ticket moved to Done.
 
-Không phải mọi khoản nợ nhỏ đều cần tài liệu dài. Nhưng **nợ có rủi ro lớn cần điều kiện rõ hơn**. Một ghi chú ngắn mà ai cũng có thể áp dụng đúng thường tốt hơn một biểu mẫu dài thiếu người duy trì.
+Not every minor debt item needs a long document. However, **high-risk debt needs sharper conditions**. A short note anyone can apply accurately beats a long form nobody maintains.
 
-### Ví dụ điều kiện chưa đạt
+### Example of Inadequate Conditions
 
-> “Code export chưa tối ưu. Theo dõi khi có thời gian. Sau này viết lại.”
+> "Export code is unoptimized. Monitor when free. Rewrite later."
 
-Vấn đề:
-- Không chỉ ra nghẽn CPU, bộ nhớ, I/O hay lỗi.
-- Không có mức tải hoặc số lượng dữ liệu hiện tại.
-- Không có metric, trigger, owner.
-- “Viết lại” chưa có tiêu chí xác nhận.
+Problems:
+- Identifies no CPU, memory, I/O, or error bottleneck.
+- Lists no current load or data size.
+- Lacks metrics, triggers, and an owner.
+- "Rewrite" has no verification criteria.
 
-### Ví dụ điều kiện có thể hành động
+### Example of Actionable Conditions
 
-> “Endpoint xuất lịch sử đơn đang trả toàn bộ dữ liệu trong bộ nhớ; hiện được giới hạn tối đa 2.000 dòng để bảo vệ tài nguyên. Theo dõi số dòng yêu cầu và p95. Khi một tenant thường xuyên vượt 1.500 dòng, p95 vượt 400 ms trong ba ngày đo có đủ mẫu, hoặc có yêu cầu sản phẩm cần xuất trên 2.000 dòng, tạo công việc chuyển sang xuất bất đồng bộ hoặc phân trang trước khi mở rộng hạn mức. Chủ sở hữu: nhóm Orders; xem lại mỗi tháng. Không tăng hard limit mà chưa có load test và kế hoạch vận hành.”
+> "Order history export endpoint currently returns all records in memory; capped at 2,000 rows to protect resources. Monitor requested row counts and p95. When any tenant routinely exceeds 1,500 rows, p95 exceeds 400 ms across three days with sufficient samples, or product commits to exporting over 2,000 rows, schedule migration to async export or pagination before raising limits. Owner: Orders team; review monthly. Never raise the hard limit without load tests and an ops plan."
 
-Các con số là **giả định để học**. Hệ thống thật phải đặt ngưỡng theo SLO, bộ nhớ, workload và yêu cầu sản phẩm; không áp dụng máy móc mức 2.000 dòng hoặc 400 ms.
+Numbers are **hypothetical for learning**. Real systems must base thresholds on SLOs, memory, workload, and product needs; never copy 2,000 rows or 400 ms mechanically.
 
-## 5. Phân biệt chấp nhận rủi ro với bỏ qua lỗi bắt buộc phải sửa
+## 5. Distinguishing Risk Acceptance from Ignoring Mandatory Fixes
 
-Nợ kỹ thuật có thể được thương lượng về thời điểm **chỉ khi tổ chức còn quyền lựa chọn**. Một lỗi nghiêm trọng trong đường thanh toán, mất dữ liệu, vi phạm phân quyền hoặc rủi ro bảo mật đã được xác định không nên bị trì hoãn bằng cách đổi nhãn thành “nợ chấp nhận được”.
+Technical debt timing is negotiable **only when the organization retains a choice**. Severe payment-path bugs, data loss, authorization breaches, or confirmed security flaws must not be postponed by relabeling them "acceptable debt."
 
-Cần phân biệt:
+Distinguish:
 
-| Tình huống | Cách xử lý ưu tiên |
+| Situation | Priority Treatment |
 | --- | --- |
-| Có bằng chứng đơn hàng bị tính sai tiền | Xử lý sự cố/độ đúng đắn trước, phân tích nguyên nhân và phòng ngừa |
-| Người dùng xem được đơn của tài khoản khác | Xử lý lỗ hổng phân quyền theo mức độ nghiêm trọng và quy trình bảo mật |
-| Một thuật toán O(n²) nhưng dữ liệu đã được giới hạn nhỏ, không có SLO bị vi phạm | Có thể chấp nhận hoặc theo dõi với giới hạn và trigger |
-| Thiếu test quanh một module ít thay đổi | Đánh giá theo tác động, tần suất thay đổi và khả năng hồi quy |
-| Thư viện đã hết hỗ trợ hoặc có lỗ hổng đã biết | Ưu tiên theo mức rủi ro bảo mật và chính sách cập nhật, không chỉ độ đẹp mã |
-| API cũ còn được đối tác sử dụng | Lên kế hoạch tương thích/migration, không xóa vô điều kiện |
-| Tính năng dự kiến bị loại bỏ trong một tháng | Có thể giới hạn sửa, nhưng vẫn bảo đảm an toàn cho thời gian còn sử dụng |
+| Evidence of orders miscalculating totals | Handle incident/correctness first, analyze root cause and prevention |
+| Users can view another account's orders | Handle authorization flaw by severity and security process |
+| An O(n²) algorithm with bounded small inputs, violating no SLOs | Can accept or monitor with limits and triggers |
+| Missing tests around a rarely changed module | Evaluate by impact, change frequency, and regression likelihood |
+| EOL library or one with known vulnerabilities | Prioritize by security risk and update policy, not code aesthetics |
+| Legacy API still used by partners | Plan compatibility/migration; do not delete unconditionally |
+| Feature scheduled for retirement in one month | Can limit edits while still ensuring safety for remaining lifetime |
 
-**Đúng đắn và an toàn của người dùng không phải “phần lãi có thể tạm bỏ qua” nếu hậu quả hiện hữu.** Khi có yêu cầu pháp lý, tuân thủ hoặc kiểm soát bắt buộc, mức chấp nhận và thẩm quyền phê duyệt phải theo chính sách của tổ chức, không do một lập trình viên tự quyết.
+**User correctness and safety are not "interest you can temporarily skip" when consequences are real.** Where legal, compliance, or mandatory controls apply, acceptance thresholds and sign-off authority follow organizational policy, never an individual developer's unilateral call.
 
-## 6. Đánh giá rủi ro theo xác suất, hậu quả và khả năng phát hiện
+## 6. Assessing Risk by Likelihood, Impact, and Detectability
 
-Không thể ưu tiên mọi khoản nợ chỉ bằng **số dòng code xấu**. Hãy xem:
+You cannot prioritize all debt merely by **lines of bad code**. Consider:
 
-- **Hậu quả nếu rủi ro xảy ra:** mất dữ liệu, tính sai tiền, outage, ảnh hưởng một phần hay toàn bộ người dùng.
-- **Khả năng xảy ra:** điều kiện nào khiến hạn chế bộc lộ; tải, thay đổi nghiệp vụ, sự kiện hiếm.
-- **Khả năng phát hiện trước khi ảnh hưởng:** test, metric, canary, alert, log, đối soát.
-- **Khả năng phục hồi:** có rollback, replay, backup, bù trừ hay không.
-- **Tần suất thay đổi:** module được sửa mỗi tuần hay gần như không đổi.
-- **Tính lan truyền:** thay một nơi có ảnh hưởng nhiều API, job hoặc service không.
-- **Chi phí trì hoãn:** chờ thêm một quý có làm migration khó hơn vì dữ liệu phát sinh không?
-- **Chi phí xử lý:** công sức, nguy cơ hồi quy, phụ thuộc vào nhóm khác và vận hành.
+- **Consequence if risk occurs:** data loss, wrong charges, outage, partial or total user impact.
+- **Likelihood:** conditions exposing the limit; load, business shifts, rare events.
+- **Detectability before impact:** tests, metrics, canaries, alerts, logs, reconciliation.
+- **Recoverability:** availability of rollback, replay, backups, or compensation.
+- **Change frequency:** edited weekly or nearly untouched.
+- **Blast radius:** does changing one place affect many APIs, jobs, or services?
+- **Cost of delay:** does waiting another quarter make migration harder as data piles up?
+- **Remediation cost:** effort, regression risk, cross-team dependencies, operations.
 
-### Ma trận đánh giá định tính
+### Qualitative Evaluation Matrix
 
-| Ảnh hưởng khi lỗi xảy ra | Khả năng xảy ra thấp | Khả năng xảy ra cao |
+| Impact If Failure Occurs | Low Likelihood | High Likelihood |
 | --- | --- | --- |
-| **Thấp** | Thường có thể chấp nhận, xem lại định kỳ | Theo dõi hoặc xử lý nếu chi phí lặp tích tụ |
-| **Cao** | Cần biện pháp kiểm soát mạnh và quyết định theo risk owner | Ưu tiên xử lý sớm, có thể cần xử lý ngay |
+| **Low** | Usually acceptable; review periodically | Monitor or remediate if recurring costs accumulate |
+| **High** | Needs strong controls and risk-owner sign-off | Prioritize early; may require immediate fix |
 
-Ma trận chỉ giúp **đặt câu hỏi**, không thay thế đánh giá chuyên môn. Rủi ro bảo mật xác suất khó ước lượng nhưng hậu quả rất lớn có thể vẫn cần hành động ngay. Nếu rủi ro đã nằm trong danh sách bắt buộc khắc phục, không nên hạ ưu tiên chỉ vì gán nhãn “ít khả năng”.
+The matrix only helps **ask questions**, not replace expert judgment. Security risks with hard-to-estimate probabilities yet severe consequences may still demand immediate action. If a risk is mandatory to fix, never downgrade it just by labeling it "unlikely."
 
-### Tránh chấm điểm chính xác giả
+### Avoid False-Precision Scoring
 
-Một bảng chấm “xác suất 3, tác động 4, tổng 12” có thể giúp so sánh nhanh, nhưng **12 không phải đơn vị rủi ro tuyệt đối**. Hai khoản nợ cùng điểm có thể có hậu quả rất khác: một gây mất dữ liệu không phục hồi, một làm chậm một màn hình ít người dùng.
+A table scoring "likelihood 3, impact 4, total 12" aids quick comparison, yet **12 is not an absolute unit of risk**. Two items with identical scores can have vastly different consequences: one causes unrecoverable data loss, while the other slows down a rarely used screen.
 
-Nếu dùng điểm, nên ghi **tiêu chí và lý do**, kèm thông tin không thể hiện bằng điểm số như nghĩa vụ bảo mật, deadline bên ngoài hoặc phụ thuộc của dự án khác.
+When scoring, document **criteria and rationale**, alongside factors scores miss such as security obligations, external deadlines, or other projects' dependencies.
 
-## 7. Chi phí “lãi nợ”: khi nợ làm thay đổi ngày càng khó
+## 7. Cost of "Debt Interest": When Debt Makes Changes Harder Over Time
 
-Một chỉ dấu mạnh của nợ là **thời gian xử lý một thay đổi tương tự ngày càng tăng** vì phải đi vòng qua hạn chế cũ.
+A strong indicator of debt is **rising turnaround time for similar changes** due to working around old constraints.
 
-Ví dụ, quy tắc giảm giá bị sao chép trong:
-- Checkout online.
-- Batch import đơn từ đối tác.
-- Hóa đơn.
-- Báo cáo đối soát.
+For example, a discount rule is copied in:
+- Online checkout.
+- Partner order batch import.
+- Invoicing.
+- Reconciliation reports.
 
-Mỗi lần chính sách đổi, nhóm phải tìm đủ bốn nơi, phối hợp release và xác minh chênh lệch. Khi có thêm mobile checkout, bản sao thứ năm xuất hiện. **Số nơi phải sửa** tăng, còn nguy cơ bỏ sót cũng tăng.
+Whenever policy changes, the team hunts down four sites, coordinates releases, and checks discrepancies. When mobile checkout arrives, a fifth copy appears. **Edit locations** increase, as does the risk of missing one.
 
-Có thể quan sát các tín hiệu:
-- Thời gian từ yêu cầu đến merge/triển khai tăng ở khu vực đó.
-- Cùng một module thường bị sửa ở nhiều file cho một quy tắc.
-- Số lỗi hồi quy lặp lại sau thay đổi tương tự.
-- PR phải có nhiều bước sửa thủ công hoặc các checklist phụ thuộc trí nhớ.
-- Độ phủ test và thời gian kiểm chứng khiến nhóm ngại sửa.
-- Onboarding mất nhiều thời gian vì các ranh giới trách nhiệm không rõ.
+Observable signals include:
+- Increasing time from requirement to merge/deploy in that area.
+- Same module repeatedly edited across many files for one rule.
+- Recurring regression bugs after similar edits.
+- PRs requiring manual steps or memory-dependent checklists.
+- Test gaps and verification duration making the team hesitant to edit.
+- Long onboarding because responsibility boundaries are unclear.
 
-Đây là các dấu hiệu **liên quan**, không tự chứng minh mọi độ trễ đều do nợ. Thời gian xử lý còn phụ thuộc review, yêu cầu chưa rõ, hạ tầng CI hoặc số người làm. Hãy điều tra nguyên nhân trước khi quyết định refactor.
+These are **correlated signals**, not proof that all delays come from debt. Turnaround time also depends on reviews, unclear specs, CI infra, or staffing. Investigate root causes before deciding to refactor.
 
-## 8. Khi nào nên chấp nhận nợ? Một ví dụ có giới hạn
+## 8. When Should Debt Be Accepted? A Bounded Example
 
-Giả sử một công cụ báo cáo nội bộ hiện chỉ có 30 người dùng, dữ liệu khách hàng lớn nhất khoảng 500 đơn và chỉ xuất theo yêu cầu. Công cụ dùng cách đơn giản: tải các dòng đơn rồi tạo báo cáo trong bộ nhớ.
+Suppose an internal reporting tool currently has only 30 users, the largest customer has ~500 orders, and exports happen on demand. The tool takes a simple path: load order rows and build the report in memory.
 
-**Chấp nhận có điều kiện** có thể hợp lý nếu:
-- Báo cáo không xử lý dữ liệu vượt quyền.
-- Có giới hạn số dòng và kích thước để tránh cạn bộ nhớ.
-- Kết quả được xác nhận đúng trên trường hợp hiện có.
-- Lượng dữ liệu và độ trễ được quan sát.
-- Mức phục vụ hiện tại đáp ứng nhu cầu đã xác nhận.
-- Có hành vi rõ ràng nếu giới hạn bị vượt, thay vì tiếp tục cấp phát vô hạn.
-- Có trigger và kế hoạch chuyển sang phân trang/async khi nhu cầu tăng.
+**Conditional acceptance** can be reasonable if:
+- Reporting never bypasses access controls.
+- Row count and size caps prevent memory exhaustion.
+- Outputs are verified accurate on current cases.
+- Data volume and latency are observed.
+- Current service levels satisfy confirmed needs.
+- Clear behavior exists if limits are exceeded, instead of unbounded allocation.
+- A trigger and plan exist to move to pagination/async when demand grows.
 
-Quyết định **không hợp lý** nếu báo cáo này đang xử lý thanh toán quan trọng, bị timeout thường xuyên hoặc lượng dữ liệu đã nhiều hơn năng lực hiện có.
+The decision is **unreasonable** if the report handles critical payments, times out frequently, or data already exceeds current capacity.
 
-Chấp nhận nợ không có nghĩa cố giấu giới hạn khỏi người dùng. Nếu xuất tối đa 2.000 dòng, API phải **nói rõ giới hạn**, cung cấp thông điệp phù hợp hoặc dẫn sang cách xuất khác. Không được âm thầm cắt còn 2.000 dòng rồi báo “đã xuất đầy đủ”.
+Accepting debt never means hiding limits from users. If exporting at most 2,000 rows, the API must **state the limit clearly**, provide an appropriate message, or point to another export path. Never silently truncate to 2,000 rows and report "export complete."
 
-## 9. Ví dụ Java 17: giảm rủi ro trước khi trả hết nợ
+## 9. Java 17 Example: Reducing Risk Before Paying Off All Debt
 
-Phần này minh họa cách **chấp nhận một kiến trúc đơn giản trong phạm vi an toàn**. Ta có endpoint lấy lịch sử đơn cho một khách hàng. Hiện hệ thống chưa có luồng xuất bất đồng bộ; tạm thời chỉ cho phép số dòng nhỏ.
+This section illustrates **accepting a simple architecture within safe bounds**. We have an endpoint fetching order history for a customer. Currently the system lacks an async export flow; temporarily only small row counts are allowed.
 
-**Điều kiện nghiệp vụ giả định:**
-- Mã khách hàng do tầng ứng dụng cung cấp sau kiểm tra quyền. Ví dụ không thực hiện authorization.
-- Repository có hợp đồng **trả về tối đa số dòng được yêu cầu**, theo thứ tự ổn định phù hợp để sau này phân trang.
-- Trả toàn bộ lịch sử trong giới hạn **2.000 dòng**; nếu còn nhiều hơn, **từ chối rõ ràng**, không cắt dữ liệu và báo thành công.
-- Đối với quá nhiều dòng, hợp đồng tạm thời yêu cầu gọi phương thức khác hoặc liên hệ quy trình xuất dữ liệu; hướng lâu dài là xuất nền/phân trang.
+**Assumed business conditions:**
+- Customer ID is supplied by the application layer after authorization checks. The example skips authorization.
+- Repository contract **returns at most the requested row count**, in a stable order suitable for future pagination.
+- Return full history within the **2,000-row** cap; if more exist, **reject explicitly** rather than truncating and claiming success.
+- For oversized histories, the temporary contract directs callers to another method or data-export workflow; long-term direction is background export/pagination.
 
-### 9.1. Hợp đồng repository giới hạn dữ liệu trả về
+### 9.1. Repository Contract Bounding Returned Data
 
 ~~~java
 import java.util.List;
@@ -265,8 +265,8 @@ record OrderRow(String orderId, long totalVnd) {
 @FunctionalInterface
 interface OrderHistoryReader {
     /**
-     * Trả tối đa limit dòng theo thứ tự ổn định của hợp đồng.
-     * Với limit lớn hơn tổng số dòng hiện có, trả toàn bộ.
+     * Returns up to limit rows in the contract's stable order.
+     * When limit exceeds available rows, returns all rows.
      */
     List<OrderRow> findFirst(String customerId, int limit);
 }
@@ -290,8 +290,8 @@ final class SynchronousOrderReportService {
             throw new IllegalArgumentException("customerId is required");
         }
 
-        // Đọc thêm 1 dòng để phát hiện kết quả bị vượt giới hạn.
-        // Repository phải thực thi LIMIT ở tầng dữ liệu.
+        // Fetch 1 extra row to detect exceeding the cap.
+        // Repository must enforce LIMIT at the data layer.
         List<OrderRow> rows = Objects.requireNonNull(
                 reader.findFirst(customerId, MAX_SYNCHRONOUS_ROWS + 1),
                 "reader returned null");
@@ -305,30 +305,30 @@ final class SynchronousOrderReportService {
 }
 ~~~
 
-**Vì sao cách này tốt hơn tải vô hạn?**
+**Why is this better than unbounded loading?**
 
-1. **Có giới hạn rõ** thay vì cấp phát danh sách không kiểm soát.
-2. **Đọc giới hạn + 1** giúp biết có thêm dữ liệu mà không trả một phần và khẳng định đó là toàn bộ.
-3. Dữ liệu trả về được **copy** vào danh sách không sửa đổi, giảm khả năng caller thay đổi kết quả sau khi load.
-4. Lỗi vượt giới hạn được **biểu diễn riêng**, để tầng API có thể chuyển thành phản hồi phù hợp theo hợp đồng sản phẩm.
-5. Quy tắc giới hạn có tên **MAX_SYNCHRONOUS_ROWS**, giúp quan sát và đánh giá khi nhu cầu đổi.
+1. **Clear cap** instead of allocating an unchecked list.
+2. **Fetching limit + 1** detects extra rows without returning partial data claimed to be complete.
+3. Returned data is **copied** into an unmodifiable list, reducing caller mutation bugs after loading.
+4. Limit errors are **explicitly typed**, letting the API layer map them per product contract.
+5. The limit rule is named **MAX_SYNCHRONOUS_ROWS**, aiding observation and evaluation when needs shift.
 
-**Đây vẫn là giải pháp tạm thời**, không phải lời khuyên xuất toàn bộ dữ liệu trong một request mãi mãi. Nó không xử lý bài toán dữ liệu lớn; nó đặt **lan can an toàn** và mô tả giới hạn để nhóm có thời gian chuyển đổi.
+**This remains a temporary solution**, not advice to dump entire datasets in single requests forever. It does not solve big-data exports; it places **safety guardrails** and explicit limits to buy transition time.
 
-### 9.2. Giới hạn phải được thực thi ở tầng đọc dữ liệu
+### 9.2. The Limit Must Be Enforced at the Data Read Layer
 
-Nếu implementation của **OrderHistoryReader** làm như sau:
+If the **OrderHistoryReader** implementation does this:
 
 ~~~java
-// SAI nếu database có hàng triệu dòng:
-// đọc tất cả rồi mới cắt danh sách.
+// WRONG if the database has millions of rows:
+// loads everything before slicing the list.
 List<OrderRow> all = databaseLoadAll(customerId);
 return all.subList(0, Math.min(limit, all.size()));
 ~~~
 
-thì lớp service vẫn có thể chịu tổn thất bộ nhớ/I/O trước khi kiểm tra giới hạn. Adapter thật phải giới hạn số dòng **ngay trong câu truy vấn hoặc cơ chế truy xuất**. Đồng thời phải có **thứ tự ổn định** khi chọn những dòng đầu tiên để tránh kết quả không dự đoán được.
+then the service still suffers memory/I/O exhaustion before checking the cap. The real adapter must bound rows **inside the query or retrieval mechanism**. It also needs a **stable sort order** when selecting initial rows to avoid unpredictable results.
 
-Một ví dụ khái niệm với SQL:
+A conceptual SQL example:
 
 ~~~sql
 SELECT order_id, total_vnd
@@ -338,11 +338,11 @@ ORDER BY created_at, order_id
 LIMIT ?;
 ~~~
 
-Tên bảng và cú pháp là minh họa; khả năng hỗ trợ **LIMIT**, tham số hóa và kế hoạch truy vấn tùy DBMS. Trước khi triển khai thật, cần kiểm tra chỉ mục theo bộ lọc/thứ tự, phân quyền, giới hạn response và kịch bản dữ liệu thay đổi đồng thời.
+Table names and syntax are illustrative; **LIMIT** support, parameterization, and query plans depend on the DBMS. Before production use, check indexes matching filter/order, permissions, response limits, and concurrent data updates.
 
-**Không nên** tin rằng phép gọi **findFirst(...)** luôn nhanh chỉ vì có LIMIT. Nếu database phải sort một tập rất lớn trước khi áp LIMIT hoặc thiếu index phù hợp, p99 vẫn có thể cao.
+**Do not** assume calling **findFirst(...)** is always fast merely because LIMIT is used. If the database must sort a huge set before applying LIMIT or lacks an index, p99 can still spike.
 
-### 9.3. Unit test cho giới hạn và phản hồi rõ ràng
+### 9.3. Unit Tests for Bounds and Explicit Rejection
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -397,583 +397,583 @@ class SynchronousOrderReportServiceTest {
 }
 ~~~
 
-Ví dụ sử dụng **JUnit Jupiter (JUnit 5)**. Test kiểm tra hợp đồng tạm thời: giới hạn truy vấn được chuyển đúng, báo cáo nhỏ được trả đầy đủ và báo cáo quá lớn không bị âm thầm cắt dữ liệu.
+The example uses **JUnit Jupiter (JUnit 5)**. Tests verify the temporary contract: query limit passes through properly, small reports return in full, and oversized reports are never silently truncated.
 
-Nhưng test dùng stub **không chứng minh SQL adapter thật áp LIMIT**, không kiểm tra memory, số bản ghi lớn hoặc p99. Những rủi ro ấy cần integration test với database đại diện và load test theo tập dữ liệu thật.
+Still, stubbed tests **do not prove the real SQL adapter enforces LIMIT**, nor test memory, huge row counts, or p99. Those risks need integration tests with a representative database and load tests matching realistic datasets.
 
-**Một giới hạn là biện pháp giảm thiểu rủi ro; bản thân giới hạn cũng cần test và quan sát.** Khi nhu cầu đã vượt giới hạn, không nên âm thầm tăng hằng số từ 2.000 lên 20.000 chỉ để “làm xanh” yêu cầu mới mà không đánh giá tài nguyên.
+**A cap is a risk mitigation; the cap itself needs testing and monitoring.** Once demand surpasses the cap, never silently bump the constant from 2,000 to 20,000 just to make a new requirement "green" without evaluating resources.
 
-## 10. Từ ví dụ Java tới quyết định nợ có điều kiện
+## 10. From Java Example to Conditional Debt Decision
 
-Nhóm có thể ghi nhận khoản nợ như sau:
+The team can record the debt like this:
 
-| Thành phần quyết định | Nội dung minh họa |
+| Decision Component | Illustrative Content |
 | --- | --- |
 | **ID** | DEBT-EXPORT-017 |
-| **Phạm vi** | Endpoint báo cáo lịch sử đơn; hiện xử lý đồng bộ |
-| **Mùi mã/rủi ro** | Tập kết quả lớn làm tăng bộ nhớ, serialization, thời gian phản hồi |
-| **Lợi ích khi tạm giữ** | Không đầu tư luồng xuất nền khi nhu cầu còn nhỏ |
-| **Hợp đồng hiện tại** | Xuất đầy đủ đến 2.000 dòng; trên giới hạn trả lỗi có hướng dẫn |
-| **Biện pháp kiểm soát** | Giới hạn ở adapter, test biên, timeout, metric rows/latency/error |
-| **Dấu hiệu theo dõi** | Số dòng mỗi request, p95/p99, lỗi vượt giới hạn, heap/GC |
-| **Trigger xem xét** | Tenant thường xuyên trên 1.500 dòng; hoặc p95 vượt 400 ms ba ngày liên tiếp với đủ mẫu |
-| **Trigger xử lý bắt buộc** | Sản phẩm cam kết xuất hơn 2.000 dòng; lỗi cạn bộ nhớ/timeout nghiêm trọng; SLO bị vi phạm |
-| **Hướng xử lý** | Pagination ổn định hoặc xuất bất đồng bộ có job ID, quyền và trạng thái |
-| **Người chịu trách nhiệm** | Chủ sở hữu dịch vụ Orders/Reporting được phân công cụ thể |
-| **Thời điểm đánh giá** | Hằng tháng và trước mỗi đợt mở rộng khách lớn |
-| **Tiêu chí đóng** | Đáp ứng yêu cầu xuất lớn với số đo, test và phương án phục hồi đạt |
+| **Scope** | Order history report endpoint; currently synchronous |
+| **Smell/risk** | Large result sets inflate memory, serialization, latency |
+| **Benefit of keeping temporarily** | Avoids investing in background export while demand stays small |
+| **Current contract** | Full export up to 2,000 rows; above limit returns guided error |
+| **Controls** | Adapter-level cap, boundary tests, timeouts, rows/latency/error metrics |
+| **Signals to monitor** | Rows per request, p95/p99, limit-exceeded errors, heap/GC |
+| **Review trigger** | Tenant routinely above 1,500 rows; or p95 > 400 ms three straight days with enough samples |
+| **Mandatory action trigger** | Product commits to >2,000-row exports; OOM/severe timeouts; SLO breached |
+| **Remediation path** | Stable pagination or async export with job ID, permissions, and status |
+| **Owner** | Specific assigned Orders/Reporting service owner |
+| **Review cadence** | Monthly and before onboarding large customers |
+| **Closure criteria** | Meets large-export needs with passing measurements, tests, and recovery plan |
 
-**Các ngưỡng là ví dụ**, không phải khuyến nghị phổ quát. Với môi trường thật, cần xác định “thường xuyên” là số lần/khoảng thời gian nào, “đủ mẫu” là bao nhiêu request và p95 được tính trên cửa sổ nào. Nếu không, trigger có thể bị diễn giải tùy ý.
+**Thresholds are examples**, not universal defaults. In real environments, define what "routinely" means in counts/timeframes, how many requests are "enough samples," and over what window p95 is computed. Otherwise, triggers remain open to arbitrary interpretation.
 
-### Ba trạng thái quyết định trong tình huống này
+### Three Decision States in This Situation
 
-- **Chấp nhận** khi chưa có nhu cầu xuất lớn, số liệu tốt, giới hạn được truyền đạt và rủi ro được kiểm soát.
-- **Theo dõi** khi số lượng đơn đang tăng và chưa rõ lúc nào cần mở rộng; metric phải được xem theo lịch và có ngưỡng.
-- **Xử lý** trước khi ra mắt tính năng xuất lớn, hoặc khi giới hạn/SLO đã bị vượt và ảnh hưởng thực tế xuất hiện.
+- **Accept** while large-export demand is absent, metrics look healthy, limits are communicated, and risk is controlled.
+- **Monitor** as order counts climb and scaling timing is unclear; metrics must be reviewed on schedule with thresholds.
+- **Pay down** ahead of launching large-export features, or once limits/SLOs are breached and real impact appears.
 
-Không nên nhầm “theo dõi” với “chờ tới lúc xảy ra outage”. Trigger nên có **ngưỡng cảnh báo sớm** để nhóm còn thời gian thay đổi an toàn.
+Do not confuse "monitor" with "wait until an outage occurs." Triggers need **early warning thresholds** giving the team time to adapt safely.
 
-## 11. Trigger tốt phải gắn với hành động
+## 11. Good Triggers Must Link to Actions
 
-Một trigger có giá trị khi nó trả lời cả **khi nào** và **sẽ làm gì**.
+A trigger is valuable when it answers both **when** and **what happens next**.
 
-| Trigger yếu | Vì sao yếu? | Trigger có thể hành động |
+| Weak Trigger | Why Weak? | Actionable Trigger |
 | --- | --- | --- |
-| “Khi hệ thống chậm” | Không định nghĩa chậm, ở đâu, khi nào | “p95 endpoint export vượt SLO đã thống nhất trong 3 ngày đo đủ mẫu → owner mở hạng mục cải tiến và xác định điểm nghẽn” |
-| “Khi có nhiều user” | Không biết mức tải là bao nhiêu | “Số job đồng thời đạt 80% giới hạn vận hành trong cửa sổ cao điểm → chạy load test và điều chỉnh thiết kế” |
-| “Khi sửa lại code này” | Không có phạm vi hay mức thay đổi | “Khi thêm nhà cung cấp thanh toán thứ hai → tách adapter và contract test trước khi tích hợp” |
-| “Khi bug nhiều” | Không có định nghĩa | “Cùng một loại lỗi hồi quy xuất hiện lần thứ hai trong 1 quý → phân tích vùng test thiếu và lập kế hoạch xử lý” |
-| “Trước release” | Không rõ release nào | “Trước mốc mở rộng cho 100 tenant theo kế hoạch được phê duyệt → hoàn thành test tải và phân tách workload” |
-| “Khi có thời gian” | Không có người chịu trách nhiệm | “Trong kỳ hoạch định tháng tới, owner đánh giá lại nợ và đưa quyết định mới vào backlog” |
+| "When system gets slow" | Undefined slow, where, or when | "Export endpoint p95 breaches agreed SLO across 3 days with sufficient samples → owner opens remediation task and isolates bottleneck" |
+| "When there are many users" | Unclear load level | "Concurrent jobs reach 80% of operational limit during peak window → run load tests and adjust design" |
+| "Next time we touch this code" | No scope or change scale | "When adding a second payment provider → extract adapter and contract tests before integrating" |
+| "When bugs pile up" | Undefined | "Same category of regression appears a second time in 1 quarter → analyze test gaps and schedule remediation" |
+| "Before release" | Unclear which release | "Ahead of approved 100-tenant expansion milestone → complete load tests and workload isolation" |
+| "When we have time" | No accountable person | "At next month's planning cycle, owner re-evaluates debt and moves updated decision into backlog" |
 
-Một trigger có thể đến từ **metric**, **sự kiện nghiệp vụ**, **mốc phát hành**, **quy định mới** hoặc **sự thay đổi kiến trúc dự kiến**. Không nhất thiết mọi trigger đều là một con số.
+A trigger can come from **metrics**, **business events**, **release milestones**, **new regulations**, or **planned architectural changes**. Not every trigger must be a number.
 
-### Ngưỡng nên có hai cấp khi cần
+### Use Two-Tier Thresholds When Appropriate
 
-Với các rủi ro tăng dần, hữu ích khi phân biệt:
+For rising risks, it helps to distinguish:
 
-- **Ngưỡng cảnh báo sớm:** bắt đầu điều tra, đo, thiết kế giải pháp hoặc dành thời gian trong kế hoạch.
-- **Ngưỡng hành động bắt buộc:** không tiếp tục mở rộng hoặc triển khai một tính năng cho đến khi biện pháp an toàn được chứng minh.
+- **Early warning threshold:** start investigating, measuring, designing solutions, or allocating planning capacity.
+- **Mandatory action threshold:** halt further scaling or feature rollout until safety measures are proven.
 
-Ví dụ:
-- **1.500 dòng**: xem xét trước khi xuất hiện nhiều khách vượt giới hạn.
-- **2.000 dòng**: luồng đồng bộ hiện tại không được giả vờ xử lý đầy đủ; cần phương án khác theo hợp đồng.
+Example:
+- **1,500 rows**: review before many customers cross the limit.
+- **2,000 rows**: current synchronous flow must not pretend full support; switch per contract.
 
-Nếu hai ngưỡng đặt quá gần nhau, nhóm không đủ thời gian xử lý. Nếu quá xa, có thể mất chi phí tối ưu không cần thiết. Chọn bằng dữ liệu và thời gian thực hiện công việc, không chỉ bằng trực giác.
+If both thresholds sit too close, the team lacks time to act. If too far apart, you risk premature optimization costs. Pick using data and work lead time, not intuition alone.
 
-## 12. Theo dõi nợ khác theo dõi mọi chỉ số hệ thống
+## 12. Monitoring Debt Differs from Watching Every System Metric
 
-Nên chọn **metric có liên hệ nhân quả hợp lý với rủi ro** của khoản nợ.
+Choose **metrics causally linked to the debt's risk**.
 
-Ví dụ một lớp có nhiều trách nhiệm sẽ không được giải quyết chỉ bằng đo CPU. Các chỉ số sát vấn đề hơn có thể là:
-- Số lý do thay đổi khiến lớp bị sửa.
-- Mức độ nhiều module phải chạm tới cho một yêu cầu nhỏ.
-- Thời gian hoàn thành thay đổi tương tự.
-- Số lỗi hồi quy phát sinh từ lớp đó.
-- Số lớp/test bị ảnh hưởng bởi một chỉnh sửa.
-- Độ khó kiểm thử một quy tắc riêng mà không khởi tạo toàn bộ hạ tầng.
+For example, a multi-responsibility class will not be diagnosed solely via CPU usage. Closer metrics might be:
+- Number of distinct reasons forcing edits to the class.
+- How many modules must change for a small requirement.
+- Completion time for similar edits.
+- Regressions originating in that class.
+- Classes/tests impacted per change.
+- Difficulty testing one rule without booting all infrastructure.
 
-Ngược lại, với nợ về hiệu năng, các chỉ số như **p95/p99, throughput, queue wait, connection pool wait, allocation và tỷ lệ lỗi** có thể phù hợp hơn.
+Conversely, for performance debt, metrics like **p95/p99, throughput, queue wait, connection pool wait, allocations, and error rates** fit better.
 
-### Ghi nhận quan sát có bối cảnh
+### Record Observations with Context
 
-Một số liệu **p95 = 600 ms** không đủ nếu không biết:
-- Endpoint hoặc tác vụ nào.
-- Cửa sổ đo bao lâu, số mẫu bao nhiêu.
-- Tải đến và tỷ lệ lỗi.
-- Phân bố kích thước dữ liệu/khách hàng.
-- Cấu hình instance và phụ thuộc đang chạy.
-- Giá trị SLO nào cần so sánh.
+A figure like **p95 = 600 ms** is insufficient without knowing:
+- Which endpoint or task.
+- Measurement window and sample count.
+- Incoming load and error rate.
+- Data/customer size distribution.
+- Running instance configuration and dependencies.
+- Target SLO for comparison.
 
-Tương tự, “một PR sửa 18 file” có thể do một refactor hợp lý, không nhất thiết do nợ. Hãy xem **lý do thay đổi** và các hệ quả thực sự.
+Likewise, "one PR edited 18 files" may result from a sensible refactor rather than debt. Examine the **reason for change** and actual outcomes.
 
-**Không tạo dashboard chỉ để có dashboard.** Metric chỉ tạo giá trị khi có người dùng để quyết định và khả năng thực hiện hành động phù hợp.
+**Never build dashboards just to have dashboards.** Metrics add value only when someone uses them to decide and has authority to act.
 
-## 13. Lập sổ theo dõi nợ kỹ thuật không biến thành kho TODO vô hạn
+## 13. Keeping a Debt Register Without Turning It into an Endless TODO Dump
 
-Một **debt register** hoặc backlog nợ kỹ thuật nên có đủ dữ liệu để xem lại, không chứa mọi lời phàn nàn về phong cách.
+A **debt register** or technical debt backlog needs enough data for re-evaluation without absorbing every stylistic complaint.
 
-Mẫu ghi nhận ngắn:
+Short record template:
 
 ~~~text
 ID:
-Tiêu đề:
-Phạm vi và chủ sở hữu:
-Quyết định hiện tại: ACCEPT / MONITOR / REPAY
-Bằng chứng: [test, incident, đo tải, lịch sử thay đổi]
-Rủi ro nếu giữ nguyên:
-Giới hạn/biện pháp bảo vệ hiện tại:
-Điều kiện còn được phép chấp nhận:
-Metric hoặc sự kiện cần theo dõi:
-Trigger và hành động tương ứng:
-Ngày xem lại / mốc phụ thuộc:
-Phương án xử lý và kiểm chứng:
-Liên kết tới ticket, ADR hoặc tài liệu liên quan:
+Title:
+Scope and owner:
+Current decision: ACCEPT / MONITOR / REPAY
+Evidence: [tests, incidents, load metrics, change history]
+Risk if kept as-is:
+Current limits / safeguards:
+Conditions under which acceptance stays valid:
+Metrics or events to monitor:
+Triggers and corresponding actions:
+Review date / dependency milestone:
+Remediation and verification plan:
+Links to related tickets, ADRs, or docs:
 ~~~
 
-Không phải mọi trường đều cần cho một khoản nợ rất nhỏ. Với nợ ở luồng thanh toán, quyền hoặc dữ liệu, nên ghi rõ hơn để tránh người mới hiểu sai.
+Not every field is needed for minor debt. For debt in payment, authorization, or data flows, be more thorough so newcomers do not misinterpret boundaries.
 
-### Trạng thái nên biểu diễn quyết định thật
+### Statuses Should Reflect Real Decisions
 
-Ví dụ một workflow đơn giản:
+Example simple workflow:
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện hạn chế] --> B[Đánh giá rủi ro và bằng chứng]
-    B --> C{Cần xử lý ngay?}
-    C -- Có --> D[Ưu tiên xử lý và kiểm chứng]
-    C -- Chưa --> E{Rủi ro có thể tăng theo điều kiện?}
-    E -- Có --> F[Theo dõi metric, trigger, owner]
-    E -- Không đáng kể trong phạm vi --> G[Chấp nhận có giới hạn và ngày xem lại]
-    F --> H{Trigger xảy ra?}
-    H -- Có --> D
-    H -- Chưa --> I[Đánh giá định kỳ]
+    A[Spot limitation] --> B[Assess risk and evidence]
+    B --> C{Needs fixing now?}
+    C -- Yes --> D[Prioritize fix and verify]
+    C -- No --> E{Can risk grow with conditions?}
+    E -- Yes --> F[Monitor metrics, triggers, owner]
+    E -- Negligible in scope --> G[Accept with bounds and review date]
+    F --> H{Trigger fired?}
+    H -- Yes --> D
+    H -- No --> I[Periodic review]
     I --> B
-    G --> J{Giả định thay đổi hoặc đến kỳ xem lại?}
-    J -- Có --> B
-    D --> K[Đóng khi có bằng chứng đáp ứng]
+    G --> J{Assumptions shifted or review date due?}
+    J -- Yes --> B
+    D --> K[Close when supporting evidence passes]
 ~~~
 
-Một khoản nợ **được chấp nhận** vẫn có thể **được theo dõi**. Ba nhãn trên là **quyết định ưu tiên/hành động chủ đạo**, không phải ba loại kỹ thuật loại trừ tuyệt đối. Khi bối cảnh thay đổi, trạng thái cần được cập nhật.
+An **accepted** debt item can still be **monitored**. The three labels express the **primary priority/action decision**, not mutually exclusive technical types. As context shifts, update status.
 
-### Tránh tồn đọng không còn ý nghĩa
+### Prune Stale Backlog Items
 
-Định kỳ cần hỏi:
-- Hạn chế này còn tồn tại trong code không?
-- Tính năng có còn được dùng không?
-- Giả định cũ có còn đúng không?
-- Một thay đổi khác đã vô tình giải quyết nó chưa?
-- Rủi ro có tăng/giảm không?
-- Ticket có owner không?
-- Trigger có tạo tín hiệu đáng tin không?
+Periodically ask:
+- Does this limitation still exist in code?
+- Is the feature still used?
+- Do old assumptions still hold?
+- Did another change resolve it incidentally?
+- Did risk grow or shrink?
+- Does the ticket have an owner?
+- Are triggers yielding reliable signals?
 
-Không nên chỉ gom thêm hàng trăm ticket “clean up” không có quyết định. Một backlog quá nhiều mục mơ hồ khiến các rủi ro thật bị chìm trong nhiễu.
+Do not keep piling up hundreds of decisionless "clean up" tickets. An overloaded vague backlog buries real risks in noise.
 
-## 14. Phân loại nợ để chọn cách xử lý phù hợp
+## 14. Classify Debt to Pick the Right Treatment
 
-Không phải mọi khoản nợ đều trả bằng cùng một công việc.
+Not all debt is paid with the same kind of work.
 
-| Loại nợ | Biểu hiện | Hướng xử lý có thể phù hợp |
+| Debt Category | Manifestation | Potentially Suitable Direction |
 | --- | --- | --- |
-| **Thiết kế/cấu trúc** | Coupling cao, lớp nhiều trách nhiệm, phụ thuộc vòng | Refactor theo ranh giới thay đổi, tách trách nhiệm, hợp đồng |
-| **Kiểm thử** | Không có test cho đường lỗi/hợp đồng quan trọng | Characterization tests, contract test, integration test |
-| **Dữ liệu/schema** | Thiếu constraint, schema cũ, quy tắc lịch sử mơ hồ | Migration có kiểm chứng, dữ liệu phiên bản, đối soát |
-| **Hiệu năng** | Trả toàn bộ tập dữ liệu, N+1, hot key | Đo điểm nghẽn, phân trang, batching, cache hoặc thay mô hình |
-| **Vận hành** | Thiếu timeout, retry, quan sát, runbook | Bổ sung giới hạn, telemetry, kiểm soát lỗi, diễn tập |
-| **Phụ thuộc/thư viện** | Phiên bản cũ, khó nâng, thiếu hỗ trợ | Nâng cấp có test, thay API, kế hoạch tương thích |
-| **Tài liệu/tri thức** | Quyết định quan trọng chỉ nằm trong trí nhớ | ADR, mô tả hợp đồng, sơ đồ phụ thuộc, ví dụ vận hành |
-| **Bảo mật** | Cơ chế kiểm tra yếu hoặc thiếu phân quyền | Đánh giá theo mức rủi ro và quy trình an ninh, không trì hoãn tùy tiện |
+| **Design / structure** | High coupling, multi-responsibility classes, circular dependencies | Refactor along change boundaries, split responsibilities, contracts |
+| **Testing** | Missing tests on critical error paths/contracts | Characterization tests, contract tests, integration tests |
+| **Data / schema** | Missing constraints, old schemas, vague historical rules | Verified migrations, versioned data, reconciliation |
+| **Performance** | Returning full datasets, N+1, hot keys | Measure bottlenecks, pagination, batching, caching, or model change |
+| **Operations** | Missing timeouts, retries, observability, runbooks | Add bounds, telemetry, error controls, game-day drills |
+| **Dependencies / libraries** | Old versions, hard to bump, EOL | Tested upgrades, API swaps, compatibility plans |
+| **Docs / knowledge** | Key decisions live only in memory | ADRs, contract specs, dependency diagrams, ops examples |
+| **Security** | Weak checks or missing authorization | Assess by risk and security process; never defer arbitrarily |
 
-Có thể một khoản nợ thuộc nhiều loại. Ví dụ, một repository quá phức tạp vừa khó test, vừa tạo truy vấn N+1. Khi lập kế hoạch, nên xác định **nguyên nhân có tác động lớn nhất** và bằng chứng cần có sau khi sửa.
+A single debt item can span multiple categories. For instance, an overly complex repository can be both hard to test and generate N+1 queries. When planning, pinpoint the **highest-impact root cause** and required post-fix evidence.
 
-## 15. Ưu tiên khoản nợ nào trước?
+## 15. Which Debt Should Be Prioritized First?
 
-Một hệ thống có thể có hàng chục khoản nợ. Để chọn, hãy đặt mỗi khoản vào bối cảnh **mục tiêu và kế hoạch thay đổi sắp tới**.
+A system may hold dozens of debt items. To choose, place each in the context of **goals and upcoming change plans**.
 
-### Các yếu tố ưu tiên
+### Prioritization Factors
 
-1. **Mức rủi ro hiện tại:** có thể gây lỗi nghiêm trọng, gián đoạn, mất dữ liệu hoặc lộ thông tin không?
-2. **Tác động đến roadmap:** một tính năng đã cam kết có bị chặn bởi cấu trúc cũ không?
-3. **Chi phí phát sinh nếu chờ:** có thêm dữ liệu, caller, service hoặc migration khó hơn không?
-4. **Tần suất đụng vào mã:** khu vực thay đổi hằng tuần có tạo “lãi nợ” nhiều hơn khu vực không đụng đến không?
-5. **Khả năng xử lý từng phần:** có bước giảm rủi ro nhỏ, ít phụ thuộc và đem lại lợi ích sớm không?
-6. **Mức chắc chắn của giải pháp:** đã có bằng chứng và hợp đồng đủ rõ hay cần spike/đo thêm?
-7. **Tác động người dùng:** có nâng độ tin cậy, tốc độ hoặc khả năng phục vụ rõ ràng không?
-8. **Chi phí cơ hội:** công việc này cạnh tranh với nghĩa vụ bắt buộc và vấn đề sản phẩm nào?
+1. **Current risk level:** could it cause severe bugs, outages, data loss, or leaks?
+2. **Roadmap impact:** is a committed feature blocked by old structures?
+3. **Cost of waiting:** will more data, callers, services, or harder migrations accumulate?
+4. **Code touch frequency:** does a weekly-edited area pay more "interest" than untouched code?
+5. **Ability to tackle piecewise:** is there a low-dependency, small risk-reduction step delivering early gains?
+6. **Solution certainty:** are evidence and contracts clear enough, or is a spike/measurement needed?
+7. **User impact:** does it noticeably improve reliability, speed, or availability?
+8. **Opportunity cost:** which mandatory duties and product needs compete for this capacity?
 
-### Ví dụ so sánh ba khoản nợ
+### Comparing Three Example Debt Items
 
-| Khoản nợ | Tình huống | Quyết định minh họa |
+| Debt Item | Situation | Illustrative Decision |
 | --- | --- | --- |
-| **A. Thiếu transaction đúng ở luồng trừ tồn kho** | Đã có đơn bị âm tồn kho khi xử lý đồng thời | **Xử lý ưu tiên cao**, không chỉ theo dõi |
-| **B. Báo cáo đồng bộ giới hạn 2.000 dòng** | Hiện tối đa 500 dòng, không lỗi, có hard limit và metric | **Chấp nhận + theo dõi** với trigger |
-| **C. Một helper cũ đặt tên khó hiểu** | Ít được dùng và sắp loại bỏ module | **Chấp nhận có thời hạn**; không đổi tên diện rộng vô ích |
+| **A. Missing proper transaction on inventory deduction** | Negative inventory already seen under concurrency | **High-priority fix**, not merely monitoring |
+| **B. Synchronous report capped at 2,000 rows** | Currently max 500 rows, zero errors, hard limit + metrics | **Accept + monitor** with triggers |
+| **C. Old helper with confusing variable names** | Rarely used and module retiring soon | **Time-boxed acceptance**; avoid pointless wide renaming |
 
-Quyết định có thể thay đổi hoàn toàn nếu bối cảnh khác. Nếu B sắp phục vụ 100 khách doanh nghiệp có hàng chục nghìn đơn, nợ B cần được xử lý **trước khi triển khai tính năng**. Nếu C bất ngờ thành code path quan trọng, cần đánh giá lại.
+Decisions can flip completely if context shifts. If B is about to serve 100 enterprise clients with tens of thousands of orders, debt B must be handled **before launching the feature**. If C suddenly becomes a critical code path, re-evaluate.
 
-### Không chỉ ưu tiên theo “dễ sửa”
+### Do Not Prioritize Solely by "Easy to Fix"
 
-Việc hoàn thành nhiều ticket nhỏ có thể tạo cảm giác năng suất nhưng không làm giảm rủi ro kỹ thuật quan trọng. Nên cân bằng **cải tiến nhỏ có giá trị** với những thay đổi phải thực hiện trước mốc bắt buộc.
+Closing many small tickets creates an illusion of productivity without lowering critical technical risk. Balance **valuable small wins** with changes required ahead of mandatory milestones.
 
-Một khoản nợ lớn có thể được chia thành các bước nhỏ: thêm test trước, tạo adapter, chuyển một caller, đo lại, sau đó di chuyển phần còn lại. Cách này giảm rủi ro hơn so với chờ có một khoảng thời gian dài để viết lại tất cả.
+Large debt can break into small steps: add tests first, create an adapter, move one caller, re-measure, then migrate the rest. That lowers risk compared to waiting for one big block of time to rewrite everything.
 
-## 16. “Xử lý nợ” có nhiều mức, không chỉ làm mới kiến trúc
+## 16. "Addressing Debt" Has Multiple Levels, Not Just Re-Architecting
 
-Có thể tổ chức các mức can thiệp theo mức độ và chi phí:
+Interventions can be organized by scope and cost:
 
-| Mức can thiệp | Ví dụ | Khi phù hợp |
+| Intervention Level | Example | When Suitable |
 | --- | --- | --- |
-| **Ngăn tổn hại trước mắt** | Limit, timeout, cảnh báo, ràng buộc DB, kiểm tra quyền | Cần giảm rủi ro ngay trong khi thiết kế dài hạn chưa sẵn sàng |
-| **Bao quanh bằng test** | Characterization test cho code cũ | Chuẩn bị refactor an toàn và phát hiện thay đổi ngoài ý muốn |
-| **Giảm coupling từng phần** | Trích policy, đưa I/O qua interface, tách logic thuần | Có một lý do thay đổi rõ và đường di chuyển nhỏ |
-| **Thay cấu trúc dữ liệu/luồng** | Phân trang, async job, batching, outbox | Đã có bằng chứng kiến trúc hiện tại không đáp ứng |
-| **Thay thế hoàn toàn** | Di chuyển sang service/module mới | Khi giải pháp hiện tại không thể sửa an toàn hoặc chi phí duy trì lớn hơn nhiều |
+| **Contain immediate harm** | Limits, timeouts, alerts, DB constraints, permission checks | Need immediate risk reduction while long-term design is unready |
+| **Wrap in tests** | Characterization tests for legacy code | Preparing safe refactors and catching unintended shifts |
+| **Reduce coupling piecewise** | Extract policy, push I/O behind interfaces, separate pure logic | Clear single reason to change and small migration path |
+| **Change data structures/flows** | Pagination, async jobs, batching, outbox | Evidence shows current architecture cannot keep up |
+| **Full replacement** | Move to new service/module | Current approach cannot be fixed safely or costs far more to maintain |
 
-**Bước giảm thiểu chưa đồng nghĩa đã trả hết nợ.** Với ví dụ báo cáo, hard limit giúp bảo vệ RAM nhưng người dùng có nhu cầu xuất dữ liệu lớn vẫn chưa được phục vụ. Đừng đóng ticket “đã giải quyết quy mô” chỉ vì thêm điều kiện **if (rows > limit)**.
+**Mitigation does not mean the debt is fully paid.** In the report example, a hard limit protects RAM, yet users needing large exports remain unserved. Never close a "scalability solved" ticket merely because you added `if (rows > limit)`.
 
-Ngược lại, sau một bước refactor nhỏ mà rủi ro và chi phí thay đổi đã đạt mục tiêu, **không nhất thiết** phải tiếp tục đến mức viết lại toàn bộ.
+Conversely, once a small refactor brings risk and change cost to target, there is **no need** to push all the way to a full rewrite.
 
-## 17. Kiểm thử trước khi refactor: bảo vệ hành vi nào?
+## 17. Testing Before Refactoring: Which Behavior to Protect?
 
-Một số code nợ khó đọc nhưng đang chứa những trường hợp biên quan trọng mà không ai còn nhớ. Trước khi thay nó, cần tìm hiểu hợp đồng thực.
+Hard-to-read debt code often encodes edge cases nobody remembers anymore. Before changing it, uncover the real contract.
 
-### Characterization test
+### Characterization Tests
 
-**Characterization test** ghi nhận hành vi đang có của một đoạn legacy để làm điểm so sánh khi sửa. Nó giúp phát hiện thay đổi ngoài dự kiến, nhưng **không chứng minh hành vi cũ luôn đúng**. Nếu code cũ tính sai số tiền, không nên biến sai lầm ấy thành hợp đồng vĩnh viễn.
+**Characterization tests** capture current legacy behavior as a baseline when editing. They detect unexpected changes, yet **do not prove old behavior was always right**. If legacy code miscalculates money, never enshrine that bug as a permanent contract.
 
-Quy trình hợp lý:
-1. Thu thập các trường hợp thực tế và điều kiện biên.
-2. Xác nhận với nghiệp vụ hành vi nào phải giữ, hành vi nào là lỗi cần sửa.
-3. Viết test cho hợp đồng đúng và ghi rõ những trường hợp đang sai.
-4. Refactor từng bước, chạy test hồi quy.
-5. Bổ sung integration test cho ranh giới thực mà unit test không mô phỏng.
-6. Đánh giá lại bằng chứng vận hành sau khi triển khai.
+Reasonable workflow:
+1. Gather real cases and boundary conditions.
+2. Confirm with business owners which behaviors to keep and which are bugs to fix.
+3. Write tests for the right contract and clearly label currently buggy cases.
+4. Refactor incrementally, running regression tests.
+5. Add integration tests for real boundaries that unit tests do not simulate.
+6. Re-evaluate operational evidence after deployment.
 
-### Kiểm thử những gì phụ thuộc vào loại nợ?
+### What to Test Based on Debt Type?
 
-- **Nợ thiết kế:** test hành vi công khai, ranh giới phụ thuộc và các điều kiện biên; tránh verify mọi helper private.
-- **Nợ database:** integration test với schema, transaction, index và dữ liệu đại diện.
-- **Nợ phân quyền:** test người được phép, không được phép, tài nguyên thuộc người khác và đường API phụ.
-- **Nợ hiệu năng:** load test với phân bố dữ liệu gần thực, p95/p99, tài nguyên và tỷ lệ lỗi.
-- **Nợ giao thức:** contract test cho producer/consumer, serialization/deserialization và phiên bản.
-- **Nợ dữ liệu lịch sử:** kiểm tra migration, đối soát số liệu và khả năng rollback hoặc replay.
+- **Design debt:** test public behavior, dependency boundaries, and edge conditions; avoid verifying every private helper.
+- **Database debt:** integration tests with real schema, transactions, indexes, and representative data.
+- **Authorization debt:** test allowed users, denied users, cross-user resources, and secondary API paths.
+- **Performance debt:** load tests with realistic data distributions, p95/p99, resources, and error rates.
+- **Protocol debt:** contract tests for producers/consumers, serialization/deserialization, and versioning.
+- **Historical data debt:** migration checks, numerical reconciliation, and rollback or replay ability.
 
-Một PR refactor “không đổi chức năng” vẫn có thể phá **tác dụng phụ, thời điểm, thứ tự, cache hoặc transaction**. Định nghĩa “không đổi hành vi” phải gắn với hợp đồng, không chỉ giá trị trả về trong vài test đơn giản.
+A "behavior-preserving" refactor PR can still break **side effects, timing, ordering, caching, or transactions**. "No behavior change" must tie to the contract, not just return values in a few simple tests.
 
-## 18. Nợ kỹ thuật với nhiều nhóm và phụ thuộc bên ngoài
+## 18. Technical Debt Across Multiple Teams and External Dependencies
 
-Một khoản nợ có thể không nằm hoàn toàn trong quyền kiểm soát của một nhóm:
-- Nhiều service dùng chung schema hoặc thư viện.
-- Một API cần giữ tương thích cho đối tác.
-- Database migration phụ thuộc lịch triển khai của nhóm vận hành.
-- Module cũ còn được một ứng dụng di động đã phát hành sử dụng.
-- Chính sách nghiệp vụ cần phê duyệt trước khi thay đổi.
+Debt may lie outside one team's sole control:
+- Multiple services share a schema or library.
+- An API must preserve compatibility for partners.
+- Database migrations depend on operations release windows.
+- An old module is still called by already-shipped mobile apps.
+- Business policies need sign-off before changing.
 
-Trong trường hợp đó, “owner” nên rõ:
-- Ai **quyết định** xử lý và mức chấp nhận rủi ro.
-- Ai **thực hiện** từng phần.
-- Ai **phê duyệt** thay đổi hợp đồng hoặc migration.
-- Ai **quan sát** tín hiệu trong thời gian chờ.
+In such cases, "owner" needs clarity:
+- Who **decides** treatment and risk acceptance level.
+- Who **executes** each piece.
+- Who **approves** contract or migration changes.
+- Who **monitors** signals in the interim.
 
-Không thể chỉ ghi “team liên quan phối hợp” rồi xem như đã có trách nhiệm.
+Writing "coordinating teams" does not count as assigning accountability.
 
-### Khi xử lý cần migration có kiểm soát
+### When Remediation Needs Controlled Migration
 
-Ví dụ thay API v1 bằng API v2:
-1. Định nghĩa hợp đồng v2 và mức tương thích cần thiết.
-2. Bổ sung adapter hoặc cơ chế hỗ trợ chuyển đổi.
-3. Cho consumer thử theo từng nhóm.
-4. Quan sát lỗi/mức sử dụng API cũ.
-5. Công bố mốc dừng hỗ trợ theo chính sách.
-6. Xóa đường cũ khi có bằng chứng consumer đã chuyển và có kế hoạch rollback phù hợp.
+Example replacing API v1 with API v2:
+1. Define the v2 contract and required compatibility level.
+2. Add adapters or transition support mechanisms.
+3. Onboard consumers in batches.
+4. Monitor legacy API errors/usage.
+5. Announce deprecation sunset dates per policy.
+6. Remove the legacy path once evidence shows consumers migrated and rollback plans fit.
 
-Trong thời gian chuyển, **hai phiên bản có thể cùng tồn tại có chủ đích**. Đó không nhất thiết là lặp tri thức xấu, nhưng phải có **nguồn hợp đồng chính thức**, test và điều kiện gỡ bỏ.
+During transition, **two versions may coexist intentionally**. That is not necessarily bad knowledge duplication, provided there is an **authoritative contract source**, tests, and removal conditions.
 
-## 19. Theo dõi lãi nợ bằng số liệu mà không đánh mất ngữ nghĩa
+## 19. Tracking Debt Interest Numerically Without Losing Meaning
 
-Nhóm có thể muốn tính **cost of debt** bằng giờ công. Đây là một **ước lượng quản trị**, có ích nếu dùng đúng phạm vi.
+Teams may want to calculate **cost of debt** in person-hours. This is a **management estimate**, helpful within proper bounds.
 
-Ví dụ minh họa:
+Illustrative example:
 
-- Một khu vực code khiến mỗi thay đổi mất thêm khoảng **2 giờ** để phối hợp và kiểm tra.
-- Trong quý trước có **8 thay đổi cùng loại**.
-- Chi phí phát sinh ước tính: **2 giờ × 8 = 16 giờ/quý**.
+- A code area adds ~**2 extra hours** per change for coordination and checks.
+- Last quarter had **8 similar changes**.
+- Estimated extra cost: **2 hours × 8 = 16 hours/quarter**.
 
-Nếu refactor ước tính tốn 12 giờ và giảm được phần lớn chi phí lặp, nó có thể đáng cân nhắc.
+If refactoring is estimated at 12 hours and eliminates most recurring cost, it may be worth considering.
 
-Nhưng không nên coi đây là phép tính hoàn chỉnh:
-- Số lần thay đổi quý sau có thể khác.
-- Hai giờ chỉ là ước tính, chưa chắc do một nguyên nhân duy nhất.
-- Refactor có thể làm phát sinh lỗi, review và migration.
-- Lợi ích còn gồm **giảm rủi ro** khó đổi ra giờ.
-- Có thể xuất hiện yêu cầu mới khiến giải pháp khác cần thiết.
+Do not treat this as a complete calculation:
+- Next quarter's change count may differ.
+- Two hours is an estimate, not necessarily from one single cause.
+- Refactoring itself introduces bugs, review, and migration effort.
+- Benefits include **risk reduction**, hard to convert into hours.
+- New requirements may arrive making a different solution necessary.
 
-Vì vậy, số liệu giờ công nên bổ sung cho **đánh giá rủi ro và hợp đồng**, không thay thế chúng.
+Therefore, person-hour figures should supplement **risk and contract assessments**, not replace them.
 
-### Chi phí xử lý cũng có độ bất định
+### Remediation Cost Also Carries Uncertainty
 
-Ước lượng “refactor 3 ngày” có thể tăng khi phát hiện:
-- Client ngoài đang dùng API.
-- Dữ liệu cũ không tuân theo mô hình mới.
-- Không có test hồi quy.
-- Module khác phụ thuộc ngầm vào thứ tự thao tác.
-- Cần migration và theo dõi sau triển khai.
+A "3-day refactor" estimate can grow upon discovering:
+- External clients calling the API.
+- Legacy data violating the new model.
+- Missing regression tests.
+- Other modules implicitly relying on execution order.
+- Required migration and post-deploy monitoring.
 
-Đôi khi **một spike ngắn** để đo, vẽ phụ thuộc và xác nhận hợp đồng có giá trị hơn việc cam kết giải pháp lớn trên thông tin thiếu.
+Sometimes a **short spike** to measure, map dependencies, and confirm contracts pays off better than committing to a large fix on thin information.
 
-## 20. Khi nào cần đánh giá lại một khoản nợ đã chấp nhận?
+## 20. When Must Accepted Debt Be Re-Evaluated?
 
-Ngay cả khi không có alert nào, vẫn cần đánh giá lại khi:
-- Số lượng khách hàng, dữ liệu hoặc lưu lượng tăng khác giả định.
-- Module bắt đầu được sửa thường xuyên hơn.
-- Có yêu cầu sản phẩm mới cần thay đổi cùng khu vực.
-- Thư viện hoặc nền tảng kết thúc hỗ trợ.
-- Hệ thống chịu nghĩa vụ bảo mật, quyền riêng tư hoặc tuân thủ mới.
-- Cơ chế vận hành/thành phần phụ thuộc thay đổi.
-- Có sự cố gần xảy ra (near miss) hoặc một lỗi khó phát hiện.
-- Công cụ kiểm thử mới làm chi phí xử lý nợ giảm đáng kể.
-- Tính năng dự kiến loại bỏ bị giữ lại lâu hơn kế hoạch.
-- Người sở hữu rời nhóm và tri thức chưa được chuyển giao.
+Even with zero alerts firing, re-evaluate when:
+- Customer count, data size, or traffic deviates from assumptions.
+- The module starts getting edited more frequently.
+- New product features require edits in the same area.
+- Libraries or platforms reach end of support.
+- System incurs new security, privacy, or compliance duties.
+- Operational setups or upstream dependencies change.
+- A near miss occurs or a subtle bug surfaces.
+- New testing tools sharply lower remediation cost.
+- A scheduled-for-retirement feature stays alive longer than planned.
+- The owner leaves the team without knowledge handover.
 
-Đây là các sự kiện có thể làm **thay đổi bài toán kinh tế và rủi ro**. Quyết định hợp lý năm trước chưa chắc còn hợp lý ở phiên bản sản phẩm hiện tại.
+These events can **change the economics and risk equation**. Last year's sound decision may no longer hold in today's product version.
 
-### Không đợi đến khi trigger trở thành sự cố
+### Do Not Wait Until Triggers Become Incidents
 
-Nếu biết một migration cần bốn tuần nhưng tính năng mới sẽ ra mắt sau hai tuần, trigger “khi phát sinh lỗi thì sửa” là quá muộn. Hãy xem **lead time** của việc xử lý và thiết lập ngưỡng sớm đủ để hoàn thành trước deadline.
+If you know a migration takes four weeks while a new feature launches in two weeks, triggering at "fix when errors happen" is too late. Factor in remediation **lead time** and set thresholds early enough to finish before deadlines.
 
-Với hệ thống quan trọng, có thể cần quyết định **không nhận thêm tải hoặc không ra mắt tính năng** cho tới khi rủi ro được giảm. Đây là một biện pháp kiểm soát chủ động, không phải thất bại của việc quản lý nợ.
+For critical systems, the right call can be **halting added load or delaying feature launch** until risk drops. That is proactive control, not a failure of debt management.
 
-## 21. Những sai lầm phổ biến trong quản lý nợ kỹ thuật
+## 21. Common Mistakes in Managing Technical Debt
 
-### 21.1. Gọi mọi điều không thích là nợ
+### 21.1. Calling Everything Disliked "Debt"
 
-Không có bằng chứng về rủi ro hoặc chi phí thay đổi, backlog sẽ tràn ngập các ticket về sở thích đặt tên và định dạng. Nên dùng formatter cho phần cơ học và ưu tiên những vấn đề có tác động thực.
+Without risk or change-cost evidence, backlogs flood with naming and formatting preferences. Use formatters for mechanical style and prioritize issues with real impact.
 
-### 21.2. Dùng nợ để hợp thức hóa bug nghiêm trọng
+### 21.2. Using Debt to Justify Severe Bugs
 
-Sai tiền, mất dữ liệu hoặc lộ thông tin là vấn đề cần phân loại nghiêm túc. Không nên chỉ ghi “technical debt, fix later” rồi bỏ qua quy trình sự cố/bảo mật.
+Wrong money, data loss, or data leaks require serious triage. Never mark "technical debt, fix later" and bypass incident/security workflows.
 
-### 21.3. Chấp nhận nhưng không giới hạn
+### 21.3. Accepting Without Bounds
 
-Một quyết định “giữ cách tải toàn bộ dữ liệu” mà không giới hạn đầu vào, không đo bộ nhớ và không có phản ứng khi vượt khả năng là chấp nhận rủi ro không rõ phạm vi.
+Deciding to "keep loading all data" with no input cap, no memory tracking, and no overflow response is accepting unbounded risk.
 
-### 21.4. Theo dõi nhưng không có chủ sở hữu
+### 21.4. Monitoring Without an Owner
 
-Một biểu đồ tăng chậm liên tục nhưng không có ai đánh giá và hành động sẽ chỉ ghi nhận rủi ro sau khi nó xảy ra.
+A slowly climbing chart with nobody reviewing or acting only records failure after it hits.
 
-### 21.5. Đặt ngưỡng nhưng không quy định hành động
+### 21.5. Setting Thresholds Without Defining Actions
 
-“p95 trên 400 ms” là một con số. Cần biết khi nó xảy ra thì **ai làm gì**, trong thời hạn nào, có hạn chế tăng tải hay không.
+"p95 over 400 ms" is just a number. Know **who does what** when it hits, within what timeframe, and whether load growth stops.
 
-### 21.6. Ưu tiên theo số dòng hoặc điểm code smell
+### 21.6. Prioritizing by Line Count or Code Smell Score
 
-Một lớp dài có thể ổn định, trong khi một điều kiện ngắn thiếu kiểm tra quyền có thể nguy hiểm. Độ dài và duplication score chỉ là tín hiệu cần điều tra.
+A long class can be stable, whereas a short conditional missing a permission check can be dangerous. Length and duplication scores are only signals to investigate.
 
-### 21.7. Viết lại toàn bộ thay vì sửa nguyên nhân
+### 21.7. Rewriting Everything Instead of Fixing the Cause
 
-Một rewrite lớn có thể tái tạo những lỗi tương tự, bỏ sót các trường hợp biên và làm mất hợp đồng hiện hữu. Nên xem có thể giảm rủi ro bằng bước nhỏ không.
+A big rewrite can recreate similar bugs, drop edge cases, and break existing contracts. Check if small steps reduce risk first.
 
-### 21.8. Refactor không có test bảo vệ
+### 21.8. Refactoring Without Protective Tests
 
-Nếu không biết code cũ đang làm gì, rất khó khẳng định refactor giữ nguyên hành vi. Trước hết cần xác định hợp đồng và kiểm thử tương ứng.
+Without knowing what legacy code does, preserving behavior is hard to claim. Establish contracts and matching tests first.
 
-### 21.9. Đóng ticket sau khi thêm một workaround
+### 21.9. Closing Tickets After Adding a Workaround
 
-Bổ sung timeout hoặc hard limit có thể là bước giảm thiểu, nhưng không giải quyết toàn bộ yêu cầu quy mô hoặc độ bền của luồng. Phân biệt **mitigated** và **resolved** khi cần.
+Adding a timeout or hard limit can mitigate risk without solving full scalability or resilience needs. Distinguish **mitigated** from **resolved** where appropriate.
 
-### 21.10. Không xem lại quyết định đã cũ
+### 21.10. Never Revisiting Outdated Decisions
 
-Nợ được chấp nhận khi có 100 khách không mặc nhiên còn chấp nhận được khi có 100.000 khách. Đặt lịch hoặc sự kiện đánh giá lại.
+Debt accepted at 100 customers is not automatically acceptable at 100,000 customers. Set schedules or events to re-evaluate.
 
-## 22. Case study: quyết định xử lý nợ ở hệ thống đơn hàng
+## 22. Case Study: Debt Decisions in an Order System
 
-Một nhóm quản lý dịch vụ đặt hàng có ba khoản nợ:
+A team managing an ordering service faces three debt items:
 
-**Khoản A — Quy tắc phí vận chuyển lặp ở ba nơi.** Một lần thay đổi ngưỡng tháng trước đã làm preview khác checkout. Dù nhóm sửa ngay lỗi, nguy cơ lặp lại vẫn còn.
+**Item A — Shipping fee rule duplicated in three places.** A threshold change last month made preview differ from checkout. Though the team fixed the immediate bug, recurrence risk remains.
 
-**Khoản B — Xuất lịch sử đồng bộ.** Báo cáo hiện trả tối đa 2.000 dòng, có metric và test. Một khách hàng mới dự kiến có 20.000 đơn sau đợt onboarding sắp tới.
+**Item B — Synchronous history export.** Report currently returns up to 2,000 rows with metrics and tests. A newly onboarded customer is expected to have 20,000 orders soon.
 
-**Khoản C — Class LegacyEmailFormatter dài và khó đọc.** Class này ít thay đổi, chỉ dùng ở tính năng đã có kế hoạch ngừng hoạt động, chưa ghi nhận lỗi phát sinh.
+**Item C — Long, hard-to-read LegacyEmailFormatter class.** Rarely changed, used only in a feature with a scheduled shutdown date, zero logged bugs.
 
-### Phân tích khoản A
+### Analysis of Item A
 
-**Bằng chứng:** Đã có lệch kết quả nghiệp vụ thực tế, và cùng quy tắc xuất hiện ở nhiều nơi.
+**Evidence:** Actual business mismatch already occurred, and the same rule sits in multiple places.
 
-**Quyết định:** Ưu tiên **xử lý**. Tạo một nơi sở hữu chính sách phí, test dưới/bằng/trên ngưỡng và đảm bảo các entry point dùng cùng hợp đồng. Không tự áp chính sách mới để sửa lại dữ liệu hóa đơn đã chốt.
+**Decision:** Prioritize **paying down**. Create one policy owner, test below/at/above thresholds, and ensure entry points share the contract. Do not retroactively apply the new policy to alter finalized invoices.
 
-**Điều kiện hoàn tất:** Không còn bản sao quyết định chính sách ở các luồng tạo đơn; test và dữ liệu đối soát xác nhận kết quả nhất quán.
+**Closure criteria:** No duplicate policy decisions remain across order creation flows; tests and reconciliation confirm consistent results.
 
-### Phân tích khoản B
+### Analysis of Item B
 
-**Bằng chứng:** Dữ liệu hiện nhỏ, nhưng mốc mở rộng sắp đến vượt xa hard limit và khả năng hiện tại.
+**Evidence:** Current data is small, yet an upcoming expansion milestone far exceeds the hard limit and current capacity.
 
-**Quyết định:** Không chờ metric “vượt 2.000” rồi mới bắt đầu. **Xử lý trước khi onboarding** bằng phân trang hoặc xuất nền, dựa trên yêu cầu khách hàng. Có thể tạm giữ giới hạn để bảo vệ service trong thời gian triển khai.
+**Decision:** Do not wait for metrics to "cross 2,000." **Pay down before onboarding** via pagination or async export based on customer needs. Temporarily keep the cap to protect the service during rollout.
 
-**Điều kiện hoàn tất:** Test tải trên tập dữ liệu có 20.000 đơn/khách; xác nhận quyền, dữ liệu đầy đủ, timeout, trạng thái job và hành vi khi xuất thất bại.
+**Closure criteria:** Load tests on 20,000 orders/customer pass; permissions, completeness, timeouts, job states, and failure handling verified.
 
-### Phân tích khoản C
+### Analysis of Item C
 
-**Bằng chứng:** Mã khó đọc nhưng ít thay đổi; kế hoạch loại bỏ tính năng có mốc cụ thể.
+**Evidence:** Hard-to-read code yet rarely changed; feature retirement has a concrete date.
 
-**Quyết định:** **Chấp nhận có thời hạn** và chỉ sửa bug hoặc bảo mật bắt buộc. Ghi rõ mốc sunset, owner và điều kiện đánh giá lại nếu thời điểm ngừng sử dụng bị lùi.
+**Decision:** **Time-boxed acceptance**, fixing only mandatory bugs or security flaws. Record sunset date, owner, and re-evaluation condition if retirement slips.
 
-**Điều kiện xem lại:** Nếu tính năng tiếp tục hoạt động quá kế hoạch hoặc xuất hiện nhu cầu thay đổi đáng kể, đánh giá lại nợ thay vì mặc định giữ nguyên.
+**Review condition:** If the feature lives past schedule or significant change demand appears, re-evaluate debt instead of keeping it by default.
 
-### Kết luận case study
+### Case Study Conclusion
 
-Ba khoản đều có thể được gọi là nợ, nhưng **quyết định đúng không giống nhau**. A đã gây sai hành vi, B sắp chặn một cam kết sản phẩm, C có thể không đáng đầu tư lớn trước khi bị loại bỏ. Chất lượng quyết định đến từ **bằng chứng, điều kiện và trách nhiệm**, không từ việc gắn nhãn “technical debt”.
+All three items can be called debt, yet **the right decisions differ**. A already broke behavior, B is about to block a product commitment, and C may not merit heavy investment before removal. Decision quality comes from **evidence, conditions, and accountability**, not slapping on a "technical debt" tag.
 
-## 23. Mẫu ghi quyết định thực tế: ngắn nhưng kiểm tra được
+## 23. Practical Decision Record Template: Short Yet Verifiable
 
-Một ghi chú một trang có thể viết như sau:
+A one-page note can read:
 
 ~~~text
 DEBT: REPORT-SYNC-017
-Quyết định ngày: [ngày đánh giá]
-Chủ sở hữu: [người/nhóm chịu trách nhiệm]
+Decision date: [assessment date]
+Owner: [responsible person/team]
 
-Vấn đề:
-Báo cáo lịch sử đơn hiện trả danh sách trong một request đồng bộ.
-Khi số dòng lớn, có nguy cơ tăng thời gian chờ và bộ nhớ.
+Issue:
+Order history report currently returns a list in one synchronous request.
+At high row counts, latency and memory pressure risk growing.
 
-Bằng chứng hiện tại:
-[phân bố số dòng, p95/p99, tỷ lệ lỗi, load test, giới hạn tài nguyên]
+Current evidence:
+[row-count distribution, p95/p99, error rate, load tests, resource limits]
 
-Quyết định:
-CHẤP NHẬN TẠM + THEO DÕI.
+Decision:
+TEMPORARILY ACCEPT + MONITOR.
 
-Điều kiện còn được chấp nhận:
-- Chỉ phục vụ phạm vi sản phẩm đã xác nhận.
-- Giới hạn 2.000 dòng được thực thi ở tầng truy xuất dữ liệu.
-- Vượt giới hạn trả thông báo rõ, không âm thầm cắt dữ liệu.
-- Không có lỗi/vi phạm SLO chưa được xử lý.
+Conditions where acceptance holds:
+- Serves only confirmed product scope.
+- 2,000-row cap enforced at data-retrieval layer.
+- Exceeding cap returns clear message, never silently truncates.
+- No unresolved SLO breaches or bugs.
 
-Theo dõi:
-- Số dòng theo request và theo nhóm khách.
-- p95/p99 endpoint, lỗi, heap/GC.
-- Review mỗi tháng.
+Monitoring:
+- Row counts per request and per customer tier.
+- Endpoint p95/p99, errors, heap/GC.
+- Monthly review.
 
-Trigger:
-- Số dòng thường xuyên > 1.500 hoặc SLO xấu đi theo ngưỡng đã đặt:
-  đánh giá và lên kế hoạch.
-- Cam kết phục vụ khách > 2.000 dòng:
-  triển khai giải pháp mới trước ngày ra mắt.
-- Lỗi cạn tài nguyên hoặc rủi ro nghiêm trọng:
-  xử lý theo quy trình sự cố, không chờ review định kỳ.
+Triggers:
+- Row counts routinely > 1,500 or SLO degrades past set threshold:
+  re-evaluate and schedule work.
+- Commitment to serve customers > 2,000 rows:
+  ship new solution before launch date.
+- Resource exhaustion or severe risk:
+  handle via incident process without waiting for periodic review.
 
-Hướng xử lý:
-Phân trang ổn định hoặc xuất bất đồng bộ có job ID;
-giữ bảo vệ quyền và kiểm soát dữ liệu.
+Treatment direction:
+Stable pagination or async export with job ID;
+maintain permission checks and data controls.
 
-Điều kiện đóng:
-Test chức năng/tích hợp/tải đạt trên workload mục tiêu,
-số liệu vận hành được theo dõi, rollback rõ ràng.
+Closure criteria:
+Functional/integration/load tests pass on target workload,
+ops metrics monitored, rollback clear.
 ~~~
 
-Mẫu chỉ hữu ích nếu số liệu, owner và mốc được **điền thật và cập nhật**. Đừng sao chép ngưỡng minh họa sang dự án khác mà không xác nhận ràng buộc.
+The template helps only if numbers, owners, and dates are **filled truthfully and kept current**. Never copy illustrative thresholds into another project without confirming constraints.
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-### Bài tập 1 — Phân loại ba quyết định
+### Exercise 1 — Classify Three Decisions
 
-Cho ba tình huống:
+Given three situations:
 
-1. Một đoạn xử lý cũ có tên biến khó hiểu nhưng sẽ ngừng sử dụng sau 6 tuần; chưa có lỗi ghi nhận.
-2. Một module thường xuyên bị lỗi hồi quy vì thiếu test; quý tới sẽ có nhiều thay đổi lớn trong module.
-3. API xuất dữ liệu đang nhanh với 200 dòng, nhưng số dòng của khách lớn đã tăng lên 1.800 và giới hạn đồng bộ là 2.000.
+1. An old processor has confusing variable names but retires in 6 weeks; zero logged bugs.
+2. A module suffers frequent regressions from missing tests; major changes arrive next quarter.
+3. A data export API is fast at 200 rows, yet large customers grew to 1,800 rows while the sync limit is 2,000.
 
-Hãy chọn **chấp nhận, theo dõi hoặc xử lý** cho từng trường hợp và nêu **điều kiện làm thay đổi quyết định**.
+Choose **accept, monitor, or pay down** for each case and state **conditions that would flip the decision**.
 
-*Gợi ý:* Cần xét deadline, mức rủi ro, kế hoạch thay đổi và khoảng cách tới giới hạn. Không nên dựa vào tên gọi của mùi mã.
+*Hint:* Weigh deadlines, risk level, upcoming changes, and headroom to limits. Avoid judging by code smell names.
 
-### Bài tập 2 — Biến một TODO mơ hồ thành quyết định
+### Exercise 2 — Turn a Vague TODO into a Decision
 
-TODO hiện có:
+Existing TODO:
 
 ~~~java
 // TODO: performance is bad; rewrite later.
 ~~~
 
-Hãy viết lại thành ghi chú nợ gồm:
-- Hạn chế kỹ thuật cụ thể.
-- Hợp đồng người dùng bị ảnh hưởng.
-- Bằng chứng cần đo.
-- Người chịu trách nhiệm.
-- Ngưỡng đánh giá lại.
-- Hành động nếu vượt ngưỡng.
-- Tiêu chí xác nhận sau xử lý.
+Rewrite as a debt note covering:
+- Specific technical limitation.
+- Affected user contract.
+- Evidence to measure.
+- Accountable owner.
+- Re-evaluation threshold.
+- Action if threshold is crossed.
+- Post-treatment verification criteria.
 
-*Gợi ý:* Nếu chưa có bằng chứng định lượng, ghi **cần đo gì và trong giai đoạn nào** thay vì tự bịa con số.
+*Hint:* Without quantitative evidence yet, state **what to measure and over what period** instead of inventing numbers.
 
-### Bài tập 3 — Rủi ro không nên để chờ
+### Exercise 3 — Risk That Should Not Wait
 
-Một API cho phép người dùng truy cập tài liệu của người khác khi đoán được ID, nhưng ticket được đánh nhãn “technical debt, low priority”.
+An API lets users access others' documents by guessing IDs, yet the ticket is marked "technical debt, low priority."
 
-Hãy giải thích vì sao nhãn đó không phù hợp để trì hoãn, cần kiểm tra điều gì và cách phân công xử lý.
+Explain why that label is wrong for delaying it, what needs checking, and how to assign remediation.
 
-*Gợi ý:* Đây là vấn đề phân quyền ở ranh giới tài nguyên. Ưu tiên theo mức ảnh hưởng và quy trình bảo mật.
+*Hint:* This is an authorization issue at a resource boundary. Prioritize by impact and security process.
 
-### Bài tập 4 — Viết trigger có hai ngưỡng
+### Exercise 4 — Write a Two-Tier Trigger
 
-Một dịch vụ đọc dữ liệu đồng bộ có p95 tăng từ 120 ms lên 250 ms trong ba tháng. SLO mục tiêu là p95 không quá 400 ms. Nhóm chưa biết mức tăng do tải hay do truy vấn.
+A synchronous read service saw p95 climb from 120 ms to 250 ms in three months. Target SLO is p95 at most 400 ms. The team does not yet know if the rise comes from load or queries.
 
-Hãy đề xuất:
-- Ngưỡng **bắt đầu điều tra**.
-- Ngưỡng **bắt buộc hành động/giới hạn mở rộng**.
-- Cách xác định cửa sổ đo và lượng mẫu.
-- Thêm những metric nào để xác định điểm nghẽn.
-- Điều kiện cho phép kết luận chỉ cần tăng tài nguyên hay phải sửa truy vấn.
+Propose:
+- **Start investigation** threshold.
+- **Mandatory action / scaling freeze** threshold.
+- How to define measurement windows and sample sizes.
+- Additional metrics to locate the bottleneck.
+- Criteria distinguishing when scaling resources suffices vs. fixing queries.
 
-*Gợi ý:* Không nhất thiết đưa ngưỡng cụ thể khi chưa có dữ liệu; quan trọng là quy tắc quyết định có thể kiểm chứng.
+*Hint:* Specific thresholds are unnecessary without data; what matters is a verifiable decision rule.
 
-### Bài tập 5 — Kiểm tra điều kiện đóng nợ
+### Exercise 5 — Verify Debt Closure Conditions
 
-Nhóm refactor một service, giảm số dòng mã 30% và đóng ticket “technical debt resolved”.
+A team refactors a service, cuts lines of code by 30%, and closes the ticket "technical debt resolved."
 
-Hãy trả lời:
-- Giảm số dòng có chứng minh nợ đã hết không?
-- Test nào bảo vệ hành vi và tác dụng phụ?
-- Metric nào chứng minh chi phí thay đổi hoặc rủi ro đã giảm?
-- Còn sự phụ thuộc hoặc cấu hình nào giữ nợ tồn tại không?
+Answer:
+- Does cutting lines prove debt is gone?
+- Which tests protect behavior and side effects?
+- Which metrics prove change cost or risk dropped?
+- Could lingering dependencies or configs keep debt alive?
 
-*Gợi ý:* Điều kiện đóng phải gắn với **mục tiêu ban đầu**, không phải một chỉ số dễ đo nhưng chưa liên hệ với rủi ro.
+*Hint:* Closure conditions must tie to the **original goal**, not an easy-to-measure metric unrelated to risk.
 
-### Bài tập 6 — Debt register có version và owner
+### Exercise 6 — Debt Register with Versions and Owners
 
-Một nhóm có 50 ticket nợ, 20 ticket không có owner, 15 ticket có mô tả “clean up code”, 10 ticket đã tồn tại hơn 2 năm mà chưa ai xem lại.
+A team has 50 debt tickets: 20 lack owners, 15 say "clean up code," and 10 are over 2 years old without review.
 
-Hãy đề xuất quy trình 30 ngày để:
-- Xác minh những ticket còn liên quan.
-- Gộp hoặc đóng ticket không còn giá trị.
-- Ưu tiên các rủi ro cao.
-- Giao owner cho những mục cần theo dõi.
-- Thiết lập lịch/trigger đánh giá lại.
-- Đưa hoạt động kiểm chứng vào kế hoạch phát triển mà không chiếm toàn bộ năng lực nhóm.
+Propose a 30-day cleanup process to:
+- Verify which tickets still apply.
+- Merge or close obsolete tickets.
+- Prioritize high risks.
+- Assign owners to monitored items.
+- Set re-evaluation schedules/triggers.
+- Weave verification into development plans without consuming all team capacity.
 
-*Gợi ý:* Mục tiêu không phải làm số ticket về 0 bằng cách xóa nhãn, mà là có danh sách **quyết định thực sự được quản lý**.
+*Hint:* The goal is not hitting 0 tickets by wiping tags, but maintaining a list of **actively managed decisions**.
 
-## 25. Tự kiểm tra kiến thức
+## 25. Knowledge Self-Check
 
-**Câu 1.** Một đoạn code khó đọc có mặc nhiên phải refactor ngay không?
+**Question 1.** Must hard-to-read code always be refactored right away?
 
-*Trả lời:* Không. Cần xem mức rủi ro, tần suất thay đổi, chi phí trì hoãn, kế hoạch sản phẩm và khả năng kiểm chứng. Có thể chấp nhận có thời hạn nếu rủi ro được kiểm soát.
+*Answer:* No. Weigh risk level, change frequency, cost of delay, product plans, and verifiability. Time-boxed acceptance is viable if risks are controlled.
 
-**Câu 2.** Chấp nhận nợ có nghĩa là không cần theo dõi gì nữa?
+**Question 2.** Does accepting debt mean no further tracking is needed?
 
-*Trả lời:* Không. Quyết định chấp nhận nên có phạm vi, điều kiện vẫn còn phù hợp và mốc hoặc sự kiện đánh giá lại.
+*Answer:* No. An acceptance decision needs scope, conditions under which it remains valid, and a review date or event.
 
-**Câu 3.** Theo dõi p95 nhưng không có người nhận cảnh báo và không có hành động khi vượt ngưỡng đã đủ chưa?
+**Question 3.** Watching p95 with no alert recipient and no action on breach—is that enough?
 
-*Trả lời:* Chưa. Theo dõi phải gắn với owner, ngưỡng có ý nghĩa, thời điểm và phản ứng cụ thể.
+*Answer:* No. Monitoring must connect to an owner, meaningful thresholds, timing, and concrete responses.
 
-**Câu 4.** Một khoản nợ về thiếu kiểm tra quyền có thể được giữ mãi chỉ vì chi phí sửa cao?
+**Question 4.** Can missing permission checks be kept indefinitely just because fixing costs a lot?
 
-*Trả lời:* Không nên. Đây có thể là vấn đề bảo mật nghiêm trọng, cần phân loại và xử lý theo quy trình và mức ảnh hưởng, không lấy nhãn nợ để trì hoãn vô thời hạn.
+*Answer:* Should not be. This can be a severe security issue requiring triage and remediation by process and impact, never deferred indefinitely under a debt label.
 
-**Câu 5.** Thêm hard limit cho một API xử lý dữ liệu lớn có đồng nghĩa đã trả hết nợ hiệu năng?
+**Question 5.** Adding a hard limit to a big-data API—does that mean performance debt is fully paid?
 
-*Trả lời:* Không. Nó có thể chỉ là biện pháp giảm thiểu. Nếu sản phẩm cần xử lý lượng dữ liệu vượt limit, phải có giải pháp đáp ứng hợp đồng và test phù hợp.
+*Answer:* No. It may only be a mitigation. If the product requires exceeding that limit, build a contract-compliant solution with proper tests.
 
-**Câu 6.** Vì sao “sửa khi code này được đụng tới” là một trigger chưa đủ rõ?
+**Question 6.** Why is "fix next time we touch this code" an unclear trigger?
 
-*Trả lời:* Nó không nêu loại thay đổi, mức rủi ro, hành động bắt buộc và thời hạn. Một thay đổi nhỏ không liên quan chưa chắc là thời điểm phù hợp; một mốc ra mắt lớn có thể đòi hỏi xử lý trước.
+*Answer:* It lacks change type, risk level, mandatory action, and deadline. An unrelated minor edit may not be the right moment; a major launch may demand fixing earlier.
 
-**Câu 7.** Điều gì chứng minh một refactor thật sự giảm nợ?
+**Question 7.** What proves a refactor truly reduced debt?
 
-*Trả lời:* Bằng chứng bám mục tiêu như ít nơi phải sửa khi đổi quy tắc, test và hợp đồng rõ hơn, giảm lỗi hồi quy, cải thiện chỉ số vận hành hoặc loại bỏ rủi ro đã ghi nhận — không chỉ số dòng giảm.
+*Answer:* Goal-aligned evidence such as fewer edit sites per rule change, clearer tests and contracts, fewer regressions, improved ops metrics, or eliminated documented risks—not merely fewer lines.
 
-**Câu 8.** Nợ kỹ thuật và bug có giống nhau không?
+**Question 8.** Are technical debt and bugs identical?
 
-*Trả lời:* Không hoàn toàn. Nợ mô tả đánh đổi làm tăng chi phí/rủi ro về sau; bug là hành vi hiện tại không đúng kỳ vọng. Một khoản nợ có thể gây bug, nhưng bug nghiêm trọng cần được xử lý theo tác động thật.
+*Answer:* Not completely. Debt describes trade-offs raising future cost/risk; bugs are current behavior violating expectations. Debt can cause bugs, yet severe bugs require treatment by actual impact.
 
-**Câu 9.** Vì sao một quyết định chấp nhận hợp lý hôm nay có thể sai trong sáu tháng nữa?
+**Question 9.** Why can a sound acceptance decision today become wrong six months later?
 
-*Trả lời:* Do tải, dữ liệu, roadmap, ràng buộc bảo mật/tuân thủ, mức phụ thuộc và chi phí xử lý thay đổi. Quyết định phải được xem lại khi giả định không còn đúng.
+*Answer:* Because load, data, roadmaps, security/compliance constraints, dependencies, and fix costs shift. Decisions must be revisited when assumptions break.
 
-**Câu 10.** Người sở hữu nợ chỉ cần được ghi tên trong ticket?
+**Question 10.** Is naming an owner inside the ticket enough?
 
-*Trả lời:* Không. Người sở hữu cần có trách nhiệm kiểm tra tín hiệu, đánh giá trigger, đưa quyết định vào kế hoạch và bảo đảm hành động được thực hiện hoặc chuyển giao rõ ràng.
+*Answer:* No. The owner must actively review signals, assess triggers, schedule decisions into plans, and ensure actions execute or hand off clearly.
 
-## Ghi nhớ
+## Takeaway
 
-**Chấp nhận, theo dõi hoặc xử lý nợ kỹ thuật** là ba quyết định cần dựa trên **bằng chứng, rủi ro, phạm vi và điều kiện rõ ràng**. Chấp nhận khi giới hạn hiện tại đủ an toàn và lợi ích sửa ngay chưa tương xứng; theo dõi khi tác động phụ thuộc vào tải, thay đổi hoặc mốc tương lai; xử lý khi nợ đã gây rủi ro đáng kể, chặn yêu cầu bắt buộc hoặc vượt ngưỡng đã cam kết. Mỗi quyết định nên nói rõ **ai chịu trách nhiệm, điều gì được đo, khi nào phải đánh giá lại, hành động nào sẽ xảy ra và bằng chứng nào cho phép đóng nợ**. Quản lý nợ tốt không nhằm xóa mọi mùi mã, mà nhằm bảo vệ khả năng **đáng tin cậy, dễ hiểu và dễ thay đổi** của hệ thống theo thời gian.
+**Accepting, monitoring, or paying down technical debt** are three decisions requiring **evidence, risk assessment, scope, and explicit conditions**. Accept when current limits are safe enough and immediate fixes do not justify the cost; monitor when impact hinges on load, changes, or future milestones; pay down when debt causes significant risk, blocks mandatory needs, or breaches committed thresholds. Every decision should state **who is accountable, what is measured, when to re-evaluate, what action triggers, and what evidence permits closing the debt**. Good debt management does not aim to erase every code smell, but to protect the system's **reliability, understandability, and changeability** over time.

@@ -1,185 +1,185 @@
-# Phân biệt bảo đảm toán học với kết quả thực nghiệm
+# Distinguishing Mathematical Guarantees from Empirical Results
 
-Khi đánh giá thuật toán **xấp xỉ** và **kinh nghiệm (heuristic)**, chúng ta thường gặp hai phát biểu rất khác nhau:
+When evaluating **approximation** and **heuristic** algorithms, we frequently encounter two very different claims:
 
-> **Bảo đảm toán học:** “Với mọi đầu vào hợp lệ thuộc mô hình đã nêu, kết quả của thuật toán không tệ hơn 2 lần tối ưu.”
+> **Mathematical guarantee:** “For every valid input in the stated model, the algorithm's output is at most 2 times the optimum.”
 
-> **Kết quả thực nghiệm:** “Trong 3.820 trường hợp đã thử, không có kết quả nào tệ hơn 2 lần tối ưu.”
+> **Empirical result:** “Across 3,820 tested cases, no result exceeded 2 times the optimum.”
 
-Phát biểu đầu là một định lý **nếu có chứng minh đúng và giả thiết được thỏa**. Phát biểu sau chỉ nói về **tập dữ liệu, môi trường và phương pháp đo cụ thể**; 3.820 lần kiểm tra thành công **không tự chứng minh** điều sẽ xảy ra với mọi đầu vào khác. Ngược lại, một bảo đảm tỷ lệ 2 không có nghĩa thuật toán sẽ tệ đến mức đó trong mọi bài toán thực tế: nhiều lần nó có thể tìm đúng tối ưu.
+The first statement is a theorem **if backed by a valid proof and satisfied assumptions**. The second speaks solely about a **specific dataset, environment, and measurement setup**; 3,820 passing checks **do not automatically prove** what happens on other inputs. Conversely, a factor-2 guarantee does not mean the algorithm performs that poorly on every practical input: often it finds the exact optimum.
 
-Bài thuộc nhóm **Xấp xỉ và kinh nghiệm** của Computer Science Algorithms. Trọng tâm là phân biệt **định lý đúng đắn, cận độ phức tạp, tỷ lệ xấp xỉ, kết quả trung bình theo phân phối, cận xác suất** với **benchmark, thí nghiệm, mô phỏng và quan sát hữu hạn**. Ta dùng bài toán **k-center trên trục số** để xây dựng một minh họa đầy đủ: thuật toán chọn tâm xa nhất có bảo đảm xấp xỉ **2 lần tối ưu** theo bất đẳng thức tam giác; một heuristic chọn k điểm đầu có thể tệ tùy ý. Bài có chứng minh, phản ví dụ khi mất giả thiết metric, oracle tìm tối ưu, chương trình **Java 17 chạy độc lập**, kết quả thống kê trên 3.820 trường hợp, và bài tập có đáp án.
+This lesson belongs to **Approximation and Heuristics** in Computer Science Algorithms. The focus is distinguishing **correctness theorems, complexity bounds, approximation ratios, distributional expected bounds, and probabilistic bounds** from **benchmarks, experiments, simulations, and finite observations**. We use **1D k-center** as a full illustration: the farthest-first traversal algorithm carries a **2-approximation** guarantee via the triangle inequality, whereas a “first-k points” heuristic can be arbitrarily bad. The lesson includes proofs, a non-metric counterexample, an exact brute-force oracle, a **standalone Java 17 program**, exhaustive statistics across 3,820 cases, and exercises with answers.
 
-## 1. Bảo đảm toán học nói về điều gì?
+## 1. What Does a Mathematical Guarantee State?
 
-Một kết luận toán học về thuật toán phải cho biết ít nhất bốn yếu tố:
+A mathematical conclusion about an algorithm must specify at least four elements:
 
-1. **Đầu vào hợp lệ:** đồ thị có trọng số không âm, khoảng cách có thỏa bất đẳng thức tam giác, đa giác có đơn hay không, n và k nằm trong miền nào?
-2. **Đối tượng cần đo:** thuật toán có trả nghiệm hợp lệ không, giá trị mục tiêu có gần tối ưu không, thời gian/bộ nhớ có giới hạn gì?
-3. **Lượng từ:** đúng với **mọi** đầu vào, với xác suất ít nhất 1−δ trên lựa chọn ngẫu nhiên, hay chỉ là **kỳ vọng** theo một phân phối đã cho?
-4. **Chứng minh:** bất biến, quy nạp, đếm tổ hợp, bất đẳng thức, phân tích xác suất hoặc phép biến đổi đúng nào bảo vệ kết luận?
+1. **Valid inputs:** nonnegative edge weights, triangle-inequality distances, simple polygons, what ranges n and k lie in.
+2. **Quantity measured:** does the algorithm return a valid solution, how close is its objective to optimal, what time/space bounds apply?
+3. **Quantifier:** holds for **all** inputs, with probability at least 1−δ over internal randomness, or only **in expectation** over a given distribution?
+4. **Proof:** which invariant, induction, combinatorial counting, inequality, probabilistic analysis, or valid transformation establishes the claim?
 
-Ví dụ:
+Example:
 
 ~~~text
-Voi moi tap diem huu han tren duong thang
-va 1 <= k <= n,
-ban k-center farthest-first thoa:
+For every finite set of points on the real line
+and 1 <= k <= n,
+farthest-first k-center satisfies:
 R_greedy <= 2 * R_opt
 ~~~
 
-Phát biểu này có điều kiện **mọi đầu vào hợp lệ**, không phải “mọi lần chương trình chạy trên máy tôi”. Nếu dùng khoảng cách không phải metric, nếu chọn tâm theo một quy tắc khác, hoặc nếu định nghĩa bài toán tối ưu khác, không được tự kế thừa kết luận.
+This statement quantifies over **all valid inputs**, not “every run on my machine”. If non-metric distances are used, centers are picked by another rule, or the optimization objective changes, the conclusion cannot be inherited automatically.
 
-Một **bảo đảm chất lượng nghiệm** còn khác với **bảo đảm thời gian**. Thuật toán có thể cho nghiệm xấp xỉ tốt nhưng mất thời gian lớn; ngược lại, một heuristic chạy nhanh có thể không có cận sai số nào.
+A **solution-quality guarantee** also differs from a **runtime guarantee**. An algorithm can yield a strong approximation yet run slowly; conversely, a fast heuristic may lack any error bound.
 
-## 2. Kết quả thực nghiệm nói về điều gì?
+## 2. What Does an Empirical Result State?
 
-Một báo cáo thực nghiệm cần mô tả:
+An empirical report must describe:
 
-- **Đầu vào:** dữ liệu được lấy như thế nào, có bao nhiêu trường hợp, giới hạn n, phân phối và độ khó?
-- **Đối chứng:** so với lời giải tối ưu đã chứng nhận, lower bound, heuristic khác hay kết quả gần đúng chưa kiểm chứng?
-- **Phép đo:** chất lượng nghiệm, số phép so sánh, runtime, bộ nhớ, năng lượng hay tỷ lệ thành công?
-- **Điều kiện:** máy tính, JDK, warm-up JIT, GC, cách đo thời gian, phiên bản mã, seed nếu có ngẫu nhiên.
-- **Độ bất định:** chạy bao nhiêu lần, mẫu có độc lập hay không, phân vị/outlier, khoảng tin cậy nếu mô hình phù hợp?
-- **Giới hạn suy luận:** mẫu thử có đại diện cho phân phối triển khai thực tế không; còn dạng input đối kháng hay suy biến chưa được thử?
+- **Inputs:** how data was collected/generated, case count, range of n, distribution, and difficulty.
+- **Baselines:** compared against a certified optimum, lower bound, other heuristics, or unverified approximate baselines?
+- **Metrics:** solution quality, comparison counts, runtime, memory, energy, or success rate?
+- **Environment:** hardware, JDK, JIT warm-up, GC, timing method, code version, and seed if randomized.
+- **Uncertainty:** trial count, sample independence, percentiles/outliers, confidence intervals if an appropriate statistical model applies?
+- **Inference limits:** does the test sample match production distributions; are adversarial or degenerate cases missing?
 
-Ví dụ:
+Example:
 
 ~~~text
-Da xet het 3.820 cap (tap toa do, k)
-voi toa do phan biet chon trong 0..9,
-so diem n=1..6 va moi k=1..n.
+Exhaustively checked all 3,820 pairs (point set, k)
+with distinct integer coordinates chosen from 0..9,
+point count n=1..6 and every k=1..n.
 
-Greedy bang toi uu: 2.369
-Greedy kem toi uu: 1.451
-Cham dung he so 2: 477
-Toi uu bang 0: 847
-Vuot he so 2: 0
+Greedy equals optimum: 2,369
+Greedy worse than optimum: 1,451
+Hits exact factor 2: 477
+Optimum equals 0: 847
+Violates factor 2: 0
 ~~~
 
-Bảng này **đúng cho phạm vi liệt kê**, không chứng minh trường hợp tọa độ âm, n=1000 hay khoảng cách khác. Định lý 2-approx mới là lý do thuật toán vẫn có bảo đảm trên **mọi** tập điểm metric hợp lệ.
+This table is **true for the enumerated domain**, yet does not prove negative coordinates, n=1000, or other metrics. Only the 2-approx theorem gives a guarantee across **all** valid metric point sets.
 
-## 3. Những loại bảo đảm rất dễ bị nhầm
+## 3. Guarantees That Are Frequently Confused
 
-| Loại | Dạng phát biểu | Được hiểu thế nào? |
+| Type | Form of Statement | How It Should Be Interpreted |
 | --- | --- | --- |
-| **Correctness** | Với mọi input hợp lệ, trả nghiệm đúng đặc tả | Định lý về tính đúng |
-| **Worst-case runtime** | T(n)≤C·f(n) khi n đủ lớn | Cận trên theo kích thước mọi input |
-| **Approximation ratio** | ALG(I)≤α·OPT(I) cho bài tối thiểu | Bảo đảm chất lượng mọi instance trong miền |
-| **Expected runtime** | E[T(I;R)]≤f(n) | Kỳ vọng theo randomness đã nêu, không phải mọi lần chạy |
-| **High probability** | P(bad event)≤δ | Cần mô hình xác suất và δ cụ thể |
-| **Empirical mean** | Trung bình của các run quan sát được | Thống kê trên tập mẫu, không phải định lý tổng quát |
-| **Observed maximum** | Max ratio trong benchmark là 1,8 | Không tự là worst-case toàn bộ input |
-| **Heuristic** | Thường cho nghiệm tốt, chạy nhanh | Có thể không có cận chất lượng tổng quát |
-| **Experimentally verified finite domain** | Mọi input trong một miền hữu hạn đã xét đều pass | Chứng thực **miền đó**, không tự ngoại suy |
+| **Correctness** | For all valid inputs, returns output matching spec | Correctness theorem |
+| **Worst-case runtime** | T(n)≤C·f(n) for sufficiently large n | Upper bound over all inputs of size n |
+| **Approximation ratio** | ALG(I)≤α·OPT(I) for minimization | Quality guarantee for all instances in scope |
+| **Expected runtime** | E[T(I;R)]≤f(n) | Expectation over stated randomness, not every run |
+| **High probability** | P(bad event)≤δ | Requires explicit probability model and δ |
+| **Empirical mean** | Average of observed runs | Sample statistic, not a universal theorem |
+| **Observed maximum** | Max ratio in benchmark was 1.8 | Not automatically the worst case over all inputs |
+| **Heuristic** | Often gives good solutions quickly | May lack any general quality bound |
+| **Experimentally verified finite domain** | Every input in a finite set passed | Certifies **that finite domain**, cannot extrapolate alone |
 
-Ký hiệu `O(n log n)` là một phát biểu **tiệm cận**, không phải “đã đo 5 điểm thấy đường cong giống n log n”. Ký hiệu `E[T]` là kỳ vọng với phân phối xác định, không phải đơn giản trung bình ba lần chạy.
+`O(n log n)` is an **asymptotic** statement, not “I plotted 5 points and the curve looked like n log n”. `E[T]` is an expectation under a defined probability space, not simply averaging three runs.
 
-Trong thuật toán xấp xỉ, **bằng chứng** có thể là một phép phân tích toán học; trong thực nghiệm, bằng chứng là **log, dữ liệu đo, phương pháp và khả năng lặp lại**. Chúng bổ sung cho nhau nhưng **không thay thế nhau**.
+In approximation algorithms, **evidence** can be a mathematical proof; in empirical work, evidence is **logs, measurements, methodology, and reproducibility**. They complement each other and **never replace each other**.
 
-## 4. Xác định mục tiêu và tối ưu trước khi so sánh
+## 4. Define Objective and Optimum Before Comparing
 
-Để nói một lời giải gần tối ưu đến đâu, phải xác định chính xác:
+To say how close a solution is to optimal, specify precisely:
 
-- Tập nghiệm hợp lệ `\mathcal F(I)`.
-- Hàm mục tiêu `f_I(S)`.
-- Bài **tối thiểu hóa** hay **tối đa hóa**.
-- Giá trị tối ưu `OPT(I)` theo **cùng một đặc tả**.
+- Feasible set `\mathcal F(I)`.
+- Objective function `f_I(S)`.
+- **Minimization** vs. **maximization**.
+- Optimal value `OPT(I)` under the **exact same specification**.
 
-Với bài tối thiểu, một thuật toán α-approx khi:
+For minimization, an algorithm is α-approx when:
 
 \[
 \boxed{OPT(I)\le ALG(I)\le \alpha OPT(I)}
 \]
 
-cho **mọi** input hợp lệ và một hằng `α≥1`. Với bài tối đa, dạng thường gặp là:
+for **all** valid inputs and a constant `α≥1`. For maximization, a standard form is:
 
 \[
 \boxed{\frac{OPT(I)}{\alpha}\le ALG(I)\le OPT(I).}
 \]
 
-Không dùng một công thức theo chiều tối thiểu rồi áp nguyên xi cho tối đa.
+Never take a minimization formula and apply it unchanged to maximization.
 
-**Nếu OPT=0**, phép chia `ALG/OPT` không có nghĩa; định nghĩa bất đẳng thức `ALG≤α OPT` vẫn có ý nghĩa. Một thuật toán có bảo đảm nhân α hữu hạn cho bài tối thiểu phải cho `ALG=0` khi `OPT=0` và các giá trị không âm. Vì vậy, trong báo cáo thực nghiệm nên **đếm riêng các instance OPT=0** thay vì âm thầm bỏ, gán tỷ số 1 hoặc lấy epsilon tùy tiện.
+**When OPT=0**, dividing `ALG/OPT` makes no sense; the inequality `ALG≤α OPT` still makes sense. Any finite-factor multiplicative algorithm for nonnegative minimization must produce `ALG=0` when `OPT=0`. Hence empirical reports should **count OPT=0 instances separately** instead of silently dropping them, setting ratio to 1, or adding an arbitrary epsilon.
 
-Nếu kết quả so với **một heuristic khác** chứ không phải tối ưu, đừng đặt tên tỷ số đó là approximation ratio to OPT.
+If comparing against **another heuristic** rather than the optimum, never label that ratio “approximation ratio to OPT”.
 
-## 5. Ví dụ xuyên suốt: bài toán k-center
+## 5. Running Example: The k-Center Problem
 
-Cho n điểm `x_0,\ldots,x_{n-1}` trên trục số. Ta chỉ được chọn **k tâm từ chính n điểm đầu vào**, với `1≤k≤n`. Khoảng cách là:
+Given n points `x_0,\ldots,x_{n-1}` on the real line. We may select **k centers solely from those n input points**, with `1≤k≤n`. Distance is:
 
 \[
 d(x_i,x_j)=|x_i-x_j|.
 \]
 
-Với tập chỉ số tâm `C`, độ xa nhất từ một điểm đến tâm gần nhất là **bán kính phủ**:
+Given center index set `C`, the maximum distance from any point to its nearest center is the **covering radius**:
 
 \[
 R(C)=\max_{0\le i<n}\min_{j\in C}|x_i-x_j|.
 \]
 
-Ta cần tìm tập k tâm sao cho `R(C)` **nhỏ nhất**:
+We want k centers minimizing `R(C)`:
 
 \[
 \boxed{R^*=\min_{C\subseteq\{0,\ldots,n-1\},\,|C|=k}R(C).}
 \]
 
-Đây là **discrete metric k-center**, không phải bài tìm trung bình k-means. Metric ở đây thỏa:
+This is **discrete metric k-center**, not k-means. The metric satisfies:
 
 1. `d(a,b)≥0`;
 2. `d(a,b)=d(b,a)`;
 3. `d(a,a)=0`;
-4. **Bất đẳng thức tam giác:** `d(a,c)≤d(a,b)+d(b,c)`.
+4. **Triangle inequality:** `d(a,c)≤d(a,b)+d(b,c)`.
 
-Với trục số, bất đẳng thức tam giác của trị tuyệt đối luôn đúng.
+On the number line, the triangle inequality for absolute value always holds.
 
-**Hợp đồng đầu vào của code:** các điểm là tọa độ `int`, có thể âm và không cần được sort; mỗi tâm là **chỉ số** của một điểm đầu vào; `n≥1` và `1≤k≤n`. Khoảng cách được tính bằng `long` sau khi ép từng toán hạng, vì hai tọa độ `int` cực trị có hiệu lớn hơn `Integer.MAX_VALUE`.
+**Code input contract:** points are `int` coordinates, possibly negative and unsorted; each center is the **index** of an input point; `n≥1` and `1≤k≤n`. Distances are computed in `long` after casting each operand first, since two extreme `int` coordinates differ by more than `Integer.MAX_VALUE`.
 
-## 6. Thuật toán xấp xỉ: farthest-first traversal
+## 6. Approximation Algorithm: Farthest-First Traversal
 
-Thuật toán tham lam (*farthest-first*, còn gọi Gonzalez):
+Greedy (*farthest-first*, also known as Gonzalez's algorithm):
 
-1. Chọn điểm đầu làm tâm đầu tiên.
-2. Trong khi chưa đủ k tâm, chọn điểm chưa phải tâm có khoảng cách tới **tâm gần nhất hiện tại** là lớn nhất.
-3. Trả tập k tâm và bán kính phủ.
+1. Pick the first point as the initial center.
+2. While fewer than k centers exist, pick a non-center point whose distance to its **current nearest center** is largest.
+3. Return the k centers and covering radius.
 
 ~~~text
-C = {diem dau tien}
+C = {first point}
 repeat until |C| = k:
     p = argmax_{point not in C} distance(point, C)
     C = C union {p}
 return C
 ~~~
 
-Ở đây `distance(point,C)=min_{c∈C}d(point,c)`.
+Here `distance(point,C)=min_{c∈C}d(point,c)`.
 
-**Bất biến triển khai nhanh:** lưu `nearest[i]` là khoảng cách của điểm i tới tâm gần nhất đã chọn. Khi thêm tâm c:
+**Fast implementation invariant:** maintain `nearest[i]` as point i's distance to the closest center chosen so far. Upon adding center c:
 
 \[
 nearest[i]\leftarrow\min(nearest[i],d(x_i,x_c)).
 \]
 
-Do đó chọn mỗi tâm mới và cập nhật mảng mất O(n), tổng O(nk), bộ nhớ O(n+k). Không cần tính lại khoảng cách đến tất cả tâm ở mỗi lượt.
+Thus picking each new center and updating the array takes O(n), totaling O(nk) time and O(n+k) space. Recomputing distances to all centers every round is unnecessary.
 
-**Quy tắc hòa:** nếu nhiều điểm đồng thời xa nhất, code chọn **chỉ số nhỏ nhất**. Chứng minh không phụ thuộc quy tắc này: chọn một điểm xa nhất bất kỳ vẫn được bảo đảm.
+**Tie-breaking:** if multiple points are tied for farthest, the code selects the **smallest index**. The proof does not depend on tie-breaking: picking any farthest point preserves the guarantee.
 
-### Ví dụ 1: hệ số 2 đạt được
+### Example 1: Factor 2 Is Attained
 
 ~~~text
 points = [0,1,2,3,4], k=2
-farthest-first bat dau o index 0 (toa do 0)
--> chon them index 4 (toa do 4)
+farthest-first starts at index 0 (coord 0)
+-> adds index 4 (coord 4)
 centers = [0,4]
 R_greedy = 2
 
-exact optimum co the chon index [0,3]
+exact optimum can pick indices [0,3]
 R_opt = 1
 ratio = 2/1 = 2
 ~~~
 
-Greedy **không tối ưu** nhưng **đúng bảo đảm 2-approx**. Đây là ví dụ cho thấy cận 2 không thể được cải thiện nói chung **đối với quy tắc khởi đầu/tie đã dùng** mà không thêm giả thiết hoặc đổi thuật toán.
+Greedy is **not optimal**, yet **meets the 2-approx guarantee**. This example shows the bound 2 cannot be improved in general **for this starting/tie-breaking rule** without extra assumptions or changing the algorithm.
 
-### Ví dụ 2: heuristic “lấy k điểm đầu” rất tệ
+### Example 2: “Pick First k Points” Heuristic Performs Terribly
 
 ~~~text
 points = [0,1,2,100], k=2
@@ -194,59 +194,59 @@ exact centers = [1,100]
 R_opt = 1
 ~~~
 
-Farthest-first có tỷ lệ 2, còn lấy k điểm đầu có tỷ lệ **99**. Tổng quát đặt `points=[0,1,2,L]` với `L≥4` và k=2:
+Farthest-first achieves ratio 2, whereas picking the first k points gives ratio **99**. In general, set `points=[0,1,2,L]` with `L≥4` and k=2:
 
-- First-k chọn 0,1 → `R_first=L−1`.
-- Tối ưu chọn 1,L → `R^*=1`.
-- Tỷ lệ first-k là `L−1`, **tăng không bị chặn** khi L tăng.
+- First-k picks 0,1 → `R_first=L−1`.
+- Optimum picks 1,L → `R^*=1`.
+- First-k ratio is `L−1`, **growing unboundedly** with L.
 
-Vậy first-k có thể chạy nhanh nhưng **không có bảo đảm tỷ lệ hằng** cho họ instance này. Một heuristic “thường nhanh và tốt trên dữ liệu của tôi” khác với một thuật toán đã chứng minh cận cho mọi instance.
+So first-k is fast yet **has no constant-factor guarantee** on this family. A heuristic that is “fast and good on my data” differs fundamentally from an algorithm with a universal proof.
 
-## 7. Chứng minh farthest-first là 2-approx
+## 7. Proof That Farthest-First Is a 2-Approximation
 
-Đặt `R_g=R(C_g)` là bán kính khi farthest-first đã chọn đủ k tâm. Nếu `R_g=0`, kết luận `R_g≤2R^*` hiển nhiên. Giả sử `R_g>0` và xét một điểm p còn có khoảng cách `R_g` đến tập k tâm đã chọn.
+Let `R_g=R(C_g)` be the radius after farthest-first selects k centers. If `R_g=0`, `R_g≤2R^*` is trivial. Assume `R_g>0` and pick a point p still at distance `R_g` from the k selected centers.
 
-Các tâm được chọn theo thứ tự `c_1,\ldots,c_k`. Vì bán kính phủ **không tăng** khi thêm tâm, tại lúc chọn mỗi `c_t`, điểm đó cách **mọi tâm đã chọn trước** ít nhất `R_g`. Điểm p cũng cách mỗi tâm trong `C_g` ít nhất `R_g` do định nghĩa điểm xa nhất cuối cùng.
+The centers were chosen in order `c_1,\ldots,c_k`. Because covering radius **never increases** as centers are added, when each `c_t` was picked it was at distance at least `R_g` from **all previously chosen centers**. Point p is also at distance at least `R_g` from every center in `C_g` by definition of the final farthest point.
 
-Như vậy ta có **k+1 điểm**:
+Thus we have **k+1 points**:
 
 \[
 c_1,c_2,\ldots,c_k,p
 \]
 
-mà **mọi cặp khác nhau** đều cách nhau ít nhất `R_g`.
+whose **every distinct pair** is separated by at least `R_g`.
 
-Xét một lời giải tối ưu chọn **k tâm**, với bán kính `R^*`. Mỗi một trong k+1 điểm trên nằm trong bán kính `R^*` của một tâm tối ưu. Theo **nguyên lý Dirichlet**, ít nhất hai điểm u,v phải dùng cùng một tâm tối ưu z.
+Consider an optimal solution using **k centers** with radius `R^*`. Each of the k+1 points lies within radius `R^*` of some optimal center. By the **pigeonhole principle**, at least two points u, v must share the same optimal center z.
 
-Bất đẳng thức tam giác cho:
+The triangle inequality gives:
 
 \[
 d(u,v)\le d(u,z)+d(z,v)\le 2R^*.
 \]
 
-Trong khi đó, do cách greedy chọn:
+Meanwhile, by greedy's construction:
 
 \[
 d(u,v)\ge R_g.
 \]
 
-Suy ra:
+Therefore:
 
 \[
 \boxed{R_g\le2R^*.}
 \]
 
-**Các giả thiết thực sự được dùng:**
-- Có k tâm tối ưu và một bán kính tối ưu.
-- Các điểm thuộc một không gian có **bất đẳng thức tam giác**.
-- Thuật toán chọn đúng điểm **xa nhất tới tập tâm hiện tại**.
-- Bài toán tối ưu là **minimize maximum nearest-center distance**.
+**Assumptions actually used:**
+- There exist k optimal centers and an optimal radius.
+- Points lie in a space obeying the **triangle inequality**.
+- The algorithm picks the point **farthest from the current center set**.
+- Objective is to **minimize the maximum nearest-center distance**.
 
-Đây là chứng minh cho **mọi input metric k-center hợp lệ**. Nó không phụ thuộc vào việc đo runtime, seed, chọn bộ dữ liệu thử hay số lần chạy.
+This proof covers **every valid metric k-center input**. It does not depend on runtime measurements, seeds, test datasets, or trial counts.
 
-## 8. Bỏ giả thiết metric: định lý có thể thất bại
+## 8. Dropping the Metric Assumption: The Theorem Can Fail
 
-Cho bốn điểm có ma trận “khoảng cách” đối xứng, không âm và đường chéo bằng 0:
+Consider four points with a symmetric, nonnegative “distance” matrix having zero diagonal:
 
 | d | 0 | 1 | 2 | 3 |
 | --- | ---: | ---: | ---: | ---: |
@@ -255,23 +255,23 @@ Cho bốn điểm có ma trận “khoảng cách” đối xứng, không âm v
 | **2** | 3 | 3 | 0 | 1 |
 | **3** | 1 | 1 | 1 | 0 |
 
-**Không phải metric**, vì `d(0,1)=3> d(0,3)+d(3,1)=1+1=2`.
+**Not a metric**, because `d(0,1)=3 > d(0,3)+d(3,1)=1+1=2`.
 
-Với k=2, farthest-first bắt đầu tại điểm 0; điểm 1 và 2 cùng xa nhất 3, chọn chỉ số nhỏ hơn 1. Hai tâm là `{0,1}`, còn điểm 2 cách cả hai 3, nên `R_g=3`.
+With k=2, farthest-first starts at 0; points 1 and 2 tie at distance 3, so it picks smaller index 1. The two centers are `{0,1}`, leaving point 2 at distance 3 from both, so `R_g=3`.
 
-Nếu chọn hai tâm `{0,3}`, mọi điểm cách một tâm không quá 1, nên `R^*=1` (không thể 0 vì k=2<4 và mọi hai điểm khác nhau có khoảng cách dương).
+Choosing `{0,3}` puts every point within distance 1 of a center, so `R^*=1` (cannot be 0 since k=2<4 and all distinct pairs have positive distance).
 
-Do đó:
+Hence:
 
 \[
 R_g/R^*=3>2.
 \]
 
-**Không phải chứng minh 2-approx sai**; đó là **phản ví dụ khi điều kiện metric bị vi phạm**. Khi đánh giá một “khoảng cách” từ độ tương đồng, chi phí học máy hoặc ma trận do người dùng cung cấp, phải kiểm tra xem nó có thỏa các giả thiết đã dùng trong proof không.
+**This is not a flaw in the 2-approx proof**; it is a **counterexample when the metric hypothesis fails**. Whenever evaluating a “distance” built from similarity scores, ML costs, or user-supplied matrices, check whether it satisfies the assumptions used in the proof.
 
-## 9. Oracle tối ưu: công cụ thực nghiệm, không thay cho proof
+## 9. Exact Optimal Oracle: An Empirical Tool, Not a Proof Substitute
 
-Để biết nghiệm greedy kém tối ưu bao nhiêu trên một instance nhỏ, cần giá trị `R^*` **chính xác**. Ta có thể vét cạn tất cả tập con k tâm:
+To measure how far greedy falls from optimal on a small instance, we need the **exact** `R^*`. We can brute-force all k-center subsets:
 
 ~~~text
 best = +infinity
@@ -280,37 +280,37 @@ for each subset C of k indices:
 return best
 ~~~
 
-Số tập con là:
+The number of subsets is:
 
 \[
 \binom nk.
 \]
 
-Đây là **oracle chính xác** vì nó xét mọi nghiệm hợp lệ. Nhưng giá phải trả là thời gian hàm mũ/tổ hợp. Code ở cuối chỉ cho phép oracle với `n≤20` và dùng nó cho n≤6, **không** tuyên bố có thể vét cạn input quy mô sản xuất.
+This is an **exact oracle** because it examines every feasible solution. The price is combinatorial/exponential time. The code below restricts the oracle to `n≤20` and runs it for `n≤6`, **never** claiming brute force works at production scale.
 
-Hai mục tiêu có thể song hành:
-- **Thuật toán greedy O(nk):** phù hợp xử lý n lớn hơn và có cận 2.
-- **Oracle exact:** dùng để kiểm chứng chất lượng trên các instance nhỏ, tạo phản ví dụ và minh họa khoảng cách tới tối ưu.
+Both tools serve complementary roles:
+- **Greedy O(nk) algorithm:** scales to larger n with a factor-2 bound.
+- **Exact oracle:** verifies quality on small instances, builds counterexamples, and illustrates gaps to OPT.
 
-**Không coi oracle là một heuristic khác:** nếu nghiệm so sánh không được chứng nhận tối ưu, tỷ số `ALG/reference` chỉ là so với một baseline, **không phải** tỷ lệ xấp xỉ tới `OPT`.
+**Do not treat another heuristic as an exact oracle:** if the reference is not certified optimal, `ALG/reference` compares only against a baseline, **not** an approximation ratio to `OPT`.
 
-### Khi không có oracle exact
+### When No Exact Oracle Is Available
 
-Với bài **tối thiểu**, nếu có một **lower bound** đúng `L≤OPT` và một nghiệm khả thi có giá trị `A≥OPT`, thì với L>0:
+For **minimization**, given a valid **lower bound** `L≤OPT` and a feasible solution `A≥OPT`, with L>0:
 
 \[
 \frac A{OPT}\le\frac A L.
 \]
 
-Tỷ số A/L là một **cận trên bảo thủ** cho tỷ lệ thật của **instance này**. Nếu dùng một nghiệm khác `U≥OPT` làm mẫu số, `A/U` **không** chứng nhận tỷ lệ gần tối ưu; U có thể lớn hơn nhiều so với OPT.
+`A/L` is a **conservative upper bound** on the true ratio of **this instance**. Using another feasible solution `U≥OPT` as denominator, `A/U` **does not** certify proximity to optimal; U could be far larger than OPT.
 
-Ví dụ A=12, lower bound L=10 ⇒ tỷ lệ thật `A/OPT≤1,2` cho instance. Nhưng nếu chỉ có một heuristic reference=15, tỷ lệ 12/15=0,8 **không** cho biết A gần OPT ở mức nào.
+For example, A=12 and lower bound L=10 ⇒ true ratio `A/OPT≤1.2` on this instance. Yet if you only have a reference heuristic=15, ratio 12/15=0.8 **says nothing** about how close A is to OPT.
 
-Với bài tối đa, hướng bất đẳng thức thay đổi. Cần ghi rõ cận dưới/cận trên **trên giá trị tối ưu nào**.
+For maximization, the inequality direction flips. Always specify which optimum a lower/upper bound bounds.
 
-## 10. Thống kê vét cạn: 3.820 trường hợp
+## 10. Exhaustive Statistics: 3,820 Cases
 
-Ta liệt kê **mọi tập n tọa độ nguyên phân biệt** lấy từ `{0,1,2,3,4,5,6,7,8,9}` với `n=1..6`. Với mỗi tập, thử tất cả `k=1..n`. Số cặp (tập điểm,k):
+We enumerate **all sets of n distinct integer coordinates** drawn from `{0,1,2,3,4,5,6,7,8,9}` for `n=1..6`. For each set, test all `k=1..n`. Number of `(point set, k)` pairs:
 
 \[
 \sum_{n=1}^{6}n\binom{10}{n}
@@ -318,135 +318,135 @@ Ta liệt kê **mọi tập n tọa độ nguyên phân biệt** lấy từ `{0,
 =\boxed{3820}.
 \]
 
-Với từng cặp:
-1. Chạy farthest-first bắt đầu từ điểm đầu.
-2. Chạy oracle exact bằng duyệt bitmask các tập con k tâm.
-3. So `R_g`, `R^*` và kiểm tra `R_g≤2R^*`.
-4. Nếu `R^*=0`, bắt buộc kiểm tra `R_g=0`, **không tính tỷ lệ 0/0**.
-5. Ghi số ca đạt đúng tối ưu và chạm hệ số 2.
+For each pair:
+1. Run farthest-first starting at the first point.
+2. Run the exact oracle via bitmask enumeration of k-center subsets.
+3. Compare `R_g`, `R^*`, and verify `R_g≤2R^*`.
+4. When `R^*=0`, assert `R_g=0` and **do not compute 0/0**.
+5. Count cases matching optimal and hitting factor 2.
 
-Kết quả:
+Results:
 
-| Đại lượng | Kết quả |
+| Metric | Result |
 | --- | ---: |
-| Tổng số cặp (tập điểm,k) | **3.820** |
-| Greedy bằng tối ưu | **2.369** |
-| Greedy lớn hơn tối ưu | **1.451** |
-| Ca có `R^*=0` | **847** |
-| Ca `R_g=2R^*` với `R^*>0` | **477** |
-| Ca vi phạm `R_g≤2R^*` | **0** |
-| Tỷ lệ lớn nhất quan sát khi `R^*>0` | **2,0** |
+| Total `(point set, k)` pairs | **3,820** |
+| Greedy equals optimum | **2,369** |
+| Greedy larger than optimum | **1,451** |
+| Cases with `R^*=0` | **847** |
+| Cases `R_g=2R^*` with `R^*>0` | **477** |
+| Cases violating `R_g≤2R^*` | **0** |
+| Max observed ratio when `R^*>0` | **2.0** |
 
-Tổng 2.369+1.451=3.820; các ca `R^*=0` được đếm trong nhóm bằng tối ưu, **không** đưa vào phép chia tỷ lệ. Nhóm 477 “chạm 2” được đếm riêng trong các ca `R^*>0`.
+Total `2,369+1,451=3,820`; `R^*=0` cases are counted in the optimal group and **excluded** from ratio division. The 477 “tight factor-2” cases are counted only among `R^*>0` cases.
 
-**Phân biệt chặt chẽ:**
-- “Vượt quá hệ số 2: 0 trong 3.820 ca” là **kết quả kiểm thử hữu hạn**.
-- “Với mọi input metric k-center, R_g≤2R^*” là **định lý có chứng minh** ở mục 7.
-- “Ở một phân phối dữ liệu thực nào đó, trung bình ratio bằng ...” cần thêm **định nghĩa phân phối mẫu và phép ước lượng**. Không lấy thống kê từ bộ lưới 0..9 rồi suy thẳng sang dữ liệu thực tế.
+**Strict distinction:**
+- “Violations of factor 2: 0 out of 3,820” is a **finite testing result**.
+- “For all valid metric k-center inputs, `R_g≤2R^*`” is a **proven theorem** in Section 7.
+- “On some real data distribution, mean ratio is ...” requires a **sampling distribution definition and statistical estimator**. Never extrapolate grid-0..9 statistics directly to real-world data.
 
-## 11. Vì sao chạy thật không thể tự chứng minh mọi trường hợp?
+## 11. Why Running Code Cannot Prove All Cases
 
-Một benchmark hữu hạn chỉ bao phủ các điểm đã thử. Ngay cả triệu test ngẫu nhiên cũng có thể bỏ sót:
-- **Cấu trúc đối kháng** cực hiếm theo phân phối sinh dữ liệu.
-- Input rất lớn dẫn đến tràn số, stack overflow hoặc chi phí cấp phát.
-- Giá trị biên: k=1, k=n, tất cả điểm trùng nhau, tọa độ âm/cực trị.
-- Điều kiện giả thiết bị phá: khoảng cách không metric, dữ liệu thiếu/NaN, hàm mục tiêu khác.
-- Những đường chạy ngẫu nhiên xác suất nhỏ nhưng chi phí cực lớn.
+A finite benchmark covers only tested inputs. Even millions of random tests can miss:
+- **Adversarial structures** vanishingly rare under the generator's distribution.
+- Huge inputs triggering overflow, stack overflow, or allocation failures.
+- Boundary cases: k=1, k=n, coincident points, negative/extreme coordinates.
+- Violated assumptions: non-metric distances, missing/NaN values, altered objectives.
+- Low-probability random execution paths with huge runtime.
 
-Với một tập hữu hạn đã vét cạn **toàn bộ**, ta có một phát biểu chắc chắn cho **tập đó** nếu chương trình/oracle và số học đúng. Nhưng một bộ thử `n≤6` không tự là chứng minh với **mọi n**.
+On a finite domain **exhaustively enumerated**, we obtain certainty **for that finite domain** assuming code, oracle, and arithmetic are bug-free. Yet checking `n≤6` never proves **all n**.
 
-Một proof cũng có giới hạn khác: nếu cài đặt Java không đúng thuật toán được chứng minh (chọn điểm không xa nhất, sai đơn vị, tràn int khi trừ, xử lý k sai), **định lý đúng không cứu phần mềm sai**. Vì thế cần cả:
-- **Chứng minh thuật toán trừu tượng**;
-- **Kiểm thử/đối chiếu implementation**;
-- **Kiểm tra assumptions ở môi trường triển khai**.
+Proofs have their own limit too: if the Java code implements the proven algorithm incorrectly (picking a non-farthest point, wrong units, `int` subtraction overflow, bad k handling), **a valid theorem will not save buggy software**. Therefore all three are needed:
+- **Abstract algorithm proof**;
+- **Implementation verification / cross-checking**;
+- **Runtime assumption checks**.
 
-## 12. Đánh giá heuristic một cách công bằng
+## 12. Evaluating Heuristics Fairly
 
-Heuristic có thể hữu ích dù không có cận worst-case. Nhưng phải nói đúng điều mình biết:
+A heuristic can be valuable even without a worst-case bound. Just state accurately what is known:
 
-**Đúng:** “Heuristic A nhanh hơn B trên các input đã thử; chi phí chất lượng so với oracle exact nhỏ trong bộ test này.”
+**Valid:** “Heuristic A runs faster than B on tested inputs; quality loss vs. small exact oracles is modest in this suite.”
 
-**Không suy ra được:** “A có approximation ratio 1,1 trên mọi input” chỉ vì bộ test nhỏ nhất cho tỷ lệ không quá 1,1.
+**Invalid:** “A has approximation ratio 1.1 on all inputs” just because small tests stayed within 1.1.
 
-**Ví dụ first-k:** trên `[0,1,2,100]` với k=2, first-k radius99 còn tối ưu1; trên `[0,1,2,L]`, tỷ lệ có thể là L−1. Nếu dữ liệu kiểm thử chỉ quanh một cụm gần nhau, heuristic first-k có thể trông hợp lý nhưng dễ thất bại với một outlier xa.
+**First-k example:** on `[0,1,2,100]` with k=2, first-k gets radius 99 vs. optimum 1; on `[0,1,2,L]`, the ratio reaches L−1. If tests only include tightly clustered points, first-k looks fine until a single outlier ruins it.
 
-**Bộ đối chứng nên có:**
-- **Một nghiệm khả thi đơn giản** làm baseline.
-- **Một thuật toán có cận đã chứng minh** nếu có.
-- **Oracle exact trên n nhỏ** hoặc lower bound có chứng nhận.
-- **Tình huống xấu được thiết kế có chủ đích**.
-- **Dữ liệu triển khai thực tế** có mô tả nguồn và phân phối.
+**Recommended baselines:**
+- A simple feasible solution as baseline.
+- A **provably bounded algorithm** if one exists.
+- An **exact oracle on small n** or certified lower bounds.
+- **Adversarially designed worst-case inputs**.
+- **Realistic deployment data** with documented provenance and distribution.
 
-Đừng thay đổi tham số heuristic qua nhiều lượt xem test rồi báo kết quả trên **chính tập test đã tối ưu hóa** như một đánh giá độc lập. Đó là *selection bias* hoặc *data leakage*; nên tách train/tune/validation/test khi có bước điều chỉnh.
+Do not tune heuristic parameters across test runs and then report performance on **the same tuned test set** as an unbiased evaluation. That is *selection bias* or *data leakage*; separate train/tune/validation/test splits when tuning.
 
-## 13. Kỳ vọng và xác suất khác với quan sát
+## 13. Expectation and Probability vs. Observation
 
-Giả sử một randomized algorithm có bảo đảm:
+Suppose a randomized algorithm has guarantee:
 
 \[
 E[T(n)]\le Cn\log n.
 \]
 
-Nó nói về **kỳ vọng theo phân phối random nội tại** (và các giả thiết khác), **không** hứa mọi run có T≤Cn log n. Có thể tồn tại những lần rất chậm. Một vài lần chạy nhanh cũng không chứng minh cận kỳ vọng ấy.
+This describes the **expectation over internal randomness** (and stated hypotheses), **not** that every run has T≤Cn log n. Very slow runs can occur. A few fast runs also do not prove the expectation bound.
 
-Nếu một thuật toán Monte Carlo có:
+If a Monte Carlo algorithm has:
 
 \[
-P(\text{sai})\le\delta,
+P(\text{error})\le\delta,
 \]
 
-thì đây là cận theo **lựa chọn ngẫu nhiên** đã nêu, cho lớp input đã nêu. Nếu chạy 1.000 lần không gặp lỗi, không có nghĩa `\delta=0`. Phải phân biệt **xác suất thuật toán sai trong mô hình** với **tần suất sai trong bộ test hữu hạn**.
+that bounds probability under the stated **randomness model** and input class. Seeing 0 errors in 1,000 runs does not imply `\delta=0`. Distinguish **theoretical failure probability in the model** from **observed failure frequency in a finite test suite**.
 
-### Ví dụ một khoảng sai số thống kê
+### Example of a Statistical Error Interval
 
-Giả sử các mẫu `X_i∈[0,1]` độc lập và cùng phân phối, có kỳ vọng `\mu`. Trung bình `\hat\mu` thỏa cận Hoeffding:
+Suppose samples `X_i∈[0,1]` are i.i.d. with mean `\mu`. Sample mean `\hat\mu` satisfies Hoeffding's inequality:
 
 \[
 P(|\hat\mu-\mu|\ge\varepsilon)
 \le2e^{-2N\varepsilon^2}.
 \]
 
-Với `N=100` và mức rủi ro `\delta=0,05`, chọn:
+With `N=100` and risk level `\delta=0.05`, pick:
 
 \[
 \varepsilon=\sqrt{\frac{\ln(2/\delta)}{2N}}
-=\sqrt{\frac{\ln40}{200}}\approx0,136.
+=\sqrt{\frac{\ln40}{200}}\approx0.136.
 \]
 
-**Ý nghĩa:** dưới các giả thiết iid và bounded, phương pháp có xác suất ít nhất 95% tạo khoảng `[\hat\mu-\varepsilon,\hat\mu+\varepsilon]` bao phủ `\mu` qua các lần lặp quá trình lấy mẫu. Nó **không** chứng minh trung bình thật đúng bằng trung bình quan sát, cũng không nên trình bày một khoảng đã tính như “xác suất hậu nghiệm 95% để giá trị cố định nằm trong khoảng” nếu đang dùng suy luận frequentist.
+**Meaning:** under i.i.d. and boundedness assumptions, the procedure has probability at least 95% of producing an interval `[\hat\mu-\varepsilon,\hat\mu+\varepsilon]` covering `\mu` across repeated sampling experiments. It **does not** prove the true mean equals the sample mean, nor should a computed interval be phrased as “95% posterior probability that the fixed parameter lies in this interval” under frequentist inference.
 
-Nếu seed được lặp lại, dữ liệu có tương quan, có *post-selection* hay các mẫu không đại diện phân phối quan tâm, cận này **không được viện dẫn nguyên xi**. Khoảng tin cậy thống kê và cận approximation ratio là **hai thứ khác nhau**.
+If seeds are reused, data are correlated, *post-selection* occurs, or samples mismatch the target distribution, this bound **cannot be cited verbatim**. Statistical confidence intervals and approximation ratio bounds are **two different concepts**.
 
-## 14. Benchmark runtime: một đồ thị không phải Big-O
+## 14. Runtime Benchmarks: A Plot Is Not Big-O
 
-Đo thời gian Java còn chịu ảnh hưởng của:
-- JIT compilation và warm-up.
-- Garbage collection và allocation.
-- Scheduler, CPU frequency, nhiệt độ và tải hệ thống.
-- Caching, locality, I/O, log console, bộ nhớ và kích thước input.
-- Sự khác nhau giữa implementations hoặc điều kiện dừng.
+Java timing measurements are also affected by:
+- JIT compilation and warm-up.
+- Garbage collection and allocation.
+- OS scheduler, CPU frequency scaling, thermals, and system load.
+- Cache effects, locality, I/O, console logging, memory pressure, and input sizes.
+- Implementation differences or stopping tolerances.
 
-**Không đặt `System.nanoTime()` quanh một thao tác quá nhỏ rồi coi một giá trị nanosecond là benchmark đáng tin**. Với nghiên cứu hiệu năng Java thực tế có thể dùng một framework benchmark phù hợp như JMH và ghi đầy đủ cấu hình.
+**Never wrap `System.nanoTime()` around a tiny operation and treat one nanosecond reading as a reliable benchmark.** For real Java performance studies, use a proper benchmarking framework like JMH and report full environment details.
 
-Đo O(nk) cần nhiều n,k và xem tỷ lệ tăng; nhưng kể cả đồ thị khớp n·k trên các n đã thử, **chứng minh O(nk)** cho code farthest-first dựa trên việc đếm vòng lặp và cập nhật `nearest`, không dựa vào đường fit thống kê.
+Measuring O(nk) requires sweeping n and k and checking scaling ratios; yet even when a plot fits n·k on tested sizes, **proving O(nk)** for farthest-first comes from counting loop iterations and `nearest` updates, not curve fitting.
 
-Ngược lại, proof O(nk) không nói chương trình chắc chắn nhanh hơn một biến thể O(n²) ở mọi n nhỏ do **hệ số, cache, allocation và môi trường**.
+Conversely, an O(nk) proof does not guarantee it beats an O(n²) variant on every small n due to **constant factors, caches, allocation, and hardware**.
 
-**Thiết kế một báo cáo tốt:** với mỗi input, ghi n,k, thuật toán, mã/version, dữ liệu/seed, radius, oracle radius nếu có, runtime sau warm-up, số lượt, các phân vị và điều kiện máy; công bố cả phương pháp chọn input.
+**Good reporting practice:** for each input, record n, k, algorithm, code version, dataset/seed, radius, oracle radius if available, post-warmup runtime, trial count, percentiles, and machine specs, along with the input generation method.
 
-## 15. Java 17: thuật toán 2-approx, oracle exact và kiểm thử
+## 15. Java 17: 2-Approx Algorithm, Exact Oracle, and Verification
 
-Chương trình độc lập **TheoryVsExperimentKCenterDemo.java** có:
-- `distance` dùng long để tránh overflow khi hai tọa độ int cực trị bị trừ.
-- `farthestFirst` với mảng `nearest`, **O(nk)**.
-- `firstK` cố ý dùng làm heuristic đối chứng không có cận hằng.
-- `exactOracle` duyệt mọi tập con k tâm bằng bitmask, chỉ cho `n≤20`.
-- `radius` tính mục tiêu chính xác cho một tập tâm.
-- Kiểm thử vét cạn tất cả tập con tọa độ 0..9 có n=1..6 với mọi k hợp lệ.
-- Thống kê số lần bằng tối ưu, kém tối ưu, chạm factor2, tối ưu0 và max ratio trên những ca ratio xác định.
-- Ví dụ **tọa độ int cực trị** chứng minh phép trừ phải ép sang long **trước** khi thực hiện.
+The standalone program **TheoryVsExperimentKCenterDemo.java** includes:
+- `distance` using `long` to avoid overflow when subtracting extreme `int` coordinates.
+- `farthestFirst` with a `nearest` array, **O(nk)**.
+- `firstK` intentionally included as a baseline heuristic with no constant-factor guarantee.
+- `exactOracle` enumerating all k-center bitmasks, restricted to `n≤20`.
+- `radius` computing the exact objective for a center set.
+- Exhaustive verification over all subsets of coordinates 0..9 for n=1..6 and all valid k.
+- Statistics counting optimal matches, suboptimal cases, tight factor-2 hits, zero-OPT cases, and max observed ratio on defined-ratio cases.
+- An **extreme `int` coordinate** test proving subtraction must cast operands to `long` **before** subtracting.
 
-Các kết quả mẫu **không dùng đồng hồ để đo runtime**, vì mục tiêu là phân biệt proof chất lượng với thực nghiệm hữu hạn; muốn benchmark cần thiết kế thí nghiệm riêng.
+The sample program **does not measure wall-clock runtime**, since the goal is separating quality proofs from finite empirical checks; benchmarking requires its own experimental setup.
 
 ~~~java
 import java.util.Arrays;
@@ -456,7 +456,7 @@ public class TheoryVsExperimentKCenterDemo {
     record Solution(int[] centers, long radius) {}
 
     static long distance(int a, int b) {
-        // Ep tung toa do TRUOC phep tru de tranh int overflow.
+        // Cast each coordinate BEFORE subtracting to avoid int overflow.
         return Math.abs((long) a - (long) b);
     }
 
@@ -467,7 +467,7 @@ public class TheoryVsExperimentKCenterDemo {
                     "Require n >= 1 and 1 <= k <= n");
     }
 
-    // Do xa nhat tu moi diem toi tam GAN NHAT.
+    // Maximum distance from any point to its NEAREST center.
     static long radius(int[] p, int[] centerIndices) {
         long answer = 0L;
         for (int x : p) {
@@ -482,7 +482,7 @@ public class TheoryVsExperimentKCenterDemo {
     }
 
     // Gonzalez farthest-first: O(n*k), memory O(n+k).
-    // Quy tac tie: chi so nho nhat.
+    // Tie-break rule: smallest index.
     static Solution farthestFirst(int[] p, int k) {
         checkInput(p, k);
         int n = p.length;
@@ -522,8 +522,8 @@ public class TheoryVsExperimentKCenterDemo {
         return new Solution(centers, farthest);
     }
 
-    // Heuristic doi chung: lay k diem DAU, khong
-    // co bao dam constant-factor tong quat.
+    // Reference heuristic: pick FIRST k points, no
+    // general constant-factor guarantee.
     static Solution firstK(int[] p, int k) {
         checkInput(p, k);
         int[] c = new int[k];
@@ -531,8 +531,8 @@ public class TheoryVsExperimentKCenterDemo {
         return new Solution(c, radius(p, c));
     }
 
-    // ORACLE EXACT, CHI cho input nho.
-    // 2^n masks; moi mask k bit la 1 tap tam hop le.
+    // EXACT ORACLE, ONLY for small inputs.
+    // 2^n masks; each k-bit mask is one valid center set.
     static Solution exactOracle(int[] p, int k) {
         checkInput(p, k);
         if (p.length > 20)
@@ -566,8 +566,8 @@ public class TheoryVsExperimentKCenterDemo {
         double maxRatio;
     }
 
-    // Moi tap n toa do PHAN BIET tu {0,...,9}.
-    // Enumerate theo thu tu tang, khong lap hoan vi.
+    // Every set of n DISTINCT coordinates from {0,...,9}.
+    // Enumerated ascending, no permutation duplicates.
     static void enumerateGrid(
             int[] p, int at, int from, Counts s) {
         if (at == p.length) {
@@ -677,14 +677,14 @@ public class TheoryVsExperimentKCenterDemo {
 }
 ~~~
 
-Lưu file với đúng tên **TheoryVsExperimentKCenterDemo.java** rồi chạy:
+Save the file as **TheoryVsExperimentKCenterDemo.java** and run:
 
 ~~~bash
 javac TheoryVsExperimentKCenterDemo.java
 java TheoryVsExperimentKCenterDemo
 ~~~
 
-**Đầu ra dự kiến:**
+**Expected output:**
 
 ~~~text
 sample.points=[0, 1, 2, 3, 4]
@@ -712,211 +712,211 @@ verified.maxRatio=2.0
 verification=PASS
 ~~~
 
-### Đọc đúng ý nghĩa kết quả
+### Interpreting the Output Correctly
 
-- `sample.ratio=2.0` là một **instance đạt đúng cận 2**, không nói mọi instance đều đạt 2.
-- `trap.firstK.radius=99` là **phản ví dụ cho heuristic first-k**, không phải cho farthest-first.
-- `trap.proofBoundHolds=true` kiểm một instance; bản thân boolean đó không phải proof tổng quát.
-- `extremeDistance=4294967295` nhấn mạnh **ép từng tọa độ sang long trước khi trừ**, không làm phép trừ int rồi mới ép.
-- `verified.cases=3820` là số cặp (tập điểm,k) trong một miền hữu hạn xác định.
-- `verified.optimal=2369` và `verified.suboptimal=1451` phân loại số ca, **không** tự là xác suất đạt tối ưu trên dữ liệu ngoài đời.
-- `verified.tight2=477` là số ca với OPT>0 và tỷ số bằng 2; `verified.zeroOpt=847` không có tỷ số `0/0`.
-- `verified.violations=0` là kết quả kiểm thử; định lý tổng quát đến từ chứng minh metric.
-- `verified.maxRatio=2.0` là maximum **đã quan sát**, không phải phương pháp suy ra worst-case bằng brute force 3.820 ca.
+- `sample.ratio=2.0` is an **instance hitting the exact factor-2 bound**, not saying every instance hits 2.
+- `trap.firstK.radius=99` is a **counterexample against the first-k heuristic**, not against farthest-first.
+- `trap.proofBoundHolds=true` verifies one instance; a single boolean is not a general proof.
+- `extremeDistance=4294967295` underscores **casting each coordinate to `long` before subtracting**, instead of subtracting `int`s and casting afterward.
+- `verified.cases=3820` is the number of `(point set, k)` pairs in a specific finite domain.
+- `verified.optimal=2369` and `verified.suboptimal=1451` classify those cases; they are **not** probabilities of optimality on real-world data.
+- `verified.tight2=477` counts OPT>0 cases hitting ratio 2; `verified.zeroOpt=847` avoids dividing `0/0`.
+- `verified.violations=0` is a test observation; the general theorem comes from the metric proof.
+- `verified.maxRatio=2.0` is the **observed** maximum, not a proof of the worst case via 3,820 brute-force checks.
 
-## 16. Các phép đối chiếu độc lập để tránh “oracle tự xác nhận chính nó”
+## 16. Independent Cross-Checks to Prevent “Self-Confirming Oracles”
 
-Để kiểm tra ví dụ trước khi lưu, có thể cài hai cách tính **khác cấu trúc**:
-- Farthest-first triển khai bằng **mảng nearest được cập nhật O(nk)**.
-- Farthest-first tham chiếu tính lại min-distance đến tất cả tâm ở mỗi lượt (**O(nk²)**), cùng quy tắc tie.
-- Oracle exact thứ nhất duyệt **bitmask các tập con k tâm**.
-- Oracle exact thứ hai sinh **tổ hợp đệ quy** theo chỉ số tăng.
+To verify the example cleanly, one can implement two **structurally distinct** versions:
+- Farthest-first maintaining an updated `nearest` array (**O(nk)**).
+- Reference farthest-first recomputing min-distance to all centers every round (**O(nk²)**) with the same tie-breaker.
+- First exact oracle enumerating **bitmasks of k-center subsets**.
+- Second exact oracle generating **combinations recursively** in ascending index order.
 
-Trên **toàn bộ 3.820 ca**, hai bản greedy chọn cùng các tâm và bán kính; hai oracle trả cùng giá trị tối ưu. Mọi instance thỏa `R_g≤2R^*`, đồng thời các số đếm `2369,1451,477,847` nhất quán.
+Across **all 3,820 cases**, both greedy versions select the exact same centers and radius; both oracles return the exact same optimal radius. Every instance satisfies `R_g≤2R^*`, and all counts `2369,1451,477,847` agree.
 
-Các cấu trúc đối chiếu khác nhau giúp giảm rủi ro **một bug giống nhau xuất hiện trong cả thuật toán lẫn oracle**. Nhưng một phép kiểm hữu hạn không có giá trị bằng **chứng minh cho mọi input**.
+Structurally independent implementations reduce the risk of **sharing the same bug in both algorithm and oracle**. Still, finite checking never matches the scope of a **universal input proof**.
 
-### Kiểm tra giả thiết cũng quan trọng như kiểm tra kết quả
+### Checking Assumptions Matters as Much as Checking Outputs
 
-Bộ thử 0..9 **luôn** dùng khoảng cách `|x-y|`, nên bất đẳng thức tam giác được bảo đảm. Nếu cho ma trận khoảng cách tùy ý, một instance ở mục 8 tạo ratio3. Chỉ dựa vào 3.820 ca metric mà suy luôn “mọi ma trận khoảng cách đều có ratio≤2” là **phạm vi kết luận sai**.
+The 0..9 test suite **always** uses `|x-y|`, so the triangle inequality is guaranteed. With arbitrary distance matrices, Section 8's instance produces ratio 3. Concluding from 3,820 metric cases that “all distance matrices have ratio ≤2” is a **wrong scope extrapolation**.
 
-Với dữ liệu thực, cần kiểm tra định nghĩa distance có phải metric không. Ví dụ “1−độ tương đồng” hay một hàm chi phí học máy bất kỳ có thể **không** thỏa tam giác; phải kiểm chứng hoặc chọn định lý khác.
+On real data, verify whether the distance definition is a metric. For example, “1 − similarity” or an arbitrary ML cost function may **fail** the triangle inequality; verify it or use a different theorem.
 
-## 17. Những sai lầm phổ biến
+## 17. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| “1.000 ca đều đúng nên đã chứng minh” | Test hữu hạn không bao phủ mọi input | Phân biệt test với định lý |
-| Quên giả thiết metric của 2-approx | Ma trận không metric có thể ratio>2 | Viết rõ và kiểm tra tam giác |
-| So nghiệm với heuristic rồi gọi là OPT | Baseline chưa chắc tối ưu | Exact oracle hoặc cận được chứng nhận |
-| Đưa `ALG/OPT` vào bảng khi OPT=0 | Chia 0/0 vô nghĩa | Kiểm tra `ALG=0`, đếm riêng |
-| Gọi 2-approx là “lỗi không quá 2%” | 2 là **hệ số nhân**, không phải 2% | Giải thích α·OPT |
-| Nói O(nk) tức mọi lần chạy nhanh hơn O(n²) | Big-O tiệm cận, có constant/hardware | Phân tích + benchmark |
-| Một lần chạy nhanh ⇒ expected runtime nhỏ | Một mẫu không cho expectation tổng quát | Lặp đúng phân phối, phân tích xác suất |
-| Không gặp lỗi Monte Carlo ⇒ δ=0 | Lỗi hiếm có thể bị bỏ sót | Cận toán học/đánh giá thống kê |
-| Test chỉ trên input dễ | Bỏ outlier và adversarial cases | Thiết kế stress/counterexample |
-| Đổi seed để chọn run đẹp | Selection bias | Ghi phương pháp và công bố đầy đủ |
-| Không warm-up benchmark Java | JIT/GC làm sai so sánh | Dùng quy trình benchmark đáng tin |
-| Coi run có cùng seed là iid | Có thể trùng hoàn toàn | Quản lý stream và dependency |
-| Không kiểm tra số học | Tràn int khi tính distance | Ép sang long trước phép trừ |
-| Nhầm k-means với k-center | Mục tiêu trung bình khác max-distance | Viết đúng objective |
-| Thay tâm xa nhất bằng tâm tùy ý | Mất tiền đề chứng minh | Duy trì invariant nearest |
-| Chỉ kiểm tra một implementation | Có thể cùng bug trong assertion | Oracle/đối chiếu khác cấu trúc |
-| Dùng lower/upper bound sai chiều | Kết luận tỷ lệ bị đảo | Lập bất đẳng thức theo min/max |
-| Tuyên bố kết quả thực nghiệm phổ quát | Không xét distribution shift | Công bố phạm vi và uncertainty |
+| “1,000 cases passed so it's proved” | Finite tests never cover all inputs | Separate tests from theorems |
+| Forgetting metric assumption of 2-approx | Non-metric matrices can exceed ratio 2 | State and check triangle inequality |
+| Comparing against a heuristic and calling it OPT | Baseline may not be optimal | Exact oracle or certified lower bound |
+| Putting `ALG/OPT` in a table when OPT=0 | 0/0 division is meaningless | Assert `ALG=0`, count separately |
+| Calling 2-approx “error at most 2%” | 2 is a **multiplicative factor**, not 2% | Explain α·OPT |
+| Saying O(nk) means faster than O(n²) on all runs | Big-O is asymptotic; ignores constants/hardware | Analyze + benchmark |
+| One fast run ⇒ small expected runtime | One sample does not give general expectation | Repeat properly, analyze probability |
+| Zero Monte Carlo failures observed ⇒ δ=0 | Rare errors may not appear in sample | Mathematical bound / statistical check |
+| Testing only easy inputs | Misses outliers and adversarial cases | Design stress / counterexamples |
+| Picking seeds for pretty results | Selection bias | Pre-register protocol and report all |
+| No warm-up in Java benchmarks | JIT/GC skew early runs | Use a proper benchmark harness |
+| Treating identical-seed runs as i.i.d. | May be exact duplicates | Manage RNG streams and independence |
+| Ignoring arithmetic overflow | `int` overflow in distance | Cast to `long` before subtracting |
+| Confusing k-means with k-center | Average squared distance ≠ max distance | Match the exact objective |
+| Replacing farthest center with arbitrary center | Breaks proof premise | Preserve `nearest` invariant |
+| Checking only one implementation | Algorithm and assertion can share a bug | Independent oracle/cross-check |
+| Using lower/upper bounds in the wrong direction | Flips ratio interpretation | Match inequalities to min/max |
+| Claiming empirical results are universal | Ignores distribution shift | Report scope and uncertainty |
 
-## 18. Bài tập có đáp án
+## 18. Exercises with Answers
 
-**Bài 1.** Một benchmark 3.820 ca có max ratio2. Có tự chứng minh 2-approx trên mọi input không?
+**Exercise 1.** A benchmark of 3,820 cases has max ratio 2. Does that prove 2-approx for all inputs?
 
-*Đáp án:* Không. Nó kiểm chứng miền hữu hạn; muốn phát biểu tổng quát cần proof và giả thiết.
+*Answer:* No. It verifies a finite domain; a universal statement requires a proof and explicit assumptions.
 
-**Bài 2.** Phát biểu `ALG≤2OPT` cho bài tối thiểu nói gì?
+**Exercise 2.** What does `ALG≤2OPT` mean for minimization?
 
-*Đáp án:* Giá trị lời giải không vượt gấp đôi tối ưu trên **mọi input hợp lệ** đã nêu; không phải “sai số 2%”.
+*Answer:* Solution value never exceeds twice the optimum on **all stated valid inputs**; not “2% error”.
 
-**Bài 3.** Khi `OPT=0` có thể in ratio `ALG/OPT` không?
+**Exercise 3.** When `OPT=0`, can `ALG/OPT` be printed?
 
-*Đáp án:* Không, cần xét bất đẳng thức trực tiếp; với α hữu hạn và mục tiêu không âm phải có ALG=0.
+*Answer:** No, check the inequality directly; with finite α and nonnegative objectives, ALG=0 must hold.
 
-**Bài 4.** K-center tối thiểu hóa đại lượng nào?
+**Exercise 4.** What quantity does k-center minimize?
 
-*Đáp án:* Max khoảng cách từ điểm bất kỳ tới **tâm gần nhất**.
+*Answer:* Maximum distance from any point to its **nearest center**.
 
-**Bài 5.** Bài k-center có giống k-means không?
+**Exercise 5.** Is k-center the same as k-means?
 
-*Đáp án:* Không. K-center dùng max nearest-center distance, k-means dùng tổng/ trung bình bình phương khoảng cách tới tâm theo mô hình của nó.
+*Answer:* No. k-center minimizes max nearest-center distance; k-means minimizes sum/mean of squared distances to centers in its model.
 
-**Bài 6.** Trong farthest-first, điểm tiếp theo được chọn thế nào?
+**Exercise 6.** In farthest-first, how is the next center picked?
 
-*Đáp án:* Điểm chưa là tâm có khoảng cách đến **tâm gần nhất hiện tại** lớn nhất.
+*Answer:* The non-center point whose distance to its **current nearest center** is largest.
 
-**Bài 7.** Với `[0,1,2,3,4],k=2`, greedy bắt đầu 0 chọn gì?
+**Exercise 7.** On `[0,1,2,3,4], k=2`, what does greedy pick starting from 0?
 
-*Đáp án:* Chọn 4, bán kính2.
+*Answer:* Picks 4, radius 2.
 
-**Bài 8.** Một bộ tâm tối ưu của bài 7 là gì?
+**Exercise 8.** What is an optimal center set in Exercise 7?
 
-*Đáp án:* Chỉ số [0,3], bán kính1.
+*Answer:* Indices `[0,3]`, radius 1.
 
-**Bài 9.** Với `[0,1,2,100],k=2`, first-k cho bán kính bao nhiêu?
+**Exercise 9.** On `[0,1,2,100], k=2`, what radius does first-k yield?
 
-*Đáp án:* Chọn 0,1, radius99.
+*Answer:* Picks 0,1, radius 99.
 
-**Bài 10.** Tối ưu trong bài 9 là gì?
+**Exercise 10.** What is optimal in Exercise 9?
 
-*Đáp án:* Chọn 1,100, radius1.
+*Answer:* Picks 1,100, radius 1.
 
-**Bài 11.** Lấy `[0,1,2,L],k=2` và L ngày càng lớn cho first-k ratio nào?
+**Exercise 11.** What ratio does first-k yield on `[0,1,2,L], k=2` as L grows?
 
-*Đáp án:* L−1, không có cận hằng tổng quát.
+*Answer:* L−1, having no constant bound.
 
-**Bài 12.** Farthest-first có bảo đảm 2 nhờ tính chất nào của distance?
+**Exercise 12.** Which distance property gives farthest-first its factor-2 guarantee?
 
-*Đáp án:* Bất đẳng thức tam giác, cùng nguyên lý k+1 điểm vào k bóng phủ.
+*Answer:* The triangle inequality, combined with the pigeonhole principle placing k+1 points into k covering balls.
 
-**Bài 13.** Nếu bỏ bất đẳng thức tam giác, còn dùng proof đó được không?
+**Exercise 13.** Without the triangle inequality, does that proof still work?
 
-*Đáp án:* Không. Ví dụ ma trận ở mục 8 có greedy radius3, OPT1.
+*Answer:* No. Section 8's matrix has greedy radius 3 vs. OPT 1.
 
-**Bài 14.** Trong proof, vì sao có k+1 điểm cách nhau ít nhất `R_g`?
+**Exercise 14.** In the proof, why are there k+1 points pairwise at least `R_g` apart?
 
-*Đáp án:* k tâm được chọn lần lượt xa nhất và thêm điểm xa nhất sau cùng; bán kính phủ không tăng theo việc thêm tâm.
+*Answer:* The k centers are picked farthest in sequence, followed by the final farthest point; covering radius never increases as centers are added.
 
-**Bài 15.** Tại sao trong k tâm tối ưu phải có hai trong k+1 điểm dùng chung một tâm?
+**Exercise 15.** Why must two of the k+1 points share an optimal center among k optimal centers?
 
-*Đáp án:* Nguyên lý Dirichlet (pigeonhole).
+*Answer:* Pigeonhole principle (Dirichlet).
 
-**Bài 16.** Hai điểm cùng được phủ trong bán kính R* của tâm z thì cách nhau tối đa bao nhiêu?
+**Exercise 16.** Two points covered within radius R* of center z are at most how far apart?
 
-*Đáp án:* `2R^*` theo tam giác.
+*Answer:* `2R^*` by the triangle inequality.
 
-**Bài 17.** Với n=6,k=3 có bao nhiêu tập k tâm để oracle xét?
+**Exercise 17.** For n=6, k=3, how many k-center subsets does the oracle check?
 
-*Đáp án:* \(\binom63=20\).
+*Answer:* \(\binom63=20\).
 
-**Bài 18.** Vì sao exact oracle không nên dùng cho n=10.000?
+**Exercise 18.** Why shouldn't the exact oracle be run for n=10,000?
 
-*Đáp án:* Số tập con tăng tổ hợp theo n; bitmask/brute force là phương pháp dành cho n nhỏ.
+*Answer:* Subset counts grow combinatorially in n; bitmask/brute force is solely for small n.
 
-**Bài 19.** Bộ lưới 0..9,n1..6, mọi k có mấy case?
+**Exercise 19.** How many cases are in the 0..9 grid for n=1..6 across all k?
 
-*Đáp án:* 3.820.
+*Answer:* 3,820.
 
-**Bài 20.** Trong 3.820 case, greedy bằng tối ưu bao nhiêu?
+**Exercise 20.** Out of 3,820 cases, how often does greedy equal optimum?
 
-*Đáp án:* 2.369; còn 1.451 kém tối ưu.
+*Answer:* 2,369; and 1,451 are suboptimal.
 
-**Bài 21.** Có bao nhiêu case chạm factor2 với OPT>0?
+**Exercise 21.** How many cases with OPT>0 hit factor 2 tightly?
 
-*Đáp án:* 477.
+*Answer:* 477.
 
-**Bài 22.** Có bao nhiêu case OPT=0 và chúng được xử lý ra sao?
+**Exercise 22.** How many cases have OPT=0 and how are they handled?
 
-*Đáp án:* 847, kiểm greedy cũng 0 và **không tính 0/0**.
+*Answer:* 847; verify greedy also gets 0 and **do not compute 0/0**.
 
-**Bài 23.** Nếu chỉ biết `L≤OPT` và có nghiệm giá trị A, có thể kết luận gì khi L>0?
+**Exercise 23.** Knowing only `L≤OPT` and a solution of value A, what can be concluded when L>0?
 
-*Đáp án:* `A/OPT≤A/L`, nên A/L là một **cận trên cho ratio của instance**, không phải định lý cho mọi instance khác.
+*Answer:* `A/OPT≤A/L`, so A/L is an **upper bound on this instance's ratio**, not a theorem for other instances.
 
-**Bài 24.** Nếu so A với một heuristic B chưa chứng nhận tối ưu, `A/B` có là ratio to OPT không?
+**Exercise 24.** When comparing A against an uncertified heuristic B, is `A/B` a ratio to OPT?
 
-*Đáp án:* Không; chỉ là tỷ lệ so với baseline B.
+*Answer:* No; it is only a ratio relative to baseline B.
 
-**Bài 25.** “Observed max=2” và “worst-case guarantee=2” khác nhau?
+**Exercise 25.** How do “observed max=2” and “worst-case guarantee=2” differ?
 
-*Đáp án:* Cái đầu từ tập test, cái sau từ proof cho mọi input thuộc giả thiết.
+*Answer:* The first comes from a test set; the second from a proof over all inputs satisfying the assumptions.
 
-**Bài 26.** Có thể dùng histogram hay 1000 lần chạy để chứng minh Monte Carlo không bao giờ sai không?
+**Exercise 26.** Can a histogram or 1,000 runs prove a Monte Carlo algorithm never errs?
 
-*Đáp án:* Không. Lỗi xác suất nhỏ có thể không xảy ra trong các run đó.
+*Answer:* No. Low-probability errors may simply not occur in those runs.
 
-**Bài 27.** Một expected runtime O(n log n) có nói mọi lần chạy đều ≤Cn log n?
+**Exercise 27.** Does an expected runtime of O(n log n) mean every run takes ≤Cn log n?
 
-*Đáp án:* Không; bound trên **kỳ vọng**, không tự là bound từng run.
+*Answer:* No; it bounds the **expectation**, not individual runs.
 
-**Bài 28.** Vì sao benchmark Java nên warm-up?
+**Exercise 28.** Why warm up Java benchmarks?
 
-*Đáp án:* JIT compilation, GC, cache và scheduling có thể làm các lần đầu khác các lần sau.
+*Answer:* JIT compilation, GC, caches, and scheduling make early iterations behave differently from steady state.
 
-**Bài 29.** Hai phương pháp dùng cùng random scenario khi so sánh có nhất thiết sai?
+**Exercise 29.** Is comparing two methods on the exact same random scenarios always invalid?
 
-*Đáp án:* Không; paired/common random numbers có thể hợp lệ nếu phân tích dependence đúng.
+*Answer:* No; paired comparisons / common random numbers are valid when dependence is analyzed properly.
 
-**Bài 30.** Trong k-center trục số, khoảng cách `intMin−intMax` nên tính bằng kiểu gì?
+**Exercise 30.** In 1D k-center, how should `intMin−intMax` distance be computed?
 
-*Đáp án:* Ép mỗi toán hạng sang long trước khi trừ; trị tuyệt đối là 4.294.967.295.
+*Answer:* Cast each operand to `long` before subtracting; absolute difference is 4,294,967,295.
 
-**Bài 31.** Một công trình chỉ đánh giá trên dữ liệu dễ, đã tuning thuật toán trên đó rồi lại báo “test tốt”. Vấn đề?
+**Exercise 31.** A study evaluates on easy data, tunes parameters on it, and reports “great test results”. What is wrong?
 
-*Đáp án:* Selection bias/data leakage; nên tách dữ liệu tuning và kiểm thử độc lập, nêu phạm vi.
+*Answer:* Selection bias / data leakage; separate tuning and independent test sets, and disclose scope.
 
-**Bài 32.** Nếu proof sai giả thiết nhưng benchmark pass nhiều ca, có thể tuyên bố guarantee không?
+**Exercise 32.** If a proof relies on a false assumption while benchmarks pass many cases, can the guarantee be claimed?
 
-*Đáp án:* Không. Phải sửa proof hoặc thu hẹp miền đầu vào cho đúng giả thiết.
+*Answer:* No. Fix the proof or narrow the input domain to match the valid assumptions.
 
-## 19. Checklist đọc và viết báo cáo thuật toán
+## 19. Checklist for Reading and Writing Algorithm Reports
 
-1. Xác định bài toán là **minimization** hay **maximization** và đặc tả nghiệm hợp lệ.
-2. Viết rõ **OPT** là gì, có oracle exact hay chỉ lower/upper bound.
-3. Phân loại kết luận: **proof**, **verified finite domain**, **benchmark**, **simulation**, **statistical estimate**.
-4. Nếu phát biểu approximation ratio, nêu **α, lượng từ mọi input và assumptions**.
-5. Nếu randomized, nêu rõ xác suất theo random nào, input có cố định hay được lấy từ distribution nào.
-6. Đừng dùng `ALG/OPT` khi OPT=0; xử lý trường hợp suy biến riêng.
-7. Kiểm tra tam giác nếu dùng metric k-center hoặc định lý metric khác.
-8. So sánh với oracle **độc lập về cấu trúc** khi n nhỏ.
-9. Thiết kế phản ví dụ phá heuristic/assumption chứ không chỉ test input thuận lợi.
-10. Ghi tập dữ liệu, phạm vi n,k, seed, JDK, máy và phương pháp đo.
-11. Phân biệt **tốc độ tiệm cận** với **thời gian quan sát thực tế**.
-12. Nếu dùng thống kê, công bố sample size, tính độc lập, khoảng tin cậy và phương pháp chọn mẫu.
-13. Tránh cherry-picking, selection bias, data leakage và ngoại suy sang input chưa xem xét.
-14. Dùng số học đúng kiểu; cast trước khi trừ, tránh overflow.
-15. Nêu rõ phần nào được **chứng minh toán học**, phần nào mới **kiểm chứng thực nghiệm**.
+1. Identify whether the problem is **minimization** or **maximization** and specify valid solutions.
+2. Clearly state **OPT**, whether an exact oracle exists or only lower/upper bounds.
+3. Classify every claim: **proof**, **verified finite domain**, **benchmark**, **simulation**, **statistical estimate**.
+4. When stating an approximation ratio, specify **α, universal quantification over inputs, and assumptions**.
+5. If randomized, state what randomness the probability is over, and whether inputs are fixed or drawn from a distribution.
+6. Never use `ALG/OPT` when OPT=0; handle degenerate cases separately.
+7. Verify the triangle inequality when using metric k-center or other metric theorems.
+8. Cross-check against a **structurally independent** oracle on small n.
+9. Design counterexamples breaking heuristics/assumptions, not just favorable tests.
+10. Record dataset, n/k ranges, seeds, JDK, machine specs, and measurement setup.
+11. Distinguish **asymptotic complexity** from **measured runtime**.
+12. If using statistics, report sample size, independence, confidence intervals, and sampling method.
+13. Avoid cherry-picking, selection bias, data leakage, and extrapolating to unseen distributions.
+14. Use proper numeric types; cast before subtracting, guard against overflow.
+15. Explicitly separate what is **mathematically proved** from what is only **empirically tested**.
 
-## Tổng kết
+## Summary
 
-**Bảo đảm toán học** là phát biểu về **mọi input thuộc miền đã chứng minh**, có giả thiết và suy luận chính xác. **Kết quả thực nghiệm** là điều ta quan sát trên một tập dữ liệu/điều kiện hữu hạn; nó hữu ích cho lựa chọn triển khai, tìm bug và đánh giá hiệu năng thực, nhưng không tự biến thành định lý.
+A **mathematical guarantee** is a statement about **all inputs in a proven domain**, backed by explicit hypotheses and sound reasoning. An **empirical result** is an observation over a finite dataset and setup; it is invaluable for implementation choices, bug finding, and real-world performance evaluation, yet never turns into a theorem on its own.
 
-Trong ví dụ **metric k-center**, farthest-first chọn k tâm có `R_g≤2R^*` nhờ bất đẳng thức tam giác và nguyên lý Dirichlet. Heuristic first-k có thể tệ tùy ý, và trên ma trận không metric, bản farthest-first có thể đạt ratio3 nên **không được bỏ giả thiết tam giác**. Bộ kiểm thử 3.820 ca xác nhận không vi phạm 2-approx trong miền lưới nhỏ; định lý 2-approx mới giải thích đúng cho mọi instance metric hợp lệ.
+In **metric k-center**, farthest-first selects k centers with `R_g≤2R^*` thanks to the triangle inequality and pigeonhole principle. The first-k heuristic can perform arbitrarily poorly, and on non-metric matrices even farthest-first can hit ratio 3, so **the triangle inequality cannot be dropped**. Exhaustive testing of 3,820 cases confirms zero 2-approx violations on the small grid; the 2-approx theorem is what guarantees it for every valid metric instance.
 
-Cách đánh giá đáng tin là **kết hợp chứng minh, oracle exact cho trường hợp nhỏ, test đối kháng, benchmark có kiểm soát và báo cáo thống kê trung thực** — đồng thời luôn nói chính xác phạm vi của từng kết luận.
+Trustworthy evaluation **combines mathematical proofs, exact oracles on small cases, adversarial tests, controlled benchmarks, and honest statistical reporting**—always stating the exact scope of each conclusion.

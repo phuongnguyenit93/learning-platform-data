@@ -1,66 +1,66 @@
-# Giảm dữ liệu nhạy cảm trong log, test report và Build Scan của Gradle
+# Reducing Sensitive Data in Gradle Logs, Test Reports, and Build Scans
 
-## 1. Vì sao bài học này quan trọng?
+## 1. Why Is This Lesson Important?
 
-Gradle là công cụ build, nhưng cũng là nơi tập trung rất nhiều dữ liệu kỹ thuật: cấu hình repository, thông báo lỗi biên dịch, kết quả kiểm thử, đầu ra của tiến trình Java, đường dẫn máy phát triển, tên tài khoản, thông tin hệ điều hành, nhật ký CI và metadata khi phát hành. Những dữ liệu này giúp chẩn đoán lỗi, nhưng một dòng log thiếu kiểm soát có thể làm lộ mật khẩu repository, API token, thông tin cá nhân hoặc dữ liệu khách hàng.
+Gradle is a build tool, yet it also concentrates a large amount of technical data: repository configuration, compiler errors, test results, Java process outputs, developer machine paths, account names, OS info, CI logs, and release metadata. That data aids debugging, but a single uncontrolled log line can expose a repository password, API token, personal data, or customer data.
 
-Một rủi ro thường bị bỏ qua: **một bí mật có thể xuất hiện đồng thời ở nhiều nơi**. Chẳng hạn, test in access token bằng System.out.println; tùy cấu hình, chuỗi đó có thể đi vào:
+An often-overlooked risk: **a secret can appear in multiple places at the same time**. For instance, a test prints an access token with `System.out.println`; depending on configuration, that string can enter:
 
-- Console của Gradle hoặc IDE.
-- Log đã lưu bởi CI provider.
-- JUnit XML, phần system-out hay system-err.
-- HTML test report hoặc binary test results được dùng để tạo reports.
-- Build Scan/Develocity nếu bật thu thập đầu ra kiểm thử.
-- Artifact được upload tự động lên dịch vụ lưu trữ CI.
-- Ticket, chat hoặc ảnh chụp màn hình do người điều tra sao chép.
+- The Gradle or IDE console.
+- Logs saved by the CI provider.
+- JUnit XML, inside `system-out` or `system-err`.
+- HTML test reports or binary test results used to generate reports.
+- Build Scan/Develocity if test output capture is enabled.
+- Artifacts automatically uploaded to CI storage.
+- Tickets, chats, or screenshots copied by an investigator.
 
-Chỉ “ẩn dòng trên console” không có nghĩa các bản sao khác đã an toàn. Đặt mục tiêu **không sinh nội dung nhạy cảm trong logs và reports ngay từ đầu**, sau đó dùng cấu hình Gradle, quyền truy cập và quy trình kiểm tra như những lớp phòng vệ bổ sung.
+Merely "hiding a line on the console" does not make the other copies safe. Aim to **avoid generating sensitive content in logs and reports in the first place**, and then use Gradle settings, access controls, and inspection processes as additional layers of defense.
 
-Bài thuộc chủ đề **Build Tool Gradle**, nhóm **An toàn build**, với đề bài **“Giảm dữ liệu nhạy cảm trong log, test report và Build Scan”**.
+This lesson belongs to **Build Tool Gradle**, group **Build Security**, titled **"Reducing Sensitive Data in Gradle Logs, Test Reports, and Build Scans"**.
 
-Sau khi hoàn thành, bạn có thể:
+After completing it, you will be able to:
 
-1. Nhận diện secrets, dữ liệu cá nhân, thông tin nội bộ và metadata nhạy cảm trong build.
-2. Lập bản đồ đường đi của dữ liệu qua stdout/stderr, exception messages, JUnit XML/HTML, Build Scan và CI artifacts.
-3. Phân biệt **giảm thu thập**, **redaction/masking**, **obfuscation**, **giới hạn truy cập** và **xóa sau sự cố**.
-4. Cấu hình Groovy DSL để giảm console test logging và không xuất stdout/stderr vào JUnit XML.
-5. Hiểu tại sao lỗi kiểm thử và HTML report vẫn có thể chứa dữ liệu dù đã tắt XML stdout.
-6. Lấy credentials qua Gradle typed APIs hoặc environment providers, không hardcode hay in chúng.
-7. Cấu hình Develocity Gradle plugin để tắt build/test output capture và obfuscate một số identifying metadata, với giới hạn được giải thích rõ.
-8. Viết một lab **Java 17 + Gradle + JUnit 5** có kết quả xác định và không cần secrets thật.
-9. Chạy trình quét report canary bằng Java 17 mà không in lại nội dung phát hiện.
-10. Thiết kế CI fail-closed cho báo cáo chưa được kiểm tra, có kiểm soát retention và permissions.
-11. Phản ứng đúng nếu dữ liệu đã xuất hiện trong log, test report hoặc Build Scan.
-12. Tránh hiểu nhầm bảo mật từ **--quiet**, **--stacktrace**, **--debug**, **showStandardStreams=false**, masking của CI hay một quyền xem Build Scan.
+1. Identify secrets, personal data, internal information, and sensitive metadata in a build.
+2. Map data paths across stdout/stderr, exception messages, JUnit XML/HTML, Build Scans, and CI artifacts.
+3. Distinguish **collection minimization**, **redaction/masking**, **obfuscation**, **access restriction**, and **post-incident deletion**.
+4. Configure Groovy DSL to reduce console test logging and omit stdout/stderr from JUnit XML.
+5. Understand why test failures and HTML reports can still retain data even after disabling XML stdout.
+6. Retrieve credentials via Gradle typed APIs or environment providers without hardcoding or printing them.
+7. Configure the Develocity Gradle plugin to disable build/test output capture and obfuscate certain identifying metadata, with its limitations clearly explained.
+8. Write a deterministic **Java 17 + Gradle + JUnit 5** lab requiring no real secrets.
+9. Run a Java 17 canary report scanner without re-printing matched content.
+10. Design fail-closed CI for uninspected reports with retention and permission controls.
+11. Respond properly if data has already appeared in logs, test reports, or a Build Scan.
+12. Avoid security misconceptions around **`--quiet`**, **`--stacktrace`**, **`--debug`**, **`showStandardStreams=false`**, CI masking, or Build Scan viewer permissions.
 
-## 2. “Dữ liệu nhạy cảm” trong bối cảnh Gradle là gì?
+## 2. What Is "Sensitive Data" in a Gradle Context?
 
-Có nhiều mức độ nhạy cảm:
+Sensitivity comes in many levels:
 
-| Nhóm | Ví dụ | Nguy cơ nếu lọt vào log |
+| Category | Example | Risk If Leaked into Logs |
 | --- | --- | --- |
-| **Secret xác thực** | Password Maven repository, token deploy, SSH private key, OIDC token, signing key | Kẻ khác có thể truy cập hệ thống hoặc phát hành artifact giả |
-| **Thông tin cá nhân** | Email thật, số điện thoại, địa chỉ, user ID nội bộ, session identifier | Vi phạm riêng tư, giúp định danh người dùng |
-| **Thông tin hệ thống** | Username/hostname, IP nội bộ, user home, đường dẫn workspace | Tiết lộ cấu trúc tổ chức/hạ tầng |
-| **Thông tin sản phẩm** | Tên dự án mật, endpoint nội bộ, tên nhánh hoặc task chứa mã khách hàng | Lộ roadmap, kiến trúc, tổ chức vận hành |
-| **Dữ liệu kiểm thử** | Nội dung request/response, fixture từ production, assertion values, stack traces | Có thể chứa PII hoặc nội dung kinh doanh thật |
-| **Báo cáo/artefact** | JUnit XML, HTML report, log bundles, ZIP build outputs, Gradle cache | Có thể giữ bản sao lâu hơn console ban đầu |
-| **Diagnostic metadata** | Build Scan tags/custom values, commit messages, environment info | Chia sẻ ra dịch vụ hoặc người xem ngoài ý muốn |
+| **Authentication secrets** | Maven repository password, deploy token, SSH private key, OIDC token, signing key | Others can access systems or publish forged artifacts |
+| **Personal data** | Real email, phone number, address, internal user ID, session identifier | Privacy violation, user identification |
+| **System information** | Username/hostname, internal IP, user home, workspace path | Reveals organizational/infrastructure structure |
+| **Product information** | Confidential project name, internal endpoint, branch or task name containing customer code | Leaks roadmap, architecture, operations |
+| **Test data** | Request/response payloads, production fixtures, assertion values, stack traces | Can contain PII or real business data |
+| **Reports/artifacts** | JUnit XML, HTML reports, log bundles, ZIP build outputs, Gradle cache | Can retain copies longer than the original console |
+| **Diagnostic metadata** | Build Scan tags/custom values, commit messages, environment info | Shared to external services or unintended viewers |
 
-**Không phải dữ liệu nào cũng là secret**, nhưng việc có thể quan sát một giá trị khi truy cập nội bộ không đồng nghĩa được phép xuất bản nó ra dịch vụ bên ngoài.
+**Not all data is a secret**, yet being able to observe a value internally does not mean it is permitted to be published to an external service.
 
-Ví dụ minh họa luôn sử dụng **canary giả lập**, không dùng mật khẩu hoặc dữ liệu khách hàng thật. Một chuỗi có tên **TRAINING_CANARY_NOT_A_SECRET** chỉ là văn bản đào tạo, không thể xác thực với hệ thống nào.
+Illustrative examples always use **synthetic canaries**, never real passwords or customer data. A string named **TRAINING_CANARY_NOT_A_SECRET** is strictly training text and cannot authenticate to any system.
 
-## 3. Threat model: ai có thể nhìn thấy đầu ra?
+## 3. Threat Model: Who Can See the Output?
 
-Trước khi bật logging hoặc scan, hãy trả lời bốn câu hỏi:
+Before enabling logging or scans, answer four questions:
 
-1. **Nguồn**: Giá trị nào có thể nhạy cảm? Nó đến từ CI secret store, file .env, response của API, database hay kết quả test?
-2. **Kênh**: Giá trị có thể đi vào stdout, stderr, stack trace, build script logger, JUnit XML, HTML, Build Scan, artifact hoặc Gradle daemon log không?
-3. **Người xem**: Ai có thể truy cập CI log, build artifact, máy agent, Build Scan link, issue tracker và chat?
-4. **Thời gian lưu**: Dữ liệu có retention bao lâu? Ai có quyền xóa? Có backup hoặc bản sao không thể thu hồi ngay không?
+1. **Source**: Which values could be sensitive? Do they come from a CI secret store, `.env` file, API response, database, or test result?
+2. **Channel**: Can the value enter stdout, stderr, stack traces, build script loggers, JUnit XML, HTML, Build Scans, artifacts, or Gradle daemon logs?
+3. **Audience**: Who can access CI logs, build artifacts, agent machines, Build Scan links, issue trackers, and chat?
+4. **Retention**: How long is the data kept? Who can delete it? Are there backups or copies that cannot be immediately revoked?
 
-Một mô hình:
+A model:
 
 ~~~text
 CI secret store / repository credential / test fixture
@@ -87,43 +87,43 @@ CI secret store / repository credential / test fixture
        |                      |                |
        +----------------------+----------------+
                               |
-                         người đọc
+                           readers
 ~~~
 
-Lớp bảo vệ bền vững nhất nằm **trước thời điểm data trở thành log/report**. Xóa sau khi đã chia sẻ chỉ là biện pháp giảm hậu quả.
+The strongest defense occurs **before data ever becomes a log/report**. Deleting after sharing is only damage control.
 
-### 3.1. Đường truyền bí mật phải càng ngắn càng tốt
+### 3.1. Secret Transmission Paths Must Be as Short as Possible
 
-Thay vì đọc token vào một String rồi in kèm request, hãy truyền secret qua API xác thực đúng, tránh giữ bản sao không cần thiết và không thêm giá trị vào task description, path, build scan custom value hoặc exception.
+Instead of reading a token into a String and printing it alongside a request, pass secrets through the proper authentication API, avoid keeping unnecessary copies, and never place values in task descriptions, paths, Build Scan custom values, or exceptions.
 
-### 3.2. Biến môi trường không tự động an toàn
+### 3.2. Environment Variables Are Not Automatically Safe
 
-Lưu token trong environment variable an toàn hơn hardcode vào Git, **nhưng vẫn nguy hiểm** nếu code thực hiện:
+Storing a token in an environment variable is safer than hardcoding it in Git, **but remains dangerous** if code executes:
 
 ~~~groovy
 logger.lifecycle(System.getenv('PRIVATE_REPOSITORY_PASSWORD'))
 ~~~
 
-Đây là **ví dụ sai để nhận diện**, không đưa vào lab chạy được. Đọc từ environment chỉ an toàn khi build logic và plugins **không tiết lộ nó ra bất cứ output channel nào**.
+This is a **bad example to recognize**, not something to put in a runnable lab. Reading from the environment is only safe when build logic and plugins **do not expose it to any output channel**.
 
-## 4. Thứ tự ưu tiên khi giảm rò rỉ
+## 4. Priority Order for Reducing Leakage
 
-Áp dụng nhiều lớp, theo thứ tự:
+Apply multiple layers in order:
 
-1. **Data minimization**: test dùng synthetic data; logs chỉ chứa trạng thái, count, latency, correlation ID được cho phép.
-2. **Safe-by-design APIs**: credentials được truyền vào repository/publishing APIs; không tự build log có kèm secret.
-3. **Structured logging**: chỉ cho phép các fields công khai được duyệt, không stringify toàn bộ request/response.
-4. **Report configuration**: giảm stdout/stderr trong JUnit XML; cấu hình testLogging.
-5. **Scan capture controls**: tắt những loại Build Scan output không cần thiết, obfuscate identifying fields cụ thể.
-6. **Access control**: CI artifacts/scan chỉ nhóm cần biết xem được, dùng authentication, TLS, retention ngắn.
-7. **Detection**: quét report, log và artifacts bằng synthetic canaries/test patterns; theo dõi policy violations.
-8. **Incident response**: revoke/rotate secrets, hạn chế quyền xem, xóa/quarantine bản sao và điều tra nguồn rò.
+1. **Data minimization**: tests use synthetic data; logs contain only approved statuses, counts, latencies, and correlation IDs.
+2. **Safe-by-design APIs**: credentials pass into repository/publishing APIs; never manually construct logs carrying secrets.
+3. **Structured logging**: allow only approved public fields; never stringify entire requests/responses.
+4. **Report configuration**: reduce stdout/stderr in JUnit XML; configure `testLogging`.
+5. **Scan capture controls**: disable unneeded Build Scan output types; obfuscate specific identifying fields.
+6. **Access control**: restrict CI artifacts/scans to need-to-know groups using authentication, TLS, and short retention.
+7. **Detection**: scan reports, logs, and artifacts with synthetic canaries/test patterns; monitor policy violations.
+8. **Incident response**: revoke/rotate secrets, restrict view access, delete/quarantine copies, and investigate the leak source.
 
-Masking dựa trên chuỗi chỉ là **phòng vệ dự phòng**, không thể bảo đảm loại hết token biến đổi, URL-encoded, base64-encoded, JSON-escaped, multiline hoặc stack traces chứa một phần giá trị.
+String-based masking is only a **fallback defense**; it cannot reliably strip transformed, URL-encoded, base64-encoded, JSON-escaped, multiline, or partially leaked tokens in stack traces.
 
-## 5. Gradle console logging: những gì người dùng nhìn thấy
+## 5. Gradle Console Logging: What Users See
 
-Gradle có các logging levels như QUIET, LIFECYCLE, INFO, DEBUG. Các lệnh thường gặp:
+Gradle has logging levels such as `QUIET`, `LIFECYCLE`, `INFO`, and `DEBUG`. Common commands:
 
 ~~~bash
 ./gradlew test --console=plain
@@ -133,18 +133,18 @@ Gradle có các logging levels như QUIET, LIFECYCLE, INFO, DEBUG. Các lệnh t
 ./gradlew test --stacktrace
 ~~~
 
-**Cảnh báo chính:**
+**Key warnings:**
 
-- **--quiet** giảm số dòng in ở console nhưng không biến một secret đã được đưa vào exception thành an toàn. Nó cũng không tự làm sạch JUnit XML, HTML hoặc Build Scan.
-- **--info** và nhất là **--debug** có thể làm xuất hiện chi tiết bổ sung từ tasks, plugins, HTTP clients và Gradle internals. Không chạy debug trên CI chứa credentials nếu chưa kiểm soát log output.
-- **--stacktrace** giúp chẩn đoán lỗi nhưng exception message, file path, package name và nested causes có thể nhạy cảm.
-- **--console=plain** chỉ thay cách định dạng console; không phải một security feature.
-- **logger.lifecycle**, **logger.info**, **println** và **System.out.println** đều không nên nhận token hoặc dữ liệu cá nhân thô.
-- Build scripts/plugins có thể ghi logs ngay trong configuration phase, trước khi Test tasks chạy.
+- **`--quiet`** reduces lines printed to the console, but does not make a secret placed inside an exception safe. Nor does it sanitize JUnit XML, HTML, or Build Scans.
+- **`--info`** and especially **`--debug`** can surface extra details from tasks, plugins, HTTP clients, and Gradle internals. Do not run debug on CI holding credentials without controlling log output.
+- **`--stacktrace`** aids error diagnosis, yet exception messages, file paths, package names, and nested causes can be sensitive.
+- **`--console=plain`** only changes console formatting; it is not a security feature.
+- **`logger.lifecycle`**, **`logger.info`**, **`println`**, and **`System.out.println`** must never receive raw tokens or personal data.
+- Build scripts/plugins can emit logs during the configuration phase, before Test tasks even run.
 
-### 5.1. Ví dụ chống lại logging vô tội vạ
+### 5.1. Example Against Indiscriminate Logging
 
-Không nên:
+Do not do:
 
 ~~~groovy
 def accessToken = providers
@@ -154,7 +154,7 @@ def accessToken = providers
 logger.lifecycle('Deploy token: ' + accessToken)
 ~~~
 
-Đây là anti-pattern, **không chạy với secret thật**. Khi muốn kiểm tra cấu hình đã đủ, chỉ báo thông tin không tiết lộ giá trị:
+This is an anti-pattern—**never run with a real secret**. When checking whether configuration is present, report only non-disclosing info:
 
 ~~~groovy
 def hasToken = providers
@@ -166,25 +166,25 @@ logger.lifecycle('Deploy credential configured: ' +
         (hasToken ? 'yes' : 'no'))
 ~~~
 
-Dòng thứ hai chỉ minh họa tín hiệu **có/không**. Đối với một số hệ thống, ngay cả việc cho biết credential có được cấp cũng là metadata không nên công bố; tốt hơn nữa là chỉ thực hiện validation khi task cần secret được chọn.
+The second snippet only illustrates a **yes/no** signal. For some systems, even disclosing whether a credential was supplied is metadata that should not be published; better still is validating only when the task needing the secret is selected.
 
-### 5.2. Không đưa secret vào task name hoặc command line
+### 5.2. Never Put Secrets in Task Names or Command Lines
 
-Tránh:
+Avoid:
 
 ~~~bash
 ./gradlew publish -PreleasePassword=THIS_IS_NOT_A_REAL_PASSWORD
 ~~~
 
-Dù chuỗi là giả lập, **cách truyền này không nên dùng cho secret thật**: CLI arguments có thể xuất hiện trong shell history, process inspection hoặc hệ thống ghi command invocation.
+Even though the string is fake, **this way of passing values must not be used for real secrets**: CLI arguments can appear in shell history, process inspection, or command-invocation audit logs.
 
-Tương tự, một task tên chứa email/user ID thật có thể xuất hiện trong timeline, reports và Build Scan. Tạo task names ổn định và không mang dữ liệu người dùng.
+Similarly, a task name containing a real email/user ID can appear in timelines, reports, and Build Scans. Keep task names stable and free of user data.
 
-## 6. Ưu tiên Gradle typed credentials APIs
+## 6. Prefer Gradle Typed Credentials APIs
 
-Gradle có Typed Credentials API giúp việc xử lý repository credentials rõ ràng và tránh phải tự in hoặc gắn token vào URL. Gradle security guidance khuyến nghị dùng typed credentials và secret store thay vì đưa secrets vào checked-in gradle.properties.
+Gradle provides Typed Credentials APIs so repository credential handling stays clear without manually printing or embedding tokens in URLs. Gradle security guidance recommends typed credentials and secret stores instead of placing secrets in checked-in `gradle.properties`.
 
-**Ví dụ repository tùy chọn** (không thuộc lab runnable, vì miền .invalid cố ý không có server thật):
+**Optional repository example** (not part of the runnable lab, as `.invalid` intentionally has no real server):
 
 ~~~groovy
 repositories {
@@ -196,53 +196,53 @@ repositories {
 }
 ~~~
 
-Gradle có cơ chế đọc credentials theo tên repository: ví dụ **privateArtifactsUsername** và **privateArtifactsPassword** qua Gradle properties/environment-backed project properties. CI có thể cung cấp chúng qua secret store với dạng environment variables:
+Gradle reads credentials by repository name: for example, **`privateArtifactsUsername`** and **`privateArtifactsPassword`** via Gradle properties/environment-backed project properties. CI can supply them from a secret store as environment variables:
 
 ~~~text
 ORG_GRADLE_PROJECT_privateArtifactsUsername
 ORG_GRADLE_PROJECT_privateArtifactsPassword
 ~~~
 
-Không ghi giá trị thật của các biến này vào build.gradle, gradle.properties được commit, log hoặc test reports. Với repository giả **.invalid**, snippet chỉ để minh họa API, không thể dùng để resolve dependencies thật.
+Never write real values of these variables into `build.gradle`, committed `gradle.properties`, logs, or test reports. With the fake `.invalid` repository, the snippet illustrates the API only and cannot resolve real dependencies.
 
-### 6.1. Tại sao typed credentials tốt hơn tự tạo URL?
+### 6.1. Why Are Typed Credentials Better Than Constructing URLs?
 
-Không nên tạo URL như:
+Never construct URLs like:
 
 ~~~text
 https://username:password@repository-host/path
 ~~~
 
-vì URL có thể bị in khi request fail, qua proxy logs, exception messages hoặc diagnostic tools.
+because the URL can be printed when a request fails, in proxy logs, exception messages, or diagnostic tools.
 
-Với **credentials(PasswordCredentials)**, Gradle quản lý credential fields theo API, có cơ chế hỗ trợ redaction cho những kênh do Gradle/Build Scan quản lý. **Đây không phải lá chắn tuyệt đối:** plugin tự logger.lifecycle(password) vẫn có thể làm lộ giá trị.
+With **`credentials(PasswordCredentials)`**, Gradle manages credential fields through the API and supports redaction in Gradle/Build Scan-managed channels. **This is not an absolute shield:** a plugin calling `logger.lifecycle(password)` can still expose the value.
 
-### 6.2. Đặt secrets ở đúng nơi
+### 6.2. Put Secrets in the Right Place
 
-- **CI**: dùng secret store do runner cấp, role/permission tối thiểu, environment variables chỉ dành cho trusted jobs.
-- **Máy phát triển**: ưu tiên credential manager/environment provider thay vì plain-text files.
-- **Gradle User Home**: bảo vệ filesystem permissions vì có thể lưu Gradle properties, init scripts, credentials và daemon logs.
-- **Repository source**: không commit token; không hardcode sample credential “tạm thời” rồi quên xóa.
-- **Untrusted PRs**: không cấp publish/signing tokens, và không cho tùy ý gọi trusted credentialed jobs.
+- **CI**: use a runner-provided secret store, least-privilege roles/permissions, and environment variables restricted to trusted jobs.
+- **Developer machines**: prefer credential managers/environment providers over plain-text files.
+- **Gradle User Home**: protect filesystem permissions since it can hold Gradle properties, init scripts, credentials, and daemon logs.
+- **Repository source**: never commit tokens; never hardcode "temporary" sample credentials and forget to remove them.
+- **Untrusted PRs**: never supply publish/signing tokens, and never let them trigger trusted credentialed jobs arbitrarily.
 
-### 6.3. Configuration cache và secrets
+### 6.3. Configuration Cache and Secrets
 
-Configuration cache lưu state của phần cấu hình build. Không resolve secret sớm ở configuration phase rồi lưu String vào task input, cacheable output hoặc static object. Dùng Provider/typed credential API theo đúng vòng đời, tránh biến secret thành dữ liệu có thể được serialize/logged.
+The Configuration Cache stores build configuration state. Do not resolve secrets early in the configuration phase and store Strings inside task inputs, cacheable outputs, or static objects. Use Providers/typed credential APIs following their proper lifecycle to avoid turning secrets into serializable/loggable data.
 
-Truyền secrets qua providers cũng **không loại trừ nhu cầu kiểm toán plugin**: build.gradle, settings.gradle, buildSrc và init scripts có thể chạy mã tùy ý dưới quyền người dùng.
+Passing secrets via providers also **does not eliminate the need to audit plugins**: `build.gradle`, `settings.gradle`, `buildSrc`, and init scripts can run arbitrary code with the user's privileges.
 
-## 7. Test JVM stdout/stderr và Gradle console khác nhau
+## 7. Test JVM Stdout/Stderr and Gradle Console Are Distinct
 
-Một Test task chạy JUnit trong forked JVM. Test code có thể gọi:
+A `Test` task runs JUnit in a forked JVM. Test code may call:
 
 ~~~java
 System.out.println("Status: OK");
 System.err.println("Diagnostic: safe-category");
 ~~~
 
-Đây là các **string an toàn**, chỉ dùng làm ví dụ. Nếu thay bằng body của HTTP response hoặc object.toString() có chứa credential, nội dung sẽ trở nên nhạy cảm.
+These are **safe strings**, used only as examples. Replacing them with an HTTP response body or an `object.toString()` containing a credential makes the output sensitive.
 
-Trong Gradle Groovy DSL, điều khiển console logging:
+In Gradle Groovy DSL, control console logging:
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -256,26 +256,26 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-**Ý nghĩa:**
+**Meaning:**
 
-- Chỉ yêu cầu console test events failed/skipped theo policy đã chọn.
-- **showStandardStreams=false** không yêu cầu Gradle hiển thị STDOUT/STDERR của tests lên console.
-- **exceptionFormat=SHORT** bớt chi tiết stack traces trong dòng test log thường.
-- Cấu hình này **không thay đổi bản chất failures**, không sửa nội dung mà test thực sự viết và không làm sạch mọi report.
-- Các log levels/plugin listeners khác vẫn có thể hiển thị thêm thông tin; **--debug** không phải một cam kết bảo mật.
+- Requests only `failed`/`skipped` console test events per chosen policy.
+- **`showStandardStreams=false`** tells Gradle not to display test STDOUT/STDERR on the console.
+- **`exceptionFormat=SHORT`** trims stack trace details in regular test logs.
+- This configuration **does not alter the nature of failures**, does not sanitize what tests actually write, and does not clean all reports.
+- Other log levels/plugin listeners can still output more info; **`--debug`** makes no security promise.
 
-Không đặt **showExceptions=false** để che test failures một cách mù quáng. Điều quan trọng là **exception messages của code và tests phải được viết an toàn**.
+Do not set **`showExceptions=false`** blindly to hide test failures. What matters is that **exception messages in application code and tests are written safely**.
 
-## 8. JUnit XML: mặc định có thể chứa stdout/stderr
+## 8. JUnit XML: Captures Stdout/Stderr by Default
 
-Gradle Test task mặc định tạo JUnit-compatible XML (và HTML/binary results). Theo Gradle Java testing documentation, các tùy chọn:
+The Gradle `Test` task generates JUnit-compatible XML (plus HTML/binary results) by default. Per Gradle Java testing documentation, these options:
 
-- **includeSystemOutLog** mặc định **true**.
-- **includeSystemErrLog** mặc định **true**.
+- **`includeSystemOutLog`** defaults to **`true`**.
+- **`includeSystemErrLog`** defaults to **`true`**.
 
-Vì vậy, ngay cả khi console không hiện dòng System.out, XML vẫn có thể chứa nó.
+Thus, even when the console hides `System.out` lines, the XML can still contain them.
 
-Để ngăn đưa stdout/stderr vào XML:
+To stop writing stdout/stderr into XML:
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -289,41 +289,41 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Cấu hình này chỉ điều khiển **system-out/system-err elements trong JUnit XML**. Nó **không đảm bảo** XML không chứa dữ liệu nhạy cảm trong:
+This setting only controls **`system-out`/`system-err` elements inside JUnit XML**. It **does not guarantee** the XML is free of sensitive data in:
 
-- **testcase name** hoặc dynamic/parameterized test display name.
-- **failure message** và assertion actual/expected values.
-- **stack trace** hoặc exception causes.
-- **class/package names** và source paths.
-- **Các report formats khác** do Gradle hoặc plugin tạo.
+- **`testcase` names** or dynamic/parameterized test display names.
+- **`failure` messages** and assertion actual/expected values.
+- **Stack traces** or exception causes.
+- **Class/package names** and source paths.
+- **Other report formats** produced by Gradle or plugins.
 
-### 8.1. Ví dụ rò rỉ từ assertion
+### 8.1. Example Leak from an Assertion
 
-Không nên:
+Do not write:
 
 ~~~java
 assertEquals(expectedSecret, actualSecret);
 ~~~
 
-khi một assertion failure có thể in cả actual/expected values vào JUnit XML và CI console.
+when an assertion failure can print both actual and expected values into JUnit XML and the CI console.
 
-Nên kiểm tra **hành vi không tiết lộ dữ liệu** hoặc kết quả đã được sanitize. Ví dụ:
+Instead, verify **non-disclosing behavior** or sanitized results. For example:
 
 ~~~java
 assertTrue(result.isAuthorized());
 ~~~
 
-với kiểu dữ liệu phù hợp, và tránh tạo message thất bại chứa password, token, cookie hoặc raw payload. **Không thay assertion mạnh bằng assertion mơ hồ chỉ để tránh log:** hãy thiết kế assertion vẫn kiểm tra được logic nhưng phần dữ liệu hiện ra khi fail là an toàn.
+using appropriate types, and avoid building failure messages containing passwords, tokens, cookies, or raw payloads. **Do not replace strong assertions with vague ones just to avoid logs:** design assertions that still test logic thoroughly while keeping failure output safe.
 
-### 8.2. Tên test cũng là dữ liệu có thể rò
+### 8.2. Test Names Can Also Leak Data
 
-Không nên tạo dynamic test name:
+Do not generate dynamic test names like:
 
 ~~~text
 test_login_user@example.com_token_XYZ
 ~~~
 
-nếu email/token là dữ liệu thật. Tên test xuất hiện ở XML, HTML, Build Scan và CI test history. Nên dùng tên theo *hành vi*:
+if the email/token is real data. Test names appear in XML, HTML, Build Scans, and CI test history. Name tests by *behavior*:
 
 ~~~text
 rejectsExpiredCredential
@@ -331,85 +331,85 @@ returnsUnauthorizedForInvalidSession
 masksSensitiveFields
 ~~~
 
-### 8.3. Dữ liệu test từ production
+### 8.3. Test Data from Production
 
-Không đưa production user records hoặc raw database dumps vào fixtures chỉ vì chúng giúp tái hiện bug nhanh. Tạo synthetic dataset giữ hình dạng/constraints cần thiết và dùng user IDs giả, email miền **.invalid** hoặc **.example**, token canary không có quyền.
+Do not copy production user records or raw database dumps into fixtures merely because they reproduce a bug quickly. Build synthetic datasets preserving the needed shape/constraints using fake user IDs, `.invalid` or `.example` email domains, and unprivileged canary tokens.
 
-## 9. HTML và binary test results vẫn là một kênh riêng
+## 9. HTML and Binary Test Results Remain a Separate Channel
 
-Gradle Java testing tạo HTML report, JUnit XML và binary results phục vụ reporting. Mỗi loại có thể có chính sách lưu khác nhau.
+Gradle Java testing produces HTML reports, JUnit XML, and binary results for reporting. Each type may have a different retention policy.
 
-- HTML test report thường nằm ở **build/reports/tests/test/**.
-- XML results thường nằm ở **build/test-results/test/**.
-- Binary test results có thể nằm dưới **build/test-results/test/binary/**; không nên upload toàn bộ folder khi chỉ cần XML.
-- Một plugin aggregate test reports có thể sao chép/thể hiện lỗi hoặc stdout ở nơi khác.
-- CI JUnit parsers có thể trích failure text và hiển thị nó trên web UI.
+- HTML test reports usually reside in **`build/reports/tests/test/`**.
+- XML results usually reside in **`build/test-results/test/`**.
+- Binary test results may reside under **`build/test-results/test/binary/`**; do not upload the entire folder when only XML is needed.
+- Plugins that aggregate test reports can copy/render errors or stdout elsewhere.
+- CI JUnit parsers can extract failure text and display it in a web UI.
 
-**Không suy rằng tắt includeSystemOutLog/includeSystemErrLog cũng làm sạch HTML/binary reports.** Hành vi chứa stdout/error của những formats có thể khác theo Gradle/plugin version. Quan trọng nhất: **test code không được in secrets**.
+**Do not assume disabling `includeSystemOutLog`/`includeSystemErrLog` also cleans HTML/binary reports.** Whether those formats include stdout/errors can vary by Gradle/plugin version. Most importantly: **test code must not print secrets**.
 
-### 9.1. Chỉ upload thứ CI cần
+### 9.1. Upload Only What CI Needs
 
-Nếu CI chỉ cần test outcome, ưu tiên upload đúng những file phù hợp sau khi kiểm tra chính sách. Tránh:
+If CI only needs test outcomes, upload only the appropriate files after policy review. Avoid:
 
 ~~~yaml
 path: |
   .
 ~~~
 
-vì upload toàn workspace có thể gồm caches, .env, build intermediates, key files và debug logs.
+because uploading the entire workspace can include caches, `.env`, build intermediates, key files, and debug logs.
 
-Nên hạn chế phạm vi:
+Narrow the scope:
 
 ~~~yaml
 path: |
   build/test-results/test/TEST-*.xml
 ~~~
 
-Ngay cả JUnit XML đã bỏ stdout/stderr vẫn cần audit failure messages và test names. Nếu tổ chức bắt buộc lưu HTML, hãy áp dụng cùng chính sách kiểm tra và permissions/retention, không coi nó là bản sao XML đã được lọc.
+Even JUnit XML with stdout/stderr omitted still requires auditing failure messages and test names. If your organization requires storing HTML, apply the same inspection, permission, and retention policies rather than treating it as a filtered copy of the XML.
 
-## 10. Build Scan là gì và nó có thể nhìn thấy gì?
+## 10. What Is a Build Scan and What Can It See?
 
-Build Scan/Develocity giúp xem task graph, dependency behavior, cache hits, test outcomes, JVM/environment metadata và những diagnostics khác. Nó rất hữu ích nhưng cũng là **một kênh phát tán dữ liệu**.
+Build Scan/Develocity helps inspect the task graph, dependency behavior, cache hits, test outcomes, JVM/environment metadata, and other diagnostics. It is very helpful, yet it is also **a data egress channel**.
 
-Ví dụ một invocation:
+Example invocation:
 
 ~~~bash
 ./gradlew build --scan
 ~~~
 
-Tùy phiên bản Gradle/Develocity plugin, cấu hình và dịch vụ, lệnh này có thể tự áp dụng scan integration hoặc dùng plugin đã được khai báo. Nếu scan được publish lên dịch vụ bên ngoài, dữ liệu rời khỏi local/CI environment. Trước khi bật cần kiểm tra:
+Depending on the Gradle/Develocity plugin version, configuration, and service, this command can apply scan integration or use a declared plugin. If the scan is published to an external service, data leaves the local/CI environment. Before enabling it, check:
 
-1. Server/tenant nào nhận scan?
-2. Tài khoản nào xem được?
-3. Điều khoản và phạm vi thu thập dữ liệu nào đang được áp dụng?
-4. Dữ liệu có chứa source-derived identifiers, test failures hay environment metadata không?
-5. Có cơ chế obfuscation/capture control nào được bật?
-6. Link scan có được đưa vào public CI logs hoặc issue tracker không?
-7. Chính sách retention, delete, access audit và incident response là gì?
+1. Which server/tenant receives the scan?
+2. Which accounts can view it?
+3. Which terms and data collection scope apply?
+4. Does the data include source-derived identifiers, test failures, or environment metadata?
+5. Which obfuscation/capture controls are enabled?
+6. Are scan links posted into public CI logs or issue trackers?
+7. What are the retention, deletion, access audit, and incident response policies?
 
-Không đưa một Build Scan link vào public chat chỉ vì URL khó đoán. **Khó đoán URL không thay thế phân quyền.**
+Do not paste a Build Scan link into public chat just because the URL is hard to guess. **An unguessable URL does not replace access control.**
 
-### 10.1. Những nhóm metadata đáng chú ý
+### 10.1. Notable Metadata Categories
 
-Tùy plugin/version/cấu hình, scan có thể ghi nhận:
+Depending on plugin/version/configuration, a scan can record:
 
 - Gradle/JDK/OS details.
-- Username, hostname, IP addresses và user home information.
-- Tasks, dependencies, project names và source file paths.
+- Username, hostname, IP addresses, and user home information.
+- Tasks, dependencies, project names, and source file paths.
 - VCS metadata, branch/commit information.
-- Test class names, results, durations và failures.
-- Console build output hoặc test output nếu capture được bật.
-- Custom values, tags và links do team tự thêm.
+- Test class names, results, durations, and failures.
+- Console build output or test output if capture is enabled.
+- Custom values, tags, and links added by the team.
 - Resource/process information.
-- Các compiler/test errors có thể chứa dữ liệu từ source hay fixture.
+- Compiler/test errors that may carry data from sources or fixtures.
 
-Theo Develocity documentation, **source code và produced artifacts không được upload như một bộ mã nguồn đầy đủ mặc định**, nhưng thông báo lỗi và metadata có thể tiết lộ nội dung. Không biến phát biểu đó thành lời hứa “scan không có dữ liệu nhạy cảm”.
+Per Develocity documentation, **source code and produced artifacts are not uploaded as a full source bundle by default**, yet error messages and metadata can reveal content. Do not turn that statement into a promise that "scans contain no sensitive data."
 
-## 11. Tắt thu thập build/test outputs trong Develocity
+## 11. Disabling Build/Test Output Capture in Develocity
 
-Với Develocity Gradle plugin hiện đại, có các thuộc tính capture. **Đây là cấu hình tùy chọn ở settings.gradle cho những tổ chức đã phê duyệt Develocity**, không thuộc lab cơ bản chạy không cần scan plugin.
+With the modern Develocity Gradle plugin, capture properties exist. **This is an optional `settings.gradle` configuration for organizations that have approved Develocity**, not part of the basic lab that runs without a scan plugin.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ~~~groovy
 plugins {
@@ -429,21 +429,21 @@ develocity {
 }
 ~~~
 
-Từng điều kiện:
+Conditions for each item:
 
-- Plugin cần resolve từ nguồn được phép, version phải tương thích Gradle Wrapper đang dùng.
-- **buildLogging=false** tắt capture build output logging vào scan.
-- **testLogging=false** tắt capture test output logging vào scan.
-- **resourceUsage=false** giảm một loại telemetry hệ thống khi không cần.
-- **Điều cực kỳ quan trọng:** Theo Develocity docs, **tắt test output capturing không tắt việc thu thập test failures**. Exception/failure text vẫn có thể tiết lộ PII/secrets.
-- Cấu hình trên **không ngăn Gradle console hoặc JUnit XML/HTML lưu dữ liệu**; phải quản lý từng kênh riêng.
-- Nó cũng không làm sạch scan đã publish trước đó.
+- The plugin must resolve from an allowed source, and its version must be compatible with the Gradle Wrapper in use.
+- **`buildLogging=false`** disables capturing build output logging into the scan.
+- **`testLogging=false`** disables capturing test output logging into the scan.
+- **`resourceUsage=false`** reduces a form of system telemetry when unnecessary.
+- **Critically important:** Per Develocity docs, **disabling test output capture does not disable collecting test failures**. Exception/failure text can still expose PII/secrets.
+- The configuration above **does not prevent the Gradle console or JUnit XML/HTML from storing data**; manage each channel separately.
+- Nor does it clean previously published scans.
 
-Trong môi trường có server riêng, cấu hình **develocity.server** và authentication/tenant policy theo tài liệu tổ chức. Không hardcode scan access key, bỏ TLS verification hoặc tự động chấp nhận điều khoản cho người dùng khác.
+In self-hosted environments, configure **`develocity.server`** and authentication/tenant policies per organizational docs. Never hardcode a scan access key, disable TLS verification, or auto-accept terms on behalf of other users.
 
-### 11.1. Tắt output capture qua JVM system properties
+### 11.1. Disabling Output Capture via JVM System Properties
 
-Theo Develocity Gradle plugin, khi được áp dụng đúng, có thể dùng:
+With the Develocity Gradle plugin properly applied, you can use:
 
 ~~~bash
 ./gradlew build \
@@ -452,15 +452,15 @@ Theo Develocity Gradle plugin, khi được áp dụng đúng, có thể dùng:
   --scan
 ~~~
 
-Các system properties là một lớp capture control, **không phải secret redactor**. Nếu plugins tự thêm custom values chứa token, nếu failure text có PII hoặc nếu dữ liệu nằm trong metadata khác, chúng vẫn có thể xuất hiện.
+System properties are a layer of capture control, **not a secret redactor**. If plugins add custom values holding tokens, if failure text contains PII, or if data sits in other metadata, it can still appear.
 
-### 11.2. Không bật --scan khi chưa được phê duyệt
+### 11.2. Do Not Enable `--scan` Without Approval
 
-Nếu dữ liệu cần giữ hoàn toàn nội bộ và chưa có Develocity server đã duyệt, hãy dùng **--profile**, **--info** có kiểm soát trên local và JVM profilers được quản trị thay vì xuất bản scan. Không bật scan trên PRs từ nguồn không tin cậy hoặc khi test fixtures chưa được synthetic/sanitized.
+If data must stay strictly internal and there is no approved Develocity server, use **`--profile`**, controlled local **`--info`**, and managed JVM profilers rather than publishing scans. Never enable scans on PRs from untrusted sources or when test fixtures are not yet synthetic/sanitized.
 
-## 12. Obfuscation trong Build Scan: phạm vi và giới hạn
+## 12. Obfuscation in Build Scans: Scope and Limits
 
-Develocity plugin có các obfuscation functions cho một số trường identifying metadata. Ví dụ **bổ sung vào khối develocity.buildScan ở settings**, không phải một Gradle core plugin tự có:
+The Develocity plugin provides obfuscation functions for certain identifying metadata fields. Example **added to `develocity.buildScan` in settings**, not a built-in Gradle core plugin feature:
 
 ~~~groovy
 develocity {
@@ -477,40 +477,40 @@ develocity {
 }
 ~~~
 
-Đây là Groovy DSL minh họa theo Develocity 4.6.0. Trong production, nên kiểm tra exact API plugin version. Obfuscation chỉ tác động **những fields tương ứng**, không phải regex chạy trên toàn bộ scan.
+This is illustrative Groovy DSL per Develocity 4.6.0. In production, verify the exact API for your plugin version. Obfuscation affects **only those corresponding fields**, not a regex run across the entire scan.
 
-Ví dụ username được thay **hidden-user** không đồng nghĩa:
+For example, replacing `username` with **`hidden-user`** does not mean:
 
-- Email thật trong test exception bị ẩn.
-- Token trong custom value bị ẩn.
-- Secret được ghi trong task path không xuất hiện.
-- Nơi khác của scan không còn tên host/IP.
-- Username bị ẩn trong CI console/JUnit HTML.
-- Các scans đã publish từ hôm qua được cập nhật.
+- Real emails in test exceptions are hidden.
+- Tokens in custom values are hidden.
+- Secrets written in task paths will not appear.
+- Hostnames/IPs elsewhere in the scan disappear.
+- Usernames are hidden in the CI console/JUnit HTML.
+- Scans published yesterday are updated.
 
-**Obfuscation thuộc tính không phải global redaction**. Nếu yêu cầu bảo vệ toàn diện cao hơn mức plugin cung cấp, không publish scan hoặc dùng server/capture policy hạn chế hơn.
+**Attribute obfuscation is not global redaction.** If requirements demand broader protection than the plugin offers, do not publish scans or enforce stricter server/capture policies.
 
-## 13. Không đưa secrets vào custom Build Scan data
+## 13. Never Put Secrets in Custom Build Scan Data
 
-Build Scan hỗ trợ tags, links và custom values để phân tích build theo environment/CI job. Chỉ thêm thông tin đã được xác nhận là không nhạy cảm.
+Build Scans support tags, links, and custom values to analyze builds by environment/CI job. Add only information confirmed to be non-sensitive.
 
-**Ví dụ dữ liệu phù hợp:** Loại job **verify**, Gradle version, public build type, category **jdk17** nếu policy cho phép.
+**Appropriate data examples:** job type **`verify`**, Gradle version, public build type, category **`jdk17`** if policy permits.
 
-**Không phù hợp:**
+**Inappropriate:**
 
-- CI token hoặc signing private key.
+- CI tokens or signing private keys.
 - Raw environment variables.
-- Basic Authorization header.
-- Full URL chứa userinfo/query token.
-- User/customer email lấy từ production fixture.
-- Database connection string.
-- Nội dung HTTP request/response chưa sanitize.
-- Số điện thoại, tên người hoặc internal hostname không cần thiết.
+- Basic Authorization headers.
+- Full URLs containing userinfo/query tokens.
+- User/customer emails taken from production fixtures.
+- Database connection strings.
+- Unsanitized HTTP request/response bodies.
+- Unnecessary phone numbers, person names, or internal hostnames.
 
-Không dùng:
+Do not use:
 
 ~~~groovy
-// ANTI-PATTERN: minh họa, tuyệt đối không áp dụng thật.
+// ANTI-PATTERN: illustrative only, never apply in practice.
 develocity {
     buildScan {
         value 'deploy-token',
@@ -519,21 +519,21 @@ develocity {
 }
 ~~~
 
-Kể cả khi Team/CI cho phép private scans, không biến chúng thành kho secrets. Build Scan có thể có quyền truy cập rộng hơn so với secret manager.
+Even when Team/CI allows private scans, do not turn them into a secrets store. Build Scans may have broader access permissions than a secret manager.
 
-## 14. Lab Java 17 — an toàn ngay từ nguồn
+## 14. Java 17 Lab — Safe at the Source
 
-Ta xây một Java 17 Gradle project đơn giản, không cần secret thật. Mục tiêu:
+We will build a simple Java 17 Gradle project needing no real secrets. Goals:
 
-- Một hàm nhận các thông tin **giả lập** rồi chỉ trả summary đã redact.
-- Một Java Main in duy nhất summary công khai.
-- JUnit 5 tests xác minh hàm **không đưa input nhạy cảm vào output**.
-- Gradle Test task không in stdout/stderr vào console hoặc JUnit XML.
-- Giữ JUnit XML để CI đọc kết quả, nhưng nhắc rằng HTML/failure messages vẫn cần kiểm tra.
-- Một Java 17 tool nhỏ quét các reports/fixtures bằng synthetic canary mà **không in nội dung match**.
-- Một CI workflow chỉ upload reports sau khi bước audit thành công.
+- A function that takes **synthetic** inputs and returns only a redacted summary.
+- A Java `main` printing only the public summary.
+- JUnit 5 tests verifying the function **does not place sensitive inputs in output**.
+- The Gradle `Test` task prints no stdout/stderr to the console or JUnit XML.
+- Keep JUnit XML so CI can read results, while reminding that HTML/failure messages still need inspection.
+- A small Java 17 tool scanning reports/fixtures with a synthetic canary **without printing matched contents**.
+- A CI workflow that uploads reports only after the audit step succeeds.
 
-**Cây thư mục:**
+**Directory tree:**
 
 ~~~text
 gradle-report-privacy-lab/
@@ -555,7 +555,7 @@ gradle-report-privacy-lab/
 └── .github/workflows/report-hygiene.yml
 ~~~
 
-Cần JDK 17 và Gradle Wrapper tương thích. Nếu chưa có wrapper, tạo từ Gradle installation đã được tổ chức tin cậy bằng **gradle wrapper**, xác minh Wrapper JAR/distribution URL/SHA-256 theo chính sách rồi commit các file wrapper. Không chạy wrapper của repository lạ trước khi xem xét trust boundary.
+Requires JDK 17 and a compatible Gradle Wrapper. If no wrapper exists yet, generate one from an organization-trusted Gradle installation via **`gradle wrapper`**, verify Wrapper JAR/distribution URL/SHA-256 per policy, and commit the wrapper files. Never run the wrapper of an unfamiliar repository before inspecting trust boundaries.
 
 ### 14.1. settings.gradle
 
@@ -563,7 +563,7 @@ Cần JDK 17 và Gradle Wrapper tương thích. Nếu chưa có wrapper, tạo t
 rootProject.name = 'gradle-report-privacy-lab'
 ~~~
 
-Lab **không tự bật Build Scan**. Đây là lựa chọn có chủ ý: ví dụ bảo mật đầu tiên phải chạy local mà không tự gửi metadata ra dịch vụ bên ngoài. Chỉ áp dụng cấu hình Develocity ở mục 11 sau khi có server/approval thực.
+The lab **does not enable Build Scan automatically**. This is intentional: a first security example must run locally without sending metadata to an external service. Apply the Develocity configuration from Section 11 only once a real server/approval is in place.
 
 ### 14.2. build.gradle
 
@@ -618,21 +618,21 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-**Giải thích chi tiết:**
+**Detailed explanation:**
 
-- **application** thêm Java plugin và task **run**.
-- Java toolchain và **options.release** cố định target 17.
-- JUnit Jupiter/Launcher nằm trên test classpath, không phải production runtimeClasspath.
-- **useJUnitPlatform()** được cấu hình cho Test tasks.
-- **showStandardStreams=false** giảm console output do test JVM.
-- **includeSystemOutLog=false/includeSystemErrLog=false** ngăn XML lưu stdout/stderr.
-- **html.required=true** giữ HTML để chẩn đoán; HTML không tự được đảm bảo sạch. Lab an toàn vì tests không in sensitive inputs; trước khi upload HTML từ ứng dụng thật phải audit.
-- **exceptionFormat=SHORT** giảm thông tin stack traces ở console thông thường, nhưng không sửa exception messages.
-- Không thêm task in environment variables, không có secrets trong build script và không bật --scan.
+- **`application`** adds the Java plugin and **`run`** task.
+- Java toolchain and **`options.release`** lock target 17.
+- JUnit Jupiter/Launcher sit on the test classpath, not production `runtimeClasspath`.
+- **`useJUnitPlatform()`** is configured on `Test` tasks.
+- **`showStandardStreams=false`** suppresses test JVM console output.
+- **`includeSystemOutLog=false`/`includeSystemErrLog=false`** stop XML from saving stdout/stderr.
+- **`html.required=true`** keeps HTML for diagnostics; HTML is not guaranteed clean automatically. The lab is safe because tests do not log sensitive inputs; before uploading HTML from a real application, audit it.
+- **`exceptionFormat=SHORT`** trims stack trace info in normal console output without altering exception messages.
+- No task prints environment variables, no secrets are in the build script, and `--scan` is not enabled.
 
 ### 14.3. ReportSummary.java
 
-Tạo **src/main/java/org/example/safety/ReportSummary.java**:
+Create **`src/main/java/org/example/safety/ReportSummary.java`**:
 
 ~~~java
 package org.example.safety;
@@ -672,19 +672,19 @@ public final class ReportSummary {
 }
 ~~~
 
-**Stdout chính xác của Java Main:**
+**Exact stdout of Java Main:**
 
 ~~~text
 STATUS=OK;processed=3;principal=[REDACTED];credential=[REDACTED]
 ~~~
 
-Không có secret thật trong mã. Cả email và credential đều là synthetic test data. **Hàm safeSummary không trả lại hai giá trị đó**, chỉ xuất trạng thái/counter và marker cố định.
+No real secret in the code. Both email and credential are synthetic test data. **`safeSummary` does not return those two values**, outputting only the status/counter and fixed markers.
 
-Đối với production, không nhất thiết phải truyền token vào hàm summary: kiến trúc tốt hơn là tách hoàn toàn authentication/secret-handling khỏi chức năng logging. Lab cố tình nhận giá trị để học cách ngăn tiết lộ.
+In production, there is often no reason to pass a token into a summary function at all: a better architecture completely separates authentication/secret handling from logging. The lab passes the values deliberately to teach preventing disclosure.
 
 ### 14.4. ReportSummaryTest.java
 
-Tạo **src/test/java/org/example/safety/ReportSummaryTest.java**:
+Create **`src/test/java/org/example/safety/ReportSummaryTest.java`**:
 
 ~~~java
 package org.example.safety;
@@ -727,11 +727,11 @@ class ReportSummaryTest {
 }
 ~~~
 
-Hai JUnit test methods được thiết kế để pass. Không dùng **System.out.println** trong test và không thêm messages chứa input values vào assertions.
+Both JUnit test methods are designed to pass. Do not use **`System.out.println`** inside tests and do not put input values inside assertion failure messages.
 
-**Nếu lỗi phát sinh:** assertion về expected string cố định có thể hiển thị string summary an toàn. Exception **processed must be non-negative** không chứa principal/credential. Đây là một ví dụ về thiết kế exception message không tiết lộ dữ liệu.
+**If a failure occurs:** asserting the fixed expected string only reveals the safe summary string. The exception **`processed must be non-negative`** contains neither principal nor credential. This illustrates non-disclosing exception message design.
 
-### 14.5. Chạy lab bằng Gradle
+### 14.5. Running the Lab with Gradle
 
 Linux/macOS:
 
@@ -747,17 +747,17 @@ Windows PowerShell:
 .\gradlew.bat -q run
 ~~~
 
-Stdout chương trình chính:
+Main program stdout:
 
 ~~~text
 STATUS=OK;processed=3;principal=[REDACTED];credential=[REDACTED]
 ~~~
 
-Gradle có thể thêm task status trong lệnh test; không có stdout chính xác cố định cho toàn bộ build log.
+Gradle may add task status lines on the `test` command; there is no fixed exact stdout for the entire build log.
 
-### 14.6. Biên dịch/chạy Java 17 không cần Gradle
+### 14.6. Compiling/Running Java 17 Without Gradle
 
-Linux/macOS từ root:
+Linux/macOS from root:
 
 ~~~bash
 mkdir -p out
@@ -777,19 +777,19 @@ javac --release 17 -encoding UTF-8 -d out src\main\java\org\example\safety\Repor
 java -cp out org.example.safety.ReportSummary
 ~~~
 
-Stdout giống hệt:
+Identical stdout:
 
 ~~~text
 STATUS=OK;processed=3;principal=[REDACTED];credential=[REDACTED]
 ~~~
 
-Lệnh javac/java kiểm tra Java source và stdout, **không kiểm chứng Gradle logging, JUnit XML hay Build Scan settings**. Các phần đó cần quan sát Gradle tasks/reports thật.
+`javac`/`java` verifies the Java source and stdout, **not Gradle logging, JUnit XML, or Build Scan settings**. Those require observing actual Gradle tasks/reports.
 
-## 15. Java 17 ArtifactAudit: phát hiện canary mà không in secret
+## 15. Java 17 `ArtifactAudit`: Detecting Canaries Without Printing Secrets
 
-Một lỗi phổ biến khi quét log là dùng grep in nguyên dòng match rồi lại đưa giá trị nhạy cảm vào log CI. Công cụ dưới đây chỉ in **PASS/FAIL và số file**, không in content hoặc matching lines.
+A common mistake when scanning logs is using `grep` to print the entire matching line, thereby re-introducing the sensitive value into CI logs. The tool below prints only **`PASS`/`FAIL` and file counts**, never contents or matching lines.
 
-Tạo **tools/src/main/java/org/example/audit/ArtifactAudit.java**:
+Create **`tools/src/main/java/org/example/audit/ArtifactAudit.java`**:
 
 ~~~java
 package org.example.audit;
@@ -870,20 +870,20 @@ public final class ArtifactAudit {
 }
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- **Không in nội dung match**, kể cả trong trường hợp lỗi.
-- Không in tên file, vì filename cũng có thể chứa private identifier.
-- Scan các định dạng text thường gặp của report (XML/HTML/TXT/LOG/JSON).
-- **Exit code 2** khi có canary; CI có thể fail.
-- **Fail closed** khi directory không tồn tại, canary trống hoặc không có file.
-- Sử dụng Java 17 **Stream.toList()**, Files.readString, UTF-8 và try-with-resources.
+- **Never prints matched contents**, even on failure.
+- Never prints filenames, as filenames can also contain private identifiers.
+- Scans common text report formats (`XML`/`HTML`/`TXT`/`LOG`/`JSON`).
+- **Exit code 2** when a canary is found; CI can fail.
+- **Fail closed** if the directory is missing, the canary is blank, or no files exist.
+- Uses Java 17 **`Stream.toList()`**, `Files.readString`, UTF-8, and try-with-resources.
 
-**Giới hạn:** Đây chỉ là công cụ đào tạo cho một *synthetic canary*. Nó không phát hiện mọi token/PII, nhiều kiểu encoding, data binary, compressed archives hoặc hình ảnh. Một security scanner thực tế cần policy/multi-pattern detection được quản lý và không nên ghi nội dung nhạy cảm khi báo finding.
+**Limitation:** This is strictly a training tool for a *synthetic canary*. It does not detect all tokens/PII, alternate encodings, binary data, compressed archives, or images. A production security scanner requires governed policy/multi-pattern detection and must never log sensitive content when reporting findings.
 
-### 15.1. Hai fixture minh họa
+### 15.1. Two Illustrative Fixtures
 
-Tạo **audit-fixtures/clean/report.xml**:
+Create **`audit-fixtures/clean/report.xml`**:
 
 ~~~xml
 <testsuite tests="1" failures="0">
@@ -891,7 +891,7 @@ Tạo **audit-fixtures/clean/report.xml**:
 </testsuite>
 ~~~
 
-Tạo **audit-fixtures/leaky/report.xml**:
+Create **`audit-fixtures/leaky/report.xml`**:
 
 ~~~xml
 <testsuite tests="1" failures="0">
@@ -900,9 +900,9 @@ Tạo **audit-fixtures/leaky/report.xml**:
 </testsuite>
 ~~~
 
-Nội dung thứ hai **cố tình rò một canary vô hại** để kiểm tra scanner. Không dùng secret thật. Hai fixtures là file đào tạo độc lập, không phải reports của Gradle Test task và không được upload cùng production artifacts.
+The second fixture **intentionally leaks a harmless canary** to test the scanner. Never use a real secret. Both fixtures are standalone training files, not Gradle `Test` task reports, and must not be uploaded with production artifacts.
 
-### 15.2. Biên dịch và chạy scanner
+### 15.2. Compiling and Running the Scanner
 
 Linux/macOS:
 
@@ -916,20 +916,20 @@ java -cp out org.example.audit.ArtifactAudit \
   audit-fixtures/clean TRAINING_CANARY_NOT_A_SECRET
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 AUDIT=PASS;FILES=1
 ~~~
 
-Chạy với fixture có canary:
+Run with the fixture containing the canary:
 
 ~~~bash
 java -cp out org.example.audit.ArtifactAudit \
   audit-fixtures/leaky TRAINING_CANARY_NOT_A_SECRET
 ~~~
 
-Stdout chính xác trước khi process trả exit code 2:
+Exact stdout before the process returns exit code 2:
 
 ~~~text
 AUDIT=FAIL;FILES=1;MATCHED_FILES=1
@@ -945,11 +945,11 @@ javac --release 17 -encoding UTF-8 -d out tools\src\main\java\org\example\audit\
 java -cp out org.example.audit.ArtifactAudit audit-fixtures\clean TRAINING_CANARY_NOT_A_SECRET
 ~~~
 
-**Chỉ dùng synthetic canary làm CLI argument.** Không đưa credential thật vào process argument để quét: secret có thể nằm trong shell history/process list. Công cụ production nên nhận detection rules từ file/secret-safe channel mà bản thân nó không tiết lộ.
+**Pass only a synthetic canary as a CLI argument.** Never pass a real credential as a process argument for scanning: secrets can appear in shell history/process listings. Production tools should read detection rules from a file/secret-safe channel without disclosing them.
 
-### 15.3. Scan kết quả test Gradle
+### 15.3. Scanning Gradle Test Results
 
-Sau khi **./gradlew test** thành công:
+After **`./gradlew test`** succeeds:
 
 ~~~bash
 java -cp out org.example.audit.ArtifactAudit \
@@ -959,13 +959,13 @@ java -cp out org.example.audit.ArtifactAudit \
   build/reports/tests/test TRAINING_CANARY_NOT_A_SECRET
 ~~~
 
-Số file có thể thay theo Gradle version, nên không hứa stdout FILES cố định. Trong lab, các reports được thiết kế không chứa canary vì tests không log giá trị, assertion/exception text an toàn và JUnit XML stdout/stderr bị tắt.
+File counts can vary across Gradle versions, so a fixed `FILES` stdout count is not promised. In the lab, reports are designed to contain no canary because tests do not log values, assertion/exception text is safe, and JUnit XML stdout/stderr is disabled.
 
-**Quan trọng:** Scanner kiểm tra canary trong text reports; nó không phải bằng chứng không có bất cứ dữ liệu riêng tư nào. Test thất bại với raw exception messages từ một module khác vẫn có thể làm rò secrets mà canary scanner không phát hiện.
+**Important:** The scanner checks for the canary in text reports; it is not proof that zero private data exists. A failing test with raw exception messages from another module can still leak secrets undetected by a canary scanner.
 
-## 16. Vì sao giảm console + XML vẫn chưa đủ?
+## 16. Why Trimming Console + XML Is Still Not Enough
 
-Phân tích một test lỗi:
+Analyze a failing test:
 
 ~~~java
 throw new IllegalStateException(
@@ -973,63 +973,63 @@ throw new IllegalStateException(
         + ";token=" + accessToken);
 ~~~
 
-Đây là **anti-pattern minh họa**, không áp dụng vào lab. Dù **showStandardStreams=false** và **includeSystemOutLog=false**, exception message có thể đi vào **JUnit XML failure element**, HTML, CI test summary hoặc Build Scan failure records.
+This is an **illustrative anti-pattern**, not applied in the lab. Even with **`showStandardStreams=false`** and **`includeSystemOutLog=false`**, the exception message can enter the **JUnit XML `failure` element**, HTML, CI test summaries, or Build Scan failure records.
 
-Cách tốt hơn:
+Better approach:
 
 ~~~java
 throw new IllegalStateException(
         "Authentication failed: CREDENTIAL_REJECTED");
 ~~~
 
-Nhà vận hành vẫn biết loại lỗi mà không cần biết email hoặc token. Nếu muốn correlation để điều tra, sinh mã định danh đã được policy cho phép và không chứa PII/secret; dùng mã ấy tra cứu trong một hệ thống có quyền truy cập riêng.
+Operators still know the failure category without needing the email or token. If correlation for investigation is needed, generate a policy-approved identifier containing no PII/secrets, and look it up in a separately access-controlled system.
 
-### 16.1. Assertion failure
+### 16.1. Assertion Failures
 
-Không build một assertion message bằng toàn bộ HTTP response hoặc object.toString() của đối tượng chứa token. Thay bằng:
+Do not build an assertion message from an entire HTTP response or an `object.toString()` of a token-bearing object. Instead use:
 
 - HTTP status code.
-- Error category đã chuẩn hóa.
-- Tên field không nhạy cảm.
-- Số item hoặc booleans.
-- Request ID được phép chia sẻ.
-- Kết quả đã sanitize.
+- Standardized error category.
+- Non-sensitive field names.
+- Item counts or booleans.
+- Shareable request ID.
+- Sanitized result.
 
-### 16.2. Stack trace
+### 16.2. Stack Traces
 
-Ngay cả khi exception message an toàn, file paths, class names, SQL error context hoặc nested cause có thể nhạy cảm. **exceptionFormat=SHORT** chỉ kiểm soát một dạng hiển thị. Với production exceptions, xây exception hierarchy và safe error envelopes để bảo vệ ở nguồn.
+Even when the exception message is safe, file paths, class names, SQL error context, or nested causes can be sensitive. **`exceptionFormat=SHORT`** only controls one display format. For production exceptions, design an exception hierarchy and safe error envelopes to protect data at the source.
 
-### 16.3. Test fixture
+### 16.3. Test Fixtures
 
-Dùng fake user records, synthetic access tokens và endpoint .invalid. Nếu phải tái hiện lỗi từ production, tạo **sanitized reproduction** qua quy trình được phép; không copy database rows thô vào Git/CI.
+Use fake user records, synthetic access tokens, and `.invalid` endpoints. If a production bug must be reproduced, create a **sanitized reproduction** through an approved process; never copy raw database rows into Git/CI.
 
-## 17. Gradle daemon logs, caches và nơi khác có bản sao
+## 17. Gradle Daemon Logs, Caches, and Other Copies
 
-Nội dung một lần build có thể được giữ ở ngoài thư mục **build/reports/**:
+Build output can be retained outside **`build/reports/`**:
 
-- Gradle Daemon log dưới **GRADLE_USER_HOME/daemon/**.
-- CI job logs/console capture.
+- Gradle Daemon logs under **`GRADLE_USER_HOME/daemon/`**.
+- CI job logs/console captures.
 - IDE run/debug logs.
-- Gradle local configuration cache dưới **.gradle/configuration-cache/**.
-- Task output build cache khi task outputs chứa dữ liệu.
+- Gradle local configuration cache under **`.gradle/configuration-cache/`**.
+- Task output build cache when task outputs hold data.
 - External report aggregation services.
-- Notification/webhook/email/chat của CI.
-- Build Scan server và scan link metadata.
+- CI notifications/webhooks/emails/chat.
+- Build Scan server and scan link metadata.
 
-**Không hiểu nhầm**:
+**Do not misunderstand:**
 
-- **Task output build cache** chứa outputs của cacheable tasks, có thể gây rủi ro nếu task đưa secret vào output.
-- **Dependency cache** chứa Maven artifacts/metadata, không phải một nơi an toàn để đặt private user files.
-- **Configuration cache** lưu configuration state; có cơ chế bảo vệ riêng nhưng không nên cố tình serialise secrets vào task model.
-- **Daemon** là tiến trình chạy lâu, có thể giữ state/log qua nhiều builds. Không tái sử dụng chung user home/daemon giữa jobs không cùng trust boundary.
+- **Task output build cache** stores outputs of cacheable tasks, creating risk if a task writes a secret to its output.
+- **Dependency cache** stores Maven artifacts/metadata; not a safe place for private user files.
+- **Configuration cache** stores configuration state; it has its own protections, yet you should not deliberately serialize secrets into the task model.
+- **Daemon** is a long-lived process that can retain state/logs across builds. Never share user homes/daemons between jobs across different trust boundaries.
 
-Tắt Build Scan **không xóa nội dung đã có trong các caches/log files khác**. Trong incident response cần nhận diện từng bản sao.
+Disabling Build Scans **does not delete content already sitting in other caches/log files**. Incident response must locate every copy.
 
-## 18. CI: kiểm tra trước khi upload report
+## 18. CI: Scanning Before Uploading Reports
 
-Một GitHub Actions workflow cho **lab**, không dùng secrets thật:
+A GitHub Actions workflow for the **lab**, using no real secrets:
 
-Tạo **.github/workflows/report-hygiene.yml**:
+Create **`.github/workflows/report-hygiene.yml`**:
 
 ~~~yaml
 name: Gradle report hygiene
@@ -1092,77 +1092,77 @@ jobs:
           retention-days: 7
 ~~~
 
-**Điểm bảo mật có chủ đích:**
+**Intentional security choices:**
 
-- Không tự chạy **--scan** hay dùng **--debug**.
-- Không inject signing/repository tokens vào untrusted pull requests.
-- **permissions: contents: read** giới hạn quyền GitHub token của job.
-- Không bật test **showStandardStreams**.
-- Auditor chạy trên JUnit XML và HTML bằng synthetic canary.
-- Chỉ upload JUnit XML khi tests + audit thành công.
-- Không upload HTML/binary reports hoặc toàn workspace.
-- **retention-days: 7** là mức minh họa; phải theo retention policy của tổ chức.
-- Các tests fail vẫn làm CI đỏ; không **continue-on-error** hoặc **|| true**.
+- Does not run **`--scan`** or **`--debug`**.
+- Does not inject signing/repository tokens into untrusted pull requests.
+- **`permissions: contents: read`** limits the job's GitHub token privileges.
+- Does not enable test **`showStandardStreams`**.
+- Runs the auditor over JUnit XML and HTML with the synthetic canary.
+- Uploads JUnit XML only when both tests and audits succeed.
+- Does not upload HTML/binary reports or the entire workspace.
+- **`retention-days: 7`** is illustrative; follow organizational retention policies.
+- Failing tests keep CI red; no **`continue-on-error`** or **`|| true`**.
 
-**Giới hạn:** Nếu tests fail, bước scan/archival mặc định không chạy; điều đó giảm nguy cơ upload reports chưa review nhưng cũng không có diagnostics artifact trong CI. Với production, thiết kế một kênh **quarantine/limited-access** để lưu diagnostic reports sau khi đã được scanner/quy trình redaction phù hợp kiểm tra, kể cả khi tests fail. Không “sửa” bằng cách upload tất cả failure logs công khai.
+**Limitation:** If tests fail, the scan/archival steps do not run by default; this reduces the risk of uploading unreviewed reports, yet leaves no diagnostic artifacts in CI. In production, design a **quarantine/limited-access** channel to store diagnostic reports after scanning/appropriate redaction, even on test failure. Never "fix" it by uploading all failure logs publicly.
 
-### 18.1. GitHub secret masking không thay thế thiết kế an toàn
+### 18.1. GitHub Secret Masking Does Not Replace Safe Design
 
-CI providers có thể mask những secrets đã khai báo, nhưng masking thường không đảm bảo với:
+CI providers can mask declared secrets, yet masking is often not guaranteed for:
 
-- Giá trị bị biến đổi (hash, base64, URL encoding).
-- Đoạn con của một token.
-- Structured JSON hoặc multiline output.
-- Dynamic secrets chưa được đăng ký với runner.
-- Reports/artifacts không đi qua console masker.
-- Dữ liệu được xuất bản trước khi masking được áp dụng.
+- Transformed values (hashes, base64, URL encoding).
+- Substrings of a token.
+- Structured JSON or multiline output.
+- Dynamic secrets not registered with the runner.
+- Reports/artifacts that bypass the console masker.
+- Data published before masking is applied.
 
-Hãy ngăn code ghi secrets, sau đó mới dùng masking như lớp phòng vệ bổ sung. Không dùng **echo** để kiểm tra secret masking hoạt động trên secret thật.
+Prevent code from writing secrets first, and treat masking as an extra layer of defense. Never use **`echo`** on a real secret to test whether masking works.
 
-## 19. Kiểm tra bằng cách tạo canary giả lập
+## 19. Testing with Synthetic Canaries
 
-Một kỹ thuật kiểm chứng không cần secrets thật:
+A verification technique needing no real secrets:
 
-1. Dùng canary dễ nhận ra nhưng **không có quyền truy cập** vào bất kỳ hệ thống nào.
-2. Cho canary đi vào input của một hàm xử lý/report **an toàn**.
-3. Chạy unit tests và Gradle build.
-4. Quét các kênh được phép kiểm tra: JUnit XML, HTML, CI log, custom reports.
-5. Đảm bảo scanner **không in giá trị** nếu phát hiện.
-6. Sửa lỗi ở nguồn nếu canary xuất hiện.
-7. Lặp lại ở các plugins và custom tasks có thể log.
-8. Không công bố scan cho tới khi đã kiểm tra capture policy và server access.
+1. Use an easily recognizable canary that has **zero access** to any system.
+2. Pass the canary into a **safe** handler/report function.
+3. Run unit tests and the Gradle build.
+4. Scan permitted inspection channels: JUnit XML, HTML, CI logs, custom reports.
+5. Ensure the scanner **never prints the value** when detected.
+6. Fix at the source if the canary ever appears.
+7. Repeat for plugins and custom tasks that can log.
+8. Do not publish scans until capture policies and server access have been verified.
 
-Canary scanner chỉ là một regression check cho **đường đi đã chọn**. Nó không phát hiện mọi dạng secrets/PII; để quản trị thực tế nên dùng approved secret scanners, DLP policies, code reviews và kiểm tra permissions.
+A canary scanner is only a regression check for **chosen paths**. It does not detect all secrets/PII; real governance requires approved secret scanners, DLP policies, code reviews, and permission checks.
 
-### 19.1. Tại sao không grep ra cả matching line?
+### 19.1. Why Not `grep` Out the Entire Matching Line?
 
-Một lệnh như:
+A command like:
 
 ~~~bash
 grep -R "TRAINING_CANARY_NOT_A_SECRET" build/reports
 ~~~
 
-trong đào tạo với canary giả không nguy hiểm, nhưng tương tự với **real secret pattern** có thể làm lộ thêm dữ liệu trên CI console. Scanner của lab in **số lượng file match**, không in dòng chứa dữ liệu.
+is harmless in training with a fake canary, yet doing the equivalent with a **real secret pattern** can leak even more data to the CI console. The lab scanner prints **the count of matching files**, never the lines holding data.
 
-### 19.2. Không cho scanner tạo bản sao nhạy cảm khác
+### 19.2. Never Let a Scanner Create Another Sensitive Copy
 
-Tránh scan output có:
-- Full matching line.
+Keep scan output free of:
+- Full matching lines.
 - Raw binary dumps.
 - Raw JSON payloads.
-- Stack traces chứa secret.
-- File paths chứa customer name khi không cần.
+- Stack traces containing secrets.
+- File paths containing customer names unnecessarily.
 
-Một finding an toàn có thể có category, severity, count và internal incident ID; chi tiết nhạy cảm chỉ được lưu vào kho quarantine có quyền hạn.
+A safe finding can include category, severity, count, and an internal incident ID; sensitive details belong only in an access-controlled quarantine store.
 
-## 20. Chính sách cho Test task trong nhiều modules
+## 20. Test Task Policy Across Multiple Modules
 
-Trong multi-project build, mỗi module có thể dùng JUnit/TestNG và Test task riêng. Nếu chỉ cấu hình root task **:test**, các modules **:api:test**, **:cli:test** hoặc **integrationTest** có thể giữ default stdout/stderr XML capture.
+In a multi-project build, each module may use JUnit/TestNG and its own `Test` task. Configuring only root **`:test`** leaves **`:api:test`**, **`:cli:test`**, or **`integrationTest`** with default stdout/stderr XML capture.
 
-Nên đóng gói policy thành convention plugin hoặc áp dụng có chủ đích:
+Package the policy into a convention plugin or apply it deliberately:
 
 ~~~groovy
-// Đoạn minh họa bên trong một Java convention plugin.
+// Illustrative snippet inside a Java convention plugin.
 tasks.withType(Test).configureEach {
     testLogging {
         events 'failed', 'skipped'
@@ -1173,293 +1173,293 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-**Điểm chính:** Dùng **configureEach** để áp dụng cho cả Test tasks được tạo sau. Plugin policy nên do modules opt-in hoặc tổ chức enforce qua cơ chế đã được duyệt. Không dùng một block root **subprojects {}** vô tội vạ mà không hiểu task graph, isolated projects và plugin scope.
+**Key point:** Use **`configureEach`** so it applies to `Test` tasks created later. Plugin policies should be opted into by modules or enforced via approved mechanisms. Never scatter root **`subprojects {}`** blocks carelessly without understanding the task graph, isolated projects, and plugin scopes.
 
-### 20.1. Thực thi Test tasks khác
+### 20.1. Other Test Task Executions
 
-- Unit Test, IntegrationTest, ContractTest có thể có source/output khác nhau.
-- Report plugins bên thứ ba có thể tạo XML/HTML riêng với cấu hình riêng.
-- Test retry plugin có thể ghi failed attempts; những lỗi ban đầu vẫn có thể chứa dữ liệu nhạy cảm.
-- Test report aggregation tạo thêm nơi lưu/công bố.
-- JUnit parameterized display names phải được sanitize dù TestLogging không hiển thị stdout.
+- `UnitTest`, `IntegrationTest`, and `ContractTest` can have distinct sources/outputs.
+- Third-party report plugins can produce separate XML/HTML with their own settings.
+- Test retry plugins can record failed attempts; initial failures can still contain sensitive data.
+- Test report aggregation creates additional storage/publishing locations.
+- JUnit parameterized display names must be sanitized even when `TestLogging` suppresses stdout.
 
-### 20.2. Không tắt toàn bộ test diagnostics
+### 20.2. Never Turn Off All Test Diagnostics
 
-Chặn hoàn toàn failures để “không có rò rỉ” dễ làm lỗi bị bỏ qua. Giải pháp đúng là:
+Silencing all failures just to "prevent leaks" lets bugs slip through. The right solution is:
 - Safe exception and assertion messages.
-- Limited detail trong public CI.
-- Quarantine diagnostics chi tiết có access control.
-- Build red status khi có test failure.
-- Structured failure categories thay vì dump request/response.
+- Limited detail in public CI.
+- Access-controlled quarantine for detailed diagnostics.
+- Red build status on test failures.
+- Structured failure categories instead of request/response dumps.
 
-## 21. Dependency/publishing failures cũng có thể chứa data
+## 21. Dependency/Publishing Failures Can Also Leak Data
 
-Mặc dù bài tập tập trung logs/test reports/Build Scans, Gradle dependency và publishing tasks là một nguồn rò rỉ phổ biến:
+Although the exercises focus on logs/test reports/Build Scans, Gradle dependency and publishing tasks are a common leak source:
 
-- HTTP 401/403 response body có thể echo request context.
-- Repository URL có chứa userinfo hoặc query token.
-- Proxy/HTTP debug output có thể chứa headers tùy thư viện/plugin.
-- Publishing exception chứa destination URL, artifact coordinate và stack trace.
-- Task description hoặc custom logger in credentials khi debug.
-- Gradle build scan ghi project/task/plugin/dependency metadata.
+- HTTP 401/403 response bodies can echo request context.
+- Repository URLs containing userinfo or query tokens.
+- Proxy/HTTP debug output can include headers depending on libraries/plugins.
+- Publishing exceptions include destination URLs, artifact coordinates, and stack traces.
+- Task descriptions or custom loggers printing credentials when debugging.
+- Gradle Build Scans recording project/task/plugin/dependency metadata.
 
-Khuyến nghị:
+Recommendations:
 
-1. Không nhúng credentials trong repository URLs.
-2. Dùng **credentials(PasswordCredentials)**, environment/secret providers hoặc giải pháp signing đã duyệt.
-3. Không bật HTTP wire logging trong jobs có token nếu chưa có redaction.
-4. Tách trusted release jobs khỏi PR verification.
-5. Chỉ báo status code/category và request ID được policy cho phép.
-6. Không tự động in nguyên response body khi authentication fail.
-7. Review plugin versions, Wrapper integrity và init scripts vì chúng chạy với quyền của người dùng build.
+1. Never embed credentials inside repository URLs.
+2. Use **`credentials(PasswordCredentials)`**, environment/secret providers, or approved signing solutions.
+3. Never enable HTTP wire logging in jobs holding tokens without redaction.
+4. Separate trusted release jobs from PR verification.
+5. Report only policy-approved status codes/categories and request IDs.
+6. Never automatically print entire response bodies on authentication failures.
+7. Review plugin versions, Wrapper integrity, and init scripts because they run with the build user's permissions.
 
-## 22. Quản trị Build Scan và artifact access
+## 22. Governing Build Scan and Artifact Access
 
-### 22.1. Access control
+### 22.1. Access Control
 
-- Chỉ nhân viên/nhóm có nhu cầu mới được xem scans có project details nhạy cảm.
-- Dùng identity provider/SSO theo chính sách.
-- Không coi URL là bí mật duy nhất bảo vệ dữ liệu.
-- Không gửi scan links vào các ticket hoặc public forums chưa phân loại dữ liệu.
-- Cấu hình quyền xem, retention và delete policy theo server.
-- Có audit trail khi access/exports được phép.
+- Only staff/teams with a need may view scans holding sensitive project details.
+- Use identity providers/SSO per policy.
+- Never treat an unguessable URL as the sole data protection.
+- Never paste scan links into unclassified tickets or public forums.
+- Configure view permissions, retention, and deletion policies on the server.
+- Maintain an audit trail when access/exports are allowed.
 
-### 22.2. Data retention
+### 22.2. Data Retention
 
-Nếu reports chỉ cần cho CI debugging 7 ngày, không mặc định giữ 365 ngày. Tuy nhiên retention tối thiểu có thể bị ràng buộc bởi compliance/audit; chọn theo chính sách, không xóa bằng cảm tính.
+If reports are only needed for CI debugging for 7 days, do not keep them for 365 days by default. Minimum retention may still be governed by compliance/audit rules; pick per policy rather than guessing.
 
-**Retention không thay thế source prevention**: một log chứa secret trong vòng vài giây vẫn có thể bị truy cập trước khi hết hạn.
+**Retention does not replace source prevention:** a log holding a secret for even a few seconds can be accessed before expiration.
 
-### 22.3. Không mở quyền công khai để sửa lỗi permissions
+### 22.3. Never Make Access Public to Fix Permission Errors
 
-Khi Build Scan/CI artifact không mở được, không chuyển nó sang public chỉ để gửi link cho một người ngoài. Dùng cơ chế request access hoặc bản tóm tắt đã sanitize.
+When someone cannot open a Build Scan/CI artifact, do not switch it to public just to send a link to an external person. Use access-request mechanisms or a sanitized summary.
 
-## 23. Phân biệt masking, redaction và obfuscation
+## 23. Distinguishing Masking, Redaction, and Obfuscation
 
-| Kỹ thuật | Ví dụ | Lợi ích | Giới hạn |
+| Technique | Example | Benefit | Limitation |
 | --- | --- | --- | --- |
-| **Không tạo dữ liệu** | Log chỉ STATUS=OK thay vì toàn request | Ít rủi ro nhất | Cần thiết kế từ nguồn |
-| **Redaction** | Credential=[REDACTED] | Vẫn giữ nghĩa của field | Cần bao phủ mọi path |
-| **Masking** | CI thay một token đã biết bằng dấu che | Lớp dự phòng cho console | Có thể bỏ sót biến thể, artifacts |
-| **Obfuscation** | Scan username → hidden-user | Giảm định danh trong field | Không có nghĩa scan được làm sạch toàn bộ |
-| **Truncation** | Chỉ in 30 ký tự đầu | Giảm lượng nội dung | Với tokens, chỉ một phần vẫn có thể nhạy cảm |
-| **Hash** | Băm user ID | Giữ khả năng đối chiếu | Dễ bị brute force/reidentification nếu input space nhỏ |
-| **Access control** | Scan chỉ cho project team | Giảm người xem | Không xóa dữ liệu khỏi kho |
-| **Retention** | Reports xóa sau policy window | Giảm thời gian phơi lộ | Không thu hồi bản đã bị sao chép |
+| **Avoid generating data** | Log only `STATUS=OK` instead of full request | Lowest risk | Must be designed at source |
+| **Redaction** | `Credential=[REDACTED]` | Preserves field meaning | Must cover every path |
+| **Masking** | CI replaces a known token with asterisks | Console fallback layer | Can miss variants and artifacts |
+| **Obfuscation** | Scan `username` → `hidden-user` | Reduces identifiers in a field | Does not mean the entire scan is clean |
+| **Truncation** | Print only first 30 chars | Reduces exposure volume | For tokens, even a prefix can be sensitive |
+| **Hashing** | Hash user ID | Preserves correlation | Vulnerable to brute-force/re-identification if input space is small |
+| **Access control** | Scan restricted to project team | Limits viewers | Does not remove data from storage |
+| **Retention** | Reports deleted after policy window | Reduces exposure duration | Cannot revoke already-copied data |
 
-**Không tự động tin tưởng “hash”** là ẩn danh nếu email/phone có không gian giá trị nhỏ. Nếu cần correlation, cân nhắc keyed HMAC hoặc opaque correlation ID do hệ thống sinh theo policy bảo mật. Không in signing/HMAC key vào logs.
+**Do not automatically assume a "hash" is anonymous** when email/phone input spaces are small. When correlation is required, consider keyed HMAC or system-generated opaque correlation IDs per security policy. Never print signing/HMAC keys in logs.
 
-## 24. Kiểm tra lỗi và tình huống thường gặp
+## 24. Common Errors and Misconceptions
 
-| Triệu chứng | Hiểu nhầm/nguyên nhân | Cách xử lý |
+| Symptom | Misconception / Cause | Resolution |
 | --- | --- | --- |
-| Console không thấy stdout nhưng XML vẫn có | showStandardStreams chỉ là console | Tắt XML includeSystemOutLog/ErrLog |
-| Đã tắt XML stdout nhưng failure có token | Assertion/exception message chứa token | Sửa exception/assertion ở nguồn |
-| HTML report có input nhạy cảm | HTML là kênh khác XML | Tránh log raw data, audit HTML |
-| Build Scan vẫn có lỗi test | testLogging capture false không loại test failures | Safe failure messages hoặc không publish scan |
-| Username vẫn lộ nơi khác | Obfuscation chỉ tác động field cụ thể | Kiểm tra toàn bộ scan metadata |
-| Build Scan link được đưa vào public issue | Chia sẻ sai trust boundary | Hạn chế access, thu hồi/xóa theo policy |
-| --quiet rồi tưởng không còn log | Chỉ giảm console verbosity | Audit report/artifact/scan khác |
-| --debug để lộ token | Plugin/library debug output | Tắt debug, rotate token nếu lộ |
+| Console hides stdout, yet XML still has it | `showStandardStreams` is console-only | Disable XML `includeSystemOutLog`/`ErrLog` |
+| Disabled XML stdout, yet failure holds token | Assertion/exception message contains token | Fix exception/assertion at source |
+| HTML report holds sensitive inputs | HTML is a separate channel from XML | Avoid logging raw data; audit HTML |
+| Build Scan still shows test failures | `testLogging` capture false does not omit test failures | Safe failure messages or do not publish scan |
+| Username still leaks elsewhere | Obfuscation affects only specific fields | Audit all scan metadata |
+| Build Scan link posted in public issue | Crossed trust boundary | Restrict access, revoke/delete per policy |
+| Used `--quiet` and thought logs were clean | Only reduces console verbosity | Audit other reports/artifacts/scans |
+| `--debug` exposed a token | Plugin/library debug output | Disable debug, rotate token if exposed |
 | Credential in URL | Embedded userinfo/query token | Typed credentials, secret store |
-| Email lộ qua test name | Dynamic display name chứa real user | Đặt tên theo hành vi, synthetic data |
-| Test output bị upload trong ZIP | Upload toàn workspace | Allowlist artifacts cần thiết |
-| Canary scan PASS nhưng vẫn có secret | Scanner chỉ biết một marker | Scanner nhiều luật/DLP và review |
-| CI masked console nhưng artifact lộ | Masker không chạy trên ZIP/XML | Kiểm tra riêng từng artifact |
-| Build cache có secret output | Task đã cache dữ liệu nhạy cảm | Không cache secret-dependent task |
-| Configuration cache chứa value nhạy cảm | Secret đọc sớm ở configuration | Providers/typed credentials, protect cache dir |
-| CI job fail không có report | Upload bị hạn chế sau security check | Kênh quarantine có quyền hạn |
-| Output bị in trong stacktrace | Exception chứa raw payload | Safe exception envelope |
-| Plugin cộng đồng tự log header | Third-party logging | Review/update/replace plugin |
-| Token đã xuất hiện nhưng log bị xóa | Token vẫn có thể đã bị sao chép | Revoke/rotate trước, incident process |
-| Không thể xóa scan ngay | Server retention/delete policy | Admin/security team, hạn chế quyền trong lúc xử lý |
+| Email leaked in test name | Dynamic display name held real user | Name by behavior, synthetic data |
+| Test output uploaded inside ZIP | Entire workspace uploaded | Allowlist required artifacts |
+| Canary scan PASSES yet secret still present | Scanner only knows one marker | Multi-rule/DLP scanner and review |
+| CI masked console, yet artifact leaked | Masker does not run on ZIP/XML | Inspect each artifact separately |
+| Build cache holds secret output | Task cached sensitive data | Never cache secret-dependent tasks |
+| Configuration cache holds sensitive value | Secret read eagerly at configuration | Providers/typed credentials; protect cache dir |
+| Failed CI job has no report | Upload gated behind security check | Access-controlled quarantine channel |
+| Output printed in stack trace | Exception carried raw payload | Safe exception envelope |
+| Community plugin logs headers itself | Third-party logging | Review/update/replace plugin |
+| Token appeared, then log was deleted | Token could already have been copied | Revoke/rotate first, incident process |
+| Cannot delete scan immediately | Server retention/delete policy | Admin/security team; restrict access while handling |
 
-## 25. Incident response khi phát hiện secret trong log
+## 25. Incident Response When a Secret Appears in Logs
 
-Nếu một credential thực đã xuất hiện trong CI console, JUnit report hoặc Build Scan:
+If a real credential has appeared in the CI console, JUnit report, or Build Scan:
 
-1. **Dừng việc chia sẻ** link/report; hạn chế quyền truy cập nếu có thể.
-2. **Phân loại dữ liệu**: token nào, quyền gì, môi trường nào, có PII hay không.
-3. **Revoke/rotate secret ngay** theo policy; không đợi chỉ vì “link riêng tư”.
-4. **Xác định nơi đã có bản sao**: CI log, artifacts, binary results, HTML, Build Scan, daemon logs, caches, chat/issues, backups.
-5. **Liên hệ security/incident team** để xóa hoặc quarantine dữ liệu theo retention/compliance rules.
-6. **Xem xét truy cập** (audit logs) và dấu hiệu lạm dụng credential.
-7. **Sửa nguồn rò**: exception, test stdout, plugin logger, request dump, CI script, custom scan tags.
-8. **Kiểm thử lại bằng synthetic canary**, không tái in secret thật để “xác minh”.
-9. **Bổ sung regression gate** và cập nhật quy trình onboarding/review.
-10. **Ghi lại lessons learned** bằng thông tin đã sanitize, không copy credential vào postmortem.
+1. **Stop sharing** the link/report; restrict access immediately where possible.
+2. **Classify the data:** which token, what permissions, which environment, whether PII is involved.
+3. **Revoke/rotate the secret immediately** per policy; never wait simply because "the link is private."
+4. **Identify all copies:** CI logs, artifacts, binary results, HTML, Build Scans, daemon logs, caches, chat/issues, backups.
+5. **Contact the security/incident team** to delete or quarantine data per retention/compliance rules.
+6. **Review access logs** for signs of credential misuse.
+7. **Fix the leak source:** exceptions, test stdout, plugin loggers, request dumps, CI scripts, custom scan tags.
+8. **Retest with a synthetic canary**; never re-print the real secret to "verify."
+9. **Add a regression gate** and update onboarding/review procedures.
+10. **Document lessons learned** using sanitized info without copying credentials into the postmortem.
 
-Chỉ xóa file report là **chưa đủ**: secret có thể tồn tại ở bản sao, logs do CI quản lý hoặc người khác đã tải trước đó. Rotation/revocation thường là biện pháp bắt buộc.
+Deleting the report file alone is **not enough**: secrets can persist in copies, CI-managed logs, or prior downloads. Rotation/revocation is usually mandatory.
 
-### 25.1. Khi dữ liệu là PII nhưng không phải credential
+### 25.1. When Data Is PII Rather Than a Credential
 
-Không phải lúc nào cũng có “token để rotate”. Cần thực hiện quy trình privacy incident theo chính sách tổ chức: hạn chế truy cập, điều tra phạm vi, xóa/quarantine bản sao, đánh giá nghĩa vụ thông báo nếu có, và sửa code để tránh tạo dữ liệu đó nữa.
+There is not always a "token to rotate." Follow organizational privacy incident procedures: restrict access, investigate scope, delete/quarantine copies, assess notification obligations if applicable, and fix the code so that data is no longer emitted.
 
-### 25.2. Không tự xóa bằng chứng trái quy định
+### 25.2. Do Not Unlawfully Destroy Evidence
 
-Sự cố có thể cần bảo toàn evidence theo quy trình. Đừng xóa logs tùy tiện trên production/CI trước khi security team hướng dẫn. Việc hạn chế access và rotation có thể làm ngay theo runbook, còn retention/legal hold phải tuân thủ quy định.
+Incidents may require preserving evidence per procedure. Do not delete production/CI logs arbitrarily before the security team instructs you. Access restriction and rotation can proceed immediately per runbook, while retention/legal holds must obey policy.
 
-## 26. Checklist code review dành cho Gradle build logic
+## 26. Code Review Checklist for Gradle Build Logic
 
-Khi review build.gradle, settings.gradle, convention plugins, buildSrc hoặc init scripts, hỏi:
+When reviewing `build.gradle`, `settings.gradle`, convention plugins, `buildSrc`, or init scripts, ask:
 
-- Có **println/logger.lifecycle/info/debug** ghép token, password, cookie hoặc PII không?
-- Có **System.getenv()** rồi in tên/value hoặc dump toàn env không?
-- Có truyền secret vào **-P/-D/command line** không?
-- Có repository URL chứa username/password không?
-- Có Gradle properties chứa secret được commit không?
-- Có task name, output directory hoặc build scan custom value mang dữ liệu khách hàng không?
-- Có HTTP request/response dumping không?
-- Test assertions/failures có stringify raw actual/expected sensitive objects không?
-- Dynamic test display names có chứa PII không?
-- **showStandardStreams** có bị bật trong CI không?
-- **includeSystemOutLog/includeSystemErrLog** có đúng policy không?
-- HTML/binary report outputs có được audit/giới hạn upload không?
-- Có Build Scan capture/obfuscation/access policy không?
-- Có tự publish scan khi chưa có consent/approval không?
-- Có upload toàn **build/**, **.gradle/**, **~/.gradle/** hoặc environment dumps không?
-- Có tách trusted release credentials khỏi untrusted PR jobs không?
-- Cache/configuration cache/daemon có được bảo vệ giữa trust boundaries không?
-- Có synthetic canary regression test và cách báo finding không tiết lộ nội dung không?
-- Có incident response owner, retention và revoke policy không?
+- Do any **`println`/`logger.lifecycle`/`info`/`debug`** calls concatenate tokens, passwords, cookies, or PII?
+- Does anything call **`System.getenv()`** and print names/values or dump the whole env?
+- Are secrets passed via **`-P`/`-D`/command line**?
+- Do any repository URLs embed usernames/passwords?
+- Are `gradle.properties` files containing secrets committed?
+- Do task names, output directories, or Build Scan custom values carry customer data?
+- Is HTTP request/response dumping enabled?
+- Do test assertions/failures stringify raw sensitive expected/actual objects?
+- Do dynamic test display names include PII?
+- Is **`showStandardStreams`** enabled in CI?
+- Do **`includeSystemOutLog`/`includeSystemErrLog`** match policy?
+- Are HTML/binary report outputs audited/upload-restricted?
+- Is there a Build Scan capture/obfuscation/access policy?
+- Are scans auto-published without consent/approval?
+- Does CI upload all of **`build/`**, **`.gradle/`**, **`~/.gradle/`**, or env dumps?
+- Are trusted release credentials separated from untrusted PR jobs?
+- Are caches/configuration caches/daemons isolated across trust boundaries?
+- Are there synthetic canary regression tests and non-disclosing finding reports?
+- Are incident response owners, retention, and revocation policies defined?
 
-## 27. Bài tập thực hành
+## 27. Practical Exercises
 
-### Bài 1 — Bản đồ dữ liệu
+### Exercise 1 — Data Map
 
-Vẽ đường đi của một biến environment **PUBLISH_TOKEN** (không dùng giá trị thật) qua build.gradle, HTTP client, console, JUnit XML, HTML, CI artifact và Build Scan. Kênh nào là mặc định, kênh nào cần config?
+Trace an environment variable **`PUBLISH_TOKEN`** (without using a real value) through `build.gradle`, an HTTP client, console, JUnit XML, HTML, CI artifacts, and Build Scan. Which channels are default, and which require configuration?
 
-### Bài 2 — Console và XML
+### Exercise 2 — Console and XML
 
-Chạy lab test, mở **build/test-results/test/** và **build/reports/tests/test/**. Giải thích vì sao việc tắt **showStandardStreams** khác với **includeSystemOutLog=false**.
+Run the lab tests, open **`build/test-results/test/`** and **`build/reports/tests/test/`**. Explain why disabling **`showStandardStreams`** differs from **`includeSystemOutLog=false`**.
 
-### Bài 3 — Assertion message
+### Exercise 3 — Assertion Messages
 
-Trong nhánh thử nghiệm, viết một assertion thất bại chỉ với synthetic canary (không phải secret). Quan sát failure text ở XML/HTML. Sau đó đổi assertion sang safe status và hoàn tác lỗi.
+On a test branch, write a failing assertion using only a synthetic canary (not a secret). Observe the failure text in XML/HTML. Then change the assertion to a safe status and revert the test failure.
 
-### Bài 4 — Test name
+### Exercise 4 — Test Names
 
-Tạo JUnit parameterized test có display name mang một fake email. Kiểm tra tên test có đi vào report không; viết lại thành tên theo behavior.
+Create a JUnit parameterized test whose display name carries a fake email. Check whether the test name enters the report; rewrite it as a behavior-based name.
 
-### Bài 5 — ArtifactAudit
+### Exercise 5 — `ArtifactAudit`
 
-Chạy scanner trên **audit-fixtures/clean** và **audit-fixtures/leaky**; xác nhận PASS và FAIL mà không in canary trong stdout scanner.
+Run the scanner on **`audit-fixtures/clean`** and **`audit-fixtures/leaky`**; confirm `PASS` and `FAIL` without printing the canary in scanner stdout.
 
-### Bài 6 — Scanner limitation
+### Exercise 6 — Scanner Limitations
 
-Thử tạo một fixture dùng base64 encoding của synthetic canary. Vì sao simple substring matcher không thấy? Phác thảo cách phát hiện có kiểm soát mà không in raw data.
+Create a fixture containing a base64 encoding of the synthetic canary. Why does a simple substring matcher miss it? Outline a controlled detection approach that still avoids printing raw data.
 
-### Bài 7 — Credentials
+### Exercise 7 — Credentials
 
-Chuyển một ví dụ repository chứa userinfo URL giả sang **credentials(PasswordCredentials)**. Đặt tên properties và giải thích vì sao vẫn phải review plugin logging.
+Convert an example repository containing a fake userinfo URL to **`credentials(PasswordCredentials)`**. Name the properties and explain why plugin logging still needs review.
 
-### Bài 8 — Configuration cache
+### Exercise 8 — Configuration Cache
 
-Tìm một chỗ build script resolve env var sớm và lưu String secret trong task model (chỉ dùng fake canary). Sửa để dùng Provider/typed credential API. Nêu rủi ro với serialized state.
+Find where a build script resolves an env var early and stores a secret String in the task model (using only a fake canary). Refactor it to use Provider/typed credential APIs. Explain the risk with serialized state.
 
-### Bài 9 — Scan capture
+### Exercise 9 — Scan Capture
 
-Trên sandbox được phép xuất bản scan, bật Develocity capture false và so sánh những categories còn lại. Vì sao test failure metadata vẫn có thể xuất hiện?
+In a sandbox permitted to publish scans, set Develocity capture flags to `false` and compare which categories remain. Why can test failure metadata still appear?
 
-### Bài 10 — Obfuscation
+### Exercise 10 — Obfuscation
 
-Đặt scan username/hostname/IP obfuscation theo tài liệu plugin. Kiểm tra một custom value có email giả vẫn không tự được xóa.
+Configure scan username/hostname/IP obfuscation per the plugin docs. Verify that a custom value containing a fake email is not automatically scrubbed.
 
-### Bài 11 — CI artifact allowlist
+### Exercise 11 — CI Artifact Allowlist
 
-Đổi workflow từ upload toàn build/ thành chỉ upload XML khi audit PASS. Giải thích tác động tới HTML/binary reports và retention.
+Change a workflow from uploading all of `build/` to uploading only XML when the audit `PASSES`. Explain the impact on HTML/binary reports and retention.
 
-### Bài 12 — Security incident
+### Exercise 12 — Security Incident
 
-Giả định một token giả có quyền deploy được in trong CI log. Viết thứ tự xử lý: revoke, containment, audit copies, rotation, regression test; vì sao xóa log chưa đủ?
+Assume a fake token with deploy rights was printed in a CI log. Write the handling sequence: revoke, containment, audit copies, rotation, regression test; why is deleting the log insufficient?
 
-### Bài 13 — Build Scan link sharing
+### Exercise 13 — Build Scan Link Sharing
 
-Một người đề nghị công khai scan để dễ debug. Thiết kế cách chia sẻ thông tin đã sanitize thay vì mở quyền scan cho mọi người.
+Someone suggests making a scan public to debug faster. Design a way to share sanitized information instead of opening scan access to everyone.
 
-### Bài 14 — Third-party plugin
+### Exercise 14 — Third-Party Plugin
 
-Review một plugin tạo report JSON/HTML riêng. Vì sao chỉ cấu hình Gradle JUnit XML chưa đủ? Những fields cần kiểm toán?
+Review a plugin that produces its own JSON/HTML report. Why is configuring Gradle JUnit XML alone not enough? Which fields must be audited?
 
-### Bài 15 — DLP gate
+### Exercise 15 — DLP Gate
 
-Lập policy scanner nhiều loại secret/PII, phân loại severity, không in matching lines, có false-positive review và fail-closed artifact upload.
+Draft a scanner policy covering multiple secret/PII types, severity classification, non-disclosing findings, false-positive review, and fail-closed artifact upload.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. Vì sao secret có thể có nhiều bản sao sau một lần test?
-2. showStandardStreams=false có làm JUnit XML sạch hoàn toàn không?
-3. includeSystemOutLog mặc định là true hay false?
-4. includeSystemErrLog mặc định là true hay false?
-5. Những fields nào của JUnit XML còn có thể tiết lộ dữ liệu sau khi tắt stdout?
-6. Vì sao HTML test report cần kiểm tra riêng?
-7. Build Scan có thể chứa những nhóm thông tin nào?
-8. buildLogging=false của Develocity có chặn JUnit XML không?
-9. testLogging=false của Develocity có loại test failures không?
-10. Obfuscate username có tự che email trong exception không?
-11. Vì sao không đưa token vào custom Build Scan value?
-12. --quiet khác security redaction như thế nào?
-13. Vì sao --debug tăng rủi ro rò?
-14. Vì sao credential trong URL nguy hiểm?
-15. Gradle typed credentials API giúp gì?
-16. Có thể commit gradle.properties chứa password không?
-17. Vì sao một CI environment variable vẫn có thể bị lộ?
-18. Vì sao không đưa real token vào CLI args?
-19. Vì sao assertEquals(rawSecret, rawSecret) có thể không an toàn khi thất bại?
-20. Vì sao tên dynamic test có thể nhạy cảm?
-21. ArtifactAudit của lab có tự phát hiện mọi secret không?
-22. Vì sao ArtifactAudit không in matching lines?
-23. Vì sao canary phải giả lập và không có quyền?
-24. Nếu JUnit XML scanner FAIL thì có nên upload artifact công khai không?
-25. Khi test fail, làm sao giữ diagnostics mà vẫn bảo mật?
-26. Vì sao masking không bảo vệ ZIP artifacts?
-27. Vì sao Build Scan link khó đoán không phải access control?
-28. Configuration cache có thể lưu những state nào?
-29. Vì sao cache output chứa credential nguy hiểm?
-30. Khi secret đã lộ, bước quan trọng nhất nào không thể thay bằng xóa log?
-31. Những người nào cần được tham gia incident response?
-32. Vì sao Build Scan source code không được upload mặc định vẫn có thể rò?
-33. Các build entry points nào chạy mã trước task bình thường?
-34. Khi nào không nên dùng --scan?
-35. Vì sao phòng ngừa ở nguồn mạnh hơn redaction downstream?
+1. Why can a secret have multiple copies after a single test run?
+2. Does `showStandardStreams=false` make JUnit XML completely clean?
+3. Is `includeSystemOutLog` `true` or `false` by default?
+4. Is `includeSystemErrLog` `true` or `false` by default?
+5. Which JUnit XML fields can still reveal data after disabling stdout?
+6. Why must HTML test reports be checked separately?
+7. Which categories of information can a Build Scan contain?
+8. Does Develocity `buildLogging=false` block JUnit XML?
+9. Does Develocity `testLogging=false` remove test failures?
+10. Does obfuscating `username` hide an email in an exception?
+11. Why not put tokens in Build Scan custom values?
+12. How does `--quiet` differ from security redaction?
+13. Why does `--debug` increase leakage risk?
+14. Why are credentials in URLs dangerous?
+15. How do Gradle typed credential APIs help?
+16. Can you commit a `gradle.properties` containing a password?
+17. Why can a CI environment variable still be exposed?
+18. Why not pass real tokens in CLI args?
+19. Why can `assertEquals(rawSecret, rawSecret)` be unsafe on failure?
+20. Why can dynamic test names be sensitive?
+21. Does the lab's `ArtifactAudit` catch every secret?
+22. Why does `ArtifactAudit` omit matching lines?
+23. Why must a canary be synthetic and unprivileged?
+24. If the JUnit XML scanner FAILS, should the artifact be uploaded publicly?
+25. When tests fail, how do you retain diagnostics securely?
+26. Why does masking not protect ZIP artifacts?
+27. Why is an unguessable Build Scan link not access control?
+28. What state can the Configuration Cache store?
+29. Why is a cache output containing a credential dangerous?
+30. Once a secret is exposed, which critical step cannot be replaced by deleting logs?
+31. Who must be involved in incident response?
+32. Why can a Build Scan still leak even though source code is not uploaded by default?
+33. Which build entry points execute code before normal tasks?
+34. When should `--scan` not be used?
+35. Why is prevention at the source stronger than downstream redaction?
 
-**Đáp án gợi ý:** (1) console/report/scan/CI đều có capture; (2) không; (3) true; (4) true; (5) failure/stack/name/class; (6) format khác; (7) environment/task/dependencies/tests/logs; (8) không; (9) không; (10) không; (11) scan không phải secret store; (12) chỉ giảm verbosity; (13) thêm diagnostic; (14) URL dễ lộ; (15) API quản trị/redaction; (16) không; (17) code có thể log; (18) history/process capture; (19) failure in raw values; (20) reports lưu tên; (21) không; (22) tránh secondary leak; (23) không làm lộ secret thật; (24) không; (25) quarantine/restricted channels; (26) console masker không sửa file; (27) cần quyền xem; (28) task graph/configuration model; (29) cache phân phối output; (30) revoke/rotate; (31) security/privacy/owners; (32) metadata/failures tiết lộ; (33) init/buildSrc/included builds/plugins; (34) chưa có policy/server approval; (35) giảm mọi bản sao.
+**Suggested Answers:** (1) console/reports/scans/CI all capture outputs; (2) no; (3) true; (4) true; (5) failure/stack/name/class; (6) different format; (7) environment/tasks/dependencies/tests/logs; (8) no; (9) no; (10) no; (11) scans are not secret stores; (12) only reduces verbosity; (13) adds diagnostics; (14) URLs leak easily; (15) managed API/redaction; (16) no; (17) code can log it; (18) history/process capture; (19) failure prints raw values; (20) reports save names; (21) no; (22) avoids secondary leaks; (23) avoids exposing real secrets; (24) no; (25) restricted quarantine channels; (26) console maskers do not edit files; (27) view permissions are required; (28) task graph/configuration model; (29) caches distribute outputs; (30) revoke/rotate; (31) security/privacy/owners; (32) metadata/failures expose data; (33) init/`buildSrc`/included builds/plugins; (34) without policy/server approval; (35) prevents all copies.
 
-## 29. Checklist đưa vào CI và đội phát triển
+## 29. Checklist for CI and Development Teams
 
-- [ ] Không dùng production credentials hoặc PII trong test fixtures.
-- [ ] Chỉ log structured safe fields; không dump request/response object.
-- [ ] Exception messages không chứa token, password, cookie hoặc personal identifiers.
-- [ ] Assertions không đưa raw sensitive expected/actual values vào failure.
-- [ ] Dynamic test names và report links không chứa PII.
-- [ ] Gradle TestLogging giảm stdout/stderr console theo policy.
-- [ ] JUnit XML includeSystemOutLog=false, includeSystemErrLog=false nếu không cần.
-- [ ] Không giả XML settings cũng sanitize HTML/binary reports.
-- [ ] Tất cả Test tasks, kể cả integration tests, tuân policy.
-- [ ] Build Scan server/tenant và Terms of Use được duyệt.
-- [ ] Develocity output capture/obfuscation đúng plugin version.
-- [ ] Hiểu rõ test failures vẫn được thu khi tắt test output capture.
-- [ ] Không thêm secrets vào Build Scan tags/custom values/links.
-- [ ] Build Scan access control và retention được quản lý.
-- [ ] CI không có --debug tùy tiện khi chứa secrets.
-- [ ] Credentials ở secret store/typed APIs, không hardcode vào source.
-- [ ] Tránh secrets trong CLI args hoặc repository URL.
-- [ ] Gradle User Home và daemon logs được bảo vệ theo quyền.
-- [ ] Không chia sẻ configuration cache/build cache qua trust boundary không phù hợp.
-- [ ] Chỉ upload artifact allowlist sau khi đã kiểm tra.
-- [ ] Artifact scanners không in matching lines hoặc secret values.
-- [ ] Có synthetic canary regression tests và scanner policy mở rộng.
-- [ ] Có kênh quarantine cho failure reports cần giữ để điều tra.
-- [ ] Có CI retention phù hợp và log access auditing.
-- [ ] Không gộp logs/artifacts vào public support ticket.
-- [ ] Có procedure revoke/rotate nếu token lộ.
-- [ ] Có privacy incident workflow riêng cho PII.
-- [ ] Có security review cho third-party Gradle plugins.
-- [ ] Không tự publish --scan trên untrusted code/fixtures chưa review.
-- [ ] Kiểm chứng runtime Gradle/JUnit/Develocity version trước khi dựa vào một property.
-- [ ] Mọi security policy được kiểm thử với báo cáo thực, không chỉ đọc build.gradle.
+- [ ] No production credentials or PII in test fixtures.
+- [ ] Log only structured safe fields; never dump request/response objects.
+- [ ] Exception messages free of tokens, passwords, cookies, or personal identifiers.
+- [ ] Assertions do not put raw sensitive expected/actual values into failures.
+- [ ] Dynamic test names and report links free of PII.
+- [ ] Gradle `TestLogging` suppresses console stdout/stderr per policy.
+- [ ] JUnit XML `includeSystemOutLog=false`, `includeSystemErrLog=false` if unneeded.
+- [ ] Never assume XML settings sanitize HTML/binary reports.
+- [ ] All `Test` tasks, including integration tests, follow policy.
+- [ ] Build Scan server/tenant and Terms of Use approved.
+- [ ] Develocity output capture/obfuscation matches plugin version.
+- [ ] Understand that test failures are still collected when test output capture is off.
+- [ ] No secrets added to Build Scan tags/custom values/links.
+- [ ] Build Scan access control and retention governed.
+- [ ] CI avoids arbitrary `--debug` when secrets are present.
+- [ ] Credentials live in secret stores/typed APIs, not hardcoded in source.
+- [ ] Avoid secrets in CLI args or repository URLs.
+- [ ] Gradle User Home and daemon logs protected by permissions.
+- [ ] Never share configuration cache/build cache across inappropriate trust boundaries.
+- [ ] Upload only allowlisted artifacts after inspection.
+- [ ] Artifact scanners never print matching lines or secret values.
+- [ ] Synthetic canary regression tests and broader scanner policies in place.
+- [ ] Quarantine channel exists for failure reports needed for investigation.
+- [ ] Appropriate CI retention and log access auditing configured.
+- [ ] Never attach raw logs/artifacts to public support tickets.
+- [ ] Revoke/rotate procedures ready if a token leaks.
+- [ ] Separate privacy incident workflow for PII.
+- [ ] Security review required for third-party Gradle plugins.
+- [ ] Never auto-publish `--scan` on untrusted code/unreviewed fixtures.
+- [ ] Verify runtime Gradle/JUnit/Develocity versions before relying on any property.
+- [ ] Test every security policy against actual reports, not just by reading `build.gradle`.
 
-## 30. Tài liệu chính thức
+## 30. Official Documentation
 
 - [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html)
 - [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html)
@@ -1475,4 +1475,4 @@ Lập policy scanner nhiều loại secret/PII, phân loại severity, không in
 - [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html)
 - [GitHub Actions — Security Hardening for GitHub Actions](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions)
 
-**Kết luận:** Bảo mật logs, reports và Build Scan bắt đầu từ việc **không đưa dữ liệu nhạy cảm vào các kênh ấy**. Gradle cung cấp các công cụ để giảm console test output và cấu hình JUnit XML; Develocity hỗ trợ giới hạn output capture và obfuscate một số thông tin định danh. Nhưng các controls này **không tự sanitize exceptions, assertions, test names, HTML/binary reports, custom values hoặc dữ liệu đã được publish**. Với Java 17 lab, synthetic canary, scanner fail-closed, CI artifact allowlist, typed credentials và incident response rõ ràng, nhóm có thể giữ thông tin chẩn đoán cần thiết mà giảm đáng kể nguy cơ rò dữ liệu.
+**Conclusion:** Securing logs, reports, and Build Scans starts with **keeping sensitive data out of those channels**. Gradle provides tools to reduce console test output and configure JUnit XML; Develocity supports limiting output capture and obfuscating certain identifying info. Yet these controls **do not automatically sanitize exceptions, assertions, test names, HTML/binary reports, custom values, or previously published data**. With a Java 17 lab, synthetic canaries, a fail-closed scanner, CI artifact allowlists, typed credentials, and clear incident response, a team can preserve needed diagnostics while sharply reducing data leakage risk.

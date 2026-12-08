@@ -1,122 +1,122 @@
-# Phân rã căn bậc hai và xử lý theo khối
+# Square-Root Decomposition and Block-Based Processing
 
-**Phân rã căn bậc hai (square-root decomposition)** chia một dãy hoặc không gian trạng thái thành các **khối liên tiếp**, mỗi khối có khoảng \(\sqrt n\) phần tử. Thay vì đọc từng phần tử của một đoạn dài, ta dùng **thông tin tổng hợp của các khối nằm trọn trong đoạn**, chỉ xử lý trực tiếp hai phần biên. Đây là kỹ thuật trung gian giữa duyệt tuyến tính \(O(n)\) và những cấu trúc phức tạp hơn như Fenwick tree, segment tree. Kỹ thuật cũng tạo nền tảng cho **Mo's algorithm**, cách **sắp xếp lại các truy vấn offline theo khối** để tái sử dụng một cửa sổ [L,R) đang được duy trì.
+**Square-root decomposition** partitions a sequence or state space into **contiguous blocks**, each containing roughly \(\sqrt n\) elements. Instead of reading every element of a long range, we use **precomputed aggregate summaries of blocks lying completely inside the range**, processing only the two boundary fringes directly. This technique sits midway between \(O(n)\) linear scans and more complex structures like Fenwick or segment trees. It also forms the foundation for **Mo's algorithm**, which **reorders offline queries by block** to reuse an actively maintained `[L,R)` window.
 
-Bài thuộc nhóm **Truy vấn và ngoại tuyến** của Computer Science Algorithms, trọng tâm là **“Phân rã căn bậc hai và xử lý theo khối”**. Ta sẽ học: cách chọn kích thước khối; đánh số chỉ số và xử lý khối cuối; tổng đoạn + cập nhật điểm; cộng đoạn + tổng đoạn bằng **lazy tag trên từng khối**; bất biến, chứng minh tính đúng và độ phức tạp; **Mo's algorithm cho truy vấn số lượng giá trị phân biệt**; nén tọa độ, sắp xếp zíc-zắc, phân biệt online/offline; chọn kỹ thuật theo kiểu truy vấn; mã **Java 17+** chạy độc lập và các bộ kiểm thử ngẫu nhiên có oracle vét cạn.
+This lesson belongs to **Queries and Offline** in Computer Science Algorithms, focusing on **Square-Root Decomposition and Block-Based Processing**. We cover: choosing block size; indexing and handling the final partial block; range sum + point update; range add + range sum via **per-block lazy tags**; invariants, correctness proofs, and complexity; **Mo's algorithm for range distinct value queries**; coordinate compression, zigzag sorting, online vs. offline distinctions; choosing techniques by query type; standalone **Java 17+** code and randomized tests with brute-force oracles.
 
-## 1. Mô hình bài toán và ký hiệu
+## 1. Problem model and notation
 
-Cho mảng \(a[0],a[1],\dots,a[n-1]\), có thể chứa số âm và giá trị lặp lại. Các thao tác thường gặp:
+Given array \(a[0],a[1],\dots,a[n-1]\), possibly containing negative numbers and duplicates. Common operations:
 
-- **Range sum:** tính \(\sum_{i=l}^{r-1} a[i]\).
-- **Point set:** gán \(a[p]=x\).
-- **Point add:** tăng \(a[p]\) thêm \(\Delta\).
-- **Range add:** tăng mọi \(a[i]\), \(l\le i<r\), thêm \(\Delta\).
-- **Distinct count:** đếm bao nhiêu giá trị khác nhau trong đoạn.
+- **Range sum:** compute \(\sum_{i=l}^{r-1} a[i]\).
+- **Point set:** assign \(a[p]=x\).
+- **Point add:** increase \(a[p]\) by \(\Delta\).
+- **Range add:** increase every \(a[i]\), \(l\le i<r\), by \(\Delta\).
+- **Distinct count:** count how many distinct values appear in the range.
 
-Trong bài này **mọi đoạn dùng quy ước nửa mở [l,r)**, nghĩa là có l nhưng **không có r**:
+Throughout this lesson, **every range uses the half-open convention `[l,r)`**, containing `l` and **excluding `r`**:
 
 \[
 0\le l\le r\le n.
 \]
 
-Đoạn rỗng \([l,l)\) có tổng bằng 0 và số giá trị phân biệt bằng 0. Đây là một quy ước rất hữu ích vì **độ dài đoạn = r−l**. Nếu đề dùng đoạn đóng [l,r], hãy chuyển sang [l,r+1) sau khi xác nhận \(r<n\).
+An empty range \([l,l)\) has sum 0 and distinct count 0. This convention is very clean because **range length = `r−l`**. If a problem gives closed `[l,r]`, convert to `[l,r+1)` after checking \(r<n\).
 
-### Online và offline trong ngữ cảnh này
+### Online and offline in this context
 
-**Online queries:** nhận một thao tác, phải trả lời ngay trước khi biết các thao tác sau. Ví dụ: truy vấn tổng, rồi gán một phần tử, rồi truy vấn tiếp. Phân rã khối lưu tổng và lazy tag hỗ trợ kiểu này.
+**Online queries:** receive an operation and must answer immediately before seeing later operations. For example: range sum, then point set, then another query. Block decomposition with sums and lazy tags supports this mode.
 
-**Offline queries:** biết trước **toàn bộ danh sách truy vấn**, được phép **sắp xếp lại thứ tự tính toán**, miễn kết quả cuối trả về đúng vị trí truy vấn ban đầu. **Mo's algorithm** thuộc nhóm này. Nếu có cập nhật chen giữa các truy vấn, không được tùy ý đổi thứ tự truy vấn trên **các phiên bản mảng khác nhau** mà bỏ qua thời điểm cập nhật.
+**Offline queries:** know the **entire query list** up front and may **reorder computation**, provided final answers map back to their original query slots. **Mo's algorithm** falls here. If updates interleave with queries, never arbitrarily reorder queries across **different array versions** while ignoring update timestamps.
 
-## 2. Ý tưởng phân khối với kích thước B
+## 2. Block partitioning with size B
 
-Chọn kích thước khối nguyên \(B\ge1\). Mỗi chỉ số i thuộc khối:
+Choose an integer block size \(B\ge1\). Each index i belongs to block:
 
 \[
 \operatorname{block}(i)=\left\lfloor\frac i B\right\rfloor.
 \]
 
-Khối b chứa đoạn chỉ số:
+Block b covers the index range:
 
 \[
 [bB,\ \min(n,(b+1)B)).
 \]
 
-Số khối:
+Number of blocks:
 
 \[
 K=\left\lceil\frac nB\right\rceil.
 \]
 
-Nếu n=0, không có khối nào; đặt B=1 trong mã để tránh chia cho 0. Nếu n>0, một lựa chọn tiêu chuẩn là \(B=\max(1,\lfloor\sqrt n\rfloor)\). Chọn \(\lceil\sqrt n\rceil\) cũng hợp lệ; số thao tác thực tế có thể khác một chút.
+If `n=0`, there are 0 blocks; set `B=1` in code to avoid division by zero. For `n>0`, a standard choice is \(B=\max(1,\lfloor\sqrt n\rfloor)\). Choosing \(\lceil\sqrt n\rceil\) is also valid; exact operation counts may differ slightly.
 
-### Ví dụ n=10, B=3
+### Example `n=10, B=3`
 
-| Khối | Chỉ số được chứa | Độ dài |
+| Block | Contained indices | Length |
 | --- | --- | ---: |
 | 0 | 0,1,2 | 3 |
 | 1 | 3,4,5 | 3 |
 | 2 | 6,7,8 | 3 |
 | 3 | 9 | 1 |
 
-Khối cuối **chỉ có một phần tử**, không phải ba. Không được đọc hoặc cập nhật vượt n chỉ vì công thức \((b+1)B\) vượt khỏi mảng.
+The last block **has only one element**, not three. Never read or update past `n` just because \((b+1)B\) exceeds the array length.
 
-Với đoạn [2,9), ta có thể xử lý:
+For `[2,9)`, we process:
 
-- Phần đầu chưa đủ khối: chỉ số 2.
-- Hai khối đầy đủ: [3,6) và [6,9).
-- Không có phần cuối vì r=9 đúng biên khối.
+- Partial head before full blocks: index 2.
+- Two full blocks: `[3,6)` and `[6,9)`.
+- No partial tail since `r=9` hits a block boundary.
 
-Mọi phần tử trong [2,9) được tính **đúng một lần**; không có phần tử nào nằm ngoài đoạn bị đưa vào tổng.
+Every element in `[2,9)` is counted **exactly once**; no element outside the range enters the sum.
 
-## 3. Vì sao B≈√n?
+## 3. Why `B≈√n`?
 
-Giả sử mỗi khối lưu tổng của các phần tử. Để trả lời một đoạn:
+Suppose each block stores the sum of its elements. To answer a range query:
 
-- Có nhiều nhất khoảng \(n/B\) khối trọn vẹn cần gộp.
-- Hai phần biên chưa trọn khối tổng cộng xử lý nhiều nhất \(O(B)\) phần tử.
+- At most roughly \(n/B\) full blocks must be combined.
+- The two partial boundary ends together touch at most \(O(B)\) elements.
 
-Vì vậy:
+Hence:
 
 \[
 T_{\text{range query}}=O(B+n/B).
 \]
 
-Chọn B cân bằng hai thành phần \(B\) và \(n/B\): \(B\approx\sqrt n\), suy ra \(O(\sqrt n)\) cho mỗi truy vấn.
+Choosing B to balance \(B\) and \(n/B\) gives \(B\approx\sqrt n\), yielding \(O(\sqrt n)\) per query.
 
-Ví dụ n=10.000:
+Example `n=10,000`:
 
-- B=1: có thể phải xem tới 10.000 khối.
-- B=100: tối đa khoảng 100 khối đầy đủ và khoảng 200 phần tử biên.
-- B=10.000: gần như chỉ có một khối và có thể phải đọc nhiều phần tử biên cho đoạn ngắn.
+- `B=1`: may inspect up to 10,000 blocks.
+- `B=100`: at most roughly 100 full blocks and roughly 200 boundary elements.
+- `B=10,000`: practically one block, scanning many boundary elements for short queries.
 
-**Đây là cách cân bằng một cận trên**, không phải khẳng định mọi truy vấn luôn tốn đúng \(\sqrt n\) bước. Nếu đoạn rất ngắn, chỉ cần duyệt vài phần tử; nếu là toàn mảng và khối khớp hoàn toàn, dùng tổng khối rất nhanh.
+**This balances an upper bound**, not claiming every query always takes \(\sqrt n\) steps. Very short ranges scan just a few elements; full-array queries aligned with blocks run very fast via block sums.
 
-Với dữ liệu cụ thể, kích thước 128, 256, 512… đôi khi nhanh hơn \(\lfloor\sqrt n\rfloor\) vì cache CPU và kiểu thao tác, nhưng phải benchmark trước khi kết luận.
+For specific workloads, fixed sizes like 128, 256, or 512 sometimes outperform \(\lfloor\sqrt n\rfloor\) due to CPU cache and operation mix, though benchmarking is required before concluding.
 
-## 4. Phương án cơ bản: tổng đoạn và cập nhật một điểm
+## 4. Basic approach: range sum and point update
 
-Lưu hai mảng:
+Store two arrays:
 
-- `value[i]`: giá trị thực của phần tử i.
-- `blockSum[b]`: tổng mọi phần tử trong khối b.
+- `value[i]`: true value of element i.
+- `blockSum[b]`: sum of all elements in block b.
 
-Bất biến là:
+The invariant is:
 
 \[
 \operatorname{blockSum}[b]=
 \sum_{i=bB}^{\min(n,(b+1)B)-1}\operatorname{value}[i].
 \]
 
-### Tiền xử lý
+### Preprocessing
 
-Duyệt i=0..n−1, cộng `value[i]` vào `blockSum[i/B]`. Thời gian O(n), bộ nhớ O(n) nếu lưu cả bản sao value và tổng khối, trong đó riêng tổng khối cần \(O(n/B)\).
+Iterate `i=0..n−1`, adding `value[i]` to `blockSum[i/B]`. Time is O(n), memory is O(n) including the copy of `value`, where block sums alone take \(O(n/B)\).
 
-### Truy vấn tổng [l,r)
+### Range sum query `[l,r)`
 
-Đi từ i=l. Nếu i là **đầu khối** và khối đó nằm trọn trong [i,r), cộng `blockSum[i/B]` rồi nhảy qua cuối khối. Nếu không, cộng `value[i]` và tăng i một.
+Start at `i=l`. If `i` is a **block start** and that entire block fits in `[i,r)`, add `blockSum[i/B]` and jump past the block's end. Otherwise, add `value[i]` and increment `i` by one.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 RANGE_SUM(l,r):
@@ -135,53 +135,53 @@ RANGE_SUM(l,r):
     return ans
 ~~~
 
-Với khối cuối thiếu phần tử, **end phải lấy min(n,...)**; như vậy có thể dùng cả tổng khối cuối khi [l,r) bao trọn khối ấy.
+For an incomplete trailing block, **`end` must be `min(n,...)`**; that way even the final block's sum can be used when `[l,r)` covers it completely.
 
-### Cập nhật điểm
+### Point update
 
-Để gán `value[p]=x`:
+To assign `value[p]=x`:
 
 \[
 \Delta=x-\operatorname{value}[p].
 \]
 
-Sau đó:
+Then:
 
 - `value[p]=x`.
 - `blockSum[p/B]+=Δ`.
 
-Thời gian O(1), vì chỉ một khối bị ảnh hưởng. Với **point add**, trực tiếp cộng Δ vào value và blockSum tương ứng, cũng O(1).
+Time is O(1), since only one block is affected. For **point add**, add Δ directly to `value` and `blockSum`, also O(1).
 
-### Chứng minh tính đúng
+### Proof of correctness
 
-**Khởi tạo:** mỗi phần tử i được cộng đúng một lần vào blockSum của khối chứa i, nên bất biến tổng khối đúng.
+**Initialization:** every element `i` is added once to its block's `blockSum`, so the block-sum invariant holds.
 
-**Cập nhật điểm:** chỉ có giá trị tại p đổi một lượng Δ; khối của p đổi tổng đúng Δ, các khối khác không đổi, nên bất biến được duy trì.
+**Point update:** only the value at `p` changes by Δ; `p`'s block sum changes by Δ and all other blocks remain unchanged, preserving the invariant.
 
-**Truy vấn:** vòng lặp duy trì rằng ans là tổng của đoạn [l,i) đã xử lý. Mỗi bước hoặc cộng một phần tử i, hoặc cộng cả khối [i,end) nằm trọn trong truy vấn. Các khoảng ấy không chồng lấn và tiến dần tới r. Khi i=r, ans chính là tổng [l,r).
+**Query:** the loop maintains that `ans` is the sum of `[l,i)` processed so far. Each step adds either one element `i` or a full block `[i,end)` contained within the query. These intervals are disjoint and advance monotonically toward `r`. When `i=r`, `ans` equals the exact sum of `[l,r)`.
 
-## 5. Cập nhật cả đoạn: lazy tag theo khối
+## 5. Range updates: per-block lazy tags
 
-Giả sử thao tác chuyển thành:
+Suppose operations become:
 
-- `rangeAdd(l,r,delta)`: tăng tất cả phần tử trong [l,r) thêm delta.
-- `rangeSum(l,r)`: tính tổng các phần tử hiện tại.
+- `rangeAdd(l,r,delta)`: add `delta` to all elements in `[l,r)`.
+- `rangeSum(l,r)`: compute the sum of current elements.
 
-Nếu với mỗi rangeAdd đều sửa từng phần tử, một cập nhật trên đoạn dài có thể tốn O(n). Ta có thể lưu **lazy tag** cho từng khối để không sửa trực tiếp các phần tử bên trong khối đầy đủ.
+If every `rangeAdd` updated every individual element, long-range updates would take O(n). Instead we store a **lazy tag** per block to avoid modifying elements inside fully covered blocks.
 
-### Ba mảng trạng thái
+### Three state arrays
 
-- `base[i]`: giá trị cơ sở của phần tử i.
-- `lazy[b]`: lượng tăng chung đang được gắn với **toàn bộ** khối b.
-- `total[b]`: **tổng các giá trị thực** trong khối b.
+- `base[i]`: base value of element i.
+- `lazy[b]`: uniform shift attached to the **entire** block b.
+- `total[b]`: **sum of actual values** inside block b.
 
-Với i thuộc khối b:
+For i in block b:
 
 \[
 \operatorname{actual}[i]=\operatorname{base}[i]+\operatorname{lazy}[b].
 \]
 
-Với khối b có độ dài \(\operatorname{len}_b\):
+For block b of length \(\operatorname{len}_b\):
 
 \[
 \operatorname{total}[b]
@@ -189,103 +189,103 @@ Với khối b có độ dài \(\operatorname{len}_b\):
 +\operatorname{lazy}[b]\cdot\operatorname{len}_b.
 \]
 
-**Bất biến này là trung tâm của thuật toán.**
+**This invariant is the heart of the algorithm.**
 
-### Cập nhật một khối trọn vẹn
+### Updating a full block
 
-Nếu toàn bộ khối b nằm trong [l,r), ta không cần chạm từng phần tử:
+If all of block b lies inside `[l,r)`, we skip individual elements:
 
 - `lazy[b] += delta`.
 - `total[b] += delta * len_b`.
 
-Lý do: mọi phần tử của khối tăng delta nên tổng tăng chính xác \(\operatorname{len}_b\cdot\Delta\).
+Reason: every element in the block increases by `delta`, so total increases by exactly \(\operatorname{len}_b\cdot\Delta\).
 
-### Cập nhật phần biên
+### Updating a partial block
 
-Nếu chỉ sửa một phần của khối b, ta **không được tăng lazy[b]**, vì làm vậy sẽ tác động lên cả phần tử nằm ngoài đoạn. Thay vào đó, với từng i được sửa:
+If only part of block b is updated, we **must not increment `lazy[b]`**, because that would alter elements outside the range. Instead, for each modified `i`:
 
 - `base[i] += delta`.
 - `total[b] += delta`.
 
-**Không cần push lazy trước** trong biến thể này: actual[i] vẫn là base[i]+lazy[b], còn cập nhật một phần tử bằng cách tăng base[i] trực tiếp. Đây là một thiết kế nhất quán; không được trộn nó với một thiết kế khác đòi hỏi push lazy mà quên cập nhật lại tổng khối.
+**No prior lazy push is needed** in this variant: `actual[i]` stays `base[i]+lazy[b]`, and updating one element increments `base[i]` directly. Keep this design consistent; never mix it with a push-based design and forget to update block totals.
 
-### Truy vấn
+### Querying
 
-Nếu khối trọn vẹn được bao phủ, cộng `total[b]`. Nếu chỉ chạm một phần tử biên, cộng `base[i]+lazy[b]`.
+For a fully covered block, add `total[b]`. For an individual boundary element, add `base[i]+lazy[b]`.
 
-Vẫn có \(O(B+n/B)=O(\sqrt n)\) thời gian cho rangeAdd và rangeSum, và O(n) bộ nhớ tổng nếu lưu base cùng các mảng tổng khối/lazy.
+Both `rangeAdd` and `rangeSum` still take \(O(B+n/B)=O(\sqrt n)\) time and O(n) total memory for `base`, block totals, and lazy arrays.
 
-## 6. Vì sao lazy theo khối hoạt động đúng?
+## 6. Why does block-level lazy work?
 
-Có thể chứng minh bằng quy nạp theo dãy thao tác.
+Proven by induction over the operation sequence.
 
-**Trạng thái ban đầu:** mọi lazy bằng 0, base chính là input, total là tổng input trong khối. Hai bất biến đúng.
+**Initial state:** all `lazy=0`, `base` equals input, `total` equals input sum per block. Both invariants hold.
 
-**Range add vào khối trọn vẹn:** lazy tăng Δ, mọi actual[i] trong khối tăng Δ. Total tăng Δ×độ dài, đúng bằng tổng các actual mới.
+**Full-block range add:** `lazy` increases by Δ, so every `actual[i]` in the block rises by Δ. `total` rises by `Δ × length`, matching the sum of the new actuals.
 
-**Range add vào một phần khối:** chỉ base[i] của những chỉ số được chọn tăng Δ, lazy giữ nguyên. Do đó actual[i] tăng đúng Δ ở các vị trí ấy và không đổi ở các vị trí khác. Total cộng Δ cho mỗi phần tử được sửa.
+**Partial-block range add:** only `base[i]` at selected indices rises by Δ, leaving `lazy` untouched. Hence `actual[i]` rises by Δ at those positions and stays unchanged elsewhere. `total` adds Δ per modified element.
 
-**Range sum:** các khối trọn vẹn dùng total; các phần biên dùng base+lazy. Vì các khoảng không chồng lấn và phủ hết [l,r), tổng trả về đúng.
+**Range sum:** full blocks read `total`; boundaries read `base+lazy`. Because intervals are disjoint and cover `[l,r)`, the returned sum is exact.
 
-### Ví dụ có hai cập nhật chồng lấn
+### Example with two overlapping updates
 
-Mảng:
+Array:
 
 `[5,1,5,2,3,2,4,5,1,3]`.
 
-Tổng ban đầu 31.
+Initial sum 31.
 
-Cập nhật `add([2,9),+4)`: 7 phần tử tăng 4, nên tổng là \(31+7\cdot4=59\). Giá trị ở chỉ số 2 đổi từ 5 thành 9, tổng [1,6) đổi từ 13 thành 29.
+Update `add([2,9),+4)`: 7 elements rise by 4, so total is \(31+7\cdot4=59\). Index 2 changes from 5 to 9, and `[1,6)` rises from 13 to 29.
 
-Tiếp theo `add([0,3),−2)`: ba phần tử đầu giảm 2, tổng mới là \(59-3\cdot2=53\). Giá trị ở chỉ số 2 bây giờ bằng \(5+4-2=7\). Tổng [0,3) là \(5+1+5+4-6=9\). Tổng [5,10) là 31.
+Next `add([0,3),−2)`: the first three elements drop by 2, so the new total is \(59-3\cdot2=53\). Index 2 is now \(5+4-2=7\). `[0,3)` sums to \(5+1+5+4-6=9\). `[5,10)` sums to 31.
 
-Nếu chương trình dùng total của khối trọn vẹn nhưng quên cộng lazy khi đọc **phần biên**, các kết quả sẽ sai sau những cập nhật kiểu này.
+If a program reads `total` for full blocks yet forgets to add `lazy` when reading **boundary elements**, answers break after such overlapping updates.
 
-## 7. Phân khối không đồng nghĩa với mọi bài đều O(√n)
+## 7. Block partitioning does not make every problem O(√n)
 
-Kỹ thuật trên phù hợp vì phép toán **tổng** có khả năng gộp các khối độc lập. Một số đại lượng khác cũng hỗ trợ:
+The technique above works because **addition** combines independent block results cleanly. Several other quantities work too:
 
-- **Min/max đoạn:** lưu min/max của khối và quét phần biên. Nhưng nếu cập nhật điểm làm mất phần tử nhỏ nhất/lớn nhất, có thể phải quét lại cả khối O(B).
-- **Số phần tử đáp ứng điều kiện:** lưu số đếm theo khối; một số truy vấn có thể gộp bằng phép cộng.
-- **Tổng bình phương hoặc mômen:** lưu thêm tổng cần thiết và cập nhật các tổng theo công thức đại số.
-- **Đếm giá trị phân biệt trong đoạn:** **không thể** chỉ cộng số distinct của từng khối vì cùng một giá trị có thể xuất hiện ở nhiều khối. Cần một cấu trúc thích hợp hoặc thuật toán khác như Mo.
+- **Range min/max:** store per-block min/max and scan boundaries. However, a point update lowering/raising an extremum may require rescanning the whole block in O(B).
+- **Count of elements matching a condition:** store per-block counts; some queries combine by addition.
+- **Sum of squares or moments:** store the necessary extra sums and update them via algebraic identities.
+- **Range distinct value count:** **cannot** just add per-block distinct counts because the same value can appear in multiple blocks. Requires an appropriate structure or another algorithm like Mo's.
 
-**Không có phép biến đổi “chia khối rồi cộng trực tiếp” tổng quát** cho mọi hàm truy vấn. Trước hết phải trả lời: **các kết quả khối có gộp được chính xác không, và cần lưu trạng thái gì để cập nhật?**
+**There is no universal "split into blocks and sum directly" rule** for all query functions. First answer: **can block results merge accurately, and what state must be maintained under updates?**
 
-## 8. Mo's algorithm: chuyển bài sang truy vấn offline
+## 8. Mo's algorithm: turning problems into offline queries
 
-Một trường hợp quan trọng của xử lý theo khối là **Mo's algorithm**. Nó không lưu tổng độc lập cho từng khối theo nghĩa trên. Thay vào đó, nó:
+An important block-based technique is **Mo's algorithm**. It does not store independent block sums as above. Instead, it:
 
-1. Nhận **toàn bộ danh sách truy vấn** [l,r) trước khi tính.
-2. Chia miền các **đầu trái l** thành các khối dài khoảng B.
-3. **Sắp xếp truy vấn** theo khối của l và theo r trong từng nhóm.
-4. Duy trì một **cửa sổ hiện tại [L,R)** bằng cách thêm/bớt phần tử ở bốn đầu.
-5. Trả đáp án về **thứ tự truy vấn ban đầu**, không phải thứ tự đã sắp xếp.
+1. Receives the **entire list of queries** `[l,r)` before computing.
+2. Partitions **left endpoints `l`** into blocks of length roughly B.
+3. **Sorts queries** by `l`'s block and then by `r` within each group.
+4. Maintains a **current window `[L,R)`** by adding/removing elements at its four boundaries.
+5. Returns answers in **original query order**, not sorted order.
 
-Mo phù hợp khi có thể cập nhật đáp án của cửa sổ bằng các phép thêm/bớt phần tử nhanh, nhưng không có phép gộp đáp án khối đơn giản.
+Mo's shines when a window answer updates fast under single-element add/remove, even when block answers lack a simple merge formula.
 
-### Bài toán mẫu: distinct count trên mảng tĩnh
+### Sample problem: distinct count on a static array
 
-Với mỗi [l,r), hãy đếm số **giá trị khác nhau** trong a[l..r−1].
+For each `[l,r)`, count how many **distinct values** appear in `a[l..r−1]`.
 
-Ta giữ:
+Maintain:
 
-- `frequency[v]`: số lần giá trị v xuất hiện trong cửa sổ hiện tại.
-- `distinct`: số v có frequency[v]>0.
+- `frequency[v]`: occurrences of value `v` inside the current window.
+- `distinct`: count of `v` with `frequency[v]>0`.
 
-Khi **thêm** phần tử x:
-- Nếu frequency[x] đang bằng 0, tăng distinct.
-- Tăng frequency[x].
+When **adding** element `x`:
+- If `frequency[x]==0`, increment `distinct`.
+- Increment `frequency[x]`.
 
-Khi **xóa** phần tử x:
-- Giảm frequency[x].
-- Nếu frequency[x] còn 0, giảm distinct.
+When **removing** element `x`:
+- Decrement `frequency[x]`.
+- If `frequency[x]==0`, decrement `distinct`.
 
-Bốn thao tác con đều O(1) khi giá trị được mã hóa thành chỉ số mảng tần suất.
+All four sub-steps are O(1) once values map to frequency array indices.
 
-### Cửa sổ nửa mở [L,R)
+### Half-open window `[L,R)`
 
-Để chuyển từ [L,R) hiện tại sang một truy vấn [l,r):
+To transition from current `[L,R)` to query `[l,r)`:
 
 ~~~text
 while L > l:
@@ -304,122 +304,122 @@ while R > r:
 answer[id] = distinct
 ~~~
 
-Thứ tự mở rộng trái/phải trước khi thu hẹp giúp cửa sổ luôn hợp lệ, kể cả khi chuyển giữa những truy vấn rỗng và không rỗng.
+Expanding left/right before shrinking keeps the window valid even when moving between empty and disjoint queries.
 
-**Bất biến:** sau mỗi thao tác, frequency mô tả chính xác số lần xuất hiện của từng giá trị trong [L,R), còn distinct là số giá trị có frequency>0. Khi L=l và R=r, distinct chính là đáp án truy vấn.
+**Invariant:** after every step, `frequency` tracks exact counts in `[L,R)`, and `distinct` counts values with `frequency>0`. When `L=l` and `R=r`, `distinct` is the query answer.
 
-## 9. Sắp xếp truy vấn theo khối của l
+## 9. Sorting queries by `l`'s block
 
-Mỗi truy vấn có chỉ số gốc id, đầu l và đầu r. Với B≈√n:
+Each query has original index `id`, start `l`, and end `r`. With `B≈√n`:
 
-- Khóa chính: \(\lfloor l/B\rfloor\).
-- Trong cùng một khối trái, sắp r **tăng dần**.
+- Primary key: \(\lfloor l/B\rfloor\).
+- Within the same left block, sort `r` **ascending**.
 
-Một tối ưu thực tiễn gọi là **zigzag/alternating order**:
+A practical optimization called **zigzag/alternating order**:
 
-- Khối trái chẵn: sắp r tăng dần.
-- Khối trái lẻ: sắp r giảm dần.
+- Even left block: sort `r` ascending.
+- Odd left block: sort `r` descending.
 
-Mục tiêu là giảm đoạn đường mà con trỏ R phải chạy ngược lại khi đổi nhóm. Vẫn phải trả kết quả theo id gốc.
+The goal is reducing how far `R` sweeps back when switching groups. Answers must still be returned by original `id`.
 
-### Vì sao không sắp theo l rồi r thông thường?
+### Why not sort by `l` then `r` normally?
 
-Nếu chỉ đi theo l nhưng r nhảy liên tục, con trỏ R có thể phải di chuyển gần n phần tử ở mỗi truy vấn, dẫn tới O(nq) thời gian. Mo nhóm các truy vấn để các cửa sổ gần nhau theo một trật tự có kiểm soát.
+Moving strictly by `l` lets `r` jump back and forth, causing `R` to scan nearly `n` elements per query, leading to O(nq) time. Mo's groups queries so windows stay close in a controlled traversal.
 
-### Phân tích số bước di chuyển
+### Analyzing pointer movement counts
 
-Đặt q là số truy vấn, B là kích thước khối trái.
+Let q be the number of queries and B be the left block size.
 
-- **L** di chuyển tối đa O(B) giữa hai truy vấn cùng khối và O(n) tổng cộng khi chuyển qua các khối theo thứ tự, nên O(qB+n).
-- **R** chạy qua tối đa O(n) vị trí trong mỗi nhóm khối trái (với sắp tăng/giảm có thứ tự), có khoảng n/B nhóm, nên O(n²/B).
-- Mỗi bước thêm/xóa tốn O(1) cho ví dụ distinct count.
+- **`L`** moves at most O(B) between two queries in the same block and O(n) overall advancing monotonically across blocks, giving `O(qB+n)`.
+- **`R`** sweeps at most O(n) positions within each left block group (with ordered ascending/descending `r`), across roughly `n/B` groups, giving `O(n²/B)`.
+- Each add/remove takes O(1) for distinct count.
 
-Vậy:
+Hence:
 
 \[
 T_{\text{moves}}=O(qB+n+n^2/B).
 \]
 
-Với \(B\approx\sqrt n\):
+With \(B\approx\sqrt n\):
 
 \[
 T_{\text{moves}}=O((n+q)\sqrt n).
 \]
 
-Còn có chi phí sắp xếp q truy vấn O(q log q) và **nén tọa độ** O(n log n). Tổng:
+Add O(q log q) to sort q queries and **coordinate compression** O(n log n). Total:
 
 \[
 O(n\log n+q\log q+(n+q)\sqrt n).
 \]
 
-Bộ nhớ O(n+q+u), với u là số giá trị phân biệt trong mảng (u≤n).
+Memory is `O(n+q+u)`, where `u` is the number of distinct values (`u≤n`).
 
-**Lưu ý:** độ phức tạp này nói về mảng **tĩnh**, không có cập nhật dữ liệu giữa các truy vấn. Bản Mo mở rộng theo trục thời gian để xử lý update là một thuật toán khác, cần rollback/apply update và một thứ tự ba chiều, không được lẫn với bản hai chiều ở đây.
+**Note:** this complexity assumes a **static** array with no updates between queries. Extending Mo's along a time dimension to handle updates is a different algorithm requiring update apply/rollback and 3D ordering—do not confuse it with the 2D version here.
 
-## 10. Nén tọa độ và giá trị âm
+## 10. Coordinate compression and negative values
 
-Giá trị mảng có thể là:
+Array values might be:
 
 `[-1000000000, 5, 5, 2147483647, -1000000000]`.
 
-Không thể tạo trực tiếp mảng frequency có chỉ số −1000000000 hoặc kích thước hơn hai tỷ. Hãy:
+You cannot directly allocate a `frequency` array indexed at `−1000000000` or size over two billion. Instead:
 
-1. Tạo bản sao mảng, sắp xếp tăng dần.
-2. Loại trùng để có dãy giá trị phân biệt.
-3. Với mỗi a[i], dùng binary search để tìm **rank từ 0 đến u−1**.
-4. Thực hiện frequency[rank] thay vì frequency[a[i]].
+1. Copy the array and sort ascending.
+2. Deduplicate to obtain distinct values.
+3. For each `a[i]`, binary search its **rank from `0` to `u−1`**.
+4. Index `frequency[rank]` instead of `frequency[a[i]]`.
 
-Nén tọa độ **giữ nguyên quan hệ bằng nhau**, nên **không thay** distinct count. Dù có số âm hoặc `Integer.MIN_VALUE` / `Integer.MAX_VALUE`, rank vẫn là số nguyên không âm nhỏ.
+Coordinate compression **preserves equality**, so it **does not change** distinct counts. Even with negatives or `Integer.MIN_VALUE` / `Integer.MAX_VALUE`, ranks stay small nonnegative integers.
 
-Nếu so các giá trị lớn trong comparator, nên dùng `Integer.compare(x,y)` thay vì `x-y` có thể tràn int.
+When comparing large ints in comparators, use `Integer.compare(x,y)` rather than `x-y`, which can overflow `int`.
 
-## 11. Ví dụ Mo bằng tay
+## 11. Hand-traced Mo's example
 
-Mảng:
+Array:
 
 `a=[5,1,5,2,3,2,4,5,1,3]`.
 
-Các truy vấn và đáp án:
+Queries and answers:
 
-| id | [l,r) | Các giá trị trong đoạn | Số giá trị khác nhau |
+| id | `[l,r)` | Elements in range | Distinct count |
 | ---: | --- | --- | ---: |
-| 0 | [0,10) | 5,1,5,2,3,2,4,5,1,3 | 5 |
-| 1 | [0,3) | 5,1,5 | 2 |
-| 2 | [2,7) | 5,2,3,2,4 | 4 |
-| 3 | [4,9) | 3,2,4,5,1 | 5 |
-| 4 | [5,5) | Rỗng | 0 |
-| 5 | [7,10) | 5,1,3 | 3 |
+| 0 | `[0,10)` | 5,1,5,2,3,2,4,5,1,3 | 5 |
+| 1 | `[0,3)` | 5,1,5 | 2 |
+| 2 | `[2,7)` | 5,2,3,2,4 | 4 |
+| 3 | `[4,9)` | 3,2,4,5,1 | 5 |
+| 4 | `[5,5)` | Empty | 0 |
+| 5 | `[7,10)` | 5,1,3 | 3 |
 
-Dù Mo thực thi theo thứ tự sắp xếp khối, kết quả vẫn trả:
+Even though Mo's executes in block-sorted order, returned results remain:
 
 `[5,2,4,5,0,3]`.
 
-**Không** cộng distinct của các khối riêng lẻ. Ví dụ các khối [0,3) và [3,6) cùng chứa 5 hoặc 2 tùy dữ liệu; tổng số distinct của từng khối có thể đếm trùng giá trị.
+**Never** sum distinct counts of individual blocks. Blocks `[0,3)` and `[3,6)` may share 5 or 2 depending on data; summing per-block distinct counts double-counts shared values.
 
-## 12. Nên dùng phân khối, Mo, Fenwick hay segment tree?
+## 12. Should you use block decomposition, Mo's, Fenwick, or segment tree?
 
-| Bài toán | Lựa chọn phù hợp | Lý do |
+| Problem | Suitable choice | Reason |
 | --- | --- | --- |
-| Range sum + point set/add online | Fenwick tree, segment tree, hoặc sqrt decomposition | Fenwick O(log n); sqrt O(√n) query và O(1) point update |
-| Range add + range sum online | Lazy segment tree, Fenwick đôi hoặc lazy sqrt blocks | Lazy sqrt blocks có O(√n) hai thao tác, dễ quan sát bất biến |
-| Static range distinct với nhiều query biết trước | Mo hoặc các phương án offline chuyên biệt | Không gộp trực tiếp distinct từ block sums |
-| Static range minimum | Sparse table / segment tree / sqrt blocks | Sparse table O(1) query sau tiền xử lý cho dữ liệu không cập nhật |
-| Nhiều cập nhật xen kẽ distinct queries | Cấu trúc động phù hợp hoặc Mo có modifications | Không được áp Mo tĩnh rồi đổi thứ tự qua các cập nhật |
-| q rất ít, n nhỏ | Duyệt trực tiếp | Overhead chia khối/sort/nén có thể không đáng |
+| Online range sum + point set/add | Fenwick tree, segment tree, or sqrt decomposition | Fenwick O(log n); sqrt O(√n) query and O(1) point update |
+| Online range add + range sum | Lazy segment tree, dual Fenwick, or lazy sqrt blocks | Lazy sqrt blocks give O(√n) for both ops with easy-to-see invariants |
+| Static range distinct with many known queries | Mo's or specialized offline methods | Cannot merge distinct directly from block sums |
+| Static range minimum | Sparse table / segment tree / sqrt blocks | Sparse table gives O(1) queries after preprocessing on immutable data |
+| Many updates interleaved with distinct queries | Suitable dynamic structure or Mo's with modifications | Cannot apply static Mo's and reorder across updates |
+| Very small q, small n | Direct scan | Block/sort/compression overhead may not pay off |
 
-**Độ phức tạp không phải yếu tố duy nhất:** dạng cập nhật, mức phức tạp triển khai, bộ nhớ, tính khả thi của phép gộp, nhu cầu trả lời tức thời, phân bố kích thước đoạn và ràng buộc thời gian đều ảnh hưởng lựa chọn.
+**Asymptotic complexity is not the only factor:** update types, implementation complexity, memory, mergeability, immediate latency requirements, range length distributions, and time budgets all affect the choice.
 
-## 13. Chương trình Java 17+ hoàn chỉnh
+## 13. Complete Java 17+ program
 
-Lưu thành **`SqrtDecompositionDemo.java`**. Chương trình chứa ba mô-đun:
+Save as **`SqrtDecompositionDemo.java`**. The program contains three modules:
 
-1. `BlockSum`: tiền xử lý tổng khối; `rangeSum(l,r)`, `pointSet(index,value)`, `pointAdd(index,delta)`. Các truy vấn là **online**.
-2. `LazyRangeAddSum`: giữ base, lazy, total theo khối; hỗ trợ `rangeAdd(l,r,delta)`, `rangeSum(l,r)` và `valueAt(i)`, cũng **online**.
-3. `moDistinct`: nhận toàn bộ query [l,r), nén tọa độ, sắp xếp zigzag theo \(\lfloor l/B\rfloor\), duy trì cửa sổ và trả kết quả theo id gốc. Đây là xử lý **offline** trên mảng tĩnh.
+1. `BlockSum`: precomputes block sums; `rangeSum(l,r)`, `pointSet(index,value)`, `pointAdd(index,delta)`. Queries are **online**.
+2. `LazyRangeAddSum`: maintains per-block `base`, `lazy`, `total`; supports `rangeAdd(l,r,delta)`, `rangeSum(l,r)`, and `valueAt(i)`, also **online**.
+3. `moDistinct`: takes all `[l,r)` queries, coordinate-compresses, sorts zigzag by \(\lfloor l/B\rfloor\), maintains the window, and returns answers by original id. This is **offline** processing on a static array.
 
-Mỗi lớp kiểm tra chỉ số, hỗ trợ đoạn rỗng và mảng rỗng trong các truy vấn hợp lệ. Các phép tính tổng dùng `long` để giảm nguy cơ tràn so với int cho dữ liệu lớn vừa phải; vẫn phải cân nhắc overflow long nếu n và giá trị quá lớn.
+Every class validates indices and supports empty ranges and empty arrays for valid queries. Sums use `long` to reduce overflow risk relative to `int` for moderately large data; still account for `long` overflow if `n` and values are huge.
 
-### Mã Java đầy đủ
+### Full Java code
 
 ~~~java
 import java.util.Arrays;
@@ -858,14 +858,14 @@ public class SqrtDecompositionDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and run
 
 ~~~bash
 javac -encoding UTF-8 SqrtDecompositionDemo.java
 java SqrtDecompositionDemo
 ~~~
 
-### Đầu ra dự kiến
+### Expected output
 
 ~~~text
 array=[5, 1, 5, 2, 3, 2, 4, 5, 1, 3]
@@ -885,287 +885,287 @@ lazyRandom=PASS (550 cases)
 moRandom=PASS (420 cases)
 ~~~
 
-### Đọc output
+### Reading the output
 
-**blockSize=3, blockCount=4:** \(\lfloor\sqrt{10}\rfloor=3\), tạo bốn khối có độ dài [3,3,3,1].
+**`blockSize=3, blockCount=4`:** \(\lfloor\sqrt{10}\rfloor=3\), forming four blocks of lengths `[3,3,3,1]`.
 
-**point initial:** tổng toàn dãy là 31, tổng [2,8) là 21, đoạn [5,5) rỗng có tổng 0.
+**`point initial`:** full array sum is 31, `[2,8)` sum is 21, empty `[5,5)` has sum 0.
 
-**point after:** gán vị trí 3 từ 2 thành 9 (tăng 7), rồi tăng vị trí 9 thêm −5 (3→−2). Tổng cuối là \(31+7−5=33\). Tổng [2,8) đổi thành 28 vì chứa vị trí 3 nhưng không chứa vị trí 9. Tổng [3,6) là 9+3+2=14.
+**`point after`:** sets index 3 from 2 to 9 (+7), then adds −5 at index 9 (3→−2). Final sum is \(31+7−5=33\). `[2,8)` changes to 28 since it contains index 3 but not index 9. `[3,6)` is `9+3+2=14`.
 
-**lazy after first:** [2,9) có 7 phần tử tăng 4, tổng \(31+28=59\); [1,6) có bốn phần tử được tăng, từ 13 thành 29. Giá trị a[2] từ 5 thành 9.
+**`lazy after first`:** `[2,9)` has 7 elements increased by 4, sum \(31+28=59\); `[1,6)` has four elements increased, rising from 13 to 29. Value `a[2]` rises from 5 to 9.
 
-**lazy after second:** ba phần tử đầu giảm 2, tổng mới \(59−6=53\). Tổng [0,3) là 9, tổng [5,10) là 31, a[2] thành 7.
+**`lazy after second`:** the first three elements drop by 2, new sum \(59−6=53\). `[0,3)` is 9, `[5,10)` is 31, `a[2]` becomes 7.
 
-**mo distinct:** sáu kết quả ở vị trí truy vấn ban đầu lần lượt là 5,2,4,5,0,3. Dù thứ tự thực thi đã bị Mo thay đổi, thứ tự trả kết quả không đổi.
+**`mo distinct`:** six results in original query order are 5, 2, 4, 5, 0, 3. Even though Mo's altered execution order, returned order stays unchanged.
 
-**empty:** cả ba cấu trúc xử lý hợp lệ mảng rỗng và đoạn [0,0) mà không chia cho 0.
+**`empty`:** all three structures handle empty arrays and `[0,0)` cleanly without dividing by zero.
 
-**invalidRange/invalidPoint/invalidMoQuery:** chỉ số ngoài miền hoặc l>r bị từ chối, không trả tổng từ những ô nhớ không hợp lệ.
+**`invalidRange`/`invalidPoint`/`invalidMoQuery`:** out-of-bounds indices or `l>r` are rejected without returning sums from invalid memory.
 
-**Các dòng PASS:** các thuật toán được đối chiếu với oracle duyệt trực tiếp trên nhiều mảng/query ngẫu nhiên, gồm cả số âm, trùng lặp, chỉ số biên, khoảng rỗng, và `Integer.MIN_VALUE`/`Integer.MAX_VALUE` trong Mo. Đây là kiểm thử cài đặt; chứng minh tính đúng tổng quát vẫn là các bất biến đã trình bày.
+**PASS lines:** algorithms are verified against direct-scan oracles on many random arrays/queries, including negatives, duplicates, boundary indices, empty ranges, and `Integer.MIN_VALUE`/`Integer.MAX_VALUE` in Mo's. This verifies implementation; general correctness still rests on the invariants presented earlier.
 
-## 14. Các bẫy về chỉ số và khối cuối
+## 14. Indexing and trailing-block pitfalls
 
-### 14.1. Chia khối bằng phép chia nguyên
+### 14.1. Block assignment via integer division
 
-Chỉ số i từ 0..n−1 thuộc khối i/B. Nếu dùng i/B khi B=0, chương trình lỗi; luôn chọn B≥1. Nếu n=0, không có phần tử nào để chia khối, nhưng có thể vẫn có truy vấn rỗng.
+Index `i` from `0..n−1` belongs to block `i/B`. Dividing by `B=0` crashes; always keep `B≥1`. If `n=0`, there are no elements to partition, yet empty queries may still arrive.
 
-### 14.2. Khối cuối không đầy
+### 14.2. Incomplete last block
 
-Với n=10, B=3, khối cuối chỉ có chỉ số 9. Công thức end phải là:
+For `n=10, B=3`, the last block holds only index 9. The end formula must be:
 
 `min(n, (b+1)*B)`.
 
-Nếu tăng cả khối cuối bằng delta nhưng lại cộng `delta*B` vào tổng, bạn đã đếm **hai phần tử không tồn tại**.
+If you increment the last block by `delta` yet add `delta*B` to `total`, you count **two nonexistent elements**.
 
-### 14.3. Nhầm đoạn đóng và nửa mở
+### 14.3. Confusing closed and half-open ranges
 
-Đề hỏi tổng từ l đến r **bao gồm r** cần chuyển sang [l,r+1). Với l=r, đoạn đóng có một phần tử; đoạn nửa mở [l,l) **rỗng**. Phải thống nhất từ đầu tới cuối, kể cả oracle kiểm thử.
+A problem asking for the sum from `l` to `r` **inclusive of `r`** must convert to `[l,r+1)`. For `l=r`, a closed range has one element; half-open `[l,l)` is **empty**. Keep conventions uniform end-to-end, including in test oracles.
 
-### 14.4. Không tái tính thông tin khối sau cập nhật
+### 14.4. Failing to update block info on updates
 
-Nếu pointSet thay value[i] nhưng không đổi blockSum[i/B], một query qua khối đầy đủ sẽ trả tổng cũ.
+If `pointSet` mutates `value[i]` without updating `blockSum[i/B]`, a query spanning that full block returns stale sums.
 
-### 14.5. Đếm lazy hai lần
+### 14.5. Double-counting lazy
 
-Khi rangeAdd toàn khối, **chỉ cập nhật lazy và total**, không phải vừa cộng delta vào toàn bộ base[i] vừa cộng delta vào lazy mà không có quy tắc bù trừ. Khi query phần biên, đọc base+lazy. Khi query khối đầy đủ, chỉ đọc total, không cộng lazy thêm lần nữa.
+When range-adding a full block, **update only `lazy` and `total`**, never adding `delta` to all `base[i]` and also adding `delta` to `lazy` without compensating logic. On partial boundary queries, read `base+lazy`. On full blocks, read `total` only, without adding `lazy` again.
 
-### 14.6. Chỉnh sửa dữ liệu trong lúc chạy Mo tĩnh
+### 14.6. Modifying data during static Mo's
 
-Mo tĩnh dựa trên việc mọi query nhìn **cùng một mảng**. Nếu chen một lệnh cập nhật giữa query 1 và query 2, rồi sắp query 2 lên trước query 1, các câu trả lời có thể bị tính trên sai phiên bản mảng. Dùng cấu trúc online, tách phase hoặc nghiên cứu Mo có modifications.
+Static Mo's relies on every query seeing **the exact same array**. If an update lies between query 1 and query 2, and query 2 sorts before query 1, answers are computed on the wrong array version. Use an online structure, split phases, or study Mo's with modifications.
 
-## 15. Lợi và hại của các biến thể
+## 15. Pros and cons of the variants
 
-**Phân khối bình thường** rất dễ cài, đặc biệt khi point update O(1) là quan trọng và range query O(√n) đáp ứng giới hạn. Nhưng với tổng đoạn, **Fenwick tree** thường đạt \(O(\log n)\) cho cả point update và range sum, nên có thể nhanh hơn khi n lớn.
+**Plain block decomposition** is very easy to implement, especially when O(1) point updates matter and O(√n) range queries fit time limits. Yet for range sums, a **Fenwick tree** typically achieves \(O(\log n)\) for both point update and range sum, making it faster when `n` is large.
 
-**Lazy block decomposition** cho range add và range sum là lựa chọn dễ chứng minh; với số lượng truy vấn/cập nhật lớn, **lazy segment tree** thường cung cấp \(O(\log n)\) mỗi thao tác. Nếu chỉ cần range add + point query, có thể dùng difference array cho truy vấn offline sau toàn bộ update, hoặc Fenwick theo cách thích hợp.
+**Lazy block decomposition** for range add and range sum has easy-to-verify invariants; with large query/update counts, a **lazy segment tree** typically provides \(O(\log n)\) per operation. If only range add + point query is needed, a difference array works offline after all updates, or a Fenwick tree as appropriate.
 
-**Mo's algorithm** hữu dụng khi:
-- Mảng không cập nhật trong toàn bộ danh sách query.
-- Có rất nhiều truy vấn đoạn.
-- Có phép thêm/bớt phần tử ở hai đầu với chi phí thấp.
-- Kết quả không dễ gộp từ các khối độc lập.
-- Được phép trả kết quả sau khi biết toàn bộ query.
+**Mo's algorithm** is useful when:
+- The array does not update across the query batch.
+- There are very many range queries.
+- Boundary element add/remove operations are cheap.
+- Results cannot easily merge from independent blocks.
+- Answers can wait until all queries are known.
 
-Nó có overhead sort query và nén tọa độ, tốn số bước con trỏ có thể lớn. Với q nhỏ, duyệt trực tiếp hoặc một thuật toán chuyên biệt thường đơn giản và nhanh hơn.
+It incurs query sorting and coordinate compression overhead, and pointer moves can be sizable. For small `q`, direct scanning or a specialized algorithm is simpler and faster.
 
-### Chọn kích thước B trong Mo
+### Choosing B in Mo's
 
-Đặt B≈√n là một điểm khởi đầu dễ hiểu và có bound chuẩn. Nếu q khác n rất xa, việc cân bằng hai hạng \(qB+n^2/B\) gợi ý B có thể thay đổi theo n và q, nhưng không được bỏ qua chi phí sắp xếp, chi phí ADD/REMOVE và hành vi cache thực tế. Các tối ưu như **Hilbert order** cũng được dùng trong thực hành để giảm số bước con trỏ, nhưng cần cài đặt đúng và kiểm thử độc lập.
+Setting `B≈√n` is an intuitive starting point with standard bounds. If `q` differs greatly from `n`, balancing \(qB+n^2/B\) suggests varying B with `n` and `q`, while still factoring in sort cost, `ADD`/`REMOVE` cost, and real cache behavior. Optimizations like **Hilbert order** are also used in practice to cut pointer moves, though they require exact implementation and independent verification.
 
-## 16. Kiểm thử và đối chiếu độc lập
+## 16. Independent testing and cross-verification
 
-Một hệ thống tự chấm các thuật toán xử lý khối nên xây **oracle đơn giản, chậm nhưng rõ ràng** cho dữ liệu nhỏ.
+A self-testing setup for block algorithms should build a **simple, slow, clear oracle** for small inputs.
 
-### Oracle tổng đoạn
+### Range sum oracle
 
-Giữ một mảng `brute`. Mỗi lần pointSet, pointAdd hoặc rangeAdd thì sửa trực tiếp các phần tử đúng phạm vi. Khi có query [l,r), tính:
+Keep a `brute` array. On every `pointSet`, `pointAdd`, or `rangeAdd`, update the exact range directly. On query `[l,r)`, compute:
 
 \[
 \operatorname{expected}=\sum_{i=l}^{r-1}\operatorname{brute}[i].
 \]
 
-So với `BlockSum.rangeSum` hoặc `LazyRangeAddSum.rangeSum`. Không chỉ so giữa hai triển khai phân khối vì chúng có thể cùng mắc một lỗi index.
+Compare with `BlockSum.rangeSum` or `LazyRangeAddSum.rangeSum`. Do not merely compare two block implementations against each other, as both could share an indexing bug.
 
-### Oracle distinct
+### Distinct oracle
 
-Dùng `HashSet<Integer>`. Với query [l,r), đưa từng a[i] vào Set rồi lấy `size()`. Đây là cách O(r−l) cho một query nhưng đúng nghĩa số giá trị phân biệt, không dựa trên cách Mo sắp xếp.
+Use `HashSet<Integer>`. For query `[l,r)`, insert every `a[i]` into the Set and take `size()`. This is O(r−l) per query yet captures the exact meaning of distinct count without relying on Mo's sorting.
 
-### Bộ kiểm thử được nhúng trong mã
+### Test suites embedded in code
 
-| Nhóm | Số bộ dữ liệu | Nội dung |
+| Group | Datasets | Coverage |
 | --- | ---: | --- |
-| Point set/add + range sum | 550 | Mảng kích thước 0..100; 140 thao tác/bộ, oracle long[] |
-| Range add + range sum/point get | 550 | Mảng kích thước 0..100; 140 thao tác/bộ, cập nhật chồng lấn và delta âm |
-| Mo distinct | 420 | Mảng kích thước 0..80; 0..100 truy vấn/bộ, giá trị trùng lặp và cực trị int |
+| Point set/add + range sum | 550 | Arrays length `0..100`; 140 ops/case, `long[]` oracle |
+| Range add + range sum/point get | 550 | Arrays length `0..100`; 140 ops/case, overlapping updates and negative deltas |
+| Mo distinct | 420 | Arrays length `0..80`; `0..100` queries/case, duplicates and extreme `int`s |
 
-Kiểm tra **mảng rỗng**, **đoạn rỗng**, **l=r=n**, **chỉ số 0 và n−1**, khối cuối không đủ B, số âm, nhiều cập nhật chồng lấn, phần tử có giá trị lớn và truy vấn lặp lại. Cần thêm các test stress lớn để đo hiệu năng; test nhỏ có oracle không chứng minh tự động không vượt thời gian ở n hàng triệu.
+Verify **empty array**, **empty range**, **`l=r=n`**, **indices 0 and `n−1`**, trailing blocks shorter than B, negatives, overlapping updates, extreme values, and duplicate queries. Add large stress tests to measure speed; small-input oracle tests do not automatically prove you won't TLE when `n` reaches millions.
 
-**Phân biệt:** kiểm thử 1.520 bộ dữ liệu không phải là chứng minh cho **mọi input**. Tính đúng tổng quát đến từ bất biến của blockSum/lazy/frequency và lập luận các đoạn được phủ không trùng.
+**Distinction:** passing 1,520 test datasets is not a proof for **all inputs**. General correctness comes from the invariants of `blockSum`/`lazy`/`frequency` and disjoint segment coverage arguments.
 
-## 17. Phân tích và tối ưu hiệu năng
+## 17. Performance analysis and optimization
 
-### Chi phí khởi tạo
+### Initialization cost
 
-BlockSum và LazyRangeAddSum tiền xử lý O(n). Mo cần nén tọa độ O(n log n), sắp query O(q log q), rồi dịch con trỏ theo cận \(O((n+q)\sqrt n)\). Nếu phải tạo nhiều lần cho nhiều danh sách query khác nhau trên cùng mảng, có thể cân nhắc tái sử dụng phần nén tọa độ.
+`BlockSum` and `LazyRangeAddSum` preprocess in O(n). Mo's requires O(n log n) coordinate compression, O(q log q) query sorting, and pointer movement bounded by \(O((n+q)\sqrt n)\). When running multiple query batches on the same array, consider reusing the compressed array.
 
-### Chi phí bộ nhớ
+### Memory cost
 
-- `BlockSum`: value O(n), blockTotal O(n/B).
-- `LazyRangeAddSum`: base O(n), lazy và total O(n/B).
-- `moDistinct`: compressed và sorted O(n), Query[] và answer O(q), freq O(u).
+- `BlockSum`: `value` O(n), `blockTotal` O(n/B).
+- `LazyRangeAddSum`: `base` O(n), `lazy` and `total` O(n/B).
+- `moDistinct`: `compressed` and `sorted` O(n), `Query[]` and `answer` O(q), `freq` O(u).
 
-Với đầu vào rất lớn, lưu cùng lúc nhiều bản sao mảng có thể là chi phí đáng kể. Trong ứng dụng thật, chỉ khởi tạo cấu trúc cần thiết.
+On massive inputs, keeping multiple array copies simultaneously can be costly. In production, allocate only needed structures.
 
-### Tràn số và miền giá trị
+### Overflow and value ranges
 
-Các tổng dùng `long` nhưng nếu cộng quá giới hạn 64-bit vẫn có thể tràn. Với input yêu cầu an toàn tuyệt đối, cân nhắc kiểm tra overflow bằng `Math.addExact`/`Math.multiplyExact` hoặc dùng `BigInteger` với đánh đổi hiệu năng. Mã minh họa giả định tổng vẫn trong miền long.
+Sums use `long`, though summing beyond 64 bits can still overflow. When absolute safety is required, add overflow checks with `Math.addExact`/`Math.multiplyExact` or use `BigInteger` trading off speed. The demo code assumes sums fit within `long`.
 
-Giá trị mảng ở Mo được nén thành rank, nên kể cả `Integer.MIN_VALUE` cũng không trở thành chỉ số âm. Chỉ được đưa rank vào freq, không đưa trực tiếp giá trị gốc.
+Array values in Mo's are compressed into ranks, so even `Integer.MIN_VALUE` never becomes a negative array index. Only pass ranks into `freq`, never raw input values.
 
-### Khi nào không nên phân khối?
+### When should you avoid block decomposition?
 
-- Cần hỗ trợ nhiều loại update/query kết hợp phức tạp, block summary khó duy trì.
-- Cần truy vấn trả lời ngay và dạng truy vấn phù hợp với Fenwick/segment tree O(log n).
-- Chỉ có vài truy vấn, quét trực tiếp đủ nhanh và giảm độ phức tạp triển khai.
-- Dữ liệu cập nhật liên tục nhưng lại định dùng Mo tĩnh.
-- Phép ADD/REMOVE trong Mo quá tốn kém hoặc không có hàm nghịch REMOVE đúng.
+- Complex combinations of updates/queries make block summaries hard to maintain.
+- Immediate answers are needed and queries fit O(log n) Fenwick/segment trees.
+- Only a few queries exist, where direct scan is fast enough and simpler.
+- Data updates continuously while attempting to use static Mo's.
+- `ADD`/`REMOVE` in Mo's is too expensive or lacks a valid `REMOVE` inverse.
 
-## 18. Các lỗi thường gặp
+## 18. Common mistakes
 
-1. Chọn B=0 khi n=0 và gặp phép chia cho 0.
-2. Đọc quá n vì giả định khối cuối luôn có đúng B phần tử.
-3. Dùng khoảng [l,r] ở một nơi và [l,r) ở nơi khác.
-4. Cộng phần tử biên hai lần sau khi đã cộng khối trọn.
-5. Bỏ sót phần tử cuối vì điều kiện vòng lặp sai.
-6. Không cập nhật blockSum khi pointSet/pointAdd.
-7. Cộng delta vào blockTotal mà không nhân độ dài khi update toàn khối.
-8. Nhân delta với B thay vì độ dài khối cuối.
-9. Tăng lazy của cả khối dù chỉ cập nhật một phần nhỏ.
-10. Quên cộng lazy khi truy vấn phần biên.
-11. Cộng lazy thêm vào total đã bao gồm lazy, dẫn tới đếm hai lần.
-12. Trộn mô hình base+lazy với mô hình push lazy mà không giữ nhất quán.
-13. Cho rằng mọi phép gộp kết quả khối đều đúng, kể cả distinct count.
-14. Lấy tổng số distinct từng khối làm distinct toàn đoạn.
-15. Chọn B=1 hoặc B=n mà không hiểu công thức O(B+n/B).
-16. Cho Mo xử lý online một truy vấn một mà vẫn hy vọng đạt bound offline.
-17. Sắp query bằng Mo nhưng không lưu id gốc để trả đúng thứ tự.
-18. Sắp bằng `l/B` nhưng dùng B=0 khi n=0.
-19. Lẫn lộn R là đầu phải **không bao gồm** trong [L,R).
-20. Khi ADD, tăng distinct dù freq đã >0.
-21. Khi REMOVE, giảm distinct khi freq vẫn >0.
-22. Xóa phần tử chưa có trong cửa sổ, làm frequency âm.
-23. Sắp query rồi giữ nguyên kết quả theo thứ tự sắp, không phục hồi id.
-24. Không nén tọa độ khi giá trị âm/lớn, rồi index freq sai.
-25. Viết comparator bằng `x-y` gây tràn số nguyên.
-26. Sắp lại query băng qua các update, khiến phiên bản mảng sai.
-27. Nhầm số bước dịch con trỏ với số truy vấn q mà bỏ chi phí R.
-28. Gọi Mo là O(√n) **cho mỗi query** mà không nói chi phí tổng và tiền xử lý.
-29. Giả định thuật toán Mo nào cũng dùng được phép REMOVE dễ dàng.
-30. Không test những khoảng trống [n,n) và [0,0).
-31. Không kiểm n=1, B=1, đoạn bao toàn bộ.
-32. Dùng int để lưu tổng lớn gây tràn dù phần tử là int.
-33. Chỉ kiểm hai triển khai có cùng logic, không dùng brute-force oracle.
-34. Thấy 500 test pass rồi coi đó là chứng minh mọi trường hợp.
-35. Dùng data structure nặng hơn nhu cầu dù q rất ít.
-36. Không phân tích chi phí bộ nhớ khi nén tọa độ và sort query trên dữ liệu lớn.
+1. Choosing `B=0` when `n=0` and hitting division by zero.
+2. Reading past `n` by assuming the trailing block always has B elements.
+3. Mixing `[l,r]` in one place with `[l,r)` in another.
+4. Adding boundary elements twice after already adding the full block.
+5. Dropping the final element due to a wrong loop condition.
+6. Forgetting to update `blockSum` on `pointSet`/`pointAdd`.
+7. Adding `delta` to `blockTotal` without multiplying by length during full-block updates.
+8. Multiplying `delta` by B instead of the trailing block's actual length.
+9. Incrementing a block's `lazy` when only part of the block is updated.
+10. Forgetting to add `lazy` when querying boundary elements.
+11. Adding `lazy` onto `total` which already includes `lazy`, double-counting.
+12. Mixing the `base+lazy` model with a lazy-push model inconsistently.
+13. Assuming block results merge cleanly for every function, including distinct count.
+14. Summing per-block distinct counts as the range's distinct count.
+15. Picking `B=1` or `B=n` without understanding `O(B+n/B)`.
+16. Running Mo's online one query at a time while expecting offline bounds.
+17. Sorting queries with Mo's without storing original `id` to restore order.
+18. Sorting by `l/B` with `B=0` when `n=0`.
+19. Confusing R as **exclusive** in `[L,R)`.
+20. Incrementing `distinct` on `ADD` even when `freq` is already `>0`.
+21. Decrementing `distinct` on `REMOVE` when `freq` stays `>0`.
+22. Removing an element not inside the window, making frequencies negative silently.
+23. Returning answers in sorted order instead of restoring `id`.
+24. Skipping coordinate compression on negative/large values and indexing `freq` directly.
+25. Writing comparators as `x−y`, causing integer overflow.
+26. Reordering queries across updates, reading the wrong array version.
+27. Confusing pointer step count with query count `q`, ignoring `R` scans.
+28. Calling Mo's `O(√n)` **per query** while omitting total and preprocessing costs.
+29. Assuming every Mo's problem has an easy `REMOVE`.
+30. Skipping tests on empty intervals `[n,n)` and `[0,0)`.
+31. Skipping tests on `n=1`, `B=1`, and whole-array ranges.
+32. Using `int` for large sums, overflowing even when elements are `int`.
+33. Testing two identical-logic implementations without a brute-force oracle.
+34. Seeing 500 tests pass and treating that as a proof for all cases.
+35. Using a heavier data structure than needed when `q` is tiny.
+36. Ignoring memory cost of coordinate compression and query sorting on large data.
 
-## 19. Bài tập có lời giải
+## 19. Exercises with answers
 
-**Bài 1.** Với n=10, B=3, có bao nhiêu khối? **Đáp án:** \(\lceil10/3\rceil=4\).
+**Ex 1.** With `n=10, B=3`, how many blocks exist? **Answer:** \(\lceil10/3\rceil=4\).
 
-**Bài 2.** Khối cuối của bài 1 chứa chỉ số nào? **Đáp án:** chỉ số 9, độ dài 1.
+**Ex 2.** Which indices are in the last block of Ex 1? **Answer:** index 9, length 1.
 
-**Bài 3.** Phần tử i=7 thuộc khối nào với B=3? **Đáp án:** \(\lfloor7/3\rfloor=2\).
+**Ex 3.** Which block contains `i=7` when `B=3`? **Answer:** \(\lfloor7/3\rfloor=2\).
 
-**Bài 4.** Công thức end của khối b? **Đáp án:** `min(n,(b+1)*B)`.
+**Ex 4.** What is the end formula for block `b`? **Answer:** `min(n,(b+1)*B)`.
 
-**Bài 5.** Vì sao B≈√n? **Đáp án:** cân bằng O(B) biên và O(n/B) khối đầy đủ.
+**Ex 5.** Why `B≈√n`? **Answer:** balances O(B) boundaries and O(n/B) full blocks.
 
-**Bài 6.** Độ dài đoạn [l,r)? **Đáp án:** r−l.
+**Ex 6.** Length of `[l,r)`? **Answer:** `r−l`.
 
-**Bài 7.** Đoạn [4,4) có tổng bao nhiêu? **Đáp án:** 0.
+**Ex 7.** Sum of `[4,4)`? **Answer:** 0.
 
-**Bài 8.** Đoạn đóng [2,5] đổi sang nửa mở thế nào? **Đáp án:** [2,6).
+**Ex 8.** Convert closed `[2,5]` to half-open? **Answer:** `[2,6)`.
 
-**Bài 9.** Bất biến BlockSum là gì? **Đáp án:** blockTotal[b] bằng tổng mọi value[i] trong khối b.
+**Ex 9.** What is the `BlockSum` invariant? **Answer:** `blockTotal[b]` equals the sum of all `value[i]` in block `b`.
 
-**Bài 10.** pointSet tăng giá trị tại p từ x lên y phải sửa blockTotal thế nào? **Đáp án:** cộng y−x vào blockTotal[p/B].
+**Ex 10.** `pointSet` raises `p` from `x` to `y`; how does `blockTotal` update? **Answer:** add `y−x` to `blockTotal[p/B]`.
 
-**Bài 11.** Độ phức tạp pointSet của BlockSum? **Đáp án:** O(1).
+**Ex 11.** `BlockSum.pointSet` complexity? **Answer:** O(1).
 
-**Bài 12.** Độ phức tạp rangeSum của BlockSum với B≈√n? **Đáp án:** O(√n).
+**Ex 12.** `BlockSum.rangeSum` complexity with `B≈√n`? **Answer:** O(√n).
 
-**Bài 13.** Với mảng [5,1,5,2,3,2,4,5,1,3], tổng toàn dãy? **Đáp án:** 31.
+**Ex 13.** For `[5,1,5,2,3,2,4,5,1,3]`, full sum? **Answer:** 31.
 
-**Bài 14.** Tổng [2,8) trên dãy đó? **Đáp án:** 21.
+**Ex 14.** Sum of `[2,8)` on that array? **Answer:** 21.
 
-**Bài 15.** Gán a[3]=9 từ a[3]=2, tổng tăng bao nhiêu? **Đáp án:** 7.
+**Ex 15.** Setting `a[3]=9` from `a[3]=2`, how much does the total increase? **Answer:** 7.
 
-**Bài 16.** Sau bài 15, tăng a[9] thêm −5, tổng cuối? **Đáp án:** 31+7−5=33.
+**Ex 16.** After Ex 15, adding −5 to `a[9]`, final sum? **Answer:** `31+7−5=33`.
 
-**Bài 17.** LazyRangeAddSum lưu ba loại trạng thái gì? **Đáp án:** base[i], lazy[b], blockTotal[b].
+**Ex 17.** Which three state arrays does `LazyRangeAddSum` store? **Answer:** `base[i]`, `lazy[b]`, `blockTotal[b]`.
 
-**Bài 18.** Giá trị thực tại i khi dùng lazy? **Đáp án:** base[i]+lazy[i/B].
+**Ex 18.** Actual value at `i` when using lazy? **Answer:** `base[i]+lazy[i/B]`.
 
-**Bài 19.** Cập nhật toàn bộ khối dài len bằng +delta làm total tăng bao nhiêu? **Đáp án:** len×delta.
+**Ex 19.** Adding `+delta` to a full block of length `len` increases `total` by how much? **Answer:** `len×delta`.
 
-**Bài 20.** Cập nhật một phần khối có được tăng lazy của cả khối không? **Đáp án:** không; tăng base của từng phần tử biên.
+**Ex 20.** Should a partial-block update increment the block's `lazy`? **Answer:** no; increment `base` of each boundary element instead.
 
-**Bài 21.** Vì sao query phần biên phải đọc base+lazy? **Đáp án:** base không phản ánh những full-block updates chưa đẩy xuống từng phần tử.
+**Ex 21.** Why must boundary queries read `base+lazy`? **Answer:** `base` does not reflect full-block updates not yet pushed to individual elements.
 
-**Bài 22.** Với update [2,9) cộng 4 trên dãy n=10, tổng tăng bao nhiêu? **Đáp án:** 7×4=28.
+**Ex 22.** Adding 4 on `[2,9)` for `n=10`, how much does total increase? **Answer:** `7×4=28`.
 
-**Bài 23.** Sau update ấy, tổng toàn dãy? **Đáp án:** 59.
+**Ex 23.** Total after that update? **Answer:** 59.
 
-**Bài 24.** Tiếp tục update [0,3) giảm 2, tổng thành gì? **Đáp án:** 53.
+**Ex 24.** Next, subtracting 2 on `[0,3)`, new total? **Answer:** 53.
 
-**Bài 25.** Sau hai update ở trên, a[2] bằng mấy? **Đáp án:** 7.
+**Ex 25.** After both updates above, what is `a[2]`? **Answer:** 7.
 
-**Bài 26.** Distinct count có thể cộng số distinct của từng khối không? **Đáp án:** không; giá trị trùng ở các khối sẽ bị đếm nhiều lần.
+**Ex 26.** Can distinct counts be summed across blocks? **Answer:** no; values repeated across blocks would be counted multiple times.
 
-**Bài 27.** Vì sao Mo là thuật toán offline? **Đáp án:** cần biết danh sách query trước để sắp lại thứ tự thực thi.
+**Ex 27.** Why is Mo's an offline algorithm? **Answer:** requires knowing the query list up front to reorder execution.
 
-**Bài 28.** Mo có phải trả đáp án theo thứ tự đã sắp xếp không? **Đáp án:** không; lưu id gốc và trả theo id ban đầu.
+**Ex 28.** Should Mo's return answers in sorted order? **Answer:** no; store original `id` and return in input order.
 
-**Bài 29.** ADD một giá trị x có freq[x]=0 làm distinct thay đổi thế nào? **Đáp án:** distinct tăng 1.
+**Ex 29.** Adding value `x` with `freq[x]=0` changes `distinct` how? **Answer:** `distinct` increases by 1.
 
-**Bài 30.** ADD x đang có freq[x]=3 làm distinct tăng không? **Đáp án:** không, chỉ freq tăng lên 4.
+**Ex 30.** Adding `x` with `freq[x]=3` increases `distinct`? **Answer:** no, only `freq` rises to 4.
 
-**Bài 31.** REMOVE x từ freq[x]=1 xuống 0 làm gì? **Đáp án:** distinct giảm 1.
+**Ex 31.** Removing `x` when `freq[x]` drops `1→0`? **Answer:** `distinct` decreases by 1.
 
-**Bài 32.** REMOVE x từ freq[x]=3 xuống 2 làm gì? **Đáp án:** distinct giữ nguyên.
+**Ex 32.** Removing `x` when `freq[x]` drops `3→2`? **Answer:** `distinct` stays unchanged.
 
-**Bài 33.** Với mảng [5,1,5], distinct count là gì? **Đáp án:** 2.
+**Ex 33.** Distinct count of `[5,1,5]`? **Answer:** 2.
 
-**Bài 34.** Với [5,1,5,2,3,2,4,5,1,3], distinct [2,7)? **Đáp án:** 4 (5,2,3,4).
+**Ex 34.** On `[5,1,5,2,3,2,4,5,1,3]`, distinct `[2,7)`? **Answer:** 4 (`5,2,3,4`).
 
-**Bài 35.** Nén tọa độ có làm mất quan hệ bằng nhau giữa các giá trị không? **Đáp án:** không; các giá trị bằng nhau có cùng rank.
+**Ex 35.** Does coordinate compression alter equality between values? **Answer:** no; equal values receive identical ranks.
 
-**Bài 36.** Vì sao dùng Integer.compare thay vì x−y trong comparator? **Đáp án:** trừ hai int lớn có thể overflow.
+**Ex 36.** Why use `Integer.compare` instead of `x−y` in comparators? **Answer:** subtracting two large `int`s can overflow.
 
-**Bài 37.** Mỗi bước ADD/REMOVE O(1), độ phức tạp tổng di chuyển con trỏ Mo với B≈√n? **Đáp án:** O((n+q)√n).
+**Ex 37.** With O(1) `ADD`/`REMOVE`, total Mo's pointer-move complexity for `B≈√n`? **Answer:** `O((n+q)√n)`.
 
-**Bài 38.** Mo còn có overhead nào? **Đáp án:** sort query O(q log q) và nén tọa độ O(n log n).
+**Ex 38.** What other overheads does Mo's have? **Answer:** sorting queries O(q log q) and coordinate compression O(n log n).
 
-**Bài 39.** Nếu có update xen giữa các query, có thể dùng nguyên bản Mo tĩnh không? **Đáp án:** không; query sẽ không còn cùng phiên bản mảng.
+**Ex 39.** If updates interleave with queries, can plain static Mo's be used? **Answer:** no; queries would no longer read the same array version.
 
-**Bài 40.** Khi q rất nhỏ, nên cân nhắc gì? **Đáp án:** duyệt trực tiếp có thể rẻ hơn chi phí xây khối, sort và compress.
+**Ex 40.** When `q` is tiny, what should you consider? **Answer:** direct scan can be cheaper than building blocks, sorting, and compressing.
 
-**Bài 41.** Với n=0, đoạn hợp lệ là gì? **Đáp án:** chỉ [0,0), tổng và distinct đều 0.
+**Ex 41.** With `n=0`, what is the only valid range? **Answer:** `[0,0)`, with both sum and distinct equal to 0.
 
-**Bài 42.** Khi test BlockSum, oracle nên dùng gì? **Đáp án:** mảng brute cập nhật trực tiếp và vòng lặp cộng từng phần tử trong query.
+**Ex 42.** When testing `BlockSum`, what oracle should be used? **Answer:** a `brute` array updated directly and a loop summing elements per query.
 
-**Bài 43.** Khi test Mo distinct, oracle nên dùng gì? **Đáp án:** HashSet chứa giá trị trong đoạn.
+**Ex 43.** When testing Mo's distinct, what oracle should be used? **Answer:** a `HashSet` of elements in the range.
 
-**Bài 44.** Nếu tổng các giá trị vượt long, giải pháp là gì? **Đáp án:** kiểm tra overflow hoặc dùng BigInteger phù hợp với ràng buộc.
+**Ex 44.** If value sums exceed `long`, what is the solution? **Answer:** overflow checks or `BigInteger` matching constraints.
 
 ## 20. Checklist
 
-1. Đề bài dùng đoạn đóng hay nửa mở?
-2. Đã thống nhất [l,r) trong code, ví dụ và oracle?
-3. B có luôn ≥1, kể cả n=0?
-4. Đã tính chính xác K=ceil(n/B) và khối cuối thiếu phần tử?
-5. end của khối có cắt tại n?
-6. Phép gộp block summary có đúng với loại truy vấn?
-7. Point update có cập nhật đúng tổng khối?
-8. Range add toàn khối có tăng tổng bằng delta×độ dài thật?
-9. Range add biên có tránh thay lazy của cả khối?
-10. Khi query biên có cộng cả base và lazy?
-11. Khi query khối đầy đủ có dùng total đã bao gồm lazy, không đếm hai lần?
-12. Có chặn l<0, r>n, l>r và index ngoài mảng?
-13. Đã test n=0, n=1, B=1, r=n, l=r?
-14. Với Mo, mọi query có áp dụng trên **cùng mảng tĩnh**?
-15. Mo có lưu id gốc trước khi sort?
-16. Mo có giữ cửa sổ [L,R) nhất quán trong các phép ADD/REMOVE?
-17. Freq có giảm distinct chính xác khi số đếm về 0?
-18. Có nén tọa độ nếu a[i] âm hoặc quá lớn?
-19. Có dùng comparator tránh overflow?
-20. Có phân biệt chi phí khởi tạo, query, update và bộ nhớ?
-21. Có so kết quả với oracle độc lập trên nhiều dữ liệu nhỏ?
-22. Có test cực trị int, trùng lặp, số âm và nhiều cập nhật chồng lấn?
-23. Có cân nhắc Fenwick/segment tree nếu cần bảo đảm O(log n)?
-24. Có tránh nhầm kết quả test thực nghiệm với chứng minh bất biến?
+1. Does the problem use closed or half-open ranges?
+2. Is `[l,r)` used consistently in code, examples, and oracles?
+3. Is `B` always `≥1`, even when `n=0`?
+4. Are `K=ceil(n/B)` and an incomplete trailing block handled accurately?
+5. Is block `end` clipped at `n`?
+6. Does block summary merging match the query type?
+7. Do point updates update block totals properly?
+8. Does full-block range add increment `total` by `delta × true length`?
+9. Does boundary range add avoid changing the block's `lazy`?
+10. Do boundary queries add both `base` and `lazy`?
+11. Do full-block queries use `total` (which already includes `lazy`) without double-counting?
+12. Are `l<0`, `r>n`, `l>r`, and out-of-bounds indices rejected?
+13. Have `n=0`, `n=1`, `B=1`, `r=n`, `l=r` been tested?
+14. For Mo's, do all queries apply to **the same static array**?
+15. Does Mo's preserve original `id` before sorting?
+16. Does Mo's keep `[L,R)` consistent across `ADD`/`REMOVE`?
+17. Does `freq` decrement `distinct` accurately when counts hit 0?
+18. Are values coordinate-compressed if `a[i]` can be negative or huge?
+19. Do comparators avoid subtraction overflow?
+20. Are initialization, query, update, and memory costs distinguished?
+21. Are outputs compared against independent oracles on many small inputs?
+22. Have extreme `int`s, duplicates, negatives, and overlapping updates been tested?
+23. Were Fenwick/segment trees considered if O(log n) guarantees are needed?
+24. Did you avoid mistaking empirical test passes for an invariant proof?
 
-**Ghi nhớ:** phân rã căn bậc hai chia n phần tử thành khối dài khoảng \(\sqrt n\), kết hợp **phần biên quét trực tiếp** với **khối trọn vẹn dùng summary**, đạt O(√n) cho nhiều truy vấn/cập nhật đoạn. Lazy theo khối phải giữ nhất quán `actual=base+lazy` và `total=sum(actual)`. **Mo's algorithm** tận dụng cùng ý tưởng phân khối **để sắp lại các truy vấn offline**, duy trì cửa sổ bằng ADD/REMOVE và có tổng bước khoảng \(O((n+q)\sqrt n)\) với B≈√n. Kết quả đúng phụ thuộc vào **bất biến, chỉ số và mô hình online/offline**, không chỉ vào việc chọn B gần \(\sqrt n\).
+**Takeaway:** square-root decomposition splits n elements into blocks of length roughly \(\sqrt n\), combining **direct boundary scans** with **block summaries** to achieve O(√n) for many range queries/updates. Block lazy tags must maintain `actual=base+lazy` and `total=sum(actual)`. **Mo's algorithm** leverages the same blocking idea **to reorder offline queries**, maintaining a sliding window via `ADD`/`REMOVE` in roughly \(O((n+q)\sqrt n)\) moves for `B≈√n`. Correctness depends on **invariants, indexing, and the online/offline model**, not solely on picking B near \(\sqrt n\).

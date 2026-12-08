@@ -1,522 +1,522 @@
-# Chuyển mục tiêu tốc độ và công suất thành phạm vi kiểm thử hiệu năng
+# Turning Speed and Capacity Goals into Performance Testing Scope
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt mục tiêu độ trễ, thông lượng, năng lực xử lý và mức tải mà hệ thống cần đáp ứng.
-- Chuyển yêu cầu tốc độ và công suất thành chỉ số, ngưỡng, điều kiện tải và phạm vi kiểm thử đo được.
-- Xây dựng mô hình tải từ hành trình người dùng, tỷ lệ giao dịch, dữ liệu và thời điểm cao điểm.
-- Lựa chọn loại kiểm thử hiệu năng phù hợp: baseline, load, stress, spike, soak, scalability và capacity test.
-- Xác định thành phần, ranh giới, môi trường, dữ liệu và chỉ số cần quan sát trong phạm vi kiểm thử.
-- Đặt tiêu chí đạt/không đạt có xét đến độ trễ phân vị, throughput thành công, tỷ lệ lỗi và mức sử dụng tài nguyên.
-- Phân tích kết quả để xác định điểm nghẽn, giới hạn năng lực và rủi ro còn lại.
+- Distinguish between latency, throughput, processing capacity, and load targets that a system needs to meet.
+- Translate speed and capacity requirements into measurable metrics, thresholds, load conditions, and testing scope.
+- Build a workload model from user journeys, transaction ratios, data, and peak periods.
+- Select appropriate performance testing types: baseline, load, stress, spike, soak, scalability, and capacity tests.
+- Identify components, boundaries, environment, data, and metrics to observe within the testing scope.
+- Set pass/fail criteria considering percentile latency, successful throughput, error rate, and resource utilization.
+- Analyze results to identify bottlenecks, capacity limits, and residual risks.
 
-## 1. Vì sao cần chuyển mục tiêu thành phạm vi kiểm thử?
+## 1. Why Translate Goals into Testing Scope?
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, kiểm thử hiệu năng xác minh hệ thống có đáp ứng được tốc độ và công suất đã thống nhất trong những điều kiện sử dụng xác định hay không. Một yêu cầu như “trang phải nhanh” hoặc “dịch vụ chịu được nhiều người dùng” chưa đủ để lập kế hoạch kiểm thử. Nhóm cần biết thao tác nào phải nhanh, bao nhiêu yêu cầu hoặc giao dịch xảy ra đồng thời, dữ liệu có quy mô ra sao, thời gian đo được tính từ đâu đến đâu và điều kiện nào được xem là đạt.
+Within **VALIDATION_TESTING_STRATEGY**, performance testing verifies whether the system meets agreed speed and capacity targets under defined usage conditions. A requirement like "the page must be fast" or "the service can handle many users" is not enough to plan testing. The team needs to know which operations must be fast, how many requests or transactions occur concurrently, what scale the data has, where and when measurement starts and ends, and what conditions count as passing.
 
-Nếu phạm vi chỉ đo một endpoint với dữ liệu nhỏ, kết quả có thể không đại diện cho hành trình thật. Nếu chỉ tạo tải lớn mà không kiểm tra kết quả nghiệp vụ, hệ thống có thể đạt số yêu cầu mỗi giây nhưng trả lỗi hoặc ghi dữ liệu sai. Nếu chỉ nhìn thời gian phản hồi trung bình, những yêu cầu chậm mà người dùng thường xuyên gặp có thể bị che khuất.
+If the scope only measures a single endpoint with small data, the results may not represent real journeys. If it only generates heavy load without checking business outcomes, the system might achieve a high number of requests per second while returning errors or writing incorrect data. If it only looks at average response time, slow requests that users frequently encounter can be hidden.
 
-Một phạm vi kiểm thử hiệu năng tốt nối được chuỗi sau:
+A good performance testing scope connects the following chain:
 
-1. **Mục tiêu nghiệp vụ và trải nghiệm**: người dùng cần hoàn thành thao tác nào, vào thời điểm nào và với mức dịch vụ nào?
-2. **Chỉ số và ngưỡng**: độ trễ, throughput, tỷ lệ lỗi, mức đồng thời hoặc thời gian hoàn tất được đo ra sao?
-3. **Mô hình tải**: số người dùng, tốc độ gửi yêu cầu, phân bố hành trình, dữ liệu và thời gian tải như thế nào?
-4. **Phạm vi hệ thống**: thành phần, phụ thuộc, môi trường và ranh giới nào được đưa vào phép đo?
-5. **Phương pháp và bằng chứng**: loại kiểm thử, cách quan sát, tiêu chí đạt và báo cáo kết quả là gì?
+1. **Business and experience goals**: Which operations do users need to complete, at what times, and at what service level?
+2. **Metrics and thresholds**: How are latency, throughput, error rate, concurrency, or completion time measured?
+3. **Workload model**: What are the number of users, request arrival rate, journey distribution, data, and load duration?
+4. **System scope**: Which components, dependencies, environment, and boundaries are included in the measurement?
+5. **Method and evidence**: What are the test types, observability approach, pass criteria, and result reporting?
 
-Mục tiêu là chứng minh năng lực trong bối cảnh đã xác định, không phải tạo ra một con số tải lớn tách rời nhu cầu sử dụng.
+The goal is to prove capability in a defined context, not to produce a large load number detached from usage needs.
 
-## 2. Phân biệt độ trễ, thông lượng và công suất
+## 2. Distinguishing Latency, Throughput, and Capacity
 
-Các mục tiêu hiệu năng thường liên quan với nhau nhưng đo những khía cạnh khác nhau.
+Performance goals are often interrelated but measure different aspects.
 
-- **Độ trễ (latency)** là thời gian một yêu cầu hoặc thao tác cần để hoàn tất theo điểm đo đã định. Độ trễ ảnh hưởng trực tiếp đến cảm nhận tốc độ của người dùng.
-- **Thông lượng (throughput)** là số yêu cầu hoặc giao dịch được xử lý trong một đơn vị thời gian, chẳng hạn request/second (RPS) hoặc transaction/second (TPS).
-- **Công suất (capacity)** là mức tải hoặc khối lượng công việc mà hệ thống có thể xử lý trong khi vẫn đáp ứng các điều kiện chất lượng đã đặt ra.
-- **Đồng thời (concurrency)** là số thao tác hoặc yêu cầu đang được xử lý cùng lúc. Nó không đồng nghĩa với số người dùng đang đăng nhập.
-- **Tỷ lệ lỗi (error rate)** là tỷ lệ yêu cầu thuộc phạm vi đo không hoàn tất đúng theo định nghĩa thành công.
+- **Latency** is the time a request or operation takes to complete according to the defined measurement points. Latency directly affects users' perception of speed.
+- **Throughput** is the number of requests or transactions processed in a unit of time, such as requests/second (RPS) or transactions/second (TPS).
+- **Capacity** is the load level or volume of work that the system can process while still meeting established quality conditions.
+- **Concurrency** is the number of operations or requests being processed at the same time. It is not synonymous with the number of logged-in users.
+- **Error rate** is the proportion of requests within the measurement scope that do not complete according to the definition of success.
 
-Một hệ thống có thể đạt throughput cao nhưng độ trễ p99 quá lớn; cũng có thể phản hồi nhanh khi tải thấp nhưng bắt đầu lỗi khi số yêu cầu tăng. Vì vậy, mục tiêu công suất thường phải đi kèm giới hạn độ trễ và tỷ lệ lỗi.
+A system can achieve high throughput while having excessive p99 latency; it can also respond quickly at low load but start failing when request volume increases. Therefore, capacity goals usually must be paired with latency and error rate limits.
 
-### 2.1. Độ trễ trung bình không đủ
+### 2.1. Average Latency Is Not Enough
 
-Thời gian trung bình có thể che khuất một nhóm yêu cầu rất chậm. Các phân vị thường được dùng để mô tả phân bố:
+Average time can hide a group of very slow requests. Percentiles are commonly used to describe the distribution:
 
-- **p50**: 50% số quan sát có độ trễ không lớn hơn giá trị này.
-- **p90**: 90% số quan sát có độ trễ không lớn hơn giá trị này.
-- **p95**: 95% số quan sát có độ trễ không lớn hơn giá trị này.
-- **p99**: 99% số quan sát có độ trễ không lớn hơn giá trị này.
+- **p50**: 50% of observations have latency no greater than this value.
+- **p90**: 90% of observations have latency no greater than this value.
+- **p95**: 95% of observations have latency no greater than this value.
+- **p99**: 99% of observations have latency no greater than this value.
 
-Ví dụ, p95 bằng 800 ms có nghĩa là 95% quan sát nằm trong hoặc dưới 800 ms và khoảng 5% còn lại chậm hơn. Cần xem xét số lượng mẫu và cửa sổ đo: p99 từ một tập rất nhỏ có thể không ổn định. Khi tổng hợp dữ liệu từ nhiều máy phát tải hoặc nhiều khoảng thời gian, cần dùng histogram hoặc cách tổng hợp phân vị phù hợp; không lấy trung bình các giá trị p95 riêng lẻ để suy ra p95 toàn hệ thống.
+For example, p95 of 800 ms means 95% of observations fall at or below 800 ms and roughly the remaining 5% are slower. Sample size and measurement window must be considered: p99 from a very small sample can be unstable. When aggregating data from multiple load generators or multiple time intervals, use histograms or proper percentile aggregation methods; do not average individual p95 values to infer system-wide p95.
 
-### 2.2. Throughput phải tính trên công việc thành công
+### 2.2. Throughput Must Be Measured on Successful Work
 
-Số yêu cầu gửi đi không đồng nghĩa số yêu cầu được xử lý thành công. Một hệ thống có thể nhận 1.000 RPS nhưng chỉ hoàn tất 700 RPS và trả lỗi hoặc timeout cho phần còn lại. Báo cáo cần phân biệt:
+The number of requests sent is not the same as the number of requests processed successfully. A system may receive 1,000 RPS but only complete 700 RPS and return errors or timeouts for the rest. Reports must distinguish:
 
-- Lưu lượng được tạo ra.
-- Lưu lượng hệ thống tiếp nhận.
-- Số yêu cầu hoàn tất thành công.
-- Số yêu cầu lỗi, timeout, bị từ chối hoặc còn tồn trong hàng đợi.
+- Traffic generated.
+- Traffic accepted by the system.
+- Number of requests completed successfully.
+- Number of requests failed, timed out, rejected, or still queued.
 
-Với hệ thống nghiệp vụ, throughput nên được đo theo giao dịch có ý nghĩa, chẳng hạn số đơn hàng được tạo thành công mỗi giây, thay vì chỉ đếm request HTTP nếu một giao dịch cần nhiều request.
+For business systems, throughput should be measured in meaningful transactions—such as the number of orders successfully created per second—rather than only counting HTTP requests if one transaction requires multiple requests.
 
-### 2.3. Công suất là một điểm vận hành có điều kiện
+### 2.3. Capacity Is a Conditional Operating Point
 
-Không nên mô tả công suất chỉ bằng “tối đa 5.000 người dùng”. Cần xác định:
+Capacity should not be described merely as "maximum 5,000 users." You must specify:
 
-- Tải được tạo ra theo mô hình nào.
-- Tỷ lệ các loại thao tác và kích thước dữ liệu.
-- Độ trễ và tỷ lệ lỗi tối đa cho phép.
-- Mức tài nguyên và cấu hình triển khai.
-- Khoảng thời gian hệ thống phải duy trì tải.
+- According to which model the load is generated.
+- The ratio of operation types and data sizes.
+- Maximum allowable latency and error rate.
+- Resource levels and deployment configuration.
+- How long the system must sustain the load.
 
-Ví dụ, “dịch vụ xử lý 500 giao dịch đặt hàng mỗi phút” chỉ có ý nghĩa khi nêu rõ tỷ lệ đọc/ghi, cách xác định giao dịch thành công, thời gian duy trì và ngưỡng độ trễ. Công suất đạt được trong một phút có thể không duy trì được trong một giờ nếu hàng đợi hoặc bộ nhớ tăng dần.
+For example, "the service processes 500 order transactions per minute" is only meaningful when specifying the read/write ratio, how a successful transaction is defined, the sustained duration, and the latency threshold. Capacity achieved for one minute may not be sustainable for one hour if queues or memory grow steadily.
 
-## 3. Chuyển yêu cầu thành mục tiêu có thể đo
+## 3. Turning Requirements into Measurable Goals
 
-Một mục tiêu hiệu năng cần đủ rõ để người thiết kế tải, người vận hành và người đánh giá hiểu cùng một phép đo.
+A performance goal needs to be clear enough that the load designer, operator, and evaluator share the exact same measurement definition.
 
-### 3.1. Các thành phần của một mục tiêu
+### 3.1. Components of a Goal
 
-Mỗi mục tiêu nên nêu:
+Each goal should state:
 
-1. **Hành trình hoặc thao tác**: chức năng, API hoặc giao dịch nào thuộc phạm vi.
-2. **Chỉ số**: latency, throughput, concurrency, error rate hoặc thời gian hoàn tất.
-3. **Ngưỡng**: giá trị tối đa, tối thiểu hoặc khoảng cho phép.
-4. **Điều kiện tải**: số người dùng, RPS/TPS, tỷ lệ thao tác, tốc độ tăng tải và thời gian duy trì.
-5. **Điều kiện môi trường**: cấu hình ứng dụng, hạ tầng, database, cache, mạng và phụ thuộc.
-6. **Cửa sổ đo**: thời gian warm-up, thời gian ổn định, khoảng đo và cách xử lý mẫu.
-7. **Định nghĩa thành công**: điều kiện nào được tính là hoàn tất đúng, loại lỗi nào được tính vào mẫu số.
-8. **Nguồn bằng chứng**: công cụ tạo tải, metric, log, trace và kiểm tra trạng thái nghiệp vụ.
+1. **Journey or operation**: Which feature, API, or transaction is in scope.
+2. **Metric**: Latency, throughput, concurrency, error rate, or completion time.
+3. **Threshold**: Maximum, minimum, or acceptable range.
+4. **Load condition**: Number of users, RPS/TPS, operation mix, ramp-up rate, and sustain duration.
+5. **Environment condition**: Application configuration, infrastructure, database, cache, network, and dependencies.
+6. **Measurement window**: Warm-up time, steady-state duration, measurement interval, and sample handling.
+7. **Definition of success**: Conditions counted as correct completion and which error types are included in the denominator.
+8. **Evidence sources**: Load generation tools, metrics, logs, traces, and business state checks.
 
-Có thể dùng mẫu câu:
+You can use a template sentence:
 
-> Với **[hành trình/thao tác]**, trong điều kiện **[mô hình tải và môi trường]**, hệ thống phải đạt **[ngưỡng latency và throughput]**, với **[giới hạn lỗi]**, duy trì trong **[khoảng thời gian]**, được đo tại **[điểm đo]**.
+> For **[journey/operation]**, under **[workload model and environment]**, the system must achieve **[latency and throughput thresholds]**, with **[error limit]**, sustained over **[duration]**, measured at **[measurement point]**.
 
-### 3.2. Ví dụ chuyển đổi từ câu mơ hồ
+### 3.2. Examples of Converting Vague Statements
 
-| Yêu cầu ban đầu | Những điểm cần làm rõ | Mục tiêu có thể kiểm thử |
+| Initial requirement | Points to clarify | Testable goal |
 |---|---|---|
-| Trang danh mục phải nhanh. | Trang nào, dữ liệu bao nhiêu, tải ra sao, đo từ đâu? | p95 thời gian tải nội dung chính không vượt ngưỡng đã thống nhất ở mức tải người dùng dự kiến. |
-| API phải chịu tải cao. | API nào, lưu lượng thành công, tỷ lệ lỗi và thời gian duy trì? | API tra cứu hoàn tất ít nhất mức RPS mục tiêu, p95/p99 và tỷ lệ lỗi nằm trong giới hạn trong cửa sổ đo. |
-| Hệ thống hỗ trợ 10.000 người dùng. | Người dùng đồng thời hay tài khoản đăng ký? Mỗi người tạo bao nhiêu thao tác? | Duy trì số phiên đồng thời với mô hình hành vi và tỷ lệ giao dịch được mô tả, đồng thời đạt mục tiêu latency và throughput. |
-| Báo cáo không được mất quá lâu. | Kích thước dữ liệu, độ mới, thời hạn hoàn tất? | 95% tác vụ báo cáo thuộc phạm vi hoàn tất trong thời hạn xác định với kích thước dữ liệu đại diện. |
+| The catalog page must be fast. | Which page, how much data, under what load, measured from where? | p95 main content load time does not exceed the agreed threshold at expected user load. |
+| The API must handle high load. | Which API, successful traffic rate, error rate, and sustained duration? | The lookup API completes at least the target RPS, with p95/p99 and error rate within limits during the measurement window. |
+| The system supports 10,000 users. | Concurrent users or registered accounts? How many operations does each user generate? | Sustain the number of concurrent sessions with the described behavior model and transaction mix while meeting latency and throughput goals. |
+| Reports must not take too long. | Data size, freshness, completion deadline? | 95% of in-scope report jobs complete within the defined deadline on representative data sizes. |
 
-Các ngưỡng cần được thống nhất từ nhu cầu người dùng, dữ liệu vận hành, kiến trúc, chi phí và cam kết dịch vụ. Không tự lấy số minh họa làm SLO chính thức.
+Thresholds must be agreed upon from user needs, operational data, architecture, cost, and service commitments. Do not treat illustrative numbers as official SLOs.
 
-### 3.3. Xác định điểm đo và ranh giới thời gian
+### 3.3. Defining Measurement Points and Time Boundaries
 
-Thời gian phản hồi có thể được đo ở nhiều điểm:
+Response time can be measured at multiple points:
 
-- **Client-perceived time**: từ khi người dùng bắt đầu thao tác đến khi nội dung hoặc kết quả cần thiết có thể sử dụng.
-- **API response time**: từ lúc gateway hoặc service nhận request đến khi gửi response.
-- **Server processing time**: thời gian xử lý bên trong một thành phần, không bao gồm một số độ trễ mạng bên ngoài.
-- **Background completion time**: từ lúc tiếp nhận tác vụ bất đồng bộ đến khi trạng thái cuối được ghi nhận.
+- **Client-perceived time**: From when the user initiates an action until the required content or result is usable.
+- **API response time**: From when the gateway or service receives a request until it sends the response.
+- **Server processing time**: Processing time inside a component, excluding some external network latency.
+- **Background completion time**: From accepting an asynchronous job until the final state is recorded.
 
-Các điểm đo này trả lời câu hỏi khác nhau. Nếu mục tiêu là trải nghiệm người dùng, chỉ đo thời gian xử lý nội bộ có thể bỏ qua DNS, TLS, mạng, tải tài nguyên hoặc render giao diện. Nếu mục tiêu là hiệu năng của một API, cần xác định điểm bắt đầu và kết thúc ở ranh giới API và không trộn với thời gian phía client.
+These measurement points answer different questions. If the goal is user experience, measuring only internal processing time may miss DNS, TLS, network, asset loading, or UI rendering. If the goal is API performance, define the start and end points at the API boundary and do not mix them with client-side time.
 
-## 4. Xây dựng mô hình tải từ hành vi thực tế
+## 4. Building a Workload Model from Real Behavior
 
-Mô hình tải (workload model) mô tả cách người dùng hoặc hệ thống tạo công việc. Đây là một trong những phần quan trọng nhất của phạm vi kiểm thử: tải không giống thực tế có thể tạo ra kết quả đẹp nhưng ít giá trị dự báo.
+A workload model describes how users or systems generate work. This is one of the most critical parts of testing scope: unrealistic load can produce attractive numbers with little predictive value.
 
-### 4.1. Xác định nhóm người dùng và hành trình
+### 4.1. Identifying User Groups and Journeys
 
-Hãy liệt kê các nhóm người dùng hoặc client chính, hành trình họ thực hiện và tỷ lệ tương đối. Ví dụ với cửa hàng trực tuyến:
+List the main user groups or clients, the journeys they perform, and their relative proportions. For example, for an online store:
 
-- Khách truy cập xem danh mục và tìm kiếm.
-- Người dùng xem chi tiết sản phẩm.
-- Người dùng đăng nhập và xem giỏ hàng.
-- Người mua tạo đơn và thanh toán.
-- Nhân viên tra cứu và cập nhật đơn hàng.
+- Visitors browsing the catalog and searching.
+- Users viewing product details.
+- Users logging in and viewing the cart.
+- Buyers creating orders and paying.
+- Staff looking up and updating orders.
 
-Không phải mọi nhóm đều tạo cùng mức tải. Hành trình xem danh mục có thể chiếm phần lớn request, trong khi đặt hàng ít hơn nhưng có nhiều thao tác ghi và phụ thuộc dịch vụ.
+Not all groups generate the same type of load. Catalog browsing may account for most requests, while ordering occurs less frequently but involves more writes and service dependencies.
 
-### 4.2. Xác định tỷ lệ thao tác
+### 4.2. Defining Operation Ratios
 
-Một workload profile cần mô tả tỷ lệ hoặc tần suất của từng loại hành vi. Ví dụ minh họa:
+A workload profile must describe the ratio or frequency of each behavior type. Illustrative example:
 
-| Hành trình | Tỷ trọng giao dịch |
+| Journey | Transaction share |
 |---|---:|
-| Xem danh mục / tìm kiếm | 55% |
-| Xem chi tiết sản phẩm | 25% |
-| Đăng nhập / xem giỏ hàng | 12% |
-| Tạo đơn hàng | 6% |
-| Tra cứu đơn hàng | 2% |
+| Browse catalog / search | 55% |
+| View product details | 25% |
+| Login / view cart | 12% |
+| Create order | 6% |
+| Order lookup | 2% |
 
-Tỷ trọng trên chỉ là ví dụ. Hãy dùng log, analytics, dữ liệu nghiệp vụ hoặc phỏng vấn chủ sở hữu sản phẩm để xây dựng tỷ lệ đại diện. Cần nêu rõ tỷ trọng được tính theo phiên, giao dịch hay request; ba cách tính có thể cho kết quả khác nhau.
+The percentages above are only examples. Use logs, analytics, business data, or product owner interviews to build representative ratios. State clearly whether ratios are calculated by session, transaction, or request; the three methods can yield different results.
 
-### 4.3. Xác định thời gian nghĩ và nhịp gửi yêu cầu
+### 4.3. Defining Think Time and Request Pacing
 
-Người dùng thường không gửi request liên tục như máy. Họ đọc nội dung, suy nghĩ, nhập dữ liệu và chuyển trang. **Think time** mô tả khoảng thời gian giữa các thao tác của một người dùng ảo. Bỏ qua think time có thể tạo tải quá dày so với thực tế; đặt quá dài có thể không đạt mục tiêu concurrency hoặc throughput.
+Users generally do not send requests continuously like machines. They read content, think, enter data, and navigate between pages. **Think time** describes the pause between actions of a virtual user. Omitting think time can create unrealistically dense load; setting it too long may fail to reach concurrency or throughput targets.
 
-Hãy chọn mô hình phù hợp:
+Choose the appropriate model:
 
-- **Closed workload model**: số người dùng ảo được giữ cố định; mỗi người hoàn tất một chu kỳ rồi mới bắt đầu chu kỳ tiếp theo. Mô hình này phù hợp khi người dùng có thời gian phản hồi và think time.
-- **Open workload model**: yêu cầu hoặc giao dịch mới được đưa vào theo tốc độ xác định, độc lập với thời gian phản hồi của hệ thống. Mô hình này phù hợp để mô phỏng tốc độ đến của công việc và phát hiện hệ thống không theo kịp lưu lượng.
+- **Closed workload model**: The number of virtual users is held constant; each user completes a cycle before starting the next. This model fits when users have response-time interaction and think time.
+- **Open workload model**: New requests or transactions arrive at a specified rate, independent of system response time. This model fits simulating work arrival rates and detecting when the system cannot keep up with incoming traffic.
 
-Nếu hệ thống chậm, mô hình closed có thể tự giảm tốc độ gửi vì người dùng ảo đang chờ phản hồi; điều này có thể che khuất tình trạng backlog khi lưu lượng đến từ bên ngoài không giảm theo. Mô hình open cần kiểm soát lịch gửi và đo chính xác số yêu cầu thực sự phát ra, tránh máy phát tải không theo kịp lịch mà vẫn báo tải mục tiêu.
+If the system slows down, a closed model can automatically throttle its sending rate because virtual users are waiting for responses; this can mask backlog buildup when external incoming traffic does not slow down accordingly. An open model requires controlling the dispatch schedule and accurately measuring actual emitted requests so a load generator that falls behind schedule does not falsely report target load.
 
-### 4.4. Ước lượng concurrency bằng định luật Little
+### 4.4. Estimating Concurrency with Little's Law
 
-Định luật Little mô tả quan hệ giữa số công việc trung bình trong hệ thống, tốc độ đến và thời gian lưu lại:
+Little's Law describes the relationship between the average number of work items in a system, the arrival rate, and the residence time:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\) là số yêu cầu hoặc công việc trung bình đang ở trong hệ thống.
-- \(\lambda\) là tốc độ đến trung bình (ví dụ request/second).
-- \(W\) là thời gian trung bình một yêu cầu ở trong hệ thống (giây).
+- \(L\) is the average number of requests or work items in the system.
+- \(\lambda\) is the average arrival rate (for example, requests/second).
+- \(W\) is the average time a request spends in the system (seconds).
 
-Ví dụ, nếu một API nhận trung bình 100 request/giây và mỗi request ở trong hệ thống trung bình 0,2 giây, số request đang được xử lý hoặc chờ trung bình xấp xỉ 20. Đây là ước lượng cho trạng thái ổn định và cần dùng đúng ranh giới đo; nó không thay thế việc đo concurrency thực tế hoặc đánh giá phân phối độ trễ.
+For example, if an API receives an average of 100 requests/second and each request stays in the system for an average of 0.2 seconds, the average number of requests being processed or waiting is approximately 20. This is a steady-state estimate and must use consistent measurement boundaries; it does not replace measuring actual concurrency or evaluating latency distributions.
 
-Đối với người dùng ảo, có thể dùng mô hình chu kỳ thao tác và think time để ước lượng số phiên cần thiết. Không nên đồng nhất số phiên đang mở với số request đang xử lý.
+For virtual users, you can use action cycle time and think time to estimate the required number of sessions. Do not equate the number of open sessions with the number of requests currently being processed.
 
-### 4.5. Xem xét thời điểm cao điểm và tính mùa vụ
+### 4.5. Considering Peak Periods and Seasonality
 
-Tải có thể tăng theo giờ, ngày, mùa, chiến dịch hoặc sự kiện. Phạm vi cần xác định:
+Load can vary by hour, day, season, campaign, or event. The scope must specify:
 
-- Mức tải bình thường.
-- Mức tải cao điểm dự kiến.
-- Tốc độ tăng tải khi bắt đầu chiến dịch.
-- Đợt tăng đột biến do thông báo hoặc sự kiện.
-- Tác vụ nền trùng thời điểm với lưu lượng người dùng.
-- Tăng trưởng dự kiến trong thời gian tới.
+- Normal load level.
+- Expected peak load level.
+- Ramp-up rate at campaign start.
+- Sudden spikes from notifications or events.
+- Background jobs overlapping with user traffic.
+- Expected growth in the near term.
 
-Không chỉ lấy mức trung bình ngày để thiết kế test nếu hệ thống thường có đỉnh tải ngắn nhưng rất cao.
+Do not use only the daily average to design tests if the system regularly experiences short but very high peaks.
 
-## 5. Chọn loại kiểm thử hiệu năng
+## 5. Choosing Performance Test Types
 
-Mỗi loại kiểm thử trả lời một câu hỏi khác nhau. Phạm vi có thể kết hợp nhiều loại tùy mục tiêu và rủi ro.
+Each test type answers a different question. The scope can combine multiple types depending on goals and risks.
 
-| Loại kiểm thử | Câu hỏi chính | Cách tạo tải | Kết quả cần quan sát |
+| Test type | Key question | Load pattern | Results to observe |
 |---|---|---|---|
-| Baseline | Hệ thống hoạt động thế nào ở mức tải chuẩn? | Tải thấp hoặc mức chuẩn lặp lại | Độ trễ, throughput, lỗi và tài nguyên làm mốc so sánh. |
-| Load test | Hệ thống có đáp ứng tải dự kiến không? | Tăng đến mức tải bình thường hoặc cao điểm và duy trì | Latency, throughput thành công, error rate, saturation. |
-| Stress test | Hệ thống suy giảm và thất bại ra sao khi vượt tải? | Tăng tải vượt mức dự kiến đến khi chạm giới hạn | Điểm bão hòa, kiểu lỗi, hành vi từ chối và phục hồi. |
-| Spike test | Hệ thống phản ứng thế nào với tăng/giảm tải đột ngột? | Tạo bước nhảy tải nhanh | Thời gian ổn định, backlog, lỗi và khả năng phục hồi. |
-| Soak / endurance test | Hệ thống có duy trì ổn định trong thời gian dài không? | Giữ tải ổn định trong thời lượng dài | Rò rỉ bộ nhớ, tăng hàng đợi, suy giảm throughput và tài nguyên. |
-| Scalability test | Thêm tài nguyên có cải thiện năng lực không? | Thay đổi số instance hoặc tài nguyên theo từng mức | Năng lực tăng thêm, hiệu quả mở rộng và điểm nghẽn mới. |
-| Capacity test | Mức công suất tối đa đáp ứng SLO là bao nhiêu? | Tăng tải có kiểm soát và tìm mức cao nhất còn đạt tiêu chí | Throughput tối đa trong ngưỡng latency/error và giới hạn tài nguyên. |
+| Baseline | How does the system behave at standard load? | Low load or repeatable baseline level | Latency, throughput, errors, and resources as a reference point. |
+| Load test | Does the system handle expected load? | Ramp up to normal or peak load and sustain | Latency, successful throughput, error rate, saturation. |
+| Stress test | How does the system degrade and fail beyond capacity? | Increase load past expected levels until hitting limits | Saturation point, failure modes, rejection behavior, and recovery. |
+| Spike test | How does the system react to sudden load increases/decreases? | Create rapid load step changes | Stabilization time, backlog, errors, and recovery capability. |
+| Soak / endurance test | Does the system remain stable over a long duration? | Hold steady load over a long period | Memory leaks, queue growth, throughput and resource degradation. |
+| Scalability test | Does adding resources improve capacity? | Vary instance counts or resources across steps | Added capacity, scaling efficiency, and new bottlenecks. |
+| Capacity test | What is the maximum capacity that still meets SLOs? | Increase load in controlled steps to find the highest passing level | Maximum throughput within latency/error thresholds and resource limits. |
 
-Không nên gọi một lần chạy ở tải mục tiêu là stress test nếu không có bước vượt tải. Cũng không thể kết luận công suất tối đa từ một lần load test ở một mức cố định.
+Do not call a single run at target load a stress test if there is no step exceeding target load. Nor can maximum capacity be concluded from a single load test at one fixed level.
 
-## 6. Xác định phạm vi hệ thống và ranh giới đo
+## 6. Defining System Scope and Measurement Boundaries
 
-Kiểm thử hiệu năng cần làm rõ những thành phần nào tham gia vào kết quả. Một hành trình có thể đi qua client, CDN, gateway, nhiều dịch vụ, database, cache, message broker và nhà cung cấp bên ngoài.
+Performance testing must clarify which components participate in the results. A journey may pass through the client, CDN, gateway, multiple services, databases, caches, message brokers, and external providers.
 
-### 6.1. Phạm vi bao gồm và loại trừ
+### 6.1. In-Scope and Out-of-Scope Boundaries
 
-Ghi rõ:
+Explicitly state:
 
-- Ứng dụng, endpoint, giao diện hoặc hành trình được đo.
-- Dịch vụ, database, cache, queue và hạ tầng tham gia.
-- Thành phần bên ngoài được gọi thật, dùng sandbox hay mô phỏng.
-- Những phần không nằm trong phạm vi và lý do loại trừ.
-- Điểm đặt máy phát tải và đường mạng đi đến hệ thống.
-- Cấu hình phiên bản, số instance, tài nguyên và autoscaling.
+- Applications, endpoints, interfaces, or journeys measured.
+- Services, databases, caches, queues, and infrastructure involved.
+- Whether external components are called live, via sandbox, or mocked.
+- Parts excluded from scope and reasons for exclusion.
+- Load generator placement and network path to the system.
+- Version configuration, instance counts, resources, and autoscaling settings.
 
-Nếu dùng mock cho một nhà cung cấp, phép đo không bao gồm độ trễ và giới hạn thực tế của nhà cung cấp đó. Báo cáo cần nêu rõ giới hạn này và có thể cần một phép đo tích hợp riêng với sandbox hoặc môi trường được cho phép.
+If a provider is mocked, the measurement does not include the real latency and limits of that provider. Reports must state this limitation clearly and may require a separate integration test against a sandbox or permitted environment.
 
-### 6.2. Chọn mức kiểm thử
+### 6.2. Choosing the Test Level
 
-- **API hoặc service-level test** phù hợp để đo một dịch vụ hoặc endpoint và xác định năng lực của thành phần.
-- **Component performance test** phù hợp để đo một thành phần cùng các phụ thuộc nội bộ cần thiết.
-- **End-to-end performance test** phù hợp để đo trải nghiệm của hành trình xuyên nhiều thành phần.
-- **Capacity test ở cấp nền tảng** phù hợp để hiểu giới hạn tổng thể và khả năng mở rộng.
+- **API or service-level tests** are suitable for measuring a service or endpoint and determining component capacity.
+- **Component performance tests** are suitable for measuring a component together with its required internal dependencies.
+- **End-to-end performance tests** are suitable for measuring journey experience across multiple components.
+- **Platform-level capacity tests** are suitable for understanding overall limits and scalability.
 
-Không nên chỉ dùng một phép đo E2E để tìm mọi điểm nghẽn. Khi E2E chậm, cần có metric và trace ở các thành phần để xác định phần thời gian nằm ở đâu.
+Do not rely solely on one E2E measurement to locate every bottleneck. When E2E is slow, component-level metrics and traces are needed to identify where time is spent.
 
-### 6.3. Kiểm tra tải nền và tác vụ đồng thời
+### 6.3. Testing Background Load and Concurrent Jobs
 
-Trong môi trường thật, tác vụ nền như batch, backup, đồng bộ, reindex, consumer queue hoặc job báo cáo có thể chạy cùng lúc với lưu lượng người dùng. Nếu chúng ảnh hưởng đáng kể đến SLO, cần đưa vào mô hình tải hoặc chạy một kịch bản riêng để đánh giá tương tác.
+In real environments, background jobs such as batch processing, backups, syncing, reindexing, queue consumers, or reporting jobs may run concurrently with user traffic. If they significantly affect SLOs, include them in the workload model or run a dedicated scenario to evaluate their interaction.
 
-## 7. Thiết kế kịch bản và pha chạy
+## 7. Designing Scenarios and Execution Phases
 
-Một kịch bản hiệu năng cần mô tả rõ tải được tạo ra như thế nào và dữ liệu nào được dùng.
+A performance scenario must clearly describe how load is generated and what data is used.
 
-### 7.1. Các pha thường có
+### 7.1. Typical Phases
 
-1. **Precondition**: xác nhận môi trường, dữ liệu, phiên bản, cấu hình và trạng thái phụ thuộc.
-2. **Warm-up**: tăng hoạt động để hệ thống khởi tạo cache, JIT, connection pool hoặc các tài nguyên cần thiết.
-3. **Ramp-up**: tăng tải dần đến mức mục tiêu hoặc mức thử nghiệm.
-4. **Steady state**: duy trì tải đủ lâu để đo trong điều kiện ổn định.
-5. **Ramp-down**: giảm tải có kiểm soát.
-6. **Cool-down và cleanup**: chờ hàng đợi xử lý xong nếu phù hợp, thu thập dữ liệu và giải phóng tài nguyên.
+1. **Precondition**: Verify environment, data, versions, configuration, and dependency state.
+2. **Warm-up**: Ramp activity to warm caches, JIT compilation, connection pools, or required resources.
+3. **Ramp-up**: Gradually increase load to target or test levels.
+4. **Steady state**: Sustain load long enough to measure under stable conditions.
+5. **Ramp-down**: Decrease load in a controlled manner.
+6. **Cool-down and cleanup**: Wait for queues to drain if appropriate, collect data, and release resources.
 
-Warm-up không nên bị gộp vào cửa sổ đo nếu mục tiêu là đo trạng thái ổn định. Tuy nhiên, nếu mục tiêu là đánh giá thời gian khởi động hoặc hành vi ngay sau deploy, warm-up chính là một phần cần đo. Phạm vi phải nêu rõ lựa chọn này.
+Warm-up should not be merged into the measurement window if the goal is measuring steady state. However, if the goal is evaluating startup time or immediate post-deploy behavior, warm-up itself is part of what must be measured. The scope must state this choice clearly.
 
-### 7.2. Mô tả kịch bản
+### 7.2. Scenario Description
 
-Một kịch bản nên có:
+A scenario should include:
 
-- Tên, mục tiêu và yêu cầu/SLO liên quan.
-- Điểm bắt đầu và kết thúc phép đo.
-- Loại workload (open/closed), tốc độ đến hoặc số người dùng ảo.
-- Tỷ lệ thao tác, think time và thời gian phiên.
-- Dữ liệu đầu vào, kích thước bản ghi và trạng thái ban đầu.
-- Pha warm-up, ramp-up, steady state và ramp-down.
-- Số lần lặp và cách xử lý kết quả bất thường.
-- Chỉ số thu thập và tiêu chí dừng.
+- Name, objective, and related requirements/SLOs.
+- Measurement start and end points.
+- Workload type (open/closed), arrival rate, or virtual user count.
+- Operation mix, think time, and session duration.
+- Input data, record sizes, and initial state.
+- Warm-up, ramp-up, steady-state, and ramp-down phases.
+- Number of runs and handling of anomalous results.
+- Collected metrics and stop criteria.
 
-### 7.3. Dữ liệu phải đại diện
+### 7.3. Data Must Be Representative
 
-Dữ liệu quá nhỏ có thể làm cache luôn nóng hoặc truy vấn chỉ đi qua một nhánh dễ. Dữ liệu quá lớn nhưng không giống thực tế cũng có thể tạo ra hành vi khác. Cần xem xét:
+Data that is too small can keep caches unrealistically hot or cause queries to take trivial execution paths. Data that is very large yet unrealistic can also produce different behavior. Consider:
 
-- Số lượng người dùng, sản phẩm, đơn hàng hoặc bản ghi.
-- Phân bố dữ liệu phổ biến và dữ liệu hiếm.
-- Tỷ lệ đọc/ghi và cập nhật đồng thời.
-- Kích thước request/response và tệp tải lên/xuống.
-- Mức độ trùng lặp khóa, tenant hoặc phân vùng dữ liệu.
-- Cache hit/miss và độ mới dữ liệu.
+- Number of users, products, orders, or records.
+- Distribution of popular and rare data.
+- Read/write ratio and concurrent updates.
+- Request/response payload sizes and uploaded/downloaded file sizes.
+- Key contention, tenant skew, or data partitioning.
+- Cache hit/miss behavior and data freshness.
 
-Không sử dụng dữ liệu cá nhân hoặc bí mật thật nếu chưa được phép và chưa có biện pháp bảo vệ phù hợp. Ưu tiên dữ liệu tổng hợp hoặc dữ liệu đã được xử lý an toàn.
+Do not use real personal or confidential data without proper authorization and protection. Prefer synthetic data or safely processed data.
 
-## 8. Chỉ số cần thu thập
+## 8. Metrics to Collect
 
-Một kết quả hiệu năng có ý nghĩa cần kết hợp chỉ số từ phía tải, ứng dụng và hạ tầng.
+A meaningful performance result requires combining metrics from the load side, application, and infrastructure.
 
-### 8.1. Chỉ số từ máy phát tải
+### 8.1. Load Generator Metrics
 
-- Số request hoặc giao dịch được lên lịch và thực sự gửi.
-- Throughput tổng và throughput thành công.
-- Latency p50, p90, p95, p99 và tối đa khi có ý nghĩa.
-- Tỷ lệ lỗi, timeout, kết nối thất bại và request bị từ chối.
-- Số người dùng ảo hoặc request đang hoạt động.
-- Thời gian của từng hành trình và từng bước quan trọng.
+- Scheduled vs. actually sent requests or transactions.
+- Total throughput and successful throughput.
+- Latency p50, p90, p95, p99, and max where meaningful.
+- Error rate, timeouts, connection failures, and rejected requests.
+- Active virtual users or in-flight requests.
+- Duration of each journey and critical step.
 
-Máy phát tải phải đủ năng lực để tạo tải yêu cầu. Nếu CPU hoặc mạng của máy phát tải bão hòa trước hệ thống, kết quả không đại diện cho công suất của ứng dụng. Với nhiều máy phát, cần đồng bộ thời gian và tổng hợp dữ liệu đúng cách.
+Load generators must have sufficient capacity to produce the required load. If load generator CPU or network saturates before the system under test, results do not represent application capacity. With multiple generators, synchronize clocks and aggregate data properly.
 
-### 8.2. Chỉ số ứng dụng và dịch vụ
+### 8.2. Application and Service Metrics
 
-- Thời gian xử lý theo endpoint hoặc transaction.
-- Số request đang xử lý, thread/worker đang hoạt động và connection pool.
-- Tỷ lệ lỗi theo loại, timeout và retry.
-- Thời gian truy vấn, lock wait và connection wait.
-- Độ sâu hàng đợi, tuổi thông điệp và tốc độ consumer xử lý.
-- Cache hit ratio, eviction và thời gian truy cập cache.
-- Thời gian gọi dịch vụ phụ thuộc và tỷ lệ lỗi theo dependency.
+- Processing time by endpoint or transaction.
+- In-flight requests, active threads/workers, and connection pool usage.
+- Error rates by type, timeouts, and retries.
+- Query latency, lock waits, and connection waits.
+- Queue depth, message age, and consumer processing rate.
+- Cache hit ratio, evictions, and cache access latency.
+- Dependency call duration and error rates per dependency.
 
-### 8.3. Chỉ số hạ tầng
+### 8.3. Infrastructure Metrics
 
-- CPU, memory, garbage collection và số lần pause.
-- Disk I/O, IOPS, dung lượng và độ trễ lưu trữ.
-- Network throughput, connection, retransmission và packet loss khi có thể quan sát.
-- Số instance, autoscaling event và mức sử dụng từng node.
-- Database CPU, active connection, lock, slow query và replication lag.
-- Container restart, throttling, quota hoặc giới hạn tài nguyên.
+- CPU, memory, garbage collection, and pause counts/durations.
+- Disk I/O, IOPS, capacity, and storage latency.
+- Network throughput, connections, retransmissions, and packet loss where observable.
+- Instance counts, autoscaling events, and per-node utilization.
+- Database CPU, active connections, locks, slow queries, and replication lag.
+- Container restarts, throttling, quotas, or resource limits.
 
-### 8.4. Chỉ số nghiệp vụ
+### 8.4. Business Metrics
 
-Không chỉ đo máy chủ. Hãy theo dõi số giao dịch nghiệp vụ hoàn tất, số đơn được tạo, tỷ lệ thanh toán thành công, số tác vụ chờ và tính đúng đắn của dữ liệu sau khi chạy tải. Một hệ thống có thể phản hồi nhanh nhưng không tạo được kết quả nghiệp vụ hợp lệ.
+Do not measure servers alone. Track completed business transactions, orders created, payment success rate, pending tasks, and data correctness after load runs. A system may respond quickly while failing to produce valid business outcomes.
 
-## 9. Xác định tiêu chí đạt và điều kiện dừng
+## 9. Defining Pass Criteria and Stop Conditions
 
-Tiêu chí đạt cần phản ánh đồng thời tốc độ, công suất và tính đúng đắn. Ví dụ về một tiêu chí tổng hợp:
+Pass criteria must reflect speed, capacity, and correctness simultaneously. Example of composite criteria:
 
-- Throughput thành công đạt tối thiểu mức mục tiêu trong cửa sổ steady state.
-- p95 và p99 của hành trình nằm trong ngưỡng đã thống nhất.
-- Tỷ lệ lỗi thuộc phạm vi đo không vượt giới hạn.
-- Không có sai lệch dữ liệu hoặc vi phạm bất biến nghiệp vụ.
-- Hàng đợi và tài nguyên không tăng liên tục đến mức gây suy giảm sau cửa sổ đo.
-- Hệ thống phục hồi về trạng thái ổn định sau khi giảm tải.
+- Successful throughput meets at least the target level during the steady-state window.
+- Journey p95 and p99 remain within agreed thresholds.
+- In-scope error rate does not exceed the limit.
+- No data discrepancies or business invariant violations occur.
+- Queues and resources do not grow continuously to a point causing degradation after the measurement window.
+- The system recovers to a stable state after load decreases.
 
-Các ngưỡng phải được lấy từ yêu cầu hoặc được chủ sở hữu dịch vụ thống nhất trước khi chạy. Không thay đổi ngưỡng sau khi thấy kết quả chỉ để biến một lần chạy không đạt thành đạt.
+Thresholds must come from requirements or be agreed upon by service owners prior to execution. Do not change thresholds after seeing results just to turn a failed run into a pass.
 
-### 9.1. Điều kiện dừng an toàn
+### 9.1. Safe Stop Conditions
 
-Đối với stress, spike hoặc load test trên môi trường có thể ảnh hưởng đến người khác, cần xác định trước ngưỡng dừng, chẳng hạn:
+For stress, spike, or load tests in environments that could affect others, define stop thresholds in advance, such as:
 
-- Tỷ lệ lỗi vượt ngưỡng an toàn trong khoảng thời gian quy định.
-- Độ trễ vượt mức có thể phục hồi hoặc hệ thống ngừng đáp ứng.
-- Database, queue, CPU hoặc memory đạt giới hạn nguy hiểm.
-- Có nguy cơ ảnh hưởng đến tenant, dịch vụ hoặc nhóm khác.
-- Phát sinh giao dịch hoặc side effect ngoài phạm vi cho phép.
+- Error rate exceeds the safety threshold for a specified duration.
+- Latency exceeds recoverable levels or the system becomes unresponsive.
+- Database, queue, CPU, or memory reaches dangerous limits.
+- Risk of impacting other tenants, services, or teams.
+- Transactions or side effects occur outside permitted scope.
 
-Người theo dõi phải biết cách dừng tải, thông báo và xác nhận hệ thống trở lại trạng thái bình thường. Không chạy tải lớn trên production hoặc dịch vụ của bên thứ ba khi chưa có phạm vi và sự cho phép phù hợp.
+Observers must know how to stop the load, notify stakeholders, and verify the system returns to normal. Do not run heavy load on production or third-party services without appropriate scope and authorization.
 
-### 9.2. Không đánh giá đạt nếu chỉ có một chỉ số tốt
+### 9.2. Do Not Pass Based on a Single Good Metric
 
-Ví dụ, throughput đạt nhưng p99 vượt ngưỡng thì mục tiêu chưa đạt. Latency thấp nhưng tỷ lệ lỗi cao cũng chưa đạt. Tài nguyên thấp nhưng hàng đợi tăng liên tục có thể cho thấy hệ thống đang tích lũy công việc chưa xử lý. Hãy đánh giá toàn bộ tiêu chí đã định nghĩa.
+For example, if throughput passes but p99 exceeds the threshold, the goal is not met. Low latency with a high error rate is also a failure. Low resource usage while queues grow continuously may indicate the system is accumulating unprocessed work. Evaluate the full set of defined criteria.
 
-## 10. Chuẩn bị môi trường kiểm thử hiệu năng
+## 10. Preparing the Performance Test Environment
 
-Môi trường có thể làm thay đổi kết quả đáng kể. Cần ghi lại cấu hình để so sánh và tái hiện.
+The environment can significantly alter results. Configuration must be recorded for comparison and reproducibility.
 
-### 10.1. Mức độ tương đồng với production
+### 10.1. Production Parity
 
-Môi trường lý tưởng nên gần với production về:
+The ideal environment should resemble production in:
 
-- Kiến trúc, phiên bản ứng dụng và cấu hình runtime.
-- Loại máy, CPU, memory, storage và network.
-- Số instance, autoscaling, load balancer và cache.
-- Database, schema, chỉ mục và kích thước dữ liệu.
-- Dịch vụ phụ thuộc, phiên bản API và chính sách giới hạn.
-- Cấu hình bảo mật, TLS và cơ chế xác thực có ảnh hưởng đến hiệu năng.
+- Architecture, application version, and runtime configuration.
+- Machine types, CPU, memory, storage, and network.
+- Instance counts, autoscaling, load balancers, and caches.
+- Database, schema, indexes, and data size.
+- Dependent services, API versions, and rate-limit policies.
+- Security settings, TLS, and authentication mechanisms that impact performance.
 
-Nếu môi trường nhỏ hơn production, cần ghi rõ khác biệt và tránh ngoại suy tuyến tính một cách máy móc. Năng lực không luôn tăng tỷ lệ thuận với CPU hoặc số instance do lock, network, database và điểm nghẽn dùng chung.
+If the environment is smaller than production, document the differences and avoid mechanical linear extrapolation. Capacity does not always scale proportionally with CPU or instance counts due to locks, networking, databases, and shared bottlenecks.
 
-### 10.2. Kiểm soát nhiễu
+### 10.2. Controlling Noise
 
-- Hạn chế các tác vụ không liên quan trong thời gian đo.
-- Ghi nhận lịch backup, batch, deploy hoặc hoạt động của nhóm khác.
-- Xác nhận máy phát tải không bị giới hạn tài nguyên.
-- Kiểm tra đồng bộ đồng hồ giữa các thành phần cần đối chiếu.
-- Dùng cùng cấu hình và dữ liệu khi so sánh hai phiên bản.
-- Chạy lặp lại đủ số lần để nhận biết biến động.
+- Restrict unrelated tasks during measurement.
+- Record backup schedules, batch jobs, deployments, or other teams' activities.
+- Verify load generators are not resource-constrained.
+- Check clock synchronization across components being correlated.
+- Use identical configuration and data when comparing two versions.
+- Run enough repetitions to understand variance.
 
-Nếu không thể loại bỏ nhiễu, báo cáo cần mô tả ảnh hưởng và giới hạn kết luận.
+If noise cannot be eliminated, the report must describe its impact and the limits of conclusions.
 
-### 10.3. Làm nóng cache và trạng thái ban đầu
+### 10.3. Cache Warming and Initial State
 
-Cache lạnh và cache nóng có thể tạo kết quả rất khác. Hãy xác định mục tiêu là đo trạng thái nào. Nếu người dùng thường truy cập dữ liệu mới sau deploy, cần có kịch bản cache lạnh. Nếu mục tiêu là tải ổn định hàng ngày, cần warm-up trước cửa sổ đo. Tương tự, connection pool, JIT và autoscaling có thể cần thời gian ổn định.
+Cold cache and warm cache can yield very different results. Clarify which state the goal measures. If users frequently access fresh data after deployment, a cold-cache scenario is needed. If the goal is steady daily load, warm up before the measurement window. Similarly, connection pools, JIT, and autoscaling may require stabilization time.
 
-Không trộn kết quả của trạng thái cache khác nhau vào một số liệu duy nhất nếu chúng đại diện cho những điều kiện sử dụng khác nhau.
+Do not merge results from different cache states into a single metric if they represent distinct usage conditions.
 
-## 11. Phân tích kết quả và tìm điểm nghẽn
+## 11. Analyzing Results and Finding Bottlenecks
 
-Khi một mục tiêu không đạt, không nên kết luận ngay rằng cần thêm máy chủ. Cần xác định thành phần giới hạn và quan hệ giữa tải, độ trễ, throughput và tài nguyên.
+When a goal fails, do not immediately conclude that more servers are needed. Identify the limiting component and the relationship between load, latency, throughput, and resources.
 
-### 11.1. Đọc xu hướng theo mức tải
+### 11.1. Reading Trends Across Load Levels
 
-Quan sát khi tăng tải:
+Observe as load increases:
 
-- Throughput thành công có tăng tương ứng không?
-- Latency tăng từ từ hay tăng đột ngột sau một điểm tải?
-- Error rate và timeout bắt đầu tăng ở mức nào?
-- Hàng đợi có tăng nhanh hơn tốc độ consumer xử lý không?
-- CPU, memory, disk, network hoặc database có bão hòa không?
-- Khi giảm tải, hệ thống có trở lại trạng thái ổn định không?
+- Does successful throughput scale proportionally?
+- Does latency rise gradually or jump sharply after a load point?
+- At what level do error rates and timeouts begin to climb?
+- Do queues grow faster than consumer processing rates?
+- Are CPU, memory, disk, network, or database saturated?
+- When load drops, does the system return to a steady state?
 
-Nếu throughput không tăng dù tải tiếp tục tăng, hệ thống có thể đã chạm điểm bão hòa. Nếu latency tăng mạnh và hàng đợi dài ra, có thể thành phần downstream không theo kịp tốc độ đến.
+If throughput stops increasing despite rising load, the system may have hit a saturation point. If latency spikes and queues lengthen, downstream components may not be keeping up with the arrival rate.
 
-### 11.2. Các dạng điểm nghẽn thường gặp
+### 11.2. Common Bottleneck Patterns
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation direction |
 |---|---|---|
-| CPU cao và throughput không tăng | Thuật toán tốn CPU, serialization, contention hoặc thread hoạt động quá nhiều | Profiling CPU, flame graph, kiểm tra lock và số worker. |
-| Memory tăng liên tục | Rò rỉ bộ nhớ, cache không giới hạn hoặc giữ object quá lâu | Heap profile, GC log, cache eviction và soak test. |
-| Database chậm | Truy vấn thiếu index, lock, connection pool hoặc I/O | Slow query, execution plan, lock wait, connection và storage. |
-| Hàng đợi tăng liên tục | Consumer thiếu năng lực hoặc dependency chậm | Queue depth, tuổi message, throughput producer/consumer và retry. |
-| p99 cao nhưng p50 tốt | Một số đường đi chậm, phân bố dữ liệu lệch, GC pause hoặc dependency tail latency | Phân tích trace theo request, dữ liệu và dependency. |
-| Lỗi tăng khi tải cao | Quá tải connection, thread, quota hoặc giới hạn dịch vụ | Error code, resource saturation, rate limit và timeout chain. |
-| Máy phát tải bão hòa | Số worker, CPU hoặc mạng của generator không đủ | Chạy nhiều generator, theo dõi generator và kiểm tra lịch phát tải. |
+| High CPU and flat throughput | CPU-intensive algorithms, serialization, contention, or excessive threads | CPU profiling, flame graphs, lock and worker count inspection. |
+| Continuously rising memory | Memory leaks, unbounded caches, or long-lived object retention | Heap profiles, GC logs, cache eviction, and soak tests. |
+| Slow database | Missing indexes, locks, connection pool limits, or I/O | Slow queries, execution plans, lock waits, connections, and storage. |
+| Continuously growing queues | Insufficient consumer capacity or slow dependencies | Queue depth, message age, producer/consumer throughput, and retries. |
+| High p99 with good p50 | Slow code paths, skewed data distribution, GC pauses, or dependency tail latency | Analyze per-request traces, data skew, and dependencies. |
+| Errors rising under high load | Connection, thread, quota, or service-limit exhaustion | Error codes, resource saturation, rate limits, and timeout chains. |
+| Saturated load generator | Insufficient generator workers, CPU, or network | Distribute across multiple generators, monitor generators, and verify dispatch pacing. |
 
-Các dấu hiệu chỉ gợi ý nguyên nhân. Cần kết hợp metric, log, trace và profiling để xác nhận.
+Symptoms only suggest causes. Combine metrics, logs, traces, and profiling to confirm.
 
-### 11.3. Truy vết thời gian qua nhiều thành phần
+### 11.3. Tracing Time Across Multiple Components
 
-Với hành trình nhiều dịch vụ, distributed tracing giúp phân rã thời gian thành các span. Ví dụ, tổng thời gian API là 1,2 giây có thể gồm gateway 30 ms, Order service 100 ms, truy vấn database 700 ms và gọi Payment provider 300 ms. Những con số này chỉ minh họa cách phân tích; cần tránh cộng các span song song như thể chúng luôn chạy tuần tự.
+For multi-service journeys, distributed tracing breaks duration down into spans. For instance, a 1.2-second API call might consist of 30 ms at the gateway, 100 ms in the Order service, 700 ms in database queries, and 300 ms calling the Payment provider. These numbers only illustrate the analysis method; avoid summing parallel spans as if they always execute sequentially.
 
-Correlation ID hoặc trace ID cần được truyền qua các thành phần để nối một giao dịch. Không ghi dữ liệu nhạy cảm vào span hoặc log chỉ để thuận tiện điều tra.
+Correlation IDs or trace IDs must propagate across components to link a transaction. Do not log sensitive data into spans or logs merely for debugging convenience.
 
-## 12. Báo cáo kết quả và giới hạn kết luận
+## 12. Reporting Results and Conclusion Boundaries
 
-Một báo cáo hiệu năng nên giúp người đọc hiểu điều kiện thử, kết quả và mức độ đại diện của phép đo.
+A performance report should help readers understand the test conditions, results, and how representative the measurement is.
 
-Nội dung tối thiểu:
+Minimum contents:
 
-1. Mục tiêu, SLO và phạm vi hành trình/API.
-2. Phiên bản ứng dụng, cấu hình hạ tầng và môi trường.
-3. Mô hình tải, dữ liệu, số generator, tốc độ đến và thời gian chạy.
-4. Các pha warm-up, ramp-up, steady state và ramp-down.
-5. Latency p50/p90/p95/p99, throughput gửi và thành công, error rate.
-6. Metric ứng dụng, database, queue, cache và hạ tầng.
-7. Kết quả đối chiếu nghiệp vụ và dữ liệu.
-8. Điểm nghẽn, giả thuyết đã xác minh và vấn đề chưa rõ.
-9. Tiêu chí đạt/không đạt và sai lệch so với mục tiêu.
-10. Giới hạn môi trường, nhiễu, phụ thuộc mô phỏng và rủi ro còn lại.
+1. Goals, SLOs, and journey/API scope.
+2. Application version, infrastructure configuration, and environment.
+3. Workload model, data, generator count, arrival rate, and run duration.
+4. Warm-up, ramp-up, steady-state, and ramp-down phases.
+5. p50/p90/p95/p99 latency, sent and successful throughput, and error rate.
+6. Application, database, queue, cache, and infrastructure metrics.
+7. Business and data reconciliation results.
+8. Bottlenecks, verified hypotheses, and open questions.
+9. Pass/fail criteria and deviations from targets.
+10. Environment limitations, noise, mocked dependencies, and residual risks.
 
-Kết luận nên nói rõ hệ thống đạt mục tiêu nào, trong điều kiện nào và chưa chứng minh được điều gì. Một lần chạy thành công ở 100 RPS không chứng minh hệ thống có thể xử lý 500 RPS. Một phép đo trên sandbox không chứng minh độ trễ của nhà cung cấp production.
+Conclusions should state clearly which goals the system met, under what conditions, and what has not been proven. A successful run at 100 RPS does not prove the system can handle 500 RPS. A measurement against a sandbox does not prove production provider latency.
 
-## 13. Ví dụ xuyên suốt: xác định phạm vi hiệu năng cho cửa hàng trực tuyến
+## 13. End-to-End Example: Scoping Performance for an Online Store
 
-Giả sử cửa hàng muốn bảo đảm hành trình xem sản phẩm và đặt hàng hoạt động tốt trong đợt khuyến mại. Nhóm đã thống nhất mục tiêu minh họa sau:
+Suppose an online store wants to ensure product browsing and ordering perform well during a promotion. The team agrees on the following illustrative goals:
 
-- API tìm kiếm: p95 không quá 400 ms tại 300 RPS.
-- API xem chi tiết: p95 không quá 500 ms tại 200 RPS.
-- Hành trình xác nhận đơn hàng: p95 không quá 2 giây tại 40 giao dịch/giây.
-- Tỷ lệ lỗi kỹ thuật thuộc phạm vi đo không vượt quá ngưỡng đã được chủ sở hữu dịch vụ phê duyệt.
-- Các giao dịch đặt hàng thành công phải tạo đúng một đơn, đúng tổng tiền và trạng thái thanh toán phù hợp.
+- Search API: p95 no higher than 400 ms at 300 RPS.
+- Product detail API: p95 no higher than 500 ms at 200 RPS.
+- Order confirmation journey: p95 no higher than 2 seconds at 40 transactions/second.
+- In-scope technical error rate does not exceed the threshold approved by the service owner.
+- Successful order transactions must create exactly one order, with accurate totals and appropriate payment status.
 
-Các con số trên là ví dụ để minh họa cách xác định phạm vi, không phải khuyến nghị mặc định.
+These numbers are examples illustrating how to define scope, not default recommendations.
 
-### 13.1. Mô hình tải
+### 13.1. Workload Model
 
-Nhóm dùng dữ liệu analytics để xây dựng tỷ trọng hành trình, sau đó xác định workload gồm tìm kiếm, xem chi tiết, đăng nhập, xem giỏ hàng và đặt hàng. Tải được tăng dần đến mức cao điểm, duy trì trong cửa sổ đo và có một kịch bản spike riêng khi bắt đầu chương trình khuyến mại.
+The team uses analytics data to build journey ratios, then defines a workload covering search, product detail views, login, cart views, and order placement. Load ramps up to peak levels, holds during the measurement window, and includes a separate spike scenario for the promotion launch.
 
-Nhóm cũng xác định kích thước danh mục sản phẩm, tỷ lệ truy vấn cache hit/miss, số lượng đơn hàng lịch sử và phân bố khách hàng. Các dữ liệu dùng trong test là dữ liệu tổng hợp, có thể tái tạo và không chứa thông tin cá nhân thật.
+The team also specifies product catalog size, cache hit/miss query ratio, historical order volume, and customer distribution. Test data is synthetic, reproducible, and contains no real personal information.
 
-### 13.2. Các loại kiểm thử
+### 13.2. Test Types
 
-1. **Baseline**: chạy ở tải thấp để xác nhận môi trường và thu số liệu tham chiếu.
-2. **Load test**: tăng đến tải cao điểm và xác minh latency, throughput thành công, error rate.
-3. **Spike test**: tăng lưu lượng tìm kiếm và xem sản phẩm nhanh trong thời gian ngắn, quan sát autoscaling và queue.
-4. **Stress test**: tăng tải vượt mục tiêu để xác định điểm bão hòa và hành vi từ chối.
-5. **Soak test**: duy trì tải đại diện đủ lâu để phát hiện memory leak hoặc queue tăng dần.
-6. **Capacity test**: tăng tải từng bước để xác định mức cao nhất vẫn đáp ứng các SLO đã đặt.
+1. **Baseline**: Run at low load to validate the environment and gather reference metrics.
+2. **Load test**: Ramp to peak load and verify latency, successful throughput, and error rate.
+3. **Spike test**: Rapidly surge search and product view traffic over a short period, observing autoscaling and queues.
+4. **Stress test**: Push load beyond targets to determine saturation point and rejection behavior.
+5. **Soak test**: Sustain representative load long enough to detect memory leaks or queue buildup.
+6. **Capacity test**: Step up load incrementally to find the highest level still meeting established SLOs.
 
-### 13.3. Phạm vi quan sát
+### 13.3. Observation Scope
 
-- Generator: số request thực gửi, latency phân vị, throughput và lỗi.
-- Gateway và service: thời gian theo endpoint, connection, thread, timeout và retry.
-- Database: query latency, connection pool, lock và I/O.
-- Cache: hit ratio, eviction và độ trễ.
-- Payment provider: thời gian phản hồi, lỗi và giới hạn sandbox; nếu mô phỏng thì ghi rõ.
-- Nghiệp vụ: số đơn tạo thành công, tổng tiền, giao dịch trùng và trạng thái cuối.
+- Generator: actually sent requests, percentile latency, throughput, and errors.
+- Gateway and services: per-endpoint timing, connections, threads, timeouts, and retries.
+- Database: query latency, connection pools, locks, and I/O.
+- Cache: hit ratio, evictions, and latency.
+- Payment provider: response time, errors, and sandbox limits; clearly noted if mocked.
+- Business: successfully created orders, order totals, duplicate transactions, and final states.
 
-### 13.4. Tiêu chí kết luận
+### 13.4. Conclusion Criteria
 
-Nhóm chỉ kết luận đạt khi từng mục tiêu latency và throughput đều đạt trong cửa sổ đo, tỷ lệ lỗi nằm trong ngưỡng, dữ liệu nghiệp vụ đúng và hệ thống không có dấu hiệu suy giảm kéo dài. Nếu API tìm kiếm đạt nhưng hành trình đặt hàng không đạt vì database lock, báo cáo phải nêu riêng kết quả và điểm nghẽn đó thay vì kết luận chung rằng hệ thống đã đạt hiệu năng.
+The team concludes pass only when every latency and throughput goal passes during the measurement window, the error rate stays within limits, business data is accurate, and the system shows no signs of sustained degradation. If the search API passes but the ordering journey fails due to database locks, the report must state that result and bottleneck separately rather than concluding overall that the system passed performance testing.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Mục tiêu chỉ có từ “nhanh” hoặc “chịu tải cao”**: không thể thiết kế phép đo nhất quán. Hãy xác định chỉ số, ngưỡng và điều kiện.
-- **Đồng nhất người dùng đăng nhập với người dùng đồng thời**: số phiên không cho biết tốc độ thao tác. Hãy mô tả hành vi, think time và tốc độ đến.
-- **Chỉ đo request gửi đi**: tải phát ra có thể cao nhưng hệ thống không hoàn tất công việc. Hãy đo throughput thành công và error rate.
-- **Chỉ nhìn độ trễ trung bình**: trải nghiệm chậm ở p95/p99 bị che khuất. Hãy theo dõi phân vị và số lượng mẫu.
-- **Tạo tải không giống thực tế**: dữ liệu, tỷ lệ thao tác và thời điểm cao điểm không đại diện. Hãy xây workload từ analytics hoặc nghiệp vụ.
-- **Không kiểm tra máy phát tải**: generator bão hòa khiến kết quả sai lệch. Hãy quan sát tài nguyên và tốc độ gửi thực tế.
-- **Dùng môi trường khác biệt nhưng không công bố**: kết quả bị ngoại suy sai. Hãy ghi cấu hình và giới hạn môi trường.
-- **Bỏ qua dữ liệu nghiệp vụ**: throughput cao nhưng đơn hàng hoặc trạng thái sai. Hãy xác minh hậu điều kiện và bất biến.
-- **Chạy stress test mà không có ngưỡng dừng**: có thể ảnh hưởng môi trường dùng chung hoặc dịch vụ bên ngoài. Hãy lập kế hoạch an toàn trước khi chạy.
-- **Kết luận công suất từ một mức tải duy nhất**: chưa xác định được điểm bão hòa. Hãy tăng tải có kiểm soát và đo mức cao nhất còn đạt SLO.
-- **Thay ngưỡng sau khi thấy kết quả**: làm mất tính khách quan của phép kiểm tra. Hãy thống nhất tiêu chí trước khi thực thi.
+- **Goals using only "fast" or "high load"**: Impossible to design consistent measurements. Define metrics, thresholds, and conditions.
+- **Equating logged-in users with concurrent users**: Session counts do not indicate operation rate. Describe behavior, think time, and arrival rate.
+- **Measuring only sent requests**: Outbound load may be high while the system fails to complete work. Measure successful throughput and error rate.
+- **Looking only at average latency**: Slow experiences at p95/p99 are masked. Track percentiles and sample counts.
+- **Generating unrealistic load**: Data, operation ratios, and peak periods are unrepresentative. Build workloads from analytics or business data.
+- **Not monitoring load generators**: Saturated generators skew results. Monitor generator resources and actual dispatch rates.
+- **Using a different environment without disclosure**: Results are misextrapolated. Document configuration and environment limitations.
+- **Ignoring business data**: High throughput with incorrect orders or states. Verify postconditions and invariants.
+- **Running stress tests without stop thresholds**: Can affect shared environments or external services. Plan safety controls before execution.
+- **Concluding capacity from a single load level**: Saturation point has not been found. Step up load in a controlled manner and measure the highest level still meeting SLOs.
+- **Changing thresholds after seeing results**: Undermines objectivity of the check. Agree on criteria prior to execution.
 
-## 15. Quy trình chuyển mục tiêu thành phạm vi kiểm thử hiệu năng
+## 15. Process for Turning Goals into Performance Testing Scope
 
-Nhóm có thể áp dụng trình tự sau:
+Teams can follow this sequence:
 
-1. **Làm rõ mục tiêu nghiệp vụ**: xác định hành trình quan trọng, thời điểm cao điểm và ảnh hưởng nếu chậm hoặc không xử lý được.
-2. **Định nghĩa chỉ số**: chọn latency, throughput, concurrency, error rate và thời gian hoàn tất; nêu điểm đo và cách tính.
-3. **Đặt ngưỡng và điều kiện**: thống nhất SLO, tải, dữ liệu, môi trường và cửa sổ đo.
-4. **Xây workload model**: mô tả nhóm người dùng, tỷ lệ thao tác, think time, tốc độ đến và tính mùa vụ.
-5. **Chọn loại kiểm thử**: baseline, load, stress, spike, soak, scalability hoặc capacity theo câu hỏi cần trả lời.
-6. **Chốt ranh giới và phụ thuộc**: xác định thành phần thật, sandbox, mô phỏng và phần nằm ngoài phạm vi.
-7. **Chuẩn bị môi trường và quan sát**: kiểm tra generator, cấu hình, dữ liệu, metric, log, trace và điều kiện dừng.
-8. **Thực thi theo pha**: warm-up, ramp-up, steady state, ramp-down và cleanup theo kế hoạch.
-9. **Đánh giá đa chiều**: đối chiếu latency, throughput thành công, lỗi, tài nguyên và kết quả nghiệp vụ.
-10. **Báo cáo và cải tiến**: nêu điểm nghẽn, giới hạn kết luận, rủi ro còn lại và kiểm thử lại sau tối ưu.
+1. **Clarify business goals**: Identify critical journeys, peak periods, and impact if slow or unable to process.
+2. **Define metrics**: Select latency, throughput, concurrency, error rate, and completion time; state measurement points and formulas.
+3. **Set thresholds and conditions**: Agree on SLOs, load, data, environment, and measurement window.
+4. **Build workload model**: Describe user groups, operation mix, think time, arrival rate, and seasonality.
+5. **Select test types**: Baseline, load, stress, spike, soak, scalability, or capacity based on the questions to answer.
+6. **Lock boundaries and dependencies**: Identify live, sandbox, mocked components, and out-of-scope parts.
+7. **Prepare environment and observability**: Check generators, config, data, metrics, logs, traces, and stop conditions.
+8. **Execute in phases**: Warm-up, ramp-up, steady state, ramp-down, and cleanup as planned.
+9. **Evaluate multi-dimensionally**: Cross-check latency, successful throughput, errors, resources, and business outcomes.
+10. **Report and improve**: State bottlenecks, conclusion limits, residual risks, and re-test after optimization.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-Trước khi phê duyệt phạm vi kiểm thử hiệu năng, hãy tự hỏi:
+Before approving performance testing scope, ask yourself:
 
-- Mục tiêu tốc độ và công suất có gắn với hành trình hoặc API cụ thể không?
-- Chỉ số, ngưỡng, điểm đo và cửa sổ đo đã được định nghĩa chưa?
-- Throughput có tính trên công việc thành công không?
-- Mô hình tải có phản ánh tỷ lệ thao tác, think time và thời điểm cao điểm không?
-- Đã phân biệt concurrency với số người dùng đăng nhập chưa?
-- Loại kiểm thử được chọn có trả lời đúng câu hỏi về tải, stress, spike, soak hoặc capacity không?
-- Môi trường, dữ liệu và máy phát tải có đủ đại diện và được ghi nhận không?
-- Có thu thập metric ứng dụng, hạ tầng và kết quả nghiệp vụ không?
-- Tiêu chí đạt và điều kiện dừng đã được thống nhất trước khi chạy chưa?
-- Báo cáo có nêu giới hạn và phần chưa được chứng minh không?
+- Are speed and capacity goals tied to specific journeys or APIs?
+- Have metrics, thresholds, measurement points, and measurement windows been defined?
+- Is throughput calculated on successful work?
+- Does the workload model reflect operation ratios, think time, and peak periods?
+- Has concurrency been distinguished from logged-in user counts?
+- Do the chosen test types answer the right questions about load, stress, spike, soak, or capacity?
+- Are the environment, data, and load generators sufficiently representative and documented?
+- Are application metrics, infrastructure metrics, and business outcomes collected?
+- Were pass criteria and stop conditions agreed upon before running?
+- Does the report state limitations and what has not been proven?
 
-## Kết luận
+## Conclusion
 
-Để kiểm thử hiệu năng có giá trị, mục tiêu tốc độ và công suất phải được chuyển thành chỉ số, ngưỡng, mô hình tải, ranh giới hệ thống và điều kiện đo cụ thể. Phạm vi cần phản ánh hành vi người dùng, phân biệt độ trễ với throughput và công suất, đồng thời theo dõi lỗi, tài nguyên và kết quả nghiệp vụ. Khi chọn đúng loại kiểm thử, chuẩn bị môi trường đại diện, đặt tiêu chí trước khi chạy và báo cáo rõ giới hạn, nhóm có thể đánh giá đáng tin cậy hệ thống đáp ứng nhu cầu hiệu năng đến đâu.
+For performance testing to provide value, speed and capacity goals must be translated into concrete metrics, thresholds, workload models, system boundaries, and measurement conditions. Scope must reflect user behavior, distinguish latency from throughput and capacity, and simultaneously track errors, resources, and business outcomes. By selecting the right test types, preparing a representative environment, setting criteria prior to execution, and clearly reporting limitations, teams can reliably evaluate how well the system meets performance needs.

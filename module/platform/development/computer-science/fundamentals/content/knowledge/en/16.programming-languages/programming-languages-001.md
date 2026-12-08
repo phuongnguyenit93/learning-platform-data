@@ -1,75 +1,75 @@
-# Cú pháp, ngữ nghĩa và sự khác nhau giữa mã hợp lệ với mã đúng yêu cầu
+# Syntax, Semantics, and the Difference Between Valid Code and Correct Code
 
-Một chương trình có thể được trình thông dịch chấp nhận, chạy hết mà không báo lỗi và vẫn **cho kết quả sai**. Ví dụ, đề bài yêu cầu “học viên đạt từ 60 điểm trở lên thì qua môn”, nhưng lập trình viên viết `score > 60`. Đoạn mã này hoàn toàn hợp lệ theo cú pháp Python; giá trị 60 lại bị đánh trượt, trái với quy tắc nghiệp vụ.
+A program can be accepted by an interpreter, run to completion without throwing an error, and still **produce the wrong result**. For example, the problem states "a student passes the course with a score of 60 or higher", but the programmer writes `score > 60`. This code is completely valid in Python syntax; yet a score of 60 is marked as failing, violating the business rule.
 
-Để hiểu điều đó, cần phân biệt **cú pháp** (*syntax*) và **ngữ nghĩa** (*semantics*) của ngôn ngữ lập trình, rồi so cả hai với **đặc tả bài toán** (*specification*). Cú pháp trả lời “mã nguồn có được viết theo những quy tắc của ngôn ngữ không?”. Ngữ nghĩa trả lời “khi thực hiện, các cấu trúc đó có ý nghĩa và hành vi gì?”. Đặc tả trả lời “hành vi nào mới là điều người dùng thực sự cần?”.
+To understand why, we need to distinguish a programming language's **syntax** and **semantics**, and then compare both against the **problem specification**. Syntax answers: "Is the source code written according to the rules of the language?" Semantics answers: "When executed, what meaning and behavior do those constructs have?" Specification answers: "What behavior does the user actually need?"
 
-Bài này thuộc chương **Ngôn ngữ lập trình** của **COMPUTER_SCIENCE_FUNDAMENTALS**. Những phân biệt trên là nền tảng để học tư duy tính toán, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp, đồng thời giúp đọc đúng những gì chương trình thực sự làm khi giao tiếp với hệ điều hành, mạng, cơ sở dữ liệu và người dùng.
+This lesson belongs to the **Programming Languages** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. These distinctions form the foundation for studying computational thinking, logic, algorithms, data structures, and complexity, while helping you accurately read what a program actually does when interacting with the operating system, network, databases, and users.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **ký hiệu/token, cú pháp, quy tắc kiểu, ngữ nghĩa thực thi và đặc tả yêu cầu**.
-2. Nhận ra mã sai cú pháp, mã hợp cú pháp nhưng gây lỗi lúc chạy, mã chạy xong nhưng trả kết quả sai.
-3. Phân tích ý nghĩa biểu thức, câu lệnh, biến, phép gán, điều kiện, vòng lặp và lời gọi hàm theo một mô hình trạng thái đơn giản.
-4. Phân biệt **kiểu dữ liệu**, **giá trị**, **đồng nhất đối tượng**, **bằng nhau về giá trị** và **tác dụng phụ**.
-5. Chuyển yêu cầu bằng lời thành **tiền điều kiện, hậu điều kiện, bất biến** và các trường hợp biên.
-6. Phát hiện lỗi logic qua ví dụ phản chứng, kiểm thử đơn vị, kiểm thử tính chất và đối chiếu với đặc tả.
-7. Giải thích vì sao kiểm tra cú pháp, bộ kiểm tra kiểu, chạy thử và kiểm thử đều **không thay thế hoàn toàn** chứng minh tính đúng.
-8. Nêu những khác biệt giữa “mã đúng” và “mã đủ dùng” về hiệu năng, bảo mật, tính ổn định và tương thích môi trường.
+1. Explain the differences between **symbols/tokens, syntax, type rules, execution semantics, and requirements specifications**.
+2. Recognize code with syntax errors, syntactically valid code that fails at runtime, and code that finishes running but returns incorrect results.
+3. Analyze the meaning of expressions, statements, variables, assignments, conditionals, loops, and function calls using a simple state model.
+4. Distinguish **data types**, **values**, **object identity**, **value equality**, and **side effects**.
+5. Translate verbal requirements into **preconditions, postconditions, invariants**, and boundary cases.
+6. Detect logic bugs using counterexamples, unit testing, property-based testing, and comparison against the specification.
+7. Explain why syntax checking, type checkers, trial runs, and testing **do not completely replace** correctness proofs.
+8. State the differences between "correct code" and "production-ready code" regarding performance, security, reliability, and environment compatibility.
 
-## 1. Bốn lớp cần tách khi nói “đoạn mã này đúng”
+## 1. Four Layers to Separate When Saying "This Code Is Correct"
 
-Từ một tệp mã nguồn tới một chức năng hoạt động, có thể hình dung nhiều lớp:
+From a source file to a working feature, we can think in terms of multiple layers:
 
 ~~~mermaid
 flowchart TD
-    A["Mã nguồn: ký tự"] --> B["Phân tích từ vựng và cú pháp"]
-    B --> C{"Hợp cú pháp?"}
-    C -- "Không" --> X["Lỗi cú pháp"]
-    C -- "Có" --> D["Kiểm tra tên, kiểu, ràng buộc ngôn ngữ"]
-    D --> E["Thực thi trong môi trường cụ thể"]
-    E --> F{"Chạy xong theo trường hợp này?"}
-    F -- "Không" --> G["Ngoại lệ, lỗi runtime, treo, hết tài nguyên"]
-    F -- "Có" --> H["So đầu ra và tác dụng với đặc tả"]
-    H --> I{"Thỏa yêu cầu?"}
-    I -- "Không" --> J["Lỗi logic / sai hợp đồng"]
-    I -- "Có" --> K["Kiểm tra thêm yêu cầu phi chức năng"]
+    A["Source code: characters"] --> B["Lexical and syntactic analysis"]
+    B --> C{"Syntactically valid?"}
+    C -- "No" --> X["Syntax error"]
+    C -- "Yes" --> D["Check names, types, language constraints"]
+    D --> E["Execute in a specific environment"]
+    E --> F{"Finished running for this case?"}
+    F -- "No" --> G["Exception, runtime error, hang, out of resources"]
+    F -- "Yes" --> H["Compare output and effects with specification"]
+    H --> I{"Meets requirements?"}
+    I -- "No" --> J["Logic error / contract violation"]
+    I -- "Yes" --> K["Check additional non-functional requirements"]
 ~~~
 
-Sơ đồ là **mô hình tư duy**, không phải thứ tự bắt buộc của mọi công cụ. Một ngôn ngữ có thể kiểm tra kiểu khi biên dịch, ngôn ngữ khác kiểm tra nhiều lỗi khi chạy; một số phép kiểm tra diễn ra theo nhiều giai đoạn.
+This diagram is a **conceptual model**, not a mandatory order for every tool. One language may check types at compile time, while another checks many errors at runtime; some checks occur across multiple stages.
 
-| Lớp | Câu hỏi | Ví dụ lỗi |
+| Layer | Question | Error Example |
 | --- | --- | --- |
-| **Cú pháp** | Mã nguồn có theo ngữ pháp ngôn ngữ? | Thiếu dấu `:` sau `if` trong Python |
-| **Ngữ nghĩa/kiểu ngôn ngữ** | Tên, kiểu và phép toán được hiểu thế nào? | Gọi biến chưa được định nghĩa |
-| **Hành vi thực thi** | Chương trình làm gì với dữ liệu, trạng thái và môi trường? | Chia cho 0, vòng lặp không dừng |
-| **Đặc tả nghiệp vụ** | Kết quả có đúng việc cần giải quyết? | Dùng `>` thay vì `>=` |
-| **Yêu cầu phi chức năng** | Chạy đủ nhanh, an toàn, tiết kiệm bộ nhớ, tin cậy? | O(n²) trên hàng triệu bản ghi, lộ dữ liệu |
+| **Syntax** | Does the source code follow the language grammar? | Missing `:` after `if` in Python |
+| **Language semantics/types** | How are names, types, and operations interpreted? | Referencing an undefined variable |
+| **Execution behavior** | What does the program do with data, state, and environment? | Division by zero, non-terminating loop |
+| **Business specification** | Does the result solve the actual problem? | Using `>` instead of `>=` |
+| **Non-functional requirements** | Is it fast enough, secure, memory-efficient, and reliable? | O(n²) on millions of records, data leak |
 
-**Thông điệp cốt lõi:** cú pháp đúng là **điều kiện cần** để mã được xử lý như chương trình theo ngôn ngữ đã chọn, nhưng **không đủ** để kết luận chương trình đúng yêu cầu.
+**Core message:** valid syntax is a **necessary condition** for code to be processed as a program in the chosen language, but it is **not sufficient** to conclude that the program meets requirements.
 
-## 2. Từ ký tự tới token và cấu trúc cú pháp
+## 2. From Characters to Tokens and Syntactic Structure
 
-Mã nguồn là một dãy ký tự. Bộ phân tích của ngôn ngữ thường đi qua những khái niệm:
+Source code is a sequence of characters. A language's parser pipeline typically goes through these concepts:
 
-1. **Ký tự và cách mã hóa**: tệp được đọc/giải mã thành văn bản.
-2. **Token**: tên biến, số, từ khóa, toán tử, dấu phân cách, chuỗi.
-3. **Cấu trúc ngữ pháp**: tổ hợp token có tạo thành biểu thức/câu lệnh hợp lệ không?
-4. **Cây cú pháp**: cấu trúc mà trình biên dịch hoặc trình thông dịch dùng để xử lý.
+1. **Characters and encoding**: the file is read/decoded into text.
+2. **Tokens**: variable names, numbers, keywords, operators, delimiters, strings.
+3. **Grammatical structure**: does the combination of tokens form a valid expression or statement?
+4. **Syntax tree**: the structure that the compiler or interpreter uses for further processing.
 
-Ví dụ:
+Example:
 
 ~~~python
 total = price * quantity + shipping
 ~~~
 
-Có thể nhận ra các token `total`, `=`, `price`, `*`, `quantity`, `+`, `shipping`. Nhưng một chuỗi token bất kỳ chưa chắc ghép thành câu lệnh hợp lệ.
+We can identify the tokens `total`, `=`, `price`, `*`, `quantity`, `+`, `shipping`. However, an arbitrary sequence of tokens does not necessarily form a valid statement.
 
-### 2.1. Ngữ pháp quy định hình dạng, chưa quy định mục tiêu bài toán
+### 2.1. Grammar Defines Shape, Not the Problem Goal
 
-Một quy tắc minh họa đơn giản, **không phải toàn bộ ngữ pháp Python**:
+A simple illustrative rule, **not the full Python grammar**:
 
 ~~~text
 assignment := NAME "=" expression
@@ -78,99 +78,99 @@ term       := factor (("*" | "/") factor)*
 factor     := NUMBER | NAME | "(" expression ")"
 ~~~
 
-Quy tắc này giúp giải thích vì sao phép nhân có cấu trúc ưu tiên hơn phép cộng trong những biểu thức quen thuộc:
+This rule helps explain why multiplication has higher structural precedence than addition in familiar expressions:
 
 ~~~python
 result_a = 2 + 3 * 4   # 14
 result_b = (2 + 3) * 4 # 20
 ~~~
 
-Hai biểu thức đều hợp cú pháp, nhưng **cây cú pháp khác nhau** dẫn đến **nghĩa tính toán khác nhau**.
+Both expressions are syntactically valid, but **different syntax trees** lead to **different computational meanings**.
 
-### 2.2. Cú pháp thường gồm cả xuống dòng hoặc thụt lề
+### 2.2. Syntax Often Includes Newlines or Indentation
 
-Python dùng thụt lề để nhận biết khối lệnh:
+Python uses indentation to identify code blocks:
 
 ~~~python
 if score >= 60:
-    print("Qua môn")
+    print("Passed")
 else:
-    print("Chưa qua môn")
+    print("Not passed")
 ~~~
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~python
-# Sai cú pháp Python: thiếu dấu ':' sau điều kiện.
+# Python syntax error: missing ':' after condition.
 if score >= 60
-    print("Qua môn")
+    print("Passed")
 ~~~
 
-Bộ phân tích cú pháp có thể báo `SyntaxError` trước khi logic chương trình được thực hiện. Nếu thụt lề không nhất quán, cũng có thể gặp `IndentationError`.
+The parser can report `SyntaxError` before any program logic is executed. If indentation is inconsistent, `IndentationError` can also occur.
 
-**Lưu ý:** mỗi ngôn ngữ có ngữ pháp riêng. Ngoặc nhọn và dấu chấm phẩy hợp lệ trong ngữ cảnh của một số ngôn ngữ khác nhưng không thể bê nguyên cách viết đó sang Python.
+**Note:** every language has its own grammar. Curly braces and semicolons are valid in the context of some other languages, but that style cannot simply be copied verbatim into Python.
 
-## 3. Cú pháp hợp lệ, ngữ nghĩa ngôn ngữ và đặc tả là ba chuyện khác
+## 3. Valid Syntax, Language Semantics, and Specification Are Three Different Things
 
-Xem các ví dụ Python:
+Consider the Python examples:
 
 ~~~python
-# A. Sai cú pháp: không thể phân tích thành câu lệnh Python hợp lệ.
+# A. Syntax error: cannot be parsed into a valid Python statement.
 # if x > 0 print(x)
 
-# B. Hợp cú pháp nhưng gặp lỗi khi chạy tới đây.
+# B. Syntactically valid, but fails at runtime when reaching here.
 x = 0
 # print(10 / x)           # ZeroDivisionError
 
-# C. Hợp cú pháp, có thể chạy thành công, nhưng sai yêu cầu.
+# C. Syntactically valid, can run successfully, but violates requirements.
 def passed_wrong(score: int) -> bool:
-    return score > 60      # Đề bài: từ 60 trở lên.
+    return score > 60      # Problem statement: 60 or higher.
 
-# D. Đáp ứng quy tắc ngưỡng với đầu vào điểm đã hợp lệ.
+# D. Satisfies the threshold rule for already-validated score inputs.
 def passed_threshold(score: int) -> bool:
     return score >= 60
 ~~~
 
-Ví dụ C thường **nguy hiểm hơn lỗi cú pháp**: chương trình không phát cảnh báo, và phần lớn trường hợp thử như 70, 80, 90 có thể vẫn trả kết quả đúng. Chỉ tại **biên 60** mới xuất hiện sai khác.
+Example C is often **more dangerous than a syntax error**: the program produces no warning, and most test cases such as 70, 80, and 90 still return the expected result. Only at the **boundary 60** does the discrepancy appear.
 
-### 3.1. Ma trận nhận diện
+### 3.1. Identification Matrix
 
-| Đoạn mã/trường hợp | Hợp cú pháp? | Thực thi thành công trong trường hợp đó? | Đúng yêu cầu? |
+| Code snippet/case | Syntactically valid? | Executes successfully in that case? | Meets requirements? |
 | --- | :---: | :---: | :---: |
-| Thiếu `:` sau `if` | Không | Không chạy theo cách mong đợi | Không thể đánh giá như một chương trình hợp lệ |
-| `10 / 0` | Có | Không, ném `ZeroDivisionError` | Không nếu hợp đồng yêu cầu trả giá trị bình thường |
-| `score > 60` với `score=60` | Có | Có | **Không** theo đề “từ 60” |
-| `score >= 60` với điểm hợp lệ | Có | Có | Có cho quy tắc ngưỡng đơn giản |
-| `score >= 60` với `score="60"` | Có | Không, phép so sánh string–int lỗi trong Python 3 | Chưa đáp ứng hợp đồng đầu vào tùy ý |
+| Missing `:` after `if` | No | Does not run as expected | Cannot be evaluated as a valid program |
+| `10 / 0` | Yes | No, raises `ZeroDivisionError` | No if the contract requires returning a normal value |
+| `score > 60` with `score=60` | Yes | Yes | **No** per the rule "from 60" |
+| `score >= 60` with valid score | Yes | Yes | Yes for the simple threshold rule |
+| `score >= 60` with `score="60"` | Yes | No, string–int comparison fails in Python 3 | Does not yet satisfy an arbitrary-input contract |
 
-Phát biểu “đúng yêu cầu” phải kèm **phạm vi đầu vào và hậu điều kiện**. Hàm D không có chức năng xác thực kiểu hoặc miền điểm; nó chỉ đúng với phần yêu cầu đã nêu khi đầu vào được bảo đảm hợp lệ.
+Saying "meets requirements" must include the **input domain and postconditions**. Function D does not validate types or score ranges; it is only correct for the stated requirement when inputs are guaranteed valid.
 
-## 4. Ngữ nghĩa nghĩa là gì?
+## 4. What Does Semantics Mean?
 
-**Ngữ nghĩa của ngôn ngữ lập trình** mô tả cách một biểu thức hoặc câu lệnh được hiểu và thực hiện trong một mô hình.
+**Programming language semantics** describes how an expression or statement is interpreted and executed within a model.
 
-Ví dụ, với Python:
+For example, in Python:
 
-- `x = 5`: gán/buộc tên `x` tới một giá trị đối tượng.
-- `x + 1`: tính phép cộng theo quy tắc của kiểu dữ liệu.
-- `if condition: ...`: quyết định nhánh theo giá trị chân lý của điều kiện.
-- `while condition: ...`: lặp khi điều kiện còn đúng và đánh giá lại sau mỗi lượt.
-- `return value`: kết thúc lời gọi hàm hiện tại với giá trị trả về.
-- `raise Error(...)`: phát ngoại lệ và chuyển điều khiển theo cơ chế xử lý ngoại lệ.
+- `x = 5`: assigns/binds the name `x` to an object value.
+- `x + 1`: computes addition according to the rules of the data types.
+- `if condition: ...`: chooses a branch based on the truthiness value of the condition.
+- `while condition: ...`: loops while the condition remains true and re-evaluates it on each iteration.
+- `return value`: terminates the current function call with a return value.
+- `raise Error(...)`: raises an exception and transfers control according to the exception-handling mechanism.
 
-### 4.1. Ngữ nghĩa không chỉ là “kết quả được in ra”
+### 4.1. Semantics Is Not Just "What Gets Printed"
 
-Một chương trình có thể:
+A program can:
 
-- Trả giá trị.
-- Thay đổi danh sách được truyền vào.
-- Ghi tệp.
-- Gửi yêu cầu mạng.
-- Thay đổi hàng trong cơ sở dữ liệu.
-- Ném ngoại lệ.
-- Không kết thúc.
+- Return a value.
+- Mutate a list passed into it.
+- Write to a file.
+- Send a network request.
+- Modify rows in a database.
+- Raise an exception.
+- Never terminate.
 
-Tất cả đều là **hành vi quan sát được** và có thể quan trọng với đặc tả.
+All of these are **observable behaviors** and can matter to the specification.
 
 ~~~python
 def append_item(items: list[int], value: int) -> None:
@@ -180,25 +180,25 @@ def append_item(items: list[int], value: int) -> None:
 data = [1, 2]
 result = append_item(data, 3)
 
-assert data == [1, 2, 3]  # Danh sách bị thay đổi.
-assert result is None     # Không trả danh sách mới.
+assert data == [1, 2, 3]  # The list was mutated.
+assert result is None     # Did not return a new list.
 ~~~
 
-Nếu yêu cầu là “trả một danh sách mới và không sửa đầu vào”, đoạn mã này **sai yêu cầu** dù chạy thành công. Khi đánh giá tính đúng, cần xét **giá trị trả về và tác dụng phụ**.
+If the requirement is "return a new list without modifying the input", this code **violates requirements** even though it runs successfully. When evaluating correctness, we must consider both **return values and side effects**.
 
-### 4.2. Ba cách thường dùng để mô tả ngữ nghĩa
+### 4.2. Three Common Ways to Describe Semantics
 
-| Cách tiếp cận | Ý tưởng | Câu hỏi phù hợp |
+| Approach | Idea | Appropriate Question |
 | --- | --- | --- |
-| **Ngữ nghĩa thao tác** (*operational semantics*) | Chương trình biến đổi trạng thái qua các bước | “Sau lệnh này, biến và bộ nhớ đổi ra sao?” |
-| **Ngữ nghĩa biểu thị** (*denotational semantics*) | Gán cho chương trình một đối tượng/ánh xạ toán học | “Chương trình này tính hàm nào?” |
-| **Ngữ nghĩa tiên đề** (*axiomatic semantics*) | Dùng tiền điều kiện, hậu điều kiện và lập luận logic | “Nếu đầu vào thỏa P, sau khi chạy có bảo đảm Q?” |
+| **Operational semantics** | A program transforms state step by step | "After this statement, how do variables and memory change?" |
+| **Denotational semantics** | Assigns a mathematical object/mapping to a program | "Which function does this program compute?" |
+| **Axiomatic semantics** | Uses preconditions, postconditions, and logical reasoning | "If input satisfies P, is Q guaranteed after execution?" |
 
-Đối với người mới, ta có thể bắt đầu bằng **lần vết trạng thái**, sau đó chuyển sang **hợp đồng hàm** và **bất biến** để lập luận tổng quát.
+For beginners, we can start with **state tracing**, then move on to **function contracts** and **invariants** for general reasoning.
 
-## 5. Lần vết trạng thái: mã nguồn mô tả phép biến đổi nào?
+## 5. State Tracing: What Transformation Does the Source Code Describe?
 
-Xem:
+Consider:
 
 ~~~python
 x = 2
@@ -207,51 +207,51 @@ x = y * 2
 print(x, y)
 ~~~
 
-Một cách lần vết:
+One way to trace it:
 
-| Bước | Câu lệnh vừa chạy | `x` | `y` | Ghi chú |
+| Step | Statement just executed | `x` | `y` | Notes |
 | ---: | --- | ---: | ---: | --- |
-| 0 | Chưa chạy | — | — | Chưa có binding trong phạm vi minh họa |
-| 1 | `x = 2` | 2 | — | Buộc x tới 2 |
-| 2 | `y = x + 3` | 2 | 5 | Đánh giá x trước khi gán y |
-| 3 | `x = y * 2` | 10 | 5 | Tên x được gán lại |
-| 4 | `print(x, y)` | 10 | 5 | In `10 5` |
+| 0 | Not yet run | — | — | No bindings yet in the illustrative scope |
+| 1 | `x = 2` | 2 | — | Bind x to 2 |
+| 2 | `y = x + 3` | 2 | 5 | Evaluate x before assigning y |
+| 3 | `x = y * 2` | 10 | 5 | Rebind name x |
+| 4 | `print(x, y)` | 10 | 5 | Prints `10 5` |
 
-Một lỗi khi đọc mã là **hiểu phép gán như phương trình toán học bất biến**. Trong đại số, `x = x + 1` là phương trình vô nghiệm với số thực. Trong lập trình, `x += 1` thường có nghĩa **đọc giá trị x hiện tại, cộng 1, rồi cập nhật x** theo quy tắc của ngôn ngữ.
+A common mistake when reading code is **treating assignment like an immutable mathematical equation**. In algebra, `x = x + 1` has no real-number solution. In programming, `x += 1` typically means **read the current value of x, add 1, and update x** according to the language's rules.
 
-### 5.1. Giá trị và biến không phải cùng khái niệm
+### 5.1. Values and Variables Are Not the Same Concept
 
-Trong Python, tên thường **tham chiếu tới đối tượng**, không phải ô chứa số theo cách mô tả vật lý đơn giản. Với đối tượng bất biến như `int`, phép gán `x = x + 1` ràng buộc tên x tới một số nguyên mới hoặc giá trị tương ứng. Với đối tượng có thể thay đổi như `list`, một phép thao tác trên đối tượng có thể tác động tới nhiều tên đang tham chiếu cùng nó.
+In Python, names typically **refer to objects**, rather than being simple physical boxes holding numbers. For immutable objects such as `int`, the assignment `x = x + 1` binds the name x to a new integer object or corresponding value. For mutable objects such as `list`, an operation on the object can affect multiple names referring to the same object.
 
-Ngữ nghĩa chính xác của phép toán còn phụ thuộc kiểu dữ liệu và cách ngôn ngữ định nghĩa toán tử đó.
+The exact semantics of an operation also depend on the data type and how the language defines that operator.
 
-## 6. Thứ tự đánh giá và dấu ngoặc có thể đổi nghĩa
+## 6. Evaluation Order and Parentheses Can Change Meaning
 
 ~~~python
-a = 10 - 3 - 2       # 5: phép trừ kết hợp trái.
+a = 10 - 3 - 2       # 5: subtraction is left-associative.
 b = 10 - (3 - 2)     # 9
 c = 2 + 3 * 4        # 14
 d = (2 + 3) * 4      # 20
 ~~~
 
-Tất cả đều hợp cú pháp. **Quy tắc ưu tiên toán tử**, **tính kết hợp** và **thứ tự đánh giá** giúp xác định kết quả.
+All of these are syntactically valid. **Operator precedence rules**, **associativity**, and **evaluation order** determine the result.
 
-### 6.1. Chia lấy phần nguyên và chia thực
+### 6.1. Floor Division and True Division
 
 ~~~python
 assert 7 / 2 == 3.5
 assert 7 // 2 == 3
-assert -7 // 2 == -4  # Python làm tròn xuống âm vô cực.
+assert -7 // 2 == -4  # Python rounds down toward negative infinity.
 ~~~
 
-Nếu yêu cầu “chia thành các nhóm không quá 2 người”, dùng `n // 2` cho n lẻ sẽ **thiếu một nhóm**. Đề bài này cần số nhóm là \(\lceil n/2 \rceil\), có thể tính với n nguyên không âm:
+If the requirement is "divide into groups of at most 2 people", using `n // 2` for odd n will **be short one group**. This problem requires \(\lceil n/2 \rceil\) groups, which can be computed for non-negative integers n as:
 
 ~~~python
 def groups_needed(n: int, group_size: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
     if type(group_size) is not int or group_size <= 0:
-        raise ValueError("group_size phải là số nguyên dương")
+        raise ValueError("group_size must be a positive integer")
     return (n + group_size - 1) // group_size
 
 
@@ -260,9 +260,9 @@ assert groups_needed(8, 2) == 4
 assert groups_needed(0, 2) == 0
 ~~~
 
-Cú pháp của `//` không cho biết liệu nó có phù hợp với **mục tiêu làm tròn** của người dùng hay không.
+The syntax of `//` does not tell you whether it matches the user's **rounding goal**.
 
-### 6.2. Logic ngắn mạch (*short-circuit*)
+### 6.2. Short-Circuit Logic
 
 ~~~python
 def valid_ratio(numerator: float, denominator: float) -> bool:
@@ -273,11 +273,11 @@ assert valid_ratio(3, 4) is True
 assert valid_ratio(1, 0) is False
 ~~~
 
-Trong Python, `and` đánh giá vế trái trước; nếu vế trái là falsy thì không đánh giá vế phải. Nhờ đó khi mẫu số bằng 0, phép chia không xảy ra.
+In Python, `and` evaluates the left-hand side first; if the left-hand side is falsy, the right-hand side is not evaluated. Because of this, when the denominator is 0, the division does not happen.
 
-**Lưu ý:** `and` và `or` trong Python trả về **một trong các toán hạng**, không nhất thiết trả kiểu `bool`. Trong hàm trên, các toán hạng đều là kết quả so sánh Boolean nên kết quả là Boolean.
+**Note:** `and` and `or` in Python return **one of their operands**, not necessarily a `bool`. In the function above, both operands are Boolean comparison results, so the result is a Boolean.
 
-## 7. Kiểu dữ liệu ảnh hưởng ngữ nghĩa của cùng một toán tử
+## 7. Data Types Affect the Semantics of the Same Operator
 
 ~~~python
 assert 2 + 3 == 5
@@ -285,18 +285,18 @@ assert "2" + "3" == "23"
 assert [2] + [3] == [2, 3]
 ~~~
 
-Toán tử `+` có các hành vi khác nhau theo kiểu toán hạng. Cũng không phải mọi cặp kiểu đều có phép cộng hợp lệ:
+The `+` operator behaves differently depending on operand types. Nor does every pair of types have a valid addition operation:
 
 ~~~python
-# Python 3: hợp cú pháp nhưng gây TypeError khi thực thi.
+# Python 3: syntactically valid, but raises TypeError at runtime.
 # result = "2" + 3
 ~~~
 
-### 7.1. Kiểm tra kiểu tĩnh và động
+### 7.1. Static and Dynamic Type Checking
 
-**Kiểm tra kiểu tĩnh** (*static type checking*) xét các ràng buộc kiểu trước khi chạy chương trình, theo quy tắc của ngôn ngữ và công cụ. **Kiểm tra kiểu động** (*dynamic type checking*) xác định tính hợp lệ của thao tác với những giá trị thực tại thời điểm chạy.
+**Static type checking** examines type constraints before running the program, according to the rules of the language and tooling. **Dynamic type checking** determines the validity of an operation against actual values at runtime.
 
-Python có cơ chế kiểu động; các **type hint** có ích cho tài liệu, IDE và các công cụ như mypy/Pyright nhưng **thông thường không được Python tự ép thực thi ở ranh giới gọi hàm**.
+Python uses dynamic typing; **type hints** are useful for documentation, IDEs, and tools like mypy/Pyright, but **are normally not enforced by Python itself at function call boundaries**.
 
 ~~~python
 def double(value: int) -> int:
@@ -304,48 +304,48 @@ def double(value: int) -> int:
 
 
 assert double(3) == 6
-assert double("ha") == "haha"  # Python vẫn có thể chạy.
+assert double("ha") == "haha"  # Python can still run this.
 ~~~
 
-Đoạn gọi với chuỗi **vi phạm ý định kiểu của hàm**, nhưng không nhất thiết bị Python chặn khi chạy; toán tử nhân chuỗi với số nguyên vẫn có ngữ nghĩa hợp lệ.
+Calling with a string **violates the function's type intent**, yet Python does not necessarily block it at runtime; multiplying a string by an integer still has valid semantics.
 
-Một bộ kiểm tra kiểu tĩnh có thể cảnh báo lời gọi ấy nếu biết kiểu đối số. **Kiểu tĩnh giúp loại một lớp lỗi**, nhưng không chứng minh kết quả đúng về nghiệp vụ.
+A static type checker can warn about that call if it knows the argument type. **Static types eliminate a class of errors**, but they do not prove business correctness.
 
-### 7.2. Mã well-typed vẫn có thể sai yêu cầu
+### 7.2. Well-Typed Code Can Still Violate Requirements
 
 ~~~python
 def calculate_discount(price: int) -> int:
-    return price + 10  # Sai nếu đặc tả là giảm giá 10 đơn vị.
+    return price + 10  # Wrong if the spec is a discount of 10 units.
 ~~~
 
-Kiểu đầu vào và đầu ra đều là `int`; không có gì trong type hint buộc phép toán phải là `-` thay vì `+`.
+Both input and output types are `int`; nothing in the type hints forces the operator to be `-` instead of `+`.
 
-### 7.3. Boolean là trường hợp cần lưu ý ở Python
+### 7.3. Booleans Are a Caveat in Python
 
 ~~~python
 assert isinstance(True, int) is True
 assert (type(True) is int) is False
 ~~~
 
-Trong Python, `bool` là lớp con của `int`. Nếu hợp đồng yêu cầu **điểm là số nguyên thực sự, không nhận true/false**, cần kiểm tra phù hợp:
+In Python, `bool` is a subclass of `int`. If the contract requires **a score to be a true integer, rejecting true/false**, an appropriate check is needed:
 
 ~~~python
 def validate_score(score: object) -> int:
     if type(score) is not int:
-        raise TypeError("score phải là integer, không phải bool")
+        raise TypeError("score must be an integer, not a bool")
     if not 0 <= score <= 100:
-        raise ValueError("score phải nằm trong [0, 100]")
+        raise ValueError("score must be in [0, 100]")
     return score
 ~~~
 
-Một mô hình kiểu tốt giúp kiểm tra cấu trúc dữ liệu, nhưng cần bổ sung **miền giá trị** và **quy tắc nghiệp vụ**.
+A good type model helps check data structure, but still needs **value domains** and **business rules**.
 
-## 8. Bằng nhau về giá trị, đồng nhất đối tượng và dữ liệu có thể thay đổi
+## 8. Value Equality, Object Identity, and Mutable Data
 
-Python phân biệt:
+Python distinguishes:
 
-- `a == b`: hai giá trị được xem là bằng nhau theo định nghĩa của kiểu.
-- `a is b`: hai tên có đang trỏ tới **cùng một đối tượng** không?
+- `a == b`: whether two values are considered equal according to the type's definition.
+- `a is b`: whether two names point to the **exact same object**.
 
 ~~~python
 a = [1, 2]
@@ -361,20 +361,20 @@ assert a == [1, 2, 3]
 assert b == [1, 2]
 ~~~
 
-Việc hai danh sách có nội dung bằng nhau không có nghĩa chúng là cùng một đối tượng. Nếu một hàm vô tình sửa danh sách được tham chiếu bởi nhiều nơi, chương trình có thể gây ra **tác dụng phụ không mong muốn**.
+Two lists having equal contents does not mean they are the same object. If a function accidentally modifies a list referenced in multiple places, the program can cause **unintended side effects**.
 
-### 8.1. Bẫy đối số mặc định có thể thay đổi
+### 8.1. Mutable Default Argument Trap
 
 ~~~python
-# Sai khi muốn mỗi lần gọi có danh sách riêng:
+# Wrong when you want each call to get its own list:
 def add_wrong(item, bucket=[]):
     bucket.append(item)
     return bucket
 ~~~
 
-Danh sách mặc định được tạo **khi định nghĩa hàm**, không tạo lại mỗi lần gọi. Vì thế những lời gọi không truyền `bucket` có thể chia sẻ cùng danh sách.
+The default list is created **when the function is defined**, not recreated on each call. Therefore, calls that omit `bucket` can share the same list.
 
-Cách viết rõ ràng:
+A clear alternative:
 
 ~~~python
 def add_item(item, bucket=None):
@@ -388,11 +388,11 @@ assert add_item(1) == [1]
 assert add_item(2) == [2]
 ~~~
 
-Cả hai cách đều **hợp cú pháp**. Chỉ cách thứ hai đáp ứng đặc tả “mỗi lần gọi mặc định dùng danh sách mới”.
+Both versions are **syntactically valid**. Only the second satisfies the specification "each call uses a new list by default".
 
-## 9. “Chạy không lỗi” không đồng nghĩa đúng giá trị trả về
+## 9. "Runs Without Errors" Does Not Mean the Return Value Is Correct
 
-Xét hai hàm:
+Consider two functions:
 
 ~~~python
 def average_wrong(numbers: list[int]) -> float:
@@ -401,76 +401,76 @@ def average_wrong(numbers: list[int]) -> float:
 
 def average_correct(numbers: list[int]) -> float:
     if not numbers:
-        raise ValueError("Không tính trung bình danh sách rỗng")
+        raise ValueError("Cannot compute average of an empty list")
     return sum(numbers) / len(numbers)
 ~~~
 
-`average_wrong([4, 6])` trả \(10/3\), một con số hợp lệ và không tạo ngoại lệ, nhưng **trung bình cộng yêu cầu là 5**.
+`average_wrong([4, 6])` returns \(10/3\), a valid number with no exception raised, yet **the required arithmetic mean is 5**.
 
-Hàm `average_correct` kiểm tra trường hợp rỗng trước khi chia. Nếu đặc tả muốn trả `None` cho danh sách rỗng thay vì ném lỗi, cần sửa hợp đồng và cách hiện thực tương ứng. **Không có quy tắc trả lỗi phổ quát cho mọi nghiệp vụ.**
+`average_correct` checks the empty case before dividing. If the specification requires returning `None` for an empty list instead of raising an error, the contract and implementation must be adjusted accordingly. **There is no universal error-return rule for every business domain.**
 
-### 9.1. Đầu ra có thể sai dù mọi phép tính từng bước đều hợp lệ
+### 9.1. Output Can Be Wrong Even When Every Step Is Valid
 
 ~~~python
 def total_price_wrong(unit_price: int, quantity: int) -> int:
     return unit_price + quantity
 ~~~
 
-Toán tử `+` được dùng hoàn toàn hợp lệ trên hai số nguyên, nhưng nếu yêu cầu “tổng tiền = đơn giá × số lượng”, công thức đúng phải dùng phép nhân.
+The `+` operator is used completely validly on two integers, but if the requirement is "total price = unit price × quantity", the correct formula must use multiplication.
 
-Lỗi ở đây **không thuộc cú pháp của ngôn ngữ**; nó thuộc về **ánh xạ từ mô tả bài toán sang thuật toán**.
+The error here **does not belong to language syntax**; it belongs to the **mapping from the problem description to the algorithm**.
 
-## 10. Viết đặc tả đủ rõ trước khi lập trình
+## 10. Write a Clear Enough Specification Before Coding
 
-Để kiểm tra đúng/sai, trước hết phải biết **thế nào là đúng**. Một đặc tả tốt thường trả lời:
+To check true/false correctness, we first have to know **what counts as correct**. A good specification usually answers:
 
-1. **Dữ liệu vào là gì?** Kiểu, đơn vị, miền giá trị, trường bắt buộc/tùy chọn.
-2. **Dữ liệu ra là gì?** Kiểu, ý nghĩa và cách biểu diễn kết quả.
-3. **Quan hệ vào–ra nào phải đúng?** Công thức, điều kiện biên, thứ tự.
-4. **Lỗi xử lý ra sao?** Ngoại lệ, giá trị báo lỗi, mã HTTP, log.
-5. **Có được thay đổi trạng thái không?** Sửa input, ghi DB, phát sự kiện.
-6. **Có giới hạn tài nguyên không?** Thời gian, RAM, kích thước payload.
-7. **Có yêu cầu an toàn hoặc quyền truy cập không?**
+1. **What is the input data?** Types, units, value domains, required/optional fields.
+2. **What is the output data?** Types, meaning, and representation of the result.
+3. **Which input–output relationship must hold?** Formulas, boundary conditions, ordering.
+4. **How are errors handled?** Exceptions, error values, HTTP status codes, logs.
+5. **Can state be modified?** Mutating inputs, writing to DB, emitting events.
+6. **Are there resource limits?** Time, RAM, payload size.
+7. **Are there security or access-control requirements?**
 
-### 10.1. Tiền điều kiện và hậu điều kiện
+### 10.1. Preconditions and Postconditions
 
-Ví dụ yêu cầu tính điểm đạt:
+Example requirement for checking a passing score:
 
-**Tiền điều kiện (P):**
+**Preconditions (P):**
 
-- `score` là số nguyên (không phải Boolean).
+- `score` is an integer (not a Boolean).
 - `0 <= score <= 100`.
-- Ngưỡng đạt cố định 60 cho ví dụ này.
+- Passing threshold is fixed at 60 for this example.
 
-**Hậu điều kiện (Q):**
+**Postconditions (Q):**
 
-- Kết quả là `bool`.
-- Kết quả `True` **khi và chỉ khi** `score >= 60`.
-- Hàm không thay đổi trạng thái bên ngoài.
+- Result is a `bool`.
+- Result is `True` **if and only if** `score >= 60`.
+- The function does not modify any external state.
 
-### 10.2. Đừng suy đặc tả từ mã đang có lỗi
+### 10.2. Do Not Infer the Specification from Buggy Code
 
-Nếu code dùng `score > 60`, không thể lấy code làm “nguồn chân lý” rồi tuyên bố “60 không đỗ”. Cần một tài liệu/tiêu chí chấp nhận hoặc quyết định nghiệp vụ có thẩm quyền để xác định **ngưỡng 60 có bao gồm hay không**.
+If code uses `score > 60`, you cannot treat the code as the "source of truth" and declare "60 does not pass". You need an authoritative specification/acceptance criterion or business decision to determine **whether the threshold 60 is inclusive or not**.
 
-Khi đề bài bằng lời mơ hồ như “điểm trên 60 là đạt” khác với “từ 60 trở lên là đạt”, phải làm rõ nghĩa trước khi chọn toán tử. Hai câu đó có thể dẫn tới **hai đặc tả khác nhau**.
+When a verbal problem statement is ambiguous—such as "a score above 60 passes" versus "60 and above passes"—its meaning must be clarified before choosing the operator. Those two sentences can lead to **two different specifications**.
 
-## 11. Ví dụ xuyên suốt: hàm xét qua môn có hợp đồng
+## 11. Running Example: A Pass-Checking Function with a Contract
 
-Trong bài, ta chọn quy tắc minh họa:
+In this lesson, we choose an illustrative rule:
 
-- Điểm là **số nguyên từ 0 đến 100**, không nhận `bool`.
-- Đạt nếu và chỉ nếu `score >= 60`.
-- Hàm chỉ kiểm tra điểm, **không** quyết định học viên có đủ điều kiện dự thi, nộp bài đúng hạn hay các quy định đào tạo khác.
-- Điểm không hợp lệ phải báo lỗi, **không** tự động chuyển thành 0.
+- A score is an **integer from 0 to 100**, rejecting `bool`.
+- Passing holds if and only if `score >= 60`.
+- The function only checks the score; it does **not** decide whether the student is eligible to sit the exam, submitted on time, or satisfied other academic regulations.
+- Invalid scores must raise an error, **not** be silently converted to 0.
 
-### 11.1. Hiện thực phù hợp với đặc tả
+### 11.1. Implementation Matching the Specification
 
 ~~~python
 def passed_course(score: int) -> bool:
     if type(score) is not int:
-        raise TypeError("score phải là số nguyên, không nhận bool")
+        raise TypeError("score must be an integer, not bool")
     if not 0 <= score <= 100:
-        raise ValueError("score phải nằm trong [0, 100]")
+        raise ValueError("score must be in [0, 100]")
     return score >= 60
 
 
@@ -481,57 +481,57 @@ assert passed_course(61) is True
 assert passed_course(100) is True
 ~~~
 
-### 11.2. Ba loại “đúng” đối với hàm trên
+### 11.2. Three Kinds of "Correct" for the Function Above
 
-| Mức | Điều gì được bảo đảm? | Điều gì **chưa** được bảo đảm? |
+| Level | What is guaranteed? | What is **not** yet guaranteed? |
 | --- | --- | --- |
-| Hợp cú pháp | Trình phân tích Python đọc được định nghĩa | Không nói gì về công thức đạt |
-| Hợp đồng kiểu/miền | Hàm tự từ chối kiểu hoặc điểm ngoài miền | Chưa kiểm tra các quy tắc học vụ khác |
-| Đúng quy tắc ngưỡng | Với điểm hợp lệ, trả `True` iff điểm ≥ 60 | Chưa chứng minh tính đúng của cả hệ thống |
+| Syntactically valid | The Python parser can read the definition | Says nothing about the passing formula |
+| Type/domain contract | The function rejects invalid types or out-of-range scores | Does not check other academic rules |
+| Correct threshold rule | For valid scores, returns `True` iff score ≥ 60 | Does not prove correctness of the entire system |
 
-Một hàm đơn giản, đúng quy tắc ngưỡng, vẫn có thể bị **dùng sai ngữ cảnh** nếu hệ thống bỏ qua những điều kiện nghiệp vụ khác như học viên chưa hoàn thành học phần bắt buộc.
+A simple function that implements the threshold rule accurately can still be **used in the wrong context** if the system ignores other business conditions, such as a student not completing a prerequisite course.
 
-### 11.3. Xử lý lỗi có thuộc đầu ra không?
+### 11.3. Is Error Handling Part of the Output?
 
-Có. Nếu hợp đồng nêu “điểm ngoài [0, 100] phải bị từ chối”, ném `ValueError` là một hành vi có thể phù hợp. Nếu API công khai yêu cầu trả JSON lỗi với mã `INVALID_SCORE`, một lớp ranh giới có thể **chuyển ngoại lệ thành phản hồi hợp đồng**.
+Yes. If the contract states "scores outside [0, 100] must be rejected", raising `ValueError` can be an appropriate behavior. If a public API requires returning an error JSON with code `INVALID_SCORE`, a boundary layer can **translate the exception into the contract response**.
 
-Không nên dùng `except Exception: return False` cho mọi lỗi: cách đó có thể che cả lỗi lập trình hoặc lỗi hệ thống thành kết luận “trượt”, làm sai dữ liệu nghiệp vụ.
+You should avoid `except Exception: return False` for all errors: that can mask programming bugs or system failures as a "failed" grade, corrupting business data.
 
-## 12. Phản ví dụ và kiểm thử trường hợp biên
+## 12. Counterexamples and Boundary-Case Testing
 
-Để chứng minh một hiện thực **sai**, thường chỉ cần **một đầu vào hợp lệ** mà kết quả trái đặc tả. Đầu vào ấy gọi là *phản ví dụ*.
+To prove an implementation **wrong**, you typically only need **one valid input** whose result violates the specification. That input is called a *counterexample*.
 
-Với hàm sai `score > 60`, phản ví dụ là `score=60`.
+For the buggy function `score > 60`, a counterexample is `score=60`.
 
 ~~~python
 def passed_wrong(score: int) -> bool:
     return score > 60
 
 
-assert passed_wrong(70) is True    # Vẫn trùng với yêu cầu.
-assert passed_wrong(60) is False   # Trái với yêu cầu.
+assert passed_wrong(70) is True    # Still matches the requirement.
+assert passed_wrong(60) is False   # Violates the requirement.
 ~~~
 
-### 12.1. Kiểm thử theo lớp tương đương
+### 12.1. Equivalence Partition Testing
 
-Ta chia miền đầu vào thành những nhóm có hành vi mong đợi tương tự:
+We partition the input domain into groups with similar expected behavior:
 
-| Lớp đầu vào | Ví dụ | Kỳ vọng |
+| Input partition | Examples | Expected |
 | --- | --- | --- |
-| Điểm hợp lệ dưới ngưỡng | 0, 30, 59 | `False` |
-| Đúng ngưỡng | 60 | `True` |
-| Trên ngưỡng | 61, 85, 100 | `True` |
-| Điểm âm | -1 | `ValueError` |
-| Vượt 100 | 101 | `ValueError` |
-| Sai kiểu số nguyên | `"60"`, `60.0`, `True`, `None` | `TypeError` |
+| Valid score below threshold | 0, 30, 59 | `False` |
+| Exact threshold | 60 | `True` |
+| Above threshold | 61, 85, 100 | `True` |
+| Negative score | -1 | `ValueError` |
+| Above 100 | 101 | `ValueError` |
+| Non-integer type | `"60"`, `60.0`, `True`, `None` | `TypeError` |
 
-### 12.2. Kiểm thử sát biên (*boundary-value analysis*)
+### 12.2. Boundary-Value Analysis
 
-Với điều kiện `score >= 60`, ba giá trị **59, 60, 61** có giá trị đặc biệt: chúng phân biệt `>` với `>=` và phát hiện một số lỗi *off-by-one*.
+With the condition `score >= 60`, the three values **59, 60, 61** are especially valuable: they distinguish `>` from `>=` and catch certain *off-by-one* errors.
 
-Tương tự, với giới hạn 0..100, nên thử -1, 0, 1 và 99, 100, 101. Những điểm biên thường có xác suất bộc lộ lỗi cao hơn việc chỉ thử 50 hoặc 80.
+Similarly, for the 0..100 bounds, we should test -1, 0, 1 and 99, 100, 101. Boundary points generally have a higher probability of exposing bugs than testing only 50 or 80.
 
-### 12.3. Kiểm thử lỗi theo hợp đồng
+### 12.3. Contract Error Testing
 
 ~~~python
 def expect_error(exc_type, value):
@@ -540,7 +540,7 @@ def expect_error(exc_type, value):
     except exc_type:
         return
     raise AssertionError(
-        f"Thiếu ngoại lệ {exc_type.__name__} cho {value!r}"
+        f"Missing exception {exc_type.__name__} for {value!r}"
     )
 
 
@@ -552,29 +552,29 @@ expect_error(TypeError, True)
 expect_error(TypeError, None)
 ~~~
 
-Các đoạn `assert` trong bài là **mã minh họa để học viên tự thực hành**, không phải báo cáo rằng đã chạy kiểm thử trong dự án.
+The `assert` snippets in this lesson are **illustrative code for learners to practice on**, not a claim that a test suite was executed in a project.
 
-## 13. Kiểm thử nhiều trường hợp không tương đương với chứng minh tổng quát
+## 13. Testing Many Cases Is Not Equivalent to a General Proof
 
-Giả sử hàm có vô số đầu vào (như danh sách số nguyên tùy độ dài). Dù kiểm thử một triệu danh sách, vẫn có thể tồn tại danh sách **chưa được thử** làm chương trình trả sai.
+Suppose a function has infinitely many inputs (such as lists of integers of arbitrary length). Even if you test one million lists, an **untested** list may still exist that makes the program return the wrong answer.
 
-Cần phân biệt:
+We must distinguish:
 
-- **Ví dụ kiểm thử**: minh họa hành vi trên tập đầu vào cụ thể.
-- **Kiểm thử tính chất**: tạo nhiều đầu vào và kiểm tra một quy luật chung.
-- **Kiểm thử vi sai**: so với một triển khai tham chiếu độc lập.
-- **Chứng minh**: lập luận rằng điều kiện đúng cho **mọi đầu vào thuộc miền đã định**, theo giả định mô hình.
+- **Example-based tests**: illustrate behavior on specific inputs.
+- **Property-based tests**: generate many inputs and verify a general rule.
+- **Differential testing**: compare against an independent reference implementation.
+- **Proof**: argue that the condition holds for **every input in the defined domain**, under the model's assumptions.
 
-### 13.1. Kiểm thử theo tính chất
+### 13.1. Property-Based Testing
 
-Ví dụ với danh sách số nguyên, nếu hàm `sum_list` được thiết kế để tính tổng:
+For example, with lists of integers, if `sum_list` is designed to compute the sum:
 
 \[
 \operatorname{sum\_list}(a \mathbin{+\!\!+} b)
 =\operatorname{sum\_list}(a)+\operatorname{sum\_list}(b),
 \]
 
-trong đó \(\mathbin{+\!\!+}\) ký hiệu **nối danh sách**, không phải cộng từng phần tử. Đây là **tính chất tuyến tính theo phép nối danh sách** trong toán học số nguyên.
+where \(\mathbin{+\!\!+}\) denotes **list concatenation**, not element-wise addition. This is the **linearity property over list concatenation** in integer arithmetic.
 
 ~~~python
 def sum_list(values: list[int]) -> int:
@@ -590,36 +590,36 @@ assert sum_list([1, 2] + [3, 4]) == (
 )
 ~~~
 
-Một bộ sinh dữ liệu có thể tự động thử nhiều cặp danh sách. Nhưng việc mọi ca đã thử vượt qua kiểm thử **chưa chứng minh được** hàm đúng cho mọi danh sách.
+A data generator can automatically test many pairs of lists. Still, passing all tested cases **does not prove** the function is correct for every possible list.
 
-### 13.2. Oracle: lấy đâu làm chuẩn đúng?
+### 13.2. Oracle: Where Does the Expected Truth Come From?
 
-Muốn phát hiện lỗi, kiểm thử phải có **kết quả kỳ vọng độc lập**. Nếu test tính expected bằng cách gọi chính hàm đang test, kiểm thử không có sức phát hiện sai công thức.
+To detect errors, tests must have an **independent expected result**. If a test computes the expected value by calling the very function under test, the test cannot detect a wrong formula.
 
-Nguồn chuẩn có thể là:
+An oracle can come from:
 
-- Ví dụ tính tay từ đặc tả.
-- Một thuật toán tham chiếu đơn giản, đã được kiểm tra độc lập.
-- Bất biến hoặc tính chất toán học.
-- Hợp đồng nghiệp vụ được chấp thuận.
+- Hand-calculated examples from the specification.
+- A simple reference algorithm that has been independently verified.
+- Mathematical invariants or properties.
+- Approved business contracts.
 
-Trong nhiều bài toán khó, **xác định oracle đúng** cũng là một nhiệm vụ thiết kế quan trọng.
+In many hard problems, **determining a valid oracle** is itself an important design task.
 
-## 14. Lập luận bằng tiền điều kiện, hậu điều kiện và bất biến
+## 14. Reasoning with Preconditions, Postconditions, and Invariants
 
-Một cách diễn đạt phổ biến là **bộ ba Hoare**:
+A common notation is the **Hoare triple**:
 
 \[
 \{P\}\ C\ \{Q\}.
 \]
 
-- \(P\): tiền điều kiện.
-- \(C\): câu lệnh hoặc chương trình.
-- \(Q\): hậu điều kiện được bảo đảm **nếu C kết thúc bình thường** từ một trạng thái thỏa P (cách hiểu của tính đúng bộ phận).
+- \(P\): precondition.
+- \(C\): statement or program.
+- \(Q\): postcondition guaranteed **if C terminates normally** from a state satisfying P (the partial-correctness interpretation).
 
-Nếu còn chứng minh **chương trình kết thúc** trên mọi đầu vào trong miền P, ta có thể đạt **tính đúng toàn phần** (*total correctness*) đối với hợp đồng ấy.
+If we also prove that **the program terminates** on every input in domain P, we can achieve **total correctness** with respect to that contract.
 
-### 14.1. Ví dụ bất biến của vòng lặp tính tổng
+### 14.1. Loop Invariant Example for Summation
 
 ~~~python
 def sum_prefix(values: list[int]) -> int:
@@ -631,53 +631,53 @@ def sum_prefix(values: list[int]) -> int:
     return total
 ~~~
 
-Bất biến sau mỗi lượt kiểm tra điều kiện:
+Invariant after each condition check:
 
 \[
 0\le index\le n
-\quad\text{và}\quad
+\quad\text{and}\quad
 total=\sum_{j=0}^{index-1}values[j],
 \]
 
-với \(n=\operatorname{len}(values)\) và tổng của dãy rỗng bằng 0.
+with \(n=\operatorname{len}(values)\) and the sum of an empty sequence equal to 0.
 
-**Khởi tạo:** `index=0`, `total=0`; tổng của 0 phần tử đầu là 0.
+**Initialization:** `index=0`, `total=0`; the sum of the first 0 elements is 0.
 
-**Duy trì:** nếu `index<n`, vòng lặp cộng phần tử thứ `index` rồi tăng chỉ số lên 1. Vì thế tổng đang lưu vẫn bằng tổng của số phần tử đầu tương ứng với chỉ số mới.
+**Maintenance:** if `index<n`, the loop adds the element at `index` and increments the index by 1. Thus the stored sum still equals the sum of the first elements up to the new index.
 
-**Kết thúc:** điều kiện `index<n` sai. Kết hợp bất biến `index<=n` suy ra `index=n`; do đó tổng đúng bằng tổng của mọi phần tử.
+**Termination:** the condition `index<n` is false. Combining with the invariant `index<=n` implies `index=n`; therefore `total` equals the sum of all elements.
 
-**Dừng:** mỗi lần lặp `index` tăng đúng 1, được chặn trên bởi n. Với n hữu hạn và không thay đổi trong lúc lặp, số vòng không vượt n.
+**Halting:** each iteration increments `index` by exactly 1, bounded above by n. With n finite and unchanged during the loop, the number of iterations does not exceed n.
 
-Chứng minh này giả định phần tử có thể cộng theo nghĩa toán học mong muốn, không phát ngoại lệ hoặc tràn số gây sai khác; nếu dùng kiểu số dấu chấm động, quy luật tính tổng còn chịu sai số làm tròn.
+This proof assumes elements can be added in the intended mathematical sense without raising exceptions or overflowing; if floating-point numbers are used, summation is also subject to rounding error.
 
-## 15. Ngữ nghĩa điều khiển: nhánh, vòng lặp và thứ tự
+## 15. Control Semantics: Branches, Loops, and Ordering
 
-Một thuật toán không chỉ xác định *làm gì*, mà còn xác định **khi nào** thực hiện từng bước.
+An algorithm specifies not only *what* to do, but also **when** each step executes.
 
-### 15.1. `if` độc lập và `elif` không tương đương
+### 15.1. Independent `if` Statements and `elif` Are Not Equivalent
 
 ~~~python
 def classify_v1(score: int) -> str:
-    result = "Chưa đạt"
+    result = "Not passed"
     if score >= 60:
-        result = "Đạt"
+        result = "Passed"
     if score >= 90:
-        result = "Xuất sắc"
+        result = "Excellent"
     return result
 
 
 def classify_v2(score: int) -> str:
     if score >= 90:
-        return "Xuất sắc"
+        return "Excellent"
     elif score >= 60:
-        return "Đạt"
-    return "Chưa đạt"
+        return "Passed"
+    return "Not passed"
 ~~~
 
-Hai hàm có thể trả cùng kết quả trong các trường hợp chuẩn, nhưng thứ tự điều kiện và chính sách gán rất quan trọng. Nếu đổi nhánh `if score >= 60` lên trước trong chuỗi `if/elif` và trả ngay, học viên điểm 95 sẽ bị phân loại **“Đạt”** thay vì “Xuất sắc”.
+Both functions can return the same results on standard cases, but condition order and assignment policy matter greatly. If you move the `if score >= 60` branch first in an `if/elif` chain and return immediately, a student scoring 95 gets classified as **"Passed"** instead of "Excellent".
 
-### 15.2. Vòng lặp sai điều kiện dừng
+### 15.2. Loop with the Wrong Stopping Condition
 
 ~~~python
 def find_first(values: list[int], target: int) -> int | None:
@@ -687,21 +687,21 @@ def find_first(values: list[int], target: int) -> int | None:
     return None
 ~~~
 
-Đặc tả: trả **vị trí đầu tiên** hoặc `None` nếu không tồn tại. Một phiên bản lưu vị trí mỗi lần gặp target nhưng không dừng sẽ trả **vị trí cuối cùng**. Nó vẫn hợp cú pháp, vẫn chạy và vẫn trả một chỉ số hợp lệ, nhưng sai chữ **“đầu tiên”**.
+Specification: return the **first position** or `None` if not found. A version that saves the index every time it sees `target` without stopping would return the **last position**. It is still syntactically valid, runs, and returns a valid index, yet violates the word **"first"**.
 
-### 15.3. Thuật toán có thể không dừng
+### 15.3. An Algorithm May Not Terminate
 
 ~~~python
-# Hợp cú pháp, nhưng không có điều kiện kết thúc:
+# Syntactically valid, but has no termination condition:
 # while True:
 #     pass
 ~~~
 
-Đoạn mã trên không vi phạm ngữ pháp Python. Nếu đặc tả là “trả kết quả trong thời gian hữu hạn”, vòng lặp vô hạn **không đáp ứng**, dù không nhất thiết ném ngoại lệ.
+This snippet does not violate Python grammar. If the specification requires "returning a result in finite time", an infinite loop **fails to satisfy it**, even though it does not necessarily raise an exception.
 
-## 16. Tác dụng phụ, trạng thái và thứ tự quan sát
+## 16. Side Effects, State, and Observation Order
 
-Xét hai phiên bản:
+Consider two versions:
 
 ~~~python
 def sorted_copy(values: list[int]) -> list[int]:
@@ -712,14 +712,14 @@ def sort_in_place(values: list[int]) -> None:
     values.sort()
 ~~~
 
-Với `data=[3,1,2]`:
+Given `data=[3,1,2]`:
 
-- `sorted_copy(data)` tạo và trả một danh sách mới đã sắp xếp; `data` vẫn giữ thứ tự cũ.
-- `sort_in_place(data)` sửa **chính danh sách** và trả `None`.
+- `sorted_copy(data)` creates and returns a new sorted list; `data` keeps its original order.
+- `sort_in_place(data)` mutates **the list itself** and returns `None`.
 
-Nếu yêu cầu “trả bản sao đã sắp nhưng không thay đổi dữ liệu gốc”, chỉ hàm đầu đáp ứng.
+If the requirement is "return a sorted copy without changing the original data", only the first function satisfies it.
 
-### 16.1. Thứ tự tác dụng phụ có thể làm đổi kết quả
+### 16.1. Order of Side Effects Can Change the Outcome
 
 ~~~python
 events = []
@@ -728,85 +728,85 @@ events.append("save")
 events.append("notify")
 ~~~
 
-Danh sách sự kiện trên có thể biểu diễn thứ tự mong muốn. Nếu gửi `notify` **trước khi lưu `save` thành công**, người nhận thông báo có thể thấy dữ liệu chưa tồn tại. Vì thế trong hệ thống nhiều thành phần, **ngữ nghĩa tác dụng phụ** bao gồm thời điểm, giao dịch, lỗi và khả năng phát lại.
+This event list can represent an intended order. If `notify` is sent **before `save` succeeds**, the notification recipient might observe data that does not yet exist. Therefore, in multi-component systems, **side-effect semantics** encompass timing, transactions, failures, and replayability.
 
-### 16.2. Không được che lỗi bằng kết quả có vẻ hợp lệ
+### 16.2. Do Not Mask Failures with Plausible-Looking Results
 
 ~~~python
-# Sai nếu lỗi DB nghĩa là chưa thể xác minh bài đã lưu:
+# Wrong if a DB error means we cannot verify the record was saved:
 # try:
 #     repository.save(record)
 # except Exception:
 #     return {"status": "saved"}
 ~~~
 
-Đoạn mã có thể chạy bình thường và trả JSON đúng kiểu, nhưng **nói sai về trạng thái hệ thống**. Tính đúng không chỉ là phép tính số học; nó còn là **cam kết của đầu ra với tác dụng thực tế**.
+The code runs cleanly and returns well-typed JSON, yet **lies about system state**. Correctness is not just arithmetic; it is also the **commitment of outputs to real effects**.
 
-## 17. Một hành vi có thể khác nhau giữa các ngôn ngữ
+## 17. The Same Behavior Can Differ Across Languages
 
-Cú pháp và ngữ nghĩa được quy định bởi **ngôn ngữ cụ thể**, không phải trực giác chung về lập trình.
+Syntax and semantics are defined by a **specific language**, not by general programming intuition.
 
-| Chủ đề | Python | JavaScript | Điều phải kiểm tra |
+| Topic | Python | JavaScript | What to check |
 | --- | --- | --- | --- |
-| Cộng chuỗi và số | `"2" + 3` gây `TypeError` | `"2" + 3` tạo `"23"` | Quy tắc chuyển kiểu |
-| Chia hai số nguyên | `5 / 2` → `2.5` | `5 / 2` → `2.5` với Number | Kiểu kết quả |
-| Chia nguyên | `5 // 2` → `2` | Không có toán tử `//` chia nguyên | Phép toán tương đương |
-| Danh sách/array rỗng trong điều kiện | `bool([])` là `False` | `Boolean([])` là `true` | Quy tắc truthiness |
-| So sánh bằng nhau | `==` theo kiểu; `is` kiểm tra identity | `===` so sánh nghiêm ngặt hơn `==` trong nhiều trường hợp | Kiểu và ép kiểu |
-| Kiểu số nguyên | `int` độ chính xác tùy bộ nhớ | `Number` là dạng số dấu chấm động; có `BigInt` riêng | Tràn số, độ chính xác |
+| Adding string and number | `"2" + 3` raises `TypeError` | `"2" + 3` produces `"23"` | Type conversion rules |
+| Dividing two integers | `5 / 2` → `2.5` | `5 / 2` → `2.5` with Number | Result type |
+| Integer division | `5 // 2` → `2` | No `//` integer division operator | Equivalent operation |
+| Empty list/array in condition | `bool([])` is `False` | `Boolean([])` is `true` | Truthiness rules |
+| Equality comparison | `==` by type; `is` checks identity | `===` is stricter than `==` in many cases | Types and coercion |
+| Integer type | `int` arbitrary precision up to memory | `Number` is floating-point; separate `BigInt` | Overflow, precision |
 
-Ví dụ JavaScript:
+JavaScript example:
 
 ~~~javascript
 console.log("2" + 3);          // "23"
 console.log(5 / 2);            // 2.5
 console.log(Boolean([]));      // true
 console.log(0 === false);      // false
-console.log(0 == false);       // true (ép kiểu)
+console.log(0 == false);       // true (coercion)
 ~~~
 
-Khi chuyển thuật toán từ ngôn ngữ này sang ngôn ngữ khác, không chỉ cần đổi **cú pháp**. Phải kiểm tra **quy tắc kiểu, thứ tự đánh giá, giá trị truthy/falsy, giới hạn số và tác dụng phụ**.
+When porting an algorithm from one language to another, changing only **syntax** is not enough. You must check **type rules, evaluation order, truthy/falsy values, numeric limits, and side effects**.
 
-### 17.1. Phân biệt ngôn ngữ, phiên bản và môi trường
+### 17.1. Distinguish Language, Version, and Environment
 
-Một số hành vi được ngôn ngữ bảo đảm, số khác phụ thuộc phiên bản/runtime/thư viện. Ví dụ, Python 3 có những quy tắc khác Python 2; môi trường browser JavaScript khác môi trường Node.js về API hệ thống.
+Some behaviors are guaranteed by the language, while others depend on version/runtime/libraries. For instance, Python 3 has rules that differ from Python 2; browser JavaScript environments differ from Node.js regarding system APIs.
 
-Vì vậy khi nêu “đoạn mã chạy được”, cần biết **ngôn ngữ và phiên bản**, thư viện và môi trường đích.
+Thus, when stating "this code runs", you must know the **language and version**, libraries, and target environment.
 
-## 18. Biên dịch và thông dịch không quyết định mã có đúng hay không
+## 18. Compilation vs. Interpretation Does Not Decide Whether Code Is Correct
 
-Một trình biên dịch có thể:
+A compiler can:
 
-- Phân tích cú pháp.
-- Kiểm tra kiểu và nhiều quy tắc tĩnh.
-- Tạo mã máy hoặc mã trung gian.
-- Tối ưu chương trình theo những giả định và quy tắc ngữ nghĩa của ngôn ngữ.
+- Parse syntax.
+- Check types and many static rules.
+- Generate machine code or intermediate code.
+- Optimize the program under the language's assumptions and semantic rules.
 
-Một trình thông dịch có thể đọc và thực thi chương trình theo nhiều cách, đôi khi cũng có giai đoạn biên dịch trung gian. Python thường biên dịch mã nguồn thành bytecode trước khi chạy trên máy ảo Python; JavaScript engine thường có nhiều tầng thông dịch/JIT.
+An interpreter can read and execute a program in various ways, sometimes with an intermediate compilation stage. Python typically compiles source code into bytecode before running on the Python virtual machine; JavaScript engines often have multiple interpretation/JIT tiers.
 
-**Không nên chia giản đơn “ngôn ngữ biên dịch là đúng, ngôn ngữ thông dịch là không kiểm tra”.** Hai cơ chế là cách thực hiện chương trình, không phải bảo đảm về việc công thức nghiệp vụ có chính xác.
+**Avoid the oversimplification "compiled languages are correct, interpreted languages do no checks."** Both mechanisms are ways of executing programs, not guarantees that business formulas are accurate.
 
-### 18.1. Mã biên dịch thành công vẫn có thể sai
+### 18.1. Successfully Compiled Code Can Still Be Wrong
 
 ~~~c
-/* Ví dụ C hợp cú pháp và biểu thức kiểu số nguyên hợp lệ.
-   Nếu yêu cầu là "từ 60 trở lên", dấu > vẫn sai đặc tả. */
+/* C example that is syntactically valid with valid integer expressions.
+   If the requirement is "60 or higher", > still violates the spec. */
 int passed(int score) {
     return score > 60;
 }
 ~~~
 
-Trình biên dịch không có cách tự suy ra yêu cầu “60 phải đỗ” nếu điều kiện ấy **không được mô tả** ở một hình thức mà công cụ có thể kiểm tra.
+The compiler has no way to deduce the requirement "60 must pass" if that condition **is not expressed** in a form the tool can check.
 
-### 18.2. Lỗi runtime và hành vi không xác định
+### 18.2. Runtime Errors and Undefined Behavior
 
-Một số ngôn ngữ, như C/C++, có khái niệm **undefined behavior** đối với những thao tác nhất định ngoài quy tắc hợp lệ của ngôn ngữ (ví dụ truy cập bộ nhớ vượt phạm vi cho phép). Chương trình có thể có mã nguồn hợp cú pháp và biên dịch được nhưng **không có hành vi được bảo đảm** khi thực hiện thao tác đó.
+Some languages, such as C/C++, have the concept of **undefined behavior** for certain operations outside valid language rules (such as out-of-bounds memory access). A program can have valid syntax and compile cleanly yet have **no guaranteed behavior** when executing that operation.
 
-Trong ngôn ngữ khác, thao tác tương tự có thể bị chặn bằng ngoại lệ hoặc kiểm tra chỉ số. Không thể suy từ một lần chạy “không crash” rằng hành vi sai đó là an toàn.
+In another language, the same operation might be stopped by an exception or bounds check. You cannot infer from a single "non-crashing" run that the invalid behavior is safe.
 
-## 19. Khi đi qua ranh giới đầu vào/đầu ra, ngữ nghĩa còn phụ thuộc biểu diễn
+## 19. Across Input/Output Boundaries, Semantics Also Depends on Representation
 
-Một API có thể nhận:
+An API might receive:
 
 ~~~json
 {
@@ -815,15 +815,15 @@ Một API có thể nhận:
 }
 ~~~
 
-Trước khi tính toán cần phân biệt:
+Before computing, distinguish:
 
-- **Byte** trên mạng (ví dụ UTF-8).
-- **Văn bản JSON** được giải mã.
-- **Giá trị dữ liệu** sau parse: object, số, chuỗi.
-- **Quy tắc schema**: `score` phải là integer trong [0, 100], `lesson_id` đúng mẫu.
-- **Quy tắc nghiệp vụ**: người học có được phép nhận điểm ấy không?
+- **Bytes** on the wire (e.g., UTF-8).
+- **Decoded JSON text**.
+- **Parsed data values**: objects, numbers, strings.
+- **Schema rules**: `score` must be an integer in [0, 100], `lesson_id` matches a pattern.
+- **Business rules**: is the learner eligible to receive that score?
 
-### 19.1. JSON parse thành công chưa bảo đảm đúng kiểu
+### 19.1. Successful JSON Parsing Does Not Guarantee Valid Types
 
 ~~~python
 import json
@@ -832,72 +832,72 @@ payload = json.loads('{"score": "60"}')
 assert type(payload["score"]) is str
 ~~~
 
-Ngôn ngữ Python có thể xử lý chuỗi `"60"`, nhưng đặc tả “`score` phải là số nguyên trong JSON” đã bị vi phạm. Tự ép chuỗi thành số có thể che lỗi của client nếu hợp đồng không cho phép.
+Python can process the string `"60"`, but the specification "`score` must be an integer in JSON" has been violated. Silently coercing the string to a number can hide client bugs if the contract forbids it.
 
-### 19.2. Những trường hợp dễ nhầm
+### 19.2. Easily Confused Cases
 
-| Đầu vào | Vấn đề | Quyết định cần có |
+| Input | Issue | Decision needed |
 | --- | --- | --- |
-| `"score": 60` | JSON number, Python thường thành int | Kiểm tra miền 0..100 |
-| `"score": "60"` | Chuỗi thay vì số | Từ chối hay chuyển đổi theo hợp đồng? |
-| `"score": true` | Boolean, trong Python có liên hệ với int | Không chấp nhận nếu đòi int thật |
-| `"score": null` | Thiếu giá trị theo kiểu null | Có cho phép không? |
-| Không có `score` | Trường vắng mặt | Bắt buộc hay có default? |
-| `"score": 60.0` | JSON number, Python parser có thể thành float | Có cho phép số thực biểu diễn điểm nguyên không? |
+| `"score": 60` | JSON number, Python usually parses as int | Check range 0..100 |
+| `"score": "60"` | String instead of number | Reject or convert per contract? |
+| `"score": true` | Boolean, related to int in Python | Reject if true int required |
+| `"score": null` | Missing value represented as null | Is it allowed? |
+| Missing `score` | Field absent | Required or has a default? |
+| `"score": 60.0` | JSON number, Python parser may produce float | Are floats allowed for integer scores? |
 
-Các trường hợp trên cho thấy **một giá trị nhìn giống nhau trên màn hình** chưa chắc có **kiểu và ngữ nghĩa giống nhau**.
+These cases show that **values looking identical on screen** do not necessarily share the **same type and semantics**.
 
-## 20. Kết quả đúng về giá trị nhưng sai về hệ thống
+## 20. Right Value Result, Wrong System Outcome
 
-Trong ứng dụng thực tế, đầu ra có thể phụ thuộc **trạng thái** và **tính nhất quán**. Ví dụ dịch vụ chuyển điểm thưởng giữa hai tài khoản:
+In real-world applications, output can depend on **state** and **consistency**. Consider a service transferring reward points between two accounts:
 
-1. Kiểm tra người gửi có đủ điểm.
-2. Trừ điểm tài khoản A.
-3. Cộng điểm tài khoản B.
-4. Xác nhận giao dịch.
+1. Check whether the sender has enough points.
+2. Deduct points from account A.
+3. Add points to account B.
+4. Confirm the transaction.
 
-Nếu bước 2 thành công nhưng bước 3 thất bại mà hệ thống vẫn xác nhận “chuyển thành công”, chương trình **sai yêu cầu**, dù các phép cộng trừ đều đúng.
+If step 2 succeeds and step 3 fails yet the system still confirms "transfer successful", the program **violates requirements**, even though the addition and subtraction arithmetic were correct.
 
-### 20.1. Giao dịch và bất biến
+### 20.1. Transactions and Invariants
 
-Một bất biến có thể là:
+An invariant might be:
 
 \[
-\text{số điểm của A}+\text{số điểm của B}
-=\text{tổng trước khi chuyển}
+\text{A's points}+\text{B's points}
+=\text{total before transfer}
 \]
 
-nếu không có phí, thưởng bổ sung hay biến đổi khác. Cần cơ chế **giao dịch** hoặc quy trình bù trừ thích hợp để bảo đảm bất biến sau thao tác hoàn tất hay xử lý lỗi.
+if there are no fees, bonus rewards, or other adjustments. An appropriate **transaction** mechanism or compensating workflow is needed to preserve the invariant across completion or failure handling.
 
-### 20.2. SQL có cú pháp hợp lệ vẫn có thể cập nhật nhầm dữ liệu
+### 20.2. Syntactically Valid SQL Can Still Update the Wrong Data
 
 ~~~sql
--- Cú pháp ví dụ hợp lệ với hệ quản trị hỗ trợ cách viết này,
--- nhưng câu lệnh có thể sửa mọi người dùng thay vì một người.
+-- Example syntax valid in DBMSs supporting this form,
+-- but the statement can modify every user instead of one.
 UPDATE users
 SET active = FALSE;
 ~~~
 
-Nếu yêu cầu chỉ vô hiệu hóa **một tài khoản**, thiếu `WHERE` là lỗi nghiêm trọng về đặc tả. Câu SQL có thể parse, execute và commit thành công mà hậu quả vẫn sai.
+If the requirement is to disable only **one account**, omitting `WHERE` is a severe specification error. The SQL statement can parse, execute, and commit cleanly while producing the wrong outcome.
 
-### 20.3. Ngữ nghĩa đồng thời
+### 20.3. Concurrency Semantics
 
-Hai worker cùng đọc `balance=10`, mỗi worker tính `balance+1` rồi ghi 11. Nếu không có bảo vệ đồng thời, kết quả cuối có thể là 11 thay vì 12. Mỗi luồng xử lý riêng lẻ có thể có cú pháp và phép tính đúng, nhưng hệ thống không đáp ứng hợp đồng “mỗi yêu cầu tăng đúng một lần”.
+Two workers both read `balance=10`, each computes `balance+1`, and writes 11. Without concurrency protection, the final result can be 11 instead of 12. Each individual thread has valid syntax and arithmetic, yet the system fails the contract "each request increments exactly once".
 
-Cần phân tích **atomicity, isolation, khóa/giao dịch** hoặc thao tác nguyên tử phù hợp, không chỉ kiểm tra biểu thức `x+1`.
+You must analyze **atomicity, isolation, locks/transactions**, or appropriate atomic operations, not just check the expression `x+1`.
 
-## 21. Đúng chức năng nhưng chưa đạt yêu cầu phi chức năng
+## 21. Functionally Correct, Yet Failing Non-Functional Requirements
 
-Một chương trình có thể trả đúng kết quả trên mọi đầu vào được phép nhưng vẫn không phù hợp để đưa vào vận hành nếu:
+A program can return the right answer for every valid input and still be unsuitable for production if it:
 
-- Quá chậm khi dữ liệu lớn.
-- Dùng nhiều RAM hơn giới hạn.
-- Không đáp ứng độ trễ thời gian thực.
-- Có lỗ hổng bảo mật.
-- Không chịu được lỗi mạng hoặc mất kết nối DB.
-- Trả dữ liệu nội bộ hoặc bí mật cho người dùng không có quyền.
+- Is too slow on large datasets.
+- Uses more RAM than allowed.
+- Misses real-time latency targets.
+- Has security vulnerabilities.
+- Cannot tolerate network errors or lost DB connections.
+- Leaks internal or secret data to unauthorized users.
 
-### 21.1. Cùng kết quả, khác độ phức tạp
+### 21.1. Same Result, Different Complexity
 
 ~~~python
 def has_duplicate_slow(values: list[int]) -> bool:
@@ -917,107 +917,107 @@ def has_duplicate_fast(values: list[int]) -> bool:
     return False
 ~~~
 
-Với danh sách các số nguyên có thể băm:
+For lists of hashable integers:
 
-- Hai hàm đều trả lời “có ít nhất một phần tử trùng không?”.
-- Hàm hai vòng lặp có trường hợp xấu nhất \(\Theta(n^2)\) phép so sánh và O(1) bộ nhớ phụ.
-- Hàm dùng set có thời gian kỳ vọng O(n) theo mô hình hash phù hợp và dùng O(n) bộ nhớ phụ trong trường hợp xấu nhất về số khóa phân biệt.
+- Both functions answer "is there at least one duplicate element?"
+- The nested-loop function has worst-case \(\Theta(n^2)\) comparisons and O(1) auxiliary space.
+- The set-based function has expected O(n) time under a suitable hash model and O(n) worst-case auxiliary space for distinct keys.
 
-**Đúng logic** không tự quyết định thuật toán nào phù hợp. Nếu RAM cực kỳ hạn chế và n nhỏ, phương án hai vòng lặp có thể hợp lý; nếu n lớn và có đủ RAM, set thường có lợi hơn.
+**Logic correctness** alone does not decide which algorithm fits. If RAM is severely constrained and n is small, the nested loops can make sense; if n is large and RAM is sufficient, a set is usually preferable.
 
-### 21.2. Bảo mật là một phần của yêu cầu
+### 21.2. Security Is Part of Requirements
 
-Một đoạn mã tạo chuỗi SQL bằng cách nối trực tiếp dữ liệu từ người dùng có thể hoạt động với đầu vào thông thường nhưng dễ bị **SQL injection**. Cần dùng **truy vấn tham số hóa** theo driver, đồng thời kiểm tra quyền và dữ liệu:
+Code that builds SQL strings by directly concatenating user input can work on ordinary inputs while remaining vulnerable to **SQL injection**. You must use **parameterized queries** supported by the driver, alongside authorization and input validation:
 
 ~~~python
-# Cú pháp placeholder "?" là ví dụ của sqlite3.
+# Placeholder "?" syntax is an example from sqlite3.
 cursor.execute(
     "SELECT score FROM results WHERE learner_id = ?",
     (learner_id,),
 )
 ~~~
 
-Validation không thay thế tham số hóa hoặc phân quyền. Một câu truy vấn **đúng cú pháp và trả dữ liệu** vẫn sai yêu cầu bảo mật nếu người dùng đọc được điểm của người khác.
+Validation does not replace parameterization or authorization. A query that is **syntactically valid and returns data** still violates security requirements if a user can read someone else's scores.
 
-## 22. Một quy trình đánh giá mã có thể lặp lại
+## 22. A Repeatable Code Evaluation Process
 
 ~~~mermaid
 flowchart TD
-    A["Đọc yêu cầu và ví dụ chấp nhận"] --> B["Viết tiền điều kiện / hậu điều kiện"]
-    B --> C["Xác định trường hợp biên và phản ví dụ"]
-    C --> D["Chọn thuật toán và cấu trúc dữ liệu"]
-    D --> E["Viết mã hợp ngôn ngữ và kiểm tra kiểu"]
-    E --> F["Lập luận bất biến / tính đúng"]
-    F --> G["Kiểm thử đơn vị, tính chất, lỗi"]
-    G --> H["Kiểm thử tích hợp và tác dụng phụ"]
-    H --> I["Đo thời gian, bộ nhớ và bảo mật"]
-    I --> J{"Đáp ứng đặc tả?"}
-    J -- "Có" --> K["Ghi giả định, bàn giao và giám sát"]
-    J -- "Không" --> C
+    A["Read requirements and acceptance examples"] --> B["Write preconditions / postconditions"]
+    B --> C["Identify boundary cases and counterexamples"]
+    C --> D["Choose algorithm and data structures"]
+    D --> E["Write valid code and type-check"]
+    E --> F["Reason about invariants / correctness"]
+    F --> G["Run unit, property, and error tests"]
+    G --> H["Run integration tests and check side effects"]
+    H --> I["Measure time, memory, and security"]
+    I --> J{"Meets specification?"}
+    J -- "Yes" --> K["Document assumptions, deliver, and monitor"]
+    J -- "No" --> C
 ~~~
 
-**Bước 1 — Phát biểu yêu cầu bằng ví dụ và quy tắc.** Xác định “đạt” là `>= 60` hay `> 60`; định nghĩa dữ liệu nào không hợp lệ; các trường hợp lỗi phải xử lý ra sao.
+**Step 1 — State requirements with examples and rules.** Determine whether "pass" means `>= 60` or `> 60`; define invalid inputs and how error cases must be handled.
 
-**Bước 2 — Tách đầu vào/đầu ra.** Quy định loại dữ liệu, đơn vị, giới hạn, trạng thái, ngoại lệ và những tác dụng phụ được phép.
+**Step 2 — Separate inputs and outputs.** Specify data types, units, bounds, state, exceptions, and allowed side effects.
 
-**Bước 3 — Kiểm tra cú pháp và kiểu.** Dùng parser, linter, bộ kiểm tra kiểu khi có; không coi “tool báo xanh” là giấy chứng nhận đúng nghiệp vụ.
+**Step 3 — Check syntax and types.** Use parsers, linters, and type checkers when available; do not treat "tools are green" as proof of business correctness.
 
-**Bước 4 — Lập luận thuật toán.** Dùng bảng trạng thái, bất biến vòng lặp hoặc chứng minh theo trường hợp; khi không thể chứng minh toàn phần, ghi rõ phạm vi tin cậy.
+**Step 4 — Reason about the algorithm.** Use state tables, loop invariants, or case analysis; when total proof is not feasible, document the confidence boundary.
 
-**Bước 5 — Kiểm thử theo đặc tả.** Bao gồm giá trị biên, sai kiểu, dữ liệu rỗng, đầu vào bất lợi và kết quả/thay đổi trạng thái.
+**Step 5 — Test against the specification.** Include boundary values, wrong types, empty inputs, adversarial inputs, and both outputs and state changes.
 
-**Bước 6 — Xác thực với môi trường thật.** Kiểm tra hệ điều hành, DB, mạng, phiên bản thư viện, hiệu năng, an toàn và hành vi khi lỗi.
+**Step 6 — Validate against the real environment.** Check OS, DB, network, library versions, performance, security, and failure behavior.
 
-**Bước 7 — Ghi lại những điều đã/ chưa được chứng minh.** Tránh phát biểu “đảm bảo không lỗi” khi mới thử một vài ca; phân biệt bằng chứng và giả định.
+**Step 7 — Record what has and has not been proved.** Avoid claiming "guaranteed bug-free" after trying only a few cases; distinguish evidence from assumptions.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-| Sai lầm | Vì sao sai? | Cách sửa |
+| Mistake | Why is it wrong? | How to fix |
 | --- | --- | --- |
-| “Chạy được là đúng” | Chỉ cho thấy một đường thực thi không lỗi | So với đặc tả và trường hợp biên |
-| “Không có SyntaxError nghĩa là kiểu đúng” | Lỗi kiểu có thể chỉ xuất hiện lúc chạy | Kiểm tra kiểu và dữ liệu |
-| “Có type hint thì Python tự chặn mọi kiểu sai” | Type hint không mặc định là runtime validator | Dùng type checker hoặc validation ở ranh giới |
-| “Kiểm thử vài ví dụ là chứng minh” | Không bao phủ mọi đầu vào | Tìm phản ví dụ, lập luận bất biến/tính đúng |
-| “`>` và `>=` gần như giống nhau” | Khác ở điểm biên | Lấy đúng yêu cầu và test biên |
-| “`==` luôn giống `is`” | Một cái so giá trị, một cái so identity | Chọn phép so sánh theo nghĩa |
-| “Dùng `if value` kiểm tra trường bắt buộc” | 0/False có thể là giá trị hợp lệ | Kiểm tra hiện diện và kiểu |
-| “Chỉ cần đúng giá trị trả về” | Tác dụng phụ có thể phá dữ liệu | Mô tả và test trạng thái |
-| “Hàm có thể chạy vô hạn mà không lỗi là ổn” | Không đáp ứng yêu cầu kết thúc | Chứng minh biến tiến triển và điều kiện dừng |
-| “Cùng cú pháp toán tử thì cùng nghĩa mọi ngôn ngữ” | Ép kiểu, chia, truthiness khác nhau | Xem đặc tả ngôn ngữ và phiên bản |
-| “Chứng minh O(n) là chứng minh đúng kết quả” | Độ phức tạp và tính đúng là hai câu hỏi | Chứng minh cả hàm vào–ra và chi phí |
-| “Trả 201 dù DB chưa lưu xong” | Phản hồi sai về tác dụng hệ thống | Gắn thành công với hậu điều kiện giao dịch |
-| “Đọc được JSON thì dữ liệu an toàn” | Parse chưa kiểm tra quyền, schema, kích thước | Validate, authorize, giới hạn tài nguyên |
-| “Có SQL chạy thành công thì chắc đúng” | Có thể cập nhật nhầm toàn bộ bảng | Ràng buộc phạm vi và test tác dụng |
+| "If it runs, it's right" | Only shows one execution path did not error | Check against specification and boundary cases |
+| "No SyntaxError means types are right" | Type errors may appear only at runtime | Check types and input data |
+| "With type hints, Python blocks all bad types" | Type hints are not runtime validators by default | Use a type checker or validate at boundaries |
+| "Testing a few examples is a proof" | Does not cover all inputs | Look for counterexamples, reason with invariants/properties |
+| "`>` and `>=` are basically the same" | They differ at the boundary point | Confirm exact requirement and test boundaries |
+| "`==` is always the same as `is`" | One compares value, the other compares identity | Choose the operator matching the intended meaning |
+| "Use `if value` to check required fields" | 0/False can be valid values | Check presence and type explicitly |
+| "Only the return value matters" | Side effects can corrupt state | Specify and test state changes |
+| "Running forever without errors is fine" | Fails termination requirements | Prove a progress measure and stopping condition |
+| "Same operator syntax means same semantics across languages" | Coercion, division, truthiness differ | Check the language and version specification |
+| "Proving O(n) proves output correctness" | Complexity and correctness are separate questions | Verify both input–output mapping and cost |
+| "Return 201 even before DB save succeeds" | Misreports system state | Tie success to transactional postconditions |
+| "Parsing JSON means the data is safe" | Parsing checks neither authorization, schema, nor size | Validate, authorize, and bound resources |
+| "SQL executed cleanly so it must be right" | Might update an entire table by mistake | Constrain scope and test side effects |
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-### Bài 1 — Phân loại lỗi
+### Exercise 1 — Classify Errors
 
-Cho các tình huống:
+Given the situations:
 
-1. Thiếu dấu `:` trong câu `if` Python.
-2. `10/0` ném ngoại lệ.
-3. Hàm tính tổng dùng phép trừ, nhưng chạy bình thường.
-4. Hàm trả đúng số nhưng ghi đè tệp đầu vào.
-5. Thuật toán đúng kết quả nhưng vượt giới hạn RAM.
+1. Missing `:` in a Python `if` statement.
+2. `10/0` raises an exception.
+3. A summation function uses subtraction, yet runs normally.
+4. A function returns the right number but overwrites the input file.
+5. An algorithm produces the right result but exceeds the RAM limit.
 
-Hãy phân loại lỗi theo **cú pháp, runtime, logic đặc tả, tác dụng phụ và yêu cầu phi chức năng**. Một tình huống có thể liên quan nhiều lớp.
+Classify each error by **syntax, runtime, specification logic, side effect, and non-functional requirement**. One situation may involve multiple layers.
 
-### Bài 2 — Chứng minh bằng phản ví dụ
+### Exercise 2 — Disproving by Counterexample
 
-Đề bài: “Điểm từ 60 trở lên là đạt”. Đoạn mã dùng `score > 60`. Hãy chỉ ra một đầu vào làm mã sai và giải thích vì sao một trăm lần thử điểm 80 vẫn không chứng minh nó đúng.
+Problem statement: "A score of 60 or higher passes." The code uses `score > 60`. Identify an input where the code fails and explain why testing 80 a hundred times does not prove it correct.
 
-### Bài 3 — Cú pháp và cây biểu thức
+### Exercise 3 — Syntax and Expression Trees
 
-Hãy tính kết quả của `2 + 3 * 4` và `(2 + 3) * 4`. Vẽ cây biểu thức đơn giản và giải thích vì sao hai đoạn đều hợp cú pháp nhưng khác ngữ nghĩa.
+Compute the results of `2 + 3 * 4` and `(2 + 3) * 4`. Draw simple expression trees and explain why both snippets are syntactically valid yet differ in semantics.
 
-### Bài 4 — Chuyển kiểu giữa các ngôn ngữ
+### Exercise 4 — Type Conversion Across Languages
 
-So sánh `"2" + 3` trong Python 3 và JavaScript. Tại sao việc dịch mã từ ngôn ngữ này sang ngôn ngữ khác bằng cách đổi dấu ngoặc và dấu chấm phẩy là chưa đủ?
+Compare `"2" + 3` in Python 3 and JavaScript. Why is porting code between languages by only changing braces and semicolons insufficient?
 
-### Bài 5 — Giá trị và tham chiếu
+### Exercise 5 — Values and References
 
-Cho:
+Given:
 
 ~~~python
 a = [1, 2]
@@ -1026,94 +1026,94 @@ c = [1, 2]
 b.append(3)
 ~~~
 
-Hãy dự đoán `a`, `b`, `c`; sau đó đánh giá `a == b`, `a is b`, `a == c`, `a is c`.
+Predict `a`, `b`, `c`; then evaluate `a == b`, `a is b`, `a == c`, `a is c`.
 
-### Bài 6 — Hợp đồng trung bình cộng
+### Exercise 6 — Arithmetic Mean Contract
 
-Viết tiền điều kiện và hậu điều kiện cho hàm tính trung bình các số. Danh sách rỗng phải bị xử lý thế nào? Có được tự trả 0 nếu đặc tả chưa nói không? Đưa ra ít nhất ba trường hợp kiểm thử.
+Write preconditions and postconditions for a function computing the average of numbers. How should an empty list be handled? May it return 0 on its own if the specification does not say so? Provide at least three test cases.
 
-### Bài 7 — Bất biến vòng lặp
+### Exercise 7 — Loop Invariant
 
-Với `sum_prefix`, giải thích vì sao bất biến “`total` bằng tổng các phần tử trước `index`” đúng khi khởi tạo, được duy trì và đủ để kết luận khi vòng lặp kết thúc.
+For `sum_prefix`, explain why the invariant "`total` equals the sum of elements before `index`" holds at initialization, is maintained, and suffices to conclude correctness when the loop terminates.
 
-### Bài 8 — Nhánh `if/elif`
+### Exercise 8 — `if/elif` Branches
 
-Hãy viết hàm phân loại:
+Write a classification function:
 
-- `score >= 90`: Xuất sắc.
-- `60 <= score < 90`: Đạt.
-- `score < 60`: Chưa đạt.
+- `score >= 90`: Excellent.
+- `60 <= score < 90`: Passed.
+- `score < 60`: Not passed.
 
-Cho điểm hợp lệ [0, 100], hãy kiểm thử 59, 60, 89, 90 và 100. Điều gì xảy ra nếu xét `score >= 60` trước và trả kết quả ngay?
+For valid scores in [0, 100], test 59, 60, 89, 90, and 100. What happens if `score >= 60` is checked first and returned immediately?
 
-### Bài 9 — Kiểu và Boolean
+### Exercise 9 — Types and Booleans
 
-Vì sao `double("ha")` có thể chạy trong Python dù type hint yêu cầu `int`? Vì sao `True` có thể vượt qua `isinstance(value, int)`? Hãy sửa một hàm chỉ được phép nhận số nguyên thực sự.
+Why can `double("ha")` run in Python even though the type hint specifies `int`? Why can `True` pass `isinstance(value, int)`? Fix a function so it accepts only true integers.
 
-### Bài 10 — Trường hợp ngoại lệ
+### Exercise 10 — Exceptional Cases
 
-Hãy sửa `average_wrong` để đúng công thức và xử lý danh sách rỗng theo một hợp đồng được ghi rõ. Viết test cho `[]`, `[5]`, `[4,6]`.
+Fix `average_wrong` to use the right formula and handle empty lists according to a documented contract. Write tests for `[]`, `[5]`, `[4,6]`.
 
-### Bài 11 — Chứng minh tính chất
+### Exercise 11 — Property-Based Verification
 
-Tìm một tính chất toán học của hàm tổng danh sách, viết mã kiểm thử cho nhiều cặp danh sách. Giải thích tại sao kiểm thử tính chất làm tăng niềm tin nhưng chưa phải chứng minh cho mọi đầu vào.
+Find a mathematical property of the list-sum function and write test code for multiple pairs of lists. Explain why property testing increases confidence yet does not prove correctness for all inputs.
 
-### Bài 12 — Runtime và lỗi môi trường
+### Exercise 12 — Runtime and Environment Errors
 
-Một chương trình đọc tệp cấu hình rồi gửi API. Nó hợp cú pháp nhưng tệp không tồn tại; ở máy khác tệp có nhưng API timeout. Các lỗi này thuộc lớp nào? Những giả định môi trường nào cần ghi rõ?
+A program reads a config file and sends an API request. It is syntactically valid, but the file does not exist; on another machine the file exists, yet the API times out. Which layer do these errors belong to? Which environmental assumptions should be documented?
 
-### Bài 13 — SQL đúng cú pháp nhưng sai yêu cầu
+### Exercise 13 — Syntactically Valid SQL, Wrong Requirement
 
-Một câu `UPDATE users SET active = FALSE` chạy thành công. Đề bài yêu cầu chỉ vô hiệu hóa tài khoản `U42`. Hãy tìm lỗi về phạm vi, đề xuất một câu truy vấn với điều kiện và cách kiểm tra số hàng bị tác động.
+An `UPDATE users SET active = FALSE` statement runs cleanly. The problem asks to disable only account `U42`. Identify the scope error, propose a query with a condition, and explain how to check the affected row count.
 
-### Bài 14 — Đúng kết quả nhưng sai tài nguyên
+### Exercise 14 — Right Output, Wrong Resource Usage
 
-Hai hàm kiểm tra phần tử trùng, một dùng hai vòng lặp, một dùng set. So sánh trường hợp xấu nhất hoặc kỳ vọng về thời gian, bộ nhớ phụ và điều kiện để lựa chọn đúng.
+Two functions check for duplicates: one uses nested loops, one uses a set. Compare their worst-case or expected time, auxiliary space, and conditions for choosing the right one.
 
-### Bài 15 — Hệ thống đồng thời
+### Exercise 15 — Concurrent Systems
 
-Hai worker cùng đọc bộ đếm 10, cùng tăng rồi ghi 11. Vì sao mỗi biểu thức `x+1` đúng vẫn có kết quả chung sai? Hãy nêu một cơ chế tránh mất cập nhật.
+Two workers both read a counter of 10, increment it, and write 11. Why does each `x+1` expression being correct still lead to an incorrect overall result? Name one mechanism to prevent lost updates.
 
-### Bài 16 — Viết đặc tả trước mã
+### Exercise 16 — Write the Specification Before Coding
 
-Thiết kế hàm tính phí giao hàng theo quy tắc giả định: phí gốc 15.000 VND; nếu trọng lượng **lớn hơn** 2 kg thì cộng 5.000 VND cho mỗi kg vượt, làm tròn phần vượt lên kg; trọng lượng âm là sai. Hãy viết tiền điều kiện, hậu điều kiện, cách làm tròn và test tại 0, 2, 2,1 và 3 kg **trước khi viết mã**.
+Design a shipping-fee function with the hypothetical rule: base fee 15,000 VND; if weight is **greater than** 2 kg, add 5,000 VND per excess kg, rounding the excess up to whole kg; negative weight is invalid. Write preconditions, postconditions, rounding policy, and tests at 0, 2, 2.1, and 3 kg **before writing code**.
 
-### Bài 17 — Câu hỏi đúng/sai có giải thích
+### Exercise 17 — True/False Questions with Explanations
 
-1. “Mã được parser chấp nhận thì chắc chắn không có lỗi runtime.”
-2. “Mã chạy hết mà không lỗi thì chắc chắn đúng yêu cầu.”
-3. “Bộ kiểm tra kiểu có thể phát hiện mọi lỗi công thức.”
-4. “Một phản ví dụ hợp lệ đủ để bác bỏ khẳng định đúng với mọi đầu vào.”
-5. “Chứng minh thuật toán trả đúng giá trị đồng nghĩa nó đáp ứng mọi yêu cầu về bảo mật và hiệu năng.”
+1. "Code accepted by the parser is guaranteed to have no runtime errors."
+2. "Code that finishes running without errors is guaranteed to meet requirements."
+3. "A type checker can catch every formula error."
+4. "One valid counterexample suffices to refute a claim for all inputs."
+5. "Proving an algorithm returns the right value means it meets all security and performance requirements."
 
-*Đáp án đối chiếu:* (1) Sai; (2) Sai; (3) Sai; (4) Đúng; (5) Sai.
+*Reference answers:* (1) False; (2) False; (3) False; (4) True; (5) False.
 
-## 25. Checklist đánh giá “mã đã đúng chưa?”
+## 25. Checklist for Evaluating "Is This Code Correct?"
 
-1. **Ngôn ngữ và phiên bản là gì?** Mã có được parser/compiler chấp nhận?
-2. **Kiểu và tên có đúng không?** Có lỗi type, name, phạm vi hoặc chuyển kiểu ngầm?
-3. **Biểu thức có đúng nghĩa không?** Độ ưu tiên, chia, so sánh, truthiness, short-circuit?
-4. **Đặc tả bằng lời đã rõ chưa?** “Trên 60” hay “từ 60”, “đầu tiên” hay “cuối cùng”?
-5. **Tiền điều kiện và hậu điều kiện là gì?** Đầu vào hợp lệ, ngoại lệ, đầu ra và đơn vị?
-6. **Có phản ví dụ sát biên không?** -1/0/1, 59/60/61, rỗng, sai kiểu, dữ liệu rất lớn?
-7. **Có tác dụng phụ không?** Sửa input, ghi DB, ghi tệp, gửi sự kiện, thay đổi đối tượng chia sẻ?
-8. **Vòng lặp có bất biến và điều kiện dừng không?** Đệ quy có trường hợp cơ sở?
-9. **Kiểm thử có oracle độc lập không?** Có test lỗi và tính chất, không chỉ đường thành công?
-10. **Mã có đúng trong hệ thống thật không?** Đồng thời, quyền truy cập, lỗi mạng, giao dịch, rollback?
-11. **Chi phí có phù hợp không?** Thời gian, RAM, I/O và giới hạn tài nguyên?
-12. **Bảo mật có được xét không?** Validation, tham số hóa SQL, phân quyền, dữ liệu nhạy cảm?
-13. **Các giả định được ghi rõ chưa?** Kiểu số, Unicode, phiên bản runtime, cấu trúc dữ liệu?
-14. **Mức bằng chứng là gì?** Parse PASS, type-check PASS, unit test PASS, chứng minh bộ phận/toàn phần hay benchmark?
-15. **Có đánh đồng “không thấy lỗi” với “không có lỗi” không?** Kết luận phải đúng với bằng chứng.
+1. **What are the language and version?** Is the code accepted by the parser/compiler?
+2. **Are types and names valid?** Are there type, name, scope, or implicit conversion bugs?
+3. **Do expressions have the right meaning?** Precedence, division, comparisons, truthiness, short-circuiting?
+4. **Is the verbal specification clear?** "Above 60" or "60 and above", "first" or "last"?
+5. **What are the preconditions and postconditions?** Valid inputs, exceptions, outputs, and units?
+6. **Are there boundary counterexamples?** -1/0/1, 59/60/61, empty, wrong types, very large data?
+7. **Are there side effects?** Mutating inputs, writing DB, writing files, emitting events, mutating shared objects?
+8. **Do loops have invariants and termination conditions?** Does recursion have base cases?
+9. **Do tests have an independent oracle?** Are error paths and properties tested, not just happy paths?
+10. **Is the code right in a real system?** Concurrency, authorization, network failures, transactions, rollback?
+11. **Is the cost acceptable?** Time, RAM, I/O, and resource limits?
+12. **Has security been addressed?** Validation, parameterized SQL, access control, sensitive data?
+13. **Are assumptions documented?** Numeric types, Unicode, runtime version, data structures?
+14. **What is the level of evidence?** Parse PASS, type-check PASS, unit test PASS, partial/total proof, or benchmark?
+15. **Are you conflating "no bugs observed" with "no bugs exist"?** Conclusions must match the evidence.
 
-## Ghi nhớ
+## Takeaways
 
-- **Cú pháp** là các quy tắc tạo mã nguồn có cấu trúc hợp lệ; **ngữ nghĩa ngôn ngữ** quy định mã đó thực hiện những thao tác và tác dụng gì; **đặc tả** quy định hành vi người dùng thực sự cần.
-- Có ít nhất ba kiểu lỗi khác nhau: **sai cú pháp**, **hợp cú pháp nhưng lỗi khi chạy**, và **chạy xong nhưng sai yêu cầu**. Một chương trình còn có thể sai về hiệu năng, an toàn hoặc tính nhất quán.
-- **Type hint hoặc biên dịch thành công không chứng minh đúng nghiệp vụ.** Kiểm tra kiểu là một lớp bảo đảm hữu ích nhưng không thể tự suy ra công thức cần dùng.
-- Tính đúng phụ thuộc vào **tiền điều kiện, hậu điều kiện, tác dụng phụ, trường hợp biên và điều kiện kết thúc**. Hãy dùng phản ví dụ, bảng trạng thái và bất biến để phân tích.
-- **Kiểm thử** cung cấp bằng chứng trên các trường hợp đã thử; **chứng minh** là lập luận tổng quát dựa trên giả định. Kiểm thử vài trường hợp không đồng nghĩa chứng minh cho mọi đầu vào.
-- Cùng đoạn mã có thể cho nghĩa khác khi chuyển **ngôn ngữ, phiên bản hoặc môi trường** do kiểu, phép toán, thư viện và cách thực thi khác nhau.
-- Một lời giải có giá trị thực tế phải **đúng đặc tả và đáp ứng ràng buộc hệ thống**, bao gồm tài nguyên, lỗi vận hành và bảo mật.
+- **Syntax** is the set of rules for constructing structurally valid source code; **language semantics** specifies what operations and effects that code carries out; **specification** defines the behavior the user actually needs.
+- There are at least three distinct kinds of failures: **syntax errors**, **syntactically valid code that fails at runtime**, and **code that finishes running yet violates requirements**. A program can also fail on performance, security, or consistency.
+- **Type hints or successful compilation do not prove business correctness.** Type checking is a useful layer of assurance, but it cannot deduce the intended formula on its own.
+- Correctness depends on **preconditions, postconditions, side effects, boundary cases, and termination**. Use counterexamples, state tables, and invariants to reason systematically.
+- **Testing** provides evidence on the tested cases; **proof** is general reasoning based on stated assumptions. Testing a few cases does not prove correctness for all inputs.
+- The same snippet can mean different things across **languages, versions, or environments** due to differing types, operators, libraries, and execution models.
+- A practical solution must **satisfy the specification and meet system constraints**, including resources, operational errors, and security.
 
-**Câu hỏi tự kiểm tra:** Nếu một hàm có mã Python hợp cú pháp, vượt qua bộ kiểm tra kiểu và một trăm ca kiểm thử thông thường, bạn cần thêm bằng chứng gì để khẳng định nó **đúng với mọi điểm hợp lệ**, **đúng cả trường hợp biên 60** và **không gây tác dụng phụ trái hợp đồng**?
+**Self-check question:** If a Python function is syntactically valid, passes a type checker, and passes a hundred ordinary test cases, what additional evidence do you need to claim that it is **correct for all valid scores**, **correct at boundary 60**, and **causes no unauthorized side effects**?

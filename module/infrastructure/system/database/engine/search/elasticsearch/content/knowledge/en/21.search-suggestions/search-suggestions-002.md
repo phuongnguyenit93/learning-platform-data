@@ -1,41 +1,41 @@
-# Completion suggester và cấu trúc dữ liệu phục vụ gợi ý
+# Completion Suggester and Data Structures for Suggestions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Gợi ý tìm kiếm** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, giao diện tìm kiếm thường cần hiển thị các lựa chọn ngay khi người dùng mới nhập một phần từ khóa. Ví dụ, khi người dùng gõ `elas`, ứng dụng có thể gợi ý “Elasticsearch”, “Elasticsearch Guide” hoặc “Elastic Stack” trước khi họ gửi truy vấn đầy đủ.
+In the **Search Suggestions** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, search interfaces often need to display choices as soon as a user types part of a keyword. For example, when a user types `elas`, the application can suggest “Elasticsearch”, “Elasticsearch Guide”, or “Elastic Stack” before they submit the full query.
 
-Elasticsearch cung cấp **Completion Suggester** cho bài toán autocomplete dựa trên tiền tố. Nó sử dụng cấu trúc dữ liệu chuyên biệt được xây dựng khi index suggestion để trả về các completion phù hợp nhanh chóng.
+Elasticsearch provides the **Completion Suggester** for prefix-based autocomplete. It uses a specialized data structure built when indexing suggestions to return matching completions quickly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Completion Suggester và trường hợp nên dùng autocomplete theo prefix.
-2. Khai báo field kiểu `completion` trong mapping.
-3. Thiết kế input, weight và metadata cho mỗi suggestion.
-4. Hiểu vai trò của Finite State Transducer (FST) trong cấu trúc dữ liệu completion.
-5. Gửi suggest request bằng `prefix` và đọc options trong response.
-6. Sắp xếp gợi ý bằng weight, giới hạn số kết quả và xử lý suggestion trùng lặp.
-7. Dùng category context và geo context để lọc gợi ý theo ngữ cảnh.
-8. Cấu hình analyzer, fuzzy completion và các giới hạn đầu vào.
-9. Phân biệt Completion Suggester với edge n-gram, search_as_you_type và phrase/term suggester.
-10. Thiết kế index, cập nhật dữ liệu và tích hợp gợi ý trong Java/Spring Data Elasticsearch.
+1. Explain the Completion Suggester and when to use prefix-based autocomplete.
+2. Declare a `completion` field in a mapping.
+3. Design `input`, `weight`, and metadata for each suggestion.
+4. Understand the role of the Finite State Transducer (FST) in completion data structures.
+5. Send suggest requests using `prefix` and read options from the response.
+6. Rank suggestions by `weight`, limit result counts, and handle duplicate suggestions.
+7. Use category contexts and geo contexts to filter suggestions by context.
+8. Configure analyzers, fuzzy completion, and input limits.
+9. Distinguish the Completion Suggester from edge n-gram, `search_as_you_type`, and phrase/term suggesters.
+10. Design indices, update data, and integrate suggestions in Java/Spring Data Elasticsearch.
 
-Các ví dụ dùng Elasticsearch REST API trong Kibana Dev Tools. Completion Suggester là một cơ chế autocomplete chuyên biệt; cú pháp và một số tùy chọn có thể thay đổi theo phiên bản Elasticsearch. Hãy xác minh trên cluster mục tiêu trước khi triển khai.
+Examples use the Elasticsearch REST API in Kibana Dev Tools. The Completion Suggester is a specialized autocomplete mechanism; syntax and some options may vary across Elasticsearch versions. Verify against the target cluster before deploying.
 
-## 1. Autocomplete và Completion Suggester
+## 1. Autocomplete and the Completion Suggester
 
-### 1.1. Trải nghiệm tìm kiếm khi người dùng đang nhập
+### 1.1. The Search Experience While Typing
 
-Một ô tìm kiếm có thể hoạt động theo hai bước:
+A search box can operate in two steps:
 
-1. Khi người dùng nhập từng ký tự, giao diện gửi prefix tới API gợi ý.
-2. Khi người dùng chọn một gợi ý hoặc nhấn Enter, ứng dụng chạy truy vấn tìm kiếm đầy đủ.
+1. As the user types character by character, the UI sends the prefix to the suggestion API.
+2. When the user selects a suggestion or presses Enter, the application runs the full search query.
 
-Ví dụ luồng:
+Example flow:
 
 ```text
-Người dùng nhập: "elas"
+User types: "elas"
 
-Gợi ý:
+Suggestions:
 1. Elasticsearch
 2. Elasticsearch Guide
 3. Elastic Stack
@@ -43,11 +43,11 @@ Gợi ý:
 5. Elasticsearch in Action
 ```
 
-Gợi ý giúp người dùng khám phá các lựa chọn có sẵn và giảm công sức nhập. Nó có thể dựa trên danh mục sản phẩm, tên người, địa điểm, tiêu đề bài viết, lệnh hoặc thuật ngữ kỹ thuật.
+Suggestions help users discover available choices and reduce typing effort. They can be backed by product catalogs, people's names, places, article titles, commands, or technical terms.
 
-### 1.2. Prefix completion là gì?
+### 1.2. What Is Prefix Completion?
 
-Prefix là phần đầu của một chuỗi đã được phân tích. Nếu input là `elasticsearch guide`, các prefix có thể bắt đầu bằng:
+A prefix is the beginning of an analyzed string. If the input is `elasticsearch guide`, prefixes can start with:
 
 - `e`
 - `el`
@@ -56,34 +56,34 @@ Prefix là phần đầu của một chuỗi đã được phân tích. Nếu in
 - `elastic`
 - `elasticsearch`
 
-Người dùng nhập `elas` thì input bắt đầu bằng tiền tố này có thể được gợi ý. Completion Suggester tối ưu cho việc tìm các input có prefix phù hợp.
+When the user types `elas`, inputs starting with that prefix can be suggested. The Completion Suggester is optimized for finding inputs with matching prefixes.
 
-Nó không được thiết kế để tìm chuỗi con nằm giữa từ. Nếu người dùng gõ `search` và muốn tìm input `elasticsearch` chỉ vì chứa chuỗi đó ở giữa, prefix completion thông thường không đáp ứng yêu cầu này. Cần cân nhắc edge n-gram, search_as_you_type hoặc truy vấn full-text tùy UX.
+It is not designed to match substrings in the middle of a word. If a user types `search` expecting to match `elasticsearch` merely because it contains that substring in the middle, standard prefix completion will not satisfy this requirement. Consider edge n-gram, `search_as_you_type`, or full-text queries depending on the UX.
 
-### 1.3. Completion Suggester không phải Search Query thông thường
+### 1.3. Completion Suggester Is Not a Regular Search Query
 
-Search Query như `match` tìm document dựa trên nội dung được index và relevance scoring. Completion Suggester truy vấn một field completion được thiết kế riêng và trả về các lựa chọn hoàn chỉnh.
+A Search Query such as `match` finds documents based on indexed content and relevance scoring. The Completion Suggester queries a dedicated `completion` field and returns complete suggestion choices.
 
-| Tiêu chí | Completion Suggester | Full-text Search |
+| Criterion | Completion Suggester | Full-text Search |
 |---|---|---|
-| Mục tiêu | Gợi ý trong lúc nhập | Tìm document phù hợp truy vấn |
-| Kiểu khớp chính | Prefix trên input đã phân tích | Token/query semantics |
-| Dữ liệu | Field kiểu `completion` | Text/keyword và các field khác |
-| Xếp hạng | Weight và cơ chế completion | Similarity, query score, boosts |
+| Goal | Suggestions while typing | Finding documents matching a query |
+| Primary match type | Prefix on analyzed input | Token/query semantics |
+| Data | `completion` field | `text`/`keyword` and other fields |
+| Ranking | `weight` and completion mechanism | Similarity, query score, boosts |
 | Response | Suggestion options | Search hits |
-| Use case | Autocomplete nhanh | Trang kết quả tìm kiếm |
+| Use case | Fast autocomplete | Search results page |
 
-Một sản phẩm thực tế thường dùng cả hai: Completion Suggester cho dropdown autocomplete, Search API cho trang kết quả sau khi người dùng chọn hoặc gửi truy vấn.
+A production application often uses both: Completion Suggester for the autocomplete dropdown and the Search API for the results page after the user selects or submits a query.
 
-## 2. Cấu trúc dữ liệu: FST và field completion
+## 2. Data Structures: FST and Completion Fields
 
-### 2.1. Vì sao completion cần cấu trúc riêng?
+### 2.1. Why Does Completion Need a Dedicated Structure?
 
-Autocomplete thường được gọi liên tục khi người dùng nhập. Nếu mỗi ký tự đều phải quét nhiều document và so khớp chuỗi theo cách thông thường, độ trễ có thể tăng khi danh mục lớn.
+Autocomplete is typically invoked continuously as the user types. If every keystroke had to scan many documents and match strings in the standard way, latency would increase as the catalog grows.
 
-Completion Suggester dùng cấu trúc dữ liệu chuyên biệt dựa trên **Finite State Transducer (FST)**. FST biểu diễn các chuỗi input và thông tin đầu ra theo cấu trúc có thể chia sẻ phần tiền tố chung, giúp tìm kiếm prefix hiệu quả.
+The Completion Suggester uses a specialized data structure based on a **Finite State Transducer (FST)**. An FST represents input strings and output data in a structure capable of sharing common prefixes, enabling fast prefix lookups.
 
-Ví dụ các input:
+Example inputs:
 
 ```text
 elasticsearch
@@ -92,17 +92,17 @@ elastic cloud
 elastic apm
 ```
 
-Chúng có chung đoạn đầu `elastic`. Cấu trúc FST có thể chia sẻ các trạng thái/đường đi tương ứng thay vì lưu mọi tiền tố như một danh sách chuỗi độc lập.
+They share the leading segment `elastic`. The FST structure can share the corresponding states and paths instead of storing every prefix as an independent list of strings.
 
-### 2.2. FST không phải một field JSON mà ứng dụng tự ghi
+### 2.2. FST Is Not a JSON Field Written by the Application
 
-Ứng dụng chỉ gửi mapping và dữ liệu input. Elasticsearch xây dựng cấu trúc completion trong quá trình indexing/refresh và quản lý nó cùng dữ liệu index.
+The application only supplies the mapping and input data. Elasticsearch builds the completion structure during indexing/refresh and manages it alongside index data.
 
-Không gửi một object FST từ client. Không truy vấn FST như một field thông thường. FST là cấu trúc nội bộ phục vụ completion.
+Do not send an FST object from the client. Do not query an FST like an ordinary field. The FST is an internal structure serving completion.
 
-### 2.3. Tổ chức input và output suggestion
+### 2.3. Organizing Input and Output Suggestions
 
-Một document có thể cung cấp nhiều input tương đương cho cùng một gợi ý:
+A document can provide multiple equivalent inputs for the same suggestion:
 
 ```json
 {
@@ -118,21 +118,21 @@ Một document có thể cung cấp nhiều input tương đương cho cùng m�
 }
 ```
 
-Các input có thể là tên chính, bí danh, cách viết thay thế hoặc cụm từ người dùng thường nhập. Chúng cùng trỏ tới document gợi ý đó.
+Inputs can be the primary name, aliases, alternative spellings, or phrases users commonly type. All of them point to that suggestion document.
 
-Trong response, suggestion text thường là input được match; ứng dụng có thể dùng `_source.title` để hiển thị nhãn chuẩn. Điều này giúp phân biệt:
-- Chuỗi người dùng nhập.
-- Input alias dùng để match.
-- Tiêu đề chuẩn được hiển thị.
-- Document đích được mở khi người dùng chọn.
+In the response, the suggestion `text` is usually the matched input; the application can use `_source.title` to display a canonical label. This separates:
+- The string the user typed.
+- The alias input used for matching.
+- The canonical title displayed.
+- The target document opened when selected.
 
-Không nhồi mọi nội dung document vào completion input. Chỉ đưa các cụm mà người dùng thực sự cần được gợi ý.
+Do not stuff entire document contents into completion inputs. Include only phrases users actually need suggested.
 
-### 2.4. Weight là gì?
+### 2.4. What Is Weight?
 
-`weight` là giá trị số dùng để ưu tiên suggestion. Weight cao hơn làm suggestion được xếp hạng cao hơn trong các gợi ý phù hợp.
+`weight` is a numeric value used to prioritize suggestions. A higher weight ranks a suggestion higher among matching choices.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -143,21 +143,21 @@ Ví dụ:
 }
 ```
 
-Một input khác có weight 50 có thể đứng dưới input weight 100 khi cả hai cùng khớp prefix. Weight nên phản ánh tín hiệu sản phẩm như mức phổ biến, ưu tiên biên tập hoặc mức độ quan trọng.
+Another input with weight 50 can rank below an input with weight 100 when both match the prefix. Weight should reflect product signals such as popularity, editorial priority, or importance.
 
-Weight không phải xác suất click và không tự động học từ hành vi người dùng. Nếu muốn cập nhật độ phổ biến, ứng dụng cần tính lại weight theo chính sách rồi cập nhật suggestion document.
+Weight is not a click probability and does not automatically learn from user behavior. To update popularity, the application must recompute weights according to policy and update the suggestion documents.
 
-### 2.5. Thiết kế document cho autocomplete
+### 2.5. Designing Documents for Autocomplete
 
-Một document gợi ý nên giữ cả:
-- ID ổn định để cập nhật hoặc xóa.
-- Nhãn hiển thị.
-- Input và alias.
+A suggestion document should keep:
+- A stable ID for updates or deletions.
+- A display label.
+- Inputs and aliases.
 - Weight.
-- Context nếu cần lọc theo danh mục/địa điểm.
-- Các field nghiệp vụ khác dùng để mở kết quả hoặc hiển thị metadata.
+- Contexts if filtering by category/location is needed.
+- Other business fields used to open results or display metadata.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -177,13 +177,13 @@ Ví dụ:
 }
 ```
 
-Completion field hỗ trợ các input của suggestion. Các field còn lại phục vụ UI và nghiệp vụ sau khi người dùng chọn kết quả. Phần `contexts` trong ví dụ chỉ hợp lệ khi mapping của completion field đã khai báo context tương ứng.
+The `completion` field supports the suggestion inputs. The remaining fields serve UI and business needs after the user selects a result. The `contexts` portion in the example is valid only when the completion field's mapping declares the corresponding contexts.
 
-## 3. Khai báo Completion Field trong Mapping
+## 3. Declaring a Completion Field in Mapping
 
-### 3.1. Mapping tối thiểu
+### 3.1. Minimal Mapping
 
-Để dùng Completion Suggester, khai báo field kiểu `completion`:
+To use the Completion Suggester, declare a field of type `completion`:
 
 ```http
 PUT /search-catalog
@@ -201,21 +201,21 @@ PUT /search-catalog
 }
 ```
 
-`title` là field text để tìm kiếm thông thường hoặc hiển thị. `suggest` là field chuyên biệt cho autocomplete.
+`title` is a `text` field for normal search or display. `suggest` is a dedicated field for autocomplete.
 
-### 3.2. Các tùy chọn mapping quan trọng
+### 3.2. Important Mapping Options
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| `type: completion` | Khai báo field completion |
-| `analyzer` | Analyzer áp dụng khi index input |
-| `search_analyzer` | Analyzer áp dụng cho prefix/query |
-| `preserve_separators` | Giữ dấu phân cách giữa các token |
-| `preserve_position_increments` | Giữ khoảng cách vị trí token khi phân tích |
-| `max_input_length` | Giới hạn độ dài input được index |
-| `contexts` | Khai báo category/geo context để lọc hoặc phân loại |
+| `type: completion` | Declares a completion field |
+| `analyzer` | Analyzer applied when indexing input |
+| `search_analyzer` | Analyzer applied to prefix/query |
+| `preserve_separators` | Preserves separators between tokens |
+| `preserve_position_increments` | Preserves token position gaps during analysis |
+| `max_input_length` | Limits the length of indexed inputs |
+| `contexts` | Declares category/geo contexts for filtering or categorization |
 
-Ví dụ mapping có cấu hình rõ:
+Example mapping with explicit configuration:
 
 ```http
 PUT /search-catalog
@@ -238,25 +238,25 @@ PUT /search-catalog
 }
 ```
 
-`simple` chuyển chữ thành chữ thường và tách token theo ký tự không phải chữ. Analyzer cần phù hợp với cách người dùng nhập và dữ liệu gợi ý. Đừng chọn analyzer chỉ dựa trên ví dụ tiếng Anh; cần kiểm tra tiếng Việt, dấu, ký tự Unicode, mã sản phẩm và từ ghép của hệ thống.
+`simple` lowercases text and splits tokens on non-letter characters. The analyzer must suit how users type and what the suggestion data contains. Do not choose an analyzer based solely on English examples; test Vietnamese, diacritics, Unicode characters, product codes, and compound words in your system.
 
-### 3.3. max_input_length
+### 3.3. `max_input_length`
 
-`max_input_length` giới hạn số ký tự đầu vào được lập chỉ mục cho completion. Giới hạn này giúp kiểm soát bộ nhớ và dữ liệu không cần thiết.
+`max_input_length` limits the number of input characters indexed for completion. This cap helps control memory and unnecessary data.
 
-Nếu input rất dài nhưng người dùng chỉ autocomplete phần đầu, hãy cân nhắc cắt/chuẩn hóa dữ liệu trước khi index. Đừng nâng giới hạn tùy tiện mà không đo tác động lên cấu trúc completion.
+If inputs are very long while users only autocomplete the beginning, consider trimming or normalizing data before indexing. Do not raise the limit arbitrarily without measuring its impact on the completion structure.
 
-### 3.4. Preserve separators và vị trí token
+### 3.4. Preserve Separators and Token Positions
 
-Với `preserve_separators: true`, dấu phân cách giữa các token được giữ trong biểu diễn completion. Với `false`, cách khớp các input nhiều từ có thể thay đổi; prefix query có thể khớp qua các ranh giới token khác đi.
+With `preserve_separators: true`, separators between tokens are retained in the completion representation. With `false`, multi-word input matching can change; prefix queries may match across token boundaries differently.
 
-`preserve_position_increments` điều khiển việc giữ khoảng cách vị trí token trong quá trình phân tích. Tùy chọn này có thể ảnh hưởng input chứa stop word hoặc token bị loại bỏ.
+`preserve_position_increments` controls whether token position gaps are preserved during analysis. This option can affect inputs containing stop words or removed tokens.
 
-Hãy thử các cụm có dấu cách, dấu gạch nối, dấu chấm và stop word bằng chính analyzer của index trước khi đổi các tùy chọn này.
+Test phrases with spaces, hyphens, dots, and stop words using the index's actual analyzer before changing these options.
 
-### 3.5. Kiểm tra analyzer
+### 3.5. Checking the Analyzer
 
-Dùng Analyze API để xem token thực tế:
+Use the Analyze API to inspect actual tokens:
 
 ```http
 POST /_analyze
@@ -270,11 +270,11 @@ POST /_analyze
 }
 ```
 
-Quan sát token, thứ tự và cách xử lý chữ hoa/chữ thường. Nếu analyzer tạo token khác với cách người dùng dự định nhập, completion có thể trả kết quả bất ngờ.
+Inspect tokens, order, and case handling. If the analyzer produces tokens that differ from how users intend to type, completion may return unexpected results.
 
-## 4. Index suggestion
+## 4. Indexing Suggestions
 
-### 4.1. Ghi một document
+### 4.1. Writing a Document
 
 ```http
 POST /search-catalog/_doc/1
@@ -291,11 +291,11 @@ POST /search-catalog/_doc/1
 }
 ```
 
-Dữ liệu input được index vào field completion. Weight được lưu như tín hiệu xếp hạng cho suggestion.
+Input data is indexed into the `completion` field. `weight` is stored as a ranking signal for the suggestion.
 
-### 4.2. Một input hoặc nhiều input
+### 4.2. Single Input or Multiple Inputs
 
-Một input:
+Single input:
 
 ```json
 {
@@ -306,7 +306,7 @@ Một input:
 }
 ```
 
-Nhiều input:
+Multiple inputs:
 
 ```json
 {
@@ -321,19 +321,19 @@ Nhiều input:
 }
 ```
 
-Nhiều input phù hợp khi các cách gọi khác nhau nên dẫn tới cùng một kết quả. Không nên thêm alias quá rộng hoặc không liên quan vì nó làm người dùng nhận được gợi ý ngoài ý muốn.
+Multiple inputs are suitable when different phrasings should lead to the same result. Avoid adding overly broad or unrelated aliases, as they cause users to receive unintended suggestions.
 
-### 4.3. Weight riêng cho từng document suggestion
+### 4.3. Weight per Suggestion Document
 
-Weight thuộc về suggestion object của document. Nếu nhiều input nằm trong cùng object, chúng chia sẻ weight đó.
+Weight belongs to the document's suggestion object. If multiple inputs sit inside the same object, they share that weight.
 
-Nếu cần mỗi alias có weight khác nhau, có thể mô hình hóa thành các suggestion document riêng hoặc thiết kế index gợi ý riêng theo nhu cầu. Không giả định mỗi phần tử trong mảng `input` có thể mang một weight độc lập trong cùng object.
+If each alias requires a different weight, model them as separate suggestion documents or design a dedicated suggestion index as needed. Do not assume each element in an `input` array can carry an independent weight inside the same object.
 
-### 4.4. Cập nhật suggestion
+### 4.4. Updating Suggestions
 
-Khi tên, alias, weight hoặc context thay đổi, cần cập nhật document để completion structure được xây dựng lại theo dữ liệu mới.
+When the name, aliases, weight, or contexts change, update the document so the completion structure is rebuilt with the new data.
 
-Ví dụ cập nhật toàn bộ document:
+Example updating an entire document:
 
 ```http
 PUT /search-catalog/_doc/1
@@ -351,21 +351,21 @@ PUT /search-catalog/_doc/1
 }
 ```
 
-`PUT` thay thế document tại ID đó. Nếu cần thay đổi một phần field, có thể dùng Update API nhưng cần bảo đảm object completion sau cập nhật có đủ input/context cần thiết. Kiểm tra dữ liệu cuối cùng bằng GET và thử suggest sau refresh.
+`PUT` replaces the document at that ID. To modify partial fields, you can use the Update API, but ensure the resulting completion object contains all required inputs and contexts. Verify the final data with `GET` and test suggestions after a refresh.
 
-### 4.5. Refresh và tính sẵn sàng của suggestion
+### 4.5. Refresh and Suggestion Availability
 
-Dữ liệu vừa index có thể chưa xuất hiện ngay trong Search/Suggest cho tới khi refresh. Trong lab có thể gọi:
+Newly indexed data may not appear immediately in Search/Suggest until a refresh occurs. In a lab you can run:
 
 ```http
 POST /search-catalog/_refresh
 ```
 
-Production nên dựa trên refresh policy phù hợp với workload. Refresh quá thường xuyên làm tăng chi phí indexing và segment; không gọi refresh thủ công sau mỗi document trong luồng ghi có tải lớn.
+Production should rely on a refresh policy suited to the workload. Refreshing too frequently increases indexing and segment overhead; do not call manual refresh after every document in high-throughput write streams.
 
-## 5. Truy vấn Completion Suggester
+## 5. Querying the Completion Suggester
 
-### 5.1. Prefix request cơ bản
+### 5.1. Basic Prefix Request
 
 ```http
 POST /search-catalog/_search
@@ -383,16 +383,16 @@ POST /search-catalog/_search
 }
 ```
 
-- `catalog-suggest` là tên suggest entry trong response.
-- `prefix` là chuỗi người dùng đang nhập.
-- `field` trỏ tới completion field.
-- `size` là số suggestion options tối đa muốn nhận.
+- `catalog-suggest` is the suggest entry name in the response.
+- `prefix` is the string the user is typing.
+- `field` points to the `completion` field.
+- `size` is the maximum number of suggestion options desired.
 
-`size: 0` ở top-level ẩn search hits; nó không làm mất suggest options. `size` bên trong completion mới điều khiển số suggestion được yêu cầu.
+Top-level `size: 0` hides search hits; it does not suppress suggest options. `size` inside `completion` controls the number of suggestions requested.
 
-### 5.2. Đọc response
+### 5.2. Reading the Response
 
-Response có cấu trúc minh họa:
+Illustrative response structure:
 
 ```json
 {
@@ -428,22 +428,22 @@ Response có cấu trúc minh họa:
 }
 ```
 
-Các phần quan trọng:
+Key parts:
 
-- `text` ở cấp entry là prefix đã được xử lý.
-- `options` là danh sách gợi ý.
-- `options[].text` là input được gợi ý.
-- `_id` xác định document nguồn.
-- `_score` phản ánh score của suggestion, trong đó weight là tín hiệu quan trọng.
-- `_source` chứa field nghiệp vụ nếu source được bật và được trả về.
+- Entry-level `text` is the processed prefix.
+- `options` is the list of suggestions.
+- `options[].text` is the suggested input.
+- `_id` identifies the source document.
+- `_score` reflects the suggestion score, where weight is an important signal.
+- `_source` contains business fields if `_source` is enabled and returned.
 
-Một document có nhiều input có thể xuất hiện với các text alias khác nhau. Nếu giao diện chỉ muốn hiển thị một lần mỗi nhãn, xem `skip_duplicates`.
+A document with multiple inputs can appear via different alias texts. If the UI only wants to show each label once, see `skip_duplicates`.
 
-### 5.3. Giới hạn số suggestion
+### 5.3. Limiting the Number of Suggestions
 
-`size` nên phù hợp với dropdown. Thường chỉ cần vài lựa chọn đầu tiên; trả quá nhiều gợi ý làm UI rối và tăng response không cần thiết.
+`size` should fit the dropdown. Usually only the first few choices are needed; returning too many suggestions clutters the UI and unnecessarily inflates responses.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -454,11 +454,11 @@ Ví dụ:
 }
 ```
 
-Không nhầm `size` trong completion với top-level search size. Chúng điều khiển hai phần response khác nhau.
+Do not confuse `size` inside `completion` with top-level search `size`. They control two different parts of the response.
 
-### 5.4. Suggest request và query cùng tồn tại
+### 5.4. Coexisting Suggest Requests and Queries
 
-Search API có thể chứa cả query và suggest. Query có thể trả hits; suggest trả autocomplete options.
+The Search API can include both `query` and `suggest`. `query` returns hits; `suggest` returns autocomplete options.
 
 ```http
 POST /search-catalog/_search
@@ -481,19 +481,19 @@ POST /search-catalog/_search
 }
 ```
 
-Query và suggest có phạm vi xử lý riêng. Đừng mặc định filter trong `query` tự động áp dụng cho suggest. Nếu cần giới hạn suggestion theo trạng thái, tenant hoặc danh mục, hãy dùng context hoặc cơ chế lọc phù hợp của completion field.
+`query` and `suggest` have separate evaluation scopes. Do not assume filters in `query` automatically apply to `suggest`. If you need to restrict suggestions by status, tenant, or category, use contexts or appropriate completion field filtering.
 
-### 5.5. Prefix theo nhiều từ
+### 5.5. Multi-Word Prefixes
 
-Completion có thể gợi ý từ input nhiều token. Ví dụ input `spring data elasticsearch` có thể được gợi ý khi người dùng nhập các prefix ở đầu chuỗi như `spring` hoặc `spring data`.
+Completion can suggest from multi-token inputs. For example, input `spring data elasticsearch` can be suggested when users type leading prefixes such as `spring` or `spring data`.
 
-Muốn gợi ý từ một từ bất kỳ nằm giữa input, cần xem lại cấu hình analyzer và loại autocomplete. Completion Suggester được tối ưu cho prefix; không nên dùng nó như một công cụ substring search.
+To suggest from any arbitrary word in the middle of an input, review your analyzer configuration and autocomplete type. The Completion Suggester is optimized for prefixes; do not use it as a substring search tool.
 
-## 6. Xếp hạng, trùng lặp và kiểm soát kết quả
+## 6. Ranking, Duplicates, and Result Control
 
-### 6.1. Weight và thứ tự options
+### 6.1. Weight and Option Ordering
 
-Completion Suggester sử dụng weight để ưu tiên suggestion. Với cùng prefix:
+The Completion Suggester uses `weight` to prioritize suggestions. For the same prefix:
 
 | Suggestion | Weight |
 |---|---:|
@@ -503,13 +503,13 @@ Completion Suggester sử dụng weight để ưu tiên suggestion. Với cùng 
 | Elasticsearch Guide | 80 |
 | Elastic Cloud | 65 |
 
-Các gợi ý có weight cao hơn thường được xếp trước trong cùng tập gợi ý phù hợp. Khi weight bằng nhau, không nên dựa vào thứ tự ngẫu nhiên hoặc thứ tự index như một quy tắc nghiệp vụ ổn định.
+Suggestions with higher weights generally rank ahead within the matching set. When weights are equal, do not rely on incidental order or index order as a stable business rule.
 
-Nếu cần một thứ tự có chủ đích, thiết kế weight và dữ liệu input rõ ràng. Không dùng weight để mã hóa quá nhiều tiêu chí mà không có quy tắc cập nhật nhất quán.
+If an intentional order is needed, design weights and input data explicitly. Do not overload `weight` to encode too many criteria without consistent update rules.
 
-### 6.2. skip_duplicates
+### 6.2. `skip_duplicates`
 
-Một document có thể có nhiều input hoặc nhiều document có cùng text suggestion. Để tránh lặp text trong response:
+A document can have multiple inputs, or multiple documents can share the same suggestion text. To avoid repeating text in the response:
 
 ```http
 POST /search-catalog/_search
@@ -528,48 +528,48 @@ POST /search-catalog/_search
 }
 ```
 
-`skip_duplicates: true` yêu cầu loại bỏ suggestion trùng lặp theo text trong kết quả. Nó hữu ích khi nhiều document/alias cùng tạo ra một nhãn.
+`skip_duplicates: true` removes suggestions with duplicate text from the results. This helps when multiple documents or aliases yield the same label.
 
-Tùy chọn này có thể làm Elasticsearch cần xem xét thêm candidate để tìm đủ số kết quả duy nhất. Vì vậy, không bật mặc định cho mọi request nếu dữ liệu không có vấn đề trùng lặp.
+This option may require Elasticsearch to examine additional candidates to gather enough unique results. Therefore, do not enable it by default on every request if the data has no duplication issue.
 
-### 6.3. Duplicate text và duplicate document khác nhau
+### 6.3. Duplicate Text vs. Duplicate Documents
 
-Có hai loại trùng lặp:
+There are two types of duplication:
 
-- Cùng một document có nhiều input gần giống nhau.
-- Nhiều document khác nhau cùng có một input.
+- The same document has multiple similar inputs.
+- Multiple different documents share an input.
 
-`skip_duplicates` tập trung vào text của suggestion trong kết quả. Nó không hợp nhất hai document nghiệp vụ thành một record chuẩn và cũng không sửa dữ liệu nguồn.
+`skip_duplicates` focuses on the suggestion `text` in the result. It does not merge two business documents into a single canonical record, nor does it fix source data.
 
-Nếu hai document cùng tên nhưng khác ID, hãy quyết định document chuẩn ở tầng dữ liệu hoặc ứng dụng.
+If two documents share the same name with different IDs, decide on the canonical document at the data or application layer.
 
-### 6.4. Chọn nguồn dữ liệu cho UI
+### 6.4. Selecting Data Sources for the UI
 
-Gợi ý có thể cần hiển thị:
-- Nhãn chuẩn từ `_source.title`.
-- Loại kết quả hoặc category.
-- Ảnh/thumbnail hoặc URL key.
-- Alias match để giải thích cách người dùng tìm thấy gợi ý.
+Suggestions may need to display:
+- Canonical label from `_source.title`.
+- Result type or category.
+- Image/thumbnail or URL key.
+- Matched alias to explain why the user found the suggestion.
 
-Dùng source filtering nếu không cần toàn bộ _source, hoặc lưu field đủ cho UI. Không trả dữ liệu nhạy cảm trong suggestion response.
+Use source filtering if the full `_source` is not needed, or store only the fields required by the UI. Never return sensitive data in suggestion responses.
 
-## 7. Context Suggester: gợi ý theo ngữ cảnh
+## 7. Context Suggester: Context-Aware Suggestions
 
-### 7.1. Vì sao cần context?
+### 7.1. Why Are Contexts Needed?
 
-Cùng prefix có thể có ý nghĩa khác nhau theo ngữ cảnh:
-- Trong trang tài liệu, ưu tiên tài liệu kỹ thuật.
-- Trong trang sản phẩm, ưu tiên danh mục hàng hóa.
-- Trong ứng dụng đa tenant, chỉ gợi ý dữ liệu tenant được phép.
-- Trong ứng dụng bản đồ, ưu tiên địa điểm gần người dùng.
+The same prefix can carry different meanings depending on context:
+- On a documentation page, prioritize technical docs.
+- On a product page, prioritize merchandise categories.
+- In a multi-tenant application, suggest only permitted tenant data.
+- In a map application, prioritize places near the user.
 
-Completion Context cho phép gắn metadata vào suggestion và gửi context filter khi truy vấn.
+Completion Context allows attaching metadata to suggestions and sending context filters at query time.
 
-Context không thay thế authorization. Nếu dữ liệu được phân quyền theo tenant hoặc người dùng, cần bảo đảm filter/context được tạo từ thông tin tin cậy phía server và áp dụng đúng chính sách truy cập.
+Contexts do not replace authorization. If data is scoped by tenant or user permissions, ensure filters/contexts are derived from trusted server-side identity and enforce proper access policies.
 
-### 7.2. Category Context trong mapping
+### 7.2. Category Context in Mapping
 
-Khai báo context tên `category`:
+Declare a context named `category`:
 
 ```http
 PUT /context-catalog
@@ -593,9 +593,9 @@ PUT /context-catalog
 }
 ```
 
-Context name là một phần của mapping. Sau khi mapping được tạo, ứng dụng phải index context tương ứng cùng suggestion.
+Context names are part of the mapping. Once the mapping is created, the application must index the corresponding contexts alongside suggestions.
 
-### 7.3. Index category context
+### 7.3. Indexing a Category Context
 
 ```http
 POST /context-catalog/_doc/1
@@ -611,9 +611,9 @@ POST /context-catalog/_doc/1
 }
 ```
 
-Một suggestion có thể thuộc nhiều category. Context category là chuỗi do ứng dụng xác định; nên thống nhất cách viết, casing và taxonomy.
+A suggestion can belong to multiple categories. Category contexts are application-defined strings; keep spelling, casing, and taxonomy consistent.
 
-### 7.4. Query theo category context
+### 7.4. Querying by Category Context
 
 ```http
 POST /context-catalog/_search
@@ -634,13 +634,13 @@ POST /context-catalog/_search
 }
 ```
 
-Chỉ các suggestion có category context phù hợp được đưa vào kết quả. Có thể gửi nhiều category nếu giao diện cần kết hợp một số nhóm.
+Only suggestions with matching category contexts are included in the results. Multiple categories can be supplied if the UI needs to combine several groups.
 
-### 7.5. Boost context thay vì chỉ filter
+### 7.5. Boosting Contexts Instead of Only Filtering
 
-Context category có thể được dùng theo cách lọc hoặc boost. Khi cần kết hợp nhiều nhóm, query có thể biểu diễn context với các giá trị và boost tương ứng theo cú pháp được phiên bản hỗ trợ.
+Category contexts can be used to filter or boost. When combining multiple groups, queries can specify context values and corresponding boosts according to the syntax supported by your version.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -659,11 +659,11 @@ Ví dụ minh họa:
 }
 ```
 
-Boost ưu tiên một context cao hơn trong ranking. Kiểm tra cú pháp context boost và cách kết hợp nhiều context trên phiên bản cluster đang chạy; đừng coi boost là một ràng buộc quyền truy cập.
+Boost prioritizes one context higher in ranking. Verify context boost syntax and multi-context combination behavior on your running cluster version; do not treat boost as an access restriction.
 
 ### 7.6. Geo Context
 
-Completion cũng hỗ trợ geo context để ưu tiên gợi ý gần vị trí. Mapping có thể khai báo:
+Completion also supports geo contexts to prioritize suggestions near a location. The mapping can declare:
 
 ```json
 {
@@ -680,7 +680,7 @@ Completion cũng hỗ trợ geo context để ưu tiên gợi ý gần vị trí
 }
 ```
 
-Khi index, gắn tọa độ địa điểm vào context. Khi query, truyền tọa độ người dùng và precision/phạm vi phù hợp:
+At index time, attach coordinates to the context. At query time, pass the user's coordinates and appropriate precision/scope:
 
 ```json
 {
@@ -696,15 +696,15 @@ Khi index, gắn tọa độ địa điểm vào context. Khi query, truyền t�
 }
 ```
 
-Geo context giúp phân loại/ưu tiên theo vùng địa lý. Nó không tự tính route distance chính xác như một hệ thống bản đồ và không thay thế geo query cho các truy vấn không gian tổng quát. Cần chọn precision theo độ phủ và quy mô địa lý của ứng dụng.
+Geo context helps categorize/prioritize by geographic cell. It does not compute exact route distances like a mapping system and does not replace geo queries for general spatial searches. Choose precision according to the application's coverage and geographic scale.
 
 ## 8. Fuzzy Completion
 
-### 8.1. Khi người dùng gõ sai chính tả
+### 8.1. When Users Make Typos
 
-Người dùng có thể nhập thiếu hoặc nhầm ký tự. Ví dụ `elastc` thay vì `elastic`. Fuzzy completion cho phép tìm các prefix gần đúng theo edit distance.
+Users may omit or mistype characters—for example, `elastc` instead of `elastic`. Fuzzy completion enables finding approximate prefixes by edit distance.
 
-Ví dụ:
+Example:
 
 ```http
 POST /search-catalog/_search
@@ -728,160 +728,160 @@ POST /search-catalog/_search
 }
 ```
 
-Các tùy chọn:
-- `fuzziness`: số chỉnh sửa cho phép hoặc mức tự động nếu phiên bản hỗ trợ.
-- `min_length`: độ dài tối thiểu trước khi áp dụng fuzzy.
-- `prefix_length`: số ký tự đầu phải khớp chính xác.
-- `transpositions`: có tính hoán đổi hai ký tự liền kề như một phép chỉnh sửa hay không.
+Options:
+- `fuzziness`: number of edits allowed, or automatic if supported by the version.
+- `min_length`: minimum length before applying fuzziness.
+- `prefix_length`: number of leading characters that must match exactly.
+- `transpositions`: whether swapping two adjacent characters counts as a single edit.
 
-Fuzzy có thể làm tăng số candidate và chi phí xử lý. Dùng ngưỡng phù hợp; không bật fuzzy cho prefix rất ngắn vì có thể tạo nhiều gợi ý không liên quan.
+Fuzziness can increase candidate counts and processing costs. Use appropriate thresholds; do not enable fuzziness on very short prefixes because it can produce many irrelevant suggestions.
 
-### 8.2. Fuzzy không thay thế synonym/alias
+### 8.2. Fuzzy Does Not Replace Synonyms/Aliases
 
-Fuzzy xử lý lỗi gõ gần giống. Alias là cách gọi khác có chủ đích. Ví dụ `es` là alias của Elasticsearch, không phải lỗi chính tả; nên index alias tường minh thay vì trông chờ fuzzy.
+Fuzziness handles near-match typing errors. An alias is an intentional alternative name. For example, `es` is an alias for Elasticsearch, not a typo; index aliases explicitly instead of relying on fuzziness.
 
-### 8.3. Fuzzy và ngôn ngữ
+### 8.3. Fuzziness and Language
 
-Với tiếng Việt có dấu, người dùng có thể gõ có dấu hoặc không dấu. Fuzzy không tự động thay thế một chính sách chuẩn hóa ngôn ngữ tốt. Nếu sản phẩm cần hỗ trợ cả hai, hãy thiết kế analyzer/alias phù hợp và kiểm tra Unicode, dấu thanh, ký tự kết hợp.
+With accented Vietnamese, users may type with or without diacritics. Fuzziness does not replace a sound language normalization policy. If the product needs to support both, design appropriate analyzers/aliases and test Unicode, tone marks, and combining characters.
 
-## 9. Analyzer, input và chất lượng gợi ý
+## 9. Analyzers, Inputs, and Suggestion Quality
 
-### 9.1. Chuẩn hóa dữ liệu trước khi index
+### 9.1. Normalizing Data Before Indexing
 
-Dữ liệu gợi ý có thể đến từ:
-- Danh mục quản trị.
-- Tiêu đề nội dung.
-- Tên sản phẩm.
-- Lịch sử tìm kiếm đã được tổng hợp.
-- Alias được biên tập.
+Suggestion data can come from:
+- Managed catalogs.
+- Content titles.
+- Product names.
+- Aggregated search history.
+- Curated aliases.
 
-Trước khi index, cần:
-- Chuẩn hóa khoảng trắng.
-- Loại bỏ input rỗng.
-- Chuẩn hóa casing theo chính sách.
-- Loại alias không liên quan.
-- Giới hạn độ dài.
-- Dedupe input trong cùng document nếu phù hợp.
-- Tính weight từ nguồn tín hiệu rõ ràng.
+Before indexing, you should:
+- Normalize whitespace.
+- Drop empty inputs.
+- Normalize letter casing per policy.
+- Remove unrelated aliases.
+- Enforce length limits.
+- Deduplicate inputs within the same document when appropriate.
+- Compute weights from clear signal sources.
 
-Không index toàn bộ lịch sử truy vấn thô mà chưa lọc spam, thông tin cá nhân hoặc truy vấn nhạy cảm.
+Do not index raw search history without filtering spam, personal data, or sensitive queries.
 
-### 9.2. Unicode và tiếng Việt
+### 9.2. Unicode and Vietnamese
 
-Tiếng Việt có chữ có dấu và không dấu. Cần xác định UX muốn:
-- Chỉ khớp có dấu.
-- Chỉ khớp không dấu.
-- Hỗ trợ cả hai dạng.
+Vietnamese has accented and unaccented text. Clarify what the UX requires:
+- Match accented only.
+- Match unaccented only.
+- Support both forms.
 
-Có thể index hai alias, ví dụ `cơ sở dữ liệu` và `co so du lieu`, hoặc dùng analyzer/normalizer thích hợp. Completion analyzer cần được thử trên input và prefix thực tế. Không giả định fuzzy sẽ tự xử lý toàn bộ khác biệt dấu.
+You can index two aliases, such as `cơ sở dữ liệu` and `co so du lieu`, or use an appropriate analyzer/normalizer. Completion analyzers must be tested against real inputs and prefixes. Do not assume fuzziness will automatically handle all diacritic differences.
 
-### 9.3. Stop words và token position
+### 9.3. Stop Words and Token Positions
 
-Nếu analyzer loại stop words, `preserve_position_increments` có thể ảnh hưởng cách completion xử lý khoảng cách giữa token. Ví dụ cụm có từ phổ biến bị bỏ đi có thể tạo prefix behavior khác kỳ vọng.
+If an analyzer removes stop words, `preserve_position_increments` can affect how completion handles gaps between tokens. For example, phrases with common words removed may exhibit unexpected prefix behavior.
 
-Dùng Analyze API với analyzer thật và thử các input có stop words. Nếu completion quan trọng với tiêu đề nhiều từ, đừng loại token quan trọng của tên riêng hoặc thuật ngữ.
+Use the Analyze API with the real analyzer and test inputs containing stop words. If completion matters for multi-word titles, do not strip important tokens from proper names or technical terms.
 
-### 9.4. Input alias cần có quy tắc
+### 9.4. Input Aliases Need Rules
 
-Ví dụ cùng một gợi ý có thể có:
-- Tên chính: `Spring Data Elasticsearch`.
+For example, a single suggestion might have:
+- Primary name: `Spring Data Elasticsearch`.
 - Alias: `Spring Elasticsearch`.
-- Alias viết tắt: `SDE`.
+- Abbreviation alias: `SDE`.
 
-Alias viết tắt nên được index khi người dùng thực sự sử dụng nó. Không tạo alias tự động từ mọi chữ cái đầu nếu điều đó gây va chạm hoặc gợi ý không đúng.
+Abbreviation aliases should be indexed when users actually use them. Do not automatically generate acronym aliases from every initial letter if doing so causes collisions or misleading suggestions.
 
-## 10. Completion Suggester và các lựa chọn autocomplete khác
+## 10. Completion Suggester vs. Other Autocomplete Options
 
-| Cơ chế | Kiểu khớp | Điểm mạnh | Khi nên cân nhắc |
+| Mechanism | Match type | Strengths | When to consider |
 |---|---|---|---|
-| Completion Suggester | Prefix completion trên field chuyên biệt | Tối ưu cho dropdown gợi ý, weight và context | Danh mục gợi ý rõ ràng, cần phản hồi nhanh |
-| Edge n-gram | Prefix token thông qua token n-gram | Tích hợp vào full-text query, tùy biến analyzer | Muốn query search thông thường hỗ trợ prefix |
-| `search_as_you_type` | Search-as-you-type với các subfield được tạo tự động | Hỗ trợ match nhiều token và thứ tự gần đúng | Cần tìm kiếm khi nhập trên nội dung văn bản |
-| Phrase Suggester | Đề xuất cụm từ thay thế dựa trên phrase model | Hữu ích cho sửa cụm từ | Muốn gợi ý cách viết/cụm từ khác |
-| Term Suggester | Đề xuất term thay thế | Hữu ích cho spelling correction | Muốn sửa từ sai trong truy vấn |
+| Completion Suggester | Prefix completion on a dedicated field | Optimized for suggestion dropdowns, weights, and contexts | Well-defined suggestion catalog requiring fast responses |
+| Edge n-gram | Token prefixes via token n-grams | Integrates into full-text queries, customizable analyzers | Standard search queries needing prefix support |
+| `search_as_you_type` | Search-as-you-type with auto-generated subfields | Supports multi-token matching and approximate order | Searching while typing over text content |
+| Phrase Suggester | Suggests replacement phrases using a phrase model | Useful for correcting phrases | Suggesting alternative spellings/phrases |
+| Term Suggester | Suggests replacement terms | Useful for spelling correction | Fixing misspelled words in queries |
 
-### 10.1. Completion và edge n-gram
+### 10.1. Completion and Edge N-gram
 
-Edge n-gram tạo các token từ đầu từ, ví dụ `elastic` có thể sinh `e`, `el`, `ela`, `elas`... Query full-text sau đó tìm các token này.
+Edge n-gram generates tokens from the start of words—for example, `elastic` can emit `e`, `el`, `ela`, `elas`, etc. Full-text queries then search those tokens.
 
-Completion Suggester sử dụng cấu trúc riêng cho autocomplete. Edge n-gram linh hoạt hơn khi muốn tận dụng Query DSL, nhưng có thể làm index lớn do tạo nhiều token.
+The Completion Suggester uses a dedicated structure for autocomplete. Edge n-gram is more flexible when leveraging Query DSL, but it can inflate index size due to generating many tokens.
 
-### 10.2. Completion và search_as_you_type
+### 10.2. Completion and `search_as_you_type`
 
-`search_as_you_type` là field type dành cho tìm kiếm khi người dùng đang nhập. Nó tạo các subfield phục vụ match theo token và thứ tự. Nó phù hợp khi người dùng cần tìm nội dung tổng quát, không chỉ chọn từ danh sách gợi ý được biên tập.
+`search_as_you_type` is a field type built for searching as the user types. It creates subfields for token and order-aware matching. It suits cases where users search general content rather than choosing solely from a curated suggestion list.
 
-Completion phù hợp hơn khi ứng dụng có một tập suggestion rõ ràng, cần alias/weight/context và prefix response nhanh.
+Completion is better suited when the application has a well-defined set of suggestions, needs aliases/weights/contexts, and requires fast prefix responses.
 
-### 10.3. Completion và phrase/term suggester
+### 10.3. Completion and Phrase/Term Suggesters
 
-Phrase/term suggester hướng tới sửa hoặc đề xuất từ/cụm từ dựa trên từ điển và thống kê. Completion hướng tới trả về các input đã được index theo prefix.
+Phrase/term suggesters aim to correct or propose words/phrases based on dictionaries and corpus statistics. Completion aims to return pre-indexed inputs by prefix.
 
-Nếu người dùng gõ sai một tên sản phẩm, có thể dùng fuzzy completion để chịu lỗi nhỏ; nếu muốn đề xuất cách viết đúng cho một truy vấn dài, phrase suggester có thể phù hợp hơn.
+If a user mistypes a product name, fuzzy completion can tolerate minor typos; if you want to suggest a better spelling for a longer query, the phrase suggester may be more suitable.
 
-## 11. Hiệu năng, bộ nhớ và vận hành
+## 11. Performance, Memory, and Operations
 
-### 11.1. FST và bộ nhớ
+### 11.1. FST and Memory
 
-Completion structure được giữ trong bộ nhớ để phục vụ truy vấn nhanh. Vì vậy, số lượng input, độ dài input, số context và số shard đều ảnh hưởng tài nguyên.
+Completion structures are kept in memory to serve fast queries. Therefore, input count, input length, context count, and shard count all impact resource usage.
 
-Các biện pháp kiểm soát:
-- Chỉ index suggestion có giá trị.
-- Giới hạn `max_input_length`.
-- Tránh alias trùng lặp hoặc vô ích.
-- Dùng một completion field cho use case rõ ràng.
-- Đo heap và thời gian warm-up/recovery trên dữ liệu đại diện.
-- Không thêm toàn bộ nội dung document vào completion input.
+Control measures:
+- Index only valuable suggestions.
+- Cap `max_input_length`.
+- Avoid duplicate or useless aliases.
+- Use a single completion field for a clear use case.
+- Measure heap and warm-up/recovery time on representative data.
+- Do not dump entire document bodies into completion inputs.
 
-### 11.2. Shard và replica
+### 11.2. Shards and Replicas
 
-Suggestion được xử lý trên các shard của index và kết quả được phối hợp để trả response. Nhiều shard làm tăng fan-out của request và cấu trúc completion cần được quản lý trên nhiều shard.
+Suggestions are processed across the index's shards and coordinated to return the response. More shards increase request fan-out and require managing completion structures across more shards.
 
-Không tạo quá nhiều shard nhỏ chỉ để tăng throughput autocomplete. Chọn số primary shard theo dung lượng và khả năng mở rộng; replica có thể tăng khả năng phục vụ đọc nhưng cũng cần tài nguyên cho shard copy.
+Do not create excessive small shards solely to increase autocomplete throughput. Size primary shards based on capacity and scalability; replicas can increase read throughput but also consume resources for shard copies.
 
-### 11.3. Refresh, merge và recovery
+### 11.3. Refresh, Merge, and Recovery
 
-Sau index/update, completion data cần được cập nhật để truy vấn thấy input mới. Refresh và segment lifecycle có ảnh hưởng tới khả năng sẵn sàng cũng như chi phí bộ nhớ.
+After indexing/updating, completion data must be refreshed for queries to see new inputs. Refresh and segment lifecycles affect both availability and memory overhead.
 
-Khi restart node hoặc recover shard, cấu trúc completion cần được nạp lại từ dữ liệu index. Hãy benchmark thời gian phục hồi và thời gian suggestion đạt latency mục tiêu sau restart/relocation.
+When a node restarts or a shard recovers, completion structures must be reloaded from indexed data. Benchmark recovery time and how long suggestions take to reach target latency after restart/relocation.
 
-### 11.4. Caching ở ứng dụng
+### 11.4. Application-Level Caching
 
-Prefix autocomplete có nhiều truy vấn lặp lại. Ứng dụng có thể cache kết quả phổ biến trong thời gian ngắn, nhưng cần:
-- Bao gồm tenant/context/language trong cache key.
-- Invalidate khi suggestion/weight/context thay đổi.
-- Không chia sẻ cache giữa các phạm vi quyền khác nhau.
-- Giới hạn TTL và kích thước cache.
+Prefix autocomplete receives many repeated queries. The application can cache popular results briefly, provided it:
+- Includes tenant/context/language in the cache key.
+- Invalidates when suggestions/weights/contexts change.
+- Never shares cached entries across different permission scopes.
+- Limits TTL and cache size.
 
-### 11.5. Rate limit và debounce
+### 11.5. Rate Limiting and Debouncing
 
-Frontend không cần gửi request cho mọi phím ngay lập tức. Có thể debounce một khoảng ngắn, chỉ gọi khi prefix đạt độ dài tối thiểu, hủy request cũ khi người dùng tiếp tục gõ và giới hạn số kết quả.
+The frontend does not need to fire a request immediately on every keystroke. It can debounce briefly, call only when the prefix meets a minimum length, cancel older requests as the user keeps typing, and cap result counts.
 
-Đây là tối ưu ở tầng ứng dụng; nó bổ sung cho hiệu năng FST chứ không thay thế cấu hình index tốt.
+This is an application-layer optimization; it complements FST performance rather than replacing proper index configuration.
 
-### 11.6. Quan sát chất lượng gợi ý
+### 11.6. Observing Suggestion Quality
 
-Theo dõi:
+Monitor:
 - Suggest latency p50/p95/p99.
-- Tỷ lệ request không có options.
-- Tỷ lệ người dùng chọn suggestion.
-- Tỷ lệ chọn suggestion đầu tiên.
-- Tỷ lệ bỏ gợi ý và tiếp tục gõ.
-- Số lượng input/context và kích thước index.
-- Heap, GC, refresh, merge và recovery.
+- Rate of requests with zero options.
+- Suggestion selection rate.
+- Top-1 suggestion selection rate.
+- Rate of ignoring suggestions and continuing to type.
+- Input/context counts and index size.
+- Heap, GC, refresh, merge, and recovery.
 
-Weight có thể được điều chỉnh từ tín hiệu sử dụng đã tổng hợp, nhưng cần chống feedback loop: suggestion được xếp đầu thường có nhiều click hơn chỉ vì vị trí của nó.
+Weights can be tuned from aggregated usage signals, while guarding against feedback loops: top-ranked suggestions naturally get more clicks simply due to position.
 
-## 12. Thực hành: xây autocomplete catalog
+## 12. Hands-On Lab: Building an Autocomplete Catalog
 
-Bài lab dùng Kibana Dev Tools Console. Index riêng là `es-lab-completion-002`. Kiểm tra trước khi tạo:
+This lab uses the Kibana Dev Tools Console. Use a dedicated index `es-lab-completion-002`. Check before creating:
 
 ```http
 HEAD /es-lab-completion-002
 ```
 
-Nếu index đã tồn tại, chọn tên mới và thay nhất quán trong mọi request. Không xóa hoặc ghi đè index chứa dữ liệu khác.
+If the index already exists, pick a new name and substitute it consistently across all requests. Do not delete or overwrite indices holding other data.
 
-### 12.1. Tạo mapping có category context
+### 12.1. Creating a Mapping with Category Context
 
 ```http
 PUT /es-lab-completion-002
@@ -925,9 +925,9 @@ PUT /es-lab-completion-002
 }
 ```
 
-Field `category` dùng để lọc/hiển thị nghiệp vụ. Context `category` trong completion field là metadata dành riêng cho Completion Suggester; hai khái niệm có thể cùng giá trị nhưng mapping và mục đích khác nhau.
+The `category` field is used for business filtering/display. The `category` context in the `completion` field is metadata dedicated to the Completion Suggester; both can share values, but their mappings and purposes differ.
 
-### 12.2. Index 12 suggestion documents
+### 12.2. Indexing 12 Suggestion Documents
 
 ```http
 POST /es-lab-completion-002/_bulk
@@ -957,18 +957,18 @@ POST /es-lab-completion-002/_bulk
 {"title":"Elastic Cloud","category":"cloud","status":"published","suggest":{"input":["elastic cloud"],"weight":65,"contexts":{"category":["cloud"]}}}
 ```
 
-Bulk API nhận NDJSON: mỗi dòng action đi kèm một dòng document và payload kết thúc bằng newline. Kiểm tra `errors: false` và từng `items[].index`; HTTP 200 không bảo đảm mọi item thành công.
+The Bulk API expects NDJSON: each action line is paired with a document line, and the payload ends with a trailing newline. Verify `errors: false` and each `items[].index`; HTTP 200 does not guarantee every item succeeded.
 
-Refresh và đếm:
+Refresh and count:
 
 ```http
 POST /es-lab-completion-002/_refresh
 GET /es-lab-completion-002/_count
 ```
 
-Kỳ vọng `count: 12`. Nếu count khác 12 hoặc có item bulk lỗi, xử lý ingest trước khi chạy suggest.
+Expect `count: 12`. If the count differs from 12 or any bulk item failed, resolve ingestion before running suggest queries.
 
-### 12.3. T01 — Prefix completion cơ bản
+### 12.3. T01 — Basic Prefix Completion
 
 ```http
 POST /es-lab-completion-002/_search
@@ -986,8 +986,8 @@ POST /es-lab-completion-002/_search
 }
 ```
 
-Expected document IDs theo weight giảm dần:
-Fixture dùng một input khớp prefix `elas` cho mỗi document để expected IDs không bị lặp do một document có nhiều alias cùng khớp.
+Expected document IDs in descending weight order:
+The fixture uses one input matching the `elas` prefix per document so expected IDs do not duplicate when a single document has multiple matching aliases.
 
 ```text
 p09 (110)
@@ -999,9 +999,9 @@ p03 (60)
 p10 (55)
 ```
 
-Cả bảy input đều bắt đầu bằng prefix `elas` sau analyzer. `p07` không xuất hiện vì input của nó bắt đầu bằng `spring`; việc title chứa Elasticsearch ở cuối không làm input trở thành prefix match.
+All seven inputs start with the prefix `elas` after analysis. `p07` does not appear because its inputs start with `spring` or `sde`; having `Elasticsearch` at the end of the title does not make the input a prefix match.
 
-### 12.4. T02 — Category context filter
+### 12.4. T02 — Category Context Filter
 
 ```http
 POST /es-lab-completion-002/_search
@@ -1022,9 +1022,9 @@ POST /es-lab-completion-002/_search
 }
 ```
 
-Expected IDs theo weight giảm dần: **`p01`, `p04`, `p02`**. Các suggestion khác có prefix đúng nhưng không mang context search nên bị loại.
+Expected IDs in descending weight order: **`p01`, `p04`, `p02`**. Other suggestions with matching prefixes lack the `search` context and are excluded.
 
-### 12.5. T03 — Category context security
+### 12.5. T03 — Security Category Context
 
 ```http
 POST /es-lab-completion-002/_search
@@ -1045,9 +1045,9 @@ POST /es-lab-completion-002/_search
 }
 ```
 
-Expected ID: **`p09`**. Test này xác nhận context lọc kết quả theo metadata đã index.
+Expected ID: **`p09`**. This test confirms contexts filter results based on indexed metadata.
 
-### 12.6. T04 — Prefix theo alias
+### 12.6. T04 — Prefix via Alias
 
 ```http
 POST /es-lab-completion-002/_search
@@ -1065,9 +1065,9 @@ POST /es-lab-completion-002/_search
 }
 ```
 
-Expected suggestion có input text `es search` trỏ tới document `p01`. Nó chứng minh alias có thể được gợi ý dù tên hiển thị chuẩn không bắt đầu bằng `es`.
+The expected suggestion has input text `es search` pointing to document `p01`. This demonstrates that an alias can be suggested even when the canonical display title does not begin with `es`.
 
-### 12.7. T05 — Fuzzy completion cho lỗi gõ
+### 12.7. T05 — Fuzzy Completion for Typos
 
 ```http
 POST /es-lab-completion-002/_search
@@ -1091,11 +1091,11 @@ POST /es-lab-completion-002/_search
 }
 ```
 
-Quan sát các input gần `elastic`/`elasticsearch` được trả về. Candidate cụ thể có thể phụ thuộc analyzer, phiên bản và fuzzy options; không dùng một thứ tự cố định làm assertion cho bài lab này.
+Observe the returned inputs close to `elastic`/`elasticsearch`. Specific candidates can depend on the analyzer, version, and fuzzy options; do not assert a rigid order in this lab.
 
-### 12.8. T06 — Skip duplicate suggestion text
+### 12.8. T06 — Skipping Duplicate Suggestion Text
 
-Để minh họa trùng text, index thêm một document có input `elasticsearch`:
+To demonstrate duplicate text, index an additional document with input `elasticsearch`:
 
 ```http
 POST /es-lab-completion-002/_doc/p13
@@ -1114,7 +1114,7 @@ POST /es-lab-completion-002/_doc/p13
 POST /es-lab-completion-002/_refresh
 ```
 
-Không bật skip_duplicates, cùng text `elasticsearch` có thể xuất hiện từ nhiều document. Chạy:
+Without `skip_duplicates`, the same text `elasticsearch` can appear from multiple documents. Run:
 
 ```http
 POST /es-lab-completion-002/_search
@@ -1141,9 +1141,9 @@ POST /es-lab-completion-002/_search
 }
 ```
 
-So sánh options của hai suggest entry. Với `skip_duplicates: true`, text trùng được loại khỏi danh sách. Vì p13 có weight 120, nó có thể được chọn thay cho p01 ở text `elasticsearch`; mục tiêu của test là quan sát text duy nhất, không phải bảo đảm ID cụ thể khi có duplicate.
+Compare the options of the two suggest entries. With `skip_duplicates: true`, duplicate text is removed from the list. Because `p13` has weight 120, it may be chosen over `p01` for `elasticsearch`; the test's goal is observing unique text rather than guaranteeing a specific ID when duplicates exist.
 
-### 12.9. T07 — Giới hạn số gợi ý
+### 12.9. T07 — Limiting Suggestion Count
 
 ```http
 POST /es-lab-completion-002/_search
@@ -1161,9 +1161,9 @@ POST /es-lab-completion-002/_search
 }
 ```
 
-Trước khi index p13, expected top 3 là `p09`, `p01` và `p04`. Sau khi index p13, p13 có weight 120 và có thể đứng đầu; hãy chạy test trên trạng thái dữ liệu hiện tại và ghi rõ thời điểm fixture được nạp.
+Before indexing `p13`, the expected top 3 are `p09`, `p01`, and `p04`. After indexing `p13`, `p13` has weight 120 and may rank first; run tests against the current data state and note when fixtures were loaded.
 
-### 12.10. T08 — Kiểm tra nhiều từ
+### 12.10. T08 — Multi-Word Testing
 
 ```http
 POST /es-lab-completion-002/_search
@@ -1181,190 +1181,189 @@ POST /es-lab-completion-002/_search
 }
 ```
 
-Expected ID: **`p07`** với input `spring data elasticsearch` hoặc `spring elasticsearch`. Quan sát `options[].text` để thấy input alias nào đã match.
+Expected ID: **`p07`** with input `spring data elasticsearch` or `spring elasticsearch`. Inspect `options[].text` to see which input alias matched.
 
-## 13. Các lưu ý về lab và expected behavior
+## 13. Lab Notes and Expected Behavior
 
-| Test | Mục tiêu | Expected behavior |
+| Test | Goal | Expected behavior |
 |---|---|---|
-| T01 | Prefix `elas` | 7 document ban đầu, xếp theo weight |
-| T02 | Context search | p01, p04, p02 |
-| T03 | Context security | p09 |
-| T04 | Alias prefix `es` | p01 qua input `es search` |
-| T05 | Fuzzy prefix sai chính tả | Có candidate gần prefix; kiểm tra response thực tế |
-| T06 | Duplicate text | skip_duplicates loại text trùng |
-| T07 | Giới hạn size | Tối đa 3 options; top thay đổi nếu đã thêm p13 |
-| T08 | Multi-word prefix | p07 |
+| T01 | Prefix `elas` | 7 initial documents, ordered by weight |
+| T02 | Context `search` | `p01`, `p04`, `p02` |
+| T03 | Context `security` | `p09` |
+| T04 | Alias prefix `es` | `p01` via input `es search` |
+| T05 | Misspelled fuzzy prefix | Candidates near the prefix; inspect actual response |
+| T06 | Duplicate text | `skip_duplicates` removes duplicate text |
+| T07 | Size limit | Up to 3 options; top changes if `p13` was added |
+| T08 | Multi-word prefix | `p07` |
 
-T01–T05 và T07–T08 dùng fixture 12 document ban đầu; T06 bổ sung p13. Nếu chạy lại T01 sau T06, kết quả top và số options sẽ thay đổi vì p13 có weight cao. Để lặp lại từ đầu, dùng index mới theo hướng dẫn preflight thay vì xóa index tùy tiện.
+T01–T05 and T07–T08 use the initial 12-document fixture; T06 adds `p13`. Re-running T01 after T06 changes the top results and option count because `p13` has a higher weight. To repeat from scratch, use a new index per the preflight instructions rather than deleting indices arbitrarily.
 
-## 14. Bảo mật và chất lượng dữ liệu gợi ý
+## 14. Security and Quality of Suggestion Data
 
-### 14.1. Không đưa dữ liệu nhạy cảm vào suggestion
+### 14.1. Never Put Sensitive Data into Suggestions
 
-Suggestion thường hiển thị ngay trong giao diện trước khi người dùng mở document. Nếu index email, số điện thoại, tên cá nhân, mã bí mật hoặc nội dung nội bộ vào completion input, dữ liệu có thể bị lộ qua dropdown.
+Suggestions often appear directly in the UI before the user opens any document. If you index emails, phone numbers, personal names, secret codes, or internal content into completion inputs, that data can leak through the dropdown.
 
-Chỉ index dữ liệu được phép hiển thị trong ngữ cảnh người dùng hiện tại. Áp dụng phân quyền ở API layer và dùng context filter từ nguồn đáng tin cậy.
+Only index data permitted to be displayed in the current user's context. Enforce authorization at the API layer and build context filters from trusted sources.
 
-### 14.2. Context không phải access control
+### 14.2. Contexts Are Not Access Control
 
-Category/geo context giúp lọc và boost suggestion. Nó không phải cơ chế authorization đầy đủ. Người dùng không được tự chọn một context để vượt quyền. Server phải kiểm tra tenant, role và phạm vi truy cập trước khi xây request.
+Category/geo contexts help filter and boost suggestions. They are not a full authorization mechanism. Users must never be allowed to pick a context to bypass permissions. The server must verify tenant, role, and access scope before constructing the request.
 
-### 14.3. Chống dữ liệu gợi ý rác
+### 14.3. Preventing Junk Suggestion Data
 
-Lịch sử tìm kiếm có thể chứa:
-- Spam và bot traffic.
-- Thông tin cá nhân do người dùng nhập.
-- Chuỗi lỗi hoặc ký tự bất thường.
-- Truy vấn chỉ có một lần và không có giá trị.
-- Từ khóa độc hại hoặc nội dung không phù hợp.
+Search history can contain:
+- Spam and bot traffic.
+- Personal information entered by users.
+- Error strings or unusual characters.
+- One-off queries with no value.
+- Malicious keywords or inappropriate content.
 
-Cần có quy trình tổng hợp, lọc spam, ngưỡng tần suất, kiểm duyệt và TTL trước khi đưa lịch sử tìm kiếm thành suggestion.
+Establish aggregation, spam filtering, frequency thresholds, moderation, and TTL policies before turning search history into suggestions.
 
-### 14.4. Kiểm soát weight
+### 14.4. Controlling Weights
 
-Không để client tự gửi weight có thể làm thay đổi thứ tự gợi ý. Weight nên được tính ở backend hoặc từ nguồn quản trị có quyền. Giới hạn miền weight để tránh một record bất thường chiếm toàn bộ top suggestions.
+Do not let clients submit weights that alter suggestion ordering. Weights should be calculated on the backend or come from an authorized administrative source. Clamp the weight range so a single outlier record cannot monopolize top suggestions.
 
-## 15. Lỗi thường gặp và cách chẩn đoán
+## 15. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Suggest không trả kết quả | Field không phải completion hoặc prefix không match input | Kiểm tra mapping, input, analyzer và prefix |
-| Vừa index xong chưa thấy suggestion | Chưa refresh | Kiểm tra refresh policy hoặc refresh trong lab |
-| Prefix có dấu không khớp | Analyzer/index input khác analyzer/query | Dùng Analyze API và thống nhất chuẩn hóa |
-| Gợi ý bắt đầu giữa chuỗi không xuất hiện | Completion là prefix-oriented | Dùng alias, edge n-gram hoặc search_as_you_type |
-| Alias không xuất hiện | Chưa index alias vào input | Thêm input alias hợp lệ |
-| Thứ tự không đúng mong muốn | Weight chưa phù hợp hoặc bằng nhau | Thiết kế weight có quy tắc |
-| Nhiều suggestion cùng text | Nhiều input/document trùng | Dedupe dữ liệu hoặc bật skip_duplicates |
-| Context filter trả rỗng | Context mapping/index value/query context không trùng | Kiểm tra tên context và giá trị đã index |
-| Context không lọc như mong đợi | Dữ liệu thiếu context hoặc context query được xây sai | Kiểm tra mapping và document source |
-| Fuzzy trả quá nhiều kết quả | Fuzziness cao hoặc prefix ngắn | Tăng min_length/prefix_length hoặc giảm fuzziness |
-| Heap tăng sau khi thêm alias | FST và dữ liệu completion lớn hơn | Giảm input, alias và max_input_length |
-| Suggest chậm khi restart | Completion structure cần được nạp lại | Benchmark recovery/warm-up và bố trí heap |
-| Gợi ý lộ dữ liệu không phù hợp | Index dữ liệu nhạy cảm hoặc thiếu authorization | Lọc dữ liệu và kiểm tra quyền ở backend |
-| Context geo quá rộng/hẹp | Precision chưa phù hợp | Điều chỉnh precision và kiểm thử vùng địa lý |
+| Suggest returns no results | Field is not `completion` or prefix does not match input | Check mapping, inputs, analyzer, and prefix |
+| Newly indexed data missing from suggestions | Not refreshed yet | Check refresh policy or refresh in the lab |
+| Accented prefixes fail to match | Index analyzer differs from query analyzer | Use Analyze API and unify normalization |
+| Suggestions starting mid-string do not appear | Completion is prefix-oriented | Use aliases, edge n-gram, or `search_as_you_type` |
+| Alias does not appear | Alias not indexed into `input` | Add valid alias inputs |
+| Unexpected ordering | Weights unsuitable or tied | Design weights with clear rules |
+| Multiple suggestions with same text | Duplicate inputs/documents | Deduplicate data or enable `skip_duplicates` |
+| Context filter returns empty | Mismatch among context mapping, indexed values, or query context | Verify context names and indexed values |
+| Context does not filter as expected | Missing context data or malformed context query | Check mapping and document `_source` |
+| Fuzzy returns too many results | High fuzziness or short prefix | Increase `min_length`/`prefix_length` or lower fuzziness |
+| Heap grows after adding aliases | Larger FST and completion data | Reduce inputs, aliases, and `max_input_length` |
+| Slow suggestions after restart | Completion structures must reload | Benchmark recovery/warm-up and allocate heap |
+| Suggestions expose inappropriate data | Sensitive data indexed or missing authorization | Filter data and enforce permissions on the backend |
+| Geo context too broad or narrow | Inappropriate `precision` | Adjust `precision` and test geographic cells |
 
-### Checklist trước khi bật autocomplete production
+### Checklist Before Enabling Autocomplete in Production
 
 ```text
-[ ] Field completion có mapping đúng?
-[ ] Input chỉ chứa tên/alias người dùng thực sự cần gợi ý?
-[ ] Analyzer và search_analyzer đã được kiểm tra?
-[ ] Tiếng Việt, Unicode, dấu và alias đã có test?
-[ ] Weight có nguồn và quy tắc cập nhật rõ?
-[ ] Context mapping và context values khớp nhau?
-[ ] Context được tạo từ server và không dùng thay authorization?
-[ ] Prefix tối thiểu và số options phù hợp UX?
-[ ] skip_duplicates có cần thiết không?
-[ ] Fuzzy chỉ bật khi có nhu cầu và đã đo chi phí?
-[ ] max_input_length phù hợp?
-[ ] Heap, refresh, merge và recovery đã được benchmark?
-[ ] Cache key có chứa tenant/context/language?
-[ ] Suggestion không chứa dữ liệu nhạy cảm?
-[ ] Có metric về latency, zero-result và selection rate?
+[ ] Does the completion field have the right mapping?
+[ ] Do inputs contain only names/aliases users actually need suggested?
+[ ] Have analyzer and search_analyzer been verified?
+[ ] Have Vietnamese, Unicode, diacritics, and aliases been tested?
+[ ] Do weights have clear sources and update rules?
+[ ] Do context mappings and context values match?
+[ ] Are contexts generated server-side and not used as authorization?
+[ ] Are minimum prefix length and option count appropriate for the UX?
+[ ] Is skip_duplicates actually needed?
+[ ] Is fuzzy enabled only where needed with measured cost?
+[ ] Is max_input_length appropriate?
+[ ] Have heap, refresh, merge, and recovery been benchmarked?
+[ ] Do cache keys include tenant/context/language?
+[ ] Are suggestions free of sensitive data?
+[ ] Are metrics in place for latency, zero-result rate, and selection rate?
 ```
 
-## 16. Tích hợp Java / Spring Data Elasticsearch
+## 16. Java / Spring Data Elasticsearch Integration
 
-Trong ứng dụng Java, Completion Suggester là một phần của Search request. Có thể sử dụng Elasticsearch Java API Client trực tiếp hoặc abstraction của Spring Data Elasticsearch, tùy phiên bản thư viện.
+In a Java application, the Completion Suggester is part of a Search request. You can use the Elasticsearch Java API Client directly or Spring Data Elasticsearch abstractions, depending on library version.
 
-Một luồng triển khai thường gồm:
+A typical implementation flow includes:
 
-1. Tạo mapping có field kiểu completion và context nếu cần.
-2. Xây DTO suggestion gồm ID, title, inputs, weight và contexts.
-3. Chuẩn hóa alias ở backend trước khi index.
-4. Index hoặc update suggestion document bằng repository/operations hoặc Java API Client.
-5. Tạo suggest request từ prefix đã được validate.
-6. Giới hạn size, fuzzy và context theo UX.
-7. Đọc options và map về DTO nhẹ cho frontend.
-8. Khi người dùng chọn, dùng ID hoặc key ổn định để mở kết quả chuẩn.
-9. Kiểm tra quyền truy cập của document ở bước lấy nội dung thực tế.
+1. Creating a mapping with a `completion` field and contexts if needed.
+2. Building a suggestion DTO containing ID, title, inputs, weight, and contexts.
+3. Normalizing aliases on the backend prior to indexing.
+4. Indexing or updating suggestion documents via repositories/operations or the Java API Client.
+5. Constructing the suggest request from a validated prefix.
+6. Limiting `size`, fuzziness, and contexts per UX.
+7. Reading `options` and mapping them to lightweight DTOs for the frontend.
+8. When the user selects an option, using the stable ID or key to open the canonical result.
+9. Verifying document access permissions when fetching the actual content.
 
-Response DTO có thể chứa:
-- `text`: input được gợi ý.
-- `documentId`: ID document nguồn.
-- `displayText`: nhãn chuẩn.
-- `category`: loại gợi ý nếu được phép hiển thị.
-- `score`: điểm/weight để debug hoặc phân tích.
-- `urlKey`: khóa điều hướng đã được backend kiểm tra.
+A response DTO can include:
+- `text`: suggested input.
+- `documentId`: source document ID.
+- `displayText`: canonical label.
+- `category`: suggestion type if permitted to display.
+- `score`: score/weight for debugging or analytics.
+- `urlKey`: navigation key validated by the backend.
 
-Không nên trả nguyên `_source` nếu chỉ cần vài field hiển thị. Dùng source filtering hoặc map response thành DTO có allowlist.
+Do not return the raw `_source` if only a few display fields are needed. Use source filtering or map responses to an allowlisted DTO.
 
-### 16.1. Tách suggestion index và content index
+### 16.1. Separating the Suggestion Index from the Content Index
 
-Với hệ thống lớn, có thể tách:
-- Content index: chứa document đầy đủ phục vụ full-text search.
-- Suggestion index: chứa nhãn, alias, weight, context và ID tham chiếu.
+For large systems, you can separate:
+- Content index: holds full documents for full-text search.
+- Suggestion index: holds labels, aliases, weights, contexts, and reference IDs.
 
-Lợi ích là có thể cập nhật suggestion độc lập, giữ mapping gọn và tối ưu dữ liệu autocomplete. Đổi lại, ứng dụng phải đồng bộ ID, xóa/update và xử lý document đã bị gỡ quyền.
+The benefit is updating suggestions independently, keeping mappings lean, and optimizing autocomplete data. In return, the application must synchronize IDs, deletions/updates, and documents whose permissions were revoked.
 
-Nếu dùng chung index, schema đơn giản hơn nhưng completion field nằm cùng lifecycle với content document. Chọn theo khối lượng dữ liệu và cách quản trị.
+If sharing one index, the schema is simpler, but the `completion` field shares the content document lifecycle. Choose based on data volume and governance requirements.
 
-### 16.2. Kiểm thử tích hợp
+### 16.2. Integration Testing
 
-Integration test nên bao gồm:
-- Prefix chính xác và prefix nhiều từ.
-- Alias.
+Integration tests should cover:
+- Exact prefixes and multi-word prefixes.
+- Aliases.
 - Weight ordering.
-- Category/geo context.
-- Duplicate và skip_duplicates.
-- Fuzzy với lỗi gõ.
-- Analyzer Unicode/tiếng Việt.
+- Category/geo contexts.
+- Duplicates and `skip_duplicates`.
+- Fuzziness with typos.
+- Unicode/Vietnamese analyzers.
 - Refresh visibility.
-- Document bị xóa hoặc thay đổi quyền.
-- Response khi không có suggestion.
+- Deleted documents or changed permissions.
+- Responses when no suggestions match.
 
-Không chỉ test một query prefix tiếng Anh; autocomplete thường bộc lộ lỗi ở alias, dấu tiếng Việt và context.
+Do not test only one English prefix query; autocomplete bugs frequently surface in aliases, Vietnamese diacritics, and contexts.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Completion Suggester giải quyết bài toán UX nào?
-2. Prefix completion khác substring search thế nào?
-3. Vì sao Elasticsearch dùng FST cho completion?
-4. FST có phải một field mà ứng dụng tự gửi không?
-5. Mapping cần khai báo kiểu gì cho completion field?
-6. Input có thể chứa nhiều alias không?
-7. Weight ảnh hưởng ranking thế nào?
-8. Vì sao không nên index toàn bộ nội dung document làm input?
-9. Prefix và size nằm ở đâu trong suggest request?
-10. Top-level search size có giống completion size không?
-11. Skip duplicates xử lý dạng trùng lặp nào?
-12. Category context cần khai báo ở mapping và document ra sao?
-13. Geo context dùng cho tình huống nào?
-14. Context có thay thế authorization không?
-15. Fuzzy completion hữu ích khi nào và có chi phí gì?
-16. Vì sao fuzzy không thay thế alias?
-17. Completion Suggester khác edge n-gram/search_as_you_type thế nào?
-18. Max input length giúp kiểm soát điều gì?
-19. Vì sao FST và alias có ảnh hưởng tới heap?
-20. Khi tích hợp Java/Spring Data Elasticsearch, cần kiểm thử trường hợp nào?
+1. What UX problem does the Completion Suggester solve?
+2. How does prefix completion differ from substring search?
+3. Why does Elasticsearch use an FST for completion?
+4. Is an FST a field that the application sends directly?
+5. What type must be declared in the mapping for a completion field?
+6. Can `input` contain multiple aliases?
+7. How does `weight` affect ranking?
+8. Why should you not index entire document contents as inputs?
+9. Where do `prefix` and `size` sit inside a suggest request?
+10. Is top-level search `size` the same as completion `size`?
+11. Which kind of duplication does `skip_duplicates` handle?
+12. How must a category context be declared in the mapping and document?
+13. What scenarios use a geo context?
+14. Does a context replace authorization?
+15. When is fuzzy completion helpful, and what is its cost?
+16. Why does fuzziness not replace aliases?
+17. How does the Completion Suggester differ from edge n-gram/`search_as_you_type`?
+18. What does `max_input_length` help control?
+19. Why do FSTs and aliases impact heap usage?
+20. When integrating with Java/Spring Data Elasticsearch, which cases should be tested?
 
-**Đáp án định hướng:**
+**Suggested Answers:**
 
-1. Hiển thị gợi ý khi người dùng đang nhập.
-2. Prefix khớp từ đầu input; substring có thể khớp ở giữa chuỗi.
-3. FST biểu diễn input/prefix hiệu quả và hỗ trợ truy vấn completion nhanh.
-4. Không; Elasticsearch xây dựng và quản lý cấu trúc nội bộ.
-5. Completion.
-6. Có; nhiều input có thể trỏ tới cùng một suggestion document.
-7. Weight cao hơn thường được ưu tiên trước.
-8. Vì làm tăng kích thước cấu trúc và tạo gợi ý không có giá trị.
-9. Prefix ở suggest entry; size trong completion options.
-10. Không; top-level size điều khiển hits, completion size điều khiển suggestion options.
-11. Text suggestion trùng trong danh sách kết quả.
-12. Khai báo contexts trong mapping, index context values cùng suggestion và gửi context khi query.
-13. Gợi ý địa điểm gần một tọa độ.
-14. Không; quyền truy cập phải được kiểm tra ở backend.
-15. Khi cần chịu lỗi gõ gần đúng; fuzzy có thể tăng candidate và chi phí.
-16. Alias là cách gọi khác có chủ đích, không phải lỗi chỉnh sửa ký tự.
-17. Completion dùng FST và input chuyên biệt; edge n-gram/search_as_you_type phục vụ full-text prefix/multi-token theo cách khác.
-18. Độ dài input được lập chỉ mục.
-19. Vì mỗi input/context góp phần vào dữ liệu completion được giữ để phục vụ truy vấn.
-20. Prefix, alias, weight, context, duplicate, fuzzy, Unicode, refresh và authorization.
+1. Displaying suggestions while the user is typing.
+2. Prefix matches from the start of the input; substring search can match inside the string.
+3. FSTs represent inputs/prefixes compactly and support fast completion lookups.
+4. No; Elasticsearch builds and manages the internal structure.
+5. `completion`.
+6. Yes; multiple inputs can point to the same suggestion document.
+7. Higher weights are generally prioritized first.
+8. Because it bloats the structure and produces low-value suggestions.
+9. `prefix` sits on the suggest entry; `size` sits inside completion options.
+10. No; top-level `size` controls hits, whereas completion `size` controls suggestion options.
+11. Duplicate suggestion text in the result list.
+12. Declare `contexts` in the mapping, index context values with the suggestion, and pass contexts in the query.
+13. Suggesting places near a coordinate.
+14. No; access permissions must be enforced on the backend.
+15. When tolerating near-match typos; fuzziness can increase candidate counts and cost.
+16. An alias is an intentional alternative name, not a character-edit typo.
+17. Completion uses an FST and dedicated inputs; edge n-gram/`search_as_you_type` serve full-text prefix/multi-token matching differently.
+18. The length of indexed inputs.
+19. Because every input and context adds to the completion data retained to serve queries.
+20. Prefixes, aliases, weights, contexts, duplicates, fuzziness, Unicode, refresh, and authorization.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Completion Suggester dành cho autocomplete theo prefix trên một tập input được thiết kế riêng.** Ứng dụng khai báo field `completion`, index input/alias cùng weight và context, sau đó gửi suggest request bằng prefix. Elasticsearch dùng FST để phục vụ gợi ý nhanh; weight ưu tiên kết quả, còn category/geo context giúp thu hẹp hoặc boost theo ngữ cảnh.
+**The Completion Suggester is built for prefix autocomplete over a curated set of inputs.** The application declares a `completion` field, indexes inputs/aliases along with weights and contexts, and sends suggest requests with a `prefix`. Elasticsearch uses an FST to serve fast suggestions; weights prioritize results, while category/geo contexts narrow or boost by context.
 
-Chất lượng autocomplete phụ thuộc chủ yếu vào dữ liệu input, analyzer, alias, weight và context. Hãy giới hạn input, đo heap/recovery, dùng fuzzy có kiểm soát và không xem context là cơ chế phân quyền. Trong Java/Spring Data Elasticsearch, trả DTO gọn với ID và nhãn chuẩn, kiểm tra quyền khi người dùng chọn kết quả, và đo cả latency lẫn tỷ lệ suggestion được sử dụng.
-
+Autocomplete quality depends primarily on input data, analyzers, aliases, weights, and contexts. Bound your inputs, measure heap and recovery, use fuzziness selectively, and never treat contexts as authorization. In Java/Spring Data Elasticsearch, return lean DTOs with IDs and canonical labels, verify permissions when the user opens a result, and measure both latency and suggestion adoption rate.

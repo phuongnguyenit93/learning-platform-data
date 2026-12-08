@@ -1,19 +1,19 @@
-# Cấu hình classpath, classloaderref và xử lý thiếu thư viện mở rộng
+# Configuring classpath, loaderref, and Handling Missing Extension Libraries
 
-Apache Ant có thể nạp task và data type do thư viện bên ngoài cung cấp. Ví dụ, một dự án có thể dùng task riêng để triển khai ứng dụng, tạo báo cáo, kiểm tra chất lượng hoặc kết nối một hệ thống nội bộ. Để Ant sử dụng được các lớp mở rộng này, buildfile phải cung cấp đúng JAR và các dependency của chúng, sau đó đăng ký lớp bằng `taskdef` hoặc `typedef`.
+Apache Ant can load tasks and data types provided by external libraries. For example, a project might use custom tasks to deploy an application, generate reports, check quality, or connect to an internal system. For Ant to use these extension classes, the buildfile must provide the proper JARs and their dependencies, then register the classes using `taskdef` or `typedef`.
 
-Việc nạp lớp mở rộng liên quan đến hai cấu hình thường bị nhầm lẫn: `classpathref` xác định các thư viện mà Ant cần tìm khi nạp lớp; `loaderref` định danh classloader để nhiều định nghĩa có thể dùng chung một classloader. Ngoài ra, buildfile cần quyết định cách xử lý khi thư viện không tồn tại hoặc không thể nạp: dừng build, bỏ qua một tính năng tùy chọn hay ghi cảnh báo.
+Loading extension classes involves two configurations that are often confused: `classpathref` specifies the libraries Ant needs to search when loading classes; `loaderref` identifies a classloader so multiple definitions can share the same classloader. Additionally, the buildfile must decide how to handle cases where a library does not exist or cannot be loaded: fail the build, skip an optional feature, or log a warning.
 
-## 1. Task mở rộng và data type mở rộng
+## 1. Extension Tasks and Extension Data Types
 
-Ant phân biệt task và data type. Task thực hiện một hành động trong target, còn data type biểu diễn một cấu hình hoặc tập dữ liệu mà task có thể sử dụng.
+Ant distinguishes between tasks and data types. A task performs an action within a target, whereas a data type represents a configuration or dataset that a task can use.
 
-| Cơ chế | Dùng để đăng ký | Ví dụ |
+| Mechanism | Used to Register | Example |
 |---|---|---|
-| `taskdef` | Một task Java mới | `<deploy-app />`, `<generate-report />` |
-| `typedef` | Một data type mới | Một kiểu cấu hình hoặc ResourceCollection tùy chỉnh |
+| `taskdef` | A new Java task | `<deploy-app />`, `<generate-report />` |
+| `typedef` | A new data type | A custom configuration type or `ResourceCollection` |
 
-Ví dụ, một lớp Java triển khai task có thể được đăng ký như sau:
+For example, a Java class implementing a task can be registered as follows:
 
 ```xml
 <taskdef
@@ -26,9 +26,9 @@ Ví dụ, một lớp Java triển khai task có thể được đăng ký như 
 </target>
 ```
 
-`name` là tên task sẽ được dùng trong buildfile; `classname` là tên đầy đủ của lớp Java triển khai task; `classpath` cho Ant biết nơi tìm lớp đó. Sau khi đăng ký thành công, Ant có thể phân giải phần tử `<hello>` thành task tương ứng.
+`name` is the task name to be used in the buildfile; `classname` is the fully qualified name of the Java class implementing the task; `classpath` tells Ant where to find that class. Once registered successfully, Ant can resolve the `<hello>` element to the corresponding task.
 
-Nếu thư viện cung cấp data type thay vì task, dùng `typedef`:
+If the library provides a data type instead of a task, use `typedef`:
 
 ```xml
 <typedef
@@ -37,17 +37,17 @@ Nếu thư viện cung cấp data type thay vì task, dùng `typedef`:
     classpath="lib/company-ant-types.jar" />
 ```
 
-Task hoặc data type chỉ có thể được sử dụng sau khi định nghĩa đã được nạp. Vì vậy, target đăng ký extension phải chạy trước target chứa lời gọi task hoặc data type đó.
+A task or data type can only be used after its definition has been loaded. Therefore, the target registering the extension must run before any target containing calls to that task or data type.
 
-## 2. Classpath của extension là gì?
+## 2. What Is an Extension Classpath?
 
-Classpath của extension là tập đường dẫn tới JAR hoặc thư mục chứa các lớp mà Ant cần nạp để khởi tạo task/data type. Nó có thể chứa:
+An extension classpath is the set of paths to JARs or directories containing the classes Ant needs to load in order to instantiate the task or data type. It may contain:
 
-- JAR chính chứa lớp task hoặc data type.
-- JAR phụ thuộc mà lớp mở rộng tham chiếu khi chạy.
-- Thư mục chứa các lớp đã biên dịch, nếu extension được tổ chức dưới dạng thư mục class output.
+- The main JAR containing the task or data type class.
+- Dependent JARs referenced by the extension class at runtime.
+- A directory containing compiled classes, if the extension is organized as a class output directory.
 
-Ví dụ thư viện có cấu trúc:
+For example, suppose a library has the following structure:
 
 ```text
 project/
@@ -59,7 +59,7 @@ project/
         └── json-support.jar
 ```
 
-Nếu `HelloTask` trong `company-ant-tasks.jar` sử dụng lớp từ hai JAR còn lại, cả ba phải có mặt trong classpath dùng để nạp task.
+If `HelloTask` in `company-ant-tasks.jar` uses classes from the other two JARs, all three must be present on the classpath used to load the task.
 
 ```xml
 <path id="company.extension.classpath">
@@ -74,13 +74,13 @@ Nếu `HelloTask` trong `company-ant-tasks.jar` sử dụng lớp từ hai JAR c
     classpathref="company.extension.classpath" />
 ```
 
-`path` tạo một đối tượng Path có `id`; `classpathref` tham chiếu tới Path đó. Cách này thuận tiện khi nhiều task mở rộng cùng dùng một tập thư viện.
+`<path>` creates a `Path` object with an `id`; `classpathref` references that `Path`. This approach is convenient when multiple extension tasks share the same set of libraries.
 
-## 3. Phân biệt classpath và classpathref
+## 3. Distinguishing classpath and classpathref
 
-`classpath` nhận trực tiếp một path-like value, còn `classpathref` tham chiếu tới một Path đã được khai báo bằng `id`.
+`classpath` accepts a path-like value directly, whereas `classpathref` references a `Path` already declared with an `id`.
 
-Khai báo trực tiếp:
+Direct declaration:
 
 ```xml
 <taskdef
@@ -89,7 +89,7 @@ Khai báo trực tiếp:
     classpath="lib/company-ant-tasks.jar;lib/company-api.jar" />
 ```
 
-Khai báo bằng Path và `classpathref`:
+Declaration using `Path` and `classpathref`:
 
 ```xml
 <path id="extension.classpath">
@@ -103,9 +103,9 @@ Khai báo bằng Path và `classpathref`:
     classpathref="extension.classpath" />
 ```
 
-Trên các hệ điều hành khác nhau, ký tự phân cách trong thuộc tính path dạng chuỗi có thể khác nhau. Dùng nested `<path>` với `pathelement` thường rõ ràng và dễ di chuyển hơn.
+Across different operating systems, the path separator character in a string-based `classpath` attribute can vary. Using nested `<path>` with `pathelement` is generally clearer and more portable.
 
-Một cách viết khác là khai báo nested `<classpath>` ngay trong `taskdef`:
+Another syntax is declaring a nested `<classpath>` directly inside `taskdef`:
 
 ```xml
 <taskdef name="hello" classname="com.example.ant.HelloTask">
@@ -116,11 +116,11 @@ Một cách viết khác là khai báo nested `<classpath>` ngay trong `taskdef`
 </taskdef>
 ```
 
-`classpathref` không phải tên classloader; nó chỉ chỉ tới Path. Việc classloader nào được dùng để nạp các lớp được kiểm soát riêng bằng `loaderref`.
+`classpathref` is not a classloader name; it only points to a `Path`. Which classloader is used to load the classes is controlled separately via `loaderref`.
 
-## 4. Tái sử dụng Path cho nhiều extension
+## 4. Reusing a Path Across Multiple Extensions
 
-Khi nhiều task đến từ cùng một thư viện, hãy định nghĩa classpath một lần rồi dùng lại:
+When multiple tasks come from the same library, define the classpath once and reuse it:
 
 ```xml
 <path id="company.extension.classpath">
@@ -145,17 +145,17 @@ Khi nhiều task đến từ cùng một thư viện, hãy định nghĩa classp
     classpathref="company.extension.classpath" />
 ```
 
-Nhờ dùng chung Path, danh sách JAR được quản lý tại một vị trí. Khi extension thêm một dependency, có thể cập nhật Path thay vì sửa nhiều định nghĩa task.
+By sharing a `Path`, the JAR list is managed in a single place. When an extension adds a dependency, you can update the `Path` instead of editing multiple task definitions.
 
-Với dự án có nhiều phiên bản thư viện, nên khai báo các JAR theo phiên bản cụ thể. Dùng một `fileset` quá rộng như `lib/**/*.jar` có thể vô tình nạp hai phiên bản của cùng một dependency, dẫn tới xung đột class hoặc hành vi khó dự đoán.
+For projects with multiple library versions, declare JARs with explicit versions. Using an overly broad `fileset` such as `lib/**/*.jar` can inadvertently load two versions of the same dependency, leading to class conflicts or unpredictable behavior.
 
-## 5. Classloader và loaderref
+## 5. Classloaders and loaderref
 
-Classpath mô tả nơi tìm bytecode; classloader là thành phần Java chịu trách nhiệm nạp định nghĩa lớp từ những vị trí đó. Ant dùng classloader để nạp task và data type mở rộng vào môi trường build.
+The classpath describes where to find bytecode; the classloader is the Java component responsible for loading class definitions from those locations. Ant uses a classloader to load extension tasks and data types into the build environment.
 
-Thuộc tính `loaderref` của `taskdef`/`typedef` cho phép đặt một định danh tham chiếu cho classloader. Khi nhiều định nghĩa dùng cùng `loaderref`, Ant có thể tái sử dụng cùng classloader thay vì tạo một classloader độc lập cho từng định nghĩa.
+The `loaderref` attribute on `taskdef`/`typedef` lets you assign a reference identifier for the classloader. When multiple definitions use the same `loaderref`, Ant can reuse the same classloader instead of creating an independent classloader for each definition.
 
-Ví dụ:
+Example:
 
 ```xml
 <path id="company.extension.classpath">
@@ -176,39 +176,39 @@ Ví dụ:
     loaderref="company.extension.loader" />
 ```
 
-Hai task dùng cùng định danh `company.extension.loader`, do đó có thể chia sẻ classloader và cùng nhìn thấy các lớp extension được nạp qua loader đó. Điều này hữu ích khi các task trao đổi đối tượng thuộc thư viện extension hoặc cùng dựa vào một singleton/static registry trong thư viện.
+The two tasks use the same identifier `company.extension.loader`, so they can share a classloader and both see extension classes loaded through that loader. This is useful when tasks exchange objects belonging to the extension library or share a singleton/static registry in the library.
 
-`loaderref` là một reference ID, không phải đường dẫn JAR. Nó cũng không thay thế `classpathref`: classpath xác định các vị trí chứa lớp, còn loaderref xác định việc tái sử dụng loader.
+`loaderref` is a reference ID, not a JAR path. It also does not replace `classpathref`: the classpath determines the locations containing classes, whereas `loaderref` determines loader reuse.
 
-Khi dùng chung loaderref, hãy cung cấp đầy đủ classpath ngay từ định nghĩa đầu tiên tạo loader. Không nên giả định một định nghĩa sau có thể bổ sung an toàn các JAR còn thiếu vào classloader đã được tạo trước đó. Tất cả task dùng chung loader nên có bộ dependency tương thích.
+When sharing a `loaderref`, provide the complete classpath on the first definition that creates the loader. Do not assume a later definition can safely add missing JARs to a classloader that has already been created. All tasks sharing a loader should have a compatible set of dependencies.
 
-## 6. Khi nào nên dùng chung loaderref?
+## 6. When Should You Share loaderref?
 
-Chia sẻ classloader có ích khi các định nghĩa extension cần dùng chung cùng một tập lớp:
+Sharing a classloader is helpful when extension definitions need to share the same set of classes:
 
-- Nhiều task được cung cấp bởi một thư viện và chia sẻ API nội bộ.
-- Task và data type trao đổi instance của cùng một lớp extension.
-- Nhiều định nghĩa cần dùng chung một registry hoặc trạng thái static trong extension.
-- Muốn tránh việc cùng một lớp bị nạp riêng trong nhiều classloader độc lập.
+- Multiple tasks provided by one library that share internal APIs.
+- Tasks and data types exchanging instances of the same extension class.
+- Multiple definitions needing to share a registry or static state within the extension.
+- Avoiding loading the same class separately in multiple independent classloaders.
 
-Không nên dùng chung loaderref giữa các extension có dependency xung đột hoặc yêu cầu phiên bản thư viện khác nhau. Trong Java, hai lớp có cùng tên đầy đủ nhưng được nạp bởi hai classloader khác nhau vẫn được xem là hai kiểu khác nhau. Điều này có thể gây lỗi `ClassCastException` khi đối tượng từ loader này được truyền sang code mong đợi lớp từ loader kia.
+Do not share `loaderref` between extensions that have conflicting dependencies or require different library versions. In Java, two classes with the same fully qualified name loaded by two different classloaders are still treated as two distinct types. This can cause a `ClassCastException` when an object from one loader is passed to code expecting the class from the other loader.
 
-Ví dụ về lựa chọn:
+Decision examples:
 
-| Tình huống | Cách cấu hình |
+| Scenario | Configuration Approach |
 |---|---|
-| Hai task cùng bộ JAR và cần chia sẻ class | Cùng `classpathref` và cùng `loaderref` |
-| Hai extension có phiên bản dependency khác nhau | Dùng classpath và loaderref riêng |
-| Một task độc lập, không cần chia sẻ lớp với task khác | Có thể bỏ `loaderref` |
-| Task và typedef cần trao đổi cùng kiểu dữ liệu | Dùng chung loaderref và cùng bộ dependency |
+| Two tasks with the same JAR set that need to share classes | Same `classpathref` and same `loaderref` |
+| Two extensions with different dependency versions | Use separate classpaths and `loaderref`s |
+| An independent task that does not need to share classes with other tasks | `loaderref` can be omitted |
+| A task and a `typedef` that need to exchange the same data type | Share `loaderref` and the same set of dependencies |
 
-Classloader dùng chung cũng có nghĩa trạng thái static của các lớp trong loader đó có thể được chia sẻ giữa các task. Nếu extension lưu cache hoặc cấu hình mutable ở static field, các lần gọi task có thể tác động lẫn nhau. Hãy hiểu hành vi này trước khi quyết định chia sẻ loader.
+A shared classloader also means static state in classes within that loader can be shared across tasks. If an extension stores caches or mutable configuration in static fields, task invocations can affect one another. Understand this behavior before deciding to share a loader.
 
-## 7. Đăng ký nhiều task qua Antlib
+## 7. Registering Multiple Tasks via Antlib
 
-Nếu thư viện cung cấp nhiều task và data type, có thể đóng gói các định nghĩa vào Antlib thay vì khai báo từng `taskdef` trong mọi buildfile.
+If a library provides multiple tasks and data types, you can package the definitions into an Antlib instead of declaring individual `taskdef` elements in every buildfile.
 
-Ví dụ cấu trúc JAR:
+Example JAR structure:
 
 ```text
 company-ant-tasks.jar
@@ -220,7 +220,7 @@ company-ant-tasks.jar
             └── antlib.xml
 ```
 
-Nội dung `com/example/ant/antlib.xml`:
+Contents of `com/example/ant/antlib.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -230,7 +230,7 @@ Nội dung `com/example/ant/antlib.xml`:
 </antlib>
 ```
 
-Buildfile có thể nạp Antlib theo URI `antlib:`:
+A buildfile can load the Antlib via an `antlib:` URI:
 
 ```xml
 <project name="antlib-example"
@@ -255,19 +255,19 @@ Buildfile có thể nạp Antlib theo URI `antlib:`:
 </project>
 ```
 
-Ở đây:
+Here:
 
-- `uri` là namespace mà các task trong Antlib được đăng ký vào.
-- `resource` là đường dẫn resource của descriptor trên classpath.
-- `classpathref` cung cấp JAR chứa descriptor, lớp task và dependency.
-- `loaderref` cho phép định danh classloader được dùng để nạp các định nghĩa.
-- `xmlns:company` ánh xạ prefix `company` tới namespace URI của Antlib.
+- `uri` is the namespace into which tasks in the Antlib are registered.
+- `resource` is the resource path of the descriptor on the classpath.
+- `classpathref` provides the JARs containing the descriptor, task classes, and dependencies.
+- `loaderref` specifies the identifier of the classloader used to load the definitions.
+- `xmlns:company` maps the prefix `company` to the Antlib's namespace URI.
 
-Với URI `antlib:com.example.ant`, Ant tìm resource tương ứng theo package `com/example/ant/antlib.xml`. Đây là quy ước của Antlib; nó không có nghĩa Ant tải một tài liệu từ máy chủ HTTP.
+With the URI `antlib:com.example.ant`, Ant looks up the corresponding resource at package path `com/example/ant/antlib.xml`. This is an Antlib convention; it does not mean Ant downloads a document from an HTTP server.
 
-## 8. Xử lý khi thiếu thư viện bắt buộc
+## 8. Handling Missing Required Libraries
 
-Nếu extension là yêu cầu bắt buộc của build, nên kiểm tra JAR tồn tại và dừng sớm với thông báo rõ ràng. Task `available` có thể thiết lập property khi tệp tồn tại; task `fail` làm build thất bại nếu property chưa được thiết lập.
+If an extension is a mandatory build requirement, check that the JAR exists and fail early with a clear message. The `available` task can set a property when the file exists; the `fail` task fails the build if the property has not been set.
 
 ```xml
 <property name="extension.jar" value="lib/company-ant-tasks.jar" />
@@ -293,13 +293,13 @@ Nếu extension là yêu cầu bắt buộc của build, nên kiểm tra JAR t�
 </target>
 ```
 
-Trình tự này bảo đảm Ant kiểm tra file trước khi đăng ký task. Nếu JAR không tồn tại, `fail` dừng target và đưa ra đường dẫn cần khắc phục. Nếu JAR tồn tại nhưng thiếu dependency bắc cầu hoặc không chứa class đã khai báo, `taskdef` vẫn có thể thất bại khi nạp lớp; kiểm tra tồn tại của JAR chính không chứng minh toàn bộ dependency graph hợp lệ.
+This sequence ensures Ant checks the file before registering the task. If the JAR does not exist, `fail` stops the target and prints the path that needs to be fixed. If the JAR exists but lacks transitive dependencies or does not contain the declared class, `taskdef` can still fail when loading the class; checking the existence of the main JAR does not prove the entire dependency graph is valid.
 
-Đối với một extension quan trọng, mặc định thất bại nhanh thường là lựa chọn đúng. Build không nên tiếp tục và tạo artifact thiếu chức năng chỉ vì một thư viện bắt buộc bị thiếu.
+For a critical extension, failing fast by default is usually the right choice. A build should not continue and produce an incomplete artifact simply because a required library is missing.
 
-## 9. Xử lý extension tùy chọn
+## 9. Handling Optional Extensions
 
-Một số extension chỉ phục vụ một tính năng phụ, ví dụ tạo báo cáo nâng cao hoặc triển khai lên một môi trường không phải lúc nào cũng được dùng. Khi đó, có thể kiểm tra sự tồn tại của JAR và chỉ đăng ký/chạy task nếu extension có mặt.
+Some extensions only serve a secondary feature, such as generating advanced reports or deploying to an environment that is not always used. In that case, you can check for the JAR's existence and only register/run the task if the extension is present.
 
 ```xml
 <property name="optional.extension.jar" value="lib/optional-reporting.jar" />
@@ -328,21 +328,21 @@ Một số extension chỉ phục vụ một tính năng phụ, ví dụ tạo b
 </target>
 ```
 
-Property `optional.extension.present` được thiết lập trước khi Ant thực thi các target. Nếu JAR không có, phần thân `define-optional-reporting` bị bỏ qua; target `report-advanced` cũng bị bỏ qua vì điều kiện không thỏa mãn; `report-basic` có thể chạy để thông báo hoặc tạo báo cáo thay thế.
+The property `optional.extension.present` is set before Ant executes the targets. If the JAR is missing, the body of `define-optional-reporting` is skipped; the `report-advanced` target is also skipped because the condition is not met; `report-basic` can run to notify the user or generate an alternative report.
 
-Lưu ý: `if` và `unless` trên target chỉ điều khiển phần thân target. Các target trong `depends` vẫn được xử lý trước. Trong ví dụ, dependency `define-optional-reporting` có điều kiện riêng nên không cố nạp task khi thư viện thiếu.
+Note: `if` and `unless` on a target only control the target's body. Targets listed in `depends` are still processed first. In the example, the `define-optional-reporting` dependency has its own condition so it does not attempt to load the task when the library is missing.
 
-## 10. Thuộc tính onerror của taskdef và typedef
+## 10. The onerror Attribute of taskdef and typedef
 
-`taskdef` và `typedef` có thuộc tính `onerror` để quyết định cách Ant phản ứng khi không thể nạp định nghĩa. Các lựa chọn thường dùng là:
+`taskdef` and `typedef` have an `onerror` attribute to decide how Ant reacts when a definition cannot be loaded. Common options are:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `fail` | Dừng build khi định nghĩa không thể nạp; đây là lựa chọn mặc định |
-| `report` | Ghi nhận/báo lỗi nạp định nghĩa nhưng không dừng build ngay |
-| `ignore` | Bỏ qua lỗi nạp định nghĩa mà không báo lỗi ở mức thông thường |
+| `fail` | Stop the build when the definition cannot be loaded; this is the default |
+| `report` | Log/report the definition loading error without immediately stopping the build |
+| `ignore` | Ignore the definition loading error without reporting an error at the normal level |
 
-Ví dụ:
+Example:
 
 ```xml
 <taskdef
@@ -352,44 +352,44 @@ Ví dụ:
     onerror="report" />
 ```
 
-`onerror="report"` có thể hữu ích khi extension không bắt buộc và build có nhánh thay thế. Tuy nhiên, nếu target sau đó vẫn gọi `<optional-report>`, Ant có thể báo lỗi vì task chưa được đăng ký. Do đó, `onerror` không thay thế việc kiểm tra điều kiện trước khi sử dụng task.
+`onerror="report"` can be useful when the extension is optional and the build has an alternative branch. However, if a subsequent target still calls `<optional-report>`, Ant will report an error because the task has not been registered. Therefore, `onerror` does not replace conditional checks before using the task.
 
-Không nên dùng `onerror="ignore"` cho dependency bắt buộc. Việc che giấu lỗi nạp lớp làm build thất bại muộn hơn và thông báo thường khó hiểu hơn, chẳng hạn task không được nhận diện hoặc thiếu class khi thực thi.
+Do not use `onerror="ignore"` for required dependencies. Hiding class-loading errors causes the build to fail later with harder-to-understand messages, such as an unrecognized task or a missing class at execution time.
 
-Đối với extension tùy chọn, kết hợp kiểm tra `available`, điều kiện target và thông báo rõ ràng thường làm ý định của buildfile dễ đọc hơn. Dùng `onerror` như lớp xử lý bổ sung khi thật sự cần.
+For optional extensions, combining an `available` check, target conditions, and clear messages usually makes the buildfile's intent easier to read. Use `onerror` as an additional handling layer when truly needed.
 
-## 11. Phân biệt thiếu JAR, thiếu class và xung đột phiên bản
+## 11. Distinguishing Missing JARs, Missing Classes, and Version Conflicts
 
-Không phải mọi lỗi nạp extension đều có nghĩa là JAR chính không tồn tại. Cần phân biệt các trường hợp:
+Not every extension loading error means the main JAR is missing. Distinguish these cases:
 
-| Lỗi hoặc hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Error or Symptom | Common Cause | Resolution |
 |---|---|---|
-| `ClassNotFoundException` | Ant không tìm thấy lớp được khai báo trong `classname` hoặc dependency được nạp động | Kiểm tra class name, classpath và vị trí JAR |
-| `NoClassDefFoundError` | Một lớp cần thiết khi liên kết/chạy không có trong classpath hoặc không thể khởi tạo | Bổ sung dependency bắc cầu và kiểm tra phiên bản thư viện |
-| `NoSuchMethodError` hoặc `NoSuchFieldError` | Extension được biên dịch với API khác phiên bản đang được nạp | Đồng bộ phiên bản JAR và API tương thích |
-| `UnsupportedClassVersionError` | Class file được biên dịch bằng JDK mới hơn runtime đang chạy Ant hỗ trợ | Chọn JDK runtime phù hợp hoặc biên dịch extension về phiên bản tương thích |
-| `ClassCastException` giữa các lớp cùng tên | Hai bản lớp được nạp bởi các classloader khác nhau hoặc có phiên bản không tương thích | Kiểm tra loaderref, classpath và cách chia sẻ API |
-| Task không được nhận diện | `taskdef` chưa chạy, đăng ký thất bại hoặc tên task khác với lời gọi | Bảo đảm target đăng ký chạy trước và kiểm tra thuộc tính `name` |
+| `ClassNotFoundException` | Ant cannot find the class declared in `classname` or a dynamically loaded dependency | Check the class name, classpath, and JAR location |
+| `NoClassDefFoundError` | A class needed at link/run time is missing from the classpath or cannot be initialized | Add transitive dependencies and verify library versions |
+| `NoSuchMethodError` or `NoSuchFieldError` | The extension was compiled against a different API version than what is currently loaded | Align compatible JAR and API versions |
+| `UnsupportedClassVersionError` | Class files were compiled with a newer JDK than the runtime running Ant supports | Choose a compatible runtime JDK or compile the extension for a compatible target |
+| `ClassCastException` between classes with the same name | Two copies of the class were loaded by different classloaders or have incompatible versions | Check `loaderref`, classpath, and how APIs are shared |
+| Unrecognized task | `taskdef` did not run, registration failed, or the task name differs from the call | Ensure the registration target runs first and verify the `name` attribute |
 
-Khi đọc lỗi, hãy tìm lớp đầu tiên được nêu trong stack trace và xác định nó thuộc JAR nào. Việc thêm toàn bộ thư mục `lib` vào classpath có thể làm lỗi biến mất tạm thời nhưng cũng dễ che giấu xung đột phiên bản. Tốt hơn là xác định dependency cụ thể và khai báo phiên bản có kiểm soát.
+When reading an error, find the first class mentioned in the stack trace and identify which JAR it belongs to. Adding the entire `lib` directory to the classpath might make the error disappear temporarily, but it also easily hides version conflicts. It is better to identify the specific dependency and declare controlled versions.
 
-## 12. Classloader, API của Ant và dependency của extension
+## 12. Classloaders, Ant's API, and Extension Dependencies
 
-Task mở rộng chạy bên trong tiến trình Ant nên thường phụ thuộc vào API của Ant. Khi đóng gói extension:
+Extension tasks run inside the Ant process and therefore typically depend on Ant's API. When packaging an extension:
 
-- Biên dịch task với API Ant tương thích với phiên bản Ant mà dự án hỗ trợ.
-- Đưa các dependency riêng của extension vào classpath nạp task.
-- Không đóng gói một bản `ant.jar` tùy tiện bên trong JAR extension nếu runtime Ant đã cung cấp API đó; hai bản API có thể gây xung đột classloader.
-- Tránh đưa nhiều phiên bản của cùng một thư viện vào một classpath.
-- Nếu các extension cần chia sẻ kiểu dữ liệu, dùng chung classloader phù hợp và cùng phiên bản API.
+- Compile the task against an Ant API compatible with the Ant version supported by the project.
+- Include the extension's own dependencies on the task loading classpath.
+- Do not package an arbitrary copy of `ant.jar` inside the extension JAR if the Ant runtime already provides that API; two copies of the API can cause classloader conflicts.
+- Avoid placing multiple versions of the same library on a single classpath.
+- If extensions must share data types, share an appropriate classloader and the same API version.
 
-Classloader là một phần của định danh lớp trong JVM. Vì vậy, hai lớp có cùng tên đầy đủ nhưng được nạp bởi hai classloader khác nhau không nhất thiết tương thích khi ép kiểu hoặc truyền qua API. Đây là lý do `loaderref` hữu ích khi nhiều định nghĩa thực sự phải chia sẻ cùng lớp, nhưng cũng là lý do không nên dùng một loaderref chung cho các extension có dependency không tương thích.
+The classloader is part of a class's identity in the JVM. Consequently, two classes with the same fully qualified name loaded by two different classloaders are not necessarily compatible when casting or passing across APIs. This is why `loaderref` is useful when multiple definitions genuinely must share the same classes, and also why a single `loaderref` should not be shared across extensions with incompatible dependencies.
 
-Khi thay JAR extension trong lúc Ant đang chạy, classloader đã được tạo có thể tiếp tục giữ các lớp cũ trong bộ nhớ. Để bảo đảm nạp đúng phiên bản mới, hãy chạy một invocation Ant mới sau khi cập nhật JAR, thay vì kỳ vọng classloader hiện tại tự tải lại lớp.
+When replacing an extension JAR while Ant is running, an already-created classloader may continue to hold old classes in memory. To ensure the new version is loaded properly, start a new Ant invocation after updating the JAR rather than expecting the current classloader to reload classes automatically.
 
-## 13. Tổ chức classpath theo từng nhóm extension
+## 13. Organizing Classpaths by Extension Group
 
-Một dự án có thể dùng nhiều nhóm extension với dependency khác nhau. Nên tạo Path riêng cho từng nhóm:
+A project may use multiple extension groups with different dependencies. Create a separate `Path` for each group:
 
 ```xml
 <path id="reporting.classpath">
@@ -415,13 +415,13 @@ Một dự án có thể dùng nhiều nhóm extension với dependency khác nh
     loaderref="deployment.loader" />
 ```
 
-Hai nhóm có classpath và loaderref riêng. Điều này giúp giới hạn phạm vi dependency và giảm nguy cơ một extension vô tình sử dụng phiên bản thư viện của extension khác.
+The two groups have separate classpaths and `loaderref`s. This limits dependency scope and reduces the risk of one extension accidentally using another extension's library version.
 
-Nếu hai nhóm thực sự cần chia sẻ cùng một API hoặc object, hãy đưa các lớp chung vào một thư viện phiên bản thống nhất và thiết kế classloader dùng chung có chủ đích. Không gộp tất cả extension vào một loader chỉ để buildfile ngắn hơn.
+If two groups genuinely need to share the same API or objects, place the shared classes into a unified-version library and deliberately design a shared classloader. Do not merge all extensions into one loader merely to make the buildfile shorter.
 
-## 14. Ví dụ buildfile hoàn chỉnh với thư viện bắt buộc và tùy chọn
+## 14. Complete Buildfile Example with Required and Optional Libraries
 
-Ví dụ sau đăng ký một extension bắt buộc để tạo gói và một extension tùy chọn để xuất báo cáo nâng cao. Build dừng sớm nếu thư viện bắt buộc thiếu; tính năng báo cáo nâng cao chỉ chạy khi JAR tùy chọn có mặt.
+The following example registers a required extension for packaging and an optional extension for generating advanced reports. The build stops early if the required library is missing; the advanced reporting feature only runs when the optional JAR is present.
 
 ```xml
 <project name="extension-loading" default="build">
@@ -491,39 +491,39 @@ Ví dụ sau đăng ký một extension bắt buộc để tạo gói và một 
 </project>
 ```
 
-Các target `check-*` kiểm tra sự tồn tại của JAR. `define-required-extension` chỉ chạy sau khi kiểm tra bắt buộc thành công; `define-optional-extension` chỉ đăng ký task khi JAR tùy chọn có mặt. `report` phụ thuộc vào bước đăng ký và có cùng điều kiện, còn `report-unavailable` thông báo khi thư viện không có.
+The `check-*` targets verify JAR existence. `define-required-extension` only runs after the mandatory check succeeds; `define-optional-extension` only registers the task when the optional JAR is present. `report` depends on the registration step and shares the same condition, while `report-unavailable` notifies the user when the library is absent.
 
-Ví dụ giả định các dependency bắc cầu như `company-api.jar` và `reporting-api.jar` cũng được cung cấp ở đúng đường dẫn. Kiểm tra một JAR chính không bảo đảm các dependency đó tồn tại; nếu chúng cũng có thể bị thiếu, hãy kiểm tra chúng trong target tương ứng trước khi gọi `taskdef`.
+The example assumes transitive dependencies such as `company-api.jar` and `reporting-api.jar` are also provided at the correct paths. Checking a single main JAR does not guarantee those dependencies exist; if they might also be missing, check them in the corresponding target before calling `taskdef`.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Ant không tìm thấy lớp task | JAR chính chưa có trong classpath hoặc `classname` sai | Kiểm tra tên đầy đủ của lớp và `classpath`/`classpathref` |
-| Nạp được task class nhưng lỗi khi thực thi | Thiếu dependency bắc cầu | Bổ sung các JAR mà extension tham chiếu vào classpath |
-| `ClassCastException` dù hai lớp có cùng tên | Hai bản lớp được nạp bởi classloader khác nhau | Dùng loaderref chung nếu chúng phải chia sẻ cùng kiểu, hoặc tách hẳn API/dependency |
-| Task không được nhận diện | Target đăng ký chưa chạy hoặc `taskdef` thất bại | Đặt target đăng ký trong `depends` trước target sử dụng |
-| Extension dùng nhầm phiên bản thư viện | Classpath chứa nhiều phiên bản hoặc thứ tự dependency không rõ | Khóa phiên bản và khai báo JAR cụ thể |
-| Thay JAR nhưng Ant vẫn dùng lớp cũ | Classloader đã nạp và giữ lớp trong tiến trình hiện tại | Khởi động invocation Ant mới sau khi cập nhật thư viện |
-| Extension tùy chọn thiếu nhưng build vẫn lỗi | Target vẫn gọi task chưa được đăng ký | Đặt điều kiện cho cả target đăng ký và target sử dụng |
-| Extension bắt buộc thiếu nhưng lỗi xuất hiện muộn | Chưa kiểm tra file trước khi đăng ký hoặc sử dụng | Dùng `available` và `fail` ở target kiểm tra đầu tiên |
-| `onerror="ignore"` làm khó tìm nguyên nhân | Lỗi nạp lớp bị che giấu, task không được đăng ký | Dùng `fail` cho dependency bắt buộc; với optional, kiểm tra property và báo rõ trạng thái |
-| Hai extension không chia sẻ được object | Chúng dùng các classloader khác nhau hoặc API khác phiên bản | Chuẩn hóa API chung và dùng cùng loaderref khi cần |
+| Ant cannot find the task class | Main JAR is not on the classpath or `classname` is wrong | Check the fully qualified class name and `classpath`/`classpathref` |
+| Task class loads, but fails at execution | Missing transitive dependency | Add the JARs referenced by the extension to the classpath |
+| `ClassCastException` even though both classes have the same name | Two copies of the class were loaded by different classloaders | Use a shared `loaderref` if they must share the same type, or isolate APIs/dependencies cleanly |
+| Unrecognized task | Registration target has not run or `taskdef` failed | Place the registration target in `depends` before the using target |
+| Extension uses the wrong library version | Classpath contains multiple versions or unclear dependency order | Pin versions and declare explicit JARs |
+| JAR replaced, but Ant still uses old classes | Classloader already loaded and cached classes in the current process | Start a new Ant invocation after updating libraries |
+| Optional extension missing, yet build still fails | A target still calls an unregistered task | Put conditions on both the registration target and the using target |
+| Required extension missing, yet error appears late | File was not checked before registration or usage | Use `available` and `fail` in an initial check target |
+| `onerror="ignore"` makes root cause hard to find | Class loading error is hidden and the task is not registered | Use `fail` for required dependencies; for optional ones, check properties and report status clearly |
+| Two extensions cannot share objects | They use different classloaders or different API versions | Standardize the shared API and use the same `loaderref` when needed |
 
-Khi debug, kiểm tra theo thứ tự: file JAR có tồn tại, `classname` có đúng, classpath có đủ dependency, target đăng ký có chạy trước, loaderref có được dùng nhất quán và phiên bản API có tương thích hay không. Chỉ thêm JAR vào classpath sau khi đã xác định nó là dependency cần thiết.
+When debugging, check in order: whether the JAR files exist, whether `classname` is right, whether the classpath has all dependencies, whether the registration target runs first, whether `loaderref` is used consistently, and whether API versions are compatible. Only add a JAR to the classpath after verifying it is a required dependency.
 
-## 16. Quy trình cấu hình extension ổn định
+## 16. Reliable Extension Configuration Workflow
 
-Khi tích hợp một thư viện task hoặc data type vào Ant, có thể thực hiện theo trình tự sau:
+When integrating a task or data type library into Ant, follow this sequence:
 
-1. Xác định extension cung cấp task hay data type và lấy đúng tên lớp hoặc Antlib descriptor.
-2. Liệt kê JAR chính cùng dependency bắc cầu cần thiết.
-3. Tạo một Path có `id` mô tả rõ nhóm extension và dùng `classpathref` để tái sử dụng.
-4. Dùng `taskdef` cho task hoặc `typedef` cho data type; nếu dùng Antlib, khai báo `uri`, `resource` và namespace tương ứng.
-5. Chọn `loaderref` khi nhiều định nghĩa cần chia sẻ cùng classloader và cùng bộ dependency tương thích.
-6. Kiểm tra file trước khi đăng ký: dependency bắt buộc thì `fail` sớm; dependency tùy chọn thì chỉ đăng ký và gọi task khi có mặt.
-7. Dùng `onerror` phù hợp, tránh che giấu lỗi của extension bắt buộc.
-8. Khóa phiên bản JAR và kiểm tra tương thích giữa extension, Ant runtime và JDK.
-9. Chạy target đăng ký trước target sử dụng và khởi động Ant invocation mới khi thay đổi JAR.
+1. Determine whether the extension provides tasks or data types and obtain the exact class names or Antlib descriptor.
+2. List the main JAR along with required transitive dependencies.
+3. Create a `Path` with an `id` clearly describing the extension group and use `classpathref` for reuse.
+4. Use `taskdef` for tasks or `typedef` for data types; if using Antlib, declare `uri`, `resource`, and the corresponding namespace.
+5. Choose `loaderref` when multiple definitions need to share the same classloader and the same compatible dependency set.
+6. Check files before registration: `fail` early for required dependencies; only register and call tasks for optional dependencies when present.
+7. Use `onerror` appropriately, avoiding hiding errors for required extensions.
+8. Pin JAR versions and verify compatibility between the extension, Ant runtime, and JDK.
+9. Run the registration target before the using target and start a new Ant invocation when changing JARs.
 
-`classpathref` cho Ant biết nơi tìm lớp và dependency của extension; `loaderref` giúp nhiều định nghĩa chia sẻ classloader khi cần. Kết hợp hai cấu hình này với kiểm tra thư viện bắt buộc/tùy chọn và chính sách lỗi rõ ràng giúp buildfile nạp extension có kiểm soát, dễ chẩn đoán và ổn định giữa máy phát triển với CI.
+`classpathref` tells Ant where to find extension classes and dependencies; `loaderref` enables multiple definitions to share a classloader when needed. Combining these two configurations with required/optional library checks and a clear error policy helps buildfiles load extensions in a controlled, diagnosable, and consistent way across developer machines and CI.

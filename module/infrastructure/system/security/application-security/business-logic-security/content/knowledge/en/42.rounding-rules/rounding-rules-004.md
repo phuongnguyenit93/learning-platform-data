@@ -1,46 +1,46 @@
-# Tax rounding — Làm tròn tiền thuế an toàn
+# Tax rounding — Safe rounding of tax amounts
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Tax rounding là quy tắc chuyển kết quả tính thuế có độ chính xác cao thành số tiền có thể ghi nhận, thu hoặc hoàn theo đơn vị tiền tệ đã quy định. Đây là một phần của logic nghiệp vụ: cùng dữ liệu nhưng làm tròn ở thời điểm hoặc phạm vi khác nhau có thể tạo tổng thuế khác nhau.
+Tax rounding is the rule for converting high-precision tax calculation results into amounts that can be booked, collected, or refunded in a specified currency unit. It is part of business logic: the same data rounded at different points or scopes can yield different tax totals.
 
-Trong chương **Rounding Rules**, bài học tập trung vào việc bảo vệ bất biến tiền tệ trước sửa dữ liệu tính thuế, đổi chế độ làm tròn, tách dòng hàng, lạm dụng phần dư và hoàn tiền lặp. Các cơ chế chính gồm dữ liệu có thẩm quyền ở máy chủ, phiên bản chính sách, state machine, quyền theo đối tượng, transaction và idempotency.
+In the **Rounding Rules** chapter, this lesson focuses on protecting monetary invariants against tax calculation tampering, rounding mode changes, line splitting, remainder abuse, and duplicate refunds. Key controls include server-authoritative data, policy versioning, state machines, object-level authorization, transactions, and idempotency.
 
-Các mức thuế và số tiền trong bài là ví dụ giả định để giải thích thuật toán. Chính sách thực tế phải được cấu hình cho phạm vi nghiệp vụ và quy tắc thuế áp dụng; `LANG=vi` không tự xác định mức thuế, loại thuế hay cách làm tròn.
+Tax rates and amounts in this article are hypothetical examples used to explain algorithms. Real policies must be configured for the business scope and applicable tax rules; `LANG=vi` does not by itself determine tax rates, tax types, or rounding methods.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt làm tròn theo đơn vị hàng, dòng, nhóm thuế và chứng từ.
-- Thiết kế thứ tự tính giá, giảm giá, cơ sở tính thuế và tổng phải thu.
-- Sử dụng số học chính xác để tránh sai số nhị phân và làm tròn hai lần.
-- Phân bổ tiền thuế đã chốt sao cho các phần cộng lại đúng tổng.
-- Ngăn hoàn thuế vượt số đã ghi nhận khi có retry hoặc yêu cầu đồng thời.
-- Đặc tả kiểm thử cho hành vi tấn công logic tại các ranh giới làm tròn.
+- Distinguish rounding per item unit, per line, per tax group, and per document.
+- Design the calculation sequence of prices, discounts, tax bases, and payable totals.
+- Use exact arithmetic to avoid binary floating-point errors and double rounding.
+- Allocate finalized tax amounts so the parts sum to the exact total.
+- Prevent over-refunding tax beyond recorded amounts during retries or concurrent requests.
+- Specify tests for logic attacks at rounding boundaries.
 
-## 2. Chênh một đơn vị nhỏ nhất vẫn có thể là lỗi bảo mật
+## 2. A discrepancy of one smallest unit can still be a security flaw
 
-Giả sử một currency trong ví dụ có đơn vị ghi nhận nhỏ nhất là `0.01`. Hai dòng hàng, mỗi dòng có giá chưa thuế `0.05`, cùng chịu thuế suất giả định 10%.
+Suppose an example currency has a smallest booking unit of `0.01`. Two line items, each priced `0.05` tax-exclusive, are both subject to a hypothetical 10% tax rate.
 
-| Dòng | Cơ sở tính thuế | Thuế chưa làm tròn | Làm tròn HALF_UP tới 0.01 |
+| Line | Taxable base | Unrounded tax | HALF_UP to 0.01 |
 | --- | --- | --- | --- |
 | L1 | 0.05 | 0.005 | 0.01 |
 | L2 | 0.05 | 0.005 | 0.01 |
 
-Nếu làm tròn từng dòng, tổng thuế là `0.02`. Nếu cộng cơ sở tính thuế rồi làm tròn một lần cho nhóm cùng thuế:
+If rounded per line, total tax is `0.02`. If taxable bases are summed and rounded once for the same tax group:
 
 ```text
 (0.05 + 0.05) × 10% = 0.010 -> 0.01
 ```
 
-Hai kết quả đều xuất phát từ những phép tính có chủ đích; điều quyết định kết quả đúng là **chính sách được phép áp dụng**. Không thể chọn phương án có lợi hơn sau khi đã nhìn thấy kết quả.
+Both outcomes arise from intentional calculations; what determines the right outcome is the **applicable authorized policy**. You cannot pick whichever option is more favorable after seeing the numbers.
 
-Microsoft Dynamics 365 mô tả riêng các cấu hình precision, phương pháp làm tròn, nhóm thuế và tính theo dòng hoặc tổng. Đây là minh họa rằng một nhãn như “làm tròn thuế” chưa đủ để đặc tả thuật toán. Xem [Tax calculation rounding rules](https://learn.microsoft.com/en-us/dynamics365/finance/localizations/global/tax-calculation-rounding-rules).
+Microsoft Dynamics 365 documents separate settings for precision, rounding methods, tax groups, and line-level vs. total-level calculation. This illustrates that a label like "tax rounding" is not enough to specify an algorithm. See [Tax calculation rounding rules](https://learn.microsoft.com/en-us/dynamics365/finance/localizations/global/tax-calculation-rounding-rules).
 
-Nếu client được chọn `roundingMode`, đổi phạm vi tính hoặc chia cùng một nghiệp vụ thành hình thức khác để server xử lý không nhất quán, các phần chênh nhỏ có thể được khai thác hàng loạt. Vấn đề bảo mật nằm ở quyền thay đổi quy tắc và khả năng bảo toàn các số tiền đã chốt.
+If clients can choose `roundingMode`, alter calculation scope, or split one business operation into another form so the server handles them inconsistently, small differences can be exploited at scale. The security issue lies in authority over rules and the ability to preserve finalized amounts.
 
-## 3. Một chính sách thuế cần nhiều hơn một rounding mode
+## 3. A tax policy requires more than a rounding mode
 
-Máy chủ nên nhận diện chính sách bằng ID và version, đồng thời lưu dữ liệu đủ để giải thích phép tính.
+The server should identify a policy by ID and version, while storing enough data to explain the calculation.
 
 ```text
 tax_policy_id, tax_policy_version
@@ -54,125 +54,125 @@ grouping_rule, remainder_allocation_rule
 negative_amount_rule, refund_rule
 ```
 
-Các trường là mô hình khái niệm, không phải yêu cầu phải cho client gửi vào API. Đa số chúng phải được xác định từ cấu hình có thẩm quyền, loại sản phẩm, địa điểm/ngữ cảnh thuế và dữ liệu khách hàng đã được xác minh.
+These fields are a conceptual model, not a requirement to let clients pass them in an API. Most of them must be determined from authoritative configuration, product type, tax location/context, and verified customer data.
 
-| Quyết định | Ví dụ khác biệt cần đặc tả |
+| Decision | Examples of differences to specify |
 | --- | --- |
-| Cơ sở tính thuế | Trước hay sau giảm giá; phí vận chuyển có chịu thuế không |
-| Giá đã gồm thuế | Trích thuế từ tổng cố định hay cộng thuế lên giá gốc |
-| Phạm vi làm tròn | Mỗi đơn vị hàng, mỗi dòng hay mỗi nhóm trên hóa đơn |
-| Nhóm tính | Currency, tax code, mức thuế, phạm vi thuế và kiểu bao gồm thuế |
-| Đơn vị làm tròn | 0.01 khác với bước 0.05 hoặc 1 |
-| Phần dư | Phân bổ vào dòng nào bằng quy tắc ổn định |
-| Điều chỉnh âm | Chứng từ giảm, hoàn tiền hoặc đảo bút toán được xử lý thế nào |
-| Thay đổi chính sách | Thời điểm áp dụng version mới và cách giữ lịch sử |
+| Taxable base | Before or after discount; whether shipping fees are taxable |
+| Tax-inclusive prices | Extract tax from a fixed total or add tax onto a base price |
+| Rounding scope | Per item unit, per line, or per group on the invoice |
+| Calculation groups | Currency, tax code, tax rate, tax scope, and inclusion mode |
+| Rounding unit | `0.01` vs. a `0.05` or `1` step |
+| Remainders | Which lines receive them under a stable rule |
+| Negative adjustments | How credit notes, refunds, or reversals are handled |
+| Policy changes | When new versions take effect and how history is preserved |
 
-Không gộp các tax code chỉ vì chúng có cùng tỷ lệ phần trăm. Chúng có thể thuộc nghĩa vụ hoặc tài khoản phải nộp khác nhau. Thuế ghép tầng cũng không được thay bằng tổng các thuế suất nếu cơ sở tính của thuế sau bao gồm thuế trước.
+Do not merge tax codes merely because they share the same percentage rate. They may belong to different obligations or payable accounts. Compound/cascading taxes must likewise not be replaced by summing rates if the subsequent tax's base includes the prior tax.
 
-Currency, scale và rounding increment là ba khái niệm liên quan nhưng khác nhau. `setScale(2)` không làm số trở thành bội số của `0.05`. Việc làm tròn tiền mặt khi thanh toán, nếu có, cần một điều chỉnh được đặc tả riêng; không tự thay tiền thuế đã ghi nhận bằng số tiền đã làm tròn để thu tiền mặt.
+Currency, scale, and rounding increment are three related yet distinct concepts. `setScale(2)` does not make numbers multiples of `0.05`. Cash rounding at payment time, if any, requires a separately specified adjustment; never replace recorded tax amounts with cash-rounded totals.
 
-## 4. Bất biến cần được bảo vệ
+## 4. Invariants to protect
 
-| Mã | Bất biến | Hàng rào dự kiến |
+| Code | Invariant | Expected safeguard |
 | --- | --- | --- |
-| T1 | Thuế được tính từ dữ liệu có thẩm quyền | Giá, tax code, thuế suất và miễn giảm được kiểm tra ở server |
-| T2 | Một nội dung và một version chính sách cho kết quả xác định | Không phụ thuộc thứ tự request hoặc cấu hình mới khi retry |
-| T3 | Tổng thuế bằng tổng các phần đã phân bổ theo từng nhóm/currency | Quy tắc phân bổ và kiểm tra tổng chính xác |
-| T4 | Tổng phải thu khớp các thành phần đã chốt | Công thức cộng/trừ được lưu và kiểm tra |
-| T5 | Nội dung được thu tiền khớp nội dung đã duyệt | Intent/version và fingerprint toàn bộ khoản tiền |
-| T6 | Không hoàn nhiều hơn phần tiền và thuế được phép hoàn | Bộ đếm/phân bổ gốc, transaction, điều kiện còn lại |
-| T7 | Retry không tạo thêm thuế, hoàn tiền hoặc phần dư | Idempotency bền vững và ràng buộc nghiệp vụ |
-| T8 | Không có cập nhật tiền một phần khi tính thuế thất bại | Commit/rollback chung trạng thái, ledger và kết quả |
+| T1 | Tax is calculated from authoritative data | Prices, tax codes, rates, and exemptions verified server-side |
+| T2 | Same content and policy version produce deterministic results | Independent of request order or newer config on retry |
+| T3 | Total tax equals the sum of allocated parts per group/currency | Allocation rules and exact sum checks |
+| T4 | Payable total matches finalized components | Addition/subtraction formulas persisted and verified |
+| T5 | Charged content matches approved content | Intent/version and fingerprint of all monetary fields |
+| T6 | Never refund more than allowed principal and tax | Counters/original allocations, transactions, remaining bounds |
+| T7 | Retries create no extra tax, refund, or remainder | Durable idempotency and business constraints |
+| T8 | No partial monetary updates when tax calculation fails | Shared commit/rollback for state, ledger, and results |
 
-Với giá chưa thuế ở ví dụ đơn giản:
+For tax-exclusive pricing in a simple example:
 
 ```text
 taxable_net = gross_items_before_tax - allocated_discount + taxable_fees
-tax = tổng các khoản thuế đã chốt theo chính sách
+tax = sum of taxes finalized per policy
 payable = net_components + tax + non_taxable_fees
 ```
 
-Các thành phần phải có cùng currency khi cộng. Công thức thực tế có thể khác tùy sản phẩm, nhưng mỗi khoản phải xuất hiện đúng một lần. Không trừ giảm giá hai lần hoặc cộng lại thuế đã bao gồm trong giá.
+Components must share the same currency when summed. Actual formulas may vary by product, yet each item must appear exactly once. Never subtract a discount twice or re-add tax already included in the price.
 
-Với giá đã gồm thuế và một thành phần thuế trong ví dụ:
+For tax-inclusive pricing with one tax component in the example:
 
 ```text
 gross = net + tax
 ```
 
-Sau khi chốt số thuế ở độ chính xác ghi nhận, suy ra thành phần còn lại để giữ đẳng thức. Không làm tròn độc lập cả ba số rồi bỏ qua sai lệch.
+After finalizing the tax amount at booking precision, derive the remaining component to maintain the equality. Never round all three numbers independently and ignore the discrepancy.
 
-## 5. Chọn phạm vi làm tròn trước khi tính
+## 5. Choose the rounding scope before calculating
 
-### 5.1. Theo đơn vị hàng và theo dòng
+### 5.1. Per item unit vs. per line
 
-Một dòng có quantity 2, giá mỗi đơn vị `0.05`, thuế suất 10%:
+A line with quantity 2, unit price `0.05`, tax rate 10%:
 
 ```text
 UNIT: round(0.05 × 10%) × 2 = 0.01 × 2 = 0.02
 LINE: round((0.05 × 2) × 10%) = round(0.010) = 0.01
 ```
 
-Nhân số thuế của một đơn vị đã làm tròn không tương đương tính trên giá trị mở rộng của dòng. Dùng quantity lớn có thể khuếch đại chênh lệch.
+Multiplying a single unit's rounded tax is not equivalent to computing on the extended line value. Large quantities can amplify the discrepancy.
 
-### 5.2. Theo dòng và theo nhóm thuế
+### 5.2. Per line vs. per tax group
 
-Với ba dòng `0.05` cùng thuế suất:
+With three `0.05` lines at the same tax rate:
 
 ```text
 LINE: 0.01 + 0.01 + 0.01 = 0.03
 TAX_GROUP: round(0.15 × 10%) = round(0.015) = 0.02
 ```
 
-Nếu chọn TAX_GROUP, cần phân bổ `0.02` xuống các dòng để ghi nhận và hoàn trả; không lưu thuế dòng `0.01` cho cả ba rồi ghi tổng là `0.02`.
+If `TAX_GROUP` is chosen, the `0.02` must be allocated down to lines for recording and refunds; never store `0.01` line tax for all three while booking a total of `0.02`.
 
-Một khóa nhóm có thể bao gồm:
+A group key might consist of:
 
 ```text
 (currency, tax_jurisdiction_context, tax_code, rate,
  price_inclusion_mode, tax_policy_version)
 ```
 
-Đây là ví dụ khóa; quy tắc nhóm phải phản ánh mô hình thuế thực tế. Không nhóm tùy ý toàn bộ hóa đơn qua các currency, tax code hoặc cách tính khác nhau để giảm số lần làm tròn.
+This is an illustrative key; grouping rules must reflect the actual tax model. Never arbitrarily group an entire invoice across different currencies, tax codes, or calculation modes just to reduce rounding frequency.
 
-### 5.3. Tách dòng không phải lúc nào cũng giữ nguyên tổng
+### 5.3. Splitting lines does not always preserve the total
 
-Không đặt bất biến “tách hoặc gộp bất kỳ dòng nào cũng phải giữ nguyên thuế” nếu chính sách hợp lệ là làm tròn theo dòng. Tính chất đó không đúng về mặt số học.
+Do not impose an invariant that "splitting or merging any lines must preserve tax" if the valid policy is per-line rounding. That property does not hold arithmetically.
 
-Thay vào đó, xác định dòng hoặc đơn vị tính thuế có nghĩa nghiệp vụ gì. Client không được tự đổi phạm vi tính bằng cờ hoặc thứ tự phần tử. Nếu sản phẩm coi hai cách gửi là cùng một dòng nghiệp vụ, chuẩn hóa chúng theo quy tắc phía máy chủ. Nếu thực sự là các chứng từ riêng, xử lý theo chính sách tương ứng, đồng thời quan sát hành vi chia nhỏ bất thường.
+Instead, define what a tax-calculation line or unit means in business terms. Clients must not alter calculation scope via flags or element ordering. If the product treats two submissions as the same business line, normalize them via server-side rules. If they are genuinely separate documents, process them under the corresponding policy while monitoring anomalous splitting behavior.
 
-## 6. Hiểu đúng các chế độ làm tròn
+## 6. Understanding rounding modes accurately
 
-Bảng sau làm tròn tới hai chữ số phần lẻ:
+The table below rounds to two fractional digits:
 
-| Giá trị | HALF_UP | HALF_EVEN | DOWN | CEILING | FLOOR |
+| Value | HALF_UP | HALF_EVEN | DOWN | CEILING | FLOOR |
 | --- | --- | --- | --- | --- | --- |
 | 0.005 | 0.01 | 0.00 | 0.00 | 0.01 | 0.00 |
 | 0.015 | 0.02 | 0.02 | 0.01 | 0.02 | 0.01 |
 | -0.005 | -0.01 | 0.00 | 0.00 | 0.00 | -0.01 |
 
-`HALF_UP` chọn giá trị gần nhất, trường hợp chính giữa đi ra xa zero. `HALF_EVEN` chọn phía có chữ số cuối chẵn khi chính giữa. `DOWN` đi về zero, không phải luôn về âm vô cùng; `CEILING` đi về dương vô cùng và `FLOOR` đi về âm vô cùng. Xem [Java RoundingMode API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/RoundingMode.html).
+`HALF_UP` chooses the nearest value, with ties away from zero. `HALF_EVEN` chooses the side with an even last digit on ties. `DOWN` moves toward zero, not always negative infinity; `CEILING` moves toward positive infinity and `FLOOR` moves toward negative infinity. See [Java RoundingMode API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/RoundingMode.html).
 
-Sự khác nhau ở số âm rất quan trọng với credit note hoặc điều chỉnh thuế. Không giả định hàm “round up” của một ngôn ngữ hoặc database có cùng ý nghĩa với chính sách nghiệp vụ.
+Differences on negative numbers are crucial for credit notes or tax adjustments. Never assume a language or database "round up" function carries the same meaning as business policy.
 
-Không chọn `HALF_EVEN` chỉ vì nó thường được dùng để giảm thiên lệch tích lũy, hoặc `HALF_UP` chỉ vì quen thuộc. Chế độ được chọn phải là một phần chính sách có version, không phải quyết định ngẫu nhiên của từng developer hay từng service.
+Do not pick `HALF_EVEN` solely because it is commonly used to reduce cumulative bias, or `HALF_UP` solely out of familiarity. The chosen mode must be part of a versioned policy, not a random choice by individual developers or services.
 
-### Làm tròn hai lần
+### Double rounding
 
-Với HALF_UP:
+With `HALF_UP`:
 
 ```text
-Làm trực tiếp: 0.0149 -> scale 2 -> 0.01
-Qua trung gian: 0.0149 -> scale 3 -> 0.015 -> scale 2 -> 0.02
+Direct: 0.0149 -> scale 2 -> 0.01
+Via intermediate: 0.0149 -> scale 3 -> 0.015 -> scale 2 -> 0.02
 ```
 
-Việc thêm một chữ số trung gian không tự bảo đảm kết quả cuối đúng. Chỉ làm tròn tại các ranh giới đã đặc tả. Với phép chia vô hạn, dùng thuật toán đủ để quyết định trực tiếp kết quả cuối, thay vì đoán rằng một số chữ số dự phòng luôn đủ.
+Adding one intermediate digit does not guarantee a correct final outcome. Round only at specified boundaries. For non-terminating divisions, use an algorithm sufficient to decide the final result directly rather than guessing that some guard digits always suffice.
 
-## 7. Tính thuế loại trừ và bao gồm thuế
+## 7. Tax-exclusive and tax-inclusive calculations
 
-Đặt `r = 0.10` là tỷ lệ giả định 10%.
+Let `r = 0.10` be an illustrative 10% rate.
 
-### Giá chưa gồm thuế
+### Tax-exclusive pricing
 
 ```text
 N = 100.00
@@ -181,9 +181,9 @@ tax_posted = 10.00
 gross = N + tax_posted = 110.00
 ```
 
-### Giá đã gồm thuế
+### Tax-inclusive pricing
 
-Với một thuế tính trên giá chưa thuế:
+With a single tax levied on the tax-exclusive price:
 
 ```text
 G = 100.00
@@ -192,21 +192,21 @@ tax_posted = round(tax_raw) = 9.09
 net_posted = G - tax_posted = 90.91
 ```
 
-Không dùng `G × r = 10.00` để trích thuế bao gồm trong giá. Nếu tổng G đã cố định, cũng không tính net làm tròn ở một nhánh khác rồi tùy tiện cộng thêm chênh lệch vào số tiền thu khách.
+Never use `G × r = 10.00` to extract tax included in a price. When total `G` is fixed, likewise never compute rounded net in another branch and arbitrarily add the difference to the amount charged to the customer.
 
-Giảm giá cần được phân bổ trước hoặc sau thuế theo chính sách. Một giảm giá toàn hóa đơn phải được đưa vào đúng các nhóm chịu thuế liên quan; không trừ tất cả vào nhóm thuế suất cao chỉ để giảm tổng thuế. Tình trạng miễn thuế cũng phải được xác minh theo quyền và dữ liệu nghiệp vụ, không dựa vào `taxExempt: true` từ trình duyệt.
+Discounts must be allocated before or after tax according to policy. An invoice-wide discount must be applied proportionally across the relevant taxable groups; never deduct it entirely from the highest-rate tax group just to reduce total tax. Tax exemption status must also be verified via permissions and business data, not trusted from `taxExempt: true` sent by a browser.
 
-Các công thức trên chỉ áp dụng cho ví dụ một thành phần thuế theo tỷ lệ. Thuế ghép tầng, thuế cố định theo số lượng hoặc nhiều loại thuế có cơ sở khác nhau cần công thức riêng và thứ tự được lưu rõ.
+The formulas above apply only to a single proportional tax component example. Cascading taxes, fixed per-unit taxes, or multiple taxes with distinct bases require dedicated formulas and explicitly stored orderings.
 
-## 8. Ví dụ Java: làm tròn trực tiếp tới minor unit
+## 8. Java example: direct rounding to minor units
 
-Khi cơ sở tính thuế đã là số nguyên minor unit và tỷ lệ là phân số `n/d`, thuế chưa làm tròn tính theo minor unit là:
+When the taxable base is already in integer minor units and the rate is a fraction `n/d`, unrounded tax in minor units is:
 
 ```text
 tax_minor_exact = taxable_base_minor × n / d
 ```
 
-Có thể tính bằng tử số nguyên chính xác và chia trực tiếp tới số nguyên cuối. Ví dụ sau phục vụ giá chưa thuế, cơ sở không âm và bước ghi nhận đúng một minor unit.
+This can be computed using an exact integer numerator and divided directly to the final integer. The example below serves tax-exclusive pricing, non-negative bases, and a booking increment of exactly one minor unit.
 
 ```java
 import java.math.BigDecimal;
@@ -236,7 +236,7 @@ final class TaxRounding {
 }
 ```
 
-Sử dụng cho 10% = `10/100`:
+Usage for 10% = `10/100`:
 
 ```java
 long lineTax = TaxRounding.exclusiveTaxMinor(
@@ -246,59 +246,59 @@ long groupedTax = TaxRounding.exclusiveTaxMinor(
         10, 10, 100, RoundingMode.HALF_UP); // 1 minor unit
 ```
 
-Hai dòng độc lập mỗi dòng base 5 cho tổng thuế 2 nếu chính sách theo dòng. Gộp base 10 cho thuế 1 nếu chính sách theo nhóm. Hàm không chọn phạm vi thay cho caller; caller phải lấy phạm vi và mode từ chính sách có thẩm quyền.
+Two independent lines each with base 5 give total tax 2 under a per-line policy. Grouping base 10 gives tax 1 under a per-group policy. This function does not choose scope for the caller; the caller must obtain scope and mode from authoritative policy.
 
-`BigInteger` tránh tràn trong phép nhân; `longValueExact()` từ chối kết quả ngoài miền lưu trữ. Cần kiểm tra thêm giới hạn số tiền, thuế suất được phép, currency và quyền thao tác ở lớp nghiệp vụ. Hàm không hỗ trợ ngầm số âm, bước 0.05 hoặc các mô hình thuế khác.
+`BigInteger` prevents overflow during multiplication; `longValueExact()` rejects results outside storage range. The business layer must additionally validate amount limits, allowed tax rates, currency, and operation permissions. This method does not implicitly support negative numbers, `0.05` steps, or other tax models.
 
-Với inclusive tax cùng điều kiện đơn giản, phân số theo minor unit là `gross_minor × n / (d + n)`. Nếu triển khai, phép cộng mẫu số cũng cần tránh tràn. Làm tròn trực tiếp ở kết quả cuối, sau đó tính net bằng phép trừ chính xác từ gross đã chốt.
+For tax-inclusive pricing under the same simple conditions, the fraction in minor units is `gross_minor × n / (d + n)`. If implemented, denominator addition must also guard against overflow. Round directly at the final result, then derive net via exact subtraction from the finalized gross.
 
-### Lưu ý khi dùng BigDecimal
+### Notes on using BigDecimal
 
-Khởi tạo số thập phân nghiệp vụ từ chuỗi chính xác hoặc số nguyên có đơn vị rõ ràng. `new BigDecimal(double)` mang theo giá trị nhị phân của `double`. `MathContext(2)` là hai chữ số có nghĩa, không phải hai chữ số sau dấu thập phân. `compareTo()` so giá trị số, còn `equals()` còn xét scale. Xem [Java BigDecimal API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigDecimal.html).
+Construct business decimals from exact strings or integers with explicit units. `new BigDecimal(double)` carries the binary representation of `double`. `MathContext(2)` specifies two significant digits, not two decimal places. `compareTo()` compares numerical value, whereas `equals()` also compares scale. See [Java BigDecimal API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigDecimal.html).
 
-## 9. Phân bổ phần dư mà không tạo thêm tiền thuế
+## 9. Allocating remainders without creating extra tax
 
-Giả sử chính sách làm tròn theo nhóm, nhưng hệ thống cần số thuế cho từng dòng. Với ba dòng `0.05`, thuế suất 10%, đơn vị ghi nhận `0.01` và HALF_UP:
+Suppose policy rounds by group, yet the system needs per-line tax amounts. With three `0.05` lines, 10% tax rate, booking unit `0.01`, and `HALF_UP`:
 
 ```text
-Thuế thô mỗi dòng = 0.005 = 0.5 minor unit
-Thuế nhóm = round(1.5 minor units) = 2 minor units
+Raw tax per line = 0.005 = 0.5 minor unit
+Group tax = round(1.5 minor units) = 2 minor units
 ```
 
-Không thể gán 1 minor unit cho cả ba dòng vì tổng sẽ thành 3. Cần một quy tắc phân bổ được chọn trước. Một lựa chọn minh họa cho nhóm không âm là phân bổ theo phần dư lớn nhất:
+You cannot assign 1 minor unit to all three lines because the sum would become 3. A pre-selected allocation rule is needed. One illustrative option for non-negative groups is largest remainder allocation:
 
-1. Biểu diễn thuế thô từng dòng theo minor unit bằng phân số chính xác `p_i / Q`.
-2. Lấy phần nguyên dưới `a_i = floor(p_i / Q)` và phần dư `rem_i = p_i mod Q`.
-3. Tính tổng thuế nhóm `T` bằng cách làm tròn `sum(p_i) / Q` theo chính sách.
-4. Tính số minor unit còn phải phân bổ `R = T - sum(a_i)`.
-5. Cộng 1 vào R dòng có phần dư lớn nhất; nếu bằng nhau, dùng thứ tự theo ID dòng bất biến do máy chủ quản lý.
+1. Express each line's raw tax in minor units as an exact fraction `p_i / Q`.
+2. Compute floor `a_i = floor(p_i / Q)` and remainder `rem_i = p_i mod Q`.
+3. Compute total group tax `T` by rounding `sum(p_i) / Q` per policy.
+4. Compute remaining minor units to allocate `R = T - sum(a_i)`.
+5. Add 1 to the `R` lines with the largest remainders; on ties, break ties by immutable server-managed line ID order.
 
-Trong ví dụ:
+In the example:
 
-| Dòng | Thuế thô theo minor unit | Phần nguyên | Thứ tự hòa | Thuế được phân bổ |
+| Line | Raw tax in minor units | Integer part | Tie-break order | Allocated tax |
 | --- | --- | --- | --- | --- |
 | L1 | 0.5 | 0 | 1 | 1 minor unit |
 | L2 | 0.5 | 0 | 2 | 1 minor unit |
-| L3 | 0.5 | 0 | 3 | 0 minor unit |
-| Tổng | 1.5 | 0 | — | 2 minor units |
+| L3 | 0.5 | 0 | 3 | 0 minor units |
+| Total | 1.5 | 0 | — | 2 minor units |
 
-Quy tắc này được áp dụng **sau khi** chọn phạm vi nhóm, không được dùng để biến một chính sách theo dòng thành chính sách theo nhóm. Nó cũng cần được chấp nhận bởi chính sách thuế của sản phẩm.
+This rule is applied **after** selecting group scope and must never be used to turn a per-line policy into a per-group policy. It must also be permitted by the product's tax policy.
 
-Với số nguyên, tính quotient và remainder trực tiếp; không cần làm tròn các phần dư bằng `double`. Các tử số có thể lớn, nên cần miền giá trị được kiểm soát hoặc số nguyên độ chính xác tùy ý.
+With integers, compute quotients and remainders directly; there is no need to round remainders as `double`. Numerators can be large, requiring bounded value domains or arbitrary-precision integers.
 
-ID dùng phá hòa phải ổn định. Đổi thứ tự mảng từ client không được làm phần dư chuyển sang một dòng khác. Không phân bổ phần dư cho dòng miễn thuế hoặc tax code khác chỉ vì dòng đó đứng cuối. Nếu toàn bộ phần dư bằng zero thì R phải bằng zero.
+Tie-breaking IDs must be stable. Reordering arrays from the client must not shift remainders to a different line. Never allocate remainders to tax-exempt lines or different tax codes merely because a line appeared last. If all remainders are zero, `R` must equal zero.
 
-Thuật toán trên dành cho khoản không âm và một quantum bằng một minor unit. Credit note, nhóm có cả số âm và dương hoặc bước làm tròn khác cần quy tắc riêng; không áp dụng `floor` của nhóm dương một cách máy móc.
+The algorithm above is for non-negative amounts and a quantum of one minor unit. Credit notes, mixed positive/negative groups, or other rounding steps require dedicated rules; do not mechanically apply the positive group's `floor`.
 
-### Phần dư không phải khoản điều chỉnh tùy ý
+### Remainders are not arbitrary adjustments
 
-Không có API cho client gửi `roundingAdjustment = -0.01` để được giảm tổng. Một khoản điều chỉnh phải do server tính từ chính sách, có nguồn gốc và được ghi nhận rõ.
+There is no API allowing clients to send `roundingAdjustment = -0.01` to obtain a lower total. Any adjustment must be server-calculated from policy, traceable to source, and clearly recorded.
 
-Nếu ledger cần tài khoản chênh lệch làm tròn, chỉ ghi các chênh lệch được thuật toán cho phép, theo đúng currency và chứng từ. Không dùng tài khoản này để che việc tổng dòng không bằng tổng hóa đơn hoặc làm cân bằng bất kỳ dữ liệu sai nào.
+If the ledger requires a rounding variance account, post only algorithmically permitted differences under matching currency and document. Never use this account to mask line sums failing to equal invoice totals or to force arbitrary bad data to balance.
 
-## 10. Lưu snapshot tính thuế và ràng buộc với phê duyệt
+## 10. Persisting tax snapshots and binding to approval
 
-Một bản ghi tính thuế cần đủ để giải thích lại kết quả mà không thay số của chứng từ đã chốt:
+A tax calculation record must suffice to explain results without altering numbers on finalized documents:
 
 ```text
 tax_document_id, tenant_id
@@ -317,29 +317,29 @@ calculation_fingerprint
 status, created_at
 ```
 
-Không nhất thiết lưu một số thập phân vô hạn vào database. Có thể lưu các đầu vào chính xác, phân số và version thuật toán để tái hiện. Giá trị thập phân trung gian bị cắt ngắn chỉ để hiển thị không được trở thành nguồn tính lại tiền.
+You do not necessarily store non-terminating decimals in the database. You can persist exact inputs, fractions, and algorithm versions for reproducibility. Intermediate decimal values truncated solely for display must never become a source for monetary recalculation.
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> TAX_QUOTED: Tính từ dữ liệu server
-    TAX_QUOTED --> APPROVED: Duyệt nội dung cụ thể
-    TAX_QUOTED --> INVALIDATED: Nội dung hoặc ngữ cảnh đổi
-    APPROVED --> INVALIDATED: Điều kiện thực hiện không còn đúng
-    APPROVED --> POSTED: Kiểm tra cuối và commit
-    INVALIDATED --> DRAFT: Lập nội dung mới
+    DRAFT --> TAX_QUOTED: Calculate from server data
+    TAX_QUOTED --> APPROVED: Approve specific content
+    TAX_QUOTED --> INVALIDATED: Content or context changed
+    APPROVED --> INVALIDATED: Execution preconditions no longer hold
+    APPROVED --> POSTED: Final checks and commit
+    INVALIDATED --> DRAFT: Draft new content
     POSTED --> [*]
 ```
 
-Phê duyệt phải gắn với phiên bản đơn, currency, cơ sở tính, thuế, tổng phải thu, policy version và các đối tượng nhận/chi tiền liên quan. Đổi địa chỉ giao hàng, mức giảm giá, tax code hoặc số lượng có thể đổi kết quả thuế; không giữ cờ `approved = true` cho nội dung mới.
+Approvals must bind to order version, currency, calculation base, tax, payable total, policy version, and relevant payor/payee entities. Changing shipping address, discount, tax code, or quantity can alter tax outcomes; never preserve `approved = true` for new contents.
 
-Pin version không có nghĩa được dùng chính sách hết hiệu lực trong mọi hoàn cảnh. Quy tắc phải xác định thời điểm phát sinh nghĩa vụ và thời hạn báo giá. Nếu thực hiện yêu cầu dùng một chính sách hoặc ngữ cảnh khác, vô hiệu hóa nội dung cũ và tạo lại phê duyệt theo quy trình. Không âm thầm thu tổng mới từ một grant đã duyệt tổng cũ.
+Pinning a version does not mean an expired policy may be used in all circumstances. Rules must define when tax obligations arise and quote expiration windows. If execution requires a different policy or context, invalidate the old content and recreate approval per workflow. Never silently collect a new total under a grant that approved an old total.
 
-Công cụ vận hành cũng phải có quyền phù hợp khi sửa tax code hoặc điều chỉnh chứng từ. Nhân viên hỗ trợ không được đổi rounding mode trực tiếp trên giao dịch đã posting. Điều chỉnh phải là một nghiệp vụ có tham chiếu và dấu vết kiểm toán riêng.
+Operations tools must also enforce proper permissions when editing tax codes or adjusting documents. Support staff must not directly change rounding modes on already-posted transactions. Adjustments must be separate operations with references and audit trails.
 
-## 11. Transaction và idempotency bảo vệ kết quả đã chốt
+## 11. Transactions and idempotency protect finalized results
 
-Pseudocode sau mô tả hoàn tất một chứng từ thuế gắn với một thanh toán nội bộ. Các dữ liệu quyết định được giả định nằm trong cùng cơ sở dữ liệu giao dịch.
+The pseudocode below illustrates finalizing a tax document tied to an internal payment. Decision-relevant data is assumed to reside in the same transactional database.
 
 ```text
 finalizeTaxedPayment(actor, orderId, taxDocumentId, authorizationId, key):
@@ -381,60 +381,60 @@ finalizeTaxedPayment(actor, orderId, taxDocumentId, authorizationId, key):
     return committed result
 ```
 
-Fingerprint hoặc liên kết nội dung bất biến phải bao gồm version chứng từ và dữ liệu tiền có ý nghĩa. Cùng key nhưng đổi đơn, policy version, tax document hoặc amount không được trở thành một giao dịch mới. Idempotency scope dựa trên tenant, actor đã xác minh, operation và key; không thêm rounding mode do client gửi vào scope để né phát hiện thay đổi.
+Fingerprints or immutable content bindings must cover document versions and significant monetary data. Same key with a changed order, policy version, tax document, or amount must not become a new transaction. Idempotency scope relies on tenant, verified actor, operation, and key; never include client-sent rounding modes in the scope to evade change detection.
 
-Có ràng buộc duy nhất theo nghiệp vụ hoàn tất chứng từ, không chỉ theo key. Ví dụ sản phẩm một lần thanh toán có thể dùng định danh `(tenant, payment_intent_id)` để ngăn key mới tạo posting thứ hai. Với thu nhiều lần, cần định danh từng lần và kiểm soát tổng riêng.
+Enforce a unique constraint per document-finalization business operation, not solely per key. For example, a single-payment product can use `(tenant, payment_intent_id)` to prevent a new key from creating a second posting. For multiple captures, uniquely identify each capture and enforce total caps separately.
 
-Mất response sau commit phải được xử lý bằng trả kết quả đã lưu, không tính lại thuế theo chính sách hiện tại. Trước khi trả kết quả cũ vẫn kiểm tra quyền truy cập; biết key không cấp quyền đọc hóa đơn người khác.
+Lost responses after commit must be handled by returning the persisted result, not by recalculating tax under current policy. Before returning an old result, still check access permissions; knowing a key does not grant permission to read someone else's invoice.
 
-Nếu tính thuế nhờ dịch vụ bên ngoài, lấy kết quả gắn với snapshot/version trước khi vào vùng khóa dài. Khi commit, kiểm tra kết quả vẫn ứng với nội dung được thực hiện. Không gọi dịch vụ lâu trong transaction rồi giả định kết quả luôn còn hợp lệ, và không giả định rollback nội bộ có thể hoàn tác khoản charge đã thành công bên ngoài.
+If external tax services are used, fetch results bound to snapshots/versions before entering long lock scopes. At commit, verify the result still matches the executed content. Never hold a database transaction across a slow external call assuming the result stays valid, and never assume local rollback can undo an already-succeeded external charge.
 
-## 12. Hoàn thuế phải dựa trên số đã ghi nhận
+## 12. Tax refunds must rely on recorded figures
 
-Xét một dòng quantity 3, giá mỗi đơn vị `0.05`, thuế suất 10%, chính sách tính theo dòng:
+Consider a line with quantity 3, unit price `0.05`, tax rate 10%, and per-line policy:
 
 ```text
-Cơ sở dòng = 0.15
-Thuế gốc = round(0.15 × 10%) = 0.02
+Line base = 0.15
+Original tax = round(0.15 × 10%) = 0.02
 ```
 
-Nếu mỗi lần trả một đơn vị lại tính mới `round(0.05 × 10%) = 0.01`, ba lần trả sẽ hoàn `0.03` tiền thuế, cao hơn `0.02` đã ghi nhận. Retry không phải nguyên nhân duy nhất: ba lệnh khác nhau đều có thể hợp lệ về số lượng nhưng sai tổng thuế.
+If each single-unit return recalculates `round(0.05 × 10%) = 0.01`, three returns will refund `0.03` in tax—more than the `0.02` recorded. Retries are not the only cause: three separate commands can all be valid in quantity yet wrong in total tax.
 
-Trong luồng hoàn trả theo chứng từ gốc của ví dụ, có thể chọn một trong các thiết kế sau theo chính sách được phép.
+In this example's document-referenced return flow, choose one of the following designs per authorized policy.
 
-### 12.1. Lưu phân bổ gốc cho các phần có thể hoàn
+### 12.1. Persist original allocations for refundable parts
 
-Phân bổ thuế `0.02` thành `[0.01, 0.01, 0.00]` cho ba đơn vị hoặc phần định danh được. Khi hoàn một phần, dùng đúng thuế đã gắn với phần đó; không cho client tự chọn phần có thuế cao rồi nhận hoàn nhiều lần.
+Allocate the `0.02` tax as `[0.01, 0.01, 0.00]` across three identifiable units or parts. When refunding a part, use the exact tax attached to that part; never let clients cherry-pick high-tax parts and collect repeatedly.
 
-Mỗi phần chỉ được hoàn một lần; lưu tham chiếu tới phần gốc và ràng buộc duy nhất của lần hoàn. Việc chia theo đơn vị phải phù hợp với mô hình hàng hóa: không tự tạo ba đơn vị rời nếu sản phẩm bán theo khối lượng liên tục.
+Each part may be refunded only once; persist references to original parts and unique constraints for each refund. Unit splitting must fit the merchandise model: do not fabricate three discrete units if the product is sold by continuous weight/volume.
 
-### 12.2. Tính mục tiêu hoàn lũy kế
+### 12.2. Cumulative refund target calculation
 
-Nếu không phân bổ sẵn từng phần, một thiết kế có thể tính trên phần cơ sở được hoàn lũy kế:
+If parts are not pre-allocated individually, a design can calculate against the cumulative refunded base:
 
 ```text
-B = cơ sở gốc có thể hoàn
-T = thuế gốc có thể hoàn
-S = tổng cơ sở đã được chấp thuận hoàn, với 0 <= S <= B
+B = original refundable base
+T = original refundable tax
+S = total base approved for refund, with 0 <= S <= B
 
 target_refunded_tax(S) = round(T × S / B)
 new_tax_refund = target_refunded_tax(S_new) - refunded_tax_already_committed
 ```
 
-B phải dương; trường hợp B bằng zero cần quy tắc riêng. Dùng số học chính xác và cùng chính sách xuyên suốt. Khi S bằng B, kết quả mục tiêu phải bằng T, nên hoàn hết sẽ trả đúng phần thuế đã cho phép mà không tạo thêm thuế.
+`B` must be positive; the `B = 0` case requires a dedicated rule. Use exact arithmetic and the same policy throughout. When `S` equals `B`, the target equals `T`, so full refund returns the exact permitted tax without creating extra tax.
 
-Thiết kế lũy kế có thể phân bổ tiền thuế khác nhau cho từng đợt tùy thứ tự hoàn. Điều đó phải được đặc tả. Nếu số tiền được duyệt trước, cần giữ/reserve phần phân bổ hoặc kiểm tra lại nội dung phê duyệt khi thực hiện; không tự thay amount của một lệnh đã duyệt vì có refund khác vừa commit.
+Cumulative designs may allocate different tax amounts per installment depending on return order. This must be specified. If amounts are pre-approved, reserve the allocation or revalidate approval contents at execution; never silently change an approved command's amount because another refund committed in the meantime.
 
-### 12.3. Bảo vệ tổng khi có yêu cầu đồng thời
+### 12.3. Protecting totals under concurrent requests
 
-Trong một mô hình đơn giản, dòng số dư hoàn có các ràng buộc:
+In a simple model, a refund balance row enforces constraints:
 
 ```text
 0 <= refunded_base_minor <= original_refundable_base_minor
 0 <= refunded_tax_minor <= original_refundable_tax_minor
 ```
 
-Ví dụ hàng rào tham số hóa, với các giá trị gốc đã bao gồm điều chỉnh hợp lệ nếu có:
+Parameterized guard example, where original values already incorporate any valid adjustments:
 
 ```sql
 UPDATE tax_refund_balance
@@ -451,102 +451,102 @@ WHERE tenant_id = :verified_tenant_id
 RETURNING refunded_base_minor, refunded_tax_minor;
 ```
 
-Schema phải bảo vệ các quan hệ không âm và giới hạn trên; các phép tính còn phải nằm trong miền số nguyên. Các amount trong câu lệnh là kết quả server đã tính theo phân bổ, không phải dữ liệu tùy ý từ client. Phải có đúng một dòng trả về mới được ghi refund tiếp.
+Schemas must protect non-negativity and upper bounds; calculations must also stay within integer range. Amounts in the statement are server-computed from allocations, not arbitrary client data. Exactly one row must be returned before proceeding with the refund.
 
-Hàng rào tổng không thay thế kiểm tra phần được hoàn: một kẻ tấn công vẫn có thể nhắm hoàn trùng một phần trong khi tổng còn dư. Cần kiểm tra cả định danh phần gốc, quyền hoàn, trạng thái và quy tắc nghiệp vụ.
+Total guards do not replace per-part checks: an attacker can still target double-refunding one part while total balance remains. Verify original part identity, refund permissions, state, and business rules as well.
 
-Cập nhật số dư hoàn, ledger, trạng thái phần đã hoàn, idempotency và outbox phải cùng transaction trong mô hình một database. Với refund qua nhà cung cấp, giữ trạng thái xử lý và định danh ổn định để đối soát kết quả chưa biết, tránh gửi một lệnh hoàn mới sau timeout.
+Updating refund balances, ledger entries, refunded part status, idempotency, and outbox must share one transaction in a single-database model. For provider refunds, maintain processing state and stable identifiers to reconcile unknown outcomes rather than sending a new refund command after a timeout.
 
-Các quy tắc ở mục này mô tả hoàn theo nghĩa vụ gốc. Nếu cần sửa thuế do thay đổi phân loại hoặc sự kiện mới, dùng chứng từ điều chỉnh hợp lệ có lineage riêng; không sửa số gốc hoặc vượt hạn hoàn bằng cách gửi số âm qua API bán hàng.
+The rules in this section describe refunds against original obligations. If tax must be corrected due to reclassification or new events, issue a valid adjustment document with separate lineage; never alter original figures or exceed refund limits by sending negative amounts through sales APIs.
 
-## 13. Những đường lạm dụng cần chặn
+## 13. Abuse paths to block
 
-| Thao tác | Lỗi thiết kế | Hàng rào |
+| Action | Design flaw | Safeguard |
 | --- | --- | --- |
-| Gửi `taxAmount = 0` | Tin số thuế từ client | Tính hoặc tra kết quả có thẩm quyền ở server |
-| Gửi `roundingMode = DOWN` | Cho client chọn chính sách | Server xác định policy/version |
-| Chia một dòng thành nhiều phần để đổi kết quả | Phạm vi tính phụ thuộc hình thức request | Định nghĩa và chuẩn hóa đơn vị tính theo nghiệp vụ |
-| Đổi thứ tự dòng để lấy phần dư | Phá hòa theo thứ tự client | ID ổn định, lưu phân bổ |
-| Dùng địa chỉ khác lúc tính thuế rồi đổi sau duyệt | Không gắn ngữ cảnh thuế với version | Vô hiệu hóa báo giá/phê duyệt cũ |
-| Lặp refund từng phần nhỏ | Tính mới tiền thuế mỗi lần | Phân bổ gốc hoặc mục tiêu lũy kế và giới hạn còn lại |
-| Gửi nhiều refund đồng thời | Kiểm tra tổng ngoài vùng bảo vệ | Khóa/cập nhật có điều kiện trong transaction |
-| Tái dùng key với policy khác | Idempotency không gắn nội dung | Fingerprint/version và xung đột nội dung |
-| Xin bỏ qua chênh lệch “chỉ một cent” | Tolerance không có căn cứ | So khớp tổng chuẩn hoặc điều chỉnh server được phép |
-| Dùng quyền vận hành sửa thuế đã posting | Đường nội bộ bỏ qua workflow | Quyền tối thiểu, chứng từ điều chỉnh, kiểm toán |
+| Send `taxAmount = 0` | Trusting client tax values | Server calculates or looks up authoritative result |
+| Send `roundingMode = DOWN` | Letting client pick policy | Server determines policy/version |
+| Split one line into multiple parts to alter outcome | Calculation scope depends on request shape | Define and normalize calculation units per business rules |
+| Reorder lines to capture remainders | Tie-breaking by client order | Stable IDs, persist allocations |
+| Use one address when calculating tax, then change after approval | Tax context not bound to version | Invalidate prior quotes/approvals |
+| Repeat small partial refunds | Recalculating tax each time | Original allocation or cumulative target and remaining bounds |
+| Send concurrent refunds | Total check outside protected region | Lock or conditional update in transaction |
+| Reuse key with different policy | Idempotency not bound to content | Fingerprint/version and content conflict check |
+| Ask to ignore "just one cent" difference | Unfounded tolerance | Exact total match or authorized server adjustment |
+| Use operations privileges to edit posted tax | Internal path bypasses workflow | Least privilege, adjustment documents, auditing |
 
-Không chấp nhận một điều kiện kiểu `abs(clientTotal - serverTotal) <= 0.01` như hàng rào tổng quát. Chênh lệch có thể do sai scope, sai currency hoặc sửa dữ liệu, và có thể lặp lại nhiều lần. Nếu hai hệ thống có quy tắc hợp lệ khác nhau, phải có cơ chế đối chiếu/điều chỉnh được đặc tả, không dựa vào amount do client tự khai.
+Never accept a condition like `abs(clientTotal - serverTotal) <= 0.01` as a general safeguard. Discrepancies can come from wrong scope, wrong currency, or data tampering, and can be repeated many times. When two systems have legitimately different rules, specify a reconciliation/adjustment mechanism rather than trusting client-declared amounts.
 
-Callback thanh toán có chữ ký đúng vẫn cần khớp payment reference, merchant, currency, số phải thu và trạng thái phù hợp. Sai lệch thuế hoặc tổng tiền phải đi vào xử lý đối soát; không đánh dấu đơn trả đủ chỉ vì chênh lệch trông nhỏ. Khoản tiền đã thu ở ngoài hệ thống cũng phải được giữ bằng chứng và xử lý, không bị xóa khỏi lịch sử vì nội bộ từ chối hoàn tất đơn.
+Payment callbacks with valid signatures must still match payment reference, merchant, currency, receivable amount, and appropriate state. Tax or total discrepancies must route to reconciliation; never mark an order fully paid just because the difference looks small. Money collected externally must also retain evidence and be handled rather than erased from history because internal validation rejected order completion.
 
-## 14. Đặc tả kiểm thử tình huống tấn công logic
+## 14. Test specification for logic attack scenarios
 
-Các ca sau cần được xây dựng khi triển khai; đây không phải báo cáo đã chạy test. Kiểm tra cả số tiền, trạng thái, phân bổ, ledger và kết quả retry.
+The following cases should be built during implementation; this is not a test execution report. Verify amounts, state, allocations, ledger, and retry behavior.
 
-| Ca thử | Dữ liệu/thao tác | Kết quả mong đợi |
+| Test case | Input/Action | Expected result |
 | --- | --- | --- |
-| Theo dòng | Hai dòng base 0.05, 10%, HALF_UP | Tổng thuế 0.02 nếu policy là LINE |
-| Theo nhóm | Cùng dữ liệu, policy TAX_GROUP | Tổng thuế 0.01 và phân bổ cộng đúng 0.01 |
-| Theo đơn vị và theo dòng | Quantity 2, đơn giá 0.05, 10% | Đúng 0.02 hoặc 0.01 theo scope, không lẫn hai cách |
-| Ranh giới tie | 0.005 và 0.015, scale 2 | HALF_UP cho 0.01/0.02; HALF_EVEN cho 0.00/0.02 |
-| Hai phía tie | 0.0049 và 0.0051, scale 2 | Kết quả nằm đúng hai phía của ranh giới |
-| Số âm | -0.005 ở credit-note policy | Đúng mode âm đã đặc tả, không dùng ngầm quy tắc dương |
-| Double rounding | 0.0149 | Kết quả trực tiếp scale 2 là 0.01, không thành 0.02 do bước thừa |
-| Giá inclusive | Gross 100.00, một thuế 10% | Tax 9.09, net 90.91, tổng vẫn 100.00 |
-| Phân bổ phần dư | Ba dòng 0.05, tính theo nhóm | Tổng tax 0.02; phân bổ ổn định, không thành 0.03 |
-| Đảo thứ tự request | Cùng line IDs, đổi thứ tự mảng | Không đổi nơi nhận phần dư |
-| Nhóm không tương thích | Khác currency, tax code hoặc inclusion mode | Không bị gộp sai phạm vi |
-| Sửa sau duyệt | Đổi quantity, địa chỉ hoặc miễn thuế | Nội dung cũ không được dùng để thu tiền mới |
-| Client sửa policy | Gửi mode, tax amount hoặc adjustment khác | Không thay quy tắc có thẩm quyền |
-| Miền giá trị lớn | Base/rate ngoài miền, kết quả vượt long | Từ chối có kiểm soát, không tràn số hoặc ghi tiền một phần |
-| Retry sau commit | Mất response rồi gửi lại cùng lệnh | Cùng kết quả gốc, không tính lại theo version mới |
-| Key cũ, nội dung mới | Đổi tax document/version | Xung đột và không posting mới |
-| Refund chia nhỏ | Thuế gốc 0.02, trả 3 phần | Tổng thuế hoàn không vượt 0.02 trong luồng hoàn theo gốc |
-| Refund đồng thời | Hai request khác key tranh phần còn lại | Chỉ tổng hợp lệ được commit |
-| Lỗi giữa transaction | Lỗi sau cập nhật số dư, trước ledger | Rollback toàn bộ hiệu ứng cục bộ |
-| Khác quyền/tenant | Dùng chứng từ người khác để hoàn | Không lộ hoặc thay đổi dữ liệu ngoài quyền |
+| Per-line | Two 0.05 base lines, 10%, HALF_UP | Total tax 0.02 if policy is LINE |
+| Per-group | Same data, TAX_GROUP policy | Total tax 0.01 and allocations sum to 0.01 |
+| Per-unit vs. per-line | Quantity 2, unit price 0.05, 10% | Exactly 0.02 or 0.01 per scope, never mixed |
+| Tie boundaries | 0.005 and 0.015, scale 2 | HALF_UP gives 0.01/0.02; HALF_EVEN gives 0.00/0.02 |
+| Both sides of tie | 0.0049 and 0.0051, scale 2 | Results land on opposite sides of the boundary |
+| Negative numbers | -0.005 in credit-note policy | Matches specified negative mode, not implicit positive rules |
+| Double rounding | 0.0149 | Direct scale-2 result is 0.01, not 0.02 from extra step |
+| Inclusive pricing | Gross 100.00, single 10% tax | Tax 9.09, net 90.91, total remains 100.00 |
+| Remainder allocation | Three 0.05 lines, group calculation | Total tax 0.02; stable allocation, not 0.03 |
+| Reorder request | Same line IDs, permuted array order | Recipient of remainder does not change |
+| Incompatible groups | Different currency, tax code, or inclusion mode | Never wrongly merged in scope |
+| Post-approval edit | Change quantity, address, or tax exemption | Old content cannot be used to collect new amount |
+| Client alters policy | Send different mode, tax amount, or adjustment | Does not alter authoritative rules |
+| Large value domain | Base/rate out of range, result overflows long | Controlled rejection, no overflow or partial booking |
+| Retry after commit | Lost response then resend same command | Same original result, no recalculation under new version |
+| Old key, new content | Change tax document/version | Conflict and no new posting |
+| Split refunds | Original tax 0.02, return 3 parts | Total refunded tax does not exceed 0.02 in document-referenced flow |
+| Concurrent refunds | Two requests with different keys race for remainder | Only valid total commits |
+| Mid-transaction failure | Error after balance update, before ledger | Full rollback of local effects |
+| Cross-privilege/tenant | Use another person's document to refund | No disclosure or modification outside authority |
 
-Các thuộc tính cần giữ:
+Properties to maintain:
 
 ```text
 sum(allocated_line_tax_minor) = rounded_group_tax_minor
-sum(group_tax_minor) = document_tax_minor, theo từng currency
-posted_payable_minor = tổng các thành phần được chính sách quy định
-cùng input snapshot + cùng policy version -> cùng kết quả
-hoàn toàn bộ phần đủ điều kiện -> hoàn đúng số thuế được phép theo gốc
-không refund hoặc retry nào làm tổng vượt giới hạn nghiệp vụ
-mỗi ledger transaction cân bằng theo từng currency
+sum(group_tax_minor) = document_tax_minor, per currency
+posted_payable_minor = sum of policy-specified components
+same input snapshot + same policy version -> same result
+full refund of eligible parts -> refunds exact originally permitted tax
+no refund or retry causes totals to exceed business limits
+each ledger transaction balances per currency
 ```
 
-Tính bất biến khi đảo thứ tự chỉ áp dụng nếu thứ tự không có nghĩa nghiệp vụ và vẫn giữ cùng định danh. Tính bất biến khi tách/gộp chỉ áp dụng trong phạm vi mà chính sách coi là cùng một đối tượng tính thuế. Không viết test đòi mọi phép biến đổi đều giữ nguyên tổng khi thuật toán cho phép kết quả khác nhau.
+Order-permutation invariance applies only if order has no business meaning and identities remain identical. Split/merge invariance applies only within the scope policy treats as the same taxable object. Do not write tests demanding every transformation preserve totals when the algorithm permits distinct outcomes.
 
-Test tranh chấp cần hai lệnh độc lập, key khác nhau và điểm điều phối đồng thời rõ ràng. Nếu chỉ gửi lại một key, kết quả chủ yếu kiểm chứng idempotency, chưa chứng minh giới hạn hoàn được bảo vệ giữa nhiều nghiệp vụ.
+Race tests require two independent commands, distinct keys, and explicit concurrency coordination. Resending a single key primarily tests idempotency and does not prove refund limits hold across multiple operations.
 
-## 15. Dấu vết tính toán và cách rà soát thiết kế
+## 15. Calculation trail and design review approach
 
-Một quyết định thuế cần nối được các bằng chứng:
+A tax decision must connect evidence:
 
 ```text
 actor/workload + tenant
   -> order ID/version + price snapshot
   -> tax context + policy ID/version
-  -> cơ sở, thuế thô và kết quả theo nhóm
-  -> phân bổ dòng và tổng phải thu
+  -> base, raw tax, and group outcomes
+  -> line allocations and payable total
   -> approval/payment intent
   -> posting + ledger transaction
-  -> refund/credit-note references nếu có
+  -> refund/credit-note references if any
 ```
 
-Log nội bộ có thể dùng mã `TAX_POLICY_MISMATCH`, `TAX_CONTEXT_CHANGED`, `ALLOCATION_SUM_MISMATCH`, `REFUND_TAX_LIMIT_EXCEEDED` hoặc `PAYABLE_MISMATCH`. Mỗi amount cần currency/đơn vị rõ ràng. Không log token, bí mật callback hoặc dữ liệu khách hàng nhạy cảm không cần cho điều tra.
+Internal logs can use codes such as `TAX_POLICY_MISMATCH`, `TAX_CONTEXT_CHANGED`, `ALLOCATION_SUM_MISMATCH`, `REFUND_TAX_LIMIT_EXCEEDED`, or `PAYABLE_MISMATCH`. Every amount needs explicit currency/units. Never log tokens, callback secrets, or sensitive customer data unnecessary for investigation.
 
-Theo dõi tần suất chia nhỏ dòng bất thường, nhiều lần sửa ngữ cảnh sau báo giá, refund nhỏ lặp, và tổng điều chỉnh làm tròn theo merchant/actor. Nhiều khoản riêng lẻ nhỏ có thể tạo sai lệch tích lũy đáng kể. Dấu hiệu này cần được đối chiếu với chính sách và lịch sử; không mặc định mọi chênh lệch do làm tròn đều là hành vi gian lận.
+Monitor unusual frequencies of line splitting, repeated post-quote context changes, repeated tiny refunds, and total rounding adjustments by merchant/actor. Many small individual items can produce significant cumulative variance. Such signals should be reconciled against policy and history; do not assume every rounding variance is fraud.
 
-Khi đọc thiết kế, phải xác định được:
+When reviewing a design, identify:
 
-1. Nguồn có thẩm quyền của cơ sở tính thuế, thuế suất, tax code và miễn giảm.
-2. Scope, mode, quantum và thứ tự làm tròn ở từng ranh giới.
-3. Cách phân bổ bảo toàn tổng và cách giữ ổn định khi request được sắp xếp lại.
-4. Phiên bản nội dung nào được duyệt, được thu và được ghi sổ.
-5. Cách retry, thay đổi chính sách và hoàn từng phần sử dụng dữ liệu gốc.
-6. Hàng rào transaction ngăn vượt tổng hoặc để lại cập nhật một phần.
+1. Authoritative sources for taxable bases, tax rates, tax codes, and exemptions.
+2. Scope, mode, quantum, and rounding order at each boundary.
+3. Sum-preserving allocation method and stability when requests are reordered.
+4. Which content version is approved, collected, and booked.
+5. How retries, policy changes, and partial refunds use original data.
+6. Transaction safeguards preventing over-totals or partial updates.
 
-Làm tròn thuế an toàn cần một quy tắc có thể giải thích từ đầu vào tới chứng từ. Khi phạm vi tính, phân bổ phần dư và giới hạn hoàn được thực thi nhất quán tại nơi commit, các sai lệch nhỏ sẽ không trở thành con đường tự tạo thêm tiền hoặc thay đổi nghĩa vụ đã được chấp thuận.
+Safe tax rounding requires a rule explainable from input to document. When calculation scope, remainder allocation, and refund limits are consistently enforced at commit time, small discrepancies cannot turn into paths to fabricate money or alter approved obligations.

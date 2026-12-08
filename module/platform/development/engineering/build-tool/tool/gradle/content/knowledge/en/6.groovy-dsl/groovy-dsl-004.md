@@ -1,19 +1,19 @@
-# Biến, phương thức, phạm vi và giá trị trả về ngầm định trong Groovy DSL
+# Variables, Methods, Scope, and Implicit Return Values in Groovy DSL
 
-Khi đọc `build.gradle`, bạn thường gặp `def`, lời gọi như `repositories { mavenCentral() }`, khối `tasks.register('hello') { ... }` và những phương thức **không có từ khóa `return`**. Đây là những đặc trưng của **Groovy** được Gradle sử dụng để tạo **Groovy DSL**. Hiểu chúng sẽ giúp bạn đọc đúng cấu hình, viết logic build vừa đủ và tránh lỗi rất khó nhìn ra khi trộn biến cục bộ với thuộc tính của Gradle.
+When reading `build.gradle`, you often see `def`, calls like `repositories { mavenCentral() }`, `tasks.register('hello') { ... }` blocks, and methods **without a `return` keyword**. These are **Groovy** features used by Gradle to form the **Groovy DSL**. Understanding them helps you read configurations accurately, write just enough build logic, and avoid hard-to-spot bugs when mixing local variables with Gradle properties.
 
-Bốn câu hỏi của bài học:
+Four questions of this lesson:
 
-1. **Biến**: khai báo, gán và truyền giá trị như thế nào với `def` hoặc kiểu tường minh?
-2. **Phương thức**: định nghĩa và gọi một hàm Groovy khác gì với gọi một phương thức DSL của Gradle?
-3. **Phạm vi (scope)**: tên biến được nhìn thấy ở đâu; vì sao phương thức trong script đôi khi không đọc được biến `def` ở đầu file?
-4. **Giá trị trả về ngầm định (implicit return)**: vì sao biểu thức cuối cùng của phương thức hoặc closure có thể trở thành kết quả mà không cần `return`?
+1. **Variables**: how are values declared, assigned, and passed using `def` or explicit types?
+2. **Methods**: how does defining and calling a Groovy function differ from calling a Gradle DSL method?
+3. **Scope**: where are variable names visible, and why can a method in a script sometimes not read a `def` variable at the top of the file?
+4. **Implicit return values**: why can the last expression of a method or closure become its result without writing `return`?
 
-Đối tượng chính là **`build.gradle` và `settings.gradle` viết bằng Groovy DSL**. Các ví dụ script độc lập chạy bằng Groovy CLI được ghi rõ; ví dụ Gradle đầy đủ chạy qua Gradle Wrapper. Đây không phải cú pháp Java: file `.gradle` không đem đi biên dịch trực tiếp bằng `javac`, dù build Java của bạn có thể dùng JDK 17 hoặc mới hơn.
+The primary focus is **`build.gradle` and `settings.gradle` written in Groovy DSL**. Standalone examples run via the Groovy CLI are explicitly noted; full Gradle examples run through the Gradle Wrapper. This is not Java syntax: `.gradle` files are not compiled directly with `javac`, even though your Java build may target JDK 17 or newer.
 
-## 1. Groovy là ngôn ngữ; Groovy DSL là cách Gradle sử dụng ngôn ngữ ấy
+## 1. Groovy Is the Language; Groovy DSL Is How Gradle Uses It
 
-Groovy chạy trên JVM, có kiểu động, hỗ trợ cú pháp gần Java, các **closure** và khả năng gọi phương thức không viết dấu ngoặc trong những trường hợp nhất định. Gradle dùng những tính năng ấy để viết cấu hình ngắn gọn:
+Groovy runs on the JVM, is dynamically typed, supports Java-like syntax, **closures**, and omitting parentheses in method calls under certain conditions. Gradle uses those features to make configuration concise:
 
 ```groovy
 // build.gradle — Groovy DSL
@@ -32,20 +32,20 @@ tasks.register('hello') {
 }
 ```
 
-Đọc chính xác:
+Accurate reading:
 
-- `plugins { ... }`, `repositories { ... }`, `tasks.register(...)` là các lời gọi phương thức/API được Gradle cung cấp; dấu ngoặc nhọn truyền **closure** để cấu hình.
-- `id 'java'` và `println '...'` dùng cú pháp gọi phương thức Groovy cho phép lược dấu ngoặc trong ngữ cảnh phù hợp.
-- `doLast { ... }` đăng ký một **task action** để chạy khi task được thực thi, không có nghĩa `println` chạy ngay khi Gradle đọc toàn bộ script.
-- Groovy DSL có vai trò **mô tả cấu hình/build**, không phải nơi chứa phần lớn nghiệp vụ Java của ứng dụng.
+- `plugins { ... }`, `repositories { ... }`, and `tasks.register(...)` are method/API calls provided by Gradle; the curly braces pass a **closure** for configuration.
+- `id 'java'` and `println '...'` use Groovy method call syntax that permits omitting parentheses in appropriate contexts.
+- `doLast { ... }` registers a **task action** to run when the task executes; it does not mean `println` runs immediately when Gradle reads the script.
+- Groovy DSL serves to **describe build configuration**, not to hold the bulk of your application's Java business logic.
 
-Trong Gradle, mỗi loại script có đối tượng được cấu hình riêng: `settings.gradle` chủ yếu làm việc với `Settings`, `build.gradle` với `Project`, còn init script với `Gradle`. Bên trong một block, Gradle có thể đặt `delegate` thành đối tượng như Task hoặc RepositoryHandler. Đó là lý do cùng một tên có thể được giải quyết khác nhau tùy vị trí.
+In Gradle, each script type has its own configured target object: `settings.gradle` primarily works with `Settings`, `build.gradle` with `Project`, and init scripts with `Gradle`. Inside a block, Gradle can set `delegate` to an object such as `Task` or `RepositoryHandler`. That is why the same name can resolve differently depending on position.
 
-## 2. Khai báo biến: `def`, kiểu tường minh và `final`
+## 2. Variable Declarations: `def`, Explicit Types, and `final`
 
-### 2.1. `def` nghĩa là gì?
+### 2.1. What Does `def` Mean?
 
-Trong Groovy, `def` là cách khai báo khi không muốn ghi kiểu cụ thể tại vị trí đó:
+In Groovy, `def` is how you declare a variable when you do not want to specify a concrete type at that site:
 
 ```groovy
 def count = 3
@@ -57,7 +57,7 @@ println title
 println enabled
 ```
 
-Kết quả:
+Output:
 
 ```text
 3
@@ -65,7 +65,7 @@ Gradle
 true
 ```
 
-Một biến `def` có thể được gán lại giá trị thuộc kiểu khác trong Groovy động:
+A `def` variable can be reassigned a value of a different type in dynamic Groovy:
 
 ```groovy
 def value = 10
@@ -73,9 +73,9 @@ value = 'ten'
 assert value == 'ten'
 ```
 
-Điều này **không có nghĩa** mọi thao tác đều an toàn: nếu gọi phương thức không tồn tại trên đối tượng thực tế, lỗi vẫn có thể xuất hiện khi thực thi. `def` trong khai báo biến gần với việc để Groovy xử lý giá trị dưới kiểu tổng quát; không đồng nghĩa với việc Gradle tự tạo một **Project property**.
+This **does not mean** every operation is safe: if you call a method that does not exist on the actual runtime object, an error will still occur at execution time. Using `def` in a variable declaration is close to letting Groovy handle the value under a general type; it is not equivalent to making Gradle automatically create a **Project property**.
 
-### 2.2. Có thể khai báo kiểu rõ ràng
+### 2.2. Explicit Types Can Be Declared
 
 ```groovy
 int retries = 3
@@ -85,18 +85,18 @@ List<String> names = ['core', 'app']
 Map<String, Integer> ports = [api: 8080, admin: 8081]
 ```
 
-Dùng kiểu tường minh có lợi khi muốn người đọc hiểu hợp đồng dữ liệu và khi trình biên dịch/Groovy có thể kiểm tra hoặc ép kiểu. Groovy vẫn có nhiều quy tắc chuyển đổi động; không nên suy ra rằng chỉ cần khai báo `String` thì toàn bộ script đã được kiểm tra tĩnh như Java.
+Using explicit types helps readers understand the data contract and allows the compiler/Groovy to check or coerce types. Groovy still applies many dynamic conversion rules; do not assume that merely declaring `String` causes the entire script to be statically checked like Java.
 
-Bạn cũng có thể khóa **biến tham chiếu** bằng `final`:
+You can also lock a **reference variable** with `final`:
 
 ```groovy
 final String environment = 'dev'
 final List<String> modules = ['api', 'core']
 ```
 
-Không thể gán `environment` sang giá trị khác sau khi khai báo. Tuy nhiên `final` chỉ ngăn **gán lại tham chiếu**; bản thân danh sách trong `modules` vẫn có thể thay đổi nếu không dùng một cấu trúc bất biến.
+You cannot reassign `environment` to another value after declaration. However, `final` only prevents **reassigning the reference**; the list held in `modules` itself can still be mutated unless an immutable structure is used.
 
-### 2.3. Dấu nháy đơn và đôi: một khác biệt quan trọng
+### 2.3. Single vs. Double Quotes: An Important Difference
 
 ```groovy
 def name = 'Gradle'
@@ -104,22 +104,22 @@ println 'Hello, $name!'
 println "Hello, $name!"
 ```
 
-Kết quả:
+Output:
 
 ```text
 Hello, $name!
 Hello, Gradle!
 ```
 
-- Chuỗi nháy đơn thông thường là literal `String`, không nội suy `$name`.
-- Chuỗi nháy đôi có nội suy sẽ tạo **GString** trong quá trình đánh giá; Groovy chuyển nó sang chuỗi khi phù hợp với API.
-- Viết `$name` cho biến/thuộc tính đơn giản, hoặc `${expression}` khi muốn đánh giá biểu thức như `${count * 2}`.
+- Single-quoted strings are literal `String`s and do not interpolate `$name`.
+- Double-quoted strings with interpolation create a **GString** upon evaluation; Groovy converts it to a string where required by an API.
+- Write `$name` for a simple variable/property, or `${expression}` to evaluate an expression such as `${count * 2}`.
 
-Trong build script, tránh nhầm `'version-$number'` với `"version-$number"`. Nếu tên artifact, đường dẫn hoặc thông báo được xây dựng từ biến, sai kiểu dấu nháy có thể làm Gradle dùng nguyên chuỗi chứa dấu đô la.
+In build scripts, avoid confusing `'version-$number'` with `"version-$number"`. If artifact names, paths, or messages are built from variables, the wrong quote style can cause Gradle to use the literal string containing the dollar sign.
 
-## 3. Phương thức Groovy: khai báo và gọi
+## 3. Groovy Methods: Declaration and Invocation
 
-Phương thức nhận tham số, thực hiện logic và có thể trả lại một giá trị.
+A method takes parameters, executes logic, and can return a value.
 
 ```groovy
 String greeting(String name) {
@@ -139,7 +139,7 @@ println square(4)
 println describe('core', 2)
 ```
 
-Đầu ra:
+Output:
 
 ```text
 Hello, Gradle!
@@ -147,24 +147,24 @@ Hello, Gradle!
 core / level 2
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `String greeting(...)` khai báo kiểu trả về `String`.
-- `int square(...)` khai báo kiểu trả về `int`.
-- `def describe(...)` không ghi kiểu trả về tường minh.
-- Tham số `name`, `number` và `level` chỉ có phạm vi trong phương thức tương ứng.
-- Groovy cho phép **không viết `return`** khi muốn trả về giá trị của biểu thức cuối; phần này sẽ được giải thích kỹ ở mục 5.
+- `String greeting(...)` declares return type `String`.
+- `int square(...)` declares return type `int`.
+- `def describe(...)` omits an explicit return type.
+- Parameters `name`, `number`, and `level` are scoped only to their respective methods.
+- Groovy allows **omitting `return`** when returning the value of the last expression; this is explained in detail in Section 5.
 
-Trong nhiều lời gọi Groovy, có thể bỏ dấu ngoặc nếu cú pháp không mơ hồ:
+In many Groovy calls, parentheses can be omitted if the syntax is unambiguous:
 
 ```groovy
 println greeting('Gradle')
 println('done')
 ```
 
-Đó đều là lời gọi phương thức. Trong build script thực tế, nên **giữ dấu ngoặc** cho những lời gọi có nhiều tham số, nhiều tầng lồng nhau hoặc cần đọc rõ thứ tự; cú pháp ngắn không phải tiêu chí đúng sai.
+Both are method calls. In real build scripts, **keep parentheses** for calls with multiple arguments, nested calls, or whenever order needs to be clear; shorter syntax is not a measure of correctness.
 
-### 3.1. Giá trị mặc định của tham số
+### 3.1. Default Parameter Values
 
 ```groovy
 String welcome(String name, String prefix = 'Hi') {
@@ -175,9 +175,9 @@ assert welcome('Gradle') == 'Hi, Gradle!'
 assert welcome('Gradle', 'Hello') == 'Hello, Gradle!'
 ```
 
-Groovy hỗ trợ tham số có giá trị mặc định. Ở ví dụ này, `prefix` nhận `'Hi'` khi người gọi bỏ qua đối số thứ hai.
+Groovy supports parameters with default values. In this example, `prefix` receives `'Hi'` when the caller omits the second argument.
 
-### 3.2. “Named arguments” thường được truyền như một Map
+### 3.2. "Named Arguments" Are Typically Passed as a Map
 
 ```groovy
 String label(Map options) {
@@ -187,15 +187,15 @@ String label(Map options) {
 println label(name: 'api', level: 2)
 ```
 
-Kết quả:
+Output:
 
 ```text
 api:2
 ```
 
-Đoạn `name: 'api', level: 2` được Groovy gom thành Map để truyền cho phương thức `label(Map)`. Đừng suy ra mọi method Groovy đều có “tham số có tên” như Kotlin: cú pháp named arguments trong Groovy gắn với cơ chế Map và cách API nhận đối số.
+`name: 'api', level: 2` is collected by Groovy into a Map and passed to `label(Map)`. Do not assume every Groovy method has Kotlin-style "named parameters": named-argument syntax in Groovy is tied to the Map mechanism and how the API accepts arguments.
 
-### 3.3. Phương thức Groovy khác một Gradle task
+### 3.3. A Groovy Method Is Different from a Gradle Task
 
 ```groovy
 String normalizeName(String name) {
@@ -203,9 +203,9 @@ String normalizeName(String name) {
 }
 ```
 
-Đây là phương thức Groovy của script, được gọi như một helper. Nó **không** tạo task mang tên `normalizeName` để chạy bằng `./gradlew normalizeName`.
+This is a Groovy method on the script, called like a helper. It **does not** create a task named `normalizeName` runnable via `./gradlew normalizeName`.
 
-Ngược lại:
+By contrast:
 
 ```groovy
 tasks.register('showName') {
@@ -215,22 +215,22 @@ tasks.register('showName') {
 }
 ```
 
-Đoạn này **đăng ký một task Gradle**. Có thể chạy bằng `./gradlew showName`. Tên task thuộc mô hình Gradle, còn tên method thuộc mã Groovy được biên dịch trong script.
+This snippet **registers a Gradle task**. It can be run with `./gradlew showName`. Task names belong to the Gradle model, whereas method names belong to the Groovy code compiled from the script.
 
-## 4. Phạm vi của biến: local, method và closure
+## 4. Variable Scope: Local, Method, and Closure
 
-**Scope** là khu vực mà một tên biến tồn tại và có thể được truy cập. Trong Groovy, cần phân biệt ít nhất các trường hợp sau:
+**Scope** is the region where a variable name exists and can be accessed. In Groovy, distinguish at least these cases:
 
-| Khai báo | Có thể truy cập ở đâu? | Điểm cần nhớ |
+| Declaration | Where is it accessible? | Key takeaway |
 | --- | --- | --- |
-| `def value = 1` trong method | Phạm vi cục bộ của method | Method khác không tự thấy biến này. |
-| Tham số `int n` của method | Bên trong method | Giá trị do lời gọi truyền vào. |
-| `def x = 1` ở script top level | Cục bộ trong phần thân script, gần với `run()` | Method khai báo ở top level **không tự thấy** `x`. |
-| Biến local bên ngoài closure | Closure được định nghĩa trong phạm vi ấy có thể **capture** biến | Có thể đọc và trong trường hợp phù hợp có thể cập nhật biến bên ngoài. |
-| `@Field` trên biến trong script | Field của script class được sinh ra | Method của cùng script có thể truy cập. |
-| Extra property của Gradle Project | Qua API extra properties của Project tương ứng | Không phải biến local; phải quản lý phạm vi project/root rõ ràng. |
+| `def value = 1` inside a method | Local scope of that method | Other methods do not automatically see this variable. |
+| Method parameter `int n` | Inside the method | Value passed by the caller. |
+| `def x = 1` at script top level | Local to the script body, roughly `run()` | Methods declared at top level **do not automatically see** `x`. |
+| Local variable outside a closure | Closures defined in that scope can **capture** the variable | Can read and, where appropriate, update the outer variable. |
+| `@Field` on a variable in a script | Field of the generated script class | Methods of the same script can access it. |
+| Gradle Project extra property | Via the corresponding Project's extra properties API | Not a local variable; project/root scope must be managed explicitly. |
 
-### 4.1. Local trong method
+### 4.1. Local Scope Inside a Method
 
 ```groovy
 int compute(int input) {
@@ -241,9 +241,9 @@ int compute(int input) {
 assert compute(4) == 9
 ```
 
-`input` và `doubled` có ý nghĩa trong phương thức `compute`; mã bên ngoài không tự đọc được `doubled`.
+`input` and `doubled` only have meaning inside `compute`; outside code cannot read `doubled`.
 
-### 4.2. Closure có thể “bắt giữ” biến ở phạm vi bên ngoài
+### 4.2. Closures Can "Capture" Variables from an Outer Scope
 
 ```groovy
 def prefix = 'Hello'
@@ -255,18 +255,18 @@ prefix = 'Hi'
 println speak.call('Gradle')
 ```
 
-Kết quả:
+Output:
 
 ```text
 Hello, Gradle!
 Hi, Gradle!
 ```
 
-Closure `speak` có thể tham chiếu biến `prefix` ở phạm vi lexical của nó. Khi `prefix` đổi, lần gọi sau thấy giá trị mới. Điều này khác với một **phương thức top level** trong Groovy script, vốn không tự capture biến cục bộ của phần thân script theo cách đó.
+The `speak` closure can reference `prefix` from its lexical scope. When `prefix` changes, subsequent calls see the new value. This differs from a **top-level method** in a Groovy script, which does not automatically capture local variables from the script body that way.
 
-Đối với logic build, capture biến vừa giúp cấu hình gọn, vừa có thể gây lỗi nếu biến bị thay đổi sau thời điểm bạn nghĩ đã “chốt” cấu hình. Đặc biệt, tránh phụ thuộc trạng thái mutable bên ngoài hoặc trạng thái không khai báo làm đầu vào task; điều đó có thể ảnh hưởng khả năng tái lập và configuration cache.
+For build logic, variable capture makes configuration concise, yet can also cause bugs if a variable is mutated after you thought configuration was "locked in." In particular, avoid relying on external mutable state or undeclared state as task inputs; that can affect reproducibility and the configuration cache.
 
-### 4.3. Biến khai báo bên trong một closure không phải tài sản của mọi closure
+### 4.3. Variables Declared Inside One Closure Do Not Belong to All Closures
 
 ```groovy
 def generator = { int n ->
@@ -277,17 +277,17 @@ def generator = { int n ->
 println generator.call(5)
 ```
 
-Kết quả:
+Output:
 
 ```text
 10
 ```
 
-`doubled` thuộc phần thân closure; bạn không thể dùng tên đó tùy tiện ở đầu file sau khi closure đã chạy. Một closure khác cũng không được quyền đọc trực tiếp biến local này nếu nó không được cung cấp thông qua phạm vi lồng nhau hoặc tham số.
+`doubled` belongs to the closure body; you cannot arbitrarily reference that name at the top of the file after the closure runs. Nor can another closure directly read this local variable unless exposed through nested scope or parameters.
 
-## 5. Giá trị trả về ngầm định của method
+## 5. Implicit Return Values of Methods
 
-Groovy cho phép phương thức trả về **giá trị của biểu thức cuối cùng được đánh giá** nếu không viết `return`.
+Groovy allows a method to return **the value of the last evaluated expression** without writing `return`.
 
 ```groovy
 int add(int a, int b) {
@@ -303,7 +303,7 @@ assert grade(90) == 'PASS'
 assert grade(60) == 'RETRY'
 ```
 
-Cấu trúc tương đương nếu viết rõ:
+Equivalent form written explicitly:
 
 ```groovy
 int add(int a, int b) {
@@ -315,9 +315,9 @@ String grade(int score) {
 }
 ```
 
-Ở hai phiên bản, `add(2, 3)` đều trả `5`, `grade(90)` trả `'PASS'`. Không có quy tắc “bắt buộc dùng `return` giống Java” cho những biểu thức cuối trong Groovy.
+In both versions, `add(2, 3)` returns `5` and `grade(90)` returns `'PASS'`. There is no "Java-style mandatory `return`" rule for trailing expressions in Groovy.
 
-### 5.1. Nếu có nhiều câu lệnh thì câu nào là kết quả?
+### 5.1. With Multiple Statements, Which One Is the Result?
 
 ```groovy
 int nextValue(int number) {
@@ -329,18 +329,18 @@ int nextValue(int number) {
 println nextValue(4)
 ```
 
-Đầu ra:
+Output:
 
 ```text
 Calculating
 5
 ```
 
-Kết quả trả về là `result` vì đây là biểu thức cuối cùng. Nếu đặt `println` thành câu lệnh cuối, bạn không nên mong nó trả về `result`; `println` được gọi để tạo side effect trên stdout, không phải để làm giá trị kết quả.
+The returned result is `result` because it is the last expression. If you placed `println` as the last statement, you should not expect it to return `result`; `println` is called for its stdout side effect, not to produce a return value.
 
-### 5.2. Nhánh điều kiện và `return` tường minh
+### 5.2. Conditional Branches and Explicit `return`
 
-Có thể viết ngắn bằng toán tử điều kiện như ví dụ `grade`. Với nhiều nhánh hoặc khi muốn **thoát sớm**, `return` tường minh làm ý định rõ hơn:
+You can write short conditions using the ternary operator as in `grade`. With multiple branches or **early returns**, an explicit `return` makes intent clearer:
 
 ```groovy
 String classify(int value) {
@@ -358,9 +358,9 @@ assert classify(0) == 'zero'
 assert classify(2) == 'positive'
 ```
 
-Hai nhánh đầu trả về ngay lập tức; nhánh cuối tận dụng implicit return. Cả ba đều hợp lệ. Trong method phức tạp, chọn cách thể hiện mà người đọc ít nhầm với giá trị của một câu lệnh `if` hoặc vòng lặp.
+The first two branches return immediately; the final branch uses implicit return. All three are valid. In complex methods, pick the style least likely to mislead readers about the value of an `if` statement or loop.
 
-### 5.3. `void` và trường hợp không có giá trị hữu ích
+### 5.3. `void` and When There Is No Useful Return Value
 
 ```groovy
 void logName(String name) {
@@ -368,13 +368,13 @@ void logName(String name) {
 }
 ```
 
-`void` cho biết method không cung cấp giá trị trả về hữu ích. Đừng sử dụng implicit return như một kỹ thuật để biến lời gọi có mục đích ghi log thành nơi sản xuất dữ liệu.
+`void` indicates the method provides no useful return value. Do not use implicit return as a trick to turn a logging call into a data producer.
 
-**Lưu ý với Gradle:** giá trị trả về của một closure **task action** như `doLast { 1 + 2 }` không trở thành artifact, `TaskOutcome` hay đầu ra được Gradle theo dõi. Muốn có file output cho task, cần tạo file đúng cách và khai báo inputs/outputs phù hợp. Implicit return là cơ chế của ngôn ngữ Groovy, không thay thế cơ chế theo dõi task của Gradle.
+**Gradle note:** the return value of a **task action** closure such as `doLast { 1 + 2 }` does not become an artifact, a `TaskOutcome`, or an output tracked by Gradle. To produce a task output file, create the file properly and declare appropriate inputs/outputs. Implicit return is a Groovy language feature, not a replacement for Gradle task tracking.
 
-## 6. Closure: giá trị hàm, tham số, `it` và implicit return
+## 6. Closures: Function Values, Parameters, `it`, and Implicit Return
 
-Closure là một đối tượng `groovy.lang.Closure` có thể chứa mã, nhận tham số và trả về kết quả. Hầu hết block cấu hình bạn thấy trong Groovy DSL đều dựa trên closure.
+A closure is a `groovy.lang.Closure` object that can hold code, accept parameters, and return a result. Most configuration blocks you see in Groovy DSL are based on closures.
 
 ```groovy
 def square = { int n -> n * n }
@@ -386,7 +386,7 @@ println upper.call('groovy')
 println constant.call()
 ```
 
-Đầu ra:
+Output:
 
 ```text
 16
@@ -394,14 +394,14 @@ GROOVY
 42
 ```
 
-Phân biệt:
+Distinctions:
 
-- `{ int n -> n * n }`: closure có **tham số khai báo rõ**, tên `n`, biểu thức cuối trả về kết quả.
-- `{ it.toString().toUpperCase() }`: không khai báo danh sách tham số nên Groovy cung cấp tham số ngầm định tên **`it`** cho cách viết này.
-- `{ -> 42 }`: dấu `->` với phần tham số trống khai báo closure **không nhận tham số**; phù hợp hơn khi muốn nói rõ không có input.
-- `square.call(4)` tương đương với `square(4)` trong trường hợp này; viết `.call` giúp nhấn mạnh đây là **biến chứa closure**.
+- `{ int n -> n * n }`: closure with an **explicitly declared parameter** named `n`; the last expression returns the result.
+- `{ it.toString().toUpperCase() }`: no parameter list declared, so Groovy provides the implicit parameter **`it`** for this form.
+- `{ -> 42 }`: `->` with an empty parameter section declares a closure **taking no parameters**; better when you want to clearly state there is no input.
+- `square.call(4)` is equivalent to `square(4)` here; writing `.call` emphasizes that this is a **variable holding a closure**.
 
-### 6.1. Closure cũng trả về biểu thức cuối
+### 6.1. Closures Also Return Their Last Expression
 
 ```groovy
 def discount = { int price ->
@@ -412,9 +412,9 @@ def discount = { int price ->
 assert discount.call(100) == 90
 ```
 
-Kết quả của closure là biểu thức cuối `price - fee`. Với kiểu `int`, phép chia `/` của Groovy có thể tạo số thập phân; ở ví dụ này `100 / 10` có giá trị `10` và so sánh số đúng. Khi xử lý tiền thật, phải thiết kế rõ kiểu `BigDecimal`, đơn vị và quy tắc làm tròn, không coi đây là công thức tính tiền thực tế.
+The closure's result is the last expression `price - fee`. With `int`, Groovy's `/` division can produce decimal numbers; in this example `100 / 10` equals `10` and numeric comparison succeeds. When handling real money, explicitly design `BigDecimal` types, units, and rounding rules—do not treat this as a real-world financial formula.
 
-### 6.2. `return` trong closure không phải `break` của vòng lặp bên ngoài
+### 6.2. `return` Inside a Closure Is Not `break` for an Outer Loop
 
 ```groovy
 [1, 2, 3].each { int n ->
@@ -425,36 +425,36 @@ Kết quả của closure là biểu thức cuối `price - fee`. Với kiểu `
 }
 ```
 
-Đầu ra:
+Output:
 
 ```text
 1
 3
 ```
 
-`return` kết thúc **lần gọi closure hiện tại** khi `n == 2`; vòng `each` vẫn tiếp tục với `3`. Nếu cần dừng tìm kiếm sớm, cân nhắc phương thức collection phù hợp như `find`, `any`, hoặc vòng lặp `for` với `break`. Tránh mặc định suy luận `return` trong closure tác động giống `return` trong phương thức bao ngoài.
+`return` exits **the current closure invocation** when `n == 2`; the `each` loop continues with `3`. If you need to stop searching early, consider appropriate collection methods like `find`, `any`, or a `for` loop with `break`. Avoid assuming `return` inside a closure acts like `return` in the enclosing method.
 
-### 6.3. Method và closure khác nhau như thế nào?
+### 6.3. How Do Methods and Closures Differ?
 
-| Đặc điểm | Method | Closure |
+| Feature | Method | Closure |
 | --- | --- | --- |
-| Khai báo | `String greet(String n) { ... }` | `def greet = { String n -> ... }` |
-| Bản chất | Thành viên của class/script được sinh ra | Đối tượng `Closure` có thể lưu trong biến và truyền đi |
-| Capture biến local từ nơi khai báo | Không theo cách closure capture | Có, theo phạm vi lexical |
-| Tham số và return | Có, kèm kiểu trả về nếu cần | Có, kết quả thường là biểu thức cuối |
-| Trong Gradle DSL | Helper script hoặc phương thức API Gradle | Block cấu hình và task action (`doLast`) |
-| Cách gọi | `greet('A')` | `greet.call('A')` hoặc `greet('A')` |
+| Declaration | `String greet(String n) { ... }` | `def greet = { String n -> ... }` |
+| Nature | Member of the generated class/script | `Closure` object that can be stored in variables and passed around |
+| Capturing local variables from declaration site | Not like closure capture | Yes, by lexical scope |
+| Parameters and return | Yes, with return type if needed | Yes, result is typically the last expression |
+| In Gradle DSL | Script helper or Gradle API method | Configuration blocks and task actions (`doLast`) |
+| Invocation | `greet('A')` | `greet.call('A')` or `greet('A')` |
 
-Nhiều lời gọi “trông giống method” trong Gradle thực chất **là method nhận closure**, ví dụ `repositories { ... }` hoặc `tasks.register('name') { ... }`.
+Many "method-looking" calls in Gradle are actually **methods that take a closure**, such as `repositories { ... }` or `tasks.register('name') { ... }`.
 
-## 7. Bẫy quan trọng: biến `def` top level trong script không tự đi vào method
+## 7. Key Pitfall: Top-Level `def` Variables in a Script Are Not Automatically Visible in Methods
 
-Groovy script được biên dịch thành một lớp script. Các câu lệnh đứng ở phần thân file được đặt trong logic chạy của script; những method khai báo trong file trở thành **method riêng của lớp**.
+A Groovy script is compiled into a script class. Statements in the file body are placed into the script's execution logic; methods declared in the file become **separate methods of that class**.
 
-Ví dụ sau **sai có chủ đích**:
+The following example is **intentionally wrong**:
 
 ```groovy
-// WrongScope.groovy — minh họa lỗi, KHÔNG phải chương trình thành công
+// WrongScope.groovy — demonstrates the error, NOT a working program
 def prefix = 'Hello'
 
 String message(String name) {
@@ -464,11 +464,11 @@ String message(String name) {
 println message('Gradle')
 ```
 
-Trong script Groovy thông thường, `def prefix` ở phần thân script là **biến cục bộ của phần chạy script**. Method `message` không tự thấy biến local ấy. Khi truy cập `prefix` trong method, Groovy có thể báo `MissingPropertyException` (không tìm được thuộc tính tương ứng của script).
+In a plain Groovy script, `def prefix` in the script body is a **local variable of the script execution method**. The `message` method does not automatically see that local variable. When accessing `prefix` inside the method, Groovy can throw `MissingPropertyException` (unable to find a matching property on the script).
 
-Có ít nhất hai cách giải quyết đúng.
+There are at least two proper solutions.
 
-### Cách A — truyền giá trị qua tham số (thường rõ ràng nhất)
+### Approach A — pass the value as a parameter (usually clearest)
 
 ```groovy
 // FixedByParameter.groovy
@@ -480,15 +480,15 @@ def prefix = 'Hello'
 println message(prefix, 'Gradle')
 ```
 
-Đầu ra:
+Output:
 
 ```text
 Hello, Gradle!
 ```
 
-Phương thức nhận đủ input từ tham số, dễ kiểm thử và tái sử dụng.
+The method receives all its inputs via parameters, making it easy to test and reuse.
 
-### Cách B — dùng `@Field` trong script Groovy độc lập
+### Approach B — use `@Field` in standalone Groovy scripts
 
 ```groovy
 // FixedByField.groovy
@@ -503,28 +503,28 @@ String message(String name) {
 println message('Gradle')
 ```
 
-Đầu ra:
+Output:
 
 ```text
 Hello, Gradle!
 ```
 
-`@Field` biến khai báo thành **field của script class**, nên method của script truy cập được. Nó **không tự tạo Project property** để những project khác trong Gradle nhìn thấy.
+`@Field` turns the declaration into a **field of the script class**, so script methods can access it. It **does not automatically create a Project property** visible to other projects in Gradle.
 
-Một cơ chế khác của Groovy script độc lập là **script Binding**: tên được gán mà không khai báo local có thể đi vào binding và được các method giải quyết như thuộc tính động. Tuy nhiên **không nên dùng gán tên chưa khai báo như một cách ngầm chia sẻ cấu hình trong Gradle**, vì Gradle bổ sung cơ chế property/delegate riêng. Ưu tiên truyền tham số, closure capture, hoặc API property tường minh.
+Another mechanism in standalone Groovy scripts is the **script Binding**: assigning an undeclared name can store it in the binding and make it resolvable by methods as a dynamic property. However, **do not use undeclared assignments as an implicit way to share configuration in Gradle**, because Gradle adds its own property/delegate resolution rules. Prefer passing parameters, closure capture, or explicit property APIs.
 
-> Các file `*.groovy` ở ba ví dụ trên chạy bằng `groovy FixedByParameter.groovy` / `groovy FixedByField.groovy` khi đã cài Groovy CLI tương thích. **Gradle Wrapper không cung cấp lệnh `groovy` trong terminal**, dù Gradle sử dụng Groovy để đọc script `.gradle`.
+> The `*.groovy` files in the three examples above run via `groovy FixedByParameter.groovy` / `groovy FixedByField.groovy` when a compatible Groovy CLI is installed. **The Gradle Wrapper does not provide a `groovy` command in the terminal**, even though Gradle uses Groovy to process `.gradle` scripts.
 
-## 8. Phạm vi trong Gradle: biến local khác Project property
+## 8. Scope in Gradle: Local Variables vs. Project Properties
 
-Xét hai đoạn sau trong `build.gradle`:
+Consider these two lines in `build.gradle`:
 
 ```groovy
 def localVersion = '1.2.0'
 version = localVersion
 ```
 
-Dòng đầu tạo **biến local** của script; dòng thứ hai gán vào thuộc tính **`version` của Project** thông qua DSL Gradle. Bạn có thể dùng `project.version` để đọc giá trị project:
+The first line creates a **local variable** of the script; the second line assigns to the **`version` property of the Project** via the Gradle DSL. You can use `project.version` to read the project value:
 
 ```groovy
 tasks.register('showVersion') {
@@ -534,11 +534,11 @@ tasks.register('showVersion') {
 }
 ```
 
-Nếu bạn chỉ viết `def localVersion = '1.2.0'` thì **không có nghĩa** `project.version` đã được đổi. Đây là lỗi thiết kế thường gặp khi xem mọi biến đầu script như “biến toàn project”.
+Writing only `def localVersion = '1.2.0'` **does not mean** `project.version` has been changed. This is a common design mistake when treating every variable at the top of a script as a "project-wide variable."
 
-### 8.1. Extra properties khi thật sự muốn có property của Project
+### 8.1. Extra Properties When You Truly Need a Project Property
 
-Gradle có **ExtraPropertiesExtension**, thường truy cập bằng `ext` trong Groovy DSL:
+Gradle provides **ExtraPropertiesExtension**, usually accessed via `ext` in Groovy DSL:
 
 ```groovy
 // build.gradle
@@ -551,49 +551,49 @@ tasks.register('printChannel') {
 }
 ```
 
-Lệnh `./gradlew -q printChannel` in:
+`./gradlew -q printChannel` prints:
 
 ```text
 dev
 ```
 
-Khác với `def releaseChannel = 'dev'`, `ext.releaseChannel` là thuộc tính mở rộng gắn với **Project**. Nếu thiết kế multi-project, phải xác định bạn muốn property thuộc root hay thuộc subproject nào. `rootProject.ext` chỉ rõ một scope khác với `project.ext`; chúng không tự đồng bộ.
+Unlike `def releaseChannel = 'dev'`, `ext.releaseChannel` is an extra property attached to the **Project**. In a multi-project design, you must clarify whether the property belongs to the root or to a specific subproject. `rootProject.ext` explicitly targets a different scope from `project.ext`; they do not sync automatically.
 
-Với dự án lớn, nên dùng `gradle.properties`, convention plugin hoặc typed extension/provider API phù hợp cho cấu hình cần chia sẻ, kiểm tra và theo dõi; extra property không phải thay thế cho mọi cơ chế cấu hình có kiểu.
+For large projects, use `gradle.properties`, convention plugins, or appropriate typed extensions/Provider APIs for configuration that needs to be shared, validated, and tracked; extra properties are not a replacement for all typed configuration mechanisms.
 
-### 8.2. Gán nhầm có thể tạo hoặc chỉnh một thuộc tính không mong muốn
+### 8.2. Accidental Assignment Can Create or Modify an Unintended Property
 
 ```groovy
-// Không suy diễn rằng đây là local variable:
+// Do not assume this is a local variable:
 someName = 'value'
 ```
 
-Trong Groovy script độc lập, gán tên chưa khai báo có thể tương tác với `Binding`. Trong Gradle build script, cơ chế resolve property của script và `Project` cũng tham gia. Câu lệnh không có `def`/kiểu tường minh **không đồng nghĩa** “tạo một biến local mới”; tùy đối tượng/độ dài scope, có thể đổi project property, dẫn đến lỗi property hoặc hành vi khó đoán.
+In a standalone Groovy script, assigning an undeclared name can interact with `Binding`. In a Gradle build script, script and `Project` property resolution also participate. A statement without `def` or an explicit type **does not mean** "create a new local variable"; depending on the object and scope depth, it can modify a project property, leading to property errors or unpredictable behavior.
 
-Hãy khai báo local rõ ràng:
+Declare local variables explicitly:
 
 ```groovy
 def reportTitle = 'Summary'
 ```
 
-Và khi cần cấu hình Project thì truy cập rõ API:
+And when configuring the Project, access the API explicitly:
 
 ```groovy
 project.version = '1.2.0'
 project.ext.reportTitle = 'Summary'
 ```
 
-Quy ước này giúp tránh trùng tên với các property Gradle có sẵn như `version`, `group`, `name`, `description`.
+This convention prevents collisions with built-in Gradle properties like `version`, `group`, `name`, and `description`.
 
-## 9. `this`, `owner`, `delegate`: vì sao block Gradle đọc được các tên đặc biệt?
+## 9. `this`, `owner`, `delegate`: Why Do Gradle Blocks Recognize Special Names?
 
-Một Groovy closure có ba liên hệ quan trọng:
+A Groovy closure has three important references:
 
-- **`this`**: đối tượng của lớp bao quanh nơi closure được khai báo, thường là instance script nếu closure được khai báo ngay trong script.
-- **`owner`**: đối tượng/closure bao trực tiếp theo cấu trúc khai báo. Với closure lồng nhau, owner có thể là closure bên ngoài.
-- **`delegate`**: đối tượng khác mà closure có thể dùng để resolve property/method; mặc định thường trỏ đến owner, nhưng Gradle **cấu hình lại delegate** cho các block DSL.
+- **`this`**: the object of the enclosing class where the closure is declared, usually the script instance if declared directly in the script.
+- **`owner`**: the immediately enclosing object or closure based on lexical nesting. For nested closures, `owner` can be the outer closure.
+- **`delegate`**: another object the closure can use to resolve properties/methods; by default it points to `owner`, but Gradle **reconfigures `delegate`** for DSL blocks.
 
-Đây là lý do Groovy DSL có thể viết:
+That is why Groovy DSL lets you write:
 
 ```groovy
 tasks.register('printProject') {
@@ -606,13 +606,13 @@ tasks.register('printProject') {
 }
 ```
 
-Trong block cấu hình task, `group` và `description` được resolve thành các thuộc tính Task. Bên trong `doLast`, `project.name` là cách truy cập rõ ràng project sở hữu task. Lệnh `./gradlew -q printProject` sẽ in tên project hiện tại.
+In the task configuration block, `group` and `description` resolve to Task properties. Inside `doLast`, `project.name` explicitly accesses the project owning the task. Running `./gradlew -q printProject` prints the current project name.
 
-**Không hiểu `delegate` là biến toàn cục.** Mỗi loại closure DSL có đối tượng đích riêng; trong `repositories { mavenCentral() }`, phương thức `mavenCentral()` thuộc API repository handler, còn trong `dependencies { implementation '...' }`, Gradle resolve `implementation` theo configuration/dependency handler của project. Không thể đặt tùy ý mọi lệnh vào mọi block.
+**Do not treat `delegate` as a global variable.** Each DSL closure type has its own target object; in `repositories { mavenCentral() }`, `mavenCentral()` belongs to the repository handler API, whereas in `dependencies { implementation '...' }`, Gradle resolves `implementation` against the project's configurations/dependency handler. You cannot arbitrarily place any statement inside any block.
 
-Groovy có `resolveStrategy` ảnh hưởng cách tra cứu tên ở owner/delegate; Gradle và plugin có thể đặt chiến lược phù hợp cho block riêng. Khi tên trùng nhau hoặc đoạn DSL phức tạp, dùng tham chiếu như `project.version`, `tasks.named('...')` và API cụ thể để tránh dựa vào resolution ngầm.
+Groovy has `resolveStrategy` affecting name lookup across `owner` and `delegate`; Gradle and plugins can set suitable strategies for individual blocks. When names collide or DSL snippets grow complex, use explicit references like `project.version`, `tasks.named('...')`, and concrete APIs instead of relying on implicit resolution.
 
-### 9.1. Cấu hình task và thực thi task là hai thời điểm khác nhau
+### 9.1. Task Configuration and Task Execution Happen at Different Times
 
 ```groovy
 def message = 'Hello'
@@ -624,13 +624,13 @@ tasks.register('sayHello') {
 }
 ```
 
-`message` là local trong phần script và được closure action sử dụng qua lexical capture. Việc đăng ký `sayHello` tạo task trong mô hình Gradle; lời gọi `println message` bên trong `doLast` chỉ chạy khi task action được thực thi, ví dụ `./gradlew sayHello`.
+`message` is local to the script and is used by the action closure via lexical capture. Registering `sayHello` creates the task in the Gradle model; `println message` inside `doLast` only runs when the task action is executed, such as via `./gradlew sayHello`.
 
-Gradle có **task configuration avoidance**, nên block cấu hình `tasks.register(...){...}` cũng có thể được thực thi khi task được hiện thực hóa (realized), không nhất thiết ngay lập tức ở mọi lần chạy build. Tránh viết các side effect trong phần cấu hình, và không dùng biến mutable không được khai báo là input để lưu trạng thái giữa các task.
+Gradle uses **task configuration avoidance**, so the `tasks.register(...){...}` configuration block itself may only execute when the task is realized, not necessarily immediately on every build run. Avoid placing side effects in configuration, and do not use mutable variables not declared as inputs to pass state between tasks.
 
-## 10. Ví dụ Gradle Groovy DSL hoàn chỉnh, chạy được
+## 10. Complete, Runnable Gradle Groovy DSL Example
 
-Dựng một project nhỏ:
+Set up a small project:
 
 ```text
 groovy-dsl-scope/
@@ -653,17 +653,17 @@ rootProject.name = 'groovy-dsl-scope'
 **`build.gradle`:**
 
 ```groovy
-// Biến local của script; closure có thể capture chúng.
+// Script local variables; closures can capture them.
 def prefix = 'Hello'
 def greet = { String name -> "$prefix, $name!" }
 def twice = { int n -> n * 2 }
 
-// Phương thức top level của script; chỉ dùng tham số.
+// Top-level script method; uses parameters only.
 String uppercaseName(String name) {
     name.toUpperCase(java.util.Locale.ROOT)
 }
 
-// Thuộc tính mở rộng của Project, không phải biến local.
+// Project extra property, not a local variable.
 ext.course = 'Groovy DSL'
 
 tasks.register('groovyBasics') {
@@ -681,28 +681,28 @@ tasks.register('groovyBasics') {
 }
 ```
 
-Lệnh trên dùng cả **method**, **closure** và **biến local**:
+The script above uses **methods**, **closures**, and **local variables**:
 
-- `prefix` là local của script; `greet` là closure có thể capture nó.
-- `twice` là closure trả về `n * 2` ngầm định.
-- `uppercaseName` là method Groovy của script, nhận input qua tham số và implicit return `String`.
-- `ext.course` là Project extra property, được đọc qua API tường minh.
-- `count` là local của action `doLast`, không phải Project property.
-- `group`/`description` trong block của `tasks.register` được Gradle gắn với Task.
+- `prefix` is local to the script; `greet` is a closure that can capture it.
+- `twice` is a closure that implicitly returns `n * 2`.
+- `uppercaseName` is a Groovy method on the script, receiving input via a parameter and implicitly returning a `String`.
+- `ext.course` is a Project extra property, read via an explicit API.
+- `count` is local to the `doLast` action, not a Project property.
+- `group`/`description` in `tasks.register`'s block are associated with the Task by Gradle.
 
-Nếu máy chưa có Wrapper, hãy tạo bằng một bản Gradle phù hợp rồi commit các file Wrapper:
+If the machine does not yet have the Wrapper, generate it with a compatible Gradle version and commit the Wrapper files:
 
 ```bash
 gradle wrapper --gradle-version 8.5
 ```
 
-Gradle 8.5 có thể chạy với JDK 17 phù hợp; dự án ví dụ không yêu cầu plugin ngoài hoặc Java source. Trong thư mục gốc, trên Linux/macOS chạy:
+Gradle 8.5 can run on a compatible JDK 17; the example project requires no external plugins or Java source files. In the root directory on Linux/macOS, run:
 
 ```bash
 ./gradlew -q groovyBasics
 ```
 
-Trên Windows chạy `gradlew.bat -q groovyBasics`. Khi build được chạy trong môi trường phù hợp, các dòng do task action in ra là:
+On Windows, run `gradlew.bat -q groovyBasics`. When the build runs in a proper environment, the lines printed by the task action are:
 
 ```text
 Hello, Gradle!
@@ -712,41 +712,41 @@ project=groovy-dsl-scope
 course=Groovy DSL
 ```
 
-`-q` giảm thông báo Gradle để output của action dễ đọc; nó không khiến task chạy dưới một ngôn ngữ khác. Bài thực hành này minh họa Groovy **được Gradle nhúng sẵn để xử lý `.gradle`**, nên không cần cài riêng lệnh `groovy` để thực thi task qua Wrapper.
+`-q` reduces Gradle messages so the action's output is easy to read; it does not make the task run in another language. This exercise illustrates Groovy **embedded inside Gradle to process `.gradle` scripts**, so you do not need to install a separate `groovy` command to run tasks through the Wrapper.
 
-### 10.1. Thử thay đổi có kiểm soát
+### 10.1. Controlled Modifications
 
-Đổi:
+Change:
 
 ```groovy
 def prefix = 'Hi'
 ```
 
-Chạy lại `./gradlew -q groovyBasics` sẽ làm dòng đầu thành:
+Re-running `./gradlew -q groovyBasics` turns the first line into:
 
 ```text
 Hi, Gradle!
 ```
 
-Vì `greet` capture `prefix`. Không cần sửa method `uppercaseName` vì method đó chỉ nhận `name` và không phụ thuộc local `prefix`.
+Because `greet` captures `prefix`. You do not need to modify `uppercaseName` because that method only takes `name` and does not depend on local `prefix`.
 
-Sau đó đổi:
+Next, change:
 
 ```groovy
 ext.course = 'Gradle Groovy'
 ```
 
-Dòng cuối thành:
+The last line becomes:
 
 ```text
 course=Gradle Groovy
 ```
 
-Đây là thay đổi **Project extra property**, không phải thay đổi local `prefix`.
+This is a change to a **Project extra property**, not a change to local `prefix`.
 
-### 10.2. Tại sao không dùng kết quả trả về của `doLast`?
+### 10.2. Why Not Use the Return Value of `doLast`?
 
-Giả sử action viết:
+Suppose an action says:
 
 ```groovy
 tasks.register('calculate') {
@@ -756,51 +756,51 @@ tasks.register('calculate') {
 }
 ```
 
-Closure có thể đánh giá biểu thức cuối thành `3`, nhưng Gradle **không hiển thị `3` chỉ vì closure trả nó về**, và cũng không biến `3` thành artifact của task. Muốn nhìn kết quả, cần side effect được thiết kế rõ như `println 1 + 2`; muốn Gradle theo dõi đầu ra, dùng file/task properties và khai báo outputs theo API thích hợp. Phân biệt **giá trị trả về của đoạn mã Groovy** với **kết quả công việc của Gradle task**.
+The closure evaluates its last expression to `3`, but Gradle **does not display `3` just because the closure returns it**, nor does it turn `3` into a task artifact. To see results, use an explicit side effect like `println 1 + 2`; to have Gradle track outputs, use files/task properties and declare outputs with the proper APIs. Distinguish **a Groovy snippet's return value** from **the work output of a Gradle task**.
 
-## 11. Phạm vi biến theo script và giai đoạn Gradle
+## 11. Variable Scope Across Script and Gradle Phases
 
-Một build Gradle thông thường có ba giai đoạn: initialization, configuration, execution.
+A typical Gradle build has three phases: initialization, configuration, execution.
 
 ```mermaid
 flowchart TD
-    A["gradlew groovyBasics"] --> B["Initialization: đọc settings.gradle"]
-    B --> C["Configuration: đánh giá build.gradle"]
-    C --> D["Khai báo local, method và đăng ký task"]
-    D --> E["Xác định task cần chạy"]
-    E --> F["Execution: chạy action doLast của groovyBasics"]
-    F --> G["In output của task"]
+    A["gradlew groovyBasics"] --> B["Initialization: read settings.gradle"]
+    B --> C["Configuration: evaluate build.gradle"]
+    C --> D["Declare locals, methods, and register tasks"]
+    D --> E["Determine tasks to execute"]
+    E --> F["Execution: run doLast action of groovyBasics"]
+    F --> G["Print task output"]
 ```
 
-Sự khác nhau rất quan trọng:
+The difference is critical:
 
-| Thành phần | Thời điểm thường liên quan | Ví dụ |
+| Component | Typical timing | Example |
 | --- | --- | --- |
-| Top-level assignment trong `build.gradle` | Khi script được đánh giá trong cấu hình | `def prefix = 'Hello'` |
-| Method khai báo trong script | Định nghĩa có sẵn khi script được biên dịch; body chỉ chạy khi được gọi | `String uppercaseName(...) { ... }` |
-| Closure cấu hình task | Khi Gradle cấu hình/realize task theo cơ chế của nó | `tasks.register('name') { group = '...' }` |
-| Closure task action | Khi Gradle thực thi task action | `doLast { println '...' }` |
-| Giá trị trả về của method/closure | Khi lời gọi tương ứng hoàn tất | `twice.call(3)` trả `6` |
+| Top-level assignment in `build.gradle` | When the script is evaluated during configuration | `def prefix = 'Hello'` |
+| Method declared in script | Definition available once script compiles; body only runs when called | `String uppercaseName(...) { ... }` |
+| Task configuration closure | When Gradle configures/realizes the task per its mechanism | `tasks.register('name') { group = '...' }` |
+| Task action closure | When Gradle executes the task action | `doLast { println '...' }` |
+| Return value of method/closure | When the corresponding call finishes | `twice.call(3)` returns `6` |
 
-Nếu log chứa một dòng `println` top level, dòng ấy có thể xuất hiện khi cấu hình dù bạn chạy một task khác. Nếu `println` nằm trong `doLast`, nó chỉ được chạy khi action thực thi. Từ đó bạn biết nơi đặt logic tính cấu hình đơn giản và nơi đặt công việc thực tế như tạo file.
+If your log contains a top-level `println`, that line may appear during configuration even when running a different task. If `println` is inside `doLast`, it only runs when that action executes. This tells you where to place simple configuration calculations versus real work such as generating files.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common Errors and Fixes
 
-### Lỗi 1 — Nhầm `def` với thuộc tính Gradle Project
+### Error 1 — Confusing `def` with a Gradle Project Property
 
 ```groovy
 def currentVersion = '2.0'
 ```
 
-Câu này tạo local; không đổi `project.version`. Muốn đặt version:
+This creates a local variable; it does not change `project.version`. To set the version:
 
 ```groovy
 version = '2.0'
 ```
 
-Hoặc viết rõ `project.version = '2.0'`. Đừng suy đoán project property từ tên local.
+Or write explicitly `project.version = '2.0'`. Do not infer a project property from a local variable name.
 
-### Lỗi 2 — Method đọc biến local ở đầu script
+### Error 2 — A Method Reading a Top-Level Local Variable in the Script
 
 ```groovy
 def greeting = 'Hello'
@@ -810,18 +810,18 @@ String message(String who) {
 }
 ```
 
-Method không capture `greeting` như closure và có thể bị `MissingPropertyException`. Sửa bằng cách truyền `greeting` như tham số; với Groovy script độc lập cũng có thể cân nhắc `@Field` theo mục 7. Không giải quyết bằng cách xóa `def` ngẫu nhiên trong Gradle script.
+A method does not capture `greeting` like a closure and may throw `MissingPropertyException`. Fix by passing `greeting` as a parameter; in standalone Groovy scripts you can also consider `@Field` per Section 7. Do not try to fix this by randomly removing `def` in a Gradle script.
 
-### Lỗi 3 — Giả định closure và method có cùng semantics
+### Error 3 — Assuming Closures and Methods Have the Same Semantics
 
 ```groovy
 def greeting = 'Hello'
 def message = { String who -> "$greeting $who" }
 ```
 
-Closure có thể capture `greeting`. Thay closure bằng một method top level mà không chuyển `greeting` thành tham số sẽ thay đổi scope và có thể gây lỗi.
+The closure can capture `greeting`. Replacing the closure with a top-level method without turning `greeting` into a parameter changes the scope and can cause errors.
 
-### Lỗi 4 — Tưởng biểu thức cuối `doLast` là output Gradle
+### Error 4 — Assuming the Last Expression of `doLast` Is a Gradle Output
 
 ```groovy
 tasks.register('foo') {
@@ -831,9 +831,9 @@ tasks.register('foo') {
 }
 ```
 
-Giá trị `'result'` không trở thành task output mà Gradle publish, cache hay in tự động. Muốn file output cần file và khai báo output chính xác; muốn hiển thị cần `println`.
+The value `'result'` does not become a task output that Gradle automatically publishes, caches, or prints. For file outputs, write files and declare outputs properly; to display text, use `println`.
 
-### Lỗi 5 — Trùng tên với thuộc tính Task hoặc Project
+### Error 5 — Colliding with Task or Project Property Names
 
 ```groovy
 tasks.register('example') {
@@ -841,9 +841,9 @@ tasks.register('example') {
 }
 ```
 
-`group` cấu hình Task. Nếu định dùng biến local trùng tên `group`, người đọc sẽ khó phân biệt binding. Dùng tên cụ thể như `groupLabel`, truy cập `project.group` hoặc `task.group` một cách tường minh khi cần.
+`group` configures the Task. If you try to use a local variable also named `group`, readers will struggle to tell bindings apart. Use a specific name like `groupLabel`, and access `project.group` or `task.group` explicitly when needed.
 
-### Lỗi 6 — Gọi API Gradle ở sai đối tượng
+### Error 6 — Calling a Gradle API on the Wrong Object
 
 ```groovy
 repositories {
@@ -851,68 +851,68 @@ repositories {
 }
 ```
 
-`mavenCentral()` là lời gọi DSL phù hợp với repository handler. Không thể chuyển nguyên lời gọi này sang closure bất kỳ rồi giả định delegate giống nhau. Cần biết Gradle đang cấu hình **đối tượng gì**, không chỉ nhìn cú pháp Groovy có dấu ngoặc nhọn.
+`mavenCentral()` is a DSL call suited to the repository handler. You cannot move this call as-is into an arbitrary closure and assume the same delegate. You must know **which object** Gradle is configuring, not just look for Groovy curly-brace syntax.
 
-### Lỗi 7 — Nhầm `return` trong `each` với thoát cả vòng lặp
+### Error 7 — Confusing `return` Inside `each` with Exiting the Whole Loop
 
-Trong `list.each { ... }`, `return` kết thúc lần gọi closure hiện tại. Nếu muốn dừng toàn bộ tìm kiếm, chọn `find`, `any` hoặc vòng lặp thường với `break`.
+In `list.each { ... }`, `return` only ends the current closure invocation. If you want to stop the entire search, use `find`, `any`, or a regular loop with `break`.
 
-### Lỗi 8 — Đổi `.gradle` thành `.gradle.kts` mà giữ `def`
+### Error 8 — Renaming `.gradle` to `.gradle.kts` While Keeping `def`
 
-`def`, closure Groovy, `println 'text'`, cú pháp `id 'java'` thuộc Groovy DSL. `build.gradle.kts` dùng **Kotlin DSL**, thường khai báo local bằng `val` hoặc `var` và gọi `id("java")`. Đây là ngôn ngữ khác; hai loại script không thể chuyển đổi chỉ bằng cách đổi phần mở rộng.
+`def`, Groovy closures, `println 'text'`, and `id 'java'` syntax belong to Groovy DSL. `build.gradle.kts` uses **Kotlin DSL**, which typically declares locals with `val` or `var` and calls `id("java")`. They are different languages; scripts cannot be converted simply by changing the file extension.
 
-## 13. Quy tắc thực hành khi viết Groovy DSL dễ bảo trì
+## 13. Practical Rules for Writing Maintainable Groovy DSL
 
-1. **Ưu tiên cấu hình khai báo rõ ràng.** Dùng `plugins`, `dependencies`, `tasks.register` và API của Gradle cho công việc build; chỉ thêm method/closure helper khi thực sự giảm lặp hoặc diễn đạt quy tắc.
-2. **Đặt tên biến local có ý nghĩa.** `def targetDir` rõ hơn `def x`, tránh trùng `version`, `name`, `group` nếu thực sự muốn local.
-3. **Truyền input cho method.** Method thuần nhận đủ tham số dễ hiểu và ít phụ thuộc vào script binding.
-4. **Dùng closure khi cần callback hoặc capture local.** Đừng lợi dụng capture mutable state thay cho khai báo task inputs/outputs.
-5. **Viết `return` rõ khi có nhiều nhánh hoặc thoát sớm.** Dùng implicit return cho helper ngắn, một biểu thức rõ ràng.
-6. **Ghi rõ scope của property.** Nếu đó là cấu hình Gradle, dùng `project`, `rootProject`, `ext`, provider hay extension thích hợp; đừng xem `def` là phương thức chia sẻ cấu hình giữa các project.
-7. **Hiểu delegate trước khi di chuyển code giữa block.** Một lời gọi trong `repositories` không nhất thiết hợp lệ trong `tasks` hoặc `dependencies`.
-8. **Để action làm công việc ở execution.** Không tạo file/xóa file/đẩy bản phát hành ở top-level chỉ vì “cấu hình được phép chạy”; giữ build có thể dự đoán và dùng cơ chế Gradle quản lý task.
-9. **Đọc lỗi ở đúng tầng.** `MissingPropertyException` thường gợi ý scope/property/delegate; `MissingMethodException` có thể chỉ phương thức không có trên đối tượng được resolve; lỗi syntax có thể do trộn Kotlin/Groovy DSL.
-10. **Kiểm tra đúng Gradle Wrapper của dự án.** Gradle nhúng phiên bản Groovy phù hợp với bản Gradle đó; có thể xem thông tin bằng `./gradlew --version` thay vì giả định phiên bản Groovy CLI cài ngoài.
+1. **Prefer clear declarative configuration.** Use `plugins`, `dependencies`, `tasks.register`, and Gradle APIs for build work; only add helper methods/closures when they genuinely reduce duplication or express a rule.
+2. **Use meaningful local variable names.** `def targetDir` is clearer than `def x`; avoid colliding with `version`, `name`, `group` if you really intend a local variable.
+3. **Pass inputs explicitly to methods.** Pure methods taking all required parameters are easy to understand and depend less on script binding.
+4. **Use closures when you need callbacks or local capture.** Do not abuse capturing mutable state instead of declaring task inputs/outputs.
+5. **Write `return` explicitly when there are multiple branches or early exits.** Use implicit return for short, single-expression helpers.
+6. **Make property scope explicit.** When configuring Gradle, use `project`, `rootProject`, `ext`, providers, or appropriate extensions; do not treat `def` as a way to share configuration across projects.
+7. **Know the delegate before moving code between blocks.** A call valid in `repositories` is not necessarily valid in `tasks` or `dependencies`.
+8. **Let actions do work during execution.** Do not create files, delete files, or push releases at top level just because "configuration allows running code"; keep builds predictable and let Gradle manage tasks.
+9. **Read errors at the right layer.** `MissingPropertyException` often points to scope/property/delegate issues; `MissingMethodException` may mean the method does not exist on the resolved object; syntax errors may come from mixing Kotlin/Groovy DSL.
+10. **Verify against the project's Gradle Wrapper.** Gradle embeds a Groovy version matched to that Gradle release; inspect details with `./gradlew --version` instead of assuming an externally installed Groovy CLI version.
 
-## 14. Tự kiểm tra hiểu bài
+## 14. Comprehension Check
 
-**Câu 1.** `def answer = 42` và `project.version = '1.0'` có cùng scope không?
+**Question 1.** Do `def answer = 42` and `project.version = '1.0'` have the same scope?
 
-**Đáp án:** Không. `answer` là biến local (ở phạm vi khai báo), còn `project.version` là thuộc tính của đối tượng Project Gradle.
+**Answer:** No. `answer` is a local variable (in its declaration scope), while `project.version` is a property of the Gradle `Project` object.
 
-**Câu 2.** Vì sao method top-level `say()` không thấy `def title` ở đầu Groovy script, nhưng closure `def show = { title }` có thể thấy?
+**Question 2.** Why can a top-level method `say()` not see `def title` at the top of a Groovy script, whereas a closure `def show = { title }` can?
 
-**Đáp án:** Method là thành viên của script class, không tự capture local trong body script. Closure capture biến lexical của nơi nó được tạo.
+**Answer:** A method is a member of the script class and does not automatically capture local variables in the script body. A closure captures lexical variables from where it is created.
 
-**Câu 3.** Kết quả của `def twice = { int n -> n * 2 }; twice.call(7)` là gì?
+**Question 3.** What is the result of `def twice = { int n -> n * 2 }; twice.call(7)`?
 
-**Đáp án:** `14`, do closure trả về biểu thức cuối mà không cần `return`.
+**Answer:** `14`, because the closure returns its last expression without needing `return`.
 
-**Câu 4.** Với `String label(String x) { x.toUpperCase() }`, Groovy có buộc viết `return` không?
+**Question 4.** In `String label(String x) { x.toUpperCase() }`, does Groovy require writing `return`?
 
-**Đáp án:** Không. Biểu thức `x.toUpperCase()` ở cuối là giá trị trả về ngầm định. Nếu muốn nhấn mạnh hợp đồng, có thể viết `return x.toUpperCase()`.
+**Answer:** No. The final expression `x.toUpperCase()` is the implicit return value. If you want to emphasize the contract, you may write `return x.toUpperCase()`.
 
-**Câu 5.** Trong `tasks.register('hello') { group = 'learning' }`, `group` thuộc đối tượng nào?
+**Question 5.** In `tasks.register('hello') { group = 'learning' }`, which object does `group` belong to?
 
-**Đáp án:** Theo DSL cấu hình task, nó là thuộc tính Task được Gradle đặt làm đối tượng cấu hình của block, không tự động là biến local của script.
+**Answer:** Per the task configuration DSL, it is a `Task` property that Gradle exposes via the block's configuration target, not automatically a local script variable.
 
-**Câu 6.** `doLast { 5 * 2 }` có khiến task in `10` hoặc tạo artifact `10` không?
+**Question 6.** Does `doLast { 5 * 2 }` make the task print `10` or produce an artifact `10`?
 
-**Đáp án:** Không. Implicit return của closure không tự được Gradle coi là output. Phải chủ động in hoặc tạo artifact qua các API task phù hợp.
+**Answer:** No. A closure's implicit return is not automatically treated by Gradle as output. You must explicitly print or produce artifacts via the appropriate task APIs.
 
-**Câu 7.** `println 'Hello, $name'` và `println "Hello, $name"` có giống nhau không?
+**Question 7.** Are `println 'Hello, $name'` and `println "Hello, $name"` the same?
 
-**Đáp án:** Không. Dấu nháy đơn giữ literal `$name`; dấu nháy đôi nội suy biến.
+**Answer:** No. Single quotes preserve `$name` literally; double quotes interpolate the variable.
 
-**Câu 8.** Nếu muốn chia sẻ thuộc tính cấu hình cho nhiều project, có nên chỉ khai báo `def sharedValue` ở root build script?
+**Question 8.** To share a configuration property across multiple projects, should you just declare `def sharedValue` in the root build script?
 
-**Đáp án:** Không. Local root script không tự là thuộc tính của mọi subproject. Cần cơ chế Gradle rõ ràng phù hợp như convention plugin, property hay extension được quản lý theo scope; với cấu hình đơn giản có thể dùng extra property được truy cập tường minh.
+**Answer:** No. A root script local variable does not automatically become a property of every subproject. You need an explicit Gradle mechanism such as a convention plugin, properly scoped properties, or an extension; for simple configs, an explicitly accessed extra property can be used.
 
-## 15. Tài liệu tham khảo để học sâu hơn
+## 15. References for Deeper Study
 
-- [Groovy Language Documentation](https://docs.groovy-lang.org/latest/html/documentation/) — định nghĩa biến, method, script binding, `@Field`, closure, `it`, `this`/`owner`/`delegate`.
-- [Groovy Language Semantics](https://www.groovy-lang.org/semantics.html) — phạm vi, biến và cơ chế ngôn ngữ.
-- [Gradle — A Groovy Build Script Primer](https://docs.gradle.org/current/userguide/groovy_build_script_primer.html) — cách Groovy trở thành DSL cho `Project`, method/property, local và closure.
-- [Gradle — Writing Build Scripts](https://docs.gradle.org/current/userguide/writing_build_scripts_intermediate.html) — cấu trúc script, local variables, extra properties, receiver/delegate và giai đoạn cấu hình.
+- [Groovy Language Documentation](https://docs.groovy-lang.org/latest/html/documentation/) — variable definitions, methods, script binding, `@Field`, closures, `it`, `this`/`owner`/`delegate`.
+- [Groovy Language Semantics](https://www.groovy-lang.org/semantics.html) — scope, variables, and language semantics.
+- [Gradle — A Groovy Build Script Primer](https://docs.gradle.org/current/userguide/groovy_build_script_primer.html) — how Groovy becomes a DSL for `Project`, methods/properties, locals, and closures.
+- [Gradle — Writing Build Scripts](https://docs.gradle.org/current/userguide/writing_build_scripts_intermediate.html) — script structure, local variables, extra properties, receivers/delegates, and configuration phases.
 
-**Điểm cần nhớ:** `def` khai báo biến local, method nhận tham số và có thể trả kết quả qua biểu thức cuối, closure có thể capture biến ngoài và cũng có implicit return. Trong Gradle, tên thuộc tính hoặc phương thức còn phụ thuộc **đối tượng DSL đang được cấu hình**. Khi biết scope và ranh giới giữa **giá trị Groovy** với **task/output của Gradle**, bạn sẽ giải thích và sửa được phần lớn lỗi thường gặp trong các script `.gradle`.
+**Key takeaway:** `def` declares local variables, methods accept parameters and can return results via their final expression, closures can capture outer variables and also have implicit returns. In Gradle, property or method names also depend on **the DSL object being configured**. Knowing scopes and the boundary between **Groovy values** and **Gradle tasks/outputs** enables you to explain and fix most common errors in `.gradle` scripts.

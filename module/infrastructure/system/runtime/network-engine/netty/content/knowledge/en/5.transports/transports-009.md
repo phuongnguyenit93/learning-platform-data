@@ -1,104 +1,104 @@
-# Chi phí chuyển ngữ cảnh, lời gọi hệ thống và khả năng tối ưu
+# Context-Switch Costs, System Calls, and Optimization Potential
 
-> **Chương:** Transport  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ bằng Netty, sử dụng EventLoop, Channel, pipeline, codec và các transport TCP/UDP; quản lý ByteBuf, reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** Transport  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients/servers with Netty using EventLoop, Channel, pipelines, codecs, and TCP/UDP transports; managing ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel testing, and avoiding EventLoop blocking.
 
-Một server Netty có thể nhận hàng chục nghìn kết nối nhưng vẫn chậm khi gửi những phản hồi nhỏ, liên tục flush, xử lý nghiệp vụ chặn EventLoop hoặc chuyển công việc qua lại giữa quá nhiều thread. Để tối ưu đúng, cần hiểu hai chi phí thường được nhắc chung nhưng **không phải một**: **lời gọi hệ thống (system call, syscall)** và **chuyển ngữ cảnh thực thi (context switch)**.
+A Netty server can accept tens of thousands of connections yet still crawl when sending tiny replies, flushing incessantly, running blocking business logic on the EventLoop, or bouncing work back and forth across too many threads. To optimize properly, you must distinguish two costs often lumped together that **are not the same**: **system calls (syscalls)** and **execution context switches**.
 
-Bài học đi từ cơ chế hệ điều hành tới transport của Netty, làm rõ điều gì thực sự gây chi phí, cách quan sát và các phương án tối ưu có thể kiểm chứng bằng số liệu.
+This lesson moves from operating system mechanisms to Netty's transport layer, clarifying what actually causes overhead, how to observe it, and optimization techniques verifiable with data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **chuyển từ user mode sang kernel mode** khi thực hiện syscall và **chuyển ngữ cảnh giữa các thread/task** do bộ lập lịch hệ điều hành.
-2. Giải thích vì sao blocking socket, Java NIO `Selector` và Netty `EventLoop` có đặc điểm sử dụng thread khác nhau.
-3. Nêu các syscall thường xuất hiện trong đường I/O TCP: `accept`, `read/recv`, `write/send`, `epoll_wait` hoặc các cơ chế poll tương đương.
-4. Hiểu vì sao một lần gọi `ctx.writeAndFlush()` **không tương ứng chắc chắn với một syscall hay một packet TCP**.
-5. Áp dụng các tối ưu có điều kiện: giảm blocking, gom ghi/flush, điều tiết producer, quản lý buffer, cân nhắc native transport và truyền file.
-6. Viết server Netty minh họa **gom `write` rồi `flush` theo đợt đọc**, kèm kiểm thử `EmbeddedChannel`.
-7. Thiết kế phép đo để đánh giá throughput, p95/p99 latency, CPU, số context switches, syscall, bộ nhớ và backlog mà không suy kết quả chỉ từ một chỉ số.
+1. Distinguish a **user-mode to kernel-mode transition** during a syscall from a **thread/task context switch** performed by the OS scheduler.
+2. Explain why blocking sockets, Java NIO `Selector`, and Netty `EventLoop` exhibit different thread usage characteristics.
+3. Identify syscalls commonly appearing on the TCP I/O path: `accept`, `read/recv`, `write/send`, `epoll_wait`, or equivalent poll mechanisms.
+4. Understand why a single `ctx.writeAndFlush()` call **does not strictly correspond to one syscall or one TCP packet**.
+5. Apply conditional optimizations: reducing blocking, batching writes/flushes, throttling producers, managing buffers, and evaluating native transports and file transfers.
+6. Write a Netty server demonstrating **write batching followed by flush per read batch**, along with `EmbeddedChannel` tests.
+7. Design measurements to evaluate throughput, p95/p99 latency, CPU, context switch counts, syscalls, memory, and backlog without drawing conclusions from a single metric.
 
-## 2. Đường đi của một yêu cầu mạng
+## 2. Path of a Network Request
 
-Giả sử client TCP gửi lệnh `PING\n` và server trả `PONG\n`. Ở mức tổng quát:
+Suppose a TCP client sends `PING\n` and the server replies `PONG\n`. At a high level:
 
 ```mermaid
 flowchart TD
-    A["Client gửi bytes TCP"] --> B["Kernel receive buffer của server"]
-    B --> C["Kernel báo I/O ready"]
-    C --> D["Netty EventLoop xử lý readiness"]
-    D --> E["Transport đọc bytes vào ByteBuf"]
+    A["Client sends TCP bytes"] --> B["Server kernel receive buffer"]
+    B --> C["Kernel signals I/O ready"]
+    C --> D["Netty EventLoop handles readiness"]
+    D --> E["Transport reads bytes into ByteBuf"]
     E --> F["Pipeline: frame decoder → business handler"]
     F --> G["Pipeline: encoder → outbound buffer"]
-    G --> H["Transport thử ghi xuống kernel"]
-    H --> I["Kernel send buffer → mạng → client"]
+    G --> H["Transport attempts write to kernel"]
+    H --> I["Kernel send buffer → network → client"]
 ```
 
-Những mũi tên này là **các giai đoạn logic**; một số được thực hiện trong cùng thread, có thể lặp lại nhiều lần và có hàng đợi ở giữa. Không thể nhìn sơ đồ rồi kết luận mỗi mũi tên là một syscall hay một context switch.
+These arrows represent **logical stages**; several run on the same thread, may repeat multiple times, and have queues in between. You cannot look at the diagram and conclude each arrow is one syscall or one context switch.
 
-Hai ranh giới quan trọng:
+Two critical boundaries:
 
-- **User space ↔ kernel space:** JVM/Netty yêu cầu kernel đọc/ghi socket hoặc chờ I/O, thông qua các API và syscall của nền tảng.
-- **Thread A ↔ thread B:** Bộ lập lịch CPU ngừng chạy một thread và khôi phục một thread khác, có thể do chờ, hết quantum, ưu tiên hay contention.
+- **User space ↔ kernel space:** the JVM/Netty asks the kernel to read/write sockets or wait for I/O through platform APIs and syscalls.
+- **Thread A ↔ thread B:** the CPU scheduler pauses one thread and resumes another, due to waiting, quantum expiration, priority, or contention.
 
-Một request có thể dẫn tới nhiều syscall nhưng **không cần chuyển ngữ cảnh sang thread khác** trên CPU. Ngược lại, một thread có thể bị chuyển ngữ cảnh giữa hai lần tính toán **mà không gọi syscall mạng**.
+One request may trigger multiple syscalls **without switching CPU context to another thread**. Conversely, a thread may be context-switched between two computations **without making any network syscall**.
 
-## 3. Mode switch khác context switch như thế nào?
+## 3. How Does a Mode Switch Differ from a Context Switch?
 
-### 3.1. System call và chuyển chế độ thực thi
+### 3.1. System calls and execution mode transitions
 
-Một **system call** là cách tiến trình yêu cầu chức năng kernel, chẳng hạn thao tác trên socket. Trên hệ thống hiện đại, việc gọi syscall thường bao gồm chuyển từ **user mode** sang **kernel mode**, xử lý công việc kernel rồi trả về user mode. Có thêm chi phí vào/ra kernel, kiểm tra đối số, cập nhật trạng thái socket, thao tác với buffer, đồng bộ và các cơ chế khác.
+A **system call** is how a process requests kernel functionality, such as socket operations. On modern systems, invoking a syscall typically involves transitioning from **user mode** to **kernel mode**, executing kernel work, and returning to user mode. This incurs kernel entry/exit overhead, argument validation, socket state updates, buffer operations, synchronization, and other mechanisms.
 
-**Chuyển user mode → kernel mode không nhất thiết là đổi thread.** Thread gọi `send` có thể tiếp tục chạy trên cùng CPU khi syscall trả về. Trong một số trường hợp nó bị chặn, được đánh thức hoặc bị preempt, lúc ấy mới có thể có context switch lập lịch.
+**Transitioning user mode → kernel mode does not necessarily mean switching threads.** The thread calling `send` can keep running on the same CPU once the syscall returns. Only when it blocks, wakes up, or gets preempted might a scheduler context switch occur.
 
-Ví dụ:
+Example:
 
 ```text
-Thread Netty A ở user mode
-    │ gọi write(...) → kernel mode
-    ├─ kernel chấp nhận n byte vào send buffer
-    └─ syscall trả về → user mode, vẫn Thread A
+Netty Thread A in user mode
+    │ calls write(...) → kernel mode
+    ├─ kernel accepts n bytes into send buffer
+    └─ syscall returns → user mode, still Thread A
 ```
 
-Trong một đường ghi socket non-blocking, nếu kernel tạm thời chưa nhận thêm byte, lệnh ghi có thể trả về kết quả “would block” mà không chờ lâu. Netty giữ phần byte chưa ghi hết và thử tiếp khi điều kiện writable phù hợp.
+In a non-blocking socket write path, if the kernel cannot temporarily accept more bytes, the write may return "would block" without waiting long. Netty holds the remaining unwritten bytes and retries when writable readiness permits.
 
-### 3.2. Context switch của thread
+### 3.2. Thread context switch
 
-**Context switch** theo nghĩa lập lịch xảy ra khi CPU chuyển sang chạy một thread/task khác. Hệ điều hành phải lưu/khôi phục trạng thái cần thiết; hiệu ứng lên cache/TLB, khả năng định vị CPU, lock contention và scheduler cũng có thể góp phần tạo chi phí.
+A scheduling **context switch** occurs when the CPU switches to running another thread/task. The operating system must save/restore required state; cache/TLB effects, CPU affinity, lock contention, and scheduler overhead can also contribute to cost.
 
-Có nhiều nguyên nhân:
+Common causes include:
 
-- Thread blocking trên đọc socket, lock, đợi điều kiện hoặc I/O.
-- Hết thời lượng chạy hoặc thread ưu tiên cao hơn được lập lịch.
-- Nhiều thread cạnh tranh CPU hoặc bị đánh thức quá thường xuyên.
-- Ứng dụng chuyển việc sang pool khác rồi chờ kết quả hoặc phải phối hợp qua queue.
+- Thread blocking on socket reads, locks, condition waits, or I/O.
+- Time slice expiring or a higher-priority thread being scheduled.
+- Many threads competing for CPU or waking up too frequently.
+- Application offloading work to another pool and waiting for results or coordinating across queues.
 
-**Không phải mọi context switch đều do syscall**, và số context switches thấp hơn chưa chắc hiệu năng tốt hơn: một chương trình có thể “giảm” context switch bằng cách busy spin và lãng phí CPU.
+**Not every context switch is caused by a syscall**, and fewer context switches do not guarantee better performance: a program can "reduce" context switches by busy-spinning and wasting CPU.
 
-### 3.3. Bảng phân biệt
+### 3.3. Comparison table
 
-| Đặc điểm | Gọi syscall / user–kernel transition | Thread context switch |
+| Aspect | Syscall / user–kernel transition | Thread context switch |
 | --- | --- | --- |
-| Điều gì xảy ra? | Thread yêu cầu kernel thực hiện một thao tác | CPU tạm dừng một thread và chạy thread khác |
-| Có đổi thread? | Không bắt buộc | Có |
-| Ví dụ | `recv`, `send`, `epoll_wait` | Thread blocking, preempt, cạnh tranh CPU |
-| Chi phí chủ yếu | Vào/ra kernel, kiểm tra và thao tác I/O, copy, bookkeeping | Scheduler, lưu/khôi phục trạng thái, mất locality/cache, contention |
-| Có thể xảy ra đồng thời? | Có; syscall blocking thường dẫn đến thread ngủ/chuyển lịch | Có thể xảy ra độc lập với lời gọi socket |
-| Cách giảm trong Netty | Gom các tác vụ I/O hợp lý; dùng buffer/transport phù hợp | Tránh blocking EventLoop, giới hạn pool và bàn giao thread không cần thiết |
-| Cách đánh giá | Theo dõi syscall và thời gian I/O | Theo dõi voluntary/involuntary context switches, runnable/blocked time |
+| What happens? | Thread asks kernel to perform an operation | CPU pauses one thread and runs another |
+| Does thread change? | Not necessarily | Yes |
+| Examples | `recv`, `send`, `epoll_wait` | Thread blocking, preemption, CPU contention |
+| Primary costs | Kernel entry/exit, validation and I/O ops, copies, bookkeeping | Scheduler, saving/restoring state, cache locality loss, contention |
+| Can they happen together? | Yes; blocking syscalls often cause thread sleep/rescheduling | Can happen independently of socket calls |
+| How to reduce in Netty | Batch I/O operations sensibly; use suitable buffers/transports | Avoid blocking EventLoop, bound pools, avoid unnecessary thread handoffs |
+| How to measure | Track syscalls and I/O time | Track voluntary/involuntary context switches, runnable/blocked time |
 
-> Không có một con số cố định như “một context switch luôn mất X micro giây”. Độ trễ phụ thuộc CPU, kernel, tải, cache, tính năng bảo vệ, vị trí NUMA và kiểu chuyển ngữ cảnh. Benchmark một máy khác không thay được phép đo trên môi trường ứng dụng.
+> There is no fixed constant such as "a context switch always takes X microseconds." Latency depends on CPU, kernel, load, caches, mitigation features, NUMA topology, and switch type. A benchmark on a different machine cannot substitute for measuring in your application's environment.
 
-## 4. Ba cách tổ chức thread phục vụ kết nối
+## 4. Three Ways to Organize Threads Serving Connections
 
-### 4.1. Blocking I/O: dễ hiểu nhưng có chi phí khi số kết nối lớn
+### 4.1. Blocking I/O: simple to understand, costly at high connection counts
 
-Một server blocking đơn giản có thể cấp một thread cho mỗi socket và chờ `InputStream.read(...)`:
+A simple blocking server can dedicate one thread per socket and wait on `InputStream.read(...)`:
 
 ```java
 while (true) {
-    int n = input.read(buffer); // Có thể đợi đến khi có dữ liệu hoặc EOF.
+    int n = input.read(buffer); // May block until data or EOF arrives.
     if (n == -1) {
         break;
     }
@@ -106,131 +106,131 @@ while (true) {
 }
 ```
 
-Ưu điểm là luồng điều khiển tuần tự, dễ viết. Với lượng kết nối lớn, nhiều thread bị chặn gây áp lực lên stack memory, lập lịch, cấu trúc kernel và wakeup. Tuy nhiên, **blocking I/O không mặc nhiên kém trong mọi trường hợp**: với số kết nối nhỏ, công việc CPU/DB nặng hoặc thread ảo ở các phiên bản Java phù hợp, đánh đổi có thể khác. Phải đo theo workload thực tế.
+The advantage is sequential, easy-to-write control flow. At large connection counts, many blocked threads strain stack memory, scheduling, kernel structures, and wakeups. However, **blocking I/O is not inherently inferior in all scenarios**: with few connections, heavy CPU/DB work, or virtual threads on appropriate Java versions, the trade-offs differ. Measure under realistic workloads.
 
-### 4.2. Java NIO Selector: một thread quan sát nhiều socket
+### 4.2. Java NIO Selector: one thread monitors many sockets
 
-`Selector` theo dõi nhiều channel non-blocking. Vòng lặp kiểu Reactor:
+`Selector` monitors many non-blocking channels. Reactor-style loop:
 
 ```java
 while (running) {
-    selector.select();               // Chờ readiness.
+    selector.select();               // Wait for readiness.
     for (SelectionKey key : selector.selectedKeys()) {
         if (key.isReadable()) {
-            // Gọi SocketChannel.read(...) non-blocking.
+            // Non-blocking SocketChannel.read(...).
         }
         if (key.isWritable()) {
-            // Tiếp tục ghi dữ liệu còn pending.
+            // Continue writing pending data.
         }
     }
-    selector.selectedKeys().clear();  // Mã khung minh họa; thực tế chú ý remove từng key.
+    selector.selectedKeys().clear();  // Illustrative skeleton; real code removes each key.
 }
 ```
 
-Đoạn trên là **pseudocode**, lược bỏ đăng ký, quản lý lỗi, accept, điều kiện key hợp lệ và buffering. Một thread có thể chờ nhiều socket thay vì mỗi socket phải giữ một thread blocking riêng.
+This is **pseudocode**, omitting registration, error handling, accept, key validity checks, and buffering. One thread can wait on many sockets instead of keeping a dedicated blocking thread per socket.
 
-Ở Linux, các cơ chế như `epoll` cho phép chờ sự kiện sẵn sàng; macOS/BSD có `kqueue`. Thư viện như Netty tổ chức polling, I/O và pipeline nhằm giảm công việc thủ công của lập trình viên.
+On Linux, mechanisms like `epoll` wait for ready events; macOS/BSD have `kqueue`. Libraries like Netty organize polling, I/O, and pipelines to spare developers manual boilerplate.
 
-### 4.3. Netty EventLoop: multiplex nhiều Channel
+### 4.3. Netty EventLoop: multiplexing many Channels
 
-`Netty EventLoopGroup` quản lý các EventLoop. Với Netty 4.x trên NIO/epoll/kqueue, trong trường hợp thông thường:
+`Netty EventLoopGroup` manages EventLoops. In Netty 4.x on NIO/epoll/kqueue, typically:
 
-- Server channel lắng nghe kết nối; các child `SocketChannel` được đăng ký với worker EventLoop.
-- Một worker EventLoop có thể quản lý nhiều Channel.
-- EventLoop xử lý readiness và những task thuộc Channel; khi cần, nó gọi read/write không chặn ở transport.
-- Các callback của handler không được chặn lâu, vì các Channel khác trên cùng EventLoop sẽ chậm theo.
-- `ChannelFuture` thông báo kết quả thao tác bất đồng bộ trong Netty; sự tồn tại của future không tự biến transport readiness thành Proactor.
+- The server channel listens for connections; child `SocketChannel`s are registered with worker EventLoops.
+- One worker EventLoop can manage many Channels.
+- The EventLoop handles readiness and Channel tasks; when needed, it invokes non-blocking reads/writes on the transport.
+- Handler callbacks must not block long, because other Channels on the same EventLoop slow down too.
+- `ChannelFuture` signals completion of an asynchronous Netty operation; the existence of a future does not turn a readiness-based transport into Proactor.
 
 ```text
-Worker EventLoop #1 (một thread)
-    Channel A: đọc socket → decode → handle → xếp response
-    Channel B: xử lý readiness ghi
-    Channel C: chạy task lên lịch
-    Channel A: thử ghi các byte còn pending
+Worker EventLoop #1 (one thread)
+    Channel A: read socket → decode → handle → queue response
+    Channel B: handle write readiness
+    Channel C: run scheduled task
+    Channel A: attempt writing pending bytes
     ...
 
 Worker EventLoop #2
     Channel D, E, F, ...
 ```
 
-Một EventLoop **không bỏ được syscall**. Nó giúp chia sẻ thread và điều phối I/O, thường giảm nhu cầu thread-per-connection và việc block chờ trên nhiều thread. Hiệu quả thực tế còn phụ thuộc transport, luồng dữ liệu, nghiệp vụ và kích thước message.
+An EventLoop **does not eliminate syscalls**. It enables thread sharing and I/O coordination, typically reducing thread-per-connection demand and blocking waits across many threads. Actual effectiveness depends on transport, data flow, business logic, and message size.
 
-## 5. Những lời gọi hệ thống liên quan đường TCP
+## 5. System Calls Related to the TCP Path
 
-Danh sách dưới mô tả một số lời gọi thường gặp, nhất là trên Linux. Ứng dụng Netty không gọi tất cả tên syscall trực tiếp từ Java; JDK/native transport sử dụng API và đường thực thi phù hợp với nền tảng.
+The list below describes common calls, especially on Linux. Netty applications do not invoke all syscall names directly from Java; the JDK/native transport uses platform-appropriate APIs and execution paths.
 
-| Thao tác | Ý nghĩa | Ví dụ ở Netty |
+| Operation | Meaning | Example in Netty |
 | --- | --- | --- |
-| `socket`, `bind`, `listen` | Tạo và chuẩn bị server socket | Khởi động `ServerBootstrap` |
-| `accept` / `accept4` | Chấp nhận kết nối mới | Sự kiện accept trên server channel |
-| `epoll_ctl` / `kevent` / đăng ký NIO | Theo dõi/thay đổi quan tâm sự kiện | Đăng ký Channel; bật/tắt quan tâm writable |
-| `epoll_wait` / `kevent` / chọn sự kiện | Chờ/thu thập readiness | EventLoop polling |
-| `read`, `recv`, `recvmsg` | Đọc byte vào buffer từ socket | Transport đọc dữ liệu trước khi phát `channelRead` |
-| `write`, `send`, `writev`, `sendmsg` | Chuyển byte tới socket/kernel | Transport thực hiện phần write/flush |
-| `sendfile` (khi được hỗ trợ) | Truyền dữ liệu từ file tới socket qua đường kernel phù hợp | `FileRegion` / `DefaultFileRegion` trong trường hợp áp dụng |
-| `close`, `shutdown` | Đóng kết nối/tài nguyên | `channel.close()`, shutdown nhóm EventLoop |
+| `socket`, `bind`, `listen` | Create and prepare server socket | Starting `ServerBootstrap` |
+| `accept` / `accept4` | Accept new connection | Accept event on server channel |
+| `epoll_ctl` / `kevent` / NIO registration | Monitor/update event interests | Registering Channel; toggling write interest |
+| `epoll_wait` / `kevent` / select | Wait for/collect readiness | EventLoop polling |
+| `read`, `recv`, `recvmsg` | Read bytes from socket into buffer | Transport reads data before firing `channelRead` |
+| `write`, `send`, `writev`, `sendmsg` | Transfer bytes to socket/kernel | Transport executes write/flush |
+| `sendfile` (when supported) | Transfer file data to socket via kernel path | `FileRegion` / `DefaultFileRegion` where applicable |
+| `close`, `shutdown` | Close connection/resources | `channel.close()`, EventLoop group shutdown |
 
-Cách map từ mỗi API Netty đến syscall có thể khác giữa transport NIO, epoll, kqueue, nền tảng và phiên bản. Không thể lấy số lần `ctx.write(...)` rồi coi đó là số syscall `send`.
+How each Netty API maps to syscalls can differ across NIO, epoll, kqueue, platforms, and versions. You cannot take the count of `ctx.write(...)` calls and treat it as the count of `send` syscalls.
 
-### 5.1. Ghi một phần không có nghĩa có lỗi
+### 5.1. Partial write does not mean an error
 
-TCP socket non-blocking có thể chỉ tiếp nhận **một phần** buffer vì kernel send buffer hoặc giới hạn I/O. Nếu cần ghi 16 KiB mà transport chỉ chuyển được 4 KiB, Netty phải giữ 12 KiB còn pending để tiếp tục ở thời điểm thích hợp.
+A non-blocking TCP socket may accept only **part** of a buffer due to kernel send buffer or I/O limits. If 16 KiB must be written and the transport pushes only 4 KiB, Netty retains the remaining 12 KiB pending to continue at an appropriate time.
 
-Ứng dụng:
+Application rules:
 
-- Không tự gọi `writeAndFlush` lần nữa cho **cùng một message** chỉ vì thấy transport chưa gửi hết; Netty quản lý pending write khi nó đã nhận ownership.
-- Theo dõi `ChannelFuture` để biết thao tác Netty hoàn tất/thất bại.
-- Không kết luận future thành công nghĩa bên nhận đã đọc hoặc xử lý. Muốn bảo đảm nghiệp vụ, giao thức cần ACK/response.
+- Do not call `writeAndFlush` again for **the same message** just because the transport hasn't finished sending it; Netty manages pending writes once it holds ownership.
+- Monitor `ChannelFuture` to track Netty operation completion/failure.
+- Do not conclude a succeeded future means the receiver read or processed it. Business confirmation requires a protocol-level ACK/response.
 
-### 5.2. “Có byte để đọc” khác “đã có message”
+### 5.2. "Bytes available to read" differs from "message arrived"
 
-`channelRead` có thể nhận byte theo bất kỳ phân mảnh/gộp nào của TCP. Không được giả định mỗi lần `recv` hay `channelRead` là một request. `LineBasedFrameDecoder`, `LengthFieldBasedFrameDecoder` hoặc codec có trạng thái cần biến byte stream thành message hoàn chỉnh trước handler nghiệp vụ.
+`channelRead` can receive bytes in any TCP fragmentation or coalescing pattern. Never assume each `recv` or `channelRead` is one request. `LineBasedFrameDecoder`, `LengthFieldBasedFrameDecoder`, or stateful codecs must turn the byte stream into complete messages before business handlers run.
 
-### 5.3. Không giữ `OP_WRITE` hoạt động vô điều kiện
+### 5.3. Do not keep `OP_WRITE` enabled unconditionally
 
-Socket thường writable khi send buffer còn chỗ. Nếu cứ theo dõi writable dù không có dữ liệu pending, event loop dựa readiness có thể nhận sự kiện liên tục và chạy nóng. Netty transport quản lý việc quan tâm writable trong cơ chế ghi của Channel; code ứng dụng thông thường chỉ cần dùng API Netty, không trực tiếp thao tác `SelectionKey`.
+Sockets are usually writable whenever the send buffer has room. Leaving write-readiness enabled when no pending data exists can cause readiness-based event loops to wake continuously and spin hot. Netty's transport manages write interest internally within the Channel's write machinery; normal application code just uses Netty APIs without touching `SelectionKey` directly.
 
-## 6. Điều gì thực sự tốn chi phí trên đường gửi/nhận?
+## 6. What Actually Costs Time on the Send/Receive Path?
 
-Chi phí của một request mạng không chỉ là syscall hoặc scheduler:
+The cost of a network request is not just syscalls or the scheduler:
 
 ```text
-Tổng thời gian quan sát bởi client
-≈ thời gian mạng + queue kernel + queue Netty
-  + chờ CPU/EventLoop + decode/encode + nghiệp vụ
-  + chờ dịch vụ phụ thuộc + thời gian phản hồi
+Total time observed by client
+≈ network time + kernel queue + Netty queue
+  + CPU/EventLoop wait + decode/encode + business logic
+  + dependent service wait + response time
 ```
 
-Đây là **cách phân tích theo thành phần**, không phải phép cộng các đại lượng độc lập tuyệt đối: các pha có thể overlap, và một số thời gian chờ lồng vào nhau.
+This is a **component-wise breakdown**, not a sum of strictly independent quantities: phases can overlap, and waits can nest.
 
-| Nguồn chi phí | Cơ chế | Dấu hiệu đáng tìm |
+| Cost source | Mechanism | Signals to look for |
 | --- | --- | --- |
-| Tần suất syscall cao | Nhiều message nhỏ, ghi/flush quá thường xuyên | CPU kernel tăng; nhiều thao tác send/write |
-| Nhiều thread chuyển lịch | Blocking I/O, offload không hợp lý, contention | Context switches tăng; tail latency dao động |
-| Copy dữ liệu | Giữa heap/direct buffer, encoder, TLS hoặc kernel | CPU/memory bandwidth, allocations tăng |
-| Allocation và GC | Tạo buffer/object quá nhiều, giữ message dài | GC pause, heap pressure, direct memory |
-| Lock và queue contention | Producer/consumer chạy nhiều pool, đồng bộ quá mức | CPU contention, queue time cao |
-| Quá tải outbound | Peer đọc chậm, producer tạo nhanh | `isWritable()` false, pending bytes tăng |
-| Decoder xử lý nặng | Parse lớn, nén/giải nén, định dạng phức tạp | EventLoop latency, CPU handler |
-| Network/peer | RTT, packet loss, cửa sổ TCP nhỏ, receiver chậm | Retransmits, Send-Q/Recv-Q, throughput thấp |
+| High syscall rate | Many tiny messages, flushing too frequently | Higher kernel CPU; many send/write ops |
+| Heavy thread scheduling | Blocking I/O, poor offloading, contention | Rising context switches; fluctuating tail latency |
+| Data copies | Between heap/direct buffers, encoders, TLS, or kernel | CPU/memory bandwidth, rising allocations |
+| Allocation and GC | Creating too many buffers/objects, holding messages long | GC pauses, heap pressure, direct memory growth |
+| Lock and queue contention | Producers/consumers across pools, excessive synchronization | CPU contention, high queue time |
+| Outbound overload | Slow-reading peer, fast producer | `isWritable()` false, pending bytes growing |
+| Heavy decoders | Large parses, compression/decompression, complex formats | EventLoop latency, handler CPU |
+| Network/peer | RTT, packet loss, small TCP window, slow receiver | Retransmits, Send-Q/Recv-Q, low throughput |
 
-Tối ưu nên xử lý **nút thắt được đo**. Ví dụ tiết kiệm vài syscall ít có tác dụng nếu 90% thời gian đang chờ database.
+Optimization should target **measured bottlenecks**. For instance, saving a few syscalls helps little if 90% of time is spent waiting on a database.
 
-## 7. Tối ưu thứ nhất: giữ EventLoop không bị chặn
+## 7. Optimization One: Keep the EventLoop Unblocked
 
-Đây thường là quyết định quan trọng hơn các tối ưu vi mô. Handler không nên thực hiện `Thread.sleep()`, gọi database đồng bộ, file I/O chặn hoặc chờ `future.sync()` trên chính EventLoop.
+This is usually more impactful than micro-optimizations. Handlers must not call `Thread.sleep()`, synchronous database queries, blocking file I/O, or `future.sync()` on the EventLoop itself.
 
-Nếu một EventLoop đang phục vụ 2.000 Channel, chỉ một handler chặn 100 ms cũng có thể làm nhiều Channel chờ 100 ms hoặc hơn tùy queue/tải. Tăng số EventLoop để che giấu blocking có thể tăng số thread, contention mà chưa giải quyết nguyên nhân.
+If an EventLoop serves 2,000 Channels, even a single handler blocking for 100 ms can stall many Channels for 100 ms or more depending on queues/load. Adding EventLoop threads to mask blocking increases threads and contention without fixing the root cause.
 
-Thứ tự giải pháp:
+Order of solutions:
 
-1. Ưu tiên client I/O bất đồng bộ cho database/HTTP/service nếu phù hợp.
-2. Dùng executor riêng **có giới hạn** cho công việc blocking, kèm giới hạn số task và queue.
-3. Đối với trạng thái gắn với Channel, đưa kết quả trở lại `ctx.executor().execute(...)` khi cần bảo toàn quy ước EventLoop.
-4. Giữ `ByteBuf` an toàn: chuyển sang dữ liệu độc lập hoặc `retain()/release()` có kiểm soát nếu giao việc cho thread khác.
-5. Đo thời gian chờ executor/queue và xử lý timeout; không tạo queue vô hạn.
+1. Prefer asynchronous I/O clients for databases/HTTP/services when appropriate.
+2. Use a dedicated **bounded** executor for blocking work, with caps on both tasks and queue depth.
+3. For Channel-tied state, route results back via `ctx.executor().execute(...)` when EventLoop confinement must be preserved.
+4. Handle `ByteBuf` safely: copy to independent data or use controlled `retain()/release()` when crossing threads.
+5. Measure executor/queue wait times and enforce timeouts; never create unbounded queues.
 
-Ví dụ ý tưởng (các biến và service do ứng dụng cung cấp):
+Conceptual example (variables and services provided by the app):
 
 ```java
 CompletableFuture
@@ -250,47 +250,47 @@ CompletableFuture
     );
 ```
 
-Đoạn này chỉ minh họa **hướng điều phối**. Cần giới hạn queue, giữ đúng ordering nếu protocol yêu cầu và xử lý trường hợp executor từ chối task. Offload cũng có chi phí: queue, wakeup, đồng bộ và có thể tăng context switches. Chỉ offload khi tổng thể mang lại lợi ích.
+This snippet only illustrates **coordination flow**. You must bound queues, preserve ordering if required by the protocol, and handle executor rejection. Offloading also has costs: queues, wakeups, synchronization, and potentially more context switches. Offload only when it produces a net benefit.
 
-## 8. Tối ưu thứ hai: gom `write` và `flush` hợp lý
+## 8. Optimization Two: Batching `write` and `flush` Sensibly
 
-### 8.1. Vì sao flush từng message có thể đắt?
+### 8.1. Why flushing every single message can be expensive
 
-`ctx.write(msg)` chuyển message qua outbound pipeline và chuẩn bị gửi; `ctx.flush()` yêu cầu transport đẩy dữ liệu đang chờ. `ctx.writeAndFlush(msg)` kết hợp cả hai.
+`ctx.write(msg)` passes a message through the outbound pipeline and stages it; `ctx.flush()` asks the transport to push pending data out. `ctx.writeAndFlush(msg)` combines both.
 
-Gọi `writeAndFlush` cho từng message nhỏ có thể tạo nhiều hoạt động outbound và nhiều lần thử ghi khi tải lớn. Tuy vậy:
+Calling `writeAndFlush` for every tiny message can generate heavy outbound activity and repeated write attempts under high load. However:
 
-- Một lần `writeAndFlush` **không bảo đảm** một syscall.
-- Nhiều lần `writeAndFlush` không bảo đảm tạo đúng từng ấy packet TCP.
-- Netty, kernel, TCP stack, khả năng ghi và các encoder đều có thể ảnh hưởng cách gộp dữ liệu.
-- Gom quá nhiều làm tăng **thời gian chờ trước khi phát** và nhu cầu bộ nhớ.
+- One `writeAndFlush` **does not guarantee** one syscall.
+- Multiple `writeAndFlush` calls do not guarantee producing that exact number of TCP packets.
+- Netty, the kernel, the TCP stack, writability, and encoders all affect how data coalesces.
+- Over-batching increases **wait time before transmission** and memory demand.
 
-Một cách cân bằng là gom một đợt message rồi flush ở mốc rõ ràng, ví dụ tại `channelReadComplete` hoặc theo ngưỡng số byte/thời gian.
+A balanced approach batches messages and flushes at clear boundaries, such as `channelReadComplete` or byte/time thresholds.
 
-### 8.2. Timeline so sánh
+### 8.2. Comparison timeline
 
 ```text
-Phương án A: flush từng response
+Approach A: flush every response
   read msg1 → writeAndFlush(response1)
   read msg2 → writeAndFlush(response2)
   read msg3 → writeAndFlush(response3)
 
-Phương án B: gom response theo đợt đọc
+Approach B: batch responses per read burst
   read msg1 → write(response1)
   read msg2 → write(response2)
   read msg3 → write(response3)
   channelReadComplete → flush()
 ```
 
-Phương án B có thể giảm số đợt flush và cho phép transport tận dụng thao tác ghi gộp, nhưng không phải luôn tốt: với request/response cực nhạy độ trễ, chờ tới cuối đợt có thể tăng latency. Cần đo p95/p99 cùng throughput, không chỉ đếm số flush.
+Approach B can reduce flush invocations and let the transport leverage batched writes, yet is not always superior: for ultra-latency-sensitive request/response traffic, waiting until the end of a burst can raise latency. Measure p95/p99 alongside throughput, not merely flush counts.
 
-### 8.3. Netty có thể gom nhiều ByteBuf khi ghi
+### 8.3. Netty can coalesce multiple ByteBufs on write
 
-Tùy transport và loại buffer, Netty có thể dùng cơ chế **gathering write** (ví dụ `writev`/vector I/O) để chuyển nhiều vùng bộ nhớ trong một thao tác kernel. Đây là tối ưu cho **đường ghi bytes**, không gộp ngữ nghĩa message. Chỉ nên kỳ vọng kết quả sau khi quan sát cùng workload và transport cụ thể.
+Depending on transport and buffer type, Netty can use **gathering writes** (e.g., `writev`/vectored I/O) to pass multiple memory regions in one kernel call. This optimizes **the byte-write path**, not message semantics. Expect results only after measuring with your specific workload and transport.
 
-### 8.4. Ví dụ TCP server: gom write theo lần đọc
+### 8.4. TCP server example: batching writes per read burst
 
-Ví dụ sau dùng Netty 4.x, Java, giao thức một dòng UTF-8 kết thúc bằng `\n`. Server phản hồi `ACK: <line>\n`. Phần `ReplyHandler` gọi `write` cho từng dòng và `flush` ở `channelReadComplete`.
+The example below uses Netty 4.x, Java, and a UTF-8 line protocol ending with `\n`. The server replies `ACK: <line>\n`. `ReplyHandler` calls `write` per line and `flush` in `channelReadComplete`.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -344,14 +344,14 @@ public final class BatchedFlushServer {
             extends SimpleChannelInboundHandler<String> {
         @Override
         protected void channelRead0(ChannelHandlerContext ctx, String line) {
-            // Đưa response qua StringEncoder; chưa yêu cầu flush ngay.
+            // Send response through StringEncoder without requesting immediate flush.
             ctx.write("ACK: " + line + "\n")
                .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
         }
 
         @Override
         public void channelReadComplete(ChannelHandlerContext ctx) {
-            // Một lần flush cho các response đã xếp trong đợt đọc.
+            // Single flush for responses queued during this read burst.
             ctx.flush();
             ctx.fireChannelReadComplete();
         }
@@ -359,7 +359,7 @@ public final class BatchedFlushServer {
         @Override
         public void exceptionCaught(ChannelHandlerContext ctx,
                                     Throwable cause) {
-            // Xử lý lỗi ví dụ: đóng Channel và hủy pending writes khi phù hợp.
+            // Example error handling: close Channel and cancel pending writes if appropriate.
             cause.printStackTrace();
             ctx.close();
         }
@@ -367,21 +367,21 @@ public final class BatchedFlushServer {
 }
 ```
 
-**Giải thích những lựa chọn quan trọng:**
+**Explaining key choices:**
 
-- `LineBasedFrameDecoder` giữ lại byte chưa đủ dòng và tách message khi có newline; nó cũng giới hạn frame ở 8192 byte.
-- `StringDecoder` biến payload thành `String`, `StringEncoder` biến response thành byte UTF-8.
-- `StringEncoder` phải nằm trước `ReplyHandler` vì `ctx.write(...)` bắt đầu tìm outbound handler từ **phía trước context hiện tại**.
-- `channelReadComplete` đánh dấu kết thúc **đợt đọc inbound hiện tại**, không phải “client gửi xong toàn bộ request mãi mãi” và không phải ACK mạng. Listener `CLOSE_ON_FAILURE` đóng Channel nếu thao tác write thất bại sau khi được flush.
-- `bind().sync()` và `closeFuture().sync()` chạy ở `main`; code này không gọi `sync()` trong EventLoop callback.
-- Nếu ứng dụng chỉ xử lý request bằng task async và kết quả đến **sau `channelReadComplete`**, không thể chờ tới sự kiện đọc tiếp theo để flush: khi kết quả async sẵn sàng, phải có flush riêng hoặc bộ lập lịch flush rõ ràng.
-- Nếu gửi unsolicited push/stream data mà không có inbound read, cũng phải flush theo timer, kích thước đợt hoặc logic thích hợp. Không được để message chờ vô hạn.
+- `LineBasedFrameDecoder` buffers partial lines and splits messages on newlines; it also caps frames at 8192 bytes.
+- `StringDecoder` turns payloads into `String`; `StringEncoder` turns responses into UTF-8 bytes.
+- `StringEncoder` must precede `ReplyHandler` because `ctx.write(...)` begins searching for outbound handlers **backward from the current context**.
+- `channelReadComplete` marks the end of **the current inbound read batch**, not "the client finished sending forever" and not a network ACK. `CLOSE_ON_FAILURE` closes the Channel if a write fails after flushing.
+- `bind().sync()` and `closeFuture().sync()` run on `main`; this code does not call `sync()` inside EventLoop callbacks.
+- If the app processes requests in async tasks and results arrive **after `channelReadComplete`**, you cannot wait for the next read event to flush: when async results complete, trigger an explicit flush or a clear flush scheduler.
+- If sending unsolicited push/stream data without inbound reads, you must also flush via timers, batch sizes, or suitable logic. Never leave messages waiting indefinitely.
 
-Trong server demo, ghi log tại `main` là đủ; tránh log đồng bộ cho mỗi message trong callback EventLoop ở bài đo hiệu năng.
+In the demo server, logging at `main` suffices; avoid synchronous per-message logging inside EventLoop callbacks during performance tests.
 
-### 8.5. Test đường đi qua codec và gom flush
+### 8.5. Testing codec path and batched flush
 
-Dùng `EmbeddedChannel` để kiểm chứng logic handler/pipeline mà không mở socket TCP:
+Use `EmbeddedChannel` to verify handler/pipeline logic without opening TCP sockets:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -437,60 +437,60 @@ class BatchedFlushServerTest {
 }
 ```
 
-`EmbeddedChannel` kiểm tra rằng decoder tách hai dòng và handler trả hai phản hồi đúng sau đợt đọc. Nó **không xác nhận** transport thật đã thực hiện bao nhiêu syscall, có dùng `writev` hay client nhận bao nhiêu TCP packet. Những điều đó phải đo với một server/client TCP thật và công cụ hệ điều hành.
+`EmbeddedChannel` verifies that the decoder splits two lines and the handler emits two replies properly after the read batch. It **does not verify** how many syscalls a real transport made, whether `writev` was used, or how many TCP packets the client received. Those require testing with a real TCP server/client and OS tools.
 
-## 9. Tối ưu thứ ba: phân bổ và sao chép ByteBuf
+## 9. Optimization Three: ByteBuf Allocation and Copying
 
-`ByteBuf` của Netty là bộ đệm nhị phân có các đặc điểm quan trọng: chỉ số đọc/ghi, khả năng dùng direct memory, pooling và **reference counting**.
+Netty's `ByteBuf` is a binary buffer with key characteristics: read/write indices, optional direct memory, pooling, and **reference counting**.
 
-### 9.1. Heap buffer và direct buffer
+### 9.1. Heap buffers and direct buffers
 
-- **Heap ByteBuf** lưu dữ liệu trong Java heap, gần với object JVM và được GC quản lý.
-- **Direct ByteBuf** dùng bộ nhớ ngoài heap; trong những đường I/O nhất định có thể giảm việc copy từ heap sang vùng bộ nhớ thích hợp cho native I/O.
-- **Pooled ByteBuf** tái sử dụng vùng nhớ, giúp giảm số allocation/frees khi tải lớn, đổi lại cần quản lý vòng đời chặt chẽ và có thể giữ một lượng bộ nhớ được dành sẵn.
+- **Heap ByteBuf** stores data inside the Java heap, close to JVM objects and managed by GC.
+- **Direct ByteBuf** uses off-heap memory; on certain I/O paths it can avoid copying between Java heap and native-I/O-friendly memory regions.
+- **Pooled ByteBuf** reuses memory chunks, reducing allocations/frees under heavy load, at the cost of strict lifecycle management and potentially keeping memory pre-reserved.
 
-Direct/pooling **không mặc nhiên nhanh hơn** với mọi message. Có thêm chi phí khi access, chuyển đổi, dữ liệu nhỏ, bộ nhớ phân mảnh, GC hoặc áp lực native memory; hiệu quả còn tùy transport và codec.
+Direct/pooling **is not automatically faster** for every message. Costs exist in access, conversion, tiny payloads, memory fragmentation, GC, or native memory pressure; effectiveness also depends on transport and codecs.
 
-### 9.2. Ownership và reference count
+### 9.2. Ownership and reference counts
 
-Một số decoder/handler của Netty sẽ release buffer theo hợp đồng khi message đã được tiêu thụ. Nếu tự xây handler:
+Some Netty decoders/handlers release buffers by contract once a message is consumed. When writing custom handlers:
 
-| Tình huống | Cách xử lý |
+| Situation | Handling |
 | --- | --- |
-| Nhận `ByteBuf`, xử lý hết, không forward | Release đúng một lần khi đã sở hữu và xử lý xong |
-| Forward bằng `ctx.fireChannelRead(msg)` | Chuyển quyền sở hữu cho handler phía sau, không release sớm |
-| Dùng `SimpleChannelInboundHandler<ByteBuf>` mặc định | Message được auto-release sau `channelRead0`; đừng tự release lần nữa |
-| Đưa buffer tới worker ngoài EventLoop | Copy dữ liệu độc lập hoặc `retain()` rồi release tương ứng |
-| Dùng `slice()/duplicate()` | Thường chia sẻ backing memory/reference count, không mặc nhiên có ownership độc lập |
-| Tạo outbound ByteBuf và bàn giao thành công cho Netty write | Netty tiếp quản vòng đời; không tự release thêm cùng buffer |
+| Receive `ByteBuf`, finish processing, do not forward | Release exactly once when owned and done |
+| Forward via `ctx.fireChannelRead(msg)` | Transfers ownership to downstream handler; do not release early |
+| Using default `SimpleChannelInboundHandler<ByteBuf>` | Message is auto-released after `channelRead0`; do not release again |
+| Pass buffer to worker outside EventLoop | Copy into independent data or `retain()` then release correspondingly |
+| Using `slice()/duplicate()` | Typically shares backing memory/reference count; does not automatically grant independent ownership |
+| Create outbound ByteBuf and hand it off to Netty write | Netty assumes lifecycle ownership; do not release that same buffer again |
 
-Một buffer bị leak có thể làm tăng direct memory; một buffer bị release quá sớm gây lỗi sử dụng dữ liệu đã giải phóng. Tối ưu allocation nhưng làm sai reference counting sẽ gây hậu quả nghiêm trọng hơn lợi ích đạt được.
+A leaked buffer can inflate direct memory; a prematurely released buffer causes use-after-free errors. Optimizing allocation while breaking reference counting causes far worse damage than any gains achieved.
 
-### 9.3. “Zero-copy” có giới hạn
+### 9.3. "Zero-copy" has limits
 
-**Zero-copy** là tên nhóm kỹ thuật giảm những lần copy dữ liệu nhất định, không khẳng định toàn bộ đường truyền không có copy. Truyền file qua `sendfile` có thể tránh đọc file vào buffer JVM rồi sao chép thủ công ra socket, khi hệ điều hành và transport phù hợp.
+**Zero-copy** refers to techniques that reduce specific data copies, not a claim that the entire path has zero copies. File transfer via `sendfile` can avoid reading a file into JVM buffers and manually copying it back to a socket when OS and transport support it.
 
-Trong Netty, `FileRegion`/`DefaultFileRegion` phục vụ các đường truyền file thích hợp. Tuy nhiên:
+In Netty, `FileRegion`/`DefaultFileRegion` serves suitable file-transfer paths. However:
 
-- Với **TLS ở tầng ứng dụng** (ví dụ `SslHandler`), dữ liệu phải được mã hóa thành TLS records; đường truyền file trực tiếp kiểu plaintext `sendfile` thường không còn áp dụng nguyên vẹn.
-- Khi phải sửa đổi/encode nội dung từng chunk, truyền qua `ByteBuf` và `ChunkedWriteHandler` có thể phù hợp hơn.
-- Cần quản lý vòng đời file descriptor/channel tới khi thao tác ghi bất đồng bộ hoàn tất; **không đóng file ngay sau khi gọi write**.
-- Với payload nhỏ, overhead chuẩn bị và các giới hạn nền tảng có thể làm lợi ích không đáng kể.
+- With **application-layer TLS** (e.g., `SslHandler`), data must be encrypted into TLS records; plaintext `sendfile` paths usually no longer apply intact.
+- When chunks must be transformed/encoded individually, streaming via `ByteBuf` and `ChunkedWriteHandler` can be more appropriate.
+- File descriptor/channel lifetimes must be managed until asynchronous writes complete; **do not close the file immediately after calling write**.
+- For tiny payloads, setup overhead and platform limits can make gains negligible.
 
-Chọn kỹ thuật theo loại dữ liệu: **file lớn, plaintext, ít biến đổi** khác hoàn toàn **message JSON nhỏ có TLS và validation**.
+Choose techniques by data shape: **large, plaintext, unmodified files** differ completely from **small JSON messages with TLS and validation**.
 
-## 10. Tối ưu thứ tư: backpressure và hàng đợi
+## 10. Optimization Four: Backpressure and Queues
 
-Một ứng dụng có thể tạo response nhanh hơn kernel/peer nhận. Khi đó queue của Netty và của ứng dụng tăng dù EventLoop không bị chặn. Đây là vấn đề **backpressure**, không giải quyết được chỉ bằng giảm số syscall.
+An application can generate responses faster than the kernel/peer consumes them. Netty and application queues then grow even though the EventLoop is unblocked. This is a **backpressure** problem that cannot be solved merely by reducing syscalls.
 
-Tại Netty:
+In Netty:
 
-- `ChannelOption.WRITE_BUFFER_WATER_MARK` thiết lập ngưỡng cao/thấp cho lượng byte pending outbound.
-- `Channel.isWritable()` cung cấp tín hiệu khả năng ghi, liên quan đến watermark và những yếu tố writability khác.
-- `channelWritabilityChanged` cho biết trạng thái writable đã thay đổi.
-- `ChannelFuture` của ghi báo kết quả thao tác; không đồng nghĩa ACK của peer.
+- `ChannelOption.WRITE_BUFFER_WATER_MARK` sets high/low thresholds for pending outbound bytes.
+- `Channel.isWritable()` provides a writability signal tied to watermarks and other writability factors.
+- `channelWritabilityChanged` signals when writable state flips.
+- A write `ChannelFuture` reports operation outcome; it does not mean a peer ACK.
 
-Ví dụ ý tưởng điều tiết producer:
+Conceptual producer-throttling example:
 
 ```java
 @Override
@@ -504,218 +504,217 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx) {
 }
 ```
 
-`producer` là thành phần ứng dụng phải định nghĩa. Phải kiểm tra `isWritable()` khi khởi động producer, giới hạn cả queue riêng, không tạo vô hạn công việc trong một callback và có cách hủy khi client đóng.
+`producer` is a component the application must define. Check `isWritable()` when starting the producer, bound your own queues too, avoid generating unbounded work inside one callback, and ensure cancellation when the client disconnects.
 
-### Không nhầm `SO_SNDBUF` với watermark của Netty
+### Do not confuse `SO_SNDBUF` with Netty watermarks
 
-`SO_SNDBUF` là yêu cầu kích thước **TCP send buffer trong kernel**. `WRITE_BUFFER_WATER_MARK` là ngưỡng **pending outbound bytes ở Netty**. Chúng thuộc hai tầng khác nhau. Nếu peer đọc chậm, tăng `SO_SNDBUF` có thể chỉ khiến nhiều bytes chờ hơn trước khi backpressure xuất hiện, làm tăng footprint và độ trễ queue.
+`SO_SNDBUF` requests the **kernel TCP send buffer size**. `WRITE_BUFFER_WATER_MARK` sets thresholds for **pending outbound bytes in Netty**. They belong to two different layers. If a peer reads slowly, increasing `SO_SNDBUF` may simply allow more bytes to queue before backpressure triggers, increasing footprint and queue latency.
 
-`AUTO_READ=false` có thể khiến Netty tạm ngưng đọc từ transport theo chính sách, nhưng byte vẫn có thể vào kernel receive buffer và TCP flow control mới dần hạn chế sender; ứng dụng phải biết lúc nào bật đọc lại để tránh bế tắc.
+`AUTO_READ=false` can make Netty pause reading from the transport per policy, yet bytes can still enter the kernel receive buffer until TCP flow control slows the sender; the app must know when to re-enable reads to avoid deadlock.
 
-## 11. Tối ưu thứ năm: chọn transport và tùy chọn TCP
+## 11. Optimization Five: Choosing Transport and TCP Options
 
 ### 11.1. NIO, epoll, kqueue
 
-Netty cung cấp nhiều transport tùy hệ điều hành và dependency:
+Netty offers multiple transports depending on OS and dependencies:
 
-| Transport | Nền tảng thường gặp | Cơ chế chính | Ghi chú lựa chọn |
+| Transport | Typical platform | Core mechanism | Selection notes |
 | --- | --- | --- | --- |
-| `NioEventLoopGroup` + `NioSocketChannel` | Java đa nền tảng | Java NIO selector / readiness | Lựa chọn khởi đầu, dễ triển khai |
-| `EpollEventLoopGroup` + `EpollSocketChannel` | Linux với native library phù hợp | Linux epoll native transport | Có thể giúp một số workload, cần đo thực tế |
-| `KQueueEventLoopGroup` + `KQueueSocketChannel` | macOS/BSD khi native transport hỗ trợ | Kqueue native transport | Yêu cầu đúng thư viện, nền tảng |
+| `NioEventLoopGroup` + `NioSocketChannel` | Cross-platform Java | Java NIO selector / readiness | Starting choice, easy to deploy |
+| `EpollEventLoopGroup` + `EpollSocketChannel` | Linux with matching native library | Linux epoll native transport | Can help some workloads, must benchmark |
+| `KQueueEventLoopGroup` + `KQueueSocketChannel` | Supported macOS/BSD | Kqueue native transport | Requires matching library, platform |
 
-Không thể tráo `EventLoopGroup` của một transport với loại `Channel` không tương thích. `Epoll.isAvailable()` / `KQueue.isAvailable()` là cách kiểm tra khả dụng khi ứng dụng có các dependency native tương ứng.
+You cannot swap an `EventLoopGroup` of one transport with an incompatible `Channel` type. `Epoll.isAvailable()` / `KQueue.isAvailable()` are the ways to check availability when native dependencies are present.
 
-**Native transport không tự bảo đảm nhanh hơn NIO.** Số connection, tần suất event, kiến trúc ứng dụng, GC, kernel và cách cấu hình là các biến quan trọng. So sánh phải giữ workload, máy và tham số đo tương đương.
+**Native transports do not guarantee being faster than NIO.** Connection counts, event rates, application architecture, GC, kernel, and configuration are crucial variables. Comparisons must hold workload, hardware, and test parameters constant.
 
-### 11.2. TCP_NODELAY, Nagle và coalescing
+### 11.2. TCP_NODELAY, Nagle, and coalescing
 
-`ChannelOption.TCP_NODELAY` liên quan đến thuật toán Nagle của TCP. Bật `TCP_NODELAY` (thường nghĩa là tắt Nagle) có thể giảm độ trễ cho những lần gửi nhỏ trong một số trường hợp, nhưng có thể làm tăng số TCP segments và overhead mạng.
+`ChannelOption.TCP_NODELAY` relates to TCP's Nagle algorithm. Enabling `TCP_NODELAY` (meaning disabling Nagle) can lower latency for small writes in some scenarios, while potentially increasing TCP segment counts and network overhead.
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- **Gom `write`/`flush` ở Netty** là quyết định của ứng dụng/transport.
-- **Nagle/TCP_NODELAY** là cơ chế của TCP kernel.
-- **Ranh giới message ứng dụng** do codec quy định.
+- **Batching `write`/`flush` in Netty** is an application/transport decision.
+- **Nagle/`TCP_NODELAY`** is a TCP kernel mechanism.
+- **Application message boundaries** are defined by codecs.
 
-Không được kỳ vọng `TCP_NODELAY` sửa được codec framing, và cũng không kết luận bật nó luôn nhanh hơn. Đo song song latency, throughput và packet/CPU overhead.
+Do not expect `TCP_NODELAY` to fix codec framing, nor assume enabling it is always faster. Measure latency, throughput, and packet/CPU overhead together.
 
-### 11.3. UDP có đặc điểm khác
+### 11.3. UDP has different characteristics
 
-Với UDP, dữ liệu được gửi/nhận theo **datagram**, không có byte stream TCP, cửa sổ nhận TCP hay retransmission mặc định. Một lần gửi datagram khác với việc chia TCP message; tuy vậy vẫn có syscall, bộ đệm socket, batch I/O theo nền tảng và chi phí xử lý gói.
+With UDP, data is sent/received as **datagrams**, with no TCP byte stream, TCP receive window, or default retransmission. Sending a datagram differs from splitting TCP messages; still, syscalls, socket buffers, platform I/O batching, and packet-processing costs exist.
 
-- Thiết kế payload giới hạn để tránh phân mảnh IP không cần thiết.
-- Không coi mỗi datagram là đáng tin cậy, đúng thứ tự hoặc không trùng.
-- Nếu cần pacing, retry, acknowledgment hay giới hạn tốc độ, ứng dụng/protocol phải tự thiết kế.
-- Các kỹ thuật batch datagram cụ thể có hỗ trợ hay không phụ thuộc OS và transport; không giả định API Netty NIO tự dùng mọi tối ưu native có sẵn.
+- Bound payloads to avoid unnecessary IP fragmentation.
+- Never assume each datagram is reliable, ordered, or deduplicated.
+- If pacing, retries, acknowledgments, or rate limits are needed, the app/protocol must implement them.
+- Whether specific datagram batching techniques are supported depends on OS and transport; do not assume Netty NIO APIs automatically use every native optimization available.
 
-## 12. TLS, codec và business logic làm thay đổi bức tranh
+## 12. TLS, Codecs, and Business Logic Change the Picture
 
 ### TLS
 
-Khi dùng `SslHandler`, dữ liệu được mã hóa/giải mã theo TLS records trước/sau các codec giao thức ứng dụng. Điều này thêm CPU, bộ đệm, handshake và các bước copy/serialize có thể có; số byte plaintext không bằng số byte TLS ciphertext.
+When using `SslHandler`, data is encrypted/decrypted as TLS records before/after application protocol codecs. This adds CPU, buffering, handshakes, and potential copy/serialization steps; plaintext bytes do not equal TLS ciphertext bytes.
 
-Tối ưu `sendfile` hay gom buffer phải xét TLS. Với đường truyền có TLS, “zero-copy file → socket” trong mô hình plaintext thường không áp dụng trực tiếp. TLS còn có thể gom/chia record khác với chunk ứng dụng.
+Optimizations like `sendfile` or buffer coalescing must account for TLS. On TLS paths, plaintext "zero-copy file → socket" generally does not apply directly. TLS can also coalesce/split records differently from application chunks.
 
-### Codec
+### Codecs
 
-Số callback và syscall thấp cũng chưa chắc ứng dụng nhanh nếu parser/decoder chiếm CPU. Ví dụ:
+Fewer callbacks and syscalls still will not make an app fast if parsers/decoders hog CPU. For example:
 
-- JSON lớn, regular expression phức tạp hoặc nén/giải nén trên EventLoop làm tăng thời gian xử lý mỗi Channel.
-- Framing sai có thể dẫn đến giữ buffer quá lâu hoặc cấp phát dữ liệu quá giới hạn.
-- Một lần `channelRead` có thể chứa nhiều message, cần decoder tách ra; không tự tạo task/thread cho mỗi mảnh byte.
+- Large JSON payloads, complex regexes, or compression/decompression on the EventLoop inflate per-Channel processing time.
+- Broken framing can retain buffers too long or allocate unbounded memory.
+- One `channelRead` may hold multiple messages that a decoder must split; never spawn a task/thread per byte chunk.
 
-Dùng decoder có giới hạn kích thước frame, phát message typed rồi xử lý nghiệp vụ có kiểm soát.
+Use decoders with bounded frame sizes, emit typed messages, and run business logic in a controlled manner.
 
 ### Business logic
 
-Nếu mỗi message cần truy vấn database chậm, tối ưu vài syscall `send` thường không làm giảm đáng kể tail latency. Với downstream async, vẫn cần backpressure để không phát vô hạn số yêu cầu đang chờ. Với downstream blocking, executor riêng có giới hạn cần được cân bằng với khả năng xử lý của database.
+If every message needs a slow database query, shaving off a few `send` syscalls will rarely lower tail latency noticeably. With async downstreams, backpressure is still needed so in-flight requests do not grow unbounded. With blocking downstreams, bounded dedicated executors must be sized against database capacity.
 
-## 13. Đo lường trước và sau tối ưu
+## 13. Measuring Before and After Optimization
 
-Một thử nghiệm có ý nghĩa phải mô tả rõ **workload và điều kiện môi trường**, không chỉ công bố “nhanh hơn 30%”.
+A meaningful experiment must state **workload and environment conditions**, not merely claim "30% faster."
 
-### 13.1. Các chỉ số cần quan sát
+### 13.1. Metrics to observe
 
-| Chỉ số | Ý nghĩa | Ví dụ cách quan sát |
+| Metric | Meaning | Example observation tools |
 | --- | --- | --- |
-| Throughput | Requests hoặc bytes trên giây | Client load generator, server metrics |
-| p50/p95/p99 latency | Độ trễ trung vị và đuôi phân phối | Histogram đo từ client, phân biệt server/RTT |
-| CPU user/system | Thời gian CPU trong ứng dụng và kernel | Hệ điều hành, profiler |
-| Syscall rate | Số lời gọi I/O hoặc tổng syscall | Tracing có kiểm soát; Linux `strace -c` trên run thử |
-| Voluntary/involuntary context switches | Chuyển lịch do chờ hoặc bị preempt | Linux `pidstat -w`, `perf stat` hoặc số liệu hệ điều hành |
-| EventLoop task/processing time | Handler có giữ EventLoop quá lâu không? | Instrumentation/JFR và metric ứng dụng |
-| Allocations, GC, direct memory | Áp lực bộ nhớ/ByteBuf | Java Flight Recorder, Netty allocator metrics |
-| Pending writes/writability | Có bottleneck outbound không? | `isWritable()`, bytes pending, write future |
-| Socket queue, retransmits, RTT | Áp lực kernel/peer/network | Linux `ss -tinm`, TCP metrics |
+| Throughput | Requests or bytes per second | Client load generator, server metrics |
+| p50/p95/p99 latency | Median and tail distribution | Client-side histogram, separating server/RTT |
+| User/system CPU | CPU time in app and kernel | OS tools, profilers |
+| Syscall rate | Number of I/O or total syscalls | Controlled tracing; Linux `strace -c` in test runs |
+| Voluntary/involuntary context switches | Scheduling switches due to waiting or preemption | Linux `pidstat -w`, `perf stat`, or OS metrics |
+| EventLoop task/processing time | Is a handler holding the EventLoop too long? | Instrumentation/JFR and app metrics |
+| Allocations, GC, direct memory | Memory/`ByteBuf` pressure | Java Flight Recorder, Netty allocator metrics |
+| Pending writes/writability | Is there an outbound bottleneck? | `isWritable()`, pending bytes, write futures |
+| Socket queues, retransmits, RTT | Kernel/peer/network pressure | Linux `ss -tinm`, TCP metrics |
 
-### 13.2. Một số công cụ trên Linux
+### 13.2. Some Linux tools
 
-Ví dụ các lệnh dưới đây mang tính **tham khảo cách thu thập dữ liệu trên máy được phép đo**, không cần chạy khi viết bài:
+The commands below are **reference examples for collecting data on authorized test machines**, not meant to be run blindly in production:
 
 ```bash
-# Quan sát các socket TCP và thông tin bộ nhớ/truyền nhận:
+# Inspect TCP sockets and memory/transmission info:
 ss -tinm
 
-# Xem context switches của tiến trình (PID ví dụ 12345):
+# Watch context switches of a process (example PID 12345):
 pidstat -w -p 12345 1
 
-# Đo counter chuyển ngữ cảnh trong một khoảng của tiến trình:
+# Measure context-switch counter over an interval for a process:
 perf stat -e context-switches -p 12345 -- sleep 15
 
-# Chỉ dùng trên môi trường thử nghiệm, vì tracing có thể ảnh hưởng tải:
+# Use only in test environments, as tracing can distort load:
 strace -c -p 12345
 ```
 
-Lưu ý:
+Notes:
 
-- `perf`, `strace` và một số nguồn thông tin kernel có thể yêu cầu quyền phù hợp.
-- `strace` thường có **overhead đáng kể**, nhất là ở hệ thống có syscall rate cao; không coi số đo latency trong khi tracing là latency production.
-- `strace -c -p ...` chờ tới khi được dừng phù hợp và đo các syscall nhìn thấy trong khoảng attach; kết quả phụ thuộc thread được theo dõi và phiên bản công cụ.
-- `perf stat` đo event/counter trong giới hạn quyền và độ bao phủ của lần đo; một counter không nói lên nguyên nhân.
-- Các công cụ và chi tiết trường hiển thị khác nhau giữa Linux, macOS và Windows. Trên JVM, JFR/JMC hữu ích để xác định CPU, allocation, blocking, lock và thời gian ứng dụng thay vì chỉ suy từ syscall.
+- `perf`, `strace`, and certain kernel counters may require elevated permissions.
+- `strace` often has **substantial overhead**, especially on high-syscall-rate systems; never report latencies collected during tracing as production latencies.
+- `strace -c -p ...` runs until stopped appropriately and counts syscalls observed during attachment; results depend on traced threads and tool version.
+- `perf stat` measures events/counters within permission and coverage limits; one counter alone does not prove root cause.
+- Tools and displayed fields differ across Linux, macOS, and Windows. On the JVM, JFR/JMC are invaluable for pinpointing CPU, allocations, blocking, locks, and app timings instead of guessing from syscalls alone.
 
-### 13.3. Quy trình benchmark có kiểm soát
+### 13.3. Controlled benchmarking process
 
-1. **Xác định mục tiêu:** ví dụ tăng throughput ở cùng p99 dưới 20 ms, hoặc giảm system CPU mà giữ throughput.
-2. **Tạo workload đại diện:** số client, connections sống lâu/ngắn, payload size, rate, RTT, TLS có/không, tỷ lệ read/write và nghiệp vụ.
-3. **Đo baseline:** khởi động ổn định JVM, làm nóng code/JIT và thu chỉ số trong nhiều lần chạy. Giữ cấu hình server/client, CPU cores, network path và kernel nhất quán.
-4. **Chỉ thay một nhóm yếu tố:** ví dụ `writeAndFlush` từng message → `write` + `flush` cuối đợt.
-5. **Đo cả lợi ích và tác dụng phụ:** syscall/CPU, throughput, p50/p95/p99, direct memory, queue, retransmissions và lỗi.
-6. **Lặp lại và so sánh phân bố:** tránh kết luận từ một lần chạy hoặc từ benchmark ở tải chưa bão hòa.
-7. **Kiểm tra tính đúng:** giao thức, ordering, memory ownership, backpressure, timeout, khả năng phục hồi và TLS nếu sử dụng.
+1. **Define the goal:** e.g., raise throughput at p99 under 20 ms, or reduce system CPU while maintaining throughput.
+2. **Create a representative workload:** client count, long/short-lived connections, payload sizes, rate, RTT, TLS on/off, read/write ratio, and business work.
+3. **Measure baseline:** let the JVM settle, warm up code/JIT, and collect metrics across multiple runs. Keep server/client config, CPU cores, network path, and kernel consistent.
+4. **Change only one group of variables:** e.g., per-message `writeAndFlush` → `write` + end-of-burst `flush`.
+5. **Measure both gains and side effects:** syscalls/CPU, throughput, p50/p95/p99, direct memory, queues, retransmissions, and errors.
+6. **Repeat and compare distributions:** avoid conclusions from one run or an unsaturated benchmark.
+7. **Verify correctness:** protocol, ordering, memory ownership, backpressure, timeouts, resilience, and TLS if used.
 
-### 13.4. Ví dụ tính toán số lần yêu cầu flush
+### 13.4. Example calculation of flush invocation rate
 
-Giả sử ứng dụng tạo **120.000 response/s** với payload rất nhỏ:
+Suppose an app produces **120,000 responses/s** with tiny payloads:
 
-- Mỗi response gọi `writeAndFlush`: có **120.000 yêu cầu flush/s** ở API ứng dụng.
-- Gom 10 response cho mỗi đợt: có thể giảm còn khoảng **12.000 yêu cầu flush/s** nếu workload và cơ chế gom thực sự cho phép như vậy.
+- Calling `writeAndFlush` per response: **120,000 flush requests/s** at the application API level.
+- Batching 10 responses per burst: can drop to roughly **12,000 flush requests/s** if workload and batching actually align that way.
 
-Đây là **mô hình tính tần suất gọi flush**, **không phải số syscall `send` hoặc số TCP packets**. Trong thực tế, số lượng response mỗi đợt khác nhau, các đợt I/O không nhất thiết khớp 10 message, và transport/kernel có thể gộp hoặc chia nhiều thao tác. Benchmark mới trả lời lợi ích thực sự.
+This is a **model of flush call frequency**, **not the count of `send` syscalls or TCP packets**. In reality, responses per burst vary, I/O turns do not necessarily match 10 messages, and transport/kernel may merge or split operations. Only benchmarking reveals actual gains.
 
-Đánh đổi: giảm số flush có thể giảm overhead nhưng tăng thời gian chờ đợt. Một hệ thống transaction nhạy thời gian có thể chọn batch nhỏ hơn hệ thống streaming throughput cao.
+Trade-off: fewer flushes can reduce overhead yet increase burst wait latency. A latency-sensitive transactional system may choose smaller batches than a high-throughput streaming system.
 
-## 14. Một bảng ra quyết định nhanh
+## 14. Quick Decision Table
 
-| Triệu chứng | Giả thuyết nên kiểm tra | Hành động sau khi đo |
+| Symptom | Hypothesis to test | Action after measuring |
 | --- | --- | --- |
-| Nhiều context switches, CPU scheduler cao | Pool quá nhiều thread, blocking hoặc chuyển executor lặp đi lặp lại | Giảm block, giới hạn pool, giảm handoff không cần thiết |
-| System CPU cao và nhiều write/send | Flush quá nhiều message nhỏ | Gom write/flush có giới hạn, so sánh latency |
-| EventLoop chậm đồng loạt | Handler block hoặc chiếm CPU quá lâu | Async/offload có giới hạn, tách công việc nặng |
-| Direct memory tăng liên tục | ByteBuf leak hoặc queue tồn đọng | Kiểm tra ownership và backpressure |
-| `isWritable()` thường false | Peer chậm, kernel send buffer hoặc transport nghẽn | Pause producer, giới hạn pending bytes, đo peer |
-| Nhiều context switches nhưng throughput tốt | Có thể là hành vi lập lịch bình thường dưới tải | Đánh giá thêm latency/CPU trước khi thay đổi |
-| NIO chậm trong workload cụ thể | Selector/transport overhead, cấu hình hoặc logic khác | So sánh NIO với epoll/kqueue đúng nền tảng |
-| Gửi file lớn tốn CPU/copy | Truyền file qua user-space buffers | Thử `FileRegion`/sendfile khi không vướng TLS/transform |
-| Bật `TCP_NODELAY` nhưng không cải thiện | Nút thắt không nằm ở Nagle/packetization | Kiểm tra handler, mạng, RTT, queue và codec |
+| High context switches, high scheduler CPU | Too many pool threads, blocking, or repeated executor hops | Reduce blocking, bound pools, eliminate needless handoffs |
+| High system CPU and many writes/sends | Flushing too many tiny messages | Batch writes/flushes with bounds, compare latency |
+| All EventLoops slow down together | Blocking or long CPU work in handlers | Bounded async/offload, split heavy work |
+| Direct memory climbs steadily | `ByteBuf` leaks or backed-up queues | Audit ownership and backpressure |
+| `isWritable()` frequently false | Slow peer, full kernel send buffer, or transport congestion | Pause producers, bound pending bytes, inspect peer |
+| Many context switches yet good throughput | May be normal scheduling behavior under load | Evaluate latency/CPU further before changing |
+| NIO slow on a specific workload | Selector/transport overhead, config, or other logic | Compare NIO against epoll/kqueue on matching platform |
+| Sending large files burns CPU/copies | Passing files through user-space buffers | Try `FileRegion`/`sendfile` when free of TLS/transforms |
+| Enabled `TCP_NODELAY` with no improvement | Bottleneck is not Nagle/packetization | Inspect handlers, network, RTT, queues, and codecs |
 
-## 15. Sai lầm thường gặp
+## 15. Common Pitfalls
 
-1. **“Mỗi syscall đều là một context switch.”** Sai: kernel entry/exit khác thread scheduling; một syscall có thể quay về cùng thread mà không đổi thread.
-2. **“Ít context switch luôn tốt hơn.”** Sai: busy spin làm ít switch nhưng CPU cao; hiệu năng cần đo với latency/throughput và mức sử dụng CPU.
-3. **“Netty không dùng syscall vì bất đồng bộ.”** Sai: transport vẫn phải tương tác kernel và socket; Netty tổ chức multiplexing và buffering.
-4. **“`writeAndFlush` là một packet TCP.”** Sai: TCP là byte stream; kernel có thể chia/gộp bytes và hoàn thành ghi ở nhiều thời điểm.
-5. **“Tăng số EventLoop luôn giải quyết độ trễ.”** Sai: nếu handler blocking, downstream chậm hoặc lock contention, tăng thread có thể làm tình hình tệ hơn.
-6. **“Gom càng nhiều message càng tốt.”** Sai: batching cần cân bằng throughput, độ trễ, bộ nhớ và SLA.
-7. **“Tăng `SO_SNDBUF`/watermark sẽ tự xử lý slow consumer.”** Sai: ứng dụng cần điều tiết producer và giới hạn mọi queue liên quan.
-8. **“Direct/pooled ByteBuf luôn nhanh hơn heap buffer.”** Sai: hiệu quả phụ thuộc workload và có trách nhiệm quản lý reference count.
-9. **“Native epoll/kqueue chắc chắn nhanh hơn NIO.”** Sai: cần đúng nền tảng, dependency và benchmark.
-10. **“Gửi file zero-copy hoạt động nguyên trạng sau `SslHandler`.”** Sai: mã hóa TLS thay đổi đường truyền dữ liệu.
-11. **“EmbeddedChannel PASS nghĩa là số syscall đã giảm.”** Sai: nó kiểm thử logic pipeline trong bộ nhớ, không đo transport kernel.
-12. **“Future ghi thành công nghĩa client đã xử lý message.”** Sai: cần ACK ở tầng giao thức ứng dụng khi cần xác nhận nghiệp vụ.
+1. **"Every syscall is a context switch."** False: kernel entry/exit differs from thread scheduling; a syscall can return to the same thread without switching threads.
+2. **"Fewer context switches is always better."** False: busy-spinning lowers switches while burning CPU; evaluate performance using latency/throughput and CPU usage.
+3. **"Netty skips syscalls because it is asynchronous."** False: transports must still talk to the kernel and sockets; Netty organizes multiplexing and buffering.
+4. **"`writeAndFlush` is one TCP packet."** False: TCP is a byte stream; the kernel may split/merge bytes and finish writing across multiple moments.
+5. **"Adding more EventLoops always fixes latency."** False: if handlers block, downstream is slow, or lock contention exists, extra threads can make things worse.
+6. **"Batch as many messages as possible."** False: batching must balance throughput, latency, memory, and SLAs.
+7. **"Raising `SO_SNDBUF`/watermarks automatically solves slow consumers."** False: the app must throttle producers and bound all relevant queues.
+8. **"Direct/pooled ByteBuf is always faster than heap buffers."** False: benefits depend on workload and carry reference-counting responsibility.
+9. **"Native epoll/kqueue is guaranteed faster than NIO."** False: requires the right platform, dependencies, and benchmarks.
+10. **"Zero-copy file transfer works unchanged after `SslHandler`."** False: TLS encryption alters the data path.
+11. **"EmbeddedChannel PASS means syscall count dropped."** False: it tests pipeline logic in memory, not kernel transport.
+12. **"A succeeded write future means the client processed the message."** False: application-protocol ACKs are needed when business confirmation is required.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài A — Phân loại các sự kiện
+### Exercise A — Classify the events
 
-Cho các tình huống:
+Given the scenarios:
 
-1. Thread A gọi `send`, kernel nhận byte rồi trả về cùng Thread A.
-2. Thread B chờ kết quả database bằng phương thức blocking và CPU chuyển sang Thread C.
-3. Thread Netty được đánh thức khi socket readable, gọi `recv` không chặn.
-4. Handler thực hiện `Thread.sleep(50)` trên EventLoop.
-5. Handler gửi công việc sang executor và callback chạy lại ở EventLoop.
+1. Thread A calls `send`, the kernel accepts bytes and returns to the same Thread A.
+2. Thread B waits on a blocking database call and the CPU switches to Thread C.
+3. A Netty thread wakes up when a socket is readable and calls non-blocking `recv`.
+4. A handler executes `Thread.sleep(50)` on the EventLoop.
+5. A handler dispatches work to an executor and the callback runs back on the EventLoop.
 
-Với mỗi trường hợp, hãy chỉ ra đâu là **syscall/mode transition**, đâu có thể có **thread context switch**, và việc đó có chắc chắn xảy ra hay không. Giải thích vì sao gửi việc qua executor cũng có chi phí.
+For each case, identify what is a **syscall/mode transition**, where a **thread context switch** may occur, and whether it is guaranteed to happen. Explain why offloading to an executor also has cost.
 
-### Bài B — So sánh flush policies
+### Exercise B — Compare flush policies
 
-Dùng `BatchedFlushServer` và một phiên bản gọi `writeAndFlush` cho mỗi dòng. Với client thử nghiệm tải có giới hạn, đo ở ít nhất hai kiểu workload:
+Use `BatchedFlushServer` and a variant calling `writeAndFlush` per line. With a bounded load-testing client, measure across at least two workload styles:
 
-- Nhiều message nhỏ nối tiếp trên kết nối sống lâu.
-- Request/response thưa, đòi hỏi độ trễ thấp.
+- Many consecutive small messages on long-lived connections.
+- Sparse request/response requiring low latency.
 
-So sánh throughput, p99 latency, CPU, lỗi và lượng pending data. Không kết luận số syscall chỉ từ số lần gọi `flush()`.
+Compare throughput, p99 latency, CPU, errors, and pending data. Do not infer syscall counts solely from `flush()` call counts.
 
-### Bài C — Phát hiện blocking EventLoop
+### Exercise C — Detect EventLoop blocking
 
-Trong môi trường thử nghiệm, tạm thêm tác vụ CPU nặng hoặc blocking sleep vào handler của một Channel. Quan sát độ trễ của **các Channel khác cùng EventLoop**. Sau đó chuyển công việc nặng sang executor có giới hạn và đo:
+In a test environment, temporarily add a heavy CPU task or blocking sleep into one Channel's handler. Observe latency of **other Channels on the same EventLoop**. Then move heavy work to a bounded executor and measure:
 
-- EventLoop latency trước/sau.
-- Số thread, context switches và độ sâu queue của executor.
-- Tail latency end-to-end, nhất là khi số request vượt khả năng xử lý.
+- EventLoop latency before/after.
+- Thread count, context switches, and executor queue depth.
+- End-to-end tail latency, especially when requests exceed processing capacity.
 
-Loại bỏ việc block ở callback khỏi phiên bản ứng dụng vận hành.
+Remove blocking from callbacks in the production version.
 
-### Bài D — Test codec và phân biệt I/O thật
+### Exercise D — Codec tests vs. real I/O
 
-Viết `EmbeddedChannel` test gửi `"pi"` rồi `"ng\n"` thành một lệnh `"ping"` và xác minh phản hồi. Nêu vì sao test này **không** thể chứng minh tác dụng của `TCP_NODELAY`, `sendfile` hay số lần gọi `epoll_wait`. Đề xuất integration test có TCP socket thật để quan sát các biến đó.
+Write an `EmbeddedChannel` test sending `"pi"` then `"ng\n"` as one `"ping"` command and verify the reply. Explain why this test **cannot** prove the effect of `TCP_NODELAY`, `sendfile`, or `epoll_wait` counts. Propose an integration test with real TCP sockets to observe those variables.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. User–kernel mode switch và thread context switch khác nhau như thế nào?
-2. Tại sao `NioEventLoopGroup` có thể phục vụ nhiều kết nối với số thread hữu hạn?
-3. `writeAndFlush` ảnh hưởng bước nào trong Netty, và vì sao không có quan hệ 1–1 với TCP packet?
-4. Khi nào gom ghi/flush có thể làm **tăng** độ trễ?
-5. Tại sao không giữ `OP_WRITE` được quan tâm khi không còn byte pending?
-6. `SO_SNDBUF` và `WRITE_BUFFER_WATER_MARK` khác nhau ở tầng nào?
-7. Zero-copy truyền file bị ảnh hưởng như thế nào nếu bật `SslHandler`?
-8. Những chỉ số nào cần thu cùng số lượng context switches để đánh giá hệ thống?
-9. Làm sao phân biệt nút thắt tại EventLoop, kernel send buffer và client đọc chậm?
-10. `EmbeddedChannel` kiểm thử được những gì và còn cần integration test gì?
+1. How do a user–kernel mode switch and a thread context switch differ?
+2. Why can `NioEventLoopGroup` serve many connections with a finite number of threads?
+3. Which Netty step does `writeAndFlush` affect, and why is there no 1-to-1 relationship with TCP packets?
+4. When can batching writes/flushes **increase** latency?
+5. Why should `OP_WRITE` not remain monitored when no pending bytes exist?
+6. At what layers do `SO_SNDBUF` and `WRITE_BUFFER_WATER_MARK` differ?
+7. How is zero-copy file transfer affected if `SslHandler` is enabled?
+8. What metrics must be collected alongside context-switch counts to evaluate a system?
+9. How can you distinguish bottlenecks at the EventLoop, kernel send buffer, and slow-reading clients?
+10. What can `EmbeddedChannel` test, and what integration tests are still required?
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**Syscall** là giao tiếp của thread với kernel; **thread context switch** là việc CPU chuyển lịch sang thread khác. Chúng liên quan nhưng không đồng nhất. Netty dựa trên `EventLoop` và non-blocking transport để quản lý nhiều `Channel` với số thread hữu hạn, nhưng vẫn thực hiện I/O với kernel. Tối ưu hiệu quả thường bắt đầu từ giữ EventLoop không chặn, gom `write/flush` có kiểm soát, bảo vệ `ByteBuf`, giới hạn hàng đợi bằng backpressure và đo workload thật. Native transport, direct buffer, gathering write hay sendfile là những công cụ hữu ích **khi điều kiện phù hợp và số liệu chứng minh lợi ích**.
-
+**Syscalls** are thread interactions with the kernel; **thread context switches** are the CPU scheduling execution to another thread. They are related yet distinct. Netty relies on `EventLoop` and non-blocking transports to manage many `Channel`s with a finite set of threads, while still performing I/O with the kernel. Effective optimization usually starts with keeping the EventLoop unblocked, batching `write/flush` in a controlled way, protecting `ByteBuf`s, bounding queues via backpressure, and measuring real workloads. Native transports, direct buffers, gathering writes, and `sendfile` are valuable tools **when conditions fit and data proves the benefit**.

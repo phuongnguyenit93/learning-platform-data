@@ -1,78 +1,78 @@
-# Window opener isolation: bảo vệ browsing context bằng noopener và COOP
+# Window Opener Isolation: Protecting Browsing Contexts with noopener and COOP
 
-## 1. Window opener là gì?
+## 1. What Is Window Opener?
 
-Khi một trang mở một cửa sổ hoặc tab khác bằng liên kết target="_blank" hay JavaScript window.open(), browser có thể tạo quan hệ **opener** giữa trang mở và trang mới.
+When a page opens another window or tab via a `target="_blank"` link or JavaScript `window.open()`, the browser can establish an **opener** relationship between the opening page and the new page.
 
-Ví dụ:
+Example:
 
 ~~~html
 <a href="https://docs.example.test" target="_blank">
-  Mở tài liệu
+  Open documentation
 </a>
 ~~~
 
-Hoặc:
+Or:
 
 ~~~js
 const popup = window.open("https://login.example.test", "_blank");
 ~~~
 
-Trong trang được mở, thuộc tính window.opener có thể tham chiếu tới window của trang đã mở nó. Quan hệ này hữu ích cho các luồng tích hợp như OAuth, thanh toán hoặc popup chọn tài khoản: cửa sổ con có thể gửi kết quả về trang cha qua postMessage.
+Inside the opened page, the `window.opener` property can reference the window of the page that opened it. This relationship is useful for integration flows such as OAuth, payments, or account-picker popups: the child window can send results back to the parent page via `postMessage`.
 
-Nhưng quan hệ opener cũng tạo ra rủi ro. Trang được mở có thể dùng một số thao tác cross-origin được browser cho phép để điều hướng trang mở nó tới một địa chỉ khác. Kẻ tấn công có thể lợi dụng điều này để thay trang gốc bằng giao diện giả mạo. Kỹ thuật này thường được gọi là **reverse tabnabbing**.
+However, the opener relationship also introduces risk. The opened page can use certain cross-origin operations permitted by the browser to navigate the page that opened it to a different address. An attacker can exploit this to replace the original page with a spoofed interface. This technique is commonly called **reverse tabnabbing**.
 
-**Window opener isolation** là việc kiểm soát hoặc cắt quan hệ giữa các browsing context khi không cần tin cậy lẫn nhau. Hai cơ chế quan trọng là:
+**Window opener isolation** is the practice of controlling or severing relationships between browsing contexts when mutual trust is unnecessary. Two important mechanisms are:
 
-- **noopener:** chủ động mở cửa sổ mới mà không tạo quan hệ opener.
-- **Cross-Origin-Opener-Policy (COOP):** dùng HTTP response header để kiểm soát việc tài liệu top-level có ở chung browsing context group với opener hay không.
+- **noopener:** proactively opens a new window without creating an opener relationship.
+- **Cross-Origin-Opener-Policy (COOP):** uses an HTTP response header to control whether a top-level document shares the same browsing context group with its opener.
 
-Bài học thuộc chương **Cross-origin isolation** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Module phân tích ranh giới bảo mật giữa browser, origin, cookie và ứng dụng web; bài này tập trung vào quan hệ opener, việc tách browsing context group, tương thích với popup tích hợp và mối liên hệ giữa COOP, COEP và cross-origin isolation.
+This lesson belongs to the **Cross-origin isolation** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. The module analyzes security boundaries between the browser, origins, cookies, and web applications; this lesson focuses on opener relationships, separating browsing context groups, compatibility with integrated popups, and the relationship between COOP, COEP, and cross-origin isolation.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích window.opener và những quyền mà một trang được mở có thể sử dụng.
-2. Mô tả reverse tabnabbing và lý do SOP không loại bỏ hoàn toàn rủi ro điều hướng opener.
-3. Dùng rel=noopener, rel=noreferrer và window.open() features đúng cách.
-4. Giải thích COOP và vai trò của browsing context group.
-5. Phân biệt các policy phổ biến unsafe-none, same-origin và same-origin-allow-popups.
-6. Nhận diện khi COOP làm mất window.opener hoặc khiến tham chiếu popup không còn hoạt động như trước.
-7. Triển khai COOP Report-Only và kiểm tra báo cáo trước khi enforce.
-8. Giải thích COOP kết hợp COEP để tạo cross-origin isolated environment.
-9. Lập kế hoạch tương thích cho OAuth, thanh toán và popup callback.
-10. Kiểm chứng hành vi bằng DevTools trên các origin thử nghiệm.
+1. Explain `window.opener` and the capabilities an opened page can exercise.
+2. Describe reverse tabnabbing and why SOP does not completely eliminate opener-navigation risks.
+3. Use `rel=noopener`, `rel=noreferrer`, and `window.open()` features properly.
+4. Explain COOP and the role of browsing context groups.
+5. Distinguish common policies: `unsafe-none`, `same-origin`, and `same-origin-allow-popups`.
+6. Identify when COOP clears `window.opener` or causes popup references to stop working as before.
+7. Deploy COOP Report-Only and inspect reports before enforcing.
+8. Explain how COOP combines with COEP to create a cross-origin isolated environment.
+9. Plan compatibility for OAuth, payments, and popup callbacks.
+10. Verify behavior using DevTools across test origins.
 
-## 2. window.opener và mô hình tin cậy
+## 2. window.opener and the Trust Model
 
-Giả sử trang A mở trang B:
+Suppose Page A opens Page B:
 
 ~~~js
-// Chạy trong trang A.
+// Executed in Page A.
 const child = window.open("https://b.example.test", "_blank");
 ~~~
 
-Nếu quan hệ opener được giữ, trong trang B:
+If the opener relationship is preserved, inside Page B:
 
 ~~~js
 window.opener
 ~~~
 
-có thể tham chiếu tới window của trang A.
+can reference Page A's window.
 
-Mối quan hệ này không đồng nghĩa B được tự do đọc toàn bộ DOM của A. Nếu A và B khác origin, Same-Origin Policy (SOP) vẫn giới hạn quyền đọc. Tuy nhiên, các Window reference cross-origin vẫn cung cấp một tập thao tác hạn chế; trong đó có các khả năng như focus, close, postMessage và điều hướng một số thuộc tính Location theo quy tắc browser.
+This relationship does not mean B can freely read A's entire DOM. If A and B are cross-origin, the Same-Origin Policy (SOP) still restricts reading. However, cross-origin `Window` references still expose a limited set of operations, including capabilities such as `focus`, `close`, `postMessage`, and navigating certain `Location` properties per browser rules.
 
-Vì vậy, cần tách hai khái niệm:
+Therefore, separate two concepts:
 
-- **Đọc:** trang B có thể đọc DOM, cookie hoặc state của A hay không?
-- **Điều khiển điều hướng:** trang B có thể yêu cầu browser điều hướng A hay không?
+- **Reading:** can Page B read A's DOM, cookies, or state?
+- **Navigation control:** can Page B ask the browser to navigate A?
 
-SOP chủ yếu bảo vệ việc đọc dữ liệu cross-origin. Nó không có nghĩa một trang cross-origin không thể tác động tới mọi hành vi điều hướng của opener.
+SOP primarily protects against reading cross-origin data. It does not mean a cross-origin page cannot affect all navigation behaviors of its opener.
 
-### 2.1. Vì sao opener có thể là rủi ro?
+### 2.1. Why Can the Opener Be a Risk?
 
-Nếu trang B bị xâm nhập, chứa quảng cáo độc hại hoặc thuộc domain không đáng tin, nó có thể cố gắng điều hướng A:
+If Page B is compromised, contains malicious ads, or belongs to an untrusted domain, it can attempt to navigate A:
 
 ~~~js
 if (window.opener) {
@@ -80,51 +80,51 @@ if (window.opener) {
 }
 ~~~
 
-Người dùng có thể quay lại tab A và nhìn thấy trang giả mạo thay cho ứng dụng ban đầu. Nếu họ không để ý origin trên thanh địa chỉ, họ có thể nhập thông tin đăng nhập vào trang giả.
+The user may switch back to Tab A and see the spoofed page instead of the original application. If they do not notice the origin in the address bar, they might enter credentials into the fake page.
 
-Ví dụ này mô tả khả năng điều hướng opener trong các điều kiện browser cho phép. Nó không chứng minh trang B có thể đọc nội dung A; SOP vẫn áp dụng cho truy cập dữ liệu.
+This example illustrates the ability to navigate an opener under browser-permitted conditions. It does not demonstrate that Page B can read A's content; SOP still applies to data access.
 
-### 2.2. Reverse tabnabbing
+### 2.2. Reverse Tabnabbing
 
-Một luồng điển hình:
+A typical flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Trang ứng dụng A
-    participant B as Trang ngoài B
-    U->>A: Bấm liên kết mở tab mới
-    A->>B: Mở B với quan hệ opener
-    B->>B: Nhận window.opener
-    B->>A: Yêu cầu điều hướng opener tới trang giả
-    A-->>U: Tab gốc hiển thị trang giả mạo
+    participant U as User
+    participant A as Application page A
+    participant B as External page B
+    U->>A: Clicks link opening new tab
+    A->>B: Opens B with opener relationship
+    B->>B: Receives window.opener
+    B->>A: Requests navigating opener to spoofed page
+    A-->>U: Original tab displays spoofed page
 ~~~
 
-Rủi ro tăng khi ứng dụng mở liên kết tới nội dung do người dùng kiểm soát, trang quảng cáo, đối tác không có cùng mức tin cậy hoặc URL redirect không được kiểm tra.
+Risk increases when an application opens links to user-controlled content, ad pages, partners without equal trust, or unvalidated redirect URLs.
 
-## 3. SOP không thay thế noopener
+## 3. SOP Does Not Replace noopener
 
-SOP hạn chế trang cross-origin đọc dữ liệu của nhau. Nhưng khi có opener, trang được mở vẫn có thể dùng một số API của Window được phép qua ranh giới origin.
+SOP restricts cross-origin pages from reading each other's data. Yet when an opener exists, the opened page can still invoke certain `Window` APIs permitted across origin boundaries.
 
-Ví dụ, một trang cross-origin thường không thể đọc:
+For example, a cross-origin page normally cannot read:
 
 ~~~js
 window.opener.document.body.innerHTML
 ~~~
 
-nhưng có thể có khả năng yêu cầu điều hướng:
+yet may be able to request navigation:
 
 ~~~js
 window.opener.location = "https://example.test";
 ~~~
 
-Các chi tiết truy cập cross-origin được browser giới hạn theo mô hình Window/Location. Không dựa vào SOP như biện pháp duy nhất để ngăn reverse tabnabbing.
+Cross-origin access details are bounded by the browser's Window/Location model. Do not rely on SOP as the sole defense against reverse tabnabbing.
 
-Dùng noopener khi không cần cửa sổ mới truy cập opener. Nếu cần trao đổi kết quả, thiết kế một giao thức có chủ đích với postMessage, origin validation và targetOrigin chính xác; cân nhắc COOP compatibility để bảo đảm quan hệ browsing context vẫn tồn tại.
+Use `noopener` when the new window does not need opener access. If exchanging results is required, design an intentional protocol using `postMessage`, origin validation, and an exact `targetOrigin`; consider COOP compatibility to ensure the browsing context relationship remains intact.
 
-## 4. rel=noopener cho liên kết mở tab mới
+## 4. rel=noopener for Links Opening New Tabs
 
-Cách đơn giản để ngăn trang đích nhận opener là thêm rel=noopener:
+A simple way to prevent the target page from receiving an opener is adding `rel=noopener`:
 
 ~~~html
 <a
@@ -132,36 +132,36 @@ Cách đơn giản để ngăn trang đích nhận opener là thêm rel=noopener
   target="_blank"
   rel="noopener"
 >
-  Mở bài viết
+  Open article
 </a>
 ~~~
 
-Với noopener, trang mới không nhận được tham chiếu window.opener tới trang mở nó. Điều này ngăn trang mới dùng opener để điều hướng tab gốc.
+With `noopener`, the new page receives no `window.opener` reference to the page that opened it. This prevents the new page from using the opener to navigate the original tab.
 
-### 4.1. noopener không chặn việc mở tab
+### 4.1. noopener Does Not Block Opening the Tab
 
-noopener chỉ cắt quan hệ opener. Nó không có nghĩa browser không mở URL đích. Trang mới vẫn có thể tải và hoạt động như một tab độc lập.
+`noopener` only severs the opener relationship. It does not mean the browser skips opening the target URL. The new page still loads and functions as an independent tab.
 
-### 4.2. Browser hiện đại và target=_blank
+### 4.2. Modern Browsers and target=_blank
 
-Các browser hiện đại áp dụng hành vi implicit noopener cho phần lớn hyperlink target="_blank". Tuy nhiên, khai báo rel=noopener tường minh vẫn hữu ích:
+Modern browsers apply implicit `noopener` behavior to most `target="_blank"` hyperlinks. However, declaring `rel=noopener` explicitly remains helpful:
 
-- Làm rõ ý định bảo mật cho người review.
-- Giảm phụ thuộc vào hành vi browser cũ.
-- Giúp code dễ nhận diện khi target có thể được thay đổi động.
-- Bảo vệ các luồng mở tab được tạo từ template hoặc component.
+- Clarifies security intent for code reviewers.
+- Reduces reliance on legacy browser behavior.
+- Makes code easier to audit when `target` can be changed dynamically.
+- Protects tab-opening flows generated from templates or components.
 
-Không thêm rel=opener trừ khi ứng dụng thực sự cần quan hệ opener và đã đánh giá rủi ro.
+Do not add `rel=opener` unless the application genuinely needs the opener relationship and the risk has been evaluated.
 
-### 4.3. noopener và named target
+### 4.3. noopener and Named Targets
 
-noopener cũng ảnh hưởng việc tái sử dụng browsing context có tên. Với target không phải các giá trị đặc biệt như _self, _parent, _top, browser xử lý như một browsing context mới thay vì cho phép liên kết mở điều hướng context đã đặt tên trong một số trường hợp theo quy tắc HTML.
+`noopener` also affects reusing named browsing contexts. For targets other than special values like `_self`, `_parent`, `_top`, the browser treats it as a new browsing context rather than letting the link navigate an existing named context in certain cases per HTML rules.
 
-Nếu ứng dụng dựa vào named target để tái sử dụng popup, cần kiểm tra hành vi khi thêm noopener và chọn thiết kế phù hợp.
+If an application relies on named targets to reuse popups, test behavior when adding `noopener` and select an appropriate design.
 
-## 5. rel=noreferrer và khác biệt với noopener
+## 5. rel=noreferrer and Differences from noopener
 
-Một lựa chọn khác:
+Another option:
 
 ~~~html
 <a
@@ -169,23 +169,23 @@ Một lựa chọn khác:
   target="_blank"
   rel="noreferrer"
 >
-  Mở trang ngoài
+  Open external page
 </a>
 ~~~
 
-noreferrer yêu cầu browser không gửi thông tin Referer trong request theo chính sách tương ứng và bao hàm hành vi noopener.
+`noreferrer` instructs the browser not to send `Referer` information in the request per applicable policy and implies `noopener` behavior.
 
-| Giá trị | Cắt window.opener | Ảnh hưởng Referer |
+| Value | Severs window.opener | Affects Referer |
 | --- | --- | --- |
-| noopener | Có | Không tự yêu cầu bỏ Referer. |
-| noreferrer | Có | Không gửi Referer trong điều kiện áp dụng. |
-| noopener noreferrer | Có | Không gửi Referer trong điều kiện áp dụng. |
+| noopener | Yes | Does not automatically suppress Referer. |
+| noreferrer | Yes | Suppresses sending Referer where applicable. |
+| noopener noreferrer | Yes | Suppresses sending Referer where applicable. |
 
-Chỉ dùng noreferrer khi muốn giảm rò rỉ thông tin trang nguồn. Việc bỏ Referer có thể ảnh hưởng analytics, kiểm tra nguồn truy cập hoặc luồng tích hợp. Nếu chỉ cần ngăn reverse tabnabbing, noopener thường đủ.
+Use `noreferrer` only when you want to reduce leaking the source page's information. Omitting `Referer` can affect analytics, traffic source checks, or partner integrations. If you only need to prevent reverse tabnabbing, `noopener` is usually sufficient.
 
-## 6. window.open() và feature noopener
+## 6. window.open() and the noopener Feature
 
-JavaScript có thể chỉ định noopener trong feature string:
+JavaScript can specify `noopener` in the feature string:
 
 ~~~js
 const popup = window.open(
@@ -195,7 +195,7 @@ const popup = window.open(
 );
 ~~~
 
-Có thể kết hợp noreferrer:
+It can be combined with `noreferrer`:
 
 ~~~js
 window.open(
@@ -205,78 +205,78 @@ window.open(
 );
 ~~~
 
-Khi dùng noopener, window.open() có thể trả về null theo hành vi API. Vì vậy không dùng giá trị trả về như một cách duy nhất để phân biệt popup bị browser chặn với popup được mở nhưng đã tách opener.
+When using `noopener`, `window.open()` may return `null` per API behavior. Therefore, do not use the return value as the sole way to distinguish a browser-blocked popup from an opened popup whose opener was severed.
 
-Nếu cần theo dõi trạng thái popup, hãy thiết kế flow riêng và kiểm tra behavior trên browser mục tiêu. Không bỏ noopener chỉ để lấy được Window handle nếu trang ngoài không thực sự đáng tin.
+If tracking popup state is necessary, design a dedicated flow and verify behavior on target browsers. Do not omit `noopener` solely to obtain a `Window` handle if the external page is not truly trusted.
 
-### 6.1. Khi popup cần callback
+### 6.1. When a Popup Needs a Callback
 
-Một số tích hợp yêu cầu popup gửi kết quả về trang mở. Nếu dùng noopener, popup không có window.opener để gọi postMessage về trang đó.
+Some integrations require the popup to send results back to the opening page. When `noopener` is used, the popup has no `window.opener` to call `postMessage` back to that page.
 
-Các lựa chọn thiết kế:
+Design options:
 
-- Dùng redirect về một callback page cùng origin của ứng dụng.
-- Dùng server-side state và polling một endpoint đã xác thực.
-- Dùng một popup bridge có origin tin cậy và giữ quan hệ opener có kiểm soát.
-- Dùng postMessage với targetOrigin chính xác khi opener relationship được giữ và COOP policy tương thích.
+- Use a redirect to a same-origin callback page within your application.
+- Use server-side state and poll an authenticated endpoint.
+- Use a popup bridge on a trusted origin that maintains a controlled opener relationship.
+- Use `postMessage` with an exact `targetOrigin` when the opener relationship is preserved and COOP policies are compatible.
 
-Không hy sinh opener isolation cho mọi liên kết ngoài chỉ vì một luồng popup cần callback. Tách route hoặc flow tích hợp có nhu cầu đặc biệt.
+Do not sacrifice opener isolation for all external links just because one popup flow needs a callback. Isolate the route or integration flow that has special requirements.
 
-## 7. Cross-Origin-Opener-Policy (COOP) là gì?
+## 7. What Is Cross-Origin-Opener-Policy (COOP)?
 
-**Cross-Origin-Opener-Policy (COOP)** là HTTP response header cho phép website kiểm soát việc tài liệu top-level có được đặt trong cùng **browsing context group** với opener hay không.
+**Cross-Origin-Opener-Policy (COOP)** is an HTTP response header that lets a website control whether a top-level document is placed in the same **browsing context group** as its opener.
 
-Ví dụ:
+Example:
 
 ~~~http
 Cross-Origin-Opener-Policy: same-origin
 ~~~
 
-Khi policy yêu cầu same-origin isolation, browser có thể đặt tài liệu vào browsing context group riêng nếu opener hoặc popup không có policy tương thích. Khi tách group, quan hệ opener có thể bị cắt và tham chiếu tới cửa sổ kia không còn hoạt động như trước.
+When the policy requires same-origin isolation, the browser may place the document into a separate browsing context group if the opener or popup lacks a compatible policy. When the group is separated, the opener relationship may be severed and references to the other window no longer work as before.
 
-COOP tác động ở mức browsing context group, không chỉ kiểm tra xem JavaScript có được đọc DOM hay không. Nó bổ sung một ranh giới giữa các top-level browsing contexts và có thể ảnh hưởng tới popup, postMessage, window.closed và một số tích hợp.
+COOP operates at the browsing context group level, not merely checking whether JavaScript may read the DOM. It adds a boundary between top-level browsing contexts and can affect popups, `postMessage`, `window.closed`, and integrations.
 
-### 7.1. Browsing context group
+### 7.1. Browsing Context Group
 
-Một browsing context group là nhóm các browsing context có thể giữ những quan hệ đồng bộ nhất định, ví dụ opener. Browser có thể tách các context sang group khác khi COOP policy không tương thích.
+A browsing context group is a group of browsing contexts that can maintain certain synchronous relationships, such as opener links. The browser can separate contexts into different groups when COOP policies are incompatible.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Tab A: portal.example.test"] --> B["Mở popup B"]
-    B --> C{"COOP có tương thích?"}
-    C -->| "Có" | D["Có thể giữ cùng browsing context group"]
-    C -->| "Không" | E["Browser tách browsing context group"]
-    D --> F["Opener relationship có thể còn"]
-    E --> G["Opener relationship bị cắt"]
+    A["Tab A: portal.example.test"] --> B["Open popup B"]
+    B --> C{"Is COOP compatible?"}
+    C -->| "Yes" | D["May remain in same browsing context group"]
+    C -->| "No" | E["Browser separates browsing context group"]
+    D --> F["Opener relationship may remain"]
+    E --> G["Opener relationship severed"]
 ~~~
 
-Browsing context group là khái niệm web platform. Không nên đồng nhất tuyệt đối nó với một OS process; browser có thể dùng nhiều process hoặc chia sẻ process theo implementation và chính sách riêng.
+A browsing context group is a web platform concept. Do not equate it strictly with a single OS process; browsers may use multiple processes or share processes depending on implementation and their own policies.
 
-### 7.2. COOP là response policy
+### 7.2. COOP Is a Response Policy
 
-COOP được gửi qua HTTP response header của tài liệu top-level. Đặt một đoạn JavaScript kiểm tra window.opener sau khi tải không thay thế policy này.
+COOP is sent via an HTTP response header of the top-level document. Placing JavaScript to inspect `window.opener` after loading does not replace this policy.
 
-COOP không phải thuộc tính HTML trên iframe và không được áp dụng bằng meta element. Header phải được cấu hình ở server, reverse proxy hoặc nền tảng phân phối response.
+COOP is not an HTML attribute on iframes and cannot be applied using a meta element. The header must be configured on the server, reverse proxy, or response delivery platform.
 
-## 8. Các giá trị COOP phổ biến
+## 8. Common COOP Values
 
-Các policy thường gặp:
+Common policies:
 
-| Giá trị | Hành vi khái quát | Trường hợp sử dụng |
+| Value | General behavior | Use case |
 | --- | --- | --- |
-| unsafe-none | Hành vi mặc định, cho phép tương tác opener theo các quy tắc khác của browser. | Ứng dụng chưa bật COOP. |
-| same-origin | Tách tài liệu top-level khỏi browsing context group không tương thích về origin/policy. | Trang cần opener isolation mạnh. |
-| same-origin-allow-popups | Giữ khả năng tương tác với một số popup không opt-in COOP, đồng thời áp dụng ranh giới theo quy tắc tương thích. | Tích hợp popup như OAuth hoặc thanh toán cần đánh giá. |
+| unsafe-none | Default behavior, allowing opener interaction per other browser rules. | Applications without COOP enabled. |
+| same-origin | Separates top-level document from browsing context groups incompatible in origin/policy. | Pages needing strong opener isolation. |
+| same-origin-allow-popups | Retains interaction with certain popups that do not opt in to COOP, while enforcing boundaries per compatibility rules. | Popup integrations like OAuth or payments requiring evaluation. |
 
-Chi tiết tương thích phụ thuộc policy của cả opener và opened document. Không giả định chỉ nhìn header của một phía là đủ để biết popup sẽ giữ opener hay bị tách group.
+Compatibility details depend on the policies of both the opener and the opened document. Do not assume inspecting headers on only one side is enough to know whether a popup will retain its opener or be placed in a separate group.
 
 ### 8.1. unsafe-none
 
-unsafe-none là hành vi mặc định nếu response không khai báo COOP. Tài liệu có thể ở cùng browsing context group với opener cross-origin theo các quy tắc browser và SOP.
+`unsafe-none` is the default behavior if the response does not declare COOP. The document can share a browsing context group with a cross-origin opener according to browser rules and SOP.
 
-Điều này thuận tiện cho tích hợp cũ nhưng không tạo ranh giới opener isolation rõ ràng. Nếu ứng dụng mở nhiều trang ngoài, hãy dùng noopener cho các liên kết không cần opener.
+This is convenient for legacy integrations, but does not establish a clear opener isolation boundary. If an application opens many external pages, use `noopener` for links that do not need an opener.
 
 ### 8.2. same-origin
 
@@ -284,17 +284,17 @@ unsafe-none là hành vi mặc định nếu response không khai báo COOP. Tà
 Cross-Origin-Opener-Policy: same-origin
 ~~~
 
-same-origin yêu cầu browser giữ tài liệu trong browsing context group phù hợp với các tài liệu cùng origin và policy tương thích. Nếu mở từ hoặc mở một tài liệu cross-origin không tương thích, browser có thể tách group và cắt quan hệ opener.
+`same-origin` instructs the browser to keep the document in a browsing context group compatible with same-origin documents having a compatible policy. If opened by or opening an incompatible cross-origin document, the browser can separate the group and sever the opener relationship.
 
-Đây là policy thường được dùng khi ứng dụng muốn cô lập cửa sổ khỏi nội dung cross-origin và là một điều kiện quan trọng cho cross-origin isolation khi kết hợp COEP.
+This policy is commonly used when an application wants to isolate windows from cross-origin content and is a key requirement for cross-origin isolation when paired with COEP.
 
-Tác động cần kiểm thử:
+Impacts to test:
 
-- window.opener có thể trở thành null ở phía popup.
-- Tham chiếu WindowProxy mà opener giữ có thể thể hiện như đã đóng hoặc mất liên kết.
-- postMessage qua quan hệ popup có thể không còn hoạt động.
-- Một số flow OAuth/payment dựa vào callback popup có thể thất bại.
-- Kiểm tra window.closed có thể không phản ánh popup còn mở trên màn hình hay không theo cách ứng dụng cũ kỳ vọng.
+- `window.opener` may become `null` on the popup side.
+- The `WindowProxy` reference held by the opener may appear closed or disconnected.
+- `postMessage` across the popup relationship may stop working.
+- Some OAuth/payment flows relying on popup callbacks may fail.
+- `window.closed` checks may not reflect whether the popup is actually still visible on screen as legacy apps expect.
 
 ### 8.3. same-origin-allow-popups
 
@@ -302,56 +302,56 @@ Tác động cần kiểm thử:
 Cross-Origin-Opener-Policy: same-origin-allow-popups
 ~~~
 
-Policy này được thiết kế cho trường hợp ứng dụng cần giữ tương tác với một số popup không opt-in COOP, chẳng hạn trang xác thực hoặc thanh toán bên ngoài. Nó cho phép các quan hệ popup tương thích theo quy tắc COOP, trong khi vẫn có thể cô lập với những context có policy không tương thích.
+This policy is designed for cases where an application needs to retain interaction with certain popups that do not opt in to COOP, such as external authentication or payment pages. It permits compatible popup relationships per COOP rules, while still isolating from contexts with incompatible policies.
 
-Đây là một thỏa hiệp tương thích, không phải cách ly nghiêm ngặt như same-origin trong mọi tình huống. Cần đánh giá trang popup, luồng callback và dữ liệu được trao đổi trước khi chọn.
+This is a compatibility compromise, not strict isolation like `same-origin` in all situations. Evaluate the popup page, callback flow, and exchanged data before choosing it.
 
-Không chọn same-origin-allow-popups chỉ vì same-origin làm hỏng popup; hãy xác định chính xác popup nào cần opener và liệu có thể thay bằng callback bridge hoặc server-side flow hay không.
+Do not choose `same-origin-allow-popups` solely because `same-origin` broke a popup; identify exactly which popup needs an opener and whether it can be replaced with a callback bridge or server-side flow.
 
-### 8.4. Giá trị policy và browser support
+### 8.4. Policy Values and Browser Support
 
-COOP là tính năng của browser hiện đại, nhưng hỗ trợ và chi tiết hành vi có thể khác theo phiên bản. Tài liệu/spec có thể bổ sung giá trị policy; khi dùng giá trị ngoài các lựa chọn phổ biến trong bài này, kiểm tra compatibility matrix của browser mục tiêu.
+COOP is a modern browser feature, though support and behavioral details can vary by version. Specifications/documentation may add policy values; when using values beyond the common options in this lesson, check the compatibility matrix of target browsers.
 
-Các browser không hỗ trợ COOP có thể bỏ qua header. Vì vậy vẫn cần rel=noopener cho liên kết mở tab ngoài và không dựa vào COOP làm lớp duy nhất cho mọi client.
+Browsers that do not support COOP may ignore the header. Therefore, still use `rel=noopener` for external links opening new tabs and do not rely on COOP as the sole layer for all clients.
 
-## 9. COOP ảnh hưởng cả opener và opened document
+## 9. COOP Affects Both the Opener and the Opened Document
 
-COOP không chỉ là một header để popup “tự bảo vệ”. Nó tham gia quyết định browsing context group cho tài liệu top-level và có thể làm thay đổi quan hệ giữa hai phía.
+COOP is not merely a header for a popup to "protect itself". It participates in deciding the browsing context group for a top-level document and can alter the relationship between both sides.
 
-Ví dụ:
+Example:
 
-- A mở B.
-- A có COOP same-origin.
-- B có policy không tương thích.
-- Browser có thể đưa B vào browsing context group khác.
-- Quan hệ opener giữa A và B bị cắt theo kết quả xử lý.
+- A opens B.
+- A has COOP `same-origin`.
+- B has an incompatible policy.
+- The browser may place B in a different browsing context group.
+- The opener relationship between A and B is severed as a result.
 
-Tương tự, một trang có COOP same-origin được mở từ trang cross-origin có thể bị tách khỏi opener. Do đó, kiểm thử cả hai hướng:
+Similarly, a page with COOP `same-origin` opened from a cross-origin page can be separated from its opener. Therefore, test both directions:
 
-1. Ứng dụng có mở popup cross-origin không?
-2. Ứng dụng có được mở từ một trang cross-origin không?
-3. Trang popup có response COOP riêng không?
-4. Redirect có đưa popup qua một origin/policy khác không?
+1. Does the application open cross-origin popups?
+2. Is the application opened from a cross-origin page?
+3. Does the popup page have its own COOP response?
+4. Do redirects route the popup through a different origin/policy?
 
-### 9.1. Không thể nới policy ở một phía để ghi đè policy phía kia
+### 9.1. You Cannot Relax One Side's Policy to Override the Other's
 
-COOP compatibility phụ thuộc cả tài liệu opener và opened document. Một trang không thể đơn phương yêu cầu browser bỏ qua policy isolation nghiêm ngặt của trang còn lại.
+COOP compatibility depends on both the opener document and the opened document. One page cannot unilaterally instruct the browser to ignore the strict isolation policy of the other page.
 
-Khi tích hợp không hoạt động, xem header thực tế của cả hai response và luồng điều hướng. Không chỉ thay đổi header trên ứng dụng chính rồi giả định popup sẽ hoạt động.
+When an integration fails, inspect the actual headers of both responses and the navigation flow. Do not change headers solely on the main application and assume the popup will work.
 
-## 10. COOP và postMessage
+## 10. COOP and postMessage
 
-postMessage thường được dùng để popup trả kết quả về opener:
+`postMessage` is often used for a popup to return results to its opener:
 
 ~~~js
-// Trong popup.
+// Inside popup.
 window.opener.postMessage(
   { type: "auth-complete", code: "temporary-code" },
   "https://app.example.test"
 );
 ~~~
 
-Parent nhận:
+Parent receives:
 
 ~~~js
 window.addEventListener("message", (event) => {
@@ -363,260 +363,260 @@ window.addEventListener("message", (event) => {
 });
 ~~~
 
-Cách này chỉ hoạt động nếu opener relationship và browsing context communication còn tồn tại. Nếu COOP tách group hoặc popup được mở với noopener, window.opener có thể là null và callback không tới được parent qua cách này.
+This works only if the opener relationship and browsing context communication still exist. If COOP separates the groups or the popup was opened with `noopener`, `window.opener` may be `null` and the callback will not reach the parent this way.
 
-### 10.1. Kiểm tra origin vẫn cần thiết
+### 10.1. Origin Validation Is Still Required
 
-Nếu popup callback hoạt động, receiver vẫn phải xác minh:
+If popup callbacks work, the receiver must still validate:
 
-- event.origin chính xác của popup callback.
-- event.source là popup dự kiến.
-- Schema, kiểu và trạng thái message.
-- State/nonce của giao dịch đăng nhập hoặc thanh toán.
-- Code chỉ được dùng một lần và được backend xác minh.
+- Exact `event.origin` of the popup callback.
+- `event.source` matching the expected popup.
+- Message schema, types, and state.
+- Login or payment transaction `state`/`nonce`.
+- One-time-use codes verified by the backend.
 
-COOP không thay event.origin, event.source hoặc kiểm tra state trong OAuth/OIDC.
+COOP does not replace `event.origin`, `event.source`, or `state` checks in OAuth/OIDC.
 
-### 10.2. Tránh gửi token dài hạn qua opener
+### 10.2. Avoid Sending Long-Lived Tokens via Opener
 
-Nếu cần callback, ưu tiên gửi một authorization code ngắn hạn, dùng một lần và ràng buộc với state/PKCE theo flow tương ứng. Backend cần đổi code và xác minh giao dịch. Không gửi access token hoặc refresh token dài hạn qua postMessage chỉ vì opener relationship còn tồn tại.
+If a callback is needed, prefer sending a short-lived, single-use authorization code bound to `state`/PKCE per the corresponding flow. The backend should exchange the code and verify the transaction. Never send long-lived access tokens or refresh tokens via `postMessage` just because the opener relationship exists.
 
-## 11. Thiết kế OAuth và thanh toán khi bật COOP
+## 11. Designing OAuth and Payments with COOP Enabled
 
-Một số flow popup truyền thống dựa vào:
+Traditional popup flows rely on:
 
-1. Ứng dụng mở trang nhà cung cấp bằng window.open().
-2. Người dùng đăng nhập hoặc xác nhận.
-3. Nhà cung cấp redirect popup về callback URL của ứng dụng.
-4. Callback gọi window.opener.postMessage().
-5. Trang chính hoàn tất flow.
+1. Application opens provider page with `window.open()`.
+2. User logs in or confirms.
+3. Provider redirects popup to the application's callback URL.
+4. Callback calls `window.opener.postMessage()`.
+5. Main page completes the flow.
 
-COOP same-origin hoặc noopener có thể làm bước 4 không còn khả dụng.
+COOP `same-origin` or `noopener` can make step 4 unavailable.
 
-Các phương án thiết kế:
+Design options:
 
-| Phương án | Đặc điểm | Khi phù hợp |
+| Option | Characteristics | When suitable |
 | --- | --- | --- |
-| Giữ popup opener có kiểm soát | Chọn COOP tương thích, giới hạn popup tin cậy, validate message nghiêm ngặt. | Tích hợp legacy chưa thể thay đổi. |
-| Same-origin callback bridge | Popup redirect về route callback cùng origin, gửi kết quả sau khi kiểm tra state. | Có thể duy trì một callback page thuộc ứng dụng. |
-| Server-side completion | Backend nhận callback, cập nhật transaction; trang chính poll trạng thái đã xác thực. | Flow cần độ tin cậy cao, không phụ thuộc opener. |
-| Top-level redirect | Điều hướng toàn trang qua nhà cung cấp rồi quay lại. | Không cần giữ trạng thái popup. |
-| MessageChannel có bootstrap an toàn | Dùng channel riêng sau khi xác thực origin và context ban đầu. | Hai ứng dụng có giao thức tích hợp được kiểm soát. |
+| Controlled popup opener retention | Choose compatible COOP, restrict trusted popups, strictly validate messages. | Legacy integrations not yet changeable. |
+| Same-origin callback bridge | Popup redirects to a same-origin callback route, dispatching result after state verification. | When you can maintain an application callback page. |
+| Server-side completion | Backend receives callback and updates transaction; main page polls authenticated status. | High-reliability flows independent of opener. |
+| Top-level redirect | Full-page navigation through provider and back. | When popup state does not need to be preserved. |
+| Securely bootstrapped MessageChannel | Uses a dedicated channel after verifying initial origin and context. | Two apps with a controlled integration protocol. |
 
-Nếu dùng popup opener, giới hạn nó cho route tích hợp cần thiết. Các liên kết ngoài thông thường vẫn nên dùng noopener.
+If keeping a popup opener, limit it to the specific integration route needing it. Standard external links should still use `noopener`.
 
-## 12. COOP và window.closed
+## 12. COOP and window.closed
 
-Ứng dụng thường kiểm tra popup:
+Applications frequently check popups:
 
 ~~~js
 if (popup.closed) {
-  // Người dùng đóng popup?
+  // Did the user close the popup?
 }
 ~~~
 
-Khi COOP tách browsing context group, tham chiếu tới popup có thể bị browser xử lý như đã đóng đối với opener, dù cửa sổ popup vẫn còn hiển thị. Điều này có thể làm code polling cũ hiểu sai rằng người dùng đã đóng popup.
+When COOP separates browsing context groups, the popup reference may be treated by the browser as closed to the opener, even while the popup window remains visible on screen. This can cause legacy polling code to mistakenly conclude the user closed the popup.
 
-Không dùng window.closed như nguồn duy nhất xác định flow hoàn tất. Hãy dựa vào callback đã xác thực, server-side transaction status hoặc một trạng thái giao thức rõ ràng.
+Do not use `window.closed` as the sole signal of flow completion. Rely on verified callbacks, server-side transaction status, or an explicit protocol state.
 
-## 13. COOP Report-Only và báo cáo
+## 13. COOP Report-Only and Reporting
 
-Trước khi enforce COOP, có thể dùng chế độ Report-Only để quan sát tác động dự kiến:
+Before enforcing COOP, you can use Report-Only mode to observe expected impact:
 
 ~~~http
 Cross-Origin-Opener-Policy-Report-Only: same-origin; report-to="coop"
 Reporting-Endpoints: coop="https://app.example.test/reports/coop"
 ~~~
 
-Header Report-Only cho phép browser ghi nhận các tình huống policy dự kiến sẽ gây browsing context group switch hoặc ảnh hưởng opener mà chưa áp dụng policy đó như chế độ enforce.
+The Report-Only header lets the browser log situations where the policy is expected to trigger a browsing context group switch or affect openers without applying the policy in enforcement mode.
 
-Cần kiểm tra browser mục tiêu và cấu hình Reporting API thực tế. Một số hệ thống cũ dùng cơ chế báo cáo khác; không giả định mọi browser gửi report cùng định dạng hoặc mọi report đều có đầy đủ URL.
+Check target browsers and actual Reporting API configurations. Some older systems use different reporting mechanisms; do not assume all browsers send identical formats or that every report includes full URLs.
 
-### 13.1. Report-Only không bảo vệ người dùng
+### 13.1. Report-Only Does Not Protect Users
 
-Report-Only chỉ giúp quan sát. Nếu response chưa có COOP enforce hoặc noopener, quan hệ opener vẫn có thể tồn tại. Không xem việc nhận report là đã ngăn reverse tabnabbing.
+Report-Only is strictly observational. If the response lacks enforced COOP or `noopener`, the opener relationship can still exist. Do not treat receiving reports as having prevented reverse tabnabbing.
 
-### 13.2. Quy trình rollout
+### 13.2. Rollout Process
 
-1. Kiểm kê tất cả popup, window.open và liên kết target=_blank.
-2. Xác định flow cần window.opener hoặc popup callback.
-3. Thêm COOP Report-Only ở staging.
-4. Mở các luồng OAuth, thanh toán, đăng nhập, dashboard và tích hợp đối tác.
-5. Thu thập report, console message và lỗi callback.
-6. Sửa flow không cần opener; dùng noopener cho liên kết ngoài.
-7. Chọn policy enforce phù hợp với các popup thực sự cần giữ quan hệ.
-8. Triển khai từng bước và theo dõi transaction failure, window.closed và postMessage.
+1. Inventory all popups, `window.open`, and `target=_blank` links.
+2. Identify flows needing `window.opener` or popup callbacks.
+3. Add COOP Report-Only in staging.
+4. Exercise OAuth, payment, login, dashboard, and partner integration flows.
+5. Collect reports, console messages, and callback errors.
+6. Fix flows not needing an opener; apply `noopener` to external links.
+7. Choose an enforcement policy suitable for popups that truly must retain relationships.
+8. Roll out gradually and monitor transaction failures, `window.closed`, and `postMessage`.
 
-Không tự động nới policy chỉ vì một report xuất hiện. Xác định popup có phải tích hợp hợp lệ và có thể thay bằng callback bridge hay không.
+Do not automatically relax the policy just because a report appears. Determine whether the popup is a legitimate integration and whether it can be replaced with a callback bridge.
 
-## 14. COOP và Cross-Origin-Embedder-Policy (COEP)
+## 14. COOP and Cross-Origin-Embedder-Policy (COEP)
 
-COOP thường được nhắc cùng **Cross-Origin-Embedder-Policy (COEP)** khi ứng dụng cần cross-origin isolation cho một số API web.
+COOP is frequently mentioned alongside **Cross-Origin-Embedder-Policy (COEP)** when an application needs cross-origin isolation for certain web APIs.
 
-Một cấu hình thường dùng:
+A commonly used configuration:
 
 ~~~http
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ~~~
 
-Trong browser hỗ trợ, trên secure context và khi các điều kiện liên quan được đáp ứng, kết hợp COOP same-origin với COEP phù hợp có thể làm:
+In supporting browsers, within a secure context and when related conditions are met, combining COOP `same-origin` with an appropriate COEP can yield:
 
 ~~~js
 window.crossOriginIsolated === true
 ~~~
 
-Cross-origin isolation có thể cần cho những tính năng như SharedArrayBuffer trong browser hiện đại và một số khả năng hiệu năng/timing có độ phân giải cao.
+Cross-origin isolation may be required for features like `SharedArrayBuffer` in modern browsers and certain high-resolution performance/timing capabilities.
 
-### 14.1. COOP một mình không đủ
+### 14.1. COOP Alone Is Not Enough
 
-Chỉ đặt:
+Simply setting:
 
 ~~~http
 Cross-Origin-Opener-Policy: same-origin
 ~~~
 
-không tự đảm bảo crossOriginIsolated là true. Ứng dụng còn cần COEP tương thích, secure context, hỗ trợ browser và không bị policy cấp cao hơn hạn chế.
+does not guarantee `crossOriginIsolated` is `true`. The application also needs a compatible COEP, a secure context, browser support, and no restrictions from higher-level policies.
 
 ### 14.2. COEP require-corp
 
-Với:
+With:
 
 ~~~http
 Cross-Origin-Embedder-Policy: require-corp
 ~~~
 
-các tài nguyên cross-origin được nhúng cần đáp ứng quy tắc CORS hoặc Cross-Origin-Resource-Policy (CORP) tương ứng. Điều này có thể làm ảnh, font, script, worker hoặc tài nguyên từ CDN bị chặn nếu server nguồn chưa opt in.
+embedded cross-origin resources must satisfy corresponding CORS or Cross-Origin-Resource-Policy (CORP) rules. This can cause images, fonts, scripts, workers, or CDN resources to be blocked if origin servers have not opted in.
 
-Một lựa chọn khác là credentialless trong browser hỗ trợ; nó thay đổi cách xử lý credential cho một số request cross-origin no-CORS. Không chọn chỉ để làm lỗi biến mất nếu chưa hiểu tác động cookie và cache.
+Another option is `credentialless` in supporting browsers; it changes credential handling for certain cross-origin no-CORS requests. Do not pick it merely to make errors vanish without understanding cookie and cache implications.
 
-### 14.3. Kiểm tra crossOriginIsolated
+### 14.3. Checking crossOriginIsolated
 
-Trong Console:
+In Console:
 
 ~~~js
 console.log(window.crossOriginIsolated);
 ~~~
 
-Nếu false, kiểm tra COOP, COEP, secure context, browser support và lỗi resource bị chặn. Đây là tín hiệu runtime hữu ích, không phải phép kiểm tra toàn diện cho mọi yêu cầu bảo mật của ứng dụng.
+If `false`, inspect COOP, COEP, secure context, browser support, and blocked resource errors. This is a useful runtime signal, not a comprehensive test for all application security requirements.
 
-## 15. COOP không phải CSP và không thay SOP
+## 15. COOP Is Not CSP and Does Not Replace SOP
 
-Ba cơ chế có vai trò khác nhau:
+These mechanisms have distinct roles:
 
-| Cơ chế | Ranh giới chính | Câu hỏi |
+| Mechanism | Primary boundary | Question |
 | --- | --- | --- |
-| SOP | Truy cập dữ liệu cross-origin | Script origin này có được đọc dữ liệu origin kia không? |
-| COOP | Quan hệ giữa top-level browsing contexts | Trang có ở chung browsing context group với opener cross-origin không? |
-| CSP | Nguồn tài nguyên và một số hành vi document | Trang được tải script/frame/image từ đâu và thực thi theo policy nào? |
-| COEP | Tài nguyên cross-origin được nhúng | Tài nguyên cross-origin có opt in theo yêu cầu embedding không? |
+| SOP | Cross-origin data access | Can a script from this origin read data from that origin? |
+| COOP | Relationship between top-level browsing contexts | Does this page share a browsing context group with its cross-origin opener? |
+| CSP | Resource sources and certain document behaviors | Where may this page load scripts/frames/images from and under what execution policy? |
+| COEP | Embedded cross-origin resources | Have cross-origin resources opted in per embedding requirements? |
 
-COOP không tự sanitize HTML, không ngăn XSS, không kiểm tra CSRF và không xác thực message. Nó giảm một số quan hệ cross-origin ở cấp browsing context.
+COOP does not sanitize HTML, prevent XSS, check CSRF, or authenticate messages. It reduces certain cross-origin relationships at the browsing context level.
 
-Nếu XSS đã chạy trong cùng origin của ứng dụng, COOP không ngăn script đó thao tác DOM hoặc gọi API mà trang có quyền. Vẫn cần output encoding, safe DOM APIs, CSP, Trusted Types và backend authorization.
+If XSS executes within the application's own origin, COOP does not prevent that script from manipulating the DOM or calling APIs the page has permission to access. Output encoding, safe DOM APIs, CSP, Trusted Types, and backend authorization are still required.
 
-## 16. COOP áp dụng ở đâu?
+## 16. Where Does COOP Apply?
 
-COOP là policy cho tài liệu top-level. Không dùng header COOP trên một iframe như cách kiểm soát opener của iframe hoặc giới hạn ai được nhúng iframe đó.
+COOP is a policy for top-level documents. Do not use the COOP header on an iframe as a way to control the iframe's opener or restrict who may embed that iframe.
 
-Với iframe, các cơ chế khác có vai trò riêng:
+For iframes, other mechanisms serve distinct roles:
 
-- frame-src ở parent giới hạn URL frame được tải.
-- frame-ancestors ở child giới hạn ancestor được phép nhúng child.
-- sandbox giới hạn khả năng của nội dung frame.
-- postMessage dùng để trao đổi dữ liệu có kiểm tra origin/source.
+- `frame-src` on the parent restricts which frame URLs may be loaded.
+- `frame-ancestors` on the child restricts which ancestors may embed the child.
+- `sandbox` restricts the capabilities of frame content.
+- `postMessage` is used to exchange data with origin/source checks.
 
-Nếu một trang trong iframe mở popup hoặc top-level window, cần xem xét browsing context, opener relationship và các policy của tài liệu top-level liên quan. Không giả định COOP trên iframe response tạo cùng tác động như COOP trên top-level response.
+If a page inside an iframe opens a popup or top-level window, evaluate the browsing context, opener relationship, and policies of the relevant top-level documents. Do not assume COOP on an iframe response produces the same effect as COOP on a top-level response.
 
-## 17. Các lỗi triển khai thường gặp
+## 17. Common Implementation Mistakes
 
-1. **Chỉ dựa vào SOP để ngăn reverse tabnabbing:** SOP hạn chế đọc nhưng không loại bỏ mọi thao tác điều hướng opener.
-2. **Quên rel=noopener:** liên kết ngoài mở tab mới có thể giữ opener theo hành vi browser cũ hoặc cấu hình cụ thể.
-3. **Dùng noreferrer mà không hiểu tác động:** Referer bị loại bỏ, có thể ảnh hưởng analytics và tích hợp.
-4. **Cho rằng noopener không mở tab:** nó cắt quan hệ opener, không chặn việc mở URL.
-5. **Dùng window.open noopener nhưng vẫn trông chờ handle:** API có thể trả null.
-6. **Bật COOP same-origin mà không kiểm tra popup:** OAuth/payment callback có thể bị cắt.
-7. **Nghĩ COOP chỉ ảnh hưởng popup do trang mở:** trang cũng có thể bị tách khỏi opener đã mở nó.
-8. **Chỉ kiểm tra window.opener:** tham chiếu WindowProxy và trạng thái browsing context có thể thay đổi sau navigation/COOP.
-9. **Dựa vào window.closed để biết popup đã đóng:** COOP separation có thể khiến tham chiếu trông như đã đóng.
-10. **Cho rằng same-origin-allow-popups tương đương same-origin:** policy này giữ một số popup relationship tương thích và có trade-off khác.
-11. **Cho rằng COOP một mình bật cross-origin isolation:** cần COEP và điều kiện browser/runtime.
-12. **Bật COEP mà không kiểm tra CDN:** tài nguyên cross-origin có thể bị chặn do thiếu CORS/CORP.
-13. **Đặt COOP trong meta tag:** COOP cần HTTP response header.
-14. **Chỉ cấu hình một phía của popup:** compatibility phụ thuộc policy của cả opener và opened document.
-15. **Dùng COOP thay postMessage validation:** COOP không xác thực event.origin, event.source hay payload.
-16. **Coi COOP là phòng vệ XSS toàn diện:** script độc cùng origin vẫn có quyền của document.
-17. **Không kiểm thử browser cũ:** browser bỏ qua COOP vẫn cần noopener và các biện pháp SOP-safe.
-18. **Bỏ qua redirect cuối:** policy của document cuối cùng và luồng redirect có thể ảnh hưởng kết quả tích hợp.
+1. **Relying solely on SOP to prevent reverse tabnabbing:** SOP restricts reading but does not eliminate all opener navigation operations.
+2. **Forgetting rel=noopener:** external links opening new tabs may retain openers under legacy browser behavior or specific configurations.
+3. **Using noreferrer without understanding its impact:** `Referer` is stripped, which can affect analytics and integrations.
+4. **Assuming noopener blocks opening the tab:** it severs the opener relationship, not URL opening.
+5. **Using window.open noopener while expecting a handle:** the API can return `null`.
+6. **Enabling COOP same-origin without testing popups:** OAuth/payment callbacks can be severed.
+7. **Thinking COOP only affects popups opened by the page:** the page can also be separated from the opener that opened it.
+8. **Checking only window.opener:** `WindowProxy` references and browsing context states can change after navigation/COOP.
+9. **Relying on window.closed to know if a popup closed:** COOP separation can make the reference appear closed.
+10. **Assuming same-origin-allow-popups equals same-origin:** this policy preserves certain compatible popup relationships and carries different trade-offs.
+11. **Thinking COOP alone enables cross-origin isolation:** COEP and browser/runtime conditions are required.
+12. **Enabling COEP without checking CDNs:** cross-origin resources may be blocked due to missing CORS/CORP.
+13. **Putting COOP in a meta tag:** COOP requires an HTTP response header.
+14. **Configuring only one side of a popup:** compatibility depends on the policies of both the opener and the opened document.
+15. **Using COOP instead of postMessage validation:** COOP does not verify `event.origin`, `event.source`, or payloads.
+16. **Treating COOP as comprehensive XSS defense:** malicious same-origin scripts still retain document permissions.
+17. **Not testing older browsers:** browsers ignoring COOP still need `noopener` and SOP-safe practices.
+18. **Ignoring the final redirect:** the final document's policy and redirect flow can affect integration outcomes.
 
-## 18. Thực hành A — Quan sát window.opener và noopener
+## 18. Hands-On A — Observing window.opener and noopener
 
-Tạo hai trang local/test trên hai origin khác nhau, ví dụ app.example.test và external.example.test.
+Create two local/test pages on two different origins, such as `app.example.test` and `external.example.test`.
 
-Ở trang A, tạo liên kết:
+On Page A, create a link:
 
 ~~~html
 <a href="https://external.example.test/popup" target="_blank">
-  Mở popup không noopener
+  Open popup without noopener
 </a>
 ~~~
 
-Trong trang B, mở DevTools Console và kiểm tra:
+In Page B, open DevTools Console and inspect:
 
 ~~~js
 console.log(window.opener);
 ~~~
 
-Sau đó thêm rel=noopener vào liên kết và thử lại. Quan sát window.opener ở B.
+Then add `rel=noopener` to the link and test again. Observe `window.opener` in B.
 
-**Mục tiêu:** xác nhận noopener cắt quan hệ opener mà vẫn cho phép mở trang mới.
+**Goal:** confirm that `noopener` severs the opener relationship while still permitting the new page to open.
 
-## 19. Thực hành B — Quan sát COOP same-origin
+## 19. Hands-On B — Observing COOP same-origin
 
-Trên response HTML của trang A, gửi:
+On Page A's HTML response, send:
 
 ~~~http
 Cross-Origin-Opener-Policy: same-origin
 ~~~
 
-Dùng A mở B ở origin khác. Kiểm tra:
+Use A to open B on another origin. Inspect:
 
-- window.opener trong B.
-- Giá trị popup.closed mà A quan sát.
-- Khả năng trao đổi postMessage.
-- Console message và response headers của cả A/B.
+- `window.opener` inside B.
+- The value of `popup.closed` observed by A.
+- Ability to exchange `postMessage`.
+- Console messages and response headers of both A/B.
 
-Thử đổi policy của B và ghi lại khác biệt. Chỉ dùng origin thử nghiệm, không dùng flow đăng nhập thật.
+Try changing B's policy and record the differences. Use only test origins, never real login flows.
 
-## 20. Thực hành C — Report-Only trước khi enforce
+## 20. Hands-On C — Report-Only Before Enforcing
 
-Trên staging, gửi:
+In staging, send:
 
 ~~~http
 Cross-Origin-Opener-Policy-Report-Only: same-origin; report-to="coop"
 Reporting-Endpoints: coop="https://app.example.test/reports/coop"
 ~~~
 
-Chạy các flow:
+Exercise the flows:
 
-- Mở popup đăng nhập.
-- Mở cổng thanh toán thử nghiệm.
-- Quay lại callback route.
-- Gửi postMessage.
-- Đóng popup và kiểm tra trạng thái.
+- Open a login popup.
+- Open a test payment gateway.
+- Return to the callback route.
+- Send `postMessage`.
+- Close the popup and inspect state.
 
-Ghi nhận report, Console và lỗi giao diện. Sau khi hiểu tác động, triển khai COOP enforce trên staging rồi mới cân nhắc production.
+Record reports, Console output, and UI errors. After understanding the impact, deploy enforced COOP in staging before considering production.
 
-## 21. Thực hành D — Kiểm tra cross-origin isolation
+## 21. Hands-On D — Verifying Cross-Origin Isolation
 
-Trên môi trường HTTPS test, cấu hình:
+In an HTTPS test environment, configure:
 
 ~~~http
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ~~~
 
-Mở Console:
+Open Console:
 
 ~~~js
 console.log({
@@ -625,72 +625,72 @@ console.log({
 });
 ~~~
 
-Nếu crossOriginIsolated là false, kiểm tra:
+If `crossOriginIsolated` is `false`, check:
 
-1. COOP có nằm trên response top-level không?
-2. COEP có được gửi trên response cuối không?
-3. Browser có hỗ trợ tính năng không?
-4. Trang có phải secure context không?
-5. Tài nguyên cross-origin có CORS/CORP phù hợp không?
-6. Console có báo tài nguyên bị COEP chặn không?
+1. Is COOP present on the top-level response?
+2. Is COEP sent on the final response?
+3. Does the browser support the feature?
+4. Is the page a secure context?
+5. Do cross-origin resources have proper CORS/CORP?
+6. Does Console report resources blocked by COEP?
 
-Không thêm allowlist rộng chỉ để vượt qua lỗi. Sửa response policy ở nguồn tài nguyên hoặc thay nguồn CDN bằng endpoint phù hợp.
+Do not add broad allowlists just to get past errors. Fix response policies at the resource source or replace CDN origins with compatible endpoints.
 
-## 22. Checklist review Window opener isolation
+## 22. Window Opener Isolation Review Checklist
 
-- [ ] Kiểm kê target=_blank, window.open và các popup được mở bởi ứng dụng.
-- [ ] Dùng rel=noopener cho liên kết ngoài không cần callback.
-- [ ] Dùng noreferrer chỉ khi cần bỏ Referer và hiểu ảnh hưởng.
-- [ ] Không tin trang đích chỉ vì nó mở từ ứng dụng.
-- [ ] Xác định mọi flow thực sự cần window.opener hoặc popup handle.
-- [ ] Chọn COOP theo nhu cầu: unsafe-none, same-origin hoặc same-origin-allow-popups.
-- [ ] Đánh giá policy của cả opener và opened document.
-- [ ] Kiểm tra redirect và response header cuối cùng.
-- [ ] Kiểm tra window.opener, popup.closed và postMessage sau khi bật COOP.
-- [ ] Không dựa vào window.closed làm tín hiệu duy nhất của popup lifecycle.
-- [ ] Với OAuth/OIDC, xác minh state, PKCE và callback theo flow chuẩn.
-- [ ] Không gửi access/refresh token dài hạn qua postMessage.
-- [ ] Dùng exact targetOrigin và xác minh event.origin/event.source khi giữ popup callback.
-- [ ] Có phương án callback bridge hoặc server-side completion nếu opener bị cắt.
-- [ ] Dùng COOP Report-Only trước khi enforce.
-- [ ] Gửi COOP bằng HTTP response header trên tài liệu top-level.
-- [ ] Không nhầm COOP với frame-ancestors hoặc frame-src.
-- [ ] Nếu cần cross-origin isolation, kết hợp COOP với COEP phù hợp.
-- [ ] Kiểm tra CORS/CORP cho tài nguyên khi bật COEP.
-- [ ] Xác minh window.crossOriginIsolated trong browser mục tiêu.
-- [ ] Giữ noopener như fallback cho browser không hỗ trợ COOP.
-- [ ] Theo dõi báo cáo, lỗi popup và lỗi tích hợp sau rollout.
+- [ ] Inventory `target=_blank`, `window.open`, and popups opened by the application.
+- [ ] Use `rel=noopener` for external links not needing callbacks.
+- [ ] Use `noreferrer` only when dropping `Referer` is needed and its impact is understood.
+- [ ] Do not trust a target page simply because it was opened from the application.
+- [ ] Identify all flows that genuinely need `window.opener` or a popup handle.
+- [ ] Choose COOP per requirements: `unsafe-none`, `same-origin`, or `same-origin-allow-popups`.
+- [ ] Evaluate policies of both the opener and the opened document.
+- [ ] Inspect redirects and final response headers.
+- [ ] Test `window.opener`, `popup.closed`, and `postMessage` after enabling COOP.
+- [ ] Do not rely on `window.closed` as the sole signal of popup lifecycle.
+- [ ] For OAuth/OIDC, verify `state`, PKCE, and callbacks per standard flows.
+- [ ] Never send long-lived access/refresh tokens via `postMessage`.
+- [ ] Use exact `targetOrigin` and validate `event.origin`/`event.source` when retaining popup callbacks.
+- [ ] Have a callback bridge or server-side completion plan if the opener is severed.
+- [ ] Use COOP Report-Only prior to enforcement.
+- [ ] Send COOP via HTTP response header on top-level documents.
+- [ ] Do not confuse COOP with `frame-ancestors` or `frame-src`.
+- [ ] If cross-origin isolation is needed, pair COOP with an appropriate COEP.
+- [ ] Check CORS/CORP for resources when COEP is enabled.
+- [ ] Verify `window.crossOriginIsolated` in target browsers.
+- [ ] Keep `noopener` as a fallback for browsers not supporting COOP.
+- [ ] Monitor reports, popup errors, and integration errors post-rollout.
 
-## 23. Những ngộ nhận thường gặp
+## 23. Common Misconceptions
 
-| Nhận định | Đánh giá | Giải thích |
+| Statement | Assessment | Explanation |
 | --- | --- | --- |
-| “SOP ngăn trang ngoài điều hướng opener.” | **Sai** | SOP giới hạn đọc dữ liệu; một số thao tác điều hướng vẫn được phép. |
-| “noopener chặn mở tab mới.” | **Sai** | Tab vẫn mở; quan hệ opener bị cắt. |
-| “noreferrer và noopener giống hệt nhau.” | **Sai** | noreferrer còn ngăn gửi Referer trong điều kiện áp dụng. |
-| “target=_blank luôn có noopener ở mọi browser.” | **Sai** | Browser hiện đại thường mặc định; vẫn nên khai báo rõ cho tương thích. |
-| “COOP là một CSP directive.” | **Sai** | COOP là HTTP response header riêng. |
-| “COOP same-origin chỉ tác động document popup.” | **Sai** | Policy có thể tách tài liệu khỏi opener cross-origin theo cả hai hướng. |
-| “same-origin-allow-popups là isolation mạnh nhất.” | **Sai** | Nó giữ một số popup relationship tương thích và có trade-off. |
-| “COOP same-origin luôn tương thích với OAuth popup.” | **Sai** | Có thể cắt opener và làm callback cũ thất bại. |
-| “window.opener null chứng minh popup đã đóng.” | **Sai** | opener có thể null do noopener hoặc COOP separation. |
-| “popup.closed luôn phản ánh cửa sổ còn hiển thị.” | **Sai** | COOP có thể làm tham chiếu bị tách và trông như đã đóng. |
-| “COOP tự bật crossOriginIsolated.” | **Sai** | Cần COEP và các điều kiện runtime/browser. |
-| “COEP chỉ ảnh hưởng script.” | **Sai** | Nhiều loại tài nguyên cross-origin có thể cần CORS/CORP. |
-| “COOP thay thế event.origin validation.” | **Sai** | COOP không xác thực message sender hoặc payload. |
-| “COOP chặn XSS.” | **Sai** | XSS cùng origin vẫn có thể thao tác DOM và API. |
-| “COOP trong iframe có tác dụng như top-level.” | **Sai** | COOP áp dụng cho tài liệu top-level, không phải cơ chế kiểm soát iframe. |
+| "SOP prevents external pages from navigating the opener." | **False** | SOP restricts data reading; certain navigation actions remain permitted. |
+| "noopener blocks opening new tabs." | **False** | The tab still opens; the opener relationship is severed. |
+| "noreferrer and noopener are identical." | **False** | `noreferrer` also suppresses sending `Referer` where applicable. |
+| "target=_blank always includes noopener in every browser." | **False** | Modern browsers usually default to it; explicit declaration is still good for compatibility. |
+| "COOP is a CSP directive." | **False** | COOP is a separate HTTP response header. |
+| "COOP same-origin affects only popup documents." | **False** | The policy can separate documents from cross-origin openers in both directions. |
+| "same-origin-allow-popups is the strongest isolation." | **False** | It retains certain compatible popup relationships and involves trade-offs. |
+| "COOP same-origin is always compatible with OAuth popups." | **False** | It can sever the opener and cause legacy callbacks to fail. |
+| "window.opener being null proves the popup closed." | **False** | Opener can be `null` due to `noopener` or COOP separation. |
+| "popup.closed always reflects whether the window is visible." | **False** | COOP can sever the reference and make it appear closed. |
+| "COOP enables crossOriginIsolated by itself." | **False** | COEP and runtime/browser conditions are required. |
+| "COEP only affects scripts." | **False** | Many types of cross-origin resources may need CORS/CORP. |
+| "COOP replaces event.origin validation." | **False** | COOP does not verify message senders or payloads. |
+| "COOP blocks XSS." | **False** | Same-origin XSS can still manipulate the DOM and APIs. |
+| "COOP inside an iframe works like top-level." | **False** | COOP applies to top-level documents, not as an iframe control mechanism. |
 
-## 24. Tổng kết
+## 24. Summary
 
-Window opener tạo một quan hệ giữa trang mở và trang mới. Quan hệ này hữu ích cho popup tích hợp nhưng có thể cho phép trang đích tác động tới opener, dẫn đến reverse tabnabbing. rel=noopener là cách đơn giản để cắt quan hệ đó khi không cần callback.
+Window opener creates a link between an opening page and a new page. This relationship is useful for integrated popups, yet can allow the target page to affect the opener, leading to reverse tabnabbing. `rel=noopener` is a simple way to sever that relationship when callbacks are unnecessary.
 
-COOP kiểm soát việc tài liệu top-level chia sẻ browsing context group với opener. Policy same-origin có thể tách các context không tương thích và làm mất opener relationship; same-origin-allow-popups giữ một số tích hợp popup theo quy tắc tương thích. Cần kiểm thử cả hai phía trước khi enforce.
+COOP controls whether a top-level document shares a browsing context group with its opener. The `same-origin` policy can separate incompatible contexts and sever opener relationships; `same-origin-allow-popups` retains certain popup integrations per compatibility rules. Both sides must be tested prior to enforcement.
 
-Ba nguyên tắc cần nhớ:
+Three principles to remember:
 
-1. **Cắt opener khi không cần:** dùng noopener cho liên kết ngoài và chỉ giữ callback popup trong flow đã xác minh.
-2. **Rollout COOP có kiểm soát:** hiểu same-origin và same-origin-allow-popups, dùng Report-Only, kiểm tra OAuth/payment, postMessage, window.closed và redirect.
-3. **Phân biệt opener isolation với cross-origin isolation:** COOP quản lý browsing context group; COEP cùng COOP có thể bật cross-origin isolation trong browser phù hợp. Chúng không thay SOP, CSP, CORS, Trusted Types hay authorization.
+1. **Sever openers when unneeded:** use `noopener` for external links and retain popup callbacks only in verified flows.
+2. **Roll out COOP with control:** understand `same-origin` and `same-origin-allow-popups`, use Report-Only, and test OAuth/payments, `postMessage`, `window.closed`, and redirects.
+3. **Distinguish opener isolation from cross-origin isolation:** COOP manages browsing context groups; COEP paired with COOP can enable cross-origin isolation in capable browsers. They do not replace SOP, CSP, CORS, Trusted Types, or authorization.
 
-Khi review một popup, hãy hỏi: **trang mới có cần window.opener không, nếu bị điều hướng thì có thể tác động tab gốc thế nào, COOP policy của hai response có tương thích, callback có phụ thuộc postMessage, và ứng dụng đã có phương án khi opener bị cắt chưa?** Trả lời rõ những câu hỏi này giúp cô lập cửa sổ ngoài mà vẫn giữ các tích hợp cần thiết.
+When reviewing a popup, ask: **does the new page need `window.opener`, how could it affect the original tab if navigated, are the COOP policies of both responses compatible, does the callback depend on `postMessage`, and does the app have a fallback if the opener is severed?** Answering these questions clearly helps isolate external windows while preserving required integrations.

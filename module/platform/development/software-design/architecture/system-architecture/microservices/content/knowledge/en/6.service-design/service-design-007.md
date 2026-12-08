@@ -1,116 +1,116 @@
-# Những ràng buộc phải được kiểm tra ngay trong dịch vụ sở hữu
+# Constraints That Must Be Enforced Inside the Owning Service
 
-## 1. Bối cảnh: kiểm tra ở đâu mới có hiệu lực?
+## 1. Context: Where Do Checks Actually Take Effect?
 
-Trong hệ thống microservices, mỗi năng lực nghiệp vụ có thể có API, cơ sở dữ liệu và đội phụ trách riêng. Khi người dùng thực hiện hành động như giữ vé, trừ tồn kho, hoàn tiền hay kích hoạt tài khoản, nhiều lớp có thể kiểm tra đầu vào:
+In a microservices system, each business capability may have its own API, database, and owning team. When a user performs an action such as reserving a ticket, deducting stock, issuing a refund, or activating an account, multiple layers can validate inputs:
 
-- Giao diện người dùng kiểm tra dữ liệu để hướng dẫn và phản hồi nhanh.
-- API gateway kiểm tra danh tính, định tuyến và giới hạn truy cập chung.
-- Service gọi có thể kiểm tra điều kiện trước khi gửi yêu cầu.
-- Service sở hữu năng lực nghiệp vụ quyết định có được phép thực hiện hành động hay không.
-- Cơ sở dữ liệu có thể cưỡng chế một số ràng buộc ở mức lưu trữ.
+- The UI validates data for guidance and fast feedback.
+- The API gateway checks identity, routing, and general access limits.
+- The calling service may check preconditions before sending a request.
+- The service owning the business capability decides whether the action is permitted.
+- The database can enforce certain constraints at the storage layer.
 
-Các kiểm tra ở lớp trước giúp giảm lỗi và nâng cao trải nghiệm, nhưng **không thay thế được kiểm tra tại dịch vụ có thẩm quyền**. Giá trị quan sát có thể cũ, quy tắc có thể thay đổi, client có thể bỏ qua màn hình, thông điệp có thể gửi trùng và hai yêu cầu có thể đến cùng lúc.
+Checks in outer layers reduce mistakes and improve UX, yet they **never replace enforcement in the authoritative service**. Observed values may be stale, rules may change, clients may bypass the UI, messages may be duplicated, and two requests may arrive simultaneously.
 
-**Nguyên tắc cốt lõi:** Nếu một service có quyền xác nhận một hành động nghiệp vụ, service đó phải bảo vệ những ràng buộc mà hành động có thể vi phạm, ngay tại thời điểm quyết định và trong cơ chế cập nhật có khả năng chịu cạnh tranh đồng thời.
+**Core principle:** If a service has authority to confirm a business action, that service must protect any constraints the action could violate—right at decision time and inside an update mechanism resilient to concurrent contention.
 
-Ví dụ: Giao diện hiển thị “còn một vé”. Hai khách nhấn mua cùng lúc. Nếu cả hai chỉ dựa trên kết quả GET trước đó, hệ thống có thể bán hai vé. Service Reservation cần tự kiểm tra quyền cấp vé và thực hiện phép ghi có điều kiện hoặc giao dịch phù hợp.
+Example: The UI displays “1 ticket remaining.” Two customers click buy at the exact same instant. If both rely only on the earlier `GET`, the system could sell two tickets. The Reservation service must check allocation eligibility itself and perform a conditional write or an appropriate transaction.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt kiểm tra định dạng đầu vào, phân quyền, điều kiện tiên quyết và **bất biến nghiệp vụ**.
-2. Xác định dịch vụ nào phải chịu trách nhiệm kiểm tra một ràng buộc trong hệ thống nhiều service.
-3. Thiết kế đường ghi để kiểm tra và thay đổi trạng thái có tính nguyên tử theo phạm vi cần thiết.
-4. Xử lý đồng thời, yêu cầu lặp, dữ liệu cũ, sự kiện đến trễ và lỗi mạng mà vẫn giữ bất biến.
-5. Nhận biết ràng buộc nào cần kiểm tra tức thời, ràng buộc nào phù hợp với quy trình bất đồng bộ và đối soát.
-6. Viết API contract, kiểm thử cạnh tranh và tiêu chí vận hành thể hiện đúng quyền sở hữu.
+1. Distinguish input-format validation, authorization, business preconditions, and **business invariants**.
+2. Identify which service is responsible for enforcing a constraint in a multi-service system.
+3. Design write paths that validate and mutate state atomically at the required scope.
+4. Handle concurrency, duplicate requests, stale data, late events, and network failures without breaking invariants.
+5. Recognize which constraints require immediate enforcement versus asynchronous workflows and reconciliation.
+6. Write API contracts, concurrency tests, and operational criteria reflecting true ownership.
 
-## 2. Những loại ràng buộc không nên đánh đồng
+## 2. Kinds of Constraints That Should Not Be Lumped Together
 
-Từ “validation” thường bị dùng để gọi tất cả các phép kiểm tra. Trong thiết kế service, nên phân loại để biết ai chịu trách nhiệm và thời điểm nào phải kiểm tra.
+The word “validation” is often used for every kind of check. In service design, classify them so you know who owns them and when they must run.
 
-| Loại | Ví dụ | Nơi thực thi chính |
+| Kind | Example | Primary Enforcement Point |
 |---|---|---|
-| **Định dạng và cú pháp** | Số lượng là số nguyên dương; email có hình thức hợp lệ | Client kiểm tra sớm, API/service kiểm tra lại |
-| **Quyền truy cập** | Người dùng được phép hủy đơn của chính mình | Service có thẩm quyền, dựa trên danh tính đã xác minh và chính sách |
-| **Điều kiện tiên quyết nghiệp vụ** | Chỉ hủy đơn khi đơn chưa giao; chỉ giữ vé khi suất còn mở | Service sở hữu trạng thái/quyết định |
-| **Bất biến trạng thái** | Số vé đã cấp không vượt sức chứa; số tiền hoàn không vượt số tiền được hoàn | Service sở hữu + transaction/ghi có điều kiện |
-| **Tính duy nhất** | Một mã đặt chỗ chỉ được tạo một lần trong phạm vi quy định | Service sở hữu, thường có unique constraint ở datastore |
-| **Tính nhất quán tham chiếu** | Đơn tham chiếu sản phẩm/khách hàng hợp lệ theo chính sách | Service quyết định ở ranh giới của mình và hợp đồng với owner liên quan |
-| **Quy tắc liên service** | Hoàn tất đơn phải có kết quả giữ hàng và thanh toán phù hợp | Service sở hữu quy trình kết hợp với kết quả có thẩm quyền từ từng service |
-| **Quy tắc hiển thị** | Cảnh báo khi dữ liệu chưa đồng bộ; nút hành động bị vô hiệu | UI/BFF, nhưng không phải nơi cưỡng chế cuối cùng |
+| **Format and syntax** | Quantity is a positive integer; email has valid syntax | Client checks early; API/service re-checks |
+| **Access permissions** | User may cancel only their own order | Authoritative service, based on verified identity and policy |
+| **Business preconditions** | Cancel only before shipment; reserve tickets only while session is open | Service owning the state/decision |
+| **State invariants** | Issued tickets never exceed capacity; refunded amount never exceeds refundable amount | Owning service + transaction/conditional write |
+| **Uniqueness** | A booking code is created at most once within scope | Owning service, typically backed by a datastore unique constraint |
+| **Referential consistency** | Order references valid product/customer per policy | Service checks at its boundary and via contracts with relevant owners |
+| **Cross-service rules** | Confirming an order requires valid reservation and payment outcomes | Workflow-owning service combining authoritative results from each service |
+| **Display rules** | Warning when data lags; disabled action buttons | UI/BFF, never the final enforcement point |
 
-**Điểm quan trọng:** Ràng buộc cú pháp có thể được kiểm tra ở nhiều nơi để phản hồi sớm. Bất biến bảo vệ tiền, quyền lợi, số lượng hay chuyển trạng thái phải được cưỡng chế tại nơi có quyền quyết định, thường cùng với thao tác ghi.
+**Key point:** Syntactic constraints can be checked in multiple places for early feedback. Invariants protecting money, entitlements, quantities, or state transitions must be enforced at the decision authority, typically alongside the write operation.
 
-## 3. Dịch vụ sở hữu là ai?
+## 3. Who Is the Owning Service?
 
-Một service được xem là sở hữu một quyết định khi nó kiểm soát ý nghĩa của quyết định, dữ liệu chuẩn và cách thực hiện thay đổi hợp lệ.
+A service owns a decision when it controls the meaning of that decision, the authoritative data, and valid mutation paths.
 
-Ví dụ trong hệ thống thương mại điện tử:
+Examples in an e-commerce platform:
 
-| Năng lực | Quyết định thuộc chủ sở hữu | Ràng buộc cần bảo vệ |
+| Capability | Decisions Belonging to Owner | Constraints to Protect |
 |---|---|---|
-| Inventory | Có thể giữ hoặc giải phóng hàng hay không | Không giữ vượt lượng có thể cấp; reservation không giải phóng hai lần có tác động |
-| Order | Có thể xác nhận, hủy hay chuyển trạng thái đơn không | Không xác nhận đơn đã hủy; không hoàn tất khi điều kiện nghiệp vụ chưa đủ |
-| Payment | Có được thu hoặc hoàn tiền không | Không thu hai lần cùng yêu cầu; không hoàn vượt mức được phép |
-| Pricing | Báo giá có hợp lệ theo chính sách không | Giá, phí, khuyến mãi và thời hạn áp dụng được xác định nhất quán |
-| Enrollment | Học viên có thể ghi danh không | Không vượt số chỗ; không ghi danh trùng ngoài chính sách |
-| Identity/Account | Danh tính và trạng thái tài khoản có hiệu lực không | Quyền, trạng thái khóa và giới hạn bảo mật theo chính sách |
+| Inventory | Whether stock can be reserved or released | Never reserve beyond allocatable stock; repeated release must not double-effect |
+| Order | Whether an order can be confirmed, cancelled, or transitioned | Never confirm a cancelled order; never finalize until business criteria are met |
+| Payment | Whether money can be captured or refunded | Never charge twice for one request; never refund beyond permitted cap |
+| Pricing | Whether a quote is valid under policy | Prices, fees, discounts, and validity windows are determined consistently |
+| Enrollment | Whether a learner can enroll | Never exceed seat capacity; prevent duplicate enrollments outside policy |
+| Identity/Account | Whether identity and account status are active | Enforce permissions, lockouts, and security limits per policy |
 
-Không nên suy từ tên controller hay bảng dữ liệu ra chủ sở hữu. Hỏi: **Ai có đủ thông tin và trách nhiệm để trả lời “được phép hay bị từ chối?”; ai có thể giải thích khi xảy ra sự cố?**
+Never infer ownership merely from a controller name or table name. Ask: **Who has complete information and accountability to answer “allowed or rejected?”; who can explain it when an incident happens?**
 
-Nếu hai service cùng ghi một dữ liệu hoặc cùng có quyền kết luận một bất biến, ranh giới đang mơ hồ. Có thể cần đưa quyết định về một owner, hoặc phân rã thành hai bất biến độc lập với các hợp đồng rõ ràng.
+If two services both write to the same data or both hold authority to conclude the same invariant, boundaries are blurred. Either consolidate the decision under one owner or decompose it into two independent invariants with explicit contracts.
 
-### 3.1. Quyền sở hữu khác quyền đọc
+### 3.1. Ownership Differs from Read Access
 
-Order có thể đọc số lượng tồn kho để hiển thị hoặc tối ưu trải nghiệm. Nhưng quyền đọc không cấp cho Order quyền khẳng định có thể giữ số lượng đó. Inventory mới là nơi có thẩm quyền xử lý yêu cầu giữ hàng tại thời điểm thực thi.
+Order can read stock quantities for display or UX optimization. Yet read access never grants Order the right to assert that quantity can be reserved. Inventory alone holds authority to process reservation requests at execution time.
 
-Tương tự, Shipping có thể nhận sự kiện đơn đã được thanh toán. Shipping không được tự kết luận giao dịch thành công chỉ từ một dòng “Đã thanh toán” trong projection có thể chậm.
+Similarly, Shipping may consume an event indicating an order was paid. Shipping must not independently conclude a transaction succeeded based merely on a “Paid” flag inside a potentially stale projection.
 
-### 3.2. Quyền sở hữu không nhất thiết đồng nghĩa một tiến trình riêng
+### 3.2. Ownership Does Not Automatically Require a Separate Process
 
-Trong modular monolith, module Inventory có thể sở hữu cùng bất biến mà một inventory-service độc lập sẽ sở hữu sau này. Điều quan trọng đầu tiên là **đường ghi có một chủ sở hữu và một nơi cưỡng chế quy tắc**. Tách triển khai vật lý là quyết định kiến trúc khác, dựa vào nhu cầu vận hành và phát hành.
+Inside a modular monolith, an Inventory module can own the exact same invariants that a standalone `inventory-service` will later own. What comes first is **one owner on the write path and one place enforcing rules**. Physical deployment splitting is a separate architectural decision driven by operational and release needs.
 
-## 4. Vì sao kiểm tra trước ở client hoặc service gọi là chưa đủ?
+## 4. Why Pre-Checks in Clients or Calling Services Are Insufficient
 
-### 4.1. Lỗi thời điểm kiểm tra và thời điểm sử dụng (TOCTOU)
+### 4.1. Time-of-Check to Time-of-Use (TOCTOU) Bugs
 
-Giả sử tồn kho còn một sản phẩm:
+Suppose stock has one unit remaining:
 
     10:00:00.000  Client A: GET /inventory/SKU-7  -> available=1
     10:00:00.010  Client B: GET /inventory/SKU-7  -> available=1
     10:00:00.020  Client A: POST /reserve qty=1
     10:00:00.030  Client B: POST /reserve qty=1
 
-Hai lần đọc đều đúng ở thời điểm đọc. Nhưng hai lệnh giữ hàng không thể cùng thành công nếu chính sách cấm bán vượt. Kiểm tra GET rồi ghi bằng một UPDATE không có điều kiện tạo ra một khoảng đua (race condition).
+Both reads were accurate at read time. Yet both reservations cannot succeed if overselling is forbidden. Checking via `GET` followed by an unconditional `UPDATE` creates a race condition.
 
-Giải pháp không phải “làm cho GET nhanh hơn”, mà là **kiểm tra điều kiện trong cùng cơ chế quyết định nguyên tử với việc thay đổi trạng thái**: conditional update, lock, serializable transaction, atomic compare-and-set hoặc một chủ sở hữu xử lý lệnh tuần tự tùy khả năng hạ tầng.
+The fix is not “make `GET` faster,” but **checking the condition inside the same atomic decision mechanism that mutates state**: conditional update, lock, serializable transaction, atomic compare-and-set, or a single owner serializing commands per key as infrastructure allows.
 
-### 4.2. Client không phải ranh giới tin cậy
+### 4.2. Clients Are Not Trust Boundaries
 
-Một ứng dụng web có thể ẩn nút “Hoàn tiền” khi người dùng không có quyền. Nhưng người dùng, ứng dụng tự động hoặc kẻ tấn công vẫn có thể gửi thẳng request. Do đó service xử lý Refund phải xác thực danh tính, ngữ cảnh tenant và quyền với **đúng đối tượng giao dịch**, cùng với các điều kiện nghiệp vụ.
+A web app may hide the “Refund” button when a user lacks permission. Yet users, automated scripts, or attackers can still send direct requests. Therefore, the Refund-handling service must verify identity, tenant context, and authorization on the **specific target transaction**, along with business preconditions.
 
-Không nên dùng biến “isAdmin=true” do client gửi lên làm bằng chứng quyền; service phải dựa trên credential/token đã được xác thực và nguồn chính sách đáng tin cậy. Các lớp bảo mật phía trước giúp chặn sớm, nhưng owner phải giữ quyền quyết định với thao tác nhạy cảm.
+Never treat a client-supplied `isAdmin=true` flag as proof of authority; services must rely on verified credentials/tokens and trusted policy sources. Outer security layers catch bad traffic early, while the owner holds ultimate authority on sensitive mutations.
 
-### 4.3. Kết quả đọc có thể cũ
+### 4.3. Read Results May Be Stale
 
-Một read model cập nhật từ sự kiện có thể trễ vài giây. Điều này chấp nhận được đối với lịch sử đơn, trang tìm kiếm hoặc dashboard theo hợp đồng. Nhưng khi chốt đơn, cấp chỗ hay hoàn tiền, service cần tham chiếu **trạng thái có thẩm quyền** phù hợp.
+An event-updated read model may lag by a few seconds. That is acceptable for order history, search pages, or dashboards per contract. Yet when finalizing an order, allocating a seat, or issuing a refund, the service must consult the appropriate **authoritative state**.
 
-Không thể biến projection thành nguồn quyết định chỉ vì độ trễ quan sát thường rất nhỏ. Vấn đề là tính đúng đắn trong trường hợp xấu nhất được cam kết, không chỉ tốc độ trung bình.
+Never treat a projection as the decision source simply because observed lag is usually tiny. What matters is worst-case correctness guarantees, not average speed.
 
-### 4.4. Một số yêu cầu sẽ được gửi lặp
+### 4.4. Some Requests Will Be Sent More Than Once
 
-Mạng bị timeout có thể khiến client thử lại cùng lệnh. Queue có thể phát lại sự kiện sau khi consumer crash. Nếu service tạo effect một lần cho mỗi lần nhận message, nó có thể thu tiền hoặc cấp chỗ nhiều lần.
+Network timeouts cause clients to retry identical commands. Queues redeliver events after consumer crashes. If a service applies effects once per message delivery, it risks charging or allocating multiple times.
 
-Service sở hữu phải xác định **idempotency** và trạng thái thực thi để xử lý yêu cầu lặp. Đây là ràng buộc nghiệp vụ về *cùng một ý định* chứ không chỉ là cấu hình retry ở gateway.
+The owning service must define **idempotency** and execution tracking to handle repeated requests. This is a business constraint on *the same intent*, not just a gateway retry setting.
 
-## 5. Thiết kế một command có quyền quyết định
+## 5. Designing an Authoritative Command
 
-Một API dạng command nên diễn đạt **ý định nghiệp vụ**, không mở cổng sửa tùy ý trường trạng thái.
+A command-style API should express **business intent**, rather than opening a backdoor to mutate arbitrary state fields.
 
-Thay vì để Order gọi:
+Instead of letting Order call:
 
 ~~~http
 PATCH /inventory/SKU-7
@@ -119,7 +119,7 @@ Content-Type: application/json
 { "available": 0 }
 ~~~
 
-hãy xem xét:
+consider:
 
 ~~~http
 POST /inventory/reservations
@@ -133,35 +133,35 @@ Content-Type: application/json
 }
 ~~~
 
-Inventory phải tự thực hiện các bước tương ứng:
-1. Xác thực caller, tenant và quyền thực hiện lệnh.
-2. Kiểm tra cấu trúc, loại dữ liệu, giới hạn và giá trị quantity.
-3. Kiểm tra trạng thái SKU, chính sách giữ hàng, giới hạn của khách nếu có.
-4. Kiểm tra yêu cầu đã được xử lý theo idempotency key chưa.
-5. Thực hiện kiểm tra tồn kho và thay đổi dữ liệu trong một transaction hoặc một thao tác nguyên tử phù hợp.
-6. Lưu kết quả reservation cùng thông tin phục vụ retry/audit.
-7. Trả trạng thái với ngữ nghĩa đã công bố, ví dụ RESERVED, REJECTED hoặc PENDING theo hợp đồng.
+Inventory executes the corresponding steps itself:
+1. Authenticate caller, tenant, and command permissions.
+2. Validate structure, data types, bounds, and `quantity`.
+3. Check SKU status, reservation policy, and customer caps if applicable.
+4. Check whether the request was already processed under the idempotency key.
+5. Perform stock check and mutation inside a transaction or appropriate atomic operation.
+6. Store reservation outcome plus metadata for retries/auditing.
+7. Return status with published semantics—such as `RESERVED`, `REJECTED`, or `PENDING` per contract.
 
-**Thứ tự khái niệm không thay thế cơ chế đồng thời.** Hai request vẫn có thể đi qua bước 3 cùng lúc, nên bước 5 phải bảo vệ bất biến tại thời điểm ghi. Một bản ghi kiểm tra idempotency cũng cần cơ chế duy nhất/khóa để hai request song song không cùng tạo effect.
+**Conceptual step order does not replace concurrency control.** Two requests can still pass step 3 simultaneously, so step 5 must enforce the invariant at write time. Idempotency checks likewise require uniqueness/locking so parallel requests do not both execute the effect.
 
-### 5.1. Trạng thái phản hồi có ý nghĩa
+### 5.1. Meaningful Response Statuses
 
-Hợp đồng có thể mô tả:
-- **RESERVED:** Reservation có hiệu lực đã được ghi thành công.
-- **INSUFFICIENT_STOCK:** Nguồn có thẩm quyền từ chối do thiếu số lượng.
-- **INVALID_REQUEST:** Dữ liệu đầu vào không hợp lệ.
-- **FORBIDDEN:** Caller không có quyền với phạm vi yêu cầu.
-- **CONFLICT:** Dữ liệu thay đổi đồng thời hoặc một khóa idempotency được tái sử dụng sai.
-- **PENDING:** Yêu cầu đã được nhận bền vững, nhưng quyết định cuối cùng còn chờ.
-- **UNAVAILABLE / UNKNOWN:** Chưa thể xác định kết quả; client không được tự suy thành thành công hoặc thất bại.
+Contracts can define:
+- **`RESERVED`:** A valid reservation was recorded successfully.
+- **`INSUFFICIENT_STOCK`:** Authoritative source rejected due to lack of quantity.
+- **`INVALID_REQUEST`:** Malformed input data.
+- **`FORBIDDEN`:** Caller lacks permissions for the requested scope.
+- **`CONFLICT`:** Concurrent state change or improper idempotency-key reuse.
+- **`PENDING`:** Request was durably accepted, though final decision is pending.
+- **`UNAVAILABLE / UNKNOWN`:** Outcome cannot yet be determined; clients must never assume success or failure.
 
-Mã HTTP chỉ phản ánh một phần ngữ nghĩa. Ví dụ 202 Accepted cho biết yêu cầu được tiếp nhận theo hợp đồng, chưa đồng nghĩa reservation đã có hiệu lực.
+HTTP status codes convey only part of the semantics. For example, `202 Accepted` indicates the request was accepted per contract, not that the reservation is already active.
 
-## 6. Cưỡng chế bất biến trong database
+## 6. Enforcing Invariants in the Database
 
-### 6.1. Atomic conditional update
+### 6.1. Atomic Conditional Update
 
-Ví dụ giữ hàng khi available là số lượng chưa phân bổ:
+Example reserving stock when `available` tracks unallocated units:
 
 ~~~sql
 UPDATE inventory_stock
@@ -173,18 +173,18 @@ WHERE tenant_id = :tenantId
   AND available >= :quantity;
 ~~~
 
-Cần:
-- Kiểm tra quantity > 0 và giới hạn số lượng trước khi chạy.
-- Kiểm tra **số dòng cập nhật**: thành công đúng một dòng là một phần điều kiện chấp nhận; 0 dòng nghĩa là không thể giữ theo điều kiện hiện tại.
-- Chạy trong transaction cùng việc tạo reservation và bản ghi outbox nếu những dữ liệu đó phải đồng bộ.
-- Có unique constraint hoặc cơ chế tương đương để một intent không được tạo nhiều reservation.
-- Xử lý tình huống rollback, deadlock, timeout và retry theo ngữ nghĩa của datastore.
+Requirements:
+- Validate `quantity > 0` and upper bounds before running.
+- Check **affected row count**: exactly one updated row is part of acceptance; `0` rows means the stock cannot be reserved under current conditions.
+- Execute in the same transaction as inserting the reservation and outbox record when those must remain atomic.
+- Enforce a unique constraint or equivalent so one intent cannot create multiple reservations.
+- Handle rollbacks, deadlocks, timeouts, and retries per datastore semantics.
 
-Cách này không dựa trên một lần SELECT rồi UPDATE mù. Mệnh đề WHERE và UPDATE được thực hiện như một thao tác có điều kiện theo bảo đảm transaction/atomicity của cơ sở dữ liệu.
+This avoids a blind `SELECT` followed by an unconditional `UPDATE`. The `WHERE` predicate and `UPDATE` execute as a single conditional operation under the database's transaction/atomicity guarantees.
 
-### 6.2. Unique constraint không chỉ là lớp tối ưu
+### 6.2. Unique Constraints Are More Than an Optimization
 
-Giả sử một học viên chỉ được ghi danh một lần vào mỗi khóa học khi còn hiệu lực. Nếu chỉ viết:
+Suppose a student may enroll only once in each active course. Writing only:
 
 ~~~text
 if (!existsEnrollment(studentId, courseId)) {
@@ -192,22 +192,22 @@ if (!existsEnrollment(studentId, courseId)) {
 }
 ~~~
 
-hai transaction đồng thời có thể cùng thấy “chưa tồn tại”. Một unique constraint ở phạm vi phù hợp sẽ ngăn ghi trùng:
+lets two concurrent transactions both observe “does not exist yet.” A properly scoped unique constraint prevents duplicate writes:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_enrollment_student_course
 ON enrollment(tenant_id, student_id, course_id);
 ~~~
 
-Ví dụ này phù hợp nếu chính sách chỉ cho **một dòng trên mỗi cặp học viên-khóa học**. Nếu nghiệp vụ cho phép nhiều đợt đăng ký trong lịch sử nhưng chỉ một đăng ký active, thiết kế cần chỉ mục có điều kiện, khóa nghiệp vụ hoặc mô hình khác theo khả năng của datastore. Không sao chép constraint khi chưa hiểu phạm vi duy nhất.
+This works if policy allows **at most one row per student-course pair**. If historical re-enrollments are allowed with only one *active* enrollment at a time, you need a conditional/partial index, a business lock, or another design suited to your datastore. Never copy constraints without understanding uniqueness scope.
 
-Service phải chuyển lỗi unique violation thành kết quả nghiệp vụ có thể hiểu, không chỉ phơi lỗi SQL thô ra client.
+The service must translate unique-violation errors into clear business outcomes instead of leaking raw SQL errors to clients.
 
-### 6.3. Check constraint và khóa ngoại
+### 6.3. Check Constraints and Foreign Keys
 
-Trong phạm vi một cơ sở dữ liệu do một service sở hữu, các ràng buộc như NOT NULL, CHECK, FOREIGN KEY, UNIQUE là lớp bảo vệ mạnh đối với tính toàn vẹn lưu trữ.
+Within a single database owned by one service, `NOT NULL`, `CHECK`, `FOREIGN KEY`, and `UNIQUE` constraints strongly protect storage integrity.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE wallet (
@@ -217,42 +217,42 @@ CREATE TABLE wallet (
 );
 ~~~
 
-Nếu ví có thể thấu chi theo chính sách, CHECK balance >= 0 sẽ sai về nghiệp vụ. Schema phải phản ánh chính xác bất biến, không áp dụng nguyên tắc một cách máy móc.
+If a wallet permits overdrafts under policy, `CHECK (balance_minor >= 0)` would violate business rules. Schemas must reflect exact invariants rather than applying rules mechanically.
 
-**Cẩn trọng:** Constraint ở database không thay thế kiểm tra quyền hay toàn bộ ngữ nghĩa chuyển trạng thái. Database có thể không biết rằng một khoản hoàn tiền cần được đối soát trước hoặc rằng một khách không được đặt quá ba vé theo loại sự kiện.
+**Caution:** Database constraints do not replace authorization checks or full state-transition semantics. A database may not know that a refund requires prior reconciliation or that a customer may book at most three tickets per event category.
 
-### 6.4. Khi bất biến liên quan nhiều dòng
+### 6.4. When Invariants Span Multiple Rows
 
-Ví dụ “số ghế đã giữ tại sự kiện không vượt tổng số ghế” có thể cần tính tổng từ nhiều bản ghi. SELECT SUM rồi INSERT trong transaction ở isolation thấp có thể tạo write skew hoặc phantom, tùy cơ sở dữ liệu.
+For example, “reserved seats at an event must not exceed total capacity” may require summing multiple rows. Running `SELECT SUM` followed by `INSERT` under weak isolation can produce write skew or phantoms, depending on the database.
 
-Các phương án:
-- Một hàng counter/aggregate sở hữu giới hạn và cập nhật có điều kiện.
-- Lock phù hợp lên aggregate và phạm vi dữ liệu quyết định.
-- Serializable transaction với khả năng retry khi serialization failure.
-- Phân bổ trước quota hoặc chỗ cụ thể có unique key.
-- Một tiến trình xử lý lệnh tuần tự theo key, nếu độ sẵn sàng và throughput cho phép.
+Options:
+- A counter/aggregate row owning the cap with conditional updates.
+- Appropriate locking on the deciding aggregate and data range.
+- `SERIALIZABLE` transactions with retries on serialization failure.
+- Pre-allocated quotas or specific seat records with unique keys.
+- A single-writer process serializing commands per key, if availability and throughput allow.
 
-Phương án nào đúng còn tùy engine, isolation, truy cập đọc/ghi và khả năng crash. **Đừng xem việc đặt @Transactional là tự động loại bỏ mọi race condition.**
+Which option is correct depends on engine, isolation level, read/write patterns, and crash tolerance. **Never assume `@Transactional` alone eliminates all race conditions.**
 
-## 7. Transaction, isolation và phạm vi aggregate
+## 7. Transactions, Isolation, and Aggregate Scope
 
-### 7.1. Một ràng buộc nên được bảo vệ ở phạm vi nhỏ nhất đủ đúng
+### 7.1. Enforce Constraints at the Smallest Sufficient Scope
 
-Trong thiết kế hướng miền, **aggregate** là phạm vi của những bất biến cần được kiểm soát cùng một giao dịch. Ví dụ Reservation có thể bảo vệ vòng đời giữ chỗ; InventoryStock bảo vệ số lượng khả dụng. Không nên chọn aggregate chỉ vì quan hệ khóa ngoại, mà dựa vào điều kiện cần đúng ngay.
+In domain-driven design, an **aggregate** defines the boundary of invariants enforced within a single transaction. For instance, `Reservation` can protect the reservation lifecycle while `InventoryStock` protects available counts. Choose aggregates based on what must remain immediately consistent—not merely foreign-key relationships.
 
-Không có quy tắc “mỗi service là một transaction cho mọi dữ liệu” hoặc “mỗi aggregate bắt buộc là một bảng”. Một service có thể có nhiều aggregate và nhiều transaction cục bộ.
+There is no rule that “every service is one transaction across all data” or “every aggregate must be one table.” One service can contain multiple aggregates and multiple local transactions.
 
-### 7.2. Các mức isolation giải quyết những hiện tượng khác nhau
+### 7.2. Isolation Levels Solve Different Anomalies
 
-- **Read committed:** Ngăn đọc dữ liệu chưa commit; không tự ngăn mọi lost update hoặc tình huống kiểm tra trước khi ghi sau.
-- **Repeatable read:** Có thể giữ snapshot ổn định cho một transaction theo cơ chế datastore; không nên suy rằng mọi loại write skew đều bị loại bỏ.
-- **Serializable:** Các transaction cam kết tương đương một lịch tuần tự hợp lệ; có thể hủy một giao dịch cạnh tranh và yêu cầu thử lại.
+- **Read committed:** prevents reading uncommitted data; does not automatically prevent all lost updates or check-then-act races.
+- **Repeatable read:** holds a stable snapshot for a transaction per datastore mechanics; do not assume all forms of write skew are prevented.
+- **Serializable:** committed transactions correspond to a valid serial schedule; may abort a competing transaction and require retrying.
 
-Hành vi cụ thể của repeatable read, row lock và serialization failure khác nhau giữa PostgreSQL, MySQL/InnoDB và các hệ dữ liệu khác. Hãy xác minh theo datastore thực tế thay vì chỉ chọn một enum isolation trong annotation.
+Exact behaviors of repeatable read, row locks, and serialization failures differ across PostgreSQL, MySQL/InnoDB, and other engines. Verify against your real datastore rather than picking an isolation enum blindly in an annotation.
 
-### 7.3. Optimistic locking
+### 7.3. Optimistic Locking
 
-Khi đối tượng ít xung đột, có thể giữ một version:
+When contention is low, maintain a version:
 
 ~~~sql
 UPDATE orders
@@ -263,21 +263,21 @@ WHERE order_id = :orderId
   AND status = :expectedStatus;
 ~~~
 
-Nếu update 0 dòng, caller không được giả vờ đã chuyển trạng thái. Service có thể đọc lại, giải thích conflict hoặc đánh giá một lệnh retry tùy nghiệp vụ.
+If 0 rows update, the caller must not pretend the transition succeeded. The service can re-read, report a conflict, or evaluate a retry depending on business rules.
 
-Optimistic locking kiểm soát việc dữ liệu thay đổi ngoài dự kiến giữa đọc và ghi. Nó không thay thế việc định nghĩa những **chuyển trạng thái hợp lệ**.
+Optimistic locking detects unexpected changes between read and write. It does not replace defining **valid state transitions**.
 
-### 7.4. Pessimistic locking
+### 7.4. Pessimistic Locking
 
-Khóa dòng hoặc phạm vi dữ liệu có thể thích hợp khi xung đột nhiều và phạm vi quyết định nhỏ. Đổi lại là thời gian chờ, deadlock và giảm thông lượng. Giữ transaction ngắn, tránh gọi mạng hoặc đợi người dùng trong khi giữ khóa database.
+Row or range locks fit when contention is high and the decision scope is small. The trade-off is lock wait time, deadlocks, and reduced throughput. Keep transactions short; avoid network calls or waiting on user input while holding database locks.
 
-Các thao tác thu tiền với provider bên ngoài thường không nên đặt trong transaction database đang giữ khóa, vì mạng có thể chậm hoặc trả kết quả không xác định.
+Charging external payment providers generally should not occur inside a database transaction holding locks, because networks can stall or return ambiguous results.
 
-## 8. Ví dụ Java/Spring: kiểm tra ở đúng nơi
+## 8. Java/Spring Example: Enforcing Checks in the Right Place
 
-Giả sử Inventory là service sở hữu số lượng có thể giữ. Đường xử lý có thể gồm controller → application service → repository/domain → transaction.
+Suppose Inventory owns reservable stock. The execution path spans controller → application service → repository/domain → transaction.
 
-### 8.1. Kiểm tra ở API boundary
+### 8.1. Checking at the API Boundary
 
 ~~~java
 public record ReserveStockRequest(
@@ -287,11 +287,11 @@ public record ReserveStockRequest(
 ) {}
 ~~~
 
-Bean Validation kiểm tra hình thức và những điều kiện số học đơn giản. Nó không biết lượng tồn kho còn bao nhiêu, đơn có được phép giữ hàng không hoặc request đã xử lý trước đó chưa.
+Bean Validation checks structure and simple numeric bounds. It does not know current available stock, whether the order is eligible to reserve, or whether this request was already processed.
 
-### 8.2. Application service bảo vệ ý định và điều kiện
+### 8.2. Application Service Protects Intent and Preconditions
 
-Mã dưới đây là **giả mã Java có cấu trúc Spring** để thể hiện trách nhiệm, không phải ứng dụng hoàn chỉnh có thể chạy ngay:
+The code below is **Spring-structured Java pseudocode** illustrating responsibilities, not a complete runnable application:
 
 ~~~java
 @Service
@@ -306,11 +306,11 @@ public class InventoryReservationService {
             AuthenticatedCaller caller,
             ReserveCommand command) {
 
-        // Kiểm tra caller có quyền với tenant/order/scope phù hợp.
+        // Verify caller permissions for tenant/order/scope.
         authorization.requireCanReserve(caller, command);
 
-        // Kiểm tra lệnh trùng bằng khóa nghiệp vụ hoặc idempotency key.
-        // Ràng buộc UNIQUE ở datastore vẫn cần để bảo vệ request đồng thời.
+        // Check duplicate command via business key or idempotency key.
+        // A datastore UNIQUE constraint is still required for concurrent requests.
         Optional<Reservation> prior =
             reservationRepository.findByRequestKey(command.requestKey());
 
@@ -345,41 +345,41 @@ public class InventoryReservationService {
 }
 ~~~
 
-Mã giả minh họa luồng, nhưng để triển khai an toàn cần bổ sung:
-- Repository cập nhật tồn kho có điều kiện bằng **một lệnh SQL nguyên tử** hoặc cách tương đương.
-- UNIQUE constraint theo đúng phạm vi requestKey/tenant để giải quyết hai request chạy song song.
-- Phân biệt trường hợp unique conflict do **cùng ý định** với requestKey trùng nhưng payload khác; không tự trả thành công cho hai ý định khác nhau.
-- Khi insert reservation lỗi trong transaction, thay đổi stock cũng rollback.
-- Các trường hợp database serialization failure, timeout và retry được xử lý có giới hạn ở phía phù hợp.
-- Việc phát event ra broker diễn ra sau thông qua outbox; không gọi broker như một thao tác độc lập được cho là nguyên tử với commit.
-- Tránh thực hiện lời gọi mạng tới Payment/Order bên trong transaction Inventory đang giữ khóa.
+This pseudocode illustrates the flow; safe deployment also requires:
+- Repository executing the conditional stock update via **one atomic SQL statement** or equivalent.
+- A `UNIQUE` constraint scoped to `requestKey`/tenant to arbitrate concurrent requests.
+- Distinguishing unique conflicts caused by **the same intent** from reused `requestKey`s with different payloads; never return success for two distinct intents.
+- Rolling back stock changes if inserting the reservation fails inside the transaction.
+- Bounded handling of database serialization failures, timeouts, and retries at the proper layer.
+- Publishing events to the broker afterward via the outbox; never call the broker directly expecting atomicity with the DB commit.
+- Avoiding network calls to Payment or Order while holding locks in Inventory's transaction.
 
-### 8.3. Một ràng buộc đơn giản, hai yêu cầu đồng thời
+### 8.3. One Simple Constraint, Two Concurrent Requests
 
-Giả sử available = 1 và hai lệnh có requestKey khác nhau, mỗi lệnh giữ 1:
-- Cả hai bắt đầu gần như đồng thời.
-- Thao tác có điều kiện tại database cho phép tối đa một lệnh giảm available từ 1 xuống 0.
-- Lệnh còn lại nhận 0 updated rows hoặc conflict theo cơ chế datastore.
-- Kết quả kinh doanh: một reservation được xác nhận, một lệnh bị từ chối hoặc yêu cầu thử lại với chính sách đã công bố.
+Suppose `available = 1` and two commands with distinct `requestKey`s each ask for `1`:
+- Both start nearly simultaneously.
+- The database's conditional operation allows at most one command to decrement `available` from 1 to 0.
+- The other command receives 0 updated rows or a datastore conflict.
+- Business outcome: one reservation is confirmed; the other is rejected or asked to retry under published policy.
 
-Chỉ có một điều quan trọng: **bất biến vẫn đúng khi lệnh đến đồng thời**. Đảm bảo này phải được kiểm chứng trong điều kiện cạnh tranh thực tế, không suy ra từ việc chạy tuần tự trong unit test.
+Only one thing matters: **the invariant still holds under concurrent arrival**. Verify this under real contention rather than inferring it from sequential unit tests.
 
-## 9. State machine: ràng buộc về chuyển trạng thái
+## 9. State Machines: Constraints on State Transitions
 
-Không phải mọi bất biến đều diễn đạt bằng số học. Nhiều năng lực cần giới hạn chuyển trạng thái.
+Not all invariants are arithmetic. Many capabilities must constrain state transitions.
 
-Ví dụ Order:
+Example `Order`:
 
     DRAFT  ------submit------> PENDING
     PENDING ----confirm-----> CONFIRMED
     PENDING ----cancel------> CANCELLED
     CONFIRMED --ship-------> SHIPPED
-    CONFIRMED --cancel?----> Theo chính sách nghiệp vụ riêng
-    CANCELLED --confirm----> BỊ TỪ CHỐI
+    CONFIRMED --cancel?----> Per dedicated business policy
+    CANCELLED --confirm----> REJECTED
 
-Không dùng một PATCH status tổng quát cho mọi consumer. Service sở hữu Order cần xác định command, điều kiện chuyển và tác động của từng bước.
+Do not expose a generic `PATCH status` for all consumers. The service owning `Order` must define commands, transition guards, and the side effects of each step.
 
-Một ví dụ câu lệnh:
+Example statement:
 
 ~~~sql
 UPDATE orders
@@ -390,44 +390,44 @@ WHERE order_id = :orderId
   AND version = :expectedVersion;
 ~~~
 
-Nếu sự kiện PaymentSucceeded đến sau khi đơn đã chuyển sang CANCELLED, Order không thể cập nhật mù sang CONFIRMED. Nó phải xử lý theo policy: từ chối chuyển, tạo yêu cầu hoàn tiền hoặc mở quy trình điều tra.
+If `PaymentSucceeded` arrives after the order already transitioned to `CANCELLED`, Order must not blindly update to `CONFIRMED`. It must handle it per policy: reject the transition, initiate a refund, or open an investigation workflow.
 
-### 9.1. Trạng thái terminal và sự kiện đến trễ
+### 9.1. Terminal States and Delayed Events
 
-Một service có thể nhận các thông điệp:
-1. PaymentSucceeded cho attempt A.
-2. OrderCancelled do hết hạn.
-3. PaymentSucceeded bị phát lại hoặc đến trễ.
+A service might receive:
+1. `PaymentSucceeded` for attempt A.
+2. `OrderCancelled` due to expiration.
+3. Replayed or late `PaymentSucceeded`.
 
-Trạng thái cuối cùng phải được quyết định bởi **state machine của Order**, liên hệ đúng paymentAttempt, version và chính sách nghiệp vụ. Không thể chỉ lấy sự kiện đến cuối cùng làm trạng thái chuẩn.
+The final state must be decided by **Order's state machine**, correlated with the right `paymentAttempt`, version, and business policy. Never simply let the last-arriving event dictate authoritative state.
 
-### 9.2. Thời gian cũng là dữ liệu nghiệp vụ
+### 9.2. Time Is Also Business Data
 
-Quy tắc “chỉ được hủy trong 15 phút” cần nói rõ:
-- 15 phút tính từ thời điểm nào?
-- Dùng thời gian đáng tin do server xác định hay thời gian client?
-- Nếu request được gửi trước hạn nhưng xử lý sau hạn, chính sách xét thời điểm nào?
-- Khi transaction kéo dài, quy tắc được kiểm tra tại thời điểm ra quyết định nào?
-- Thời gian lệch giữa các service được xử lý ra sao?
+A rule like “cancellable within 15 minutes” must clarify:
+- 15 minutes counted from which timestamp?
+- Measured by authoritative server time or client time?
+- If submitted before the deadline yet processed afterward, which timestamp governs?
+- When a transaction spans time, at which decision point is the deadline evaluated?
+- How is clock skew across services handled?
 
-Dịch vụ sở hữu phải định nghĩa và cưỡng chế quy tắc thời gian, không tin timestamp do client gửi làm điều kiện duy nhất.
+The owning service must define and enforce time rules—never trust a client-supplied timestamp as the sole condition.
 
-## 10. Phân quyền cũng cần kiểm tra tại nơi có thẩm quyền
+## 10. Authorization Must Also Be Checked at the Authoritative Owner
 
-### 10.1. Xác thực caller không đồng nghĩa được phép thao tác
+### 10.1. Authenticating the Caller Does Not Equal Permission to Act
 
-Gateway có thể xác nhận một token JWT hợp lệ. Nhưng token hợp lệ chưa chứng minh người dùng được hoàn tiền cho paymentId bất kỳ hoặc xem đơn của tenant khác.
+The gateway can verify a valid JWT. Yet a valid token does not prove the user may refund an arbitrary `paymentId` or read another tenant's order.
 
-Payment vẫn cần xác minh:
-- Caller/actor có vai trò và scope phù hợp.
-- Tài nguyên thuộc tenant/đối tượng được phép.
-- Trạng thái giao dịch cho phép hành động.
-- Số tiền, lý do và ngưỡng hoàn tiền hợp lệ.
-- Các phê duyệt nghiệp vụ bắt buộc đã tồn tại nếu chính sách yêu cầu.
+Payment must still verify:
+- Caller/actor holds the right role and scope.
+- Target resource belongs to an authorized tenant/owner.
+- Current transaction state permits the action.
+- Refund amount, reason, and thresholds are valid.
+- Required business approvals exist if policy demands them.
 
-### 10.2. Ngăn nhầm phạm vi tenant
+### 10.2. Preventing Tenant Scope Mix-Ups
 
-Mọi lookup và write quan trọng nên sử dụng phạm vi tenant đã xác minh, không chỉ dựa trên ID tài nguyên:
+All critical lookups and writes should filter by verified tenant scope rather than resource ID alone:
 
 ~~~sql
 SELECT status, amount_minor
@@ -436,41 +436,41 @@ WHERE tenant_id = :authenticatedTenantId
   AND payment_id = :paymentId;
 ~~~
 
-Và khi UPDATE, cũng nên đưa điều kiện tenant/owner vào điều kiện ghi. Nếu truy vấn theo paymentId đơn thuần rồi giả định tenantId đã đúng ở API layer, một đường nội bộ khác có thể tạo lỗ hổng.
+Include tenant/owner predicates on `UPDATE` statements as well. Querying by `paymentId` alone and assuming `tenantId` was already validated at the API layer leaves internal entry points exposed to vulnerabilities.
 
-Không tin tenantId được cung cấp tùy ý trong request nếu hệ thống lấy tenant từ credential hoặc ngữ cảnh được xác thực. Kiểm tra phạm vi đối tượng cần xảy ra **trong cùng decision path** với thao tác.
+Never trust an arbitrary `tenantId` in the request body when tenant identity comes from verified credentials or authenticated context. Object-scope checks belong **on the same decision path** as the mutation.
 
-### 10.3. Quyền của service gọi
+### 10.3. Calling-Service Permissions
 
-Khi Order gọi Payment, Payment cần xác minh service identity và quyền thực hiện lệnh. Nếu hệ thống hỗ trợ hành động thay người dùng, cần chính sách truyền danh tính người dùng và chứng cứ ủy quyền rõ ràng. Việc Order là service nội bộ không làm mọi lệnh thanh toán tự động hợp lệ.
+When Order calls Payment, Payment must verify the calling service's identity and command permissions. If actions occur on behalf of a user, define clear delegation policies for forwarding user identity and authorization evidence. Being an internal service does not make every payment command valid.
 
-Một service có thể có quyền yêu cầu “thu tiền theo orderId”, nhưng không có quyền gọi “hoàn tiền tùy ý” chỉ vì cùng nằm trong mạng nội bộ.
+A service might have permission to “charge for an `orderId`” without permission to call “arbitrary refund” just because both sit on the internal network.
 
-## 11. Idempotency: cùng ý định chỉ tạo effect phù hợp
+## 11. Idempotency: Same Intent Produces Only the Appropriate Effect
 
-### 11.1. Khi một request bị timeout
+### 11.1. When a Request Times Out
 
-Client gửi ChargePayment rồi không nhận phản hồi. Không thể kết luận khoản thu chưa được thực hiện; provider có thể đã chấp nhận nhưng phản hồi bị mất.
+A client sends `ChargePayment` and receives no response. It cannot conclude no charge happened; the provider may have accepted it while the response dropped.
 
-Nếu client gửi request mới với một key mới, Payment có nguy cơ tạo khoản thu thứ hai. Quyền sở hữu Payment bao gồm việc định danh **cùng ý định nghiệp vụ** và hỗ trợ client tra cứu kết quả.
+If the client retries with a brand-new key, Payment risks creating a second charge. Payment's ownership includes identifying **the same business intent** and letting clients query the outcome.
 
-Hợp đồng thường cần:
-- Idempotency key có phạm vi rõ (caller, tenant, command type, resource).
-- Cùng key, cùng request hợp lệ trả kết quả đã ghi hoặc trạng thái đang xử lý.
-- Cùng key, payload khác cần phản hồi conflict theo chính sách.
-- Thời hạn lưu key và cách truy vấn lại sau thời hạn.
-- Unique constraint cho request key và cách xử lý hai request cạnh tranh.
-- Định danh phù hợp được truyền tới provider bên ngoài nếu provider hỗ trợ.
+Contracts usually need:
+- Clearly scoped idempotency keys (caller, tenant, command type, resource).
+- Same key + same valid request returns the recorded outcome or in-progress status.
+- Same key + different payload returns a conflict per policy.
+- Key retention window and how to look up results afterward.
+- A unique constraint on request keys plus handling for concurrent identical requests.
+- Passing an appropriate identifier to external providers when supported.
 
-### 11.2. Idempotent không có nghĩa mọi retry đều an toàn
+### 11.2. Idempotent Does Not Mean Every Retry Is Safe
 
-Một API GET idempotent về thay đổi dữ liệu nhưng vẫn có thể phản hồi dữ liệu mới. Một command ReserveStock có thể trở nên idempotent khi dùng requestKey. Nhưng retry với **khóa khác** vẫn có thể tạo reservation mới.
+A `GET` API is idempotent regarding mutations yet may return fresher data. A `ReserveStock` command can be idempotent when using a `requestKey`. Yet retrying with a **different key** will create a new reservation.
 
-Nếu một worker nhận lại OrderConfirmed, nó cần tránh gửi cùng email vô số lần theo policy và công cụ của nhà cung cấp. Phần gửi email ngoài transaction cục bộ có thể có giới hạn chống trùng khác với cập nhật database.
+If a worker receives `OrderConfirmed` again, it must avoid sending the same email repeatedly within provider capabilities and policies. Sending emails outside a local DB transaction has different deduplication constraints than database updates.
 
-### 11.3. Event consumer cần chịu được at-least-once
+### 11.3. Event Consumers Must Tolerate At-Least-Once Delivery
 
-Một mẫu xử lý trong transaction consumer:
+A transactional consumer pattern:
 
 ~~~text
 receive(event)
@@ -487,33 +487,33 @@ commit
 ack
 ~~~
 
-Cần UNIQUE constraint để hai consumer không thể đồng thời áp dụng effect rồi cùng ghi nhận eventId. Với event có version, còn cần chính sách xử lý sai thứ tự và missing versions.
+A `UNIQUE` constraint is required so two concurrent consumers cannot apply the effect and both insert `eventId`. For versioned events, also define handling for out-of-order arrivals and missing versions.
 
-Đánh dấu xử lý và cập nhật dữ liệu nên cùng transaction cục bộ khi có thể. Nếu effect là gọi một API bên ngoài, cần thêm idempotency key và đối soát với hệ ngoài vì transaction cục bộ không bao trùm lời gọi đó.
+Recording processing and updating local state should share one local transaction when possible. If the effect calls an external API, add idempotency keys and external reconciliation because the local transaction does not cover the remote call.
 
-## 12. Ràng buộc liên service: không có transaction chung mặc định
+## 12. Cross-Service Constraints: No Default Shared Transaction
 
-Một quy trình thanh toán đơn hàng cần nhiều năng lực:
-- Inventory giữ hàng.
-- Payment thu tiền.
-- Order xác nhận đơn.
-- Notification gửi kết quả.
+An order-checkout workflow spans multiple capabilities:
+- Inventory reserves stock.
+- Payment captures funds.
+- Order confirms the order.
+- Notification sends confirmation.
 
-Mỗi service sở hữu dữ liệu và các ràng buộc cục bộ. Một command từ Order không cấp quyền cho Payment bỏ qua quy tắc thu tiền hay cho Inventory tự giảm lượng tồn quá giới hạn.
+Each service owns its data and local constraints. A command from Order grants neither Payment permission to bypass capture rules nor Inventory permission to decrement stock past zero.
 
-### 12.1. Tách bất biến cục bộ khỏi điều kiện hoàn thành quy trình
+### 12.1. Separating Local Invariants from Process Completion Criteria
 
-**Bất biến cục bộ:** “Inventory không cấp quá lượng hàng khả dụng”. Điều này phải được bảo vệ tại Inventory khi thực thi ReserveStock.
+**Local invariant:** “Inventory never allocates beyond available stock.” Enforced at Inventory when executing `ReserveStock`.
 
-**Điều kiện hoàn thành quy trình:** “Chỉ xác nhận Order khi đã giữ hàng và Payment có kết quả hợp lệ”. Order có thể sở hữu state machine của quy trình; nó dựa trên chứng cứ có thẩm quyền từ Inventory và Payment, không trực tiếp sửa bảng của họ.
+**Process completion criterion:** “Confirm Order only once stock is reserved and Payment succeeds.” Order can own the workflow state machine; it acts on authoritative evidence from Inventory and Payment without directly altering their tables.
 
-Sơ đồ:
+Diagram:
 
     Order: PENDING_STOCK
         |
         | ReserveStock command
         v
-    Inventory: kiểm tra + commit reservation
+    Inventory: check + commit reservation
         |
         | InventoryReserved event/result
         v
@@ -521,325 +521,325 @@ Sơ đồ:
         |
         | ChargePayment command
         v
-    Payment: kiểm tra + commit payment state
+    Payment: check + commit payment state
         |
         | PaymentCaptured event/result
         v
     Order: CONFIRMED
 
-Đây là luồng minh họa. Trong hệ thống thực tế còn có giao dịch không chắc chắn, hết hạn giữ hàng, đơn bị hủy đồng thời và nghĩa vụ hoàn tiền.
+This flow is illustrative. Real systems must also handle uncertain transactions, expiring reservations, concurrent cancellations, and refund obligations.
 
-### 12.2. Kết quả chậm không cho phép bỏ ràng buộc
+### 12.2. Slow Results Do Not Justify Dropping Constraints
 
-Order có thể chờ PaymentSucceeded trong vài giây. Chậm không có nghĩa Payment thất bại; timeout chỉ nói chưa có kết quả trong thời gian quan sát. Order nên chuyển trạng thái PENDING_VERIFICATION hoặc tương đương, truy vấn trạng thái và xử lý theo timeout chính sách.
+Order may wait seconds for `PaymentSucceeded`. Slowness does not mean Payment failed; a timeout only means no result arrived within the observation window. Order should enter `PENDING_VERIFICATION` or equivalent, poll status, and apply timeout policies.
 
-Nếu Order hết hạn trước khi Payment xác nhận, cần quy tắc rõ ràng về việc gia hạn, hủy, hoàn tiền hoặc xử lý thủ công. Không service nào nên tự đặt quy tắc thay chủ sở hữu còn lại.
+If an order expires right before Payment confirms, clear rules must govern extension, cancellation, refund, or manual review. Neither service may invent rules on behalf of the other owner.
 
-### 12.3. Saga và bù trừ
+### 12.3. Sagas and Compensation
 
-Một saga kết hợp nhiều transaction cục bộ, có thể xử lý bằng orchestration hoặc choreography. Nếu Payment thất bại sau khi Inventory giữ hàng, Order yêu cầu Inventory giải phóng reservation.
+A saga coordinates multiple local transactions using orchestration or choreography. If Payment fails after Inventory reserved stock, Order asks Inventory to release the reservation.
 
-**Giải phóng** phải là command có kiểm tra tại Inventory:
-- Reservation có thuộc đúng Order không?
-- Trạng thái hiện tại cho phép release không?
-- Nếu đã release, cùng request có làm tăng tồn thêm lần nữa không?
-- Nếu reservation đã hết hạn hoặc đã được tiêu thụ, hành động được phép là gì?
+**Releasing** must be a validated command inside Inventory:
+- Does the reservation belong to this Order?
+- Does current state allow releasing?
+- If already released, will repeating the request increment stock a second time?
+- If the reservation already expired or was consumed, what action is allowed?
 
-Inventory không chỉ “cộng lại số lượng” khi nhận một event ReleaseRequested bất kỳ. Mọi chuyển trạng thái có tác động đều phải bảo vệ bất biến cục bộ.
+Inventory must never blindly “add quantity back” on any `ReleaseRequested` event. Every impactful transition must protect local invariants.
 
-### 12.4. Khi bất biến thật sự xuyên nhiều miền
+### 12.4. When an Invariant Truly Spans Multiple Domains
 
-Không phải quy tắc nào cũng có thể đặt gọn ở một service. Ví dụ “Không giao hàng nếu chưa đủ điều kiện thanh toán và chưa vượt hạn mức tín dụng” có thể cần chứng cứ từ Payment, Credit và Shipping.
+Not every rule fits neatly inside one service. For instance, “Never ship unless payment criteria are met and credit limits are respected” may require evidence from Payment, Credit, and Shipping.
 
-Các lựa chọn:
-1. **Xác định một chủ sở hữu quyết định** phát lệnh giao hàng dựa trên những xác nhận có thẩm quyền.
-2. **Thiết kế reservation/authorization token** có thời hạn, phạm vi và khả năng xác minh.
-3. **Gom những dữ liệu luôn cần transaction nguyên tử** vào cùng ranh giới nếu có cơ sở nghiệp vụ.
-4. **Chấp nhận trạng thái chờ và bù trừ** khi không thể bảo đảm mọi bước tức thời.
+Options:
+1. **Designate one deciding owner** that issues shipping commands based on authoritative confirmations.
+2. **Issue reservation/authorization tokens** with expiration, scope, and verifiability.
+3. **Co-locate data that always requires atomic transactions** inside one boundary when business rules justify it.
+4. **Accept pending states and compensation** when immediate cross-boundary atomicity is impossible.
 
-Điều quan trọng là mô tả giới hạn rõ: ai có quyền xác nhận “đủ điều kiện”, bằng chứng có hiệu lực đến lúc nào, và chuyện gì xảy ra nếu bằng chứng hết hạn. Đừng giả định có transaction ACID xuyên mọi service chỉ vì quy trình gọi API tuần tự.
+Clarify limits: who has authority to certify eligibility, how long the proof remains valid, and what happens if proof expires. Never assume an ACID transaction spans every service simply because a workflow calls APIs sequentially.
 
-## 13. Outbox và các ràng buộc liên quan đến sự kiện
+## 13. Outbox and Event-Related Constraints
 
-Một lỗi phổ biến:
+A common bug:
 
 ~~~text
-1. Commit status = CONFIRMED trong Order DB
-2. Publish OrderConfirmed lên broker
+1. Commit status = CONFIRMED in Order DB
+2. Publish OrderConfirmed to broker
 ~~~
 
-Nếu ứng dụng chết giữa hai bước, đơn đã xác nhận nhưng consumer không nhận được sự kiện. Đảo thứ tự thành publish trước commit lại có nguy cơ thông báo cho một trạng thái cuối cùng rollback.
+If the app crashes between steps, the order is confirmed yet consumers miss the event. Reversing the order to publish before committing risks announcing a state that later rolls back.
 
-**Transactional outbox** ghi thay đổi trạng thái và bản ghi cần phát trong cùng transaction cục bộ:
+**Transactional outbox** records the state change and the intent to publish inside the same local transaction:
 
 ~~~text
 begin transaction
-  kiểm tra trạng thái Order và bằng chứng nghiệp vụ
-  UPDATE Order sang CONFIRMED nếu hợp lệ
+  verify Order state and business evidence
+  UPDATE Order to CONFIRMED if valid
   INSERT Outbox(eventId, type=OrderConfirmed, payload, version)
 commit
 
-publisher: đọc Outbox -> publish broker -> đánh dấu đã gửi
+publisher: read Outbox -> publish to broker -> mark sent
 ~~~
 
-Phát lại có thể xảy ra nếu publisher crash sau broker ACK và trước lúc đánh dấu đã gửi. Vì vậy consumer vẫn cần idempotency, version guard và cơ chế replay phù hợp.
+Redelivery can still occur if the publisher crashes after broker ACK and before marking sent. Consumers therefore still need idempotency, version guards, and replay handling.
 
-Outbox bảo vệ quan hệ giữa **trạng thái cục bộ và ý định phát sự kiện**; nó không làm tất cả consumer áp dụng trong một transaction và không bảo đảm thời gian hội tụ cố định.
+Outbox protects the link between **local state and publish intent**; it does not make all consumers apply updates in one transaction or guarantee fixed convergence times.
 
-### 13.1. Trạng thái dựa trên sự kiện phải có nguồn thẩm quyền
+### 13.1. Event-Driven State Must Have an Authoritative Source
 
-Service Notification nhận OrderConfirmed có thể gửi email. Nó không được tự tạo sự kiện OrderConfirmed chỉ vì email đã được gửi. Tương tự, consumer báo cáo không được tự sửa Payment thành CAPTURED vì nhận được một snapshot có trường paid=true.
+Notification Service consuming `OrderConfirmed` can send an email. It must never emit `OrderConfirmed` itself just because an email went out. Likewise, a reporting consumer must never alter Payment to `CAPTURED` merely because it saw a snapshot with `paid=true`.
 
-Sự kiện nên mô tả sự thật đã được chủ sở hữu quyết định và công bố. Nơi tiêu thụ chỉ áp dụng tác động **trong phạm vi trách nhiệm của mình**.
+Events should express facts decided and published by the authoritative owner. Consumers apply effects **strictly within their own area of responsibility**.
 
-## 14. Tham chiếu, bản sao và dữ liệu cũ
+## 14. References, Copies, and Stale Data
 
-### 14.1. Dữ liệu phụ thuộc bên ngoài có thể đổi
+### 14.1. External Dependencies Can Change
 
-Order có thể tham chiếu customerId, skuId và priceQuoteId. Tại thời điểm tạo đơn, Order cần biết những tham chiếu ấy có được phép theo nghiệp vụ. Nhưng dữ liệu nguồn có thể đổi ngay sau khi kiểm tra.
+Order may reference `customerId`, `skuId`, and `priceQuoteId`. At order creation, Order checks whether those references are valid under business rules. Yet source data can change immediately after that check.
 
-Để bảo vệ kết quả:
-- Dùng quote hoặc reservation có ID, version và thời hạn hợp lệ.
-- Lưu snapshot những thông tin phải giữ theo lịch sử, chẳng hạn đơn giá tại lúc chốt.
-- Thiết kế điều kiện tại nguồn có thẩm quyền thay vì dùng một bản GET cũ để quyết định.
-- Nếu có quyền thay đổi xuyên hai miền, xác định cách hết hạn/thu hồi bằng hợp đồng và state machine.
+To protect outcomes:
+- Use quotes or reservations carrying IDs, versions, and validity deadlines.
+- Store snapshots of historical facts, such as unit price at checkout.
+- Enforce conditions at the authoritative source rather than deciding from a stale `GET`.
+- If cross-domain mutations are allowed, define expiration/revocation rules in contracts and state machines.
 
-### 14.2. Snapshot khác dữ liệu hiện tại
+### 14.2. Snapshots Differ from Current Data
 
-Một đơn chốt với đơn giá 100.000 đồng. Sau đó Pricing đổi giá hiện tại thành 110.000 đồng. Order vẫn có thể giữ snapshot 100.000 vì đó là sự thật của đơn đã chốt; Pricing vẫn sở hữu chính sách giá đang áp dụng cho lần mua mới.
+An order locks in a unit price of 100,000 VND. Afterward, Pricing updates the current price to 110,000 VND. Order retains the 100,000 snapshot because that is the historical truth of the placed order; Pricing still owns active pricing rules for new purchases.
 
-Không nên dùng snapshot 100.000 của Order để báo giá cho đơn khác, cũng không tự cập nhật mọi hóa đơn cũ khi giá hiện tại thay đổi.
+Never use Order's 100,000 snapshot to quote new orders, and never retroactively rewrite historical invoices whenever current catalog prices change.
 
-### 14.3. Projection phục vụ đọc không ra quyết định
+### 14.3. Read Projections Do Not Make Decisions
 
-Trang “còn 2 chỗ” có thể là dữ liệu từ cache cập nhật vài giây một lần. Nó phù hợp để hiển thị cùng thông báo “số chỗ có thể thay đổi”. Nhưng ReserveSeat vẫn phải kiểm tra và ghi tại Reservation/Inventory với cơ chế nguyên tử.
+A page showing “2 seats left” may come from a cache refreshed every few seconds. It works well for display alongside a notice that “availability may change.” Yet `ReserveSeat` must still check and write atomically inside Reservation/Inventory.
 
-**Quy tắc:** Nếu dữ liệu có thể cũ hoặc được sao chép, chỉ dùng nó làm cơ sở ra quyết định khi rủi ro và hợp đồng nghiệp vụ cho phép. Với bất biến cứng, dùng authority hoặc một quyền phân bổ đã được cấp rõ ràng.
+**Rule:** If data may be stale or replicated, use it for decisions only when business risk and contracts explicitly permit it. For hard invariants, rely on the authoritative source or an explicitly issued allocation right.
 
-## 15. Phân biệt ràng buộc cứng, ràng buộc mềm và kiểm tra sau
+## 15. Hard Constraints, Soft Constraints, and Post-Checks
 
-Không phải mọi điều kiện đều cần dừng request ngay.
+Not every condition needs to reject a request synchronously.
 
-### 15.1. Ràng buộc cứng
+### 15.1. Hard Constraints
 
-Là điều không thể cho phép vi phạm tại thời điểm chấp nhận hành động, ví dụ:
-- Không cấp cùng một seatId cho hai reservation đang hiệu lực.
-- Không ghi nhận hoàn tiền vượt số tiền được phép hoàn.
-- Không cho tài khoản bị khóa tự chuyển trạng thái sang ACTIVE bằng một API không có thẩm quyền.
-- Không xác nhận lệnh có chữ ký hoặc quyền truy cập không hợp lệ.
+Conditions that must never be violated when accepting an action, for example:
+- Never allocate the same `seatId` to two active reservations.
+- Never record refunds exceeding refundable totals.
+- Never let a suspended account self-transition to `ACTIVE` via an unauthorized API.
+- Never confirm a command with an invalid signature or missing permissions.
 
-Cần bảo vệ tại service sở hữu và nguồn ghi tương ứng.
+Protect these at the owning service and its authoritative write store.
 
-### 15.2. Ràng buộc mềm hoặc mục tiêu vận hành
+### 15.2. Soft Constraints or Operational Targets
 
-Ví dụ:
-- Gửi email xác nhận trong một phút sau khi đặt hàng.
-- Cập nhật dashboard trong vòng vài giây.
-- Tính điểm thưởng sau khi nhận sự kiện thanh toán.
-- Gợi ý sản phẩm cần phản ánh danh mục gần đây.
+Examples:
+- Send confirmation email within one minute of order placement.
+- Update dashboards within a few seconds.
+- Award loyalty points after receiving payment events.
+- Product recommendations reflecting recent catalog updates.
 
-Những điều này có thể được xử lý bất đồng bộ, theo SLO, retry và cơ chế bù trừ. Service vẫn cần chịu trách nhiệm, đo mức trễ và khôi phục khi quy trình kẹt.
+These can run asynchronously under SLOs, retries, and compensating actions. The service still owns reliability, lag measurement, and recovery when workflows stall.
 
-### 15.3. Kiểm tra sau không sửa được mọi lỗi
+### 15.3. Post-Checks Cannot Fix Every Violation
 
-Một báo cáo phát hiện bán vượt 100 vé sau khi khách đã thanh toán không thể thay thế quy tắc giữ chỗ tại điểm cấp vé. Đối soát hữu ích để phát hiện sự cố và khôi phục, nhưng không thích hợp làm **cơ chế duy nhất** cho bất biến không thể chấp nhận vi phạm.
+A report detecting 100 oversold tickets after customers already paid cannot replace reservation guards at ticket issuance. Reconciliation is valuable for catching incidents and recovering, yet unsuitable as the **sole safeguard** for unbreakable invariants.
 
-Ngược lại, thống kê truy cập được cộng dồn trễ 10 giây có thể chấp nhận được nếu nghiệp vụ không dùng số liệu đó để cấp quyền hoặc thu tiền.
+Conversely, visit statistics aggregated with a 10-second lag are acceptable if the business never relies on those counts for access control or billing.
 
-## 16. Mã lỗi và cách phản hồi có trách nhiệm
+## 16. Error Codes and Accountable Responses
 
-Service sở hữu phải phân biệt **từ chối theo quy tắc** với **lỗi kỹ thuật**.
+The owning service must distinguish **rule-based rejections** from **technical errors**.
 
-| Kết quả | Ví dụ | Hành động caller |
+| Outcome | Example | Caller Action |
 |---|---|---|
-| Validation error | Quantity = -1 | Sửa dữ liệu đầu vào |
-| Authorization denied | Không được hủy đơn của người khác | Không retry tự động, xử lý quyền |
-| Business rejection | Hết hàng, vượt hạn mức | Thông báo kết quả hợp lệ của nghiệp vụ |
-| Optimistic conflict | Version đã đổi | Đọc lại và quyết định retry phù hợp |
-| Duplicate accepted | Request key đã xử lý với cùng payload | Nhận lại kết quả cũ/trạng thái |
-| Duplicate conflict | Cùng key nhưng payload khác | Xử lý lỗi dùng sai khóa |
-| Temporary unavailable | DB/broker không sẵn sàng | Retry có backoff khi an toàn |
-| Outcome unknown | Payment timeout sau khi provider có thể đã xử lý | Tra trạng thái, đối soát, tránh tạo yêu cầu mới |
+| Validation error | `Quantity = -1` | Fix input data |
+| Authorization denied | Cannot cancel someone else's order | Do not auto-retry; resolve permissions |
+| Business rejection | Out of stock, over limit | Report valid business outcome |
+| Optimistic conflict | Version changed | Re-read and decide whether to retry |
+| Duplicate accepted | Request key already processed with same payload | Receive prior result/status |
+| Duplicate conflict | Same key with different payload | Handle key-misuse error |
+| Temporary unavailable | DB/broker unavailable | Retry with backoff when safe |
+| Outcome unknown | Payment timed out after provider may have succeeded | Query status, reconcile, avoid creating a new charge |
 
-Nếu trả lỗi “Internal Server Error” cho mọi loại, caller khó xử lý đúng và có thể lặp lại lệnh nguy hiểm. Ngược lại, phơi chi tiết constraint SQL hoặc tên bảng nội bộ không hữu ích cho contract và có thể làm lộ cấu trúc hệ thống.
+Returning “Internal Server Error” for every case prevents callers from reacting safely and risks dangerous retries. Conversely, exposing raw SQL constraints or internal table names offers no contract value and leaks internal structure.
 
-### 16.1. Không coi lỗi timeout là phủ định của thành công
+### 16.1. Never Treat Timeouts as Proof of Failure
 
-Một lệnh mạng có thể hoàn tất bên phía provider dù caller không nhận phản hồi. Chính vì vậy Payment hoặc Reservation cần ID tra cứu, idempotency và trạng thái trung gian. Kết quả “chưa biết” là trạng thái hợp lệ trong hệ thống phân tán, không được tự biến thành thất bại để thử một lệnh mới không kiểm soát.
+A network command may have succeeded on the provider side even though the caller saw no reply. That is why Payment and Reservation need lookup IDs, idempotency, and intermediate states. “Unknown” is a legitimate outcome in distributed systems—never silently convert it into a failure to trigger an uncontrolled new command.
 
-## 17. Kiểm thử chứng minh ràng buộc được cưỡng chế
+## 17. Tests Proving Constraints Are Enforced
 
-Kiểm thử nên hướng vào hành vi có thể vi phạm bất biến, không chỉ xác nhận một phương thức gọi helper validation.
+Tests should target behaviors capable of violating invariants, not merely verify that a method calls a validation helper.
 
-### 17.1. Kiểm thử đơn vị của quy tắc miền
+### 17.1. Unit Tests of Domain Rules
 
-Ví dụ:
-- Không cho chuyển Order từ CANCELLED sang CONFIRMED.
-- Không cho tạo reservation quantity <= 0.
-- Không cho hoàn tiền vượt số tiền đã thu sau khi tính đến khoản hoàn trước đó.
-- Không cho cùng một idempotency key gắn với hai payload khác nhau theo policy.
+Examples:
+- Disallow transitioning `Order` from `CANCELLED` to `CONFIRMED`.
+- Disallow creating a reservation with `quantity <= 0`.
+- Disallow refunding beyond the captured amount after accounting for prior refunds.
+- Disallow binding the same idempotency key to two distinct payloads per policy.
 
-Unit test có thể kiểm tra quyết định miền ở nhiều trạng thái, nhưng **không chứng minh** cạnh tranh đồng thời an toàn.
+Unit tests verify domain decisions across many states, yet they **do not prove** safety under concurrent contention.
 
-### 17.2. Kiểm thử tích hợp với datastore thật
+### 17.2. Integration Tests Against a Real Datastore
 
-Tình huống quan trọng cho Inventory: bắt đầu available=1, cho hai transaction đồng thời ReserveStock 1 với hai key khác nhau. Kỳ vọng một lệnh được chấp nhận, một bị từ chối hoặc xử lý lại theo contract; available không âm và reserved tương ứng chính xác.
+Key scenario for Inventory: start with `available=1` and launch two concurrent `ReserveStock(1)` transactions with distinct keys. Expect one command accepted and one rejected or handled per contract; `available` never goes negative and `reserved` matches precisely.
 
-Cần chạy với **database engine và isolation thực tế**. H2 hoặc mock repository có thể cho hành vi khóa, isolation hoặc unique constraint khác với PostgreSQL/MySQL trong sản xuất.
+Run against the **real database engine and isolation level**. H2 or mocked repositories can behave differently on locking, isolation, or unique constraints than production PostgreSQL/MySQL.
 
-### 17.3. Kiểm thử replay và crash
+### 17.3. Replay and Crash Tests
 
-- Gửi cùng command hai lần liên tiếp và đồng thời.
-- Publisher crash sau commit, trước publish.
-- Publisher publish thành công rồi crash trước đánh dấu outbox.
-- Consumer apply xong nhưng chưa ACK, sau đó nhận lại message.
-- Sự kiện version 8 đến trước version 7.
-- User đổi tenant hoặc quyền bị thu hồi giữa lúc hiển thị và khi gửi command.
-- Hai lệnh CancelOrder và ConfirmOrder đến cạnh tranh.
-- Một yêu cầu hoàn tiền timeout sau khi provider đã thực hiện effect.
+- Send the same command twice sequentially and concurrently.
+- Publisher crashes after commit, before publishing.
+- Publisher publishes successfully, then crashes before marking the outbox.
+- Consumer applies changes, crashes before ACK, and receives the message again.
+- Event version 8 arrives before version 7.
+- User switches tenant or loses permissions between UI display and command submission.
+- `CancelOrder` and `ConfirmOrder` arrive concurrently.
+- A refund request times out after the provider executed the effect.
 
-Mỗi tình huống có **bất biến có thể đo**. Không đánh giá “đạt” chỉ vì API trả HTTP 200; cần kiểm tra trạng thái nguồn, số tác động bên ngoài, outbox, bản ghi idempotency và các điều kiện nghiệp vụ.
+Every scenario must assert **measurable invariants**. Never declare a test passing solely because the API returned HTTP `200`; inspect authoritative state, external side-effect counts, outbox rows, idempotency records, and business conditions.
 
-### 17.4. Contract tests
+### 17.4. Contract Tests
 
-Consumer-driven contract tests có thể chứng minh:
-- Provider từ chối ReserveStock khi không đủ hàng theo error contract.
-- Command lặp cùng key không tạo reservation mới.
-- Response/Event có trường, enum và ngữ nghĩa đã công bố.
-- Consumer cũ tiếp tục hoạt động trong giai đoạn triển khai phiên bản mới.
+Consumer-driven contract tests can verify:
+- Provider rejects `ReserveStock` on insufficient stock per the error contract.
+- Repeated commands with the same key create no new reservation.
+- Responses and events match published fields, enums, and semantics.
+- Older consumers keep working during new-version rollouts.
 
-Kiểm thử hợp đồng không thay thế kiểm thử transaction, concurrency, bảo mật tài nguyên hay điều kiện sống của workflow.
+Contract tests never replace transaction, concurrency, resource-security, or workflow-liveness tests.
 
-## 18. Quan sát và vận hành khi ràng buộc bị từ chối
+## 18. Observing and Operating Rejected Constraints
 
-Một hệ thống có thể từ chối hợp lệ nhiều lệnh vì hết hàng. Không nên xem mọi từ chối nghiệp vụ là lỗi hệ thống. Tuy nhiên tỷ lệ từ chối tăng bất thường có thể báo hiệu vấn đề dữ liệu hoặc trải nghiệm.
+A system may legitimately reject many commands due to sold-out stock. Do not treat every business rejection as a system outage. Still, unusual rejection spikes may signal data or UX issues.
 
-Các chỉ số cần cân nhắc:
-- Số command được chấp nhận/từ chối theo loại lý do nghiệp vụ.
-- Tỷ lệ concurrency conflict, optimistic lock failure và transaction retry.
-- Tỷ lệ idempotency hit, key conflict và duplicate event.
-- Transaction deadlock/serialization failure, thời gian chờ lock.
-- Số đơn ở trạng thái PENDING quá hạn, số yêu cầu cần đối soát.
-- Số lần vi phạm bất biến phát hiện bởi kiểm tra toàn vẹn định kỳ (mục tiêu bằng 0 ở phạm vi yêu cầu cứng).
-- Độ trễ command, lỗi dependency, backlog outbox và lag consumer.
-- Tỷ lệ forbidden/tenant mismatch; phát hiện truy cập trái phép theo chính sách bảo mật.
+Metrics to consider:
+- Commands accepted/rejected grouped by business reason.
+- Concurrency conflicts, optimistic lock failures, and transaction retries.
+- Idempotency hits, key conflicts, and duplicate event rates.
+- Transaction deadlocks/serialization failures and lock wait times.
+- Orders stuck in `PENDING` past deadlines and counts needing reconciliation.
+- Invariant violations caught by periodic integrity audits (target: zero for hard constraints).
+- Command latency, dependency errors, outbox backlog, and consumer lag.
+- Forbidden/tenant-mismatch rates; unauthorized access detection per security policy.
 
-**Cách đọc chỉ số:** Một đợt tăng lỗi INSUFFICIENT_STOCK khi bán vé hot có thể là kết quả bình thường của số chỗ hạn chế. Nhưng xuất hiện negative inventory hoặc hai reservation cùng giữ seatId là dấu hiệu bất biến không được bảo vệ.
+**Interpreting signals:** A spike in `INSUFFICIENT_STOCK` during a flash ticket sale is expected behavior under scarce capacity. By contrast, negative inventory or two active reservations for the same `seatId` indicates an unprotected invariant.
 
-Báo động nên được thiết kế theo **tác động và ngưỡng kỳ vọng**, tránh biến mọi từ chối nghiệp vụ thành cảnh báo khẩn.
+Alerts should reflect **impact and expected thresholds**, avoiding paging on every routine business rejection.
 
-## 19. Các lỗi kiến trúc thường gặp
+## 19. Common Architectural Mistakes
 
-**Lỗi 1 — Chỉ kiểm tra ở frontend.** Người dùng có thể gọi API trực tiếp hoặc giá trị có thể thay đổi sau lần GET. Service sở hữu phải kiểm tra lại tại lúc ghi.
+**Mistake 1 — Checking only in the frontend.** Users can call APIs directly, or values can change after the initial `GET`. The owning service must re-check at write time.
 
-**Lỗi 2 — Gateway thay service quyết định.** Gateway có thể xác thực token nhưng thường không có dữ liệu và quy tắc đủ để quyết định refund, seat allocation hoặc order transition.
+**Mistake 2 — Letting the gateway decide on behalf of the service.** Gateways authenticate tokens yet typically lack full data and rules to approve refunds, seat allocations, or order transitions.
 
-**Lỗi 3 — SELECT rồi UPDATE không có điều kiện.** Hai transaction cùng đọc trạng thái cũ và có thể cùng thành công. Dùng atomic update, concurrency control hoặc isolation phù hợp.
+**Mistake 3 — `SELECT` followed by unconditional `UPDATE`.** Two transactions can both read stale state and both succeed. Use atomic updates, concurrency control, or proper isolation.
 
-**Lỗi 4 — @Transactional được hiểu là “không thể có race”.** Transaction tự động không chỉ ra isolation hay bất biến. Cần xét điều kiện WHERE, khóa, unique constraint và các transaction cạnh tranh.
+**Mistake 4 — Assuming `@Transactional` means “no races possible.”** Transactions alone do not specify isolation levels or invariants. Inspect `WHERE` clauses, locks, unique constraints, and competing transactions.
 
-**Lỗi 5 — Service khác trực tiếp sửa bảng owner.** Order tự UPDATE inventory_stock sẽ bỏ qua policy và làm migration khó kiểm soát. Tương tác phải thông qua command/API/sự kiện có thẩm quyền.
+**Mistake 5 — Another service updating the owner's table directly.** Order running `UPDATE inventory_stock` bypasses policies and breaks migration autonomy. Interactions must go through authoritative commands, APIs, or events.
 
-**Lỗi 6 — Chỉ có kiểm tra domain trong code, thiếu ràng buộc lưu trữ.** Trong cạnh tranh đồng thời hoặc khi có job nội bộ khác, có thể ghi trạng thái vi phạm. Dùng UNIQUE/CHECK/FOREIGN KEY/conditional write khi phù hợp và thiết kế chính sách phù hợp.
+**Mistake 6 — Domain checks only in code without storage constraints.** Under concurrency or alternate internal jobs, invalid states can still be written. Add `UNIQUE`/`CHECK`/`FOREIGN KEY`/conditional writes where appropriate and enforce aligned policies.
 
-**Lỗi 7 — Dùng read model để chốt giao dịch.** Projection chậm có thể đưa quyết định dựa trên dữ liệu cũ. Đưa quyết định về nguồn chuẩn hoặc quyền đã được cấp xác thực.
+**Mistake 7 — Using a read model to authorize transactions.** Stale projections lead to decisions on outdated facts. Route decisions to authoritative sources or explicitly granted allocations.
 
-**Lỗi 8 — Nhầm “event được nhận” với “quyết định được phê duyệt”.** Consumer không được tự tạo một trạng thái nghiệp vụ mới vì có sự kiện liên quan đến từ khóa status.
+**Mistake 8 — Confusing “event received” with “decision approved.”** Consumers must never invent a business state transition solely because an event mentions a status keyword.
 
-**Lỗi 9 — Retry tự do mọi lỗi.** Một lệnh thanh toán timeout có thể đã thành công. Retry khác key có thể tạo effect lặp. Cần policy theo loại lỗi và idempotency.
+**Mistake 9 — Blindly retrying all errors.** A timed-out payment command might have succeeded. Retrying with a new key risks duplicate effects. Tailor retry policies to error classes and idempotency.
 
-**Lỗi 10 — Bù trừ bằng phép ghi ngược đơn giản.** ReleaseStock lặp lại hai lần có thể làm tăng stock gấp đôi; refund lặp có thể hoàn vượt tiền. Hành động bù trừ phải là command do owner kiểm tra.
+**Mistake 10 — Compensating with blind inverse writes.** Running `ReleaseStock` twice could double stock; repeating a refund could over-refund. Compensating actions must be owner-validated commands.
 
-**Lỗi 11 — Dùng timestamp client làm sự thật.** Client có thể sai đồng hồ hoặc gửi giá trị có chủ ý; quy tắc thời gian cần nguồn và chính sách rõ.
+**Mistake 11 — Treating client timestamps as truth.** Clients may have skewed clocks or tamper with values; time rules require authoritative clocks and clear policies.
 
-**Lỗi 12 — Một owner cho “bất kỳ dữ liệu nào mang cùng tên”.** “Giá hiện tại” thuộc Pricing, còn “đơn giá đã chốt” thuộc Order. Chúng có thể là hai sự thật khác nhau theo thời điểm, không phải hai nơi cùng ghi cùng một trường.
+**Mistake 12 — One owner for “anything sharing a name.”** “Current price” belongs to Pricing, while “locked order unit price” belongs to Order. Those are two distinct temporal facts, not two writers sharing one column.
 
-## 20. Checklist thiết kế cho một command mới
+## 20. Design Checklist for a New Command
 
-Khi thêm một lệnh có tác động, hãy trả lời bằng chứng cụ thể:
+When adding an impactful command, provide concrete answers for:
 
-1. **Owner:** Service nào có quyền chấp nhận/từ chối? Ai phụ trách sự cố?
-2. **Bất biến:** Viết quy tắc thành mệnh đề có thể kiểm thử; phạm vi theo tenant, user, item hay aggregate?
-3. **Dữ liệu có thẩm quyền:** Đang ở đâu? Có dùng cache/projection làm điều kiện ra quyết định không?
-4. **Phân quyền:** Caller/actor/tenant/resource được xác minh tại đâu? Có đường gọi nội bộ bỏ qua không?
-5. **Nguyên tử:** Kiểm tra và ghi nào cần cùng transaction? Isolation/lock/unique constraint nào bảo vệ?
-6. **Đồng thời:** Hai command khác nhau đến cùng lúc có thể cùng được chấp nhận sai không?
-7. **Lặp:** Cùng command retry có gây effect thêm không? Idempotency key được giữ bao lâu?
-8. **Trạng thái:** Những chuyển trạng thái nào hợp lệ? Trường hợp sự kiện đến muộn xử lý ra sao?
-9. **Liên service:** Kết quả nào do service khác quyết định? Có timeout, unknown outcome hoặc saga không?
-10. **Hợp đồng:** Error code và kết quả có giúp caller phân biệt từ chối nghiệp vụ với lỗi tạm thời không?
-11. **Lưu vết:** Có audit và event/outbox nào phải commit cùng cập nhật trạng thái không?
-12. **Kiểm chứng:** Test nào chứng minh bất biến vẫn đúng dưới cạnh tranh, retry, crash và thay đổi quyền?
+1. **Owner:** Which service has authority to accept/reject? Who owns incidents?
+2. **Invariants:** State rules as testable assertions; scoped by tenant, user, item, or aggregate?
+3. **Authoritative data:** Where does it live? Are any caches/projections wrongly used in decision conditions?
+4. **Authorization:** Where are caller/actor/tenant/resource verified? Can internal paths bypass checks?
+5. **Atomicity:** Which checks and writes require one transaction? Which isolation/locks/unique constraints guard them?
+6. **Concurrency:** Could two distinct concurrent commands both be wrongly accepted?
+7. **Duplicates:** Does retrying the same command add extra effects? How long are idempotency keys retained?
+8. **State:** Which transitions are valid? How are late events handled?
+9. **Cross-service:** Which outcomes depend on other services? Are timeouts, unknown outcomes, and sagas addressed?
+10. **Contract:** Do error codes and outcomes clearly distinguish business rejections from transient errors?
+11. **Audit:** Must audit records and events/outbox commit alongside state updates?
+12. **Verification:** Which tests prove invariants hold under contention, retries, crashes, and permission changes?
 
-Checklist giúp thiết kế trước khi triển khai. Không phải mục nào cũng cần phức tạp như Payment; độ nghiêm ngặt phụ thuộc tác động của thao tác.
+This checklist guides design prior to coding. Not every operation needs Payment-level rigor; strictness scales with the impact of the action.
 
-## 21. Bài thực hành: giữ chỗ lớp học có thanh toán
+## 21. Practice Exercise: Paid Class Seat Reservation
 
-Một nền tảng học trực tuyến bán 30 chỗ cho một lớp. Các thành phần:
-- **Enrollment:** Đăng ký và giữ chỗ.
-- **Billing:** Tính phí, nhận tiền và hoàn tiền.
-- **CourseCatalog:** Hiển thị thông tin lớp, ngày khai giảng và số chỗ dự kiến.
-- **Notification:** Gửi email xác nhận.
+An online learning platform sells 30 seats for a class. Components:
+- **Enrollment:** Registration and seat reservation.
+- **Billing:** Fee calculation, payment capture, and refunds.
+- **CourseCatalog:** Displays class details, start date, and estimated remaining seats.
+- **Notification:** Sends confirmation emails.
 
-Dữ liệu minh họa:
-- Enrollment hiện ghi 29 chỗ đã có hiệu lực.
-- Hai học viên gửi đăng ký gần như cùng thời điểm.
-- Catalog cache số chỗ còn lại trong 20 giây.
-- Billing provider có thể timeout dù đã thu tiền.
-- Queue có thể giao lại sự kiện PaymentCaptured.
-- Một yêu cầu hủy có thể đến đồng thời với sự kiện thanh toán thành công.
+Illustrative scenario:
+- Enrollment currently records 29 active seats.
+- Two learners submit registrations nearly simultaneously.
+- Catalog caches remaining seat counts for 20 seconds.
+- Billing provider can time out even after capturing funds.
+- The queue can redeliver `PaymentCaptured` events.
+- A cancellation request can arrive concurrently with a successful payment event.
 
-### Yêu cầu
+### Tasks
 
-1. Viết ba bất biến của Enrollment và hai bất biến của Billing. Phân biệt ràng buộc cứng với điều kiện được xử lý sau.
-2. Ai có thẩm quyền quyết định “được nhận vào lớp” và “đã thu tiền”? Vì sao Catalog cache không được chốt một suất học?
-3. Thiết kế command ReserveSeat với requestId/idempotency key, lớp học, học viên và tenant. Xác định những kiểm tra chủ sở hữu phải tự thực hiện.
-4. Nêu một cơ chế database để hai request cạnh tranh không thể cùng chiếm chỗ thứ 30. Xác định số dòng cập nhật/constraint được kiểm tra thế nào.
-5. Mô tả state machine tối thiểu PENDING_SEAT, SEAT_RESERVED, PENDING_PAYMENT, ENROLLED, CANCELLED, REVIEW_REQUIRED và những chuyển trạng thái bị cấm.
-6. Khi Payment timeout, Enrollment phải trả trạng thái gì và cần thông tin nào để đối soát?
-7. Khi cùng sự kiện PaymentCaptured được gửi hai lần, ai chịu trách nhiệm chặn việc xác nhận và gửi thông báo không phù hợp nhiều lần?
-8. Viết ba kiểm thử tích hợp: cạnh tranh giữ ghế cuối, retry cùng command và hủy đồng thời với kết quả thanh toán.
-9. Nêu ít nhất hai metric và một báo động thể hiện hệ thống đang bảo vệ được ràng buộc.
+1. Write three invariants for Enrollment and two invariants for Billing. Distinguish hard constraints from conditions handled asynchronously afterward.
+2. Who holds authority to decide “admitted to class” and “payment captured”? Why must Catalog's cache never confirm a seat?
+3. Design a `ReserveSeat` command with `requestId`/idempotency key, class, learner, and tenant. List the checks the owner must enforce itself.
+4. Propose a database mechanism preventing two competing requests from both claiming the 30th seat. Specify how updated row counts/constraints are checked.
+5. Describe a minimal state machine with `PENDING_SEAT`, `SEAT_RESERVED`, `PENDING_PAYMENT`, `ENROLLED`, `CANCELLED`, `REVIEW_REQUIRED` and forbidden transitions.
+6. When Payment times out, what status should Enrollment record and what information is needed for reconciliation?
+7. When `PaymentCaptured` arrives twice, who is responsible for blocking duplicate confirmations and duplicate notifications?
+8. Write three integration tests: race for the final seat, retrying the same command, and concurrent cancellation vs. payment outcome.
+9. Name at least two metrics and one alert demonstrating the system enforces its constraints.
 
-### Gợi ý tư duy
+### Design Hints
 
-Một hướng thiết kế là Enrollment sở hữu số chỗ và trạng thái ghi danh; Billing sở hữu hiệu lực khoản thu và khoản hoàn. Enrollment xử lý giữ chỗ bằng cập nhật nguyên tử/unique constraint phù hợp; Billing dùng paymentAttemptId cùng idempotency để chống thu tiền trùng; Enrollment chỉ xác nhận ENROLLED khi thỏa điều kiện giữ chỗ và thanh toán. Catalog là nguồn hiển thị có thể cũ, Notification chỉ chịu trách nhiệm giao thông báo. Nếu kết quả thanh toán chưa rõ, không tự tạo một charge mới hoặc khẳng định học viên đã thất bại; dùng trạng thái đang xác minh và đối soát.
+One clean design gives Enrollment ownership of seat counts and enrollment state, and Billing ownership of charge and refund validity. Enrollment handles seat reservation via atomic conditional updates and unique constraints; Billing uses `paymentAttemptId` with idempotency to prevent double charges; Enrollment marks `ENROLLED` only when seat reservation and payment conditions hold. Catalog is a display source that may lag, and Notification handles delivery only. When payment outcome is uncertain, never issue a second charge or assume failure; use a verification-pending state and reconcile.
 
-## 22. Mẫu ghi nhận quyết định kiến trúc (ADR)
+## 22. Architecture Decision Record (ADR) Template
 
 ~~~text
-ADR: Ràng buộc bắt buộc tại <service / command>
+ADR: Mandatory Constraints at <service / command>
 
-Ngày, chủ sở hữu và người duyệt:
-Mục tiêu nghiệp vụ:
-Service quyết định cuối cùng:
-Các command liên quan và actor được phép:
-Dữ liệu nguồn và phạm vi tenant:
-Bất biến cứng (viết thành câu có thể kiểm thử):
-Những điều kiện được chấp nhận xử lý bất đồng bộ:
-Phần kiểm tra ở client/gateway và lý do:
-Cách cưỡng chế tại owner:
-  - Transaction và isolation:
-  - Lock / conditional update / unique constraint:
-  - State machine / version:
+Date, owner, and reviewers:
+Business goal:
+Final deciding service:
+Related commands and authorized actors:
+Authoritative data and tenant scope:
+Hard invariants (written as testable statements):
+Conditions acceptable for asynchronous processing:
+Checks at client/gateway and rationale:
+Enforcement at owner:
+  - Transaction and isolation:
+  - Locks / conditional updates / unique constraints:
+  - State machine / versioning:
   - Authorization:
-Idempotency, retry và trường hợp outcome chưa xác định:
-Các hợp đồng liên service:
-Outbox, event và consumer duplicate handling:
-Hành vi khi xung đột, timeout, dependency lỗi:
-Bằng chứng kiểm thử đồng thời/crash:
-Metric, audit, cảnh báo và đối soát:
-Phương án thay thế và chi phí:
-Điều kiện đánh giá lại:
+Idempotency, retries, and unknown outcomes:
+Cross-service contracts:
+Outbox, events, and consumer duplicate handling:
+Behavior on conflicts, timeouts, dependency failures:
+Concurrency/crash test evidence:
+Metrics, audits, alerts, and reconciliation:
+Alternatives considered and costs:
+Re-evaluation triggers:
 ~~~
 
-## 23. Ghi nhớ khi thiết kế microservices
+## 23. Takeaways for Microservices Design
 
-- **Nơi sở hữu quyết định phải cưỡng chế ràng buộc liên quan đến quyết định**, kể cả khi client và service khác đã kiểm tra trước.
-- **Kiểm tra phải gắn với thao tác cập nhật**, nếu không có thể sai do thời gian, cạnh tranh hoặc dữ liệu cũ.
-- **Database constraint, transaction và concurrency control** là các công cụ bảo vệ ràng buộc; mỗi công cụ có phạm vi và giới hạn riêng.
-- **Bất biến nghiệp vụ và phân quyền** không được chuyển hoàn toàn sang client, gateway, cache hay consumer.
-- **Command có ngữ nghĩa rõ** giúp service kiểm soát hành vi, trạng thái và lỗi; API sửa tùy ý cột dữ liệu dễ làm lộ ranh giới.
-- **Retry, duplicate, delayed event và unknown outcome** là tình huống bình thường của hệ phân tán; idempotency và state machine phải được thiết kế ngay từ đầu.
-- **Liên service cần phân biệt quyết định cục bộ với quy trình tổng thể**. Chủ quy trình phối hợp kết quả, không được chiếm quyền của owner khác.
-- **Bất biến được chứng minh bằng hành vi dưới lỗi và cạnh tranh**, cùng quan sát/đối soát sau triển khai, chứ không chỉ bằng sơ đồ service.
+- **Whichever service owns the decision must enforce its constraints**, even if clients and upstream services already pre-checked them.
+- **Tie checks to the mutation operation**, otherwise timing, concurrency, or stale reads can break correctness.
+- **Database constraints, transactions, and concurrency control** are tools for protecting rules; each has its own scope and limitations.
+- **Business invariants and authorization** must never be outsourced entirely to clients, gateways, caches, or consumers.
+- **Semantically clear commands** let services control behavior, state, and errors; arbitrary column-editing APIs weaken boundaries.
+- **Retries, duplicates, delayed events, and unknown outcomes** are normal in distributed systems; design idempotency and state machines from day one.
+- **Cross-service flows must distinguish local decisions from overall workflow coordination.** The workflow owner coordinates outcomes without usurping another owner's authority.
+- **Invariants are proven through behavior under failure and contention**, plus post-deployment monitoring and reconciliation—not by service diagrams alone.

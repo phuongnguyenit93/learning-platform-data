@@ -1,12 +1,12 @@
-# `FilterSet`, `FilterChain` và dữ liệu cấu hình cho xử lý nội dung
+# `FilterSet`, `FilterChain`, and Configuration Data for Content Processing
 
-Trong một dự án Java, nhiều tệp tài nguyên cần được đưa từ thư mục nguồn sang thư mục build: tệp `.properties`, XML, HTML, CSS, JavaScript, mẫu cấu hình hoặc tài liệu triển khai. Một số tệp chứa các giá trị thay đổi theo môi trường như tên ứng dụng, URL dịch vụ, phiên bản hoặc thư mục triển khai. Thay vì sửa trực tiếp từng tệp nguồn cho mỗi môi trường, Apache Ant có thể xử lý nội dung khi sao chép.
+In a Java project, many resource files must be moved from the source directory to the build directory: `.properties` files, XML, HTML, CSS, JavaScript, configuration templates, or deployment artifacts. Some files contain values that vary by environment, such as application name, service URL, version, or deployment directory. Instead of editing each source file directly for each environment, Apache Ant can process content while copying.
 
-Ant cung cấp hai cơ chế thường dùng cho công việc này là `FilterSet` và `FilterChain`. `FilterSet` thay thế token theo cặp khóa/giá trị. `FilterChain` đưa nội dung qua một chuỗi bộ lọc văn bản, có thể thay token, mở rộng property hoặc biến đổi từng dòng. Chọn đúng cơ chế giúp dữ liệu cấu hình được đưa vào tài nguyên đầu ra theo cách có thể lặp lại và dễ kiểm soát.
+Ant provides two commonly used mechanisms for this work: `FilterSet` and `FilterChain`. `FilterSet` replaces tokens using key/value pairs. `FilterChain` passes content through a chain of text filters that can replace tokens, expand properties, or transform individual lines. Choosing the right mechanism allows configuration data to be injected into output resources in a repeatable and controllable manner.
 
-## 1. Vì sao cần lọc nội dung khi build?
+## 1. Why filter content during a build?
 
-Giả sử dự án có một tệp mẫu cấu hình:
+Suppose a project has a configuration template file:
 
 ```properties
 application.name=@app.name@
@@ -14,9 +14,9 @@ application.version=@app.version@
 service.url=@service.url@
 ```
 
-Các giá trị trong dấu `@...@` là token chờ được thay thế. Khi build cho môi trường kiểm thử, dự án có thể cần URL của máy chủ kiểm thử; khi build cho môi trường production, URL cần thay đổi. Nếu chỉnh sửa trực tiếp tệp nguồn mỗi lần build, rất dễ đưa nhầm cấu hình của môi trường này sang môi trường khác hoặc làm mất nội dung mẫu ban đầu.
+The values inside `@...@` are tokens waiting to be replaced. When building for the test environment, the project may need the test server URL; when building for production, the URL must change. If you edit source files directly for every build, it is easy to accidentally ship one environment's configuration to another or lose the original template content.
 
-Một cách tốt hơn là giữ tệp mẫu trong thư mục nguồn, lưu dữ liệu cấu hình ở một tệp riêng và yêu cầu Ant tạo bản đã xử lý trong thư mục đầu ra:
+A better approach is to keep the template file in the source directory, store configuration data in a separate file, and have Ant produce the processed copy in the output directory:
 
 ```text
 project/
@@ -32,13 +32,13 @@ project/
         └── application.properties
 ```
 
-Tệp trong `src` tiếp tục là mẫu nguồn; tệp trong `build` là kết quả được tạo cho lần build cụ thể.
+The file in `src` remains the source template; the file in `build` is the generated output for that specific build.
 
-## 2. `FilterSet`: thay thế token theo cặp khóa và giá trị
+## 2. `FilterSet`: replacing tokens by key/value pairs
 
-`FilterSet` là một nhóm bộ lọc token. Mỗi bộ lọc xác định một token và giá trị thay thế. Khi task hỗ trợ filterset sao chép nội dung, Ant tìm token trong văn bản và thay token bằng giá trị tương ứng.
+`FilterSet` is a group of token filters. Each filter specifies a token and a replacement value. When a filterset-supporting task copies content, Ant searches for tokens in the text and replaces them with the corresponding values.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```xml
 <copy file="src/main/resources/application.properties"
@@ -51,7 +51,7 @@ Ví dụ đơn giản:
 </copy>
 ```
 
-Với tệp nguồn:
+Given the source file:
 
 ```properties
 application.name=@app.name@
@@ -59,7 +59,7 @@ application.version=@app.version@
 service.url=@service.url@
 ```
 
-nội dung đầu ra sẽ tương ứng với các giá trị được khai báo trong filterset:
+the output content will correspond to the values declared in the filterset:
 
 ```properties
 application.name=Inventory Service
@@ -67,18 +67,18 @@ application.version=1.4.0
 service.url=https://test.example.internal
 ```
 
-Các thành phần quan trọng:
+Key components:
 
-- `begintoken` xác định chuỗi bắt đầu token; ví dụ `@`.
-- `endtoken` xác định chuỗi kết thúc token; ví dụ `@`.
-- `<filter token="..." value="..."/>` khai báo tên token và giá trị thay thế.
-- `<copy>` thực hiện sao chép và áp dụng filterset trong quá trình xử lý nội dung.
+- `begintoken` specifies the token start delimiter; for example `@`.
+- `endtoken` specifies the token end delimiter; for example `@`.
+- `<filter token="..." value="..."/>` declares the token name and replacement value.
+- `<copy>` performs the copy and applies the filterset during content processing.
 
-Token trong tệp nguồn phải khớp chính xác với tên token và cặp dấu phân cách. Với `begintoken="@"` và `endtoken="@"`, token `@app.name@` được ánh xạ tới filter có `token="app.name"`.
+Tokens in the source file must match the token name and delimiter pair exactly. With `begintoken="@"` and `endtoken="@"`, the token `@app.name@` maps to the filter with `token="app.name"`.
 
-## 3. Lưu dữ liệu token trong tệp cấu hình riêng
+## 3. Storing token data in a separate configuration file
 
-Khi có nhiều token hoặc nhiều môi trường, đặt giá trị trực tiếp trong `build.xml` sẽ khiến buildfile dài và khó quản lý. Có thể lưu các cặp khóa/giá trị trong một tệp properties:
+When there are many tokens or multiple environments, placing values directly in `build.xml` makes the buildfile long and hard to manage. You can store key/value pairs in a properties file:
 
 `config/test.properties`:
 
@@ -96,7 +96,7 @@ app.version=1.4.0
 service.url=https://api.example.com
 ```
 
-Sau đó, dùng thuộc tính `filtersfile` của filterset để đọc dữ liệu:
+Then use the `filtersfile` attribute of filterset to read the data:
 
 ```xml
 <project name="inventory-service" default="copy-test-resources" basedir=".">
@@ -117,21 +117,21 @@ Sau đó, dùng thuộc tính `filtersfile` của filterset để đọc dữ li
 </project>
 ```
 
-Tệp `filtersfile` dùng định dạng properties: mỗi dòng biểu diễn một cặp tên token và giá trị. Ví dụ `app.name=Inventory Service` cung cấp giá trị cho token `@app.name@` trong nội dung nguồn.
+The `filtersfile` uses the properties format: each line represents a token name and value pair. For example, `app.name=Inventory Service` supplies the value for the `@app.name@` token in the source content.
 
-Khi đổi môi trường, có thể thay property `config.file` để đọc tệp cấu hình tương ứng. Cũng có thể nhận đường dẫn cấu hình từ dòng lệnh bằng property của Ant, ví dụ:
+When switching environments, you can change the `config.file` property to read the corresponding configuration file. You can also pass the configuration path from the command line using an Ant property, for example:
 
 ```sh
 ant -Dconfig.file=config/production.properties copy-test-resources
 ```
 
-Để lệnh trên có hiệu lực, buildfile cần tham chiếu `${config.file}` trong `filtersfile` và khai báo giá trị mặc định theo cách cho phép property dòng lệnh ghi đè. Ant property là bất biến; nếu `config.file` được đặt cứng trước bằng `<property>`, giá trị truyền bằng `-D` vẫn có ưu tiên cao hơn property trong buildfile. Có thể đặt giá trị mặc định bằng `<property name="config.file" location="config/test.properties"/>` rồi ghi đè khi gọi Ant.
+For the command above to take effect, the buildfile must reference `${config.file}` in `filtersfile` and declare the default value in a way that allows command-line properties to take precedence. Ant properties are immutable; if `config.file` is set earlier via `<property>`, values passed with `-D` still have higher priority than properties in the buildfile. You can set a default with `<property name="config.file" location="config/test.properties"/>` and override it when invoking Ant.
 
-## 4. `FilterChain`: xử lý nội dung qua nhiều bộ lọc
+## 4. `FilterChain`: processing content through multiple filters
 
-`FilterChain` là một chuỗi các filter reader. Thay vì chỉ ánh xạ token sang giá trị như filterset, nó cho phép kết hợp nhiều bước xử lý văn bản. Ví dụ, có thể mở rộng Ant property trong nội dung, thay token, lọc dòng hoặc biến đổi văn bản trước khi ghi ra đích.
+`FilterChain` is a sequence of filter readers. Instead of only mapping tokens to values like filterset, it allows combining multiple text-processing steps. For example, you can expand Ant properties in content, replace tokens, filter lines, or transform text before writing to the destination.
 
-Một ví dụ dùng `expandproperties` và `replacetokens`:
+An example using `expandproperties` and `replacetokens`:
 
 ```xml
 <project name="filter-chain-demo" default="copy-resources" basedir=".">
@@ -156,7 +156,7 @@ Một ví dụ dùng `expandproperties` và `replacetokens`:
 </project>
 ```
 
-Tệp mẫu có thể chứa cả Ant property và token riêng:
+The template file can contain both Ant properties and custom tokens:
 
 ```properties
 application.name=@APP_NAME@
@@ -164,29 +164,29 @@ application.version=@APP_VERSION@
 build.label=${app.name}-${app.version}
 ```
 
-`<expandproperties/>` mở rộng biểu thức `${...}` dựa trên các property Ant đang có. `<replacetokens>` thay các token theo `key` và `value`. Vì các filter trong chain được áp dụng theo thứ tự khai báo, hãy sắp xếp chúng sao cho đầu ra của bước trước phù hợp với đầu vào của bước tiếp theo.
+`<expandproperties/>` expands `${...}` expressions based on existing Ant properties. `<replacetokens>` replaces tokens by `key` and `value`. Because filters in the chain are applied in declared order, arrange them so the output of the preceding step matches the expected input of the next step.
 
-Trong ví dụ này, kết quả cuối cùng là văn bản đã được mở rộng property và thay token. Các filter reader có thể được kết hợp để xử lý nội dung theo một quy trình, thay vì phải tạo nhiều tệp trung gian cho từng bước.
+In this example, the final result is text with properties expanded and tokens replaced. Filter readers can be combined to process content in a pipeline, rather than creating multiple intermediate files for each step.
 
-## 5. Một số filter reader thường dùng trong `FilterChain`
+## 5. Common filter readers in `FilterChain`
 
-Ant cung cấp nhiều filter reader tích hợp. Tùy nhu cầu, có thể chọn một hoặc kết hợp nhiều filter trong `<filterchain>`.
+Ant provides many built-in filter readers. Depending on your needs, you can choose one or combine several filters inside `<filterchain>`.
 
-| Filter | Mục đích |
+| Filter | Purpose |
 |---|---|
-| `expandproperties` | Mở rộng các biểu thức property Ant dạng `${property.name}` trong nội dung |
-| `replacetokens` | Thay token theo cặp key/value và ký hiệu phân cách |
-| `linecontains` | Chỉ giữ những dòng chứa một chuỗi được chỉ định |
-| `linecontainsregexp` | Lọc dòng dựa trên biểu thức chính quy |
-| `headfilter` | Giữ một số dòng đầu của nội dung |
-| `tailfilter` | Giữ một số dòng cuối của nội dung |
-| `prefixlines` | Thêm tiền tố vào từng dòng |
-| `tabstospaces` | Chuyển ký tự tab thành khoảng trắng |
-| `striplinebreaks` | Loại bỏ ký tự xuống dòng |
-| `striplinecomments` | Loại bỏ phần chú thích theo quy tắc comment được cấu hình |
-| `replaceregexp` | Thay thế phần văn bản khớp biểu thức chính quy |
+| `expandproperties` | Expands Ant property expressions of the form `${property.name}` in content |
+| `replacetokens` | Replaces tokens by key/value pairs and delimiters |
+| `linecontains` | Keeps only lines containing a specified string |
+| `linecontainsregexp` | Filters lines based on a regular expression |
+| `headfilter` | Keeps a specified number of leading lines of content |
+| `tailfilter` | Keeps a specified number of trailing lines of content |
+| `prefixlines` | Adds a prefix to each line |
+| `tabstospaces` | Converts tab characters to spaces |
+| `striplinebreaks` | Removes line-break characters |
+| `striplinecomments` | Removes comments according to configured comment rules |
+| `replaceregexp` | Replaces text matching a regular expression |
 
-Ví dụ lọc các dòng chứa từ `enabled`:
+Example filtering lines containing the word `enabled`:
 
 ```xml
 <copy file="src/config/features.txt" tofile="build/features.txt">
@@ -198,7 +198,7 @@ Ví dụ lọc các dòng chứa từ `enabled`:
 </copy>
 ```
 
-Nếu tệp nguồn là:
+If the source file is:
 
 ```text
 feature.login=enabled
@@ -206,34 +206,34 @@ feature.payment=disabled
 feature.search=enabled
 ```
 
-đầu ra chỉ giữ các dòng chứa chuỗi `enabled`:
+the output keeps only lines containing the string `enabled`:
 
 ```text
 feature.login=enabled
 feature.search=enabled
 ```
 
-Filter reader làm thay đổi luồng văn bản, vì vậy hãy kiểm tra kỹ kết quả nếu dùng chúng để xử lý tệp cấu hình có định dạng chặt chẽ.
+Filter readers alter the text stream, so carefully inspect the output when using them to process strictly formatted configuration files.
 
-## 6. So sánh `FilterSet` và `FilterChain`
+## 6. Comparing `FilterSet` and `FilterChain`
 
-Hai cơ chế có thể cùng tham gia xử lý nội dung trong các task hỗ trợ, nhưng giải quyết nhu cầu khác nhau.
+Both mechanisms can participate in content processing in supporting tasks, yet they address different needs.
 
-| Tiêu chí | `FilterSet` | `FilterChain` |
+| Criterion | `FilterSet` | `FilterChain` |
 |---|---|---|
-| Mục tiêu chính | Thay token theo cặp token/giá trị | Xử lý văn bản qua một chuỗi filter reader |
-| Cách khai báo | `<filterset>` với `<filter>` hoặc `filtersfile` | `<filterchain>` với các filter reader con |
-| Dữ liệu đầu vào | Nội dung chứa token được đánh dấu | Luồng văn bản cần biến đổi/lọc |
-| Khả năng | Thay token với delimiter cấu hình | Mở rộng property, thay token, lọc dòng và biến đổi nội dung |
-| Trường hợp điển hình | Điền giá trị cấu hình vào tệp mẫu | Kết hợp nhiều bước xử lý nội dung |
+| Primary goal | Replace tokens by token/value pairs | Process text through a sequence of filter readers |
+| Declaration syntax | `<filterset>` with `<filter>` or `filtersfile` | `<filterchain>` with nested filter readers |
+| Input data | Content containing delimited tokens | Text stream requiring transformation/filtering |
+| Capabilities | Token replacement with configurable delimiters | Property expansion, token replacement, line filtering, and content transformation |
+| Typical use case | Populating configuration values into template files | Combining multiple content-processing steps |
 
-Chọn `FilterSet` khi yêu cầu chủ yếu là thay các placeholder rõ ràng như `@service.url@`. Chọn `FilterChain` khi cần một pipeline xử lý văn bản với nhiều bước, ví dụ mở rộng property rồi thay token hoặc lọc dòng.
+Choose `FilterSet` when the requirement is primarily replacing explicit placeholders such as `@service.url@`. Choose `FilterChain` when you need a multi-step text-processing pipeline, such as expanding properties then replacing tokens or filtering lines.
 
-Không nên dùng filter chỉ vì task cho phép. Nếu tệp cần được sao chép nguyên trạng, hãy sao chép mà không bật xử lý nội dung. Việc lọc không cần thiết có thể làm thay đổi dữ liệu ngoài ý muốn.
+Do not use filters simply because a task allows them. If a file needs to be copied verbatim, copy it without enabling content processing. Unnecessary filtering can unintentionally alter data.
 
-## 7. Kết hợp dữ liệu cấu hình với nhiều môi trường
+## 7. Combining configuration data with multiple environments
 
-Một buildfile có thể nhận profile từ dòng lệnh và chọn tệp cấu hình tương ứng. Ví dụ:
+A buildfile can accept a profile from the command line and select the corresponding configuration file. Example:
 
 ```xml
 <project name="environment-build" default="copy-resources" basedir=".">
@@ -253,27 +253,27 @@ Một buildfile có thể nhận profile từ dòng lệnh và chọn tệp cấ
 </project>
 ```
 
-Build mặc định dùng profile `test`:
+The default build uses the `test` profile:
 
 ```sh
 ant copy-resources
 ```
 
-Để dùng profile `production`:
+To use the `production` profile:
 
 ```sh
 ant -Dprofile=production copy-resources
 ```
 
-Do Ant property bất biến, property truyền từ dòng lệnh bằng `-D` được thiết lập trước các property khai báo trong buildfile. Vì vậy, giá trị mặc định `test` chỉ được dùng khi người gọi không truyền `profile`.
+Because Ant properties are immutable, properties passed from the command line via `-D` are set before properties declared in the buildfile. Thus, the default value `test` is used only when the caller does not pass `profile`.
 
-Tệp cấu hình cần tồn tại tại đường dẫn được tạo từ profile. Nếu chọn một profile không có tệp tương ứng, Ant có thể báo lỗi khi filterset đọc `filtersfile`. Hãy xác định rõ cách xử lý khi thiếu file cấu hình; không nên âm thầm build bằng cấu hình của môi trường khác.
+The configuration file must exist at the path constructed from the profile. If a profile is chosen without a corresponding file, Ant may fail when the filterset reads `filtersfile`. Define clearly how missing configuration files should be handled; do not silently build with another environment's configuration.
 
-## 8. Encoding và giới hạn khi lọc tệp
+## 8. Encoding and limitations when filtering files
 
-FilterSet và FilterChain xử lý nội dung văn bản. Chúng phù hợp với tệp cấu hình, XML, HTML, CSS, JavaScript hoặc các mẫu văn bản khác. Không dùng chúng để lọc tệp nhị phân như ảnh, font, JAR, ZIP hoặc dữ liệu đã mã hóa, vì việc chuyển đổi ký tự có thể làm hỏng nội dung.
+FilterSet and FilterChain process text content. They are suitable for configuration files, XML, HTML, CSS, JavaScript, or other text templates. Do not use them to filter binary files such as images, fonts, JARs, ZIPs, or encrypted data, as character conversion can corrupt the contents.
 
-Khi xử lý văn bản có dấu hoặc ký tự ngoài ASCII, encoding của tệp nguồn và tệp đích cần được xác định phù hợp. Với các phiên bản Ant và task hỗ trợ, có thể cấu hình `encoding` và `outputencoding` trên task sao chép để chỉ rõ charset đọc và ghi. Ví dụ:
+When processing text with diacritics or non-ASCII characters, source and destination file encodings must be specified appropriately. With supporting Ant versions and tasks, you can configure `encoding` and `outputencoding` on the copy task to explicitly specify the read and write charsets. Example:
 
 ```xml
 <copy todir="build/resources" encoding="UTF-8" outputencoding="UTF-8">
@@ -284,40 +284,40 @@ Khi xử lý văn bản có dấu hoặc ký tự ngoài ASCII, encoding của t
 </copy>
 ```
 
-Hãy kiểm tra phiên bản Ant đang dùng và task cụ thể có hỗ trợ các thuộc tính encoding này hay không. Nếu nguồn và đích dùng charset khác nhau, khai báo không chính xác có thể gây lỗi ký tự hoặc tạo nội dung bị sai dấu.
+Check whether your Ant version and specific task support these encoding attributes. If source and destination use different charsets, an inaccurate declaration can cause character corruption or garbled text.
 
-Một số lưu ý khác:
+Additional notes:
 
-- Chỉ áp dụng filter cho nhóm tệp cần thay đổi, chẳng hạn `**/*.properties` hoặc `**/*.xml`.
-- Không bật filtering trên toàn bộ thư mục nếu trong đó có ảnh, font hoặc tệp nhị phân.
-- Token trong mẫu nên có delimiter đủ đặc trưng để tránh thay nhầm văn bản thông thường.
-- Giá trị cấu hình có ký tự đặc biệt cần được kiểm tra trong định dạng đích. Filter thay chuỗi không tự escape giá trị thành cú pháp XML, JSON, URL hoặc JavaScript an toàn.
-- Nếu token không có giá trị tương ứng, cần kiểm tra đầu ra để tránh placeholder còn sót lại.
+- Apply filters only to the file group requiring substitution, such as `**/*.properties` or `**/*.xml`.
+- Do not enable filtering on an entire directory if it contains images, fonts, or binary files.
+- Tokens in templates should use distinctive delimiters to avoid accidentally replacing ordinary text.
+- Configuration values containing special characters must be checked against the target format. String-replacement filters do not automatically escape values into safe XML, JSON, URL, or JavaScript syntax.
+- If a token has no corresponding value, check the output to avoid leftover placeholders.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common errors and how to handle them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Token vẫn còn trong tệp đầu ra | Tên token hoặc delimiter không khớp, hoặc filterset/filterchain không được áp dụng cho task | So sánh token trong tệp mẫu với `token`, `begintoken` và `endtoken`; kiểm tra filter được lồng đúng task |
-| Tệp cấu hình không được tìm thấy | Đường dẫn `filtersfile` sai hoặc profile tạo ra tên tệp không tồn tại | In `${config.file}`, kiểm tra file và thư mục cấu hình |
-| Giá trị không thay đổi dù đã khai báo filter | Một property hoặc token được tham chiếu sai cú pháp | Phân biệt `@token@`, `${property}` và `@{macroAttribute}`; dùng cú pháp phù hợp với cơ chế |
-| Kết quả có ký tự tiếng Việt bị lỗi | Charset đọc/ghi không phù hợp với tệp nguồn hoặc đích | Xác định encoding của tệp và cấu hình encoding được task hỗ trợ |
-| Tệp ảnh hoặc ZIP bị hỏng sau copy | Đã áp dụng filter văn bản lên dữ liệu nhị phân | Loại tệp nhị phân khỏi fileset được lọc; sao chép chúng nguyên trạng |
-| Dữ liệu bị thay đổi ngoài dự kiến | FilterChain có nhiều bước hoặc filter áp dụng cho quá nhiều tệp | Thu hẹp fileset, kiểm tra thứ tự filter và so sánh đầu ra với tệp mẫu |
-| Token vẫn sót khi thiếu khóa cấu hình | Tệp filter không định nghĩa token tương ứng | Bổ sung khóa bắt buộc và kiểm tra cấu hình trước khi đóng gói |
+| Token still remains in output file | Token name or delimiters do not match, or filterset/filterchain was not applied to the task | Compare tokens in the template file with `token`, `begintoken`, and `endtoken`; verify the filter is nested in the right task |
+| Configuration file not found | Wrong `filtersfile` path or profile produces a nonexistent filename | Print `${config.file}`, check the file and configuration directory |
+| Value does not change despite declared filter | A property or token was referenced with the wrong syntax | Distinguish `@token@`, `${property}`, and `@{macroAttribute}`; use the syntax matching the mechanism |
+| Output has corrupted Vietnamese characters | Read/write charset does not match source or destination file | Identify file encoding and configure encodings supported by the task |
+| Image or ZIP file corrupted after copy | Text filter was applied to binary data | Exclude binary files from the filtered fileset; copy them verbatim |
+| Data modified unexpectedly | FilterChain has multiple steps or filter applied to too many files | Narrow the fileset, check filter order, and compare output against the template |
+| Token left behind when config key is missing | Filter file does not define the corresponding token | Add required keys and validate configuration before packaging |
 
-## 10. Quy trình mẫu cho tài nguyên cấu hình
+## 10. Sample workflow for configuration resources
 
-Một quy trình dễ quản lý thường gồm các bước:
+A manageable workflow typically consists of these steps:
 
-1. Lưu tệp mẫu có token trong `src/main/resources`.
-2. Lưu các cặp token/giá trị trong tệp properties theo môi trường.
-3. Chọn profile bằng property mặc định hoặc tham số `-D`.
-4. Tạo thư mục đầu ra bằng `<mkdir>`.
-5. Dùng `<copy>` kết hợp `FilterSet` hoặc `FilterChain` để xử lý nội dung.
-6. Kiểm tra tệp kết quả trong thư mục build trước khi đóng gói.
+1. Store template files with tokens in `src/main/resources`.
+2. Store token/value pairs in per-environment properties files.
+3. Select the profile via a default property or `-D` parameter.
+4. Create the output directory with `<mkdir>`.
+5. Use `<copy>` combined with `FilterSet` or `FilterChain` to process content.
+6. Inspect the resulting files in the build directory before packaging.
 
-Ví dụ kiểm tra đầu ra bằng task `echo` và task copy:
+Example of verifying output with the `echo` and `copy` tasks:
 
 ```xml
 <project name="resource-processing" default="prepare-resources" basedir=".">
@@ -339,30 +339,30 @@ Ví dụ kiểm tra đầu ra bằng task `echo` và task copy:
 </project>
 ```
 
-Chạy cho môi trường kiểm thử:
+Run for the test environment:
 
 ```sh
 ant prepare-resources
 ```
 
-Chạy cho môi trường production:
+Run for the production environment:
 
 ```sh
 ant -Dprofile=production prepare-resources
 ```
 
-Sau mỗi lần chạy, kiểm tra nội dung trong `build/test/resources` hoặc `build/production/resources`. Các tệp nguồn không bị thay đổi bởi bước xử lý này.
+After each run, inspect the contents in `build/test/resources` or `build/production/resources`. Source files are left unchanged by this processing step.
 
-## 11. Checklist sử dụng `FilterSet` và `FilterChain`
+## 11. Checklist for using `FilterSet` and `FilterChain`
 
-- [ ] Đã xác định nội dung cần thay token hay cần nhiều bước biến đổi văn bản.
-- [ ] Token trong mẫu khớp với delimiter và tên token được khai báo.
-- [ ] Dữ liệu cấu hình được lưu riêng và chọn đúng theo profile.
-- [ ] `filtersfile` trỏ tới tệp có thật và chứa các cặp khóa/giá trị cần thiết.
-- [ ] FilterChain được sắp xếp theo thứ tự xử lý mong muốn.
-- [ ] Chỉ áp dụng filtering cho tệp văn bản cần xử lý.
-- [ ] Encoding nguồn và đích được xác định phù hợp khi task hỗ trợ.
-- [ ] Đã kiểm tra đầu ra để phát hiện token còn sót, ký tự lỗi hoặc dữ liệu bị thay đổi ngoài dự kiến.
-- [ ] Tệp mẫu trong thư mục nguồn vẫn giữ nguyên sau build.
+- [ ] Determined whether the content needs token substitution or multi-step text transformation.
+- [ ] Tokens in templates match the declared delimiters and token names.
+- [ ] Configuration data is stored separately and selected accurately by profile.
+- [ ] `filtersfile` points to an existing file containing the required key/value pairs.
+- [ ] FilterChain is ordered according to the desired processing sequence.
+- [ ] Filtering is applied only to text files that need processing.
+- [ ] Source and destination encodings are specified appropriately when supported by the task.
+- [ ] Output has been checked for leftover tokens, encoding errors, or unexpected data changes.
+- [ ] Template files in the source directory remain unchanged after the build.
 
-`FilterSet` phù hợp với việc điền token từ dữ liệu cấu hình; `FilterChain` phù hợp với một quy trình xử lý văn bản gồm nhiều filter reader. Khi tổ chức dữ liệu cấu hình riêng theo môi trường và chỉ lọc những tệp cần thiết, Ant có thể tạo tài nguyên đầu ra nhất quán mà không phải chỉnh sửa mẫu nguồn thủ công.
+`FilterSet` is suitable for populating tokens from configuration data; `FilterChain` is suitable for a text-processing pipeline consisting of multiple filter readers. By organizing configuration data separately per environment and filtering only the files that need it, Ant can produce consistent output resources without manually editing source templates.

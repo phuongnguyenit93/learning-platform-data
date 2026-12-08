@@ -1,10 +1,10 @@
-# Ngữ nghĩa tĩnh
+# Static Semantics
 
-## 1. Ngữ nghĩa tĩnh trong một DSL là gì?
+## 1. What Is Static Semantics in a DSL?
 
-Ngữ nghĩa tĩnh (static semantics) là tập hợp các quy tắc xác định một chương trình có hợp lệ về mặt ý nghĩa trước khi được thực thi hay không. Những quy tắc này được kiểm tra trên mã nguồn, cây cú pháp hoặc mô hình chương trình đã phân tích. Chúng bổ sung cho ngữ pháp cú pháp: một đoạn mã có thể đúng cấu trúc nhưng vẫn không có ý nghĩa hợp lệ trong miền của ngôn ngữ.
+Static semantics is the set of rules that determine whether a program is meaningfully valid before it is executed. These rules are checked against the source code, the syntax tree, or the parsed program model. They complement the syntactic grammar: a piece of code can be structurally valid yet still lack valid meaning within the language's domain.
 
-Ví dụ, một DSL quy tắc có thể cho phép cú pháp:
+For example, a rule DSL might allow the syntax:
 
 ~~~text
 rule large-order {
@@ -13,38 +13,38 @@ rule large-order {
 }
 ~~~
 
-Đoạn mã có thể đúng grammar, nhưng vẫn có những câu hỏi cần kiểm tra:
+The code may satisfy the grammar, yet there are still questions that must be checked:
 
-- Biến order có được khai báo trong phạm vi hiện tại không?
-- order có phải là một kiểu dữ liệu có thuộc tính total không?
-- total có phải là số có thể so sánh với số nguyên 10000000 không?
-- Hàm require_manual_review có tồn tại và có thể gọi trong ngữ cảnh này không?
-- Rule large-order có bị khai báo trùng tên không?
-- Hành động có trả về kiểu phù hợp với vị trí được dùng không?
+- Is the variable `order` declared in the current scope?
+- Is `order` a data type that has a `total` property?
+- Is `total` a numeric value that can be compared with the integer `10000000`?
+- Does the function `require_manual_review` exist and can it be called in this context?
+- Is the rule `large-order` declared with a duplicate name?
+- Does the action return a type compatible with the position where it is used?
 
-Các câu hỏi này thuộc ngữ nghĩa tĩnh. Chúng thường được giải quyết trước khi chương trình chạy, trong giai đoạn phân tích, kiểm tra kiểu hoặc biên dịch.
+These questions belong to static semantics. They are typically resolved before the program runs, during the analysis, type checking, or compilation phase.
 
-Ngữ nghĩa tĩnh đặc biệt quan trọng với DSL vì ngôn ngữ thường biểu diễn các quy tắc nghiệp vụ, cấu hình hạ tầng, truy vấn hoặc workflow. Một lỗi nhỏ như dùng sai đơn vị tiền tệ, tham chiếu nhầm thuộc tính hay gọi một hành động không tồn tại có thể dẫn đến kết quả sai trong hệ thống thực tế.
+Static semantics is particularly important for a DSL because the language often represents business rules, infrastructure configurations, queries, or workflows. A small mistake such as using the wrong currency unit, referencing the wrong property, or calling a nonexistent action can lead to incorrect results in a real system.
 
-## 2. Phân biệt cú pháp, ngữ nghĩa tĩnh và ngữ nghĩa động
+## 2. Distinguishing Syntax, Static Semantics, and Dynamic Semantics
 
-Ba khái niệm này trả lời ba câu hỏi khác nhau:
+These three concepts answer three different questions:
 
-| Khía cạnh | Câu hỏi | Ví dụ |
+| Aspect | Question | Example |
 |---|---|---|
-| Cú pháp (syntax) | Chương trình có được viết theo cấu trúc mà grammar cho phép không? | Một khối rule có đủ dấu ngoặc và từ khóa không? |
-| Ngữ nghĩa tĩnh (static semantics) | Các thành phần trong chương trình có được dùng hợp lệ theo quy tắc của ngôn ngữ không? | Biến có được khai báo, kiểu dữ liệu có tương thích không? |
-| Ngữ nghĩa động (dynamic semantics) | Khi thực thi, chương trình tạo ra hành vi và kết quả gì? | Rule có được kích hoạt khi đơn hàng đạt ngưỡng không? |
+| Syntax | Is the program written according to the structure permitted by the grammar? | Does a `rule` block have complete braces and keywords? |
+| Static semantics | Are the elements in the program used validly according to the language rules? | Are variables declared, and are data types compatible? |
+| Dynamic semantics | When executed, what behavior and results does the program produce? | Is the rule triggered when an order reaches the threshold? |
 
-Ví dụ:
+Example:
 
 ~~~text
 let quantity: Integer = "three";
 ~~~
 
-Nếu grammar cho phép khai báo biến và literal chuỗi ở vị trí này, câu lệnh có thể đúng cú pháp. Tuy nhiên, nó vi phạm ngữ nghĩa tĩnh nếu Integer không thể nhận giá trị kiểu String. Chương trình cần bị từ chối trước khi thực thi.
+If the grammar permits variable declarations and string literals in this position, the statement may be syntactically valid. However, it violates static semantics if `Integer` cannot accept a value of type `String`. The program must be rejected before execution.
 
-Một ví dụ khác:
+Another example:
 
 ~~~text
 let quantity: Integer = 3;
@@ -52,33 +52,33 @@ let available: Integer = 0;
 let average = quantity / available;
 ~~~
 
-Các biến và phép chia có thể hợp lệ về kiểu, do đó vượt qua kiểm tra tĩnh. Nhưng khi chạy, phép chia cho 0 có thể gây lỗi. Đây là vấn đề ngữ nghĩa động vì nó phụ thuộc giá trị thực tế tại thời điểm thực thi.
+The variables and the division operation may be valid in terms of types, and thus pass static checks. At runtime, however, division by zero can cause an error. This is a dynamic semantics issue because it depends on actual values at execution time.
 
-Ranh giới không phải lúc nào cũng tuyệt đối. Một số ngôn ngữ có thể kiểm tra phép chia cho 0 khi mẫu số là hằng số đã biết, trong khi vẫn cần kiểm tra lúc chạy nếu giá trị đến từ dữ liệu bên ngoài. Điểm cốt lõi là ngữ nghĩa tĩnh kiểm tra những thuộc tính có thể xác định từ chương trình và thông tin sẵn có trước khi thực thi.
+The boundary is not always absolute. Some languages can check for division by zero when the denominator is a known constant, while still needing a runtime check if the value comes from external data. The core point is that static semantics checks properties that can be determined from the program and the information available prior to execution.
 
-## 3. Những quy tắc thường thuộc ngữ nghĩa tĩnh
+## 3. Rules That Typically Belong to Static Semantics
 
-Một DSL có thể định nghĩa nhiều loại quy tắc tĩnh:
+A DSL may define many kinds of static rules:
 
-| Nhóm quy tắc | Nội dung kiểm tra | Ví dụ |
+| Rule Group | What Is Checked | Example |
 |---|---|---|
-| Khai báo và định danh | Tên phải được khai báo, không trùng trong phạm vi cấm trùng | Không tham chiếu biến chưa tồn tại |
-| Phạm vi (scope) | Tên chỉ được sử dụng ở nơi nó có hiệu lực | Biến cục bộ không được dùng ngoài block |
-| Hệ kiểu (type system) | Kiểu của biểu thức phù hợp với vị trí sử dụng | Không cộng String với Money |
-| Chữ ký hàm | Số lượng và kiểu tham số phù hợp | Hàm nhận Region không thể nhận Order |
-| Quy tắc miền có thể kiểm tra trước | Giá trị khai báo hoặc cấu trúc tĩnh đáp ứng giới hạn | Không khai báo hai rule có cùng định danh |
-| Tính đầy đủ cấu trúc | Các trường hoặc nhánh bắt buộc đã được cung cấp | Action bắt buộc phải có destination |
-| Quyền và khả năng | Thành phần chỉ được gọi trong ngữ cảnh được phép | Hàm truy cập dữ liệu nhạy cảm chỉ dùng trong policy được cấp quyền |
+| Declarations and identifiers | Names must be declared and not duplicated in scopes where duplicates are forbidden | Do not reference an undeclared variable |
+| Scope | Names may only be used where they are in effect | A local variable cannot be used outside its block |
+| Type system | Expression types match the context in which they are used | Do not add a `String` to a `Money` value |
+| Function signatures | Argument counts and types match | A function expecting `Region` cannot receive `Order` |
+| Pre-checkable domain rules | Declared values or static structure satisfy constraints | Do not declare two rules with the same identifier |
+| Structural completeness | Required fields or branches are provided | An action must specify a `destination` |
+| Permissions and capabilities | Elements are only called in permitted contexts | A function accessing sensitive data can only be used in an authorized policy |
 
-Không phải mọi quy tắc nghiệp vụ đều có thể kiểm tra tĩnh. Ví dụ, một tài khoản có đủ số dư hay không thường phụ thuộc dữ liệu runtime. Nhưng ngôn ngữ có thể kiểm tra trước rằng biểu thức số dư được so sánh với một giá trị tiền tệ cùng loại.
+Not every business rule can be checked statically. For instance, whether an account has sufficient balance usually depends on runtime data. However, the language can check in advance that the balance expression is compared against a monetary value of the same currency type.
 
-## 4. Phân giải tên và phạm vi
+## 4. Name Resolution and Scope
 
-### 4.1. Phân giải tên là gì?
+### 4.1. What Is Name Resolution?
 
-Phân giải tên (name resolution) là quá trình xác định một tên trong chương trình đang tham chiếu tới khai báo nào. Khi gặp một tên như order, customer hoặc calculateFee, bộ phân tích cần tìm đúng biến, hàm, kiểu, module hoặc thuộc tính tương ứng.
+Name resolution is the process of determining which declaration a name in a program refers to. When encountering a name such as `order`, `customer`, or `calculateFee`, the analyzer must locate the corresponding variable, function, type, module, or property.
 
-Ví dụ:
+Example:
 
 ~~~text
 let threshold: Money<VND> = money(5000000, VND);
@@ -89,19 +89,19 @@ rule review-order {
 }
 ~~~
 
-Trong rule, threshold phải được phân giải về khai báo ở phạm vi có thể truy cập. Nếu không có khai báo đó, chương trình có lỗi tên chưa xác định (undefined name).
+Inside the rule, `threshold` must be resolved to a declaration in an accessible scope. If no such declaration exists, the program has an undefined name error.
 
-### 4.2. Phạm vi (scope)
+### 4.2. Scope
 
-Scope xác định nơi một tên có hiệu lực. DSL có thể có:
+Scope determines where a name is in effect. A DSL may have:
 
-- Global scope: khai báo dùng được trong toàn bộ chương trình hoặc module.
-- Module scope: khai báo chỉ được nhìn thấy trong module.
-- Block scope: khai báo có hiệu lực trong một khối.
-- Function scope: tham số và biến cục bộ chỉ tồn tại trong hàm.
-- Scope của rule hoặc workflow: các biến ngữ cảnh chỉ tồn tại trong một rule hay bước xử lý.
+- Global scope: declarations usable across the entire program or module.
+- Module scope: declarations visible only within the module.
+- Block scope: declarations valid within a block.
+- Function scope: parameters and local variables that exist only inside a function.
+- Rule or workflow scope: context variables that exist only within a rule or processing step.
 
-Ví dụ:
+Example:
 
 ~~~text
 let currency = VND;
@@ -118,11 +118,11 @@ rule international-order {
 }
 ~~~
 
-Nếu threshold chỉ được khai báo trong scope của domestic-order, rule international-order không thể sử dụng tên đó. Một trình kiểm tra tĩnh cần phát hiện lỗi này thay vì chờ đến khi rule được kích hoạt.
+If `threshold` is only declared in the scope of `domestic-order`, the rule `international-order` cannot use that name. A static checker must detect this error instead of waiting until the rule is triggered.
 
-### 4.3. Che khuất tên và khai báo trùng
+### 4.3. Name Shadowing and Duplicate Declarations
 
-Một số ngôn ngữ cho phép khai báo tên bên trong scope con che khuất (shadow) tên ở scope cha:
+Some languages allow a declaration inside a child scope to shadow a name from a parent scope:
 
 ~~~text
 let limit = 100;
@@ -134,23 +134,23 @@ rule special-case {
 }
 ~~~
 
-Trong rule special-case, limit có thể tham chiếu tới giá trị 50. Nếu DSL cho phép shadowing, quy tắc này phải được tài liệu hóa rõ ràng. Nếu không cho phép, checker cần báo lỗi khai báo trùng hoặc che khuất không hợp lệ.
+In `rule special-case`, `limit` may refer to the value `50`. If the DSL permits shadowing, this rule must be clearly documented. If it does not permit shadowing, the checker should report a duplicate declaration or invalid shadowing error.
 
-Không nên để kết quả phân giải tên phụ thuộc thứ tự duyệt file một cách ngầm định. Nếu DSL hỗ trợ nhiều module, cần quy định cách import, namespace, alias, thứ tự tìm kiếm và xử lý vòng phụ thuộc.
+Name resolution results should not implicitly depend on file traversal order. If the DSL supports multiple modules, rules must specify imports, namespaces, aliases, lookup order, and circular dependency handling.
 
-## 5. Hệ kiểu và kiểm tra kiểu
+## 5. Type Systems and Type Checking
 
-### 5.1. Kiểu dữ liệu giúp ngăn biểu thức vô nghĩa
+### 5.1. Data Types Prevent Meaningless Expressions
 
-Hệ kiểu (type system) quy định những giá trị nào có thể được sử dụng ở mỗi vị trí và những phép toán nào hợp lệ. Nó giúp phát hiện sớm các lỗi như:
+A type system defines which values can be used in each position and which operations are valid. It helps catch errors early, such as:
 
-- Cộng một ngày với một địa chỉ.
-- So sánh tiền VND với tiền USD mà không có chuyển đổi.
-- Gọi hàm với thiếu hoặc sai kiểu tham số.
-- Gán kết quả có thể rỗng vào biến bắt buộc có giá trị.
-- Dùng một hành động ở vị trí cần một biểu thức trả về Boolean.
+- Adding a date to an address.
+- Comparing VND currency with USD currency without conversion.
+- Calling a function with missing or mismatched argument types.
+- Assigning a nullable result to a variable that requires a non-null value.
+- Using an action where a Boolean-returning expression is required.
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 let quantity: Integer = 3;
@@ -162,27 +162,27 @@ when total > money(500000, VND) {
 }
 ~~~
 
-Checker có thể xác nhận:
+The checker can verify that:
 
-- quantity có kiểu Integer.
-- unitPrice có kiểu Money<VND>.
-- Phép nhân Integer với Money<VND> trả về Money<VND>.
-- Hai vế của phép so sánh đều là Money<VND>.
-- Điều kiện của when có kiểu Boolean.
+- `quantity` has type `Integer`.
+- `unitPrice` has type `Money<VND>`.
+- Multiplying `Integer` by `Money<VND>` yields `Money<VND>`.
+- Both sides of the comparison have type `Money<VND>`.
+- The `when` condition has type `Boolean`.
 
-Nếu thay literal cuối bằng money(500000, USD), chương trình phải bị từ chối hoặc yêu cầu một phép chuyển đổi tiền tệ được khai báo rõ.
+If the final literal is replaced with `money(500000, USD)`, the program must be rejected or require an explicitly declared currency conversion.
 
-### 5.2. Quy tắc kiểu có thể mô tả bằng phán đoán
+### 5.2. Type Rules Can Be Described with Typing Judgments
 
-Trong lý thuyết kiểu, một phán đoán thường được viết dưới dạng:
+In type theory, a typing judgment is commonly written as:
 
 \[
 \Gamma \vdash e : T
 \]
 
-Ký hiệu này có nghĩa: trong môi trường khai báo Γ, biểu thức e có kiểu T. Môi trường Γ chứa thông tin về biến, hàm, kiểu và các khai báo đang có hiệu lực.
+This notation means: in declaration environment Γ, expression `e` has type `T`. Environment Γ contains information about variables, functions, types, and active declarations.
 
-Ví dụ, nếu Γ cho biết quantity có kiểu Integer và unitPrice có kiểu Money<VND>, một quy tắc kiểu có thể suy ra:
+For example, if Γ specifies that `quantity` has type `Integer` and `unitPrice` has type `Money<VND>`, a typing rule can deduce:
 
 \[
 \frac{
@@ -194,25 +194,25 @@ Ví dụ, nếu Γ cho biết quantity có kiểu Integer và unitPrice có ki�
 }
 \]
 
-Quy tắc này minh họa phép nhân số lượng với đơn giá tạo ra một giá trị tiền cùng loại tiền tệ. Một DSL thực tế có thể có hệ kiểu đơn giản hơn hoặc phong phú hơn, nhưng cần định nghĩa nhất quán cách suy ra kiểu cho từng biểu thức.
+This rule illustrates that multiplying a quantity by a unit price produces a monetary value in the same currency. A real-world DSL may have a simpler or richer type system, but it must consistently define how the type of each expression is derived.
 
-### 5.3. Kiểu tĩnh và kiểu động
+### 5.3. Static Typing and Dynamic Typing
 
-Trong ngôn ngữ có kiểu tĩnh, kiểu của biểu thức được xác định hoặc kiểm tra trước khi chạy. Trong ngôn ngữ có kiểu động, nhiều lỗi kiểu chỉ xuất hiện khi chương trình thực thi.
+In a statically typed language, expression types are determined or checked before execution. In a dynamically typed language, many type errors only surface when the program runs.
 
-| Cách tiếp cận | Đặc điểm | Ưu điểm | Đánh đổi |
+| Approach | Characteristics | Advantages | Trade-offs |
 |---|---|---|---|
-| Kiểu tĩnh | Kiểm tra kiểu trước khi chạy | Phát hiện sớm, hỗ trợ IDE và tối ưu hóa | Có thể cần khai báo kiểu hoặc quy tắc suy luận |
-| Kiểu động | Kiểm tra kiểu trong khi chạy | Linh hoạt với dữ liệu và cấu trúc thay đổi | Một số lỗi chỉ xuất hiện khi đi vào nhánh thực thi |
-| Kiểu dần (gradual typing) | Kết hợp vùng có kiểu tĩnh và vùng linh hoạt | Cho phép chuyển đổi từng phần | Cần quy định kiểm tra ở ranh giới giữa hai vùng |
+| Static typing | Checks types before running | Early detection, IDE support, and optimizations | May require type annotations or inference rules |
+| Dynamic typing | Checks types during execution | Flexible with changing data and structures | Some errors only appear when a branch is executed |
+| Gradual typing | Combines statically typed regions and flexible regions | Enables incremental adoption | Requires defining checks at the boundary between regions |
 
-DSL cấu hình nghiệp vụ thường có lợi khi dùng kiểu tĩnh cho những khái niệm cốt lõi như tiền, ngày, định danh, trạng thái và kết quả điều kiện. Một số dữ liệu đầu vào vẫn có thể chỉ biết kiểu cụ thể khi chạy; khi đó cần kiểm tra runtime tại ranh giới nhận dữ liệu.
+Business configuration DSLs typically benefit from static typing for core concepts such as money, dates, identifiers, statuses, and condition outcomes. Certain input data may still only have a concrete type known at runtime; in such cases, runtime checks are required at the data ingestion boundary.
 
-## 6. Suy luận kiểu và kiểu biểu thức
+## 6. Type Inference and Expression Types
 
-Không phải DSL nào cũng yêu cầu người viết khai báo kiểu ở mọi biến. Trình kiểm tra có thể suy luận kiểu (type inference) từ biểu thức gán hoặc ngữ cảnh sử dụng.
+Not every DSL requires the author to annotate the type of every variable. The checker can infer types (type inference) from the assigned expression or the usage context.
 
-Ví dụ:
+Example:
 
 ~~~text
 let quantity = 3;
@@ -220,39 +220,39 @@ let unitPrice = money(120000, VND);
 let total = quantity * unitPrice;
 ~~~
 
-Nếu literal 3 được suy ra là Integer, money(...) trả về Money<VND>, và phép nhân có quy tắc đã định, checker có thể suy ra total có kiểu Money<VND>.
+If the literal `3` is inferred as `Integer`, `money(...)` returns `Money<VND>`, and multiplication has a defined rule, the checker can infer that `total` has type `Money<VND>`.
 
-Suy luận kiểu giúp DSL ngắn gọn, nhưng không nên khiến kiểu trở nên khó đoán. Khi không đủ thông tin, compiler cần báo rằng không thể suy luận kiểu thay vì tự chọn một kiểu không an toàn.
+Type inference keeps a DSL concise, but it should not make types unpredictable. When there is insufficient information, the compiler should report that the type cannot be inferred rather than silently choosing an unsafe type.
 
-Ví dụ:
+Example:
 
 ~~~text
 let result = empty();
 ~~~
 
-Nếu empty() có thể trả về một danh sách thuộc bất kỳ kiểu phần tử nào, checker không thể xác định kiểu danh sách chỉ từ lời gọi này. Người dùng có thể cần khai báo kiểu rõ ràng:
+If `empty()` can return a list of any element type, the checker cannot determine the list type from this call alone. The user may need to provide an explicit type annotation:
 
 ~~~text
 let result: List<Order> = empty();
 ~~~
 
-### 6.1. Kiểm tra biểu thức theo ngữ cảnh
+### 6.1. Contextual Expression Checking
 
-Một số biểu thức có thể được kiểm tra dựa trên kiểu mà ngữ cảnh yêu cầu. Ví dụ, một lambda có thể suy ra kiểu tham số từ hàm nhận lambda:
+Some expressions can be checked based on the type required by their context. For example, a lambda can infer its parameter type from the function receiving it:
 
 ~~~text
 orders.filter(order => order.status == "PAID")
 ~~~
 
-Nếu filter nhận một hàm Order -> Boolean, checker có thể suy ra order có kiểu Order và biểu thức so sánh trả về Boolean.
+If `filter` takes a function `Order -> Boolean`, the checker can infer that `order` has type `Order` and that the comparison expression returns `Boolean`.
 
-Ngược lại, khi có nhiều overload hoặc nhiều kiểu ứng viên, checker cần quy tắc chọn rõ ràng. Nếu không thể chọn duy nhất, nên yêu cầu chú thích kiểu hoặc báo lỗi mơ hồ.
+Conversely, when multiple overloads or candidate types exist, the checker needs clear selection rules. If a unique match cannot be chosen, it should require a type annotation or report an ambiguity error.
 
-## 7. Kiểm tra chữ ký hàm và overload
+## 7. Checking Function Signatures and Overloads
 
-Hàm trong DSL có một chữ ký gồm tên, số lượng tham số, kiểu tham số và kiểu trả về. Static checker cần xác nhận lời gọi phù hợp với một chữ ký hợp lệ.
+A function in a DSL has a signature consisting of its name, parameter count, parameter types, and return type. The static checker must verify that a call matches a valid signature.
 
-Ví dụ:
+Example:
 
 ~~~text
 function isEligible(customer: Customer): Boolean;
@@ -262,32 +262,32 @@ let eligible = isEligible(currentCustomer);
 let fee = calculateFee(currentOrder);
 ~~~
 
-Nếu người dùng viết calculateFee(currentCustomer), checker phát hiện đối số Customer không tương thích với tham số Order.
+If a user writes `calculateFee(currentCustomer)`, the checker detects that an argument of type `Customer` is incompatible with the `Order` parameter.
 
-DSL có thể hỗ trợ overload, tức nhiều hàm cùng tên nhưng có chữ ký khác nhau:
+A DSL may support overloading, meaning multiple functions with the same name but different signatures:
 
 ~~~text
 function format(value: Date): String;
 function format(value: Money): String;
 ~~~
 
-Khi gặp format(order.createdAt), checker chọn overload nhận Date nếu kiểu của createdAt là Date. Nếu có nhiều overload phù hợp như nhau, chương trình có lỗi lời gọi mơ hồ.
+When encountering `format(order.createdAt)`, the checker selects the overload accepting `Date` if `createdAt` has type `Date`. If multiple overloads match equally well, the program has an ambiguous call error.
 
-Quy tắc overload cần xác định:
+Overload resolution rules should specify:
 
-- Có cho phép chuyển kiểu ngầm định không?
-- Chuyển kiểu nào được xem là an toàn?
-- Có ưu tiên kiểu chính xác hơn kiểu cha không?
-- Giá trị null có thể khớp nhiều overload không?
-- Generic type được suy luận từ tham số và kiểu trả về ra sao?
+- Are implicit type conversions allowed?
+- Which conversions are considered safe?
+- Is an exact type match preferred over a supertype?
+- Can a `null` value match multiple overloads?
+- How are generic types inferred from arguments and return types?
 
-Chuyển kiểu ngầm định quá rộng có thể che giấu lỗi. Với DSL miền nghiệp vụ, thường nên yêu cầu chuyển đổi tường minh đối với các đại lượng quan trọng như tiền tệ, múi giờ hoặc đơn vị đo.
+Overly broad implicit conversions can hide bugs. For business-domain DSLs, explicit conversions should generally be required for critical quantities such as currencies, time zones, or units of measure.
 
-## 8. Kiểm tra thuộc tính và cấu trúc miền
+## 8. Checking Properties and Domain Structure
 
-Ngoài kiểu cơ bản, DSL thường có kiểu miền như Order, Customer, Product, Region hoặc Money. Ngữ nghĩa tĩnh có thể kiểm tra thành phần nào được truy cập và cấu trúc nào bắt buộc.
+Beyond primitive types, DSLs often have domain types such as `Order`, `Customer`, `Product`, `Region`, or `Money`. Static semantics can check which members can be accessed and which structures are required.
 
-Ví dụ:
+Example:
 
 ~~~text
 when order.customer.status == "ACTIVE"
@@ -295,20 +295,20 @@ when order.customer.status == "ACTIVE"
 then approve()
 ~~~
 
-Checker cần biết:
+The checker must know that:
 
-- order có kiểu Order.
-- Order có thuộc tính customer và total.
-- customer có thuộc tính status.
-- status có kiểu có thể so sánh với String hoặc enum tương ứng.
-- total có kiểu Money<VND>.
-- approve() có thể gọi trong vị trí hành động.
+- `order` has type `Order`.
+- `Order` has properties `customer` and `total`.
+- `customer` has property `status`.
+- `status` has a type comparable to `String` or the corresponding enum.
+- `total` has type `Money<VND>`.
+- `approve()` can be called in an action position.
 
-Nếu DSL dùng schema để định nghĩa cấu trúc, checker có thể tải schema và kiểm tra đường dẫn thuộc tính. Khi schema thay đổi, cần có phiên bản schema hoặc chính sách tương thích để chương trình cũ không bị diễn giải khác ngoài dự kiến.
+If the DSL uses a schema to define structures, the checker can load the schema and validate property paths. When the schema changes, schema versioning or compatibility policies are needed so existing programs are not interpreted unexpectedly.
 
-### 8.1. Ràng buộc miền tĩnh
+### 8.1. Static Domain Constraints
 
-Một số điều kiện nghiệp vụ có thể kiểm tra trước vì giá trị đã biết trong chương trình:
+Some business conditions can be checked in advance because their values are already known in the program:
 
 ~~~text
 policy "domestic-shipping" {
@@ -317,17 +317,17 @@ policy "domestic-shipping" {
 }
 ~~~
 
-Nếu checker biết tập giá trị hợp lệ của Region, nó có thể phát hiện defaultRegion không thuộc tập cho phép. Ngược lại, nếu region đến từ yêu cầu API lúc chạy, việc kiểm tra giá trị thực tế phải diễn ra runtime.
+If the checker knows the valid set of values for `Region`, it can detect that `defaultRegion` is not in the allowed set. Conversely, if `region` comes from an API request at runtime, validating the actual value must occur at runtime.
 
-Ranh giới giữa static validation và runtime validation phụ thuộc dữ liệu có sẵn ở thời điểm kiểm tra. Không nên gọi một quy tắc là tĩnh nếu kết quả của nó phụ thuộc vào dữ liệu thay đổi mà compiler không thể biết.
+The boundary between static validation and runtime validation depends on what data is available at check time. A rule should not be called static if its outcome depends on mutable data that the compiler cannot know.
 
-## 9. Các bước kiểm tra tĩnh trong pipeline xử lý DSL
+## 9. Static Checking Steps in a DSL Processing Pipeline
 
-Một pipeline thường có thể được tổ chức như sau:
+A typical pipeline can be organized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Mã nguồn"] --> B["Lexer"]
+    A["Source code"] --> B["Lexer"]
     B --> C["Parser"]
     C --> D["AST"]
     D --> E["Name resolution"]
@@ -337,31 +337,31 @@ flowchart TD
     H --> I["Runtime"]
 ~~~
 
-Các bước chính:
+Main steps:
 
-1. **Lexer:** nhận diện token và vị trí nguồn.
-2. **Parser:** kiểm tra cấu trúc theo grammar và tạo AST.
-3. **Name resolution:** tìm khai báo tương ứng với mỗi tên.
-4. **Type checking:** suy luận và kiểm tra kiểu của biểu thức.
-5. **Static validation:** kiểm tra ràng buộc miền và quy tắc cấu trúc có thể xác định trước khi chạy.
-6. **IR hoặc code generation:** tạo biểu diễn trung gian hoặc mã đích nếu chương trình hợp lệ.
+1. **Lexer:** recognizes tokens and source positions.
+2. **Parser:** validates structure against the grammar and produces the AST.
+3. **Name resolution:** finds the declaration corresponding to each name.
+4. **Type checking:** infers and checks expression types.
+5. **Static validation:** validates domain constraints and structural rules determinable before execution.
+6. **IR or code generation:** produces an intermediate representation or target code if the program is valid.
 
-Thứ tự cụ thể có thể khác. Ví dụ, parser có thể xây dựng một phần symbol table trong lúc đọc, còn kiểm tra kiểu có thể cần thông tin từ nhiều module. Một số compiler thực hiện nhiều vòng phân tích để xử lý khai báo tiến về phía trước hoặc phụ thuộc giữa module.
+The exact order may vary. For example, the parser might build part of the symbol table while reading, while type checking might need information from multiple modules. Some compilers perform multiple analysis passes to handle forward declarations or cross-module dependencies.
 
-Điều quan trọng là các giai đoạn phải có hợp đồng rõ: lỗi cú pháp, lỗi tên, lỗi kiểu và lỗi ràng buộc tĩnh cần được phân loại và báo đúng nguồn.
+What matters is that phases have clear contracts: syntax errors, name errors, type errors, and static constraint errors must be categorized and reported with accurate source locations.
 
-## 10. Symbol table và môi trường kiểm tra
+## 10. Symbol Tables and Checking Environments
 
-Symbol table là cấu trúc dữ liệu lưu thông tin về các định danh đã khai báo. Nó có thể chứa:
+A symbol table is a data structure that stores information about declared identifiers. It may contain:
 
-- Tên biến, hàm, kiểu hoặc module.
-- Kiểu dữ liệu và chữ ký.
-- Scope hoặc namespace.
-- Vị trí khai báo trong mã nguồn.
-- Quyền truy cập hoặc trạng thái export.
-- Metadata phục vụ kiểm tra và gợi ý IDE.
+- Variable, function, type, or module names.
+- Data types and signatures.
+- Scopes or namespaces.
+- Declaration locations in source code.
+- Access permissions or export visibility.
+- Metadata for checking and IDE suggestions.
 
-Ví dụ mô hình đơn giản:
+Simple model example:
 
 ~~~java
 public record Symbol(
@@ -379,24 +379,24 @@ public enum SymbolKind {
 }
 ~~~
 
-Khi checker gặp một identifier, nó tra symbol table theo scope hiện tại rồi lần lượt tìm scope cha hoặc namespace đã import theo quy tắc của DSL. Nếu không tìm thấy, nó tạo diagnostic về tên chưa khai báo.
+When the checker encounters an identifier, it looks it up in the current scope's symbol table and then walks parent scopes or imported namespaces according to the DSL's rules. If not found, it emits a diagnostic for an undeclared name.
 
-Với DSL nhiều module, symbol table có thể được chia theo module và liên kết qua import graph. Cần phát hiện import vòng nếu ngôn ngữ không cho phép, đồng thời xác định cách xử lý khi hai module export cùng một tên.
+For multi-module DSLs, symbol tables can be partitioned per module and linked via an import graph. Circular imports must be detected if the language disallows them, and behavior must be defined when two modules export the same name.
 
-## 11. Chẩn đoán lỗi ngữ nghĩa tĩnh
+## 11. Static Semantic Error Diagnostics
 
-Một checker tốt không chỉ nói chương trình sai mà còn giúp người viết tìm đúng vị trí và cách sửa.
+A good checker does not merely say a program is wrong; it helps the author locate the exact issue and how to fix it.
 
-Một diagnostic thường có:
+A diagnostic typically includes:
 
-- Mã lỗi ổn định.
-- Mức độ: error, warning hoặc info.
-- Thông điệp ngắn gọn.
-- Vị trí bắt đầu và kết thúc trong mã nguồn.
-- Ngữ cảnh hoặc tên symbol liên quan.
-- Gợi ý sửa nếu có thể.
+- A stable error code.
+- Severity level: `error`, `warning`, or `info`.
+- A concise message.
+- Start and end positions in the source code.
+- Context or related symbol names.
+- A fix hint when possible.
 
-Ví dụ:
+Example:
 
 ~~~text
 ERROR DSL-TYPE-014: Cannot compare Money<VND> with Money<USD>.
@@ -405,128 +405,128 @@ ERROR DSL-TYPE-014: Cannot compare Money<VND> with Money<USD>.
   Hint: Convert currencies explicitly or compare values with the same currency.
 ~~~
 
-Thông báo chỉ rõ lỗi kiểu, vị trí và hướng khắc phục. Nó hữu ích hơn một lỗi chung chung như Invalid expression.
+The message clearly specifies the type error, location, and remediation direction. It is far more useful than a generic error like `Invalid expression`.
 
-### 11.1. Error, warning và lint
+### 11.1. Error, Warning, and Lint
 
-Không phải mọi vấn đề đều phải làm chương trình thất bại:
+Not every issue needs to fail the program:
 
-| Mức độ | Ý nghĩa | Ví dụ |
+| Level | Meaning | Example |
 |---|---|---|
-| Error | Chương trình không hợp lệ và không thể tiếp tục compile theo hợp đồng | Tên hàm không tồn tại, sai kiểu |
-| Warning | Chương trình hợp lệ nhưng có nguy cơ hoặc dùng cấu trúc sắp bị loại bỏ | Dùng cú pháp deprecated |
-| Info | Gợi ý giúp mã rõ ràng hơn | Biểu thức có thể viết ngắn hơn |
-| Lint | Quy tắc chất lượng hoặc phong cách của nhóm | Tên rule không theo quy ước |
+| Error | The program is invalid and cannot continue compiling under the contract | Nonexistent function name, type mismatch |
+| Warning | The program is valid but risky or uses a construct slated for removal | Using deprecated syntax |
+| Info | A suggestion to make code clearer | An expression can be written more concisely |
+| Lint | Team quality or style rule | Rule name does not follow naming convention |
 
-Ngữ nghĩa tĩnh nên tập trung vào tính hợp lệ theo ngôn ngữ. Lint có thể bổ sung quy tắc phong cách và khuyến nghị. Nếu trộn tất cả thành lỗi bắt buộc, người dùng khó phân biệt lỗi thực sự với sở thích định dạng của nhóm.
+Static semantics should focus on language-level validity. Lints can supplement with style rules and recommendations. Mixing everything into hard errors makes it hard for users to distinguish real errors from team formatting preferences.
 
-### 11.2. Nhiều lỗi và phục hồi sau lỗi
+### 11.2. Multiple Errors and Error Recovery
 
-Một compiler có thể phát hiện nhiều lỗi trong một lần kiểm tra thay vì dừng ngay ở lỗi đầu tiên. Tuy nhiên, sau một lỗi cú pháp hoặc lỗi phân giải tên, các bước sau có thể thiếu thông tin để kiểm tra tiếp.
+A compiler can report multiple errors in a single checking pass rather than stopping immediately at the first error. However, after a syntax error or name resolution error, subsequent steps may lack enough information to continue checking.
 
-Checker có thể dùng kiểu lỗi nội bộ hoặc unknown type để tiếp tục phân tích phần còn lại mà không tạo hàng loạt lỗi dây chuyền. Ví dụ, nếu customer không được khai báo, checker không nên phát thêm nhiều lỗi gây nhiễu cho mọi thuộc tính phía sau như customer.name, customer.email và customer.status.
+The checker can use an internal error type or `unknown` type to keep analyzing the rest of the program without generating a cascade of spurious errors. For instance, if `customer` is undeclared, the checker should avoid emitting noisy follow-on errors for every subsequent property access such as `customer.name`, `customer.email`, and `customer.status`.
 
-## 12. Giới hạn của kiểm tra tĩnh
+## 12. Limitations of Static Checking
 
-Kiểm tra tĩnh không thể biết mọi giá trị và mọi tình huống runtime. Một chương trình hợp lệ về ngữ nghĩa tĩnh vẫn có thể thất bại khi chạy do:
+Static checking cannot know every value or every runtime situation. A program that is valid in static semantics can still fail at runtime due to:
 
-- Dữ liệu đầu vào không thỏa điều kiện nghiệp vụ.
-- Dịch vụ bên ngoài không sẵn sàng.
-- Tệp hoặc tài nguyên không tồn tại.
-- Quyền truy cập thực tế bị từ chối.
-- Xung đột đồng thời hoặc timeout.
-- Một phép tính hợp lệ về kiểu nhưng không hợp lệ với giá trị cụ thể.
+- Input data failing business conditions.
+- External services being unavailable.
+- Missing files or resources.
+- Runtime access permissions being denied.
+- Concurrency conflicts or timeouts.
+- A computation that is type-valid but invalid for a specific value.
 
-Ví dụ, checker có thể xác nhận order.customerId có kiểu CustomerId và hàm loadCustomer nhận CustomerId. Nó không thể đảm bảo khách hàng đó tồn tại trong cơ sở dữ liệu tại thời điểm chạy.
+For example, a checker can verify that `order.customerId` has type `CustomerId` and `loadCustomer` accepts `CustomerId`. It cannot guarantee that the customer actually exists in the database at runtime.
 
-Vì vậy, kiểm tra tĩnh và kiểm tra runtime bổ sung cho nhau:
+Therefore, static checking and runtime checking complement each other:
 
-- Kiểm tra tĩnh phát hiện sớm lỗi có thể suy ra từ chương trình và schema.
-- Kiểm tra runtime xác nhận dữ liệu và điều kiện thực tế.
-- Ràng buộc ở tầng lưu trữ bảo vệ dữ liệu trước các đường ghi và tranh chấp.
-- Quy trình vận hành ghi nhận lỗi không thể phát hiện trước khi chạy.
+- Static checking detects errors early that can be deduced from the program and schemas.
+- Runtime checking validates live data and actual execution conditions.
+- Storage-layer constraints protect data against concurrent writes and contention.
+- Operational procedures capture errors that cannot be detected before execution.
 
-Không nên hứa rằng một chương trình vượt qua static checker là chắc chắn chạy thành công hoặc an toàn trong mọi môi trường.
+One should never promise that a program passing the static checker is guaranteed to run successfully or safely in all environments.
 
-## 13. Thiết kế ngữ nghĩa tĩnh cho một DSL mới
+## 13. Designing Static Semantics for a New DSL
 
-Khi xây dựng DSL, cần xác định rõ những gì được kiểm tra trước khi chạy:
+When building a DSL, clearly define what is checked before execution:
 
-1. **Định nghĩa namespace và scope.** Tên được khai báo ở đâu, có thể import thế nào và có cho phép shadowing không?
-2. **Xây dựng mô hình kiểu.** Có kiểu nguyên thủy, kiểu miền, generic, nullable hay union type không?
-3. **Định nghĩa quy tắc biểu thức.** Mỗi toán tử nhận kiểu nào và trả về kiểu nào?
-4. **Quy định chuyển kiểu.** Chuyển kiểu nào tự động, chuyển kiểu nào phải tường minh?
-5. **Định nghĩa chữ ký hàm.** Tham số, kiểu trả về, overload và generic được xử lý thế nào?
-6. **Chọn ràng buộc miền có thể kiểm tra tĩnh.** Phân biệt dữ liệu khai báo trước với dữ liệu chỉ biết lúc chạy.
-7. **Xây dựng symbol table và checker.** Giữ thông tin vị trí nguồn để báo lỗi chính xác.
-8. **Thiết kế diagnostics.** Mã lỗi, mức độ, thông điệp và gợi ý cần nhất quán.
-9. **Tạo bộ kiểm thử.** Bao gồm chương trình hợp lệ, chương trình sai cú pháp, sai tên, sai kiểu và trường hợp biên.
-10. **Tài liệu hóa hợp đồng.** Nêu rõ điều kiện nào được kiểm tra trước khi chạy và điều kiện nào được xác nhận trong runtime.
+1. **Define namespaces and scopes.** Where are names declared, how can they be imported, and is shadowing allowed?
+2. **Design the type model.** Are there primitive types, domain types, generics, nullables, or union types?
+3. **Define expression rules.** Which types does each operator accept and return?
+4. **Specify type conversions.** Which conversions are automatic and which must be explicit?
+5. **Define function signatures.** How are parameters, return types, overloads, and generics handled?
+6. **Select statically checkable domain constraints.** Distinguish statically declared data from data known only at runtime.
+7. **Build the symbol table and checker.** Preserve source location information for accurate error reporting.
+8. **Design diagnostics.** Error codes, severities, messages, and hints should be consistent.
+9. **Create a test suite.** Include valid programs, syntax errors, name errors, type errors, and edge cases.
+10. **Document the contract.** State clearly which conditions are checked pre-execution and which are validated at runtime.
 
-Ví dụ, nếu DSL dùng cho định giá, hệ kiểu có thể phân biệt Money<VND>, Money<USD>, Percentage và Quantity. Khi đó checker có thể phát hiện phép cộng giữa phần trăm và tiền, hoặc so sánh hai loại tiền khác nhau, trước khi chương trình được triển khai.
+For example, if a DSL is used for pricing, the type system can distinguish `Money<VND>`, `Money<USD>`, `Percentage`, and `Quantity`. The checker can then catch adding a percentage to money, or comparing two different currencies, before the program is deployed.
 
-## 14. Kiểm thử bộ kiểm tra tĩnh
+## 14. Testing the Static Checker
 
-Static checker cần được kiểm thử bằng cả chương trình hợp lệ và không hợp lệ. Mỗi quy tắc nên có ví dụ làm đúng và ví dụ vi phạm:
+A static checker must be tested with both valid and invalid programs. Each rule should have conforming examples and violating examples:
 
 ~~~text
-# Hợp lệ: hai vế cùng kiểu tiền
+# Valid: both sides share the same currency type
 let total: Money<VND> = money(500000, VND);
 when total > money(100000, VND) {
     approve();
 }
 
-# Không hợp lệ: so sánh hai loại tiền khác nhau
+# Invalid: comparing two different currencies
 when total > money(100, USD) {
     approve();
 }
 ~~~
 
-Các nhóm kiểm thử thường dùng:
+Common test categories:
 
-- Unit test cho từng quy tắc phân giải tên và suy luận kiểu.
-- Golden test cho diagnostic, vị trí dòng/cột và gợi ý sửa.
-- Test tích hợp cho import, namespace và phụ thuộc giữa module.
-- Test hồi quy cho những lỗi checker từng xử lý sai.
-- Property-based test cho các biểu thức và tổ hợp kiểu được sinh tự động.
-- Test hiệu năng với chương trình lớn hoặc nhiều module.
+- Unit tests for each name resolution and type inference rule.
+- Golden tests for diagnostics, line/column positions, and fix hints.
+- Integration tests for imports, namespaces, and cross-module dependencies.
+- Regression tests for bugs the checker previously mishandled.
+- Property-based tests for automatically generated expressions and type combinations.
+- Performance tests with large programs or many modules.
 
-Khi thay đổi grammar hoặc hệ kiểu, cần kiểm tra các chương trình đã hợp lệ trước đó có còn được chấp nhận theo chính sách tương thích hay không. Một checker thay đổi có thể vô tình từ chối chương trình hợp lệ hoặc chấp nhận chương trình sai.
+When changing the grammar or type system, verify whether previously valid programs are still accepted under the compatibility policy. A modified checker can inadvertently reject valid programs or accept invalid ones.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-### Chỉ kiểm tra cú pháp
+### Checking Only Syntax
 
-Một chương trình parse thành công chưa chắc có ý nghĩa. Nếu không có name resolution và type checking, nhiều lỗi chỉ xuất hiện khi rule được thực thi. Hãy xác định các quy tắc tĩnh tối thiểu của miền.
+A program that parses successfully is not necessarily meaningful. Without name resolution and type checking, many errors only appear when a rule executes. Define the minimal static rules for the domain.
 
-### Dùng kiểu quá tổng quát
+### Using Overly Generic Types
 
-Nếu mọi giá trị đều được xem là Object hoặc String, checker khó phát hiện lỗi đơn vị, tiền tệ và kiểu miền. Dùng kiểu cụ thể cho các khái niệm quan trọng.
+If every value is treated as `Object` or `String`, the checker cannot catch unit, currency, and domain-type mistakes. Use specific types for important concepts.
 
-### Chuyển kiểu ngầm định quá rộng
+### Overly Broad Implicit Conversions
 
-Tự động chuyển String thành số hoặc USD thành VND mà không có tỷ giá có thể che giấu lỗi. Chỉ cho phép chuyển đổi khi có quy tắc rõ và không làm mất ý nghĩa.
+Automatically converting `String` to a number or `USD` to `VND` without an exchange rate can mask bugs. Only allow conversions when there is a clear rule and no loss of meaning.
 
-### Không xác định scope và thứ tự phân giải
+### Unspecified Scope and Resolution Order
 
-Nếu cùng một tên có thể trỏ đến nhiều khai báo mà không có quy tắc ưu tiên rõ ràng, chương trình trở nên khó dự đoán. Cần quy định namespace, import, shadowing và duplicate declaration.
+If the same name can refer to multiple declarations without clear precedence rules, programs become unpredictable. Specify namespaces, imports, shadowing, and duplicate declarations.
 
-### Nhầm static validation với runtime validation
+### Confusing Static Validation with Runtime Validation
 
-Checker không thể đảm bảo một bản ghi bên ngoài sẽ tồn tại hoặc một dịch vụ sẽ phản hồi. Hãy phân chia trách nhiệm theo thời điểm có dữ liệu.
+A checker cannot guarantee that an external record exists or that a service will respond. Partition responsibilities according to when data becomes available.
 
-### Diagnostic khó hiểu
+### Confusing Diagnostics
 
-Thông báo lỗi không có vị trí hoặc chỉ nêu sai cú pháp làm người dùng khó sửa. Hãy gắn lỗi với source span, mã lỗi ổn định và ngữ cảnh biểu thức.
+Error messages lacking source positions or merely saying "syntax error" make fixes difficult. Attach source spans, stable error codes, and expression context.
 
-### Tạo quá nhiều lỗi dây chuyền
+### Generating Cascading Errors
 
-Một lỗi chưa khai báo có thể kéo theo hàng loạt lỗi kiểu giả. Checker cần cơ chế phục hồi và kiểu unknown để giảm nhiễu.
+A single undeclared identifier can trigger a flood of false type errors. The checker needs recovery mechanisms and an `unknown` type to reduce noise.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Ngữ nghĩa tĩnh xác định những điều kiện mà chương trình DSL phải thỏa mãn trước khi thực thi. Nó bao gồm phân giải tên, phạm vi, kiểm tra kiểu, chữ ký hàm, cấu trúc miền và các ràng buộc có thể xác định từ mã nguồn cùng metadata sẵn có. Nhờ đó, nhiều lỗi được phát hiện sớm và người viết nhận được chẩn đoán ngay tại vị trí gây ra vấn đề.
+Static semantics defines the conditions a DSL program must satisfy prior to execution. It encompasses name resolution, scoping, type checking, function signatures, domain structure, and constraints determinable from source code and available metadata. As a result, many bugs are caught early and authors receive diagnostics right where the problem occurs.
 
-Một thiết kế tốt cần phân biệt cú pháp, ngữ nghĩa tĩnh và ngữ nghĩa động; định nghĩa hệ kiểu và scope nhất quán; tổ chức pipeline phân tích rõ ràng; đồng thời cung cấp thông báo lỗi có vị trí và mã ổn định. Kiểm tra tĩnh không thay thế kiểm tra runtime, vì dữ liệu và môi trường thực tế chỉ được biết khi chương trình chạy.
+A sound design distinguishes syntax, static semantics, and dynamic semantics; defines a consistent type system and scoping rules; structures a clear analysis pipeline; and provides error messages with accurate locations and stable codes. Static checking does not replace runtime checking, since actual data and environment state are only known when the program runs.
 
-Khi thiết kế một DSL, hãy tự hỏi: những lỗi nào có thể phát hiện từ chương trình trước khi chạy, thông tin nào cần để chứng minh tính hợp lệ, và điều gì vẫn phải kiểm tra ở runtime? Trả lời rõ các câu hỏi này giúp ngôn ngữ vừa an toàn, dễ hiểu vừa phù hợp với miền bài toán.
+When designing a DSL, ask yourself: which errors can be detected from the program before it runs, what information is needed to prove validity, and what must still be checked at runtime? Answering these questions clearly keeps the language safe, understandable, and well suited to its problem domain.

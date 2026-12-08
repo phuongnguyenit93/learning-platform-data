@@ -1,27 +1,27 @@
-# Match All, Match None và truy vấn tồn tại trường
+# Match All, Match None, and Field Existence Queries
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Truy vấn chính xác** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, không phải truy vấn nào cũng cần tìm một từ khóa cụ thể. Có lúc ứng dụng cần lấy mọi document trong phạm vi index, có lúc cần chủ động trả về tập rỗng, và có lúc cần kiểm tra một field **có giá trị được lập chỉ mục hay không**.
+In the **Exact Match Queries** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, not every query needs to search for a specific keyword. Sometimes an application needs to retrieve all documents within an index scope, sometimes it needs to intentionally return an empty set, and sometimes it needs to check whether a field **has an indexed value or not**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `match_all`, `match_none` và `exists` query giải quyết những nhu cầu nào.
-2. Kết hợp `match_all` với `bool.filter` để lấy toàn bộ document thỏa điều kiện cấu trúc.
-3. Dùng `match_none` để biểu diễn một truy vấn chắc chắn không khớp document nào.
-4. Dùng `exists` để kiểm tra field có giá trị mà Elasticsearch có thể truy vấn hay không.
-5. Phân biệt field bị thiếu, `null`, mảng rỗng, chuỗi rỗng và giá trị bị bỏ qua do mapping.
-6. Kết hợp `exists` với `bool.must_not` để tìm document thiếu một field.
-7. Xử lý đúng field trong `nested` object và nhận diện giới hạn của `_source` khi kiểm tra sự tồn tại.
-8. Kiểm chứng bằng REST API và áp dụng vào bộ lọc, API tìm kiếm, báo cáo và Java/Spring Data Elasticsearch.
+1. Explain what needs `match_all`, `match_none`, and `exists` queries solve.
+2. Combine `match_all` with `bool.filter` to retrieve all documents satisfying structural conditions.
+3. Use `match_none` to represent a query guaranteed to match no documents.
+4. Use `exists` to check whether a field has a value that Elasticsearch can query.
+5. Distinguish between missing fields, `null`, empty arrays, empty strings, and values ignored by mappings.
+6. Combine `exists` with `bool.must_not` to find documents missing a field.
+7. Properly handle fields inside `nested` objects and recognize the limitations of `_source` when checking existence.
+8. Verify behavior using the REST API and apply it to filters, search APIs, reports, and Java/Spring Data Elasticsearch.
 
-Bài sử dụng Elasticsearch REST API trong Kibana Dev Tools. Các hành vi được giải thích theo mapping và khả năng lập chỉ mục của field; một số kiểu field và chi tiết triển khai có thể khác theo phiên bản Elasticsearch.
+This lesson uses the Elasticsearch REST API in Kibana Dev Tools. Behaviors are explained based on mappings and field indexability; some field types and implementation details may vary across Elasticsearch versions.
 
-## 1. Ba loại truy vấn và ba mục đích khác nhau
+## 1. Three Query Types and Three Different Purposes
 
-### 1.1. `match_all` — khớp mọi document trong phạm vi tìm kiếm
+### 1.1. `match_all` — Match All Documents Within the Search Scope
 
-`match_all` không yêu cầu điều kiện trên field. Nó khớp tất cả document có thể tìm kiếm trong index, alias hoặc data stream mà request nhắm tới, theo phạm vi quyền truy cập, routing và các tham số của request.
+`match_all` requires no field conditions. It matches all searchable documents in the target index, alias, or data stream that the request hits, subject to access permissions, routing, and request parameters.
 
 ```http
 GET /products/_search
@@ -32,18 +32,18 @@ GET /products/_search
 }
 ```
 
-Ví dụ sử dụng:
+Example use cases:
 
-- Trang quản trị cần liệt kê document trong một index.
-- Muốn phân trang toàn bộ dữ liệu trong phạm vi được phép.
-- Cần kết hợp một query nền với các filter tùy chọn.
-- Muốn chạy aggregation trên toàn bộ document mà không giới hạn bởi điều kiện tìm kiếm.
+- Admin pages that need to list documents in an index.
+- Paginating through all data within the permitted scope.
+- Combining a baseline query with optional filters.
+- Running aggregations over all documents without restricting by search criteria.
 
-Mặc định, `match_all` có `_score` bằng 1.0 cho các hit. Nếu chỉ cần duyệt dữ liệu theo thứ tự xác định, nên chọn sort phù hợp và phân trang theo cơ chế phù hợp với quy mô; không dựa vào thứ tự ngẫu nhiên của kết quả.
+By default, `match_all` assigns `_score` equal to 1.0 to hits. If you need to iterate through data in a deterministic order, choose an appropriate sort and paginate using a mechanism suited to your scale; do not rely on arbitrary result ordering.
 
-### 1.2. `match_none` — không khớp document nào
+### 1.2. `match_none` — Match No Documents
 
-`match_none` luôn trả về tập kết quả rỗng:
+`match_none` always returns an empty result set:
 
 ```http
 GET /products/_search
@@ -54,18 +54,18 @@ GET /products/_search
 }
 ```
 
-Nó hữu ích khi logic ứng dụng xác định rằng không có điều kiện nào được phép trả kết quả, ví dụ:
+It is useful when application logic determines that no condition is permitted to return results, for example:
 
-- Người dùng chưa chọn tenant hợp lệ.
-- Bộ lọc bắt buộc không có giá trị hợp lệ.
-- Một nhánh query builder cần biểu diễn trạng thái “không có kết quả”.
-- Kiểm thử hoặc debug một query phức tạp bằng cách tạm thay query con thành query không khớp.
+- The user has not selected a valid tenant.
+- A mandatory filter has no valid value.
+- A query builder branch needs to represent a “no results” state.
+- Testing or debugging a complex query by temporarily replacing a subquery with a non-matching query.
 
-`match_none` không phải câu lệnh xóa document và cũng không thay đổi dữ liệu trong index. Nó chỉ điều khiển tập hit của request search hiện tại.
+`match_none` is not a document deletion command and does not modify data in the index. It only controls the hit set of the current search request.
 
-### 1.3. `exists` — field có giá trị được lập chỉ mục
+### 1.3. `exists` — Field Has an Indexed Value
 
-`exists` kiểm tra document có **giá trị được Elasticsearch lập chỉ mục cho field** hay không:
+`exists` checks whether a document has **a value indexed by Elasticsearch for the field**:
 
 ```http
 GET /products/_search
@@ -78,32 +78,32 @@ GET /products/_search
 }
 ```
 
-Đây không đơn thuần là kiểm tra xem tên thuộc tính có xuất hiện trong JSON nguồn hay không. Mapping và các tùy chọn lập chỉ mục quyết định một giá trị có thể được truy vấn hay không.
+This is not merely checking whether the property name appears in the source JSON. The mapping and indexing options determine whether a value can be queried.
 
-Ví dụ, một field có thể vẫn xuất hiện trong `_source` nhưng không được lập chỉ mục vì:
+For example, a field can still appear in `_source` yet not be indexed because:
 
-- Giá trị là `null` và mapping không khai báo `null_value`.
-- Giá trị là mảng rỗng `[]`.
-- Giá trị bị bỏ qua do `ignore_above`.
-- Giá trị không hợp lệ bị bỏ qua bởi `ignore_malformed`.
-- Field bị cấu hình không có cả inverted index lẫn doc values.
+- Its value is `null` and the mapping does not declare `null_value`.
+- Its value is an empty array `[]`.
+- Its value is ignored due to `ignore_above`.
+- An invalid value is ignored due to `ignore_malformed`.
+- The field is configured with neither an inverted index nor doc values.
 
-Vì thế, hãy hiểu `exists` là **tồn tại giá trị có thể truy vấn theo mapping**, không phải phép kiểm tra thuộc tính JSON theo nghĩa thuần túy.
+Therefore, understand `exists` as **the existence of a queryable value according to the mapping**, not a pure JSON property check.
 
-### 1.4. Bảng so sánh
+### 1.4. Comparison Table
 
-| Query | Điều kiện khớp | Kết quả điển hình | Mục đích |
+| Query | Match condition | Typical result | Purpose |
 |---|---|---|---|
-| `match_all` | Không có điều kiện lọc | Mọi document trong phạm vi search | Liệt kê, nền cho filter/aggregation |
-| `match_none` | Luôn sai | Không có hit | Biểu diễn trạng thái không kết quả |
-| `exists` | Field có giá trị được lập chỉ mục | Những document có giá trị field | Kiểm tra field có thể truy vấn |
-| `bool.must_not + exists` | Field không có giá trị được lập chỉ mục | Những document thiếu giá trị theo mapping | Tìm dữ liệu thiếu/chưa hoàn thiện |
+| `match_all` | No filtering condition | All documents in the search scope | Listing, baseline for filters/aggregations |
+| `match_none` | Always false | No hits | Expressing an empty-result state |
+| `exists` | Field has an indexed value | Documents having a field value | Checking if a field is queryable |
+| `bool.must_not + exists` | Field has no indexed value | Documents missing a value per mapping | Finding missing/incomplete data |
 
-## 2. `match_all` trong Query DSL
+## 2. `match_all` in Query DSL
 
-### 2.1. Lấy toàn bộ document
+### 2.1. Retrieving All Documents
 
-Request cơ bản:
+Basic request:
 
 ```http
 GET /products/_search
@@ -114,7 +114,7 @@ GET /products/_search
 }
 ```
 
-Một phản hồi minh họa:
+An illustrative response:
 
 ```json
 {
@@ -138,13 +138,13 @@ Một phản hồi minh họa:
 }
 ```
 
-Đây chỉ là phần trích phản hồi minh họa; số document, thứ tự và nội dung thực tế phụ thuộc index.
+This is only an illustrative response snippet; actual document counts, ordering, and contents depend on the index.
 
-Nếu không chỉ định `size`, Elasticsearch dùng kích thước trang mặc định của Search API. Vì vậy, “khớp mọi document” không có nghĩa một response sẽ trả toàn bộ hàng triệu document. `hits.total` mô tả tổng số hit theo chế độ đếm, còn `hits.hits` chỉ chứa trang kết quả được yêu cầu.
+If `size` is not specified, Elasticsearch uses the Search API's default page size. Thus, “matches all documents” does not mean a single response returns millions of documents. `hits.total` describes the total hit count according to the counting mode, while `hits.hits` only contains the requested result page.
 
-### 2.2. Dùng `size: 0` khi chỉ cần aggregation
+### 2.2. Using `size: 0` When Only Aggregations Are Needed
 
-Nếu không cần danh sách document mà chỉ muốn tính thống kê:
+If you do not need the document list and only want to compute statistics:
 
 ```http
 GET /products/_search
@@ -164,11 +164,11 @@ GET /products/_search
 }
 ```
 
-`size: 0` không làm query ngừng chạy; nó chỉ yêu cầu không trả danh sách hit trong response. Aggregation vẫn được thực thi trên tập document khớp `match_all`.
+`size: 0` does not stop the query from running; it only instructs Elasticsearch not to return the hit list in the response. Aggregations are still executed across the documents matching `match_all`.
 
-### 2.3. Kết hợp `match_all` với `bool.filter`
+### 2.3. Combining `match_all` with `bool.filter`
 
-Một query có thể dùng `match_all` làm điều kiện nền và thêm filter:
+A query can use `match_all` as the baseline condition and add filters:
 
 ```http
 GET /products/_search
@@ -199,20 +199,20 @@ GET /products/_search
 }
 ```
 
-Về logic, query này tương đương việc lấy document thỏa:
+Logically, this query is equivalent to fetching documents satisfying:
 
 ```text
 category = "search"
 AND price_vnd <= 300000
 ```
 
-Trong nhiều trường hợp, bạn có thể viết trực tiếp các filter trong `bool.filter` mà không cần `match_all`. Giữ `match_all` bên trong `must` có thể hữu ích khi query builder cần một clause nền thống nhất, nhưng không phải yêu cầu bắt buộc của Query DSL.
+In many cases, you can write the filters directly inside `bool.filter` without `match_all`. Keeping `match_all` inside `must` can be helpful when a query builder needs a uniform baseline clause, though it is not a mandatory Query DSL requirement.
 
-### 2.4. `match_all` và điểm số
+### 2.4. `match_all` and Scoring
 
-`match_all` gán điểm số mặc định bằng 1.0 cho mọi document khớp. Nếu ứng dụng không cần relevance scoring mà chỉ cần lọc, nên đặt các điều kiện trong `filter`. Nếu cần xếp hạng theo một giá trị nghiệp vụ, có thể dùng sort theo field hoặc cơ chế scoring có chủ đích.
+`match_all` assigns a default score of 1.0 to every matching document. If the application does not need relevance scoring and only needs filtering, place the conditions in `filter`. If ranking by a business value is needed, you can sort by a field or use an intentional scoring mechanism.
 
-Ví dụ sort theo giá:
+Example sorting by price:
 
 ```http
 GET /products/_search
@@ -228,23 +228,23 @@ GET /products/_search
 }
 ```
 
-Nếu nhiều document có cùng giá, thêm tiêu chí sort phụ ổn định, chẳng hạn `sku` hoặc `_id` nếu phù hợp với mapping và yêu cầu phân trang. Điều này giúp kết quả giữa các trang dễ dự đoán hơn.
+If multiple documents share the same price, add a deterministic secondary sort criterion, such as `sku` or `_id` if compatible with your mapping and pagination needs. This makes results across pages more predictable.
 
-### 2.5. Phạm vi của `match_all` không phải mọi dữ liệu trong cluster
+### 2.5. The Scope of `match_all` Is Not Every Piece of Data in the Cluster
 
-Request `GET /products/_search` chỉ tìm trong target `products`, không tự động tìm tất cả index của cluster. Các giới hạn khác cũng có thể ảnh hưởng tập kết quả:
+The request `GET /products/_search` only searches the `products` target, not automatically all indices in the cluster. Other constraints can also affect the result set:
 
-- Alias có filter hoặc routing.
-- Data stream và backing indices.
-- Routing được truyền trong request.
-- Document-level security hoặc quyền truy cập.
-- Tham số `pre_filter_shard_size`, preference và trạng thái shard có liên quan đến thực thi, không làm query trở thành truy vấn toàn cluster.
+- Aliases with filters or routing.
+- Data streams and backing indices.
+- Routing passed in the request.
+- Document-level security or access permissions.
+- Parameters such as `pre_filter_shard_size`, preference, and shard state relate to execution and do not turn the query into a cluster-wide scan.
 
-Vì thế, khi số hit thấp hơn mong đợi, hãy xác minh target index/alias, routing và quyền trước khi kết luận dữ liệu bị mất.
+Therefore, when hit counts are lower than expected, verify the target index/alias, routing, and permissions before concluding that data was lost.
 
-## 3. `match_none` trong Query DSL
+## 3. `match_none` in Query DSL
 
-### 3.1. Cú pháp và hành vi
+### 3.1. Syntax and Behavior
 
 ```http
 GET /products/_search
@@ -255,13 +255,13 @@ GET /products/_search
 }
 ```
 
-Kết quả không có hit. `hits.total.value` bằng 0 nếu total hits được trả về theo chế độ đếm của request.
+The result contains no hits. `hits.total.value` equals 0 if total hits are returned according to the request's counting mode.
 
-`match_none` không cần biết field, analyzer hay giá trị document. Nó là query luôn không khớp.
+`match_none` does not need to know fields, analyzers, or document values. It is a query that never matches.
 
-### 3.2. Khi nào dùng trong query builder?
+### 3.2. When to Use It in a Query Builder?
 
-Giả sử API nhận một danh sách category được phép. Nếu danh sách rỗng và nghiệp vụ quy định không được xem dữ liệu nào, query builder có thể tạo `match_none`:
+Suppose an API receives a list of allowed categories. If the list is empty and business rules stipulate that no data may be viewed, the query builder can generate `match_none`:
 
 ```json
 {
@@ -271,13 +271,13 @@ Giả sử API nhận một danh sách category được phép. Nếu danh sách
 }
 ```
 
-Điều này giúp biểu diễn rõ trạng thái “không có điều kiện hợp lệ, không trả dữ liệu”.
+This clearly expresses the state “no valid conditions, return no data”.
 
-**Cần phân biệt với danh sách filter rỗng:** tùy cách code tạo `bool`, một bool query không có clause có thể có semantics khác với mong đợi. Nếu logic nghiệp vụ yêu cầu chắc chắn không có kết quả, dùng `match_none` tường minh thay vì dựa vào hành vi mặc định của query rỗng.
+**Distinguish from an empty filter list:** depending on how code constructs `bool`, a bool query with no clauses can have different semantics than expected. If business logic strictly requires no results, use `match_none` explicitly rather than relying on the default behavior of an empty query.
 
-### 3.3. Dùng `match_none` trong một nhánh `bool`
+### 3.3. Using `match_none` in a `bool` Branch
 
-Ví dụ:
+Example:
 
 ```http
 GET /products/_search
@@ -300,23 +300,23 @@ GET /products/_search
 }
 ```
 
-Nhánh `match_none` không đóng góp hit nào. Query vẫn có thể trả document thuộc category `search` từ nhánh `term`.
+The `match_none` branch contributes no hits. The query can still return documents belonging to the `search` category from the `term` branch.
 
-Trong thực tế, không cần thêm `match_none` vào mọi bool query. Nó hữu ích hơn khi query builder cần thay thế một nhánh có điều kiện hoặc giữ cấu trúc query thống nhất giữa nhiều trạng thái.
+In practice, there is no need to add `match_none` to every bool query. It is more useful when a query builder needs to substitute a conditional branch or maintain a uniform query structure across multiple states.
 
-### 3.4. `match_none` không xóa hoặc sửa dữ liệu
+### 3.4. `match_none` Does Not Delete or Modify Data
 
-Những thao tác sau có mục đích hoàn toàn khác:
+The following operations serve completely different purposes:
 
-- `match_none` trong `_search`: không trả hit.
-- `DELETE /index/_doc/id`: xóa document theo ID.
-- `_delete_by_query`: xóa document khớp một query.
+- `match_none` in `_search`: returns no hits.
+- `DELETE /index/_doc/id`: deletes a document by ID.
+- `_delete_by_query`: deletes documents matching a query.
 
-Không dùng `match_none` để suy luận dữ liệu đã bị xóa. Nếu request search trả rỗng, dữ liệu có thể vẫn tồn tại và Get API theo ID vẫn đọc được.
+Do not use `match_none` to infer that data has been deleted. If a search request returns empty, the data may still exist and remain readable via the Get API by ID.
 
-## 4. `exists`: field có giá trị được lập chỉ mục hay không?
+## 4. `exists`: Does the Field Have an Indexed Value?
 
-### 4.1. Cú pháp
+### 4.1. Syntax
 
 ```http
 GET /products/_search
@@ -329,13 +329,13 @@ GET /products/_search
 }
 ```
 
-Query trả về document có giá trị `published_at` được lập chỉ mục. Field có thể là `keyword`, `text`, số, ngày, boolean hoặc một kiểu hỗ trợ khả năng kiểm tra tồn tại.
+The query returns documents that have an indexed value for `published_at`. The field can be `keyword`, `text`, numeric, date, boolean, or another type that supports existence checks.
 
-`exists` không phân tích chuỗi query như `match`. Nó không tìm từ khóa bên trong text; nó kiểm tra sự hiện diện của giá trị field theo mapping.
+`exists` does not analyze query strings like `match`. It does not search for keywords inside text; it checks for the presence of a field value according to the mapping.
 
-### 4.2. Field bị thiếu và field có `null`
+### 4.2. Missing Fields and `null` Fields
 
-Xét ba document:
+Consider three documents:
 
 ```json
 { "sku": "A-001" }
@@ -345,34 +345,34 @@ Xét ba document:
 { "sku": "A-003", "optional_note": "Giao hàng buổi sáng" }
 ```
 
-Nếu `optional_note` không khai báo `null_value`, hai document đầu thường không có giá trị được lập chỉ mục cho field này:
+If `optional_note` does not declare `null_value`, the first two documents generally have no indexed value for this field:
 
-- `A-001`: field bị thiếu.
-- `A-002`: field hiện diện trong JSON nhưng giá trị là `null`; mặc định không tạo indexed value.
-- `A-003`: có chuỗi nên có indexed value.
+- `A-001`: the field is missing.
+- `A-002`: the field is present in JSON with value `null`; by default, this creates no indexed value.
+- `A-003`: has a string, so it has an indexed value.
 
-Query `exists` trên `optional_note` thường chỉ trả `A-003`.
+An `exists` query on `optional_note` typically returns only `A-003`.
 
-**Đây là điểm khác biệt quan trọng với kiểm tra JSON:** `_source` của `A-002` có thể chứa key `optional_note`, nhưng `exists` vẫn xem field không có giá trị được lập chỉ mục.
+**This is a critical difference from checking JSON:** `_source` of `A-002` may contain the key `optional_note`, yet `exists` still treats the field as having no indexed value.
 
-### 4.3. Mảng rỗng, chuỗi rỗng và mảng có giá trị
+### 4.3. Empty Arrays, Empty Strings, and Populated Arrays
 
-| Giá trị trong `_source` | `exists` mặc định | Lý do |
+| Value in `_source` | Default `exists` | Reason |
 |---|---|---|
-| Field không xuất hiện | Không | Không có giá trị |
-| `"note": null` | Không | `null` mặc định không được lập chỉ mục như giá trị |
-| `"note": []` | Không | Mảng không có phần tử |
-| `"note": [null, null]` | Không | Không có giá trị thực để lập chỉ mục |
-| `"note": ""` | **Có** | Chuỗi rỗng vẫn là một giá trị |
-| `"note": " "` | **Có** | Chuỗi chứa khoảng trắng là giá trị |
-| `"note": ["", "ghi chú"]` | **Có** | Có ít nhất một giá trị được lập chỉ mục |
-| `"note": ["ghi chú", null]` | **Có** | Có ít nhất một giá trị hợp lệ |
+| Field does not appear | No | No value |
+| `"note": null` | No | `null` is not indexed as a value by default |
+| `"note": []` | No | Array has no elements |
+| `"note": [null, null]` | No | No real value to index |
+| `"note": ""` | **Yes** | An empty string is still a value |
+| `"note": " "` | **Yes** | A whitespace string is a value |
+| `"note": ["", "ghi chú"]` | **Yes** | Has at least one indexed value |
+| `"note": ["ghi chú", null]` | **Yes** | Has at least one valid value |
 
-Với field `text`, analyzer có thể không sinh term hữu ích từ một số chuỗi đầu vào, tùy tokenizer/filter. Với field `keyword`, chuỗi rỗng là một giá trị có thể lập chỉ mục. Khi cần kiểm thử chính xác, phải xem kiểu field và analyzer thực tế.
+For `text` fields, an analyzer might not produce useful terms from certain input strings depending on the tokenizer/filter. For `keyword` fields, an empty string is an indexable value. When precise testing is required, inspect the actual field type and analyzer.
 
-### 4.4. `null_value` làm thay đổi kết quả `exists`
+### 4.4. `null_value` Changes `exists` Results
 
-Mapping có thể cấu hình `null_value` cho những kiểu field hỗ trợ, ví dụ:
+A mapping can configure `null_value` for supported field types, for example:
 
 ```json
 {
@@ -385,30 +385,30 @@ Mapping có thể cấu hình `null_value` cho những kiểu field hỗ trợ, 
 }
 ```
 
-Khi document có `"optional_tag": null`, Elasticsearch dùng giá trị thay thế `__NULL__` để lập chỉ mục. Vì vậy:
+When a document has `"optional_tag": null`, Elasticsearch uses the substitute value `__NULL__` for indexing. Consequently:
 
-- `exists` trên `optional_tag` có thể khớp document đó.
-- `term` với `optional_tag: "__NULL__"` có thể tìm giá trị thay thế.
-- `_source` vẫn giữ giá trị JSON gốc là `null`; `null_value` không viết lại nguồn.
+- `exists` on `optional_tag` can match that document.
+- `term` with `optional_tag: "__NULL__"` can find the substitute value.
+- `_source` still retains the original JSON value `null`; `null_value` does not rewrite the source.
 
-`null_value` chỉ xử lý giá trị null tường minh theo quy tắc field; nó không biến field bị thiếu hoặc mảng rỗng thành một giá trị. Hãy kiểm tra hỗ trợ của từng field type và tránh dùng chuỗi sentinel có thể trùng dữ liệu nghiệp vụ thật.
+`null_value` only handles explicit null values according to field rules; it does not turn missing fields or empty arrays into a value. Verify support for each field type and avoid sentinel strings that could collide with real business data.
 
-### 4.5. Giá trị bị bỏ qua do mapping
+### 4.5. Values Ignored Due to Mapping
 
-Một field có thể xuất hiện trong `_source` nhưng không có indexed value nếu mapping bỏ qua giá trị đó.
+A field can appear in `_source` without having an indexed value if the mapping ignores that value.
 
-| Cấu hình | Ví dụ | Tác động đến `exists` |
+| Configuration | Example | Impact on `exists` |
 |---|---|---|
-| `ignore_above` trên `keyword` | Chuỗi vượt giới hạn ký tự | Giá trị đó không được lập chỉ mục cho field |
-| `ignore_malformed` trên field số/ngày | Giá trị không parse được nhưng được phép bỏ qua | Giá trị sai có thể không tạo indexed value |
-| `index: false` và `doc_values: false` | Field chỉ còn trong nguồn, không có cấu trúc truy vấn | `exists` không thể tìm thấy indexed value |
-| `index: false` nhưng `doc_values: true` (nếu kiểu hỗ trợ) | Không có inverted index nhưng vẫn có doc values | Exists có thể vẫn hoạt động qua doc values |
+| `ignore_above` on `keyword` | String exceeds character limit | That value is not indexed for the field |
+| `ignore_malformed` on numeric/date fields | Unparseable value allowed to be skipped | Invalid value may not create an indexed value |
+| `index: false` and `doc_values: false` | Field remains only in source, no query structures | `exists` cannot find an indexed value |
+| `index: false` but `doc_values: true` (if supported by type) | No inverted index, yet doc values exist | `exists` may still work via doc values |
 
-Vì vậy, không nên kết luận “`exists` luôn tương đương với `index: true`”. Elasticsearch có thể kiểm tra giá trị thông qua các cấu trúc hỗ trợ khác như doc values, tùy kiểu field và mapping.
+Therefore, do not conclude that “`exists` is always equivalent to `index: true`”. Elasticsearch can check values through other supporting structures such as doc values, depending on field type and mapping.
 
-### 4.6. Field không có indexed value nhưng vẫn còn trong `_source`
+### 4.6. Field Has No Indexed Value Yet Remains in `_source`
 
-Ví dụ mapping:
+Example mapping:
 
 ```json
 {
@@ -431,13 +431,13 @@ Document:
 }
 ```
 
-Nếu `_source` được giữ, `GET /index/_doc/ES-900` có thể trả `external_payload`. Nhưng field không có inverted index hoặc doc values, nên `exists` không có indexed value để tìm.
+If `_source` is enabled, `GET /index/_doc/ES-900` can return `external_payload`. However, the field has neither an inverted index nor doc values, so `exists` has no indexed value to find.
 
-**Không dùng `exists` như một phép xác thực payload JSON.** Nếu cần kiểm tra key có xuất hiện trong dữ liệu gốc, hãy xử lý bằng validation ở ứng dụng, ingest pipeline hoặc một mô hình field được lập chỉ mục phù hợp.
+**Do not use `exists` as a JSON payload validation check.** If you need to verify whether a key appears in the raw data, handle it via validation in the application, an ingest pipeline, or an appropriately indexed field model.
 
-## 5. Kết hợp `exists` với `bool`
+## 5. Combining `exists` with `bool`
 
-### 5.1. Tìm document có field
+### 5.1. Finding Documents That Have a Field
 
 ```http
 GET /products/_search
@@ -450,9 +450,9 @@ GET /products/_search
 }
 ```
 
-Đây là cách phổ biến để chỉ lấy document có giá trị định danh được lập chỉ mục.
+This is a common way to retrieve only documents with an indexed identifier value.
 
-### 5.2. Tìm document thiếu field bằng `must_not`
+### 5.2. Finding Documents Missing a Field Using `must_not`
 
 ```http
 GET /products/_search
@@ -471,13 +471,13 @@ GET /products/_search
 }
 ```
 
-Query này trả document **không có indexed value** cho `published_at`. Tùy mapping, tập kết quả có thể gồm field bị thiếu, field null mặc định, mảng rỗng hoặc giá trị bị bỏ qua.
+This query returns documents **without an indexed value** for `published_at`. Depending on the mapping, the result set can include missing fields, default null fields, empty arrays, or ignored values.
 
-Nếu field có `null_value`, explicit null có thể được xem là tồn tại. Vì vậy, hãy đọc mapping trước khi diễn giải kết quả thành “JSON không có key”.
+If the field has `null_value`, an explicit null may be treated as existing. Therefore, read the mapping before interpreting the result as “JSON lacks the key”.
 
-### 5.3. Kết hợp có field và điều kiện khác
+### 5.3. Combining Field Existence with Other Conditions
 
-Ví dụ tìm sản phẩm đã có ngày phát hành và đang còn hàng:
+For example, find products that have a publication date and are in stock:
 
 ```http
 GET /products/_search
@@ -501,9 +501,9 @@ GET /products/_search
 }
 ```
 
-Đặt điều kiện trong `filter` khi chúng chỉ quyết định document được chọn hay không, không cần đóng góp vào relevance score.
+Place conditions inside `filter` when they only decide whether a document is selected and do not need to contribute to the relevance score.
 
-### 5.4. Tìm document thiếu nhiều field bắt buộc
+### 5.4. Finding Documents Missing Any of Several Required Fields
 
 ```http
 GET /products/_search
@@ -551,9 +551,9 @@ GET /products/_search
 }
 ```
 
-`minimum_should_match: 1` yêu cầu ít nhất một nhánh “thiếu field” đúng. Kết quả là document thiếu ít nhất một trong ba field. Nếu nghiệp vụ yêu cầu **thiếu tất cả** các field, logic phải thay đổi; không dùng nhầm OR thành AND.
+`minimum_should_match: 1` requires at least one “missing field” branch to be true. The result consists of documents missing at least one of the three fields. If business rules require **missing all** of the fields, the logic must change; do not confuse OR with AND.
 
-### 5.5. Kết hợp `match_all` và `exists`
+### 5.5. Combining `match_all` and `exists`
 
 ```http
 GET /products/_search
@@ -582,13 +582,13 @@ GET /products/_search
 }
 ```
 
-Đây là query “lấy tất cả document có cả SKU và giá”. Trong nhiều query builder, có thể bỏ clause `match_all` và chỉ giữ các filter. Ví dụ được viết tường minh để thấy vai trò của query nền.
+This is a “get all documents having both SKU and price” query. In many query builders, you can omit the `match_all` clause and keep only the filters. The example is written explicitly to illustrate the role of a baseline query.
 
-## 6. `exists` với object, nested và multi-field
+## 6. `exists` with `object`, `nested`, and Multi-Fields
 
-### 6.1. Field con trong `object` thông thường
+### 6.1. Subfields in a Regular `object`
 
-Với mapping:
+With the mapping:
 
 ```json
 {
@@ -602,7 +602,7 @@ Với mapping:
 }
 ```
 
-Có thể kiểm tra field con:
+You can check a subfield:
 
 ```http
 GET /products/_search
@@ -615,11 +615,11 @@ GET /products/_search
 }
 ```
 
-Đây là kiểm tra indexed value của `supplier.name`. Nó không yêu cầu mọi field con khác của `supplier` cũng tồn tại.
+This checks the indexed value of `supplier.name`. It does not require all other subfields of `supplier` to exist as well.
 
-### 6.2. Field bên trong `nested` phải dùng nested query
+### 6.2. Fields Inside `nested` Must Use a `nested` Query
 
-Nếu `offers` được mapping là `nested`, các phần tử được lưu như nested Lucene documents. Muốn tìm document cha có ít nhất một offer chứa field `seller`, phải đặt `exists` trong `nested` query:
+If `offers` is mapped as `nested`, its elements are stored as nested Lucene documents. To find parent documents that have at least one offer containing the `seller` field, you must wrap `exists` inside a `nested` query:
 
 ```http
 GET /products/_search
@@ -638,9 +638,9 @@ GET /products/_search
 }
 ```
 
-Kết quả là document cha có ít nhất một nested offer có indexed value cho `offers.seller`. Nếu đặt `exists` trên nested field trực tiếp ở root context, nó không thực hiện phép join từ nested document về parent theo ngữ nghĩa mong muốn.
+The result is parent documents having at least one nested offer with an indexed value for `offers.seller`. Placing `exists` on a nested field directly in the root context does not perform the join from nested documents back to the parent with the intended semantics.
 
-Nếu cần tìm document cha **không có bất kỳ nested offer nào chứa seller**, dùng `bool.must_not` ở cấp cha bọc nested query dương:
+If you need to find parent documents that **do not have any nested offer containing seller**, use `bool.must_not` at the parent level wrapping the positive `nested` query:
 
 ```http
 GET /products/_search
@@ -664,9 +664,9 @@ GET /products/_search
 }
 ```
 
-### 6.3. Multi-field: field cha có thể tồn tại nhưng subfield không tồn tại
+### 6.3. Multi-Field: Parent Field Can Exist While Subfield Does Not
 
-Giả sử mapping:
+Suppose the mapping is:
 
 ```json
 {
@@ -682,27 +682,27 @@ Giả sử mapping:
 }
 ```
 
-Document có `title` là `"Elasticsearch căn bản"`. Giá trị gốc vẫn tồn tại và field `title` có thể được phân tích thành term, nhưng chuỗi dài vượt `ignore_above` nên `title.keyword` có thể không có indexed value.
+A document has `title` set to `"Elasticsearch căn bản"`. The original value still exists and the `title` field can be analyzed into terms, but the string length exceeds `ignore_above`, so `title.keyword` may have no indexed value.
 
-Vì thế:
+Therefore:
 
-- `exists` trên `title` có thể khớp.
-- `exists` trên `title.keyword` có thể không khớp.
-- `_source.title` vẫn giữ nguyên chuỗi ban đầu.
+- `exists` on `title` can match.
+- `exists` on `title.keyword` may not match.
+- `_source.title` still keeps the original string.
 
-Hãy chỉ định đúng tên field đầy đủ khi kiểm tra, đặc biệt với multi-field, field alias và các cấu trúc mapping nhiều tầng.
+Specify the exact full field name when checking, especially with multi-fields, field aliases, and multi-level mapping structures.
 
-## 7. Thực hành: kiểm chứng Match All, Match None và Exists
+## 7. Hands-On Lab: Verifying `match_all`, `match_none`, and `exists`
 
-Bài lab sử dụng Kibana Dev Tools Console. Index riêng có tên `es-lab-exact-003`; bạn cần quyền tạo index, ghi document và search. Trước khi tạo, kiểm tra:
+This lab uses the Kibana Dev Tools Console. A dedicated index is named `es-lab-exact-003`; you need permissions to create indices, write documents, and search. Before creating it, check:
 
 ```http
 HEAD /es-lab-exact-003
 ```
 
-Nếu index đã tồn tại, chọn một tên mới và thay nhất quán trong các request. Không xóa hoặc ghi đè dữ liệu không thuộc bài lab.
+If the index already exists, pick a new name and substitute it consistently across requests. Do not delete or overwrite data that does not belong to the lab.
 
-### Bước 1 — Tạo mapping thể hiện các trường hợp tồn tại khác nhau
+### Step 1 — Create a Mapping Demonstrating Different Existence Cases
 
 ```http
 PUT /es-lab-exact-003
@@ -757,24 +757,24 @@ PUT /es-lab-exact-003
 }
 ```
 
-Các field đặc biệt được thiết kế để kiểm chứng:
+Special fields designed for verification:
 
-- `optional_note`: không có `null_value`; thiếu, null, mảng rỗng và chuỗi rỗng sẽ cho kết quả `exists` khác nhau.
-- `explicit_null`: dùng `null_value: "__NULL__"` để explicit null được lập chỉ mục dưới dạng sentinel.
-- `long_code`: `ignore_above: 5` bỏ qua chuỗi dài hơn 5 ký tự khi lập chỉ mục.
-- `unindexed_code`: tắt cả inverted index và doc values; giá trị vẫn có thể nằm trong `_source`.
-- `offers`: nested field để thực hành kiểm tra tồn tại trong nested context.
+- `optional_note`: has no `null_value`; missing, null, empty array, and empty string will produce different `exists` results.
+- `explicit_null`: uses `null_value: "__NULL__"` so explicit nulls are indexed as a sentinel.
+- `long_code`: `ignore_above: 5` skips indexing strings longer than 5 characters.
+- `unindexed_code`: disables both inverted index and doc values; the value may still sit in `_source`.
+- `offers`: nested field to practice checking existence in a nested context.
 
-Kiểm tra mapping sau khi tạo:
+Inspect the mapping after creation:
 
 ```http
 GET /es-lab-exact-003/_mapping
 GET /es-lab-exact-003/_settings
 ```
 
-### Bước 2 — Nạp năm document đại diện
+### Step 2 — Ingest Five Representative Documents
 
-`_bulk` nhận NDJSON: mỗi dòng action theo sau bởi một dòng document. Ký tự xuống dòng cuối payload cần được giữ nguyên.
+`_bulk` accepts NDJSON: each action line is followed by a document line. The trailing newline at the end of the payload must be preserved.
 
 ```http
 POST /es-lab-exact-003/_bulk
@@ -791,18 +791,18 @@ POST /es-lab-exact-003/_bulk
 
 ```
 
-Kiểm tra `errors` trong phản hồi Bulk và từng `items[].index`. HTTP 200 ở cấp request không bảo đảm tất cả năm document thành công. Nếu có lỗi, đọc `items[].index.error` trước khi tiếp tục.
+Check `errors` in the Bulk response and each `items[].index`. An HTTP 200 at the request level does not guarantee all five documents succeeded. If there are errors, read `items[].index.error` before continuing.
 
-Refresh để Search nhìn thấy dữ liệu:
+Refresh so Search can see the data:
 
 ```http
 POST /es-lab-exact-003/_refresh
 GET /es-lab-exact-003/_count
 ```
 
-Nếu index mới và cả năm thao tác thành công, `count` kỳ vọng là **5**.
+If the index is new and all five operations succeeded, the expected `count` is **5**.
 
-### Bước 3 — Dùng `match_all` để lấy toàn bộ document
+### Step 3 — Use `match_all` to Retrieve All Documents
 
 ```http
 GET /es-lab-exact-003/_search
@@ -814,9 +814,9 @@ GET /es-lab-exact-003/_search
 }
 ```
 
-Kỳ vọng có năm hit: `p01`, `p02`, `p03`, `p04` và `p05`. Mỗi hit thường có `_score: 1.0` vì query `match_all` không phân biệt mức độ liên quan.
+Expect five hits: `p01`, `p02`, `p03`, `p04`, and `p05`. Each hit typically has `_score: 1.0` because `match_all` does not distinguish relevance.
 
-Thử chỉ đếm mà không trả hit:
+Try counting only without returning hits:
 
 ```http
 GET /es-lab-exact-003/_search
@@ -828,9 +828,9 @@ GET /es-lab-exact-003/_search
 }
 ```
 
-Tổng số hit vẫn dự kiến là 5; `hits.hits` là mảng rỗng do `size: 0`.
+The total hit count is still expected to be 5; `hits.hits` is an empty array due to `size: 0`.
 
-### Bước 4 — Dùng `match_none` để trả tập rỗng
+### Step 4 — Use `match_none` to Return an Empty Set
 
 ```http
 GET /es-lab-exact-003/_search
@@ -841,9 +841,9 @@ GET /es-lab-exact-003/_search
 }
 ```
 
-Kỳ vọng `hits.total.value` bằng 0 và không có hit. Chạy lại `match_all` để xác nhận document vẫn tồn tại; `match_none` không xóa dữ liệu.
+Expect `hits.total.value` to be 0 and no hits. Run `match_all` again to confirm the documents still exist; `match_none` does not delete data.
 
-### Bước 5 — Tìm field `optional_note` có indexed value
+### Step 5 — Find `optional_note` Fields with an Indexed Value
 
 ```http
 GET /es-lab-exact-003/_search
@@ -857,22 +857,22 @@ GET /es-lab-exact-003/_search
 }
 ```
 
-Kết quả kỳ vọng:
+Expected results:
 
-- `p02` có chuỗi rỗng `""` — vẫn được xem là giá trị.
-- `p04` có mảng chứa chuỗi rỗng và `"ghi chú"` — có ít nhất một giá trị được lập chỉ mục.
+- `p02` has an empty string `""` — still treated as a value.
+- `p04` has an array containing an empty string and `"ghi chú"` — has at least one indexed value.
 
-**Kết quả mong đợi: `p02` và `p04`.**
+**Expected result: `p02` and `p04`.**
 
-Các document không khớp:
+Non-matching documents:
 
-- `p01`: field bị thiếu.
-- `p03`: field là `null` và không có `null_value`.
-- `p05`: field là mảng rỗng `[]`.
+- `p01`: field is missing.
+- `p03`: field is `null` and has no `null_value`.
+- `p05`: field is an empty array `[]`.
 
-Đây là phép kiểm chứng trực tiếp rằng `exists` không tương đương với “key xuất hiện trong JSON”.
+This directly verifies that `exists` is not equivalent to “the key appears in JSON”.
 
-### Bước 6 — Tìm document thiếu `optional_note`
+### Step 6 — Find Documents Missing `optional_note`
 
 ```http
 GET /es-lab-exact-003/_search
@@ -892,9 +892,9 @@ GET /es-lab-exact-003/_search
 }
 ```
 
-Kết quả dự kiến: **`p01`, `p03` và `p05`**. Chúng lần lượt minh họa field bị thiếu, null mặc định và mảng rỗng.
+Expected result: **`p01`, `p03`, and `p05`**. They illustrate a missing field, a default null, and an empty array, respectively.
 
-### Bước 7 — Kiểm tra tác dụng của `null_value`
+### Step 7 — Test the Effect of `null_value`
 
 ```http
 GET /es-lab-exact-003/_search
@@ -908,14 +908,14 @@ GET /es-lab-exact-003/_search
 }
 ```
 
-Kết quả dự kiến có **`p01`, `p02` và `p03`**:
+Expected results include **`p01`, `p02`, and `p03`**:
 
-- `p01`, `p03`: giá trị nguồn là `null`, nhưng mapping thay bằng `__NULL__` khi lập chỉ mục.
-- `p02`: có giá trị `ready`.
-- `p04`: field bị thiếu.
-- `p05`: mảng rỗng, không tạo indexed value.
+- `p01`, `p03`: source value is `null`, but the mapping substitutes `__NULL__` when indexing.
+- `p02`: has value `ready`.
+- `p04`: field is missing.
+- `p05`: empty array, creates no indexed value.
 
-Kiểm tra sentinel:
+Verify the sentinel:
 
 ```http
 GET /es-lab-exact-003/_search
@@ -929,9 +929,9 @@ GET /es-lab-exact-003/_search
 }
 ```
 
-Kỳ vọng `p01` và `p03`. Trong `_source`, giá trị của chúng vẫn là `null`; sentinel chỉ là cách biểu diễn khi lập chỉ mục.
+Expect `p01` and `p03`. In `_source`, their values remain `null`; the sentinel is only how they are represented when indexed.
 
-### Bước 8 — Kiểm tra `ignore_above`
+### Step 8 — Test `ignore_above`
 
 ```http
 GET /es-lab-exact-003/_search
@@ -945,15 +945,15 @@ GET /es-lab-exact-003/_search
 }
 ```
 
-Kết quả dự kiến có **`p02`, `p03` và `p04`**:
+Expected results include **`p02`, `p03`, and `p04`**:
 
-- `p01` có `"TOO-LONG-CODE"` dài hơn 5 ký tự, nên giá trị không được lập chỉ mục vào `long_code`.
-- `p02` có `"A12"`, `p03` có `"XYZ"`, `p04` có `"C44"`, đều nằm trong giới hạn.
-- `p05` không có field.
+- `p01` has `"TOO-LONG-CODE"` which is longer than 5 characters, so the value is not indexed into `long_code`.
+- `p02` has `"A12"`, `p03` has `"XYZ"`, `p04` has `"C44"`, all within the limit.
+- `p05` lacks the field.
 
-Dù `p01` có giá trị `long_code` trong `_source`, `exists` không khớp field đó do giá trị bị bỏ qua khi lập chỉ mục.
+Even though `p01` has a `long_code` value in `_source`, `exists` does not match that field because the value was ignored during indexing.
 
-### Bước 9 — Field chỉ còn trong `_source`
+### Step 9 — Field Remaining Only in `_source`
 
 ```http
 GET /es-lab-exact-003/_search
@@ -967,19 +967,19 @@ GET /es-lab-exact-003/_search
 }
 ```
 
-Với mapping đã tắt cả `index` và `doc_values`, không document nào có indexed value có thể được truy vấn qua field này. Kết quả dự kiến **rỗng**, dù cả năm document đều chứa `unindexed_code` trong `_source`.
+With a mapping that disables both `index` and `doc_values`, no document has an indexed value queryable through this field. The expected result is **empty**, even though all five documents contain `unindexed_code` in `_source`.
 
-Lấy trực tiếp document theo ID:
+Fetch a document directly by ID:
 
 ```http
 GET /es-lab-exact-003/_doc/p01
 ```
 
-Phản hồi Get vẫn có thể hiển thị `_source.unindexed_code = "SRC-1"`. Đây là minh họa vì sao không dùng `exists` để kiểm tra sự xuất hiện của key trong JSON nguồn.
+The Get response can still show `_source.unindexed_code = "SRC-1"`. This illustrates why you should not use `exists` to check for the presence of a key in the source JSON.
 
-### Bước 10 — Kiểm tra tồn tại field trong nested path
+### Step 10 — Check Field Existence in a Nested Path
 
-Tìm document cha có ít nhất một offer chứa `seller`:
+Find parent documents that have at least one offer containing `seller`:
 
 ```http
 GET /es-lab-exact-003/_search
@@ -999,16 +999,16 @@ GET /es-lab-exact-003/_search
 }
 ```
 
-Kết quả dự kiến:
+Expected results:
 
-- `p01`: có hai offer, đều có seller.
-- `p03`: có một offer với seller gamma.
+- `p01`: has two offers, both with a seller.
+- `p03`: has one offer with seller gamma.
 
-**Kết quả đúng: `p01` và `p03`.** Các document `p02`, `p05` có mảng rỗng; `p04` không có offers.
+**Correct result: `p01` and `p03`.** Documents `p02` and `p05` have empty arrays; `p04` has no offers.
 
-### Bước 11 — Kết hợp `match_all`, `exists` và filter nghiệp vụ
+### Step 11 — Combine `match_all`, `exists`, and Business Filters
 
-Ví dụ lấy mọi sản phẩm thuộc category `search`, có giá không quá 300000 và có `explicit_null` được lập chỉ mục:
+For example, retrieve all products in the `search` category, priced at most 300,000, and having an indexed `explicit_null`:
 
 ```http
 GET /es-lab-exact-003/_search
@@ -1046,139 +1046,139 @@ GET /es-lab-exact-003/_search
 }
 ```
 
-Trong bộ dữ liệu lab:
+In the lab dataset:
 
-- `p01` thuộc category search, giá 250000 và có indexed value `__NULL__` cho `explicit_null`.
-- `p03` thuộc category search nhưng giá 390000, không thỏa range.
-- Những document khác không thuộc category search.
+- `p01` is in the search category, priced at 250,000, and has the indexed value `__NULL__` for `explicit_null`.
+- `p03` is in the search category but priced at 390,000, failing the range condition.
+- The other documents do not belong to the search category.
 
-Kết quả dự kiến chỉ có **`p01`**.
+Expected result contains only **`p01`**.
 
-## 8. Bảng tổng hợp kết quả kỳ vọng của lab
+## 8. Summary Table of Expected Lab Results
 
-| Truy vấn | Document ID dự kiến | Ý nghĩa |
+| Query | Expected document IDs | Meaning |
 |---|---|---|
-| `match_all` | `p01, p02, p03, p04, p05` | Tất cả document |
-| `match_none` | Rỗng | Không document nào |
-| `exists(optional_note)` | `p02, p04` | Chuỗi rỗng vẫn là giá trị |
-| `must_not exists(optional_note)` | `p01, p03, p05` | Thiếu, null mặc định hoặc mảng rỗng |
-| `exists(explicit_null)` | `p01, p02, p03` | Null được thay bằng sentinel |
-| `term(explicit_null = "__NULL__")` | `p01, p03` | Tìm giá trị null thay thế đã index |
-| `exists(long_code)` | `p02, p03, p04` | p01 bị bỏ qua do `ignore_above` |
-| `exists(unindexed_code)` | Rỗng | Không có index và doc values |
-| `nested + exists(offers.seller)` | `p01, p03` | Có nested offer chứa seller |
-| `match_all + category/search + price + exists` | `p01` | Kết hợp query nền và filter |
+| `match_all` | `p01, p02, p03, p04, p05` | All documents |
+| `match_none` | Empty | No documents |
+| `exists(optional_note)` | `p02, p04` | Empty string is still a value |
+| `must_not exists(optional_note)` | `p01, p03, p05` | Missing, default null, or empty array |
+| `exists(explicit_null)` | `p01, p02, p03` | Null replaced with sentinel |
+| `term(explicit_null = "__NULL__")` | `p01, p03` | Find indexed substitute null value |
+| `exists(long_code)` | `p02, p03, p04` | `p01` ignored due to `ignore_above` |
+| `exists(unindexed_code)` | Empty | Neither index nor doc values |
+| `nested + exists(offers.seller)` | `p01, p03` | Has nested offer containing seller |
+| `match_all + category/search + price + exists` | `p01` | Combining baseline query and filters |
 
-Nếu kết quả khác bảng, kiểm tra theo thứ tự:
+If your results differ from the table, check in this order:
 
-1. Bulk có `errors: false` không?
-2. `_count` có bằng 5 không?
-3. Mapping có đúng `null_value`, `ignore_above`, `index` và `doc_values` không?
-4. Đã refresh index sau Bulk chưa?
-5. Tên field và nested path có đúng không?
-6. Request có dùng đúng index và quyền truy cập không?
+1. Did Bulk return `errors: false`?
+2. Is `_count` equal to 5?
+3. Does the mapping have the right `null_value`, `ignore_above`, `index`, and `doc_values`?
+4. Was the index refreshed after Bulk?
+5. Are the field names and nested path correct?
+6. Is the request targeting the right index and access permissions?
 
-## 9. Những hiểu nhầm thường gặp
+## 9. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| `match_all` lấy mọi document trong cluster | Nó chỉ lấy document trong target index/alias/data stream của request và trong phạm vi truy cập |
-| `match_all` luôn trả mọi document trong một response | `size` và cơ chế phân trang vẫn giới hạn số hit trả về |
-| `match_none` xóa dữ liệu | Nó chỉ làm query không trả hit |
-| `exists` kiểm tra key có trong `_source` | Nó kiểm tra field có indexed value theo mapping |
-| Field `null` luôn tồn tại đối với `exists` | Mặc định null không tạo indexed value; `null_value` có thể thay đổi điều đó |
-| Chuỗi rỗng tương đương null | Chuỗi rỗng là một giá trị và thường được lập chỉ mục với `keyword` |
-| Mảng rỗng là field tồn tại | Mảng rỗng không tạo giá trị để lập chỉ mục |
-| `index: false` luôn làm `exists` không khớp | Nếu doc values còn bật và field hỗ trợ, exists có thể dùng doc values |
-| `ignore_above` xóa giá trị khỏi JSON nguồn | Nó bỏ qua giá trị ở field index tương ứng; `_source` vẫn có thể giữ chuỗi |
-| `must_not exists` tìm đúng những JSON không có key | Nó tìm document không có indexed value; có thể gồm null/mảng rỗng/giá trị bị bỏ qua |
-| `exists` trên nested field có thể đặt trực tiếp ở root | Cần `nested` query để kiểm tra nested document và join về parent |
-| `exists` thay thế validation ở ứng dụng | Nó chỉ phản ánh khả năng truy vấn theo mapping, không xác thực quy tắc nghiệp vụ |
+| `match_all` fetches all documents in the cluster | It only fetches documents in the request's target index/alias/data stream and within access scope |
+| `match_all` always returns every document in one response | `size` and pagination mechanisms still limit the returned hits |
+| `match_none` deletes data | It only causes the query to return no hits |
+| `exists` checks if the key is in `_source` | It checks whether the field has an indexed value per the mapping |
+| A `null` field always exists for `exists` | By default, null creates no indexed value; `null_value` can change that |
+| An empty string is equivalent to null | An empty string is a value and is usually indexed for `keyword` |
+| An empty array counts as an existing field | An empty array produces no values to index |
+| `index: false` always makes `exists` fail to match | If doc values remain enabled and the field supports it, `exists` may use doc values |
+| `ignore_above` removes the value from source JSON | It skips the value in the corresponding index field; `_source` may still keep the string |
+| `must_not exists` finds strictly JSONs without the key | It finds documents without an indexed value; may include nulls/empty arrays/ignored values |
+| `exists` on a nested field can be placed directly at root | Needs a `nested` query to inspect nested documents and join back to the parent |
+| `exists` replaces application validation | It only reflects queryability per mapping, not business rule validation |
 
-## 10. Khi nào dùng từng query trong ứng dụng?
+## 10. When to Use Each Query in an Application?
 
-### 10.1. Dùng `match_all`
+### 10.1. Using `match_all`
 
-- Trang quản trị có danh sách mặc định chưa nhập từ khóa.
-- Báo cáo tổng hợp toàn bộ document trong một index/tenant.
-- Query builder cần lấy toàn bộ tập document rồi áp dụng filter cấu trúc.
-- Kiểm tra nhanh số lượng hoặc nội dung dữ liệu trong index lab.
+- Admin pages with a default listing before any keyword is entered.
+- Aggregate reports across all documents in an index/tenant.
+- Query builders needing to start from the full document set and apply structural filters.
+- Quickly inspecting document counts or contents in a lab index.
 
-Với index lớn, không dùng `match_all` cùng `size` lớn để tải toàn bộ dữ liệu một lần. Sử dụng phân trang theo nhu cầu, `search_after` với sort ổn định hoặc cơ chế export phù hợp.
+For large indices, do not use `match_all` with a large `size` to load all data at once. Use pagination as needed, `search_after` with deterministic sorting, or an appropriate export mechanism.
 
-### 10.2. Dùng `match_none`
+### 10.2. Using `match_none`
 
-- Không có tenant/role/điều kiện hợp lệ.
-- Bộ lọc bắt buộc không có lựa chọn.
-- Query builder muốn biểu diễn một nhánh không thể khớp.
-- Kiểm thử response rỗng mà không cần tạo dữ liệu giả.
+- No valid tenant/role/condition exists.
+- A mandatory filter has no selection.
+- A query builder wants to express a branch that cannot match.
+- Testing empty responses without creating dummy data.
 
-Nếu hệ thống có yêu cầu phân quyền, không được dựa vào việc client tự gửi `match_none` để bảo vệ dữ liệu. Quyền truy cập phải được thực thi ở server/Elasticsearch security; người dùng có thể thay đổi request nếu có quyền truy vấn trực tiếp.
+If the system has authorization requirements, do not rely on the client sending `match_none` to protect data. Access rights must be enforced on the server/Elasticsearch security layer; users could alter the request if they have direct query access.
 
-### 10.3. Dùng `exists` và `must_not exists`
+### 10.3. Using `exists` and `must_not exists`
 
-- Lọc sản phẩm có ảnh, có ngày xuất bản, có mã định danh hoặc có metadata.
-- Tìm document thiếu trường bắt buộc để làm sạch dữ liệu.
-- Phát hiện bản ghi chưa hoàn thiện trước khi chuyển trạng thái.
-- Xác định tài liệu có giá trị phân tích trước khi aggregation.
-- Kiểm tra nested item có field cần thiết.
+- Filtering products that have images, publication dates, identifiers, or metadata.
+- Finding documents missing mandatory fields for data cleanup.
+- Detecting incomplete records before state transitions.
+- Identifying documents with analyzable values before aggregations.
+- Checking that nested items have a required field.
 
-Nếu mục tiêu là “JSON có key hay không”, cần thiết kế validation hoặc lưu thêm field cờ rõ ràng; không suy luận từ `exists` khi mapping chủ động bỏ qua giá trị.
+If the goal is “does the JSON have the key or not”, design validation or store an explicit flag field; do not infer it from `exists` when the mapping actively ignores values.
 
-## 11. Lưu ý khi tích hợp Java / Spring Data Elasticsearch
+## 11. Notes on Java / Spring Data Elasticsearch Integration
 
-Các query này có thể được xây bằng Elasticsearch Java API Client hoặc Spring Data Elasticsearch. Dù API phía Java khác nhau, semantics cuối cùng vẫn do Query DSL và mapping trên cluster quyết định.
+These queries can be constructed using the Elasticsearch Java API Client or Spring Data Elasticsearch. Regardless of the Java API differences, the final semantics are still governed by Query DSL and the mapping on the cluster.
 
-- `match_all` thường tương ứng query lấy toàn bộ document trong phạm vi index, có thể kết hợp filter và sort.
-- `match_none` nên được tạo rõ ràng khi logic nghiệp vụ xác định không có kết quả.
-- `exists` dùng tên field theo mapping Elasticsearch, không nhất thiết trùng với tên thuộc tính Java nếu có custom field name.
-- `must_not exists` hữu ích cho truy vấn dữ liệu chưa hoàn thiện, nhưng phải hiểu `null_value`, `ignore_above` và các cấu hình bỏ qua giá trị.
-- Với `nested`, query builder phải tạo nested query và path tương ứng; chỉ tạo exists query ở root không giữ đúng ngữ nghĩa.
-- Nếu cần phân biệt field bị thiếu và field explicit null, hãy lưu thêm trạng thái hoặc kiểm tra dữ liệu nguồn; mapping `null_value` có thể khiến chúng cùng tạo một indexed value sentinel nếu được cấu hình như vậy.
-- Viết integration test cho trường hợp field missing, null, empty string, empty array và giá trị bị bỏ qua do mapping.
+- `match_all` usually corresponds to a query retrieving all documents in the index scope, combinable with filters and sorts.
+- `match_none` should be explicitly generated when business logic determines there are no results.
+- `exists` uses the field name from the Elasticsearch mapping, which does not necessarily match the Java property name if custom field names are used.
+- `must_not exists` is useful for querying incomplete data, but you must understand `null_value`, `ignore_above`, and settings that skip values.
+- For `nested`, the query builder must construct a `nested` query with the appropriate path; creating an `exists` query at the root alone will not preserve the right semantics.
+- If you need to distinguish missing fields from explicit null fields, store an additional status or inspect source data; a `null_value` mapping could cause them or explicit nulls to produce a sentinel indexed value when configured.
+- Write integration tests for missing fields, nulls, empty strings, empty arrays, and values ignored due to mapping.
 
-Không nên coi annotation/entity Java là bằng chứng duy nhất cho hành vi của `exists`. Hãy đọc mapping thực tế và kiểm tra request/response ở cluster.
+Do not treat Java annotations/entities as sole proof of `exists` behavior. Read the actual mapping and verify requests/responses against the cluster.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. `match_all` và `match_none` khác nhau thế nào về tập document khớp?
-2. Vì sao `match_all` không đảm bảo mọi document được trả về trong một response?
-3. `match_none` có xóa document khỏi index không?
-4. `exists` kiểm tra thuộc tính trong `_source` hay indexed value?
-5. Field bị thiếu và field có `null` có cùng kết quả `exists` mặc định không?
-6. Vì sao chuỗi rỗng `""` thường được xem là tồn tại, còn mảng `[]` thì không?
-7. `null_value` ảnh hưởng thế nào tới `exists` và `_source`?
-8. Một keyword field có `ignore_above: 5` nhận chuỗi dài 10 ký tự. Giá trị còn trong `_source` không? `exists` có khớp không?
-9. Nếu `index: false` nhưng `doc_values: true`, có thể kết luận `exists` luôn false không?
-10. Vì sao `index: false` kết hợp `doc_values: false` làm field không thể được tìm bằng `exists`?
-11. Query nào tìm document thiếu `published_at`?
-12. Khi kiểm tra field `offers.seller` trong mapping nested, cần bọc query bằng cấu trúc nào?
-13. Trong lab, vì sao `p02` và `p04` khớp `exists(optional_note)`?
-14. Vì sao `p01` và `p03` khớp `term(explicit_null = "__NULL__")` dù `_source` chứa null?
-15. Khi cần lấy toàn bộ document nhưng chỉ trả kết quả thuộc category search và có SKU, nên kết hợp những query nào?
-16. Khi nào nên dùng validation ở ứng dụng thay cho `exists`?
+1. How do `match_all` and `match_none` differ in their matching document sets?
+2. Why does `match_all` not guarantee returning every document in a single response?
+3. Does `match_none` delete documents from an index?
+4. Does `exists` check properties in `_source` or indexed values?
+5. Do a missing field and a `null` field produce the same default `exists` result?
+6. Why is an empty string `""` usually treated as existing, whereas an array `[]` is not?
+7. How does `null_value` affect `exists` and `_source`?
+8. A keyword field with `ignore_above: 5` receives a 10-character string. Does the value remain in `_source`? Does `exists` match?
+9. If `index: false` yet `doc_values: true`, can we conclude `exists` is always false?
+10. Why does `index: false` combined with `doc_values: false` make a field unfindable by `exists`?
+11. Which query finds documents missing `published_at`?
+12. When checking the `offers.seller` field in a nested mapping, what structure must wrap the query?
+13. In the lab, why do `p02` and `p04` match `exists(optional_note)`?
+14. Why do `p01` and `p03` match `term(explicit_null = "__NULL__")` even though `_source` contains null?
+15. When needing all documents but only returning results belonging to category `search` and having an SKU, which queries should be combined?
+16. When should application-level validation be used instead of `exists`?
 
-**Đáp án định hướng:**
+**Suggested Answers:**
 
-1. `match_all` khớp mọi document trong phạm vi request; `match_none` không khớp document nào.
-2. Vì `size`, phân trang và giới hạn response vẫn áp dụng.
-3. Không, nó chỉ điều khiển kết quả của request search.
-4. Indexed value theo mapping.
-5. Không nhất thiết; mặc định cả missing và null không tạo indexed value.
-6. Chuỗi rỗng vẫn là một giá trị; mảng rỗng không có phần tử để lập chỉ mục.
-7. Null được thay bằng sentinel khi index; `_source` vẫn giữ null.
-8. Chuỗi còn trong `_source` nhưng bị bỏ qua ở field keyword; exists không khớp field đó.
-9. Không; doc values có thể cung cấp giá trị cho exists nếu field type hỗ trợ.
-10. Vì không có inverted index hoặc doc values để truy vấn giá trị.
-11. `bool.must_not` chứa `exists(published_at)`.
-12. `nested` query với `path: offers`.
-13. `p02` có chuỗi rỗng; `p04` có mảng chứa giá trị rỗng và ghi chú.
-14. Mapping `null_value` lập chỉ mục sentinel `__NULL__` cho explicit null.
-15. `match_all` kết hợp `bool.filter` gồm `term(category)` và `exists(sku)`.
-16. Khi cần xác nhận key có trong JSON nguồn, phân biệt null/missing hoặc áp dụng quy tắc nghiệp vụ ngoài semantics lập chỉ mục.
+1. `match_all` matches all documents in the request scope; `match_none` matches no documents.
+2. Because `size`, pagination, and response limits still apply.
+3. No, it only controls the results of the search request.
+4. Indexed values according to the mapping.
+5. Not necessarily; by default, both missing and null create no indexed value.
+6. An empty string is still a value; an empty array has no elements to index.
+7. Null is replaced with the sentinel when indexed; `_source` keeps null.
+8. The string remains in `_source` but is skipped in the keyword field; `exists` does not match that field.
+9. No; doc values can supply values for `exists` if the field type supports it.
+10. Because there is neither an inverted index nor doc values to query the value.
+11. `bool.must_not` containing `exists(published_at)`.
+12. A `nested` query with `path: offers`.
+13. `p02` has an empty string; `p04` has an array containing an empty string and a note.
+14. The `null_value` mapping indexes the sentinel `__NULL__` for explicit nulls.
+15. `match_all` combined with `bool.filter` containing `term(category)` and `exists(sku)`.
+16. When you need to verify whether a key is in the source JSON, distinguish null/missing, or enforce business rules outside indexing semantics.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**`match_all` chọn toàn bộ document trong phạm vi search; `match_none` chọn không document nào; `exists` chọn document có indexed value cho field được chỉ định.** Đây là ba công cụ đơn giản nhưng quan trọng khi xây query builder, bộ lọc dữ liệu, trang quản trị và quy trình kiểm tra chất lượng document.
+**`match_all` selects all documents within the search scope; `match_none` selects no documents; `exists` selects documents with an indexed value for the specified field.** These are three simple yet essential tools when building query builders, data filters, admin pages, and document quality checks.
 
-Khi dùng `exists`, luôn đọc mapping trước khi diễn giải kết quả: missing, null, mảng rỗng, chuỗi rỗng, `null_value`, `ignore_above`, `ignore_malformed`, `index` và `doc_values` có thể làm thay đổi tập document khớp. Với nested field, đặt exists trong đúng `nested` query. Khi tích hợp Java/Spring Data Elasticsearch, kiểm thử các trường hợp biên này giúp API trả kết quả đúng với dữ liệu thực tế thay vì chỉ đúng với cấu trúc JSON nhìn thấy.
+When using `exists`, always read the mapping before interpreting results: missing fields, nulls, empty arrays, empty strings, `null_value`, `ignore_above`, `ignore_malformed`, `index`, and `doc_values` can all alter the matching document set. For nested fields, place `exists` inside the proper `nested` query. When integrating with Java/Spring Data Elasticsearch, testing these edge cases ensures the API returns accurate results against actual data rather than merely matching the visible JSON structure.

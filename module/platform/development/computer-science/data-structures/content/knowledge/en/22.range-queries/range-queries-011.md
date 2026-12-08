@@ -1,66 +1,66 @@
-# Cây đoạn (segment tree) và phân chia miền chỉ số
+# Segment Trees and Index Domain Partitioning
 
-> **Chương:** Truy vấn đoạn
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Range Queries
+> **Course:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Segment tree lưu kết quả tổng hợp trên các khoảng liên tiếp của mảng. Mỗi nút đại diện cho đoạn nửa mở `[l,r)`. Nút trong chia đoạn thành hai con không giao nhau; nút lá đại diện một phần tử. Ta chia miền gốc `[0,n)`, giữ bất biến hai con ghép đúng bằng đoạn cha, rồi dùng các nút phủ hoàn toàn để trả lời truy vấn.
+A segment tree stores aggregated results over contiguous intervals of an array. Each node represents a half-open range `[l,r)`. Internal nodes split their range into two disjoint children; leaf nodes represent single elements. We partition the root domain `[0,n)`, maintain the invariant that the two children combine into the parent's range, and use fully covered nodes to answer queries.
 
-## 1. Quy ước miền
+## 1. Domain Convention
 
-Cho mảng `A[0..n-1]`. Nút đại diện `[l,r)` với `0≤l<r≤n` và lưu aggregate của các phần tử `A[l],...,A[r-1]`. Độ dài đoạn là `r-l`; nút lá `i` đại diện `[i,i+1)`. Đoạn rỗng `[l,l)` là đầu vào truy vấn hợp lệ nhưng không phải nút cây.
+Given array `A[0..n-1]`. A node represents `[l,r)` with `0≤l<r≤n` and stores the aggregate of elements `A[l],...,A[r-1]`. Range length is `r-l`; leaf `i` represents `[i,i+1)`. Empty range `[l,l)` is a valid query input, not a tree node.
 
-## 2. Chia đôi đoạn
+## 2. Splitting a Range in Half
 
-Chọn midpoint:
+Choose the midpoint:
 
 \[
 m=l+\lfloor(r-l)/2\rfloor.
 \]
 
-Hai con là `[l,m)` và `[m,r)`. Khi `r-l=1`, dừng ở lá.
+The two children are `[l,m)` and `[m,r)`. Stop at a leaf when `r-l=1`.
 
-Hai con không giao nhau vì con trái không lấy `m`, con phải bắt đầu tại `m`. Hợp của chúng đúng bằng đoạn cha:
+The two children are disjoint because the left child excludes `m`, while the right child starts at `m`. Their union equals the parent range:
 
 \[
 [l,r)=[l,m)\;\dot\cup\;[m,r).
 \]
 
-Với `n=5`, cây đệ quy chia `[0,5)` thành `[0,2)` và `[2,5)`, sau đó tiếp tục chia cho tới năm lá. Không cần padding để dựng cây đệ quy.
+For `n=5`, the recursive tree splits `[0,5)` into `[0,2)` and `[2,5)`, continuing until reaching five leaves. No padding is needed to build a recursive tree.
 
-## 3. Bất biến nút
+## 3. Node Invariants
 
-Nút `v` đại diện `[l,r)` phải thỏa:
+Node `v` representing `[l,r)` must satisfy:
 
-1. Giá trị nút là aggregate của mọi phần tử trong đoạn.
-2. Nếu `r-l=1`, nút là lá và giá trị bằng `A[l]`.
-3. Nếu `r-l>1`, hai con đại diện `[l,m)` và `[m,r)`.
-4. Giá trị cha là phép kết hợp kết quả trái rồi phải.
+1. The node value is the aggregate of all elements in the range.
+2. If `r-l=1`, the node is a leaf and its value equals `A[l]`.
+3. If `r-l>1`, the two children represent `[l,m)` and `[m,r)`.
+4. The parent value is the combination of the left result followed by the right result.
 
-Với `n>0`, cây có `n` lá, `n-1` nút trong và `2n-1` nút tổng cộng. Độ cao là `O(log n)`.
+For `n>0`, the tree has `n` leaves, `n-1` internal nodes, and `2n-1` nodes total. Its height is `O(log n)`.
 
-## 4. Truy vấn
+## 4. Queries
 
-Với truy vấn `[ql,qr)`, xét nút `[l,r)`:
+For query `[ql,qr)`, examine node `[l,r)`:
 
-- Không giao nếu `qr≤l` hoặc `r≤ql`.
-- Phủ hoàn toàn nếu `ql≤l` và `r≤qr`.
-- Còn lại là giao một phần, cần đi xuống hai con.
+- Disjoint if `qr≤l` or `r≤ql`.
+- Fully covered if `ql≤l` and `r≤qr`.
+- Otherwise partially overlapping, requiring descent into both children.
 
-Các nút phủ hoàn toàn tạo thành các đoạn rời nhau, hợp đúng bằng truy vấn; tập các nút này gọi là **nút phủ chuẩn tắc** (*canonical cover*). Ở mỗi mức chỉ có tối đa hai nhánh giao một phần theo hai biên, nên truy vấn thăm `O(log n)` nút. Đoạn rỗng trả identity của phép tổng hợp.
+The fully covered nodes form disjoint ranges whose union equals the query; this set of nodes is called the **canonical cover**. At each level there are at most two partially overlapping branches along the two boundaries, so a query visits `O(log n)` nodes. An empty range returns the combine operation's identity.
 
-### 4.1. Ví dụ truy vấn trên một cây nhỏ
+### 4.1. Query Example on a Small Tree
 
-Cho mảng `[2,1,3,5]`. Cây tổng có gốc `[0,4)` lưu 11; hai con `[0,2)` và `[2,4)` lần lượt lưu 3 và 8. Các lá lưu 2, 1, 3 và 5 theo thứ tự.
+Given array `[2,1,3,5]`. The sum tree has root `[0,4)` storing 11; children `[0,2)` and `[2,4)` store 3 and 8 respectively. Leaves store 2, 1, 3, and 5 in order.
 
-Truy vấn `[1,4)` không thể dùng nguyên gốc vì gốc còn chứa phần tử ở chỉ số 0. Ta đi xuống: lấy lá `[1,2)` có giá trị 1, đồng thời lấy trọn nút `[2,4)` có giá trị 8. Kết quả là `1+8=9`.
+Query `[1,4)` cannot use the root directly because the root also includes index 0. We descend: take leaf `[1,2)` with value 1, and take entire node `[2,4)` with value 8. The result is `1+8=9`.
 
-Nếu truy vấn `[0,4)`, gốc được phủ hoàn toàn nên trả 11 ngay, không cần đi xuống. Nếu truy vấn `[2,2)`, đoạn rỗng trả identity 0.
+If querying `[0,4)`, the root is fully covered so 11 is returned immediately without descending. If querying `[2,2)`, the empty range returns identity 0.
 
-## 5. Cập nhật điểm
+## 5. Point Updates
 
-Khi thay `A[i]`, đi từ gốc tới lá `[i,i+1)`, chọn trái nếu `i<m` và phải nếu ngược lại. Ghi giá trị mới ở lá, rồi tính lại các nút tổ tiên khi quay lui. Chỉ một đường đi có độ dài `O(log n)` cần cập nhật.
+When changing `A[i]`, walk from the root down to leaf `[i,i+1)`, choosing left if `i<m` and right otherwise. Write the new value at the leaf, then recompute ancestor nodes while unwinding. Only one path of length `O(log n)` needs updating.
 
-## 6. Python: cây tổng đệ quy
+## 6. Python: Recursive Sum Tree
 
 ```python
 class SumSegmentTree:
@@ -121,9 +121,9 @@ assert tree.range_sum(1, 4) == 16
 assert SumSegmentTree([]).range_sum(0, 0) == 0
 ```
 
-## 7. Cài đặt C++: cây đoạn tổng
+## 7. C++ Implementation: Sum Segment Tree
 
-Ví dụ C++17 dưới đây giữ cùng quy ước nửa mở. Constructor xử lý riêng mảng rỗng; hàm truy vấn xác nhận biên trước khi đi vào cây.
+The C++17 example below preserves the same half-open convention. The constructor handles empty arrays separately; the query method validates bounds before descending into the tree.
 
 ```cpp
 #include <cstddef>
@@ -217,103 +217,103 @@ private:
 };
 ```
 
-Vì tham số dùng `std::size_t`, API này không nhận trực tiếp biên âm. Nếu đầu vào là số nguyên có dấu, cần kiểm tra số âm trước khi chuyển sang unsigned. Kiểu `long long` cũng vẫn có giới hạn; ứng dụng phải bảo đảm tổng không vượt miền biểu diễn.
+Because parameters use `std::size_t`, this API cannot directly accept negative bounds. If inputs are signed integers, check for negative values before converting to unsigned. `long long` still has finite limits; the application must ensure sums stay within the representable domain.
 
-## 8. Độ phức tạp và cách lưu
+## 8. Complexity and Storage Layout
 
-| Thao tác | Chi phí |
+| Operation | Cost |
 |---|---:|
 | Build | `O(n)` |
 | Range query | `O(log n)` |
 | Point update | `O(log n)` |
-| Bộ nhớ | `O(n)` |
+| Memory | `O(n)` |
 
-Cây đệ quy có đúng `2n-1` nút; mảng heap-index thường cấp phát `4n` ô để có cận đơn giản khi `n` không là lũy thừa của 2.
+A recursive tree has exactly `2n-1` nodes; a heap-indexed array typically allocates `4n` cells as a simple upper bound when `n` is not a power of 2.
 
-Một layout iterative thường chọn `S` là lũy thừa 2 nhỏ nhất không nhỏ hơn `n`, đặt lá ở `[S,2S)` và điền identity vào các lá padding. Chỉ `n` lá đầu là dữ liệu thật; API vẫn phải validate theo `[0,n)`.
+An iterative layout typically chooses `S` as the smallest power of 2 not less than `n`, places leaves at `[S,2S)`, and fills padding leaves with the identity. Only the first `n` leaves hold real data; the API must still validate against `[0,n)`.
 
-Với phép kết hợp không giao hoán, truy vấn iterative cần hai accumulator: ghép đoạn bên trái vào cuối accumulator trái; ghép đoạn bên phải vào đầu accumulator phải; cuối cùng ghép trái với phải để giữ thứ tự.
+For non-commutative associative operations, iterative queries need two accumulators: append left-side pieces to the end of the left accumulator; prepend right-side pieces to the start of the right accumulator; finally combine left with right to preserve order.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-- Chia con trái `[l,m]` và con phải `[m+1,r)` làm sai biên.
-- Dùng midpoint `(l+r)/2` có thể tràn; dùng `l+(r-l)/2`.
-- Trả aggregate của nút chỉ giao một phần với truy vấn sẽ lấy thừa dữ liệu.
-- Quên tính lại tổ tiên sau cập nhật làm giá trị cây lỗi thời.
-- Truy vấn vào lá padding mở rộng sai miền dữ liệu.
-- Dùng identity 0 cho min/max có thể trả kết quả sai trên đoạn rỗng.
+- Splitting left child `[l,m]` and right child `[m+1,r)` causes boundary errors.
+- Using midpoint `(l+r)/2` can overflow; use `l+(r-l)/2`.
+- Returning a node's aggregate when it only partially overlaps the query includes extra data.
+- Forgetting to recompute ancestors after an update leaves tree values stale.
+- Querying into padding leaves extends past the valid data domain.
+- Using identity 0 for min/max can return wrong results on empty ranges.
 
-## 10. Bài tập tự luyện
+## 10. Practice Exercises
 
-1. Với `n=9`, miền gốc là gì? Hai con đầu tiên khi chia là gì?
-   *Gợi ý:* `[0,9)`; midpoint 4, hai con `[0,4)` và `[4,9)`.
-2. Chứng minh hai con `[l,m)` và `[m,r)` không giao nhau.
-   *Gợi ý:* Mọi chỉ số ở con trái nhỏ hơn m; mọi chỉ số ở con phải lớn hơn hoặc bằng m.
-3. Cây có 13 lá có tổng cộng bao nhiêu nút?
-   *Gợi ý:* `2n-1=25`.
-4. Nút `[2,5)` có được dùng trực tiếp cho truy vấn `[1,6)` không?
-   *Gợi ý:* Có, vì nút được phủ hoàn toàn.
-5. Nút `[0,4)` có được dùng trực tiếp cho truy vấn `[1,3)` không?
-   *Gợi ý:* Không, cần đi xuống.
-6. Truy vấn `[3,3)` của cây tổng trả gì?
-   *Gợi ý:* Identity 0.
-7. Khi cập nhật `A[6]`, những nút nào được tính lại?
-   *Gợi ý:* Lá chứa 6 và các tổ tiên tới gốc.
-8. Với `n=6`, layout iterative cần `S` bằng bao nhiêu và có bao nhiêu lá đệm?
-   *Gợi ý:* `S=8`, hai lá đệm.
-9. Vì sao truy vấn không giao hoán cần giữ thứ tự trái-phải?
-   *Gợi ý:* Nối chuỗi hoặc ghép ma trận phụ thuộc thứ tự.
-10. Khi nào prefix sum thích hợp hơn segment tree?
-    *Gợi ý:* Mảng tĩnh, nhiều truy vấn tổng, không cập nhật.
-11. Vì sao mảng `4n` ô thường đủ cho cây đệ quy?
-    *Gợi ý:* Đây là cận cấp phát đơn giản cho heap-index tree với kích thước không hoàn hảo.
-12. Nêu cách kiểm tra kết quả cây sau nhiều cập nhật.
-    *Gợi ý:* So sánh truy vấn ngẫu nhiên với phép quét trên mảng tham chiếu.
+1. With `n=9`, what is the root domain? What are the first two children when split?
+   *Hint:* `[0,9)`; midpoint 4, two children `[0,4)` and `[4,9)`.
+2. Prove that the two children `[l,m)` and `[m,r)` are disjoint.
+   *Hint:* Every index in the left child is less than m; every index in the right child is greater than or equal to m.
+3. How many total nodes does a tree with 13 leaves have?
+   *Hint:* `2n-1=25`.
+4. Can node `[2,5)` be used directly for query `[1,6)`?
+   *Hint:* Yes, because the node is fully covered.
+5. Can node `[0,4)` be used directly for query `[1,3)`?
+   *Hint:* No, we must descend.
+6. What does query `[3,3)` return on a sum tree?
+   *Hint:* Identity 0.
+7. When updating `A[6]`, which nodes are recomputed?
+   *Hint:* The leaf containing 6 and its ancestors up to the root.
+8. For `n=6`, what is `S` in an iterative layout and how many padding leaves exist?
+   *Hint:* `S=8`, two padding leaves.
+9. Why must non-commutative queries preserve left-to-right order?
+   *Hint:* String concatenation or matrix multiplication depends on order.
+10. When is prefix sum preferable to a segment tree?
+    *Hint:* Static array, many sum queries, no updates.
+11. Why is a `4n`-cell array usually sufficient for a recursive tree?
+    *Hint:* It is a simple allocation bound for a heap-indexed tree of arbitrary size.
+12. Describe how to verify tree results after many updates.
+    *Hint:* Compare random queries against direct scans on a reference array.
 
 ---
 
-## 11. Chứng minh tính đúng của build, query và update
+## 11. Correctness Proofs of Build, Query, and Update
 
-### 11.1. Build tạo đúng aggregate cho mỗi nút
+### 11.1. Build Produces the Correct Aggregate at Every Node
 
-Chứng minh quy nạp theo độ dài đoạn:
+Proof by induction on range length:
 
-- **Cơ sở:** nếu `r-l=1`, nút lưu `A[l]`, đúng aggregate của đoạn chỉ có một phần tử.
-- **Bước quy nạp:** giả sử hai cây con lưu đúng aggregate cho `[l,m)` và `[m,r)`. Hai đoạn rời nhau và hợp đúng bằng `[l,r)`. Kết hợp hai giá trị con theo đúng thứ tự sẽ cho aggregate chính xác của đoạn cha.
+- **Base case:** if `r-l=1`, the node stores `A[l]`, the exact aggregate of a single-element range.
+- **Inductive step:** assume both subtrees store exact aggregates for `[l,m)` and `[m,r)`. The two ranges are disjoint and their union is `[l,r)`. Combining the two child values in order yields the exact aggregate of the parent range.
 
-Do đó mọi nút sau build đều lưu đúng giá trị.
+Hence every node after build stores the correct value.
 
-### 11.2. Query trả đúng kết quả trên đoạn yêu cầu
+### 11.2. Query Returns the Exact Result Over the Requested Range
 
-Trong quá trình query:
+During a query:
 
-- Nút không giao bị bỏ qua nên không đưa phần tử ngoài truy vấn vào kết quả.
-- Nút được phủ hoàn toàn đóng góp aggregate của chính đoạn nút.
-- Nút giao một phần được chia tiếp thành hai con, không bỏ sót và không đếm lặp vì hai con tạo thành phân hoạch rời nhau.
+- Disjoint nodes are skipped, contributing no out-of-range elements.
+- Fully covered nodes contribute the aggregate of their exact range.
+- Partially overlapping nodes split into two children without omitting or double-counting elements because the children form a disjoint partition.
 
-Cuối quá trình, các nút phủ được chọn là những đoạn rời nhau có hợp đúng bằng truy vấn. Ghép aggregate của chúng theo thứ tự trái sang phải sẽ cho kết quả truy vấn.
+At the end, the selected covered nodes form disjoint ranges whose union equals the query. Combining their aggregates in left-to-right order yields the query result.
 
-### 11.3. Point update giữ bất biến
+### 11.3. Point Update Preserves the Invariant
 
-Một cập nhật điểm chỉ thay đổi đúng một lá. Sau khi ghi giá trị mới, mỗi nút tổ tiên được tính lại từ hai con đã đúng. Các nút không nằm trên đường từ lá tới gốc đại diện các đoạn không chứa chỉ số cập nhật, nên giá trị của chúng vẫn đúng.
+A point update modifies exactly one leaf. After writing the new value, each ancestor node is recomputed from two already-correct children. Nodes not on the leaf-to-root path represent ranges that do not contain the updated index, so their values remain valid.
 
-Vì vậy, sau cập nhật, bất biến aggregate của mọi nút tiếp tục được giữ.
+Therefore, after an update, the aggregate invariant holds for every node.
 
-## 12. Layout iterative và padding
+## 12. Iterative Layout and Padding
 
-Một layout iterative thường chọn `S` là lũy thừa nhỏ nhất của 2 sao cho `S≥n`. Các lá nằm ở vùng `[S,2S)`:
+An iterative layout typically picks `S` as the smallest power of 2 such that `S≥n`. Leaves occupy `[S,2S)`:
 
-- Lá `S+i` lưu `A[i]` nếu `0≤i<n`.
-- Các lá còn lại lưu identity.
-- Nút cha của `v` nằm ở `v//2`; hai con là `2v` và `2v+1`.
+- Leaf `S+i` stores `A[i]` for `0≤i<n`.
+- Remaining leaves store the identity.
+- Parent of `v` is at `v//2`; the two children are `2v` and `2v+1`.
 
-Ví dụ `n=5` thì `S=8`. Ba lá cuối là padding và không đại diện cho phần tử thật. Với phép tổng, chúng lưu 0; với phép min, chúng lưu +∞ hoặc một biểu diễn identity phù hợp.
+For example, `n=5` gives `S=8`. The last three leaves are padding and represent no real elements. For sum, they store 0; for min, they store +∞ or an appropriate identity representation.
 
-### 12.1. Truy vấn lặp và thứ tự kết hợp
+### 12.1. Iterative Query and Combination Order
 
-Khi xử lý đoạn trên layout iterative, có thể chọn các nút phủ bằng cách nâng hai biên lên cha. Nếu phép kết hợp giao hoán như tổng, một biến kết quả là đủ. Nếu phép kết hợp không giao hoán, dùng hai bộ tích lũy:
+When processing a range on an iterative layout, covered nodes can be collected by lifting both boundaries toward parents. If the combine operation is commutative like addition, a single result variable suffices. If non-commutative, use two accumulators:
 
-Trước vòng lặp, dịch hai biên sang vùng lá bằng cách cộng `S`: `left += S`, `right += S`. Biên phải vẫn là biên loại trừ. Nếu đoạn rỗng, trả identity ngay.
+Before the loop, shift both boundaries into the leaf region by adding `S`: `left += S`, `right += S`. The right boundary remains exclusive. If the range is empty, return the identity immediately.
 
 ```text
 left_result = IDENTITY
@@ -334,24 +334,24 @@ while left < right:
 return combine(left_result, right_result)
 ```
 
-Đoạn lấy từ phía trái được nối vào cuối kết quả trái. Đoạn lấy từ phía phải được đặt vào đầu kết quả phải vì thứ tự lấy nút có thể ngược với thứ tự dữ liệu. Cuối cùng ghép kết quả trái trước kết quả phải.
+Segments taken from the left side are appended to the end of the left result. Segments taken from the right side are prepended to the start of the right result because nodes from the right may be visited in reverse order relative to the data. Finally combine left before right.
 
-### 12.2. Padding không mở rộng miền dữ liệu
+### 12.2. Padding Does Not Expand the Data Domain
 
-Mặc dù cây iterative có `S` lá, API vẫn chỉ nhận truy vấn thỏa `0≤l≤r≤n`. Không được truy vấn tới `S` chỉ vì mảng cây có đệm. Identity ở các lá đệm bảo vệ phép tổng hợp, không biến các lá đó thành phần tử thật.
+Even though the iterative tree has `S` leaves, the API still accepts only queries satisfying `0≤l≤r≤n`. Do not allow queries up to `S` merely because the tree array is padded. Identities in padding leaves protect the combine operation; they do not turn padding into real elements.
 
-## 13. Chọn cách cài đặt theo workload
+## 13. Choosing an Implementation by Workload
 
-| Nhu cầu | Cách phù hợp | Lý do |
+| Requirement | Suitable approach | Reason |
 |---|---|---|
-| Muốn hiểu rõ phân hoạch và dễ gỡ lỗi | Cây đệ quy lưu khoảng | Biên mỗi node hiển thị trực tiếp |
-| Muốn code gọn, chỉ số con tính bằng phép nhân | Cây đệ quy trên mảng `4n` | Không cần node object |
-| Muốn vòng lặp, không dùng đệ quy | Layout iterative | Lưu gọn trong mảng phẳng |
-| Mảng có n không là lũy thừa 2 | Cây đệ quy hoặc iterative padding | Cả hai đều xử lý được nếu giới hạn API theo n |
-| Phép kết hợp không giao hoán | Recursive hoặc iterative hai accumulator | Bảo toàn thứ tự trái-phải |
+| Understand partitioning clearly and debug easily | Recursive tree storing intervals | Each node's boundaries are directly visible |
+| Concise code, child indices via multiplication | Recursive tree on `4n` array | No node objects needed |
+| Iterative loops, no recursion | Iterative layout | Compact storage in a flat array |
+| Array with n not a power of 2 | Recursive tree or iterative padding | Both work as long as API validates against n |
+| Non-commutative combine | Recursive or two-accumulator iterative | Preserves left-to-right order |
 
-Cây đệ quy chia trực tiếp `[0,n)` nên có đúng `n` lá và `2n-1` nút logic. Layout iterative dễ tính chỉ số nhưng cần đệm tới `S`; vì `n≤S<2n` với `n>1`, bộ nhớ vẫn là `O(n)`.
+A recursive tree partitions `[0,n)` directly, having exactly `n` leaves and `2n-1` logical nodes. An iterative layout has simple index arithmetic but pads up to `S`; since `n≤S<2n` for `n>1`, space remains `O(n)`.
 
 ---
 
-**Điểm cần nắm:** Segment tree phân hoạch miền chỉ số gốc `[0,n)` thành các đoạn nửa mở. Nút `[l,r)` có hai con `[l,m)` và `[m,r)`, không giao nhau và hợp đúng bằng đoạn cha; khi `r-l=1`, nút là lá. Truy vấn `[ql,qr)` ghép các nút được phủ hoàn toàn, bỏ nút không giao và đi xuống khi giao một phần. Build mất `O(n)`, range query và point update mất `O(log n)`, bộ nhớ `O(n)`. Mảng không cần có kích thước lũy thừa của 2; chỉ layout iterative mới thường đệm tới lũy thừa 2. Giữ một quy ước biên, identity và thứ tự kết hợp nhất quán trong mọi thao tác để tránh bỏ sót hoặc đếm lặp phần tử.
+**Key takeaway:** A segment tree partitions the root index domain `[0,n)` into half-open ranges. Node `[l,r)` has two children `[l,m)` and `[m,r)` that are disjoint and whose union equals the parent range; when `r-l=1`, the node is a leaf. Query `[ql,qr)` combines fully covered nodes, skips disjoint nodes, and descends when partially overlapping. Build takes `O(n)`, range queries and point updates take `O(log n)`, and space is `O(n)`. Arrays need not have power-of-two sizes; only iterative layouts typically pad to a power of 2. Keep boundary conventions, identity, and combination order consistent across all operations to avoid missing or double-counting elements.

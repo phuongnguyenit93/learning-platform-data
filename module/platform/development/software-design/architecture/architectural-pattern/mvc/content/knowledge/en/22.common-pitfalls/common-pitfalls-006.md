@@ -1,47 +1,47 @@
-# Lạm dụng lớp cơ sở và thành phần dùng chung
+# Overusing Base Classes and Shared Components
 
-Khi một ứng dụng MVC có nhiều Controller, View và Model, nhóm phát triển thường muốn loại bỏ mã lặp bằng cách tạo lớp cơ sở hoặc thành phần dùng chung. Một `BaseController` có thể gom xử lý lỗi, lấy người dùng hiện tại và thêm dữ liệu chung vào View; một `BaseEntity` có thể chứa ID, thời gian tạo và người cập nhật; một fragment có thể dùng lại thanh tìm kiếm hoặc form; một `BaseService` có thể cung cấp các thao tác CRUD cho nhiều use case.
+When an MVC application has many Controllers, Views, and Models, teams often try to eliminate duplicate code by creating base classes or shared components. A `BaseController` might centralize error handling, fetch the current user, and add common data to the View; a `BaseEntity` might hold IDs, creation timestamps, and modifiers; a fragment might reuse a search bar or form; a `BaseService` might provide CRUD operations for multiple use cases.
 
-Tái sử dụng là cần thiết, nhưng trừu tượng hóa quá sớm hoặc quá rộng có thể làm kiến trúc khó hiểu hơn. Lớp con phải biết nhiều chi tiết của lớp cha, một thay đổi nhỏ ở thành phần dùng chung có thể ảnh hưởng hàng chục màn hình, và quy tắc riêng của từng use case bị ép vào một API tổng quát. Khi đó, mã lặp giảm nhưng phụ thuộc tăng.
+Reuse is necessary, yet premature or overly broad abstraction can make the architecture harder to understand. Subclasses must know too many parent details, a small change in a shared component can affect dozens of screens, and rules specific to individual use cases get forced into a generic API. Duplication drops, but coupling rises.
 
-Trong MVC, cần giữ rõ trách nhiệm: Controller điều phối request, Model bảo vệ trạng thái và quy tắc nghiệp vụ, View trình bày dữ liệu. Lớp cơ sở hoặc thành phần dùng chung chỉ có giá trị khi nó gom một trách nhiệm thực sự ổn định, có hợp đồng nhỏ và được nhiều nơi sử dụng theo cùng một cách. Nếu hai đoạn mã chỉ giống nhau về hình thức nhưng khác nhau về ý nghĩa hoặc lý do thay đổi, chúng chưa chắc nên dùng chung.
+In MVC, responsibilities must remain clear: the Controller coordinates requests, the Model protects state and business rules, and the View presents data. A base class or shared component is only valuable when it encapsulates a genuinely stable responsibility, exposes a small contract, and is used in the same way by multiple callers. If two pieces of code only look similar syntactically while differing in meaning or reason to change, they should not necessarily be shared.
 
-## Nhận diện các dạng lạm dụng thường gặp
+## Identifying Common Forms of Overuse
 
-| Dạng lạm dụng | Biểu hiện | Hệ quả |
+| Form of Overuse | Symptom | Consequence |
 |---|---|---|
-| Base Controller quá lớn | Chứa service, repository, helper, logic xác thực, mapping và xử lý lỗi cho mọi Controller | Controller con phụ thuộc ngầm và khó hiểu luồng request |
-| Kế thừa để chia sẻ vài dòng mã | Lớp con extends lớp cha chỉ để gọi một helper hoặc lấy một field | Quan hệ kiểu bị dùng sai mục đích; thay đổi lớp cha gây ảnh hưởng ngoài dự kiến |
-| Base Model/Base Entity phình to | Mọi entity phải có cùng field, trạng thái hoặc lifecycle dù miền không yêu cầu | Domain model bị ép theo persistence/framework và mang dữ liệu không liên quan |
-| Generic CRUD Service | Mọi use case bị đưa vào `create/update/delete/findAll` tổng quát | Quy tắc nghiệp vụ và quyền truy cập bị che khuất sau API chung |
-| Shared View fragment quá thông minh | Fragment tự truy cập dữ liệu, tự quyết định quyền hoặc chứa nhiều nhánh theo từng trang | View phụ thuộc ngược vào nghiệp vụ và khó tái sử dụng |
-| Shared utility thành nơi chứa mọi thứ | Một `CommonUtils` hoặc `AppHelper` có hàng chục phương thức không cùng trách nhiệm | Khó đặt tên, kiểm thử và thay đổi an toàn |
-| Abstraction dùng một lần | Interface, factory hoặc hierarchy chỉ có một implementation và không có nhu cầu thay thế rõ | Tăng số lớp và gián tiếp mà không giảm phụ thuộc |
+| Oversized Base Controller | Holds services, repositories, helpers, auth logic, mapping, and error handling for all Controllers | Child Controllers carry hidden dependencies and request flows become hard to follow |
+| Inheriting to share a few lines of code | Subclass extends parent just to call a helper or read a field | Type relationship is misused; parent changes cause unexpected impact |
+| Bloated Base Model/Base Entity | Every entity must carry the same fields, states, or lifecycles even when the domain does not require them | Domain model is forced into persistence/framework molds and carries irrelevant data |
+| Generic CRUD Service | Every use case is squeezed into generic `create/update/delete/findAll` | Business rules and access permissions are hidden behind a generic API |
+| Overly smart shared View fragment | Fragment accesses data itself, decides permissions, or contains many page-specific branches | View depends backward on business logic and becomes hard to reuse |
+| Shared utility as a catch-all | A `CommonUtils` or `AppHelper` accumulates dozens of unrelated methods | Hard to name, test, and change safely |
+| Single-use abstraction | An interface, factory, or hierarchy has only one implementation and no clear need for substitution | Increases class count and indirection without reducing coupling |
 
-Điểm chung là một thành phần được gọi là “dùng chung” chỉ vì nhiều nơi có thể truy cập nó, không phải vì các nơi đó thực sự cần cùng một hợp đồng.
+What they share is that a component is labeled "shared" merely because many places can access it, not because those places genuinely require the same contract.
 
-## Kế thừa và tái sử dụng không phải là một
+## Inheritance and Reuse Are Not the Same Thing
 
-Kế thừa mô tả quan hệ “là một” (is-a): một lớp con có thể được dùng ở nơi mong đợi lớp cha mà vẫn giữ đúng hợp đồng. Tái sử dụng mã chỉ là một lợi ích có thể có của kế thừa, không phải lý do đủ để tạo quan hệ cha–con.
+Inheritance expresses an "is-a" relationship: a subclass can be used wherever the superclass is expected while preserving its contract. Code reuse is only a possible side benefit of inheritance, not sufficient justification for creating a parent-child relationship.
 
-Ví dụ, `AdminTaskController extends BaseController` không nhất thiết có nghĩa một AdminTaskController là một loại BaseController theo mô hình miền. Có thể lớp con chỉ muốn dùng `currentUser()` hoặc `addFlashMessage()`. Khi đó, dependency qua constructor, một collaborator hoặc một abstraction nhỏ thường thể hiện ý định tốt hơn.
+For example, `AdminTaskController extends BaseController` does not necessarily mean an `AdminTaskController` is a kind of `BaseController` in the domain model. Perhaps the subclass only wants `currentUser()` or `addFlashMessage()`. In that case, constructor dependency, a collaborator, or a small abstraction expresses intent far better.
 
-### Dấu hiệu quan hệ kế thừa không đúng
+### Signs of an Improper Inheritance Relationship
 
-- Lớp con phải override phương thức của lớp cha chỉ để vô hiệu hóa hành vi không phù hợp.
-- Lớp cha có nhiều hook như `beforeCreate`, `afterCreate`, `prepareAdminModel`, `configureForMobile` vì mỗi lớp con cần một biến thể khác nhau.
-- Phương thức lớp cha có hành vi phụ thuộc vào field protected mà lớp con tự thay đổi.
-- Lớp con không thể dùng ở nơi cần lớp cha mà không gây bất ngờ.
-- Lớp cha thay đổi vì nhiều lý do không liên quan đến nhau.
-- Muốn hiểu một hành động phải đọc cả lớp cha, lớp con và nhiều lớp trung gian.
+- Subclasses have to override parent methods just to disable inappropriate behavior.
+- The parent class has many hooks like `beforeCreate`, `afterCreate`, `prepareAdminModel`, or `configureForMobile` because each subclass needs a different variant.
+- Parent methods rely on `protected` fields that subclasses mutate on their own.
+- Subclasses cannot substitute for the parent without causing surprises.
+- The parent class changes for many unrelated reasons.
+- Understanding one action requires reading the parent class, subclass, and multiple intermediate classes.
 
-Đây là các dấu hiệu vi phạm hoặc làm suy yếu nguyên tắc thay thế Liskov (LSP), tính đóng gói và phân chia trách nhiệm. Không phải mọi override đều sai; vấn đề là lớp con có giữ được hợp đồng mà lớp cha công bố hay không.
+These are signs of violating or weakening the Liskov Substitution Principle (LSP), encapsulation, and separation of responsibilities. Not every override is wrong; the issue is whether the subclass upholds the contract published by the parent class.
 
-## Base Controller biến thành nơi chứa mọi logic
+## Base Controller Turning into a Dumping Ground for Logic
 
-Một mẫu dễ gặp trong ứng dụng Spring MVC là tạo `BaseController` để các Controller kế thừa. Ban đầu lớp này chỉ có một helper nhỏ, sau đó lần lượt thêm repository, user service, permission service, mapper, message source, audit service và nhiều phương thức protected.
+A pattern often seen in Spring MVC apps is creating a `BaseController` for Controllers to extend. Initially it holds one small helper, then gradually adds repositories, user services, permission services, mappers, message sources, audit services, and numerous protected methods.
 
-Ví dụ thiết kế có vấn đề:
+Example of a problematic design:
 
 ```java
 public abstract class BaseController {
@@ -79,15 +79,15 @@ public class TaskController extends BaseController {
 }
 ```
 
-Lớp con có quyền truy cập mọi field `protected`, nên có thể truy vấn database hoặc gọi permission service tùy ý. Dependency thật của `TaskController` bị ẩn trong lớp cha. Một Controller chỉ cần đọc danh sách công việc lại kế thừa cả audit và user repository. Khi `prepareCommonModel()` thay đổi, nhiều trang có thể bị ảnh hưởng dù chúng không cần dữ liệu mới.
+Subclasses have access to all `protected` fields, so they can query the database or call the permission service at will. The true dependencies of `TaskController` are hidden in the parent class. A Controller that only needs to read a task list ends up inheriting audit and user repositories too. Whenever `prepareCommonModel()` changes, many pages can be affected even if they do not need the new data.
 
-Field injection còn làm dependency khó thấy trong constructor và khó tạo test độc lập. Việc truy cập trực tiếp `SecurityContextHolder` trong lớp cha cũng gắn Controller với một cách xác thực cụ thể.
+Field injection also hides dependencies from constructors and makes isolated testing harder. Accessing `SecurityContextHolder` directly in the parent class also ties Controllers to one specific authentication mechanism.
 
-### Chia sẻ theo trách nhiệm thay vì kế thừa
+### Sharing by Responsibility Instead of Inheritance
 
-Nếu nhiều trang cần dữ liệu hiển thị chung, hãy tạo một thành phần có hợp đồng hẹp để cung cấp đúng dữ liệu đó. Nếu cần thông tin người dùng hiện tại, lấy principal ở ranh giới bảo mật hoặc dùng một abstraction chuyên trách. Nếu cần xử lý lỗi HTTP, dùng `@ControllerAdvice`. Nếu cần kiểm tra quyền, đặt chính sách ở application/domain layer hoặc method security theo đúng phạm vi.
+If multiple pages need shared display data, create a component with a narrow contract to provide that exact data. If current user information is needed, obtain the principal at the security boundary or use a dedicated abstraction. If HTTP error handling is needed, use `@ControllerAdvice`. If permission checks are needed, place policies in the application/domain layer or use method security within the appropriate scope.
 
-Ví dụ Controller khai báo dependency rõ ràng:
+Example Controller declaring dependencies explicitly:
 
 ```java
 @Controller
@@ -114,13 +114,13 @@ public class TaskController {
 }
 ```
 
-`TaskPageDataProvider` chỉ nên tồn tại nếu dữ liệu chung thực sự có một ý nghĩa và cách tính ổn định. Nếu mỗi trang cần dữ liệu khác nhau, hãy để từng query/use case trả đúng dữ liệu trang đó thay vì tạo một provider tổng hợp ngày càng lớn.
+`TaskPageDataProvider` should exist only if the shared data genuinely has a single stable meaning and calculation. If each page needs different data, let each query/use case return the right data for that page rather than building a growing catch-all provider.
 
-## Lạm dụng BaseEntity và lớp cơ sở trong Domain Model
+## Overusing BaseEntity and Base Classes in the Domain Model
 
-Một `BaseEntity` có thể hữu ích khi nhiều entity thực sự chia sẻ cùng một khái niệm định danh hoặc metadata lifecycle. Nhưng nếu mọi class đều phải kế thừa một lớp cơ sở chỉ vì muốn dùng chung `createdAt`, `updatedAt`, `tenantId`, `version`, `softDeleted`, `createdBy`, `updatedBy` và nhiều field khác, mô hình miền có thể bị ép theo cách lưu trữ.
+A `BaseEntity` can be useful when multiple entities genuinely share the same identity concept or lifecycle metadata. However, if every class must inherit a base class merely to share `createdAt`, `updatedAt`, `tenantId`, `version`, `softDeleted`, `createdBy`, `updatedBy`, and other fields, the domain model may be forced into storage patterns.
 
-Ví dụ:
+Example:
 
 ```java
 @MappedSuperclass
@@ -140,27 +140,27 @@ public abstract class BaseEntity {
 }
 ```
 
-Không phải mọi entity đều có lifecycle giống nhau. Một `Money` hoặc `EmailAddress` là value object, không cần ID hay audit field. Một bản ghi cấu hình có thể không hỗ trợ soft delete. Một entity chỉ thuộc một tenant có thể không cần `tenantId` công khai trong mọi thao tác. Khi kế thừa BaseEntity quá rộng, code có thể vô tình cung cấp setter hoặc trạng thái không có ý nghĩa với một số đối tượng.
+Not every entity has the same lifecycle. A `Money` or `EmailAddress` is a value object and needs neither IDs nor audit fields. A configuration record might not support soft delete. An entity belonging to a single tenant might not need `tenantId` exposed on every operation. Inheriting an overly broad `BaseEntity` can inadvertently expose setters or states meaningless to some objects.
 
-### Khi nào lớp cơ sở là hợp lý?
+### When Is a Base Class Reasonable?
 
-Lớp cơ sở có thể phù hợp khi:
+A base class may be appropriate when:
 
-- quan hệ cha–con phản ánh đúng khái niệm miền hoặc hợp đồng kỹ thuật;
-- mọi lớp con cần cùng một invariant và cùng semantics;
-- hành vi chung ổn định, ít phụ thuộc vào chi tiết lớp con;
-- lớp cha có API nhỏ và không bắt lớp con biết field nội bộ;
-- các lớp con có thể thay thế lớp cha mà không thay đổi kết quả mong đợi.
+- the parent-child relationship accurately reflects a domain concept or technical contract;
+- all subclasses require the exact same invariants and semantics;
+- shared behavior is stable and depends little on subclass specifics;
+- the parent exposes a small API and does not force subclasses to know internal fields;
+- subclasses can substitute for the parent without altering expected outcomes.
 
-Ví dụ, một nhóm entity persistence có thể dùng `@MappedSuperclass` cho ID và optimistic version nếu mọi entity trong nhóm đều có cùng semantics. Tuy nhiên, audit metadata có thể được xử lý bằng auditing listener hoặc embedded value object; soft delete và tenant scoping cần được thiết kế theo yêu cầu thật của miền và persistence.
+For example, a group of persistence entities might use `@MappedSuperclass` for IDs and optimistic versions if every entity in that group shares the same semantics. Still, audit metadata can be handled by an auditing listener or embedded value object; soft delete and tenant scoping must be designed around genuine domain and persistence requirements.
 
-Không đưa tất cả field kỹ thuật vào một lớp chỉ để tránh lặp vài annotation. Một vài dòng mapping lặp lại có thể ít tốn kém hơn một hierarchy sai.
+Do not put all technical fields into one class just to avoid repeating a few annotations. A few repeated mapping lines can cost far less than a flawed hierarchy.
 
-## Generic CRUD Service che khuất use case
+## Generic CRUD Services Obscure Use Cases
 
-Một `BaseCrudService<T, ID>` thường cung cấp `create`, `update`, `delete`, `findById` và `findAll`. Mẫu này có thể phù hợp cho dữ liệu quản trị đơn giản, nhưng dễ trở thành vấn đề khi được dùng làm nền cho mọi chức năng nghiệp vụ.
+A `BaseCrudService<T, ID>` typically provides `create`, `update`, `delete`, `findById`, and `findAll`. This pattern can suit simple administrative data, yet easily becomes a problem when used as the foundation for all business features.
 
-Ví dụ:
+Example:
 
 ```java
 public abstract class BaseCrudService<T, ID> {
@@ -182,11 +182,11 @@ public abstract class BaseCrudService<T, ID> {
 }
 ```
 
-`update()` không cho biết trường nào được phép sửa, ai được sửa, trạng thái nào cho phép thay đổi hoặc cần phát sự kiện gì. `delete()` có thể bỏ qua quy tắc hủy đơn hàng, khóa tài khoản, lưu audit hoặc kiểm tra phụ thuộc. API tổng quát tạo cảm giác tái sử dụng nhưng không diễn đạt use case.
+`update()` gives no clue which fields are editable, who is allowed to edit, which states allow modification, or what events must be emitted. `delete()` can bypass order cancellation rules, account locking, audit logging, or dependency checks. A generic API gives the illusion of reuse while failing to express use cases.
 
-### Tách use case có ý nghĩa nghiệp vụ
+### Extracting Meaningful Business Use Cases
 
-Thay vì một `update()` chung, hãy tạo hành vi như `ChangeTaskTitle`, `AssignTask`, `CompleteTask` hoặc `CancelOrder`. Application service tải aggregate, kiểm tra actor/quyền, gọi hành vi Model và lưu thay đổi trong transaction.
+Instead of a generic `update()`, create behaviors such as `ChangeTaskTitle`, `AssignTask`, `CompleteTask`, or `CancelOrder`. The application service loads the aggregate, checks the actor/permissions, calls the Model behavior, and saves changes in a transaction.
 
 ```java
 @Service
@@ -212,47 +212,47 @@ public class CompleteTaskService implements CompleteTaskUseCase {
 }
 ```
 
-Repository abstraction vẫn có thể dùng chung theo hợp đồng persistence. Điều cần tránh là dùng một CRUD superclass để thay thế các quyết định nghiệp vụ khác nhau. Nếu nhiều thao tác thật sự có cùng semantics, có thể dùng helper nội bộ hoặc generic repository ở tầng phù hợp mà không làm mất tên use case.
+Repository abstractions can still be shared along persistence contracts. What should be avoided is using a CRUD superclass to replace distinct business decisions. If multiple operations genuinely share semantics, internal helpers or generic repositories can be used at the appropriate layer without losing use case names.
 
-## Thành phần View dùng chung quá lớn
+## Oversized Shared View Components
 
-Trong ứng dụng server-side MVC, fragment/template component giúp tái sử dụng header, navigation, form field, pagination hoặc thông báo. Vấn đề xuất hiện khi một fragment nhận quá nhiều cờ và tự quyết định dữ liệu hoặc nghiệp vụ cho mọi trang.
+In server-side MVC applications, fragments/template components help reuse headers, navigation, form fields, pagination, or notifications. Problems arise when a fragment takes too many flags and decides data or business rules for every page.
 
-Ví dụ fragment khó bảo trì:
+Example of a hard-to-maintain fragment:
 
 ```html
 <div th:fragment="taskPanel(task, admin, compact, showOwner, allowEdit, showBilling)">
-  <!-- Nhiều nhánh điều kiện cho từng loại màn hình -->
+  <!-- Many conditional branches for each screen type -->
 </div>
 ```
 
-Nếu fragment có hàng loạt tham số boolean, rất khó biết tổ hợp nào hợp lệ. `admin=true` có thể làm hiện nút, `allowEdit=true` có thể ẩn nút khác, còn `showBilling` lại truy cập một object chỉ có ở trang quản trị. Fragment đã trở thành một component đa mục đích không có hợp đồng rõ.
+When a fragment has a string of boolean parameters, it becomes very hard to know which combinations are valid. `admin=true` might show a button, `allowEdit=true` might hide another, while `showBilling` accesses an object that only exists on the admin page. The fragment has turned into a multi-purpose component with no clear contract.
 
-### Chia fragment theo trách nhiệm trình bày
+### Splitting Fragments by Presentation Responsibility
 
-Tách các phần có ý nghĩa độc lập như:
+Separate independently meaningful parts such as:
 
-- `page-header`: tiêu đề và breadcrumb;
-- `form-field`: label, input và lỗi validation;
-- `pagination`: liên kết trang dựa trên page metadata;
-- `flash-messages`: thông báo tạm;
-- `task-status-badge`: hiển thị trạng thái đã được chuẩn hóa.
+- `page-header`: title and breadcrumb;
+- `form-field`: label, input, and validation errors;
+- `pagination`: page links based on page metadata;
+- `flash-messages`: temporary notifications;
+- `task-status-badge`: displaying an already-normalized status.
 
-Fragment nhận dữ liệu cần thiết qua tham số hoặc model attribute rõ ràng. Nó không gọi repository, không tự lấy principal từ security context và không quyết định quyền truy cập. Controller/use case cung cấp dữ liệu và quyền hiển thị; endpoint vẫn kiểm tra quyền khi nhận hành động.
+A fragment receives needed data via explicit parameters or model attributes. It does not call repositories, fetch principals from the security context itself, or decide access permissions. Controllers/use cases provide data and display permissions; endpoints still verify permissions upon receiving actions.
 
-Một fragment có thể nhận `canEdit` để ẩn/hiện nút, nhưng đó chỉ là quyết định trình bày. Không được xem cờ này là kiểm soát truy cập. Người dùng vẫn có thể gọi endpoint trực tiếp.
+A fragment can accept `canEdit` to show or hide a button, yet that is purely a presentation decision. Never treat that flag as access control. Users can still invoke endpoints directly.
 
-### Tránh fragment gắn với một trang cụ thể
+### Avoiding Fragments Coupled to a Specific Page
 
-Nếu fragment dùng các biến toàn cục hoặc tên attribute ngầm như `currentProject`, `selectedOrder`, `adminMode`, nó phụ thuộc vào trang gọi và khó tái sử dụng. Hãy truyền dữ liệu qua contract tường minh. Khi hai màn hình cần cách trình bày gần giống nhưng dữ liệu/ý nghĩa khác nhau, có thể tạo hai fragment nhỏ thay vì một fragment với nhiều cờ.
+If a fragment relies on global variables or implicit attribute names such as `currentProject`, `selectedOrder`, or `adminMode`, it depends on the calling page and becomes hard to reuse. Pass data via explicit contracts. When two screens need nearly identical presentation but differ in data or meaning, two small fragments are often better than one fragment loaded with flags.
 
-## Shared utility trở thành God Object
+## Shared Utilities Becoming God Objects
 
-Các lớp `CommonUtils`, `ApplicationHelper`, `BaseManager` hoặc `GlobalContext` thường bắt đầu với vài hàm nhỏ rồi dần tích tụ logic không liên quan. Một lớp có thể vừa format ngày, đọc principal, gọi repository, gửi email, tạo URL, kiểm tra quyền và ghi audit.
+Classes like `CommonUtils`, `ApplicationHelper`, `BaseManager`, or `GlobalContext` often start with a few small functions and gradually accumulate unrelated logic. One class may format dates, read principals, call repositories, send emails, generate URLs, check permissions, and record audits.
 
-Đây là dấu hiệu vi phạm Single Responsibility Principle (SRP): lớp có nhiều lý do để thay đổi. Nó cũng làm dependency khó quan sát vì bất kỳ phần nào cũng có thể gọi helper toàn cục.
+This is a sign of violating the Single Responsibility Principle (SRP): the class has many reasons to change. It also obscures dependencies because any part of the app can invoke the global helper.
 
-Thay vì:
+Instead of:
 
 ```java
 CommonUtils.currentUser();
@@ -261,7 +261,7 @@ CommonUtils.saveAudit(event);
 CommonUtils.sendNotification(message);
 ```
 
-Hãy đặt hành vi vào thành phần có tên theo trách nhiệm:
+Place behavior into components named after their responsibility:
 
 ```java
 currentActorProvider.currentActor();
@@ -270,13 +270,13 @@ auditRecorder.record(event);
 notificationSender.send(message);
 ```
 
-Không nhất thiết tạo interface cho mọi helper. Một class `DateFormatter` thuần có thể là final class với phương thức tĩnh hoặc instance đơn giản. Interface phù hợp khi cần thay implementation, cô lập phụ thuộc ngoài hoặc xác định một port của application layer.
+You do not need an interface for every helper. A pure `DateFormatter` class can be a `final` class with static or simple instance methods. Interfaces are appropriate when swapping implementations, isolating external dependencies, or defining an application-layer port.
 
-## Chọn composition thay cho inheritance
+## Choosing Composition Over Inheritance
 
-Composition nghĩa là một đối tượng dùng một collaborator để thực hiện một trách nhiệm. Nó thường phù hợp khi mục tiêu là chia sẻ hành vi mà không khẳng định quan hệ kiểu cha–con.
+Composition means an object uses a collaborator to carry out a responsibility. It is usually appropriate when the goal is sharing behavior without asserting a parent-child type relationship.
 
-Ví dụ, thay vì để nhiều Controller kế thừa `BaseController` để lấy thông tin actor, có thể inject một abstraction:
+For instance, instead of having multiple Controllers extend `BaseController` to retrieve actor info, inject an abstraction:
 
 ```java
 public interface CurrentActorProvider {
@@ -303,40 +303,40 @@ public class SpringSecurityCurrentActorProvider
 }
 ```
 
-Controller hoặc application adapter nhận provider qua constructor. Trong nhiều use case, truyền `UserId`/`ActorContext` tường minh vào command còn rõ hơn việc service tự truy cập provider. `CurrentActorProvider` phù hợp ở ranh giới nơi cần chuyển context framework thành dữ liệu ứng dụng; không nên biến nó thành cách truy cập ngầm ở mọi tầng.
+Controllers or application adapters receive the provider through their constructor. In many use cases, passing `UserId`/`ActorContext` explicitly into commands is even clearer than having services look up the provider themselves. `CurrentActorProvider` fits at the boundary where framework context must be converted into application data; do not turn it into an implicit lookup across every layer.
 
-Composition có một số lợi ích:
+Composition offers several benefits:
 
-- dependency được khai báo qua constructor và dễ nhìn thấy;
-- mỗi collaborator có thể được kiểm thử riêng;
-- một hành vi có thể được dùng ở nhiều lớp không cùng hierarchy;
-- thay đổi một collaborator ít ảnh hưởng đến quan hệ kiểu;
-- có thể kết hợp các implementation khác nhau theo cấu hình.
+- dependencies are declared via constructors and remain visible;
+- each collaborator can be tested independently;
+- a behavior can be used across classes in unrelated hierarchies;
+- changing one collaborator has minimal impact on type relationships;
+- different implementations can be combined via configuration.
 
-Tuy nhiên, composition cũng có chi phí: quá nhiều object nhỏ hoặc wrapper không có ý nghĩa sẽ làm luồng gọi khó theo dõi. Chỉ tách collaborator khi nó đại diện cho một trách nhiệm hoặc ranh giới phụ thuộc rõ.
+However, composition also has costs: too many tiny objects or meaningless wrappers make call flows hard to trace. Only extract a collaborator when it represents a clear responsibility or dependency boundary.
 
-## Dùng cơ chế framework cho cross-cutting concern
+## Using Framework Mechanisms for Cross-Cutting Concerns
 
-Một số hành vi thường bị đưa vào Base Controller vì nhiều endpoint cùng cần. Spring MVC/Spring Security cung cấp cơ chế chuyên biệt hơn:
+Some behaviors end up in a Base Controller because many endpoints need them. Spring MVC/Spring Security provide more specialized mechanisms:
 
-| Nhu cầu dùng chung | Cơ chế phù hợp có thể dùng | Điều cần tránh |
+| Shared Need | Suitable Mechanism | What to Avoid |
 |---|---|---|
-| Ánh xạ exception thành HTTP response | `@ControllerAdvice`, `@ExceptionHandler` | Mỗi Controller tự catch mọi exception giống nhau |
-| Xác thực và bảo vệ endpoint | Spring Security filter chain, method security | Base Controller tự kiểm tra token bằng code lặp |
-| Ghi nhận request/correlation ID | Servlet Filter, observation/tracing | Mọi Controller tự tạo ID và ghi log |
-| Xử lý tham số chung | `HandlerMethodArgumentResolver` hoặc `@ModelAttribute` phù hợp | Đọc request parameter ở nhiều lớp cha |
-| Validation đầu vào | Bean Validation, validator chuyên biệt | Base Controller chứa mọi điều kiện validation |
-| Transaction | `@Transactional` ở application service hoặc ranh giới phù hợp | Controller tự mở/đóng transaction |
-| Audit | Application event, audit service hoặc interceptor phù hợp | Mọi lớp con gọi một phương thức protected không rõ semantics |
-| Dữ liệu trình bày chung | View component/fragment với contract rõ | Một `prepareModel()` truy vấn nhiều nguồn cho mọi trang |
+| Mapping exceptions to HTTP responses | `@ControllerAdvice`, `@ExceptionHandler` | Every Controller catching the same exceptions repeatedly |
+| Endpoint authentication and protection | Spring Security filter chain, method security | Base Controller repeating token checks |
+| Recording request/correlation IDs | Servlet Filter, observation/tracing | Every Controller generating IDs and logging manually |
+| Handling common parameters | `HandlerMethodArgumentResolver` or appropriate `@ModelAttribute` | Reading request parameters across multiple parent classes |
+| Input validation | Bean Validation, dedicated validators | Base Controller holding all validation conditions |
+| Transactions | `@Transactional` on application services or appropriate boundaries | Controllers opening/closing transactions manually |
+| Auditing | Application events, audit service, or appropriate interceptors | Subclasses calling a protected method with unclear semantics |
+| Shared presentation data | View components/fragments with explicit contracts | A single `prepareModel()` querying multiple sources for every page |
 
-Framework hook cũng cần dùng có chủ đích. Không chuyển toàn bộ logic vào interceptor hoặc advice chỉ để tránh Controller. Một cross-cutting concern nên được đặt ở đúng ranh giới và giữ phạm vi nhỏ.
+Framework hooks must also be used intentionally. Do not move all logic into interceptors or advice merely to keep Controllers empty. A cross-cutting concern belongs at the right boundary and should remain narrowly scoped.
 
-## Không biến interface dùng chung thành hợp đồng quá rộng
+## Do Not Turn Shared Interfaces into Overly Broad Contracts
 
-Lạm dụng không chỉ xảy ra với class cha. Một interface như `BaseCrudOperations<T>` có thể ép mọi service phải hỗ trợ `delete`, `findAll` hoặc `update`, dù một số aggregate không được xóa hoặc không có danh sách không phân trang.
+Overuse does not happen only with parent classes. An interface like `BaseCrudOperations<T>` can force every service to support `delete`, `findAll`, or `update`, even when certain aggregates must never be deleted or have no unpaginated list.
 
-Theo Interface Segregation Principle (ISP), client không nên phụ thuộc vào những phương thức nó không cần. Có thể tách các capability nhỏ hoặc định nghĩa port theo use case:
+Following the Interface Segregation Principle (ISP), clients should not depend on methods they do not use. Split small capabilities or define ports per use case:
 
 ```java
 public interface FindTaskDetails {
@@ -348,167 +348,167 @@ public interface SaveTask {
 }
 ```
 
-Không cần tách interface chỉ để có nhiều file. Hãy bắt đầu từ nhu cầu của client và ranh giới kiến trúc. Một interface nhỏ có ý nghĩa tốt hơn một interface tổng quát mà implementation phải ném `UnsupportedOperationException` cho một nửa phương thức.
+Do not split interfaces merely to create more files. Start from client needs and architectural boundaries. A small, meaningful interface is better than a generic interface whose implementations throw `UnsupportedOperationException` for half its methods.
 
-## Phân biệt trùng lặp thực sự với sự giống nhau tình cờ
+## Distinguishing True Duplication from Coincidental Similarity
 
-Hai đoạn code có thể giống nhau về cú pháp nhưng khác nhau về lý do thay đổi. Ví dụ:
+Two pieces of code may look identical syntactically while differing in their reasons to change. For example:
 
-- form tạo công việc và form tạo hóa đơn đều có trường `title`, nhưng quy tắc validation và lifecycle khác nhau;
-- hai Controller đều trả View tên `detail`, nhưng một trang có quyền xem theo owner còn trang kia theo tenant;
-- hai entity đều có `createdAt`, nhưng một giá trị là thời điểm tạo bản ghi kỹ thuật, giá trị kia là thời điểm nghiệp vụ phát sinh;
-- hai service đều có phương thức `delete`, nhưng một bên xóa bản nháp, bên kia phải hủy hợp đồng và phát sự kiện.
+- a task creation form and an invoice creation form both have a `title` field, yet validation rules and lifecycles differ;
+- two Controllers both return a View named `detail`, yet one authorizes by owner and the other by tenant;
+- two entities both have `createdAt`, yet one records technical insertion time while the other records business origination time;
+- two services both have a `delete` method, yet one deletes a draft while the other cancels a contract and emits events.
 
-Nếu gộp quá sớm, abstraction phải thêm tham số, cờ hoặc hook để xử lý khác biệt. Đây thường là dấu hiệu các khái niệm không thực sự chung.
+Merging too early forces the abstraction to add parameters, flags, or hooks to handle differences. That is usually a sign that the concepts are not genuinely shared.
 
-Một quy tắc hữu ích là chờ đến khi có vài trường hợp thực tế và hiểu rõ điều gì ổn định trước khi tạo abstraction. Tuy nhiên, không cần chờ lặp lại một lỗ hổng bảo mật hoặc logic nguy hiểm mới tách thành phần; các chính sách cần thống nhất như kiểm tra quyền hoặc mã hóa dữ liệu nên được tập trung sớm khi hợp đồng đã rõ.
+A useful guideline is waiting until there are a few real cases and you understand what is stable before creating an abstraction. However, do not wait for a security vulnerability or dangerous logic to be duplicated before centralizing it; policies that must stay uniform—such as permission checks or data encryption—should be centralized early once the contract is clear.
 
-## Đánh giá abstraction trước khi tạo
+## Evaluating an Abstraction Before Creating It
 
-Trước khi tạo lớp cơ sở, component dùng chung hoặc helper, hãy trả lời:
+Before creating a base class, shared component, or helper, answer:
 
-1. **Cùng ý nghĩa hay chỉ giống cú pháp?** Các nơi sử dụng có cùng quy tắc và cùng lý do thay đổi không?
-2. **Hợp đồng ổn định là gì?** Người dùng thành phần cần biết điều gì và không cần biết điều gì?
-3. **Có quan hệ is-a thực sự không?** Nếu không, composition có diễn đạt tốt hơn không?
-4. **Có thể thay thế không?** Lớp con/implementation có giữ cùng semantics và invariant không?
-5. **Ai sở hữu dữ liệu?** Thành phần dùng chung có đang truy cập ngầm repository, request, session hoặc global state không?
-6. **Có nhiều lý do thay đổi không?** Thành phần có đang gom presentation, nghiệp vụ, persistence và security không?
-7. **Phạm vi ảnh hưởng là gì?** Một thay đổi có thể làm hỏng bao nhiêu Controller/View/use case?
-8. **Có thể kiểm thử độc lập không?** Có thể tạo instance với dependency rõ ràng và xác minh hành vi không?
-9. **Có cơ chế framework phù hợp không?** Filter, interceptor, advice, validator hoặc component có giải quyết đúng ranh giới không?
-10. **Chi phí abstraction có thấp hơn lợi ích không?** Một vài dòng lặp có thể dễ hiểu hơn hierarchy tổng quát.
+1. **Same meaning or just similar syntax?** Do call sites share the same rules and reasons to change?
+2. **What is the stable contract?** What do callers need to know, and what should stay hidden?
+3. **Is there a genuine is-a relationship?** If not, would composition express it better?
+4. **Is it substitutable?** Do subclasses/implementations preserve the same semantics and invariants?
+5. **Who owns the data?** Is the shared component implicitly accessing repositories, requests, sessions, or global state?
+6. **Are there multiple reasons to change?** Is the component bundling presentation, business logic, persistence, and security?
+7. **What is the blast radius?** How many Controllers/Views/use cases could a single change break?
+8. **Can it be tested independently?** Can you instantiate it with explicit dependencies and verify behavior?
+9. **Is there an appropriate framework mechanism?** Could a filter, interceptor, advice, validator, or component solve it at the right boundary?
+10. **Is the cost of abstraction lower than its benefit?** A few duplicated lines can be easier to follow than a generic hierarchy.
 
-## Refactor Base Controller phình to
+## Refactoring a Bloated Base Controller
 
-Không cần viết lại toàn bộ ứng dụng trong một lần. Có thể giảm phụ thuộc theo từng nhóm:
+You do not have to rewrite the entire application at once. You can reduce dependencies incrementally by group:
 
-1. **Lập danh sách field và phương thức được lớp con dùng.** Phân biệt helper trình bày, truy cập security, repository, audit và logic nghiệp vụ.
-2. **Đưa dependency ngầm ra constructor.** Trước hết chuyển field injection sang constructor injection để nhìn rõ Controller thực sự cần gì.
-3. **Tách cross-cutting concern.** Chuyển exception mapping sang `@ControllerAdvice`, authentication sang Spring Security, request correlation sang filter/observation.
-4. **Tạo collaborator nhỏ cho phần thực sự dùng chung.** Ví dụ `TaskPageDataProvider` hoặc `CurrentActorProvider`, với contract cụ thể.
-5. **Chuyển quy tắc vào use case/Model.** Controller chỉ parse request, tạo command, gọi use case và chọn response.
-6. **Thu hẹp lớp cha.** Nếu lớp cha chỉ còn một hợp đồng thực sự ổn định, cân nhắc giữ; nếu không, xóa hierarchy sau khi các client đã chuyển.
-7. **Kiểm thử từng route bị ảnh hưởng.** Bao gồm response, quyền truy cập, model attribute, validation, lỗi và redirect.
+1. **List fields and methods used by subclasses.** Separate presentation helpers, security access, repositories, auditing, and business logic.
+2. **Expose hidden dependencies via constructors.** First convert field injection to constructor injection so it is clear what each Controller actually needs.
+3. **Extract cross-cutting concerns.** Move exception mapping to `@ControllerAdvice`, authentication to Spring Security, and request correlation to filters/observation.
+4. **Create small collaborators for genuinely shared parts.** For example `TaskPageDataProvider` or `CurrentActorProvider`, with concrete contracts.
+5. **Move rules into use cases/Model.** Controllers only parse requests, build commands, invoke use cases, and choose responses.
+6. **Shrink the parent class.** If the parent still has one genuinely stable contract, consider keeping it; otherwise remove the hierarchy once all clients have migrated.
+7. **Test every affected route.** Include responses, access permissions, model attributes, validation, errors, and redirects.
 
-### Tránh thay Base Controller bằng một God Service
+### Avoid Replacing a Base Controller with a God Service
 
-Một refactor thất bại thường chỉ chuyển `BaseController` thành `CommonControllerService` có hàng chục phương thức. Đổi tên không làm trách nhiệm nhỏ hơn. Hãy chia theo capability và use case; mỗi collaborator nên có một mục đích dễ giải thích.
+A failed refactor often simply turns `BaseController` into a `CommonControllerService` with dozens of methods. Renaming does not shrink responsibility. Split by capability and use case; each collaborator should have an easily explained purpose.
 
-## Refactor Shared View Component
+## Refactoring Shared View Components
 
-Với fragment hoặc component dùng chung:
+For shared fragments or components:
 
-1. Liệt kê tất cả tham số, cờ và model attribute mà component đọc.
-2. Xác định phần nào là trình bày thuần, phần nào đang truy cập nghiệp vụ hoặc persistence.
-3. Chuyển truy vấn và quyết định quyền ra Controller/use case.
-4. Định nghĩa input/output rõ ràng cho fragment.
-5. Tách component theo trách nhiệm như form field, pagination, status badge hoặc navigation.
-6. Giữ component có thể render bằng dữ liệu giả nhỏ trong test.
-7. Kiểm tra các trang sử dụng sau khi thay đổi để phát hiện CSS, accessibility và behavior bị ảnh hưởng.
+1. List all parameters, flags, and model attributes the component reads.
+2. Identify what is purely presentational versus what is accessing business logic or persistence.
+3. Move queries and permission decisions out to Controllers/use cases.
+4. Define explicit inputs/outputs for the fragment.
+5. Split components by responsibility such as form field, pagination, status badge, or navigation.
+6. Keep components renderable with small fixture data in tests.
+7. Inspect all pages using the component after changes to catch affected CSS, accessibility, and behavior.
 
-Nếu hai fragment khác nhau ở hầu hết nhánh điều kiện, hãy cân nhắc tách chúng. Trùng một vài dòng markup thường rẻ hơn một component có hàng chục cờ.
+If two fragments differ across almost every conditional branch, consider splitting them. Duplicating a few lines of markup is usually cheaper than a component with a dozen flags.
 
-## Kiểm thử để phát hiện tác động lan truyền
+## Testing to Catch Ripple Effects
 
-Thành phần dùng chung cần test hợp đồng của chính nó và kiểm tra một số client tiêu biểu. Không nhất thiết test lại mọi dòng code của mọi lớp con, nhưng phải kiểm tra các biến thể quan trọng.
+Shared components need tests for their own contract plus checks on representative clients. You do not necessarily have to retest every line of every subclass, but key variants must be covered.
 
-| Thành phần | Unit/contract test | Kiểm thử tích hợp hoặc regression |
+| Component | Unit/Contract Test | Integration or Regression Test |
 |---|---|---|
-| Base class hợp lệ | Hợp đồng chung và hành vi mặc định | Một số lớp con đại diện giữ đúng semantics |
-| Shared service | Input/output, lỗi, giới hạn và side effect | Use case thực tế gọi đúng collaborator |
-| View fragment | Tham số, trạng thái rỗng, escape và nhánh trình bày | Các trang chính render đúng sau refactor |
-| `@ControllerAdvice` | Ánh xạ lỗi và response schema | Endpoint trả đúng status/body cho lỗi đại diện |
-| Security/interceptor | Chính sách và phạm vi áp dụng | Route công khai, route bảo vệ và route ngoại lệ |
-| BaseEntity/mapping | Invariant và mapping cần thiết | Persistence, auditing, optimistic locking và migration |
+| Legitimate base class | Shared contract and default behavior | Representative subclasses preserve semantics |
+| Shared service | Input/output, errors, boundaries, and side effects | Real use cases call collaborators properly |
+| View fragment | Parameters, empty states, escaping, and display branches | Key pages render accurately after refactor |
+| `@ControllerAdvice` | Error mapping and response schema | Endpoints return expected status/body for representative errors |
+| Security/interceptor | Policies and scope of application | Public routes, protected routes, and exception routes |
+| BaseEntity/mapping | Invariants and required mappings | Persistence, auditing, optimistic locking, and migrations |
 
-### Kiểm thử contract cho lớp cha
+### Contract Testing for Parent Classes
 
-Nếu vẫn cần một abstract base class, có thể viết test contract dùng chung cho các implementation để xác minh chúng tuân thủ cùng quy tắc. Test cần tập trung vào API công khai và semantics, không kiểm tra protected field hoặc thứ tự gọi nội bộ.
+If an abstract base class is still needed, you can write shared contract tests for implementations to verify they obey the same rules. Tests should target public APIs and semantics rather than inspecting `protected` fields or internal call ordering.
 
-Nếu các lớp con liên tục phải override để bỏ qua test contract, đó là tín hiệu hierarchy không còn phù hợp. Hãy cân nhắc composition hoặc chia interface theo capability.
+If subclasses constantly have to override tests to skip contract checks, that is a signal the hierarchy no longer fits. Consider composition or splitting interfaces by capability.
 
-### Kiểm thử hồi quy cho Controller và View
+### Regression Testing for Controllers and Views
 
-Khi thay `BaseController`, kiểm tra tối thiểu:
+When replacing `BaseController`, verify at minimum:
 
-- route và HTTP method vẫn như hợp đồng;
-- request binding và validation vẫn đúng;
-- model attribute cần cho template vẫn có;
-- authentication/authorization không bị nới lỏng;
-- business rejection và technical error được ánh xạ đúng;
-- redirect và flash message vẫn hoạt động;
-- template không phụ thuộc vào attribute ngầm đã bị bỏ.
+- routes and HTTP methods still match contracts;
+- request binding and validation remain accurate;
+- model attributes required by templates are still present;
+- authentication/authorization has not been weakened;
+- business rejections and technical errors map properly;
+- redirects and flash messages still work;
+- templates do not rely on removed implicit attributes.
 
-Một test chỉ xác minh trang trả 200 có thể bỏ sót việc dữ liệu quan trọng không còn trong model hoặc nút hành động bị hiển thị sai.
+A test that only checks a page returns 200 can miss critical data disappearing from the model or action buttons displaying incorrectly.
 
-## Ví dụ quyết định nên dùng gì
+## Example Decision Guide: What to Use
 
-| Nhu cầu | Lựa chọn thường phù hợp | Vì sao |
+| Need | Usually Appropriate Choice | Why |
 |---|---|---|
-| Nhiều Controller cần cùng cách ánh xạ lỗi | `@ControllerAdvice` | Framework cung cấp hook đúng ở ranh giới MVC |
-| Nhiều use case cần kiểm tra cùng một policy | Domain/application policy được inject | Quy tắc có tên, có thể test và dùng ngoài HTTP |
-| Nhiều trang cần cùng header tĩnh | Shared fragment/component | Đây là trách nhiệm trình bày |
-| Nhiều Controller cần principal hiện tại | `@AuthenticationPrincipal` hoặc abstraction nhỏ ở web adapter | Dependency bảo mật rõ ràng, không cần hierarchy |
-| Nhiều entity có cùng ID/version semantics | Base class hoặc mapping composition có kiểm soát | Có hợp đồng kỹ thuật thực sự chung |
-| Nhiều use case có thao tác giống nhau nhưng quy tắc khác | Use case riêng, có thể dùng helper nội bộ | Giữ tên và semantics nghiệp vụ |
-| Nhiều component cần format ngày | Formatter thuần hoặc service định dạng | Không cần kế thừa Controller/View |
-| Nhiều client cần cùng use case | Application service dùng chung qua adapter riêng | UI/API không sở hữu bản sao nghiệp vụ |
+| Multiple Controllers need the same error mapping | `@ControllerAdvice` | Framework provides the right hook at the MVC boundary |
+| Multiple use cases check the same policy | Injected domain/application policy | Named rule, testable and usable outside HTTP |
+| Multiple pages need the same static header | Shared fragment/component | Purely a presentation responsibility |
+| Multiple Controllers need the current principal | `@AuthenticationPrincipal` or small web-adapter abstraction | Explicit security dependency without hierarchy |
+| Multiple entities share ID/version semantics | Controlled base class or mapping composition | Genuinely shared technical contract |
+| Multiple use cases have similar steps but different rules | Separate use cases, possibly sharing internal helpers | Preserves business names and semantics |
+| Multiple components need date formatting | Pure formatter or formatting service | No need to inherit Controller/View |
+| Multiple clients need the same use case | Shared application service via separate adapters | UI/API does not own duplicate business logic |
 
-## Những sai lầm cần tránh khi tái sử dụng
+## Mistakes to Avoid When Reusing
 
-- **Kế thừa chỉ để lấy một helper:** tạo quan hệ kiểu giả. Inject collaborator hoặc dùng hàm thuần.
-- **Base Controller giữ mọi dependency:** lớp con có quyền truy cập quá rộng và dependency bị ẩn. Khai báo dependency cụ thể ở constructor.
-- **Lớp cha có nhiều protected field:** đóng gói bị phá vỡ và lớp con phụ thuộc nội bộ. Giữ API nhỏ, ưu tiên composition.
-- **BaseEntity chứa mọi metadata:** entity bị ép theo persistence. Chỉ chia sẻ field có semantics chung.
-- **Generic CRUD thay thế use case:** bỏ qua invariant và quyền. Dùng hành vi có tên nghiệp vụ.
-- **Fragment có quá nhiều boolean:** hợp đồng khó hiểu và số tổ hợp tăng. Chia component theo trách nhiệm.
-- **CommonUtils thành God Object:** nhiều lý do thay đổi và phụ thuộc ngầm. Chia theo capability.
-- **Tạo abstraction chỉ vì hai đoạn code giống nhau:** bỏ qua khác biệt về ý nghĩa. Xác định cùng lý do thay đổi trước.
-- **Dùng interface cho mọi class:** tạo gián tiếp không có lợi ích. Chỉ trừu tượng hóa khi có ranh giới hoặc nhu cầu thay thế.
-- **Thay một lớp cha lớn bằng một service lớn:** chỉ chuyển vị trí của vấn đề. Giữ mỗi thành phần có một trách nhiệm.
-- **Không kiểm thử các client dùng chung:** thay đổi lan truyền không được phát hiện. Có contract test và regression test đại diện.
+- **Inheriting just to grab a helper:** creates fake type relationships. Inject a collaborator or use a pure function.
+- **Base Controller holding all dependencies:** subclasses get overly broad access and hidden dependencies. Declare concrete dependencies in constructors.
+- **Parent class with many protected fields:** breaks encapsulation and couples subclasses to internals. Keep APIs small and prefer composition.
+- **BaseEntity holding all metadata:** forces entities into persistence molds. Share only fields with shared semantics.
+- **Generic CRUD replacing use cases:** bypasses invariants and permissions. Use business-named behaviors.
+- **Fragments with too many booleans:** hard-to-understand contracts and exploding combinations. Split components by responsibility.
+- **CommonUtils becoming a God Object:** multiple reasons to change and hidden dependencies. Split by capability.
+- **Creating abstractions just because two snippets look alike:** ignores differences in meaning. Confirm shared reasons to change first.
+- **Using interfaces for every class:** adds indirection with no benefit. Abstract only when there is a boundary or need for substitution.
+- **Replacing a big parent class with a big service:** only relocates the problem. Keep each component single-purpose.
+- **Failing to test shared clients:** ripple effects go undetected. Maintain contract tests and representative regression tests.
 
-## Checklist review trước khi merge
+## Pre-Merge Review Checklist
 
-- Quan hệ kế thừa phản ánh đúng quan hệ is-a và giữ được hợp đồng của lớp cha.
-- Lớp cha không chứa dependency hoặc state không cần thiết cho lớp con.
-- Controller khai báo dependency rõ ràng qua constructor.
-- View không gọi repository hoặc tự quyết định quy tắc nghiệp vụ.
-- Domain Model không bị ép kế thừa một lớp chỉ để tái sử dụng vài field kỹ thuật.
-- Generic service không che khuất tên và semantics của use case.
-- Shared fragment có input rõ, ít cờ và không chứa truy vấn nghiệp vụ.
-- Cross-cutting concern dùng đúng hook framework khi phù hợp.
-- Không tạo God Object mới sau khi refactor.
-- Abstraction có nhiều client thực sự cùng hợp đồng hoặc có lý do thay thế rõ.
-- Test bao phủ hợp đồng chung và các client/route quan trọng.
-- Thay đổi có phạm vi ảnh hưởng xác định và không làm suy yếu authorization.
+- Inheritance relationships reflect genuine "is-a" semantics and preserve parent contracts.
+- Parent classes contain no dependencies or state unnecessary for subclasses.
+- Controllers declare dependencies explicitly via constructors.
+- Views do not call repositories or decide business rules themselves.
+- Domain Models are not forced to inherit a class merely to reuse technical fields.
+- Generic services do not obscure use case names and semantics.
+- Shared fragments have explicit inputs, minimal flags, and no business queries.
+- Cross-cutting concerns use appropriate framework hooks when suitable.
+- Refactoring does not introduce a new God Object.
+- Abstractions have multiple clients sharing a real contract or a clear reason for substitution.
+- Tests cover shared contracts and critical clients/routes.
+- Changes have a bounded blast radius and do not weaken authorization.
 
-## Quy trình chọn mức tái sử dụng
+## Workflow for Choosing the Right Level of Reuse
 
-Khi thấy mã lặp, hãy tiến hành theo thứ tự:
+When you spot duplicated code, proceed in order:
 
-1. **Hiểu lý do lặp:** xác định hai đoạn mã cùng ý nghĩa hay chỉ trùng cấu trúc.
-2. **Tìm ranh giới sở hữu:** nghiệp vụ, giao diện, persistence, security hay hạ tầng chịu trách nhiệm?
-3. **Đặt tên cho hợp đồng:** mô tả điều thành phần đảm bảo và điều nó không đảm bảo.
-4. **Chọn cơ chế:** hàm thuần, collaborator, policy, component/fragment, framework hook, interface hoặc inheritance.
-5. **Giữ API nhỏ:** tránh nhiều boolean, protected field và hook không rõ nghĩa.
-6. **Kiểm tra thay thế:** implementation/lớp con có giữ semantics chung không?
-7. **Đánh giá phụ thuộc:** client có cần biết chi tiết nội bộ của thành phần không?
-8. **Viết test hợp đồng:** xác minh hành vi chung và các nhánh quan trọng.
-9. **Refactor từng bước:** chuyển client, kiểm thử regression rồi mới loại bỏ mã cũ.
-10. **Đo lại chi phí:** số lớp, dependency và độ khó hiểu có thực sự giảm không?
+1. **Understand why it is duplicated:** determine whether the two snippets share meaning or merely structure.
+2. **Find the ownership boundary:** is business logic, UI, persistence, security, or infrastructure responsible?
+3. **Name the contract:** describe what the component guarantees and what it does not.
+4. **Choose the mechanism:** pure function, collaborator, policy, component/fragment, framework hook, interface, or inheritance.
+5. **Keep the API small:** avoid numerous booleans, protected fields, and ambiguous hooks.
+6. **Verify substitutability:** do implementations/subclasses preserve shared semantics?
+7. **Evaluate dependencies:** do clients have to know internal details of the component?
+8. **Write contract tests:** verify shared behavior and critical branches.
+9. **Refactor incrementally:** migrate clients, run regression tests, and only then delete old code.
+10. **Re-measure cost:** have class counts, dependencies, and cognitive load actually decreased?
 
-## Câu hỏi tự đánh giá
+## Self-Check Questions
 
-1. Vì sao kế thừa để chia sẻ vài dòng helper có thể tạo coupling lớn hơn lợi ích?
-2. Dấu hiệu nào cho thấy một `BaseController` đã trở thành nơi chứa mọi logic?
-3. Khi nào `@MappedSuperclass` hợp lý và khi nào BaseEntity đang ép mô hình miền?
-4. Vì sao generic CRUD service có thể bỏ qua invariant và quyền của use case?
-5. Một shared View fragment nên nhận dữ liệu qua hợp đồng nào và không nên tự làm gì?
-6. Composition khác inheritance ở cách biểu diễn quan hệ và phụ thuộc ra sao?
-7. Khi nào nên dùng `@ControllerAdvice`, filter, interceptor hoặc policy thay cho lớp cha?
-8. Làm thế nào phân biệt trùng lặp thực sự với sự giống nhau tình cờ?
-9. Cần kiểm thử những gì khi refactor thành phần được nhiều Controller/View dùng chung?
-10. Vì sao thay `BaseController` bằng `CommonService` lớn không giải quyết được vấn đề gốc?
+1. Why can inheriting to share a few helper lines create more coupling than benefit?
+2. What signs indicate a `BaseController` has become a dumping ground for logic?
+3. When is `@MappedSuperclass` reasonable, and when is `BaseEntity` forcing the domain model?
+4. Why can a generic CRUD service bypass use case invariants and permissions?
+5. Through what kind of contract should a shared View fragment receive data, and what should it avoid doing itself?
+6. How does composition differ from inheritance in expressing relationships and dependencies?
+7. When should `@ControllerAdvice`, filters, interceptors, or policies be used instead of a parent class?
+8. How do you distinguish true duplication from coincidental similarity?
+9. What should be tested when refactoring components shared across multiple Controllers/Views?
+10. Why does replacing `BaseController` with a large `CommonService` fail to solve the root problem?
 
-Tái sử dụng tốt trong MVC bắt đầu từ một hợp đồng chung có ý nghĩa, không phải từ việc tìm mọi dòng code giống nhau. Kế thừa phù hợp khi có quan hệ thay thế thực sự; composition phù hợp khi chỉ cần phối hợp một trách nhiệm; shared View component phù hợp khi hợp đồng trình bày ổn định; framework hook phù hợp cho cross-cutting concern. Khi Controller, Model và View giữ đúng trách nhiệm, thành phần dùng chung sẽ giảm lặp mà không tạo ra phụ thuộc ngầm hoặc làm thay đổi một nơi lan rộng ngoài dự kiến.
+Good reuse in MVC begins with a meaningful shared contract, not with hunting down every matching line of code. Inheritance fits when genuine substitutability exists; composition fits when collaborating on a responsibility; shared View components fit when presentation contracts are stable; framework hooks fit cross-cutting concerns. When Controllers, Models, and Views keep their proper responsibilities, shared components reduce duplication without introducing hidden dependencies or causing unexpected widespread breakage from a single edit.

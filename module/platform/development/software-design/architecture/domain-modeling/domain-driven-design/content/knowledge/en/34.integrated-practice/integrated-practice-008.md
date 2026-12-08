@@ -1,54 +1,54 @@
-# Tái cấu trúc mô hình khi xuất hiện quy tắc thay đổi hoặc tình huống ngoại lệ
+# Refactoring the Model When Rules Change or Exceptions Arise
 
-Một mô hình Domain-Driven Design không phải bản chụp cố định của nghiệp vụ. Nó là cách diễn đạt hiện tại về các khái niệm, quy tắc, trách nhiệm và ranh giới mà đội phát triển cùng chuyên gia nghiệp vụ đã hiểu. Khi một quy tắc thay đổi hoặc một ngoại lệ quan trọng xuất hiện, câu hỏi cần đặt ra không chỉ là thêm một nhánh điều kiện. Cần xem sự thay đổi đang cho thấy mô hình hiện tại đã đặt sai khái niệm, sai quyền sở hữu, sai ranh giới nhất quán hay chưa.
+A Domain-Driven Design model is not a static snapshot of the business. It is the current expression of concepts, rules, responsibilities, and boundaries understood jointly by the development team and domain experts. When a rule changes or an important exception emerges, the question to ask is not just where to add another conditional branch. We must examine whether the change reveals a misplaced concept, wrong ownership, or an inaccurate consistency boundary in the current model.
 
-Trong Domain-Driven Design, strategic design và tactical design liên kết ở điểm này. Bounded Context cho biết mô hình nào chịu trách nhiệm cho một ngôn ngữ và năng lực nghiệp vụ; Aggregate bảo vệ những bất biến cần được giữ cùng nhau; Entity và Value Object diễn đạt trạng thái có ý nghĩa; Policy hoặc Specification diễn đạt quy tắc có thể thay đổi; Domain Event ghi nhận sự kiện đã xảy ra; Application Service điều phối use case; Repository cung cấp điểm truy cập tới Aggregate; lớp tích hợp dịch mô hình giữa các context.
+In Domain-Driven Design, strategic design and tactical design meet right here. Bounded Contexts state which model owns a language and business capability; Aggregates protect invariants that must hold together; Entities and Value Objects express meaningful state; Policies or Specifications express rules that can vary; Domain Events record facts that occurred; Application Services orchestrate use cases; Repositories provide access to Aggregates; integration layers translate models across contexts.
 
-Bài này dùng một tình huống xuyên suốt để thực hành cách nhận diện tín hiệu, xác định chủ sở hữu của quy tắc, chọn điểm tái cấu trúc và kiểm chứng mô hình sau thay đổi.
+This article uses a running scenario to practice recognizing signals, identifying rule ownership, choosing refactoring points, and verifying the model after changes.
 
-## 1. Khi nào một thay đổi nghiệp vụ là tín hiệu tái cấu trúc
+## 1. When a Business Change Is a Signal to Refactor
 
-Không phải mọi yêu cầu mới đều đòi hỏi đổi mô hình. Một số thay đổi chỉ là thêm dữ liệu hoặc thay đổi cách hiển thị. Tái cấu trúc trở nên cần thiết khi quy tắc mới làm lộ ra một khái niệm đang bị ẩn hoặc một trách nhiệm đang nằm sai chỗ.
+Not every new requirement demands changing the model. Some changes only add data or adjust display behavior. Refactoring becomes necessary when a new rule exposes a hidden concept or a misplaced responsibility.
 
-Các tín hiệu thường gặp:
+Common signals:
 
-| Tín hiệu | Câu hỏi mô hình cần đặt ra | Hướng xem xét đầu tiên |
+| Signal | Modeling Question to Ask | First Place to Inspect |
 |---|---|---|
-| Cùng một quy tắc xuất hiện ở nhiều service | Ai thực sự sở hữu quy tắc? | Entity, Aggregate hoặc Domain Policy |
-| Nhiều primitive truyền cùng nhau | Chúng có một ý nghĩa nghiệp vụ riêng không? | Value Object |
-| Một thao tác phải cập nhật nhiều object để giữ một bất biến | Các object này có thật sự phải nhất quán tức thời không? | Aggregate boundary |
-| Một Aggregate ngày càng có nhiều nhánh ngoại lệ | Có policy hoặc concept mới bị ẩn không? | Policy, Specification hoặc sub-concept |
-| Controller/Application Service chứa nhiều if nghiệp vụ | Ai sở hữu quyết định này? | Đưa behavior về domain model |
-| Quy tắc phụ thuộc vào context khác | Có đang làm rò rỉ mô hình giữa các context không? | Domain Event, ACL hoặc Application Process |
-| Một quy tắc thay đổi thường xuyên trong khi phần còn lại ổn định | Phần biến đổi có cần tách khỏi phần ổn định không? | Policy/Strategy |
-| Một ngoại lệ lặp lại nhiều lần | Ngoại lệ có phải một trạng thái hoặc workflow hợp lệ không? | State, Policy hoặc Process |
-| Cùng tên nhưng hai đội hiểu khác nhau | Có phải đang dùng shared model không phù hợp? | Bounded Context |
-| Transaction ngày càng rộng | Ranh giới nhất quán có đang quá lớn không? | Aggregate boundary |
-| Một thay đổi nhỏ phải sửa nhiều context | Coupling đang nằm ở đâu? | Context Map và contract |
+| Same rule appears in multiple services | Who actually owns this rule? | Entity, Aggregate, or Domain Policy |
+| Multiple primitives passed around together | Do they carry a distinct business meaning? | Value Object |
+| One operation must update many objects to uphold an invariant | Must these objects truly be immediately consistent? | Aggregate boundary |
+| One Aggregate accumulates more and more exception branches | Is a new policy or concept hidden here? | Policy, Specification, or sub-concept |
+| Controller/Application Service contains many business `if`s | Who owns this decision? | Move behavior into the domain model |
+| Rule depends on another context | Are models leaking across contexts? | Domain Event, ACL, or Application Process |
+| One rule changes often while the rest stays stable | Should the varying part be separated from the stable part? | Policy/Strategy |
+| An exception repeats frequently | Is this exception a valid state or workflow? | State, Policy, or Process |
+| Same name understood differently by two teams | Are we using an unsuitable shared model? | Bounded Context |
+| Transactions keep growing wider | Is the consistency boundary too large? | Aggregate boundary |
+| A small change touches multiple contexts | Where does the coupling sit? | Context Map and contracts |
 
-Một quy tắc tốt để bắt đầu là mô tả nó bằng một câu hoàn chỉnh trong ngôn ngữ nghiệp vụ:
+A good practice to start is stating the rule as a complete sentence in business language:
 
-> Khi điều kiện X xảy ra, chủ thể Y được phép hoặc phải thực hiện hành động Z, với điều kiện bất biến Q vẫn đúng.
+> When condition X occurs, subject Y is permitted or required to perform action Z, while invariant Q remains true.
 
-Nếu không thể nói câu này rõ ràng, việc sửa code thường sẽ đi trước việc hiểu mô hình.
+If you cannot state this sentence clearly, editing code will usually get ahead of understanding the model.
 
-## 2. Phân biệt thay đổi dữ liệu với thay đổi mô hình
+## 2. Distinguishing Data Changes from Model Changes
 
-Giả sử yêu cầu chỉ thêm customerNote để hiển thị cho nhân viên. Đây có thể chỉ là thay đổi thuộc tính.
+Suppose a requirement only adds `customerNote` to display to staff. This may simply be an attribute addition.
 
-Ngược lại, nếu yêu cầu là:
+Conversely, suppose the requirement is:
 
-> Đơn đã thanh toán chỉ được thay địa chỉ giao hàng trước khi kho bắt đầu đóng gói.
+> A paid order can only change its delivery address before the warehouse starts packing.
 
-Quy tắc này có ít nhất ba khái niệm:
+This rule involves at least three concepts:
 
-- trạng thái của Order;
-- trạng thái của Fulfillment;
-- điều kiện cho phép thay đổi Delivery Address.
+- Order's state;
+- Fulfillment's state;
+- Condition permitting Delivery Address modification.
 
-Nếu đặt toàn bộ điều kiện vào một setter như setDeliveryAddress, mô hình khó cho biết tại sao thao tác được phép hoặc bị từ chối. Quy tắc có ý nghĩa hơn khi được diễn đạt thành behavior.
+Putting all conditions into a setter like `setDeliveryAddress` obscures why the action is allowed or rejected. The rule makes far more sense when expressed as behavior.
 
-Ví dụ Java:
+Java example:
 
     public void changeDeliveryAddress(
         DeliveryAddress newAddress,
@@ -69,18 +69,18 @@ Ví dụ Java:
         );
     }
 
-Ví dụ này vẫn còn một vấn đề: Order đang biết trực tiếp về FulfillmentStatus. Nếu Fulfillment thuộc một Bounded Context khác, việc truyền object hoặc trạng thái của context kia vào Aggregate có thể làm mô hình bị kéo qua ranh giới.
+This example still has a flaw: `Order` knows directly about `FulfillmentStatus`. If Fulfillment belongs to a different Bounded Context, passing the other context's object or status into the Aggregate can pull models across boundaries.
 
-Đây là lúc cần phân biệt hai câu hỏi:
+This is when to separate two questions:
 
-1. Quy tắc có phải invariant của Order không?
-2. Dữ liệu cần để quyết định có thuộc cùng consistency boundary không?
+1. Is this rule an invariant of `Order`?
+2. Does the data needed to decide belong to the same consistency boundary?
 
-Nếu câu trả lời cho câu thứ hai là không, không nên vội mở rộng Aggregate chỉ để làm cho một use case thuận tiện.
+If the answer to the second question is no, do not rush to expand the Aggregate merely for the convenience of one use case.
 
-## 3. Tình huống thực hành: Order thay đổi khi xuất hiện ngoại lệ
+## 3. Practice Scenario: Order Changes When Exceptions Arise
 
-Giả sử một hệ thống bán hàng có các context:
+Suppose a sales system has these contexts:
 
     Customer
         |
@@ -91,7 +91,7 @@ Giả sử một hệ thống bán hàng có các context:
         |
         +---------> Fulfillment
 
-Trong Ordering Context, mô hình ban đầu có:
+In the Ordering Context, the initial model has:
 
     Order
      ├── OrderId
@@ -101,79 +101,79 @@ Trong Ordering Context, mô hình ban đầu có:
      ├── TotalMoney
      └── ShippingAddress
 
-Các quy tắc ban đầu:
+Initial rules:
 
-1. Order phải có ít nhất một dòng hàng khi được submit.
-2. Số lượng mỗi dòng phải lớn hơn 0.
-3. Order đã cancelled không thể submit.
-4. Tổng tiền không được âm.
-5. Order đã submitted không được thêm hoặc xoá dòng.
+1. An Order must have at least one line item when submitted.
+2. Quantity of each line must be greater than 0.
+3. A cancelled Order cannot be submitted.
+4. Total amount cannot be negative.
+5. A submitted Order cannot add or remove lines.
 
-Mô hình này có thể đủ cho giai đoạn đầu.
+This model may suffice early on.
 
-Sau đó nghiệp vụ bổ sung:
+Later, the business adds:
 
-1. Khách VIP được sửa một số thông tin sau khi submit.
-2. Một số mặt hàng cần giữ chỗ theo lô hàng.
-3. Nếu kho không đủ một mặt hàng, Order có thể chuyển sang WAITING_STOCK.
-4. Một số Order được phép giao một phần.
-5. Nhân viên có thể phát hành hoàn tiền trong một trường hợp ngoại lệ.
-6. Một chiến dịch khuyến mại có điều kiện thay đổi theo từng mùa.
+1. VIP customers can edit certain information after submission.
+2. Some items must be reserved by shipment batch.
+3. If stock is short for an item, Order can move to `WAITING_STOCK`.
+4. Some Orders allow partial delivery.
+5. Staff can issue refunds in exceptional cases.
+6. A promotional campaign has conditions changing seasonally.
 
-Sáu yêu cầu này không cùng loại. Nếu tất cả được đưa vào Order, Aggregate sẽ trở thành nơi chứa mọi khái niệm của hệ thống.
+These six requirements are not of the same kind. If all are stuffed into `Order`, the Aggregate becomes a dumping ground for every system concept.
 
-Điểm quan trọng là không hỏi "làm thế nào để nhét tất cả vào Order". Hãy hỏi "khái niệm mới nào đang xuất hiện?"
+The key is not asking “how do we cram all of this into Order?”. Ask “what new concepts are emerging?”
 
-| Quy tắc mới | Khái niệm có thể cần xuất hiện |
+| New Rule | Concept That May Need to Emerge |
 |---|---|
-| VIP được sửa sau submit | Customer Segment hoặc Order Change Policy |
-| Giữ chỗ theo lô | Stock Reservation trong Inventory |
-| Chờ hàng | Order lifecycle / fulfillment process |
-| Giao một phần | Fulfillment / Shipment |
-| Hoàn tiền ngoại lệ | Refund Policy hoặc Payment workflow |
-| Khuyến mại thay đổi theo mùa | Pricing/Promotion Policy |
+| VIPs can edit after submit | Customer Segment or Order Change Policy |
+| Batch-based reservation | Stock Reservation in Inventory |
+| Waiting for stock | Order lifecycle / fulfillment process |
+| Partial delivery | Fulfillment / Shipment |
+| Exceptional refunds | Refund Policy or Payment workflow |
+| Seasonal promotions | Pricing/Promotion Policy |
 
-Đây là khác biệt giữa thêm điều kiện và tái cấu trúc mô hình.
+This is the difference between adding conditionals and refactoring the model.
 
-## 4. Bắt đầu từ Ubiquitous Language
+## 4. Start from Ubiquitous Language
 
-Trước khi sửa class, hãy xác định câu chữ mà chuyên gia nghiệp vụ dùng để mô tả tình huống.
+Before editing classes, identify the phrasing domain experts use to describe the situation.
 
-Ví dụ, nhóm có thể nói:
+For example, the team might say:
 
-> Order submitted rồi vẫn có thể thay đổi địa chỉ nếu kho chưa bắt đầu đóng gói.
+> A submitted Order can still change its address if the warehouse hasn't started packing yet.
 
-Sau khi thảo luận, nhóm nhận ra "submitted" và "packing started" thuộc hai vòng đời khác nhau. Khi đó có thể thống nhất:
+After discussion, the team realizes “submitted” and “packing started” belong to two different lifecycles. They can then agree:
 
-- Ordering quyết định Order có đang cho phép chỉnh sửa hay không.
-- Fulfillment quyết định đơn đã bắt đầu đóng gói hay chưa.
-- Hai context trao đổi một fact hoặc một trạng thái được công bố theo contract.
+- Ordering decides whether the Order currently allows editing.
+- Fulfillment decides whether packing has started for the order.
+- Both contexts exchange a fact or status published via a contract.
 
-Tên gọi trong code nên phản ánh quyết định này.
+Code names should reflect this decision.
 
-Một API như updateAnything che giấu ngôn ngữ nghiệp vụ.
+An API like `updateAnything` hides business language.
 
-API như sau cho thấy behavior:
+An API like the following reveals behavior:
 
     order.changeDeliveryAddress(address);
     order.submit();
     order.cancel(reason);
 
-Nếu rule thay đổi thành:
+If the rule evolves to:
 
-> Sau khi đóng gói bắt đầu, chỉ nhân viên có quyền đặc biệt mới được đổi địa chỉ.
+> After packing starts, only staff with special privileges may change the address.
 
-thì mô hình có thể cần thêm một khái niệm về authorization hoặc policy. Đừng tự động biến quyền đặc biệt thành một boolean như forceChange nếu boolean đó không có ý nghĩa trong ngôn ngữ nghiệp vụ.
+then the model may need an authorization or policy concept. Do not automatically turn special privilege into a boolean like `forceChange` if that boolean carries no meaning in the Ubiquitous Language.
 
-## 5. Xác định loại quy tắc trước khi chọn nơi sửa
+## 5. Identify the Rule Type Before Choosing Where to Modify
 
-Một quy tắc có thể thuộc nhiều loại. Phân loại giúp tránh việc đặt mọi logic vào Entity hoặc Application Service.
+A rule can belong to several categories. Categorizing avoids putting all logic into Entities or Application Services.
 
-### 5.1. Invariant của Value Object
+### 5.1. Value Object Invariant
 
-Nếu quy tắc chỉ phụ thuộc vào giá trị của chính nó, Value Object thường là nơi phù hợp.
+If a rule depends solely on the value itself, a Value Object is usually the right home.
 
-Ví dụ:
+Example:
 
     public record Money(BigDecimal amount, Currency currency) {
 
@@ -198,11 +198,11 @@ Ví dụ:
         }
     }
 
-Nếu rule "địa chỉ giao hàng phải có quốc gia và mã bưu chính hợp lệ" chỉ phụ thuộc vào Address, đừng đặt nó vào Order.
+If the rule “shipping address must have a valid country and postal code” depends only on `Address`, do not place it inside `Order`.
 
-### 5.2. Invariant của Entity
+### 5.2. Entity Invariant
 
-Nếu quy tắc phụ thuộc vào identity và lifecycle của một Entity, behavior nên nằm gần Entity.
+If a rule depends on the identity and lifecycle of an Entity, behavior belongs close to that Entity.
 
     public void cancel(CancellationReason reason) {
         if (!status.canCancel()) {
@@ -213,19 +213,19 @@ Nếu quy tắc phụ thuộc vào identity và lifecycle của một Entity, be
         cancellationReason = reason;
     }
 
-### 5.3. Invariant của Aggregate
+### 5.3. Aggregate Invariant
 
-Nếu nhiều object phải thay đổi cùng nhau để đảm bảo một quy tắc tức thời, Aggregate boundary cần bao phủ chúng.
+If multiple objects must change together to enforce an immediate rule, the Aggregate boundary must encompass them.
 
-Ví dụ:
+Example:
 
-> Tổng phân bổ của các dòng Reservation không được vượt quá số lượng đã đặt.
+> The sum of allocations across Reservation lines must not exceed the ordered quantity.
 
-Nếu Reservation và các allocation nằm trong cùng consistency boundary, root phải bảo vệ invariant đó.
+If Reservation and allocations sit inside the same consistency boundary, the root must protect that invariant.
 
-### 5.4. Policy hoặc Specification
+### 5.4. Policy or Specification
 
-Nếu rule là một chính sách có thể thay đổi độc lập, hãy làm cho nó thành concept rõ ràng.
+If a rule is a policy that can vary independently, make it an explicit concept.
 
     public interface OrderChangePolicy {
         boolean canChangeAddress(
@@ -234,7 +234,7 @@ Nếu rule là một chính sách có thể thay đổi độc lập, hãy làm 
         );
     }
 
-Một implementation có thể là:
+One implementation could be:
 
     public final class VipOrderChangePolicy
         implements OrderChangePolicy {
@@ -249,30 +249,30 @@ Một implementation có thể là:
         }
     }
 
-Tên VipOrderChangePolicy giúp cuộc thảo luận tập trung vào chính sách thay vì một chuỗi điều kiện.
+The name `VipOrderChangePolicy` keeps discussion focused on the policy rather than a chain of conditions.
 
-Specification phù hợp khi cần diễn đạt một điều kiện có thể kiểm tra, kết hợp hoặc tái sử dụng:
+Specification fits when expressing a condition that can be tested, combined, or reused:
 
     public interface Specification<T> {
         boolean isSatisfiedBy(T candidate);
     }
 
-Có thể mô tả:
+It can be expressed as:
 
     EligibleForAddressChange
         = IsVip
           AND IsNotPacked
           AND HasAllowedAddress
 
-Không nên tạo Specification cho mọi if. Chỉ tách khi rule có ý nghĩa nghiệp vụ, được tái sử dụng hoặc cần được đặt tên để làm rõ mô hình.
+Do not create a Specification for every `if`. Extract only when the rule has business meaning, is reused, or benefits from a name that clarifies the model.
 
 ### 5.5. Domain Service
 
-Nếu một quyết định nghiệp vụ thực sự cần nhiều object hoặc nguồn thông tin mà không có một Entity nào sở hữu tự nhiên, Domain Service có thể phù hợp.
+If a business decision genuinely requires multiple objects or information sources with no natural Entity owner, a Domain Service can fit.
 
-Domain Service không nên trở thành "nơi chứa mọi logic vì service tiện hơn".
+Domain Services must not become a “dumping ground for all logic because services are convenient”.
 
-Một dấu hiệu tốt là tên service mang một động từ hoặc khái niệm nghiệp vụ cụ thể:
+A good sign is a service name bearing a specific business verb or concept:
 
     public final class ShipmentAllocationService {
 
@@ -287,7 +287,7 @@ Một dấu hiệu tốt là tên service mang một động từ hoặc khái n
 
 ### 5.6. Application Service
 
-Application Service điều phối:
+The Application Service orchestrates:
 
     Load Aggregate
         ↓
@@ -297,17 +297,17 @@ Application Service điều phối:
         ↓
     Publish resulting events
 
-Nó có thể kiểm soát transaction, authorization và orchestration, nhưng không nên là nơi tập trung các quy tắc thuộc domain.
+It may manage transactions, authorization, and orchestration, yet should not centralize rules belonging to the domain.
 
-## 6. Ngoại lệ không phải lúc nào cũng là edge case
+## 6. Exceptions Are Not Always Edge Cases
 
-Một ngoại lệ có thể chỉ xảy ra 1% thời gian nhưng vẫn là khái niệm quan trọng.
+An exception occurring only 1% of the time can still be an important concept.
 
-Ví dụ:
+Example:
 
-> Order thông thường không được thay địa chỉ sau khi thanh toán, nhưng khách hàng có thể yêu cầu thay đổi nếu giao dịch đang ở trạng thái chưa capture.
+> Regular orders cannot change address after payment, yet a customer may request a change if the transaction is still uncaptured.
 
-Nếu đội gọi đây là "special case", code dễ thành:
+If the team calls this a “special case”, code easily degrades to:
 
     if (paid) {
         if (specialCase) {
@@ -317,9 +317,9 @@ Nếu đội gọi đây là "special case", code dễ thành:
         }
     }
 
-Nếu ngoại lệ có tên trong nghiệp vụ, hãy đặt tên cho nó.
+If the exception has a name in the business, name it explicitly.
 
-Có thể xuất hiện:
+This may surface:
 
     PaymentStatus
         ├── AUTHORIZED
@@ -327,44 +327,44 @@ Có thể xuất hiện:
         ├── FAILED
         └── REFUND_PENDING
 
-và policy:
+and policy:
 
     AddressChangePolicy
         ├── NormalOrderAddressChange
         └── AuthorizedPaymentAddressChange
 
-Điều này làm cho ngoại lệ trở thành một phần có thể kiểm chứng của mô hình.
+This turns the exception into a testable part of the model.
 
-### 6.1. Phân biệt các loại "ngoại lệ"
+### 6.1. Distinguishing Different Kinds of “Exceptions”
 
-| Loại | Ý nghĩa | Cách mô hình hóa |
+| Kind | Meaning | How to Model |
 |---|---|---|
-| Business rejection | Yêu cầu không hợp lệ theo rule | Domain error/exception hoặc Result |
-| State transition | Hành động chỉ hợp lệ ở một trạng thái | Explicit lifecycle |
-| External failure | Hệ thống khác lỗi | Integration error/retry/process |
-| Exceptional workflow | Một quy trình nghiệp vụ hợp lệ nhưng khác luồng chính | Policy/Process/Command |
-| Concurrency conflict | Hai thao tác cùng tranh chấp state | Optimistic concurrency/locking |
-| Unknown outcome | Không biết hệ thống ngoài đã xử lý chưa | Idempotency/reconciliation |
+| Business rejection | Request invalid per rule | Domain error/exception or Result |
+| State transition | Action valid only in a specific state | Explicit lifecycle |
+| External failure | Another system failed | Integration error/retry/process |
+| Exceptional workflow | Valid business process differing from main flow | Policy/Process/Command |
+| Concurrency conflict | Two operations contend over state | Optimistic concurrency/locking |
+| Unknown outcome | Unsure whether external system processed it | Idempotency/reconciliation |
 
-Gộp tất cả thành RuntimeException("Something went wrong") làm mất thông tin của domain.
+Collapsing all of these into `RuntimeException("Something went wrong")` discards domain information.
 
-## 7. Khi quy tắc thay đổi, hãy kiểm tra Aggregate boundary
+## 7. When Rules Change, Inspect Aggregate Boundaries
 
-Aggregate không phải nhóm object chỉ vì chúng có quan hệ với nhau. Nó là ranh giới trong đó những invariant cần được bảo vệ cùng nhau có thể được kiểm tra một cách nhất quán.
+An Aggregate is not a grouping of objects merely because they relate to each other. It is a boundary within which invariants requiring joint protection can be enforced consistently.
 
-Giả sử ban đầu:
+Suppose initially:
 
     Order
      ├── OrderLine
      └── Discount
 
-Sau khi có rule:
+After a new rule:
 
-> Mỗi Order chỉ được áp dụng một Promotion đang hoạt động.
+> Each Order may apply at most one active Promotion.
 
-Nếu Promotion chỉ cần được tra cứu và quyết định mức giảm, không nhất thiết phải đưa toàn bộ Promotion Aggregate vào Order.
+If Promotion only needs lookup and discount determination, you do not have to pull the entire Promotion Aggregate into `Order`.
 
-Có thể dùng:
+You can use:
 
     Order
      ├── OrderLine
@@ -373,25 +373,25 @@ Có thể dùng:
     Promotion
      └── PromotionId
 
-Order giữ identity của Promotion thay vì giữ object graph của Promotion.
+`Order` holds the Promotion's identity rather than Promotion's full object graph.
 
-Ngược lại, nếu rule là:
+Conversely, if the rule is:
 
-> Khi thêm OrderLine, số lượng line và tổng giá trị phải được cập nhật cùng transaction.
+> When adding an OrderLine, line count and total value must update in the same transaction.
 
-thì OrderLine có lý do mạnh để nằm trong Order Aggregate.
+then `OrderLine` has a strong reason to remain inside the Order Aggregate.
 
-Một câu hỏi hữu ích:
+A helpful question:
 
-> Nếu trạng thái A thay đổi mà trạng thái B tạm thời sai, nghiệp vụ có chấp nhận trạng thái đó không?
+> If state A changes while state B is temporarily out of sync, will the business accept that state?
 
-Nếu không chấp nhận, hãy xem A và B có cần cùng consistency boundary hay không.
+If unacceptable, check whether A and B need the same consistency boundary.
 
-Nếu chấp nhận, đừng mở Aggregate chỉ để tránh mọi eventual inconsistency.
+If acceptable, do not expand the Aggregate just to avoid all eventual inconsistency.
 
-## 8. Aggregate quá lớn cũng là một tín hiệu tái cấu trúc
+## 8. Overly Large Aggregates Are Also a Refactoring Signal
 
-Quy tắc mới đôi khi khiến đội mở rộng Aggregate liên tục:
+New rules sometimes tempt teams into continuously expanding an Aggregate:
 
     Order
      ├── Customer
@@ -402,18 +402,18 @@ Quy tắc mới đôi khi khiến đội mở rộng Aggregate liên tục:
      ├── Invoice
      └── Notification
 
-Object graph này có thể phản ánh quan hệ trong đời thực, nhưng không nhất thiết phản ánh consistency boundary.
+This object graph may mirror real-world relationships, yet it does not necessarily mirror consistency boundaries.
 
-Hậu quả:
+Consequences:
 
-- transaction lớn;
-- nhiều dữ liệu phải load;
-- lock hoặc optimistic conflict tăng;
-- thay đổi một khái niệm kéo theo nhiều code;
-- test khó cô lập;
-- ownership không rõ.
+- huge transactions;
+- excessive data loaded;
+- rising lock or optimistic conflicts;
+- changing one concept ripples through lots of code;
+- hard-to-isolate tests;
+- unclear ownership.
 
-Một hướng refactor thường là giữ các Aggregate riêng:
+A common refactoring direction is keeping Aggregates separate:
 
     Order Aggregate
         |
@@ -425,26 +425,26 @@ Một hướng refactor thường là giữ các Aggregate riêng:
         |
         +-- PromotionId -----> Promotion Aggregate
 
-Sau đó phối hợp bằng command, event hoặc process tùy semantics.
+Then coordinate via commands, events, or processes depending on semantics.
 
-## 9. Một transaction muốn sửa nhiều Aggregate: đừng vội mở rộng
+## 9. One Transaction Wanting to Mutate Multiple Aggregates: Do Not Rush to Expand
 
-Khi một use case nói:
+When a use case says:
 
-> Khi Order được submit, đồng thời phải tạo Reservation và Payment.
+> When an Order is submitted, simultaneously create a Reservation and a Payment.
 
-đây là một yêu cầu orchestration. Nó chưa chứng minh rằng Order, Reservation và Payment phải là một Aggregate.
+this is an orchestration requirement. It does not prove `Order`, `Reservation`, and `Payment` must be one Aggregate.
 
-Hãy hỏi:
+Ask:
 
-1. Có invariant nào yêu cầu cả ba thay đổi atomically không?
-2. Nếu Payment thành công nhưng Reservation thất bại thì nghiệp vụ xử lý thế nào?
-3. Có trạng thái trung gian hợp lệ không?
-4. Có thể retry không?
-5. Có compensation không?
-6. Context nào sở hữu từng state?
+1. Is there any invariant requiring all three to change atomically?
+2. If Payment succeeds while Reservation fails, how does the business handle it?
+3. Are intermediate states valid?
+4. Can steps be retried?
+5. Is there compensation?
+6. Which context owns each state?
 
-Nếu trạng thái trung gian được chấp nhận:
+If intermediate states are acceptable:
 
     Order SUBMITTED
         ↓
@@ -454,32 +454,32 @@ Nếu trạng thái trung gian được chấp nhận:
         ↓
     Order CONFIRMED
 
-thì process có thể phù hợp hơn một transaction khổng lồ.
+then a process may fit better than a giant transaction.
 
-Nếu một rule thật sự yêu cầu:
+If a rule genuinely demands:
 
-> Không bao giờ được phát hành OrderConfirmed nếu Order chưa có ít nhất một Reservation đã giữ chỗ.
+> Never emit `OrderConfirmed` unless the Order already holds at least one active Reservation.
 
-thì cần xác định nơi nào sở hữu invariant đó. Có thể đó là policy/process ở mức workflow, hoặc có thể model hiện tại đang thiếu một Aggregate mới. Câu trả lời phải đến từ nghiệp vụ, không phải từ việc ORM có thể join được bao nhiêu bảng.
+then determine where that invariant belongs. It might be a workflow-level policy/process, or the current model may be missing a new Aggregate. The answer must come from business semantics, not from how many tables an ORM can join.
 
-## 10. Tái cấu trúc khi quy tắc thay đổi thường xuyên
+## 10. Refactoring When Rules Change Frequently
 
-Một dấu hiệu quan trọng là phần thay đổi thường xuyên bị trộn với phần ổn định.
+A strong signal is mixing fast-changing parts with stable parts.
 
-Ví dụ phần ổn định:
+For example, the stable part:
 
     Order
         submit()
         cancel()
 
-Phần biến đổi:
+The varying part:
 
     discount rules
     eligibility rules
     delivery rules
     pricing rules
 
-Nếu mỗi lần khuyến mại thay đổi đều phải sửa Order, có thể tách policy:
+If every promotion tweak requires editing `Order`, extract a policy:
 
     public interface DiscountPolicy {
         Discount calculate(
@@ -488,7 +488,7 @@ Nếu mỗi lần khuyến mại thay đổi đều phải sửa Order, có th�
         );
     }
 
-Order giữ behavior ổn định:
+`Order` retains stable behavior:
 
     public void applyDiscount(Discount discount) {
         if (!status.canApplyDiscount()) {
@@ -500,7 +500,7 @@ Order giữ behavior ổn định:
         this.discount = discount;
     }
 
-Policy chịu trách nhiệm tính toán:
+The policy handles calculation:
 
     public final class SeasonalDiscountPolicy
         implements DiscountPolicy {
@@ -524,21 +524,21 @@ Policy chịu trách nhiệm tính toán:
         }
     }
 
-Boundary quan trọng là policy quyết định mức giảm, còn Order quyết định discount có được áp dụng vào lifecycle của nó hay không.
+The key boundary is that the policy decides the discount amount, while `Order` decides whether a discount may be applied within its lifecycle.
 
-## 11. Khi một ngoại lệ làm lộ ra trạng thái mới
+## 11. When an Exception Exposes a New State
 
-Một ngoại lệ có thể cho thấy state machine hiện tại không đủ.
+An exception can reveal that the current state machine is insufficient.
 
-Ban đầu:
+Initially:
 
     DRAFT → SUBMITTED → CANCELLED
 
-Sau đó xuất hiện:
+Then emerges:
 
-> Order đã submitted nhưng kho chưa đủ hàng; khách có thể chờ hoặc huỷ.
+> A submitted Order lacks sufficient stock; the customer can wait or cancel.
 
-Mô hình có thể cần:
+The model may need:
 
     DRAFT
       ↓
@@ -550,17 +550,17 @@ Mô hình có thể cần:
       ↓
     FULFILLED
 
-và từ WAITING_STOCK có thể:
+and from `WAITING_STOCK`:
 
     WAITING_STOCK → CANCELLED
 
-Không nên giấu state mới bằng cờ:
+Do not hide the new state behind a flag:
 
     boolean waitingForStock;
 
-nếu state đó ảnh hưởng đến các hành vi khác.
+if that state affects other behaviors.
 
-Một enum có tên rõ ràng có thể đủ:
+A clearly named enum may suffice:
 
     public enum OrderStatus {
         DRAFT,
@@ -571,57 +571,57 @@ Một enum có tên rõ ràng có thể đủ:
         CANCELLED
     }
 
-Nhưng nếu mỗi state có rất nhiều behavior riêng, có thể cần một model lifecycle rõ hơn. Đừng áp dụng State Pattern chỉ vì enum có nhiều giá trị; hãy để độ phức tạp của behavior dẫn dắt quyết định.
+However, if each state carries extensive distinct behavior, a more explicit lifecycle model may be needed. Do not apply the State Pattern merely because an enum has several values; let behavioral complexity drive the decision.
 
-## 12. Domain Event khi thay đổi tạo ra hậu quả ở context khác
+## 12. Domain Events When Changes Trigger Consequences in Other Contexts
 
-Khi một rule mới nói:
+When a new rule states:
 
-> Sau khi Order được confirmed, Fulfillment phải bắt đầu.
+> Once an Order is confirmed, Fulfillment must begin.
 
-Ordering không nhất thiết phải gọi trực tiếp mọi hành vi của Fulfillment.
+Ordering does not necessarily need to call every Fulfillment behavior directly.
 
-Order có thể phát ra:
+`Order` can emit:
 
     public record OrderConfirmed(
         OrderId orderId,
         CustomerId customerId
     ) {}
 
-Application layer hoặc event publisher xử lý việc công bố event.
+The application layer or event publisher handles event publication.
 
-Fulfillment nhận fact:
+Fulfillment receives the fact:
 
     OrderConfirmed
         ↓
     Create Fulfillment
 
-Điều này có ý nghĩa khi các context có lifecycle và consistency boundary riêng.
+This makes sense when contexts have separate lifecycles and consistency boundaries.
 
-Một Domain Event nên diễn tả fact đã xảy ra:
+A Domain Event should express a fact that occurred:
 
     OrderConfirmed
     PaymentCaptured
     ReservationReleased
     ShipmentDispatched
 
-tránh đặt event như command:
+avoid naming events like commands:
 
     ConfirmOrder
     CapturePayment
     StartShipment
 
-Command là yêu cầu thực hiện hành động; event là thông tin hành động đã xảy ra.
+Commands request an action; events inform that an action occurred.
 
-### 12.1. Khi event không đủ
+### 12.1. When Events Are Not Enough
 
-Nếu nghiệp vụ yêu cầu kết quả ngay lập tức:
+If the business requires an immediate result:
 
-> Không được xác nhận Order nếu kho không thể giữ chỗ.
+> Do not confirm the Order if inventory cannot reserve stock.
 
-thì gửi event bất đồng bộ rồi xác nhận Order trước có thể tạo ra trạng thái sai.
+then emitting an asynchronous event and confirming `Order` prematurely creates an invalid state.
 
-Có thể cần command đồng bộ:
+You may need a synchronous command:
 
     SubmitOrder
         ↓
@@ -631,7 +631,7 @@ Có thể cần command đồng bộ:
         ↓
     Order.confirm()
 
-Hoặc một workflow có trạng thái:
+Or a stateful workflow:
 
     Order.SUBMITTED
         ↓
@@ -643,13 +643,13 @@ Hoặc một workflow có trạng thái:
         ↓
     Order.CONFIRMED
 
-Lựa chọn phụ thuộc vào consistency requirement, failure semantics và ngôn ngữ nghiệp vụ.
+The choice depends on consistency requirements, failure semantics, and business language.
 
-## 13. Khi thay đổi làm lộ ra Bounded Context mới
+## 13. When Changes Reveal a New Bounded Context
 
-Một dấu hiệu mạnh là cùng một khái niệm bắt đầu có hai ý nghĩa.
+A strong signal is when a single concept starts taking on two meanings.
 
-Ví dụ Order trong Ordering có thể là:
+For example, `Order` in Ordering may mean:
 
     Order
     - customer intent
@@ -657,7 +657,7 @@ Ví dụ Order trong Ordering có thể là:
     - price
     - cancellation
 
-Trong Fulfillment lại là:
+While in Fulfillment it means:
 
     FulfillmentOrder
     - warehouse assignment
@@ -665,9 +665,9 @@ Trong Fulfillment lại là:
     - picking
     - shipment
 
-Nếu hai model liên tục cần truy cập field của nhau, context đang bị trộn.
+If both models constantly need access to each other's fields, contexts are tangled.
 
-Thay vì chia theo bảng, hãy chia theo model và ownership:
+Instead of splitting by table, split by model and ownership:
 
     Ordering Context
         Order
@@ -679,20 +679,20 @@ Thay vì chia theo bảng, hãy chia theo model và ownership:
         FulfillmentOrder
         Package
 
-Ordering không cần biết cấu trúc Package. Fulfillment không cần dùng Entity Order của Ordering làm model nội bộ.
+Ordering does not need to know `Package` structure. Fulfillment does not need Ordering's `Order` Entity as its internal model.
 
-## 14. Translation boundary khi mô hình ngoài không khớp
+## 14. Translation Boundary When External Models Do Not Match
 
-Giả sử Payment Provider trả:
+Suppose a Payment Provider returns:
 
     status = "captured"
     amount = 120000
     currency = "VND"
     risk_score = 12
 
-Ordering không nên bắt đầu dùng trực tiếp các class của provider trong domain model.
+Ordering should not start using provider classes directly inside the domain model.
 
-Tạo adapter:
+Create an adapter:
 
     public final class PaymentGatewayAdapter {
 
@@ -712,40 +712,40 @@ Tạo adapter:
         }
     }
 
-Nếu provider đổi captured thành succeeded, thay đổi được giới hạn ở translation boundary.
+If the provider renames `captured` to `succeeded`, the change is contained at the translation boundary.
 
-Đây cũng là cách bảo vệ Ubiquitous Language của context khỏi vocabulary của hệ thống ngoài.
+This also shields the context's Ubiquitous Language from external system vocabularies.
 
-## 15. Tái cấu trúc Repository khi model đã thay đổi
+## 15. Refactoring Repositories After the Model Changes
 
-Khi Aggregate boundary thay đổi, Repository cũng cần được xem lại.
+When Aggregate boundaries shift, Repositories should be reviewed too.
 
-Repository nên diễn đạt nhu cầu của domain:
+A Repository should express domain needs:
 
     public interface OrderRepository {
         Optional<Order> findById(OrderId id);
         void save(Order order);
     }
 
-Nếu sau refactor repository có:
+If after refactoring a repository ends up with:
 
     findAllByCustomerAndStatusAndWarehouseAndPaymentStateAnd...
 
-thì có thể persistence query đang trở thành nơi điều khiển domain behavior.
+then persistence queries may be turning into drivers of domain behavior.
 
-Các truy vấn đọc chuyên biệt có thể dùng read model hoặc query service riêng nếu use case không cần load Aggregate để thay đổi state.
+Specialized read queries can use a separate read model or query service if the use case does not need to load an Aggregate to mutate state.
 
-Ví dụ:
+Example:
 
     public interface OrderReadModel {
         OrderSummary findSummary(OrderId orderId);
     }
 
-Không phải mọi truy vấn đều cần đi qua Aggregate. Nhưng mọi thay đổi cần bảo vệ invariant phải đi qua boundary phù hợp.
+Not every query must pass through an Aggregate. Yet every state mutation protecting invariants must pass through the proper boundary.
 
-## 16. Tái cấu trúc persistence khi ngoại lệ làm lộ model
+## 16. Refactoring Persistence When Exceptions Expose the Model
 
-Một lỗi phổ biến là thêm cột để giải quyết mọi ngoại lệ:
+A common mistake is adding a column to solve every exception:
 
     is_special_case
     is_vip_override
@@ -753,15 +753,15 @@ Một lỗi phổ biến là thêm cột để giải quyết mọi ngoại lệ
     is_stock_exception
     is_force_change
 
-Sau vài lần thay đổi, domain model chỉ còn một tập boolean.
+After several changes, the domain model degrades into a bag of booleans.
 
-Một boolean chỉ phù hợp khi nó thực sự là một khái niệm boolean trong nghiệp vụ. Nếu nhiều cờ biểu diễn các trạng thái hoặc policy khác nhau, hãy tìm concept.
+A boolean fits only when it genuinely represents a boolean concept in the business. If multiple flags represent distinct states or policies, search for the missing concept.
 
-Ví dụ:
+For instance:
 
     manualOverride = true
 
-có thể cần thành:
+may need to become:
 
     ChangeAuthorization
     - grantedBy
@@ -769,49 +769,49 @@ có thể cần thành:
     - grantedAt
     - scope
 
-Lúc đó dữ liệu có thể được kiểm tra và giải thích.
+Then the data can be audited and explained.
 
-Persistence schema là cách lưu model, không phải lý do để model giữ nguyên hình dạng của bảng.
+Persistence schemas are a way to store the model, not a reason for the model to retain the shape of database tables.
 
-## 17. Tái cấu trúc theo từng bước nhỏ
+## 17. Refactoring in Small Increments
 
-Khi code hiện tại đã chạy production, không nên bắt đầu bằng việc viết lại toàn bộ domain.
+When existing code already runs in production, do not start by rewriting the entire domain.
 
-Một trình tự an toàn:
+A safe sequence:
 
-    1. Ghi nhận rule mới bằng Ubiquitous Language
+    1. Record the new rule in Ubiquitous Language
             ↓
-    2. Viết scenario hiện tại và scenario mới
+    2. Write current and new scenarios
             ↓
-    3. Xác định invariant / policy / lifecycle
+    3. Identify invariants / policies / lifecycle
             ↓
-    4. Xác định owner hiện tại
+    4. Identify current owners
             ↓
-    5. Tìm nơi rule đang bị phân tán
+    5. Find where rules are scattered
             ↓
-    6. Viết test mô tả behavior cần giữ
+    6. Write tests preserving required behavior
             ↓
-    7. Tách concept mới
+    7. Extract new concepts
             ↓
-    8. Chuyển behavior về owner
+    8. Move behavior back to its owner
             ↓
-    9. Cập nhật boundary / contract nếu cần
+    9. Update boundaries / contracts if needed
             ↓
-    10. Di chuyển persistence và integration
+    10. Migrate persistence and integration
             ↓
-    11. Xoá đường code cũ
+    11. Remove legacy code paths
             ↓
-    12. Kiểm tra lại scenario và invariants
+    12. Re-verify scenarios and invariants
 
-Mỗi bước nên giữ hệ thống ở trạng thái có thể kiểm tra.
+Each step should leave the system in a testable state.
 
-Nếu một refactor chỉ thay đổi cấu trúc code, behavior observable cần được giữ. Nếu yêu cầu nghiệp vụ cũng thay đổi, test phải phản ánh behavior mới và review cần phân biệt phần nào là refactor, phần nào là business change.
+If a refactor changes only code structure, observable behavior must be preserved. If business requirements also changed, tests must reflect the new behavior and code reviews should distinguish structural refactoring from business change.
 
-## 18. Chiến lược chuyển đổi từ model cũ sang model mới
+## 18. Strategy for Migrating from Old Model to New Model
 
-Khi context lớn, có thể chuyển từng concept.
+When a context is large, migrate one concept at a time.
 
-Ví dụ Order cũ có:
+For example, old `Order` has:
 
     public void changeAddress(Address address) {
         if (status == SUBMITTED && !specialCase) {
@@ -820,7 +820,7 @@ Ví dụ Order cũ có:
         this.address = address;
     }
 
-Bước đầu:
+First step:
 
     public void changeAddress(
         Address address,
@@ -830,15 +830,15 @@ Bước đầu:
         this.address = address;
     }
 
-Sau đó policy có thể trở thành dependency domain rõ ràng hoặc một concept được chọn bởi application layer.
+Afterward, the policy can become an explicit domain dependency or a concept selected by the application layer.
 
-Trong quá trình chuyển đổi, cần tránh giữ cả hai đường logic mà không có kế hoạch xoá đường cũ. Nếu legacy rule và new policy cùng chạy nhưng có thể cho kết quả khác nhau, hệ thống sẽ có hai nguồn sự thật.
+During migration, avoid keeping both logic paths indefinitely without a plan to remove the old path. If a legacy rule and a new policy both execute and can disagree, the system acquires two sources of truth.
 
-## 19. Test là công cụ phát hiện model sai
+## 19. Tests as Tools to Detect Flawed Models
 
-Test không chỉ xác nhận implementation. Trong DDD, test scenario giúp kiểm tra mô hình có diễn đạt đúng quy tắc hay không.
+Tests do more than verify implementation. In DDD, test scenarios test whether the model accurately expresses rules.
 
-### 19.1. Test invariant
+### 19.1. Testing Invariants
 
     @Test
     void cannotCancelFulfilledOrder() {
@@ -854,9 +854,9 @@ Test không chỉ xác nhận implementation. Trong DDD, test scenario giúp ki�
         );
     }
 
-Tên test dùng ngôn ngữ nghiệp vụ.
+Test names use business language.
 
-### 19.2. Test ngoại lệ hợp lệ
+### 19.2. Testing Valid Exceptions
 
     @Test
     void vipOrderMayChangeAddressBeforePacking() {
@@ -872,7 +872,7 @@ Tên test dùng ngôn ngữ nghiệp vụ.
             .isEqualTo(newAddress());
     }
 
-### 19.3. Test state transition
+### 19.3. Testing State Transitions
 
     @Test
     void orderWaitsForStockWhenReservationIsIncomplete() {
@@ -884,9 +884,9 @@ Tên test dùng ngôn ngữ nghiệp vụ.
             .isEqualTo(OrderStatus.WAITING_STOCK);
     }
 
-### 19.4. Test context translation
+### 19.4. Testing Context Translation
 
-Nếu Fulfillment nhận OrderConfirmed, test translation phải xác nhận chỉ contract cần thiết được đưa vào model.
+If Fulfillment receives `OrderConfirmed`, translation tests must verify only the required contract enters the model.
 
     @Test
     void orderConfirmedCreatesFulfillmentRequest() {
@@ -900,11 +900,11 @@ Nếu Fulfillment nhận OrderConfirmed, test translation phải xác nhận ch�
             .isEqualTo(orderId);
     }
 
-Không cần assert mọi field nội bộ của Ordering.
+There is no need to assert every internal field of Ordering.
 
-## 20. Concurrency cũng có thể làm lộ Aggregate boundary
+## 20. Concurrency Can Also Expose Aggregate Boundaries
 
-Giả sử hai nhân viên cùng sửa Order.
+Suppose two staff members edit the same `Order`.
 
 Request A:
 
@@ -914,9 +914,9 @@ Request B:
 
     apply promotion
 
-Nếu cả hai thay đổi cùng một Aggregate và rule phụ thuộc vào tổng quantity, version check có thể cần được bảo vệ.
+If both mutate the same Aggregate and rules depend on total quantity, a version check may need protection.
 
-Ví dụ optimistic locking:
+Optimistic locking example:
 
     @Entity
     class OrderRecord {
@@ -925,15 +925,15 @@ Ví dụ optimistic locking:
         private long version;
     }
 
-Nếu conflict thường xuyên, đó có thể là tín hiệu Aggregate quá lớn hoặc use case đang gom các thay đổi không cần cùng consistency boundary.
+If conflicts happen frequently, that may signal the Aggregate is too large or use cases are bundling changes that do not need the same consistency boundary.
 
-Không nên tăng retry vô hạn để che một boundary sai.
+Do not raise retry counts indefinitely to mask a flawed boundary.
 
-## 21. Khi quy tắc thay đổi liên tục, hãy xem lại ownership
+## 21. When Rules Change Constantly, Re-Examine Ownership
 
-Một thay đổi lặp lại nhiều lần ở cùng một class có thể cho thấy class đó đang sở hữu một concept mà nó không nên sở hữu.
+Repeated changes to the same class often indicate that class owns concepts it should not own.
 
-Ví dụ:
+Example:
 
     Order
         ├── calculateTax()
@@ -943,9 +943,9 @@ Ví dụ:
         ├── allocateStock()
         └── chooseWarehouse()
 
-Order có thể đang trở thành trung tâm của toàn bộ business process.
+`Order` may be turning into the hub of the entire business process.
 
-Có thể tách:
+You can separate:
 
     Ordering
         └── Order
@@ -965,28 +965,28 @@ Có thể tách:
     Fulfillment
         └── WarehouseAllocation
 
-Mỗi context hoặc concept giữ phần logic mà nó có quyền quyết định.
+Each context or concept holds the logic over which it has authority.
 
-## 22. Decision table cho lựa chọn tái cấu trúc
+## 22. Decision Table for Refactoring Choices
 
-| Câu hỏi | Nếu có | Nếu không |
+| Question | If Yes | If No |
 |---|---|---|
-| Quy tắc chỉ phụ thuộc vào một giá trị? | Value Object | Xem tiếp |
-| Quy tắc thuộc lifecycle của một Entity? | Entity behavior | Xem tiếp |
-| Nhiều object phải nhất quán cùng transaction? | Aggregate boundary | Xem tiếp |
-| Quy tắc có thể thay đổi độc lập? | Policy/Specification | Xem tiếp |
-| Quyết định cần nhiều domain concept nhưng không có owner tự nhiên? | Domain Service | Xem tiếp |
-| Chỉ điều phối nhiều bước? | Application Service/Process | Xem tiếp |
-| Hậu quả thuộc context khác? | Event/Command/Process | Xem tiếp |
-| Mô hình ngoài không khớp local language? | Translation/ACL | Xem tiếp |
-| Query chỉ phục vụ đọc? | Read model/Query Service | Xem tiếp |
-| Nhiều rule liên quan tới cùng lifecycle? | Xem state/workflow | Xem tiếp |
+| Rule depends only on a single value? | Value Object | Continue |
+| Rule belongs to one Entity's lifecycle? | Entity behavior | Continue |
+| Multiple objects must stay consistent in one transaction? | Aggregate boundary | Continue |
+| Rule can vary independently? | Policy/Specification | Continue |
+| Decision needs multiple domain concepts with no natural owner? | Domain Service | Continue |
+| Only orchestrating multiple steps? | Application Service/Process | Continue |
+| Consequence belongs to another context? | Event/Command/Process | Continue |
+| External model mismatches local language? | Translation/ACL | Continue |
+| Query is read-only? | Read model/Query Service | Continue |
+| Multiple rules tie to the same lifecycle? | Inspect state/workflow | Continue |
 
-Bảng này là heuristic, không phải thuật toán. Một rule có thể liên quan nhiều pattern và cần quyết định dựa trên ngữ cảnh.
+This table is a heuristic, not an algorithm. A single rule may involve multiple patterns and require a context-specific decision.
 
-## 23. Một ví dụ refactor từ procedural code
+## 23. Example Refactoring from Procedural Code
 
-Code ban đầu:
+Initial code:
 
     public void submit(OrderDto dto) {
         if (dto.lines().isEmpty()) {
@@ -1011,9 +1011,9 @@ Code ban đầu:
         }
     }
 
-Có nhiều loại logic bị trộn:
+Multiple kinds of logic are mixed together:
 
-- validation của Order;
+- Order validation;
 - discount policy;
 - inventory decision;
 - lifecycle;
@@ -1021,7 +1021,7 @@ Có nhiều loại logic bị trộn:
 - notification;
 - persistence.
 
-Bước đầu, giữ behavior nhưng tách use case:
+As a first step, preserve behavior while isolating the use case:
 
     public void submit(SubmitOrder command) {
         Order order = orderRepository.get(command.orderId());
@@ -1031,7 +1031,7 @@ Bước đầu, giữ behavior nhưng tách use case:
         orderRepository.save(order);
     }
 
-Trong Order:
+Inside `Order`:
 
     public void submit() {
         if (lines.isEmpty()) {
@@ -1056,7 +1056,7 @@ Trong Order:
         record(new OrderSubmitted(id));
     }
 
-Application layer có thể phối hợp:
+The application layer can coordinate:
 
     Order.submit()
        ↓
@@ -1068,56 +1068,56 @@ Application layer có thể phối hợp:
        ↓
     Fulfillment
 
-Khi đó mỗi rule có owner rõ hơn.
+Then each rule has a clearer owner.
 
-## 24. Khi nào nên gộp lại thay vì tách thêm
+## 24. When to Merge Rather Than Split Further
 
-Tái cấu trúc không có nghĩa là tạo thêm class cho mọi rule.
+Refactoring does not mean creating extra classes for every rule.
 
-Nếu hai concept:
+If two concepts:
 
-- luôn thay đổi cùng nhau;
-- có cùng owner;
-- cùng transaction;
-- cùng language;
-- không có lý do tồn tại độc lập;
+- always change together;
+- share the same owner;
+- share the same transaction;
+- share the same language;
+- have no reason to exist independently;
 
-thì tách chúng có thể chỉ làm tăng ceremony.
+then splitting them may only add ceremony.
 
-Ví dụ OrderLine và LineQuantity có thể cùng nằm trong Order Aggregate. Không cần tạo context riêng chỉ vì mỗi class có tên khác nhau.
+For instance, `OrderLine` and `LineQuantity` can stay inside the `Order` Aggregate. There is no need for a separate context just because two classes have different names.
 
-Một mô hình tốt là mô hình giải thích được behavior với số lượng concept vừa đủ.
+A good model explains behavior with just the right number of concepts.
 
-## 25. Khi nào thay đổi là dấu hiệu cần chia context
+## 25. When Changes Signal a Need to Split Contexts
 
-Có thể cân nhắc Bounded Context mới khi:
+Consider a new Bounded Context when:
 
-1. Hai nhóm dùng cùng một thuật ngữ nhưng định nghĩa khác nhau.
-2. Một model thay đổi vì yêu cầu của context khác.
-3. Một team cần truy cập internals của model để hoàn thành use case.
-4. Contract giữa hai phần ngày càng giống shared database schema.
-5. Một thay đổi nghiệp vụ buộc nhiều module sửa cùng một Entity.
-6. Ownership của một quy tắc không rõ.
-7. Lifecycle của concept khác nhau rõ rệt.
-8. Tốc độ thay đổi của hai phần rất khác nhau.
+1. Two teams use the same term with different definitions.
+2. One model changes due to requirements from another context.
+3. One team needs to access a model's internals to complete a use case.
+4. Contracts between two parts increasingly resemble a shared database schema.
+5. One business change forces multiple modules to edit the same Entity.
+6. Ownership of a rule is unclear.
+7. Concept lifecycles diverge markedly.
+8. Rates of change between two parts differ substantially.
 
-Ví dụ:
+Example:
 
-    Order trong Ordering
+    Order in Ordering
         - submitted
         - cancelled
         - priced
 
-    Order trong Fulfillment
+    Order in Fulfillment
         - picked
         - packed
         - shipped
 
-Hai lifecycle khác nhau là tín hiệu mạnh để có local model riêng.
+Two distinct lifecycles are a strong signal for separate local models.
 
-## 26. Context Map sau khi tái cấu trúc
+## 26. Context Map After Refactoring
 
-Sau khi tách context, ghi lại quan hệ:
+After splitting contexts, document relationships:
 
     Ordering
         |
@@ -1149,43 +1149,43 @@ Sau khi tách context, ghi lại quan hệ:
         v
     Ordering
 
-Mỗi mũi tên nên có ý nghĩa:
+Every arrow should carry clear meaning:
 
-- ai phát hành contract;
-- ai tiêu thụ;
-- event hay command;
-- đồng bộ hay bất đồng bộ;
-- failure được xử lý thế nào;
-- vocabulary nào được dịch.
+- who publishes the contract;
+- who consumes it;
+- event or command;
+- synchronous or asynchronous;
+- how failures are handled;
+- which vocabulary is translated.
 
-Nếu chỉ vẽ mũi tên mà không biết ai sở hữu meaning, context map chưa đủ hữu ích.
+Drawing arrows without knowing who owns meaning leaves a context map incomplete.
 
-## 27. Ghi quyết định để tránh quay lại mô hình cũ
+## 27. Recording Decisions to Avoid Regressing to Old Models
 
-Một refactor quan trọng nên để lại decision record ngắn:
+Significant refactorings should leave behind a short decision record:
 
     Decision:
-    Order không giữ Payment object.
+    Order does not hold a Payment object.
 
     Reason:
-    Payment có lifecycle và consistency boundary riêng.
+    Payment has its own lifecycle and consistency boundary.
 
     Consequence:
-    Ordering chỉ giữ PaymentId và nhận Payment facts
-    qua integration contract.
+    Ordering keeps only PaymentId and receives Payment facts
+    via an integration contract.
 
     Trade-off:
-    Cần xử lý eventual consistency và reconciliation.
+    Must handle eventual consistency and reconciliation.
 
     Revisit when:
-    Business yêu cầu invariant mới bắt buộc Payment và
-    Order phải nhất quán tức thời.
+    Business introduces a new invariant mandating immediate
+    consistency between Payment and Order.
 
-Điều này giúp team hiểu vì sao model có vẻ "không giống database relationship".
+This helps the team understand why the model does not look like a raw database relationship diagram.
 
-## 28. Các anti-pattern khi xử lý quy tắc mới
+## 28. Anti-Patterns When Handling New Rules
 
-### 28.1. Thêm một boolean cho mỗi ngoại lệ
+### 28.1. Adding a Boolean for Every Exception
 
     boolean vip;
     boolean manual;
@@ -1193,155 +1193,155 @@ Một refactor quan trọng nên để lại decision record ngắn:
     boolean special;
     boolean override;
 
-Nếu nhiều cờ cùng ảnh hưởng một quyết định, tìm concept thay vì tiếp tục thêm cờ.
+When multiple flags influence one decision, look for the underlying concept instead of adding more flags.
 
-### 28.2. Đưa toàn bộ rule vào Application Service
+### 28.2. Putting Every Rule into Application Services
 
     if (...) { ... }
     if (...) { ... }
     if (...) { ... }
 
-Service trở thành domain model ẩn.
+The service turns into a hidden domain model.
 
-### 28.3. Mở rộng Aggregate vì một use case
+### 28.3. Expanding Aggregates for One Use Case
 
-Một use case cần dữ liệu từ Customer không có nghĩa Customer phải nằm trong Order Aggregate.
+A use case needing Customer data does not mean Customer must live inside the Order Aggregate.
 
-### 28.4. Dùng event để thay invariant đồng bộ
+### 28.4. Using Events Instead of Synchronous Invariants
 
-Eventual consistency không phù hợp với invariant cần bảo vệ trước khi command hoàn tất.
+Eventual consistency does not fit invariants that must be upheld before a command completes.
 
-### 28.5. Chia context theo bảng
+### 28.5. Splitting Contexts by Table
 
-Một bảng là cấu trúc persistence. Bounded Context là ranh giới của model và language.
+A table is a persistence structure. A Bounded Context is a model and language boundary.
 
-### 28.6. Tách class trước khi đặt tên concept
+### 28.6. Extracting Classes Before Naming Concepts
 
-Nếu không giải thích được concept bằng ngôn ngữ nghiệp vụ, class mới có thể chỉ là technical abstraction.
+If you cannot explain a concept in business language, the new class may merely be a technical abstraction.
 
-### 28.7. Giữ cả legacy rule và new rule vô thời hạn
+### 28.7. Keeping Both Legacy Rules and New Rules Indefinitely
 
-Hai nguồn quyết định tạo ra kết quả khác nhau sẽ khiến hệ thống khó dự đoán. Refactor theo bước nhỏ nhưng phải có điểm kết thúc.
+Two decision sources yielding different answers make the system unpredictable. Refactor in small steps, yet ensure a clean finish.
 
-### 28.8. Dùng inheritance để biểu diễn mọi ngoại lệ
+### 28.8. Using Inheritance to Express Every Exception
 
-Nhiều subclass VipOrder, SpecialOrder, ManualOrder, LegacyOrder có thể tạo một taxonomy khó kiểm soát. Policy hoặc state thường diễn đạt tốt hơn nếu khác biệt chỉ nằm ở rule.
+Subclasses like `VipOrder`, `SpecialOrder`, `ManualOrder`, `LegacyOrder` can create an unmanageable taxonomy. Policies or states usually express rule variations better.
 
-## 29. Quy trình thực hành với một quy tắc mới
+## 29. Practice Workflow for a New Rule
 
-Có thể dùng quy trình sau trong một buổi modeling:
+Use the following workflow during a modeling session:
 
-### Bước 1: Ghi nguyên văn quy tắc
+### Step 1: Record the Verbatim Rule
 
-Ví dụ:
+Example:
 
-> Order đã thanh toán chỉ được đổi địa chỉ nếu chưa bắt đầu đóng gói.
+> A paid Order can change delivery address only if packing has not started.
 
-### Bước 2: Hỏi các thuật ngữ
+### Step 2: Question the Terms
 
-- "đã thanh toán" nghĩa là captured hay authorized?
-- "bắt đầu đóng gói" là thời điểm nào?
-- ai quyết định trạng thái đó?
-- đổi địa chỉ có ảnh hưởng shipping label không?
+- Does “paid” mean captured or authorized?
+- What moment defines “packing started”?
+- Who determines that state?
+- Does changing address affect shipping labels?
 
-### Bước 3: Xác định invariant
+### Step 3: Identify the Invariant
 
-    Nếu Order không đủ điều kiện thì
-    ChangeDeliveryAddress phải bị từ chối.
+    If Order is ineligible then
+    ChangeDeliveryAddress must be rejected.
 
-### Bước 4: Xác định owner
+### Step 4: Identify Owners
 
-- Payment sở hữu payment state.
-- Fulfillment sở hữu packing state.
-- Ordering sở hữu Order lifecycle.
+- Payment owns payment state.
+- Fulfillment owns packing state.
+- Ordering owns Order lifecycle.
 
-### Bước 5: Xác định consistency
+### Step 5: Determine Consistency
 
-Nếu cả ba state không cần transaction chung, không gộp Aggregate chỉ để tránh eventual consistency.
+If all three states do not need a shared transaction, do not merge Aggregates just to avoid eventual consistency.
 
-### Bước 6: Chọn integration
+### Step 6: Choose Integration
 
     PaymentCaptured
     PackingStarted
     OrderAddressChangeRequested
 
-hoặc command/query phù hợp với semantics.
+or a command/query matching semantics.
 
-### Bước 7: Cập nhật test
+### Step 7: Update Tests
 
-Test cả:
+Test all of:
 
 - happy path;
 - rejection;
 - state transition;
 - concurrent update;
 - integration translation;
-- retry/idempotency nếu có.
+- retry/idempotency if applicable.
 
-### Bước 8: Xóa đường code cũ
+### Step 8: Remove Old Code Paths
 
-Sau khi behavior mới đã ổn định, loại bỏ helper, boolean và branch cũ.
+Once the new behavior stabilizes, eliminate old helpers, booleans, and branches.
 
-## 30. Checklist đánh giá một mô hình sau thay đổi
+## 30. Checklist for Evaluating a Model After Changes
 
-### Ngôn ngữ
+### Language
 
-- [ ] Quy tắc mới được diễn đạt bằng Ubiquitous Language.
-- [ ] Tên class và method phản ánh khái niệm nghiệp vụ.
-- [ ] Ngoại lệ quan trọng có tên thay vì chỉ là boolean.
+- [ ] New rule is expressed in Ubiquitous Language.
+- [ ] Class and method names reflect business concepts.
+- [ ] Important exceptions are named rather than just booleans.
 
 ### Ownership
 
-- [ ] Mỗi invariant có owner rõ.
-- [ ] Aggregate Root bảo vệ invariant của boundary.
-- [ ] Context không sửa internals của context khác.
-- [ ] Repository phục vụ Aggregate hoặc read model phù hợp.
+- [ ] Every invariant has a clear owner.
+- [ ] Aggregate Roots protect their boundary's invariants.
+- [ ] Contexts do not mutate another context's internals.
+- [ ] Repositories serve appropriate Aggregates or read models.
 
 ### Consistency
 
-- [ ] Biết invariant nào cần strong consistency.
-- [ ] Biết invariant nào có thể eventual consistency.
-- [ ] Không mở rộng transaction chỉ vì convenience.
-- [ ] Concurrency behavior được xác định.
+- [ ] Clear which invariants need strong consistency.
+- [ ] Clear which invariants allow eventual consistency.
+- [ ] Transactions are not expanded merely for convenience.
+- [ ] Concurrency behavior is defined.
 
-### Strategic design
+### Strategic Design
 
-- [ ] Bounded Context được xác định bằng language và model.
-- [ ] Context relationship có contract rõ.
-- [ ] Foreign model được dịch khi cần.
-- [ ] Không dùng shared model chỉ để giảm công mapping.
+- [ ] Bounded Contexts are defined by language and models.
+- [ ] Context relationships have clear contracts.
+- [ ] Foreign models are translated when needed.
+- [ ] Shared models are not used just to save mapping effort.
 
-### Tactical design
+### Tactical Design
 
-- [ ] Value Object được dùng cho concept không có identity riêng.
-- [ ] Entity giữ behavior liên quan identity/lifecycle.
-- [ ] Aggregate boundary dựa trên invariant.
-- [ ] Policy/Specification chỉ được tách khi có ý nghĩa.
-- [ ] Domain Event mô tả fact đã xảy ra.
+- [ ] Value Objects are used for concepts lacking independent identity.
+- [ ] Entities hold behavior tied to identity/lifecycle.
+- [ ] Aggregate boundaries derive from invariants.
+- [ ] Policies/Specifications are extracted only when meaningful.
+- [ ] Domain Events describe facts that have occurred.
 
 ### Integration
 
-- [ ] Event không được dùng thay invariant đồng bộ.
-- [ ] Command và Event được phân biệt.
-- [ ] Retry và idempotency được xem xét cho operation có thể lặp.
-- [ ] Failure semantics của context khác được xác định.
+- [ ] Events are not used in place of synchronous invariants.
+- [ ] Commands and Events are distinguished.
+- [ ] Retries and idempotency are considered for repeatable operations.
+- [ ] Failure semantics of other contexts are defined.
 
 ### Persistence
 
-- [ ] Schema không quyết định trực tiếp domain boundary.
-- [ ] ORM relationship không kéo object graph vượt Aggregate.
-- [ ] Query đọc chuyên biệt không buộc phải load Aggregate.
-- [ ] Migration được thực hiện theo từng bước.
+- [ ] Schema does not directly dictate domain boundaries.
+- [ ] ORM relationships do not pull object graphs across Aggregates.
+- [ ] Specialized read queries do not force loading Aggregates.
+- [ ] Migrations are executed incrementally.
 
 ### Testing
 
-- [ ] Invariant được test trực tiếp.
-- [ ] Invalid transition được test.
-- [ ] Ngoại lệ hợp lệ được test.
-- [ ] Translation giữa context được test.
-- [ ] Concurrency hoặc integration failure được test khi có liên quan.
+- [ ] Invariants are tested directly.
+- [ ] Invalid transitions are tested.
+- [ ] Valid exceptions are tested.
+- [ ] Cross-context translations are tested.
+- [ ] Concurrency or integration failures are tested where relevant.
 
-## 31. Một mẫu before / after để review
+## 31. A Before / After Pattern for Review
 
 ### Before
 
@@ -1383,40 +1383,40 @@ Sau khi behavior mới đã ổn định, loại bỏ helper, boolean và branch
         ├── ReservationConfirmed
         └── ShipmentDispatched
 
-Điểm quan trọng của after không phải số lượng class tăng lên. Giá trị nằm ở việc mỗi quyết định có nơi sở hữu rõ hơn.
+The significance of “after” is not the higher class count. The value lies in each decision having a clearer owner.
 
-## 32. Khi nào dừng tái cấu trúc
+## 32. When to Stop Refactoring
 
-Một refactor nên dừng khi:
+A refactoring should stop when:
 
-- quy tắc mới có một owner rõ;
-- Aggregate bảo vệ được invariant cần thiết;
-- context boundary không còn bị kéo qua bởi foreign model;
-- application layer chủ yếu điều phối;
-- test mô tả được behavior;
-- đường code cũ đã được loại bỏ;
-- thay đổi tiếp theo có thể diễn đạt bằng ngôn ngữ nghiệp vụ.
+- the new rule has a clear owner;
+- Aggregates protect necessary invariants;
+- context boundaries are no longer breached by foreign models;
+- the application layer mainly orchestrates;
+- tests express behavior;
+- legacy code paths have been removed;
+- the next change can be expressed in business language.
 
-Không cần tiếp tục tách chỉ để đạt một kiến trúc "đẹp" hơn.
+Do not keep splitting just to chase a “prettier” architecture.
 
-Một mô hình có thể còn đơn giản và vẫn tốt nếu nó làm rõ những quyết định quan trọng.
+A model can stay simple and still be strong if it clarifies key decisions.
 
-## 33. Tư duy cần giữ khi mô hình tiếp tục tiến hóa
+## 33. Mindset to Maintain as the Model Evolves
 
-Mỗi quy tắc mới là một cơ hội kiểm tra giả thuyết của mô hình hiện tại.
+Every new rule is an opportunity to test the current model's hypotheses.
 
-Nếu quy tắc mới chỉ thêm behavior vào đúng owner, mô hình đang hấp thụ thay đổi tốt.
+If a new rule simply adds behavior to the right owner, the model is absorbing change well.
 
-Nếu một quy tắc buộc sửa nhiều service, nhiều bảng và nhiều context cùng lúc, hãy tìm coupling.
+If a rule forces edits across multiple services, tables, and contexts simultaneously, hunt for coupling.
 
-Nếu một ngoại lệ lặp lại, hãy hỏi liệu đó có phải một concept bị ẩn.
+If an exception repeats, ask whether it is a hidden concept.
 
-Nếu Aggregate phình to vì nhiều use case, hãy xem lại invariant và consistency boundary.
+If an Aggregate balloons due to many use cases, revisit invariants and consistency boundaries.
 
-Nếu một context cần hiểu quá nhiều chi tiết của context khác, hãy xem lại Context Map và translation boundary.
+If one context needs to understand too many details of another, inspect the Context Map and translation boundaries.
 
-Nếu policy thay đổi liên tục nhưng domain object ổn định, hãy tách phần biến đổi thành policy rõ ràng.
+If a policy changes constantly while domain objects stay stable, extract the varying part into an explicit policy.
 
-Nếu state mới xuất hiện và ảnh hưởng đến nhiều hành vi, hãy biểu diễn lifecycle thay vì thêm một cờ rời rạc.
+If a new state emerges and impacts many behaviors, model the lifecycle instead of adding a standalone flag.
 
-Mục tiêu của tái cấu trúc DDD là làm cho mô hình dễ giải thích hơn bằng ngôn ngữ nghiệp vụ và dễ thay đổi hơn khi hiểu biết nghiệp vụ sâu thêm.
+The goal of DDD refactoring is making the model easier to explain in business language and easier to change as domain understanding deepens.

@@ -1,18 +1,18 @@
-# Tái cấu trúc
+# Refactoring
 
-Khi một mô hình hoặc chương trình được viết bằng ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL) phát triển theo thời gian, người dùng thường cần đổi tên thành phần, tách một biểu thức dài, gom các bước lặp lại, di chuyển khai báo sang module khác hoặc thay đổi chữ ký của một operation. Những thay đổi này nhằm làm cấu trúc chương trình rõ ràng hơn mà vẫn giữ nguyên hành vi đã được xác định. Trong kỹ thuật phần mềm, hoạt động đó được gọi là **tái cấu trúc (refactoring)**.
+As a model or program written in a Domain-Specific Language (DSL) evolves over time, authors often need to rename elements, extract long expressions, consolidate repeated steps, move declarations to other modules, or change an operation's signature. These changes aim to clarify program structure while keeping specified behavior intact. In software engineering, this practice is called **refactoring**.
 
-Trong trình soạn thảo DSL, tái cấu trúc là nhóm thao tác phân tích mã nguồn và áp dụng các chỉnh sửa có hiểu biết về cú pháp, phạm vi, kiểu và quan hệ giữa các ký hiệu. Một thao tác đổi tên không nên chỉ thay mọi chuỗi giống nhau; nó cần xác định chính xác khai báo và các tham chiếu đến khai báo đó. Một thao tác di chuyển entity cần cập nhật import và tham chiếu liên quan. Một thao tác trích xuất biểu thức cần giữ đúng thứ tự đánh giá, kiểu dữ liệu và phạm vi biến.
+In a DSL editor, refactoring comprises operations that analyze source code and apply edits aware of syntax, scope, types, and symbol relationships. A rename operation must not blindly replace every identical string; it must pinpoint the exact declaration and all references pointing to it. Moving an entity must update related imports and references. Extracting an expression must preserve evaluation order, data types, and variable scope.
 
-Tái cấu trúc tốt giúp chương trình dễ đọc, dễ mở rộng và dễ bảo trì. Để làm được điều đó, editor cần phối hợp parser, AST hoặc concrete syntax tree, symbol table, type checker, source map và cơ chế chỉnh sửa tài liệu. Các thao tác cũng cần có quy tắc an toàn, xem trước thay đổi, xử lý xung đột và hỗ trợ hoàn tác.
+Good refactoring makes programs easier to read, extend, and maintain. Achieving this requires the editor to coordinate a parser, AST or concrete syntax tree, symbol table, type checker, source map, and document editing engine. Operations also need safety preconditions, change previews, conflict handling, and undo support.
 
-Bài học này trình bày nguyên tắc tái cấu trúc trong editor DSL, các thao tác thường gặp, cách phân tích và tạo workspace edit, giới hạn an toàn, tích hợp Language Server, kiểm thử và một quy trình triển khai thực tế.
+This lesson covers refactoring principles in DSL editors, common operations, analyzing and building workspace edits, safety limits, Language Server integration, testing, and a practical implementation workflow.
 
-## 1. Tái cấu trúc là gì?
+## 1. What Is Refactoring?
 
-Tái cấu trúc là thay đổi cấu trúc bên trong của chương trình mà không chủ ý thay đổi hành vi quan sát được của chương trình đó trong những điều kiện đã xác định.
+Refactoring is modifying the internal structure of a program without intentionally changing its observable behavior under defined conditions.
 
-Ví dụ, một query có biểu thức điều kiện dài:
+For example, consider a query with a long filter condition:
 
 ~~~text
 query eligibleOrders {
@@ -23,7 +23,7 @@ query eligibleOrders {
 }
 ~~~
 
-Có thể trích điều kiện kiểm tra khách hàng thành một hàm:
+The customer check can be extracted into a function:
 
 ~~~text
 function isActiveCustomer(customer: Customer): Boolean {
@@ -38,63 +38,63 @@ query eligibleOrders {
 }
 ~~~
 
-Mục đích là đặt tên cho một khái niệm có ý nghĩa. Tuy nhiên, thao tác chỉ là refactoring nếu biểu thức mới có cùng semantics trong mọi context mà query được phép chạy. Nếu hàm mới đọc một binding khác, thay đổi thứ tự gọi hàm hoặc xử lý null khác trước, hành vi có thể thay đổi.
+The intent is to name a meaningful domain concept. However, the change qualifies as a valid refactoring only if the new expression has identical semantics in every context where the query may run. If the extracted function resolves a different binding, alters call ordering, or handles nulls differently, behavior changes.
 
-### 1.1. Tái cấu trúc khác với sửa lỗi và bổ sung tính năng
+### 1.1. Refactoring vs. Bug Fixing and Feature Changes
 
-Ba hoạt động này có mục tiêu khác nhau:
+These three activities serve distinct goals:
 
-| Hoạt động | Mục tiêu | Ví dụ |
+| Activity | Goal | Example |
 | --- | --- | --- |
-| Refactoring | Cải thiện cấu trúc, giữ hành vi | Đổi tên operation và cập nhật mọi tham chiếu |
-| Bug fix | Sửa hành vi sai | Sửa điều kiện khiến đơn hàng bị từ chối nhầm |
-| Feature change | Bổ sung hoặc thay đổi hành vi | Thêm trạng thái REFUNDED vào vòng đời đơn hàng |
+| Refactoring | Improve structure while preserving behavior | Rename an operation and update all references |
+| Bug fix | Fix incorrect behavior | Fix a condition wrongly rejecting valid orders |
+| Feature change | Add or change behavior | Add status `REFUNDED` to order lifecycle |
 
-Một thay đổi có thể kết hợp nhiều mục tiêu, nhưng editor nên làm rõ thao tác nào đang được thực hiện. Nếu một người dùng chọn Rename, editor không nên âm thầm thay đổi logic hoặc chuẩn hóa các giá trị nghiệp vụ khác.
+One commit may combine multiple goals, yet the editor should keep each operation's intent distinct. When a user invokes Rename, the editor must not silently alter business logic or normalize unrelated values.
 
-### 1.2. Tái cấu trúc có hiểu biết về ngôn ngữ
+### 1.2. Language-Aware Refactoring
 
-Một trình soạn thảo văn bản thông thường chỉ biết vị trí ký tự. Một DSL editor có thể biết:
+A plain text editor sees only character positions. A DSL editor knows:
 
-- Token nào là identifier, keyword, literal hoặc operator.
-- Một identifier đang tham chiếu đến symbol nào.
-- Khai báo thuộc scope hoặc namespace nào.
-- Kiểu của biểu thức và tham số.
-- Quan hệ giữa entity, property, workflow và action.
-- Import nào cần cập nhật khi di chuyển khai báo.
-- Vị trí nguồn của từng node trong AST.
+- Which tokens are identifiers, keywords, literals, or operators.
+- Which symbol each identifier references.
+- Which scope or namespace owns each declaration.
+- Expression and parameter types.
+- Relationships among entities, properties, workflows, and actions.
+- Which imports must update when declarations move.
+- Source spans of every AST node.
 
-Nhờ thông tin đó, editor có thể thực hiện thay đổi có chọn lọc và giải thích vì sao một tham chiếu được sửa.
+Using this knowledge, the editor applies selective edits and explains why each reference is modified.
 
-### 1.3. Hành vi quan sát được
+### 1.3. Observable Behavior
 
-Hành vi của DSL có thể bao gồm nhiều yếu tố hơn giá trị trả về:
+A DSL's observable behavior may cover more than return values:
 
-- Giá trị biểu thức.
-- Thứ tự thực hiện action.
-- Tác động phụ và lời gọi dịch vụ.
-- Ngoại lệ hoặc diagnostic runtime.
-- Quyền truy cập và ranh giới transaction.
-- Thứ tự phát sự kiện.
-- Kết quả serialization.
-- Khả năng tương thích với các chương trình hoặc consumer khác.
+- Expression values.
+- Action execution order.
+- Side effects and service calls.
+- Exceptions or runtime diagnostics.
+- Access permissions and transaction boundaries.
+- Event emission order.
+- Serialization formats.
+- Compatibility with downstream programs or consumers.
 
-Vì vậy, tính đúng đắn của refactoring phụ thuộc semantics mà DSL định nghĩa. Một phép biến đổi tương đương về mặt cú pháp chưa chắc tương đương về hành vi.
+Thus, refactoring correctness depends strictly on the DSL's formal semantics. Two syntactically equivalent-looking rewrites may behave differently at runtime.
 
-## 2. Vai trò của editor trong tái cấu trúc
+## 2. The Editor's Role in Refactoring
 
-Editor là nơi người dùng yêu cầu thao tác và xem kết quả. Nó có thể tự phân tích tài liệu hoặc gửi yêu cầu đến Language Server để thực hiện refactoring.
+The editor is where users invoke operations and review results. It may analyze documents locally or delegate refactoring requests to a Language Server.
 
-Một kiến trúc điển hình:
+Typical architecture:
 
 ~~~text
-Người dùng chọn phần mã
+User selects code region
         |
         v
 Editor / Language Server Client
         |
         v
-Phân tích tài liệu và workspace
+Analyze document and workspace
         |
         +--> Parser / AST
         +--> Symbol Table
@@ -108,38 +108,38 @@ Refactoring Engine
 Edit Plan / Workspace Edit
         |
         v
-Preview và xác nhận
+Preview and confirmation
         |
         v
-Áp dụng chỉnh sửa
+Apply edits
         |
         v
-Phân tích lại và cập nhật diagnostics
+Re-analyze and refresh diagnostics
 ~~~
 
-Refactoring engine cần sử dụng cùng quy tắc cú pháp và ngữ nghĩa với compiler hoặc runtime. Nếu editor và compiler hiểu scope khác nhau, Rename hoặc Move có thể tạo mã mà editor coi là hợp lệ nhưng compiler lại phân giải sang symbol khác.
+The refactoring engine must share exact syntactic and semantic rules with the compiler or runtime. If the editor and compiler disagree on scoping, Rename or Move can generate code the editor thinks is valid while the compiler resolves to another symbol.
 
-### 2.1. Tài liệu hiện tại và toàn workspace
+### 2.1. Current Document vs. Full Workspace
 
-Một số thao tác chỉ cần tài liệu đang mở. Ví dụ, Extract Variable thường sửa một vùng trong một file.
+Some refactorings affect only the open document—for instance, Extract Variable usually edits a local span within one file.
 
-Các thao tác khác cần quét nhiều file:
+Others require scanning multiple files:
 
-- Rename symbol được tham chiếu từ nhiều module.
-- Move entity sang namespace khác.
-- Đổi chữ ký operation được gọi ở nhiều nơi.
-- Đổi tên enum value được dùng trong nhiều schema.
-- Di chuyển file và cập nhật import.
+- Renaming a symbol referenced across modules.
+- Moving an entity to a different namespace.
+- Changing the signature of a widely called operation.
+- Renaming an enum value used across multiple schemas.
+- Moving files and updating imports.
 
-Editor cần phân biệt thao tác document-level với workspace-level. Không nên hiển thị rằng Rename hoàn tất nếu chỉ cập nhật file đang mở trong khi các tham chiếu khác vẫn còn.
+The editor must clearly separate document-level from workspace-level operations. Never claim a Rename succeeded globally if only the open file updated while cross-file references stayed stale.
 
-### 2.2. Refactoring engine và giao diện người dùng
+### 2.2. Refactoring Engine and User Interface
 
-Giao diện có thể cung cấp các mục như:
+The UI can expose actions such as:
 
 - Rename.
 - Extract Variable.
-- Extract Function hoặc Operation.
+- Extract Function or Operation.
 - Inline Variable.
 - Inline Function.
 - Move Declaration.
@@ -147,23 +147,23 @@ Giao diện có thể cung cấp các mục như:
 - Convert to Named Parameter.
 - Organize Imports.
 
-Tên và danh sách thao tác phụ thuộc DSL. Không phải mọi phép refactoring của ngôn ngữ lập trình tổng quát đều có ý nghĩa trong DSL miền nghiệp vụ.
+Available actions depend on the DSL. Not every general-purpose programming refactoring makes sense in a business-domain DSL.
 
-### 2.3. Khả năng hỗ trợ một phần
+### 2.3. Partial Support
 
-Một editor có thể hỗ trợ Rename đầy đủ nhưng chỉ hỗ trợ Extract Function cho một số loại biểu thức. Điều này tốt hơn việc cung cấp thao tác có tên hấp dẫn nhưng không thể bảo đảm semantics.
+An editor might support Rename fully while supporting Extract Function only for certain expression forms. Honest bounded support is better than offering a broad action that cannot guarantee semantics.
 
-Nếu engine không đủ thông tin để thực hiện an toàn, editor nên giải thích giới hạn và đề xuất chỉnh sửa thủ công có hướng dẫn.
+When lacking sufficient information to act safely, explain the limitation and guide manual edits.
 
-## 3. Các cấu trúc nền tảng cần có
+## 3. Foundational Structures Required
 
-Refactoring phụ thuộc vào mô hình cú pháp và ngữ nghĩa mà editor xây dựng.
+Refactoring depends on the syntactic and semantic models built by the editor.
 
-### 3.1. AST và source range
+### 3.1. AST and Source Ranges
 
-AST biểu diễn cấu trúc có ý nghĩa của chương trình. Mỗi node nên giữ source range để editor biết node tương ứng với đoạn ký tự nào.
+The AST captures meaningful program structure. Every node should carry a source range mapping back to character offsets.
 
-Ví dụ:
+For example:
 
 ~~~text
 Expression
@@ -175,33 +175,33 @@ Expression
     right: NameReference("minimumTotal")
 ~~~
 
-Nếu node giữ vị trí nguồn, editor có thể thay đúng đoạn biểu thức hoặc identifier. Nếu chỉ có AST không có source range, engine phải tìm lại văn bản bằng cách so khớp chuỗi, dễ sửa nhầm khi cùng một đoạn xuất hiện nhiều lần.
+With accurate source spans, the editor replaces exact expression or identifier ranges. Without source ranges, the engine must hunt text strings, risking wrong edits when identical expressions repeat.
 
-### 3.2. Concrete syntax tree và trivia
+### 3.2. Concrete Syntax Tree and Trivia
 
-AST thường loại bỏ dấu ngoặc, comment, khoảng trắng và một số chi tiết cú pháp. Refactoring cần giữ những phần này khi có thể.
+ASTs typically omit parentheses, comments, whitespace, and raw token formatting, which refactoring should preserve whenever possible.
 
-Concrete Syntax Tree (CST) hoặc token stream có trivia có thể lưu:
+A Concrete Syntax Tree (CST) or token stream with trivia records:
 
-- Comment.
+- Comments.
 - Whitespace.
-- Dấu phân cách.
-- Dấu ngoặc.
-- Cách viết literal.
-- Vị trí và khoảng ký tự.
+- Separators.
+- Brackets and parentheses.
+- Literal spellings.
+- Exact positions and spans.
 
-Ví dụ, hai khai báo có AST tương tự nhưng comment và format khác nhau:
+For example, two declarations may share identical ASTs while carrying different comments and formatting:
 
 ~~~text
-// Giá trị tối thiểu để chấp nhận đơn hàng
+// Minimum value to accept an order
 constant minimumTotal = 100000
 ~~~
 
-Nếu refactoring thay toàn bộ node bằng một đoạn text được format lại, comment có thể bị mất. CST hoặc cơ chế giữ trivia giúp bảo toàn nội dung không thuộc semantics.
+Replacing an entire node with reprinted AST text can strip comments. CSTs or trivia tracking preserve non-semantic text.
 
-### 3.3. Symbol table
+### 3.3. Symbol Table
 
-Symbol table liên kết khai báo với tham chiếu:
+The symbol table links declarations to references:
 
 ~~~text
 Symbol
@@ -214,80 +214,80 @@ Symbol
   references
 ~~~
 
-Mỗi lần xuất hiện của identifier có thể được gắn với Symbol ID. Rename dùng danh tính symbol để tìm đúng references, kể cả khi nhiều scope có biến cùng tên.
+Every identifier occurrence binds to a `Symbol` ID. Rename uses symbol identity to locate exact references even when multiple scopes reuse the same name.
 
-### 3.4. Type information
+### 3.4. Type Information
 
-Các phép Extract hoặc Inline thường cần kiểu của biểu thức. Ví dụ, khi trích xuất biểu thức order.total * quantity, engine cần biết kiểu kết quả để tạo khai báo biến hoặc chữ ký hàm phù hợp.
+Extract and Inline operations often need expression types. For instance, extracting `order.total * quantity` requires knowing the result type to generate a matching variable declaration or function signature.
 
-Type information cũng giúp kiểm tra phép biến đổi có làm thay đổi overload resolution hoặc conversion hay không.
+Type info also verifies whether a rewrite alters overload resolution or implicit conversions.
 
-### 3.5. Dependency graph
+### 3.5. Dependency Graph
 
-Một declaration có thể được tham chiếu từ nhiều module hoặc được dùng trong schema và workflow. Dependency graph giúp engine xác định phạm vi cập nhật khi di chuyển hoặc thay đổi chữ ký.
+Declarations may be referenced across modules or inside schemas and workflows. A dependency graph identifies impacted dependents during moves or signature changes.
 
-Graph cần thể hiện loại phụ thuộc, chẳng hạn:
+The graph should track dependency kinds, such as:
 
-- Type reference.
-- Function call.
-- Property access.
-- Import.
+- Type references.
+- Function calls.
+- Property accesses.
+- Imports.
 - Inheritance.
-- Schema reference.
-- Generated artifact dependency.
+- Schema references.
+- Generated artifact dependencies.
 
-Không phải mọi dependency đều được cập nhật giống nhau.
+Not every dependency kind updates the same way.
 
-## 4. Quy trình chung của một thao tác refactoring
+## 4. General Refactoring Workflow
 
-Một thao tác refactoring có thể được mô hình hóa thành các giai đoạn:
+A refactoring operation can be structured into distinct phases:
 
-1. Xác định phần tử hoặc vùng mã được chọn.
-2. Phân tích cú pháp và ngữ nghĩa cần thiết.
-3. Kiểm tra điều kiện áp dụng.
-4. Tính tập vị trí bị ảnh hưởng.
-5. Tạo kế hoạch chỉnh sửa.
-6. Kiểm tra xung đột và tính hợp lệ.
-7. Hiển thị preview nếu phù hợp.
-8. Áp dụng chỉnh sửa theo cách nhất quán.
-9. Phân tích lại và cập nhật diagnostics.
-10. Hỗ trợ undo hoặc khôi phục nếu cần.
+1. Identify the selected element or code span.
+2. Run required syntactic and semantic analysis.
+3. Verify preconditions.
+4. Compute all affected locations.
+5. Build an edit plan.
+6. Check for conflicts and validity.
+7. Show preview if appropriate.
+8. Apply edits atomically/consistently.
+9. Re-analyze and update diagnostics.
+10. Support undo or recovery if needed.
 
 ### 4.1. Preconditions
 
-Precondition là điều kiện phải đúng trước khi phép biến đổi được áp dụng.
+Preconditions must hold before applying a transformation.
 
-Ví dụ Rename:
+For Rename:
 
-- Con trỏ đang nằm trên một identifier được phân giải.
-- Tên mới hợp lệ theo grammar.
-- Tên mới không xung đột trong scope đích.
-- Tất cả reference cần sửa đều có thể xác định.
-- Không có file phụ thuộc đang ở trạng thái không thể chỉnh sửa.
+- Cursor rests on a resolved identifier.
+- New name satisfies grammar rules.
+- New name does not collide in target scopes.
+- Every affected reference can be identified.
+- No required file is uneditable.
 
-Ví dụ Extract Function:
+For Extract Function:
 
-- Vùng chọn tạo thành một hoặc nhiều node cú pháp hợp lệ.
-- Không cắt ngang cấu trúc không thể tách.
-- Các biến được dùng trong vùng chọn có thể trở thành tham số hoặc capture hợp lệ.
-- Luồng return và control flow có thể biểu diễn trong hàm mới.
+- Selection forms one or more complete syntactic nodes.
+- Selection does not cut across non-extractable boundaries.
+- Variables used inside can become valid parameters or captures.
+- Control flow and returns can be represented cleanly in the new function.
 
 ### 4.2. Postconditions
 
-Postcondition mô tả trạng thái cần đạt sau khi áp dụng:
+Postconditions define required invariants after edits land:
 
-- Chỉ symbol được chọn đổi tên.
-- Các reference đã phân giải đến symbol đó được cập nhật.
-- Không phát sinh xung đột tên mới.
-- AST vẫn parse được.
-- Các liên kết ngữ nghĩa vẫn trỏ đến đúng khai báo.
-- Các file được chỉnh sửa đồng bộ.
+- Only the selected symbol is renamed.
+- Every reference resolved to that symbol is updated.
+- No new name collisions arise.
+- The AST still parses cleanly.
+- Semantic links still bind to the right declarations.
+- Files are updated in sync.
 
-Postcondition có thể được kiểm tra trước khi commit edit bằng cách áp dụng edit trên bản sao tài liệu hoặc mô hình tạm.
+Postconditions can be validated pre-commit by applying edits to an in-memory copy or staged snapshot.
 
-### 4.3. Edit plan
+### 4.3. Edit Plan
 
-Không nên sửa từng file ngay khi engine tìm thấy reference đầu tiên. Hãy tạo một kế hoạch đầy đủ trước:
+Never mutate files as soon as the first reference is found. Assemble a complete plan upfront:
 
 ~~~text
 RefactoringPlan
@@ -304,13 +304,13 @@ RefactoringPlan
     - none
 ~~~
 
-Edit plan có thể được hiển thị cho người dùng, kiểm tra, ghi log hoặc áp dụng như một đơn vị.
+An edit plan can be previewed, verified, logged, and applied as a single unit.
 
-## 5. Rename: đổi tên symbol an toàn
+## 5. Rename: Safe Symbol Renaming
 
-Rename là một trong những thao tác phổ biến nhất. Người dùng chọn một khai báo hoặc tham chiếu, nhập tên mới và editor cập nhật các vị trí thuộc cùng symbol.
+Rename is among the most common refactorings. The user selects a declaration or reference, supplies a new name, and the editor updates all occurrences bound to that symbol.
 
-Ví dụ:
+For example:
 
 ~~~text
 entity Customer {
@@ -323,11 +323,11 @@ query activeCustomers {
 }
 ~~~
 
-Đổi customerName thành displayName cần cập nhật khai báo và tham chiếu tương ứng.
+Renaming `customerName` to `displayName` updates both the property declaration and the query reference.
 
-### 5.1. Vì sao không thể thay chuỗi toàn cục?
+### 5.1. Why Global Text Replacement Fails
 
-Giả sử DSL có hai scope:
+Suppose a DSL has nested scopes:
 
 ~~~text
 workflow processOrder {
@@ -342,57 +342,57 @@ workflow processOrder {
 }
 ~~~
 
-Nếu Rename chỉ nhắm đến biến ở workflow, việc thay mọi chuỗi status trong file sẽ sửa nhầm biến cục bộ trong step check. Symbol resolution xác định từng reference thuộc khai báo nào.
+Renaming the workflow-level `status` must not touch the local `status` inside `step check`. Symbol resolution tells apart which declaration each reference belongs to.
 
-### 5.2. Quy trình Rename
+### 5.2. Rename Workflow
 
-1. Xác định symbol tại vị trí con trỏ.
-2. Kiểm tra loại symbol có hỗ trợ rename.
-3. Thu thập declaration và references.
-4. Xác thực tên mới theo quy tắc identifier của DSL.
-5. Kiểm tra xung đột trong scope và namespace.
-6. Cập nhật import hoặc alias nếu quy tắc yêu cầu.
-7. Tạo workspace edit.
-8. Áp dụng và phân tích lại workspace liên quan.
+1. Identify the symbol at the cursor.
+2. Check that its kind permits renaming.
+3. Collect declaration and references.
+4. Validate the new name against DSL identifier rules.
+5. Check scope and namespace collisions.
+6. Update imports or aliases if required.
+7. Build the workspace edit.
+8. Apply edits and re-analyze affected workspace files.
 
-### 5.3. Kiểm tra tên mới
+### 5.3. Validating the New Name
 
-Tên mới có thể bị từ chối nếu:
+Reject a new name if it:
 
-- Là keyword dành riêng.
-- Không phù hợp grammar.
-- Trùng với khai báo khác trong cùng scope.
-- Gây mơ hồ trong namespace.
-- Làm một reference đổi nghĩa do shadowing.
-- Vi phạm convention hoặc constraint của DSL.
+- Is a reserved keyword.
+- Violates grammar rules.
+- Clashes with another declaration in the same scope.
+- Introduces ambiguity in a namespace.
+- Rebinds an existing reference via shadowing.
+- Violates DSL naming conventions or constraints.
 
-Editor có thể hiển thị xung đột trước khi áp dụng thay đổi.
+Display conflicts before applying changes.
 
-### 5.4. Rename từ reference
+### 5.4. Renaming from a Reference
 
-Người dùng có thể bắt đầu Rename tại một lần sử dụng thay vì tại declaration. Vì symbol table liên kết reference với symbol, editor vẫn có thể tìm đúng khai báo.
+Users can start Rename at a usage site rather than the declaration. Because the symbol table links references back to symbols, the editor still locates the declaration.
 
-Nếu reference chưa phân giải do chương trình đang có lỗi, editor cần quyết định có hỗ trợ rename văn bản cục bộ hay không. Một chế độ textual rename nên được phân biệt rõ với semantic rename vì độ an toàn thấp hơn.
+If a reference is unresolved due to syntax errors, decide whether to offer a purely local textual rename. Keep textual rename clearly distinct from semantic rename due to its lower safety guarantees.
 
-### 5.5. Tên được tạo hoặc tham chiếu gián tiếp
+### 5.5. Generated Names and Indirect References
 
-Một số DSL cho phép tên được tạo từ convention, reflection hoặc chuỗi literal:
+Some DSLs construct names via conventions, reflection, or string literals:
 
 ~~~text
 invokeByName("calculateTotal")
 ~~~
 
-Nếu engine không thể chứng minh chuỗi này là reference đến symbol, nó không nên tự sửa một cách chắc chắn. Có thể cung cấp tùy chọn tìm kiếm textual occurrences để người dùng xem xét riêng.
+If the engine cannot prove the string references the symbol, do not mutate it automatically. Offer an optional textual occurrence review list instead.
 
-### 5.6. Rename nhiều file
+### 5.6. Multi-File Renames
 
-Khi symbol được import ở nhiều module, edit cần cập nhật mọi file liên quan. Nếu file ở trạng thái chỉ đọc hoặc có thay đổi đồng thời từ editor khác, thao tác cần xử lý version và báo xung đột thay vì ghi đè dữ liệu mới.
+When symbols are imported across modules, update every dependent file. If any file is read-only or modified concurrently in another editor, check versions and report conflicts instead of overwriting newer edits.
 
-## 6. Extract Variable: trích xuất biến
+## 6. Extract Variable
 
-Extract Variable đặt tên cho một biểu thức và thay biểu thức đó bằng biến mới.
+Extract Variable gives a name to an expression and replaces the expression with the new variable.
 
-Trước:
+Before:
 
 ~~~text
 query highValueOrders {
@@ -401,7 +401,7 @@ query highValueOrders {
 }
 ~~~
 
-Sau:
+After:
 
 ~~~text
 query highValueOrders {
@@ -411,52 +411,52 @@ query highValueOrders {
 }
 ~~~
 
-Cú pháp let ở đây là ví dụ minh họa; DSL thực tế cần có quy tắc khai báo biến tương ứng.
+The `let` syntax above is illustrative; real edits must match the target DSL's declaration syntax.
 
-### 6.1. Chọn vùng biểu thức
+### 6.1. Selecting the Expression
 
-Editor cần xác định selection có tương ứng với một expression node hay không. Nếu vùng chọn chỉ cắt một phần token hoặc bao gồm hai expression không liên quan, thao tác có thể không hợp lệ.
+Verify the selection corresponds to a complete expression node. Partial tokens or disjoint expression fragments are invalid targets.
 
-Có thể hỗ trợ chọn một biểu thức bằng cách đặt con trỏ trong biểu thức mà không cần bôi đen toàn bộ. Engine chọn node nhỏ nhất hoặc lớn nhất theo quy tắc giao diện.
+Editors can also let users place the caret inside an expression without highlighting the whole span, choosing the innermost or outermost expression interactively.
 
-### 6.2. Xác định vị trí khai báo
+### 6.2. Choosing Declaration Placement
 
-Biến mới cần được khai báo tại scope mà mọi lần thay thế đều có thể truy cập. Đặt biến quá sâu khiến một số reference không nhìn thấy nó; đặt quá cao có thể làm thay đổi thời điểm đánh giá.
+Declare the new variable in a scope accessible to all replacement sites. Placing it too deep hides it from later usages; hoisting it too high can change when it evaluates.
 
-Ví dụ, nếu biểu thức phụ thuộc current row trong query, khai báo phải nằm trong scope của từng row hoặc một vị trí có cùng semantics.
+For instance, if an expression depends on the current row in a query, the declaration must remain inside per-row scope or an equivalent-semantics position.
 
-### 6.3. Thứ tự đánh giá và tác động phụ
+### 6.3. Evaluation Order and Side Effects
 
-Xét biểu thức:
+Consider:
 
 ~~~text
 calculateNextSequence() + calculateNextSequence()
 ~~~
 
-Nếu hàm có tác động phụ, trích xuất thành một biến:
+Extracting into a single variable:
 
 ~~~text
 let sequence = calculateNextSequence()
 sequence + sequence
 ~~~
 
-đã thay đổi số lần gọi từ hai xuống một. Đây không phải refactoring bảo toàn hành vi.
+reduces calls from two to one—which violates behavior preservation if `calculateNextSequence()` has side effects.
 
-Với biểu thức thuần, có thể dễ chứng minh hơn rằng việc trích xuất không thay đổi kết quả. Với biểu thức có tác động phụ hoặc phụ thuộc thời gian, cần từ chối hoặc yêu cầu người dùng xác nhận một thay đổi hành vi riêng.
+Pure expressions are straightforward to extract safely. For impure or time-dependent expressions, reject extraction or require explicit confirmation that behavior changes.
 
-### 6.4. Chọn tên biến
+### 6.4. Naming the Variable
 
-Editor có thể đề xuất tên dựa trên biểu thức hoặc kiểu, nhưng cần cho người dùng sửa tên. Tên phải hợp lệ và không shadow hoặc xung đột với binding hiện có.
+Suggest a sensible name derived from expression or type while letting the user customize it. Validate the name and ensure no shadowing or collisions occur.
 
-### 6.5. Kiểm tra kiểu
+### 6.5. Type Checking
 
-Kiểu của biến mới phải tương đương kiểu biểu thức. Nếu DSL hỗ trợ type inference, có thể sinh khai báo không ghi kiểu; nếu không, engine cần tạo type annotation.
+The new variable's type must match the expression type. If the DSL supports type inference, omit explicit annotations if preferred; otherwise emit the required type annotation.
 
-## 7. Extract Function hoặc Operation
+## 7. Extract Function or Operation
 
-Extract Function chuyển một đoạn logic thành hàm hoặc operation riêng có tên.
+Extract Function turns a logic fragment into a named function or operation.
 
-Trước:
+Before:
 
 ~~~text
 workflow processOrder(order) {
@@ -467,7 +467,7 @@ workflow processOrder(order) {
 }
 ~~~
 
-Sau:
+After:
 
 ~~~text
 function canProcess(order: Order): Boolean {
@@ -482,27 +482,27 @@ workflow processOrder(order) {
 }
 ~~~
 
-### 7.1. Xác định vùng có thể trích xuất
+### 7.1. Identifying Extractable Regions
 
-Vùng chọn cần tạo thành một cấu trúc cú pháp hợp lệ. Có thể trích xuất:
+The selection must form a valid syntactic unit. Candidates include:
 
-- Một biểu thức thành hàm trả về giá trị.
-- Một nhóm câu lệnh thành operation.
-- Một điều kiện thành predicate.
-- Một nhóm bước workflow thành sub-workflow nếu DSL hỗ trợ.
+- An expression extracted into a value-returning function.
+- A sequence of statements extracted into an operation.
+- A condition extracted into a predicate.
+- A sequence of workflow steps extracted into a sub-workflow if supported.
 
-Không phải mọi selection đều có thể trở thành hàm. Ví dụ, selection bắt đầu bên trong một if và kết thúc bên ngoài block có thể cắt ngang control flow.
+Not every selection is extractable—for example, starting inside an `if` branch and ending outside its block breaks control-flow structure.
 
-### 7.2. Xác định input và output
+### 7.2. Determining Inputs and Outputs
 
-Engine phân tích các biến được đọc và ghi trong vùng chọn:
+Analyze variables read and written inside the selection:
 
-- Biến được đọc nhưng khai báo bên ngoài có thể trở thành tham số hoặc captured variable.
-- Biến được khai báo bên trong thường trở thành local variable của hàm mới.
-- Giá trị được tạo trong vùng và dùng bên ngoài có thể trở thành return value.
-- Nhiều output có thể cần một object kết quả hoặc cấu trúc tuple nếu DSL hỗ trợ.
+- Outer variables read inside become parameters or captured variables.
+- Variables declared and used strictly inside become local variables of the new function.
+- Values computed inside and read afterward become return values.
+- Multiple outputs may require a result object or tuple if supported by the DSL.
 
-Ví dụ:
+For example:
 
 ~~~text
 variable subtotal = calculateSubtotal(order)
@@ -510,13 +510,13 @@ variable tax = calculateTax(subtotal)
 variable total = subtotal + tax
 ~~~
 
-Nếu trích cả ba câu lệnh thành function, function có thể trả về total nếu đó là giá trị duy nhất được dùng bên ngoài. Nếu cả subtotal và tax còn được dùng, cần thiết kế kết quả chứa nhiều trường.
+Extracting all three lines returns `total` if only `total` is used afterward. If both `subtotal` and `tax` are also read later, a composite return structure is required.
 
-### 7.3. Control flow
+### 7.3. Control Flow
 
-Các lệnh return, break, continue, throw và early exit làm Extract phức tạp hơn.
+`return`, `break`, `continue`, `throw`, and early exits complicate extraction.
 
-Ví dụ:
+For example:
 
 ~~~text
 for item in items {
@@ -527,13 +527,13 @@ for item in items {
 }
 ~~~
 
-Nếu chỉ trích phần if vào một hàm, continue không thể tự động có cùng nghĩa trong hàm mới vì nó thuộc vòng lặp ở caller. Engine cần biến đổi thành giá trị điều khiển tường minh hoặc từ chối thao tác.
+Extracting just the `if` block into a function breaks `continue`, because `continue` belongs to the caller's loop. The engine must either transform control flow into explicit status return values or reject the extraction.
 
-### 7.4. Tham số và capture
+### 7.4. Parameters and Captures
 
-Nếu function mới nằm ở scope khác, các biến bên ngoài cần được truyền thành tham số hoặc capture theo semantics của DSL.
+When the new function sits in another scope, pass outer variables as parameters or capture them per DSL rules.
 
-Ví dụ:
+For example:
 
 ~~~text
 function calculateDiscount(order: Order, customer: Customer): Decimal {
@@ -541,38 +541,38 @@ function calculateDiscount(order: Order, customer: Customer): Decimal {
 }
 ~~~
 
-Engine cần xác định tham số theo symbol identity, không chỉ theo tên. Thứ tự tham số nên ổn định và dễ hiểu.
+Bind parameters by symbol identity rather than string names, and choose a clear, deterministic parameter order.
 
-### 7.5. Tên và vị trí hàm mới
+### 7.5. Placement and Naming
 
-Hàm có thể được tạo trong module hiện tại, namespace gần nhất hoặc bên trong scope nếu DSL hỗ trợ nested function. Editor nên chọn vị trí không làm thay đổi visibility ngoài ý muốn.
+Place the new function in the current module, nearest namespace, or enclosing scope if nested functions are allowed, without unintentionally widening visibility.
 
-## 8. Inline Variable và Inline Function
+## 8. Inline Variable and Inline Function
 
-Inline thực hiện chiều ngược lại với Extract: thay reference bằng nội dung khai báo hoặc thân hàm.
+Inlining is the inverse of extraction: replacing references with the declaration's initializer or function body.
 
 ### 8.1. Inline Variable
 
-Trước:
+Before:
 
 ~~~text
 let threshold = minimumAmount * exchangeRate
 where order.total >= threshold
 ~~~
 
-Sau:
+After:
 
 ~~~text
 where order.total >= minimumAmount * exchangeRate
 ~~~
 
-Thao tác này chỉ an toàn nếu thay thế không làm thay đổi số lần đánh giá hoặc thời điểm đánh giá biểu thức.
+Inlining is safe only when substituting the expression does not alter evaluation count or timing.
 
-Nếu biến được sử dụng ba lần và initializer là biểu thức thuần, Inline có thể nhân bản biểu thức ba lần mà vẫn giữ kết quả. Nếu initializer có tác động phụ, việc nhân bản sẽ thay đổi hành vi.
+If a variable is referenced three times and its initializer is pure, duplicating the expression three times preserves results. If the initializer has side effects, duplication changes behavior.
 
 ### 8.2. Inline Function
 
-Trước:
+Before:
 
 ~~~text
 function isEligible(order: Order): Boolean {
@@ -582,40 +582,40 @@ function isEligible(order: Order): Boolean {
 where isEligible(order)
 ~~~
 
-Sau:
+After:
 
 ~~~text
 where order.total >= minimumAmount
 ~~~
 
-Engine cần xử lý tham số, capture, overload và đệ quy. Một function có nhiều call site có thể được inline tại một nơi hoặc tất cả nơi tùy lựa chọn người dùng.
+Handle parameter substitution, captures, overloads, and recursion carefully. Let users choose whether to inline one call site or all call sites.
 
-### 8.3. Giữ ngoặc và precedence
+### 8.3. Preserving Parentheses and Precedence
 
-Khi inline biểu thức, cần thêm ngoặc khi cần để giữ precedence:
+When inlining expressions, insert parentheses wherever operator precedence requires:
 
 ~~~text
 let value = a + b
 result = value * c
 ~~~
 
-Inline đúng:
+Correct inline:
 
 ~~~text
 result = (a + b) * c
 ~~~
 
-Nếu bỏ ngoặc, kết quả trở thành a + (b * c), khác semantics.
+Omitting parentheses yields `a + (b * c)`, changing semantics.
 
-### 8.4. Comment và formatting
+### 8.4. Comments and Formatting
 
-Comment gắn với khai báo cần được xử lý có chủ đích. Khi inline, editor có thể giữ comment cạnh biểu thức, chuyển nó đến call site hoặc yêu cầu người dùng quyết định nếu không có vị trí tương đương.
+Handle declaration comments deliberately. When inlining, keep comments beside the substituted expression, move them to the call site, or warn the user if no natural equivalent exists.
 
-## 9. Move Declaration: di chuyển khai báo
+## 9. Move Declaration
 
-Move chuyển một declaration sang module, namespace hoặc file khác. Thao tác thường cần cập nhật import và reference.
+Move transfers a declaration to another module, namespace, or file while updating imports and references.
 
-Ví dụ:
+For example:
 
 ~~~text
 namespace sales {
@@ -626,7 +626,7 @@ namespace sales {
 }
 ~~~
 
-Di chuyển Customer sang namespace crm có thể tạo:
+Moving `Customer` to namespace `crm` produces:
 
 ~~~text
 namespace crm {
@@ -637,50 +637,48 @@ namespace crm {
 }
 ~~~
 
-Các module đang dùng Customer cần import hoặc dùng qualified name mới.
+Modules referencing `Customer` must add imports or update qualified names.
 
-### 9.1. Kiểm tra visibility
+### 9.1. Checking Visibility
 
-Trước khi di chuyển, engine cần kiểm tra:
+Before moving, verify:
 
-- Declaration có được export không?
-- Scope đích có cho phép loại declaration này không?
-- Các dependency có thể truy cập từ namespace mới không?
-- Có circular dependency mới không?
-- Có trùng tên ở namespace đích không?
+- Is the declaration exported?
+- Does the target scope permit this declaration kind?
+- Are all dependencies accessible from the new namespace?
+- Does the move introduce new circular dependencies?
+- Does the target namespace already contain a conflicting name?
 
-### 9.2. Cập nhật reference
+### 9.2. Updating References
 
-Các tham chiếu có thể được cập nhật theo một trong các cách:
+References can be updated by:
 
-- Thêm import vào module dùng.
-- Thay tên thành qualified name.
-- Dùng alias nếu có xung đột.
-- Chuyển một nhóm declaration phụ thuộc cùng nhau.
+- Adding imports to consuming modules.
+- Converting names to qualified names.
+- Introducing aliases on collision.
+- Moving a tightly coupled cluster of declarations together.
 
-Chính sách nên nhất quán với import style của DSL.
+Keep policies aligned with the DSL's idiomatic import style.
 
-### 9.3. Di chuyển file
+### 9.3. Moving Files
 
-Nếu mỗi module tương ứng với file, Move cần cập nhật file path và metadata dự án. Cần bảo đảm tên module và vị trí file vẫn tuân theo quy ước của build system hoặc workspace.
+If modules map 1-to-1 to files, Move must update file paths and project metadata so module names and file layout remain consistent with the build system.
 
-### 9.4. Di chuyển một nhóm declaration
+### 9.4. Moving Clusters of Declarations
 
-Một entity có thể phụ thuộc mạnh vào enum, type hoặc helper khác. Editor có thể đề xuất di chuyển cả nhóm hoặc chỉ di chuyển một declaration và cập nhật import.
+An entity may depend heavily on helper enums or types. Offer moving the group together or moving one declaration and rewriting imports—never move extra declarations silently beyond what the user asked for.
 
-Không nên tự động di chuyển mọi dependency nếu điều đó vượt quá ý định người dùng.
+## 10. Change Signature
 
-## 10. Change Signature: thay đổi chữ ký operation
+Change Signature adds, removes, reorders, renames, or retypes parameters of a function, operation, or action.
 
-Change Signature cho phép thêm, bỏ, đổi tên, đổi thứ tự hoặc đổi kiểu tham số của function, operation hay action.
-
-Trước:
+Before:
 
 ~~~text
 function calculateTax(amount: Decimal, rate: Decimal): Decimal
 ~~~
 
-Sau khi đổi thứ tự và thêm currency:
+After reordering and adding `currency`:
 
 ~~~text
 function calculateTax(
@@ -690,50 +688,50 @@ function calculateTax(
 ): Decimal
 ~~~
 
-Các call site cần được cập nhật theo symbol và quy tắc tham số.
+All call sites must update according to resolved symbol and parameter rules.
 
-### 10.1. Thêm tham số
+### 10.1. Adding Parameters
 
-Khi thêm tham số, editor cần biết giá trị cho các call site hiện có. Có thể:
+When adding a parameter, supply values for existing calls via:
 
-- Dùng default value.
-- Thêm argument placeholder để người dùng điền.
-- Dùng named argument.
-- Báo rằng một số call site không thể cập nhật tự động.
+- Default values.
+- Argument placeholders for the user to fill in.
+- Named arguments.
+- Flagging call sites that cannot be auto-updated.
 
-Không nên tự tạo một giá trị giả có thể làm sai nghiệp vụ.
+Never invent fake business values silently.
 
-### 10.2. Xóa tham số
+### 10.2. Removing Parameters
 
-Khi xóa tham số, cần xem thân hàm còn dùng binding đó không. Nếu còn, thao tác không hợp lệ cho đến khi logic được sửa hoặc tham số được thay bằng nguồn khác.
+Before deleting a parameter, confirm the body no longer references it. If still used, disallow removal until the body is updated.
 
-### 10.3. Đổi kiểu
+### 10.3. Changing Types
 
-Đổi kiểu tham số có thể khiến một số call site không còn hợp lệ. Engine cần dùng type checker để xác định argument có chuyển đổi hợp lệ không.
+Changing a parameter type can break existing call sites. Use the type checker to check argument compatibility.
 
-Nếu cần cast hoặc conversion, editor chỉ nên thêm khi quy tắc chuyển đổi được DSL định nghĩa rõ và bảo toàn ý nghĩa.
+Insert casts or conversions only when well-defined by the DSL and semantics-preserving.
 
-### 10.4. Đổi thứ tự và named arguments
+### 10.4. Reordering and Named Arguments
 
-Nếu DSL hỗ trợ named arguments, đổi thứ tự tham số có thể không ảnh hưởng call site đã dùng tên. Nếu call site dùng positional arguments, editor phải cập nhật thứ tự.
+With named arguments, reordering parameters may leave named call sites intact; positional call sites must have arguments reordered to match.
 
-Ví dụ:
+For example:
 
 ~~~text
 calculateTax(amount = total, rate = taxRate)
 ~~~
 
-Named arguments giúp thay đổi thứ tự declaration ít rủi ro hơn, nhưng vẫn cần cập nhật tên argument khi tham số đổi tên.
+Named arguments make parameter reordering safer, though renaming a parameter still requires updating argument labels at call sites.
 
-### 10.5. Overload và default parameter
+### 10.5. Overloads and Default Parameters
 
-Nếu có nhiều overload cùng tên, Change Signature cần xác định chính xác overload được sửa và các call site đang chọn overload đó. Thay đổi chữ ký có thể khiến một lời gọi chuyển sang overload khác; cần kiểm tra lại resolution sau khi tạo edit plan.
+When overloaded functions share a name, pinpoint the exact overload edited and call sites bound to it. Changing a signature can shift calls to a different overload; re-verify resolution after building the edit plan.
 
-## 11. Organize Imports và tối ưu khai báo
+## 11. Organize Imports and Declaration Cleanup
 
-Một editor DSL có thể cung cấp thao tác sắp xếp import và loại bỏ import không dùng.
+A DSL editor can sort imports and prune unused ones.
 
-Trước:
+Before:
 
 ~~~text
 import sales.Order
@@ -746,7 +744,7 @@ query activeOrders {
 }
 ~~~
 
-Sau:
+After:
 
 ~~~text
 import sales.Order
@@ -756,29 +754,29 @@ query activeOrders {
 }
 ~~~
 
-Kết quả chính xác phụ thuộc quy ước import và namespace của DSL.
+Exact behavior follows DSL import and namespace conventions.
 
-### 11.1. Xác định import được dùng
+### 11.1. Identifying Used Imports
 
-Không nên chỉ tìm chuỗi tên trong file. Một tên có thể xuất hiện trong comment hoặc string literal mà không phải reference. Engine cần dùng AST và symbol resolution.
+Never determine import usage via text search, as names appear in comments and strings. Use the AST and symbol resolution.
 
-### 11.2. Wildcard import
+### 11.2. Wildcard Imports
 
-Nếu DSL hỗ trợ wildcard import, việc loại bỏ import có thể phức tạp vì một wildcard có thể cung cấp nhiều symbol. Engine cần xác định chính sách giữ wildcard hoặc thay bằng import tường minh.
+With wildcard imports, pruning is trickier because one wildcard may pull in multiple symbols. Define whether to retain wildcards or expand them into explicit imports.
 
-### 11.3. Import mơ hồ
+### 11.3. Ambiguous Imports
 
-Nếu hai namespace export cùng tên, Organize Imports không được tự chọn một import tùy thứ tự. Nó cần giữ qualifier hoặc báo mơ hồ.
+If two namespaces export the same name, Organize Imports must not arbitrarily pick one by order. Keep qualifiers or report ambiguity.
 
-## 12. Các refactoring dành riêng cho DSL miền nghiệp vụ
+## 12. Domain-Specific Refactorings for Business DSLs
 
-DSL thường có khái niệm mà ngôn ngữ lập trình tổng quát không có. Editor có thể cung cấp thao tác dựa trên semantics miền.
+DSLs introduce concepts absent from general-purpose languages, enabling domain-aware refactorings.
 
 ### 12.1. Extract Query
 
-Một query con được đặt tên để tái sử dụng:
+Name a subquery for reuse:
 
-Trước:
+Before:
 
 ~~~text
 from Order
@@ -786,7 +784,7 @@ where status == PAID and total > 0
 select id
 ~~~
 
-Sau:
+After:
 
 ~~~text
 query payableOrders {
@@ -800,11 +798,11 @@ query paidOrderIds {
 }
 ~~~
 
-Engine cần kiểm tra query mới có giữ kiểu đầu ra, scope và filter semantics không.
+Verify the extracted query preserves output type, scope, and filter semantics.
 
 ### 12.2. Extract Workflow Step
 
-Một nhóm step có thể được chuyển thành sub-workflow:
+Turn a step group into a sub-workflow:
 
 ~~~text
 workflow processOrder {
@@ -815,19 +813,19 @@ workflow processOrder {
 }
 ~~~
 
-Sau khi tách, sub-workflow cần nhận đúng input và công bố đúng output. Thứ tự thực thi, retry, transaction và compensation phải được giữ.
+The sub-workflow must wire inputs and outputs properly while preserving execution order, retries, transactions, and compensation semantics.
 
 ### 12.3. Extract Constraint
 
-Các điều kiện lặp lại có thể trở thành constraint có tên:
+Promote repeated predicates into named constraints:
 
-Trước:
+Before:
 
 ~~~text
 where order.total >= 0 and order.tax >= 0
 ~~~
 
-Sau:
+After:
 
 ~~~text
 constraint nonNegativeAmounts {
@@ -836,22 +834,22 @@ constraint nonNegativeAmounts {
 }
 ~~~
 
-Việc chuyển predicate từ query sang constraint chỉ hợp lệ nếu DSL định nghĩa cùng semantics và thời điểm kiểm tra.
+Moving a query predicate into a constraint is valid only when the DSL defines identical semantics and evaluation timing.
 
 ### 12.4. Convert Literal to Enum
 
-Nếu một trường đang dùng các chuỗi lặp lại:
+When a field repeatedly uses raw strings:
 
 ~~~text
 status == "PENDING"
 status == "PAID"
 ~~~
 
-Editor có thể hỗ trợ tạo enum và thay các literal bằng enum value. Thao tác cần kiểm tra toàn bộ giá trị, serialization contract và consumer.
+Create an enum and replace literals with enum values after checking exhaustive values, serialization contracts, and consumers.
 
 ### 12.5. Extract Shared Type
 
-Nếu nhiều entity có cùng cấu trúc địa chỉ, editor có thể trích thành value object:
+When multiple entities duplicate address fields, extract a shared value object:
 
 ~~~text
 type Address {
@@ -861,30 +859,30 @@ type Address {
 }
 ~~~
 
-Sau đó thay các trường lặp lại bằng Address. Engine cần xác định việc nhúng object có cùng semantics lưu trữ và serialization hay không.
+Replace repeated fields with `Address`, checking whether embedding changes storage layout or serialization semantics.
 
 ### 12.6. Rename Domain Concept
 
-Một thao tác đổi tên entity có thể ảnh hưởng:
+Renaming an entity can affect:
 
-- Type reference.
-- Relationship endpoint.
-- Query source.
-- Workflow parameter.
-- Schema definition.
-- API operation.
-- Tên bảng hoặc resource.
-- Tài liệu và metadata.
+- Type references.
+- Relationship endpoints.
+- Query sources.
+- Workflow parameters.
+- Schema definitions.
+- API operations.
+- Table or resource names.
+- Documentation and metadata.
 
-Cần phân biệt rename symbol với đổi tên vật lý đã được công bố ra bên ngoài. Nếu tên là một phần của API hoặc database contract, có thể cần migration hoặc alias compatibility.
+Distinguish internal symbol renames from externally published physical names. Public API or database contracts may require migrations or alias compatibility.
 
-## 13. Text edit và workspace edit
+## 13. Text Edits and Workspace Edits
 
-Sau khi tính toán, engine cần biểu diễn các thay đổi để editor áp dụng.
+Once computed, the engine encodes edits for the editor to apply.
 
-### 13.1. Text edit
+### 13.1. Text Edits
 
-Text edit thay một khoảng văn bản trong một tài liệu bằng nội dung mới:
+A text edit replaces a range in one document with new text:
 
 ~~~text
 TextEdit
@@ -892,11 +890,11 @@ TextEdit
   newText
 ~~~
 
-Range thường được tính theo line/character hoặc offset theo giao thức. Cần thống nhất encoding và quy tắc range giữa server và client.
+Ranges use line/character or offsets per protocol. Align position encoding and range conventions between server and client.
 
-### 13.2. Workspace edit
+### 13.2. Workspace Edits
 
-Workspace edit có thể chứa nhiều text edit ở nhiều tài liệu và thao tác file:
+A workspace edit bundles multiple text edits across files alongside file operations:
 
 ~~~text
 WorkspaceEdit
@@ -906,80 +904,80 @@ WorkspaceEdit
     - rename customer.dsl to crm/customer.dsl
 ~~~
 
-Workspace edit phù hợp với Rename, Move và Change Signature trên nhiều file.
+Workspace edits suit multi-file Rename, Move, and Change Signature operations.
 
-### 13.3. Sắp xếp edit theo vị trí
+### 13.3. Ordering Edits by Position
 
-Nếu áp dụng nhiều edit trong cùng một file dựa trên offset ban đầu, nên áp dụng từ cuối file về đầu để thay đổi phía sau không làm lệch vị trí phía trước.
+When applying multiple snapshot-offset edits within a single file, apply from bottom to top so trailing edits never shift earlier offsets.
 
-Một lựa chọn khác là dùng API workspace edit của editor có khả năng xử lý version và range theo giao thức. Không nên tự thay chuỗi liên tiếp mà không tính lại offset.
+Alternatively, rely on the editor's versioned workspace-edit API. Never apply sequential string replacements blindly without adjusting offsets.
 
-### 13.4. Version của tài liệu
+### 13.4. Document Versions
 
-Workspace edit nên gắn với document version mà engine đã phân tích. Nếu người dùng sửa file trong lúc server tính edit, version không còn khớp.
+Tag workspace edits with the analyzed document version. If the user edits the file mid-flight, versions mismatch.
 
-Client có thể từ chối edit cũ hoặc yêu cầu engine tính lại. Điều này tránh áp dụng range lên nội dung đã thay đổi.
+The client can reject stale edits or ask the server to recompute, preventing corrupted edits on changed text.
 
-### 13.5. Tính nguyên tử
+### 13.5. Atomicity
 
-Với thao tác nhiều file, người dùng kỳ vọng tất cả thay đổi cùng được áp dụng hoặc không có thay đổi nào. Khả năng atomicity phụ thuộc editor và giao thức.
+For multi-file refactorings, users expect all changes to succeed together or none at all. True atomicity depends on editor and protocol capabilities.
 
-Nếu client không hỗ trợ transaction thực sự, engine nên giảm nguy cơ bằng cách tạo edit plan đầy đủ, xác minh version và tránh thực hiện file operation trước khi các text edit sẵn sàng.
+When lacking true transactions, reduce partial-edit risk by validating the entire edit plan and versions upfront before executing file moves or text writes.
 
-## 14. Preview, xác nhận và undo
+## 14. Preview, Confirmation, and Undo
 
-Một thao tác có phạm vi lớn nên cho người dùng xem trước.
+Broad refactorings should offer a preview before applying.
 
 ### 14.1. Preview
 
-Preview có thể hiển thị:
+A preview can display:
 
-- Danh sách file bị thay đổi.
-- Declaration được sửa.
-- References được cập nhật.
-- Import được thêm hoặc bỏ.
-- File được di chuyển.
-- Conflict hoặc vị trí không thể cập nhật tự động.
+- List of affected files.
+- Modified declarations.
+- Updated references.
+- Added or removed imports.
+- Moved or renamed files.
+- Conflicts or sites requiring manual edits.
 
-Người dùng có thể xem diff theo file và chọn áp dụng hoặc hủy.
+Users inspect per-file diffs and choose whether to proceed or cancel.
 
-### 14.2. Inline rename preview
+### 14.2. Inline Rename Preview
 
-Với Rename cục bộ, editor có thể cập nhật trực tiếp các reference đang hiển thị khi người dùng nhập tên. Đây là trải nghiệm nhanh, nhưng cần giữ khả năng hủy nếu phát hiện conflict.
+For local renames, the editor can update visible references live as the user types the new name, while still letting users cancel cleanly upon conflicts or Escape.
 
 ### 14.3. Undo
 
-Undo nên hoàn tác toàn bộ refactoring như một đơn vị lịch sử nếu editor hỗ trợ. Với workspace edit nhiều file, việc chỉ undo file hiện tại có thể để lại trạng thái không nhất quán.
+Undo should revert the entire refactoring as one historical step when supported by the editor. Undoing only the active file in a multi-file rename leaves the workspace broken.
 
-### 14.4. Lịch sử và audit
+### 14.4. History and Auditing
 
-Trong môi trường có kiểm soát, có thể lưu operation, symbol được thay đổi, file bị tác động và người thực hiện. Không nhất thiết phải lưu toàn bộ nội dung source trong audit nếu đã có version control.
+In regulated environments, log the operation, target symbol, affected files, and actor. Version control can store the full diff without duplicating full source inside audit logs.
 
-## 15. An toàn ngữ nghĩa và giới hạn của refactoring
+## 15. Semantic Safety and Limits of Refactoring
 
-Không phải phép biến đổi nào cũng có thể chứng minh an toàn trong mọi DSL. Engine cần đánh giá khả năng chứng minh và mức độ rủi ro.
+Not every transformation can be proven safe across all DSLs. Engines must assess provability and risk explicitly.
 
-### 15.1. Semantic equivalence
+### 15.1. Semantic Equivalence
 
-Hai chương trình tương đương nếu chúng có cùng hành vi quan sát được trong miền đầu vào và môi trường được xét theo đặc tả DSL.
+Two programs are equivalent if they exhibit identical observable behavior across valid inputs and execution environments per DSL specification.
 
-Một refactoring có thể dựa vào các giả định:
+A refactoring often assumes:
 
-- Hàm là pure.
-- Biểu thức không ném lỗi.
-- Binding không thay đổi.
-- Không có dynamic lookup.
-- Không có reflection.
-- Không có macro hoặc code generation ẩn.
-- Thứ tự đánh giá được xác định.
+- Functions are pure.
+- Expressions do not throw errors.
+- Bindings remain unchanged.
+- No dynamic lookup occurs.
+- No reflection occurs.
+- No hidden macros or code generation interfere.
+- Evaluation order is fixed.
 
-Nếu giả định không đúng hoặc không thể xác minh, engine không nên tuyên bố phép biến đổi hoàn toàn an toàn.
+If any assumption fails or cannot be verified, do not claim the edit is unconditionally safe.
 
-### 15.2. Side effects
+### 15.2. Side Effects
 
-Các action ghi dữ liệu, gửi sự kiện hoặc gọi API làm cho việc đổi thứ tự hoặc số lần đánh giá trở nên nhạy cảm.
+Actions that write data, emit events, or call external APIs make reordering or changing evaluation counts dangerous.
 
-Ví dụ:
+For example:
 
 ~~~text
 if reserveInventory(order) and chargePayment(order) {
@@ -987,71 +985,71 @@ if reserveInventory(order) and chargePayment(order) {
 }
 ~~~
 
-Tách hai lời gọi thành biến hoặc đổi thứ tự có thể thay đổi hành vi. Refactoring engine cần biết effect metadata hoặc từ chối thao tác khi không thể chứng minh.
+Splitting or reordering those calls changes observable effects. Engines need effect metadata or must reject transformations when purity cannot be proven.
 
-### 15.3. Exceptions và error behavior
+### 15.3. Exceptions and Error Behavior
 
-Một biểu thức có thể phát sinh lỗi khi đánh giá. Di chuyển biểu thức sang vị trí khác có thể khiến lỗi xảy ra sớm hơn hoặc muộn hơn, hoặc nằm ngoài phạm vi catch.
+Moving an expression can trigger runtime errors earlier, later, or outside `catch` handlers.
 
-Ví dụ, trích biểu thức khỏi nhánh if có thể khiến nó được tính ngay cả khi nhánh không chạy. Giá trị bình thường có thể giống nhau nhưng lỗi runtime khác nhau.
+For instance, hoisting an expression out of an `if` branch evaluates it even when the branch is skipped—potentially changing runtime failures even when normal outputs match.
 
-### 15.4. Nullability và short-circuit
+### 15.4. Nullability and Short-Circuiting
 
-Chuyển đổi biểu thức có thể làm thay đổi việc truy cập null hoặc việc bỏ qua vế phải của toán tử logic. Engine cần giữ thứ tự và short-circuit semantics.
+Rewriting boolean or member expressions can alter null checks or short-circuit evaluation. Preserve evaluation order and short-circuiting strictly.
 
-### 15.5. Dynamic features
+### 15.5. Dynamic Features
 
-Reflection, string-based invocation, dynamic property access và macro có thể tạo reference mà static index không thấy. Khi các tính năng này tồn tại, Rename và Move có thể cần cảnh báo về các tham chiếu không thể xác định.
+Reflection, string-based invocation, dynamic property access, and macros create references invisible to static indexes. Warn users about unverified dynamic references during Rename or Move.
 
-### 15.6. Refactoring có mức độ bảo đảm
+### 15.6. Guarantee Levels
 
-Có thể phân loại:
+Refactorings can be categorized by confidence:
 
-- **Guaranteed:** engine có đủ thông tin để xác minh các điều kiện đã định nghĩa.
-- **Conditionally safe:** cần người dùng xác nhận một hoặc nhiều giả định.
-- **Textual:** chỉ thay đổi văn bản, không bảo đảm liên kết ngữ nghĩa.
-- **Unsupported:** không thể tạo edit đáng tin cậy.
+- **Guaranteed:** engine verifies all required safety preconditions.
+- **Conditionally safe:** user must confirm stated assumptions.
+- **Textual:** string-level change without semantic guarantees.
+- **Unsupported:** reliable edits cannot be constructed.
 
-Giao diện nên trình bày mức bảo đảm phù hợp, tránh gọi một thao tác textual là semantic refactoring.
+Present guarantee tiers honestly; never label a textual edit as semantic refactoring.
 
-## 16. Comments, formatting và vùng được sinh tự động
+## 16. Comments, Formatting, and Generated Regions
 
-Refactoring không chỉ thay đổi node cú pháp. Nó còn cần bảo toàn cách người dùng tổ chức tài liệu.
+Refactoring must respect how authors organize files.
 
-### 16.1. Comment gắn với node
+### 16.1. Comments Attached to Nodes
 
-Comment có thể đứng trước declaration, cuối dòng hoặc bên trong block. Engine cần quy tắc xác định comment thuộc node nào.
+Comments may precede declarations, sit at line ends, or live inside blocks. Define clear rules attaching comments to AST/CST nodes.
 
-Ví dụ:
+For example:
 
 ~~~text
-// Số ngày tối đa để giữ đơn ở trạng thái chờ
+// Maximum days to keep an order pending
 constant pendingDays = 7
 ~~~
 
-Khi di chuyển constant, comment có thể cần di chuyển cùng. Nếu comment chỉ mô tả block cha, không nên gắn nó vào declaration một cách máy móc.
+Moving the constant should carry its doc comment along, whereas section-level header comments must not move blindly with a single child declaration.
 
 ### 16.2. Formatting
 
-Sau refactoring, editor có thể format vùng thay đổi hoặc toàn bộ file. Format toàn file có thể tạo diff lớn và che khuất thay đổi thực sự.
+After refactoring, the editor may format modified spans or the full file. Whole-file reformatting creates noisy diffs that obscure the actual refactoring.
 
-Có thể ưu tiên giữ trivia và chỉ format đoạn mới, hoặc cho người dùng chọn Format Document riêng.
+Prefer preserving trivia and formatting only newly generated/edited spans unless the user triggers Format Document separately.
 
-### 16.3. Generated region
+### 16.3. Generated Regions
 
-Một số DSL cho phép sinh mã hoặc đánh dấu vùng do generator quản lý. Refactoring không nên sửa vùng được sinh nếu source of truth nằm ở mô hình DSL khác.
+Some DSLs embed generated code blocks or generator-managed regions. Refactoring must never edit generated sections whose source of truth lives in another model.
 
-Editor có thể điều hướng người dùng đến source model hoặc hiển thị vùng đó ở chế độ read-only.
+Redirect users to the source model or keep generated sections read-only.
 
-### 16.4. Comment trong code block và literal
+### 16.4. Comments and String Literals
 
-Không tìm kiếm và thay thế tên trong comment hoặc string literal khi thực hiện semantic Rename, trừ khi DSL định nghĩa rõ đó là reference có ý nghĩa. Có thể cung cấp tùy chọn tìm textual occurrence riêng.
+Never substitute names inside comments or string literals during semantic Rename unless explicitly defined as references by the DSL; offer textual search separately.
 
-## 17. Tích hợp Language Server Protocol
+## 17. Language Server Protocol Integration
 
-Language Server Protocol (LSP) cung cấp các request phổ biến cho refactoring và chỉnh sửa mã.
+LSP standardizes core refactoring requests.
 
-Một số capability liên quan:
+Relevant capabilities include:
 
 - Rename.
 - Prepare Rename.
@@ -1060,47 +1058,41 @@ Một số capability liên quan:
 - Document Changes.
 - Execute Command.
 - Formatting.
-- References và Definition.
+- References and Definition.
 
-Tên request và chi tiết hỗ trợ phụ thuộc phiên bản LSP và client.
+Exact method names and options depend on LSP version and client support.
 
 ### 17.1. Prepare Rename
 
-Prepare Rename cho phép server kiểm tra vị trí con trỏ có thể đổi tên không và trả về range hoặc placeholder phù hợp.
+Checks whether the cursor rests on a renameable symbol and returns the active range and placeholder. Reject keywords, literals, and unresolved sites.
 
-Server có thể từ chối nếu con trỏ nằm trên keyword, literal hoặc một reference chưa phân giải.
+### 17.2. Rename Request
 
-### 17.2. Rename request
+Receives cursor position and new name; returns a `WorkspaceEdit` updating all known occurrences after validating names and conflicts.
 
-Client gửi vị trí và tên mới. Server trả workspace edit chứa các vị trí cần sửa.
+### 17.3. Code Actions
 
-Server nên xác thực tên mới, kiểm tra conflict và cập nhật tất cả references đã biết.
+Operations like Extract, Inline, Move, or Convert are commonly surfaced as Code Actions, optionally tied to diagnostics or cursor selections.
 
-### 17.3. Code Action
+### 17.4. Lazy Action Resolution
 
-Các thao tác Extract, Inline, Move hoặc Convert có thể được cung cấp dưới dạng Code Action. Một action có thể có diagnostics liên quan hoặc chỉ xuất hiện khi con trỏ nằm trên node phù hợp.
+When many code actions exist or computing edits is costly, return lightweight action descriptors first and resolve the full `WorkspaceEdit` only when the user picks an action.
 
-### 17.4. Resolve action trì hoãn
+### 17.5. Shared Document Management
 
-Nếu có nhiều code action hoặc việc tính toán tốn kém, server có thể gửi action chưa có edit đầy đủ rồi resolve khi người dùng chọn. Điều này giúp editor hiển thị danh sách gợi ý nhanh hơn.
+The LSP client manages open buffers while the server tracks synced copies. Keep workspace edits version-aligned; for unopened files, read workspace files or emit client-supported resource operations.
 
-### 17.5. Server và client cùng quản lý tài liệu
+### 17.6. Capability Negotiation
 
-LSP client thường quản lý buffer đang mở; server giữ bản sao nội dung đã đồng bộ. Workspace edit cần phù hợp version và URI. Với file chưa mở, server có thể cần đọc workspace hoặc dùng cơ chế file operation được client hỗ trợ.
+Not all clients support every workspace edit or file operation. Inspect negotiated capabilities and fall back gracefully—never emit file-rename resource operations if the client did not advertise support.
 
-### 17.6. Capability negotiation
+## 18. Performance and Incremental Analysis
 
-Không phải client nào cũng hỗ trợ mọi loại workspace edit hoặc file operation. Server cần kiểm tra capability đã được thương lượng và có fallback phù hợp.
+Large workspaces hold thousands of files and references. Refactoring engines must balance thoroughness with interactive latency.
 
-Không nên trả một edit chứa thao tác di chuyển file nếu client không hỗ trợ file rename theo giao thức.
+### 18.1. Symbol and Reference Indexes
 
-## 18. Hiệu năng và phân tích gia tăng
-
-Workspace lớn có thể chứa hàng nghìn file và nhiều reference. Refactoring engine cần cân bằng độ chính xác với thời gian phản hồi.
-
-### 18.1. Index symbol và reference
-
-Có thể duy trì index:
+Maintain indexes such as:
 
 ~~~text
 SymbolIndex
@@ -1109,67 +1101,67 @@ SymbolIndex
   FileUri -> symbols
 ~~~
 
-Khi file thay đổi, cập nhật phần index liên quan thay vì quét toàn workspace cho mọi thao tác.
+Update changed files incrementally instead of re-scanning the entire workspace on every action.
 
-### 18.2. Incremental parsing
+### 18.2. Incremental Parsing
 
-Parser có thể phân tích lại vùng thay đổi và tái sử dụng node không bị ảnh hưởng. Tuy nhiên, một thay đổi ở declaration có thể ảnh hưởng name resolution của nhiều file, nên semantic index vẫn cần cập nhật dependency.
+Re-parse changed regions and reuse untouched subtrees. Because declaration edits can alter cross-file resolution, keep semantic dependency tracking up to date.
 
-### 18.3. Giới hạn tìm kiếm
+### 18.3. Bounding Searches
 
-Với một số DSL có dynamic reference, có thể cần textual search bổ sung. Hãy phân biệt kết quả semantic references và textual matches để người dùng hiểu độ tin cậy.
+When dynamic references require supplemental textual search, distinguish verified semantic references from textual matches clearly.
 
-### 18.4. Hủy tác vụ
+### 18.4. Task Cancellation
 
-Nếu người dùng đổi tên liên tục hoặc đóng tài liệu trong lúc engine đang tính edit, tác vụ cũ có thể bị hủy. Kết quả cũ không nên được áp dụng sau khi đã có yêu cầu mới.
+Cancel stale edit calculations if the user closes documents or triggers a fresh rename, ensuring outdated results never apply.
 
-### 18.5. Cache và invalidation
+### 18.5. Caching and Invalidation
 
-Cache symbol/reference giúp tăng tốc nhưng cần invalidation khi file, import, build configuration hoặc generated index thay đổi. Cache lỗi thời có thể nguy hiểm hơn việc chậm vì nó tạo edit sai.
+Cache symbols and references, invalidating on file, import, build-config, or generated-index changes. Stale caches are worse than cache misses because they generate wrong edits.
 
-## 19. Diagnostics và xử lý conflict
+## 19. Diagnostics and Conflict Handling
 
-Một phép refactoring có thể thất bại do xung đột hoặc thiếu thông tin. Editor cần giải thích rõ.
+Refactorings fail when conflicts or missing information occur. Report causes clearly.
 
-### 19.1. Conflict tên
+### 19.1. Name Conflicts
 
-Ví dụ, đổi tên property total thành status trong cùng entity đã có property status. Engine nên từ chối hoặc yêu cầu người dùng giải quyết conflict.
+For example, renaming property `total` to `status` inside an entity that already declares `status`. Reject or prompt to resolve the collision.
 
-### 19.2. Conflict import
+### 19.2. Import Conflicts
 
-Di chuyển Customer vào namespace đã có một Customer khác có thể làm tên không đủ rõ. Editor có thể đề xuất alias hoặc qualified reference.
+Moving `Customer` into a namespace already holding another `Customer` creates ambiguity. Suggest an alias or qualified reference.
 
-### 19.3. Conflict kiểu
+### 19.3. Type Conflicts
 
-Change Signature có thể khiến một call site truyền String trong khi tham số mới yêu cầu Decimal. Engine có thể đánh dấu call site cần sửa thủ công.
+Change Signature may leave a call passing `String` where `Decimal` is now expected. Flag call sites needing manual updates.
 
-### 19.4. Conflict quyền sửa file
+### 19.4. File Permission Conflicts
 
-Một file read-only, file không thuộc workspace hoặc file do extension khác quản lý có thể không được cập nhật. Editor nên liệt kê file bị bỏ qua và mức độ ảnh hưởng.
+Read-only, out-of-workspace, or externally owned files may reject writes. List skipped files and their impact.
 
-### 19.5. Conflict khi tài liệu thay đổi đồng thời
+### 19.5. Concurrent Document Modification Conflicts
 
-Nếu file thay đổi sau khi edit plan được tạo, range có thể không còn đúng. Server cần dùng version hoặc hash để phát hiện stale edit và tính lại.
+If a file changes after the edit plan was built, ranges go stale. Detect version/hash mismatches and recompute.
 
-### 19.6. Không che giấu thay đổi chưa hoàn tất
+### 19.6. Never Hide Partial Updates
 
-Nếu một refactoring chỉ cập nhật được một phần, editor cần báo trạng thái partial và liệt kê các vị trí còn lại. Không nên thông báo thành công toàn bộ.
+If only part of a refactoring applied, report partial status and enumerate remaining locations—never report full success.
 
-## 20. Kiểm thử refactoring
+## 20. Testing Refactoring
 
-Refactoring engine cần kiểm thử cả edit text lẫn semantics.
+Test both textual edits and post-edit semantics.
 
-### 20.1. Golden edit tests
+### 20.1. Golden Edit Tests
 
-Mỗi test có:
+Each test specifies:
 
 - Input DSL.
-- Vị trí hoặc selection.
+- Cursor position or selection.
 - Refactoring operation.
-- Tham số, chẳng hạn tên mới.
+- Parameters (e.g., new name).
 - Expected output.
 
-Ví dụ Rename:
+Example Rename test:
 
 Input:
 
@@ -1183,7 +1175,7 @@ query orders {
 }
 ~~~
 
-Operation: đổi tên property total thành amount.
+Operation: rename property `total` to `amount`.
 
 Expected:
 
@@ -1197,51 +1189,51 @@ query orders {
 }
 ~~~
 
-Test cần xác minh những symbol cùng tên nhưng khác scope không bị thay đổi.
+Confirm identically named symbols in unrelated scopes remain unchanged.
 
-### 20.2. Semantic tests
+### 20.2. Semantic Tests
 
-Sau khi áp dụng edit, phân tích và kiểm tra:
+After applying edits, re-analyze and assert:
 
-- AST hợp lệ.
-- Name resolution vẫn trỏ đến đúng symbol.
-- Type checking không phát sinh lỗi mới ngoài phạm vi được chấp nhận.
-- Overload resolution không thay đổi ngoài ý muốn.
-- Dependency graph được cập nhật.
+- Valid AST parse.
+- Name resolution still binds to expected symbols.
+- Type checking introduces no unexpected errors.
+- Overload resolution does not drift unintentionally.
+- Dependency graph updates properly.
 
-### 20.3. Behavior tests
+### 20.3. Behavior Tests
 
-Với các phép Extract hoặc Inline có ảnh hưởng đến evaluation, có thể chạy chương trình trước và sau trên cùng bộ input và so sánh kết quả, diagnostics và side effects quan sát được.
+For Extract and Inline operations affecting evaluation, execute programs before and after on identical inputs and compare outputs, diagnostics, and observable side effects.
 
-Đây không phải chứng minh tương đương cho mọi input, nhưng là lớp kiểm tra thực tế hữu ích.
+While not a universal proof across all inputs, behavior tests provide vital practical verification.
 
-### 20.4. Negative tests
+### 20.4. Negative Tests
 
-Kiểm tra thao tác bị từ chối khi:
+Verify rejection when:
 
-- Tên mới không hợp lệ.
-- Có duplicate declaration.
-- Selection cắt ngang node.
-- Biểu thức có side effect không thể bảo toàn.
-- Function có control flow không thể trích xuất.
-- File phụ thuộc không thể chỉnh sửa.
-- Workspace version đã thay đổi.
+- New name is invalid.
+- Duplicate declaration occurs.
+- Selection slices across node boundaries.
+- Expressions contain unpreservable side effects.
+- Control flow blocks function extraction.
+- Dependent files are uneditable.
+- Workspace version changed mid-flight.
 
-### 20.5. Multi-file tests
+### 20.5. Multi-File Tests
 
-Tạo workspace fixture có nhiều module, import, alias và references. Kiểm tra Rename, Move và Change Signature cập nhật toàn bộ file đúng cách.
+Construct multi-module workspace fixtures with imports, aliases, and cross-file references. Confirm Rename, Move, and Change Signature update all files accurately.
 
-### 20.6. Undo và redo tests
+### 20.6. Undo and Redo Tests
 
-Áp dụng refactoring, undo và redo. So sánh nội dung tất cả tài liệu với trạng thái trước và sau thao tác.
+Apply refactoring, undo, and redo; confirm every document matches pre- and post-refactoring snapshots identically.
 
-### 20.7. Property-based tests
+### 20.7. Property-Based Tests
 
-Có thể sinh các AST hoặc chương trình nhỏ theo grammar, áp dụng một refactoring hợp lệ rồi kiểm tra invariant như parse success, không có duplicate symbol và source map nhất quán.
+Generate small grammar-valid ASTs or programs, apply valid refactorings, and assert invariants such as clean parsing, zero duplicate symbols, and consistent source maps.
 
-## 21. Ví dụ triển khai Rename bằng symbol index
+## 21. Example Rename Implementation Using a Symbol Index
 
-Một API đơn giản có thể tách bước lập kế hoạch khỏi bước áp dụng.
+A clean API separates planning from execution:
 
 ~~~java
 record TextRange(int startOffset, int endOffset) {}
@@ -1311,11 +1303,11 @@ RenamePlan prepareRename(
 }
 ~~~
 
-Đây là pseudocode mang tính minh họa. Implementation thực tế cần xử lý import, alias, file version, encoding, reference động, file read-only và workspace edit theo giao thức.
+This is illustrative pseudocode. Real implementations must also handle imports, aliases, document versions, encodings, dynamic references, read-only files, and protocol-compliant workspace edits.
 
-### 21.1. Áp dụng edit theo thứ tự
+### 21.1. Applying Edits in Order
 
-Nếu dùng offset trong cùng một file, có thể sắp xếp edit giảm dần theo startOffset:
+When applying offset-based edits within one file, sort descending by `startOffset`:
 
 ~~~java
 edits.sort(
@@ -1325,22 +1317,22 @@ edits.sort(
 );
 ~~~
 
-Sau đó áp dụng từ cuối file về đầu để offset ở phần trước không bị dịch chuyển bởi edit ở phần sau.
+Applying from end of file backward keeps earlier offsets valid.
 
-### 21.2. Kiểm tra sau khi áp dụng
+### 21.2. Post-Application Verification
 
-Trước khi gửi edit cho client hoặc sau khi client áp dụng, server có thể phân tích lại nội dung mới trong một workspace snapshot và xác nhận:
+Before sending edits—or right after applying them—re-analyze inside a workspace snapshot and assert:
 
-- Tên mới phân giải đến cùng symbol identity logic.
-- Không có reference nào còn trỏ đến tên cũ trong tập semantic references.
-- Không xuất hiện duplicate declaration.
-- Mọi import liên quan còn hợp lệ.
+- The new name resolves to the same logical symbol identity.
+- No semantic references still point to the old name.
+- No duplicate declarations appeared.
+- All imports remain valid.
 
-Nếu validation thất bại, engine nên hủy hoặc báo conflict thay vì áp dụng một edit không nhất quán.
+If validation fails, abort or surface the conflict rather than committing an inconsistent edit.
 
-## 22. Ví dụ tổng hợp: tái cấu trúc workflow đơn hàng
+## 22. Comprehensive Example: Refactoring an Order Workflow
 
-Giả sử DSL ban đầu:
+Initial DSL:
 
 ~~~text
 workflow processOrder(order: Order) {
@@ -1354,11 +1346,11 @@ workflow processOrder(order: Order) {
 }
 ~~~
 
-Người dùng muốn cải thiện khả năng đọc và tái sử dụng.
+The author wants to improve readability and reuse.
 
-### 22.1. Extract Function cho điều kiện
+### 22.1. Extracting the Condition into a Function
 
-Editor trích điều kiện thành hàm:
+Extract the condition:
 
 ~~~text
 function canProcessOrder(order: Order): Boolean {
@@ -1368,7 +1360,7 @@ function canProcessOrder(order: Order): Boolean {
 }
 ~~~
 
-Workflow:
+Workflow becomes:
 
 ~~~text
 workflow processOrder(order: Order) {
@@ -1380,11 +1372,11 @@ workflow processOrder(order: Order) {
 }
 ~~~
 
-Engine cần xác minh hàm mới nhận đúng order và không thay đổi semantics của biểu thức.
+The engine verifies the new function receives `order` properly without altering expression semantics.
 
-### 22.2. Extract Workflow Step
+### 22.2. Extracting a Workflow Step
 
-Nếu DSL hỗ trợ sub-workflow, nhóm các thao tác thanh toán và thông báo có thể được tách:
+If the DSL supports sub-workflows, payment and notification can be extracted:
 
 ~~~text
 workflow completeOrder(order: Order) {
@@ -1393,7 +1385,7 @@ workflow completeOrder(order: Order) {
 }
 ~~~
 
-Workflow chính:
+Main workflow:
 
 ~~~text
 workflow processOrder(order: Order) {
@@ -1404,104 +1396,103 @@ workflow processOrder(order: Order) {
 }
 ~~~
 
-Thao tác này chỉ an toàn nếu thứ tự, transaction, retry và error handling của hai action được giữ nguyên.
+Safe only when step ordering, transactions, retries, and error handling remain intact.
 
 ### 22.3. Rename
 
-Nếu canProcessOrder được đổi thành isOrderEligible, editor cần cập nhật declaration và tất cả call site đã phân giải đến symbol đó.
+Renaming `canProcessOrder` to `isOrderEligible` updates its declaration and every resolved call site.
 
-Một function khác cùng tên trong namespace khác không được đổi.
+Any distinct function sharing that name in another namespace stays untouched.
 
-### 22.4. Preview và kiểm tra
+### 22.4. Preview and Verification
 
-Trước khi áp dụng, preview có thể liệt kê:
+Before applying, the preview summarizes:
 
-- Tạo function isOrderEligible trong module sales.
-- Thay một biểu thức điều kiện trong processOrder.
-- Tạo workflow completeOrder.
-- Thay nhóm action bằng một lời gọi sub-workflow.
-- Không có conflict tên hoặc import.
-- Các source range liên quan.
+- Create function `isOrderEligible` in module `sales`.
+- Replace one conditional expression in `processOrder`.
+- Create workflow `completeOrder`.
+- Replace action group with one sub-workflow call.
+- Zero name or import conflicts.
+- All impacted source ranges.
 
-Sau khi áp dụng, editor parse lại, kiểm tra kiểu, cập nhật references và chạy các kiểm thử phù hợp.
+Afterward, the editor re-parses, type-checks, refreshes references, and runs relevant tests.
 
-Ví dụ này cho thấy refactoring có thể kết hợp nhiều thao tác. Mỗi thao tác cần một edit plan và điều kiện semantics riêng để người dùng có thể hiểu và hoàn tác.
+This example illustrates chaining multiple refactorings, each backed by its own edit plan and semantic checks so users can inspect and undo safely.
 
-## 23. Những lỗi thiết kế thường gặp
+## 23. Common Design Mistakes
 
-**Thay chuỗi thay cho symbol.** Có thể sửa nhầm biến cùng tên trong scope khác. Hãy dùng symbol identity và reference index.
+**Replacing strings instead of symbols.** Modifies unrelated variables sharing the same name in other scopes. Use symbol identity and reference indexes.
 
-**Chỉ sửa file đang mở.** Rename hoặc Move có thể ảnh hưởng nhiều module. Hãy tính workspace edit đầy đủ.
+**Editing only the open file.** Rename or Move impacts multiple modules. Compute full workspace edits.
 
-**Không kiểm tra conflict trước khi áp dụng.** Tên mới có thể shadow hoặc làm mơ hồ một symbol khác. Hãy xác minh scope và namespace.
+**Skipping conflict checks before applying.** New names can shadow or introduce ambiguity. Verify scopes and namespaces upfront.
 
-**Trích xuất biểu thức có side effect mà không giữ số lần đánh giá.** Có thể làm thay đổi hành vi. Hãy dùng effect information hoặc từ chối thao tác.
+**Extracting side-effecting expressions without preserving call counts.** Alters runtime behavior. Check effect metadata or reject extraction.
 
-**Không xử lý control flow.** Return, break và continue có thể không còn cùng nghĩa sau Extract Function. Hãy phân tích luồng điều khiển trước khi tạo hàm mới.
+**Ignoring control flow.** `return`, `break`, and `continue` lose meaning when moved into extracted functions. Analyze control flow before extracting.
 
-**Inline mà bỏ ngoặc.** Precedence có thể thay đổi kết quả. Hãy dùng AST để render biểu thức với ngoặc cần thiết.
+**Inlining without parentheses.** Alters operator precedence. Render expressions from the AST with required parentheses.
 
-**Làm mất comment và formatting.** Thay toàn bộ node có thể xóa trivia. Hãy giữ CST hoặc có quy tắc di chuyển comment.
+**Losing comments and formatting.** Wholesale node replacement wipes trivia. Preserve CSTs or attach/move comments explicitly.
 
-**Không kiểm tra version tài liệu.** Edit plan có thể dùng range cũ. Hãy xác minh document version trước khi áp dụng.
+**Skipping document version checks.** Edit plans carry stale ranges. Validate document versions before applying edits.
 
-**Áp dụng nhiều file không nhất quán.** Một phần workspace có thể được sửa trong khi phần còn lại thất bại. Hãy tạo plan đầy đủ và dùng workspace edit có khả năng nhất quán.
+**Applying multi-file edits inconsistently.** Some files change while others fail. Build complete plans and apply consistent workspace edits.
 
-**Không hỗ trợ undo toàn thao tác.** Người dùng khó khôi phục khi nhiều file bị thay đổi. Hãy nhóm edit thành một đơn vị lịch sử khi client hỗ trợ.
+**Omitting unified undo.** Multi-file changes become tedious to revert. Group edits into one undo transaction when supported.
 
-**Gọi textual rename là semantic rename.** Chuỗi trong comment, literal hoặc dynamic invocation có thể không phải reference. Hãy phân biệt mức bảo đảm.
+**Labeling textual rename as semantic rename.** Strings in comments, literals, or dynamic calls are not verified references. Communicate confidence levels accurately.
 
-**Không phân tích lại sau refactoring.** Mã có thể không parse hoặc type-check. Hãy xác minh kết quả trước khi báo thành công.
+**Skipping post-refactoring re-analysis.** Edits may break parsing or type checking. Re-verify before reporting success.
 
-## 24. Quy trình xây dựng tính năng refactoring cho DSL editor
+## 24. Workflow for Building Refactoring in a DSL Editor
 
-Một quy trình triển khai có thể gồm các bước:
+An implementation roadmap:
 
-### Bước 1: Xác định semantics của DSL
+### Step 1: Specify DSL Semantics
 
-Ghi rõ scope, binding, overload, import, type, evaluation order, side effect, null và control flow. Refactoring dựa vào các quy tắc này.
+Document scopes, bindings, overloading, imports, types, evaluation order, side effects, nullability, and control flow. Refactoring relies directly on these rules.
 
-### Bước 2: Xây nền tảng phân tích
+### Step 2: Build the Analysis Foundation
 
-Parser cần cung cấp AST và source range. Symbol resolver cần liên kết declaration với reference. Type checker và dependency index cung cấp thông tin cho các phép biến đổi.
+Ensure the parser emits ASTs with source ranges, the symbol resolver links declarations to references, and the type checker and dependency index provide supporting metadata.
 
-### Bước 3: Chọn thao tác đầu tiên
+### Step 3: Pick the First Operation
 
-Rename thường là điểm khởi đầu tốt vì có phạm vi tương đối rõ khi symbol resolution đáng tin cậy. Sau đó có thể mở rộng sang Extract Variable, Inline và Move.
+Rename is usually the best starting point once symbol resolution is solid, followed by Extract Variable, Inline, and Move.
 
-### Bước 4: Định nghĩa preconditions và postconditions
+### Step 4: Define Preconditions and Postconditions
 
-Mỗi thao tác cần tài liệu hóa điều kiện áp dụng, conflict có thể xảy ra và invariant phải giữ.
+Document applicability rules, potential conflicts, and preserved invariants for each operation.
 
-### Bước 5: Tạo edit plan độc lập với UI
+### Step 5: Build UI-Independent Edit Plans
 
-Refactoring engine nhận mô hình và trả edit plan. Editor quyết định cách preview, xác nhận và áp dụng. Điều này giúp engine dễ kiểm thử.
+Keep the refactoring engine pure: take models and return edit plans, letting the editor handle preview, confirmation, and application. This keeps the engine testable.
 
-### Bước 6: Xử lý multi-file và document version
+### Step 6: Handle Multi-File and Document Versions
 
-Dùng workspace edit, xác minh URI và version, xử lý file read-only và capability của client.
+Emit workspace edits, verify URIs and versions, handle read-only files, and respect client capabilities.
 
-### Bước 7: Bảo toàn trivia và định dạng
+### Step 7: Preserve Trivia and Formatting
 
-Giữ comment, literal và formatting khi có thể. Chỉ format phạm vi cần thiết nếu người dùng không yêu cầu format toàn tài liệu.
+Keep comments, literals, and local formatting intact; reformat only newly touched regions unless full formatting is requested.
 
-### Bước 8: Kiểm tra semantics sau biến đổi
+### Step 8: Re-Verify Post-Edit Semantics
 
-Parse lại, resolve lại symbol, type-check và kiểm tra các invariant. Với phép biến đổi có thể ảnh hưởng runtime, bổ sung behavior tests.
+Re-parse, re-resolve symbols, type-check, and assert invariants; add runtime behavior tests for evaluation-sensitive rewrites.
 
-### Bước 9: Cung cấp preview, undo và diagnostics
+### Step 9: Provide Previews, Undo, and Diagnostics
 
-Người dùng cần biết file nào thay đổi, lý do conflict và cách khôi phục thao tác.
+Let users see impacted files, conflict reasons, and one-step rollback.
 
-### Bước 10: Mở rộng theo khả năng chứng minh
+### Step 10: Expand Only as Provability Allows
 
-Chỉ cung cấp thao tác khi engine có đủ thông tin. Nếu không, hiển thị giới hạn hoặc chuyển thành code action yêu cầu người dùng hoàn thiện thủ công.
+Expose transformations only when the engine holds sufficient proof. Otherwise explain limits or fall back to guided manual code actions.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Tái cấu trúc trong DSL editor là quá trình thay đổi cấu trúc mã có hiểu biết về cú pháp và ngữ nghĩa, với mục tiêu giữ hành vi của chương trình theo đặc tả. Các thao tác phổ biến gồm Rename, Extract Variable, Extract Function, Inline, Move Declaration, Change Signature và Organize Imports. DSL miền nghiệp vụ còn có thể hỗ trợ Extract Query, Extract Workflow Step, Extract Constraint hoặc chuyển literal thành enum.
+Refactoring in a DSL editor transforms code structure using syntactic and semantic awareness to preserve specified program behavior. Common operations include Rename, Extract Variable, Extract Function, Inline, Move Declaration, Change Signature, and Organize Imports, while business-domain DSLs may add Extract Query, Extract Workflow Step, Extract Constraint, or Convert Literal to Enum.
 
-Một refactoring engine đáng tin cậy cần AST hoặc CST có source range, symbol table, type information, dependency index và edit plan. Engine phải kiểm tra precondition, conflict, thứ tự đánh giá, side effect, control flow, nullability và dynamic reference trước khi tạo workspace edit. Preview, document version, undo và phân tích lại giúp bảo vệ workspace khi áp dụng thay đổi.
+A reliable refactoring engine depends on ASTs or CSTs with source ranges, symbol tables, type information, dependency indexes, and structured edit plans. Before emitting workspace edits, it must check preconditions, collisions, evaluation order, side effects, control flow, nullability, and dynamic references. Previews, version checks, unified undo, and post-edit re-analysis protect the workspace throughout execution.
 
-Hãy bắt đầu với những thao tác có thể xác định chính xác symbol và reference, rồi mở rộng khi mô hình ngữ nghĩa đủ mạnh. Khi refactoring được thiết kế như một phép biến đổi có điều kiện rõ ràng và có thể kiểm tra, editor giúp người viết DSL cải thiện cấu trúc chương trình mà vẫn giữ được ý nghĩa nghiệp vụ.
-
+Start with operations backed by strong symbol and reference resolution, expanding only as semantic guarantees mature. Treated as verifiable, precondition-driven transformations, refactoring empowers DSL authors to refine program structure cleanly while safeguarding business meaning.

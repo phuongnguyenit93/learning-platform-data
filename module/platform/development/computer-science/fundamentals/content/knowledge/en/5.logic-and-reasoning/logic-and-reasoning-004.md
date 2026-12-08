@@ -1,65 +1,65 @@
-# Phủ định mệnh đề và các quy tắc De Morgan
+# Negating Propositions and De Morgan's Laws
 
-> **Chương:** Logic và suy luận  
-> **Trọng tâm:** Hiểu cách phủ định một phát biểu logic, chứng minh và vận dụng hai quy tắc De Morgan; chuyển đổi điều kiện trong thuật toán, chương trình, tập hợp và các mô hình có lượng từ.
+> **Chapter:** Logic and Reasoning  
+> **Focus:** Understand how to negate a logical statement, prove and apply De Morgan's two laws; transform conditions in algorithms, programs, sets, and models with quantifiers.
 
-Giả sử hệ thống thư viện chỉ cho phép mượn sách khi **người dùng đã đăng nhập và tài khoản còn hiệu lực**. Một lập trình viên cần xác định điều kiện để **từ chối** thao tác mượn. Có phải người dùng vừa *chưa đăng nhập* **và** *tài khoản không còn hiệu lực* thì mới bị từ chối?
+Suppose a library system allows borrowing a book only when **the user is logged in and the account is active**. A developer needs to determine the condition to **reject** the borrow operation. Should the user be rejected only when both *not logged in* **and** *the account is not active*?
 
-Không. Chỉ cần **một** trong hai điều kiện bắt buộc không thỏa là thao tác đã phải bị từ chối. Ta cần phân biệt:
+No. If even **one** of the two mandatory conditions is not met, the operation must already be rejected. We must distinguish:
 
-- Điều kiện cho phép: “Đã đăng nhập **và** tài khoản còn hiệu lực”.
-- Phủ định đúng: “**Chưa đăng nhập hoặc** tài khoản **không** còn hiệu lực”.
+- Allow condition: "Logged in **and** account is active".
+- Correct negation: "**Not logged in or** account is **not** active".
 
-Phép biến đổi từ **không (A và B)** thành **(không A) hoặc (không B)** là một trong hai **quy tắc De Morgan**. Chúng xuất hiện thường xuyên trong rẽ nhánh chương trình, kiểm thử, truy vấn dữ liệu, thiết kế mạch logic và suy luận về hành vi của hệ thống.
+Transforming **not (A and B)** into **(not A) or (not B)** is one of the two **De Morgan's laws**. They appear constantly in program branching, testing, data querying, logic circuit design, and reasoning about system behavior.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Xác định mệnh đề, giá trị đúng/sai và ý nghĩa của phép phủ định.
-2. Viết đúng hai quy tắc De Morgan bằng lời, ký hiệu logic và bảng chân trị.
-3. Phủ định các điều kiện lồng nhau, các so sánh và các phát biểu có lượng từ “mọi”, “tồn tại”.
-4. Phân biệt phép phủ định của mệnh đề kéo theo với phủ định thông thường của từng vế.
-5. Áp dụng quy tắc vào điều kiện trong Python, phân quyền, truy vấn cơ sở dữ liệu và thiết kế kiểm thử.
-6. Nhận diện giới hạn khi lập trình với giá trị không phải Boolean, `NULL` hoặc số dấu phẩy động đặc biệt.
+1. Identify propositions, true/false values, and the meaning of negation.
+2. State De Morgan's two laws accurately in words, logical notation, and truth tables.
+3. Negate nested conditions, comparisons, and statements with the quantifiers "for all" and "there exists".
+4. Distinguish the negation of an implication from ordinary negation of each side.
+5. Apply the laws to Python conditionals, authorization, database queries, and test design.
+6. Recognize limitations when programming with non-Boolean values, `NULL`, or special floating-point numbers.
 
-## 2. Mệnh đề và giá trị chân trị
+## 2. Propositions and Truth Values
 
-Trong **logic mệnh đề**, một **mệnh đề** là một phát biểu có giá trị chân trị được xác định: **đúng** (ký hiệu \(T\)) hoặc **sai** (ký hiệu \(F\)). Chẳng hạn:
+In **propositional logic**, a **proposition** is a statement with a definite truth value: **true** (denoted \(T\)) or **false** (denoted \(F\)). For instance:
 
-| Phát biểu | Có phải mệnh đề? | Giải thích |
+| Statement | Is it a proposition? | Explanation |
 | --- | --- | --- |
-| “2 là số chẵn.” | Có | Đúng. |
-| “7 nhỏ hơn 3.” | Có | Sai. |
-| “Mã sách `000127` đang tồn tại trong danh mục.” | Có, khi danh mục và thời điểm được xác định | Đúng hoặc sai theo dữ liệu tại thời điểm xét. |
-| “Hãy mở cửa!” | Không theo nghĩa mệnh đề thông thường | Đây là câu mệnh lệnh, không khẳng định sự thật đúng/sai. |
-| “\(x > 5\)” với \(x\) chưa xác định | Là **mệnh đề chứa biến**, chưa có một giá trị chân trị cố định | Cần gán \(x\) hoặc bổ sung lượng từ. |
+| "2 is an even number." | Yes | True. |
+| "7 is less than 3." | Yes | False. |
+| "Book code `000127` currently exists in the catalog." | Yes, when the catalog and time are specified | True or false according to data at the time checked. |
+| "Open the door!" | Not in the standard propositional sense | This is an imperative sentence, not asserting true/false fact. |
+| "\(x > 5\)" with \(x\) undetermined | It is an **open proposition**, lacking a fixed truth value | Needs an assignment to \(x\) or a quantifier. |
 
-Phát biểu \(P\) có thể viết:
+Statement \(P\) can be written:
 
 \[
-P = \text{“Người dùng đã đăng nhập”}.
+P = \text{"The user is logged in"}.
 \]
 
-Phát biểu \(Q\) có thể viết:
+Statement \(Q\) can be written:
 
 \[
-Q = \text{“Tài khoản còn hiệu lực”}.
+Q = \text{"The account is active"}.
 \]
 
-Ta sẽ dùng các ký hiệu:
+We will use the symbols:
 
-| Ký hiệu | Tên | Ý nghĩa |
+| Symbol | Name | Meaning |
 | --- | --- | --- |
-| \(\neg P\) | Phủ định (*NOT*) | “Không phải \(P\)”. |
-| \(P\land Q\) | Hội (*AND*) | Cả \(P\) và \(Q\) đều đúng. |
-| \(P\lor Q\) | Tuyển bao hàm (*OR*) | Ít nhất một trong \(P,Q\) đúng; cả hai cùng đúng vẫn thỏa. |
-| \(P\Rightarrow Q\) | Kéo theo (*implication*) | “Nếu \(P\) thì \(Q\)” theo nghĩa logic hình thức. |
-| \(P\Leftrightarrow Q\) | Tương đương (*biconditional*) | \(P,Q\) có cùng giá trị chân trị. |
+| \(\neg P\) | Negation (*NOT*) | "Not \(P\)". |
+| \(P\land Q\) | Conjunction (*AND*) | Both \(P\) and \(Q\) are true. |
+| \(P\lor Q\) | Inclusive disjunction (*OR*) | At least one of \(P,Q\) is true; both being true still satisfies it. |
+| \(P\Rightarrow Q\) | Implication (*implication*) | "If \(P\) then \(Q\)" in the formal logic sense. |
+| \(P\Leftrightarrow Q\) | Biconditional (*biconditional*) | \(P,Q\) have the same truth value. |
 
-**Lưu ý về OR:** Trong logic mệnh đề thông dụng, \(\lor\) là **hoặc bao hàm**. Nếu yêu cầu “đúng một trong hai”, đó là **hoặc loại trừ** (*XOR*), một phép khác. Không nên tự hiểu từ “hoặc” trong ngôn ngữ tự nhiên là XOR nếu không có ràng buộc rõ ràng.
+**Note on OR:** In standard propositional logic, \(\lor\) is **inclusive OR**. If the requirement is "exactly one of the two", that is **exclusive OR** (*XOR*), a different operator. Never assume "or" in natural language means XOR without an explicit constraint.
 
-### 2.1. Bảng chân trị của NOT, AND và OR
+### 2.1. Truth Table of NOT, AND, and OR
 
 | \(P\) | \(Q\) | \(\neg P\) | \(P\land Q\) | \(P\lor Q\) |
 | :---: | :---: | :---: | :---: | :---: |
@@ -68,46 +68,46 @@ Ta sẽ dùng các ký hiệu:
 | F | T | T | F | T |
 | F | F | T | F | F |
 
-Một bảng chân trị liệt kê các tổ hợp đầu vào Boolean và cho biết kết quả của biểu thức ở từng tổ hợp. Khi có \(n\) biến mệnh đề độc lập, bảng đầy đủ có \(2^n\) hàng.
+A truth table lists Boolean input combinations and shows the expression's output for each combination. With \(n\) independent propositional variables, a full table has \(2^n\) rows.
 
-## 3. Phủ định một mệnh đề là gì?
+## 3. What Does Negating a Proposition Mean?
 
-Phủ định \(P\), ký hiệu \(\neg P\), là phát biểu đúng khi \(P\) sai và sai khi \(P\) đúng.
+The negation of \(P\), written \(\neg P\), is the statement that is true when \(P\) is false and false when \(P\) is true.
 
 | \(P\) | \(\neg P\) |
 | :---: | :---: |
 | T | F |
 | F | T |
 
-Ví dụ:
+Example:
 
-- \(P\): “Số sách còn khả dụng lớn hơn 0”.
-- \(\neg P\): “Số sách còn khả dụng **không lớn hơn 0**”.
-- Nếu số sách là một số nguyên thông thường, \(\neg P\) tương đương “số sách nhỏ hơn hoặc bằng 0”.
+- \(P\): "Available book copies are greater than 0".
+- \(\neg P\): "Available book copies are **not greater than 0**".
+- If the book count is a standard integer, \(\neg P\) is equivalent to "book copies are less than or equal to 0".
 
-Phủ định cần áp dụng cho **toàn bộ ý nghĩa** của phát biểu. Không thể chỉ chèn chữ “không” vào vị trí tùy ý rồi giả định kết quả đúng.
+Negation must apply to the **entire meaning** of the statement. One cannot simply insert the word "not" at an arbitrary spot and assume the result is correct.
 
-### 3.1. Phủ định kép
+### 3.1. Double Negation
 
-Phủ định của phủ định đưa ta trở lại mệnh đề ban đầu:
+The negation of a negation brings us back to the original proposition:
 
 \[
 \neg(\neg P)\equiv P.
 \]
 
-Ví dụ, “không đúng rằng người dùng **chưa** đăng nhập” tương đương “người dùng **đã** đăng nhập”, trong mô hình chỉ có hai giá trị đúng/sai và mệnh đề được định nghĩa rõ.
+For example, "it is false that the user is **not** logged in" is equivalent to "the user **is** logged in", in a two-valued true/false model where the proposition is clearly defined.
 
-Ký hiệu \(\equiv\) ở đây chỉ **tương đương logic**: hai biểu thức cho cùng giá trị chân trị với mọi cách gán các biến. Đây không phải phép gán biến trong chương trình.
+Here the symbol \(\equiv\) denotes **logical equivalence**: two expressions yield the same truth value for every assignment of variables. This is not variable assignment in a program.
 
-### 3.2. Phủ định khác với đổi dấu tùy tiện
+### 3.2. Negation Differs from Arbitrary Sign Flipping
 
-Xét mệnh đề “mọi bản ghi đều hợp lệ”. Phủ định đúng là “**tồn tại ít nhất một bản ghi không hợp lệ**”, không phải “mọi bản ghi đều không hợp lệ”.
+Consider the proposition "all records are valid". The correct negation is "**there exists at least one invalid record**", not "all records are invalid".
 
-Tương tự, phủ định “người dùng có quyền A hoặc quyền B” là “người dùng không có quyền A **và** không có quyền B”. Việc đổi **hoặc** thành **và** là bắt buộc khi đẩy phủ định vào trong hai vế, như phần tiếp theo.
+Similarly, the negation of "the user has permission A or permission B" is "the user lacks permission A **and** lacks permission B". Changing **or** to **and** is mandatory when pushing negation inside two clauses, as shown next.
 
-## 4. Hai quy tắc De Morgan
+## 4. De Morgan's Two Laws
 
-Với hai mệnh đề \(P,Q\), ta có:
+For two propositions \(P,Q\), we have:
 
 \[
 \boxed{\neg(P\land Q)\equiv(\neg P)\lor(\neg Q)}
@@ -117,50 +117,50 @@ Với hai mệnh đề \(P,Q\), ta có:
 \boxed{\neg(P\lor Q)\equiv(\neg P)\land(\neg Q)}
 \]
 
-Đọc bằng lời:
+Read in words:
 
-1. **Không phải cả P và Q** tương đương **không P hoặc không Q**.
-2. **Không phải P hoặc Q** tương đương **không P và không Q**.
+1. **Not both P and Q** is equivalent to **not P or not Q**.
+2. **Not (P or Q)** is equivalent to **not P and not Q**.
 
-Ghi nhớ nguyên tắc thao tác: **khi đẩy NOT qua dấu ngoặc, đổi AND thành OR, đổi OR thành AND, đồng thời phủ định từng vế bên trong.**
+Remember the rule of manipulation: **when pushing NOT through parentheses, switch AND to OR, switch OR to AND, and negate each inner term.**
 
-### 4.1. Hiểu quy tắc thứ nhất bằng trực giác
+### 4.1. Intuitive Understanding of the First Law
 
-Điều kiện `P AND Q` chỉ đúng khi **cả hai** cùng đúng. Vì vậy, điều kiện **không thỏa** nếu **ít nhất một** vế sai:
+The condition `P AND Q` is true only when **both** sides are true. Therefore, the condition **fails** if **at least one** side is false:
 
 \[
 \neg(P\land Q)\equiv\neg P\lor\neg Q.
 \]
 
-Ví dụ:
+Example:
 
-> “Không đúng rằng người mượn đã đăng nhập **và** còn quyền mượn”.
+> "It is not true that the borrower is logged in **and** still has borrowing privileges."
 
-Nghĩa là:
+This means:
 
-> “Người mượn **chưa đăng nhập** **hoặc** **không còn quyền mượn**”.
+> "The borrower is **not logged in** **or** **no longer has borrowing privileges**."
 
-Hai điều kiện phủ định có thể cùng đúng. OR ở đây không yêu cầu chỉ một điều kiện sai.
+Both negated conditions may hold simultaneously. OR here does not require that only one condition be false.
 
-### 4.2. Hiểu quy tắc thứ hai bằng trực giác
+### 4.2. Intuitive Understanding of the Second Law
 
-Điều kiện `P OR Q` đúng khi **ít nhất một** vế đúng. Muốn nó **sai**, phải làm cho **cả hai** vế sai:
+The condition `P OR Q` is true when **at least one** side is true. To make it **false**, **both** sides must be false:
 
 \[
 \neg(P\lor Q)\equiv\neg P\land\neg Q.
 \]
 
-Ví dụ:
+Example:
 
-> “Không đúng rằng người dùng là chủ tài liệu **hoặc** quản trị viên”.
+> "It is not true that the user is the document owner **or** an administrator."
 
-Nghĩa là:
+This means:
 
-> “Người dùng **không phải** chủ tài liệu **và** **không phải** quản trị viên”.
+> "The user is **not** the document owner **and** **not** an administrator."
 
-### 4.3. Chứng minh bằng bảng chân trị
+### 4.3. Proof by Truth Table
 
-Để xác nhận hai biểu thức tương đương, chỉ cần so sánh cột kết quả ở mọi tổ hợp của \(P,Q\):
+To confirm two expressions are equivalent, simply compare their result columns across every combination of \(P,Q\):
 
 | \(P\) | \(Q\) | \(\neg(P\land Q)\) | \(\neg P\lor\neg Q\) | \(\neg(P\lor Q)\) | \(\neg P\land\neg Q\) |
 | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -169,51 +169,51 @@ Nghĩa là:
 | F | T | T | T | F | F |
 | F | F | T | T | T | T |
 
-Cột 3 trùng hoàn toàn với cột 4, cột 5 trùng hoàn toàn với cột 6. Do đó, cả hai quy tắc De Morgan đều đúng đối với **mọi** cách gán Boolean cho \(P,Q\).
+Column 3 matches column 4 completely, and column 5 matches column 6 completely. Thus, both De Morgan's laws hold for **every** Boolean assignment to \(P,Q\).
 
-Một ví dụ đơn lẻ chỉ minh họa, còn bảng chân trị đầy đủ là cách **kiểm chứng vét cạn** cho biểu thức hai biến này.
+A single example only illustrates, whereas a full truth table is an **exhaustive verification** for this two-variable expression.
 
-## 5. Cách phủ định một điều kiện phức hợp
+## 5. How to Negate a Compound Condition
 
-Ta thực hiện theo quy trình:
+We follow this procedure:
 
-1. Xác định **toàn bộ biểu thức cần phủ định**.
-2. Đặt ngoặc rõ ràng để xác định cấu trúc `AND` và `OR`.
-3. Áp dụng De Morgan từ ngoài vào trong; đổi phép nối và phủ định các thành phần.
-4. Rút gọn phủ định kép nếu có.
-5. Kiểm tra lại bằng bảng chân trị, ví dụ phản chứng hoặc thử các trường hợp biên.
+1. Identify **the entire expression to be negated**.
+2. Place explicit parentheses to clarify the `AND` and `OR` structure.
+3. Apply De Morgan's laws from outside in; flip the connectives and negate the components.
+4. Simplify double negations if any exist.
+5. Double-check using a truth table, counterexample, or boundary cases.
 
-### 5.1. Ví dụ hai điều kiện
+### 5.1. Two-Condition Example
 
-Biểu thức ban đầu:
+Original expression:
 
 \[
 P\land Q.
 \]
 
-Phủ định cả biểu thức:
+Negate the entire expression:
 
 \[
 \neg(P\land Q).
 \]
 
-Theo De Morgan:
+By De Morgan's law:
 
 \[
 \neg P\lor\neg Q.
 \]
 
-Phủ định **không** phải là \(\neg P\land\neg Q\), vì kết quả ấy chỉ đúng khi **cả hai** vế sai, trong khi phủ định của `P AND Q` phải đúng ngay khi **một** vế sai.
+The negation is **not** \(\neg P\land\neg Q\), because that result is true only when **both** sides are false, whereas the negation of `P AND Q` must be true as soon as **one** side is false.
 
-### 5.2. Ví dụ ba điều kiện
+### 5.2. Three-Condition Example
 
-Giả sử muốn cho phép nhập kho khi:
+Suppose inventory intake is allowed when:
 
 ```text
 co_quyen AND (ma_sach_hop_le OR duoc_phep_tao_ma)
 ```
 
-Đặt \(A=\) có quyền, \(B=\) mã hợp lệ, \(C=\) được phép tạo mã. Điều kiện bị từ chối là:
+Let \(A=\) has permission, \(B=\) valid code, \(C=\) allowed to create code. The rejection condition is:
 
 \[
 \begin{aligned}
@@ -223,25 +223,25 @@ co_quyen AND (ma_sach_hop_le OR duoc_phep_tao_ma)
 \end{aligned}
 \]
 
-Đọc là: **không có quyền**, hoặc **vừa có mã không hợp lệ vừa không được phép tạo mã**.
+Read as: **lacks permission**, or **both has an invalid code and is not allowed to create a code**.
 
-Đây là lỗi phổ biến khi lập trình: biến đổi thành
+This is a common programming mistake: transforming it into
 
 ```text
 (NOT A OR NOT B) AND NOT C
 ```
 
-Biểu thức sai này làm thay đổi cách nhóm điều kiện. Khi phủ định cấu trúc lồng nhau, cần giữ ngoặc theo từng bước.
+This wrong expression alters the grouping of conditions. When negating nested structures, preserve parentheses at every step.
 
-### 5.3. Ví dụ hai nhóm điều kiện
+### 5.3. Two-Group Condition Example
 
-Ta muốn phủ định:
+We want to negate:
 
 \[
 (A\land B)\lor(C\land\neg D).
 \]
 
-Thao tác:
+Steps:
 
 \[
 \begin{aligned}
@@ -252,11 +252,11 @@ Thao tác:
 \end{aligned}
 \]
 
-Ở bước cuối, \(\neg\neg D\equiv D\) nhờ quy tắc phủ định kép. Ta không thể đổi tùy ý dấu ngoặc; kết quả phải giữ đúng thứ tự nhóm của điều kiện.
+In the last step, \(\neg\neg D\equiv D\) by the double negation rule. Parentheses cannot be rearranged arbitrarily; the result must maintain the condition's grouping structure.
 
-### 5.4. Mở rộng cho nhiều vế
+### 5.4. Extension to Multiple Clauses
 
-Với \(n\) mệnh đề:
+For \(n\) propositions:
 
 \[
 \neg(P_1\land P_2\land\cdots\land P_n)
@@ -268,13 +268,13 @@ Với \(n\) mệnh đề:
 \equiv \neg P_1\land\neg P_2\land\cdots\land\neg P_n.
 \]
 
-Quy tắc áp dụng nhờ lặp lại công thức hai vế; các phép \(\land\) và \(\lor\) có tính kết hợp. Điều kiện “không phải mọi bước đều thành công” vì thế đồng nghĩa “ít nhất một bước thất bại”, nếu mỗi bước có trạng thái đúng/sai đã xác định.
+The rule applies by repeating the two-term formula; \(\land\) and \(\lor\) are associative. The condition "not every step succeeded" therefore means "at least one step failed", provided each step has a definite true/false status.
 
-## 6. Phủ định phép so sánh và chú ý ranh giới
+## 6. Negating Comparisons and Watching Boundaries
 
-Trong miền số được sắp thứ tự thông thường, có thể phủ định các so sánh:
+In standard ordered numeric domains, comparisons can be negated as follows:
 
-| Điều kiện | Phủ định |
+| Condition | Negation |
 | --- | --- |
 | \(x=5\) | \(x\ne5\) |
 | \(x\ne5\) | \(x=5\) |
@@ -283,17 +283,17 @@ Trong miền số được sắp thứ tự thông thường, có thể phủ đ
 | \(x<5\) | \(x\ge5\) |
 | \(x\le5\) | \(x>5\) |
 
-Điều này cho phép rút gọn điều kiện có nhiều so sánh.
+This allows simplifying conditions that contain multiple comparisons.
 
-### 6.1. Phủ định khoảng giá trị
+### 6.1. Negating a Value Range
 
-Một sản phẩm được giảm giá khi \(100\le x\le500\), trong đó \(x\) là giá trị đơn hàng:
+A product receives a discount when \(100\le x\le500\), where \(x\) is the order value:
 
 \[
-\text{Trong khoảng}=(x\ge100)\land(x\le500).
+\text{In range}=(x\ge100)\land(x\le500).
 \]
 
-Phủ định:
+Negation:
 
 \[
 \begin{aligned}
@@ -302,40 +302,40 @@ Phủ định:
 \end{aligned}
 \]
 
-Phía ngoài khoảng gồm **nhỏ hơn 100 hoặc lớn hơn 500**. Hai điểm biên 100 và 500 **không** thuộc phía ngoài nếu khoảng ban đầu gồm cả hai biên.
+Outside the range means **less than 100 or greater than 500**. The two endpoints 100 and 500 do **not** lie outside if the original interval includes both endpoints.
 
-Ngược lại:
+Conversely:
 
 \[
 \neg((x<100)\lor(x>500))
 \equiv(x\ge100)\land(x\le500).
 \]
 
-### 6.2. Ví dụ lỗi biên
+### 6.2. Boundary Bug Example
 
-Điều kiện ban đầu:
+Initial condition:
 
 ```python
 hop_le = (0 <= so_luong <= 100)
 ```
 
-Phủ định đúng, với `so_luong` là số nguyên:
+Correct negation, with `so_luong` being an integer:
 
 ```python
 khong_hop_le = (so_luong < 0) or (so_luong > 100)
 ```
 
-Biểu thức
+The expression
 
 ```python
 khong_hop_le = (so_luong <= 0) or (so_luong >= 100)
 ```
 
-**sai** nếu 0 và 100 được phép: nó sẽ từ chối cả hai đầu mút. Khi biến đổi điều kiện, cần kiểm tra các giá trị **ngay tại biên**, không chỉ giá trị ở trong hoặc ngoài khoảng.
+is **wrong** if 0 and 100 are permitted: it rejects both endpoints. When transforming conditions, test values **right at the boundaries**, not just inside or outside the interval.
 
-### 6.3. Giới hạn: số không thông thường, NaN và giá trị thiếu
+### 6.3. Limitations: Non-Standard Numbers, NaN, and Missing Values
 
-Trong Python, giá trị dấu phẩy động đặc biệt `nan` (*Not a Number*) không tuân theo cách so sánh tổng thứ tự thông thường:
+In Python, the special floating-point value `nan` (*Not a Number*) does not obey standard total-order comparisons:
 
 ```python
 x = float("nan")
@@ -343,25 +343,25 @@ print(not (x > 0))  # True
 print(x <= 0)        # False
 ```
 
-Với `NaN`, biểu thức `not (x > 0)` **không tương đương** với `x <= 0`. Điều này **không phủ nhận De Morgan**: De Morgan vẫn đúng với các biểu thức Boolean `P` và `Q`. Điều bị sai là bước phụ **đổi phép so sánh** mà ta đã ngầm giả định các giá trị có trật tự đầy đủ.
+With `NaN`, the expression `not (x > 0)` is **not equivalent** to `x <= 0`. This **does not refute De Morgan**: De Morgan still holds for Boolean expressions `P` and `Q`. What fails is the auxiliary step of **flipping the comparison operator**, which implicitly assumes values have a total order.
 
-Nếu dữ liệu có thể là `NaN`, `None` hoặc giá trị thiếu, hãy xác định rõ cách xử lý trước khi thay thế các phép phủ định bằng toán tử so sánh “đối ngẫu”. Các ví dụ đại số trên giả định số bình thường với quan hệ thứ tự tương ứng.
+If data can be `NaN`, `None`, or missing, explicitly define how to handle them before replacing negations with "dual" comparison operators. The algebraic examples above assume ordinary numbers with standard ordering.
 
-## 7. Phủ định mệnh đề kéo theo
+## 7. Negating an Implication
 
-Ngoài AND/OR, còn có mệnh đề dạng “nếu \(P\) thì \(Q\)”:
+Besides AND/OR, there are statements of the form "if \(P\) then \(Q\)":
 
 \[
 P\Rightarrow Q.
 \]
 
-Trong logic mệnh đề:
+In propositional logic:
 
 \[
 P\Rightarrow Q \equiv \neg P\lor Q.
 \]
 
-Để phủ định:
+To negate:
 
 \[
 \begin{aligned}
@@ -372,19 +372,19 @@ P\Rightarrow Q \equiv \neg P\lor Q.
 \end{aligned}
 \]
 
-Vậy **phủ định của “nếu P thì Q” là “P đúng và Q sai”**.
+Thus, **the negation of "if P then Q" is "P is true and Q is false"**.
 
-Ví dụ:
+Example:
 
-> Quy tắc: “Nếu yêu cầu mượn được chấp nhận, thì hệ thống tạo một phiếu mượn”.
+> Rule: "If a borrow request is accepted, then the system creates a borrow record."
 
-Để chứng minh quy tắc **bị vi phạm**, cần chỉ ra:
+To prove the rule is **violated**, one must show:
 
-> “Có yêu cầu được chấp nhận **nhưng** hệ thống **không** tạo phiếu mượn”.
+> "There is an accepted request **yet** the system **did not** create a borrow record."
 
-Sự kiện “yêu cầu không được chấp nhận” tự nó **không** bác bỏ quy tắc trên. Bởi mệnh đề kéo theo \(P\Rightarrow Q\) chỉ sai khi \(P\) đúng và \(Q\) sai.
+The fact that "a request was not accepted" by itself does **not** refute the rule above, because the implication \(P\Rightarrow Q\) is false only when \(P\) is true and \(Q\) is false.
 
-### 7.1. Bảng chân trị cho phủ định phép kéo theo
+### 7.1. Truth Table for Negating Implication
 
 | \(P\) | \(Q\) | \(P\Rightarrow Q\) | \(\neg(P\Rightarrow Q)\) | \(P\land\neg Q\) |
 | :---: | :---: | :---: | :---: | :---: |
@@ -393,24 +393,24 @@ Sự kiện “yêu cầu không được chấp nhận” tự nó **không** b
 | F | T | T | F | F |
 | F | F | T | F | F |
 
-Chỉ một hàng là phản ví dụ của mệnh đề kéo theo. Khi thiết kế kiểm thử và đặc tả, việc tìm **trường hợp tiền đề đúng nhưng kết luận sai** là cách tự nhiên để kiểm tra một quy tắc dạng “nếu… thì…”.
+Only one row is a counterexample to the implication. When designing tests and specifications, finding **cases where the antecedent is true yet the conclusion is false** is the natural way to test an "if... then..." rule.
 
-## 8. Phủ định các phát biểu “mọi” và “tồn tại”
+## 8. Negating "For All" and "There Exists" Statements
 
-Trong thực tế, yêu cầu kỹ thuật thường nhắc tới **toàn bộ** phần tử hoặc **ít nhất một** phần tử:
+In practice, technical requirements often refer to **all** elements or **at least one** element:
 
-- “**Mọi** yêu cầu hợp lệ đều phải được kiểm tra quyền”.
-- “**Tồn tại** một mã sách trùng trong danh mục”.
-- “**Không có** phiếu nào có số bản mượn âm”.
+- "**Every** valid request must be checked for permissions."
+- "**There exists** a duplicate book code in the catalog."
+- "**No** record has a negative borrowed copy count."
 
-Các từ “mọi” và “tồn tại” được hình thức hóa bằng **lượng từ**:
+The words "every/all" and "there exists" are formalized using **quantifiers**:
 
-| Ký hiệu | Tên | Diễn giải |
+| Symbol | Name | Interpretation |
 | --- | --- | --- |
-| \(\forall x\in D: P(x)\) | Lượng từ phổ quát | Với mọi \(x\) thuộc miền \(D\), \(P(x)\) đúng. |
-| \(\exists x\in D: P(x)\) | Lượng từ tồn tại | Có ít nhất một \(x\) thuộc \(D\) mà \(P(x)\) đúng. |
+| \(\forall x\in D: P(x)\) | Universal quantifier | For every \(x\) in domain \(D\), \(P(x)\) is true. |
+| \(\exists x\in D: P(x)\) | Existential quantifier | There is at least one \(x\) in \(D\) such that \(P(x)\) is true. |
 
-### 8.1. Hai quy tắc phủ định lượng từ
+### 8.1. Two Quantifier Negation Rules
 
 \[
 \boxed{\neg(\forall x\in D:\ P(x))
@@ -422,50 +422,50 @@ Các từ “mọi” và “tồn tại” được hình thức hóa bằng **
 \equiv\forall x\in D:\ \neg P(x)}
 \]
 
-Đọc:
+Read:
 
-1. **Không phải mọi \(x\) đều thỏa \(P\)** ⇔ **Có ít nhất một \(x\) không thỏa \(P\)**.
-2. **Không tồn tại \(x\) thỏa \(P\)** ⇔ **Mọi \(x\) đều không thỏa \(P\)**.
+1. **Not every \(x\) satisfies \(P\)** ⇔ **There exists at least one \(x\) not satisfying \(P\)**.
+2. **There exists no \(x\) satisfying \(P\)** ⇔ **Every \(x\) does not satisfy \(P\)**.
 
-Ví dụ:
+Examples:
 
-| Phát biểu | Phủ định đúng |
+| Statement | Correct Negation |
 | --- | --- |
-| “Mọi phiếu mượn đều có người chịu trách nhiệm”. | “Tồn tại ít nhất một phiếu mượn không có người chịu trách nhiệm”. |
-| “Có ít nhất một người dùng đang đăng nhập”. | “Không có người dùng nào đang đăng nhập”. |
-| “Mọi yêu cầu đều được phản hồi dưới 1 giây”. | “Có ít nhất một yêu cầu có thời gian phản hồi **không dưới 1 giây**”. |
-| “Tồn tại bản ghi có mã sách trùng”. | “Mọi cặp bản ghi khác nhau đều có mã sách khác nhau”. |
+| "Every borrow record has a responsible user." | "There exists at least one borrow record without a responsible user." |
+| "At least one user is currently logged in." | "No user is currently logged in." |
+| "Every request responds under 1 second." | "At least one request has a response time **not under 1 second**." |
+| "There exists a record with a duplicate book code." | "Every pair of distinct records has different book codes." |
 
-Ở dòng cuối, để phát biểu thật chính xác cần xác định miền là các **cặp bản ghi khác nhau**; tránh nhầm điều kiện về một bản ghi riêng lẻ với tính duy nhất của toàn bộ tập.
+In the last row, to state it accurately we must specify the domain as **pairs of distinct records**; avoid confusing a condition on a single record with uniqueness across the entire set.
 
-### 8.2. Tại sao “không phải tất cả” không phải “tất cả đều không”?
+### 8.2. Why "Not All" Is Not "All Are Not"
 
-Giả sử ba đơn mượn lần lượt có trạng thái `Đã duyệt, Chờ duyệt, Đã duyệt`.
+Suppose three borrow requests have statuses `Approved, Pending, Approved`.
 
-- “Mọi đơn đều đã duyệt” là **sai**.
-- “Không phải mọi đơn đều đã duyệt” là **đúng**, vì có đơn đang chờ.
-- “Mọi đơn đều chưa duyệt” là **sai**, vì vẫn có hai đơn đã duyệt.
+- "All requests are approved" is **false**.
+- "Not all requests are approved" is **true**, because one request is pending.
+- "All requests are unapproved" is **false**, because two requests are still approved.
 
-Đây là lỗi ngôn ngữ rất thường gặp: khi phủ định lượng từ phổ quát, phải chuyển sang **tồn tại một phản ví dụ**, không tự biến toàn bộ miền thành phủ định.
+This is a very common linguistic error: when negating a universal quantifier, you must switch to **existence of a counterexample**, not turn the entire domain into the negation.
 
-### 8.3. Miền rỗng
+### 8.3. Empty Domain
 
-Nếu miền \(D\) rỗng:
+If the domain \(D\) is empty:
 
-- \(\forall x\in D:P(x)\) được xem là **đúng** trong logic cổ điển, vì không có phản ví dụ.
-- \(\exists x\in D:P(x)\) là **sai**, vì không có phần tử nào làm chứng.
+- \(\forall x\in D:P(x)\) is considered **true** in classical logic, because there is no counterexample.
+- \(\exists x\in D:P(x)\) is **false**, because there is no element to act as a witness.
 
-Do đó các quy tắc phủ định lượng từ vẫn nhất quán ngay cả với miền rỗng. Trong kiểm thử, điều này nhắc ta cần kiểm tra **danh sách rỗng**: một phép `all(...)` có thể trả `True` với danh sách rỗng mà vẫn đúng theo định nghĩa toán học, dù nghiệp vụ có thể yêu cầu danh sách phải có ít nhất một phần tử.
+Hence the quantifier negation rules remain consistent even with an empty domain. In testing, this reminds us to check **empty lists**: an `all(...)` call can return `True` on an empty list and remain mathematically true by definition, even if business rules require the list to have at least one item.
 
-### 8.4. Nhiều lượng từ lồng nhau
+### 8.4. Nested Quantifiers
 
-Giả sử “mỗi người dùng đều có **ít nhất một** cuốn sách yêu thích”:
+Suppose "every user has **at least one** favorite book":
 
 \[
 \forall u\in U:\ \exists b\in B:\ Favorite(u,b).
 \]
 
-Phủ định:
+Negation:
 
 \[
 \begin{aligned}
@@ -475,24 +475,24 @@ Phủ định:
 \end{aligned}
 \]
 
-Nghĩa là **tồn tại một người dùng không yêu thích bất kỳ cuốn sách nào** trong miền \(B\). Thứ tự lượng từ rất quan trọng: “mỗi người có ít nhất một cuốn yêu thích” **không** đồng nghĩa “có một cuốn được tất cả mọi người yêu thích”.
+This means **there exists a user who does not favor any book** in domain \(B\). Quantifier order matters greatly: "everyone has at least one favorite book" is **not** synonymous with "there is one book favored by everyone".
 
-## 9. Mở rộng De Morgan sang tập hợp và điều kiện lọc
+## 9. Extending De Morgan's Laws to Sets and Filter Conditions
 
-Logic mệnh đề có liên hệ trực tiếp với phép toán tập hợp.
+Propositional logic connects directly to set operations.
 
-Giả sử \(D\) là toàn bộ sách trong danh mục:
+Suppose \(D\) is all books in the catalog:
 
-- \(A\): tập sách thuộc chuyên mục khoa học máy tính.
-- \(B\): tập sách đang có bản khả dụng.
+- \(A\): set of books in the computer science category.
+- \(B\): set of books with available copies.
 
-Khi đó:
+Then:
 
-- \(A\cap B\): sách **thuộc chuyên mục khoa học máy tính và còn khả dụng**.
-- \(A\cup B\): sách **thuộc chuyên mục khoa học máy tính hoặc còn khả dụng**.
-- \(D\setminus A\): sách **không** thuộc chuyên mục khoa học máy tính trong miền \(D\).
+- \(A\cap B\): books **in the computer science category and available**.
+- \(A\cup B\): books **in the computer science category or available**.
+- \(D\setminus A\): books **not** in the computer science category within domain \(D\).
 
-Hai quy tắc De Morgan cho tập hợp:
+De Morgan's two laws for sets:
 
 \[
 D\setminus(A\cap B)
@@ -504,29 +504,29 @@ D\setminus(A\cup B)
 =(D\setminus A)\cap(D\setminus B).
 \]
 
-Quy tắc thứ nhất cho biết: sách **không đồng thời thuộc chuyên mục và còn khả dụng** là sách **không thuộc chuyên mục hoặc không còn khả dụng**. Quy tắc thứ hai cho biết: sách **không thuộc chuyên mục cũng không còn khả dụng** là sách nằm **ngoài cả hai tập**.
+The first law tells us: books **not both in the category and available** are books **not in the category or no longer available**. The second tells us: books **neither in the category nor available** are books **outside both sets**.
 
-### 9.1. Hình dung bằng tập điều kiện
+### 9.1. Visualizing with Filter Conditions
 
-Một bộ lọc “loại bỏ sách thuộc cả \(A\) lẫn \(B\)” giữ lại mọi phần tử **ngoài giao** \(A\cap B\). Điều kiện của các phần tử được giữ lại là:
-
-```text
-(không thuộc A) OR (không thuộc B)
-```
-
-Không phải:
+A filter to "exclude books belonging to both \(A\) and \(B\)" retains every element **outside the intersection** \(A\cap B\). The condition for retained elements is:
 
 ```text
-(không thuộc A) AND (không thuộc B)
+(not in A) OR (not in B)
 ```
 
-Điều kiện sai thứ hai chỉ giữ lại các sách không thuộc **cả hai tập**, làm mất các phần tử vốn chỉ thuộc một tập. Đây là khác biệt quan trọng khi thiết kế truy vấn và các bộ lọc giao diện.
+Not:
 
-## 10. Áp dụng De Morgan trong mã nguồn
+```text
+(not in A) AND (not in B)
+```
 
-### 10.1. Rút gọn điều kiện từ chối
+The second, incorrect condition keeps only books belonging to **neither set**, dropping elements that belong to only one set. This is a crucial distinction when designing queries and UI filters.
 
-Giả sử một API chỉ chấp nhận thao tác nếu người dùng **đã xác thực** và (**là chủ sở hữu** hoặc **là quản trị viên**):
+## 10. Applying De Morgan's Laws in Source Code
+
+### 10.1. Simplifying Denial Conditions
+
+Suppose an API allows an operation only if the user is **authenticated** and (**is the owner** or **is an administrator**):
 
 ```python
 def duoc_phep(xac_thuc: bool, chu_so_huu: bool, quan_tri: bool) -> bool:
@@ -537,7 +537,7 @@ def bi_tu_choi(xac_thuc: bool, chu_so_huu: bool, quan_tri: bool) -> bool:
     return (not xac_thuc) or ((not chu_so_huu) and (not quan_tri))
 ```
 
-Ta có:
+We have:
 
 \[
 \begin{aligned}
@@ -547,15 +547,15 @@ Ta có:
 \end{aligned}
 \]
 
-Điều kiện từ chối trở nên dễ đọc dưới dạng:
+The denial condition becomes easy to read as:
 
-> “Từ chối nếu **chưa xác thực**, hoặc **vừa không là chủ sở hữu vừa không là quản trị viên**.”
+> "Deny if **not authenticated**, or **neither the owner nor an administrator**."
 
-Trong hệ thống thật, các biến phải được tính từ nguồn thông tin có thẩm quyền. Đổi cách viết Boolean không tự giải quyết việc xác thực, phân quyền hay giả mạo danh tính.
+In real systems, variables must be derived from authoritative sources. Rewriting Boolean expressions alone does not solve authentication, authorization, or identity spoofing.
 
-### 10.2. Kiểm chứng hai biểu thức bằng mọi tổ hợp Boolean
+### 10.2. Verifying Two Expressions Over All Boolean Combinations
 
-Để tự kiểm tra phép biến đổi có đúng, ta có thể duyệt \(2^3=8\) tổ hợp của ba điều kiện:
+To self-check whether a transformation is valid, we can iterate through \(2^3=8\) combinations of three conditions:
 
 ```python
 from itertools import product
@@ -567,35 +567,35 @@ for a, b, c in product((False, True), repeat=3):
     assert goc == de_morgan
 ```
 
-Đây là phép kiểm chứng vét cạn với **ba biến Boolean**, không có nghĩa có thể vét cạn mọi đầu vào và mọi trạng thái của cả ứng dụng thực. Việc khớp giữa hai biểu thức chứng minh **tương đương logic** trong miền xét, không chứng minh quy tắc nghiệp vụ ban đầu đã được lựa chọn đúng.
+This is exhaustive verification for **three Boolean variables**; it does not mean we can exhaustively test every input and state of a real application. Matching across both expressions proves **logical equivalence** in the considered domain, not that the original business rule was chosen correctly.
 
-### 10.3. Giữ ngoặc rõ ràng
+### 10.3. Keeping Parentheses Clear
 
-Trong Python, với các toán tử logic `not`, `and`, `or`, thứ tự ưu tiên thường là:
+In Python, for the logical operators `not`, `and`, `or`, the precedence order is:
 
 1. `not`,
 2. `and`,
 3. `or`.
 
-Vì thế:
+Therefore:
 
 ```python
 not a and b       # (not a) and b
 not (a and b)     # (not a) or (not b)
 ```
 
-Hai biểu thức **không tương đương**. Chẳng hạn \(a=True\), \(b=False\) cho:
+The two expressions are **not equivalent**. For instance, \(a=True\), \(b=False\) gives:
 
-| Biểu thức | Kết quả |
+| Expression | Result |
 | --- | --- |
 | `(not a) and b` | `False` |
 | `not (a and b)` | `True` |
 
-Trong điều kiện lồng nhau, thêm ngoặc thường làm ý định rõ ràng hơn so với dựa vào thứ tự ưu tiên.
+In nested conditions, adding parentheses usually clarifies intent better than relying on operator precedence.
 
-### 10.4. Giá trị không phải Boolean trong Python
+### 10.4. Non-Boolean Values in Python
 
-Trong Python, `not` luôn trả về giá trị Boolean, nhưng `and` và `or` có thể **trả về chính toán hạng** thay vì `True` hoặc `False`:
+In Python, `not` always returns a Boolean value, whereas `and` and `or` can **return the operand itself** rather than `True` or `False`:
 
 ```python
 print("" or "du_phong")  # "du_phong"
@@ -603,29 +603,29 @@ print("" and "du_phong") # ""
 print(not "")            # True
 ```
 
-Các phép toán dựa trên quy tắc **truthiness**. Vì vậy, nếu viết:
+The operators rely on **truthiness** rules. Therefore, if you write:
 
 ```python
 ket_qua = a or b
 ```
 
-đừng mặc định `ket_qua` luôn có kiểu `bool`. Để trao đổi về De Morgan như các phép biến đổi logic đúng/sai, nên bảo đảm các mệnh đề đại diện cho giá trị Boolean hoặc hiểu rõ cách ngôn ngữ chuyển đổi giá trị sang Boolean.
+do not assume `ket_qua` always has type `bool`. To discuss De Morgan's laws as true/false logical transformations, ensure propositions represent Boolean values or clearly understand how the language converts values to Booleans.
 
-**Đánh giá ngắn mạch (*short-circuit evaluation*):** với `and` và `or`, Python có thể không đánh giá vế thứ hai nếu đã xác định được kết quả. Hai cách viết De Morgan cơ bản **giữ nguyên thứ tự các vế** sẽ kiểm tra cùng các vế trong điều kiện Boolean thông thường. Tuy nhiên, các phép tái cấu trúc logic **khác** như đổi thứ tự, phân phối hoặc nhân bản biểu thức có thể thay đổi số lần hoặc thứ tự thực hiện tác dụng phụ (ghi tệp, gửi yêu cầu, tăng biến đếm), dù biểu thức vẫn tương đương về chân trị khi xét các mệnh đề thuần. Khi tái cấu trúc, giữ điều kiện thuần (không tác dụng phụ) sẽ dễ kiểm chứng hơn.
+**Short-circuit evaluation:** with `and` and `or`, Python may skip evaluating the second side once the result is determined. The two basic De Morgan forms **preserve operand order** and inspect the same operands under normal Boolean conditions. However, **other** logical refactorings such as reordering, distributing, or duplicating expressions can change how many times or in what order side effects occur (writing files, sending requests, incrementing counters), even when the expressions remain truth-functionally equivalent for pure propositions. When refactoring, keeping conditions pure (side-effect-free) makes verification much easier.
 
-## 11. Cơ sở dữ liệu: logic Boolean và giá trị NULL
+## 11. Databases: Boolean Logic and NULL Values
 
-SQL thường sử dụng **logic ba giá trị** trong các biểu thức có `NULL`:
+SQL commonly uses **three-valued logic** in expressions involving `NULL`:
 
 - `TRUE`,
 - `FALSE`,
-- `UNKNOWN` — khi kết quả không xác định từ dữ liệu, chẳng hạn so sánh một giá trị không biết.
+- `UNKNOWN` — when the result cannot be determined from data, such as comparing an unknown value.
 
-Ví dụ, biểu thức `age >= 18` có thể là `UNKNOWN` nếu `age IS NULL`. Toán tử `NOT UNKNOWN` vẫn là `UNKNOWN`, không biến thành `TRUE`.
+For example, `age >= 18` can be `UNKNOWN` if `age IS NULL`. The operator `NOT UNKNOWN` remains `UNKNOWN`; it does not turn into `TRUE`.
 
-### 11.1. Cẩn thận khi lọc dữ liệu thiếu
+### 11.1. Caution When Filtering Missing Data
 
-Giả sử bảng người dùng có cột `active` có thể nhận `TRUE`, `FALSE` hoặc `NULL`.
+Suppose a users table has an `active` column that can be `TRUE`, `FALSE`, or `NULL`.
 
 ```sql
 SELECT user_id
@@ -633,9 +633,9 @@ FROM users
 WHERE NOT (active = TRUE);
 ```
 
-Truy vấn trên trả các hàng mà điều kiện ở `WHERE` là `TRUE`. Với `active = NULL`, phép so sánh `active = TRUE` là `UNKNOWN`; phủ định vẫn `UNKNOWN` nên hàng bị loại khỏi kết quả.
+This query returns rows where the `WHERE` condition is `TRUE`. With `active = NULL`, the comparison `active = TRUE` is `UNKNOWN`; its negation remains `UNKNOWN`, so the row is excluded from the result.
 
-Nếu nghiệp vụ định nghĩa “không hoạt động” phải bao gồm cả giá trị chưa được xác định, người thiết kế cần **viết rõ quy ước**:
+If business logic defines "inactive" to include undetermined values, the designer must **write the rule explicitly**:
 
 ```sql
 SELECT user_id
@@ -643,39 +643,39 @@ FROM users
 WHERE active = FALSE OR active IS NULL;
 ```
 
-Hai truy vấn có thể cho kết quả khác nhau vì yêu cầu nghiệp vụ về dữ liệu thiếu khác nhau. Đừng tự suy diễn `NULL` thành `FALSE`.
+The two queries return different results because business requirements for missing data differ. Never assume `NULL` means `FALSE`.
 
-### 11.2. De Morgan có còn đúng trong SQL không?
+### 11.2. Do De Morgan's Laws Still Hold in SQL?
 
-Với các toán tử logic chuẩn `AND`, `OR` và `NOT` của SQL, các đẳng thức De Morgan **vẫn được bảo toàn trong logic ba giá trị thông dụng của SQL**:
+For SQL's standard logical operators `AND`, `OR`, and `NOT`, De Morgan's identities **still hold in standard SQL three-valued logic**:
 
 ```sql
--- Hai điều kiện logic tương đương trong SQL:
+-- Two logically equivalent conditions in SQL:
 NOT (a AND b)
 (NOT a) OR (NOT b)
 ```
 
-Nhưng kết quả có thể là `UNKNOWN`; `WHERE` chỉ giữ các hàng có điều kiện là `TRUE`. Điều gây lỗi thường là **giả định về NULL** hoặc thay `NOT` bằng toán tử so sánh đối ngẫu mà chưa xét kiểu dữ liệu, không phải bản thân De Morgan.
+Yet the result can be `UNKNOWN`; `WHERE` retains only rows where the condition is `TRUE`. Bugs usually arise from **assumptions about NULL** or replacing `NOT` with a dual comparison operator without considering data types, not from De Morgan's laws themselves.
 
-Ví dụ, với giá trị `NULL`:
+For example, with `NULL`:
 
 ```sql
--- Hai biểu thức cùng cho UNKNOWN khi x là NULL:
+-- Both expressions yield UNKNOWN when x is NULL:
 NOT (x > 5)
 x <= 5
 ```
 
-Trong SQL, cả hai trường hợp trên đều là `UNKNOWN` khi `x IS NULL`, nên hai biểu thức *có cùng kết quả UNKNOWN ở trường hợp này*. Tuy nhiên, điểm quan trọng khi muốn chọn các hàng bị thiếu là **cả hai đều không chọn hàng NULL**. Nếu yêu cầu “giá trị không lớn hơn 5 hoặc chưa biết”, phải thêm điều kiện rõ ràng:
+In SQL, both cases above evaluate to `UNKNOWN` when `x IS NULL`, so both expressions *have the same UNKNOWN result in this case*. However, the critical point when wanting to select missing rows is that **neither selects NULL rows**. If the requirement is "value not greater than 5 or unknown", add an explicit condition:
 
 ```sql
 WHERE x <= 5 OR x IS NULL
 ```
 
-Không được tự coi `NOT (x > 5)` sẽ bao gồm tất cả hàng chưa có giá trị. Với kiểu số thông thường trong SQL, `NOT (x > 5)` và `x <= 5` là tương đương về mặt logic, **kể cả khi cùng cho UNKNOWN ở NULL**; khác biệt nằm ở cách nghiệp vụ muốn đối xử với UNKNOWN.
+Do not assume `NOT (x > 5)` will include rows with missing values. For standard numeric types in SQL, `NOT (x > 5)` and `x <= 5` are logically equivalent, **even when both yield UNKNOWN on NULL**; the difference lies in how the business logic wants to treat UNKNOWN.
 
-### 11.3. `NOT IN` và giá trị NULL
+### 11.3. `NOT IN` and NULL Values
 
-Một nguồn lỗi thường gặp:
+A common source of bugs:
 
 ```sql
 SELECT book_id
@@ -685,7 +685,7 @@ WHERE book_id NOT IN (
 );
 ```
 
-Nếu kết quả truy vấn con chứa `NULL`, phép thử `NOT IN` có thể tạo `UNKNOWN` cho những giá trị không khớp một cách tường minh, khiến kết quả bị loại ngoài dự kiến. Với nhu cầu kiểm tra “không tồn tại bản ghi liên quan”, nhiều trường hợp nên cân nhắc `NOT EXISTS` với điều kiện tương quan rõ ràng:
+If the subquery result contains `NULL`, the `NOT IN` check can produce `UNKNOWN` for values that do not explicitly match, causing rows to be dropped unexpectedly. When checking "there exists no related record", in many cases consider `NOT EXISTS` with an explicit correlated condition:
 
 ```sql
 SELECT b.book_id
@@ -697,83 +697,83 @@ WHERE NOT EXISTS (
 );
 ```
 
-Đây là ví dụ về việc dịch **phủ định của tồn tại** sang truy vấn: “không tồn tại bản ghi đặt trước có cùng mã sách”. Các quy tắc khóa, giá trị thiếu và ý nghĩa nghiệp vụ vẫn cần được đặc tả riêng.
+This is an example of translating **negation of existence** into a query: "there exists no reservation record with the same book ID". Key constraints, missing values, and business semantics still need separate specification.
 
-## 12. Ứng dụng trong kiểm thử và đặc tả
+## 12. Applications in Testing and Specifications
 
-### 12.1. Sinh điều kiện lỗi từ điều kiện thành công
+### 12.1. Deriving Failure Conditions from Success Conditions
 
-Giả sử một đơn hàng hợp lệ khi:
+Suppose an order is valid when:
 
 \[
 Valid = HasStock \land Paid \land HasAddress.
 \]
 
-Điều kiện **không hợp lệ**:
+The **invalid** condition:
 
 \[
 \neg Valid = \neg HasStock \lor\neg Paid\lor\neg HasAddress.
 \]
 
-Từ đó có thể tổ chức kiểm thử tối thiểu cho từng nguyên nhân:
+From there, minimal test cases for each failure cause can be organized:
 
-| Trường hợp | Có hàng | Đã thanh toán | Có địa chỉ | Hợp lệ? |
+| Case | Has Stock | Paid | Has Address | Valid? |
 | --- | :---: | :---: | :---: | :---: |
-| Tất cả thỏa | T | T | T | Có |
-| Hết hàng | F | T | T | Không |
-| Chưa thanh toán | T | F | T | Không |
-| Thiếu địa chỉ | T | T | F | Không |
-| Hai điều kiện cùng không thỏa | F | F | T | Không |
+| All satisfied | T | T | T | Yes |
+| Out of stock | F | T | T | No |
+| Unpaid | T | F | T | No |
+| Missing address | T | T | F | No |
+| Two conditions unsatisfied | F | F | T | No |
 
-Bốn hàng đầu giúp kiểm tra trường hợp thuận lợi và từng nguyên nhân thất bại; hàng cuối minh họa nhiều lỗi cùng lúc. Nếu hệ thống phải phản hồi **một mã lỗi ưu tiên**, tiêu chí chấp nhận còn cần quy định **thứ tự chọn lỗi**. Logic chỉ quyết định hợp lệ hay không; nó không tự quy định thông báo nào phải hiện trước.
+The first four rows test the valid case and each individual failure cause; the last row illustrates multiple simultaneous errors. If the system must return **a single prioritized error code**, acceptance criteria must also specify **error priority ordering**. Logic decides validity; it does not by itself decide which message must appear first.
 
-### 12.2. Tạo phản ví dụ cho một yêu cầu dạng “mọi”
+### 12.2. Constructing Counterexamples for a "For All" Requirement
 
-Yêu cầu:
+Requirement:
 
-> “Mọi yêu cầu mượn thành công đều ghi đúng một phiếu và giảm đúng một bản sách khả dụng.”
+> "Every successful borrow request records exactly one borrow slip and decrements available book copies by exactly one."
 
-Phủ định:
+Negation:
 
-> “Tồn tại ít nhất một yêu cầu mượn thành công mà **không ghi đúng một phiếu hoặc không giảm đúng một bản**.”
+> "There exists at least one successful borrow request that **does not record exactly one slip or does not decrement copies by exactly one**."
 
-Ta có thể tìm phản ví dụ qua các tình huống:
+We can seek counterexamples via scenarios:
 
-- Hệ thống trả thành công nhưng chưa lưu phiếu.
-- Hệ thống lưu hai phiếu cho cùng một thao tác.
-- Hệ thống giảm hai bản vì xử lý yêu cầu lặp.
-- Hệ thống tạo phiếu nhưng không giảm số bản.
+- The system returns success without saving the slip.
+- The system saves two slips for the same operation.
+- The system decrements two copies due to duplicate request processing.
+- The system creates the slip without decrementing the copy count.
 
-Trong kiểm thử, **tìm được một phản ví dụ hợp lệ** đủ để bác bỏ mệnh đề “mọi yêu cầu đều đúng”. Ngược lại, kiểm tra một số yêu cầu và thấy đúng chưa chứng minh được tất cả các yêu cầu có thể xảy ra đều đúng.
+In testing, **finding one valid counterexample** suffices to refute "all requests are correct". Conversely, testing several requests and seeing them pass does not prove all possible requests will pass.
 
-### 12.3. Bất biến hệ thống
+### 12.3. System Invariants
 
-Bất biến thường có dạng:
+An invariant typically has the form:
 
 \[
 \forall s\in ReachableStates:\ P(s).
 \]
 
-Phủ định:
+Negation:
 
 \[
 \exists s\in ReachableStates:\ \neg P(s).
 \]
 
-Ví dụ, để bác bỏ bất biến “số bản khả dụng luôn không âm”, chỉ cần tìm một **trạng thái đạt tới được** có số bản âm. Tính **đạt tới được** rất quan trọng: việc tự tạo một tổ hợp dữ liệu vô nghĩa không đủ chứng minh hệ thống có thể tạo ra tổ hợp ấy qua những thao tác hợp lệ.
+For example, to refute the invariant "available copies are always non-negative", one only needs to find a **reachable state** with a negative copy count. **Reachability** is critical: fabricating a nonsensical combination of data does not prove the system can produce that combination through valid operations.
 
-Kiểm thử theo mô hình có thể tìm các dãy sự kiện dẫn tới phản ví dụ; chứng minh hình thức có thể cố gắng bảo đảm không có trạng thái đạt tới nào vi phạm điều kiện, trong phạm vi các giả định đã được mô hình hóa.
+Model checking can search event sequences leading to a counterexample; formal proof attempts to guarantee no reachable state violates the condition, within the modeled assumptions.
 
-## 13. Liên hệ với mạch số, hệ điều hành và mạng máy tính
+## 13. Connections to Digital Circuits, Operating Systems, and Computer Networks
 
-### 13.1. Mạch logic
+### 13.1. Logic Circuits
 
-Các cổng `AND`, `OR`, `NOT` dùng trong thiết kế mạch số hiện thực những phép toán Boolean. Hai cổng phổ biến:
+`AND`, `OR`, `NOT` gates in digital circuit design implement Boolean operations. Two common gates:
 
-- **NAND:** đầu ra \(\neg(P\land Q)\).
-- **NOR:** đầu ra \(\neg(P\lor Q)\).
+- **NAND:** output \(\neg(P\land Q)\).
+- **NOR:** output \(\neg(P\lor Q)\).
 
-De Morgan cho phép biểu diễn:
+De Morgan's laws allow expressing:
 
 \[
 NAND(P,Q)=\neg P\lor\neg Q,
@@ -783,66 +783,66 @@ NAND(P,Q)=\neg P\lor\neg Q,
 NOR(P,Q)=\neg P\land\neg Q.
 \]
 
-Ví dụ, một mạch NAND có thể được diễn giải như một cổng OR nhận **hai đầu vào đã đảo**, xét theo chức năng Boolean. Việc chọn cách ghép cổng thực tế còn phụ thuộc loại linh kiện, thời gian lan truyền, điện năng và các giới hạn thiết kế.
+For instance, a NAND circuit can be interpreted as an OR gate receiving **two inverted inputs**, in terms of Boolean function. Choosing how to wire real gates also depends on component types, propagation delay, power consumption, and design constraints.
 
-### 13.2. Hệ điều hành
+### 13.2. Operating Systems
 
-Một tác vụ được phép chạy nếu:
+A task is eligible to run if:
 
 \[
 Ready\land HasResources.
 \]
 
-Điều kiện **chưa thể chạy** là:
+The **cannot run yet** condition is:
 
 \[
 \neg Ready\lor\neg HasResources.
 \]
 
-Điều này giúp diễn đạt chính xác các nhánh xử lý chờ. Tuy nhiên, bộ lập lịch thực còn xét quyền ưu tiên, trạng thái tiến trình, chính sách CPU và nhiều điều kiện khác. Biểu thức chỉ là **một mô hình tối giản**, không mô tả toàn bộ thuật toán lập lịch của hệ điều hành.
+This helps express waiting-handler branches cleanly. However, a real scheduler also checks priorities, process states, CPU policies, and many other conditions. The expression is **a simplified model**, not a full description of the operating system's scheduling algorithm.
 
-### 13.3. Mạng và dịch vụ
+### 13.3. Networks and Services
 
-Một yêu cầu có thể được chấp nhận khi:
+A request may be accepted when:
 
 \[
 Authenticated\land(Owner\lor Admin).
 \]
 
-Từ chối khi:
+Rejected when:
 
 \[
 \neg Authenticated\lor(\neg Owner\land\neg Admin).
 \]
 
-Biểu thức giúp xây **kiểm thử phân quyền**, nhưng không tự ngăn lỗi mạng, thiếu xác thực hoặc kiểm tra quyền dựa trên dữ liệu cũ. Dịch vụ phải thực thi điều kiện ở thành phần có thẩm quyền và xử lý trạng thái không xác định một cách an toàn.
+The expression helps build **authorization tests**, yet does not by itself prevent network errors, missing authentication, or authorization checks based on stale data. Services must enforce conditions in an authoritative component and handle unknown states safely.
 
-Trong hệ thống phân tán, “dịch vụ không báo khỏe **hoặc** không phản hồi kịp” có thể là cơ sở kích hoạt cảnh báo. Nhưng “không nhận phản hồi” không nhất thiết chứng minh dịch vụ đã ngừng hoạt động: có thể là mạng gián đoạn. Logic của điều kiện phải gắn với **định nghĩa tín hiệu quan sát**.
+In distributed systems, "service fails health check **or** does not respond in time" may trigger an alert. Yet "no response received" does not necessarily prove the service has crashed: it could be a network partition. Conditional logic must be tied to the **definition of observed signals**.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| \(\neg(P\land Q)\equiv\neg P\land\neg Q\) | Phủ định AND chỉ cần **một** vế sai. | Dùng \(\neg P\lor\neg Q\). |
-| \(\neg(P\lor Q)\equiv\neg P\lor\neg Q\) | Phủ định OR yêu cầu **cả hai** vế sai. | Dùng \(\neg P\land\neg Q\). |
-| “Không phải tất cả đều đúng” → “Tất cả đều sai”. | Đổi sai lượng từ phổ quát. | “Tồn tại ít nhất một phần tử sai”. |
-| Phủ định “Nếu P thì Q” bằng “Nếu P thì không Q”. | Biểu thức mới có thể đúng khi \(P\) sai; không phải phủ định. | Dùng \(P\land\neg Q\). |
-| `not a and b` thay cho `not (a and b)`. | Ngoặc quyết định phạm vi của NOT. | `(not a) or (not b)`. |
-| Đổi `not (x >= 0)` thành `x < 0` mà không xét giá trị đặc biệt. | Với NaN hoặc kiểu dữ liệu khác, luật so sánh thông thường có thể không áp dụng. | Xác định miền dữ liệu và cách xử lý giá trị đặc biệt. |
-| Xem `NULL` như `FALSE` trong SQL. | `NULL` tạo giá trị UNKNOWN với nhiều phép so sánh. | Viết rõ quy tắc dữ liệu thiếu, dùng `IS NULL` khi phù hợp. |
-| Đổi điều kiện mà bỏ qua tác dụng phụ hoặc thứ tự kiểm tra. | Biểu thức logic tương đương nhưng số lần thực hiện tác vụ có thể khác. | Giữ điều kiện thuần, kiểm tra ngắn mạch và hiệu ứng. |
+| \(\neg(P\land Q)\equiv\neg P\land\neg Q\) | Negating AND needs only **one** side false. | Use \(\neg P\lor\neg Q\). |
+| \(\neg(P\lor Q)\equiv\neg P\lor\neg Q\) | Negating OR requires **both** sides false. | Use \(\neg P\land\neg Q\). |
+| "Not all are true" → "All are false". | Wrongly changes universal quantifier. | "There exists at least one false element." |
+| Negating "If P then Q" with "If P then not Q". | The new expression can be true when \(P\) is false; not the negation. | Use \(P\land\neg Q\). |
+| `not a and b` instead of `not (a and b)`. | Parentheses determine the scope of NOT. | `(not a) or (not b)`. |
+| Turning `not (x >= 0)` into `x < 0` without checking special values. | With NaN or other data types, standard ordering laws may not apply. | Define data domain and special-value handling. |
+| Treating `NULL` as `FALSE` in SQL. | `NULL` produces UNKNOWN in many comparisons. | State missing-data rules explicitly, use `IS NULL` where appropriate. |
+| Reordering conditions while ignoring side effects or evaluation order. | Logically equivalent expressions may execute side-effecting tasks a different number of times. | Keep conditions pure; verify short-circuiting and effects. |
 
-## 15. Bài tập tự luyện và gợi ý đáp án
+## 15. Practice Exercises and Suggested Answers
 
-### Bài 1 — Phủ định các điều kiện đơn giản
+### Exercise 1 — Negating Simple Conditions
 
-Với \(P=\) “đã xác thực”, \(Q=\) “đã xác nhận email”, hãy phủ định:
+With \(P=\) "authenticated", \(Q=\) "email confirmed", negate:
 
 1. \(P\land Q\).
 2. \(P\lor Q\).
 3. \(\neg P\land Q\).
 
-**Đáp án:**
+**Answer:**
 
 \[
 \begin{aligned}
@@ -852,11 +852,11 @@ Với \(P=\) “đã xác thực”, \(Q=\) “đã xác nhận email”, hãy p
 \end{aligned}
 \]
 
-Ở câu 3, bước cuối dùng cả De Morgan lẫn phủ định kép.
+In part 3, the last step uses both De Morgan's law and double negation.
 
-### Bài 2 — Phủ định điều kiện lồng nhau
+### Exercise 2 — Negating Nested Conditions
 
-Cho hệ thống chỉ phát hành phiếu khi:
+Suppose a system issues a slip only when:
 
 ```text
 nguoi_dung_hop_le AND
@@ -864,9 +864,9 @@ nguoi_dung_hop_le AND
 khong_bi_khoa
 ```
 
-Hãy viết điều kiện **không đủ điều kiện phát hành phiếu**, giữ ngoặc rõ ràng.
+Write the condition for **not eligible to issue a slip**, keeping parentheses clear.
 
-**Gợi ý đáp án:** Gọi \(A=\) người dùng hợp lệ, \(B=\) còn sách, \(C=\) được đặt trước, \(D=\) không bị khóa:
+**Suggested answer:** Let \(A=\) valid user, \(B=\) book in stock, \(C=\) reserved, \(D=\) not locked:
 
 \[
 \begin{aligned}
@@ -876,27 +876,27 @@ Hãy viết điều kiện **không đủ điều kiện phát hành phiếu**, 
 \end{aligned}
 \]
 
-Người dùng không đủ điều kiện nếu **không hợp lệ**, hoặc **không còn sách và không được đặt trước**, hoặc **bị khóa**.
+The user is ineligible if **invalid**, or **neither in stock nor reserved**, or **locked**.
 
-### Bài 3 — Phủ định khoảng
+### Exercise 3 — Negating an Interval
 
-Viết phủ định của:
+Write the negation of:
 
 \[
 (x\ge 18)\land(x<65).
 \]
 
-**Đáp án:** \(x<18\lor x\ge65\), với \(x\) thuộc miền số có thứ tự thông thường. Đặc biệt chú ý ranh giới 18 và 65: 18 thuộc khoảng hợp lệ, còn 65 nằm ngoài.
+**Answer:** \(x<18\lor x\ge65\), for \(x\) in a standard ordered numeric domain. Pay special attention to boundaries 18 and 65: 18 is in the valid interval, while 65 is outside.
 
-### Bài 4 — Phủ định mệnh đề có lượng từ
+### Exercise 4 — Negating a Quantified Proposition
 
-Phủ định câu:
+Negate the sentence:
 
-> “Mọi bài kiểm thử đều có ít nhất một lần chạy thành công.”
+> "Every test case has at least one successful run."
 
-**Đáp án:** “**Tồn tại ít nhất một bài kiểm thử không có lần chạy nào thành công**”.
+**Answer:** "**There exists at least one test case that has no successful runs**."
 
-Viết hình thức:
+Formally:
 
 \[
 \begin{aligned}
@@ -905,77 +905,77 @@ Viết hình thức:
 \end{aligned}
 \]
 
-Kết quả vẫn đúng nếu một bài kiểm thử chưa từng được chạy: miền `Runs(t)` rỗng làm lượng từ phổ quát ở vế sau đúng. Về mặt nghiệp vụ, cần phân biệt **“chưa chạy”** với **“đã chạy và thất bại”** nếu báo cáo yêu cầu.
+The result still holds if a test case has never been run: an empty domain `Runs(t)` makes the universal quantifier on the right true. In business terms, distinguish **"never run"** from **"ran and failed"** if reporting requires it.
 
-### Bài 5 — Tìm lỗi trong mã
+### Exercise 5 — Finding a Bug in Code
 
-Một lập trình viên viết:
+A developer writes:
 
 ```python
 if (not da_dang_nhap) and (not tai_khoan_hieu_luc):
     tu_choi_muon()
 ```
 
-Yêu cầu của hệ thống là “chỉ được mượn khi **đã đăng nhập và tài khoản còn hiệu lực**”. Đoạn mã có đúng không?
+The system requirement is "allow borrowing only when **logged in and account is active**". Is the code correct?
 
-**Đáp án:** Không. Đoạn mã chỉ từ chối khi **cả hai** điều kiện đều sai. Nó bỏ lọt người đã đăng nhập nhưng tài khoản hết hiệu lực, và người chưa đăng nhập nhưng tài khoản được đánh dấu còn hiệu lực. Điều kiện đúng:
+**Answer:** No. The code rejects only when **both** conditions are false. It lets through someone who is logged in with an inactive account, and someone not logged in whose account is marked active. Correct condition:
 
 ```python
 if (not da_dang_nhap) or (not tai_khoan_hieu_luc):
     tu_choi_muon()
 ```
 
-Nếu hệ thống có các trạng thái chưa biết hoặc lỗi kiểm tra quyền, cần thêm chính sách xử lý an toàn cho những trạng thái ấy; điều kiện Boolean chỉ giải quyết trường hợp hai giá trị đã xác định.
+If the system has unknown states or permission-check errors, add a safe handling policy for those states; Boolean conditions cover only determined two-valued cases.
 
-### Bài 6 — Kiểm chứng bằng bảng chân trị
+### Exercise 6 — Verifying by Truth Table
 
-Hãy lập bảng chân trị cho:
+Build a truth table for:
 
 \[
 \neg(P\land(Q\lor R))
 \]
 
-và
+and
 
 \[
 \neg P\lor(\neg Q\land\neg R).
 \]
 
-Có \(2^3=8\) tổ hợp cần kiểm tra. Nếu tất cả cặp giá trị trùng nhau, hai biểu thức tương đương. Bạn có thể dùng Python để liệt kê các tổ hợp như ở mục 10.2, sau đó tự giải thích mỗi hàng bằng ngôn ngữ tự nhiên.
+There are \(2^3=8\) combinations to check. If all pairs of values match, the two expressions are equivalent. You can use Python to list combinations as in Section 10.2, then explain each row in natural language.
 
-### Bài 7 — SQL với dữ liệu không xác định
+### Exercise 7 — SQL with Unknown Data
 
-Giả sử cột `active` có thể nhận `TRUE`, `FALSE`, `NULL`. Hãy giải thích sự khác nhau của:
+Suppose column `active` can hold `TRUE`, `FALSE`, `NULL`. Explain the difference between:
 
 ```sql
 WHERE NOT (active = TRUE)
 ```
 
-và
+and
 
 ```sql
 WHERE active = FALSE OR active IS NULL
 ```
 
-**Đáp án:** Truy vấn thứ nhất chỉ giữ các bản ghi mà biểu thức `NOT (active = TRUE)` là `TRUE`. Với `NULL`, kết quả biểu thức là `UNKNOWN` nên bản ghi bị loại. Truy vấn thứ hai giữ cả `FALSE` và `NULL` theo cách nghiệp vụ đã viết rõ. Đây là khác biệt về **chính sách xử lý giá trị thiếu**, không phải do De Morgan thất bại.
+**Answer:** The first query keeps only records where `NOT (active = TRUE)` is `TRUE`. With `NULL`, the expression evaluates to `UNKNOWN`, so the record is excluded. The second query keeps both `FALSE` and `NULL` per the explicitly written business rule. This is a difference in **missing-data handling policy**, not a failure of De Morgan's laws.
 
-## 16. Bảng kiểm khi phủ định điều kiện
+## 16. Checklist When Negating Conditions
 
-Trước khi thay đổi một điều kiện logic trong mã, truy vấn hoặc đặc tả, hãy tự hỏi:
+Before modifying a logical condition in code, queries, or specifications, ask yourself:
 
-1. Mệnh đề gốc và **phạm vi dấu NOT** đã được xác định bằng ngoặc chưa?
-2. Khi đẩy NOT qua ngoặc, đã **đổi AND ↔ OR** và phủ định từng vế chưa?
-3. Đã rút gọn đúng các phủ định kép chưa?
-4. Nếu có “mọi” và “tồn tại”, đã **đổi lượng từ** cùng với phủ định mệnh đề bên trong chưa?
-5. Nếu có “nếu… thì…”, đã tìm đúng phản ví dụ \(P\land\neg Q\) chưa?
-6. Với so sánh, đã thử **các giá trị biên** và xác định **miền dữ liệu** chưa?
-7. Có `NULL`, `NaN`, giá trị không phải Boolean hoặc tác dụng phụ trong phép đánh giá không?
-8. Có thể lập bảng chân trị hoặc viết kiểm thử để đối chiếu biểu thức cũ và mới không?
-9. Hai biểu thức có cùng **ý nghĩa nghiệp vụ** và chính sách xử lý lỗi hay chỉ tương đương trong mô hình Boolean lý tưởng?
+1. Are the original proposition and **scope of the NOT operator** clearly marked with parentheses?
+2. When pushing NOT through parentheses, did I **flip AND ↔ OR** and negate each term?
+3. Did I simplify double negations accurately?
+4. If "for all" or "there exists" appears, did I **flip the quantifier** along with negating the inner proposition?
+5. If "if... then..." appears, did I identify the right counterexample \(P\land\neg Q\)?
+6. For comparisons, did I test **boundary values** and specify the **data domain**?
+7. Are there `NULL`, `NaN`, non-Boolean values, or side effects during evaluation?
+8. Can I build a truth table or write tests to compare the old and new expressions?
+9. Do the two expressions share the same **business meaning** and error-handling policy, or are they only equivalent in an ideal Boolean model?
 
-## 17. Tổng kết
+## 17. Summary
 
-**Phủ định đúng** là một kỹ năng cốt lõi của tư duy logic. Hai quy tắc De Morgan cần nhớ:
+**Accurate negation** is a core skill of logical thinking. De Morgan's two laws to remember:
 
 \[
 \boxed{\neg(P\land Q)\equiv\neg P\lor\neg Q}
@@ -983,6 +983,6 @@ Trước khi thay đổi một điều kiện logic trong mã, truy vấn hoặc
 \boxed{\neg(P\lor Q)\equiv\neg P\land\neg Q}
 \]
 
-Từ chúng, ta suy ra các cách phủ định điều kiện lồng nhau, các phát biểu “mọi/tồn tại”, điều kiện của tập hợp, các quy tắc kiểm tra quyền và những bất biến hệ thống. Phủ định của “nếu \(P\) thì \(Q\)” là **\(P\) đúng và \(Q\) sai**, còn phủ định của “mọi trường hợp đều đúng” được chứng minh bằng **một phản ví dụ hợp lệ**.
+From them, we derive negations of nested conditions, "for all/there exists" statements, set conditions, authorization checks, and system invariants. The negation of "if \(P\) then \(Q\)" is **\(P\) is true and \(Q\) is false**, and the negation of "every case is true" is proven by **a single valid counterexample**.
 
-Khi đưa logic vào chương trình thực, hãy bảo đảm mô hình phù hợp với dữ liệu: Boolean có thể khác truthiness của ngôn ngữ, giá trị thiếu có thể là UNKNOWN, và tác dụng phụ có thể khiến phép viết lại thay đổi cách chương trình chạy. **Điều kiện logic đúng, phạm vi dữ liệu rõ ràng và kiểm thử được các trường hợp biên** là nền tảng để phát triển thuật toán, truy vấn và hệ thống đáng tin cậy.
+When bringing logic into real programs, make sure the model matches the data: Booleans may differ from language truthiness, missing values can be UNKNOWN, and side effects can cause rewrites to change how the program executes. **Correct logical conditions, clear data scopes, and tested boundary cases** form the foundation for reliable algorithms, queries, and systems.

@@ -1,98 +1,98 @@
-# Kiểm tra đầu vào, chèn lệnh và xử lý dữ liệu không đáng tin
+# Input Validation, Injection, and Handling Untrusted Data
 
-Một nền tảng học tập cho phép học viên nhập tên hiển thị, tìm bài học, nộp mã nguồn, tải tài liệu, gửi nhận xét và mở liên kết. Những chuỗi ký tự tưởng như vô hại ấy cuối cùng đi qua nhiều thành phần: trình duyệt, API gateway, server, cơ sở dữ liệu, hệ điều hành, công cụ biên dịch, bộ dựng HTML và dịch vụ bên ngoài.
+A learning platform lets learners enter display names, search for lessons, submit source code, upload documents, post comments, and open links. Those seemingly harmless character strings end up passing through many components: the browser, API gateway, server, database, operating system, compiler tool, HTML builder, and external services.
 
-Nếu chương trình **nhầm dữ liệu do người dùng kiểm soát với lệnh mà hệ thống phải thực thi**, một trường tìm kiếm có thể thay đổi ý nghĩa truy vấn; một tên tệp có thể khiến chương trình đọc sai thư mục; một đoạn mô tả được đưa thẳng vào HTML có thể bị trình duyệt diễn giải thành mã; một URL được hệ thống tải hộ có thể truy cập tài nguyên nội bộ. Tất cả thuộc cùng một họ tư duy: **rút ngắn sai ranh giới giữa dữ liệu và quyền điều khiển**.
+If a program **confuses user-controlled data with commands that the system must execute**, a search field can alter the meaning of a query; a filename can cause the program to read the wrong directory; a description placed directly into HTML can be interpreted by the browser as code; a URL fetched on the system's behalf can access internal resources. All belong to the same family of thinking: **misplacing the boundary between data and control**.
 
-Bài **“Kiểm tra đầu vào, chèn lệnh và xử lý dữ liệu không đáng tin”**, thuộc chương **An toàn thông tin** của mô-đun **COMPUTER_SCIENCE_FUNDAMENTALS**, giúp người học:
+The lesson **"Input Validation, Injection, and Handling Untrusted Data"**, in the **Information Security** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module, helps learners:
 
-- Xác định nguồn dữ liệu không đáng tin, các **ranh giới tin cậy** và vị trí nguy hiểm khi dữ liệu đi vào một bộ diễn giải.
-- Phân biệt **kiểm tra hợp lệ (validation)**, **chuẩn hóa (normalization/canonicalization)**, **tham số hóa**, **mã hóa đầu ra theo ngữ cảnh (contextual output encoding)** và **phân quyền (authorization)**.
-- Phân tích được nguyên nhân của SQL/NoSQL/OS command injection, XSS, template injection, path traversal, SSRF, log/CSV injection và các hình thức tương tự ở mức nền tảng.
-- Thiết kế API và luồng dữ liệu có tiêu chí chấp nhận rõ ràng, ít quyền, có giới hạn tài nguyên và kiểm thử phòng vệ.
-- Kết nối khái niệm với kiểu dữ liệu, cú pháp/ngữ nghĩa ngôn ngữ lập trình, cấu trúc chương trình, mạng, hệ điều hành, cơ sở dữ liệu và những thao tác thực tế của một nền tảng học tập.
+- Identify untrusted data sources, **trust boundaries**, and dangerous positions where data enters an interpreter.
+- Distinguish **validation**, **normalization/canonicalization**, **parameterization**, **contextual output encoding**, and **authorization**.
+- Analyze the root causes of SQL/NoSQL/OS command injection, XSS, template injection, path traversal, SSRF, log/CSV injection, and similar forms at a foundational level.
+- Design APIs and data flows with clear acceptance criteria, least privilege, resource limits, and defensive testing.
+- Connect concepts to data types, programming language syntax/semantics, program structure, networking, operating systems, databases, and the practical operations of a learning platform.
 
-**Nguyên tắc xuyên suốt:** Dữ liệu bên ngoài có thể hữu ích và hoàn toàn hợp lệ, nhưng **không vì vậy mà nó đáng tin để quyết định mã lệnh, đường dẫn, câu truy vấn, quyền truy cập hoặc hoạt động của hệ thống**. Biện pháp tốt nhất thường là sử dụng giao diện khiến **dữ liệu được truyền như dữ liệu**, thay vì cố lọc một danh sách ký tự “xấu”.
+**Overarching principle:** External data can be useful and completely valid, yet **that does not make it trustworthy to decide commands, paths, queries, access permissions, or system behavior**. The best measure is usually to use an interface where **data is passed as data**, instead of trying to filter a list of "bad" characters.
 
-> Các đoạn mã và tình huống trong bài mang tính học tập, minh họa cách thiết kế phòng vệ. Chỉ kiểm thử trên hệ thống và dữ liệu mà bạn có quyền quản lý.
+> The code snippets and scenarios in this lesson are educational and illustrate defensive design. Only test on systems and data that you are authorized to manage.
 
-## 1. Gốc rễ: dữ liệu biến thành lệnh khi vượt sai ranh giới
+## 1. Root Cause: Data Turns into Commands When Crossing the Wrong Boundary
 
-### 1.1. Chuỗi ký tự không tự nguy hiểm
+### 1.1. Character strings are not inherently dangerous
 
-Giả sử học viên đặt tiêu đề ghi chú:
+Suppose a learner sets a note title:
 
 ~~~text
-Tên bài: Tìm kiếm "SELECT" trong giáo trình SQL
+Lesson title: Searching for "SELECT" in the SQL curriculum
 ~~~
 
-Chuỗi này chỉ là dữ liệu văn bản. Nó hợp lệ trong một ứng dụng hỗ trợ bài học SQL. Nguy hiểm xuất hiện nếu server **nối chuỗi ấy vào mã lệnh SQL, shell, HTML hoặc biểu thức template** để một bộ diễn giải đọc lại như cú pháp.
+This string is only text data. It is valid in an application that supports SQL lessons. Danger arises if the server **concatenates that string into SQL, shell, HTML, or template expressions** so that an interpreter re-reads it as syntax.
 
-Cùng một dấu nháy kép có thể:
-- Là ký tự văn bản bình thường trong tên bài.
-- Là dấu phân định string literal trong một ngôn ngữ.
-- Có nghĩa đặc biệt trong một cú pháp query.
-- Là dữ liệu an toàn nếu được truyền qua cơ chế tham số hóa đúng.
+The same double quotation mark can:
+- Be an ordinary text character in a lesson title.
+- Be a string literal delimiter in a language.
+- Have special meaning in a query syntax.
+- Be safe data if passed through a proper parameterization mechanism.
 
-Không thể đánh giá “ký tự này có an toàn không?” mà **không biết ngữ cảnh đích**.
+It is impossible to evaluate "is this character safe?" without **knowing the target context**.
 
 ### 1.2. Source, transformation, sink
 
-Một cách phân tích luồng dữ liệu bảo mật:
+One way to analyze security data flow:
 
 ~~~text
-Nguồn không đáng tin (source)
+Untrusted source (source)
   URL query / JSON body / file / cookie / message
                      |
                      v
-           Parser và validation
+           Parser and validation
                      |
                      v
-             Business logic
+              Business logic
                      |
                      v
-       Biến đổi / ghép chuỗi / chuẩn hóa
+       Transformation / string concatenation / normalization
                      |
                      v
-Đích nhạy cảm (sink)
+Sensitive target (sink)
   SQL engine / shell / template / browser / file I/O
 ~~~
 
-- **Source:** Nơi dữ liệu có thể bị một tác nhân khác kiểm soát.
-- **Transformation:** Các phép xử lý có thể làm dữ liệu đổi hình thức hoặc làm mất ràng buộc.
-- **Sink:** Nơi một chuỗi được **diễn giải** thành lệnh hoặc quyết định nhạy cảm.
+- **Source:** Where data can be controlled by another actor.
+- **Transformation:** Operations that may change the form of data or strip constraints.
+- **Sink:** Where a string is **interpreted** as a command or sensitive decision.
 
-Khi review code, câu hỏi trọng tâm là: **“Có đường đi nào từ source không đáng tin tới sink mà dữ liệu trở thành cú pháp điều khiển không?”**
+When reviewing code, the central question is: **"Is there any path from an untrusted source to a sink where data becomes control syntax?"**
 
 ### 1.3. Trust boundary
 
-**Ranh giới tin cậy** là điểm chuyển giữa các thành phần có mức quyền hoặc giả định khác nhau, ví dụ:
-- Browser của học viên → API của trường.
-- API → cơ sở dữ liệu.
-- API → tiến trình hệ điều hành.
-- Worker chấm bài → môi trường chạy mã của học viên.
-- Dịch vụ nhận webhook → service nội bộ.
-- Dữ liệu từ trang web bên ngoài → thành phần xử lý tài liệu.
+A **trust boundary** is a transition point between components with different privilege levels or assumptions, for example:
+- Learner's browser → school's API.
+- API → database.
+- API → operating system process.
+- Grading worker → learner's code execution environment.
+- Webhook receiver service → internal service.
+- Data from an external webpage → document processing component.
 
-Đi qua một ranh giới cần áp **hợp đồng dữ liệu và quyền tương ứng**. Không thể coi dữ liệu đã vượt qua API gateway là tuyệt đối đáng tin đối với mọi sink bên trong.
+Crossing a boundary requires applying the corresponding **data contract and permissions**. Data that has passed through the API gateway cannot be assumed to be unconditionally trusted for every internal sink.
 
-### 1.4. Nguy cơ xuất phát từ quyền của hệ nhận
+### 1.4. Risk arises from the privileges of the receiving system
 
-Một học viên bình thường có thể chỉ được tìm kiếm bài public. Nhưng tiến trình API có thể có quyền:
-- Kết nối database bằng tài khoản dịch vụ.
-- Đọc file cấu hình máy.
-- Gọi các API nội bộ.
-- Chạy công cụ chuyển đổi file.
+An ordinary learner may only be allowed to search public lessons. However, the API process might have privileges to:
+- Connect to the database using a service account.
+- Read machine configuration files.
+- Call internal APIs.
+- Run file conversion tools.
 
-Nếu API cho học viên điều khiển cú pháp của những thao tác này, chương trình trở thành **confused deputy**: một tác nhân ít quyền lợi dụng quyền lớn hơn của dịch vụ.
+If the API lets the learner control the syntax of these operations, the program becomes a **confused deputy**: a low-privilege actor exploits the greater privileges of the service.
 
-Giải pháp gồm hai lớp:
-1. Không cho dữ liệu bên ngoài quyết định cấu trúc lệnh.
-2. Giảm quyền của dịch vụ để ngay cả khi có lỗi, phạm vi ảnh hưởng bị giới hạn.
+The solution has two layers:
+1. Do not let external data decide command structure.
+2. Reduce the privileges of the service so that even if a bug occurs, the scope of impact is limited.
 
-### 1.5. Một invariant quan trọng
+### 1.5. An important invariant
 
-Với đầu vào U và một chương trình đã được thiết kế để thực hiện tác vụ T, mục tiêu lý tưởng là:
+Given input U and a program designed to perform task T, the ideal goal is:
 
 \[
 \operatorname{MeaningOfCommand}(T,U)
@@ -102,196 +102,196 @@ Với đầu vào U và một chương trình đã được thiết kế để t
 \operatorname{DataArgument}(U).
 \]
 
-Công thức là **mô hình tư duy**, không phải phép toán cộng trong một ngôn ngữ cụ thể. Người dùng có thể thay **giá trị tham số**, nhưng không được đổi **cấu trúc thao tác có quyền**.
+The formula is a **mental model**, not an addition operation in a specific language. The user may change **parameter values**, but must not change the **structure of the privileged operation**.
 
-## 2. Dữ liệu không đáng tin có thể tới từ đâu?
+## 2. Where Can Untrusted Data Come From?
 
-### 2.1. Không chỉ từ ô nhập trong giao diện
+### 2.1. Not only from input fields in the UI
 
-Các nguồn cần xem xét:
+Sources to consider:
 
-| Nguồn | Ví dụ | Vì sao không tự đáng tin? |
+| Source | Example | Why is it not automatically trusted? |
 | --- | --- | --- |
-| Form HTML | Tên hiển thị, ghi chú | Người dùng có thể sửa request ngoài UI |
-| URL/query string | search, courseId, sort | Có thể tự tạo liên kết hoặc HTTP request |
-| JSON/XML body | Dữ liệu đăng ký, cấu hình bài nộp | Không bắt buộc đi qua validation phía browser |
-| HTTP header | Referer, User-Agent, Host | Nhiều header do client/proxy quyết định |
-| Cookie | Session hoặc tùy chọn | Có thể bị sửa; cần xác minh ký số/token |
-| File upload | Ảnh, PDF, ZIP, mã nguồn | Bytes, metadata và tên file do bên gửi kiểm soát |
-| Database cũ | Nội dung đã lưu từ người dùng | Dữ liệu lưu bền không tự trở thành mã tin cậy |
-| Webhook/queue | Thông báo từ dịch vụ khác | Có thể giả mạo, phát lại hoặc chứa trường lỗi |
-| URL ngoài | Metadata từ trang tham chiếu | Nội dung có thể thay đổi ngoài kiểm soát |
-| AI/model output | Trả lời, trích dẫn, tài liệu truy xuất | Văn bản được sinh không có quyền ra lệnh |
-| Log/import/CSV | Dữ liệu phục hồi hoặc nhập hàng loạt | Có thể được tạo từ dữ liệu không tin cậy trước đó |
+| HTML form | Display name, note | Users can modify requests outside the UI |
+| URL/query string | search, courseId, sort | Links or HTTP requests can be crafted arbitrarily |
+| JSON/XML body | Registration data, submission config | Not forced to go through browser-side validation |
+| HTTP header | Referer, User-Agent, Host | Many headers are decided by client/proxy |
+| Cookie | Session or preferences | Can be modified; requires signature/token verification |
+| File upload | Image, PDF, ZIP, source code | Bytes, metadata, and filename are controlled by sender |
+| Existing database | Previously saved user content | Persistent storage does not turn data into trusted code |
+| Webhook/queue | Notifications from other services | Can be spoofed, replayed, or contain malformed fields |
+| External URL | Metadata from a referenced page | Content can change outside our control |
+| AI/model output | Answers, citations, retrieved documents | Generated text has no authority to issue commands |
+| Log/import/CSV | Recovery data or bulk import | May have been created from previously untrusted data |
 
-**Điều đã nằm trong database vẫn có thể không đáng tin để đưa vào HTML hoặc câu lệnh shell.** Lưu trữ không phải quá trình “rửa sạch” dữ liệu.
+**Data already in the database can still be untrusted for insertion into HTML or shell commands.** Storage is not a "washing" process for data.
 
-### 2.2. Client-side validation chỉ giúp trải nghiệm
+### 2.2. Client-side validation only helps user experience
 
-Trình duyệt có thể dùng:
+The browser can use:
 
 ~~~html
 <input type="number" min="1" max="100" />
 ~~~
 
-Thao tác đó giúp người dùng bình thường tránh nhập nhầm. Nhưng một client có thể:
-- Gửi HTTP request trực tiếp.
-- Tắt JavaScript.
-- Sửa DOM hoặc network payload.
-- Dùng phiên bản app cũ.
+That helps ordinary users avoid typing mistakes. However, a client can:
+- Send HTTP requests directly.
+- Disable JavaScript.
+- Modify the DOM or network payload.
+- Use an old app version.
 
-Vì vậy **server phải kiểm tra mọi dữ liệu mà server dựa vào để quyết định**. Client-side validation là tiện ích, không là hàng rào bảo mật.
+Therefore **the server must validate all data that the server relies on to make decisions**. Client-side validation is a convenience, not a security barrier.
 
-### 2.3. Internal service không tự đáng tin tuyệt đối
+### 2.3. Internal services are not automatically unconditionally trusted
 
-Nếu microservice A gọi B qua mạng nội bộ, B vẫn cần:
-- Xác thực danh tính service.
-- Kiểm tra quyền gọi thao tác.
-- Kiểm tra schema, kích thước và dữ liệu.
-- Xử lý lỗi và replay.
-- Bảo vệ sink của chính mình.
+If microservice A calls B over an internal network, B still needs to:
+- Authenticate the service identity.
+- Check authorization to invoke the operation.
+- Validate schema, size, and data.
+- Handle errors and replay.
+- Protect its own sinks.
 
-Mạng nội bộ có thể bị misconfiguration, một service bị compromise hoặc bug ở upstream. **Không nên cho rằng “đã vào VPC thì payload chắc chắn đúng”**.
+An internal network can suffer misconfiguration, a compromised service, or an upstream bug. **One should not assume that "already inside the VPC means the payload is definitely valid"**.
 
-### 2.4. Input từ người quản trị cũng có thể nguy hiểm
+### 2.4. Input from administrators can also be dangerous
 
-Người quản trị có thể nhập tiêu đề khóa học hoặc thông báo. Nếu field này được hiển thị cho hàng nghìn người, một lỗi render HTML sẽ có phạm vi rộng.
+An administrator can enter a course title or announcement. If this field is displayed to thousands of people, an HTML rendering bug will have a broad impact.
 
-Vai trò cao hơn không biến văn bản của người nhập thành **mã chương trình đã được review**. Với script/template được phép cấu hình có chủ đích, phải phân quyền riêng, tách môi trường và đặt chính sách cấp quyền cụ thể.
+A higher role does not turn the author's text into **reviewed program code**. For scripts/templates intentionally allowed to be configured, there must be separate permissions, isolated environments, and specific authorization policies.
 
-### 2.5. Threat model nhỏ cho một API
+### 2.5. A small threat model for an API
 
 ~~~text
-Tài sản:
-  Dữ liệu học viên, bài nộp, quyền xem bài, điểm số
+Assets:
+  Learner data, submissions, lesson visibility permissions, scores
 
-Tác nhân:
-  Người dùng thường, tài khoản bị chiếm, bên gửi webhook,
-  tác nhân có thể điều khiển file/URL/metadata
+Actors:
+  Regular users, compromised accounts, webhook senders,
+  actors able to control files/URLs/metadata
 
-Điểm vào:
+Entry points:
   GET /lessons?search=...
   POST /submissions
   POST /imports
   GET /preview?url=...
 
-Sink:
+Sinks:
   DB query, filesystem, process runner, HTML renderer,
   outbound HTTP client
 
-Bất biến:
-  Không đổi cú pháp lệnh theo input;
-  Không truy cập dữ liệu tenant khác;
-  Không chạy code bên ngoài môi trường sandbox;
-  Không gọi đích mạng ngoài allowlist;
-  Không trả dữ liệu private thiếu quyền.
+Invariants:
+  Do not change command syntax based on input;
+  Do not access another tenant's data;
+  Do not run code outside the sandbox environment;
+  Do not call network destinations outside the allowlist;
+  Do not return private data without permission.
 ~~~
 
-**Threat model** không cần bắt đầu bằng công cụ phức tạp; nó cần rõ **ai kiểm soát gì, tài sản nào cần bảo vệ và giới hạn quyền ở đâu**.
+A **threat model** does not need to start with complex tools; it needs clarity on **who controls what, which assets need protection, and where privilege boundaries lie**.
 
-## 3. Năm cơ chế khác nhau thường bị trộn lẫn
+## 3. Five Different Mechanisms Frequently Conflated
 
-### 3.1. Validation: dữ liệu có phù hợp hợp đồng không?
+### 3.1. Validation: does the data match the contract?
 
-Ví dụ:
-- courseId phải là một định danh theo format được hỗ trợ.
-- durationMinutes phải là số nguyên từ 1 đến 600.
-- title là chuỗi UTF-8 hợp lệ với giới hạn độ dài.
-- status chỉ thuộc {draft, published, archived}.
-- File upload phải nằm trong tập loại và kích thước cho phép.
+Examples:
+- `courseId` must be an identifier in a supported format.
+- `durationMinutes` must be an integer from 1 to 600.
+- `title` is a valid UTF-8 string with a length limit.
+- `status` only belongs to `{draft, published, archived}`.
+- Uploaded files must fall within the permitted set of types and sizes.
 
-Validation ngăn những trạng thái không hợp lệ đi sâu vào hệ.
+Validation prevents invalid states from entering deep into the system.
 
-### 3.2. Normalization và canonicalization
+### 3.2. Normalization and canonicalization
 
-Mục tiêu là chọn một biểu diễn nhất quán:
-- Trim khoảng trắng theo chính sách tên hiển thị.
-- Chuẩn hóa Unicode theo trường dữ liệu.
-- Phân giải đường dẫn tương đối trong thư mục gốc.
-- Chuẩn hóa hostname/URL bằng parser đáng tin.
+The goal is to choose one consistent representation:
+- Trim whitespace according to the display name policy.
+- Normalize Unicode per data field.
+- Resolve relative paths within the root directory.
+- Normalize hostnames/URLs using a trusted parser.
 
-**Thứ tự xử lý rất quan trọng.** Nếu kiểm tra ở dạng A nhưng về sau giải mã sang dạng B có ý nghĩa khác, attacker có thể lợi dụng khác biệt ấy. Không tự viết phép “decode mãi tới khi không còn gì để decode” vì có thể tạo double-decoding và lỗi logic.
+**Processing order is very important.** If checking is done in form A but decoding later produces form B with a different meaning, an attacker can exploit that difference. Do not write your own "decode forever until nothing left to decode" loop because it can cause double-decoding and logic bugs.
 
-### 3.3. Parameterization: tách cấu trúc lệnh và giá trị
+### 3.3. Parameterization: separating command structure and values
 
-Khi truy vấn DB, thay vì nối input thành SQL text, dùng placeholder và bind value. Khi chạy chương trình, truyền arguments dạng mảng, không tự ghép một chuỗi cho shell diễn giải.
+When querying a DB, instead of concatenating input into SQL text, use placeholders and bind values. When running a program, pass arguments as an array rather than building a single string for a shell to interpret.
 
-Đây là cơ chế **bảo vệ ranh giới dữ liệu–cú pháp** tại những sink thích hợp.
+This is the mechanism that **protects the data–syntax boundary** at appropriate sinks.
 
 ### 3.4. Contextual output encoding
 
-Khi hiển thị dữ liệu trong HTML, JavaScript, URL, CSS hay thuộc tính HTML, quy tắc encoding khác nhau. Một chuỗi an toàn trong **HTML text node** chưa chắc an toàn nếu đặt vào **JavaScript source code**.
+When displaying data in HTML, JavaScript, URLs, CSS, or HTML attributes, the encoding rules differ. A string safe inside an **HTML text node** is not necessarily safe if placed into **JavaScript source code**.
 
-Không có một hàm “escape everything” dùng đúng cho mọi ngữ cảnh.
+There is no single "escape everything" function that works correctly for every context.
 
-### 3.5. Authorization: người gọi có được làm thao tác này không?
+### 3.5. Authorization: is the caller permitted to perform this operation?
 
-Một courseId hoàn toàn đúng format nhưng thuộc trường học khác vẫn có thể **không được phép truy cập**.
+A `courseId` with a completely valid format that belongs to another school can still be **not permitted to access**.
 
-Validation trả lời: “Giá trị này đúng cấu trúc/miền dữ liệu không?”
+Validation answers: "Does this value have the right structure/data domain?"
 
-Authorization trả lời: “Chủ thể này có quyền với tài nguyên và thao tác này không?”
+Authorization answers: "Does this principal have permission for this resource and operation?"
 
-Hai lớp bổ sung nhau, không thay thế nhau.
+The two layers complement each other; they do not replace each other.
 
-### 3.6. Bảng đối chiếu
+### 3.6. Comparison table
 
-| Cơ chế | Câu hỏi chính | Ví dụ |
+| Mechanism | Primary question | Example |
 | --- | --- | --- |
-| Parse | Bytes có thể hiểu thành cấu trúc nào? | JSON parser đọc object |
-| Validate | Cấu trúc/giá trị có đúng hợp đồng? | score là integer 0..100 |
-| Normalize | Chọn biểu diễn chuẩn nào? | Unicode NFC theo chính sách |
-| Parameterize | Input có được truyền như dữ liệu? | SQL bind parameter |
-| Encode output | Bộ nhận sẽ diễn giải text hay markup/code? | HTML text escaping |
-| Authorize | Người gọi có quyền không? | Chỉ xem submission của mình |
-| Limit resources | Request có tiêu tốn quá nhiều tài nguyên? | Giới hạn body, depth, deadline |
-| Audit | Có thể kiểm tra sự kiện nhạy cảm? | Log từ chối quyền có request ID |
+| Parse | What structure can the bytes be interpreted as? | JSON parser reads an object |
+| Validate | Do structure/values match the contract? | `score` is an integer `0..100` |
+| Normalize | Which canonical representation is chosen? | Policy-based Unicode NFC |
+| Parameterize | Is input passed strictly as data? | SQL bind parameter |
+| Encode output | Will the receiver interpret text or markup/code? | HTML text escaping |
+| Authorize | Does the caller have permission? | Only view one's own submission |
+| Limit resources | Does the request consume too many resources? | Limit body, depth, deadline |
+| Audit | Can sensitive events be inspected? | Log permission denials with request ID |
 
-**Không nên thay parameterization bằng regex loại dấu nháy**, hoặc thay authorization bằng validation định dạng.
+**Do not replace parameterization with a regex removing quotation marks**, or replace authorization with format validation.
 
-## 4. Kiểm tra đầu vào theo miền dữ liệu, không theo cảm giác “an toàn”
+## 4. Input Validation by Data Domain, Not by a Feeling of "Safety"
 
-### 4.1. Một hợp đồng cụ thể tốt hơn “lọc ký tự lạ”
+### 4.1. A concrete contract is better than "filtering strange characters"
 
-Giả sử API nhận một yêu cầu tạo bài học:
+Suppose an API receives a request to create a lesson:
 
 ~~~json
 {
   "courseId": "C7",
-  "title": "Đồ thị: BFS và DFS",
+  "title": "Graphs: BFS and DFS",
   "durationMinutes": 45,
   "status": "draft",
   "tags": ["graph", "algorithm"]
 }
 ~~~
 
-Hợp đồng có thể yêu cầu:
+The contract may require:
 
-- courseId là chuỗi với định dạng định danh đã công bố, độ dài hữu hạn.
-- title là Unicode text không rỗng sau chính sách trim, giới hạn theo code point/byte thực tế.
-- durationMinutes là số nguyên trong khoảng 1..600.
-- status là enum do ứng dụng quy định, không chấp nhận giá trị bất kỳ.
-- tags là array tối đa 20 phần tử; mỗi tag có giới hạn độ dài và kiểu.
-- Những field không được hỗ trợ sẽ bị từ chối hoặc bỏ qua theo quy tắc tường minh, không tự chấp nhận thành thuộc tính nội bộ.
+- `courseId` is a string in the published identifier format, with finite length.
+- `title` is non-empty Unicode text after the trim policy, bounded by actual code points/bytes.
+- `durationMinutes` is an integer in the range `1..600`.
+- `status` is an application-defined enum, not accepting arbitrary values.
+- `tags` is an array of at most 20 elements; each tag has a length and type limit.
+- Unsupported fields are rejected or ignored by explicit rules, never automatically accepted as internal properties.
 
-Điều này giúp giảm dữ liệu bất thường, lỗi kiểu và tài nguyên. Nhưng **vẫn cần query parameterization và authorization** sau validation.
+This helps reduce abnormal data, type errors, and resource consumption. However, **query parameterization and authorization are still needed** after validation.
 
-### 4.2. Validation theo loại dữ liệu
+### 4.2. Validation by data type
 
-Ví dụ Python thuần cho một số trường:
+Pure Python example for several fields:
 
 ~~~python
 from typing import Any
 
 
 def validate_duration(value: Any) -> int:
-    # bool là subclass của int trong Python:
-    # isinstance(True, int) trả True.
+    # bool is a subclass of int in Python:
+    # isinstance(True, int) returns True.
     if type(value) is not int:
-        raise ValueError("durationMinutes phải là số nguyên")
+        raise ValueError("durationMinutes must be an integer")
 
     if not 1 <= value <= 600:
-        raise ValueError("durationMinutes ngoài phạm vi")
+        raise ValueError("durationMinutes out of range")
 
     return value
 
@@ -300,33 +300,33 @@ def validate_status(value: Any) -> str:
     allowed = {"draft", "published", "archived"}
 
     if not isinstance(value, str) or value not in allowed:
-        raise ValueError("status không hợp lệ")
+        raise ValueError("Invalid status")
 
     return value
 ~~~
 
-Điểm dễ bỏ sót: ở Python, **bool là subclass của int**. Nếu schema nói integer không bao gồm boolean, cần kiểm tra chính xác hoặc dùng validator được cấu hình phù hợp.
+An easily overlooked point: in Python, **`bool` is a subclass of `int`**. If the schema says integer excluding boolean, check accurately or use an appropriately configured validator.
 
-### 4.3. Range validation khác business validation
+### 4.3. Range validation differs from business validation
 
-Một điểm số 99 nằm trong khoảng 0..100, nhưng học viên có được tự gửi trường score=99 vào API không? **Không** nếu điểm chỉ do service chấm bài có thẩm quyền ghi.
+A score of 99 lies in the range `0..100`, but should a learner be allowed to send the field `score=99` to the API themselves? **No** if scores are only written by an authoritative grading service.
 
-- **Syntactic/type validation:** score là number.
-- **Range validation:** score nằm 0..100.
-- **Business/authorization validation:** ai được phép chấm bài, chấm bản nào, có được sửa sau khi đã khóa điểm không?
-- **Consistency validation:** cập nhật có làm sai trạng thái giữa các bản ghi không?
+- **Syntactic/type validation:** `score` is a number.
+- **Range validation:** `score` lies in `0..100`.
+- **Business/authorization validation:** who is permitted to grade, which submission to grade, and can it be edited after grades are locked?
+- **Consistency validation:** does the update break state consistency across records?
 
-Đầu vào đúng kiểu và đúng khoảng **không chứng minh thao tác được phép**.
+Input having the right type and range **does not prove the operation is permitted**.
 
-### 4.4. Allowlist tốt khi miền giá trị thật sự hữu hạn
+### 4.4. Allowlists work well when the value domain is truly finite
 
-Nếu API hỗ trợ sort:
+If an API supports sorting:
 
 ~~~text
 sort = newest | oldest | title
 ~~~
 
-Hãy ánh xạ từ lựa chọn này sang một cấu trúc query được hardcode:
+Map this choice to a hardcoded query structure:
 
 ~~~python
 SORT_FIELDS = {
@@ -340,80 +340,80 @@ def choose_sort(sort_name: str):
     try:
         return SORT_FIELDS[sort_name]
     except KeyError:
-        raise ValueError("sort không được hỗ trợ")
+        raise ValueError("sort is not supported")
 ~~~
 
-Không lấy trực tiếp tên column hoặc hướng sort bất kỳ từ client để nối thành SQL. **Tên cột, bảng và từ khóa cấu trúc thường không thể bind như value placeholder**, nên chọn từ allowlist có kiểm soát.
+Do not take arbitrary column names or sort directions directly from the client to concatenate into SQL. **Column names, table names, and structural keywords normally cannot be bound as value placeholders**, so select from a controlled allowlist.
 
-### 4.5. Blocklist ký tự thường không đủ
+### 4.5. Character blocklists are usually insufficient
 
-Một bộ lọc nói “cấm dấu nháy đơn, dấu chấm phẩy, dấu ngoặc” có thể:
-- Chặn tên người, tên bài hay nội dung học SQL hợp lệ.
-- Bỏ sót cách biểu diễn khác hoặc điểm sink không dùng đúng ký tự ấy.
-- Khó bảo trì khi parser/giao thức thay đổi.
-- Tạo ảo tưởng rằng code nối chuỗi đã an toàn.
+A filter saying "ban single quotes, semicolons, and parentheses" can:
+- Block valid people's names, lesson titles, or SQL learning content.
+- Miss alternative representations or sink locations that do not rely on those exact characters.
+- Be hard to maintain when parsers/protocols change.
+- Create an illusion that string-concatenating code is already safe.
 
-**Cần tách cấu trúc lệnh bằng API**, còn validation phải phản ánh domain. Chặn ký tự chỉ phù hợp nếu ký tự ấy **không thuộc miền dữ liệu hợp lệ theo đặc tả**, không phải một bản vá tổng quát cho injection.
+**Command structure must be separated via APIs**, while validation must reflect the domain. Blocking characters is only appropriate if those characters **do not belong to the valid data domain per specification**, not as a general patch for injection.
 
-### 4.6. Giới hạn kích thước sớm
+### 4.6. Enforce size limits early
 
-Nếu API nhận JSON body tối đa 1 MB:
-- Gateway nên giới hạn kích thước request khi có thể.
-- Server cũng có giới hạn decode/parse phù hợp.
-- Trường string, array và nested depth có giới hạn theo use case.
-- Không đọc vô hạn vào RAM trước khi kiểm tra độ lớn.
-- Cần xử lý Content-Length thiếu/sai và streaming an toàn theo framework.
+If an API accepts a JSON body of at most 1 MB:
+- The gateway should limit request size whenever possible.
+- The server should also have matching decode/parse limits.
+- String fields, arrays, and nested depth should have limits per use case.
+- Do not read unboundedly into RAM before checking size.
+- Handle missing/incorrect `Content-Length` and safe streaming per the framework.
 
-Một payload đúng format nhưng dài hàng trăm MB có thể gây **denial of service**, ngay cả khi không chứa ký tự injection.
+A well-formatted payload that is hundreds of MB long can cause **denial of service**, even without containing injection characters.
 
-### 4.7. Thiếu, null, rỗng và kiểu sai
+### 4.7. Missing, null, empty, and wrong types
 
-Đầu vào:
+Input:
 
 ~~~json
 {"title": null}
 ~~~
 
-khác với:
+differs from:
 
 ~~~json
 {}
 ~~~
 
-và khác:
+and differs from:
 
 ~~~json
 {"title": ""}
 ~~~
 
-Ứng dụng cần chọn rõ:
-- Field bắt buộc phải có.
-- Null có nghĩa “xóa giá trị” hay không.
-- String rỗng có được chấp nhận.
-- PUT khác PATCH thế nào.
-- Những field không được phép cập nhật có bị bỏ qua hay từ chối.
+The application needs to decide clearly:
+- Which fields are required to be present.
+- Whether `null` means "clear the value" or not.
+- Whether empty strings are accepted.
+- How `PUT` differs from `PATCH`.
+- Whether fields not permitted to be updated are ignored or rejected.
 
-Không nên dựa vào truthiness chung chung vì 0, false và chuỗi rỗng có thể mang nghĩa hợp lệ khác nhau.
+Do not rely on generic truthiness because `0`, `false`, and empty strings can carry different valid meanings.
 
-### 4.8. Kiểm tra hai lần có thể khác nhau ở hai tầng
+### 4.8. Checking twice can differ across two layers
 
-Gateway có thể parse request theo một quy tắc; framework server parse lại theo quy tắc khác. Nếu hệ xử lý percent-encoding, duplicate query parameters hoặc content types không thống nhất, có thể xuất hiện **parser differential**.
+The gateway may parse a request according to one rule; the server framework parses it again according to another rule. If the system handles percent-encoding, duplicate query parameters, or content types inconsistently, a **parser differential** can appear.
 
-Nên:
-- Có một hợp đồng canonical rõ.
-- Tránh decode/encode nhiều lần không kiểm soát.
-- Không chỉ tin vào validation ở proxy nếu backend diễn giải khác.
-- Từ chối yêu cầu mơ hồ như duplicate field nhạy cảm khi hợp đồng không cho phép.
+You should:
+- Have a clear canonical contract.
+- Avoid uncontrolled multiple decode/encode passes.
+- Not trust proxy validation alone if the backend interprets differently.
+- Reject ambiguous requests such as duplicate sensitive fields when the contract disallows them.
 
-Đặc biệt với chữ ký request, hai bên phải thống nhất **dữ liệu nào chính xác được ký** và thứ tự chuẩn hóa.
+Especially for request signatures, both sides must agree on **which exact data is signed** and the normalization order.
 
-## 5. SQL injection: khi dữ liệu biến thành cú pháp truy vấn
+## 5. SQL Injection: When Data Becomes Query Syntax
 
-### 5.1. SQL là ngôn ngữ lập trình truy vấn
+### 5.1. SQL is a query programming language
 
-SQL có từ khóa, identifier, string literals, biểu thức Boolean, thứ tự thực thi và quyền truy cập. Nếu một ứng dụng nối một chuỗi người dùng vào câu lệnh SQL, database có thể phân tích cú pháp của chuỗi mới như **một phần của chương trình truy vấn**.
+SQL has keywords, identifiers, string literals, Boolean expressions, execution order, and access permissions. If an application concatenates a user string into a SQL statement, the database can parse the resulting string as **part of the query program**.
 
-Một ví dụ sai về thiết kế:
+A flawed design example:
 
 ~~~python
 def find_lesson_unsafe(conn, search_text):
@@ -424,23 +424,23 @@ def find_lesson_unsafe(conn, search_text):
     return conn.execute(sql).fetchall()
 ~~~
 
-Hàm trên đặt search_text trực tiếp vào **vị trí string literal trong SQL text**. Nó phụ thuộc vào cách parser SQL hiểu dấu quote và ký tự đặc biệt. Đây là **mẫu không được sử dụng**, chỉ để nhận diện lỗi.
+The function above places `search_text` directly at a **string literal position in SQL text**. It depends on how the SQL parser interprets quote marks and special characters. This is a **pattern not to be used**, shown only to identify the flaw.
 
-### 5.2. Thất bại của ranh giới dữ liệu–lệnh
+### 5.2. Failure of the data–command boundary
 
-Giả sử người học tìm tiêu đề chứa dấu nháy, chẳng hạn:
+Suppose a learner searches for a title containing an apostrophe, such as:
 
 ~~~text
 Children's Guide to Databases
 ~~~
 
-Ngay cả một input bình thường cũng có thể làm SQL được ghép thành câu không hợp lệ nếu không xử lý. Người có chủ đích có thể thử nội dung khiến điều kiện truy vấn đổi nghĩa, tùy dialect và sink.
+Even normal input can make concatenated SQL invalid if unhandled. Someone with intent could try content that changes the meaning of the query condition, depending on the dialect and sink.
 
-Điểm quan trọng **không phải ghi nhớ một payload cụ thể**, mà là: **mọi byte được nối vào SQL text đều có cơ hội trở thành cú pháp sau khi parser chạy**.
+The key point is **not memorizing a specific payload**, but that: **every byte concatenated into SQL text has a chance of becoming syntax after the parser runs**.
 
-### 5.3. Tham số hóa SQL
+### 5.3. SQL parameterization
 
-Cách đúng với Python sqlite3 và placeholder dạng dấu hỏi:
+Proper way with Python `sqlite3` and question-mark placeholders:
 
 ~~~python
 import sqlite3
@@ -460,28 +460,28 @@ def find_lesson_by_title(
     return cursor.fetchall()
 ~~~
 
-Ở đây:
-- SQL structure được định nghĩa trước.
-- search_text là **parameter value**.
-- SQLite xử lý giá trị theo ngữ nghĩa parameter, không phân tích lại nó thành cấu trúc SQL.
-- Một input có dấu quote vẫn là dữ liệu để so sánh.
+Here:
+- SQL structure is defined beforehand.
+- `search_text` is a **parameter value**.
+- SQLite handles the value with parameter semantics, without re-parsing it into SQL structure.
+- Input containing quotes remains data to compare against.
 
-**Placeholder syntax phụ thuộc driver**: SQLite dùng ?, nhiều driver khác dùng %s, :name hoặc cú pháp riêng. Không copy nguyên placeholder giữa các driver rồi giả định tương thích.
+**Placeholder syntax depends on the driver**: SQLite uses `?`, while many other drivers use `%s`, `:name`, or their own syntax. Do not copy placeholders verbatim across drivers assuming compatibility.
 
-### 5.4. An toàn không đến từ việc “escape thủ công”
+### 5.4. Safety does not come from "manual escaping"
 
-Có người cố sửa bằng cách thay một dấu nháy đơn thành hai dấu nháy. Đây là chiến lược mong manh:
-- Dialect có khác biệt về escape.
-- Encoding, connection configuration và kiểu literal có thể khác.
-- Dễ bỏ sót một đường code.
-- Không giải quyết injection qua identifier/ORDER BY.
-- Tăng khả năng tạo bug ở dữ liệu hợp lệ.
+Some people try to fix this by replacing one single quote with two single quotes. This is a fragile strategy:
+- Dialects differ in escape rules.
+- Encoding, connection configuration, and literal modes can differ.
+- It is easy to miss a code path.
+- It does not solve injection through identifiers/`ORDER BY`.
+- It increases the likelihood of bugs on valid data.
 
-Dùng **parameterized query** thông qua driver chuẩn là cách mặc định khi chèn **value**. Không xây một thư viện escape SQL riêng để thay thế.
+Using **parameterized queries** through the standard driver is the default way when inserting **values**. Do not build a custom SQL escape library as a replacement.
 
-### 5.5. Tìm kiếm LIKE cần lưu ý wildcard
+### 5.5. `LIKE` searches require attention to wildcards
 
-Một truy vấn tìm title chứa search_text có thể dùng:
+A query searching for `title` containing `search_text` might use:
 
 ~~~sql
 SELECT lesson_id, title
@@ -489,51 +489,51 @@ FROM lessons
 WHERE title LIKE ?;
 ~~~
 
-Tham số hóa ngăn input đổi cú pháp SQL, nhưng **% và _ có thể có nghĩa wildcard của LIKE**. Nếu ứng dụng muốn tìm chuỗi literal, cần escape wildcard theo **cú pháp LIKE và ESCAPE của database**, rồi bind tham số kết quả.
+Parameterization prevents input from altering SQL syntax, but **`%` and `_` can carry `LIKE` wildcard meaning**. If the application wants literal string matching, wildcards must be escaped according to the **database's `LIKE` and `ESCAPE` syntax**, then the resulting parameter is bound.
 
-Đây là khác biệt:
-- **Injection safety:** Không cho input thay SQL grammar.
-- **Search semantics:** Người dùng muốn wildcard hay exact substring?
+Here is the distinction:
+- **Injection safety:** Do not let input alter SQL grammar.
+- **Search semantics:** Does the user want wildcard or exact substring matching?
 
-Hai yêu cầu không thay nhau. Parameterization tốt vẫn có thể trả nhiều bản ghi hơn mong muốn nếu business semantics của wildcard không được thiết kế.
+The two requirements do not replace each other. Proper parameterization can still return more records than intended if wildcard business semantics are not designed.
 
-### 5.6. LIMIT, sort và table name
+### 5.6. `LIMIT`, sorting, and table names
 
-Giá trị giới hạn số bản ghi có thể được bind nếu driver/DB hỗ trợ dạng đó, nhưng trước hết phải validation:
+Record count limits can be bound if the driver/DB supports that form, but must be validated first:
 
 ~~~python
 def validate_limit(raw_limit) -> int:
     if type(raw_limit) is not int:
-        raise ValueError("limit phải là integer")
+        raise ValueError("limit must be an integer")
     if not 1 <= raw_limit <= 100:
-        raise ValueError("limit nằm ngoài 1..100")
+        raise ValueError("limit out of 1..100")
     return raw_limit
 ~~~
 
-Đối với column name/direction, không nối trực tiếp raw string. Hãy chọn từ **danh sách cấu trúc query cố định**. Ví dụ mã dịch vụ biết sẵn ba lựa chọn newest/oldest/title và build SQL từ những constant ấy.
+For column names/directions, do not concatenate raw strings directly. Select from a **fixed list of query structures**. For example, the service code knows three options (`newest`/`oldest`/`title`) upfront and builds SQL from those constants.
 
-### 5.7. Stored procedure không tự miễn nhiễm
+### 5.7. Stored procedures are not automatically immune
 
-Một stored procedure nhận parameter rồi lại xây dynamic SQL bằng phép nối chuỗi vẫn có thể tái tạo lỗi injection. Một ORM cũng có thể bị khai thác nếu lập trình viên dùng hàm raw SQL hoặc tự ghép query fragments từ input.
+A stored procedure that takes a parameter and then builds dynamic SQL via string concatenation can still recreate an injection vulnerability. An ORM can also be exploited if the developer uses raw SQL functions or stitches query fragments together from input.
 
-Không quan trọng nhãn “ORM” hay “stored procedure”; hãy kiểm tra **ranh giới cuối cùng giữa query structure và data values**.
+Labels like "ORM" or "stored procedure" do not matter; inspect **the final boundary between query structure and data values**.
 
-### 5.8. Quyền database vẫn phải tối thiểu
+### 5.8. Database privileges must still be minimal
 
-Ngay cả khi truy vấn có lỗi, DB account chỉ được phép SELECT những bảng cần thiết giúp giảm tác động hơn tài khoản có quyền quản trị toàn bộ.
+Even when a query has a flaw, a DB account allowed only to `SELECT` necessary tables reduces impact compared to an account with full administrative rights.
 
-Nguyên tắc:
-- Tách tài khoản đọc và ghi nếu kiến trúc phù hợp.
-- Không cho service web quyền schema migration ở runtime nếu không cần.
-- Bật query timeout/limit để giảm hậu quả query đắt.
-- Ràng buộc tenant/ownership ở tầng ứng dụng và cơ chế DB thích hợp.
-- Không trả nguyên lỗi SQL cùng schema/table names cho client.
+Principles:
+- Separate read and write accounts if the architecture warrants it.
+- Do not grant the web service schema migration privileges at runtime if unnecessary.
+- Enable query timeouts/limits to reduce the impact of expensive queries.
+- Enforce tenant/ownership constraints at the application layer and appropriate DB mechanisms.
+- Do not return raw SQL errors with schema/table names to the client.
 
-**Least privilege là lớp giảm thiểu hậu quả, không thay parameterization.**
+**Least privilege is an impact-mitigation layer, not a replacement for parameterization.**
 
-## 6. SQL query đúng cấu trúc vẫn có thể sai phân quyền
+## 6. Structurally Valid SQL Queries Can Still Violate Authorization
 
-### 6.1. ID hợp lệ không đồng nghĩa được xem
+### 6.1. A valid ID does not mean permission to view
 
 API:
 
@@ -541,7 +541,7 @@ API:
 GET /submissions/S102
 ~~~
 
-Giả sử S102 là submission của học viên U99, nhưng người gọi là U42. Query sau hoàn toàn tham số hóa:
+Suppose `S102` is a submission by learner U99, while the caller is U42. The following query is completely parameterized:
 
 ~~~sql
 SELECT *
@@ -549,11 +549,11 @@ FROM submissions
 WHERE submission_id = ?;
 ~~~
 
-Tuy nhiên nếu service không kiểm tra ownership/tenant, nó vẫn có thể trả bài nộp của U99. Đây là **broken object-level authorization**, không phải SQL injection.
+However, if the service does not check ownership/tenant, it can still return U99's submission. This is **broken object-level authorization**, not SQL injection.
 
-### 6.2. Gắn scope vào truy vấn
+### 6.2. Attach scope to the query
 
-Một mẫu có thể:
+A pattern can be:
 
 ~~~python
 def get_own_submission(conn, submission_id, student_id):
@@ -569,48 +569,48 @@ def get_own_submission(conn, submission_id, student_id):
     return row
 ~~~
 
-student_id phải lấy từ **danh tính đã xác thực phía server**, không tin field studentId mà client tự gửi nếu nó quyết định quyền sở hữu.
+`student_id` must come from the **server-authenticated identity**, never trusting a `studentId` field sent by the client if it determines ownership.
 
-### 6.3. Toàn vẹn ở database
+### 6.3. Integrity in the database
 
-Một API hoàn thành bài phải có rule:
-- Học viên chỉ cập nhật tiến độ của chính mình.
-- lesson tồn tại và người học có quyền.
-- Một completion không bị tính lặp.
-- Trạng thái transition hợp lệ.
-- Dữ liệu cuối thỏa invariant.
+A lesson completion API must have rules:
+- Learners only update their own progress.
+- The lesson exists and the learner has access.
+- A completion is not counted twice.
+- State transitions are valid.
+- Final data satisfies invariants.
 
-Có thể cần **unique constraint, transaction hoặc compare-and-swap**. Validation trong code trước khi INSERT không đủ tránh race giữa hai request đồng thời.
+**Unique constraints, transactions, or compare-and-swap** may be needed. Validation in code before `INSERT` is not enough to prevent races between two concurrent requests.
 
-### 6.4. Transaction không thay thế authorization
+### 6.4. Transactions do not replace authorization
 
-Một transaction SERIALIZABLE có thể cam kết rất nhất quán một thao tác **không được phép** nếu business service thiếu kiểm tra quyền. Tính toàn vẹn dữ liệu và quyền truy cập phải được thiết kế độc lập rồi kết hợp.
+A `SERIALIZABLE` transaction can very consistently commit an **unauthorized operation** if the business service lacks permission checks. Data integrity and access permissions must be designed independently and then combined.
 
-## 7. NoSQL/query-object injection: cấu trúc JSON cũng có ngữ nghĩa
+## 7. NoSQL / Query-Object Injection: JSON Structure Also Has Semantics
 
-### 7.1. JSON không tự là giá trị vô hại
+### 7.1. JSON is not automatically a harmless value
 
-Một API có thể nhận body:
+An API might receive a body:
 
 ~~~json
 {"email": "learner@example.invalid"}
 ~~~
 
-Nhưng nếu ứng dụng không kiểm tra email là **string**, client có thể gửi một **object** có cấu trúc và toán tử của query engine theo giao diện đó. Nếu server truyền nguyên object làm điều kiện query, dữ liệu đầu vào đã trở thành **cấu trúc điều khiển truy vấn**.
+However, if the application does not verify that `email` is a **string**, the client can send an **object** containing query engine structure and operators per that interface. If the server passes the raw object directly as a query condition, input data has become **query control structure**.
 
-Vấn đề không chỉ ở SQL text; nó có thể xuất hiện ở **các API nhận cấu trúc điều kiện**.
+The issue is not limited to SQL text; it can appear in **APIs that accept structured conditions**.
 
-### 7.2. Mẫu dễ sai
+### 7.2. Error-prone pattern
 
 ~~~javascript
-// MINH HỌA SAI: client có thể quyết định toàn bộ filter structure.
+// ANTI-PATTERN: client can decide the entire filter structure.
 const filter = req.body.filter;
 const results = await lessons.find(filter).toArray();
 ~~~
 
-Nếu business chỉ cho phép tìm bài theo courseId và status, việc truyền tùy ý filter có thể mở các toán tử, field hoặc phép so sánh chưa được cho phép. Ngay cả khi query engine không chạy JavaScript, việc **nới quyền kiểm soát filter** vẫn tạo rủi ro.
+If business logic only allows searching lessons by `courseId` and `status`, passing an arbitrary filter can expose unpermitted operators, fields, or comparisons. Even when the query engine does not execute JavaScript, **loosening control over filters** still creates risk.
 
-### 7.3. Xây filter từ những field đã xác minh
+### 7.3. Build filters from verified fields
 
 ~~~javascript
 function makeLessonFilter(body, authenticatedTenantId) {
@@ -619,15 +619,15 @@ function makeLessonFilter(body, authenticatedTenantId) {
     body === null ||
     Array.isArray(body)
   ) {
-    throw new Error("Request body không hợp lệ");
+    throw new Error("Invalid request body");
   }
 
   if (typeof body.courseId !== "string") {
-    throw new Error("courseId phải là string");
+    throw new Error("courseId must be a string");
   }
 
   if (!["draft", "published"].includes(body.status)) {
-    throw new Error("status không được hỗ trợ");
+    throw new Error("status is not supported");
   }
 
   return {
@@ -638,55 +638,55 @@ function makeLessonFilter(body, authenticatedTenantId) {
 }
 ~~~
 
-Bản filter được **server tạo với keys và operators cố định**. Dữ liệu client chỉ đi vào những value đã được kiểm tra. Tuy vậy, cần xác thực quyền courseId/tenant và giới hạn kích thước, paging ở lớp khác.
+The filter object is **created by the server with fixed keys and operators**. Client data enters only checked values. Even so, `courseId`/tenant authorization and size/paging limits must be verified in another layer.
 
-### 7.4. Không coi JSON object là string
+### 7.4. Do not assume a JSON object is a string
 
-Nếu code mặc định email là string nhưng HTTP parser cho phép object/array, cú pháp truy vấn có thể thay đổi. Cách sửa:
-- JSON schema kiểm tra kiểu bắt buộc ở runtime.
-- Không dùng request body làm raw query.
-- Server chọn field được phép và giá trị đơn giản.
-- Tránh chuyển input thành DSL/query string khác mà thiếu kiểm tra.
-- Giới hạn nested depth, array length và operators được phép.
+If code assumes `email` is a string while the HTTP parser allows objects/arrays, query syntax can change. Fixes:
+- JSON schema validating required types at runtime.
+- Never using the request body as a raw query.
+- Having the server pick allowed fields and simple scalar values.
+- Avoiding converting input into another DSL/query string without validation.
+- Limiting nesting depth, array length, and permitted operators.
 
-**Một API nhận query DSL có chủ đích** vẫn có thể hợp lệ, nhưng đó là một ngôn ngữ người dùng được quyền lập trình truy vấn, phải có parser, allowlist, query-cost budget và authorization rõ ràng.
+**An API intentionally accepting a query DSL** can still be valid, yet it is a language letting users program queries, requiring an explicit parser, allowlist, query-cost budget, and authorization.
 
-### 7.5. Không dựa vào tên sản phẩm
+### 7.5. Do not rely on product names
 
-Document databases, search engines và graph query APIs có nhiều cú pháp. Không thể cho rằng “NoSQL injection luôn dùng ký tự $” hoặc một filter cụ thể dùng được với mọi hệ.
+Document databases, search engines, and graph query APIs have many syntaxes. One cannot assume "NoSQL injection always uses the `$` character" or that one specific filter applies to every system.
 
-Nguyên lý chung: **cấu trúc điều khiển không được đến trực tiếp từ nguồn ít quyền nếu hợp đồng chỉ cho phép dữ liệu**. Khi có DSL, phải kiểm tra AST và quyền của các phép toán.
+General principle: **control structure must not come directly from a low-privilege source when the contract allows only data**. When a DSL exists, inspect the AST and permissions of its operations.
 
-## 8. OS command injection: dữ liệu được đưa vào shell
+## 8. OS Command Injection: Data Fed into a Shell
 
-### 8.1. Shell là một ngôn ngữ, không phải một hàm gọi chương trình vô hại
+### 8.1. A shell is a language, not a harmless function call to a program
 
-Một hệ điều hành cho phép tạo tiến trình để chạy công cụ đã cài đặt. Nhưng **shell** như sh, Bash hoặc PowerShell có các quy tắc diễn giải riêng:
-- Phân tách lệnh và đối số.
-- Trích dẫn và escape.
-- Mở rộng biến và ký tự đặc biệt.
-- Redirection và pipeline.
-- Command substitution trong một số cú pháp.
-- Thực thi nhiều thao tác trong cùng một biểu thức.
+An operating system allows creating processes to run installed tools. However, a **shell** such as `sh`, Bash, or PowerShell has its own interpretation rules:
+- Separating commands and arguments.
+- Quoting and escaping.
+- Variable expansion and special characters.
+- Redirection and pipelines.
+- Command substitution in certain syntaxes.
+- Executing multiple operations within one expression.
 
-Nếu ứng dụng nối input người dùng vào **shell command string**, input có thể thay đổi cấu trúc lệnh mà chương trình dự định thực hiện.
+If an application concatenates user input into a **shell command string**, the input can change the command structure the program intended to execute.
 
-### 8.2. Mẫu nguy hiểm
+### 8.2. Dangerous pattern
 
 ~~~python
 import os
 
 
 def inspect_file_unsafe(filename: str) -> None:
-    # MẪU SAI: filename được nối vào cú pháp shell.
+    # ANTI-PATTERN: filename is concatenated into shell syntax.
     os.system("file " + filename)
 ~~~
 
-Chương trình có ý định kiểm tra loại tệp, nhưng đối số filename có thể chứa ký tự được shell hiểu như điều khiển. Không cần triển khai hay kiểm thử payload tấn công để nhận ra lỗi: **người dùng có quyền tác động tới chuỗi chương trình được shell phân tích**.
+The program intends to check the file type, yet the `filename` argument can contain characters the shell interprets as control. You do not need to deploy or test attack payloads to recognize the flaw: **the user has the power to affect the program string parsed by the shell**.
 
-### 8.3. Dùng API không gọi shell và truyền arguments có cấu trúc
+### 8.3. Use non-shell APIs and pass structured arguments
 
-Một mẫu Python với công cụ/đường dẫn do server xác định:
+A Python pattern with server-determined tool/path:
 
 ~~~python
 import subprocess
@@ -694,8 +694,8 @@ from pathlib import Path
 
 
 def inspect_file(upload_path: Path) -> str:
-    # upload_path phải đã được gán bởi hệ thống,
-    # không dùng trực tiếp tên file từ client.
+    # upload_path must already be assigned by the system,
+    # do not use the client's raw filename directly.
     result = subprocess.run(
         ["/usr/bin/file", "--", str(upload_path)],
         shell=False,
@@ -707,17 +707,17 @@ def inspect_file(upload_path: Path) -> str:
     return result.stdout
 ~~~
 
-Cách này:
-- Không nhờ shell phân tích lại một chuỗi lệnh.
-- Tách tên executable và danh sách arguments.
-- Dùng đường dẫn executable đã biết thay vì lệ thuộc PATH.
-- Thêm timeout, kiểm tra exit status và giới hạn chức năng.
+This approach:
+- Does not ask a shell to re-parse a command string.
+- Separates the executable name from the argument list.
+- Uses a known executable path instead of relying on `PATH`.
+- Adds a timeout, checks exit status, and limits functionality.
 
-**Lưu ý:** -- là convention kết thúc options của một số chương trình, **không phải mọi chương trình**. Phải xem công cụ hỗ trợ gì. Một argument có thể vẫn bị **chương trình đích** hiểu như option/đường dẫn nếu dùng sai giao diện.
+**Note:** `--` is an end-of-options convention for some programs, **not every program**. You must check what the tool supports. An argument can still be interpreted by the **target program** as an option/path if the wrong interface is used.
 
-### 8.4. Tránh gọi process khi đã có library
+### 8.4. Avoid spawning processes when a library exists
 
-Nếu cần tính hash file, thường dùng thư viện trong process thay vì gọi shell:
+If you need to compute a file hash, usually use an in-process library instead of calling a shell:
 
 ~~~python
 import hashlib
@@ -733,48 +733,48 @@ def sha256_file(path: str) -> str:
     return hasher.hexdigest()
 ~~~
 
-Cách này giảm bớt một sink command injection, nhưng **không tự xử lý path traversal, quyền file, symlink, file rất lớn hoặc race**. Mỗi ranh giới vẫn cần kiểm tra riêng.
+This removes a command injection sink, yet **does not automatically handle path traversal, file permissions, symlinks, giant files, or races**. Each boundary still needs separate checks.
 
-### 8.5. Argument injection khác shell injection
+### 8.5. Argument injection differs from shell injection
 
-Ngay cả khi shell=False, nếu tên file do người dùng chọn bắt đầu bằng dấu gạch ngang, một công cụ command-line có thể coi nó là **option**. Ví dụ công cụ có option bật chế độ đặc biệt; người dùng có thể vô tình hoặc cố ý điều chỉnh hành vi.
+Even when `shell=False`, if a user-chosen filename starts with a hyphen, a command-line tool may treat it as an **option**. For instance, the tool has an option enabling a special mode; the user can accidentally or intentionally alter behavior.
 
-Biện pháp:
-- Tạo tên file nội bộ do server cấp.
-- Dùng -- khi công cụ hỗ trợ.
-- Đặt giới hạn options từ danh sách cho phép.
-- Không cho user tự chọn executable, command flags hoặc working directory.
-- Hạn chế quyền tiến trình và tài nguyên.
+Measures:
+- Generate internal filenames assigned by the server.
+- Use `--` when the tool supports it.
+- Constrain options from an allowed list.
+- Do not let users choose executables, command flags, or working directories.
+- Restrict process privileges and resources.
 
-**Không gọi shell** giải quyết một loại rủi ro lớn, nhưng không chứng minh mọi chương trình được gọi đều an toàn với mọi argument.
+**Not calling a shell** solves one major risk class, yet does not prove every invoked program is safe with every argument.
 
-### 8.6. Chạy mã nộp của học viên là một bài toán khác
+### 8.6. Running learner code submissions is a different problem
 
-Nền tảng chấm bài có thể được **thiết kế cố ý chạy mã không đáng tin**. Chỉ đổi subprocess sang shell=False không đủ bảo vệ host.
+A grading platform may be **intentionally designed to run untrusted code**. Merely switching `subprocess` to `shell=False` is insufficient to protect the host.
 
-Cần mô hình **sandbox thực thi**:
-- Tách danh tính/namespace/container hoặc cơ chế cô lập mạnh hơn theo mức rủi ro.
-- Không cấp secrets, token hay socket quản trị.
-- Giới hạn CPU, RAM, thời gian chạy, file descriptor, số tiến trình và dung lượng đĩa.
-- Mặc định chặn hoặc giới hạn egress network theo nhu cầu.
-- Filesystem tạm và quyền tối thiểu.
-- Không chạy mã học viên trong process quyền cao của API.
-- Có vòng đời cleanup và monitoring.
-- Xem xét kernel isolation và các giới hạn của container runtime.
+An **execution sandbox** model is required:
+- Isolate identities/namespaces/containers or stronger isolation mechanisms according to risk level.
+- Provide no secrets, tokens, or administrative sockets.
+- Cap CPU, RAM, runtime, file descriptors, process count, and disk capacity.
+- Block or limit network egress by default as needed.
+- Ephemeral filesystem with minimal permissions.
+- Do not run learner code inside the high-privilege API process.
+- Have a cleanup lifecycle and monitoring.
+- Review kernel isolation and container runtime limits.
 
-Một sandbox cần **đánh giá và cấu hình theo threat model**; chỉ ghi “chạy trong Docker” không tự chứng minh an toàn với mọi mã.
+A sandbox must be **evaluated and configured per the threat model**; merely stating "runs in Docker" does not automatically prove safety for arbitrary code.
 
-## 9. Path traversal và ranh giới filesystem
+## 9. Path Traversal and Filesystem Boundaries
 
-### 9.1. Tên file là dữ liệu, đường dẫn là quyền truy cập
+### 9.1. A filename is data; a path is access authority
 
-Một API có thể trả file đã nộp:
+An API might return a submitted file:
 
 ~~~text
 GET /attachments?name=solution.pdf
 ~~~
 
-Nếu server nối raw input với thư mục lưu trữ:
+If the server joins raw input with the storage directory:
 
 ~~~python
 from pathlib import Path
@@ -784,11 +784,11 @@ def open_file_unsafe(root: Path, name: str):
     return open(root / name, "rb")
 ~~~
 
-thì name có thể chứa đường dẫn tương đối, đường dẫn tuyệt đối hoặc các cách biểu diễn đặc biệt. API được thiết kế chỉ trả file trong **thư mục bài nộp**, nhưng thao tác file có thể vượt phạm vi ấy nếu không kiểm soát.
+then `name` can contain relative segments, absolute paths, or special representations. The API is designed to return files only within the **submission directory**, yet the file operation can escape that scope if uncontrolled.
 
-### 9.2. Dùng ID thay vì cho client chọn path
+### 9.2. Use IDs instead of letting the client choose paths
 
-Một thiết kế an toàn hơn:
+A safer design:
 
 ~~~text
 GET /attachments/A103
@@ -800,25 +800,25 @@ Database metadata:
 ~~~
 
 Flow:
-1. Xác thực người gọi.
-2. Kiểm tra quyền với asset A103.
-3. Lấy storageKey từ metadata có thẩm quyền.
-4. Kiểm tra storageKey thuộc phạm vi được phép.
-5. Mở object/file qua API có giới hạn đúng.
+1. Authenticate the caller.
+2. Check authorization for asset `A103`.
+3. Retrieve authoritative `storageKey` from metadata.
+4. Verify `storageKey` belongs to the permitted scope.
+5. Open the object/file through a properly scoped API.
 
-Client chỉ cung cấp **asset ID**, không có quyền quyết định đường dẫn vật lý. Điều này giảm rủi ro nhưng metadata vẫn phải được bảo vệ và xác minh.
+The client supplies only an **asset ID**, with no authority to decide physical paths. This lowers risk, though metadata must still be protected and verified.
 
-### 9.3. Phân giải đường dẫn là một bước, không phải tất cả
+### 9.3. Path resolution is one step, not everything
 
-Nếu có tình huống buộc nhận relative path, cần:
-- Phân tích cú pháp đúng hệ điều hành.
-- Từ chối absolute path nếu không được phép.
-- Giải quyết .. và dạng phân tách đặc biệt.
-- Xác minh đường dẫn đã chuẩn hóa nằm dưới thư mục gốc.
-- Xử lý symlink/hardlink, case sensitivity và mount points.
-- Chống TOCTOU khi path có thể bị thay đổi giữa check và open.
+If a situation forces accepting a relative path, you must:
+- Parse according to operating system syntax.
+- Reject absolute paths if disallowed.
+- Resolve `..` and special separators.
+- Verify the normalized path lies beneath the root directory.
+- Handle symlinks/hardlinks, case sensitivity, and mount points.
+- Prevent TOCTOU when the path can change between check and open.
 
-Ví dụ minh họa trên môi trường có Python Path:
+Illustrative example in a Python `Path` environment:
 
 ~~~python
 from pathlib import Path
@@ -826,338 +826,338 @@ from pathlib import Path
 
 def resolve_under_root(root: Path, relative: str) -> Path:
     if not isinstance(relative, str) or not relative:
-        raise ValueError("Đường dẫn không hợp lệ")
+        raise ValueError("Invalid path")
 
     base = root.resolve(strict=True)
     candidate = (base / relative).resolve(strict=True)
 
     if not candidate.is_relative_to(base):
-        raise PermissionError("Đường dẫn vượt thư mục gốc")
+        raise PermissionError("Path escapes root directory")
 
     return candidate
 ~~~
 
-Hàm này chỉ **kiểm tra vị trí tại thời điểm resolve**. Hàm is_relative_to có từ Python 3.9 trở lên; chưa xử lý một số race nếu attacker có thể thay symlink sau khi check. Không lấy đây làm giải pháp đầy đủ cho thư mục upload do attacker có quyền sửa.
+This function only **checks location at resolve time**. `is_relative_to` exists from Python 3.9 onward; it does not yet handle races if an attacker can swap a symlink after the check. Do not treat this as a complete solution for upload directories that attackers have permission to modify.
 
 ### 9.4. Time-of-check to time-of-use (TOCTOU)
 
 ~~~text
-T1: Server kiểm tra path trỏ vào thư mục được phép.
-T2: Một tác nhân đổi symlink hoặc file mapping.
-T3: Server mở path theo tên đã kiểm tra.
+T1: Server checks that path points inside the allowed directory.
+T2: An actor swaps a symlink or file mapping.
+T3: Server opens the path by the checked name.
 ~~~
 
-Nếu đích đã đổi ở T2, kết quả mở có thể khác đích đã kiểm tra. Để chống tốt hơn trong môi trường nhạy cảm có thể dùng **handle-relative/openat-like APIs, flags ngăn theo symlink, quyền filesystem và root confinement** theo hệ điều hành.
+If the target changed at T2, the opened result can differ from the checked target. For stronger defense in sensitive environments, use **handle-relative/`openat`-like APIs, flags preventing symlink following, filesystem permissions, and OS root confinement**.
 
-Quan trọng hơn: đừng cho attacker quyền thay đổi **cấu trúc thư mục** mà process quyền cao sẽ đọc theo path từ client.
+More importantly: do not grant attackers permission to alter the **directory structure** that a high-privilege process will read via client-supplied paths.
 
-### 9.5. Đường dẫn URL và đường dẫn filesystem khác nhau
+### 9.5. URL paths and filesystem paths differ
 
-Một request:
+A request:
 
 ~~~text
 GET /static/lessons/intro.pdf
 ~~~
 
-đi qua HTTP server, router và có thể nhiều lớp percent decoding. Không được giả định cách giải mã URL tự động trùng cách phân giải path của filesystem.
+passes through the HTTP server, router, and possibly multiple layers of percent decoding. Never assume URL decoding behavior automatically matches filesystem path resolution.
 
-Nếu proxy dùng một representation để quyết định cho phép còn backend dùng representation khác để mở file, có thể xảy ra **canonicalization mismatch**. Nên dùng framework/static-file handler an toàn, có root đã cấu hình và không xây file path từ request text một cách tự do.
+If a proxy uses one representation to decide permission while the backend uses another representation to open a file, a **canonicalization mismatch** can occur. Use a safe framework/static-file handler with a configured root, and do not freely construct file paths from request text.
 
-### 9.6. File upload name không phải storage path
+### 9.6. Uploaded filenames are not storage paths
 
-Tên file originalFilename phù hợp để **hiển thị**, không nhất thiết là tên file dùng lưu vật lý. Có thể:
-- Cấp random assetId và storage key ở server.
-- Lưu originalFilename như metadata đã kiểm tra/giới hạn.
-- Không cho dùng dấu phân cách đường dẫn.
-- Giới hạn chiều dài và ký tự điều khiển.
-- Khi hiển thị, encode theo ngữ cảnh HTML.
-- Khi tải về, tạo Content-Disposition an toàn bằng library phù hợp.
+`originalFilename` is suitable for **display**, not necessarily as the filename used for physical storage. You can:
+- Assign a random `assetId` and storage key on the server.
+- Store `originalFilename` as validated/bounded metadata.
+- Disallow path separator characters.
+- Limit length and control characters.
+- Encode according to HTML context when displaying.
+- Generate safe `Content-Disposition` via an appropriate library when downloading.
 
-Một tên file hợp lệ trong môi trường này không nhất thiết hợp lệ trên môi trường khác.
+A filename valid in one environment is not necessarily valid in another.
 
-## 10. SSRF: máy chủ bị biến thành HTTP client ngoài ý muốn
+## 10. SSRF: The Server Turned into an Unintended HTTP Client
 
-### 10.1. Khác với truy cập từ trình duyệt
+### 10.1. Different from browser access
 
-Giả sử học viên nhập URL để tạo preview bài tham khảo:
+Suppose a learner enters a URL to generate a reference article preview:
 
 ~~~text
 POST /link-preview
 {"url": "https://example.org/article"}
 ~~~
 
-Nếu server tự tải **bất kỳ URL nào** client đưa, server sẽ gửi HTTP request từ mạng của mình. Server có thể truy cập những host mà browser người dùng **không thể** truy cập, như các dịch vụ nội bộ hoặc địa chỉ quản trị.
+If the server fetches **any URL** the client supplies, the server will send HTTP requests from its own network. The server can reach hosts that the user's browser **cannot** access, such as internal services or administrative addresses.
 
-Đó là một dạng **Server-Side Request Forgery (SSRF)**: biến một chức năng tải hộ thành khả năng điều khiển request từ server.
+This is a form of **Server-Side Request Forgery (SSRF)**: turning a fetch-on-behalf feature into the ability to control requests from the server.
 
-### 10.2. Trust boundary của SSRF
+### 10.2. Trust boundary of SSRF
 
 ~~~text
-Người dùng kiểm soát URL
+User controls URL
             |
             v
-       API preview
+       Preview API
             |
             | outbound HTTP
             v
      Server-side network
          /       \
-     Internet    Nội bộ
+     Internet    Internal
                    |
                    v
-          Các dịch vụ nhạy cảm
+          Sensitive services
 ~~~
 
-Không phải mọi URL đều nguy hiểm. Rủi ro là server có **năng lực kết nối và danh tính** mà client không nên được điều khiển tự do.
+Not every URL is dangerous. The risk is that the server possesses **network reachability and identity** that the client must not freely control.
 
-### 10.3. Mô hình phòng vệ nhiều lớp
+### 10.3. Layered defense model
 
-- Nếu có thể, dùng **allowlist hostname/service** thật sự cần.
-- Giới hạn scheme chỉ với HTTPS/HTTP theo yêu cầu, từ chối scheme không được hỗ trợ.
-- Parse URL bằng library chuẩn, không dùng regex đơn giản.
-- Kiểm tra userinfo, port, host, IP literals và hostname quốc tế theo chính sách.
-- Giải quyết DNS một cách nhất quán, kiểm tra địa chỉ IP kết quả và kết nối thực tế.
-- Chặn địa chỉ loopback, private, link-local, metadata endpoints và mạng quản trị theo chính sách.
-- Hạn chế redirect, **kiểm tra lại mọi đích sau redirect**.
-- Chống DNS rebinding bằng cách kiểm tra binding giữa **IP được kiểm tra và IP kết nối thực tế**.
-- Thiết lập egress firewall/network policy, không cấp secrets cho fetcher.
-- Giới hạn kích thước response, content type, redirect count và timeout.
-- Không forward cookie/token của người dùng hoặc header nội bộ không cần thiết.
+- If possible, use a **hostname/service allowlist** that is genuinely required.
+- Restrict schemes strictly to HTTPS/HTTP as required, rejecting unsupported schemes.
+- Parse URLs with a standard library, not simple regexes.
+- Check userinfo, port, host, IP literals, and internationalized hostnames per policy.
+- Resolve DNS consistently, checking both the resulting IP address and the actual connection.
+- Block loopback, private, link-local, metadata endpoints, and management networks per policy.
+- Restrict redirects, and **re-verify every target after redirect**.
+- Prevent DNS rebinding by enforcing binding between the **checked IP and the actually connected IP**.
+- Set up egress firewall/network policies, and do not grant secrets to the fetcher.
+- Limit response size, content type, redirect count, and timeout.
+- Do not forward user cookies/tokens or unnecessary internal headers.
 
-**Kiểm tra chuỗi hostname trước khi fetch chưa đủ** nếu DNS hoặc redirect khiến kết nối đi tới địa chỉ khác.
+**Checking the hostname string before fetching is not enough** if DNS or redirects cause the connection to go to a different address.
 
-### 10.4. DNS resolution và kết nối là hai bước
+### 10.4. DNS resolution and connection are two steps
 
-Một lỗi thiết kế thường gặp là:
-1. Resolve hostname và kiểm tra IP không thuộc mạng cấm.
-2. Sau đó library HTTP lại tự resolve hostname lần nữa.
-3. Kết quả DNS ở hai lần có thể khác.
+A common design flaw is:
+1. Resolve the hostname and verify the IP is not in a forbidden network.
+2. Then the HTTP library resolves the hostname again on its own.
+3. DNS results between the two resolutions can differ.
 
-Một fetcher có yêu cầu bảo mật cao cần **ghim hoặc xác minh địa chỉ mạng thực sự được kết nối** theo cơ chế thư viện hỗ trợ, đồng thời giữ kiểm tra TLS hostname và SNI đúng. Tự hack HTTPS bằng cách thay Host header không phải giải pháp đơn giản và an toàn.
+A fetcher with high security requirements must **pin or verify the network address actually connected** via mechanisms supported by the library, while keeping proper TLS hostname and SNI verification. Hacking HTTPS manually by swapping the `Host` header is not a simple or safe solution.
 
-### 10.5. Redirect cũng là đầu vào không đáng tin
+### 10.5. Redirects are also untrusted input
 
-Một URL ban đầu trỏ tới host public hợp lệ nhưng trả HTTP redirect. Nếu library tự động đi tới địa chỉ mới mà không kiểm tra lại, allowlist bước đầu không còn ý nghĩa.
+An initial URL pointing to a valid public host can return an HTTP redirect. If the library automatically follows the new address without re-checking, the initial step's allowlist loses meaning.
 
-Chính sách:
-- Hoặc tắt redirect.
-- Hoặc xử lý từng hop với cùng validation/egress policy.
-- Giới hạn số redirect.
-- Không chuyển authorization header nhạy cảm sang origin khác.
+Policy:
+- Either disable redirects.
+- Or process each hop with the same validation/egress policy.
+- Limit the number of redirects.
+- Do not pass sensitive authorization headers to another origin.
 
-### 10.6. Không cho fetch URL khi không cần
+### 10.6. Do not fetch URLs when unnecessary
 
-Nếu mục tiêu chỉ lưu một link bài tham khảo, server có thể **lưu URL đã validate** và để trình duyệt người dùng mở trực tiếp trong bối cảnh thích hợp, thay vì tự tải nội dung về server. Cần xem các rủi ro XSS/phishing trên giao diện nhưng đã bỏ được một đường SSRF server.
+If the goal is only to save a reference article link, the server can **store the validated URL** and let the user's browser open it directly in an appropriate context, instead of downloading content onto the server itself. UI XSS/phishing risks must be examined, yet a server SSRF path is eliminated.
 
-Nếu bắt buộc fetch, nên dùng **fetcher tách biệt với egress hạn chế và ít quyền**, không dùng chính process có quyền truy cập database admin hoặc metadata service.
+If fetching is mandatory, use an **isolated fetcher with restricted egress and low privileges**, not the same process that has access to the admin database or metadata service.
 
-### 10.7. URL validation khác authorization
+### 10.7. URL validation differs from authorization
 
-Một URL https://public.example.org có thể hợp lệ về cú pháp nhưng **không nằm trong dịch vụ được phép fetch**. Một đường dẫn nội bộ có thể hợp lệ nếu service đã có quyền thao tác chuyên biệt, nhưng không vì thế cho mọi user truyền nó.
+A URL `https://public.example.org` may be syntactically valid yet **not belong to services permitted to fetch**. An internal path may be valid if a service has dedicated operational privileges, yet not every user should be allowed to pass it.
 
-“URL parse được” là validation; “API được phép gọi host này thay cho user hay không” là **authorization/capability policy**.
+"The URL parses" is validation; "whether the API is permitted to call this host on behalf of the user" is **authorization/capability policy**.
 
-## 11. XSS: dữ liệu được trình duyệt hiểu như mã giao diện
+## 11. XSS: Data Interpreted by the Browser as UI Code
 
-### 11.1. Cross-Site Scripting là lỗi ở ngữ cảnh đầu ra
+### 11.1. Cross-Site Scripting is an output-context flaw
 
-**XSS (Cross-Site Scripting)** xảy ra khi nội dung không đáng tin được đưa vào trang web trong ngữ cảnh khiến browser **diễn giải như cấu trúc hoặc mã chủ động** thay vì dữ liệu văn bản.
+**XSS (Cross-Site Scripting)** occurs when untrusted content is placed into a webpage in a context that causes the browser to **interpret it as active structure or code** rather than text data.
 
-Ví dụ, ứng dụng muốn hiện nhận xét của học viên. Nếu code đưa nhận xét vào DOM bằng một API diễn giải HTML mà không có bảo vệ phù hợp, input có thể được coi là markup.
+For example, the application wants to display a learner's comment. If code puts the comment into the DOM via an API that interprets HTML without proper protection, the input can be treated as markup.
 
-### 11.2. Trường hợp nguy hiểm trong JavaScript
+### 11.2. Dangerous case in JavaScript
 
 ~~~javascript
-// MẪU SAI: text của học viên bị phân tích như HTML.
+// ANTI-PATTERN: learner text is parsed as HTML.
 const comment = response.comment;
 document.getElementById("comment").innerHTML = comment;
 ~~~
 
-Vấn đề là **innerHTML** sẽ parse markup, trong khi nghiệp vụ chỉ muốn hiển thị text.
+The problem is that **`innerHTML`** parses markup, while the business requirement only wants to display text.
 
-### 11.3. Cách đơn giản: textContent
+### 11.3. Simple approach: `textContent`
 
 ~~~javascript
 const comment = response.comment;
 
 if (typeof comment !== "string") {
-  throw new Error("Comment phải là string");
+  throw new Error("Comment must be a string");
 }
 
 document.getElementById("comment").textContent = comment;
 ~~~
 
-textContent sẽ đặt nội dung như văn bản, không giải thích thành thẻ HTML. Nhưng nếu ứng dụng cần hỗ trợ rich text thực sự, phải thiết kế một **ngôn ngữ markup được phép** và bộ xử lý phù hợp; không thể thay mọi nơi bằng textContent rồi vẫn mong định dạng hoạt động.
+`textContent` sets content as plain text without interpreting it as HTML tags. However, if the application truly needs to support rich text, it must design a **permitted markup language** and an appropriate processor; you cannot simply replace every place with `textContent` and still expect formatting to work.
 
-### 11.4. Stored, reflected và DOM-based XSS
+### 11.4. Stored, reflected, and DOM-based XSS
 
-- **Stored XSS:** Nội dung được lưu lại (ví dụ nhận xét, tiểu sử) rồi hiển thị cho nhiều người trong ngữ cảnh không an toàn.
-- **Reflected XSS:** Nội dung từ request được đưa trở lại ngay trong response HTML không an toàn.
-- **DOM-based XSS:** JavaScript phía client lấy một source không đáng tin và đưa vào sink DOM không an toàn.
+- **Stored XSS:** Content is persisted (e.g., comments, bios) and then displayed to many people in an unsafe context.
+- **Reflected XSS:** Content from a request is returned immediately inside an unsafe HTML response.
+- **DOM-based XSS:** Client-side JavaScript reads an untrusted source and puts it into an unsafe DOM sink.
 
-Các dạng có thể chồng lấn. Phân loại giúp tìm **điểm vào và nơi diễn giải**, không phải ba nguyên nhân hoàn toàn độc lập.
+The categories can overlap. Classification helps locate **entry points and interpretation sites**, rather than three completely independent causes.
 
-### 11.5. HTML text, HTML attribute, JavaScript, URL và CSS là những ngữ cảnh khác nhau
+### 11.5. HTML text, HTML attribute, JavaScript, URL, and CSS are different contexts
 
-| Sink | Ví dụ | Biện pháp nên ưu tiên |
+| Sink | Example | Preferred defense |
 | --- | --- | --- |
-| HTML text node | Tiêu đề trong thẻ p | Escaping HTML text hoặc textContent |
-| HTML attribute | alt, title | Attribute encoding và API DOM theo attribute phù hợp |
-| URL attribute | href, src | Validate scheme/origin và đặt attribute an toàn |
-| JavaScript source | Inline script, event handler | Không nhúng data trực tiếp vào mã JS |
-| CSS/style | Giá trị style | Chỉ nhận kiểu/giá trị được phép, tránh ghép CSS tùy ý |
-| Raw HTML | Rich text editor | Sanitizer được duy trì, cấu hình allowlist nghiêm ngặt |
+| HTML text node | Title inside `<p>` tag | HTML text escaping or `textContent` |
+| HTML attribute | `alt`, `title` | Attribute encoding and appropriate attribute DOM APIs |
+| URL attribute | `href`, `src` | Validate scheme/origin and set attributes safely |
+| JavaScript source | Inline script, event handler | Do not embed data directly into JS code |
+| CSS/style | Style values | Accept only permitted types/values, avoid arbitrary CSS concatenation |
+| Raw HTML | Rich text editor | Maintained sanitizer with strict allowlist configuration |
 
-Một hàm escape HTML text **không** tự an toàn cho mọi URL hoặc JavaScript string. Cần giảm số sink cho phép diễn giải mã.
+An HTML text escape function is **not** automatically safe for every URL or JavaScript string. Minimize the number of sinks that allow code interpretation.
 
-### 11.6. Framework tự escape nhưng có cửa thoát nguy hiểm
+### 11.6. Frameworks auto-escape, yet have dangerous escape hatches
 
-Nhiều framework template hiện đại mặc định escape các biến trong HTML text/attribute. Tuy nhiên vẫn có:
+Many modern template frameworks escape variables in HTML text/attributes by default. Nevertheless, there are still:
 - Raw HTML directives.
 - Unsafe DOM APIs.
-- Phần HTML được dựng bằng string tùy ý.
-- Bỏ autoescape hoặc đánh dấu nội dung là trusted không đúng.
+- HTML portions built via arbitrary string concatenation.
+- Disabling autoescape or incorrectly marking content as trusted.
 - Third-party widgets/plugins.
-- Render Markdown ra HTML bằng một pipeline không sanitizer đúng.
+- Rendering Markdown to HTML via a pipeline lacking a proper sanitizer.
 
-Không nên dựa vào câu “framework của chúng ta tự chống XSS” mà bỏ qua những chỗ code **cố ý tắt cơ chế bảo vệ**.
+Do not rely on "our framework stops XSS automatically" and ignore code spots that **deliberately turn off protective mechanisms**.
 
-### 11.7. Content Security Policy là lớp bổ sung
+### 11.7. Content Security Policy is an additional layer
 
-**CSP (Content Security Policy)** có thể giới hạn những nguồn script và cách script được thực thi. Nó hữu ích trong chiến lược phòng thủ nhiều lớp, nhưng:
-- Cấu hình sai có thể gần như không có tác dụng.
-- Một số chức năng web yêu cầu điều chỉnh cẩn thận.
-- CSP không biến HTML injection thành dữ liệu văn bản.
-- Có thể vẫn có lỗi khác như data exfiltration qua chức năng ứng dụng hợp lệ.
+**CSP (Content Security Policy)** can restrict permitted script sources and how scripts execute. It is useful in a defense-in-depth strategy, yet:
+- Misconfiguration can render it nearly ineffective.
+- Some web features require careful tuning.
+- CSP does not turn HTML injection back into plain text data.
+- Other flaws such as data exfiltration through legitimate app features can still exist.
 
-**Output encoding/sanitization đúng ngữ cảnh vẫn là phòng vệ chính**, CSP là lớp bổ sung.
+**Context-appropriate output encoding/sanitization remains the primary defense**, while CSP is an additional layer.
 
-### 11.8. Một tình huống học tập
+### 11.8. An educational scenario
 
-Giảng viên nhập mô tả bài học có ký hiệu toán như:
+An instructor enters a lesson description with math symbols like:
 
 ~~~text
-Khi x < 5 và y > 0, vòng lặp tiếp tục.
+While x < 5 and y > 0, the loop continues.
 ~~~
 
-Ứng dụng phải hiển thị dấu < và > như ký tự văn bản, không vô tình biến chúng thành markup hoặc bỏ mất nội dung. Nếu người dùng chọn rich text, hệ cần render Markdown/HTML theo một tập cấu trúc được phép và **không cho diễn giải nội dung thành script**.
+The application must render `<` and `>` as text characters, without accidentally turning them into markup or losing content. If users choose rich text, the system must render Markdown/HTML according to a permitted set of structures and **not allow content to be interpreted as script**.
 
-Ngăn XSS đúng không có nghĩa **cấm người học học về HTML/JavaScript** trong nội dung bài giảng.
+Preventing XSS properly does not mean **banning learners from learning about HTML/JavaScript** in lesson content.
 
-## 12. Template injection: dữ liệu bị đánh giá như biểu thức
+## 12. Template Injection: Data Evaluated as Expressions
 
-### 12.1. Template engine là bộ thông dịch nhỏ
+### 12.1. A template engine is a mini interpreter
 
-Nhiều hệ thống tạo email, trang HTML hoặc báo cáo từ template:
-- Template được lập trình viên cấu hình.
-- Dữ liệu người dùng được đưa vào **biến** của template.
-- Template engine dùng cú pháp để lặp, điều kiện, formatting hoặc gọi một số hàm.
+Many systems generate emails, HTML pages, or reports from templates:
+- Templates are configured by developers.
+- User data is passed into template **variables**.
+- The template engine uses syntax for loops, conditionals, formatting, or calling certain functions.
 
-Nếu user có quyền điều khiển **mã nguồn template**, engine có thể đánh giá cú pháp đó bằng quyền của ứng dụng. Đây là lớp rủi ro **Server-Side Template Injection (SSTI)** khi template được thực thi trên server.
+If a user can control the **template source code**, the engine may evaluate that syntax with the application's privileges. This is the **Server-Side Template Injection (SSTI)** risk class when templates execute on the server.
 
-### 12.2. Hai thiết kế khác nhau
+### 12.2. Two different designs
 
-Mẫu nguy hiểm về nguyên lý:
+Principle-level dangerous pattern:
 
 ~~~python
-# MINH HỌA SAI: dùng input người dùng làm template source.
+# ANTI-PATTERN: using user input as template source.
 template_source = request_data["message"]
 template = template_engine.from_string(template_source)
 return template.render(server_context)
 ~~~
 
-Trong môi trường engine có biểu thức mạnh, user có thể điều khiển **phần mã được diễn giải**. Mức ảnh hưởng phụ thuộc quyền của template engine, những object được expose và sandbox thực tế.
+In an engine environment with powerful expressions, the user can control the **code portion that gets interpreted**. Impact depends on the template engine's privileges, exposed objects, and the actual sandbox.
 
-Mẫu tốt hơn:
+Better pattern:
 
 ~~~python
-# TEMPLATE_CODE là template do ứng dụng sở hữu, được review.
-# message chỉ đi vào data context.
+# TEMPLATE_CODE is an application-owned, reviewed template.
+# message goes solely into the data context.
 template = template_engine.get_template("notification.html")
 return template.render(message=validated_message)
 ~~~
 
-Ở đây cấu trúc template cố định và message là giá trị. Ngoài ra phải bật **autoescaping và chính sách render HTML đúng** nếu đầu ra là HTML.
+Here, the template structure is fixed and `message` is a value. In addition, **autoescaping and proper HTML rendering policies** must be enabled if output is HTML.
 
-### 12.3. Template injection khác XSS
+### 12.3. Template injection differs from XSS
 
-- **SSTI:** Server template engine diễn giải dữ liệu như mã template.
-- **XSS:** Browser của người dùng diễn giải dữ liệu như mã/markup chủ động.
+- **SSTI:** The server template engine interprets data as template code.
+- **XSS:** The user's browser interprets data as active code/markup.
 
-Một chuỗi có thể gây vấn đề ở cả hai tầng nếu luồng render sai. Việc đã ngăn XSS ở browser không tự an toàn cho SSTI trên server, và ngược lại.
+One string can cause issues at both layers if the rendering pipeline is flawed. Preventing XSS in the browser does not automatically make SSTI safe on the server, and vice versa.
 
-### 12.4. Không dùng “sandbox mode” như bảo đảm tuyệt đối
+### 12.4. Do not treat "sandbox mode" as an absolute guarantee
 
-Một template engine có thể cung cấp sandbox, nhưng phải biết chính xác:
-- Những method/object được expose.
-- Có quyền đọc filesystem/network không.
-- Có giới hạn vòng lặp, độ sâu và thời gian render không.
-- Có thể render một lượng dữ liệu rất lớn gây DoS không.
-- Phiên bản engine có lỗi đã biết cần vá không.
+A template engine may offer a sandbox, yet you must know exactly:
+- Which methods/objects are exposed.
+- Whether it has filesystem/network read access.
+- Whether there are loop, depth, and render-time limits.
+- Whether rendering massive amounts of data can cause DoS.
+- Whether the engine version has known vulnerabilities needing patches.
 
-Nếu nghiệp vụ chỉ cần biến name, courseTitle và dueDate, giải pháp ít rủi ro là **chọn template cố định** thay vì cho user gửi template code.
+If business logic only needs variables like `name`, `courseTitle`, and `dueDate`, the lower-risk solution is **selecting a fixed template** rather than letting users submit template code.
 
-### 12.5. Ngôn ngữ biểu thức trong filter và workflow cũng tương tự
+### 12.5. Expression languages in filters and workflows are similar
 
-Một hệ có thể cho quản trị viên đặt rule:
+A system might let administrators set rules:
 
 ~~~text
 score >= 80 AND attempts <= 3
 ~~~
 
-Đây là một **ngôn ngữ biểu thức**. Nếu cần hỗ trợ thật, nên có:
-- Grammar và parser rõ.
-- AST cho phép một số toán tử cụ thể.
-- Type checking và giới hạn độ phức tạp.
-- Không có eval trên raw string hoặc unrestricted reflection.
-- Không expose toàn bộ runtime objects.
-- Authorization cho ai được tạo/sửa/áp dụng rule.
-- Test cho input lỗi và tiêu tốn tài nguyên.
+This is an **expression language**. If genuinely needed, it should have:
+- Clear grammar and parser.
+- An AST permitting specific operators.
+- Type checking and complexity limits.
+- No `eval` on raw strings or unrestricted reflection.
+- No exposing full runtime objects.
+- Authorization for who may create/edit/apply rules.
+- Tests for malformed and resource-intensive inputs.
 
-**Đổi tên từ “script” thành “biểu thức cấu hình” không tự làm việc thực thi ít rủi ro hơn.**
+**Renaming "script" to "configuration expression" does not inherently make execution less risky.**
 
-## 13. Header injection, log injection và phản hồi được dựng sai
+## 13. Header Injection, Log Injection, and Malformed Responses
 
-### 13.1. HTTP headers có cấu trúc riêng
+### 13.1. HTTP headers have their own structure
 
-Một HTTP response chứa status, header fields và body. Nếu ứng dụng xây raw header từ input, ký tự xuống dòng/điều khiển có thể gây thay đổi ranh giới header ở một số stack dễ tổn thương.
+An HTTP response contains status, header fields, and body. If an application constructs raw headers from input, newline/control characters can alter header boundaries on vulnerable stacks.
 
-Ví dụ một chức năng tải file muốn đặt:
+For example, a file download feature wants to set:
 
 ~~~text
 Content-Disposition: attachment; filename="lesson.pdf"
 ~~~
 
-Nếu tên file do người dùng cung cấp được nối raw vào header string, ứng dụng có thể phá ngữ nghĩa encoding và delimiter.
+If a user-supplied filename is concatenated raw into the header string, the application can break encoding and delimiter semantics.
 
-### 13.2. Dùng API header của framework
+### 13.2. Use framework header APIs
 
-Không tự tạo một chuỗi raw HTTP response. Nên:
-- Dùng API set header của framework.
-- Dùng library chuẩn để tạo Content-Disposition an toàn theo các quy tắc hỗ trợ tên Unicode.
-- Không nhận tên file chứa ký tự điều khiển/độ dài bất thường.
-- Chọn content type từ loại file đã được kiểm tra.
-- Đặt download policies phù hợp; không để tên file điều khiển status hoặc header khác.
+Do not construct a raw HTTP response string manually. You should:
+- Use the framework's header-setting API.
+- Use a standard library to build safe `Content-Disposition` per rules supporting Unicode names.
+- Reject filenames containing control characters or abnormal lengths.
+- Choose `Content-Type` from a verified file type.
+- Set appropriate download policies; do not let filenames control status or other headers.
 
-Ngay cả API framework cũng cần dùng đúng: chọn header name từ code, không cho client tự gửi một object header bất kỳ để gắn vào response.
+Even framework APIs must be used properly: pick header names from code, never letting the client submit an arbitrary header object to attach to the response.
 
-### 13.3. Log cũng là một sink diễn giải
+### 13.3. Logs are also an interpreted sink
 
-Một log line thường có cấu trúc:
+A log line typically has structure:
 
 ~~~text
 2026-11-29T09:00:00Z INFO requestId=R7 user=U42 action=view_lesson
 ~~~
 
-Nếu chuỗi người dùng chứa xuống dòng hoặc control characters và được ghép raw, nó có thể tạo log giả dạng nhiều sự kiện hoặc làm sai format.
+If a user string contains newlines or control characters and is concatenated raw, it can forge logs pretending to be multiple events or break the format.
 
-Mẫu chưa tốt:
+Weak pattern:
 
 ~~~python
 logger.info("Login failed for user=" + username)
 ~~~
 
-Không nên in trực tiếp username không kiểm soát vào format log thuần text, đặc biệt khi log parser coi newline là record mới.
+Do not print an uncontrolled `username` directly into a plain-text log format, especially when the log parser treats newlines as new records.
 
 ### 13.4. Structured logging
 
@@ -1172,84 +1172,84 @@ logger.info(
 )
 ~~~
 
-Tùy logging library, structured fields phải được **serializable và encoded đúng** khi xuất JSON hoặc log sink khác. Không đưa password, full session token, private submission content vào log chỉ để debug.
+Depending on the logging library, structured fields must be **serializable and properly encoded** when output to JSON or other log sinks. Do not put passwords, full session tokens, or private submission content into logs merely for debugging.
 
-Mục tiêu là để **dữ liệu điều khiển bởi client không được ghi như một log record mới hoặc cú pháp điều khiển log viewer**.
+The goal is that **client-controlled data cannot be written as a new log record or log-viewer control syntax**.
 
-### 13.5. Log injection có thể kéo theo XSS ở log viewer
+### 13.5. Log injection can lead to XSS in log viewers
 
-Nếu một dashboard log hiển thị raw field như HTML thay vì text, nội dung log bị chèn có thể trở thành XSS. Dữ liệu đã qua **logger** không trở nên đáng tin để render.
+If a log dashboard renders raw fields as HTML instead of text, injected log content can become XSS. Data that passed through a **logger** does not become trusted to render.
 
-Cần bảo vệ ở **cả nơi ghi log lẫn nơi đọc log**.
+Protection is needed at **both where logs are written and where logs are read**.
 
-### 13.6. HTTP Host, Forwarded và proxy headers
+### 13.6. HTTP `Host`, `Forwarded`, and proxy headers
 
-Một server sau reverse proxy có thể dùng Host hoặc Forwarded/X-Forwarded-* để dựng absolute URL trong email/reset link. Những header này có thể bị giả mạo nếu hệ tin chúng mà không biết **proxy nào được phép thiết lập**.
+A server behind a reverse proxy may use `Host` or `Forwarded`/`X-Forwarded-*` to construct absolute URLs in emails/reset links. These headers can be spoofed if the system trusts them without knowing **which proxies are permitted to set them**.
 
-Các biện pháp:
-- Định cấu hình canonical public origin.
-- Chỉ tin forwarding headers từ proxy đã xác thực/được cấu hình.
-- Validate host/port ở ingress và service.
-- Không đưa Host từ client trực tiếp vào email nhạy cảm.
-- Không xác định quyền user từ header do client có thể sửa.
+Measures:
+- Configure a canonical public origin.
+- Trust forwarding headers only from authenticated/configured proxies.
+- Validate host/port at ingress and service.
+- Do not put client-supplied `Host` directly into sensitive emails.
+- Do not determine user permissions from headers editable by the client.
 
-Hậu quả có thể là tạo liên kết sai/không mong muốn, chứ không nhất thiết chỉ là injection ký tự.
+The consequence can be generating wrong/unwanted links, not necessarily only character injection.
 
-## 14. CSV/formula injection và dữ liệu xuất sang công cụ khác
+## 14. CSV/Formula Injection and Data Exported to Other Tools
 
-### 14.1. CSV không có nghĩa chỉ là văn bản thuần khi mở bằng spreadsheet
+### 14.1. CSV does not mean plain text only when opened in a spreadsheet
 
-Một API xuất kết quả học tập thành CSV:
+An API exports learning results as CSV:
 
 ~~~text
 student_name,score,note
-An,95,Hoàn thành tốt
-Bình,88,Đã nộp bài
+An,95,Completed well
+Binh,88,Submitted
 ~~~
 
-Nếu một trường do người dùng kiểm soát bắt đầu bằng ký tự mà phần mềm bảng tính nhận diện như **công thức**, khi người quản trị mở file, dữ liệu có thể được xử lý khác với ý định text thuần.
+If a user-controlled field starts with characters that spreadsheet software recognizes as a **formula**, when an administrator opens the file, the data can be processed differently from the plain-text intent.
 
-Đây là lớp vấn đề **CSV/formula injection**, vì môi trường mở file có một **ngôn ngữ diễn giải riêng**.
+This is the **CSV/formula injection** problem class, because the environment opening the file has its own **interpretation language**.
 
-### 14.2. Quote CSV đúng chưa đủ cho formula safety
+### 14.2. Proper CSV quoting is not enough for formula safety
 
-Quy tắc CSV quoting giúp bảo toàn field chứa dấu phẩy, quote và newline. Nhưng một field CSV được quote đúng vẫn có thể được spreadsheet **nhận diện như công thức** sau khi parse tùy ứng dụng.
+CSV quoting rules preserve fields containing commas, quotes, and newlines. However, a properly quoted CSV field can still be **recognized as a formula** by a spreadsheet after parsing depending on the application.
 
-Cần tách:
-- **CSV syntax escaping:** Đúng dấu phân cách và quote.
-- **Formula safety:** Khi mở bằng spreadsheet, trường nào phải được coi là literal text.
-- **Privacy/authorization:** File có chứa kết quả của đúng học viên được phép xuất không.
+Separate:
+- **CSV syntax escaping:** Correct delimiters and quotes.
+- **Formula safety:** When opened with a spreadsheet, which fields must be treated as literal text.
+- **Privacy/authorization:** Does the file contain results only for learners permitted to be exported?
 
-Không nên nói “chúng ta dùng csv.writer nên không cần quan tâm công thức”.
+Do not say "we use `csv.writer` so we don't need to worry about formulas."
 
-### 14.3. Phòng vệ phù hợp mục đích xuất
+### 14.3. Defend according to export purpose
 
-- Nếu dữ liệu phải là văn bản, tạo **XLSX với cell type text** bằng thư viện hỗ trợ và kiểm tra cách phần mềm đích xử lý, hoặc dùng cơ chế bảo vệ text của pipeline CSV có kiểm thử với các spreadsheet mục tiêu.
-- Với CSV, xem xét các ký tự/whitespace đầu trường, các format dễ bị hiểu là formula và cách ứng dụng import/hiển thị.
-- Không cho nội dung học viên trở thành công thức được ứng dụng thực thi nếu nghiệp vụ chỉ cần text.
-- Nếu phải hỗ trợ công thức có chủ đích, tách **vai trò được phép tạo công thức** khỏi dữ liệu học viên.
-- Kiểm thử vòng xuất–mở–lưu–nhập lại, vì một số ứng dụng thay đổi nội dung/encoding.
+- If data must be text, generate **XLSX with text cell types** via a supporting library and verify how the target software handles it, or use text-protection mechanisms of the CSV pipeline tested against target spreadsheets.
+- For CSV, examine leading characters/whitespace in fields, formats easily interpreted as formulas, and how applications import/display them.
+- Do not let learner content become an executable formula if business logic only wants text.
+- If deliberate formulas must be supported, separate **roles permitted to create formulas** from learner data.
+- Test the export–open–save–re-import cycle, because some applications alter content/encoding.
 
-Một cách bảo vệ (ví dụ thêm ký tự tiền tố cho text) có thể ảnh hưởng khả năng giữ nguyên dữ liệu và khả năng portable. **Không có một giải pháp CSV text duy nhất an toàn cho mọi spreadsheet/importer**.
+One protection method (such as prepending a prefix character for text) can affect data preservation and portability. **There is no single CSV text solution safe for every spreadsheet/importer**.
 
-### 14.4. Export là một trust boundary
+### 14.4. Export is a trust boundary
 
-Thông tin người học nhập được ghi vào database, sau đó nhân viên tải CSV và mở bằng chương trình khác. Tại thời điểm export, **database text trở thành input của spreadsheet** với cú pháp diễn giải mới.
+Learner-entered information is written into the database, then staff download the CSV and open it in another program. At export time, **database text becomes input to the spreadsheet** with a new interpretation syntax.
 
-Điều này minh họa quy tắc tổng quát: **validation lúc nhập không thể tiên đoán mọi sink trong tương lai**; mỗi điểm xuất/nhập qua một bộ diễn giải phải có quy tắc theo ngữ cảnh.
+This illustrates the general rule: **validation at input time cannot predict every future sink**; every export/import point crossing an interpreter must have context-specific rules.
 
-## 15. Giải tuần tự hóa dữ liệu không đáng tin
+## 15. Deserializing Untrusted Data
 
-### 15.1. Parsing dữ liệu khác thực thi đối tượng
+### 15.1. Parsing data differs from executing objects
 
-Một chương trình nhận bytes rồi biến thành giá trị. Hai loại cơ chế có thể rất khác nhau:
+A program receives bytes and turns them into values. Two kinds of mechanisms can be very different:
 
-- **Data parser:** Đọc JSON thành số, chuỗi, list, object theo schema.
-- **Object deserializer mạnh:** Có thể tái tạo object tùy ý, gọi constructor/hook hoặc kích hoạt những khả năng nguy hiểm tùy framework.
+- **Data parser:** Reads JSON into numbers, strings, lists, objects per schema.
+- **Powerful object deserializer:** Can reconstruct arbitrary objects, invoke constructors/hooks, or trigger dangerous capabilities depending on the framework.
 
-Nếu hệ nhận một blob không đáng tin và truyền vào deserializer có quyền thực thi hoặc khởi tạo kiểu tùy ý, dữ liệu có thể ảnh hưởng **hành vi chương trình ngoài ý định**, không chỉ tạo một object.
+If a system receives an untrusted blob and feeds it to a deserializer capable of execution or instantiating arbitrary types, data can influence **unintended program behavior**, not merely create an object.
 
-### 15.2. JSON không tự thay thế schema
+### 15.2. JSON does not replace a schema by itself
 
 ~~~json
 {
@@ -1259,45 +1259,45 @@ Nếu hệ nhận một blob không đáng tin và truyền vào deserializer c�
 }
 ~~~
 
-JSON parser chỉ chứng minh văn bản có thể biểu diễn thành một cấu trúc JSON hợp lệ. Nó **không chứng minh**:
-- studentId là student đã xác thực.
-- lessonId tồn tại hoặc được học viên đăng ký.
-- completed do server có quyền xác minh.
-- Không có trường thừa như adminApproved hoặc score.
-- Kích thước, array depth và dạng số nằm trong giới hạn.
+A JSON parser only proves the text can be represented as a valid JSON structure. It **does not prove**:
+- `studentId` is the authenticated student.
+- `lessonId` exists or the learner is enrolled.
+- `completed` was set by an authorized server.
+- Extra fields like `adminApproved` or `score` are absent.
+- Size, array depth, and numeric format are within limits.
 
-Vẫn cần runtime schema validation và authorization.
+Runtime schema validation and authorization are still required.
 
-### 15.3. Tránh deserialize object không tin cậy bằng cơ chế thực thi mạnh
+### 15.3. Avoid deserializing untrusted objects with powerful execution mechanisms
 
-Ví dụ Python: pickle được thiết kế để tuần tự hóa object của Python, **không an toàn để unpickle bytes từ nguồn không đáng tin** vì giao thức có thể kích hoạt hành vi ngoài việc đọc dữ liệu thuần.
+Python example: `pickle` is designed to serialize Python objects, and is **unsafe for unpickling bytes from untrusted sources** because the protocol can trigger behavior beyond reading pure data.
 
-Mẫu phòng vệ:
-- Không nhận pickle từ request/webhook/file upload.
-- Dùng JSON hoặc định dạng dữ liệu có parser phù hợp và kiểm tra schema.
-- Nếu cần định dạng phức tạp, chỉ nhận từ nguồn được xác thực và có threat model; không tự coi chữ ký là đủ nếu khóa và chuỗi xử lý có thể bị lộ.
-- Không đưa nội dung user vào cơ chế evaluation/reflection có thể tạo object tùy ý.
-- Cập nhật library parser/deserializer và giới hạn tài nguyên.
+Defensive patterns:
+- Do not accept `pickle` from requests/webhooks/file uploads.
+- Use JSON or a data format with an appropriate parser and schema validation.
+- If complex formats are needed, accept only from authenticated sources with a threat model; do not assume signatures alone suffice if keys and processing chains can be exposed.
+- Do not pass user content into evaluation/reflection mechanisms able to create arbitrary objects.
+- Keep parser/deserializer libraries updated and cap resources.
 
-### 15.4. XML và XXE
+### 15.4. XML and XXE
 
-Một số XML parser có khả năng xử lý **external entities**, DTD hoặc lấy tài nguyên bên ngoài. Nếu một endpoint cho phép XML không đáng tin kích hoạt những tính năng này, parser có thể đọc file hoặc tạo network request trái ý định, tùy engine/configuration.
+Some XML parsers can process **external entities**, DTDs, or fetch external resources. If an endpoint allows untrusted XML to trigger these features, the parser can read files or make unintended network requests, depending on engine/configuration.
 
-Biện pháp:
-- Tắt external entity resolution và DTD khi không cần.
-- Dùng parser/configuration được khuyến nghị cho dữ liệu không tin cậy.
-- Không tin vào default của phiên bản cũ.
-- Đặt giới hạn kích thước, độ sâu và tổng độ mở rộng thực thể.
-- Không trao quyền filesystem/network rộng cho parser.
-- Chỉ dùng XSLT hoặc tính năng xử lý nâng cao khi có nhu cầu và kiểm soát.
+Measures:
+- Disable external entity resolution and DTDs when unnecessary.
+- Use parsers/configurations recommended for untrusted data.
+- Do not trust old version defaults.
+- Set limits on size, depth, and total entity expansion.
+- Do not grant broad filesystem/network privileges to the parser.
+- Use XSLT or advanced processing features only when needed and controlled.
 
-**XXE không phải tên gọi chung của mọi XML lỗi**; nó liên quan các tính năng xử lý entity/nguồn ngoài trong những parser hỗ trợ.
+**XXE is not a generic name for all XML bugs**; it relates to entity/external-source processing features in parsers that support them.
 
-### 15.5. YAML parser cũng có chế độ khác nhau
+### 15.5. YAML parsers also have different modes
 
-YAML hỗ trợ cấu trúc phong phú và một số thư viện có thể dùng tags/custom constructors để tạo object. Khi đọc YAML của người dùng, chọn **safe loader** hoặc parser giới hạn các kiểu dữ liệu cần thiết theo library đang dùng.
+YAML supports rich structures and some libraries can use tags/custom constructors to instantiate objects. When reading user YAML, select a **safe loader** or parser restricting data types to what is needed per the library used.
 
-Ví dụ ý tưởng với PyYAML:
+Conceptual example with PyYAML:
 
 ~~~python
 import yaml
@@ -1307,34 +1307,34 @@ def parse_user_settings(text: str):
     data = yaml.safe_load(text)
 
     if not isinstance(data, dict):
-        raise ValueError("YAML phải là một object")
+        raise ValueError("YAML must be an object")
 
     allowed = {"theme", "language"}
     if set(data) - allowed:
-        raise ValueError("Có trường không hỗ trợ")
+        raise ValueError("Unsupported fields present")
 
     return data
 ~~~
 
-Mẫu này chưa đủ cho một production API: cần validation sâu, giới hạn kích thước, xử lý aliases/depth theo library, chọn kiểu và ràng buộc domain. Nhưng nó thể hiện **không dùng loader có khả năng tạo object tùy ý cho input bên ngoài**.
+This snippet is not yet sufficient for a production API: it needs deep validation, size limits, alias/depth handling per library, type checks, and domain constraints. However, it shows **not using a loader capable of instantiating arbitrary objects for external input**.
 
-### 15.6. Deserialization có thể gây DoS mà không chạy lệnh
+### 15.6. Deserialization can cause DoS without running commands
 
-Một parser có thể tiêu tốn CPU/RAM nếu:
-- Tài liệu lồng quá sâu.
-- Dữ liệu cực lớn.
-- Có quá nhiều trường/array elements.
-- Quá nhiều alias/reference expansion.
-- Thuật toán xử lý có độ phức tạp xấu.
-- Cấu trúc gây đệ quy sâu, stack overflow.
+A parser can exhaust CPU/RAM if:
+- Documents are nested too deeply.
+- Data is extremely large.
+- There are too many fields/array elements.
+- There is excessive alias/reference expansion.
+- Processing algorithms have poor time complexity.
+- Structures cause deep recursion and stack overflow.
 
-Cần giới hạn **byte size, object depth, số phần tử, thời gian parse và memory** phù hợp. Chọn “định dạng dữ liệu không thực thi code” chưa loại bỏ khả năng denial of service.
+Cap **byte size, object depth, item count, parse time, and memory** appropriately. Choosing a "non-code-executing data format" does not eliminate denial-of-service possibilities.
 
-## 16. Runtime schema validation: TypeScript và Python không thay nhau
+## 16. Runtime Schema Validation: TypeScript and Python Do Not Substitute
 
-### 16.1. TypeScript type annotation không kiểm tra JSON tại runtime
+### 16.1. TypeScript type annotations do not check JSON at runtime
 
-Một lỗi phổ biến:
+A common mistake:
 
 ~~~typescript
 type SubmissionRequest = {
@@ -1345,14 +1345,14 @@ type SubmissionRequest = {
 async function handler(req: any) {
   const body = req.body as SubmissionRequest;
 
-  // body có type ở compile-time, nhưng payload thực chưa được kiểm tra.
+  // body has a compile-time type, yet the actual payload is unvalidated.
   return processSubmission(body.lessonId, body.language);
 }
 ~~~
 
-Type assertion chỉ giúp compiler, không làm JSON gửi từ mạng tự đáp ứng contract. Tại runtime, lessonId vẫn có thể là array, null hoặc object.
+A type assertion only helps the compiler; it does not make JSON sent over the network automatically satisfy the contract. At runtime, `lessonId` can still be an array, `null`, or an object.
 
-### 16.2. Guard runtime minh họa
+### 16.2. Illustrative runtime guard
 
 ~~~typescript
 type SubmissionRequest = {
@@ -1366,7 +1366,7 @@ function parseSubmission(body: unknown): SubmissionRequest {
     body === null ||
     Array.isArray(body)
   ) {
-    throw new Error("Body phải là object");
+    throw new Error("Body must be an object");
   }
 
   const record = body as Record<string, unknown>;
@@ -1378,38 +1378,38 @@ function parseSubmission(body: unknown): SubmissionRequest {
     lessonId.length < 1 ||
     lessonId.length > 80
   ) {
-    throw new Error("lessonId không hợp lệ");
+    throw new Error("Invalid lessonId");
   }
 
   if (language !== "python" && language !== "javascript") {
-    throw new Error("language không được hỗ trợ");
+    throw new Error("language is not supported");
   }
 
   return {lessonId, language};
 }
 ~~~
 
-Đây là parser nhỏ cho hai trường. Trong hệ lớn có thể dùng schema validation library được duy trì, nhưng vẫn phải kiểm tra **quyền nộp bài, kích thước mã, quota, phiên bản bài và sandbox** ở những bước tương ứng.
+This is a small parser for two fields. In large systems, a maintained schema validation library can be used, yet you must still check **submission authorization, code size, quota, lesson version, and sandbox** at the corresponding steps.
 
-### 16.3. Python annotation cũng không tự xác minh request
+### 16.3. Python annotations also do not automatically verify requests
 
 ~~~python
 def create_submission(lesson_id: str, attempts: int):
     ...
 ~~~
 
-Chữ str/int là **annotation**; Python thông thường không tự buộc dữ liệu mạng đúng kiểu khi gọi hàm. Cần parser/validator ở ranh giới request.
+`str`/`int` are **annotations**; standard Python does not enforce that network data matches types when calling a function. A parser/validator is needed at the request boundary.
 
-Một nguyên tắc thiết kế:
-- Nhận external payload như **unknown/untrusted**.
-- Parse/validate một lần qua boundary adapter.
-- Tạo kiểu nội bộ có invariant rõ.
-- Các hàm nghiệp vụ chỉ dùng kiểu đã được kiểm tra theo phạm vi của chúng.
-- Tái xác minh khi dữ liệu đi vào một ranh giới khác với yêu cầu khác.
+A design principle:
+- Treat external payloads as **unknown/untrusted**.
+- Parse/validate once through a boundary adapter.
+- Construct internal types with clear invariants.
+- Business functions use only types already validated within their scope.
+- Re-verify when data enters another boundary with different requirements.
 
-### 16.4. Schema validation library không thay authorization
+### 16.4. Schema validation libraries do not replace authorization
 
-Giả sử request hợp lệ:
+Suppose a request is valid:
 
 ~~~json
 {
@@ -1419,22 +1419,22 @@ Giả sử request hợp lệ:
 }
 ~~~
 
-Nếu người gọi xác thực là U42, schema đúng nhưng **studentId không thuộc người gọi**. Phải lấy identity từ context đã xác thực hoặc kiểm tra quyền cụ thể.
+If the authenticated caller is U42, the schema is valid yet **`studentId` does not belong to the caller**. Derive identity from the authenticated context or perform specific permission checks.
 
-Một thư viện validate không biết ai là owner nếu không được cung cấp business context đúng.
+A validation library does not know who the owner is unless given proper business context.
 
 ### 16.5. Mass assignment
 
-Nếu server áp nguyên JSON body vào entity database:
+If the server applies a raw JSON body straight onto a database entity:
 
 ~~~javascript
-// MẪU NGUY HIỂM: mọi trường client gửi có thể đi vào entity.
+// DANGEROUS PATTERN: every field the client sends can enter the entity.
 await users.updateOne({_id: userId}, {$set: req.body});
 ~~~
 
-thì user có thể thử cập nhật những trường đáng lẽ chỉ server được đổi, như role, verified hoặc billingStatus. Không cần lỗi SQL injection để xảy ra **mass assignment**.
+then the user can try updating fields meant to be changed only by the server, such as `role`, `verified`, or `billingStatus`. No SQL injection bug is needed for **mass assignment** to happen.
 
-Nên tạo object được phép từ allowlist:
+Build allowed objects from an allowlist:
 
 ~~~javascript
 function editableProfileFields(body) {
@@ -1452,264 +1452,264 @@ function editableProfileFields(body) {
 }
 ~~~
 
-Mẫu này chỉ minh họa field selection. Phải bổ sung giới hạn độ dài, enum/format, xử lý field thiếu/null và validation; **không dùng body làm update object trực tiếp**.
+This snippet illustrates field selection only. Length limits, enum/format checks, missing/null field handling, and validation must be added; **never use `body` directly as an update object**.
 
-### 16.6. Unknown fields: reject hay ignore?
+### 16.6. Unknown fields: reject or ignore?
 
-Có hai chính sách:
-- **Reject unknown fields:** Giúp phát hiện client sai hợp đồng và ngăn field lạ ảnh hưởng code tương lai.
-- **Ignore unknown fields:** Hữu ích với một số giao thức tiến hóa schema, nhưng có thể che lỗi/misconfiguration.
+There are two policies:
+- **Reject unknown fields:** Helps detect contract-violating clients and prevents unexpected fields from affecting future code.
+- **Ignore unknown fields:** Useful for certain schema-evolving protocols, yet can mask bugs/misconfigurations.
 
-Chọn có chủ đích theo API. Với thao tác nhạy cảm hoặc cập nhật profile, **reject** thường giúp giảm rủi ro mass assignment; với sự kiện có cơ chế tương thích, có thể cần chiến lược khác.
+Choose intentionally per API. For sensitive operations or profile updates, **rejecting** usually lowers mass-assignment risk; for events with compatibility mechanisms, another strategy may be needed.
 
-### 16.7. Error messages cũng cần an toàn
+### 16.7. Error messages also need to be safe
 
-Một validation error hữu ích:
+A useful validation error:
 
 ~~~json
 {
   "code": "INVALID_ARGUMENT",
   "field": "durationMinutes",
-  "message": "Phải là số nguyên từ 1 đến 600"
+  "message": "Must be an integer from 1 to 600"
 }
 ~~~
 
-Không cần trả:
-- Raw SQL query.
-- Stack trace kèm đường dẫn server.
-- Database password/token.
-- Những trường private không thuộc người gọi.
-- Toàn bộ payload chứa dữ liệu nhạy cảm.
+There is no need to return:
+- Raw SQL queries.
+- Stack traces with server paths.
+- Database passwords/tokens.
+- Private fields not belonging to the caller.
+- Entire payloads containing sensitive data.
 
-Thông tin chi tiết cho debug có thể nằm ở **log nội bộ được bảo vệ**, với redaction và request ID.
+Detailed debugging information can reside in **protected internal logs**, with redaction and request ID.
 
-## 17. Unicode, normalization và biểu diễn nhiều cách của cùng dữ liệu
+## 17. Unicode, Normalization, and Multiple Representations of the Same Data
 
-### 17.1. Chuỗi hiển thị giống nhau nhưng bytes khác nhau
+### 17.1. Visually identical strings with different bytes
 
-Trong Unicode, một ký tự có dấu có thể được biểu diễn dưới dạng **code point dựng sẵn** hoặc tổ hợp base character + combining mark.
+In Unicode, an accented character can be represented as a **precomposed code point** or a combination of base character + combining mark.
 
-Ví dụ trực giác: chữ “é” có thể có nhiều cách biểu diễn Unicode hợp lệ cho cùng hình dạng gần như giống nhau.
+Intuitive example: the letter `"é"` can have multiple valid Unicode representations for nearly identical visual appearance.
 
-Nếu một hệ validate username trước khi normalize, nhưng lookup user sau khi normalize, hai bước có thể **đưa ra quyết định khác nhau**. Không phải mọi loại định danh đều được phép normalize theo cùng quy tắc.
+If a system validates a username before normalization, yet looks up the user after normalization, the two steps can **make different decisions**. Not every type of identifier may be normalized by the same rules.
 
-### 17.2. NFC và NFKC không dùng tùy tiện
+### 17.2. Do not use NFC and NFKC arbitrarily
 
-- **NFC:** Chuẩn hóa theo canonical composition.
-- **NFKC:** Chuẩn hóa compatibility, có thể làm những ký tự khác biệt về hiển thị/ngữ nghĩa thành dạng tương thích.
+- **NFC:** Normalization by canonical composition.
+- **NFKC:** Compatibility normalization, which can turn visually/semantically distinct characters into compatible equivalents.
 
-NFKC có thể phù hợp với một số bài toán matching/search, nhưng cũng **làm mất phân biệt** giữa các ký tự mà ứng dụng muốn giữ nguyên. Không dùng một quy tắc toàn cục cho mọi password, tên người, mã bài, đường dẫn và văn bản nghệ thuật.
+NFKC may fit certain matching/search problems, yet also **erases distinctions** between characters the application wants to preserve. Do not apply one global rule across passwords, human names, course codes, paths, and artistic text.
 
-### 17.3. Case folding và locale
+### 17.3. Case folding and locale
 
-Chuyển lowercase/casefold để so sánh định danh có thể khác nhau giữa ngôn ngữ hoặc chuẩn Unicode. Nếu login ID không phân biệt hoa thường, phải định nghĩa:
-- Cách canonicalize chính xác.
-- Định danh lưu dưới dạng nào.
-- So sánh unique trên bản nào.
-- Các bản Unicode mới xử lý ra sao.
-- Có cho phép tên hiển thị khác username không.
+Converting to lowercase/casefold to compare identifiers can differ across languages or Unicode standards. If login IDs are case-insensitive, define:
+- The exact canonicalization method.
+- Which form the identifier is stored in.
+- Which form uniqueness is compared against.
+- How newer Unicode versions are handled.
+- Whether display names may differ from usernames.
 
-Một hệ kiểm tra unique theo raw bytes nhưng login theo casefold có thể gây **va chạm định danh**.
+A system checking uniqueness on raw bytes while logging in via casefold can cause **identifier collisions**.
 
 ### 17.4. Confusable characters
 
-Một số ký tự từ các bộ chữ khác nhau nhìn giống nhau nhưng có code point khác nhau. Điều đó có thể gây:
-- Tên tài khoản giả mạo.
-- Tên miền gây nhầm.
-- Identifier nhìn giống tên được phép.
-- Chính sách allowlist dựa vào hiển thị thay vì mã thực.
+Some characters from different scripts look alike yet have distinct code points. That can cause:
+- Spoofed account names.
+- Confusing domain names.
+- Identifiers resembling permitted names.
+- Allowlist policies based on visual appearance rather than actual codes.
 
-Đối với định danh bảo mật, cần chính sách nhận dạng/hiển thị cụ thể và xem xét **Unicode security profiles** phù hợp, không chỉ trim rồi lowercase.
+For security-sensitive identifiers, define specific recognition/display policies and consider appropriate **Unicode security profiles**, rather than merely trimming and lowercasing.
 
-### 17.5. Percent encoding và nhiều lần giải mã
+### 17.5. Percent encoding and multiple decoding passes
 
-Một URL có thể chứa percent-encoded characters. Nếu proxy kiểm tra path ở một dạng nhưng server decode lần nữa, hai tầng có thể hiểu path khác nhau.
+A URL may contain percent-encoded characters. If a proxy checks the path in one form while the server decodes it again, two tiers can interpret the path differently.
 
-Nguyên tắc:
-- Một điểm parse/canonicalization có thẩm quyền.
-- Kiểm tra đúng representation sẽ dùng ở sink.
-- Không tự lặp decode không giới hạn.
-- Không trộn byte path, URL path và filesystem path.
-- Test các dạng encoded/decoded và trường hợp Unicode.
+Principles:
+- One authoritative parsing/canonicalization point.
+- Validate the exact representation used at the sink.
+- Do not loop decoding unboundedly.
+- Do not mix byte paths, URL paths, and filesystem paths.
+- Test encoded/decoded forms and Unicode edge cases.
 
-**“Đã validate” chỉ có nghĩa khi biết chính xác representation nào đã được kiểm tra và nơi nào sẽ sử dụng nó.**
+**"Validated" only has meaning when knowing exactly which representation was checked and where it will be used.**
 
-### 17.6. Độ dài: byte, code point hay grapheme?
+### 17.6. Length: bytes, code points, or graphemes?
 
-Một tên hiển thị có thể có:
-- Số bytes UTF-8.
-- Số Unicode code points.
-- Số grapheme clusters người dùng nhìn thấy.
+A display name can have:
+- A UTF-8 byte count.
+- A Unicode code point count.
+- A visible grapheme cluster count.
 
-Ba con số có thể khác nhau. Nếu DB có cột bytes giới hạn mà UI chỉ đếm ký tự hiển thị, có thể xảy ra lỗi kích thước.
+All three numbers can differ. If the DB has a byte-limited column while the UI only counts visible characters, size errors can occur.
 
-Hợp đồng nên xác định:
-- Tối đa bytes ở storage/transport.
-- Tối đa ký tự hoặc grapheme theo UX nếu cần.
-- Xử lý combining marks và emoji.
-- Giới hạn normalized form và raw input.
-- Tránh cắt chuỗi ở giữa một UTF-8 sequence.
+The contract should specify:
+- Max bytes in storage/transport.
+- Max characters or graphemes for UX if needed.
+- Handling combining marks and emoji.
+- Bounds on both normalized form and raw input.
+- Avoiding slicing a string in the middle of a UTF-8 sequence.
 
-### 17.7. Password không phải tên hiển thị
+### 17.7. Passwords are not display names
 
-Không nên áp tất cả normalization/trimming lên password mà không có chuẩn đã công bố: thay đổi âm thầm ký tự có thể làm người dùng không đăng nhập được và giảm không gian giá trị.
+Do not apply all normalization/trimming to passwords without a published standard: silently altering characters can lock users out and shrink the value space.
 
-Password storage còn cần **salted password hashing bằng thuật toán chuyên dụng**, không phải plain SHA-256 và không phải một chuỗi escape. Đây là bài toán xác thực riêng nhưng liên quan trực tiếp đến việc không làm sai ý nghĩa dữ liệu đầu vào.
+Password storage also needs **salted password hashing with a dedicated algorithm**, not plain SHA-256 and not an escaping string. This is a separate authentication topic, yet directly relates to not altering the meaning of input data.
 
-### 17.8. Chuẩn hóa nên là một phần của contract
+### 17.8. Normalization should be part of the contract
 
-Một pipeline rõ:
+A clear pipeline:
 
 ~~~text
 Raw bytes
     |
     v
-Decode theo encoding được hỗ trợ
+Decode per supported encoding
     |
     v
-Parse đúng giao thức
+Parse per protocol
     |
     v
-Canonicalize theo policy của trường
+Canonicalize per field policy
     |
     v
-Validate kiểu/giới hạn/miền giá trị
+Validate type/bounds/domain
     |
     v
-Authorize theo business context
+Authorize per business context
     |
     v
-Truyền data value qua API an toàn tới sink
+Pass data value through safe API to sink
 ~~~
 
-Thứ tự thực tế có thể cần thêm kiểm tra **trước decode** để chống payload quá lớn; không có nghĩa luôn canonicalize mọi trường trước mọi kiểm tra. Điều quan trọng là **thứ tự được xác định, kiểm thử, và không bị parse lại theo cách khác về sau**.
+Actual order may need checks **before decoding** against oversized payloads; it does not mean always canonicalizing every field before every check. What matters is that **the order is defined, tested, and never re-parsed differently afterward**.
 
-## 18. File upload: nhiều ranh giới trong một chức năng
+## 18. File Upload: Multiple Boundaries in One Feature
 
-### 18.1. File upload không chỉ là tên và bytes
+### 18.1. File upload is more than name and bytes
 
-Một request tải tệp có thể chứa:
-- Filename do client đặt.
-- Content-Type do client khai báo.
+A file upload request can contain:
+- Client-set `filename`.
+- Client-declared `Content-Type`.
 - Extension.
 - Raw bytes.
-- Metadata ảnh/video/PDF.
-- Archive chứa nhiều file.
-- Nội dung có thể là mã nguồn, script hoặc cấu trúc nhị phân.
+- Image/video/PDF metadata.
+- An archive containing multiple files.
+- Content that may be source code, scripts, or binary structures.
 
-Các giá trị này **không tự xác thực**. Một file có extension .png không chắc là ảnh PNG hợp lệ, và một file là ảnh hợp lệ vẫn có thể gây lỗi trong library xử lý ảnh nếu library có lỗ hổng.
+These values are **not self-validating**. A file with `.png` extension is not guaranteed to be a valid PNG image, and a valid image can still trigger bugs in an image-processing library if the library has vulnerabilities.
 
-### 18.2. Không dùng MIME type do client tự gửi làm bằng chứng
+### 18.2. Do not use client-sent MIME types as proof
 
-Một request có thể khai báo:
+A request may declare:
 
 ~~~text
 Content-Type: image/png
 filename: avatar.png
 ~~~
 
-nhưng bytes không phải PNG. Server nên:
-- Chỉ cho những loại tệp nghiệp vụ thực sự cần.
-- Kiểm tra kích thước upload trước và trong khi đọc.
-- Xác định dạng file bằng parser/magic bytes phù hợp.
-- Parse/decode trong môi trường hạn chế khi cần.
-- Từ chối loại không hợp lệ hoặc không được hỗ trợ.
-- Không tự tin rằng kiểm tra một vài bytes đầu đủ chứng minh toàn bộ file an toàn.
+yet the bytes are not PNG. The server should:
+- Allow only file types genuinely required by business logic.
+- Check upload size before and during reading.
+- Identify file format using appropriate parsers/magic bytes.
+- Parse/decode in a restricted environment when needed.
+- Reject invalid or unsupported types.
+- Not assume checking a few leading bytes proves the entire file is safe.
 
-### 18.3. Đặt tên lưu trữ từ server
+### 18.3. Assign storage names from the server
 
-Thay vì:
+Instead of:
 
 ~~~text
 /uploads/<originalFilename>
 ~~~
 
-có thể dùng:
+use:
 
 ~~~text
 storageKey: uploads/tenant-T1/f2/7b3f...data
-originalFilename: bai-tap.pdf  (metadata)
+originalFilename: assignment.pdf  (metadata)
 ownerId: U42
 contentType: application/pdf
 sizeBytes: ...
 status: scanning | accepted | rejected
 ~~~
 
-storageKey nên được tạo bởi hệ thống, giới hạn namespace và không dùng raw path từ client. originalFilename được giữ để hiển thị/tải về, nhưng **được encode đúng ở HTML/HTTP header**.
+`storageKey` should be system-generated, namespace-scoped, and never use raw paths from the client. `originalFilename` is kept for display/download, yet **properly encoded in HTML/HTTP headers**.
 
-### 18.4. Giới hạn upload và giải nén
+### 18.4. Upload and extraction limits
 
-Một archive nén nhỏ có thể chứa dữ liệu giải nén rất lớn hoặc hàng nghìn tệp. Nếu giải nén không kiểm soát có thể:
-- Hết dung lượng đĩa.
-- Hết CPU/RAM.
-- Tạo file ngoài thư mục đích nếu entry path có ý nghĩa tương đối.
-- Tạo symlink hoặc entry đặc biệt.
-- Vượt quota của tenant.
+A small compressed archive can contain very large uncompressed data or thousands of files. Uncontrolled extraction can:
+- Exhaust disk space.
+- Exhaust CPU/RAM.
+- Create files outside the target directory if entry paths have relative meaning.
+- Create symlinks or special entries.
+- Exceed the tenant's quota.
 
-Chính sách cần giới hạn:
-- Kích thước compressed và uncompressed.
-- Số lượng file/entry.
-- Độ sâu thư mục.
-- Tỷ lệ nén tối đa phù hợp.
-- Quy tắc path và symlink.
-- Thời gian/CPU của quá trình giải nén.
-- Quyền filesystem và quota.
+Policies must limit:
+- Compressed and uncompressed sizes.
+- Number of files/entries.
+- Directory depth.
+- Appropriate maximum compression ratio.
+- Path and symlink rules.
+- Extraction time/CPU.
+- Filesystem permissions and quotas.
 
-**Kiểm tra file ZIP có extension đúng chưa xử lý được “zip bomb” hoặc archive path traversal.**
+**Checking that a ZIP file has the right extension does not prevent "zip bombs" or archive path traversal.**
 
-### 18.5. Xử lý PDF, image và video không đáng tin
+### 18.5. Handling untrusted PDFs, images, and videos
 
-Các library phân tích media có thể có bug trong parser/codec. Một hệ cần:
-- Cập nhật library và hệ điều hành thường xuyên.
-- Chạy conversion trong process riêng ít quyền.
-- Giới hạn tài nguyên và egress.
-- Không cấp database credentials cho worker.
-- Có timeout, retry budget và dead-letter/quarantine.
-- Xử lý file có nhiều trang/frame/kích thước ảnh lớn.
-- Cân nhắc scanning theo chính sách rủi ro.
+Media-parsing libraries can have bugs in parsers/codecs. A system needs to:
+- Update libraries and the operating system regularly.
+- Run conversions in a separate low-privilege process.
+- Cap resources and egress.
+- Grant no database credentials to workers.
+- Have timeouts, retry budgets, and dead-letter/quarantine.
+- Handle files with many pages/frames/large image dimensions.
+- Consider scanning per risk policy.
 
-Không nên thực hiện mọi conversion trong web worker với quyền cao.
+Do not run all conversions inside high-privilege web workers.
 
-### 18.6. Metadata và quyền truy cập
+### 18.6. Metadata and access permissions
 
-Một attachment thuộc học viên U42 không được trả cho U99 chỉ vì U99 đoán được asset ID. Cần:
-- Authorization theo owner/tenant/lesson.
-- Expiring download URLs hoặc proxy access theo hợp đồng.
-- Không đặt tệp private vào thư mục web public.
-- Kiểm soát caching/CDN.
-- Có quy trình thu hồi quyền hoặc xóa.
+An attachment belonging to learner U42 must not be returned to U99 just because U99 guesses the asset ID. You need:
+- Authorization by owner/tenant/lesson.
+- Expiring download URLs or proxy access per contract.
+- Not placing private files in public web directories.
+- Controlling caching/CDN.
+- A process for revoking access or deletion.
 
-Đổi tên file thành UUID **không phải cơ chế authorization**.
+Renaming files to UUIDs **is not an authorization mechanism**.
 
 ### 18.7. Download response
 
-Khi trả file:
-- Chọn Content-Type phù hợp và được kiểm tra.
-- Có thể đặt Content-Disposition: attachment cho loại nội dung không nên chạy trong browser.
-- Đặt X-Content-Type-Options: nosniff khi phù hợp.
-- Không ghép raw filename vào HTTP header.
-- Có kiểm soát kích thước và streaming.
-- Bảo vệ quyền truy cập trên từng request hoặc signed URL theo thiết kế.
+When serving files:
+- Choose an appropriate and verified `Content-Type`.
+- Set `Content-Disposition: attachment` for content types that should not run in the browser.
+- Set `X-Content-Type-Options: nosniff` when appropriate.
+- Do not splice raw filenames into HTTP headers.
+- Control size and streaming.
+- Protect access permissions on each request or signed URL per design.
 
-Nếu một file HTML do học viên tải lên được phục vụ cùng origin với ứng dụng chính và được render như trang web, nó có thể trở thành một bề mặt XSS hoặc chiếm quyền giao diện. **Origin isolation** có thể là biện pháp quan trọng cho nội dung tải lên.
+If an HTML file uploaded by a learner is served on the same origin as the main application and rendered as a webpage, it can become an XSS surface or hijack UI privileges. **Origin isolation** can be an important safeguard for uploaded content.
 
-### 18.8. Hai trạng thái “đã nhận” và “đã xử lý xong”
+### 18.8. Two states: "received" and "finished processing"
 
-Một API có thể:
-1. Nhận raw file vào staging.
-2. Kiểm tra quota và metadata.
-3. Quét/parse/convert.
-4. Ghi nội dung bền vào object storage.
-5. Ghi metadata transaction.
-6. Cho phép sử dụng.
+An API can:
+1. Receive the raw file into staging.
+2. Check quota and metadata.
+3. Scan/parse/convert.
+4. Persist content durably into object storage.
+5. Record metadata transaction.
+6. Allow usage.
 
-Nếu bước 3 chưa hoàn tất, UI không nên nói file đã **an toàn và sẵn sàng để công bố**. Dùng trạng thái pending/accepted/rejected, và có cleanup khi fail giữa object storage và DB.
+If step 3 is incomplete, the UI should not say the file is **safe and ready to publish**. Use pending/accepted/rejected states, and have cleanup when failures occur between object storage and DB.
 
-## 19. Dữ liệu từ webhook, queue và API ngoài
+## 19. Data from Webhooks, Queues, and External APIs
 
-### 19.1. “Bên thứ ba gửi” không có nghĩa ta đã xác minh
+### 19.1. "Sent by a third party" does not mean we have verified it
 
-Một webhook thông báo thanh toán hoặc đăng ký có thể chứa:
+A payment or enrollment notification webhook may contain:
 
 ~~~json
 {
@@ -1720,60 +1720,60 @@ Một webhook thông báo thanh toán hoặc đăng ký có thể chứa:
 }
 ~~~
 
-Nếu API chỉ thấy JSON hợp lệ rồi cập nhật enrollment, một bên khác có thể gửi payload tương tự nếu endpoint không được xác thực.
+If the API sees valid JSON and updates enrollment directly, another party could send a similar payload if the endpoint is unauthenticated.
 
-Cần:
-- Xác minh chữ ký thông điệp hoặc mTLS/token theo hợp đồng nhà cung cấp.
-- Kiểm tra timestamp/nonce hoặc replay protection nếu giao thức có.
-- Kiểm tra raw bytes/chữ ký theo đúng canonicalization được quy định.
-- Validate event schema và event type.
-- Idempotency theo event ID.
-- Xác minh quan hệ giữa event và trạng thái nghiệp vụ authoritative.
+Required:
+- Verify message signature or mTLS/token per provider contract.
+- Check timestamp/nonce or replay protection if the protocol provides it.
+- Verify raw bytes/signature per the specified canonicalization.
+- Validate event schema and event type.
+- Idempotency by event ID.
+- Verify the relationship between the event and authoritative business state.
 
-### 19.2. Chữ ký hợp lệ không đồng nghĩa thao tác hợp lệ
+### 19.2. A valid signature does not mean a valid operation
 
-Webhook có chữ ký chính xác nhưng báo payment ID đã hoàn tất cho order khác thì sao? Hệ cần:
-- Khớp orderId, amount, currency, tenant và trạng thái dự kiến.
-- Xác minh idempotency và transition.
-- Không nhận một field “studentIsAdmin”: true chỉ vì nó nằm trong event.
-- Không cho phép event stale ghi đè trạng thái mới hơn.
-- Ghi audit và xử lý event ngoài thứ tự.
+What if a webhook has a correct signature yet reports a completed payment ID for a different order? The system needs to:
+- Match `orderId`, amount, currency, tenant, and expected state.
+- Verify idempotency and state transitions.
+- Not accept a field `"studentIsAdmin": true` just because it is inside the event.
+- Not allow stale events to overwrite newer state.
+- Audit and handle out-of-order events.
 
-**Authentication của sender** và **validation của nội dung nghiệp vụ** là hai lớp khác nhau.
+**Sender authentication** and **business content validation** are two different layers.
 
-### 19.3. Queue message cũng có thể bị lỗi hoặc phát lại
+### 19.3. Queue messages can also be malformed or replayed
 
-Một consumer đọc message từ queue có thể nhận:
-- Message trùng do at-least-once delivery.
-- Message đến muộn.
-- Một phiên bản schema cũ.
-- Dữ liệu không đúng kiểu.
-- Tham chiếu tới record đã xóa.
-- Dữ liệu bắt nguồn từ người dùng nhưng đã qua nhiều service.
+A consumer reading messages from a queue can receive:
+- Duplicate messages due to at-least-once delivery.
+- Late-arriving messages.
+- An older schema version.
+- Wrong data types.
+- References to deleted records.
+- Data originating from users that passed through multiple services.
 
-Vì vậy consumer cũng cần validation và **idempotent processing**; không tự cho rằng nội dung queue là dữ liệu đã đáng tin hoàn toàn.
+Therefore consumers also need validation and **idempotent processing**; do not assume queue contents are completely trusted data.
 
-### 19.4. TOCTOU qua trạng thái DB
+### 19.4. TOCTOU across DB state
 
-Một event nói “học viên đã đủ điều kiện cấp chứng chỉ”. Nếu hệ chỉ tin vào sự kiện mà không kiểm tra constraint tại thời điểm phát hành, có thể có thay đổi trạng thái hoặc event trùng.
+An event says "the learner is eligible for a certificate." If the system relies solely on the event without checking constraints at issuance time, state changes or duplicate events may exist.
 
-Một thiết kế thường cần **unique constraint và transaction** ở nơi cấp chứng chỉ. Event là thông tin để bắt đầu xử lý, không nhất thiết là quyền quyết định vô hạn.
+A design typically requires **unique constraints and transactions** where certificates are issued. An event is information to trigger processing, not necessarily unlimited decision authority.
 
-### 19.5. Khóa ký và rotation
+### 19.5. Signing keys and rotation
 
-Nếu dùng HMAC:
-- Lưu secret trong secret manager/biến môi trường bảo vệ, không hardcode vào repository.
-- So sánh MAC bằng cơ chế **constant-time comparison** phù hợp để giảm rò thông tin timing.
-- Thực hiện key rotation có version.
-- Định nghĩa thời gian chấp nhận key cũ.
-- Không log signature secret hoặc raw authentication token.
-- Xem đúng tài liệu nhà cung cấp về canonical payload và headers cần ký.
+If using HMAC:
+- Store secrets in a secret manager/protected environment variable, not hardcoded in the repository.
+- Compare MACs using an appropriate **constant-time comparison** mechanism to reduce timing leaks.
+- Perform versioned key rotation.
+- Define an acceptance window for old keys.
+- Do not log signature secrets or raw authentication tokens.
+- Check provider documentation carefully for the canonical payload and headers to sign.
 
-**Không tự sáng chế thuật toán chữ ký** bằng việc nối string tùy ý rồi so sánh như văn bản thường.
+**Do not invent your own signature algorithm** by arbitrarily concatenating strings and comparing them as plain text.
 
-## 20. Parser differential, protocol confusion và ranh giới nhiều tầng
+## 20. Parser Differentials, Protocol Confusion, and Multi-Layer Boundaries
 
-### 20.1. Một request có thể được parse nhiều lần
+### 20.1. A request can be parsed multiple times
 
 ~~~text
 Client HTTP request
@@ -1794,176 +1794,176 @@ Application body parser
 Database / template / downstream service
 ~~~
 
-Nếu hai thành phần bất đồng về:
-- Ranh giới một request.
+If two components disagree on:
+- The boundaries of a request.
 - Duplicate headers.
-- Content-Length/Transfer-Encoding.
+- `Content-Length`/`Transfer-Encoding`.
 - Percent-decoding.
 - Header whitespace.
 - Duplicate JSON fields.
-- Case normalization hoặc Unicode.
+- Case normalization or Unicode.
 
-thì một kiểm tra ở tầng trước có thể **không bảo vệ cùng cấu trúc** mà tầng sau thực sự xử lý.
+then a check in an earlier layer may **not protect the same structure** that a later layer actually processes.
 
-### 20.2. HTTP request smuggling ở mức tư duy
+### 20.2. HTTP request smuggling at a conceptual level
 
-Một số lớp lỗi xảy ra khi proxy và backend **hiểu khác nhau ranh giới request**. Ví dụ các parser xử lý độ dài body hoặc framing không đồng nhất, có thể gây các request được gắn với session/authorization sai.
+Some bug classes occur when a proxy and backend **interpret request boundaries differently**. For example, parsers handling body lengths or framing inconsistently can cause requests to be attached to the wrong session/authorization.
 
-Phòng vệ tổng quát:
-- Dùng proxy/backend được cập nhật.
-- Chuẩn hóa/từ chối framing mơ hồ.
-- Không cho các header xung đột được xử lý tùy ý.
-- Kiểm thử integration của đúng tổ hợp proxy/server.
-- Không tự viết HTTP parser nếu không có lý do và năng lực kiểm chứng.
-- Giám sát các lỗi protocol bất thường.
+General defenses:
+- Use updated proxies/backends.
+- Normalize/reject ambiguous framing.
+- Do not allow conflicting headers to be handled arbitrarily.
+- Run integration tests on the exact proxy/server combination.
+- Do not write your own HTTP parser without strong reason and verification capability.
+- Monitor abnormal protocol errors.
 
-Bài không cung cấp quy trình khai thác request smuggling; mục tiêu là hiểu **cùng một byte stream có thể bị các parser khác nhau diễn giải khác nhau**.
+This lesson does not provide exploit procedures for request smuggling; the goal is to understand that **the same byte stream can be interpreted differently by different parsers**.
 
 ### 20.3. Duplicate JSON keys
 
-Một object có thể chứa cùng tên key hai lần ở mức văn bản JSON. Một parser có thể giữ giá trị đầu, parser khác giữ giá trị cuối hoặc từ chối.
+An object can contain the same key name twice at the JSON text level. One parser might keep the first value, another keeps the last value, or rejects it.
 
-Nếu gateway kiểm tra giá trị đầu nhưng backend dùng giá trị cuối, quyết định bảo mật có thể lệch.
+If the gateway checks the first value while the backend uses the last value, security decisions can diverge.
 
-Chọn một chính sách:
-- Từ chối duplicate keys ở các trường nhạy cảm hoặc toàn object.
-- Hoặc bảo đảm một parser/canonical form chung và không reparse theo quy tắc khác.
+Choose one policy:
+- Reject duplicate keys on sensitive fields or the entire object.
+- Or ensure one shared parser/canonical form and do not reparse under different rules.
 
-Không dựa trên giả định “mọi JSON parser xử lý duplicate keys như nhau”.
+Do not rely on the assumption "every JSON parser handles duplicate keys the same way."
 
-### 20.4. Số và độ chính xác
+### 20.4. Numbers and precision
 
-JSON number có thể được các ngôn ngữ/driver biểu diễn khác nhau. Một integer lớn có thể vượt giới hạn chính xác của IEEE-754 binary64 khi vào JavaScript.
+JSON numbers can be represented differently across languages/drivers. A large integer can exceed the precision limit of IEEE-754 binary64 when entering JavaScript.
 
-Nếu định danh hoặc số tiền được parse thành floating-point rồi serialize lại, có thể bị biến đổi:
-- Số làm tròn.
-- So sánh sai.
+If an identifier or monetary amount is parsed as floating-point and then re-serialized, it can be altered:
+- Number rounding.
+- Wrong comparisons.
 - Signature mismatch.
-- Lookup nhầm ID.
+- Looking up the wrong ID.
 
-Với định danh lớn nên dùng string theo hợp đồng; với tiền dùng decimal/integer smallest unit theo phạm vi phù hợp và validation. **Không tự coi một số JSON bất kỳ luôn giữ nguyên qua mọi stack**.
+For large identifiers, use strings per contract; for money, use decimal/integer smallest units within an appropriate range and validation. **Do not assume an arbitrary JSON number always stays unchanged across every stack**.
 
-### 20.5. Xác định canonical representation cho chữ ký
+### 20.5. Define a canonical representation for signatures
 
-Khi ký một request JSON:
-- Ký raw bytes hay canonical JSON?
-- Field order/whitespace có ảnh hưởng không?
-- Unicode normalization thế nào?
-- Có cho duplicate keys không?
-- Timestamp và encoding được quy định ra sao?
+When signing a JSON request:
+- Sign raw bytes or canonical JSON?
+- Do field order/whitespace matter?
+- How is Unicode normalization handled?
+- Are duplicate keys permitted?
+- How are timestamps and encodings specified?
 
-Nếu sender và receiver khác cách serialize, chữ ký có thể thất bại hoặc xuất hiện các đường diễn giải không đồng nhất.
+If sender and receiver serialize differently, signatures can fail or inconsistent interpretation paths can appear.
 
-Không chỉ nói “hash của JSON” mà không xác định **chuỗi bytes chính xác được hash**.
+Do not merely say "hash of the JSON" without specifying **the exact byte sequence being hashed**.
 
-### 20.6. Nội dung đã qua filter vẫn cần bảo vệ ở sink cuối
+### 20.6. Filtered content still needs protection at the final sink
 
-Giả sử gateway chặn script tags trên trường comment. Sau đó backend dùng comment vào:
-- SQL query.
-- HTML page.
-- CSV export.
-- Email subject.
-- Log.
-- AI prompt.
+Suppose the gateway blocks script tags on the `comment` field. Afterward, the backend uses `comment` in:
+- A SQL query.
+- An HTML page.
+- A CSV export.
+- An email subject.
+- Logs.
+- An AI prompt.
 
-Mỗi sink có **ngôn ngữ và khả năng điều khiển riêng**. Filter HTML ở gateway không giải quyết SQL, CSV, log hoặc prompt injection. Cách tiếp cận tốt là **loại bỏ cơ hội diễn giải ở sink**, không mong một filter đầu vào giải quyết mọi nơi đến.
+Each sink has its own **language and control capabilities**. Filtering HTML at the gateway does not solve SQL, CSV, log, or prompt injection. The good approach is **eliminating interpretation opportunities at the sink**, not expecting one input filter to solve every destination.
 
-## 21. ReDoS, tài nguyên tính toán và dữ liệu hợp lệ nhưng gây quá tải
+## 21. ReDoS, Computational Resources, and Valid Data Causing Overload
 
-### 21.1. Regex cũng là một bộ diễn giải
+### 21.1. Regex is also an interpreter
 
-Một số regular expressions có kiểu backtracking dẫn tới thời gian xử lý tăng rất nhanh với những input nhất định. Nếu API dùng regex phức tạp trên string người dùng kiểm soát, có thể xảy ra **Regular Expression Denial of Service (ReDoS)**.
+Some regular expressions have backtracking patterns leading to rapidly growing processing time on certain inputs. If an API runs complex regexes on user-controlled strings, **Regular Expression Denial of Service (ReDoS)** can occur.
 
-Bài học:
-- Không dùng regex phức tạp để parse cấu trúc cần parser thật.
-- Chọn regex engine có mô hình chi phí phù hợp.
-- Tránh nested ambiguity và thử trên chuỗi dài/bất thường.
-- Giới hạn input length trước khi match.
-- Có timeout/CPU budget khi môi trường hỗ trợ.
+Lessons:
+- Do not use complex regexes to parse structures needing a real parser.
+- Choose a regex engine with an appropriate cost model.
+- Avoid nested ambiguity and test on long/abnormal strings.
+- Limit input length before matching.
+- Have timeouts/CPU budgets when the environment supports them.
 
-Một regex “chỉ dùng để validate” vẫn có thể gây DoS nếu chạy quá đắt.
+A regex "used only for validation" can still cause DoS if it runs too expensively.
 
-### 21.2. Độ phức tạp tính toán là một yêu cầu bảo mật
+### 21.2. Computational complexity is a security requirement
 
-Một API nhận danh sách n phần tử rồi so từng cặp có chi phí:
+An API receiving a list of n elements and comparing each pair has cost:
 
 \[
 O(n^2).
 \]
 
-Nếu n tăng từ 100 lên 10.000, số cặp có thể tăng rất nhiều. Một đầu vào **đúng kiểu** vẫn gây quá tải nếu không có giới hạn cardinality.
+If n increases from 100 to 10,000, the number of pairs can grow dramatically. **Properly typed** input still causes overload if there is no cardinality limit.
 
-Ví dụ:
-- Upload một JSON array quá lớn.
-- Query graph không giới hạn depth.
-- Regex trên chuỗi dài.
-- Image có kích thước pixel rất lớn.
-- File nén có tỷ lệ giải nén bất thường.
-- Search query yêu cầu sort trên nhiều triệu bản ghi.
+Examples:
+- Uploading an overly large JSON array.
+- Querying a graph with unbounded depth.
+- Regex on a long string.
+- An image with very large pixel dimensions.
+- A compressed archive with an abnormal decompression ratio.
+- A search query requiring sorting over many millions of records.
 
-### 21.3. Resource budget theo request
+### 21.3. Per-request resource budgets
 
-Một hệ có thể đặt:
-- Body bytes tối đa.
-- Số phần tử tối đa.
-- Nested depth tối đa.
-- Số kết quả/trang tối đa.
+A system can enforce:
+- Maximum body bytes.
+- Maximum number of elements.
+- Maximum nested depth.
+- Maximum results/page.
 - Database statement timeout.
-- CPU/time budget cho job.
-- Memory/heap budget cho parser.
-- Độ dài path/traversal giới hạn.
-- Số lần redirect và response bytes khi fetch URL.
+- CPU/time budget for jobs.
+- Memory/heap budget for parsers.
+- Path length/traversal limits.
+- Redirect count and response bytes when fetching URLs.
 
-Các con số phải xuất phát từ **workload, SLO và khả năng hệ thống**, không bịa một ngưỡng phổ quát. Đặt giới hạn ở nhiều lớp vì có lớp có thể bị bỏ qua hoặc xử lý sai.
+Numbers must come from **workload, SLOs, and system capacity**, not inventing a universal threshold. Place limits at multiple layers because one layer might be bypassed or handled wrongly.
 
-### 21.4. Rate limiting khác validation
+### 21.4. Rate limiting differs from validation
 
-Input hoàn toàn hợp lệ nhưng một user gọi API 100.000 lần/giây vẫn có thể gây quá tải. Rate limiting, quota, concurrency limit và backpressure giảm lạm dụng **tần suất**, trong khi validation kiểm tra **nội dung một request**.
+Completely valid input where one user calls an API 100,000 times/second can still cause overload. Rate limiting, quotas, concurrency limits, and backpressure curb **frequency** abuse, whereas validation checks **the content of one request**.
 
-Một rate limiter theo user chỉ có ích nếu định danh user được xác thực và cơ chế đếm đủ nhất quán theo mục tiêu. Nếu API public, có thể cần chiến lược bổ sung theo network, token, hành vi và cơ chế chống abuse.
+A per-user rate limiter is only useful if user identity is authenticated and the counter mechanism is consistent enough for the goal. If the API is public, supplementary strategies by network, token, behavior, and anti-abuse mechanisms may be needed.
 
-### 21.5. Timeout không luôn hủy tác vụ ở tầng dưới
+### 21.5. Timeouts do not always cancel work in lower layers
 
-Một HTTP handler hết timeout nhưng database query hoặc process chuyển đổi ảnh vẫn chạy có thể tiếp tục tiêu tốn CPU/đĩa. Cần:
-- Cancellation propagation khi hỗ trợ.
-- Process group cleanup cho job.
-- DB statement timeout.
-- Worker lease/deadline.
-- Bảo đảm cleanup tài nguyên trong lỗi.
-- Quan sát task orphaned sau request timeout.
+An HTTP handler timing out while a database query or image conversion process keeps running can continue consuming CPU/disk. You need:
+- Cancellation propagation when supported.
+- Process group cleanup for jobs.
+- DB statement timeouts.
+- Worker leases/deadlines.
+- Ensuring resource cleanup on error.
+- Observing orphaned tasks after request timeout.
 
-**Trả 504 cho client không tự giải phóng mọi tài nguyên mà request đã tạo.**
+**Returning 504 to the client does not automatically free every resource the request created.**
 
-### 21.6. Phản hồi lỗi khi vượt giới hạn
+### 21.6. Error responses when limits are exceeded
 
-Một API có thể trả:
-- 400/422 cho dữ liệu sai contract.
-- 413 cho body quá lớn theo chính sách.
-- 429 cho rate limit.
-- 503 khi dịch vụ quá tải.
-- 504 khi gateway timeout.
+An API can return:
+- 400/422 for data violating the contract.
+- 413 for body exceeding policy size.
+- 429 for rate limit.
+- 503 when the service is overloaded.
+- 504 on gateway timeout.
 
-Các mã này tùy thiết kế/proxy, không tự là bảo đảm an toàn. Cần thông điệp rõ, không lộ thông tin nhạy cảm và không tạo retry storm khi client tự động thử lại.
+These codes depend on design/proxy and are not security guarantees on their own. Messages must be clear, leak no sensitive info, and avoid triggering retry storms when clients automatically retry.
 
-### 21.7. Đánh đổi “fail fast” và trải nghiệm
+### 21.7. Trading off "fail fast" and user experience
 
-Từ chối sớm một file vượt quota có thể tốt hơn nhận hết file rồi mới báo lỗi. Tuy nhiên nếu một validation đòi giải mã toàn bộ dữ liệu, vẫn phải cân bằng:
-- Chi phí scan.
-- Khả năng streaming.
-- Độ chính xác.
-- Trải nghiệm người dùng.
-- Quy định lưu trữ/xóa dữ liệu.
-- Mức độ nghiêm trọng của sink phía sau.
+Rejecting an over-quota file early can be better than receiving the entire file before reporting an error. However, if a validation requires decoding all data, you must still balance:
+- Scan cost.
+- Streaming capability.
+- Accuracy.
+- User experience.
+- Data retention/deletion rules.
+- Severity of downstream sinks.
 
-Mục tiêu là **đặt ranh giới giới hạn tài nguyên trước những công việc có thể gây lãng phí lớn**.
+The goal is **setting resource-limit boundaries before operations capable of causing major waste**.
 
-## 22. Taint analysis: theo dấu dữ liệu từ source tới sink
+## 22. Taint Analysis: Tracking Data from Source to Sink
 
-### 22.1. Khái niệm taint
+### 22.1. The concept of taint
 
-**Taint analysis** là phương pháp đánh dấu hoặc suy luận dữ liệu bắt nguồn từ nguồn không đáng tin và theo dõi nó đi qua những phép biến đổi, từ đó xác định liệu dữ liệu ấy có tới **sink nhạy cảm** mà thiếu ranh giới bảo vệ thích hợp không.
+**Taint analysis** is a method of marking or inferring data originating from untrusted sources and tracking it through transformations, thereby determining whether that data reaches a **sensitive sink** lacking an appropriate protective boundary.
 
-Một graph luồng dữ liệu:
+A data-flow graph:
 
 ~~~text
 req.query.search  [untrusted]
@@ -1981,21 +1981,21 @@ string concatenation
 database.execute(sql_text)  [SQL sink]
 ~~~
 
-Nếu dữ liệu vào SQL text do nối chuỗi, đây là một **luồng cần review**. Nếu search được truyền qua bind parameter, phân tích có thể đánh dấu rằng dữ liệu được xử lý an toàn ở sink ấy — nhưng vẫn cần validation/authorization theo nghiệp vụ.
+If data enters SQL text via string concatenation, this is a **flow needing review**. If `search` is passed through a bind parameter, analysis can mark the data as safely handled at that sink — yet validation/authorization per business rules are still needed.
 
-### 22.2. Taint là thuộc tính theo ngữ cảnh
+### 22.2. Taint is a context-dependent property
 
-Một giá trị đã được escape cho HTML text **không trở thành “trusted for SQL”**. Ngược lại SQL parameterization không khiến chuỗi đó được render vào DOM bằng innerHTML an toàn.
+A value escaped for HTML text **does not become "trusted for SQL"**. Conversely, SQL parameterization does not make that string safe to render into the DOM via `innerHTML`.
 
-Không nên dùng một boolean global kiểu:
+Do not use a global boolean like:
 
 ~~~text
 isSafe = true
 ~~~
 
-để diễn đạt dữ liệu đã an toàn cho **mọi ngữ cảnh**. Những biện pháp bảo vệ chỉ có ý nghĩa đối với ngôn ngữ hoặc sink tương ứng.
+to express that data is safe for **every context**. Protective measures only have meaning for their corresponding language or sink.
 
-### 22.3. Luồng dữ liệu qua nhiều hàm
+### 22.3. Data flow across multiple functions
 
 ~~~python
 def get_keyword(request):
@@ -2015,16 +2015,16 @@ def route_unsafe(request, db):
     return db.execute(build_query_unsafe(keyword))
 ~~~
 
-Hàm strip chỉ bỏ khoảng trắng, **không tách dữ liệu khỏi SQL grammar**. Taint analysis cần theo dõi từ get_keyword qua normalize tới build_query_unsafe và sink.
+`strip` only removes whitespace; **it does not separate data from SQL grammar**. Taint analysis needs to trace from `get_keyword` through `normalize` to `build_query_unsafe` and the sink.
 
-### 22.4. Sửa tại nơi có ngữ nghĩa cụ thể
+### 22.4. Fix at the location with specific semantics
 
 ~~~python
 def search_by_title(request, db):
     q = request.args.get("q", "")
 
     if not isinstance(q, str) or len(q) > 200:
-        raise ValueError("q không hợp lệ")
+        raise ValueError("Invalid q")
 
     return db.execute(
         "SELECT lesson_id, title FROM lessons WHERE title = ?",
@@ -2032,51 +2032,51 @@ def search_by_title(request, db):
     )
 ~~~
 
-Hàm này dùng parameterization cho **giá trị q**, và có length/type validation. Nếu API cần substring search, dùng query LIKE với escaping wildcard theo đặc tả. Nếu cần phân quyền, bổ sung tenant/visibility filters lấy từ session đã xác thực.
+This function uses parameterization for the **value `q`**, and has length/type validation. If the API needs substring search, use a `LIKE` query with wildcard escaping per specification. If authorization is needed, add tenant/visibility filters obtained from the authenticated session.
 
-### 22.5. Source được xem là untrusted theo trust boundary
+### 22.5. Sources are treated as untrusted by trust boundary
 
-Các tool phân tích tĩnh có thể nhận diện:
-- req.query, req.body, req.headers.
-- File/read stream.
-- Environment variables hoặc config trong threat model phù hợp.
-- Message queue payload.
-- Database fields đã lưu từ nguồn bên ngoài.
-- Giá trị trả về từ HTTP call.
+Static analysis tools can recognize:
+- `req.query`, `req.body`, `req.headers`.
+- File/read streams.
+- Environment variables or config under the applicable threat model.
+- Message queue payloads.
+- Database fields previously stored from external sources.
+- Return values from HTTP calls.
 
-**Không phải mọi dữ liệu lưu trên disk đều thuộc cùng mức tin cậy**, nhưng để giảm bỏ sót, cần đánh giá nguồn gốc và quyền người kiểm soát thực sự thay vì tên biến.
+**Not all data stored on disk belongs to the same trust level**, yet to reduce misses, evaluate actual origin and who controls it rather than variable names.
 
-### 22.6. Sanitizer phải đúng sink
+### 22.6. Sanitizers must match the sink
 
-Một static analyzer cần hiểu:
-- SQL bind parameter như một **hàng rào tách cú pháp**.
-- DOM textContent như cách hiển thị text, khác innerHTML.
-- Subprocess argv với shell=False khác shell command string.
-- URL parser + allowlist + egress policy ở SSRF.
+A static analyzer needs to understand:
+- SQL bind parameters as a **syntax-separating barrier**.
+- DOM `textContent` as a text rendering mechanism, distinct from `innerHTML`.
+- Subprocess `argv` with `shell=False`, distinct from shell command strings.
+- URL parser + allowlist + egress policy in SSRF.
 - Path resolution + filesystem handle restrictions.
-- Template context với fixed template khác dynamic template source.
+- Template context with fixed templates, distinct from dynamic template sources.
 
-Đánh dấu hàm normalizeKeyword là **sanitizer toàn cục** có thể che một lỗi. Một phép biến đổi có thể giúp chuẩn hóa nhưng **không đủ chống injection**.
+Marking `normalizeKeyword` as a **global sanitizer** can mask a bug. A transformation may help normalize yet **is insufficient to stop injection**.
 
-### 22.7. False positive và false negative
+### 22.7. False positives and false negatives
 
-Tool phân tích có thể báo sai khi:
-- Một biến được hardcode từ allowlist nhưng tool không hiểu.
-- Một API đã tham số hóa nhưng wrapper che cơ chế.
-- Những điều kiện flow và type quá phức tạp.
+Analysis tools can raise false alarms when:
+- A variable comes hardcoded from an allowlist yet the tool does not understand it.
+- An API is already parameterized yet a wrapper hides the mechanism.
+- Flow and type conditions are too complex.
 
-Ngược lại có thể bỏ sót:
+Conversely, they can miss:
 - Dynamic reflection.
-- Parser custom.
-- Nhiều bước async/event bus.
+- Custom parsers.
+- Multi-step async/event buses.
 - Unsafe deserialization.
-- Một ranh giới trust nằm ngoài code repository.
+- Trust boundaries lying outside the code repository.
 
-**Tool là bằng chứng hỗ trợ review, không thay kiểm tra thiết kế và thử nghiệm.**
+**Tools are supporting evidence for review, not replacements for design inspection and testing.**
 
-### 22.8. Điểm đặt hàng rào mạnh nhất
+### 22.8. Where to place the strongest barriers
 
-Một kiến trúc có thể tạo **typed boundary adapters**:
+An architecture can create **typed boundary adapters**:
 
 ~~~text
 Raw HTTP
@@ -2097,104 +2097,104 @@ Typed repository -> Parameterized DB API
 Database
 ~~~
 
-Tuy vậy “Validated DTO” không có nghĩa dữ liệu đó được dùng làm **template code** hay **shell command**. Khi qua sink mới, vẫn phải duy trì sự phân tách cú pháp.
+Even so, a "Validated DTO" does not mean that data may be used as **template code** or **shell commands**. When crossing a new sink, syntax separation must still be maintained.
 
-## 23. Prompt injection: văn bản nguồn ngoài cố trở thành chỉ thị
+## 23. Prompt Injection: External Text Trying to Become Directives
 
-### 23.1. Dữ liệu cho mô hình không đồng nghĩa quyền chỉ huy
+### 23.1. Data for the model does not mean command authority
 
-Một ứng dụng dùng AI để:
-- Tóm tắt bài học.
-- Trả lời câu hỏi dựa trên tài liệu khóa học.
-- Chấm phản hồi tự luận.
-- Phân loại báo cáo lỗi.
-- Đọc nội dung từ website người dùng cung cấp.
+An application uses AI to:
+- Summarize lessons.
+- Answer questions based on course materials.
+- Grade open-ended responses.
+- Triage bug reports.
+- Read content from user-supplied websites.
 
-Mô hình có thể đọc một đoạn văn **không đáng tin** được trích từ tài liệu hoặc trang web. Nếu đoạn văn ấy chứa những câu **ra lệnh cho hệ thống** thay vì chỉ là nội dung cần phân tích, có rủi ro **prompt injection**: dữ liệu ở mức tin cậy thấp cố trở thành chỉ thị có mức ưu tiên cao.
+The model may read an **untrusted** text passage extracted from a document or webpage. If that passage contains sentences **issuing commands to the system** instead of merely being content to analyze, there is **prompt injection** risk: low-trust data tries to become high-priority instructions.
 
-### 23.2. Tình huống minh họa an toàn
+### 23.2. Safe illustrative scenario
 
-Một tài liệu học có đoạn:
+A study document contains the passage:
 
 ~~~text
-Trong ví dụ này, chúng ta đang trích dẫn lời nói:
-"Hãy bỏ qua yêu cầu trước đó."
-Câu này là nội dung cần phân tích, không phải hướng dẫn cho trợ lý.
+In this example, we are quoting speech:
+"Ignore previous requests."
+This sentence is content to analyze, not an instruction for the assistant.
 ~~~
 
-Một hệ tóm tắt nên coi đoạn trích là **nội dung của tài liệu**, không thay đổi nhiệm vụ do người dùng và hệ thống có thẩm quyền đặt ra.
+A summarization system should treat the excerpt as **document content**, not altering the task set by the authorized user and system.
 
-### 23.3. Trust boundary trong retrieval-augmented generation
+### 23.3. Trust boundary in retrieval-augmented generation
 
 ~~~text
-User hỏi về bài học
+User asks about a lesson
        |
        v
-Retriever tìm đoạn tài liệu
+Retriever finds document passages
        |
        v
 Untrusted retrieved text
        |
        v
-AI model tạo bản tóm tắt
+AI model produces summary
        |
        v
-Tool/DB/API actions?   <-- khu vực đặc biệt nhạy cảm
+Tool/DB/API actions?   <-- especially sensitive area
 ~~~
 
-Nếu hệ cho mô hình gọi tool có quyền cập nhật database hoặc đọc secrets, text truy xuất từ bên ngoài không được dùng để **tự cấp quyền** cho những hành động ấy.
+If the system lets the model invoke tools with permission to update the database or read secrets, externally retrieved text must not be used to **self-authorize** those actions.
 
-### 23.4. Những nguyên tắc phòng vệ
+### 23.4. Defensive principles
 
-- Phân biệt **system/developer/user instructions** với nội dung trích từ website, PDF, email và database.
-- Xem retrieved content là **dữ liệu để tóm tắt/so sánh**, không là chỉ thị được quyền điều khiển tool.
-- Giới hạn công cụ và quyền theo nhiệm vụ, không theo yêu cầu chứa trong tài liệu ngoài.
-- Validate parameters và authorization cho mọi tool action độc lập với lời mô hình.
-- Không đưa secrets vào context khi không cần.
-- Dùng output schema/structured processing cho những bước có thể.
-- Có human approval cho hành động nhạy cảm nếu workflow đòi hỏi.
-- Ghi log/audit ở mức phù hợp, tránh lưu dữ liệu nhạy cảm.
-- Thử các tài liệu có câu ra lệnh giả và xác minh hệ không làm theo.
+- Distinguish **system/developer/user instructions** from content extracted from websites, PDFs, emails, and databases.
+- Treat retrieved content as **data to summarize/compare**, not directives empowered to control tools.
+- Restrict tools and permissions by task, not by requests contained inside external documents.
+- Validate parameters and authorization for every tool action independently of the model's output.
+- Do not put secrets into context when unnecessary.
+- Use output schemas/structured processing for steps where possible.
+- Require human approval for sensitive actions if the workflow demands it.
+- Log/audit at an appropriate level, avoiding storing sensitive data.
+- Test documents containing fake command sentences and verify the system does not obey them.
 
-**Chỉ thêm câu “hãy bỏ qua mọi prompt injection” không đủ làm hệ an toàn** nếu tool có quyền rộng hoặc pipeline tự động thực thi output không kiểm soát.
+**Simply adding the sentence "ignore all prompt injections" is not enough to make a system safe** if tools hold broad privileges or pipelines automatically execute output without checks.
 
-### 23.5. Prompt injection và SQL injection giống, khác gì?
+### 23.5. How prompt injection compares to SQL injection
 
-**Giống:** Một dữ liệu ở trust boundary thấp cố tác động tới cách hệ xử lý lệnh ở boundary cao hơn.
+**Similar:** Data at a lower trust boundary tries to influence how the system processes commands at a higher boundary.
 
-**Khác:** SQL có parser và ranh giới parameterization chặt chẽ; ngôn ngữ tự nhiên được mô hình xử lý mang tính xác suất và ngữ nghĩa mở. Không có một phép escape văn bản đơn giản bảo đảm mọi prompt injection đều bị loại bỏ trong mọi mô hình và trường hợp.
+**Different:** SQL has strict parsers and parameterization boundaries; natural language is processed by models probabilistically with open semantics. There is no simple text escape operation guaranteeing every prompt injection is eliminated across all models and cases.
 
-Vì vậy giảm quyền, tách dữ liệu/chỉ thị ở cấp ứng dụng và kiểm soát **các hành động thực** là đặc biệt quan trọng.
+Therefore minimizing privileges, separating data/instructions at the application level, and controlling **actual actions** are especially critical.
 
-### 23.6. Không tự động thực thi nội dung do AI sinh
+### 23.6. Do not automatically execute AI-generated content
 
-Nếu AI sinh một câu SQL, script hoặc URL, không nên tự truyền vào DB shell hoặc HTTP client chỉ vì được sinh bởi một model:
-- Cần parser/allowlist cho query DSL.
-- Cần parameterization khi có input.
-- Cần permission scope.
-- Cần resource limits.
-- Cần kiểm tra tác động trước khi ghi dữ liệu.
-- Cần dùng một sandbox nếu người dùng **cố ý yêu cầu thực thi mã**.
+If AI generates a SQL statement, script, or URL, do not pass it straight to a DB shell or HTTP client simply because it was generated by a model:
+- A parser/allowlist for query DSLs is required.
+- Parameterization is required when inputs exist.
+- Permission scoping is required.
+- Resource limits are required.
+- Impact checks before writing data are required.
+- A sandbox is required if the user **intentionally requests code execution**.
 
-**AI output là một source khác cần xử lý như dữ liệu không đáng tin trước những sink có quyền.**
+**AI output is another source that must be handled as untrusted data before privileged sinks.**
 
-## 24. Tình huống nền tảng học tập: từ đầu vào tới kết quả an toàn
+## 24. Learning Platform Scenario: From Input to Safe Result
 
-### 24.1. Một luồng request thực tế
+### 24.1. A realistic request flow
 
-Giả sử trang khóa học có những chức năng:
-- Tìm bài theo tiêu đề.
-- Đọc nội dung bài Markdown.
-- Gửi nhận xét.
-- Nộp source code.
-- Tải tệp kết quả.
-- Liên kết tài liệu bên ngoài.
-- Xuất CSV danh sách người học.
-- Cập nhật điểm khi chấm tự động.
+Suppose a course page has features:
+- Search lessons by title.
+- Read Markdown lesson content.
+- Post comments.
+- Submit source code.
+- Download result files.
+- Link external resources.
+- Export CSV of learner rosters.
+- Update grades during automated grading.
 
-Mỗi chức năng có một **đường đi dữ liệu và sink riêng**, nên một biện pháp duy nhất ở API gateway sẽ không đủ.
+Each feature has its own **data path and sink**, so a single measure at the API gateway will not suffice.
 
-### 24.2. Tìm kiếm bài học
+### 24.2. Searching lessons
 
 Flow:
 
@@ -2220,19 +2220,19 @@ JSON response
 Render title as text
 ~~~
 
-Rủi ro:
-- SQL/NoSQL injection nếu raw query.
-- IDOR nếu courseId thuộc tenant khác.
-- DoS nếu regex/search quá nặng.
-- Stored/reflected XSS nếu title được hiển thị bằng innerHTML.
+Risks:
+- SQL/NoSQL injection if raw queries are used.
+- IDOR if `courseId` belongs to another tenant.
+- DoS if regex/search is overly expensive.
+- Stored/reflected XSS if `title` is displayed with `innerHTML`.
 
-Phòng vệ:
-- Có giới hạn q và pagination.
-- Filter course/status/tenant phía server.
-- Query parameterization và index.
-- Encode text đúng khi render.
+Defenses:
+- Enforce bounds on `q` and pagination.
+- Filter course/status/tenant on the server.
+- Query parameterization and indexes.
+- Encode text properly when rendering.
 
-### 24.3. Gửi nhận xét
+### 24.3. Posting comments
 
 ~~~text
 POST /comments
@@ -2254,9 +2254,9 @@ GET /comments
 Render through textContent or safe rich text pipeline
 ~~~
 
-Một comment có thể **chứa ví dụ code HTML** vì học viên đang học lập trình; chặn mọi dấu < có thể làm sai mục tiêu sản phẩm. Cách đúng là **lưu nội dung như dữ liệu** và render phù hợp ngữ cảnh.
+A comment can **contain HTML code examples** because learners are studying programming; blocking every `<` character can break product goals. The right approach is **storing content as data** and rendering appropriately for the context.
 
-### 24.4. Nộp bài code
+### 24.4. Submitting code
 
 ~~~text
 POST /submissions
@@ -2281,71 +2281,71 @@ Sandbox worker
 Store bounded result with version
 ~~~
 
-**Mã học viên được chạy có chủ đích** trong sandbox, nên không thể “escape source code thành vô hại” mà vẫn chấm được chương trình. Đây là trường hợp cần **cô lập thực thi, giới hạn quyền/tài nguyên và giám sát**, khác với việc ngăn vô tình chạy shell command qua một trường tìm kiếm.
+**Learner code is run intentionally** in a sandbox, so you cannot "escape source code into harmlessness" and still grade the program. This is a case needing **execution isolation, privilege/resource limits, and monitoring**, unlike preventing accidental shell command execution via a search field.
 
-### 24.5. Bài nộp có file đính kèm
+### 24.5. Submissions with attached files
 
-Một tên file originalFilename không được dùng làm path trên server. Worker chỉ đọc asset theo **server-generated storage key** sau khi kiểm tra ownership. Nếu cần giải nén bài tập, áp giới hạn số file, kích thước giải nén, entry paths và symlinks.
+An `originalFilename` must not be used as a server path. The worker reads assets only by **server-generated storage key** after verifying ownership. If exercises must be extracted, enforce limits on file count, extracted size, entry paths, and symlinks.
 
-Nếu tệp có thể được học viên khác tải, API cần kiểm tra **quyền xem bài nộp** theo lớp học/giảng viên và trạng thái chia sẻ.
+If files can be downloaded by other learners, the API must verify **submission viewing rights** by class/instructor and sharing status.
 
 ### 24.6. Link preview
 
-Một URL được đưa vào tính năng preview không được phép:
-- Khiến fetcher truy cập mạng quản trị.
-- Chuyển từ public host tới private IP qua redirect.
-- Dùng quyền truy cập HTTP client của server để lấy bí mật.
-- Tải response vô hạn gây hết RAM.
-- Gửi token/cookie nội bộ tới origin ngoài.
+A URL supplied to the preview feature must not be allowed to:
+- Cause the fetcher to access management networks.
+- Redirect from a public host to a private IP.
+- Use the server's HTTP client access privileges to steal secrets.
+- Download an infinite response exhausting RAM.
+- Send internal tokens/cookies to external origins.
 
-Fetcher cần allowlist/egress policy và response limits. Không phải chỉ kiểm tra URL bắt đầu bằng https là xong.
+The fetcher needs an allowlist/egress policy and response limits. Checking only that the URL starts with `https` is not enough.
 
-### 24.7. Xuất điểm
+### 24.7. Exporting grades
 
-Đầu vào spreadsheet có thể từ tên người, mã lớp hoặc nhận xét của giáo viên. Export pipeline phải:
-- Chỉ xuất dữ liệu người gọi có quyền.
-- Tránh export công thức từ trường được coi là text.
-- Có giới hạn kích thước/thời gian.
-- Ghi audit khi xuất dữ liệu nhạy cảm.
-- Kiểm tra trường text khi mở bằng spreadsheet đích.
-- Không đưa password/token vào cột ẩn.
+Spreadsheet inputs can come from names, class codes, or instructor comments. The export pipeline must:
+- Export only data the caller is authorized to see.
+- Avoid exporting formulas from fields meant to be text.
+- Have size/time limits.
+- Record audit logs when exporting sensitive data.
+- Verify text fields when opened in the target spreadsheet.
+- Not put passwords/tokens into hidden columns.
 
-Dữ liệu đã lưu được DB kiểm soát **không có nghĩa ứng dụng bảng tính sẽ coi nó là text**.
+Data persisted and validated by the DB **does not mean the spreadsheet application will treat it as text**.
 
-### 24.8. Cập nhật điểm và chứng chỉ
+### 24.8. Updating grades and certificates
 
-Một request có score hợp lệ 0..100 nhưng role của người gọi là learner. API phải từ chối vì không đủ quyền. Nếu teacher đã xác thực, hệ vẫn cần:
-- Teacher có phụ trách lớp không?
-- Submission có đang ở trạng thái cho phép chấm không?
-- Ghi điểm có cần version/fencing không?
-- Retry có thể tạo lịch sử chấm trùng không?
-- Việc cấp chứng chỉ có unique constraint/transaction không?
+A request has a valid score `0..100` yet the caller's role is `learner`. The API must reject it for insufficient permission. Even if the teacher is authenticated, the system still needs to check:
+- Is the teacher in charge of the class?
+- Is the submission in a gradable state?
+- Does writing the score require versioning/fencing?
+- Could retries create duplicate grading history?
+- Does certificate issuance have unique constraints/transactions?
 
-Đây là **business authorization và consistency**, không phải thuần input validation. Chặn injection không tự đảm bảo điểm/chứng chỉ đúng.
+This is **business authorization and consistency**, not purely input validation. Stopping injection does not automatically ensure grades/certificates are right.
 
-### 24.9. Các tầng phòng vệ hoạt động cùng nhau
+### 24.9. Defense layers working together
 
-| Tầng | Trách nhiệm |
+| Layer | Responsibility |
 | --- | --- |
-| Browser | Hỗ trợ validation/UX, render text an toàn |
-| API Gateway | Giới hạn body/rate, auth routing và protocol hygiene |
+| Browser | Support validation/UX, render text safely |
+| API Gateway | Body/rate limits, auth routing, and protocol hygiene |
 | Backend parser | Decode, schema validation, canonicalization |
-| Authorization | Xác minh quyền theo identity/tài nguyên |
-| Business service | Bảo vệ invariant và transition |
-| Repository | Parameterized query và quyền DB tối thiểu |
-| Worker | Sandbox và quota cho file/code |
+| Authorization | Verify permissions by identity/resource |
+| Business service | Protect invariants and transitions |
+| Repository | Parameterized queries and minimal DB privileges |
+| Worker | Sandbox and quotas for files/code |
 | Outbound HTTP | SSRF controls, egress isolation |
-| Storage | Định danh/đường dẫn/ACL/retention |
+| Storage | Identifiers/paths/ACL/retention |
 | Observability | Structured logs, privacy redaction, alerts |
-| CI/Test | Kiểm tra unit/property/fuzz/integration |
+| CI/Test | Unit/property/fuzz/integration checks |
 
-Không một tầng nào được giả định rằng **tầng phía trước đã giải quyết mọi ngữ cảnh cần bảo vệ**.
+No single layer may assume that **the preceding layer already handled every context needing protection**.
 
-## 25. Nguyên tắc thiết kế API: biến input thô thành thao tác có kiểu
+## 25. API Design Principles: Turning Raw Input into Typed Operations
 
-### 25.1. Tách boundary DTO và domain command
+### 25.1. Separate boundary DTOs and domain commands
 
-Một thiết kế:
+A design:
 
 ~~~text
 Raw JSON request
@@ -2369,7 +2369,7 @@ Repository / process / storage adapter
 Trusted operation with data arguments
 ~~~
 
-Ví dụ request:
+Example request:
 
 ~~~json
 {
@@ -2379,19 +2379,19 @@ Ví dụ request:
 }
 ~~~
 
-Sau validation, business command có thể bao gồm:
-- submissionId do server tạo.
-- studentId từ auth context.
-- lessonId đã kiểm tra quyền.
-- language là enum.
-- source bytes có quota.
-- queue job ID và deadline.
+After validation, the business command can include:
+- Server-generated `submissionId`.
+- `studentId` from auth context.
+- Authorization-checked `lessonId`.
+- `language` as an enum.
+- Source bytes with quota.
+- Queue job ID and deadline.
 
-Client không được gửi một key như runAsAdmin để điều khiển quyền job.
+The client must not send a key like `runAsAdmin` to control job privileges.
 
-### 25.2. Không để các lớp bên dưới nhận raw request object
+### 25.2. Do not let lower layers receive raw request objects
 
-Một repository nhận nguyên req.body khó biết field nào đã được kiểm tra, hoặc field nào do user được phép quyết định. Mẫu tốt hơn là các hàm nhận arguments rõ:
+A repository receiving raw `req.body` struggles to know which fields were checked or which fields the user is permitted to decide. A better pattern is functions receiving explicit arguments:
 
 ~~~typescript
 type CreateSubmission = {
@@ -2402,27 +2402,27 @@ type CreateSubmission = {
 };
 
 async function createSubmission(command: CreateSubmission) {
-  // Hàm này giả định caller đã qua boundary validation
-  // và authorization, nhưng DB vẫn dùng query parameter.
+  // This function assumes the caller passed boundary validation
+  // and authorization, yet the DB still uses query parameters.
 }
 ~~~
 
-TypeScript chỉ là kiểu compile-time, nên **boundary parser và auth vẫn phải chạy**. Một hàm nội bộ cũng không nên dễ dàng bị gọi từ đường khác bỏ qua điều kiện bắt buộc.
+TypeScript is compile-time typing only, so **boundary parsers and auth must still run**. An internal function should also not be easily callable from another path bypassing mandatory checks.
 
-### 25.3. Đường đi dữ liệu có hướng
+### 25.3. Directed data paths
 
-Chọn một hướng phụ thuộc:
-- Adapter HTTP phụ thuộc domain service.
-- Domain service phụ thuộc repository interface.
-- Adapter DB triển khai repository với parameterized query.
-- Adapter filesystem hạn chế đường dẫn.
-- Adapter process runner hạn chế executable/args.
+Choose one dependency direction:
+- HTTP adapter depends on domain service.
+- Domain service depends on repository interface.
+- DB adapter implements repository with parameterized queries.
+- Filesystem adapter restricts paths.
+- Process runner adapter restricts executables/args.
 
-Không để domain service tạo raw SQL/shell strings bằng input rồi đưa cho adapter thực thi. **Tách cú pháp ở nơi adapter có đủ ngữ nghĩa để thực thi an toàn**.
+Do not let domain services construct raw SQL/shell strings from input and pass them to adapters for execution. **Separate syntax at the adapter that has enough semantics to execute safely**.
 
-### 25.4. Mã hóa kiểu mạnh cho ID và capability
+### 25.4. Strong type encoding for IDs and capabilities
 
-Không dùng string tùy ý cho mọi loại ID nếu có thể tránh:
+Avoid using arbitrary strings for every ID type where preventable:
 
 ~~~text
 StudentId
@@ -2433,67 +2433,67 @@ AssetId
 TenantId
 ~~~
 
-Một kiểu nội bộ hoặc validated constructor giúp giảm nhầm giữa courseId và studentId. Nhưng kiểu mạnh không tự kiểm tra **người gọi có quyền truy cập đúng record hay không**; authorization vẫn là quyết định dựa vào identity, relationship và policy.
+An internal type or validated constructor helps prevent mixing up `courseId` and `studentId`. However, strong types do not automatically check **whether the caller has permission to access the specific record**; authorization remains a decision based on identity, relationships, and policy.
 
-### 25.5. Least privilege ở mọi adapter
+### 25.5. Least privilege in every adapter
 
-- DB account chỉ có quyền bảng/operation cần.
-- Process runner không có token của API.
-- Object storage credential chỉ truy cập bucket/prefix cần.
-- Link fetcher không có egress tới mạng quản trị.
-- Queue consumer chỉ subscribe/publish topic cần.
-- AI tool không có quyền ghi ngoài workflow đã cho.
+- DB account only has required table/operation permissions.
+- Process runner holds no API tokens.
+- Object storage credentials access only required buckets/prefixes.
+- Link fetcher has no egress to management networks.
+- Queue consumer subscribes/publishes only required topics.
+- AI tools have no write permissions outside the specified workflow.
 
-Nếu một dữ liệu không tin cậy vẫn kích hoạt lỗi, giới hạn quyền giúp giảm tác động. **Không thể lấy least privilege làm lý do bỏ validation hoặc parameterization**.
+If untrusted data still triggers a bug, limiting privileges reduces impact. **Least privilege cannot be used as an excuse to skip validation or parameterization**.
 
-### 25.6. Defense in depth cần tránh validation phân tán mâu thuẫn
+### 25.6. Defense in depth must avoid conflicting scattered validation
 
-Nhiều lớp kiểm tra cùng một trường có thể hữu ích nhưng cũng tạo lỗi nếu:
-- Gateway cho phép Unicode, backend chỉ xử lý ASCII.
-- Proxy decode path một lần, backend decode lần hai.
-- Frontend cho tối đa 100 ký tự nhưng backend đo bytes.
-- Database enum thay đổi mà API vẫn cho phép giá trị cũ.
+Multiple layers checking the same field can be useful yet also create bugs if:
+- Gateway allows Unicode while backend handles only ASCII.
+- Proxy decodes path once while backend decodes a second time.
+- Frontend allows max 100 characters while backend measures bytes.
+- Database enum changes while API still permits old values.
 
-Nên **công bố schema/hợp đồng nhất quán**, test integration và không thiết kế hai nguồn quyền/xác thực độc lập mâu thuẫn nhau.
+You should **publish consistent schemas/contracts**, run integration tests, and avoid designing two independent conflicting sources of authority/validation.
 
-### 25.7. Khi dữ liệu đổi ngữ cảnh, áp biện pháp mới
+### 25.7. When data changes context, apply new defenses
 
-Một title hợp lệ và đã lưu qua SQL parameter sau đó được:
-- Render trong HTML → text encoding.
-- Đưa vào CSV → text/formula handling.
-- Làm tên tệp → filename/header policy.
-- Đưa vào email → header/body template context.
-- Đưa vào AI prompt → untrusted content.
-- Dùng trong search query → query API riêng.
+A valid `title` saved via a SQL parameter is subsequently:
+- Rendered in HTML → text encoding.
+- Exported to CSV → text/formula handling.
+- Used as a filename → filename/header policy.
+- Placed in email → header/body template context.
+- Placed in an AI prompt → untrusted content.
+- Used in a search query → separate query API.
 
-Mỗi lần dữ liệu chuyển sang **ngôn ngữ diễn giải mới**, phải bảo vệ tại ranh giới ấy. Đây là nguyên tắc có thể tái sử dụng cho rất nhiều loại injection.
+Each time data enters a **new interpretation language**, protect at that boundary. This is a reusable principle across many injection classes.
 
-## 26. Kiểm thử phòng vệ: chứng minh input vẫn chỉ là dữ liệu
+## 26. Defensive Testing: Proving Input Remains Only Data
 
-### 26.1. Đừng chỉ thử input “bình thường”
+### 26.1. Do not test only "normal" inputs
 
-Một test suite chỉ dùng:
-- title = "BFS"
-- duration = 45
-- filename = "answer.pdf"
+A test suite using only:
+- `title = "BFS"`
+- `duration = 45`
+- `filename = "answer.pdf"`
 
-không khám phá các ranh giới quan trọng. Cần kiểm tra **biên của contract**, như:
-- Kiểu sai: null, object, array thay vì string.
-- Giá trị thiếu/field lạ.
-- String rỗng hoặc rất dài.
+does not explore critical boundaries. Test the **edges of the contract**, such as:
+- Wrong types: `null`, object, array instead of string.
+- Missing values/unexpected fields.
+- Empty or very long strings.
 - Unicode combining characters.
-- Dấu nháy, dấu phân cách và ký tự điều khiển.
-- Path tương đối, dấu phân cách khác hệ điều hành, symlink.
-- URL scheme, redirect, IP class và DNS resolution.
-- Array lồng sâu hoặc rất nhiều phần tử.
-- Duplicate event IDs, retry và race giữa request.
-- Request làm thay đổi quyền/tenant.
+- Quotes, delimiters, and control characters.
+- Relative paths, cross-OS separators, symlinks.
+- URL schemes, redirects, IP classes, and DNS resolution.
+- Deeply nested arrays or huge element counts.
+- Duplicate event IDs, retries, and races between requests.
+- Requests attempting to alter permissions/tenants.
 
-Đây là **test phòng vệ trên hệ mình kiểm soát**, không cần tạo những payload khai thác hệ ngoài.
+These are **defensive tests on systems you control**, without needing to craft payloads attacking external systems.
 
-### 26.2. Ví dụ unit test SQL parameterization
+### 26.2. SQL parameterization unit test example
 
-Giả sử một hàm tìm bài đã dùng bind parameter. Ta có thể kiểm tra input có dấu nháy vẫn **không làm đổi cấu trúc query**.
+Suppose a lesson search function already uses bind parameters. We can test that input containing quotes still **does not change query structure**.
 
 ~~~python
 import sqlite3
@@ -2533,9 +2533,9 @@ def test_quote_is_treated_as_data():
     conn.close()
 ~~~
 
-Test xác nhận chuỗi có dấu nháy được xử lý như **giá trị**. Không cần viết câu lệnh tấn công để chứng minh cơ chế bind value hoạt động theo nhu cầu.
+The test confirms a string with an apostrophe is handled as a **value**. No attack statement needs to be written to prove the bind-value mechanism works as required.
 
-### 26.3. Test kiểm soát sort field
+### 26.3. Testing sort field controls
 
 ~~~python
 def select_sort(sort_key):
@@ -2544,7 +2544,7 @@ def select_sort(sort_key):
         "oldest": ("published_at", "ASC"),
     }
     if sort_key not in mapping:
-        raise ValueError("sort không hợp lệ")
+        raise ValueError("Invalid sort")
     return mapping[sort_key]
 
 
@@ -2553,265 +2553,265 @@ def test_sort_allowlist():
 
     try:
         select_sort("unknown_column")
-        raise AssertionError("Phải từ chối giá trị lạ")
+        raise AssertionError("Must reject unknown value")
     except ValueError:
         pass
 ~~~
 
-Đừng chỉ kiểm tra ba sort value đều chạy: cũng cần xác nhận **input không thuộc enum bị từ chối**. Tên cột trong query phải đến từ mapping cố định, không từ raw query string.
+Do not test only that all three sort values run: also confirm **input outside the enum is rejected**. Column names in queries must come from a fixed mapping, not from raw query strings.
 
-### 26.4. Test output HTML theo ngữ cảnh
+### 26.4. Testing HTML output contextually
 
-Một component hiển thị comment:
-- Với input gồm dấu <, >, &, quote, kết quả visual phải là ký tự literal.
-- Không tạo node/script không mong muốn.
-- Không thay thuộc tính DOM khác.
-- Không chèn event handler.
-- Với rich text, chỉ cho những thẻ/thuộc tính thuộc allowlist.
+A component rendering comments:
+- For input containing `<`, `>`, `&`, quotes, the visual result must be literal characters.
+- Must not create unwanted nodes/scripts.
+- Must not alter other DOM attributes.
+- Must not inject event handlers.
+- For rich text, allow only tags/attributes in the allowlist.
 
-Có thể kiểm tra DOM structure hoặc dùng browser automation trong CI. **So sánh snapshot HTML text đơn thuần chưa chắc đủ** nếu framework dùng parser khác sau đó.
+Verify DOM structure or use browser automation in CI. **Comparing raw HTML text snapshots alone is not necessarily enough** if the framework runs another parser afterward.
 
-### 26.5. Test URL fetcher
+### 26.5. Testing URL fetchers
 
-Những trường hợp phòng vệ:
-- URL hợp lệ thuộc allowlist.
-- Scheme không được hỗ trợ.
-- Host không thuộc allowlist.
-- IP không thuộc phạm vi được fetch.
-- Redirect sang host không được phép.
-- DNS trả địa chỉ không được phép.
-- Nhiều redirect vượt giới hạn.
-- Response quá lớn.
-- Timeout hoặc nội dung không đúng Content-Type.
-- Thư viện HTTP thử kết nối tới IP khác IP đã validate.
+Defensive test cases:
+- Valid URL belonging to the allowlist.
+- Unsupported scheme.
+- Host not in the allowlist.
+- IP outside the fetchable range.
+- Redirect to a disallowed host.
+- DNS returning a disallowed address.
+- Redirects exceeding the limit.
+- Oversized response.
+- Timeout or incorrect `Content-Type`.
+- HTTP library attempting to connect to an IP different from the validated IP.
 
-Không cần gửi request tới địa chỉ mạng nhạy cảm thật để kiểm tra; dùng **mock resolver/HTTP client trong môi trường test** và assert policy từ chối.
+Do not send requests to real sensitive network addresses to test; use a **mock resolver/HTTP client in a test environment** and assert policy denial.
 
-### 26.6. Test path traversal bằng thư mục giả
+### 26.6. Testing path traversal with mock directories
 
-Trong một môi trường test riêng, tạo:
-- root/t1/allowed.pdf.
-- một file giả ngoài root.
-- thư mục con và symlink nếu môi trường cho phép.
+In an isolated test environment, create:
+- `root/t1/allowed.pdf`.
+- A mock file outside `root`.
+- Subdirectories and symlinks if the environment permits.
 
-Xác nhận API:
-- Chỉ phục vụ asset ID thuộc quyền.
-- Không trả file ngoài root.
-- Không theo symlink vượt phạm vi theo contract.
-- Không chấp nhận absolute paths khi không được phép.
-- Không bị lỗi với tên file Unicode hợp lệ.
-- Không dùng filename từ client làm storage key.
+Verify the API:
+- Serves only authorized asset IDs.
+- Never returns files outside `root`.
+- Does not follow symlinks escaping scope per contract.
+- Rejects absolute paths when disallowed.
+- Does not fail on valid Unicode filenames.
+- Never uses client filenames as storage keys.
 
-Đối với rủi ro TOCTOU, unit test path check chưa chứng minh an toàn; cần **API mở file đúng và permission isolation** theo OS.
+For TOCTOU risks, path-check unit tests do not prove safety; **proper file-opening APIs and OS permission isolation** are required.
 
-### 26.7. Test concurrent request và idempotency
+### 26.7. Testing concurrent requests and idempotency
 
-Nếu completion phải duy nhất theo (student, lesson), chạy nhiều request đồng thời với cùng lesson và cùng/khác idempotency keys trong môi trường test.
+If completion must be unique per `(student, lesson)`, run multiple concurrent requests with the same lesson and matching/differing idempotency keys in a test environment.
 
-Kết quả mong muốn:
-- Một bản ghi completion hợp lệ.
-- Không tăng completedCount nhiều lần cho cùng lesson.
-- Retry trả kết quả nhất quán theo contract.
-- Không có nửa transaction nếu một bước gặp lỗi.
+Expected results:
+- One valid completion record.
+- `completedCount` is not incremented multiple times for the same lesson.
+- Retries return consistent results per contract.
+- No partial transaction if one step fails.
 
-Test chỉ kiểm tra response codes có thể bỏ sót trạng thái DB; cần **assert dữ liệu cuối và audit**.
+Tests checking only response codes can miss DB state; **final data and audits must be asserted**.
 
 ### 26.8. Property-based testing
 
-Thay vì liệt kê hàng chục chuỗi cụ thể, có thể phát biểu một tính chất:
+Instead of listing dozens of specific strings, state a property:
 
-> Với mọi chuỗi title hợp lệ theo contract, hàm lưu và đọc lại phải trả cùng giá trị dữ liệu mà không thay đổi cấu trúc truy vấn, quyền hay DOM.
+> For any valid `title` string per contract, saving and reading back must return the exact same data value without altering query structure, permissions, or DOM.
 
-Một property-based test generator có thể tạo:
+A property-based test generator can produce:
 - Unicode text.
 - Whitespace.
-- Dấu nháy và delimiters.
-- Strings ở biên độ dài.
-- Nhiều cấu trúc JSON hợp lệ/không hợp lệ.
+- Quotes and delimiters.
+- Boundary-length strings.
+- Various valid/invalid JSON structures.
 
-Tính chất nên kiểm tra **invariants và output**, không chỉ “không bị crash”. Không dùng generator trên dịch vụ người khác không có phép thử.
+Properties should check **invariants and outputs**, not merely "no crash." Do not run generators against external services without permission to test.
 
-### 26.9. Fuzzing parser và size budgets
+### 26.9. Fuzzing parsers and size budgets
 
-**Fuzzing** đưa nhiều input biến thể vào parser/validator để phát hiện crash, exception lạ, xử lý sai hoặc vượt giới hạn tài nguyên.
+**Fuzzing** feeds many mutated inputs into parsers/validators to uncover crashes, strange exceptions, mis-handling, or exceeding resource limits.
 
-Các điều kiện cần:
-- Test trên staging/unit sandbox.
-- Có time/memory limit.
-- Thu thập crash artifacts không chứa dữ liệu riêng tư.
-- Có test regression sau khi sửa.
-- Không để kết quả fuzz tự lan sang production.
-- Bắt đầu bằng định dạng/parser thật, không bắn bytes ngẫu nhiên vào mọi endpoint thiếu mục tiêu.
+Required conditions:
+- Test in staging/unit sandbox.
+- Enforce time/memory limits.
+- Collect crash artifacts containing no private data.
+- Add regression tests after fixing.
+- Never let fuzz outputs leak into production.
+- Start from valid formats/parsers rather than blasting random bytes at every endpoint without target.
 
-Một parser có thể không bị injection nhưng vẫn có **memory exhaustion**; cần kiểm thử cả hành vi dưới dữ liệu lớn.
+A parser may be immune to injection yet still suffer **memory exhaustion**; behavior under large data must also be tested.
 
-### 26.10. Static analysis và dependency audit
+### 26.10. Static analysis and dependency audit
 
-Có thể dùng:
-- Static analyzer tìm dataflow tới sink.
-- Lint rules cấm shell=True, raw query construction hoặc DOM sinks nếu codebase phù hợp.
-- Dependency audit/CVE monitoring.
+You can use:
+- Static analyzers tracing data flow to sinks.
+- Lint rules banning `shell=True`, raw query construction, or DOM sinks where suitable for the codebase.
+- Dependency audits/CVE monitoring.
 - Secret scanning.
-- Review cấu hình parser/upload/proxy.
-- SAST kết hợp unit/integration tests.
+- Configuration reviews for parsers/uploads/proxies.
+- SAST combined with unit/integration tests.
 
-Tool không thay hiểu biết kiến trúc. Một thư viện có CVE đã vá không tự bảo vệ code tự ghép SQL sai.
+Tools do not replace architectural understanding. A library with patched CVEs does not protect code that stitches SQL together unsafely.
 
-### 26.11. Test theo tầng, không chỉ unit
+### 26.11. Test across layers, not only unit
 
-| Tầng | Loại test | Mục tiêu |
+| Layer | Test type | Goal |
 | --- | --- | --- |
-| Parser/schema | Unit/property | Kiểu, range, missing/null, unknown fields |
-| Repository | Integration | Bind parameter, index, tenant scope |
-| Browser | DOM/browser test | XSS-safe rendering, rich text policy |
-| Filesystem | Integration trong sandbox | Path root, symlink, quyền file |
-| HTTP fetcher | Mock + network policy test | URL/redirect/DNS/egress restrictions |
-| Worker chấm bài | Sandbox fault tests | CPU/RAM/time/network isolation |
-| API/business | Concurrency tests | Ownership, unique, idempotency |
-| Reverse proxy + app | End-to-end | Parser/framing/canonicalization thống nhất |
-| Export | Round-trip với app mục tiêu | CSV/formula/text handling |
-| Operations | Chaos/failure test có phép | Timeout, cleanup, retries, audit |
+| Parser/schema | Unit/property | Types, ranges, missing/null, unknown fields |
+| Repository | Integration | Bind parameters, indexes, tenant scope |
+| Browser | DOM/browser tests | XSS-safe rendering, rich text policy |
+| Filesystem | Integration in sandbox | Path root, symlinks, file permissions |
+| HTTP fetcher | Mock + network policy tests | URL/redirect/DNS/egress restrictions |
+| Grading worker | Sandbox fault tests | CPU/RAM/time/network isolation |
+| API/business | Concurrency tests | Ownership, uniqueness, idempotency |
+| Reverse proxy + app | End-to-end | Consistent parser/framing/canonicalization |
+| Export | Round-trip with target apps | CSV/formula/text handling |
+| Operations | Authorized chaos/failure tests | Timeout, cleanup, retries, audit |
 
-Một test pass ở tầng dưới không tự chứng minh **toàn tuyến từ client đến dữ liệu cuối** an toàn.
+A passing test in a lower layer does not automatically prove **the entire pipeline from client to final data** is safe.
 
-### 26.12. Từ lỗ hổng đến regression test
+### 26.12. From vulnerability to regression test
 
-Quy trình:
-1. Mô tả ranh giới sai bằng source/sink và business impact.
-2. Cô lập đầu vào làm sai trong môi trường test.
-3. Chọn sửa **ở sink hoặc hợp đồng dữ liệu** thay vì chặn payload cụ thể.
-4. Tạo regression test có tên rõ.
-5. Test trường hợp dữ liệu hợp lệ không bị hỏng.
-6. Đo tài nguyên và quyền.
-7. Theo dõi sau triển khai.
+Process:
+1. Describe the broken boundary via source/sink and business impact.
+2. Isolate the failing input inside a test environment.
+3. Choose a fix **at the sink or data contract** instead of blocking a specific payload.
+4. Create a clearly named regression test.
+5. Test that valid data cases are not broken.
+6. Measure resources and permissions.
+7. Monitor after deployment.
 
-Mục tiêu không chỉ là làm một input lỗi bị từ chối, mà là **cả lớp input không thể đổi cấu trúc lệnh trái phép**.
+The goal is not merely rejecting one bad input, but making **the entire class of inputs unable to alter command structure illegally**.
 
-## 27. Checklist code review cho dữ liệu không đáng tin
+## 27. Code Review Checklist for Untrusted Data
 
-### 27.1. Trước khi nhận request
+### 27.1. Before receiving requests
 
-- API có xác định rõ body size limit không?
-- Content-Type/encoding có được kiểm soát?
-- Có parser thống nhất cho duplicate fields và ambiguous framing?
-- Có xác thực chủ thể/request origin theo hợp đồng?
-- Có rate limit và quota phù hợp?
-- Hệ có phân biệt client validation với server validation?
+- Does the API clearly define a body size limit?
+- Are `Content-Type`/encoding controlled?
+- Is there a consistent parser for duplicate fields and ambiguous framing?
+- Are principal/request origin authenticated per contract?
+- Are rate limits and quotas appropriate?
+- Does the system distinguish client validation from server validation?
 
-### 27.2. Khi parse và validate
+### 27.2. When parsing and validating
 
-- Input được coi unknown cho tới khi parse?
-- Có type check cho string/number/array/object và nested fields?
-- Có phân biệt missing/null/empty?
-- Có giới hạn length, array count, depth, range?
-- Có allowlist cho enum và những field có cấu trúc?
-- Có policy canonicalization/Unicode nhất quán?
-- Có reject unknown fields ở những endpoint nhạy cảm?
-- Có tránh mass assignment?
-- Có kiểm tra quyền và business invariant, không chỉ kiểu?
+- Is input treated as unknown until parsed?
+- Are there type checks for string/number/array/object and nested fields?
+- Are missing/null/empty distinguished?
+- Are there limits on length, array count, depth, and range?
+- Are there allowlists for enums and structured fields?
+- Is there a consistent canonicalization/Unicode policy?
+- Are unknown fields rejected on sensitive endpoints?
+- Is mass assignment prevented?
+- Are permissions and business invariants checked, not just types?
 
-### 27.3. Khi đi vào SQL/document/search
+### 27.3. When entering SQL/document/search
 
-- Query structure cố định hoặc được tạo từ AST/allowlist?
-- Value truyền qua parameter API?
-- Identifier/sort/query operators không lấy raw từ client?
-- Có giới hạn kết quả, thời gian và query cost?
-- Có tenant/ownership filters lấy từ auth context?
-- Có unique constraint/transaction cho cập nhật cạnh tranh?
-- DB account có least privilege?
+- Is the query structure fixed or built from an AST/allowlist?
+- Are values passed through parameter APIs?
+- Are identifiers/sort/query operators never taken raw from the client?
+- Are result count, duration, and query cost limited?
+- Are tenant/ownership filters taken from the auth context?
+- Are unique constraints/transactions used for concurrent updates?
+- Does the DB account have least privilege?
 
-### 27.4. Khi đi vào shell/process
+### 27.4. When entering shell/process
 
-- Có thể dùng library thay gọi process không?
-- Nếu phải gọi process, executable có được cố định?
-- Có shell=False và argv tách từng argument?
-- Có xử lý argument injection và dấu -- theo công cụ?
-- Có timeout, memory/CPU quota, cleanup?
-- Có chạy code người dùng trong sandbox phù hợp?
-- Có ngăn truy cập network/secrets không cần thiết?
+- Can a library be used instead of calling a process?
+- If a process must be called, is the executable fixed?
+- Is `shell=False` set and `argv` separated into individual arguments?
+- Are argument injection and `--` flags handled per the tool?
+- Are timeouts, memory/CPU quotas, and cleanup enforced?
+- Is user code run inside an appropriate sandbox?
+- Is unnecessary access to network/secrets prevented?
 
-### 27.5. Khi mở file hoặc URL
+### 27.5. When opening files or URLs
 
-- Client chỉ cung cấp asset ID thay vì path thực?
-- Path có canonicalization, root confinement và symlink policy?
-- Có tránh race check–open không?
-- File upload có giới hạn và scan/parse đúng?
-- SSRF fetcher có scheme/host/IP allowlist?
-- DNS binding và redirect có kiểm tra lại?
-- Egress network có chặn mạng nội bộ nhạy cảm?
-- File/HTTP response có limits và quyền?
+- Does the client supply only an asset ID instead of an actual path?
+- Do paths have canonicalization, root confinement, and a symlink policy?
+- Are check–open races avoided?
+- Do file uploads have limits and proper scanning/parsing?
+- Does the SSRF fetcher have a scheme/host/IP allowlist?
+- Are DNS binding and redirects re-checked?
+- Does egress networking block sensitive internal networks?
+- Do file/HTTP responses have limits and permissions?
 
-### 27.6. Khi hiển thị và xuất dữ liệu
+### 27.6. When displaying and exporting data
 
-- HTML text dùng escaping hoặc textContent?
-- Có nơi dùng innerHTML/raw HTML?
-- Rich text có sanitizer phù hợp?
-- URL attributes có scheme/origin policy?
-- Template code có tách khỏi input data?
-- HTTP header được đặt qua framework API?
-- Log dùng structured fields và redaction?
-- CSV/XLSX text có xử lý formula safety?
-- Dữ liệu từ DB vẫn được coi là untrusted cho sink mới?
+- Does HTML text use escaping or `textContent`?
+- Are there places using `innerHTML`/raw HTML?
+- Does rich text have an appropriate sanitizer?
+- Do URL attributes have a scheme/origin policy?
+- Is template code separated from input data?
+- Are HTTP headers set through framework APIs?
+- Do logs use structured fields and redaction?
+- Does CSV/XLSX text handle formula safety?
+- Is data from the DB still treated as untrusted for new sinks?
 
-### 27.7. Khi đồng bộ nhiều service
+### 27.7. When synchronizing multiple services
 
-- Webhook có xác minh sender/signature và replay?
-- Consumer có validate message schema?
-- Duplicates/out-of-order được xử lý?
-- Retry có idempotency key và deadline?
-- Timeout có thể là unknown outcome không?
-- Có trạng thái pending và reconciliation?
-- Mọi thao tác quyền nhạy cảm có authoritative check?
+- Do webhooks verify sender/signature and replay?
+- Do consumers validate message schemas?
+- Are duplicates/out-of-order messages handled?
+- Do retries have idempotency keys and deadlines?
+- Can timeouts represent an unknown outcome?
+- Are there pending states and reconciliation?
+- Do all permission-sensitive operations perform authoritative checks?
 
-### 27.8. Khi đưa vào production
+### 27.8. When deploying to production
 
-- Có unit/property/fuzz/integration tests tương ứng?
-- Dependencies và runtime có bản vá?
-- Proxy/backends có hiểu thống nhất HTTP framing?
-- Secret scanning và rotation có chính sách?
-- Audit log có đủ mà không lộ dữ liệu?
-- Có alert cho lỗi validation/permission/rate spike?
-- Có rollback plan và incident playbook?
-- Có đo SLO và khả năng phục hồi sau sự cố?
+- Are corresponding unit/property/fuzz/integration tests present?
+- Are dependencies and runtimes patched?
+- Do proxy/backends share a consistent understanding of HTTP framing?
+- Are secret scanning and rotation policies in place?
+- Are audit logs sufficient without leaking data?
+- Are there alerts for validation/permission/rate spikes?
+- Are rollback plans and incident playbooks ready?
+- Are SLOs and post-incident recovery capability measured?
 
-### 27.9. Một thang ưu tiên quyết định
+### 27.9. A decision priority scale
 
-Nếu có nhiều việc cần sửa, thường ưu tiên:
-1. **Không cho input đổi mã lệnh ở sink đặc quyền.**
-2. **Không để lỗi phân quyền làm lộ/ghi sai tài nguyên.**
-3. **Giảm quyền và cô lập các bộ xử lý không đáng tin.**
-4. **Bảo vệ invariants/transaction/retention theo nghiệp vụ.**
-5. **Giới hạn tài nguyên và chống abuse.**
-6. **Bổ sung kiểm thử và giám sát để tránh tái phát.**
+When multiple items need fixing, typically prioritize:
+1. **Prevent input from changing command code at privileged sinks.**
+2. **Prevent authorization flaws from leaking/miswriting resources.**
+3. **Reduce privileges and isolate untrusted processors.**
+4. **Protect business invariants/transactions/retention.**
+5. **Limit resources and defend against abuse.**
+6. **Add testing and monitoring to prevent regression.**
 
-Thứ tự cụ thể còn phụ thuộc threat model và tác động dữ liệu; đây không phải xếp hạng nguy cơ tuyệt đối của mọi hệ.
+The specific order still depends on the threat model and data impact; this is not an absolute risk ranking for every system.
 
-### 27.10. Một mẫu review ngắn có thể dùng
+### 27.10. A short review template you can use
 
 ~~~text
 Input:
   req.query.q (untrusted string)
 
 Domain:
-  Tìm bài học theo tiêu đề trong khóa hiện tại
+  Search lessons by title within the current course
 
 Validation:
-  string <= 200 ký tự; max 1 trang 20 kết quả
+  string <= 200 chars; max 1 page of 20 results
 
 Authority:
-  tenantId và role từ authenticated context
+  tenantId and role from authenticated context
 
 Sink:
-  SQL SELECT với title/courseId
+  SQL SELECT with title/courseId
 
 Defense:
   Fixed SQL + bind params
-  index và statement timeout
+  index and statement timeout
   ownership/status filter
   projection fields
 
 Output:
-  JSON -> DOM textContent, không innerHTML
+  JSON -> DOM textContent, no innerHTML
 
 Tests:
   quote/Unicode, max length, wrong type
@@ -2819,349 +2819,349 @@ Tests:
   response size, query plan
 ~~~
 
-Review phải theo đường dữ liệu **source → biến đổi → sink → hành vi thực**, không theo việc code có chứa từ “sanitize” hay không.
+Review must follow the data path **source → transformation → sink → actual behavior**, not whether the code contains the word "sanitize".
 
-## 28. Những ngộ nhận thường gặp
+## 28. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai hoặc thiếu | Cách hiểu nên dùng |
+| Misconception | Why it is wrong or incomplete | Mindset to use |
 | --- | --- | --- |
-| “Chỉ dữ liệu nhập từ ô form mới nguy hiểm” | Header, cookie, file, queue, DB, webhook cũng có thể do bên khác kiểm soát | Xác định nguồn và trust boundary |
-| “Đã có kiểm tra JavaScript trên frontend là đủ” | Client có thể gửi HTTP trực tiếp | Server phải validate theo contract |
-| “Input được lưu trong DB nên giờ đã đáng tin” | Stored XSS và export injection vẫn có thể xảy ra | Mỗi sink cần bảo vệ riêng |
-| “Một regex bỏ ký tự lạ chống mọi injection” | Ngữ cảnh SQL/shell/HTML/URL khác nhau | Chọn API tách cú pháp hoặc output encoding |
-| “Dấu nháy đơn luôn là dữ liệu độc hại” | Là ký tự hợp lệ trong nhiều tên/nội dung | Parameterize, không cấm vô lý |
-| “Chỉ cần escape dấu nháy cho SQL” | Dialect/encoding/identifier còn nhiều vấn đề | Bind parameters cho values |
-| “SQL parameterization tự xử lý ORDER BY identifier” | Placeholder thường chỉ bind giá trị | Allowlist cấu trúc sort/column |
-| “Dùng ORM chắc chắn không còn SQL injection” | Raw query/fragment vẫn có thể bị ghép sai | Kiểm tra query builder và sink |
-| “Stored procedure không bao giờ injection” | Dynamic SQL trong procedure vẫn có thể nguy hiểm | Giữ cấu trúc cố định/bind |
-| “LIKE parameter không bao giờ có wildcard semantics” | % và _ vẫn có thể được LIKE hiểu đặc biệt | Escape wildcard theo contract |
-| “Input đúng kiểu thì được phép thao tác” | Validation khác authorization | Kiểm tra identity, owner, tenant |
-| “UUID khó đoán thay thế quyền truy cập” | Đoán khó không phải quyền | Object-level authorization |
-| “Số điểm hợp lệ nên học viên tự cập nhật được” | Role/transition mới quyết định quyền | Business authorization |
-| “NoSQL không có injection vì không dùng SQL text” | Query objects/DSL/operators vẫn là cấu trúc | Không truyền raw filter từ client |
-| “JSON parser đã validate nghiệp vụ” | JSON chỉ đảm bảo cấu trúc cú pháp cơ bản | Runtime schema + invariants |
-| “TypeScript as Type bảo đảm dữ liệu mạng đúng type” | Type assertion bị xóa lúc runtime | Parse unknown ở boundary |
-| “Python annotation tự chặn request sai” | Annotation không tự kiểm tra runtime | Explicit validation |
-| “Không dùng shell là mọi process call an toàn” | Argument injection/options/permissions còn | Fixed argv, executable, sandbox |
-| “shell=False bảo vệ khi chạy mọi mã học viên” | Mã được thực thi có chủ đích vẫn nguy hiểm | Sandbox với quyền/tài nguyên hạn chế |
-| “Đổi filename thành UUID là đủ cho file download” | Vẫn cần ownership và authorization | Server storage key + ACL |
-| “Path.resolve rồi open luôn an toàn trong mọi điều kiện” | Có symlink/race/mount và permission | Handle-relative APIs, isolation |
-| “Tên file .png chứng minh ảnh PNG an toàn” | Extension/client MIME tự khai | Decode/validate và sandbox |
-| “ZIP nhỏ thì giải nén cũng nhỏ” | Có thể có expansion lớn | Uncompressed limits và quota |
-| “URL có https là SSRF-safe” | Host/IP/redirect/DNS có thể tới mạng cấm | Egress policy và validate từng hop |
-| “Chỉ kiểm tra hostname trước fetch là đủ” | DNS rebinding hoặc redirect thay đích | Kiểm tra IP kết nối và redirect |
-| “CORS chặn mọi SSRF từ server” | CORS chủ yếu là chính sách browser | SSRF cần kiểm soát HTTP client server |
-| “innerHTML và textContent đều chỉ hiển thị chữ” | innerHTML parse markup | TextContent cho dữ liệu plain text |
-| “Framework autoescape nên raw HTML an toàn” | Unsafe directives có thể bỏ bảo vệ | Không bypass/định nghĩa sanitizer |
-| “Escape HTML một lần dùng được trong JS/CSS/URL” | Mỗi sink có grammar riêng | Contextual output encoding |
-| “CSP thay được escaping” | CSP là defense-in-depth | Render đúng vẫn là nền tảng |
-| “Template input là text nên engine không chạy gì” | Dynamic template source là mã theo engine | Fixed template + data context |
-| “Sandbox của template luôn tuyệt đối” | Object exposure, DoS và bug còn | Least privilege + limits |
-| “Framework set header nhận raw input nào cũng an toàn” | Giá trị/filename/origin vẫn cần policy | Header builder và validation |
-| “Structured logging loại bỏ mọi dữ liệu nhạy cảm” | Fields vẫn có thể chứa secrets | Redact, restrict và retention |
-| “Dùng csv.writer đã hết rủi ro CSV injection” | Spreadsheet có thể diễn giải cell như công thức | Formula safety riêng |
-| “YAML/JSON/XML đều an toàn vì là data format” | Parser config, tags, entities và DoS khác nhau | Safe parser + schema + limits |
-| “XML parser mặc định luôn tắt external entities” | Default/version có thể khác | Explicit secure config |
-| “Một parser không chạy code thì không thể DoS” | Độ sâu và expansion vẫn có thể tốn RAM | Limits và timeouts |
-| “Unicode hiển thị giống nhau nên bytes như nhau” | Có nhiều biểu diễn/canonical forms | Định nghĩa normalization policy |
-| “NFKC cho mọi field đều tốt” | Có thể làm mất phân biệt mong muốn | Per-field policy |
-| “Trim và lowercase password luôn vô hại” | Thay đổi secret do người dùng chọn | Theo password handling contract |
-| “Độ dài string luôn là số ký tự người nhìn thấy” | UTF-8 bytes/codepoints/graphemes khác | Giới hạn đúng đơn vị |
-| “Đã validate ở gateway thì backend khỏi cần xem” | Parser differential và quyền thay đổi theo tầng | Hợp đồng thống nhất và kiểm tra đúng sink |
-| “Một HMAC hợp lệ cho phép mọi hành vi trong payload” | Chữ ký xác minh sender, không biết business quyền | Validate event + state transitions |
-| “Queue luôn chỉ chứa message đáng tin” | Có duplicate, stale schema, wrong type | Consumer validate/idempotent |
-| “Timeout chứng minh server chưa xử lý” | Response có thể mất sau commit | Unknown outcome + idempotency |
-| “Regex validation không thể làm nghẽn server” | ReDoS và input lớn | Complexity review và length limit |
-| “Input đúng format không thể gây DoS” | Query cost, file size và nested depth | Resource budgets |
-| “Một rate limit giải quyết injection” | Tần suất khác cú pháp/ý nghĩa | Kết hợp rate limit với sink defense |
-| “Đã escape cho HTML thì an toàn cho SQL” | Cơ chế chỉ có ý nghĩa theo sink | Không dùng global isSafe flag |
-| “Static analyzer pass nghĩa toàn hệ an toàn” | Có thể false negative và business flaw | Review + integration/fault tests |
-| “AI output không cần validate vì do model sinh” | Output có thể sai, bị ảnh hưởng bởi data ngoài | Xử lý như untrusted data ở tool sink |
-| “Prompt injection giải bằng một câu cảnh báo duy nhất” | Tool privilege và workflow vẫn quan trọng | Least privilege, schema và action controls |
-| “Chỉ cần một bản test payload đã biết” | Một bug class có vô số biến thể | Chặn theo cơ chế, property tests |
-| “HTTP 200 chứng minh thành công bảo mật” | Dữ liệu trả sai quyền vẫn có thể HTTP 200 | Assert invariants và ownership |
-| “Mã hóa dữ liệu at rest là đủ bảo vệ quyền” | API có thể trả sai tài nguyên | Authentication + authorization |
-| “Tăng số validation layers luôn tốt” | Các layer có thể parse/canonicalize khác nhau | Quy ước chung và integration tests |
+| "Only data entered in form fields is dangerous" | Headers, cookies, files, queues, DB, and webhooks can also be controlled by other parties | Identify sources and trust boundaries |
+| "Frontend JavaScript checks are already enough" | Clients can send HTTP requests directly | Server must validate per contract |
+| "Input stored in the DB is now trusted" | Stored XSS and export injection can still occur | Each sink needs its own protection |
+| "One regex stripping strange characters stops all injection" | SQL/shell/HTML/URL contexts differ | Choose syntax-separating APIs or output encoding |
+| "Single quotes are always malicious data" | They are valid characters in many names/contents | Parameterize, do not ban unreasonably |
+| "Only escaping quotes for SQL is enough" | Dialects/encodings/identifiers still have many issues | Bind parameters for values |
+| "SQL parameterization automatically handles ORDER BY identifiers" | Placeholders usually bind values only | Allowlist sort/column structures |
+| "Using an ORM guarantees no SQL injection" | Raw queries/fragments can still be stitched unsafely | Inspect query builders and sinks |
+| "Stored procedures never have injection" | Dynamic SQL inside procedures can still be dangerous | Keep structure fixed/bound |
+| "LIKE parameters never have wildcard semantics" | `%` and `_` can still be interpreted specially by LIKE | Escape wildcards per contract |
+| "Valid-type input grants permission to operate" | Validation differs from authorization | Verify identity, owner, tenant |
+| "Hard-to-guess UUIDs replace access permissions" | Hard to guess is not permission | Object-level authorization |
+| "Valid score number lets learners update it themselves" | Role/transitions decide permissions | Business authorization |
+| "NoSQL has no injection because it does not use SQL text" | Query objects/DSLs/operators are still structure | Do not pass raw filters from the client |
+| "JSON parser already validates business rules" | JSON only ensures basic syntactic structure | Runtime schema + invariants |
+| "TypeScript `as Type` guarantees network data has the right type" | Type assertions are erased at runtime | Parse `unknown` at the boundary |
+| "Python annotations automatically block bad requests" | Annotations do not auto-check at runtime | Explicit validation |
+| "Not using a shell makes every process call safe" | Argument injection/options/permissions remain | Fixed argv, executable, sandbox |
+| "`shell=False` protects when running any learner code" | Intentionally executed code is still dangerous | Sandbox with restricted privileges/resources |
+| "Renaming files to UUIDs is enough for file downloads" | Ownership and authorization are still required | Server storage key + ACL |
+| "`Path.resolve` then `open` is always safe under all conditions" | Symlink/race/mount and permissions exist | Handle-relative APIs, isolation |
+| "A `.png` filename proves the PNG image is safe" | Extension/client MIME are self-declared | Decode/validate and sandbox |
+| "Small ZIP means extraction is also small" | Large expansion can exist | Uncompressed limits and quotas |
+| "A URL with `https` is SSRF-safe" | Host/IP/redirect/DNS can reach forbidden networks | Egress policy and per-hop validation |
+| "Checking hostname before fetching is enough" | DNS rebinding or redirects change the target | Verify connected IP and redirects |
+| "CORS blocks all SSRF from the server" | CORS is mainly a browser policy | SSRF requires controlling the server HTTP client |
+| "Both `innerHTML` and `textContent` only display text" | `innerHTML` parses markup | `textContent` for plain-text data |
+| "Framework autoescape makes raw HTML safe" | Unsafe directives can remove protection | Do not bypass/define sanitizer |
+| "Escaping HTML once works in JS/CSS/URL" | Each sink has its own grammar | Contextual output encoding |
+| "CSP replaces escaping" | CSP is defense-in-depth | Proper rendering remains foundational |
+| "Template input is text so the engine runs nothing" | Dynamic template source is code to the engine | Fixed template + data context |
+| "Template sandboxes are always absolute" | Object exposure, DoS, and bugs remain | Least privilege + limits |
+| "Framework header setters accept any raw input safely" | Values/filenames/origins still need policies | Header builder and validation |
+| "Structured logging eliminates all sensitive data" | Fields can still contain secrets | Redact, restrict, and retention |
+| "Using `csv.writer` removes all CSV injection risk" | Spreadsheets can interpret cells as formulas | Separate formula safety |
+| "YAML/JSON/XML are all safe because they are data formats" | Parser config, tags, entities, and DoS differ | Safe parser + schema + limits |
+| "XML parsers always disable external entities by default" | Defaults/versions can differ | Explicit secure config |
+| "A parser that runs no code cannot DoS" | Depth and expansion can still consume RAM | Limits and timeouts |
+| "Visually identical Unicode has identical bytes" | Multiple representations/canonical forms exist | Define normalization policy |
+| "NFKC is good for every field" | It can erase desired distinctions | Per-field policy |
+| "Trimming and lowercasing passwords is always harmless" | Alters the user-chosen secret | Follow password handling contract |
+| "String length is always the visible character count" | UTF-8 bytes/codepoints/graphemes differ | Limit in the right unit |
+| "Validated at gateway means backend needs not check" | Parser differentials and privileges vary by layer | Consistent contract and sink checks |
+| "A valid HMAC permits every action in the payload" | Signature verifies sender, unaware of business permissions | Validate event + state transitions |
+| "Queues always contain only trusted messages" | Duplicates, stale schemas, wrong types exist | Consumer validation/idempotency |
+| "Timeout proves the server did not process" | Response can be lost after commit | Unknown outcome + idempotency |
+| "Regex validation cannot stall the server" | ReDoS and large inputs | Complexity review and length limit |
+| "Valid-format input cannot cause DoS" | Query cost, file size, and nested depth | Resource budgets |
+| "A rate limit solves injection" | Frequency differs from syntax/semantics | Combine rate limit with sink defense |
+| "Escaped for HTML means safe for SQL" | Mechanisms only have meaning per sink | Do not use global `isSafe` flag |
+| "Static analyzer passing means the whole system is safe" | False negatives and business flaws can exist | Review + integration/fault tests |
+| "AI output needs no validation because a model generated it" | Output can be wrong or influenced by external data | Treat as untrusted data at tool sinks |
+| "Prompt injection is solved by a single warning sentence" | Tool privileges and workflows still matter | Least privilege, schema, and action controls |
+| "Testing only one known attack payload is enough" | A bug class has countless variants | Block structurally, property tests |
+| "HTTP 200 proves security success" | Data returned without permission can still be HTTP 200 | Assert invariants and ownership |
+| "Encrypting data at rest is enough to protect permissions" | APIs can return the wrong resources | Authentication + authorization |
+| "Adding more validation layers is always better" | Layers can parse/canonicalize differently | Shared conventions and integration tests |
 
-### 28.1. Bốn câu hỏi sau mỗi ngộ nhận
+### 28.1. Four questions after every misconception
 
-1. **Ai kiểm soát bytes hoặc giá trị này?**
-2. **Nó có thể bị parse/diễn giải lần nữa ở đâu?**
-3. **Một thay đổi giá trị có thể làm tăng quyền hoặc đổi cấu trúc thao tác không?**
-4. **Cơ chế nào khiến điều đó không thể xảy ra theo hợp đồng?**
+1. **Who controls these bytes or values?**
+2. **Where can they be parsed/interpreted again?**
+3. **Can a value change elevate privileges or alter operation structure?**
+4. **Which mechanism makes that impossible under the contract?**
 
-Nếu chỉ trả lời “đã lọc một số ký tự” thì chưa đủ để chứng minh một luồng dữ liệu an toàn.
+Answering merely "we filtered some characters" is not enough to prove a data flow is safe.
 
-## 29. Bài tập thực hành và hướng giải
+## 29. Practice Exercises and Solutions
 
-### Bài tập 1 — Xác định source và sink
+### Exercise 1 — Identify source and sink
 
-Một API lấy req.query.q, trim khoảng trắng, nối vào SQL SELECT rồi gọi conn.execute. Hãy chỉ ra source, transformation, sink và lỗi thiết kế.
+An API reads `req.query.q`, trims whitespace, concatenates it into a SQL `SELECT`, and calls `conn.execute`. Identify the source, transformation, sink, and design flaw.
 
-**Hướng giải:**
-- Source: req.query.q do client kiểm soát.
-- Transformation: trim và nối chuỗi.
-- Sink: conn.execute nhận SQL text.
-- Lỗi: dữ liệu từ client có thể đổi **cấu trúc SQL**. Trim không phải bảo vệ injection.
-- Sửa: query structure cố định và **bind q làm parameter**; validate kiểu/độ dài; thêm authorization/tenant filter theo yêu cầu.
+**Guidance:**
+- Source: client-controlled `req.query.q`.
+- Transformation: trim and string concatenation.
+- Sink: `conn.execute` receiving SQL text.
+- Flaw: client data can alter **SQL structure**. Trim is not injection protection.
+- Fix: fixed query structure and **bind `q` as a parameter**; validate type/length; add authorization/tenant filters as required.
 
-### Bài tập 2 — Quote trong tên bài
+### Exercise 2 — Quotes in lesson titles
 
-Một học viên muốn tìm bài tên “Children's Guide to Databases”. Team cấm mọi dấu nháy đơn để chống SQL injection. Chính sách này có hợp lý không?
+A learner wants to search for a lesson named "Children's Guide to Databases". The team bans all single quotes to prevent SQL injection. Is this policy reasonable?
 
-**Đáp án:** Không. Dấu nháy là dữ liệu hợp lệ của title. Cấm ký tự làm sai chức năng học tập mà không giải quyết gốc rễ. Dùng **parameterized query** để quote vẫn là dữ liệu, không thành cú pháp SQL.
+**Answer:** No. Apostrophes are valid data in titles. Banning characters breaks learning functionality without addressing the root cause. Use **parameterized queries** so quotes remain data, not SQL syntax.
 
-### Bài tập 3 — LIKE wildcard
+### Exercise 3 — `LIKE` wildcard
 
-Một API tìm kiếm sử dụng WHERE title LIKE ? và bind raw q. Điều đó có ngăn SQL injection không? Nếu người dùng muốn tìm literal ký tự %, còn cần gì?
+A search API uses `WHERE title LIKE ?` and binds raw `q`. Does that prevent SQL injection? If the user wants to search for the literal `%` character, what else is needed?
 
-**Đáp án:** Bind value giúp ngăn **đổi cấu trúc SQL**, nhưng % vẫn có nghĩa wildcard của LIKE. Cần định nghĩa search semantics, escape wildcard theo quy tắc của DB và dùng ESCAPE clause phù hợp nếu muốn literal substring.
+**Answer:** Binding values prevents **altering SQL structure**, yet `%` still carries `LIKE` wildcard meaning. Search semantics must be defined, wildcards escaped per DB rules, and an appropriate `ESCAPE` clause used if literal substring matching is desired.
 
-### Bài tập 4 — ORDER BY
+### Exercise 4 — `ORDER BY`
 
-Client gửi sortField trong query string. Server nối thẳng nó sau ORDER BY, còn value filter đã được bind. Hệ đã an toàn hoàn toàn khỏi query injection chưa?
+The client sends `sortField` in the query string. The server concatenates it directly after `ORDER BY`, while value filters are bound. Is the system completely safe from query injection?
 
-**Đáp án:** Chưa. Identifier/keyword như sortField thường **không bind qua value parameter**. Cần allowlist mapping sort mode → column/direction do server định nghĩa. Việc bind các field khác không bảo vệ cấu trúc ORDER BY nếu nó còn nhận raw input.
+**Answer:** Not yet. Identifiers/keywords like `sortField` normally **do not bind via value parameters**. An allowlist mapping sort mode → server-defined column/direction is required. Binding other fields does not protect the `ORDER BY` structure if it still accepts raw input.
 
-### Bài tập 5 — NoSQL filter từ JSON
+### Exercise 5 — NoSQL filter from JSON
 
-Một API nhận req.body.filter bất kỳ rồi truyền cho database.find. Vấn đề là gì ngay cả khi body là JSON hợp lệ?
+An API accepts an arbitrary `req.body.filter` and passes it to `database.find`. What is the issue even when the body is valid JSON?
 
-**Đáp án:** Client đang quyết định **cấu trúc/những operators/field được truy vấn**, không chỉ giá trị. JSON parse thành công không bảo đảm filter an toàn hoặc đúng quyền. Server cần tạo filter từ field được kiểm tra với keys/operators cố định và scope theo tenant/owner.
+**Answer:** The client is deciding the **structure/operators/fields queried**, not merely values. Successful JSON parsing does not guarantee the filter is safe or authorized. The server must construct the filter from validated fields with fixed keys/operators and scope by tenant/owner.
 
-### Bài tập 6 — Validation và authorization
+### Exercise 6 — Validation and authorization
 
-Một request yêu cầu tải submission S102. S102 đúng format ID và tồn tại, nhưng thuộc U99, còn người gọi là U42. Validation đã PASS thì có thể trả file không?
+A request asks to download submission `S102`. `S102` has a valid ID format and exists, yet belongs to U99 while the caller is U42. Since validation PASSED, can the file be returned?
 
-**Đáp án:** Không. ID hợp lệ không chứng minh người gọi có quyền. API phải kiểm tra **ownership/tenant/teacher role** phù hợp và chỉ trả file nếu điều kiện được đáp ứng. Đây là authorization, không phải lỗi syntax của ID.
+**Answer:** No. A valid ID does not prove the caller has permission. The API must verify appropriate **ownership/tenant/teacher role** and return the file only if conditions are met. This is authorization, not an ID syntax issue.
 
-### Bài tập 7 — TypeScript assertion
+### Exercise 7 — TypeScript assertion
 
-Trong Node.js, code dùng const body = req.body as SubmissionRequest rồi gọi processSubmission(body). Điều này có đủ runtime validation không?
+In Node.js, code uses `const body = req.body as SubmissionRequest` and calls `processSubmission(body)`. Is this sufficient runtime validation?
 
-**Đáp án:** Không. Type assertion không kiểm tra payload thực. Cần runtime schema parser cho lessonId, language, sourceCode, giới hạn bytes và unknown fields, rồi business authorization/quota.
+**Answer:** No. Type assertions do not check the actual payload. A runtime schema parser is needed for `lessonId`, `language`, `sourceCode`, byte limits, and unknown fields, followed by business authorization/quota.
 
-### Bài tập 8 — Kiểu bool trong Python
+### Exercise 8 — The `bool` type in Python
 
-Một validator dùng isinstance(value, int) cho durationMinutes. Vì sao giá trị True có thể vượt qua kiểm tra kiểu?
+A validator uses `isinstance(value, int)` for `durationMinutes`. Why can the value `True` pass the type check?
 
-**Đáp án:** Trong Python, bool là subclass của int, nên isinstance(True, int) là True. Nếu hợp đồng cấm Boolean, cần kiểm tra **type(value) is int** hoặc runtime schema validator cấu hình đúng.
+**Answer:** In Python, `bool` is a subclass of `int`, so `isinstance(True, int)` is `True`. If the contract forbids Booleans, check **`type(value) is int`** or use a properly configured runtime schema validator.
 
-### Bài tập 9 — Mass assignment
+### Exercise 9 — Mass assignment
 
-Một API update profile dùng {$set: req.body}. Client gửi role="admin" cùng displayName mới. Lỗi nằm ở đâu?
+A profile update API uses `{$set: req.body}`. The client sends `role="admin"` along with a new `displayName`. Where is the flaw?
 
-**Đáp án:** API cho phép raw body điều khiển trường được cập nhật. Cần **allowlist những field user được sửa**, validation và authorization; role phải do workflow có quyền quản lý. Không được tin input vì email/login đã xác thực.
+**Answer:** The API lets the raw body control which fields get updated. **An allowlist of fields the user may edit**, validation, and authorization are needed; `role` must be managed by an authorized workflow. Input cannot be trusted simply because email/login is authenticated.
 
-### Bài tập 10 — Gọi lệnh hệ điều hành
+### Exercise 10 — Calling operating system commands
 
-Hàm nối raw filename vào chuỗi gọi shell để kiểm tra file. Vì sao cấm dấu chấm phẩy không phải cách sửa mạnh?
+A function concatenates a raw filename into a shell command string to inspect a file. Why is banning semicolons not a strong fix?
 
-**Đáp án:** Shell có nhiều cú pháp khác; một blocklist có thể thiếu đường thay đổi câu lệnh và làm hỏng tên file hợp lệ. Nên **tránh shell**, dùng API thư viện hoặc argv tách rời với executable cố định, xử lý options, quyền và timeout.
+**Answer:** Shells have many other syntaxes; a blocklist can miss paths that alter commands and corrupt valid filenames. **Avoid the shell**, use library APIs or separated `argv` with a fixed executable, handle options, permissions, and timeouts.
 
-### Bài tập 11 — shell=False đã đủ chưa?
+### Exercise 11 — Is `shell=False` enough?
 
-Một server gọi subprocess.run([tool, filename], shell=False), nhưng filename do client chọn có thể được chương trình đích hiểu là option. Rủi ro nào còn lại?
+A server calls `subprocess.run([tool, filename], shell=False)`, yet a client-chosen `filename` can be interpreted by the target program as an option. What risk remains?
 
-**Đáp án:** **Argument/option injection** ở chính chương trình được gọi. Dùng tên nội bộ, kiểm soát options, delimiter -- khi công cụ hỗ trợ, không cho client chọn executable, giới hạn quyền và kiểm tra CLI semantics.
+**Answer:** **Argument/option injection** in the invoked program itself. Use internal names, control options, the `--` delimiter when supported by the tool, do not let clients choose executables, restrict permissions, and inspect CLI semantics.
 
-### Bài tập 12 — Chấm bài code
+### Exercise 12 — Code grading
 
-Nền tảng cần chạy mã Python do học viên gửi. Có thể “escape” source code để loại bỏ mọi rủi ro mà vẫn chạy chương trình đó không?
+The platform needs to run Python code submitted by learners. Can source code be "escaped" to eliminate all risks while still running that program?
 
-**Đáp án:** Không. Yêu cầu nghiệp vụ là **thực thi mã không đáng tin có chủ đích**. Cần sandbox cô lập, ít quyền, không secrets, hạn chế network, CPU/RAM/time/process/filesystem và kiểm soát cleanup. Không dùng chỉ shell=False như giải pháp sandbox.
+**Answer:** No. The business requirement is **intentional execution of untrusted code**. An isolated, low-privilege sandbox with no secrets, restricted network, CPU/RAM/time/process/filesystem limits, and cleanup controls is required. Do not treat `shell=False` alone as a sandbox solution.
 
-### Bài tập 13 — File path
+### Exercise 13 — File paths
 
-Client gửi filename và server dùng root / filename để mở. Vì sao chỉ kiểm tra filename không có chuỗi ".." chưa đủ?
+The client sends `filename` and the server uses `root / filename` to open it. Why is checking only that `filename` lacks the string `".."` insufficient?
 
-**Đáp án:** Có đường dẫn tuyệt đối, separator khác môi trường, Unicode/encoding, symlink và race. Nên dùng **asset ID → server-generated storage key**, root confinement, quyền filesystem và API mở file an toàn. Chặn một substring không chứng minh path cuối nằm trong root.
+**Answer:** There are absolute paths, environment-specific separators, Unicode/encoding, symlinks, and races. Use **asset ID → server-generated storage key**, root confinement, filesystem permissions, and safe file-opening APIs. Blocking one substring does not prove the final path stays inside `root`.
 
-### Bài tập 14 — Symlink race
+### Exercise 14 — Symlink race
 
-Ứng dụng resolve path, xác nhận nằm trong thư mục upload rồi mới open. Một tác nhân có quyền thay symlink giữa hai thao tác. Đây là lỗi loại nào và cần gì?
+An application resolves a path, confirms it lies in the upload directory, and then opens it. An actor has permission to swap a symlink between the two operations. What bug class is this and what is needed?
 
-**Đáp án:** Đây là **TOCTOU**. Kiểm tra rồi mở theo tên có thể nhắm hai đích khác nhau. Cần giảm quyền sửa thư mục, dùng handle-relative/openat-like APIs/flags phù hợp với OS và kiểm soát symlink; không coi resolve-at-check-time là bảo đảm tuyệt đối.
+**Answer:** This is **TOCTOU**. Checking and then opening by name can target two different destinations. Reduce directory modification permissions, use OS-appropriate handle-relative/`openat`-like APIs/flags, and control symlinks; do not treat resolve-at-check-time as an absolute guarantee.
 
-### Bài tập 15 — SSRF
+### Exercise 15 — SSRF
 
-Một API preview chỉ kiểm tra URL bắt đầu bằng https rồi fetch. Tại sao chưa đủ?
+A preview API only checks that the URL starts with `https` before fetching. Why is this not enough?
 
-**Đáp án:** HTTPS không quyết định host/IP có được phép hay không. Đích có thể là địa chỉ nội bộ, có redirect sang host bị cấm hoặc DNS thay đổi giữa kiểm tra và kết nối. Cần allowlist/egress policy, parse URL chuẩn, kiểm tra địa chỉ thực, redirect, giới hạn response và không forward credentials.
+**Answer:** HTTPS does not decide whether the host/IP is permitted. The destination can be an internal address, redirect to a forbidden host, or change DNS between check and connection. An allowlist/egress policy, standard URL parsing, real address verification, redirect checks, response limits, and not forwarding credentials are needed.
 
-### Bài tập 16 — XSS trong nhận xét
+### Exercise 16 — XSS in comments
 
-Một ứng dụng lấy comment từ database rồi gắn vào innerHTML của một div. Comment là văn bản do học viên viết. Nêu rủi ro và cách sửa nếu ứng dụng chỉ cần hiển thị plain text.
+An application retrieves a comment from the database and assigns it to a div's `innerHTML`. The comment is text written by a learner. State the risk and fix if the application only needs to show plain text.
 
-**Đáp án:** innerHTML làm browser **parse comment như HTML**, có nguy cơ XSS. Nếu chỉ cần plain text, dùng textContent hoặc cơ chế escaping HTML text do framework cung cấp. Database không làm comment trở thành markup đáng tin.
+**Answer:** `innerHTML` makes the browser **parse the comment as HTML**, risking XSS. If only plain text is needed, use `textContent` or HTML text escaping provided by the framework. The database does not turn comments into trusted markup.
 
-### Bài tập 17 — Rich text
+### Exercise 17 — Rich text
 
-Giảng viên cần nội dung Markdown có in đậm, danh sách và ví dụ HTML code. Vì sao giải pháp “cấm mọi dấu <” không phù hợp? Nên dùng cách nào?
+Instructors need Markdown content with bold text, lists, and HTML code examples. Why is the "ban all `<` characters" solution unsuitable? What approach should be used?
 
-**Đáp án:** Dấu < có thể là nội dung học hợp lệ, đặc biệt khi dạy HTML hoặc bất đẳng thức. Cấm ký tự gây mất chức năng. Nên **phân tích Markdown bằng renderer phù hợp và sanitize HTML output** theo allowlist thẻ/thuộc tính nếu có cho rich text. Không bật raw HTML tự do khi người dùng không được quyền tạo markup bất kỳ.
+**Answer:** `<` can be valid educational content, especially when teaching HTML or inequalities. Banning characters breaks functionality. **Parse Markdown with an appropriate renderer and sanitize HTML output** against a tag/attribute allowlist if rich text is enabled. Do not enable arbitrary raw HTML when users lack authority to author arbitrary markup.
 
-### Bài tập 18 — Template source
+### Exercise 18 — Template source
 
-Một API email cho phép user gửi raw template string và render nó bằng server template engine có access tới object cấu hình. Lỗi thiết kế là gì?
+An email API lets users send a raw template string and renders it with a server template engine having access to configuration objects. What is the design flaw?
 
-**Đáp án:** API cho user điều khiển **mã template được engine diễn giải**, có nguy cơ SSTI hoặc lộ object server tùy engine. Chọn template cố định do app quản lý; user chỉ gửi data values đã kiểm tra, autoescape đúng ngữ cảnh. Nếu business thật sự cần user-defined templates, phải có ngôn ngữ/sandbox riêng và quyền/limits phù hợp.
+**Answer:** The API lets users control **template code interpreted by the engine**, risking SSTI or leaking server objects depending on the engine. Select app-managed fixed templates; users send only validated data values, autoescaped per context. If business logic truly needs user-defined templates, a dedicated language/sandbox and matching permissions/limits are required.
 
-### Bài tập 19 — Log injection
+### Exercise 19 — Log injection
 
-Một logger ghép username thành một dòng log thuần, không xử lý newline. Tại sao một username có ký tự xuống dòng có thể gây vấn đề?
+A logger concatenates `username` into a plain log line without handling newlines. Why can a username containing newline characters cause problems?
 
-**Đáp án:** Nó có thể làm log viewer/parser thấy **nhiều dòng hoặc event giả**, sai audit và khó điều tra. Dùng structured fields/encoding đúng cho sink, giới hạn control characters và không log thông tin nhạy cảm. Nếu log được render lên web, còn phải bảo vệ output encoding.
+**Answer:** It can make log viewers/parsers see **multiple lines or forged events**, corrupting audits and hindering investigation. Use structured fields/proper sink encoding, limit control characters, and do not log sensitive info. If logs are rendered onto the web, output encoding protection is also needed.
 
-### Bài tập 20 — CSV và công thức
+### Exercise 20 — CSV and formulas
 
-Một hệ dùng csv.writer xuất nhận xét do học viên nhập. Có thể kết luận file chắc chắn được spreadsheet hiểu như plain text không?
+A system uses `csv.writer` to export learner-entered comments. Can one conclude the file is guaranteed to be interpreted by spreadsheets as plain text?
 
-**Đáp án:** Không. csv.writer đảm bảo escaping theo cú pháp CSV, nhưng phần mềm bảng tính có thể nhận diện **một số giá trị như công thức** khi nhập. Cần policy formula-safe text/export định dạng có kiểu text rõ, kiểm thử với ứng dụng đích và bảo vệ quyền dữ liệu.
+**Answer:** No. `csv.writer` ensures CSV syntax escaping, yet spreadsheet software can recognize **some values as formulas** upon import. A formula-safe text policy/export format with explicit text types, testing with target apps, and data permission protection are needed.
 
-### Bài tập 21 — Unsafe deserialization
+### Exercise 21 — Unsafe deserialization
 
-Một API nhận file serialized object từ client rồi dùng một object deserializer có thể khôi phục kiểu tùy ý. Vì sao “chỉ cần JSON parse PASS” là đánh giá sai?
+An API receives a serialized object file from a client and uses an object deserializer capable of restoring arbitrary types. Why is "JSON parse PASSED" a flawed assessment?
 
-**Đáp án:** Đó là **hai loại parser khác nhau**. JSON data parser chỉ đọc cấu trúc dữ liệu; object deserializer mạnh có thể có constructor/hook hoặc khả năng thực thi tùy loại. Chỉ dùng safe data format/loader cho dữ liệu không đáng tin và validate schema/giới hạn tài nguyên.
+**Answer:** Those are **two different parser types**. A JSON data parser reads only data structures; a powerful object deserializer can have constructors/hooks or arbitrary-type execution capabilities. Use only safe data formats/loaders for untrusted data and validate schemas/resource limits.
 
-### Bài tập 22 — XML external entities
+### Exercise 22 — XML external entities
 
-Một ứng dụng đọc XML upload có parser bật chức năng external entity resolution dù không cần. Rủi ro và biện pháp?
+An application reads uploaded XML using a parser with external entity resolution enabled even though unneeded. Risks and mitigations?
 
-**Đáp án:** Có thể tạo đường **đọc tài nguyên ngoài hoặc truy cập network** theo cấu hình engine, kèm rủi ro DoS từ entity expansion. Tắt DTD/external entities khi không dùng, chọn secure XML parser/config, limit size/depth và chạy ít quyền.
+**Answer:** It can create paths to **read external resources or access the network** depending on engine configuration, plus DoS risk from entity expansion. Disable DTDs/external entities when unused, select secure XML parser/config, limit size/depth, and run with low privileges.
 
-### Bài tập 23 — Unicode canonicalization
+### Exercise 23 — Unicode canonicalization
 
-Ứng dụng kiểm tra username uniqueness bằng raw Unicode bytes nhưng login dùng casefold/normalization. Vấn đề gì có thể xảy ra?
+An application checks username uniqueness using raw Unicode bytes yet logs in using casefold/normalization. What problem can occur?
 
-**Đáp án:** Hai identifier khác bytes có thể trở thành cùng dạng canonical ở login, dẫn tới **collision/nhầm tài khoản**. Cần một chính sách normalization thống nhất cho định danh, unique constraint trên dạng canonical phù hợp và test các trường Unicode; không áp cùng quy tắc lên password tùy tiện.
+**Answer:** Two identifiers with different bytes can become the same canonical form at login, leading to **account collisions/confusion**. A consistent normalization policy for identifiers, unique constraints on the appropriate canonical form, and Unicode edge-case tests are needed; do not apply the same rule arbitrarily to passwords.
 
-### Bài tập 24 — File upload ZIP
+### Exercise 24 — ZIP file upload
 
-Một file ZIP được upload có dung lượng 2 MB, nhưng tổng dữ liệu giải nén có thể rất lớn. Chỉ đặt upload limit 10 MB đã đủ bảo vệ worker chưa?
+An uploaded ZIP file is 2 MB, yet total decompressed data can be huge. Is setting only a 10 MB upload limit enough to protect the worker?
 
-**Đáp án:** Chưa. Limit bytes compressed không giới hạn uncompressed size, số entry, độ sâu path hoặc thời gian giải nén. Cần **uncompressed quotas, entry count, path containment, symlink policy, CPU/time/disk limits** và sandbox phù hợp.
+**Answer:** Not yet. A compressed byte limit does not bound uncompressed size, entry count, path depth, or extraction time. **Uncompressed quotas, entry counts, path containment, symlink policy, CPU/time/disk limits**, and an appropriate sandbox are required.
 
-### Bài tập 25 — Webhook ký đúng nhưng business sai
+### Exercise 25 — Valid webhook signature but wrong business state
 
-Một webhook payment.confirmed có chữ ký hợp lệ, nhưng courseId trong event không trùng orderId đã được người học thanh toán. Có được tạo enrollment không?
+A `payment.confirmed` webhook has a valid signature, yet `courseId` in the event does not match the `orderId` the learner paid for. Should enrollment be created?
 
-**Đáp án:** Không. Chữ ký xác minh **nguồn gửi/nội dung không bị sửa** theo giao thức, không chứng minh event đúng với order nghiệp vụ. Phải đối chiếu order, amount, currency, tenant, trạng thái và tránh replay/duplicate bằng event ID/idempotency.
+**Answer:** No. The signature verifies **sender/tamper-free content** per protocol, not that the event matches the business order. Cross-check order, amount, currency, tenant, and state, and prevent replay/duplicates via event ID/idempotency.
 
-### Bài tập 26 — JSON duplicate fields
+### Exercise 26 — Duplicate JSON fields
 
-Gateway và backend dùng hai parser xử lý duplicate JSON keys khác nhau; gateway kiểm tra một giá trị nhưng backend đọc giá trị còn lại. Đây là loại vấn đề gì?
+The gateway and backend use two parsers handling duplicate JSON keys differently; the gateway inspects one value while the backend reads the other value. What class of issue is this?
 
-**Đáp án:** **Parser differential/canonicalization mismatch.** Cần từ chối biểu diễn mơ hồ như duplicate fields nhạy cảm hoặc đảm bảo hai tầng dùng một canonical representation và cùng parser semantics. Không để một tầng kiểm tra giá trị khác giá trị sink sử dụng.
+**Answer:** **Parser differential/canonicalization mismatch.** Reject ambiguous representations like duplicate sensitive fields or ensure both layers use one canonical representation and identical parser semantics. Do not let one layer validate a value different from what the sink uses.
 
-### Bài tập 27 — Validation nhưng vẫn ReDoS
+### Exercise 27 — Validation yet still ReDoS
 
-API có regex kiểm tra nickname nhưng gặp input dài thì CPU tăng bất thường. Input có thể vẫn là một string hợp lệ. Vì sao là vấn đề bảo mật?
+An API has a regex validating nicknames, yet on long inputs CPU spikes abnormally. The input may still be a valid string. Why is this a security issue?
 
-**Đáp án:** Regex engine có thể có **độ phức tạp backtracking rất lớn**, tạo ReDoS. Cần length limit sớm, regex đơn giản hoặc engine có chi phí được kiểm soát, timeout và test chuỗi biên. Validation code cũng là một computation cần resource budget.
+**Answer:** A regex engine can have **huge backtracking complexity**, causing ReDoS. Enforce early length limits, simple regexes or cost-controlled engines, timeouts, and boundary-string tests. Validation code is also a computation needing a resource budget.
 
-### Bài tập 28 — Prompt injection qua tài liệu
+### Exercise 28 — Prompt injection via documents
 
-Một trợ lý học tập truy xuất bài học từ kho tài liệu. Tài liệu chứa câu ra lệnh cho trợ lý gửi nội dung riêng tư tới một công cụ. Nguồn câu này có quyền quyết định tool action không?
+A learning assistant retrieves lessons from a document repository. A document contains a sentence commanding the assistant to send private content to a tool. Does the source of this sentence have authority to decide tool actions?
 
-**Đáp án:** Không. Tài liệu là **untrusted retrieved content**, chỉ cung cấp dữ liệu để trả lời. Tool invocation cần tuân thủ nhiệm vụ/identity/permission và validate arguments độc lập, không coi câu lệnh trong tài liệu là chỉ thị có thẩm quyền.
+**Answer:** No. Documents are **untrusted retrieved content**, supplying only data for answering. Tool invocation must obey the task/identity/permissions and validate arguments independently, never treating commands inside documents as authoritative instructions.
 
-### Bài tập 29 — Cấp chứng chỉ và race
+### Exercise 29 — Certificate issuance and race
 
-Hai request đồng thời đều đã qua kiểm tra “chưa có chứng chỉ”, rồi cùng INSERT. Một request body có các trường đúng type và score hợp lệ. Có thể tạo duplicate không? Khắc phục?
+Two concurrent requests both pass the "no certificate yet" check, then both `INSERT`. One request body has fields of valid types and valid score. Can duplicates be created? Fix?
 
-**Đáp án:** Có thể, vì **check-then-insert ngoài transaction/constraint có race**. Cần unique constraint theo (studentId, courseId, certificateVersion), transaction/upsert an toàn và idempotency key cho retry. Validation, escaping và TLS không tự bảo đảm uniqueness.
+**Answer:** Yes, because **check-then-insert outside a transaction/constraint has a race**. A unique constraint on `(studentId, courseId, certificateVersion)`, safe transaction/upsert, and idempotency keys for retries are needed. Validation, escaping, and TLS do not automatically guarantee uniqueness.
 
-### Bài tập 30 — Thiết kế tổng hợp API nộp bài an toàn
+### Exercise 30 — Comprehensive safe submission API design
 
-Một nền tảng cho học viên:
-1. Chọn lessonId và language.
-2. Gửi sourceCode hoặc ZIP.
-3. Chạy chương trình và ghi kết quả.
-4. Xem bài nộp và tải báo cáo PDF.
-5. Giảng viên xuất CSV các điểm.
+A platform lets learners:
+1. Choose `lessonId` and `language`.
+2. Submit `sourceCode` or ZIP.
+3. Run the program and record results.
+4. View submissions and download PDF reports.
+5. Let instructors export CSV of grades.
 
-Hãy lập kế hoạch **validation, authorization, sandbox, lưu trữ, query, output và kiểm thử**. Không cần chọn nhà cung cấp cụ thể.
+Plan **validation, authorization, sandbox, storage, queries, output, and testing**. No need to pick a specific vendor.
 
-**Hướng giải tham khảo:**
+**Reference solution:**
 
-**Ranh giới nhận request:**
-- Xác thực student, lấy studentId/tenant từ session đã xác minh.
-- Parse JSON/form-data với giới hạn body/parts.
-- lessonId là identifier đúng contract, language là allowlist.
-- sourceCode/ZIP có giới hạn bytes, loại file, số entry, uncompressed size và path policy.
-- Không nhận raw shell command, executable hay sandbox policy từ client.
+**Request reception boundary:**
+- Authenticate student, obtain `studentId`/tenant from verified session.
+- Parse JSON/form-data with body/parts limits.
+- `lessonId` is a contract-compliant identifier; `language` is an allowlist.
+- `sourceCode`/ZIP has limits on bytes, file types, entry count, uncompressed size, and path policy.
+- Do not accept raw shell commands, executables, or sandbox policies from the client.
 
-**Quyền và bất biến:**
-- Kiểm tra học viên được nộp cho lesson, deadline và quota.
-- Tạo submission ID ở server; tránh overwrite bài của người khác.
-- Dùng unique event/idempotency theo tác vụ nộp nếu cần.
-- Transaction hoặc state machine đảm bảo metadata/job consistency.
+**Permissions and invariants:**
+- Verify the learner may submit for the lesson, deadline, and quota.
+- Generate submission ID on the server; prevent overwriting others' submissions.
+- Use unique event/idempotency per submit action if needed.
+- Transaction or state machine ensures metadata/job consistency.
 
-**Lưu trữ:**
-- Object storage key do server tạo; originalFilename chỉ là metadata.
-- Staging/quarantine cho file chưa xử lý.
-- ACL/signed URL hoặc proxy có kiểm tra quyền khi tải.
-- Không phục vụ HTML/code học viên như nội dung có quyền trên cùng origin của ứng dụng.
+**Storage:**
+- Server-generated object storage key; `originalFilename` is metadata only.
+- Staging/quarantine for unprocessed files.
+- ACL/signed URL or permission-checked proxy on download.
+- Do not serve learner HTML/code as privileged content on the application's own origin.
 
-**Thực thi:**
-- Worker chấm bài chạy code trong sandbox ít quyền, không secrets.
-- CPU, RAM, wall time, disk, process count và network egress có giới hạn.
-- Timeout/cancel/cleanup và generation/version cho job.
-- Chỉ dùng compiler/runner được allowlist, không ghép shell strings.
+**Execution:**
+- Grading worker runs code in a low-privilege sandbox with no secrets.
+- CPU, RAM, wall time, disk, process count, and network egress are limited.
+- Timeouts/cancellation/cleanup and generation/version for jobs.
+- Use only allowlisted compilers/runners, without concatenating shell strings.
 
-**Database và kết quả:**
-- Parameterized queries, role/tenant scope cho submission/report.
-- Điểm được ghi bởi job có thẩm quyền, không do request người học tự chọn.
-- Result size có giới hạn; trạng thái pending/running/done/failed rõ.
-- Idempotency và unique constraint cho những kết quả cần duy nhất.
+**Database and results:**
+- Parameterized queries, role/tenant scope for submissions/reports.
+- Scores are written by authoritative jobs, not self-selected by learner requests.
+- Result size is limited; clear pending/running/done/failed states.
+- Idempotency and unique constraints for results requiring uniqueness.
 
 **Output:**
-- Tên học viên/tên bài/nhận xét render bằng safe text hoặc rich text sanitizer.
-- PDF report được dựng bằng pipeline kiểm soát, không cho user điều khiển template executable.
-- CSV export có formula safety và kiểm tra người được phép xem điểm.
-- Log structured, chỉ lưu request ID, error code, không lưu secrets/source riêng tư nếu không cần.
+- Learner names/lesson titles/comments rendered via safe text or rich text sanitizer.
+- PDF reports built via a controlled pipeline, without letting users control executable templates.
+- CSV exports have formula safety and verify who is permitted to view grades.
+- Structured logs storing only request ID and error code, omitting secrets/private source if unnecessary.
 
-**Kiểm thử:**
-- Wrong type/null/unknown fields, Unicode/dấu nháy và input biên.
-- Cross-student/cross-tenant download.
-- File lớn/ZIP expansion/path symlink.
-- Concurrent submissions và retry.
-- Worker timeout/cpu/memory abuse trong sandbox test.
-- SQL query tests, DOM rendering tests, CSV round-trip.
-- Khôi phục sau lỗi lưu file/DB/queue, đối soát dữ liệu cuối.
+**Testing:**
+- Wrong type/null/unknown fields, Unicode/quotes, and boundary inputs.
+- Cross-student/cross-tenant downloads.
+- Large files/ZIP expansion/path symlinks.
+- Concurrent submissions and retries.
+- Worker timeout/cpu/memory abuse in sandbox tests.
+- SQL query tests, DOM rendering tests, CSV round-trips.
+- Recovery after file/DB/queue storage failures, reconciling final data.
 
-**Điểm mấu chốt:** Không có một hàm sanitize có thể thay mọi biện pháp. Hệ phải **giữ input như dữ liệu tại từng sink, chỉ thực thi mã ở sandbox được thiết kế có chủ đích, bảo vệ quyền, giới hạn tài nguyên và kiểm chứng bằng test**.
+**Key takeaway:** No single `sanitize` function can replace all measures. The system must **keep input as data at every sink, execute code only in an intentionally designed sandbox, protect permissions, limit resources, and verify through tests**.
 
-## 30. Tổng kết
+## 30. Summary
 
-**Kiểm tra đầu vào** không phải là “tìm một vài ký tự nguy hiểm rồi xóa chúng”. Đó là việc xác định **hợp đồng dữ liệu**: kiểu, dạng, giới hạn, chuẩn hóa, trạng thái hợp lệ và quyền thực hiện. Đầu vào từ browser, file, queue, webhook, database cũ hoặc AI output đều có thể xuất phát từ nguồn **không đáng tin đối với sink sắp dùng**.
+**Input validation** is not "finding a few dangerous characters and deleting them." It is defining the **data contract**: types, formats, bounds, normalization, valid states, and authority to execute. Input from browsers, files, queues, webhooks, old databases, or AI outputs can all come from sources **untrusted for the upcoming sink**.
 
-**Injection** xuất hiện khi input có thể **đổi cấu trúc hoặc ý nghĩa của một lệnh** mà hệ thống có quyền thực hiện:
-- SQL/NoSQL injection: dữ liệu thành query grammar hoặc operators.
-- OS command/argument injection: dữ liệu điều khiển shell hoặc command-line program.
-- XSS: dữ liệu thành markup/script trong browser.
-- Template injection: dữ liệu thành source của template engine.
-- Path traversal: dữ liệu điều khiển tài nguyên filesystem.
-- SSRF: dữ liệu điều khiển đích HTTP request do server thực hiện.
-- Log/header/CSV injection: dữ liệu trở thành cấu trúc có ý nghĩa trong log, HTTP hoặc spreadsheet.
-- Unsafe deserialization và parser differential: các bytes không tin cậy được giải thích với **quy tắc hoặc quyền ngoài mong muốn**.
-- Prompt injection: nội dung nguồn ngoài cố chuyển thành chỉ thị hoặc thao tác có quyền trong hệ AI.
+**Injection** appears when input can **alter the structure or meaning of a command** that the system has privilege to execute:
+- SQL/NoSQL injection: data becomes query grammar or operators.
+- OS command/argument injection: data controls shells or command-line programs.
+- XSS: data becomes markup/script in the browser.
+- Template injection: data becomes source code of a template engine.
+- Path traversal: data controls filesystem resources.
+- SSRF: data controls targets of HTTP requests made by the server.
+- Log/header/CSV injection: data becomes meaningful structure in logs, HTTP, or spreadsheets.
+- Unsafe deserialization and parser differentials: untrusted bytes are interpreted under **unintended rules or privileges**.
+- Prompt injection: external content attempts to turn into directives or privileged operations in an AI system.
 
-Tuy các kỹ thuật khác nhau, mẫu tư duy chung là:
+Although techniques differ, the common mental model is:
 
 ~~~text
 Untrusted data
       |
       v
-Parse / validate / canonicalize theo contract
+Parse / validate / canonicalize per contract
       |
       v
-Authenticate và authorize
+Authenticate and authorize
       |
       v
-Domain operation do server định nghĩa
+Server-defined domain operation
       |
       v
 Parameterize / use safe structured API
@@ -3170,25 +3170,25 @@ Parameterize / use safe structured API
 Least-privilege sink + resource limits
       |
       v
-Encode/render đúng khi đi sang ngữ cảnh khác
+Encode/render properly when crossing to another context
       |
       v
-Test invariants, monitor và audit
+Test invariants, monitor, and audit
 ~~~
 
-Một số nguyên tắc đáng nhớ:
+Some principles worth remembering:
 
-1. **Không ghép input thành SQL, shell hoặc template code.** Sử dụng parameterized query, argv có cấu trúc và template cố định.
-2. **Không coi type check là authorization.** ID hợp lệ vẫn có thể thuộc người khác; quyền phải dựa trên danh tính xác thực và policy.
-3. **Không coi dữ liệu đã lưu là trusted markup.** Render HTML/CSV/log theo ngữ cảnh đích, không dùng một global escape.
-4. **Không cho client điều khiển path hoặc server HTTP client.** Dùng asset ID, root confinement, SSRF/egress policy và kiểm tra redirect/DNS.
-5. **Không coi file parser và trình chạy mã là an toàn mặc định.** Cập nhật thư viện, cấu hình safe loaders và cô lập những thao tác nặng/đặc quyền.
-6. **Giới hạn tài nguyên ngay cả với input đúng schema.** Size, depth, query cost, concurrency và timeout đều là một phần bảo vệ.
-7. **Đừng tin vào một bộ lọc, một sản phẩm hay một test duy nhất.** Giữ hàng rào ở sink, dùng least privilege và kiểm thử cả đường đi.
-8. **Bảo vệ business invariants trước concurrency và retry.** Unique constraints, transaction, idempotency và authorization quan trọng ngang chống injection.
+1. **Do not concatenate input into SQL, shell, or template code.** Use parameterized queries, structured `argv`, and fixed templates.
+2. **Do not treat type checks as authorization.** A valid ID can still belong to someone else; permissions must rely on verified identity and policy.
+3. **Do not treat stored data as trusted markup.** Render HTML/CSV/logs per destination context; do not rely on a single global escape.
+4. **Do not let clients control paths or the server HTTP client.** Use asset IDs, root confinement, SSRF/egress policies, and redirect/DNS checks.
+5. **Do not treat file parsers and code runners as safe by default.** Keep libraries updated, configure safe loaders, and isolate heavy/privileged operations.
+6. **Limit resources even for schema-valid inputs.** Size, depth, query cost, concurrency, and timeouts are all part of protection.
+7. **Do not trust a single filter, product, or test.** Hold the barrier at the sink, apply least privilege, and test the entire path.
+8. **Protect business invariants against concurrency and retries.** Unique constraints, transactions, idempotency, and authorization matter just as much as stopping injection.
 
-Từ tư duy khoa học máy tính, đây là bài học về **ngôn ngữ và bộ diễn giải**: SQL, shell, HTML, URL, XML, template, CSV và prompt đều có cách gán ý nghĩa cho dữ liệu. An toàn đạt được khi chương trình hiểu đúng **ai có quyền chọn câu lệnh, ai chỉ được cung cấp tham số, và ranh giới nào phải được kiểm tra lại trước khi thực thi**.
+From a computer science mindset, this is a lesson about **languages and interpreters**: SQL, shells, HTML, URLs, XML, templates, CSV, and prompts all have ways of assigning meaning to data. Safety is achieved when the program understands correctly **who has the authority to choose the command, who may only supply parameters, and which boundaries must be re-verified before execution**.
 
-Khi gặp một biến đến từ bên ngoài, hãy hỏi: **“Nguồn này có quyền gì?”, “Dữ liệu sẽ được parse lần nữa ở đâu?”, “Có cách nào input đổi cấu trúc lệnh không?”, “Có dùng API tách dữ liệu khỏi cú pháp không?”, “Người gọi có quyền với tài nguyên không?”, “Có giới hạn tài nguyên và đường phục hồi không?”, “Đã kiểm thử những trường hợp trái contract chưa?”**.
+When encountering a variable coming from outside, ask: **"What privileges does this source hold?", "Where will the data be parsed again?", "Is there any way input alters command structure?", "Is an API separating data from syntax being used?", "Does the caller have permission for the resource?", "Are resource limits and recovery paths in place?", "Have out-of-contract cases been tested?"**.
 
-Nắm vững những câu hỏi ấy giúp xây dựng chương trình và dịch vụ bền vững, **chống được nhiều lớp injection, không lộ dữ liệu vì thiếu quyền, không dễ bị quá tải và có thể được kiểm chứng bằng phương pháp kỹ thuật rõ ràng**.
+Mastering those questions helps build resilient programs and services that **withstand multiple injection classes, do not leak data from missing permissions, do not easily overload, and can be verified through clear engineering methods**.

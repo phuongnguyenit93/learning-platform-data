@@ -1,55 +1,55 @@
-# Cân bằng tính tái lập với khả năng cập nhật phụ thuộc
+# Balancing Reproducibility with Dependency Freshness
 
-Một dự án Java cần hai điều tưởng như đối lập. Khi chạy lại build trên máy khác hoặc vài tuần sau, nhóm muốn nhận được cùng một tập thư viện và kết quả có thể dự đoán. Nhưng nhóm cũng cần cập nhật thư viện để nhận bản vá bảo mật, sửa lỗi và cải tiến mới. Nếu mọi dependency luôn tự động chuyển sang bản mới nhất, build có thể thay đổi dù mã nguồn không đổi. Nếu khóa mọi thứ quá lâu, dự án có thể tiếp tục dùng phiên bản đã lỗi thời hoặc có lỗ hổng.
+A Java project needs two seemingly opposing things. When re-running a build on another machine or weeks later, the team wants the exact same set of libraries and predictable results. Yet the team also needs to update libraries to receive security patches, bug fixes, and new improvements. If every dependency automatically moves to the latest version, builds can change even when source code has not. If everything stays locked too long, the project may keep using outdated or vulnerable versions.
 
-Đây là bài toán cân bằng giữa **tính tái lập** (*reproducibility*) và **khả năng cập nhật** (*freshness*). Cách tiếp cận thực tế là tách thời điểm chọn phiên bản khỏi thời điểm thực thi build: trong một build đã được chấp nhận, dependency được cố định và có thể xác minh; việc tìm phiên bản mới diễn ra theo một quy trình cập nhật có chủ đích, được kiểm thử và review.
+This is the challenge of balancing **reproducibility** and **freshness**. The practical approach is separating version selection time from build execution time: within an accepted build, dependencies are pinned and verifiable; discovering new versions happens through an intentional, tested, and reviewed update workflow.
 
-## 1. Tính tái lập và khả năng cập nhật là gì?
+## 1. What Are Reproducibility and Freshness?
 
-**Tính tái lập** là khả năng chạy lại quy trình build với cùng đầu vào đã kiểm soát và nhận được cùng dependency graph, hành vi build và, trong mục tiêu nghiêm ngặt hơn, cùng artifact đầu ra theo từng byte.
+**Reproducibility** is the ability to re-run a build process with the same controlled inputs and obtain the same dependency graph, build behavior, and—under the stricter goal—byte-for-byte identical output artifacts.
 
-**Khả năng cập nhật** là khả năng phát hiện, đánh giá và tiếp nhận phiên bản mới của thư viện, plugin hoặc công cụ build khi chúng được phát hành.
+**Freshness** is the ability to detect, evaluate, and adopt new versions of libraries, plugins, or build tools as they are released.
 
-Hai mục tiêu này cần được quản lý ở hai thời điểm khác nhau:
+These two goals should be managed at two separate times:
 
 ```text
-Thời điểm tìm bản mới                 Thời điểm build đã được chấp nhận
+Time of discovering updates            Time of an accepted build
         |                                          |
         v                                          v
-Kiểm tra phiên bản mới                    Dùng version đã khóa
+Check for new versions                     Use locked versions
         |                                          |
         v                                          v
-Đánh giá release note, CVE                Resolve đúng dependency graph
+Evaluate release notes, CVEs               Resolve exact dependency graph
         |                                          |
         v                                          v
-Tạo thay đổi dependency                    Compile / test / package
+Create dependency change                   Compile / test / package
         |                                          |
         v                                          v
-Review và kiểm thử                         Build có thể tái lập
+Review and test                            Reproducible build
         |                                          |
-        +----------> Cập nhật lock/policy <--------+
+        +----------> Update locks/policy <---------+
 ```
 
-Build thông thường nên ưu tiên kết quả ổn định. Một công việc cập nhật riêng có thể chủ động kiểm tra phiên bản mới rồi tạo thay đổi để nhóm xem xét.
+Routine builds should prioritize stable results. A separate update job can proactively check for new versions and open changes for the team to review.
 
-## 2. Phân biệt pin phiên bản, version alignment và dependency locking
+## 2. Distinguishing Version Pinning, Version Alignment, and Dependency Locking
 
-Ba khái niệm thường được dùng cùng nhau nhưng giải quyết những vấn đề khác nhau.
+These three mechanisms are often used together but solve different problems.
 
-| Cơ chế | Mục đích | Ví dụ |
+| Mechanism | Purpose | Example |
 |---|---|---|
-| Pin version | Chỉ định phiên bản trực tiếp trong khai báo dependency | `implementation 'org.example:library:2.4.1'` |
-| Platform/BOM hoặc constraint | Quản lý một nhóm version tương thích | Jackson BOM quản lý các module Jackson |
-| Dependency locking | Ghi lại phiên bản thực tế được resolve trong configuration | Gradle `gradle.lockfile` |
-| Dependency verification | Kiểm tra artifact tải về khớp checksum hoặc chữ ký đã tin cậy | Gradle `verification-metadata.xml` |
+| Version pinning | Specify an explicit version directly in a dependency declaration | `implementation 'org.example:library:2.4.1'` |
+| Platform/BOM or constraints | Manage a group of compatible versions | Jackson BOM managing Jackson modules |
+| Dependency locking | Record the actual resolved versions in configurations | Gradle `gradle.lockfile` |
+| Dependency verification | Check downloaded artifacts match trusted checksums or signatures | Gradle `verification-metadata.xml` |
 
-Pin version làm rõ yêu cầu trực tiếp. Platform/BOM giúp các thư viện liên quan dùng bộ phiên bản phù hợp. Locking ghi nhận kết quả resolution, bao gồm cả nhiều dependency bắc cầu. Verification giúp phát hiện artifact tải về không đúng nội dung đã được chấp nhận.
+Pinning makes direct requirements explicit. Platforms/BOMs keep related libraries on a compatible version set. Locking records resolution outcomes, including transitive dependencies. Verification catches downloaded artifacts whose contents do not match approved payloads.
 
-Không nên xem một trong các cơ chế này là thay thế hoàn toàn cho những cơ chế còn lại. Một dự án có thể pin dependency trực tiếp nhưng vẫn nhận phiên bản bắc cầu khác khi metadata thay đổi. Lockfile có thể cố định phiên bản nhưng không tự chứng minh file JAR tải về là artifact đáng tin cậy. Checksum xác minh nội dung artifact nhưng không quyết định phiên bản nào là phù hợp về mặt tương thích.
+None of these should be viewed as a complete replacement for the others. A project can pin direct dependencies yet still receive different transitive versions when metadata changes. A lockfile can pin versions without proving downloaded JARs come from trustworthy contents. Checksums verify artifact payloads without deciding which versions are compatible.
 
-## 3. Vì sao không nên luôn dùng phiên bản mới nhất?
+## 3. Why Not Always Use the Latest Version?
 
-Giả sử build script khai báo:
+Suppose a build script declares:
 
 ```groovy
 dependencies {
@@ -57,22 +57,22 @@ dependencies {
 }
 ```
 
-Ngày hôm nay, repository có thể resolve dependency thành `4.2.0`. Tuần sau, nhà cung cấp phát hành `4.3.0`; cùng một build script có thể resolve thành phiên bản mới mà không có thay đổi trong repository của dự án.
+Today, the repository might resolve this dependency to `4.2.0`. Next week, the vendor releases `4.3.0`; the exact same build script can resolve to the new version without any change in the project's repository.
 
-Điều đó có thể dẫn đến:
+This can lead to:
 
-- Build hôm nay pass nhưng ngày mai fail.
-- API thay đổi khiến mã nguồn không còn biên dịch.
-- Hành vi runtime thay đổi dù commit không đổi.
-- Dependency bắc cầu được nâng theo và gây xung đột.
-- CI và máy phát triển resolve ở các thời điểm khác nhau.
-- Khó xác định artifact nào đã được dùng để tạo bản phát hành.
+- A build passing today and failing tomorrow.
+- API changes breaking compilation.
+- Runtime behavior changing even when the commit has not.
+- Transitive dependencies upgrading alongside and causing conflicts.
+- CI and developer machines resolving at different times.
+- Difficulty identifying which artifact was used to build a release.
 
-Các selector linh hoạt như `1.+`, `latest.release` hoặc version range có thể hữu ích trong một quy trình tìm bản mới, nhưng làm kết quả resolution phụ thuộc vào trạng thái repository và thời điểm kiểm tra. Không nên để chúng tự do quyết định dependency của một build phát hành mà không có cơ chế khóa hoặc kiểm soát tương ứng.
+Flexible selectors like `1.+`, `latest.release`, or version ranges can be useful in an update-discovery workflow, but they make resolution depend on repository state and check timing. Do not let them freely choose dependencies in a release build without locking or equivalent controls.
 
-## 4. Exact version và version range
+## 4. Exact Versions and Version Ranges
 
-### Exact version
+### Exact Version
 
 ```groovy
 dependencies {
@@ -80,11 +80,11 @@ dependencies {
 }
 ```
 
-Khai báo này yêu cầu một version cụ thể. Nó dễ đọc, dễ review và không tự chuyển sang version khác chỉ vì repository có bản mới.
+This declaration requests a specific version. It is easy to read, easy to review, and does not automatically switch versions just because a repository gets a new release.
 
-Tuy nhiên, exact version cho dependency trực tiếp chưa chắc đã cố định toàn bộ dependency graph. Các dependency bắc cầu, version được quản lý bởi platform, plugin và metadata repository vẫn cần được xem xét.
+However, an exact version for a direct dependency does not necessarily fix the entire dependency graph. Transitive dependencies, platform-managed versions, plugins, and repository metadata still need attention.
 
-### Dynamic version
+### Dynamic Version
 
 ```groovy
 dependencies {
@@ -92,9 +92,9 @@ dependencies {
 }
 ```
 
-Gradle có thể chọn phiên bản mới nhất phù hợp với selector `4.+` tại thời điểm resolve. Kết quả có thể thay đổi theo thời gian.
+Gradle may pick the latest matching version for `4.+` at resolution time. Results can change over time.
 
-### Version range
+### Version Range
 
 ```groovy
 dependencies {
@@ -102,72 +102,72 @@ dependencies {
 }
 ```
 
-Range biểu thị một tập version được chấp nhận, trong ví dụ là từ `4.1` trở lên nhưng nhỏ hơn `5.0`. Range vẫn cho phép build chọn nhiều version khác nhau theo trạng thái repository và quy tắc resolution.
+A range expresses an acceptable version interval—here from `4.1` inclusive up to, excluding, `5.0`. Ranges still permit the build to pick different versions depending on repository state and resolution rules.
 
-Version range đôi khi hữu ích khi phát triển thư viện hoặc muốn thể hiện giới hạn tương thích, nhưng ứng dụng cần kết quả có thể tái lập nên quản lý version đã resolve bằng locking hoặc chính sách tương đương.
+Version ranges are occasionally useful when authoring libraries or expressing compatibility bounds, while applications needing repeatable results should pin resolved versions via locking or equivalent policy.
 
-### Không giả định mọi dự án tuân theo SemVer hoàn hảo
+### Do Not Assume Every Project Follows SemVer Strictly
 
-Tên version có thể trông như `MAJOR.MINOR.PATCH`, nhưng không phải mọi nhà cung cấp đều tuân thủ Semantic Versioning giống nhau. Ngay cả khi tuân thủ, một bản cập nhật minor vẫn có thể thay đổi hành vi, yêu cầu runtime hoặc dependency bắc cầu. Hãy đọc release note và kiểm thử thay vì chỉ dựa vào số version.
+Version numbers may look like `MAJOR.MINOR.PATCH`, yet not all publishers adhere to Semantic Versioning identically. Even when they do, a minor update can still alter behavior, runtime requirements, or transitive dependencies. Read release notes and test rather than relying solely on version numbers.
 
-## 5. Snapshot và release artifact
+## 5. Snapshots and Release Artifacts
 
-Trong Maven ecosystem, hậu tố `SNAPSHOT` biểu thị phiên bản phát triển chưa phải release cố định:
+In the Maven ecosystem, the `SNAPSHOT` suffix denotes a development version rather than a fixed release:
 
 ```text
 com.example:payment-client:4.3-SNAPSHOT
 ```
 
-Repository có thể cập nhật nội dung của snapshot theo thời gian. Metadata repository có thể ánh xạ tên `4.3-SNAPSHOT` đến các snapshot artifact có timestamp/build number khác nhau.
+Repositories can update snapshot contents over time. Repository metadata can map the name `4.3-SNAPSHOT` to different snapshot artifacts with distinct timestamps/build numbers.
 
-Điều đó có nghĩa hai lần resolve cùng tọa độ `4.3-SNAPSHOT` có thể nhận nội dung khác nhau nếu nhà phát hành đã publish snapshot mới.
+This means two resolutions of the same `4.3-SNAPSHOT` coordinates can receive different contents if the publisher deployed a new snapshot.
 
-Release version như `4.2.1` theo chính sách repository chuẩn thường được xem là bất biến sau khi phát hành. Không nên ghi đè nội dung của release artifact đã publish. Nếu cần sửa, nhà cung cấp nên phát hành version mới.
+Release versions like `4.2.1` are typically treated as immutable under standard repository policies once published. Do not overwrite contents of a published release artifact. If a fix is needed, the publisher should release a new version.
 
-### Khi nào dùng snapshot?
+### When to Use Snapshots?
 
-Snapshot có thể phù hợp khi:
+Snapshots can fit when:
 
-- Phối hợp phát triển giữa các module hoặc nhóm chưa phát hành release.
-- Kiểm tra một thay đổi upstream trước khi có bản release chính thức.
-- Thử nghiệm tích hợp trong môi trường development.
+- Coordinating active development across modules or teams before a release is cut.
+- Testing an upstream change prior to an official release.
+- Running integration experiments in a development environment.
 
-Snapshot không phù hợp làm dependency mặc định cho release build vì nội dung có thể thay đổi mà version string vẫn giữ nguyên.
+Snapshots are unsuitable as default dependencies for release builds because contents can change while the version string stays identical.
 
-### Quy tắc thực tế
+### Practical Rules
 
-- Dùng release version cho build phát hành và build cần tái lập.
-- Giới hạn snapshot ở nhánh hoặc pipeline phát triển cần thử nghiệm.
-- Ghi lại commit/build metadata của snapshot nếu dùng trong kiểm thử tích hợp.
-- Không dùng snapshot làm nền tảng không kiểm soát cho production release.
+- Use release versions for release builds and builds needing reproducibility.
+- Restrict snapshots to development branches or pipelines meant for testing.
+- Record snapshot commit/build metadata if used in integration testing.
+- Do not use snapshots as an uncontrolled foundation for production releases.
 
-## 6. Gradle cache và thời điểm kiểm tra phiên bản mới
+## 6. Gradle Cache and When New Versions Are Checked
 
-Gradle lưu metadata và artifact đã tải để tránh truy cập repository ở mọi lần build. Với dynamic version và changing module, Gradle còn cache kết quả kiểm tra theo khoảng thời gian.
+Gradle caches downloaded metadata and artifacts to avoid hitting repositories on every build. For dynamic versions and changing modules, Gradle also caches check results for a time window.
 
-Một số khái niệm:
+Key terms:
 
-- **Dynamic version:** selector có thể khớp nhiều version, ví dụ `1.+`.
-- **Changing module:** tọa độ có thể giữ nguyên nhưng nội dung thay đổi, ví dụ Maven snapshot.
-- **Dependency cache:** dữ liệu Gradle đã tải hoặc đã resolve, dùng để tăng tốc các lần build sau.
+- **Dynamic version:** a selector that can match multiple versions, e.g., `1.+`.
+- **Changing module:** coordinates can stay identical while contents change, e.g., a Maven snapshot.
+- **Dependency cache:** data Gradle has downloaded or resolved, used to speed up future builds.
 
-Theo mặc định phổ biến, Gradle cache kết quả dynamic version và changing module trong một khoảng thời gian (thường là 24 giờ). Vì vậy, ngay cả khi repository đã có bản mới, Gradle không nhất thiết kiểm tra lại ngay ở lần build tiếp theo.
+By common default, Gradle caches dynamic version and changing module results for a duration (typically 24 hours). Therefore, even after a repository publishes a new version, Gradle does not necessarily re-check on the very next build.
 
-### Làm mới dependency metadata
+### Refreshing Dependency Metadata
 
-Khi cần kiểm tra lại repository:
+When you need to re-check repositories:
 
 ```bash
 ./gradlew build --refresh-dependencies
 ```
 
-`--refresh-dependencies` yêu cầu Gradle làm mới trạng thái dependency cache và kiểm tra lại metadata/artifact cần thiết. Tùy checksum và nội dung cache, Gradle có thể không tải lại mọi file JAR nếu artifact hiện có vẫn khớp; tùy chọn này không có nghĩa luôn tải lại toàn bộ mọi dependency từ đầu.
+`--refresh-dependencies` tells Gradle to refresh dependency cache state and re-verify needed metadata/artifacts. Depending on checksums and cached content, Gradle may skip re-downloading JARs whose existing files still match; this flag does not mean re-downloading every dependency from scratch.
 
-Đây là công cụ chẩn đoán hoặc cập nhật có chủ đích, không nên thêm vào mọi lệnh build thông thường vì có thể làm tăng truy cập mạng và thời gian build.
+It is a diagnostic or intentional update tool and should not be added to every routine build command, as it increases network traffic and build duration.
 
-### Cấu hình thời gian cache cho changing module
+### Configuring Cache Duration for Changing Modules
 
-Nếu một project development cần nhận snapshot nhanh hơn, Gradle cho phép cấu hình thời gian cache:
+If a development project needs to pick up snapshots faster, Gradle allows configuring cache duration:
 
 ```groovy
 configurations.configureEach {
@@ -177,7 +177,7 @@ configurations.configureEach {
 }
 ```
 
-Với dynamic version:
+For dynamic versions:
 
 ```groovy
 configurations.configureEach {
@@ -187,15 +187,15 @@ configurations.configureEach {
 }
 ```
 
-Ví dụ này rút ngắn khoảng cache tương ứng. Đặt TTL quá thấp có thể khiến build liên tục hỏi repository, làm pipeline chậm và phụ thuộc mạng nhiều hơn. Chỉ nên thay đổi khi có nhu cầu thực tế và phạm vi rõ ràng.
+This example shortens the respective cache intervals. Setting TTLs too low causes builds to query repositories constantly, slowing pipelines and increasing network reliance. Adjust only with a real need and clear scope.
 
-## 7. Dependency locking trong Gradle
+## 7. Dependency Locking in Gradle
 
-Dependency locking ghi lại phiên bản đã được Gradle resolve cho các configuration được bật locking. Nhờ đó, lần build sau có thể dùng lại các version đã chấp nhận thay vì resolve lại theo selector linh hoạt hoặc metadata mới.
+Dependency locking records versions resolved by Gradle for configurations with locking enabled. Future builds can reuse approved versions instead of re-resolving against flexible selectors or newer metadata.
 
-### Bật locking
+### Enabling Locking
 
-Trong `build.gradle`:
+In `build.gradle`:
 
 ```groovy
 dependencyLocking {
@@ -203,7 +203,7 @@ dependencyLocking {
 }
 ```
 
-Trong `build.gradle.kts`:
+In `build.gradle.kts`:
 
 ```kotlin
 dependencyLocking {
@@ -211,62 +211,62 @@ dependencyLocking {
 }
 ```
 
-`lockAllConfigurations()` yêu cầu bật locking cho các configuration của project. Cấu hình cần được áp dụng ở những project muốn quản lý lock state; trong multi-project, không nên giả định chỉ khai báo ở root là tự động quản lý mọi subproject nếu build logic không áp dụng cấu hình đó cho chúng.
+`lockAllConfigurations()` enables locking across the project's configurations. This configuration must be applied in every project whose lock state you want to manage; in multi-project builds, do not assume declaring it only in the root automatically covers all subprojects unless build logic applies it to them.
 
-### Tạo hoặc cập nhật lock state
+### Creating or Updating Lock State
 
-Chạy một task thực sự resolve configuration và thêm `--write-locks`:
+Run a task that actually resolves the configurations with `--write-locks`:
 
 ```bash
 ./gradlew build --write-locks
 ```
 
-Gradle ghi các phiên bản đã resolve vào lock state cho configuration được bật locking và đã được resolve trong lần chạy đó. Với Gradle hiện đại, file mặc định thường là `gradle.lockfile` trong thư mục project. Các build cũ có thể có định dạng lockfile theo từng configuration trong `gradle/dependency-locks/`.
+Gradle writes resolved versions to lock state for configurations that have locking enabled and were resolved during that run. In modern Gradle, the default file is typically `gradle.lockfile` in the project directory. Older builds may have per-configuration lockfiles under `gradle/dependency-locks/`.
 
-Đưa lockfile vào version control để những máy và CI khác dùng cùng kết quả đã được review. Nếu một configuration chưa được resolve trong lần tạo lock state, có thể chưa có đầy đủ lock entries cho configuration đó; cần chạy những task phù hợp để bao phủ các configuration cần khóa.
+Commit lockfiles to version control so other machines and CI use the same reviewed result. If a configuration was not resolved during lock generation, its lock entries may be incomplete; run tasks covering all configurations you intend to lock.
 
-### Cập nhật lock state có chủ đích
+### Intentional Lock State Updates
 
-Khi muốn nâng cấp dependency:
+When upgrading dependencies:
 
-1. Sửa version trực tiếp, platform/BOM hoặc constraint.
-2. Chạy task resolve tương ứng với `--write-locks`.
-3. Review diff của lockfile để thấy version nào thay đổi.
-4. Chạy compile, unit test và integration test phù hợp.
-5. Commit thay đổi build script cùng lockfile.
+1. Edit direct versions, platforms/BOMs, or constraints.
+2. Run the corresponding resolve task with `--write-locks`.
+3. Review the lockfile diff to see which versions changed.
+4. Run compilation, unit tests, and appropriate integration tests.
+5. Commit build script changes alongside the lockfile.
 
-Không nên xóa toàn bộ lockfile mỗi lần cập nhật. Giữ diff nhỏ giúp reviewer nhận ra dependency nào đã thay đổi và vì sao.
+Do not delete the entire lockfile on every update. Keeping diffs small helps reviewers spot which dependencies changed and why.
 
-### Locking không đóng băng nội dung artifact
+### Locking Does Not Freeze Artifact Contents
 
-Lockfile chủ yếu ghi nhận phiên bản được resolve. Nếu repository cho phép ghi đè một artifact release cùng tọa độ, hoặc một module thay đổi nội dung mà không đổi version, lockfile không tự bảo đảm byte content không thay đổi. Vì vậy, cần kết hợp repository bất biến và dependency verification khi yêu cầu chuỗi cung ứng phần mềm nghiêm ngặt.
+Lockfiles primarily record resolved versions. If a repository allows overwriting a release artifact at the same coordinates, or a module alters content without changing version, a lockfile does not guarantee byte contents stay unchanged. Combine immutable repositories with dependency verification when strict supply-chain guarantees are required.
 
-## 8. Dependency verification trong Gradle
+## 8. Dependency Verification in Gradle
 
-Dependency verification giúp xác minh artifact được tải có khớp checksum hoặc chữ ký đã được chấp nhận hay không. Gradle lưu metadata xác minh trong file:
+Dependency verification checks whether downloaded artifacts match approved checksums or signatures. Gradle stores verification metadata in:
 
 ```text
 gradle/verification-metadata.xml
 ```
 
-Có thể tạo metadata ban đầu bằng lệnh:
+Initial metadata can be generated with:
 
 ```bash
 ./gradlew --write-verification-metadata sha256 help
 ```
 
-Gradle resolve các dependency cần cho task `help` và ghi checksum cho những artifact được quan sát trong lần chạy đó. Trong thực tế, cần chạy các task/configuration liên quan để metadata bao phủ dependency của build, rồi review file được tạo.
+Gradle resolves dependencies required for the `help` task and records checksums for artifacts observed during that run. In practice, run the relevant tasks/configurations so metadata covers the build's dependencies, then review the generated file.
 
-**Quan trọng:** tạo checksum từ artifact vừa tải không tự chứng minh artifact đó đáng tin cậy. Cần đối chiếu checksum/chữ ký với nguồn phát hành đáng tin cậy, quy trình nội bộ hoặc dữ liệu đã được xác minh. Sau khi metadata được review và commit, Gradle có thể kiểm tra những artifact được resolve trong các lần build sau.
+**Important:** generating checksums from freshly downloaded artifacts does not prove those artifacts are trustworthy. Cross-check checksums/signatures against trusted publisher sources, internal workflows, or verified data. Once metadata is reviewed and committed, Gradle checks artifacts resolved in subsequent builds.
 
-Dependency verification bổ sung cho locking:
+Dependency verification complements locking:
 
-- Locking trả lời: phiên bản nào được chọn?
-- Verification trả lời: artifact nhận được có đúng nội dung đã được chấp nhận không?
+- Locking answers: which version was selected?
+- Verification answers: does the received artifact have the approved content?
 
-## 9. Platform/BOM và version catalog trong quy trình tái lập
+## 9. Platforms/BOMs and Version Catalogs in Reproducible Workflows
 
-Version catalog giúp tập trung tọa độ và version alias:
+Version catalogs centralize coordinates and version aliases:
 
 ```toml
 [versions]
@@ -278,7 +278,7 @@ jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind" }
 jackson-jsr310 = { module = "com.fasterxml.jackson.datatype:jackson-datatype-jsr310" }
 ```
 
-Trong build script:
+In the build script:
 
 ```groovy
 dependencies {
@@ -288,13 +288,13 @@ dependencies {
 }
 ```
 
-Version catalog giúp người đọc thấy version được quản lý ở đâu. BOM cung cấp constraint để các module Jackson được căn chỉnh. Lockfile ghi lại kết quả thực tế được resolve, kể cả dependency bắc cầu.
+The version catalog shows readers where versions are managed. The BOM supplies constraints keeping Jackson modules aligned. The lockfile records actual resolved results, including transitive dependencies.
 
-Khi nâng Jackson, nhóm thay version trong catalog, kiểm tra BOM mới, cập nhật lock state và chạy test. Không cần tự sửa version của từng artifact nếu BOM quản lý chúng.
+When upgrading Jackson, the team updates the version in the catalog, verifies the new BOM, updates lock state, and runs tests. Individual artifact versions do not need manual edits if the BOM manages them.
 
-## 10. Maven: version cố định và dependencyManagement
+## 10. Maven: Explicit Versions and `dependencyManagement`
 
-Maven thường dùng version cụ thể trong dependency hoặc quản lý version tập trung qua parent POM/BOM.
+Maven typically uses explicit versions in dependencies or centralized version management via a parent POM/BOM.
 
 ```xml
 <dependencyManagement>
@@ -317,13 +317,13 @@ Maven thường dùng version cụ thể trong dependency hoặc quản lý vers
 </dependencies>
 ```
 
-BOM giúp quản lý version của nhóm artifact. Các dependency vẫn cần được khai báo trong `<dependencies>` nếu project sử dụng chúng.
+A BOM manages versions for a group of artifacts. Dependencies still need to be declared in `<dependencies>` when the project uses them.
 
-Trong Maven, exact release version và BOM giúp build dễ dự đoán hơn. Tuy nhiên, Maven không có lockfile tích hợp theo cùng mô hình Gradle dependency locking trong mọi dự án. Để tái lập resolution, cần quản lý version trực tiếp, BOM, repository và plugin versions rõ ràng; có thể bổ sung công cụ hoặc plugin ghi nhận dependency graph nếu tổ chức cần.
+In Maven, exact release versions and BOMs make builds more predictable. However, Maven lacks a built-in lockfile following the same model as Gradle dependency locking in all projects. To reproduce resolution, manage direct versions, BOMs, repositories, and plugin versions explicitly; tools or plugins that record the dependency graph can be added if required by the organization.
 
-## 11. Maven SNAPSHOT và chính sách cập nhật repository
+## 11. Maven `SNAPSHOT`s and Repository Update Policies
 
-Maven hỗ trợ `SNAPSHOT` để tiêu thụ artifact đang phát triển:
+Maven supports `SNAPSHOT` for consuming artifacts under active development:
 
 ```xml
 <dependency>
@@ -333,9 +333,9 @@ Maven hỗ trợ `SNAPSHOT` để tiêu thụ artifact đang phát triển:
 </dependency>
 ```
 
-Repository có thể publish snapshot mới và cập nhật metadata để Maven tìm được bản mới. Tần suất Maven kiểm tra repository được điều khiển bởi `updatePolicy` trong cấu hình repository, ví dụ `always`, `daily`, `interval:X` hoặc `never` theo cú pháp Maven.
+Repositories can publish new snapshots and update metadata so Maven discovers new builds. How often Maven checks the repository is governed by `updatePolicy` in repository configuration—such as `always`, `daily`, `interval:X`, or `never` in Maven syntax.
 
-Ví dụ:
+Example:
 
 ```xml
 <repositories>
@@ -350,19 +350,19 @@ Ví dụ:
 </repositories>
 ```
 
-`interval:30` yêu cầu kiểm tra theo khoảng thời gian 30 phút. Repository release và snapshot nên được tách chính sách; không nên bật snapshot ở mọi repository chỉ để build tự nhận bản mới.
+`interval:30` sets checking to every 30 minutes. Release and snapshot repositories should have separate policies; do not enable snapshots on every repository just so builds pick up new builds automatically.
 
-### Buộc Maven kiểm tra cập nhật
+### Forcing Maven to Check for Updates
 
 ```bash
 mvn -U verify
 ```
 
-`-U` yêu cầu Maven kiểm tra các snapshot đã cập nhật và các release bị thiếu trong local repository. Nó hữu ích khi cần làm mới trạng thái dependency, nhưng không nên thêm vào mọi lần build phát hành nếu mục tiêu là giữ môi trường ổn định.
+`-U` tells Maven to check for updated snapshots and missing releases in the local repository. It is helpful when refreshing dependency state, though it should not be added to every release build if keeping the environment stable is the goal.
 
-## 12. Maven version ranges và dependency convergence
+## 12. Maven Version Ranges and Dependency Convergence
 
-Maven cũng hỗ trợ version range, ví dụ:
+Maven also supports version ranges, for example:
 
 ```xml
 <dependency>
@@ -372,11 +372,11 @@ Maven cũng hỗ trợ version range, ví dụ:
 </dependency>
 ```
 
-Range cho phép Maven chọn một version phù hợp trong khoảng. Kết quả có thể thay đổi khi repository xuất hiện bản mới, nên cần thận trọng nếu build phải tái lập.
+Ranges allow Maven to pick a matching version within the interval. Results can shift when new versions appear in the repository, so be cautious when builds must be reproducible.
 
-Maven Enforcer Plugin có các rule giúp kiểm soát dependency graph, ví dụ `dependencyConvergence` để phát hiện cùng một dependency được yêu cầu với các version khác nhau theo những đường khác nhau. Rule này không thay thế BOM hoặc version management, nhưng giúp phát hiện xung đột sớm.
+The Maven Enforcer Plugin has rules to govern the dependency graph, such as `dependencyConvergence` to detect when the same dependency is requested at differing versions along different paths. This rule does not replace BOMs or version management, but it catches conflicts early.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration:
 
 ```xml
 <plugin>
@@ -399,51 +399,51 @@ Ví dụ cấu hình minh họa:
 </plugin>
 ```
 
-Khi áp dụng rule, cần xử lý các version conflict có chủ đích bằng dependency management, exclusions hoặc nâng cấp thư viện phù hợp. Không nên thêm exclusion ngẫu nhiên chỉ để làm Enforcer pass.
+When applying the rule, resolve version conflicts intentionally via dependency management, exclusions, or library upgrades. Do not add exclusions haphazardly just to make Enforcer pass.
 
-## 13. Cố định plugin và build tool cũng quan trọng như dependency ứng dụng
+## 13. Pinning Plugins and Build Tools Is as Important as Application Dependencies
 
-Một build có thể pin mọi thư viện ứng dụng nhưng vẫn thay đổi nếu plugin hoặc build tool tự được nâng cấp.
+A build can pin every application library yet still change if plugins or the build tool upgrade on their own.
 
-Những thành phần cần quản lý:
+Components to manage:
 
 - Gradle Wrapper distribution version.
 - Maven Wrapper distribution version.
-- Gradle plugin version trong `plugins {}` hoặc plugin management.
-- Maven plugin version trong POM/parent POM.
-- JDK/toolchain dùng để biên dịch và chạy test.
-- Annotation processor và compiler plugin.
-- Container image hoặc môi trường CI nếu build chạy trong container.
+- Gradle plugin versions in `plugins {}` or plugin management.
+- Maven plugin versions in POM/parent POM.
+- JDK/toolchain used for compilation and testing.
+- Annotation processors and compiler plugins.
+- Container image or CI environment if builds run in containers.
 
-Gradle Wrapper giúp nhóm dùng cùng phiên bản Gradle:
+The Gradle Wrapper ensures the team uses the same Gradle version:
 
 ```properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-8.10.2-bin.zip
-distributionSha256Sum=<sha256 đã xác minh>
+distributionSha256Sum=<verified-sha256>
 ```
 
-`distributionSha256Sum` có thể dùng để kiểm tra checksum của distribution tải về. Giá trị phải được lấy và xác minh từ nguồn đáng tin cậy; không dùng một placeholder như ví dụ trong file thực tế.
+`distributionSha256Sum` verifies the checksum of the downloaded distribution. The value must be obtained and verified from a trusted source; never use an example placeholder in a real file.
 
-Với Maven, dùng Maven Wrapper và pin phiên bản Maven trong cấu hình wrapper. Trong POM, nên chỉ định version cho plugin quan trọng thay vì để Maven tự chọn phiên bản mặc định khác nhau theo môi trường.
+With Maven, use the Maven Wrapper and pin the Maven version in wrapper config. In the POM, specify versions for key plugins rather than letting Maven choose default versions that vary by environment.
 
-## 14. Tái lập build không chỉ là khóa dependency
+## 14. Build Reproducibility Is More Than Locking Dependencies
 
-Lockfile là một phần quan trọng nhưng chưa đủ để bảo đảm artifact tạo ra giống hệt giữa hai lần build.
+A lockfile is important, yet insufficient by itself to guarantee identical artifacts across two builds.
 
-Những yếu tố khác có thể ảnh hưởng:
+Other factors that can affect results:
 
-- Phiên bản JDK, compiler và toolchain.
-- Phiên bản build tool và plugin.
-- Hệ điều hành, kiến trúc CPU và filesystem.
-- Locale, timezone và encoding.
-- Biến môi trường và cấu hình ngoài repository.
-- Thời gian tạo archive hoặc thứ tự entry trong JAR.
-- Dữ liệu tải từ mạng trong lúc build.
-- Script sinh version hoặc metadata dựa trên timestamp.
+- JDK, compiler, and toolchain versions.
+- Build tool and plugin versions.
+- Operating system, CPU architecture, and filesystem.
+- Locale, timezone, and encoding.
+- Environment variables and out-of-repository configuration.
+- Archive creation timestamps or JAR entry ordering.
+- Network data fetched during the build.
+- Scripts generating versions or metadata from timestamps.
 
-Ví dụ, hai build dùng cùng dependency graph nhưng tạo JAR với timestamp khác nhau có thể tạo ra hai file byte khác nhau. Một số plugin hỗ trợ cấu hình timestamp cố định hoặc reproducible archive để giảm khác biệt này.
+For example, two builds using the exact same dependency graph yet creating JARs with different timestamps can yield two byte-different files. Some plugins support fixed timestamp or reproducible archive settings to eliminate this difference.
 
-Với Maven, thuộc tính `project.build.outputTimestamp` có thể được dùng bởi các plugin đóng gói hỗ trợ reproducible archive:
+In Maven, the `project.build.outputTimestamp` property can be used by packaging plugins supporting reproducible archives:
 
 ```xml
 <properties>
@@ -451,111 +451,111 @@ Với Maven, thuộc tính `project.build.outputTimestamp` có thể được d�
 </properties>
 ```
 
-Giá trị thực tế nên được quản lý theo quy ước của dự án. Cần kiểm tra các plugin tạo archive có hỗ trợ thuộc tính này hay không.
+The actual value should be managed per project conventions. Check whether your archive-producing plugins support this property.
 
-Với Gradle, cần xem tài liệu của task/plugin đóng gói để xác nhận các thuộc tính như timestamp và thứ tự archive entry có được chuẩn hóa hay không. Không nên giả định chỉ cần lock dependency là đã có byte-for-byte reproducibility.
+In Gradle, inspect the documentation of packaging tasks/plugins to verify whether properties such as timestamps and archive entry order are normalized. Do not assume locking dependencies alone delivers byte-for-byte reproducibility.
 
-## 15. Chiến lược cập nhật dependency có kiểm soát
+## 15. Controlled Dependency Update Strategy
 
-Một quy trình cập nhật tốt không chờ đến khi dự án quá cũ mới nâng cấp toàn bộ. Thay vào đó, nhóm tạo nhịp cập nhật thường xuyên và có phạm vi rõ ràng.
+A healthy update workflow does not wait until a project is heavily outdated to upgrade everything at once. Instead, the team establishes a regular cadence with clear scope.
 
-### Bước 1: phát hiện phiên bản mới
+### Step 1: Detect New Versions
 
-Sử dụng công cụ kiểm tra dependency update hoặc quy trình định kỳ để biết:
+Use dependency update checking tools or periodic reviews to learn:
 
-- Có release mới không?
-- Có bản vá bảo mật không?
-- Dependency nào đã hết hỗ trợ?
-- Có phiên bản nào không còn tương thích với JDK hoặc framework hiện tại?
+- Are there new releases?
+- Are there security patches?
+- Which dependencies have reached end of support?
+- Are any versions incompatible with the current JDK or framework?
 
-### Bước 2: phân loại mức ưu tiên
+### Step 2: Triage Priority
 
-Không phải mọi bản cập nhật đều có mức độ khẩn cấp giống nhau.
+Not all updates carry the same urgency.
 
-| Loại cập nhật | Cách ưu tiên thường gặp |
+| Update Type | Typical Prioritization |
 |---|---|
-| Bản vá bảo mật nghiêm trọng | Đánh giá và xử lý sớm theo quy trình security response |
-| Bug fix ảnh hưởng chức năng đang dùng | Ưu tiên theo mức độ ảnh hưởng và khả năng tái hiện |
-| Minor/feature release | Lên lịch cập nhật và kiểm tra compatibility |
-| Major release | Lập kế hoạch migration, đọc breaking changes và kiểm thử rộng |
-| Plugin/build tool update | Kiểm tra tác động lên task graph, compiler, cache và CI |
+| Critical security patch | Evaluate and handle promptly per security response process |
+| Bug fix affecting active features | Prioritize by impact and reproducibility |
+| Minor/feature release | Schedule update and test compatibility |
+| Major release | Plan migration, read breaking changes, and test broadly |
+| Plugin/build tool update | Check impact on task graph, compiler, cache, and CI |
 
-### Bước 3: tạo thay đổi nhỏ và dễ review
+### Step 3: Make Small, Reviewable Changes
 
-Ưu tiên cập nhật từng nhóm liên quan. Nếu nâng đồng thời JDK, Gradle, Spring, Jackson và plugin test trong một thay đổi lớn, khi build lỗi sẽ khó xác định nguyên nhân.
+Prefer updating one related group at a time. Upgrading the JDK, Gradle, Spring, Jackson, and test plugins together in one massive change makes root-causing build failures difficult.
 
-### Bước 4: kiểm tra dependency graph
+### Step 4: Inspect the Dependency Graph
 
-Xác nhận version được chọn, dependency bắc cầu và xung đột sau khi cập nhật. Không chỉ đọc version khai báo trực tiếp.
+Confirm selected versions, transitive dependencies, and conflicts after updating. Do not inspect only directly declared versions.
 
-### Bước 5: chạy test theo rủi ro
+### Step 5: Run Risk-Appropriate Tests
 
-Chạy compile, unit test, integration test, compatibility test hoặc full build tùy loại dependency. Thư viện serialization, database driver, security hoặc framework thường cần kiểm thử tích hợp phù hợp.
+Run compilation, unit tests, integration tests, compatibility tests, or full builds depending on the dependency type. Serialization, database driver, security, or framework libraries generally need appropriate integration testing.
 
-### Bước 6: cập nhật lockfile và verification metadata
+### Step 6: Update Lockfiles and Verification Metadata
 
-Nếu dùng Gradle locking, ghi lock state mới. Nếu artifact mới cần dependency verification, xác minh checksum/chữ ký và cập nhật metadata sau review.
+If using Gradle locking, write the new lock state. If new artifacts require dependency verification, verify checksums/signatures and update metadata after review.
 
-### Bước 7: review và hợp nhất
+### Step 7: Review and Merge
 
-Review release note, changelog, kết quả CI, diff dependency graph và lý do nâng cấp. Sau khi chấp nhận, build thường quay lại dùng phiên bản đã khóa.
+Review release notes, changelogs, CI results, dependency graph diffs, and upgrade rationale. Once accepted, routine builds return to using locked versions.
 
-## 16. Tự động hóa phát hiện cập nhật
+## 16. Automating Update Detection
 
-Các công cụ như Renovate hoặc Dependabot có thể định kỳ kiểm tra dependency và tạo pull request cập nhật version. Chúng giúp phát hiện bản mới đều đặn nhưng không thay thế việc review và kiểm thử.
+Tools like Renovate or Dependabot can periodically check dependencies and open version-update pull requests. They surface new versions regularly, though they do not replace review and testing.
 
-Một cấu hình thực tế có thể:
+A practical configuration can:
 
-- Gom các patch update ít rủi ro theo nhóm.
-- Tách major update thành pull request riêng.
-- Tạo pull request bảo mật ngay khi có cảnh báo phù hợp.
-- Giới hạn số pull request mở đồng thời.
-- Chạy compile/test và kiểm tra dependency convergence tự động.
-- Yêu cầu review khi thay đổi BOM, plugin hoặc toolchain.
+- Group low-risk patch updates.
+- Separate major updates into individual pull requests.
+- Open security pull requests promptly on relevant advisories.
+- Limit concurrent open pull requests.
+- Automatically run compile/tests and dependency convergence checks.
+- Require review when changing BOMs, plugins, or toolchains.
 
-Không nên tự động merge mọi dependency update chỉ dựa trên việc version mới tồn tại. Cần cân nhắc mức độ quan trọng của thư viện, khả năng tương thích và chất lượng test của dự án.
+Do not auto-merge every dependency update merely because a new version exists. Weigh library criticality, compatibility risk, and the project's test coverage.
 
-## 17. Tách build thường ngày và job kiểm tra cập nhật
+## 17. Separating Daily Builds from Update Check Jobs
 
-Một mô hình dễ vận hành là có hai loại pipeline:
+An easy-to-operate model uses two pipeline types:
 
 ```text
 Pull request / commit build
     |
-    +--> Dùng version và lockfile đã review
-    +--> Không tự nâng dependency
+    +--> Use reviewed versions and lockfiles
+    +--> Do not auto-upgrade dependencies
     +--> Compile, test, package
-    +--> Lưu kết quả có thể tái lập
+    +--> Produce repeatable results
 
 Scheduled dependency update
     |
-    +--> Kiểm tra version mới và advisory
-    +--> Tạo thay đổi dependency
-    +--> Cập nhật lockfile/verification metadata
-    +--> Chạy test và phân tích graph
-    +--> Mở PR để review
+    +--> Check new versions and advisories
+    +--> Generate dependency changes
+    +--> Update lockfiles/verification metadata
+    +--> Run tests and analyze graph
+    +--> Open PR for review
 ```
 
-Nhờ vậy, build của một commit không tự đổi dependency theo thời gian. Khả năng cập nhật vẫn được duy trì qua một quy trình chủ động, có bằng chứng và có người chịu trách nhiệm.
+As a result, builds of a commit do not silently change dependencies over time. Freshness is maintained through a proactive, evidenced, and accountable workflow.
 
-## 18. Chính sách cho môi trường development, CI và release
+## 18. Policies for Development, CI, and Release Environments
 
-Không phải mọi môi trường đều cần cùng mức độ linh hoạt.
+Not every environment requires the same level of flexibility.
 
-| Môi trường | Chính sách dependency phù hợp |
+| Environment | Appropriate Dependency Policy |
 |---|---|
-| Local development thông thường | Dùng version đã commit và lockfile để tái hiện CI |
-| Thử nghiệm nâng cấp | Có thể refresh metadata hoặc dùng snapshot trong nhánh riêng |
-| Pull request CI | Dùng dependency đã được review; không tự resolve bản mới không kiểm soát |
-| Scheduled update job | Chủ động tìm version mới, cập nhật lock state và tạo thay đổi reviewable |
-| Release build | Ưu tiên release artifact bất biến, dependency graph đã khóa và verification đã thiết lập |
-| Hotfix bảo mật | Có thể cập nhật ngoài lịch định kỳ nhưng vẫn cần kiểm tra graph và test liên quan |
+| Routine local development | Use committed versions and lockfiles to match CI |
+| Upgrade testing | Can refresh metadata or test snapshots in a dedicated branch |
+| Pull request CI | Use reviewed dependencies; do not resolve uncontrolled newer builds |
+| Scheduled update job | Proactively discover new versions, update lock state, and open reviewable changes |
+| Release build | Prefer immutable release artifacts, locked dependency graph, and configured verification |
+| Security hotfix | Can update off-schedule, still checking graph and relevant tests |
 
-Nếu một nhóm cần thử nghiệm snapshot, hãy đặt nó trong configuration hoặc pipeline phát triển riêng. Không để snapshot vô tình lan sang release build.
+If a team needs to test snapshots, isolate them to a dedicated development configuration or pipeline. Never let snapshots bleed accidentally into release builds.
 
-## 19. Ví dụ Gradle: pin, lock, verify và cập nhật
+## 19. Gradle Example: Pin, Lock, Verify, and Update
 
-Giả sử ứng dụng dùng Jackson và một thư viện nội bộ.
+Suppose an application uses Jackson and an internal library.
 
 `gradle/libs.versions.toml`:
 
@@ -595,27 +595,27 @@ dependencyLocking {
 }
 ```
 
-Quy trình:
+Workflow:
 
 ```bash
-# Resolve dependency và ghi lock state
+# Resolve dependencies and write lock state
 ./gradlew build --write-locks
 
-# Kiểm tra dependency graph
+# Inspect dependency graph
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Chạy test theo cấu hình hiện tại
+# Run tests with current configuration
 ./gradlew test
 
-# Khi chủ động cần refresh metadata từ repository
+# When intentionally refreshing metadata from repositories
 ./gradlew build --refresh-dependencies
 ```
 
-Sau lệnh refresh, nếu version được resolve thay đổi theo selector hoặc metadata, cần xem xét diff và cập nhật lock state bằng `--write-locks` sau khi đã quyết định chấp nhận thay đổi. Không dùng `--refresh-dependencies` như một bước mặc định trong mọi build CI.
+After refreshing, if resolved versions changed due to selectors or metadata, review the diff and update lock state with `--write-locks` once you decide to accept the change. Do not use `--refresh-dependencies` as a default step in every CI build.
 
-## 20. Ví dụ Maven: quản lý release và snapshot riêng
+## 20. Maven Example: Managing Releases and Snapshots Separately
 
-Một dự án Maven có thể dùng release dependency trong build thông thường:
+A Maven project can use release dependencies in normal builds:
 
 ```xml
 <dependency>
@@ -625,7 +625,7 @@ Một dự án Maven có thể dùng release dependency trong build thông thư�
 </dependency>
 ```
 
-Trong một profile development riêng, có thể tạm sử dụng snapshot:
+In a separate development profile, snapshots can be used temporarily:
 
 ```xml
 <profiles>
@@ -647,17 +647,17 @@ Trong một profile development riêng, có thể tạm sử dụng snapshot:
 </profiles>
 ```
 
-Ví dụ minh họa ý tưởng tách cấu hình phát triển; trong POM thực tế cần tránh khai báo trùng dependency gây khó hiểu và có thể dùng property/profile hoặc module riêng để quản lý rõ hơn.
+This example illustrates separating development configuration; in real POMs avoid confusing duplicate dependency declarations and use properties/profiles or separate modules to manage them clearly.
 
-Kích hoạt profile:
+Activate the profile:
 
 ```bash
 mvn -DusePaymentSnapshot=true -U verify
 ```
 
-Release build không bật profile này và tiếp tục dùng release version đã được chấp nhận. Profile snapshot chỉ nên được sử dụng trong môi trường thử nghiệm được kiểm soát.
+Release builds do not enable this profile and continue using the approved release version. Snapshot profiles should only be used in controlled testing environments.
 
-## 21. Xem dependency graph trước và sau khi cập nhật
+## 21. Inspecting the Dependency Graph Before and After Updates
 
 ### Gradle
 
@@ -665,7 +665,7 @@ Release build không bật profile này và tiếp tục dùng release version �
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Để xem lý do một version được chọn:
+To see why a specific version was chosen:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -673,7 +673,7 @@ Release build không bật profile này và tiếp tục dùng release version �
   --configuration runtimeClasspath
 ```
 
-`dependencies` cho thấy graph tổng thể của configuration. `dependencyInsight` tập trung vào một module, các yêu cầu version và constraint ảnh hưởng đến kết quả.
+`dependencies` shows the configuration's overall graph. `dependencyInsight` focuses on one module, version requests, and constraints influencing the result.
 
 ### Maven
 
@@ -681,153 +681,153 @@ Release build không bật profile này và tiếp tục dùng release version �
 mvn dependency:tree
 ```
 
-Để xem cấu hình sau khi kế thừa parent POM, profile và dependency management:
+To inspect configuration after inheriting parent POMs, profiles, and dependency management:
 
 ```bash
 mvn help:effective-pom
 ```
 
-Khi review update, nên lưu lại hoặc so sánh dependency tree trước và sau. Điều này giúp phát hiện một dependency bắc cầu bị nâng hoặc bị loại bỏ ngoài dự kiến.
+When reviewing updates, save or compare the dependency tree before and after. This catches a transitive dependency unexpectedly upgrading or disappearing.
 
-## 22. Kiểm tra security update mà không phá tính tái lập
+## 22. Handling Security Updates Without Breaking Reproducibility
 
-Tính tái lập không nên trở thành lý do trì hoãn bản vá bảo mật. Ngược lại, cập nhật khẩn cấp không có kiểm soát có thể đưa thêm rủi ro vào production.
+Reproducibility should never become an excuse to delay security patches. Conversely, uncontrolled emergency updates can introduce fresh risk into production.
 
-Một quy trình phản ứng:
+A response workflow:
 
-1. Xác định dependency và phiên bản bị ảnh hưởng từ advisory đáng tin cậy.
-2. Xác nhận project có thực sự sử dụng dependency đó, trực tiếp hay bắc cầu.
-3. Tìm phiên bản đã vá và kiểm tra yêu cầu Java/API.
-4. Cập nhật version hoặc BOM/constraint tại nơi quản lý chính sách.
-5. Cập nhật lockfile và verification metadata sau khi xác minh artifact.
-6. Chạy test phù hợp, đặc biệt các luồng sử dụng thư viện bị ảnh hưởng.
-7. Review dependency graph và phát hành theo quy trình hotfix.
-8. Lưu commit, build ID và artifact để truy vết.
+1. Identify the affected dependency and versions from a trusted advisory.
+2. Confirm whether the project actually uses that dependency, directly or transitively.
+3. Find the patched version and check Java/API requirements.
+4. Update the version or BOM/constraint where policy is managed.
+5. Update lockfiles and verification metadata after verifying artifacts.
+6. Run appropriate tests, especially flows touching the affected library.
+7. Review the dependency graph and release via the hotfix workflow.
+8. Record commit, build ID, and artifact for traceability.
 
-Nếu advisory ảnh hưởng dependency bắc cầu, có thể cần nâng thư viện cha, cập nhật platform hoặc áp dụng constraint/exclusion có chủ đích. Không nên chỉ thêm một version override mà không xác nhận tương thích.
+If an advisory affects a transitive dependency, you may need to upgrade the parent library, update a platform, or apply an intentional constraint/exclusion. Do not simply add a version override without verifying compatibility.
 
-## 23. Repository và tính bất biến của artifact
+## 23. Repositories and Artifact Immutability
 
-Tính tái lập phụ thuộc vào cách repository quản lý artifact. Một release version nên bất biến: sau khi publish, cùng tọa độ phải luôn trỏ đến cùng nội dung.
+Reproducibility depends on how repositories manage artifacts. A release version should be immutable: once published, the same coordinates must always point to the same content.
 
-Nếu repository cho phép ghi đè release artifact, một build dùng version pin vẫn có thể tải nội dung khác ở lần sau. Điều này làm suy yếu cả lockfile và khả năng truy vết.
+If a repository permits overwriting release artifacts, a build with pinned versions can still download different contents later. This undermines both lockfiles and traceability.
 
-Các nguyên tắc quản lý repository:
+Repository management principles:
 
-- Tách repository release và snapshot.
-- Cấm redeploy/overwrite release artifact sau khi phát hành.
-- Kiểm soát quyền publish và quyền thay đổi metadata.
-- Giữ audit log hoặc thông tin provenance khi cần.
-- Dùng HTTPS và xác thực repository phù hợp.
-- Bật checksum/signature verification khi yêu cầu bảo đảm chuỗi cung ứng.
-- Không đưa credential repository vào source code hoặc log.
+- Separate release and snapshot repositories.
+- Forbid redeploying/overwriting release artifacts after publication.
+- Control publish permissions and metadata modification rights.
+- Retain audit logs or provenance details as needed.
+- Use HTTPS and proper repository authentication.
+- Enable checksum/signature verification when supply-chain assurances are required.
+- Never put repository credentials into source code or logs.
 
-Một repository nội bộ có thể proxy Maven Central và cache artifact để giảm phụ thuộc mạng, nhưng cần có chính sách đồng bộ, retention và xác minh rõ ràng.
+An internal repository can proxy Maven Central and cache artifacts to reduce network dependency, provided synchronization, retention, and verification policies are clear.
 
-## 24. Những lựa chọn dễ làm mất tính tái lập
+## 24. Choices That Easily Break Reproducibility
 
-| Lựa chọn | Rủi ro | Cách kiểm soát |
+| Choice | Risk | Control |
 |---|---|---|
-| `latest.release` hoặc `1.+` trong build phát hành | Version có thể đổi theo thời gian | Pin version và dùng lockfile |
-| Maven version range | Resolution có thể chọn bản mới khi repository thay đổi | Dùng exact version/BOM hoặc kiểm soát kết quả resolve |
-| SNAPSHOT trong release build | Nội dung có thể đổi dù version string giữ nguyên | Dùng release artifact bất biến |
-| Không commit lockfile | Máy khác có thể resolve graph khác | Bật dependency locking và commit lock state |
-| Không xác minh artifact | Artifact cùng tọa độ có thể bị thay đổi hoặc thay thế | Dependency verification và repository policy |
-| Không pin plugin/build tool | Task behavior có thể thay đổi sau lần resolve khác | Pin plugin version và wrapper distribution |
-| Không kiểm soát JDK | Compiler/toolchain có thể khác giữa local và CI | Khai báo toolchain và chuẩn hóa môi trường |
-| Tự refresh mọi build | Build thường ngày phụ thuộc repository và mạng | Chỉ refresh trong workflow cập nhật/chẩn đoán |
-| Giữ snapshot quá lâu | Khó biết chính xác nội dung đã được dùng | Chỉ dùng snapshot cho development, ghi build metadata |
+| `latest.release` or `1.+` in release builds | Versions can change over time | Pin versions and use lockfiles |
+| Maven version ranges | Resolution can select newer builds when repositories change | Use exact versions/BOMs or control resolution results |
+| `SNAPSHOT` in release builds | Content can change even though version string stays identical | Use immutable release artifacts |
+| Not committing lockfiles | Other machines can resolve different graphs | Enable dependency locking and commit lock state |
+| Skipping artifact verification | Artifact at same coordinates can be modified or swapped | Dependency verification and repository policies |
+| Not pinning plugins/build tools | Task behavior can change after another resolve | Pin plugin versions and wrapper distribution |
+| Not controlling JDK | Compiler/toolchain can differ between local and CI | Declare toolchain and standardize environment |
+| Auto-refreshing every build | Daily builds depend on repositories and network | Refresh only in update/diagnostic workflows |
+| Keeping snapshots too long | Hard to know exact content used | Use snapshots only for development, record build metadata |
 
-## 25. Những lựa chọn làm dependency quá cũ
+## 25. Choices That Leave Dependencies Too Stale
 
-Ngược lại, khóa version mà không có quy trình cập nhật cũng tạo ra rủi ro:
+Conversely, locking versions without an update process also creates risk:
 
-- Bỏ lỡ bản vá bảo mật.
-- Dùng API đã deprecated hoặc không còn được hỗ trợ.
-- Khó nâng JDK vì thư viện cũ không tương thích.
-- Tích lũy nhiều major update khiến migration trở nên lớn và tốn kém.
-- Không nhận được bug fix cho lỗi đã biết.
-- Các dependency cũ có thể bị repository loại bỏ hoặc không còn được nhà cung cấp hỗ trợ.
+- Missing security patches.
+- Relying on deprecated or unsupported APIs.
+- Difficulty upgrading the JDK because old libraries are incompatible.
+- Accumulating many major updates, making migrations large and costly.
+- Missing bug fixes for known defects.
+- Old dependencies disappearing from repositories or losing vendor support.
 
-Vì vậy, lockfile cần được cập nhật theo lịch. Có thể đặt lịch hàng tuần hoặc hàng tháng tùy mức độ thay đổi của hệ sinh thái và yêu cầu bảo mật. Dependency quan trọng hoặc có advisory nên được theo dõi thường xuyên hơn.
+Therefore, lockfiles should be updated on a schedule. Schedule weekly or monthly updates depending on ecosystem churn and security requirements. Critical dependencies or those with advisories should be monitored more frequently.
 
-## 26. Một chính sách cân bằng cho nhóm phát triển
+## 26. A Balanced Policy for Development Teams
 
-Một chính sách đơn giản nhưng có thể vận hành:
+A simple yet operable policy:
 
-**Trong build thông thường:**
+**In routine builds:**
 
-- Dùng exact release version hoặc BOM/platform đã được review.
-- Bật dependency locking cho các configuration cần tái lập.
-- Commit lockfile và verification metadata nếu dự án áp dụng.
-- Pin Gradle/Maven wrapper, plugin và JDK/toolchain.
-- Không tự refresh dependency ở mọi lần chạy.
+- Use reviewed exact release versions or BOMs/platforms.
+- Enable dependency locking for configurations needing reproducibility.
+- Commit lockfiles and verification metadata if adopted by the project.
+- Pin Gradle/Maven wrappers, plugins, and JDK/toolchain.
+- Do not auto-refresh dependencies on every run.
 
-**Trong quy trình cập nhật:**
+**In the update workflow:**
 
-- Kiểm tra version mới theo lịch và advisory bảo mật.
-- Tạo PR riêng cho patch/minor/major hoặc nhóm dependency liên quan.
-- Review release note, dependency graph và compatibility.
-- Cập nhật lockfile cùng thay đổi version policy.
-- Chạy test và kiểm tra artifact.
+- Check for new versions and security advisories on a schedule.
+- Open separate PRs for patch/minor/major or related dependency groups.
+- Review release notes, dependency graphs, and compatibility.
+- Update lockfiles alongside version policy changes.
+- Run tests and inspect artifacts.
 
-**Trong release:**
+**In releases:**
 
-- Không dùng snapshot hoặc dynamic selector không được kiểm soát.
-- Dùng artifact release bất biến.
-- Xác nhận lock state và verification thành công.
-- Ghi lại commit, toolchain, build tool và dependency metadata.
+- Do not use snapshots or uncontrolled dynamic selectors.
+- Use immutable release artifacts.
+- Confirm lock state and verification succeed.
+- Record commit, toolchain, build tool, and dependency metadata.
 
-Chính sách này giữ build ổn định nhưng vẫn tạo cơ hội cập nhật đều đặn.
+This policy keeps builds stable while preserving regular opportunities to update.
 
-## 27. Những nhầm lẫn thường gặp
+## 27. Common Confusions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Confusion | Accurate Understanding |
 |---|---|
-| Pin version trực tiếp là đã khóa toàn bộ graph | Dependency bắc cầu và metadata vẫn cần được quản lý; dùng locking khi cần cố định kết quả resolve. |
-| Lockfile bảo đảm artifact không thể bị thay đổi | Lockfile ghi version; repository bất biến và dependency verification bảo vệ nội dung artifact. |
-| Version catalog tự khóa dependency | Catalog tập trung alias/version; locking là cơ chế riêng. |
-| BOM tự thêm mọi thư viện vào classpath | BOM quản lý version; module vẫn khai báo dependency cần dùng. |
-| `--refresh-dependencies` luôn tải lại mọi JAR | Gradle làm mới trạng thái cache và kiểm tra cần thiết; artifact khớp checksum có thể được tái sử dụng. |
-| SNAPSHOT là một release cố định | Snapshot có thể được cập nhật dưới cùng version string. |
-| Build ổn định nghĩa là không bao giờ nâng dependency | Nên khóa trong mỗi build đã chấp nhận và cập nhật theo quy trình riêng. |
-| Cập nhật tự động có thể merge mà không cần test | Bot giúp phát hiện/tạo PR; compatibility và test vẫn cần được kiểm tra. |
-| Cùng dependency version đồng nghĩa build byte-for-byte giống nhau | JDK, plugin, OS, timestamp, locale và cấu hình cũng có thể làm artifact khác. |
+| Pinning direct versions locks the whole graph | Transitive dependencies and metadata still need management; use locking to pin resolution results. |
+| Lockfiles guarantee artifacts cannot be altered | Lockfiles record versions; immutable repositories and dependency verification protect artifact contents. |
+| Version catalogs automatically lock dependencies | Catalogs centralize aliases/versions; locking is a separate mechanism. |
+| BOMs automatically add every library to the classpath | BOMs manage versions; modules still declare the dependencies they use. |
+| `--refresh-dependencies` always re-downloads every JAR | Gradle refreshes cache state and performs needed checks; artifacts matching checksums may be reused. |
+| `SNAPSHOT` is a fixed release | Snapshots can be updated under the exact same version string. |
+| A stable build means never upgrading dependencies | Lock within each accepted build and upgrade through a separate process. |
+| Automated updates can merge without tests | Bots assist with detection/opening PRs; compatibility and tests still must be verified. |
+| Same dependency versions mean byte-for-byte identical builds | JDK, plugins, OS, timestamps, locale, and configuration can still make artifacts differ. |
 
-## 28. Checklist cho một thay đổi dependency
+## 28. Checklist for a Dependency Change
 
-Trước khi chấp nhận một bản cập nhật, hãy xác định:
+Before accepting an update, determine:
 
-1. Dependency là direct hay transitive?
-2. Nó được quản lý bằng version trực tiếp, version catalog, platform/BOM hay parent POM?
-3. Phiên bản mới có thay đổi yêu cầu JDK, API hoặc hành vi không?
-4. Có breaking changes hoặc security advisory liên quan không?
-5. Dependency graph sau cập nhật có version conflict không?
-6. Lockfile đã được cập nhật và diff có hợp lý không?
-7. Artifact mới đã được xác minh theo checksum/chữ ký nếu dự án yêu cầu chưa?
-8. Plugin, wrapper và toolchain có bị thay đổi ngoài dự kiến không?
-9. Unit, integration và contract test phù hợp đã chạy chưa?
-10. Build release có dùng release artifact bất biến và tránh snapshot không?
-11. CI và máy phát triển có resolve cùng dependency graph không?
-12. Thay đổi có thể truy vết theo commit và build metadata không?
+1. Is the dependency direct or transitive?
+2. Is it managed via direct version, version catalog, platform/BOM, or parent POM?
+3. Does the new version alter JDK, API, or behavioral requirements?
+4. Are there breaking changes or relevant security advisories?
+5. Does the post-update dependency graph have version conflicts?
+6. Was the lockfile updated and does the diff make sense?
+7. Have new artifacts been verified by checksum/signature if required by the project?
+8. Were plugins, wrapper, and toolchain changed unexpectedly?
+9. Have appropriate unit, integration, and contract tests run?
+10. Does the release build use immutable release artifacts and avoid snapshots?
+11. Do CI and developer machines resolve the same dependency graph?
+12. Is the change traceable to a commit and build metadata?
 
-## 29. Checklist cho tính tái lập dài hạn
+## 29. Checklist for Long-Term Reproducibility
 
-- Version dependency trực tiếp được quản lý rõ ràng.
-- Dependency bắc cầu được kiểm soát bằng platform/BOM, constraints và/hoặc locking.
-- Lockfile được commit và cập nhật có chủ đích.
-- Artifact repository không ghi đè release version.
-- Dependency verification được cấu hình khi cần bảo đảm nội dung artifact.
-- Không dùng dynamic version hoặc snapshot không kiểm soát trong release.
-- Gradle/Maven wrapper và plugin version được pin.
-- JDK/toolchain được khai báo nhất quán.
-- Build không phụ thuộc dữ liệu mạng hoặc thời gian hiện tại ngoài các input đã khai báo.
-- Artifact archive được cấu hình theo hướng reproducible khi yêu cầu.
-- Có quy trình cập nhật dependency định kỳ và xử lý security update.
-- CI lưu lại dependency graph, lock state và metadata của build khi cần truy vết.
+- Direct dependency versions are managed explicitly.
+- Transitive dependencies are controlled via platforms/BOMs, constraints, and/or locking.
+- Lockfiles are committed and updated intentionally.
+- Artifact repositories forbid overwriting release versions.
+- Dependency verification is configured when artifact payload integrity is required.
+- No uncontrolled dynamic versions or snapshots are used in releases.
+- Gradle/Maven wrappers and plugin versions are pinned.
+- JDK/toolchain is declared consistently.
+- Builds do not depend on network data or current time outside declared inputs.
+- Artifact archives are configured for reproducibility when required.
+- A periodic dependency update and security response process exists.
+- CI archives dependency graphs, lock state, and build metadata when traceability is needed.
 
-## 30. Nguyên tắc áp dụng trong thực tế
+## 30. Principles in Practice
 
-Tính tái lập và khả năng cập nhật không cần loại trừ nhau. Hãy giữ dependency của một build đã được chấp nhận ở trạng thái xác định bằng version policy, lockfile, repository bất biến và verification phù hợp. Đồng thời, tổ chức một quy trình riêng để thường xuyên phát hiện bản mới, đánh giá rủi ro, cập nhật dependency, chạy test và review thay đổi.
+Reproducibility and freshness do not have to exclude each other. Keep the dependencies of an accepted build deterministic via version policies, lockfiles, immutable repositories, and appropriate verification. At the same time, run a separate workflow to regularly detect new releases, assess risk, update dependencies, run tests, and review changes.
 
-Gradle cung cấp version catalog, platform, dependency constraints, dependency locking, dependency verification và cache refresh để hỗ trợ các phần khác nhau của quy trình. Maven dùng exact version, BOM, `dependencyManagement`, repository update policy và các plugin kiểm tra dependency để quản lý resolution. Dù dùng công cụ nào, nguyên tắc chung là: **build thông thường phải ổn định; việc cập nhật phải chủ động, có kiểm chứng và có thể truy vết**.
+Gradle provides version catalogs, platforms, dependency constraints, dependency locking, dependency verification, and cache refresh to support different parts of the workflow. Maven uses exact versions, BOMs, `dependencyManagement`, repository update policies, and dependency inspection plugins to manage resolution. Whichever tool you use, the general principle is: **routine builds must be stable; updates must be intentional, verified, and traceable**.

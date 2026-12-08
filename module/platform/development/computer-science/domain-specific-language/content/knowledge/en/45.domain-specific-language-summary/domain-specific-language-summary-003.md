@@ -1,432 +1,432 @@
-# Danh sách kiểm tra chất lượng
+# Quality Checklist
 
-## 1. Mục đích của danh sách kiểm tra chất lượng DSL
+## 1. Purpose of a DSL quality checklist
 
-Một DSL (*Domain-Specific Language*) có thể bắt đầu từ vài declaration đơn giản rồi phát triển thành một ngôn ngữ có grammar, type system, compiler, runtime, plugin, API, tài liệu và hệ sinh thái tooling. Khi quy mô tăng, chất lượng không còn phụ thuộc riêng vào việc parser có đọc được source hay không.
+A DSL (*Domain-Specific Language*) can start from a few simple declarations and grow into a language with a grammar, type system, compiler, runtime, plugins, APIs, documentation, and a tooling ecosystem. As scale increases, quality no longer depends solely on whether the parser can read the source.
 
-**Danh sách kiểm tra chất lượng (*quality checklist*)** là tập hợp câu hỏi và tiêu chí giúp team đánh giá một DSL trong suốt vòng đời thiết kế, triển khai, sử dụng và vận hành. Checklist tạo một cách nhìn chung về những gì cần được xác định, kiểm chứng và lưu bằng chứng.
+A **quality checklist** is a set of questions and criteria that helps a team evaluate a DSL across its design, implementation, usage, and operational lifecycle. The checklist creates a shared view of what needs to be defined, verified, and backed by evidence.
 
-Checklist này dùng để:
-- Định hướng thiết kế DSL mới.
-- Review thay đổi grammar hoặc semantics.
-- Đánh giá compiler và runtime.
-- Kiểm tra trải nghiệm của người viết DSL.
-- Xem xét security, reliability và performance.
-- Xác nhận interoperability với hệ thống khác.
-- Đánh giá tài liệu và developer tooling.
-- Chuẩn bị release và vận hành production.
-- Theo dõi rủi ro và các khoản nợ kỹ thuật.
+This checklist is used to:
+- Guide the design of a new DSL.
+- Review grammar or semantic changes.
+- Evaluate the compiler and runtime.
+- Check the experience of DSL authors.
+- Review security, reliability, and performance.
+- Confirm interoperability with other systems.
+- Evaluate documentation and developer tooling.
+- Prepare for release and production operations.
+- Track risks and technical debt.
 
-Đây là tài liệu hướng dẫn cách tổ chức một quality checklist. Việc áp dụng checklist cho một project cụ thể cần bằng chứng từ source, tests, runtime và quy trình của chính project đó.
+This document guides how to organize a quality checklist. Applying the checklist to a specific project requires evidence from that project's source code, tests, runtime, and processes.
 
-## 2. Cách sử dụng checklist
+## 2. How to use the checklist
 
-Một checklist có giá trị khi mỗi câu hỏi gắn với phạm vi, người chịu trách nhiệm và bằng chứng.
+A checklist is valuable when each item is tied to a scope, an accountable person, and evidence.
 
-### 2.1. Trạng thái của từng mục
+### 2.1. Item statuses
 
-Có thể dùng các trạng thái:
+The following statuses can be used:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| Not assessed | Chưa xem xét |
-| Pass | Có bằng chứng đáp ứng |
-| Fail | Có bằng chứng chưa đáp ứng |
-| Blocked | Chưa thể đánh giá do dependency hoặc quyền truy cập |
-| Not applicable | Không áp dụng, kèm lý do |
-| Planned | Có kế hoạch và owner |
-| Accepted risk | Rủi ro được người có thẩm quyền chấp nhận |
+| Not assessed | Not yet reviewed |
+| Pass | Evidence shows requirement is met |
+| Fail | Evidence shows requirement is not met |
+| Blocked | Cannot be assessed due to a dependency or access |
+| Not applicable | Does not apply, with justification |
+| Planned | Has a plan and an owner |
+| Accepted risk | Risk accepted by an authorized party |
 
-Không nên dùng Not applicable chỉ để bỏ qua một mục khó. Cần ghi lý do và phạm vi áp dụng.
+Do not use `Not applicable` simply to skip a hard item. Record the reason and applicable scope.
 
-### 2.2. Bằng chứng
+### 2.2. Evidence
 
-Bằng chứng có thể gồm:
-- Architecture decision record.
-- Language specification.
-- Grammar source và parser tests.
+Evidence can include:
+- Architecture decision records.
+- Language specifications.
+- Grammar source and parser tests.
 - Compiler diagnostics.
 - Unit/integration/property tests.
-- Benchmark và load test reports.
-- Threat model và security review.
+- Benchmark and load test reports.
+- Threat models and security reviews.
 - API/schema compatibility reports.
 - Documentation examples.
 - Release notes.
-- Operational dashboards và runbooks.
+- Operational dashboards and runbooks.
 
-Một checkbox được đánh dấu Pass nên có link, file, test result hoặc người xác nhận tương ứng.
+A checkbox marked `Pass` should have a corresponding link, file, test result, or verifier.
 
-### 2.3. Owner và thời điểm
+### 2.3. Owner and timing
 
-Mỗi mục nên có:
-- Owner chịu trách nhiệm.
-- Reviewer nếu cần.
-- Milestone hoặc release.
-- Evidence location.
-- Risk/impact nếu chưa hoàn tất.
-- Ngày đánh giá lại nếu có thể thay đổi theo thời gian.
+Each item should have:
+- An accountable owner.
+- A reviewer if needed.
+- A milestone or release.
+- An evidence location.
+- Risk/impact if incomplete.
+- A re-evaluation date if it can change over time.
 
-### 2.4. Critical gates và improvements
+### 2.4. Critical gates and improvements
 
-Không phải mọi mục đều có cùng mức độ quan trọng.
+Not every item carries the same weight.
 
-**Release blocker** thường là:
-- Parser hoặc runtime có thể thực thi sai semantics.
-- Có đường bypass authorization.
-- Có khả năng mất hoặc làm hỏng dữ liệu.
-- Untrusted input có thể làm cạn tài nguyên mà không có giới hạn.
-- Breaking change không có migration hoặc thông báo phù hợp.
-- Artifact phát hành không tái lập hoặc không xác định nguồn gốc.
+A **release blocker** is typically:
+- The parser or runtime can execute wrong semantics.
+- There is an authorization bypass path.
+- There is potential for data loss or corruption.
+- Untrusted input can exhaust resources without limits.
+- A breaking change lacks a migration or proper notice.
+- A release artifact is not reproducible or lacks provenance.
 
-**Improvement** có thể là:
-- Tối ưu autocomplete.
-- Thêm syntax diagram.
-- Cải thiện search.
-- Giảm compile latency trong một workload không critical.
-- Bổ sung thêm ví dụ cho construct ít dùng.
+An **improvement** can be:
+- Optimizing autocomplete.
+- Adding syntax diagrams.
+- Improving search.
+- Reducing compile latency in a non-critical workload.
+- Adding more examples for rarely used constructs.
 
-Việc phân loại phải dựa trên risk và release policy của project.
+Classification must be based on the project's risk profile and release policy.
 
-## 3. Product goals và phạm vi DSL
+## 3. Product goals and DSL scope
 
-Trước khi đánh giá kỹ thuật, cần xác nhận ngôn ngữ giải quyết đúng vấn đề.
+Before technical evaluation, confirm the language solves the right problem.
 
-- [ ] Mục tiêu chính của DSL được mô tả bằng các use case cụ thể.
-- [ ] Đối tượng người dùng được xác định: domain expert, developer, operator hay nhiều nhóm.
-- [ ] Các tác vụ cốt lõi mà DSL cần hỗ trợ đã được liệt kê.
-- [ ] Những việc DSL không nhằm giải quyết cũng được nêu rõ.
-- [ ] Lợi ích so với configuration file, API hoặc general-purpose language được giải thích.
-- [ ] Các domain concepts có định nghĩa thống nhất.
-- [ ] Phạm vi của phiên bản đầu tiên có giới hạn và có thứ tự ưu tiên.
-- [ ] Các non-goals không bị biến thành feature mặc định ngoài kế hoạch.
-- [ ] Success criteria có thể đo được.
-- [ ] Có ví dụ end-to-end đại diện cho workload thực tế.
-- [ ] Có feedback từ người dùng mục tiêu.
-- [ ] Có owner chịu trách nhiệm về product direction và language governance.
+- [ ] The primary goal of the DSL is described through concrete use cases.
+- [ ] Target users are identified: domain experts, developers, operators, or multiple groups.
+- [ ] Core tasks the DSL must support are listed.
+- [ ] What the DSL is not intended to solve is explicitly stated.
+- [ ] Benefits compared to configuration files, APIs, or general-purpose languages are explained.
+- [ ] Domain concepts have unified definitions.
+- [ ] Scope of the first version is bounded and prioritized.
+- [ ] Non-goals are not turned into default unplanned features.
+- [ ] Success criteria are measurable.
+- [ ] End-to-end examples represent realistic workloads.
+- [ ] Feedback has been collected from target users.
+- [ ] There is an owner responsible for product direction and language governance.
 
-### 3.1. Câu hỏi review
+### 3.1. Review questions
 
-- Người dùng có thể hoàn thành tác vụ chính với ít bước và ít cấu hình hơn không?
-- DSL có từ vựng gần với domain mà không che giấu các khái niệm quan trọng không?
-- Người dùng có thể hiểu source mà không phải biết implementation nội bộ không?
-- Các use case phổ biến có được ưu tiên hơn các edge case hiếm gặp không?
-- Có lý do rõ ràng cho từng abstraction quan trọng không?
+- Can users accomplish primary tasks with fewer steps and less configuration?
+- Does the DSL vocabulary stay close to the domain without hiding important concepts?
+- Can users understand the source without knowing internal implementation details?
+- Are common use cases prioritized over rare edge cases?
+- Is there a clear rationale for each major abstraction?
 
-## 4. Language design và consistency
+## 4. Language design and consistency
 
-Ngôn ngữ cần có mô hình khái niệm nhất quán để người dùng không phải học nhiều ngoại lệ.
+The language needs a consistent conceptual model so users do not have to learn many exceptions.
 
-- [ ] Mỗi construct có một mục đích rõ.
-- [ ] Tên keyword, declaration và type nhất quán.
-- [ ] Cú pháp thể hiện được sự khác nhau giữa declaration, expression và statement.
-- [ ] Scope và visibility rules được xác định.
-- [ ] Mutability và side effects được xác định.
-- [ ] Default values có semantics rõ.
-- [ ] Null, absent, optional và default được phân biệt.
-- [ ] Evaluation order được xác định.
-- [ ] Error propagation được xác định.
-- [ ] Các construct tương tự có behavior tương tự hoặc có giải thích cho khác biệt.
-- [ ] Không có hai cú pháp khác nhau cùng biểu diễn một behavior mà không có lý do.
-- [ ] Syntax sugar có mapping rõ về core model.
-- [ ] Reserved words và contextual keywords được quản lý.
-- [ ] Naming conventions được tài liệu hóa.
-- [ ] Explicit override có quy tắc rõ.
-- [ ] Convention-derived values có thể được giải thích trong tooling.
-- [ ] Các quyết định ngôn ngữ quan trọng có rationale và owner.
+- [ ] Each construct has a clear purpose.
+- [ ] Keyword, declaration, and type names are consistent.
+- [ ] Syntax distinguishes declarations, expressions, and statements.
+- [ ] Scope and visibility rules are defined.
+- [ ] Mutability and side effects are defined.
+- [ ] Default values have clear semantics.
+- [ ] Null, absent, optional, and default are distinguished.
+- [ ] Evaluation order is defined.
+- [ ] Error propagation is defined.
+- [ ] Similar constructs have similar behavior or explanations for differences.
+- [ ] There are not two different syntaxes expressing the same behavior without good reason.
+- [ ] Syntactic sugar has a clear mapping to the core model.
+- [ ] Reserved words and contextual keywords are managed.
+- [ ] Naming conventions are documented.
+- [ ] Explicit overrides have clear rules.
+- [ ] Convention-derived values can be explained in tooling.
+- [ ] Major language decisions have rationale and an owner.
 
 ### 4.1. Cognitive load
 
-- [ ] Người mới có thể đọc một chương trình mẫu mà không cần hiểu toàn bộ language internals.
-- [ ] Các construct thường dùng có cú pháp ngắn và dễ nhớ.
-- [ ] Các construct nguy hiểm hoặc hiếm gặp không bị ẩn sau shorthand khó nhận biết.
-- [ ] Abstraction không yêu cầu người dùng nhớ quá nhiều implicit rules.
-- [ ] Có ví dụ thể hiện cách đọc và cách viết.
-- [ ] Error messages dùng thuật ngữ gần với source language.
+- [ ] Beginners can read a sample program without understanding all language internals.
+- [ ] Frequently used constructs have concise, memorable syntax.
+- [ ] Dangerous or rare constructs are not hidden behind obscure shorthand.
+- [ ] Abstractions do not require users to memorize too many implicit rules.
+- [ ] Examples demonstrate both how to read and how to write.
+- [ ] Error messages use terminology close to the source language.
 
-## 5. Grammar và lexical rules
+## 5. Grammar and lexical rules
 
-Parser phải nhận diện chính xác ngôn ngữ được công bố.
+The parser must accurately recognize the published language.
 
-- [ ] Grammar source được quản lý trong version control.
-- [ ] Root production xác định cấu trúc toàn chương trình.
-- [ ] Lexer rules và parser rules được phân biệt.
-- [ ] Terminal và nonterminal được định nghĩa rõ.
-- [ ] Identifier start/continue rules được công bố.
-- [ ] Case sensitivity được xác định.
-- [ ] Reserved và contextual keywords có danh sách.
-- [ ] String literal và escape rules được mô tả.
-- [ ] Numeric literal formats được mô tả.
-- [ ] Boolean/null/special literals được định nghĩa.
-- [ ] Comment syntax và nesting behavior được xác định.
-- [ ] Whitespace và newline semantics được xác định.
-- [ ] Unicode support và normalization policy được xác định.
-- [ ] Encoding và BOM behavior được xác định.
-- [ ] Operator list đầy đủ.
-- [ ] Precedence và associativity có bảng chính thức.
-- [ ] Parentheses và grouping behavior rõ ràng.
-- [ ] Ambiguous grammar đã được xử lý hoặc có rule precedence.
-- [ ] Parser yêu cầu end-of-input ở đúng entry point.
-- [ ] Grammar thay đổi có changelog và compatibility impact.
+- [ ] Grammar source is managed in version control.
+- [ ] The root production defines the structure of the whole program.
+- [ ] Lexer rules and parser rules are distinguished.
+- [ ] Terminals and nonterminals are clearly defined.
+- [ ] Identifier start/continue rules are published.
+- [ ] Case sensitivity is defined.
+- [ ] Reserved and contextual keywords are listed.
+- [ ] String literal and escape rules are documented.
+- [ ] Numeric literal formats are documented.
+- [ ] Boolean/null/special literals are defined.
+- [ ] Comment syntax and nesting behavior are defined.
+- [ ] Whitespace and newline semantics are defined.
+- [ ] Unicode support and normalization policy are defined.
+- [ ] Encoding and BOM behavior are defined.
+- [ ] The operator list is complete.
+- [ ] Precedence and associativity have an official table.
+- [ ] Parentheses and grouping behavior are clear.
+- [ ] Ambiguous grammar rules are resolved or have precedence rules.
+- [ ] The parser requires end-of-input at the proper entry point.
+- [ ] Grammar changes have a changelog and compatibility impact.
 
 ### 5.1. Parser behavior
 
-- [ ] Syntax errors có source range chính xác.
-- [ ] Lexer errors và parser errors có thể phân biệt.
-- [ ] Parser recovery không tạo model được execute nhầm.
-- [ ] Error recovery có giới hạn và không làm parser treo.
-- [ ] Diagnostics không bị lặp quá mức.
-- [ ] Parser xử lý input rỗng và input malformed.
-- [ ] Parser có giới hạn nesting và input size.
-- [ ] Parser behavior ổn định giữa các lần chạy cùng version.
-- [ ] Parser tests bao phủ valid, invalid và boundary cases.
+- [ ] Syntax errors have accurate source ranges.
+- [ ] Lexer errors and parser errors can be distinguished.
+- [ ] Parser recovery does not produce a model that gets executed by mistake.
+- [ ] Error recovery is bounded and does not hang the parser.
+- [ ] Diagnostics are not excessively duplicated.
+- [ ] The parser handles empty and malformed inputs.
+- [ ] The parser enforces nesting and input size limits.
+- [ ] Parser behavior is deterministic across runs on the same version.
+- [ ] Parser tests cover valid, invalid, and boundary cases.
 
-## 6. Semantics và type system
+## 6. Semantics and type system
 
-Source parse được không đồng nghĩa chương trình hợp lệ hoặc có behavior đúng.
+Source that parses does not mean the program is valid or behaves correctly.
 
-- [ ] Name resolution và namespace rules được xác định.
-- [ ] Duplicate declaration behavior rõ.
-- [ ] Scope lookup order rõ.
-- [ ] Type model có định nghĩa.
-- [ ] Type inference rules được mô tả nếu có.
-- [ ] Assignment compatibility được xác định.
-- [ ] Numeric conversion và overflow behavior rõ.
-- [ ] Generic constraints được kiểm tra.
-- [ ] Nullability và optionality có semantics.
-- [ ] Function parameter và return rules được xác định.
-- [ ] Operator semantics nhất quán với precedence.
-- [ ] Short-circuit behavior được mô tả nếu hỗ trợ.
-- [ ] Pattern matching có exhaustiveness rules nếu phù hợp.
-- [ ] Domain constraints được phân biệt với syntax constraints.
-- [ ] Static semantics được kiểm tra trước runtime khi có thể.
-- [ ] Dynamic semantics có thứ tự thực thi rõ.
-- [ ] Side effects được phân loại.
-- [ ] Determinism requirements được xác định.
-- [ ] Undefined hoặc implementation-defined behavior được hạn chế và công bố.
+- [ ] Name resolution and namespace rules are defined.
+- [ ] Duplicate declaration behavior is clear.
+- [ ] Scope lookup order is clear.
+- [ ] The type model is defined.
+- [ ] Type inference rules are documented if present.
+- [ ] Assignment compatibility is defined.
+- [ ] Numeric conversion and overflow behavior are clear.
+- [ ] Generic constraints are checked.
+- [ ] Nullability and optionality have defined semantics.
+- [ ] Function parameter and return rules are defined.
+- [ ] Operator semantics match precedence.
+- [ ] Short-circuit behavior is documented if supported.
+- [ ] Pattern matching has exhaustiveness rules where applicable.
+- [ ] Domain constraints are distinguished from syntax constraints.
+- [ ] Static semantics are checked before runtime whenever possible.
+- [ ] Dynamic semantics have a clear execution order.
+- [ ] Side effects are classified.
+- [ ] Determinism requirements are defined.
+- [ ] Undefined or implementation-defined behavior is minimized and published.
 
 ### 6.1. Semantic tests
 
-- [ ] Có test cho type compatibility.
-- [ ] Có test cho invalid references.
-- [ ] Có test cho overload resolution.
-- [ ] Có test cho precedence và associativity.
-- [ ] Có test cho null/absent/default.
-- [ ] Có test cho scope shadowing.
-- [ ] Có test cho evaluation order.
-- [ ] Có test cho side effects và error propagation.
-- [ ] Có regression tests cho semantic bugs đã gặp.
+- [ ] Tests exist for type compatibility.
+- [ ] Tests exist for invalid references.
+- [ ] Tests exist for overload resolution.
+- [ ] Tests exist for precedence and associativity.
+- [ ] Tests exist for null/absent/default.
+- [ ] Tests exist for scope shadowing.
+- [ ] Tests exist for evaluation order.
+- [ ] Tests exist for side effects and error propagation.
+- [ ] Regression tests exist for previously encountered semantic bugs.
 
-## 7. Compiler và build pipeline
+## 7. Compiler and build pipeline
 
-Compiler cần tạo kết quả xác định, diagnostics có ích và artifact có thể tái lập.
+The compiler needs to produce deterministic results, helpful diagnostics, and reproducible artifacts.
 
-- [ ] Các phase parse, resolve, type-check, optimize và generate được xác định.
-- [ ] Intermediate representation có schema và ownership rõ.
-- [ ] Mỗi phase có diagnostics và error boundaries phù hợp.
-- [ ] Compiler không thực hiện side effect không được phép trong compile phase.
-- [ ] Generated artifacts có provenance.
-- [ ] Source mapping được giữ qua transformation.
-- [ ] Build output ổn định với cùng inputs.
-- [ ] Compiler version và language version được ghi.
-- [ ] Dependency resolution có version pinning hoặc lock mechanism.
-- [ ] Incremental compilation invalidates đúng dependency.
-- [ ] Cache key chứa đầy đủ inputs liên quan.
-- [ ] Cache có size limit và eviction.
-- [ ] Build failure không để lại artifact nửa chừng được coi là hợp lệ.
-- [ ] Compiler có timeout và resource limits.
-- [ ] Build logs không chứa secret.
-- [ ] Compiler hỗ trợ cancellation nếu build bị hủy.
-- [ ] Generated code có thể truy ngược về DSL source.
-- [ ] Compiler upgrade có migration notes khi behavior thay đổi.
+- [ ] Parse, resolve, type-check, optimize, and generate phases are defined.
+- [ ] Intermediate representation has a clear schema and ownership.
+- [ ] Each phase has appropriate diagnostics and error boundaries.
+- [ ] The compiler does not perform unauthorized side effects during the compile phase.
+- [ ] Generated artifacts have provenance.
+- [ ] Source mapping is preserved through transformations.
+- [ ] Build output is stable for the same inputs.
+- [ ] Compiler version and language version are recorded.
+- [ ] Dependency resolution has version pinning or a lock mechanism.
+- [ ] Incremental compilation properly invalidates dependencies.
+- [ ] Cache keys include all relevant inputs.
+- [ ] Caches have size limits and eviction.
+- [ ] Build failures do not leave half-written artifacts treated as valid.
+- [ ] The compiler has timeouts and resource limits.
+- [ ] Build logs do not contain secrets.
+- [ ] The compiler supports cancellation if a build is aborted.
+- [ ] Generated code can be traced back to DSL source.
+- [ ] Compiler upgrades include migration notes when behavior changes.
 
 ### 7.1. Reproducibility
 
-- [ ] Cùng source, dependencies, compiler và options tạo artifact tương đương.
-- [ ] Build không phụ thuộc current directory ngoài project root được chỉ định.
-- [ ] File enumeration order không làm thay đổi output.
-- [ ] Timestamp/random IDs không tạo diff không cần thiết.
-- [ ] Locale và timezone inputs được cố định hoặc khai báo.
-- [ ] Environment-dependent inputs được ghi lại.
-- [ ] Có thể tái tạo artifact của release đã phát hành.
+- [ ] Same source, dependencies, compiler, and options produce equivalent artifacts.
+- [ ] Builds do not depend on current directory outside the designated project root.
+- [ ] File enumeration order does not alter output.
+- [ ] Timestamps/random IDs do not introduce unnecessary diffs.
+- [ ] Locale and timezone inputs are fixed or declared.
+- [ ] Environment-dependent inputs are recorded.
+- [ ] Released artifacts can be reproduced.
 
-## 8. Runtime và execution model
+## 8. Runtime and execution model
 
-Runtime cần thực thi semantics đúng và quản lý tài nguyên trong mọi tình huống.
+The runtime needs to execute semantics accurately and manage resources under all conditions.
 
-- [ ] Execution lifecycle được định nghĩa.
-- [ ] Runtime state transitions có mô hình rõ.
-- [ ] Evaluation order được giữ đúng.
-- [ ] Transaction boundary được xác định.
-- [ ] Concurrency semantics được mô tả.
-- [ ] Cancellation được hỗ trợ ở các điểm cần thiết.
-- [ ] Deadline được truyền tới child operations.
-- [ ] Errors được phân loại và propagate.
-- [ ] Retry policy có maximum attempts và total budget.
-- [ ] Idempotency được xác định cho side-effecting operations.
-- [ ] Background jobs giữ actor/authorization context phù hợp.
-- [ ] Resource cleanup xảy ra khi success, failure, timeout và cancellation.
-- [ ] Runtime không chạy operation chưa được bind hoặc chưa được authorize.
-- [ ] Runtime logs có execution ID và correlation context.
-- [ ] Runtime có health/readiness signals.
-- [ ] Execution history gắn với language/runtime/profile version.
-- [ ] Replay semantics được xác định nếu hỗ trợ replay.
+- [ ] Execution lifecycle is defined.
+- [ ] Runtime state transitions have a clear model.
+- [ ] Evaluation order is preserved.
+- [ ] Transaction boundaries are defined.
+- [ ] Concurrency semantics are described.
+- [ ] Cancellation is supported at necessary points.
+- [ ] Deadlines are propagated to child operations.
+- [ ] Errors are classified and propagated.
+- [ ] Retry policies have maximum attempts and total budgets.
+- [ ] Idempotency is defined for side-effecting operations.
+- [ ] Background jobs preserve appropriate actor/authorization context.
+- [ ] Resource cleanup occurs on success, failure, timeout, and cancellation.
+- [ ] Runtime does not execute unbound or unauthorized operations.
+- [ ] Runtime logs include execution ID and correlation context.
+- [ ] Runtime exposes health/readiness signals.
+- [ ] Execution history is tagged with language/runtime/profile version.
+- [ ] Replay semantics are defined if replay is supported.
 
 ### 8.1. Runtime error handling
 
-- [ ] Error code ổn định.
-- [ ] Message không làm lộ secret hoặc stack trace nội bộ.
-- [ ] Retryable và permanent errors phân biệt được.
-- [ ] Partial result được đánh dấu rõ.
-- [ ] Timeout khác cancellation nếu semantics cần phân biệt.
-- [ ] Failure có source location hoặc operation ID khi có thể.
-- [ ] Error có correlation ID để điều tra.
+- [ ] Error codes are stable.
+- [ ] Messages do not leak secrets or internal stack traces.
+- [ ] Retryable and permanent errors are distinguishable.
+- [ ] Partial results are clearly marked.
+- [ ] Timeouts are distinct from cancellations if semantics require distinguishing them.
+- [ ] Failures include source location or operation ID where possible.
+- [ ] Errors carry a correlation ID for investigation.
 
-## 9. Resource limits và scalability
+## 9. Resource limits and scalability
 
-Một DSL an toàn cần giới hạn đầu vào và chi phí thực thi.
+A safe DSL requires bounds on inputs and execution cost.
 
-- [ ] Source size có hard limit.
-- [ ] Token/AST node count có limit.
-- [ ] Nesting depth có limit.
-- [ ] Module/dependency graph size có limit.
-- [ ] Compilation time và memory có budget.
-- [ ] Runtime wall-clock và CPU có budget.
-- [ ] Instruction/fuel count có limit nếu phù hợp.
-- [ ] Recursion và loop iterations có giới hạn.
-- [ ] Collection, payload và result size có giới hạn.
-- [ ] Concurrency và fan-out có giới hạn.
-- [ ] External calls có timeout, count và concurrency cap.
-- [ ] Database query và transaction có giới hạn.
-- [ ] Queue có bounded capacity.
-- [ ] Backpressure được propagate.
-- [ ] Admission control có policy.
-- [ ] Tenant quota và fairness được xác định.
-- [ ] Budget được truyền xuống child tasks.
-- [ ] Cancellation giải phóng worker và connection.
-- [ ] Limit errors cho biết dimension và scope.
-- [ ] Capacity planning có headroom.
+- [ ] Source size has a hard limit.
+- [ ] Token/AST node counts have limits.
+- [ ] Nesting depth has a limit.
+- [ ] Module/dependency graph size has a limit.
+- [ ] Compilation time and memory have budgets.
+- [ ] Runtime wall-clock and CPU time have budgets.
+- [ ] Instruction/fuel counts have limits where applicable.
+- [ ] Recursion and loop iterations are bounded.
+- [ ] Collection, payload, and result sizes are bounded.
+- [ ] Concurrency and fan-out are bounded.
+- [ ] External calls have timeouts, count limits, and concurrency caps.
+- [ ] Database queries and transactions have limits.
+- [ ] Queues have bounded capacity.
+- [ ] Backpressure is propagated.
+- [ ] Admission control has a policy.
+- [ ] Tenant quotas and fairness are defined.
+- [ ] Budgets are propagated to child tasks.
+- [ ] Cancellation releases workers and connections.
+- [ ] Limit errors indicate the dimension and scope.
+- [ ] Capacity planning includes headroom.
 
 ### 9.1. Performance evidence
 
-- [ ] Có benchmark cho workload đại diện.
-- [ ] Có benchmark cho large input.
-- [ ] Có load test và stress test.
-- [ ] Có soak test cho memory/queue/cache growth.
-- [ ] p50, p95 và p99 được theo dõi khi phù hợp.
-- [ ] Compile và runtime costs được đo riêng.
-- [ ] Regression thresholds được định nghĩa.
-- [ ] Performance claims có environment và test conditions.
+- [ ] Benchmarks exist for representative workloads.
+- [ ] Benchmarks exist for large inputs.
+- [ ] Load tests and stress tests exist.
+- [ ] Soak tests exist for memory/queue/cache growth.
+- [ ] p50, p95, and p99 are tracked where appropriate.
+- [ ] Compile and runtime costs are measured separately.
+- [ ] Regression thresholds are defined.
+- [ ] Performance claims state environment and test conditions.
 
-## 10. Security và trust boundaries
+## 10. Security and trust boundaries
 
-Security cần được thiết kế từ parser tới runtime, connector và deployment.
+Security must be designed from the parser to the runtime, connectors, and deployment.
 
-- [ ] Threat model xác định assets, actors và trust boundaries.
-- [ ] Authentication và authorization được phân biệt.
-- [ ] Authorization được enforce ở mọi entry point.
-- [ ] Default deny được áp dụng khi policy không cho phép.
-- [ ] Missing/invalid context không tạo permit.
-- [ ] Tenant isolation được enforce ở data layer.
-- [ ] Field/resource-level access được kiểm soát nếu cần.
-- [ ] DSL built-in operations có capability requirements.
-- [ ] Plugin identity và permissions được kiểm tra.
-- [ ] Sandbox giới hạn filesystem, network, process và native access.
-- [ ] Untrusted input được validate và giới hạn.
-- [ ] Path traversal và symlink boundaries được xử lý.
-- [ ] Policy expression không cho arbitrary code execution.
-- [ ] Secrets không nằm trong source, generated docs hoặc logs.
-- [ ] Sensitive fields được redact.
-- [ ] Dependency và plugin supply chain được quản lý.
-- [ ] Audit events có integrity và retention policy.
-- [ ] Delegation và impersonation giữ actor chain.
-- [ ] Emergency access có expiry và audit.
-- [ ] Security-sensitive defaults yêu cầu explicit review.
+- [ ] Threat model identifies assets, actors, and trust boundaries.
+- [ ] Authentication and authorization are distinguished.
+- [ ] Authorization is enforced at every entry point.
+- [ ] Default deny is applied when policy does not permit.
+- [ ] Missing/invalid context never grants permission.
+- [ ] Tenant isolation is enforced at the data layer.
+- [ ] Field/resource-level access is controlled if needed.
+- [ ] DSL built-in operations have capability requirements.
+- [ ] Plugin identity and permissions are verified.
+- [ ] Sandbox restricts filesystem, network, process, and native access.
+- [ ] Untrusted inputs are validated and bounded.
+- [ ] Path traversal and symlink boundaries are handled.
+- [ ] Policy expressions do not allow arbitrary code execution.
+- [ ] Secrets are excluded from source, generated docs, or logs.
+- [ ] Sensitive fields are redacted.
+- [ ] Dependency and plugin supply chains are managed.
+- [ ] Audit events have integrity and retention policies.
+- [ ] Delegation and impersonation preserve the actor chain.
+- [ ] Emergency access has expiry and auditing.
+- [ ] Security-sensitive defaults require explicit review.
 
 ### 10.1. Security testing
 
-- [ ] Có negative authorization tests.
-- [ ] Có tenant boundary tests.
-- [ ] Có direct-handler/bypass tests.
-- [ ] Có malicious input tests.
-- [ ] Có parser resource-exhaustion tests.
-- [ ] Có plugin boundary tests.
-- [ ] Có secret leakage checks.
-- [ ] Có dependency vulnerability review.
-- [ ] Có security regression tests cho incident đã biết.
+- [ ] Negative authorization tests exist.
+- [ ] Tenant boundary tests exist.
+- [ ] Direct-handler/bypass tests exist.
+- [ ] Malicious input tests exist.
+- [ ] Parser resource-exhaustion tests exist.
+- [ ] Plugin boundary tests exist.
+- [ ] Secret leakage checks exist.
+- [ ] Dependency vulnerability reviews exist.
+- [ ] Security regression tests exist for known incidents.
 
-## 11. Usability và developer experience
+## 11. Usability and developer experience
 
-Một DSL tốt cần giúp người dùng viết, hiểu và sửa chương trình.
+A good DSL helps users write, understand, and fix programs.
 
-- [ ] Syntax phổ biến dễ đọc.
-- [ ] Naming conventions nhất quán.
-- [ ] Defaults có thể được khám phá.
-- [ ] Effective configuration có thể xem.
-- [ ] Ambiguity được báo rõ.
-- [ ] Error message chỉ ra vị trí và cách sửa.
-- [ ] Autocomplete phù hợp context.
-- [ ] Hover hiển thị type và metadata.
-- [ ] Go to Definition hoạt động với symbol được resolve.
-- [ ] Find References và Rename giữ semantics.
-- [ ] Formatter không đổi behavior.
-- [ ] Linter phân biệt error, warning và hint.
-- [ ] Refactoring có preview khi thay đổi nhiều generated symbols.
-- [ ] Large project navigation có hiệu năng phù hợp.
-- [ ] Keyboard accessibility được hỗ trợ.
-- [ ] Editor không bị treo khi parse lỗi hoặc file lớn.
-- [ ] Người dùng có thể tắt hoặc override convention phù hợp.
+- [ ] Common syntax is easy to read.
+- [ ] Naming conventions are consistent.
+- [ ] Defaults are discoverable.
+- [ ] Effective configuration can be inspected.
+- [ ] Ambiguities are clearly reported.
+- [ ] Error messages indicate location and how to fix.
+- [ ] Autocomplete is context-aware.
+- [ ] Hover displays types and metadata.
+- [ ] Go to Definition works for resolved symbols.
+- [ ] Find References and Rename preserve semantics.
+- [ ] Formatter does not alter behavior.
+- [ ] Linter distinguishes errors, warnings, and hints.
+- [ ] Refactoring provides a preview when changing multiple generated symbols.
+- [ ] Large project navigation has adequate performance.
+- [ ] Keyboard accessibility is supported.
+- [ ] Editor does not freeze on parse errors or large files.
+- [ ] Users can disable or override conventions appropriately.
 
-## 12. Documentation và learning materials
+## 12. Documentation and learning materials
 
-Tài liệu cần đồng bộ với language/compiler version và audience.
+Documentation must stay synchronized with language/compiler versions and audiences.
 
-- [ ] Có getting-started tutorial.
-- [ ] Có language overview.
-- [ ] Có syntax/grammar reference.
-- [ ] Có semantics và type-system explanation.
-- [ ] Có examples end-to-end.
-- [ ] Có error/diagnostic guide.
-- [ ] Có API/operation reference nếu DSL cung cấp interface.
-- [ ] Có security guidance.
-- [ ] Có performance/resource-limit guidance.
-- [ ] Có interoperability guide.
-- [ ] Có migration guide.
-- [ ] Có versioned documentation.
-- [ ] Examples được xác định là executable hay illustrative.
-- [ ] Executable examples được kiểm tra với compiler phù hợp.
-- [ ] Code blocks copy được.
-- [ ] Syntax diagrams có text alternative.
-- [ ] Cross-reference và anchors ổn định.
-- [ ] Search index keyword, symbol và error codes.
-- [ ] Glossary thống nhất thuật ngữ.
-- [ ] Không có secret hoặc dữ liệu production trong examples.
-- [ ] Documentation có owner và release cadence.
+- [ ] A getting-started tutorial exists.
+- [ ] A language overview exists.
+- [ ] A syntax/grammar reference exists.
+- [ ] Semantics and type-system explanations exist.
+- [ ] End-to-end examples exist.
+- [ ] An error/diagnostic guide exists.
+- [ ] An API/operation reference exists if the DSL exposes interfaces.
+- [ ] Security guidance exists.
+- [ ] Performance/resource-limit guidance exists.
+- [ ] An interoperability guide exists.
+- [ ] A migration guide exists.
+- [ ] Versioned documentation exists.
+- [ ] Examples are marked as executable or illustrative.
+- [ ] Executable examples are verified with the matching compiler.
+- [ ] Code blocks are copyable.
+- [ ] Syntax diagrams have text alternatives.
+- [ ] Cross-references and anchors are stable.
+- [ ] Search indexes keywords, symbols, and error codes.
+- [ ] A glossary standardizes terminology.
+- [ ] No secrets or production data appear in examples.
+- [ ] Documentation has an owner and release cadence.
 
-## 13. Interoperability và integration
+## 13. Interoperability and integration
 
-DSL cần trao đổi đúng dữ liệu và semantics với hệ thống khác.
+The DSL must exchange data and semantics accurately with other systems.
 
-- [ ] Source of truth được xác định.
-- [ ] Canonical model boundaries rõ.
-- [ ] Import/export formats được liệt kê.
-- [ ] Type mapping được đặc tả.
-- [ ] Nullability và presence semantics được giữ.
-- [ ] Identity và reference mapping ổn định.
-- [ ] Unsupported constructs có loss report.
-- [ ] Round-trip fidelity được công bố.
-- [ ] API contracts có version.
-- [ ] Event schemas có compatibility policy.
-- [ ] Protocol adapters có timeout/retry/cancellation.
-- [ ] Authentication và authorization context được propagate đúng.
-- [ ] Correlation ID và trace context được giữ.
-- [ ] Adapter không để vendor-specific types lan vào domain model.
-- [ ] Contract ownership và deprecation process rõ.
-- [ ] Consumer/provider tests có trong pipeline.
-- [ ] Compatibility matrix được kiểm tra.
+- [ ] Source of truth is defined.
+- [ ] Canonical model boundaries are clear.
+- [ ] Import/export formats are listed.
+- [ ] Type mappings are specified.
+- [ ] Nullability and presence semantics are preserved.
+- [ ] Identity and reference mappings are stable.
+- [ ] Unsupported constructs produce loss reports.
+- [ ] Round-trip fidelity is documented.
+- [ ] API contracts are versioned.
+- [ ] Event schemas have compatibility policies.
+- [ ] Protocol adapters have timeout/retry/cancellation.
+- [ ] Authentication and authorization contexts are propagated properly.
+- [ ] Correlation IDs and trace contexts are preserved.
+- [ ] Adapters prevent vendor-specific types from leaking into the domain model.
+- [ ] Contract ownership and deprecation processes are clear.
+- [ ] Consumer/provider tests run in the pipeline.
+- [ ] Compatibility matrix is tested.
 
 ## 14. Testing strategy
 
-Một DSL cần nhiều loại test vì parser tests không thể chứng minh runtime hoặc integration đúng.
+A DSL needs multiple test types because parser tests cannot prove runtime or integration correctness.
 
 - [ ] Lexer tests.
 - [ ] Parser tests.
@@ -444,127 +444,127 @@ Một DSL cần nhiều loại test vì parser tests không thể chứng minh r
 - [ ] Documentation example tests.
 - [ ] Compatibility tests.
 - [ ] Property-based tests.
-- [ ] Fuzz tests cho parser/importers khi phù hợp.
-- [ ] Regression corpus được duy trì.
-- [ ] Golden outputs có version và update review.
-- [ ] Tests chạy trong CI theo đúng release policy.
+- [ ] Fuzz tests for parsers/importers where appropriate.
+- [ ] Regression corpus is maintained.
+- [ ] Golden outputs are versioned and reviewed on updates.
+- [ ] Tests run in CI according to release policy.
 
-### 14.1. Test coverage theo construct
+### 14.1. Test coverage by construct
 
-Với mỗi public construct, có thể theo dõi:
+For each public construct, you can track:
 - Valid minimal example.
 - Valid complex example.
 - Invalid syntax example.
 - Semantic failure example.
 - Boundary case.
 - Version-specific behavior.
-- Runtime behavior nếu construct có execution semantics.
+- Runtime behavior if the construct has execution semantics.
 
-Không cần mọi internal parser rule có cùng số lượng tests. Ưu tiên public behavior và rủi ro thực tế.
+Every internal parser rule does not need the exact same number of tests. Prioritize public behavior and real risks.
 
-## 15. Observability và operability
+## 15. Observability and operability
 
-DSL runtime cần cung cấp thông tin đủ để vận hành và điều tra.
+The DSL runtime must provide enough information to operate and investigate.
 
-- [ ] Logs có stable execution/request IDs.
-- [ ] Metrics đo compile duration và runtime duration.
-- [ ] Error rate được phân loại.
-- [ ] Resource usage được đo.
-- [ ] Queue depth và queue age được theo dõi.
-- [ ] Limit events có scope và reason code.
-- [ ] Distributed trace được propagate.
-- [ ] Logs/metrics không chứa secret.
-- [ ] Metric labels có cardinality kiểm soát.
-- [ ] Dashboards phản ánh service objectives.
-- [ ] Alerts có owner và action.
-- [ ] Runbooks mô tả lỗi thường gặp.
-- [ ] Có quy trình incident response.
-- [ ] Audit logs có retention và access control.
-- [ ] Runtime version và policy version được gắn vào execution records.
+- [ ] Logs have stable execution/request IDs.
+- [ ] Metrics measure compile duration and runtime duration.
+- [ ] Error rates are categorized.
+- [ ] Resource usage is measured.
+- [ ] Queue depth and queue age are tracked.
+- [ ] Limit events carry scope and reason codes.
+- [ ] Distributed traces are propagated.
+- [ ] Logs/metrics do not contain secrets.
+- [ ] Metric label cardinality is controlled.
+- [ ] Dashboards reflect service objectives.
+- [ ] Alerts have owners and actions.
+- [ ] Runbooks describe common failures.
+- [ ] Incident response procedures exist.
+- [ ] Audit logs have retention and access controls.
+- [ ] Runtime version and policy version are attached to execution records.
 
-## 16. Configuration, conventions và extensibility
+## 16. Configuration, conventions, and extensibility
 
-Mặc định và extension points cần dễ hiểu và có kiểm soát.
+Defaults and extension points need to be understandable and controlled.
 
-- [ ] Convention được tài liệu hóa.
-- [ ] Precedence giữa platform/project/module/declaration/default rõ.
-- [ ] Effective values có thể inspect.
-- [ ] Explicit overrides có validation.
-- [ ] Ambiguous convention resolution tạo diagnostic.
-- [ ] Generated names ổn định.
-- [ ] Convention profiles có version.
-- [ ] Plugin API có compatibility contract.
-- [ ] Extension không tự động cấp quyền rộng.
-- [ ] Extension discovery có trusted boundary.
-- [ ] Plugin có timeout và resource limits.
-- [ ] Plugin failure không làm sập runtime chung nếu có thể.
-- [ ] Extension có lifecycle và deprecation policy.
-- [ ] API surface công khai có owner.
+- [ ] Conventions are documented.
+- [ ] Precedence across platform/project/module/declaration/default is clear.
+- [ ] Effective values can be inspected.
+- [ ] Explicit overrides are validated.
+- [ ] Ambiguous convention resolution produces diagnostics.
+- [ ] Generated names are stable.
+- [ ] Convention profiles are versioned.
+- [ ] Plugin API has a compatibility contract.
+- [ ] Extensions do not automatically grant broad permissions.
+- [ ] Extension discovery has a trust boundary.
+- [ ] Plugins have timeouts and resource limits.
+- [ ] Plugin failures do not crash the shared runtime if avoidable.
+- [ ] Extensions have lifecycle and deprecation policies.
+- [ ] Public API surface has an owner.
 
-## 17. Versioning, compatibility và migration
+## 17. Versioning, compatibility, and migration
 
-Ngôn ngữ, compiler, runtime và external contracts có thể phát triển độc lập.
+The language, compiler, runtime, and external contracts can evolve independently.
 
-- [ ] DSL language version được xác định.
-- [ ] Compiler version được ghi.
-- [ ] Runtime version được ghi.
-- [ ] Convention profile version được ghi.
-- [ ] Schema/API/event versions được quản lý.
-- [ ] Breaking changes được phân loại.
-- [ ] Deprecation có replacement và timeline.
-- [ ] Migration guide có ví dụ trước/sau.
-- [ ] Compatibility matrix được duy trì.
-- [ ] Old source có behavior xác định khi compile bằng version mới.
-- [ ] Generated artifacts có provenance.
-- [ ] Rollback strategy được xác định.
-- [ ] Migration có thể được thử nghiệm trước khi áp dụng.
-- [ ] Changelog phản ánh syntax, semantics và runtime changes.
+- [ ] DSL language version is defined.
+- [ ] Compiler version is recorded.
+- [ ] Runtime version is recorded.
+- [ ] Convention profile version is recorded.
+- [ ] Schema/API/event versions are managed.
+- [ ] Breaking changes are categorized.
+- [ ] Deprecations have replacements and timelines.
+- [ ] Migration guides include before/after examples.
+- [ ] Compatibility matrix is maintained.
+- [ ] Old source has deterministic behavior when compiled by a new version.
+- [ ] Generated artifacts have provenance.
+- [ ] Rollback strategy is defined.
+- [ ] Migrations can be tested before application.
+- [ ] Changelogs reflect syntax, semantics, and runtime changes.
 
 ## 18. Release readiness
 
-Trước khi phát hành một DSL/compiler/runtime version, cần xác định artifact và trách nhiệm.
+Before releasing a DSL/compiler/runtime version, confirm artifacts and responsibilities.
 
-- [ ] Release scope được chốt.
-- [ ] Language/compiler/runtime versions tương thích.
-- [ ] Build artifacts có checksum hoặc provenance.
-- [ ] Dependencies được pin và kiểm tra.
-- [ ] Required tests đã hoàn tất theo release policy.
-- [ ] Security blockers đã được xử lý hoặc risk acceptance được ghi.
-- [ ] Breaking changes có migration notes.
-- [ ] Documentation khớp release.
-- [ ] Generated code/schema đã được kiểm tra.
-- [ ] Compatibility matrix được cập nhật.
-- [ ] Rollback procedure đã được chuẩn bị.
-- [ ] Release owner và approver được xác định.
-- [ ] Known limitations được công bố.
-- [ ] Support window được xác định.
-- [ ] Release notes có link tới artifacts và migration guidance.
+- [ ] Release scope is locked.
+- [ ] Language/compiler/runtime versions are compatible.
+- [ ] Build artifacts have checksums or provenance.
+- [ ] Dependencies are pinned and verified.
+- [ ] Required tests have passed per release policy.
+- [ ] Security blockers are resolved or risk acceptances are recorded.
+- [ ] Breaking changes have migration notes.
+- [ ] Documentation matches the release.
+- [ ] Generated code/schemas have been verified.
+- [ ] Compatibility matrix is updated.
+- [ ] Rollback procedure is prepared.
+- [ ] Release owner and approver are identified.
+- [ ] Known limitations are published.
+- [ ] Support window is defined.
+- [ ] Release notes link to artifacts and migration guidance.
 
 ## 19. Production readiness
 
-Một DSL có thể build thành công nhưng chưa sẵn sàng cho production.
+A DSL can build cleanly and still not be ready for production.
 
-- [ ] Capacity và quota được cấu hình.
-- [ ] Admission control và backpressure được bật khi cần.
-- [ ] Runtime isolation phù hợp trust model.
-- [ ] Secrets và credentials được quản lý an toàn.
-- [ ] Tenant isolation được xác nhận.
-- [ ] Monitoring và alerts hoạt động.
-- [ ] Runbooks và escalation path sẵn sàng.
-- [ ] Backup/restore strategy rõ nếu có persistent state.
-- [ ] Data retention và deletion policy rõ.
-- [ ] Disaster recovery objectives được xác định.
-- [ ] Dependency outage behavior được kiểm tra.
-- [ ] Graceful shutdown và deployment strategy được xác định.
-- [ ] Rollback đã được diễn tập khi phù hợp.
-- [ ] On-call owner và service owner được xác định.
-- [ ] Usage/cost reporting có thể quan sát.
+- [ ] Capacity and quotas are configured.
+- [ ] Admission control and backpressure are enabled where needed.
+- [ ] Runtime isolation matches the trust model.
+- [ ] Secrets and credentials are managed securely.
+- [ ] Tenant isolation is verified.
+- [ ] Monitoring and alerts are active.
+- [ ] Runbooks and escalation paths are ready.
+- [ ] Backup/restore strategy is clear if persistent state exists.
+- [ ] Data retention and deletion policies are clear.
+- [ ] Disaster recovery objectives are defined.
+- [ ] Dependency outage behavior is tested.
+- [ ] Graceful shutdown and deployment strategy are defined.
+- [ ] Rollbacks have been rehearsed where appropriate.
+- [ ] On-call owner and service owner are identified.
+- [ ] Usage/cost reporting is observable.
 
-## 20. Risk register và quality decisions
+## 20. Risk register and quality decisions
 
-Checklist không nên che giấu những mục chưa hoàn tất. Các rủi ro cần được ghi nhận và theo dõi.
+A checklist should not hide incomplete items. Risks must be recorded and tracked.
 
-Một risk record có thể gồm:
+A risk record can include:
 
 ~~~text
 Risk ID: DSL-042
@@ -581,121 +581,120 @@ Evidence: Link to design and cancellation tests
 
 ### 20.1. Risk assessment
 
-Có thể đánh giá:
-- Impact: mức độ ảnh hưởng tới dữ liệu, security, availability hoặc user.
-- Likelihood: khả năng xảy ra.
-- Detectability: khả năng phát hiện trước khi ảnh hưởng.
-- Exposure: phạm vi người dùng hoặc tenant bị ảnh hưởng.
-- Mitigation: biện pháp giảm rủi ro.
+You can evaluate:
+- Impact: severity of effect on data, security, availability, or users.
+- Likelihood: probability of occurrence.
+- Detectability: ability to detect before impact.
+- Exposure: scope of affected users or tenants.
+- Mitigation: measures to reduce risk.
 
-Không nên cộng điểm máy móc nếu không có risk model được thống nhất.
+Do not mechanically add scores without an agreed-upon risk model.
 
 ### 20.2. Accepted risk
 
-Một risk chỉ được coi là accepted khi:
-- Có mô tả cụ thể.
-- Có impact và likelihood.
-- Có owner.
-- Có người có thẩm quyền chấp nhận.
-- Có thời hạn hoặc trigger review.
-- Có mitigation hoặc contingency khi cần.
+A risk is only considered accepted when it has:
+- A concrete description.
+- Impact and likelihood.
+- An owner.
+- Approval from an authorized person.
+- An expiration date or review trigger.
+- Mitigation or contingency where needed.
 
 ### 20.3. Decision log
 
-Các quyết định như grammar notation, type mapping, default security, execution model và compatibility policy nên có record để người review sau này hiểu rationale.
+Decisions such as grammar notation, type mapping, default security, execution model, and compatibility policy should be recorded so future reviewers understand the rationale.
 
-## 21. Mẫu checklist record
+## 21. Checklist record template
 
-Có thể quản lý từng mục theo mẫu:
+Each item can be tracked using this template:
 
-| Field | Nội dung |
+| Field | Content |
 |---|---|
-| ID | Mã mục ổn định |
-| Area | Nhóm chất lượng |
-| Requirement | Câu hỏi hoặc tiêu chí |
-| Applicability | Áp dụng/không áp dụng |
-| Status | Pass/Fail/Blocked/Planned |
-| Evidence | Link test, doc hoặc artifact |
-| Owner | Người chịu trách nhiệm |
-| Risk | Tác động nếu chưa đạt |
-| Target release | Mốc dự kiến |
-| Reviewed at | Thời điểm đánh giá |
+| ID | Stable item identifier |
+| Area | Quality category |
+| Requirement | Question or criterion |
+| Applicability | Applicable / not applicable |
+| Status | Pass / Fail / Blocked / Planned |
+| Evidence | Link to test, doc, or artifact |
+| Owner | Accountable person |
+| Risk | Impact if unmet |
+| Target release | Target milestone |
+| Reviewed at | Review timestamp |
 
-Một record không cần chứa toàn bộ bằng chứng; nó nên trỏ đến artifact cụ thể để review có thể tái kiểm tra.
+A record does not need to contain the entire proof; it should point to concrete artifacts so reviewers can re-verify.
 
-## 22. Cách diễn giải kết quả
+## 22. Interpreting results
 
-Không nên dùng một tỷ lệ checkbox đơn giản làm kết luận duy nhất về chất lượng.
+Do not use a simple checkbox percentage as the sole conclusion about quality.
 
-Một project có thể đạt 95% mục nhỏ nhưng vẫn có một lỗi critical trong authorization hoặc data integrity. Ngược lại, một DSL nội bộ nhỏ có thể không cần một số hạng mục enterprise như public schema registry.
+A project may pass 95% of minor items yet still have a critical flaw in authorization or data integrity. Conversely, a small internal DSL may not need certain enterprise items such as a public schema registry.
 
-Nên báo cáo theo:
+Report by:
 - Critical blockers.
 - High risks.
 - Passed requirements.
 - Planned improvements.
-- Not-applicable items kèm lý do.
+- Not-applicable items with justification.
 - Evidence coverage.
-- Owners và target dates.
+- Owners and target dates.
 
-### 22.1. Release gate
+### 22.1. Release gates
 
-Release gate nên xác định trước:
-- Mục nào bắt buộc Pass.
-- Mục nào có thể là Accepted risk.
-- Ai có quyền chấp nhận risk.
-- Evidence nào được chấp nhận.
-- Điều kiện nào buộc dừng release.
+Release gates should be defined upfront:
+- Which items must be `Pass`.
+- Which items can be `Accepted risk`.
+- Who has authority to accept risk.
+- What evidence is acceptable.
+- Which conditions force stopping a release.
 
 ### 22.2. Continuous quality
 
-Chất lượng DSL thay đổi theo thời gian. Checklist nên được chạy lại khi:
-- Thêm construct hoặc thay đổi grammar.
-- Thay type system hoặc evaluation semantics.
-- Thêm runtime operation/plugin.
-- Đổi security policy.
-- Đổi external contract.
-- Nâng compiler/runtime.
-- Thay đổi deployment topology.
-- Có incident hoặc vulnerability mới.
+DSL quality changes over time. Re-run the checklist when:
+- Adding constructs or changing grammar.
+- Changing the type system or evaluation semantics.
+- Adding runtime operations/plugins.
+- Changing security policies.
+- Changing external contracts.
+- Upgrading the compiler/runtime.
+- Changing deployment topology.
+- New incidents or vulnerabilities arise.
 
-## 23. Những sai lầm thường gặp khi dùng checklist
+## 23. Common mistakes when using checklists
 
-1. **Đánh dấu Pass không có evidence:** trạng thái không thể kiểm chứng.
-2. **Dùng một checklist cho mọi DSL:** bỏ qua khác biệt về domain và risk.
-3. **Chỉ kiểm tra parser:** bỏ sót semantics, runtime và security.
-4. **Đếm checkbox thay cho đánh giá risk:** một blocker critical bị che bởi nhiều mục nhỏ.
-5. **Để mục Not applicable không có lý do:** phạm vi kiểm tra trở nên mơ hồ.
-6. **Không có owner:** phát hiện không chuyển thành hành động.
-7. **Checklist quá dài nhưng không phân nhóm:** người review bỏ qua nội dung.
-8. **Không cập nhật sau incident:** cùng lỗi lặp lại.
-9. **Không phân biệt release gate với improvement:** release bị chặn bởi mục không critical hoặc rủi ro thật bị bỏ qua.
-10. **Chỉ dùng checklist cuối dự án:** vấn đề kiến trúc đã trở nên tốn kém để sửa.
-11. **Không quản lý version:** không biết checklist nào áp dụng cho release nào.
-12. **Không review accepted risks:** rủi ro tạm thời trở thành vĩnh viễn.
+1. **Marking Pass without evidence:** the status cannot be verified.
+2. **Using one checklist for every DSL:** ignores domain and risk differences.
+3. **Only checking the parser:** misses semantics, runtime, and security.
+4. **Counting checkboxes instead of assessing risk:** a critical blocker gets masked by many small items.
+5. **Leaving Not applicable without justification:** audit scope becomes vague.
+6. **No owner:** findings do not turn into action.
+7. **Checklist too long without grouping:** reviewers skip content.
+8. **Not updating after incidents:** the same bugs recur.
+9. **Not separating release gates from improvements:** releases get blocked on non-critical items or real risks get missed.
+10. **Using the checklist only at the end of the project:** architectural issues have become expensive to fix.
+11. **Not versioning the checklist:** unclear which checklist applies to which release.
+12. **Not reviewing accepted risks:** temporary risks become permanent.
 
-## 24. Quy trình áp dụng quality checklist
+## 24. Process for applying the quality checklist
 
-Một quy trình thực tế:
+A practical process:
 
-1. **Xác định phạm vi đánh giá:** language design, compiler, runtime, tooling hay toàn platform.
-2. **Chọn checklist phù hợp:** bỏ mục không liên quan nhưng ghi lý do.
-3. **Chỉ định owner/reviewer:** mỗi mục có người chịu trách nhiệm.
-4. **Thu thập evidence:** source, tests, reports, architecture records và operational data.
-5. **Đánh giá trạng thái:** Pass, Fail, Blocked, Planned hoặc Not applicable.
-6. **Phân loại risk:** impact, likelihood, exposure và detectability.
-7. **Xác định release blockers:** dựa trên policy và risk model.
-8. **Ghi action items:** owner, due date và mitigation.
-9. **Review accepted risks:** có approver và thời hạn.
-10. **Cập nhật decision log:** lưu rationale cho lựa chọn quan trọng.
-11. **Theo dõi remediation:** cập nhật evidence khi fix hoàn tất.
-12. **Đánh giá lại sau thay đổi:** grammar, runtime, dependency, security hoặc deployment.
-13. **Tổng hợp kết quả:** blockers, risks, passes, planned work và evidence coverage.
-14. **Lưu checklist theo release:** có thể truy nguyên trạng thái tại thời điểm phát hành.
+1. **Define assessment scope:** language design, compiler, runtime, tooling, or full platform.
+2. **Tailor the checklist:** drop irrelevant items while recording the justification.
+3. **Assign owners/reviewers:** every item has an accountable person.
+4. **Collect evidence:** source, tests, reports, architecture records, and operational data.
+5. **Assess status:** Pass, Fail, Blocked, Planned, or Not applicable.
+6. **Classify risk:** impact, likelihood, exposure, and detectability.
+7. **Identify release blockers:** based on policy and risk model.
+8. **Record action items:** owner, due date, and mitigation.
+9. **Review accepted risks:** with approver and expiration.
+10. **Update decision log:** capture rationale for major choices.
+11. **Track remediation:** update evidence when fixes complete.
+12. **Re-assess after changes:** grammar, runtime, dependencies, security, or deployment.
+13. **Summarize findings:** blockers, risks, passes, planned work, and evidence coverage.
+14. **Archive checklist by release:** preserve traceability at release time.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Danh sách kiểm tra chất lượng giúp team đánh giá DSL trên toàn bộ vòng đời, từ mục tiêu sản phẩm và language design đến grammar, semantics, compiler, runtime, security, performance, tooling, documentation, interoperability và production operations. Checklist cần có tiêu chí rõ, trạng thái nhất quán, owner và bằng chứng có thể kiểm tra lại.
+A quality checklist helps teams evaluate a DSL across its entire lifecycle, from product goals and language design to grammar, semantics, compiler, runtime, security, performance, tooling, documentation, interoperability, and production operations. A checklist needs clear criteria, consistent statuses, owners, and verifiable evidence.
 
-Không nên xem số lượng mục được đánh dấu là thước đo duy nhất. Các rủi ro về correctness, security, data integrity và availability cần được ưu tiên theo impact; những cải tiến trải nghiệm có thể được lên kế hoạch theo release. Khi checklist được duy trì cùng risk register, decision log, test evidence và release policy, nó trở thành công cụ quản trị chất lượng liên tục thay vì một thủ tục đánh dấu ở cuối dự án.
-
+Do not treat the number of checked items as the sole metric. Risks to correctness, security, data integrity, and availability must be prioritized by impact; experience improvements can be scheduled across releases. When maintained alongside a risk register, decision log, test evidence, and release policy, a checklist becomes a continuous quality governance tool rather than a box-checking exercise at the end of a project.

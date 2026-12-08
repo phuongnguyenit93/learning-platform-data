@@ -1,175 +1,175 @@
-# Đồ thị thưa, đồ thị dày và lựa chọn cách lưu trữ
+# Sparse Graphs, Dense Graphs, and Choosing a Storage Representation
 
-Một bản đồ giao thông có thể chứa hàng triệu giao lộ nhưng mỗi giao lộ chỉ nối với vài con đường. Ngược lại, trong mạng tương tác nhỏ hoặc đồ thị mô tả quan hệ gần như đầy đủ, phần lớn cặp đỉnh có thể được nối với nhau. Cùng là đồ thị, nhưng hai trường hợp có cấu trúc khác nhau rõ rệt. Cách lưu trữ phù hợp giúp tiết kiệm bộ nhớ, tăng tốc duyệt láng giềng và làm cho những thao tác thường dùng trở nên đơn giản.
+A road map may contain millions of intersections, yet each intersection connects to only a handful of roads. Conversely, in a small interaction network or a graph describing near-complete relationships, most pairs of vertices may be connected. Both are graphs, yet their structures differ sharply. Choosing the right storage representation saves memory, accelerates neighbor traversal, and simplifies common operations.
 
-**Đồ thị thưa (sparse graph)** có số cạnh nhỏ so với số cặp đỉnh có thể có; **đồ thị dày (dense graph)** có số cạnh chiếm một tỷ lệ đáng kể trong số cặp đó. Không có một ngưỡng phần trăm cố định áp dụng cho mọi ứng dụng. Ta cần xem đồng thời số đỉnh, số cạnh, loại đồ thị, thao tác chính và giới hạn bộ nhớ. Các cách biểu diễn phổ biến gồm **danh sách kề (adjacency list)**, **ma trận kề (adjacency matrix)**, **danh sách cạnh (edge list)** và **CSR (Compressed Sparse Row)**.
+A **sparse graph** has few edges compared to the total number of possible vertex pairs; a **dense graph** has edges covering a substantial fraction of those pairs. There is no single fixed percentage threshold applicable to every application. We must consider vertex count, edge count, graph type, primary operations, and memory limits together. Common representations include **adjacency lists**, **adjacency matrices**, **edge lists**, and **CSR (Compressed Sparse Row)**.
 
-Bài thuộc chương **Biểu diễn đồ thị** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, tập trung vào bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này giải thích cách nhận diện đồ thị thưa/dày, so sánh chi phí của từng biểu diễn và chọn cấu trúc theo workload thực tế.
+This lesson belongs to the **Graph Representations** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, focusing on invariants, operations, and time/space complexity to select appropriate structures. This lesson explains how to identify sparse/dense graphs, compare costs across representations, and pick a structure matching real workloads.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô hình hóa đồ thị bằng tập đỉnh V và tập cạnh E.
-2. Phân biệt đồ thị có hướng, vô hướng, có trọng số, đa đồ thị và đồ thị đơn.
-3. Định nghĩa mật độ đồ thị và nhận diện trường hợp thưa hoặc dày.
-4. Giải thích cách lưu đồ thị bằng adjacency list, adjacency matrix, edge list và CSR.
-5. So sánh bộ nhớ và thời gian của các thao tác kiểm tra cạnh, duyệt láng giềng, thêm/xóa cạnh.
-6. Hiểu vì sao BFS/DFS trên adjacency list thường có chi phí O(V+E), còn ma trận thường cần O(V²).
-7. Chọn biểu diễn phù hợp cho Dijkstra, Prim, Kruskal và các thuật toán đồ thị khác.
-8. Cài đặt các biểu diễn cơ bản bằng Python và chuyển đổi giữa chúng.
-9. Xử lý đúng trọng số bằng 0, self-loop, cạnh song song và cạnh có hướng.
-10. Đưa ra lựa chọn dựa trên số liệu, workload và giới hạn bộ nhớ thay vì chỉ dựa vào tên gọi sparse/dense.
+1. Model a graph using vertex set V and edge set E.
+2. Distinguish directed, undirected, weighted, multigraph, and simple graphs.
+3. Define graph density and identify sparse versus dense cases.
+4. Explain how to store a graph using an adjacency list, adjacency matrix, edge list, and CSR.
+5. Compare space and time costs for edge checks, neighbor traversal, and edge addition/removal.
+6. Understand why BFS/DFS on an adjacency list generally costs O(V+E), while a matrix typically requires O(V²).
+7. Choose suitable representations for Dijkstra, Prim, Kruskal, and other graph algorithms.
+8. Implement basic representations in Python and convert between them.
+9. Properly handle zero weights, self-loops, parallel edges, and directed edges.
+10. Make decisions grounded in numbers, workloads, and memory limits rather than merely labels of sparse/dense.
 
-## 2. Mô hình đồ thị và số lượng cạnh
+## 2. Graph Models and Edge Counts
 
-### 2.1. Đồ thị là gì?
+### 2.1. What Is a Graph?
 
-Đồ thị được mô hình hóa:
+A graph is modeled as:
 
 \[
 G=(V,E)
 \]
 
-Trong đó:
+Where:
 
-- V là tập đỉnh (vertices), mỗi đỉnh đại diện cho một thực thể.
-- E là tập cạnh (edges), mỗi cạnh biểu diễn một quan hệ giữa các đỉnh.
+- V is the set of vertices, each representing an entity.
+- E is the set of edges, each representing a relationship between vertices.
 
-Ví dụ mạng đường bộ:
+Road network example:
 
-- Đỉnh là giao lộ.
-- Cạnh là con đường nối hai giao lộ.
-- Trọng số cạnh có thể là khoảng cách, thời gian di chuyển hoặc chi phí.
+- Vertices are intersections.
+- Edges are roads connecting two intersections.
+- Edge weights can be distance, travel time, or cost.
 
-Gọi V là số đỉnh và E là số cạnh. Khi phân tích độ phức tạp, cần nêu rõ thuật toán đang dùng V và E theo quy ước nào. Trong bài này, V và E là số đỉnh và số cạnh của đồ thị đầu vào.
+Let V denote vertex count and E denote edge count. When analyzing complexity, clarify what conventions the algorithm uses for V and E. Throughout this lesson, V and E are the vertex count and edge count of the input graph.
 
-### 2.2. Đồ thị vô hướng đơn
+### 2.2. Simple Undirected Graphs
 
-Trong đồ thị vô hướng, cạnh nối u với v không có chiều; (u,v) và (v,u) biểu diễn cùng một cạnh.
+In an undirected graph, an edge connecting u and v has no direction; (u,v) and (v,u) represent the same edge.
 
-Với đồ thị đơn:
+For a simple graph:
 
-- Không có self-loop (cạnh từ một đỉnh tới chính nó).
-- Không có cạnh song song giữa cùng một cặp đỉnh.
+- No self-loops (edges from a vertex to itself).
+- No parallel edges between the same pair of vertices.
 
-Số cạnh tối đa là:
+The maximum number of edges is:
 
 \[
 E_{\max}=\frac{V(V-1)}{2}.
 \]
 
-Ví dụ với 5 đỉnh, tối đa có 10 cạnh.
+For example, with 5 vertices, there are at most 10 edges.
 
-### 2.3. Đồ thị có hướng đơn
+### 2.3. Simple Directed Graphs
 
-Trong đồ thị có hướng, cạnh u → v khác cạnh v → u. Nếu không có self-loop, số cạnh tối đa là:
+In a directed graph, edge u → v differs from v → u. Without self-loops, the maximum number of edges is:
 
 \[
 E_{\max}=V(V-1).
 \]
 
-Nếu cho phép self-loop, số cạnh có thể lên tới V².
+If self-loops are allowed, the edge count can reach V².
 
-### 2.4. Đồ thị có trọng số
+### 2.4. Weighted Graphs
 
-Mỗi cạnh có thể mang một trọng số:
+Each edge can carry a weight:
 
 \[
 w(u,v).
 \]
 
-Trọng số có thể là số nguyên, số thực, thời gian, khoảng cách hoặc chi phí. Khi lưu trong adjacency list, ta thường lưu cặp (v, weight). Với ma trận, ô (u,v) lưu trọng số nếu có cạnh.
+Weights can be integers, floating-point numbers, times, distances, or costs. When stored in an adjacency list, we typically store `(v, weight)` pairs. In a matrix, cell `(u,v)` stores the weight if the edge exists.
 
-Cần chọn một giá trị biểu thị “không có cạnh” không thể nhầm với trọng số hợp lệ. Nếu trọng số 0 có ý nghĩa, không dùng 0 làm sentinel cho cạnh vắng mặt.
+Choose a value indicating "no edge" that cannot be confused with any valid weight. If weight 0 is meaningful, do not use 0 as the sentinel for missing edges.
 
-### 2.5. Đa đồ thị và self-loop
+### 2.5. Multigraphs and Self-Loops
 
-Đa đồ thị cho phép nhiều cạnh giữa cùng một cặp đỉnh. Khi đó:
+Multigraphs allow multiple edges between the same pair of vertices. Then:
 
-- Adjacency list có thể lưu nhiều entry cho cùng neighbor.
-- Edge list lưu từng cạnh riêng, nên giữ được ID và thuộc tính từng cạnh.
-- Một ma trận đơn chỉ có một ô cho cặp (u,v); muốn giữ nhiều cạnh phải lưu danh sách hoặc cấu trúc phụ trong mỗi ô.
+- Adjacency lists can store multiple entries for the same neighbor.
+- Edge lists store each edge separately, preserving per-edge IDs and attributes.
+- A simple matrix has only one cell for `(u,v)`; preserving multiple edges requires storing a list or auxiliary structure in each cell.
 
-Self-loop có thể được lưu trong danh sách kề. Với đồ thị vô hướng, quy ước số entry cho self-loop cần thống nhất: thường lưu một entry tại chính đỉnh đó, không thêm hai bản sao như cạnh nối hai đỉnh khác nhau.
+Self-loops can be stored in adjacency lists. For undirected graphs, the entry-count convention for self-loops must stay consistent: here it often stores one entry at that vertex rather than adding two copies like edges between two distinct vertices.
 
-## 3. Đồ thị thưa và đồ thị dày
+## 3. Sparse Graphs and Dense Graphs
 
-### 3.1. Mật độ đồ thị
+### 3.1. Graph Density
 
-Với đồ thị vô hướng đơn, mật độ:
+For a simple undirected graph, density is:
 
 \[
 \rho=\frac{E}{V(V-1)/2}
 =\frac{2E}{V(V-1)}
 \]
 
-khi V > 1.
+when V > 1.
 
-Với đồ thị có hướng đơn không self-loop:
+For a simple loopless directed graph:
 
 \[
 \rho=\frac{E}{V(V-1)}.
 \]
 
-Mật độ nằm trong khoảng 0 đến 1. Mật độ càng gần 0, đồ thị càng thưa; càng gần 1, đồ thị càng dày.
+Density lies between 0 and 1. Closer to 0 means sparser; closer to 1 means denser.
 
-### 3.2. Đồ thị thưa
+### 3.2. Sparse Graphs
 
-Đồ thị thưa có số cạnh tăng chậm hơn V². Một dạng thường gặp:
+A sparse graph has an edge count growing more slowly than V². A common form:
 
 \[
 E=O(V)
 \]
 
-hoặc nói rộng hơn là \(E\ll V^2\).
+or more broadly \(E\ll V^2\).
 
-Ví dụ:
+Examples:
 
-- Mạng đường bộ: mỗi giao lộ thường chỉ nối với một số ít giao lộ khác.
-- Mạng xã hội: số bạn bè của một tài khoản thường nhỏ hơn rất nhiều tổng số tài khoản.
-- Đồ thị phụ thuộc package: mỗi package phụ thuộc một số package khác.
-- Đồ thị lưới hai chiều: số đỉnh là V, số cạnh thường xấp xỉ một hằng số nhân V.
+- Road networks: each intersection usually connects to only a few other intersections.
+- Social networks: an account's friend count is usually vastly smaller than total accounts.
+- Package dependency graphs: each package depends on a modest number of other packages.
+- 2D grid graphs: with V vertices, edge count is roughly a constant times V.
 
-Với V = 100.000 và E = 300.000, ma trận kề có 10 tỷ ô trong khi danh sách kề chỉ lưu cỡ vài trăm nghìn entry cạnh.
+With V = 100,000 and E = 300,000, an adjacency matrix has 10 billion cells whereas an adjacency list stores only a few hundred thousand edge entries.
 
-### 3.3. Đồ thị dày
+### 3.3. Dense Graphs
 
-Đồ thị dày có số cạnh cùng bậc với V²:
+A dense graph has an edge count on the same order as V²:
 
 \[
 E=\Theta(V^2).
 \]
 
-Ví dụ:
+Examples:
 
-- Mạng nhỏ mà hầu hết người tham gia đều có quan hệ trực tiếp với nhau.
-- Ma trận tương đồng giữa các đối tượng sau khi nối mọi cặp vượt ngưỡng.
-- Mô hình bài toán có quan hệ giữa gần như mọi cặp đỉnh.
+- Small networks where nearly all participants interact directly.
+- Similarity matrices between objects after connecting all pairs above a threshold.
+- Problem models with relationships between almost every pair of vertices.
 
-Với V = 1.000, đồ thị vô hướng đơn có tối đa 499.500 cạnh. Nếu có 400.000 cạnh, mật độ xấp xỉ 0,80 và ma trận kề có thể là lựa chọn hợp lý.
+With V = 1,000, a simple undirected graph has at most 499,500 edges. With 400,000 edges, density is roughly 0.80, and an adjacency matrix can be a reasonable choice.
 
-### 3.4. Không có ngưỡng sparse/dense phổ quát
+### 3.4. No Universal Sparse/Dense Threshold
 
-Một đồ thị có mật độ 10% có thể được xem là dày trong một thuật toán cần kiểm tra liên tục hàng triệu cặp, nhưng vẫn có thể phù hợp với adjacency list nếu bộ nhớ hạn chế và thuật toán chủ yếu duyệt các láng giềng thực sự.
+A graph at 10% density might be treated as dense in an algorithm checking millions of pairs continuously, yet still fit an adjacency list if memory is tight and algorithms mainly traverse existing neighbors.
 
-Hãy xem xét:
+Consider:
 
-- V và E tuyệt đối.
-- Mật độ \(\rho\).
-- Bộ nhớ cho mỗi entry trong ngôn ngữ triển khai.
-- Tần suất kiểm tra có cạnh hay không.
-- Tần suất duyệt toàn bộ láng giềng.
-- Cập nhật động hay dữ liệu tĩnh.
-- Thuật toán phía trên cần cấu trúc truy cập nào.
+- Absolute V and E.
+- Density \(\rho\).
+- Per-entry memory footprint in the implementation language.
+- Frequency of edge existence checks.
+- Frequency of full neighbor iteration.
+- Dynamic updates versus static data.
+- Access structures required by downstream algorithms.
 
-## 4. Danh sách kề (Adjacency List)
+## 4. Adjacency List
 
-### 4.1. Ý tưởng
+### 4.1. Concept
 
-Danh sách kề lưu các láng giềng của từng đỉnh. Với mỗi đỉnh u, ta có một danh sách các đỉnh v sao cho cạnh u → v tồn tại.
+An adjacency list stores the neighbors of each vertex. For each vertex u, we maintain a list of vertices v such that edge u → v exists.
 
-Ví dụ đồ thị vô hướng:
+Undirected graph example:
 
 ~~~text
 0 --- 1
@@ -183,9 +183,9 @@ Adjacency list:
 3: [1, 2]
 ~~~
 
-Với đồ thị có trọng số, mỗi entry thường là (v, weight).
+For weighted graphs, each entry is typically `(v, weight)`.
 
-### 4.2. Cài đặt Python
+### 4.2. Python Implementation
 
 ~~~python
 def build_adjacency_list(n, edges, directed=False, weighted=False):
@@ -206,7 +206,7 @@ def build_adjacency_list(n, edges, directed=False, weighted=False):
     return graph
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~python
 edges = [(0, 1), (0, 2), (1, 3), (2, 3)]
@@ -215,74 +215,74 @@ graph = build_adjacency_list(4, edges)
 assert graph == [[1, 2], [0, 3], [0, 3], [1, 2]]
 ~~~
 
-### 4.3. Bộ nhớ
+### 4.3. Memory
 
-Danh sách kề cần:
+An adjacency list needs:
 
-- O(V) danh sách hoặc header cho từng đỉnh.
-- O(E) entry với đồ thị có hướng.
-- O(2E) entry với đồ thị vô hướng nếu mỗi cạnh không phải self-loop được lưu ở cả hai đầu.
+- O(V) lists or headers for vertices.
+- O(E) entries for directed graphs.
+- O(2E) entries for undirected graphs when each non-loop edge is stored at both ends.
 
-Bỏ qua hằng số, độ phức tạp bộ nhớ là:
+Ignoring constants, space complexity is:
 
 \[
 O(V+E).
 \]
 
-Đây là lý do adjacency list thường được ưu tiên cho đồ thị thưa.
+This is why adjacency lists are typically preferred for sparse graphs.
 
-### 4.4. Thời gian thao tác
+### 4.4. Operation Time
 
-Gọi deg(u) là số láng giềng của u:
+Let deg(u) be u's neighbor count:
 
-| Thao tác | Adjacency list |
+| Operation | Adjacency list |
 | --- | --- |
-| Duyệt láng giềng của u | O(deg(u)) |
-| Kiểm tra u có nối v không | O(deg(u)) nếu dùng list |
-| Thêm cạnh vào cuối danh sách | O(1) amortized |
-| Xóa một cạnh đã biết đầu mút | O(deg(u)) có hướng; O(deg(u)+deg(v)) vô hướng với list |
-| Duyệt toàn bộ đồ thị | O(V+E) |
+| Iterate neighbors of u | O(deg(u)) |
+| Check if u connects to v | O(deg(u)) with list |
+| Append edge to end of list | O(1) amortized |
+| Remove edge given endpoints | O(deg(u)) directed; O(deg(u)+deg(v)) undirected with list |
+| Traverse whole graph | O(V+E) |
 
-Nếu mỗi danh sách là một set, kiểm tra cạnh và xóa cạnh có thể O(1) kỳ vọng, nhưng tốn bộ nhớ nhiều hơn và không giữ nhiều cạnh song song một cách tự nhiên. Với đồ thị có trọng số hoặc multigraph, cần xác định cách định danh từng cạnh.
+If each neighbor list is a set, edge check and edge removal can be expected O(1), though using more memory and not naturally preserving parallel edges. For weighted graphs or multigraphs, specify how individual edges are identified.
 
-### 4.5. Ưu và nhược điểm
+### 4.5. Advantages and Limitations
 
-**Ưu điểm:**
+**Advantages:**
 
-- Bộ nhớ tỷ lệ với số đỉnh và số cạnh thực sự có.
-- Duyệt láng giềng rất hiệu quả.
-- Thêm cạnh thuận tiện.
-- Phù hợp BFS, DFS và nhiều thuật toán trên đồ thị thưa.
-- Hỗ trợ tự nhiên đồ thị có trọng số và đa đồ thị.
+- Space scales with actual vertices and edges present.
+- Neighbor iteration is very efficient.
+- Adding edges is convenient.
+- Well suited for BFS, DFS, and many sparse-graph algorithms.
+- Naturally supports weighted graphs and multigraphs.
 
-**Hạn chế:**
+**Limitations:**
 
-- Kiểm tra một cạnh cụ thể bằng list cần quét danh sách láng giềng.
-- Xóa cạnh bằng list cần tìm entry.
-- Trong đồ thị rất dày, số entry vẫn tiến gần O(V²).
-- Python list-of-lists có overhead object đáng kể so với mảng số nguyên liên tục.
+- Checking a specific edge with a list requires scanning the neighbor list.
+- Deleting an edge with a list requires locating the entry.
+- In very dense graphs, entry counts still approach O(V²).
+- Python list-of-lists carries substantial object overhead compared to contiguous integer arrays.
 
-## 5. Ma trận kề (Adjacency Matrix)
+## 5. Adjacency Matrix
 
-### 5.1. Ý tưởng
+### 5.1. Concept
 
-Ma trận kề là ma trận V × V. Ô tại hàng u, cột v biểu diễn có cạnh từ u tới v hay không.
+An adjacency matrix is a V × V matrix. The cell at row u, column v indicates whether edge u → v exists.
 
-Với đồ thị vô hướng, ma trận đối xứng:
+For undirected graphs, the matrix is symmetric:
 
 \[
 A[u][v]=A[v][u].
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
-Đồ thị:
+Graph:
 0 --- 1
 |     |
 2 --- 3
 
-Ma trận:
+Matrix:
     0 1 2 3
 0 [ 0 1 1 0 ]
 1 [ 1 0 0 1 ]
@@ -290,9 +290,9 @@ Ma trận:
 3 [ 0 1 1 0 ]
 ~~~
 
-Trong ma trận boolean, True nghĩa là có cạnh, False nghĩa là không có cạnh.
+In a boolean matrix, `True` means an edge exists and `False` means no edge exists.
 
-### 5.2. Cài đặt Python cho đồ thị không trọng số
+### 5.2. Python Implementation for Unweighted Graphs
 
 ~~~python
 def build_adjacency_matrix(n, edges, directed=False):
@@ -306,7 +306,7 @@ def build_adjacency_matrix(n, edges, directed=False):
     return matrix
 ~~~
 
-Kiểm tra cạnh:
+Checking an edge:
 
 ~~~python
 matrix = build_adjacency_matrix(
@@ -319,9 +319,9 @@ assert matrix[1][0] is True
 assert matrix[0][3] is False
 ~~~
 
-### 5.3. Ma trận trọng số
+### 5.3. Weighted Matrix
 
-Với đồ thị có trọng số, dùng một sentinel như None để biểu thị không có cạnh:
+For weighted graphs, use a sentinel like `None` to indicate no edge:
 
 ~~~python
 def build_weight_matrix(n, edges, directed=False):
@@ -335,7 +335,7 @@ def build_weight_matrix(n, edges, directed=False):
     return matrix
 ~~~
 
-Ví dụ cạnh có trọng số 0 vẫn được biểu diễn đúng:
+An edge with weight 0 is still represented accurately:
 
 ~~~python
 weighted = build_weight_matrix(
@@ -347,47 +347,47 @@ assert weighted[0][1] == 0
 assert weighted[0][2] is None
 ~~~
 
-Nếu bài toán cho phép nhiều cạnh song song có trọng số khác nhau, một ô đơn chỉ lưu được một giá trị. Ta phải quy định giữ cạnh nhỏ nhất/lớn nhất, tổng hợp trọng số, hoặc dùng danh sách cạnh trong từng ô nếu phải giữ từng ID.
+If the problem permits multiple parallel edges with different weights, a single cell can store only one value. You must specify whether to keep the minimum/maximum edge, aggregate weights, or store a list of edges inside each cell if individual IDs must be retained.
 
-### 5.4. Bộ nhớ và thao tác
+### 5.4. Memory and Operations
 
-Ma trận luôn cấp V² ô, kể cả khi hầu hết cặp đỉnh không có cạnh:
+A matrix always allocates V² cells, even when most vertex pairs have no edges:
 
 \[
 O(V^2).
 \]
 
-| Thao tác | Adjacency matrix |
+| Operation | Adjacency matrix |
 | --- | --- |
-| Kiểm tra u có nối v không | O(1) |
-| Thêm cạnh | O(1) |
-| Xóa cạnh | O(1) |
-| Duyệt láng giềng của u | O(V) |
-| Duyệt toàn bộ đồ thị | O(V²) |
+| Check if u connects to v | O(1) |
+| Add edge | O(1) |
+| Remove edge | O(1) |
+| Iterate neighbors of u | O(V) |
+| Traverse whole graph | O(V²) |
 
-### 5.5. Ưu và nhược điểm
+### 5.5. Advantages and Limitations
 
-**Ưu điểm:**
+**Advantages:**
 
-- Kiểm tra cạnh nhanh, O(1).
-- Thêm/xóa cạnh đơn giản.
-- Cấu trúc dễ hiểu và dễ cài đặt.
-- Truy cập ô ma trận liên tục, có thể tận dụng locality.
-- Phù hợp đồ thị dày hoặc bài toán thường xuyên hỏi quan hệ giữa cặp đỉnh.
-- Ma trận bitset có thể xử lý nhiều quan hệ song song bằng phép toán bit.
+- Fast O(1) edge checks.
+- Simple edge addition/removal.
+- Easy-to-understand and easy-to-implement structure.
+- Contiguous matrix access can exploit locality.
+- Suits dense graphs or problems repeatedly querying vertex-pair relationships.
+- Bitset matrices can process many parallel relationships via bitwise operations.
 
-**Hạn chế:**
+**Limitations:**
 
-- Bộ nhớ O(V²) ngay cả khi đồ thị rất thưa.
-- Duyệt láng giềng của một đỉnh phải quét cả hàng.
-- Mở rộng V có thể cần cấp phát ma trận lớn hơn.
-- Với Python list-of-lists, chi phí thực tế lớn hơn nhiều so với một bit cho mỗi cặp.
+- O(V²) memory even when the graph is very sparse.
+- Iterating neighbors of a vertex requires scanning the whole row.
+- Growing V may require allocating a larger matrix.
+- With Python list-of-lists, actual memory footprint far exceeds one bit per pair.
 
-## 6. Danh sách cạnh (Edge List)
+## 6. Edge List
 
-### 6.1. Ý tưởng
+### 6.1. Concept
 
-Edge list lưu mỗi cạnh một lần dưới dạng cặp (u,v) hoặc bộ ba (u,v,w).
+An edge list stores each edge once as a pair `(u,v)` or triple `(u,v,w)`.
 
 ~~~text
 Edges:
@@ -397,9 +397,9 @@ Edges:
 (2, 3)
 ~~~
 
-Với đồ thị vô hướng, mỗi cạnh thường chỉ lưu một lần. Với đồ thị có hướng, thứ tự hai đầu mút biểu diễn chiều.
+For undirected graphs, each edge is normally stored once. For directed graphs, endpoint order expresses direction.
 
-### 6.2. Cài đặt Python
+### 6.2. Python Implementation
 
 ~~~python
 def build_edge_list(edges, weighted=False):
@@ -409,46 +409,46 @@ def build_edge_list(edges, weighted=False):
     return [(u, v) for u, v in edges]
 ~~~
 
-### 6.3. Bộ nhớ và thao tác
+### 6.3. Memory and Operations
 
-Edge list dùng O(E) bộ nhớ. Nếu muốn biết một đỉnh có những láng giềng nào, ta phải quét cạnh hoặc xây thêm chỉ mục.
+An edge list uses O(E) space. To learn which neighbors a vertex has, we must scan edges or build an auxiliary index.
 
-| Thao tác | Edge list thuần |
+| Operation | Plain edge list |
 | --- | --- |
-| Liệt kê toàn bộ cạnh | O(E) |
-| Kiểm tra u có nối v không | O(E) |
-| Tìm các cạnh kề u | O(E) |
-| Thêm cạnh cuối danh sách | O(1) amortized |
-| Xóa cạnh theo ID hoặc nội dung | O(E) nếu tìm tuyến tính |
+| List all edges | O(E) |
+| Check if u connects to v | O(E) |
+| Find edges incident to u | O(E) |
+| Append edge to end of list | O(1) amortized |
+| Remove edge by ID or content | O(E) with linear search |
 
-### 6.4. Khi nào edge list là lựa chọn tốt?
+### 6.4. When Is an Edge List a Good Choice?
 
-- Đầu vào vốn đã là danh sách cạnh.
-- Thuật toán cần sắp xếp hoặc duyệt toàn bộ cạnh.
-- Kruskal cần sắp cạnh theo trọng số.
-- Cần lưu ID, loại cạnh hoặc metadata riêng cho từng cạnh.
-- Muốn lưu đồ thị gọn và chưa cần truy vấn láng giềng thường xuyên.
+- Input data is already an edge list.
+- The algorithm needs to sort or iterate all edges.
+- Kruskal needs to sort edges by weight.
+- Per-edge IDs, types, or metadata must be stored.
+- Compact graph storage is desired before frequent neighbor queries are needed.
 
-Nếu phải chạy BFS/DFS nhiều lần, hãy chuyển sang adjacency list hoặc xây chỉ mục theo đỉnh để tránh quét toàn bộ E cạnh ở mỗi bước.
+If BFS/DFS must run repeatedly, convert to an adjacency list or build a per-vertex index to avoid scanning all E edges at every step.
 
 ## 7. CSR: Compressed Sparse Row
 
-### 7.1. Ý tưởng
+### 7.1. Concept
 
-CSR là cách lưu adjacency list bằng các mảng liên tục, rất phổ biến trong thư viện đồ thị và tính toán hiệu năng cao.
+CSR stores an adjacency list using contiguous arrays, very common in graph libraries and high-performance computing.
 
-CSR dùng hai mảng chính:
+CSR uses two main arrays:
 
-- offset: V+1 phần tử, xác định đoạn láng giềng của từng đỉnh.
-- to: chứa các đỉnh đích nối tiếp nhau.
+- `offset`: V+1 elements, marking each vertex's neighbor slice.
+- `to`: contains target vertices consecutively.
 
-Láng giềng của u nằm trong:
+Neighbors of u lie in:
 
 \[
 to[offset[u]\,..\,offset[u+1]).
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 Adjacency list:
@@ -461,11 +461,11 @@ CSR:
 offset = [0, 2, 4, 6, 8]
 to     = [1, 2, 0, 3, 0, 3, 1, 2]
 
-Láng giềng của đỉnh 2:
+Neighbors of vertex 2:
 to[offset[2]:offset[3]] = to[4:6] = [0, 3]
 ~~~
 
-### 7.2. Xây CSR từ edge list
+### 7.2. Building CSR from an Edge List
 
 ~~~python
 def build_csr(n, edges, directed=False):
@@ -486,7 +486,7 @@ def build_csr(n, edges, directed=False):
     return offset, to
 ~~~
 
-Lấy láng giềng:
+Retrieving neighbors:
 
 ~~~python
 offset, to = build_csr(
@@ -498,39 +498,39 @@ neighbors_of_2 = to[offset[2]:offset[3]]
 assert neighbors_of_2 == [0, 3]
 ~~~
 
-Trong ứng dụng hiệu năng cao, nên tránh tạo slice mới mỗi lần duyệt; dùng vòng lặp chỉ số từ offset[u] tới offset[u+1].
+In high-performance applications, avoid creating a new slice on every iteration; loop by index from `offset[u]` to `offset[u+1]`.
 
-### 7.3. Độ phức tạp và ưu nhược điểm
+### 7.3. Complexity and Trade-offs
 
-- Bộ nhớ: O(V+E).
-- Duyệt láng giềng u: O(deg(u)).
-- Duyệt toàn đồ thị: O(V+E).
-- Kiểm tra cạnh: O(deg(u)) nếu quét đoạn; O(log deg(u)) nếu đoạn đã sắp xếp và binary search.
-- Thêm/xóa cạnh động: không thuận tiện vì các đoạn trong mảng liên tục cần dịch chuyển hoặc xây lại.
+- Space: O(V+E).
+- Iterate neighbors of u: O(deg(u)).
+- Traverse whole graph: O(V+E).
+- Edge check: O(deg(u)) if scanning the slice; O(log deg(u)) if the slice is sorted and binary-searched.
+- Dynamic edge add/remove: inconvenient because slices in contiguous arrays must be shifted or rebuilt.
 
-CSR phù hợp với đồ thị tĩnh lớn, đặc biệt khi cần duyệt lặp đi lặp lại và muốn dữ liệu liên tục, ít overhead. Adjacency list linh hoạt hơn khi đồ thị thay đổi thường xuyên.
+CSR suits large static graphs, especially when repeated traversals are needed and contiguous, low-overhead data is desired. Adjacency lists are more flexible when the graph changes frequently.
 
-## 8. So sánh bốn cách biểu diễn
+## 8. Comparing the Four Representations
 
-### 8.1. Bảng tổng hợp
+### 8.1. Summary Table
 
-Gọi deg(u) là bậc của đỉnh u. Với đồ thị vô hướng, một cạnh thường tạo hai adjacency entries.
+Let `deg(u)` denote the degree of vertex u. For undirected graphs, one edge typically creates two adjacency entries.
 
-| Tiêu chí | Adjacency list | Adjacency matrix | Edge list | CSR |
+| Criterion | Adjacency list | Adjacency matrix | Edge list | CSR |
 | --- | --- | --- | --- | --- |
-| Bộ nhớ | O(V+E) | O(V²) | O(E) | O(V+E) |
-| Duyệt láng giềng u | O(deg(u)) | O(V) | O(E) | O(deg(u)) |
-| Kiểm tra cạnh u-v | O(deg(u)) với list | O(1) | O(E) | O(deg(u)) hoặc O(log deg) |
-| Thêm cạnh | O(1) amortized | O(1) | O(1) amortized | Thường cần rebuild |
-| Xóa cạnh | O(deg(u)) | O(1) | O(E) | Thường cần rebuild |
-| Duyệt toàn bộ cạnh | O(V+E) | O(V²) | O(E) | O(V+E) |
-| Phù hợp | Đồ thị thưa, cập nhật | Đồ thị dày, hỏi cạnh nhiều | Sắp xếp/xử lý cạnh | Đồ thị tĩnh lớn |
+| Space | O(V+E) | O(V²) | O(E) | O(V+E) |
+| Iterate neighbors of u | O(deg(u)) | O(V) | O(E) | O(deg(u)) |
+| Check edge u-v | O(deg(u)) with list | O(1) | O(E) | O(deg(u)) or O(log deg) |
+| Add edge | O(1) amortized | O(1) | O(1) amortized | Usually requires rebuild |
+| Remove edge | O(deg(u)) | O(1) | O(E) | Usually requires rebuild |
+| Iterate all edges | O(V+E) | O(V²) | O(E) | O(V+E) |
+| Best suited for | Sparse graphs, updates | Dense graphs, many edge checks | Sorting/processing edges | Large static graphs |
 
-Các cận giả định thao tác trên cấu trúc tương ứng và bỏ qua chi phí cấp phát hoặc resize. Một adjacency list dùng set sẽ có chi phí membership kỳ vọng O(1), khác với list thuần.
+Bounds assume operations on the corresponding structure and omit allocation or resizing costs. An adjacency list using sets has expected O(1) membership, unlike plain lists.
 
-### 8.2. Một ví dụ cùng đồ thị
+### 8.2. Same-Graph Example
 
-Xét đồ thị vô hướng có 4 đỉnh và 4 cạnh:
+Consider an undirected graph with 4 vertices and 4 edges:
 
 ~~~text
 0 --- 1
@@ -573,17 +573,17 @@ offset = [0, 2, 4, 6, 8]
 to = [1, 2, 0, 3, 0, 3, 1, 2]
 ~~~
 
-Tất cả biểu diễn cùng một quan hệ đồ thị, nhưng tối ưu cho các thao tác khác nhau.
+All represent the same graph relationship, yet optimize for different operations.
 
-## 9. Tác động tới BFS và DFS
+## 9. Impact on BFS and DFS
 
-### 9.1. BFS/DFS với adjacency list
+### 9.1. BFS/DFS with an Adjacency List
 
-BFS hoặc DFS cần duyệt các cạnh kề mỗi đỉnh đã thăm. Các hàm minh họa bên dưới giả định đồ thị không trọng số, đỉnh được đánh số liên tục từ 0 đến V−1 và chỉ duyệt thành phần chứa start. Với adjacency list:
+BFS or DFS must iterate edges incident to each visited vertex. The illustrative functions below assume an unweighted graph, vertices numbered consecutively from 0 to V−1, and traversal limited to the component containing `start`. With an adjacency list:
 
-- Mỗi đỉnh được đưa vào hàng đợi/ngăn xếp tối đa một số hằng lần.
-- Mỗi adjacency entry được xét một lần.
-- Tổng thời gian là O(V+E).
+- Each vertex is pushed onto the queue/stack at most a constant number of times.
+- Each adjacency entry is inspected once.
+- Total time is O(V+E).
 
 ~~~python
 from collections import deque
@@ -608,7 +608,7 @@ def bfs_list(graph, start):
     return order
 ~~~
 
-DFS lặp:
+Iterative DFS:
 
 ~~~python
 def dfs_list(graph, start):
@@ -632,9 +632,9 @@ def dfs_list(graph, start):
     return order
 ~~~
 
-### 9.2. BFS/DFS với adjacency matrix
+### 9.2. BFS/DFS with an Adjacency Matrix
 
-Với ma trận, để tìm láng giềng của u, ta phải quét V ô trong hàng u. Nếu duyệt tất cả đỉnh, tổng thời gian thường là O(V²), kể cả khi số cạnh thực tế rất nhỏ.
+With a matrix, to find neighbors of u, we must scan V cells in row u. When traversing all vertices, total time is typically O(V²), even if the actual edge count is very small.
 
 ~~~python
 def bfs_matrix(matrix, start):
@@ -657,131 +657,131 @@ def bfs_matrix(matrix, start):
     return order
 ~~~
 
-Với đồ thị dày, E = Θ(V²), nên O(V²) cùng bậc O(V+E). Với đồ thị thưa, adjacency list thường tiết kiệm thời gian và bộ nhớ hơn.
+For dense graphs, E = Θ(V²), so O(V²) is the same asymptotic order as O(V+E). For sparse graphs, adjacency lists usually save both time and memory.
 
-### 9.3. Duyệt đồ thị không liên thông
+### 9.3. Traversing Disconnected Graphs
 
-Các hàm BFS/DFS ở trên chỉ duyệt thành phần chứa start. Muốn duyệt toàn bộ đồ thị, lặp qua mọi đỉnh chưa thăm và khởi động một lần duyệt mới. Với adjacency list, tổng chi phí vẫn O(V+E).
+The BFS/DFS functions above visit only the component containing `start`. To traverse the entire graph, loop over all unvisited vertices and start a new traversal. With an adjacency list, total cost remains O(V+E).
 
-## 10. Chọn biểu diễn theo thuật toán
+## 10. Choosing a Representation by Algorithm
 
 ### 10.1. Dijkstra
 
-Với adjacency list và binary heap, Dijkstra thường có cận:
+With an adjacency list and binary heap, Dijkstra typically has bound:
 
 \[
 O((V+E)\log V)
 \]
 
-trong cách phân tích phổ biến (bỏ qua khác biệt hằng số và chi tiết decrease-key/lazy entries).
+in standard analyses (ignoring constant factors and decrease-key vs. lazy-entry details).
 
-Với ma trận và cách chọn đỉnh chưa xử lý có khoảng cách nhỏ nhất bằng quét tuyến tính, Dijkstra có thể chạy O(V²). Khi đồ thị dày, E = Θ(V²), đây có thể là lựa chọn cạnh tranh và đơn giản hơn heap.
+With a matrix and linear scan to pick the next unprocessed vertex with minimum distance, Dijkstra runs in O(V²). When the graph is dense, E = Θ(V²), this can be a competitive and simpler choice than a heap.
 
 ### 10.2. Prim
 
-Prim có hai kiểu cài đặt thường gặp:
+Prim's algorithm has two common implementations:
 
-- Adjacency list + priority queue: phù hợp đồ thị thưa.
-- Adjacency matrix + quét tuyến tính: O(V²), phù hợp đồ thị dày.
+- Adjacency list + priority queue: fits sparse graphs.
+- Adjacency matrix + linear scan: O(V²), fits dense graphs.
 
-Không có nghĩa ma trận luôn tốt hơn trên đồ thị dày; còn phải xét bộ nhớ và chi phí truy cập.
+This does not mean a matrix is always better on dense graphs; memory and access costs still matter.
 
 ### 10.3. Kruskal
 
-Kruskal cần sắp xếp toàn bộ cạnh theo trọng số:
+Kruskal needs to sort all edges by weight:
 
 \[
 O(E\log E).
 \]
 
-Edge list là biểu diễn đầu vào tự nhiên. DSU được dùng để kiểm tra hai đầu cạnh có ở hai thành phần khác nhau không. Sau khi sắp xếp, không nhất thiết phải xây ma trận kề.
+An edge list is the natural input representation. DSU is used to check whether the two edge endpoints are in different components. After sorting, building an adjacency matrix is unnecessary.
 
 ### 10.4. Floyd–Warshall
 
-Floyd–Warshall cập nhật khoảng cách giữa mọi cặp đỉnh trong O(V³) thời gian và thường dùng ma trận khoảng cách O(V²). Bài toán vốn cần thông tin mọi cặp, nên ma trận tự nhiên dù đồ thị ban đầu có thể thưa.
+Floyd–Warshall updates all-pairs shortest distances in O(V³) time and typically uses an O(V²) distance matrix. Because the problem requires all-pairs info, a matrix is natural even if the initial graph is sparse.
 
-### 10.5. Chọn theo workload
+### 10.5. Choosing by Workload
 
-| Workload chính | Biểu diễn thường phù hợp |
+| Primary workload | Usually suitable representation |
 | --- | --- |
-| BFS/DFS trên đồ thị thưa | Adjacency list hoặc CSR |
-| Duyệt lặp trên đồ thị tĩnh rất lớn | CSR |
-| Kiểm tra cạnh u-v liên tục | Adjacency matrix hoặc adjacency sets |
-| Thêm/xóa cạnh động, V vừa phải | Adjacency list/set |
-| Sắp xếp cạnh theo trọng số | Edge list |
-| Thuật toán trên mọi cặp đỉnh | Adjacency/distance matrix |
-| Đồ thị dày, thuật toán quét toàn bộ hàng | Adjacency matrix hoặc bitset matrix |
+| BFS/DFS on sparse graphs | Adjacency list or CSR |
+| Repeated traversal on very large static graphs | CSR |
+| Continuous u-v edge checks | Adjacency matrix or adjacency sets |
+| Dynamic edge add/remove, moderate V | Adjacency list/set |
+| Sort edges by weight | Edge list |
+| All-pairs algorithms | Adjacency/distance matrix |
+| Dense graphs, algorithms scanning whole rows | Adjacency matrix or bitset matrix |
 
-## 11. Chi phí bộ nhớ trong thực tế
+## 11. Real-World Memory Costs
 
-### 11.1. Big-O chưa kể overhead
+### 11.1. Big-O Omits Overhead
 
-Hai cấu trúc cùng O(V+E) vẫn có thể dùng bộ nhớ khác nhau đáng kể.
+Two structures both having O(V+E) can still use markedly different amounts of memory.
 
-Trong Python:
+In Python:
 
-- List chứa tham chiếu tới object, không phải mảng số nguyên thuần.
-- Mỗi số nguyên và tuple có overhead object.
-- List-of-lists có thêm overhead cho từng danh sách.
-- Set thường tốn bộ nhớ hơn list nhưng hỗ trợ membership nhanh.
-- Ma trận list-of-lists lưu V² tham chiếu; các giá trị boolean có thể dùng chung object, nhưng vẫn phải lưu toàn bộ tham chiếu.
+- Lists store object references rather than raw integer arrays.
+- Every integer and tuple carries object overhead.
+- List-of-lists adds overhead per inner list.
+- Sets usually take more memory than lists while offering fast membership.
+- A list-of-lists matrix stores V² references; boolean objects may be shared, yet all references must still be stored.
 
-Vì vậy, không nên quy đổi O(V²) thành “mỗi ô đúng một byte” nếu chưa biết kiểu lưu trữ thực tế. NumPy boolean array, packed bitset và Python list-of-lists có footprint rất khác nhau.
+Therefore, do not translate O(V²) into "one byte per cell" without knowing the actual storage layout. NumPy boolean arrays, packed bitsets, and Python list-of-lists have vastly different footprints.
 
-### 11.2. Ma trận bitset
+### 11.2. Bitset Matrix
 
-Nếu mỗi ô chỉ là một bit, ma trận có thể cần khoảng:
+If each cell is a single bit, the matrix takes roughly:
 
 \[
 \frac{V^2}{8}\text{ bytes}
 \]
 
-chưa tính overhead và padding. Với V lớn, ngay cả bitset matrix vẫn có chi phí bậc hai.
+excluding overhead and padding. For large V, even a bitset matrix has quadratic cost.
 
-Bitset có thể kiểm tra cạnh nhanh và thực hiện các phép giao/hợp láng giềng theo từng word máy. Đây là lựa chọn hữu ích cho đồ thị dày có V vừa phải hoặc thuật toán khai thác phép toán bit.
+Bitsets support fast edge checks and machine-word neighbor set intersections/unions. This is useful for dense graphs with moderate V or algorithms exploiting bit operations.
 
-### 11.3. Ước lượng trước khi cấp phát
+### 11.3. Estimate Before Allocating
 
-Với ma trận chứa V² ô, hãy tính trước số ô và ước lượng bytes/ô theo kiểu dữ liệu. Ví dụ V = 50.000 tạo 2,5 tỷ ô; ngay cả một bit mỗi ô cũng cần khoảng 312,5 MB trước overhead. Ma trận Python thông thường có thể vượt xa mức này.
+For a matrix holding V² cells, compute the cell count first and estimate bytes/cell for the data type. For example, V = 50,000 creates 2.5 billion cells; even one bit per cell needs about 312.5 MB before overhead. Standard Python matrices can far exceed that.
 
-Đồ thị thưa với cùng V nhưng chỉ vài trăm nghìn cạnh thường phù hợp adjacency list hoặc CSR hơn nhiều.
+A sparse graph with the same V and only a few hundred thousand edges is far better served by an adjacency list or CSR.
 
-## 12. Những chi tiết mô hình hóa dễ gây lỗi
+## 12. Modeling Details That Commonly Cause Bugs
 
-### 12.1. Đồ thị có hướng
+### 12.1. Directed Graphs
 
-Adjacency list của đỉnh u chỉ lưu out-neighbors nếu ta xây theo cạnh u → v. Nếu cần liệt kê incoming-neighbors, ta phải:
+Vertex u's adjacency list stores only out-neighbors when built along edges u → v. If incoming-neighbors must be listed, you must:
 
-- Xây thêm reverse adjacency list.
-- Hoặc quét toàn bộ đỉnh/cạnh, thường chậm hơn.
+- Build an additional reverse adjacency list; or
+- Scan all vertices/edges, which is usually slower.
 
-Với ma trận, A[u][v] và A[v][u] là hai ô độc lập; không tự động đối xứng.
+In a matrix, `A[u][v]` and `A[v][u]` are two independent cells; they are not automatically symmetric.
 
-### 12.2. Cạnh vô hướng phải lưu hai chiều trong adjacency list
+### 12.2. Undirected Edges Must Be Stored in Both Directions in Adjacency Lists
 
-Với cạnh vô hướng (u,v), cần thêm v vào list của u và u vào list của v. Nếu quên một chiều, BFS/DFS có thể cho kết quả sai hoặc biểu diễn thực tế trở thành đồ thị có hướng.
+For an undirected edge `(u,v)`, add v to u's list and u to v's list. Forgetting one direction can break BFS/DFS or effectively turn the representation into a directed graph.
 
-### 12.3. Trọng số 0 không đồng nghĩa không có cạnh
+### 12.3. Weight 0 Does Not Mean No Edge
 
-Nếu ma trận trọng số dùng 0 để biểu diễn “không có cạnh”, một cạnh có trọng số 0 sẽ bị mất. Dùng None, một sentinel ngoài miền trọng số hợp lệ hoặc một ma trận boolean riêng.
+If a weighted matrix uses 0 to denote "no edge", an edge with weight 0 gets lost. Use `None`, a sentinel outside valid weights, or a separate boolean matrix.
 
-### 12.4. Cạnh song song
+### 12.4. Parallel Edges
 
-Adjacency list và edge list có thể giữ nhiều cạnh song song. Ma trận boolean chỉ nói có ít nhất một cạnh. Ma trận trọng số một ô cần quy tắc gộp, ví dụ giữ trọng số nhỏ nhất cho shortest path hoặc lưu một list cạnh nếu phải giữ từng ID.
+Adjacency lists and edge lists can retain multiple parallel edges. A boolean matrix only tells whether at least one edge exists. A single-cell weighted matrix needs an aggregation rule, such as keeping the minimum weight for shortest paths or storing a list of edges if individual IDs must be retained.
 
-### 12.5. Self-loop
+### 12.5. Self-Loops
 
-Với đồ thị vô hướng, self-loop u—u chỉ có một cặp đầu mút. Khi đếm bậc, nhiều quy ước tính self-loop đóng góp 2 vào degree của u; khi lưu adjacency list, cần quy ước entry nhất quán với thuật toán sử dụng.
+In an undirected graph, a self-loop u—u has only one pair of endpoints. When counting degrees, many conventions count a self-loop as contributing 2 to u's degree; when storing adjacency lists, keep entry conventions consistent with the algorithms used.
 
-### 12.6. Thứ tự láng giềng
+### 12.6. Neighbor Order
 
-Adjacency list có thể giữ thứ tự đầu vào hoặc được sắp xếp. Thứ tự này có thể làm thay đổi thứ tự BFS/DFS trả về, dù tập đỉnh được thăm không đổi. Nếu bài toán yêu cầu kết quả xác định, hãy sắp xếp láng giềng hoặc quy định thứ tự xây dựng.
+An adjacency list may preserve input order or be sorted. This order can change the visit sequence returned by BFS/DFS even though the set of visited vertices remains unchanged. If deterministic results are required, sort neighbors or standardize construction order.
 
-## 13. Chuyển đổi giữa các biểu diễn
+## 13. Converting Between Representations
 
-### 13.1. Adjacency list sang edge list
+### 13.1. Adjacency List to Edge List
 
-Với đồ thị có hướng, có thể xuất mọi entry. Với đồ thị vô hướng, chỉ xuất khi u < v để tránh lưu hai lần:
+For directed graphs, emit every entry. For undirected graphs, emit only when `u < v` to avoid storing duplicates:
 
 ~~~python
 def adjacency_list_to_edges(graph, directed=False):
@@ -795,9 +795,9 @@ def adjacency_list_to_edges(graph, directed=False):
     return edges
 ~~~
 
-Hàm này giả định đồ thị vô hướng không có self-loop hoặc đã quy định cách xử lý self-loop riêng. Với multigraph, lọc bằng u < v vẫn giữ các entry song song nếu chúng xuất hiện đúng hai phía; cần giữ ID cạnh để ghép đúng bản sao.
+This function assumes the undirected graph has no self-loops or handles self-loops separately. For multigraphs, filtering by `u < v` still retains parallel entries if they appear symmetrically on both sides; keep edge IDs to pair matching copies accurately.
 
-### 13.2. Edge list sang adjacency matrix
+### 13.2. Edge List to Adjacency Matrix
 
 ~~~python
 def edge_list_to_matrix(n, edges, directed=False):
@@ -811,9 +811,9 @@ def edge_list_to_matrix(n, edges, directed=False):
     return matrix
 ~~~
 
-Chi phí xây ma trận là O(V² + E) vì phải cấp phát V² ô, dù số cạnh ít.
+Matrix construction costs O(V² + E) because V² cells must be allocated regardless of how few edges exist.
 
-### 13.3. Adjacency matrix sang edge list
+### 13.3. Adjacency Matrix to Edge List
 
 ~~~python
 def matrix_to_edges(matrix, directed=False):
@@ -830,175 +830,175 @@ def matrix_to_edges(matrix, directed=False):
     return edges
 ~~~
 
-Với đồ thị vô hướng đơn không self-loop, bắt đầu v từ u+1 để mỗi cạnh chỉ xuất hiện một lần. Nếu cần giữ self-loop, phải xử lý đường chéo riêng.
+For simple loopless undirected graphs, starting `v` at `u+1` ensures each edge appears once. If self-loops must be preserved, handle the diagonal separately.
 
-## 14. Ví dụ quyết định: cùng V, E nhưng workload khác nhau
+## 14. Decision Example: Same V and E, Different Workloads
 
-Giả sử hai đồ thị đều có V = 2.000 và E = 100.000.
+Suppose two graphs both have V = 2,000 and E = 100,000.
 
-**Ứng dụng A** chạy BFS/DFS hàng nghìn lần, thường chỉ cần duyệt các láng giềng thực sự. Adjacency list hoặc CSR có lợi vì mỗi lần duyệt xem khoảng O(V+E) entry.
+**Application A** runs BFS/DFS thousands of times, typically needing only to iterate existing neighbors. Adjacency list or CSR wins because each traversal inspects about O(V+E) entries.
 
-**Ứng dụng B** liên tục hỏi hàng triệu lần liệu u có nối trực tiếp với v không, và V đủ nhỏ để ma trận vừa bộ nhớ. Adjacency matrix có thể hợp lý vì mỗi câu trả lời đọc một ô O(1). Nếu dùng list thuần, mỗi truy vấn có thể quét tới deg(u) entry.
+**Application B** repeatedly asks millions of times whether u directly connects to v, and V is small enough for a matrix to fit in memory. An adjacency matrix makes sense because each query reads one cell in O(1). With a plain list, each query might scan up to `deg(u)` entries.
 
-**Ứng dụng C** cần sắp xếp tất cả cạnh theo trọng số một lần. Edge list tự nhiên hơn vì không cần xây adjacency structure chỉ để duyệt từng cạnh.
+**Application C** needs to sort all edges by weight once. An edge list is more natural because building an adjacency structure just to scan edges is unnecessary.
 
-Cùng một cặp (V,E) chưa đủ quyết định biểu diễn. Workload mới là yếu tố phân biệt.
+The pair `(V,E)` alone is not enough to pick a representation. Workload is the deciding factor.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-**Lỗi 1 — Gọi mọi đồ thị có ít cạnh là sparse mà không xét V.** Cần so E với số cặp đỉnh tối đa, không chỉ nhìn E tuyệt đối.
+**Mistake 1 — Calling any graph with few edges sparse without checking V.** Compare E against the maximum possible vertex pairs, not merely absolute E.
 
-**Lỗi 2 — Nghĩ đồ thị dày bắt buộc phải dùng ma trận.** Ma trận có lợi cho membership và truy cập cặp; adjacency list vẫn có thể phù hợp nếu workload chủ yếu duyệt láng giềng hoặc bộ nhớ bị giới hạn.
+**Mistake 2 — Thinking dense graphs always require a matrix.** Matrices help membership and pair access; adjacency lists can still fit if the workload mainly iterates neighbors or memory is constrained.
 
-**Lỗi 3 — Dùng ma trận cho đồ thị rất thưa với V lớn.** Bộ nhớ O(V²) có thể áp đảo dù chỉ có ít cạnh.
+**Mistake 3 — Using a matrix for a very sparse graph with large V.** O(V²) memory can overwhelm capacity even with few edges.
 
-**Lỗi 4 — Nghĩ adjacency list kiểm tra cạnh luôn O(1).** List thuần cần O(deg(u)); chỉ set/dictionary mới cho O(1) kỳ vọng.
+**Mistake 4 — Thinking an adjacency list always checks edges in O(1).** Plain lists take O(deg(u)); only sets/dictionaries offer expected O(1).
 
-**Lỗi 5 — Quên lưu cạnh vô hướng ở cả hai đầu.** Điều này làm mất tính đối xứng khi duyệt.
+**Mistake 5 — Forgetting to store undirected edges at both ends.** This breaks symmetry during traversal.
 
-**Lỗi 6 — Dùng 0 làm sentinel cho ma trận trọng số.** Cạnh trọng số 0 là hợp lệ trong nhiều bài toán.
+**Mistake 6 — Using 0 as the sentinel for a weighted matrix.** Weight-0 edges are valid in many problems.
 
-**Lỗi 7 — Nghĩ edge list thích hợp cho BFS/DFS trực tiếp.** Quét toàn bộ E cạnh cho mỗi đỉnh có thể làm chi phí lên tới O(VE); hãy xây adjacency index.
+**Mistake 7 — Thinking a raw edge list suits direct BFS/DFS.** Scanning all E edges per vertex can push cost to O(VE); build an adjacency index instead.
 
-**Lỗi 8 — Coi CSR là cấu trúc cập nhật động.** CSR tối ưu dữ liệu tĩnh; thêm/xóa cạnh thường cần xây lại hoặc dùng cấu trúc khác.
+**Mistake 8 — Treating CSR as a dynamic update structure.** CSR optimizes static data; adding/removing edges usually requires rebuilding or another structure.
 
-**Lỗi 9 — Dùng ma trận đơn cho multigraph mà không định nghĩa cách gộp.** Nhiều cạnh song song có thể bị ghi đè hoặc mất ID.
+**Mistake 9 — Using a plain matrix for a multigraph without defining a merge rule.** Parallel edges can overwrite or lose IDs.
 
-**Lỗi 10 — Nhầm out-degree với in-degree trong đồ thị có hướng.** Adjacency list thông thường lưu outgoing neighbors; muốn truy vấn incoming neighbors cần reverse index.
+**Mistake 10 — Confusing out-degree with in-degree in directed graphs.** Standard adjacency lists store outgoing neighbors; querying incoming neighbors needs a reverse index.
 
-**Lỗi 11 — Cho rằng O(V²) luôn quá chậm.** Với đồ thị dày, E = Θ(V²), quét ma trận có thể cùng bậc với việc xét toàn bộ cạnh.
+**Mistake 11 — Assuming O(V²) is always too slow.** On dense graphs where E = Θ(V²), scanning a matrix can match the asymptotic order of inspecting all edges.
 
-**Lỗi 12 — Chỉ dựa vào Big-O mà bỏ qua footprint thực tế.** Python list, set, NumPy array và bitset có overhead khác nhau.
+**Mistake 12 — Looking only at Big-O while ignoring real memory footprint.** Python lists, sets, NumPy arrays, and bitsets carry different overheads.
 
-**Lỗi 13 — Không xác định quy ước self-loop và cạnh song song.** Điều này có thể làm sai degree, số cạnh và kết quả thuật toán.
+**Mistake 13 — Leaving self-loop and parallel-edge conventions undefined.** This can corrupt degrees, edge counts, and algorithm results.
 
-**Lỗi 14 — Không kiểm thử đồ thị rỗng hoặc đỉnh cô lập.** Adjacency list vẫn cần một danh sách rỗng cho mỗi đỉnh; ma trận vẫn cấp V² ô.
+**Mistake 14 — Failing to test empty graphs or isolated vertices.** Adjacency lists still need an empty list per vertex; matrices still allocate V² cells.
 
-## 16. Bài tập vận dụng có đáp án
+## 16. Applied Exercises with Answers
 
-Dùng đồ thị vô hướng đơn:
+Use this simple undirected graph:
 
 ~~~text
 V = {0, 1, 2, 3}
 E = {(0,1), (0,2), (1,3), (2,3)}
 ~~~
 
-### Bài 1 — Số cạnh tối đa
+### Exercise 1 — Maximum Edges
 
-Đồ thị vô hướng đơn có 4 đỉnh tối đa bao nhiêu cạnh?
+At most how many edges can a simple undirected graph with 4 vertices have?
 
-**Đáp án:** 4 × 3 / 2 = 6 cạnh.
+**Answer:** 4 × 3 / 2 = 6 edges.
 
-### Bài 2 — Mật độ
+### Exercise 2 — Density
 
-Đồ thị trên có mật độ bao nhiêu?
+What is the density of the graph above?
 
-**Đáp án:** 4/6 = 2/3.
+**Answer:** 4/6 = 2/3.
 
-### Bài 3 — Danh sách kề
+### Exercise 3 — Adjacency List
 
-Danh sách láng giềng của đỉnh 2 là gì?
+What is the neighbor list of vertex 2?
 
-**Đáp án:** [0, 3].
+**Answer:** [0, 3].
 
-### Bài 4 — Ma trận đối xứng
+### Exercise 4 — Symmetric Matrix
 
-Trong ma trận kề của đồ thị vô hướng, nếu matrix[0][1] là True thì matrix[1][0] phải là gì?
+In the adjacency matrix of an undirected graph, if `matrix[0][1]` is `True`, what must `matrix[1][0]` be?
 
-**Đáp án:** True.
+**Answer:** `True`.
 
-### Bài 5 — Bộ nhớ adjacency list
+### Exercise 5 — Adjacency List Memory
 
-Với đồ thị vô hướng có E cạnh không phải self-loop, adjacency list lưu khoảng bao nhiêu adjacency entries?
+For a loopless undirected graph with E edges, roughly how many adjacency entries does an adjacency list store?
 
-**Đáp án:** 2E entry, vì mỗi cạnh xuất hiện ở danh sách của cả hai đầu.
+**Answer:** 2E entries, because each edge appears in the lists of both endpoints.
 
-### Bài 6 — Bộ nhớ ma trận
+### Exercise 6 — Matrix Memory
 
-Nếu V = 10.000, ma trận kề có bao nhiêu ô?
+If V = 10,000, how many cells does an adjacency matrix have?
 
-**Đáp án:** 100.000.000 ô.
+**Answer:** 100,000,000 cells.
 
-### Bài 7 — Kiểm tra cạnh
+### Exercise 7 — Edge Check
 
-Cấu trúc nào kiểm tra cạnh u-v trong O(1) theo mô hình cơ bản?
+Which basic structure checks edge u-v in O(1)?
 
-**Đáp án:** Adjacency matrix.
+**Answer:** Adjacency matrix.
 
-### Bài 8 — Duyệt láng giềng
+### Exercise 8 — Neighbor Iteration
 
-Nếu đỉnh u có bậc 4 trong adjacency list, cần duyệt bao nhiêu entry để liệt kê láng giềng của u?
+If vertex u has degree 4 in an adjacency list, how many entries are scanned to list u's neighbors?
 
-**Đáp án:** 4 entry, tức O(deg(u)).
+**Answer:** 4 entries, i.e., O(deg(u)).
 
-### Bài 9 — BFS trên đồ thị thưa
+### Exercise 9 — BFS on Sparse Graphs
 
-Vì sao adjacency list giúp BFS chạy O(V+E)?
+Why does an adjacency list allow BFS to run in O(V+E)?
 
-**Đáp án:** Mỗi đỉnh được xử lý hữu hạn lần và mỗi adjacency entry được xét một lần; không phải quét V ô cho từng đỉnh.
+**Answer:** Each vertex is processed finitely many times and each adjacency entry is inspected once; there is no need to scan V cells per vertex.
 
-### Bài 10 — Edge list và Kruskal
+### Exercise 10 — Edge List and Kruskal
 
-Vì sao edge list là đầu vào tự nhiên cho Kruskal?
+Why is an edge list the natural input for Kruskal's algorithm?
 
-**Đáp án:** Kruskal cần sắp xếp toàn bộ cạnh theo trọng số; edge list lưu mỗi cạnh thành một bản ghi độc lập.
+**Answer:** Kruskal needs to sort all edges by weight; an edge list stores each edge as an independent record.
 
-### Bài 11 — CSR
+### Exercise 11 — CSR
 
-Nếu offset[2] = 4 và offset[3] = 6, láng giềng của đỉnh 2 nằm ở đoạn nào của mảng to?
+If `offset[2] = 4` and `offset[3] = 6`, which slice of array `to` holds vertex 2's neighbors?
 
-**Đáp án:** to[4:6].
+**Answer:** `to[4:6]`.
 
-### Bài 12 — Trọng số 0
+### Exercise 12 — Weight 0
 
-Một cạnh có trọng số 0. Có nên dùng 0 để biểu diễn “không có cạnh” trong ma trận trọng số không?
+An edge has weight 0. Should 0 be used to represent "no edge" in a weighted matrix?
 
-**Đáp án:** Không. Dùng None hoặc sentinel ngoài miền trọng số hợp lệ.
+**Answer:** No. Use `None` or a sentinel outside the valid weight domain.
 
-### Bài 13 — Đồ thị có hướng
+### Exercise 13 — Directed Graph
 
-Adjacency list lưu cạnh u → v. Muốn liệt kê các đỉnh có cạnh đi vào u, có thể dùng cùng danh sách đó trực tiếp không?
+An adjacency list stores edges u → v. To list vertices with edges entering u, can you use that exact same list directly?
 
-**Đáp án:** Không. Cần reverse adjacency list hoặc quét cạnh.
+**Answer:** No. You need a reverse adjacency list or an edge scan.
 
-### Bài 14 — Chọn biểu diễn
+### Exercise 14 — Choosing a Representation
 
-Đồ thị tĩnh rất lớn, thưa, cần chạy BFS nhiều lần. Nên cân nhắc cấu trúc nào?
+A very large, static, sparse graph needs BFS run repeatedly. Which structure should be considered?
 
-**Đáp án:** CSR nếu dữ liệu đã ổn định và cần duyệt hiệu năng cao; adjacency list nếu cần tính linh hoạt khi cập nhật.
+**Answer:** CSR if data is stable and high-performance traversal is needed; adjacency list if update flexibility is required.
 
-## 17. Quy trình chọn cách lưu trữ
+## 17. Storage Selection Workflow
 
-Trước khi chọn cấu trúc, hãy trả lời:
+Before choosing a structure, answer:
 
-1. **Kích thước:** Có bao nhiêu đỉnh V và cạnh E? V² có nằm trong giới hạn bộ nhớ không?
-2. **Mật độ:** E là O(V), nhỏ hơn nhiều V² hay Θ(V²)?
-3. **Loại cạnh:** Đồ thị có hướng hay vô hướng, có trọng số, self-loop hoặc cạnh song song không?
-4. **Truy vấn:** Thường kiểm tra một cặp đỉnh hay duyệt toàn bộ láng giềng?
-5. **Cập nhật:** Đồ thị tĩnh hay thêm/xóa cạnh liên tục?
-6. **Thuật toán:** BFS/DFS, Dijkstra, Prim, Kruskal hay thuật toán mọi cặp?
-7. **Bộ nhớ thực tế:** Dùng Python object, mảng số nguyên, NumPy hay bitset?
-8. **Định danh cạnh:** Có cần giữ ID hoặc metadata cho từng cạnh song song không?
-9. **Thứ tự:** Kết quả duyệt có cần thứ tự láng giềng xác định không?
-10. **Chuyển đổi:** Có cần giữ nhiều biểu diễn đồng thời để phục vụ các workload khác nhau không?
+1. **Size:** How many vertices V and edges E? Does V² fit in memory limits?
+2. **Density:** Is E equal to O(V), much smaller than V², or Θ(V²)?
+3. **Edge type:** Directed or undirected, weighted, self-loops, or parallel edges?
+4. **Queries:** Mostly pair checks or full neighbor iteration?
+5. **Updates:** Static graph or continuous edge additions/removals?
+6. **Algorithms:** BFS/DFS, Dijkstra, Prim, Kruskal, or all-pairs algorithms?
+7. **Actual memory:** Python objects, integer arrays, NumPy, or bitsets?
+8. **Edge identity:** Do individual IDs or metadata need to be preserved for parallel edges?
+9. **Ordering:** Does traversal output require deterministic neighbor ordering?
+10. **Conversions:** Do multiple representations need to be maintained concurrently for different workloads?
 
-Quy tắc thực hành:
+Practical guidelines:
 
-- Chọn **adjacency list** cho đồ thị thưa, duyệt láng giềng thường xuyên và cập nhật tương đối linh hoạt.
-- Chọn **adjacency matrix** khi V vừa phải, đồ thị dày hoặc kiểm tra cạnh theo cặp là thao tác trọng tâm.
-- Chọn **edge list** khi cần lưu/sắp xếp/xử lý toàn bộ cạnh.
-- Chọn **CSR** cho đồ thị tĩnh lớn, thưa và cần duyệt lặp với dữ liệu liên tục.
-- Cân nhắc **bitset matrix** khi đồ thị dày và phép toán tập láng giềng theo word có ích.
+- Choose **adjacency list** for sparse graphs, frequent neighbor iteration, and relatively flexible updates.
+- Choose **adjacency matrix** when V is moderate, the graph is dense, or pairwise edge checks are the primary operation.
+- Choose **edge list** when storing/sorting/processing all edges.
+- Choose **CSR** for large, static, sparse graphs needing repeated traversals over contiguous data.
+- Consider **bitset matrix** when the graph is dense and word-level neighbor set operations help.
 
-## 18. Tổng kết
+## 18. Summary
 
-Đồ thị thưa có E nhỏ hơn nhiều so với V²; đồ thị dày có E = Θ(V²). Mật độ giúp mô tả mức kết nối, nhưng ngưỡng lựa chọn thực tế còn phụ thuộc số đỉnh, bộ nhớ, loại truy vấn và thuật toán.
+Sparse graphs have E much smaller than V²; dense graphs have E = Θ(V²). Density helps describe connectivity, yet practical selection thresholds also depend on vertex count, memory, query types, and algorithms.
 
-Bốn biểu diễn chính có đặc điểm khác nhau:
+The four primary representations have distinct profiles:
 
-- **Adjacency list:** O(V+E) bộ nhớ, duyệt láng giềng O(deg(u)); phù hợp đồ thị thưa và cập nhật.
-- **Adjacency matrix:** O(V²) bộ nhớ, kiểm tra cạnh O(1); hữu ích cho đồ thị dày và truy vấn theo cặp.
-- **Edge list:** O(E) bộ nhớ; thuận tiện khi xử lý hoặc sắp xếp toàn bộ cạnh.
-- **CSR:** O(V+E) bộ nhớ với các mảng liên tục; phù hợp đồ thị tĩnh lớn và duyệt hiệu năng cao.
+- **Adjacency list:** O(V+E) memory, O(deg(u)) neighbor iteration; suits sparse graphs and updates.
+- **Adjacency matrix:** O(V²) memory, O(1) edge checks; useful for dense graphs and pairwise queries.
+- **Edge list:** O(E) memory; convenient for processing or sorting all edges.
+- **CSR:** O(V+E) memory with contiguous arrays; suits large static graphs and high-performance traversal.
 
-Đừng chọn cấu trúc chỉ vì đồ thị được gọi là sparse hay dense. Hãy xác định thao tác nào chiếm phần lớn thời gian, ước lượng bộ nhớ theo V và E, rồi chọn biểu diễn đáp ứng workload đó. Một biểu diễn đúng phải giữ nguyên ngữ nghĩa cạnh, trọng số, hướng và cạnh song song của bài toán.
+Do not pick a structure solely because a graph is called sparse or dense. Identify which operations dominate execution time, estimate memory in terms of V and E, and select the representation matching that workload. A sound representation must preserve the problem's edge semantics, weights, direction, and parallel edges.

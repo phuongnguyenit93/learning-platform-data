@@ -1,17 +1,17 @@
-# Tham chiếu đối tượng bằng `id` và `refid` trong Apache Ant
+# Referencing Objects with `id` and `refid` in Apache Ant
 
-Trong Apache Ant, một buildfile thường cần dùng lại cùng một cấu hình ở nhiều task. Ví dụ, nhiều task có thể cần chung classpath; nhiều `fileset` có thể cần cùng bộ quy tắc include/exclude; hoặc nhiều bước đóng gói có thể cần cùng một tập tài nguyên. Nếu lặp lại toàn bộ cấu hình ở từng nơi, buildfile sẽ dài hơn và các bản sao dễ lệch nhau khi dự án thay đổi.
+In Apache Ant, a buildfile often needs to reuse the same configuration across multiple tasks. For instance, several tasks may need the same classpath; multiple `fileset` declarations may need the same include/exclude rules; or multiple packaging steps may need the same set of resources. Duplicating the entire configuration everywhere makes the buildfile longer and causes copies to drift out of sync as the project evolves.
 
-Ant giải quyết việc này bằng cơ chế tham chiếu đối tượng. Thuộc tính `id` đặt tên cho một đối tượng dữ liệu để các phần khác của buildfile có thể tìm lại. Thuộc tính `refid` chỉ đến đối tượng đã được đặt tên đó. Hai thuộc tính thường xuất hiện cùng nhau, nhưng chúng làm hai việc khác nhau:
+Ant solves this through its object reference mechanism. The `id` attribute assigns a name to a data object so other parts of the buildfile can locate it. The `refid` attribute points to that named object. Although the two attributes often appear together, they perform two different jobs:
 
-- `id`: khai báo tên tham chiếu cho một đối tượng dữ liệu.
-- `refid`: sử dụng tên đó để tham chiếu lại đối tượng.
+- `id`: declares a reference name for a data object.
+- `refid`: uses that name to refer back to the object.
 
-## 1. Vì sao cần tham chiếu đối tượng?
+## 1. Why Object References Are Needed
 
-Giả sử task biên dịch và task chạy ứng dụng đều cần các thư viện trong thư mục `lib`. Nếu khai báo classpath riêng ở từng task, hai cấu hình có thể dần khác nhau: task biên dịch đã có thư viện mới nhưng task chạy vẫn thiếu thư viện đó. Khai báo một `path` có `id`, sau đó dùng `refid` ở các task cần thiết, giúp giữ một định nghĩa dùng chung.
+Suppose both the compile task and the run task need the libraries in the `lib` directory. If you declare a separate classpath in each task, the two configurations can gradually diverge: the compile task gets a new library while the run task is still missing it. Declaring a single `path` with `id`, then using `refid` in the tasks that need it, maintains one shared definition.
 
-Ví dụ dưới đây khai báo classpath một lần rồi dùng lại trong task `javac`:
+The example below declares a classpath once and reuses it in the `javac` task:
 
 ```xml
 <project name="ant-reference-demo" default="compile">
@@ -35,35 +35,35 @@ Ví dụ dưới đây khai báo classpath một lần rồi dùng lại trong t
 </project>
 ```
 
-Trong ví dụ:
+In this example:
 
-1. Phần tử `<path>` tạo một đối tượng đường dẫn gồm hai file JAR.
-2. `id="compile.classpath"` đăng ký đối tượng đó với tên `compile.classpath` trong project Ant hiện tại.
-3. Phần tử `<classpath refid="compile.classpath"/>` yêu cầu `javac` sử dụng lại path đã khai báo.
-4. Khi cần thêm hoặc bỏ một thư viện, ta sửa định nghĩa `compile.classpath` tại một nơi.
+1. The `<path>` element creates a path object consisting of two JAR files.
+2. `id="compile.classpath"` registers that object under the name `compile.classpath` in the current Ant project.
+3. The `<classpath refid="compile.classpath"/>` element instructs `javac` to reuse the declared path.
+4. When you need to add or remove a library, you update the `compile.classpath` definition in one place.
 
-`compile.classpath` là tên tham chiếu do buildfile đặt ra. Dấu chấm trong tên chỉ giúp tên dễ đọc; nó không phải cú pháp truy cập thuộc tính hay tên package Java.
+`compile.classpath` is a reference name chosen by the buildfile author. The dot in the name simply improves readability; it is not property-access syntax or a Java package name.
 
-## 2. Phân biệt `id`, `refid` và property `${...}`
+## 2. Distinguishing `id`, `refid`, and Properties `${...}`
 
-Người mới học Ant dễ nhầm tham chiếu đối tượng với property. Cả hai đều giúp tránh lặp lại, nhưng chúng đại diện cho hai loại dữ liệu khác nhau.
+Ant newcomers often confuse object references with properties. Both help avoid duplication, but they represent two different kinds of data.
 
-| Cú pháp | Vai trò | Ví dụ |
+| Syntax | Role | Example |
 |---|---|---|
-| `id="compile.classpath"` | Đặt tên tham chiếu cho đối tượng dữ liệu | `<path id="compile.classpath">...</path>` |
-| `refid="compile.classpath"` | Lấy lại đối tượng đã được đăng ký | `<classpath refid="compile.classpath"/>` |
-| `${lib.dir}` | Thay property bằng giá trị dạng văn bản của property | `<pathelement location="${lib.dir}/app.jar"/>` |
+| `id="compile.classpath"` | Assigns a reference name to a data object | `<path id="compile.classpath">...</path>` |
+| `refid="compile.classpath"` | Retrieves a previously registered object | `<classpath refid="compile.classpath"/>` |
+| `${lib.dir}` | Substitutes the property's text value | `<pathelement location="${lib.dir}/app.jar"/>` |
 
-Property phù hợp với giá trị như thư mục, tên môi trường, phiên bản hoặc chuỗi cấu hình. `id` và `refid` phù hợp với các kiểu dữ liệu Ant như `path`, `fileset` và `patternset`.
+Properties are suited for values like directory paths, environment names, versions, or configuration strings. `id` and `refid` are suited for Ant datatypes such as `path`, `fileset`, and `patternset`.
 
-Ví dụ, dòng sau mở rộng property `lib.dir` thành một đường dẫn:
+For example, the line below expands the `lib.dir` property into a path:
 
 ```xml
 <property name="lib.dir" location="lib"/>
 <pathelement location="${lib.dir}/app.jar"/>
 ```
 
-Còn đoạn sau tham chiếu đến một đối tượng `path` đã được khai báo:
+Whereas the snippet below references a previously declared `path` object:
 
 ```xml
 <path id="app.classpath">
@@ -75,32 +75,32 @@ Còn đoạn sau tham chiếu đến một đối tượng `path` đã được 
 </javac>
 ```
 
-Không thể thay `refid` bằng `${app.classpath}` chỉ vì hai tên trông giống nhau. Property và reference được lưu trữ, tra cứu theo hai cơ chế khác nhau.
+You cannot replace `refid` with `${app.classpath}` just because the two names look similar. Properties and references are stored and looked up through two different mechanisms.
 
-## 3. Cách Ant quản lý reference
+## 3. How Ant Manages References
 
-Khi một data type được khai báo với `id`, Ant đăng ký đối tượng đó trong bảng reference của `Project` đang thực thi buildfile. Khi gặp `refid`, Ant tra cứu tên trong bảng này và cung cấp đối tượng cho phần tử đang sử dụng.
+When a datatype is declared with `id`, Ant registers that object in the reference table of the `Project` executing the buildfile. When it encounters `refid`, Ant looks up the name in that table and supplies the object to the consuming element.
 
 ```mermaid
 flowchart LR
-    A["Khai báo data type với id"] --> B["Ant đăng ký reference trong Project"]
-    B --> C["Phần tử khác dùng refid"]
-    C --> D["Task nhận đối tượng dữ liệu đã khai báo"]
+    A["Declare datatype with id"] --> B["Ant registers reference in Project"]
+    B --> C["Another element uses refid"]
+    C --> D["Task receives the declared data object"]
 ```
 
-Một số hệ quả quan trọng:
+Several important consequences follow:
 
-- Reference thuộc về ngữ cảnh `Project` Ant hiện tại. Đừng xem `id` như tên toàn cục có thể tự động dùng trong mọi lần chạy Ant hoặc mọi project lồng nhau.
-- Tên reference phải nhất quán. Ant phân biệt các chuỗi tên; `compile.classpath` và `Compile.classpath` không nên được xem là cùng một tên.
-- Mỗi `id` nên có tên duy nhất trong project. Nếu cùng một tên được đăng ký nhiều lần, reference có thể bị ghi đè hoặc Ant phát cảnh báo; hãy tránh tình huống này.
-- Nên đặt khai báo data type trước các nơi sử dụng để buildfile dễ đọc và dễ lần theo nguồn của reference.
-- Reference giữ nguyên kiểu dữ liệu của đối tượng. `refid` không biến một `fileset` thành `path` hay ngược lại.
+- References belong to the current Ant `Project` context. Do not treat `id` as a global name automatically shared across all Ant invocations or all nested sub-projects.
+- Reference names must be consistent. Ant treats names as distinct strings; `compile.classpath` and `Compile.classpath` should not be treated as the same name.
+- Each `id` should be unique within the project. If the same name is registered multiple times, the reference may be overwritten or Ant may emit a warning; avoid this situation.
+- Place datatype declarations before their usage sites so the buildfile is easy to read and reference sources are easy to trace.
+- A reference preserves the object's datatype. `refid` does not turn a `fileset` into a `path` or vice versa.
 
-## 4. Tái sử dụng `path` ở nhiều task
+## 4. Reusing `path` Across Multiple Tasks
 
-`path` là một trong những data type được tham chiếu thường xuyên nhất. Nó biểu diễn một chuỗi đường dẫn mà các task như `javac`, `java` hoặc các task khác có thể nhận làm classpath.
+`path` is one of the most frequently referenced datatypes. It represents a sequence of path entries that tasks such as `javac`, `java`, and others can accept as a classpath.
 
-Có thể tạo một path chạy ứng dụng dựa trên path biên dịch:
+You can build a runtime path on top of the compile path:
 
 ```xml
 <property name="build.dir" location="build"/>
@@ -123,13 +123,13 @@ Có thể tạo một path chạy ứng dụng dựa trên path biên dịch:
 </target>
 ```
 
-Ở đây, `runtime.classpath` gồm thư mục chứa class đã biên dịch và toàn bộ phần tử trong `compile.classpath`. Phần tử `<path refid="compile.classpath"/>` lồng bên trong một `path` khác giúp ghép một path đã có vào path mới.
+Here, `runtime.classpath` includes the compiled classes directory and all entries in `compile.classpath`. The nested `<path refid="compile.classpath"/>` inside another `path` merges an existing path into the new one.
 
-Có thể dùng cùng một reference trong nhiều task nếu các vị trí đó chấp nhận kiểu dữ liệu tương ứng. Chẳng hạn, `javac` và `java` đều có thể nhận một classpath. Tuy nhiên, một reference chỉ dùng được ở nơi hỗ trợ kiểu dữ liệu đó; không phải mọi task đều nhận mọi loại reference.
+You can use the same reference across multiple tasks wherever those positions accept the corresponding datatype. For instance, both `javac` and `java` accept a classpath. However, a reference can only be used where that datatype is supported; not every task accepts every kind of reference.
 
-## 5. Tái sử dụng `patternset` và `fileset`
+## 5. Reusing `patternset` and `fileset`
 
-`patternset` gom các quy tắc chọn hoặc loại file. Khi nhiều `fileset` cần cùng quy tắc, ta có thể đặt `id` cho `patternset` rồi dùng `refid` để áp dụng lại.
+`patternset` groups file inclusion or exclusion rules. When multiple `fileset` declarations need the same rules, you can assign an `id` to a `patternset` and reuse it with `refid`.
 
 ```xml
 <property name="src.dir" location="src"/>
@@ -157,9 +157,9 @@ Có thể dùng cùng một reference trong nhiều task nếu các vị trí đ
 </target>
 ```
 
-Cả hai `fileset` đều dùng cùng bộ lọc: lấy file Java và bỏ qua thư mục `generated`. Thư mục gốc vẫn được chỉ định riêng ở từng `fileset`, vì vậy hai task có thể quét hai vùng khác nhau nhưng áp dụng chung quy tắc chọn file.
+Both `fileset` elements use the same filter: include Java files and exclude the `generated` directory. The root directory is still specified independently on each `fileset`, allowing the two tasks to scan two different areas while applying shared file-selection rules.
 
-`fileset` cũng có thể được đặt tên nếu cần dùng lại cả tập file, không chỉ các pattern:
+A `fileset` itself can also be named if you need to reuse the entire file collection, not just the patterns:
 
 ```xml
 <fileset id="release.resources" dir="src/main/resources">
@@ -174,65 +174,65 @@ Cả hai `fileset` đều dùng cùng bộ lọc: lấy file Java và bỏ qua t
 </target>
 ```
 
-Trong trường hợp này, `refid` tham chiếu đến cả `fileset`, bao gồm thư mục gốc và các quy tắc chọn file đã khai báo.
+In this case, `refid` references the entire `fileset`, including both its root directory and its declared selection rules.
 
-## 6. Những data type thường gặp
+## 6. Common Datatypes
 
-`id` và `refid` hữu ích nhất với các data type có hỗ trợ cơ chế reference. Một số loại thường gặp:
+`id` and `refid` are most useful with datatypes that support the reference mechanism. Common examples include:
 
-| Data type | Nội dung được gom lại | Tình huống sử dụng |
+| Datatype | Grouped content | Use case |
 |---|---|---|
-| `path` | Các phần tử đường dẫn | Dùng chung classpath hoặc path tài nguyên |
-| `fileset` | Thư mục gốc và tập file được chọn | Dùng lại tập file trong copy, archive hoặc task tương thích |
-| `patternset` | Quy tắc include/exclude | Áp dụng cùng bộ lọc cho nhiều fileset |
-| `filterset` | Các cặp token và giá trị thay thế | Dùng chung quy tắc lọc nội dung file |
-| `mapper` | Quy tắc ánh xạ tên đường dẫn | Dùng lại quy tắc đổi tên ở các task hỗ trợ mapper |
+| `path` | Path entries | Sharing classpaths or resource paths |
+| `fileset` | Root directory and selected file set | Reusing a file collection in copy, archive, or compatible tasks |
+| `patternset` | Include/exclude rules | Applying the same filters to multiple filesets |
+| `filterset` | Token and replacement value pairs | Sharing file content filtering rules |
+| `mapper` | Pathname mapping rules | Reusing renaming rules across tasks supporting mappers |
 
-Khả năng nhận reference phụ thuộc vào data type hoặc task cụ thể. Khi dùng một loại mới, hãy kiểm tra tài liệu của phần tử đó để biết nó có hỗ trợ `id`/`refid` hay không và kiểu dữ liệu nào được chấp nhận.
+Whether a reference is accepted depends on the specific datatype or task. When adopting a new element, check its documentation to verify whether it supports `id`/`refid` and which datatype is expected.
 
-## 7. Phạm vi và giới hạn cần nhớ
+## 7. Scope and Limitations to Keep in Mind
 
-### Reference không phải là reference đến task
+### References Are Not Task References
 
-`id`/`refid` là cơ chế tham chiếu data type của Ant. Không thể dùng cơ chế này như cách đặt tên một task `javac` rồi gọi lại task đó bằng `refid`. Nếu muốn tái sử dụng chuỗi thao tác build, hãy tổ chức thành `target` và dùng quan hệ `depends`, hoặc đóng gói logic phù hợp bằng `macrodef`/`presetdef`.
+`id`/`refid` is Ant's mechanism for referencing datatypes. You cannot use it to name a `javac` task and then invoke that task again via `refid`. If you want to reuse a sequence of build operations, organize them into a `target` and use `depends`, or encapsulate reusable logic with `macrodef`/`presetdef`.
 
-### `refid` phải trỏ đến kiểu dữ liệu phù hợp
+### `refid` Must Point to a Matching Datatype
 
-Ví dụ, một vị trí nhận `path` cần reference tương thích với `path`. Nếu đưa reference của `patternset` vào vị trí yêu cầu `path`, Ant không thể tự chuyển đổi hai kiểu dữ liệu đó.
+For example, a slot expecting a `path` requires a `path`-compatible reference. If you pass a `patternset` reference where a `path` is expected, Ant cannot automatically convert between the two datatypes.
 
-### Reference và thứ tự thực thi target là hai vấn đề khác nhau
+### References and Target Execution Order Are Separate Concerns
 
-`refid` nói rằng phần tử cần dùng một đối tượng dữ liệu nào. Nó không yêu cầu target chứa đối tượng đó phải chạy trước. Để điều khiển thứ tự chạy các target, dùng `depends` hoặc cơ chế điều phối target phù hợp.
+`refid` states which data object an element wants to use. It does not require the target containing that object to execute first. To control target execution order, use `depends` or an appropriate target orchestration mechanism.
 
-### Không dùng reference như một property
+### Do Not Use a Reference Like a Property
 
-Không viết `${compile.classpath}` để thay cho `refid="compile.classpath"`. Nếu cần một chuỗi văn bản, hãy dùng property; nếu task cần một data type Ant, hãy dùng reference mà phần tử đó hỗ trợ.
+Do not write `${compile.classpath}` in place of `refid="compile.classpath"`. If you need a string value, use a property; if a task expects an Ant datatype, use a reference supported by that element.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Errors and How to Fix Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Ant báo không tìm thấy reference | Sai chính tả, sai chữ hoa/thường, reference chưa được khai báo hoặc nằm trong `Project` khác | So sánh chính xác giá trị `id` và `refid`; kiểm tra nơi khai báo |
-| Ant báo kiểu dữ liệu không phù hợp | Reference tồn tại nhưng phần tử đang dùng yêu cầu kiểu khác | Kiểm tra tài liệu của nested element hoặc thuộc tính nhận reference |
-| Thay đổi một nơi nhưng task khác không nhận cấu hình mới | Task đang dùng một định nghĩa khác hoặc một bản cấu hình được khai báo riêng | Lần theo `refid` đến đúng `id`; loại bỏ phần khai báo trùng không cần thiết |
-| Buildfile có nhiều cấu hình gần giống nhau | Chưa gom phần dùng chung thành data type có `id` | Tách phần dùng chung thành `path`, `patternset` hoặc data type phù hợp |
-| Nhầm `${...}` với `refid` | Đang trộn property dạng văn bản với reference đối tượng | Xác định task cần giá trị chuỗi hay một data type Ant |
+| Ant reports reference not found | Typo, case mismatch, undeclared reference, or declared in another `Project` | Compare exact `id` and `refid` strings; check where it is declared |
+| Ant reports incompatible datatype | The reference exists, but the consuming element expects a different type | Check documentation for the nested element or attribute accepting the reference |
+| Changing one place does not update another task | The task uses a different definition or an inline configuration declared separately | Trace `refid` back to the exact `id`; remove unnecessary duplicate declarations |
+| Buildfile has many nearly identical configurations | Shared parts have not been extracted into a datatype with `id` | Extract shared parts into a `path`, `patternset`, or suitable datatype |
+| Confusing `${...}` with `refid` | Mixing string properties with object references | Determine whether the task expects a string value or an Ant datatype |
 
-Khi gặp lỗi reference, hãy tìm cả hai phía: nơi khai báo `id` và tất cả nơi sử dụng `refid`. Kiểm tra tên trước, sau đó kiểm tra phạm vi `Project` và kiểu dữ liệu mà vị trí sử dụng yêu cầu.
+When encountering a reference error, inspect both sides: where `id` is declared and every place `refid` is used. Verify the name first, then verify the `Project` scope and the datatype required at the usage site.
 
-## 9. Quy tắc tổ chức buildfile dễ bảo trì
+## 9. Rules for Organizing Maintainable Buildfiles
 
-- Đặt các data type dùng chung ở phần đầu buildfile, gần các property cấu hình liên quan.
-- Dùng tên mô tả mục đích, chẳng hạn `compile.classpath`, `test.classpath`, `runtime.classpath`, `java.source.patterns`.
-- Chia reference theo mục đích. Một classpath quá rộng dùng cho mọi task có thể che giấu dependency thừa hoặc thiếu.
-- Dùng property cho giá trị cấu hình đơn giản và dùng reference cho cấu trúc dữ liệu Ant.
-- Chỉ tham chiếu một data type ở vị trí có hỗ trợ kiểu đó; không giả định rằng mọi task đều chấp nhận `refid`.
-- Khi ghép nhiều `path`, dùng phần tử `path` lồng với `refid` để thể hiện rõ phần nào được kế thừa từ cấu hình có sẵn.
-- Giữ quan hệ target riêng biệt: `depends` mô tả thứ tự thực thi, còn `refid` mô tả việc tái sử dụng dữ liệu.
+- Place shared datatypes near the top of the buildfile, close to related configuration properties.
+- Use descriptive names such as `compile.classpath`, `test.classpath`, `runtime.classpath`, and `java.source.patterns`.
+- Split references by purpose. One overly broad classpath shared by every task can mask missing or extraneous dependencies.
+- Use properties for simple configuration values and references for Ant data structures.
+- Reference a datatype only where that type is supported; do not assume every task accepts `refid`.
+- When composing multiple `path` definitions, use nested `path` elements with `refid` to make inheritance from existing configurations explicit.
+- Keep target relationships separate: `depends` expresses execution order, whereas `refid` expresses data reuse.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Bài 1.** Buildfile có một classpath được khai báo như sau:
+**Exercise 1.** A buildfile declares a classpath as follows:
 
 ```xml
 <path id="test.classpath">
@@ -240,23 +240,22 @@ Khi gặp lỗi reference, hãy tìm cả hai phía: nơi khai báo `id` và t�
 </path>
 ```
 
-Muốn task `javac` dùng classpath đó, phần tử nested cần viết thế nào?
+To make the `javac` task use that classpath, what nested element should be written?
 
-**Đáp án:**
+**Answer:**
 
 ```xml
 <classpath refid="test.classpath"/>
 ```
 
-**Bài 2.** Hai `fileset` cần cùng quy tắc loại file `**/*.tmp`. Nên đặt `id` cho data type nào?
+**Exercise 2.** Two `fileset` elements need the same rule excluding `**/*.tmp` files. Which datatype should be given an `id`?
 
-**Đáp án:** Đặt `id` cho một `patternset` chứa quy tắc `<exclude name="**/*.tmp"/>`, sau đó đặt `<patternset refid="..."/>` bên trong từng `fileset`.
+**Answer:** Assign an `id` to a `patternset` containing `<exclude name="**/*.tmp"/>`, then place `<patternset refid="..."/>` inside each `fileset`.
 
-**Bài 3.** `${runtime.classpath}` có thể thay cho `refid="runtime.classpath"` không?
+**Exercise 3.** Can `${runtime.classpath}` replace `refid="runtime.classpath"`?
 
-**Đáp án:** Không. `${...}` mở rộng property thành giá trị văn bản; `refid` tra cứu một đối tượng data type trong bảng reference của Ant.
+**Answer:** No. `${...}` expands a property into a text value; `refid` looks up a datatype object in Ant's reference table.
 
-## Kết luận
+## Conclusion
 
-`id` và `refid` giúp buildfile chia sẻ các data type đã khai báo. `id` đặt tên cho đối tượng; `refid` yêu cầu Ant dùng lại đối tượng đó ở nơi tương thích. Nắm rõ khác biệt giữa reference, property và quan hệ target sẽ giúp buildfile ngắn gọn hơn, nhất quán hơn và dễ bảo trì khi classpath, tập file hoặc quy tắc lọc thay đổi.
-
+`id` and `refid` allow a buildfile to share declared datatypes. `id` names the object; `refid` instructs Ant to reuse that object in a compatible context. Understanding the distinction between references, properties, and target dependencies keeps buildfiles more concise, consistent, and maintainable as classpaths, file sets, and filtering rules evolve.

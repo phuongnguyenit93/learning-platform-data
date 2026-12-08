@@ -1,31 +1,31 @@
-# Gửi request sau khi Channel đã sẵn sàng
+# Sending Requests After the Channel Is Ready
 
-Khi xây dựng TCP client với Netty, câu hỏi “**Khi nào được gửi request đầu tiên?**” có nhiều đáp án tùy giao thức. Một lần gọi `Bootstrap.connect(...)` chỉ **bắt đầu** quá trình kết nối bất đồng bộ. `ChannelFuture` của connect thành công cho biết kết nối ở tầng transport đã được thiết lập; `channelActive` cho biết Channel đã active. Tuy nhiên, nếu sử dụng TLS, client còn phải đợi **TLS handshake**. Ngay cả khi TLS đã hoàn tất, một giao thức tùy chỉnh có thể yêu cầu trao đổi `HELLO`/`READY`, xác thực hoặc chọn phiên bản trước khi gửi request nghiệp vụ.
+When building a TCP client with Netty, the question "**When is it safe to send the first request?**" has different answers depending on the protocol. Calling `Bootstrap.connect(...)` only **starts** the asynchronous connection process. A successful connect `ChannelFuture` tells you the transport-layer connection is established; `channelActive` tells you the Channel is active. However, if TLS is used, the client must still wait for the **TLS handshake**. Even after TLS completes, a custom protocol may require exchanging `HELLO`/`READY`, authenticating, or negotiating a version before sending business requests.
 
-Vì vậy, “Channel đã sẵn sàng” phải được hiểu là **đã đạt đúng mức readiness mà request yêu cầu**, chứ không chỉ là `channel.isActive()==true`. Một client tốt mô hình hóa các bước đó rõ ràng, gửi request khi precondition đã thỏa mãn, nhận biết lỗi và timeout, dọn tài nguyên khi đóng, đồng thời không chặn `EventLoop`.
+Therefore, "the Channel is ready" must mean **reaching the exact readiness level required by the request**, not merely `channel.isActive() == true`. A well-built client models these steps explicitly, sends requests once preconditions are satisfied, detects failures and timeouts, cleans up resources on close, and never blocks the `EventLoop`.
 
-Bài thuộc chương **TCP client** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Module tập trung xây dựng client/server mạng bất đồng bộ bằng Netty, hiểu EventLoop, Channel, pipeline handler, codec và transport TCP/UDP; quản lý ByteBuf/reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn event loop. Trọng tâm bài này là **gửi request sau khi Channel đã sẵn sàng**.
+This lesson belongs to the **TCP client** chapter of module `RUNTIME_NETWORK_ENGINE_NETTY`. The module focuses on building asynchronous network clients/servers with Netty; understanding EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; managing ByteBuf/reference counting, backpressure, TLS, EmbeddedChannel testing; and avoiding blocking the event loop. This lesson focuses on **sending requests after the Channel is ready**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Bootstrap.connect`, `ChannelFuture`, `channelActive`, `SslHandler.handshakeFuture()` và trạng thái ready của **giao thức ứng dụng**.
-2. Giải thích vì sao `channel.isActive()` không chứng minh client đã xác thực, đã thương lượng phiên bản hoặc server đã sẵn sàng.
-3. Cài pipeline client có framing, decoder, encoder và stateful business handler đúng thứ tự.
-4. Gửi một message thương lượng `HELLO` sau transport/TLS readiness, rồi chỉ gửi request `PING` khi server trả `READY`.
-5. Dùng `ChannelFutureListener`, `CompletableFuture` và timeout mà không gọi `sync()/await()` bên trong EventLoop.
-6. Xử lý connect failure, TLS handshake failure, server đóng sớm, protocol mismatch, write failure, response timeout và cleanup.
-7. Thiết kế bounded pending queue hoặc chính sách fail-fast khi request đến trước application readiness.
-8. Hiểu `Channel.isWritable()` là tín hiệu **backpressure**, không phải tín hiệu xác thực/application readiness.
-9. Tránh duplicate request khi reconnect, thiết kế idempotency và correlation ID.
-10. Kiểm thử việc **không gửi PING trước READY**, thứ tự outbound, success/failure/close bằng `EmbeddedChannel`.
+1. Distinguish `Bootstrap.connect`, `ChannelFuture`, `channelActive`, `SslHandler.handshakeFuture()`, and **application protocol** readiness.
+2. Explain why `channel.isActive()` does not prove the client is authenticated, version-negotiated, or that the server is ready.
+3. Assemble a client pipeline with framing, decoder, encoder, and stateful business handler in the right order.
+4. Send a negotiation message `HELLO` after transport/TLS readiness, and only send the `PING` request once the server replies `READY`.
+5. Use `ChannelFutureListener`, `CompletableFuture`, and timeouts without calling `sync()/await()` inside the EventLoop.
+6. Handle connect failure, TLS handshake failure, early server close, protocol mismatch, write failure, response timeout, and cleanup.
+7. Design a bounded pending queue or fail-fast policy when requests arrive before application readiness.
+8. Understand that `Channel.isWritable()` is a **backpressure** signal, not an authentication/application readiness signal.
+9. Avoid duplicate requests on reconnect, and design idempotency and correlation IDs.
+10. Test **never sending PING before READY**, outbound ordering, success/failure/close using `EmbeddedChannel`.
 
-**Kiến thức nền:** Java, TCP, `Bootstrap`, `EventLoopGroup`, `ChannelPipeline`, `ByteBuf`, `ChannelFuture` và codec Netty 4.x. Mã minh họa dùng Java 11+, Netty 4.1 và JUnit 5.
+**Prerequisites:** Java, TCP, `Bootstrap`, `EventLoopGroup`, `ChannelPipeline`, `ByteBuf`, `ChannelFuture`, and Netty 4.x codecs. Illustrative code uses Java 11+, Netty 4.1, and JUnit 5.
 
-## 2. “Sẵn sàng” là nhiều mốc khác nhau
+## 2. "Ready" Consists of Multiple Milestones
 
-Một client TCP có thể đi qua chuỗi sau:
+A TCP client can pass through the following sequence:
 
 ~~~mermaid
 stateDiagram-v2
@@ -46,49 +46,49 @@ stateDiagram-v2
     FAILED --> CLOSED: cleanup
 ~~~
 
-| Mốc | Netty signal | Có thể khẳng định | **Chưa** thể khẳng định |
+| Milestone | Netty Signal | Can Assert | **Cannot** Assert Yet |
 | --- | --- | --- | --- |
-| Bắt đầu connect | `Bootstrap.connect(...)` trả `ChannelFuture` | Đã tạo một thao tác kết nối bất đồng bộ | TCP đã kết nối |
-| TCP kết nối thành công | Connect future `isSuccess()` | Socket/transport connect thành công | TLS/ứng dụng đã ready |
-| Channel active | `channelActive`, `Channel.isActive()` | Channel có trạng thái active tại tầng transport | Server đã gửi greeting hoặc xác thực xong |
-| TLS sẵn sàng | `SslHandler.handshakeFuture().isSuccess()` | TLS handshake hoàn tất | Application protocol đã được thương lượng |
-| Ứng dụng sẵn sàng | Nhận/kiểm tra `READY` hoặc tín hiệu protocol tương đương | Có thể gửi request được phép trong state hiện tại | Request chắc chắn thành công |
-| Có thể ghi thêm theo outbound watermarks | `Channel.isWritable()` | Outbound buffer nằm dưới ngưỡng writable theo Netty | Giao thức ready hoặc peer đã đọc data |
+| Start connect | `Bootstrap.connect(...)` returns `ChannelFuture` | An asynchronous connect operation was created | TCP is connected |
+| TCP connect succeeded | Connect future `isSuccess()` | Socket/transport connect succeeded | TLS/application is ready |
+| Channel active | `channelActive`, `Channel.isActive()` | Channel is active at the transport layer | Server sent a greeting or finished auth |
+| TLS ready | `SslHandler.handshakeFuture().isSuccess()` | TLS handshake completed | Application protocol has been negotiated |
+| Application ready | Valid `READY` received or equivalent protocol signal | Allowed to send requests valid in current state | Request will definitely succeed |
+| Writable per outbound watermarks | `Channel.isWritable()` | Outbound buffer is below Netty's writable threshold | Protocol is ready or peer has read the data |
 
-**Một kết nối vừa active chưa chắc đã “ready để gửi request”.** Tùy protocol, request có thể được phép gửi ngay sau TCP connect, ngay sau TLS handshake, sau xác thực hoặc sau message server `READY`. Bài chọn loại cuối để chỉ rõ cách chặn gửi quá sớm.
+**An active connection is not necessarily "ready to send requests".** Depending on the protocol, requests may be permitted right after TCP connect, right after TLS handshake, after authentication, or after a server `READY` message. This lesson chooses the last one to clearly demonstrate blocking premature sends.
 
-### 2.1. Connect future và channelActive có vai trò riêng
+### 2.1. Connect Future and channelActive Have Distinct Roles
 
 ~~~java
 ChannelFuture connectFuture = bootstrap.connect(host, port);
 
 connectFuture.addListener((ChannelFutureListener) future -> {
     if (future.isSuccess()) {
-        // Tầng TCP/transport đã kết nối.
-        // KHÔNG tự suy luận application READY.
+        // TCP/transport layer connected.
+        // DO NOT infer application READY.
     } else {
         Throwable cause = future.cause();
-        // Ghi nhận connect failure, retry theo policy nếu thích hợp.
+        // Record connect failure, retry per policy if appropriate.
     }
 });
 ~~~
 
-`channelActive` thường là điểm handler bắt đầu cuộc hội thoại sau khi transport active; application handler tự quản lý handshake/readiness. Không nên viết một request song song ở cả connect listener lẫn `channelActive`, nếu không có thể tạo **duplicate send** và khó bảo đảm thứ tự.
+`channelActive` is usually where the handler initiates the conversation once transport becomes active; the application handler manages handshake/readiness itself. Never write the same request in both the connect listener and `channelActive`, as that can cause a **duplicate send** and ordering issues.
 
-### 2.2. channelActive không đồng nghĩa TLS active
+### 2.2. channelActive Does Not Mean TLS Is Active
 
-Khi có `SslHandler`, TCP transport đã active nhưng TLS handshake còn phải diễn ra. TLS client cần:
+When `SslHandler` is present, TCP transport is active while the TLS handshake still needs to run. A TLS client needs to:
 
-- Kết nối TCP thành công.
-- Xác minh chứng chỉ/trust chain và **hostname** phù hợp yêu cầu.
-- Chờ `handshakeFuture` thành công.
-- Sau đó thực hiện bước application negotiation nếu protocol yêu cầu.
+- Succeed at TCP connect.
+- Verify the certificate/trust chain and **hostname** as required.
+- Wait for `handshakeFuture` to succeed.
+- Only then run application negotiation if the protocol requires it.
 
-Không bỏ xác thực chứng chỉ/hostname chỉ để ví dụ “dễ kết nối”. Nếu TLS handshake thất bại, client phải báo lỗi và đóng Channel, không gửi plaintext request thay thế âm thầm.
+Never disable certificate/hostname verification just to make an example "connect easily". If the TLS handshake fails, the client must report an error and close the Channel—never silently fall back to plaintext requests.
 
-## 3. Protocol ví dụ: HELLO → READY → PING → PONG
+## 3. Example Protocol: HELLO → READY → PING → PONG
 
-Ta định nghĩa line protocol (UTF-8, mỗi record kết thúc `CRLF` hoặc `LF`; bài dùng `CRLF` để gửi):
+We define a line protocol (UTF-8, each record terminated by `CRLF` or `LF`; this lesson uses `CRLF` when sending):
 
 ~~~text
 Client TCP connect
@@ -99,7 +99,7 @@ Server -> Client: PONG\r\n
 Client closes (one-shot demo)
 ~~~
 
-**Điều kiện gửi request nghiệp vụ `PING`:** chỉ sau khi client nhận đúng frame `READY` trong state `WAIT_READY`. `HELLO 1` là message thương lượng ứng dụng, **chưa phải request nghiệp vụ được bảo vệ bởi readiness gate**.
+**Precondition for sending business request `PING`:** only after the client receives the exact `READY` frame while in state `WAIT_READY`. `HELLO 1` is an application negotiation message, **not a business request gated by the readiness check**.
 
 ~~~mermaid
 sequenceDiagram
@@ -119,9 +119,9 @@ sequenceDiagram
     N->>S: close
 ~~~
 
-### 3.1. Wire format và framing
+### 3.1. Wire Format and Framing
 
-Mỗi message là một dòng tối đa 1024 byte. TCP có thể chia một line thành nhiều lần read hoặc gộp nhiều line vào một lần read; vì vậy client cần `LineBasedFrameDecoder` **trước** `StringDecoder`.
+Each message is a line of at most 1024 bytes. TCP can split one line across multiple reads or coalesce multiple lines into one read; therefore the client needs `LineBasedFrameDecoder` **before** `StringDecoder`.
 
 ~~~text
 Inbound:
@@ -131,11 +131,11 @@ Outbound:
 ReadyGatedClientHandler -> StringEncoder -> Socket bytes
 ~~~
 
-Netty outbound đi **ngược** pipeline. Để `ctx.writeAndFlush("PING\r\n")` của ReadyGatedClientHandler đi qua `StringEncoder`, đặt encoder **trước handler** trong pipeline.
+Netty outbound events flow **backward** through the pipeline. For `ctx.writeAndFlush("PING\r\n")` from `ReadyGatedClientHandler` to pass through `StringEncoder`, place the encoder **before the handler** in the pipeline.
 
-## 4. Bootstrap cấu hình TCP client
+## 4. Configuring Bootstrap for the TCP Client
 
-`Bootstrap` dành cho client kết nối một remote address; khác `ServerBootstrap` vốn bind listener và dùng `childHandler`.
+`Bootstrap` is for a client connecting to one remote address, unlike `ServerBootstrap`, which binds a listener and uses `childHandler`.
 
 ~~~java
 EventLoopGroup group = new NioEventLoopGroup(1);
@@ -164,47 +164,47 @@ ChannelFuture connectFuture =
     bootstrap.connect("127.0.0.1", 9000);
 ~~~
 
-`result` ở đây là một `CompletableFuture<String>` do caller tạo để nhận response. Đoạn code là trích xuất cấu hình, không phải class hoàn chỉnh; mục 6 có class đầy đủ.
+Here `result` is a caller-created `CompletableFuture<String>` to receive the response. This snippet is a configuration excerpt, not a complete class; Section 6 shows the full class.
 
-### 4.1. Những option không tự giải quyết readiness
+### 4.1. Options That Do Not Solve Readiness Automatically
 
-| Cấu hình | Giải quyết | Không giải quyết |
+| Configuration | Solves | Does NOT Solve |
 | --- | --- | --- |
-| `CONNECT_TIMEOUT_MILLIS` | Connect TCP quá hạn | TLS/app negotiation timeout |
-| `TCP_NODELAY` | Điều chỉnh Nagle theo TCP | Request có đúng protocol state không |
-| `SO_KEEPALIVE` | Cơ chế TCP keepalive khi OS hỗ trợ | Application handshake/heartbeat |
-| `WriteBufferWaterMark` | Writable backpressure | Server đã READY hay chưa |
-| `AUTO_READ` | Chiến lược đọc Channel | Có thể gửi request trước xác thực không |
-| `LineBasedFrameDecoder` | Ranh giới dòng, giới hạn kích thước | Ý nghĩa READY/PONG của giao thức |
+| `CONNECT_TIMEOUT_MILLIS` | TCP connect timeout | TLS/app negotiation timeouts |
+| `TCP_NODELAY` | Tunes TCP Nagle behavior | Whether requests match protocol state |
+| `SO_KEEPALIVE` | OS-supported TCP keepalive | Application handshake/heartbeat |
+| `WriteBufferWaterMark` | Writable backpressure | Whether server is READY |
+| `AUTO_READ` | Channel read strategy | Whether requests can be sent before auth |
+| `LineBasedFrameDecoder` | Line boundaries, size cap | Protocol meaning of READY/PONG |
 
-**Connect timeout, TLS timeout, READY timeout và response timeout là các thời hạn khác nhau.** Đặt một timeout duy nhất cho mọi giai đoạn thường gây chẩn đoán sai hoặc giữ resources quá lâu.
+**Connect timeout, TLS timeout, READY timeout, and response timeout are separate deadlines.** Using a single timeout for all phases frequently causes misdiagnosis or holds resources too long.
 
-## 5. Thiết kế state machine cho một client một request
+## 5. Designing a State Machine for a Single-Request Client
 
-Handler minh họa xử lý chính xác một `PING` và một `PONG` mỗi connection. Các state:
+The illustrative handler processes exactly one `PING` and one `PONG` per connection. States:
 
-| State | Điều đã xảy ra | Điều cho phép |
+| State | What Has Happened | What Is Permitted |
 | --- | --- | --- |
-| `NEW` | Handler chưa nhận `channelActive` | Chưa gửi request |
-| `WAIT_TLS` | Channel active, TLS có thể còn handshake | Chỉ tiếp tục khi handshake success |
-| `WAIT_READY` | Đã gửi `HELLO 1`, đợi `READY` | Chưa gửi `PING` |
-| `WAIT_PONG` | Đã nhận `READY` và enqueue `PING` | Đợi response `PONG` |
-| `DONE` | Đã nhận response hợp lệ | Complete future, đóng one-shot Channel |
-| `FAILED` | Lỗi connect/handshake/protocol/write/timeout/close | Complete exceptionally, cleanup |
+| `NEW` | Handler has not received `channelActive` | No requests sent |
+| `WAIT_TLS` | Channel active, TLS may still be handshaking | Proceed only on handshake success |
+| `WAIT_READY` | Sent `HELLO 1`, awaiting `READY` | Do not send `PING` yet |
+| `WAIT_PONG` | Received `READY` and enqueued `PING` | Awaiting `PONG` response |
+| `DONE` | Valid response received | Complete future, close one-shot Channel |
+| `FAILED` | Connect/handshake/protocol/write/timeout/close error | Complete exceptionally, clean up |
 
-**Invariants cần giữ:**
+**Invariants to uphold:**
 
-1. `PING` chỉ được write trong đường xử lý `READY` hợp lệ.
-2. Mỗi Channel chỉ có **một** `PING` trong one-shot demo.
-3. Mọi lỗi hoàn tất future bất thường; không để caller chờ vô hạn.
-4. Timer bị cancel khi phase thay đổi hoặc Channel inactive.
-5. Mọi cập nhật state nội bộ chạy trên EventLoop của Channel.
-6. Không gọi `Future.get()`/`ChannelFuture.sync()` trong inbound handler.
-7. String inbound được `SimpleChannelInboundHandler<String>` tiêu thụ; ByteBuf tạo bởi encoder được outbound pipeline quản lý.
+1. `PING` is written only on the valid `READY` transition path.
+2. Each Channel issues at most **one** `PING` in the one-shot demo.
+3. All errors complete the future exceptionally; never leave the caller hanging forever.
+4. Timers are cancelled on phase changes or Channel inactive.
+5. All internal state updates run on the Channel's EventLoop.
+6. Never call `Future.get()`/`ChannelFuture.sync()` inside inbound handlers.
+7. Inbound Strings are consumed by `SimpleChannelInboundHandler<String>`; ByteBufs created by the encoder are managed by the outbound pipeline.
 
-## 6. Mã client hoàn chỉnh: chỉ gửi PING sau READY
+## 6. Complete Client Code: Send PING Only After READY
 
-Đây là ví dụ Java Netty 4.x dùng protocol plaintext để dễ quan sát. Với TLS, handler có hỗ trợ phát hiện `SslHandler` và đợi `handshakeFuture` trước khi gửi `HELLO`, nhưng việc cấu hình trust/certificate sẽ được nói ở mục 9.
+This Netty 4.x Java example uses plaintext by default for easy inspection. If TLS is added, the handler detects `SslHandler` and waits for `handshakeFuture` before sending `HELLO`; trust/certificate configuration is covered in Section 9.
 
 ### 6.1. ReadyGatedClientHandler.java
 
@@ -244,11 +244,11 @@ public final class ReadyGatedClientHandler
 
         SslHandler ssl = ctx.pipeline().get(SslHandler.class);
         if (ssl == null) {
-            // Plaintext: transport active là đủ để gửi HELLO,
-            // nhưng CHƯA đủ để gửi request nghiệp vụ PING.
+            // Plaintext: transport active suffices to send HELLO,
+            // but NOT yet enough to send business request PING.
             startHello(ctx);
         } else {
-            // TLS: đợi handshake, không gửi HELLO ứng dụng sớm.
+            // TLS: wait for handshake; do not send app HELLO early.
             ssl.handshakeFuture().addListener(future -> {
                 if (!future.isSuccess()) {
                     fail(ctx, future.cause());
@@ -310,7 +310,7 @@ public final class ReadyGatedClientHandler
                         "PING response timeout")),
                     5, TimeUnit.SECONDS);
 
-                // Chỉ gửi request sau khi READY hợp lệ.
+                // Send request ONLY after valid READY.
                 ctx.writeAndFlush("PING\r\n")
                     .addListener((ChannelFutureListener) future -> {
                         if (!future.isSuccess()) {
@@ -336,14 +336,14 @@ public final class ReadyGatedClientHandler
                 return;
 
             default:
-                // Tránh nhận message ở state không hợp lệ.
+                // Reject messages arriving in invalid states.
                 fail(ctx, new IOException(
                     "Message received in phase " + phase));
         }
     }
 
     private static String safeProtocolToken(String input) {
-        // Không ghi raw payload hay dữ liệu nhạy cảm vào log.
+        // Never write raw payloads or sensitive data to logs.
         return input.length() <= 32
             ? input.replaceAll("[^A-Za-z0-9_-]", "?")
             : "(too long)";
@@ -398,7 +398,7 @@ public final class ReadyGatedClientHandler
 }
 ~~~
 
-**Tại sao handler này không dùng `connectFuture` để gửi PING?** Vì connectFuture chỉ phản ánh TCP connect. Handler tự định nghĩa điều kiện application ready là nhận `READY` sau `HELLO 1`, vì vậy việc gửi request đặt trực tiếp tại bước chuyển `WAIT_READY → WAIT_PONG`.
+**Why doesn't this handler use `connectFuture` to send PING?** Because `connectFuture` only reflects TCP connect. The handler defines application readiness as receiving `READY` after `HELLO 1`, so sending the request happens directly at the `WAIT_READY → WAIT_PONG` transition.
 
 ### 6.2. ReadyTcpClient.java
 
@@ -461,31 +461,31 @@ public final class ReadyTcpClient {
                 if (!future.isSuccess()) {
                     response.completeExceptionally(future.cause());
                 }
-                // Connect success KHÔNG gửi PING.
-                // Handler gửi request sau khi nhận READY.
+                // Connect success DOES NOT send PING.
+                // Handler sends request after receiving READY.
             });
 
             try {
-                // Chỉ chờ trên MAIN THREAD, không phải EventLoop.
+                // Wait only on MAIN THREAD, never on EventLoop.
                 System.out.println(
                     "Result: " + response.get(
                         12, TimeUnit.SECONDS));
             } catch (TimeoutException timeout) {
-                // Bảo vệ deadline tổng kể cả connect/TLS/app.
+                // Enforce overall deadline covering connect/TLS/app.
                 connecting.channel().close();
                 throw timeout;
             } finally {
                 connecting.channel().close();
             }
         } finally {
-            // Chỉ chờ trên main thread; không block EventLoop.
+            // Wait only on main thread; do not block EventLoop.
             group.shutdownGracefully().sync();
         }
     }
 }
 ~~~
 
-### 6.3. Sơ đồ những lời gọi bất đồng bộ
+### 6.3. Diagram of Asynchronous Calls
 
 ~~~mermaid
 sequenceDiagram
@@ -493,7 +493,7 @@ sequenceDiagram
     participant Loop as Netty EventLoop
     participant Server as Server
     Main->>Loop: bootstrap.connect()
-    Main->>Main: response.get(timeout) (ngoài EventLoop)
+    Main->>Main: response.get(timeout) (outside EventLoop)
     Loop->>Server: TCP connect
     Server-->>Loop: connected
     Note over Loop: channelActive -> start HELLO
@@ -506,19 +506,19 @@ sequenceDiagram
     Main->>Loop: shutdownGracefully()
 ~~~
 
-### 6.4. Các giới hạn của ví dụ
+### 6.4. Limitations of the Example
 
-- Chỉ gửi **một request trên một connection**; không quản lý nhiều request đang bay song song.
-- Phần `System.out.println` và `response.get` nằm trên **main**, không nằm trong EventLoop. Khi xây dựng thư viện async, nên trả `CompletionStage` cho caller thay vì bắt caller block.
-- `response.complete(...)` có thể chạy các callback `thenApply` đăng ký trước **ngay trên EventLoop**; các callback đó phải nhẹ hoặc dùng `thenApplyAsync(..., executor)` có giới hạn nếu cần xử lý nặng.
-- Thời hạn READY và PONG riêng là 5 giây; deadline tổng ở main là 12 giây. Cần lựa chọn lại theo tải và môi trường thực.
-- Không có reconnect/retry tự động. Mục 11 sẽ giải thích các vấn đề trước khi thêm.
-- Chưa xử lý authentication, message IDs, compression hay backpressure đa request.
-- Chưa bật TLS; handler có đường đợi TLS nếu pipeline thêm `SslHandler` được cấu hình đúng.
+- Sends only **one request on one connection**; does not manage multiple concurrent in-flight requests.
+- `System.out.println` and `response.get` sit on **main**, outside the EventLoop. When building an async library, return a `CompletionStage` to callers instead of forcing callers to block.
+- `response.complete(...)` can run previously registered `thenApply` callbacks **directly on the EventLoop**; those callbacks must be lightweight or use `thenApplyAsync(..., executor)` with bounded capacity for heavy work.
+- Individual READY and PONG deadlines are 5 seconds; overall deadline on main is 12 seconds. Tune per real load and environment.
+- No automatic reconnect/retry. Section 11 explains issues to address before adding it.
+- Does not handle authentication, message IDs, compression, or multi-request backpressure.
+- TLS is not enabled; the handler includes a wait path if a properly configured `SslHandler` is added to the pipeline.
 
-## 7. Server tối thiểu để thử protocol
+## 7. Minimal Server to Test the Protocol
 
-Client mẫu cần một server thực hiện `HELLO 1 → READY` rồi `PING → PONG`. Có thể dùng Netty server với pipeline dòng giống nhau:
+The sample client needs a server implementing `HELLO 1 → READY` then `PING → PONG`. You can use a Netty server with the same line-based pipeline:
 
 ### 7.1. ReadyTcpServer.java
 
@@ -607,7 +607,7 @@ public final class ReadyTcpServer {
 
             Channel listener = bootstrap
                 .bind("127.0.0.1", 9000)
-                .sync() // Main thread, không phải EventLoop.
+                .sync() // Main thread, not EventLoop.
                 .channel();
 
             System.out.println(
@@ -621,9 +621,9 @@ public final class ReadyTcpServer {
 }
 ~~~
 
-### 7.2. Thử nghiệm thủ công
+### 7.2. Manual Testing
 
-Chạy server và client trên hai tiến trình. Một phiên hợp lệ cho ra:
+Run the server and client in two processes. A valid session produces:
 
 ~~~text
 CLIENT OUT: HELLO 1
@@ -633,32 +633,32 @@ SERVER OUT: PONG
 CLIENT:     Result: PONG
 ~~~
 
-Nếu server gửi `READY` trước khi client phát `HELLO 1`, hoặc trả `PONG` ngay khi chưa có request, handler của client coi đó là protocol violation vì message xuất hiện ở state không mong đợi.
+If the server sends `READY` before the client sends `HELLO 1`, or returns `PONG` without a request, the client handler treats it as a protocol violation because a message arrived in an unexpected state.
 
-**Chú ý:** Java line protocol dễ quan sát nhưng không tự giải quyết xác thực, giới hạn lưu lượng, version negotiation phức tạp hoặc binary framing. Production cần protocol spec, limit size, strict decoding nếu yêu cầu và state transition rõ ràng.
+**Note:** Java line protocols are easy to observe, but do not automatically handle authentication, rate limiting, complex version negotiation, or binary framing. Production needs a protocol spec, size limits, strict decoding where required, and clear state transitions.
 
-## 8. Gửi request từ lớp ngoài handler: readiness future riêng
+## 8. Sending Requests From Outside the Handler: A Dedicated Readiness Future
 
-Không phải lúc nào handler cũng tự gửi `PING`. Với thư viện client đa request, lớp application có thể gọi `client.send(request)`. Khi đó cần một tín hiệu **applicationReady** khác với connectFuture.
+The handler won't always send `PING` itself. In a multi-request client library, the application layer may call `client.send(request)`. That requires an **`applicationReady`** signal distinct from `connectFuture`.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~java
 CompletableFuture<Channel> applicationReady =
     new CompletableFuture<>();
 
-// Business handler hoàn tất future khi nhận READY hợp lệ.
-// ConnectFuture listener chỉ hoàn tất exceptional khi TCP connect lỗi.
+// Business handler completes this future on valid READY.
+// ConnectFuture listener completes exceptionally only on TCP connect failure.
 
 applicationReady.thenAccept(channel -> {
-    // Callback của CompletableFuture có thể chạy trên thread bất kỳ.
-    // Đưa thao tác write về EventLoop để giữ thứ tự state.
+    // CompletableFuture callbacks can run on any thread.
+    // Dispatch the write back to EventLoop to preserve state ordering.
     channel.eventLoop().execute(() -> {
         if (channel.isActive()) {
             channel.writeAndFlush("PING\r\n")
                 .addListener(future -> {
                     if (!future.isSuccess()) {
-                        // Fail caller future/cleanup theo request.
+                        // Fail caller future / clean up per request.
                     }
                 });
         }
@@ -666,11 +666,11 @@ applicationReady.thenAccept(channel -> {
 });
 ~~~
 
-Đây là **pattern**, không phải class tự chạy: `applicationReady` phải được hoàn tất ở handler tại transition ứng dụng READY; cần thêm response future và timeout. Không được complete `applicationReady` chỉ vì `connectFuture.isSuccess()`.
+This is a **pattern**, not a runnable class: `applicationReady` must be completed in the handler upon the application READY transition, and response futures plus timeouts are still needed. Never complete `applicationReady` merely because `connectFuture.isSuccess()` is true.
 
-### 8.1. Complete ready future ở đâu?
+### 8.1. Where to Complete the Ready Future?
 
-Trong inbound handler:
+Inside the inbound handler:
 
 ~~~java
 if (phase == Phase.WAIT_READY && "READY".equals(line)) {
@@ -679,15 +679,15 @@ if (phase == Phase.WAIT_READY && "READY".equals(line)) {
 }
 ~~~
 
-Từ thời điểm đó, các request được phép gửi theo protocol. Lưu ý `CompletableFuture.complete` có thể thực thi dependent callbacks inline, nên callback không được block EventLoop. Có thể dùng `whenCompleteAsync` với executor thích hợp cho công việc nặng, còn thao tác ghi Channel nên giữ thứ tự qua EventLoop.
+From that point on, requests permitted by the protocol may be sent. Note that `CompletableFuture.complete` may execute dependent callbacks inline, so callbacks must not block the EventLoop. Use `whenCompleteAsync` with an appropriate executor for heavy work, while keeping Channel write operations ordered via the EventLoop.
 
-### 8.2. Readiness future phải fail trên mọi đường lỗi
+### 8.2. The Readiness Future Must Fail on Every Error Path
 
-Nếu connect failed, TLS handshake failed, server gửi sai greeting, timeout hay Channel đóng trước READY thì phải `completeExceptionally`. Một future không bao giờ hoàn tất dẫn đến memory leak ở caller hoặc request queue treo.
+If connect fails, TLS handshake fails, the server sends a bad greeting, a timeout fires, or the Channel closes before READY, call `completeExceptionally`. A future that never completes leaks memory in callers and hangs request queues.
 
-## 9. TLS client: handshake trước application handshake
+## 9. TLS Client: Handshake Before Application Handshake
 
-Khi cần TLS, pipeline khác ở đầu:
+When TLS is needed, the start of the pipeline changes:
 
 ~~~text
 Inbound:
@@ -704,7 +704,7 @@ ReadyGatedClientHandler
  -> socket ciphertext
 ~~~
 
-### 9.1. Khởi tạo SslHandler có xác minh danh tính
+### 9.1. Initializing SslHandler with Identity Verification
 
 ~~~java
 import io.netty.handler.ssl.SslContext;
@@ -712,18 +712,18 @@ import io.netty.handler.ssl.SslContextBuilder;
 import io.netty.handler.ssl.SslHandler;
 import javax.net.ssl.SSLParameters;
 
-// Tạo SslContext một lần khi khởi động client.
-// Default trust manager dùng nguồn tin cậy của runtime,
-// hoặc cấu hình trust store hợp lệ cho môi trường.
+// Create SslContext once at client startup.
+// Default trust manager uses runtime trust anchors,
+// or configure an environment-appropriate trust store.
 SslContext sslContext = SslContextBuilder.forClient().build();
 
-// Bên trong initChannel(SocketChannel ch):
+// Inside initChannel(SocketChannel ch):
 SslHandler ssl = sslContext.newHandler(
     ch.alloc(), remoteHost, remotePort);
 
-// Ví dụ dùng HTTPS-style endpoint identification.
-// Với protocol khác, phải định nghĩa chính xác chính sách
-// đối chiếu danh tính DNS/certificate theo yêu cầu bảo mật.
+// Example using HTTPS-style endpoint identification.
+// For other protocols, define the exact DNS/certificate
+// identity verification policy per security requirements.
 SSLParameters params = ssl.engine().getSSLParameters();
 params.setEndpointIdentificationAlgorithm("HTTPS");
 ssl.engine().setSSLParameters(params);
@@ -731,81 +731,81 @@ ssl.engine().setSSLParameters(params);
 ssl.setHandshakeTimeoutMillis(5_000);
 
 ch.pipeline().addLast("tls", ssl);
-// Sau đó thêm frame, string decoder/encoder và business handler.
+// Then add framing, string decoder/encoder, and business handler.
 ~~~
 
-`remoteHost`/`remotePort` là server hostname/port được dùng trong client bootstrap. Sử dụng hostname đúng với certificate và SNI; không tắt certificate verification hoặc sử dụng trust-all manager trong production.
+`remoteHost`/`remotePort` are the server hostname/port used in the client bootstrap. Pass the right hostname matching the certificate and SNI; never disable certificate verification or use a trust-all manager in production.
 
-### 9.2. Phối hợp các deadline
+### 9.2. Coordinating Deadlines
 
-| Giai đoạn | Tín hiệu hoàn tất | Timeout ví dụ |
+| Stage | Completion Signal | Example Timeout |
 | --- | --- | --- |
 | TCP connect | Connect future | 3 s |
 | TLS handshake | `SslHandler.handshakeFuture` | 5 s |
-| App handshake | Message `READY` | 5 s |
-| Business request | Response `PONG` | 5 s |
-| Tổng operation | Deadline từ caller | Theo SLA |
+| App handshake | `READY` message | 5 s |
+| Business request | `PONG` response | 5 s |
+| Total operation | Caller deadline | Per SLA |
 
-Các timeout có thể nối tiếp hoặc chồng nhau; không nên cộng cứng khi tính SLA nếu thực tế có overlap. **Hạn chót tổng** bảo vệ cả trường hợp một giai đoạn không bao giờ phát tín hiệu do bug.
+Timeouts may be sequential or overlapping; do not blindly sum them when computing SLAs if overlap exists. An **overall deadline** also guards against a stage failing to emit any signal due to a bug.
 
-### 9.3. Khi server protocol cho phép gửi sớm
+### 9.3. When the Server Protocol Allows Sending Early
 
-Không phải protocol nào cũng có `READY`. Ví dụ một số protocol cho phép gửi request ngay sau TCP hoặc TLS handshake. Khi đó gate chỉ cần đến mốc tương ứng. **Không thêm một bước READY tùy ý** nếu server không hỗ trợ; bài dùng một giao thức tự định nghĩa để minh họa việc readiness là quy tắc của application.
+Not every protocol uses `READY`. Some protocols allow sending requests immediately after TCP connect or TLS handshake. In those cases, gate only up to the corresponding milestone. **Do not invent an arbitrary READY step** if the server doesn't support it; this lesson uses a custom protocol to illustrate that readiness is governed by application rules.
 
-## 10. Timeout: đừng dùng sleep trên EventLoop
+## 10. Timeouts: Never Use sleep on the EventLoop
 
-Ba lỗi cần phân biệt:
+Four errors to distinguish:
 
 ~~~text
 Connect timeout:
-    chưa thiết lập TCP socket
+    TCP socket not yet established
 
 Handshake timeout:
-    TCP đã active, TLS chưa hoàn tất
+    TCP active, TLS not yet completed
 
 Application READY timeout:
-    TLS/transport sẵn sàng, server chưa gửi READY hợp lệ
+    TLS/transport ready, server has not sent a valid READY
 
 Response timeout:
-    request đã gửi, chưa nhận response đúng hạn
+    request sent, no response received on time
 ~~~
 
-Dùng `EventLoop.schedule` để kiểm tra hạn chót mà không chặn:
+Use `EventLoop.schedule` to enforce deadlines without blocking:
 
 ~~~java
 ScheduledFuture<?> deadline =
     ctx.executor().schedule(() -> {
         if (!applicationReady) {
             ctx.close();
-            // Fail readiness future với TimeoutException.
+            // Fail readiness future with TimeoutException.
         }
     }, 5, TimeUnit.SECONDS);
 ~~~
 
-`applicationReady` ở đây là boolean/state ví dụ; khi READY đến, hủy deadline bằng `deadline.cancel(false)`. Đặt timeout và hủy timer rõ ràng ở `channelInactive`/`handlerRemoved` khi state có thể kết thúc ở đó.
+Here `applicationReady` is an illustrative boolean/state; when READY arrives, cancel the deadline via `deadline.cancel(false)`. Place timeouts and cancel timers cleanly in `channelInactive`/`handlerRemoved` whenever state can terminate there.
 
-### 10.1. Vì sao ReadTimeoutHandler chưa chắc đủ?
+### 10.1. Why ReadTimeoutHandler Is Not Enough
 
-`ReadTimeoutHandler` theo dõi việc không có inbound reads. Nhưng nếu peer gửi bytes rời rạc mà không bao giờ hoàn tất `READY` frame thì đường đọc có thể vẫn hoạt động và read timeout không kích hoạt. Với protocol negotiation, nên có **deadline tuyệt đối cho phase**, không chỉ idle timeout.
+`ReadTimeoutHandler` detects the absence of inbound reads. However, if the peer trickles bytes without ever completing a `READY` frame, reads remain active and read timeout never triggers. For protocol negotiation, enforce an **absolute phase deadline**, not just an idle timeout.
 
-### 10.2. Không chặn EventLoop khi chờ connect/ready
+### 10.2. Never Block the EventLoop Waiting for Connect/Ready
 
 ~~~java
 @Override
 public void channelActive(ChannelHandlerContext ctx) {
-    // SAI: block EventLoop.
+    // WRONG: blocks the EventLoop.
     responseFuture.get();
     connectFuture.sync();
 }
 ~~~
 
-Đây có thể gây deadlock: chính EventLoop cần xử lý inbound `READY`/`PONG` để future hoàn tất. Dùng callback, state machine, timeout hoặc chuyển phần blocking hợp lệ sang thread khác.
+This can deadlock: the very same EventLoop is needed to process inbound `READY`/`PONG` for the future to complete. Use callbacks, state machines, timeouts, or offload legitimate blocking work onto another thread.
 
-## 11. Reconnect và retry: không gửi trùng request
+## 11. Reconnect and Retry: Do Not Send Duplicate Requests
 
-Mạng có thể reset, DNS có thể đổi, server có thể restart. Khi kết nối thất bại, client có thể reconnect; nhưng **reconnect không đồng nghĩa được retry request cũ một cách an toàn**.
+Networks can reset, DNS can change, and servers can restart. When a connection fails, the client may reconnect; however, **reconnecting does not mean old requests can be safely retried**.
 
-### 11.1. Tách connection attempt khỏi request attempt
+### 11.1. Separate Connection Attempts from Request Attempts
 
 ~~~text
 connect attempt #1
@@ -814,17 +814,17 @@ connect attempt #1
     -> request ID=42 sent
     -> connection lost before response
 
-Client không biết chắc:
-  request ID=42 chưa đến server?
-  server đã nhận nhưng chưa xử lý?
-  server đã commit rồi nhưng response bị mất?
+The client cannot tell for sure whether:
+  request ID=42 never reached the server?
+  the server received it but hasn't processed it?
+  the server already committed it and the response was lost?
 ~~~
 
-Nếu retry request có side effect như thanh toán, ghi DB hoặc thay đổi trạng thái, có thể gây duplicate execution. Cần **idempotency key**, request ID và server-side deduplication/transaction policy. Với `PING` đơn giản, retry thường an toàn hơn, nhưng vẫn phải có giới hạn.
+Retrying requests with side effects—like payments, database writes, or state mutations—can cause duplicate execution. You need **idempotency keys**, request IDs, and server-side deduplication/transaction policies. For simple `PING`, retrying is usually safer, though still requires bounds.
 
-### 11.2. Backoff và jitter
+### 11.2. Backoff and Jitter
 
-Một retry policy có thể dùng exponential backoff với jitter:
+A retry policy may use exponential backoff with jitter:
 
 ~~~text
 retry #1: 200ms ± jitter
@@ -835,45 +835,45 @@ retry #4: 1600ms ± jitter
 maxDelay = 5s, maxAttempts = 5
 ~~~
 
-Không chạy `while(true) { bootstrap.connect(...); }` trên EventLoop. Dùng scheduler, giới hạn số lần retry, reset state machine cho **Channel mới** và bảo đảm caller future không bị hoàn tất hai lần.
+Never run `while(true) { bootstrap.connect(...); }` on the EventLoop. Use a scheduler, cap retry attempts, reset the state machine for each **new Channel**, and ensure caller futures are never completed twice.
 
-### 11.3. Reconnect sau TLS hoặc READY failure
+### 11.3. Reconnecting After TLS or READY Failure
 
-Không chỉ retry TCP connection refusal. TLS certificate error hoặc server version mismatch thường là lỗi cấu hình/giao thức, **retry vô hạn sẽ không tự sửa được**. Phân loại lỗi:
-- Tạm thời: connection reset, server overload, network unavailable → cân nhắc retry.
-- Có thể không tạm thời: bad certificate, unsupported version, authentication failure → fail fast và cảnh báo.
-- Timeout: retry tùy SLA/idempotency và khả năng server đã xử lý request.
+Do not retry only TCP connection refusals. TLS certificate errors or server version mismatches are usually configuration/protocol issues—**infinite retries will not fix them**. Classify errors:
+- Transient: connection reset, server overload, network unavailable → consider retrying.
+- Likely non-transient: bad certificate, unsupported version, authentication failure → fail fast and alert.
+- Timeout: retry depending on SLA/idempotency and whether the server may have already processed the request.
 
-## 12. Request đến trước readiness: reject hay queue?
+## 12. Requests Arriving Before Readiness: Reject or Queue?
 
-Một API client thường được gọi từ nhiều thread, thậm chí trước khi connect hoàn tất:
+A client API is frequently called from multiple threads, even before connect finishes:
 
 ~~~java
-client.send("GET ...");  // Channel còn CONNECTING
+client.send("GET ...");  // Channel is still CONNECTING
 ~~~
 
-Có ba chính sách chính:
+There are three main policies:
 
-| Chính sách | Ưu điểm | Rủi ro |
+| Policy | Pros | Risks |
 | --- | --- | --- |
-| **Fail fast / reject** | API đơn giản, không giữ dữ liệu lâu | Caller phải retry khi ready |
-| **Bounded pending queue** | Client có thể nhận requests sớm | Cần giới hạn size, deadline, cleanup và ordering |
-| **Return readiness future** | Caller chủ động compose future | Caller có thể bỏ quên timeout và xử lý error |
+| **Fail fast / reject** | Simple API, does not retain data long | Callers must retry when ready |
+| **Bounded pending queue** | Client can accept early requests | Needs size limits, deadlines, cleanup, and ordering |
+| **Return readiness future** | Callers explicitly compose futures | Callers may forget timeouts and error handling |
 
-### 12.1. Mẫu pending queue có giới hạn
+### 12.1. Bounded Pending Queue Pattern
 
 ~~~text
 State CONNECTING / WAIT_READY:
    send(request)
       |
-      +---- queue còn chỗ -> enqueue + deadline
+      +---- queue has space -> enqueue + deadline
       |
-      +---- queue đầy -> fail request (backpressure)
+      +---- queue full -> fail request (backpressure)
 
 On READY:
-   dequeue theo thứ tự
-   write khi Channel active và writable
-   giữ correlation ID cho từng response
+   dequeue in order
+   write while Channel is active and writable
+   maintain correlation ID per response
 
 On FAILED / channelInactive:
    fail all pending futures
@@ -881,49 +881,49 @@ On FAILED / channelInactive:
    cancel scheduled deadlines
 ~~~
 
-Cần giới hạn **số message**, **tổng pending bytes** và **số request in-flight**; giới hạn số phần tử đơn thuần không bảo vệ khi một request có payload rất lớn. Không giữ ByteBuf reference-counted qua callback trừ khi đã `retain`/copy đúng ownership; khi reject/timeout/cancel phải release owner của queue.
+Bound **message count**, **total pending bytes**, and **in-flight requests**; capping only item count does not protect against a single massive payload. Do not retain reference-counted ByteBufs across callbacks unless properly `retain`ed/copied with clear ownership; on reject/timeout/cancel, release the queue's owned reference.
 
-### 12.2. Channel.isWritable không đủ để flush queue
+### 12.2. Channel.isWritable Is Not Enough to Flush the Queue
 
-`Channel.isWritable()` phản ánh outbound buffering, **không** xác nhận protocol ready. Khi channel không writable, nên giảm producer/sắp xếp gửi sau `channelWritabilityChanged`, nhưng vẫn cần hạn chế backlog. Một client ready về protocol có thể đang **không writable** do peer đọc chậm.
+`Channel.isWritable()` reflects outbound buffering, **not** protocol readiness. When the channel becomes non-writable, throttle producers and resume after `channelWritabilityChanged`, while still bounding the backlog. A protocol-ready client can still be **non-writable** due to a slow-reading peer.
 
-### 12.3. Khi có nhiều request song song
+### 12.3. With Multiple Concurrent Requests
 
-Nếu protocol cho phép pipelining/multiplexing, thiết kế cần:
+If the protocol supports pipelining/multiplexing, the design needs:
 
-- Message ID hoặc correlation key.
-- Map `requestId → CompletableFuture<Response>` có giới hạn.
-- Timeout, cancellation và cleanup từng request.
-- Response ordering: tuần tự hay out-of-order phải theo protocol.
-- Quy tắc write queue khi Channel không writable.
-- Xử lý Channel close: fail toàn bộ futures còn pending.
-- Retry policy phù hợp với idempotency.
+- Message IDs or correlation keys.
+- A bounded `requestId → CompletableFuture<Response>` map.
+- Per-request timeouts, cancellation, and cleanup.
+- Response ordering: sequential vs. out-of-order per protocol rules.
+- Write queue rules when Channel is non-writable.
+- Channel close handling: fail all remaining pending futures.
+- Retry policies aligned with idempotency.
 
-Không suy luận **mỗi `channelRead` tương ứng một response**; TCP có thể phân mảnh hoặc gộp bytes và codec cần framing.
+Never assume **one `channelRead` corresponds to one response**; TCP can fragment or coalesce bytes, so codecs need framing.
 
-## 13. ByteBuf ownership khi gửi request
+## 13. ByteBuf Ownership When Sending Requests
 
-Ví dụ `PING` dùng String, nên `StringEncoder` tạo ByteBuf và Netty outbound pipeline quản lý message được chuyển giao. Với binary protocol, chính app có thể tạo `ByteBuf`:
+The `PING` example uses Strings, so `StringEncoder` creates the ByteBuf and Netty's outbound pipeline manages the handed-off message. For binary protocols, application code itself may allocate `ByteBuf`:
 
 ~~~java
 ByteBuf request = ctx.alloc().buffer(8);
 request.writeInt(4);
 request.writeInt(1234);
 
-// Khi writeAndFlush tiếp nhận request thành công,
-// ownership được chuyển cho outbound pipeline.
+// Once writeAndFlush accepts the request,
+// ownership transfers to the outbound pipeline.
 ctx.writeAndFlush(request)
     .addListener((ChannelFutureListener) future -> {
         if (!future.isSuccess()) {
-            // Theo dõi failure, KHÔNG release lại cùng buffer
-            // đã được pipeline nhận và xử lý đúng hợp đồng.
+            // Observe failure; DO NOT re-release the same buffer
+            // already accepted and handled by the pipeline per contract.
         }
     });
 ~~~
 
-### 13.1. Khi request chưa sẵn sàng để write
+### 13.1. When a Request Is Not Ready to Write Yet
 
-Nếu giữ ByteBuf trong pending queue, **queue trở thành owner**. Khi flush queue, quyền sở hữu chuyển cho outbound. Khi queue bị reject/cancel/close trước khi chuyển, queue phải release.
+If storing a ByteBuf in a pending queue, **the queue becomes the owner**. When flushing the queue, ownership transfers to outbound. If the queue rejects/cancels/closes before transfer, the queue must release it.
 
 ~~~text
 allocate ByteBuf -> pending queue owns reference
@@ -933,17 +933,17 @@ allocate ByteBuf -> pending queue owns reference
                          +---- timeout/cancel/fail -> queue releases
 ~~~
 
-Không `release()` ngay sau `channel.writeAndFlush(buffer)` nếu đã giao ownership, vì có thể gây double-release hoặc use-after-release. Không bỏ quên ByteBuf đã tạo nhưng chưa write vì app còn ở WAIT_READY.
+Do not call `release()` right after `channel.writeAndFlush(buffer)` once ownership has been handed off, or double-release/use-after-release bugs can occur. Never lose track of allocated ByteBufs sitting unwritten while waiting in `WAIT_READY`.
 
-### 13.2. Không dùng một ByteBuf cho nhiều retries mà không tạo owner mới
+### 13.2. Never Reuse One ByteBuf Across Retries Without a New Owner
 
-Sau khi một ByteBuf được chuyển cho outbound pipeline, bạn không thể mặc định reuse nó cho reconnect attempt tiếp theo. Muốn retry, tạo message mới từ dữ liệu snapshot/canonical representation hoặc quản lý retained duplicate/copy và lifetime chính xác. Với payload lớn, có thể tốn memory; phải đo và giới hạn tổng in-flight bytes.
+Once a ByteBuf is passed to the outbound pipeline, you cannot simply reuse it on the next reconnect attempt. To retry, reconstruct a fresh message from a snapshot/canonical representation or manage retained duplicates/copies with exact lifetimes. For large payloads, this consumes memory; measure and cap total in-flight bytes.
 
-## 14. Kiểm thử bằng EmbeddedChannel
+## 14. Testing with EmbeddedChannel
 
-`EmbeddedChannel` cho phép kích hoạt lifecycle event và quan sát outbound/inbound mà không cần socket thật. Các test dưới đây dùng đúng handler ở mục 6, không yêu cầu server chạy thật.
+`EmbeddedChannel` lets you trigger lifecycle events and inspect outbound/inbound data without real sockets. The tests below use the exact handler from Section 6 without requiring a running server.
 
-### 14.1. Test class và helper đọc outbound
+### 14.1. Test Class and Outbound Reader Helper
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -981,7 +981,7 @@ class ReadyGatedClientHandlerTest {
         EmbeddedChannel ch = makeChannel(result);
         try {
             assertEquals("HELLO 1\r\n", takeOutbound(ch));
-            assertNull(ch.readOutbound()); // Chưa gửi PING.
+            assertNull(ch.readOutbound()); // PING not sent yet.
             assertFalse(result.isDone());
         } finally {
             ch.finishAndReleaseAll();
@@ -995,8 +995,8 @@ class ReadyGatedClientHandlerTest {
         try {
             assertEquals("HELLO 1\r\n", takeOutbound(ch));
 
-            // Handler tiêu thụ inbound String, nên không còn
-            // message trong inbound queue của EmbeddedChannel.
+            // Handler consumes inbound String, so no message
+            // remains in EmbeddedChannel's inbound queue.
             assertFalse(ch.writeInbound("READY"));
             assertEquals("PING\r\n", takeOutbound(ch));
             assertNull(ch.readOutbound());
@@ -1056,16 +1056,16 @@ class ReadyGatedClientHandlerTest {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `EmbeddedChannel` kích hoạt `channelActive` khi Channel được tạo; handler enqueue `HELLO 1`.
-- Trước khi inbound `READY` đến, outbound queue **không có `PING`**.
-- Sau `READY`, business request được enqueue đúng một lần.
-- `PONG` hoàn tất caller future rồi đóng Channel.
-- Protocol mismatch hoặc connection đóng trước READY làm caller future hoàn tất exceptional.
-- ByteBuf lấy từ `readOutbound` được release trong test; `finishAndReleaseAll` dọn những message còn trong queue.
+- `EmbeddedChannel` triggers `channelActive` on creation; the handler enqueues `HELLO 1`.
+- Before inbound `READY` arrives, the outbound queue contains **no `PING`**.
+- After `READY`, the business request is enqueued exactly once.
+- `PONG` completes the caller future and closes the Channel.
+- Protocol mismatch or closing before READY completes the caller future exceptionally.
+- ByteBufs pulled from `readOutbound` are released by the test; `finishAndReleaseAll` cleans up any remaining queued messages.
 
-### 14.2. Kiểm thử nhiều connection độc lập
+### 14.2. Testing Multiple Independent Connections
 
 ~~~java
 @Test
@@ -1080,11 +1080,11 @@ void eachConnectionNegotiatesReadinessIndependently() {
         assertEquals("HELLO 1\r\n", takeOutbound(first));
         assertEquals("HELLO 1\r\n", takeOutbound(second));
 
-        // Chỉ Channel đầu nhận READY.
+        // Only the first Channel receives READY.
         assertFalse(first.writeInbound("READY"));
         assertEquals("PING\r\n", takeOutbound(first));
 
-        // Channel thứ hai chưa được ready.
+        // The second Channel is not ready yet.
         assertNull(second.readOutbound());
         assertFalse(secondResult.isDone());
     } finally {
@@ -1094,144 +1094,144 @@ void eachConnectionNegotiatesReadinessIndependently() {
 }
 ~~~
 
-Đặt test này **trong cùng class test ở mục 14.1**, vì nó dùng helper `makeChannel`/`takeOutbound`. Mỗi client Channel cần một instance handler riêng hoặc state keyed theo Channel; không dùng một field `ready` trong shared handler cho toàn bộ clients.
+Place this test **inside the same test class from Section 14.1**, since it uses `makeChannel`/`takeOutbound`. Each client Channel needs its own handler instance or Channel-keyed state; never store a shared `ready` field inside one handler shared across all clients.
 
-### 14.3. Test timeout không dùng Thread.sleep
+### 14.3. Testing Timeouts Without Thread.sleep
 
-`EmbeddedChannel` có các API hỗ trợ chạy scheduled tasks, ví dụ `runScheduledPendingTasks()`. Tùy Netty version, có thể dùng điều khiển clock của EmbeddedChannel hoặc kiểm thử timer riêng với scheduler/test clock. Tránh những unit test dựa vào `Thread.sleep(5000)` rồi hy vọng task chạy đúng thứ tự; chúng chậm và dễ flaky.
+`EmbeddedChannel` provides APIs to run scheduled tasks, such as `runScheduledPendingTasks()`. Depending on the Netty version, use EmbeddedChannel's clock controls or test timers separately with a test scheduler/clock. Avoid unit tests relying on `Thread.sleep(5000)` hoping tasks execute in order; they are slow and flaky.
 
-Test timeout nên xác minh cả:
-- `result.isCompletedExceptionally()` khi READY không đến đúng hạn.
-- Channel đã đóng.
-- Timer không còn gây completion lần thứ hai sau khi response đã thành công.
-- ByteBuf của pending requests được release khi timeout.
+Timeout tests should verify:
+- `result.isCompletedExceptionally()` when READY fails to arrive on time.
+- The Channel was closed.
+- The timer cannot trigger a second completion after a successful response.
+- ByteBufs belonging to pending requests are released on timeout.
 
-### 14.4. Điều EmbeddedChannel không chứng minh
+### 14.4. What EmbeddedChannel Does Not Prove
 
-| EmbeddedChannel kiểm tra được | Cần integration test/socket thật |
+| What EmbeddedChannel Tests | Needs Integration Test / Real Socket |
 | --- | --- |
-| HELLO trước PING, chỉ gửi sau READY | Connect timeout thực tế, DNS errors |
-| Protocol state transitions | TLS certificate validation và handshake |
-| Unexpected message/close handling | TCP packet fragmentation trên OS cụ thể |
-| ByteBuf outbound ownership | Client/Server tương tác qua NIC |
-| Future completion local | Peer thực sự đã nhận và xử lý message |
-| Request rejection/queue logic | Load balancer, reconnect, failover |
+| HELLO before PING, sending only after READY | Real connect timeouts, DNS errors |
+| Protocol state transitions | TLS certificate validation and handshakes |
+| Unexpected message/close handling | TCP packet fragmentation on a specific OS |
+| Outbound ByteBuf ownership | Client/server interaction over NIC |
+| Local future completion | Whether peer actually received and processed the message |
+| Request rejection/queueing logic | Load balancers, reconnects, failovers |
 
-## 15. Phân tích lỗi thường gặp
+## 15. Common Error Analysis
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Request gửi nhưng server từ chối | Chỉ đợi `connectFuture`, server chưa ready | Đợi application READY/negotiation |
-| Request plaintext đi trước TLS | Chỉ dựa vào `channelActive` | Chờ `handshakeFuture` success |
-| Client treo vô hạn | Ready/response future không có timeout | Phase deadline + failure completion |
-| Gửi PING hai lần | Cả connect listener và channelActive đều write | Một state machine owner request |
-| String outbound không được encode | StringEncoder nằm sau handler writer | Đặt StringEncoder trước handler |
-| `isWritable()==true` nhưng server từ chối request | Nhầm backpressure với app readiness | Readiness flag riêng |
-| EventLoop deadlock | `sync/get/await` trong callback Netty | Async listener/callback |
-| App callback làm EventLoop lag | Heavy future callback chạy inline | Offload có giới hạn |
-| Retry làm giao dịch trùng | Không có idempotency key | Request ID + dedup/transaction policy |
-| Reconnect vẫn dùng buffer cũ | Buffer đã giao outbound/release | Snapshot hoặc tạo message mới |
-| Cạn RAM khi server chưa READY | Pending queue không giới hạn | Bounded queue và deadline |
-| Close Channel nhưng caller vẫn chờ | Không fail pending futures trong inactive | Cleanup và completeExceptionally |
-| READY frame bị chia đôi không đọc được | Không có framing decoder | Length/delimiter framing |
-| Server gửi dữ liệu lạ trước READY | Không kiểm tra đúng protocol state | Fail protocol và đóng Channel |
-| TLS certificate error bị retry vô hạn | Coi lỗi security là transient | Fail fast và xử lý cấu hình |
-| Client phân biệt sai write completion | Coi write future success là server ACK | Đợi response/ACK nghiệp vụ |
+| Request sent but server rejects it | Waited only for `connectFuture`; server not ready | Wait for application READY/negotiation |
+| Plaintext request sent before TLS | Relied solely on `channelActive` | Wait for `handshakeFuture` success |
+| Client hangs indefinitely | Ready/response future has no timeout | Phase deadlines + failure completion |
+| PING sent twice | Both connect listener and `channelActive` write | Single state-machine owner for requests |
+| Outbound String not encoded | `StringEncoder` placed after writing handler | Place `StringEncoder` before handler |
+| `isWritable() == true` yet server rejects request | Confused backpressure with app readiness | Separate readiness flag |
+| EventLoop deadlock | `sync/get/await` inside Netty callback | Async listeners/callbacks |
+| App callback causes EventLoop lag | Heavy future callback ran inline | Bounded async offload |
+| Retries duplicate transactions | Missing idempotency key | Request ID + dedup/transaction policy |
+| Reconnect reuses stale buffer | Buffer already handed to outbound/released | Snapshot or create fresh message |
+| Out of RAM while server not READY | Unbounded pending queue | Bounded queue and deadlines |
+| Channel closed yet caller still waits | Failed to fail pending futures in `channelInactive` | Clean up and `completeExceptionally` |
+| Split READY frame unreadable | Missing framing decoder | Length/delimiter framing |
+| Server sends garbage before READY | Protocol state not validated | Fail protocol and close Channel |
+| TLS certificate error retried endlessly | Security error treated as transient | Fail fast and fix configuration |
+| Client misinterprets write completion | Treated `writeFuture` success as server ACK | Wait for business response/ACK |
 
-## 16. Chính sách client production
+## 16. Production Client Policies
 
-Một client sử dụng thực tế cần thêm các điều kiện sau:
+A real-world client additionally needs:
 
-### 16.1. Readiness và lỗi có thể quan sát được
+### 16.1. Observable Readiness and Errors
 
-- Dùng enum state rõ ràng: CONNECTING, TLS_HANDSHAKE, APP_NEGOTIATING, READY, DRAINING, CLOSED.
-- Thống kê timeout theo từng phase thay vì một metric `client_failed` chung chung.
-- Log metadata không nhạy cảm: remote endpoint, Channel ID, phase, error category.
-- Không log password, token hoặc raw request body.
-- Nếu cần call site tracing, có request ID/trace ID với lifecycle riêng.
+- Use explicit state enums: `CONNECTING`, `TLS_HANDSHAKE`, `APP_NEGOTIATING`, `READY`, `DRAINING`, `CLOSED`.
+- Record timeouts per phase instead of one generic `client_failed` metric.
+- Log non-sensitive metadata: remote endpoint, Channel ID, phase, error category.
+- Never log passwords, tokens, or raw request bodies.
+- For call-site tracing, maintain request IDs/trace IDs with clear lifecycles.
 
-### 16.2. Pool nhiều kết nối
+### 16.2. Multi-Connection Pools
 
-Khi có connection pool, không cho một Channel được đưa vào **pool ready** ngay khi TCP connect thành công nếu application handshake chưa hoàn tất. Channel không ready phải nằm trong connecting/negotiating pool và không được cấp cho request nghiệp vụ. Khi TLS/session hết hạn hoặc Channel inactive, remove khỏi pool và fail pending requests.
+With a connection pool, do not put a Channel into the **ready pool** immediately upon TCP connect success if the application handshake has not finished. Unready Channels must remain in a connecting/negotiating pool and must not be leased for business requests. When TLS/sessions expire or Channels go inactive, remove them from the pool and fail pending requests.
 
-### 16.3. Heartbeat và kết nối stale
+### 16.3. Heartbeats and Stale Connections
 
-`Channel.isActive()` là tín hiệu transport hiện tại, không phải bằng chứng server ứng dụng còn đáp ứng đúng. Với kết nối tồn tại lâu, có thể cần heartbeat `PING/PONG`, idle timeout và request deadline. Chỉ gửi heartbeat ở state protocol cho phép; đừng nhầm heartbeat với request nghiệp vụ đang có cùng tên nếu protocol khác.
+`Channel.isActive()` is a local transport signal, not proof that the server application is still responsive. Long-lived connections may need `PING/PONG` heartbeats, idle timeouts, and request deadlines. Only send heartbeats in protocol states that allow them; do not confuse heartbeats with identically named business requests if the protocol separates them.
 
-### 16.4. TLS và identity
+### 16.4. TLS and Identity
 
-TLS handshake success vẫn phải đi kèm trust/hostname validation phù hợp. Một số protocol cần thêm authentication token hoặc challenge-response trước khi READY. Khi application handshake thất bại, close Channel và fail caller futures. Không fallback sang plaintext nếu TLS thất bại.
+TLS handshake success must still accompany proper trust/hostname validation. Some protocols also require an authentication token or challenge-response before READY. When application handshake fails, close the Channel and fail caller futures. Never fall back to plaintext if TLS fails.
 
-### 16.5. Backpressure và overload
+### 16.5. Backpressure and Overload
 
-- Bounded pending queue trước readiness.
-- Hạn chế số request in-flight sau readiness.
-- Giới hạn frame length và tổng payload bytes.
-- Theo dõi `Channel.isWritable()` và `channelWritabilityChanged`.
-- Fail fast hoặc shed load khi queue đầy.
-- Cancel timer và release buffers khi close/reconnect.
-- Không block EventLoop để chờ writable/readiness.
+- Bounded pending queue prior to readiness.
+- Cap in-flight requests after readiness.
+- Bound frame lengths and total payload bytes.
+- Monitor `Channel.isWritable()` and `channelWritabilityChanged`.
+- Fail fast or shed load when queues fill up.
+- Cancel timers and release buffers on close/reconnect.
+- Never block the EventLoop waiting for writability or readiness.
 
-## 17. Bài tập thực hành
+## 17. Hands-on Exercises
 
-**Bài A — phân biệt các loại ready.** Vẽ state transitions của client plaintext và client TLS. Khi nào `connectFuture.isSuccess()` có thể true nhưng `applicationReady` vẫn false?
+**Exercise A — Distinguish readiness types.** Draw the state transitions of a plaintext client and a TLS client. When can `connectFuture.isSuccess()` be true while `applicationReady` is still false?
 
-**Bài B — protocol.** Thay `HELLO 1` bằng `HELLO version=2 capabilities=...`. Server có thể từ chối version. Thiết kế response failure và policy reconnect.
+**Exercise B — Protocol.** Replace `HELLO 1` with `HELLO version=2 capabilities=...`. The server may reject the version. Design failure responses and reconnect policies.
 
-**Bài C — EmbeddedChannel.** Viết test chứng minh PING chưa được gửi trước READY, kể cả khi `channelActive` đã xảy ra và `Channel.isWritable()==true`.
+**Exercise C — EmbeddedChannel.** Write a test proving PING is never sent before READY, even when `channelActive` has fired and `Channel.isWritable() == true`.
 
-**Bài D — timeout.** Thêm READY deadline 3 giây. Không dùng `Thread.sleep`; kiểm tra failure, Channel close, timer cancellation và future completion.
+**Exercise D — Timeout.** Add a 3-second READY deadline. Without using `Thread.sleep`, test failure, Channel close, timer cancellation, and future completion.
 
-**Bài E — TLS.** Cấu hình `SslHandler`, xác minh certificate và hostname, chỉ gửi HELLO sau `handshakeFuture`. Test handshake failure đóng Channel mà không enqueue application request.
+**Exercise E — TLS.** Configure `SslHandler`, verify certificate and hostname, and only send HELLO after `handshakeFuture`. Test that a handshake failure closes the Channel without enqueueing application requests.
 
-**Bài F — request queue.** Thiết kế pending queue tối đa 100 requests và 1 MiB bytes trước readiness. Khi queue đầy, fail request mới. Khi Channel đóng, release mọi ByteBuf còn trong queue.
+**Exercise F — Request queue.** Design a pending queue capped at 100 requests and 1 MiB bytes before readiness. When full, fail new requests. When the Channel closes, release all ByteBufs remaining in the queue.
 
-**Bài G — reconnect.** Giả sử request ghi DB đã được gửi nhưng connection reset trước response. Vì sao không retry mù? Thiết kế idempotency key/sequence number và server dedup.
+**Exercise G — Reconnect.** Suppose a DB-write request was sent, then the connection reset before receiving a response. Why shouldn't you retry blindly? Design idempotency keys/sequence numbers and server deduplication.
 
-**Bài H — response correlation.** Chuyển client từ one-shot PING sang nhiều request song song. Thêm request ID, map futures và deadline độc lập; xử lý response out-of-order.
+**Exercise H — Response correlation.** Upgrade the client from one-shot PING to multiple concurrent requests. Add request IDs, a future map, and independent deadlines; handle out-of-order responses.
 
-**Bài I — backpressure.** Channel READY nhưng không writable. So sánh ba chính sách: queue có giới hạn, fail-fast và pause producer. Vì sao tăng queue vô hạn không phải giải pháp?
+**Exercise I — Backpressure.** The Channel is READY but not writable. Compare three policies: bounded queue, fail-fast, and pausing the producer. Why is growing the queue endlessly not a solution?
 
-**Bài J — lifecycle.** Server đóng connection ngay sau `HELLO` trước READY. Đảm bảo caller future fail, không gửi PING và không còn retained ByteBuf/timer sau close.
+**Exercise J — Lifecycle.** The server closes the connection right after `HELLO` before READY. Ensure the caller future fails, no PING is sent, and no retained ByteBufs or timers remain after close.
 
-## 18. Checklist review gửi request sau Channel ready
+## 18. Review Checklist for Sending Requests After Channel Ready
 
-- [ ] Readiness được định nghĩa theo protocol, không suy diễn từ tên biến.
-- [ ] Phân biệt TCP connect, Channel active, TLS handshake và application ready.
-- [ ] Connect success không tự gửi request nếu app handshake chưa hoàn tất.
-- [ ] Chỉ một owner gửi request, tránh gửi trùng từ nhiều callback.
-- [ ] Framing decoder xử lý TCP split/coalesce và giới hạn max frame.
-- [ ] StringEncoder/binary encoder nằm đúng chiều outbound.
-- [ ] Không gọi `sync/await/get/sleep` trong EventLoop.
-- [ ] Có connect/TLS/READY/response timeout theo yêu cầu.
-- [ ] Mọi lỗi và Channel inactive hoàn tất caller future, dọn timer.
-- [ ] TLS có trust/hostname verification đúng policy.
-- [ ] Protocol mismatch làm fail rõ ràng, không fallback mù.
-- [ ] Pending requests trước READY có bounded queue hoặc fail-fast.
-- [ ] Channel.isWritable là backpressure, không phải ứng dụng đã READY.
-- [ ] Reconnect tạo Channel/state mới, không reuse reference-counted message sai ownership.
-- [ ] Retry request có idempotency hoặc phân loại side effects.
-- [ ] Multi-request client có correlation ID và map in-flight bounded.
-- [ ] Test PING không xuất hiện trước READY, READY đúng, PONG success, close/error.
-- [ ] Test nhiều Channel giữ state độc lập.
-- [ ] Có integration test cho TCP connect failure và TLS handshake.
-- [ ] Không nhầm write future success với peer đã xử lý request.
+- [ ] Readiness is defined by protocol rules, not inferred from variable names.
+- [ ] TCP connect, Channel active, TLS handshake, and application ready are distinguished.
+- [ ] Connect success does not send requests if the app handshake is incomplete.
+- [ ] Only one owner sends requests, avoiding duplicate writes from multiple callbacks.
+- [ ] Framing decoders handle TCP splits/coalescing and cap max frame size.
+- [ ] StringEncoder/binary encoders sit in the right outbound order.
+- [ ] Never call `sync/await/get/sleep` on the EventLoop.
+- [ ] Connect/TLS/READY/response timeouts exist as required.
+- [ ] All errors and Channel inactive paths complete caller futures and clean up timers.
+- [ ] TLS enforces trust/hostname verification per policy.
+- [ ] Protocol mismatches fail explicitly without blind fallback.
+- [ ] Pending requests before READY use a bounded queue or fail-fast policy.
+- [ ] `Channel.isWritable` signals backpressure, not application READY.
+- [ ] Reconnects create new Channels/state without misusing reference-counted messages across ownership boundaries.
+- [ ] Retried requests have idempotency or classified side effects.
+- [ ] Multi-request clients use correlation IDs and bounded in-flight maps.
+- [ ] Tests verify no PING before READY, proper READY handling, PONG success, and close/error paths.
+- [ ] Tests verify multiple Channels maintain independent state.
+- [ ] Integration tests exist for TCP connect failures and TLS handshakes.
+- [ ] Write future success is never mistaken for peer request processing.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Netty Bootstrap API](https://netty.io/4.1/api/io/netty/bootstrap/Bootstrap.html) — tạo client Channel và `connect()`.
-- [Netty Channel API](https://netty.io/4.1/api/io/netty/channel/Channel.html) — `isActive`, `isWritable`, `writeAndFlush` và lifecycle.
-- [Netty ChannelFuture API](https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html) — completion/failure của kết nối và I/O.
-- [Netty ChannelFutureListener API](https://netty.io/4.1/api/io/netty/channel/ChannelFutureListener.html) — callback bất đồng bộ.
-- [Netty ChannelHandlerContext API](https://netty.io/4.1/api/io/netty/channel/ChannelHandlerContext.html) — write từ context, executor và sự kiện.
-- [Netty ChannelPipeline API](https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html) — thứ tự inbound/outbound.
-- [Netty SslHandler API](https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html) — TLS `handshakeFuture` và timeout.
-- [Netty SslContextBuilder API](https://netty.io/4.1/api/io/netty/handler/ssl/SslContextBuilder.html) — cấu hình TLS client.
-- [Netty LineBasedFrameDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/LineBasedFrameDecoder.html) — giới hạn và tách dòng.
-- [Netty StringDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/string/StringDecoder.html) — chuyển ByteBuf sang String.
-- [Netty StringEncoder API](https://netty.io/4.1/api/io/netty/handler/codec/string/StringEncoder.html) — chuyển String sang ByteBuf.
-- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — kiểm thử pipeline và event.
-- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — quản lý ownership ByteBuf.
-- [Java CompletableFuture API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CompletableFuture.html) — compose kết quả bất đồng bộ và error handling.
+- [Netty Bootstrap API](https://netty.io/4.1/api/io/netty/bootstrap/Bootstrap.html) — creating client Channels and `connect()`.
+- [Netty Channel API](https://netty.io/4.1/api/io/netty/channel/Channel.html) — `isActive`, `isWritable`, `writeAndFlush`, and lifecycle.
+- [Netty ChannelFuture API](https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html) — completion/failure of connects and I/O.
+- [Netty ChannelFutureListener API](https://netty.io/4.1/api/io/netty/channel/ChannelFutureListener.html) — asynchronous callbacks.
+- [Netty ChannelHandlerContext API](https://netty.io/4.1/api/io/netty/channel/ChannelHandlerContext.html) — context writes, executor, and events.
+- [Netty ChannelPipeline API](https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html) — inbound/outbound ordering.
+- [Netty SslHandler API](https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html) — TLS `handshakeFuture` and timeouts.
+- [Netty SslContextBuilder API](https://netty.io/4.1/api/io/netty/handler/ssl/SslContextBuilder.html) — configuring TLS clients.
+- [Netty LineBasedFrameDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/LineBasedFrameDecoder.html) — bounding and splitting lines.
+- [Netty StringDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/string/StringDecoder.html) — converting ByteBuf to String.
+- [Netty StringEncoder API](https://netty.io/4.1/api/io/netty/handler/codec/string/StringEncoder.html) — converting String to ByteBuf.
+- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — testing pipelines and events.
+- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — managing ByteBuf ownership.
+- [Java CompletableFuture API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CompletableFuture.html) — composing async results and error handling.
 
-**Kết luận:** Gửi request đúng thời điểm trong Netty đòi hỏi xác định **mốc readiness của giao thức**, không chỉ kiểm tra `Channel.isActive()` hoặc connect future thành công. Với protocol minh họa, TCP kết nối → (TLS handshake nếu có) → `HELLO 1` → `READY` → mới gửi `PING`. State machine, asynchronous future, timeout, framing, ownership và bounded queue bảo đảm request không bị gửi quá sớm, không treo vô hạn và không làm nghẽn EventLoop. Các ví dụ dùng Netty 4.x; Content QA chuyên môn và kiểm thử tích hợp thực tế thuộc các bước tiếp theo của quy trình.
+**Conclusion:** Sending requests at the right moment in Netty requires identifying **protocol readiness milestones**, rather than merely checking `Channel.isActive()` or connect future success. In the illustrative protocol, TCP connect → (TLS handshake if enabled) → `HELLO 1` → `READY` → only then send `PING`. State machines, asynchronous futures, timeouts, framing, ownership, and bounded queues ensure requests are never sent prematurely, never hang indefinitely, and never stall the EventLoop. Examples use Netty 4.x; specialist Content QA and real integration testing belong to subsequent workflow steps.

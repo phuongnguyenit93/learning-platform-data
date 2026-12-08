@@ -1,135 +1,135 @@
-# Sinh ngẫu nhiên chuỗi thao tác và tìm trường hợp tối thiểu gây lỗi
+# Random Operation Sequence Generation and Minimal Failing Case Discovery
 
-> **Chương:** Kiểm chứng và thực hành
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Verification and Practice
+> **Module:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Một cấu trúc dữ liệu có thể vượt qua các ví dụ đơn giản nhưng vẫn hỏng sau một chuỗi thao tác dài: thêm rồi xóa nhiều phần tử, cập nhật khóa trùng, đọc ở trạng thái rỗng, resize nhiều lần hoặc xen kẽ các thao tác ở ranh giới capacity. Viết tay từng trường hợp không thể bao phủ hết các tổ hợp đó.
+A data structure may pass simple examples yet still fail after a long sequence of operations: inserting and removing many elements, updating duplicate keys, reading in an empty state, resizing multiple times, or interleaving operations at capacity boundaries. Hand-writing every case cannot cover all those combinations.
 
-**Kiểm thử dựa trên chuỗi thao tác** (*stateful/property-based testing*) tạo nhiều lệnh có thứ tự, thực thi chúng trên cấu trúc cần kiểm tra và so sánh với một mô hình tham chiếu đơn giản. Khi phát hiện sai khác, **shrinking** hoặc **delta debugging** rút ngắn chuỗi và đơn giản hóa tham số để tìm một trường hợp nhỏ vẫn tái hiện đúng lỗi.
+**Operation-sequence-based testing** (*stateful/property-based testing*) generates ordered commands, executes them on the structure under test, and compares against a simple reference model. When a discrepancy is found, **shrinking** or **delta debugging** shortens the sequence and simplifies arguments to find a small case that still reproduces the exact failure.
 
-Bài học này trình bày cách sinh chuỗi có thể tái lập, kiểm tra bất biến sau từng lệnh, so sánh với reference model, thu nhỏ ca lỗi và lưu lại bằng chứng để sửa lỗi. Ví dụ dùng stack vì hợp đồng ngắn gọn; cùng phương pháp áp dụng cho mảng động, queue, bảng băm, cây, heap và đồ thị.
+This lesson covers generating reproducible sequences, checking invariants after each command, comparing against a reference model, shrinking failing cases, and preserving evidence for debugging. Examples use a stack because its contract is concise; the exact same methodology applies to dynamic arrays, queues, hash tables, trees, heaps, and graphs.
 
-Mô tả học phần: Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán. Kiểm thử chuỗi thao tác giúp kiểm tra các bất biến và hợp đồng thao tác đó qua nhiều trạng thái thay đổi.
+Module description: Build data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learn invariants, operations, and time and memory complexity to select the right structure for each problem. Operation-sequence testing verifies those invariants and operation contracts across many changing states.
 
-## 1. Vì sao cần sinh chuỗi thao tác?
+## 1. Why Generate Operation Sequences?
 
-Một unit test thường gọi một thao tác với vài đầu vào cố định. Cách đó hữu ích để kiểm tra trường hợp cụ thể, nhưng nhiều lỗi chỉ xuất hiện khi trạng thái đã được biến đổi trước đó.
+A unit test usually calls a single operation with a few fixed inputs. That helps check specific cases, yet many bugs appear only when state has already been mutated beforehand.
 
-Ví dụ, một stack có thể hoạt động đúng khi chỉ push hoặc chỉ pop, nhưng sai khi:
+For example, a stack might work when only pushing or only popping, yet fail when:
 
-1. Push một phần tử.
-2. Pop để stack trở về rỗng.
-3. Pop thêm lần nữa.
+1. Pushing an element.
+2. Popping until the stack returns to empty.
+3. Popping one more time.
 
-Lỗi có thể nằm ở biến đếm, con trỏ đỉnh, vùng nhớ đã tái sử dụng hoặc giá trị cũ còn sót lại. Nếu chỉ test `push(5)` rồi `pop()`, lỗi không xuất hiện.
+The bug might sit in a counter, top pointer, reused memory slot, or stale leftover value. Testing only `push(5)` followed by `pop()` will never expose it.
 
-Sinh chuỗi thao tác tạo ra lịch sử như:
+Generating operation sequences produces histories such as:
 
 ```text
 push(8) -> push(3) -> peek() -> pop()
    -> push(-2) -> pop() -> pop() -> pop()
 ```
 
-Mỗi lệnh thay đổi hoặc quan sát trạng thái hiện tại. Kết quả của lệnh sau phụ thuộc vào các lệnh trước, nên thứ tự là một phần của đầu vào kiểm thử.
+Each command mutates or observes the current state. The outcome of a later command depends on earlier commands, so command ordering itself is part of the test input.
 
-### 1.1. Stateful testing và property-based testing
+### 1.1. Stateful Testing and Property-Based Testing
 
-- **Property-based testing:** tạo nhiều đầu vào tự động rồi kiểm tra một hoặc nhiều thuộc tính tổng quát.
-- **Stateful testing:** tạo một chuỗi lệnh mà mỗi lệnh được áp dụng lên trạng thái do các lệnh trước tạo ra.
-- **Differential testing:** chạy cùng chuỗi lệnh trên hai triển khai hoặc trên triển khai cần kiểm tra và một mô hình tham chiếu; so sánh kết quả.
-- **Fuzzing:** tự động tạo đầu vào đa dạng, thường có ngẫu nhiên hoặc đột biến, để tìm lỗi mà người viết test chưa nghĩ tới.
+- **Property-based testing:** automatically generates diverse inputs and checks one or more general properties.
+- **Stateful testing:** generates a command sequence where each command operates on the state produced by preceding commands.
+- **Differential testing:** runs the same command sequence on two implementations or on the structure under test and a reference model, comparing results.
+- **Fuzzing:** automatically generates diverse inputs, often with randomness or mutation, to uncover bugs the test author never anticipated.
 
-Các cách này bổ trợ nhau. Một state machine test thường vừa sinh lệnh ngẫu nhiên, vừa kiểm tra property sau mỗi bước, vừa so sánh với một oracle.
+These techniques complement one another. A state-machine test frequently combines random command generation, per-step property checks, and comparison against an oracle.
 
-### 1.2. Tại sao chuỗi dài có ích?
+### 1.2. Why Are Long Sequences Useful?
 
-Chuỗi dài có thể đi qua các chuyển trạng thái hiếm:
+Long sequences traverse rare state transitions:
 
-- Cấu trúc chuyển từ rỗng sang có một phần tử rồi trở lại rỗng.
-- Kích thước đi qua ngưỡng resize hoặc shrink.
-- Hash table gặp va chạm, xóa phần tử ở giữa cụm probe rồi chèn lại.
-- Cây nhận dãy khóa tăng dần, giảm dần hoặc lặp lại.
-- Heap có nhiều khóa trùng nhau hoặc xóa đến phần tử cuối.
-- Queue vòng đưa head/tail đi qua cuối buffer rồi quay về đầu.
-- Cấu trúc persistent tạo nhiều phiên bản và quay lại một phiên bản cũ.
+- A structure transitions from empty to single-element and back to empty.
+- Size crosses resize or shrink thresholds.
+- A hash table hits collisions, deletes an entry mid-probe-cluster, and re-inserts.
+- A tree receives ascending, descending, or repeated keys.
+- A heap handles many duplicate keys or empties down to the last element.
+- A circular queue wraps `head`/`tail` past the buffer end back to the start.
+- A persistent structure creates multiple versions and branches back to an older version.
 
-Một lỗi có thể cần hàng trăm lệnh mới xuất hiện. Mục tiêu của shrinking là biến lịch sử dài đó thành một ví dụ ngắn, dễ hiểu và dễ chuyển thành regression test.
+A bug may take hundreds of commands to surface. Shrinking aims to turn that long history into a short, readable example easily converted into a regression test.
 
-## 2. Mô hình tham chiếu và bất biến
+## 2. Reference Models and Invariants
 
-Trước khi sinh lệnh, cần xác định hợp đồng của cấu trúc dữ liệu. Một mô hình tham chiếu (*reference model*) là triển khai đơn giản, dễ tin cậy để mô tả kết quả đúng.
+Before generating commands, define the data structure's contract. A *reference model* is a simple, trustworthy implementation specifying correct behavior.
 
-### 2.1. Chọn oracle độc lập
+### 2.1. Choosing an Independent Oracle
 
-Với stack, có thể dùng Python list làm mô hình:
+For a stack, a Python list serves as the model:
 
-- `push(x)` tương ứng `list.append(x)`.
-- `pop()` lấy phần tử cuối; nếu rỗng thì trả `None` theo hợp đồng ví dụ.
-- `peek()` đọc phần tử cuối mà không xóa; nếu rỗng thì trả `None`.
-- Kích thước là `len(model)`.
-- Nội dung theo thứ tự đáy tới đỉnh là chính list.
+- `push(x)` corresponds to `list.append(x)`.
+- `pop()` removes the last element; if empty, returns `None` per our example contract.
+- `peek()` reads the last element without removing it; if empty, returns `None`.
+- Size is `len(model)`.
+- Contents from bottom to top are the list itself.
 
-Mô hình tham chiếu nên đơn giản và độc lập với cách cài đặt cần kiểm tra. Nếu cả hai dùng cùng thuật toán phức tạp hoặc cùng hàm phụ bị lỗi, chúng có thể cùng sai và không phát hiện được vấn đề.
+The reference model should be simple and independent of the implementation under test. If both share the same complex algorithm or buggy helper, they may fail identically and miss the bug.
 
-### 2.2. So sánh nhiều hơn giá trị trả về
+### 2.2. Checking More Than Return Values
 
-Sau mỗi lệnh, kiểm tra các khía cạnh có thể quan sát:
+After each command, check observable aspects:
 
-1. Kết quả trả về có bằng kết quả mô hình không?
-2. Kích thước có đúng không?
-3. Nội dung hoặc thứ tự phần tử có đúng không?
-4. Các bất biến nội bộ có được giữ không?
-5. Thao tác có ném exception đúng loại và đúng điều kiện không?
+1. Does the return value match the model?
+2. Is the size accurate?
+3. Are element contents and order accurate?
+4. Are internal invariants preserved?
+5. Does the operation throw the right exception type under the right conditions?
 
-Với stack, các bất biến cơ bản gồm:
+For a stack, core invariants include:
 
-- Kích thước không âm.
-- Kích thước bằng số node hoặc số phần tử đang lưu.
-- Nếu stack rỗng thì không có phần tử ở đỉnh.
-- Nếu stack không rỗng thì `peek()` trả phần tử cuối cùng được push mà chưa pop.
-- Pop không được làm mất hoặc nhân đôi phần tử còn lại.
+- Size is non-negative.
+- Size equals the number of stored nodes or elements.
+- If empty, there is no top element.
+- If non-empty, `peek()` returns the last pushed-and-unpopped element.
+- Popping neither drops nor duplicates remaining elements.
 
-Nếu cấu trúc không công khai nội dung, có thể kiểm tra qua API công khai, iterator, snapshot hoặc invariant checker dành riêng cho test. Tránh phụ thuộc vào chi tiết triển khai không thuộc hợp đồng nếu mục tiêu là kiểm tra hành vi bên ngoài.
+If the structure hides its contents, inspect via public APIs, iterators, snapshots, or a test-only invariant checker. Avoid coupling to non-contract implementation details when the goal is verifying external behavior.
 
-### 2.3. Oracle cho các cấu trúc khác
+### 2.3. Oracles for Other Structures
 
-| Cấu trúc cần kiểm tra | Reference model đơn giản | Thuộc tính nên so sánh |
+| Structure Under Test | Simple Reference Model | Properties to Compare |
 |---|---|---|
-| Mảng động | Python list | length, index, insert/delete, thứ tự |
+| Dynamic array | Python list | length, index, insert/delete, order |
 | Stack | Python list | LIFO, peek, empty, size |
-| Queue/deque | `collections.deque` | FIFO, hai đầu, empty, size |
+| Queue/deque | `collections.deque` | FIFO, both ends, empty, size |
 | Set | Python set | membership, add/remove, size |
 | Map/hash table | `dict` | get/put/delete, key/value, size |
-| Min-heap | list đã sort hoặc `heapq` | min, pop order, multiset |
-| BST | set/dict và danh sách khóa đã sort | search, inorder, min/max, invariant |
-| Graph | set cạnh và adjacency map | cạnh, bậc, reachability, đường đi |
-| Persistent map | dict snapshot độc lập | phiên bản cũ không đổi, nội dung từng version |
+| Min-heap | sorted list or `heapq` | min, pop order, multiset |
+| BST | set/dict and sorted key list | search, inorder, min/max, invariants |
+| Graph | edge set and adjacency map | edges, degrees, reachability, paths |
+| Persistent map | independent `dict` snapshots | old versions unchanged, per-version contents |
 
-Reference model có thể chậm hơn cấu trúc thật. Điều đó không sao: nó được dùng trong test với dữ liệu nhỏ hoặc vừa để làm oracle.
+A reference model may be slower than the real structure. That is fine: it runs in tests on small or medium data as an oracle.
 
-## 3. Thiết kế bộ sinh lệnh
+## 3. Designing a Command Generator
 
-Một bộ sinh tốt tạo được nhiều trạng thái có ý nghĩa, không chỉ chọn thao tác hoàn toàn ngẫu nhiên với xác suất bằng nhau.
+A good generator creates meaningful states rather than picking operations uniformly at random with equal probabilities.
 
-### 3.1. Định nghĩa ngôn ngữ thao tác
+### 3.1. Defining the Command Language
 
-Với stack trong bài này, mỗi lệnh thuộc một trong ba loại:
+For the stack in this lesson, each command is one of three kinds:
 
-- `push(value)`: thêm một số nguyên lên đỉnh.
-- `pop()`: lấy phần tử trên đỉnh, hoặc trả `None` nếu rỗng.
-- `peek()`: đọc phần tử trên đỉnh mà không thay đổi stack, hoặc trả `None` nếu rỗng.
+- `push(value)`: pushes an integer onto the top.
+- `pop()`: removes and returns the top element, or `None` if empty.
+- `peek()`: reads the top element without changing the stack, or `None` if empty.
 
-Một lệnh có thể được biểu diễn bằng cặp `(kind, value)`. Với lệnh không cần tham số, value được bỏ qua.
+A command can be represented as `(kind, value)`. For argument-free commands, `value` is ignored.
 
-### 3.2. Sinh lệnh có nhận biết trạng thái
+### 3.2. State-Aware Command Generation
 
-Nếu chọn `pop` quá nhiều khi stack rỗng, phần lớn chuỗi chỉ kiểm tra một nhánh empty. Bộ sinh có thể theo dõi kích thước mô hình để cân bằng thao tác:
+If `pop` is chosen too often while the stack is empty, most of the sequence just tests one empty branch. The generator can track the model's expected depth to balance commands:
 
-- Khi rỗng, ưu tiên push nhưng vẫn dành xác suất cho pop/peek rỗng.
-- Khi có phần tử, phân phối push/pop/peek để tạo nhiều chuyển trạng thái.
-- Giá trị nên có số âm, số 0, số dương, giá trị lặp và giá trị gần biên kiểu dữ liệu.
+- When empty, favor `push` while retaining some probability for empty `pop`/`peek`.
+- When non-empty, distribute `push`/`pop`/`peek` to exercise diverse transitions.
+- Values should include negative numbers, 0, positive numbers, repeated values, and values near type boundaries.
 
-Ví dụ Python (dùng cú pháp generic tích hợp của Python 3.9 trở lên):
+Python example (using built-in generic syntax from Python 3.9+):
 
 ```python
 from dataclasses import dataclass
@@ -173,37 +173,37 @@ def generate_trace(seed: int, length: int) -> list[Op]:
     return trace
 ```
 
-Biến `depth` chỉ mô tả trạng thái dự kiến theo hợp đồng, không đọc trạng thái bên trong của cấu trúc đang kiểm tra. Nhờ vậy bộ sinh có thể tạo lệnh hợp lệ và vẫn chủ động thử pop/peek khi rỗng.
+The `depth` variable tracks only the expected contract state, never inspecting internal state of the structure under test. This lets the generator produce valid sequences while still intentionally probing empty `pop`/`peek`.
 
-### 3.3. Sinh dữ liệu biên có chủ đích
+### 3.3. Intentional Boundary Data Generation
 
-Ngẫu nhiên đồng đều thường ít khi tạo đúng giá trị biên. Hãy tăng xác suất cho các trường hợp quan trọng:
+Uniform randomness rarely hits exact boundary values. Increase probability for critical cases:
 
 - `0`, `1`, `-1`.
-- Giá trị nhỏ nhất/lớn nhất của kiểu số đang dùng.
-- Khóa trùng lặp và khóa khác nhau nhưng có cùng hash.
-- Chỉ số `0`, `size - 1`, `size`, `-1`.
-- Kích thước ngay dưới, đúng tại và ngay trên ngưỡng resize.
-- Capacity là lũy thừa hai và giá trị sát ngưỡng đó.
-- Chuỗi tăng dần, giảm dần, xen kẽ lớn/nhỏ.
-- Nhiều lần push/pop liên tiếp, hoặc lặp lại cùng một thao tác.
+- Minimum/maximum values of the numeric type in use.
+- Duplicate keys and distinct keys sharing the same hash.
+- Indices `0`, `size - 1`, `size`, `-1`.
+- Sizes just below, right at, and just above resize thresholds.
+- Capacities that are powers of two and values adjacent to them.
+- Ascending, descending, and alternating large/small sequences.
+- Consecutive pushes/pops or repeating the exact same operation.
 
-Có thể trộn các mẫu được thiết kế thủ công vào trace ngẫu nhiên. Ngẫu nhiên giúp khám phá tổ hợp mới; mẫu biên đảm bảo các vùng dễ lỗi luôn được kiểm tra.
+Hand-crafted patterns can be mixed into random traces. Randomness discovers novel combinations; boundary patterns ensure fragile zones are always tested.
 
-### 3.4. State-aware không có nghĩa chỉ sinh lệnh hợp lệ
+### 3.4. State-Aware Does Not Mean Valid-Only Commands
 
-Cần kiểm tra cả hai nhóm:
+Test both groups:
 
-- **Lệnh hợp lệ theo trạng thái:** push khi có chỗ, pop khi có phần tử, truy cập chỉ số hợp lệ.
-- **Lệnh ở biên hoặc không hợp lệ:** pop khi rỗng, xóa khóa không tồn tại, truy cập chỉ số ngoài phạm vi, enqueue khi bounded queue đầy.
+- **State-valid commands:** push when space exists, pop when elements exist, access valid indices.
+- **Boundary or invalid commands:** pop when empty, delete missing keys, access out-of-range indices, enqueue into a full bounded queue.
 
-Hợp đồng phải quy định rõ nhóm thứ hai trả lỗi, trả sentinel hay ném exception. Bộ sinh chỉ có thể kiểm tra đúng nếu biết hành vi mong đợi.
+The contract must clearly state whether the second group returns an error, returns a sentinel, or throws an exception. A generator can verify correctness only when expected behavior is known.
 
-## 4. Replay và differential testing
+## 4. Replay and Differential Testing
 
-Mỗi trace cần được chạy từ một trạng thái mới để kết quả có thể lặp lại. Không tái sử dụng cấu trúc đã bị thay đổi bởi lần test trước.
+Each trace must execute from a fresh state for reproducible results. Never reuse a structure mutated by a previous test run.
 
-Ví dụ dưới đây giả định stack cần kiểm tra có các API `push`, `pop`, `peek`, `len` và iterator duyệt từ đáy lên đỉnh. Trong code, `sut` là *system under test* — cấu trúc đang được kiểm tra.
+The example below assumes the stack under test exposes `push`, `pop`, `peek`, `len`, and an iterator traversing bottom-to-top. In the code, `sut` is the *system under test*—the structure being verified.
 
 ```python
 class ReplayFailure(AssertionError):
@@ -257,26 +257,26 @@ def replay(make_stack, trace: list[Op]) -> None:
             )
 ```
 
-Sau mỗi lệnh, harness so sánh kết quả, kích thước và toàn bộ thứ tự phần tử. Nếu cấu trúc không hỗ trợ iterator, thay phép so sánh cuối bằng snapshot hoặc các truy vấn công khai đủ để kiểm tra hợp đồng.
+After each command, the harness compares the return value, size, and entire element order. If the structure lacks an iterator, replace the final check with a snapshot or sufficient public queries to verify the contract.
 
-### 4.1. Giữ dấu vết của lỗi
+### 4.1. Preserving Failure Evidence
 
-Khi một test thất bại, cần lưu:
+When a test fails, record:
 
-- Seed và phiên bản bộ sinh.
-- Toàn bộ trace theo thứ tự.
-- Chỉ số lệnh đầu tiên sai.
-- Loại lỗi: sai kết quả pop, sai size, sai contents hay exception.
-- Trạng thái trước và sau lệnh nếu có thể lấy an toàn.
-- Phiên bản code, compiler/runtime và cấu hình liên quan.
+- Seed and generator version.
+- The full ordered trace.
+- Index of the first failing command.
+- Failure kind: wrong pop result, wrong size, wrong contents, or exception.
+- Pre- and post-command states if safely obtainable.
+- Code version, compiler/runtime, and relevant configuration.
 
-Chỉ lưu seed là chưa đủ. Nếu thuật toán sinh lệnh thay đổi, cùng seed có thể tạo trace khác. Hãy lưu cả trace cụ thể để replay ổn định.
+Saving only the seed is insufficient. If the generator algorithm evolves, the same seed may produce a different trace. Save the concrete trace as well for stable replay.
 
-### 4.2. Failure signature
+### 4.2. Failure Signature
 
-Shrinker cần biết ứng viên còn tái hiện **cùng lỗi** hay không. Nếu chỉ kiểm tra “có bất kỳ exception nào”, nó có thể biến lỗi ban đầu thành một lỗi khác, ví dụ xóa mất thao tác setup rồi khiến constructor hoặc API báo lỗi.
+A shrinker must know whether a candidate still reproduces the **same bug**. Checking only "any exception occurred" can morph the original bug into a different one, e.g., deleting a setup operation so a constructor or API throws an unrelated error.
 
-Một cách đơn giản là tạo chữ ký lỗi:
+A simple approach is computing a failure signature:
 
 ```python
 def failure_signature(make_stack, trace):
@@ -289,11 +289,11 @@ def failure_signature(make_stack, trace):
     return None
 ```
 
-Chữ ký này giữ loại bất biến bị vi phạm hoặc loại exception. Với hệ thống phức tạp, có thể mở rộng chữ ký bằng mã lỗi, invariant, vị trí logic hoặc phần thông điệp ổn định. Tránh đưa chỉ số bước vào chữ ký vì chỉ số thường đổi sau khi xóa lệnh.
+This signature preserves the violated invariant kind or exception type. For complex systems, extend the signature with error codes, invariant names, logical locations, or stable message fragments. Avoid putting the step index in the signature since indices shift as commands are deleted.
 
-## 5. Tìm lỗi bằng chạy nhiều seed
+## 5. Finding Bugs Across Multiple Seeds
 
-Mỗi seed tạo một trace độc lập. Khi một trace thất bại, dừng hoặc lưu lại để shrink; không chỉ in ra “test failed”.
+Each seed produces an independent trace. When a trace fails, stop or save it for shrinking rather than merely printing "test failed".
 
 ```python
 def find_failure(make_stack, seed_count: int, length: int):
@@ -307,25 +307,25 @@ def find_failure(make_stack, seed_count: int, length: int):
     return None
 ```
 
-Khi chạy thật, có thể dùng nhiều dải seed, độ dài trace khác nhau và giới hạn thời gian. Ví dụ, chạy hàng trăm seed với trace ngắn trước để tìm lỗi phổ biến, rồi chạy một số seed với trace dài để khám phá tương tác hiếm.
+In real runs, use multiple seed ranges, varying trace lengths, and time budgets. For example, run hundreds of seeds with short traces first to catch common bugs, then run some seeds with longer traces to uncover rare interactions.
 
-Nếu không tìm thấy lỗi, điều đó chỉ có nghĩa chưa phát hiện lỗi trong tập trace đã thử. Nó không chứng minh cấu trúc dữ liệu đúng cho mọi chuỗi thao tác.
+Finding no failures means only that no bug was triggered in the tested traces. It does not prove the data structure is correct for all operation sequences.
 
-## 6. Delta debugging: rút ngắn chuỗi thao tác
+## 6. Delta Debugging: Shortening Operation Sequences
 
-Một trace thất bại có thể chứa hàng nghìn lệnh nhưng chỉ một vài lệnh là cần thiết để kích hoạt lỗi. **Delta debugging** tìm một tập con nhỏ hơn vẫn giữ điều kiện thất bại.
+A failing trace may hold thousands of commands when only a handful are needed to trigger the bug. **Delta debugging** finds a smaller subset that preserves the failure condition.
 
-Ý tưởng cơ bản:
+Core idea:
 
-1. Chia trace thành các đoạn.
-2. Thử bỏ từng đoạn và chạy lại từ trạng thái mới.
-3. Nếu lỗi mục tiêu vẫn xuất hiện, giữ trace đã rút gọn.
-4. Nếu không, tăng độ mịn của phép chia và thử các đoạn nhỏ hơn.
-5. Dừng khi không thể bỏ thêm một đoạn theo chiến lược hiện tại mà vẫn giữ lỗi.
+1. Split the trace into chunks.
+2. Try dropping each chunk and re-running from a fresh state.
+3. If the target failure still occurs, keep the shortened trace.
+4. Otherwise, increase granularity and test smaller chunks.
+5. Stop when no chunk can be dropped under the current strategy while keeping the failure.
 
-### 6.1. Thuật toán ddmin
+### 6.1. The ddmin Algorithm
 
-Hàm `same_failure(candidate)` trả True khi candidate tái hiện cùng failure signature với trace ban đầu.
+The helper `same_failure(candidate)` returns `True` when `candidate` reproduces the same failure signature as the original trace.
 
 ```text
 DDMIN(trace):
@@ -333,25 +333,25 @@ DDMIN(trace):
     granularity = 2
 
     while current is not empty:
-        chia current thành granularity đoạn gần bằng nhau
+        split current into granularity roughly equal chunks
 
-        for mỗi đoạn chunk:
-            candidate = current bỏ chunk
+        for each chunk:
+            candidate = current without chunk
 
             if same_failure(candidate):
                 current = candidate
                 granularity = max(2, granularity - 1)
-                bắt đầu vòng lặp mới
+                restart loop
 
-        nếu không bỏ được đoạn nào:
-            nếu granularity >= len(current):
-                dừng
+        if no chunk could be removed:
+            if granularity >= len(current):
+                stop
             granularity = min(len(current), 2 * granularity)
 
     return current
 ```
 
-Cài đặt Python minh họa:
+Illustrative Python implementation:
 
 ```python
 def ddmin(trace, same_failure):
@@ -382,28 +382,28 @@ def ddmin(trace, same_failure):
     return current
 ```
 
-Mỗi candidate phải được replay từ đầu bằng một instance mới. Nếu dùng lại cùng instance đã chạy candidate trước, trạng thái cũ sẽ làm kết quả shrink không còn đáng tin cậy.
+Each candidate must be replayed from scratch using a fresh instance. Reusing an instance from an earlier candidate leaves stale state that invalidates shrinking results.
 
-### 6.2. 1-minimal khác với ngắn nhất toàn cục
+### 6.2. 1-Minimal vs. Globally Shortest
 
-Một kết quả **1-minimal theo phép xóa lệnh** nghĩa là không thể bỏ riêng bất kỳ lệnh nào còn lại mà vẫn tái hiện cùng lỗi. Nó không nhất thiết là trace ngắn nhất tuyệt đối trong tất cả chuỗi có thể có.
+A **1-minimal** result under command deletion means no single remaining command can be deleted individually while still reproducing the same bug. It is not necessarily the absolute shortest trace among all possible sequences.
 
-Ví dụ, shrinker có thể tìm được trace 4 lệnh không thể xóa riêng lệnh nào, trong khi một chuỗi hoàn toàn khác chỉ cần 3 lệnh. Để tìm ngắn nhất toàn cục thường cần tìm kiếm rộng hơn và tốn nhiều lần chạy hơn.
+For example, a shrinker may yield a 4-command trace where no individual command can be removed, whereas a completely different sequence needs only 3 commands. Finding the global minimum generally requires broader search and many more runs.
 
-Kết quả còn phụ thuộc vào phép biến đổi được cho phép: nếu shrinker chỉ xóa lệnh mà không đổi giá trị, nó không thể tìm ra giá trị nhỏ hơn nhưng vẫn gây lỗi.
+The outcome also depends on allowed transformations: if the shrinker only deletes commands without modifying arguments, it cannot discover smaller argument values that still trigger the bug.
 
-## 7. Shrinking tham số và đơn giản hóa lệnh
+## 7. Shrinking Arguments and Simplifying Commands
 
-Sau khi rút số lượng lệnh, tiếp tục làm đơn giản các tham số:
+After reducing command count, simplify arguments:
 
-- Số nguyên lớn → `0`, `1`, `-1`, rồi các giá trị nhỏ dần.
-- Chỉ số → `0`, `1`, `size - 1`, `size`.
-- Chuỗi → chuỗi rỗng, một ký tự, tiền tố ngắn hơn.
-- Mảng → bỏ phần tử, giảm độ dài.
-- Khóa → giá trị nhỏ hoặc khóa được chọn để vẫn giữ collision.
-- Capacity → giá trị nhỏ hơn nhưng vẫn giữ điều kiện lỗi.
+- Large integers → `0`, `1`, `-1`, then progressively smaller magnitudes.
+- Indices → `0`, `1`, `size - 1`, `size`.
+- Strings → empty string, single character, shorter prefixes.
+- Arrays → drop elements, shrink length.
+- Keys → small values or keys chosen to preserve collisions.
+- Capacities → smaller values still preserving the failure condition.
 
-Ví dụ hàm tạo các số nguyên đơn giản hơn:
+Example function generating simpler integers:
 
 ```python
 def smaller_ints(value: int) -> list[int]:
@@ -455,11 +455,11 @@ def shrink_values(trace, same_failure):
     return current
 ```
 
-Hàm trên ưu tiên giá trị đơn giản như 0 và ±1, sau đó thử giảm độ lớn theo từng nửa. Khi một giá trị mới vẫn gây cùng lỗi, nó giữ giá trị đó và chạy ddmin lại vì một số lệnh có thể đã trở nên không cần thiết.
+This function prioritizes simple values like 0 and ±1, then tries halving magnitudes. Whenever a simpler value still reproduces the same bug, it accepts that value and re-runs `ddmin` because some commands may have become redundant.
 
-Với kiểu dữ liệu khác, cần viết shrinker phù hợp với miền giá trị và hợp đồng. Không được thay một khóa thành giá trị khác nếu điều đó phá mất điều kiện collision đang gây lỗi.
+For other data types, write shrinkers respecting value domains and contracts. Never replace a key with another value if doing so destroys the hash collision causing the failure.
 
-### 7.1. Ghép các bước thành shrinker hoàn chỉnh
+### 7.1. Combining Steps into a Complete Shrinker
 
 ```python
 def minimize_trace(make_stack, trace):
@@ -477,13 +477,13 @@ def minimize_trace(make_stack, trace):
     return current
 ```
 
-Đây là shrinker minh họa cho lệnh push/pop/peek. Với cấu trúc khác, cần thay phần đơn giản hóa tham số và giữ các quan hệ phụ thuộc giữa lệnh.
+This illustrates a shrinker for `push`/`pop`/`peek`. For other structures, adapt argument simplification and preserve inter-command dependencies.
 
-## 8. Ví dụ: rút lỗi stack còn ba lệnh
+## 8. Example: Shrinking a Stack Bug to Three Commands
 
-Giả sử một stack có lỗi: sau khi pop phần tử cuối cùng, thao tác pop tiếp theo trên stack rỗng trả lại giá trị vừa pop thay vì `None`.
+Suppose a stack has a bug: after popping the last element, a subsequent pop on the empty stack returns the previously popped value instead of `None`.
 
-Đoạn mã lỗi có chủ đích:
+Intentionally buggy code:
 
 ```python
 class BuggyStack:
@@ -499,7 +499,7 @@ class BuggyStack:
             self.last_popped = self.items.pop()
             return self.last_popped
 
-        return self.last_popped  # BUG: stack rỗng phải trả None
+        return self.last_popped  # BUG: empty stack should return None
 
     def peek(self):
         return self.items[-1] if self.items else None
@@ -511,14 +511,14 @@ class BuggyStack:
         return iter(self.items)
 ```
 
-Giả sử fuzzer tạo một trace dài, ví dụ:
+Suppose a fuzzer generates a long trace, such as:
 
 ```text
 push(41), peek(), push(-8), pop(), push(12),
 pop(), pop(), push(6), pop(), pop(), ...
 ```
 
-Sau khi shrink theo lệnh và tham số, lỗi có thể rút thành:
+After shrinking commands and arguments, the failure can condense to:
 
 ```text
 1. push(0)
@@ -526,283 +526,283 @@ Sau khi shrink theo lệnh và tham số, lỗi có thể rút thành:
 3. pop()
 ```
 
-Diễn biến:
+Execution trace:
 
-| Bước | Lệnh | Kết quả mong đợi | Kết quả lỗi |
+| Step | Command | Expected Result | Buggy Result |
 |---:|---|---|---|
-| 1 | `push(0)` | Stack chứa [0] | Stack chứa [0] |
-| 2 | `pop()` | Trả 0, stack rỗng | Trả 0, stack rỗng |
-| 3 | `pop()` | Trả None | Trả lại 0 |
+| 1 | `push(0)` | Stack contains [0] | Stack contains [0] |
+| 2 | `pop()` | Returns 0, stack empty | Returns 0, stack empty |
+| 3 | `pop()` | Returns None | Returns 0 again |
 
-Không thể xóa riêng bất kỳ lệnh nào trong trace ba lệnh này mà vẫn kích hoạt lỗi stale-value:
+No single command in this three-command trace can be deleted while still triggering the stale-value bug:
 
-- Bỏ `push(0)`: chưa có giá trị cũ để trả lại.
-- Bỏ lần `pop()` thứ nhất: phần tử vẫn còn trong stack khi pop cuối.
-- Bỏ lần `pop()` thứ hai: không có thao tác đọc stack rỗng.
+- Drop `push(0)`: no prior value exists to be returned again.
+- Drop the first `pop()`: the element remains in the stack on the last pop.
+- Drop the second `pop()`: no operation reads the empty stack.
 
-Đây là ví dụ **1-minimal theo phép xóa lệnh**. Giá trị 41, -8 hay 12 ban đầu không quan trọng; shrinker đưa nó về 0 để loại bỏ chi tiết không cần thiết.
+This is an example of **1-minimal under command deletion**. The original 41, -8, or 12 values do not matter; the shrinker reduces them to 0 to strip away irrelevant details.
 
-Một regression test sau khi sửa lỗi nên giữ nguyên trace nhỏ này. Fuzzer tìm ra lỗi; test hồi quy đảm bảo lỗi không quay lại trong những lần thay đổi code sau.
+A regression test added after fixing the bug should retain this small trace. The fuzzer discovered the bug; the regression test ensures it never returns in future code changes.
 
-## 9. Giữ lỗi tái lập và tránh shrink sai
+## 9. Keeping Bugs Reproducible and Avoiding Bad Shrinks
 
-Shrinking chỉ hữu ích khi mỗi candidate được kiểm tra trong điều kiện có thể tái lập.
+Shrinking only works when every candidate is evaluated under reproducible conditions.
 
-### 9.1. Luôn reset trạng thái
+### 9.1. Always Reset State
 
-Mỗi candidate cần bắt đầu từ trạng thái ban đầu giống nhau. Không chạy candidate sau trên instance đã bị candidate trước thay đổi. Nếu cấu trúc phụ thuộc seed khởi tạo, hãy lưu seed khởi tạo riêng.
+Each candidate must start from the exact same initial state. Never run a subsequent candidate on an instance modified by an earlier candidate. If the structure depends on an initialization seed, record that seed separately.
 
-### 9.2. Giữ đúng failure signature
+### 9.2. Preserve the Exact Failure Signature
 
-Nếu lỗi ban đầu là `pop-result`, không nên chấp nhận candidate chỉ vì nó gây `IndexError` ở một lệnh khác. Giữ loại lỗi hoặc invariant bị vi phạm giúp shrinker không biến mất mục tiêu.
+If the original bug is `pop-result`, do not accept a candidate merely because it triggers `IndexError` on a different command. Preserving the violated invariant or error kind keeps the shrinker focused on the same target.
 
-### 9.3. Tôn trọng tiền điều kiện và phụ thuộc
+### 9.3. Respect Preconditions and Dependencies
 
-Một số lệnh chỉ hợp lệ sau lệnh setup. Ví dụ, `delete(key)` có thể cần `put(key, value)` trước đó để kiểm tra đường xóa khóa tồn tại. Xóa tùy ý lệnh setup có thể biến test thành lỗi tiền điều kiện khác.
+Some commands are valid only after setup commands. For instance, `delete(key)` may require a prior `put(key, value)` to test the existing-key deletion path. Arbitrarily deleting setup commands can turn the test into a different precondition error.
 
-Có thể xử lý bằng:
+Handle this by:
 
-- Sinh lệnh có precondition rõ.
-- Dùng shrinker biết quan hệ phụ thuộc.
-- Kiểm tra candidate có còn hợp lệ theo kịch bản ban đầu không.
-- Cho phép lệnh invalid nhưng giữ nguyên loại kết quả lỗi cần kiểm tra.
+- Generating commands with explicit preconditions.
+- Using dependency-aware shrinkers.
+- Checking whether candidates remain valid for the target scenario.
+- Allowing invalid commands while preserving the specific failure kind under test.
 
-### 9.4. Lỗi không xác định
+### 9.4. Non-Deterministic Failures
 
-Một lỗi phụ thuộc race, timing hoặc thread scheduling có thể biến mất khi shrinker chạy lại. Khi đó cần ghi cả lịch xen kẽ hoặc các điểm yield, không chỉ danh sách lệnh logic.
+Bugs depending on races, timing, or thread scheduling may vanish when the shrinker re-runs. In those cases, record schedules or yield points, not just logical command lists.
 
-Nếu lỗi không tái hiện ổn định, có thể:
+If a failure does not reproduce reliably, you can:
 
-- Chạy lại nhiều lần mỗi candidate.
-- Dùng scheduler điều khiển được hoặc systematic concurrency testing.
-- Ghi lại event log có timestamp/sequence number.
-- Thu hẹp điều kiện chạy, số luồng và workload.
-- Phân biệt lỗi xác suất thấp với lỗi đã được xác nhận.
+- Re-run each candidate multiple times.
+- Use a controlled scheduler or systematic concurrency testing.
+- Record an event log with timestamps/sequence numbers.
+- Narrow execution conditions, thread counts, and workloads.
+- Distinguish low-probability failures from confirmed fixes.
 
-Không nên tuyên bố một candidate đã loại bỏ lỗi chỉ vì một lần chạy không thất bại.
+Never claim a candidate eliminated a bug just because a single run passed.
 
-## 10. Mở rộng cho các cấu trúc dữ liệu khác
+## 10. Extending to Other Data Structures
 
-Mỗi cấu trúc cần một ngôn ngữ lệnh, mô hình tham chiếu và bộ sinh có hiểu biết về trạng thái.
+Each structure requires a command language, a reference model, and a state-aware generator.
 
-### 10.1. Mảng động
+### 10.1. Dynamic Array
 
-Lệnh: `append`, `insert(index, value)`, `delete(index)`, `get(index)`, `set(index, value)`.
+Commands: `append`, `insert(index, value)`, `delete(index)`, `get(index)`, `set(index, value)`.
 
-Reference model là list. Kiểm tra size, thứ tự phần tử, index hợp lệ, hành vi ở biên và các lần đi qua capacity. Shrinker nên thử chỉ số 0, cuối mảng, ngay ngoài biên và các giá trị nhỏ.
+The reference model is a list. Check size, element order, valid indices, boundary behavior, and capacity crossings. Shrinkers should try index 0, end of array, just out of bounds, and small values.
 
-### 10.2. Queue và deque
+### 10.2. Queue and Deque
 
-Lệnh: `enqueue`, `dequeue`, `push_front`, `push_back`, `pop_front`, `pop_back`.
+Commands: `enqueue`, `dequeue`, `push_front`, `push_back`, `pop_front`, `pop_back`.
 
-Reference model là deque. Tập trung vào empty/full, xen kẽ hai đầu, wraparound của ring buffer, capacity nhỏ và chuỗi đưa head/tail qua cuối mảng.
+The reference model is `deque`. Focus on empty/full, alternating both ends, ring-buffer wraparound, small capacities, and sequences driving `head`/`tail` past the array end.
 
-### 10.3. Hash table và map
+### 10.3. Hash Table and Map
 
-Lệnh: `put`, `get`, `delete`, `contains`, `clear`.
+Commands: `put`, `get`, `delete`, `contains`, `clear`.
 
-Reference model là dict. Sinh khóa trùng, xóa khóa không tồn tại, cập nhật value, khóa có hash collision, load factor gần ngưỡng resize và chuỗi insert/delete khiến tombstone tích lũy.
+The reference model is `dict`. Generate duplicate keys, delete missing keys, update values, colliding keys, load factors near resize thresholds, and insert/delete sequences accumulating tombstones.
 
-Ngoài kết quả API, kiểm tra số phần tử, mỗi key chỉ xuất hiện một lần và mọi key còn lưu đều tìm thấy được. Nếu cần kiểm tra collision, dùng kiểu key có hash được kiểm soát.
+Beyond API outcomes, check element count, key uniqueness, and reachability of all live keys. To test collisions, use key types with controlled hashes.
 
-### 10.4. Cây tìm kiếm và cây cân bằng
+### 10.4. Search Trees and Balanced Trees
 
-Lệnh: `insert`, `delete`, `find`, `min`, `max`, `range`.
+Commands: `insert`, `delete`, `find`, `min`, `max`, `range`.
 
-Reference model có thể là set hoặc dict; tạo danh sách khóa đã sort để so với inorder traversal. Kiểm tra thứ tự BST, parent pointer, chiều cao, balance factor hoặc màu theo loại cây.
+The reference model can be a set or dict, producing a sorted key list to compare against inorder traversal. Check BST ordering, parent pointers, height, balance factors, or colors depending on tree type.
 
-Sinh chuỗi khóa tăng dần, giảm dần, xen kẽ min/max, duplicate và xóa root/leaf/node có hai con. Shrinker nên giữ lại các quan hệ cha-con cần thiết để tái hiện lỗi rotation hoặc rebalance.
+Generate ascending, descending, alternating min/max, duplicate sequences, and root/leaf/two-child deletions. Shrinkers should preserve parent-child relationships needed to reproduce rotation or rebalancing bugs.
 
-### 10.5. Heap và priority queue
+### 10.5. Heaps and Priority Queues
 
-Lệnh: `push`, `peek_min`, `pop_min`, `replace`, `clear`.
+Commands: `push`, `peek_min`, `pop_min`, `replace`, `clear`.
 
-Reference model có thể là list đã sort hoặc `heapq`. Kiểm tra phần tử nhỏ nhất, multiset phần tử, thứ tự pop và bất biến heap giữa parent-child.
+The reference model can be a sorted list or `heapq`. Check minimum element, element multiset, pop order, and parent-child heap invariants.
 
-Sinh nhiều khóa trùng, số âm, chuỗi push rồi pop xen kẽ và các dãy đã tăng/giảm.
+Generate many duplicate keys, negative values, interleaved push/pop sequences, and sorted/reverse-sorted inputs.
 
-### 10.6. Đồ thị
+### 10.6. Graphs
 
-Lệnh: `add_vertex`, `remove_vertex`, `add_edge`, `remove_edge`, `neighbors`, `reachable`.
+Commands: `add_vertex`, `remove_vertex`, `add_edge`, `remove_edge`, `neighbors`, `reachable`.
 
-Reference model có thể là tập đỉnh và tập cạnh. Kiểm tra tính đối xứng nếu đồ thị vô hướng, không có cạnh tới đỉnh đã xóa, bậc đỉnh, reachability và kết quả BFS/DFS.
+The reference model can be a vertex set and edge set. Check symmetry for undirected graphs, absence of edges to deleted vertices, degrees, reachability, and BFS/DFS outputs.
 
-Sinh self-loop, cạnh trùng, đỉnh cô lập, thành phần liên thông, chu trình và cạnh nối tới đỉnh không tồn tại theo hợp đồng.
+Generate self-loops, duplicate edges, isolated vertices, connected components, cycles, and edges to non-existent vertices per contract.
 
-### 10.7. Cấu trúc persistent và phiên bản
+### 10.7. Persistent and Versioned Structures
 
-Lệnh cần mang cả version: `set(version, key, value)`, `get(version, key)`, `delete(version, key)`, `fork(version)`.
+Commands must carry versions: `set(version, key, value)`, `get(version, key)`, `delete(version, key)`, `fork(version)`.
 
-Reference model là các bản dict snapshot độc lập. Kiểm tra cập nhật phiên bản mới không làm thay đổi phiên bản cũ, các nhánh không rò trạng thái và mọi truy vấn dùng đúng version.
+The reference model is independent `dict` snapshots. Verify updating a new version does not alter old versions, branches do not leak state, and queries target the right version.
 
-Shrinker phải giữ các lệnh tạo version mà lệnh sau còn tham chiếu; có thể đổi tên version và loại bỏ nhánh không liên quan.
+Shrinkers must preserve commands creating versions referenced by later commands; version names can be renamed and unrelated branches removed.
 
-## 11. Sinh lịch xen kẽ cho cấu trúc đồng thời
+## 11. Generating Interleavings for Concurrent Structures
 
-Với cấu trúc concurrent, chỉ sinh một danh sách thao tác tuần tự chưa đủ. Cần tạo nhiều luồng và lịch thực thi (*schedule*) để kiểm tra các interleaving khác nhau.
+For concurrent structures, generating a single sequential list of operations is not enough. You need multiple threads and execution schedules to test different interleavings.
 
-Ví dụ, hai luồng cùng thao tác trên queue:
+For example, two threads operating on a queue:
 
 ```text
 Thread A: enqueue(1) -------- dequeue()
 Thread B:          enqueue(2) -------- dequeue()
 
-Scheduler có thể xen kẽ từng bước nội bộ của các thao tác,
-không chỉ đổi thứ tự hai lời gọi hoàn chỉnh.
+The scheduler can interleave internal steps of operations,
+not merely reorder two complete calls.
 ```
 
-Một cách kiểm thử có kiểm soát:
+A controlled testing approach:
 
-1. Tạo lệnh cho từng thread.
-2. Chèn điểm yield ở các bước nhạy cảm: sau atomic load, trước CAS, sau khi đọc con trỏ và trước khi công bố node.
-3. Dùng seed hoặc scheduler điều khiển để chọn thread tiếp tục.
-4. Ghi lại invocation/response và lịch bước thực thi.
-5. Kiểm tra lịch sử có linearizable theo mô hình tuần tự hay không.
-6. Shrink cả lệnh lẫn schedule, giữ nguyên các ràng buộc nhân quả.
+1. Generate commands per thread.
+2. Insert yield points at sensitive steps: after atomic loads, before CAS, after reading pointers, and before publishing nodes.
+3. Use a seed or controlled scheduler to choose which thread runs next.
+4. Record invocations/responses and the execution step schedule.
+5. Check whether the history is linearizable against a sequential model.
+6. Shrink both commands and the schedule while preserving causal constraints.
 
-Đối với lock-free, cần thử trường hợp một thread bị dừng ngay sau khi đọc trạng thái trước CAS. Với lock-based structure, thử dừng thread khi đang giữ mutex. Với wait-free, kiểm tra cận bước của mỗi thao tác theo giả định scheduler và nền tảng.
+For lock-free structures, test pausing a thread right after reading state before CAS. For lock-based structures, test pausing a thread while holding a mutex. For wait-free structures, verify per-operation step bounds under scheduler and platform assumptions.
 
-Concurrency shrinking khó hơn shrinking trace tuần tự vì xóa một bước có thể phá quan hệ happens-before hoặc làm lịch không còn hợp lệ. Cần shrink schedule có hiểu biết về event pair, lock ownership, atomic event và quan hệ phụ thuộc.
+Concurrency shrinking is harder than sequential trace shrinking because deleting a step can break happens-before relations or yield an invalid schedule. Shrink schedules with awareness of event pairs, lock ownership, atomic events, and dependencies.
 
-## 12. Chiến lược chạy test hiệu quả
+## 12. Effective Test Execution Strategies
 
-Fuzzing có thể tạo hàng triệu lệnh nhưng vẫn bỏ sót một nhánh nếu generator không biết trạng thái hoặc không ưu tiên biên. Chất lượng test phụ thuộc thiết kế generator và oracle.
+Fuzzing can generate millions of commands yet miss a branch if the generator lacks state awareness or boundary bias. Test quality hinges on generator and oracle design.
 
-### 12.1. Kết hợp nhiều nguồn đầu vào
+### 12.1. Combining Multiple Input Sources
 
-- Ví dụ cố định cho các trường hợp cơ bản.
-- Property-based random trace cho tổ hợp rộng.
-- Seed lưu từ các lần chạy trước để tái hiện lỗi.
-- Regression corpus gồm mọi trace nhỏ từng phát hiện bug.
-- Boundary corpus cho capacity, index, duplicate và empty/full.
-- Mutation từ trace đã biết tốt bằng cách chèn, xóa hoặc đổi lệnh.
+- Fixed examples for core scenarios.
+- Property-based random traces for broad combinations.
+- Saved seeds from previous runs to reproduce regressions.
+- A regression corpus holding every minimal trace that ever exposed a bug.
+- A boundary corpus for capacity, indices, duplicates, and empty/full.
+- Mutations of known-good traces by inserting, deleting, or altering commands.
 
-### 12.2. Theo dõi coverage
+### 12.2. Tracking Coverage
 
-Ngoài line/branch coverage, stateful test nên theo dõi:
+Beyond line/branch coverage, stateful tests should track:
 
-- Các loại lệnh đã chạy.
-- Cặp chuyển trạng thái, ví dụ empty → one element → empty.
-- Mức kích thước nhỏ nhất/lớn nhất đạt được.
-- Số lần resize, rehash, rotation hoặc wraparound.
-- Tỷ lệ lệnh invalid và valid.
-- Số lần gặp collision, duplicate, root deletion hoặc empty/full.
+- Command kinds executed.
+- State transition pairs, e.g., `empty → one element → empty`.
+- Minimum/maximum sizes reached.
+- Counts of resizes, rehashes, rotations, or wraparounds.
+- Ratios of invalid vs. valid commands.
+- Counts of collisions, duplicates, root deletions, or empty/full states.
 
-Coverage giúp biết generator đang khám phá vùng nào. Nó không chứng minh tính đúng đắn, nhưng chỉ ra lỗ hổng trong chiến lược sinh lệnh.
+Coverage reveals which regions the generator is exploring. It does not prove correctness, but it highlights blind spots in command generation.
 
-### 12.3. Quản lý chi phí
+### 12.3. Managing Cost
 
-Nếu mỗi trace có k lệnh, một lần replay cần chạy lại tối đa k thao tác. Shrinking thử nhiều candidate nên tổng chi phí có thể lớn hơn nhiều lần fuzzing ban đầu.
+If each trace has k commands, one replay runs up to k operations. Shrinking evaluates many candidates, so total cost can be many times the initial fuzzing run.
 
-Một số cách giảm chi phí:
+Ways to reduce cost:
 
-- Dùng trace ngắn ở vòng nhanh và trace dài ở vòng chạy nền.
-- Dừng ngay tại lỗi đầu tiên để giữ failure index.
-- Cache kết quả cho candidate đã kiểm tra.
-- Shrink theo chunk trước, rồi mới shrink tham số.
-- Đặt giới hạn thời gian hoặc số lần replay.
-- Lưu corpus và chỉ chạy lại trace mới hoặc trace từng gây lỗi.
+- Use short traces in fast feedback loops and long traces in background runs.
+- Stop immediately at the first failure to preserve the failure index.
+- Cache results for already-tested candidates.
+- Shrink by chunks first, then shrink arguments.
+- Set timeouts or replay caps.
+- Maintain a corpus and re-run only new traces or known failing traces quickly.
 
-Không nên tối ưu shrinker bằng cách bỏ kiểm tra oracle hoặc tái sử dụng trạng thái giữa các candidate; điều đó có thể làm kết quả sai.
+Never optimize a shrinker by skipping oracle checks or reusing state across candidates; that invalidates results.
 
-## 13. Quy trình từ lỗi ngẫu nhiên đến regression test
+## 13. Workflow from Random Failure to Regression Test
 
-Một quy trình thực hành có thể áp dụng cho mọi cấu trúc:
+A practical workflow applicable to any structure:
 
-1. Viết hợp đồng thao tác và bất biến.
-2. Chọn reference model độc lập.
-3. Xây dựng generator có nhận biết trạng thái và giá trị biên.
-4. Chạy trace với seed có thể tái lập.
-5. Dừng ở sai khác đầu tiên và lưu failure signature.
-6. Shrink số lệnh bằng delta debugging.
-7. Shrink giá trị, chỉ số và tham số.
-8. Replay trace nhỏ trên bản build mới để xác nhận.
-9. Chuyển trace tối thiểu thành regression test cố định.
-10. Giữ seed/trace trong corpus cho các lần chạy tương lai.
+1. Write operation contracts and invariants.
+2. Choose an independent reference model.
+3. Build a state-aware, boundary-biased generator.
+4. Run traces with reproducible seeds.
+5. Stop at the first discrepancy and save the failure signature.
+6. Shrink command count via delta debugging.
+7. Shrink values, indices, and arguments.
+8. Replay the minimal trace on the updated build to confirm.
+9. Convert the minimal trace into a permanent regression test.
+10. Keep seeds/traces in a corpus for future runs.
 
-Báo cáo lỗi nên có command sequence, seed, expected/actual, bước sai đầu tiên, cấu hình và phiên bản code. Một trace nhỏ thường hữu ích hơn một log hàng nghìn dòng vì nó chỉ ra quan hệ thao tác cần thiết để gây lỗi.
+Bug reports should include the command sequence, seed, expected/actual values, first failing step, configuration, and code version. A minimal trace is far more valuable than a thousand-line log because it isolates the exact operation relationship needed to trigger the bug.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhầm lẫn | Điều cần hiểu |
+| Misconception | Reality |
 |---|---|
-| Random test thay thế unit test | Giữ unit test cho trường hợp cốt lõi; random test khám phá tổ hợp |
-| Seed là đủ để tái hiện | Lưu cả trace vì generator có thể thay đổi |
-| Chỉ so sánh giá trị trả về | Cần kiểm tra size, contents và invariant sau mỗi lệnh |
-| Reference model phải nhanh | Model có thể chậm miễn đơn giản và đáng tin |
-| Xóa được một đoạn là trace ngắn nhất | Thường chỉ đạt 1-minimal theo phép biến đổi đã thử |
-| Bất kỳ lỗi nào cũng là cùng một lỗi | Shrinker phải giữ failure signature mục tiêu |
-| Xóa lệnh tùy ý luôn an toàn | Lệnh có thể phụ thuộc trạng thái hoặc setup trước đó |
-| Không tìm thấy lỗi nghĩa là cấu trúc đúng | Chỉ có nghĩa tập test hiện tại chưa phát hiện lỗi |
-| Stress test chứng minh lock-free/wait-free | Progress guarantee cần lập luận; test chỉ hỗ trợ phát hiện lỗi |
-| Shrinker concurrency chỉ cần xóa event | Phải giữ invocation/response và quan hệ nhân quả của schedule |
+| Random tests replace unit tests | Keep unit tests for core cases; random tests explore combinations |
+| Saving the seed alone suffices to reproduce | Save the trace too because generators can change |
+| Only return values need comparison | Check size, contents, and invariants after every command |
+| Reference models must be fast | Models can be slow as long as they are simple and trustworthy |
+| Removing one chunk yields the shortest trace | Usually achieves only 1-minimal under tried transformations |
+| Any failure counts as the same bug | Shrinkers must preserve the target failure signature |
+| Deleting any command is always safe | Commands may depend on prior state or setup |
+| No bugs found means the structure is correct | It only means the current tests found no bugs |
+| Stress tests prove lock-free/wait-free progress | Progress guarantees require reasoning; tests only aid bug hunting |
+| Concurrency shrinking just deletes events | Must preserve invocation/response pairs and schedule causality |
 
-## 15. Bài tập tự luyện và gợi ý
+## 15. Practice Exercises and Hints
 
-**Bài 1 — Reference model.** Vì sao nên dùng list làm oracle cho stack thay vì dùng một stack khác có cùng cách cài đặt?
+**Exercise 1 — Reference Model.** Why use a list as an oracle for a stack instead of another stack with the same implementation?
 
-*Gợi ý:* Model đơn giản và độc lập giúp tránh hai triển khai cùng mắc một lỗi thuật toán.
+*Hint:* A simple, independent model prevents two implementations from sharing the same algorithmic bug.
 
-**Bài 2 — Stateful test.** Vì sao `push(5)`, `pop()` chưa đủ kiểm tra lỗi pop trên stack rỗng?
+**Exercise 2 — Stateful Test.** Why are `push(5)`, `pop()` insufficient to test popping an empty stack?
 
-*Gợi ý:* Cần thêm một pop sau khi stack đã trở về rỗng.
+*Hint:* You need another `pop` after the stack has returned to empty.
 
-**Bài 3 — State-aware generator.** Khi stack rỗng, generator nên thay đổi xác suất các lệnh như thế nào?
+**Exercise 3 — State-Aware Generator.** When a stack is empty, how should the generator adjust command probabilities?
 
-*Gợi ý:* Tăng xác suất push nhưng vẫn giữ pop/peek để kiểm tra hợp đồng empty.
+*Hint:** Increase `push` probability while keeping some `pop`/`peek` probability to test the empty contract.
 
-**Bài 4 — Boundary values.** Nêu bốn nhóm giá trị nên được ưu tiên trong random test.
+**Exercise 4 — Boundary Values.** Name four value groups to prioritize in random tests.
 
-*Gợi ý:* `0`, `±1`, giá trị cực trị kiểu số, duplicate và chỉ số sát biên là các lựa chọn tốt.
+*Hint:* `0`, `±1`, type extremes, duplicates, and boundary indices are strong choices.
 
-**Bài 5 — Differential testing.** Nếu SUT trả đúng kết quả pop nhưng size sai, harness có phát hiện không?
+**Exercise 5 — Differential Testing.** If the SUT returns the right `pop` value yet has the wrong `size`, will the harness catch it?
 
-*Gợi ý:* Có, nếu kiểm tra size sau mỗi lệnh.
+*Hint:* Yes, if it checks `size` after every command.
 
-**Bài 6 — Seed.** Vì sao cần lưu trace ngoài seed?
+**Exercise 6 — Seed.** Why save the trace in addition to the seed?
 
-*Gợi ý:* Thay đổi generator có thể khiến cùng seed tạo ra chuỗi lệnh khác.
+*Hint:* Changes to the generator can cause the same seed to emit a different command sequence.
 
-**Bài 7 — Failure signature.** Vì sao không nên chấp nhận mọi exception khi shrink một lỗi sai kết quả?
+**Exercise 7 — Failure Signature.** Why not accept any exception when shrinking a wrong-result bug?
 
-*Gợi ý:* Candidate có thể tạo ra lỗi mới không liên quan; giữ loại invariant hoặc exception ban đầu.
+*Hint:* A candidate might trigger an unrelated new error; preserve the original invariant violation or exception type.
 
-**Bài 8 — Delta debugging.** ddmin làm gì khi bỏ một chunk mà lỗi vẫn còn?
+**Exercise 8 — Delta Debugging.** What does `ddmin` do when removing a chunk still reproduces the failure?
 
-*Gợi ý:* Giữ candidate ngắn hơn và tiếp tục thử trên trace đã giảm.
+*Hint:* Keeps the shorter candidate and continues shrinking on the reduced trace.
 
-**Bài 9 — 1-minimal.** Một trace 1-minimal có chắc là trace ngắn nhất toàn cục không?
+**Exercise 9 — 1-Minimal.** Is a 1-minimal trace guaranteed to be globally shortest?
 
-*Gợi ý:* Không; nó chỉ không thể bỏ riêng một lệnh theo phép xóa đang dùng.
+*Hint:* No; it only means no single command can be deleted under the current deletion rule.
 
-**Bài 10 — Shrinking tham số.** Vì sao giá trị 0 thường là ứng viên shrink hữu ích?
+**Exercise 10 — Argument Shrinking.** Why is `0` often a useful shrink candidate?
 
-*Gợi ý:* Nó đơn giản, dễ đọc và thường giữ được lỗi không phụ thuộc độ lớn giá trị.
+*Hint:* It is simple, readable, and usually preserves bugs independent of value magnitude.
 
-**Bài 11 — Precondition.** Shrinker xóa `push(7)` khỏi trước `pop()` và nhận ra lỗi mới do pop rỗng. Cần xử lý thế nào?
+**Exercise 11 — Preconditions.** The shrinker removes `push(7)` before `pop()` and hits a new empty-pop error. How should this be handled?
 
-*Gợi ý:* Giữ failure signature ban đầu hoặc ràng buộc candidate theo precondition của kịch bản.
+*Hint:* Preserve the original failure signature or constrain candidates to scenario preconditions.
 
-**Bài 12 — Hash table.** Nên sinh những loại khóa nào để kiểm tra collision và delete?
+**Exercise 12 — Hash Table.** What kinds of keys should be generated to test collisions and deletions?
 
-*Gợi ý:* Khóa trùng, khóa khác nhau cùng hash, xóa khóa ở giữa probe cluster và chèn lại.
+*Hint:* Duplicate keys, distinct keys sharing a hash, deleting keys mid-probe-cluster, and re-inserting.
 
-**Bài 13 — Cây cân bằng.** Những dãy khóa nào dễ làm lộ lỗi rotation/rebalance?
+**Exercise 13 — Balanced Trees.** Which key sequences expose rotation/rebalance bugs easily?
 
-*Gợi ý:* Tăng dần, giảm dần, xen kẽ min/max, duplicate và xóa root hoặc node hai con.
+*Hint:* Ascending, descending, alternating min/max, duplicates, and deleting roots or two-child nodes.
 
-**Bài 14 — Graph.** Reference model đơn giản nào có thể dùng cho đồ thị vô hướng?
+**Exercise 14 — Graph.** What simple reference model works for an undirected graph?
 
-*Gợi ý:* Tập đỉnh và tập cạnh chuẩn hóa cặp đầu mút; kiểm tra tính đối xứng adjacency.
+*Hint:* A vertex set and a canonicalized edge-pair set; also verify adjacency symmetry.
 
-**Bài 15 — Concurrent schedule.** Vì sao chỉ random thứ tự lời gọi không đủ để kiểm tra lock-free stack?
+**Exercise 15 — Concurrent Schedule.** Why is randomizing call order alone insufficient to test a lock-free stack?
 
-*Gợi ý:* Lỗi có thể xuất hiện giữa các bước nội bộ như load, đọc next và CAS; cần kiểm soát interleaving.
+*Hint:* Bugs can appear between internal steps like loads, reading `next`, and CAS; interleavings must be controlled.
 
-**Bài 16 — Regression.** Sau khi shrink được lỗi còn ba lệnh, nên làm gì với trace đó?
+**Exercise 16 — Regression.** After shrinking a bug down to three commands, what should be done with that trace?
 
-*Gợi ý:* Chuyển thành regression test cố định và giữ trong corpus.
+*Hint:* Turn it into a permanent regression test and keep it in the corpus.
 
 ---
 
-**Điểm cần nắm:** Sinh chuỗi thao tác kiểm tra cấu trúc dữ liệu qua nhiều trạng thái thay đổi. Reference model cung cấp kết quả mong đợi; generator có nhận biết trạng thái và ưu tiên giá trị biên giúp khám phá nhiều đường đi. Khi lỗi xuất hiện, lưu seed, trace và failure signature rồi dùng delta debugging để xóa các đoạn không cần thiết, tiếp tục shrink tham số. Kết quả 1-minimal không nhất thiết ngắn nhất toàn cục, nhưng thường đủ nhỏ để hiểu và tái hiện lỗi. Chuyển trace tối thiểu thành regression test để ngăn lỗi quay lại; với cấu trúc đồng thời, phải ghi và shrink cả lịch xen kẽ cùng quan hệ nhân quả.
+**Key Takeaways:** Operation-sequence generation tests data structures across changing states. Reference models supply expected outcomes; state-aware, boundary-biased generators explore many paths. When a failure occurs, save the seed, trace, and failure signature, then use delta debugging to drop unnecessary chunks and shrink arguments. A 1-minimal result may not be globally shortest, yet is usually compact enough to understand and reproduce. Convert minimal traces into regression tests to stop bugs from returning; for concurrent structures, also record and shrink interleaving schedules and causal relations.

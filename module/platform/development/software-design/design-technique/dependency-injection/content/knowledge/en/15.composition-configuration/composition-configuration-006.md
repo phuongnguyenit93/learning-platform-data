@@ -1,36 +1,36 @@
-# Bảo vệ thông tin bí mật trong đối tượng cấu hình và thông báo lỗi
+# Protecting Secrets in Configuration Objects and Error Messages
 
-## 1. Vì sao cấu hình lắp ghép là một ranh giới bảo mật?
+## 1. Why Is Composition Configuration a Security Boundary?
 
-Trong **Dependency Injection (DI)**, lớp nghiệp vụ nhận các cộng tác viên qua constructor, còn **composition root** lựa chọn, tạo và lắp ghép chúng. Đây là một cách thực hiện **Inversion of Control (IoC)**: mã nghiệp vụ không phải tự đọc biến môi trường, tải secret, khởi tạo client hay chọn adapter hạ tầng.
+In **Dependency Injection (DI)**, business classes receive collaborators through constructors, while the **composition root** selects, creates, and wires them together. This is one way of applying **Inversion of Control (IoC)**: business code does not read environment variables, load secrets, instantiate clients, or select infrastructure adapters on its own.
 
-Nhưng chuyển việc cấu hình ra composition root **không tự động làm thông tin bí mật an toàn**. Trong lúc xây dựng object graph, ứng dụng có thể xử lý API key, access token, mật khẩu database, client secret hoặc khóa ký. Những giá trị đó dễ đi vào:
+Moving configuration out to the composition root, however, **does not automatically make secrets safe**. While building the object graph, the application may handle API keys, access tokens, database passwords, client secrets, or signing keys. Those values easily slip into:
 
-- Chuỗi `toString()` của một đối tượng cấu hình;
-- Thông báo exception khi parse URI, kết nối hoặc xác thực thất bại;
-- Log khởi động in toàn bộ biến môi trường, thuộc tính cấu hình hoặc HTTP headers;
-- Dữ liệu tracing, metric labels, audit events và thông báo lỗi trả cho người dùng;
-- Heap dump, crash report, bản ghi debug hoặc bản sao đối tượng sống quá lâu.
+- The `toString()` output of a configuration object;
+- Exception messages when URI parsing, connection, or authentication fails;
+- Startup logs printing all environment variables, configuration properties, or HTTP headers;
+- Tracing data, metric labels, audit events, and error messages returned to users;
+- Heap dumps, crash reports, debug logs, or copies of objects that live too long.
 
-**Mục tiêu bài học:** lắp ghép dependency theo cách vẫn giữ thông tin cấu hình đủ rõ để kiểm tra, nhưng không để bí mật vô tình xuất hiện trong log, exception hoặc object graph không cần biết chúng.
+**Lesson goal:** assemble dependencies in a way that keeps configuration inspectable enough to verify, without letting secrets accidentally appear in logs, exceptions, or object graphs that do not need to know them.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt cấu hình thông thường với **secret** và xác định nơi nào được phép tiếp xúc với secret.
-2. Thiết kế đối tượng cấu hình không tự lộ secret qua `toString()`, phép nối chuỗi hoặc exception.
-3. Xử lý lỗi cấu hình theo **mã lỗi ổn định và thông điệp an toàn**, không phản chiếu giá trị đầu vào có thể chứa secret.
-4. Viết composition root Java thuần để tạo secret, inject adapter và quản lý vòng đời của secret.
-5. Kiểm thử các đường gây lộ phổ biến và nhận ra giới hạn của `char[]`, redaction, DI container và cơ chế cấp phát tài nguyên.
+1. Distinguish ordinary configuration from **secrets** and identify where contact with secrets is permitted.
+2. Design configuration objects that do not expose secrets via `toString()`, string concatenation, or exceptions.
+3. Handle configuration errors using **stable error codes and safe messages**, without echoing input values that may contain secrets.
+4. Write a plain Java composition root to create secrets, inject adapters, and manage secret lifecycles.
+5. Test common leak vectors and recognize the limitations of `char[]`, redaction, DI containers, and resource allocation mechanisms.
 
-## 2. Mô hình rủi ro: secret đi qua đâu?
+## 2. Threat Model: Where Do Secrets Flow?
 
-Giả sử ứng dụng thanh toán cần `PaymentGateway`. Cấu hình gồm endpoint HTTPS, thời gian chờ và một API token.
+Suppose a payment application needs a `PaymentGateway`. Its configuration includes an HTTPS endpoint, a timeout, and an API token.
 
 ```text
-Nguồn cấu hình                         Composition root
+Configuration source                   Composition root
 (configuration/secret manager)               |
-          |                                  | kiểm tra, chọn adapter
-          | giá trị thường + secret          v
+          |                                  | validate, select adapter
+          | regular values + secret          v
           +--------------------------> GatewaySettings
                                               |
                                               v
@@ -39,104 +39,104 @@ Nguồn cấu hình                         Composition root
                                               v
                                         CheckoutService
                                               |
-                                        gọi nghiệp vụ
+                                        business call
 ```
 
-Không phải mọi thành phần trong sơ đồ cần thấy cả ba giá trị:
+Not every component in the diagram needs to see all three values:
 
-- `CheckoutService` chỉ cần hợp đồng `PaymentGateway`; nó **không cần biết** token hoặc cách đọc token.
-- Adapter `PaymentGateway` cần thông tin xác thực để gọi hệ thống ngoài; quyền tiếp xúc với token phải được giới hạn ở adapter hoặc một credential provider đáng tin cậy.
-- Composition root cần biết *cách cấp* credential cho adapter và *ai sở hữu* vòng đời của nó.
-- Logging, controller và công cụ giám sát chỉ cần thông tin vận hành an toàn: tình trạng cấu hình, mã lỗi, correlation ID và kết quả xử lý, **không cần giá trị token**.
+- `CheckoutService` needs only the `PaymentGateway` contract; it **does not need to know** the token or how the token is read.
+- The `PaymentGateway` adapter needs credentials to call the external system; access to the token should be restricted to the adapter or a trusted credential provider.
+- The composition root needs to know *how to supply* the credential to the adapter and *who owns* its lifecycle.
+- Logging, controllers, and monitoring tools need only safe operational information: configuration status, error codes, correlation IDs, and processing results—**never the token value**.
 
-Một nguyên tắc hữu ích là **giảm số bản sao và số nơi biết secret**. Secret xuất hiện trong ít object, ít phương thức và ít output hơn thì bề mặt lộ lọt thường dễ kiểm soát hơn.
+A useful principle is to **minimize the number of copies and places that know a secret**. When a secret appears in fewer objects, fewer methods, and fewer outputs, the exposure surface is generally easier to control.
 
-### 2.1. Những loại dữ liệu cần phân biệt
+### 2.1. Data Categories to Distinguish
 
-| Dữ liệu | Có phải secret? | Cách xử lý |
+| Data | Is It a Secret? | How to Handle It |
 | --- | --- | --- |
-| Timeout, số lần retry, tên feature flag | Thường không | Có thể ghi log khi hữu ích, nhưng vẫn xem xét metadata nhạy cảm của hệ thống. |
-| Tên biến môi trường `PAYMENT_API_TOKEN` | Tên khóa, không phải giá trị bí mật | Có thể dùng trong lỗi `CONFIG_MISSING`; không in giá trị của khóa. |
-| Giá trị API token, password, private key | Có | Không đưa vào log, `toString`, exception, URL hoặc response. |
-| Endpoint nội bộ, tên host, tenant ID, request payload | Có thể nhạy cảm tùy hệ thống | Chỉ log những trường đã được xét duyệt; không mặc định tất cả metadata đều công khai. |
-| Session cookie, Authorization header | Có | Tránh log nguyên header hoặc request dump; hạn chế nơi xử lý. |
+| Timeout, retry count, feature flag name | Usually no | Can be logged when useful, though still check for sensitive system metadata. |
+| Environment variable name `PAYMENT_API_TOKEN` | Key name, not secret value | Can appear in a `CONFIG_MISSING` error; never print the key's value. |
+| API token value, password, private key | Yes | Keep out of logs, `toString`, exceptions, URLs, and responses. |
+| Internal endpoint, hostname, tenant ID, request payload | Possibly sensitive depending on system | Log only approved fields; do not assume all metadata is public. |
+| Session cookie, `Authorization` header | Yes | Avoid logging raw headers or request dumps; restrict handling sites. |
 
-**Không nên định nghĩa bảo mật chỉ bằng tên field.** Một chuỗi tên `url` có thể chứa `?token=...`, một message lỗi có thể nhúng mật khẩu, và một giá trị `headers` có thể chứa thông tin xác thực dù field không mang tên `secret`.
+**Do not define security solely by field name.** A string named `url` can contain `?token=...`, an error message can embed a password, and a `headers` value can hold credentials even though the field is not named `secret`.
 
-## 3. Các lỗi thiết kế dễ làm lộ secret
+## 3. Design Mistakes That Easily Leak Secrets
 
-### 3.1. Tự động tạo `toString()` cho mọi trường
+### 3.1. Auto-Generating `toString()` for All Fields
 
-Ví dụ dễ mắc:
+A common mistake:
 
 ```java
-// Không nên dùng kiểu record này để lưu secret dạng String.
+// Do not use this kind of record to store String secrets.
 record UnsafeGatewayConfig(String endpoint, String apiToken) {}
 
-// toString() sinh tự động sẽ chứa giá trị apiToken.
+// Auto-generated toString() will include the apiToken value.
 System.out.println(config);
 ```
 
-Tương tự, một công cụ sinh `toString`, logger phản chiếu (reflection), thư viện serialize hoặc annotation tạo getter cho mọi field có thể vô tình đưa credential ra ngoài. Với object chứa secret, cần **chủ động thiết kế API và biểu diễn để log**. Việc đặt field là `private` không ngăn những phương thức của chính lớp hoặc công cụ được cấp quyền truy xuất làm lộ dữ liệu.
+Similarly, a `toString` generator, reflection-based logger, serialization library, or annotation creating getters for every field can inadvertently expose credentials. For objects holding secrets, **explicitly design their API and log representation**. Making a field `private` does not stop methods on the class itself or privileged inspection tools from exposing the data.
 
-### 3.2. Dùng giá trị đầu vào trong thông báo lỗi
+### 3.2. Including Input Values in Error Messages
 
 ```java
-// Sai: nếu rawUrl chứa token, thông báo lỗi cũng chứa token.
-throw new IllegalArgumentException("Endpoint sai: " + rawUrl);
+// Wrong: if rawUrl contains a token, the error message also contains the token.
+throw new IllegalArgumentException("Invalid endpoint: " + rawUrl);
 ```
 
-Nguy cơ không chỉ ở thông điệp tự viết. Một thư viện parse URI hoặc gọi HTTP cũng có thể đặt **input gốc** trong `getMessage()`, `toString()` hoặc nested cause. Gọi `logger.error("Startup failed", exception)` có thể đưa cả cause chain và request URL vào log.
+The risk is not limited to messages you write yourself. A URI parser or HTTP client library can also place **the raw input** inside `getMessage()`, `toString()`, or a nested cause. Calling `logger.error("Startup failed", exception)` can send the entire cause chain and request URL into logs.
 
-**Giải pháp:** ở ranh giới cấu hình, ánh xạ những lỗi có thể chứa dữ liệu nhạy cảm sang **mã lỗi và mô tả an toàn**, ví dụ `INVALID_PAYMENT_ENDPOINT`. Không tự động nối raw input hoặc cause chưa được xem xét vào thông điệp gửi ra ngoài.
+**Solution:** at the configuration boundary, map errors that might carry sensitive data to **safe error codes and descriptions**, such as `INVALID_PAYMENT_ENDPOINT`. Do not automatically append raw input or unvetted causes to outgoing error messages.
 
-### 3.3. Để secret trong URL hoặc command line
+### 3.3. Putting Secrets in URLs or Command Lines
 
 ```text
 https://payments.example.invalid/charge?api_key=SECRET_VALUE
 ```
 
-URL có thể xuất hiện trong access log, proxy log, hệ thống tracing, lịch sử trình duyệt hoặc exception. Với API hỗ trợ, hãy đặt credential vào cơ chế xác thực được thiết kế riêng, thường là header theo chuẩn của dịch vụ, qua kênh TLS và client đã được cấu hình an toàn. Không đưa secret vào query string hoặc đường dẫn nếu có lựa chọn an toàn hơn.
+URLs can show up in access logs, proxy logs, tracing systems, browser history, or exceptions. Where APIs support it, place credentials in a dedicated authentication mechanism—typically a service-standard header over TLS with a properly configured client. Do not put secrets in query strings or paths when safer options exist.
 
-Tương tự, truyền secret qua tham số dòng lệnh có thể làm nó xuất hiện trong lịch sử shell hoặc danh sách tiến trình. Sử dụng secret manager, cơ chế cấp phát identity của môi trường chạy hoặc kênh cấu hình có kiểm soát quyền truy cập khi có thể.
+Likewise, passing secrets via command-line arguments can leave them in shell history or process listings. Use a secret manager, runtime identity allocation, or an access-controlled configuration channel whenever possible.
 
-### 3.4. Dùng mặc định bí mật bên trong constructor
+### 3.4. Using Secret Defaults Inside Constructors
 
 ```java
-// Sai: dependency bị tạo ngầm với credential hard-code.
+// Wrong: dependency is created covertly with hard-coded credentials.
 PaymentGateway() {
     this.client = new RemoteClient("hard-coded-secret");
 }
 ```
 
-Đoạn trên minh họa sai lầm, các lớp không phải API thực. Hard-code credential, kể cả “tạm thời”, dễ bị commit vào repository hoặc đóng gói trong artifact. Constructor của nghiệp vụ cũng không nên tự gọi `System.getenv` để tìm credential: dependency bị che giấu, test khó cô lập và lớp nghiệp vụ biết về môi trường triển khai.
+The snippet above illustrates the mistake; the classes are not real APIs. Hard-coded credentials, even "temporary" ones, easily get committed to repositories or packaged into artifacts. Nor should business constructors call `System.getenv` themselves to find credentials: dependencies become hidden, tests are hard to isolate, and business classes learn about deployment environments.
 
-## 4. Thiết kế đối tượng cấu hình an toàn hơn
+## 4. Designing Safer Configuration Objects
 
-Một cấu hình thanh toán có thể tách thành:
+A payment configuration can be split into:
 
-- **Cấu hình không bí mật**: endpoint, timeout, chế độ hoạt động. Các trường này vẫn cần xác thực, và không phải trường nào cũng nên xuất hiện trong log.
-- **Đối tượng chứa secret**: chỉ cung cấp giá trị cho adapter thật sự cần nó, không đưa ra các phương thức in giá trị tùy tiện.
-- **Service nghiệp vụ**: chỉ nhận `PaymentGateway`, không nhận `GatewaySettings` hoặc `SecretChars` nếu không cần.
+- **Non-secret configuration:** endpoint, timeout, operating mode. These fields still require validation, and not every field belongs in logs.
+- **Secret-holding object:** exposes the value only to the adapter that genuinely needs it, without arbitrary value-printing methods.
+- **Business service:** receives only `PaymentGateway`, not `GatewaySettings` or `SecretChars` unless needed.
 
-Bài này dùng một wrapper `SecretChars` quanh `char[]`. Nó hỗ trợ sao chép phòng vệ, một biểu diễn `toString()` không lộ giá trị và xóa mảng đang giữ khi đóng. **Đây là giảm rủi ro chứ không phải bảo đảm xóa sạch bí mật khỏi mọi vùng nhớ Java.**
+This lesson uses a `SecretChars` wrapper around `char[]`. It supports defensive copying, a non-leaking `toString()` representation, and clearing its internal array on close. **This is risk reduction, not a guarantee that secrets are wiped from every region of Java memory.**
 
-### 4.1. Vì sao `char[]` không phải giải pháp tuyệt đối?
+### 4.1. Why Is `char[]` Not an Absolute Solution?
 
-`String` bất biến: sau khi tạo, code không có API đáng tin cậy để ghi đè bộ nhớ chứa nội dung của nó. `char[]` cho phép ứng dụng ghi đè các phần tử bằng `Arrays.fill`, nhưng:
+`String` is immutable: once created, code has no reliable API to overwrite the memory holding its contents. `char[]` lets the application overwrite elements via `Arrays.fill`, yet:
 
-- Nguồn cấu hình như `System.getenv` thường trả về `String` đã tồn tại trong bộ nhớ.
-- Khi chuyển `char[]` sang `String`, encode thành byte, đưa vào thư viện HTTP hoặc tạo bản sao, dữ liệu có thể tồn tại ở những nơi khác.
-- JVM/GC, runtime, thư viện và heap dump có thể giữ bản sao hoặc dấu vết; không thể hứa “xóa chắc chắn mọi dấu vết”.
-- `char[]` mutable tạo thêm yêu cầu về ownership, thread safety và thời điểm đóng.
+- Configuration sources such as `System.getenv` typically return a `String` that already exists in memory.
+- When converting `char[]` to `String`, encoding to bytes, passing to HTTP libraries, or making copies, the data can exist in other places.
+- JVM/GC, runtimes, libraries, and heap dumps can retain copies or traces; one cannot promise "guaranteed removal of every trace."
+- Mutable `char[]` adds requirements around ownership, thread safety, and closing timing.
 
-Vì vậy, hãy ưu tiên **giảm thời gian tồn tại và số bản sao**, tránh tạo `String` không cần thiết, không log, dùng giao thức bảo mật và quản lý quyền truy cập. Xóa `char[]` là một biện pháp bổ sung có giới hạn.
+Therefore, prioritize **minimizing lifetime and copy count**, avoiding unnecessary `String` creation, not logging, using secure protocols, and managing access permissions. Clearing `char[]` is a supplemental measure with limits.
 
-## 5. Ví dụ Java thuần: cấu hình redacted và injection tường minh
+## 5. Plain Java Example: Redacted Configuration and Explicit Injection
 
-Ví dụ sau chạy mà không cần DI container hoặc network. Nó dùng **token giả tổng hợp, không phải credential thật** để minh họa việc truyền qua adapter, xóa mảng tạm và tránh đưa secret vào output.
+The example below runs without a DI container or network. It uses **a synthetic dummy token, not a real credential**, to demonstrate passing through an adapter, clearing temporary arrays, and keeping secrets out of outputs.
 
-Lưu tất cả vào `SafeConfigurationDemo.java`:
+Save everything into `SafeConfigurationDemo.java`:
 
 ```java
 import java.net.URI;
@@ -144,8 +144,8 @@ import java.net.URISyntaxException;
 import java.util.Arrays;
 import java.util.Objects;
 
-// Wrapper tối giản cho secret do composition root sở hữu.
-// Không dùng như một cơ chế bảo vệ bộ nhớ tuyệt đối.
+// Minimal wrapper for a secret owned by the composition root.
+// Not intended as an absolute memory-protection mechanism.
 final class SecretChars implements AutoCloseable {
     private char[] value;
 
@@ -153,16 +153,16 @@ final class SecretChars implements AutoCloseable {
         Objects.requireNonNull(source, "source");
         if (source.length == 0) {
             throw new IllegalArgumentException(
-                    "Credential không được rỗng");
+                    "Credential must not be empty");
         }
-        // Không giữ tham chiếu mảng mutable của caller.
+        // Do not retain a reference to the caller's mutable array.
         this.value = source.clone();
     }
 
     synchronized char[] copy() {
         if (value == null) {
             throw new IllegalStateException(
-                    "Credential không còn hiệu lực");
+                    "Credential is no longer valid");
         }
         return value.clone();
     }
@@ -181,7 +181,7 @@ final class SecretChars implements AutoCloseable {
     }
 }
 
-// Không dùng record tự sinh toString có thể lộ dữ liệu.
+// Do not use a record whose auto-generated toString could leak data.
 final class GatewaySettings {
     private final URI endpoint;
     private final int timeoutMillis;
@@ -207,8 +207,8 @@ final class GatewaySettings {
         try {
             endpoint = new URI(rawEndpoint);
         } catch (URISyntaxException invalid) {
-            // Không kèm rawEndpoint hoặc invalid làm cause:
-            // ngoại lệ của thư viện có thể chứa input gốc.
+            // Do not attach rawEndpoint or invalid as cause:
+            // library exceptions may contain the original input.
             throw new IllegalArgumentException(
                     "INVALID_PAYMENT_ENDPOINT");
         }
@@ -230,7 +230,7 @@ final class GatewaySettings {
                 endpoint, timeoutMillis, credential);
     }
 
-    // Chỉ đưa các giá trị cần thiết tới adapter tin cậy.
+    // Expose required values only to the trusted adapter.
     URI endpoint() {
         return endpoint;
     }
@@ -245,19 +245,19 @@ final class GatewaySettings {
 
     @Override
     public String toString() {
-        // Không in nguyên endpoint: đường dẫn đôi khi cũng nhạy cảm.
+        // Do not print the full endpoint: paths can sometimes be sensitive too.
         return "GatewaySettings{endpoint=[CONFIGURED], timeoutMs="
                 + timeoutMillis + ", credential=[REDACTED]}";
     }
 }
 
-// Hợp đồng nghiệp vụ: không cho phép service thấy credential.
+// Business contract: does not allow the service to see the credential.
 interface PaymentGateway {
     void authorize(String orderRef, long amountVnd);
 }
 
-// Adapter DEMO: không kết nối mạng, không thực hiện thanh toán.
-// Adapter thật phải dùng giao thức TLS và cơ chế xác thực phù hợp.
+// DEMO adapter: no network connections, no real payments.
+// A real adapter must use TLS and an appropriate authentication mechanism.
 final class DemoPaymentGateway implements PaymentGateway {
     private final GatewaySettings settings;
 
@@ -275,8 +275,8 @@ final class DemoPaymentGateway implements PaymentGateway {
 
         char[] temporaryCopy = settings.credential().copy();
         try {
-            // Mô phỏng bước adapter nhận credential để xác thực.
-            // KHÔNG log temporaryCopy, không lưu nó trong field.
+            // Simulates the adapter obtaining the credential to authenticate.
+            // DO NOT log temporaryCopy, and DO NOT store it in a field.
             if (temporaryCopy.length == 0) {
                 throw new IllegalStateException(
                         "PAYMENT_CREDENTIAL_UNAVAILABLE");
@@ -302,8 +302,8 @@ final class CheckoutService {
 
 public class SafeConfigurationDemo {
     public static void main(String[] args) {
-        // Mảng toàn ký tự X chỉ là dữ liệu giả để demo;
-        // không ghi credential thật vào source code.
+        // Array of X characters is dummy demo data only;
+        // never put real credentials in source code.
         char[] dummyInput = new char[12];
         Arrays.fill(dummyInput, 'X');
 
@@ -313,62 +313,62 @@ public class SafeConfigurationDemo {
                     1_500,
                     credential);
 
-            // Composition root: tạo adapter và inject qua constructor.
+            // Composition root: build adapter and inject via constructor.
             PaymentGateway gateway = new DemoPaymentGateway(settings);
             CheckoutService checkout = new CheckoutService(gateway);
 
             System.out.println(settings);
             checkout.pay("ORDER-DEMO", 120_000);
         } finally {
-            // Caller cũng dọn bản sao đầu vào do mình sở hữu.
+            // Caller also wipes the input copy it owns.
             Arrays.fill(dummyInput, '\0');
         }
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac SafeConfigurationDemo.java
 java SafeConfigurationDemo
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 GatewaySettings{endpoint=[CONFIGURED], timeoutMs=1500, credential=[REDACTED]}
 DEMO_AUTHORIZATION_OK
 ```
 
-### 5.1. Composition root bảo vệ secret như thế nào?
+### 5.1. How Does the Composition Root Protect the Secret?
 
-`SafeConfigurationDemo.main` tạo token giả, tạo `SecretChars` rồi truyền vào `GatewaySettings` và `DemoPaymentGateway`. `CheckoutService` chỉ nhận `PaymentGateway`: lớp nghiệp vụ không thể vô tình gọi `System.getenv("PAYMENT_API_TOKEN")` hoặc ghi token ra log qua một field của chính nó.
+`SafeConfigurationDemo.main` creates the dummy token, constructs `SecretChars`, and passes it into `GatewaySettings` and `DemoPaymentGateway`. `CheckoutService` receives only `PaymentGateway`: the business class cannot accidentally call `System.getenv("PAYMENT_API_TOKEN")` or log the token via one of its own fields.
 
-`GatewaySettings.toString()` cố ý chỉ in dấu hiệu đã cấu hình, timeout và placeholder `[REDACTED]`. Nó **không in URL đầy đủ** và không gọi `credential.copy()`. Phương thức `GatewaySettings.create` kiểm tra endpoint, timeout, từ chối URI có userinfo/query/fragment và trả mã lỗi cố định khi URI không hợp lệ; lỗi parser không được giữ làm cause để tránh phản chiếu input.
+`GatewaySettings.toString()` intentionally prints only a configured marker, the timeout, and the `[REDACTED]` placeholder. It **does not print the full URL** and does not call `credential.copy()`. `GatewaySettings.create` validates the endpoint and timeout, rejects URIs with userinfo/query/fragment, and returns a fixed error code on invalid URIs; the parser error is not preserved as a cause so raw input is not echoed.
 
-`DemoPaymentGateway` lấy **bản sao tạm** của token khi cần và ghi đè bản sao ở `finally`. Composition root đóng `SecretChars` sau khi hết phiên xử lý demo. Một adapter thực tế sẽ cần gửi token đến dịch vụ được ủy quyền theo giao thức phù hợp; **không nên sao chép phần in console của adapter demo thành một triển khai thanh toán thật**.
+`DemoPaymentGateway` takes a **temporary copy** of the token when needed and overwrites the copy in `finally`. The composition root closes `SecretChars` once the demo session finishes. A real adapter must send the token to an authorized service over an appropriate protocol; **do not copy the demo adapter's console print into a real payment implementation**.
 
-**Ranh giới quyền sở hữu:** trong ví dụ, `GatewaySettings` và `DemoPaymentGateway` *mượn* `SecretChars`; composition root sở hữu và đóng nó. Chúng không tự đóng secret vì việc đóng quá sớm có thể ảnh hưởng các thành phần cùng dùng. Ở ứng dụng có request đồng thời, root phải **ngừng tiếp nhận việc và xử lý xong các yêu cầu còn lại trước khi đóng credential**. Các cờ và phương thức trong ví dụ không phải một cơ chế graceful shutdown đồng thời.
+**Ownership boundary:** in the example, `GatewaySettings` and `DemoPaymentGateway` *borrow* `SecretChars`; the composition root owns and closes it. They do not close the secret themselves because premature closing could disrupt other components sharing it. In an application with concurrent requests, the root must **stop accepting new work and finish in-flight requests before closing credentials**. The flags and methods in the example are not a concurrent graceful shutdown mechanism.
 
-### 5.2. Giới hạn của ví dụ bảo mật
+### 5.2. Limitations of the Security Example
 
-- `char[]` không chứng minh token không còn trong heap, vì runtime và thư viện có thể tạo bản sao.
-- `SecretChars.toString()` an toàn không bảo đảm mọi serializer, debugger, logger hoặc memory dump đều an toàn.
-- Việc từ chối query/fragment/userinfo giảm một nhóm nguy cơ, nhưng **không phát hiện được mọi secret bị chèn vào đường dẫn URL hoặc metadata khác**. Endpoint cần được lấy từ cấu hình đáng tin cậy và kiểm soát đích kết nối phù hợp.
-- Adapter demo không gọi HTTP thực; production cần xác thực endpoint, TLS, timeout, giới hạn quyền truy cập, xử lý response và retry/idempotency theo contract.
-- Không nên dùng `SecretChars` như một “kho secret” mà mọi thành phần đều có quyền `copy()`. Trong production, thu hẹp quyền truy cập vào lớp adapter được phép sử dụng credential.
+- `char[]` does not prove the token is absent from the heap, because the runtime and libraries may create copies.
+- A safe `SecretChars.toString()` does not guarantee every serializer, debugger, logger, or memory dump is safe.
+- Rejecting query/fragment/userinfo reduces one risk class, but **cannot detect secrets embedded in URL paths or other metadata**. Endpoints must come from trusted configuration with proper destination controls.
+- The demo adapter performs no real HTTP calls; production requires endpoint verification, TLS, timeouts, access restrictions, response handling, and contract-compliant retry/idempotency.
+- Do not turn `SecretChars` into a "secret store" from which every component may call `copy()`. In production, narrow access down to the adapter class authorized to use the credential.
 
-## 6. Nạp bí mật từ môi trường mà không log giá trị
+## 6. Loading Secrets from the Environment Without Logging Values
 
-Ví dụ ở trên sử dụng token giả để luôn chạy được. Trong ứng dụng thật, composition root có thể sử dụng secret manager hoặc cơ chế cấp phát credential của nền tảng. Trường hợp đơn giản, có thể đọc biến môi trường:
+The example above uses a dummy token so it always runs. In a real application, the composition root can use a secret manager or the platform's credential provisioning mechanism. In simple cases, it can read an environment variable:
 
 ```java
-// Minh họa hàm bootstrap. SecretChars đã được định nghĩa ở mục 5.
+// Illustrative bootstrap helper. SecretChars is defined in Section 5.
 static SecretChars loadCredentialFromEnvironment() {
     String raw = System.getenv("PAYMENT_API_TOKEN");
     if (raw == null || raw.isEmpty()) {
-        // Chỉ thông báo TÊN khóa thiếu, không ghi giá trị.
+        // Report only the missing key NAME, never print a value.
         throw new IllegalStateException(
                 "CONFIG_MISSING: PAYMENT_API_TOKEN");
     }
@@ -382,82 +382,82 @@ static SecretChars loadCredentialFromEnvironment() {
 }
 ```
 
-Khi sử dụng hàm này, root chịu trách nhiệm đóng `SecretChars` vào đúng thời điểm. **Không** nên thêm `System.out.println(raw)`, `logger.debug("env={}", System.getenv())` hoặc nối `raw` vào exception.
+When using this helper, the root is responsible for closing `SecretChars` at the right time. **Do not** add `System.out.println(raw)`, `logger.debug("env={}", System.getenv())`, or append `raw` to exceptions.
 
-**Lưu ý:** `System.getenv` trả `String`; xóa `temporary` **không xóa được** chuỗi `raw` hoặc giá trị trong môi trường tiến trình. Biến môi trường cũng có thể bị lộ qua cơ chế vận hành, crash dump hoặc cấu hình cấp quyền sai. Với hệ thống nhạy cảm, ưu tiên secret manager/identity-based access, phân quyền tối thiểu và kế hoạch rotation; môi trường vẫn là một đường cấp phát có đánh đổi, không phải biện pháp bảo mật tuyệt đối.
+**Note:** `System.getenv` returns a `String`; wiping `temporary` **does not erase** the `raw` string or the value in the process environment. Environment variables can also be exposed via operational tooling, crash dumps, or misconfigured permissions. For sensitive systems, prefer secret managers/identity-based access, least privilege, and rotation plans; environment variables remain a provisioning channel with trade-offs, not an absolute security control.
 
-### 6.1. Không tạo secret mặc định khi cấu hình thiếu
+### 6.1. Do Not Create a Default Secret When Configuration Is Missing
 
-Không nên sử dụng mẫu:
+Avoid this pattern:
 
 ```java
-// Anti-pattern: che thiếu cấu hình bằng một giá trị cố định.
+// Anti-pattern: masking missing configuration with a fixed value.
 String token = System.getenv("PAYMENT_API_TOKEN");
 if (token == null) {
     token = "demo-token";
 }
 ```
 
-Nếu token là dependency bắt buộc ở môi trường production, thiếu token phải là **lỗi cấu hình rõ ràng trước khi nhận request**. Khi thực sự có chế độ demo, composition root nên chọn adapter demo **tường minh** theo cấu hình môi trường đã xác thực, thay vì ngầm chuyển từ thanh toán thật sang chế độ giả.
+If a token is a mandatory dependency in production, a missing token must be a **clear configuration error before accepting requests**. When a legitimate demo mode exists, the composition root should select the demo adapter **explicitly** based on validated environment configuration rather than silently switching from real payments to fake mode.
 
-### 6.2. Chú ý cả thời điểm lỗi với factory/provider
+### 6.2. Watch Failure Timing with Factories/Providers
 
-Nếu composition root truyền `CredentialProvider` và chỉ nạp token ở lần request đầu, lỗi secret thiếu quyền hoặc không tồn tại sẽ được bộc lộ **khi sử dụng** thay vì lúc khởi động. Lazy initialization không làm cấu hình an toàn hơn: nó chỉ thay đổi thời điểm vấn đề xuất hiện.
+If the composition root passes a `CredentialProvider` and loads the token only on the first request, a missing or unauthorized secret failure surfaces **at usage time** instead of startup. Lazy initialization does not make configuration safer; it only shifts when the problem appears.
 
-Với dependency cốt lõi cần có để ứng dụng hoạt động đúng, nên kiểm chứng credential/quyền truy cập trước khi công bố READY nếu chính sách vận hành yêu cầu. Với credential có thể xoay vòng, một provider là abstraction phù hợp nếu nó kiểm soát hạn dùng, refresh và việc cấp phát bản sao an toàn; đừng để mọi service trực tiếp gọi secret manager.
+For core dependencies required for the application to function properly, verify credentials/access permissions before reporting READY if operational policy requires it. For rotatable credentials, a provider is a suitable abstraction if it manages expiration, refresh, and safe copy issuance; do not let every service call the secret manager directly.
 
-## 7. Thiết kế thông báo lỗi theo nguyên tắc không phản chiếu secret
+## 7. Designing Error Messages Not to Echo Secrets
 
-Phải phân biệt **lỗi dành cho người dùng/API consumer** và **chi tiết chẩn đoán dành cho vận hành nội bộ**. Cả hai vẫn cần tránh chứa secret, kể cả trong cause chain hoặc metadata không được kiểm soát.
+Distinguish **errors intended for users/API consumers** from **diagnostics intended for internal operations**. Both must still avoid containing secrets, including in cause chains or unvetted metadata.
 
-### 7.1. Từ input chưa tin cậy sang mã lỗi an toàn
+### 7.1. From Untrusted Input to Safe Error Codes
 
-Một cách thực hiện ở ranh giới cấu hình:
+One approach at the configuration boundary:
 
 ```java
-// Không in rawEndpoint; không giữ ngoại lệ parser chưa rà soát
-// làm cause bởi message của nó có thể kèm input chứa secret.
+// Do not print rawEndpoint; do not retain unvetted parser exceptions
+// as causes because their messages may contain input holding secrets.
 try {
     URI endpoint = new URI(rawEndpoint);
-    // Tiếp tục kiểm tra scheme, host, userinfo, query...
+    // Continue checking scheme, host, userinfo, query...
 } catch (URISyntaxException badInput) {
     throw new IllegalArgumentException(
             "INVALID_PAYMENT_ENDPOINT");
 }
 ```
 
-Giữ lại mã lỗi tường minh giúp người vận hành biết **loại cấu hình nào sai**, mà không cần xem credential hoặc URL nguy hiểm. Có thể gắn thêm một correlation ID và bước hướng dẫn xử lý không chứa dữ liệu nhạy cảm.
+Retaining explicit error codes tells operators **which category of configuration failed** without seeing credentials or dangerous URLs. You can attach a correlation ID and remediation guidance containing no sensitive data.
 
-Trong một hệ thống lớn, không nên mặc định loại bỏ toàn bộ cause của mọi exception. Thay vào đó, **phân loại tại ranh giới**: chỉ chuyển tiếp những exception và metadata đã biết an toàn; với lỗi từ thư viện có thể chứa input bí mật, ánh xạ sang lỗi mới an toàn và chỉ đưa thông tin đã kiểm duyệt vào telemetry. Tính chẩn đoán phải được cân bằng với ngăn lộ lọt.
+In a large system, do not strip all causes from every exception by default. Instead, **classify at the boundary**: forward only exceptions and metadata known to be safe; for library errors that may embed secret input, map them to new safe errors and send only vetted information to telemetry. Diagnosability must be balanced with leak prevention.
 
-### 7.2. Những ví dụ thông điệp nên và không nên xuất hiện
+### 7.2. Examples of Messages to Avoid and Prefer
 
-| Ngữ cảnh | Không an toàn | An toàn hơn |
+| Context | Unsafe | Safer |
 | --- | --- | --- |
-| Thiếu token | `PAYMENT_API_TOKEN=<giá trị>` hoặc dump toàn bộ env | `CONFIG_MISSING: PAYMENT_API_TOKEN` |
-| URI không hợp lệ | `Bad URL: https://...?token=...` | `INVALID_PAYMENT_ENDPOINT` |
-| Lỗi xác thực HTTP | Log toàn bộ Authorization header | `PAYMENT_AUTH_FAILED`, mã trạng thái được phép ghi, request correlation ID |
-| Khởi động lỗi | `logger.error("Config: " + config)` khi `toString()` in secret | `CONFIG_STARTUP_FAILED` kèm trường an toàn được chọn lọc |
-| Phản hồi API | Trả `exception.getMessage()` nguyên văn | Mã lỗi công khai, thông điệp chung và ID tra cứu nội bộ |
-| Tracing | Lưu URL nguyên chuỗi và mọi HTTP header | Chỉ lưu scheme/tên hoạt động hoặc tag đã loại bí mật theo chính sách |
+| Missing token | `PAYMENT_API_TOKEN=<value>` or dumping full env | `CONFIG_MISSING: PAYMENT_API_TOKEN` |
+| Invalid URI | `Bad URL: https://...?token=...` | `INVALID_PAYMENT_ENDPOINT` |
+| HTTP auth failure | Logging the entire `Authorization` header | `PAYMENT_AUTH_FAILED`, allowed status code, request correlation ID |
+| Startup failure | `logger.error("Config: " + config)` when `toString()` prints secret | `CONFIG_STARTUP_FAILED` with selectively logged safe fields |
+| API response | Returning `exception.getMessage()` verbatim | Public error code, generic message, and internal lookup ID |
+| Tracing | Storing full URL strings and all HTTP headers | Store only scheme/operation name or policy-scrubbed tags |
 
-**Không đặt secret vào metric labels, span attributes, MDC, query parameters của tracing hoặc audit payload.** Chúng cũng là nơi dữ liệu được lưu trữ và truy cập, dù không được gọi là “log”.
+**Do not put secrets into metric labels, span attributes, MDC, tracing query parameters, or audit payloads.** Those are also places where data is stored and accessed, even if they are not called "logs."
 
-### 7.3. Redaction theo allowlist tốt hơn sửa mọi chuỗi sau khi lộ
+### 7.3. Allowlist-Based Redaction Beats Patching Strings After Leakage
 
-Một filter regex cuối đường log có thể bỏ sót token ở định dạng mới, token trong nested exception, URL encoding hoặc metadata được serialize khác cách. Thay vì chỉ dựa vào “thay mọi chuỗi có chữ password”, nên:
+A regex filter at the end of a logging pipeline can miss tokens in a new format, tokens inside nested exceptions, URL encodings, or differently serialized metadata. Rather than relying solely on "replace any string containing the word password":
 
-1. Chỉ log **các trường được phép** đã định nghĩa trước như `errorCode`, `operation`, `correlationId`, `durationMs`.
-2. Không chuyển trực tiếp object chứa secret vào logger/serializer.
-3. Tách message công khai khỏi thông tin chẩn đoán nội bộ đã được rà soát.
-4. Bổ sung redaction ở hạ tầng log làm **lớp phòng vệ thứ hai**, không coi nó là biện pháp duy nhất.
-5. Kiểm thử cả thành công và lỗi, bao gồm nested exceptions, invalid URLs và failure của client ngoài.
+1. Log only predefined **allowed fields** such as `errorCode`, `operation`, `correlationId`, and `durationMs`.
+2. Never pass objects containing secrets directly into loggers/serializers.
+3. Separate public messages from vetted internal diagnostics.
+4. Add log-infrastructure redaction as a **second line of defense**, not as the sole safeguard.
+5. Test both success and failure paths, including nested exceptions, invalid URLs, and external client failures.
 
-Nếu buộc phải log trạng thái cấu hình, hãy in `credentialConfigured=true` hoặc mã phiên bản cấu hình an toàn, không in credential hay bản băm tự tạo của nó. Hash của token có thể vẫn là dữ liệu nhạy cảm hoặc làm lộ khả năng liên kết, nên không nên ghi chỉ vì “không phải plaintext”.
+If you must log configuration state, log `credentialConfigured=true` or a safe configuration version ID—never the credential or a homemade hash of it. A hash of a token can still be sensitive or allow correlation, so do not log it merely because it is "not plaintext."
 
-## 8. Kiểm thử bằng Java thuần: không lộ secret trong output và exception
+## 8. Plain Java Testing: No Secrets Leaked in Outputs and Exceptions
 
-Ta kiểm tra các đường dễ lộ ngay cả khi **không gọi dịch vụ thanh toán thật**. Tạo file `SafeConfigurationTest.java` cạnh `SafeConfigurationDemo.java`:
+We test common leak paths even **without calling a real payment service**. Create `SafeConfigurationTest.java` alongside `SafeConfigurationDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -470,17 +470,17 @@ public class SafeConfigurationTest {
     }
 
     public static void main(String[] args) {
-        // Chỉ là marker kiểm thử, tuyệt đối không dùng token thật.
+        // Test marker only; never use a real token.
         char[] marker = new char[12];
         Arrays.fill(marker, 'Z');
         String markerText = new String(marker);
         SecretChars secret = new SecretChars(marker);
 
-        // Xóa input gốc không được làm hỏng bản sao đã inject.
+        // Wiping original input must not corrupt the injected copy.
         Arrays.fill(marker, '\0');
         char[] copied = secret.copy();
         check(markerText.equals(new String(copied)),
-                "Không copy phòng vệ dữ liệu secret");
+                "Did not defensively copy secret data");
         Arrays.fill(copied, '\0');
 
         GatewaySettings settings = GatewaySettings.create(
@@ -489,15 +489,15 @@ public class SafeConfigurationTest {
                 secret);
 
         check(!secret.toString().contains(markerText),
-                "SecretChars.toString lộ credential");
+                "SecretChars.toString leaked credential");
         check(!settings.toString().contains(markerText),
-                "GatewaySettings.toString lộ credential");
+                "GatewaySettings.toString leaked credential");
         check(!settings.toString().contains(
                 "payments.example.invalid/v1"),
-                "GatewaySettings.toString in endpoint đầy đủ");
+                "GatewaySettings.toString printed full endpoint");
 
-        // URL chứa secret trong query phải bị từ chối;
-        // thông báo và cause không được phản chiếu input.
+        // URL with secret in query must be rejected;
+        // message and cause must not echo input.
         boolean rejectedQuery = false;
         try {
             GatewaySettings.create(
@@ -508,13 +508,13 @@ public class SafeConfigurationTest {
         } catch (IllegalArgumentException expected) {
             rejectedQuery = true;
             check(!expected.getMessage().contains(markerText),
-                    "Lỗi validation phản chiếu token");
+                    "Validation error echoed token");
             check(expected.getCause() == null,
-                    "Cause chưa rà soát được giữ lại");
+                    "Unvetted cause was retained");
         }
-        check(rejectedQuery, "Không từ chối secret trong query");
+        check(rejectedQuery, "Did not reject secret in query");
 
-        // Lỗi parser cũng phải được ánh xạ sang thông báo an toàn.
+        // Parser errors must also be mapped to safe messages.
         boolean rejectedMalformed = false;
         try {
             GatewaySettings.create(
@@ -525,18 +525,18 @@ public class SafeConfigurationTest {
             rejectedMalformed = true;
             check("INVALID_PAYMENT_ENDPOINT".equals(
                     expected.getMessage()),
-                    "Lỗi parser không được chuẩn hóa");
+                    "Parser error was not normalized");
             check(expected.getCause() == null,
-                    "Lỗi parser còn đính kèm cause");
+                    "Parser error still attached cause");
         }
-        check(rejectedMalformed, "Không từ chối URI sai cú pháp");
+        check(rejectedMalformed, "Did not reject malformed URI");
 
         PaymentGateway gateway = new DemoPaymentGateway(settings);
         CheckoutService checkout = new CheckoutService(gateway);
         checkout.pay("TEST-ORDER", 10_000);
 
         secret.close();
-        secret.close(); // Theo hợp đồng ví dụ, đóng lặp không gây lỗi.
+        secret.close(); // By example contract, repeated close does not fail.
 
         boolean rejectedAfterClose = false;
         try {
@@ -544,117 +544,117 @@ public class SafeConfigurationTest {
         } catch (IllegalStateException expected) {
             rejectedAfterClose = true;
             check(!expected.getMessage().contains(markerText),
-                    "Lỗi dùng sau close chứa token");
+                    "Use-after-close error contained token");
         }
-        check(rejectedAfterClose, "Đã đóng vẫn đọc được credential");
+        check(rejectedAfterClose, "Could still read credential after close");
 
         System.out.println("PASS");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac SafeConfigurationDemo.java SafeConfigurationTest.java
 java SafeConfigurationTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 DEMO_AUTHORIZATION_OK
 PASS
 ```
 
-Bài test xác minh **copy phòng vệ**, biểu diễn `toString()` không lộ marker, URI có query không được chấp nhận, lỗi parse không kèm input/cause chưa kiểm duyệt và secret không còn được cấp bản sao sau `close()`.
+The test verifies **defensive copying**, `toString()` representations not exposing the marker, URIs with query parameters being rejected, parse errors omitting unvetted input/causes, and secrets no longer yielding copies after `close()`.
 
-**Giới hạn cần hiểu:** test không chứng minh token đã được xóa khỏi mọi vùng nhớ JVM; `markerText` được tạo thành `String` chỉ để kiểm thử. Bài test cũng chưa bắt toàn bộ log của các thư viện thật, serialized JSON, distributed tracing hay heap dump. Ứng dụng production cần kiểm thử tích hợp, kiểm thử quan sát dữ liệu log và cấu hình logging thực tế.
+**Limitations to understand:** the test does not prove the token is gone from every JVM memory area; `markerText` is created as a `String` solely for testing. Nor does the test capture all logs of real libraries, serialized JSON, distributed tracing, or heap dumps. Production applications require integration tests, log output inspection tests, and real logging configuration.
 
-## 9. Scope, rotation và quyền sở hữu secret trong object graph
+## 9. Scope, Rotation, and Secret Ownership in the Object Graph
 
-Secret cũng có **vòng đời**, không chỉ là một `String` trong file cấu hình.
+Secrets also have a **lifecycle**, not just a `String` in a config file.
 
-### 9.1. Khi token sống theo ứng dụng
+### 9.1. When a Token Lives for the Application's Lifetime
 
-Nếu một API credential được cấp cho cả tiến trình, composition root có thể tạo credential và truyền vào adapter application-scoped. Root phải:
+If an API credential is provisioned for the entire process, the composition root can create the credential and pass it to an application-scoped adapter. The root must:
 
-- Bảo đảm không cho nhận công việc trước khi credential bắt buộc đã có và hợp lệ theo chính sách.
-- Không đóng credential trước khi các request đang dùng nó kết thúc.
-- Tránh để controller, domain service hoặc serializer truy cập trực tiếp vào credential.
-- Chỉ có một chủ sở hữu trách nhiệm đóng tài nguyên nếu cùng instance được chia sẻ.
+- Ensure work is not accepted before mandatory credentials are present and policy-valid.
+- Not close the credential before in-flight requests using it have finished.
+- Prevent controllers, domain services, or serializers from directly accessing the credential.
+- Maintain a single owner responsible for closing the resource when the same instance is shared.
 
-Đừng để mỗi `CheckoutService` tự gọi `secret.close()`; làm vậy có thể vô hiệu hóa adapter dùng chung ở request khác.
+Do not let each `CheckoutService` call `secret.close()` itself; doing so could invalidate the shared adapter for other requests.
 
-### 9.2. Khi token phải xoay vòng
+### 9.2. When a Token Must Rotate
 
-Nếu credential có thời hạn, việc inject một giá trị bất biến vào adapter và giữ mãi có thể khiến adapter dùng token hết hạn. Một lựa chọn là inject **`CredentialProvider`** vào adapter:
+If credentials expire, injecting an immutable value once into an adapter and keeping it forever can leave the adapter using an expired token. One option is injecting a **`CredentialProvider`** into the adapter:
 
 ```java
-// Hợp đồng minh họa, chưa có implementation cụ thể.
+// Illustrative contract without a concrete implementation.
 interface CredentialProvider {
-    // Caller phải được quy định là chủ sở hữu bản sao trả về.
+    // Caller must be defined as the owner of the returned copy.
     char[] acquireCredentialCopy();
 }
 ```
 
-Provider có thể lấy giá trị hiện hành từ secret manager hoặc cache có TTL, nhưng phải định nghĩa rõ:
+The provider can fetch the current value from a secret manager or a TTL cache, provided you clearly define:
 
-- Token hết hạn hoặc refresh thất bại thì báo lỗi theo chính sách nào?
-- Các request đồng thời nhìn thấy phiên bản token nào?
-- Ai xóa bản sao tạm và khi nào?
-- Khi shutdown, có request nào còn mượn token không?
-- Có được log token version hay metadata nào mà không làm lộ thông tin nhạy cảm?
+- Under what policy are expired tokens or refresh failures reported?
+- Which token version do concurrent requests observe?
+- Who wipes the temporary copy and when?
+- During shutdown, are any requests still borrowing a token?
+- Which token versions or metadata may be logged without exposing sensitive details?
 
-**Không dùng một singleton giữ trực tiếp secret riêng của một user/request.** Token theo request hoặc phiên phải được cấp theo đúng danh tính và phạm vi, không được ghi nhầm vào registry dùng chung cho mọi người dùng.
+**Never use a singleton to directly hold a user-specific or per-request secret.** Request- or session-scoped tokens must be issued for the proper identity and scope, never written into a shared global registry across users.
 
-### 9.3. Đóng tài nguyên không đồng nghĩa thu hồi credential ngoài hệ thống
+### 9.3. Closing a Resource Does Not Revoke the Credential Externally
 
-Gọi `SecretChars.close()` chỉ cố gắng ghi đè mảng mà đối tượng này đang sở hữu. Nó **không thu hồi API key trên server**, không kết thúc session đã phát hành, không xóa secret manager entry và không bảo đảm xóa mọi bản sao trong process. Revocation/rotation là hành động riêng với dịch vụ cấp credential.
+Calling `SecretChars.close()` only attempts to overwrite the array owned by that object. It **does not revoke the API key on the server**, end issued sessions, delete secret manager entries, or guarantee erasing every copy in the process. Revocation/rotation is a separate action with the credential-issuing service.
 
-## 10. Khi dùng DI container, cần kiểm tra thêm gì?
+## 10. When Using a DI Container, What Else Needs Checking?
 
-DI container có thể đọc cấu hình, inject secrets vào constructor/field, khởi tạo client và gọi lifecycle hooks. Những tiện ích đó không loại bỏ nguy cơ lộ dữ liệu:
+A DI container can read configuration, inject secrets into constructors/fields, initialize clients, and invoke lifecycle hooks. Those conveniences do not eliminate data-leak risks:
 
-- Một container có thể hiển thị thuộc tính cấu hình, thông tin bean hoặc lỗi binding trong log khởi động; cần kiểm soát và kiểm thử cơ chế masking theo framework thực tế.
-- `record`, serializer, `toString()` tự sinh và công cụ debug vẫn có thể làm lộ secret nếu kiểu cấu hình cung cấp mọi field.
-- Proxy/provider và lazy initialization có thể làm lỗi secret thiếu hoặc expired chỉ xuất hiện ở request đầu, thay vì lúc bootstrap.
-- Bean singleton giữ request-scoped credential hoặc user token có thể gây rò rỉ dữ liệu giữa người dùng.
-- Secret do ứng dụng tự cấp phát có thể **không** thuộc ownership của container để được tự đóng; cần đọc đúng contract lifecycle.
-- Annotation đánh dấu “sensitive” hoặc masking ở UI cấu hình không bảo đảm mọi thư viện HTTP, logging và tracing đều tôn trọng annotation đó.
+- A container may print configuration properties, bean details, or binding errors in startup logs; verify and test masking mechanisms for your specific framework.
+- `record` types, serializers, auto-generated `toString()`, and debugging tools can still leak secrets if the config type exposes all fields.
+- Proxies/providers and lazy initialization can defer missing or expired secret errors until the first request instead of catching them at bootstrap.
+- A singleton bean holding a request-scoped credential or user token can leak data between users.
+- Application-allocated secrets may **not** be owned by the container for automatic closing; read the lifecycle contract carefully.
+- Marking something "sensitive" via annotations or config UI masking does not guarantee every HTTP, logging, and tracing library honors that annotation.
 
-Hãy giữ bất biến kiến trúc từ Java thuần: **business service nhận interface**, adapter được cấp credential theo scope, composition root chịu trách nhiệm cấu hình và lifecycle, còn logging chỉ xuất những trường đã cho phép.
+Preserve the architectural invariants from plain Java: **business services receive interfaces**, adapters receive scoped credentials, the composition root owns configuration and lifecycle, and logging outputs only approved fields.
 
-## 11. Checklist rà soát trước khi triển khai
+## 11. Pre-Deployment Review Checklist
 
-| Câu hỏi | Cách kiểm tra |
+| Question | How to Verify |
 | --- | --- |
-| Secret có bị commit, hard-code hoặc đưa qua CLI argument không? | Rà soát cách cấp phát và cơ chế quản lý secret; kiểm tra quy trình build/deploy. |
-| `toString()`, record, Lombok hoặc serializer có lộ field nhạy cảm? | Test chuỗi biểu diễn và schema serialization với marker giả. |
-| Lỗi parse URL/config có thể chứa raw input hoặc nested cause? | Truyền dữ liệu giả chứa marker vào đường lỗi; kiểm tra message và cause khi đi qua logger. |
-| Logger có dump toàn bộ config, env, HTTP request/headers không? | Kiểm tra cấu hình log/trace và integration test. |
-| API error trả `exception.getMessage()` chưa kiểm soát? | Kiểm tra exception mapping, HTTP response và correlation ID. |
-| Các lớp nghiệp vụ có đọc secret trực tiếp? | Kiểm tra constructor dependency: nên nhận interface nghiệp vụ, không nhận token nếu không cần. |
-| Secret thuộc scope nào, ai được phép copy và ai đóng? | Viết rõ ownership, thời hạn, chính sách concurrency và cleanup. |
-| Secret hết hạn/rotation hoặc startup thiếu credential xử lý ra sao? | Test fail-fast/readiness, refresh, retry, dùng sau close và shutdown. |
-| Có thể lộ trong telemetry, dump, cache, retry message hoặc proxy không? | Rà soát đường đi end-to-end và quyền truy cập vào dữ liệu vận hành. |
-| Token có quyền tối thiểu và cơ chế thu hồi không? | Kiểm tra quyền cấp, TTL, audit và quy trình rotation/revocation. |
+| Is the secret committed, hard-coded, or passed via CLI arguments? | Review provisioning and secret management; inspect build/deploy pipelines. |
+| Could `toString()`, records, Lombok, or serializers leak sensitive fields? | Test string representations and serialization schemas with a dummy marker. |
+| Could URL/config parse errors contain raw input or nested causes? | Pass dummy input containing a marker down error paths; inspect messages and causes passing through loggers. |
+| Does the logger dump entire configs, env, or HTTP requests/headers? | Inspect log/trace configs and run integration tests. |
+| Do API errors return unvetted `exception.getMessage()`? | Inspect exception mapping, HTTP responses, and correlation IDs. |
+| Do business classes read secrets directly? | Check constructor dependencies: they should accept business interfaces, not tokens unless needed. |
+| What is the secret's scope, who may copy it, and who closes it? | Document ownership, lifetime, concurrency policy, and cleanup. |
+| How are expired/rotated secrets or missing startup credentials handled? | Test fail-fast/readiness, refresh, retry, use-after-close, and shutdown. |
+| Could it leak in telemetry, dumps, caches, retry messages, or proxies? | Trace data end-to-end and audit access permissions to operational data. |
+| Does the token have least privilege and a revocation mechanism? | Verify granted scopes, TTL, auditing, and rotation/revocation procedures. |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-**Bối cảnh:** một ứng dụng gửi thông báo dùng `NotificationService`, `NotificationGateway` và `GatewayConfig`. Cấu hình gồm `endpoint`, `timeout`, `apiKey` và một optional feature flag. Ứng dụng chạy trên nhiều instance, có request đồng thời và key được xoay vòng định kỳ.
+**Scenario:** a notification application uses `NotificationService`, `NotificationGateway`, and `GatewayConfig`. Configuration consists of `endpoint`, `timeout`, `apiKey`, and an optional feature flag. The application runs across multiple instances, handles concurrent requests, and rotates keys periodically.
 
-Hãy thực hiện:
+Complete the following:
 
-1. **Phân loại dữ liệu:** trường nào là secret, trường nào là metadata có thể nhạy cảm, và vì sao không nên mặc định in cả `GatewayConfig`?
-2. **Tách trách nhiệm:** viết constructor `NotificationService(NotificationGateway gateway)`. Chỉ rõ nơi đọc secret và nơi được phép biết adapter cụ thể.
-3. **Xác thực cấu hình:** thiết kế hàm kiểm tra endpoint HTTPS, timeout hợp lệ và credential bắt buộc mà không bao giờ trả raw input trong exception.
-4. **Thiết kế lỗi:** đề xuất các mã `CONFIG_MISSING`, `INVALID_ENDPOINT`, `GATEWAY_AUTH_FAILED` và nội dung phản hồi API an toàn; mô tả metadata nào được log.
-5. **Viết test với marker giả:** kiểm tra `toString()`, nested cause, lỗi parser, serialization và response mapper không làm lộ marker.
-6. **Quản lý vòng đời:** mô tả khi nào root tạo, inject và đóng credential; phải làm gì để request đang gửi không bị đóng token quá sớm?
-7. **Rotation:** nếu gateway dùng token có hạn, hãy đề xuất interface provider và cách đồng bộ hóa việc cấp bản sao; nêu giới hạn của `char[]` trong JVM.
-8. **Kiểm tra DI container:** khi chuyển wiring sang framework, bạn sẽ xác minh masking, binding, scope và destroy hook ra sao?
+1. **Classify the data:** which fields are secrets, which are potentially sensitive metadata, and why should you not print all of `GatewayConfig` by default?
+2. **Separate responsibilities:** write the `NotificationService(NotificationGateway gateway)` constructor. Identify where secrets are read and where concrete adapters may be known.
+3. **Validate configuration:** design a check for HTTPS endpoint, valid timeout, and mandatory credential without ever returning raw input in exceptions.
+4. **Design errors:** propose codes `CONFIG_MISSING`, `INVALID_ENDPOINT`, `GATEWAY_AUTH_FAILED` and safe API responses; describe which metadata may be logged.
+5. **Write tests with a dummy marker:** verify `toString()`, nested causes, parser errors, serialization, and response mappers do not leak the marker.
+6. **Manage lifecycle:** describe when the root creates, injects, and closes credentials; what must happen so in-flight requests do not have their token closed prematurely?
+7. **Rotation:** if the gateway uses expiring tokens, propose a provider interface and synchronization for issuing copies; state the limits of `char[]` in the JVM.
+8. **Check the DI container:** when moving wiring to a framework, how will you verify masking, bindings, scopes, and destroy hooks?
 
-**Gợi ý đối chiếu:** `NotificationService` chỉ nên nhận `NotificationGateway`. Config và credential được tập trung tại bootstrap hoặc provider đáng tin cậy. Lỗi dành cho vận hành/người dùng nên có mã ổn định và dữ liệu đã cho phép, không phản chiếu token hoặc URL chưa kiểm duyệt. Kiểm thử bằng marker giả xác minh các đường biểu diễn, exception và output; còn secret manager, HTTP client và logging thực tế cần kiểm thử tích hợp và quản trị bảo mật riêng.
+**Review hints:** `NotificationService` should receive only `NotificationGateway`. Config and credentials belong at bootstrap or in a trusted provider. Errors for operators/users should use stable codes and approved data, never echoing tokens or unvetted URLs. Dummy-marker tests verify formatting, exceptions, and outputs; real secret managers, HTTP clients, and logging still require integration tests and dedicated security governance.
 
-**Điểm cần nhớ:** DI làm rõ **ai tạo và ai sử dụng dependency**, nhưng không tự bảo vệ secret. Trong composition configuration, hãy hạn chế nơi biết credential, tránh để `toString()`, logger, URI hoặc exception làm lộ giá trị, kiểm tra cấu hình fail-fast bằng thông điệp an toàn và quản lý vòng đời/rotation rõ ràng. Bắt đầu bằng Java thuần và các bài test dùng marker giả, rồi xác minh thêm các cơ chế đặc thù khi chuyển sang DI container.
+**Takeaway:** DI clarifies **who creates and who uses dependencies**, yet does not protect secrets by itself. In composition configuration, restrict where credentials are known, keep `toString()`, loggers, URIs, and exceptions from exposing values, validate configuration fail-fast with safe messages, and manage lifecycle/rotation explicitly. Start in plain Java with dummy-marker tests, then verify framework-specific behavior when moving to a DI container.

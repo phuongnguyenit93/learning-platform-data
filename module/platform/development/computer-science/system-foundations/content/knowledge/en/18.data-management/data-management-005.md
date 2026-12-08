@@ -1,55 +1,55 @@
-# Giao dịch, tính nguyên tử, tính nhất quán và độ bền
+# Transactions, Atomicity, Consistency, and Durability
 
-Một ứng dụng ngân hàng cần chuyển 500.000 đồng từ tài khoản A sang tài khoản B. Hệ thống phải trừ tiền ở A và cộng tiền vào B. Nếu tiến trình dừng sau khi trừ A nhưng trước khi cộng B, dữ liệu sẽ sai: tiền biến mất khỏi tài khoản gửi nhưng chưa đến tài khoản nhận. Nếu hai giao dịch cùng đọc số dư A trước khi cập nhật, cả hai có thể cùng tiêu một khoản tiền. Nếu máy chủ báo thành công rồi mất điện trước khi dữ liệu được lưu bền vững, người dùng có thể thấy một giao dịch đã xác nhận nhưng dữ liệu biến mất sau khi khởi động lại.
+A banking application needs to transfer 500,000 VND from account A to account B. The system must debit A and credit B. If the process stops after debiting A but before crediting B, the data becomes wrong: money vanishes from the sender's account without arriving at the recipient's account. If two transactions read A's balance simultaneously before updating, both might spend the same funds. If the server reports success and loses power before the data is durably stored, the user may see a confirmed transaction whose data disappears after restart.
 
-Hệ quản trị dữ liệu dùng **giao dịch (transaction)** để nhóm các thao tác liên quan thành một đơn vị có quy tắc bắt đầu, hoàn tất hoặc hủy bỏ. Bốn thuộc tính ACID mô tả các bảo đảm cốt lõi:
+Database management systems use **transactions** to group related operations into a single unit with rules for starting, completing, or aborting. The four ACID properties describe the core guarantees:
 
-- **Atomicity – Tính nguyên tử:** toàn bộ thay đổi của giao dịch được áp dụng hoặc không thay đổi nào được áp dụng.
-- **Consistency – Tính nhất quán:** giao dịch hợp lệ đưa dữ liệu từ một trạng thái thỏa các quy tắc sang một trạng thái cũng thỏa các quy tắc.
-- **Isolation – Tính cô lập:** các giao dịch đồng thời không quan sát hoặc ghi đè lẫn nhau theo cách vi phạm mức cô lập đã chọn.
-- **Durability – Tính bền vững:** sau khi hệ quản trị xác nhận commit, kết quả được bảo vệ trước các loại sự cố nằm trong phạm vi bảo đảm của hệ thống.
+- **Atomicity:** all changes of the transaction are applied, or none are applied.
+- **Consistency:** a valid transaction moves data from one rule-satisfying state to another rule-satisfying state.
+- **Isolation:** concurrent transactions do not observe or overwrite each other in ways that violate the chosen isolation level.
+- **Durability:** after the DBMS confirms a commit, results are protected against failure types within the system's guaranteed scope.
 
-ACID là nền tảng để hiểu cách ứng dụng lưu dữ liệu an toàn, cách cơ sở dữ liệu xử lý truy cập đồng thời và cách phục hồi sau crash. Các bảo đảm cụ thể phụ thuộc vào hệ quản trị, cấu hình, loại lưu trữ và cách triển khai giao dịch.
+ACID is the foundation for understanding how applications store data safely, how databases handle concurrent access, and how they recover after crashes. Exact guarantees depend on the DBMS, configuration, storage type, and transaction implementation.
 
-## 1. Giao dịch là gì?
+## 1. What is a transaction?
 
-**Giao dịch** là một chuỗi thao tác đọc hoặc ghi dữ liệu được hệ quản trị xem như một đơn vị logic. Giao dịch có thể gồm một câu lệnh SQL hoặc nhiều câu lệnh cần cùng thành công.
+A **transaction** is a sequence of data read or write operations treated by the DBMS as a single logical unit. A transaction may consist of one SQL statement or multiple statements that must succeed together.
 
-Ví dụ chuyển tiền gồm:
+For example, a money transfer involves:
 
-1. Kiểm tra tài khoản gửi và tài khoản nhận.
-2. Kiểm tra số dư và trạng thái tài khoản.
-3. Trừ tiền từ tài khoản gửi.
-4. Cộng tiền vào tài khoản nhận.
-5. Ghi lịch sử giao dịch.
-6. Hoàn tất tất cả thay đổi cùng nhau.
+1. Verifying the sender and recipient accounts.
+2. Checking the balance and account status.
+3. Debiting the sender's account.
+4. Crediting the recipient's account.
+5. Recording the transaction history.
+6. Finalizing all changes together.
 
-Nếu bất kỳ bước bắt buộc nào thất bại, hệ thống phải hủy toàn bộ thay đổi chưa commit. Nếu mọi điều kiện đều đạt, hệ thống commit giao dịch.
+If any mandatory step fails, the system must abort all uncommitted changes. If all conditions are met, the system commits the transaction.
 
-### Vòng đời giao dịch
+### Transaction lifecycle
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> ACTIVE: BEGIN
-    ACTIVE --> ACTIVE: đọc / ghi dữ liệu
-    ACTIVE --> COMMITTED: COMMIT thành công
-    ACTIVE --> ABORTED: ROLLBACK hoặc lỗi
-    ACTIVE --> ABORTED: crash / hủy giao dịch
+    ACTIVE --> ACTIVE: read / write data
+    ACTIVE --> COMMITTED: COMMIT succeeds
+    ACTIVE --> ABORTED: ROLLBACK or error
+    ACTIVE --> ABORTED: crash / transaction canceled
     COMMITTED --> [*]
     ABORTED --> [*]
 ~~~
 
-Một giao dịch thường đi qua các trạng thái:
+A transaction typically passes through these states:
 
-- `ACTIVE`: các thao tác đang được thực hiện.
-- `COMMITTED`: hệ quản trị đã chấp nhận và ghi nhận kết quả giao dịch.
-- `ABORTED`: giao dịch bị hủy; các thay đổi chưa commit không được giữ lại như kết quả của giao dịch.
+- `ACTIVE`: operations are currently executing.
+- `COMMITTED`: the DBMS has accepted and recorded the transaction's results.
+- `ABORTED`: the transaction is canceled; uncommitted changes are not retained as results of the transaction.
 
-Ứng dụng không nên tự suy luận rằng một câu lệnh SQL thành công đồng nghĩa toàn bộ giao dịch đã commit. Chỉ khi commit thành công theo hợp đồng của hệ quản trị, giao dịch mới được xem là hoàn tất.
+Applications must not infer that a single SQL statement succeeding means the entire transaction has committed. Only when commit succeeds according to the DBMS contract is the transaction considered complete.
 
-### BEGIN, COMMIT và ROLLBACK
+### BEGIN, COMMIT, and ROLLBACK
 
-Trong SQL, một transaction tường minh thường có dạng:
+In SQL, an explicit transaction typically looks like:
 
 ~~~sql
 BEGIN;
@@ -65,49 +65,49 @@ WHERE account_id = 'B';
 COMMIT;
 ~~~
 
-- `BEGIN` bắt đầu transaction tường minh.
-- Các câu lệnh đọc/ghi tiếp theo thuộc transaction đó.
-- `COMMIT` yêu cầu hệ quản trị xác nhận và hoàn tất thay đổi.
-- `ROLLBACK` hủy các thay đổi chưa commit của transaction.
+- `BEGIN` starts an explicit transaction.
+- Subsequent read/write statements belong to that transaction.
+- `COMMIT` asks the DBMS to confirm and finalize changes.
+- `ROLLBACK` cancels the uncommitted changes of the transaction.
 
-Nếu một câu lệnh thất bại, cách transaction phản ứng phụ thuộc hệ quản trị và loại lỗi. Một số hệ quản trị đánh dấu transaction ở trạng thái lỗi và yêu cầu rollback; ứng dụng phải kiểm tra kết quả từng câu lệnh và kết quả commit.
+If a statement fails, how the transaction reacts depends on the DBMS and error type. Some DBMSs mark the transaction as failed and require a rollback; the application must check each statement's result and the commit result.
 
-Ứng dụng cũng có thể mất kết nối ngay sau khi gửi `COMMIT` nhưng trước khi nhận được xác nhận. Khi đó, kết quả commit ở phía client là chưa biết: cơ sở dữ liệu có thể đã commit và chỉ bị mất phản hồi. Không được suy luận rằng mất kết nối đồng nghĩa transaction đã rollback. Với thao tác nghiệp vụ quan trọng, nên gắn mã giao dịch duy nhất để tra cứu trạng thái đã commit hoặc retry theo cách chống trùng.
+The application may also lose its connection right after sending `COMMIT` before receiving acknowledgment. In that case, the commit outcome on the client side is unknown: the database may have committed and only the response was lost. Never assume a dropped connection means the transaction rolled back. For critical business operations, attach a unique transaction ID to look up commit status or retry idempotently.
 
 ### Autocommit
 
-Nhiều công cụ và thư viện cơ sở dữ liệu bật chế độ **autocommit**: mỗi câu lệnh độc lập được tự động commit nếu thành công. Khi cần nhiều câu lệnh cùng thuộc một đơn vị nghiệp vụ, ứng dụng phải mở transaction tường minh hoặc dùng API transaction của thư viện.
+Many database tools and libraries enable **autocommit** mode: each standalone statement is automatically committed if it succeeds. When multiple statements must belong to a single business unit, the application must open an explicit transaction or use the library's transaction API.
 
-Không nên giả định hai câu lệnh liên tiếp luôn thuộc cùng transaction. Hãy kiểm tra mặc định autocommit và cách driver quản lý connection.
+Do not assume two consecutive statements always belong to the same transaction. Check autocommit defaults and how the driver manages connections.
 
-## 2. Atomicity – Tính nguyên tử
+## 2. Atomicity
 
-Atomicity bảo đảm một giao dịch được xử lý theo nguyên tắc **tất cả hoặc không có gì**. Nếu giao dịch commit, toàn bộ thay đổi thuộc giao dịch được áp dụng. Nếu giao dịch abort hoặc rollback, các thay đổi chưa commit không được để lại một phần như kết quả hợp lệ của giao dịch.
+Atomicity ensures a transaction is processed on an **all-or-nothing** basis. If the transaction commits, all of its changes take effect. If the transaction aborts or rolls back, uncommitted changes are not left partially applied as a valid transaction outcome.
 
-### Ví dụ chuyển tiền
+### Money transfer example
 
-Giả sử tài khoản A có 1.000.000 đồng và tài khoản B có 200.000 đồng. Giao dịch chuyển 500.000 đồng cần đưa hệ thống đến trạng thái:
+Suppose account A has 1,000,000 VND and account B has 200,000 VND. A 500,000 VND transfer must bring the system to:
 
-| Tài khoản | Trước giao dịch | Sau giao dịch nếu commit |
+| Account | Before transaction | After transaction if committed |
 |---|---:|---:|
-| A | 1.000.000 | 500.000 |
-| B | 200.000 | 700.000 |
-| Tổng | 1.200.000 | 1.200.000 |
+| A | 1,000,000 | 500,000 |
+| B | 200,000 | 700,000 |
+| Total | 1,200,000 | 1,200,000 |
 
-Nếu cập nhật A thành công nhưng cập nhật B thất bại, rollback phải khôi phục A về 1.000.000 đồng. Hệ thống không được giữ trạng thái một nửa.
+If updating A succeeds but updating B fails, rollback must restore A to 1,000,000 VND. The system must not keep a half-finished state.
 
 ~~~mermaid
 flowchart TD
-    A["BEGIN transaction"] --> B["Trừ 500.000 từ A"]
-    B --> C["Cộng 500.000 vào B"]
-    C --> D{"Mọi bước hợp lệ?"}
-    D -->|Có| E["COMMIT: giữ cả hai thay đổi"]
-    D -->|Không| F["ROLLBACK: hủy cả hai thay đổi"]
+    A["BEGIN transaction"] --> B["Debit 500,000 from A"]
+    B --> C["Credit 500,000 to B"]
+    C --> D{"All steps valid?"}
+    D -->|Yes| E["COMMIT: keep both changes"]
+    D -->|No| F["ROLLBACK: undo both changes"]
 ~~~
 
-### Ví dụ SQL có kiểm tra điều kiện
+### SQL example with conditional checks
 
-Ví dụ dưới đây minh họa logic chuyển tiền trong một transaction. Cú pháp kiểm tra số dòng bị ảnh hưởng và xử lý lỗi cụ thể cần điều chỉnh theo ngôn ngữ lập trình, driver và hệ quản trị.
+The example below illustrates transfer logic inside a transaction. Specific syntax for checking affected row counts and handling errors must be adapted to the programming language, driver, and DBMS.
 
 ~~~sql
 BEGIN;
@@ -118,16 +118,16 @@ WHERE account_id = 'A'
   AND status = 'ACTIVE'
   AND balance >= 500000;
 
--- Ứng dụng phải xác nhận đúng một dòng đã được cập nhật.
--- Nếu không, ROLLBACK và báo số dư không đủ hoặc tài khoản không tồn tại.
+-- The application must verify exactly one row was updated.
+-- If not, ROLLBACK and report insufficient balance or missing account.
 
 UPDATE accounts
 SET balance = balance + 500000
 WHERE account_id = 'B'
   AND status = 'ACTIVE';
 
--- Ứng dụng phải xác nhận đúng một dòng đã được cập nhật.
--- Nếu không, ROLLBACK.
+-- The application must verify exactly one row was updated.
+-- If not, ROLLBACK.
 
 INSERT INTO transfers (from_account, to_account, amount, status)
 VALUES ('A', 'B', 500000, 'COMPLETED');
@@ -135,11 +135,11 @@ VALUES ('A', 'B', 500000, 'COMPLETED');
 COMMIT;
 ~~~
 
-Điểm quan trọng là mọi thay đổi phải cùng nằm trong transaction: cập nhật hai số dư và ghi lịch sử chuyển tiền. Nếu ghi lịch sử ở ngoài transaction, có thể xuất hiện bản ghi lịch sử không tương ứng với số dư đã commit hoặc ngược lại.
+The key point is that all changes must be inside the transaction together: updating both balances and recording the transfer history. If history is recorded outside the transaction, a transfer record could exist without matching committed balances, or vice versa.
 
-### Rollback và savepoint
+### Rollback and savepoints
 
-`ROLLBACK` hủy toàn bộ thay đổi chưa commit của transaction. Với một luồng nghiệp vụ có các bước tùy chọn, ứng dụng có thể tạo **savepoint** để quay lui một phần:
+`ROLLBACK` discards all uncommitted changes of a transaction. For a business flow with optional steps, an application can create a **savepoint** to roll back partially:
 
 ~~~sql
 BEGIN;
@@ -150,41 +150,41 @@ WHERE order_id = 2048;
 
 SAVEPOINT before_optional_discount;
 
--- Thử áp dụng một khoản giảm giá tùy chọn.
+-- Try applying an optional discount.
 UPDATE orders
 SET discount = 50000
 WHERE order_id = 2048;
 
--- Nếu bước giảm giá không hợp lệ:
+-- If the discount step is invalid:
 ROLLBACK TO SAVEPOINT before_optional_discount;
 
 COMMIT;
 ~~~
 
-Savepoint cho phép quay lại một điểm trong cùng transaction. Nó không phải transaction độc lập và không làm dữ liệu trở nên bền vững trước khi transaction ngoài cùng commit.
+A savepoint allows rolling back to a point within the same transaction. It is not an independent transaction and does not make data durable before the outermost transaction commits.
 
-### Atomicity được triển khai thế nào?
+### How is atomicity implemented?
 
-Hệ quản trị có thể dùng log, bản sao trang, undo information, versioning hoặc kết hợp nhiều kỹ thuật. Ý tưởng chung là hệ thống phải biết thay đổi nào thuộc transaction nào và có đủ thông tin để giữ lại thay đổi đã commit, loại bỏ thay đổi chưa commit sau khi lỗi.
+A DBMS may use logs, page copies, undo information, versioning, or a combination of techniques. The general idea is that the system knows which changes belong to which transaction and holds enough information to preserve committed changes and discard uncommitted changes after an error.
 
-Atomicity không tự bảo đảm thao tác bên ngoài cơ sở dữ liệu cũng được hoàn tác. Nếu transaction ghi đơn hàng rồi gửi email, rollback cơ sở dữ liệu không thể thu hồi email đã gửi. Với side effect ngoài DB, cần thiết kế outbox, saga hoặc cơ chế bù trừ riêng.
+Atomicity does not automatically ensure operations outside the database are undone. If a transaction inserts an order and sends an email, rolling back the database cannot unsend the email. For external side effects, design an outbox, saga, or separate compensation mechanism.
 
-## 3. Consistency – Tính nhất quán
+## 3. Consistency
 
-Consistency trong ACID có nghĩa là một giao dịch hợp lệ phải giữ các **bất biến (invariants)** và ràng buộc dữ liệu đã được định nghĩa. Nếu trạng thái trước giao dịch hợp lệ, trạng thái sau commit cũng phải hợp lệ.
+Consistency in ACID means a valid transaction must preserve defined **invariants** and data constraints. If the pre-transaction state is valid, the post-commit state must also be valid.
 
-Ví dụ bất biến:
+Example invariants:
 
-- Số dư tài khoản không được âm nếu nghiệp vụ không cho phép thấu chi.
-- Mã khách hàng phải duy nhất.
-- Mỗi đơn hàng phải tham chiếu đến một khách hàng tồn tại.
-- Số lượng hàng tồn không được nhỏ hơn 0.
-- Tổng tiền đơn hàng phải bằng tổng các dòng hàng cộng thuế và phí theo quy tắc tính toán.
-- Một giao dịch chuyển tiền phải có tài khoản gửi, tài khoản nhận và số tiền hợp lệ.
+- An account balance must not be negative if overdrafts are disallowed.
+- Customer IDs must be unique.
+- Every order must reference an existing customer.
+- Inventory quantity must not fall below 0.
+- An order total must equal the sum of line items plus taxes and fees per calculation rules.
+- A transfer transaction must have a valid sender account, recipient account, and amount.
 
-### Ràng buộc ở cơ sở dữ liệu
+### Database constraints
 
-Hệ quản trị có thể thực thi nhiều quy tắc bằng constraint:
+A DBMS can enforce many rules with constraints:
 
 ~~~sql
 CREATE TABLE accounts (
@@ -208,47 +208,47 @@ CREATE TABLE transfers (
 );
 ~~~
 
-Các loại constraint thường gặp:
+Common constraint types:
 
-| Constraint | Bảo đảm |
+| Constraint | Guarantee |
 |---|---|
-| `PRIMARY KEY` | Mỗi hàng có định danh duy nhất và không NULL. |
-| `UNIQUE` | Giá trị hoặc tổ hợp giá trị không bị trùng theo quy tắc của hệ quản trị. |
-| `FOREIGN KEY` | Giá trị tham chiếu tuân theo quan hệ giữa các bảng. |
-| `NOT NULL` | Cột bắt buộc phải có giá trị. |
-| `CHECK` | Giá trị phải thỏa biểu thức điều kiện. |
+| `PRIMARY KEY` | Each row has a unique, non-NULL identifier. |
+| `UNIQUE` | Value or combination of values is not duplicated per DBMS rules. |
+| `FOREIGN KEY` | Referenced values obey inter-table relationships. |
+| `NOT NULL` | Column must contain a value. |
+| `CHECK` | Value must satisfy a conditional expression. |
 
-Constraint giúp bảo vệ dữ liệu ngay cả khi nhiều ứng dụng cùng ghi vào cơ sở dữ liệu. Kiểm tra ở giao diện hoặc trong code ứng dụng vẫn cần thiết để đưa ra thông báo thân thiện, nhưng không nên là lớp bảo vệ duy nhất cho bất biến quan trọng.
+Constraints protect data even when multiple applications write to the database concurrently. Validation in the UI or application code is still necessary for friendly error messages, but should not be the sole defense for critical invariants.
 
-### Consistency không tự động biết mọi quy tắc nghiệp vụ
+### Consistency does not automatically know every business rule
 
-Hệ quản trị chỉ kiểm tra những quy tắc được biểu diễn và cấu hình. Ví dụ, constraint `balance >= 0` không tự bảo đảm tổng tiền hai tài khoản sau chuyển khoản được bảo toàn nếu ứng dụng chỉ trừ tiền mà quên cộng tiền. Quy tắc nhiều hàng hoặc nhiều bảng có thể cần transaction, constraint phù hợp, trigger hoặc logic ứng dụng được thiết kế cẩn thận.
+The DBMS only checks rules that are explicitly expressed and configured. For example, a `balance >= 0` constraint does not automatically ensure total funds across two accounts are conserved if the application debits one account and forgets to credit the other. Multi-row or multi-table rules may require transactions, appropriate constraints, triggers, or carefully designed application logic.
 
-Vì vậy, consistency là kết quả phối hợp giữa:
+Thus, consistency results from combining:
 
-- Constraint và kiểu dữ liệu ở cơ sở dữ liệu.
-- Logic nghiệp vụ trong ứng dụng hoặc stored procedure.
-- Transaction bảo đảm các bước thay đổi cùng hoàn tất.
-- Kiểm tra và giám sát để phát hiện dữ liệu bất thường.
+- Database constraints and data types.
+- Business logic in applications or stored procedures.
+- Transactions ensuring related changes complete together.
+- Audits and monitoring to detect anomalous data.
 
-### Consistency trong ACID không phải consistency của CAP
+### ACID consistency is not CAP consistency
 
-Hai thuật ngữ cùng dịch là “nhất quán” nhưng nói về hai vấn đề khác nhau:
+Both terms translate as "consistency," yet they refer to two different concepts:
 
-- **Consistency của ACID:** giao dịch giữ các bất biến và ràng buộc của dữ liệu.
-- **Consistency trong CAP hoặc mô hình phân tán:** các bản sao hoặc node quan sát thứ tự và giá trị dữ liệu theo một mô hình nhất quán cụ thể.
+- **ACID consistency:** transactions preserve data invariants and constraints.
+- **Consistency in CAP or distributed models:** replicas or nodes observe data ordering and values according to a specific consistency model.
 
-Không nên dùng hai khái niệm này thay thế cho nhau. Một cơ sở dữ liệu có thể bảo vệ constraint bằng ACID nhưng vẫn có bản sao đọc trễ nếu cấu hình replication bất đồng bộ.
+Do not use these two concepts interchangeably. A database can enforce constraints with ACID while still having lagging read replicas if configured with asynchronous replication.
 
-## 4. Isolation – Tính cô lập
+## 4. Isolation
 
-Isolation xử lý tình huống nhiều giao dịch chạy đồng thời. Mục tiêu là ngăn các thao tác xen kẽ làm dữ liệu sai hoặc tạo kết quả mà ứng dụng không mong đợi.
+Isolation addresses situations where multiple transactions execute concurrently. The goal is to prevent interleaved operations from corrupting data or producing unexpected results.
 
-Nếu chỉ chạy từng giao dịch lần lượt, hệ thống dễ suy luận nhưng hiệu năng thấp. Cơ sở dữ liệu cho phép thực hiện đồng thời để tăng throughput. Isolation xác định những gì một giao dịch có thể nhìn thấy từ các giao dịch khác và cách giải quyết xung đột.
+If transactions only ran strictly one after another, reasoning would be easy, but throughput would be low. Databases allow concurrent execution to improve throughput. Isolation defines what one transaction can see from other transactions and how conflicts are resolved.
 
-### Lịch thực thi (schedule)
+### Execution schedules
 
-Một lịch thực thi mô tả thứ tự các thao tác đọc/ghi của nhiều transaction. Hai transaction có thể xen kẽ:
+An execution schedule describes the ordering of read/write operations across multiple transactions. Two transactions can interleave:
 
 ~~~text
 Transaction T1       Transaction T2
@@ -263,178 +263,178 @@ COMMIT
                      COMMIT
 ~~~
 
-Nếu không có cơ chế cô lập phù hợp, T2 có thể ghi dựa trên giá trị cũ và ghi đè thay đổi của T1.
+Without appropriate isolation, T2 can write based on a stale read and overwrite T1's change.
 
-### Các bất thường khi chạy đồng thời
+### Concurrency anomalies
 
-**Dirty read (đọc dữ liệu chưa commit):** T1 sửa một giá trị nhưng chưa commit; T2 đọc giá trị đó. Sau đó T1 rollback. T2 đã sử dụng một giá trị chưa bao giờ trở thành dữ liệu được commit.
+**Dirty read:** T1 modifies a value without committing; T2 reads that value. T1 then rolls back. T2 has acted on a value that never became committed data.
 
-**Non-repeatable read (đọc lại cho kết quả khác):** T1 đọc một hàng; T2 cập nhật và commit hàng đó; T1 đọc lại cùng hàng nhưng thấy giá trị mới.
+**Non-repeatable read:** T1 reads a row; T2 updates and commits that row; T1 reads the same row again and sees a new value.
 
-**Phantom read (đọc thấy hàng mới hoặc mất hàng):** T1 truy vấn một tập hàng theo điều kiện; T2 chèn hoặc xóa hàng làm thỏa điều kiện rồi commit; T1 chạy lại cùng truy vấn và thấy tập kết quả khác.
+**Phantom read:** T1 queries a set of rows matching a condition; T2 inserts or deletes rows affecting that condition and commits; T1 re-runs the same query and gets a different result set.
 
-**Lost update (mất cập nhật):** hai transaction cùng đọc giá trị cũ, mỗi bên tính giá trị mới rồi ghi; thao tác ghi sau có thể ghi đè kết quả của thao tác trước.
+**Lost update:** two transactions read an old value, each computes a new value and writes it; the later write can overwrite the earlier transaction's update.
 
-**Write skew (lệch do ghi):** hai transaction đọc cùng một snapshot và mỗi bên cập nhật một hàng khác nhau. Mỗi transaction riêng lẻ thấy điều kiện nghiệp vụ vẫn đúng, nhưng khi cả hai cùng commit, bất biến tổng thể bị vi phạm.
+**Write skew:** two transactions read the same snapshot and each updates a different row. Each transaction individually sees the business rule satisfied, yet when both commit, the overall invariant is violated.
 
-Ví dụ write skew: một ca trực phải luôn có ít nhất một bác sĩ đang trực. Hai bác sĩ A và B đều đang trực. Hai transaction đồng thời đọc thấy có hai người trực; T1 cho A nghỉ, T2 cho B nghỉ. Vì mỗi transaction cập nhật hàng khác nhau, cả hai có thể commit và cuối cùng không còn ai trực nếu hệ thống không dùng mức cô lập hoặc ràng buộc thích hợp.
+Write skew example: a shift must always have at least one doctor on call. Two doctors A and B are both on call. Two concurrent transactions both read that two doctors are on call; T1 takes A off call, T2 takes B off call. Because each updates a different row, both can commit, leaving nobody on call if the system lacks suitable isolation or constraints.
 
-### Mức cô lập giao dịch
+### Transaction isolation levels
 
-SQL định nghĩa các mức cô lập phổ biến. Hành vi cụ thể và cách triển khai có thể khác giữa các hệ quản trị.
+SQL defines standard isolation levels. Exact behavior and implementations can vary across DBMSs.
 
-| Mức cô lập | Dirty read | Non-repeatable read | Phantom read | Ghi chú |
+| Isolation level | Dirty read | Non-repeatable read | Phantom read | Notes |
 |---|---|---|---|---|
-| Read Uncommitted | Có thể | Có thể | Có thể | Mức yếu nhất; một số hệ quản trị triển khai gần như Read Committed. |
-| Read Committed | Không | Có thể | Có thể | Mỗi câu lệnh thường đọc dữ liệu đã commit tại thời điểm phù hợp. |
-| Repeatable Read | Không | Không theo chuẩn | Có thể theo chuẩn | Cách xử lý phantom và snapshot phụ thuộc hệ quản trị. |
-| Serializable | Không | Không | Không | Mục tiêu tương đương một thứ tự tuần tự hợp lệ; có thể phải chờ hoặc abort transaction. |
+| Read Uncommitted | Possible | Possible | Possible | Weakest level; some DBMSs implement it nearly like Read Committed. |
+| Read Committed | No | Possible | Possible | Each statement typically reads data committed as of an appropriate point. |
+| Repeatable Read | No | No per standard | Possible per standard | Phantom and snapshot handling depends on the DBMS. |
+| Serializable | No | No | No | Aims for equivalence to some valid serial order; transactions may wait or abort. |
 
-Không nên giả định tên isolation level bảo đảm mọi hệ quản trị có cùng hành vi nội bộ. Hãy đọc tài liệu của hệ quản trị và kiểm tra cách nó triển khai snapshot, locking và serialization failure.
+Do not assume an isolation level name guarantees identical internal behavior across every DBMS. Read your DBMS documentation and verify how it implements snapshots, locking, and serialization failures.
 
 ### Serializable
 
-Serializable là mức cô lập mạnh nhất trong các mức SQL phổ biến. Kết quả của các transaction đồng thời phải tương đương với một thứ tự thực thi tuần tự nào đó.
+Serializable is the strongest standard SQL isolation level. The outcome of concurrent transactions must be equivalent to some serial execution order.
 
-Hệ quản trị có thể đạt điều này bằng khóa, kiểm tra xung đột, phát hiện phụ thuộc hoặc kết hợp nhiều kỹ thuật. Một transaction có thể bị từ chối khi hệ quản trị phát hiện lịch thực thi không thể tuần tự hóa. Ứng dụng cần sẵn sàng retry toàn bộ transaction bị abort do serialization failure.
+A DBMS may achieve this via locking, conflict checks, dependency tracking, or a combination of techniques. A transaction may be aborted if the DBMS detects an unserializable schedule. Applications must be prepared to retry an entire transaction aborted due to a serialization failure.
 
-Serializable không có nghĩa mọi transaction thực sự chạy lần lượt từ đầu đến cuối. Hệ quản trị có thể vẫn chạy đồng thời miễn kết quả tương đương một thứ tự tuần tự hợp lệ.
+Serializable does not mean every transaction physically executes one by one from start to finish. The DBMS can still run transactions concurrently as long as the outcome matches a valid serial order.
 
-### Snapshot isolation và MVCC
+### Snapshot isolation and MVCC
 
-Nhiều hệ quản trị dùng **Multi-Version Concurrency Control (MVCC)**. Thay vì buộc mọi reader chờ writer, hệ quản trị giữ nhiều phiên bản hàng và cho transaction đọc phiên bản phù hợp với snapshot của nó.
+Many DBMSs use **Multi-Version Concurrency Control (MVCC)**. Instead of forcing every reader to wait for writers, the DBMS retains multiple row versions and lets a transaction read the version corresponding to its snapshot.
 
-Ưu điểm thường gặp:
+Common benefits:
 
-- Reader ít chặn writer hơn.
-- Writer ít chặn reader hơn.
-- Transaction có thể đọc một ảnh dữ liệu nhất quán theo thời điểm hoặc snapshot.
+- Readers block writers less.
+- Writers block readers less.
+- Transactions can read a consistent point-in-time or snapshot view.
 
-Tuy nhiên, snapshot isolation không đồng nghĩa serializable. Hai transaction có thể đọc cùng snapshot rồi cập nhật các hàng khác nhau, tạo write skew. Một số hệ quản trị cung cấp Serializable Snapshot Isolation hoặc cơ chế phát hiện xung đột để ngăn trường hợp này.
+However, snapshot isolation is not synonymous with serializable. Two transactions can read the same snapshot and update different rows, creating write skew. Some DBMSs provide Serializable Snapshot Isolation or conflict-detection mechanisms to prevent this.
 
 ~~~mermaid
 flowchart TD
-    A["Transaction bắt đầu"] --> B["Chụp snapshot / xác định phiên bản đọc"]
-    B --> C["Đọc phiên bản phù hợp"]
-    C --> D["Tạo phiên bản ghi mới"]
-    D --> E{"Có xung đột ghi?"}
-    E -->|Không| F["Commit phiên bản mới"]
-    E -->|Có| G["Chờ, kiểm tra hoặc abort"]
+    A["Transaction begins"] --> B["Take snapshot / determine visible versions"]
+    B --> C["Read matching versions"]
+    C --> D["Create new write version"]
+    D --> E{"Write conflict?"}
+    E -->|No| F["Commit new version"]
+    E -->|Yes| G["Wait, check, or abort"]
 ~~~
 
-### Locking và hai pha khóa
+### Locking and two-phase locking
 
-Một cách triển khai isolation là dùng khóa:
+One way to implement isolation is via locks:
 
-- **Shared lock (S):** cho phép nhiều transaction cùng đọc tài nguyên.
-- **Exclusive lock (X):** dành quyền ghi; thường ngăn transaction khác đọc/ghi theo quy tắc khóa.
+- **Shared lock (S):** allows multiple transactions to read a resource concurrently.
+- **Exclusive lock (X):** grants exclusive write access; typically prevents other transactions from reading/writing per locking rules.
 
-Trong giao thức **Two-Phase Locking (2PL)**, transaction có giai đoạn lấy khóa và giai đoạn giải phóng khóa. Strict 2PL giữ các khóa ghi đến khi commit hoặc rollback, giúp tránh một số lịch đọc dữ liệu chưa commit và đơn giản hóa phục hồi.
+In the **Two-Phase Locking (2PL)** protocol, a transaction has an acquiring phase and a releasing phase. Strict 2PL holds write locks until commit or rollback, avoiding certain schedules that read uncommitted data and simplifying recovery.
 
-Khóa tăng mức cô lập nhưng có thể gây chờ, deadlock và giảm concurrency. Hệ quản trị cần phát hiện deadlock và hủy một transaction để phá vòng chờ.
+Locks increase isolation but can cause waiting, deadlocks, and reduced concurrency. The DBMS must detect deadlocks and abort a transaction to break the wait cycle.
 
-### Deadlock
+### Deadlocks
 
-Deadlock xảy ra khi các transaction chờ nhau theo chu trình:
+A deadlock occurs when transactions wait on each other in a cycle:
 
 ~~~mermaid
 flowchart LR
-    T1["T1 giữ khóa A"] --> W1["T1 chờ khóa B"]
-    T2["T2 giữ khóa B"] --> W2["T2 chờ khóa A"]
+    T1["T1 holds lock A"] --> W1["T1 waits for lock B"]
+    T2["T2 holds lock B"] --> W2["T2 waits for lock A"]
     W1 --> T2
     W2 --> T1
 ~~~
 
-Ví dụ T1 khóa hàng A rồi chờ B, trong khi T2 khóa B rồi chờ A. Không transaction nào tiến triển được nếu không có can thiệp.
+For example, T1 locks row A and waits for B, while T2 locks B and waits for A. Neither transaction can progress without intervention.
 
-Hệ quản trị thường phát hiện chu trình trong wait-for graph, chọn một transaction làm nạn nhân và rollback nó. Ứng dụng cần xử lý lỗi deadlock bằng cách retry transaction sau một khoảng chờ ngắn có giới hạn.
+The DBMS typically detects cycles in a wait-for graph, picks a victim transaction, and rolls it back. Applications must handle deadlock errors by retrying the transaction after a short bounded wait.
 
-Có thể giảm deadlock bằng cách:
+Deadlocks can be reduced by:
 
-- Truy cập tài nguyên theo cùng một thứ tự trong mọi transaction.
-- Giữ transaction ngắn.
-- Chỉ khóa những hàng cần thiết.
-- Tránh chờ người dùng hoặc dịch vụ mạng trong khi đang giữ khóa.
-- Xử lý retry với giới hạn và jitter.
+- Accessing resources in the same consistent order across all transactions.
+- Keeping transactions short.
+- Locking only the rows needed.
+- Avoiding waiting on users or network calls while holding locks.
+- Implementing bounded retries with jitter.
 
-## 5. Durability – Tính bền vững
+## 5. Durability
 
-Durability bảo đảm rằng khi hệ quản trị đã xác nhận transaction commit, kết quả sẽ tồn tại qua các loại sự cố mà cấu hình hệ thống cam kết chịu được.
+Durability guarantees that once the DBMS confirms a transaction commit, its results survive the failure types the system configuration commits to withstand.
 
-Ví dụ, sau khi ngân hàng xác nhận chuyển tiền thành công, mất điện hoặc tiến trình cơ sở dữ liệu bị crash không được làm giao dịch đã commit biến mất khỏi dữ liệu phục hồi.
+For example, after a bank confirms a successful transfer, a power outage or database process crash must not cause the committed transaction to disappear from recovered data.
 
 ### Write-Ahead Logging (WAL)
 
-Nhiều hệ quản trị dùng **Write-Ahead Logging (WAL)**. Thay đổi được ghi vào log trước khi trang dữ liệu tương ứng được ghi xuống vị trí dữ liệu chính.
+Many DBMSs use **Write-Ahead Logging (WAL)**. Changes are recorded in the log before corresponding data pages are written to their main storage locations.
 
-Quy tắc cốt lõi: log mô tả thay đổi cần thiết phải được lưu bền vững trước khi hệ quản trị ghi trang dữ liệu chứa thay đổi đó theo thứ tự cần thiết.
+Core rule: log records describing a change must be durably persisted before the DBMS writes the data page containing that change in the required order.
 
-Một luồng khái quát:
+A general flow:
 
-1. Transaction sửa dữ liệu trong buffer/cache của hệ quản trị.
-2. Hệ quản trị tạo log record mô tả thay đổi.
-3. Khi commit, hệ quản trị ghi commit record vào log.
-4. Log cần được flush xuống thiết bị lưu trữ bền vững theo cấu hình durability.
-5. Trang dữ liệu có thể được ghi xuống sau đó; không nhất thiết phải ghi mọi trang dữ liệu ngay tại thời điểm commit.
-6. Sau crash, hệ quản trị đọc log để redo thay đổi đã commit và loại bỏ hoặc undo thay đổi chưa commit theo cơ chế phục hồi của nó.
+1. A transaction modifies data in the DBMS buffer/cache.
+2. The DBMS generates log records describing the change.
+3. On commit, the DBMS writes a commit record to the log.
+4. The log must be flushed to durable storage per durability settings.
+5. Data pages can be written later; not all data pages must be written immediately at commit time.
+6. After a crash, the DBMS reads the log to redo committed changes and undo or discard uncommitted changes per its recovery mechanism.
 
 ~~~mermaid
 flowchart TD
-    A["Transaction cập nhật dữ liệu trong buffer"] --> B["Tạo log record"]
-    B --> C["Ghi log theo thứ tự WAL"]
-    C --> D["Ghi commit record"]
-    D --> E["Flush log bền vững"]
-    E --> F["Xác nhận COMMIT"]
-    F --> G["Ghi data page xuống sau"]
-    H["Crash / restart"] --> I["Đọc log phục hồi"]
-    I --> J["Redo giao dịch đã commit"]
-    I --> K["Undo / loại bỏ giao dịch chưa commit"]
+    A["Transaction updates data in buffer"] --> B["Create log record"]
+    B --> C["Append log in WAL order"]
+    C --> D["Write commit record"]
+    D --> E["Flush log durably"]
+    E --> F["Confirm COMMIT"]
+    F --> G["Write data page later"]
+    H["Crash / restart"] --> I["Read recovery log"]
+    I --> J["Redo committed transactions"]
+    I --> K["Undo / discard uncommitted transactions"]
 ~~~
 
-WAL giúp hệ quản trị phục hồi mà không cần ép mọi trang dữ liệu được ghi ngay trong mỗi commit. Điều này cải thiện hiệu năng nhưng vẫn giữ khả năng khôi phục theo log.
+WAL lets the DBMS recover without forcing every data page to disk on every commit. This improves performance while preserving log-based recoverability.
 
-### Buffer cache và thiết bị lưu trữ
+### Buffer cache and storage devices
 
-Hệ quản trị thường thay đổi trang dữ liệu trong bộ nhớ đệm trước. Một trang đã thay đổi nhưng chưa ghi xuống thiết bị được gọi là dirty page. WAL cho phép trì hoãn ghi dirty page, miễn log cần thiết đã được ghi bền vững theo thứ tự.
+The DBMS typically modifies data pages in the buffer cache first. A page modified in memory but not yet written to disk is called a dirty page. WAL allows deferring dirty page writes as long as the necessary log records are durably written in order.
 
-Durability cuối cùng phụ thuộc vào việc flush thực sự đến thiết bị lưu trữ và thiết bị tuân thủ lệnh flush. Bộ điều khiển hoặc ổ đĩa có cache volatile mà không bảo vệ nguồn điện có thể làm suy yếu bảo đảm nếu báo hoàn tất ghi trước khi dữ liệu thực sự bền vững.
+True durability ultimately depends on actual flushes reaching the storage device and the device honoring flush commands. A controller or drive with volatile caching unprotected against power loss can undermine guarantees if it reports writes complete before data is truly durable.
 
-### Commit acknowledgment và cấu hình
+### Commit acknowledgment and configuration
 
-Không phải mọi cấu hình có cùng mức bảo đảm:
+Not all configurations offer the same guarantee level:
 
-- Chế độ commit đồng bộ thường đợi log commit được flush trước khi trả thành công.
-- Một số cấu hình cho phép commit bất đồng bộ để giảm latency; crash có thể làm mất một số transaction vừa được xác nhận.
-- Cơ chế replication đồng bộ hoặc bất đồng bộ ảnh hưởng việc dữ liệu có tồn tại ở node dự phòng khi node chính hỏng.
-- Cấu hình fsync, cache thiết bị, filesystem và hạ tầng lưu trữ đều có thể ảnh hưởng durability thực tế.
+- Synchronous commit modes typically wait for the commit log record to be flushed before returning success.
+- Some configurations allow asynchronous commit to lower latency; a crash can lose recently acknowledged transactions.
+- Synchronous vs. asynchronous replication affects whether data exists on a standby node if the primary fails.
+- `fsync` settings, device caches, filesystems, and storage infrastructure all affect actual durability.
 
-Vì vậy, cần hiểu chính xác hệ quản trị đang xác nhận điều gì khi trả về commit thành công. Không nên gọi một cấu hình asynchronous commit là bảo đảm bền vững tuyệt đối trước mọi sự cố.
+Therefore, understand precisely what the DBMS confirms when returning a successful commit. Do not describe an asynchronous commit setup as absolute durability against all failures.
 
-### Durability không đồng nghĩa backup
+### Durability is not backups
 
-WAL và crash recovery giúp phục hồi lỗi tiến trình hoặc máy chủ theo phạm vi hỗ trợ, nhưng không thay thế backup:
+WAL and crash recovery handle process or server crashes within supported limits, but do not replace backups:
 
-- Người dùng xóa nhầm dữ liệu rồi commit; transaction đó vẫn bền vững.
-- Ứng dụng ghi dữ liệu sai nhưng hợp lệ về mặt constraint; hệ quản trị không tự biết ý định nghiệp vụ.
-- Lỗi logic hoặc mã độc có thể sửa/xóa dữ liệu đã commit.
-- Hỏng toàn bộ vùng lưu trữ hoặc thảm họa địa điểm cần backup/replication phù hợp.
+- A user accidentally deletes data and commits; that transaction is still durable.
+- An application writes wrong data that still passes constraints; the DBMS does not know business intent.
+- Logic bugs or malware can modify or delete committed data.
+- Total storage failure or site disasters require proper backups and replication.
 
-Backup, point-in-time recovery, replication và kiểm thử phục hồi là các lớp bổ sung cho durability của transaction.
+Backups, point-in-time recovery, replication, and restore testing are complementary layers to transaction durability.
 
-## 6. Ví dụ hoàn chỉnh: chuyển tiền trong một transaction
+## 6. Complete example: transferring money in a transaction
 
-Một thiết kế cơ bản cần:
+A basic design requires:
 
-1. Xác thực người gọi và kiểm tra quyền thao tác trên tài khoản.
-2. Kiểm tra số tiền dương, tài khoản gửi/nhận hợp lệ và khác nhau.
-3. Mở transaction.
-4. Trừ tiền có điều kiện để tránh số dư âm.
-5. Cộng tiền vào tài khoản nhận.
-6. Ghi lịch sử giao dịch.
-7. Commit.
-8. Chỉ trả thành công sau khi commit được xác nhận.
+1. Authenticating the caller and checking account permissions.
+2. Validating a positive amount and valid, distinct sender/recipient accounts.
+3. Opening a transaction.
+4. Debiting conditionally to prevent negative balances.
+5. Crediting the recipient account.
+6. Recording transfer history.
+7. Committing.
+8. Returning success only after commit is confirmed.
 
-Ví dụ SQL minh họa:
+Illustrative SQL example:
 
 ~~~sql
 BEGIN;
@@ -445,16 +445,16 @@ WHERE account_id = 'A'
   AND status = 'ACTIVE'
   AND balance >= 500000;
 
--- Ứng dụng kiểm tra số hàng bị ảnh hưởng phải bằng 1.
--- Nếu bằng 0: ROLLBACK và trả lỗi phù hợp.
+-- Application verifies affected row count equals 1.
+-- If 0: ROLLBACK and return an appropriate error.
 
 UPDATE accounts
 SET balance = balance + 500000
 WHERE account_id = 'B'
   AND status = 'ACTIVE';
 
--- Ứng dụng kiểm tra số hàng bị ảnh hưởng phải bằng 1.
--- Nếu bằng 0: ROLLBACK.
+-- Application verifies affected row count equals 1.
+-- If 0: ROLLBACK.
 
 INSERT INTO transfers (
     transfer_id, from_account, to_account, amount, status
@@ -466,21 +466,21 @@ VALUES (
 COMMIT;
 ~~~
 
-Đây là ví dụ về cấu trúc transaction, chưa phải stored procedure hoàn chỉnh. Trong ứng dụng thật, phải xử lý nhánh rollback khi bất kỳ điều kiện nào không đạt, tránh tái sử dụng transfer_id, và kiểm tra lỗi commit. Dùng DECIMAL hoặc đơn vị tiền nhỏ nhất dạng số nguyên cho tiền; không dùng số dấu phẩy động nhị phân để lưu số tiền cần chính xác.
+This illustrates transaction structure, not a complete stored procedure. In real applications, handle the rollback branch when any condition fails, avoid reusing `transfer_id`, and check commit errors. Use `DECIMAL` or smallest integer currency units for money; never use binary floating-point numbers for exact monetary amounts.
 
-### Hai giao dịch cùng rút tiền
+### Two transactions withdrawing concurrently
 
-Giả sử A có 600.000 đồng. Hai yêu cầu đồng thời muốn rút 400.000 đồng:
+Suppose A has 600,000 VND. Two concurrent requests each try to withdraw 400,000 VND:
 
-- T1 đọc số dư 600.000.
-- T2 đọc số dư 600.000.
-- T1 tính còn 200.000.
-- T2 cũng tính còn 200.000.
-- Cả hai cùng ghi 200.000.
+- T1 reads balance 600,000.
+- T2 reads balance 600,000.
+- T1 computes remaining 200,000.
+- T2 also computes remaining 200,000.
+- Both write 200,000.
 
-Kết quả này là lost update nếu hệ thống không ngăn được thao tác dựa trên giá trị cũ. Tệ hơn, nếu hai giao dịch ghi các bản ghi rút tiền riêng, sổ giao dịch có thể ghi nhận tổng 800.000 đồng đã rút trong khi số dư chỉ giảm 400.000 đồng.
+This causes a lost update if the system does not prevent writes based on stale reads. Worse, if both transactions insert separate withdrawal records, the ledger may record 800,000 VND withdrawn while the balance only dropped by 400,000 VND.
 
-Một cách an toàn là dùng cập nhật có điều kiện:
+A safe approach uses a conditional update:
 
 ~~~sql
 UPDATE accounts
@@ -489,15 +489,15 @@ WHERE account_id = 'A'
   AND balance >= 400000;
 ~~~
 
-Hệ quản trị khóa hoặc kiểm tra xung đột khi cập nhật hàng. Chỉ một giao dịch có thể thành công nếu số dư không đủ cho cả hai. Ứng dụng phải kiểm tra số hàng được cập nhật và thực hiện toàn bộ nghiệp vụ trong transaction. Tùy hệ quản trị và isolation level, có thể cần khóa hàng tường minh hoặc retry khi gặp serialization failure.
+The DBMS locks or checks conflicts when updating the row. Only one transaction can succeed if the balance cannot cover both. The application must inspect the updated row count and execute the full business flow inside a transaction. Depending on the DBMS and isolation level, explicit row locks or retries on serialization failures may be needed.
 
-## 7. Transaction và các ràng buộc dữ liệu
+## 7. Transactions and data constraints
 
-Transaction giúp nhiều thao tác cùng thành công, nhưng bản thân COMMIT không tự chứng minh mọi quy tắc nghiệp vụ đã được tuân thủ. Cần kết hợp transaction với constraint và kiểm tra nghiệp vụ.
+Transactions help multiple operations succeed together, but `COMMIT` alone does not prove all business rules were obeyed. Transactions must be combined with constraints and business checks.
 
-### Kiểm tra trước hay kiểm tra trong lúc ghi?
+### Check before writing or check during writing?
 
-Một lỗi phổ biến là đọc rồi kiểm tra ở ứng dụng, sau đó ghi mà không khóa hoặc không dùng điều kiện:
+A common bug is reading and checking in the application, then writing without locking or conditions:
 
 ~~~text
 balance = SELECT balance
@@ -505,16 +505,16 @@ if balance >= amount:
     UPDATE balance = balance - amount
 ~~~
 
-Hai request có thể cùng đọc một số dư và cùng vượt qua kiểm tra. Thay vào đó, hãy:
+Two requests can read the same balance and both pass the check. Instead:
 
-- Đưa điều kiện vào câu lệnh UPDATE.
-- Dùng SELECT ... FOR UPDATE khi cần khóa hàng trước khi quyết định.
-- Dùng optimistic concurrency với cột version và điều kiện WHERE version = ...
-- Chọn isolation level đủ mạnh để bảo vệ bất biến.
+- Put the condition into the `UPDATE` statement.
+- Use `SELECT ... FOR UPDATE` when rows must be locked before deciding.
+- Use optimistic concurrency with a `version` column and `WHERE version = ...`.
+- Choose an isolation level strong enough to protect invariants.
 
 ### Optimistic concurrency control
 
-Với dữ liệu ít xung đột, ứng dụng có thể dùng số phiên bản:
+For low-contention data, applications can use version numbers:
 
 ~~~sql
 UPDATE documents
@@ -524,172 +524,172 @@ WHERE document_id = 42
   AND version = 7;
 ~~~
 
-Nếu số hàng cập nhật bằng 1, ứng dụng đã ghi dựa trên phiên bản mong đợi. Nếu bằng 0, tài liệu đã được thay đổi bởi transaction khác hoặc không còn tồn tại; ứng dụng cần đọc lại, hợp nhất thay đổi hoặc báo xung đột.
+If updated rows equal 1, the application wrote against the expected version. If 0, the document was modified by another transaction or no longer exists; the application must re-read, merge changes, or report a conflict.
 
-### Deferred constraint
+### Deferred constraints
 
-Một số hệ quản trị hỗ trợ trì hoãn kiểm tra một số constraint đến cuối transaction. Điều này hữu ích khi một chuỗi thay đổi tạm thời vi phạm ràng buộc nhưng trạng thái cuối cùng hợp lệ, chẳng hạn đổi hai giá trị có ràng buộc duy nhất. Khả năng và cú pháp phụ thuộc hệ quản trị; không phải mọi loại constraint đều có thể trì hoãn.
+Some DBMSs support deferring certain constraint checks until the end of a transaction. This is useful when a sequence of edits temporarily violates a constraint while the final state is valid, such as swapping two unique values. Support and syntax depend on the DBMS; not all constraint types can be deferred.
 
-## 8. Chọn mức cô lập phù hợp
+## 8. Choosing an appropriate isolation level
 
-Mức cô lập cao hơn thường giảm các lịch thực thi bất ngờ nhưng có thể làm tăng chờ, abort và retry. Mức thấp hơn có thể tăng throughput nhưng yêu cầu ứng dụng hiểu rõ những bất thường được phép.
+Higher isolation levels reduce unexpected execution schedules but can increase waiting, aborts, and retries. Lower levels can increase throughput but require applications to understand which anomalies are allowed.
 
-### Hướng dẫn lựa chọn
+### Selection guide
 
-| Loại công việc | Cân nhắc |
+| Workload type | Consideration |
 |---|---|
-| Đọc danh sách hoặc dashboard chấp nhận dữ liệu thay đổi giữa các câu lệnh | Read Committed có thể đủ. |
-| Cập nhật một hàng bằng điều kiện trong cùng câu lệnh | Read Committed thường phù hợp, nhưng phải kiểm tra số hàng và quy tắc khóa của hệ quản trị. |
-| Tính toán dựa trên nhiều hàng cần một snapshot ổn định | Repeatable Read hoặc snapshot isolation có thể phù hợp; kiểm tra nguy cơ write skew. |
-| Duy trì bất biến phức tạp qua nhiều hàng | Serializable hoặc khóa tường minh/constraint phù hợp. |
-| Tác vụ tài chính, tồn kho hoặc đặt chỗ | Thiết kế transaction và invariant cẩn thận; không chỉ chọn isolation level rồi giả định mọi lỗi đã được giải quyết. |
+| Reading lists or dashboards tolerant of changes between statements | Read Committed may suffice. |
+| Updating a single row conditionally in one statement | Read Committed is often suitable, though verify row counts and DBMS locking rules. |
+| Multi-row calculations needing a consistent snapshot | Repeatable Read or snapshot isolation may fit; check for write skew risk. |
+| Preserving complex invariants across multiple rows | Serializable or explicit locks/constraints as appropriate. |
+| Financial, inventory, or booking tasks | Design transactions and invariants carefully; do not just pick an isolation level and assume all bugs are solved. |
 
-Không có một isolation level tốt nhất cho mọi truy vấn. Hãy bắt đầu từ bất biến cần bảo vệ, xác định các lịch đồng thời có thể vi phạm nó, sau đó chọn constraint, khóa, version check hoặc isolation phù hợp.
+There is no single best isolation level for every query. Start from the invariants to protect, identify concurrent schedules that could violate them, and then pick suitable constraints, locks, version checks, or isolation.
 
-### Retry transaction bị abort
+### Retrying aborted transactions
 
-Ở mức Serializable hoặc trong hệ thống dùng optimistic concurrency, hệ quản trị có thể abort một transaction để bảo vệ tính đúng đắn. Ứng dụng cần:
+At Serializable or with optimistic concurrency, the DBMS may abort a transaction to preserve correctness. Applications should:
 
-1. Nhận diện lỗi có thể retry như deadlock victim hoặc serialization failure.
-2. Rollback transaction hiện tại nếu nó chưa được hủy tự động.
-3. Chờ một khoảng ngắn có jitter.
-4. Chạy lại toàn bộ transaction từ đầu với dữ liệu mới.
-5. Giới hạn số lần thử và ghi log khi vượt ngưỡng.
+1. Recognize retryable errors such as deadlock victims or serialization failures.
+2. Roll back the current transaction if not already aborted automatically.
+3. Wait a short duration with jitter.
+4. Re-run the entire transaction from the beginning with fresh data.
+5. Bound the number of retries and log when limits are exceeded.
 
-Không nên chỉ chạy lại câu lệnh cuối cùng nếu các bước trước đã dựa trên snapshot hoặc kết quả đọc cũ.
+Never re-run only the final statement if earlier steps relied on an old snapshot or stale reads.
 
-## 9. Ranh giới transaction và hiệu năng
+## 9. Transaction boundaries and performance
 
-Transaction quá ngắn có thể không bao trùm đủ các bước nghiệp vụ; transaction quá dài có thể giữ khóa, phiên bản dữ liệu và tài nguyên trong thời gian lâu, làm giảm throughput.
+Transactions that are too short may fail to cover required business steps; transactions that are too long can hold locks, data versions, and resources for extended durations, reducing throughput.
 
-### Giữ transaction ngắn
+### Keep transactions short
 
-- Chuẩn bị dữ liệu và xác thực đầu vào trước khi mở transaction nếu việc đó không phụ thuộc dữ liệu có thể thay đổi.
-- Chỉ thực hiện các thao tác DB cần tính nguyên tử trong transaction.
-- Không đợi người dùng xác nhận khi transaction đang mở.
-- Tránh gọi HTTP, gửi email hoặc chờ message broker trong lúc giữ transaction/lock.
-- Tạo chỉ mục phù hợp để giảm thời gian truy vấn và khóa.
-- Commit hoặc rollback sớm khi đã xác định kết quả.
+- Prepare data and validate inputs before opening a transaction if they do not depend on mutable database state.
+- Include only the database operations requiring atomicity inside the transaction.
+- Do not wait for user confirmation while a transaction is open.
+- Avoid HTTP calls, sending emails, or waiting on message brokers while holding transactions/locks.
+- Create suitable indexes to shorten query execution and lock duration.
+- Commit or roll back early once the outcome is known.
 
-### Không chia transaction tùy tiện
+### Do not split transactions arbitrarily
 
-Nếu chia một giao dịch chuyển tiền thành hai transaction riêng, hệ thống có thể commit phần trừ tiền rồi crash trước phần cộng tiền. Chỉ nên tách khi nghiệp vụ cho phép trạng thái trung gian và có cơ chế phục hồi, bù trừ hoặc workflow rõ ràng.
+Splitting a transfer into two separate transactions allows the system to commit the debit and crash before the credit. Only split when the business domain permits intermediate states and has clear recovery, compensation, or workflow handling.
 
-### Transaction dài và MVCC
+### Long transactions and MVCC
 
-Trong hệ quản trị dùng MVCC, transaction đọc snapshot cũ lâu có thể khiến phiên bản cũ chưa được dọn, làm tăng dung lượng lưu trữ và chi phí vacuum/cleanup. Transaction dài cũng có thể giữ khóa và làm các thao tác khác chờ. Theo dõi tuổi transaction, lock wait và dung lượng version là phần quan trọng của vận hành.
+In MVCC systems, transactions holding old snapshots for a long time prevent old versions from being cleaned up, increasing storage usage and vacuum/cleanup cost. Long transactions can also hold locks and block other operations. Monitoring transaction age, lock waits, and version bloat is an essential part of operations.
 
-## 10. Transaction trong hệ thống phân tán
+## 10. Transactions in distributed systems
 
-Transaction ACID truyền thống thường có phạm vi một cơ sở dữ liệu hoặc một transaction manager. Khi một nghiệp vụ đi qua nhiều dịch vụ và nhiều cơ sở dữ liệu độc lập, không thể mặc định một BEGIN/COMMIT cục bộ sẽ làm tất cả hệ thống cùng commit hoặc rollback.
+Traditional ACID transactions are typically scoped to a single database or transaction manager. When a business process spans multiple independent services and databases, you cannot assume a local `BEGIN`/`COMMIT` will make all systems commit or roll back together.
 
 ### Two-Phase Commit (2PC)
 
-Two-Phase Commit là giao thức phối hợp nhiều resource manager:
+Two-Phase Commit is a protocol coordinating multiple resource managers:
 
-1. **Prepare phase:** coordinator yêu cầu các participant chuẩn bị commit và ghi đủ trạng thái cần thiết.
-2. **Commit phase:** nếu tất cả participant báo sẵn sàng, coordinator ra lệnh commit; nếu có participant từ chối, coordinator ra lệnh abort.
+1. **Prepare phase:** the coordinator asks participants to prepare to commit and durably record sufficient state.
+2. **Commit phase:** if all participants report ready, the coordinator orders commit; if any participant refuses, the coordinator orders abort.
 
-2PC có thể cung cấp atomic commit giữa các participant hỗ trợ giao thức, nhưng cần coordinator và log bền vững. Trong một số lỗi mạng hoặc coordinator dừng, participant có thể phải chờ quyết định, giữ tài nguyên và làm giảm availability. 2PC không phải lựa chọn mặc định cho mọi kiến trúc microservice.
+2PC can provide atomic commit across supporting participants, but requires a coordinator and durable logs. Under certain network failures or coordinator crashes, participants may have to block waiting for a decision, holding resources and reducing availability. 2PC is not the default choice for every microservice architecture.
 
 ### Saga
 
-Saga chia một quy trình dài thành các transaction cục bộ. Mỗi bước commit độc lập; nếu bước sau thất bại, hệ thống chạy các hành động bù trừ đã định nghĩa cho những bước trước.
+A Saga breaks a long-lived process into local transactions. Each step commits independently; if a later step fails, the system executes defined compensating actions for preceding steps.
 
-Ví dụ:
+Example:
 
-1. Đặt giữ hàng.
-2. Thu tiền.
-3. Tạo vận đơn.
-4. Nếu tạo vận đơn thất bại, hoàn tiền và giải phóng hàng theo quy tắc nghiệp vụ.
+1. Reserve inventory.
+2. Charge payment.
+3. Create shipping order.
+4. If creating the shipping order fails, refund payment and release inventory per business rules.
 
-Saga không cung cấp rollback nguyên tử tức thời như transaction đơn cơ sở dữ liệu. Trong thời gian workflow chạy, các dịch vụ có thể quan sát trạng thái trung gian. Hành động bù trừ cũng có thể thất bại và cần retry/đối soát.
+Sagas do not provide instant atomic rollback like single-database transactions. While the workflow runs, services may observe intermediate states. Compensating actions can also fail and require retries or reconciliation.
 
-### Outbox và inbox
+### Outbox and inbox
 
-Transactional outbox ghi thay đổi nghiệp vụ và thông điệp cần phát vào cùng một transaction cục bộ. Dispatcher gửi thông điệp sau commit; nếu gửi lặp, consumer dùng inbox/deduplication để tránh áp dụng cùng một event nhiều lần.
+A transactional outbox writes business changes and outgoing messages in the same local transaction. A dispatcher sends messages after commit; on duplicate deliveries, consumers use an inbox/deduplication mechanism to avoid applying the same event multiple times.
 
-Outbox/inbox giải quyết các cửa sổ lỗi giữa database và message broker, nhưng không tự biến mọi side effect bên ngoài thành một transaction ACID toàn cục.
+Outbox/inbox patterns close failure windows between a database and message broker, but do not automatically turn external side effects into a global ACID transaction.
 
-## 11. Phục hồi sau crash
+## 11. Crash recovery
 
-Khi tiến trình cơ sở dữ liệu dừng đột ngột, bộ nhớ đệm có thể chứa các trang đã thay đổi nhưng chưa ghi xuống đĩa. Khi khởi động lại, hệ quản trị cần xác định transaction nào đã commit và transaction nào chưa hoàn tất.
+When a database process terminates unexpectedly, the buffer pool may contain modified pages not yet written to disk. Upon restart, the DBMS must determine which transactions committed and which remained incomplete.
 
-Với hệ thống dùng WAL, quá trình recovery thường:
+In WAL-based systems, recovery typically:
 
-- Đọc checkpoint gần nhất và log tiếp theo.
-- Xác định transaction đã commit.
-- Redo các thay đổi cần thiết của transaction đã commit nhưng data page chưa được ghi.
-- Undo hoặc bỏ qua các thay đổi của transaction chưa commit theo cơ chế của hệ quản trị.
-- Hoàn tất phục hồi trước khi cho phép workload bình thường theo chính sách.
+- Reads the most recent checkpoint and subsequent log records.
+- Identifies committed transactions.
+- Redoes necessary changes of committed transactions whose data pages were not yet written.
+- Undoes or discards changes of uncommitted transactions per DBMS mechanisms.
+- Completes recovery before allowing normal workload per policy.
 
-### Checkpoint
+### Checkpoints
 
-Checkpoint ghi nhận một mốc phục hồi để hệ quản trị không phải quét toàn bộ log từ lúc hệ thống bắt đầu. Checkpoint không có nghĩa mọi transaction trước đó đều đã được ghi hết vào mọi data page; nó là mốc mà recovery có thể dùng cùng quy tắc WAL và log.
+A checkpoint records a recovery point so the DBMS does not have to scan the entire log from system creation. A checkpoint does not mean every preceding transaction has been written to every data page; it is a milestone recovery uses together with WAL rules and log records.
 
-### Phân biệt crash recovery với backup
+### Distinguishing crash recovery from backups
 
-Crash recovery xử lý trạng thái nhất quán sau khi tiến trình hoặc máy chủ bị dừng. Backup và point-in-time recovery xử lý các tình huống như xóa nhầm, ghi sai đã commit, hỏng dữ liệu diện rộng hoặc cần khôi phục về thời điểm trước. Một hệ thống sản xuất cần cả hai.
+Crash recovery restores consistent state after a process or server stops. Backups and point-in-time recovery handle scenarios like accidental deletes, committed bad writes, widespread corruption, or restoring to an earlier point in time. Production systems require both.
 
-## 12. Các hiểu lầm thường gặp
+## 12. Common misconceptions
 
-- **Cho rằng mỗi câu lệnh SQL là một transaction:** điều này chỉ đúng khi autocommit hoặc transaction được cấu hình như vậy; nhiều câu lệnh có thể thuộc một transaction tường minh.
-- **Cho rằng atomicity tự bảo vệ mọi side effect:** email hoặc API bên ngoài không tự rollback cùng database.
-- **Cho rằng consistency nghĩa là dữ liệu luôn giống nhau trên mọi replica:** consistency của ACID nói về bất biến giao dịch, không phải trực tiếp về replication.
-- **Cho rằng constraint thay thế transaction:** constraint bảo vệ quy tắc cụ thể; transaction nhóm nhiều thay đổi thành một đơn vị.
-- **Cho rằng Repeatable Read luôn giống nhau ở mọi hệ quản trị:** snapshot và phantom semantics có khác biệt triển khai.
-- **Cho rằng MVCC loại bỏ mọi lock:** cập nhật, constraint, DDL và nhiều thao tác khác vẫn có thể cần khóa.
-- **Cho rằng Serializable không bao giờ abort:** hệ quản trị có thể hủy transaction để duy trì lịch tuần tự hóa.
-- **Cho rằng commit thành công đồng nghĩa dữ liệu được nhân bản đồng bộ:** durability và replication là hai cấu hình liên quan nhưng không đồng nhất.
-- **Cho rằng WAL phải ghi mọi data page trước khi trả commit:** WAL cho phép ghi log bền vững trước, data page có thể được ghi sau.
-- **Cho rằng backup thay thế WAL hoặc crash recovery:** backup phục vụ phục hồi dữ liệu ở phạm vi khác.
-- **Cho rằng transaction phân tán luôn giống transaction trong một DB:** 2PC và saga có đặc tính, giới hạn và cách phục hồi khác nhau.
+- **Assuming every SQL statement is a transaction:** this is only true under autocommit or single-statement configuration; many statements can belong to an explicit transaction.
+- **Assuming atomicity protects all side effects:** emails or external APIs do not automatically roll back with the database.
+- **Assuming consistency means identical data on all replicas:** ACID consistency concerns transaction invariants, not directly replication.
+- **Assuming constraints replace transactions:** constraints enforce specific rules; transactions group multiple changes into one unit.
+- **Assuming Repeatable Read behaves identically across all DBMSs:** snapshot and phantom semantics differ across implementations.
+- **Assuming MVCC eliminates all locks:** updates, constraints, DDL, and other operations may still require locks.
+- **Assuming Serializable never aborts:** the DBMS can abort transactions to preserve serializability.
+- **Assuming a successful commit means synchronous replication:** durability and replication are related but distinct configurations.
+- **Assuming WAL must write all data pages before returning commit:** WAL allows persisting log records durably first while writing data pages later.
+- **Assuming backups replace WAL or crash recovery:** backups address recovery at a different scope.
+- **Assuming distributed transactions behave like single-DB transactions:** 2PC and sagas have distinct properties, limits, and recovery behaviors.
 
-## 13. Quy trình thiết kế và kiểm tra một transaction
+## 13. Process for designing and testing a transaction
 
-Khi thiết kế một nghiệp vụ có nhiều thao tác dữ liệu, hãy đi theo trình tự:
+When designing a business operation with multiple data operations, follow these steps:
 
-1. **Xác định bất biến:** dữ liệu phải đúng điều gì trước và sau giao dịch?
-2. **Xác định ranh giới:** những thao tác nào bắt buộc cùng thành công?
-3. **Đặt constraint:** dùng primary key, unique, foreign key, check và not null cho các quy tắc có thể thực thi ở DB.
-4. **Chọn isolation:** xác định các transaction đồng thời có thể làm sai bất biến như thế nào.
-5. **Xử lý xung đột:** dùng khóa, điều kiện update, version check hoặc serializable phù hợp.
-6. **Xác định commit semantics:** ứng dụng chỉ báo thành công sau khi commit được xác nhận.
-7. **Xử lý lỗi:** rollback khi có lỗi; retry toàn transaction với lỗi deadlock/serialization có thể retry.
-8. **Xác định durability:** hiểu WAL, synchronous commit, replication và cấu hình lưu trữ.
-9. **Kiểm thử sự cố:** dừng tiến trình giữa các bước, gây xung đột đồng thời và kiểm tra trạng thái sau recovery.
-10. **Theo dõi vận hành:** giám sát transaction dài, lock wait, deadlock, rollback, log flush và lỗi commit.
+1. **Identify invariants:** what must hold true before and after the transaction?
+2. **Define boundaries:** which operations must succeed together?
+3. **Add constraints:** use primary keys, unique, foreign keys, check, and not null for rules enforceable in the DB.
+4. **Choose isolation:** identify how concurrent transactions could violate invariants.
+5. **Handle conflicts:** use appropriate locks, conditional updates, version checks, or serializable isolation.
+6. **Define commit semantics:** the application reports success only after commit is confirmed.
+7. **Handle errors:** roll back on failure; retry the entire transaction for retryable deadlock/serialization errors.
+8. **Verify durability:** understand WAL, synchronous commit, replication, and storage configuration.
+9. **Test failures:** kill processes mid-step, induce concurrent conflicts, and inspect state after recovery.
+10. **Monitor operations:** track long transactions, lock waits, deadlocks, rollbacks, log flushes, and commit errors.
 
-Các bài kiểm thử quan trọng gồm:
+Important tests include:
 
-- Cố ý làm bước thứ hai của giao dịch chuyển tiền thất bại; xác minh bước thứ nhất cũng không được giữ lại.
-- Chạy hai giao dịch rút tiền đồng thời; xác minh số dư và lịch sử giao dịch không mâu thuẫn.
-- Tạo deadlock có kiểm soát; xác minh hệ quản trị chọn nạn nhân và ứng dụng retry đúng.
-- Dừng cơ sở dữ liệu trong lúc ghi; khởi động lại và kiểm tra transaction đã commit/chưa commit.
-- Thử đọc từ replica sau commit; xác minh hành vi phù hợp với mô hình consistency của hệ thống.
+- Intentionally fail the second step of a transfer; verify the first step is not persisted.
+- Run two concurrent withdrawals; verify balance and transfer history remain consistent.
+- Induce a controlled deadlock; verify the DBMS picks a victim and the application retries properly.
+- Kill the database mid-write; restart and verify committed vs. uncommitted transactions.
+- Read from a replica after commit; verify behavior matches the system's consistency model.
 
-## 14. Tự kiểm tra mức độ hiểu
+## 14. Self-check questions
 
-1. Vì sao chuyển tiền cần nằm trong một transaction thay vì hai câu lệnh độc lập?
-2. Atomicity khác consistency ở điểm nào?
-3. Constraint nào phù hợp để bảo đảm số dư không âm?
-4. Vì sao kiểm tra số dư trong ứng dụng rồi mới cập nhật có thể tạo race condition?
-5. Dirty read và non-repeatable read khác nhau thế nào?
-6. Lost update xảy ra trong lịch thực thi nào?
-7. Write skew có thể vi phạm bất biến dù hai transaction ghi các hàng khác nhau ra sao?
-8. Serializable bảo đảm điều gì và vì sao transaction vẫn có thể bị abort?
-9. MVCC giúp reader và writer giảm chặn nhau như thế nào? Vì sao MVCC không tự bảo đảm serializable?
-10. Deadlock hình thành từ chu trình chờ nào? Có thể giảm nguy cơ bằng cách nào?
-11. Vì sao WAL phải được ghi bền vững trước khi data page được ghi theo thứ tự cần thiết?
-12. Checkpoint có vai trò gì trong crash recovery?
-13. Vì sao commit đồng bộ và commit bất đồng bộ có mức durability khác nhau?
-14. Backup khác crash recovery ở mục tiêu nào?
-15. 2PC và saga khác nhau ra sao về atomic commit và trạng thái trung gian?
+1. Why must a money transfer run in a single transaction instead of two independent statements?
+2. How does atomicity differ from consistency?
+3. Which constraint is appropriate to guarantee a non-negative balance?
+4. Why can checking a balance in the application before updating create a race condition?
+5. How do dirty reads and non-repeatable reads differ?
+6. In what execution schedule does a lost update occur?
+7. How can write skew violate an invariant even when two transactions write to different rows?
+8. What does Serializable guarantee, and why can transactions still abort?
+9. How does MVCC reduce blocking between readers and writers? Why does MVCC not automatically guarantee serializability?
+10. What wait cycle forms a deadlock? How can you reduce the risk?
+11. Why must WAL be persisted durably before data pages are written in the required order?
+12. What role do checkpoints play in crash recovery?
+13. Why do synchronous and asynchronous commit differ in durability?
+14. How do backups differ from crash recovery in purpose?
+15. How do 2PC and sagas differ regarding atomic commit and intermediate states?
 
-Nếu có thể xác định bất biến, chọn ranh giới transaction, giải thích bốn thuộc tính ACID và dự đoán điều gì xảy ra khi có xung đột hoặc crash, bạn đã nắm được nền tảng để thiết kế thao tác dữ liệu an toàn.
+If you can identify invariants, choose transaction boundaries, explain the four ACID properties, and predict what happens under conflicts or crashes, you have mastered the foundation for designing safe data operations.
 
-## Kết luận
+## Conclusion
 
-Transaction gom các thao tác dữ liệu liên quan thành một đơn vị có thể commit hoặc rollback. Atomicity ngăn trạng thái chỉ được cập nhật một phần; consistency giữ các bất biến và constraint; isolation kiểm soát ảnh hưởng giữa các giao dịch đồng thời; durability bảo vệ kết quả đã commit trước những sự cố nằm trong phạm vi cấu hình.
+Transactions group related data operations into a unit that can commit or roll back. Atomicity prevents partially updated states; consistency preserves invariants and constraints; isolation controls interference between concurrent transactions; durability protects committed results against failures within the configured scope.
 
-Các bảo đảm này được triển khai bằng transaction manager, constraint, khóa hoặc MVCC, log ghi trước và quy trình phục hồi. Ứng dụng cần chọn isolation level theo bất biến, giữ transaction ngắn, xử lý deadlock/serialization failure bằng retry toàn bộ transaction và hiểu rõ cấu hình commit/replication. Khi nghiệp vụ vượt qua nhiều dịch vụ, 2PC, saga và outbox có những đặc tính riêng; không thể giả định một transaction cục bộ sẽ tự bao trùm toàn hệ thống.
+These guarantees are implemented via transaction managers, constraints, locks or MVCC, write-ahead logs, and recovery procedures. Applications must choose isolation levels based on invariants, keep transactions short, handle deadlocks/serialization failures by retrying the entire transaction, and understand commit/replication settings. When workflows span multiple services, 2PC, sagas, and outboxes each have distinct characteristics; you cannot assume a local transaction automatically spans the entire system.

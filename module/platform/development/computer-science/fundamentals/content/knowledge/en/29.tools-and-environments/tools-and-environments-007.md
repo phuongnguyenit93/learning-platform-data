@@ -1,141 +1,141 @@
-# Công cụ build, đồ thị phụ thuộc và tạo tác đầu ra
+# Build Tools, Dependency Graphs, and Output Artifacts
 
-Một chương trình hiếm khi được tạo ra bằng một thao tác duy nhất. Mã nguồn có thể phải được biên dịch, liên kết với thư viện, kiểm thử, đóng gói và đưa vào một thư mục phân phối. Khi dự án lớn lên, làm thủ công các bước này vừa chậm vừa dễ bỏ sót. **Công cụ build** mô tả và thực thi những công việc cần thiết để biến đầu vào thành các **tạo tác đầu ra** (build artifacts), dựa trên một **đồ thị phụ thuộc** (dependency graph).
+A program is rarely created in a single action. Source code may need to be compiled, linked with libraries, tested, packaged, and placed into a distribution directory. As a project grows, running these steps manually is both slow and error-prone. **Build tools** describe and execute the tasks needed to turn inputs into **build artifacts**, based on a **dependency graph**.
 
-Chủ đề này thuộc chương *Công cụ và môi trường* trong nền tảng khoa học máy tính. Nó nối kiến thức về chương trình, thuật toán đồ thị, hệ điều hành, hệ thống tệp và độ phức tạp với quy trình phát triển phần mềm thực tế.
+This topic belongs to the *Tools and Environments* chapter in computer science fundamentals. It connects knowledge of programs, graph algorithms, operating systems, file systems, and complexity to real-world software development workflows.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt trình biên dịch, trình liên kết, công cụ build, trình quản lý gói và hệ thống CI.
-- Đọc một đồ thị phụ thuộc và xác định đúng thứ tự xây dựng, những công việc có thể chạy song song và những công việc phải chạy lại khi đầu vào thay đổi.
-- Nhận biết đầu ra trung gian, đầu ra cuối cùng và metadata phục vụ truy vết một bản build.
-- Sử dụng một Makefile nhỏ để biên dịch nhiều tệp C, xử lý phụ thuộc vào tệp header và thực hiện build tăng dần.
-- Giải thích vai trò của cache, tính tái lập, tính cô lập môi trường và các bước xác minh tạo tác.
+- Distinguish compilers, linkers, build tools, package managers, and CI systems.
+- Read a dependency graph and correctly determine build order, tasks that can run in parallel, and tasks that must re-run when inputs change.
+- Identify intermediate outputs, final outputs, and metadata supporting build traceability.
+- Use a small Makefile to compile multiple C files, handle header file dependencies, and perform incremental builds.
+- Explain the roles of caching, reproducibility, environment isolation, and artifact verification steps.
 
-## 2. Build là gì?
+## 2. What is a build?
 
-**Build** là quá trình biến các đầu vào của dự án thành những đầu ra có thể chạy, sử dụng, kiểm thử hoặc phân phối. Đầu vào không chỉ có mã nguồn mà còn có thư viện, tệp cấu hình, tài nguyên, tùy chọn biên dịch và đôi khi cả phiên bản bộ công cụ.
+A **build** is the process of transforming a project's inputs into outputs that can be run, used, tested, or distributed. Inputs include not only source code, but also libraries, configuration files, assets, compiler flags, and sometimes toolchain versions themselves.
 
-Một pipeline đơn giản cho chương trình viết bằng ngôn ngữ biên dịch có thể là:
+A simple pipeline for a program written in a compiled language might look like:
 
 ~~~text
-Mã nguồn + tệp header + cấu hình
+Source code + header files + config
                  |
                  v
-           Biên dịch từng tệp
+         Compile each file
                  |
                  v
-            Tệp đối tượng
+           Object files
                  |
                  v
-          Liên kết thư viện
+          Link libraries
                  |
                  v
-           Chương trình chạy
+         Runnable program
                  |
                  v
-       Kiểm thử / đóng gói / phát hành
+     Test / package / release
 ~~~
 
-Không phải hệ sinh thái nào cũng có chính xác các bước này. Với Java, trình biên dịch thường sinh bytecode rồi đóng gói JAR; với ứng dụng web, bundler biến nhiều mô-đun JavaScript, CSS và tài nguyên thành các tệp phân phối; với Python, quá trình đóng gói có thể tạo wheel mà không cần biên dịch toàn bộ mã ứng dụng thành mã máy.
+Not every ecosystem has these exact steps. In Java, the compiler typically emits bytecode and packages a JAR; in web applications, a bundler turns multiple JavaScript, CSS, and asset modules into distribution files; in Python, packaging may create a wheel without compiling all application code into machine code.
 
-### Phân biệt những công cụ thường đi cùng nhau
+### Distinguishing tools that often work together
 
-| Thành phần | Vai trò chính | Ví dụ |
+| Component | Primary role | Examples |
 |---|---|---|
-| **Trình biên dịch** (compiler) | Dịch mã nguồn hoặc biểu diễn trung gian thành dạng đích | GCC, Clang, javac, rustc |
-| **Trình liên kết** (linker) | Ghép các tệp đối tượng và thư viện, giải quyết tham chiếu ký hiệu | ld, lld |
-| **Công cụ build** (build tool/system) | Quản lý tác vụ, quan hệ phụ thuộc, thứ tự chạy và đầu ra | Make, Ninja, Gradle, Bazel |
-| **Công cụ cấu hình/sinh build** | Tạo cấu hình hay tệp điều khiển cho build system | CMake (thường sinh Makefile hoặc cấu hình Ninja) |
-| **Trình quản lý gói** | Tải, lựa chọn và quản lý phiên bản phụ thuộc bên ngoài | npm, Maven, Cargo, pip |
-| **CI** (continuous integration) | Tự động chạy build, kiểm thử và kiểm tra trên máy thực thi | GitHub Actions, GitLab CI |
+| **Compiler** | Translates source code or intermediate representation to target form | GCC, Clang, javac, rustc |
+| **Linker** | Combines object files and libraries, resolves symbol references | ld, lld |
+| **Build tool/system** | Manages tasks, dependency relationships, execution order, and outputs | Make, Ninja, Gradle, Bazel |
+| **Build configuration/generator** | Generates configuration or control files for a build system | CMake (often generates Makefiles or Ninja configs) |
+| **Package manager** | Fetches, resolves, and manages versions of external dependencies | npm, Maven, Cargo, pip |
+| **CI** (continuous integration) | Automatically runs builds, tests, and checks on execution runners | GitHub Actions, GitLab CI |
 
-Ranh giới có thể giao nhau: Gradle quản lý phụ thuộc; Cargo vừa quản lý gói vừa tổ chức build; một lệnh npm script có thể gọi bundler. Tuy nhiên, **cài gói**, **biên dịch**, **đóng gói** và **chạy pipeline CI** vẫn là những công việc có mục đích khác nhau.
+Boundaries can overlap: Gradle manages dependencies; Cargo both manages packages and orchestrates builds; an npm script can invoke a bundler. Nevertheless, **installing packages**, **compiling**, **packaging**, and **running CI pipelines** remain distinct jobs with different purposes.
 
-## 3. Đồ thị phụ thuộc: mô hình lõi của quá trình build
+## 3. Dependency graph: the core model of the build process
 
-Một **đồ thị phụ thuộc** biểu diễn những gì cần có trước khi xây dựng một thành phần. Ta có thể mô hình hóa:
+A **dependency graph** represents what must be present before building a component. We can model:
 
-- **Đỉnh**: tệp đầu vào/đầu ra, hoặc tác vụ như biên dịch, liên kết, kiểm thử.
-- **Cạnh có hướng A → B**: B cần kết quả của A; vì thế A phải hoàn thành trước B.
-- **Đích (target)**: đầu ra hoặc công việc cần đạt được, chẳng hạn tạo chương trình, chạy kiểm thử hoặc đóng gói.
+- **Vertices (nodes):** input/output files, or tasks such as compiling, linking, and testing.
+- **Directed edges A → B:** B needs A's result; therefore A must complete before B.
+- **Targets:** desired outputs or work goals, such as building a binary, running tests, or packaging.
 
-Ví dụ, chương trình C có hai tệp nguồn **main.c**, **calc.c** và một tệp khai báo chung **calc.h**:
+For example, a C program has two source files **main.c**, **calc.c** and one shared declaration file **calc.h**:
 
 ~~~mermaid
 flowchart LR
-    A["main.c"] --> C["Biên dịch main"]
+    A["main.c"] --> C["Compile main"]
     H["calc.h"] --> C
-    B["calc.c"] --> D["Biên dịch calc"]
+    B["calc.c"] --> D["Compile calc"]
     H --> D
     C --> E["main.o"]
     D --> F["calc.o"]
-    E --> G["Liên kết"]
+    E --> G["Link"]
     F --> G
     G --> I["app"]
-    I --> K["Đóng gói"]
-    K --> L["Gói phân phối"]
+    I --> K["Package"]
+    K --> L["Distribution package"]
 ~~~
 
-Đây là một ví dụ về **đồ thị có hướng không chu trình** (directed acyclic graph, DAG). DAG cho phép tìm **thứ tự topo**: các bước được sắp sao cho mọi điều kiện tiên quyết đều hoàn thành trước khi tác vụ phụ thuộc bắt đầu.
+This is an example of a **directed acyclic graph** (DAG). A DAG enables finding a **topological order**: steps are ordered so every prerequisite finishes before any dependent task begins.
 
-Trong ví dụ, hai tác vụ biên dịch có thể chạy song song sau khi đã có mã nguồn và header. Tác vụ liên kết chỉ được chạy khi cả hai tệp đối tượng đã tạo xong. Việc đóng gói đợi chương trình hoàn chỉnh. Trình tự hợp lệ có thể khác nhau ở thứ tự hai tác vụ biên dịch.
+In the example, the two compilation tasks can run in parallel once the source and header files exist. The linking task can only run once both object files are produced. Packaging waits for the complete program. Valid execution sequences can vary in the ordering of the two compilation tasks.
 
-**Vì sao không được có chu trình?** Nếu A cần B, B lại cần C, còn C cần A, không tác vụ nào có thể hoàn thành trước các tác vụ còn lại. Hệ thống build thông thường báo lỗi vòng phụ thuộc để người phát triển sửa cách tổ chức mô-đun hoặc quy tắc.
+**Why are cycles forbidden?** If A needs B, B needs C, and C needs A, no task can finish before the others. Build systems typically report a dependency-cycle error so developers fix module organization or rules.
 
-### Có nhiều loại phụ thuộc
+### There are multiple kinds of dependencies
 
-| Loại | Ví dụ | Hậu quả khi thay đổi |
+| Kind | Example | Consequence when changed |
 |---|---|---|
-| Phụ thuộc mã nguồn | main.o cần main.c | Phải biên dịch lại main.o nếu mã nguồn đổi |
-| Phụ thuộc khai báo | main.o cần calc.h nếu mã nguồn include header này | Thay chữ ký hàm trong header có thể buộc biên dịch lại nhiều tệp |
-| Phụ thuộc tác vụ | Bước liên kết đợi các bước biên dịch | Phải bảo đảm đúng thứ tự chạy |
-| Phụ thuộc công cụ/cấu hình | Đầu ra phụ thuộc trình biên dịch, cờ tối ưu, kiến trúc đích | Có thể cần build lại dù tệp nguồn không đổi |
-| Phụ thuộc thư viện | Chương trình dùng một thư viện bên ngoài | Phiên bản và cách liên kết ảnh hưởng bản build |
+| Source dependency | main.o needs main.c | Must recompile main.o if source changes |
+| Declaration dependency | main.o needs calc.h if source includes this header | Changing a function signature in the header may force recompiling multiple files |
+| Task dependency | Linking step waits for compilation steps | Must enforce execution order |
+| Tool/config dependency | Output depends on compiler, optimization flags, target architecture | May require rebuilding even if source files did not change |
+| Library dependency | Program uses an external library | Version and linking mode affect the build |
 
-**Phụ thuộc trực tiếp** là cạnh nối ngay hai thành phần. **Phụ thuộc bắc cầu** là quan hệ qua một hoặc nhiều đỉnh: nếu gói A cần B và B cần C thì A gián tiếp cần C. Không đưa phụ thuộc bắc cầu vào mô hình có thể khiến build thành công tình cờ trên máy cá nhân nhưng thất bại ở môi trường sạch.
+A **direct dependency** is an edge directly connecting two components. A **transitive dependency** is a relationship through one or more vertices: if package A needs B and B needs C, then A indirectly needs C. Omitting transitive dependencies from the model can allow builds to succeed by accident on a personal machine yet fail in a clean environment.
 
-Đồ thị còn phản ánh hai cấp độ khác nhau: đồ thị *phụ thuộc tệp* nói đầu ra cần tệp nào, còn đồ thị *phụ thuộc tác vụ* nói tác vụ nào cần hoàn tất trước. Một build system hiện đại có thể kết hợp hai cấp độ và biểu diễn cả đầu vào ẩn như tùy chọn lệnh hoặc công cụ tạo mã.
+The graph also reflects two levels: a *file dependency* graph specifies which files an output requires, while a *task dependency* graph specifies which tasks must complete first. A modern build system can combine both levels and also represent implicit inputs such as command flags or code-generation tools.
 
-## 4. Build tăng dần, thứ tự topo và thực thi song song
+## 4. Incremental builds, topological order, and parallel execution
 
-Build lại mọi thứ sau mỗi lần sửa một dòng mã thường lãng phí. **Build tăng dần** (incremental build) chỉ chạy lại những tác vụ có kết quả không còn hợp lệ và những bước phụ thuộc vào kết quả đó.
+Rebuilding everything after editing a single line of code is wasteful. An **incremental build** re-runs only tasks whose outputs are no longer valid and the steps that depend on them.
 
-Giả sử đã build thành công ví dụ trên:
+Suppose the example above has already been built cleanly:
 
-| Thay đổi | Những đầu ra có thể cần tạo lại | Lý do |
+| Change | Outputs that may need rebuilding | Reason |
 |---|---|---|
-| Chỉ sửa main.c | main.o, app, gói phân phối nếu có | calc.o không phụ thuộc main.c |
-| Chỉ sửa calc.c | calc.o, app, gói phân phối nếu có | main.o không phụ thuộc calc.c |
-| Sửa calc.h mà cả hai tệp C đều include | main.o, calc.o, app, gói phân phối nếu có | Cả hai bước biên dịch đều dùng header |
-| Chỉ sửa tài liệu không tham gia build | Không có đầu ra mã thực thi nào bắt buộc phải build lại | Không có cạnh phụ thuộc từ tài liệu đến mã thực thi |
-| Đổi tùy chọn biên dịch | Có thể phải tạo lại tất cả object và liên kết | Kết quả phụ thuộc cả cờ biên dịch |
+| Edit only main.c | main.o, app, distribution package if present | calc.o does not depend on main.c |
+| Edit only calc.c | calc.o, app, distribution package if present | main.o does not depend on calc.c |
+| Edit calc.h included by both C files | main.o, calc.o, app, distribution package if present | Both compilation steps use the header |
+| Edit only documentation unused in build | No executable outputs need rebuilding | No dependency edge from docs to executable |
+| Change compiler flags | May need to recreate all objects and re-link | Output depends on compiler flags too |
 
-Một thuật toán khái quát:
+A general algorithm:
 
 ~~~text
-Xác định target cần tạo
-Tìm tất cả các điều kiện tiên quyết của target
-Phát hiện chu trình; nếu có thì báo lỗi
-Sắp tác vụ theo thứ tự topo
-Với mỗi tác vụ đã đến lượt:
-    Nếu đầu ra thiếu hoặc đầu vào/cấu hình/công cụ đã thay đổi:
-        Thực thi tác vụ
-    Ngược lại:
-        Tái sử dụng đầu ra hợp lệ
+Identify the target to build
+Find all prerequisites of the target
+Detect cycles; report error if any exist
+Sort tasks in topological order
+For each task whose turn arrives:
+    If output is missing or inputs/config/tool changed:
+        Execute task
+    Else:
+        Reuse valid output
 ~~~
 
-Trong triển khai thực tế, hệ thống còn cần xử lý việc một tác vụ sinh nhiều tệp, đầu vào được phát hiện động, lỗi giữa chừng và tác vụ chạy đồng thời.
+In practical implementations, systems must also handle tasks generating multiple files, dynamically discovered inputs, mid-build errors, and concurrent task execution.
 
-**Thực thi song song** khai thác những nhánh không phụ thuộc lẫn nhau. Nếu biên dịch 100 tệp nguồn độc lập, hệ thống có thể sử dụng nhiều lõi CPU để chạy các bước biên dịch cùng lúc. Tuy nhiên, tăng số tác vụ không bảo đảm tăng tốc tuyến tính: CPU, RAM, đĩa, khả năng khóa tệp, bước liên kết và đường găng của DAG đều giới hạn tốc độ.
+**Parallel execution** exploits branches that do not depend on each other. When compiling 100 independent source files, the system can utilize multiple CPU cores to run compilations simultaneously. However, adding workers does not guarantee linear speedup: CPU, RAM, disk I/O, file locking, linking steps, and the DAG's critical path all limit throughput.
 
-Với **V** tác vụ và **E** cạnh, duyệt đồ thị và tìm thứ tự topo có thể thực hiện với độ phức tạp **O(V + E)**. Đó là chi phí lập lịch theo mô hình; thời gian build thực tế phần lớn nằm ở biên dịch, I/O, cache và các tác vụ trên đường găng.
+With **V** tasks and **E** edges, traversing the graph and finding a topological order can be performed in **O(V + E)** time. That is the scheduling overhead of the model; actual build time is mostly spent in compilation, I/O, caching, and tasks along the critical path.
 
-## 5. Ví dụ thực hành: xây dựng chương trình C bằng Make
+## 5. Practical example: building a C program with Make
 
-Ví dụ này dùng **Make** và một bộ biên dịch C tương thích GCC hoặc Clang. Tạo ba tệp nguồn và một Makefile trong cùng thư mục:
+This example uses **Make** and a C compiler compatible with GCC or Clang. Create three source files and a Makefile in the same directory:
 
 ~~~text
 demo-build/
@@ -145,7 +145,7 @@ demo-build/
 └── Makefile
 ~~~
 
-Nội dung **calc.h** khai báo hàm và dùng include guard để tránh khai báo lặp khi một đơn vị biên dịch nạp header nhiều lần:
+**calc.h** declares the function and uses an include guard to prevent duplicate declarations when a translation unit includes the header multiple times:
 
 ~~~c
 #ifndef CALC_H
@@ -156,7 +156,7 @@ int add(int a, int b);
 #endif
 ~~~
 
-Nội dung **calc.c** cung cấp phần định nghĩa:
+**calc.c** provides the definition:
 
 ~~~c
 #include "calc.h"
@@ -166,7 +166,7 @@ int add(int a, int b) {
 }
 ~~~
 
-Nội dung **main.c** gọi hàm đã khai báo:
+**main.c** calls the declared function:
 
 ~~~c
 #include <stdio.h>
@@ -178,7 +178,7 @@ int main(void) {
 }
 ~~~
 
-Tạo **Makefile** sau. **Lưu ý:** các dòng lệnh bên dưới mỗi quy tắc phải bắt đầu bằng **ký tự Tab**, không phải các dấu cách.
+Create the following **Makefile**. **Note:** command lines under each rule must begin with a **Tab character**, not spaces.
 
 ~~~makefile
 CC := cc
@@ -204,17 +204,17 @@ clean:
 	$(RM) $(TARGET) $(OBJECTS) $(DEPS)
 ~~~
 
-Trong Makefile:
+In the Makefile:
 
-- **all** là đích mặc định vì nó là quy tắc đầu tiên; nó yêu cầu tạo **app**.
-- Quy tắc **app: main.o calc.o** biểu diễn phụ thuộc của bước liên kết.
-- Quy tắc **%.o: %.c** là quy tắc mẫu để biên dịch một tệp nguồn thành một tệp đối tượng.
-- **$@** là tên target của quy tắc đang chạy; **$<** là điều kiện tiên quyết đầu tiên.
-- **-MMD** yêu cầu bộ biên dịch sinh tệp phụ thuộc **.d** cho những header không thuộc hệ thống; **-MP** bổ sung các đích giả giúp xử lý header bị xóa hoặc đổi tên thuận tiện hơn. **-include** nạp các tệp **.d** khi chúng tồn tại và bỏ qua khi chưa được tạo.
-- **.PHONY** khai báo **all** và **clean** là tên tác vụ, tránh nhầm với các tệp cùng tên.
-- **clean** xóa đầu ra của ví dụ; nó không phải dependency bắt buộc để build bình thường.
+- **all** is the default target because it is the first rule; it requests building **app**.
+- The rule **app: main.o calc.o** expresses the dependencies of the linking step.
+- The rule **%.o: %.c** is a pattern rule compiling a source file into an object file.
+- **$@** is the target name of the running rule; **$<** is the first prerequisite.
+- **-MMD** instructs the compiler to generate dependency files **.d** for non-system headers; **-MP** adds phony targets so deleted or renamed headers are handled gracefully. **-include** loads **.d** files if they exist and ignores them if not yet generated.
+- **.PHONY** declares **all** and **clean** as task names to avoid colliding with files of the same name.
+- **clean** deletes the example's outputs; it is not a mandatory dependency for normal builds.
 
-Ví dụ chạy trong môi trường có **make** và **cc** (nếu máy chỉ có GCC, có thể thay **CC := gcc**):
+Example run in an environment with **make** and **cc** (if the machine only has GCC, you can change **CC := gcc**):
 
 ~~~sh
 make
@@ -225,163 +225,163 @@ make -j2
 make clean
 ~~~
 
-Lần **make** đầu sẽ biên dịch main.c, calc.c rồi liên kết app. Lệnh **./app** trên hệ Unix-like sẽ in:
+The first **make** compiles main.c, calc.c, and links app. Running **./app** on Unix-like systems prints:
 
 ~~~text
 5
 ~~~
 
-Lần **make** thứ hai thường không cần biên dịch thêm vì các đầu ra đã cập nhật. **make -n** in các lệnh Make dự định chạy mà không thực hiện các recipe thông thường; **make -j2** cho phép tối đa hai tác vụ chạy đồng thời. Sau **make clean**, lần build tiếp theo phải tạo lại đầu ra. Trên Windows, tên chương trình và cách chạy có thể là **app.exe**; nếu dùng Make với toolchain tạo hậu tố đó, hãy đặt **TARGET := app.exe**.
+The second **make** normally needs no further compilation because outputs are up to date. **make -n** prints the commands Make plans to run without executing ordinary recipes; **make -j2** allows up to two tasks to run concurrently. After **make clean**, the next build must recreate the outputs. On Windows, the executable name and invocation might be **app.exe**; if using Make with a toolchain producing that suffix, set **TARGET := app.exe**.
 
-Sau khi biên dịch, thư mục thường xuất hiện:
+After compiling, the directory typically contains:
 
 ~~~text
-main.o   calc.o     # đầu ra trung gian của trình biên dịch
-main.d   calc.d     # metadata theo dõi phụ thuộc header
-app                  # chương trình đã liên kết (trên hệ Unix-like)
+main.o   calc.o     # intermediate compiler outputs
+main.d   calc.d     # metadata tracking header dependencies
+app                  # linked program (on Unix-like systems)
 ~~~
 
-Thử sửa chỉ **calc.c** rồi chạy lại **make**: thường Make chỉ biên dịch calc.c và liên kết app. Tiếp theo sửa **calc.h**: vì hai tệp C đều include header này và có thông tin trong các tệp **.d**, cả hai tệp đối tượng phải được cập nhật. Đây là cách kiểm chứng thực nghiệm của các cạnh trong đồ thị.
+Try editing only **calc.c** and re-running **make**: Make usually recompiles only calc.c and links app. Next edit **calc.h**: because both C files include this header and that information is recorded in the **.d** files, both object files must be updated. This empirically verifies the edges in the graph.
 
-### Vì sao chỉ ghi phụ thuộc .c là chưa đủ?
+### Why is listing only `.c` dependencies insufficient?
 
-Một Makefile tối giản có quy tắc **%.o: %.c** nhưng không nạp phụ thuộc header sẽ không tự biết rằng **main.o** cần **calc.h**. Nếu nội dung calc.h thay đổi, Make có thể dùng lại main.o cũ và tạo một bản build không nhất quán. Điều này thường dẫn đến lỗi khó tìm khi chữ ký hàm, kiểu dữ liệu hoặc macro thay đổi.
+A minimal Makefile with rule **%.o: %.c** that does not load header dependencies will not automatically know that **main.o** needs **calc.h**. If calc.h changes, Make may reuse the stale main.o and produce an inconsistent build. This often causes subtle bugs when function signatures, data types, or macros change.
 
-Trong dự án khác, công cụ có thể tự phát hiện phụ thuộc thông qua bộ phân tích ngôn ngữ, bản kê đầu vào, lockfile hoặc cấu hình build. Nguyên tắc chung là **mọi đầu vào ảnh hưởng đến đầu ra phải được biểu diễn hoặc theo dõi đầy đủ**.
+In other projects, tools may discover dependencies automatically via language analyzers, input manifests, lockfiles, or build configurations. The general principle is that **every input affecting an output must be fully represented or tracked**.
 
-## 6. Tạo tác đầu ra là gì?
+## 6. What are output artifacts?
 
-**Artifact** là một tệp hoặc tập tệp do một bước trong quá trình build tạo ra. Có thể phân chia theo vai trò:
+An **artifact** is a file or set of files produced by a step in the build process. They can be categorized by role:
 
-| Nhóm artifact | Ví dụ | Mục đích |
+| Artifact group | Examples | Purpose |
 |---|---|---|
-| **Trung gian** | .o, .obj, mã được sinh tự động, bytecode tạm | Phục vụ các bước build kế tiếp |
-| **Có thể chạy/sử dụng** | File thực thi, thư viện .a/.so/.dll, JAR, wheel | Chạy hoặc tích hợp vào phần mềm khác |
-| **Phân phối** | Gói ZIP, APK, Docker/OCI image, bundle web trong dist/ | Đưa lên môi trường sử dụng hoặc phát hành |
-| **Kiểm thử và chất lượng** | Báo cáo test, coverage, thông tin lint | Chứng minh kết quả kiểm tra |
-| **Metadata của build** | Danh sách phụ thuộc, manifest, checksum, SBOM, thông tin phiên bản | Hỗ trợ tái hiện, so sánh, truy vết |
+| **Intermediate** | .o, .obj, generated code, temporary bytecode | Serve subsequent build steps |
+| **Executable/usable** | Executables, .a/.so/.dll libraries, JAR, wheel | Run or integrate into other software |
+| **Distribution** | ZIP archives, APKs, Docker/OCI images, web bundles in dist/ | Deploy to runtime environments or release |
+| **Testing and quality** | Test reports, coverage, lint info | Prove verification results |
+| **Build metadata** | Dependency lists, manifests, checksums, SBOMs, version info | Support reproduction, comparison, traceability |
 
-Ví dụ trong dự án web, các tệp JavaScript/CSS đã được bundle và rút gọn là artifact; còn trong dự án C, tệp đối tượng và chương trình đã liên kết là artifact. Không phải artifact nào cũng nên đưa vào Git: nhiều tệp build có thể tái tạo từ mã nguồn và cấu hình, nên thường được loại khỏi version control theo quy ước dự án.
+For example, in a web project, bundled and minified JavaScript/CSS files are artifacts; in a C project, object files and the linked binary are artifacts. Not every artifact belongs in Git: many build files can be regenerated from source code and configuration, so they are typically excluded from version control per project conventions.
 
-**Artifact khác source:** source là đầu vào do người hoặc công cụ tạo ra để mô tả chương trình; artifact là kết quả của bước xử lý. Tuy nhiên, một bước có thể sinh mã nguồn cho bước kế tiếp, nên cùng một tệp có thể là *artifact của bước trước* và *đầu vào của bước sau*.
+**Artifacts vs. source:** source is input authored by humans or tools to describe the program; an artifact is the result of a processing step. However, one step may generate source code for the next step, so the same file can be an *artifact of the prior step* and an *input to the next step*.
 
-Đối với sản phẩm phát hành, cần biết bản nào đã được tạo từ commit, cấu hình, bộ công cụ và tập phụ thuộc nào. Định danh artifact bằng phiên bản hoặc checksum giúp phát hiện nhầm lẫn giữa các bản; checksum chỉ chứng minh sự khớp về dữ liệu so với giá trị tham chiếu đáng tin cậy, tự nó không chứng minh artifact an toàn.
+For released software, you need to know which build came from which commit, configuration, toolchain, and dependency set. Identifying artifacts with versions or checksums helps detect mix-ups between builds; a checksum proves byte equivalence against a trusted reference value, though by itself it does not prove an artifact is safe.
 
-## 7. Cache và điều kiện làm mới đầu ra
+## 7. Caching and conditions for refreshing outputs
 
-### Theo dõi thời gian sửa đổi
+### Tracking modification times
 
-Make truyền thống thường dựa vào **thời gian sửa đổi (mtime)**: nếu một prerequisite mới hơn target, Make đánh giá target cần chạy lại. Cách này đơn giản và nhanh nhưng có giới hạn: đồng hồ không chuẩn, sao chép tệp giữ nguyên mtime, độ phân giải timestamp hoặc thay đổi công cụ không biểu diễn trong quy tắc có thể khiến kết quả không như mong đợi.
+Traditional Make typically relies on **modification timestamps (mtime)**: if a prerequisite is newer than its target, Make decides the target must be rebuilt. This is simple and fast, yet has limitations: skewed clocks, file copies preserving mtime, timestamp resolution, or tool changes not modeled in rules can produce unexpected results.
 
-### Theo dõi dấu vân tay nội dung
+### Tracking content fingerprints
 
-Một số hệ thống build tính **fingerprint** từ nội dung đầu vào và các tham số cần thiết, chẳng hạn:
+Some build systems compute a **fingerprint** from input contents and relevant parameters, such as:
 
 ~~~text
 cache_key = H(
-    mã nguồn,
-    headers và phụ thuộc có liên quan,
-    tùy chọn biên dịch,
-    phiên bản/cấu hình toolchain,
-    những yếu tố môi trường ảnh hưởng kết quả
+    source_code,
+    relevant_headers_and_dependencies,
+    compiler_flags,
+    toolchain_version_and_config,
+    environment_factors_affecting_output
 )
 ~~~
 
-Khi fingerprint trùng với bản đã được lưu và artifact còn dùng được, hệ thống có thể tái sử dụng kết quả. Khi khác, nó phải thực thi lại tác vụ tương ứng. Một số hệ thống dùng **content-addressed storage** để định danh nội dung bằng hash và có thể chia sẻ cache giữa nhiều máy.
+When the fingerprint matches a stored entry and the artifact is still valid, the system can reuse the result. When it differs, the task must re-execute. Some systems use **content-addressed storage** to identify content by hash and share caches across multiple machines.
 
-Các thuật ngữ cần phân biệt:
+Terms to distinguish:
 
-- **Incremental build**: chỉ làm lại phần bị ảnh hưởng trong đồ thị.
-- **Build cache**: lưu và dùng lại đầu ra của tác vụ tương đương, có thể qua nhiều lần build hoặc nhiều máy.
-- **Clean build**: xây dựng lại từ trạng thái không còn những artifact trung gian được giữ lại; hữu ích khi nghi ngờ kết quả cũ hoặc cấu hình phụ thuộc không đầy đủ.
+- **Incremental build**: re-runs only affected parts of the graph.
+- **Build cache**: stores and reuses equivalent task outputs across builds or machines.
+- **Clean build**: rebuilds from a state with no retained intermediate artifacts; useful when suspecting stale outputs or incomplete dependency definitions.
 
-Cache hiệu quả phụ thuộc vào việc khai báo đúng đầu vào và đầu ra. Nếu một tác vụ đọc ngầm tệp cấu hình ngoài đồ thị hoặc phụ thuộc biến môi trường chưa được ghi nhận, cache có thể trả về kết quả đã lỗi thời. Ngược lại, phụ thuộc quá rộng sẽ khiến thay đổi không liên quan làm mất cache.
+Effective caching depends on accurately declaring inputs and outputs. If a task implicitly reads an untracked config file or depends on an unrecorded environment variable, the cache may return stale outputs. Conversely, overly broad dependencies cause unrelated edits to invalidate the cache.
 
-## 8. Build có thể tái lập và môi trường thực thi
+## 8. Reproducible builds and execution environments
 
-Hai lần build cùng commit chưa chắc sinh artifact giống hệt nhau. Kết quả còn có thể phụ thuộc vào:
+Two builds from the same commit do not automatically produce identical artifacts. Outcomes can also depend on:
 
-- Phiên bản compiler, linker, SDK, plugin và thư viện.
-- Cờ tối ưu, hệ điều hành, kiến trúc CPU, locale, múi giờ hoặc biến môi trường.
-- Thời gian build được chèn vào tệp, đường dẫn tuyệt đối, thứ tự duyệt thư mục hoặc các giá trị ngẫu nhiên.
-- Dữ liệu tải từ mạng, các gói không khóa phiên bản và những bước tạo mã không ổn định.
+- Versions of compilers, linkers, SDKs, plugins, and libraries.
+- Optimization flags, operating system, CPU architecture, locale, time zone, or environment variables.
+- Build timestamps embedded in files, absolute paths, directory traversal order, or random values.
+- Network-fetched data, unpinned packages, and non-deterministic code generation steps.
 
-**Deterministic build** hướng tới việc cùng đầu vào đã xác định và cùng điều kiện cần thiết luôn sinh đầu ra như nhau. **Reproducible build** nhấn mạnh khả năng người hoặc môi trường khác lặp lại quá trình và nhận artifact tương đương, thường hướng đến kết quả trùng từng byte khi yêu cầu chặt. **Hermetic build** cố gắng cô lập tác vụ khỏi những đầu vào không khai báo, ví dụ chỉ cho đọc một tập tệp và công cụ cụ thể.
+A **deterministic build** aims for specified inputs and required conditions to always produce the same output. A **reproducible build** emphasizes the ability for another person or environment to repeat the process and obtain an equivalent artifact, often aiming for bit-for-bit identical results when strictly required. A **hermetic build** tries to isolate tasks from undeclared inputs, e.g., allowing access only to an explicit set of files and tools.
 
-Những thực hành phổ biến là khóa phiên bản phụ thuộc, xác định toolchain, tách thư mục output, giới hạn đầu vào từ môi trường, cố định nguồn dữ liệu và ghi lại tham số build. Container có thể giúp chuẩn hóa một phần môi trường, nhưng chỉ sử dụng container **không tự bảo đảm** tính tái lập nếu image/tag và các đầu vào khác vẫn thay đổi.
+Common practices include pinning dependency versions, specifying toolchains, separating output directories, restricting environment inputs, fixing data sources, and recording build parameters. Containers help standardize part of the environment, yet merely using containers **does not guarantee** reproducibility if image tags and other inputs still drift.
 
-### Tạo artifact trong CI
+### Producing artifacts in CI
 
-Một pipeline CI điển hình:
+A typical CI pipeline:
 
 ~~~text
-Lấy mã nguồn ở commit xác định
+Check out source at a specific commit
              |
              v
-Cài/khôi phục phụ thuộc đã khóa
+Install/restore pinned dependencies
              |
              v
-          Build
+           Build
              |
              v
-   Kiểm thử + phân tích tĩnh
+    Tests + static analysis
              |
              v
- Lưu artifact + metadata + checksum
+ Store artifacts + metadata + checksum
              |
              v
-  Phê duyệt / phát hành / triển khai
+  Approve / release / deploy
 ~~~
 
-CI nên dùng đúng artifact đã được kiểm tra cho bước phát hành nếu quy trình yêu cầu nhất quán. Nếu mỗi môi trường tự build lại từ đầu với đầu vào biến đổi, hai bản mang cùng nhãn phiên bản có thể khác nhau.
+CI should promote the exact tested artifact to the release step when consistency is required. If each environment rebuilds from scratch with varying inputs, two binaries carrying the same version label may differ.
 
-Việc chạy build script và tải plugin từ nguồn ngoài cũng là một điểm trong **chuỗi cung ứng phần mềm**: build script có thể thực thi mã với quyền của máy build. Cần kiểm soát nguồn phụ thuộc, khóa phiên bản, giới hạn quyền và lưu lại nguồn gốc artifact phù hợp với mức độ quan trọng của dự án.
+Running build scripts and downloading plugins from external sources is also part of the **software supply chain**: build scripts can execute code with the build machine's privileges. Control dependency sources, lock versions, restrict permissions, and record artifact provenance commensurate with the project's criticality.
 
-## 9. Chẩn đoán sự cố liên quan đến đồ thị build
+## 9. Diagnosing build-graph issues
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | Where to inspect |
 |---|---|---|
-| Sửa header nhưng chương trình không cập nhật | Thiếu cạnh phụ thuộc tới header | Kiểm tra tệp .d/quy tắc khai báo đầu vào |
-| Mỗi lần chạy đều biên dịch lại | Target không được tạo đúng tên, mtime không ổn định, đầu ra thiếu hoặc tác vụ phony | So khớp tên target, output thực tế và điều kiện chạy lại |
-| Build song song thỉnh thoảng lỗi | Thiếu quan hệ thứ tự; nhiều tác vụ cùng ghi một tệp | Bổ sung cạnh phụ thuộc và tách rõ quyền ghi output |
-| Build local thành công, CI thất bại | Công cụ/phụ thuộc/môi trường khác nhau; đầu vào ẩn | So phiên bản công cụ, lockfile, biến môi trường |
-| Cache trả kết quả cũ | Cache key bỏ sót input hoặc tham số | Xác minh khai báo đầu vào và quy tắc tạo key |
-| Build sạch rất chậm | Quá nhiều bước nối tiếp, tải mạng, cache kém | Quan sát đường găng, đo từng bước, kiểm tra khả năng song song |
-| Linker báo thiếu ký hiệu | Thiếu object/thư viện hoặc sai cách liên kết | Kiểm tra đầu vào liên kết và thứ tự/tham số linker |
+| Editing a header does not update the program | Missing dependency edge to header | Check `.d` files / input declaration rules |
+| Everything recompiles on every run | Target not created with exact name, unstable mtime, missing output, or phony task | Match target name, actual output, and rebuild condition |
+| Parallel build fails intermittently | Missing ordering edge; multiple tasks write the same file | Add dependency edges and isolate output write targets |
+| Local build succeeds, CI fails | Different tools/dependencies/environment; hidden inputs | Compare tool versions, lockfiles, environment variables |
+| Cache returns stale result | Cache key omits an input or parameter | Verify input declarations and key generation rules |
+| Clean build is very slow | Too many sequential steps, network fetches, poor caching | Inspect critical path, time each step, check parallelizability |
+| Linker reports missing symbol | Missing object/library or wrong link setup | Check linker inputs and linker order/flags |
 
-Một chiến lược kiểm tra hiệu quả là bắt đầu từ **target sai**, lần ngược các điều kiện tiên quyết để tìm bước tạo ra nó, rồi xác minh đầu vào, recipe và kết quả của bước đó. Các log có tên lệnh đầy đủ và phiên bản công cụ giúp lần ngược nguyên nhân tốt hơn chỉ nhìn thông báo cuối cùng.
+An effective diagnostic strategy starts from the **broken target**, traces backward along prerequisites to find the task producing it, and verifies that task's inputs, recipe, and outputs. Logs showing full command lines and tool versions aid root-cause tracing far better than looking only at the final error message.
 
-## 10. Những ngộ nhận cần tránh
+## 10. Misconceptions to avoid
 
-1. **“Build chỉ là chạy compiler.”** Thực tế build có thể bao gồm sinh mã, liên kết, xử lý tài nguyên, kiểm thử, đóng gói và tạo metadata.
-2. **“Có thể chạy mọi bước song song.”** Chỉ những bước không vi phạm cạnh phụ thuộc mới chạy đồng thời an toàn.
-3. **“Đã có file output thì không cần làm gì nữa.”** Output có thể lỗi thời khi nguồn, cấu hình, toolchain hoặc phụ thuộc thay đổi.
-4. **“Build sạch luôn là lựa chọn tốt nhất.”** Build sạch giúp loại trừ artifact cũ, nhưng thường tốn thời gian; build tăng dần đúng đắn giúp phản hồi nhanh hơn.
-5. **“Cùng source chắc chắn ra cùng binary.”** Kết quả còn phụ thuộc môi trường, công cụ, cấu hình và mức độ xác định của các bước build.
-6. **“Artifact chỉ có file chạy cuối cùng.”** Object, thư viện, báo cáo kiểm thử, gói phân phối và manifest cũng là artifact.
+1. **"Building is just running the compiler."** In reality, builds can include code generation, linking, asset processing, testing, packaging, and metadata generation.
+2. **"Every step can run in parallel."** Only steps that do not violate dependency edges can safely run concurrently.
+3. **"If the output file already exists, nothing needs to be done."** Outputs can become stale when sources, configs, toolchains, or dependencies change.
+4. **"A clean build is always the best choice."** Clean builds eliminate stale artifacts, yet are often slow; a correct incremental build gives much faster feedback.
+5. **"Same source always yields the exact same binary."** Output also depends on environment, tools, configs, and determinism of build steps.
+6. **"Artifacts are only the final executable."** Object files, libraries, test reports, distribution packages, and manifests are also artifacts.
 
-## 11. Bài tập vận dụng
+## 11. Practice exercises
 
-**Bài 1 — Xác định bước cần làm lại.** Cho đồ thị A.c → A.o → P; B.c → B.o → P; common.h → A.o và common.h → B.o. Nếu chỉ B.c thay đổi, những bước nào cần chạy lại? Nếu common.h thay đổi thì sao?
+**Exercise 1 — Identifying steps to re-run.** Given the graph A.c → A.o → P; B.c → B.o → P; common.h → A.o and common.h → B.o. If only B.c changes, which steps must re-run? What if common.h changes?
 
-**Gợi ý:** Khi B.c thay đổi, cần tạo lại B.o và liên kết P. Khi common.h thay đổi, cả A.o và B.o phải được biên dịch lại, sau đó liên kết P.
+**Hint:** When B.c changes, regenerate B.o and re-link P. When common.h changes, both A.o and B.o must recompile, then re-link P.
 
-**Bài 2 — Phát hiện chu trình.** Ba tác vụ T1, T2, T3 có các điều kiện: T1 cần T2, T2 cần T3, T3 cần T1. Có tồn tại thứ tự topo không? Cần làm gì?
+**Exercise 2 — Detecting cycles.** Three tasks T1, T2, T3 have conditions: T1 needs T2, T2 needs T3, T3 needs T1. Does a topological order exist? What must be done?
 
-**Gợi ý:** Không tồn tại thứ tự topo. Cần phá chu trình bằng cách thiết kế lại quan hệ phụ thuộc hoặc tách một phần chung thành đầu vào độc lập.
+**Hint:** No topological order exists. Break the cycle by redesigning dependency relationships or extracting a shared part into an independent input.
 
-**Bài 3 — Thiết kế build cho ứng dụng web.** Đầu vào gồm app.js, style.css và logo.svg. Đầu ra gồm bundle.js, style.min.css và thư mục dist/. Hãy vẽ các cạnh phụ thuộc tối thiểu và cho biết những tác vụ nào có thể chạy song song.
+**Exercise 3 — Designing a web app build.** Inputs are app.js, style.css, and logo.svg. Outputs are bundle.js, style.min.css, and the dist/ directory. Sketch the minimal dependency edges and state which tasks can run in parallel.
 
-**Gợi ý:** Tạo bundle.js từ app.js và style.min.css từ style.css có thể độc lập; sao chép/tối ưu logo.svg có thể diễn ra song song. Bước hoàn tất gói dist phải đợi các đầu ra cần thiết.
+**Hint:** Building bundle.js from app.js and style.min.css from style.css can be independent; copying/optimizing logo.svg can run in parallel. The final step assembling dist must wait for all required outputs.
 
-**Bài 4 — Lỗi cache.** Một lệnh biên dịch dùng cờ tối ưu lấy từ biến môi trường, nhưng cache key chỉ chứa mã nguồn. Vì sao dùng lại artifact có thể sai? Cần bổ sung yếu tố nào?
+**Exercise 4 — Cache bug.** A compile command reads optimization flags from an environment variable, yet the cache key only includes source code. Why can reusing an artifact be wrong? What needs to be added?
 
-**Gợi ý:** Cùng source với cờ tối ưu khác nhau có thể tạo binary khác nhau. Cache key phải phản ánh cờ biên dịch và các đầu vào liên quan, bao gồm cấu hình toolchain nếu ảnh hưởng kết quả.
+**Hint:** Same source with different optimization flags produces different binaries. The cache key must include compiler flags and relevant inputs, including toolchain configuration if it affects output.
 
-**Bài 5 — Thực hành Make.** Chạy ví dụ ở mục 5; ghi lại số recipe chạy ở lần đầu, lần thứ hai, sau khi sửa calc.c và sau khi sửa calc.h. Giải thích sự khác biệt dựa trên các cạnh của đồ thị.
+**Exercise 5 — Make practice.** Run the example in section 5; record how many recipes run on the first run, second run, after editing calc.c, and after editing calc.h. Explain the differences based on graph edges.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-**Đồ thị phụ thuộc là bản đồ của build**: nó chỉ ra dữ liệu/tác vụ nào là điều kiện tiên quyết của một đầu ra. **Build system** sử dụng bản đồ này để thực hiện đúng thứ tự, tận dụng song song, nhận ra phần cần cập nhật và tái sử dụng kết quả hợp lệ. **Artifacts** là sản phẩm hữu hình của từng bước, từ object trung gian đến gói phát hành.
+**The dependency graph is the map of the build**: it specifies which data or tasks are prerequisites for an output. **The build system** uses this map to execute in proper order, exploit parallelism, detect what needs updating, and reuse valid results. **Artifacts** are the tangible products of each step, from intermediate object files to release packages.
 
-Khi hiểu ba khái niệm đó cùng nhau, người học có thể giải thích vì sao một thay đổi nhỏ dẫn đến một tập tác vụ nhất định, vì sao build đôi khi sai hoặc chậm, và làm cách nào để thiết kế quy trình tạo phần mềm có thể kiểm chứng và truy vết.
+Understanding these three concepts together lets learners explain why a small change triggers a specific set of tasks, why builds sometimes break or run slowly, and how to design verifiable, traceable software creation workflows.
